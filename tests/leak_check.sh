@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs every pattern of tests/leak/leak_patterns.jdb in both backends and
+# Runs every pattern of tests/leak/leak_patterns.jdb and tests/leak/leak_server.jdb
+# (when the build has HTTP) in both backends and
 # judges whether the C heap grows with the passes (SYS.HEAP after 1/3, 2/3
 # and all of them). A pattern leaks when both thirds grow by more than half
 # a byte per pass; a one-off bump that is given back does not count.
@@ -28,20 +29,38 @@ fi
 work="$repo/build/_leak_check"
 rm -rf "$work"
 mkdir -p "$work"
-cp "$src" "$work/leak_patterns.jdb"
-( cd "$work" && "$jdb" -c leak_patterns.jdb >"$work/compile.log" 2>&1 )
-native=""
-for cand in "$work/leak_patterns.exe" "$work/leak_patterns"; do
-    [ -x "$cand" ] && native="$cand" && break
-done
+
+# compile_one <name> -> the compiled program of tests/leak/<name>.jdb
+compile_one() {
+    cp "$here/leak/$1.jdb" "$work/$1.jdb"
+    ( cd "$work" && "$jdb" -c "$1.jdb" >"$work/compile_$1.log" 2>&1 )
+    for cand in "$work/$1.exe" "$work/$1"; do
+        [ -x "$cand" ] && [ ! -d "$cand" ] && echo "$cand" && return
+    done
+}
+native=$(compile_one leak_patterns)
 if [ -z "$native" ]; then
     echo "native compile failed:" >&2
-    cat "$work/compile.log" >&2
+    cat "$work/compile_leak_patterns.log" >&2
+    exit 1
+fi
+# A program with an HTTP handler is compiled differently as a whole, so its
+# patterns live in a file of their own, which names them in a PATTERNS: row.
+native_server=$(compile_one leak_server)
+if [ -z "$native_server" ]; then
+    echo "native compile failed:" >&2
+    cat "$work/compile_leak_server.log" >&2
     exit 1
 fi
 
 patterns=$(sed -n 's/^\(ELSE\)\{0,1\}IF pattern\$ = "\([a-z_]*\)" THEN.*/\2/p' "$src")
 patterns="$patterns number"
+server_patterns=$(sed -n "s/^' PATTERNS: //p" "$here/leak/leak_server.jdb")
+# Without HTTP in the build the server program has nothing to serve.
+if ( cd "$work" && "$jdb" leak_server.jdb httpget 20 2>&1 | grep -q "has no HTTP" ); then
+    server_patterns=""
+fi
+patterns="$patterns $server_patterns"
 
 is_known() {
     grep -qE "^$1[[:space:]]+$2([[:space:]]|\$)" "$known"
@@ -59,10 +78,12 @@ judge() {
 
 # run_pattern <pattern> <backend> -> the HEAP line, or nothing
 run_pattern() {
+    local file=leak_patterns bin="$native"
+    case " $server_patterns " in *" $1 "*) file=leak_server; bin="$native_server" ;; esac
     if [ "$2" = interp ]; then
-        ( cd "$work" && "$jdb" leak_patterns.jdb "$1" "$rounds" 2>&1 | grep '^HEAP ' )
+        ( cd "$work" && "$jdb" "$file.jdb" "$1" "$rounds" 2>&1 | grep '^HEAP ' )
     else
-        ( cd "$work" && "$native" "$1" "$rounds" 2>&1 | grep '^HEAP ' )
+        ( cd "$work" && "$bin" "$1" "$rounds" 2>&1 | grep '^HEAP ' )
     fi
 }
 

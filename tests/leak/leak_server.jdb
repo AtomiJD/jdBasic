@@ -1,0 +1,74 @@
+' Leak patterns of a program that serves: the program asks its own HTTP
+' server, so every request runs a handler, and the C heap is read after each
+' third of the requests. Kept apart from leak_patterns.jdb because a handler
+' changes how the whole program is compiled.
+'
+'   jdBasic leak_server.jdb <pattern> <rounds>
+'
+' A request costs far more than a pass of leak_patterns.jdb, so a pattern
+' makes rounds / 20 requests per third (1000 at the default 20000); the
+' bytes per pass tests/leak_check.sh prints are then per 20 requests.
+'
+' Prints one line: HEAP <pattern> <h1> <h2> <h3>
+' PATTERNS: httpget httppost
+
+OPTION "EXPLICIT"
+
+FUNC Rows(req)
+    DIM rows = []
+    DIM i AS INTEGER
+    FOR i = 1 TO 20
+        rows = APPEND(rows, {"id": i, "name": "item " + STR$(i), "tags": ["a", "b"]})
+    NEXT i
+    RETURN JSON.STRINGIFY$({"count": LEN(rows), "rows": rows})
+ENDFUNC
+
+FUNC Echo(req)
+    DIM body$ AS STRING = "" + req{"body"}
+    DIM parts = SPLIT(body$, ",")
+    RETURN {"parts": parts, "n": LEN(parts), "first": parts[0]}
+ENDFUNC
+
+DIM cli = OS.ARGS()
+DIM pattern$ AS STRING = "httpget"
+DIM rounds AS INTEGER = 20000
+IF LEN(cli) >= 2 THEN
+    pattern$ = cli[LEN(cli) - 2]
+    rounds = CINT(VAL(cli[LEN(cli) - 1]))
+ENDIF
+DIM per_third AS INTEGER = CINT(rounds / 20)
+IF per_third < 10 THEN per_third = 10
+
+IF NOT OS.FEATURE("HTTP") THEN
+    PRINT "this build has no HTTP"
+    END 0
+ENDIF
+
+DIM port AS INTEGER = 18930
+HTTP.SERVER.ON_GET("/rows", Rows@)
+HTTP.SERVER.ON_POST("/echo", Echo@)
+IF NOT HTTP.SERVER.START(port) THEN
+    PRINT "port "; port; " is taken"
+    END 1
+ENDIF
+DIM base$ AS STRING = "http://127.0.0.1:" + STR$(port)
+
+DIM marks$ AS STRING = ""
+DIM got$ AS STRING = ""
+DIM third AS INTEGER
+DIM k AS INTEGER
+' One request first, so the server's threads and buffers exist before the
+' first reading.
+got$ = HTTP.GET$(base$ + "/rows")
+FOR third = 1 TO 3
+    FOR k = 1 TO per_third
+        IF pattern$ = "httpget" THEN
+            got$ = HTTP.GET$(base$ + "/rows")
+        ELSEIF pattern$ = "httppost" THEN
+            got$ = HTTP.POST$(base$ + "/echo", "a,b,c," + STR$(k), "text/plain")
+        ENDIF
+    NEXT k
+    marks$ = marks$ + " " + STR$(SYS.HEAP())
+NEXT third
+HTTP.SERVER.STOP
+PRINT "HEAP "; pattern$; marks$
