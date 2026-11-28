@@ -31,6 +31,7 @@
 ' JDTRAKR_URL and JDTRAKR_API are set, otherwise the findings stay in the
 ' report.
 ' Exit 0: committed, or scout-only done. 1: parked. 2: could not start.
+' 3: the account's usage limit stopped a stage; its ticket goes back to todo.
 
 OPTION "EXPLICIT"
 
@@ -225,6 +226,7 @@ FUNC AGENT(stage$, model$, prompt$, tools$, secs)
     DIM t0 AS DOUBLE = TICK()
     DIM r = SH(cmd$, secs + 60)
     TXTWRITER answer_file$, r{"output"}
+    IF r{"exit"} <> 0 ANDALSO OUT_OF_USAGE(r{"output"}) THEN OUT_OF_QUOTA(stage$, TAIL$(r{"output"}, 1))
     DIM mins AS INTEGER = INT((TICK() - t0) / 60000)
     DIM ok AS INTEGER = r{"exit"} = 0
     DIM why$ AS STRING = ""
@@ -322,6 +324,30 @@ FUNC TICKET(title$, body$, kind$, status$)
     IF status$ <> "todo" THEN DIM moved = TRAKR("/api/move", {"id": made{"id"}, "status": status$})
     RETURN made{"id"}
 ENDFUNC
+
+' Whether a stage's output says the account ran out of usage
+FUNC OUT_OF_USAGE(text$)
+    DIM low$ AS STRING = LCASE$(text$)
+    RETURN (INSTR(low$, "hit your") >= 0 ANDALSO INSTR(low$, "limit") >= 0) ORELSE INSTR(low$, "out of usage credits") >= 0
+ENDFUNC
+
+' A stage stopped by the usage limit of the account says nothing about the
+' theme: its ticket goes back to todo for a later run, and what the stages
+' left goes into a stash.
+SUB OUT_OF_QUOTA(stage$, why$)
+    NOTE("- " + stage$ + ": stopped by the usage limit: " + why$)
+    NOTE("")
+    NOTE("**Out of quota:** the run ends; the theme is kept for a later one.")
+    IF theme_ticket > 0 THEN
+        DIM told = TRAKR("/api/comment", {"ticket_id": theme_ticket, "body": "Squad run " + stamp$ + " " + run_at$ + " stopped at the usage limit in stage " + stage$ + "; back to todo."})
+        DIM back = TRAKR("/api/move", {"id": theme_ticket, "status": "todo"})
+    ENDIF
+    IF NOT dry_run ANDALSO LEN(CHANGED()) > 0 THEN
+        DIM kept$ AS STRING = GIT$("stash push -u -m " + q$ + "squad quota " + stamp$ + " " + run_at$ + q$)
+        NOTE("Working tree kept as a stash: " + TAIL$(kept$, 1))
+    ENDIF
+    END 3
+ENDSUB
 
 ' Ends the day without a commit; what the stages left goes into a stash
 SUB PARK(reason$)
