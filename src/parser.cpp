@@ -546,8 +546,10 @@ StmtPtr Parser::parse_statement() {
                     Stmt::TypeMember mem;
                     mem.name = advance().value;
                     if (match(TokenType::AS)) {
+                        // AS DATE parses to STRING; the name keeps it apart.
+                        bool as_date = check(TokenType::IDENTIFIER) && current().value == "DATE";
                         mem.type = parse_type();
-                        mem.type_name = last_udt_name;
+                        mem.type_name = as_date ? std::string("DATE") : last_udt_name;
                     } else {
                         mem.type = VarType::NONE;
                     }

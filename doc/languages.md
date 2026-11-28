@@ -2661,6 +2661,8 @@ number. `FORMAT_DATE$` accepts both and is the portable way to render one.
 * **`ISARR(v) -> bool`**: `TRUE` if `v` is an array.
 * **`ISMAP(v) -> bool`**: `TRUE` if `v` is a map/object.
 * **`ISBOOL(v) -> bool`**: `TRUE` if `v` is a boolean.
+
+  These five answer by the kind of the value `v` has when the program runs, whatever the argument is written as: a calculation (`ISNUM(n + 1)`, `ISARR(a * 2)`), a call (`ISSTR(UCASE$(s))`, `ISMAP(Record())`), a `TYPE` member declared as a number, `STRING` or `BOOLEAN` (`ISNUM(q.x)`) or `??`. Compiled and interpreted answer alike, and the argument runs once. Compiled, the five tests answer `FALSE` for a member declared `AS MAP`, `AS DATE` or as another `TYPE`; a `FUNC` that answers NaN is not a number, as `TYPEOF` calls it `NONE`.
 * **`ISNONE(v) -> bool`** / **`ISNULL(v) -> bool`**: `TRUE` if `v` is the `NONE` value.
 * **`VARS() -> array`**: Returns an array of names of all currently defined global variables, for live debugging and the REPL.
 * **`FUNCS`**: Prints every user-defined `FUNC`, `SUB` and `ASYNC FUNC` with its parameter signature, one per line. The companion to `VARS` for the REPL; names beginning with a double underscore stay hidden.

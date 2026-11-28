@@ -582,6 +582,13 @@ ELSEIF pattern$ = "appendfunc" THEN
         total = total + LEN(GrowRows(i MOD 7 + 3))
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
+ELSEIF pattern$ = "is_tests" THEN
+    ' each test looks at a fresh text it built for the argument
+    FOR i = 1 TO passes
+        IF ISSTR("row " + STR$(i)) THEN total = total + 1
+        IF ISNUM(sink$ + "x") THEN total = total + 1
+        IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
+    NEXT i
 ELSE
     FOR i = 1 TO passes
         total = total + i * 0.5
