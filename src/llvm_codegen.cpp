@@ -12166,7 +12166,11 @@ void LLVMCodegen::register_udt_fields(const Stmt& stmt) {
         std::string nested = (mem.type == VarType::OBJECT) ? mem.type_name : std::string();
         // AS MAP parses to OBJECT without a type name.
         bool is_map = mem.type == VarType::OBJECT && mem.type_name.empty();
-        fields.push_back({ mem.name, is_str, nested, is_map, mem.type == VarType::BOOLEAN });
+        bool is_plain = mem.type == VarType::BOOLEAN || mem.type == VarType::BYTE ||
+            mem.type == VarType::INT16 || mem.type == VarType::INT32 || mem.type == VarType::INT64 ||
+            mem.type == VarType::FLOAT16 || mem.type == VarType::FLOAT32 || mem.type == VarType::FLOAT64 ||
+            (mem.type == VarType::STRING && mem.type_name != "DATE");
+        fields.push_back({ mem.name, is_str, nested, is_map, mem.type == VarType::BOOLEAN, is_plain });
     }
     udt_types[stmt.func_name] = fields;
 }
@@ -19204,7 +19208,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             VarInfo* v = lookup_var(arg.str_val);
             may_be_handle = (v && v->tag == JD_TAG_VM_HANDLE);
         } else if (arg.kind == ExprKind::CALL) {
-            may_be_handle = true;
+            may_be_handle = upper == "ISNONE" || upper == "ISNULL";
         }
         if (may_be_handle) {
             TypedValue av = codegen_expr(arg);
@@ -19244,14 +19248,53 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                   std::transform(u.begin(), u.end(), u.begin(), ::toupper);
                   return u == "IIF"; }();
         bool none_test = upper == "ISNONE" || upper == "ISNULL";
-        if ((!none_test && (runtime_var || elem_read || iif_call)) || (none_test && runtime_var)) {
+        // Any other computed argument (an operator, a call, a member, `??`)
+        // is generated once and answers by the tag of its value.
+        bool computed = arg.kind == ExprKind::BINARY || arg.kind == ExprKind::UNARY ||
+            arg.kind == ExprKind::CALL || arg.kind == ExprKind::MEMBER_ACCESS ||
+            arg.kind == ExprKind::PIPE_EXPR ||
+            (arg.kind == ExprKind::VARIABLE && arg.str_val.find('.') != std::string::npos &&
+             !lookup_var(arg.str_val));
+        if (computed && !expr_udt_type(arg).empty()) computed = false;
+        // A member of a TYPE instance only when declared as a plain kind: a
+        // map or date member reads back in an f64 or string slot.
+        if (computed && arg.kind == ExprKind::MEMBER_ACCESS && arg.left) {
+            std::string owner = expr_udt_type(*arg.left);
+            const UDTField* f = owner.empty() ? nullptr : udt_field(owner, arg.str_val);
+            if (!owner.empty() && !(f && f->is_plain)) computed = false;
+        }
+        if (computed && arg.kind == ExprKind::VARIABLE) {
+            std::string root = arg.str_val.substr(0, arg.str_val.find('.'));
+            if (var_udt_type.count(root)) {
+                std::string cur = var_udt_type[root];
+                std::string rest = arg.str_val.substr(root.size() + 1);
+                for (size_t dp; (dp = rest.find('.')) != std::string::npos; ) {
+                    const UDTField* f = udt_field(cur, rest.substr(0, dp));
+                    if (!f || f->udt_type.empty()) break;
+                    cur = f->udt_type;
+                    rest = rest.substr(dp + 1);
+                }
+                const UDTField* f = udt_field(cur, rest);
+                if (!(f && f->is_plain)) computed = false;
+            }
+        }
+        if ((!none_test && (runtime_var || elem_read || iif_call || computed)) || (none_test && runtime_var)) {
             {
                 TypedValue av;
                 {
                     ScopedLeafTag _lt(this, elem_read ? JD_TAG_RUNTIME : -1);
                     av = codegen_expr(arg);
                 }
-                if ((elem_read || iif_call) && av.tag != JD_TAG_RUNTIME) {
+                if ((elem_read || iif_call || computed) && av.tag != JD_TAG_RUNTIME) {
+                    // A FUNC that returned nothing answers the NaN sentinel,
+                    // which TYPEOF reports as NONE.
+                    if (upper == "ISNUM" && jd_is_f64_tag(av.tag) && arg.kind == ExprKind::CALL &&
+                        user_functions.count(arg.func_name) &&
+                        LLVMGetTypeKind(LLVMTypeOf(av.val)) == LLVMDoubleTypeKind) {
+                        LLVMValueRef ord = LLVMBuildFCmp(builder, LLVMRealORD, av.val, av.val, "isnum_ord");
+                        return { LLVMBuildZExt(builder, ord, i64_type, "ext"), JD_TAG_BOOL };
+                    }
+                    drop_fresh_temp(arg, av);
                     bool hit = false;
                     if (upper == "ISNUM") hit = av.tag == JD_TAG_I64 || jd_is_f64_tag(av.tag);
                     else if (upper == "ISSTR") hit = av.tag == JD_TAG_STR;

@@ -1,0 +1,300 @@
+' ISNUM, ISSTR, ISARR, ISMAP and ISBOOL answer by the kind of the value the
+' argument has when the program runs, whatever form the argument is written
+' in: a calculation, a builtin's answer, a FUNC's answer, ??, a member of a
+' TYPE instance. Compiled and interpreted answer the same.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+CONST LIMIT = 10
+
+ENUM Shade
+    Red
+    Green
+    Blue
+ENDENUM
+
+TYPE Pt
+    x AS INTEGER
+    y AS DOUBLE
+    tag AS STRING
+    ok AS BOOLEAN
+ENDTYPE
+
+DIM n AS INTEGER = 4
+DIM d AS DOUBLE = 2.5
+DIM s AS STRING = "word"
+DIM f AS BOOLEAN = FALSE
+DIM a AS ARRAY = [1, 2, 3]
+DIM words AS ARRAY = ["alpha", "beta"]
+DIM m AS MAP = {"k": 1, "t": "text", "arr": [1, 2]}
+DIM rec AS MAP = {"email": "x@y.z"}
+DIM cells AS ARRAY = [7, 8.5, 9]
+DIM fields AS MAP = {"num": 3, "txt": "abc", "list": [4, 5]}
+
+FUNC Twice(v AS INTEGER) AS INTEGER
+    RETURN v * 2
+ENDFUNC
+
+FUNC Name$(v AS INTEGER)
+    RETURN "n" + STR$(v)
+ENDFUNC
+
+FUNC Record() AS MAP
+    RETURN {"id": 1}
+ENDFUNC
+
+FUNC Pair()
+    RETURN [1, 2]
+ENDFUNC
+
+FUNC Loose(v)
+    RETURN v
+ENDFUNC
+
+DIM bumps AS INTEGER = 0
+FUNC Bump() AS INTEGER
+    bumps = bumps + 1
+    RETURN bumps
+ENDFUNC
+
+DIM noisyCalls AS INTEGER = 0
+FUNC Noisy$()
+    noisyCalls = noisyCalls + 1
+    RETURN "noise"
+ENDFUNC
+
+' --- 0. forms that work today and must keep working ---
+DIM u = 7
+Check(ISNUM(42), "ISNUM(42) is TRUE")
+Check(ISSTR("hi"), "ISSTR(""hi"") is TRUE")
+Check(ISARR([1, 2]), "ISARR([1, 2]) is TRUE")
+Check(ISMAP({"a": 1}), "ISMAP({""a"": 1}) is TRUE")
+Check(ISBOOL(TRUE), "ISBOOL(TRUE) is TRUE")
+Check(NOT ISNUM(TRUE), "ISNUM(TRUE) is FALSE: a truth value is not a number")
+Check(ISNUM(n), "ISNUM(n) for an INTEGER variable is TRUE")
+Check(ISNUM(u), "ISNUM(u) for an untyped variable holding 7 is TRUE")
+Check(ISNUM(LIMIT), "ISNUM(LIMIT) for a CONST is TRUE")
+Check(ISNUM(Shade.Green), "ISNUM(Shade.Green) for an ENUM member is TRUE")
+Check(ISNUM(a[1]), "ISNUM(a[1]) for an array cell is TRUE")
+Check(ISSTR(words[1]), "ISSTR(words[1]) for an array cell is TRUE")
+Check(ISNUM(m{"k"}), "ISNUM(m{""k""}) for a map field is TRUE")
+Check(ISSTR(rec{"email"}), "ISSTR(rec{""email""}) for a map field is TRUE")
+Check(ISNUM(IIF(n > 1, 1, 2)), "ISNUM(IIF(n > 1, 1, 2)) is TRUE")
+Check(ISNUM((n)), "ISNUM((n)) in parentheses is TRUE")
+Check(ISMAP(MAP.FROM("{}")), "ISMAP(MAP.FROM(""{}"")) is TRUE")
+Check(ISMAP(JSON.PARSE("{}")), "ISMAP(JSON.PARSE(""{}"")) is TRUE")
+
+' --- 1. arithmetic and unary minus on numbers ---
+Check(ISNUM(n + 1), "ISNUM(n + 1) is TRUE")
+Check(ISNUM(d * 2), "ISNUM(d * 2) is TRUE")
+Check(ISNUM(-n), "ISNUM(-n) is TRUE")
+Check(ISNUM(n MOD 3), "ISNUM(n MOD 3) is TRUE")
+Check(ISNUM(n / 3), "ISNUM(n / 3) is TRUE")
+Check(ISNUM(n ^ 2), "ISNUM(n ^ 2) is TRUE")
+Check(ISNUM(LIMIT + 1), "ISNUM(LIMIT + 1) with a CONST is TRUE")
+Check(ISNUM(Shade.Blue + 1), "ISNUM(Shade.Blue + 1) with an ENUM member is TRUE")
+Check(ISNUM(a[0] + 1), "ISNUM(a[0] + 1) with an array cell as operand is TRUE")
+Check(ISNUM(a[LEN(a) - 1] * 2), "ISNUM(a[last] * 2) with the last array cell is TRUE")
+Check(ISNUM(m{"k"} + 1), "ISNUM(m{""k""} + 1) with a map field as operand is TRUE")
+Check(ISNUM(2 + 3), "ISNUM(2 + 3) of two literals is TRUE")
+Check(ISNUM(0 * n), "ISNUM(0 * n) whose answer is zero is TRUE")
+Check(ISNUM(n - n), "ISNUM(n - n) whose answer is zero is TRUE")
+Check(ISNUM(Twice(n) + 1), "ISNUM(Twice(n) + 1) with a FUNC's answer as operand is TRUE")
+Check(ISNUM(cells[1] - 0.5), "ISNUM(cells[1] - 0.5) with a DOUBLE cell is TRUE")
+Check(ISNUM(fields{"num"} * fields{"num"}), "ISNUM(fields{""num""} * fields{""num""}) is TRUE")
+Check(ISNUM(u + 1), "ISNUM(u + 1) with an untyped variable is TRUE")
+Check(NOT ISSTR(n + 1), "ISSTR(n + 1) is FALSE")
+Check(NOT ISARR(n + 1), "ISARR(n + 1) is FALSE")
+Check(NOT ISMAP(n + 1), "ISMAP(n + 1) is FALSE")
+Check(NOT ISBOOL(n + 1), "ISBOOL(n + 1) is FALSE")
+Check(NOT ISSTR(-d), "ISSTR(-d) is FALSE")
+
+' --- 2. text concatenation ---
+Check(ISSTR(s + "x"), "ISSTR(s + ""x"") is TRUE")
+Check(ISSTR(words[0] + "x"), "ISSTR(words[0] + ""x"") is TRUE")
+Check(ISSTR(words[LEN(words) - 1] + "x"), "ISSTR(words[last] + ""x"") with the last cell is TRUE")
+Check(ISSTR(m{"t"} + "x"), "ISSTR(m{""t""} + ""x"") where the field holds text is TRUE")
+Check(ISSTR("" + n), "ISSTR("""" + n) is TRUE")
+Check(ISSTR("" + ""), "ISSTR("""" + """") of two empty texts is TRUE")
+Check(ISSTR("a" + "b"), "ISSTR(""a"" + ""b"") of two literals is TRUE")
+Check(ISSTR(Name$(n) + "!"), "ISSTR(Name$(n) + ""!"") with a FUNC's answer is TRUE")
+Check(ISSTR(fields{"txt"} + s), "ISSTR(fields{""txt""} + s) is TRUE")
+Check(NOT ISNUM(s + "x"), "ISNUM(s + ""x"") is FALSE")
+Check(NOT ISARR(s + "x"), "ISARR(s + ""x"") is FALSE")
+Check(NOT ISBOOL(s + "x"), "ISBOOL(s + ""x"") is FALSE")
+Check(NOT ISMAP(s + "x"), "ISMAP(s + ""x"") is FALSE")
+
+' --- 3. element-wise arithmetic on an array ---
+Check(ISARR(a + 1), "ISARR(a + 1) is TRUE")
+Check(ISARR(a * 2), "ISARR(a * 2) is TRUE")
+Check(ISARR(-a), "ISARR(-a) is TRUE")
+Check(ISARR(words + "z"), "ISARR(words + ""z"") is TRUE")
+Check(ISARR(m{"arr"} + 1), "ISARR(m{""arr""} + 1) where the field holds an array is TRUE")
+Check(ISARR([5] + 1), "ISARR([5] + 1) of a one-element array is TRUE")
+Check(ISARR([1, 2] * 3), "ISARR([1, 2] * 3) of a literal array is TRUE")
+Check(ISARR(Pair() + 1), "ISARR(Pair() + 1) with a FUNC's answer is TRUE")
+Check(ISARR(fields{"list"} - 1), "ISARR(fields{""list""} - 1) is TRUE")
+Check(NOT ISNUM(a + 1), "ISNUM(a + 1) is FALSE")
+Check(NOT ISSTR(words + "z"), "ISSTR(words + ""z"") is FALSE")
+Check(NOT ISMAP(a + 1), "ISMAP(a + 1) is FALSE")
+Check(NOT ISBOOL(a * 2), "ISBOOL(a * 2) is FALSE")
+
+' --- 4. a builtin call ---
+Check(ISNUM(LEN(s)), "ISNUM(LEN(s)) is TRUE")
+Check(ISNUM(LEN("")), "ISNUM(LEN("""")) of an empty text is TRUE")
+Check(ISNUM(ABS(d)), "ISNUM(ABS(d)) is TRUE")
+Check(ISNUM(SUM(a)), "ISNUM(SUM(a)) is TRUE")
+Check(ISNUM(VAL("3")), "ISNUM(VAL(""3"")) is TRUE")
+Check(ISNUM(MATH.PI), "ISNUM(MATH.PI) is TRUE")
+Check(ISNUM(ABS(cells[2])), "ISNUM(ABS(cells[2])) with an array cell is TRUE")
+Check(ISNUM(LEN(fields{"txt"})), "ISNUM(LEN(fields{""txt""})) with a map field is TRUE")
+Check(ISSTR(UCASE$(s)), "ISSTR(UCASE$(s)) is TRUE")
+Check(ISSTR(STR$(n)), "ISSTR(STR$(n)) is TRUE")
+Check(ISSTR(MID$(s, 0, 1)), "ISSTR(MID$(s, 0, 1)) is TRUE")
+Check(ISSTR(UCASE$("")), "ISSTR(UCASE$("""")) of an empty text is TRUE")
+Check(ISARR(IOTA(3)), "ISARR(IOTA(3)) is TRUE")
+Check(ISARR(IOTA(1)), "ISARR(IOTA(1)) of one element is TRUE")
+Check(ISARR(SORT(a)), "ISARR(SORT(a)) is TRUE")
+Check(ISARR(MAP.KEYS(m)), "ISARR(MAP.KEYS(m)) is TRUE")
+Check(ISARR(SPLIT("a,b", ",")), "ISARR(SPLIT(""a,b"", "","")) is TRUE")
+Check(ISBOOL(MAP.EXISTS(m, "k")), "ISBOOL(MAP.EXISTS(m, ""k"")) is TRUE")
+Check(ISBOOL(MAP.EXISTS(m, "nope")), "ISBOOL(MAP.EXISTS(m, ""nope"")) for an absent key is TRUE")
+Check(ISBOOL(ISNUM(n)), "ISBOOL(ISNUM(n)) is TRUE")
+Check(NOT ISNUM(MAP.EXISTS(m, "k")), "ISNUM(MAP.EXISTS(m, ""k"")) is FALSE: a truth value is not a number")
+Check(NOT ISNUM(UCASE$(s)), "ISNUM(UCASE$(s)) is FALSE")
+Check(NOT ISSTR(LEN(s)), "ISSTR(LEN(s)) is FALSE")
+Check(NOT ISARR(SUM(a)), "ISARR(SUM(a)) is FALSE")
+Check(NOT ISNUM(IOTA(3)), "ISNUM(IOTA(3)) is FALSE")
+Check(NOT ISMAP(MAP.KEYS(m)), "ISMAP(MAP.KEYS(m)) is FALSE")
+
+' --- 5. a call of a FUNC of the program ---
+Check(ISNUM(Twice(n)), "ISNUM(Twice(n)) with a declared INTEGER answer is TRUE")
+Check(ISNUM(Twice(0)), "ISNUM(Twice(0)) whose answer is zero is TRUE")
+Check(ISNUM(Twice(a[2])), "ISNUM(Twice(a[2])) with an array cell argument is TRUE")
+Check(ISSTR(Name$(n)), "ISSTR(Name$(n)) is TRUE")
+Check(ISMAP(Record()), "ISMAP(Record()) with a declared MAP answer is TRUE")
+Check(ISARR(Pair()), "ISARR(Pair()) without a declared answer is TRUE")
+Check(ISNUM(Loose(3)), "ISNUM(Loose(3)) is TRUE")
+Check(ISSTR(Loose("a")), "ISSTR(Loose(""a"")) is TRUE")
+Check(ISARR(Loose(a)), "ISARR(Loose(a)) is TRUE")
+Check(ISBOOL(Loose(TRUE)), "ISBOOL(Loose(TRUE)) is TRUE")
+Check(ISMAP(Loose(m)), "ISMAP(Loose(m)) is TRUE")
+Check(ISNUM(Loose(n + 1)), "ISNUM(Loose(n + 1)) is TRUE")
+Check(ISNUM(Loose(fields{"num"})), "ISNUM(Loose(fields{""num""})) is TRUE")
+Check(ISSTR(Loose(words[1])), "ISSTR(Loose(words[1])) is TRUE")
+Check(NOT ISNUM(Loose("a")), "ISNUM(Loose(""a"")) is FALSE")
+Check(NOT ISMAP(Pair()), "ISMAP(Pair()) is FALSE")
+Check(NOT ISSTR(Twice(n)), "ISSTR(Twice(n)) is FALSE")
+Check(NOT ISARR(Record()), "ISARR(Record()) is FALSE")
+Check(NOT ISNUM(Name$(n)), "ISNUM(Name$(n)) is FALSE")
+Check(NOT ISNUM(Loose(TRUE)), "ISNUM(Loose(TRUE)) is FALSE: a truth value is not a number")
+Check(NOT ISBOOL(Loose(3)), "ISBOOL(Loose(3)) is FALSE")
+
+' --- 6. ?? ---
+Check(ISNUM(m{"nope"} ?? 5), "ISNUM(m{""nope""} ?? 5) for an absent key is TRUE")
+Check(ISSTR(m{"nope"} ?? "d"), "ISSTR(m{""nope""} ?? ""d"") for an absent key is TRUE")
+Check(ISNUM(m{"k"} ?? "d"), "ISNUM(m{""k""} ?? ""d"") for a present number is TRUE")
+Check(NOT ISSTR(m{"nope"} ?? 5), "ISSTR(m{""nope""} ?? 5) is FALSE")
+Check(NOT ISNUM(m{"nope"} ?? "d"), "ISNUM(m{""nope""} ?? ""d"") is FALSE")
+
+' --- 7. inside a FUNC or SUB ---
+FUNC Inspect(n AS INTEGER, s AS STRING, a AS ARRAY, m AS MAP, u) AS INTEGER
+    DIM misses AS INTEGER = 0
+    DIM local AS INTEGER = n + 1
+    IF NOT ISNUM(n * 2) THEN misses = misses + 1
+    IF NOT ISSTR(s + "!") THEN misses = misses + 1
+    IF NOT ISARR(a * 2) THEN misses = misses + 1
+    IF NOT ISNUM(LEN(a)) THEN misses = misses + 1
+    IF NOT ISNUM(u + 1) THEN misses = misses + 1
+    IF NOT ISNUM(m{"k"} + 1) THEN misses = misses + 1
+    IF NOT ISNUM(local - 1) THEN misses = misses + 1
+    IF NOT ISNUM(a[LEN(a) - 1] + 1) THEN misses = misses + 1
+    IF NOT ISNUM(Twice(n)) THEN misses = misses + 1
+    IF NOT ISARR(Loose(a)) THEN misses = misses + 1
+    IF ISNUM(s + "!") THEN misses = misses + 1
+    IF ISSTR(n * 2) THEN misses = misses + 1
+    IF ISNUM(a * 2) THEN misses = misses + 1
+    RETURN misses
+ENDFUNC
+
+DIM subMisses AS INTEGER = -1
+SUB InspectSub(n AS INTEGER, s AS STRING, a AS ARRAY, m AS MAP, u)
+    subMisses = 0
+    IF NOT ISNUM(n * 2) THEN subMisses = subMisses + 1
+    IF NOT ISSTR(s + "!") THEN subMisses = subMisses + 1
+    IF NOT ISARR(a * 2) THEN subMisses = subMisses + 1
+    IF NOT ISNUM(LEN(a)) THEN subMisses = subMisses + 1
+    IF NOT ISNUM(u + 1) THEN subMisses = subMisses + 1
+    IF NOT ISNUM(m{"k"} + 1) THEN subMisses = subMisses + 1
+ENDSUB
+
+FUNC NumOfSum(v AS INTEGER) AS BOOLEAN
+    RETURN ISNUM(v + 1)
+ENDFUNC
+
+FUNC TextOfJoin(t AS STRING) AS BOOLEAN
+    RETURN ISSTR(t + "x")
+ENDFUNC
+
+Check(Inspect(1, "s", [1, 2, 3], {"k": 1}, 7) = 0, "inside a FUNC every test on a parameter's calculation answers as its kind")
+InspectSub(1, "s", [1, 2, 3], {"k": 1}, 7)
+Check(subMisses = 0, "inside a SUB every test on a parameter's calculation answers as its kind")
+Check(NumOfSum(n), "a FUNC answering ISNUM(v + 1) for an INTEGER parameter answers TRUE")
+Check(TextOfJoin(s), "a FUNC answering ISSTR(t + ""x"") for a STRING parameter answers TRUE")
+
+' --- 8. a member of a TYPE instance of a simple kind ---
+DIM q AS Pt
+q.x = 3
+q.y = 1.5
+q.tag = "seven"
+q.ok = TRUE
+Check(ISNUM(q.x), "ISNUM(q.x) for an INTEGER member is TRUE")
+Check(ISNUM(q.y), "ISNUM(q.y) for a DOUBLE member is TRUE")
+Check(ISSTR(q.tag), "ISSTR(q.tag) for a STRING member is TRUE")
+Check(ISBOOL(q.ok), "ISBOOL(q.ok) for a BOOLEAN member is TRUE")
+Check(NOT ISNUM(q.tag), "ISNUM(q.tag) is FALSE")
+Check(NOT ISSTR(q.x), "ISSTR(q.x) is FALSE")
+Check(NOT ISNUM(q.ok), "ISNUM(q.ok) is FALSE: a truth value is not a number")
+Check(ISNUM(q.x + 1), "ISNUM(q.x + 1) is TRUE")
+Check(ISSTR(q.tag + "!"), "ISSTR(q.tag + ""!"") is TRUE")
+
+' --- 9. the answer is a truth value ---
+Check(TYPEOF(ISNUM(n + 1)) = "BOOLEAN", "TYPEOF(ISNUM(n + 1)) is BOOLEAN")
+Check(TYPEOF(ISSTR(s + "x")) = "BOOLEAN", "TYPEOF(ISSTR(s + ""x"")) is BOOLEAN")
+Check(STR$(ISNUM(n + 1)) = "TRUE", "ISNUM(n + 1) prints as TRUE")
+Check(STR$(ISNUM(s + "x")) = "FALSE", "ISNUM(s + ""x"") prints as FALSE")
+Check(STR$(ISARR(a + 1)) = "TRUE", "ISARR(a + 1) prints as TRUE")
+DIM held AS BOOLEAN = ISNUM(n + 1)
+Check(held, "ISNUM(n + 1) stored in a BOOLEAN is TRUE")
+
+' --- 10. an argument with a side effect runs exactly once per test ---
+bumps = 0
+Check(ISNUM(Bump()), "ISNUM(Bump()) is TRUE")
+Check(bumps = 1, "ISNUM(Bump()) runs Bump exactly once")
+bumps = 0
+Check(ISNUM(Bump() + 1), "ISNUM(Bump() + 1) is TRUE")
+Check(bumps = 1, "ISNUM(Bump() + 1) runs Bump exactly once")
+bumps = 0
+Check(NOT ISSTR(Bump()), "ISSTR(Bump()) is FALSE")
+Check(bumps = 1, "ISSTR(Bump()) runs Bump exactly once")
+noisyCalls = 0
+Check(ISSTR(Noisy$()), "ISSTR(Noisy$()) is TRUE")
+Check(noisyCalls = 1, "ISSTR(Noisy$()) runs Noisy$ exactly once")
+noisyCalls = 0
+Check(ISSTR(Noisy$() + "x"), "ISSTR(Noisy$() + ""x"") is TRUE")
+Check(noisyCalls = 1, "ISSTR(Noisy$() + ""x"") runs Noisy$ exactly once")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
