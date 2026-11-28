@@ -1,0 +1,272 @@
+' A TYPE member declared AS MAP, read by its dotted name, is the map the
+' member holds: PRINT, STR$, TYPEOF, LEN, JSON.STRINGIFY$ and an untyped DIM
+' all see the map, on both backends, whatever form the owner is written in.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+TYPE Actor
+    Name AS STRING
+    Position AS MAP
+    Alive AS BOOLEAN
+    FUNC PosText() AS STRING
+        RETURN STR$(THIS.Position)
+    ENDFUNC
+    FUNC PosKind() AS STRING
+        RETURN TYPEOF(THIS.Position)
+    ENDFUNC
+    FUNC PosCount() AS INTEGER
+        RETURN LEN(THIS.Position)
+    ENDFUNC
+ENDTYPE
+
+TYPE Team
+    Lead AS Actor
+    Size AS INTEGER
+ENDTYPE
+
+DIM full$ = "{""x"": 50, ""y"": 60}"
+DIM fullJson$ = "{""x"":50,""y"":60}"
+
+FUNC MakePos() AS MAP
+    RETURN {"x": 50, "y": 60}
+ENDFUNC
+
+FUNC KeyCount(m AS MAP) AS INTEGER
+    RETURN MAP.SIZE(m)
+ENDFUNC
+
+FUNC XOf(m AS MAP) AS INTEGER
+    RETURN m{"x"}
+ENDFUNC
+
+FUNC ParamText(a AS Actor) AS STRING
+    RETURN STR$(a.Position)
+ENDFUNC
+
+FUNC ParamKind(a AS Actor) AS STRING
+    RETURN TYPEOF(a.Position)
+ENDFUNC
+
+FUNC ParamCount(a AS Actor) AS INTEGER
+    RETURN LEN(a.Position)
+ENDFUNC
+
+FUNC ParamJson(a AS Actor) AS STRING
+    RETURN JSON.STRINGIFY$(a.Position)
+ENDFUNC
+
+DIM shownText$ = ""
+SUB ShowIt(a AS Actor)
+    PRINT "param: "; a.Position
+    shownText$ = STR$(a.Position)
+ENDSUB
+
+FUNC LocalText() AS STRING
+    DIM a AS Actor
+    a.Position = {"k": 1}
+    PRINT "local: "; a.Position
+    RETURN STR$(a.Position)
+ENDFUNC
+
+FUNC LocalKind() AS STRING
+    DIM a AS Actor
+    a.Position = {"k": 1}
+    RETURN TYPEOF(a.Position)
+ENDFUNC
+
+FUNC LocalCount() AS INTEGER
+    DIM a AS Actor
+    a.Position = {"k": 1, "m": 2, "n": 3}
+    RETURN LEN(a.Position)
+ENDFUNC
+
+FUNC LocalCopyText() AS STRING
+    DIM a AS Actor
+    a.Position = {"k": 1}
+    DIM held = a.Position
+    RETURN STR$(held)
+ENDFUNC
+
+FUNC LocalNeverText() AS STRING
+    DIM a AS Actor
+    RETURN STR$(a.Position)
+ENDFUNC
+
+FUNC LocalNestedText() AS STRING
+    DIM tl AS Team
+    tl.Lead.Position = {"x": 1}
+    RETURN STR$(tl.Lead.Position)
+ENDFUNC
+
+DIM globalE AS Actor
+globalE.Position = {"x": 50, "y": 60}
+
+FUNC GlobalTextInside() AS STRING
+    RETURN STR$(globalE.Position)
+ENDFUNC
+
+FUNC GlobalCountInside() AS INTEGER
+    RETURN LEN(globalE.Position)
+ENDFUNC
+
+' ---- global instance, the map from a literal ----
+DIM e AS Actor
+e.Name = "Hero"
+e.Alive = TRUE
+e.Position = {"x": 50, "y": 60}
+
+PRINT e.Position
+PRINT "direct: "; e.Position
+Check(STR$(e.Position) = full$, "global instance: STR$(e.Position) is {""x"": 50, ""y"": 60}")
+Check(TYPEOF(e.Position) = "OBJECT", "global instance: TYPEOF(e.Position) is OBJECT")
+Check(LEN(e.Position) = 2, "global instance: LEN(e.Position) is the number of keys, 2")
+Check(JSON.STRINGIFY$(e.Position) = fullJson$, "global instance: JSON.STRINGIFY$(e.Position) is {""x"":50,""y"":60}")
+Check(STR$((e.Position)) = full$, "in parentheses: STR$((e.Position)) is the map's text")
+Check(TYPEOF((e.Position)) = "OBJECT", "in parentheses: TYPEOF((e.Position)) is OBJECT")
+PRINT (e.Position)
+
+DIM q = e.Position
+PRINT q
+Check(STR$(q) = full$, "DIM q = e.Position makes q hold the map: STR$(q) is its text")
+Check(TYPEOF(q) = "OBJECT", "DIM q = e.Position: TYPEOF(q) is OBJECT")
+Check(LEN(q) = 2, "DIM q = e.Position: LEN(q) is 2")
+
+DIM p AS MAP = e.Position
+Check(STR$(p) = full$, "DIM p AS MAP = e.Position makes p hold the map")
+Check(p{"y"} = 60, "DIM p AS MAP = e.Position: p{""y""} reads 60")
+
+Check(e.Position{"x"} = 50, "e.Position{""x""} reads 50")
+Check(e.Position{"y"} = 60, "e.Position{""y""} reads 60 (the last key)")
+Check(MAP.SIZE(e.Position) = 2, "MAP.SIZE(e.Position) is 2")
+DIM keyList AS ARRAY = MAP.KEYS(e.Position)
+Check(LEN(keyList) = 2, "MAP.KEYS(e.Position) has two keys")
+Check(keyList[0] + keyList[1] = "xy" OR keyList[0] + keyList[1] = "yx", "MAP.KEYS(e.Position) holds x and y")
+DIM valueList AS ARRAY = MAP.VALUES(e.Position)
+Check(LEN(valueList) = 2, "MAP.VALUES(e.Position) has two values")
+Check(valueList[0] + valueList[1] = 110, "MAP.VALUES(e.Position) holds 50 and 60")
+Check(MAP.EXISTS(e.Position, "x"), "MAP.EXISTS(e.Position, ""x"") is TRUE")
+Check(NOT MAP.EXISTS(e.Position, "z"), "MAP.EXISTS(e.Position, ""z"") is FALSE for an absent key")
+Check(KeyCount(e.Position) = 2, "e.Position handed to a parameter AS MAP: MAP.SIZE there is 2")
+Check(XOf(e.Position) = 50, "e.Position handed to a parameter AS MAP: m{""x""} there reads 50")
+
+' ---- the map arrives in other forms ----
+DIM srcMap AS MAP = {"x": 50, "y": 60}
+DIM fromVar AS Actor
+fromVar.Position = srcMap
+Check(STR$(fromVar.Position) = full$, "member assigned from a MAP variable: STR$ is the map's text")
+Check(TYPEOF(fromVar.Position) = "OBJECT", "member assigned from a MAP variable: TYPEOF is OBJECT")
+
+DIM fromExpr AS Actor
+DIM half AS INTEGER = 25
+fromExpr.Position = {"x": half * 2, "y": 60}
+Check(STR$(fromExpr.Position) = full$, "member assigned a literal with a calculated value: STR$ is the map's text")
+Check(LEN(fromExpr.Position) = 2, "member assigned a literal with a calculated value: LEN is 2")
+
+DIM fromCall AS Actor
+fromCall.Position = MakePos()
+Check(STR$(fromCall.Position) = full$, "member assigned a function's answer: STR$ is the map's text")
+Check(LEN(fromCall.Position) = 2, "member assigned a function's answer: LEN is 2")
+
+DIM mapCells[2] AS MAP
+mapCells[1] = {"x": 50, "y": 60}
+DIM fromCell AS Actor
+fromCell.Position = mapCells[1]
+Check(STR$(fromCell.Position) = full$, "member assigned an array cell holding a map: STR$ is the map's text")
+Check(TYPEOF(fromCell.Position) = "OBJECT", "member assigned an array cell holding a map: TYPEOF is OBJECT")
+
+DIM holder AS MAP
+holder{"pos"} = {"x": 50, "y": 60}
+DIM fromField AS Actor
+fromField.Position = holder{"pos"}
+Check(STR$(fromField.Position) = full$, "member assigned a map field holding a map: STR$ is the map's text")
+Check(LEN(fromField.Position) = 2, "member assigned a map field holding a map: LEN is 2")
+
+DIM oneKey AS Actor
+oneKey.Position = {"x": 7}
+Check(STR$(oneKey.Position) = "{""x"": 7}", "member holding a one-key map: STR$ is {""x"": 7}")
+Check(LEN(oneKey.Position) = 1, "member holding a one-key map: LEN is 1")
+
+' ---- never assigned ----
+DIM u AS Actor
+PRINT "empty: "; u.Position
+Check(STR$(u.Position) = "{}", "never assigned member: STR$(u.Position) is {}")
+Check(TYPEOF(u.Position) = "OBJECT", "never assigned member: TYPEOF(u.Position) is OBJECT")
+Check(LEN(u.Position) = 0, "never assigned member: LEN(u.Position) is 0")
+Check(LocalNeverText() = "{}", "never assigned member of an instance local to a FUNC: STR$ is {}")
+
+' ---- instance local to a SUB/FUNC ----
+Check(LocalText() = "{""k"": 1}", "instance local to a FUNC: STR$(a.Position) is {""k"": 1}")
+Check(LocalKind() = "OBJECT", "instance local to a FUNC: TYPEOF(a.Position) is OBJECT")
+Check(LocalCount() = 3, "instance local to a FUNC: LEN(a.Position) is 3")
+Check(LocalCopyText() = "{""k"": 1}", "instance local to a FUNC: DIM held = a.Position holds the map")
+Check(GlobalTextInside() = full$, "global instance read inside a FUNC: STR$ is the map's text")
+Check(GlobalCountInside() = 2, "global instance read inside a FUNC: LEN is 2")
+
+' ---- member of a nested instance ----
+DIM t AS Team
+t.Size = 4
+t.Lead.Name = "Boss"
+t.Lead.Position = {"x": 1}
+PRINT "nested: "; t.Lead.Position
+Check(STR$(t.Lead.Position) = "{""x"": 1}", "nested instance: STR$(t.Lead.Position) is {""x"": 1}")
+Check(TYPEOF(t.Lead.Position) = "OBJECT", "nested instance: TYPEOF(t.Lead.Position) is OBJECT")
+Check(LEN(t.Lead.Position) = 1, "nested instance: LEN(t.Lead.Position) is 1")
+Check(t.Lead.Position{"x"} = 1, "nested instance: t.Lead.Position{""x""} reads 1")
+Check(LocalNestedText() = "{""x"": 1}", "nested instance local to a FUNC: STR$ is {""x"": 1}")
+
+' ---- parameter declared as the type ----
+ShowIt(e)
+Check(shownText$ = full$, "parameter AS Actor inside a SUB: STR$(a.Position) is the map's text")
+Check(ParamText(e) = full$, "parameter AS Actor inside a FUNC: STR$(a.Position) is the map's text")
+Check(ParamKind(e) = "OBJECT", "parameter AS Actor: TYPEOF(a.Position) is OBJECT")
+Check(ParamCount(e) = 2, "parameter AS Actor: LEN(a.Position) is 2")
+Check(ParamJson(e) = fullJson$, "parameter AS Actor: JSON.STRINGIFY$(a.Position) is {""x"":50,""y"":60}")
+Check(ParamText(u) = "{}", "parameter AS Actor, never assigned member: STR$ is {}")
+
+' ---- instance assigned from another ----
+DIM g AS Actor
+g = e
+PRINT "copy: "; g.Position
+Check(STR$(g.Position) = full$, "instance assigned from another: STR$(g.Position) is the map's text")
+Check(TYPEOF(g.Position) = "OBJECT", "instance assigned from another: TYPEOF(g.Position) is OBJECT")
+Check(LEN(g.Position) = 2, "instance assigned from another: LEN(g.Position) is 2")
+Check(g.Position{"x"} = 50, "instance assigned from another: g.Position{""x""} reads 50")
+
+' ---- cell of an array of instances ----
+DIM crew[2] AS Actor
+crew[0].Position = {"x": 50, "y": 60}
+crew[1].Position = {"x": 1}
+Check(STR$(crew[0].Position) = full$, "array of instances: STR$(crew[0].Position) is the map's text")
+Check(STR$(crew[1].Position) = "{""x"": 1}", "array of instances, last cell: STR$(crew[1].Position) is {""x"": 1}")
+Check(TYPEOF(crew[0].Position) = "OBJECT", "array of instances: TYPEOF(crew[0].Position) is OBJECT")
+Check(LEN(crew[0].Position) = 2, "array of instances: LEN(crew[0].Position) is 2")
+
+' ---- inside a method ----
+Check(e.PosText() = full$, "inside a method: STR$(THIS.Position) is the map's text")
+Check(e.PosKind() = "OBJECT", "inside a method: TYPEOF(THIS.Position) is OBJECT")
+Check(e.PosCount() = 2, "inside a method: LEN(THIS.Position) is 2")
+Check(u.PosText() = "{}", "inside a method, never assigned member: STR$(THIS.Position) is {}")
+
+' ---- members of the other kinds are untouched ----
+Check(STR$(e.Name) = "Hero", "a STRING member: STR$(e.Name) is Hero")
+Check(e.Name = "Hero", "a STRING member reads its text")
+Check(STR$(t.Size) = "4", "an INTEGER member: STR$(t.Size) is 4")
+Check(t.Size + 1 = 5, "an INTEGER member reads its number")
+Check(STR$(e.Alive) = "TRUE", "a BOOLEAN member set TRUE: STR$ is TRUE")
+Check(STR$(u.Alive) = "FALSE", "a BOOLEAN member never set: STR$ is FALSE")
+Check(t.Lead.Name = "Boss", "a STRING member of a nested instance reads its text")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
