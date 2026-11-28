@@ -19498,12 +19498,17 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                     LLVMBuildBr(builder, bb_end);
                     LLVMBasicBlockRef vm_end = LLVMGetInsertBlock(builder);
 
+                    // ?{ into an absent base answers absent itself.
                     LLVMPositionBuilderAtEnd(builder, bb_oth);
+                    LLVMValueRef oth = LLVMConstInt(i64_type, 0, 0);
+                    if (arg.optional)
+                        oth = LLVMBuildZExt(builder, LLVMBuildICmp(builder, LLVMIntEQ, base.runtime_tag,
+                            LLVMConstInt(i32_type, JD_TAG_NONE, 0), "isn_bnone"), i64_type, "isn_o");
                     LLVMBuildBr(builder, bb_end);
 
                     LLVMPositionBuilderAtEnd(builder, bb_end);
                     LLVMValueRef phi = LLVMBuildPhi(builder, i64_type, "isn");
-                    LLVMValueRef vals[] = { nat, vm, LLVMConstInt(i64_type, 0, 0) };
+                    LLVMValueRef vals[] = { nat, vm, oth };
                     LLVMBasicBlockRef from[] = { nat_end, vm_end, bb_oth };
                     LLVMAddIncoming(phi, vals, from, 3);
                     return { phi, JD_TAG_BOOL };
@@ -19529,8 +19534,6 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         if (arg.kind == ExprKind::VARIABLE) {
             VarInfo* v = lookup_var(arg.str_val);
             may_be_handle = (v && v->tag == JD_TAG_VM_HANDLE);
-        } else if (arg.kind == ExprKind::CALL) {
-            may_be_handle = upper == "ISNONE" || upper == "ISNULL";
         }
         if (may_be_handle) {
             TypedValue av = codegen_expr(arg);
@@ -19600,7 +19603,18 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 if (!(f && f->is_plain)) computed = false;
             }
         }
-        if ((!none_test && (runtime_var || elem_read || iif_call || computed)) || (none_test && runtime_var)) {
+        // NONE has no slot of its own kind, so for ISNONE the value's tag
+        // decides even where it would mislead the other tests; the literal
+        // NONE answers a runtime-tagged value too.
+        if (none_test) {
+            std::string u = arg.kind == ExprKind::VARIABLE ? arg.str_val : std::string();
+            std::transform(u.begin(), u.end(), u.begin(), ::toupper);
+            bool none_lit = (u == "NONE" || u == "NULL" || u == "NOTHING") && !lookup_var(arg.str_val);
+            computed = arg.kind == ExprKind::BINARY || arg.kind == ExprKind::UNARY ||
+                arg.kind == ExprKind::CALL || arg.kind == ExprKind::MEMBER_ACCESS ||
+                arg.kind == ExprKind::PIPE_EXPR || none_lit;
+        }
+        if (runtime_var || elem_read || iif_call || computed) {
             {
                 TypedValue av;
                 {
@@ -19623,6 +19637,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                     else if (upper == "ISARR") hit = av.tag == JD_TAG_ARR;
                     else if (upper == "ISMAP") hit = av.tag == JD_TAG_NATIVE_MAP;
                     else if (upper == "ISBOOL") hit = av.tag == JD_TAG_BOOL;
+                    else hit = av.tag == JD_TAG_NONE;
                     if (av.tag != JD_TAG_VM_HANDLE)
                         return { LLVMConstInt(i64_type, hit ? 1 : 0, 0), JD_TAG_BOOL };
                     RuntimeFunc* fn = get_runtime_func("__jdrt_val_kind");
@@ -19632,7 +19647,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                         LLVMValueRef a[] = { rt, av.val };
                         LLVMValueRef kind = LLVMBuildCall2(builder, fn->fn_type, fn->fn, a, 2, "vkind");
                         int want = upper == "ISBOOL" ? kValKindBool : upper == "ISNUM" ? kValKindNumber :
-                                   upper == "ISSTR" ? kValKindString : upper == "ISARR" ? kValKindArray : kValKindMap;
+                                   upper == "ISSTR" ? kValKindString : upper == "ISARR" ? kValKindArray :
+                                   none_test ? kValKindNone : kValKindMap;
                         LLVMValueRef eq = LLVMBuildICmp(builder, LLVMIntEQ, kind,
                             LLVMConstInt(i32_type, want, 0), "vkind_eq");
                         return { LLVMBuildZExt(builder, eq, i64_type, "ext"), JD_TAG_BOOL };
