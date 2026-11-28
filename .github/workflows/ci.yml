@@ -236,6 +236,15 @@ jobs:
           export LD_LIBRARY_PATH="$PWD/build:${LD_LIBRARY_PATH:-}"
           ./build/jdbasic tools/diff_backends.jdb
 
+      # A compiled program that loses memory per call can be run out of it
+      # from outside. Every pattern of tests/leak/leak_patterns.jdb in both
+      # backends; red on a leak tests/leak/known_leaks.txt does not list.
+      # Fewer than the default 20000 passes read allocator noise as leaks.
+      - name: Leak patterns (interpreter and -c)
+        run: |
+          export LD_LIBRARY_PATH="$PWD/build:${LD_LIBRARY_PATH:-}"
+          bash tests/leak_check.sh
+
       # Every tracked test through both backends, compared per test against
       # tests/parity_baseline.linux.tsv: red when one got worse than recorded.
       - name: Parity sweep (interpreter vs -c)
