@@ -4905,14 +4905,24 @@ LLVMCodegen::StaticType LLVMCodegen::infer_expr_type(const Expr& e) const {
             if (const StaticType* g = global_type(e.str_val)) return *g;
             return make(K::UNKNOWN);
         }
-        case ExprKind::UNARY:
-            return e.right ? infer_expr_type(*e.right) : make(K::UNKNOWN);
+        case ExprKind::UNARY: {
+            if (!e.right) return make(K::UNKNOWN);
+            StaticType t = infer_expr_type(*e.right);
+            // Unary minus on a text answers the array of its characters.
+            if (e.op == TokenType::MINUS && t.kind == K::STRING) return make(K::ARRAY);
+            return t;
+        }
         case ExprKind::BINARY: {
             // Arithmetic / comparison / string-concat rules. Comparisons
             // yield BOOLEAN; concat with any string yields STRING; numeric
             // mixes promote to NUMBER; anything else → UNKNOWN.
             StaticType l = e.left  ? infer_expr_type(*e.left)  : make(K::UNKNOWN);
             StaticType r = e.right ? infer_expr_type(*e.right) : make(K::UNKNOWN);
+            // An array on a side is met element-wise and answers an array.
+            if ((l.kind == K::ARRAY || r.kind == K::ARRAY) &&
+                e.op != TokenType::ANDALSO && e.op != TokenType::ORELSE &&
+                e.op != TokenType::IN)
+                return make(K::ARRAY);
             switch (e.op) {
                 case TokenType::EQ: case TokenType::NE:
                 case TokenType::ASSIGN:   // BASIC `=` doubles as equality
@@ -8104,7 +8114,25 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         const StaticType* declared = global_type(stmt.var_name);
         if (declared && !declared->is_unknown()) {
             StaticType actual = infer_expr_type(*stmt.expr);
-            if (!actual.is_unknown() &&
+            // A text joined by + onto an operand whose kind is not known
+            // may be an array joined cell by cell, so it gives no verdict.
+            std::function<bool(const Expr&)> joins_unknown =
+                [&](const Expr& e) -> bool {
+                using K = StaticType::Kind;
+                if (e.kind == ExprKind::BINARY && e.op == TokenType::PLUS)
+                    return (e.left && joins_unknown(*e.left)) ||
+                           (e.right && joins_unknown(*e.right));
+                if (e.kind == ExprKind::VARIABLE) {
+                    VarInfo* v = lookup_var(e.str_val);
+                    return v && (v->tag == JD_TAG_ARR || v->tag == JD_TAG_RUNTIME);
+                }
+                K k = infer_expr_type(e).kind;
+                return k == K::UNKNOWN || k == K::ANY;
+            };
+            bool array_answer = declared->kind == StaticType::Kind::ARRAY &&
+                                actual.kind == StaticType::Kind::STRING &&
+                                joins_unknown(*stmt.expr);
+            if (!actual.is_unknown() && !array_answer &&
                 !types_compatible(actual, *declared)) {
                 report_error(stmt.source_file(), stmt.line,
                     "Type Mismatch in assignment to '" + stmt.var_name +
@@ -15644,6 +15672,25 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
                 LLVMBasicBlockRef arr_end = LLVMGetInsertBlock(builder);
 
                 LLVMPositionBuilderAtEnd(builder, bb_scal);
+                // A text met by + joins onto every cell.
+                LLVMValueRef t_res = nullptr;
+                LLVMBasicBlockRef text_end = nullptr;
+                if (arith_op == 0) {
+                    LLVMValueRef is_str = LLVMBuildICmp(builder, LLVMIntEQ, dyn_tv.runtime_tag,
+                        LLVMConstInt(i32_type, JD_TAG_STR, 0), "dynop_isstr");
+                    LLVMBasicBlockRef bb_text = LLVMAppendBasicBlock(current_fn, "dynop.text");
+                    LLVMBasicBlockRef bb_num  = LLVMAppendBasicBlock(current_fn, "dynop.num");
+                    LLVMBuildCondBr(builder, is_str, bb_text, bb_num);
+                    LLVMPositionBuilderAtEnd(builder, bb_text);
+                    LLVMValueRef sp = LLVMBuildIntToPtr(builder, dyn_tv.val, i8_ptr_type, "dynop_str");
+                    auto& cfn = runtime_funcs["__arr_str_concat"];
+                    LLVMValueRef cargs[] = { arr_tv.val, sp,
+                        LLVMConstInt(i32_type, arr_is_lhs ? 0 : 1, 0) };
+                    t_res = LLVMBuildCall2(builder, cfn.fn_type, cfn.fn, cargs, 3, "dynop_asc");
+                    LLVMBuildBr(builder, bb_join);
+                    text_end = LLVMGetInsertBlock(builder);
+                    LLVMPositionBuilderAtEnd(builder, bb_num);
+                }
                 // coerce_to on a runtime value emits its own blocks, so the
                 // one the builder ends in is what the phi must name.
                 LLVMValueRef s_val = coerce_to(dyn_tv, f64_type);
@@ -15665,9 +15712,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
 
                 LLVMPositionBuilderAtEnd(builder, bb_join);
                 LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "dynop");
-                LLVMValueRef vals[] = { a_res, s_res };
-                LLVMBasicBlockRef bbs[] = { arr_end, scal_end };
-                LLVMAddIncoming(phi, vals, bbs, 2);
+                LLVMValueRef vals[] = { a_res, s_res, t_res };
+                LLVMBasicBlockRef bbs[] = { arr_end, scal_end, text_end };
+                LLVMAddIncoming(phi, vals, bbs, t_res ? 3 : 2);
                 return { phi, JD_TAG_ARR };
             }
         }
