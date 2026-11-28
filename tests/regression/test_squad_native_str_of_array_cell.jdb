@@ -1,0 +1,301 @@
+' STR$(x) printed shows the same text as PRINT x for an array, wherever the
+' array comes from: a variable, a row of a matrix, a STACK row, a cell of an
+' AS ARRAY parameter, a map field, a cell of a mixed array. The array the
+' cell came from is not changed by the call.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' Ends the capture started before the PRINT and compares the one printed row.
+SUB Expect(expected$, label$)
+    DIM shown$ = OUTPUT.CAPTURE_END$()
+    shown$ = REPLACE$(shown$, CHR$(13), "")
+    shown$ = REPLACE$(shown$, CHR$(10), "")
+    IF shown$ <> expected$ THEN
+        PRINT "  printed: "; shown$
+    ENDIF
+    Check(shown$ = expected$, label$)
+ENDSUB
+
+FUNC PrintedOf$(x) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT x
+    DIM shown$ = OUTPUT.CAPTURE_END$()
+    shown$ = REPLACE$(shown$, CHR$(13), "")
+    RETURN REPLACE$(shown$, CHR$(10), "")
+ENDFUNC
+
+FUNC PrintedStrOf$(x) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(x)
+    DIM shown$ = OUTPUT.CAPTURE_END$()
+    shown$ = REPLACE$(shown$, CHR$(13), "")
+    RETURN REPLACE$(shown$, CHR$(10), "")
+ENDFUNC
+
+FUNC MakeStack() AS ARRAY
+    RETURN STACK(1, [10, 20, 30], [100, 200, 300])
+ENDFUNC
+
+FUNC RowIndex() AS INTEGER
+    RETURN 2
+ENDFUNC
+
+SUB PrintCells(g AS ARRAY)
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(g) - 1
+        OUTPUT.CAPTURE_BEGIN
+        PRINT STR$(g[i])
+        IF i = 0 THEN Expect("[1, 2]", "STR$ of the first cell of an AS ARRAY parameter in a SUB prints [1, 2]")
+        IF i = 1 THEN Expect("[3, 4]", "STR$ of the last cell of an AS ARRAY parameter in a SUB prints [3, 4]")
+    NEXT
+ENDSUB
+
+FUNC CellText$(g AS ARRAY, i AS INTEGER) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(g[i])
+    DIM shown$ = OUTPUT.CAPTURE_END$()
+    shown$ = REPLACE$(shown$, CHR$(13), "")
+    RETURN REPLACE$(shown$, CHR$(10), "")
+ENDFUNC
+
+FUNC JoinedCell(g AS ARRAY, i AS INTEGER)
+    RETURN "" + STR$(g[i])
+ENDFUNC
+
+FUNC LocalStackRow$() AS STRING
+    DIM local AS ARRAY = STACK(0, [5, 50], [6, 60])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(local[1])
+    DIM shown$ = OUTPUT.CAPTURE_END$()
+    shown$ = REPLACE$(shown$, CHR$(13), "")
+    RETURN REPLACE$(shown$, CHR$(10), "")
+ENDFUNC
+
+' --- 1. an array variable ---
+DIM v AS ARRAY = [10, 100]
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(v)
+Expect("[10, 100]", "STR$ of an array variable prints [10, 100]")
+DIM tv AS ARRAY = ["a", "b"]
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(tv)
+Expect("[a, b]", "STR$ of a text array variable prints [a, b] without quotes")
+DIM bv AS ARRAY = [TRUE, FALSE]
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(bv)
+Expect("[TRUE, FALSE]", "STR$ of a truth value array variable prints [TRUE, FALSE]")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$([10, 100])
+Expect("[10, 100]", "STR$ of an array literal prints [10, 100]")
+
+' --- 2. a row of a nested array literal held in a variable ---
+DIM lit AS ARRAY = [[1, 2], [3, 4]]
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(lit[0])
+Expect("[1, 2]", "STR$ of the first row of a nested literal prints [1, 2]")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(lit[1])
+Expect("[3, 4]", "STR$ of the last row of a nested literal prints [3, 4]")
+
+' --- 3. rows of RESHAPE and TRANSPOSE results ---
+DIM m AS ARRAY = RESHAPE([1, 2, 3, 4, 5, 6], [2, 3])
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(m[1])
+Expect("[4, 5, 6]", "STR$ of a row of a RESHAPE matrix prints [4, 5, 6]")
+DIM tm AS ARRAY = TRANSPOSE(m)
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(tm[1])
+Expect("[2, 5]", "STR$ of a row of a TRANSPOSE matrix prints [2, 5]")
+DIM d3 AS ARRAY = RESHAPE(IOTA(8), [2, 2, 2])
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(d3[1])
+Expect("[[5, 6], [7, 8]]", "STR$ of a row of a three-dimensional matrix prints [[5, 6], [7, 8]]")
+
+' --- 4. rows of a STACK result, along either axis ---
+DIM s AS ARRAY = STACK(1, [10, 20, 30], [100, 200, 300])
+DIM before_all$ = PrintedOf$(s)
+Check(before_all$ = "[[10, 100], [20, 200], [30, 300]]", "PRINT of the STACK matrix prints [[10, 100], [20, 200], [30, 300]]")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(s[0])
+Expect("[10, 100]", "STR$ of a STACK row with a literal index prints [10, 100]")
+DIM ri AS INTEGER = 1
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(s[ri])
+Expect("[20, 200]", "STR$ of a STACK row with a variable index prints [20, 200]")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(s[ri + 1])
+Expect("[30, 300]", "STR$ of the last STACK row with an expression index prints [30, 300]")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(s[RowIndex()])
+Expect("[30, 300]", "STR$ of a STACK row with a function call index prints [30, 300]")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$((s[0]))
+Expect("[10, 100]", "STR$ of a STACK row in brackets prints [10, 100]")
+DIM s0 AS ARRAY = STACK(0, [10, 100], [20, 200], [30, 300])
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(s0[0])
+Expect("[10, 100]", "STR$ of a row of a STACK along axis 0 prints [10, 100]")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(s0[ri])
+Expect("[20, 200]", "STR$ of a row of a STACK along axis 0 with a variable index prints [20, 200]")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(MakeStack()[1])
+Expect("[20, 200]", "STR$ of a row of a STACK returned by a FUNC prints [20, 200]")
+Check(PrintedStrOf$(s[0]) = PrintedOf$(s[0]), "STR$ of a STACK row passed to a FUNC prints as PRINT of the row")
+Check(LocalStackRow$() = "[6, 60]", "STR$ of a row of a STACK local to a FUNC prints [6, 60]")
+
+' --- 5. a row of the result of arithmetic on a matrix ---
+DIM a AS ARRAY = STACK(0, [1, 2], [3, 4])
+DIM b AS ARRAY = a + 0
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(b[0])
+Expect("[1, 2]", "STR$ of a row of A + 0 prints [1, 2]")
+DIM c AS ARRAY = m * 2
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(c[1])
+Expect("[8, 10, 12]", "STR$ of a row of a RESHAPE matrix times 2 prints [8, 10, 12]")
+
+' --- 6. a cell of an AS ARRAY parameter ---
+DIM pairs AS ARRAY = STACK(0, [1, 2], [3, 4])
+PrintCells(pairs)
+PrintCells(lit)
+Check(CellText$(pairs, 0) = "[1, 2]", "STR$ of a cell of an AS ARRAY parameter in a FUNC prints [1, 2]")
+Check(CellText$(pairs, 1) = "[3, 4]", "STR$ of the last cell of an AS ARRAY parameter in a FUNC prints [3, 4]")
+
+' --- 7. map fields ---
+DIM mp AS MAP = {"flat": [1, 2, 3], "rows": [[1, 2], [3, 4]]}
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(mp{"flat"})
+Expect("[1, 2, 3]", "STR$ of a map field holding an array prints [1, 2, 3]")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(mp{"rows"}[1])
+Expect("[3, 4]", "STR$ of a row of a nested array in a map field prints [3, 4]")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(mp{"rows"}[0])
+Expect("[1, 2]", "STR$ of the first row of a nested array in a map field prints [1, 2]")
+
+' --- 8. cells of a mixed array ---
+DIM mixed AS ARRAY = [[1, 2], ["a", "b"], 7, "x", TRUE]
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(mixed[0])
+Expect("[1, 2]", "STR$ of a number array cell of a mixed array prints [1, 2]")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(mixed[1])
+Expect("[a, b]", "STR$ of a text array cell of a mixed array prints [a, b]")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(mixed[2])
+Expect("7", "STR$ of a number cell of a mixed array prints 7")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(mixed[3])
+Expect("x", "STR$ of a text cell of a mixed array prints x")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(mixed[4])
+Expect("TRUE", "STR$ of the last cell, a truth value, of a mixed array prints TRUE")
+DIM mi AS INTEGER
+DIM mixedExpected AS ARRAY = ["[1, 2]", "[a, b]", "7", "x", "TRUE"]
+FOR mi = 0 TO LEN(mixed) - 1
+    Check(PrintedStrOf$(mixed[mi]) = mixedExpected[mi], "STR$ of mixed cell " + STR$(mi) + " with a loop index prints " + mixedExpected[mi])
+NEXT
+
+' --- 9. a cell holding an array put there by a variable ---
+DIM ap AS ARRAY = [7, 8]
+DIM bx AS ARRAY = [ap, ap]
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(bx[0])
+Expect("[7, 8]", "STR$ of a cell filled from an array variable prints [7, 8]")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(bx[1])
+Expect("[7, 8]", "STR$ of the last cell filled from an array variable prints [7, 8]")
+Check(PrintedOf$(ap) = "[7, 8]", "the array variable put into the cells still prints [7, 8]")
+
+' --- 10. rows of texts and of truth values ---
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(STACK(1, ["a", "b"], ["c", "d"])[1])
+Expect("[b, d]", "STR$ of a row of a STACK of texts prints [b, d]")
+DIM st AS ARRAY = STACK(1, ["a", "b"], ["c", "d"])
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(st[0])
+Expect("[a, c]", "STR$ of the first row of a STACK of texts in a variable prints [a, c]")
+DIM sb AS ARRAY = STACK(1, [TRUE, FALSE], [FALSE, TRUE])
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(sb[0])
+Expect("[TRUE, FALSE]", "STR$ of a row of a STACK of truth values prints [TRUE, FALSE]")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(sb[1])
+Expect("[FALSE, TRUE]", "STR$ of the last row of a STACK of truth values prints [FALSE, TRUE]")
+
+' --- 11. the result stored or used further ---
+DIM w AS STRING = STR$(s[2])
+OUTPUT.CAPTURE_BEGIN
+PRINT w
+Expect("[30, 300]", "STR$ of a STACK row stored in a STRING prints [30, 300]")
+OUTPUT.CAPTURE_BEGIN
+PRINT JoinedCell(pairs, 0)
+Expect("[1, 2]", "an empty text plus STR$ of a parameter cell returned from a FUNC prints [1, 2]")
+
+' --- edges ---
+DIM e AS ARRAY = [[], [1]]
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(e[0])
+Expect("[]", "STR$ of an empty array in a cell prints []")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(e[1])
+Expect("[1]", "STR$ of a one-element array in a cell prints [1]")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(s[0, 1])
+Expect("100", "STR$ of a single cell of a STACK matrix prints 100")
+
+DIM scalars AS ARRAY = [5, "t", FALSE, NONE]
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(scalars[0])
+Expect("5", "STR$ of a cell holding a number prints 5")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(scalars[1])
+Expect("t", "STR$ of a cell holding a text prints t")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(scalars[2])
+Expect("FALSE", "STR$ of a cell holding a truth value prints FALSE")
+Check(PrintedStrOf$(scalars[3]) = PrintedOf$(scalars[3]), "STR$ of a cell holding NONE prints as PRINT of that cell")
+
+' --- the array is not changed by the call ---
+DIM before_row$ = PrintedOf$(s[0])
+DIM before_cell AS DOUBLE = s[0, 1]
+DIM dropped$ AS STRING = ""
+DIM k AS INTEGER
+FOR k = 1 TO 5
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(s[0])
+    PRINT STR$(mixed[0])
+    dropped$ = OUTPUT.CAPTURE_END$()
+NEXT
+Check(PrintedOf$(s) = before_all$, "after STR$ of a row in a loop PRINT s prints what it printed before")
+Check(PrintedOf$(s[0]) = before_row$, "after STR$ of a row in a loop PRINT s[0] prints what it printed before")
+Check(PrintedOf$(s[0]) = "[10, 100]", "after STR$ of a row in a loop PRINT s[0] prints [10, 100]")
+Check(s[0, 1] = before_cell, "after STR$ of a row in a loop s[0, 1] answers what it answered before")
+Check(s[0, 1] = 100, "after STR$ of a row in a loop s[0, 1] answers 100")
+Check(PrintedOf$(mixed) = "[[1, 2], [a, b], 7, x, TRUE]", "after STR$ of a mixed cell in a loop the mixed array prints as before")
+Check(PrintedOf$(mp{"rows"}) = "[[1, 2], [3, 4]]", "after STR$ of a map field row the map field prints as before")
+Check(PrintedOf$(pairs) = "[[1, 2], [3, 4]]", "after STR$ of parameter cells the argument prints as before")
+
+DIM s2 AS ARRAY = STACK(0, [1, 2], [3, 4])
+DIM r1$ = PrintedStrOf$(s[1])
+DIM r2$ = PrintedStrOf$(s2[1])
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(s[0, 1])
+Expect("100", "after STR$ of a row of two STACK results STR$(s[0, 1]) prints 100")
+Check(r1$ = "[20, 200]" ANDALSO r2$ = "[3, 4]", "STR$ of a row of each of two STACK results prints that row")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

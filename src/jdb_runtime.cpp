@@ -1172,6 +1172,7 @@ double jdb_array_pop(JdbArray* arr) {
 }
 
 char* jdb_str(double val);
+char* jdb_str_bool(int64_t val);
 int64_t jdb_str_cmp(const char* a, const char* b);
 
 // POP returning a string-typed element (array flags indicate string storage).
@@ -5611,7 +5612,10 @@ JdbArray* jdb_array_str(JdbArray* arr) {
                 put_kind(r, i, encode_inner(jdb_array_str(decode_inner(arr->data[i]))), JD_TAG_ARR);
                 continue;
             }
+            // A truth value cell is tagged BOOL, or untagged in an array flagged bool.
+            bool is_b = k == JD_TAG_BOOL || (k == JD_TAG_F64 && (arr->flags & 4) && !arr_tagged(arr));
             char* s = k == JD_TAG_STR ? jdb_str_dup_binary(decode_str(arr->data[i]))
+                    : is_b ? jdb_str_bool(arr->data[i] != 0)
                     : kind_is_num(k) ? jdb_str(arr->data[i]) : _strdup("");
             put_kind(r, i, encode_str(s), JD_TAG_STR);
         }

@@ -2131,7 +2131,9 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                                 if (x.kind == ExprKind::CALL && !decls.count(x.func_name)) {
                                     std::string u = x.func_name;
                                     for (auto& c : u) c = (char)toupper((unsigned char)c);
-                                    if (builtin_reads_arrays(u) || u == "LEN")
+                                    // STR$ renders any kind the cell holds.
+                                    if (builtin_reads_arrays(u) || u == "LEN" || u == "STR$" ||
+                                        u == "STR" || u == "CSTR" || u == "TOSTR")
                                         for (auto& arg : x.args)
                                             if (arg && arg->kind == ExprKind::VARIABLE &&
                                                 arg->str_val == pname) return true;
@@ -17533,8 +17535,31 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             LLVMBasicBlockRef bb_n_end = LLVMGetInsertBlock(builder);
             LLVMBuildBr(builder, bb_j);
 
+            // An array or a map is rendered into a fresh text, so the
+            // container the cell came from stays intact. Any other kind
+            // (number, date, VM handle) goes through coerce_to.
             LLVMPositionBuilderAtEnd(builder, bb_v);
-            LLVMValueRef sv_o = coerce_to(av, i8_ptr_type);
+            LLVMValueRef is_a = LLVMBuildICmp(builder, LLVMIntEQ, av.runtime_tag,
+                LLVMConstInt(i32_type, JD_TAG_ARR, 0), "str_isarr");
+            LLVMValueRef is_m = LLVMBuildICmp(builder, LLVMIntEQ, av.runtime_tag,
+                LLVMConstInt(i32_type, JD_TAG_NATIVE_MAP, 0), "str_ismap");
+            LLVMBasicBlockRef bb_ct = LLVMAppendBasicBlock(current_fn, "str.container");
+            LLVMBasicBlockRef bb_x = LLVMAppendBasicBlock(current_fn, "str.scalar");
+            LLVMBasicBlockRef bb_vj = LLVMAppendBasicBlock(current_fn, "str.value_join");
+            LLVMBuildCondBr(builder, LLVMBuildOr(builder, is_a, is_m, "str_iscont"), bb_ct, bb_x);
+            LLVMPositionBuilderAtEnd(builder, bb_ct);
+            LLVMValueRef sv_c = runtime_to_text(av.val, av.runtime_tag);
+            LLVMBasicBlockRef bb_ct_end = LLVMGetInsertBlock(builder);
+            LLVMBuildBr(builder, bb_vj);
+            LLVMPositionBuilderAtEnd(builder, bb_x);
+            LLVMValueRef sv_x = coerce_to(av, i8_ptr_type);
+            LLVMBasicBlockRef bb_x_end = LLVMGetInsertBlock(builder);
+            LLVMBuildBr(builder, bb_vj);
+            LLVMPositionBuilderAtEnd(builder, bb_vj);
+            LLVMValueRef sv_o = LLVMBuildPhi(builder, i8_ptr_type, "str_val");
+            LLVMValueRef vv[] = { sv_c, sv_x };
+            LLVMBasicBlockRef vb[] = { bb_ct_end, bb_x_end };
+            LLVMAddIncoming(sv_o, vv, vb, 2);
             LLVMBasicBlockRef bb_o_end = LLVMGetInsertBlock(builder);
             LLVMBuildBr(builder, bb_j);
 
