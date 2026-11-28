@@ -1778,8 +1778,13 @@ array or a map (`grid[i] = row`, `PUSH(list, row)`, `m{"k"} = row`, a
 literal inside a literal), a builtin that does more than read its arguments,
 and the captures of a `LAMBDA USE(...)`. What a global variable lets go of
 waits for the end of a pass of a loop at the top level of the program, and
-so does what a parameter lets go of. A program with an `ASYNC FUNC` or an
-HTTP handler counts nothing, since another thread reads its containers.
+so does what a parameter lets go of. A program with an `ASYNC FUNC` counts
+nothing, since another thread reads its containers at the same time. An
+HTTP or `NODE.SERVE` handler counts like any FUNC: it runs only while the
+program waits, and what it made and nothing keeps is freed when it returns.
+What it lets go of that existed before the call waits, since the program
+may be in the middle of an expression over it, until the program reaches a
+loop pass at its top level or is parked in `HTTP.SERVER.WAIT` there.
 
 The strings in an array a runtime-library call answers are copies made for
 it, and they are freed with the array when the variable that holds it only

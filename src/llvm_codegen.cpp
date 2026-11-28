@@ -688,6 +688,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_rc_allow_guests",    "__rc_allow_guests", void_type, {}, -1);
     reg("jdb_rc_guest_enter",     "__rc_guest_enter", i64_type, {}, -1);
     reg("jdb_rc_guest_leave",     "__rc_guest_leave", void_type, {i64_type}, -1);
+    reg("jdb_rc_park",            "__rc_park", void_type, {i32_type}, -1);
     reg("jdrt_set_rc_guest_hooks", "__jdrt_set_rc_guest_hooks", void_type, {i8_ptr_type, i8_ptr_type}, -1);
     reg("jdb_rc_func_leave",      "__rc_func_leave", void_type, {}, -1);
     reg("jdb_recursion_reset_to", "__rec_reset",   void_type, {i64_type}, -1);
@@ -6568,9 +6569,27 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
         case StmtKind::RETURN:
             codegen_return(stmt);
             break;
-        case StmtKind::EXPR_STMT:
+        case StmtKind::EXPR_STMT: {
+            // Parked in HTTP.SERVER.WAIT the program is at a statement of its
+            // own, so a handler may free what the program let go of.
+            bool parks = false;
+            if (stmt.expr && stmt.expr->kind == ExprKind::CALL && rc_on) {
+                std::string u = stmt.expr->func_name;
+                std::transform(u.begin(), u.end(), u.begin(), ::toupper);
+                parks = u == "HTTP.SERVER.WAIT";
+            }
+            auto park = runtime_funcs.find("__rc_park");
+            if (parks && park != runtime_funcs.end()) {
+                LLVMValueRef on[] = { LLVMConstInt(i32_type, 1, 0) };
+                LLVMBuildCall2(builder, park->second.fn_type, park->second.fn, on, 1, "");
+            }
             if (stmt.expr) codegen_expr(*stmt.expr);
+            if (parks && park != runtime_funcs.end()) {
+                LLVMValueRef off[] = { LLVMConstInt(i32_type, 0, 0) };
+                LLVMBuildCall2(builder, park->second.fn_type, park->second.fn, off, 1, "");
+            }
             break;
+        }
         case StmtKind::SWITCH_STMT:
             codegen_switch(stmt);
             break;
