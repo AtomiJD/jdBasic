@@ -1,0 +1,315 @@
+' A member a TYPE declares as a whole-number kind (INTEGER, LONG, INT64, INT32,
+' INT16, BYTE) reads back as a whole number, the same as a variable declared
+' AS INTEGER: compiled with -c it can be copied into an INTEGER variable and
+' TYPEOF answers INT64, as the interpreter does.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' NONE = v is TRUE for any v, so a bare comparison would let a NONE pass.
+FUNC Same(got, want) AS BOOLEAN
+    RETURN TYPEOF(got) <> "NONE" ANDALSO got = want
+ENDFUNC
+
+TYPE Inner
+    n AS INTEGER
+ENDTYPE
+
+TYPE Item
+    qty AS INTEGER
+    price AS DOUBLE
+    label AS STRING
+    active AS BOOLEAN
+    extra AS MAP
+    stamp AS DATE
+    p AS Inner
+
+    FUNC QtyPlusOne() AS INTEGER
+        DIM t AS INTEGER
+        t = THIS.qty
+        RETURN t + 1
+    ENDFUNC
+
+    FUNC QtyKind() AS STRING
+        RETURN TYPEOF(THIS.qty)
+    ENDFUNC
+
+    SUB StoreQtyInto(target AS MAP)
+        DIM t AS INTEGER
+        t = THIS.qty * 2 - 1
+        target{"t"} = t
+    ENDSUB
+ENDTYPE
+
+TYPE Sized
+    a AS LONG
+    b AS INT64
+    c AS INT32
+    d AS INT16
+    e AS BYTE
+ENDTYPE
+
+FUNC Four() AS INTEGER
+    RETURN 4
+ENDFUNC
+
+FUNC ReadQty(it AS Item) AS INTEGER
+    DIM v AS INTEGER
+    v = it.qty
+    RETURN v
+ENDFUNC
+
+FUNC ReadQtyExpr(it AS Item) AS INTEGER
+    DIM v AS INTEGER
+    v = it.qty * 2 - 1
+    RETURN v
+ENDFUNC
+
+FUNC ReadQtyKind(it AS Item) AS STRING
+    RETURN TYPEOF(it.qty)
+ENDFUNC
+
+SUB ReadQtyIntoMap(it AS Item, target AS MAP)
+    DIM v AS INTEGER
+    v = it.qty + 1
+    target{"v"} = v
+ENDSUB
+
+FUNC MkItem(n AS INTEGER) AS Item
+    DIM made AS Item
+    made.qty = n
+    RETURN made
+ENDFUNC
+
+' The whole read happens inside this FUNC, on a local instance.
+FUNC LocalRead(n AS INTEGER) AS INTEGER
+    DIM local_it AS Item
+    DIM r AS INTEGER
+    local_it.qty = n
+    r = local_it.qty
+    r = r + local_it.qty MOD 3
+    RETURN r
+ENDFUNC
+
+FUNC StoreInFunc(it AS Item, n AS INTEGER) AS INTEGER
+    it.qty = n
+    RETURN it.qty
+ENDFUNC
+
+DIM one AS Item
+DIM y AS INTEGER
+DIM d AS DOUBLE
+DIM f AS DOUBLE
+
+' ---- form 1: a variable declared AS Item ----
+one.qty = 4
+y = one.qty
+Check(Same(y, 4), "form 1: y = one.qty for an INTEGER y gives the stored 4")
+y = one.qty + 1
+Check(Same(y, 5), "form 1: y = one.qty + 1 gives 5")
+y = one.qty * 2 - 1
+Check(Same(y, 7), "form 1: y = one.qty * 2 - 1 gives 7")
+y = one.qty MOD 3
+Check(Same(y, 1), "form 1: y = one.qty MOD 3 gives 1")
+y = -one.qty
+Check(Same(y, -4), "form 1: y = -one.qty gives -4")
+y = one.qty \ 3
+Check(Same(y, 1), "form 1: y = one.qty \ 3 gives 1")
+DIM dimRead AS INTEGER = one.qty
+Check(Same(dimRead, 4), "form 1: DIM x AS INTEGER = one.qty holds 4")
+DIM dimExpr AS INTEGER = one.qty * 2 - 1
+Check(Same(dimExpr, 7), "form 1: DIM x AS INTEGER = one.qty * 2 - 1 holds 7")
+Check(TYPEOF(one.qty) = "INT64", "form 1: TYPEOF(one.qty) is INT64")
+Check(TYPEOF(one.qty + 1) = "INT64", "form 1: TYPEOF(one.qty + 1) is INT64")
+Check(TYPEOF(one.qty * 2 - 1) = "INT64", "form 1: TYPEOF(one.qty * 2 - 1) is INT64")
+Check(TYPEOF(-one.qty) = "INT64", "form 1: TYPEOF(-one.qty) is INT64")
+Check(TYPEOF(one.qty MOD 3) = "INT64", "form 1: TYPEOF(one.qty MOD 3) is INT64")
+Check(STR$(one.qty) = "4", "form 1: STR$(one.qty) prints 4 as the interpreter does")
+Check(STR$(one.qty + 1) = "5", "form 1: STR$(one.qty + 1) prints 5")
+
+' ---- the stored value in several forms ----
+DIM src AS INTEGER = 9
+one.qty = src
+y = one.qty
+Check(Same(y, 9), "stored from a variable: y = one.qty gives 9")
+one.qty = src * 2 + 3
+y = one.qty
+Check(Same(y, 21), "stored from an expression: y = one.qty gives 21")
+one.qty = Four()
+y = one.qty
+Check(Same(y, 4), "stored from a function answer: y = one.qty gives 4")
+DIM cellsInt[3] AS INTEGER
+cellsInt[2] = 12
+one.qty = cellsInt[2]
+y = one.qty
+Check(Same(y, 12), "stored from the last array cell: y = one.qty gives 12")
+DIM srcMap AS MAP
+srcMap{"q"} = 6
+one.qty = srcMap{"q"}
+y = one.qty
+Check(Same(y, 6), "stored from a map field: y = one.qty gives 6")
+Check(Same(StoreInFunc(one, 8), 8), "stored inside a FUNC: it.qty reads back 8")
+
+' ---- edges: fresh instance, zero, negative ----
+DIM fresh AS Item
+y = 99
+y = fresh.qty
+Check(Same(y, 0), "a fresh instance: y = fresh.qty gives 0")
+Check(TYPEOF(fresh.qty) = "INT64", "a fresh instance: TYPEOF(fresh.qty) is INT64")
+one.qty = 0
+y = one.qty + 1
+Check(Same(y, 1), "zero: y = one.qty + 1 for qty 0 gives 1")
+one.qty = -7
+y = one.qty
+Check(Same(y, -7), "negative: y = one.qty gives -7")
+y = one.qty \ 2
+Check(Same(y, -3), "negative: y = one.qty \ 2 for -7 gives -3")
+y = -one.qty
+Check(Same(y, 7), "negative: y = -one.qty for -7 gives 7")
+Check(TYPEOF(one.qty) = "INT64", "negative: TYPEOF(one.qty) is INT64")
+
+' ---- form 2: a cell of DIM inv[3] AS Item ----
+DIM inv[3] AS Item
+inv[0].qty = 2
+inv[1].qty = 3
+inv[2].qty = 5
+y = inv[1].qty
+Check(Same(y, 3), "form 2: y = inv[1].qty gives 3")
+y = inv[2].qty
+Check(Same(y, 5), "form 2, last cell: y = inv[2].qty gives 5")
+y = inv[0].qty * 2 - 1
+Check(Same(y, 3), "form 2: y = inv[0].qty * 2 - 1 gives 3")
+DIM total AS INTEGER = 0
+DIM i AS INTEGER
+FOR i = 0 TO 2
+    total = total + inv[i].qty
+NEXT i
+Check(Same(total, 10), "form 2: total = total + inv[i].qty in a FOR loop sums to 10")
+DIM idx AS INTEGER = 2
+y = inv[idx].qty
+Check(Same(y, 5), "form 2: y = inv[idx].qty with a variable index gives 5")
+DIM dimCell AS INTEGER = inv[1].qty
+Check(Same(dimCell, 3), "form 2: DIM x AS INTEGER = inv[1].qty holds 3")
+Check(TYPEOF(inv[1].qty) = "INT64", "form 2: TYPEOF(inv[1].qty) is INT64")
+DIM emptyInv[1] AS Item
+y = 99
+y = emptyInv[0].qty
+Check(Same(y, 0), "form 2, one element never assigned: y = arr[0].qty gives 0")
+
+' ---- two members combined ----
+one.qty = 4
+y = one.qty + inv[1].qty
+Check(Same(y, 7), "two members combined: y = one.qty + inv[1].qty gives 7")
+Check(TYPEOF(one.qty + inv[1].qty) = "INT64", "two members combined: TYPEOF(one.qty + inv[1].qty) is INT64")
+
+' ---- form 3: a member declared AS another TYPE ----
+one.p.n = 11
+y = one.p.n
+Check(Same(y, 11), "form 3: y = one.p.n gives 11")
+y = one.p.n + 1
+Check(Same(y, 12), "form 3: y = one.p.n + 1 gives 12")
+inv[2].p.n = 13
+y = inv[2].p.n
+Check(Same(y, 13), "form 3: y = inv[2].p.n gives 13")
+Check(TYPEOF(one.p.n) = "INT64", "form 3: TYPEOF(one.p.n) is INT64")
+
+' ---- form 4: a parameter declared AS Item ----
+one.qty = 4
+Check(Same(ReadQty(one), 4), "form 4: v = it.qty inside a FUNC gives 4")
+Check(Same(ReadQtyExpr(one), 7), "form 4: v = it.qty * 2 - 1 inside a FUNC gives 7")
+Check(Same(ReadQty(inv[2]), 5), "form 4: the parameter from the last array cell, v = it.qty gives 5")
+Check(Same(ReadQty(fresh), 0), "form 4: the parameter a fresh instance, v = it.qty gives 0")
+Check(ReadQtyKind(one) = "INT64", "form 4: TYPEOF(it.qty) inside a FUNC is INT64")
+DIM sinkMap AS MAP
+ReadQtyIntoMap(one, sinkMap)
+Check(Same(sinkMap{"v"}, 5), "form 4: v = it.qty + 1 inside a SUB gives 5")
+Check(Same(LocalRead(4), 5), "inside a FUNC on a local instance: r = x.qty + x.qty MOD 3 gives 5")
+
+' ---- form 5: THIS inside a method ----
+Check(Same(one.QtyPlusOne(), 5), "form 5: t = THIS.qty in a method gives 4, plus one 5")
+Check(Same(inv[1].QtyPlusOne(), 4), "form 5: t = THIS.qty on an array cell gives 3, plus one 4")
+Check(one.QtyKind() = "INT64", "form 5: TYPEOF(THIS.qty) is INT64")
+DIM sinkThis AS MAP
+one.StoreQtyInto(sinkThis)
+Check(Same(sinkThis{"t"}, 7), "form 5: t = THIS.qty * 2 - 1 in a SUB method gives 7")
+
+' ---- every whole-number kind ----
+DIM s AS Sized
+s.a = 100
+s.b = 200
+s.c = 300
+s.d = 400
+s.e = 250
+y = s.a
+Check(Same(y, 100), "LONG member: y = s.a gives 100")
+y = s.b
+Check(Same(y, 200), "INT64 member: y = s.b gives 200")
+y = s.c
+Check(Same(y, 300), "INT32 member: y = s.c gives 300")
+y = s.d
+Check(Same(y, 400), "INT16 member: y = s.d gives 400")
+y = s.e
+Check(Same(y, 250), "BYTE member: y = s.e gives 250")
+y = s.a + s.b + s.c + s.d + s.e
+Check(Same(y, 1250), "all whole-number kinds combined: y = s.a + ... + s.e gives 1250")
+Check(TYPEOF(s.a) = "INT64", "LONG member: TYPEOF(s.a) is INT64")
+Check(TYPEOF(s.b) = "INT64", "INT64 member: TYPEOF(s.b) is INT64")
+Check(TYPEOF(s.c) = "INT64", "INT32 member: TYPEOF(s.c) is INT64")
+Check(TYPEOF(s.d) = "INT64", "INT16 member: TYPEOF(s.d) is INT64")
+Check(TYPEOF(s.e) = "INT64", "BYTE member: TYPEOF(s.e) is INT64")
+
+' ---- must stay: DOUBLE members and widening ----
+one.qty = 4
+one.price = 2.5
+f = one.qty * one.price
+Check(Same(f, 10), "f = one.qty * one.price into a DOUBLE gives 10 for 4 and 2.5")
+Check(TYPEOF(one.qty * one.price) = "FLOAT64", "one.qty * one.price stays a double")
+f = one.qty / 2
+Check(Same(f, 2), "f = one.qty / 2 into a DOUBLE gives 2")
+Check(TYPEOF(one.qty / 2) = "FLOAT64", "one.qty / 2 stays a double")
+f = one.price
+Check(Same(f, 2.5), "f = one.price into a DOUBLE gives 2.5")
+Check(TYPEOF(one.price) = "FLOAT64", "a DOUBLE member stays a double: TYPEOF(one.price) is FLOAT64")
+d = one.qty
+Check(Same(d, 4), "d = one.qty into a DOUBLE compiles (widening) and gives 4")
+
+' ---- must stay: other member kinds ----
+one.label = "box"
+one.active = TRUE
+one.extra = {"k": "v"}
+one.stamp = DATE.UTC(2026, 3, 14)
+DIM txt AS STRING
+txt = one.label
+Check(Same(txt, "box"), "STRING member reads as before: one.label is box")
+Check(TYPEOF(one.label) = "STRING", "STRING member: TYPEOF(one.label) is STRING")
+DIM flag AS BOOLEAN
+flag = one.active
+Check(Same(flag, TRUE), "BOOLEAN member reads as before: one.active is TRUE")
+Check(STR$(one.active) = "TRUE", "BOOLEAN member prints TRUE")
+Check(Same(one.extra{"k"}, "v"), "MAP member reads as before: one.extra{""k""} is v")
+Check(Same(YEAR(one.stamp), 2026), "DATE member reads as before: YEAR(one.stamp) is 2026")
+Check(Same(MONTH(one.stamp), 3), "DATE member reads as before: MONTH(one.stamp) is 3")
+Check(TYPEOF(one.p) = "OBJECT", "user-type member reads as before: TYPEOF(one.p) is OBJECT")
+Check(Same(fresh.label, ""), "a fresh instance: the STRING member is empty")
+
+' ---- must stay: reads where the TYPE is not known ----
+Check(Same(MkItem(5).qty, 5), "the result of a FUNC: MkItem(5).qty is 5")
+Check(Same(MkItem(5).qty + 1, 6), "the result of a FUNC: MkItem(5).qty + 1 is 6")
+DIM m AS MAP
+m{"it"} = one
+Check(Same(m{"it"}.qty, 4), "an instance out of a map: m{""it""}.qty is 4")
+Check(Same(m{"it"}.qty * 2, 8), "an instance out of a map: m{""it""}.qty * 2 is 8")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
