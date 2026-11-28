@@ -1,0 +1,226 @@
+' ISNONE(v) and ISNULL(v) answer TRUE exactly when the value v has at run
+' time is NONE, whatever form the argument is written in: a FUNC's answer,
+' an array cell, ??, IIF, the literal NONE, a variable, a map key. Compiled
+' and interpreted answer alike, and the argument runs once.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+TYPE Pt
+    x AS INTEGER
+    tag AS STRING
+ENDTYPE
+
+FUNC Loose(v)
+    RETURN v
+ENDFUNC
+
+FUNC Find(src AS MAP, k AS STRING)
+    RETURN src{k}
+ENDFUNC
+
+FUNC Twice(v AS INTEGER) AS INTEGER
+    RETURN v * 2
+ENDFUNC
+
+FUNC Label$(v AS INTEGER)
+    RETURN "n" + STR$(v)
+ENDFUNC
+
+FUNC LabelAs(v AS INTEGER) AS STRING
+    RETURN "n" + STR$(v)
+ENDFUNC
+
+DIM calls AS INTEGER = 0
+FUNC Counted(v)
+    calls = calls + 1
+    RETURN v
+ENDFUNC
+
+FUNC MissingInside(src AS MAP) AS BOOLEAN
+    RETURN ISNONE(Loose(src{"nope"}))
+ENDFUNC
+
+FUNC PresentInside(src AS MAP) AS BOOLEAN
+    RETURN ISNONE(Find(src, "k"))
+ENDFUNC
+
+FUNC NullInside(src AS MAP) AS BOOLEAN
+    RETURN ISNULL(Find(src, "nope"))
+ENDFUNC
+
+FUNC CellInside(cells AS ARRAY) AS BOOLEAN
+    RETURN ISNONE(cells[1])
+ENDFUNC
+
+FUNC LiteralInside() AS BOOLEAN
+    RETURN ISNONE(NONE)
+ENDFUNC
+
+FUNC CoalesceInside(src AS MAP) AS BOOLEAN
+    RETURN ISNONE(src{"nope"} ?? NONE)
+ENDFUNC
+
+FUNC ParamIsNone(p) AS BOOLEAN
+    IF ISNONE(p) THEN
+        RETURN TRUE
+    ENDIF
+    RETURN FALSE
+ENDFUNC
+
+DIM m AS MAP = {"k": 1, "t": "text", "inner": {"a": 1}}
+DIM mixed AS ARRAY = [1, NONE, "t"]
+DIM hit AS BOOLEAN = FALSE
+DIM idx AS INTEGER = 1
+DIM missingKey AS STRING = "nope"
+DIM q AS Pt
+q.x = 3
+q.tag = "seven"
+
+' --- 1. the answer of a FUNC without a declared return type ---
+Check(ISNONE(Loose(m{"nope"})), "ISNONE(Loose(m{""nope""})) is TRUE")
+Check(ISNONE(Find(m, "nope")), "ISNONE(Find(m, ""nope"")) is TRUE")
+Check(ISNONE(Find(m, missingKey)), "ISNONE(Find(m, missingKey)) with the key in a variable is TRUE")
+Check(ISNONE(Find(m, "no" + "pe")), "ISNONE(Find(m, ""no"" + ""pe"")) with the key as an expression is TRUE")
+Check(ISNONE(Loose(NONE)), "ISNONE(Loose(NONE)) is TRUE")
+Check(ISNONE(Loose(mixed[1])), "ISNONE(Loose(mixed[1])) of a NONE array cell is TRUE")
+Check(ISNONE(Loose(Loose(NONE))), "ISNONE(Loose(Loose(NONE))) is TRUE")
+Check(ISNONE(Loose(m{"inner"}{"zz"})), "ISNONE(Loose(m{""inner""}{""zz""})) of a nested missing key is TRUE")
+Check(NOT ISNONE(Loose(m{"k"})), "ISNONE(Loose(m{""k""})) of a present key is FALSE")
+Check(NOT ISNONE(Find(m, "k")), "ISNONE(Find(m, ""k"")) of a present key is FALSE")
+Check(NOT ISNONE(Find(m, "t")), "ISNONE(Find(m, ""t"")) of a present text is FALSE")
+Check(NOT ISNONE(Loose(0)), "ISNONE(Loose(0)) is FALSE")
+Check(NOT ISNONE(Loose("")), "ISNONE(Loose("""")) is FALSE")
+Check(NOT ISNONE(Loose(mixed[0])), "ISNONE(Loose(mixed[0])) is FALSE")
+Check(TYPEOF(Loose(m{"nope"})) = "NONE", "TYPEOF(Loose(m{""nope""})) is NONE")
+
+' --- 2. a cell of an array ---
+Check(ISNONE(mixed[1]), "ISNONE(mixed[1]) of a NONE cell is TRUE")
+Check(ISNONE(mixed[idx]), "ISNONE(mixed[idx]) with the index in a variable is TRUE")
+Check(ISNONE(mixed[idx * 2 - 1]), "ISNONE(mixed[idx * 2 - 1]) with the index as an expression is TRUE")
+Check(ISNONE(mixed[Twice(1) - 1]), "ISNONE(mixed[Twice(1) - 1]) with the index from a call is TRUE")
+Check(NOT ISNONE(mixed[0]), "ISNONE(mixed[0]) of a number cell is FALSE")
+Check(NOT ISNONE(mixed[2]), "ISNONE(mixed[2]) of a text cell is FALSE")
+Check(NOT ISNONE(mixed[LEN(mixed) - 1]), "ISNONE(mixed[last]) of the last, text cell is FALSE")
+
+' --- 3. ?? ---
+Check(ISNONE(m{"nope"} ?? NONE), "ISNONE(m{""nope""} ?? NONE) is TRUE")
+Check(ISNONE(m{"nope"} ?? Loose(NONE)), "ISNONE(m{""nope""} ?? Loose(NONE)) is TRUE")
+Check(ISNONE(m{"nope"} ?? mixed[1]), "ISNONE(m{""nope""} ?? mixed[1]) is TRUE")
+Check(NOT ISNONE(m{"nope"} ?? 3), "ISNONE(m{""nope""} ?? 3) is FALSE")
+Check(NOT ISNONE(m{"k"} ?? NONE), "ISNONE(m{""k""} ?? NONE) of a present key is FALSE")
+
+' --- 4. IIF ---
+Check(ISNONE(IIF(hit, 1, NONE)), "ISNONE(IIF(hit, 1, NONE)) with hit FALSE is TRUE")
+Check(NOT ISNONE(IIF(hit, NONE, 1)), "ISNONE(IIF(hit, NONE, 1)) with hit FALSE is FALSE")
+Check(ISNONE(IIF(NOT hit, NONE, 1)), "ISNONE(IIF(NOT hit, NONE, 1)) is TRUE")
+Check(ISNONE(IIF(hit, 1, mixed[1])), "ISNONE(IIF(hit, 1, mixed[1])) is TRUE")
+
+' --- 5. the literal ---
+Check(ISNONE(NONE), "ISNONE(NONE) is TRUE")
+Check(ISNONE((NONE)), "ISNONE((NONE)) in parentheses is TRUE")
+
+' --- 6. forms that already work and must stay ---
+DIM got = Loose(m{"nope"})
+Check(ISNONE(got), "ISNONE(got) of a variable holding NONE is TRUE")
+Check(ISNONE(m{"nope"}), "ISNONE(m{""nope""}) of a missing key is TRUE")
+Check(ISNONE(m{missingKey}), "ISNONE(m{missingKey}) of a missing key in a variable is TRUE")
+Check(ISNONE(m{"inner"}{"zz"}), "ISNONE(m{""inner""}{""zz""}) of a nested missing key is TRUE")
+Check(NOT ISNONE(m{"k"}), "ISNONE(m{""k""}) of a present key is FALSE")
+Check(NOT ISNONE(m{"inner"}{"a"}), "ISNONE(m{""inner""}{""a""}) of a present nested key is FALSE")
+Check(ParamIsNone(NONE), "IF ISNONE(p) inside a FUNC for NONE is TRUE")
+Check(ParamIsNone(m{"nope"}), "IF ISNONE(p) inside a FUNC for a missing key is TRUE")
+Check(NOT ParamIsNone(1), "IF ISNONE(p) inside a FUNC for 1 is FALSE")
+Check(NOT ParamIsNone(""), "IF ISNONE(p) inside a FUNC for an empty text is FALSE")
+
+' --- 7. never NONE ---
+Check(NOT ISNONE(0), "ISNONE(0) is FALSE")
+Check(NOT ISNONE(""), "ISNONE("""") is FALSE")
+Check(NOT ISNONE([1, 2]), "ISNONE([1, 2]) of an array literal is FALSE")
+Check(NOT ISNONE(Loose(1) + 1), "ISNONE(Loose(1) + 1) of a calculation is FALSE")
+Check(NOT ISNONE(UCASE$("a")), "ISNONE(UCASE$(""a"")) is FALSE")
+Check(NOT ISNONE(Twice(2)), "ISNONE(Twice(2)) of a FUNC AS INTEGER is FALSE")
+Check(NOT ISNONE(LabelAs(2)), "ISNONE(LabelAs(2)) of a FUNC AS STRING is FALSE")
+Check(NOT ISNONE(Label$(2)), "ISNONE(Label$(2)) of a text FUNC is FALSE")
+Check(NOT ISNONE(q.x), "ISNONE(q.x) of an INTEGER member is FALSE")
+Check(NOT ISNONE(q.tag), "ISNONE(q.tag) of a STRING member is FALSE")
+
+' --- where it is used: PRINT text, IF, IF NOT, RETURN AS BOOLEAN, SUB argument ---
+Check(STR$(ISNONE(Loose(m{"nope"}))) = "TRUE", "ISNONE(Loose(m{""nope""})) prints as TRUE")
+Check(STR$(ISNONE(Loose(m{"k"}))) = "FALSE", "ISNONE(Loose(m{""k""})) prints as FALSE")
+DIM branch AS STRING = "none"
+IF ISNONE(Loose(m{"nope"})) THEN
+    branch = "missing"
+ELSE
+    branch = "present"
+ENDIF
+Check(branch = "missing", "IF ISNONE(Loose(m{""nope""})) takes the THEN branch")
+branch = "none"
+IF NOT ISNONE(Loose(m{"nope"})) THEN
+    branch = "present"
+ELSE
+    branch = "missing"
+ENDIF
+Check(branch = "missing", "IF NOT ISNONE(Loose(m{""nope""})) takes the ELSE branch")
+branch = "none"
+IF NOT ISNONE(Loose(m{"k"})) THEN
+    branch = "present"
+ELSE
+    branch = "missing"
+ENDIF
+Check(branch = "present", "IF NOT ISNONE(Loose(m{""k""})) takes the THEN branch")
+branch = "none"
+IF ISNONE(mixed[1]) THEN branch = "cell"
+Check(branch = "cell", "single-line IF ISNONE(mixed[1]) takes the THEN branch")
+DIM held AS BOOLEAN = ISNONE(IIF(hit, 1, NONE))
+Check(held, "ISNONE(IIF(hit, 1, NONE)) stored in a BOOLEAN is TRUE")
+Check(MissingInside(m), "RETURN ISNONE(Loose(src{""nope""})) inside a FUNC AS BOOLEAN is TRUE")
+Check(NOT PresentInside(m), "RETURN ISNONE(Find(src, ""k"")) inside a FUNC AS BOOLEAN is FALSE")
+Check(NullInside(m), "RETURN ISNULL(Find(src, ""nope"")) inside a FUNC AS BOOLEAN is TRUE")
+Check(CellInside(mixed), "RETURN ISNONE(cells[1]) inside a FUNC AS BOOLEAN is TRUE")
+Check(LiteralInside(), "RETURN ISNONE(NONE) inside a FUNC AS BOOLEAN is TRUE")
+Check(CoalesceInside(m), "RETURN ISNONE(src{""nope""} ?? NONE) inside a FUNC AS BOOLEAN is TRUE")
+
+' --- ISNULL answers as ISNONE in every form ---
+Check(ISNULL(Loose(m{"nope"})), "ISNULL(Loose(m{""nope""})) is TRUE")
+Check(NOT ISNULL(Loose(m{"k"})), "ISNULL(Loose(m{""k""})) is FALSE")
+Check(ISNULL(Find(m, "nope")), "ISNULL(Find(m, ""nope"")) is TRUE")
+Check(NOT ISNULL(Find(m, "k")), "ISNULL(Find(m, ""k"")) is FALSE")
+Check(ISNULL(mixed[1]), "ISNULL(mixed[1]) is TRUE")
+Check(NOT ISNULL(mixed[0]), "ISNULL(mixed[0]) is FALSE")
+Check(ISNULL(m{"nope"} ?? NONE), "ISNULL(m{""nope""} ?? NONE) is TRUE")
+Check(NOT ISNULL(m{"nope"} ?? 3), "ISNULL(m{""nope""} ?? 3) is FALSE")
+Check(ISNULL(IIF(hit, 1, NONE)), "ISNULL(IIF(hit, 1, NONE)) is TRUE")
+Check(NOT ISNULL(IIF(hit, NONE, 1)), "ISNULL(IIF(hit, NONE, 1)) is FALSE")
+Check(ISNULL(NONE), "ISNULL(NONE) is TRUE")
+Check(ISNULL(got), "ISNULL(got) of a variable holding NONE is TRUE")
+Check(ISNULL(m{"nope"}), "ISNULL(m{""nope""}) is TRUE")
+Check(NOT ISNULL(0), "ISNULL(0) is FALSE")
+Check(NOT ISNULL(UCASE$("a")), "ISNULL(UCASE$(""a"")) is FALSE")
+
+' --- the argument runs once ---
+calls = 0
+Check(ISNONE(Counted(NONE)), "ISNONE(Counted(NONE)) is TRUE")
+Check(calls = 1, "ISNONE(Counted(NONE)) runs Counted exactly once")
+calls = 0
+Check(NOT ISNONE(Counted(5)), "ISNONE(Counted(5)) is FALSE")
+Check(calls = 1, "ISNONE(Counted(5)) runs Counted exactly once")
+calls = 0
+Check(ISNULL(Counted(m{"nope"})), "ISNULL(Counted(m{""nope""})) is TRUE")
+Check(calls = 1, "ISNULL(Counted(m{""nope""})) runs Counted exactly once")
+calls = 0
+Check(STR$(ISNONE(Counted(NONE))) + " " + STR$(calls) = "TRUE 1", "ISNONE(Counted(NONE)); calls reads TRUE 1")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
