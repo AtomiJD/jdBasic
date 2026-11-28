@@ -400,7 +400,12 @@ for a field, `?{` for a key, `?[` for an index. Where a step cannot be
 absent you can leave it off: `r?{"choices"}[0]{"message"}` guards only
 the part that needs it. Both backends raise the same errors for the
 unguarded step, `Cannot index into ...` and `Array index out of
-bounds: N`, and `TRY` catches them in compiled code as well.
+bounds: N`, and `TRY` catches them in compiled code as well. A read
+outside the array, `a[-1]` or `a[LEN(a)]`, stops the statement it stands
+in: no SUB or FUNC is called with it, nothing is stored, no branch is
+taken, no operand to its right is evaluated (`x = a[i] + Bump()` does not
+call `Bump`) and no later PRINT item is printed. With two indices the
+message names the first one that is outside.
 
 Two things it is not:
 
