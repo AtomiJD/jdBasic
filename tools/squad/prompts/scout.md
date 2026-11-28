@@ -76,6 +76,25 @@ silent and the backends agree, it is not a defect: write it down as a
 finding of type `idea` with the question, and move on. Never decide such a
 question yourself.
 
+A defect also needs a program someone would write. Count only code that
+follows the reference and the STRICT style: declared variables, the
+documented number and kind of arguments, the idioms the reference teaches
+(a callback through a parameter, `DIM x AS T = F()`, a field of an
+instance in an array). Before you file anything, ask whether a program
+written to the rules would ever do this. Not themes and not findings:
+
+- combinations nobody writes: an array of numbers through a string
+  function, `text + map`, `TYPEOF` to tell `INT64` from `FLOAT64` in a
+  cell, `TYPEOF` of something the program itself declared;
+- a builtin called with the wrong number or kind of arguments, unless the
+  interpreter crashes on it;
+- values outside a documented range when both backends answer the same;
+- a second ticket for the same root as one already filed tonight: add it
+  to that finding instead.
+
+When the reference promises one of these, it is the sentence that is too
+wide: file one finding of type `idea` that names it, not a bug.
+
 Not themes for now: refactoring, renaming, performance, new features,
 anything Windows-only (COM, forms), anything needing the network, a model
 or a window.
