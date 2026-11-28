@@ -1,0 +1,232 @@
+' A NUL byte (CHR$(0)) is a byte like any other for REGEX.REPLACE$,
+' REGEX_REPLACE$ and REGEX.FINDALL: the text, the pattern and the replacement
+' are read over their full byte length, in both backends.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' The byte values of a text, separated by spaces: "a" + CHR$(0) + "b" is "97 0 98".
+FUNC BytesOf$(t$) AS STRING
+    DIM shown$ = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(t$) - 1
+        IF i > 0 THEN shown$ = shown$ + " "
+        shown$ = shown$ + STR$(BYTEAT(t$, i))
+    NEXT
+    RETURN shown$
+ENDFUNC
+
+SUB CheckBytes(t$, expected$, label$)
+    DIM shown$ = BytesOf$(t$)
+    IF shown$ <> expected$ THEN PRINT "  bytes: "; shown$
+    Check(shown$ = expected$, label$)
+ENDSUB
+
+FUNC MkText$() AS STRING
+    RETURN "a" + CHR$(0) + "b"
+ENDFUNC
+
+FUNC MkNul$() AS STRING
+    RETURN CHR$(0)
+ENDFUNC
+
+FUNC MkReplacement$() AS STRING
+    RETURN "X" + CHR$(0) + "Y"
+ENDFUNC
+
+FUNC ReplaceInside$(pattern$, t$, replacement$) AS STRING
+    RETURN REGEX.REPLACE$(pattern$, t$, replacement$)
+ENDFUNC
+
+FUNC ReplaceBuiltInside$() AS STRING
+    DIM localText$ = "a" + CHR$(0) + "b"
+    DIM answer$ = REGEX.REPLACE$("b", localText$, "X")
+    RETURN answer$
+ENDFUNC
+
+FUNC LegacyInside$(t$) AS STRING
+    RETURN REGEX_REPLACE$(t$, "b", "X")
+ENDFUNC
+
+FUNC FindAllInside(pattern$, t$) AS ARRAY
+    RETURN REGEX.FINDALL(pattern$, t$)
+ENDFUNC
+
+FUNC FindAllCountInside(t$) AS INTEGER
+    DIM found AS ARRAY = REGEX.FINDALL("[ab]", t$)
+    RETURN LEN(found)
+ENDFUNC
+
+DIM z$ = CHR$(0)
+DIM s$ = "a" + z$ + "b"
+DIM cells AS ARRAY = ["-", s$, z$, "X" + z$ + "Y"]
+DIM m AS MAP = {"t": s$, "p": z$, "r": "X" + z$ + "Y"}
+DIM r$ = ""
+DIM found AS ARRAY
+
+Check(LEN(s$) = 3, "the setup text a,NUL,b is 3 bytes long")
+
+' --- 1. The text is searched and copied over its full byte length ---
+r$ = REGEX.REPLACE$("b", s$, "X")
+CheckBytes(r$, "97 0 88", "REGEX.REPLACE$ of b in a STRING variable a,NUL,b is the bytes 97 0 88")
+CheckBytes(REGEX.REPLACE$("b", "a" + CHR$(0) + "b", "X"), "97 0 88", "REGEX.REPLACE$ of b in the expression ""a"" + CHR$(0) + ""b"" is 97 0 88")
+CheckBytes(REGEX.REPLACE$("b", cells[1], "X"), "97 0 88", "REGEX.REPLACE$ of b in an array cell holding a,NUL,b is 97 0 88")
+CheckBytes(REGEX.REPLACE$("b", m{"t"}, "X"), "97 0 88", "REGEX.REPLACE$ of b in a map field holding a,NUL,b is 97 0 88")
+CheckBytes(REGEX.REPLACE$("b", MkText$(), "X"), "97 0 88", "REGEX.REPLACE$ of b in the result of a FUNC giving a,NUL,b is 97 0 88")
+CheckBytes(ReplaceInside$("b", s$, "X"), "97 0 88", "REGEX.REPLACE$ of b in a FUNC parameter holding a,NUL,b is 97 0 88")
+CheckBytes(ReplaceBuiltInside$(), "97 0 88", "REGEX.REPLACE$ of b in a text built inside a FUNC is 97 0 88")
+CheckBytes(REGEX.REPLACE$("a", s$, "X"), "88 0 98", "REGEX.REPLACE$ of a in a,NUL,b keeps the bytes after the NUL: 88 0 98")
+CheckBytes(REGEX.REPLACE$("[ab]", s$, "X"), "88 0 88", "REGEX.REPLACE$ of [ab] in a,NUL,b replaces both letters: 88 0 88")
+
+' --- 2. No occurrence: the text comes back whole ---
+r$ = REGEX.REPLACE$("q", s$, "X")
+Check(LEN(r$) = 3, "REGEX.REPLACE$ with no occurrence in a,NUL,b has LEN 3")
+CheckBytes(r$, "97 0 98", "REGEX.REPLACE$ with no occurrence gives back a,NUL,b whole")
+Check(LEN(REGEX.REPLACE$("q", cells[1], "X")) = 3, "REGEX.REPLACE$ with no occurrence in an array cell has LEN 3")
+Check(LEN(REGEX.REPLACE$("q", MkText$(), "X")) = 3, "REGEX.REPLACE$ with no occurrence in a FUNC result has LEN 3")
+
+' --- 3. A text that starts with a NUL is not empty ---
+r$ = REGEX.REPLACE$("b", z$ + "b", "XY")
+Check(LEN(r$) = 3, "REGEX.REPLACE$ of b in NUL,b with XY has LEN 3")
+CheckBytes(r$, "0 88 89", "REGEX.REPLACE$ of b in NUL,b with XY is the bytes 0 88 89")
+Check(LEN(REGEX.REPLACE$("q", z$, "X")) = 1, "REGEX.REPLACE$ with no occurrence in a text that is one NUL has LEN 1")
+CheckBytes(REGEX.REPLACE$("b", MkNul$() + "b", "XY"), "0 88 89", "REGEX.REPLACE$ of b in a FUNC NUL + b is 0 88 89")
+
+' --- 4. The replacement is inserted over its full length ---
+DIM rep$ = "X" + z$ + "Y"
+r$ = REGEX.REPLACE$("b", "abab", rep$)
+Check(LEN(r$) = 8, "REGEX.REPLACE$ of b in abab with the variable X,NUL,Y has LEN 8")
+CheckBytes(r$, "97 88 0 89 97 88 0 89", "REGEX.REPLACE$ of b in abab with X,NUL,Y is a X NUL Y a X NUL Y")
+CheckBytes(REGEX.REPLACE$("b", "abab", "X" + CHR$(0) + "Y"), "97 88 0 89 97 88 0 89", "REGEX.REPLACE$ with the replacement as an expression X + CHR$(0) + Y inserts all 3 bytes")
+CheckBytes(REGEX.REPLACE$("b", "abab", cells[3]), "97 88 0 89 97 88 0 89", "REGEX.REPLACE$ with the replacement from an array cell inserts all 3 bytes")
+CheckBytes(REGEX.REPLACE$("b", "abab", m{"r"}), "97 88 0 89 97 88 0 89", "REGEX.REPLACE$ with the replacement from a map field inserts all 3 bytes")
+CheckBytes(REGEX.REPLACE$("b", "abab", MkReplacement$()), "97 88 0 89 97 88 0 89", "REGEX.REPLACE$ with the replacement from a FUNC inserts all 3 bytes")
+CheckBytes(ReplaceInside$("b", "abab", rep$), "97 88 0 89 97 88 0 89", "REGEX.REPLACE$ with the replacement as a FUNC parameter inserts all 3 bytes")
+CheckBytes(REGEX.REPLACE$("b", "ab", z$), "97 0", "REGEX.REPLACE$ with a replacement that is one NUL gives a,NUL")
+
+' --- 5. The pattern is read over its full length; a NUL matches a NUL byte ---
+r$ = REGEX.REPLACE$(z$, s$ + s$, "-")
+Check(r$ = "a-ba-b", "REGEX.REPLACE$ with the pattern NUL in a,NUL,b,a,NUL,b is a-ba-b")
+Check(REGEX.REPLACE$(CHR$(0), s$ + s$, "-") = "a-ba-b", "REGEX.REPLACE$ with the pattern CHR$(0) as an expression is a-ba-b")
+Check(REGEX.REPLACE$(cells[2], s$ + s$, "-") = "a-ba-b", "REGEX.REPLACE$ with the pattern NUL from an array cell is a-ba-b")
+Check(REGEX.REPLACE$(m{"p"}, s$ + s$, "-") = "a-ba-b", "REGEX.REPLACE$ with the pattern NUL from a map field is a-ba-b")
+Check(REGEX.REPLACE$(MkNul$(), s$ + s$, "-") = "a-ba-b", "REGEX.REPLACE$ with the pattern NUL from a FUNC is a-ba-b")
+Check(ReplaceInside$(z$, s$ + s$, "-") = "a-ba-b", "REGEX.REPLACE$ with the pattern NUL as a FUNC parameter is a-ba-b")
+Check(REGEX.REPLACE$("a" + z$ + "b", "xa" + z$ + "by", "-") = "x-y", "REGEX.REPLACE$ with the pattern a,NUL,b matches a,NUL,b only: x-y")
+Check(REGEX.REPLACE$("a" + z$ + "b", "xaby", "-") = "xaby", "REGEX.REPLACE$ with the pattern a,NUL,b does not match ab")
+
+' --- 6. A group that captured a NUL hands it on through $1 ---
+r$ = REGEX.REPLACE$("a(.)b", s$, "[$1]")
+Check(LEN(r$) = 3, "REGEX.REPLACE$ of a(.)b in a,NUL,b with [$1] has LEN 3")
+CheckBytes(r$, "91 0 93", "REGEX.REPLACE$ of a(.)b with [$1] is [ NUL ] with byte 0 at index 1")
+CheckBytes(REGEX.REPLACE$("a(.)b", MkText$(), "[$1]"), "91 0 93", "REGEX.REPLACE$ of a(.)b with [$1] on a FUNC result is [ NUL ]")
+
+' --- 7. REGEX_REPLACE$ answers the same as REGEX.REPLACE$ ---
+r$ = REGEX_REPLACE$(s$, "b", "X")
+Check(r$ = REGEX.REPLACE$("b", s$, "X"), "REGEX_REPLACE$(s$, b, X) answers the same as REGEX.REPLACE$(b, s$, X)")
+CheckBytes(r$, "97 0 88", "REGEX_REPLACE$ of b in a variable a,NUL,b is 97 0 88")
+CheckBytes(REGEX_REPLACE$("a" + CHR$(0) + "b", "b", "X"), "97 0 88", "REGEX_REPLACE$ of b in an expression a,NUL,b is 97 0 88")
+CheckBytes(REGEX_REPLACE$(cells[1], "b", "X"), "97 0 88", "REGEX_REPLACE$ of b in an array cell a,NUL,b is 97 0 88")
+CheckBytes(REGEX_REPLACE$(m{"t"}, "b", "X"), "97 0 88", "REGEX_REPLACE$ of b in a map field a,NUL,b is 97 0 88")
+CheckBytes(REGEX_REPLACE$(MkText$(), "b", "X"), "97 0 88", "REGEX_REPLACE$ of b in a FUNC result a,NUL,b is 97 0 88")
+CheckBytes(LegacyInside$(s$), "97 0 88", "REGEX_REPLACE$ of b in a FUNC parameter a,NUL,b is 97 0 88")
+Check(REGEX_REPLACE$(s$ + s$, z$, "-") = "a-ba-b", "REGEX_REPLACE$ with the pattern NUL is a-ba-b")
+CheckBytes(REGEX_REPLACE$("abab", "b", rep$), "97 88 0 89 97 88 0 89", "REGEX_REPLACE$ with the replacement X,NUL,Y inserts all 3 bytes")
+
+' --- 8. The result keeps its length wherever it goes ---
+Check(LEN(REGEX.REPLACE$("b", s$, "X")) = 3, "LEN of a REGEX.REPLACE$ result passed straight on is 3")
+Check(BYTEAT(REGEX.REPLACE$("b", s$, "X"), 2) = 88, "BYTEAT index 2 of a REGEX.REPLACE$ result passed straight on is 88")
+Check(BYTEAT(REGEX.REPLACE$("b", s$, "X"), 1) = 0, "BYTEAT index 1 of a REGEX.REPLACE$ result passed straight on is 0")
+Check(LEN(REGEX.REPLACE$("b", s$, "X") + "!") = 4, "a REGEX.REPLACE$ result joined with + to ! has LEN 4")
+CheckBytes(REGEX.REPLACE$("b", s$, "X") + "!", "97 0 88 33", "a REGEX.REPLACE$ result joined with + to ! is 97 0 88 33")
+DIM stored AS ARRAY = ["", ""]
+stored[0] = REGEX.REPLACE$("b", s$, "X")
+Check(LEN(stored[0]) = 3, "a REGEX.REPLACE$ result stored in an array cell keeps LEN 3")
+CheckBytes(stored[0], "97 0 88", "a REGEX.REPLACE$ result stored in an array cell is 97 0 88")
+DIM keep AS MAP = {}
+keep{"r"} = REGEX.REPLACE$("b", s$, "X")
+Check(LEN(keep{"r"}) = 3, "a REGEX.REPLACE$ result stored in a map field keeps LEN 3")
+CheckBytes(keep{"r"}, "97 0 88", "a REGEX.REPLACE$ result stored in a map field is 97 0 88")
+Check(LEN(ReplaceInside$("b", s$, "X")) = 3, "a REGEX.REPLACE$ result returned from a FUNC keeps LEN 3")
+
+' --- 9. REGEX.FINDALL searches the whole text ---
+found = REGEX.FINDALL("[ab]", s$)
+Check(LEN(found) = 2, "REGEX.FINDALL of [ab] in a,NUL,b has 2 cells")
+IF LEN(found) = 2 THEN
+    Check(found[0] = "a" ANDALSO found[1] = "b", "REGEX.FINDALL of [ab] in a,NUL,b is [a, b]")
+ELSE
+    Check(FALSE, "REGEX.FINDALL of [ab] in a,NUL,b is [a, b]")
+ENDIF
+Check(LEN(REGEX.FINDALL("[ab]", "a" + CHR$(0) + "b")) = 2, "REGEX.FINDALL of [ab] in an expression a,NUL,b has 2 cells")
+Check(LEN(REGEX.FINDALL("[ab]", cells[1])) = 2, "REGEX.FINDALL of [ab] in an array cell a,NUL,b has 2 cells")
+Check(LEN(REGEX.FINDALL("[ab]", m{"t"})) = 2, "REGEX.FINDALL of [ab] in a map field a,NUL,b has 2 cells")
+Check(LEN(REGEX.FINDALL("[ab]", MkText$())) = 2, "REGEX.FINDALL of [ab] in a FUNC result a,NUL,b has 2 cells")
+Check(LEN(FindAllInside("[ab]", s$)) = 2, "REGEX.FINDALL of [ab] on a FUNC parameter a,NUL,b has 2 cells")
+Check(FindAllCountInside(s$) = 2, "REGEX.FINDALL inside a FUNC stored in a local array has 2 cells")
+Check(LEN(REGEX.FINDALL("b", z$ + "b")) = 1, "REGEX.FINDALL of b in a text NUL,b that starts with a NUL has 1 cell")
+
+' --- 10. A match that spans a NUL is answered with it ---
+found = REGEX.FINDALL("a.b", "-" + s$ + "-" + s$)
+Check(LEN(found) = 2, "REGEX.FINDALL of a.b in -,a,NUL,b,-,a,NUL,b has 2 cells")
+IF LEN(found) = 2 THEN
+    CheckBytes(found[0], "97 0 98", "the first REGEX.FINDALL match of a.b is the 3 bytes a,NUL,b")
+    CheckBytes(found[1], "97 0 98", "the last REGEX.FINDALL match of a.b is the 3 bytes a,NUL,b")
+    Check(LEN(found[1]) = 3 ANDALSO BYTEAT(found[1], 1) = 0, "the last REGEX.FINDALL match of a.b is 3 bytes long with byte 0 at index 1")
+ELSE
+    Check(FALSE, "the REGEX.FINDALL matches of a.b are each a,NUL,b")
+ENDIF
+found = FindAllInside("a.b", "-" + MkText$() + "-" + cells[1])
+Check(LEN(found) = 2, "REGEX.FINDALL of a.b on a FUNC parameter built from a FUNC result and a cell has 2 cells")
+
+' --- 11. With capture groups each row holds the groups in full ---
+found = REGEX.FINDALL("(a)(.)(b)", s$)
+Check(LEN(found) = 1, "REGEX.FINDALL of (a)(.)(b) in a,NUL,b has 1 row")
+IF LEN(found) = 1 THEN
+    DIM row AS ARRAY = found[0]
+    Check(LEN(row) = 3, "the REGEX.FINDALL row of (a)(.)(b) has 3 cells")
+    IF LEN(row) = 3 THEN
+        Check(row[0] = "a", "cell 0 of the REGEX.FINDALL row of (a)(.)(b) is a")
+        Check(LEN(row[1]) = 1, "cell 1 of the REGEX.FINDALL row of (a)(.)(b) is one byte long")
+        Check(BYTEAT(row[1], 0) = 0, "cell 1 of the REGEX.FINDALL row of (a)(.)(b) is the byte 0")
+        Check(row[2] = "b", "cell 2 of the REGEX.FINDALL row of (a)(.)(b) is b")
+    ENDIF
+ELSE
+    Check(FALSE, "the REGEX.FINDALL row of (a)(.)(b) has 3 cells a, NUL, b")
+ENDIF
+Check(LEN(REGEX.FINDALL("(a)(.)(b)", MkText$())) = 1, "REGEX.FINDALL of (a)(.)(b) in a FUNC result a,NUL,b has 1 row")
+
+' --- 12. A NUL in the pattern matches a NUL byte ---
+found = REGEX.FINDALL(z$, s$ + s$ + s$)
+Check(LEN(found) = 3, "REGEX.FINDALL of the pattern NUL in a,NUL,b three times has 3 cells")
+IF LEN(found) = 3 THEN
+    Check(LEN(found[2]) = 1 ANDALSO BYTEAT(found[2], 0) = 0, "the last REGEX.FINDALL match of the pattern NUL is the one byte 0")
+ENDIF
+Check(LEN(REGEX.FINDALL(CHR$(0), s$ + s$ + s$)) = 3, "REGEX.FINDALL of the pattern CHR$(0) as an expression has 3 cells")
+Check(LEN(REGEX.FINDALL(cells[2], s$ + s$ + s$)) = 3, "REGEX.FINDALL of the pattern NUL from an array cell has 3 cells")
+Check(LEN(REGEX.FINDALL(m{"p"}, s$ + s$ + s$)) = 3, "REGEX.FINDALL of the pattern NUL from a map field has 3 cells")
+Check(LEN(REGEX.FINDALL(MkNul$(), s$ + s$ + s$)) = 3, "REGEX.FINDALL of the pattern NUL from a FUNC has 3 cells")
+Check(LEN(FindAllInside(z$, s$ + s$ + s$)) = 3, "REGEX.FINDALL of the pattern NUL as a FUNC parameter has 3 cells")
+
+' --- Unchanged: texts without NUL, REGEX.MATCH ---
+Check(REGEX.REPLACE$("b", "abcb", "X") = "aXcX", "REGEX.REPLACE$ of b in abcb without NUL is still aXcX")
+Check(REGEX_REPLACE$("abcb", "b", "X") = "aXcX", "REGEX_REPLACE$ of b in abcb without NUL is still aXcX")
+Check(REGEX.REPLACE$("(a)(b)", "ab", "$2$1") = "ba", "REGEX.REPLACE$ with $2$1 on ab without NUL is still ba")
+found = REGEX.FINDALL("[0-9]+", "a1b22c333")
+Check(LEN(found) = 3, "REGEX.FINDALL of [0-9]+ in a1b22c333 without NUL still has 3 cells")
+IF LEN(found) = 3 THEN Check(found[2] = "333", "the last REGEX.FINDALL match in a1b22c333 is still 333")
+Check(REGEX.MATCH("a.b", s$) = TRUE, "REGEX.MATCH of a.b on the whole a,NUL,b is TRUE")
+Check(REGEX.MATCH("a", s$) = FALSE, "REGEX.MATCH of a on the whole a,NUL,b is FALSE")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
