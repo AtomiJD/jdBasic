@@ -17346,7 +17346,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 call_args[i] && call_args[i]->kind == ExprKind::LITERAL_STRING &&
                 call_args[i]->is_funcref_lit) {
                 auto uf = user_functions.find(call_args[i]->str_val);
-                int arity = (uf != user_functions.end() && !uf->second.param_tags.empty())
+                int arity = (uf != user_functions.end())
                     ? (int)uf->second.param_tags.size() : 1;
                 LLVMValueRef wrap = build_funcref_wrapper(call_args[i]->str_val, arity);
                 if (!wrap && expected_tag == JD_TAG_RUNTIME)

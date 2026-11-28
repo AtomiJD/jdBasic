@@ -1,0 +1,112 @@
+' A reference Name@ to a FUNC or SUB that declares no parameters, handed as
+' an argument to a FUNC or SUB, is callable inside the callee as f() and
+' answers what the direct call Name() answers. Compiled and interpreted
+' print the same. A reference to a FUNC with parameters through a parameter,
+' and a zero-parameter reference held in a top-level variable, keep working.
+' Every reference is handed over as the literal Name@.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM bumpCount AS INTEGER = 0
+DIM printed$ = ""
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Zero()
+    RETURN 42
+ENDFUNC
+
+FUNC Word$()
+    RETURN "word"
+ENDFUNC
+
+SUB Bump()
+    bumpCount = bumpCount + 1
+ENDSUB
+
+FUNC One(n)
+    RETURN n + 1
+ENDFUNC
+
+FUNC ViaDim(f)
+    DIM r = f()
+    RETURN r
+ENDFUNC
+
+FUNC ViaReturn(f)
+    RETURN f()
+ENDFUNC
+
+FUNC ViaExpr(f)
+    RETURN f() * 2 + 1
+ENDFUNC
+
+SUB ViaPrint(f)
+    PRINT "print: "; f()
+    printed$ = "print: " + STR$(f())
+ENDSUB
+
+FUNC ViaCopy(f)
+    DIM h = f
+    RETURN h()
+ENDFUNC
+
+FUNC ViaRelay(f)
+    RETURN ViaReturn(f)
+ENDFUNC
+
+FUNC ViaText$(f)
+    RETURN f()
+ENDFUNC
+
+SUB CallTwice(f)
+    f()
+    f()
+ENDSUB
+
+FUNC CallOne(f, v)
+    RETURN f(v)
+ENDFUNC
+
+Check(Zero() = 42, "the direct call Zero() answers 42")
+Check(CallOne(One@, 1) = 2, "a reference to a FUNC with parameters called through a parameter answers 2 (before)")
+
+DIM g = Zero@
+Check(g() = 42, "a reference to a FUNC without parameters in a top-level variable, g() answers 42")
+
+Check(ViaDim(Zero@) = 42, "DIM r = f() then RETURN r answers 42")
+Check(ViaReturn(Zero@) = 42, "RETURN f() answers 42")
+Check(ViaExpr(Zero@) = 85, "RETURN f() * 2 + 1 answers 85")
+ViaPrint(Zero@)
+Check(printed$ = "print: 42", "PRINT f() inside a SUB prints print: 42")
+Check(ViaCopy(Zero@) = 42, "f copied to a local h, h() answers 42")
+Check(ViaRelay(Zero@) = 42, "the parameter handed on to a second FUNC that calls it answers 42")
+Check(ViaText$(Word$@) = "word", "a reference to a FUNC answering a text answers word")
+
+CallTwice(Bump@)
+Check(bumpCount = 2, "a reference to a SUB without parameters called as the statement f() twice ran the SUB twice")
+
+Check(ViaReturn(Zero@) + ViaReturn(Zero@) = 84, "the same callee called twice in one expression answers 84")
+
+DIM direct = Zero()
+Check(ViaReturn(Zero@) = direct, "the call through the parameter answers what the direct call answers")
+
+FUNC FromInside()
+    RETURN ViaReturn(Zero@) + ViaExpr(Zero@)
+ENDFUNC
+Check(FromInside() = 127, "references handed over from inside a FUNC answer 42 + 85 = 127")
+
+Check(CallOne(One@, 1) = 2, "a reference to a FUNC with parameters called through a parameter answers 2 (after)")
+Check(g() = 42, "the top-level variable g() still answers 42 after the calls")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
