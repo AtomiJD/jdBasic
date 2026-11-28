@@ -1,0 +1,941 @@
+' A text stored into one cell of an array of numbers reads as that text, and
+' every other cell keeps reading its number, whatever gave the array its
+' numbers: a DIM initialiser, a later assignment, a FUNC, a calculation, a
+' builtin, a local of a FUNC or SUB, or an AS ARRAY parameter. Compiled and
+' interpreted answer the same.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Nums() AS ARRAY
+    RETURN [1, 2, 3]
+ENDFUNC
+
+FUNC TwoText$()
+    RETURN "two"
+ENDFUNC
+
+FUNC OneIndex() AS INTEGER
+    RETURN 1
+ENDFUNC
+
+' --- a. the numbers come with the DIM (works today, keep it) ---
+' a (DIM AS ARRAY = [1, 2, 3])
+DIM da AS ARRAY = [1, 2, 3]
+da[1] = "two"
+Check(da[1] + "!" = "two!", "a (DIM AS ARRAY = [1, 2, 3])" + ": the text cell plus ! reads two!")
+Check(LEN(da[1]) = 3, "a (DIM AS ARRAY = [1, 2, 3])" + ": LEN of the text cell is 3")
+Check(TYPEOF(da[1]) = "STRING", "a (DIM AS ARRAY = [1, 2, 3])" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(da[1]), "a (DIM AS ARRAY = [1, 2, 3])" + ": ISSTR of the text cell is TRUE")
+Check(da[0] + da[2] = 4, "a (DIM AS ARRAY = [1, 2, 3])" + ": the first plus the last number cell is 4")
+Check(da[0] * 2 = 2, "a (DIM AS ARRAY = [1, 2, 3])" + ": the first number cell times 2 is 2")
+Check(da[0] = 1, "a (DIM AS ARRAY = [1, 2, 3])" + ": the first number cell equals 1")
+Check(TYPEOF(da[0]) = "INT64" OR TYPEOF(da[0]) = "FLOAT64", "a (DIM AS ARRAY = [1, 2, 3])" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(da[2]), "a (DIM AS ARRAY = [1, 2, 3])" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(da[0]) = STR$(1), "a (DIM AS ARRAY = [1, 2, 3])" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_da AS INTEGER
+whole_da = da[0]
+Check(whole_da = 1, "a (DIM AS ARRAY = [1, 2, 3])" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_da AS DOUBLE
+frac_da = da[2]
+Check(frac_da = 3, "a (DIM AS ARRAY = [1, 2, 3])" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(da, ", ") = STR$(1) + ", two, " + STR$(3), "a (DIM AS ARRAY = [1, 2, 3])" + ": the cells read in order, the text in its place")
+Check(LEN(da) = 3, "a (DIM AS ARRAY = [1, 2, 3])" + ": LEN of the array is still 3")
+da[1] = 7
+Check(da[1] + 1 = 8, "a (DIM AS ARRAY = [1, 2, 3])" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(da[1]), "a (DIM AS ARRAY = [1, 2, 3])" + ": a number stored back into the text cell is ISNUM")
+Check(da[0] + da[2] = 4, "a (DIM AS ARRAY = [1, 2, 3])" + ": after the number came back the other cells still sum")
+
+' a (DIM = [1, 2, 3])
+DIM du = [1, 2, 3]
+du[1] = "two"
+Check(du[1] + "!" = "two!", "a (DIM = [1, 2, 3])" + ": the text cell plus ! reads two!")
+Check(LEN(du[1]) = 3, "a (DIM = [1, 2, 3])" + ": LEN of the text cell is 3")
+Check(TYPEOF(du[1]) = "STRING", "a (DIM = [1, 2, 3])" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(du[1]), "a (DIM = [1, 2, 3])" + ": ISSTR of the text cell is TRUE")
+Check(du[0] + du[2] = 4, "a (DIM = [1, 2, 3])" + ": the first plus the last number cell is 4")
+Check(du[0] * 2 = 2, "a (DIM = [1, 2, 3])" + ": the first number cell times 2 is 2")
+Check(du[0] = 1, "a (DIM = [1, 2, 3])" + ": the first number cell equals 1")
+Check(TYPEOF(du[0]) = "INT64" OR TYPEOF(du[0]) = "FLOAT64", "a (DIM = [1, 2, 3])" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(du[2]), "a (DIM = [1, 2, 3])" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(du[0]) = STR$(1), "a (DIM = [1, 2, 3])" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_du AS INTEGER
+whole_du = du[0]
+Check(whole_du = 1, "a (DIM = [1, 2, 3])" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_du AS DOUBLE
+frac_du = du[2]
+Check(frac_du = 3, "a (DIM = [1, 2, 3])" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(du, ", ") = STR$(1) + ", two, " + STR$(3), "a (DIM = [1, 2, 3])" + ": the cells read in order, the text in its place")
+Check(LEN(du) = 3, "a (DIM = [1, 2, 3])" + ": LEN of the array is still 3")
+du[1] = 7
+Check(du[1] + 1 = 8, "a (DIM = [1, 2, 3])" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(du[1]), "a (DIM = [1, 2, 3])" + ": a number stored back into the text cell is ISNUM")
+Check(du[0] + du[2] = 4, "a (DIM = [1, 2, 3])" + ": after the number came back the other cells still sum")
+
+
+' --- b. a sized INTEGER array whose cells are assigned ---
+' b (DIM [3] AS INTEGER, cells assigned)
+DIM sz[3] AS INTEGER
+sz[0] = 1
+sz[1] = 2
+sz[2] = 3
+sz[1] = "two"
+Check(sz[1] + "!" = "two!", "b (DIM [3] AS INTEGER, cells assigned)" + ": the text cell plus ! reads two!")
+Check(LEN(sz[1]) = 3, "b (DIM [3] AS INTEGER, cells assigned)" + ": LEN of the text cell is 3")
+Check(TYPEOF(sz[1]) = "STRING", "b (DIM [3] AS INTEGER, cells assigned)" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(sz[1]), "b (DIM [3] AS INTEGER, cells assigned)" + ": ISSTR of the text cell is TRUE")
+Check(sz[0] + sz[2] = 4, "b (DIM [3] AS INTEGER, cells assigned)" + ": the first plus the last number cell is 4")
+Check(sz[0] * 2 = 2, "b (DIM [3] AS INTEGER, cells assigned)" + ": the first number cell times 2 is 2")
+Check(sz[0] = 1, "b (DIM [3] AS INTEGER, cells assigned)" + ": the first number cell equals 1")
+Check(TYPEOF(sz[0]) = "INT64" OR TYPEOF(sz[0]) = "FLOAT64", "b (DIM [3] AS INTEGER, cells assigned)" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(sz[2]), "b (DIM [3] AS INTEGER, cells assigned)" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(sz[0]) = STR$(1), "b (DIM [3] AS INTEGER, cells assigned)" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_sz AS INTEGER
+whole_sz = sz[0]
+Check(whole_sz = 1, "b (DIM [3] AS INTEGER, cells assigned)" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_sz AS DOUBLE
+frac_sz = sz[2]
+Check(frac_sz = 3, "b (DIM [3] AS INTEGER, cells assigned)" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(sz, ", ") = STR$(1) + ", two, " + STR$(3), "b (DIM [3] AS INTEGER, cells assigned)" + ": the cells read in order, the text in its place")
+Check(LEN(sz) = 3, "b (DIM [3] AS INTEGER, cells assigned)" + ": LEN of the array is still 3")
+sz[1] = 7
+Check(sz[1] + 1 = 8, "b (DIM [3] AS INTEGER, cells assigned)" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(sz[1]), "b (DIM [3] AS INTEGER, cells assigned)" + ": a number stored back into the text cell is ISNUM")
+Check(sz[0] + sz[2] = 4, "b (DIM [3] AS INTEGER, cells assigned)" + ": after the number came back the other cells still sum")
+
+
+' --- c. a builtin of the short list in the DIM ---
+' c (DIM AS ARRAY = IOTA(3))
+DIM ci AS ARRAY = IOTA(3)
+ci[1] = "two"
+Check(ci[1] + "!" = "two!", "c (DIM AS ARRAY = IOTA(3))" + ": the text cell plus ! reads two!")
+Check(LEN(ci[1]) = 3, "c (DIM AS ARRAY = IOTA(3))" + ": LEN of the text cell is 3")
+Check(TYPEOF(ci[1]) = "STRING", "c (DIM AS ARRAY = IOTA(3))" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(ci[1]), "c (DIM AS ARRAY = IOTA(3))" + ": ISSTR of the text cell is TRUE")
+Check(ci[0] + ci[2] = 4, "c (DIM AS ARRAY = IOTA(3))" + ": the first plus the last number cell is 4")
+Check(ci[0] * 2 = 2, "c (DIM AS ARRAY = IOTA(3))" + ": the first number cell times 2 is 2")
+Check(ci[0] = 1, "c (DIM AS ARRAY = IOTA(3))" + ": the first number cell equals 1")
+Check(TYPEOF(ci[0]) = "INT64" OR TYPEOF(ci[0]) = "FLOAT64", "c (DIM AS ARRAY = IOTA(3))" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(ci[2]), "c (DIM AS ARRAY = IOTA(3))" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(ci[0]) = STR$(1), "c (DIM AS ARRAY = IOTA(3))" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_ci AS INTEGER
+whole_ci = ci[0]
+Check(whole_ci = 1, "c (DIM AS ARRAY = IOTA(3))" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_ci AS DOUBLE
+frac_ci = ci[2]
+Check(frac_ci = 3, "c (DIM AS ARRAY = IOTA(3))" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(ci, ", ") = STR$(1) + ", two, " + STR$(3), "c (DIM AS ARRAY = IOTA(3))" + ": the cells read in order, the text in its place")
+Check(LEN(ci) = 3, "c (DIM AS ARRAY = IOTA(3))" + ": LEN of the array is still 3")
+ci[1] = 7
+Check(ci[1] + 1 = 8, "c (DIM AS ARRAY = IOTA(3))" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(ci[1]), "c (DIM AS ARRAY = IOTA(3))" + ": a number stored back into the text cell is ISNUM")
+Check(ci[0] + ci[2] = 4, "c (DIM AS ARRAY = IOTA(3))" + ": after the number came back the other cells still sum")
+
+' c (DIM AS ARRAY = ZEROS([3]))
+DIM cz AS ARRAY = ZEROS([3])
+cz[1] = "two"
+Check(cz[1] + "!" = "two!", "c (DIM AS ARRAY = ZEROS([3]))" + ": the text cell plus ! reads two!")
+Check(LEN(cz[1]) = 3, "c (DIM AS ARRAY = ZEROS([3]))" + ": LEN of the text cell is 3")
+Check(TYPEOF(cz[1]) = "STRING", "c (DIM AS ARRAY = ZEROS([3]))" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(cz[1]), "c (DIM AS ARRAY = ZEROS([3]))" + ": ISSTR of the text cell is TRUE")
+Check(cz[0] + cz[2] = 0, "c (DIM AS ARRAY = ZEROS([3]))" + ": the first plus the last number cell is 0")
+Check(cz[0] * 2 = 0, "c (DIM AS ARRAY = ZEROS([3]))" + ": the first number cell times 2 is 0")
+Check(cz[0] = 0, "c (DIM AS ARRAY = ZEROS([3]))" + ": the first number cell equals 0")
+Check(TYPEOF(cz[0]) = "INT64" OR TYPEOF(cz[0]) = "FLOAT64", "c (DIM AS ARRAY = ZEROS([3]))" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(cz[2]), "c (DIM AS ARRAY = ZEROS([3]))" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(cz[0]) = STR$(0), "c (DIM AS ARRAY = ZEROS([3]))" + ": STR$ of the first number cell is STR$(0)")
+DIM whole_cz AS INTEGER
+whole_cz = cz[0]
+Check(whole_cz = 0, "c (DIM AS ARRAY = ZEROS([3]))" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_cz AS DOUBLE
+frac_cz = cz[2]
+Check(frac_cz = 0, "c (DIM AS ARRAY = ZEROS([3]))" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(cz, ", ") = STR$(0) + ", two, " + STR$(0), "c (DIM AS ARRAY = ZEROS([3]))" + ": the cells read in order, the text in its place")
+Check(LEN(cz) = 3, "c (DIM AS ARRAY = ZEROS([3]))" + ": LEN of the array is still 3")
+cz[1] = 7
+Check(cz[1] + 1 = 8, "c (DIM AS ARRAY = ZEROS([3]))" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(cz[1]), "c (DIM AS ARRAY = ZEROS([3]))" + ": a number stored back into the text cell is ISNUM")
+Check(cz[0] + cz[2] = 0, "c (DIM AS ARRAY = ZEROS([3]))" + ": after the number came back the other cells still sum")
+
+' c (DIM AS ARRAY = ONES([3]))
+DIM co AS ARRAY = ONES([3])
+co[1] = "two"
+Check(co[1] + "!" = "two!", "c (DIM AS ARRAY = ONES([3]))" + ": the text cell plus ! reads two!")
+Check(LEN(co[1]) = 3, "c (DIM AS ARRAY = ONES([3]))" + ": LEN of the text cell is 3")
+Check(TYPEOF(co[1]) = "STRING", "c (DIM AS ARRAY = ONES([3]))" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(co[1]), "c (DIM AS ARRAY = ONES([3]))" + ": ISSTR of the text cell is TRUE")
+Check(co[0] + co[2] = 2, "c (DIM AS ARRAY = ONES([3]))" + ": the first plus the last number cell is 2")
+Check(co[0] * 2 = 2, "c (DIM AS ARRAY = ONES([3]))" + ": the first number cell times 2 is 2")
+Check(co[0] = 1, "c (DIM AS ARRAY = ONES([3]))" + ": the first number cell equals 1")
+Check(TYPEOF(co[0]) = "INT64" OR TYPEOF(co[0]) = "FLOAT64", "c (DIM AS ARRAY = ONES([3]))" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(co[2]), "c (DIM AS ARRAY = ONES([3]))" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(co[0]) = STR$(1), "c (DIM AS ARRAY = ONES([3]))" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_co AS INTEGER
+whole_co = co[0]
+Check(whole_co = 1, "c (DIM AS ARRAY = ONES([3]))" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_co AS DOUBLE
+frac_co = co[2]
+Check(frac_co = 1, "c (DIM AS ARRAY = ONES([3]))" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(co, ", ") = STR$(1) + ", two, " + STR$(1), "c (DIM AS ARRAY = ONES([3]))" + ": the cells read in order, the text in its place")
+Check(LEN(co) = 3, "c (DIM AS ARRAY = ONES([3]))" + ": LEN of the array is still 3")
+co[1] = 7
+Check(co[1] + 1 = 8, "c (DIM AS ARRAY = ONES([3]))" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(co[1]), "c (DIM AS ARRAY = ONES([3]))" + ": a number stored back into the text cell is ISNUM")
+Check(co[0] + co[2] = 2, "c (DIM AS ARRAY = ONES([3]))" + ": after the number came back the other cells still sum")
+
+' c (DIM AS ARRAY = RANGE(1, 4))
+DIM cr AS ARRAY = RANGE(1, 4)
+cr[1] = "two"
+Check(cr[1] + "!" = "two!", "c (DIM AS ARRAY = RANGE(1, 4))" + ": the text cell plus ! reads two!")
+Check(LEN(cr[1]) = 3, "c (DIM AS ARRAY = RANGE(1, 4))" + ": LEN of the text cell is 3")
+Check(TYPEOF(cr[1]) = "STRING", "c (DIM AS ARRAY = RANGE(1, 4))" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(cr[1]), "c (DIM AS ARRAY = RANGE(1, 4))" + ": ISSTR of the text cell is TRUE")
+Check(cr[0] + cr[2] = 4, "c (DIM AS ARRAY = RANGE(1, 4))" + ": the first plus the last number cell is 4")
+Check(cr[0] * 2 = 2, "c (DIM AS ARRAY = RANGE(1, 4))" + ": the first number cell times 2 is 2")
+Check(cr[0] = 1, "c (DIM AS ARRAY = RANGE(1, 4))" + ": the first number cell equals 1")
+Check(TYPEOF(cr[0]) = "INT64" OR TYPEOF(cr[0]) = "FLOAT64", "c (DIM AS ARRAY = RANGE(1, 4))" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(cr[2]), "c (DIM AS ARRAY = RANGE(1, 4))" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(cr[0]) = STR$(1), "c (DIM AS ARRAY = RANGE(1, 4))" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_cr AS INTEGER
+whole_cr = cr[0]
+Check(whole_cr = 1, "c (DIM AS ARRAY = RANGE(1, 4))" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_cr AS DOUBLE
+frac_cr = cr[2]
+Check(frac_cr = 3, "c (DIM AS ARRAY = RANGE(1, 4))" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(cr, ", ") = STR$(1) + ", two, " + STR$(3), "c (DIM AS ARRAY = RANGE(1, 4))" + ": the cells read in order, the text in its place")
+Check(LEN(cr) = 3, "c (DIM AS ARRAY = RANGE(1, 4))" + ": LEN of the array is still 3")
+cr[1] = 7
+Check(cr[1] + 1 = 8, "c (DIM AS ARRAY = RANGE(1, 4))" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(cr[1]), "c (DIM AS ARRAY = RANGE(1, 4))" + ": a number stored back into the text cell is ISNUM")
+Check(cr[0] + cr[2] = 4, "c (DIM AS ARRAY = RANGE(1, 4))" + ": after the number came back the other cells still sum")
+
+' c (DIM AS ARRAY = LINSPACE(1, 3, 3))
+DIM cl AS ARRAY = LINSPACE(1, 3, 3)
+cl[1] = "two"
+Check(cl[1] + "!" = "two!", "c (DIM AS ARRAY = LINSPACE(1, 3, 3))" + ": the text cell plus ! reads two!")
+Check(LEN(cl[1]) = 3, "c (DIM AS ARRAY = LINSPACE(1, 3, 3))" + ": LEN of the text cell is 3")
+Check(TYPEOF(cl[1]) = "STRING", "c (DIM AS ARRAY = LINSPACE(1, 3, 3))" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(cl[1]), "c (DIM AS ARRAY = LINSPACE(1, 3, 3))" + ": ISSTR of the text cell is TRUE")
+Check(cl[0] + cl[2] = 4, "c (DIM AS ARRAY = LINSPACE(1, 3, 3))" + ": the first plus the last number cell is 4")
+Check(cl[0] * 2 = 2, "c (DIM AS ARRAY = LINSPACE(1, 3, 3))" + ": the first number cell times 2 is 2")
+Check(cl[0] = 1, "c (DIM AS ARRAY = LINSPACE(1, 3, 3))" + ": the first number cell equals 1")
+Check(TYPEOF(cl[0]) = "INT64" OR TYPEOF(cl[0]) = "FLOAT64", "c (DIM AS ARRAY = LINSPACE(1, 3, 3))" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(cl[2]), "c (DIM AS ARRAY = LINSPACE(1, 3, 3))" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(cl[0]) = STR$(1), "c (DIM AS ARRAY = LINSPACE(1, 3, 3))" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_cl AS INTEGER
+whole_cl = cl[0]
+Check(whole_cl = 1, "c (DIM AS ARRAY = LINSPACE(1, 3, 3))" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_cl AS DOUBLE
+frac_cl = cl[2]
+Check(frac_cl = 3, "c (DIM AS ARRAY = LINSPACE(1, 3, 3))" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(cl, ", ") = STR$(1) + ", two, " + STR$(3), "c (DIM AS ARRAY = LINSPACE(1, 3, 3))" + ": the cells read in order, the text in its place")
+Check(LEN(cl) = 3, "c (DIM AS ARRAY = LINSPACE(1, 3, 3))" + ": LEN of the array is still 3")
+cl[1] = 7
+Check(cl[1] + 1 = 8, "c (DIM AS ARRAY = LINSPACE(1, 3, 3))" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(cl[1]), "c (DIM AS ARRAY = LINSPACE(1, 3, 3))" + ": a number stored back into the text cell is ISNUM")
+Check(cl[0] + cl[2] = 4, "c (DIM AS ARRAY = LINSPACE(1, 3, 3))" + ": after the number came back the other cells still sum")
+
+
+' --- d. DIM AS ARRAY, the numbers assigned later ---
+' d (DIM AS ARRAY, later = [1, 2, 3])
+DIM dl AS ARRAY
+dl = [1, 2, 3]
+dl[1] = "two"
+Check(dl[1] + "!" = "two!", "d (DIM AS ARRAY, later = [1, 2, 3])" + ": the text cell plus ! reads two!")
+Check(LEN(dl[1]) = 3, "d (DIM AS ARRAY, later = [1, 2, 3])" + ": LEN of the text cell is 3")
+Check(TYPEOF(dl[1]) = "STRING", "d (DIM AS ARRAY, later = [1, 2, 3])" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(dl[1]), "d (DIM AS ARRAY, later = [1, 2, 3])" + ": ISSTR of the text cell is TRUE")
+Check(dl[0] + dl[2] = 4, "d (DIM AS ARRAY, later = [1, 2, 3])" + ": the first plus the last number cell is 4")
+Check(dl[0] * 2 = 2, "d (DIM AS ARRAY, later = [1, 2, 3])" + ": the first number cell times 2 is 2")
+Check(dl[0] = 1, "d (DIM AS ARRAY, later = [1, 2, 3])" + ": the first number cell equals 1")
+Check(TYPEOF(dl[0]) = "INT64" OR TYPEOF(dl[0]) = "FLOAT64", "d (DIM AS ARRAY, later = [1, 2, 3])" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(dl[2]), "d (DIM AS ARRAY, later = [1, 2, 3])" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(dl[0]) = STR$(1), "d (DIM AS ARRAY, later = [1, 2, 3])" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_dl AS INTEGER
+whole_dl = dl[0]
+Check(whole_dl = 1, "d (DIM AS ARRAY, later = [1, 2, 3])" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_dl AS DOUBLE
+frac_dl = dl[2]
+Check(frac_dl = 3, "d (DIM AS ARRAY, later = [1, 2, 3])" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(dl, ", ") = STR$(1) + ", two, " + STR$(3), "d (DIM AS ARRAY, later = [1, 2, 3])" + ": the cells read in order, the text in its place")
+Check(LEN(dl) = 3, "d (DIM AS ARRAY, later = [1, 2, 3])" + ": LEN of the array is still 3")
+dl[1] = 7
+Check(dl[1] + 1 = 8, "d (DIM AS ARRAY, later = [1, 2, 3])" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(dl[1]), "d (DIM AS ARRAY, later = [1, 2, 3])" + ": a number stored back into the text cell is ISNUM")
+Check(dl[0] + dl[2] = 4, "d (DIM AS ARRAY, later = [1, 2, 3])" + ": after the number came back the other cells still sum")
+
+PRINT "expected [1, two, 3]: ";
+dl[1] = "two"
+PRINT dl
+dl[1] = 2
+
+' --- e. DIM AS ARRAY, later IOTA ---
+' e (DIM AS ARRAY, later = IOTA(3))
+DIM ei AS ARRAY
+ei = IOTA(3)
+ei[1] = "two"
+Check(ei[1] + "!" = "two!", "e (DIM AS ARRAY, later = IOTA(3))" + ": the text cell plus ! reads two!")
+Check(LEN(ei[1]) = 3, "e (DIM AS ARRAY, later = IOTA(3))" + ": LEN of the text cell is 3")
+Check(TYPEOF(ei[1]) = "STRING", "e (DIM AS ARRAY, later = IOTA(3))" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(ei[1]), "e (DIM AS ARRAY, later = IOTA(3))" + ": ISSTR of the text cell is TRUE")
+Check(ei[0] + ei[2] = 4, "e (DIM AS ARRAY, later = IOTA(3))" + ": the first plus the last number cell is 4")
+Check(ei[0] * 2 = 2, "e (DIM AS ARRAY, later = IOTA(3))" + ": the first number cell times 2 is 2")
+Check(ei[0] = 1, "e (DIM AS ARRAY, later = IOTA(3))" + ": the first number cell equals 1")
+Check(TYPEOF(ei[0]) = "INT64" OR TYPEOF(ei[0]) = "FLOAT64", "e (DIM AS ARRAY, later = IOTA(3))" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(ei[2]), "e (DIM AS ARRAY, later = IOTA(3))" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(ei[0]) = STR$(1), "e (DIM AS ARRAY, later = IOTA(3))" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_ei AS INTEGER
+whole_ei = ei[0]
+Check(whole_ei = 1, "e (DIM AS ARRAY, later = IOTA(3))" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_ei AS DOUBLE
+frac_ei = ei[2]
+Check(frac_ei = 3, "e (DIM AS ARRAY, later = IOTA(3))" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(ei, ", ") = STR$(1) + ", two, " + STR$(3), "e (DIM AS ARRAY, later = IOTA(3))" + ": the cells read in order, the text in its place")
+Check(LEN(ei) = 3, "e (DIM AS ARRAY, later = IOTA(3))" + ": LEN of the array is still 3")
+ei[1] = 7
+Check(ei[1] + 1 = 8, "e (DIM AS ARRAY, later = IOTA(3))" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(ei[1]), "e (DIM AS ARRAY, later = IOTA(3))" + ": a number stored back into the text cell is ISNUM")
+Check(ei[0] + ei[2] = 4, "e (DIM AS ARRAY, later = IOTA(3))" + ": after the number came back the other cells still sum")
+
+
+' --- f. a FUNC AS ARRAY answers the numbers ---
+' f (DIM AS ARRAY = Nums())
+DIM fd AS ARRAY = Nums()
+fd[1] = "two"
+Check(fd[1] + "!" = "two!", "f (DIM AS ARRAY = Nums())" + ": the text cell plus ! reads two!")
+Check(LEN(fd[1]) = 3, "f (DIM AS ARRAY = Nums())" + ": LEN of the text cell is 3")
+Check(TYPEOF(fd[1]) = "STRING", "f (DIM AS ARRAY = Nums())" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(fd[1]), "f (DIM AS ARRAY = Nums())" + ": ISSTR of the text cell is TRUE")
+Check(fd[0] + fd[2] = 4, "f (DIM AS ARRAY = Nums())" + ": the first plus the last number cell is 4")
+Check(fd[0] * 2 = 2, "f (DIM AS ARRAY = Nums())" + ": the first number cell times 2 is 2")
+Check(fd[0] = 1, "f (DIM AS ARRAY = Nums())" + ": the first number cell equals 1")
+Check(TYPEOF(fd[0]) = "INT64" OR TYPEOF(fd[0]) = "FLOAT64", "f (DIM AS ARRAY = Nums())" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(fd[2]), "f (DIM AS ARRAY = Nums())" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(fd[0]) = STR$(1), "f (DIM AS ARRAY = Nums())" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_fd AS INTEGER
+whole_fd = fd[0]
+Check(whole_fd = 1, "f (DIM AS ARRAY = Nums())" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_fd AS DOUBLE
+frac_fd = fd[2]
+Check(frac_fd = 3, "f (DIM AS ARRAY = Nums())" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(fd, ", ") = STR$(1) + ", two, " + STR$(3), "f (DIM AS ARRAY = Nums())" + ": the cells read in order, the text in its place")
+Check(LEN(fd) = 3, "f (DIM AS ARRAY = Nums())" + ": LEN of the array is still 3")
+fd[1] = 7
+Check(fd[1] + 1 = 8, "f (DIM AS ARRAY = Nums())" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(fd[1]), "f (DIM AS ARRAY = Nums())" + ": a number stored back into the text cell is ISNUM")
+Check(fd[0] + fd[2] = 4, "f (DIM AS ARRAY = Nums())" + ": after the number came back the other cells still sum")
+
+' f (DIM AS ARRAY, later = Nums())
+DIM fa AS ARRAY
+fa = Nums()
+fa[1] = "two"
+Check(fa[1] + "!" = "two!", "f (DIM AS ARRAY, later = Nums())" + ": the text cell plus ! reads two!")
+Check(LEN(fa[1]) = 3, "f (DIM AS ARRAY, later = Nums())" + ": LEN of the text cell is 3")
+Check(TYPEOF(fa[1]) = "STRING", "f (DIM AS ARRAY, later = Nums())" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(fa[1]), "f (DIM AS ARRAY, later = Nums())" + ": ISSTR of the text cell is TRUE")
+Check(fa[0] + fa[2] = 4, "f (DIM AS ARRAY, later = Nums())" + ": the first plus the last number cell is 4")
+Check(fa[0] * 2 = 2, "f (DIM AS ARRAY, later = Nums())" + ": the first number cell times 2 is 2")
+Check(fa[0] = 1, "f (DIM AS ARRAY, later = Nums())" + ": the first number cell equals 1")
+Check(TYPEOF(fa[0]) = "INT64" OR TYPEOF(fa[0]) = "FLOAT64", "f (DIM AS ARRAY, later = Nums())" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(fa[2]), "f (DIM AS ARRAY, later = Nums())" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(fa[0]) = STR$(1), "f (DIM AS ARRAY, later = Nums())" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_fa AS INTEGER
+whole_fa = fa[0]
+Check(whole_fa = 1, "f (DIM AS ARRAY, later = Nums())" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_fa AS DOUBLE
+frac_fa = fa[2]
+Check(frac_fa = 3, "f (DIM AS ARRAY, later = Nums())" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(fa, ", ") = STR$(1) + ", two, " + STR$(3), "f (DIM AS ARRAY, later = Nums())" + ": the cells read in order, the text in its place")
+Check(LEN(fa) = 3, "f (DIM AS ARRAY, later = Nums())" + ": LEN of the array is still 3")
+fa[1] = 7
+Check(fa[1] + 1 = 8, "f (DIM AS ARRAY, later = Nums())" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(fa[1]), "f (DIM AS ARRAY, later = Nums())" + ": a number stored back into the text cell is ISNUM")
+Check(fa[0] + fa[2] = 4, "f (DIM AS ARRAY, later = Nums())" + ": after the number came back the other cells still sum")
+
+
+' --- g. a calculation over an array ---
+DIM src AS ARRAY = [1, 2, 3]
+' g (DIM AS ARRAY = src * 2)
+DIM gm AS ARRAY = src * 2
+gm[1] = "two"
+Check(gm[1] + "!" = "two!", "g (DIM AS ARRAY = src * 2)" + ": the text cell plus ! reads two!")
+Check(LEN(gm[1]) = 3, "g (DIM AS ARRAY = src * 2)" + ": LEN of the text cell is 3")
+Check(TYPEOF(gm[1]) = "STRING", "g (DIM AS ARRAY = src * 2)" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(gm[1]), "g (DIM AS ARRAY = src * 2)" + ": ISSTR of the text cell is TRUE")
+Check(gm[0] + gm[2] = 8, "g (DIM AS ARRAY = src * 2)" + ": the first plus the last number cell is 8")
+Check(gm[0] * 2 = 4, "g (DIM AS ARRAY = src * 2)" + ": the first number cell times 2 is 4")
+Check(gm[0] = 2, "g (DIM AS ARRAY = src * 2)" + ": the first number cell equals 2")
+Check(TYPEOF(gm[0]) = "INT64" OR TYPEOF(gm[0]) = "FLOAT64", "g (DIM AS ARRAY = src * 2)" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(gm[2]), "g (DIM AS ARRAY = src * 2)" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(gm[0]) = STR$(2), "g (DIM AS ARRAY = src * 2)" + ": STR$ of the first number cell is STR$(2)")
+DIM whole_gm AS INTEGER
+whole_gm = gm[0]
+Check(whole_gm = 2, "g (DIM AS ARRAY = src * 2)" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_gm AS DOUBLE
+frac_gm = gm[2]
+Check(frac_gm = 6, "g (DIM AS ARRAY = src * 2)" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(gm, ", ") = STR$(2) + ", two, " + STR$(6), "g (DIM AS ARRAY = src * 2)" + ": the cells read in order, the text in its place")
+Check(LEN(gm) = 3, "g (DIM AS ARRAY = src * 2)" + ": LEN of the array is still 3")
+gm[1] = 7
+Check(gm[1] + 1 = 8, "g (DIM AS ARRAY = src * 2)" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(gm[1]), "g (DIM AS ARRAY = src * 2)" + ": a number stored back into the text cell is ISNUM")
+Check(gm[0] + gm[2] = 8, "g (DIM AS ARRAY = src * 2)" + ": after the number came back the other cells still sum")
+
+' g (DIM AS ARRAY = src + 0)
+DIM gp AS ARRAY = src + 0
+gp[1] = "two"
+Check(gp[1] + "!" = "two!", "g (DIM AS ARRAY = src + 0)" + ": the text cell plus ! reads two!")
+Check(LEN(gp[1]) = 3, "g (DIM AS ARRAY = src + 0)" + ": LEN of the text cell is 3")
+Check(TYPEOF(gp[1]) = "STRING", "g (DIM AS ARRAY = src + 0)" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(gp[1]), "g (DIM AS ARRAY = src + 0)" + ": ISSTR of the text cell is TRUE")
+Check(gp[0] + gp[2] = 4, "g (DIM AS ARRAY = src + 0)" + ": the first plus the last number cell is 4")
+Check(gp[0] * 2 = 2, "g (DIM AS ARRAY = src + 0)" + ": the first number cell times 2 is 2")
+Check(gp[0] = 1, "g (DIM AS ARRAY = src + 0)" + ": the first number cell equals 1")
+Check(TYPEOF(gp[0]) = "INT64" OR TYPEOF(gp[0]) = "FLOAT64", "g (DIM AS ARRAY = src + 0)" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(gp[2]), "g (DIM AS ARRAY = src + 0)" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(gp[0]) = STR$(1), "g (DIM AS ARRAY = src + 0)" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_gp AS INTEGER
+whole_gp = gp[0]
+Check(whole_gp = 1, "g (DIM AS ARRAY = src + 0)" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_gp AS DOUBLE
+frac_gp = gp[2]
+Check(frac_gp = 3, "g (DIM AS ARRAY = src + 0)" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(gp, ", ") = STR$(1) + ", two, " + STR$(3), "g (DIM AS ARRAY = src + 0)" + ": the cells read in order, the text in its place")
+Check(LEN(gp) = 3, "g (DIM AS ARRAY = src + 0)" + ": LEN of the array is still 3")
+gp[1] = 7
+Check(gp[1] + 1 = 8, "g (DIM AS ARRAY = src + 0)" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(gp[1]), "g (DIM AS ARRAY = src + 0)" + ": a number stored back into the text cell is ISNUM")
+Check(gp[0] + gp[2] = 4, "g (DIM AS ARRAY = src + 0)" + ": after the number came back the other cells still sum")
+
+
+' --- h. a builtin outside the short list ---
+' h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))
+DIM hr AS ARRAY = RESHAPE(IOTA(3), [3])
+hr[1] = "two"
+Check(hr[1] + "!" = "two!", "h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))" + ": the text cell plus ! reads two!")
+Check(LEN(hr[1]) = 3, "h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))" + ": LEN of the text cell is 3")
+Check(TYPEOF(hr[1]) = "STRING", "h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(hr[1]), "h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))" + ": ISSTR of the text cell is TRUE")
+Check(hr[0] + hr[2] = 4, "h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))" + ": the first plus the last number cell is 4")
+Check(hr[0] * 2 = 2, "h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))" + ": the first number cell times 2 is 2")
+Check(hr[0] = 1, "h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))" + ": the first number cell equals 1")
+Check(TYPEOF(hr[0]) = "INT64" OR TYPEOF(hr[0]) = "FLOAT64", "h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(hr[2]), "h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(hr[0]) = STR$(1), "h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_hr AS INTEGER
+whole_hr = hr[0]
+Check(whole_hr = 1, "h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_hr AS DOUBLE
+frac_hr = hr[2]
+Check(frac_hr = 3, "h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(hr, ", ") = STR$(1) + ", two, " + STR$(3), "h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))" + ": the cells read in order, the text in its place")
+Check(LEN(hr) = 3, "h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))" + ": LEN of the array is still 3")
+hr[1] = 7
+Check(hr[1] + 1 = 8, "h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(hr[1]), "h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))" + ": a number stored back into the text cell is ISNUM")
+Check(hr[0] + hr[2] = 4, "h (DIM AS ARRAY = RESHAPE(IOTA(3), [3]))" + ": after the number came back the other cells still sum")
+
+
+' --- i. a local of a FUNC or SUB ---
+FUNC LocalInFunc() AS INTEGER
+    DIM la AS ARRAY
+    la = [1, 2, 3]
+    la[1] = "two"
+    Check(la[1] + "!" = "two!", "i (local of a FUNC, la = [1, 2, 3])" + ": the text cell plus ! reads two!")
+    Check(LEN(la[1]) = 3, "i (local of a FUNC, la = [1, 2, 3])" + ": LEN of the text cell is 3")
+    Check(TYPEOF(la[1]) = "STRING", "i (local of a FUNC, la = [1, 2, 3])" + ": TYPEOF of the text cell is STRING")
+    Check(ISSTR(la[1]), "i (local of a FUNC, la = [1, 2, 3])" + ": ISSTR of the text cell is TRUE")
+    Check(la[0] + la[2] = 4, "i (local of a FUNC, la = [1, 2, 3])" + ": the first plus the last number cell is 4")
+    Check(la[0] * 2 = 2, "i (local of a FUNC, la = [1, 2, 3])" + ": the first number cell times 2 is 2")
+    Check(la[0] = 1, "i (local of a FUNC, la = [1, 2, 3])" + ": the first number cell equals 1")
+    Check(TYPEOF(la[0]) = "INT64" OR TYPEOF(la[0]) = "FLOAT64", "i (local of a FUNC, la = [1, 2, 3])" + ": TYPEOF of a number cell is a number type, not STRING")
+    Check(ISNUM(la[2]), "i (local of a FUNC, la = [1, 2, 3])" + ": ISNUM of the last number cell is TRUE")
+    Check(STR$(la[0]) = STR$(1), "i (local of a FUNC, la = [1, 2, 3])" + ": STR$ of the first number cell is STR$(1)")
+    DIM whole_la AS INTEGER
+    whole_la = la[0]
+    Check(whole_la = 1, "i (local of a FUNC, la = [1, 2, 3])" + ": the first number cell assigned to an INTEGER reads its number")
+    DIM frac_la AS DOUBLE
+    frac_la = la[2]
+    Check(frac_la = 3, "i (local of a FUNC, la = [1, 2, 3])" + ": the last number cell assigned to a DOUBLE reads its number")
+    Check(JOIN(la, ", ") = STR$(1) + ", two, " + STR$(3), "i (local of a FUNC, la = [1, 2, 3])" + ": the cells read in order, the text in its place")
+    Check(LEN(la) = 3, "i (local of a FUNC, la = [1, 2, 3])" + ": LEN of the array is still 3")
+    la[1] = 7
+    Check(la[1] + 1 = 8, "i (local of a FUNC, la = [1, 2, 3])" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+    Check(ISNUM(la[1]), "i (local of a FUNC, la = [1, 2, 3])" + ": a number stored back into the text cell is ISNUM")
+    Check(la[0] + la[2] = 4, "i (local of a FUNC, la = [1, 2, 3])" + ": after the number came back the other cells still sum")
+    RETURN 0
+ENDFUNC
+
+SUB LocalInSub()
+    DIM ls AS ARRAY
+    ls = [1, 2, 3]
+    ls[1] = "two"
+    Check(ls[1] + "!" = "two!", "i (local of a SUB, ls = [1, 2, 3])" + ": the text cell plus ! reads two!")
+    Check(LEN(ls[1]) = 3, "i (local of a SUB, ls = [1, 2, 3])" + ": LEN of the text cell is 3")
+    Check(TYPEOF(ls[1]) = "STRING", "i (local of a SUB, ls = [1, 2, 3])" + ": TYPEOF of the text cell is STRING")
+    Check(ISSTR(ls[1]), "i (local of a SUB, ls = [1, 2, 3])" + ": ISSTR of the text cell is TRUE")
+    Check(ls[0] + ls[2] = 4, "i (local of a SUB, ls = [1, 2, 3])" + ": the first plus the last number cell is 4")
+    Check(ls[0] * 2 = 2, "i (local of a SUB, ls = [1, 2, 3])" + ": the first number cell times 2 is 2")
+    Check(ls[0] = 1, "i (local of a SUB, ls = [1, 2, 3])" + ": the first number cell equals 1")
+    Check(TYPEOF(ls[0]) = "INT64" OR TYPEOF(ls[0]) = "FLOAT64", "i (local of a SUB, ls = [1, 2, 3])" + ": TYPEOF of a number cell is a number type, not STRING")
+    Check(ISNUM(ls[2]), "i (local of a SUB, ls = [1, 2, 3])" + ": ISNUM of the last number cell is TRUE")
+    Check(STR$(ls[0]) = STR$(1), "i (local of a SUB, ls = [1, 2, 3])" + ": STR$ of the first number cell is STR$(1)")
+    DIM whole_ls AS INTEGER
+    whole_ls = ls[0]
+    Check(whole_ls = 1, "i (local of a SUB, ls = [1, 2, 3])" + ": the first number cell assigned to an INTEGER reads its number")
+    DIM frac_ls AS DOUBLE
+    frac_ls = ls[2]
+    Check(frac_ls = 3, "i (local of a SUB, ls = [1, 2, 3])" + ": the last number cell assigned to a DOUBLE reads its number")
+    Check(JOIN(ls, ", ") = STR$(1) + ", two, " + STR$(3), "i (local of a SUB, ls = [1, 2, 3])" + ": the cells read in order, the text in its place")
+    Check(LEN(ls) = 3, "i (local of a SUB, ls = [1, 2, 3])" + ": LEN of the array is still 3")
+    ls[1] = 7
+    Check(ls[1] + 1 = 8, "i (local of a SUB, ls = [1, 2, 3])" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+    Check(ISNUM(ls[1]), "i (local of a SUB, ls = [1, 2, 3])" + ": a number stored back into the text cell is ISNUM")
+    Check(ls[0] + ls[2] = 4, "i (local of a SUB, ls = [1, 2, 3])" + ": after the number came back the other cells still sum")
+ENDSUB
+
+DIM ignored AS INTEGER = LocalInFunc()
+LocalInSub()
+
+' --- j. an AS ARRAY parameter written and read inside the body ---
+SUB ParamInSub(p AS ARRAY, how$)
+    p[1] = "two"
+    Check(p[1] + "!" = "two!", how$ + ": the text cell plus ! reads two!")
+    Check(LEN(p[1]) = 3, how$ + ": LEN of the text cell is 3")
+    Check(TYPEOF(p[1]) = "STRING", how$ + ": TYPEOF of the text cell is STRING")
+    Check(ISSTR(p[1]), how$ + ": ISSTR of the text cell is TRUE")
+    Check(p[0] + p[2] = 4, how$ + ": the first plus the last number cell is 4")
+    Check(p[0] * 2 = 2, how$ + ": the first number cell times 2 is 2")
+    Check(p[0] = 1, how$ + ": the first number cell equals 1")
+    Check(TYPEOF(p[0]) = "INT64" OR TYPEOF(p[0]) = "FLOAT64", how$ + ": TYPEOF of a number cell is a number type, not STRING")
+    Check(ISNUM(p[2]), how$ + ": ISNUM of the last number cell is TRUE")
+    Check(STR$(p[0]) = STR$(1), how$ + ": STR$ of the first number cell is STR$(1)")
+    DIM whole_p AS INTEGER
+    whole_p = p[0]
+    Check(whole_p = 1, how$ + ": the first number cell assigned to an INTEGER reads its number")
+    DIM frac_p AS DOUBLE
+    frac_p = p[2]
+    Check(frac_p = 3, how$ + ": the last number cell assigned to a DOUBLE reads its number")
+    Check(JOIN(p, ", ") = STR$(1) + ", two, " + STR$(3), how$ + ": the cells read in order, the text in its place")
+    Check(LEN(p) = 3, how$ + ": LEN of the array is still 3")
+    p[1] = 7
+    Check(p[1] + 1 = 8, how$ + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+    Check(ISNUM(p[1]), how$ + ": a number stored back into the text cell is ISNUM")
+    Check(p[0] + p[2] = 4, how$ + ": after the number came back the other cells still sum")
+ENDSUB
+
+FUNC ParamInFunc(p AS ARRAY, how$) AS INTEGER
+    p[1] = "two"
+    Check(p[1] + "!" = "two!", how$ + ": the text cell plus ! reads two!")
+    Check(LEN(p[1]) = 3, how$ + ": LEN of the text cell is 3")
+    Check(TYPEOF(p[1]) = "STRING", how$ + ": TYPEOF of the text cell is STRING")
+    Check(ISSTR(p[1]), how$ + ": ISSTR of the text cell is TRUE")
+    Check(p[0] + p[2] = 4, how$ + ": the first plus the last number cell is 4")
+    Check(p[0] * 2 = 2, how$ + ": the first number cell times 2 is 2")
+    Check(p[0] = 1, how$ + ": the first number cell equals 1")
+    Check(TYPEOF(p[0]) = "INT64" OR TYPEOF(p[0]) = "FLOAT64", how$ + ": TYPEOF of a number cell is a number type, not STRING")
+    Check(ISNUM(p[2]), how$ + ": ISNUM of the last number cell is TRUE")
+    Check(STR$(p[0]) = STR$(1), how$ + ": STR$ of the first number cell is STR$(1)")
+    DIM whole_p AS INTEGER
+    whole_p = p[0]
+    Check(whole_p = 1, how$ + ": the first number cell assigned to an INTEGER reads its number")
+    DIM frac_p AS DOUBLE
+    frac_p = p[2]
+    Check(frac_p = 3, how$ + ": the last number cell assigned to a DOUBLE reads its number")
+    Check(JOIN(p, ", ") = STR$(1) + ", two, " + STR$(3), how$ + ": the cells read in order, the text in its place")
+    Check(LEN(p) = 3, how$ + ": LEN of the array is still 3")
+    p[1] = 7
+    Check(p[1] + 1 = 8, how$ + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+    Check(ISNUM(p[1]), how$ + ": a number stored back into the text cell is ISNUM")
+    Check(p[0] + p[2] = 4, how$ + ": after the number came back the other cells still sum")
+    RETURN 0
+ENDFUNC
+
+DIM forSub AS ARRAY = [1, 2, 3]
+ParamInSub(forSub, "j (SUB parameter, a variable passed)")
+ParamInSub([1, 2, 3], "j (SUB parameter, a literal passed)")
+ParamInSub(Nums(), "j (SUB parameter, a FUNC result passed)")
+DIM forFunc AS ARRAY
+forFunc = [1, 2, 3]
+ignored = ParamInFunc(forFunc, "j (FUNC parameter, a variable passed)")
+ignored = ParamInFunc(IOTA(3), "j (FUNC parameter, IOTA(3) passed)")
+
+' --- k. APPEND and SORT (works today, keep it) ---
+' k (DIM AS ARRAY = APPEND(src, 4))
+DIM ka AS ARRAY = APPEND(src, 4)
+ka[1] = "two"
+Check(ka[1] + "!" = "two!", "k (DIM AS ARRAY = APPEND(src, 4))" + ": the text cell plus ! reads two!")
+Check(LEN(ka[1]) = 3, "k (DIM AS ARRAY = APPEND(src, 4))" + ": LEN of the text cell is 3")
+Check(TYPEOF(ka[1]) = "STRING", "k (DIM AS ARRAY = APPEND(src, 4))" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(ka[1]), "k (DIM AS ARRAY = APPEND(src, 4))" + ": ISSTR of the text cell is TRUE")
+Check(ka[0] + ka[2] = 4, "k (DIM AS ARRAY = APPEND(src, 4))" + ": the first plus the last number cell is 4")
+Check(ka[0] * 2 = 2, "k (DIM AS ARRAY = APPEND(src, 4))" + ": the first number cell times 2 is 2")
+Check(ka[0] = 1, "k (DIM AS ARRAY = APPEND(src, 4))" + ": the first number cell equals 1")
+Check(TYPEOF(ka[0]) = "INT64" OR TYPEOF(ka[0]) = "FLOAT64", "k (DIM AS ARRAY = APPEND(src, 4))" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(ka[2]), "k (DIM AS ARRAY = APPEND(src, 4))" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(ka[0]) = STR$(1), "k (DIM AS ARRAY = APPEND(src, 4))" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_ka AS INTEGER
+whole_ka = ka[0]
+Check(whole_ka = 1, "k (DIM AS ARRAY = APPEND(src, 4))" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_ka AS DOUBLE
+frac_ka = ka[2]
+Check(frac_ka = 3, "k (DIM AS ARRAY = APPEND(src, 4))" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(ka, ", ") = "1, two, 3, 4", "k (DIM AS ARRAY = APPEND(src, 4))" + ": the cells read in order, the text in its place")
+Check(LEN(ka) = 4, "k (DIM AS ARRAY = APPEND(src, 4))" + ": LEN of the array is still 4")
+ka[1] = 7
+Check(ka[1] + 1 = 8, "k (DIM AS ARRAY = APPEND(src, 4))" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(ka[1]), "k (DIM AS ARRAY = APPEND(src, 4))" + ": a number stored back into the text cell is ISNUM")
+Check(ka[0] + ka[2] = 4, "k (DIM AS ARRAY = APPEND(src, 4))" + ": after the number came back the other cells still sum")
+
+' k (DIM AS ARRAY = SORT([3, 1, 2]))
+DIM ks AS ARRAY = SORT([3, 1, 2])
+ks[1] = "two"
+Check(ks[1] + "!" = "two!", "k (DIM AS ARRAY = SORT([3, 1, 2]))" + ": the text cell plus ! reads two!")
+Check(LEN(ks[1]) = 3, "k (DIM AS ARRAY = SORT([3, 1, 2]))" + ": LEN of the text cell is 3")
+Check(TYPEOF(ks[1]) = "STRING", "k (DIM AS ARRAY = SORT([3, 1, 2]))" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(ks[1]), "k (DIM AS ARRAY = SORT([3, 1, 2]))" + ": ISSTR of the text cell is TRUE")
+Check(ks[0] + ks[2] = 4, "k (DIM AS ARRAY = SORT([3, 1, 2]))" + ": the first plus the last number cell is 4")
+Check(ks[0] * 2 = 2, "k (DIM AS ARRAY = SORT([3, 1, 2]))" + ": the first number cell times 2 is 2")
+Check(ks[0] = 1, "k (DIM AS ARRAY = SORT([3, 1, 2]))" + ": the first number cell equals 1")
+Check(TYPEOF(ks[0]) = "INT64" OR TYPEOF(ks[0]) = "FLOAT64", "k (DIM AS ARRAY = SORT([3, 1, 2]))" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(ks[2]), "k (DIM AS ARRAY = SORT([3, 1, 2]))" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(ks[0]) = STR$(1), "k (DIM AS ARRAY = SORT([3, 1, 2]))" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_ks AS INTEGER
+whole_ks = ks[0]
+Check(whole_ks = 1, "k (DIM AS ARRAY = SORT([3, 1, 2]))" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_ks AS DOUBLE
+frac_ks = ks[2]
+Check(frac_ks = 3, "k (DIM AS ARRAY = SORT([3, 1, 2]))" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(ks, ", ") = STR$(1) + ", two, " + STR$(3), "k (DIM AS ARRAY = SORT([3, 1, 2]))" + ": the cells read in order, the text in its place")
+Check(LEN(ks) = 3, "k (DIM AS ARRAY = SORT([3, 1, 2]))" + ": LEN of the array is still 3")
+ks[1] = 7
+Check(ks[1] + 1 = 8, "k (DIM AS ARRAY = SORT([3, 1, 2]))" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(ks[1]), "k (DIM AS ARRAY = SORT([3, 1, 2]))" + ": a number stored back into the text cell is ISNUM")
+Check(ks[0] + ks[2] = 4, "k (DIM AS ARRAY = SORT([3, 1, 2]))" + ": after the number came back the other cells still sum")
+
+' k (built with APPEND from [])
+DIM kb AS ARRAY = []
+kb = APPEND(kb, 1)
+kb = APPEND(kb, 2)
+kb = APPEND(kb, 3)
+kb[1] = "two"
+Check(kb[1] + "!" = "two!", "k (built with APPEND from [])" + ": the text cell plus ! reads two!")
+Check(LEN(kb[1]) = 3, "k (built with APPEND from [])" + ": LEN of the text cell is 3")
+Check(TYPEOF(kb[1]) = "STRING", "k (built with APPEND from [])" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(kb[1]), "k (built with APPEND from [])" + ": ISSTR of the text cell is TRUE")
+Check(kb[0] + kb[2] = 4, "k (built with APPEND from [])" + ": the first plus the last number cell is 4")
+Check(kb[0] * 2 = 2, "k (built with APPEND from [])" + ": the first number cell times 2 is 2")
+Check(kb[0] = 1, "k (built with APPEND from [])" + ": the first number cell equals 1")
+Check(TYPEOF(kb[0]) = "INT64" OR TYPEOF(kb[0]) = "FLOAT64", "k (built with APPEND from [])" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(kb[2]), "k (built with APPEND from [])" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(kb[0]) = STR$(1), "k (built with APPEND from [])" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_kb AS INTEGER
+whole_kb = kb[0]
+Check(whole_kb = 1, "k (built with APPEND from [])" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_kb AS DOUBLE
+frac_kb = kb[2]
+Check(frac_kb = 3, "k (built with APPEND from [])" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(kb, ", ") = STR$(1) + ", two, " + STR$(3), "k (built with APPEND from [])" + ": the cells read in order, the text in its place")
+Check(LEN(kb) = 3, "k (built with APPEND from [])" + ": LEN of the array is still 3")
+kb[1] = 7
+Check(kb[1] + 1 = 8, "k (built with APPEND from [])" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(kb[1]), "k (built with APPEND from [])" + ": a number stored back into the text cell is ISNUM")
+Check(kb[0] + kb[2] = 4, "k (built with APPEND from [])" + ": after the number came back the other cells still sum")
+
+
+' --- fractions and truth values keep their value and kind ---
+DIM fr AS ARRAY
+fr = [1.5, 2.5, 3.5]
+fr[1] = "two"
+Check(fr[1] + "!" = "two!", "fractions: the text cell reads two!")
+Check(fr[0] + fr[2] = 5, "fractions: 1.5 + 3.5 is 5")
+Check(fr[0] = 1.5, "fractions: the first cell still is 1.5")
+Check(TYPEOF(fr[0]) = "FLOAT64", "fractions: the first cell still is FLOAT64")
+Check(ISNUM(fr[2]), "fractions: the last cell is ISNUM")
+
+DIM frd AS ARRAY = [1.5, 2.5]
+frd[1] = "two"
+Check(frd[0] * 2 = 3, "fractions in the DIM: 1.5 * 2 is 3")
+Check(frd[1] + "!" = "two!", "fractions in the DIM: the text cell reads two!")
+
+DIM tv AS ARRAY
+tv = [TRUE, FALSE, TRUE]
+tv[1] = "two"
+Check(tv[1] + "!" = "two!", "truth values: the text cell reads two!")
+Check(tv[0] = TRUE, "truth values: the first cell still is TRUE")
+Check(tv[2] = TRUE, "truth values: the last cell still is TRUE")
+Check(ISBOOL(tv[0]), "truth values: the first cell still is ISBOOL")
+Check(TYPEOF(tv[2]) = "BOOLEAN", "truth values: TYPEOF of the last cell still is BOOLEAN")
+Check(NOT ISSTR(tv[0]), "truth values: the first cell is not ISSTR")
+
+DIM tvd AS ARRAY = [TRUE, FALSE]
+tvd[0] = "two"
+Check(tvd[1] = FALSE, "truth values in the DIM: the untouched cell still is FALSE")
+Check(ISBOOL(tvd[1]), "truth values in the DIM: the untouched cell is ISBOOL")
+
+' --- the text arrives in other forms ---
+DIM word$ = "two"
+DIM names AS MAP = {"name": "two"}
+DIM fromVar AS ARRAY
+fromVar = [1, 2, 3]
+fromVar[1] = word$
+Check(fromVar[1] + "!" = "two!", "text from a string variable: the text cell reads two!")
+Check(fromVar[0] + fromVar[2] = 4, "text from a string variable: the number cells sum to 4")
+DIM fromJoin AS ARRAY
+fromJoin = [1, 2, 3]
+fromJoin[1] = "tw" + "o"
+Check(fromJoin[1] + "!" = "two!", "text from a concatenation: the text cell reads two!")
+Check(fromJoin[0] + fromJoin[2] = 4, "text from a concatenation: the number cells sum to 4")
+DIM fromFunc AS ARRAY
+fromFunc = [1, 2, 3]
+fromFunc[1] = TwoText$()
+Check(fromFunc[1] + "!" = "two!", "text from a FUNC result: the text cell reads two!")
+Check(fromFunc[0] + fromFunc[2] = 4, "text from a FUNC result: the number cells sum to 4")
+DIM fromMap AS ARRAY
+fromMap = [1, 2, 3]
+fromMap[1] = names{"name"}
+Check(fromMap[1] + "!" = "two!", "text from a map value: the text cell reads two!")
+Check(fromMap[0] + fromMap[2] = 4, "text from a map value: the number cells sum to 4")
+DIM fromCell AS ARRAY
+DIM texts AS ARRAY = ["one", "two"]
+fromCell = [1, 2, 3]
+fromCell[1] = texts[1]
+Check(fromCell[1] + "!" = "two!", "text from a cell of an array of texts: the text cell reads two!")
+Check(fromCell[0] + fromCell[2] = 4, "text from a cell of an array of texts: the number cells sum to 4")
+
+' --- the index in other forms ---
+DIM ix AS INTEGER = 1
+DIM first AS INTEGER = 0
+DIM idxs AS ARRAY = [0, 1, 2]
+DIM idxMap AS MAP = {"mid": 1, "last": 2}
+' index a variable
+DIM byVar AS ARRAY
+byVar = [1, 2, 3]
+byVar[ix] = "two"
+Check(byVar[ix] + "!" = "two!", "index a variable" + ": the text cell plus ! reads two!")
+Check(LEN(byVar[ix]) = 3, "index a variable" + ": LEN of the text cell is 3")
+Check(TYPEOF(byVar[ix]) = "STRING", "index a variable" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(byVar[ix]), "index a variable" + ": ISSTR of the text cell is TRUE")
+Check(byVar[first] + byVar[ix + 1] = 4, "index a variable" + ": the first plus the last number cell is 4")
+Check(byVar[first] * 2 = 2, "index a variable" + ": the first number cell times 2 is 2")
+Check(byVar[first] = 1, "index a variable" + ": the first number cell equals 1")
+Check(TYPEOF(byVar[first]) = "INT64" OR TYPEOF(byVar[first]) = "FLOAT64", "index a variable" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(byVar[ix + 1]), "index a variable" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(byVar[first]) = STR$(1), "index a variable" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_byVar AS INTEGER
+whole_byVar = byVar[first]
+Check(whole_byVar = 1, "index a variable" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_byVar AS DOUBLE
+frac_byVar = byVar[ix + 1]
+Check(frac_byVar = 3, "index a variable" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(byVar, ", ") = STR$(1) + ", two, " + STR$(3), "index a variable" + ": the cells read in order, the text in its place")
+Check(LEN(byVar) = 3, "index a variable" + ": LEN of the array is still 3")
+byVar[ix] = 7
+Check(byVar[ix] + 1 = 8, "index a variable" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(byVar[ix]), "index a variable" + ": a number stored back into the text cell is ISNUM")
+Check(byVar[first] + byVar[ix + 1] = 4, "index a variable" + ": after the number came back the other cells still sum")
+
+' index an expression
+DIM byExpr AS ARRAY
+byExpr = [1, 2, 3]
+byExpr[first + 1] = "two"
+Check(byExpr[2 - ix] + "!" = "two!", "index an expression" + ": the text cell plus ! reads two!")
+Check(LEN(byExpr[2 - ix]) = 3, "index an expression" + ": LEN of the text cell is 3")
+Check(TYPEOF(byExpr[2 - ix]) = "STRING", "index an expression" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(byExpr[2 - ix]), "index an expression" + ": ISSTR of the text cell is TRUE")
+Check(byExpr[ix - 1] + byExpr[ix * 2] = 4, "index an expression" + ": the first plus the last number cell is 4")
+Check(byExpr[ix - 1] * 2 = 2, "index an expression" + ": the first number cell times 2 is 2")
+Check(byExpr[ix - 1] = 1, "index an expression" + ": the first number cell equals 1")
+Check(TYPEOF(byExpr[ix - 1]) = "INT64" OR TYPEOF(byExpr[ix - 1]) = "FLOAT64", "index an expression" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(byExpr[ix * 2]), "index an expression" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(byExpr[ix - 1]) = STR$(1), "index an expression" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_byExpr AS INTEGER
+whole_byExpr = byExpr[ix - 1]
+Check(whole_byExpr = 1, "index an expression" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_byExpr AS DOUBLE
+frac_byExpr = byExpr[ix * 2]
+Check(frac_byExpr = 3, "index an expression" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(byExpr, ", ") = STR$(1) + ", two, " + STR$(3), "index an expression" + ": the cells read in order, the text in its place")
+Check(LEN(byExpr) = 3, "index an expression" + ": LEN of the array is still 3")
+byExpr[first + 1] = 7
+Check(byExpr[2 - ix] + 1 = 8, "index an expression" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(byExpr[2 - ix]), "index an expression" + ": a number stored back into the text cell is ISNUM")
+Check(byExpr[ix - 1] + byExpr[ix * 2] = 4, "index an expression" + ": after the number came back the other cells still sum")
+
+' index a FUNC result
+DIM byCall AS ARRAY
+byCall = [1, 2, 3]
+byCall[OneIndex()] = "two"
+Check(byCall[OneIndex()] + "!" = "two!", "index a FUNC result" + ": the text cell plus ! reads two!")
+Check(LEN(byCall[OneIndex()]) = 3, "index a FUNC result" + ": LEN of the text cell is 3")
+Check(TYPEOF(byCall[OneIndex()]) = "STRING", "index a FUNC result" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(byCall[OneIndex()]), "index a FUNC result" + ": ISSTR of the text cell is TRUE")
+Check(byCall[OneIndex() - 1] + byCall[OneIndex() + 1] = 4, "index a FUNC result" + ": the first plus the last number cell is 4")
+Check(byCall[OneIndex() - 1] * 2 = 2, "index a FUNC result" + ": the first number cell times 2 is 2")
+Check(byCall[OneIndex() - 1] = 1, "index a FUNC result" + ": the first number cell equals 1")
+Check(TYPEOF(byCall[OneIndex() - 1]) = "INT64" OR TYPEOF(byCall[OneIndex() - 1]) = "FLOAT64", "index a FUNC result" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(byCall[OneIndex() + 1]), "index a FUNC result" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(byCall[OneIndex() - 1]) = STR$(1), "index a FUNC result" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_byCall AS INTEGER
+whole_byCall = byCall[OneIndex() - 1]
+Check(whole_byCall = 1, "index a FUNC result" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_byCall AS DOUBLE
+frac_byCall = byCall[OneIndex() + 1]
+Check(frac_byCall = 3, "index a FUNC result" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(byCall, ", ") = STR$(1) + ", two, " + STR$(3), "index a FUNC result" + ": the cells read in order, the text in its place")
+Check(LEN(byCall) = 3, "index a FUNC result" + ": LEN of the array is still 3")
+byCall[OneIndex()] = 7
+Check(byCall[OneIndex()] + 1 = 8, "index a FUNC result" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(byCall[OneIndex()]), "index a FUNC result" + ": a number stored back into the text cell is ISNUM")
+Check(byCall[OneIndex() - 1] + byCall[OneIndex() + 1] = 4, "index a FUNC result" + ": after the number came back the other cells still sum")
+
+' index an array cell or a map value
+DIM byCell AS ARRAY
+byCell = [1, 2, 3]
+byCell[idxs[1]] = "two"
+Check(byCell[idxMap{"mid"}] + "!" = "two!", "index an array cell or a map value" + ": the text cell plus ! reads two!")
+Check(LEN(byCell[idxMap{"mid"}]) = 3, "index an array cell or a map value" + ": LEN of the text cell is 3")
+Check(TYPEOF(byCell[idxMap{"mid"}]) = "STRING", "index an array cell or a map value" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(byCell[idxMap{"mid"}]), "index an array cell or a map value" + ": ISSTR of the text cell is TRUE")
+Check(byCell[idxs[0]] + byCell[idxMap{"last"}] = 4, "index an array cell or a map value" + ": the first plus the last number cell is 4")
+Check(byCell[idxs[0]] * 2 = 2, "index an array cell or a map value" + ": the first number cell times 2 is 2")
+Check(byCell[idxs[0]] = 1, "index an array cell or a map value" + ": the first number cell equals 1")
+Check(TYPEOF(byCell[idxs[0]]) = "INT64" OR TYPEOF(byCell[idxs[0]]) = "FLOAT64", "index an array cell or a map value" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(byCell[idxMap{"last"}]), "index an array cell or a map value" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(byCell[idxs[0]]) = STR$(1), "index an array cell or a map value" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_byCell AS INTEGER
+whole_byCell = byCell[idxs[0]]
+Check(whole_byCell = 1, "index an array cell or a map value" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_byCell AS DOUBLE
+frac_byCell = byCell[idxMap{"last"}]
+Check(frac_byCell = 3, "index an array cell or a map value" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(byCell, ", ") = STR$(1) + ", two, " + STR$(3), "index an array cell or a map value" + ": the cells read in order, the text in its place")
+Check(LEN(byCell) = 3, "index an array cell or a map value" + ": LEN of the array is still 3")
+byCell[idxs[1]] = 7
+Check(byCell[idxMap{"mid"}] + 1 = 8, "index an array cell or a map value" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(byCell[idxMap{"mid"}]), "index an array cell or a map value" + ": a number stored back into the text cell is ISNUM")
+Check(byCell[idxs[0]] + byCell[idxMap{"last"}] = 4, "index an array cell or a map value" + ": after the number came back the other cells still sum")
+
+' the text in the last cell
+DIM lastCell AS ARRAY
+lastCell = [1, 3, 2]
+lastCell[2] = "two"
+Check(lastCell[2] + "!" = "two!", "the text in the last cell" + ": the text cell plus ! reads two!")
+Check(LEN(lastCell[2]) = 3, "the text in the last cell" + ": LEN of the text cell is 3")
+Check(TYPEOF(lastCell[2]) = "STRING", "the text in the last cell" + ": TYPEOF of the text cell is STRING")
+Check(ISSTR(lastCell[2]), "the text in the last cell" + ": ISSTR of the text cell is TRUE")
+Check(lastCell[0] + lastCell[1] = 4, "the text in the last cell" + ": the first plus the last number cell is 4")
+Check(lastCell[0] * 2 = 2, "the text in the last cell" + ": the first number cell times 2 is 2")
+Check(lastCell[0] = 1, "the text in the last cell" + ": the first number cell equals 1")
+Check(TYPEOF(lastCell[0]) = "INT64" OR TYPEOF(lastCell[0]) = "FLOAT64", "the text in the last cell" + ": TYPEOF of a number cell is a number type, not STRING")
+Check(ISNUM(lastCell[1]), "the text in the last cell" + ": ISNUM of the last number cell is TRUE")
+Check(STR$(lastCell[0]) = STR$(1), "the text in the last cell" + ": STR$ of the first number cell is STR$(1)")
+DIM whole_lastCell AS INTEGER
+whole_lastCell = lastCell[0]
+Check(whole_lastCell = 1, "the text in the last cell" + ": the first number cell assigned to an INTEGER reads its number")
+DIM frac_lastCell AS DOUBLE
+frac_lastCell = lastCell[1]
+Check(frac_lastCell = 3, "the text in the last cell" + ": the last number cell assigned to a DOUBLE reads its number")
+Check(JOIN(lastCell, ", ") = "1, 3, two", "the text in the last cell" + ": the cells read in order, the text in its place")
+Check(LEN(lastCell) = 3, "the text in the last cell" + ": LEN of the array is still 3")
+lastCell[2] = 7
+Check(lastCell[2] + 1 = 8, "the text in the last cell" + ": a number stored back into the text cell reads as a number: plus 1 is 8")
+Check(ISNUM(lastCell[2]), "the text in the last cell" + ": a number stored back into the text cell is ISNUM")
+Check(lastCell[0] + lastCell[1] = 4, "the text in the last cell" + ": after the number came back the other cells still sum")
+
+
+' --- the read comes before the write in the source, after it in time ---
+DIM walk AS ARRAY
+walk = [10, 20, 30, 40]
+DIM numberTotal AS DOUBLE = 0
+DIM textsSeen AS INTEGER = 0
+DIM i AS INTEGER
+FOR i = 0 TO 2
+    IF ISNUM(walk[i]) THEN
+        numberTotal = numberTotal + walk[i]
+    ELSE
+        textsSeen = textsSeen + LEN(walk[i])
+    ENDIF
+    walk[i + 1] = "x"
+NEXT i
+Check(numberTotal = 10, "loop: only cell 0 read as a number, 10")
+Check(textsSeen = 2, "loop: cells 1 and 2 read as the text x written one turn before")
+Check(walk[0] + 5 = 15, "loop: cell 0 still reads 10")
+Check(JOIN(walk, ", ") = "10, x, x, x", "loop: the cells read 10, x, x, x")
+
+' --- an array that never gets a text, an array of texts only ---
+DIM onlyNums AS ARRAY
+onlyNums = [1, 2, 3]
+onlyNums[1] = 5
+Check(onlyNums[0] + onlyNums[1] + onlyNums[2] = 9, "never a text: the cells sum to 9")
+Check(ISNUM(onlyNums[1]), "never a text: a written cell is ISNUM")
+Check(onlyNums * 2 = [2, 10, 6], "never a text: the array times 2 is [2, 10, 6]")
+
+DIM onlyTexts AS ARRAY
+onlyTexts = ["a", "b", "c"]
+onlyTexts[1] = "z"
+Check(onlyTexts[0] + onlyTexts[1] + onlyTexts[2] = "azc", "only texts: the cells join to azc")
+Check(TYPEOF(onlyTexts[2]) = "STRING", "only texts: an untouched cell is STRING")
+
+DIM sizedTexts[3] AS STRING
+sizedTexts[0] = "p"
+sizedTexts[1] = "q"
+sizedTexts[2] = "r"
+Check(sizedTexts[0] + sizedTexts[2] = "pr", "DIM [3] AS STRING filled with texts: cells read pr")
+Check(LEN(sizedTexts[1]) = 1, "DIM [3] AS STRING filled with texts: LEN of a cell is 1")
+
+' --- the caller reads the array a SUB wrote a text into (works today) ---
+SUB PutText(p AS ARRAY)
+    p[1] = "two"
+ENDSUB
+
+DIM passedIn AS ARRAY = [1, 2, 3]
+PutText(passedIn)
+Check(passedIn[1] + "!" = "two!", "after a SUB wrote into its parameter: the caller reads the text cell")
+Check(passedIn[0] + passedIn[2] = 4, "after a SUB wrote into its parameter: the caller reads the number cells, sum 4")
+DIM passedLater AS ARRAY
+passedLater = [1, 2, 3]
+PutText(passedLater)
+Check(passedLater[1] + "!" = "two!", "after a SUB wrote into an array assigned later: the caller reads the text cell")
+Check(passedLater[0] + passedLater[2] = 4, "after a SUB wrote into an array assigned later: the caller reads the number cells, sum 4")
+
+' --- out of bounds stays an error ---
+DIM bounded AS ARRAY
+bounded = [1, 2, 3]
+bounded[1] = "two"
+DIM raised AS BOOLEAN = FALSE
+DIM message$ = ""
+DIM probe = 0
+TRY
+    probe = bounded[3]
+CATCH
+    raised = TRUE
+    message$ = ERRMSG$
+ENDTRY
+Check(raised, "out of bounds: reading cell 3 of 3 cells raises")
+Check(INSTR(message$, "Array index out of bounds: 3") >= 0, "out of bounds: the message is Array index out of bounds: 3")
+raised = FALSE
+message$ = ""
+TRY
+    probe = bounded[ix + 9]
+CATCH
+    raised = TRUE
+    message$ = ERRMSG$
+ENDTRY
+Check(raised, "out of bounds: reading cell 10 by an expression raises")
+Check(INSTR(message$, "Array index out of bounds: 10") >= 0, "out of bounds: the message is Array index out of bounds: 10")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
+

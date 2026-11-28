@@ -1590,6 +1590,32 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         };
         for (auto& stmt : program) if (stmt) find_tagged_fills(*stmt);
     }
+    // An array that is handed a whole value other than texts, in the main
+    // program or in a FUNC or SUB, and an `AS ARRAY` parameter, may hold
+    // numbers: a text written into one cell makes it read per cell.
+    {
+        auto may_hold_numbers = [](const Expr& e) {
+            if (e.kind == ExprKind::LITERAL_STRING) return false;
+            if (e.kind != ExprKind::ARRAY_LITERAL) return true;
+            for (auto& a : e.args)
+                if (a && a->kind != ExprKind::LITERAL_STRING) return true;
+            return false;
+        };
+        std::function<void(const Stmt&)> find_number_fills = [&](const Stmt& s) {
+            if (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB)
+                for (auto& p : s.params())
+                    if (p.type == VarType::ARRAY) number_array_vars.insert(p.name);
+            if ((s.kind == StmtKind::DIM || s.kind == StmtKind::LET || s.kind == StmtKind::ASSIGN) &&
+                !s.var_name.empty() && s.var_name.back() != '$' && s.index_chain.empty() &&
+                s.expr && may_hold_numbers(*s.expr))
+                number_array_vars.insert(s.var_name);
+            for (auto& b : s.body) if (b) find_number_fills(*b);
+            for (auto& br : s.branches) for (auto& b : br.body) if (b) find_number_fills(*b);
+            for (auto& c : s.catch_body()) if (c) find_number_fills(*c);
+            for (auto& f : s.finally_body()) if (f) find_number_fills(*f);
+        };
+        for (auto& stmt : program) if (stmt) find_number_fills(*stmt);
+    }
     // A top-level $ name that is handed an array (SPLIT and the like), in a
     // loop or a branch too, holds an array whatever its name says; a call
     // that passes it to a $ parameter makes that parameter an array.
