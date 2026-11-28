@@ -1416,7 +1416,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
     std::function<int(const Expr&)> infer_expr_tag = [&](const Expr& e) -> int {
         if (e.kind == ExprKind::ARRAY_LITERAL) return JD_TAG_ARR;
         if (e.kind == ExprKind::MAP_LITERAL)   return JD_TAG_NATIVE_MAP;
-        if (e.kind == ExprKind::LITERAL_STRING) return JD_TAG_STR;
+        if (e.kind == ExprKind::LITERAL_STRING) return e.is_funcref_lit ? JD_TAG_FUNCREF : JD_TAG_STR;
         // `x{k} ?? fallback` answers the cell or the fallback, either kind.
         if (e.kind == ExprKind::BINARY && e.op == TokenType::COALESCE && e.left &&
             e.left->kind == ExprKind::INDEX)

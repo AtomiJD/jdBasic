@@ -1,0 +1,242 @@
+' A function reference is one value, whatever way it reaches the call. A
+' reference stored in a variable of the main program and handed to a FUNC or
+' SUB with an untyped parameter f that calls f(...) calls the referenced
+' function, compiled exactly as in the interpreter.
+' The receivers CallOne, CallOther, CallTwo, CallText$, RunWith, Relay and
+' CallInner are called with variables only, never with a literal Name@.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM greeted$ = ""
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Raised(label$)
+    failed = failed + 1
+    PRINT "FAIL: "; label$; " (raised: "; ERRMSG$; ")"
+ENDSUB
+
+FUNC One(x)
+    RETURN x + 1
+ENDFUNC
+
+FUNC Two(x)
+    RETURN x + 2
+ENDFUNC
+
+FUNC Add(a, b)
+    RETURN a + b
+ENDFUNC
+
+FUNC Greet$(s$)
+    RETURN "hi " + s$
+ENDFUNC
+
+SUB Hello(n$)
+    PRINT "hello "; n$
+    greeted$ = "hello " + n$
+ENDSUB
+
+FUNC CallOne(f, v)
+    RETURN f(v) * 2
+ENDFUNC
+
+FUNC CallOther(f, v)
+    RETURN f(v) * 3
+ENDFUNC
+
+FUNC CallTwo(f, a, b)
+    RETURN f(a, b) * 2
+ENDFUNC
+
+FUNC CallText$(f, s$)
+    RETURN f(s$) + "!"
+ENDFUNC
+
+SUB RunWith(f, n$)
+    f(n$)
+ENDSUB
+
+FUNC CallInner(f, v)
+    RETURN f(v) * 2
+ENDFUNC
+
+FUNC Relay(f, v)
+    RETURN CallInner(f, v)
+ENDFUNC
+
+FUNC CallLit(f, v)
+    RETURN f(v) * 2
+ENDFUNC
+
+FUNC CallLocal(f, v)
+    RETURN f(v) * 2
+ENDFUNC
+
+FUNC FromLocal(v)
+    DIM k = One@
+    RETURN CallLocal(k, v)
+ENDFUNC
+
+FUNC CallMixed(f, v)
+    RETURN f(v) * 2
+ENDFUNC
+
+FUNC CallLam(f, v)
+    RETURN f(v) * 2
+ENDFUNC
+
+FUNC Three()
+    RETURN 3
+ENDFUNC
+
+DIM g = One@
+DIM h = Add@
+DIM t = Greet$@
+DIM u = Hello@
+DIM lam = LAMBDA x -> x * 10
+
+DIM start AS INTEGER = 1
+DIM cells AS ARRAY = [1, 5, 9]
+DIM box AS MAP = {"v": 5, "name": "Ann"}
+
+' Forms that work today
+Check(g(1) = 2, "the variable called where it was declared, g(1) answers 2")
+TRY
+    Check(CallLit(One@, 5) = 12, "a literal One@ at the call site, CallLit(One@, 5) answers 12")
+CATCH
+    Raised("a literal One@ at the call site, CallLit(One@, 5) answers 12")
+ENDTRY
+TRY
+    Check(FromLocal(5) = 12, "a variable declared inside a FUNC and handed on from there answers 12")
+CATCH
+    Raised("a variable declared inside a FUNC and handed on from there answers 12")
+ENDTRY
+TRY
+    Check(CallMixed(g, 5) = 12, "a receiver called with the variable and with the literal, CallMixed(g, 5) answers 12")
+CATCH
+    Raised("a receiver called with the variable and with the literal, CallMixed(g, 5) answers 12")
+ENDTRY
+TRY
+    Check(CallMixed(One@, 6) = 14, "a receiver called with the variable and with the literal, CallMixed(One@, 6) answers 14")
+CATCH
+    Raised("a receiver called with the variable and with the literal, CallMixed(One@, 6) answers 14")
+ENDTRY
+TRY
+    Check(CallLam(lam, 5) = 100, "a variable holding a LAMBDA, CallLam(lam, 5) answers 100")
+CATCH
+    Raised("a variable holding a LAMBDA, CallLam(lam, 5) answers 100")
+ENDTRY
+
+' 1. a variable of the main program, the other argument in several forms
+TRY
+    Check(CallOne(g, 1) = 4, "a main-program variable DIM g = One@, CallOne(g, 1) answers 4")
+CATCH
+    Raised("a main-program variable DIM g = One@, CallOne(g, 1) answers 4")
+ENDTRY
+TRY
+    Check(CallOne(g, start) = 4, "CallOne(g, start) with start = 1 answers 4")
+CATCH
+    Raised("CallOne(g, start) with start = 1 answers 4")
+ENDTRY
+TRY
+    Check(CallOne(g, start + 4) = 12, "CallOne(g, start + 4) answers (5 + 1) * 2 = 12")
+CATCH
+    Raised("CallOne(g, start + 4) answers (5 + 1) * 2 = 12")
+ENDTRY
+TRY
+    Check(CallOne(g, Three()) = 8, "CallOne(g, Three()) answers (3 + 1) * 2 = 8")
+CATCH
+    Raised("CallOne(g, Three()) answers (3 + 1) * 2 = 8")
+ENDTRY
+TRY
+    Check(CallOne(g, cells[2]) = 20, "CallOne(g, cells[2]) with cells[2] = 9 answers 20")
+CATCH
+    Raised("CallOne(g, cells[2]) with cells[2] = 9 answers 20")
+ENDTRY
+TRY
+    Check(CallOne(g, box{"v"}) = 12, "CallOne(g, box{""v""}) with the field 5 answers 12")
+CATCH
+    Raised("CallOne(g, box{""v""}) with the field 5 answers 12")
+ENDTRY
+
+FUNC UseGlobal(v)
+    RETURN CallOne(g, v)
+ENDFUNC
+TRY
+    Check(UseGlobal(2) = 6, "the main-program variable g handed over from inside a FUNC, CallOne(g, 2) answers 6")
+CATCH
+    Raised("the main-program variable g handed over from inside a FUNC, CallOne(g, 2) answers 6")
+ENDTRY
+
+' 2. two parameters
+TRY
+    Check(CallTwo(h, 2, 3) = 10, "DIM h = Add@, CallTwo(h, 2, 3) answers 10")
+CATCH
+    Raised("DIM h = Add@, CallTwo(h, 2, 3) answers 10")
+ENDTRY
+TRY
+    Check(CallTwo(h, start, cells[1]) = 12, "CallTwo(h, start, cells[1]) answers (1 + 5) * 2 = 12")
+CATCH
+    Raised("CallTwo(h, start, cells[1]) answers (1 + 5) * 2 = 12")
+ENDTRY
+
+' 3. text in, text out
+TRY
+    Check(CallText$(t, "Ann") = "hi Ann!", "DIM t = Greet$@, CallText$(t, ""Ann"") answers hi Ann!")
+CATCH
+    Raised("DIM t = Greet$@, CallText$(t, ""Ann"") answers hi Ann!")
+ENDTRY
+DIM who$ = "Ann"
+TRY
+    Check(CallText$(t, who$) = "hi Ann!", "CallText$(t, who$) with who$ = Ann answers hi Ann!")
+CATCH
+    Raised("CallText$(t, who$) with who$ = Ann answers hi Ann!")
+ENDTRY
+TRY
+    Check(CallText$(t, box{"name"}) = "hi Ann!", "CallText$(t, box{""name""}) answers hi Ann!")
+CATCH
+    Raised("CallText$(t, box{""name""}) answers hi Ann!")
+ENDTRY
+
+' 4. a SUB reference to a SUB receiver
+TRY
+    RunWith u, "Bob"
+    Check(greeted$ = "hello Bob", "DIM u = Hello@, RunWith u, ""Bob"" prints hello Bob")
+CATCH
+    Raised("DIM u = Hello@, RunWith u, ""Bob"" prints hello Bob")
+ENDTRY
+
+' 5. the receiver hands the parameter on
+TRY
+    Check(Relay(g, 5) = 12, "Relay(g, 5) hands g on to CallInner and answers 12")
+CATCH
+    Raised("Relay(g, 5) hands g on to CallInner and answers 12")
+ENDTRY
+
+' Edges
+TRY
+    Check(CallOther(g, 1) = 6, "the same variable g handed to a second receiver, CallOther(g, 1) answers 6")
+CATCH
+    Raised("the same variable g handed to a second receiver, CallOther(g, 1) answers 6")
+ENDTRY
+
+g = Two@
+TRY
+    Check(CallOne(g, 1) = 6, "after g = Two@, CallOne(g, 1) calls Two and answers 6")
+CATCH
+    Raised("after g = Two@, CallOne(g, 1) calls Two and answers 6")
+ENDTRY
+Check(g(1) = 3, "after g = Two@, g(1) answers 3")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
