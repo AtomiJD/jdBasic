@@ -2326,7 +2326,7 @@ All numeric functions are vectorized: they also accept arrays and apply element-
 * **`EXP(x)`**: Natural exponential e^x.
 * **`LOG(x)`**: Natural logarithm.
 * **`LOG10(x)`**: Base-10 logarithm.
-* **`POW(base, exp)`**: Power function. Also available as the `^` operator.
+* **`POW(base, exp)`**: Power function. Answers what `base ^ exp` answers: a DOUBLE for two numbers, and cell by cell an array of the same shape when either argument is an array.
 * **`FAC(n)`**: Factorial.
 * **`GCD(a, b, ...)`**: Greatest common divisor of two or more integers. Any-zero input yields the non-zero operand's magnitude.
 * **`LCM(a, b, ...)`**: Least common multiple of two or more integers.

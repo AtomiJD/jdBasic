@@ -1,0 +1,592 @@
+' POW(base, exp) is a builtin of exactly two arguments. For every pair of
+' operands it answers what base ^ exp answers: the same value, the same kind
+' (a DOUBLE for two numbers) and the same printed form, cell by cell for
+' arrays, on both backends. One or three arguments are refused the way
+' ATAN2 refuses them, and the name is not case-sensitive.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckText(got$, expected$, label$)
+    IF got$ <> expected$ THEN
+        PRINT "  got: "; got$; "  expected: "; expected$
+    ENDIF
+    Check(got$ = expected$, label$)
+ENDSUB
+
+SUB CheckNear(got AS DOUBLE, expected AS DOUBLE, label$)
+    IF ABS(got - expected) >= 0.0000001 THEN
+        PRINT "  got: "; got; "  expected: "; expected
+    ENDIF
+    Check(ABS(got - expected) < 0.0000001, label$)
+ENDSUB
+
+SUB RaisedInstead(msg$, label$)
+    PRINT "  raised: "; msg$
+    Check(FALSE, label$)
+ENDSUB
+
+FUNC Chomp$(s$) AS STRING
+    DIM rest$ = s$
+    WHILE LEN(rest$) > 0 ANDALSO (RIGHT$(rest$, 1) = CHR$(10) ORELSE RIGHT$(rest$, 1) = CHR$(13))
+        rest$ = LEFT$(rest$, LEN(rest$) - 1)
+    WEND
+    RETURN rest$
+ENDFUNC
+
+FUNC Two() AS DOUBLE
+    RETURN 2
+ENDFUNC
+
+FUNC Ten() AS INTEGER
+    RETURN 10
+ENDFUNC
+
+FUNC PowOfParams(b AS DOUBLE, e AS INTEGER) AS DOUBLE
+    RETURN POW(b, e)
+ENDFUNC
+
+FUNC PowOfUntyped(b, e) AS DOUBLE
+    RETURN POW(b, e)
+ENDFUNC
+
+FUNC SquareCells(v AS ARRAY) AS ARRAY
+    RETURN POW(v, 2)
+ENDFUNC
+
+FUNC PowLocal() AS DOUBLE
+    DIM b AS DOUBLE = 3
+    DIM e AS INTEGER = 4
+    RETURN POW(b, e) + 0
+ENDFUNC
+
+DIM subResult AS DOUBLE = 0
+SUB StorePow(b AS DOUBLE, e AS INTEGER)
+    subResult = POW(b, e)
+ENDSUB
+
+DIM b AS DOUBLE = 2
+DIM e AS INTEGER = 10
+DIM n AS INTEGER = 4
+DIM a AS DOUBLE = 2
+DIM d AS DOUBLE = 0
+DIM arr AS ARRAY = [-2.5, 0, 3.7]
+DIM ex AS ARRAY = [1, 2, 3]
+DIM mat AS ARRAY = [[1, 2], [3, 4]]
+DIM oneCell AS ARRAY = [3]
+DIM mixed AS ARRAY = [2, "ten", 10]
+DIM got AS ARRAY = [0]
+DIM mp AS MAP = {"b": 2, "e": 10, "arr": [1, 2, 3]}
+DIM lbl$ = ""
+DIM shown$ = ""
+DIM msg$ = ""
+DIM opMsg$ = ""
+
+' ---- the cases of the table, printed ----
+
+lbl$ = "PRINT POW(2, 10) prints 1024"
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT POW(2, 10)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+CheckText(Chomp$(OUTPUT.CAPTURE_END$()), "1024", lbl$)
+
+lbl$ = "PRINT POW(b, e) with b AS DOUBLE = 2, e AS INTEGER = 10 prints 1024"
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT POW(b, e)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+CheckText(Chomp$(OUTPUT.CAPTURE_END$()), "1024", lbl$)
+
+lbl$ = "PRINT POW(2, 0.5) prints 1.414214"
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT POW(2, 0.5)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+CheckText(Chomp$(OUTPUT.CAPTURE_END$()), "1.414214", lbl$)
+
+lbl$ = "PRINT POW(9, 0.5) prints 3"
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT POW(9, 0.5)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+CheckText(Chomp$(OUTPUT.CAPTURE_END$()), "3", lbl$)
+
+lbl$ = "PRINT POW(2, -1) prints 0.5"
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT POW(2, -1)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+CheckText(Chomp$(OUTPUT.CAPTURE_END$()), "0.5", lbl$)
+
+lbl$ = "PRINT POW(0, 0) prints 1"
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT POW(0, 0)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+CheckText(Chomp$(OUTPUT.CAPTURE_END$()), "1", lbl$)
+
+lbl$ = "PRINT POW(-8, 2) prints 64"
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT POW(-8, 2)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+CheckText(Chomp$(OUTPUT.CAPTURE_END$()), "64", lbl$)
+
+lbl$ = "PRINT POW(2, 62) prints 4611686018427387904"
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT POW(2, 62)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+CheckText(Chomp$(OUTPUT.CAPTURE_END$()), "4611686018427387904", lbl$)
+
+lbl$ = "PRINT POW(arr, 2) with arr = [-2.5, 0, 3.7] prints [6.25, 0, 13.69]"
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT POW(arr, 2)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+CheckText(Chomp$(OUTPUT.CAPTURE_END$()), "[6.25, 0, 13.69]", lbl$)
+
+lbl$ = "PRINT POW(2, ex) with ex = [1, 2, 3] prints [2, 4, 8]"
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT POW(2, ex)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+CheckText(Chomp$(OUTPUT.CAPTURE_END$()), "[2, 4, 8]", lbl$)
+
+lbl$ = "PRINT POW(ex, ex) prints [1, 4, 27]"
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT POW(ex, ex)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+CheckText(Chomp$(OUTPUT.CAPTURE_END$()), "[1, 4, 27]", lbl$)
+
+lbl$ = "PRINT POW(mat, 2) with mat = [[1, 2], [3, 4]] prints [[1, 4], [9, 16]]"
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT POW(mat, 2)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+CheckText(Chomp$(OUTPUT.CAPTURE_END$()), "[[1, 4], [9, 16]]", lbl$)
+
+' ---- printed form equals that of the operator ----
+
+lbl$ = "POW(2, 0.5) prints as 2 ^ 0.5 prints"
+OUTPUT.CAPTURE_BEGIN
+PRINT 2 ^ 0.5
+shown$ = OUTPUT.CAPTURE_END$()
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT POW(2, 0.5)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+CheckText(OUTPUT.CAPTURE_END$(), shown$, lbl$)
+
+lbl$ = "POW of a one-cell array [3] and 2 prints as [3] ^ 2 prints"
+OUTPUT.CAPTURE_BEGIN
+PRINT oneCell ^ 2
+shown$ = OUTPUT.CAPTURE_END$()
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT POW(oneCell, 2)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+CheckText(OUTPUT.CAPTURE_END$(), shown$, lbl$)
+
+' ---- two numbers answer a DOUBLE ----
+
+lbl$ = "TYPEOF(POW(2, 10)) is FLOAT64"
+TRY
+    CheckText(TYPEOF(POW(2, 10)), "FLOAT64", lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "TYPEOF(POW(2, 10)) is TYPEOF(2 ^ 10)"
+TRY
+    CheckText(TYPEOF(POW(2, 10)), TYPEOF(2 ^ 10), lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "TYPEOF(POW(e, n)) of two INTEGER variables is FLOAT64"
+TRY
+    CheckText(TYPEOF(POW(e, n)), "FLOAT64", lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "d AS DOUBLE = POW(2, 10) holds 1024"
+d = 0
+TRY
+    d = POW(2, 10)
+    Check(d = 1024, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "DIM AS DOUBLE initialised from POW(b, e) holds 1024"
+TRY
+    DIM fromPow AS DOUBLE = POW(b, e)
+    Check(fromPow = 1024, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+' ---- values equal those of the operator ----
+
+lbl$ = "POW(2, 0.5) equals 2 ^ 0.5 and is the square root of 2"
+TRY
+    d = POW(2, 0.5)
+    Check(d = 2 ^ 0.5, lbl$ + " (equal)")
+    CheckNear(d, SQR(2), lbl$ + " (root)")
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW(2, -1) is 0.5"
+TRY
+    Check(POW(2, -1) = 0.5, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW(0, 0) is 1"
+TRY
+    Check(POW(0, 0) = 1, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW(5, 1) is 5"
+TRY
+    Check(POW(5, 1) = 5, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW(-8, 2) is 64"
+TRY
+    Check(POW(-8, 2) = 64, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW(2, 62) equals 2 ^ 62"
+TRY
+    Check(POW(2, 62) = 2 ^ 62, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW(7, 3) = 7 ^ 3 is TRUE"
+TRY
+    Check(POW(7, 3) = 7 ^ 3, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW(7, 3) is 343"
+TRY
+    Check(POW(7, 3) = 343, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+' ---- every form of argument ----
+
+lbl$ = "POW of a DOUBLE and an INTEGER variable is 1024"
+TRY
+    Check(POW(b, e) = 1024, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW of a literal and a variable is 16"
+TRY
+    Check(POW(2, n) = 16, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW(a + 1, n - 1) with a = 2, n = 4 is 27"
+TRY
+    Check(POW(a + 1, n - 1) = 27, lbl$)
+    Check(POW(a + 1, n - 1) = (a + 1) ^ (n - 1), lbl$ + " as (a + 1) ^ (n - 1)")
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW of two FUNC results Two() and Ten() is 1024"
+TRY
+    Check(POW(Two(), Ten()) = 1024, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW(ex[1], ex[2]) of two array cells is 8"
+TRY
+    Check(POW(ex[1], ex[2]) = 8, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW of the first and the last cell of a mixed array is 1024"
+TRY
+    Check(POW(mixed[0], mixed[2]) = 1024, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW(mp{""b""}, mp{""e""}) of two map fields is 1024"
+TRY
+    Check(POW(mp{"b"}, mp{"e"}) = 1024, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW of a map field and a literal equals mp{""b""} ^ 3"
+TRY
+    Check(POW(mp{"b"}, 3) = mp{"b"} ^ 3, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW of a map field holding [1, 2, 3] and 2 prints as the operator does"
+OUTPUT.CAPTURE_BEGIN
+PRINT mp{"arr"} ^ 2
+shown$ = OUTPUT.CAPTURE_END$()
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT POW(mp{"arr"}, 2)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+CheckText(OUTPUT.CAPTURE_END$(), shown$, lbl$)
+
+lbl$ = "RETURN POW(b, e) of typed FUNC parameters 2 and 10 is 1024"
+TRY
+    Check(PowOfParams(2, 10) = 1024, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "RETURN POW(b, e) of untyped FUNC parameters 3 and 2 is 9"
+TRY
+    Check(PowOfUntyped(3, 2) = 9, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW of FUNC locals 3 and 4 inside a larger expression is 81"
+TRY
+    Check(PowLocal() = 81, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW of SUB parameters 5 and 2 stored into a global is 25"
+subResult = 0
+TRY
+    StorePow(5, 2)
+    Check(subResult = 25, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+' ---- arrays, cell by cell ----
+
+lbl$ = "POW(arr, 2) equals arr ^ 2 cell by cell, three cells"
+TRY
+    got = POW(arr, 2)
+    Check(LEN(got) = 3, lbl$ + " (three cells)")
+    Check(ALL(got = arr ^ 2), lbl$)
+    Check(got[0] = 6.25, lbl$ + " (first cell 6.25)")
+    Check(got[1] = 0, lbl$ + " (middle cell 0)")
+    CheckNear(got[2], 13.69, lbl$ + " (last cell 13.69)")
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW(2, ex) is [2, 4, 8]"
+TRY
+    got = POW(2, ex)
+    Check(LEN(got) = 3, lbl$ + " (three cells)")
+    Check(ALL(got = [2, 4, 8]), lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW(ex, ex) is [1, 4, 27]"
+TRY
+    got = POW(ex, ex)
+    Check(LEN(got) = 3, lbl$ + " (three cells)")
+    Check(ALL(got = [1, 4, 27]), lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW(mat, 2) keeps the 2 by 2 shape with cells 1, 4, 9, 16"
+TRY
+    got = POW(mat, 2)
+    Check(ALL(FLATTEN(got) = [1, 4, 9, 16]), lbl$)
+    Check(ALL(got = mat ^ 2), lbl$ + " (equals mat ^ 2)")
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW(oneCell, 2) of a one-cell array is [9]"
+TRY
+    got = POW(oneCell, 2)
+    Check(LEN(got) = 1, lbl$ + " (one cell)")
+    Check(got[0] = 9, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "RETURN POW(v, 2) inside a FUNC of an ARRAY parameter is [1, 4, 9]"
+TRY
+    got = SquareCells(ex)
+    Check(ALL(got = [1, 4, 9]), lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW of two arrays of different shapes raises what ^ raises"
+opMsg$ = "no error"
+TRY
+    got = [1, 2, 3] ^ [1, 2]
+CATCH
+    opMsg$ = ERRMSG$
+ENDTRY
+msg$ = "no error"
+TRY
+    got = POW([1, 2, 3], [1, 2])
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(msg$ <> "no error", lbl$ + " (it raises)")
+CheckText(msg$, opMsg$, lbl$)
+
+' ---- the call wherever an expression stands ----
+
+lbl$ = "1 + POW(2, 3) * 2 is 17"
+TRY
+    Check(1 + POW(2, 3) * 2 = 17, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "SQR(POW(3, 2)) as the argument of another call is 3"
+TRY
+    Check(SQR(POW(3, 2)) = 3, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "STR$(POW(2, 10)) is 1024"
+TRY
+    CheckText(STR$(POW(2, 10)), "1024", lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "POW(POW(2, 2), 3) nested is 64"
+TRY
+    Check(POW(POW(2, 2), 3) = 64, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+' ---- the name is not case-sensitive ----
+
+lbl$ = "pow(2, 3) in lower case is 8"
+TRY
+    Check(pow(2, 3) = 8, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+lbl$ = "Pow(2, 3) in mixed case is 8"
+TRY
+    Check(Pow(2, 3) = 8, lbl$)
+CATCH
+    RaisedInstead(ERRMSG$, lbl$)
+ENDTRY
+
+' ---- one or three arguments are refused as ATAN2 refuses them ----
+
+d = 5
+msg$ = "no error"
+TRY
+    d = POW(2)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "POW: expected at least 2 argument(s), got 1", "POW(2) raises 'POW: expected at least 2 argument(s), got 1'")
+Check(d = 5, "d = POW(2) leaves d as it was")
+
+msg$ = "no error"
+TRY
+    d = POW(b)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "POW: expected at least 2 argument(s), got 1", "POW(b) of one variable raises 'POW: expected at least 2 argument(s), got 1'")
+
+d = 5
+msg$ = "no error"
+TRY
+    d = POW(2, 3, 4)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "POW: expected at most 2 argument(s), got 3", "POW(2, 3, 4) raises 'POW: expected at most 2 argument(s), got 3'")
+Check(d = 5, "d = POW(2, 3, 4) leaves d as it was")
+
+msg$ = "no error"
+TRY
+    d = POW(b, e, n)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "POW: expected at most 2 argument(s), got 3", "POW(b, e, n) of three variables raises 'POW: expected at most 2 argument(s), got 3'")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

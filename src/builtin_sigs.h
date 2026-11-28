@@ -692,6 +692,7 @@ inline constexpr BuiltinSig kBuiltinSigs[] = {
     {"PLACE", BuiltinRet::Arr, BF_NO_VEC},
     {"PLOTRAW", BuiltinRet::None, BF_NO_VEC},
     {"POP", BuiltinRet::Unknown, BF_NO_VEC | BF_COMPILER_HANDLES | BF_READS_ARRS},
+    {"POW", BuiltinRet::F64, BF_READS_ARRS},
     {"PRINT", BuiltinRet::Unknown, BF_READS_ARGS},
     {"PRODUCT", BuiltinRet::F64, BF_NO_VEC | BF_READS_ARRS},
     {"PSET", BuiltinRet::None, BF_NO_VEC},
