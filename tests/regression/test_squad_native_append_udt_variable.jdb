@@ -1,0 +1,283 @@
+' APPEND(arr, v) with v an instance of a user TYPE answers the cells of arr
+' followed by ONE new cell holding the instance, whatever form the instance
+' arrives in and whatever the target array is. Ticket 1132.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+TYPE Pt
+    x AS INTEGER
+    label AS STRING
+ENDTYPE
+
+TYPE Box
+    corner AS Pt
+    w AS INTEGER
+ENDTYPE
+
+FUNC MkPt(px AS INTEGER, pl AS STRING) AS Pt
+    DIM t AS Pt
+    t.x = px
+    t.label = pl
+    RETURN t
+ENDFUNC
+
+' Checks a result that should hold `before` old cells plus one instance with
+' fields wantX / wantLabel$ in its last cell.
+SUB CheckOne(res AS ARRAY, before AS INTEGER, wantX AS INTEGER, wantLabel$, form$)
+    DIM e AS Pt
+    Check(LEN(res) = before + 1, form$ + ": LEN of the result is LEN(arr) + 1")
+    IF LEN(res) = before + 1 THEN
+        Check(TYPEOF(res[before]) = "OBJECT", form$ + ": the new cell is an OBJECT")
+        IF TYPEOF(res[before]) = "OBJECT" THEN
+            e = res[before]
+            Check(e.x = wantX, form$ + ": the cell read into a Pt gives the number field of the appended instance")
+            Check(e.label = wantLabel$, form$ + ": the cell read into a Pt gives the text field of the appended instance")
+        ENDIF
+    ENDIF
+ENDSUB
+
+' ---- 1. a global variable -------------------------------------------------
+DIM q AS Pt
+q.x = 7
+q.label = "seven"
+
+DIM a1 AS ARRAY = []
+DIM res1 = APPEND(a1, q)
+Check(LEN(res1) = 1, "global variable: LEN of APPEND([] AS ARRAY, q) is 1")
+IF LEN(res1) = 1 THEN
+    Check(TYPEOF(res1[0]) = "OBJECT", "global variable: TYPEOF of the cell is OBJECT")
+    IF TYPEOF(res1[0]) = "OBJECT" THEN
+        DIM g1 AS Pt
+        g1 = res1[0]
+        Check(g1.x = 7, "global variable: the cell read into a Pt has x = 7")
+        Check(g1.label = "seven", "global variable: the cell read into a Pt has label seven")
+    ENDIF
+ENDIF
+Check(q.x = 7, "global variable: the appended instance keeps x = 7 afterwards")
+Check(q.label = "seven", "global variable: the appended instance keeps label seven afterwards")
+
+' A second instance appended to the result: two OBJECT cells in order.
+DIM q2 AS Pt
+q2.x = 8
+q2.label = "eight"
+DIM res2 = APPEND(res1, q2)
+Check(LEN(res2) = 2, "two variables: LEN after appending a second instance is 2")
+IF LEN(res2) = 2 THEN
+    Check(TYPEOF(res2[0]) = "OBJECT" AND TYPEOF(res2[1]) = "OBJECT", "two variables: both cells are OBJECT")
+    IF TYPEOF(res2[0]) = "OBJECT" AND TYPEOF(res2[1]) = "OBJECT" THEN
+        DIM g2 AS Pt
+        g2 = res2[0]
+        Check(g2.x = 7 AND g2.label = "seven", "two variables: cell 0 is the first instance appended")
+        g2 = res2[1]
+        Check(g2.x = 8 AND g2.label = "eight", "two variables: cell 1 is the second instance appended")
+        DIM xsum AS DOUBLE = 0
+        DIM labels$ = ""
+        DIM item AS Pt
+        FOR EACH item IN res2
+            xsum = xsum + item.x
+            labels$ = labels$ + item.label + ";"
+        NEXT
+        Check(xsum = 15, "two variables: FOR EACH over the result sees x 7 and 8")
+        Check(labels$ = "seven;eight;", "two variables: FOR EACH over the result sees the labels in append order")
+    ENDIF
+ENDIF
+Check(LEN(res1) = 1, "two variables: the first result still has 1 cell")
+
+' Assignment back to the target and DIM straight from APPEND.
+DIM a3 AS ARRAY = []
+a3 = APPEND(a3, q)
+CheckOne(a3, 0, 7, "seven", "assignment a = APPEND(a, q)")
+a3 = APPEND(a3, q2)
+CheckOne(a3, 1, 8, "eight", "assignment a = APPEND(a, q2) a second time")
+
+' ---- targets --------------------------------------------------------------
+DIM untyped = []
+DIM resU = APPEND(untyped, q)
+CheckOne(resU, 0, 7, "seven", "untyped target DIM a = []")
+
+DIM nums AS ARRAY = [1, 2]
+DIM resN = APPEND(nums, q)
+CheckOne(resN, 2, 7, "seven", "target [1, 2]")
+IF LEN(resN) >= 2 THEN
+    Check(resN[0] = 1, "target [1, 2]: cell 0 still reads 1")
+    Check(resN[1] = 2, "target [1, 2]: cell 1 still reads 2")
+    Check(TYPEOF(resN[0]) <> "OBJECT" AND TYPEOF(resN[1]) <> "OBJECT", "target [1, 2]: cells 0 and 1 are still numbers")
+ENDIF
+Check(LEN(nums) = 2, "target [1, 2]: the target array keeps its 2 cells")
+
+DIM objs AS ARRAY = [q2]
+DIM resO = APPEND(objs, q)
+CheckOne(resO, 1, 7, "seven", "target that already holds an instance")
+IF LEN(resO) = 2 THEN
+    Check(TYPEOF(resO[0]) = "OBJECT", "target that already holds an instance: cell 0 is still an OBJECT")
+    IF TYPEOF(resO[0]) = "OBJECT" THEN
+        DIM o0 AS Pt
+        o0 = resO[0]
+        Check(o0.x = 8 AND o0.label = "eight", "target that already holds an instance: cell 0 is still the old instance")
+    ENDIF
+ENDIF
+
+' ---- 2. a local variable inside a FUNC and a SUB --------------------------
+FUNC LocalAppend() AS ARRAY
+    DIM p AS Pt
+    p.x = 11
+    p.label = "eleven"
+    DIM target AS ARRAY = []
+    DIM res = APPEND(target, p)
+    RETURN res
+ENDFUNC
+
+FUNC LocalInsideCount() AS INTEGER
+    DIM p AS Pt
+    p.x = 11
+    p.label = "eleven"
+    DIM target AS ARRAY = [1, 2]
+    DIM res = APPEND(target, p)
+    RETURN LEN(res)
+ENDFUNC
+
+FUNC LocalInsideKind() AS STRING
+    DIM p AS Pt
+    p.x = 11
+    p.label = "eleven"
+    DIM target = []
+    target = APPEND(target, p)
+    RETURN TYPEOF(target[0])
+ENDFUNC
+
+FUNC LocalUnchanged() AS STRING
+    DIM p AS Pt
+    p.x = 11
+    p.label = "eleven"
+    DIM target AS ARRAY = []
+    DIM res = APPEND(target, p)
+    RETURN STR$(p.x) + p.label
+ENDFUNC
+
+DIM localLabel$ = ""
+SUB LocalInSub()
+    DIM p AS Pt
+    p.x = 12
+    p.label = "twelve"
+    DIM target AS ARRAY = []
+    DIM res = APPEND(target, p)
+    Check(LEN(res) = 1, "local of a SUB: LEN of the result is 1")
+    IF LEN(res) = 1 THEN
+        Check(TYPEOF(res[0]) = "OBJECT", "local of a SUB: the cell is an OBJECT")
+        IF TYPEOF(res[0]) = "OBJECT" THEN
+            DIM e AS Pt
+            e = res[0]
+            localLabel$ = e.label
+            Check(e.x = 12, "local of a SUB: the cell read into a Pt has x = 12")
+        ENDIF
+    ENDIF
+ENDSUB
+
+CheckOne(LocalAppend(), 0, 11, "eleven", "local of a FUNC")
+Check(LocalInsideCount() = 3, "local of a FUNC: APPEND([1, 2], p) inside the FUNC has 3 cells")
+Check(LocalInsideKind() = "OBJECT", "local of a FUNC: the appended cell is an OBJECT inside the FUNC")
+Check(LocalUnchanged() = "11eleven", "local of a FUNC: the appended instance is unchanged afterwards")
+LocalInSub()
+Check(localLabel$ = "twelve", "local of a SUB: the cell read into a Pt has label twelve")
+
+' ---- 3. a member declared AS another TYPE ---------------------------------
+DIM b AS Box
+b.corner.x = 21
+b.corner.label = "corner"
+b.w = 5
+DIM resM AS ARRAY = []
+resM = APPEND(resM, b.corner)
+CheckOne(resM, 0, 21, "corner", "member AS Pt (b.corner)")
+Check(b.corner.x = 21 AND b.corner.label = "corner", "member AS Pt: b.corner is unchanged afterwards")
+DIM resMN = APPEND(nums, b.corner)
+CheckOne(resMN, 2, 21, "corner", "member AS Pt appended to [1, 2]")
+
+' ---- 4. a cell of a typed array -------------------------------------------
+DIM ps[2] AS Pt
+ps[0].x = 30
+ps[0].label = "zero"
+ps[1].x = 31
+ps[1].label = "one"
+DIM resC AS ARRAY = []
+resC = APPEND(resC, ps[1])
+CheckOne(resC, 0, 31, "one", "cell of a typed array (ps[1])")
+resC = APPEND(resC, ps[0])
+CheckOne(resC, 1, 30, "zero", "cell of a typed array, second append (ps[0])")
+IF LEN(resC) = 2 THEN
+    IF TYPEOF(resC[0]) = "OBJECT" THEN
+        DIM c0 AS Pt
+        c0 = resC[0]
+        Check(c0.x = 31, "cell of a typed array: cell 0 is still ps[1] after the second append")
+    ENDIF
+ENDIF
+Check(ps[1].x = 31 AND ps[1].label = "one", "cell of a typed array: ps[1] is unchanged afterwards")
+DIM idx AS INTEGER = 1
+DIM resCI = APPEND(untyped, ps[idx - 1])
+CheckOne(resCI, 0, 30, "zero", "cell of a typed array with a computed index (ps[idx - 1])")
+
+' ---- 5. a variable assigned from another instance -------------------------
+DIM r AS Pt
+r = q
+DIM resR AS ARRAY = []
+resR = APPEND(resR, r)
+CheckOne(resR, 0, 7, "seven", "copy (r = q)")
+DIM resRN = APPEND(nums, r)
+CheckOne(resRN, 2, 7, "seven", "copy (r = q) appended to [1, 2]")
+Check(r.x = 7 AND r.label = "seven", "copy (r = q): r is unchanged afterwards")
+
+' ---- 6. a parameter declared AS Pt ----------------------------------------
+FUNC AppendParam(target AS ARRAY, v AS Pt) AS ARRAY
+    RETURN APPEND(target, v)
+ENDFUNC
+
+FUNC ParamCount(v AS Pt) AS INTEGER
+    DIM target AS ARRAY = [1, 2]
+    DIM res = APPEND(target, v)
+    RETURN LEN(res)
+ENDFUNC
+
+DIM emptyArr AS ARRAY = []
+CheckOne(AppendParam(emptyArr, q), 0, 7, "seven", "parameter AS Pt")
+CheckOne(AppendParam(nums, b.corner), 2, 21, "corner", "parameter AS Pt, member argument, target [1, 2]")
+CheckOne(AppendParam(objs, ps[0]), 1, 30, "zero", "parameter AS Pt, target that holds an instance")
+Check(ParamCount(q) = 3, "parameter AS Pt: APPEND([1, 2], v) inside the FUNC has 3 cells")
+
+' ---- 7. the result of a FUNC ----------------------------------------------
+DIM resF AS ARRAY = []
+resF = APPEND(resF, MkPt(5, "five"))
+CheckOne(resF, 0, 5, "five", "FUNC result (MkPt(5, five))")
+resF = APPEND(resF, MkPt(2 + 4, "si" + "x"))
+CheckOne(resF, 1, 6, "six", "FUNC result with expression arguments, second append")
+DIM resFN = APPEND(nums, MkPt(5, "five"))
+CheckOne(resFN, 2, 5, "five", "FUNC result appended to [1, 2]")
+
+' ---- unchanged behaviour --------------------------------------------------
+DIM flat = APPEND([1, 2], [3, 4, 5])
+Check(LEN(flat) = 5, "APPEND of a real array still appends all its elements")
+IF LEN(flat) = 5 THEN
+    Check(flat[2] = 3 AND flat[4] = 5, "APPEND of a real array keeps the element order")
+ENDIF
+
+DIM lit = [q]
+Check(LEN(lit) = 1 AND TYPEOF(lit[0]) = "OBJECT", "array literal [q] holds one OBJECT cell")
+DIM slot = [0]
+slot[0] = q
+Check(TYPEOF(slot[0]) = "OBJECT", "a[0] = q stores an OBJECT cell")
+DIM holder AS MAP = {}
+holder{"k"} = q
+Check(TYPEOF(holder{"k"}) = "OBJECT", "m{k} = q stores an OBJECT")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
