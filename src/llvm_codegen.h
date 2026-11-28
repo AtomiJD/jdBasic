@@ -721,10 +721,14 @@ private:
     // empty for every other member.
     struct UDTField { std::string name; bool is_string; std::string udt_type; bool is_map = false; bool is_bool = false;
                      // Declared as a number, text or truth value, not as a date.
-                     bool is_plain = false; };
+                     bool is_plain = false;
+                     // Declared as a whole-number kind (BYTE .. INT64).
+                     bool is_int = false; };
     std::unordered_map<std::string, std::vector<UDTField>> udt_types;
     void register_udt_fields(const Stmt& type_decl);
     const UDTField* udt_field(const std::string& type_name, const std::string& field_name);
+    // A member declared as a whole number, read from its double slot.
+    TypedValue udt_int_read(LLVMValueRef slot_f64);
     // Static user type of an expression, empty when unknown.
     std::string expr_udt_type(const Expr& e);
     // Static user type named by a dotted path: root variable, then fields.

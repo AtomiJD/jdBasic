@@ -12206,7 +12206,9 @@ void LLVMCodegen::register_udt_fields(const Stmt& stmt) {
             mem.type == VarType::INT16 || mem.type == VarType::INT32 || mem.type == VarType::INT64 ||
             mem.type == VarType::FLOAT16 || mem.type == VarType::FLOAT32 || mem.type == VarType::FLOAT64 ||
             (mem.type == VarType::STRING && mem.type_name != "DATE");
-        fields.push_back({ mem.name, is_str, nested, is_map, mem.type == VarType::BOOLEAN, is_plain });
+        bool is_int = mem.type == VarType::BYTE || mem.type == VarType::INT16 ||
+            mem.type == VarType::INT32 || mem.type == VarType::INT64;
+        fields.push_back({ mem.name, is_str, nested, is_map, mem.type == VarType::BOOLEAN, is_plain, is_int });
     }
     udt_types[stmt.func_name] = fields;
 }
@@ -12218,6 +12220,10 @@ const LLVMCodegen::UDTField* LLVMCodegen::udt_field(const std::string& type_name
     for (auto& f : uit->second)
         if (f.name == field_name) return &f;
     return nullptr;
+}
+
+LLVMCodegen::TypedValue LLVMCodegen::udt_int_read(LLVMValueRef slot_f64) {
+    return { LLVMBuildFPToSI(builder, slot_f64, i64_type, "fint"), JD_TAG_I64 };
 }
 
 void LLVMCodegen::codegen_type_decl(const Stmt& stmt) {
@@ -12757,6 +12763,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                                          JD_TAG_NATIVE_MAP };
                             if (leaf_fld && leaf_fld->is_bool)
                                 return { LLVMBuildZExt(builder, LLVMBuildFCmp(builder, LLVMRealONE, result, LLVMConstReal(f64_type, 0.0), "fbool_nz"), i64_type, "fbool"), JD_TAG_BOOL };
+                            if (leaf_fld && leaf_fld->is_int)
+                                return udt_int_read(result);
                             return { result, JD_TAG_F64 };
                         }
                     }
@@ -12967,6 +12975,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             bool owner_known = false;
             bool is_map_field = false;
             bool is_bool_field = false;
+            bool is_int_field = false;
             if (!is_str_field && expr.left) {
                 std::string owner = expr_udt_type(*expr.left);
                 if (const UDTField* f = owner.empty() ? nullptr : udt_field(owner, field_name)) {
@@ -12974,6 +12983,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     is_str_field = f->is_string;
                     is_map_field = f->is_map;
                     is_bool_field = f->is_bool;
+                    is_int_field = f->is_int;
                 }
             }
             if (!is_str_field && !owner_known && expr.left) {
@@ -13013,6 +13023,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                              JD_TAG_NATIVE_MAP };
                 if (is_bool_field)
                     return { LLVMBuildZExt(builder, LLVMBuildFCmp(builder, LLVMRealONE, result, LLVMConstReal(f64_type, 0.0), "fbool_nz"), i64_type, "fbool"), JD_TAG_BOOL };
+                if (is_int_field)
+                    return udt_int_read(result);
                 return { result, JD_TAG_F64 };
             }
         }
@@ -13928,6 +13940,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 // UDT field access
                 bool is_str_field = false;
                 bool is_bool_field = false;
+                bool is_int_field = false;
                 if (expr.right->kind == ExprKind::LITERAL_STRING) {
                     const std::string& fname = expr.right->str_val;
                     {
@@ -13948,6 +13961,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                             owner_known = true;
                             is_str_field = f->is_string;
                             is_bool_field = f->is_bool;
+                            is_int_field = f->is_int;
                         }
                     }
                     if (!is_str_field && !owner_known) {
@@ -13968,6 +13982,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 LLVMValueRef fv = LLVMBuildCall2(builder, gf.fn_type, gf.fn, args, 2, "ugetf");
                 if (is_bool_field)
                     return { LLVMBuildZExt(builder, LLVMBuildFCmp(builder, LLVMRealONE, fv, LLVMConstReal(f64_type, 0.0), "ugetb_nz"), i64_type, "ugetb"), JD_TAG_BOOL };
+                if (is_int_field)
+                    return udt_int_read(fv);
                 return { fv, JD_TAG_F64 };
             }
 
