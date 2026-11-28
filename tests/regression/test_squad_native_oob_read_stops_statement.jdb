@@ -1,0 +1,767 @@
+' An array read arr[i] with an index outside the array raises
+' "Array index out of bounds: <i>" and nothing else of the statement it stands
+' in happens: no SUB or FUNC is called with it, no value is stored, no branch
+' is taken, no loop body runs, no later PRINT item is printed and no later
+' operand is evaluated. Inside a TRY the CATCH block runs next, then FINALLY.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+TYPE Item
+    qty AS INTEGER
+    tag AS STRING
+ENDTYPE
+
+DIM caught AS BOOLEAN = FALSE
+DIM msg AS STRING = ""
+DIM after AS BOOLEAN = FALSE
+DIM calls AS INTEGER = 0
+DIM textCalls AS INTEGER = 0
+DIM twiceCalls AS INTEGER = 0
+DIM twoCalls AS INTEGER = 0
+DIM bumps AS INTEGER = 0
+DIM reached AS BOOLEAN = FALSE
+DIM branch AS INTEGER = 0
+DIM n AS INTEGER = 0
+DIM k AS INTEGER = 0
+DIM x AS DOUBLE = -7
+DIM t AS STRING = "old"
+DIM shown AS STRING = ""
+
+SUB Begin()
+    caught = FALSE
+    msg = ""
+    after = FALSE
+    calls = 0
+    textCalls = 0
+    twiceCalls = 0
+    twoCalls = 0
+    bumps = 0
+    reached = FALSE
+    branch = 0
+    n = 0
+    x = -7
+    t = "old"
+ENDSUB
+
+SUB CheckRaised(expected$, label$)
+    Check(caught, label$ + ": raises an error")
+    IF caught ANDALSO msg <> expected$ THEN PRINT "  message: "; msg
+    Check(msg = expected$, label$ + ": the message is " + expected$)
+    Check(NOT after, label$ + ": the next statement of the TRY block does not run")
+ENDSUB
+
+SUB Note(v AS DOUBLE)
+    calls = calls + 1
+ENDSUB
+
+SUB NoteText(s AS STRING)
+    textCalls = textCalls + 1
+ENDSUB
+
+FUNC Twice(v AS DOUBLE) AS DOUBLE
+    twiceCalls = twiceCalls + 1
+    RETURN v * 2
+ENDFUNC
+
+FUNC Bump() AS DOUBLE
+    bumps = bumps + 1
+    RETURN 1
+ENDFUNC
+
+SUB Two(p AS DOUBLE, q AS DOUBLE)
+    twoCalls = twoCalls + 1
+ENDSUB
+
+FUNC FiveIndex() AS INTEGER
+    RETURN 5
+ENDFUNC
+
+FUNC ParamRead(arr AS ARRAY, j AS INTEGER) AS DOUBLE
+    DIM y AS DOUBLE = -7
+    TRY
+        y = arr[j]
+        after = TRUE
+    CATCH
+        caught = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    RETURN y
+ENDFUNC
+
+FUNC ParamBranch(arr AS ARRAY, j AS INTEGER) AS INTEGER
+    DIM taken AS INTEGER = 0
+    TRY
+        IF arr[j] = 0 THEN
+            taken = 1
+        ELSE
+            taken = 2
+        ENDIF
+        after = TRUE
+    CATCH
+        caught = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    RETURN taken
+ENDFUNC
+
+SUB ParamNote(arr AS ARRAY, j AS INTEGER)
+    TRY
+        Note(arr[j])
+        after = TRUE
+    CATCH
+        caught = TRUE
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+FUNC StatementRead(arr AS ARRAY, j AS INTEGER) AS DOUBLE
+    DIM r AS DOUBLE = arr[j]
+    reached = TRUE
+    RETURN r
+ENDFUNC
+
+FUNC PlusOne(arr AS ARRAY, j AS INTEGER) AS DOUBLE
+    RETURN arr[j] + 1
+ENDFUNC
+
+DIM nums AS ARRAY = [10, 20, 30]
+DIM words AS ARRAY = ["a", "b", "c"]
+DIM loose = [1, 2, 3]
+DIM holder AS MAP = {"list": [1, 2, 3]}
+DIM idxCells AS ARRAY = [5]
+DIM idxMap AS MAP = {"i": 5}
+DIM i AS INTEGER = 5
+DIM inv[2] AS Item
+inv[0].qty = 4
+inv[0].tag = "first"
+inv[1].qty = 6
+inv[1].tag = "last"
+
+' --- reads inside the bounds answer the cell ---
+Check(nums[0] = 10, "nums[0] answers the first cell 10")
+Check(nums[2] = 30, "nums[2] answers the last cell 30")
+Check(nums[LEN(nums) - 1] = 30, "nums[LEN(nums) - 1] answers the last cell 30")
+Check(words[2] = "c", "words[2] answers the last text c")
+Check(loose[2] = 3, "an untyped array answers its last cell 3")
+Check(holder{"list"}[2] = 3, "an array under a map key answers its last cell 3")
+Check(inv[1].qty = 6, "inv[1].qty answers 6")
+Check(inv[1].tag = "last", "inv[1].tag answers last")
+Check(ParamRead(nums, 2) = 30, "a cell of an AS ARRAY parameter read in a FUNC answers 30")
+Check(PlusOne(nums, 2) = 31, "RETURN arr[k] + 1 inside the bounds answers 31")
+Check(Twice(nums[1]) = 40, "a cell inside the bounds handed to a FUNC answers 40")
+
+' --- 1. argument of a SUB or FUNC ---
+Begin()
+TRY
+    Note(nums[i])
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "Note(nums[i])")
+Check(calls = 0, "Note(nums[i]) out of bounds: the SUB is not called")
+
+Begin()
+TRY
+    x = Twice(nums[i])
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "x = Twice(nums[i])")
+Check(twiceCalls = 0, "x = Twice(nums[i]) out of bounds: the FUNC is not called")
+Check(x = -7, "x = Twice(nums[i]) out of bounds: x keeps its old value")
+
+Begin()
+TRY
+    NoteText(words[i])
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "NoteText(words[i])")
+Check(textCalls = 0, "a text cell out of bounds handed to an AS STRING parameter: the SUB is not called")
+
+Begin()
+TRY
+    Note(loose[5])
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "Note(loose[5]) on an untyped array")
+Check(calls = 0, "Note(loose[5]) on an untyped array: the SUB is not called")
+
+Begin()
+TRY
+    Note(holder{"list"}[9])
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 9", "Note(holder{""list""}[9])")
+Check(calls = 0, "Note of an array under a map key out of bounds: the SUB is not called")
+
+Begin()
+ParamNote(nums, 5)
+CheckRaised("Array index out of bounds: 5", "Note(arr[j]) on an AS ARRAY parameter inside a SUB")
+Check(calls = 0, "Note(arr[j]) on an AS ARRAY parameter out of bounds: the SUB is not called")
+
+' --- 2. right side of an assignment, the index in every form ---
+Begin()
+TRY
+    x = nums[5]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "x = nums[5] with a literal index")
+Check(x = -7, "x = nums[5] with a literal index: x keeps its old value")
+
+Begin()
+TRY
+    x = nums[i]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "x = nums[i] with a variable index")
+Check(x = -7, "x = nums[i] with a variable index: x keeps its old value")
+
+Begin()
+TRY
+    x = nums[i - 2]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 3", "x = nums[i - 2], one past the last cell")
+Check(x = -7, "x = nums[i - 2], one past the last cell: x keeps its old value")
+
+Begin()
+TRY
+    x = nums[FiveIndex()]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "x = nums[FiveIndex()] with a function call index")
+Check(x = -7, "x = nums[FiveIndex()]: x keeps its old value")
+
+Begin()
+TRY
+    x = nums[idxCells[0]]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "x = nums[idxCells[0]] with an array cell index")
+Check(x = -7, "x = nums[idxCells[0]]: x keeps its old value")
+
+Begin()
+TRY
+    x = nums[idxMap{"i"}]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "x = nums[idxMap{""i""}] with a map field index")
+Check(x = -7, "x = nums[idxMap{""i""}]: x keeps its old value")
+
+Begin()
+x = ParamRead(nums, 5)
+CheckRaised("Array index out of bounds: 5", "y = arr[j] on an AS ARRAY parameter inside a FUNC")
+Check(x = -7, "y = arr[j] on an AS ARRAY parameter inside a FUNC: y keeps its old value")
+
+Begin()
+TRY
+    x = nums[i] + 1
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "x = nums[i] + 1")
+Check(x = -7, "x = nums[i] + 1: x keeps its old value")
+
+Begin()
+TRY
+    x = nums[1] + nums[i] + nums[2]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "x = nums[1] + nums[i] + nums[2]")
+Check(x = -7, "x = nums[1] + nums[i] + nums[2]: x keeps its old value")
+
+Begin()
+TRY
+    t = words[i]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "t = words[i]")
+Check(t = "old", "t = words[i]: t keeps its old text")
+
+Begin()
+TRY
+    t = words[i] + "!"
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "t = words[i] + ""!""")
+Check(t = "old", "t = words[i] + ""!"": t keeps its old text")
+
+Begin()
+TRY
+    x = loose[i]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "x = loose[i] on an untyped array")
+Check(x = -7, "x = loose[i] on an untyped array: x keeps its old value")
+
+' --- 3. stored somewhere else ---
+DIM store AS MAP = {"w": 1}
+Begin()
+TRY
+    store{"v"} = nums[i]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "store{""v""} = nums[i]")
+Check(NOT MAP.EXISTS(store, "v"), "store{""v""} = nums[i]: the map gets no key v")
+
+DIM cells AS ARRAY = [77, 88, 99]
+Begin()
+TRY
+    cells[0] = nums[i]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "cells[0] = nums[i]")
+Check(cells[0] = 77, "cells[0] = nums[i]: the cell keeps 77")
+
+Begin()
+TRY
+    inv[0].qty = nums[i]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "inv[0].qty = nums[i]")
+Check(inv[0].qty = 4, "inv[0].qty = nums[i]: the member keeps 4")
+
+' --- 4. index of a store ---
+Begin()
+TRY
+    cells[nums[i]] = 9
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "cells[nums[i]] = 9")
+Check(cells[0] = 77 ANDALSO cells[1] = 88 ANDALSO cells[2] = 99, "cells[nums[i]] = 9: nothing is written")
+
+' --- 5. condition ---
+Begin()
+TRY
+    IF nums[i] = 0 THEN branch = 1
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "one-line IF nums[i] = 0 THEN")
+Check(branch = 0, "one-line IF nums[i] = 0 THEN: the THEN branch is not taken")
+
+Begin()
+TRY
+    IF nums[i] = 0 THEN
+        branch = 1
+    ELSE
+        branch = 2
+    ENDIF
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "block IF nums[i] = 0")
+Check(branch = 0, "block IF nums[i] = 0: neither THEN nor ELSE is taken")
+
+Begin()
+TRY
+    IF nums[0] = 0 THEN
+        branch = 1
+    ELSEIF nums[i] = 0 THEN
+        branch = 3
+    ELSE
+        branch = 4
+    ENDIF
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "ELSEIF nums[i] = 0")
+Check(branch = 0, "ELSEIF nums[i] = 0: neither ELSEIF nor ELSE is taken")
+
+Begin()
+TRY
+    IF words[i] = "" THEN branch = 1
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "IF words[i] = """" THEN")
+Check(branch = 0, "IF words[i] = """" THEN on a text array: the THEN branch is not taken")
+
+Begin()
+TRY
+    IF holder{"list"}[9] = 0 THEN branch = 1
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 9", "IF holder{""list""}[9] = 0 THEN")
+Check(branch = 0, "IF on an array under a map key out of bounds: the THEN branch is not taken")
+
+Begin()
+branch = ParamBranch(nums, 5)
+CheckRaised("Array index out of bounds: 5", "IF arr[j] = 0 on an AS ARRAY parameter inside a FUNC")
+Check(branch = 0, "IF arr[j] = 0 on an AS ARRAY parameter inside a FUNC: no branch is taken")
+
+Begin()
+TRY
+    WHILE nums[i] = 0
+        n = n + 1
+        IF n > 3 THEN EXITDO
+    WEND
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "WHILE nums[i] = 0")
+Check(n = 0, "WHILE nums[i] = 0: the loop body does not run")
+
+Begin()
+TRY
+    DO
+        n = n + 1
+        IF n > 3 THEN EXITDO
+    LOOP UNTIL nums[i] = 0
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "LOOP UNTIL nums[i] = 0")
+Check(n = 1, "LOOP UNTIL nums[i] = 0: the body runs only the one time before the condition")
+
+' --- 6. FOR bound ---
+Begin()
+TRY
+    FOR k = 0 TO nums[i] + 2
+        n = n + 1
+    NEXT
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "FOR k = 0 TO nums[i] + 2")
+Check(n = 0, "FOR k = 0 TO nums[i] + 2: the body does not run")
+
+' --- 7. PRINT ---
+Begin()
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT nums[i]; " after"
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+shown = OUTPUT.CAPTURE_END$()
+CheckRaised("Array index out of bounds: 5", "PRINT nums[i]; "" after""")
+Check(INSTR(shown, "after") < 0, "PRINT nums[i]; "" after"": the item after the bad one is not printed")
+
+Begin()
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT "pre"; nums[i]; " after"
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+shown = OUTPUT.CAPTURE_END$()
+CheckRaised("Array index out of bounds: 5", "PRINT ""pre""; nums[i]; "" after""")
+Check(INSTR(shown, "after") < 0, "PRINT ""pre""; nums[i]; "" after"": the item after the bad one is not printed")
+Check(INSTR(shown, "pre") = 0, "PRINT ""pre""; nums[i]; "" after"": what stood before the bad item is printed")
+
+Begin()
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT words[i]; " after"
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+shown = OUTPUT.CAPTURE_END$()
+CheckRaised("Array index out of bounds: 5", "PRINT words[i]; "" after""")
+Check(INSTR(shown, "after") < 0, "PRINT words[i]; "" after"": the item after the bad text cell is not printed")
+
+' --- 8. operands evaluated later ---
+Begin()
+TRY
+    x = nums[i] + Bump()
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "x = nums[i] + Bump()")
+Check(bumps = 0, "x = nums[i] + Bump(): Bump is not called")
+Check(x = -7, "x = nums[i] + Bump(): x keeps its old value")
+
+Begin()
+TRY
+    Two(nums[i], Bump())
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "Two(nums[i], Bump())")
+Check(bumps = 0, "Two(nums[i], Bump()): Bump is not called")
+Check(twoCalls = 0, "Two(nums[i], Bump()): Two is not called")
+
+' --- 9. a member of a cell of a TYPE array ---
+Begin()
+TRY
+    x = inv[5].qty
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "x = inv[5].qty")
+Check(x = -7, "x = inv[5].qty: x keeps its old value")
+
+Begin()
+TRY
+    t = inv[i].tag
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "t = inv[i].tag")
+Check(t = "old", "t = inv[i].tag: t keeps its old text")
+
+' --- 11. negative index ---
+Begin()
+TRY
+    x = nums[-1]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: -1", "x = nums[-1]")
+Check(x = -7, "x = nums[-1]: x keeps its old value")
+
+Begin()
+TRY
+    Note(nums[i - 6])
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: -1", "Note(nums[i - 6])")
+Check(calls = 0, "Note(nums[i - 6]) with a negative index: the SUB is not called")
+
+' --- must stay as it is ---
+Begin()
+TRY
+    x = StatementRead(nums, 5)
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "DIM r AS DOUBLE = arr[k] inside a FUNC")
+Check(NOT reached, "DIM r AS DOUBLE = arr[k] inside a FUNC: the statements after it do not run")
+Check(x = -7, "DIM r AS DOUBLE = arr[k] inside a FUNC: the caller's x keeps its old value")
+
+Begin()
+TRY
+    x = PlusOne(nums, 5)
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "RETURN arr[k] + 1 caught by the caller's TRY")
+Check(x = -7, "RETURN arr[k] + 1 out of bounds: the caller's x keeps its old value")
+
+Begin()
+TRY
+    x = LEN(words[i])
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "x = LEN(words[i])")
+Check(x = -7, "x = LEN(words[i]): x keeps its old value")
+
+Begin()
+TRY
+    x = holder{"list"}[9]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 9", "x = holder{""list""}[9]")
+Check(x = -7, "x = holder{""list""}[9]: x keeps its old value")
+
+Begin()
+TRY
+    nums[i] = 1
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+Check(caught, "a write out of bounds nums[i] = 1 raises an error")
+Check(NOT after, "a write out of bounds nums[i] = 1: the next statement of the TRY block does not run")
+
+Begin()
+TRY
+    x = nums?[9]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 9", "x = nums?[9], ?[ is not a bounds check")
+Check(x = -7, "x = nums?[9]: x keeps its old value")
+
+DIM erlLine AS INTEGER = 0
+DIM finallyRan AS BOOLEAN = FALSE
+Begin()
+TRY
+    x = nums[i] + 1
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+    erlLine = ERL
+FINALLY
+    finallyRan = TRUE
+ENDTRY
+CheckRaised("Array index out of bounds: 5", "x = nums[i] + 1 with a FINALLY")
+Check(erlLine = 699, "ERL names the line of the statement with the bad read")
+Check(finallyRan, "FINALLY runs after the CATCH of a read out of bounds")
+
+DIM laterRan AS BOOLEAN = TRUE
+Begin()
+TRY
+    x = nums[2]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+Check(NOT caught, "after a caught read out of bounds the next TRY does not catch an error")
+Check(after, "after a caught read out of bounds the next TRY block runs to its end")
+Check(x = 30, "after a caught read out of bounds the next read answers 30")
+Check(laterRan, "after a caught read out of bounds the next statements run")
+
+' --- 10. two indices; last, as today compiled it may end the program ---
+DIM mm AS ARRAY = [[1, 2], [3, 4]]
+Check(mm[1, 1] = 4, "mm[1, 1] inside the bounds answers the last cell 4")
+Check(mm[0, 1] = 2, "mm[0, 1] inside the bounds answers 2")
+
+Begin()
+TRY
+    x = mm[0, 2]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 2", "x = mm[0, 2], the column out of bounds")
+Check(x = -7, "x = mm[0, 2], the column out of bounds: x keeps its old value")
+
+Begin()
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT mm[2, 0]; " after"
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+shown = OUTPUT.CAPTURE_END$()
+CheckRaised("Array index out of bounds: 2", "PRINT mm[2, 0], the row out of bounds, names the row index")
+Check(INSTR(shown, "after") < 0, "PRINT mm[2, 0]; "" after"": the item after the bad one is not printed")
+
+Begin()
+TRY
+    x = mm[2, 0]
+    after = TRUE
+CATCH
+    caught = TRUE
+    msg = ERRMSG$
+ENDTRY
+CheckRaised("Array index out of bounds: 2", "x = mm[2, 0], the row out of bounds, names the row index")
+Check(x = -7, "x = mm[2, 0], the row out of bounds: x keeps its old value")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

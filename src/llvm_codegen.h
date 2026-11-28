@@ -422,6 +422,13 @@ private:
     // caller's check carries the error on, or abort when nobody is left.
     void emit_raise_exit();
     void emit_err_code_branch(const std::function<void()>& on_err = {});
+    // The check after a native array read: leaves on an index out of bounds,
+    // drops the arguments already made for the user calls it stands in and
+    // pulls a bridge error left by an earlier call of the statement first.
+    void emit_read_err_check();
+    // Cleanups of the user calls whose arguments are being evaluated, with the
+    // function they were emitted in.
+    std::vector<std::pair<LLVMValueRef, std::function<void()>>> m_arg_cleanups;
     void emit_cell_out(LLVMValueRef bits, LLVMValueRef tag);
     void codegen_input(const Stmt& stmt);
 

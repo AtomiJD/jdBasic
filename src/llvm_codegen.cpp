@@ -6805,6 +6805,8 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
                 LLVMValueRef args[] = { arr.val, idx };
                 LLVMValueRef elem = LLVMBuildCall2(builder, get_fn.fn_type,
                     get_fn.fn, args, 2, "delem");
+                // A source too short raises before its placeholder is stored.
+                emit_read_err_check();
                 // Store into variable (create if needed). Honour `$`-suffix
                 // so `[bytes_written, json$] = ffi(...)` lands json$ in a
                 // string slot - without this it would alloca a double, the
@@ -7153,6 +7155,18 @@ void LLVMCodegen::emit_err_code_branch(const std::function<void()>& on_err) {
     emit_raise_exit();
     LLVMPositionBuilderAtEnd(builder, ok_bb);
     m_raise_pending = false;
+}
+
+// A call emitted earlier in the statement may have left a bridge error, which
+// came first: the full check pulls it then, and only then clears the flag.
+void LLVMCodegen::emit_read_err_check() {
+    LLVMValueRef fn = current_fn;
+    auto drop_args = [&]() {
+        for (auto it = m_arg_cleanups.rbegin(); it != m_arg_cleanups.rend(); ++it)
+            if (it->first == fn) it->second();
+    };
+    if (m_raise_pending) emit_err_check(drop_args);
+    else emit_err_code_branch(drop_args);
 }
 
 void LLVMCodegen::emit_fn_return(LLVMValueRef val) {
@@ -11144,6 +11158,8 @@ void LLVMCodegen::codegen_print(const Stmt& stmt) {
                 if (fn) {
                     LLVMValueRef args[] = { arr.val, idx_i64 };
                     LLVMBuildCall2(builder, fn->fn_type, fn->fn, args, 2, "");
+                    // A position outside the array ends the PRINT here.
+                    emit_read_err_check();
                     continue;
                 }
             }
@@ -14286,7 +14302,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 LLVMValueRef idx = coerce_to(idx_tv, i64_type);
                 auto& fn = runtime_funcs["__jdrt_val_arr_get"];
                 LLVMValueRef args[] = { rt, arr_tv.val, idx };
-                return { LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "vget"), JD_TAG_VM_HANDLE };
+                LLVMValueRef h = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "vget");
+                emit_err_check();
+                return { h, JD_TAG_VM_HANDLE };
             }
 
             // Get array pointer - may need to convert from encoded param; a
@@ -14351,6 +14369,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     LLVMValueRef atag_out = scratch_alloca(i32_type, "pidx_atag");
                     LLVMValueRef aargs[] = { arr_ptr, aidx, atag_out };
                     LLVMValueRef aval_f = LLVMBuildCall2(builder, gtg.fn_type, gtg.fn, aargs, 3, "pidx_aval");
+                    emit_read_err_check();
                     LLVMValueRef atag = LLVMBuildLoad2(builder, i32_type, atag_out, "pidx_atagv");
                     LLVMValueRef aval = pun_f64_to_i64(aval_f);
                     LLVMBuildBr(builder, bb_merge);
@@ -14404,6 +14423,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             auto& arr_get = runtime_funcs["__array_get"];
             LLVMValueRef args[] = { arr_ptr, idx };
             LLVMValueRef result = LLVMBuildCall2(builder, arr_get.fn_type, arr_get.fn, args, 2, "elem");
+            // A position outside the array raises here, before the placeholder
+            // it answers reaches the statement.
+            emit_read_err_check();
             // A cell of an array that comes straight out of a builtin answers
             // with its own kind too: SPLIT("a,b", ",")[1] is a string and
             // UNPACK(...)[1] may be a number beside the texts. Without this
@@ -17482,6 +17504,22 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         }
         std::vector<LLVMValueRef> user_drops;
         std::vector<TypedValue> user_read_drops;
+        // A string this call allocated for a parameter that does not
+        // outlive the call dies with it.
+        auto drop_user_args = [&]() {
+            auto& drop = runtime_funcs["__str_drop"];
+            for (LLVMValueRef p : user_drops) {
+                LLVMValueRef d[] = { p };
+                LLVMBuildCall2(builder, drop.fn_type, drop.fn, d, 1, "");
+            }
+            for (auto& tv : user_read_drops) drop_read_temp(tv);
+        };
+        // An array read out of bounds in a later argument drops these too.
+        m_arg_cleanups.push_back({ current_fn, drop_user_args });
+        struct ArgCleanupPop {
+            std::vector<std::pair<LLVMValueRef, std::function<void()>>>& v;
+            ~ArgCleanupPop() { v.pop_back(); }
+        } arg_cleanup_pop{ m_arg_cleanups };
         for (size_t i = 0; i < call_args.size(); i++) {
             int expected_tag = (i < fi.param_tags.size()) ? fi.param_tags[i] : 1;
             TypedValue av;
@@ -17575,16 +17613,6 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             else
                 args.push_back(coerce_to(av, pt));
         }
-        // A string this call allocated for a parameter that does not
-        // outlive the call dies with it.
-        auto drop_user_args = [&]() {
-            auto& drop = runtime_funcs["__str_drop"];
-            for (LLVMValueRef p : user_drops) {
-                LLVMValueRef d[] = { p };
-                LLVMBuildCall2(builder, drop.fn_type, drop.fn, d, 1, "");
-            }
-            for (auto& tv : user_read_drops) drop_read_temp(tv);
-        };
         // An argument that raised leaves for CATCH before the body runs, as
         // the VM throws while evaluating it; the arguments made so far go too.
         if (m_raise_pending) emit_err_check(drop_user_args);
