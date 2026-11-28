@@ -1,0 +1,214 @@
+' An operator with an array on one side answers an array, and a variable
+' declared AS ARRAY takes it by plain assignment: an array plus a text,
+' a comparison with an array, AND / OR / XOR / NOT over masks, and unary
+' minus on a text. Both backends alike, at top level and inside SUB / FUNC.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC TextsAre(actual, expected) AS BOOLEAN
+    IF NOT ISARR(actual) THEN RETURN FALSE
+    IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(expected) - 1
+        IF NOT ISSTR(actual[i]) THEN RETURN FALSE
+        IF actual[i] <> expected[i] THEN RETURN FALSE
+    NEXT
+    RETURN TRUE
+ENDFUNC
+
+FUNC NumbersAre(actual, expected) AS BOOLEAN
+    IF NOT ISARR(actual) THEN RETURN FALSE
+    IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(expected) - 1
+        IF NOT ISNUM(actual[i]) THEN RETURN FALSE
+        IF actual[i] <> expected[i] THEN RETURN FALSE
+    NEXT
+    RETURN TRUE
+ENDFUNC
+
+' A mask cell counts by its truth, so XOR's 0 / 1 cells match FALSE / TRUE.
+FUNC MaskIs(actual, expected) AS BOOLEAN
+    IF NOT ISARR(actual) THEN RETURN FALSE
+    IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(expected) - 1
+        DIM cellTrue AS BOOLEAN = FALSE
+        IF actual[i] THEN cellTrue = TRUE
+        IF cellTrue <> expected[i] THEN RETURN FALSE
+    NEXT
+    RETURN TRUE
+ENDFUNC
+
+FUNC Letters() AS ARRAY
+    RETURN ["p", "q", "r"]
+ENDFUNC
+
+FUNC Same(x)
+    RETURN x
+ENDFUNC
+
+FUNC Bang$()
+    RETURN "!"
+ENDFUNC
+
+DIM sa AS ARRAY = ["p", "q", "r"]
+DIM na AS ARRAY = [1, 2, 3]
+DIM k AS STRING = "!"
+DIM marks AS ARRAY = ["!", "<"]
+DIM cfg AS MAP = {"mark": "!"}
+DIM bangs AS ARRAY = ["p!", "q!", "r!"]
+DIM fronts AS ARRAY = ["<p", "<q", "<r"]
+DIM r AS ARRAY
+DIM g AS ARRAY = []
+
+' --- 1. array + text, either order, chains ---
+r = sa + "!"
+Check(TextsAre(r, bangs), "r = sa + ""!"" gives every cell with the text added")
+r = "<" + sa
+Check(TextsAre(r, fronts), "r = ""<"" + sa gives the text in front of every cell")
+r = sa + k
+Check(TextsAre(r, bangs), "r = sa + k with k AS STRING gives every cell with the text added")
+r = k + sa
+Check(TextsAre(r, ["!p", "!q", "!r"]), "r = k + sa with k AS STRING gives the text in front of every cell")
+r = "<" + sa + ">"
+Check(TextsAre(r, ["<p>", "<q>", "<r>"]), "r = ""<"" + sa + "">"" gives every cell wrapped")
+r = sa + k + "!"
+Check(TextsAre(r, ["p!!", "q!!", "r!!"]), "r = sa + k + ""!"" gives every cell with both texts added")
+r = sa + ("!" + "")
+Check(TextsAre(r, bangs), "r = sa + a text expression gives every cell with the text added")
+r = sa + Bang$()
+Check(TextsAre(r, bangs), "r = sa + a FUNC answering a text gives every cell with the text added")
+r = sa + marks[0]
+Check(TextsAre(r, bangs), "r = sa + an array cell holding a text gives every cell with the text added")
+r = marks[1] + sa
+Check(TextsAre(r, fronts), "r = the last array cell + sa gives the text in front of every cell")
+r = sa + cfg{"mark"}
+Check(TextsAre(r, bangs), "r = sa + a map field holding a text gives every cell with the text added")
+r = sa + ""
+Check(TextsAre(r, sa), "r = sa + an empty text gives the cells unchanged")
+r = ["z"] + "!"
+Check(TextsAre(r, ["z!"]), "r = a one-cell array + a text gives one cell with the text added")
+r = [] + "!"
+Check(ISARR(r) ANDALSO LEN(r) = 0, "r = an empty array + a text gives an empty array")
+
+' --- 2. where the array comes from ---
+r = ["a", "b"] + "!"
+Check(TextsAre(r, ["a!", "b!"]), "r = an array literal + a text gives every cell with the text added")
+r = Letters() + "!"
+Check(TextsAre(r, bangs), "r = a FUNC AS ARRAY result + a text gives every cell with the text added")
+r = UCASE$(sa) + "!"
+Check(TextsAre(r, ["P!", "Q!", "R!"]), "r = UCASE$(sa) + a text gives every cell with the text added")
+r = (sa + "!") + "?"
+Check(TextsAre(r, ["p!?", "q!?", "r!?"]), "r = a parenthesised array expression + a text gives every cell with the text added")
+r = Same(sa) + "!"
+Check(TextsAre(r, bangs), "r = an untyped FUNC result + a text gives every cell with the text added")
+
+' --- 3. comparisons and masks ---
+r = na > 1
+Check(MaskIs(r, [FALSE, TRUE, TRUE]), "r = na > 1 gives [FALSE, TRUE, TRUE]")
+r = sa = "q"
+Check(MaskIs(r, [FALSE, TRUE, FALSE]), "r = sa = ""q"" gives [FALSE, TRUE, FALSE]")
+r = sa = k
+Check(MaskIs(r, [FALSE, FALSE, FALSE]), "r = sa = k with no cell equal gives all FALSE")
+r = na <> na
+Check(MaskIs(r, [FALSE, FALSE, FALSE]), "r = na <> na gives [FALSE, FALSE, FALSE]")
+r = na < 2
+Check(MaskIs(r, [TRUE, FALSE, FALSE]), "r = na < 2 gives [TRUE, FALSE, FALSE]")
+r = na <= 2
+Check(MaskIs(r, [TRUE, TRUE, FALSE]), "r = na <= 2 gives [TRUE, TRUE, FALSE]")
+r = na >= 2
+Check(MaskIs(r, [FALSE, TRUE, TRUE]), "r = na >= 2 gives [FALSE, TRUE, TRUE]")
+r = na >= LEN(na)
+Check(MaskIs(r, [FALSE, FALSE, TRUE]), "r = na >= a function answer marks only the last cell")
+r = [5] > 1
+Check(MaskIs(r, [TRUE]), "r = a one-cell array > 1 gives one TRUE cell")
+r = (na > 1) AND (na < 3)
+Check(MaskIs(r, [FALSE, TRUE, FALSE]), "r = (na > 1) AND (na < 3) gives [FALSE, TRUE, FALSE]")
+r = (na < 2) OR (na > 2)
+Check(MaskIs(r, [TRUE, FALSE, TRUE]), "r = (na < 2) OR (na > 2) gives [TRUE, FALSE, TRUE]")
+r = (na > 1) XOR (na > 2)
+Check(MaskIs(r, [FALSE, TRUE, FALSE]), "r = (na > 1) XOR (na > 2) gives cells 0, 1, 0")
+r = NOT (na > 1)
+Check(MaskIs(r, [TRUE, FALSE, FALSE]), "r = NOT (na > 1) gives [TRUE, FALSE, FALSE]")
+
+' --- 4. unary minus on a text ---
+r = -"abc"
+Check(TextsAre(r, ["a", "b", "c"]), "r = -""abc"" gives [a, b, c]")
+r = -"z"
+Check(TextsAre(r, ["z"]), "r = -""z"" gives one character")
+r = -k
+Check(TextsAre(r, ["!"]), "r = -k with k AS STRING gives its characters")
+r = -("ab" + "c")
+Check(TextsAre(r, ["a", "b", "c"]), "r = -(a text expression) gives its characters")
+r = -Bang$()
+Check(TextsAre(r, ["!"]), "r = -(a FUNC answering a text) gives its characters")
+
+' --- 5. inside a SUB and a FUNC, to a main-program variable ---
+SUB FillInSub()
+    g = sa + "!"
+    Check(TextsAre(g, bangs), "inside a SUB, g = sa + ""!"" gives every cell with the text added")
+    g = "<" + sa
+    Check(TextsAre(g, fronts), "inside a SUB, g = ""<"" + sa gives the text in front of every cell")
+    g = na > 1
+    Check(MaskIs(g, [FALSE, TRUE, TRUE]), "inside a SUB, g = na > 1 gives [FALSE, TRUE, TRUE]")
+    g = NOT (na > 1)
+    Check(MaskIs(g, [TRUE, FALSE, FALSE]), "inside a SUB, g = NOT (na > 1) gives [TRUE, FALSE, FALSE]")
+    g = -"abc"
+    Check(TextsAre(g, ["a", "b", "c"]), "inside a SUB, g = -""abc"" gives [a, b, c]")
+ENDSUB
+
+FUNC FillInFunc() AS INTEGER
+    DIM tail AS STRING = "!"
+    g = sa + tail
+    Check(TextsAre(g, bangs), "inside a FUNC, g = sa + a local text gives every cell with the text added")
+    g = sa + k + "!"
+    Check(TextsAre(g, ["p!!", "q!!", "r!!"]), "inside a FUNC, g = sa + k + ""!"" gives every cell with both texts added")
+    g = (na > 1) AND (na < 3)
+    Check(MaskIs(g, [FALSE, TRUE, FALSE]), "inside a FUNC, g = (na > 1) AND (na < 3) gives [FALSE, TRUE, FALSE]")
+    g = sa = "q"
+    Check(MaskIs(g, [FALSE, TRUE, FALSE]), "inside a FUNC, g = sa = ""q"" gives [FALSE, TRUE, FALSE]")
+    g = -tail
+    Check(TextsAre(g, ["!"]), "inside a FUNC, g = -(a local text) gives its characters")
+    RETURN 0
+ENDFUNC
+
+FillInSub()
+DIM funcDone AS INTEGER = FillInFunc()
+
+' --- 6. what stays as it is ---
+DIM s AS STRING
+DIM qmark AS STRING = "?"
+s = qmark + "!"
+Check(s = "?!", "s = k + ""!"" for s AS STRING gives ?!")
+DIM n AS INTEGER = 2
+DIM ok AS BOOLEAN
+ok = n > 1
+Check(ok, "ok = n > 1 for ok AS BOOLEAN gives TRUE")
+r = na + 1
+Check(NumbersAre(r, [2, 3, 4]), "r = na + 1 gives [2, 3, 4]")
+r = sa + sa
+Check(TextsAre(r, ["pp", "qq", "rr"]), "r = sa + sa gives [pp, qq, rr]")
+r = na * 2
+Check(NumbersAre(r, [2, 4, 6]), "r = na * 2 gives [2, 4, 6]")
+r = -na
+Check(NumbersAre(r, [-1, -2, -3]), "r = -na gives [-1, -2, -3]")
+DIM q AS ARRAY = sa + "!"
+Check(TextsAre(q, bangs), "DIM q AS ARRAY = sa + ""!"" gives every cell with the text added")
+Check(TextsAre(sa + "!", bangs), "sa + ""!"" used in place gives every cell with the text added")
+PRINT sa + "!"
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
