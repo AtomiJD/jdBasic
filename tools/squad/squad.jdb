@@ -14,7 +14,9 @@
 '
 '   0 sync     fetch, merge origin/main, tools/verify.sh as the starting point
 '   1 measure  tests/parity.sh
-'   2 scout    picks the theme: theme.md, repro.jdb, expected.txt, findings.json
+'   2 scout    picks the theme: theme.md, repro.jdb, expected.txt, findings.json;
+'              first from the squad's open bugs on the board, which a run then
+'              closes or parks, and stale.json for those already fixed
 '   3 tests    one regression test from theme.md alone; it must be red
 '   4 coder    codes until gate, test and parity are green
 '   5 review   reads the patch; BLOCK sends it back to the coder
@@ -63,6 +65,7 @@ DIM want_sync AS INTEGER = TRUE
 DIM want_parity AS INTEGER = TRUE
 DIM reuse_ticket AS INTEGER = 0
 DIM until$ AS STRING = ""
+DIM theme_ticket AS INTEGER = 0
 DIM a AS INTEGER
 FOR a = 1 TO LEN(cli) - 1
     IF cli[a] = "--scout-only" THEN scout_only = TRUE
@@ -275,6 +278,44 @@ FUNC TRAKR(route$, payload)
     RETURN {}
 ENDFUNC
 
+FUNC TRAKR_GET(route$)
+    DIM base$ AS STRING = GETENV$("JDTRAKR_URL")
+    IF GETENV$("JDTRAKR_API") = "" ORELSE base$ = "" THEN RETURN NONE
+    TRY
+        HTTP.CLEARHEADERS()
+        HTTP.SETHEADER "X-API-Key", GETENV$("JDTRAKR_API")
+        RETURN JSON.PARSE(HTTP.GET$(base$ + route$))
+    CATCH
+        NOTE("- trakr " + route$ + " failed: " + ERRMSG$)
+    ENDTRY
+    RETURN NONE
+ENDFUNC
+
+' The squad's open bugs on the board, high priority first, then the oldest:
+' [{"id", "title", "priority"}], at most 15
+FUNC OPEN_TICKETS()
+    DIM got = TRAKR_GET("/api/tickets?project=jdbasic&assignee=Squad&type=bug&status=todo")
+    DIM rows = []
+    IF ISARR(got) THEN rows = got
+    IF ISMAP(got) ANDALSO MAP.EXISTS(got, "tickets") THEN rows = got{"tickets"}
+    DIM ranked = []
+    DIM rank_keys = []
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(rows) - 1
+        DIM weight AS INTEGER = 1
+        IF rows[i]{"priority"} = "high" THEN weight = 0
+        IF rows[i]{"priority"} = "low" THEN weight = 2
+        ranked = APPEND(ranked, {"id": rows[i]{"id"}, "title": "" + rows[i]{"title"}, "priority": "" + rows[i]{"priority"}})
+        rank_keys = APPEND(rank_keys, weight * 1000000 + rows[i]{"id"})
+    NEXT i
+    DIM order = GRADE(rank_keys)
+    DIM picked = []
+    FOR i = 0 TO LEN(order) - 1
+        IF LEN(picked) < 15 THEN picked = APPEND(picked, ranked[order[i]])
+    NEXT i
+    RETURN picked
+ENDFUNC
+
 FUNC TICKET(title$, body$, kind$, status$)
     DIM made = TRAKR("/api/create", {"title": title$, "description": body$, "assignee": "Squad", "priority": "medium", "severity": "major", "type": kind$, "project": "jdbasic"})
     IF NOT MAP.EXISTS(made, "id") THEN RETURN 0
@@ -286,6 +327,10 @@ ENDFUNC
 SUB PARK(reason$)
     NOTE("")
     NOTE("**Parked:** " + reason$)
+    IF theme_ticket > 0 THEN
+        DIM told = TRAKR("/api/comment", {"ticket_id": theme_ticket, "body": "Squad run " + stamp$ + " " + run_at$ + " parked: " + LEFT$(reason$, 1500)})
+        DIM shelved = TRAKR("/api/move", {"id": theme_ticket, "status": "parked"})
+    ENDIF
     IF NOT dry_run ANDALSO LEN(CHANGED()) > 0 THEN
         DIM kept$ AS STRING = GIT$("stash push -u -m " + q$ + "squad parked " + stamp$ + " " + run_at$ + q$)
         NOTE("Working tree kept as a stash: " + TAIL$(kept$, 1))
@@ -357,6 +402,8 @@ IF LEN(areas) = 0 THEN
     END 2
 ENDIF
 DIM area$ AS STRING = areas[VAL(FORMAT_DATE$(NOW(), "%j")) MOD LEN(areas)]
+DIM offered = []
+DIM ot AS INTEGER
 IF reuse_ticket = 0 THEN
 ' A second run on one day starts without the first one's answers; its
 ' findings are kept for the scout under another name
@@ -369,7 +416,15 @@ IF NOT dry_run ANDALSO FILE.EXISTS(work$ + "/findings.json") THEN
     DIM kept_as$ AS STRING = work$ + "/findings_" + FORMAT_DATE$(NOW(), "%H%M%S") + ".json"
     DIM was_moved = FILE.MOVE(work$ + "/findings.json", kept_as$, TRUE)
 ENDIF
-DIM scout = AGENT("scout", SCOUT_MODEL$, PROMPT$("scout", {"WORK": work$, "AREA": area$, "GATE": gate_note$}), "Read,Grep,Glob,Bash,Write,Edit", SCOUT_SECS)
+IF NOT dry_run ANDALSO FILE.EXISTS(work$ + "/stale.json") THEN KILL work$ + "/stale.json"
+offered = OPEN_TICKETS()
+DIM offered_md$ AS STRING = ""
+FOR ot = 0 TO LEN(offered) - 1
+    offered_md$ = offered_md$ + "- #" + STR$(offered[ot]{"id"}) + " (" + offered[ot]{"priority"} + ") " + offered[ot]{"title"} + nl$
+NEXT ot
+IF offered_md$ = "" THEN offered_md$ = "None tonight." + nl$
+NOTE("- board: " + STR$(LEN(offered)) + " open squad bugs offered to the scout")
+DIM scout = AGENT("scout", SCOUT_MODEL$, PROMPT$("scout", {"WORK": work$, "AREA": area$, "GATE": gate_note$, "TICKETS": offered_md$}), "Read,Grep,Glob,Bash,Write,Edit", SCOUT_SECS)
 IF dry_run THEN
     DIM t1 = AGENT("tests", TESTS_MODEL$, "", "Read,Grep,Glob,Bash,Write,Edit", TESTS_SECS)
     DIM t2 = AGENT("coder", CODER_MODEL$, "", "Read,Grep,Glob,Bash,Write,Edit", CODER_SECS)
@@ -401,6 +456,32 @@ CATCH
     NOTE("- findings.json has an entry the chain cannot read: " + ERRMSG$)
 ENDTRY
 
+' Offered tickets the scout ran and found fixed go to review with its word
+DIM stale = []
+TRY
+    IF FILE.EXISTS(work$ + "/stale.json") THEN stale = JSON.PARSE(READ$(work$ + "/stale.json"))
+    IF NOT ISARR(stale) THEN stale = []
+CATCH
+    NOTE("- stale.json is not valid JSON")
+ENDTRY
+DIM sg AS INTEGER
+FOR sg = 0 TO LEN(stale) - 1
+    TRY
+        DIM stale_id AS INTEGER = CINT(stale[sg]{"id"})
+        DIM was_offered AS INTEGER = FALSE
+        FOR ot = 0 TO LEN(offered) - 1
+            IF offered[ot]{"id"} = stale_id THEN was_offered = TRUE
+        NEXT ot
+        IF was_offered THEN
+            DIM noted = TRAKR("/api/comment", {"ticket_id": stale_id, "body": "Squad run " + stamp$ + " " + run_at$ + ": no longer reproduces on " + GIT$("rev-parse --short HEAD") + "." + nl$ + nl$ + LEFT$("" + stale[sg]{"evidence"}, 3000)})
+            DIM to_review = TRAKR("/api/move", {"id": stale_id, "status": "review"})
+            NOTE("- #" + STR$(stale_id) + " no longer reproduces, moved to review")
+        ENDIF
+    CATCH
+        NOTE("- stale.json has an entry the chain cannot read: " + ERRMSG$)
+    ENDTRY
+NEXT sg
+
 ELSE
     NOTE("- scout: skipped, the theme of ticket #" + STR$(reuse_ticket) + " in " + work$ + " is used again")
 ENDIF
@@ -416,6 +497,12 @@ DIM h AS INTEGER
 FOR h = 0 TO LEN(head_rows) - 1
     IF STARTSWITH(head_rows[h], "TITLE:") THEN title$ = TRIM$(MID$(head_rows[h], 6))
     IF STARTSWITH(head_rows[h], "SLUG:") THEN slug$ = REGEX.REPLACE$("[^a-z0-9_]", LCASE$(TRIM$(MID$(head_rows[h], 5))), "")
+    IF STARTSWITH(head_rows[h], "TICKET:") ANDALSO reuse_ticket = 0 THEN
+        DIM named AS INTEGER = CINT(VAL(REGEX.REPLACE$("[^0-9]", MID$(head_rows[h], 7), "")))
+        FOR ot = 0 TO LEN(offered) - 1
+            IF offered[ot]{"id"} = named THEN theme_ticket = named
+        NEXT ot
+    ENDIF
 NEXT h
 IF title$ = "" ORELSE slug$ = "" THEN PARK("theme.md has no TITLE: and SLUG: rows")
 
@@ -431,9 +518,17 @@ NOTE("## Theme: " + title$)
 NOTE("Repro against expected.txt: interpreter " + IIF(interp_ok, "matches", "DIFFERS") + ", native " + IIF(native_ok, "matches", "DIFFERS"))
 IF interp_ok ANDALSO native_ok THEN PARK("the repro prints the expected output on both backends: nothing to fix")
 
-DIM theme_ticket AS INTEGER = reuse_ticket
-IF theme_ticket = 0 THEN theme_ticket = TICKET(title$, theme$, "bug", "doing")
-IF theme_ticket > 0 THEN NOTE("Ticket #" + STR$(theme_ticket))
+IF reuse_ticket > 0 THEN theme_ticket = reuse_ticket
+IF theme_ticket > 0 ANDALSO reuse_ticket = 0 THEN
+    DIM taken = TRAKR("/api/move", {"id": theme_ticket, "status": "doing"})
+    DIM taken_note = TRAKR("/api/comment", {"ticket_id": theme_ticket, "body": "Taken as the theme of squad run " + stamp$ + " " + run_at$ + "."})
+    NOTE("Ticket #" + STR$(theme_ticket) + " from the board")
+ELSEIF theme_ticket = 0 THEN
+    theme_ticket = TICKET(title$, theme$, "bug", "doing")
+    IF theme_ticket > 0 THEN NOTE("Ticket #" + STR$(theme_ticket))
+ELSE
+    NOTE("Ticket #" + STR$(theme_ticket))
+ENDIF
 
 IF scout_only THEN
     NOTE("")
