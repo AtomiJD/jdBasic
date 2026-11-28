@@ -2357,6 +2357,8 @@ int main(int argc, char* argv[]) {
                     std::string up = n;
                     for (auto& c : up) c = (char)toupper((unsigned char)c);
                     codegen.known_natives.insert(up);
+                    if (auto* ne = probe.native_find(n))
+                        if (ne->min_args > 0) codegen.known_native_min[up] = ne->min_args;
                 }
             }
 

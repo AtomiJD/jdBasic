@@ -29,6 +29,9 @@ public:
     // Names the VM registers as builtins, upper case; a call by one of these
     // names is the builtin even when a local of that name exists.
     std::unordered_set<std::string> known_natives;
+    // The number of arguments each of those builtins requires, as the VM
+    // registers it; a call with fewer raises the VM's run-time error.
+    std::unordered_map<std::string, int> known_native_min;
 
 #ifdef KERNEL
     // Freestanding target: emit an ELF object for a bare-metal loader instead

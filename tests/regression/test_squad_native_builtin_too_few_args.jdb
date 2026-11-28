@@ -1,0 +1,384 @@
+' A builtin called with fewer arguments than it requires raises, compiled as
+' interpreted, the run-time error "<NAME>: expected at least <min>
+' argument(s), got <given>". TRY catches it, ERRMSG$ holds exactly that text,
+' statements before the call have run and those after it have not.
+' Full calls, left-out optional arguments and the "at most" error stay as
+' they are.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckText(got$, expected$, label$)
+    IF got$ <> expected$ THEN
+        PRINT "  got: "; got$
+    ENDIF
+    Check(got$ = expected$, label$)
+ENDSUB
+
+DIM ATAN2_ONE$ = "ATAN2: expected at least 2 argument(s), got 1"
+DIM ATAN2_NONE$ = "ATAN2: expected at least 2 argument(s), got 0"
+
+FUNC One() AS DOUBLE
+    RETURN 1
+ENDFUNC
+
+FUNC AtanOfOne() AS DOUBLE
+    RETURN ATAN2(1)
+ENDFUNC
+
+FUNC AtanOfParam(v AS DOUBLE) AS DOUBLE
+    RETURN ATAN2(v)
+ENDFUNC
+
+FUNC LeftOfParam$(s$) AS STRING
+    RETURN LEFT$(s$)
+ENDFUNC
+
+' The error raised inside a FUNC body, caught there.
+FUNC CaughtInside$() AS STRING
+    DIM inner AS DOUBLE = 5
+    DIM msg$ = "no error"
+    TRY
+        inner = ATAN2(inner)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    IF inner <> 5 THEN msg$ = "inner changed"
+    RETURN msg$
+ENDFUNC
+
+DIM x AS DOUBLE = 1
+DIM y AS DOUBLE = 0
+DIM s$ = "hello"
+DIM cells AS ARRAY = [1, 2, 3]
+DIM fields AS MAP = {"y": 1, "text": "hello", "find": "l"}
+DIM msg$ = ""
+DIM before AS INTEGER = 0
+DIM after AS INTEGER = 0
+DIM shown$ = ""
+
+' ---- ATAN2 with one argument, the argument in every form ----
+
+msg$ = "no error"
+TRY
+    y = ATAN2(1)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, ATAN2_ONE$, "ATAN2(1) with a literal raises 'expected at least 2 argument(s), got 1'")
+
+msg$ = "no error"
+TRY
+    y = ATAN2(x)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, ATAN2_ONE$, "ATAN2(x) with a variable raises 'expected at least 2 argument(s), got 1'")
+
+msg$ = "no error"
+TRY
+    y = ATAN2(x * 2 + 1)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, ATAN2_ONE$, "ATAN2 of one expression raises 'expected at least 2 argument(s), got 1'")
+
+msg$ = "no error"
+TRY
+    y = ATAN2(One())
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, ATAN2_ONE$, "ATAN2 of one function answer raises 'expected at least 2 argument(s), got 1'")
+
+msg$ = "no error"
+TRY
+    y = ATAN2(cells[2])
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, ATAN2_ONE$, "ATAN2 of one array cell (the last) raises 'expected at least 2 argument(s), got 1'")
+
+msg$ = "no error"
+TRY
+    y = ATAN2(fields{"y"})
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, ATAN2_ONE$, "ATAN2 of one map field raises 'expected at least 2 argument(s), got 1'")
+
+msg$ = "no error"
+TRY
+    y = ATAN2()
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, ATAN2_NONE$, "ATAN2() raises 'expected at least 2 argument(s), got 0'")
+
+' ---- the call as a PRINT item, inside an expression, as an assignment ----
+
+msg$ = "no error"
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT ATAN2(1)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+shown$ = OUTPUT.CAPTURE_END$()
+CheckText(msg$, ATAN2_ONE$, "ATAN2(1) as a PRINT item raises 'expected at least 2 argument(s), got 1'")
+Check(INSTR(shown$, "1.57") < 0, "ATAN2(1) as a PRINT item prints no computed value")
+
+msg$ = "no error"
+TRY
+    y = 3 * (ATAN2(x) - 1) + 2
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, ATAN2_ONE$, "ATAN2(x) inside an expression raises 'expected at least 2 argument(s), got 1'")
+
+x = 1
+before = 0
+after = 0
+msg$ = "no error"
+OUTPUT.CAPTURE_BEGIN
+TRY
+    before = 1
+    x = ATAN2(x) + 1
+    after = 1
+    PRINT x
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+shown$ = OUTPUT.CAPTURE_END$()
+CheckText(msg$, ATAN2_ONE$, "x = ATAN2(x) + 1 raises 'expected at least 2 argument(s), got 1'")
+Check(x = 1, "x = ATAN2(x) + 1: x keeps its old value 1")
+Check(before = 1, "the statement before the short call has run")
+Check(after = 0, "the statement after the short call does not run")
+Check(LEN(shown$) = 0, "the PRINT x after the short call in the same TRY does not run")
+
+' ---- inside a FUNC ----
+
+msg$ = "no error"
+TRY
+    y = AtanOfOne()
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, ATAN2_ONE$, "RETURN ATAN2(1) inside a FUNC raises to the caller's TRY")
+
+msg$ = "no error"
+TRY
+    y = AtanOfParam(x)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, ATAN2_ONE$, "RETURN ATAN2(param) inside a FUNC raises to the caller's TRY")
+
+CheckText(CaughtInside$(), ATAN2_ONE$, "ATAN2(v) inside a FUNC is caught by a TRY in that FUNC, v unchanged")
+
+' ---- one-argument math builtins called with none ----
+
+msg$ = "no error"
+TRY
+    y = SIN()
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "SIN: expected at least 1 argument(s), got 0", "SIN() raises 'expected at least 1 argument(s), got 0'")
+
+msg$ = "no error"
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT SIN()
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+shown$ = OUTPUT.CAPTURE_END$()
+CheckText(msg$, "SIN: expected at least 1 argument(s), got 0", "SIN() as a PRINT item raises 'expected at least 1 argument(s), got 0'")
+
+msg$ = "no error"
+TRY
+    y = SQR()
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "SQR: expected at least 1 argument(s), got 0", "SQR() raises 'expected at least 1 argument(s), got 0'")
+
+msg$ = "no error"
+TRY
+    y = LOG()
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "LOG: expected at least 1 argument(s), got 0", "LOG() raises 'expected at least 1 argument(s), got 0'")
+
+msg$ = "no error"
+TRY
+    y = ABS()
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "ABS: expected at least 1 argument(s), got 0", "ABS() raises 'expected at least 1 argument(s), got 0'")
+
+msg$ = "no error"
+TRY
+    y = ROUND()
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "ROUND: expected at least 1 argument(s), got 0", "ROUND() raises 'expected at least 1 argument(s), got 0'")
+
+' ---- LEN, SUM, IOTA called with none ----
+
+msg$ = "no error"
+TRY
+    y = LEN()
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "LEN: expected at least 1 argument(s), got 0", "LEN() raises 'expected at least 1 argument(s), got 0'")
+
+msg$ = "no error"
+TRY
+    y = SUM()
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "SUM: expected at least 1 argument(s), got 0", "SUM() raises 'expected at least 1 argument(s), got 0'")
+
+DIM made AS ARRAY = [7]
+msg$ = "no error"
+TRY
+    made = IOTA()
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "IOTA: expected at least 1 argument(s), got 0", "IOTA() raises 'expected at least 1 argument(s), got 0'")
+Check(LEN(made) = 1, "made = IOTA() leaves made as it was")
+
+' ---- LEFT$ with one argument ----
+
+DIM text$ = "keep"
+msg$ = "no error"
+TRY
+    text$ = LEFT$(s$)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "LEFT$: expected at least 2 argument(s), got 1", "LEFT$(s) with a variable raises 'expected at least 2 argument(s), got 1'")
+CheckText(text$, "keep", "text$ = LEFT$(s) leaves text$ as it was")
+
+msg$ = "no error"
+TRY
+    text$ = LEFT$("hello")
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "LEFT$: expected at least 2 argument(s), got 1", "LEFT$ of a literal raises 'expected at least 2 argument(s), got 1'")
+
+msg$ = "no error"
+TRY
+    text$ = LEFT$(fields{"text"})
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "LEFT$: expected at least 2 argument(s), got 1", "LEFT$ of a map field raises 'expected at least 2 argument(s), got 1'")
+
+msg$ = "no error"
+TRY
+    text$ = LeftOfParam$(s$)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "LEFT$: expected at least 2 argument(s), got 1", "RETURN LEFT$(s) inside a FUNC raises to the caller's TRY")
+
+' ---- REPLACE$ with two arguments ----
+
+text$ = "keep"
+msg$ = "no error"
+TRY
+    text$ = REPLACE$(s$, "l")
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "REPLACE$: expected at least 3 argument(s), got 2", "REPLACE$(s, ""l"") raises 'expected at least 3 argument(s), got 2'")
+CheckText(text$, "keep", "text$ = REPLACE$(s, ""l"") leaves text$ as it was")
+
+msg$ = "no error"
+TRY
+    text$ = REPLACE$("hello", fields{"find"})
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "REPLACE$: expected at least 3 argument(s), got 2", "REPLACE$ of a literal and a map field raises 'expected at least 3 argument(s), got 2'")
+
+msg$ = "no error"
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT REPLACE$(s$ + "!", "l")
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+shown$ = OUTPUT.CAPTURE_END$()
+CheckText(msg$, "REPLACE$: expected at least 3 argument(s), got 2", "REPLACE$ of an expression as a PRINT item raises 'expected at least 3 argument(s), got 2'")
+Check(INSTR(shown$, "hello") < 0, "REPLACE$ with two arguments prints no text")
+
+' ---- full calls stay as they are ----
+
+msg$ = "no error"
+TRY
+    y = ATAN2(1, 1)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "no error", "ATAN2(1, 1) raises no error")
+Check(ABS(y - MATH.PI / 4) < 0.000001, "ATAN2(1, 1) is 0.785398")
+x = 1
+Check(ABS(ATAN2(x, cells[0]) - MATH.PI / 4) < 0.000001, "ATAN2(x, cell) is 0.785398")
+CheckText(LEFT$("hello", 2), "he", "LEFT$(""hello"", 2) is he")
+CheckText(LEFT$(s$, 2), "he", "LEFT$(s, 2) is he")
+CheckText(REPLACE$(s$, "l", "L"), "heLLo", "REPLACE$(s, ""l"", ""L"") is heLLo")
+Check(SIN(0) = 0, "SIN(0) is 0")
+Check(LEN(cells) = 3, "LEN of a three-cell array is 3")
+Check(SUM(cells) = 6, "SUM of [1, 2, 3] is 6")
+Check(LEN(IOTA(3)) = 3, "IOTA(3) has 3 cells")
+
+' ---- left-out optional arguments stay legal ----
+
+Check(ROUND(2.567) = 3, "ROUND(2.567) is 3")
+Check(ABS(ROUND(2.567, 2) - 2.57) < 0.0000001, "ROUND(2.567, 2) is 2.57")
+CheckText(MID$("hello", 1), "ello", "MID$(""hello"", 1) is ello")
+CheckText(MID$("hello", 1, 2), "el", "MID$(""hello"", 1, 2) is el")
+CheckText(MID$(s$, 1), "ello", "MID$(s, 1) is ello")
+
+' ---- too many arguments keep the "at most" error ----
+
+msg$ = "no error"
+TRY
+    y = ATAN2(1, 2, 3)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "ATAN2: expected at most 2 argument(s), got 3", "ATAN2(1, 2, 3) raises 'expected at most 2 argument(s), got 3'")
+
+msg$ = "no error"
+TRY
+    y = SIN(1, 2)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+CheckText(msg$, "SIN: expected at most 1 argument(s), got 2", "SIN(1, 2) raises 'expected at most 1 argument(s), got 2'")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
