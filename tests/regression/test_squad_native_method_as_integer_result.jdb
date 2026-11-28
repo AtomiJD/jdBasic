@@ -1,0 +1,369 @@
+' A method FUNC Name(...) AS K inside TYPE ... ENDTYPE, K a whole-number kind
+' (INTEGER, LONG, INT64, INT32, INT16, BYTE), answers a whole number on both
+' backends, exactly as a plain FUNC with the same declaration does: RETURN 2.7
+' answers 2, -c accepts the answer for a variable declared AS INTEGER,
+' TYPEOF says INT64, and 64 bits are kept.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' NONE = v is TRUE for any v, so a bare comparison would let a NONE pass.
+FUNC Same(got, want) AS BOOLEAN
+    RETURN TYPEOF(got) <> "NONE" ANDALSO got = want
+ENDFUNC
+
+TYPE Item
+    qty AS INTEGER
+
+    FUNC Twice() AS INTEGER
+        RETURN THIS.qty * 2
+    ENDFUNC
+
+    FUNC Plus(n AS INTEGER) AS INTEGER
+        RETURN THIS.qty + n
+    ENDFUNC
+
+    FUNC Cut() AS INTEGER
+        RETURN 2.7
+    ENDFUNC
+
+    FUNC CutNeg() AS INTEGER
+        RETURN -2.7
+    ENDFUNC
+
+    FUNC CutOf(v AS DOUBLE) AS INTEGER
+        RETURN v
+    ENDFUNC
+
+    FUNC CutLong() AS LONG
+        RETURN 2.7
+    ENDFUNC
+
+    FUNC CutInt64() AS INT64
+        RETURN 2.7
+    ENDFUNC
+
+    FUNC CutInt32() AS INT32
+        RETURN 2.7
+    ENDFUNC
+
+    FUNC CutInt16() AS INT16
+        RETURN 2.7
+    ENDFUNC
+
+    FUNC CutByte() AS BYTE
+        RETURN 2.7
+    ENDFUNC
+
+    FUNC TextLength() AS INTEGER
+        RETURN LEN("abcd")
+    ENDFUNC
+
+    FUNC BigInt64() AS INT64
+        RETURN 9007199254740993
+    ENDFUNC
+
+    FUNC BigInteger() AS INTEGER
+        RETURN 9007199254740993
+    ENDFUNC
+
+    FUNC BigLong() AS LONG
+        RETURN 9007199254740993
+    ENDFUNC
+
+    FUNC TwiceViaThis() AS INTEGER
+        DIM k AS INTEGER
+        k = THIS.Twice()
+        RETURN k + 1
+    ENDFUNC
+
+    FUNC KindViaThis() AS STRING
+        RETURN TYPEOF(THIS.Twice())
+    ENDFUNC
+
+    SUB StoreTwiceInto(target AS MAP)
+        DIM k AS INTEGER
+        k = THIS.Twice() * 3
+        target{"k"} = k
+    ENDSUB
+
+    FUNC Half() AS DOUBLE
+        RETURN 0.5
+    ENDFUNC
+
+    FUNC Flag() AS BOOLEAN
+        RETURN TRUE
+    ENDFUNC
+
+    FUNC Label() AS STRING
+        RETURN "item"
+    ENDFUNC
+
+    FUNC Untyped()
+        RETURN 3
+    ENDFUNC
+ENDTYPE
+
+TYPE Crate
+    w AS DOUBLE
+
+    FUNC Twice() AS DOUBLE
+        RETURN THIS.w * 3
+    ENDFUNC
+ENDTYPE
+
+FUNC FivePointNine() AS DOUBLE
+    RETURN 5.9
+ENDFUNC
+
+FUNC TakeInt(n AS INTEGER) AS INTEGER
+    RETURN n * 10
+ENDFUNC
+
+FUNC ParamTwice(p AS Item) AS INTEGER
+    DIM k AS INTEGER
+    k = p.Twice()
+    RETURN k
+ENDFUNC
+
+FUNC ParamKind(p AS Item) AS STRING
+    RETURN TYPEOF(p.Twice())
+ENDFUNC
+
+SUB ParamTwiceSub(p AS Item, target AS MAP)
+    DIM k AS INTEGER
+    k = p.Twice() + 1
+    target{"k"} = k
+ENDSUB
+
+FUNC ReturnTwice(p AS Item) AS INTEGER
+    RETURN p.Twice()
+ENDFUNC
+
+FUNC ReturnCut(p AS Item) AS INTEGER
+    RETURN p.Cut()
+ENDFUNC
+
+FUNC CutInsideFunc(x AS DOUBLE) AS INTEGER
+    DIM local_it AS Item
+    DIM r AS INTEGER
+    r = local_it.CutOf(x)
+    RETURN r
+ENDFUNC
+
+FUNC LocalTwice(n AS INTEGER) AS INTEGER
+    DIM local_it AS Item
+    DIM r AS INTEGER
+    local_it.qty = n
+    r = local_it.Twice()
+    RETURN r
+ENDFUNC
+
+DIM one AS Item
+DIM y AS INTEGER
+DIM yl AS LONG
+DIM d AS DOUBLE
+one.qty = 4
+
+' ---- 1. the value is converted ----
+Check(STR$(one.Cut()) = "2", "RETURN 2.7 from a method AS INTEGER prints 2")
+Check(Same(one.Cut(), 2), "RETURN 2.7 from a method AS INTEGER answers 2")
+y = one.Cut()
+Check(Same(y, 2), "RETURN 2.7 from a method AS INTEGER stored in y is 2")
+d = one.Cut()
+Check(Same(d, 2), "RETURN 2.7 from a method AS INTEGER stored in a DOUBLE is 2")
+Check(STR$(one.CutNeg()) = "-2", "RETURN -2.7 from a method AS INTEGER prints -2 (truncation)")
+y = one.CutNeg()
+Check(Same(y, -2), "RETURN -2.7 from a method AS INTEGER stored in y is -2")
+Check(Same(one.CutLong(), 2), "RETURN 2.7 from a method AS LONG answers 2")
+Check(Same(one.CutInt64(), 2), "RETURN 2.7 from a method AS INT64 answers 2")
+Check(Same(one.CutInt32(), 2), "RETURN 2.7 from a method AS INT32 answers 2")
+Check(Same(one.CutInt16(), 2), "RETURN 2.7 from a method AS INT16 answers 2")
+Check(Same(one.CutByte(), 2), "RETURN 2.7 from a method AS BYTE answers 2")
+Check(STR$(one.TextLength()) = "4", "RETURN LEN(""abcd"") from a method AS INTEGER prints 4")
+
+' the returned value in several forms
+DIM src AS DOUBLE = 3.9
+DIM cellsD[3] AS DOUBLE
+cellsD[2] = 6.2
+DIM srcMap AS MAP
+srcMap{"v"} = 7.8
+Check(Same(one.CutOf(2.7), 2), "a literal 2.7 handed back from a method AS INTEGER answers 2")
+Check(Same(one.CutOf(src), 3), "a variable 3.9 handed back answers 3")
+Check(Same(one.CutOf(src + 0.6), 4), "an expression 3.9 + 0.6 handed back answers 4")
+Check(Same(one.CutOf(FivePointNine()), 5), "a FUNC answer 5.9 handed back answers 5")
+Check(Same(one.CutOf(cellsD[2]), 6), "the last array cell 6.2 handed back answers 6")
+Check(Same(one.CutOf(srcMap{"v"}), 7), "a map field 7.8 handed back answers 7")
+Check(Same(CutInsideFunc(-8.6), -8), "inside a FUNC: -8.6 handed back answers -8")
+Check(Same(one.CutOf(0), 0), "zero handed back answers 0")
+Check(Same(one.CutOf(0.9), 0), "0.9 handed back answers 0")
+y = one.CutOf(src)
+Check(Same(y, 3), "y = one.CutOf(3.9) stores 3")
+
+' ---- 2. the result is a whole number for STRICT ----
+y = one.Twice()
+Check(Same(y, 8), "y = one.Twice() for an INTEGER y gives 8")
+yl = one.Twice()
+Check(Same(yl, 8), "yl = one.Twice() for a LONG yl gives 8")
+DIM z AS INTEGER = one.Twice()
+Check(Same(z, 8), "DIM z AS INTEGER = one.Twice() holds 8")
+y = one.Twice() + 1
+Check(Same(y, 9), "y = one.Twice() + 1 gives 9")
+y = one.Twice() \ 2
+Check(Same(y, 4), "y = one.Twice() \ 2 gives 4")
+y = one.Twice() * one.Twice() - one.Plus(1)
+Check(Same(y, 59), "y = one.Twice() * one.Twice() - one.Plus(1) gives 59")
+y = one.Plus(3)
+Check(Same(y, 7), "y = one.Plus(3) gives 7")
+DIM three AS INTEGER = 3
+DIM ints[2] AS INTEGER
+ints[1] = 5
+DIM intMap AS MAP
+intMap{"n"} = 6
+y = one.Plus(three)
+Check(Same(y, 7), "y = one.Plus(variable 3) gives 7")
+y = one.Plus(three * 2 - 1)
+Check(Same(y, 9), "y = one.Plus(3 * 2 - 1) gives 9")
+y = one.Plus(TakeInt(1))
+Check(Same(y, 14), "y = one.Plus(TakeInt(1)) gives 14")
+y = one.Plus(ints[1])
+Check(Same(y, 9), "y = one.Plus(last array cell 5) gives 9")
+y = one.Plus(intMap{"n"})
+Check(Same(y, 10), "y = one.Plus(map field 6) gives 10")
+y = one.Plus(-4)
+Check(Same(y, 0), "y = one.Plus(-4) gives 0")
+yl = one.Plus(3)
+Check(Same(yl, 7), "yl = one.Plus(3) for a LONG yl gives 7")
+y = one.CutLong()
+Check(Same(y, 2), "y = one.CutLong() (method AS LONG) gives 2")
+y = one.CutInt64()
+Check(Same(y, 2), "y = one.CutInt64() (method AS INT64) gives 2")
+y = one.CutInt32()
+Check(Same(y, 2), "y = one.CutInt32() (method AS INT32) gives 2")
+y = one.CutInt16()
+Check(Same(y, 2), "y = one.CutInt16() (method AS INT16) gives 2")
+y = one.CutByte()
+Check(Same(y, 2), "y = one.CutByte() (method AS BYTE) gives 2")
+y = one.TextLength()
+Check(Same(y, 4), "y = one.TextLength() gives 4")
+
+Check(Same(one.TwiceViaThis(), 9), "inside a method: k = THIS.Twice() gives 8, plus one 9")
+DIM sinkThis AS MAP
+one.StoreTwiceInto(sinkThis)
+Check(Same(sinkThis{"k"}, 24), "inside a SUB method: k = THIS.Twice() * 3 gives 24")
+Check(Same(ParamTwice(one), 8), "inside a FUNC with a parameter AS Item: k = p.Twice() gives 8")
+DIM sinkParam AS MAP
+ParamTwiceSub(one, sinkParam)
+Check(Same(sinkParam{"k"}, 9), "inside a SUB with a parameter AS Item: k = p.Twice() + 1 gives 9")
+Check(Same(ReturnTwice(one), 8), "RETURN one.Twice() from a FUNC AS INTEGER answers 8")
+Check(Same(ReturnCut(one), 2), "RETURN one.Cut() from a FUNC AS INTEGER answers 2")
+Check(Same(LocalTwice(6), 12), "inside a FUNC on a local instance: r = x.Twice() gives 12")
+
+' a receiver whose TYPE is the only one with a method of that name and arity
+DIM inv[2] AS Item
+inv[0].qty = 1
+inv[1].qty = 10
+y = inv[1].Plus(3)
+Check(Same(y, 13), "y = inv[1].Plus(3) on the last cell gives 13 (Plus is declared by one TYPE only)")
+
+' ---- 3. TYPEOF ----
+Check(TYPEOF(one.Twice()) = "INT64", "TYPEOF(one.Twice()) is INT64")
+Check(TYPEOF(one.Plus(3)) = "INT64", "TYPEOF(one.Plus(3)) is INT64")
+Check(TYPEOF(one.Cut()) = "INT64", "TYPEOF(one.Cut()) of RETURN 2.7 is INT64")
+Check(TYPEOF(one.TextLength()) = "INT64", "TYPEOF of RETURN LEN(""abcd"") from a method AS INTEGER is INT64")
+Check(TYPEOF(one.CutLong()) = "INT64", "TYPEOF of a method AS LONG is INT64")
+Check(TYPEOF(one.CutInt64()) = "INT64", "TYPEOF of a method AS INT64 is INT64")
+Check(TYPEOF(one.Twice() + 1) = "INT64", "TYPEOF(one.Twice() + 1) is INT64")
+Check(one.KindViaThis() = "INT64", "TYPEOF(THIS.Twice()) inside a method is INT64")
+Check(ParamKind(one) = "INT64", "TYPEOF(p.Twice()) inside a FUNC is INT64")
+DIM u = one.Twice()
+Check(Same(u, 8), "DIM u = one.Twice() holds 8")
+Check(TYPEOF(u) = "INT64", "DIM u = one.Twice(): TYPEOF(u) is INT64")
+DIM uc = one.Cut()
+Check(Same(uc, 2), "DIM uc = one.Cut() holds 2")
+Check(TYPEOF(uc) = "INT64", "DIM uc = one.Cut(): TYPEOF(uc) is INT64")
+
+' ---- 4. 64 bits are kept ----
+Check(STR$(one.BigInt64()) = "9007199254740993", "RETURN 9007199254740993 from a method AS INT64 prints 9007199254740993")
+Check(STR$(one.BigInteger()) = "9007199254740993", "RETURN 9007199254740993 from a method AS INTEGER prints 9007199254740993")
+Check(STR$(one.BigLong()) = "9007199254740993", "RETURN 9007199254740993 from a method AS LONG prints 9007199254740993")
+y = one.BigInteger()
+Check(Same(y - 9007199254740992, 1), "y = one.BigInteger() keeps the last digit: y - 2^53 is 1")
+Check(Same(one.BigInt64() MOD 10, 3), "one.BigInt64() MOD 10 is 3")
+
+' ---- 5. the receiver's declared TYPE decides ----
+DIM box AS Crate
+box.w = 2.5
+d = box.Twice()
+Check(Same(d, 7.5), "d = box.Twice() for a Crate (AS DOUBLE) gives 7.5")
+Check(TYPEOF(box.Twice()) = "FLOAT64", "TYPEOF(box.Twice()) for a Crate is FLOAT64")
+y = one.Twice()
+Check(Same(y, 8), "y = one.Twice() for an Item (AS INTEGER) still gives 8 beside Crate.Twice")
+Check(TYPEOF(one.Twice()) = "INT64", "TYPEOF(one.Twice()) for an Item is INT64 beside Crate.Twice")
+DIM uBox = box.Twice()
+Check(Same(uBox, 7.5), "DIM uBox = box.Twice() holds 7.5")
+Check(TYPEOF(uBox) = "FLOAT64", "DIM uBox = box.Twice(): TYPEOF is FLOAT64")
+
+' ---- 6. unchanged ----
+d = one.Half()
+Check(Same(d, 0.5), "a method AS DOUBLE answers 0.5")
+Check(TYPEOF(one.Half()) = "FLOAT64", "a method AS DOUBLE: TYPEOF is FLOAT64")
+DIM flagged AS BOOLEAN
+flagged = one.Flag()
+Check(Same(flagged, TRUE), "a method AS BOOLEAN answers TRUE")
+Check(TYPEOF(one.Flag()) = "BOOLEAN", "a method AS BOOLEAN: TYPEOF is BOOLEAN")
+DIM txt AS STRING
+txt = one.Label()
+Check(Same(txt, "item"), "a method AS STRING answers item")
+Check(TYPEOF(one.Label()) = "STRING", "a method AS STRING: TYPEOF is STRING")
+Check(Same(one.Untyped(), 3), "a method without a declared type answers 3")
+
+' ---- edges: PRINT item, argument, FOR bound, array size, zero ----
+PRINT "print item: "; one.Twice(); " "; one.Cut()
+Check(STR$(one.Twice()) = "8", "STR$(one.Twice()) prints 8")
+Check("" + one.Cut() = "2", "one.Cut() in a text concatenation is 2")
+Check(Same(TakeInt(one.Twice()), 80), "one.Twice() as argument of a FUNC with an AS INTEGER parameter gives 80")
+Check(Same(TakeInt(one.Cut()), 20), "one.Cut() as argument of a FUNC with an AS INTEGER parameter gives 20")
+DIM i AS INTEGER
+DIM rounds AS INTEGER = 0
+FOR i = 1 TO one.Twice()
+    rounds = rounds + 1
+NEXT i
+Check(Same(rounds, 8), "FOR i = 1 TO one.Twice() runs 8 times")
+Check(Same(i, 9), "FOR i = 1 TO one.Twice() leaves i at 9")
+rounds = 0
+FOR i = 1 TO one.Cut()
+    rounds = rounds + 1
+NEXT i
+Check(Same(rounds, 2), "FOR i = 1 TO one.Cut() runs 2 times")
+DIM cells[one.Twice()]
+Check(Same(LEN(cells), 8), "DIM cells[one.Twice()] has 8 cells")
+DIM oneCell[one.Plus(-3)]
+Check(Same(LEN(oneCell), 1), "DIM oneCell[one.Plus(-3)] has one cell")
+DIM fresh AS Item
+y = 99
+y = fresh.Twice()
+Check(Same(y, 0), "a fresh instance: y = fresh.Twice() gives 0")
+Check(TYPEOF(fresh.Twice()) = "INT64", "a fresh instance: TYPEOF(fresh.Twice()) is INT64")
+rounds = 0
+FOR i = 1 TO fresh.Twice()
+    rounds = rounds + 1
+NEXT i
+Check(Same(rounds, 0), "FOR i = 1 TO fresh.Twice() (0) runs no time")
+one.qty = -7
+y = one.Twice() \ 4
+Check(Same(y, -3), "negative: y = one.Twice() \ 4 for qty -7 gives -3")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
