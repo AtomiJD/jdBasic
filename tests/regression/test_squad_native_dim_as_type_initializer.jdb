@@ -1,0 +1,317 @@
+' DIM name AS <UserType> = <expr>, where <expr> gives an instance of the
+' type, leaves name holding that instance: its fields read back and its
+' methods answer, as DIM name AS T : name = <expr> does, without running the
+' INIT of a throw-away instance. Ticket 1173.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' NONE = v is TRUE for any v, so a bare comparison would let a NONE pass.
+FUNC Same(got, want) AS BOOLEAN
+    RETURN TYPEOF(got) <> "NONE" ANDALSO got = want
+ENDFUNC
+
+DIM initRuns AS INTEGER = 0
+
+TYPE Actor
+    Name AS STRING
+    Hp AS INTEGER
+    FUNC Label() AS STRING
+        RETURN THIS.Name + "/" + STR$(THIS.Hp)
+    ENDFUNC
+ENDTYPE
+
+TYPE Other
+    Name AS STRING
+    Hp AS INTEGER
+ENDTYPE
+
+TYPE Troupe
+    Lead AS Actor
+    Size AS INTEGER
+ENDTYPE
+
+TYPE Res
+    Tag AS STRING
+    Level AS INTEGER
+    SUB INIT()
+        initRuns = initRuns + 1
+        THIS.Tag = "init"
+        THIS.Level = -1
+    ENDSUB
+ENDTYPE
+
+TYPE Tagged
+    Code AS INTEGER
+    SUB INIT(n AS INTEGER)
+        initRuns = initRuns + 1
+        THIS.Code = n
+    ENDSUB
+ENDTYPE
+
+FUNC Mk(n AS STRING, h AS INTEGER) AS Actor
+    DIM a AS Actor
+    a.Name = n
+    a.Hp = h
+    RETURN a
+ENDFUNC
+
+FUNC Pass(p AS Actor) AS Actor
+    RETURN p
+ENDFUNC
+
+FUNC One() AS INTEGER
+    RETURN 1
+ENDFUNC
+
+DIM e AS Actor
+e.Name = "Goblin"
+e.Hp = 9
+
+DIM cast[2] AS Actor
+cast[0].Name = "Dwarf"
+cast[0].Hp = 3
+cast[1].Name = "Elf"
+cast[1].Hp = 7
+
+DIM t AS Troupe
+t.Lead.Name = "Boss"
+t.Lead.Hp = 30
+t.Size = 4
+
+DIM book AS MAP
+book{"k"} = Mk("Troll", 12)
+
+' ---- 1. from another variable ----
+DIM f AS Actor = e
+Check(Same(f.Name, "Goblin"), "from a variable: f.Name is Goblin")
+Check(Same(f.Hp, 9), "from a variable: f.Hp is 9")
+Check(Same(f.Label(), "Goblin/9"), "from a variable: f.Label() answers Goblin/9")
+Check(Same(f.Hp + 1, 10), "from a variable: f.Hp + 1 is 10")
+
+DIM blank AS Actor
+DIM fromBlank AS Actor = blank
+Check(Same(fromBlank.Name, ""), "from a never assigned variable: Name is empty")
+Check(Same(fromBlank.Hp, 0), "from a never assigned variable: Hp is 0")
+Check(Same(fromBlank.Label(), "/0"), "from a never assigned variable: Label() answers /0")
+
+' ---- 2. from the result of a FUNC AS Actor ----
+DIM g AS Actor = Mk("Orc", 5)
+Check(Same(g.Name, "Orc"), "from a FUNC result: g.Name is Orc")
+Check(Same(g.Hp, 5), "from a FUNC result: g.Hp is 5")
+Check(Same(g.Label(), "Orc/5"), "from a FUNC result: g.Label() answers Orc/5")
+
+DIM nameVar AS STRING = "Ogre"
+DIM hpVar AS INTEGER = 6
+DIM gv AS Actor = Mk(nameVar + "s", hpVar * 2 + 1)
+Check(Same(gv.Name, "Ogres"), "from a FUNC result with expression arguments: Name is Ogres")
+Check(Same(gv.Hp, 13), "from a FUNC result with expression arguments: Hp is 13")
+
+DIM gz AS Actor = Mk("", 0)
+Check(Same(gz.Name, ""), "from a FUNC result, edge empty name: Name is empty")
+Check(Same(gz.Hp, 0), "from a FUNC result, edge zero: Hp is 0")
+
+DIM gp AS Actor = Pass(e)
+Check(Same(gp.Name, "Goblin"), "from a FUNC that returns its parameter: Name is Goblin")
+Check(Same(gp.Hp, 9), "from a FUNC that returns its parameter: Hp is 9")
+Check(Same(gp.Label(), "Goblin/9"), "from a FUNC that returns its parameter: Label() answers Goblin/9")
+
+DIM gpp AS Actor = Pass(Mk("Wisp", 2))
+Check(Same(gpp.Name, "Wisp"), "from nested FUNC calls: Name is Wisp")
+Check(Same(gpp.Hp, 2), "from nested FUNC calls: Hp is 2")
+
+' ---- 3. from a cell of an array of Actor ----
+DIM c AS Actor = cast[1]
+Check(Same(c.Name, "Elf"), "from the last array cell: c.Name is Elf")
+Check(Same(c.Hp, 7), "from the last array cell: c.Hp is 7")
+Check(Same(c.Label(), "Elf/7"), "from the last array cell: c.Label() answers Elf/7")
+
+DIM c0 AS Actor = cast[0]
+Check(Same(c0.Name, "Dwarf"), "from the first array cell: Name is Dwarf")
+Check(Same(c0.Hp, 3), "from the first array cell: Hp is 3")
+
+DIM idx AS INTEGER = 0
+DIM ci AS Actor = cast[idx + One()]
+Check(Same(ci.Name, "Elf"), "from an array cell with an expression index: Name is Elf")
+Check(Same(ci.Hp, 7), "from an array cell with an expression index: Hp is 7")
+
+' ---- 4. from a member declared AS Actor ----
+DIM lead AS Actor = t.Lead
+Check(Same(lead.Name, "Boss"), "from a member: lead.Name is Boss")
+Check(Same(lead.Hp, 30), "from a member: lead.Hp is 30")
+DIM leadLabel AS STRING = "raised"
+TRY
+    leadLabel = lead.Label()
+CATCH
+    leadLabel = "raised"
+ENDTRY
+Check(leadLabel = "Boss/30", "from a member: lead.Label() answers Boss/30")
+
+' ---- from a map field ----
+DIM k AS Actor = book{"k"}
+Check(Same(k.Name, "Troll"), "from a map field: k.Name is Troll")
+Check(Same(k.Hp, 12), "from a map field: k.Hp is 12")
+Check(Same(k.Label(), "Troll/12"), "from a map field: k.Label() answers Troll/12")
+
+' ---- 5. and 6. inside a SUB ----
+SUB InSub(p AS Actor)
+    DIM q AS Actor = p
+    Check(Same(q.Name, "Goblin"), "in a SUB from a parameter: q.Name is Goblin")
+    Check(Same(q.Hp, 9), "in a SUB from a parameter: q.Hp is 9")
+    Check(Same(q.Label(), "Goblin/9"), "in a SUB from a parameter: q.Label() answers Goblin/9")
+
+    DIM sf AS Actor = Mk("Imp", 4)
+    Check(Same(sf.Name, "Imp"), "in a SUB from a FUNC result: Name is Imp")
+    Check(Same(sf.Hp, 4), "in a SUB from a FUNC result: Hp is 4")
+    Check(Same(sf.Label(), "Imp/4"), "in a SUB from a FUNC result: Label() answers Imp/4")
+
+    DIM localA AS Actor
+    localA.Name = "Gnome"
+    localA.Hp = 8
+    DIM sv AS Actor = localA
+    Check(Same(sv.Name, "Gnome"), "in a SUB from a local variable: Name is Gnome")
+    Check(Same(sv.Hp, 8), "in a SUB from a local variable: Hp is 8")
+
+    DIM sg AS Actor = e
+    Check(Same(sg.Name, "Goblin"), "in a SUB from a global variable: Name is Goblin")
+
+    DIM sc AS Actor = cast[1]
+    Check(Same(sc.Name, "Elf"), "in a SUB from the last cell of a global array: Name is Elf")
+    Check(Same(sc.Hp, 7), "in a SUB from the last cell of a global array: Hp is 7")
+
+    DIM localCast[2] AS Actor
+    localCast[1].Name = "Sprite"
+    localCast[1].Hp = 1
+    DIM slc AS Actor = localCast[1]
+    Check(Same(slc.Name, "Sprite"), "in a SUB from the last cell of a local array: Name is Sprite")
+    Check(Same(slc.Hp, 1), "in a SUB from the last cell of a local array: Hp is 1")
+
+    DIM sm AS Actor = t.Lead
+    Check(Same(sm.Name, "Boss"), "in a SUB from a member: Name is Boss")
+    Check(Same(sm.Hp, 30), "in a SUB from a member: Hp is 30")
+
+    DIM sk AS Actor = book{"k"}
+    Check(Same(sk.Name, "Troll"), "in a SUB from a map field: Name is Troll")
+ENDSUB
+
+InSub(e)
+Check(Same(e.Name, "Goblin"), "the source survives: after the SUB e.Name is still Goblin")
+Check(Same(e.Hp, 9), "the source survives: after the SUB e.Hp is still 9")
+Check(Same(e.Label(), "Goblin/9"), "the source survives: after the SUB e.Label() answers Goblin/9")
+Check(Same(cast[1].Name, "Elf"), "the source survives: after the SUB cast[1].Name is still Elf")
+Check(Same(t.Lead.Name, "Boss"), "the source survives: after the SUB t.Lead.Name is still Boss")
+Check(Same(t.Lead.Hp, 30), "the source survives: after the SUB t.Lead.Hp is still 30")
+
+InSub(e)
+Check(Same(e.Hp, 9), "the source survives a second call of the SUB: e.Hp is still 9")
+
+' ---- inside a FUNC ----
+FUNC HpInFunc(p AS Actor) AS INTEGER
+    DIM q AS Actor = p
+    RETURN q.Hp
+ENDFUNC
+
+FUNC LabelInFunc(p AS Actor) AS STRING
+    DIM q AS Actor = p
+    RETURN q.Label()
+ENDFUNC
+
+FUNC NameFromFuncInFunc() AS STRING
+    DIM q AS Actor = Mk("Imp", 4)
+    RETURN q.Name
+ENDFUNC
+
+FUNC HpFromCellInFunc() AS INTEGER
+    DIM q AS Actor = cast[1]
+    RETURN q.Hp
+ENDFUNC
+
+FUNC HpFromMemberInFunc() AS INTEGER
+    DIM q AS Actor = t.Lead
+    RETURN q.Hp
+ENDFUNC
+
+FUNC CopyOut(p AS Actor) AS Actor
+    DIM q AS Actor = p
+    RETURN q
+ENDFUNC
+
+Check(Same(HpInFunc(e), 9), "in a FUNC from a parameter: q.Hp is 9")
+Check(Same(LabelInFunc(e), "Goblin/9"), "in a FUNC from a parameter: q.Label() answers Goblin/9")
+Check(Same(HpInFunc(cast[1]), 7), "in a FUNC from a parameter given an array cell: q.Hp is 7")
+Check(Same(HpInFunc(Mk("Orc", 5)), 5), "in a FUNC from a parameter given a FUNC result: q.Hp is 5")
+Check(Same(NameFromFuncInFunc(), "Imp"), "in a FUNC from a FUNC result: q.Name is Imp")
+Check(Same(HpFromCellInFunc(), 7), "in a FUNC from the last array cell: q.Hp is 7")
+Check(Same(HpFromMemberInFunc(), 30), "in a FUNC from a member: q.Hp is 30")
+DIM back AS Actor = CopyOut(e)
+Check(Same(back.Name, "Goblin"), "a FUNC that returns its DIM-initialised local: Name is Goblin")
+Check(Same(back.Hp, 9), "a FUNC that returns its DIM-initialised local: Hp is 9")
+Check(Same(e.Hp, 9), "the source survives the FUNC: e.Hp is still 9")
+
+' ---- INIT does not run with an initialiser ----
+DIM runsAtStart AS INTEGER = initRuns
+DIM a AS Res
+Check(initRuns = runsAtStart + 1, "DIM a AS Res without = runs INIT once")
+Check(Same(a.Tag, "init"), "DIM a AS Res without = shows the INIT values")
+a.Tag = "given"
+a.Level = 5
+DIM runsBefore AS INTEGER = initRuns
+DIM b AS Res = a
+Check(initRuns = runsBefore, "DIM b AS Res = a does not run INIT")
+Check(Same(b.Tag, "given"), "DIM b AS Res = a holds the value given, Tag is given")
+Check(Same(b.Level, 5), "DIM b AS Res = a holds the value given, Level is 5")
+
+SUB ResInSub(p AS Res)
+    DIM before AS INTEGER = initRuns
+    DIM r AS Res = p
+    Check(initRuns = before, "in a SUB, DIM r AS Res = p does not run INIT")
+    Check(Same(r.Tag, "given"), "in a SUB, DIM r AS Res = p holds Tag given")
+    Check(Same(r.Level, 5), "in a SUB, DIM r AS Res = p holds Level 5")
+ENDSUB
+ResInSub(a)
+Check(Same(a.Tag, "given"), "the Res source survives the SUB: Tag is still given")
+
+runsBefore = initRuns
+DIM w AS Tagged(3)
+Check(initRuns = runsBefore + 1, "DIM w AS Tagged(3) without = still runs INIT")
+Check(Same(w.Code, 3), "DIM w AS Tagged(3) without = still shows the INIT value 3")
+w.Code = 11
+runsBefore = initRuns
+DIM w2 AS Tagged = w
+Check(initRuns = runsBefore, "DIM w2 AS Tagged = w does not run INIT")
+Check(Same(w2.Code, 11), "DIM w2 AS Tagged = w holds Code 11")
+
+runsBefore = initRuns
+DIM a2 AS Res
+Check(initRuns = runsBefore + 1, "a later DIM a2 AS Res without = still runs INIT")
+Check(Same(a2.Level, -1), "a later DIM a2 AS Res without = still shows Level -1")
+
+' ---- same instance as the two-statement form ----
+DIM two AS Actor
+two = e
+two.Hp = 2
+Check(Same(e.Hp, 2), "two-statement form: after g2 = e : g2.Hp = 2, e.Hp is 2")
+DIM alias AS Actor = e
+alias.Hp = 1
+Check(Same(e.Hp, 1), "DIM f AS Actor = e names the same instance: after f.Hp = 1, e.Hp is 1")
+e.Hp = 9
+
+' ---- untyped DIM stays ----
+DIM u = e
+Check(Same(u.Name, "Goblin"), "untyped DIM u = e: u.Name is Goblin")
+Check(Same(u.Hp, 9), "untyped DIM u = e: u.Hp is 9")
+Check(Same(u.Label(), "Goblin/9"), "untyped DIM u = e: u.Label() answers Goblin/9")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

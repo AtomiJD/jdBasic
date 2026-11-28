@@ -7300,9 +7300,8 @@ std::unordered_set<std::string> LLVMCodegen::udt_free_candidates(
         if (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB ||
             s.kind == StmtKind::TYPE_DECL) return;
         if (s.kind == StmtKind::DIM && !s.var_name.empty()) {
-            bool udt = !s.label.empty() && udt_types.count(s.label) &&
-                !(s.expr && s.expr->kind == ExprKind::CALL &&
-                  s.expr->func_name == "__MAKE_UDT_ARRAY__");
+            // A DIM with a value holds an instance made elsewhere.
+            bool udt = !s.label.empty() && udt_types.count(s.label) && !s.expr;
             auto it = found.find(s.var_name);
             if (!udt) mixed.insert(s.var_name);
             else if (it != found.end() && it->second != s.label) mixed.insert(s.var_name);
@@ -9369,6 +9368,21 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                         stmt.expr->func_name == "__MAKE_UDT_ARRAY__";
     if (!stmt.label.empty() && !is_udt_array) {
         auto uit = user_functions.find(stmt.label);
+        if (uit != user_functions.end() && stmt.expr && udt_types.count(stmt.label)) {
+            // `DIM x AS T = value` takes the instance it is given, as
+            // `DIM x AS T : x = value` does: no constructor, no INIT, and
+            // the local is not freed, since it does not own the instance.
+            VarInfo* vi = dim_slot();
+            if (!vi) vi = &create_var(stmt.var_name, JD_TAG_ARR);
+            LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), vi->alloca_val);
+            vi->tag = JD_TAG_ARR;
+            var_udt_type[stmt.var_name] = stmt.label;
+            if (scopes.size() > 1) current_udt_locals.insert(stmt.var_name);
+            codegen_let_or_assign(stmt);
+            var_udt_type[stmt.var_name] = stmt.label;
+            track_dispose_local(stmt.var_name, stmt.label, /*is_array=*/false);
+            return;
+        }
         if (uit != user_functions.end()) {
             LLVMTypeRef fn_type = LLVMGlobalGetValueType(uit->second.fn);
             LLVMValueRef obj = LLVMBuildCall2(builder, fn_type, uit->second.fn,
