@@ -1,0 +1,246 @@
+' DIM x AS DYNAMIC with no initialiser declares an empty array with tagged
+' cells, as DIM x AS DYNAMIC = [] does: at top level, inside a FOR body,
+' inside a FUNC, inside a SUB, and as a global used from a SUB or FUNC.
+' Ticket 1151.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' Ends the capture started before the PRINT and compares the one printed row.
+SUB Expect(expected$, label$)
+    DIM shown$ = OUTPUT.CAPTURE_END$()
+    shown$ = REPLACE$(shown$, CHR$(13), "")
+    shown$ = REPLACE$(shown$, CHR$(10), "")
+    IF shown$ <> expected$ THEN PRINT "  printed: "; shown$
+    Check(shown$ = expected$, label$)
+ENDSUB
+
+' NONE = v is TRUE for any v, so a bare comparison would let a NONE pass.
+FUNC Same(got, want) AS BOOLEAN
+    RETURN TYPEOF(got) <> "NONE" ANDALSO got = want
+ENDFUNC
+
+FUNC MakeRow() AS ARRAY
+    RETURN ["a", 2, 3.5]
+ENDFUNC
+
+FUNC MakeNumbers() AS ARRAY
+    RETURN [1, 2, 3]
+ENDFUNC
+
+' Reads the cells of a DYNAMIC parameter: "a|5.5" for ["a", 2, 3.5].
+FUNC Describe$(p AS DYNAMIC)
+    RETURN p[0] + "|" + STR$(p[1] + p[2])
+ENDFUNC
+
+FUNC CopyParam(p AS DYNAMIC) AS ARRAY
+    DIM held AS DYNAMIC
+    held = p
+    RETURN held
+ENDFUNC
+
+' The checks every declaration site must pass on a mixed row ["a", 2, 3.5].
+SUB CheckMixed(row AS DYNAMIC, where$)
+    Check(LEN(row) = 3, where$ + ": LEN of [a, 2, 3.5] is 3")
+    Check(Same(row[0] + "!", "a!"), where$ + ": a text cell joins with a text, x[0] + ""!"" is a!")
+    Check(Same(TYPEOF(row[0]), "STRING"), where$ + ": TYPEOF(x[0]) is STRING")
+    Check(Same(row[1] + row[2], 5.5), where$ + ": x[1] + x[2] is 5.5")
+    Check(Same(row[1] + 1, 3), where$ + ": x[1] + 1 is 3")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT row
+    Expect("[a, 2, 3.5]", where$ + ": the variable prints [a, 2, 3.5]")
+    Check(Same(Describe$(row), "a|5.5"), where$ + ": a DYNAMIC parameter reads the cells the same way")
+ENDSUB
+
+' ---------- 1. main program, top level ----------
+DIM top AS DYNAMIC
+Check(Same(TYPEOF(top), "ARRAY"), "top level: TYPEOF right after the bare DIM is ARRAY")
+Check(Same(LEN(top), 0), "top level: LEN right after the bare DIM is 0")
+OUTPUT.CAPTURE_BEGIN
+PRINT top
+Expect("[]", "top level: the bare DIM prints []")
+
+top = ["a", 2, 3.5]
+CheckMixed(top, "top level, literal")
+
+top = [1, 2, 3]
+Check(Same(LEN(top), 3), "top level: a second assignment replaces the first, LEN is 3")
+Check(Same(SUM(top), 6), "top level: SUM of [1, 2, 3] is 6")
+Check(Same(top[2] * 2, 6), "top level: x[2] * 2 is 6 for [1, 2, 3]")
+
+top = MakeRow()
+CheckMixed(top, "top level, FUNC result")
+
+DIM sourceRow = ["a", 2, 3.5]
+top = sourceRow
+CheckMixed(top, "top level, from a variable")
+
+DIM numbers = [1, 2, 3]
+top = numbers * 1
+Check(Same(SUM(top), 6), "top level: an expression [1, 2, 3] * 1 assigned, SUM is 6")
+Check(Same(top[2] * 2, 6), "top level: an expression assigned, x[2] * 2 is 6")
+
+DIM nested = [["a", 2, 3.5], [9]]
+top = nested[0]
+CheckMixed(top, "top level, from an array cell")
+
+DIM holder = {}
+holder{"row"} = ["a", 2, 3.5]
+top = holder{"row"}
+CheckMixed(top, "top level, from a map field")
+
+top = CopyParam(["a", 2, 3.5])
+CheckMixed(top, "top level, from a DYNAMIC parameter copied in a FUNC")
+
+top = [1]
+Check(Same(LEN(top), 1), "top level: one-element literal, LEN is 1")
+top = ["a", 2, 3.5]
+Check(Same(top[LEN(top) - 1], 3.5), "top level: the last cell is 3.5")
+
+DIM grown AS DYNAMIC
+grown = APPEND(grown, "x")
+grown = APPEND(grown, 5)
+Check(Same(LEN(grown), 2), "top level: APPEND of x then 5 on the empty variable gives 2 cells")
+OUTPUT.CAPTURE_BEGIN
+PRINT grown
+Expect("[x, 5]", "top level: APPEND of x then 5 prints [x, 5]")
+Check(Same(grown[0] + "!", "x!"), "top level: the appended text cell joins with a text")
+Check(Same(grown[1] + 1, 6), "top level: the appended number cell calculates")
+
+' ---------- 2. main program, inside a FOR body ----------
+DIM passNo AS INTEGER
+FOR passNo = 1 TO 3
+    DIM looped AS DYNAMIC
+    Check(Same(TYPEOF(looped), "ARRAY"), "FOR body pass " + STR$(passNo) + ": TYPEOF right after the bare DIM is ARRAY")
+    Check(Same(LEN(looped), 0), "FOR body pass " + STR$(passNo) + ": each pass through the DIM gives an empty array again")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT looped
+    Expect("[]", "FOR body pass " + STR$(passNo) + ": the bare DIM prints []")
+    looped = APPEND(looped, "x")
+    looped = APPEND(looped, 5)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT looped
+    Expect("[x, 5]", "FOR body pass " + STR$(passNo) + ": APPEND of x then 5 prints [x, 5]")
+    Check(Same(looped[1] + passNo, 5 + passNo), "FOR body pass " + STR$(passNo) + ": the appended number cell calculates")
+    looped = ["a", 2, 3.5]
+    CheckMixed(looped, "FOR body pass " + STR$(passNo))
+NEXT passNo
+
+' ---------- 3. inside a FUNC ----------
+FUNC InFunc() AS INTEGER
+    DIM localRow AS DYNAMIC
+    Check(Same(TYPEOF(localRow), "ARRAY"), "FUNC: TYPEOF right after the bare DIM is ARRAY")
+    Check(Same(LEN(localRow), 0), "FUNC: LEN right after the bare DIM is 0")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT localRow
+    Expect("[]", "FUNC: the bare DIM prints []")
+    localRow = ["a", 2, 3.5]
+    CheckMixed(localRow, "FUNC, literal")
+    localRow = [1, 2, 3]
+    Check(Same(LEN(localRow), 3), "FUNC: a second assignment replaces the first, LEN is 3")
+    Check(Same(SUM(localRow), 6), "FUNC: SUM of [1, 2, 3] is 6")
+    Check(Same(localRow[2] * 2, 6), "FUNC: x[2] * 2 is 6 for [1, 2, 3]")
+    localRow = MakeRow()
+    CheckMixed(localRow, "FUNC, FUNC result")
+    DIM grownHere AS DYNAMIC
+    grownHere = APPEND(grownHere, "x")
+    grownHere = APPEND(grownHere, 5)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT grownHere
+    Expect("[x, 5]", "FUNC: APPEND of x then 5 on the empty variable prints [x, 5]")
+    RETURN LEN(localRow)
+ENDFUNC
+
+FUNC FromParam(p AS DYNAMIC) AS INTEGER
+    DIM copied AS DYNAMIC
+    copied = p
+    CheckMixed(copied, "FUNC, from a DYNAMIC parameter")
+    RETURN LEN(copied)
+ENDFUNC
+
+Check(Same(InFunc(), 3), "FUNC: the localRow holds the last value assigned, 3 cells")
+Check(Same(FromParam(["a", 2, 3.5]), 3), "FUNC: v = p from a DYNAMIC parameter keeps 3 cells")
+
+' ---------- 4. inside a SUB ----------
+SUB InSub()
+    DIM localRow AS DYNAMIC
+    Check(Same(TYPEOF(localRow), "ARRAY"), "SUB: TYPEOF right after the bare DIM is ARRAY")
+    Check(Same(LEN(localRow), 0), "SUB: LEN right after the bare DIM is 0")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT localRow
+    Expect("[]", "SUB: the bare DIM prints []")
+    localRow = ["a", 2, 3.5]
+    CheckMixed(localRow, "SUB, literal")
+    localRow = [1, 2, 3]
+    Check(Same(SUM(localRow), 6), "SUB: SUM of [1, 2, 3] is 6")
+    Check(Same(localRow[2] * 2, 6), "SUB: x[2] * 2 is 6 for [1, 2, 3]")
+    localRow = MakeRow()
+    CheckMixed(localRow, "SUB, FUNC result")
+    DIM grownHere AS DYNAMIC
+    grownHere = APPEND(grownHere, "x")
+    grownHere = APPEND(grownHere, 5)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT grownHere
+    Expect("[x, 5]", "SUB: APPEND of x then 5 on the empty variable prints [x, 5]")
+ENDSUB
+
+SUB SubFromParam(p AS DYNAMIC)
+    DIM copied AS DYNAMIC
+    copied = p
+    CheckMixed(copied, "SUB, from a DYNAMIC parameter")
+ENDSUB
+
+InSub()
+SubFromParam(["a", 2, 3.5])
+
+' ---------- 5. global, assigned and read inside a SUB / FUNC ----------
+DIM sharedRow AS DYNAMIC
+Check(Same(TYPEOF(sharedRow), "ARRAY"), "global: TYPEOF right after the bare DIM is ARRAY")
+Check(Same(LEN(sharedRow), 0), "global: LEN right after the bare DIM is 0")
+
+SUB FillShared()
+    sharedRow = ["a", 2, 3.5]
+ENDSUB
+
+FUNC SharedLength() AS INTEGER
+    RETURN LEN(sharedRow)
+ENDFUNC
+
+FUNC SharedJoin$()
+    RETURN sharedRow[0] + "!"
+ENDFUNC
+
+Check(Same(SharedLength(), 0), "global: a FUNC reads LEN 0 before any assignment")
+FillShared()
+Check(Same(SharedLength(), 3), "global: assigned in a SUB, a FUNC reads LEN 3")
+Check(Same(SharedJoin$(), "a!"), "global: assigned in a SUB, a FUNC joins the text cell, a!")
+CheckMixed(sharedRow, "global, assigned in a SUB")
+
+sharedRow = [1, 2, 3]
+Check(Same(SharedLength(), 3), "global: a second assignment replaces the first, LEN is 3")
+Check(Same(SUM(sharedRow), 6), "global: SUM of [1, 2, 3] is 6")
+
+DIM growing AS DYNAMIC
+SUB GrowGlobal()
+    growing = APPEND(growing, "x")
+    growing = APPEND(growing, 5)
+ENDSUB
+GrowGlobal()
+OUTPUT.CAPTURE_BEGIN
+PRINT growing
+Expect("[x, 5]", "global: APPEND of x then 5 inside a SUB on the empty global prints [x, 5]")
+Check(Same(growing[1] + 1, 6), "global: the number cell appended in a SUB calculates")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
