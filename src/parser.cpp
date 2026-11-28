@@ -1261,6 +1261,13 @@ StmtPtr Parser::parse_dim_clause(int ln) {
     if (match(TokenType::ASSIGN)) {
         val = parse_expr();
     }
+    // `DIM x AS DYNAMIC` without a value is `DIM x AS DYNAMIC = []`.
+    if (vt == VarType::ANY && !val) {
+        auto lit = std::make_unique<Expr>();
+        lit->kind = ExprKind::ARRAY_LITERAL;
+        lit->line = ln;
+        val = std::move(lit);
+    }
 
     auto s = std::make_unique<Stmt>();
     s->kind = StmtKind::DIM;

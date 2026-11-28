@@ -153,7 +153,7 @@ mxFmt$("INSERT t(name,age,email) VALUES (?,?,?)", _
        [m{"name"}, m{"age"}, m{"email"}])
 ```
 
-The native compiler emits a `[warn]` diagnostic when a mixed-element array literal is passed to a non-`DYNAMIC` parameter. Numeric arrays (e.g. `mem[]`, lookup tables) MUST stay un-annotated; `AS DYNAMIC` on a plain numeric array forces the tagged-storage path and slows reads with no benefit. The interpreter treats `DYNAMIC` like `ARRAY`.
+The native compiler emits a `[warn]` diagnostic when a mixed-element array literal is passed to a non-`DYNAMIC` parameter. Numeric arrays (e.g. `mem[]`, lookup tables) MUST stay un-annotated; `AS DYNAMIC` on a plain numeric array forces the tagged-storage path and slows reads with no benefit. `DIM x AS DYNAMIC` without a value declares an empty array, the same as `DIM x AS DYNAMIC = []`, at top level, inside a block, a FUNC or a SUB; each pass through the `DIM` gives an empty array again. The interpreter treats `DYNAMIC` like `ARRAY`.
 
 ## Numeric Semantics
 
