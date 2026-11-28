@@ -6666,7 +6666,7 @@ JdbArray* jdb_datediff_vec(const char* part, const char* date1, JdbArray* dates)
 static JdbArray* regex_findall_impl(const char* pattern, const char* text) {
     std::vector<std::vector<std::string>> rows;
     bool has_groups = false;
-    jdb_regex::find_all(pattern ? pattern : "", text ? text : "", rows, has_groups);
+    jdb_regex::find_all(text_in(pattern).str(), text_in(text).str(), rows, has_groups);
     auto put_str = [](JdbArray* a, int64_t i, const std::string& v) {
         char* copy = (char*)malloc(v.size() + 1);
         memcpy(copy, v.data(), v.size());
@@ -6694,12 +6694,12 @@ static JdbArray* regex_findall_impl(const char* pattern, const char* text) {
 extern "C" {
 int64_t jdb_regex_match(const char* pattern, const char* text) {
     return jdb_guard([&]() -> int64_t {
-        return jdb_regex::search(pattern ? pattern : "", text ? text : "") ? 1 : 0;
+        return jdb_regex::search(text_in(pattern).str(), text_in(text).str()) ? 1 : 0;
     }, [] { return 0; });
 }
 char* jdb_regex_replace(const char* pattern, const char* text, const char* replacement) {
     return jdb_guard([&]() -> char* {
-        return text_out(jdb_regex::replace(pattern ? pattern : "", text ? text : "", replacement ? replacement : ""));
+        return text_out(jdb_regex::replace(text_in(pattern).str(), text_in(text).str(), text_in(replacement).str()));
     }, [] { return _strdup(""); });
 }
 // The legacy REGEX_REPLACE$ takes the text first.
