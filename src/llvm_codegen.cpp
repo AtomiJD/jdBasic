@@ -8066,6 +8066,52 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                 return;
             }
         }
+        // A whole-number function answering a text, an array or a VM value
+        // takes the number it reads as (VAL for a text, 0 for an array),
+        // truncated, rather than its pointer or handle bits.
+        if (ret_ty == i64_type) {
+            auto uf = user_functions.find(current_fn_name);
+            bool int_fn = uf != user_functions.end() && uf->second.return_tag == JD_TAG_I64;
+            if (int_fn && (rv.tag == JD_TAG_STR || rv.tag == JD_TAG_ARR || rv.tag == JD_TAG_VM_HANDLE)) {
+                auto* vfn = get_runtime_func("VAL");
+                LLVMValueRef f = (rv.tag == JD_TAG_STR && vfn)
+                    ? LLVMBuildCall2(builder, vfn->fn_type, vfn->fn, &rv.val, 1, "ret_s2f")
+                    : rv.tag == JD_TAG_ARR ? LLVMConstReal(f64_type, 0.0) : coerce_to(rv, f64_type);
+                LLVMValueRef out = LLVMBuildFPToSI(builder, f, i64_type, "ret_f2i");
+                walks.now(); emit_fn_return(out);
+                return;
+            }
+            if (int_fn && rv.tag == JD_TAG_RUNTIME && rv.runtime_tag) {
+                LLVMValueRef is_str = LLVMBuildICmp(builder, LLVMIntEQ, rv.runtime_tag,
+                    LLVMConstInt(i32_type, JD_TAG_STR, 0), "ret_isstr");
+                LLVMValueRef is_arr = LLVMBuildICmp(builder, LLVMIntEQ, rv.runtime_tag,
+                    LLVMConstInt(i32_type, JD_TAG_ARR, 0), "ret_isarr");
+                LLVMValueRef is_vmh = LLVMBuildICmp(builder, LLVMIntEQ, rv.runtime_tag,
+                    LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "ret_isvmh");
+                LLVMValueRef via_num = LLVMBuildOr(builder, LLVMBuildOr(builder, is_str, is_arr, ""),
+                                                   is_vmh, "ret_vianum");
+                LLVMBasicBlockRef bb_num = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.vianum");
+                LLVMBasicBlockRef bb_int = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.int");
+                LLVMBasicBlockRef bb_j = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.intjoin");
+                LLVMBuildCondBr(builder, via_num, bb_num, bb_int);
+                LLVMPositionBuilderAtEnd(builder, bb_num);
+                LLVMValueRef f = coerce_to(rv, f64_type);
+                LLVMValueRef from_f = LLVMBuildFPToSI(builder, f, i64_type, "ret_f2i");
+                LLVMBasicBlockRef bb_num_end = LLVMGetInsertBlock(builder);
+                LLVMBuildBr(builder, bb_j);
+                LLVMPositionBuilderAtEnd(builder, bb_int);
+                LLVMValueRef as_i = coerce_to(rv, i64_type);
+                LLVMBasicBlockRef bb_int_end = LLVMGetInsertBlock(builder);
+                LLVMBuildBr(builder, bb_j);
+                LLVMPositionBuilderAtEnd(builder, bb_j);
+                LLVMValueRef phi = LLVMBuildPhi(builder, i64_type, "ret_i");
+                LLVMValueRef vals[] = { from_f, as_i };
+                LLVMBasicBlockRef bbs[] = { bb_num_end, bb_int_end };
+                LLVMAddIncoming(phi, vals, bbs, 2);
+                walks.now(); emit_fn_return(phi);
+                return;
+            }
+        }
         { LLVMValueRef ret_out = coerce_to(rv, ret_ty); walks.now(); emit_fn_return(ret_out); }
     } else {
         { LLVMValueRef ret_out = nullptr; walks.now(); emit_fn_return(ret_out); }
@@ -12519,6 +12565,11 @@ void LLVMCodegen::codegen_type_decl(const Stmt& stmt) {
             }
             int ret_tag = is_sub ? -1 : (returns_str ? 2 : 1);
             if (!is_sub && !returns_str && method->return_type == VarType::BOOLEAN) ret_tag = JD_TAG_BOOL;
+            // A whole-number declaration answers an i64, as for a plain FUNC.
+            if (!is_sub && !returns_str &&
+                (method->return_type == VarType::BYTE || method->return_type == VarType::INT16 ||
+                 method->return_type == VarType::INT32 || method->return_type == VarType::INT64))
+                ret_tag = JD_TAG_I64;
 
             // Build parameter types from declared params. The parser already
             // added THIS as the first param with type OBJECT. Other params
@@ -12551,7 +12602,8 @@ void LLVMCodegen::codegen_type_decl(const Stmt& stmt) {
                 }
             }
             LLVMTypeRef mft = LLVMFunctionType(
-                is_sub ? void_type : (returns_str ? i8_ptr_type : ret_tag == JD_TAG_BOOL ? i64_type : f64_type),
+                is_sub ? void_type : (returns_str ? i8_ptr_type :
+                                    (ret_tag == JD_TAG_BOOL || ret_tag == JD_TAG_I64) ? i64_type : f64_type),
                 ptypes.data(), (unsigned)ptypes.size(), 0);
             LLVMValueRef mfn = LLVMAddFunction(module, method->func_name.c_str(), mft);
             user_functions[method->func_name] = { mfn, ret_tag, ptags };
