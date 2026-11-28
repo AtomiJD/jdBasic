@@ -1526,6 +1526,13 @@ JdbArray* jdb_array_append(JdbArray* arr, double val) {
                 memset(r->elem_tags, JD_TAG_BOOL, (size_t)arr->length);
                 r->elem_tags[newlen - 1] = (int8_t)JD_TAG_F64;
                 r->flags |= 8;
+            } else if ((arr->flags & 2) && arr->length > 0 &&
+                       jdb_tag_from_flags(r->flags, val) != JD_TAG_STR) {
+                // A number after texts: the cells carry their own kinds.
+                r->elem_tags = (int8_t*)malloc(newlen);
+                memset(r->elem_tags, JD_TAG_STR, (size_t)arr->length);
+                r->elem_tags[newlen - 1] = (int8_t)JD_TAG_F64;
+                r->flags |= 8;
             }
         }
         return r;

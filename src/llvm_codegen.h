@@ -338,6 +338,12 @@ private:
     // mixed array, not a string array.
     std::unordered_set<std::string> number_array_vars;
     bool holds_non_strings(const std::string& name) const { return number_array_vars.count(name) > 0; }
+    // Vars one cell of which is written with a value that may not be a text
+    // (`a[2] = 5`). A string array among them reads per cell.
+    std::unordered_set<std::string> number_cell_vars;
+    bool text_cells_only(const std::string& name) const {
+        return string_array_vars.count(name) > 0 && number_cell_vars.count(name) == 0;
+    }
 
     // Vars whose array elements are known to hold map pointers - INDEX decodes
     // the punned-f64 and returns tag=4 so `q = arr[i]; q{"k"} = v` mutates
