@@ -1035,6 +1035,7 @@ void LLVMCodegen::declare_runtime_functions() {
     // TYPEOF (compile-time tag)
     reg("jdb_typeof_tag", "__typeof_tag", i8_ptr_type, {i64_type}, JD_TAG_STR);
     reg("jdb_typeof_f64", "__typeof_f64", i8_ptr_type, {f64_type}, JD_TAG_STR);
+    reg("jdb_typeof_val", "__typeof_val", i8_ptr_type, {i64_type, i64_type}, JD_TAG_STR);
 
     // FRMV$ (format array)
     reg("jdb_frmv", "__arr_text", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
@@ -19605,7 +19606,21 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             tag_val = LLVMConstInt(i64_type, av.tag, 0);
         }
         LLVMValueRef args[] = { tag_val };
-        LLVMValueRef result = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 1, "typeof");
+        LLVMValueRef result;
+        // An array tag may stand for a TYPE instance, which the bits tell.
+        bool arr_bits = av.tag == JD_TAG_ARR ||
+                        (av.tag == JD_TAG_RUNTIME && av.runtime_tag);
+        if (arr_bits) {
+            auto& fv = runtime_funcs["__typeof_val"];
+            LLVMValueRef bits = LLVMTypeOf(av.val) == i64_type ? av.val
+                : LLVMGetTypeKind(LLVMTypeOf(av.val)) == LLVMPointerTypeKind
+                    ? LLVMBuildPtrToInt(builder, av.val, i64_type, "tof_p2i")
+                    : coerce_to(av, i64_type);
+            LLVMValueRef vargs[] = { tag_val, bits };
+            result = LLVMBuildCall2(builder, fv.fn_type, fv.fn, vargs, 2, "typeof");
+        } else {
+            result = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 1, "typeof");
+        }
         // A VM value behind a runtime-typed slot answers with its own
         // type, an array as ARRAY rather than as the handle's OBJECT.
         if (av.tag == JD_TAG_RUNTIME && av.runtime_tag) {

@@ -1873,6 +1873,14 @@ double jdb_array_get_tagged(JdbArray* arr, int64_t idx, int32_t* out_tag) {
 }
 
 JdbArray* jdb_array_append_arr(JdbArray* a, JdbArray* b) {
+    // A TYPE instance travels as a pointer like an array but is one value:
+    // it becomes one cell holding the instance.
+    if (b && udt_is_live(b)) {
+        double d;
+        int64_t bits = (int64_t)(intptr_t)b;
+        memcpy(&d, &bits, sizeof d);
+        return jdb_array_append_tagged(a, d, JD_TAG_ARR);
+    }
     return jdb_guard([&]() -> JdbArray* {
         int64_t alen = a ? a->length : 0;
         int64_t blen = b ? b->length : 0;
@@ -6806,6 +6814,14 @@ char* jdb_typeof_tag(int64_t tag) {
         case JdTag::RUNTIME:
         default:                return interned_word("UNKNOWN");
     }
+}
+
+// TYPEOF of a value whose kind is known only from its tag and bits: a TYPE
+// instance carries the array tag but is an OBJECT.
+char* jdb_typeof_val(int64_t tag, int64_t bits) {
+    if (tag == JD_TAG_ARR && bits && udt_is_live((const void*)(intptr_t)bits))
+        return interned_word("OBJECT");
+    return jdb_typeof_tag(tag);
 }
 
 // ── FRMV$ (format array as string) ──────────────────────────
