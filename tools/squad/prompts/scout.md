@@ -37,13 +37,26 @@ up; a run that is cut short then still leaves a theme.
   kind (diverge, compile_crash, interp_crash), the commit it was found on and
   both outputs. Run one again on tonight's build before you believe it.
 
+Open bugs on the board that belong to the squad, the first to take first:
+
+{{TICKETS}}
+Read one with `curl -s -H "X-API-Key: $JDTRAKR_API" "$JDTRAKR_URL/api/ticket?id=N"`;
+its description holds the repro, and the comments may hold a decision
+that overrides it.
+
 ## Where to look, in this order
 
 1. A red gate. Then that is the theme and nothing else.
-2. Differences between interpreter and native: GAP and DIVERGE rows of the
+2. The board list above, from the top. Run a ticket's repro on tonight's
+   build. If it still shows the defect, it is the theme: write
+   `TICKET: N` as the third row of `theme.md`, and do not list it in
+   `findings.json`. If it no longer does, note it in `stale.json` and take
+   the next. A ticket that is too big for one night, or needs a decision
+   the reference does not make, is skipped; say why in your last message.
+3. Differences between interpreter and native: GAP and DIVERGE rows of the
    sweep, then the divergent folder. Reduce one to the smallest program
    that shows it.
-3. Tonight's reading area: **{{AREA}}**. Read the code there for values
+4. Tonight's reading area: **{{AREA}}**. Read the code there for values
    handled in one form and not another (literal, variable, expression,
    call result, array cell, map field, inside a FUNC, through a module),
    missing bounds and type checks, errors swallowed silently, and logic
@@ -74,6 +87,7 @@ or a window.
 ```
 TITLE: <one sentence saying what is wrong, in the words of a user>
 SLUG: <lower_case_name_of_at_most_40_chars>
+TICKET: <the board number, only when the theme is a ticket from the list>
 ```
 
 then:
@@ -102,6 +116,11 @@ tonight, at most eight, as a JSON array of
 open question about the reference). The description is Markdown and
 contains the repro program and what it prints. An empty array is fine. Do
 not list suspicions without a program.
+
+`{{WORK}}/stale.json`: the tickets of the list whose repro no longer shows
+the defect on tonight's build, as a JSON array of
+`{"id": N, "evidence": "..."}`, the evidence being the program you ran and
+what both backends printed. They go to review for Atomi to close.
 
 If you find nothing that holds, write no `theme.md` and say why in your
 last message. A night without a theme is better than an invented one.
