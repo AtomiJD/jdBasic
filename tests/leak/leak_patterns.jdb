@@ -563,6 +563,25 @@ ELSEIF pattern$ = "iiftext" THEN
         total = total + LEN(LeakLabel(iflags))
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
+ELSEIF pattern$ = "appendnum" THEN
+    DIM grown AS ARRAY = []
+    FOR i = 1 TO passes
+        IF i MOD 20 = 1 THEN grown = []
+        grown = APPEND(grown, i)
+        IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
+    NEXT i
+ELSEIF pattern$ = "appendmap" THEN
+    DIM recs AS ARRAY = []
+    FOR i = 1 TO passes
+        IF i MOD 20 = 1 THEN recs = []
+        recs = APPEND(recs, {"id": i, "name": "item " + STR$(i)})
+        IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
+    NEXT i
+ELSEIF pattern$ = "appendfunc" THEN
+    FOR i = 1 TO passes
+        total = total + LEN(GrowRows(i MOD 7 + 3))
+        IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
+    NEXT i
 ELSEIF pattern$ = "is_tests" THEN
     ' each test looks at a fresh text it built for the argument
     FOR i = 1 TO passes
@@ -710,4 +729,13 @@ ENDFUNC
 
 FUNC LeakAdder(k)
     RETURN LAMBDA USE(k) x -> x + k
+ENDFUNC
+
+FUNC GrowRows(n)
+    DIM rows = []
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        rows = APPEND(rows, j * 2)
+    NEXT j
+    RETURN rows
 ENDFUNC

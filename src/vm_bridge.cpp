@@ -2245,6 +2245,12 @@ JDRT_API const char* jdrt_last_error(JdRT handle) {
 static std::mutex g_compiled_fns_mutex;
 static std::unordered_map<std::string, JdrtCompiledFn> g_compiled_fns;
 
+// The counts of a compiled program live in the program, not in this
+// library; a program whose handlers may count hands its guest entry points
+// over (jdrt_set_rc_guest_hooks).
+static int64_t (*g_rc_guest_enter)(void) = nullptr;
+static void (*g_rc_guest_leave)(int64_t) = nullptr;
+
 static bool call_compiled_fn(const std::string& name, const std::vector<Value>& args, Value& out) {
     JdrtCompiledFn fn = nullptr;
     {
@@ -2289,6 +2295,12 @@ static bool call_compiled_fn(const std::string& name, const std::vector<Value>& 
         JdRTImpl* rt; std::vector<int64_t>& keys;
         ~ArgHandles() { for (int64_t k : keys) rt->value_store.erase(k); }
     } arg_scope{ rt, arg_handles };
+    // On a server's thread the call counts as the main thread's guest; what
+    // it made is freed once its answer has been copied into a Value below.
+    struct GuestScope {
+        int64_t mark;
+        ~GuestScope() { if (g_rc_guest_leave) g_rc_guest_leave(mark); }
+    } guest{ g_rc_guest_enter ? g_rc_guest_enter() : -1 };
     int64_t ob = 0;
     int32_t ot = JD_TAG_NONE;
     fn(bits.data(), tags.data(), (int32_t)bits.size(), &ob, &ot);
@@ -2318,6 +2330,11 @@ JDRT_API void jdrt_register_compiled_fn(JdRT handle, const char* name, JdrtCompi
     if (!rt->vm.compiled_call_hook) rt->vm.compiled_call_hook = call_compiled_fn;
     if (g_primary_rt && !g_primary_rt->vm.compiled_call_hook)
         g_primary_rt->vm.compiled_call_hook = call_compiled_fn;
+}
+
+JDRT_API void jdrt_set_rc_guest_hooks(void* enter, void* leave) {
+    g_rc_guest_enter = (int64_t (*)(void))enter;
+    g_rc_guest_leave = (void (*)(int64_t))leave;
 }
 
 JDRT_API void jdrt_set_event_dispatcher(JdRT handle, JdrtEventDispatch fn) {

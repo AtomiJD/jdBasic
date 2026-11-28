@@ -3729,6 +3729,25 @@ struct RcState {
 
 static RcState g_rc;
 
+// A call of a compiled handler on a server's thread (jdb_rc_guest_enter)
+// counts as the main thread's own: the program holds the exec lock while it
+// runs and lets a handler in only while it waits, so the two never touch
+// the counts at once.
+static bool g_rc_guests = false;
+static thread_local bool g_rc_guest = false;
+static int g_rc_guest_depth = 0;
+// Containers registered from this generation on were made by the guest
+// call; the main thread, waiting in the middle of what it does, may still
+// hold an older one it does not count, so a guest frees only its own.
+static uint64_t g_rc_guest_gen = 0;
+// The main program waits in HTTP.SERVER.WAIT at its own level.
+static bool g_rc_parked = false;
+
+// Whether a guest call may free this container or text now.
+static inline bool rc_guest_may_free(uint64_t gen) {
+    return !g_rc_guest || g_rc_parked || gen >= g_rc_guest_gen;
+}
+
 static inline std::thread::id rc_this_thread() { return std::this_thread::get_id(); }
 
 static inline size_t rc_hash(uintptr_t k) {
@@ -3742,16 +3761,16 @@ static bool rc_ready() {
         g_rc.off = std::getenv("JDB_RC_OFF") != nullptr;
         g_rc.owner = rc_this_thread();
     }
-    return !g_rc.off && g_rc.owner == rc_this_thread();
+    return !g_rc.off && (g_rc.owner == rc_this_thread() || g_rc_guest);
 }
 
-// The thread the counts belong to, whether they are kept or not (JDB_RC_OFF).
-// Bookkeeping another thread would do - a compiled HTTP handler, a callback -
-// is left out: what it lets go of stays, which can leak but never frees
-// under the main thread.
+// The thread the counts belong to, whether they are kept or not (JDB_RC_OFF),
+// or a guest call of it. Bookkeeping any other thread would do - a callback
+// outside a guest call - is left out: what it lets go of stays, which can
+// leak but never frees under the main thread.
 static bool rc_on_owner() {
     rc_ready();
-    return g_rc.owner == rc_this_thread();
+    return g_rc.owner == rc_this_thread() || g_rc_guest;
 }
 
 static RcEntry* rc_find(uintptr_t k) {
@@ -3865,6 +3884,10 @@ static void rc_release_child(uintptr_t holder, uint64_t holder_gen, double bits)
     RcEntry* c = rc_find((uintptr_t)u.i);
     if (!c || !rc_let_go(c, holder, holder_gen)) return;
     if (--c->rc > 0 || c->pinned) return;
+    if (!rc_guest_may_free(c->gen)) {
+        g_rc.zombies.push_back({ c->key, c->gen });
+        return;
+    }
     uintptr_t ck = c->key;
     uint8_t ckind = c->kind;
     bool cowns = c->owns_cells != 0;
@@ -4226,6 +4249,10 @@ static void rc_drop_popped_text(const void* arr, const char* s) {
     if (!s || !g_rc.cap || !rc_ready()) return;
     RcEntry* e = rc_find((uintptr_t)arr);
     if (!e || e->kind != JD_TAG_ARR || !e->owns_cells) return;
+    if (!rc_guest_may_free(e->gen)) {
+        g_rc.str_later.push_back((char*)s);
+        return;
+    }
     if (rc_poison()) { if (*s) ((char*)s)[0] = '\x7f'; }
     else jdb_str_drop((char*)s);
 }
@@ -4324,15 +4351,21 @@ extern "C" int64_t jdb_rc_mark(void) {
 }
 
 static void rc_sweep(std::vector<RcPoolItem>& list, size_t from) {
+    std::vector<RcPoolItem> older;
     for (size_t i = from; i < list.size(); i++) {
         RcEntry* e = rc_find(list[i].key);
         if (!e || e->gen != list[i].gen || e->rc != 0 || e->pinned) continue;
+        if (!rc_guest_may_free(e->gen)) {
+            older.push_back(list[i]);
+            continue;
+        }
         uint8_t kind = e->kind;
         bool owns = e->owns_cells != 0;
         rc_remove(e);
         rc_free_container(list[i].key, kind, owns, list[i].gen);
     }
     list.resize(from);
+    for (auto& it : older) g_rc.zombies.push_back(it);
 }
 
 // Zombies whose container is gone already, freed by a pool sweep after a
@@ -4385,6 +4418,52 @@ extern "C" void jdb_rc_drain(int64_t mark, int32_t main_level) {
     if (g_rc.zombies.empty()) return;
     if (g_rc.func_depth == 0) rc_sweep(g_rc.zombies, 0);
     else rc_compact_zombies();
+}
+
+// A compiled program whose handlers run on another thread while it waits
+// (HTTP.SERVER, NODE.SERVE) and that has no ASYNC FUNC says so at its start.
+extern "C" void jdb_rc_allow_guests(void) {
+    rc_ready();
+    g_rc_guests = true;
+}
+
+// A compiled handler called on a thread other than the main one. It counts
+// like a FUNC frame: what globals let go of waits for the main program,
+// and when the call is over, what it made and nobody holds is freed.
+// Answers the mark for jdb_rc_guest_leave, or -1 when the call is not a
+// guest (the main thread itself, or a program that did not allow it).
+extern "C" int64_t jdb_rc_guest_enter(void) {
+    if (!g_rc_guests || g_rc_guest || !g_rc.init || g_rc.off || g_rc.owner == rc_this_thread())
+        return -1;
+    g_rc_guest = true;
+    g_rc_guest_depth = g_rc.func_depth;
+    g_rc_guest_gen = g_rc.next_gen;
+    g_rc.func_depth++;
+    return (int64_t)g_rc.pool.size();
+}
+
+// A raise inside the handler skips the leaves of the FUNCs it was in, so
+// the depth goes back to what it was, not one less than it is. When the
+// program waits at a statement of its own, nothing of it is half done, and
+// what the call let go of goes as at a drain of the main program.
+extern "C" void jdb_rc_guest_leave(int64_t mark) {
+    if (mark < 0 || !g_rc_guest) return;
+    g_iif_answer = nullptr;
+    g_iif_built.clear();
+    if (g_rc.cap && (size_t)mark < g_rc.pool.size()) rc_sweep(g_rc.pool, (size_t)mark);
+    g_rc.func_depth = g_rc_guest_depth;
+    if (g_rc_parked && g_rc.func_depth == 0) {
+        if (!g_rc.str_later.empty() || !g_rc.udt_later.empty()) rc_drop_later_strings();
+        if (g_rc.cap && !g_rc.zombies.empty()) rc_sweep(g_rc.zombies, 0);
+    }
+    g_rc_guest = false;
+}
+
+// The program parks in HTTP.SERVER.WAIT and comes back from it; between the
+// two, at the main program's level, it holds nothing a guest could free.
+extern "C" void jdb_rc_park(int32_t on) {
+    if (!rc_on_owner()) return;
+    g_rc_parked = on != 0 && g_rc.func_depth == 0;
 }
 
 // A string a global slot let go of inside a FUNC or SUB: a caller may be

@@ -173,6 +173,11 @@ typedef void (*JdrtCompiledFn)(const int64_t* args, const int32_t* tags, int32_t
                                int64_t* out_bits, int32_t* out_tag);
 JDRT_API void jdrt_register_compiled_fn(JdRT rt, const char* name, JdrtCompiledFn fn);
 
+// A compiled program with handlers and no ASYNC FUNC hands over its
+// jdb_rc_guest_enter / jdb_rc_guest_leave, so a handler call on a server's
+// thread counts and frees what it made.
+JDRT_API void jdrt_set_rc_guest_hooks(void* enter, void* leave);
+
 // Get last error message (NULL if no error)
 JDRT_API const char* jdrt_last_error(JdRT rt);
 

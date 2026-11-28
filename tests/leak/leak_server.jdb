@@ -1,0 +1,142 @@
+' Leak patterns of a program that serves: the program asks its own HTTP
+' server, so every request runs a handler, and the C heap is read after each
+' third of the requests. Kept apart from leak_patterns.jdb because a handler
+' changes how the whole program is compiled.
+'
+'   jdBasic leak_server.jdb <pattern> <rounds>
+'
+' A request costs far more than a pass of leak_patterns.jdb, so a pattern
+' makes rounds / 20 requests per third (1000 at the default 20000); the
+' bytes per pass tests/leak_check.sh prints are then per 20 requests.
+'
+' Prints one line: HEAP <pattern> <h1> <h2> <h3>
+' PATTERNS: httpget httppost httpglobal httpwait
+'
+' httpwait parks in HTTP.SERVER.WAIT while a second process, this program
+' started with the pattern client, sends the requests; the client never
+' starts a process itself.
+
+OPTION "EXPLICIT"
+
+FUNC Rows(req)
+    DIM rows = []
+    DIM i AS INTEGER
+    FOR i = 1 TO 20
+        rows = APPEND(rows, {"id": i, "name": "item " + STR$(i), "tags": ["a", "b"]})
+    NEXT i
+    RETURN JSON.STRINGIFY$({"count": LEN(rows), "rows": rows})
+ENDFUNC
+
+FUNC Echo(req)
+    DIM body$ AS STRING = "" + req{"body"}
+    DIM parts = SPLIT(body$, ",")
+    RETURN {"parts": parts, "n": LEN(parts), "first": parts[0]}
+ENDFUNC
+
+DIM last_rows AS ARRAY = []
+DIM last_map AS MAP
+DIM last_text$ AS STRING = ""
+
+DIM wait_marks$ AS STRING = ""
+
+FUNC Mark(req)
+    wait_marks$ = wait_marks$ + " " + STR$(SYS.HEAP())
+    RETURN "ok"
+ENDFUNC
+
+FUNC Done(req)
+    HTTP.SERVER.STOP
+    RETURN "bye"
+ENDFUNC
+
+' Keeps the request's results in globals, as a server keeps its latest state.
+FUNC Store(req)
+    last_rows = [1, 2, 3, "x" + STR$(LEN(last_text$))]
+    last_map = {"n": LEN(last_rows), "tag": "t" + STR$(LEN(last_rows))}
+    last_text$ = "seen " + STR$(last_map{"n"})
+    RETURN last_text$
+ENDFUNC
+
+DIM cli = OS.ARGS()
+DIM pattern$ AS STRING = "httpget"
+DIM rounds AS INTEGER = 20000
+IF LEN(cli) >= 2 THEN
+    pattern$ = cli[LEN(cli) - 2]
+    rounds = CINT(VAL(cli[LEN(cli) - 1]))
+ENDIF
+DIM per_third AS INTEGER = CINT(rounds / 20)
+IF per_third < 10 THEN per_third = 10
+
+DIM port AS INTEGER = 18930
+DIM base$ AS STRING = "http://127.0.0.1:" + STR$(port)
+
+' The client of httpwait: rounds is the number of requests per third.
+IF pattern$ = "client" THEN
+    DIM c_got$ AS STRING = HTTP.GET$(base$ + "/store")
+    DIM c_third AS INTEGER
+    DIM c_k AS INTEGER
+    FOR c_third = 1 TO 3
+        FOR c_k = 1 TO rounds
+            c_got$ = HTTP.GET$(base$ + "/store")
+        NEXT c_k
+        c_got$ = HTTP.GET$(base$ + "/mark")
+    NEXT c_third
+    c_got$ = HTTP.GET$(base$ + "/done")
+    END 0
+ENDIF
+
+IF NOT OS.FEATURE("HTTP") THEN
+    PRINT "this build has no HTTP"
+    END 0
+ENDIF
+
+HTTP.SERVER.ON_GET("/rows", Rows@)
+HTTP.SERVER.ON_POST("/echo", Echo@)
+HTTP.SERVER.ON_GET("/store", Store@)
+HTTP.SERVER.ON_GET("/mark", Mark@)
+HTTP.SERVER.ON_GET("/done", Done@)
+IF NOT HTTP.SERVER.START(port) THEN
+    PRINT "port "; port; " is taken"
+    END 1
+ENDIF
+
+' The requests and the readings happen inside one FUNC call: like a server
+' parked in HTTP.SERVER.WAIT, the program reaches no loop pass at its top
+' level in between, where what a global let go of would be freed.
+FUNC Drive$(which$, base$, per_third)
+    DIM marks$ AS STRING = ""
+    DIM got$ AS STRING = ""
+    DIM third AS INTEGER
+    DIM k AS INTEGER
+    ' One request first, so the server's threads and buffers exist before
+    ' the first reading.
+    got$ = HTTP.GET$(base$ + "/rows")
+    FOR third = 1 TO 3
+        FOR k = 1 TO per_third
+            IF which$ = "httpget" THEN
+                got$ = HTTP.GET$(base$ + "/rows")
+            ELSEIF which$ = "httppost" THEN
+                got$ = HTTP.POST$(base$ + "/echo", "a,b,c," + STR$(k), "text/plain")
+            ELSEIF which$ = "httpglobal" THEN
+                got$ = HTTP.GET$(base$ + "/store")
+            ENDIF
+        NEXT k
+        marks$ = marks$ + " " + STR$(SYS.HEAP())
+    NEXT third
+    RETURN marks$
+ENDFUNC
+
+DIM marks$ AS STRING = ""
+IF pattern$ = "httpwait" THEN
+    DIM me = OS.ARGS()
+    DIM client_args = ["client", STR$(per_third)]
+    IF OS.FEATURE("INTERPRETER") THEN client_args = [me[0], "client", STR$(per_third)]
+    DIM client = OS.SPAWN(OS.SELF$(), client_args)
+    HTTP.SERVER.WAIT
+    DIM ended = OS.WAIT(client, 60000)
+    marks$ = wait_marks$
+ELSE
+    marks$ = Drive$(pattern$, base$, per_third)
+    HTTP.SERVER.STOP
+ENDIF
+PRINT "HEAP "; pattern$; marks$
