@@ -3719,6 +3719,7 @@ static RcState g_rc;
 // the counts at once.
 static bool g_rc_guests = false;
 static thread_local bool g_rc_guest = false;
+static int g_rc_guest_depth = 0;
 
 static inline std::thread::id rc_this_thread() { return std::this_thread::get_id(); }
 
@@ -4394,16 +4395,19 @@ extern "C" int64_t jdb_rc_guest_enter(void) {
     if (!g_rc_guests || g_rc_guest || !g_rc.init || g_rc.off || g_rc.owner == rc_this_thread())
         return -1;
     g_rc_guest = true;
+    g_rc_guest_depth = g_rc.func_depth;
     g_rc.func_depth++;
     return (int64_t)g_rc.pool.size();
 }
 
+// A raise inside the handler skips the leaves of the FUNCs it was in, so
+// the depth goes back to what it was, not one less than it is.
 extern "C" void jdb_rc_guest_leave(int64_t mark) {
     if (mark < 0 || !g_rc_guest) return;
     g_iif_answer = nullptr;
     g_iif_built.clear();
     if (g_rc.cap && (size_t)mark < g_rc.pool.size()) rc_sweep(g_rc.pool, (size_t)mark);
-    if (g_rc.func_depth > 0) g_rc.func_depth--;
+    g_rc.func_depth = g_rc_guest_depth;
     g_rc_guest = false;
 }
 

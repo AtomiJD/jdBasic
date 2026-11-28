@@ -9,3 +9,4 @@ native   httppost  #1181
 native   appendnum  #1181
 native   appendmap  #1181
 native   appendfunc #1181
+native   httpglobal #1181

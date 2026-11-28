@@ -44,21 +44,25 @@ if [ -z "$native" ]; then
     cat "$work/compile_leak_patterns.log" >&2
     exit 1
 fi
-# A program with an HTTP handler is compiled differently as a whole, so its
-# patterns live in a file of their own, which names them in a PATTERNS: row.
-native_server=$(compile_one leak_server)
-if [ -z "$native_server" ]; then
-    echo "native compile failed:" >&2
-    cat "$work/compile_leak_server.log" >&2
-    exit 1
-fi
-
 patterns=$(sed -n 's/^\(ELSE\)\{0,1\}IF pattern\$ = "\([a-z_]*\)" THEN.*/\2/p' "$src")
 patterns="$patterns number"
-server_patterns=$(sed -n "s/^' PATTERNS: //p" "$here/leak/leak_server.jdb")
-# Without HTTP in the build the server program has nothing to serve.
-if ( cd "$work" && "$jdb" leak_server.jdb httpget 20 2>&1 | grep -q "has no HTTP" ); then
-    server_patterns=""
+
+# A program with an HTTP handler is compiled differently as a whole, so its
+# patterns live in a file of their own, which names them in a PATTERNS: row.
+# A build without HTTP cannot compile it and has nothing to serve.
+server_patterns=""
+native_server=""
+echo 'PRINT OS.FEATURE("HTTP")' > "$work/has_http.jdb"
+if ( cd "$work" && "$jdb" has_http.jdb 2>&1 | grep -q TRUE ); then
+    native_server=$(compile_one leak_server)
+    if [ -z "$native_server" ]; then
+        echo "native compile failed:" >&2
+        cat "$work/compile_leak_server.log" >&2
+        exit 1
+    fi
+    server_patterns=$(sed -n "s/^' PATTERNS: //p" "$here/leak/leak_server.jdb")
+else
+    echo "no HTTP in this build: the server patterns are skipped"
 fi
 patterns="$patterns $server_patterns"
 
