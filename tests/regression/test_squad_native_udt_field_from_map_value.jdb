@@ -1,0 +1,326 @@
+' A field or method of a TYPE instance read straight out of a map
+' (mp{"pt"}.x, mp{"pt"}.Sum(), mp{"pt"}.x = 7) answers the same in both
+' backends, whatever form the map and the key arrive in.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+TYPE Pt
+    x AS INTEGER
+    y AS DOUBLE
+    tag AS STRING
+    ok AS BOOLEAN
+    FUNC Sum() AS DOUBLE
+        RETURN THIS.x + THIS.y
+    ENDFUNC
+    SUB Move(dx AS INTEGER)
+        THIS.x = THIS.x + dx
+    ENDSUB
+ENDTYPE
+
+DIM q AS Pt
+q.x = 110
+q.y = 1.5
+q.tag = "seven"
+q.ok = TRUE
+
+DIM mp AS MAP
+mp{"pt"} = q
+mp{"n"} = 5
+mp{"s"} = "text"
+mp{"m"} = {"x": 9}
+
+' One fresh instance per section that changes it, so no section sees
+' another one's writes.
+DIM pool[8] AS Pt
+DIM slot AS INTEGER
+FOR slot = 0 TO 7
+    pool[slot].x = 110
+    pool[slot].y = 1.5
+    pool[slot].tag = "seven"
+    pool[slot].ok = TRUE
+NEXT
+
+FUNC PtKey() AS STRING
+    RETURN "pt"
+ENDFUNC
+
+FUNC Five() AS INTEGER
+    RETURN 5
+ENDFUNC
+
+FUNC NewTag() AS STRING
+    RETURN "new"
+ENDFUNC
+
+FUNC MkMap() AS MAP
+    DIM inner AS Pt
+    inner.x = 110
+    inner.y = 1.5
+    inner.tag = "seven"
+    inner.ok = TRUE
+    DIM made AS MAP
+    made{"pt"} = inner
+    RETURN made
+ENDFUNC
+
+FUNC XOfParam(mm AS MAP) AS INTEGER
+    RETURN mm{"pt"}.x
+ENDFUNC
+
+FUNC TagOfParam(mm AS MAP) AS STRING
+    RETURN mm{"pt"}.tag
+ENDFUNC
+
+FUNC SumOfParam(mm AS MAP) AS DOUBLE
+    RETURN mm{"pt"}.Sum()
+ENDFUNC
+
+DIM shownX AS INTEGER = 0
+SUB ShowMap(mm AS MAP)
+    shownX = CINT(mm{"pt"}.x)
+ENDSUB
+
+FUNC XOfGlobalInside() AS INTEGER
+    RETURN mp{"pt"}.x
+ENDFUNC
+
+FUNC XOfLocalInside() AS INTEGER
+    DIM held AS MAP
+    held{"pt"} = q
+    RETURN held{"pt"}.x + 1
+ENDFUNC
+
+FUNC TagOfLocalInside() AS STRING
+    DIM held AS MAP
+    held{"pt"} = q
+    RETURN held{"pt"}.tag + "!"
+ENDFUNC
+
+FUNC XWithKeyInside(k AS STRING) AS INTEGER
+    RETURN mp{k}.x
+ENDFUNC
+
+SUB MoveInside(mm AS MAP, by AS INTEGER)
+    mm{"pt"}.Move(by)
+ENDSUB
+
+SUB SetInside(mm AS MAP, nx AS INTEGER, ntag AS STRING)
+    mm{"pt"}.x = nx
+    mm{"pt"}.tag = ntag
+ENDSUB
+
+' --- 1. reading a member, by its declared kind ---
+Check(mp{"pt"}.x = 110, "mp{""pt""}.x answers 110")
+Check(mp{"pt"}.x + 1 = 111, "mp{""pt""}.x is a number: plus 1 is 111")
+Check(mp{"pt"}.y = 1.5, "mp{""pt""}.y answers 1.5")
+Check(mp{"pt"}.y * 2 = 3, "mp{""pt""}.y is a number: times 2 is 3")
+Check(mp{"pt"}.tag = "seven", "mp{""pt""}.tag answers seven")
+Check(mp{"pt"}.tag + "!" = "seven!", "mp{""pt""}.tag is a text: plus ! is seven!")
+Check(LEN(mp{"pt"}.tag) = 5, "mp{""pt""}.tag is a text of 5 characters")
+Check(STR$(mp{"pt"}.ok) = "TRUE", "mp{""pt""}.ok prints TRUE")
+Check(mp{"pt"}.ok = TRUE, "mp{""pt""}.ok is TRUE")
+DIM gotX AS INTEGER = mp{"pt"}.x
+Check(gotX = 110, "mp{""pt""}.x stored in an INTEGER is 110")
+DIM gotY AS DOUBLE = mp{"pt"}.y
+Check(gotY = 1.5, "mp{""pt""}.y stored in a DOUBLE is 1.5")
+DIM gotTag AS STRING = mp{"pt"}.tag
+Check(gotTag = "seven", "mp{""pt""}.tag stored in a STRING is seven")
+DIM gotOk AS BOOLEAN = mp{"pt"}.ok
+Check(gotOk, "mp{""pt""}.ok stored in a BOOLEAN is TRUE")
+
+' --- 2. the forms the key can arrive in ---
+DIM k AS STRING = "pt"
+DIM keyCells AS ARRAY = ["nope", "pt"]
+DIM cfg AS MAP = {"key": "pt"}
+Check(mp{k}.x = 110, "with the key in a STRING variable, mp{k}.x answers 110")
+Check(mp{k}.tag = "seven", "with the key in a STRING variable, mp{k}.tag answers seven")
+Check(mp{"p" + "t"}.x = 110, "with the key as an expression, .x answers 110")
+Check(mp{LCASE$("PT")}.tag = "seven", "with the key as a builtin's answer, .tag answers seven")
+Check(mp{PtKey()}.x = 110, "with the key as a FUNC's answer, .x answers 110")
+Check(mp{keyCells[1]}.x = 110, "with the key in an array cell, .x answers 110")
+Check(mp{keyCells[LEN(keyCells) - 1]}.y = 1.5, "with the key in the last array cell, .y answers 1.5")
+Check(mp{cfg{"key"}}.tag = "seven", "with the key in a map field, .tag answers seven")
+Check(XWithKeyInside("pt") = 110, "with the key as a FUNC parameter, .x answers 110 inside the FUNC")
+
+' --- 3. the forms the map can arrive in ---
+Check(XOfGlobalInside() = 110, "a global map read inside a FUNC: .x answers 110")
+Check(XOfLocalInside() = 111, "a local map of a FUNC: .x plus 1 answers 111")
+Check(TagOfLocalInside() = "seven!", "a local map of a FUNC: .tag plus ! answers seven!")
+Check(XOfParam(mp) = 110, "a map parameter AS MAP: mm{""pt""}.x answers 110")
+Check(TagOfParam(mp) = "seven", "a map parameter AS MAP: mm{""pt""}.tag answers seven")
+ShowMap(mp)
+Check(shownX = 110, "SUB ShowMap(mm AS MAP) reads mm{""pt""}.x as 110")
+Check(MkMap(){"pt"}.x = 110, "a map that is a call result: MkMap(){""pt""}.x answers 110")
+Check(MkMap(){"pt"}.tag = "seven", "a map that is a call result: MkMap(){""pt""}.tag answers seven")
+Check(XOfParam(MkMap()) = 110, "a call result passed as AS MAP parameter: .x answers 110")
+
+DIM outer AS MAP
+outer{"in"} = mp
+Check(outer{"in"}{"pt"}.tag = "seven", "a map that is a map value: outer{""in""}{""pt""}.tag answers seven")
+Check(outer{"in"}{"pt"}.x = 110, "a map that is a map value: outer{""in""}{""pt""}.x answers 110")
+Check(outer{"in"}{k}.y = 1.5, "a map value with a variable key: outer{""in""}{k}.y answers 1.5")
+
+DIM cells AS ARRAY = [mp]
+Check(cells[0]{"pt"}.x = 110, "a map that is an array cell: cells[0]{""pt""}.x answers 110")
+Check(cells[0]{"pt"}.tag = "seven", "a map that is an array cell: cells[0]{""pt""}.tag answers seven")
+Check(cells[LEN(cells) - 1]{k}.ok = TRUE, "a map in the last array cell with a variable key: .ok is TRUE")
+
+' --- 4. calling a method ---
+Check(mp{"pt"}.Sum() = 111.5, "mp{""pt""}.Sum() answers 111.5")
+Check(mp{k}.Sum() = 111.5, "mp{k}.Sum() with a variable key answers 111.5")
+Check(SumOfParam(mp) = 111.5, "mm{""pt""}.Sum() on an AS MAP parameter answers 111.5")
+Check(MkMap(){"pt"}.Sum() = 111.5, "MkMap(){""pt""}.Sum() answers 111.5")
+Check(outer{"in"}{"pt"}.Sum() = 111.5, "outer{""in""}{""pt""}.Sum() answers 111.5")
+Check(cells[0]{"pt"}.Sum() = 111.5, "cells[0]{""pt""}.Sum() answers 111.5")
+
+DIM mvLit AS MAP
+mvLit{"pt"} = pool[0]
+mvLit{"pt"}.Move(5)
+Check(mvLit{"pt"}.x = 115, "after mp{""pt""}.Move(5) the next mp{""pt""}.x answers 115")
+Check(mvLit{"pt"}.Sum() = 116.5, "after mp{""pt""}.Move(5) mp{""pt""}.Sum() answers 116.5")
+
+DIM mvVar AS MAP
+mvVar{"pt"} = pool[1]
+DIM moveBy AS INTEGER = 5
+mvVar{k}.Move(moveBy)
+Check(mvVar{"pt"}.x = 115, "Move with a variable argument and a variable key: x answers 115")
+
+DIM mvExpr AS MAP
+mvExpr{"pt"} = pool[2]
+mvExpr{"pt"}.Move(2 + 3)
+Check(mvExpr{"pt"}.Sum() = 116.5, "Move with an expression argument: Sum() answers 116.5")
+
+DIM mvCall AS MAP
+mvCall{"pt"} = pool[3]
+DIM amounts AS ARRAY = [0, 5]
+mvCall{"pt"}.Move(Five())
+mvCall{"pt"}.Move(amounts[1])
+Check(mvCall{"pt"}.x = 120, "Move with a FUNC's answer then an array cell (5 and 5): x answers 120")
+
+DIM mvInside AS MAP
+mvInside{"pt"} = pool[4]
+DIM moves AS MAP = {"by": 5}
+MoveInside(mvInside, moves{"by"})
+Check(mvInside{"pt"}.x = 115, "Move called inside a SUB on an AS MAP parameter, by a map field: x answers 115")
+Check(mvInside{"pt"}.Sum() = 116.5, "Move called inside a SUB: Sum() answers 116.5")
+
+' --- 5. writing a member ---
+DIM wrLit AS MAP
+wrLit{"pt"} = pool[5]
+wrLit{"pt"}.x = 7
+wrLit{"pt"}.tag = "new"
+Check(wrLit{"pt"}.x = 7, "after mp{""pt""}.x = 7, mp{""pt""}.x answers 7")
+Check(wrLit{"pt"}.tag = "new", "after mp{""pt""}.tag = ""new"", mp{""pt""}.tag answers new")
+Check(wrLit{"pt"}.y = 1.5, "writing x and tag leaves y at 1.5")
+Check(wrLit{"pt"}.Sum() = 8.5, "after x = 7, Sum() answers 8.5")
+
+DIM wrForms AS MAP
+wrForms{"pt"} = pool[6]
+DIM nx AS INTEGER = 7
+DIM ntag AS STRING = "new"
+wrForms{k}.x = nx
+wrForms{k}.tag = ntag
+Check(wrForms{"pt"}.x = 7, "writing x from a variable through a variable key: x answers 7")
+Check(wrForms{"pt"}.tag = "new", "writing tag from a variable through a variable key: tag answers new")
+wrForms{"p" + "t"}.x = 3 + 4
+wrForms{"pt"}.tag = "ne" + "w"
+Check(wrForms{"pt"}.x = 7, "writing x from an expression: x answers 7")
+Check(wrForms{"pt"}.tag = "new", "writing tag from an expression: tag answers new")
+DIM sources AS ARRAY = [7, 8]
+DIM texts AS MAP = {"t": "new"}
+wrForms{"pt"}.x = sources[0]
+wrForms{"pt"}.tag = texts{"t"}
+Check(wrForms{"pt"}.x = 7, "writing x from an array cell: x answers 7")
+Check(wrForms{"pt"}.tag = "new", "writing tag from a map field: tag answers new")
+wrForms{"pt"}.x = Five() + 2
+wrForms{"pt"}.tag = NewTag()
+Check(wrForms{"pt"}.x = 7, "writing x from a FUNC's answer: x answers 7")
+Check(wrForms{"pt"}.tag = "new", "writing tag from a FUNC's answer: tag answers new")
+
+DIM wrInside AS MAP
+wrInside{"pt"} = pool[7]
+SetInside(wrInside, 7, "new")
+Check(wrInside{"pt"}.x = 7, "x = 7 written inside a SUB on an AS MAP parameter: x answers 7")
+Check(wrInside{"pt"}.tag = "new", "tag = new written inside a SUB on an AS MAP parameter: tag answers new")
+
+' --- 6. edges ---
+DIM raised AS BOOLEAN
+DIM msg AS STRING
+DIM probe AS INTEGER
+
+raised = FALSE
+msg = ""
+TRY
+    probe = CINT(mp{"nope"}.x)
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+Check(raised, "a missing key: mp{""nope""}.x raises")
+Check(INSTR(msg, "Cannot access field on non-object") >= 0, "a missing key raises Cannot access field on non-object")
+
+raised = FALSE
+msg = ""
+TRY
+    probe = CINT(mp{keyCells[0]}.x)
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+Check(raised, "a missing key from an array cell: .x raises")
+
+raised = FALSE
+msg = ""
+TRY
+    probe = CINT(mp{"n"}.x)
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+Check(raised, "a number value: mp{""n""}.x raises")
+Check(INSTR(msg, "Cannot access field on non-object") >= 0, "a number value raises Cannot access field on non-object")
+
+raised = FALSE
+msg = ""
+TRY
+    msg = mp{"s"}.tag
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+Check(raised, "a text value: mp{""s""}.tag raises")
+Check(INSTR(msg, "Cannot access field on non-object") >= 0, "a text value raises Cannot access field on non-object")
+
+Check(TYPEOF(mp{"m"}.x) = "NONE", "a map value: mp{""m""}.x answers NONE")
+Check(TYPEOF(mp{"pt"}.zz) = "NONE", "a member the object does not have: mp{""pt""}.zz answers NONE")
+Check((mp{"nope"}?.x ?? "absent") = "absent", "guarded: mp{""nope""}?.x ?? ""absent"" answers absent")
+Check((mp{"pt"}?.x ?? 0) = 110, "guarded on a present object: mp{""pt""}?.x ?? 0 answers 110")
+
+' --- 7. what already works and must keep working ---
+DIM e AS Pt
+e = mp{"pt"}
+Check(STR$(e.x) + e.tag = "110seven", "copied into a declared slot first: e.x; e.tag gives 110seven")
+Check(TYPEOF(mp{"pt"}) = "OBJECT", "TYPEOF(mp{""pt""}) answers OBJECT")
+DIM ps[2] AS Pt
+ps[1].x = 110
+ps[1].y = 1.5
+ps[1].tag = "seven"
+Check(ps[1].x = 110 AND ps[1].tag = "seven", "a DIM'd array of Pt: ps[1].x and ps[1].tag")
+Check(ps[1].Sum() = 111.5, "a DIM'd array of Pt: ps[1].Sum() answers 111.5")
+DIM lit AS ARRAY = [q, q]
+Check(lit[1].x = 110, "an array literal of instances: lit[1].x answers 110")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
