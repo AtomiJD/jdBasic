@@ -12883,6 +12883,29 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 if (!udt_owner && (obj.tag == JD_TAG_VM_HANDLE ||
                                    (obj.tag == JD_TAG_RUNTIME && member_expr(*expr.left))))
                     return member_get(obj, field_name);
+                // A call whose TYPE is not known here may hand back an
+                // instance: the runtime answers the member as the instance's
+                // type declares it, and NONE for a map.
+                if (!udt_owner && (obj.tag == JD_TAG_NATIVE_MAP || obj.tag == JD_TAG_ARR ||
+                                   jd_is_f64_tag(obj.tag)) &&
+                    expr.left->kind == ExprKind::CALL) {
+                    LLVMTypeKind vk = LLVMGetTypeKind(LLVMTypeOf(obj.val));
+                    LLVMValueRef bits = vk == LLVMPointerTypeKind
+                        ? LLVMBuildPtrToInt(builder, obj.val, i64_type, "cm_bits")
+                        : vk == LLVMDoubleTypeKind ? pun_f64_to_i64(obj.val) : obj.val;
+                    int otag = obj.tag == JD_TAG_NATIVE_MAP ? JD_TAG_NATIVE_MAP : JD_TAG_ARR;
+                    LLVMValueRef field_str = LLVMBuildGlobalStringPtr(builder, field_name.c_str(), ".fld");
+                    LLVMValueRef kinds = LLVMBuildGlobalStringPtr(builder,
+                        udt_kind_table(field_name).c_str(), ".kinds");
+                    LLVMValueRef out = scratch_alloca(i64_type, "udt_out");
+                    auto& fn = runtime_funcs["__udt_get_tagged"];
+                    LLVMValueRef args[] = { bits, LLVMConstInt(i32_type, otag, 0), field_str, kinds,
+                        LLVMConstInt(i32_type, expr.optional ? 1 : 0, 0), out };
+                    LLVMValueRef rtag = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 6, "udt_tag");
+                    LLVMValueRef rval = LLVMBuildLoad2(builder, i64_type, out, "udt_val");
+                    emit_err_check();
+                    return { rval, JD_TAG_RUNTIME, rtag };
+                }
                 // A map has keys, not members: m.x is NONE, m{"x"} reads the key.
                 if (!udt_owner && obj.tag == JD_TAG_NATIVE_MAP) {
                     TypedValue none;

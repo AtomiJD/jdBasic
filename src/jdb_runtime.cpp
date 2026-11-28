@@ -7159,7 +7159,11 @@ static char udt_kind_in(const char* table, const JdbObject* obj) {
 int32_t jdb_udt_get_tagged(int64_t bits, int32_t tag, const char* field,
                            const char* kinds, int32_t optional, int64_t* out) {
     *out = 0;
-    if (tag == JD_TAG_NATIVE_MAP) return JD_TAG_NONE;
+    if (tag == JD_TAG_NATIVE_MAP) {
+        // A value typed as a map at compile time may be an instance.
+        if (!bits || !udt_is_live((const void*)(intptr_t)bits)) return JD_TAG_NONE;
+        tag = JD_TAG_ARR;
+    }
     if (optional && tag == JD_TAG_NONE) return JD_TAG_NONE;
     JdbObject* obj = (JdbObject*)(intptr_t)bits;
     if (tag != JD_TAG_ARR || !obj || !udt_is_live(obj)) {
