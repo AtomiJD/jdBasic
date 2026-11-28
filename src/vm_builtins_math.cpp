@@ -152,6 +152,19 @@ void VM::register_math_builtins() {
     register_native("ATAN2", 2, 2, [](const std::vector<Value>& args) -> Value {
         return Value::make_f64(std::atan2(args[0].to_double(), args[1].to_double()));
     });
+    // POW(base, exp) answers what base ^ exp answers, cell by cell for arrays.
+    // It takes its arrays whole so that two arrays meet under the shape rule
+    // of the operator.
+    extra_no_vectorize.insert("POW");
+    register_native("POW", 2, 2, [this](const std::vector<Value>& args) -> Value {
+        const Value& a = args[0];
+        const Value& b = args[1];
+        if (a.type == ValueType::ARRAY || b.type == ValueType::ARRAY)
+            return array_arithmetic(a, b, OpCode::POW);
+        if (a.type == ValueType::STRING || b.type == ValueType::STRING)
+            return Value::make_string(a.to_string() + b.to_string());
+        return arithmetic(a, b, OpCode::POW);
+    });
     register_native("SINH", [](const std::vector<Value>& args) -> Value {
         return Value::make_f64(std::sinh(args[0].to_double()));
     });
