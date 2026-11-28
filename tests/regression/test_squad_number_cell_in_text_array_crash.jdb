@@ -1,0 +1,957 @@
+' A number stored into one cell of an array that holds texts and is not
+' declared AS STRING reads as that number, the cells that keep their texts
+' read as texts, and the whole array still prints, joins and loops; storing a
+' text back makes the cell a text again. Compiled and interpreted answer the
+' same, and nothing crashes.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Names() AS ARRAY
+    RETURN ["p", "q", "r"]
+ENDFUNC
+
+FUNC FiveOf() AS INTEGER
+    RETURN 5
+ENDFUNC
+
+' --- the forms the array arrives in ---
+DIM ta AS ARRAY = ["p", "q", "r"]
+ta[2] = 5
+Check(STR$(ta[2]) = "5", "DIM AS ARRAY = [p, q, r] at top level: the number cell prints as 5")
+Check(ta[2] + 1 = 6, "DIM AS ARRAY = [p, q, r] at top level: the number cell plus 1 is 6")
+Check(ta[2] * 2 = 10, "DIM AS ARRAY = [p, q, r] at top level: the number cell times 2 is 10")
+Check(ta[2] / 4 = 1.25, "DIM AS ARRAY = [p, q, r] at top level: the number cell divided by 4 is 1.25")
+DIM hit_ta AS BOOLEAN = FALSE
+IF ta[2] = 5 THEN hit_ta = TRUE
+Check(hit_ta, "DIM AS ARRAY = [p, q, r] at top level: IF on the number cell equal to 5 takes the branch")
+Check(STR$(ta[2]) = STR$(5), "DIM AS ARRAY = [p, q, r] at top level: STR$ of the number cell is STR$(5)")
+DIM x_ta = ta[2]
+Check(x_ta = 5, "DIM AS ARRAY = [p, q, r] at top level: an untyped DIM from the number cell holds 5")
+Check(x_ta + 1 = 6, "DIM AS ARRAY = [p, q, r] at top level: an untyped DIM from the number cell plus 1 is 6")
+DIM v_ta AS INTEGER = ta[2]
+Check(v_ta = 5, "DIM AS ARRAY = [p, q, r] at top level: a DIM AS INTEGER from the number cell holds 5")
+Check(ISNUM(ta[2]), "DIM AS ARRAY = [p, q, r] at top level: ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(ta[2]), "DIM AS ARRAY = [p, q, r] at top level: ISSTR of the number cell is FALSE")
+Check(ta[0] + "!" = "p!", "DIM AS ARRAY = [p, q, r] at top level: the first text cell plus ! is p!")
+Check(LEN(ta[0]) = 1, "DIM AS ARRAY = [p, q, r] at top level: LEN of the first text cell is 1")
+Check(ta[0] + ta[1] = "pq", "DIM AS ARRAY = [p, q, r] at top level: the two text cells joined with + are pq")
+DIM t_ta AS STRING = ta[0]
+Check(t_ta = "p", "DIM AS ARRAY = [p, q, r] at top level: a DIM AS STRING from the first text cell holds p")
+Check(ISSTR(ta[0]), "DIM AS ARRAY = [p, q, r] at top level: ISSTR of the first text cell is TRUE")
+Check("[" + JOIN(STR$(ta), ", ") + "]" = "[p, q, 5]", "DIM AS ARRAY = [p, q, r] at top level: the whole array prints as [p, q, 5]")
+Check(LEN(ta) = 3, "DIM AS ARRAY = [p, q, r] at top level: LEN of the array is 3")
+Check(JOIN(ta, "-") = "p-q-5", "DIM AS ARRAY = [p, q, r] at top level: JOIN with - gives p-q-5")
+DIM walk_ta$ = ""
+DIM k_ta AS INTEGER
+FOR k_ta = 0 TO LEN(ta) - 1
+    walk_ta$ = walk_ta$ + STR$(ta[k_ta]) + "|"
+NEXT k_ta
+Check(walk_ta$ = "p|q|5|", "DIM AS ARRAY = [p, q, r] at top level: a FOR loop over the cells reads p, q, 5")
+ta[2] = "back"
+Check(ta[2] + "!" = "back!", "DIM AS ARRAY = [p, q, r] at top level: a text stored back into the cell reads as text: back!")
+Check(ISSTR(ta[2]), "DIM AS ARRAY = [p, q, r] at top level: a text stored back into the cell is ISSTR")
+Check(NOT ISNUM(ta[2]), "DIM AS ARRAY = [p, q, r] at top level: a text stored back into the cell is not ISNUM")
+Check(JOIN(ta, "-") = "p-q-back", "DIM AS ARRAY = [p, q, r] at top level: after the text came back JOIN gives p-q-back")
+
+DIM tu = ["p", "q", "r"]
+tu[2] = 5
+Check(STR$(tu[2]) = "5", "untyped DIM = [p, q, r]: the number cell prints as 5")
+Check(tu[2] + 1 = 6, "untyped DIM = [p, q, r]: the number cell plus 1 is 6")
+Check(tu[2] * 2 = 10, "untyped DIM = [p, q, r]: the number cell times 2 is 10")
+Check(tu[2] / 4 = 1.25, "untyped DIM = [p, q, r]: the number cell divided by 4 is 1.25")
+DIM hit_tu AS BOOLEAN = FALSE
+IF tu[2] = 5 THEN hit_tu = TRUE
+Check(hit_tu, "untyped DIM = [p, q, r]: IF on the number cell equal to 5 takes the branch")
+Check(STR$(tu[2]) = STR$(5), "untyped DIM = [p, q, r]: STR$ of the number cell is STR$(5)")
+DIM x_tu = tu[2]
+Check(x_tu = 5, "untyped DIM = [p, q, r]: an untyped DIM from the number cell holds 5")
+Check(x_tu + 1 = 6, "untyped DIM = [p, q, r]: an untyped DIM from the number cell plus 1 is 6")
+DIM v_tu AS INTEGER = tu[2]
+Check(v_tu = 5, "untyped DIM = [p, q, r]: a DIM AS INTEGER from the number cell holds 5")
+Check(ISNUM(tu[2]), "untyped DIM = [p, q, r]: ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(tu[2]), "untyped DIM = [p, q, r]: ISSTR of the number cell is FALSE")
+Check(tu[0] + "!" = "p!", "untyped DIM = [p, q, r]: the first text cell plus ! is p!")
+Check(LEN(tu[0]) = 1, "untyped DIM = [p, q, r]: LEN of the first text cell is 1")
+Check(tu[0] + tu[1] = "pq", "untyped DIM = [p, q, r]: the two text cells joined with + are pq")
+DIM t_tu AS STRING = tu[0]
+Check(t_tu = "p", "untyped DIM = [p, q, r]: a DIM AS STRING from the first text cell holds p")
+Check(ISSTR(tu[0]), "untyped DIM = [p, q, r]: ISSTR of the first text cell is TRUE")
+Check("[" + JOIN(STR$(tu), ", ") + "]" = "[p, q, 5]", "untyped DIM = [p, q, r]: the whole array prints as [p, q, 5]")
+Check(LEN(tu) = 3, "untyped DIM = [p, q, r]: LEN of the array is 3")
+Check(JOIN(tu, "-") = "p-q-5", "untyped DIM = [p, q, r]: JOIN with - gives p-q-5")
+DIM walk_tu$ = ""
+DIM k_tu AS INTEGER
+FOR k_tu = 0 TO LEN(tu) - 1
+    walk_tu$ = walk_tu$ + STR$(tu[k_tu]) + "|"
+NEXT k_tu
+Check(walk_tu$ = "p|q|5|", "untyped DIM = [p, q, r]: a FOR loop over the cells reads p, q, 5")
+tu[2] = "back"
+Check(tu[2] + "!" = "back!", "untyped DIM = [p, q, r]: a text stored back into the cell reads as text: back!")
+Check(ISSTR(tu[2]), "untyped DIM = [p, q, r]: a text stored back into the cell is ISSTR")
+Check(NOT ISNUM(tu[2]), "untyped DIM = [p, q, r]: a text stored back into the cell is not ISNUM")
+Check(JOIN(tu, "-") = "p-q-back", "untyped DIM = [p, q, r]: after the text came back JOIN gives p-q-back")
+
+DIM tl AS ARRAY
+tl = ["p", "q", "r"]
+tl[2] = 5
+Check(STR$(tl[2]) = "5", "DIM AS ARRAY, later = [p, q, r]: the number cell prints as 5")
+Check(tl[2] + 1 = 6, "DIM AS ARRAY, later = [p, q, r]: the number cell plus 1 is 6")
+Check(tl[2] * 2 = 10, "DIM AS ARRAY, later = [p, q, r]: the number cell times 2 is 10")
+Check(tl[2] / 4 = 1.25, "DIM AS ARRAY, later = [p, q, r]: the number cell divided by 4 is 1.25")
+DIM hit_tl AS BOOLEAN = FALSE
+IF tl[2] = 5 THEN hit_tl = TRUE
+Check(hit_tl, "DIM AS ARRAY, later = [p, q, r]: IF on the number cell equal to 5 takes the branch")
+Check(STR$(tl[2]) = STR$(5), "DIM AS ARRAY, later = [p, q, r]: STR$ of the number cell is STR$(5)")
+DIM x_tl = tl[2]
+Check(x_tl = 5, "DIM AS ARRAY, later = [p, q, r]: an untyped DIM from the number cell holds 5")
+Check(x_tl + 1 = 6, "DIM AS ARRAY, later = [p, q, r]: an untyped DIM from the number cell plus 1 is 6")
+DIM v_tl AS INTEGER = tl[2]
+Check(v_tl = 5, "DIM AS ARRAY, later = [p, q, r]: a DIM AS INTEGER from the number cell holds 5")
+Check(ISNUM(tl[2]), "DIM AS ARRAY, later = [p, q, r]: ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(tl[2]), "DIM AS ARRAY, later = [p, q, r]: ISSTR of the number cell is FALSE")
+Check(tl[0] + "!" = "p!", "DIM AS ARRAY, later = [p, q, r]: the first text cell plus ! is p!")
+Check(LEN(tl[0]) = 1, "DIM AS ARRAY, later = [p, q, r]: LEN of the first text cell is 1")
+Check(tl[0] + tl[1] = "pq", "DIM AS ARRAY, later = [p, q, r]: the two text cells joined with + are pq")
+DIM t_tl AS STRING = tl[0]
+Check(t_tl = "p", "DIM AS ARRAY, later = [p, q, r]: a DIM AS STRING from the first text cell holds p")
+Check(ISSTR(tl[0]), "DIM AS ARRAY, later = [p, q, r]: ISSTR of the first text cell is TRUE")
+Check("[" + JOIN(STR$(tl), ", ") + "]" = "[p, q, 5]", "DIM AS ARRAY, later = [p, q, r]: the whole array prints as [p, q, 5]")
+Check(LEN(tl) = 3, "DIM AS ARRAY, later = [p, q, r]: LEN of the array is 3")
+Check(JOIN(tl, "-") = "p-q-5", "DIM AS ARRAY, later = [p, q, r]: JOIN with - gives p-q-5")
+DIM walk_tl$ = ""
+DIM k_tl AS INTEGER
+FOR k_tl = 0 TO LEN(tl) - 1
+    walk_tl$ = walk_tl$ + STR$(tl[k_tl]) + "|"
+NEXT k_tl
+Check(walk_tl$ = "p|q|5|", "DIM AS ARRAY, later = [p, q, r]: a FOR loop over the cells reads p, q, 5")
+tl[2] = "back"
+Check(tl[2] + "!" = "back!", "DIM AS ARRAY, later = [p, q, r]: a text stored back into the cell reads as text: back!")
+Check(ISSTR(tl[2]), "DIM AS ARRAY, later = [p, q, r]: a text stored back into the cell is ISSTR")
+Check(NOT ISNUM(tl[2]), "DIM AS ARRAY, later = [p, q, r]: a text stored back into the cell is not ISNUM")
+Check(JOIN(tl, "-") = "p-q-back", "DIM AS ARRAY, later = [p, q, r]: after the text came back JOIN gives p-q-back")
+
+DIM tf AS ARRAY = Names()
+tf[2] = 5
+Check(STR$(tf[2]) = "5", "DIM AS ARRAY = Names(): the number cell prints as 5")
+Check(tf[2] + 1 = 6, "DIM AS ARRAY = Names(): the number cell plus 1 is 6")
+Check(tf[2] * 2 = 10, "DIM AS ARRAY = Names(): the number cell times 2 is 10")
+Check(tf[2] / 4 = 1.25, "DIM AS ARRAY = Names(): the number cell divided by 4 is 1.25")
+DIM hit_tf AS BOOLEAN = FALSE
+IF tf[2] = 5 THEN hit_tf = TRUE
+Check(hit_tf, "DIM AS ARRAY = Names(): IF on the number cell equal to 5 takes the branch")
+Check(STR$(tf[2]) = STR$(5), "DIM AS ARRAY = Names(): STR$ of the number cell is STR$(5)")
+DIM x_tf = tf[2]
+Check(x_tf = 5, "DIM AS ARRAY = Names(): an untyped DIM from the number cell holds 5")
+Check(x_tf + 1 = 6, "DIM AS ARRAY = Names(): an untyped DIM from the number cell plus 1 is 6")
+DIM v_tf AS INTEGER = tf[2]
+Check(v_tf = 5, "DIM AS ARRAY = Names(): a DIM AS INTEGER from the number cell holds 5")
+Check(ISNUM(tf[2]), "DIM AS ARRAY = Names(): ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(tf[2]), "DIM AS ARRAY = Names(): ISSTR of the number cell is FALSE")
+Check(tf[0] + "!" = "p!", "DIM AS ARRAY = Names(): the first text cell plus ! is p!")
+Check(LEN(tf[0]) = 1, "DIM AS ARRAY = Names(): LEN of the first text cell is 1")
+Check(tf[0] + tf[1] = "pq", "DIM AS ARRAY = Names(): the two text cells joined with + are pq")
+DIM t_tf AS STRING = tf[0]
+Check(t_tf = "p", "DIM AS ARRAY = Names(): a DIM AS STRING from the first text cell holds p")
+Check(ISSTR(tf[0]), "DIM AS ARRAY = Names(): ISSTR of the first text cell is TRUE")
+Check("[" + JOIN(STR$(tf), ", ") + "]" = "[p, q, 5]", "DIM AS ARRAY = Names(): the whole array prints as [p, q, 5]")
+Check(LEN(tf) = 3, "DIM AS ARRAY = Names(): LEN of the array is 3")
+Check(JOIN(tf, "-") = "p-q-5", "DIM AS ARRAY = Names(): JOIN with - gives p-q-5")
+DIM walk_tf$ = ""
+DIM k_tf AS INTEGER
+FOR k_tf = 0 TO LEN(tf) - 1
+    walk_tf$ = walk_tf$ + STR$(tf[k_tf]) + "|"
+NEXT k_tf
+Check(walk_tf$ = "p|q|5|", "DIM AS ARRAY = Names(): a FOR loop over the cells reads p, q, 5")
+tf[2] = "back"
+Check(tf[2] + "!" = "back!", "DIM AS ARRAY = Names(): a text stored back into the cell reads as text: back!")
+Check(ISSTR(tf[2]), "DIM AS ARRAY = Names(): a text stored back into the cell is ISSTR")
+Check(NOT ISNUM(tf[2]), "DIM AS ARRAY = Names(): a text stored back into the cell is not ISNUM")
+Check(JOIN(tf, "-") = "p-q-back", "DIM AS ARRAY = Names(): after the text came back JOIN gives p-q-back")
+
+SUB LocalInSub()
+    DIM ls AS ARRAY = ["p", "q", "r"]
+    ls[2] = 5
+    Check(STR$(ls[2]) = "5", "DIM AS ARRAY inside a SUB: the number cell prints as 5")
+    Check(ls[2] + 1 = 6, "DIM AS ARRAY inside a SUB: the number cell plus 1 is 6")
+    Check(ls[2] * 2 = 10, "DIM AS ARRAY inside a SUB: the number cell times 2 is 10")
+    Check(ls[2] / 4 = 1.25, "DIM AS ARRAY inside a SUB: the number cell divided by 4 is 1.25")
+    DIM hit_ls AS BOOLEAN = FALSE
+    IF ls[2] = 5 THEN hit_ls = TRUE
+    Check(hit_ls, "DIM AS ARRAY inside a SUB: IF on the number cell equal to 5 takes the branch")
+    Check(STR$(ls[2]) = STR$(5), "DIM AS ARRAY inside a SUB: STR$ of the number cell is STR$(5)")
+    DIM x_ls = ls[2]
+    Check(x_ls = 5, "DIM AS ARRAY inside a SUB: an untyped DIM from the number cell holds 5")
+    Check(x_ls + 1 = 6, "DIM AS ARRAY inside a SUB: an untyped DIM from the number cell plus 1 is 6")
+    DIM v_ls AS INTEGER = ls[2]
+    Check(v_ls = 5, "DIM AS ARRAY inside a SUB: a DIM AS INTEGER from the number cell holds 5")
+    Check(ISNUM(ls[2]), "DIM AS ARRAY inside a SUB: ISNUM of the number cell is TRUE")
+    Check(NOT ISSTR(ls[2]), "DIM AS ARRAY inside a SUB: ISSTR of the number cell is FALSE")
+    Check(ls[0] + "!" = "p!", "DIM AS ARRAY inside a SUB: the first text cell plus ! is p!")
+    Check(LEN(ls[0]) = 1, "DIM AS ARRAY inside a SUB: LEN of the first text cell is 1")
+    Check(ls[0] + ls[1] = "pq", "DIM AS ARRAY inside a SUB: the two text cells joined with + are pq")
+    DIM t_ls AS STRING = ls[0]
+    Check(t_ls = "p", "DIM AS ARRAY inside a SUB: a DIM AS STRING from the first text cell holds p")
+    Check(ISSTR(ls[0]), "DIM AS ARRAY inside a SUB: ISSTR of the first text cell is TRUE")
+    Check("[" + JOIN(STR$(ls), ", ") + "]" = "[p, q, 5]", "DIM AS ARRAY inside a SUB: the whole array prints as [p, q, 5]")
+    Check(LEN(ls) = 3, "DIM AS ARRAY inside a SUB: LEN of the array is 3")
+    Check(JOIN(ls, "-") = "p-q-5", "DIM AS ARRAY inside a SUB: JOIN with - gives p-q-5")
+    DIM walk_ls$ = ""
+    DIM k_ls AS INTEGER
+    FOR k_ls = 0 TO LEN(ls) - 1
+        walk_ls$ = walk_ls$ + STR$(ls[k_ls]) + "|"
+    NEXT k_ls
+    Check(walk_ls$ = "p|q|5|", "DIM AS ARRAY inside a SUB: a FOR loop over the cells reads p, q, 5")
+    ls[2] = "back"
+    Check(ls[2] + "!" = "back!", "DIM AS ARRAY inside a SUB: a text stored back into the cell reads as text: back!")
+    Check(ISSTR(ls[2]), "DIM AS ARRAY inside a SUB: a text stored back into the cell is ISSTR")
+    Check(NOT ISNUM(ls[2]), "DIM AS ARRAY inside a SUB: a text stored back into the cell is not ISNUM")
+    Check(JOIN(ls, "-") = "p-q-back", "DIM AS ARRAY inside a SUB: after the text came back JOIN gives p-q-back")
+ENDSUB
+LocalInSub()
+
+SUB LaterInSub()
+    DIM lt AS ARRAY
+    lt = ["p", "q", "r"]
+    lt[2] = 5
+    Check(STR$(lt[2]) = "5", "DIM AS ARRAY inside a SUB, later = [p, q, r]: the number cell prints as 5")
+    Check(lt[2] + 1 = 6, "DIM AS ARRAY inside a SUB, later = [p, q, r]: the number cell plus 1 is 6")
+    Check(lt[2] * 2 = 10, "DIM AS ARRAY inside a SUB, later = [p, q, r]: the number cell times 2 is 10")
+    Check(lt[2] / 4 = 1.25, "DIM AS ARRAY inside a SUB, later = [p, q, r]: the number cell divided by 4 is 1.25")
+    DIM hit_lt AS BOOLEAN = FALSE
+    IF lt[2] = 5 THEN hit_lt = TRUE
+    Check(hit_lt, "DIM AS ARRAY inside a SUB, later = [p, q, r]: IF on the number cell equal to 5 takes the branch")
+    Check(STR$(lt[2]) = STR$(5), "DIM AS ARRAY inside a SUB, later = [p, q, r]: STR$ of the number cell is STR$(5)")
+    DIM x_lt = lt[2]
+    Check(x_lt = 5, "DIM AS ARRAY inside a SUB, later = [p, q, r]: an untyped DIM from the number cell holds 5")
+    Check(x_lt + 1 = 6, "DIM AS ARRAY inside a SUB, later = [p, q, r]: an untyped DIM from the number cell plus 1 is 6")
+    DIM v_lt AS INTEGER = lt[2]
+    Check(v_lt = 5, "DIM AS ARRAY inside a SUB, later = [p, q, r]: a DIM AS INTEGER from the number cell holds 5")
+    Check(ISNUM(lt[2]), "DIM AS ARRAY inside a SUB, later = [p, q, r]: ISNUM of the number cell is TRUE")
+    Check(NOT ISSTR(lt[2]), "DIM AS ARRAY inside a SUB, later = [p, q, r]: ISSTR of the number cell is FALSE")
+    Check(lt[0] + "!" = "p!", "DIM AS ARRAY inside a SUB, later = [p, q, r]: the first text cell plus ! is p!")
+    Check(LEN(lt[0]) = 1, "DIM AS ARRAY inside a SUB, later = [p, q, r]: LEN of the first text cell is 1")
+    Check(lt[0] + lt[1] = "pq", "DIM AS ARRAY inside a SUB, later = [p, q, r]: the two text cells joined with + are pq")
+    DIM t_lt AS STRING = lt[0]
+    Check(t_lt = "p", "DIM AS ARRAY inside a SUB, later = [p, q, r]: a DIM AS STRING from the first text cell holds p")
+    Check(ISSTR(lt[0]), "DIM AS ARRAY inside a SUB, later = [p, q, r]: ISSTR of the first text cell is TRUE")
+    Check("[" + JOIN(STR$(lt), ", ") + "]" = "[p, q, 5]", "DIM AS ARRAY inside a SUB, later = [p, q, r]: the whole array prints as [p, q, 5]")
+    Check(LEN(lt) = 3, "DIM AS ARRAY inside a SUB, later = [p, q, r]: LEN of the array is 3")
+    Check(JOIN(lt, "-") = "p-q-5", "DIM AS ARRAY inside a SUB, later = [p, q, r]: JOIN with - gives p-q-5")
+    DIM walk_lt$ = ""
+    DIM k_lt AS INTEGER
+    FOR k_lt = 0 TO LEN(lt) - 1
+        walk_lt$ = walk_lt$ + STR$(lt[k_lt]) + "|"
+    NEXT k_lt
+    Check(walk_lt$ = "p|q|5|", "DIM AS ARRAY inside a SUB, later = [p, q, r]: a FOR loop over the cells reads p, q, 5")
+    lt[2] = "back"
+    Check(lt[2] + "!" = "back!", "DIM AS ARRAY inside a SUB, later = [p, q, r]: a text stored back into the cell reads as text: back!")
+    Check(ISSTR(lt[2]), "DIM AS ARRAY inside a SUB, later = [p, q, r]: a text stored back into the cell is ISSTR")
+    Check(NOT ISNUM(lt[2]), "DIM AS ARRAY inside a SUB, later = [p, q, r]: a text stored back into the cell is not ISNUM")
+    Check(JOIN(lt, "-") = "p-q-back", "DIM AS ARRAY inside a SUB, later = [p, q, r]: after the text came back JOIN gives p-q-back")
+ENDSUB
+LaterInSub()
+
+FUNC LocalInFunc() AS INTEGER
+    DIM lf AS ARRAY = ["p", "q", "r"]
+    lf[2] = 5
+    Check(STR$(lf[2]) = "5", "DIM AS ARRAY inside a FUNC: the number cell prints as 5")
+    Check(lf[2] + 1 = 6, "DIM AS ARRAY inside a FUNC: the number cell plus 1 is 6")
+    Check(lf[2] * 2 = 10, "DIM AS ARRAY inside a FUNC: the number cell times 2 is 10")
+    Check(lf[2] / 4 = 1.25, "DIM AS ARRAY inside a FUNC: the number cell divided by 4 is 1.25")
+    DIM hit_lf AS BOOLEAN = FALSE
+    IF lf[2] = 5 THEN hit_lf = TRUE
+    Check(hit_lf, "DIM AS ARRAY inside a FUNC: IF on the number cell equal to 5 takes the branch")
+    Check(STR$(lf[2]) = STR$(5), "DIM AS ARRAY inside a FUNC: STR$ of the number cell is STR$(5)")
+    DIM x_lf = lf[2]
+    Check(x_lf = 5, "DIM AS ARRAY inside a FUNC: an untyped DIM from the number cell holds 5")
+    Check(x_lf + 1 = 6, "DIM AS ARRAY inside a FUNC: an untyped DIM from the number cell plus 1 is 6")
+    DIM v_lf AS INTEGER = lf[2]
+    Check(v_lf = 5, "DIM AS ARRAY inside a FUNC: a DIM AS INTEGER from the number cell holds 5")
+    Check(ISNUM(lf[2]), "DIM AS ARRAY inside a FUNC: ISNUM of the number cell is TRUE")
+    Check(NOT ISSTR(lf[2]), "DIM AS ARRAY inside a FUNC: ISSTR of the number cell is FALSE")
+    Check(lf[0] + "!" = "p!", "DIM AS ARRAY inside a FUNC: the first text cell plus ! is p!")
+    Check(LEN(lf[0]) = 1, "DIM AS ARRAY inside a FUNC: LEN of the first text cell is 1")
+    Check(lf[0] + lf[1] = "pq", "DIM AS ARRAY inside a FUNC: the two text cells joined with + are pq")
+    DIM t_lf AS STRING = lf[0]
+    Check(t_lf = "p", "DIM AS ARRAY inside a FUNC: a DIM AS STRING from the first text cell holds p")
+    Check(ISSTR(lf[0]), "DIM AS ARRAY inside a FUNC: ISSTR of the first text cell is TRUE")
+    Check("[" + JOIN(STR$(lf), ", ") + "]" = "[p, q, 5]", "DIM AS ARRAY inside a FUNC: the whole array prints as [p, q, 5]")
+    Check(LEN(lf) = 3, "DIM AS ARRAY inside a FUNC: LEN of the array is 3")
+    Check(JOIN(lf, "-") = "p-q-5", "DIM AS ARRAY inside a FUNC: JOIN with - gives p-q-5")
+    DIM walk_lf$ = ""
+    DIM k_lf AS INTEGER
+    FOR k_lf = 0 TO LEN(lf) - 1
+        walk_lf$ = walk_lf$ + STR$(lf[k_lf]) + "|"
+    NEXT k_lf
+    Check(walk_lf$ = "p|q|5|", "DIM AS ARRAY inside a FUNC: a FOR loop over the cells reads p, q, 5")
+    lf[2] = "back"
+    Check(lf[2] + "!" = "back!", "DIM AS ARRAY inside a FUNC: a text stored back into the cell reads as text: back!")
+    Check(ISSTR(lf[2]), "DIM AS ARRAY inside a FUNC: a text stored back into the cell is ISSTR")
+    Check(NOT ISNUM(lf[2]), "DIM AS ARRAY inside a FUNC: a text stored back into the cell is not ISNUM")
+    Check(JOIN(lf, "-") = "p-q-back", "DIM AS ARRAY inside a FUNC: after the text came back JOIN gives p-q-back")
+    RETURN 0
+ENDFUNC
+DIM ignored AS INTEGER = LocalInFunc()
+
+FUNC UntypedInFunc() AS INTEGER
+    DIM uf = ["p", "q", "r"]
+    uf[2] = 5
+    Check(STR$(uf[2]) = "5", "untyped DIM inside a FUNC: the number cell prints as 5")
+    Check(uf[2] + 1 = 6, "untyped DIM inside a FUNC: the number cell plus 1 is 6")
+    Check(uf[2] * 2 = 10, "untyped DIM inside a FUNC: the number cell times 2 is 10")
+    Check(uf[2] / 4 = 1.25, "untyped DIM inside a FUNC: the number cell divided by 4 is 1.25")
+    DIM hit_uf AS BOOLEAN = FALSE
+    IF uf[2] = 5 THEN hit_uf = TRUE
+    Check(hit_uf, "untyped DIM inside a FUNC: IF on the number cell equal to 5 takes the branch")
+    Check(STR$(uf[2]) = STR$(5), "untyped DIM inside a FUNC: STR$ of the number cell is STR$(5)")
+    DIM x_uf = uf[2]
+    Check(x_uf = 5, "untyped DIM inside a FUNC: an untyped DIM from the number cell holds 5")
+    Check(x_uf + 1 = 6, "untyped DIM inside a FUNC: an untyped DIM from the number cell plus 1 is 6")
+    DIM v_uf AS INTEGER = uf[2]
+    Check(v_uf = 5, "untyped DIM inside a FUNC: a DIM AS INTEGER from the number cell holds 5")
+    Check(ISNUM(uf[2]), "untyped DIM inside a FUNC: ISNUM of the number cell is TRUE")
+    Check(NOT ISSTR(uf[2]), "untyped DIM inside a FUNC: ISSTR of the number cell is FALSE")
+    Check(uf[0] + "!" = "p!", "untyped DIM inside a FUNC: the first text cell plus ! is p!")
+    Check(LEN(uf[0]) = 1, "untyped DIM inside a FUNC: LEN of the first text cell is 1")
+    Check(uf[0] + uf[1] = "pq", "untyped DIM inside a FUNC: the two text cells joined with + are pq")
+    DIM t_uf AS STRING = uf[0]
+    Check(t_uf = "p", "untyped DIM inside a FUNC: a DIM AS STRING from the first text cell holds p")
+    Check(ISSTR(uf[0]), "untyped DIM inside a FUNC: ISSTR of the first text cell is TRUE")
+    Check("[" + JOIN(STR$(uf), ", ") + "]" = "[p, q, 5]", "untyped DIM inside a FUNC: the whole array prints as [p, q, 5]")
+    Check(LEN(uf) = 3, "untyped DIM inside a FUNC: LEN of the array is 3")
+    Check(JOIN(uf, "-") = "p-q-5", "untyped DIM inside a FUNC: JOIN with - gives p-q-5")
+    DIM walk_uf$ = ""
+    DIM k_uf AS INTEGER
+    FOR k_uf = 0 TO LEN(uf) - 1
+        walk_uf$ = walk_uf$ + STR$(uf[k_uf]) + "|"
+    NEXT k_uf
+    Check(walk_uf$ = "p|q|5|", "untyped DIM inside a FUNC: a FOR loop over the cells reads p, q, 5")
+    uf[2] = "back"
+    Check(uf[2] + "!" = "back!", "untyped DIM inside a FUNC: a text stored back into the cell reads as text: back!")
+    Check(ISSTR(uf[2]), "untyped DIM inside a FUNC: a text stored back into the cell is ISSTR")
+    Check(NOT ISNUM(uf[2]), "untyped DIM inside a FUNC: a text stored back into the cell is not ISNUM")
+    Check(JOIN(uf, "-") = "p-q-back", "untyped DIM inside a FUNC: after the text came back JOIN gives p-q-back")
+    RETURN 0
+ENDFUNC
+ignored = UntypedInFunc()
+
+' main writes, a SUB defined above the store reads
+DIM mw AS ARRAY = ["p", "q", "r"]
+SUB ReadMainWritten()
+    Check(STR$(mw[2]) = "5", "main wrote the number, a SUB reads: the number cell prints as 5")
+    Check(mw[2] + 1 = 6, "main wrote the number, a SUB reads: the number cell plus 1 is 6")
+    Check(mw[2] * 2 = 10, "main wrote the number, a SUB reads: the number cell times 2 is 10")
+    Check(mw[2] / 4 = 1.25, "main wrote the number, a SUB reads: the number cell divided by 4 is 1.25")
+    DIM hit_mw AS BOOLEAN = FALSE
+    IF mw[2] = 5 THEN hit_mw = TRUE
+    Check(hit_mw, "main wrote the number, a SUB reads: IF on the number cell equal to 5 takes the branch")
+    Check(STR$(mw[2]) = STR$(5), "main wrote the number, a SUB reads: STR$ of the number cell is STR$(5)")
+    DIM x_mw = mw[2]
+    Check(x_mw = 5, "main wrote the number, a SUB reads: an untyped DIM from the number cell holds 5")
+    Check(x_mw + 1 = 6, "main wrote the number, a SUB reads: an untyped DIM from the number cell plus 1 is 6")
+    DIM v_mw AS INTEGER = mw[2]
+    Check(v_mw = 5, "main wrote the number, a SUB reads: a DIM AS INTEGER from the number cell holds 5")
+    Check(ISNUM(mw[2]), "main wrote the number, a SUB reads: ISNUM of the number cell is TRUE")
+    Check(NOT ISSTR(mw[2]), "main wrote the number, a SUB reads: ISSTR of the number cell is FALSE")
+    Check(mw[0] + "!" = "p!", "main wrote the number, a SUB reads: the first text cell plus ! is p!")
+    Check(LEN(mw[0]) = 1, "main wrote the number, a SUB reads: LEN of the first text cell is 1")
+    Check(mw[0] + mw[1] = "pq", "main wrote the number, a SUB reads: the two text cells joined with + are pq")
+    DIM t_mw AS STRING = mw[0]
+    Check(t_mw = "p", "main wrote the number, a SUB reads: a DIM AS STRING from the first text cell holds p")
+    Check(ISSTR(mw[0]), "main wrote the number, a SUB reads: ISSTR of the first text cell is TRUE")
+    Check("[" + JOIN(STR$(mw), ", ") + "]" = "[p, q, 5]", "main wrote the number, a SUB reads: the whole array prints as [p, q, 5]")
+    Check(LEN(mw) = 3, "main wrote the number, a SUB reads: LEN of the array is 3")
+    Check(JOIN(mw, "-") = "p-q-5", "main wrote the number, a SUB reads: JOIN with - gives p-q-5")
+    DIM walk_mw$ = ""
+    DIM k_mw AS INTEGER
+    FOR k_mw = 0 TO LEN(mw) - 1
+        walk_mw$ = walk_mw$ + STR$(mw[k_mw]) + "|"
+    NEXT k_mw
+    Check(walk_mw$ = "p|q|5|", "main wrote the number, a SUB reads: a FOR loop over the cells reads p, q, 5")
+    mw[2] = "back"
+    Check(mw[2] + "!" = "back!", "main wrote the number, a SUB reads: a text stored back into the cell reads as text: back!")
+    Check(ISSTR(mw[2]), "main wrote the number, a SUB reads: a text stored back into the cell is ISSTR")
+    Check(NOT ISNUM(mw[2]), "main wrote the number, a SUB reads: a text stored back into the cell is not ISNUM")
+    Check(JOIN(mw, "-") = "p-q-back", "main wrote the number, a SUB reads: after the text came back JOIN gives p-q-back")
+ENDSUB
+mw[2] = 5
+ReadMainWritten()
+
+' a SUB writes, main reads
+DIM sw AS ARRAY = ["p", "q", "r"]
+SUB WriteFromSub()
+    sw[2] = 5
+ENDSUB
+WriteFromSub()
+Check(STR$(sw[2]) = "5", "a SUB wrote the number, main reads: the number cell prints as 5")
+Check(sw[2] + 1 = 6, "a SUB wrote the number, main reads: the number cell plus 1 is 6")
+Check(sw[2] * 2 = 10, "a SUB wrote the number, main reads: the number cell times 2 is 10")
+Check(sw[2] / 4 = 1.25, "a SUB wrote the number, main reads: the number cell divided by 4 is 1.25")
+DIM hit_sw AS BOOLEAN = FALSE
+IF sw[2] = 5 THEN hit_sw = TRUE
+Check(hit_sw, "a SUB wrote the number, main reads: IF on the number cell equal to 5 takes the branch")
+Check(STR$(sw[2]) = STR$(5), "a SUB wrote the number, main reads: STR$ of the number cell is STR$(5)")
+DIM x_sw = sw[2]
+Check(x_sw = 5, "a SUB wrote the number, main reads: an untyped DIM from the number cell holds 5")
+Check(x_sw + 1 = 6, "a SUB wrote the number, main reads: an untyped DIM from the number cell plus 1 is 6")
+DIM v_sw AS INTEGER = sw[2]
+Check(v_sw = 5, "a SUB wrote the number, main reads: a DIM AS INTEGER from the number cell holds 5")
+Check(ISNUM(sw[2]), "a SUB wrote the number, main reads: ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(sw[2]), "a SUB wrote the number, main reads: ISSTR of the number cell is FALSE")
+Check(sw[0] + "!" = "p!", "a SUB wrote the number, main reads: the first text cell plus ! is p!")
+Check(LEN(sw[0]) = 1, "a SUB wrote the number, main reads: LEN of the first text cell is 1")
+Check(sw[0] + sw[1] = "pq", "a SUB wrote the number, main reads: the two text cells joined with + are pq")
+DIM t_sw AS STRING = sw[0]
+Check(t_sw = "p", "a SUB wrote the number, main reads: a DIM AS STRING from the first text cell holds p")
+Check(ISSTR(sw[0]), "a SUB wrote the number, main reads: ISSTR of the first text cell is TRUE")
+Check("[" + JOIN(STR$(sw), ", ") + "]" = "[p, q, 5]", "a SUB wrote the number, main reads: the whole array prints as [p, q, 5]")
+Check(LEN(sw) = 3, "a SUB wrote the number, main reads: LEN of the array is 3")
+Check(JOIN(sw, "-") = "p-q-5", "a SUB wrote the number, main reads: JOIN with - gives p-q-5")
+DIM walk_sw$ = ""
+DIM k_sw AS INTEGER
+FOR k_sw = 0 TO LEN(sw) - 1
+    walk_sw$ = walk_sw$ + STR$(sw[k_sw]) + "|"
+NEXT k_sw
+Check(walk_sw$ = "p|q|5|", "a SUB wrote the number, main reads: a FOR loop over the cells reads p, q, 5")
+sw[2] = "back"
+Check(sw[2] + "!" = "back!", "a SUB wrote the number, main reads: a text stored back into the cell reads as text: back!")
+Check(ISSTR(sw[2]), "a SUB wrote the number, main reads: a text stored back into the cell is ISSTR")
+Check(NOT ISNUM(sw[2]), "a SUB wrote the number, main reads: a text stored back into the cell is not ISNUM")
+Check(JOIN(sw, "-") = "p-q-back", "a SUB wrote the number, main reads: after the text came back JOIN gives p-q-back")
+
+' an AS ARRAY parameter the SUB writes the number into
+SUB Fill(arr AS ARRAY)
+    arr[2] = 5
+    Check(arr[2] + 1 = 6, "Fill: inside the SUB the number cell plus 1 is 6")
+    Check(ISNUM(arr[2]), "Fill: inside the SUB ISNUM of the number cell is TRUE")
+    Check(arr[0] + "!" = "p!", "Fill: inside the SUB the first text cell plus ! is p!")
+ENDSUB
+DIM fc AS ARRAY = ["p", "q", "r"]
+Fill(fc)
+Check(STR$(fc[2]) = "5", "after Fill(arr AS ARRAY) stored the number, the caller reads: the number cell prints as 5")
+Check(fc[2] + 1 = 6, "after Fill(arr AS ARRAY) stored the number, the caller reads: the number cell plus 1 is 6")
+Check(fc[2] * 2 = 10, "after Fill(arr AS ARRAY) stored the number, the caller reads: the number cell times 2 is 10")
+Check(fc[2] / 4 = 1.25, "after Fill(arr AS ARRAY) stored the number, the caller reads: the number cell divided by 4 is 1.25")
+DIM hit_fc AS BOOLEAN = FALSE
+IF fc[2] = 5 THEN hit_fc = TRUE
+Check(hit_fc, "after Fill(arr AS ARRAY) stored the number, the caller reads: IF on the number cell equal to 5 takes the branch")
+Check(STR$(fc[2]) = STR$(5), "after Fill(arr AS ARRAY) stored the number, the caller reads: STR$ of the number cell is STR$(5)")
+DIM x_fc = fc[2]
+Check(x_fc = 5, "after Fill(arr AS ARRAY) stored the number, the caller reads: an untyped DIM from the number cell holds 5")
+Check(x_fc + 1 = 6, "after Fill(arr AS ARRAY) stored the number, the caller reads: an untyped DIM from the number cell plus 1 is 6")
+DIM v_fc AS INTEGER = fc[2]
+Check(v_fc = 5, "after Fill(arr AS ARRAY) stored the number, the caller reads: a DIM AS INTEGER from the number cell holds 5")
+Check(ISNUM(fc[2]), "after Fill(arr AS ARRAY) stored the number, the caller reads: ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(fc[2]), "after Fill(arr AS ARRAY) stored the number, the caller reads: ISSTR of the number cell is FALSE")
+Check(fc[0] + "!" = "p!", "after Fill(arr AS ARRAY) stored the number, the caller reads: the first text cell plus ! is p!")
+Check(LEN(fc[0]) = 1, "after Fill(arr AS ARRAY) stored the number, the caller reads: LEN of the first text cell is 1")
+Check(fc[0] + fc[1] = "pq", "after Fill(arr AS ARRAY) stored the number, the caller reads: the two text cells joined with + are pq")
+DIM t_fc AS STRING = fc[0]
+Check(t_fc = "p", "after Fill(arr AS ARRAY) stored the number, the caller reads: a DIM AS STRING from the first text cell holds p")
+Check(ISSTR(fc[0]), "after Fill(arr AS ARRAY) stored the number, the caller reads: ISSTR of the first text cell is TRUE")
+Check("[" + JOIN(STR$(fc), ", ") + "]" = "[p, q, 5]", "after Fill(arr AS ARRAY) stored the number, the caller reads: the whole array prints as [p, q, 5]")
+Check(LEN(fc) = 3, "after Fill(arr AS ARRAY) stored the number, the caller reads: LEN of the array is 3")
+Check(JOIN(fc, "-") = "p-q-5", "after Fill(arr AS ARRAY) stored the number, the caller reads: JOIN with - gives p-q-5")
+DIM walk_fc$ = ""
+DIM k_fc AS INTEGER
+FOR k_fc = 0 TO LEN(fc) - 1
+    walk_fc$ = walk_fc$ + STR$(fc[k_fc]) + "|"
+NEXT k_fc
+Check(walk_fc$ = "p|q|5|", "after Fill(arr AS ARRAY) stored the number, the caller reads: a FOR loop over the cells reads p, q, 5")
+fc[2] = "back"
+Check(fc[2] + "!" = "back!", "after Fill(arr AS ARRAY) stored the number, the caller reads: a text stored back into the cell reads as text: back!")
+Check(ISSTR(fc[2]), "after Fill(arr AS ARRAY) stored the number, the caller reads: a text stored back into the cell is ISSTR")
+Check(NOT ISNUM(fc[2]), "after Fill(arr AS ARRAY) stored the number, the caller reads: a text stored back into the cell is not ISNUM")
+Check(JOIN(fc, "-") = "p-q-back", "after Fill(arr AS ARRAY) stored the number, the caller reads: after the text came back JOIN gives p-q-back")
+
+DIM fl AS ARRAY
+fl = ["p", "q", "r"]
+Fill(fl)
+Check(fl[2] + 1 = 6, "after Fill on an array assigned later: the caller reads the number cell plus 1 as 6")
+Check(ISNUM(fl[2]), "after Fill on an array assigned later: ISNUM of the number cell is TRUE")
+Check(fl[0] + "!" = "p!", "after Fill on an array assigned later: the first text cell plus ! is p!")
+
+' --- forms that work today and keep working ---
+DIM sp AS ARRAY = SPLIT("p,q,r", ",")
+sp[2] = 5
+Check(STR$(sp[2]) = "5", "SPLIT(p,q,r): the number cell prints as 5")
+Check(sp[2] + 1 = 6, "SPLIT(p,q,r): the number cell plus 1 is 6")
+Check(sp[2] * 2 = 10, "SPLIT(p,q,r): the number cell times 2 is 10")
+Check(sp[2] / 4 = 1.25, "SPLIT(p,q,r): the number cell divided by 4 is 1.25")
+DIM hit_sp AS BOOLEAN = FALSE
+IF sp[2] = 5 THEN hit_sp = TRUE
+Check(hit_sp, "SPLIT(p,q,r): IF on the number cell equal to 5 takes the branch")
+Check(STR$(sp[2]) = STR$(5), "SPLIT(p,q,r): STR$ of the number cell is STR$(5)")
+DIM x_sp = sp[2]
+Check(x_sp = 5, "SPLIT(p,q,r): an untyped DIM from the number cell holds 5")
+Check(x_sp + 1 = 6, "SPLIT(p,q,r): an untyped DIM from the number cell plus 1 is 6")
+DIM v_sp AS INTEGER = sp[2]
+Check(v_sp = 5, "SPLIT(p,q,r): a DIM AS INTEGER from the number cell holds 5")
+Check(ISNUM(sp[2]), "SPLIT(p,q,r): ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(sp[2]), "SPLIT(p,q,r): ISSTR of the number cell is FALSE")
+Check(sp[0] + "!" = "p!", "SPLIT(p,q,r): the first text cell plus ! is p!")
+Check(LEN(sp[0]) = 1, "SPLIT(p,q,r): LEN of the first text cell is 1")
+Check(sp[0] + sp[1] = "pq", "SPLIT(p,q,r): the two text cells joined with + are pq")
+DIM t_sp AS STRING = sp[0]
+Check(t_sp = "p", "SPLIT(p,q,r): a DIM AS STRING from the first text cell holds p")
+Check(ISSTR(sp[0]), "SPLIT(p,q,r): ISSTR of the first text cell is TRUE")
+Check("[" + JOIN(STR$(sp), ", ") + "]" = "[p, q, 5]", "SPLIT(p,q,r): the whole array prints as [p, q, 5]")
+Check(LEN(sp) = 3, "SPLIT(p,q,r): LEN of the array is 3")
+Check(JOIN(sp, "-") = "p-q-5", "SPLIT(p,q,r): JOIN with - gives p-q-5")
+DIM walk_sp$ = ""
+DIM k_sp AS INTEGER
+FOR k_sp = 0 TO LEN(sp) - 1
+    walk_sp$ = walk_sp$ + STR$(sp[k_sp]) + "|"
+NEXT k_sp
+Check(walk_sp$ = "p|q|5|", "SPLIT(p,q,r): a FOR loop over the cells reads p, q, 5")
+sp[2] = "back"
+Check(sp[2] + "!" = "back!", "SPLIT(p,q,r): a text stored back into the cell reads as text: back!")
+Check(ISSTR(sp[2]), "SPLIT(p,q,r): a text stored back into the cell is ISSTR")
+Check(NOT ISNUM(sp[2]), "SPLIT(p,q,r): a text stored back into the cell is not ISNUM")
+Check(JOIN(sp, "-") = "p-q-back", "SPLIT(p,q,r): after the text came back JOIN gives p-q-back")
+
+DIM sz[3]
+sz[0] = "p"
+sz[1] = "q"
+sz[2] = "r"
+sz[2] = 5
+Check(STR$(sz[2]) = "5", "a sized DIM [3] filled cell by cell: the number cell prints as 5")
+Check(sz[2] + 1 = 6, "a sized DIM [3] filled cell by cell: the number cell plus 1 is 6")
+Check(sz[2] * 2 = 10, "a sized DIM [3] filled cell by cell: the number cell times 2 is 10")
+Check(sz[2] / 4 = 1.25, "a sized DIM [3] filled cell by cell: the number cell divided by 4 is 1.25")
+DIM hit_sz AS BOOLEAN = FALSE
+IF sz[2] = 5 THEN hit_sz = TRUE
+Check(hit_sz, "a sized DIM [3] filled cell by cell: IF on the number cell equal to 5 takes the branch")
+Check(STR$(sz[2]) = STR$(5), "a sized DIM [3] filled cell by cell: STR$ of the number cell is STR$(5)")
+DIM x_sz = sz[2]
+Check(x_sz = 5, "a sized DIM [3] filled cell by cell: an untyped DIM from the number cell holds 5")
+Check(x_sz + 1 = 6, "a sized DIM [3] filled cell by cell: an untyped DIM from the number cell plus 1 is 6")
+DIM v_sz AS INTEGER = sz[2]
+Check(v_sz = 5, "a sized DIM [3] filled cell by cell: a DIM AS INTEGER from the number cell holds 5")
+Check(ISNUM(sz[2]), "a sized DIM [3] filled cell by cell: ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(sz[2]), "a sized DIM [3] filled cell by cell: ISSTR of the number cell is FALSE")
+Check(sz[0] + "!" = "p!", "a sized DIM [3] filled cell by cell: the first text cell plus ! is p!")
+Check(LEN(sz[0]) = 1, "a sized DIM [3] filled cell by cell: LEN of the first text cell is 1")
+Check(sz[0] + sz[1] = "pq", "a sized DIM [3] filled cell by cell: the two text cells joined with + are pq")
+DIM t_sz AS STRING = sz[0]
+Check(t_sz = "p", "a sized DIM [3] filled cell by cell: a DIM AS STRING from the first text cell holds p")
+Check(ISSTR(sz[0]), "a sized DIM [3] filled cell by cell: ISSTR of the first text cell is TRUE")
+Check("[" + JOIN(STR$(sz), ", ") + "]" = "[p, q, 5]", "a sized DIM [3] filled cell by cell: the whole array prints as [p, q, 5]")
+Check(LEN(sz) = 3, "a sized DIM [3] filled cell by cell: LEN of the array is 3")
+Check(JOIN(sz, "-") = "p-q-5", "a sized DIM [3] filled cell by cell: JOIN with - gives p-q-5")
+DIM walk_sz$ = ""
+DIM k_sz AS INTEGER
+FOR k_sz = 0 TO LEN(sz) - 1
+    walk_sz$ = walk_sz$ + STR$(sz[k_sz]) + "|"
+NEXT k_sz
+Check(walk_sz$ = "p|q|5|", "a sized DIM [3] filled cell by cell: a FOR loop over the cells reads p, q, 5")
+sz[2] = "back"
+Check(sz[2] + "!" = "back!", "a sized DIM [3] filled cell by cell: a text stored back into the cell reads as text: back!")
+Check(ISSTR(sz[2]), "a sized DIM [3] filled cell by cell: a text stored back into the cell is ISSTR")
+Check(NOT ISNUM(sz[2]), "a sized DIM [3] filled cell by cell: a text stored back into the cell is not ISNUM")
+Check(JOIN(sz, "-") = "p-q-back", "a sized DIM [3] filled cell by cell: after the text came back JOIN gives p-q-back")
+
+DIM ap AS ARRAY = ["p", "q"]
+ap = APPEND(ap, 5)
+Check(STR$(ap[2]) = "5", "a = APPEND(a, 5) on [p, q]: the number cell prints as 5")
+Check(ap[2] + 1 = 6, "a = APPEND(a, 5) on [p, q]: the number cell plus 1 is 6")
+Check(ap[2] * 2 = 10, "a = APPEND(a, 5) on [p, q]: the number cell times 2 is 10")
+Check(ap[2] / 4 = 1.25, "a = APPEND(a, 5) on [p, q]: the number cell divided by 4 is 1.25")
+DIM hit_ap AS BOOLEAN = FALSE
+IF ap[2] = 5 THEN hit_ap = TRUE
+Check(hit_ap, "a = APPEND(a, 5) on [p, q]: IF on the number cell equal to 5 takes the branch")
+Check(STR$(ap[2]) = STR$(5), "a = APPEND(a, 5) on [p, q]: STR$ of the number cell is STR$(5)")
+DIM x_ap = ap[2]
+Check(x_ap = 5, "a = APPEND(a, 5) on [p, q]: an untyped DIM from the number cell holds 5")
+Check(x_ap + 1 = 6, "a = APPEND(a, 5) on [p, q]: an untyped DIM from the number cell plus 1 is 6")
+DIM v_ap AS INTEGER = ap[2]
+Check(v_ap = 5, "a = APPEND(a, 5) on [p, q]: a DIM AS INTEGER from the number cell holds 5")
+Check(ISNUM(ap[2]), "a = APPEND(a, 5) on [p, q]: ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(ap[2]), "a = APPEND(a, 5) on [p, q]: ISSTR of the number cell is FALSE")
+Check(ap[0] + "!" = "p!", "a = APPEND(a, 5) on [p, q]: the first text cell plus ! is p!")
+Check(LEN(ap[0]) = 1, "a = APPEND(a, 5) on [p, q]: LEN of the first text cell is 1")
+Check(ap[0] + ap[1] = "pq", "a = APPEND(a, 5) on [p, q]: the two text cells joined with + are pq")
+DIM t_ap AS STRING = ap[0]
+Check(t_ap = "p", "a = APPEND(a, 5) on [p, q]: a DIM AS STRING from the first text cell holds p")
+Check(ISSTR(ap[0]), "a = APPEND(a, 5) on [p, q]: ISSTR of the first text cell is TRUE")
+Check("[" + JOIN(STR$(ap), ", ") + "]" = "[p, q, 5]", "a = APPEND(a, 5) on [p, q]: the whole array prints as [p, q, 5]")
+Check(LEN(ap) = 3, "a = APPEND(a, 5) on [p, q]: LEN of the array is 3")
+Check(JOIN(ap, "-") = "p-q-5", "a = APPEND(a, 5) on [p, q]: JOIN with - gives p-q-5")
+DIM walk_ap$ = ""
+DIM k_ap AS INTEGER
+FOR k_ap = 0 TO LEN(ap) - 1
+    walk_ap$ = walk_ap$ + STR$(ap[k_ap]) + "|"
+NEXT k_ap
+Check(walk_ap$ = "p|q|5|", "a = APPEND(a, 5) on [p, q]: a FOR loop over the cells reads p, q, 5")
+ap[2] = "back"
+Check(ap[2] + "!" = "back!", "a = APPEND(a, 5) on [p, q]: a text stored back into the cell reads as text: back!")
+Check(ISSTR(ap[2]), "a = APPEND(a, 5) on [p, q]: a text stored back into the cell is ISSTR")
+Check(NOT ISNUM(ap[2]), "a = APPEND(a, 5) on [p, q]: a text stored back into the cell is not ISNUM")
+Check(JOIN(ap, "-") = "p-q-back", "a = APPEND(a, 5) on [p, q]: after the text came back JOIN gives p-q-back")
+
+DIM nest AS ARRAY = [["p", "q"], ["r", "s"]]
+nest[0][1] = 5
+Check(nest[0][1] + 1 = 6, "nested cell g[0][1] = 5: the number cell plus 1 is 6")
+Check(nest[0][1] * 2 = 10, "nested cell g[0][1] = 5: the number cell times 2 is 10")
+Check(ISNUM(nest[0][1]), "nested cell g[0][1] = 5: ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(nest[0][1]), "nested cell g[0][1] = 5: ISSTR of the number cell is FALSE")
+Check(nest[0][0] + "!" = "p!", "nested cell g[0][1] = 5: the text cell beside it plus ! is p!")
+Check(nest[1][1] + "!" = "s!", "nested cell g[0][1] = 5: a text cell of the other row plus ! is s!")
+Check("[" + JOIN(STR$(nest[0]), ", ") + "]" = "[p, 5]", "nested cell g[0][1] = 5: the row prints as [p, 5]")
+
+DIM holder AS MAP = {"k": ["p", "q", "r"]}
+holder{"k"}[1] = 5
+Check(holder{"k"}[1] + 1 = 6, "map field m{k}[1] = 5: the number cell plus 1 is 6")
+Check(ISNUM(holder{"k"}[1]), "map field m{k}[1] = 5: ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(holder{"k"}[1]), "map field m{k}[1] = 5: ISSTR of the number cell is FALSE")
+Check(holder{"k"}[0] + "!" = "p!", "map field m{k}[1] = 5: the first text cell plus ! is p!")
+Check(JOIN(holder{"k"}, "-") = "p-5-r", "map field m{k}[1] = 5: JOIN with - gives p-5-r")
+
+' --- forms of the stored value ---
+DIM vv AS ARRAY = ["p", "q", "r"]
+DIM five AS INTEGER = 5
+vv[2] = five
+Check(STR$(vv[2]) = "5", "the value a variable AS INTEGER: the number cell prints as 5")
+Check(vv[2] + 1 = 6, "the value a variable AS INTEGER: the number cell plus 1 is 6")
+Check(vv[2] * 2 = 10, "the value a variable AS INTEGER: the number cell times 2 is 10")
+Check(vv[2] / 4 = 1.25, "the value a variable AS INTEGER: the number cell divided by 4 is 1.25")
+DIM hit_vv AS BOOLEAN = FALSE
+IF vv[2] = 5 THEN hit_vv = TRUE
+Check(hit_vv, "the value a variable AS INTEGER: IF on the number cell equal to 5 takes the branch")
+Check(STR$(vv[2]) = STR$(5), "the value a variable AS INTEGER: STR$ of the number cell is STR$(5)")
+DIM x_vv = vv[2]
+Check(x_vv = 5, "the value a variable AS INTEGER: an untyped DIM from the number cell holds 5")
+Check(x_vv + 1 = 6, "the value a variable AS INTEGER: an untyped DIM from the number cell plus 1 is 6")
+DIM v_vv AS INTEGER = vv[2]
+Check(v_vv = 5, "the value a variable AS INTEGER: a DIM AS INTEGER from the number cell holds 5")
+Check(ISNUM(vv[2]), "the value a variable AS INTEGER: ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(vv[2]), "the value a variable AS INTEGER: ISSTR of the number cell is FALSE")
+Check(vv[0] + "!" = "p!", "the value a variable AS INTEGER: the first text cell plus ! is p!")
+Check(LEN(vv[0]) = 1, "the value a variable AS INTEGER: LEN of the first text cell is 1")
+Check(vv[0] + vv[1] = "pq", "the value a variable AS INTEGER: the two text cells joined with + are pq")
+DIM t_vv AS STRING = vv[0]
+Check(t_vv = "p", "the value a variable AS INTEGER: a DIM AS STRING from the first text cell holds p")
+Check(ISSTR(vv[0]), "the value a variable AS INTEGER: ISSTR of the first text cell is TRUE")
+Check("[" + JOIN(STR$(vv), ", ") + "]" = "[p, q, 5]", "the value a variable AS INTEGER: the whole array prints as [p, q, 5]")
+Check(LEN(vv) = 3, "the value a variable AS INTEGER: LEN of the array is 3")
+Check(JOIN(vv, "-") = "p-q-5", "the value a variable AS INTEGER: JOIN with - gives p-q-5")
+DIM walk_vv$ = ""
+DIM k_vv AS INTEGER
+FOR k_vv = 0 TO LEN(vv) - 1
+    walk_vv$ = walk_vv$ + STR$(vv[k_vv]) + "|"
+NEXT k_vv
+Check(walk_vv$ = "p|q|5|", "the value a variable AS INTEGER: a FOR loop over the cells reads p, q, 5")
+vv[2] = "back"
+Check(vv[2] + "!" = "back!", "the value a variable AS INTEGER: a text stored back into the cell reads as text: back!")
+Check(ISSTR(vv[2]), "the value a variable AS INTEGER: a text stored back into the cell is ISSTR")
+Check(NOT ISNUM(vv[2]), "the value a variable AS INTEGER: a text stored back into the cell is not ISNUM")
+Check(JOIN(vv, "-") = "p-q-back", "the value a variable AS INTEGER: after the text came back JOIN gives p-q-back")
+
+DIM vx AS ARRAY = ["p", "q", "r"]
+DIM half AS INTEGER = 2
+vx[2] = half * 2 + 1
+Check(STR$(vx[2]) = "5", "the value a calculation half * 2 + 1: the number cell prints as 5")
+Check(vx[2] + 1 = 6, "the value a calculation half * 2 + 1: the number cell plus 1 is 6")
+Check(vx[2] * 2 = 10, "the value a calculation half * 2 + 1: the number cell times 2 is 10")
+Check(vx[2] / 4 = 1.25, "the value a calculation half * 2 + 1: the number cell divided by 4 is 1.25")
+DIM hit_vx AS BOOLEAN = FALSE
+IF vx[2] = 5 THEN hit_vx = TRUE
+Check(hit_vx, "the value a calculation half * 2 + 1: IF on the number cell equal to 5 takes the branch")
+Check(STR$(vx[2]) = STR$(5), "the value a calculation half * 2 + 1: STR$ of the number cell is STR$(5)")
+DIM x_vx = vx[2]
+Check(x_vx = 5, "the value a calculation half * 2 + 1: an untyped DIM from the number cell holds 5")
+Check(x_vx + 1 = 6, "the value a calculation half * 2 + 1: an untyped DIM from the number cell plus 1 is 6")
+DIM v_vx AS INTEGER = vx[2]
+Check(v_vx = 5, "the value a calculation half * 2 + 1: a DIM AS INTEGER from the number cell holds 5")
+Check(ISNUM(vx[2]), "the value a calculation half * 2 + 1: ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(vx[2]), "the value a calculation half * 2 + 1: ISSTR of the number cell is FALSE")
+Check(vx[0] + "!" = "p!", "the value a calculation half * 2 + 1: the first text cell plus ! is p!")
+Check(LEN(vx[0]) = 1, "the value a calculation half * 2 + 1: LEN of the first text cell is 1")
+Check(vx[0] + vx[1] = "pq", "the value a calculation half * 2 + 1: the two text cells joined with + are pq")
+DIM t_vx AS STRING = vx[0]
+Check(t_vx = "p", "the value a calculation half * 2 + 1: a DIM AS STRING from the first text cell holds p")
+Check(ISSTR(vx[0]), "the value a calculation half * 2 + 1: ISSTR of the first text cell is TRUE")
+Check("[" + JOIN(STR$(vx), ", ") + "]" = "[p, q, 5]", "the value a calculation half * 2 + 1: the whole array prints as [p, q, 5]")
+Check(LEN(vx) = 3, "the value a calculation half * 2 + 1: LEN of the array is 3")
+Check(JOIN(vx, "-") = "p-q-5", "the value a calculation half * 2 + 1: JOIN with - gives p-q-5")
+DIM walk_vx$ = ""
+DIM k_vx AS INTEGER
+FOR k_vx = 0 TO LEN(vx) - 1
+    walk_vx$ = walk_vx$ + STR$(vx[k_vx]) + "|"
+NEXT k_vx
+Check(walk_vx$ = "p|q|5|", "the value a calculation half * 2 + 1: a FOR loop over the cells reads p, q, 5")
+vx[2] = "back"
+Check(vx[2] + "!" = "back!", "the value a calculation half * 2 + 1: a text stored back into the cell reads as text: back!")
+Check(ISSTR(vx[2]), "the value a calculation half * 2 + 1: a text stored back into the cell is ISSTR")
+Check(NOT ISNUM(vx[2]), "the value a calculation half * 2 + 1: a text stored back into the cell is not ISNUM")
+Check(JOIN(vx, "-") = "p-q-back", "the value a calculation half * 2 + 1: after the text came back JOIN gives p-q-back")
+
+DIM vf AS ARRAY = ["p", "q", "r"]
+vf[2] = FiveOf()
+Check(STR$(vf[2]) = "5", "the value the answer of a FUNC: the number cell prints as 5")
+Check(vf[2] + 1 = 6, "the value the answer of a FUNC: the number cell plus 1 is 6")
+Check(vf[2] * 2 = 10, "the value the answer of a FUNC: the number cell times 2 is 10")
+Check(vf[2] / 4 = 1.25, "the value the answer of a FUNC: the number cell divided by 4 is 1.25")
+DIM hit_vf AS BOOLEAN = FALSE
+IF vf[2] = 5 THEN hit_vf = TRUE
+Check(hit_vf, "the value the answer of a FUNC: IF on the number cell equal to 5 takes the branch")
+Check(STR$(vf[2]) = STR$(5), "the value the answer of a FUNC: STR$ of the number cell is STR$(5)")
+DIM x_vf = vf[2]
+Check(x_vf = 5, "the value the answer of a FUNC: an untyped DIM from the number cell holds 5")
+Check(x_vf + 1 = 6, "the value the answer of a FUNC: an untyped DIM from the number cell plus 1 is 6")
+DIM v_vf AS INTEGER = vf[2]
+Check(v_vf = 5, "the value the answer of a FUNC: a DIM AS INTEGER from the number cell holds 5")
+Check(ISNUM(vf[2]), "the value the answer of a FUNC: ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(vf[2]), "the value the answer of a FUNC: ISSTR of the number cell is FALSE")
+Check(vf[0] + "!" = "p!", "the value the answer of a FUNC: the first text cell plus ! is p!")
+Check(LEN(vf[0]) = 1, "the value the answer of a FUNC: LEN of the first text cell is 1")
+Check(vf[0] + vf[1] = "pq", "the value the answer of a FUNC: the two text cells joined with + are pq")
+DIM t_vf AS STRING = vf[0]
+Check(t_vf = "p", "the value the answer of a FUNC: a DIM AS STRING from the first text cell holds p")
+Check(ISSTR(vf[0]), "the value the answer of a FUNC: ISSTR of the first text cell is TRUE")
+Check("[" + JOIN(STR$(vf), ", ") + "]" = "[p, q, 5]", "the value the answer of a FUNC: the whole array prints as [p, q, 5]")
+Check(LEN(vf) = 3, "the value the answer of a FUNC: LEN of the array is 3")
+Check(JOIN(vf, "-") = "p-q-5", "the value the answer of a FUNC: JOIN with - gives p-q-5")
+DIM walk_vf$ = ""
+DIM k_vf AS INTEGER
+FOR k_vf = 0 TO LEN(vf) - 1
+    walk_vf$ = walk_vf$ + STR$(vf[k_vf]) + "|"
+NEXT k_vf
+Check(walk_vf$ = "p|q|5|", "the value the answer of a FUNC: a FOR loop over the cells reads p, q, 5")
+vf[2] = "back"
+Check(vf[2] + "!" = "back!", "the value the answer of a FUNC: a text stored back into the cell reads as text: back!")
+Check(ISSTR(vf[2]), "the value the answer of a FUNC: a text stored back into the cell is ISSTR")
+Check(NOT ISNUM(vf[2]), "the value the answer of a FUNC: a text stored back into the cell is not ISNUM")
+Check(JOIN(vf, "-") = "p-q-back", "the value the answer of a FUNC: after the text came back JOIN gives p-q-back")
+
+DIM vc AS ARRAY = ["p", "q", "r"]
+DIM source AS ARRAY = [4, 5, 6]
+vc[2] = source[1]
+Check(STR$(vc[2]) = "5", "the value a cell of a number array: the number cell prints as 5")
+Check(vc[2] + 1 = 6, "the value a cell of a number array: the number cell plus 1 is 6")
+Check(vc[2] * 2 = 10, "the value a cell of a number array: the number cell times 2 is 10")
+Check(vc[2] / 4 = 1.25, "the value a cell of a number array: the number cell divided by 4 is 1.25")
+DIM hit_vc AS BOOLEAN = FALSE
+IF vc[2] = 5 THEN hit_vc = TRUE
+Check(hit_vc, "the value a cell of a number array: IF on the number cell equal to 5 takes the branch")
+Check(STR$(vc[2]) = STR$(5), "the value a cell of a number array: STR$ of the number cell is STR$(5)")
+DIM x_vc = vc[2]
+Check(x_vc = 5, "the value a cell of a number array: an untyped DIM from the number cell holds 5")
+Check(x_vc + 1 = 6, "the value a cell of a number array: an untyped DIM from the number cell plus 1 is 6")
+DIM v_vc AS INTEGER = vc[2]
+Check(v_vc = 5, "the value a cell of a number array: a DIM AS INTEGER from the number cell holds 5")
+Check(ISNUM(vc[2]), "the value a cell of a number array: ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(vc[2]), "the value a cell of a number array: ISSTR of the number cell is FALSE")
+Check(vc[0] + "!" = "p!", "the value a cell of a number array: the first text cell plus ! is p!")
+Check(LEN(vc[0]) = 1, "the value a cell of a number array: LEN of the first text cell is 1")
+Check(vc[0] + vc[1] = "pq", "the value a cell of a number array: the two text cells joined with + are pq")
+DIM t_vc AS STRING = vc[0]
+Check(t_vc = "p", "the value a cell of a number array: a DIM AS STRING from the first text cell holds p")
+Check(ISSTR(vc[0]), "the value a cell of a number array: ISSTR of the first text cell is TRUE")
+Check("[" + JOIN(STR$(vc), ", ") + "]" = "[p, q, 5]", "the value a cell of a number array: the whole array prints as [p, q, 5]")
+Check(LEN(vc) = 3, "the value a cell of a number array: LEN of the array is 3")
+Check(JOIN(vc, "-") = "p-q-5", "the value a cell of a number array: JOIN with - gives p-q-5")
+DIM walk_vc$ = ""
+DIM k_vc AS INTEGER
+FOR k_vc = 0 TO LEN(vc) - 1
+    walk_vc$ = walk_vc$ + STR$(vc[k_vc]) + "|"
+NEXT k_vc
+Check(walk_vc$ = "p|q|5|", "the value a cell of a number array: a FOR loop over the cells reads p, q, 5")
+vc[2] = "back"
+Check(vc[2] + "!" = "back!", "the value a cell of a number array: a text stored back into the cell reads as text: back!")
+Check(ISSTR(vc[2]), "the value a cell of a number array: a text stored back into the cell is ISSTR")
+Check(NOT ISNUM(vc[2]), "the value a cell of a number array: a text stored back into the cell is not ISNUM")
+Check(JOIN(vc, "-") = "p-q-back", "the value a cell of a number array: after the text came back JOIN gives p-q-back")
+
+DIM vm AS ARRAY = ["p", "q", "r"]
+DIM conf AS MAP = {"n": 5}
+vm[2] = conf{"n"}
+Check(STR$(vm[2]) = "5", "the value a field of a map: the number cell prints as 5")
+Check(vm[2] + 1 = 6, "the value a field of a map: the number cell plus 1 is 6")
+Check(vm[2] * 2 = 10, "the value a field of a map: the number cell times 2 is 10")
+Check(vm[2] / 4 = 1.25, "the value a field of a map: the number cell divided by 4 is 1.25")
+DIM hit_vm AS BOOLEAN = FALSE
+IF vm[2] = 5 THEN hit_vm = TRUE
+Check(hit_vm, "the value a field of a map: IF on the number cell equal to 5 takes the branch")
+Check(STR$(vm[2]) = STR$(5), "the value a field of a map: STR$ of the number cell is STR$(5)")
+DIM x_vm = vm[2]
+Check(x_vm = 5, "the value a field of a map: an untyped DIM from the number cell holds 5")
+Check(x_vm + 1 = 6, "the value a field of a map: an untyped DIM from the number cell plus 1 is 6")
+DIM v_vm AS INTEGER = vm[2]
+Check(v_vm = 5, "the value a field of a map: a DIM AS INTEGER from the number cell holds 5")
+Check(ISNUM(vm[2]), "the value a field of a map: ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(vm[2]), "the value a field of a map: ISSTR of the number cell is FALSE")
+Check(vm[0] + "!" = "p!", "the value a field of a map: the first text cell plus ! is p!")
+Check(LEN(vm[0]) = 1, "the value a field of a map: LEN of the first text cell is 1")
+Check(vm[0] + vm[1] = "pq", "the value a field of a map: the two text cells joined with + are pq")
+DIM t_vm AS STRING = vm[0]
+Check(t_vm = "p", "the value a field of a map: a DIM AS STRING from the first text cell holds p")
+Check(ISSTR(vm[0]), "the value a field of a map: ISSTR of the first text cell is TRUE")
+Check("[" + JOIN(STR$(vm), ", ") + "]" = "[p, q, 5]", "the value a field of a map: the whole array prints as [p, q, 5]")
+Check(LEN(vm) = 3, "the value a field of a map: LEN of the array is 3")
+Check(JOIN(vm, "-") = "p-q-5", "the value a field of a map: JOIN with - gives p-q-5")
+DIM walk_vm$ = ""
+DIM k_vm AS INTEGER
+FOR k_vm = 0 TO LEN(vm) - 1
+    walk_vm$ = walk_vm$ + STR$(vm[k_vm]) + "|"
+NEXT k_vm
+Check(walk_vm$ = "p|q|5|", "the value a field of a map: a FOR loop over the cells reads p, q, 5")
+vm[2] = "back"
+Check(vm[2] + "!" = "back!", "the value a field of a map: a text stored back into the cell reads as text: back!")
+Check(ISSTR(vm[2]), "the value a field of a map: a text stored back into the cell is ISSTR")
+Check(NOT ISNUM(vm[2]), "the value a field of a map: a text stored back into the cell is not ISNUM")
+Check(JOIN(vm, "-") = "p-q-back", "the value a field of a map: after the text came back JOIN gives p-q-back")
+
+DIM vi AS ARRAY = ["p", "q", "r"]
+DIM at AS INTEGER = 2
+vi[at] = 5
+Check(STR$(vi[2]) = "5", "the index a variable: the number cell prints as 5")
+Check(vi[2] + 1 = 6, "the index a variable: the number cell plus 1 is 6")
+Check(vi[2] * 2 = 10, "the index a variable: the number cell times 2 is 10")
+Check(vi[2] / 4 = 1.25, "the index a variable: the number cell divided by 4 is 1.25")
+DIM hit_vi AS BOOLEAN = FALSE
+IF vi[2] = 5 THEN hit_vi = TRUE
+Check(hit_vi, "the index a variable: IF on the number cell equal to 5 takes the branch")
+Check(STR$(vi[2]) = STR$(5), "the index a variable: STR$ of the number cell is STR$(5)")
+DIM x_vi = vi[2]
+Check(x_vi = 5, "the index a variable: an untyped DIM from the number cell holds 5")
+Check(x_vi + 1 = 6, "the index a variable: an untyped DIM from the number cell plus 1 is 6")
+DIM v_vi AS INTEGER = vi[2]
+Check(v_vi = 5, "the index a variable: a DIM AS INTEGER from the number cell holds 5")
+Check(ISNUM(vi[2]), "the index a variable: ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(vi[2]), "the index a variable: ISSTR of the number cell is FALSE")
+Check(vi[0] + "!" = "p!", "the index a variable: the first text cell plus ! is p!")
+Check(LEN(vi[0]) = 1, "the index a variable: LEN of the first text cell is 1")
+Check(vi[0] + vi[1] = "pq", "the index a variable: the two text cells joined with + are pq")
+DIM t_vi AS STRING = vi[0]
+Check(t_vi = "p", "the index a variable: a DIM AS STRING from the first text cell holds p")
+Check(ISSTR(vi[0]), "the index a variable: ISSTR of the first text cell is TRUE")
+Check("[" + JOIN(STR$(vi), ", ") + "]" = "[p, q, 5]", "the index a variable: the whole array prints as [p, q, 5]")
+Check(LEN(vi) = 3, "the index a variable: LEN of the array is 3")
+Check(JOIN(vi, "-") = "p-q-5", "the index a variable: JOIN with - gives p-q-5")
+DIM walk_vi$ = ""
+DIM k_vi AS INTEGER
+FOR k_vi = 0 TO LEN(vi) - 1
+    walk_vi$ = walk_vi$ + STR$(vi[k_vi]) + "|"
+NEXT k_vi
+Check(walk_vi$ = "p|q|5|", "the index a variable: a FOR loop over the cells reads p, q, 5")
+vi[2] = "back"
+Check(vi[2] + "!" = "back!", "the index a variable: a text stored back into the cell reads as text: back!")
+Check(ISSTR(vi[2]), "the index a variable: a text stored back into the cell is ISSTR")
+Check(NOT ISNUM(vi[2]), "the index a variable: a text stored back into the cell is not ISNUM")
+Check(JOIN(vi, "-") = "p-q-back", "the index a variable: after the text came back JOIN gives p-q-back")
+
+DIM ve AS ARRAY = ["p", "q", "r"]
+DIM base AS INTEGER = 1
+ve[base + 1] = 5
+Check(STR$(ve[2]) = "5", "the index an expression: the number cell prints as 5")
+Check(ve[2] + 1 = 6, "the index an expression: the number cell plus 1 is 6")
+Check(ve[2] * 2 = 10, "the index an expression: the number cell times 2 is 10")
+Check(ve[2] / 4 = 1.25, "the index an expression: the number cell divided by 4 is 1.25")
+DIM hit_ve AS BOOLEAN = FALSE
+IF ve[2] = 5 THEN hit_ve = TRUE
+Check(hit_ve, "the index an expression: IF on the number cell equal to 5 takes the branch")
+Check(STR$(ve[2]) = STR$(5), "the index an expression: STR$ of the number cell is STR$(5)")
+DIM x_ve = ve[2]
+Check(x_ve = 5, "the index an expression: an untyped DIM from the number cell holds 5")
+Check(x_ve + 1 = 6, "the index an expression: an untyped DIM from the number cell plus 1 is 6")
+DIM v_ve AS INTEGER = ve[2]
+Check(v_ve = 5, "the index an expression: a DIM AS INTEGER from the number cell holds 5")
+Check(ISNUM(ve[2]), "the index an expression: ISNUM of the number cell is TRUE")
+Check(NOT ISSTR(ve[2]), "the index an expression: ISSTR of the number cell is FALSE")
+Check(ve[0] + "!" = "p!", "the index an expression: the first text cell plus ! is p!")
+Check(LEN(ve[0]) = 1, "the index an expression: LEN of the first text cell is 1")
+Check(ve[0] + ve[1] = "pq", "the index an expression: the two text cells joined with + are pq")
+DIM t_ve AS STRING = ve[0]
+Check(t_ve = "p", "the index an expression: a DIM AS STRING from the first text cell holds p")
+Check(ISSTR(ve[0]), "the index an expression: ISSTR of the first text cell is TRUE")
+Check("[" + JOIN(STR$(ve), ", ") + "]" = "[p, q, 5]", "the index an expression: the whole array prints as [p, q, 5]")
+Check(LEN(ve) = 3, "the index an expression: LEN of the array is 3")
+Check(JOIN(ve, "-") = "p-q-5", "the index an expression: JOIN with - gives p-q-5")
+DIM walk_ve$ = ""
+DIM k_ve AS INTEGER
+FOR k_ve = 0 TO LEN(ve) - 1
+    walk_ve$ = walk_ve$ + STR$(ve[k_ve]) + "|"
+NEXT k_ve
+Check(walk_ve$ = "p|q|5|", "the index an expression: a FOR loop over the cells reads p, q, 5")
+ve[2] = "back"
+Check(ve[2] + "!" = "back!", "the index an expression: a text stored back into the cell reads as text: back!")
+Check(ISSTR(ve[2]), "the index an expression: a text stored back into the cell is ISSTR")
+Check(NOT ISNUM(ve[2]), "the index an expression: a text stored back into the cell is not ISNUM")
+Check(JOIN(ve, "-") = "p-q-back", "the index an expression: after the text came back JOIN gives p-q-back")
+
+DIM fl2 AS ARRAY = ["p", "q", "r"]
+fl2[1] = 2.5
+Check(STR$(fl2[1]) = "2.5", "a float literal 2.5: the cell prints as 2.5")
+Check(fl2[1] + 1 = 3.5, "a float literal 2.5: the cell plus 1 is 3.5")
+Check(fl2[1] * 2 = 5, "a float literal 2.5: the cell times 2 is 5")
+Check(fl2[1] / 4 = 0.625, "a float literal 2.5: the cell divided by 4 is 0.625")
+DIM flHit AS BOOLEAN = FALSE
+IF fl2[1] = 2.5 THEN flHit = TRUE
+Check(flHit, "a float literal 2.5: IF on the cell equal to 2.5 takes the branch")
+DIM flCopy = fl2[1]
+Check(flCopy = 2.5, "a float literal 2.5: an untyped DIM from the cell holds 2.5")
+DIM flDouble AS DOUBLE = fl2[1]
+Check(flDouble = 2.5, "a float literal 2.5: a DIM AS DOUBLE from the cell holds 2.5")
+Check(ISNUM(fl2[1]), "a float literal 2.5: ISNUM of the cell is TRUE")
+Check(NOT ISSTR(fl2[1]), "a float literal 2.5: ISSTR of the cell is FALSE")
+Check(fl2[0] + fl2[2] = "pr", "a float literal 2.5: the text cells joined with + are pr")
+Check("[" + JOIN(STR$(fl2), ", ") + "]" = "[p, 2.5, r]", "a float literal 2.5: the whole array prints as [p, 2.5, r]")
+Check(JOIN(fl2, "-") = "p-2.5-r", "a float literal 2.5: JOIN with - gives p-2.5-r")
+
+DIM tr AS ARRAY = ["p", "q", "r"]
+tr[0] = TRUE
+Check(STR$(tr[0]) = "TRUE", "TRUE stored: the cell prints as TRUE")
+DIM trHit AS BOOLEAN = FALSE
+IF tr[0] THEN trHit = TRUE
+Check(trHit, "TRUE stored: IF on the cell takes the branch")
+Check(NOT ISSTR(tr[0]), "TRUE stored: ISSTR of the cell is FALSE")
+Check(tr[1] + tr[2] = "qr", "TRUE stored: the text cells joined with + are qr")
+Check("[" + JOIN(STR$(tr), ", ") + "]" = "[TRUE, q, r]", "TRUE stored: the whole array prints as [TRUE, q, r]")
+tr[0] = "back"
+Check(tr[0] + "!" = "back!", "TRUE stored, then a text: the cell reads as text back!")
+
+' the index a loop variable, the value a calculation
+DIM lv AS ARRAY = ["p", "q", "r"]
+DIM i AS INTEGER
+FOR i = 1 TO 2
+    lv[i] = i * 10
+NEXT i
+Check(lv[1] + 1 = 11, "a[i] = i * 10 in a loop: cell 1 plus 1 is 11")
+Check(lv[2] + 1 = 21, "a[i] = i * 10 in a loop: cell 2 plus 1 is 21")
+Check(lv[1] + lv[2] = 30, "a[i] = i * 10 in a loop: cells 1 and 2 sum to 30")
+Check(ISNUM(lv[2]), "a[i] = i * 10 in a loop: ISNUM of the last cell is TRUE")
+Check(lv[0] + "!" = "p!", "a[i] = i * 10 in a loop: the text cell plus ! is p!")
+Check("[" + JOIN(STR$(lv), ", ") + "]" = "[p, 10, 20]", "a[i] = i * 10 in a loop: the whole array prints as [p, 10, 20]")
+Check(JOIN(lv, "-") = "p-10-20", "a[i] = i * 10 in a loop: JOIN with - gives p-10-20")
+
+' --- the read stands above the store and runs after it ---
+DIM rb AS ARRAY = ["p", "q", "r"]
+DIM readBack AS INTEGER = 0
+DIM sawNumber AS BOOLEAN = FALSE
+DIM round AS INTEGER
+FOR round = 0 TO 1
+    IF round = 1 THEN
+        readBack = rb[2] + 1
+        sawNumber = ISNUM(rb[2])
+    ENDIF
+    rb[2] = 5
+NEXT round
+Check(readBack = 6, "a read in a loop body above the store: the number cell plus 1 is 6")
+Check(sawNumber, "a read in a loop body above the store: ISNUM of the number cell is TRUE")
+Check(rb[0] + "!" = "p!", "a read in a loop body above the store: the text cell plus ! is p!")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

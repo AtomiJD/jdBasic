@@ -1806,6 +1806,65 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         }
         return found == 1 ? method : nullptr;
     };
+    // A name one cell of which is handed a value that may not be a text, in
+    // the main program or in a FUNC, SUB or method, reads per cell even when
+    // the rest of its cells are texts. An argument handed to a parameter
+    // that is written so counts as written too.
+    {
+        std::function<void(const Stmt&)> find_number_cells = [&](const Stmt& s) {
+            if (s.kind == StmtKind::INDEX_ASSIGN && s.index_chain.size() == 1 &&
+                !s.var_name.empty() && s.var_name.back() != '$' && s.expr &&
+                !is_str_expr(*s.expr))
+                number_cell_vars.insert(s.var_name);
+            for (auto& b : s.body) if (b) find_number_cells(*b);
+            for (auto& br : s.branches) for (auto& b : br.body) if (b) find_number_cells(*b);
+            for (auto& c : s.catch_body()) if (c) find_number_cells(*c);
+            for (auto& f : s.finally_body()) if (f) find_number_cells(*f);
+        };
+        for (auto& stmt : program) if (stmt) find_number_cells(*stmt);
+        bool grew = true;
+        std::function<void(const Expr*)> scan_calls = [&](const Expr* e) {
+            if (!e) return;
+            if (e->kind == ExprKind::CALL) {
+                const Stmt* callee = nullptr;
+                size_t skip = 0;
+                auto fit = decls.find(e->func_name);
+                if (fit != decls.end()) callee = fit->second.stmt;
+                else if ((callee = called_method_of(*e))) skip = 1;
+                if (callee) {
+                    auto& ps = callee->params();
+                    for (size_t i = 0; i < e->args.size() && i + skip < ps.size(); ++i)
+                        if (e->args[i] && e->args[i]->kind == ExprKind::VARIABLE &&
+                            number_cell_vars.count(ps[i + skip].name) &&
+                            number_cell_vars.insert(e->args[i]->str_val).second)
+                            grew = true;
+                }
+            }
+            for (auto& a2 : e->args) scan_calls(a2.get());
+            scan_calls(e->left.get());
+            scan_calls(e->right.get());
+        };
+        std::function<void(const Stmt&)> walk_calls = [&](const Stmt& st) {
+            scan_calls(st.expr.get());
+            scan_calls(st.loop_cond.get());
+            scan_calls(st.end_expr.get());
+            scan_calls(st.step_expr.get());
+            for (auto& pe : st.print_exprs) scan_calls(pe.get());
+            for (auto& ie : st.index_chain) scan_calls(ie.get());
+            for (auto& b : st.body) if (b) walk_calls(*b);
+            for (auto& br : st.branches) {
+                scan_calls(br.condition.get());
+                for (auto& cl : br.case_labels) { scan_calls(cl.first.get()); scan_calls(cl.second.get()); }
+                for (auto& b : br.body) if (b) walk_calls(*b);
+            }
+            for (auto& c : st.catch_body()) if (c) walk_calls(*c);
+            for (auto& f : st.finally_body()) if (f) walk_calls(*f);
+        };
+        while (grew) {
+            grew = false;
+            for (auto& st : program) if (st) walk_calls(*st);
+        }
+    }
     // The kind a call-site argument certainly has, or 0 when only the
     // running program knows it.
     auto arg_seen_kind = [&](const Expr& a) -> int {
@@ -3029,7 +3088,8 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         // Recognise expressions that produce a string-array.
         std::function<bool(const Expr&)> is_str_arr_expr = [&](const Expr& e) -> bool {
             if (e.kind == ExprKind::VARIABLE)
-                return local_str_arr.count(e.str_val) != 0 && !local_mixed_arr.count(e.str_val);
+                return local_str_arr.count(e.str_val) != 0 && !local_mixed_arr.count(e.str_val) &&
+                       !number_cell_vars.count(e.str_val);
             if (e.kind == ExprKind::ARRAY_LITERAL) {
                 bool any = false;
                 for (auto& a : e.args) {
@@ -4885,7 +4945,7 @@ LLVMCodegen::StaticType LLVMCodegen::infer_expr_type(const Expr& e) const {
             // A one-level index into a string array is a string.
             if (e.left->kind == ExprKind::VARIABLE &&
                 ((!e.left->str_val.empty() && e.left->str_val.back() == '$') ||
-                 string_array_vars.count(e.left->str_val)))
+                 text_cells_only(e.left->str_val)))
                 return make(K::STRING);
             return make(K::UNKNOWN);
         }
@@ -8422,7 +8482,7 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
             auto yields_strings = [&](const Expr* e) -> bool {
                 if (!e) return false;
                 if (e->kind == ExprKind::VARIABLE)
-                    return string_array_vars.count(e->str_val) != 0;
+                    return text_cells_only(e->str_val);
                 if (e->kind == ExprKind::ARRAY_LITERAL) {
                     bool any = false;
                     for (auto& el : e->args) {
@@ -8460,7 +8520,8 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
                 if (!a) continue;
                 if (a->kind == ExprKind::VARIABLE &&
                     (mixed_array_vars.count(a->str_val) || array_array_vars.count(a->str_val) ||
-                     vm_array_vars.count(a->str_val) || map_array_vars.count(a->str_val))) {
+                     vm_array_vars.count(a->str_val) || map_array_vars.count(a->str_val) ||
+                     (string_array_vars.count(a->str_val) && !text_cells_only(a->str_val)))) {
                     mixed_array_vars.insert(stmt.var_name);
                     break;
                 }
@@ -8500,7 +8561,7 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
             auto is_string_arr_expr = [&](const Expr* e) -> bool {
                 if (!e) return false;
                 if (e->kind == ExprKind::VARIABLE)
-                    return string_array_vars.count(e->str_val) != 0;
+                    return text_cells_only(e->str_val);
                 if (e->kind == ExprKind::ARRAY_LITERAL) {
                     bool any = false;
                     for (auto& a : e->args) {
@@ -8522,9 +8583,16 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
             bool a0_strarr = is_string_arr_expr(stmt.expr->args[0].get());
             bool a1_str = is_string_arr_expr(stmt.expr->args[1].get()) ||
                           is_string_scalar_expr(stmt.expr->args[1].get());
-            bool a1_num_lit = stmt.expr->args[1] &&
-                (stmt.expr->args[1]->kind == ExprKind::LITERAL_INT ||
-                 stmt.expr->args[1]->kind == ExprKind::LITERAL_FLOAT);
+            StaticType::Kind a1_kind = stmt.expr->args[1] && !a1_str
+                ? infer_expr_type(*stmt.expr->args[1]).kind : StaticType::Kind::UNKNOWN;
+            bool a1_num_lit = a1_kind == StaticType::Kind::INTEGER ||
+                              a1_kind == StaticType::Kind::NUMBER ||
+                              a1_kind == StaticType::Kind::BOOLEAN;
+            if (!a1_num_lit && !a1_str && stmt.expr->args[1]->kind == ExprKind::VARIABLE) {
+                VarInfo* a1v = lookup_var(stmt.expr->args[1]->str_val);
+                a1_num_lit = a1v && (a1v->tag == JD_TAG_F64 || a1v->tag == JD_TAG_I64 ||
+                                     a1v->tag == JD_TAG_BOOL);
+            }
             if (a0_strarr && a1_num_lit) {
                 // string array + numeric scalar → mixed array; arr[i] reads
                 // per-cell so the numeric tail isn't decoded as a string ptr.
@@ -9578,7 +9646,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             auto yields_strings = [&](const Expr* e) -> bool {
                 if (!e) return false;
                 if (e->kind == ExprKind::VARIABLE)
-                    return string_array_vars.count(e->str_val) != 0;
+                    return text_cells_only(e->str_val);
                 if (e->kind == ExprKind::ARRAY_LITERAL) {
                     bool any = false;
                     for (auto& el : e->args) {
@@ -9616,7 +9684,8 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                 if (!a) continue;
                 if (a->kind == ExprKind::VARIABLE &&
                     (mixed_array_vars.count(a->str_val) || array_array_vars.count(a->str_val) ||
-                     vm_array_vars.count(a->str_val) || map_array_vars.count(a->str_val))) {
+                     vm_array_vars.count(a->str_val) || map_array_vars.count(a->str_val) ||
+                     (string_array_vars.count(a->str_val) && !text_cells_only(a->str_val)))) {
                     mixed_array_vars.insert(stmt.var_name);
                     break;
                 }
@@ -9652,7 +9721,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             auto is_string_arr_expr = [&](const Expr* e) -> bool {
                 if (!e) return false;
                 if (e->kind == ExprKind::VARIABLE)
-                    return string_array_vars.count(e->str_val) != 0;
+                    return text_cells_only(e->str_val);
                 if (e->kind == ExprKind::ARRAY_LITERAL) {
                     bool any = false;
                     for (auto& a : e->args) {
@@ -9674,9 +9743,16 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             bool a0_strarr = is_string_arr_expr(stmt.expr->args[0].get());
             bool a1_str = is_string_arr_expr(stmt.expr->args[1].get()) ||
                           is_string_scalar_expr(stmt.expr->args[1].get());
-            bool a1_num_lit = stmt.expr->args[1] &&
-                (stmt.expr->args[1]->kind == ExprKind::LITERAL_INT ||
-                 stmt.expr->args[1]->kind == ExprKind::LITERAL_FLOAT);
+            StaticType::Kind a1_kind = stmt.expr->args[1] && !a1_str
+                ? infer_expr_type(*stmt.expr->args[1]).kind : StaticType::Kind::UNKNOWN;
+            bool a1_num_lit = a1_kind == StaticType::Kind::INTEGER ||
+                              a1_kind == StaticType::Kind::NUMBER ||
+                              a1_kind == StaticType::Kind::BOOLEAN;
+            if (!a1_num_lit && !a1_str && stmt.expr->args[1]->kind == ExprKind::VARIABLE) {
+                VarInfo* a1v = lookup_var(stmt.expr->args[1]->str_val);
+                a1_num_lit = a1v && (a1v->tag == JD_TAG_F64 || a1v->tag == JD_TAG_I64 ||
+                                     a1v->tag == JD_TAG_BOOL);
+            }
             if (a0_strarr && a1_num_lit) {
                 // string array + numeric scalar → mixed array; arr[i] reads
                 // per-cell so the numeric tail isn't decoded as a string ptr.
@@ -14336,7 +14412,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             // recovered via __arr_get_tagged, returned as RUNTIME so the
             // caller dispatches per element.
             if (expr.left && expr.left->kind == ExprKind::VARIABLE &&
-                mixed_array_vars.count(expr.left->str_val)) {
+                (mixed_array_vars.count(expr.left->str_val) ||
+                 (string_array_vars.count(expr.left->str_val) &&
+                  !text_cells_only(expr.left->str_val)))) {
                 auto& gtg = runtime_funcs["__arr_get_tagged"];
                 LLVMValueRef out_tag = scratch_alloca(i32_type, "mix_gt_tag");
                 LLVMValueRef getargs[] = { arr_ptr, idx, out_tag };
@@ -15577,7 +15655,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
             if (cmp_op >= 0 && rhs.tag == JD_TAG_STR) {
                 // 256: the compiler knows every cell is text.
                 bool all_text = expr.left && expr.left->kind == ExprKind::VARIABLE &&
-                                string_array_vars.count(expr.left->str_val);
+                                text_cells_only(expr.left->str_val);
                 auto& fn = runtime_funcs["__arr_cmp_scalar_str"];
                 LLVMValueRef args[] = { lhs.val, rhs.val,
                                         LLVMConstInt(i32_type, cmp_op | (all_text ? 256 : 0), 0) };
@@ -15601,7 +15679,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
             cmp_op = mirror_cmp_op(cmp_op);
             if (cmp_op >= 0 && lhs.tag == JD_TAG_STR) {
                 bool all_text = expr.right && expr.right->kind == ExprKind::VARIABLE &&
-                                string_array_vars.count(expr.right->str_val);
+                                text_cells_only(expr.right->str_val);
                 auto& fn = runtime_funcs["__arr_cmp_scalar_str"];
                 LLVMValueRef args[] = { rhs.val, lhs.val,
                                         LLVMConstInt(i32_type, cmp_op | (all_text ? 256 : 0), 0) };
@@ -16729,7 +16807,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
     // a string array; otherwise fall through to the generic dispatch.
     if (name == "UNIQUE" && expr.args.size() == 1 && expr.args[0] &&
         expr.args[0]->kind == ExprKind::VARIABLE &&
-        string_array_vars.count(expr.args[0]->str_val)) {
+        text_cells_only(expr.args[0]->str_val)) {
         TypedValue a = codegen_expr(*expr.args[0]);
         auto& fn = runtime_funcs["__unique_str"];
         LLVMValueRef args[] = { a.val };
@@ -18047,7 +18125,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         if (a.kind == ExprKind::VARIABLE) {
             const std::string& n = a.str_val;
             VarInfo* vi = lookup_var(n);
-            if (vi && vi->tag == JD_TAG_ARR && string_array_vars.count(n)) return JD_TAG_STR;
+            if (vi && vi->tag == JD_TAG_ARR && text_cells_only(n)) return JD_TAG_STR;
             return JD_TAG_RUNTIME;
         }
         return JD_TAG_RUNTIME;
@@ -18610,7 +18688,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             if (!pushing_str && expr.args[1]->kind == ExprKind::INDEX &&
                 expr.args[1]->left &&
                 expr.args[1]->left->kind == ExprKind::VARIABLE &&
-                string_array_vars.count(expr.args[1]->left->str_val))
+                text_cells_only(expr.args[1]->left->str_val))
                 pushing_str = true;
             // A string array pushed whole is a nested row, not a string.
             if (!pushing_str && expr.args[1]->kind == ExprKind::VARIABLE &&
