@@ -2069,6 +2069,8 @@ compiled program bakes the modules it imports into the executable.
 
 A **variable** of that name is accepted, by both backends, and a call to the builtin still reaches the builtin. It is still worth avoiding: `DIM cd = ZEROS(3, 3)` then `cd[1][2] = 7` has `CD` swallow the line, and the error names the index rather than the name. `jdBasic --lint` lists every variable, parameter and loop variable whose name a builtin already carries.
 
+**Argument count of a builtin:** an argument shown without square brackets is required. A call with fewer raises, when it is reached, `ATAN2: expected at least 2 argument(s), got 1`, and one with more raises `ATAN2: expected at most 2 argument(s), got 3`; both backends raise the same text, `TRY` catches it and `ERRMSG$` holds it. Optional arguments may be left out: `ROUND(2.567)` is `3`, `MID$("hello", 1)` is `ello`.
+
 **Declared return type:** `FUNC name(...) AS INTEGER` (or `BYTE`, `INT16`, `INT32`, `INT64`, `BOOLEAN`) converts what `RETURN` hands back to that type, as `DIM x AS INTEGER = value` does: `RETURN 2.7` from an `AS INTEGER` function answers `2`. Arrays, maps, strings and `NONE` pass through unchanged.
 
 **Without a declared return type under `-c`:** an undeclared numeric parameter is a double, so a function built from it answers a double and `TYPEOF` says `FLOAT64` where the interpreter, which reads the value it actually holds, says `INT64`. Every value is the same either way, down to a 16-digit integer, and `\`, `MOD`, `PRINT` and `STR$` all agree. Declare the function `AS INTEGER` when a caller branches on `TYPEOF`.

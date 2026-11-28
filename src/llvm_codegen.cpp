@@ -16639,6 +16639,39 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
     // taken for the base of that step and rejected as a scalar.
     ScopedPtrResult _args_no_ptr(this, false);
 
+    // A builtin called with fewer arguments than the VM requires raises the
+    // VM's error when the call is reached, after its arguments are evaluated.
+    if (!user_functions.count(name)) {
+        std::string up = name;
+        for (auto& c : up) c = (char)toupper((unsigned char)c);
+        auto mit = known_native_min.find(up);
+        if (mit != known_native_min.end() && (int)expr.args.size() < mit->second) {
+            for (const auto& a : expr.args)
+                if (a) codegen_expr(*a);
+            std::string msg = up + ": expected at least " + std::to_string(mit->second) +
+                " argument(s), got " + std::to_string(expr.args.size());
+            LLVMValueRef msg_str = LLVMBuildGlobalStringPtr(builder, msg.c_str(), ".arity_err");
+            auto& es = runtime_funcs["__err_set"];
+            LLVMValueRef eargs[] = { msg_str, LLVMConstInt(i64_type, 23, 0) };
+            LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+            emit_err_line(m_current_stmt_line);
+            emit_raise_exit();
+            LLVMPositionBuilderAtEnd(builder, LLVMAppendBasicBlock(current_fn, "post_arity_throw"));
+            // The block is never reached; the value only gives the call the
+            // kind the rest of the statement expects of it.
+            int tag = JD_TAG_F64;
+            auto rit = runtime_funcs.find(up);
+            if (rit != runtime_funcs.end()) tag = rit->second.return_tag;
+            else if (up.back() == '$' || builtin_is(up, BuiltinRet::Str)) tag = JD_TAG_STR;
+            else if (builtin_is(up, BuiltinRet::Arr)) tag = JD_TAG_ARR;
+            if (tag == JD_TAG_STR || tag == JD_TAG_ARR)
+                return { LLVMConstNull(i8_ptr_type), tag };
+            if (tag == JD_TAG_I64 || tag == JD_TAG_BOOL)
+                return { LLVMConstInt(i64_type, 0, 0), tag };
+            return { LLVMConstReal(f64_type, 0.0), JD_TAG_F64 };
+        }
+    }
+
     if (name.find('.') != std::string::npos) {
         std::vector<std::string> mparts;
         if (member_chain(name, mparts)) return member_call(mparts, expr);
