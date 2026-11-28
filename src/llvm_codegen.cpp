@@ -685,6 +685,10 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_recursion_enter",    "__rec_enter",   i32_type, {}, -1);
     reg("jdb_recursion_leave",    "__rec_leave",   void_type, {}, -1);
     reg("jdb_rc_func_enter",      "__rc_func_enter", void_type, {}, -1);
+    reg("jdb_rc_allow_guests",    "__rc_allow_guests", void_type, {}, -1);
+    reg("jdb_rc_guest_enter",     "__rc_guest_enter", i64_type, {}, -1);
+    reg("jdb_rc_guest_leave",     "__rc_guest_leave", void_type, {i64_type}, -1);
+    reg("jdrt_set_rc_guest_hooks", "__jdrt_set_rc_guest_hooks", void_type, {i8_ptr_type, i8_ptr_type}, -1);
     reg("jdb_rc_func_leave",      "__rc_func_leave", void_type, {}, -1);
     reg("jdb_recursion_reset_to", "__rec_reset",   void_type, {i64_type}, -1);
     reg("jdb_recursion_depth",    "__rec_depth",   i64_type, {}, JD_TAG_I64);
@@ -5174,11 +5178,12 @@ static bool foreach_key_is_tagged(const Stmt& s) {
 
 void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
     runtime_later_globals.clear();
-    // The counts are kept on one thread. An ASYNC FUNC or an HTTP handler
-    // reads the program's containers from another one, so such a program
-    // never frees them.
+    // The counts are kept on one thread. An ASYNC FUNC reads the program's
+    // containers from another one at the same time, so such a program never
+    // frees them. An HTTP or NODE handler runs on another thread too, but
+    // only while the program waits; it counts as the main thread's guest.
     {
-        bool concurrent = !http_handler_subs.empty();
+        bool concurrent = false;
         std::function<void(const Stmt&)> scan = [&](const Stmt& s) {
             if (s.is_async_func) concurrent = true;
             for (auto& b : s.body) if (b) scan(*b);
@@ -5307,6 +5312,20 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                     LLVMBuildBitCast(builder, w, i8_ptr_type, "cfn_ptr") };
                 LLVMBuildCall2(builder, cfn_it->second.fn_type, cfn_it->second.fn, args, 3, "");
             }
+        }
+    }
+    if (rc_on && !http_handler_subs.empty()) {
+        auto allow_it = runtime_funcs.find("__rc_allow_guests");
+        auto hooks_it = runtime_funcs.find("__jdrt_set_rc_guest_hooks");
+        auto enter_it = runtime_funcs.find("__rc_guest_enter");
+        auto leave_it = runtime_funcs.find("__rc_guest_leave");
+        if (allow_it != runtime_funcs.end() && hooks_it != runtime_funcs.end() &&
+            enter_it != runtime_funcs.end() && leave_it != runtime_funcs.end()) {
+            LLVMBuildCall2(builder, allow_it->second.fn_type, allow_it->second.fn, nullptr, 0, "");
+            LLVMValueRef hook_args[] = {
+                LLVMBuildBitCast(builder, enter_it->second.fn, i8_ptr_type, "guest_enter"),
+                LLVMBuildBitCast(builder, leave_it->second.fn, i8_ptr_type, "guest_leave") };
+            LLVMBuildCall2(builder, hooks_it->second.fn_type, hooks_it->second.fn, hook_args, 2, "");
         }
     }
     scan_owned_str_globals(program);

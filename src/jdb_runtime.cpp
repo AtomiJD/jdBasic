@@ -3713,6 +3713,13 @@ struct RcState {
 
 static RcState g_rc;
 
+// A call of a compiled handler on a server's thread (jdb_rc_guest_enter)
+// counts as the main thread's own: the program holds the exec lock while it
+// runs and lets a handler in only while it waits, so the two never touch
+// the counts at once.
+static bool g_rc_guests = false;
+static thread_local bool g_rc_guest = false;
+
 static inline std::thread::id rc_this_thread() { return std::this_thread::get_id(); }
 
 static inline size_t rc_hash(uintptr_t k) {
@@ -3726,16 +3733,16 @@ static bool rc_ready() {
         g_rc.off = std::getenv("JDB_RC_OFF") != nullptr;
         g_rc.owner = rc_this_thread();
     }
-    return !g_rc.off && g_rc.owner == rc_this_thread();
+    return !g_rc.off && (g_rc.owner == rc_this_thread() || g_rc_guest);
 }
 
-// The thread the counts belong to, whether they are kept or not (JDB_RC_OFF).
-// Bookkeeping another thread would do - a compiled HTTP handler, a callback -
-// is left out: what it lets go of stays, which can leak but never frees
-// under the main thread.
+// The thread the counts belong to, whether they are kept or not (JDB_RC_OFF),
+// or a guest call of it. Bookkeeping any other thread would do - a callback
+// outside a guest call - is left out: what it lets go of stays, which can
+// leak but never frees under the main thread.
 static bool rc_on_owner() {
     rc_ready();
-    return g_rc.owner == rc_this_thread();
+    return g_rc.owner == rc_this_thread() || g_rc_guest;
 }
 
 static RcEntry* rc_find(uintptr_t k) {
@@ -4369,6 +4376,35 @@ extern "C" void jdb_rc_drain(int64_t mark, int32_t main_level) {
     if (g_rc.zombies.empty()) return;
     if (g_rc.func_depth == 0) rc_sweep(g_rc.zombies, 0);
     else rc_compact_zombies();
+}
+
+// A compiled program whose handlers run on another thread while it waits
+// (HTTP.SERVER, NODE.SERVE) and that has no ASYNC FUNC says so at its start.
+extern "C" void jdb_rc_allow_guests(void) {
+    rc_ready();
+    g_rc_guests = true;
+}
+
+// A compiled handler called on a thread other than the main one. It counts
+// like a FUNC frame: what globals let go of waits for the main program,
+// and when the call is over, what it made and nobody holds is freed.
+// Answers the mark for jdb_rc_guest_leave, or -1 when the call is not a
+// guest (the main thread itself, or a program that did not allow it).
+extern "C" int64_t jdb_rc_guest_enter(void) {
+    if (!g_rc_guests || g_rc_guest || !g_rc.init || g_rc.off || g_rc.owner == rc_this_thread())
+        return -1;
+    g_rc_guest = true;
+    g_rc.func_depth++;
+    return (int64_t)g_rc.pool.size();
+}
+
+extern "C" void jdb_rc_guest_leave(int64_t mark) {
+    if (mark < 0 || !g_rc_guest) return;
+    g_iif_answer = nullptr;
+    g_iif_built.clear();
+    if (g_rc.cap && (size_t)mark < g_rc.pool.size()) rc_sweep(g_rc.pool, (size_t)mark);
+    if (g_rc.func_depth > 0) g_rc.func_depth--;
+    g_rc_guest = false;
 }
 
 // A string a global slot let go of inside a FUNC or SUB: a caller may be
