@@ -871,6 +871,22 @@ AI_MESSAGE$ = RESPONSE_JSON{"choices"}[0]{"message"}{"content"}
 
 A chain may also start at a call when it is assigned to: `F(x){"k"} = v`, `F(x)[i] = v` and `F(x){"a"}{"b"} = v` write into the map or array the call returned, since maps and arrays are references; `F(x).field = v` is a compile error.
 
+A chain may end on a member of a TYPE instance held in a map: `mp{"pt"}.x`,
+`mp{k}.tag`, `outer{"in"}{"pt"}.Sum()` and `cells[0]{"pt"}.x` read, call
+and (`mp{"pt"}.x = 7`, `mp{"pt"}.Move(5)`) change the instance itself, in
+the interpreter and compiled alike. The member and the method are the ones
+the instance's own TYPE declares, whatever other TYPEs have of that name.
+When the key is not there, or a number or a text is under it, a read raises
+`Cannot access field on non-object` (`mp{"nope"}?.x` answers NONE instead),
+a write raises `Cannot index-assign into this type` and a call raises
+`Cannot call method 'SUM' on value`. A map under the key, or a member the
+instance does not have, reads as NONE; a method its TYPE does not have
+raises `Undefined function: PT.FOO`. A write with a map under the key
+(`mp{"m"}.x = 5`) stores the key `x` in that map, read back as
+`mp{"m"}{"x"}`. A chain may go on past the member:
+`mp{"pt"}.props{"k"} = 5` and `mp{"pt"}.cells[0] = 5` write into the map
+or array the member holds.
+
 **COM Chaining**
 You can chain property accesses and method calls for COM objects.
 

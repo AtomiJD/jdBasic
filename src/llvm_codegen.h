@@ -708,6 +708,10 @@ private:
     void codegen_for_each(const Stmt& stmt);
     void codegen_enum(const Stmt& stmt);
     void codegen_type_decl(const Stmt& stmt);
+    // When set, codegen_type_decl declares the methods and leaves their
+    // bodies to codegen_type_methods, so every TYPE is known to each body.
+    bool m_defer_type_methods = false;
+    void codegen_type_methods(const Stmt& stmt);
 
     // UDT type registry: type_name → list of {field_name, is_string, udt_type}
     // udt_type names the user type of a member declared AS <user type>,
@@ -727,6 +731,20 @@ private:
                                const std::vector<std::string>& segs,
                                std::string& holder_type, std::string& leaf_field);
     LLVMValueRef udt_ptr_from(TypedValue tv);
+    // Whether the owner of a member read takes the hint of what the member
+    // is wanted as: anything but an element read, and a cell of an array.
+    bool owner_keeps_hint(const Expr& owner);
+    // "TYPE=k;..." for every TYPE that declares a member of this name.
+    std::string udt_kind_table(const std::string& field);
+    // Runs vm() when a runtime-tagged value holds a VM or COM object and
+    // native() otherwise; joins their runtime-tagged answers.
+    TypedValue runtime_owner_split(const TypedValue& obj,
+                                   const std::function<TypedValue()>& vm,
+                                   const std::function<TypedValue()>& native);
+    // A method called on a runtime-tagged value, dispatched on the type of
+    // the instance it holds; args are evaluated already.
+    TypedValue udt_call_runtime(const TypedValue& obj, const std::string& method,
+                                const std::vector<TypedValue>& args);
     // A runtime-tagged value in the shape an untyped (f64) parameter takes.
     LLVMValueRef runtime_to_untyped_param(TypedValue tv);
     // A run-time typed argument for a pointer parameter; fresh_arr and
@@ -816,6 +834,8 @@ private:
     TypedValue member_call(const std::vector<std::string>& parts, const Expr& call);
     TypedValue member_call_on(const TypedValue& obj, const std::string& method,
                               const std::vector<ExprPtr>& call_args);
+    TypedValue member_call_values(const TypedValue& obj, const std::string& method,
+                                  const std::vector<TypedValue>& vals);
     void member_set(const std::vector<std::string>& parts, const TypedValue& val, int line);
     void member_set_value(const TypedValue& obj, const std::string& name, const TypedValue& val);
     bool member_expr(const Expr& x);

@@ -7115,6 +7115,128 @@ const char* jdb_udt_get_str(JdbObject* obj, const char* field) {
     return "";
 }
 
+// What a TYPE declares a member as, from a table "TYPE=k;..." the compiler
+// writes per member name: n number, b BOOLEAN, m MAP, s STRING, o an
+// instance. 0 when the object's type does not declare it.
+static char udt_kind_in(const char* table, const JdbObject* obj) {
+    const char* tn = obj->type_name ? obj->type_name : "";
+    size_t n = strlen(tn);
+    for (const char* p = table; p && *p; ) {
+        const char* eq = strchr(p, '=');
+        if (!eq || !eq[1]) break;
+        if ((size_t)(eq - p) == n && strncmp(p, tn, n) == 0) return eq[1];
+        p = strchr(eq, ';');
+        if (p) p++;
+    }
+    return 0;
+}
+
+// A member of a runtime-tagged value (a map value, an untyped cell):
+// answers the tag, the bits go to *out. A text is borrowed, as with
+// jdb_udt_get_str. A map has keys, not members, and a member the
+// instance does not have is NONE; with optional set an absent value
+// answers NONE instead of raising.
+int32_t jdb_udt_get_tagged(int64_t bits, int32_t tag, const char* field,
+                           const char* kinds, int32_t optional, int64_t* out) {
+    *out = 0;
+    if (tag == JD_TAG_NATIVE_MAP) return JD_TAG_NONE;
+    if (optional && tag == JD_TAG_NONE) return JD_TAG_NONE;
+    JdbObject* obj = (JdbObject*)(intptr_t)bits;
+    if (tag != JD_TAG_ARR || !obj || !udt_is_live(obj)) {
+        jdb_err_set("Cannot access field on non-object", 1);
+        return JD_TAG_NONE;
+    }
+    if (!field) return JD_TAG_NONE;
+    if (strcmp(field, "__TYPE__") == 0) {
+        *out = (int64_t)(intptr_t)jdb_udt_get_str(obj, field);
+        return JD_TAG_STR;
+    }
+    char k = udt_kind_in(kinds, obj);
+    auto s = obj->str_fields.find(field);
+    if (k == 's' || (!k && s != obj->str_fields.end())) {
+        *out = (int64_t)(intptr_t)(s != obj->str_fields.end() && s->second ? s->second : "");
+        return JD_TAG_STR;
+    }
+    auto o = obj->obj_fields.find(field);
+    if (k == 'o' || (!k && o != obj->obj_fields.end())) {
+        JdbObject* v = o != obj->obj_fields.end() ? o->second : nullptr;
+        *out = (int64_t)(intptr_t)v;
+        return v ? JD_TAG_ARR : JD_TAG_NONE;
+    }
+    auto n = obj->num_fields.find(field);
+    double d = n != obj->num_fields.end() ? n->second : 0.0;
+    if (!k && n == obj->num_fields.end()) return JD_TAG_NONE;
+    if (k == 'b') { *out = d != 0.0 ? 1 : 0; return JD_TAG_BOOL; }
+    union { double d; int64_t i; } u;
+    u.d = d;
+    *out = u.i;
+    if (k == 'm') return u.i ? JD_TAG_NATIVE_MAP : JD_TAG_NONE;
+    return JD_TAG_F64;
+}
+
+// Writes a member of a runtime-tagged value. An instance keeps the member
+// in the store its type declares it in; a map takes the name as a key.
+void jdb_udt_set_tagged(int64_t bits, int32_t tag, const char* field,
+                        const char* kinds, int64_t vbits, int32_t vtag) {
+    union { double d; int64_t i; } u;
+    u.i = vbits;
+    double num = (vtag == JD_TAG_I64 || vtag == JD_TAG_BOOL) ? (double)vbits : u.d;
+    if (tag == JD_TAG_NATIVE_MAP && bits) {
+        jdb_map_set_tagged((JdbMap*)(intptr_t)bits, field, num, vtag);
+        return;
+    }
+    JdbObject* obj = (JdbObject*)(intptr_t)bits;
+    if (tag != JD_TAG_ARR || !obj || !udt_is_live(obj)) {
+        jdb_err_set("Cannot index-assign into this type", 1);
+        return;
+    }
+    if (!field) return;
+    char k = udt_kind_in(kinds, obj);
+    if (!k) k = vtag == JD_TAG_STR ? 's' : vtag == JD_TAG_ARR && udt_is_live((void*)(intptr_t)vbits) ? 'o' : 'n';
+    if (k == 's') {
+        if (vtag == JD_TAG_STR) {
+            jdb_udt_set_str(obj, field, (const char*)(intptr_t)vbits);
+        } else {
+            char* text = jdb_str(num);
+            jdb_udt_set_str(obj, field, text);
+            jdb_str_drop(text);
+        }
+    } else if (k == 'o') {
+        void* v = (void*)(intptr_t)vbits;
+        jdb_udt_set_obj(obj, field, vtag == JD_TAG_ARR && udt_is_live(v) ? (JdbObject*)v : nullptr);
+    } else if (k == 'b') {
+        jdb_udt_set_f64(obj, field, vtag == JD_TAG_STR ? 0.0 : (num != 0.0 ? 1.0 : 0.0));
+    } else {
+        jdb_udt_set_f64(obj, field, vtag == JD_TAG_STR || vtag == JD_TAG_NONE ? 0.0 : num);
+    }
+}
+
+// The instance a runtime-tagged value holds, for a method call: answers
+// the position of its type in types ("A;B;"), the TYPEs that declare the
+// method, and raises when the value is no instance or its type has none.
+int32_t jdb_udt_method_of(int64_t bits, int32_t tag, const char* method, const char* types) {
+    JdbObject* obj = (JdbObject*)(intptr_t)bits;
+    std::string up = method ? method : "";
+    for (auto& c : up) if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+    if (tag != JD_TAG_ARR || !obj || !udt_is_live(obj)) {
+        jdb_err_set(("Cannot call method '" + up + "' on value").c_str(), 1);
+        return -1;
+    }
+    std::string tn = obj->type_name ? obj->type_name : "";
+    int32_t i = 0;
+    for (const char* p = types; p && *p; i++) {
+        const char* e = strchr(p, ';');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        if (len == tn.size() && strncmp(p, tn.c_str(), len) == 0) return i;
+        if (!e) break;
+        p = e + 1;
+    }
+    std::string ut = tn;
+    for (auto& c : ut) if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+    jdb_err_set(("Undefined function: " + ut + "." + up).c_str(), 1);
+    return -1;
+}
+
 // ── Lambda closures ─────────────────────────────────────────
 
 // A LAMBDA USE(...) written inside a function keeps its own copy of the
