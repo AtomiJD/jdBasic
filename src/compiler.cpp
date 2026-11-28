@@ -517,6 +517,18 @@ void Compiler::compile_stmt(const Stmt& stmt) {
                 // that every instance of the type shares.
                 if (mem.type == VarType::OBJECT) {
                     cc.emit(OpCode::MAKE_MAP, 0); cc.emit_u16(0, 0);
+                    // A member AS a user type carries its type, so its
+                    // methods answer wherever the instance is read from.
+                    // Not for a type with DISPOSE: this instance runs no
+                    // INIT, so the release hook must not run DISPOSE on it.
+                    if (!mem.type_name.empty() &&
+                        !type_disposes.count(mem.type_name + ".DISPOSE")) {
+                        uint16_t mt = cc.add_constant(Value::make_string(mem.type_name));
+                        cc.emit(OpCode::DUP, 0);
+                        cc.emit(OpCode::LOAD_CONST, 0); cc.emit_u16(type_key, 0);
+                        cc.emit(OpCode::LOAD_CONST, 0); cc.emit_u16(mt, 0);
+                        cc.emit(OpCode::INDEX_SET, 0);
+                    }
                 } else if (mem.type == VarType::ARRAY || mem.type == VarType::ANY) {
                     cc.emit(OpCode::MAKE_ARRAY, 0); cc.emit_u16(0, 0);
                 } else {
