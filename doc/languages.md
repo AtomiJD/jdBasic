@@ -869,7 +869,7 @@ RESPONSE_JSON = JSON.PARSE(RESPONSE$)
 AI_MESSAGE$ = RESPONSE_JSON{"choices"}[0]{"message"}{"content"}
 ```
 
-A chain may also start at a call when it is assigned to: `F(x){"k"} = v`, `F(x)[i] = v` and `F(x){"a"}{"b"} = v` write into the map or array the call returned, since maps and arrays are references; `F(x).field = v` is a compile error.
+A chain may also start at a call when it is assigned to: `F(x){"k"} = v`, `F(x)[i] = v` and `F(x){"a"}{"b"} = v` write into the map or array the call returned, since maps and arrays are references; `F(x).field = v` is a compile error. Read, `F(x).field` answers the member of the instance the call returned, as `e = F(x) : e.field` does, whatever path through the FUNC returned it, and goes on through a member that is itself a TYPE (`MkBox().p.x`); on a map the call returned it is NONE, since a map has keys, not members.
 
 A chain may end on a member of a TYPE instance held in a map: `mp{"pt"}.x`,
 `mp{k}.tag`, `outer{"in"}{"pt"}.Sum()` and `cells[0]{"pt"}.x` read, call

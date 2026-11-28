@@ -1,0 +1,276 @@
+' F(args).field, where F is a user FUNC answering an instance of a TYPE, reads
+' the member of the returned instance exactly as DIM e AS T : e = F(args) :
+' e.field does, compiled and interpreted alike.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' NONE = v is TRUE for any v, so a bare comparison would let a NONE pass.
+FUNC Same(got, want) AS BOOLEAN
+    RETURN TYPEOF(got) <> "NONE" ANDALSO got = want
+ENDFUNC
+
+TYPE Pt
+    x AS INTEGER
+    y AS DOUBLE
+    tag AS STRING
+    ok AS BOOLEAN
+    FUNC Sum() AS DOUBLE
+        RETURN THIS.x + THIS.y
+    ENDFUNC
+ENDTYPE
+
+TYPE Box
+    p AS Pt
+    label AS STRING
+ENDTYPE
+
+DIM globalPt AS Pt
+globalPt.x = 4
+globalPt.y = 0.5
+globalPt.tag = "four"
+globalPt.ok = TRUE
+
+' Form 1: AS Pt, returns a local instance.
+FUNC MkPt(n AS INTEGER, t AS STRING) AS Pt
+    DIM p AS Pt
+    p.x = n
+    p.y = 0.5
+    p.tag = t
+    p.ok = (n > 0)
+    RETURN p
+ENDFUNC
+
+' Form 2: AS Pt, returns its parameter.
+FUNC PassPt(q AS Pt) AS Pt
+    RETURN q
+ENDFUNC
+
+' Form 3: AS Pt, returns a global instance.
+FUNC GlobalPt() AS Pt
+    RETURN globalPt
+ENDFUNC
+
+' Form 4: no return type, returns a local instance.
+FUNC LoosePt(n AS INTEGER, t AS STRING)
+    DIM p AS Pt
+    p.x = n
+    p.y = 0.5
+    p.tag = t
+    p.ok = (n > 0)
+    RETURN p
+ENDFUNC
+
+FUNC MkBox() AS Box
+    DIM b AS Box
+    b.p.x = 7
+    b.p.y = 1.5
+    b.p.tag = "seven"
+    b.p.ok = TRUE
+    b.label = "crate"
+    RETURN b
+ENDFUNC
+
+FUNC MkMap() AS MAP
+    RETURN {"x": 9, "k": "key"}
+ENDFUNC
+
+DIM store AS MAP
+store{"a"} = globalPt
+
+FUNC PickPt(k AS STRING) AS Pt
+    RETURN store{k}
+ENDFUNC
+
+FUNC Three() AS INTEGER
+    RETURN 3
+ENDFUNC
+
+FUNC InnerTag(n AS INTEGER) AS STRING
+    RETURN MkPt(n, "inner").tag
+ENDFUNC
+
+FUNC InnerX(n AS INTEGER) AS INTEGER
+    RETURN MkPt(n, "inner").x
+ENDFUNC
+
+FUNC InnerPassTag(q AS Pt) AS STRING
+    RETURN PassPt(q).tag
+ENDFUNC
+
+FUNC InnerBoxX() AS INTEGER
+    RETURN MkBox().p.x
+ENDFUNC
+
+FUNC InsideFuncSum(n AS INTEGER) AS INTEGER
+    DIM local_n AS INTEGER = n
+    RETURN MkPt(local_n, "f").x + MkPt(local_n * 2, "g").x
+ENDFUNC
+
+' ---- form 1: local instance returned from FUNC ... AS Pt ----
+PRINT MkPt(4, "four").tag
+PRINT MkPt(4, "four").x
+PRINT MkPt(4, "four").y
+PRINT MkPt(4, "four").ok
+Check(Same(MkPt(4, "four").tag, "four"), "form 1: MkPt(4, ""four"").tag is four")
+Check(Same(MkPt(4, "four").x, 4), "form 1: MkPt(4, ""four"").x is 4")
+Check(Same(MkPt(4, "four").y, 0.5), "form 1: MkPt(4, ""four"").y is 0.5")
+Check(Same(MkPt(4, "four").ok, TRUE), "form 1: MkPt(4, ""four"").ok is TRUE")
+Check(Same(STR$(MkPt(4, "four").ok), "TRUE"), "form 1: a BOOLEAN member prints TRUE")
+Check(Same(STR$(MkPt(0, "zero").ok), "FALSE"), "form 1: a BOOLEAN member prints FALSE")
+Check(Same(MkPt(4, "four").x + 1, 5), "form 1: F().x + 1 is 5")
+Check(Same(MkPt(4, "four").y * 4, 2), "form 1: F().y * 4 is 2")
+Check(Same(MkPt(4, "four").tag + "!", "four!"), "form 1: F().tag + ""!"" is four!")
+Check(Same(LEN(MkPt(4, "four").tag), 4), "form 1: LEN(F().tag) is 4")
+Check(TYPEOF(MkPt(4, "four").tag) = "STRING", "form 1: TYPEOF(F().tag) is STRING")
+Check(Same(UCASE$(MkPt(4, "four").tag), "FOUR"), "form 1: UCASE$(F().tag) is FOUR")
+Check(Same(STR$(MkPt(4, "four").x), "4"), "form 1: STR$(F().x) is 4")
+
+DIM cmpText$ = "not equal"
+IF MkPt(4, "four").x = 4 THEN cmpText$ = "equal"
+Check(cmpText$ = "equal", "form 1: IF F().x = 4 takes the THEN branch")
+DIM tagText$ = "not equal"
+IF MkPt(4, "four").tag = "four" THEN tagText$ = "equal"
+Check(tagText$ = "equal", "form 1: IF F().tag = ""four"" takes the THEN branch")
+DIM boolText$ = "no"
+IF MkPt(4, "four").ok THEN boolText$ = "yes"
+Check(boolText$ = "yes", "form 1: IF F().ok takes the THEN branch when ok is TRUE")
+
+DIM gotTag AS STRING = MkPt(4, "four").tag
+Check(Same(gotTag, "four"), "form 1: DIM s AS STRING = F().tag holds four")
+DIM gotX AS INTEGER = MkPt(4, "four").x
+Check(Same(gotX, 4), "form 1: DIM i AS INTEGER = F().x holds 4")
+DIM gotY AS DOUBLE = MkPt(4, "four").y
+Check(Same(gotY, 0.5), "form 1: DIM d AS DOUBLE = F().y holds 0.5")
+DIM gotOk AS BOOLEAN = MkPt(0, "zero").ok
+Check(Same(gotOk, FALSE), "form 1: DIM b AS BOOLEAN = F().ok holds FALSE")
+gotTag = MkPt(5, "five").tag
+Check(Same(gotTag, "five"), "form 1: assigning F().tag to a declared variable holds five")
+
+Check(Same(MkPt(0, "zero").x, 0), "form 1, edge zero: F(0, ...).x is 0")
+Check(Same(MkPt(0, "").tag, ""), "form 1, edge empty: F(..., """").tag is empty")
+Check(Same(LEN(MkPt(0, "").tag), 0), "form 1, edge empty: LEN(F(..., """").tag) is 0")
+Check(Same(MkPt(-3, "neg").x, -3), "form 1: F(-3, ...).x is -3")
+
+' the same as reading through a variable
+DIM viaVar AS Pt
+viaVar = MkPt(4, "four")
+Check(Same(MkPt(4, "four").tag, viaVar.tag), "form 1: F().tag equals e.tag after e = F()")
+Check(Same(MkPt(4, "four").x, viaVar.x), "form 1: F().x equals e.x after e = F()")
+
+' ---- the arguments in other forms ----
+DIM nVar AS INTEGER = 4
+DIM tVar AS STRING = "four"
+Check(Same(MkPt(nVar, tVar).x, 4), "arguments from variables: F(n, t).x is 4")
+Check(Same(MkPt(nVar, tVar).tag, "four"), "arguments from variables: F(n, t).tag is four")
+Check(Same(MkPt(nVar * 2 + 1, tVar + "s").x, 9), "arguments from expressions: F(n * 2 + 1, ...).x is 9")
+Check(Same(MkPt(nVar * 2 + 1, tVar + "s").tag, "fours"), "arguments from expressions: F(..., t + ""s"").tag is fours")
+Check(Same(MkPt(Three(), STR$(Three())).x, 3), "argument from a function answer: F(Three(), ...).x is 3")
+Check(Same(MkPt(Three(), STR$(Three())).tag, "3"), "argument from a function answer: F(..., STR$(Three())).tag is 3")
+DIM nums[3] AS INTEGER
+nums[0] = 1
+nums[2] = 12
+DIM words[2] AS STRING
+words[1] = "last"
+Check(Same(MkPt(nums[2], words[1]).x, 12), "argument from the last array cell: F(nums[2], ...).x is 12")
+Check(Same(MkPt(nums[2], words[1]).tag, "last"), "argument from the last array cell: F(..., words[1]).tag is last")
+DIM argMap AS MAP
+argMap{"n"} = 6
+argMap{"t"} = "six"
+Check(Same(MkPt(argMap{"n"}, argMap{"t"}).x, 6), "argument from a map field: F(m{""n""}, ...).x is 6")
+Check(Same(MkPt(argMap{"n"}, argMap{"t"}).tag, "six"), "argument from a map field: F(..., m{""t""}).tag is six")
+
+' ---- RETURN F().field inside another FUNC ----
+Check(Same(InnerTag(2), "inner"), "inside a FUNC: RETURN MkPt(n, ""inner"").tag is inner")
+Check(Same(InnerX(2), 2), "inside a FUNC: RETURN MkPt(n, ...).x is 2")
+Check(Same(InsideFuncSum(3), 9), "inside a FUNC: F(n).x + F(n * 2).x with a local n is 9")
+Check(Same(InnerPassTag(globalPt), "four"), "inside a FUNC: RETURN PassPt(q).tag is four")
+Check(Same(InnerBoxX(), 7), "inside a FUNC: RETURN MkBox().p.x is 7")
+
+' ---- form 2: FUNC ... AS Pt that returns its parameter ----
+DIM src AS Pt
+src.x = 11
+src.y = 2.5
+src.tag = "eleven"
+src.ok = TRUE
+PRINT PassPt(src).tag
+Check(Same(PassPt(src).tag, "eleven"), "form 2: PassPt(src).tag is eleven")
+Check(Same(PassPt(src).x, 11), "form 2: PassPt(src).x is 11")
+Check(Same(PassPt(src).y, 2.5), "form 2: PassPt(src).y is 2.5")
+Check(Same(STR$(PassPt(src).ok), "TRUE"), "form 2: PassPt(src).ok prints TRUE")
+Check(Same(PassPt(src).x + 1, 12), "form 2: PassPt(src).x + 1 is 12")
+Check(Same(LEN(PassPt(src).tag), 6), "form 2: LEN(PassPt(src).tag) is 6")
+Check(TYPEOF(PassPt(src).tag) = "STRING", "form 2: TYPEOF(PassPt(src).tag) is STRING")
+Check(Same(PassPt(MkPt(4, "four")).tag, "four"), "form 2: the parameter from a call: PassPt(MkPt(4, ""four"")).tag is four")
+DIM cells[2] AS Pt
+cells[0].x = 21
+cells[0].tag = "first"
+cells[1].x = 22
+cells[1].tag = "second"
+Check(Same(PassPt(cells[1]).x, 22), "form 2: the parameter from the last array cell: PassPt(cells[1]).x is 22")
+Check(Same(PassPt(cells[1]).tag, "second"), "form 2: the parameter from the last array cell: .tag is second")
+DIM never AS Pt
+Check(Same(PassPt(never).x, 0), "form 2, never assigned instance: PassPt(never).x is 0")
+Check(Same(PassPt(never).tag, ""), "form 2, never assigned instance: PassPt(never).tag is empty")
+Check(Same(STR$(PassPt(never).ok), "FALSE"), "form 2, never assigned instance: PassPt(never).ok prints FALSE")
+
+' ---- form 3: global instance (must stay right) ----
+Check(Same(GlobalPt().tag, "four"), "form 3: GlobalPt().tag is four")
+Check(Same(GlobalPt().x, 4), "form 3: GlobalPt().x is 4")
+Check(Same(GlobalPt().y, 0.5), "form 3: GlobalPt().y is 0.5")
+Check(Same(STR$(GlobalPt().ok), "TRUE"), "form 3: GlobalPt().ok prints TRUE")
+Check(Same(GlobalPt().x + 1, 5), "form 3: GlobalPt().x + 1 is 5")
+Check(Same(LEN(GlobalPt().tag), 4), "form 3: LEN(GlobalPt().tag) is 4")
+
+' ---- form 4: FUNC without a return type (must stay right) ----
+Check(Same(LoosePt(4, "four").tag, "four"), "form 4: LoosePt(4, ""four"").tag is four")
+Check(Same(LoosePt(4, "four").x, 4), "form 4: LoosePt(4, ""four"").x is 4")
+Check(Same(LoosePt(4, "four").y, 0.5), "form 4: LoosePt(4, ""four"").y is 0.5")
+Check(Same(STR$(LoosePt(0, "z").ok), "FALSE"), "form 4: LoosePt(0, ...).ok prints FALSE")
+Check(Same(LoosePt(4, "four").tag + "!", "four!"), "form 4: LoosePt().tag + ""!"" is four!")
+
+' ---- RETURN of a map value in a FUNC ... AS Pt ----
+Check(Same(PickPt("a").x, 4), "RETURN store{k} in a FUNC AS Pt: PickPt(""a"").x is 4")
+Check(Same(PickPt("a").tag, "four"), "RETURN store{k} in a FUNC AS Pt: PickPt(""a"").tag is four")
+
+' ---- a member that is another TYPE: the chain goes on ----
+PRINT MkBox().p.x
+Check(Same(MkBox().p.x, 7), "nested: MkBox().p.x is 7")
+Check(Same(MkBox().p.tag, "seven"), "nested: MkBox().p.tag is seven")
+Check(Same(MkBox().p.y, 1.5), "nested: MkBox().p.y is 1.5")
+Check(Same(STR$(MkBox().p.ok), "TRUE"), "nested: MkBox().p.ok prints TRUE")
+Check(Same(MkBox().label, "crate"), "nested: MkBox().label is crate")
+Check(TYPEOF(MkBox().p) = "OBJECT", "nested: TYPEOF(MkBox().p) is OBJECT")
+Check(Same(MkBox().p.x + 1, 8), "nested: MkBox().p.x + 1 is 8")
+
+' ---- must stay: methods on a call result ----
+Check(Same(MkPt(4, "four").Sum(), 4.5), "F(args).Method() works: MkPt(4, ""four"").Sum() is 4.5")
+Check(Same(PassPt(src).Sum(), 13.5), "F(args).Method() works: PassPt(src).Sum() is 13.5")
+
+' ---- must stay: a FUNC that returns a MAP ----
+Check(TYPEOF(MkMap().x) = "NONE", "a map has keys, not members: MkMap().x is NONE")
+Check(Same(MkMap(){"x"}, 9), "MkMap(){""x""} reads the key, 9")
+Check(Same(MkMap(){"k"}, "key"), "MkMap(){""k""} reads the key, key")
+
+' ---- must stay: member reads from a variable, a cell and a map value ----
+Check(Same(viaVar.tag, "four"), "member of a variable: e.tag is four")
+Check(Same(cells[0].x, 21), "member of an array cell: arr[0].x is 21")
+Check(Same(cells[1].tag, "second"), "member of the last array cell: arr[1].tag is second")
+DIM mp AS MAP
+mp{"pt"} = src
+Check(Same(mp{"pt"}.x, 11), "member of a map value: mp{""pt""}.x is 11")
+Check(Same(mp{"pt"}.tag, "eleven"), "member of a map value: mp{""pt""}.tag is eleven")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
