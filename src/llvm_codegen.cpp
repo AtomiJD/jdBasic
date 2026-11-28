@@ -8132,6 +8132,13 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
                     udt_set_text(obj_ptr, field_str, val, *stmt.expr);
                 } else {
                     LLVMValueRef fval = coerce_to(val, f64_type);
+                    // A map read with its kind at runtime (a map field, a mixed
+                    // cell) goes into a member AS MAP as the map's pointer.
+                    if (leaf_fld && leaf_fld->is_map && val.tag == JD_TAG_RUNTIME && val.runtime_tag) {
+                        LLVMValueRef rt_map = LLVMBuildICmp(builder, LLVMIntEQ, val.runtime_tag,
+                            LLVMConstInt(i32_type, JD_TAG_NATIVE_MAP, 0), "fset_ismap");
+                        fval = LLVMBuildSelect(builder, rt_map, pun_i64_to_f64(val.val), fval, "fset_map");
+                    }
                     auto& set_fn = runtime_funcs["__udt_set_f64"];
                     LLVMValueRef args[] = { obj_ptr, field_str, fval };
                     LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 3, "");
@@ -12781,6 +12788,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                             LLVMValueRef args[] = { obj_ptr, field_str };
                             LLVMValueRef result = LLVMBuildCall2(builder, get_fn.fn_type,
                                                     get_fn.fn, args, 2, "fget");
+                            // A field declared AS MAP holds the map's pointer in its slot.
+                            if (leaf_fld && leaf_fld->is_map)
+                                return { LLVMBuildIntToPtr(builder, pun_f64_to_i64(result), i8_ptr_type, "fmap"),
+                                         JD_TAG_NATIVE_MAP };
                             if (leaf_fld && leaf_fld->is_bool)
                                 return { LLVMBuildZExt(builder, LLVMBuildFCmp(builder, LLVMRealONE, result, LLVMConstReal(f64_type, 0.0), "fbool_nz"), i64_type, "fbool"), JD_TAG_BOOL };
                             return { result, JD_TAG_F64 };
@@ -17590,6 +17601,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             TypedValue out{ LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 1, "sarr"), JD_TAG_ARR };
             out.fresh_container = true;
             return out;
+        }
+        if (av.tag == JD_TAG_NATIVE_MAP) {
+            auto& fn = runtime_funcs["__map_str"];
+            LLVMValueRef mp = av.val;
+            if (LLVMGetTypeKind(LLVMTypeOf(mp)) == LLVMIntegerTypeKind)
+                mp = LLVMBuildIntToPtr(builder, mp, i8_ptr_type, "smap_ptr");
+            LLVMValueRef args[] = { mp };
+            return { LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 1, "smap"), JD_TAG_STR };
         }
         // Numeric path: use existing jdb_str(double).
         auto& fn = runtime_funcs["STR$"];
