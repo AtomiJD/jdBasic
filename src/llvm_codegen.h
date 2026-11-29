@@ -763,7 +763,10 @@ private:
     void register_udt_fields(const Stmt& type_decl);
     const UDTField* udt_field(const std::string& type_name, const std::string& field_name);
     // A member declared as a whole number, read from its double slot.
-    TypedValue udt_int_read(LLVMValueRef slot_f64);
+    TypedValue udt_int_read(LLVMValueRef obj, LLVMValueRef field);
+    void udt_set_number(LLVMValueRef obj, LLVMValueRef field, const TypedValue& val,
+                        const UDTField* fld);
+    LLVMValueRef runtime_to_int(const TypedValue& tv);
     // Static user type of an expression, empty when unknown.
     std::string expr_udt_type(const Expr& e);
     // Static user type named by a dotted path: root variable, then fields.

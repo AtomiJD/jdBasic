@@ -1,0 +1,326 @@
+' IIF with a scalar condition returns the chosen value: two whole-number arms
+' answer a whole number with all 64 bits, two BOOLEAN arms answer a BOOLEAN.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' Compared as text, so a value that went through a double cannot compare equal.
+SUB CheckText(got$, want$, label$)
+    IF got$ = want$ THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$; " (got "; got$; ", want "; want$; ")"
+    ENDIF
+ENDSUB
+
+TYPE Shelf
+    qty AS INTEGER
+    full AS BOOLEAN
+ENDTYPE
+
+FUNC BigNumber() AS INTEGER
+    RETURN 9007199254740993
+ENDFUNC
+
+FUNC SmallNumber() AS INTEGER
+    RETURN 5
+ENDFUNC
+
+FUNC Yes() AS BOOLEAN
+    RETURN TRUE
+ENDFUNC
+
+FUNC PickLiteral(takeFirst AS BOOLEAN) AS INTEGER
+    RETURN IIF(takeFirst, 9007199254740993, 9007199254740995)
+ENDFUNC
+
+FUNC Larger(a AS INTEGER, b AS INTEGER) AS INTEGER
+    RETURN IIF(a > b, a, b)
+ENDFUNC
+
+FUNC AssignInside(a AS INTEGER, b AS INTEGER) AS INTEGER
+    DIM best AS INTEGER = 0
+    best = IIF(a > b, a, b)
+    RETURN best
+ENDFUNC
+
+FUNC AssignToParam(a AS INTEGER, b AS INTEGER) AS INTEGER
+    a = IIF(b > a, b, a)
+    RETURN a
+ENDFUNC
+
+FUNC BothTrueFalse(c AS BOOLEAN) AS BOOLEAN
+    RETURN IIF(c, TRUE, FALSE)
+ENDFUNC
+
+SUB SubLocalAndParam(stock AS INTEGER, best AS INTEGER)
+    DIM kept AS INTEGER = 0
+    kept = IIF(stock > best, stock, best)
+    CheckText(STR$(kept), "9007199254740995", "a SUB local takes the whole-number IIF with all 64 bits")
+    best = IIF(stock > best, stock, best)
+    CheckText(STR$(best), "9007199254740995", "a SUB parameter takes the whole-number IIF with all 64 bits")
+    DIM ok AS BOOLEAN = FALSE
+    ok = IIF(stock > 0, TRUE, FALSE)
+    Check(ok = TRUE, "a SUB local AS BOOLEAN takes IIF of TRUE and FALSE")
+ENDSUB
+
+SUB ReceiveWhole(value AS INTEGER, want$, label$)
+    CheckText(STR$(value), want$, label$)
+ENDSUB
+
+' The program runs itself with this argument to capture what PRINT shows.
+SUB PrintProbe()
+    DIM k AS INTEGER = 9007199254740993
+    DIM low AS INTEGER = 1
+    DIM yesFlag AS BOOLEAN = TRUE
+    PRINT "p1="; IIF(k > low, k, low); ";"
+    PRINT "p2="; IIF(FALSE, 0, 9007199254740993); ";"
+    PRINT "p3="; IIF(TRUE, BigNumber(), 0); ";"
+    PRINT "p4="; 1 + IIF(TRUE, k, 0); ";"
+    DIM assigned AS BOOLEAN = FALSE
+    assigned = IIF(k > 1, TRUE, FALSE)
+    PRINT "b1="; assigned; ";"
+    assigned = IIF(k < 1, TRUE, FALSE)
+    PRINT "b2="; assigned; ";"
+    DIM declared AS BOOLEAN = IIF(k > 1, TRUE, FALSE)
+    PRINT "b3="; declared; ";"
+    DIM declaredFalse AS BOOLEAN = IIF(k < 1, yesFlag, k < 1)
+    PRINT "b4="; declaredFalse; ";"
+    PRINT "b5="; IIF(k > 1, TRUE, FALSE); ";"
+ENDSUB
+
+DIM argList AS ARRAY = OS.ARGS()
+IF LEN(argList) > 1 THEN
+    IF argList[1] = "print-probe" THEN
+        PrintProbe()
+        END 0
+    ENDIF
+ENDIF
+
+DIM k AS INTEGER = 9007199254740993
+DIM m AS INTEGER = 9007199254740995
+DIM zero AS INTEGER = 0
+DIM n AS INTEGER = 10
+DIM x AS INTEGER = 0
+DIM yesFlag AS BOOLEAN = TRUE
+DIM noFlag AS BOOLEAN = FALSE
+
+' --- the reported statement ---
+DIM best AS INTEGER = 0
+DIM stock AS INTEGER = 0
+DIM levels AS ARRAY = [4, 9, 2, 9, 1]
+DIM i AS INTEGER = 0
+FOR i = 0 TO LEN(levels) - 1
+    stock = CINT(levels[i])
+    best = IIF(stock > best, stock, best)
+NEXT
+CheckText(STR$(best), "9", "best = IIF(stock > best, stock, best) keeps the largest whole number")
+best = k
+stock = m
+best = IIF(stock > best, stock, best)
+CheckText(STR$(best), "9007199254740995", "best = IIF(stock > best, stock, best) keeps all 64 bits")
+
+' --- arm forms, plain assignment ---
+x = IIF(yesFlag, k, m)
+CheckText(STR$(x), "9007199254740993", "variable arms, true side, assigned with all 64 bits")
+x = IIF(noFlag, k, m)
+CheckText(STR$(x), "9007199254740995", "variable arms, false side, assigned with all 64 bits")
+x = IIF(yesFlag, 9007199254740993, 0)
+CheckText(STR$(x), "9007199254740993", "literal arms keep 9007199254740993")
+x = IIF(noFlag, 0, -9007199254740993)
+CheckText(STR$(x), "-9007199254740993", "a negative literal arm keeps all 64 bits")
+x = IIF(yesFlag, 4611686018427387905, 0)
+CheckText(STR$(x), "4611686018427387905", "a literal arm far above 2^53 keeps all 64 bits")
+x = IIF(yesFlag, 0, 1)
+CheckText(STR$(x), "0", "a zero arm answers 0")
+x = IIF(noFlag, 0, -1)
+CheckText(STR$(x), "-1", "a -1 arm answers -1")
+x = IIF(yesFlag, BigNumber(), SmallNumber())
+CheckText(STR$(x), "9007199254740993", "a call of a FUNC AS INTEGER as true arm keeps all 64 bits")
+x = IIF(noFlag, BigNumber(), SmallNumber())
+CheckText(STR$(x), "5", "a call of a FUNC AS INTEGER as false arm")
+
+DIM box AS Shelf
+box.qty = k
+x = IIF(yesFlag, box.qty, zero)
+CheckText(STR$(x), "9007199254740993", "a TYPE member AS INTEGER as arm keeps all 64 bits")
+x = IIF(noFlag, box.qty, zero)
+CheckText(STR$(x), "0", "a TYPE member arm not chosen answers the other arm")
+
+x = IIF(yesFlag, k + 1, zero)
+CheckText(STR$(x), "9007199254740994", "the integer expression k + 1 as arm")
+x = IIF(yesFlag, k + 2, k)
+CheckText(STR$(x), "9007199254740995", "the integer expression k + 2 as arm keeps all 64 bits")
+x = IIF(yesFlag, -k, zero)
+CheckText(STR$(x), "-9007199254740993", "the integer expression -k as arm keeps all 64 bits")
+x = IIF(yesFlag, LEN("ab"), 0)
+CheckText(STR$(x), "2", "LEN of a text as arm is a whole number")
+x = IIF(noFlag, 7, LEN(""))
+CheckText(STR$(x), "0", "LEN of an empty text as arm answers 0")
+x = IIF(yesFlag, IIF(noFlag, 1, k), 0)
+CheckText(STR$(x), "9007199254740993", "a nested IIF of whole numbers as true arm")
+x = IIF(noFlag, 0, IIF(yesFlag, m, 1))
+CheckText(STR$(x), "9007199254740995", "a nested IIF of whole numbers as false arm")
+
+' --- scalar condition forms ---
+DIM flags AS ARRAY = [TRUE, FALSE]
+DIM settings AS MAP = {"on": TRUE, "off": FALSE}
+x = IIF(TRUE, k, m)
+CheckText(STR$(x), "9007199254740993", "a literal TRUE condition picks the true arm")
+x = IIF(FALSE, k, m)
+CheckText(STR$(x), "9007199254740995", "a literal FALSE condition picks the false arm")
+x = IIF(k < m, k, m)
+CheckText(STR$(x), "9007199254740993", "a comparison condition picks the smaller whole number")
+x = IIF(5, k, m)
+CheckText(STR$(x), "9007199254740993", "a not-zero number condition picks the true arm")
+x = IIF(zero, k, m)
+CheckText(STR$(x), "9007199254740995", "a zero number condition picks the false arm")
+x = IIF(n - 10, 1, 2)
+CheckText(STR$(x), "2", "a number expression condition that is zero picks the false arm")
+x = IIF(Yes(), k, m)
+CheckText(STR$(x), "9007199254740993", "a condition from a FUNC call")
+x = IIF(flags[0], k, m)
+CheckText(STR$(x), "9007199254740993", "a condition from an array cell")
+x = IIF(flags[1], k, m)
+CheckText(STR$(x), "9007199254740995", "a condition from the last array cell")
+x = IIF(settings{"on"}, k, m)
+CheckText(STR$(x), "9007199254740993", "a condition from a map field")
+x = IIF(settings{"off"}, k, m)
+CheckText(STR$(x), "9007199254740995", "a false condition from a map field")
+
+' --- targets and uses ---
+DIM dimmed AS INTEGER = IIF(yesFlag, k, zero)
+CheckText(STR$(dimmed), "9007199254740993", "DIM x AS INTEGER = IIF(...) keeps all 64 bits")
+DIM dimmedLiteral AS INTEGER = IIF(noFlag, 0, 9007199254740993)
+CheckText(STR$(dimmedLiteral), "9007199254740993", "DIM from literal arms keeps all 64 bits")
+box.qty = IIF(yesFlag, m, zero)
+CheckText(STR$(box.qty), "9007199254740995", "a TYPE member takes the whole-number IIF with all 64 bits")
+CheckText(STR$(PickLiteral(TRUE)), "9007199254740993", "RETURN IIF(...) in a FUNC AS INTEGER keeps all 64 bits, true side")
+CheckText(STR$(PickLiteral(FALSE)), "9007199254740995", "RETURN IIF(...) in a FUNC AS INTEGER keeps all 64 bits, false side")
+CheckText(STR$(Larger(k, m)), "9007199254740995", "RETURN IIF of parameters AS INTEGER keeps all 64 bits")
+CheckText(STR$(Larger(k, zero)), "9007199254740993", "RETURN IIF picks the first parameter")
+CheckText(STR$(AssignInside(k, zero)), "9007199254740993", "a FUNC local takes IIF of parameters AS INTEGER")
+CheckText(STR$(AssignToParam(zero, k)), "9007199254740993", "a FUNC parameter takes the whole-number IIF")
+SubLocalAndParam(m, k)
+ReceiveWhole(IIF(yesFlag, k, zero), "9007199254740993", "IIF passed to a parameter AS INTEGER keeps all 64 bits")
+
+x = n + IIF(yesFlag, k, zero)
+CheckText(STR$(x), "9007199254741003", "n + IIF(...) is whole-number arithmetic")
+x = 1 + IIF(yesFlag, k, zero)
+CheckText(STR$(x), "9007199254740994", "1 + IIF(...) is whole-number arithmetic")
+x = IIF(noFlag, k, zero) + 1
+CheckText(STR$(x), "1", "IIF(...) + 1 on a zero arm")
+
+CheckText(STR$(IIF(yesFlag, k, zero)), "9007199254740993", "STR$ of the whole-number IIF keeps all 64 bits")
+CheckText(TYPEOF(IIF(yesFlag, k, m)), "INT64", "two variable whole-number arms answer a whole number")
+CheckText(TYPEOF(IIF(noFlag, 1, 2)), "INT64", "two literal whole-number arms answer a whole number")
+CheckText(TYPEOF(IIF(yesFlag, BigNumber(), LEN("ab"))), "INT64", "a FUNC and a builtin as arms answer a whole number")
+CheckText(TYPEOF(1 + IIF(yesFlag, k, zero)), "INT64", "1 + IIF(...) answers a whole number")
+
+' --- BOOLEAN arms ---
+DIM ok AS BOOLEAN = FALSE
+DIM one AS INTEGER = 1
+ok = IIF(k > 1, TRUE, FALSE)
+Check(ok = TRUE, "ok = IIF(c, TRUE, FALSE) is accepted and answers TRUE")
+CheckText(TYPEOF(ok), "BOOLEAN", "the assigned variable is a BOOLEAN")
+ok = IIF(one > 1, TRUE, FALSE)
+Check(ok = FALSE, "ok = IIF(c, TRUE, FALSE) answers FALSE")
+ok = IIF(yesFlag, one = 1, one > 5)
+Check(ok = TRUE, "comparison arms, true side")
+ok = IIF(noFlag, one = 1, one > 5)
+Check(ok = FALSE, "comparison arms, false side")
+ok = IIF(yesFlag, yesFlag, noFlag)
+Check(ok = TRUE, "BOOLEAN variable arms, true side")
+ok = IIF(noFlag, yesFlag, noFlag)
+Check(ok = FALSE, "BOOLEAN variable arms, false side")
+ok = IIF(zero, FALSE, Yes())
+Check(ok = TRUE, "a literal and a BOOLEAN FUNC call as arms")
+ok = IIF(flags[0], IIF(settings{"off"}, FALSE, TRUE), FALSE)
+Check(ok = TRUE, "a nested IIF of BOOLEAN arms")
+DIM ok2 AS BOOLEAN = IIF(k > 1, TRUE, FALSE)
+Check(ok2 = TRUE, "DIM ok AS BOOLEAN = IIF(...) answers TRUE")
+CheckText(TYPEOF(ok2), "BOOLEAN", "DIM ok AS BOOLEAN = IIF(...) holds a BOOLEAN")
+CheckText(TYPEOF(IIF(k > 1, TRUE, FALSE)), "BOOLEAN", "two BOOLEAN arms answer a BOOLEAN")
+Check(BothTrueFalse(TRUE) = TRUE, "RETURN IIF of BOOLEAN arms in a FUNC AS BOOLEAN, TRUE")
+Check(BothTrueFalse(FALSE) = FALSE, "RETURN IIF of BOOLEAN arms in a FUNC AS BOOLEAN, FALSE")
+box.full = IIF(yesFlag, TRUE, FALSE)
+Check(box.full = TRUE, "a TYPE member AS BOOLEAN takes IIF of BOOLEAN arms")
+
+' --- PRINT ---
+DIM childArgs AS ARRAY = ["print-probe"]
+IF OS.FEATURE("INTERPRETER") THEN childArgs = [argList[0], "print-probe"]
+DIM child AS MAP = OS.EXEC(OS.SELF$(), childArgs)
+DIM shown$ = "" + child{"output"}
+
+SUB CheckShown(output$, want$, label$)
+    Check(INSTR(output$, want$) >= 0, label$)
+ENDSUB
+
+CheckShown(shown$, "p1=9007199254740993;", "PRINT IIF of variable arms shows all 64 bits")
+CheckShown(shown$, "p2=9007199254740993;", "PRINT IIF of literal arms shows all 64 bits")
+CheckShown(shown$, "p3=9007199254740993;", "PRINT IIF of a FUNC AS INTEGER arm shows all 64 bits")
+CheckShown(shown$, "p4=9007199254740994;", "PRINT 1 + IIF(...) shows all 64 bits")
+CheckShown(shown$, "b1=TRUE;", "a BOOLEAN assigned from IIF prints TRUE")
+CheckShown(shown$, "b2=FALSE;", "a BOOLEAN assigned from IIF prints FALSE")
+CheckShown(shown$, "b3=TRUE;", "DIM AS BOOLEAN = IIF(...) prints TRUE")
+CheckShown(shown$, "b4=FALSE;", "DIM AS BOOLEAN = IIF(...) prints FALSE")
+CheckShown(shown$, "b5=TRUE;", "PRINT IIF of BOOLEAN arms shows TRUE")
+
+' --- unchanged: array condition ---
+DIM picked AS ARRAY = IIF([TRUE, FALSE, TRUE], 1, 0)
+Check(LEN(picked) = 3, "an array condition answers an array of its own length")
+Check(picked[0] = 1 ANDALSO picked[1] = 0 ANDALSO picked[2] = 1, "an array condition picks cell by cell")
+DIM oneCell AS ARRAY = IIF([FALSE], 1, 2)
+Check(LEN(oneCell) = 1 ANDALSO oneCell[0] = 2, "a one-cell array condition answers one cell")
+DIM nothingPicked AS ARRAY = IIF([], 1, 0)
+Check(LEN(nothingPicked) = 0, "an empty array condition answers an empty array")
+DIM kinds AS ARRAY = IIF([TRUE, FALSE], "pos", 0)
+CheckText(TYPEOF(kinds[0]), "STRING", "an array condition keeps a text cell a text")
+Check(kinds[0] = "pos" ANDALSO STR$(kinds[1]) = "0", "an array condition answers [pos, 0]")
+
+' --- unchanged: dates ---
+DIM early AS DATE = CVDATE("2026-03-10 12:00:00")
+DIM late AS DATE = CVDATE("2026-03-20 12:00:00")
+DIM chosenDate AS DATE = IIF(yesFlag, early, late)
+Check(chosenDate = early, "two date arms answer the true date")
+chosenDate = IIF(noFlag, early, late)
+Check(chosenDate = late, "two date arms answer the false date")
+CheckText(TYPEOF(IIF(yesFlag, early, late)), "DATE", "two date arms answer a date")
+
+' --- unchanged: texts and mixed arms ---
+DIM word$ = IIF(yesFlag, "pos", "neg")
+CheckText(word$, "pos", "text arms answer the true text")
+word$ = IIF(noFlag, "pos", "")
+CheckText(word$, "", "text arms answer an empty false text")
+CheckText(TYPEOF(IIF(yesFlag, "pos", "neg")), "STRING", "text arms answer a text")
+CheckText(STR$(IIF(yesFlag, 7, "neg")), "7", "mixed arms answer the chosen number")
+CheckText(STR$(IIF(noFlag, 7, "neg")), "neg", "mixed arms answer the chosen text")
+
+' --- unchanged: DOUBLE arms ---
+DIM half AS DOUBLE = 2.5
+DIM d AS DOUBLE = IIF(yesFlag, half, 3.75)
+Check(d = 2.5, "DOUBLE arms keep the fraction, true side")
+d = IIF(noFlag, half, 3.75)
+Check(d = 3.75, "DOUBLE arms keep the fraction, false side")
+d = IIF(noFlag, one, half)
+Check(d = 2.5, "a whole-number arm beside a DOUBLE arm keeps the DOUBLE's fraction")
+d = IIF(yesFlag, half, one)
+Check(d = 2.5, "a DOUBLE arm beside a whole-number arm keeps its fraction")
+d = IIF(yesFlag, one, half)
+Check(d = 1, "a whole-number arm chosen beside a DOUBLE arm keeps its value")
+CheckText(TYPEOF(IIF(yesFlag, half, 3.75)), "FLOAT64", "two DOUBLE arms answer a DOUBLE")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

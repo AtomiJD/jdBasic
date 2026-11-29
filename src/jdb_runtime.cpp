@@ -7539,6 +7539,9 @@ char* jdb_os_hostname() {
 
 struct JdbObject {
     std::unordered_map<std::string, double> num_fields;
+    // The exact value of a whole number member, beside its double in
+    // num_fields; a write of a double drops it.
+    std::unordered_map<std::string, int64_t> int_fields;
     std::unordered_map<std::string, char*> str_fields;
     // A member declared AS <user type> holds the instance itself, so two
     // objects can share one nested instance.
@@ -7559,7 +7562,17 @@ JdbObject* jdb_udt_new(const char* type_name) {
 
 void jdb_udt_set_f64(JdbObject* obj, const char* field, double val) {
     jdb_guard_void([&] {
-        if (obj && field) obj->num_fields[field] = val;
+        if (!obj || !field) return;
+        obj->num_fields[field] = val;
+        if (!obj->int_fields.empty()) obj->int_fields.erase(field);
+    });
+}
+
+void jdb_udt_set_i64(JdbObject* obj, const char* field, int64_t val) {
+    jdb_guard_void([&] {
+        if (!obj || !field) return;
+        obj->num_fields[field] = (double)val;
+        obj->int_fields[field] = val;
     });
 }
 
@@ -7569,6 +7582,14 @@ double jdb_udt_get_f64(JdbObject* obj, const char* field) {
         if (it != obj->num_fields.end()) return it->second;
     }
     return 0.0;
+}
+
+int64_t jdb_udt_get_i64(JdbObject* obj, const char* field) {
+    if (obj && field) {
+        auto it = obj->int_fields.find(field);
+        if (it != obj->int_fields.end()) return it->second;
+    }
+    return to_i64(jdb_udt_get_f64(obj, field));
 }
 
 static void udt_drop_text(char* s) {
@@ -7584,6 +7605,7 @@ void jdb_udt_free(JdbObject* obj) {
     for (auto& kv : obj->str_fields) udt_drop_text(kv.second);
     if (rc_poison()) {
         obj->num_fields.clear();
+        obj->int_fields.clear();
         return;
     }
     udt_live_remove(obj);
