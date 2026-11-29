@@ -529,7 +529,7 @@ inline constexpr BuiltinSig kBuiltinSigs[] = {
     {"JOY.NAME$", BuiltinRet::Unknown, BF_NO_VEC},
     {"JSON.PARSE", BuiltinRet::Handle, BF_NO_VEC},
     {"JSON.PARSE$", BuiltinRet::Handle, BF_NO_VEC},
-    {"JSON.STRINGIFY$", BuiltinRet::Unknown, BF_NO_VEC | BF_KEEPS_ARGS},
+    {"JSON.STRINGIFY$", BuiltinRet::Unknown, BF_NO_VEC | BF_KEEPS_ARGS | BF_READS_ARRS},
     {"KILL", BuiltinRet::None, BF_NO_VEC},
     {"LCASE", BuiltinRet::Str, BF_READS_ARGS | BF_FRESH_STR},
     {"LCASE$", BuiltinRet::Unknown, BF_READS_ARGS | BF_FRESH_STR},

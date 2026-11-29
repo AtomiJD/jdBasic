@@ -582,6 +582,21 @@ ELSEIF pattern$ = "appendfunc" THEN
         total = total + LEN(GrowRows(i MOD 7 + 3))
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
+ELSEIF pattern$ = "jsonret" THEN
+    FOR i = 1 TO passes
+        sink$ = JsonOfLiteral$(i)
+        IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
+    NEXT i
+ELSEIF pattern$ = "maptexts" THEN
+    FOR i = 1 TO passes
+        total = total + MapsWithTexts(i MOD 5 + 2)
+        IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
+    NEXT i
+ELSEIF pattern$ = "mapjson" THEN
+    FOR i = 1 TO passes
+        sink$ = JsonOfMap$(i)
+        IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
+    NEXT i
 ELSEIF pattern$ = "is_tests" THEN
     ' each test looks at a fresh text it built for the argument
     FOR i = 1 TO passes
@@ -738,4 +753,22 @@ FUNC GrowRows(n)
         rows = APPEND(rows, j * 2)
     NEXT j
     RETURN rows
+ENDFUNC
+
+FUNC JsonOfLiteral$(n)
+    RETURN JSON.STRINGIFY$([1, 2, n])
+ENDFUNC
+
+FUNC MapsWithTexts(n)
+    DIM rows = []
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        rows = APPEND(rows, {"id": j, "name": "item " + STR$(j)})
+    NEXT j
+    RETURN LEN(rows)
+ENDFUNC
+
+FUNC JsonOfMap$(n)
+    DIM m AS MAP = {"id": 1, "name": "item " + STR$(n)}
+    RETURN JSON.STRINGIFY$(m)
 ENDFUNC
