@@ -23511,21 +23511,7 @@ void LLVMCodegen::scan_child_owners(const std::vector<StmtPtr>& program) {
         // A container copied out of a cell is counted by the slot it lands
         // in, and its own cells by the container itself, so the variable may
         // write them as it may write a literal's.
-        // `x = APPEND(x, v)` grows x the way PUSH does when x alone holds its
-        // array (codegen_self_append), so it makes x a holder of v as PUSH
-        // does, and only v is looked at for what it lets out.
-        bool self_append = false;
-        if ((s.kind == StmtKind::LET || s.kind == StmtKind::ASSIGN) && s.expr &&
-            s.expr->kind == ExprKind::CALL && s.expr->args.size() == 2 &&
-            is_var(s.expr->args[0].get()) && s.expr->args[1]) {
-            std::string fu = s.expr->func_name, tu = s.expr->args[0]->str_val, vu = s.var_name;
-            for (auto* t : { &fu, &tu, &vu }) std::transform(t->begin(), t->end(), t->begin(), ::toupper);
-            self_append = fu == "APPEND" && tu == vu;
-        }
-        if (self_append) {
-            if (is_counted(s.expr->args[1].get())) candidates.insert(K(s.var_name));
-            scan(*s.expr->args[1], true);
-        } else if (assigns && s.expr && !s.var_name.empty() && !is_lit(s.expr.get()) &&
+        if (assigns && s.expr && !s.var_name.empty() && !is_lit(s.expr.get()) &&
             !map_cell_of_var(s.expr.get()))
             banned.insert(K(s.var_name));
         if (s.kind == StmtKind::INDEX_ASSIGN && !s.var_name.empty() &&
@@ -23548,7 +23534,7 @@ void LLVMCodegen::scan_child_owners(const std::vector<StmtPtr>& program) {
         // one more holder of the same container, which keeps its cells.
         bool whole_store = (assigns || s.kind == StmtKind::INDEX_ASSIGN) &&
                            !s.var_name.empty() && is_var(s.expr.get());
-        if (s.expr && !whole_store && !self_append)
+        if (s.expr && !whole_store)
             scan(*s.expr, !slot_copy && s.kind != StmtKind::EXPR_STMT && s.kind != StmtKind::IF);
         for (auto& e : s.print_exprs) if (e) scan(*e, false);
         for (auto& e : s.index_chain) if (e) scan(*e, false);

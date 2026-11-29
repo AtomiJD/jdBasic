@@ -1,5 +1,11 @@
 // VM builtins: environment, OS.* (child processes in os_spawn.h), EXECUTE/EVAL, reactive bindings and internal hooks.
 
+// The parser's headers come before vm_internal.h, whose system headers
+// define macros that collide with token names.
+#ifndef JDB_LEAN
+#include "lexer.h"
+#include "parser.h"
+#endif
 #include "jdb_aliases.h"
 #include "vm_internal.h"
 #include "os_spawn.h"
@@ -126,6 +132,222 @@ static bool memory_bytes(uint64_t& total, uint64_t& avail) {
     return false;
 #endif
 }
+#endif
+
+#ifndef JDB_LEAN
+namespace {
+
+// JDB.NAMES: the names a snippet reads, writes and defines, from its parse
+// tree. The top level is walked in the order of the text, so a name counts
+// as read when a statement reads it before any statement has written it.
+struct SnippetNames {
+    const VM& vm;
+    const std::unordered_set<std::string>& modules;
+    std::vector<std::string> reads, writes, funcs;
+    std::unordered_set<std::string> read_set, write_set, func_set;
+    std::unordered_set<std::string> defined;      // FUNCs and SUBs of the snippet
+    std::unordered_set<std::string> top_writes;   // every name its top level writes
+    std::unordered_set<std::string> written;      // written so far, in text order
+
+    static std::string upper(std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(), ::toupper);
+        return s;
+    }
+
+    // The name a reference stands for: a builtin called, a built-in
+    // constant or a module member is none; of any other dotted name the part
+    // before the dot. A variable may carry a builtin's name (FAC, MID).
+    std::string name_of(const std::string& raw, bool called = false) const {
+        if (raw.empty()) return "";
+        std::string u = upper(raw);
+        if (builtin_has(u, BF_CONST)) return "";
+        if (u.find('.') != std::string::npos ? vm.is_native(u) : called && vm.is_native(u)) return "";
+        size_t dot = u.find('.');
+        if (dot == std::string::npos) return u;
+        std::string head = u.substr(0, dot);
+        if (head.empty() || modules.count(head) || modules.count(raw.substr(0, dot))) return "";
+        return head;
+    }
+
+    static void add(std::vector<std::string>& list, std::unordered_set<std::string>& seen,
+                    const std::string& n) {
+        if (!n.empty() && seen.insert(n).second) list.push_back(n);
+    }
+
+    void write(const std::string& raw) {
+        std::string n = name_of(raw);
+        if (n.empty()) return;
+        add(writes, write_set, n);
+        written.insert(n);
+    }
+
+    // locals is null at the top level, a body's own names inside one
+    void read(const std::string& raw, const std::unordered_set<std::string>* locals,
+              bool called = false) {
+        std::string n = name_of(raw, called);
+        if (n.empty()) return;
+        if (locals) {
+            if (locals->count(n) || top_writes.count(n) || defined.count(n)) return;
+        } else {
+            if (written.count(n) || defined.count(n)) return;
+        }
+        add(reads, read_set, n);
+    }
+
+    void expr(const Expr* e, const std::unordered_set<std::string>* locals) {
+        if (!e) return;
+        switch (e->kind) {
+        case ExprKind::VARIABLE:
+            read(e->str_val, locals);
+            return;
+        case ExprKind::LITERAL_STRING:
+            if (e->is_funcref_lit) read(e->str_val, locals);
+            return;
+        case ExprKind::CALL:
+            read(e->func_name, locals, true);
+            break;
+        case ExprKind::LAMBDA_EXPR: {
+            for (auto& c : e->lambda_captures) read(c, locals);
+            std::unordered_set<std::string> inner;
+            if (locals) inner = *locals;
+            for (auto& p : e->lambda_params) inner.insert(upper(p));
+            // A lambda's free names are read when the lambda runs, as in a body.
+            expr(e->right.get(), &inner);
+            for (auto& a : e->args) expr(a.get(), &inner);
+            return;
+        }
+        default:
+            break;
+        }
+        expr(e->left.get(), locals);
+        expr(e->right.get(), locals);
+        for (auto& a : e->args) expr(a.get(), locals);
+    }
+
+    // The names a FUNC or SUB declares for itself: parameters, DIMs, FOR
+    // variables, at any depth of its body.
+    static void collect_locals(const Stmt& s, std::unordered_set<std::string>& own) {
+        if ((s.kind == StmtKind::DIM || s.kind == StmtKind::FOR_LOOP || s.kind == StmtKind::FOR_EACH) &&
+            !s.var_name.empty())
+            own.insert(upper(s.var_name));
+        if (s.kind == StmtKind::FOR_EACH && !s.label.empty()) own.insert(upper(s.label));
+        for (auto& n : s.destruct_vars()) own.insert(upper(n));
+        for (auto& b : s.body) if (b) collect_locals(*b, own);
+        for (auto& br : s.branches) for (auto& b : br.body) if (b) collect_locals(*b, own);
+        for (auto& c : s.catch_body()) if (c) collect_locals(*c, own);
+        for (auto& f : s.finally_body()) if (f) collect_locals(*f, own);
+    }
+
+    void stmts(const std::vector<StmtPtr>& list, const std::unordered_set<std::string>* locals) {
+        for (auto& s : list) if (s) stmt(*s, locals);
+    }
+
+    void stmt(const Stmt& s, const std::unordered_set<std::string>* locals) {
+        switch (s.kind) {
+        case StmtKind::FUNCTION: case StmtKind::SUB: {
+            std::unordered_set<std::string> own;
+            for (auto& p : s.params()) own.insert(upper(p.name));
+            for (auto& b : s.body) if (b) collect_locals(*b, own);
+            for (auto& p : s.params()) expr(p.default_value.get(), &own);
+            stmts(s.body, &own);
+            return;
+        }
+        case StmtKind::TYPE_DECL:
+            return;
+        case StmtKind::LET: case StmtKind::ASSIGN: case StmtKind::DIM:
+            expr(s.expr.get(), locals);
+            for (auto& a : s.ctor_args()) expr(a.get(), locals);
+            if (!locals) write(s.var_name);
+            return;
+        case StmtKind::INDEX_ASSIGN:
+            for (auto& i : s.index_chain) expr(i.get(), locals);
+            for (auto& p : s.print_exprs) expr(p.get(), locals);
+            expr(s.expr.get(), locals);
+            if (!locals) write(s.var_name);
+            else read(s.var_name, locals);
+            return;
+        case StmtKind::DESTRUCTURE:
+            expr(s.expr.get(), locals);
+            if (!locals) for (auto& n : s.destruct_vars()) write(n);
+            return;
+        case StmtKind::FOR_LOOP:
+            expr(s.expr.get(), locals);
+            expr(s.end_expr.get(), locals);
+            expr(s.step_expr.get(), locals);
+            if (!locals) write(s.var_name);
+            stmts(s.body, locals);
+            return;
+        case StmtKind::FOR_EACH:
+            expr(s.expr.get(), locals);
+            if (!locals) {
+                if (!s.label.empty()) write(s.label);
+                write(s.var_name);
+            }
+            stmts(s.body, locals);
+            return;
+        default:
+            break;
+        }
+        expr(s.expr.get(), locals);
+        for (auto& p : s.print_exprs) expr(p.get(), locals);
+        for (auto& i : s.index_chain) expr(i.get(), locals);
+        for (auto& a : s.ctor_args()) expr(a.get(), locals);
+        expr(s.loop_cond.get(), locals);
+        expr(s.end_expr.get(), locals);
+        expr(s.step_expr.get(), locals);
+        for (auto& br : s.branches) {
+            expr(br.condition.get(), locals);
+            for (auto& lab : br.case_labels) {
+                expr(lab.first.get(), locals);
+                expr(lab.second.get(), locals);
+            }
+            stmts(br.body, locals);
+        }
+        stmts(s.body, locals);
+        stmts(s.catch_body(), locals);
+        stmts(s.finally_body(), locals);
+    }
+
+    // Before the ordered walk: what the snippet defines, and every name its
+    // top level writes, which a body then does not read from elsewhere.
+    void prepass(const std::vector<StmtPtr>& list) {
+        for (auto& s : list) {
+            if (!s) continue;
+            if (s->kind == StmtKind::FUNCTION || s->kind == StmtKind::SUB) {
+                std::string n = upper(s->func_name);
+                defined.insert(n);
+                add(funcs, func_set, n);
+                continue;
+            }
+            if (s->kind == StmtKind::TYPE_DECL) continue;
+            auto top = [&](const std::string& raw) {
+                std::string n = name_of(raw);
+                if (!n.empty()) top_writes.insert(n);
+            };
+            switch (s->kind) {
+            case StmtKind::LET: case StmtKind::ASSIGN: case StmtKind::DIM:
+            case StmtKind::INDEX_ASSIGN: case StmtKind::FOR_LOOP:
+                top(s->var_name);
+                break;
+            case StmtKind::FOR_EACH:
+                top(s->var_name);
+                if (!s->label.empty()) top(s->label);
+                break;
+            case StmtKind::DESTRUCTURE:
+                for (auto& n : s->destruct_vars()) top(n);
+                break;
+            default:
+                break;
+            }
+            prepass(s->body);
+            for (auto& br : s->branches) prepass(br.body);
+            prepass(s->catch_body());
+            prepass(s->finally_body());
+        }
+    }
+};
+
+}  // namespace
 #endif
 
 void VM::register_system_builtins() {
@@ -983,6 +1205,32 @@ void VM::register_system_builtins() {
         std::string code = args[0].as_string()->data;
         if (on_check) return Value::make_string(on_check(*this, code));
         return Value::make_string("JDB.CHECK$ unavailable: host did not register on_check");
+    });
+
+    // JDB.NAMES(code) - the names a snippet reads, writes and defines, from
+    // its parse tree; nothing runs. A parse error raises.
+    register_native("JDB.NAMES", 1, 1, [this](const std::vector<Value>& args) -> Value {
+        std::string code = (args[0].type == ValueType::STRING && args[0].as_string())
+                               ? args[0].as_string()->data : args[0].to_string();
+        code += "\n";
+        Lexer lexer(code);
+        auto tokens = lexer.tokenize();
+        Parser parser(std::move(tokens));
+        parser.predeclared_types = known_types;
+        auto ast = parser.parse();
+        SnippetNames names{ *this, parser.imported_modules };
+        names.prepass(ast);
+        names.stmts(ast, nullptr);
+        auto as_array = [](const std::vector<std::string>& list) {
+            Value arr = Value::make_array();
+            for (auto& n : list) arr.as_array()->elements.push_back(Value::make_string(n));
+            return arr;
+        };
+        Value out = Value::make_object();
+        out.as_object()->set("reads", as_array(names.reads));
+        out.as_object()->set("writes", as_array(names.writes));
+        out.as_object()->set("funcs", as_array(names.funcs));
+        return out;
     });
 #endif
 

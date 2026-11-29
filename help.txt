@@ -1626,6 +1626,10 @@ Description: Returns the value of a global variable by case-insensitive name, or
 Syntax: JDB.GLOBAL_SET(name$, value)
 Description: Writes a value to a global variable by case-insensitive name, allocating the slot if it is new.
 
+[JDB.NAMES]
+Syntax: JDB.NAMES(code$) -> map
+Description: The names a snippet reads, writes and defines, taken from its parse tree without running it: {"reads", "writes", "funcs"}, each an array of upper-case names in the order they first appear. A name counts as read when a statement reads it before the snippet wrote it; builtins, parameters, a body's own DIMs and lambda variables are never listed. A parse error raises.
+
 [LINSPACE]
 Syntax: LINSPACE(start, stop, n) -> vector
 Description: Returns n evenly spaced samples over [start, stop] inclusive.
