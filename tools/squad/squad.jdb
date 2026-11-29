@@ -35,10 +35,16 @@
 
 OPTION "EXPLICIT"
 
-DIM SCOUT_MODEL$ AS STRING = "claude-fable-5-2"
-DIM TESTS_MODEL$ AS STRING = "claude-opus-5-5"
-DIM CODER_MODEL$ AS STRING = "claude-opus-5-5"
-DIM REVIEW_MODEL$ AS STRING = "claude-fable-5-2"
+' The stages that do the work run on a worker model and may ask a stronger
+' one for advice (the advisor tool) before they settle on an approach and
+' before they finish; the review is a model of its own that wrote nothing.
+DIM SCOUT_MODEL$ AS STRING = "claude-sonnet-5-5"
+DIM TESTS_MODEL$ AS STRING = "claude-sonnet-5-5"
+DIM CODER_MODEL$ AS STRING = "claude-sonnet-5-5"
+DIM REVIEW_MODEL$ AS STRING = "claude-opus-5-5"
+DIM ADVISOR_MODEL$ AS STRING = "claude-fable-5-2"
+' Stages, by the start of their name, that get the advisor
+DIM ADVISED = ["scout", "coder"]
 DIM SCOUT_SECS AS INTEGER = 3600
 DIM TESTS_SECS AS INTEGER = 1800
 DIM CODER_SECS AS INTEGER = 7200
@@ -46,7 +52,7 @@ DIM REVIEW_SECS AS INTEGER = 1800
 DIM VERIFY_SECS AS INTEGER = 3600
 DIM PARITY_SECS AS INTEGER = 2400
 DIM MAX_PATCH_ROWS AS INTEGER = 600
-DIM MAX_ATTEMPTS AS INTEGER = 3
+DIM MAX_ATTEMPTS AS INTEGER = 2
 DIM BRANCH$ AS STRING = "squad"
 
 ' Paths no stage may change: what judges the code
@@ -215,11 +221,20 @@ FUNC AGENT(stage$, model$, prompt$, tools$, secs)
     DIM answer_file$ AS STRING = work$ + "/" + stage$ + ".out.txt"
     TXTWRITER prompt_file$, prompt$
     DIM cmd$ AS STRING = "timeout -k 15 " + STR$(secs) + " " + q$ + claude$ + q$ + " -p --model " + model$
+    DIM advised AS INTEGER = FALSE
+    DIM ad AS INTEGER
+    FOR ad = 0 TO LEN(ADVISED) - 1
+        IF STARTSWITH(stage$, ADVISED[ad]) THEN advised = TRUE
+    NEXT ad
+    IF advised ANDALSO ADVISOR_MODEL$ <> "" THEN
+        cmd$ = cmd$ + " --settings " + q$ + "{" + CHR$(34) + "advisorModel" + CHR$(34) + ":" + CHR$(34) + ADVISOR_MODEL$ + CHR$(34) + "}" + q$
+        tools$ = tools$ + ",advisor"
+    ENDIF
     cmd$ = cmd$ + " --permission-mode acceptEdits --allowedTools " + q$ + tools$ + q$
     cmd$ = cmd$ + " --disallowedTools " + q$ + "Agent,Task,WebFetch,WebSearch,Bash(git push:*),Bash(git commit:*)" + q$
     cmd$ = cmd$ + " < " + q$ + prompt_file$ + q$
     IF dry_run THEN
-        NOTE("- " + stage$ + " (dry run): " + model$ + ", tools " + tools$ + ", " + STR$(secs) + " s")
+        NOTE("- " + stage$ + " (dry run): " + model$ + IIF(advised, " with advisor " + ADVISOR_MODEL$, "") + ", tools " + tools$ + ", " + STR$(secs) + " s")
         RETURN {"ok": TRUE, "output": ""}
     ENDIF
     DIM head_before$ AS STRING = GIT$("rev-parse HEAD")
