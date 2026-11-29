@@ -476,6 +476,7 @@ void run_on_vm(VM& vm, const std::string& source, bool later_definition_wins) {
     auto ast = parser.parse();
     Compiler compiler;
     compiler.seed_types(vm.known_types);
+    compiler.seed_globals(vm.get_global_names());
     compiler.compile(ast);
     // Publish back, so the next REPL line or EXECUTE still knows this chunk's
     // TYPEs. Each chunk compiles on its own; the VM is what outlives them.
@@ -502,6 +503,7 @@ std::string recompile_on_vm(VM& vm, const std::string& source) {
     auto ast = parser.parse();
     Compiler compiler;
     compiler.seed_types(vm.known_types);
+    compiler.seed_globals(vm.get_global_names());
     compiler.compile(ast);
     for (const auto& t : compiler.types()) vm.known_types.insert(t);
     auto& fns = compiler.functions();
@@ -585,6 +587,7 @@ static void setup_dynamic_code(VM& vm) {
         parser.predeclared_types = v.known_types;
         auto ast = parser.parse();
         Compiler compiler;
+        compiler.seed_globals(v.get_global_names());
         compiler.compile(ast);
         v.run_code(compiler.main_chunk(), compiler.functions());
         // Read the result from the global

@@ -1,0 +1,96 @@
+' A FUNC or LAMBDA compiled by EXECUTE or EVAL treats the globals the VM
+' already holds as globals, the way a function in a single file treats the
+' file's own: it reads and assigns them, while a DIM, a parameter or a FOR
+' variable of the same name stays its own.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM nl$ AS STRING = CHR$(10)
+
+SUB Check(ok, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+SUB CheckEq(got$ AS STRING, want$ AS STRING, what$ AS STRING)
+    Check(got$ = want$, what$)
+    IF got$ <> want$ THEN PRINT "      expected [" + want$ + "], got [" + got$ + "]"
+ENDSUB
+
+FUNC Src$(parts AS ARRAY) AS STRING
+    RETURN JOIN(parts, CHR$(10))
+ENDFUNC
+
+' What a snippet run by EXECUTE prints into the global xg_out$
+FUNC Said$(code$ AS STRING) AS STRING
+    EXECUTE("xg_out$ = """"")
+    EXECUTE(code$)
+    RETURN EVAL("xg_out$")
+ENDFUNC
+
+EXECUTE("DIM xg_rate = 2")
+EXECUTE(Src$(["FUNC XgScaled(v)", "    RETURN v * xg_rate", "ENDFUNC"]))
+CheckEq(Said$("xg_out$ = STR$(XgScaled(3))"), "6", "a FUNC from a later EXECUTE reads a global an earlier one made")
+
+EXECUTE("xg_rate = 5")
+CheckEq(Said$("xg_out$ = STR$(XgScaled(3))"), "15", "and reads its value of the moment")
+
+EXECUTE("DIM xg_total = 0")
+EXECUTE(Src$(["FUNC XgSet(v)", "    xg_total = v", "    RETURN 0", "ENDFUNC"]))
+EXECUTE("DIM xg_ignore = XgSet(9)")
+CheckEq(STR$(EVAL("xg_total")), "9", "an assignment in the FUNC writes the global")
+
+EXECUTE(Src$(["FUNC XgLocal()", "    DIM xg_total = 7", "    RETURN xg_total", "ENDFUNC"]))
+CheckEq(STR$(EVAL("XgLocal()")), "7", "a DIM of the same name inside the FUNC is the FUNC's own")
+CheckEq(STR$(EVAL("xg_total")), "9", "and leaves the global as it was")
+
+EXECUTE(Src$(["FUNC XgParam(xg_rate)", "    RETURN xg_rate + 1", "ENDFUNC"]))
+CheckEq(STR$(EVAL("XgParam(100)")), "101", "a parameter of the same name hides the global")
+
+EXECUTE("DIM xg_i = 100")
+EXECUTE(Src$(["FUNC XgLoop()", "    DIM s = 0", "    FOR xg_i = 1 TO 3", "        s = s + xg_i", "    NEXT xg_i", "    RETURN s", "ENDFUNC"]))
+CheckEq(STR$(EVAL("XgLoop()")), "6", "a FOR variable named like a global counts in the FUNC")
+CheckEq(STR$(EVAL("xg_i")), "100", "and leaves the global as it was")
+
+EXECUTE("DIM xg_double = LAMBDA v -> v * xg_rate")
+CheckEq(STR$(EVAL("xg_double(2)")), "10", "a LAMBDA from a later EXECUTE reads the global")
+
+CheckEq(STR$(EVAL("XgScaled(xg_rate)")), "25", "EVAL calls the FUNC with the global as its argument")
+
+EXECUTE(Src$(["FUNC XgEarly()", "    RETURN xg_late", "ENDFUNC"]))
+EXECUTE("DIM xg_late = 4")
+CheckEq(TYPEOF(EVAL("XgEarly()")), "NONE", "a global made after the FUNC was compiled is not seen")
+EXECUTE(Src$(["FUNC XgEarly()", "    RETURN xg_late", "ENDFUNC"]))
+CheckEq(STR$(EVAL("XgEarly()")), "4", "until the FUNC is defined again")
+
+' A FOR EACH keeps hidden variables named after its line; a FUNC from a
+' later chunk keeps its own, also when a loop of another chunk on the same
+' line number is running.
+EXECUTE(Src$(["xg_sum = 0", "FOR EACH xg_v IN [1, 2]", "    xg_sum = xg_sum + xg_v", "NEXT"]))
+EXECUTE(Src$(["FUNC XgFirst(a)", "    FOR EACH x IN a", "        RETURN x", "    NEXT", "    RETURN -1", "ENDFUNC"]))
+EXECUTE(Src$(["xg_seen$ = """"", "FOR EACH xg_k, xg_w IN {""a"": 1, ""b"": 2}", "    xg_seen$ = xg_seen$ + xg_k + STR$(xg_w + XgFirst([10, 20]))", "NEXT"]))
+CheckEq(EVAL("xg_seen$"), "a11b12", "a FOR EACH in a FUNC of a later chunk does not share the state of a loop on its line")
+
+DIM state_err$ AS STRING = ""
+TRY
+    EXECUTE(Src$(["FOR EACH xg_z IN [1, 2, 3]", "    __FOREACH_STATE_1 = []", "NEXT"]))
+CATCH
+    state_err$ = ERRMSG$
+ENDTRY
+Check(INSTR(state_err$, "state of the loop was overwritten") >= 0, "a loop whose hidden state was overwritten stops with an error")
+
+' The count of loop variables is the compiled loop's, not the state's: a
+' state that claims another count changes no more than the values.
+EXECUTE(Src$(["xg_n = 0", "FOR EACH xg_a, xg_b IN [5, 6, 7]", "    xg_n = xg_n + 1", "    IF xg_n = 1 THEN __FOREACH_STATE_2 = [1, 0, 3]", "NEXT"]))
+CheckEq(STR$(EVAL("xg_n")), "3", "a two-variable loop whose state claims one variable runs to its end")
+EXECUTE(Src$(["xg_n = 0", "FOR EACH xg_c IN [5, 6, 7]", "    xg_n = xg_n + xg_c", "    IF xg_n = 5 THEN __FOREACH_STATE_2 = [1, 1, 3]", "NEXT"]))
+CheckEq(STR$(EVAL("xg_n")), "18", "a one-variable loop whose state claims two runs to its end")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

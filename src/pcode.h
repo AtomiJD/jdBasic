@@ -20,9 +20,10 @@
 
 #include "bytecode.h"
 
-// "JDPB", then the format revision, then the opcode count.
+// "JDPB", then the format revision, then the opcode count. Revision 3:
+// FOREACH_NEXT pushes three values for every loop.
 extern const char PCODE_MAGIC[4];
-#define PCODE_FORMAT_VERSION 2
+#define PCODE_FORMAT_VERSION 3
 
 // True when the file begins with the magic. Cheap: reads four bytes.
 bool pcode_is_file(const std::string& path);

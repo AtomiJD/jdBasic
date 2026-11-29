@@ -1029,12 +1029,23 @@ void VM::run() {
                 state = std::move(snap);
             }
             auto& se = state.as_array()->elements;
+            // The state is a variable of the program, so code can overwrite
+            // it; only the shape this opcode built is read.
+            bool state_ok = se.size() >= 3 && se[0].to_int() >= 0;
+            if (state_ok && iter.type == ValueType::OBJECT)
+                state_ok = se.size() >= 4 && se[2].type == ValueType::ARRAY &&
+                           se[3].type == ValueType::ARRAY &&
+                           se[2].as_array()->elements.size() == se[3].as_array()->elements.size();
+            if (!state_ok)
+                throw jdError(ErrCode::RUNTIME_ERROR, "FOR EACH: the state of the loop was overwritten");
             int64_t pos = se[0].to_int();
             bool two = se[1].to_int() != 0;
+            // Always three values, so the stack stays balanced whatever the
+            // state says: a loop with one variable drops the first.
             auto push_pass = [&](Value first, Value second) {
                 if (sp + 3 > stack.size()) stack.resize(stack.size() * 2);
                 stack[sp++] = state;
-                if (two) stack[sp++] = std::move(first);
+                stack[sp++] = two ? std::move(first) : Value::make_none();
                 stack[sp++] = std::move(second);
             };
 

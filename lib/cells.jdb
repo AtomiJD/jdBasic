@@ -1239,24 +1239,7 @@ SUB NbRun(nb, k)
             j = j - 1
         LOOP
     NEXT i
-    ' A FUNC defined by EXECUTE sees the globals of an earlier EXECUTE only
-    ' when its own code names them outside the FUNC, so a block that defines
-    ' FUNCs names what earlier blocks wrote, after its last row.
-    DIM run_code$ = code$
-    IF LEN(nb{"funcs"}{k$}) > 0 THEN
-        DIM reads = nb{"reads"}{k$}
-        FOR i = 0 TO LEN(reads) - 1
-            DIM rn$ AS STRING = reads[i]
-            DIM jj = 0
-            FOR jj = 0 TO k - 1
-                IF FIND_IN_ARRAY(nb{"writes"}{STR$(jj)}, rn$) >= 0 THEN
-                    run_code$ = run_code$ + CHR$(10) + rn$ + " = " + rn$
-                    EXITFOR
-                ENDIF
-            NEXT jj
-        NEXT i
-    ENDIF
-    DIM r = Captured(run_code$)
+    DIM r = Captured(code$)
     DIM shown$ = r{"out"}
     IF r{"err"} <> "" THEN
         IF shown$ <> "" ANDALSO RIGHT$(shown$, 1) <> CHR$(10) THEN shown$ = shown$ + CHR$(10)
