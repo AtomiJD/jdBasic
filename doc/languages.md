@@ -2682,6 +2682,22 @@ number. `FORMAT_DATE$` accepts both and is the portable way to render one.
 * **`JDB.GLOBAL_GET(name$) -> value`** / **`JDB.GLOBAL_SET(name$, value)`**: Read or write a single global by name (case-insensitive). `GET` returns `NONE` for an unknown name; `SET` allocates the slot if the name is new. These back the MCP state-save and state-restore tools, which capture a value copy of each user variable before an experimental snippet runs.
 * **`JDB.ALIASES() -> map`**: The old names that still resolve, mapped to the names that replaced them. A program that uses an old name runs as before; `--lint`, `jdb_check` and `-c` name each use and its new name, and `tools/jdb-fix.jdb` rewrites the source.
 * **`JDB.CHECK$(code$) -> string`**: Validates a snippet without running it and returns the diagnostics: an empty string, `"ok"` followed by one warning per line for a valid snippet that uses old names, or the error. Backs the MCP `jdb_check` tool, so a generated snippet can be checked before it touches the persistent VM. Returns an "unavailable" message when the host registered no checker.
+* **`JDB.NAMES(code$) -> map`**: The names a snippet reads and the names it writes, taken from its parse tree without running it, as `{"reads": [...], "writes": [...], "funcs": [...]}`. Each is an array of names in upper case, in the order they first appear in the source, each name once.
+    * `writes`: the global variables the snippet assigns or declares at its top level: `x = ...`, `DIM x`, a cell or member write `x[i] = ...` or `x{"k"} = ...` (which changes x), the variable of a top-level `FOR` or `FOR EACH`, and the targets of a destructuring assignment.
+    * `funcs`: the FUNCs and SUBs it defines.
+    * `reads`: every other name it reads: global variables, at its top level and inside its FUNC and SUB bodies, and FUNCs and SUBs it calls that it does not define itself. At the top level a name counts as read when a statement reads it before the snippet has written it (`x = x + 1` reads x, `x = 1` then `PRINT x` does not); inside a body, a name the snippet writes at its top level is not listed.
+    * Never listed: builtins and built-in constants, a FUNC's or SUB's parameters, its own `DIM`s and `FOR` variables, the variables of a `LAMBDA`, and imported module names. Of a dotted name (`p.x`, `p.Move()`, a member write `p.x = 1`) only the part before the first dot is a name.
+    * A name keeps its suffix (`s$` is `S$`). Each list has its own order, the order in which the names first appear in it. `FOR EACH k, v IN m` writes K, then V.
+    * The order is the order of the text, not of the run: a write inside an `IF` counts as done for every later statement. A cell write `arr[0] = 9` writes ARR and reads only its index and value. A FUNC body's assignment to a name it did not `DIM` is not a write; what it reads there is read as anywhere in a body. A funcref `Name@` of a FUNC the snippet does not define is a read of NAME.
+    * An empty snippet answers three empty arrays. A snippet that does not parse raises the parse error, as `EXECUTE` would.
+
+```basic
+DIM n = JDB.NAMES("total = total + price * qty" + CHR$(10) + "PRINT FORMAT$(""{}"", total)")
+PRINT n{"reads"}     ' [TOTAL, PRICE, QTY]
+PRINT n{"writes"}    ' [TOTAL]
+```
+
+A notebook or a sheet orders its cells from it: a cell depends on the cells that write a name it reads.
 
 #### Lower-case keys
 
@@ -5567,7 +5583,7 @@ Every documented builtin, linked to the section that describes it.
 
 **I** · [IF](#system--flow-control) · [IIF](#matharithmeticround-functions) · [IMAGE.CONVERT](#os-functions) · [IMAGE.CROP](#os-functions) · [IMAGE.META](#os-functions) · [IMAGE.RESIZE](#os-functions) · [IMAGE.ROTATE](#os-functions) · [IMAGE.SETMETA](#os-functions) · [IMAGE.SIZE](#os-functions) · [IMAGE.STRIP](#os-functions) · [IMPORT](#system--flow-control) · [INDEXOF](#array--matrix-functions) · [INPUT](#console-io-functions) · [INPUTBOX$](#native-windows-forms-form) · [INPUT_HIDDEN$](#console-io-functions) · [INSERT$](#string-functions) · [INSTR](#string-functions) · [INT](#matharithmeticround-functions) · [INTEGRATE](#array--matrix-functions) · [INVERT](#array--matrix-functions) · [IOTA](#array--matrix-functions) · [ISARR](#type-inspection) · [ISBOOL](#type-inspection) · [ISMAP](#type-inspection) · [ISNONE](#type-inspection) · [ISNUM](#type-inspection) · [ISSTR](#type-inspection)
 
-**J** · [JDB.ALIASES](#type-inspection) · [JDB.CHECK$](#type-inspection) · [JDB.GLOBAL_GET](#type-inspection) · [JOIN](#string-functions) · [JOY.AXIS](#mouse--joystick--gamepad-input) · [JOY.BUTTON](#mouse--joystick--gamepad-input) · [JOY.COUNT](#mouse--joystick--gamepad-input) · [JOY.HAT](#mouse--joystick--gamepad-input) · [JOY.NAME$](#mouse--joystick--gamepad-input) · [JSON.PARSE](#json-functions) · [JSON.STRINGIFY$](#json-functions)
+**J** · [JDB.ALIASES](#type-inspection) · [JDB.CHECK$](#type-inspection) · [JDB.GLOBAL_GET](#type-inspection) · [JDB.NAMES](#type-inspection) · [JOIN](#string-functions) · [JOY.AXIS](#mouse--joystick--gamepad-input) · [JOY.BUTTON](#mouse--joystick--gamepad-input) · [JOY.COUNT](#mouse--joystick--gamepad-input) · [JOY.HAT](#mouse--joystick--gamepad-input) · [JOY.NAME$](#mouse--joystick--gamepad-input) · [JSON.PARSE](#json-functions) · [JSON.STRINGIFY$](#json-functions)
 
 **K** · [KILL](#filesystem)
 

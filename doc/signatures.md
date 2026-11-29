@@ -119,7 +119,7 @@ count from 0. A builtin that is nowhere in this file does not exist.
 
 ## Type Inspection
 
-`TYPEOF(value) -> string$` · `ISNUM(v) -> bool` · `ISSTR(v) -> bool` · `ISARR(v) -> bool` · `ISMAP(v) -> bool` · `ISBOOL(v) -> bool` · `ISNONE(v) -> bool` · `ISNULL(v) -> bool` · `VARS() -> array` · `FUNCS` · `JDB.GLOBAL_GET(name$) -> value` · `JDB.GLOBAL_SET(name$, value)` · `JDB.ALIASES() -> map` · `JDB.CHECK$(code$) -> string` · `HELP [topic$]` · `HELP$()` · `HELP`
+`TYPEOF(value) -> string$` · `ISNUM(v) -> bool` · `ISSTR(v) -> bool` · `ISARR(v) -> bool` · `ISMAP(v) -> bool` · `ISBOOL(v) -> bool` · `ISNONE(v) -> bool` · `ISNULL(v) -> bool` · `VARS() -> array` · `FUNCS` · `JDB.GLOBAL_GET(name$) -> value` · `JDB.GLOBAL_SET(name$, value)` · `JDB.ALIASES() -> map` · `JDB.CHECK$(code$) -> string` · `JDB.NAMES(code$) -> map` · `HELP [topic$]` · `HELP$()` · `HELP`
 
 ## HTTP Functions
 

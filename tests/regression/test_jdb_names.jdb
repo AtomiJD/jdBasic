@@ -1,0 +1,339 @@
+' JDB.NAMES(code$) names what a snippet reads, writes and defines, from its
+' parse tree, without running it.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM nl$ AS STRING = CHR$(10)
+DIM q$ AS STRING = CHR$(34)
+
+SUB Check(ok, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+SUB CheckEq(got$ AS STRING, want$ AS STRING, what$ AS STRING)
+    Check(got$ = want$, what$)
+    IF got$ <> want$ THEN PRINT "      expected [" + want$ + "], got [" + got$ + "]"
+ENDSUB
+
+' The snippet's lines joined with CHR$(10).
+FUNC Src$(parts AS ARRAY) AS STRING
+    RETURN JOIN(parts, CHR$(10))
+ENDFUNC
+
+' One list of the answer as "A,B,C", or a marker when it is not an array.
+FUNC List$(n AS MAP, key$ AS STRING) AS STRING
+    IF NOT ISMAP(n) THEN RETURN "<no map>"
+    IF NOT MAP.EXISTS(n, key$) THEN RETURN "<missing>"
+    IF NOT ISARR(n{key$}) THEN RETURN "<not an array>"
+    RETURN JOIN(n{key$}, ",")
+ENDFUNC
+
+DIM raised AS BOOLEAN = FALSE
+
+' Calls JDB.NAMES inside a FUNC; a raise leaves an empty map and sets raised.
+FUNC Names(code$ AS STRING) AS MAP
+    DIM res AS MAP
+    raised = FALSE
+    TRY
+        res = JDB.NAMES(code$)
+    CATCH
+        raised = TRUE
+        PRINT "      raised: " + ERRMSG$
+    ENDTRY
+    RETURN res
+ENDFUNC
+
+DIM n AS MAP
+
+' ---- the example of the specification --------------------------------------
+n = Names("total = total + price * qty" + CHR$(10) + "PRINT FORMAT$(""{}"", total)")
+Check(NOT raised, "the example parses without raising")
+CheckEq(List$(n, "reads"), "TOTAL,PRICE,QTY", "example: reads are TOTAL, PRICE, QTY")
+CheckEq(List$(n, "writes"), "TOTAL", "example: writes are TOTAL")
+CheckEq(List$(n, "funcs"), "", "example: funcs is empty")
+
+' ---- the three keys --------------------------------------------------------
+n = Names("x = 1")
+Check(MAP.SIZE(n) = 3, "the answer has three keys")
+CheckEq(JOIN(MAP.KEYS(n), ","), "reads,writes,funcs", "the keys are reads, writes, funcs in that order")
+Check(ISARR(n{"reads"}), "reads is an array")
+Check(ISARR(n{"writes"}), "writes is an array")
+Check(ISARR(n{"funcs"}), "funcs is an array")
+
+' ---- upper case, order of first appearance, each name once ------------------
+n = Names("myVar = otherVar + 1")
+CheckEq(List$(n, "writes"), "MYVAR", "a written name is upper case")
+CheckEq(List$(n, "reads"), "OTHERVAR", "a read name is upper case")
+
+n = Names(Src$(["FUNC doWork()", "RETURN 1", "ENDFUNC"]))
+CheckEq(List$(n, "funcs"), "DOWORK", "a defined FUNC's name is upper case")
+
+n = Names("c = zed + alpha + mid")
+CheckEq(List$(n, "reads"), "ZED,ALPHA,MID", "reads keep the order of first appearance")
+
+n = Names(Src$(["zz = 1", "yy = 2", "xx = 3"]))
+CheckEq(List$(n, "writes"), "ZZ,YY,XX", "writes keep the order of first appearance")
+
+n = Names(Src$(["SUB Zeta()", "ENDSUB", "FUNC Alpha()", "RETURN 1", "ENDFUNC"]))
+CheckEq(List$(n, "funcs"), "ZETA,ALPHA", "funcs keep the order of first appearance")
+
+n = Names("PRINT aa + aa + AA + Aa")
+CheckEq(List$(n, "reads"), "AA", "a name read four times in mixed case is listed once")
+
+n = Names(Src$(["ww = 1", "ww = 2", "WW = 3"]))
+CheckEq(List$(n, "writes"), "WW", "a name written three times is listed once")
+
+' ---- writes ----------------------------------------------------------------
+n = Names("x = 5")
+CheckEq(List$(n, "writes"), "X", "writes: a plain assignment")
+CheckEq(List$(n, "reads"), "", "writes: a plain assignment of a literal reads nothing")
+
+n = Names("DIM d")
+CheckEq(List$(n, "writes"), "D", "writes: a bare DIM")
+
+n = Names("DIM e AS INTEGER = 3")
+CheckEq(List$(n, "writes"), "E", "writes: a typed DIM with a value")
+
+n = Names("DIM f1 = g1 + 1")
+CheckEq(List$(n, "writes"), "F1", "writes: a DIM whose value reads a name")
+CheckEq(List$(n, "reads"), "G1", "reads: the value of a DIM")
+
+n = Names(Src$(["DIM arr = [1, 2]", "arr[0] = 9"]))
+CheckEq(List$(n, "writes"), "ARR", "writes: a DIM and a cell write of the same array, once")
+
+n = Names("cells[ix] = 9")
+CheckEq(List$(n, "writes"), "CELLS", "writes: a cell write x[i] = ... changes x")
+Check(INSTR(List$(n, "reads"), "IX") >= 0, "reads: the index of a cell write")
+
+n = Names("mp{" + q$ + "k" + q$ + "} = 1")
+CheckEq(List$(n, "writes"), "MP", "writes: a map key write x{" + q$ + "k" + q$ + "} = ... changes x")
+
+n = Names(Src$(["FOR i = 1 TO 3", "NEXT i"]))
+CheckEq(List$(n, "writes"), "I", "writes: the variable of a top-level FOR")
+CheckEq(List$(n, "reads"), "", "a FOR with literal bounds reads nothing")
+
+n = Names(Src$(["FOR j = lo TO hi", "NEXT j"]))
+CheckEq(List$(n, "writes"), "J", "writes: the variable of a FOR with named bounds")
+CheckEq(List$(n, "reads"), "LO,HI", "reads: the bounds of a top-level FOR")
+
+n = Names(Src$(["FOR EACH it IN lst", "NEXT"]))
+CheckEq(List$(n, "writes"), "IT", "writes: the variable of a top-level FOR EACH")
+CheckEq(List$(n, "reads"), "LST", "reads: the collection of a FOR EACH")
+
+n = Names("[a, b] = [1, 2]")
+CheckEq(List$(n, "writes"), "A,B", "writes: the targets of a destructuring assignment")
+CheckEq(List$(n, "reads"), "", "a destructuring of a literal reads nothing")
+
+n = Names("[p1, p2] = source")
+CheckEq(List$(n, "writes"), "P1,P2", "writes: destructuring from a variable")
+CheckEq(List$(n, "reads"), "SOURCE", "reads: the right side of a destructuring")
+
+' ---- funcs -----------------------------------------------------------------
+n = Names(Src$(["FUNC Foo(v)", "RETURN v", "ENDFUNC", "SUB Bar()", "ENDSUB"]))
+CheckEq(List$(n, "funcs"), "FOO,BAR", "funcs: a FUNC and a SUB it defines")
+CheckEq(List$(n, "reads"), "", "funcs: definitions alone read nothing")
+CheckEq(List$(n, "writes"), "", "funcs: definitions alone write nothing")
+
+n = Names(Src$(["SUB Only()", "ENDSUB"]))
+CheckEq(List$(n, "funcs"), "ONLY", "funcs: a single SUB")
+
+' ---- reads at the top level ------------------------------------------------
+n = Names("x = x + 1")
+CheckEq(List$(n, "reads"), "X", "x = x + 1 reads x")
+CheckEq(List$(n, "writes"), "X", "x = x + 1 writes x")
+
+n = Names(Src$(["x = 1", "PRINT x"]))
+CheckEq(List$(n, "reads"), "", "x = 1 then PRINT x does not read x")
+CheckEq(List$(n, "writes"), "X", "x = 1 then PRINT x writes x")
+
+n = Names(Src$(["PRINT x", "x = 1"]))
+CheckEq(List$(n, "reads"), "X", "PRINT x then x = 1 reads x")
+
+n = Names(Src$(["DIM k1 = 1", "k2 = k1 + k3"]))
+CheckEq(List$(n, "reads"), "K3", "a name written by DIM before is not read; one never written is")
+
+n = Names(Src$(["FOR i = 1 TO 2", "NEXT i", "PRINT i"]))
+CheckEq(List$(n, "reads"), "", "a FOR variable read after the loop is not read")
+
+n = Names(Src$(["[a, b] = [1, 2]", "PRINT a + b"]))
+CheckEq(List$(n, "reads"), "", "destructured targets read after are not read")
+
+' ---- reads inside FUNC and SUB bodies --------------------------------------
+n = Names(Src$(["FUNC F()", "RETURN gx * 2", "ENDFUNC"]))
+CheckEq(List$(n, "reads"), "GX", "reads: a global read inside a FUNC body")
+CheckEq(List$(n, "funcs"), "F", "funcs: the FUNC whose body reads a global")
+
+n = Names(Src$(["SUB S()", "PRINT hx", "ENDSUB"]))
+CheckEq(List$(n, "reads"), "HX", "reads: a global read inside a SUB body")
+
+n = Names(Src$(["wv = 1", "FUNC F()", "RETURN wv", "ENDFUNC"]))
+CheckEq(List$(n, "reads"), "", "a body's read of a name written at top level before is not listed")
+
+n = Names(Src$(["FUNC F()", "RETURN wv", "ENDFUNC", "wv = 1"]))
+CheckEq(List$(n, "reads"), "", "a body's read of a name written at top level after is not listed")
+CheckEq(List$(n, "writes"), "WV", "the top-level write after the FUNC is a write")
+
+' ---- calls -----------------------------------------------------------------
+n = Names("y = Helper(3)")
+CheckEq(List$(n, "reads"), "HELPER", "reads: a FUNC called but not defined")
+CheckEq(List$(n, "writes"), "Y", "the call's result is written to y")
+
+n = Names("DoThing(5)")
+CheckEq(List$(n, "reads"), "DOTHING", "reads: a SUB called but not defined")
+
+n = Names(Src$(["FUNC Twice(v)", "RETURN v * 2", "ENDFUNC", "PRINT Twice(4)"]))
+CheckEq(List$(n, "reads"), "", "a FUNC defined in the snippet and called is not a read")
+CheckEq(List$(n, "funcs"), "TWICE", "funcs: the FUNC that is called")
+
+n = Names(Src$(["PRINT Late(1)", "FUNC Late(v)", "RETURN v", "ENDFUNC"]))
+CheckEq(List$(n, "reads"), "", "a FUNC called before its definition in the snippet is not a read")
+
+n = Names(Src$(["SUB Go()", "ENDSUB", "Go()"]))
+CheckEq(List$(n, "reads"), "", "a SUB defined in the snippet and called is not a read")
+
+n = Names(Src$(["FUNC Outer()", "RETURN Inner() + Ext()", "ENDFUNC", "FUNC Inner()", "RETURN 1", "ENDFUNC"]))
+CheckEq(List$(n, "reads"), "EXT", "inside a body: an undefined FUNC is read, a defined one is not")
+
+' ---- never listed ----------------------------------------------------------
+n = Names("y = MATH.PI + MATH.E")
+CheckEq(List$(n, "reads"), "", "built-in constants MATH.PI and MATH.E are not read")
+
+n = Names("y = TRUE AND NOT FALSE")
+CheckEq(List$(n, "reads"), "", "built-in constants TRUE and FALSE are not read")
+
+n = Names("y = LEN(txt) + ABS(dd)")
+CheckEq(List$(n, "reads"), "TXT,DD", "builtins LEN and ABS are not read, their arguments are")
+
+n = Names("PRINT pv")
+CheckEq(List$(n, "reads"), "PV", "PRINT is a statement, not a name")
+
+n = Names(Src$(["FUNC Add(pa, pb)", "RETURN pa + pb", "ENDFUNC"]))
+CheckEq(List$(n, "reads"), "", "a FUNC's parameters are not read")
+
+n = Names(Src$(["SUB Show(pa)", "PRINT pa", "ENDSUB"]))
+CheckEq(List$(n, "reads"), "", "a SUB's parameters are not read")
+
+n = Names(Src$(["SUB Run1()", "DIM tmp = 3", "PRINT tmp", "ENDSUB"]))
+CheckEq(List$(n, "reads"), "", "a body's own DIM is not read")
+CheckEq(List$(n, "writes"), "", "a body's own DIM is not a write")
+
+n = Names(Src$(["FUNC Calc(pa)", "DIM loc = pa * fac", "RETURN loc", "ENDFUNC"]))
+CheckEq(List$(n, "reads"), "FAC", "in a body with a parameter and a DIM only the global is read")
+
+n = Names("r = SELECT(LAMBDA el -> el * 2, nums)")
+CheckEq(List$(n, "reads"), "NUMS", "the variable of a LAMBDA is not read")
+CheckEq(List$(n, "writes"), "R", "a LAMBDA's result assigned is a write")
+
+n = Names("r = SELECT(LAMBDA el -> el * fac, nums)")
+CheckEq(List$(n, "reads"), "FAC,NUMS", "a global inside a LAMBDA is read, its variable is not")
+
+n = Names("PRINT pt.x")
+CheckEq(List$(n, "reads"), "PT", "of p.x only the part before the first dot is a name")
+
+n = Names("pt.Move()")
+CheckEq(List$(n, "reads"), "PT", "of p.Move() only the part before the first dot is a name")
+
+n = Names("PRINT pt.inner.x")
+CheckEq(List$(n, "reads"), "PT", "of p.a.b only the part before the first dot is a name")
+
+' ---- a snippet that does not parse raises ----------------------------------
+n = Names("x = (1 +")
+Check(raised, "an unclosed expression raises the parse error")
+
+n = Names(Src$(["FUNC Broken(", "RETURN 1"]))
+Check(raised, "an unclosed FUNC raises the parse error")
+
+n = Names("x = = 1")
+Check(raised, "a doubled = raises the parse error")
+
+n = Names("x = 1")
+Check(NOT raised, "a valid snippet does not raise")
+
+DIM direct_raised AS BOOLEAN = FALSE
+TRY
+    n = JDB.NAMES("PRINT (")
+CATCH
+    direct_raised = TRUE
+ENDTRY
+Check(direct_raised, "a parse error raises at a top-level call too")
+
+' ---- the argument in different forms ---------------------------------------
+' Expected for every form: reads AMT,RATE, writes TAX, funcs empty.
+DIM code_var$ AS STRING = "tax = amt * rate"
+
+FUNC CodeOf$() AS STRING
+    RETURN "tax = amt * rate"
+ENDFUNC
+
+DIM code_arr AS ARRAY = ["nothing", "tax = amt * rate"]
+DIM code_map AS MAP
+code_map{"src"} = "tax = amt * rate"
+
+n = JDB.NAMES("tax = amt * rate")
+CheckEq(List$(n, "reads") + "|" + List$(n, "writes"), "AMT,RATE|TAX", "argument as a literal")
+
+n = JDB.NAMES(code_var$)
+CheckEq(List$(n, "reads") + "|" + List$(n, "writes"), "AMT,RATE|TAX", "argument as a variable")
+
+n = JDB.NAMES("tax = " + "amt" + " * " + LCASE$("RATE"))
+CheckEq(List$(n, "reads") + "|" + List$(n, "writes"), "AMT,RATE|TAX", "argument as an expression")
+
+n = JDB.NAMES(CodeOf$())
+CheckEq(List$(n, "reads") + "|" + List$(n, "writes"), "AMT,RATE|TAX", "argument as a FUNC's answer")
+
+n = JDB.NAMES(code_arr[1])
+CheckEq(List$(n, "reads") + "|" + List$(n, "writes"), "AMT,RATE|TAX", "argument as an array cell")
+
+n = JDB.NAMES(code_map{"src"})
+CheckEq(List$(n, "reads") + "|" + List$(n, "writes"), "AMT,RATE|TAX", "argument as a map field")
+
+n = Names(code_var$)
+CheckEq(List$(n, "reads") + "|" + List$(n, "writes"), "AMT,RATE|TAX", "called from inside a FUNC")
+
+DIM first$ AS STRING = JDB.NAMES(code_var$){"reads"}[0]
+CheckEq(first$, "AMT", "the answer indexed directly: first read is AMT")
+
+DIM nw AS INTEGER = LEN(JDB.NAMES(code_var$){"writes"})
+Check(nw = 1, "the answer indexed directly: one write")
+
+DIM nf AS INTEGER = LEN(JDB.NAMES(code_var$){"funcs"})
+Check(nf = 0, "the answer indexed directly: no funcs")
+
+' The rules the specification settled after the first draft of this test.
+n = Names("s$ = t$ + ""x""")
+CheckEq(List$(n, "writes"), "S$", "a name keeps its suffix in writes")
+CheckEq(List$(n, "reads"), "T$", "a name keeps its suffix in reads")
+
+n = Names(Src$(["FOR EACH k, v IN m", "PRINT k", "NEXT"]))
+CheckEq(List$(n, "writes"), "K,V", "FOR EACH k, v writes K, then V")
+CheckEq(List$(n, "reads"), "M", "FOR EACH k, v reads its collection")
+
+n = Names(Src$(["IF ready THEN total = 0", "PRINT total"]))
+CheckEq(List$(n, "reads"), "READY", "a write inside IF counts for the statements after it")
+
+n = Names("arr[0] = 9")
+CheckEq(List$(n, "writes"), "ARR", "a cell write writes the array")
+CheckEq(List$(n, "reads"), "", "a cell write does not read the array")
+
+n = Names("f = Helper@")
+CheckEq(List$(n, "reads"), "HELPER", "a funcref of a FUNC defined elsewhere is a read")
+
+n = Names(Src$(["FUNC Bump()", "cnt = cnt + 1", "RETURN cnt", "ENDFUNC"]))
+CheckEq(List$(n, "writes"), "", "a body's assignment without DIM is not a write")
+CheckEq(List$(n, "reads"), "CNT", "what that body reads is read")
+
+n = Names("")
+CheckEq(List$(n, "reads") + "|" + List$(n, "writes") + "|" + List$(n, "funcs"), "||", "an empty snippet answers three empty arrays")
+
+n = Names("p.x = 1")
+CheckEq(List$(n, "writes"), "P", "a member write writes the name before the dot")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
