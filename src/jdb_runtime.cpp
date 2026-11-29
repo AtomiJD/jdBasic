@@ -7694,7 +7694,8 @@ int32_t jdb_udt_method_of(int64_t bits, int32_t tag, const char* method, const c
     JdbObject* obj = (JdbObject*)(intptr_t)bits;
     std::string up = method ? method : "";
     for (auto& c : up) if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
-    if (tag != JD_TAG_ARR || !obj || !udt_is_live(obj)) {
+    // A value typed as a map at compile time may be an instance.
+    if ((tag != JD_TAG_ARR && tag != JD_TAG_NATIVE_MAP) || !obj || !udt_is_live(obj)) {
         jdb_err_set(("Cannot call method '" + up + "' on value").c_str(), 1);
         return -1;
     }

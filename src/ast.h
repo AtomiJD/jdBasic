@@ -297,6 +297,8 @@ struct StmtTypeMember { std::string name; VarType type; std::string type_name; }
 struct StmtExtra {
     // SUB / FUNCTION
     std::vector<Param> params;
+    // FUNCTION: the user type named after AS, when there is one.
+    std::string return_udt;
     // DESTRUCTURE: [var1, var2, ...] = expr
     std::vector<std::string> destruct_vars;
     // ENUM_DECL: {name, value} pairs
@@ -405,6 +407,7 @@ struct Stmt {
     const std::vector<ExprPtr>& ctor_args() const { return x ? x->ctor_args : StmtExtra::none().ctor_args; }
     const std::vector<StmtPtr>& catch_body() const { return x ? x->catch_body : StmtExtra::none().catch_body; }
     const std::vector<StmtPtr>& finally_body() const { return x ? x->finally_body : StmtExtra::none().finally_body; }
+    const std::string& return_udt() const { return x ? x->return_udt : StmtExtra::none().return_udt; }
     const std::vector<std::string>& implicit_locals() const { return x ? x->implicit_locals : StmtExtra::none().implicit_locals; }
 
     Stmt() : kind(StmtKind::LET) {}

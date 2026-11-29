@@ -378,6 +378,14 @@ private:
     std::unordered_set<std::string> pushed_arrays;
     std::unordered_map<std::string, std::unordered_set<std::string>> local_array_array_by_fn;
     std::unordered_map<std::string, std::unordered_set<std::string>> local_field_array_by_fn;
+    // Arrays one cell of which is written with a map, by the FUNC/SUB that
+    // owns them ("" for globals). Locals and parameters join
+    // mixed_array_vars for that body only.
+    std::unordered_map<std::string, std::unordered_set<std::string>> local_map_cell_by_fn;
+    // Every such name, local or global, for the return tag.
+    std::unordered_set<std::string> map_cell_names;
+    // FUNCs declared AS a user type: what they answer is no map.
+    std::unordered_set<std::string> udt_returning_funcs;
 
     // Maps a top-level-DIM'd global name to the source file it came from.
     // Used by codegen_let_or_assign to decide whether an implicit assignment

@@ -1560,6 +1560,7 @@ StmtPtr Parser::parse_function() {
 
     if (match(TokenType::AS)) {
         s->return_type = parse_type();
+        if (!last_udt_name.empty()) s->ext().return_udt = last_udt_name;
     }
     expect_newline();
     skip_newlines();

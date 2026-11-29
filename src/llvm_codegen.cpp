@@ -1692,12 +1692,16 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         for (auto& stmt : program) if (stmt) find_dollar_arrays(*stmt);
     }
 
-    // Pre-pass: any `arr[i] = some_array_value` statement marks `arr`
+    // Pre-pass: `arr[i] = some_map_value` marks `arr` as read cell by cell
+    // with each cell's own tag, and `arr[i] = some_array_value` marks `arr`
     // as holding nested arrays. Lets classify_return tag
     // `RETURN arr[i]` as ARR so the caller gets a proper array
     // pointer instead of an f64-punned one. Tracks local var kinds
     // per SUB/FUNC scope so `glyph = ZEROS(...); cache[i] = glyph`
     // also marks cache.
+    for (auto& stmt : program)
+        if (stmt && stmt->kind == StmtKind::FUNCTION && !stmt->return_udt().empty())
+            udt_returning_funcs.insert(stmt->func_name);
     std::function<void(const Stmt&,
                       std::unordered_map<std::string,int>&)> scan_idx_assigns;
     std::string scan_fn;
@@ -1712,8 +1716,17 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                              const std::unordered_map<std::string,int>& kinds) -> int {
         if (e.kind == ExprKind::VARIABLE) {
             auto it = kinds.find(e.str_val);
-            return (it != kinds.end()) ? it->second : JD_TAG_F64;
+            if (it != kinds.end()) return it->second;
+            // A top-level `DIM v AS MAP` that no local of the body hides.
+            auto git = top_declared_kinds.find(e.str_val);
+            if (!scan_locals.count(e.str_val) && git != top_declared_kinds.end() &&
+                git->second == JD_TAG_NATIVE_MAP)
+                return JD_TAG_NATIVE_MAP;
+            return JD_TAG_F64;
         }
+        // An instance of a TYPE counts as an array here, not as a map.
+        if (e.kind == ExprKind::CALL && udt_returning_funcs.count(e.func_name))
+            return JD_TAG_ARR;
         return infer_expr_tag(e);
     };
     scan_idx_assigns = [&](const Stmt& s,
@@ -1723,9 +1736,16 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
              s.kind == StmtKind::DIM) &&
             !s.var_name.empty() && s.expr) {
             int rt = local_rhs_tag(*s.expr, kinds);
+            // `DIM x AS T = ...` names its TYPE in the label.
+            if (s.kind == StmtKind::DIM && rt == JD_TAG_NATIVE_MAP &&
+                !s.label.empty() && s.label != "__EXPORT__")
+                rt = JD_TAG_ARR;
             if (rt == JD_TAG_ARR || rt == JD_TAG_NATIVE_MAP)
                 kinds[s.var_name] = rt;
         }
+        if (s.kind == StmtKind::DIM && !s.var_name.empty() &&
+            s.var_type == VarType::OBJECT && s.label.empty())
+            kinds[s.var_name] = JD_TAG_NATIVE_MAP;
         if (s.kind == StmtKind::INDEX_ASSIGN && !s.var_name.empty() &&
             s.index_chain.size() == 1 && s.expr) {
             // A name in this set describes every same-named variable in the
@@ -1734,13 +1754,27 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
             bool is_field = s.index_chain[0] &&
                             s.index_chain[0]->kind == ExprKind::LITERAL_STRING;
             int rt = local_rhs_tag(*s.expr, kinds);
+            // A cell copied out of an array that holds maps may be one. An
+            // array that only mixes numbers and texts is not such a source.
+            if (!is_field && s.expr->kind == ExprKind::INDEX && s.expr->left &&
+                s.expr->left->kind == ExprKind::VARIABLE) {
+                const std::string& src = s.expr->left->str_val;
+                const std::string owner = scan_locals.count(src) ? scan_fn : "";
+                if (local_map_cell_by_fn[owner].count(src)) rt = JD_TAG_NATIVE_MAP;
+            }
             if (rt == JD_TAG_ARR || rt == JD_TAG_NATIVE_MAP) {
-                if (!scan_fn.empty() && scan_locals.count(s.var_name)) {
-                    if (is_field) local_field_array_by_fn[scan_fn].insert(s.var_name);
-                    else local_array_array_by_fn[scan_fn].insert(s.var_name);
+                bool local = !scan_fn.empty() && scan_locals.count(s.var_name);
+                if (is_field) {
+                    if (local) local_field_array_by_fn[scan_fn].insert(s.var_name);
+                    field_array_vars.insert(s.var_name);
+                } else if (rt == JD_TAG_NATIVE_MAP) {
+                    map_cell_names.insert(s.var_name);
+                    local_map_cell_by_fn[local ? scan_fn : ""].insert(s.var_name);
+                    if (!local) mixed_array_vars.insert(s.var_name);
+                } else {
+                    if (local) local_array_array_by_fn[scan_fn].insert(s.var_name);
+                    array_array_vars.insert(s.var_name);
                 }
-                if (is_field) field_array_vars.insert(s.var_name);
-                else array_array_vars.insert(s.var_name);
             }
         }
         // SUB/FUNC body: recurse with a fresh kinds map (params and
@@ -1753,7 +1787,11 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
             auto outer_locals = std::move(scan_locals);
             scan_fn = s.func_name;
             scan_locals.clear();
-            for (auto& pn : s.params()) scan_locals.insert(pn.name);
+            for (auto& pn : s.params()) {
+                scan_locals.insert(pn.name);
+                if (pn.type == VarType::OBJECT && pn.type_name.empty())
+                    inner[pn.name] = JD_TAG_NATIVE_MAP;
+            }
             std::function<void(const Stmt&)> collect_dims = [&](const Stmt& d) {
                 if (d.kind == StmtKind::DIM && !d.var_name.empty())
                     scan_locals.insert(d.var_name);
@@ -1776,7 +1814,15 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         for (auto& br : s.branches)
             for (auto& b : br.body) if (b) scan_idx_assigns(*b, kinds);
     };
-    {
+    // A copy may be scanned before the store that puts a map into its
+    // source (a SUB above the main program), so scan until nothing is added.
+    auto map_cell_count = [&]() {
+        size_t n = 0;
+        for (auto& [fn, names] : local_map_cell_by_fn) n += names.size();
+        return n;
+    };
+    for (size_t before = SIZE_MAX; before != map_cell_count(); ) {
+        before = map_cell_count();
         std::unordered_map<std::string,int> top_kinds;
         for (auto& stmt : program) if (stmt) scan_idx_assigns(*stmt, top_kinds);
     }
@@ -2781,11 +2827,13 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
             // `RETURN arr[i]` where arr is known to hold nested arrays.
             // Without this the return tag stays f64 and the caller
             // can't deref the result. A field of a map is not covered:
-            // one key holding an array says nothing about another.
+            // one key holding an array says nothing about another. Where
+            // a cell may hold a map, the cell's own tag is returned.
             if (e.kind == ExprKind::INDEX && e.left &&
                 e.left->kind == ExprKind::VARIABLE &&
                 !(e.right && e.right->kind == ExprKind::LITERAL_STRING)) {
-                if (array_array_vars.count(e.left->str_val)) return JD_TAG_ARR;
+                if (array_array_vars.count(e.left->str_val) &&
+                    !map_cell_names.count(e.left->str_val)) return JD_TAG_ARR;
             }
             if (e.kind == ExprKind::CALL) {
                 if (is_handle_returner(e.func_name)) return JD_TAG_VM_HANDLE;
@@ -4302,6 +4350,12 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                             index_hit = true;
                             return JD_TAG_RUNTIME;
                         }
+                    }
+                    // and for a cell of an array that holds maps
+                    if (base && base->kind == ExprKind::VARIABLE &&
+                        map_cell_names.count(base->str_val)) {
+                        index_hit = true;
+                        return JD_TAG_RUNTIME;
                     }
                     // the same for a cell of what a call answers:
                     // RETURN SPLIT(s$, ",")[0], RETURN Rows()[0]
@@ -7794,6 +7848,9 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
                 for (auto& b : br.body) if (b) forget_dims(*b);
         };
         for (auto& b : stmt.body) if (b) forget_dims(*b);
+        auto cells = local_map_cell_by_fn.find(fn_name);
+        if (cells != local_map_cell_by_fn.end())
+            mixed_array_vars.insert(cells->second.begin(), cells->second.end());
     }
     {
         // An array of this function that PUSH hands both texts and numbers
@@ -8815,6 +8872,11 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
             if (!e) return false;
             if (e->kind == ExprKind::INDEX) return true;
             if (e->kind == ExprKind::MAP_LITERAL) return true;
+            if (e->kind == ExprKind::CALL && !udt_returning_funcs.count(e->func_name)) {
+                auto uf = user_functions.find(e->func_name);
+                if (uf != user_functions.end() && uf->second.return_tag == JD_TAG_NATIVE_MAP)
+                    return true;
+            }
             if (e->kind == ExprKind::VARIABLE) {
                 if (map_scalar_vars.count(e->str_val)) return true;
                 VarInfo* ev = lookup_var(e->str_val);
@@ -10011,6 +10073,11 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             if (!e) return false;
             if (e->kind == ExprKind::INDEX) return true;
             if (e->kind == ExprKind::MAP_LITERAL) return true;
+            if (e->kind == ExprKind::CALL && !udt_returning_funcs.count(e->func_name)) {
+                auto uf = user_functions.find(e->func_name);
+                if (uf != user_functions.end() && uf->second.return_tag == JD_TAG_NATIVE_MAP)
+                    return true;
+            }
             if (e->kind == ExprKind::VARIABLE) {
                 if (map_scalar_vars.count(e->str_val)) return true;
                 VarInfo* ev = lookup_var(e->str_val);
