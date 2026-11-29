@@ -2514,8 +2514,8 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 
 #### Constructors & Flattening
 
-* **`ZEROS(shape_vector) -> array`**: Creates an array of the given shape filled with zeros.
-* **`ONES(shape_vector) -> array`**: Creates an array of the given shape filled with ones.
+* **`ZEROS(shape_vector) -> array`**: Creates an array of the given shape filled with zeros. The shape is any array value (a literal, a variable, a result, an expression) with one entry per dimension; a plain number `n` gives a flat array of `n` elements.
+* **`ONES(shape_vector) -> array`**: Creates an array of the given shape filled with ones. The shape is read as for `ZEROS`.
 * **`FILLV arr, value`** / **`FILLV(arr, value) -> arr`**: **In-place** bulk fill of every leaf element of `arr` with `value`. Recurses into nested arrays (2D, 3D, ...). Returns the same array handle (the function form is useful for chaining; statement form is the typical use). Works in interpreter AND `-c` native compile; native uses `memset`/`std::fill_n` over the flat double buffer for memset-speed (~50× faster than `ZEROS([...])` + slice-assign loop for large arrays). String / Object values not supported.
 * **`COPYV dst, src`** / **`COPYV(dst, src) -> dst`**: **In-place** bulk copy from `src` into `dst`. Same-shape fast path is a single `memcpy`. On shape mismatch broadcasts cyclically (`dst[i] = src[i mod len(src)]`) and never throws. `src` may also be a scalar, in which case `COPYV` behaves like `FILLV`. Returns `dst` for chaining.
   > **Mutator note:** `FILLV` and `COPYV` modify the destination array's storage in place (unlike `ZEROS` which allocates a fresh array, or `dst = src + 0` which deep-copies). Use for bulk pixel buffers, visplane resets, and any hot loop where you'd otherwise pay per-element jdBasic overhead.

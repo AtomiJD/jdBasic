@@ -564,6 +564,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_array_pop_str","__arr_pop_str", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
     reg("jdb_zeros",      "ZEROS",        i8_ptr_type, {i64_type}, JD_TAG_ARR);
     reg("jdb_ones",       "ONES",         i8_ptr_type, {i64_type}, JD_TAG_ARR);
+    reg("jdb_filled",     "__filled",     i8_ptr_type, {i64_type, i32_type, f64_type}, JD_TAG_ARR);
     reg("jdb_mean",       "MEAN",         f64_type, {i8_ptr_type}, JD_TAG_F64);
     reg("jdb_stdev",      "STDEV",        f64_type, {i8_ptr_type}, JD_TAG_F64);
     reg("jdb_array_median","MEDIAN",      f64_type, {i8_ptr_type}, JD_TAG_F64);
@@ -10839,11 +10840,13 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                 auto& arr_new = runtime_funcs["__array_new"];
                 LLVMValueRef args[] = { codegen_array_size(*shape_args[0]) };
                 arr = LLVMBuildCall2(builder, arr_new.fn_type, arr_new.fn, args, 1, "arr");
-            } else {
+            } else if (shape_args.size() == 2) {
                 auto& arr_new_2d = runtime_funcs["__array_new_2d"];
                 LLVMValueRef args[] = { codegen_array_size(*shape_args[0]), codegen_array_size(*shape_args[1]),
                                         LLVMConstReal(f64_type, 0.0) };
                 arr = LLVMBuildCall2(builder, arr_new_2d.fn_type, arr_new_2d.fn, args, 3, "arr2d");
+            } else {
+                arr = codegen_filled(*stmt.expr->args[0], 0.0, stmt.expr->func_name);
             }
             arr = rc_born(arr, JD_TAG_ARR, true);
             VarInfo* vi = dim_slot();
@@ -18167,15 +18170,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         }
     }
 
-    // ZEROS([N]) / ZEROS([N, M]) used as an *expression* (LET assignment,
-    // call argument, etc.) - codegen_dim has a special 2D path that
-    // builds a real nested array, but in expression context the call
-    // would otherwise fall through to runtime jdb_zeros which expects a
-    // flat i64 size and reads the array-literal pointer as the size,
-    // crashing as soon as the result is dereferenced. Handle the 1-D
-    // and 2-D shapes here so `glyph = ZEROS([8, 7])` and `cache[i] =
-    // ZEROS([2, 3])` build the proper structure in native, matching the
-    // interpreter.
+    // ZEROS / ONES take a shape. A literal of one or two entries is built
+    // directly; any other argument is read when the program runs, where a
+    // number gives a flat array and an array gives one level per entry.
     if ((name == "ZEROS" || name == "ONES") && expr.args.size() == 1 &&
         expr.args[0] && expr.args[0]->kind == ExprKind::ARRAY_LITERAL) {
         auto& shape_args = expr.args[0]->args;
@@ -18195,6 +18192,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             out.fresh_container = true;
             return out;
         }
+    }
+    // A literal string or map is left to the argument check further down.
+    if ((name == "ZEROS" || name == "ONES") && expr.args.size() == 1 && expr.args[0] &&
+        expr.args[0]->kind != ExprKind::LITERAL_STRING &&
+        expr.args[0]->kind != ExprKind::MAP_LITERAL) {
+        TypedValue out{ codegen_filled(*expr.args[0], name == "ONES" ? 1.0 : 0.0, name), JD_TAG_ARR };
+        out.fresh_container = true;
+        return out;
     }
 
     // Handle __METHOD__ calls: obj.method() or obj.method(args)
@@ -25061,6 +25066,28 @@ LLVMCodegen::TypedValue LLVMCodegen::scalar_text(const TypedValue& av, bool cell
 
 // An array size as an i64, a fraction truncated. A value whose kind only the
 // running program knows is read as its number first.
+// ZEROS / ONES of a shape known only when the program runs. A cell read
+// keeps its own kind: it may hold the shape or a count.
+LLVMValueRef LLVMCodegen::codegen_filled(const Expr& shape, double fill, const std::string& name) {
+    TypedValue v;
+    {
+        bool cell = shape.kind == ExprKind::INDEX || shape.kind == ExprKind::MEMBER_ACCESS;
+        ScopedLeafTag _lt(this, cell ? JD_TAG_RUNTIME : -1);
+        ScopedReadOnly _ro(this, &shape);
+        v = codegen_expr(shape);
+    }
+    if (v.tag == JD_TAG_NATIVE_MAP)
+        report_error(m_current_stmt_file, shape.line,
+            name + ": argument 1 is a map, a number is expected");
+    LLVMValueRef bits, tag;
+    to_bits_tag(v, bits, tag);
+    auto& fn = runtime_funcs["__filled"];
+    LLVMValueRef args[] = { bits, tag, LLVMConstReal(f64_type, fill) };
+    LLVMValueRef arr = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "filled");
+    drop_fresh_temp(shape, v);
+    return arr;
+}
+
 LLVMValueRef LLVMCodegen::codegen_array_size(const Expr& e) {
     TypedValue v = codegen_expr(e);
     if ((v.tag == JD_TAG_RUNTIME && v.runtime_tag) || v.tag == JD_TAG_VM_HANDLE)

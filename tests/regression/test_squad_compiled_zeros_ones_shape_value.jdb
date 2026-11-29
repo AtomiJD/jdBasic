@@ -1,0 +1,349 @@
+' ZEROS(s) and ONES(s) answer a nested array with one level per entry of s,
+' every leaf 0 or 1, wherever the shape comes from and wherever the call
+' stands, compiled as interpreted. DIM g[a, b, c] declares three dimensions.
+' Ticket 1225.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' The one row PRINT shows for a value.
+FUNC Text$(v) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v
+    DIM shown$ AS STRING = OUTPUT.CAPTURE_END$()
+    shown$ = REPLACE$(shown$, CHR$(13), "")
+    RETURN REPLACE$(shown$, CHR$(10), "")
+ENDFUNC
+
+SUB Same(actual$, expected$, label$)
+    IF actual$ <> expected$ THEN PRINT "  got: "; actual$
+    Check(actual$ = expected$, label$)
+ENDSUB
+
+' Ends the capture started before the PRINT and compares the one printed row.
+SUB SamePrinted(expected$, label$)
+    DIM shown$ AS STRING = OUTPUT.CAPTURE_END$()
+    shown$ = REPLACE$(shown$, CHR$(13), "")
+    shown$ = REPLACE$(shown$, CHR$(10), "")
+    Same(shown$, expected$, label$)
+ENDSUB
+
+FUNC PairShape() AS ARRAY
+    RETURN [2, 3]
+ENDFUNC
+
+FUNC TripleShape() AS ARRAY
+    RETURN [2, 3, 4]
+ENDFUNC
+
+FUNC SingleShape() AS ARRAY
+    RETURN [3]
+ENDFUNC
+
+FUNC Three() AS INTEGER
+    RETURN 3
+ENDFUNC
+
+FUNC ZerosOfTyped$(s AS ARRAY) AS STRING
+    RETURN Text$(ZEROS(s))
+ENDFUNC
+
+FUNC OnesOfTyped$(s AS ARRAY) AS STRING
+    RETURN Text$(ONES(s))
+ENDFUNC
+
+FUNC ZerosOfBare$(s) AS STRING
+    RETURN Text$(ZEROS(s))
+ENDFUNC
+
+FUNC OnesOfBare$(s) AS STRING
+    RETURN Text$(ONES(s))
+ENDFUNC
+
+FUNC ZerosReturned(s AS ARRAY) AS ARRAY
+    RETURN ZEROS(s)
+ENDFUNC
+
+FUNC OnesReturned(s AS ARRAY) AS ARRAY
+    RETURN ONES(s)
+ENDFUNC
+
+FUNC Echo$(a AS ARRAY) AS STRING
+    RETURN Text$(a)
+ENDFUNC
+
+FUNC FlatZerosOfNumber$(n AS INTEGER) AS STRING
+    RETURN Text$(ZEROS(n))
+ENDFUNC
+
+FUNC FlatOnesOfNumber$(n AS INTEGER) AS STRING
+    RETURN Text$(ONES(n + 1))
+ENDFUNC
+
+SUB FormsInsideFunction()
+    DIM n AS INTEGER = 2
+    DIM sizes AS ARRAY = [2, 3]
+    DIM deep AS ARRAY = [2, 1, 2]
+    DIM loose = [3, 2]
+    DIM dyn AS DYNAMIC = [1, 2]
+    DIM shapeList AS ARRAY = [[9], [2, 2]]
+    DIM cfg AS MAP = {"size": [1, 3]}
+    Same(Text$(ZEROS([2, 3])), "[[0, 0, 0], [0, 0, 0]]", "inside a FUNC, ZEROS of a literal shape")
+    Same(Text$(ONES([n, n + 1])), "[[1, 1, 1], [1, 1, 1]]", "inside a FUNC, ONES of [n, n + 1]")
+    Same(Text$(ZEROS([n, n, n])), "[[[0, 0], [0, 0]], [[0, 0], [0, 0]]]", "inside a FUNC, ZEROS of three literal entries has three levels")
+    Same(Text$(ZEROS(sizes)), "[[0, 0, 0], [0, 0, 0]]", "inside a FUNC, ZEROS of a variable AS ARRAY")
+    Same(Text$(ONES(deep)), "[[[1, 1]], [[1, 1]]]", "inside a FUNC, ONES of a three-entry variable")
+    Same(Text$(ZEROS(loose)), "[[0, 0], [0, 0], [0, 0]]", "inside a FUNC, ZEROS of an untyped variable")
+    Same(Text$(ONES(dyn)), "[[1, 1]]", "inside a FUNC, ONES of an AS DYNAMIC variable")
+    Same(Text$(ZEROS(PairShape())), "[[0, 0, 0], [0, 0, 0]]", "inside a FUNC, ZEROS of a FUNC result")
+    Same(Text$(ONES(shapeList[1])), "[[1, 1], [1, 1]]", "inside a FUNC, ONES of a cell of an array")
+    Same(Text$(ZEROS(cfg{"size"})), "[[0, 0, 0]]", "inside a FUNC, ZEROS of a map field")
+    Same(Text$(ONES(sizes * 2)), "[[1, 1, 1, 1, 1, 1], [1, 1, 1, 1, 1, 1], [1, 1, 1, 1, 1, 1], [1, 1, 1, 1, 1, 1]]", "inside a FUNC, ONES of the array expression shape * 2")
+    Same(Text$(ZEROS(n)), "[0, 0]", "inside a FUNC, ZEROS of a plain number is a flat array")
+    Same(Text$(ONES(n + 1)), "[1, 1, 1]", "inside a FUNC, ONES(n + 1) is a flat array")
+ENDSUB
+
+SUB DimInsideFunction()
+    DIM n AS INTEGER = 2
+    DIM g[n, n, n]
+    Check(LEN(g) = 2 ANDALSO LEN(g[1]) = 2, "inside a FUNC, DIM g[n, n, n] has two outer levels of length n")
+    TRY
+        g[1][1][1] = 5
+        Check(g[1][1][1] = 5, "inside a FUNC, g[1][1][1] = 5 works on DIM g[n, n, n]")
+        Check(g[1][1][0] <> 5 ANDALSO g[0][1][1] <> 5, "inside a FUNC, writing one cell of a 3-D DIM changes no other")
+    CATCH
+        Check(FALSE, "inside a FUNC, g[1][1][1] = 5 does not raise: " + ERRMSG$)
+    ENDTRY
+ENDSUB
+
+DIM n AS INTEGER = 2
+
+' literal shapes
+Same(Text$(ZEROS([4])), "[0, 0, 0, 0]", "ZEROS of a one-entry literal")
+Same(Text$(ONES([1])), "[1]", "ONES of the one-entry literal [1]")
+Same(Text$(ZEROS([2, 3])), "[[0, 0, 0], [0, 0, 0]]", "ZEROS of a two-entry literal")
+Same(Text$(ONES([2, 3])), "[[1, 1, 1], [1, 1, 1]]", "ONES of a two-entry literal")
+Same(Text$(ZEROS([n, n + 1])), "[[0, 0, 0], [0, 0, 0]]", "ZEROS of the literal [n, n + 1]")
+Same(Text$(ONES([n, n])), "[[1, 1], [1, 1]]", "ONES of the literal [n, n]")
+Same(Text$(ZEROS([Three(), n])), "[[0, 0], [0, 0], [0, 0]]", "ZEROS of a literal with a call as an entry")
+Same(Text$(ZEROS([2, 3, 4])), "[[[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]]", "ZEROS([2, 3, 4]) has lengths 2, 3, 4")
+Same(Text$(ONES([2, 2, 2])), "[[[1, 1], [1, 1]], [[1, 1], [1, 1]]]", "ONES of a three-entry literal has three levels")
+Same(Text$(ZEROS([1, 2, 1, 2])), "[[[[0, 0]], [[0, 0]]]]", "ZEROS of a four-entry literal has four levels")
+Same(Text$(ONES([2, 1, 1, 1])), "[[[[1]]], [[[1]]]]", "ONES of a four-entry literal has four levels")
+
+' a shape entry of 0
+Same(Text$(ZEROS([2, 0])), "[[], []]", "ZEROS([2, 0]) is [[], []]")
+Same(Text$(ONES([2, 0])), "[[], []]", "ONES([2, 0]) is [[], []]")
+Same(Text$(ZEROS([0])), "[]", "ZEROS([0]) is []")
+Same(Text$(ONES([0, 3])), "[]", "ONES([0, 3]) has no rows")
+DIM hollow AS ARRAY = [2, 0]
+Same(Text$(ZEROS(hollow)), "[[], []]", "ZEROS of a variable holding [2, 0] is [[], []]")
+DIM hollowDeep AS ARRAY = [2, 2, 0]
+Same(Text$(ONES(hollowDeep)), "[[[], []], [[], []]]", "ONES of a variable holding [2, 2, 0] ends in empty arrays")
+
+' variable AS ARRAY with 1, 2, 3 and 4 entries
+DIM one AS ARRAY = [3]
+DIM two AS ARRAY = [2, 3]
+DIM three AS ARRAY = [2, 3, 4]
+DIM four AS ARRAY = [2, 1, 2, 1]
+Same(Text$(ZEROS(one)), "[0, 0, 0]", "ZEROS of a one-entry variable AS ARRAY")
+Same(Text$(ONES(one)), "[1, 1, 1]", "ONES of a one-entry variable AS ARRAY")
+Same(Text$(ZEROS(two)), "[[0, 0, 0], [0, 0, 0]]", "ZEROS of a two-entry variable AS ARRAY")
+Same(Text$(ONES(two)), "[[1, 1, 1], [1, 1, 1]]", "ONES of a two-entry variable AS ARRAY")
+Same(Text$(ZEROS(three)), "[[[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]]", "ZEROS of a variable holding [2, 3, 4] has lengths 2, 3, 4")
+Same(Text$(ONES(three)), "[[[1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1]], [[1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1]]]", "ONES of a variable holding [2, 3, 4] has lengths 2, 3, 4")
+Same(Text$(ZEROS(four)), "[[[[0], [0]]], [[[0], [0]]]]", "ZEROS of a four-entry variable has four levels")
+Same(Text$(ONES(four)), "[[[[1], [1]]], [[[1], [1]]]]", "ONES of a four-entry variable has four levels")
+
+' untyped and AS DYNAMIC variables
+DIM loose = [3, 2]
+DIM looseDeep = [2, 2, 2]
+DIM dyn AS DYNAMIC = [2]
+DIM dynDeep AS DYNAMIC = [1, 2, 3]
+Same(Text$(ZEROS(loose)), "[[0, 0], [0, 0], [0, 0]]", "ZEROS of an untyped variable holding an array")
+Same(Text$(ONES(loose)), "[[1, 1], [1, 1], [1, 1]]", "ONES of an untyped variable holding an array")
+Same(Text$(ZEROS(looseDeep)), "[[[0, 0], [0, 0]], [[0, 0], [0, 0]]]", "ZEROS of an untyped variable holding three entries")
+Same(Text$(ZEROS(dyn)), "[0, 0]", "ZEROS of an AS DYNAMIC variable holding one entry")
+Same(Text$(ONES(dynDeep)), "[[[1, 1, 1], [1, 1, 1]]]", "ONES of an AS DYNAMIC variable holding three entries")
+
+' parameters
+Same(ZerosOfTyped$(two), "[[0, 0, 0], [0, 0, 0]]", "ZEROS of a parameter AS ARRAY")
+Same(OnesOfTyped$([2, 1, 2]), "[[[1, 1]], [[1, 1]]]", "ONES of a parameter AS ARRAY with three entries")
+Same(ZerosOfTyped$(SingleShape()), "[0, 0, 0]", "ZEROS of a parameter AS ARRAY with one entry")
+Same(ZerosOfBare$(two), "[[0, 0, 0], [0, 0, 0]]", "ZEROS of a parameter without AS")
+Same(OnesOfBare$([2, 1, 2]), "[[[1, 1]], [[1, 1]]]", "ONES of a parameter without AS with three entries")
+Same(ZerosOfBare$(SingleShape()), "[0, 0, 0]", "ZEROS of a parameter without AS with one entry")
+
+' FUNC results
+Same(Text$(ZEROS(PairShape())), "[[0, 0, 0], [0, 0, 0]]", "ZEROS of a FUNC result")
+Same(Text$(ONES(SingleShape())), "[1, 1, 1]", "ONES of a FUNC result with one entry")
+Same(Text$(ONES(TripleShape())), "[[[1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1]], [[1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1]]]", "ONES of a FUNC result with three entries")
+
+' cells of an array, the first and the last
+DIM shapeList AS ARRAY = [[2], [2, 2], [1, 2, 2]]
+Same(Text$(ZEROS(shapeList[0])), "[0, 0]", "ZEROS of the first cell of an array")
+Same(Text$(ZEROS(shapeList[1])), "[[0, 0], [0, 0]]", "ZEROS of shapeList[1]")
+Same(Text$(ONES(shapeList[1])), "[[1, 1], [1, 1]]", "ONES of shapeList[1]")
+Same(Text$(ONES(shapeList[2])), "[[[1, 1], [1, 1]]]", "ONES of the last cell of an array, three entries")
+
+' map fields
+DIM cfg AS MAP = {"size": [2, 3], "line": [2], "cube": [2, 2, 2]}
+Same(Text$(ZEROS(cfg{"size"})), "[[0, 0, 0], [0, 0, 0]]", "ZEROS of a map field")
+Same(Text$(ONES(cfg{"size"})), "[[1, 1, 1], [1, 1, 1]]", "ONES of a map field")
+Same(Text$(ZEROS(cfg{"line"})), "[0, 0]", "ZEROS of a map field with one entry")
+Same(Text$(ONES(cfg{"cube"})), "[[[1, 1], [1, 1]], [[1, 1], [1, 1]]]", "ONES of a map field with three entries")
+
+' array expressions
+DIM base AS ARRAY = [1, 2]
+Same(Text$(ZEROS(base * 2)), "[[0, 0, 0, 0], [0, 0, 0, 0]]", "ZEROS of the array expression shape * 2")
+Same(Text$(ONES(base + 1)), "[[1, 1, 1], [1, 1, 1]]", "ONES of the array expression shape + 1")
+Same(Text$(ZEROS([1, 1, 1] * 2)), "[[[0, 0], [0, 0]], [[0, 0], [0, 0]]]", "ZEROS of an array expression with three entries")
+Same(Text$(base), "[1, 2]", "an array expression as shape leaves the shape variable unchanged")
+
+FormsInsideFunction()
+
+' the call stands anywhere an array may
+DIM typedResult AS ARRAY = ZEROS([2, 2, 2])
+Same(Text$(typedResult), "[[[0, 0], [0, 0]], [[0, 0], [0, 0]]]", "DIM x AS ARRAY = ZEROS([2, 2, 2]) is three-dimensional")
+DIM typedFromValue AS ARRAY = ONES(three)
+Check(LEN(typedFromValue) = 2 ANDALSO LEN(typedFromValue[1]) = 3 ANDALSO LEN(typedFromValue[1][2]) = 4, "DIM x AS ARRAY = ONES(s) has lengths 2, 3, 4")
+Check(typedFromValue[1][2][3] = 1, "DIM x AS ARRAY = ONES(s) has 1 in its last leaf")
+DIM bareResult = ZEROS(two)
+Same(Text$(bareResult), "[[0, 0, 0], [0, 0, 0]]", "DIM x = ZEROS(s)")
+DIM bareLiteral = ONES([1, 2, 2])
+Same(Text$(bareLiteral), "[[[1, 1], [1, 1]]]", "DIM x = ONES of a three-entry literal")
+DIM later AS ARRAY = []
+later = ZEROS(two)
+Same(Text$(later), "[[0, 0, 0], [0, 0, 0]]", "assigning ZEROS(s) to a variable")
+later = ONES([2, 1, 2])
+Same(Text$(later), "[[[1, 1]], [[1, 1]]]", "assigning ONES of a three-entry literal to a variable")
+
+OUTPUT.CAPTURE_BEGIN
+PRINT ZEROS(two)
+SamePrinted("[[0, 0, 0], [0, 0, 0]]", "PRINT ZEROS(s)")
+OUTPUT.CAPTURE_BEGIN
+PRINT ONES(cfg{"size"})
+SamePrinted("[[1, 1, 1], [1, 1, 1]]", "PRINT ONES of a map field")
+OUTPUT.CAPTURE_BEGIN
+PRINT ZEROS([2, 1, 2])
+SamePrinted("[[[0, 0]], [[0, 0]]]", "PRINT ZEROS of a three-entry literal")
+
+Check(LEN(ZEROS(two)) = 2, "LEN(ZEROS(s)) is the first entry of s")
+Check(LEN(ONES([3, 1, 1])) = 3, "LEN(ONES of a three-entry literal) is 3")
+Check(LEN(ZEROS(cfg{"size"})) = 2, "LEN(ZEROS of a map field) is 2")
+
+Same(Echo$(ZEROS(two)), "[[0, 0, 0], [0, 0, 0]]", "ZEROS(s) as an argument")
+Same(Echo$(ONES([1, 2, 2])), "[[[1, 1], [1, 1]]]", "ONES of a three-entry literal as an argument")
+
+Same(Text$(ZerosReturned(two)), "[[0, 0, 0], [0, 0, 0]]", "RETURN ZEROS(s)")
+Same(Text$(OnesReturned([2, 1, 2])), "[[[1, 1]], [[1, 1]]]", "RETURN ONES(s) with three entries")
+
+DIM store AS MAP = {}
+store{"z"} = ZEROS(two)
+store{"o"} = ONES([1, 2, 2])
+Same(Text$(store{"z"}), "[[0, 0, 0], [0, 0, 0]]", "ZEROS(s) assigned to a map field")
+Same(Text$(store{"o"}), "[[[1, 1], [1, 1]]]", "ONES of a three-entry literal assigned to a map field")
+
+DIM slots AS ARRAY = [0, 0]
+slots[0] = ZEROS(two)
+slots[1] = ONES([1, 2, 2])
+Same(Text$(slots[0]), "[[0, 0, 0], [0, 0, 0]]", "ZEROS(s) assigned to an array cell")
+Same(Text$(slots[1]), "[[[1, 1], [1, 1]]]", "ONES of a three-entry literal assigned to the last array cell")
+
+' each row is its own storage, the shape is not changed
+DIM flatSizes AS ARRAY = [2, 2]
+DIM grid AS ARRAY = ZEROS(flatSizes)
+grid[0][1] = 7
+Same(Text$(grid), "[[0, 7], [0, 0]]", "writing one cell of ZEROS(s) changes no other")
+Same(Text$(flatSizes), "[2, 2]", "ZEROS(s) and a write to its answer leave the shape array unchanged")
+
+DIM litGrid AS ARRAY = ONES([2, 2])
+litGrid[1][0] = 7
+Same(Text$(litGrid), "[[1, 1], [7, 1]]", "writing one cell of ONES of a literal changes no other")
+
+DIM cubeSizes AS ARRAY = [2, 2, 2]
+DIM cube AS ARRAY = ONES(cubeSizes)
+TRY
+    cube[1][0][1] = 7
+    Same(Text$(cube), "[[[1, 1], [1, 1]], [[1, 7], [1, 1]]]", "writing one cell of a 3-D ONES(s) changes no other")
+CATCH
+    Check(FALSE, "a cell of a 3-D ONES(s) can be written: " + ERRMSG$)
+ENDTRY
+Same(Text$(cubeSizes), "[2, 2, 2]", "ONES(s) leaves a three-entry shape array unchanged")
+
+DIM litCube AS ARRAY = ZEROS([2, 2, 2])
+TRY
+    litCube[0][0][0] = 7
+    Same(Text$(litCube), "[[[7, 0], [0, 0]], [[0, 0], [0, 0]]]", "writing one cell of a 3-D ZEROS literal changes no other")
+CATCH
+    Check(FALSE, "a cell of a 3-D ZEROS literal can be written: " + ERRMSG$)
+ENDTRY
+
+' a plain number still gives a flat array
+DIM counts AS ARRAY = [9, 3]
+DIM limits AS MAP = {"count": 3}
+Same(Text$(ZEROS(3)), "[0, 0, 0]", "ZEROS(3) is a flat array")
+Same(Text$(ONES(3)), "[1, 1, 1]", "ONES(3) is a flat array")
+Same(Text$(ZEROS(1)), "[0]", "ZEROS(1) has one element")
+Same(Text$(ZEROS(n)), "[0, 0]", "ZEROS of a number variable is a flat array")
+Same(Text$(ONES(n + 1)), "[1, 1, 1]", "ONES(n + 1) is a flat array")
+Same(Text$(ZEROS(Three())), "[0, 0, 0]", "ZEROS of a number FUNC result is a flat array")
+Same(Text$(ONES(counts[1])), "[1, 1, 1]", "ONES of a number in an array cell is a flat array")
+Same(Text$(ZEROS(limits{"count"})), "[0, 0, 0]", "ZEROS of a number in a map field is a flat array")
+Same(FlatZerosOfNumber$(2), "[0, 0]", "ZEROS of a number parameter is a flat array")
+Same(FlatOnesOfNumber$(2), "[1, 1, 1]", "ONES(n + 1) of a number parameter is a flat array")
+
+' DIM with sizes
+DIM g[2, 2, 2]
+Check(LEN(g) = 2 ANDALSO LEN(g[0]) = 2 ANDALSO LEN(g[1]) = 2, "DIM g[2, 2, 2] has two outer levels of length 2")
+TRY
+    g[1][1][1] = 5
+    Check(g[1][1][1] = 5, "g[1][1][1] = 5 works on DIM g[2, 2, 2]")
+    Check(LEN(g[1][1]) = 2, "DIM g[2, 2, 2] has an innermost length of 2")
+    Check(g[1][1][0] <> 5 ANDALSO g[1][0][1] <> 5 ANDALSO g[0][1][1] <> 5, "writing one cell of DIM g[2, 2, 2] changes no other")
+CATCH
+    Check(FALSE, "g[1][1][1] = 5 does not raise on DIM g[2, 2, 2]: " + ERRMSG$)
+ENDTRY
+
+DIM h[n, n + 1, n + 2]
+TRY
+    h[1][2][3] = 5
+    Check(h[1][2][3] = 5, "the last cell of a 3-D DIM with sizes from expressions can be written")
+    Check(LEN(h) = 2 ANDALSO LEN(h[1]) = 3 ANDALSO LEN(h[1][2]) = 4, "a 3-D DIM with sizes from expressions has lengths 2, 3, 4")
+CATCH
+    Check(FALSE, "a 3-D DIM with sizes from expressions can be written: " + ERRMSG$)
+ENDTRY
+
+DimInsideFunction()
+
+DIM vec[n]
+vec[1] = 5
+Check(LEN(vec) = 2 ANDALSO vec[1] = 5, "DIM a[n] keeps working")
+
+DIM rowCount AS INTEGER = 2
+DIM colCount AS INTEGER = 3
+DIM mat[rowCount, colCount]
+mat[1][2] = 5
+Check(LEN(mat) = 2 ANDALSO LEN(mat[1]) = 3 ANDALSO mat[1][2] = 5 ANDALSO mat[0][2] <> 5, "DIM m[r, c] keeps working")
+
+DIM whole[n] AS INTEGER
+whole[1] = 5
+Check(LEN(whole) = 2 ANDALSO whole[1] = 5, "DIM x[n] AS INTEGER keeps working")
+
+DIM words[n] AS STRING
+words[1] = "end"
+Check(LEN(words) = 2 ANDALSO words[1] = "end", "DIM x[n] AS STRING keeps working")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

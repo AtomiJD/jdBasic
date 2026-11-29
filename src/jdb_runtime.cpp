@@ -70,6 +70,8 @@ extern "C" double jdrt_val_to_f64(void* rt, int64_t handle);
 extern "C" int64_t jdrt_val_truth(void* rt, int64_t handle);
 extern "C" const char* jdrt_val_to_str(void* rt, int64_t handle);
 extern "C" void jdrt_str_free(char* s);
+extern "C" void* jdrt_handle_to_hof_array(void* rt, int64_t h);
+extern "C" void jdrt_free_hof_array(void* rt, void* p);
 static inline double keep_vm_handle(double val, int32_t tag) {
     if (tag != JD_TAG_VM_HANDLE || !g_jdrt_handle) return val;
     union { double d; int64_t i; } u; u.d = val;
@@ -871,6 +873,13 @@ JdbArray* jdb_array_new(int64_t size) {
 
 static void array_free_shallow(JdbArray* a);
 
+// An array filled_level made and nothing else holds yet, with all its levels.
+static void free_filled(JdbArray* a) {
+    if (a->flags & 1)
+        for (int64_t i = 0; i < a->length; i++) free_filled(decode_inner(a->data[i]));
+    array_free_shallow(a);
+}
+
 // rows x cols, every cell fill, built in one piece.
 JdbArray* jdb_array_new_2d(int64_t rows, int64_t cols, double fill) {
     return jdb_guard([&]() -> JdbArray* {
@@ -893,6 +902,73 @@ JdbArray* jdb_array_new_2d(int64_t rows, int64_t cols, double fill) {
             throw;
         }
         return outer;
+    }, [] { return jdb_array_new(0); });
+}
+
+// One level per entry of dims from level on, every leaf fill. A level that
+// cannot be built frees what it holds and passes the exception on.
+static JdbArray* filled_level(const std::vector<int64_t>& dims, size_t level, double fill) {
+    int64_t n = dims[level] > 0 ? dims[level] : 0;
+    JdbArray* r = jdb_array_new(n);
+    if (level + 1 == dims.size()) {
+        if (fill != 0.0)
+            for (int64_t i = 0; i < n; i++) r->data[i] = fill;
+        return r;
+    }
+    r->flags |= 1;
+    int64_t made = 0;
+    try {
+        for (; made < n; made++)
+            r->data[made] = encode_inner(filled_level(dims, level + 1, fill));
+    } catch (...) {
+        r->length = made;
+        free_filled(r);
+        throw;
+    }
+    return r;
+}
+
+// ZEROS / ONES. The argument comes with its kind: an array is the shape and
+// is only read, a number is the length of a flat array.
+JdbArray* jdb_filled(int64_t bits, int32_t tag, double fill) {
+    return jdb_guard([&]() -> JdbArray* {
+        union { int64_t i; double d; } u; u.i = bits;
+        std::vector<int64_t> dims;
+        auto read_shape = [&](const JdbArray* s) {
+            for (int64_t i = 0; i < s->length; i++) {
+                union { double d; int64_t i; } c; c.d = s->data[i];
+                int k = cell_kind(s, i);
+                if (k == JD_TAG_VM_HANDLE && g_jdrt_handle)
+                    dims.push_back((int64_t)jdrt_val_to_f64(g_jdrt_handle, c.i));
+                else
+                    dims.push_back(kind_is_num(k) ? (int64_t)c.d : 0);
+            }
+        };
+        if (tag == JD_TAG_ARR) {
+            const JdbArray* s = (const JdbArray*)(intptr_t)bits;
+            if (!s) return jdb_array_new(0);
+            read_shape(s);
+        } else if (tag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
+            if (jdrt_val_kind(g_jdrt_handle, bits) == 4) {
+                void* s = jdrt_handle_to_hof_array(g_jdrt_handle, bits);
+                if (!s) return jdb_array_new(0);
+                read_shape((const JdbArray*)s);
+                jdrt_free_hof_array(g_jdrt_handle, s);
+            } else {
+                dims.push_back((int64_t)jdrt_val_to_f64(g_jdrt_handle, bits));
+            }
+        } else if (tag == JD_TAG_NATIVE_MAP) {
+            dims.push_back(0);
+        } else if (tag == JD_TAG_STR) {
+            const char* s = (const char*)(intptr_t)bits;
+            dims.push_back(s ? (int64_t)strtod(s, nullptr) : 0);
+        } else if (tag == JD_TAG_I64 || tag == JD_TAG_BOOL) {
+            dims.push_back(bits);
+        } else {
+            dims.push_back(tag == JD_TAG_NONE ? 0 : (int64_t)u.d);
+        }
+        if (dims.empty()) return jdb_array_new(0);
+        return filled_level(dims, 0, fill);
     }, [] { return jdb_array_new(0); });
 }
 

@@ -903,6 +903,7 @@ private:
     // Coerce a TypedValue to the expected LLVM type (prevents type mismatches)
     LLVMValueRef coerce_to(TypedValue tv, LLVMTypeRef target);
     LLVMValueRef codegen_array_size(const Expr& e);
+    LLVMValueRef codegen_filled(const Expr& shape, double fill, const std::string& name);
     // The text STR$ gives a number, truth value or date, as a fresh owned
     // string; with cell also a run-time-typed cell read, whose text is
     // copied. Any other value is answered unchanged.
