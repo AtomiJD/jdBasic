@@ -908,11 +908,11 @@ JdbArray* jdb_array_push(JdbArray* arr, double val, int32_t tag) {
         if (grown < 8) grown = 8;
         if (grown < need) grown = need;
         double* data = (double*)realloc(arr->data, (size_t)grown * sizeof(double));
-        if (!data) return arr;
+        if (!data) { jdb_err_set("Out of memory", 99); return arr; }
         arr->data = data;
         if (arr->elem_tags) {
             int8_t* tags = (int8_t*)realloc(arr->elem_tags, (size_t)grown);
-            if (!tags) return arr;
+            if (!tags) { jdb_err_set("Out of memory", 99); return arr; }
             arr->elem_tags = tags;
         }
         arr->capacity = grown;
@@ -920,7 +920,9 @@ JdbArray* jdb_array_push(JdbArray* arr, double val, int32_t tag) {
     if (!arr->elem_tags) {
         // The cells already there keep the kind the array-wide flags gave
         // them, spelled out per cell now that the array carries tags.
-        arr->elem_tags = (int8_t*)malloc((size_t)arr->capacity);
+        int8_t* tags = (int8_t*)malloc((size_t)arr->capacity);
+        if (!tags) { jdb_err_set("Out of memory", 99); return arr; }
+        arr->elem_tags = tags;
         memset(arr->elem_tags, 0, (size_t)arr->capacity);
         for (int64_t i = 0; i < arr->length; i++)
             arr->elem_tags[i] = (int8_t)jdb_array_classify_elem(arr, arr->data[i]);

@@ -8144,6 +8144,15 @@ bool LLVMCodegen::codegen_self_append(const Stmt& stmt) {
         return false;
     VarInfo* vi = lookup_var(stmt.var_name);
     if (!vi || vi->tag != JD_TAG_ARR || !vi->alloca_val) return false;
+    // Inside a FUNC or SUB a caller further up may be half way through an
+    // expression over a global, holding its array without counting it, and
+    // a parameter is the caller's array: only the main program's globals
+    // and a body's own locals grow in place.
+    if (!current_fn_name.empty()) {
+        if (LLVMIsAGlobalVariable(vi->alloca_val)) return false;
+        for (const auto& p : current_param_names)
+            if (upper(p) == upper(stmt.var_name)) return false;
+    }
     std::function<bool(const Expr&)> plain_number = [&](const Expr& e) -> bool {
         switch (e.kind) {
             case ExprKind::LITERAL_INT: case ExprKind::LITERAL_FLOAT: case ExprKind::LITERAL_BOOL:
