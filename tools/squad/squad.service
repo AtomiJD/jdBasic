@@ -29,6 +29,8 @@ EnvironmentFile=-%h/squad/squad.env
 ExecStartPre=/bin/cp %h/squad/cc/build/jdbasic %h/squad/jdbasic.driver
 ExecStart=%h/squad/jdbasic.driver tools/squad/squad.jdb $SQUAD_ARGS
 TimeoutStartSec=7h
+# 1 parked, 3 stopped by the usage limit: ends of a run, not failures
+SuccessExitStatus=1 3
 MemoryMax=48G
 TasksMax=4000
 Nice=10

@@ -17,6 +17,13 @@ waiting for something to report back. Give each command a time limit
 as the first defect is confirmed, and replace them if a better theme turns
 up; a run that is cut short then still leaves a theme.
 
+You have an `advisor` tool: a stronger model that sees this whole run.
+It takes no arguments. Call it once, when you have confirmed a defect and
+before you write `theme.md`, to check that the theme is real, small
+enough for one night, and a program someone would write. Call it again
+only when you are stuck, at most three times in all. If the tool fails,
+go on without it.
+
 ## State tonight
 
 {{GATE}}

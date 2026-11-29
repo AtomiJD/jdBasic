@@ -7,6 +7,15 @@ Your run ends with the turn in which you stop calling tools. Run every
 command in the foreground and wait for it; start no subagents and nothing
 in the background.
 
+You have an `advisor` tool: a stronger model that sees this whole run,
+your reads, your probes and your edits. It takes no arguments. Call it
+twice: once when you understand the defect and before you change any
+file, with your plan in your last message, and once when the checks are
+green, before you end. Call it again only when you are stuck, at most
+four times in all. Weigh its advice; when it contradicts what you
+measured, measure again instead of following it blindly. If the tool
+fails, go on without it.
+
 The defect and its specification are below. A test written from that
 specification by someone who has not seen the code is at `{{TEST}}`; it is
 red now. You are done when all of this holds:
