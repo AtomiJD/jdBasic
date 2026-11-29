@@ -84,5 +84,37 @@ FUNC LenOf(x, n) AS INTEGER
 ENDFUNC
 Check(LenOf(gl, GrowGlobal()) = 3 ANDALSO LEN(gl) = 4, "an argument read before a FUNC appends to the same global")
 
+DIM s1 AS ARRAY = ["a"]
+DIM s2 AS ARRAY = s1
+s1 = APPEND(s1, "b")
+Check(LEN(s1) = 2 ANDALSO LEN(s2) = 1 ANDALSO s2[0] = "a", "a copy keeps its texts")
+
+DIM lines AS ARRAY = []
+FOR i = 1 TO 30
+    lines = APPEND(lines, "row " + STR$(i))
+NEXT i
+Check(LEN(lines) = 30 ANDALSO lines[29] = "row 30" ANDALSO lines[0] = "row 1", "thirty texts in a loop")
+
+DIM recs AS ARRAY = []
+FOR i = 1 TO 30
+    recs = APPEND(recs, {"id": i, "name": "item " + STR$(i)})
+NEXT i
+Check(LEN(recs) = 30 ANDALSO recs[29]{"id"} = 30 ANDALSO recs[0]{"name"} = "item 1", "thirty maps in a loop")
+
+DIM keep AS ARRAY = recs
+recs = APPEND(recs, {"id": 31})
+Check(LEN(keep) = 30 ANDALSO LEN(recs) = 31, "a copy of an array of maps keeps its length")
+
+FUNC Labels(n) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        out = APPEND(out, "L" + STR$(j))
+    NEXT j
+    RETURN out
+ENDFUNC
+DIM lab AS ARRAY = Labels(5)
+Check(JOIN(lab, ",") = "L1,L2,L3,L4,L5", "texts appended to a FUNC's own local")
+
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

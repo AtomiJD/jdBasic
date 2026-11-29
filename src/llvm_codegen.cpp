@@ -8124,6 +8124,71 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
 
 // ── LET / DIM / ASSIGN ─────────────────────────────────────
 
+// PUSH's cell: the value is evaluated the way the array's holder takes it
+// (adopted, or as the array's own copy of a text) and stored with its kind
+// into arr_ptr, which grows in place. Answers the array; val_tv is the value.
+LLVMValueRef LLVMCodegen::emit_push_cell(const Expr& target, const Expr& item,
+                                         LLVMValueRef arr_ptr, TypedValue& val_tv) {
+    bool adopt = target.kind == ExprKind::VARIABLE &&
+                 adopts_value(target.str_val, &item);
+    {
+        ScopedRcEscape _esc(this, adopt ? false : rc_escape != 0);
+        val_tv = codegen_expr(item);
+    }
+    // Into an array that owns its strings a string goes as the array's
+    // own copy, unless it was made for this push.
+    if (rc_on && val_tv.tag == JD_TAG_STR && target.kind == ExprKind::VARIABLE &&
+        cell_owner_vars.count(owner_key_here(target.str_val)) &&
+        !(val_tv.owned || expr_yields_fresh_string(item))) {
+        auto& own = runtime_funcs["__str_own"];
+        val_tv.val = LLVMBuildCall2(builder, own.fn_type, own.fn, &val_tv.val, 1, "push_own");
+    }
+    // VM-handle / runtime-tagged pushes must preserve raw i64 bits -
+    // coerce_to(tag=7, f64) would CONVERT a VM handle via __jdrt_val_to_f64
+    // (yielding 0 for a map object), erasing the handle. Pun directly so
+    // the element round-trips through f64 storage. EXCEPT: for a
+    // RUNTIME-tagged value whose real type is I64/BOOL (e.g. a JSON
+    // int field accessed via tag-aware obj_get_tagged), the i64 bits
+    // are a real integer - pun would write a denormal f64 cell that
+    // index_of's `=` comparison never matches, so combos lost their
+    // selection on round-trip.
+    // The cell is stored the way an array literal stores it: a number
+    // as itself, a pointer as its bits, a runtime-tagged value as its
+    // bits with its own tag, so a later read knows what it holds.
+    LLVMValueRef fval;
+    LLVMValueRef tag_v;
+    if (val_tv.tag == JD_TAG_RUNTIME && val_tv.runtime_tag) {
+        // An integer arrives as a real integer and is stored as the
+        // number it is, so an untagged read of the cell is right too.
+        LLVMValueRef is_int = LLVMBuildICmp(builder, LLVMIntEQ, val_tv.runtime_tag,
+            LLVMConstInt(i32_type, JD_TAG_I64, 0), "push_isint");
+        LLVMValueRef is_bool = LLVMBuildICmp(builder, LLVMIntEQ, val_tv.runtime_tag,
+            LLVMConstInt(i32_type, JD_TAG_BOOL, 0), "push_isbool");
+        LLVMValueRef intish = LLVMBuildOr(builder, is_int, is_bool, "push_intish");
+        LLVMValueRef as_real = LLVMBuildSIToFP(builder, val_tv.val, f64_type, "push_i2f");
+        fval = LLVMBuildSelect(builder, intish, as_real, pun_i64_to_f64(val_tv.val), "push_f");
+        tag_v = LLVMBuildSelect(builder, is_int, LLVMConstInt(i32_type, JD_TAG_F64, 0),
+                                val_tv.runtime_tag, "push_tag");
+    } else if (val_tv.tag == JD_TAG_I64 || val_tv.tag == JD_TAG_BOOL) {
+        fval = LLVMBuildSIToFP(builder, val_tv.val, f64_type, "push_i2f");
+        tag_v = LLVMConstInt(i32_type, val_tv.tag == JD_TAG_BOOL ? JD_TAG_BOOL : JD_TAG_F64, 0);
+    } else if (val_tv.tag == JD_TAG_VM_HANDLE) {
+        fval = pun_i64_to_f64(val_tv.val);
+        tag_v = LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0);
+    } else if (jd_is_f64_tag(val_tv.tag)) {
+        fval = val_tv.val;
+        tag_v = LLVMConstInt(i32_type, JD_TAG_F64, 0);
+    } else {
+        fval = pun_i64_to_f64(LLVMBuildPtrToInt(builder, val_tv.val, i64_type, "push_ptoi"));
+        tag_v = LLVMConstInt(i32_type, val_tv.tag, 0);
+    }
+    auto& push_fn = runtime_funcs["__arr_push"];
+    LLVMValueRef args[] = { arr_ptr, fval, tag_v };
+    LLVMValueRef result = LLVMBuildCall2(builder, push_fn.fn_type, push_fn.fn, args, 3, "push");
+    if (adopt) rc_adopt(result, val_tv);
+    return result;
+}
+
 // `x = APPEND(x, v)` with v a number made from numbers and variables, no
 // call: APPEND answers a copy and leaves the old array to its holders, so
 // when x is the only one, the array may as well grow where it is. Whether
@@ -8171,7 +8236,51 @@ bool LLVMCodegen::codegen_self_append(const Stmt& stmt) {
                 return false;
         }
     };
-    if (!plain_number(*item)) return false;
+    // A text or a map goes in as one cell the way PUSH puts it, as long as
+    // making it cannot reach x: no mention of x, no FUNC of the program,
+    // no builtin that keeps its arguments. An array, or a value whose kind
+    // only the run knows, is spread by APPEND and stays on the copy branch.
+    std::function<bool(const Expr&)> cannot_reach_x = [&](const Expr& e) -> bool {
+        switch (e.kind) {
+            case ExprKind::LAMBDA_EXPR: case ExprKind::PIPE_EXPR:
+            case ExprKind::PLACEHOLDER_EXPR: case ExprKind::MEMBER_ACCESS:
+                return false;
+            case ExprKind::VARIABLE:
+                return upper(e.str_val) != upper(stmt.var_name);
+            case ExprKind::CALL: {
+                std::string f = upper(e.func_name);
+                if (user_functions.count(e.func_name) || user_functions.count(f) ||
+                    !builtin_sig(f) || builtin_has(f, BF_KEEPS_ARGS))
+                    return false;
+                break;
+            }
+            default:
+                break;
+        }
+        if (e.left && !cannot_reach_x(*e.left)) return false;
+        if (e.right && !cannot_reach_x(*e.right)) return false;
+        for (auto& a : e.args) if (a && !cannot_reach_x(*a)) return false;
+        return true;
+    };
+    std::function<bool(const Expr&)> one_cell = [&](const Expr& e) -> bool {
+        if (plain_number(e)) return true;
+        switch (e.kind) {
+            case ExprKind::LITERAL_STRING: case ExprKind::MAP_LITERAL:
+                return true;
+            case ExprKind::VARIABLE: {
+                VarInfo* v = lookup_var(e.str_val);
+                return v && (v->tag == JD_TAG_STR || v->tag == JD_TAG_NATIVE_MAP);
+            }
+            case ExprKind::CALL:
+                return builtin_ret(upper(e.func_name)) == BuiltinRet::Str;
+            case ExprKind::BINARY:
+                return e.op == TokenType::PLUS && e.left && e.right &&
+                       (e.left->kind == ExprKind::LITERAL_STRING || e.right->kind == ExprKind::LITERAL_STRING);
+            default:
+                return false;
+        }
+    };
+    if (!one_cell(*item) || !cannot_reach_x(*item)) return false;
     auto sole_it = runtime_funcs.find("__rc_sole_array");
     auto push_it = runtime_funcs.find("__arr_push");
     if (sole_it == runtime_funcs.end() || push_it == runtime_funcs.end()) return false;
@@ -8189,19 +8298,13 @@ bool LLVMCodegen::codegen_self_append(const Stmt& stmt) {
     LLVMBuildCondBr(builder, is_sole, bb_grow, bb_copy);
 
     LLVMPositionBuilderAtEnd(builder, bb_grow);
-    TypedValue v = codegen_expr(*item);
-    LLVMValueRef fval;
-    LLVMValueRef tag;
-    if (v.tag == JD_TAG_I64 || v.tag == JD_TAG_BOOL) {
-        fval = LLVMBuildSIToFP(builder, v.val, f64_type, "sa_f");
-        tag = LLVMConstInt(i32_type, v.tag == JD_TAG_BOOL ? JD_TAG_BOOL : JD_TAG_F64, 0);
-    } else {
-        fval = coerce_to(v, f64_type);
-        tag = LLVMConstInt(i32_type, JD_TAG_F64, 0);
+    TypedValue cell_tv;
+    LLVMValueRef grown;
+    {
+        // A value the array does not adopt is pinned, as PUSH keeps it.
+        ScopedRcEscape _esc(this, true);
+        grown = emit_push_cell(*target, *item, cur, cell_tv);
     }
-    LLVMValueRef push_args[] = { cur, fval, tag };
-    LLVMValueRef grown = LLVMBuildCall2(builder, push_it->second.fn_type, push_it->second.fn,
-                                        push_args, 3, "sa_grown");
     LLVMBuildStore(builder, grown, vi->alloca_val);
     emit_err_check();
     if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) LLVMBuildBr(builder, bb_end);
@@ -18811,61 +18914,6 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             ScopedRcEscape _esc(this, rc_escape && expr.args[0]->kind != ExprKind::VARIABLE);
             arr_tv = codegen_expr(*expr.args[0]);
         }
-        bool adopt = expr.args[0]->kind == ExprKind::VARIABLE &&
-                     adopts_value(expr.args[0]->str_val, expr.args[1].get());
-        TypedValue val_tv;
-        {
-            ScopedRcEscape _esc(this, adopt ? false : rc_escape != 0);
-            val_tv = codegen_expr(*expr.args[1]);
-        }
-        // Into an array that owns its strings a string goes as the array's
-        // own copy, unless it was made for this push.
-        if (rc_on && val_tv.tag == JD_TAG_STR && expr.args[0]->kind == ExprKind::VARIABLE &&
-            cell_owner_vars.count(owner_key_here(expr.args[0]->str_val)) &&
-            !(val_tv.owned || expr_yields_fresh_string(*expr.args[1]))) {
-            auto& own = runtime_funcs["__str_own"];
-            val_tv.val = LLVMBuildCall2(builder, own.fn_type, own.fn, &val_tv.val, 1, "push_own");
-        }
-        // VM-handle / runtime-tagged pushes must preserve raw i64 bits -
-        // coerce_to(tag=7, f64) would CONVERT a VM handle via __jdrt_val_to_f64
-        // (yielding 0 for a map object), erasing the handle. Pun directly so
-        // the element round-trips through f64 storage. EXCEPT: for a
-        // RUNTIME-tagged value whose real type is I64/BOOL (e.g. a JSON
-        // int field accessed via tag-aware obj_get_tagged), the i64 bits
-        // are a real integer - pun would write a denormal f64 cell that
-        // index_of's `=` comparison never matches, so combos lost their
-        // selection on round-trip.
-        // The cell is stored the way an array literal stores it: a number
-        // as itself, a pointer as its bits, a runtime-tagged value as its
-        // bits with its own tag, so a later read knows what it holds.
-        LLVMValueRef fval;
-        LLVMValueRef tag_v;
-        if (val_tv.tag == JD_TAG_RUNTIME && val_tv.runtime_tag) {
-            // An integer arrives as a real integer and is stored as the
-            // number it is, so an untagged read of the cell is right too.
-            LLVMValueRef is_int = LLVMBuildICmp(builder, LLVMIntEQ, val_tv.runtime_tag,
-                LLVMConstInt(i32_type, JD_TAG_I64, 0), "push_isint");
-            LLVMValueRef is_bool = LLVMBuildICmp(builder, LLVMIntEQ, val_tv.runtime_tag,
-                LLVMConstInt(i32_type, JD_TAG_BOOL, 0), "push_isbool");
-            LLVMValueRef intish = LLVMBuildOr(builder, is_int, is_bool, "push_intish");
-            LLVMValueRef as_real = LLVMBuildSIToFP(builder, val_tv.val, f64_type, "push_i2f");
-            fval = LLVMBuildSelect(builder, intish, as_real, pun_i64_to_f64(val_tv.val), "push_f");
-            tag_v = LLVMBuildSelect(builder, is_int, LLVMConstInt(i32_type, JD_TAG_F64, 0),
-                                    val_tv.runtime_tag, "push_tag");
-        } else if (val_tv.tag == JD_TAG_I64 || val_tv.tag == JD_TAG_BOOL) {
-            fval = LLVMBuildSIToFP(builder, val_tv.val, f64_type, "push_i2f");
-            tag_v = LLVMConstInt(i32_type, val_tv.tag == JD_TAG_BOOL ? JD_TAG_BOOL : JD_TAG_F64, 0);
-        } else if (val_tv.tag == JD_TAG_VM_HANDLE) {
-            fval = pun_i64_to_f64(val_tv.val);
-            tag_v = LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0);
-        } else if (jd_is_f64_tag(val_tv.tag)) {
-            fval = val_tv.val;
-            tag_v = LLVMConstInt(i32_type, JD_TAG_F64, 0);
-        } else {
-            fval = pun_i64_to_f64(LLVMBuildPtrToInt(builder, val_tv.val, i64_type, "push_ptoi"));
-            tag_v = LLVMConstInt(i32_type, val_tv.tag, 0);
-        }
-        auto& push_fn = runtime_funcs["__arr_push"];
         // The first argument is an array by definition; an untyped
         // parameter carries it as punned bits, never as a number. The
         // push grows the array in place, so every holder sees the element.
@@ -18874,9 +18922,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             arr_ptr = LLVMBuildIntToPtr(builder, pun_f64_to_i64(arr_tv.val), i8_ptr_type, "push_arr");
         else
             arr_ptr = coerce_to(arr_tv, i8_ptr_type);
-        LLVMValueRef args[] = { arr_ptr, fval, tag_v };
-        LLVMValueRef result = LLVMBuildCall2(builder, push_fn.fn_type, push_fn.fn, args, 3, "push");
-        if (adopt) rc_adopt(result, val_tv);
+        TypedValue val_tv;
+        LLVMValueRef result = emit_push_cell(*expr.args[0], *expr.args[1], arr_ptr, val_tv);
         // PUSH map{"key"}, val: write the appended array back into the map
         // and propagate the string-elems flag so reads round-trip the type.
         if (expr.args[0]->kind == ExprKind::INDEX &&
