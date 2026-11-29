@@ -116,5 +116,30 @@ ENDFUNC
 DIM lab AS ARRAY = Labels(5)
 Check(JOIN(lab, ",") = "L1,L2,L3,L4,L5", "texts appended to a FUNC's own local")
 
+DIM held AS ARRAY = [1, 2]
+DIM wrap AS MAP = {"r": held}
+held = APPEND(held, 3)
+Check(LEN(held) = 3 ANDALSO LEN(wrap{"r"}) = 2, "an array in a map literal keeps its length")
+
+DIM inner AS ARRAY = ["x"]
+DIM outer AS ARRAY = [inner, inner]
+inner = APPEND(inner, "y")
+Check(LEN(inner) = 2 ANDALSO LEN(outer[0]) = 1 ANDALSO LEN(outer[1]) = 1, "an array twice in an array literal keeps its length")
+
+FUNC Wrapped$(n)
+    DIM rows = []
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        rows = APPEND(rows, {"id": j, "name": "n" + STR$(j)})
+    NEXT j
+    RETURN JSON.STRINGIFY$({"count": LEN(rows), "rows": rows})
+ENDFUNC
+DIM js$ AS STRING = ""
+FOR i = 1 TO 20
+    js$ = Wrapped$(3)
+NEXT i
+DIM back = JSON.PARSE(js$)
+Check(back{"count"} = 3 ANDALSO back{"rows"}[2]{"name"} = "n3", "maps appended in a FUNC and returned in a literal as JSON")
+
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

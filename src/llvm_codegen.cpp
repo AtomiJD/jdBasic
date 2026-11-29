@@ -23273,6 +23273,12 @@ void LLVMCodegen::scan_child_owners(const std::vector<StmtPtr>& program) {
             if (e.right) scan(*e.right, false);
             for (auto& a : e.args) if (a) scan(*a, false);
             return;
+        // A variable as an element of a literal is a cell that counts what
+        // the variable holds (literal_cell_counts), so it is a counted
+        // holder like a slot and lets nothing out of the counts.
+        case ExprKind::ARRAY_LITERAL: case ExprKind::MAP_LITERAL:
+            for (auto& a : e.args) if (a && !is_var(a.get())) scan(*a, true);
+            return;
         case ExprKind::BINARY: case ExprKind::UNARY:
             if (e.left) scan(*e.left, false);
             if (e.right) scan(*e.right, false);
