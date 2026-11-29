@@ -1,0 +1,88 @@
+' x = APPEND(x, v) never changes an array another name or a caller can
+' still see, whether the compiled program copies or grows it in place.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+DIM a AS ARRAY = [1, 2]
+DIM b AS ARRAY = a
+a = APPEND(a, 3)
+Check(LEN(a) = 3 ANDALSO LEN(b) = 2, "a copy keeps its length")
+
+DIM c AS ARRAY = [5]
+DIM holder AS ARRAY = [c, 0]
+c = APPEND(c, 6)
+Check(LEN(holder[0]) = 1, "an array in a cell keeps its length")
+
+DIM m AS MAP
+DIM d AS ARRAY = [7]
+m{"d"} = d
+d = APPEND(d, 8)
+Check(LEN(m{"d"}) = 1, "an array in a map keeps its length")
+
+FUNC GrowCopy(p AS ARRAY) AS ARRAY
+    DIM q AS ARRAY = p
+    q = APPEND(q, 99)
+    RETURN q
+ENDFUNC
+DIM src1 AS ARRAY = [1]
+DIM f AS ARRAY = GrowCopy(src1)
+Check(LEN(src1) = 1 ANDALSO LEN(f) = 2, "a parameter's array stays the caller's")
+
+FUNC GrowParam(p AS ARRAY) AS INTEGER
+    p = APPEND(p, 1)
+    RETURN LEN(p)
+ENDFUNC
+DIM e2 AS ARRAY = [1, 2]
+Check(GrowParam(e2) = 3 ANDALSO LEN(e2) = 2, "appending to a parameter leaves the caller's array")
+
+FUNC Keep(p AS ARRAY) AS ARRAY
+    RETURN p
+ENDFUNC
+DIM r AS ARRAY = [1]
+DIM r2 AS ARRAY = Keep(r)
+r = APPEND(r, 2)
+Check(LEN(r2) = 1, "an array a FUNC handed back keeps its length")
+
+DIM h AS ARRAY = []
+DIM i AS INTEGER
+FOR i = 1 TO 50
+    h = APPEND(h, i * 1.5)
+NEXT i
+Check(LEN(h) = 50 ANDALSO SUM(h) = 1912.5, "fifty appends in a loop")
+
+DIM k AS ARRAY = [TRUE]
+k = APPEND(k, FALSE)
+Check(TYPEOF(k[1]) = "BOOLEAN", "a truth value stays one")
+
+DIM g AS ARRAY = [1, 2, 3]
+FUNC Op(x, y)
+    g = APPEND(g, 0)
+    RETURN x * y
+ENDFUNC
+DIM t = OUTER(g, [1, 2], Op@)
+Check(LEN(t) = 3 ANDALSO LEN(g) = 9, "OUTER walks the array it was given while the operator appends")
+
+DIM gl AS ARRAY = [1, 2, 3]
+FUNC GrowGlobal() AS INTEGER
+    gl = APPEND(gl, 4)
+    RETURN 0
+ENDFUNC
+FUNC LenOf(x, n) AS INTEGER
+    RETURN LEN(x)
+ENDFUNC
+Check(LenOf(gl, GrowGlobal()) = 3 ANDALSO LEN(gl) = 4, "an argument read before a FUNC appends to the same global")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

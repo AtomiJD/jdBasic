@@ -908,11 +908,11 @@ JdbArray* jdb_array_push(JdbArray* arr, double val, int32_t tag) {
         if (grown < 8) grown = 8;
         if (grown < need) grown = need;
         double* data = (double*)realloc(arr->data, (size_t)grown * sizeof(double));
-        if (!data) return arr;
+        if (!data) { jdb_err_set("Out of memory", 99); return arr; }
         arr->data = data;
         if (arr->elem_tags) {
             int8_t* tags = (int8_t*)realloc(arr->elem_tags, (size_t)grown);
-            if (!tags) return arr;
+            if (!tags) { jdb_err_set("Out of memory", 99); return arr; }
             arr->elem_tags = tags;
         }
         arr->capacity = grown;
@@ -920,7 +920,9 @@ JdbArray* jdb_array_push(JdbArray* arr, double val, int32_t tag) {
     if (!arr->elem_tags) {
         // The cells already there keep the kind the array-wide flags gave
         // them, spelled out per cell now that the array carries tags.
-        arr->elem_tags = (int8_t*)malloc((size_t)arr->capacity);
+        int8_t* tags = (int8_t*)malloc((size_t)arr->capacity);
+        if (!tags) { jdb_err_set("Out of memory", 99); return arr; }
+        arr->elem_tags = tags;
         memset(arr->elem_tags, 0, (size_t)arr->capacity);
         for (int64_t i = 0; i < arr->length; i++)
             arr->elem_tags[i] = (int8_t)jdb_array_classify_elem(arr, arr->data[i]);
@@ -3895,11 +3897,27 @@ static inline size_t rc_hash(uintptr_t k) {
     return (size_t)k;
 }
 
+// JDB_RC_STATS=1: what the counts still hold when the program ends, to
+// tell a container kept for good (pinned) from one nobody released.
+static void rc_debug_stats() {
+    size_t pinned = 0, live = 0, zero = 0;
+    for (size_t i = 0; i < g_rc.cap; i++) {
+        RcEntry& e = g_rc.slots[i];
+        if (e.key < 2) continue;
+        live++;
+        if (e.pinned) pinned++;
+        if (e.rc == 0) zero++;
+    }
+    fprintf(stderr, "RCSTATS live=%zu pinned=%zu rc0=%zu pool=%zu zombies=%zu extra=%zu\n",
+            live, pinned, zero, g_rc.pool.size(), g_rc.zombies.size(), g_rc.extra.size());
+}
+
 static bool rc_ready() {
     if (!g_rc.init) {
         g_rc.init = true;
         g_rc.off = std::getenv("JDB_RC_OFF") != nullptr;
         g_rc.owner = rc_this_thread();
+        if (std::getenv("JDB_RC_STATS")) atexit(rc_debug_stats);
     }
     return !g_rc.off && (g_rc.owner == rc_this_thread() || g_rc_guest);
 }
@@ -4558,6 +4576,24 @@ extern "C" void jdb_rc_drain(int64_t mark, int32_t main_level) {
     if (g_rc.zombies.empty()) return;
     if (g_rc.func_depth == 0) rc_sweep(g_rc.zombies, 0);
     else rc_compact_zombies();
+}
+
+// Whether the array is held by exactly one counted holder and by nothing
+// the counts do not see, so `x = APPEND(x, v)` may grow it where it is:
+// nobody else can tell the difference. Every store into a slot counts and
+// every read that may escape pins, which is what freeing at a count of zero
+// relies on as well.
+extern "C" int32_t jdb_rc_sole_array(int64_t bits) {
+    if (!g_rc.cap || !rc_ready() || bits == 0) return 0;
+    RcEntry* e = rc_find((uintptr_t)bits);
+    if (!e || e->kind != JD_TAG_ARR || e->rc != 1 || e->pinned) return 0;
+    if (!rc_guest_may_free(e->gen)) return 0;
+    if (g_rc.extra.count((uintptr_t)bits)) return 0;
+    const JdbArray* a = (const JdbArray*)(intptr_t)bits;
+    if (a->flags & JDB_ARR_IMPLICIT_ROW) return 0;
+    if (rc_holds_rows(a)) return 0;
+    if ((const void*)a == g_iif_answer || g_iif_built.count((const void*)a)) return 0;
+    return 1;
 }
 
 // A compiled program whose handlers run on another thread while it waits
@@ -7940,14 +7976,17 @@ JdbArray* jdb_drop_while_fn(JdbMapFn pred, JdbArray* arr) {
 JdbArray* jdb_outer_fn(JdbArray* a, JdbArray* b, JdbReduceFn op) {
     return jdb_guard([&]() -> JdbArray* {
         if (!a || !b) return jdb_array_new(0);
-        auto* r = jdb_array_new(a->length);
-        for (int64_t i = 0; i < a->length; i++) {
-            auto* row = jdb_array_new(b->length);
-            for (int64_t j = 0; j < b->length; j++)
+        // The sizes as the call found them: an operator that pushes onto a
+        // or b must not walk the answer past what it was made for.
+        const int64_t na = a->length, nb = b->length;
+        auto* r = jdb_array_new(na);
+        for (int64_t i = 0; i < na && i < a->length; i++) {
+            auto* row = jdb_array_new(nb);
+            for (int64_t j = 0; j < nb && j < b->length; j++)
                 row->data[j] = call_compiled(op, a->data[i], b->data[j]);
             r->data[i] = encode_inner(row);
         }
-        if (a->length > 0) r->flags |= 1;  // rows are nested arrays
+        if (na > 0) r->flags |= 1;  // rows are nested arrays
         return r;
     }, [] { return jdb_array_new(0); });
 }

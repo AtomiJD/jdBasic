@@ -693,6 +693,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_rc_guest_enter",     "__rc_guest_enter", i64_type, {}, -1);
     reg("jdb_rc_guest_leave",     "__rc_guest_leave", void_type, {i64_type}, -1);
     reg("jdb_rc_park",            "__rc_park", void_type, {i32_type}, -1);
+    reg("jdb_rc_sole_array",      "__rc_sole_array", i32_type, {i64_type}, -1);
     reg("jdrt_set_rc_guest_hooks", "__jdrt_set_rc_guest_hooks", void_type, {i8_ptr_type, i8_ptr_type}, -1);
     reg("jdb_rc_func_leave",      "__rc_func_leave", void_type, {}, -1);
     reg("jdb_recursion_reset_to", "__rec_reset",   void_type, {i64_type}, -1);
@@ -6656,7 +6657,7 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
         }
         case StmtKind::LET:
         case StmtKind::ASSIGN:
-            codegen_let_or_assign(stmt);
+            if (!codegen_self_append(stmt)) codegen_let_or_assign(stmt);
             finish_pending_adopts();
             break;
         case StmtKind::DIM:
@@ -8126,6 +8127,96 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
 }
 
 // ── LET / DIM / ASSIGN ─────────────────────────────────────
+
+// `x = APPEND(x, v)` with v a number made from numbers and variables, no
+// call: APPEND answers a copy and leaves the old array to its holders, so
+// when x is the only one, the array may as well grow where it is. Whether
+// it is shows only at run time; the other branch is the plain assignment.
+bool LLVMCodegen::codegen_self_append(const Stmt& stmt) {
+    if (!rc_on || !stmt.expr || stmt.expr->kind != ExprKind::CALL ||
+        stmt.expr->args.size() != 2 || stmt.var_name.find('.') != std::string::npos)
+        return false;
+    auto upper = [](std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(), ::toupper);
+        return s;
+    };
+    if (upper(stmt.expr->func_name) != "APPEND") return false;
+    const Expr* target = stmt.expr->args[0].get();
+    const Expr* item = stmt.expr->args[1].get();
+    if (!target || !item || target->kind != ExprKind::VARIABLE ||
+        upper(target->str_val) != upper(stmt.var_name))
+        return false;
+    VarInfo* vi = lookup_var(stmt.var_name);
+    if (!vi || vi->tag != JD_TAG_ARR || !vi->alloca_val) return false;
+    // Inside a FUNC or SUB a caller further up may be half way through an
+    // expression over a global, holding its array without counting it, and
+    // a parameter is the caller's array: only the main program's globals
+    // and a body's own locals grow in place.
+    if (!current_fn_name.empty()) {
+        if (LLVMIsAGlobalVariable(vi->alloca_val)) return false;
+        for (const auto& p : current_param_names)
+            if (upper(p) == upper(stmt.var_name)) return false;
+    }
+    std::function<bool(const Expr&)> plain_number = [&](const Expr& e) -> bool {
+        switch (e.kind) {
+            case ExprKind::LITERAL_INT: case ExprKind::LITERAL_FLOAT: case ExprKind::LITERAL_BOOL:
+                return true;
+            case ExprKind::VARIABLE: {
+                VarInfo* v = lookup_var(e.str_val);
+                return v && (v->tag == JD_TAG_I64 || v->tag == JD_TAG_F64 || v->tag == JD_TAG_BOOL);
+            }
+            case ExprKind::UNARY:
+                return e.op == TokenType::MINUS && e.right && plain_number(*e.right);
+            case ExprKind::BINARY:
+                return (e.op == TokenType::PLUS || e.op == TokenType::MINUS ||
+                        e.op == TokenType::STAR || e.op == TokenType::SLASH) &&
+                       e.left && e.right && plain_number(*e.left) && plain_number(*e.right);
+            default:
+                return false;
+        }
+    };
+    if (!plain_number(*item)) return false;
+    auto sole_it = runtime_funcs.find("__rc_sole_array");
+    auto push_it = runtime_funcs.find("__arr_push");
+    if (sole_it == runtime_funcs.end() || push_it == runtime_funcs.end()) return false;
+
+    LLVMValueRef cur = LLVMBuildLoad2(builder, i8_ptr_type, vi->alloca_val, "sa_cur");
+    LLVMValueRef bits = LLVMBuildPtrToInt(builder, cur, i64_type, "sa_bits");
+    LLVMValueRef sole_args[] = { bits };
+    LLVMValueRef sole = LLVMBuildCall2(builder, sole_it->second.fn_type, sole_it->second.fn,
+                                       sole_args, 1, "sa_sole");
+    LLVMValueRef is_sole = LLVMBuildICmp(builder, LLVMIntNE, sole,
+                                         LLVMConstInt(i32_type, 0, 0), "sa_is_sole");
+    LLVMBasicBlockRef bb_grow = LLVMAppendBasicBlock(current_fn, "sa.grow");
+    LLVMBasicBlockRef bb_copy = LLVMAppendBasicBlock(current_fn, "sa.copy");
+    LLVMBasicBlockRef bb_end = LLVMAppendBasicBlock(current_fn, "sa.end");
+    LLVMBuildCondBr(builder, is_sole, bb_grow, bb_copy);
+
+    LLVMPositionBuilderAtEnd(builder, bb_grow);
+    TypedValue v = codegen_expr(*item);
+    LLVMValueRef fval;
+    LLVMValueRef tag;
+    if (v.tag == JD_TAG_I64 || v.tag == JD_TAG_BOOL) {
+        fval = LLVMBuildSIToFP(builder, v.val, f64_type, "sa_f");
+        tag = LLVMConstInt(i32_type, v.tag == JD_TAG_BOOL ? JD_TAG_BOOL : JD_TAG_F64, 0);
+    } else {
+        fval = coerce_to(v, f64_type);
+        tag = LLVMConstInt(i32_type, JD_TAG_F64, 0);
+    }
+    LLVMValueRef push_args[] = { cur, fval, tag };
+    LLVMValueRef grown = LLVMBuildCall2(builder, push_it->second.fn_type, push_it->second.fn,
+                                        push_args, 3, "sa_grown");
+    LLVMBuildStore(builder, grown, vi->alloca_val);
+    emit_err_check();
+    if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) LLVMBuildBr(builder, bb_end);
+
+    LLVMPositionBuilderAtEnd(builder, bb_copy);
+    codegen_let_or_assign(stmt);
+    if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) LLVMBuildBr(builder, bb_end);
+
+    LLVMPositionBuilderAtEnd(builder, bb_end);
+    return true;
+}
 
 void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
     if (!stmt.expr) return;
