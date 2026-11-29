@@ -1,0 +1,45 @@
+' cells_demo.jdb - a household budget kept as a sheet: income and costs as
+' constants, sums and the share of each cost as formulas. One cost changes,
+' and only the cells that read it are computed again.
+'
+'   jdBasic cells_demo.jdb
+
+IMPORT CELLS
+
+DIM s = CELLS.NEW()
+DIM labels = ["Rent", "Food", "Power", "Phone", "Travel"]
+DIM costs = ["950", "420", "85", "35", "160"]
+DIM i = 0
+FOR i = 0 TO LEN(labels) - 1
+    CELLS.SET(s, "A" + STR$(i + 2), labels[i])
+    CELLS.SET(s, "B" + STR$(i + 2), costs[i])
+    CELLS.SET(s, "C" + STR$(i + 2), "=ROUND(B" + STR$(i + 2) + " / total * 100, 1)")
+NEXT i
+CELLS.SET(s, "B1", "2600")
+CELLS.NAME(s, "income", "B1")
+CELLS.SET(s, "B8", "=SUM(B2:B6)")
+CELLS.NAME(s, "total", "B8")
+CELLS.SET(s, "B9", "=income - total")
+CELLS.SET(s, "D2", "=SORT(B2:B6, TRUE)")
+
+SUB Show(s)
+    DIM r = 0
+    PRINT "  item       cost   share   largest first"
+    FOR r = 2 TO 6
+        PRINT "  "; RPAD$(CELLS.TEXT$(s, "A" + STR$(r)), 10); LPAD$(CELLS.TEXT$(s, "B" + STR$(r)), 5); LPAD$(CELLS.TEXT$(s, "C" + STR$(r)), 7); " %"; LPAD$(CELLS.TEXT$(s, "D" + STR$(r)), 10)
+    NEXT r
+    PRINT "  total     "; LPAD$(CELLS.TEXT$(s, "B8"), 5)
+    PRINT "  left      "; LPAD$(CELLS.TEXT$(s, "B9"), 5)
+ENDSUB
+
+PRINT "Budget"
+Show(s)
+PRINT
+PRINT "Travel goes up to 400. B6 is read by "; JOIN(CELLS.READERS(s, "B6"), ", ")
+CELLS.SET(s, "B6", "400")
+Show(s)
+PRINT
+CELLS.SET(s, "B7", "=B7 + 1")
+PRINT "A cell that reads itself: "; CELLS.TEXT$(s, "B7"); " ("; CELLS.MESSAGE$(s, "B7"); ")"
+CELLS.SET(s, "B7", "=FILE.EXISTS(""C:/x"")")
+PRINT "A formula that reaches for the disk: "; CELLS.TEXT$(s, "B7"); " ("; CELLS.MESSAGE$(s, "B7"); ")"

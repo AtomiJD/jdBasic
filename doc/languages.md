@@ -2047,6 +2047,7 @@ its API and notes, is linked from [`lib/README.md`](../lib/README.md).
 | `DOCX` | Word files: written with headings, lists, tables, header and footer; templates filled; paragraphs and tables read |
 | `PPTX` | PowerPoint files: title slides, bullet points on two levels, pictures, tables and speaker notes; slides read back |
 | `APPREG` | an app registered with Windows for some file types: Open with, Default apps, and removed again |
+| `CELLS` | a sheet of cells without a window: Excel-notation formulas in jdBasic, recalculation of what depends on a change, spills, names, #ERR, #REF, #CYCLE and #SPILL per cell |
 | `ML` | scikit-learn essentials: split, scaling, one-hot; linear, ridge, logistic, knn, k-means, decision tree; metrics; models as JSON |
 | `PARSEC` | parsers: combinators and PEG grammars, trees with line and column, actions, errors naming what was expected |
 | `SVG` | drawings and charts as SVG without a window: shapes, gradients, transforms; line, bar, stacked, scatter, pie, area, histogram and box charts from DF frames; log scales, reference lines, notes, fitted curves; sparklines |
