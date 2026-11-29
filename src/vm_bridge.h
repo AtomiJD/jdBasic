@@ -70,6 +70,10 @@ JDRT_API const char* jdrt_obj_get_str(JdRT rt, int64_t h, const char* key);
 JDRT_API int64_t     jdrt_obj_get_obj(JdRT rt, int64_t h, const char* key);
 JDRT_API void*       jdrt_obj_get_arr(JdRT rt, int64_t h, const char* key);
 JDRT_API int64_t     jdrt_obj_exists (JdRT rt, int64_t h, const char* key);
+// A step of a chained write: `key`, or position `idx` when it is null. 0 ok,
+// 1 no container, 2 out of range; unless `leaf`, `out` gets the child's handle.
+JDRT_API int32_t     jdrt_step_write(JdRT rt, int64_t h, const char* key, int64_t idx,
+                                     int32_t leaf, int64_t* out);
 JDRT_API int64_t     jdrt_obj_is_none(JdRT rt, int64_t h, const char* key);
 JDRT_API int64_t     jdrt_obj_delete (JdRT rt, int64_t h, const char* key);
 

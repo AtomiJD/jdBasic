@@ -1695,6 +1695,30 @@ static int64_t key_position(double d) {
     return (int64_t)d;
 }
 
+// A key known only when the line runs: true with `key` set for a text,
+// false with `idx` set for a number.
+static bool decode_key(int64_t key_bits, int32_t key_tag, std::string& key, int64_t& idx) {
+    if (key_tag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
+        if (jdrt_val_kind(g_jdrt_handle, key_bits) == 3) {
+            const char* s = jdrt_val_to_str(g_jdrt_handle, key_bits);
+            key = s ? s : "";
+            if (s) jdrt_str_free((char*)s);
+            return true;
+        }
+        idx = key_position(jdrt_val_to_f64(g_jdrt_handle, key_bits));
+    } else if (key_tag == JD_TAG_STR) {
+        const char* s = (const char*)(intptr_t)key_bits;
+        key = s ? s : "";
+        return true;
+    } else if (key_tag == JD_TAG_I64 || key_tag == JD_TAG_BOOL) {
+        idx = key_bits;
+    } else {
+        double d; memcpy(&d, &key_bits, sizeof d);
+        idx = key_position(d);
+    }
+    return false;
+}
+
 // base{key} = value where neither the base nor the key has a kind the
 // compiler knows: a number is a position, a text (or a VM value holding
 // one) a key, as the interpreter decides it when the line runs. With
@@ -1705,26 +1729,8 @@ static int64_t key_position(double d) {
 void jdb_tagged_any_set(int64_t base, int32_t base_tag, int64_t key_bits, int32_t key_tag,
                         int64_t bits, int32_t tag, int32_t adopt, int32_t literal) {
     std::string key;
-    bool text = key_tag == JD_TAG_STR;
     int64_t idx = -1;
-    if (key_tag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
-        if (jdrt_val_kind(g_jdrt_handle, key_bits) == 3) {
-            const char* s = jdrt_val_to_str(g_jdrt_handle, key_bits);
-            key = s ? s : "";
-            if (s) jdrt_str_free((char*)s);
-            text = true;
-        } else {
-            idx = key_position(jdrt_val_to_f64(g_jdrt_handle, key_bits));
-        }
-    } else if (text) {
-        const char* s = (const char*)(intptr_t)key_bits;
-        key = s ? s : "";
-    } else if (key_tag == JD_TAG_I64 || key_tag == JD_TAG_BOOL) {
-        idx = key_bits;
-    } else {
-        double d; memcpy(&d, &key_bits, sizeof d);
-        idx = key_position(d);
-    }
+    bool text = decode_key(key_bits, key_tag, key, idx);
     bool container = tag == JD_TAG_ARR || tag == JD_TAG_NATIVE_MAP;
     if (!text) {
         jdb_tagged_arr_set(base, base_tag, idx, bits, tag);
@@ -1749,6 +1755,125 @@ void jdb_tagged_any_set(int64_t base, int32_t base_tag, int64_t key_bits, int32_
     else memcpy(&d, &bits, sizeof d);
     jdb_tagged_key_set(base, base_tag, key.c_str(), d, tag);
     if (adopt && container && !jdb_err_code()) jdb_rc_adopt(base, bits);
+}
+
+extern "C" int32_t jdrt_step_write(void* rt, int64_t h, const char* key, int64_t idx,
+                                   int32_t leaf, int64_t* out);
+extern "C" void jdrt_release_value(void* rt, int64_t h);
+extern "C" void jdb_rc_adopt_cell_read(int64_t parent_bits, int64_t idx, int64_t child_bits);
+void* jdb_map_get_obj(JdbMap* m, const char* key);
+void* jdb_array_step_write(JdbArray* arr, int64_t idx);
+static int64_t map_origin_of(const JdbMap* m);
+static int64_t map_find_key(const JdbMap* m, const char* key, int32_t* tag, int64_t* bits);
+
+// One step of a chain: (base, base_tag) becomes the container under the key.
+// A VM value answers with a new handle, noted in `temps`. A pointer of
+// unknown kind (F64) takes a text as a map key and a number as a position.
+static bool chain_step(int64_t& base, int32_t& base_tag, int64_t key_bits, int32_t key_tag,
+                       std::vector<int64_t>& temps) {
+    std::string key;
+    int64_t idx = -1;
+    bool text = decode_key(key_bits, key_tag, key, idx);
+    if (base_tag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
+        int64_t child = 0;
+        int32_t why = jdrt_step_write(g_jdrt_handle, base, text ? key.c_str() : nullptr,
+                                      idx, 0, &child);
+        if (why == 2) { jdb_err_set(("Multi-index: out of bounds " + std::to_string(idx)).c_str(), 13); return false; }
+        if (why) { jdb_err_set("Multi-index assignment: leaf is not array or object", 99); return false; }
+        temps.push_back(child);
+        base = child;
+        return true;
+    }
+    bool pointer = (uint64_t)base >= 4096 && (uint64_t)base < (1ULL << 47);
+    if (base_tag == JD_TAG_F64 && pointer) {
+        int kind = rc_kind_of((uintptr_t)base);
+        base_tag = kind == JD_TAG_NATIVE_MAP || kind == JD_TAG_ARR ? kind
+                 : text ? JD_TAG_NATIVE_MAP : JD_TAG_ARR;
+    }
+    if (base_tag == JD_TAG_NATIVE_MAP && base) {
+        if (!text) key = std::to_string(idx);
+        int32_t t = JD_TAG_NONE;
+        int64_t child = 0;
+        if (map_find_key((JdbMap*)(intptr_t)base, key.c_str(), &t, &child) < 0) {
+            jdb_err_set("Multi-index assignment: leaf is not array or object", 99);
+            return false;
+        }
+        if (t != JD_TAG_ARR && t != JD_TAG_NATIVE_MAP && t != JD_TAG_VM_HANDLE) {
+            jdb_map_get_obj((JdbMap*)(intptr_t)base, key.c_str());  // raises
+            return false;
+        }
+        base = child;
+        base_tag = t;
+        return true;
+    }
+    if (base_tag == JD_TAG_ARR && base && !text) {
+        JdbArray* arr = (JdbArray*)(intptr_t)base;
+        if (idx >= 0 && idx < arr->length && (arr->flags & 8) && arr->elem_tags &&
+            arr->elem_tags[idx] == JD_TAG_VM_HANDLE) {
+            memcpy(&base, &arr->data[idx], sizeof base);
+            base_tag = JD_TAG_VM_HANDLE;
+            return true;
+        }
+        void* child = jdb_array_step_write(arr, idx);
+        if (!child) return false;
+        base = (int64_t)(intptr_t)child;
+        base_tag = (arr->flags & 8) && arr->elem_tags ? arr->elem_tags[idx] : JD_TAG_F64;
+        return true;
+    }
+    jdb_err_set("Cannot index-assign into this type", 99);
+    return false;
+}
+
+// The whole chain from one root. Answers 1 when the container it ends in
+// keeps its own copy of a text value.
+static int32_t chain_write(int64_t base, int32_t base_tag, const int64_t* key_bits,
+                           const int32_t* key_tags, int32_t n, int64_t bits, int32_t tag,
+                           int32_t adopt, int32_t literal, int32_t cell_read) {
+    std::vector<int64_t> temps;
+    bool ok = true;
+    for (int32_t i = 0; ok && i + 1 < n; i++)
+        ok = chain_step(base, base_tag, key_bits[i], key_tags[i], temps);
+    int32_t copied = 0;
+    if (ok) {
+        std::string key;
+        int64_t idx = -1;
+        bool text = decode_key(key_bits[n - 1], key_tags[n - 1], key, idx);
+        if (base_tag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
+            int64_t none = 0;
+            int32_t why = jdrt_step_write(g_jdrt_handle, base, text ? key.c_str() : nullptr,
+                                          idx, 1, &none);
+            if (why == 2) jdb_err_set(("Multi-index: out of bounds " + std::to_string(idx)).c_str(), 13);
+            else if (why) jdb_err_set("Multi-index assignment: leaf is not array or object", 99);
+            ok = why == 0;
+        }
+        if (ok) {
+            jdb_tagged_any_set(base, base_tag, key_bits[n - 1], key_tags[n - 1],
+                               bits, tag, adopt, literal);
+            bool native_arr = base_tag == JD_TAG_ARR ||
+                (base_tag == JD_TAG_F64 && !text && rc_kind_of((uintptr_t)base) != JD_TAG_NATIVE_MAP);
+            copied = !jdb_err_code() && !native_arr;
+            // A row read out of a matrix is held by the cell it goes to as well.
+            if (!jdb_err_code() && native_arr && !adopt && cell_read && tag == JD_TAG_ARR)
+                jdb_rc_adopt_cell_read(base, idx, bits);
+        }
+    }
+    for (int64_t h : temps) jdrt_release_value(g_jdrt_handle, h);
+    return copied;
+}
+
+// base{k1}[k2]...{kn} = value where a key's kind is known only when the line
+// runs. A map parameter that is a copy of a VM map writes the caller's map too.
+int32_t jdb_tagged_chain_set(int64_t base, int32_t base_tag, const int64_t* key_bits,
+                             const int32_t* key_tags, int32_t n, int64_t bits, int32_t tag,
+                             int32_t adopt, int32_t literal, int32_t cell_read) {
+    if (base_tag == JD_TAG_NATIVE_MAP && base) {
+        int64_t origin = map_origin_of((JdbMap*)(intptr_t)base);
+        if (origin) {
+            chain_write(origin, JD_TAG_VM_HANDLE, key_bits, key_tags, n, bits, tag, 0, 0, 0);
+            if (jdb_err_code()) return 0;
+        }
+    }
+    return chain_write(base, base_tag, key_bits, key_tags, n, bits, tag, adopt, literal, cell_read);
 }
 
 JdbArray* jdb_array_append_tagged(JdbArray* arr, double val, int32_t tag) {
@@ -3673,6 +3798,10 @@ static bool map_has_origin(const JdbMap* m) {
            jdrt_val_kind(g_jdrt_handle, m->vm_origin) == 5;  // an object
 }
 
+static int64_t map_origin_of(const JdbMap* m) {
+    return map_has_origin(m) ? m->vm_origin : 0;
+}
+
 static void vm_map_merge(int64_t dst, int64_t src, int32_t src_kind) {
     if (src_kind == JD_TAG_NATIVE_MAP)
         src = jdrt_map_to_handle(g_jdrt_handle, (void*)(intptr_t)src);
@@ -4667,6 +4796,15 @@ int64_t jdb_map_count(JdbMap* m) {
 // The pointer behind a key that holds a container. A key that is not
 // there answers null and nothing else; a key that holds a scalar is the
 // interpreter's error, since there is nothing to read into.
+// The cell under a key as it is stored; -1 when the map has no such key.
+static int64_t map_find_key(const JdbMap* m, const char* key, int32_t* tag, int64_t* bits) {
+    int64_t at = map_find((JdbMap*)m, key);
+    if (at < 0) return -1;
+    *tag = m->tags[at];
+    memcpy(bits, &m->values[at], sizeof *bits);
+    return at;
+}
+
 void* jdb_map_get_obj(JdbMap* m, const char* key) {
     int64_t idx = map_find(m, key);
     if (idx < 0) return nullptr;

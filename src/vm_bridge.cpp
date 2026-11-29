@@ -983,6 +983,34 @@ JDRT_API int64_t jdrt_obj_delete(JdRT handle, int64_t h, const char* key) {
     }, [] { return 0; });
 }
 
+// A step of a chained write on the VM value at `h`: `key` names a map entry,
+// a null key means position `idx`. Answers 0 when it can be taken, 1 when
+// there is no container, 2 for a position outside the array. Unless `leaf`,
+// `out` gets a new handle on the map or array under the key.
+JDRT_API int32_t jdrt_step_write(JdRT handle, int64_t h, const char* key, int64_t idx,
+                                 int32_t leaf, int64_t* out) {
+    return bridge_guard(handle, [&]() -> int32_t {
+        *out = 0;
+        auto* rt = resolve_rt(handle);
+        auto it = rt->value_store.find(h);
+        if (it == rt->value_store.end()) return 1;
+        const Value* v = nullptr;
+        if (it->second.type == ValueType::OBJECT) {
+            if (leaf) return 0;
+            v = it->second.as_object()->get(key ? std::string(key) : std::to_string(idx));
+        } else if (it->second.type == ValueType::ARRAY && !key) {
+            auto* a = it->second.as_array();
+            if (idx < 0 || (size_t)idx >= a->elements.size()) return 2;
+            if (leaf) return 0;
+            v = &a->elements[(size_t)idx];
+        }
+        if (!v || (v->type != ValueType::OBJECT && v->type != ValueType::ARRAY)) return 1;
+        Value child = *v;
+        *out = rt->store_value(std::move(child));
+        return 0;
+    }, [] { return 1; });
+}
+
 // Write `key` into the VM object at handle `h` from a native (bits, tag) pair.
 // Arrays and native maps are copied into VM values.
 JDRT_API void jdrt_obj_set_tagged(JdRT handle, int64_t h, const char* key, int64_t bits, int32_t tag) {

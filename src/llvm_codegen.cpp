@@ -1039,6 +1039,9 @@ void LLVMCodegen::declare_runtime_functions() {
         {i64_type, i32_type, i64_type, i64_type, i32_type}, -1);
     reg("jdb_tagged_any_set", "__tagged_any_set", void_type,
         {i64_type, i32_type, i64_type, i32_type, i64_type, i32_type, i32_type, i32_type}, -1);
+    reg("jdb_tagged_chain_set", "__tagged_chain_set", i32_type,
+        {i64_type, i32_type, i8_ptr_type, i8_ptr_type, i32_type, i64_type, i32_type,
+         i32_type, i32_type, i32_type}, JD_TAG_I64);
     reg("jdrt_tagged_index", "__jdrt_tagged_index", i32_type,
         {i8_ptr_type, i64_type, i32_type, i64_type, i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdrt_foreach_begin", "__jdrt_foreach_begin", i64_type,
@@ -10563,6 +10566,77 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
 
 // ── INDEX_ASSIGN: arr[i] = val ──────────────────────────────
 
+// base{k1}[k2]...{kn} = value through the runtime, which reads each key's and
+// each container's kind when the line runs.
+void LLVMCodegen::codegen_chain_set(const Stmt& stmt, const VarInfo& vi,
+                                    const std::vector<TypedValue>& keys) {
+    bool adopt = adopts_value(stmt.var_name, stmt.expr.get());
+    TypedValue v;
+    {
+        ScopedLeafTag _vl(this, stmt.expr->kind == ExprKind::INDEX ? JD_TAG_RUNTIME : -1);
+        ScopedRcEscape _esc(this, !adopt);
+        v = codegen_expr(*stmt.expr);
+    }
+    LLVMValueRef base_bits, base_tag;
+    if (vi.tag == JD_TAG_RUNTIME) {
+        base_bits = LLVMBuildLoad2(builder, i64_type, vi.alloca_val, "chain_base");
+        base_tag = vi.runtime_tag_alloca
+            ? LLVMBuildLoad2(builder, i32_type, vi.runtime_tag_alloca, "chain_tag")
+            : LLVMConstInt(i32_type, JD_TAG_NATIVE_MAP, 0);
+    } else if (vi.tag == JD_TAG_VM_HANDLE) {
+        base_bits = LLVMBuildLoad2(builder, i64_type, vi.alloca_val, "chain_h");
+        base_tag = LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0);
+    } else if (jd_is_f64_tag(vi.tag)) {
+        base_bits = pun_f64_to_i64(LLVMBuildLoad2(builder, f64_type, vi.alloca_val, "chain_f"));
+        base_tag = LLVMConstInt(i32_type, JD_TAG_F64, 0);
+    } else {
+        LLVMValueRef p = LLVMBuildLoad2(builder, i8_ptr_type, vi.alloca_val, "chain_p");
+        base_bits = LLVMBuildPtrToInt(builder, p, i64_type, "chain_pi");
+        // A UDT instance is tagged as an array; the first key decides there.
+        int tag = var_udt_type.count(stmt.var_name) ? JD_TAG_F64 : vi.tag;
+        base_tag = LLVMConstInt(i32_type, tag, 0);
+    }
+
+    LLVMValueRef n = LLVMConstInt(i32_type, keys.size(), 0);
+    LLVMTypeRef bits_arr = LLVMArrayType(i64_type, (unsigned)keys.size());
+    LLVMTypeRef tags_arr = LLVMArrayType(i32_type, (unsigned)keys.size());
+    LLVMValueRef kbits = scratch_alloca(bits_arr, "chain_kbits");
+    LLVMValueRef ktags = scratch_alloca(tags_arr, "chain_ktags");
+    for (size_t i = 0; i < keys.size(); i++) {
+        LLVMValueRef bits, tag;
+        to_bits_tag(keys[i], bits, tag);
+        LLVMValueRef at[] = { LLVMConstInt(i32_type, 0, 0), LLVMConstInt(i32_type, i, 0) };
+        LLVMBuildStore(builder, bits, LLVMBuildGEP2(builder, bits_arr, kbits, at, 2, "kb"));
+        LLVMBuildStore(builder, tag, LLVMBuildGEP2(builder, tags_arr, ktags, at, 2, "kt"));
+    }
+    LLVMValueRef vbits, vtag;
+    to_bits_tag(v, vbits, vtag);
+    if (v.tag == JD_TAG_DATE) vtag = LLVMConstInt(i32_type, JD_TAG_DATE, 0);
+
+    auto& fn = runtime_funcs["__tagged_chain_set"];
+    bool literal = v.tag == JD_TAG_ARR && stmt.expr->kind == ExprKind::ARRAY_LITERAL;
+    LLVMValueRef args[] = { base_bits, base_tag, kbits, ktags, n, vbits, vtag,
+        LLVMConstInt(i32_type, adopt && rc_on ? 1 : 0, 0),
+        LLVMConstInt(i32_type, literal ? 1 : 0, 0),
+        LLVMConstInt(i32_type, rc_on && stmt.expr->kind == ExprKind::INDEX ? 1 : 0, 0) };
+    LLVMValueRef copied = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 10, "chain_copied");
+    for (size_t i = 0; i < keys.size(); i++) {
+        drop_read_temp(keys[i]);
+        drop_fresh_temp(*stmt.index_chain[i], keys[i]);
+    }
+    // A text a map copied goes back; an array cell keeps the pointer.
+    LLVMBasicBlockRef bb_drop = LLVMAppendBasicBlock(current_fn, "chain.drop");
+    LLVMBasicBlockRef bb_done = LLVMAppendBasicBlock(current_fn, "chain.done");
+    LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntNE, copied,
+        LLVMConstInt(i32_type, 0, 0), "chain_iscopy"), bb_drop, bb_done);
+    LLVMPositionBuilderAtEnd(builder, bb_drop);
+    drop_fresh_temp(*stmt.expr, v);
+    drop_read_temp(v, false);
+    LLVMBuildBr(builder, bb_done);
+    LLVMPositionBuilderAtEnd(builder, bb_done);
+    emit_err_check();
+}
+
 void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
     // Propagate UDT element type when assigning a UDT object into an array
     // slot: `mc_arr[i] = mc_a` records var_udt_type["mc_arr[]"] = T_TestObj
@@ -10851,6 +10925,29 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         LLVMBuildBr(builder, bb_after);
         LLVMPositionBuilderAtEnd(builder, bb_nat);
         vm_path_join.emplace(this, bb_after);
+    }
+
+    // A chain of two or more steps: the keys are worked out once, and their
+    // kinds decide the route. Where one is known only when the line runs, or
+    // the root may be a VM value, the runtime walks the chain.
+    std::vector<TypedValue> chain_keys;
+    if (vi && stmt.index_chain.size() >= 2 &&
+        (vi->tag == JD_TAG_ARR || vi->tag == JD_TAG_NATIVE_MAP || vi->tag == JD_TAG_RUNTIME ||
+         vi->tag == JD_TAG_VM_HANDLE || jd_is_f64_tag(vi->tag))) {
+        bool open_key = false, gather = false;
+        for (auto& key : stmt.index_chain) {
+            // An element read keeps the cell's own kind.
+            ScopedLeafTag _lt(this, key->kind == ExprKind::INDEX ? JD_TAG_RUNTIME : -1);
+            TypedValue k = codegen_expr(*key);
+            if (k.tag == JD_TAG_RUNTIME || k.tag == JD_TAG_VM_HANDLE) open_key = true;
+            if (k.tag == JD_TAG_ARR) gather = true;
+            chain_keys.push_back(k);
+        }
+        bool open_root = vi->tag == JD_TAG_VM_HANDLE || (vi->tag == JD_TAG_RUNTIME && !key_path);
+        if (!gather && (open_key || open_root)) {
+            codegen_chain_set(stmt, *vi, chain_keys);
+            return;
+        }
     }
 
     if (!vi || (vi->tag != JD_TAG_ARR && vi->tag != JD_TAG_NATIVE_MAP &&
@@ -11194,7 +11291,7 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
     auto& arr_step = runtime_funcs["__array_step_write"];
     auto& map_get_obj = runtime_funcs["__map_step_write"];
     for (size_t ic = 0; ic + 1 < stmt.index_chain.size(); ic++) {
-        TypedValue idx_tv = codegen_expr(*stmt.index_chain[ic]);
+        TypedValue idx_tv = chain_keys[ic];
         if (idx_tv.tag == JD_TAG_STR) {
             LLVMValueRef get_args[] = { arr_ptr, idx_tv.val };
             arr_ptr = LLVMBuildCall2(builder, map_get_obj.fn_type, map_get_obj.fn,
@@ -11212,7 +11309,8 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
     }
 
     // Last index: route to map_set_* if string-keyed, else array_set.
-    TypedValue idx_tv = codegen_expr(*stmt.index_chain.back());
+    TypedValue idx_tv = chain_keys.empty() ? codegen_expr(*stmt.index_chain.back())
+                                           : chain_keys.back();
     TypedValue val_tv;
     // The holder is the container the chain ends in: the variable's own, or
     // a row or a map in one of its cells.

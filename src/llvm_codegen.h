@@ -698,6 +698,8 @@ private:
     // reads/writes route through the regular alloca-based load/store path.
     void codegen_static_dim(const Stmt& stmt);
     void codegen_index_assign(const Stmt& stmt);
+    void codegen_chain_set(const Stmt& stmt, const VarInfo& vi,
+                           const std::vector<TypedValue>& keys);
     void codegen_print(const Stmt& stmt);
     void runtime_type_loop_vars(const Stmt& loop);
     // Names DIMmed with a type (AS INTEGER, AS DOUBLE...): a loop never

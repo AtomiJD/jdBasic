@@ -1,0 +1,628 @@
+' A write through two or more {} / [] steps: a {key} step is a map key wherever
+' the key text comes from, and an [index] step with a number is an array
+' position. Interpreted and compiled alike.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Same(actual$, expected$, label$)
+    IF actual$ <> expected$ THEN PRINT "  got ["; actual$; "] want ["; expected$; "]"
+    Check(actual$ = expected$, label$)
+ENDSUB
+
+SUB Raised(section$, message$)
+    Check(FALSE, section$ + " should not raise, raised: " + message$)
+ENDSUB
+
+FUNC MakeBase() AS MAP
+    RETURN {"u": {"v": {"seed": 0}, "seed": 0}, "rows": [1, 2, 3]}
+ENDFUNC
+
+FUNC PassKey$(k$)
+    RETURN k$
+ENDFUNC
+
+FUNC PassNum(n AS DOUBLE) AS DOUBLE
+    RETURN n
+ENDFUNC
+
+FUNC MakeNum() AS DOUBLE
+    RETURN 41
+ENDFUNC
+
+FUNC MakeText$()
+    RETURN "from func"
+ENDFUNC
+
+FUNC MakeList() AS ARRAY
+    RETURN [7, 8]
+ENDFUNC
+
+DIM jsonSource$ = "{""u"": {""v"": {""seed"": 0}, ""seed"": 0}, ""rows"": [1, 2, 3]}"
+
+' ---- key from a cell of an untyped array parameter, untyped map parameter
+SUB CellUntypedTwo(m, keys)
+    m{"u"}{keys[0]} = 1
+ENDSUB
+SUB CellUntypedThree(m, keys)
+    m{"u"}{"v"}{keys[1]} = 2
+ENDSUB
+SUB CellUntypedMiddle(m, keys)
+    m{"u"}{keys[2]}{"leaf"} = 3
+ENDSUB
+SUB CellUntypedFirst(m, keys)
+    m{keys[3]}{"top"} = 4
+ENDSUB
+
+TRY
+    DIM a1 AS MAP = MakeBase()
+    CellUntypedTwo(a1, ["p", "q", "v", "u"])
+    Same(STR$(a1{"u"}{"p"}), "1", "key from a cell of an untyped array parameter is a map key as last step of two")
+CATCH
+    Raised("untyped parameter cell, last of two", ERRMSG$)
+ENDTRY
+TRY
+    DIM a2 AS MAP = MakeBase()
+    CellUntypedThree(a2, ["p", "q", "v", "u"])
+    Same(STR$(a2{"u"}{"v"}{"q"}), "2", "key from a cell of an untyped array parameter is a map key as last step of three")
+CATCH
+    Raised("untyped parameter cell, last of three", ERRMSG$)
+ENDTRY
+TRY
+    DIM a3 AS MAP = MakeBase()
+    CellUntypedMiddle(a3, ["p", "q", "v", "u"])
+    Same(STR$(a3{"u"}{"v"}{"leaf"}), "3", "key from a cell of an untyped array parameter is a map key as a middle step")
+    Same(STR$(a3{"u"}{"v"}{"seed"}), "0", "a middle-step write keeps the other entries of the inner map")
+CATCH
+    Raised("untyped parameter cell, middle step", ERRMSG$)
+ENDTRY
+TRY
+    DIM a4 AS MAP = MakeBase()
+    CellUntypedFirst(a4, ["p", "q", "v", "u"])
+    Same(STR$(a4{"u"}{"top"}), "4", "key from the last cell of an untyped array parameter is a map key as the first step")
+CATCH
+    Raised("untyped parameter cell, first step", ERRMSG$)
+ENDTRY
+
+' ---- key from a cell of an AS ARRAY parameter, AS MAP parameter
+SUB CellTypedTwo(m AS MAP, keys AS ARRAY)
+    m{"u"}{keys[0]} = 11
+ENDSUB
+SUB CellTypedThree(m AS MAP, keys AS ARRAY)
+    m{"u"}{"v"}{keys[1]} = 12
+ENDSUB
+SUB CellTypedMiddle(m AS MAP, keys AS ARRAY)
+    m{"u"}{keys[2]}{"leaf"} = 13
+ENDSUB
+SUB CellTypedFirst(m AS MAP, keys AS ARRAY)
+    m{keys[3]}{"top"} = 14
+ENDSUB
+
+TRY
+    DIM b1 AS MAP = MakeBase()
+    CellTypedTwo(b1, ["p", "q", "v", "u"])
+    Same(STR$(b1{"u"}{"p"}), "11", "key from a cell of an AS ARRAY parameter is a map key as last step of two")
+CATCH
+    Raised("AS ARRAY parameter cell, last of two", ERRMSG$)
+ENDTRY
+TRY
+    DIM b2 AS MAP = MakeBase()
+    CellTypedThree(b2, ["p", "q", "v", "u"])
+    Same(STR$(b2{"u"}{"v"}{"q"}), "12", "key from a cell of an AS ARRAY parameter is a map key as last step of three")
+CATCH
+    Raised("AS ARRAY parameter cell, last of three", ERRMSG$)
+ENDTRY
+TRY
+    DIM b3 AS MAP = MakeBase()
+    CellTypedMiddle(b3, ["p", "q", "v", "u"])
+    Same(STR$(b3{"u"}{"v"}{"leaf"}), "13", "key from a cell of an AS ARRAY parameter is a map key as a middle step")
+CATCH
+    Raised("AS ARRAY parameter cell, middle step", ERRMSG$)
+ENDTRY
+TRY
+    DIM b4 AS MAP = MakeBase()
+    CellTypedFirst(b4, ["p", "q", "v", "u"])
+    Same(STR$(b4{"u"}{"top"}), "14", "key from a cell of an AS ARRAY parameter is a map key as the first step")
+CATCH
+    Raised("AS ARRAY parameter cell, first step", ERRMSG$)
+ENDTRY
+
+' ---- key from a cell of a main-program array, main-program map
+DIM gKeys AS ARRAY = ["p", "q", "v", "u"]
+DIM gOne AS ARRAY = ["only"]
+DIM g1 AS MAP = MakeBase()
+
+TRY
+    g1{"u"}{gKeys[0]} = 21
+    Same(STR$(g1{"u"}{"p"}), "21", "main-program map takes a key from an array cell as last step of two")
+CATCH
+    Raised("main map, array cell, last of two", ERRMSG$)
+ENDTRY
+TRY
+    g1{"u"}{"v"}{gKeys[1]} = 22
+    Same(STR$(g1{"u"}{"v"}{"q"}), "22", "main-program map takes a key from an array cell as last step of three")
+CATCH
+    Raised("main map, array cell, last of three", ERRMSG$)
+ENDTRY
+TRY
+    g1{"u"}{gKeys[2]}{"leaf"} = 23
+    Same(STR$(g1{"u"}{"v"}{"leaf"}), "23", "main-program map takes a key from an array cell as a middle step")
+CATCH
+    Raised("main map, array cell, middle step", ERRMSG$)
+ENDTRY
+TRY
+    g1{gKeys[3]}{"top"} = 24
+    Same(STR$(g1{"u"}{"top"}), "24", "main-program map takes a key from an array cell as the first step")
+CATCH
+    Raised("main map, array cell, first step", ERRMSG$)
+ENDTRY
+TRY
+    g1{gKeys[3]}{gKeys[2]}{gKeys[0]} = 25
+    Same(STR$(g1{"u"}{"v"}{"p"}), "25", "every step of a chain may take its key from an array cell")
+CATCH
+    Raised("main map, all steps from cells", ERRMSG$)
+ENDTRY
+TRY
+    g1{"u"}{gOne[0]} = 26
+    Same(STR$(g1{"u"}{"only"}), "26", "key from the cell of a one-element array is a map key")
+CATCH
+    Raised("one-element key array", ERRMSG$)
+ENDTRY
+TRY
+    g1{"u"}{gKeys[0]} = 27
+    Same(STR$(g1{"u"}{"p"}), "27", "a second write with a run-time key replaces the value under an existing key")
+CATCH
+    Raised("overwrite existing key", ERRMSG$)
+ENDTRY
+TRY
+    DIM oddKeys AS ARRAY = ["", "1"]
+    g1{"u"}{oddKeys[0]} = 28
+    g1{"u"}{oddKeys[1]} = 29
+    Same(STR$(g1{"u"}{""}), "28", "an empty key text from an array cell is a map key")
+    Same(STR$(g1{"u"}{"1"}), "29", "a key text of digits from an array cell is a map key, not a position")
+CATCH
+    Raised("empty and digit key texts", ERRMSG$)
+ENDTRY
+
+' ---- key from a field of a map
+SUB FieldKeys(m, names)
+    m{"u"}{names{"first"}} = 31
+    m{"u"}{"v"}{names{"second"}} = 32
+    m{"u"}{names{"inner"}}{"leaf"} = 33
+    m{names{"outer"}}{"top"} = 34
+ENDSUB
+SUB FieldKeysTyped(m AS MAP, names AS MAP)
+    m{"u"}{names{"first"}} = 35
+    m{names{"outer"}}{names{"inner"}}{names{"second"}} = 36
+ENDSUB
+
+DIM names AS MAP = {"first": "p", "second": "q", "inner": "v", "outer": "u"}
+
+TRY
+    DIM c1 AS MAP = MakeBase()
+    FieldKeys(c1, names)
+    Same(STR$(c1{"u"}{"p"}), "31", "key from a map field is a map key as last step of two")
+    Same(STR$(c1{"u"}{"v"}{"q"}), "32", "key from a map field is a map key as last step of three")
+    Same(STR$(c1{"u"}{"v"}{"leaf"}), "33", "key from a map field is a map key as a middle step")
+    Same(STR$(c1{"u"}{"top"}), "34", "key from a map field is a map key as the first step")
+CATCH
+    Raised("map field keys, untyped parameters", ERRMSG$)
+ENDTRY
+TRY
+    DIM c2 AS MAP = MakeBase()
+    FieldKeysTyped(c2, names)
+    Same(STR$(c2{"u"}{"p"}), "35", "key from a map field writes into an AS MAP parameter")
+    Same(STR$(c2{"u"}{"v"}{"q"}), "36", "keys from map fields at every step write into an AS MAP parameter")
+CATCH
+    Raised("map field keys, AS MAP parameter", ERRMSG$)
+ENDTRY
+TRY
+    DIM c3 AS MAP = MakeBase()
+    c3{"u"}{names{"first"}} = 37
+    c3{names{"outer"}}{"top"} = 38
+    Same(STR$(c3{"u"}{"p"}), "37", "main-program map takes a key from a map field as the last step")
+    Same(STR$(c3{"u"}{"top"}), "38", "main-program map takes a key from a map field as the first step")
+CATCH
+    Raised("map field keys, main program", ERRMSG$)
+ENDTRY
+
+' ---- key from a FOR EACH variable over an array of texts
+SUB EachKeys(m, keys)
+    FOR EACH k IN keys
+        m{"u"}{k} = "two " + k
+        m{"u"}{"v"}{k} = "three " + k
+    NEXT
+ENDSUB
+SUB EachSteps(m AS MAP)
+    FOR EACH k IN ["v"]
+        m{"u"}{k}{"leaf"} = 43
+    NEXT
+    FOR EACH k2 IN ["u"]
+        m{k2}{"top"} = 44
+    NEXT
+ENDSUB
+
+TRY
+    DIM d1 AS MAP = MakeBase()
+    EachKeys(d1, ["p", "q"])
+    Same(STR$(d1{"u"}{"p"}), "two p", "FOR EACH variable is a map key as last step of two, first element")
+    Same(STR$(d1{"u"}{"q"}), "two q", "FOR EACH variable is a map key as last step of two, last element")
+    Same(STR$(d1{"u"}{"v"}{"p"}), "three p", "FOR EACH variable is a map key as last step of three, first element")
+    Same(STR$(d1{"u"}{"v"}{"q"}), "three q", "FOR EACH variable is a map key as last step of three, last element")
+CATCH
+    Raised("FOR EACH keys over a parameter", ERRMSG$)
+ENDTRY
+TRY
+    DIM d2 AS MAP = MakeBase()
+    EachSteps(d2)
+    Same(STR$(d2{"u"}{"v"}{"leaf"}), "43", "FOR EACH variable is a map key as a middle step")
+    Same(STR$(d2{"u"}{"top"}), "44", "FOR EACH variable is a map key as the first step")
+CATCH
+    Raised("FOR EACH keys, middle and first step", ERRMSG$)
+ENDTRY
+TRY
+    DIM d3 AS MAP = MakeBase()
+    FOR EACH gk IN gKeys
+        d3{"u"}{gk} = "main " + gk
+    NEXT
+    Same(STR$(d3{"u"}{"p"}), "main p", "main-program map takes a FOR EACH variable as key, first element")
+    Same(STR$(d3{"u"}{"q"}), "main q", "main-program map takes a FOR EACH variable as key, second element")
+CATCH
+    Raised("FOR EACH keys, main program", ERRMSG$)
+ENDTRY
+TRY
+    DIM d4 AS MAP = MakeBase()
+    DIM noKeys AS ARRAY = []
+    EachKeys(d4, noKeys)
+    Same(STR$(MAP.SIZE(d4{"u"})), "2", "FOR EACH over an empty array writes nothing")
+CATCH
+    Raised("FOR EACH over an empty array", ERRMSG$)
+ENDTRY
+
+' ---- key forms that already work
+SUB KnownKeys(m AS MAP)
+    DIM kv$ AS STRING = "q"
+    m{"u"}{"p"} = 51
+    m{"u"}{kv$} = 52
+    m{"u"}{"r" + "s"} = 53
+    m{"u"}{PassKey$("t")} = 54
+    m{"u"}{"v"}{kv$} = 55
+    m{PassKey$("u")}{"top"} = 56
+ENDSUB
+
+TRY
+    DIM e1 AS MAP = MakeBase()
+    KnownKeys(e1)
+    Same(STR$(e1{"u"}{"p"}), "51", "a literal key keeps working")
+    Same(STR$(e1{"u"}{"q"}), "52", "a DIM AS STRING variable as key keeps working")
+    Same(STR$(e1{"u"}{"rs"}), "53", "a text expression as key keeps working")
+    Same(STR$(e1{"u"}{"t"}), "54", "a FUNC result as key keeps working")
+    Same(STR$(e1{"u"}{"v"}{"q"}), "55", "a DIM AS STRING variable as key works three steps down")
+    Same(STR$(e1{"u"}{"top"}), "56", "a FUNC result as the first key keeps working")
+CATCH
+    Raised("known key forms", ERRMSG$)
+ENDTRY
+TRY
+    DIM e2 AS MAP = MakeBase()
+    e2{"u"}{PassKey$(gKeys[0])} = 57
+    e2{"u"}{gKeys[0] + gKeys[1]} = 58
+    Same(STR$(e2{"u"}{"p"}), "57", "a FUNC result passed through from an array cell is a map key")
+    Same(STR$(e2{"u"}{"pq"}), "58", "a text expression made of array cells is a map key")
+CATCH
+    Raised("keys derived from cells", ERRMSG$)
+ENDTRY
+
+' ---- value forms: number, text, array
+SUB NumberValues(m, keys)
+    DIM n AS DOUBLE = 62
+    DIM cells AS ARRAY = [65]
+    DIM fields AS MAP = {"n": 66}
+    m{"u"}{keys[0]} = 61
+    m{"u"}{keys[1]} = n
+    m{"u"}{keys[2]} = n + 1
+    m{"u"}{keys[3]} = MakeNum()
+    m{"u"}{keys[4]} = cells[0]
+    m{"u"}{keys[5]} = fields{"n"}
+ENDSUB
+SUB TextValues(m, keys)
+    DIM s$ = "var"
+    DIM cells AS ARRAY = ["from cell"]
+    DIM fields AS MAP = {"s": "from field"}
+    m{"u"}{keys[0]} = "lit"
+    m{"u"}{keys[1]} = s$
+    m{"u"}{keys[2]} = s$ + "!"
+    m{"u"}{keys[3]} = MakeText$()
+    m{"u"}{keys[4]} = cells[0]
+    m{"u"}{keys[5]} = fields{"s"}
+ENDSUB
+SUB ArrayValues(m, keys)
+    DIM arr AS ARRAY = [3, 4]
+    DIM cells AS ARRAY = [[9, 10]]
+    DIM fields AS MAP = {"a": [11, 12]}
+    m{"u"}{keys[0]} = [1, 2]
+    m{"u"}{keys[1]} = arr
+    m{"u"}{keys[2]} = arr + 1
+    m{"u"}{keys[3]} = MakeList()
+    m{"u"}{keys[4]} = cells[0]
+    m{"u"}{keys[5]} = fields{"a"}
+ENDSUB
+
+DIM six AS ARRAY = ["a", "b", "c", "d", "e", "f"]
+
+TRY
+    DIM v1 AS MAP = MakeBase()
+    NumberValues(v1, six)
+    Same(STR$(v1{"u"}{"a"}), "61", "a literal number is stored under a run-time key")
+    Same(STR$(v1{"u"}{"b"}), "62", "a number variable is stored under a run-time key")
+    Same(STR$(v1{"u"}{"c"}), "63", "a number expression is stored under a run-time key")
+    Same(STR$(v1{"u"}{"d"}), "41", "a number a FUNC answered is stored under a run-time key")
+    Same(STR$(v1{"u"}{"e"}), "65", "a number from an array cell is stored under a run-time key")
+    Same(STR$(v1{"u"}{"f"}), "66", "a number from a map field is stored under a run-time key")
+CATCH
+    Raised("number values", ERRMSG$)
+ENDTRY
+TRY
+    DIM v2 AS MAP = MakeBase()
+    TextValues(v2, six)
+    Same(STR$(v2{"u"}{"a"}), "lit", "a literal text is stored under a run-time key")
+    Same(STR$(v2{"u"}{"b"}), "var", "a text variable is stored under a run-time key")
+    Same(STR$(v2{"u"}{"c"}), "var!", "a text expression is stored under a run-time key")
+    Same(STR$(v2{"u"}{"d"}), "from func", "a text a FUNC answered is stored under a run-time key")
+    Same(STR$(v2{"u"}{"e"}), "from cell", "a text from an array cell is stored under a run-time key")
+    Same(STR$(v2{"u"}{"f"}), "from field", "a text from a map field is stored under a run-time key")
+CATCH
+    Raised("text values", ERRMSG$)
+ENDTRY
+TRY
+    DIM v3 AS MAP = MakeBase()
+    ArrayValues(v3, six)
+    Same(JSON.STRINGIFY$(v3{"u"}{"a"}), "[1,2]", "a literal array is stored under a run-time key")
+    Same(JSON.STRINGIFY$(v3{"u"}{"b"}), "[3,4]", "an array variable is stored under a run-time key")
+    Same(JSON.STRINGIFY$(v3{"u"}{"c"}), "[4,5]", "an array expression is stored under a run-time key")
+    Same(JSON.STRINGIFY$(v3{"u"}{"d"}), "[7,8]", "an array a FUNC answered is stored under a run-time key")
+    Same(JSON.STRINGIFY$(v3{"u"}{"e"}), "[9,10]", "an array from an array cell is stored under a run-time key")
+    Same(JSON.STRINGIFY$(v3{"u"}{"f"}), "[11,12]", "an array from a map field is stored under a run-time key")
+CATCH
+    Raised("array values", ERRMSG$)
+ENDTRY
+
+' ---- from inside a FUNC
+FUNC WriteInFunc$(keys AS ARRAY)
+    DIM m AS MAP = MakeBase()
+    DIM nm AS MAP = {"first": "r"}
+    m{"u"}{keys[0]} = "cell"
+    m{"u"}{nm{"first"}} = "field"
+    FOR EACH k IN keys
+        m{"u"}{"v"}{k} = "each"
+    NEXT
+    RETURN STR$(m{"u"}{"p"}) + "," + STR$(m{"u"}{"r"}) + "," + STR$(m{"u"}{"v"}{"p"})
+ENDFUNC
+
+TRY
+    Same(WriteInFunc$(["p"]), "cell,field,each", "a FUNC writes into its local map with keys known only at run time")
+CATCH
+    Raised("local map inside a FUNC", ERRMSG$)
+ENDTRY
+
+DIM shared AS MAP = MakeBase()
+FUNC WriteShared(keys) AS INTEGER
+    shared{"u"}{keys[0]} = 71
+    shared{keys[1]}{"top"} = 72
+    RETURN 1
+ENDFUNC
+
+TRY
+    DIM done AS INTEGER = WriteShared(["p", "u"])
+    Same(STR$(shared{"u"}{"p"}), "71", "a FUNC writes into a main-program map with a run-time last key")
+    Same(STR$(shared{"u"}{"top"}), "72", "a FUNC writes into a main-program map with a run-time first key")
+CATCH
+    Raised("main-program map from a FUNC", ERRMSG$)
+ENDTRY
+
+' ---- base is a map from JSON.PARSE$
+TRY
+    DIM j1 AS MAP = JSON.PARSE$(jsonSource$)
+    j1{"u"}{gKeys[0]} = 81
+    Same(STR$(j1{"u"}{"p"}), "81", "JSON.PARSE$ map takes a key from an array cell as last step of two")
+CATCH
+    Raised("JSON map, cell, last of two", ERRMSG$)
+ENDTRY
+TRY
+    DIM j2 AS MAP = JSON.PARSE$(jsonSource$)
+    j2{"u"}{"v"}{gKeys[1]} = "deep"
+    Same(STR$(j2{"u"}{"v"}{"q"}), "deep", "JSON.PARSE$ map takes a key from an array cell as last step of three")
+CATCH
+    Raised("JSON map, cell, last of three", ERRMSG$)
+ENDTRY
+TRY
+    DIM j3 AS MAP = JSON.PARSE$(jsonSource$)
+    j3{"u"}{gKeys[2]}{"leaf"} = 83
+    Same(STR$(j3{"u"}{"v"}{"leaf"}), "83", "JSON.PARSE$ map takes a key from an array cell as a middle step")
+CATCH
+    Raised("JSON map, cell, middle step", ERRMSG$)
+ENDTRY
+TRY
+    DIM j4 AS MAP = JSON.PARSE$(jsonSource$)
+    j4{gKeys[3]}{"top"} = 84
+    Same(STR$(j4{"u"}{"top"}), "84", "JSON.PARSE$ map takes a key from an array cell as the first step")
+CATCH
+    Raised("JSON map, cell, first step", ERRMSG$)
+ENDTRY
+TRY
+    DIM j5 AS MAP = JSON.PARSE$(jsonSource$)
+    j5{"u"}{names{"first"}} = 85
+    FOR EACH jk IN ["q"]
+        j5{"u"}{jk} = 86
+    NEXT
+    Same(STR$(j5{"u"}{"p"}), "85", "JSON.PARSE$ map takes a key from a map field")
+    Same(STR$(j5{"u"}{"q"}), "86", "JSON.PARSE$ map takes a FOR EACH variable as key")
+CATCH
+    Raised("JSON map, field and FOR EACH keys", ERRMSG$)
+ENDTRY
+TRY
+    DIM j6 AS MAP = JSON.PARSE$(jsonSource$)
+    j6{"u"}{gKeys[0]} = [1, 2]
+    j6{"u"}{gKeys[1]} = "text"
+    Same(JSON.STRINGIFY$(j6{"u"}{"p"}), "[1,2]", "JSON.PARSE$ map stores an array under a run-time key")
+    Same(STR$(j6{"u"}{"q"}), "text", "JSON.PARSE$ map stores a text under a run-time key")
+CATCH
+    Raised("JSON map, array and text values", ERRMSG$)
+ENDTRY
+' ---- an [index] step with a number stays an array position
+SUB IndexFromCell(m, pos)
+    m{"rows"}[pos[0]] = 9
+ENDSUB
+SUB IndexFromField(m AS MAP, where AS MAP)
+    m{"rows"}[where{"at"}] = 8
+ENDSUB
+SUB IndexFromEach(m, positions)
+    FOR EACH p IN positions
+        m{"rows"}[p] = 7
+    NEXT
+ENDSUB
+
+TRY
+    DIM f1 AS MAP = MakeBase()
+    IndexFromCell(f1, [1])
+    Same(JSON.STRINGIFY$(f1{"rows"}), "[1,9,3]", "a number from an array parameter cell writes that position of the array")
+CATCH
+    Raised("position from a parameter cell", ERRMSG$)
+ENDTRY
+TRY
+    DIM f2 AS MAP = MakeBase()
+    DIM positions AS ARRAY = [0, 2]
+    f2{"rows"}[positions[0]] = 9
+    f2{"rows"}[positions[1]] = 10
+    Same(JSON.STRINGIFY$(f2{"rows"}), "[9,2,10]", "a number from a cell writes the first and the last position")
+CATCH
+    Raised("first and last position", ERRMSG$)
+ENDTRY
+TRY
+    DIM f3 AS MAP = MakeBase()
+    IndexFromField(f3, {"at": 2})
+    Same(JSON.STRINGIFY$(f3{"rows"}), "[1,2,8]", "a number from a map field writes that position of the array")
+CATCH
+    Raised("position from a map field", ERRMSG$)
+ENDTRY
+TRY
+    DIM f4 AS MAP = MakeBase()
+    IndexFromEach(f4, [0, 1])
+    Same(JSON.STRINGIFY$(f4{"rows"}), "[7,7,3]", "a number from a FOR EACH variable writes that position of the array")
+CATCH
+    Raised("position from FOR EACH", ERRMSG$)
+ENDTRY
+TRY
+    DIM f5 AS MAP = MakeBase()
+    DIM at AS INTEGER = 1
+    f5{"rows"}[0] = 4
+    f5{"rows"}[at] = 5
+    f5{"rows"}[PassNum(1) + 1] = 6
+    Same(JSON.STRINGIFY$(f5{"rows"}), "[4,5,6]", "a literal, a variable and a FUNC expression stay array positions")
+CATCH
+    Raised("literal, variable and expression positions", ERRMSG$)
+ENDTRY
+TRY
+    DIM f6 AS MAP = JSON.PARSE$(jsonSource$)
+    DIM jpos AS ARRAY = [1]
+    f6{"rows"}[jpos[0]] = 9
+    Same(STR$(f6{"rows"}[0]) + "," + STR$(f6{"rows"}[1]) + "," + STR$(f6{"rows"}[2]), "1,9,3", "a number from a cell writes that position of an array in a JSON.PARSE$ map")
+CATCH
+    Raised("position in a JSON map", ERRMSG$)
+ENDTRY
+
+' ---- array first, then key
+SUB ListThenKey(list, keys)
+    list[1]{keys[0]} = 6
+ENDSUB
+SUB ListThenKeyTyped(list AS ARRAY, keys AS ARRAY)
+    list[1]{keys[0]} = 16
+ENDSUB
+
+TRY
+    DIM l1 AS ARRAY = [{"seed": 0}, {"seed": 1}]
+    ListThenKey(l1, ["p"])
+    Same(STR$(l1[1]{"p"}), "6", "array position then a cell key writes into the map in that cell")
+    Check(NOT MAP.EXISTS(l1[0], "p"), "array position then a cell key leaves the other cells alone")
+CATCH
+    Raised("list then key, untyped", ERRMSG$)
+ENDTRY
+TRY
+    DIM l2 AS ARRAY = [{"seed": 0}, {"seed": 1}]
+    ListThenKeyTyped(l2, ["p"])
+    Same(STR$(l2[1]{"p"}), "16", "array position then a cell key works with AS ARRAY parameters")
+CATCH
+    Raised("list then key, AS ARRAY", ERRMSG$)
+ENDTRY
+TRY
+    DIM l3 AS ARRAY = [{"seed": 0}, {"seed": 1}]
+    DIM lpos AS ARRAY = [1]
+    l3[lpos[0]]{gKeys[0]} = 17
+    FOR EACH lk IN ["q"]
+        l3[1]{lk} = 18
+    NEXT
+    l3[1]{names{"inner"}} = 19
+    Same(STR$(l3[1]{"p"}), "17", "a position from a cell then a key from a cell reach the map in that cell")
+    Same(STR$(l3[1]{"q"}), "18", "array position then a FOR EACH key writes into the map in that cell")
+    Same(STR$(l3[1]{"v"}), "19", "array position then a map field key writes into the map in that cell")
+CATCH
+    Raised("list then key, main program", ERRMSG$)
+ENDTRY
+
+' ---- one-level writes and chain reads
+SUB OneLevel(m, keys, v)
+    m{keys[0]} = v
+ENDSUB
+FUNC ChainRead$(m, keys)
+    RETURN STR$(m{"u"}{keys[0]})
+ENDFUNC
+
+TRY
+    DIM o1 AS MAP = MakeBase()
+    OneLevel(o1, ["p"], 91)
+    Same(STR$(o1{"p"}), "91", "a one-level write with a cell key stores a number")
+    OneLevel(o1, ["q"], "one")
+    Same(STR$(o1{"q"}), "one", "a one-level write with a cell key stores a text")
+    o1{gKeys[2]} = [5, 6]
+    Same(JSON.STRINGIFY$(o1{"v"}), "[5,6]", "a one-level write with a cell key stores an array in a main-program map")
+CATCH
+    Raised("one-level writes", ERRMSG$)
+ENDTRY
+TRY
+    DIM o2 AS MAP = MakeBase()
+    Same(ChainRead$(o2, ["seed"]), "0", "a chain read with a parameter cell key answers the value")
+    Same(STR$(o2{"u"}{gOne[0]}), "NONE", "a chain read of an absent key from a cell answers NONE")
+    o2{"u"}{"only"} = 92
+    Same(STR$(o2{"u"}{gOne[0]}), "92", "a chain read with a main-program cell key answers the value")
+CATCH
+    Raised("chain reads", ERRMSG$)
+ENDTRY
+
+' ---- a JSON.PARSE$ map handed to a SUB; last, since a crash here ends the run
+TRY
+    DIM j7 AS MAP = JSON.PARSE$(jsonSource$)
+    CellUntypedTwo(j7, ["p", "q", "v", "u"])
+    Same(STR$(j7{"u"}{"p"}), "1", "JSON.PARSE$ map passed as an untyped parameter takes a cell key")
+CATCH
+    Raised("JSON map as untyped parameter", ERRMSG$)
+ENDTRY
+TRY
+    DIM j8 AS MAP = JSON.PARSE$(jsonSource$)
+    CellTypedTwo(j8, ["p", "q", "v", "u"])
+    Same(STR$(j8{"u"}{"p"}), "11", "JSON.PARSE$ map passed as an AS MAP parameter takes a cell key")
+CATCH
+    Raised("JSON map as AS MAP parameter", ERRMSG$)
+ENDTRY
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
