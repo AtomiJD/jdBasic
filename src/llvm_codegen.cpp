@@ -6014,6 +6014,9 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                     tag = JD_TAG_ARR;   // UDT object (ptr)
                 else if (stmt->kind == StmtKind::DIM && stmt->var_type == VarType::OBJECT)
                     tag = JD_TAG_NATIVE_MAP;
+                else if (stmt->kind == StmtKind::DIM && stmt->var_type == VarType::ARRAY &&
+                         stmt->label.empty() && !stmt->expr)
+                    tag = JD_TAG_ARR;   // bare `DIM g AS ARRAY`: codegen_dim makes it []
                 else if (stmt->kind == StmtKind::DIM && stmt->label.size() == 4 &&
                          toupper((unsigned char)stmt->label[0]) == 'D' &&
                          toupper((unsigned char)stmt->label[1]) == 'A' &&

@@ -995,6 +995,11 @@ everything downstream reads nothing. Declare every global a body writes, and
 `DIM` every local the body owns - `OPTION "EXPLICIT"` makes the second one a
 compile error instead of a silent local.
 
+A declaration without a value is enough: `DIM g AS ARRAY` in the main program
+is an empty array `[]` that every FUNC and SUB of the file reads and writes as
+a whole (`g = APPEND(g, n)`) or by cell (`g[i] = v`), on both backends, just as
+`DIM g AS ARRAY = []` is.
+
 `STATIC DIM` keeps a slot across calls; see *STATIC Local Variables*.
 
 A body defined in a dynamic chunk (`EXECUTE`, an MCP `jdb_eval`, a REPL line)

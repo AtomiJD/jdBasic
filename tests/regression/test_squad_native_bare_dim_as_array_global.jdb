@@ -1,0 +1,478 @@
+' DIM g AS ARRAY without a value and without a size, in the main program,
+' declares an empty array global. Every FUNC and SUB of the file reads and
+' writes that same array, as DIM g AS ARRAY = [] does. Ticket 1190.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' Ends the capture started before the PRINT and compares the one printed row.
+SUB Expect(expected$, label$)
+    DIM shown$ = OUTPUT.CAPTURE_END$()
+    shown$ = REPLACE$(shown$, CHR$(13), "")
+    shown$ = REPLACE$(shown$, CHR$(10), "")
+    IF shown$ <> expected$ THEN PRINT "  printed: "; shown$
+    Check(shown$ = expected$, label$)
+ENDSUB
+
+' NONE = v is TRUE for any v, so a bare comparison would let a NONE pass.
+FUNC Same(got, want) AS BOOLEAN
+    RETURN TYPEOF(got) <> "NONE" ANDALSO got = want
+ENDFUNC
+
+FUNC Ten() AS INTEGER
+    RETURN 10
+ENDFUNC
+
+FUNC MakePair() AS ARRAY
+    RETURN [6, 7]
+ENDFUNC
+
+DIM someNumber AS INTEGER = 5
+DIM numberCells AS ARRAY = [3, 4]
+DIM numberBox AS MAP = {"n": 8}
+
+' ---------- 1. used only in the main program ----------
+DIM mainOnly AS ARRAY
+Check(Same(LEN(mainOnly), 0), "main only: LEN right after the bare DIM is 0")
+Check(Same(TYPEOF(mainOnly), "ARRAY"), "main only: TYPEOF right after the bare DIM is ARRAY")
+OUTPUT.CAPTURE_BEGIN
+PRINT mainOnly
+Expect("[]", "main only: the bare DIM prints []")
+mainOnly = APPEND(mainOnly, 1)
+OUTPUT.CAPTURE_BEGIN
+PRINT mainOnly
+Expect("[1]", "main only: APPEND of 1 prints [1]")
+
+' ---------- 2. read inside a body before any assignment ----------
+DIM untouched AS ARRAY
+
+FUNC UntouchedLength() AS INTEGER
+    RETURN LEN(untouched)
+ENDFUNC
+
+FUNC UntouchedType$()
+    RETURN TYPEOF(untouched)
+ENDFUNC
+
+FUNC UntouchedWalks() AS INTEGER
+    DIM steps AS INTEGER = 0
+    DIM cell AS DYNAMIC
+    FOR EACH cell IN untouched
+        steps = steps + 1
+    NEXT cell
+    RETURN steps
+ENDFUNC
+
+SUB PrintUntouched()
+    PRINT untouched
+ENDSUB
+
+Check(Same(UntouchedLength(), 0), "before any assignment: LEN inside a FUNC is 0")
+Check(Same(UntouchedType$(), "ARRAY"), "before any assignment: TYPEOF inside a FUNC is ARRAY")
+Check(Same(UntouchedWalks(), 0), "before any assignment: FOR EACH inside a FUNC never runs its body")
+OUTPUT.CAPTURE_BEGIN
+PrintUntouched()
+Expect("[]", "before any assignment: PRINT inside a SUB prints []")
+
+' ---------- 3. the main program assigns first, then a body reads and writes ----------
+DIM pair AS ARRAY
+
+FUNC PairLength() AS INTEGER
+    RETURN LEN(pair)
+ENDFUNC
+
+FUNC PairCell(i AS INTEGER) AS INTEGER
+    RETURN pair[i]
+ENDFUNC
+
+FUNC PairWalkSum() AS INTEGER
+    DIM total AS INTEGER = 0
+    DIM cell AS DYNAMIC
+    FOR EACH cell IN pair
+        total = total * 10 + cell
+    NEXT cell
+    RETURN total
+ENDFUNC
+
+SUB PrintPair()
+    PRINT pair
+ENDSUB
+
+SUB PrintPairWalk()
+    DIM cell AS DYNAMIC
+    FOR EACH cell IN pair
+        PRINT cell; ";";
+    NEXT cell
+    PRINT
+ENDSUB
+
+SUB DescribePair()
+    PRINT LEN(pair); " "; pair; " "; TYPEOF(pair)
+ENDSUB
+
+SUB PokePair(i AS INTEGER, v AS INTEGER)
+    pair[i] = v
+ENDSUB
+
+OUTPUT.CAPTURE_BEGIN
+DescribePair()
+Expect("0 [] ARRAY", "a SUB prints LEN, the array and TYPEOF before the main program assigns: 0 [] ARRAY")
+
+pair = [4, 5]
+Check(Same(PairLength(), 2), "main program assigns [4, 5] first: LEN inside a FUNC is 2")
+Check(Same(PairCell(0), 4), "main program assigns [4, 5] first: g[0] inside a FUNC is 4")
+Check(Same(PairCell(1), 5), "main program assigns [4, 5] first: the last cell inside a FUNC is 5")
+Check(Same(PairWalkSum(), 45), "main program assigns [4, 5] first: FOR EACH inside a FUNC walks 4 then 5")
+OUTPUT.CAPTURE_BEGIN
+PrintPair()
+Expect("[4, 5]", "main program assigns [4, 5] first: PRINT inside a SUB prints [4, 5]")
+OUTPUT.CAPTURE_BEGIN
+PrintPairWalk()
+Expect("4;5;", "main program assigns [4, 5] first: FOR EACH inside a SUB walks 4;5;")
+OUTPUT.CAPTURE_BEGIN
+DescribePair()
+Expect("2 [4, 5] ARRAY", "after the main program assigns [4, 5], a SUB prints 2 [4, 5] ARRAY")
+
+pair = APPEND(pair, 6)
+OUTPUT.CAPTURE_BEGIN
+DescribePair()
+Expect("3 [4, 5, 6] ARRAY", "after the main program appends 6, a SUB prints 3 [4, 5, 6] ARRAY")
+
+pair = [4, 5]
+PokePair(1, 0)
+OUTPUT.CAPTURE_BEGIN
+PRINT pair; " "; LEN(pair)
+Expect("[4, 0] 2", "g[i] = v in a SUB on an array the main program assigned: the main program sees [4, 0] 2")
+Check(Same(PairWalkSum(), 40), "after the cell written in a SUB, FOR EACH inside a FUNC walks 4 then 0")
+OUTPUT.CAPTURE_BEGIN
+PrintPair()
+Expect("[4, 0]", "after the cell written in a SUB, PRINT inside another SUB prints [4, 0]")
+
+' ---------- 4. a body assigns an array literal, the main program reads ----------
+DIM literalRow AS ARRAY
+
+SUB FillLiteral()
+    literalRow = [1, 2, 3]
+ENDSUB
+
+FUNC FillLiteralInFunc() AS INTEGER
+    literalRow = [7, 8]
+    RETURN LEN(literalRow)
+ENDFUNC
+
+FillLiteral()
+Check(Same(LEN(literalRow), 3), "g = [1, 2, 3] in a SUB: the main program sees LEN 3")
+Check(Same(literalRow[0], 1), "g = [1, 2, 3] in a SUB: the main program reads g[0] as 1")
+Check(Same(literalRow[2], 3), "g = [1, 2, 3] in a SUB: the main program reads the last cell as 3")
+OUTPUT.CAPTURE_BEGIN
+PRINT literalRow
+Expect("[1, 2, 3]", "g = [1, 2, 3] in a SUB: the main program prints [1, 2, 3]")
+
+Check(Same(FillLiteralInFunc(), 2), "g = [7, 8] in a FUNC: LEN inside that FUNC is 2")
+Check(Same(LEN(literalRow), 2), "g = [7, 8] in a FUNC: the main program sees LEN 2")
+OUTPUT.CAPTURE_BEGIN
+PRINT literalRow
+Expect("[7, 8]", "g = [7, 8] in a FUNC: the main program prints [7, 8]")
+
+' ---------- 5. a body assigns a call result: g = APPEND(g, n) ----------
+DIM grown AS ARRAY
+
+SUB Grow(n AS INTEGER)
+    grown = APPEND(grown, n)
+ENDSUB
+
+FUNC GrowInFunc(n AS INTEGER) AS INTEGER
+    grown = APPEND(grown, n)
+    RETURN LEN(grown)
+ENDFUNC
+
+Grow(10)
+Grow(20)
+Check(Same(LEN(grown), 2), "g = APPEND(g, n) in a SUB called twice: two cells")
+OUTPUT.CAPTURE_BEGIN
+PRINT grown
+Expect("[10, 20]", "g = APPEND(g, n) in a SUB called with 10 then 20 prints [10, 20]")
+
+Grow(someNumber)
+Grow(someNumber * 3)
+Grow(Ten())
+Grow(numberCells[1])
+Grow(numberBox{"n"})
+OUTPUT.CAPTURE_BEGIN
+PRINT grown
+Expect("[10, 20, 5, 15, 10, 4, 8]", "g = APPEND(g, n) with n from a variable, an expression, a FUNC, an array cell and a map field")
+
+Check(Same(GrowInFunc(9), 8), "g = APPEND(g, n) in a FUNC: LEN inside that FUNC is 8")
+Check(Same(grown[7], 9), "g = APPEND(g, n) in a FUNC: the main program reads the last cell as 9")
+
+DIM grownByFunc AS ARRAY
+FUNC GrowOther(n AS INTEGER) AS INTEGER
+    grownByFunc = APPEND(grownByFunc, n)
+    RETURN LEN(grownByFunc)
+ENDFUNC
+Check(Same(GrowOther(1), 1), "g = APPEND(g, n) in a FUNC on the empty global: one cell after the first call")
+Check(Same(GrowOther(2), 2), "g = APPEND(g, n) in a FUNC on the empty global: two cells after the second call")
+OUTPUT.CAPTURE_BEGIN
+PRINT grownByFunc
+Expect("[1, 2]", "g = APPEND(g, n) in a FUNC called with 1 then 2 prints [1, 2]")
+
+' ---------- 6. a body assigns another array global: g = src ----------
+DIM presetSource AS ARRAY = [6, 7]
+DIM bareSource AS ARRAY
+DIM copied AS ARRAY
+
+SUB CopyPreset()
+    copied = presetSource
+ENDSUB
+
+SUB CopyBare()
+    copied = bareSource
+ENDSUB
+
+FUNC CopyBareInFunc() AS INTEGER
+    copied = bareSource
+    RETURN LEN(copied)
+ENDFUNC
+
+CopyPreset()
+OUTPUT.CAPTURE_BEGIN
+PRINT copied
+Expect("[6, 7]", "g = src in a SUB, src declared = [6, 7]: the main program prints [6, 7]")
+
+CopyBare()
+Check(Same(LEN(copied), 0), "g = src in a SUB, src a bare global never assigned: LEN is 0")
+
+bareSource = [1, 2, 3]
+CopyBare()
+OUTPUT.CAPTURE_BEGIN
+PRINT copied
+Expect("[1, 2, 3]", "g = src in a SUB, src a bare global the main program assigned [1, 2, 3]")
+
+bareSource = MakePair()
+Check(Same(CopyBareInFunc(), 2), "g = src in a FUNC, src a bare global assigned from a FUNC: LEN 2")
+Check(Same(copied[1], 7), "g = src in a FUNC: the main program reads the last cell as 7")
+
+' ---------- 7. a body assigns a parameter declared AS ARRAY ----------
+DIM fromParam AS ARRAY
+DIM paramSource AS ARRAY = [3, 1, 4]
+DIM nestedRows AS ARRAY = [[9, 8], [1]]
+DIM rowBox AS MAP = {"row": [5, 5, 5, 5]}
+
+SUB TakeParam(a AS ARRAY)
+    fromParam = a
+ENDSUB
+
+FUNC TakeParamInFunc(a AS ARRAY) AS INTEGER
+    fromParam = a
+    RETURN LEN(fromParam)
+ENDFUNC
+
+TakeParam([1, 2])
+OUTPUT.CAPTURE_BEGIN
+PRINT fromParam
+Expect("[1, 2]", "g = a in a SUB, called with the literal [1, 2]: the main program prints [1, 2]")
+
+TakeParam(paramSource)
+OUTPUT.CAPTURE_BEGIN
+PRINT fromParam
+Expect("[3, 1, 4]", "g = a in a SUB, called with a variable: the main program prints [3, 1, 4]")
+
+TakeParam(paramSource * 2)
+OUTPUT.CAPTURE_BEGIN
+PRINT fromParam
+Expect("[6, 2, 8]", "g = a in a SUB, called with the expression src * 2: prints [6, 2, 8]")
+
+TakeParam(MakePair())
+OUTPUT.CAPTURE_BEGIN
+PRINT fromParam
+Expect("[6, 7]", "g = a in a SUB, called with a FUNC result: prints [6, 7]")
+
+TakeParam(nestedRows[0])
+OUTPUT.CAPTURE_BEGIN
+PRINT fromParam
+Expect("[9, 8]", "g = a in a SUB, called with an array cell: prints [9, 8]")
+
+TakeParam(rowBox{"row"})
+Check(Same(LEN(fromParam), 4), "g = a in a SUB, called with a map field: LEN is 4")
+
+TakeParam(nestedRows[1])
+Check(Same(LEN(fromParam), 1), "g = a in a SUB, called with a one-element array: LEN is 1")
+
+TakeParam([])
+Check(Same(LEN(fromParam), 0), "g = a in a SUB, called with the empty literal []: LEN is 0")
+
+Check(Same(TakeParamInFunc([1, 2]), 2), "g = a in a FUNC, called with a literal: LEN inside the FUNC is 2")
+OUTPUT.CAPTURE_BEGIN
+PRINT fromParam
+Expect("[1, 2]", "g = a in a FUNC, called with a literal: the main program prints [1, 2]")
+Check(Same(TakeParamInFunc(paramSource), 3), "g = a in a FUNC, called with a variable: LEN inside the FUNC is 3")
+Check(Same(fromParam[2], 4), "g = a in a FUNC, called with a variable: the main program reads the last cell as 4")
+
+' ---------- 8. a cell written inside a body ----------
+DIM slots AS ARRAY
+
+SUB FillSlots()
+    slots = [0, 0, 0]
+ENDSUB
+
+SUB SetSlot(i AS INTEGER, v AS INTEGER)
+    slots[i] = v
+ENDSUB
+
+FUNC SetSlotInFunc(i AS INTEGER, v AS INTEGER) AS INTEGER
+    slots[i] = v
+    RETURN slots[i]
+ENDFUNC
+
+FillSlots()
+SetSlot(0, 1)
+OUTPUT.CAPTURE_BEGIN
+PRINT slots
+Expect("[1, 0, 0]", "g[i] = v in a SUB on cells a SUB gave: the main program sees [1, 0, 0]")
+SetSlot(2, 9)
+Check(Same(slots[2], 9), "g[i] = v in a SUB on the last cell: the main program reads 9")
+Check(Same(LEN(slots), 3), "g[i] = v in a SUB keeps LEN 3")
+
+SetSlot(1, someNumber)
+Check(Same(slots[1], 5), "g[i] = v in a SUB, v from a variable: the main program reads 5")
+SetSlot(1, someNumber + 2)
+Check(Same(slots[1], 7), "g[i] = v in a SUB, v from an expression: the main program reads 7")
+SetSlot(1, Ten())
+Check(Same(slots[1], 10), "g[i] = v in a SUB, v from a FUNC: the main program reads 10")
+SetSlot(1, numberCells[0])
+Check(Same(slots[1], 3), "g[i] = v in a SUB, v from an array cell: the main program reads 3")
+SetSlot(1, numberBox{"n"})
+Check(Same(slots[1], 8), "g[i] = v in a SUB, v from a map field: the main program reads 8")
+SetSlot(LEN(slots) - 1, 4)
+Check(Same(slots[2], 4), "g[i] = v in a SUB, i from an expression on the last cell: the main program reads 4")
+
+Check(Same(SetSlotInFunc(0, 6), 6), "g[i] = v in a FUNC: the FUNC reads back 6")
+Check(Same(slots[0], 6), "g[i] = v in a FUNC: the main program reads 6")
+
+slots = [2, 2]
+SetSlot(1, 5)
+OUTPUT.CAPTURE_BEGIN
+PRINT slots
+Expect("[2, 5]", "g[i] = v in a SUB on cells the main program gave by g = [2, 2]: prints [2, 5]")
+
+' ---------- 9. a body reads what another SUB assigned ----------
+DIM shared AS ARRAY
+
+SUB FillShared()
+    shared = [3, 4, 5]
+ENDSUB
+
+FUNC SharedLength() AS INTEGER
+    RETURN LEN(shared)
+ENDFUNC
+
+FUNC SharedFirst() AS INTEGER
+    RETURN shared[0]
+ENDFUNC
+
+FUNC SharedWalkSum() AS INTEGER
+    DIM total AS INTEGER = 0
+    DIM cell AS DYNAMIC
+    FOR EACH cell IN shared
+        total = total + cell
+    NEXT cell
+    RETURN total
+ENDFUNC
+
+SUB PrintShared()
+    PRINT shared
+ENDSUB
+
+Check(Same(SharedLength(), 0), "another SUB assigns later: before it, LEN inside a FUNC is 0")
+Check(Same(SharedWalkSum(), 0), "another SUB assigns later: before it, FOR EACH inside a FUNC never runs")
+FillShared()
+Check(Same(SharedLength(), 3), "after another SUB assigned [3, 4, 5]: LEN inside a FUNC is 3")
+Check(Same(SharedFirst(), 3), "after another SUB assigned [3, 4, 5]: g[0] inside a FUNC is 3")
+Check(Same(SharedWalkSum(), 12), "after another SUB assigned [3, 4, 5]: FOR EACH inside a FUNC adds up 12")
+OUTPUT.CAPTURE_BEGIN
+PrintShared()
+Expect("[3, 4, 5]", "after another SUB assigned [3, 4, 5]: PRINT inside a SUB prints [3, 4, 5]")
+
+' ---------- 10. several bare globals stay separate ----------
+DIM alphaRow AS ARRAY
+DIM betaRow AS ARRAY
+DIM gammaRow AS ARRAY
+
+SUB FillAlphaBeta()
+    alphaRow = [1]
+    betaRow = [2, 3]
+ENDSUB
+
+SUB PokeAlpha()
+    alphaRow[0] = 100
+ENDSUB
+
+FillAlphaBeta()
+Check(Same(LEN(alphaRow), 1), "several bare globals: the first holds its own one cell")
+Check(Same(LEN(betaRow), 2), "several bare globals: the second holds its own two cells")
+Check(Same(LEN(gammaRow), 0), "several bare globals: a third not assigned stays empty")
+PokeAlpha()
+Check(Same(alphaRow[0], 100), "several bare globals: a cell written in a SUB reaches the first")
+OUTPUT.CAPTURE_BEGIN
+PRINT betaRow
+Expect("[2, 3]", "several bare globals: writing a cell of the first leaves the second at [2, 3]")
+
+' ---------- 11. forms that stay as they are ----------
+DIM emptyPreset AS ARRAY = []
+DIM fullPreset AS ARRAY = [8, 9]
+DIM sized[2]
+DIM mapGlobal AS MAP
+DIM textGlobal AS STRING
+DIM intGlobal AS INTEGER
+DIM dynGlobal AS DYNAMIC
+
+SUB UsePresets()
+    emptyPreset = APPEND(emptyPreset, 1)
+    fullPreset[1] = 0
+    sized[1] = 5
+    mapGlobal = {"k": 1}
+    textGlobal = "set"
+    intGlobal = 42
+    dynGlobal = [1, 2]
+ENDSUB
+
+FUNC FullPresetLength() AS INTEGER
+    RETURN LEN(fullPreset)
+ENDFUNC
+
+SUB BareLocal()
+    DIM localRow AS ARRAY
+    localRow = APPEND(localRow, 1)
+    PRINT localRow
+ENDSUB
+
+Check(Same(FullPresetLength(), 2), "DIM g AS ARRAY = [8, 9]: LEN inside a FUNC is 2")
+UsePresets()
+OUTPUT.CAPTURE_BEGIN
+PRINT emptyPreset
+Expect("[1]", "DIM g AS ARRAY = []: APPEND in a SUB reaches the global, prints [1]")
+OUTPUT.CAPTURE_BEGIN
+PRINT fullPreset
+Expect("[8, 0]", "DIM g AS ARRAY = [8, 9]: a cell written in a SUB reaches the global, prints [8, 0]")
+Check(Same(sized[1], 5), "DIM k[2]: a cell written in a SUB reaches the global")
+Check(Same(mapGlobal{"k"}, 1), "DIM g AS MAP: a map assigned in a SUB reaches the global")
+Check(Same(textGlobal, "set"), "DIM g AS STRING: a text assigned in a SUB reaches the global")
+Check(Same(intGlobal, 42), "DIM g AS INTEGER: a number assigned in a SUB reaches the global")
+Check(Same(LEN(dynGlobal), 2), "DIM g AS DYNAMIC: an array assigned in a SUB reaches the global")
+OUTPUT.CAPTURE_BEGIN
+BareLocal()
+Expect("[1]", "a bare DIM l AS ARRAY local inside a SUB: l = APPEND(l, 1) prints [1]")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
