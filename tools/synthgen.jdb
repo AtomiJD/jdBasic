@@ -42,7 +42,9 @@
 '
 ' Environment: ANTHROPIC_API_KEY, SYNTH_MODEL (claude-opus-5-5),
 ' SYNTH_EFFORT (high), SYNTH_BIN (build; a folder relative to the repo),
-' HUNT_URL.
+' HUNT_URL, HUNT_CHILD_MB (4096: the address space each run, compile and
+' compiled program may take on Linux and macOS, so one program that asks
+' for more ends alone instead of taking the hunt down with it).
 
 IMPORT REQ
 
@@ -66,6 +68,8 @@ ENDIF
 DIM API_VERSION$ = "2026-10-21"
 DIM PROGRAMS_PER_REQUEST = 4
 DIM RUN_SECONDS = 15
+DIM CHILD_MB = 4096
+IF VAL(GETENV$("HUNT_CHILD_MB")) > 0 THEN CHILD_MB = VAL(GETENV$("HUNT_CHILD_MB"))
 
 DIM MODEL$ = GETENV$("SYNTH_MODEL")
 IF MODEL$ = "" THEN MODEL$ = "claude-opus-5-5"
@@ -339,7 +343,8 @@ SUB DoFetch(tag$)
 ENDSUB
 
 FUNC Shell(cmd$)
-    RETURN OS.EXEC("bash", ["-c", cmd$])
+    IF OS.GETOS$() = "WINDOWS" THEN RETURN OS.EXEC("bash", ["-c", cmd$])
+    RETURN OS.EXEC("bash", ["-c", "ulimit -v " + STR$(CHILD_MB * 1024) + "; " + cmd$])
 ENDFUNC
 
 FUNC Normalized$(text$)
@@ -745,12 +750,19 @@ ENDFUNC
 
 ' What makes a program worth a look, or "": the interpreter or the
 ' compiler died on it, or both ran it and the compiled program answered
-' something else. A refusal by -c under STRICT is the program's fault.
+' something else. A refusal by -c under STRICT is the program's fault, and
+' so is an interpreter or compiler that ran out of the CHILD_MB it was given.
+FUNC OutOfMemory(out$)
+    RETURN INSTR(out$, "bad_alloc") >= 0 ORELSE INSTR(LCASE$(out$), "out of memory") >= 0
+ENDFUNC
+
 FUNC FindingKind$(v)
     IF NOT v{"lint"} THEN RETURN ""
+    IF v{"i_exit"} > 128 ANDALSO OutOfMemory(v{"out_i"}) THEN RETURN ""
     IF v{"i_exit"} > 128 THEN RETURN "interp_crash"
     IF NOT v{"interp"} THEN RETURN ""
     IF NOT v{"compile"} THEN
+        IF OutOfMemory(v{"out_c"}) THEN RETURN ""
         IF v{"c_exit"} > 128 ORELSE v{"c_exit"} = 124 ORELSE INSTR(v{"out_c"}, "ModuleID") >= 0 THEN RETURN "compile_crash"
         RETURN ""
     ENDIF

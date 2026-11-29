@@ -49,9 +49,10 @@ PRINT CELLS.RANGE(s, "C1:C3")       ' [1, 2, 3]: the answer spilled down
 | `CELLS.READS(sheet, ref$)` | the cells a cell's formula reads |
 | `CELLS.READERS(sheet, ref$)` | the cells whose formulas read it |
 | `CELLS.FILLED(sheet)` | the cells that have a source |
+| `CELLS.REFS(range$)` | the cells of a range as rows of addresses: `[["B2", "C2"], ["B3", "C3"]]` for `B2:C3`, `[["D7"]]` for one cell |
 | `CELLS.REF$(text$)` | `A1` in upper case without `$` markers, or `""` when the text is no cell |
 | `CELLS.AT$(col, row)` | the address of column `col` (1 is A) and row `row` |
-| `CELLS.CONFIG` | the tuning numbers: `max_spill_cells` (100000) |
+| `CELLS.CONFIG` | the tuning numbers: `max_spill_cells` (100000), `notebook_output_lines` (200) |
 | `CELLS.TUNE(name$, value)` | sets a tuning number |
 | `CELLS.SET_INPUT(sheet, ref$, source$)` | sets a cell and marks it as an input that a caller may set from outside |
 | `CELLS.IS_INPUT(sheet, ref$)`, `CELLS.INPUTS(sheet)` | whether a cell is an input; the inputs by row and column |
@@ -91,6 +92,101 @@ ENDFUNC
 - The code of a file is screened like a formula unless `trusted` is given:
   a sheet someone sent does not run `KILL` or `OS.EXEC` when it is opened.
 
+## Notebooks
+
+A notebook is a Markdown file with fenced `jdb` blocks. Each block is a
+cell of code: it runs in the program's VM, and what it prints is its
+output, kept in a fenced `output` block right below it.
+
+````markdown
+# Prices
+
+```jdb
+DIM net = [120, 80, 45]
+```
+
+```jdb
+PRINT SUM(net) * 1.19
+```
+```output
+291.55
+```
+````
+
+```basic
+DIM nb = CELLS.NB_LOAD("prices.md")
+DIM failed = CELLS.NB_RUN(nb)              ' every block from the top
+PRINT CELLS.NB_OUTPUT$(nb, 1)              ' 291.55
+DIM ran = CELLS.NB_SET(nb, 0, "DIM net = [100, 80, 45]")
+PRINT ran                                  ' [0, 1]: the block and its reader
+CELLS.NB_SAVE(nb, "prices.md")             ' the outputs into the file
+```
+
+| Call | Answers |
+|---|---|
+| `CELLS.NOTEBOOK(text$, [trusted])`, `CELLS.NB_LOAD(path$, [trusted])` | a notebook from Markdown, not run yet |
+| `CELLS.NB_RUN(nb)` | runs every block from the top; the number that failed |
+| `CELLS.NB_SET(nb, i, code$)` | replaces block `i` and runs it again with the later blocks that read, write or call what it wrote or defined; the numbers of the blocks run |
+| `CELLS.NB_COUNT(nb)` | the number of blocks; they count from 0 |
+| `CELLS.NB_CODE$(nb, i)`, `CELLS.NB_OUTPUT$(nb, i)` | a block's code, and its output of the last run (before a run, the one the file held) |
+| `CELLS.NB_STORED$(nb, i)` | the output the file held, `""` for none |
+| `CELLS.NB_FAILED(nb, i)`, `CELLS.NB_LINE(nb, i)` | whether the block failed; the row its fence opens on, from 1 |
+| `CELLS.NB_STALE(nb)` | the blocks whose output came out otherwise than the file holds |
+| `CELLS.NB_WRITE$(nb)`, `CELLS.NB_SAVE(nb, path$)` | the Markdown with each block's output below it, or into a file |
+
+- **Dependencies.** A block depends on the earlier blocks that write or
+  define a name it reads or writes (`JDB.NAMES`); calling a FUNC reads its
+  name. `NB_SET` runs the changed block again and every later block that
+  reads, writes or calls what it wrote or defined, before or now.
+- **Run again, as from the top.** Before a block runs, each name it reads
+  or writes gets the value the last earlier block that wrote it left
+  behind (kept with `NODE.PACK$`), so a block run again sees what it saw in
+  a run from the top: `x = x + 1` below `DIM x = 1` prints 2 however often
+  it runs. A value `NODE.PACK$` cannot carry stays as the VM holds it.
+- **Output.** What a block prints, then `error: ` and the message when it
+  fails; the blocks after a failed one still run. More rows than
+  `notebook_output_lines` (200) are cut with `... N more lines`. A block
+  that prints nothing gets no output block. An output that holds a row of
+  backticks gets a longer fence.
+- **The screen.** A block that uses a file, process or network call or
+  `KILL` and the like does not run unless the notebook is trusted; its
+  output says why.
+- **One VM.** The blocks share the program's globals and FUNCs: give their
+  names a form of their own, and a notebook's FUNC of the same name as one
+  of the program replaces it.
+
+## The command line
+
+`tools/cells_cli.jdb` runs a sheet or a notebook without a window, on
+Windows, Linux and macOS:
+
+```
+jdbasic tools/cells_cli.jdb run   budget.jdsheet --set B4=100 --get B5:B7
+jdbasic tools/cells_cli.jdb check budget.jdsheet
+jdbasic tools/cells_cli.jdb run   notes.md
+jdbasic tools/cells_cli.jdb check notes.md
+```
+
+- `run` sets the inputs named by `--set CELL=value` (a constant, or a
+  formula after `=`) and prints each `--get` range a row per line, the
+  cells of a row separated by a tab, as the cells show them. Without
+  `--get` it prints every cell with a source as `A1<tab>text`.
+- `--set` takes only cells the sheet marks `INPUT`; any other is refused
+  with the inputs named.
+- `check` exits 1 when a cell shows an error and names each one with its
+  reason on stderr; it prints `ok` and the count otherwise.
+- `run notes.md` runs every block from the top and writes the outputs
+  into the file; exit 1 when a block failed.
+- `check notes.md` runs every block and exits 1 when an output comes out
+  otherwise than the file holds, naming the block, its row and the first
+  row that differs (`block 2 (line 7): was: 42  now: 51`); the file is
+  not written. This is the one for CI.
+- `--trust` lets the code tab and the blocks use file, process and
+  network calls.
+- Exit codes: 0 fine, 1 a printed or checked cell shows an error, a
+  block failed or an output is stale, 2 a usage error or a file that
+  does not load.
+
 ## Notes
 
 - **References** are `A1` to `ZZZ...`, with or without `$` markers, in any
@@ -118,7 +214,7 @@ ENDFUNC
 - **The code tab** is defined in the program's VM with `EXECUTE`: its FUNCs
   share names with the program's own, so a sheet's FUNC of the same name as
   one of the program replaces it. Give a sheet's FUNCs names of their own.
-- Not yet: the command line (#1160), notebooks (#1161), pictures as values (#1162), CSV and xlsx
+- Not yet: pictures as values (#1162), CSV and xlsx
   (#1163).
 
 ## Speed

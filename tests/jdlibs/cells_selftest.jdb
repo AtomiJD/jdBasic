@@ -229,4 +229,103 @@ CATCH
 ENDTRY
 TESTKIT.ISTRUE(INSTR(bad_row$, "line 1") >= 0, "a broken row names its line")
 
+TESTKIT.SUITE("ranges as addresses")
+DIM block = CELLS.REFS("b2:c3")
+TESTKIT.EQ(LEN(block), 2, "a block has a row of addresses per row")
+TESTKIT.EQ(JOIN(block[0], ","), "B2,C2", "the first row, upper case")
+TESTKIT.EQ(JOIN(block[1], ","), "B3,C3", "the second row")
+TESTKIT.EQ(JOIN(CELLS.REFS("$D$7")[0], ","), "D7", "one cell is one row of one")
+TESTKIT.EQ(JOIN(CELLS.REFS("C3:B2")[0], ","), "B2,C2", "a range written backwards is the same range")
+DIM bad_range$ = ""
+TRY
+    DIM nothing = CELLS.REFS("Q")
+CATCH
+    bad_range$ = ERRMSG$
+ENDTRY
+TESTKIT.ISTRUE(INSTR(bad_range$, "not a cell or range") >= 0, "a word that is no cell is refused")
+
+TESTKIT.SUITE("notebooks")
+DIM fe$ = "```"
+FUNC Block$(code$)
+    RETURN "```jdb" + CHR$(10) + code$ + CHR$(10) + "```" + CHR$(10)
+ENDFUNC
+DIM md$ = "# Prices" + nl$ + nl$ + Block$("DIM nbt_a = 2") + nl$ + "Ten times:" + nl$ + Block$("DIM nbt_b = nbt_a * 10" + nl$ + "PRINT nbt_b") + Block$("PRINT ""hello""") + Block$("PRINT nbt_a + nbt_b") + nl$ + "The end." + nl$
+DIM nb = CELLS.NOTEBOOK(md$)
+TESTKIT.EQ(CELLS.NB_COUNT(nb), 4, "four jdb blocks")
+TESTKIT.EQ(CELLS.NB_CODE$(nb, 1), "DIM nbt_b = nbt_a * 10" + nl$ + "PRINT nbt_b", "a block's code without its fences")
+TESTKIT.EQ(CELLS.NB_LINE(nb, 0), 3, "the row a block opens on")
+TESTKIT.EQ(CELLS.NB_WRITE$(nb), md$, "a notebook not run yet writes back as it was read")
+TESTKIT.EQ(CELLS.NB_RUN(nb), 0, "running all, none fails")
+TESTKIT.EQ(CELLS.NB_OUTPUT$(nb, 1), "20" + nl$, "a block's printed output")
+TESTKIT.EQ(CELLS.NB_OUTPUT$(nb, 0), "", "a block that prints nothing has no output")
+DIM written$ = CELLS.NB_WRITE$(nb)
+TESTKIT.ISTRUE(INSTR(written$, "PRINT nbt_b" + nl$ + fe$ + nl$ + fe$ + "output" + nl$ + "20" + nl$ + fe$ + nl$) >= 0, "the output goes in an output block right below its block")
+TESTKIT.ISTRUE(INSTR(written$, "DIM nbt_a = 2" + nl$ + fe$ + nl$ + nl$ + "Ten times:") >= 0, "no output block for a block that printed nothing, the text after it kept")
+TESTKIT.ISTRUE(ENDSWITH(written$, "The end." + nl$), "the text after the last block kept")
+DIM again = CELLS.NOTEBOOK(written$)
+TESTKIT.EQ(CELLS.NB_STORED$(again, 3), "22" + nl$, "reading it back, the output is the block's stored output")
+TESTKIT.EQ(CELLS.NB_CODE$(again, 2), "PRINT ""hello""", "the output block is not taken for code")
+TESTKIT.EQ(CELLS.NB_RUN(again), 0, "the written notebook runs")
+TESTKIT.EQ(LEN(CELLS.NB_STALE(again)), 0, "nothing stale when the outputs come out the same")
+TESTKIT.EQ(CELLS.NB_WRITE$(again), written$, "a second run writes the same text")
+
+DIM ran = CELLS.NB_SET(nb, 0, "DIM nbt_a = 3")
+TESTKIT.EQ(JOIN(SELECT(LAMBDA v -> STR$(v), ran), ","), "0,1,3", "changing a block reruns the blocks that read its names, not the others")
+TESTKIT.EQ(CELLS.NB_OUTPUT$(nb, 1), "30" + nl$, "a reader shows the new value")
+TESTKIT.EQ(CELLS.NB_OUTPUT$(nb, 3), "33" + nl$, "and a reader of a reader")
+
+DIM counter$ = Block$("DIM nbt_x = 1") + Block$("nbt_x = nbt_x + 1" + nl$ + "PRINT nbt_x") + Block$("PRINT nbt_x * 100")
+DIM nc = CELLS.NOTEBOOK(counter$)
+DIM fails = CELLS.NB_RUN(nc)
+TESTKIT.EQ(CELLS.NB_OUTPUT$(nc, 1), "2" + nl$, "a block that changes a name")
+CELLS.NB_SET(nc, 1, "nbt_x = nbt_x + 10" + nl$ + "PRINT nbt_x")
+TESTKIT.EQ(CELLS.NB_OUTPUT$(nc, 1), "11" + nl$, "run again it starts from what the block above left, not from its own last run")
+TESTKIT.EQ(CELLS.NB_OUTPUT$(nc, 2), "1100" + nl$, "the block below follows")
+DIM fresh = CELLS.NOTEBOOK(CELLS.NB_WRITE$(nc))
+fails = CELLS.NB_RUN(fresh)
+TESTKIT.EQ(LEN(CELLS.NB_STALE(fresh)), 0, "running from the top gives what running the changed blocks gave")
+CELLS.NB_SET(nc, 1, "nbt_x = nbt_x + 10" + nl$ + "PRINT nbt_x")
+TESTKIT.EQ(CELLS.NB_OUTPUT$(nc, 1), "11" + nl$, "the same block set twice answers the same")
+
+DIM nf = CELLS.NOTEBOOK(Block$("FUNC NbtScale(v)" + nl$ + "    RETURN v * 2" + nl$ + "ENDFUNC") + Block$("PRINT NbtScale(4)"))
+fails = CELLS.NB_RUN(nf)
+TESTKIT.EQ(CELLS.NB_OUTPUT$(nf, 1), "8" + nl$, "a block calls a FUNC an earlier block defines")
+ran = CELLS.NB_SET(nf, 0, "FUNC NbtScale(v)" + nl$ + "    RETURN v * 3" + nl$ + "ENDFUNC")
+TESTKIT.EQ(CELLS.NB_OUTPUT$(nf, 1), "12" + nl$, "redefining the FUNC reruns its callers")
+DIM ng = CELLS.NOTEBOOK(Block$("DIM nbt_rate = 2") + Block$("FUNC NbtRated(v)" + nl$ + "    RETURN v * nbt_rate" + nl$ + "ENDFUNC") + Block$("PRINT NbtRated(3)"))
+fails = CELLS.NB_RUN(ng)
+TESTKIT.EQ(CELLS.NB_OUTPUT$(ng, 2), "6" + nl$, "a FUNC in a block reads a name an earlier block wrote")
+ran = CELLS.NB_SET(ng, 0, "DIM nbt_rate = 5")
+TESTKIT.EQ(CELLS.NB_OUTPUT$(ng, 2), "15" + nl$, "and follows when that block changes")
+
+DIM ne = CELLS.NOTEBOOK(Block$("PRINT 1" + nl$ + "DIM nbt_z = 1 / 0") + Block$("PRINT 2") + Block$("KILL ""nbt_nothing""") + Block$("FOR nbt_i = 1 TO 5" + nl$ + "    PRINT nbt_i" + nl$ + "NEXT nbt_i"))
+CELLS.TUNE("notebook_output_lines", 3)
+TESTKIT.EQ(CELLS.NB_RUN(ne), 2, "two blocks fail")
+CELLS.TUNE("notebook_output_lines", 200)
+TESTKIT.EQ(CELLS.NB_OUTPUT$(ne, 0), "1" + nl$ + "error: Division by zero" + nl$, "the output up to an error, then the error")
+TESTKIT.ISTRUE(CELLS.NB_FAILED(ne, 0), "the block is marked failed")
+TESTKIT.EQ(CELLS.NB_OUTPUT$(ne, 1), "2" + nl$, "the blocks after a failed one still run")
+TESTKIT.EQ(CELLS.NB_OUTPUT$(ne, 2), "error: KILL is not allowed in a notebook that is not trusted" + nl$, "a block with KILL does not run unless trusted")
+TESTKIT.EQ(CELLS.NB_OUTPUT$(ne, 3), "1" + nl$ + "2" + nl$ + "3" + nl$ + "... 2 more lines" + nl$, "a long output is cut at notebook_output_lines")
+
+DIM ns = CELLS.NOTEBOOK(Block$("PRINT 6") + "```output" + nl$ + "5" + nl$ + "```" + nl$ + Block$("PRINT 7") + nl$ + "````output" + nl$ + "7" + nl$ + "````" + nl$)
+TESTKIT.EQ(CELLS.NB_STORED$(ns, 0), "5" + nl$, "the stored output of a block")
+TESTKIT.EQ(CELLS.NB_STORED$(ns, 1), "7" + nl$, "an output block after a blank row, with a longer fence")
+fails = CELLS.NB_RUN(ns)
+TESTKIT.EQ(JOIN(SELECT(LAMBDA v -> STR$(v), CELLS.NB_STALE(ns)), ","), "0", "a block whose output came out otherwise is stale")
+
+DIM nt = CELLS.NOTEBOOK(Block$("PRINT ""```"""))
+fails = CELLS.NB_RUN(nt)
+DIM nt_text$ = CELLS.NB_WRITE$(nt)
+TESTKIT.ISTRUE(INSTR(nt_text$, "````output") >= 0, "an output that holds backticks gets a longer fence")
+TESTKIT.EQ(CELLS.NB_STORED$(CELLS.NOTEBOOK(nt_text$), 0), "```" + nl$, "and reads back the same")
+
+DIM open_block$ = ""
+TRY
+    DIM broken_nb = CELLS.NOTEBOOK("text" + nl$ + "```jdb" + nl$ + "PRINT 1" + nl$)
+CATCH
+    open_block$ = ERRMSG$
+ENDTRY
+TESTKIT.ISTRUE(INSTR(open_block$, "line 2 is not closed") >= 0, "a block that is not closed names its line")
+
 TESTKIT.REPORT()

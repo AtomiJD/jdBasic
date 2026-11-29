@@ -1,0 +1,132 @@
+' cells_cli_test.jdb - tools/cells_cli.jdb from the outside: run with --set
+' and --get, the input guard, check, --trust and the exit codes.
+
+DIM passed = 0
+DIM failed = 0
+
+SUB Check(ok, label$)
+    IF ok THEN
+        passed = passed + 1
+        PRINT "ok   " + label$
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL " + label$
+    ENDIF
+ENDSUB
+
+' The tool runs in a jdBasic of its own; a compiled test has no jdBasic to
+' start, and OS.SELF$() there is the test program.
+IF NOT OS.FEATURE("INTERPRETER") THEN
+    PRINT "skipped: the command line runs interpreter-only"
+    PRINT "RESULTS: 0 passed, 0 failed"
+    PRINT "ALL TESTS PASSED!"
+    END
+ENDIF
+
+DIM nl$ = CHR$(10)
+DIM tab$ = CHR$(9)
+DIM tool$ = PATH.JOIN$(PATH.DIRNAME$(PATH.ABS$(OS.ARGS()[0])), "..", "tools", "cells_cli.jdb")
+
+FUNC Sheet$(text$)
+    DIM p$ = MKTEMP$("cli") + ".jdsheet"
+    TXTWRITER p$, text$
+    RETURN p$
+ENDFUNC
+
+FUNC Tool(tool_path$, args)
+    DIM all_args = [tool_path$]
+    DIM i = 0
+    FOR i = 0 TO LEN(args) - 1
+        all_args = APPEND(all_args, args[i])
+    NEXT i
+    DIM r = OS.EXEC(OS.SELF$(), all_args)
+    RETURN {"code": r{"exit_code"}, "out": REPLACE$(r{"output"}, CHR$(13), "")}
+ENDFUNC
+
+DIM budget$ = Sheet$("INPUT B1: 2600" + nl$ + "B2: 950" + nl$ + "INPUT B3: 35" + nl$ + "B4 = SUM(B2:B3)" + nl$ + "B5 = income - B4" + nl$ + "B6 = Half(B5)" + nl$ + "C2 = SORT(B2:B3, TRUE)" + nl$ + "NAME income = B1" + nl$ + "CODE" + nl$ + "FUNC CliHalf(x)" + nl$ + "    RETURN x / 2" + nl$ + "ENDFUNC" + nl$ + "FUNC Half(x)" + nl$ + "    RETURN CliHalf(x)" + nl$ + "ENDFUNC")
+DIM broken$ = Sheet$("A1: 1" + nl$ + "A2 = A1 + NOPE" + nl$ + "A3 = A2 + 1")
+DIM hostile$ = Sheet$("A1 = 1" + nl$ + "CODE" + nl$ + "FUNC CliGone()" + nl$ + "    KILL ""cli_nothing_here""" + nl$ + "    RETURN 1" + nl$ + "ENDFUNC")
+
+DIM r = Tool(tool$, ["run", budget$, "--get", "B4:B6"])
+Check(r{"code"} = 0, "run answers 0")
+Check(r{"out"} = "985" + nl$ + "1615" + nl$ + "807.5" + nl$, "--get prints a column one value per line")
+
+r = Tool(tool$, ["run", budget$, "--set", "B3=150", "--get", "B4", "--get", "C2:C3"])
+Check(r{"out"} = "1100" + nl$ + "950" + nl$ + "150" + nl$, "--set changes an input and what reads it, several --get in order")
+
+r = Tool(tool$, ["run", budget$, "--set", "B1==2000+600", "--get", "B5"])
+Check(r{"out"} = "1615" + nl$, "--set takes a formula after =")
+
+r = Tool(tool$, ["run", budget$, "--get", "B2:C3"])
+Check(r{"out"} = "950" + tab$ + "950" + nl$ + "35" + tab$ + "35" + nl$, "a block prints a row per line, its cells separated by a tab")
+
+r = Tool(tool$, ["run", budget$])
+Check(STARTSWITH(r{"out"}, "B1" + tab$ + "2600" + nl$ + "B2" + tab$ + "950" + nl$ + "C2" + tab$ + "950" + nl$), "without --get every filled cell, row by row")
+
+r = Tool(tool$, ["run", budget$, "--set", "B2=1"])
+Check(r{"code"} = 2 ANDALSO INSTR(r{"out"}, "B2 is no input of the sheet; its inputs: B1, B3") >= 0, "--set on a cell that is no input is refused with the inputs named")
+
+r = Tool(tool$, ["check", budget$])
+Check(r{"code"} = 0 ANDALSO STARTSWITH(r{"out"}, "ok, 7 cells"), "check of a sound sheet answers ok and the count")
+
+r = Tool(tool$, ["check", broken$])
+Check(r{"code"} = 1, "check exits 1 when a cell shows an error")
+Check(INSTR(r{"out"}, "A2: #ERR unknown name: NOPE") >= 0 ANDALSO INSTR(r{"out"}, "A3: #REF reads A2") >= 0, "check names each error with its reason")
+
+r = Tool(tool$, ["run", broken$, "--get", "A1:A3"])
+Check(r{"code"} = 1 ANDALSO STARTSWITH(r{"out"}, "1" + nl$) ANDALSO INSTR(r{"out"}, "#REF") >= 0, "run prints the error cells and exits 1")
+
+r = Tool(tool$, ["check", hostile$])
+Check(r{"code"} = 2 ANDALSO INSTR(r{"out"}, "KILL is not allowed") >= 0, "a code tab with KILL is refused without --trust")
+
+r = Tool(tool$, ["check", hostile$, "--trust"])
+Check(r{"code"} = 0, "with --trust the same sheet loads")
+
+r = Tool(tool$, ["run", budget$, "--get", "Q"])
+Check(r{"code"} = 2 ANDALSO INSTR(r{"out"}, "not a cell or range: Q") >= 0, "a --get that is no range is a usage error")
+
+r = Tool(tool$, ["sum", budget$])
+Check(r{"code"} = 2 ANDALSO INSTR(r{"out"}, "unknown command: sum") >= 0, "an unknown command is a usage error")
+
+r = Tool(tool$, ["check", budget$ + ".none"])
+Check(r{"code"} = 2 ANDALSO INSTR(r{"out"}, "no such file") >= 0, "a missing sheet is a usage error")
+
+' Notebooks
+FUNC Notes$(text$)
+    DIM p$ = MKTEMP$("nbk") + ".md"
+    TXTWRITER p$, text$
+    RETURN p$
+ENDFUNC
+DIM fe$ = "```"
+DIM notes$ = Notes$("# Notes" + nl$ + fe$ + "jdb" + nl$ + "DIM argv = 41" + nl$ + "DIM i = argv + 1" + nl$ + fe$ + nl$ + "Text between." + nl$ + fe$ + "jdb" + nl$ + "PRINT i" + nl$ + fe$ + nl$)
+r = Tool(tool$, ["run", notes$])
+Check(r{"code"} = 0 ANDALSO INSTR(r{"out"}, "2 blocks, 0 failed") >= 0, "run of a notebook runs its blocks, even ones that use the tool's own names")
+DIM after$ = REPLACE$(TXTREADER$(notes$), CHR$(13), "")
+Check(INSTR(after$, "PRINT i" + nl$ + fe$ + nl$ + fe$ + "output" + nl$ + "42" + nl$ + fe$ + nl$) >= 0, "run writes the output below its block into the file")
+Check(INSTR(after$, "Text between.") >= 0 ANDALSO STARTSWITH(after$, "# Notes" + nl$), "the text of the notebook stays")
+r = Tool(tool$, ["check", notes$])
+Check(r{"code"} = 0 ANDALSO INSTR(r{"out"}, "ok, 2 blocks") >= 0, "check passes right after run")
+TXTWRITER notes$, REPLACE$(after$, "DIM argv = 41", "DIM argv = 50")
+r = Tool(tool$, ["check", notes$])
+Check(r{"code"} = 1 ANDALSO INSTR(r{"out"}, "block 2 (line 7): was: 42  now: 51") >= 0, "check exits 1 and names a block whose output changed")
+Check(INSTR(REPLACE$(TXTREADER$(notes$), CHR$(13), ""), nl$ + "42" + nl$) >= 0, "check does not write the file")
+DIM failing$ = Notes$(fe$ + "jdb" + nl$ + "PRINT 1 / 0" + nl$ + fe$ + nl$ + fe$ + "jdb" + nl$ + "KILL ""cli_nothing_here""" + nl$ + fe$ + nl$)
+r = Tool(tool$, ["run", failing$])
+Check(r{"code"} = 1 ANDALSO INSTR(r{"out"}, "2 blocks, 2 failed") >= 0, "run exits 1 when a block fails")
+DIM failing_text$ = TXTREADER$(failing$)
+Check(INSTR(failing_text$, "error: Division by zero") >= 0 ANDALSO INSTR(failing_text$, "error: KILL is not allowed in a notebook that is not trusted") >= 0, "the errors are the blocks' outputs; a KILL block does not run untrusted")
+r = Tool(tool$, ["run", notes$, "--get", "A1"])
+Check(r{"code"} = 2, "a notebook takes no --get")
+
+KILL notes$
+KILL failing$
+KILL budget$
+KILL broken$
+KILL hostile$
+
+PRINT "RESULTS: " + STR$(passed) + " passed, " + STR$(failed) + " failed"
+IF failed = 0 THEN
+    PRINT "ALL TESTS PASSED!"
+ELSE
+    END 1
+ENDIF

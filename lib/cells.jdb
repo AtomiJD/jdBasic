@@ -26,8 +26,9 @@
 EXPORT MODULE CELLS
 
 ' The tuning numbers, read with CELLS.CONFIG{...}, set with CELLS.TUNE:
-'   max_spill_cells   an array answer with more cells shows #SPILL
-EXPORT DIM CONFIG AS MAP = {"max_spill_cells": 100000}
+'   max_spill_cells         an array answer with more cells shows #SPILL
+'   notebook_output_lines   a longer block output is cut, with a note
+EXPORT DIM CONFIG AS MAP = {"max_spill_cells": 100000, "notebook_output_lines": 200}
 
 ' Sets one of the tuning numbers: CELLS.TUNE("max_spill_cells", 5000)
 EXPORT SUB TUNE(name$, value)
@@ -711,6 +712,28 @@ EXPORT FUNC RANGE(sheet, range_text$)
     RETURN EVAL(RangeLiteral$(sheet, a$, b$))
 ENDFUNC
 
+' The cells of a range as rows of addresses, [["A1"]] for one cell
+EXPORT FUNC REFS(range_text$)
+    DIM parts = SPLIT(range_text$, ":")
+    DIM a$ = REF$(parts[0])
+    DIM b$ = a$
+    IF LEN(parts) > 1 THEN b$ = REF$(parts[1])
+    IF a$ = "" ORELSE b$ = "" ORELSE LEN(parts) > 2 THEN THROW "CELLS.REFS: not a cell or range: " + range_text$
+    DIM span = RangeCells(a$, b$)
+    DIM flat = span{"refs"}
+    DIM rows = []
+    DIM r = 0
+    FOR r = 0 TO span{"rows"} - 1
+        DIM one_row = []
+        DIM c = 0
+        FOR c = 0 TO span{"cols"} - 1
+            one_row = APPEND(one_row, flat[r * span{"cols"} + c])
+        NEXT c
+        rows = APPEND(rows, [one_row])
+    NEXT r
+    RETURN rows
+ENDFUNC
+
 ' Gives a cell a name formulas can use in its place
 EXPORT SUB NAME(sheet, name$, ref_text$)
     DIM ref$ = REF$(ref_text$)
@@ -956,3 +979,377 @@ ENDFUNC
 EXPORT FUNC LOAD(path$, trusted = 0)
     RETURN READ(TXTREADER$(path$), trusted)
 ENDFUNC
+
+' ---------------------------------------------------------------- notebooks
+
+' A notebook is Markdown with fenced jdb blocks. Each block is a cell of
+' code: it runs in the program's VM, its printed output is kept, and it
+' depends on the earlier blocks that write or define a name it reads or
+' writes. The output sits in a fenced output block right below its block.
+' Kept per block, by its number as text: code, out (the last run), stored
+' (the output in the file, NONE when there was none), failed, line, reads,
+' writes, funcs, saved (the packed values of its writes after its run).
+
+' The run of backticks a fence opens or closes with, or 0
+FUNC FenceLen(row$)
+    DIM t$ = TRIM$(row$)
+    DIM n = 0
+    DO WHILE n < LEN(t$) ANDALSO MID$(t$, n, 1) = "`"
+        n = n + 1
+    LOOP
+    IF n < 3 THEN RETURN 0
+    RETURN n
+ENDFUNC
+
+FUNC FenceInfo$(row$)
+    DIM t$ = TRIM$(row$)
+    RETURN LCASE$(TRIM$(MID$(t$, FenceLen(row$))))
+ENDFUNC
+
+' The row that closes a fence of n backticks, from row i on, or -1
+FUNC FenceEnd(rows, i, n)
+    DIM j = i
+    DO WHILE j < LEN(rows)
+        DIM t$ AS STRING = TRIM$(rows[j])
+        IF FenceLen(t$) >= n ANDALSO LEN(t$) = FenceLen(t$) THEN RETURN j
+        j = j + 1
+    LOOP
+    RETURN -1
+ENDFUNC
+
+FUNC Lines$(rows, a, b)
+    DIM out$ = ""
+    DIM i = 0
+    FOR i = a TO b - 1
+        out$ = out$ + rows[i] + CHR$(10)
+    NEXT i
+    RETURN out$
+ENDFUNC
+
+' Output as it is compared and written: no carriage returns, ending in one
+' line break, at most notebook_output_lines rows
+FUNC NbText$(text$)
+    DIM t$ = REPLACE$(text$, CHR$(13), "")
+    DO WHILE RIGHT$(t$, 1) = CHR$(10)
+        t$ = LEFT$(t$, LEN(t$) - 1)
+    LOOP
+    IF t$ = "" THEN RETURN ""
+    DIM rows = SPLIT(t$, CHR$(10))
+    DIM keep = CONFIG{"notebook_output_lines"}
+    IF LEN(rows) > keep THEN
+        DIM more = LEN(rows) - keep
+        t$ = JOIN(TAKE(keep, rows), CHR$(10)) + CHR$(10) + "... " + STR$(more) + " more lines"
+    ENDIF
+    RETURN t$ + CHR$(10)
+ENDFUNC
+
+' The names of a block, copied one by one into an array of the program
+FUNC NamesOf(code$, part$)
+    DIM listed = []
+    TRY
+        DIM names_of = JDB.NAMES(code$)
+        listed = names_of{part$}
+    CATCH
+        RETURN []
+    ENDTRY
+    DIM out = []
+    DIM i = 0
+    FOR i = 0 TO LEN(listed) - 1
+        DIM n$ AS STRING = listed[i]
+        out = APPEND(out, n$)
+    NEXT i
+    RETURN out
+ENDFUNC
+
+SUB NbNames(nb, k$)
+    DIM code$ = nb{"code"}{k$}
+    nb{"reads"}{k$} = NamesOf(code$, "reads")
+    nb{"writes"}{k$} = NamesOf(code$, "writes")
+    nb{"funcs"}{k$} = NamesOf(code$, "funcs")
+ENDSUB
+
+' A notebook from Markdown text, not run yet
+EXPORT FUNC NOTEBOOK(text$, trusted = 0)
+    DIM nb AS MAP
+    nb{"code"} = {}
+    nb{"out"} = {}
+    nb{"stored"} = {}
+    nb{"failed"} = {}
+    nb{"line"} = {}
+    nb{"open"} = {}
+    nb{"before"} = {}
+    nb{"reads"} = {}
+    nb{"writes"} = {}
+    nb{"funcs"} = {}
+    nb{"saved"} = {}
+    nb{"trusted"} = trusted
+    DIM t$ = REPLACE$(text$, CHR$(13), "")
+    nb{"final_break"} = RIGHT$(t$, 1) = CHR$(10)
+    IF nb{"final_break"} THEN t$ = LEFT$(t$, LEN(t$) - 1)
+    DIM rows = SPLIT(t$, CHR$(10))
+    DIM pending$ = ""
+    DIM n_blocks = 0
+    DIM i = 0
+    DO WHILE i < LEN(rows)
+        DIM row$ AS STRING = rows[i]
+        DIM n = FenceLen(row$)
+        IF n > 0 ANDALSO FenceInfo$(row$) = "jdb" THEN
+            DIM close_at = FenceEnd(rows, i + 1, n)
+            IF close_at < 0 THEN THROW "CELLS.NOTEBOOK: the jdb block at line " + STR$(i + 1) + " is not closed"
+            DIM k$ = STR$(n_blocks)
+            DIM code$ = Lines$(rows, i + 1, close_at)
+            IF RIGHT$(code$, 1) = CHR$(10) THEN code$ = LEFT$(code$, LEN(code$) - 1)
+            nb{"code"}{k$} = code$
+            nb{"line"}{k$} = i + 1
+            nb{"open"}{k$} = TRIM$(row$)
+            nb{"before"}{k$} = pending$
+            nb{"out"}{k$} = ""
+            nb{"stored"}{k$} = NONE
+            nb{"failed"}{k$} = FALSE
+            nb{"saved"}{k$} = {}
+            NbNames(nb, k$)
+            pending$ = ""
+            n_blocks = n_blocks + 1
+            i = close_at + 1
+            ' an output block below it, past blank rows, is its stored output
+            DIM j = i
+            DO WHILE j < LEN(rows) ANDALSO TRIM$(rows[j]) = ""
+                j = j + 1
+            LOOP
+            IF j < LEN(rows) THEN
+                DIM jrow$ AS STRING = rows[j]
+                DIM m = FenceLen(jrow$)
+                IF m > 0 ANDALSO FenceInfo$(jrow$) = "output" THEN
+                    DIM out_end = FenceEnd(rows, j + 1, m)
+                    IF out_end < 0 THEN THROW "CELLS.NOTEBOOK: the output block at line " + STR$(j + 1) + " is not closed"
+                    DIM held$ AS STRING = NbText$(Lines$(rows, j + 1, out_end))
+                    nb{"stored"}{k$} = held$
+                    nb{"out"}{k$} = held$
+                    i = out_end + 1
+                ENDIF
+            ENDIF
+        ELSE
+            pending$ = pending$ + row$ + CHR$(10)
+            i = i + 1
+        ENDIF
+    LOOP
+    nb{"count"} = n_blocks
+    nb{"tail"} = pending$
+    RETURN nb
+ENDFUNC
+
+EXPORT FUNC NB_LOAD(path$, trusted = 0)
+    RETURN NOTEBOOK(TXTREADER$(path$), trusted)
+ENDFUNC
+
+EXPORT FUNC NB_COUNT(nb)
+    RETURN nb{"count"}
+ENDFUNC
+
+FUNC NbKey$(nb, i)
+    IF i < 0 ORELSE i >= nb{"count"} THEN THROW "CELLS: no block " + STR$(i) + " in the notebook"
+    RETURN STR$(i)
+ENDFUNC
+
+EXPORT FUNC NB_CODE$(nb, i)
+    RETURN nb{"code"}{NbKey$(nb, i)}
+ENDFUNC
+
+EXPORT FUNC NB_OUTPUT$(nb, i)
+    RETURN nb{"out"}{NbKey$(nb, i)}
+ENDFUNC
+
+' The output the file held for the block, "" when it held none
+EXPORT FUNC NB_STORED$(nb, i)
+    DIM v = nb{"stored"}{NbKey$(nb, i)}
+    IF TYPEOF(v) = "NONE" THEN RETURN ""
+    RETURN v
+ENDFUNC
+
+EXPORT FUNC NB_FAILED(nb, i)
+    RETURN nb{"failed"}{NbKey$(nb, i)}
+ENDFUNC
+
+' The row of the Markdown text the block's fence opens on, from 1
+EXPORT FUNC NB_LINE(nb, i)
+    RETURN nb{"line"}{NbKey$(nb, i)}
+ENDFUNC
+
+' The printed output of code run in the VM, and the error that ended it
+FUNC Captured(code$)
+    DIM out$ = ""
+    DIM err$ = ""
+    IF OS.FEATURE("INTERPRETER") THEN
+        OUTPUT.CAPTURE_BEGIN
+        TRY
+            EXECUTE(code$)
+        CATCH
+            err$ = ERRMSG$
+        ENDTRY
+        out$ = OUTPUT.CAPTURE_END$()
+    ELSE
+        ' a compiled program captures what the VM prints inside the VM
+        EXECUTE("OUTPUT.CAPTURE_BEGIN")
+        TRY
+            EXECUTE(code$)
+        CATCH
+            err$ = ERRMSG$
+        ENDTRY
+        out$ = EVAL("OUTPUT.CAPTURE_END$()")
+    ENDIF
+    RETURN {"out": out$, "err": err$}
+ENDFUNC
+
+FUNC Shares(names_a, names_b)
+    DIM i = 0
+    FOR i = 0 TO LEN(names_a) - 1
+        IF FIND_IN_ARRAY(names_b, names_a[i]) >= 0 THEN RETURN TRUE
+    NEXT i
+    RETURN FALSE
+ENDFUNC
+
+' Runs block k: the names it reads or writes first get the values the last
+' earlier block that wrote them left, so a block run again sees what it saw
+' in a run from the top; afterwards the values of its writes are kept.
+SUB NbRun(nb, k)
+    DIM k$ = STR$(k)
+    DIM code$ = nb{"code"}{k$}
+    nb{"failed"}{k$} = FALSE
+    IF NOT nb{"trusted"} THEN
+        DIM bad$ = Banned$(code$)
+        IF bad$ <> "" THEN
+            nb{"out"}{k$} = NbText$("error: " + bad$ + " is not allowed in a notebook that is not trusted")
+            nb{"failed"}{k$} = TRUE
+            nb{"saved"}{k$} = {}
+            RETURN
+        ENDIF
+    ENDIF
+    DIM wanted = APPEND(nb{"reads"}{k$}, nb{"writes"}{k$})
+    DIM i = 0
+    FOR i = 0 TO LEN(wanted) - 1
+        DIM n$ AS STRING = wanted[i]
+        DIM j = k - 1
+        DO WHILE j >= 0
+            DIM j$ = STR$(j)
+            IF MAP.EXISTS(nb{"saved"}{j$}, n$) THEN
+                DIM packed$ AS STRING = nb{"saved"}{j$}{n$}
+                EXECUTE(n$ + " = NODE.UNPACK(CODEC.BASE64_DECODE$(""" + packed$ + """))")
+                EXITDO
+            ENDIF
+            j = j - 1
+        LOOP
+    NEXT i
+    ' A FUNC defined by EXECUTE sees the globals of an earlier EXECUTE only
+    ' when its own code names them outside the FUNC, so a block that defines
+    ' FUNCs names what earlier blocks wrote, after its last row.
+    DIM run_code$ = code$
+    IF LEN(nb{"funcs"}{k$}) > 0 THEN
+        DIM reads = nb{"reads"}{k$}
+        FOR i = 0 TO LEN(reads) - 1
+            DIM rn$ AS STRING = reads[i]
+            DIM jj = 0
+            FOR jj = 0 TO k - 1
+                IF FIND_IN_ARRAY(nb{"writes"}{STR$(jj)}, rn$) >= 0 THEN
+                    run_code$ = run_code$ + CHR$(10) + rn$ + " = " + rn$
+                    EXITFOR
+                ENDIF
+            NEXT jj
+        NEXT i
+    ENDIF
+    DIM r = Captured(run_code$)
+    DIM shown$ = r{"out"}
+    IF r{"err"} <> "" THEN
+        IF shown$ <> "" ANDALSO RIGHT$(shown$, 1) <> CHR$(10) THEN shown$ = shown$ + CHR$(10)
+        shown$ = shown$ + "error: " + r{"err"}
+        nb{"failed"}{k$} = TRUE
+    ENDIF
+    nb{"out"}{k$} = NbText$(shown$)
+    DIM kept AS MAP
+    DIM writes = nb{"writes"}{k$}
+    FOR i = 0 TO LEN(writes) - 1
+        DIM w$ AS STRING = writes[i]
+        TRY
+            DIM b64$ AS STRING = EVAL("CODEC.BASE64_ENCODE$(NODE.PACK$(" + w$ + "))")
+            kept{w$} = b64$
+        CATCH
+            ' a value NODE.PACK$ cannot carry stays as the VM holds it
+        ENDTRY
+    NEXT i
+    nb{"saved"}{k$} = kept
+ENDSUB
+
+' Runs every block from the top; answers how many failed
+EXPORT FUNC NB_RUN(nb)
+    DIM bad = 0
+    DIM k = 0
+    FOR k = 0 TO nb{"count"} - 1
+        NbRun(nb, k)
+        IF nb{"failed"}{STR$(k)} THEN bad = bad + 1
+    NEXT k
+    RETURN bad
+ENDFUNC
+
+' Replaces the code of block i and runs it again with the later blocks that
+' read, write or call what it wrote or defined, before or now; answers the
+' numbers of the blocks run.
+EXPORT FUNC NB_SET(nb, i, code$)
+    DIM i$ = NbKey$(nb, i)
+    DIM touched = APPEND(nb{"writes"}{i$}, nb{"funcs"}{i$})
+    nb{"code"}{i$} = code$
+    NbNames(nb, i$)
+    touched = APPEND(touched, APPEND(nb{"writes"}{i$}, nb{"funcs"}{i$}))
+    DIM ran = [i]
+    NbRun(nb, i)
+    DIM k = 0
+    FOR k = i + 1 TO nb{"count"} - 1
+        DIM k$ = STR$(k)
+        IF Shares(APPEND(nb{"reads"}{k$}, nb{"writes"}{k$}), touched) THEN
+            NbRun(nb, k)
+            ran = APPEND(ran, k)
+            touched = APPEND(touched, APPEND(nb{"writes"}{k$}, nb{"funcs"}{k$}))
+        ENDIF
+    NEXT k
+    RETURN ran
+ENDFUNC
+
+' The blocks whose output of the last run differs from the one the file held
+EXPORT FUNC NB_STALE(nb)
+    DIM out = []
+    DIM k = 0
+    FOR k = 0 TO nb{"count"} - 1
+        DIM k$ = STR$(k)
+        DIM held$ = ""
+        IF TYPEOF(nb{"stored"}{k$}) <> "NONE" THEN held$ = nb{"stored"}{k$}
+        DIM now$ AS STRING = nb{"out"}{k$}
+        IF now$ <> held$ THEN out = APPEND(out, k)
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' The notebook as Markdown, each block followed by its output of the last run
+EXPORT FUNC NB_WRITE$(nb)
+    DIM t$ = ""
+    DIM k = 0
+    FOR k = 0 TO nb{"count"} - 1
+        DIM k$ = STR$(k)
+        DIM open$ AS STRING = nb{"open"}{k$}
+        DIM ticks$ = REPEAT$("`", FenceLen(open$))
+        t$ = t$ + nb{"before"}{k$} + open$ + CHR$(10) + nb{"code"}{k$} + CHR$(10) + ticks$ + CHR$(10)
+        DIM out$ AS STRING = nb{"out"}{k$}
+        IF out$ <> "" THEN
+            ' a fence longer than any row of backticks the output holds
+            DIM fence$ = "```"
+            DO WHILE INSTR(out$, fence$) >= 0
+                fence$ = fence$ + "`"
+            LOOP
+            t$ = t$ + fence$ + "output" + CHR$(10) + out$ + fence$ + CHR$(10)
+        ENDIF
+    NEXT k
+    t$ = t$ + nb{"tail"}
+    IF NOT nb{"final_break"} ANDALSO RIGHT$(t$, 1) = CHR$(10) THEN t$ = LEFT$(t$, LEN(t$) - 1)
+    RETURN t$
+ENDFUNC
+
+EXPORT SUB NB_SAVE(nb, path$)
+    TXTWRITER path$, NB_WRITE$(nb)
+ENDSUB
