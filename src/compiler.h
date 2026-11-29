@@ -45,6 +45,16 @@ public:
         user_types.insert(t.begin(), t.end());
     }
 
+    // Seed with the globals a VM already holds, so a FUNC in a chunk that
+    // runs on it (EXECUTE, EVAL, a REPL line) reads and writes those globals
+    // the way a FUNC in a single file reads the file's own. Names starting
+    // with "__" are the compiler's own temporaries (a FOR EACH's iterator
+    // and state, a pipe's value): a FUNC keeps its own.
+    void seed_globals(const std::unordered_map<std::string, uint16_t>& names) {
+        for (const auto& kv : names)
+            if (kv.first.compare(0, 2, "__") != 0) known_globals.insert(kv.first);
+    }
+
 private:
     std::vector<CompilerScope> scopes;
     std::vector<FuncProto> funcs;

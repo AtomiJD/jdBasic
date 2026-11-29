@@ -119,6 +119,7 @@ static void run_on_vm(VM& vm, const std::string& source) {
     setup_parser_modules(parser);
     auto ast = parser.parse();
     Compiler compiler;
+    compiler.seed_globals(vm.get_global_names());
     compiler.compile(ast);
     vm.run_code(compiler.main_chunk(), compiler.functions());
 }

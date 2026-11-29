@@ -339,6 +339,7 @@ struct TransientPause {
 void run_source(VM& vm, const std::string& source) {
     LOAD_TRACE("enter");
     Compiler c;
+    c.seed_globals(vm.get_global_names());
     // The token stream and the syntax tree are finished once the chunk
     // is built - the chunk owns its own constants and names - so they go
     // before the program runs rather than sitting beside it for its whole
@@ -381,6 +382,7 @@ std::string recompile_source(VM& vm, const std::string& source) {
     parser.file_reader = bundled_module_reader;
     auto ast = parser.parse();
     Compiler c;
+    c.seed_globals(vm.get_global_names());
     c.compile(ast);
     auto& fns = c.functions();
     auto [added, updated] = vm.merge_funcs(fns);
