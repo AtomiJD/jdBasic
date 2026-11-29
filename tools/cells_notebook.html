@@ -34,8 +34,10 @@ main { max-width: 900px; margin: 0 auto; padding: 16px; }
 .prose pre { background: var(--code-bg); padding: 10px 12px; border-radius: 6px; overflow-x: auto; }
 .prose a { color: var(--accent); }
 .block { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; margin: 14px 0; overflow: hidden; }
-.block.flash { animation: flash 1.2s ease-out; }
-@keyframes flash { from { background: var(--flash); } to { background: var(--paper); } }
+.block.flash pre.out { animation: flash 2s ease-out; }
+@keyframes flash { from { background: var(--flash); } to { background: var(--out-bg); } }
+.bar .ran { color: var(--dim); }
+.bar .ran.changed { color: var(--accent); font-weight: 600; }
 .bar { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--dim); }
 .bar .tag { margin-right: auto; }
 .bar .dirty { color: var(--accent); }
@@ -158,7 +160,7 @@ function render(data) {
     const el = document.createElement("section");
     el.className = "block"; el.id = "b" + i;
     el.innerHTML = '<div class="bar"><span class="tag">block ' + (i + 1) + ' · line ' + b.line +
-      '</span><span class="dirty"></span><button class="run">Run</button></div>' +
+      '</span><span class="ran"></span><span class="dirty"></span><button class="run">Run</button></div>' +
       '<textarea spellcheck="false"></textarea><pre class="out"></pre>';
     const area = el.querySelector("textarea");
     area.value = b.code;
@@ -181,36 +183,56 @@ function render(data) {
   doc.appendChild(hint);
 }
 
+// Paints the blocks that ran; answers how many outputs changed.
 function update(data, ran) {
+  const stamp = new Date().toLocaleTimeString();
+  for (const b of blocks.keys()) document.querySelector("#b" + b + " .ran").textContent = "";
+  let changed = 0;
   for (const i of ran) {
+    const differs = blocks[i].output !== data.blocks[i].output || blocks[i].failed !== data.blocks[i].failed;
+    if (differs) changed++;
     blocks[i] = data.blocks[i];
     dirty.delete(i);
-    paintBlock(i, true);
+    paintBlock(i, differs);
+    const mark = document.querySelector("#b" + i + " .ran");
+    mark.textContent = (differs ? "output changed" : "ran, same output") + " · " + stamp;
+    mark.classList.toggle("changed", differs);
   }
+  return changed;
 }
+
+function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
 
 async function runBlock(i) {
   if (busy) return;
   setBusy(true, "running block " + (i + 1) + " ...");
   showError("");
+  let msg = "";
   try {
     const code = document.querySelector("#b" + i + " textarea").value;
     const data = await call("/api/run", { block: i, code });
-    update(data, data.ran);
+    const changed = update(data, data.ran);
+    const readers = data.ran.length - 1;
+    msg = "block " + (i + 1) + " ran" + (readers ? " with " + plural(readers, "block") + " that read it" : "") +
+      " · " + plural(changed, "output") + " changed";
   } catch (err) { showError(err.message); }
   setBusy(false);
+  if (msg && !dirty.size) stateEl.textContent = msg;
 }
 
 async function runAll() {
   if (busy) return;
   setBusy(true, "running all blocks ...");
   showError("");
+  let msg = "";
   try {
     const codes = blocks.map((b, i) => document.querySelector("#b" + i + " textarea").value);
     const data = await call("/api/runall", { codes });
-    update(data, data.blocks.map((b, i) => i));
+    const changed = update(data, data.blocks.map((b, i) => i));
+    msg = "all " + plural(data.blocks.length, "block") + " ran · " + plural(changed, "output") + " changed";
   } catch (err) { showError(err.message); }
   setBusy(false);
+  if (msg) stateEl.textContent = msg;
 }
 
 async function save() {
