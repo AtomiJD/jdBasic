@@ -52,7 +52,7 @@ PRINT CELLS.RANGE(s, "C1:C3")       ' [1, 2, 3]: the answer spilled down
 | `CELLS.REFS(range$)` | the cells of a range as rows of addresses: `[["B2", "C2"], ["B3", "C3"]]` for `B2:C3`, `[["D7"]]` for one cell |
 | `CELLS.REF$(text$)` | `A1` in upper case without `$` markers, or `""` when the text is no cell |
 | `CELLS.AT$(col, row)` | the address of column `col` (1 is A) and row `row` |
-| `CELLS.CONFIG` | the tuning numbers: `max_spill_cells` (100000), `notebook_output_lines` (200) |
+| `CELLS.CONFIG` | the tuning numbers: `max_spill_cells` (100000), `notebook_output_lines` (200), `serve_port` (8100) |
 | `CELLS.TUNE(name$, value)` | sets a tuning number |
 | `CELLS.SET_INPUT(sheet, ref$, source$)` | sets a cell and marks it as an input that a caller may set from outside |
 | `CELLS.IS_INPUT(sheet, ref$)`, `CELLS.INPUTS(sheet)` | whether a cell is an input; the inputs by row and column |
@@ -131,6 +131,8 @@ CELLS.NB_SAVE(nb, "prices.md")             ' the outputs into the file
 | `CELLS.NB_CODE$(nb, i)`, `CELLS.NB_OUTPUT$(nb, i)` | a block's code, and its output of the last run (before a run, the one the file held) |
 | `CELLS.NB_STORED$(nb, i)` | the output the file held, `""` for none |
 | `CELLS.NB_FAILED(nb, i)`, `CELLS.NB_LINE(nb, i)` | whether the block failed; the row its fence opens on, from 1 |
+| `CELLS.NB_TEXT$(nb, i)` | the Markdown text before block `i`; `i = NB_COUNT` gives the text after the last block |
+| `CELLS.NB_EDIT(nb, i, code$)` | replaces block `i` without running anything |
 | `CELLS.NB_STALE(nb)` | the blocks whose output came out otherwise than the file holds |
 | `CELLS.NB_WRITE$(nb)`, `CELLS.NB_SAVE(nb, path$)` | the Markdown with each block's output below it, or into a file |
 
@@ -165,6 +167,7 @@ jdbasic tools/cells_cli.jdb run   budget.jdsheet --set B4=100 --get B5:B7
 jdbasic tools/cells_cli.jdb check budget.jdsheet
 jdbasic tools/cells_cli.jdb run   notes.md
 jdbasic tools/cells_cli.jdb check notes.md
+jdbasic tools/cells_cli.jdb serve notes.md [--port 8100]
 ```
 
 - `run` sets the inputs named by `--set CELL=value` (a constant, or a
@@ -181,6 +184,16 @@ jdbasic tools/cells_cli.jdb check notes.md
   otherwise than the file holds, naming the block, its row and the first
   row that differs (`block 2 (line 7): was: 42  now: 51`); the file is
   not written. This is the one for CI.
+- `serve notes.md` runs the notebook and shows it in the browser at the
+  address it prints: the Markdown text, each block as an editable code
+  box with its output below, Run per block (Shift+Enter; the blocks that
+  read what it writes run with it), Run all, and Save into the file. The
+  server listens on 127.0.0.1 only and takes a request only with the
+  token in the printed address and this server as its host, so another
+  page open in the browser cannot run code through it. The page is
+  `tools/cells_notebook.html`, without external scripts, light or dark
+  as the system is. `jdb/demos/jdlibs/cells_notes.md` is a notebook to
+  try it with.
 - `--trust` lets the code tab and the blocks use file, process and
   network calls.
 - Exit codes: 0 fine, 1 a printed or checked cell shows an error, a

@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notebook</title>
+<style>
+:root {
+  --bg: #f7f7f5; --paper: #ffffff; --ink: #1f2328; --dim: #6b7079; --line: #e3e3df;
+  --code-bg: #f3f4f6; --accent: #2f5fa8; --accent-ink: #ffffff; --bad: #b3261e; --bad-bg: #fdecea;
+  --flash: #fff6d6; --out-bg: #fbfbfa;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17181b; --paper: #1f2124; --ink: #e6e6e3; --dim: #9a9ea6; --line: #33363b;
+    --code-bg: #15171a; --accent: #8fb3e8; --accent-ink: #10131a; --bad: #f2b8b5; --bad-bg: #3a1f1e;
+    --flash: #3a3420; --out-bg: #1a1c1f;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 system-ui, "Segoe UI", sans-serif; }
+header { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  padding: 10px 16px; background: var(--paper); border-bottom: 1px solid var(--line); }
+header .name { font-weight: 600; margin-right: auto; overflow-wrap: anywhere; }
+header .state { color: var(--dim); font-size: 13px; }
+button { font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--paper); color: var(--ink); cursor: pointer; }
+button.main { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+button:disabled { opacity: .5; cursor: default; }
+main { max-width: 900px; margin: 0 auto; padding: 16px; }
+.prose h1, .prose h2, .prose h3 { line-height: 1.25; margin: 1.2em 0 .5em; }
+.prose p, .prose ul, .prose ol { margin: .6em 0; }
+.prose code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; font-size: .92em; }
+.prose pre { background: var(--code-bg); padding: 10px 12px; border-radius: 6px; overflow-x: auto; }
+.prose a { color: var(--accent); }
+.block { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; margin: 14px 0; overflow: hidden; }
+.block.flash { animation: flash 1.2s ease-out; }
+@keyframes flash { from { background: var(--flash); } to { background: var(--paper); } }
+.bar { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--dim); }
+.bar .tag { margin-right: auto; }
+.bar .dirty { color: var(--accent); }
+textarea { display: block; width: 100%; border: 0; resize: vertical; padding: 10px 12px; min-height: 3em;
+  background: var(--code-bg); color: var(--ink); font: 14px/1.5 ui-monospace, Consolas, "Cascadia Mono", monospace; tab-size: 4; }
+textarea:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+pre.out { margin: 0; padding: 10px 12px; background: var(--out-bg); border-top: 1px solid var(--line);
+  font: 14px/1.45 ui-monospace, Consolas, "Cascadia Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.block.failed pre.out { background: var(--bad-bg); color: var(--bad); }
+#error { display: none; margin: 16px; padding: 12px; border-radius: 6px; background: var(--bad-bg); color: var(--bad); }
+.hint { color: var(--dim); font-size: 13px; margin: 24px 0; }
+</style>
+</head>
+<body>
+<header>
+  <span class="name" id="name">Notebook</span>
+  <span class="state" id="state"></span>
+  <button id="runall" class="main">Run all</button>
+  <button id="save">Save</button>
+</header>
+<div id="error"></div>
+<main id="doc"></main>
+<script>
+"use strict";
+const token = new URLSearchParams(location.search).get("token") || "";
+const doc = document.getElementById("doc");
+const stateEl = document.getElementById("state");
+let blocks = [];          // {code, output, failed, line} from the server
+let dirty = new Set();    // blocks edited since their last run
+let busy = false;
+
+function esc(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function inline(s) {
+  let t = esc(s);
+  t = t.replace(/`([^`]+)`/g, "<code>$1</code>");
+  t = t.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  t = t.replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
+  t = t.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" rel="noopener noreferrer">$1</a>');
+  return t;
+}
+
+// The Markdown between the blocks: headings, paragraphs, lists, fenced code.
+function markdown(src) {
+  const rows = src.replace(/\r/g, "").split("\n");
+  let html = "", para = [], list = null, fence = null, fenceRows = [];
+  const flushPara = () => { if (para.length) { html += "<p>" + inline(para.join(" ")) + "</p>"; para = []; } };
+  const flushList = () => { if (list) { html += "</" + list + ">"; list = null; } };
+  for (const row of rows) {
+    if (fence !== null) {
+      if (/^\s*`{3,}\s*$/.test(row) && row.trim().length >= fence) {
+        html += "<pre><code>" + esc(fenceRows.join("\n")) + "</code></pre>"; fence = null; fenceRows = [];
+      } else fenceRows.push(row);
+      continue;
+    }
+    const f = row.match(/^\s*(`{3,})/);
+    if (f) { flushPara(); flushList(); fence = f[1].length; continue; }
+    const h = row.match(/^(#{1,6})\s+(.*)$/);
+    if (h) { flushPara(); flushList(); const n = h[1].length; html += "<h" + n + ">" + inline(h[2]) + "</h" + n + ">"; continue; }
+    const ul = row.match(/^\s*[-*+]\s+(.*)$/), ol = row.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (ul || ol) {
+      flushPara();
+      const kind = ul ? "ul" : "ol";
+      if (list !== kind) { flushList(); html += "<" + kind + ">"; list = kind; }
+      html += "<li>" + inline((ul || ol)[1]) + "</li>"; continue;
+    }
+    if (row.trim() === "") { flushPara(); flushList(); continue; }
+    flushList(); para.push(row.trim());
+  }
+  if (fence !== null) html += "<pre><code>" + esc(fenceRows.join("\n")) + "</code></pre>";
+  flushPara(); flushList();
+  return html;
+}
+
+async function call(path, body) {
+  const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(Object.assign({ token }, body)) };
+  const url = path + (body === undefined ? "?token=" + encodeURIComponent(token) : "");
+  const r = await fetch(url, opts);
+  const data = await r.json().catch(() => ({ error: "the server answered " + r.status }));
+  if (!r.ok || data.error) throw new Error(data.error || ("the server answered " + r.status));
+  return data;
+}
+
+function showError(msg) {
+  const e = document.getElementById("error");
+  e.textContent = msg; e.style.display = msg ? "block" : "none";
+}
+
+function fit(area) { area.style.height = "auto"; area.style.height = (area.scrollHeight + 2) + "px"; }
+
+function setBusy(on, what) {
+  busy = on;
+  for (const b of document.querySelectorAll("button")) b.disabled = on;
+  stateEl.textContent = on ? what : (dirty.size ? dirty.size + " changed, not run" : "");
+}
+
+function paintBlock(i, flash) {
+  const el = document.getElementById("b" + i);
+  const b = blocks[i];
+  el.classList.toggle("failed", !!b.failed);
+  const out = el.querySelector("pre.out");
+  out.textContent = b.output;
+  out.style.display = b.output ? "block" : "none";
+  el.querySelector(".dirty").textContent = dirty.has(i) ? "changed" : "";
+  if (flash) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
+}
+
+function render(data) {
+  document.getElementById("name").textContent = data.name + (data.trusted ? "" : "  (not trusted: file, process and network calls do not run)");
+  document.title = data.name;
+  blocks = data.blocks;
+  doc.innerHTML = "";
+  blocks.forEach((b, i) => {
+    const prose = document.createElement("div");
+    prose.className = "prose"; prose.innerHTML = markdown(data.texts[i]);
+    doc.appendChild(prose);
+    const el = document.createElement("section");
+    el.className = "block"; el.id = "b" + i;
+    el.innerHTML = '<div class="bar"><span class="tag">block ' + (i + 1) + ' · line ' + b.line +
+      '</span><span class="dirty"></span><button class="run">Run</button></div>' +
+      '<textarea spellcheck="false"></textarea><pre class="out"></pre>';
+    const area = el.querySelector("textarea");
+    area.value = b.code;
+    area.addEventListener("input", () => { dirty.add(i); fit(area); paintBlock(i, false); setBusy(false); });
+    area.addEventListener("keydown", e => {
+      if (e.key === "Enter" && (e.shiftKey || e.ctrlKey)) { e.preventDefault(); runBlock(i); }
+      if (e.key === "Tab") { e.preventDefault(); area.setRangeText("    ", area.selectionStart, area.selectionEnd, "end"); }
+    });
+    el.querySelector("button.run").addEventListener("click", () => runBlock(i));
+    doc.appendChild(el);
+    fit(area);
+    paintBlock(i, false);
+  });
+  const tail = document.createElement("div");
+  tail.className = "prose"; tail.innerHTML = markdown(data.texts[blocks.length]);
+  doc.appendChild(tail);
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.textContent = "Shift+Enter runs a block. A block runs again with the blocks below it that read what it writes. Save writes the code and the outputs into the file.";
+  doc.appendChild(hint);
+}
+
+function update(data, ran) {
+  for (const i of ran) {
+    blocks[i] = data.blocks[i];
+    dirty.delete(i);
+    paintBlock(i, true);
+  }
+}
+
+async function runBlock(i) {
+  if (busy) return;
+  setBusy(true, "running block " + (i + 1) + " ...");
+  showError("");
+  try {
+    const code = document.querySelector("#b" + i + " textarea").value;
+    const data = await call("/api/run", { block: i, code });
+    update(data, data.ran);
+  } catch (err) { showError(err.message); }
+  setBusy(false);
+}
+
+async function runAll() {
+  if (busy) return;
+  setBusy(true, "running all blocks ...");
+  showError("");
+  try {
+    const codes = blocks.map((b, i) => document.querySelector("#b" + i + " textarea").value);
+    const data = await call("/api/runall", { codes });
+    update(data, data.blocks.map((b, i) => i));
+  } catch (err) { showError(err.message); }
+  setBusy(false);
+}
+
+async function save() {
+  if (busy) return;
+  try {
+    for (const i of [...dirty].sort((a, b) => a - b)) await runBlock(i);
+    setBusy(true, "saving ...");
+    await call("/api/save", {});
+    setBusy(false);
+    stateEl.textContent = "saved";
+  } catch (err) { setBusy(false); showError(err.message); }
+}
+
+document.getElementById("runall").addEventListener("click", runAll);
+document.getElementById("save").addEventListener("click", save);
+window.addEventListener("beforeunload", e => { if (dirty.size) { e.preventDefault(); e.returnValue = ""; } });
+
+call("/api/notebook").then(render).catch(err => showError(err.message));
+</script>
+</body>
+</html>

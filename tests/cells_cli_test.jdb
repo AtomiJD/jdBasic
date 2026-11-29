@@ -118,6 +118,48 @@ Check(INSTR(failing_text$, "error: Division by zero") >= 0 ANDALSO INSTR(failing
 r = Tool(tool$, ["run", notes$, "--get", "A1"])
 Check(r{"code"} = 2, "a notebook takes no --get")
 
+' serve: the notebook in the browser, over HTTP on 127.0.0.1
+IF OS.FEATURE("HTTP") THEN
+    DIM served$ = Notes$(fe$ + "jdb" + nl$ + "DIM srv_a = 2" + nl$ + fe$ + nl$ + "Text." + nl$ + fe$ + "jdb" + nl$ + "PRINT srv_a * 10" + nl$ + fe$ + nl$)
+    DIM log$ = MKTEMP$("srv") + ".log"
+    DIM port = 18000 + (INT(TICK()) MOD 1000)
+    DIM pid = OS.SPAWN(OS.SELF$(), [tool$, "serve", served$, "--port", STR$(port)], {"output": log$, "hidden": TRUE})
+    DIM token$ = ""
+    DIM waited = 0
+    DO WHILE token$ = "" ANDALSO waited < 100
+        SLEEP 100
+        waited = waited + 1
+        IF FILE.EXISTS(log$) THEN
+            DIM found = REGEX.FINDALL("token=([0-9a-f]+)", TXTREADER$(log$))
+            IF LEN(found) > 0 THEN token$ = found[0][0]
+        ENDIF
+    LOOP
+    Check(LEN(token$) = 32, "serve prints an address with a token")
+    DIM base$ = "http://127.0.0.1:" + STR$(port)
+    DIM resp = HTTP.REQUEST("GET", base$ + "/")
+    Check(resp{"status"} = 403, "the page without the token is refused")
+    resp = HTTP.REQUEST("GET", base$ + "/?token=" + token$)
+    Check(resp{"status"} = 200 ANDALSO INSTR(resp{"body"}, "<title>") >= 0, "the page with the token")
+    resp = HTTP.REQUEST("GET", base$ + "/api/notebook?token=" + token$)
+    DIM state = JSON.PARSE(resp{"body"})
+    Check(LEN(state{"blocks"}) = 2 ANDALSO state{"blocks"}[1]{"output"} = "20" + nl$, "the notebook, run, as JSON")
+    Check(state{"texts"}[1] = "Text." + nl$, "with the text between the blocks")
+    resp = HTTP.REQUEST("POST", base$ + "/api/run", JSON.STRINGIFY$({"block": 0, "code": "PRINT 1"}), "application/json")
+    Check(resp{"status"} = 403, "running a block without the token is refused")
+    resp = HTTP.REQUEST("POST", base$ + "/api/run", JSON.STRINGIFY$({"token": token$, "block": 0, "code": "DIM srv_a = 7"}), "application/json")
+    state = JSON.PARSE(resp{"body"})
+    Check(JSON.STRINGIFY$(state{"ran"}) = "[0,1]" ANDALSO state{"blocks"}[1]{"output"} = "70" + nl$, "a block run in the page runs its readers again")
+    resp = HTTP.REQUEST("POST", base$ + "/api/save", JSON.STRINGIFY$({"token": token$}), "application/json")
+    DIM saved_text$ = REPLACE$(TXTREADER$(served$), CHR$(13), "")
+    Check(resp{"status"} = 200 ANDALSO INSTR(saved_text$, "DIM srv_a = 7") >= 0 ANDALSO INSTR(saved_text$, fe$ + "output" + nl$ + "70" + nl$) >= 0, "save writes the code and the outputs into the file")
+    IF OS.ALIVE(pid) THEN DIM ended = OS.KILL(pid)
+    DIM code_at_end = OS.WAIT(pid, 5000)
+    KILL served$
+    KILL log$
+ELSE
+    PRINT "skipped: serve needs the HTTP feature"
+ENDIF
+
 KILL notes$
 KILL failing$
 KILL budget$

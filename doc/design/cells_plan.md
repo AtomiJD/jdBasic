@@ -92,11 +92,14 @@ they come out otherwise. `--set` takes only cells marked `INPUT`.
 calls. `check` belongs in CI: a notebook whose stored results no longer
 come out the same fails.
 
-## Windows views
+## Views
 
-- **jdTexti notebook:** runs a block or all blocks through the engine and
-  shows outputs and pictures inline; the file stays plain Markdown.
-- **jdSheet:** a grid on a new editable FORMS cell control, a formula bar,
+- **Notebook in the browser:** `cells_cli serve notes.md` shows the
+  notebook on 127.0.0.1 with a token; blocks run and save from the page,
+  on Windows, Linux and macOS alike. jdTexti stays a lean Notepad
+  replacement and gets no notebook of its own; at most an optional menu
+  entry opens a notebook in the browser view.
+- **jdSheet (Windows):** a grid on a new editable FORMS cell control, a formula bar,
   the code tab, CSV/xlsx import and export, and on a click the cells a
   cell reads and the cells that read it.
 
