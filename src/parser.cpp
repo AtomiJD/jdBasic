@@ -2993,8 +2993,11 @@ std::vector<StmtPtr> Parser::import_module(const std::string& module_name, int l
     for (auto& v : module_vars) {
         if (exported_vars.count(v))
             var_map[v] = module_name + "." + v;
-        else
+        else {
             var_map[v] = "__" + module_name + "__" + v;
+            // The module's own code may name it `MODULE.name` too.
+            var_map[module_name + "." + v] = var_map[v];
+        }
     }
 
     // Apply renames only to own module statements (skip already-renamed sub-imports)
@@ -3008,7 +3011,7 @@ std::vector<StmtPtr> Parser::import_module(const std::string& module_name, int l
                 is_subimport = true;
         }
         if (s->kind == StmtKind::LET || s->kind == StmtKind::DIM || s->kind == StmtKind::ASSIGN) {
-            if (s->var_name.find('.') != std::string::npos ||
+            if ((s->var_name.find('.') != std::string::npos && !var_map.count(s->var_name)) ||
                 s->var_name.substr(0, 2) == "__") {
                 is_subimport = true;
             }

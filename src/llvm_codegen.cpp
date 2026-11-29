@@ -5430,6 +5430,38 @@ bool LLVMCodegen::types_compatible(const StaticType& src, const StaticType& dst)
     return false;
 }
 
+void LLVMCodegen::collect_declared_dotted(const std::vector<StmtPtr>& stmts) {
+    auto add = [&](const std::string& n) {
+        if (n.find('.') != std::string::npos) declared_dotted.insert(n);
+    };
+    for (auto& s : stmts) {
+        if (!s) continue;
+        if (s->kind == StmtKind::DIM || s->kind == StmtKind::LET ||
+            s->kind == StmtKind::REACT_ASSIGN)
+            add(s->var_name);
+        if (s->kind == StmtKind::TYPE_DECL) add(s->func_name);
+        if (s->kind == StmtKind::ENUM_DECL)
+            for (auto& m : s->enum_members()) add(s->func_name + "." + m.first);
+        collect_declared_dotted(s->body);
+        collect_declared_dotted(s->catch_body());
+        collect_declared_dotted(s->finally_body());
+        for (auto& br : s->branches) collect_declared_dotted(br.body);
+    }
+}
+
+// Whether `Module.name` names nothing: the head is an imported module and no
+// variable in scope, and the whole name is no declaration, function or builtin.
+bool LLVMCodegen::is_unknown_module_name(const std::string& dotted) {
+    size_t dp = dotted.find('.');
+    if (dp == std::string::npos || dotted.find('.', dp + 1) != std::string::npos)
+        return false;
+    std::string head = dotted.substr(0, dp);
+    if (!imported_modules.count(head) || lookup_var(head)) return false;
+    return !declared_dotted.count(dotted) && !user_functions.count(dotted) &&
+           !runtime_funcs.count(dotted) && !builtin_sig(dotted) &&
+           !builtin_has(dotted, BF_CONST);
+}
+
 // ── Main Entry Points ───────────────────────────────────────
 
 bool LLVMCodegen::compile(const std::vector<StmtPtr>& program,
@@ -5473,6 +5505,7 @@ bool LLVMCodegen::compile(const std::vector<StmtPtr>& program,
         }
     }
     populate_type_env(program);
+    collect_declared_dotted(program);
     // Pre-scan OPTION directives at top level so explicit_mode / strict_mode
     // are live before codegen_program's globals pre-pass runs (which emits
     // Phase 3 diagnostics conditional on explicit_mode). codegen_stmt still
@@ -13738,10 +13771,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                         return { result, rit->second.return_tag };
                     }
                 }
-                // Phase 3 EXPLICIT: a bare read of an undeclared name is a
-                // compile error. Dotted names (module.var) are skipped -
-                // those land here when the module target isn't a known UDT
-                // and are better reported at their specific use site.
+                // Phase 3 EXPLICIT: a read of an undeclared name is a compile
+                // error. Of the dotted names only a `Module.name` the module
+                // does not offer counts.
                 {
                     std::vector<std::string> mparts;
                     if (member_chain(expr.str_val, mparts))
@@ -13759,7 +13791,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     }
                 }
                 if (is_explicit_here(m_current_stmt_file) &&
-                    expr.str_val.find('.') == std::string::npos) {
+                    (dp == std::string::npos || is_unknown_module_name(expr.str_val))) {
                     report_error(m_current_stmt_file, expr.line,
                         "undeclared variable '" + expr.str_val + "'");
                 }

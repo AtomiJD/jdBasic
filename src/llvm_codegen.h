@@ -32,6 +32,8 @@ public:
     // The number of arguments each of those builtins requires, as the VM
     // registers it; a call with fewer raises the VM's run-time error.
     std::unordered_map<std::string, int> known_native_min;
+    // Modules the program imports, directly or through another module.
+    std::unordered_set<std::string> imported_modules;
 
 #ifdef KERNEL
     // Freestanding target: emit an ELF object for a bare-metal loader instead
@@ -877,6 +879,10 @@ private:
     // Any value as (i64 bits, i32 tag), the pair a runtime-tagged slot holds.
     void to_bits_tag(const TypedValue& tv, LLVMValueRef& bits, LLVMValueRef& tag);
     bool member_chain(const std::string& dotted, std::vector<std::string>& parts);
+    // Every dotted name a declaration in the program introduces.
+    std::unordered_set<std::string> declared_dotted;
+    void collect_declared_dotted(const std::vector<StmtPtr>& stmts);
+    bool is_unknown_module_name(const std::string& dotted);
     TypedValue member_get(const TypedValue& obj, const std::string& name);
     // The condition for the bridge leg of a dotted name on a runtime-tagged
     // variable: true unless it holds an instance whose TYPE declares the

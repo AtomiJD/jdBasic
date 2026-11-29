@@ -2296,6 +2296,7 @@ int main(int argc, char* argv[]) {
         }
 
         std::vector<StmtPtr> ast;
+        std::unordered_set<std::string> imported_modules;
         try {
             mark("Lexing...");
             Lexer lexer(source);
@@ -2307,6 +2308,7 @@ int main(int argc, char* argv[]) {
             // name of the importing program is an error here.
             parser.strict_module_writes = true;
             ast = parser.parse();
+            imported_modules = parser.imported_modules;
             for (auto& u : all_alias_uses(lexer, parser, ast))
                 std::cerr << alias_warning(u, filename) << std::endl;
         } catch (const jdError& e) {
@@ -2354,6 +2356,7 @@ int main(int argc, char* argv[]) {
         try {
             mark("Initializing LLVM codegen...");
             LLVMCodegen codegen;
+            codegen.imported_modules = std::move(imported_modules);
             {
                 VM probe;
                 for (auto& n : probe.native_names()) {
