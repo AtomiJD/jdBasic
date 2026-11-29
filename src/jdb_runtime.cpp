@@ -7818,14 +7818,17 @@ JdbArray* jdb_drop_while_fn(JdbMapFn pred, JdbArray* arr) {
 JdbArray* jdb_outer_fn(JdbArray* a, JdbArray* b, JdbReduceFn op) {
     return jdb_guard([&]() -> JdbArray* {
         if (!a || !b) return jdb_array_new(0);
-        auto* r = jdb_array_new(a->length);
-        for (int64_t i = 0; i < a->length; i++) {
-            auto* row = jdb_array_new(b->length);
-            for (int64_t j = 0; j < b->length; j++)
+        // The sizes as the call found them: an operator that pushes onto a
+        // or b must not walk the answer past what it was made for.
+        const int64_t na = a->length, nb = b->length;
+        auto* r = jdb_array_new(na);
+        for (int64_t i = 0; i < na && i < a->length; i++) {
+            auto* row = jdb_array_new(nb);
+            for (int64_t j = 0; j < nb && j < b->length; j++)
                 row->data[j] = call_compiled(op, a->data[i], b->data[j]);
             r->data[i] = encode_inner(row);
         }
-        if (a->length > 0) r->flags |= 1;  // rows are nested arrays
+        if (na > 0) r->flags |= 1;  // rows are nested arrays
         return r;
     }, [] { return jdb_array_new(0); });
 }

@@ -8203,6 +8203,7 @@ bool LLVMCodegen::codegen_self_append(const Stmt& stmt) {
     LLVMValueRef grown = LLVMBuildCall2(builder, push_it->second.fn_type, push_it->second.fn,
                                         push_args, 3, "sa_grown");
     LLVMBuildStore(builder, grown, vi->alloca_val);
+    emit_err_check();
     if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) LLVMBuildBr(builder, bb_end);
 
     LLVMPositionBuilderAtEnd(builder, bb_copy);
