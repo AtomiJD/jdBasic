@@ -768,6 +768,13 @@ private:
     // the instance it holds; args are evaluated already.
     TypedValue udt_call_runtime(const TypedValue& obj, const std::string& method,
                                 const std::vector<TypedValue>& args);
+    // Whether a method call on an instance picks the method by the instance's
+    // TYPE: there are several TYPEs and one declares it with nargs parameters.
+    bool udt_method_by_instance(const std::string& method, size_t nargs);
+    // Evaluates args and calls the method of the TYPE of the instance at
+    // this_ptr.
+    TypedValue udt_call_instance(LLVMValueRef this_ptr, const std::string& method,
+                                 const std::vector<ExprPtr>& args);
     // A runtime-tagged value in the shape an untyped (f64) parameter takes.
     LLVMValueRef runtime_to_untyped_param(TypedValue tv);
     // A run-time typed argument for a pointer parameter; fresh_arr and

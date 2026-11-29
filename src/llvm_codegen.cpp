@@ -17322,6 +17322,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             obj_ptr = LLVMBuildIntToPtr(builder, obj.val, i8_ptr_type, "itoptr");
         }
 
+        if (obj.tag != JD_TAG_VM_HANDLE && udt_method_by_instance(upper_method, expr.args.size()))
+            return udt_call_instance(obj_ptr, method_name, expr.args);
+
         // Try to resolve the UDT type from the variable
         std::string type_name;
         if (member.left->kind == ExprKind::VARIABLE) {
@@ -17374,6 +17377,13 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             std::string method_part = name.substr(dot_pos + 1);
             auto tit = var_udt_type.find(var_part);
             if (tit != var_udt_type.end()) {
+                VarInfo* self = udt_method_by_instance(method_part, expr.args.size())
+                    ? lookup_var(var_part) : nullptr;
+                if (self) {
+                    LLVMValueRef obj_ptr = LLVMBuildLoad2(builder, i8_ptr_type,
+                                                           self->alloca_val, "this");
+                    return udt_call_instance(obj_ptr, method_part, expr.args);
+                }
                 std::string resolved = tit->second + "." + method_part;
                 auto fit = user_functions.find(resolved);
                 if (fit != user_functions.end()) {
@@ -22347,6 +22357,48 @@ LLVMCodegen::TypedValue LLVMCodegen::runtime_owner_split(const TypedValue& obj,
     return { pv, JD_TAG_RUNTIME, pt };
 }
 
+bool LLVMCodegen::udt_method_by_instance(const std::string& method, size_t nargs) {
+    if (udt_types.size() < 2) return false;
+    std::string upper = method;
+    std::transform(upper.begin(), upper.end(), upper.begin(), ::toupper);
+    for (auto& [tn, flds] : udt_types) {
+        auto fit = user_functions.find(tn + "." + upper);
+        if (fit != user_functions.end() && fit->second.param_tags.size() == nargs + 1)
+            return true;
+    }
+    return false;
+}
+
+LLVMCodegen::TypedValue LLVMCodegen::udt_call_instance(LLVMValueRef this_ptr, const std::string& method,
+                                                      const std::vector<ExprPtr>& args) {
+    std::string upper = method;
+    std::transform(upper.begin(), upper.end(), upper.begin(), ::toupper);
+    std::vector<TypedValue> vals;
+    for (auto& a : args) vals.push_back(codegen_expr(*a));
+    TypedValue obj{ LLVMBuildPtrToInt(builder, this_ptr, i64_type, "mth_obj"), JD_TAG_RUNTIME,
+                    LLVMConstInt(i32_type, JD_TAG_ARR, 0) };
+    TypedValue got = udt_call_runtime(obj, method, vals);
+
+    // When every TYPE declaring the method answers the same kind, the call
+    // has that kind; otherwise it stays tagged.
+    int kind = JD_TAG_RUNTIME;
+    bool first = true;
+    for (auto& [tn, flds] : udt_types) {
+        auto fit = user_functions.find(tn + "." + upper);
+        if (fit == user_functions.end() || fit->second.param_tags.size() != vals.size() + 1)
+            continue;
+        if (first) kind = fit->second.return_tag;
+        else if (kind != fit->second.return_tag) kind = JD_TAG_RUNTIME;
+        first = false;
+    }
+    if (kind == -1) return { LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
+    if (kind == JD_TAG_RUNTIME) return got;
+    if (jd_is_f64_tag(kind)) return { pun_i64_to_f64(got.val), kind };
+    if (param_slot_type(kind) == i8_ptr_type)
+        return { LLVMBuildIntToPtr(builder, got.val, i8_ptr_type, "mth_ptr"), kind };
+    return { got.val, kind };
+}
+
 LLVMCodegen::TypedValue LLVMCodegen::udt_call_runtime(const TypedValue& obj, const std::string& method,
                                                      const std::vector<TypedValue>& vals) {
     std::string upper = method;
@@ -22377,6 +22429,19 @@ LLVMCodegen::TypedValue LLVMCodegen::udt_call_runtime(const TypedValue& obj, con
         LLVMAddCase(sw, LLVMConstInt(i32_type, c, 0), bb);
         LLVMPositionBuilderAtEnd(builder, bb);
         auto& fi = *cands[c];
+        if (fi.param_tags.size() != vals.size() + 1) {
+            auto& es = runtime_funcs["__err_set"];
+            std::string msg = "Wrong number of arguments for method '" + upper + "'";
+            LLVMValueRef eargs[] = { LLVMBuildGlobalStringPtr(builder, msg.c_str(), ".argc"),
+                                     LLVMConstInt(i64_type, 1, 0) };
+            LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+            emit_err_check();
+            rvals.push_back(LLVMConstInt(i64_type, 0, 0));
+            rtags.push_back(LLVMConstInt(i32_type, JD_TAG_NONE, 0));
+            from.push_back(LLVMGetInsertBlock(builder));
+            LLVMBuildBr(builder, bb_join);
+            continue;
+        }
         std::vector<LLVMValueRef> args{ this_ptr };
         for (size_t ai = 0; ai < vals.size(); ai++) {
             int expected = (ai + 1 < fi.param_tags.size()) ? fi.param_tags[ai + 1] : 1;
