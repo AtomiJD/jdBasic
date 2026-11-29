@@ -3755,11 +3755,27 @@ static inline size_t rc_hash(uintptr_t k) {
     return (size_t)k;
 }
 
+// JDB_RC_STATS=1: what the counts still hold when the program ends, to
+// tell a container kept for good (pinned) from one nobody released.
+static void rc_debug_stats() {
+    size_t pinned = 0, live = 0, zero = 0;
+    for (size_t i = 0; i < g_rc.cap; i++) {
+        RcEntry& e = g_rc.slots[i];
+        if (e.key < 2) continue;
+        live++;
+        if (e.pinned) pinned++;
+        if (e.rc == 0) zero++;
+    }
+    fprintf(stderr, "RCSTATS live=%zu pinned=%zu rc0=%zu pool=%zu zombies=%zu extra=%zu\n",
+            live, pinned, zero, g_rc.pool.size(), g_rc.zombies.size(), g_rc.extra.size());
+}
+
 static bool rc_ready() {
     if (!g_rc.init) {
         g_rc.init = true;
         g_rc.off = std::getenv("JDB_RC_OFF") != nullptr;
         g_rc.owner = rc_this_thread();
+        if (std::getenv("JDB_RC_STATS")) atexit(rc_debug_stats);
     }
     return !g_rc.off && (g_rc.owner == rc_this_thread() || g_rc_guest);
 }
@@ -4418,6 +4434,24 @@ extern "C" void jdb_rc_drain(int64_t mark, int32_t main_level) {
     if (g_rc.zombies.empty()) return;
     if (g_rc.func_depth == 0) rc_sweep(g_rc.zombies, 0);
     else rc_compact_zombies();
+}
+
+// Whether the array is held by exactly one counted holder and by nothing
+// the counts do not see, so `x = APPEND(x, v)` may grow it where it is:
+// nobody else can tell the difference. Every store into a slot counts and
+// every read that may escape pins, which is what freeing at a count of zero
+// relies on as well.
+extern "C" int32_t jdb_rc_sole_array(int64_t bits) {
+    if (!g_rc.cap || !rc_ready() || bits == 0) return 0;
+    RcEntry* e = rc_find((uintptr_t)bits);
+    if (!e || e->kind != JD_TAG_ARR || e->rc != 1 || e->pinned) return 0;
+    if (!rc_guest_may_free(e->gen)) return 0;
+    if (g_rc.extra.count((uintptr_t)bits)) return 0;
+    const JdbArray* a = (const JdbArray*)(intptr_t)bits;
+    if (a->flags & JDB_ARR_IMPLICIT_ROW) return 0;
+    if (rc_holds_rows(a)) return 0;
+    if ((const void*)a == g_iif_answer || g_iif_built.count((const void*)a)) return 0;
+    return 1;
 }
 
 // A compiled program whose handlers run on another thread while it waits
