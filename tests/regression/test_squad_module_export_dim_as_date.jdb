@@ -1,0 +1,510 @@
+' A module's EXPORT DIM name AS DATE behaves as the same DIM without EXPORT does,
+' interpreted and compiled. Ticket 1228.
+'
+' The companion modules and the programs that import them are written to a temp
+' directory. Each program runs interpreted and compiled. In the source lines ~
+' stands for a double quote. A program reports a check as:
+'   OK|label  or  NO|label
+'   SHOW|day|label, then the value in brackets, then the same date in brackets
+'                   as a DIM AS DATE of the main program prints it
+'   EMPTY|label, then the value in brackets
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM nl$ AS STRING = CHR$(10)
+DIM src$ AS STRING = ""
+DIM work$ AS STRING = ""
+DIM compiler$ AS STRING = ""
+DIM made_files AS ARRAY = []
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB L(text$)
+    src$ = src$ + REPLACE$(text$, "~", CHR$(34)) + nl$
+ENDSUB
+
+SUB SaveSource(file_name$)
+    DIM full$ AS STRING = work$ + "/" + file_name$
+    TXTWRITER full$, src$
+    made_files = APPEND(made_files, full$)
+    src$ = ""
+ENDSUB
+
+FUNC RowAt$(rows AS ARRAY, at AS INTEGER)
+    IF at >= LEN(rows) THEN RETURN "<no output>"
+    RETURN TRIM$(REPLACE$("" + rows[at], CHR$(13), ""))
+ENDFUNC
+
+SUB Judge(output$, title$)
+    DIM rows AS ARRAY = SPLIT(output$, CHR$(10))
+    DIM done AS BOOLEAN = FALSE
+    DIM k AS INTEGER = 0
+    DIM row$ AS STRING = ""
+    DIM shown$ AS STRING = ""
+    DIM wanted$ AS STRING = ""
+    DIM day_text$ AS STRING = ""
+    FOR k = 0 TO LEN(rows) - 1
+        row$ = RowAt$(rows, k)
+        IF LEFT$(row$, 3) = "OK|" THEN
+            passed = passed + 1
+        ELSEIF LEFT$(row$, 3) = "NO|" THEN
+            Check(FALSE, title$ + ": " + MID$(row$, 3))
+        ELSEIF LEFT$(row$, 5) = "SHOW|" THEN
+            day_text$ = MID$(row$, 5, 10)
+            shown$ = RowAt$(rows, k + 1)
+            wanted$ = RowAt$(rows, k + 2)
+            Check(shown$ = wanted$ ANDALSO LEFT$(shown$, 11) = "[" + day_text$, title$ + ": " + MID$(row$, 16) + " (want " + wanted$ + " for " + day_text$ + ", got " + shown$ + ")")
+        ELSEIF LEFT$(row$, 6) = "EMPTY|" THEN
+            shown$ = RowAt$(rows, k + 1)
+            Check(shown$ = "[]", title$ + ": " + MID$(row$, 6) + " (want [], got " + shown$ + ")")
+        ELSEIF row$ = "DONE" THEN
+            done = TRUE
+        ENDIF
+    NEXT k
+    Check(done, title$ + ": the program runs to its end")
+    IF NOT done THEN PRINT "  output was: "; output$
+ENDSUB
+
+' Starts the program text of one case: the import and the check helpers
+SUB Prologue(module_name$)
+    src$ = ""
+    L("OPTION ~EXPLICIT~")
+    L("IMPORT " + module_name$)
+    L("SUB Expect(got$, want$, label$)")
+    L("    IF got$ = want$ THEN")
+    L("        PRINT ~OK|~; label$")
+    L("    ELSE")
+    L("        PRINT ~NO|~; label$; ~ (want ~; want$; ~, got ~; got$; ~)~")
+    L("    ENDIF")
+    L("ENDSUB")
+    L("SUB Truth(ok AS BOOLEAN, label$)")
+    L("    IF ok THEN")
+    L("        PRINT ~OK|~; label$")
+    L("    ELSE")
+    L("        PRINT ~NO|~; label$")
+    L("    ENDIF")
+    L("ENDSUB")
+ENDSUB
+
+' Emits the three rows of a SHOW check for an expression of the importing program
+SUB Shows(expr$, day_text$, label$)
+    L("PRINT ~SHOW|" + day_text$ + "|" + label$ + "~")
+    L("PRINT ~[~; " + expr$ + "; ~]~")
+    RefRow(day_text$)
+ENDSUB
+
+SUB RefRow(day_text$)
+    L("ref_day = CVDATE(~" + day_text$ + "~)")
+    L("PRINT ~[~; ref_day; ~]~")
+ENDSUB
+
+SUB ShowsEmpty(expr$, label$)
+    L("PRINT ~EMPTY|" + label$ + "~")
+    L("PRINT ~[~; " + expr$ + "; ~]~")
+ENDSUB
+
+SUB RunCase(case_name$, title$)
+    L("PRINT ~DONE~")
+    SaveSource(case_name$ + ".jdb")
+    DIM source_path$ AS STRING = work$ + "/" + case_name$ + ".jdb"
+    DIM exe_path$ AS STRING = work$ + "/" + case_name$ + ".exe"
+    DIM child AS MAP
+
+    child = OS.EXEC(compiler$, [source_path$])
+    Judge("" + child{"output"}, title$ + ", interpreted")
+
+    child = OS.EXEC(compiler$, ["-c", source_path$])
+    IF FILE.EXISTS(exe_path$) THEN
+        Check(TRUE, title$ + ": -c accepts the program")
+        made_files = APPEND(made_files, exe_path$)
+        child = OS.EXEC(exe_path$, [])
+        Judge("" + child{"output"}, title$ + ", compiled")
+        Check(("" + child{"exit_code"}) <> "139", title$ + ": the compiled program does not segfault")
+    ELSE
+        Check(FALSE, title$ + ": -c accepts the program")
+        PRINT "  compiler said: "; child{"output"}
+    ENDIF
+ENDSUB
+
+SUB DeclareSlots()
+    L("DIM base_text AS STRING = ~2026-05-03~")
+    L("DIM texts AS ARRAY = [~2026-07-08~]")
+    L("DIM cfg AS MAP = {~day~: ~2026-08-09~}")
+    L("FUNC DayText() AS STRING")
+    L("    RETURN ~2026-09-10~")
+    L("ENDFUNC")
+    L("FUNC Opening() AS DATE")
+    L("    RETURN CVDATE(~2026-04-01~)")
+    L("ENDFUNC")
+    L("EXPORT DIM due AS DATE = CVDATE(~2026-05-03~)")
+    L("EXPORT DIM from_var AS DATE = CVDATE(base_text)")
+    L("EXPORT DIM from_join AS DATE = CVDATE(~2026-06~ + ~-07~)")
+    L("EXPORT DIM from_call AS DATE = CVDATE(DayText())")
+    L("EXPORT DIM from_cell AS DATE = CVDATE(texts[0])")
+    L("EXPORT DIM from_field AS DATE = CVDATE(cfg{~day~})")
+    L("EXPORT DIM grace AS DATE = DATEADD(~D~, 7, CVDATE(~2026-05-03~))")
+    L("EXPORT DIM opened AS DATE = Opening()")
+    L("EXPORT DIM closed AS DATE")
+ENDSUB
+
+' The modules with SUBs are separate, so that a SUB -c refuses does not take the
+' cases of the importing program with it
+SUB WriteModules()
+    src$ = ""
+    L("EXPORT MODULE SQXDATE")
+    L("OPTION ~EXPLICIT~")
+    DeclareSlots()
+    SaveSource("SQXDATE.jdb")
+
+    L("EXPORT MODULE SQXDSUB")
+    L("OPTION ~EXPLICIT~")
+    DeclareSlots()
+    L("EXPORT SUB PrintDue()")
+    L("    PRINT ~[~; due; ~]~")
+    L("ENDSUB")
+    L("EXPORT SUB PrintGrace()")
+    L("    PRINT ~[~; grace; ~]~")
+    L("ENDSUB")
+    L("EXPORT SUB PrintOpened()")
+    L("    PRINT ~[~; opened; ~]~")
+    L("ENDSUB")
+    L("EXPORT SUB PrintClosed()")
+    L("    PRINT ~[~; closed; ~]~")
+    L("ENDSUB")
+    L("EXPORT FUNC DueType$()")
+    L("    RETURN TYPEOF(due)")
+    L("ENDFUNC")
+    L("EXPORT FUNC GraceType$()")
+    L("    RETURN TYPEOF(grace)")
+    L("ENDFUNC")
+    L("EXPORT FUNC OpenedType$()")
+    L("    RETURN TYPEOF(opened)")
+    L("ENDFUNC")
+    L("EXPORT FUNC ClosedType$()")
+    L("    RETURN TYPEOF(closed)")
+    L("ENDFUNC")
+    L("EXPORT FUNC DueIsMayThird() AS BOOLEAN")
+    L("    RETURN due = CVDATE(~2026-05-03~)")
+    L("ENDFUNC")
+    L("EXPORT FUNC DaysOfGrace() AS DOUBLE")
+    L("    RETURN DATEDIFF(~D~, due, grace)")
+    L("ENDFUNC")
+    L("EXPORT SUB CloseLiteral()")
+    L("    closed = CVDATE(~2026-12-14~)")
+    L("ENDSUB")
+    L("EXPORT SUB CloseGiven(d AS DATE)")
+    L("    closed = d")
+    L("ENDSUB")
+    L("EXPORT SUB CloseExpression()")
+    L("    closed = DATEADD(~D~, 1, due)")
+    L("ENDSUB")
+    L("EXPORT SUB CloseCall()")
+    L("    closed = Opening()")
+    L("ENDSUB")
+    L("EXPORT SUB CloseCell()")
+    L("    DIM days AS ARRAY = [CVDATE(~2026-10-11~)]")
+    L("    closed = days[0]")
+    L("ENDSUB")
+    L("EXPORT SUB CloseField()")
+    L("    DIM box AS MAP")
+    L("    box{~d~} = CVDATE(~2026-11-12~)")
+    L("    closed = box{~d~}")
+    L("ENDSUB")
+    L("EXPORT SUB MoveDue()")
+    L("    due = CVDATE(~2027-01-02~)")
+    L("ENDSUB")
+    SaveSource("SQXDSUB.jdb")
+
+    L("EXPORT MODULE SQXDCOPY")
+    L("OPTION ~EXPLICIT~")
+    L("EXPORT DIM due AS DATE = CVDATE(~2026-05-03~)")
+    L("EXPORT SUB PrintCopy()")
+    L("    DIM d AS DATE")
+    L("    d = due")
+    L("    PRINT ~[~; d; ~]~")
+    L("ENDSUB")
+    L("EXPORT FUNC CopyType$()")
+    L("    DIM d AS DATE")
+    L("    d = due")
+    L("    RETURN TYPEOF(d)")
+    L("ENDFUNC")
+    SaveSource("SQXDCOPY.jdb")
+ENDSUB
+
+' name, day and wording of every slot declared with a value
+FUNC ValueSlots() AS ARRAY
+    RETURN [["due", "2026-05-03", "declared from CVDATE of a literal"], ["from_var", "2026-05-03", "declared from CVDATE of a variable"], ["from_join", "2026-06-07", "declared from CVDATE of an expression"], ["from_call", "2026-09-10", "declared from CVDATE of a FUNC answer"], ["from_cell", "2026-07-08", "declared from CVDATE of an array cell"], ["from_field", "2026-08-09", "declared from CVDATE of a map field"], ["grace", "2026-05-10", "declared from DATEADD"], ["opened", "2026-04-01", "declared from a FUNC AS DATE of the module"]]
+ENDFUNC
+
+SUB CaseDeclared()
+    DIM slots AS ARRAY = ValueSlots()
+    DIM k AS INTEGER = 0
+    DIM full$ AS STRING = ""
+    Prologue("SQXDATE")
+    L("DIM ref_day AS DATE")
+    FOR k = 0 TO LEN(slots) - 1
+        full$ = "SQXDATE." + slots[k][0]
+        L("Expect(TYPEOF(" + full$ + "), ~DATE~, ~TYPEOF of M.name " + slots[k][2] + " answers DATE~)")
+        Shows(full$, "" + slots[k][1], "PRINT of M.name " + slots[k][2] + " shows the date")
+    NEXT k
+    RunCase("declared", "EXPORT DIM AS DATE with a value")
+ENDSUB
+
+SUB CaseReadInFunc()
+    DIM slots AS ARRAY = ValueSlots()
+    DIM k AS INTEGER = 0
+    DIM full$ AS STRING = ""
+    Prologue("SQXDATE")
+    L("SUB Look()")
+    L("    DIM ref_day AS DATE")
+    FOR k = 0 TO LEN(slots) - 1
+        full$ = "SQXDATE." + slots[k][0]
+        L("Expect(TYPEOF(" + full$ + "), ~DATE~, ~in a SUB of the program TYPEOF of M.name " + slots[k][2] + " answers DATE~)")
+        Shows(full$, "" + slots[k][1], "in a SUB of the program PRINT of M.name " + slots[k][2] + " shows the date")
+    NEXT k
+    L("ENDSUB")
+    L("Look()")
+    RunCase("readfunc", "M.name read inside a SUB of the program")
+ENDSUB
+
+SUB CaseCompare()
+    Prologue("SQXDATE")
+    L("DIM may3 AS DATE = CVDATE(~2026-05-03~)")
+    L("DIM days AS ARRAY = [CVDATE(~2026-05-01~)]")
+    L("DIM box AS MAP")
+    L("box{~d~} = CVDATE(~2026-05-10~)")
+    L("FUNC MayThird() AS DATE")
+    L("    RETURN CVDATE(~2026-05-03~)")
+    L("ENDFUNC")
+    L("Truth(SQXDATE.due = CVDATE(~2026-05-03~), ~M.name equals the same date written as CVDATE~)")
+    L("Truth(SQXDATE.due = may3, ~M.name equals the same date in a variable~)")
+    L("Truth(SQXDATE.due = MayThird(), ~M.name equals the same date from a FUNC~)")
+    L("Truth(SQXDATE.due > days[0], ~M.name is later than an earlier date in an array cell~)")
+    L("Truth(SQXDATE.due < box{~d~}, ~M.name is earlier than a later date in a map field~)")
+    L("Truth(SQXDATE.due <> DATEADD(~D~, 1, may3), ~M.name differs from the next day~)")
+    L("Truth(SQXDATE.grace > SQXDATE.due, ~two exported dates compare by time~)")
+    L("Truth(SQXDATE.opened < may3, ~a date from a FUNC AS DATE compares with a date~)")
+    L("Truth(DATEDIFF(~D~, CVDATE(~2026-05-01~), SQXDATE.due) = 2, ~DATEDIFF to M.name counts the days~)")
+    L("Truth(DATEDIFF(~D~, SQXDATE.due, SQXDATE.grace) = 7, ~DATEDIFF between two exported dates counts the days~)")
+    L("Truth(DATEDIFF(~D~, SQXDATE.due, may3) = 0, ~DATEDIFF of M.name and the same date is zero~)")
+    L("SUB Look()")
+    L("    DIM local_day AS DATE = CVDATE(~2026-05-03~)")
+    L("    Truth(SQXDATE.due = local_day, ~in a SUB of the program M.name equals the same date~)")
+    L("    Truth(SQXDATE.grace > local_day, ~in a SUB of the program a later exported date compares greater~)")
+    L("    Truth(DATEDIFF(~D~, local_day, SQXDATE.grace) = 7, ~in a SUB of the program DATEDIFF counts the days~)")
+    L("ENDSUB")
+    L("Look()")
+    RunCase("compare", "comparison and DATEDIFF with M.name")
+ENDSUB
+
+SUB CaseTypedCopy()
+    Prologue("SQXDATE")
+    L("DIM ref_day AS DATE")
+    L("DIM d AS DATE")
+    L("d = SQXDATE.due")
+    L("Expect(TYPEOF(d), ~DATE~, ~a DIM AS DATE assigned from M.name answers DATE~)")
+    Shows("d", "2026-05-03", "a DIM AS DATE assigned from M.name prints the date")
+    L("d = SQXDATE.grace")
+    Shows("d", "2026-05-10", "a DIM AS DATE takes an exported date declared from DATEADD")
+    L("d = SQXDATE.opened")
+    Shows("d", "2026-04-01", "a DIM AS DATE takes an exported date declared from a FUNC AS DATE")
+    L("SUB Look()")
+    L("    DIM inner AS DATE")
+    L("    inner = SQXDATE.due")
+    L("    Expect(TYPEOF(inner), ~DATE~, ~in a SUB of the program the typed copy answers DATE~)")
+    L("    DIM ref_day AS DATE")
+    Shows("inner", "2026-05-03", "in a SUB of the program the typed copy prints the date")
+    L("ENDSUB")
+    L("Look()")
+    RunCase("typedcopy", "M.name assigned into a DATE variable")
+ENDSUB
+
+SUB CaseEmpty()
+    Prologue("SQXDATE")
+    L("DIM own_empty AS DATE")
+    ShowsEmpty("SQXDATE.closed", "declared without a value M.name prints as empty text")
+    L("Expect(TYPEOF(SQXDATE.closed), TYPEOF(own_empty), ~TYPEOF of the empty M.name is that of an empty DIM AS DATE~)")
+    L("SUB Look()")
+    ShowsEmpty("SQXDATE.closed", "in a SUB of the program the empty M.name prints as empty text")
+    L("ENDSUB")
+    L("Look()")
+    RunCase("empty", "EXPORT DIM AS DATE without a value, never assigned")
+ENDSUB
+
+' One assignment from the program to M.name, followed by the reads of it
+SUB AssignAndRead(slot$, value$, day_text$, form$)
+    DIM full$ AS STRING = "SQXDATE." + slot$
+    L(full$ + " = " + value$)
+    L("Expect(TYPEOF(" + full$ + "), ~DATE~, ~after M.name = " + form$ + " TYPEOF answers DATE~)")
+    Shows(full$, day_text$, "after M.name = " + form$ + " PRINT shows that date")
+    L("Truth(" + full$ + " = CVDATE(~" + day_text$ + "~), ~after M.name = " + form$ + " it equals that date~)")
+ENDSUB
+
+SUB ProgramValues()
+    L("DIM ref_day AS DATE")
+    L("DIM pick AS DATE = CVDATE(~2026-02-03~)")
+    L("DIM days AS ARRAY = [CVDATE(~2026-10-11~)]")
+    L("DIM box AS MAP")
+    L("box{~d~} = CVDATE(~2026-11-12~)")
+    L("FUNC Chosen() AS DATE")
+    L("    RETURN CVDATE(~2026-09-10~)")
+    L("ENDFUNC")
+ENDSUB
+
+SUB CaseAssignEmpty()
+    Prologue("SQXDATE")
+    ProgramValues()
+    ShowsEmpty("SQXDATE.closed", "before the assignment M.name prints as empty text")
+    AssignAndRead("closed", "CVDATE(~2026-12-14~)", "2026-12-14", "CVDATE of a literal")
+    L("DIM d AS DATE")
+    L("d = SQXDATE.closed")
+    Shows("d", "2026-12-14", "a DIM AS DATE takes the assigned M.name")
+    L("Truth(DATEDIFF(~D~, CVDATE(~2026-12-01~), SQXDATE.closed) = 13, ~DATEDIFF counts to the assigned M.name~)")
+    AssignAndRead("closed", "pick", "2026-02-03", "a variable")
+    AssignAndRead("closed", "DATEADD(~D~, 2, pick)", "2026-02-05", "an expression")
+    AssignAndRead("closed", "Chosen()", "2026-09-10", "a FUNC answer")
+    AssignAndRead("closed", "days[0]", "2026-10-11", "an array cell")
+    AssignAndRead("closed", "box{~d~}", "2026-11-12", "a map field")
+    RunCase("assignempty", "empty M.name assigned by the importing program")
+ENDSUB
+
+SUB CaseAssignDeclared()
+    Prologue("SQXDATE")
+    ProgramValues()
+    AssignAndRead("due", "CVDATE(~2027-03-04~)", "2027-03-04", "CVDATE over a declared value")
+    AssignAndRead("grace", "pick", "2026-02-03", "a variable over a DATEADD value")
+    AssignAndRead("opened", "Chosen()", "2026-09-10", "a FUNC answer over a FUNC AS DATE value")
+    RunCase("assigndeclared", "M.name with a value written by the importing program")
+ENDSUB
+
+SUB CaseAssignInProgramSub()
+    Prologue("SQXDATE")
+    L("SUB Store(given AS DATE)")
+    L("    DIM ref_day AS DATE")
+    AssignAndRead("closed", "given", "2026-06-07", "a parameter inside a SUB of the program")
+    AssignAndRead("due", "CVDATE(~2027-03-04~)", "2027-03-04", "CVDATE inside a SUB of the program")
+    L("ENDSUB")
+    L("Store(CVDATE(~2026-06-07~))")
+    L("DIM ref_day AS DATE")
+    Shows("SQXDATE.closed", "2026-06-07", "the main program sees what its SUB assigned to the empty M.name")
+    Shows("SQXDATE.due", "2027-03-04", "the main program sees what its SUB assigned to the declared M.name")
+    RunCase("assignsub", "M.name written inside a SUB of the importing program")
+ENDSUB
+
+' A SHOW check whose value row is printed by a SUB of the module
+SUB ModuleShows(call_line$, day_text$, label$)
+    L("PRINT ~SHOW|" + day_text$ + "|" + label$ + "~")
+    L(call_line$)
+    RefRow(day_text$)
+ENDSUB
+
+SUB CaseModuleRead()
+    Prologue("SQXDSUB")
+    L("DIM ref_day AS DATE")
+    L("Expect(SQXDSUB.DueType$(), ~DATE~, ~in the module TYPEOF of the bare name declared from CVDATE answers DATE~)")
+    L("Expect(SQXDSUB.GraceType$(), ~DATE~, ~in the module TYPEOF of the bare name declared from DATEADD answers DATE~)")
+    L("Expect(SQXDSUB.OpenedType$(), ~DATE~, ~in the module TYPEOF of the bare name declared from a FUNC AS DATE answers DATE~)")
+    ModuleShows("SQXDSUB.PrintDue()", "2026-05-03", "a SUB of the module prints the date declared from CVDATE")
+    ModuleShows("SQXDSUB.PrintGrace()", "2026-05-10", "a SUB of the module prints the date declared from DATEADD")
+    ModuleShows("SQXDSUB.PrintOpened()", "2026-04-01", "a SUB of the module prints the date declared from a FUNC AS DATE")
+    L("Truth(SQXDSUB.DueIsMayThird(), ~in the module the bare name compares equal to its date~)")
+    L("Truth(SQXDSUB.DaysOfGrace() = 7, ~in the module DATEDIFF of two bare names counts the days~)")
+    L("PRINT ~EMPTY|a SUB of the module prints the unassigned slot as empty text~")
+    L("SQXDSUB.PrintClosed()")
+    RunCase("moduleread", "bare name read inside the module")
+ENDSUB
+
+SUB WriteByModule(call_line$, day_text$, form$)
+    L(call_line$)
+    L("Expect(SQXDSUB.ClosedType$(), ~DATE~, ~after a SUB of the module assigns " + form$ + " the module sees DATE~)")
+    L("Expect(TYPEOF(SQXDSUB.closed), ~DATE~, ~after a SUB of the module assigns " + form$ + " the program sees DATE~)")
+    ModuleShows("SQXDSUB.PrintClosed()", day_text$, "after a SUB of the module assigns " + form$ + " the module prints that date")
+    Shows("SQXDSUB.closed", day_text$, "after a SUB of the module assigns " + form$ + " the program prints that date")
+ENDSUB
+
+SUB CaseModuleWrite()
+    Prologue("SQXDSUB")
+    L("DIM ref_day AS DATE")
+    L("DIM pick AS DATE = CVDATE(~2026-02-03~)")
+    WriteByModule("SQXDSUB.CloseLiteral()", "2026-12-14", "CVDATE of a literal")
+    WriteByModule("SQXDSUB.CloseGiven(pick)", "2026-02-03", "a DATE parameter")
+    WriteByModule("SQXDSUB.CloseExpression()", "2026-05-04", "an expression")
+    WriteByModule("SQXDSUB.CloseCall()", "2026-04-01", "a FUNC answer")
+    WriteByModule("SQXDSUB.CloseCell()", "2026-10-11", "an array cell")
+    WriteByModule("SQXDSUB.CloseField()", "2026-11-12", "a map field")
+    L("SQXDSUB.MoveDue()")
+    L("Expect(SQXDSUB.DueType$(), ~DATE~, ~a declared slot rewritten by the module answers DATE~)")
+    ModuleShows("SQXDSUB.PrintDue()", "2027-01-02", "a declared slot rewritten by the module prints the new date there")
+    Shows("SQXDSUB.due", "2027-01-02", "a declared slot rewritten by the module prints the new date in the program")
+    RunCase("modulewrite", "bare name written inside the module")
+ENDSUB
+
+SUB CaseProgramWriteModuleRead()
+    Prologue("SQXDSUB")
+    L("DIM ref_day AS DATE")
+    L("SQXDSUB.closed = CVDATE(~2026-06-07~)")
+    L("Expect(SQXDSUB.ClosedType$(), ~DATE~, ~the module sees DATE after the program assigns the empty slot~)")
+    ModuleShows("SQXDSUB.PrintClosed()", "2026-06-07", "the module prints the date the program assigned to the empty slot")
+    L("SQXDSUB.due = CVDATE(~2027-03-04~)")
+    L("Expect(SQXDSUB.DueType$(), ~DATE~, ~the module sees DATE after the program rewrites a declared slot~)")
+    ModuleShows("SQXDSUB.PrintDue()", "2027-03-04", "the module prints the date the program assigned to a declared slot")
+    RunCase("programwrite", "M.name written by the program and read by the module")
+ENDSUB
+
+SUB CaseModuleCopy()
+    Prologue("SQXDCOPY")
+    L("DIM ref_day AS DATE")
+    L("Expect(SQXDCOPY.CopyType$(), ~DATE~, ~in the module a DIM AS DATE assigned from the bare name answers DATE~)")
+    ModuleShows("SQXDCOPY.PrintCopy()", "2026-05-03", "in the module a DIM AS DATE assigned from the bare name prints the date")
+    RunCase("modulecopy", "bare name assigned into a DATE variable inside the module")
+ENDSUB
+
+DIM candidates AS ARRAY = ["build/jdbasic", "../../build/jdbasic", "build\jdBasic.exe", "..\..\build\jdBasic.exe"]
+DIM c AS INTEGER = 0
+FOR c = 0 TO LEN(candidates) - 1
+    IF compiler$ = "" ANDALSO FILE.EXISTS("" + candidates[c]) THEN compiler$ = "" + candidates[c]
+NEXT c
+
+IF compiler$ = "" THEN
+    Check(FALSE, "the jdBasic binary is found under build/")
+ELSE
+    ' a compiled child finds its runtime library beside the compiler
+    IF INSTR(compiler$, "/") >= 0 THEN SETENV "LD_LIBRARY_PATH", LEFT$(compiler$, LEN(compiler$) - LEN("/jdbasic"))
+    work$ = MKTEMP$("sqxd")
+    MKDIR work$
+    WriteModules()
+    CaseDeclared()
+    CaseReadInFunc()
+    CaseCompare()
+    CaseTypedCopy()
+    CaseEmpty()
+    CaseAssignEmpty()
+    CaseAssignDeclared()
+    CaseAssignInProgramSub()
+    CaseModuleRead()
+    CaseModuleWrite()
+    CaseProgramWriteModuleRead()
+    CaseModuleCopy()
+    IF FILE.EXISTS(work$ + "/jdbasic_default.ttf") THEN made_files = APPEND(made_files, work$ + "/jdbasic_default.ttf")
+    DIM f AS INTEGER = 0
+    FOR f = 0 TO LEN(made_files) - 1
+        KILL "" + made_files[f]
+    NEXT f
+    TRY
+        RMDIR work$
+    CATCH
+        PRINT "note: temp directory left behind: "; work$
+    ENDTRY
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

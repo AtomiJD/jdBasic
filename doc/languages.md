@@ -274,7 +274,7 @@ DIM A AS INTEGER = 2
 DIM M AS MAP = {"Name":"Atomi"}
 ```
 
-`AS DATE` declares a slot that holds a point in time: it reads and prints as a date on both backends, `TYPEOF` answers `DATE`, and one that was declared without a value reads as empty text until something is assigned.
+`AS DATE` declares a slot that holds a point in time: it reads and prints as a date on both backends, `TYPEOF` answers `DATE`, and one that was declared without a value reads as empty text until something is assigned. A module's `EXPORT DIM name AS DATE` is such a slot too, read and written as `MODULE.name` from the importing program and by its bare name inside the module. Compiled, assigning an `AS DATE` parameter, a map field or an array cell to it keeps it a date; text arriving that way is parsed as `CVDATE` does, and empty text leaves it empty. Compiled, a `FUNC ... AS DATE` whose every `RETURN` is a date call such as `CVDATE` or `DATEADD` answers a date, except an `ASYNC FUNC` or one taken as a function reference with `@`, which answer the date's text.
 
 **`DIM array[size1, size2, ...]`**
 Declares an N-dimensional array with given sizes.

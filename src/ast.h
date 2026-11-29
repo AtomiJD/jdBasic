@@ -281,6 +281,8 @@ struct Param {
     // The user type named after AS, when there is one; OBJECT alone does
     // not say which.
     std::string type_name;
+    // `AS DATE`; `type` alone says STRING.
+    bool as_date = false;
     // A trailing parameter may name what it stands for when the caller
     // leaves it out. Literals only: a default that had to be evaluated
     // would need a scope to be evaluated in, and there is none at the
@@ -363,6 +365,8 @@ struct Stmt {
     // export marker of a FUNC or DIM, the text of a REACT formula, and the
     // first of two FOR EACH loop variables (the index or key)
     std::string label;
+    // EXPORT DIM x AS DATE: `label` keeps the type name, this marks the export
+    bool exported_date = false;
 
     // IF
     std::vector<IfBranch> branches;
@@ -370,6 +374,7 @@ struct Stmt {
     // SUB / FUNCTION: func_name, ext().params
     std::string func_name;
     VarType return_type = VarType::NONE;
+    bool returns_date = false;   // FUNC ... AS DATE
     std::vector<StmtPtr> body;
 
     // DO_LOOP

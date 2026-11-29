@@ -554,6 +554,8 @@ private:
     // Those of them declared without a user type: a global object of the
     // same name does not describe them.
     std::unordered_set<std::string> current_untyped_params;
+    // Parameters declared AS DATE; they arrive as the date's text.
+    std::unordered_set<std::string> current_date_params;
     // Locals of that function declared AS a user type.
     std::unordered_set<std::string> current_udt_locals;
     // The same for top-level variables, over the whole program: a SUB body
@@ -719,6 +721,8 @@ private:
     // Top-level names DIMmed AS a number, known before any FUNC or SUB that
     // writes them is compiled.
     std::unordered_set<std::string> declared_number_globals;
+    // Globals DIMmed AS DATE.
+    std::unordered_set<std::string> declared_date_globals;
     // Number globals an assignment adds tagged cells to (`t = t + m{k}`):
     // their DIM keeps them runtime-typed instead of narrowing to the
     // initializer's kind.
@@ -900,6 +904,8 @@ private:
     // A runtime-tagged value rendered the way PRINT would show it.
     LLVMValueRef runtime_to_text(LLVMValueRef bits, LLVMValueRef rtag);
     RuntimeFunc* get_runtime_func(const std::string& name);
+    LLVMValueRef text_into_date(LLVMValueRef text);
+    LLVMValueRef runtime_into_date(TypedValue tv);
     // Coerce a TypedValue to the expected LLVM type (prevents type mismatches)
     LLVMValueRef coerce_to(TypedValue tv, LLVMTypeRef target);
     LLVMValueRef codegen_array_size(const Expr& e);

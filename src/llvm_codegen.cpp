@@ -2829,7 +2829,13 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         return any;
     };
     for (auto& [name, decl] : decls) {
-        if (!decl.stmt || decl.return_tag != JD_TAG_F64) continue;
+        if (!decl.stmt) continue;
+        // AS DATE parses as STRING, so such a FUNC starts out typed as text.
+        // AWAIT and a function reference hand on no date kind, so there the
+        // text stays.
+        bool declared_date = decl.stmt->returns_date && decl.return_tag == JD_TAG_STR &&
+                             !decl.is_async && !funcref_named.count(name);
+        if (decl.return_tag != JD_TAG_F64 && !declared_date) continue;
         bool any = false, all = true;
         scan_date_returns(*decl.stmt, any, all);
         if (any && all) decl.return_tag = JD_TAG_DATE;
@@ -6199,6 +6205,7 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
     // Pre-scan DIM AS TypeName to know which variables are UDT objects
     std::unordered_set<std::string> udt_var_names;
     declared_number_globals.clear();
+    declared_date_globals.clear();
     // A global DIMmed to a table is an array of rows for the FUNCs and SUBs
     // too, which are compiled before its DIM; codegen_function takes the
     // mark off again for its own parameters and locals of the same name.
@@ -6233,6 +6240,8 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
              stmt->var_type == VarType::FLOAT16 || stmt->var_type == VarType::FLOAT32 ||
              stmt->var_type == VarType::FLOAT64))
             declared_number_globals.insert(stmt->var_name);
+        if (stmt && stmt->kind == StmtKind::DIM && stmt_declares_date(*stmt))
+            declared_date_globals.insert(stmt->var_name);
         if (stmt && stmt->kind == StmtKind::DIM && !stmt->label.empty() &&
             type_names.count(stmt->label)) {
             udt_var_names.insert(stmt->var_name);
@@ -8113,13 +8122,16 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     runtime_later_locals.clear();
     auto saved_param_names = std::move(current_param_names);
     auto saved_untyped_params = std::move(current_untyped_params);
+    auto saved_date_params = std::move(current_date_params);
     auto saved_udt_locals = std::move(current_udt_locals);
     current_param_names.clear();
     current_untyped_params.clear();
+    current_date_params.clear();
     current_udt_locals.clear();
     for (auto& pn : stmt.params()) {
         current_param_names.insert(pn.name);
         if (pn.type_name.empty()) current_untyped_params.insert(pn.name);
+        if (pn.as_date) current_date_params.insert(pn.name);
     }
     bool saved_copy_param_returns = copy_param_returns;
     copy_param_returns = fresh_string_funcs.count(stmt.func_name) > 0;
@@ -8494,6 +8506,7 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     runtime_later_locals = std::move(saved_runtime_later);
     current_param_names = std::move(saved_param_names);
     current_untyped_params = std::move(saved_untyped_params);
+    current_date_params = std::move(saved_date_params);
     current_udt_locals = std::move(saved_udt_locals);
     copy_param_returns = saved_copy_param_returns;
     array_array_vars = std::move(saved_array_array);
@@ -9647,6 +9660,20 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         LLVMValueRef f = coerce_to(rhs, f64_type);
         if (vi->tag == JD_TAG_I64) rhs = { LLVMBuildFPToSI(builder, f, i64_type, "decl_i"), JD_TAG_I64 };
         else rhs = { f, vi->tag };
+    }
+    // A global DIMmed AS DATE keeps its kind too: FUNC bodies read the one
+    // slot made for it. Text names a date and is parsed, as codegen_dim does.
+    if (vi && vi->tag == JD_TAG_DATE && declared_date_globals.count(stmt.var_name) &&
+        !scopes.empty() && scopes[0].vars.count(stmt.var_name) &&
+        &scopes[0].vars.at(stmt.var_name) == vi &&
+        rhs.tag == JD_TAG_RUNTIME && rhs.runtime_tag) {
+        rhs = { runtime_into_date(rhs), JD_TAG_DATE };
+    }
+    // An AS DATE parameter holds its date as text.
+    if (vi && vi->tag == JD_TAG_DATE && rhs.tag == JD_TAG_STR && stmt.expr &&
+        stmt.expr->kind == ExprKind::VARIABLE &&
+        current_date_params.count(stmt.expr->str_val)) {
+        rhs = { text_into_date(rhs.val), JD_TAG_DATE };
     }
     // Tag 7 (runtime-tagged): ALWAYS store as tag 7 with companion alloca.
     // Never coerce to a concrete type - the runtime tag carries the truth
@@ -25095,6 +25122,57 @@ LLVMValueRef LLVMCodegen::codegen_array_size(const Expr& e) {
     if (LLVMTypeOf(v.val) == f64_type)
         return LLVMBuildFPToSI(builder, v.val, i64_type, "size_i");
     return v.val;
+}
+
+// Epoch seconds out of a date's text; empty text is the empty date.
+LLVMValueRef LLVMCodegen::text_into_date(LLVMValueRef text) {
+    LLVMTypeRef i8 = LLVMInt8TypeInContext(ctx);
+    LLVMBasicBlockRef bb_start = LLVMGetInsertBlock(builder);
+    LLVMBasicBlockRef bb_parse = LLVMAppendBasicBlock(current_fn, "text_date.parse");
+    LLVMBasicBlockRef bb_merge = LLVMAppendBasicBlock(current_fn, "text_date.merge");
+    LLVMValueRef first = LLVMBuildLoad2(builder, i8, text, "text_date.first");
+    LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, first,
+        LLVMConstInt(i8, 0, 0), "text_date.empty"), bb_merge, bb_parse);
+
+    LLVMPositionBuilderAtEnd(builder, bb_parse);
+    auto& cv = runtime_funcs["CVDATE"];
+    LLVMValueRef parsed = LLVMBuildCall2(builder, cv.fn_type, cv.fn, &text, 1, "text_date.cv");
+    LLVMBuildBr(builder, bb_merge);
+
+    LLVMPositionBuilderAtEnd(builder, bb_merge);
+    LLVMValueRef phi = LLVMBuildPhi(builder, f64_type, "text_date");
+    LLVMValueRef vals[] = {
+        LLVMConstReal(f64_type, std::numeric_limits<double>::quiet_NaN()), parsed };
+    LLVMBasicBlockRef blocks[] = { bb_start, bb_parse };
+    LLVMAddIncoming(phi, vals, blocks, 2);
+    return phi;
+}
+
+// Epoch seconds out of a runtime-tagged value.
+LLVMValueRef LLVMCodegen::runtime_into_date(TypedValue tv) {
+    LLVMBasicBlockRef bb_str = LLVMAppendBasicBlock(current_fn, "date.str");
+    LLVMBasicBlockRef bb_other = LLVMAppendBasicBlock(current_fn, "date.other");
+    LLVMBasicBlockRef bb_merge = LLVMAppendBasicBlock(current_fn, "date.merge");
+    LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
+        LLVMConstInt(i32_type, JD_TAG_STR, 0), "date_isstr"), bb_str, bb_other);
+
+    LLVMPositionBuilderAtEnd(builder, bb_str);
+    LLVMValueRef parsed = text_into_date(
+        LLVMBuildIntToPtr(builder, tv.val, i8_ptr_type, "date_sptr"));
+    LLVMBasicBlockRef bb_str_end = LLVMGetInsertBlock(builder);
+    LLVMBuildBr(builder, bb_merge);
+
+    LLVMPositionBuilderAtEnd(builder, bb_other);
+    LLVMValueRef number = coerce_to(tv, f64_type);
+    LLVMBasicBlockRef bb_other_end = LLVMGetInsertBlock(builder);
+    LLVMBuildBr(builder, bb_merge);
+
+    LLVMPositionBuilderAtEnd(builder, bb_merge);
+    LLVMValueRef phi = LLVMBuildPhi(builder, f64_type, "date_val");
+    LLVMValueRef vals[] = { parsed, number };
+    LLVMBasicBlockRef blocks[] = { bb_str_end, bb_other_end };
+    LLVMAddIncoming(phi, vals, blocks, 2);
+    return phi;
 }
 
 LLVMValueRef LLVMCodegen::coerce_to(TypedValue tv, LLVMTypeRef target) {
