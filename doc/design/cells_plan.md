@@ -73,14 +73,20 @@ library.
   `SVG.WRITEPNG` (`lib/raster.jdb`), without a window. A sheet shows it in
   the cell, a notebook links it below the block.
 
-## Without a window: `tools/cells.jdb`
+## Without a window: `tools/cells_cli.jdb`
 
 ```
-jdbasic tools/cells.jdb run    sheet.jdsheet [--set B2=6 ...] [--get D2:D12] [--csv out.csv]
-jdbasic tools/cells.jdb run    notes.md                     (writes the outputs back)
-jdbasic tools/cells.jdb check  notes.md | sheet.jdsheet     (exit 1 when a stored output is stale)
-jdbasic tools/cells.jdb serve  sheet.jdsheet --port 8100    (GET /cell/D2, POST /input/B2)
+jdbasic tools/cells_cli.jdb run    sheet.jdsheet [--set B2=6 ...] [--get D2:D12] [--csv out.csv]
+jdbasic tools/cells_cli.jdb run    notes.md                     (writes the outputs back)
+jdbasic tools/cells_cli.jdb check  notes.md | sheet.jdsheet (exit 1: a stored output is stale, or a cell shows an error)
+jdbasic tools/cells_cli.jdb serve  sheet.jdsheet --port 8100    (GET /cell/D2, POST /input/B2)
 ```
+
+The tool is not `tools/cells.jdb`: a script of that name would find itself
+for `IMPORT CELLS`. A sheet stores no values, so `check` of a sheet fails
+on cells that show an error; a notebook stores its outputs and fails when
+they come out otherwise. `--set` takes only cells marked `INPUT`.
+`--csv` comes with CSV exchange (#1163).
 
 `--trust` lets the code part and notebook blocks use file, OS and network
 calls. `check` belongs in CI: a notebook whose stored results no longer

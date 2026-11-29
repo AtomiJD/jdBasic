@@ -229,4 +229,19 @@ CATCH
 ENDTRY
 TESTKIT.ISTRUE(INSTR(bad_row$, "line 1") >= 0, "a broken row names its line")
 
+TESTKIT.SUITE("ranges as addresses")
+DIM block = CELLS.REFS("b2:c3")
+TESTKIT.EQ(LEN(block), 2, "a block has a row of addresses per row")
+TESTKIT.EQ(JOIN(block[0], ","), "B2,C2", "the first row, upper case")
+TESTKIT.EQ(JOIN(block[1], ","), "B3,C3", "the second row")
+TESTKIT.EQ(JOIN(CELLS.REFS("$D$7")[0], ","), "D7", "one cell is one row of one")
+TESTKIT.EQ(JOIN(CELLS.REFS("C3:B2")[0], ","), "B2,C2", "a range written backwards is the same range")
+DIM bad_range$ = ""
+TRY
+    DIM nothing = CELLS.REFS("Q")
+CATCH
+    bad_range$ = ERRMSG$
+ENDTRY
+TESTKIT.ISTRUE(INSTR(bad_range$, "not a cell or range") >= 0, "a word that is no cell is refused")
+
 TESTKIT.REPORT()

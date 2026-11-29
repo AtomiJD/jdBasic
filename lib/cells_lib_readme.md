@@ -49,6 +49,7 @@ PRINT CELLS.RANGE(s, "C1:C3")       ' [1, 2, 3]: the answer spilled down
 | `CELLS.READS(sheet, ref$)` | the cells a cell's formula reads |
 | `CELLS.READERS(sheet, ref$)` | the cells whose formulas read it |
 | `CELLS.FILLED(sheet)` | the cells that have a source |
+| `CELLS.REFS(range$)` | the cells of a range as rows of addresses: `[["B2", "C2"], ["B3", "C3"]]` for `B2:C3`, `[["D7"]]` for one cell |
 | `CELLS.REF$(text$)` | `A1` in upper case without `$` markers, or `""` when the text is no cell |
 | `CELLS.AT$(col, row)` | the address of column `col` (1 is A) and row `row` |
 | `CELLS.CONFIG` | the tuning numbers: `max_spill_cells` (100000) |
@@ -91,6 +92,28 @@ ENDFUNC
 - The code of a file is screened like a formula unless `trusted` is given:
   a sheet someone sent does not run `KILL` or `OS.EXEC` when it is opened.
 
+## The command line
+
+`tools/cells_cli.jdb` runs a sheet without a window, on Windows, Linux
+and macOS:
+
+```
+jdbasic tools/cells_cli.jdb run   budget.jdsheet --set B4=100 --get B5:B7
+jdbasic tools/cells_cli.jdb check budget.jdsheet
+```
+
+- `run` sets the inputs named by `--set CELL=value` (a constant, or a
+  formula after `=`) and prints each `--get` range a row per line, the
+  cells of a row separated by a tab, as the cells show them. Without
+  `--get` it prints every cell with a source as `A1<tab>text`.
+- `--set` takes only cells the sheet marks `INPUT`; any other is refused
+  with the inputs named.
+- `check` exits 1 when a cell shows an error and names each one with its
+  reason on stderr; it prints `ok` and the count otherwise.
+- `--trust` lets the code tab use file, process and network calls.
+- Exit codes: 0 fine, 1 a printed or checked cell shows an error, 2 a
+  usage error or a sheet that does not load.
+
 ## Notes
 
 - **References** are `A1` to `ZZZ...`, with or without `$` markers, in any
@@ -118,7 +141,7 @@ ENDFUNC
 - **The code tab** is defined in the program's VM with `EXECUTE`: its FUNCs
   share names with the program's own, so a sheet's FUNC of the same name as
   one of the program replaces it. Give a sheet's FUNCs names of their own.
-- Not yet: the command line (#1160), notebooks (#1161), pictures as values (#1162), CSV and xlsx
+- Not yet: notebooks (#1161), pictures as values (#1162), CSV and xlsx
   (#1163).
 
 ## Speed

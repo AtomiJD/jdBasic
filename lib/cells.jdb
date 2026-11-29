@@ -711,6 +711,28 @@ EXPORT FUNC RANGE(sheet, range_text$)
     RETURN EVAL(RangeLiteral$(sheet, a$, b$))
 ENDFUNC
 
+' The cells of a range as rows of addresses, [["A1"]] for one cell
+EXPORT FUNC REFS(range_text$)
+    DIM parts = SPLIT(range_text$, ":")
+    DIM a$ = REF$(parts[0])
+    DIM b$ = a$
+    IF LEN(parts) > 1 THEN b$ = REF$(parts[1])
+    IF a$ = "" ORELSE b$ = "" ORELSE LEN(parts) > 2 THEN THROW "CELLS.REFS: not a cell or range: " + range_text$
+    DIM span = RangeCells(a$, b$)
+    DIM flat = span{"refs"}
+    DIM rows = []
+    DIM r = 0
+    FOR r = 0 TO span{"rows"} - 1
+        DIM one_row = []
+        DIM c = 0
+        FOR c = 0 TO span{"cols"} - 1
+            one_row = APPEND(one_row, flat[r * span{"cols"} + c])
+        NEXT c
+        rows = APPEND(rows, [one_row])
+    NEXT r
+    RETURN rows
+ENDFUNC
+
 ' Gives a cell a name formulas can use in its place
 EXPORT SUB NAME(sheet, name$, ref_text$)
     DIM ref$ = REF$(ref_text$)

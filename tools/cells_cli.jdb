@@ -1,0 +1,167 @@
+' cells_cli.jdb - a sheet of lib/cells.jdb from the command line, without a window.
+'
+'   jdbasic tools/cells_cli.jdb run   sheet.jdsheet [--set B2=6 ...] [--get D2:D12 ...] [--trust]
+'   jdbasic tools/cells_cli.jdb check sheet.jdsheet [--trust]
+'
+' run    loads the sheet, sets the inputs named by --set (a cell the sheet
+'        marks INPUT; the value is a constant or =formula), and prints what
+'        each --get names: one row of the range per line, the cells of a row
+'        separated by a tab, as the cells show them. Without --get every
+'        cell with a source is printed as "A1<tab>text". Exit 1 when a cell
+'        it prints shows an error; the reason goes to stderr.
+' check  loads the sheet and exits 1 when any cell shows an error, naming
+'        each with its reason on stderr; prints "ok" and the count otherwise.
+'
+' --trust lets the sheet's code tab use file, process and network calls;
+' without it such code is refused and the sheet does not load.
+' Exit 2 for a usage error or a sheet that does not load.
+
+IMPORT CELLS
+
+DIM TAB$ = CHR$(9)
+
+SUB Usage(msg$)
+    IF msg$ <> "" THEN DEBUG.PRINT "cells: " + msg$
+    DEBUG.PRINT "usage: cells run   sheet.jdsheet [--set B2=6 ...] [--get D2:D12 ...] [--trust]"
+    DEBUG.PRINT "       cells check sheet.jdsheet [--trust]"
+    END 2
+ENDSUB
+
+' A cell's error as one line for stderr
+FUNC ErrorLine$(sheet, ref$)
+    RETURN ref$ + ": " + CELLS.TEXT$(sheet, ref$) + " " + CELLS.MESSAGE$(sheet, ref$)
+ENDFUNC
+
+FUNC IsError(sheet, ref$)
+    DIM st$ = CELLS.STATE$(sheet, ref$)
+    RETURN st$ <> "" ANDALSO st$ <> "ok"
+ENDFUNC
+
+' Cells with a source, row by row and left to right
+FUNC Ordered(sheet)
+    DIM keys = CELLS.FILLED(sheet)
+    DIM i = 0
+    DIM rank = []
+    FOR i = 0 TO LEN(keys) - 1
+        DIM k$ = keys[i]
+        DIM digits = REGEX.FINDALL("[0-9]+", k$)
+        DIM letters$ = LEFT$(k$, LEN(k$) - LEN(digits[0]))
+        rank = APPEND(rank, LPAD$(digits[0], 9, "0") + LPAD$(letters$, 4, " "))
+    NEXT i
+    DIM order = GRADE(rank)
+    DIM out = []
+    FOR i = 0 TO LEN(order) - 1
+        out = APPEND(out, keys[order[i]])
+    NEXT i
+    RETURN out
+ENDFUNC
+
+FUNC OpenSheet(path$, trusted)
+    IF NOT FILE.EXISTS(path$) THEN Usage("no such file: " + path$)
+    DIM loaded = NONE
+    TRY
+        loaded = CELLS.LOAD(path$, trusted)
+    CATCH
+        DEBUG.PRINT "cells: " + path$ + ": " + ERRMSG$
+        END 2
+    ENDTRY
+    RETURN loaded
+ENDFUNC
+
+DIM argv = DROP(1, OS.ARGS())
+IF LEN(argv) < 2 THEN Usage("")
+DIM verb$ = LCASE$(argv[0])
+DIM path$ = argv[1]
+DIM sets = []
+DIM gets = []
+DIM trusted = 0
+DIM i = 2
+DO WHILE i < LEN(argv)
+    DIM a$ = argv[i]
+    IF a$ = "--trust" THEN
+        trusted = 1
+    ELSEIF a$ = "--set" ANDALSO i + 1 < LEN(argv) THEN
+        i = i + 1
+        sets = APPEND(sets, argv[i])
+    ELSEIF a$ = "--get" ANDALSO i + 1 < LEN(argv) THEN
+        i = i + 1
+        gets = APPEND(gets, argv[i])
+    ELSE
+        Usage("unknown argument: " + a$)
+    ENDIF
+    i = i + 1
+LOOP
+IF verb$ <> "run" ANDALSO verb$ <> "check" THEN Usage("unknown command: " + verb$)
+IF verb$ = "check" ANDALSO LEN(sets) + LEN(gets) > 0 THEN Usage("check takes no --set or --get")
+
+DIM book = OpenSheet(path$, trusted)
+
+IF verb$ = "check" THEN
+    DIM filled = Ordered(book)
+    DIM bad = 0
+    FOR i = 0 TO LEN(filled) - 1
+        IF IsError(book, filled[i]) THEN
+            DEBUG.PRINT ErrorLine$(book, filled[i])
+            bad = bad + 1
+        ENDIF
+    NEXT i
+    IF bad > 0 THEN
+        DEBUG.PRINT "cells: " + STR$(bad) + " of " + STR$(LEN(filled)) + " cells show an error"
+        END 1
+    ENDIF
+    PRINT "ok, "; LEN(filled); " cells"
+    END 0
+ENDIF
+
+FOR i = 0 TO LEN(sets) - 1
+    DIM s$ = sets[i]
+    DIM eq = INSTR(s$, "=")
+    IF eq <= 0 THEN Usage("--set needs CELL=value: " + s$)
+    DIM ref$ = CELLS.REF$(LEFT$(s$, eq))
+    IF ref$ = "" THEN Usage("not a cell: " + LEFT$(s$, eq))
+    IF NOT CELLS.IS_INPUT(book, ref$) THEN
+        DIM inputs = CELLS.INPUTS(book)
+        DIM known$ = "none"
+        IF LEN(inputs) > 0 THEN known$ = JOIN(inputs, ", ")
+        Usage(ref$ + " is no input of the sheet; its inputs: " + known$)
+    ENDIF
+    CELLS.SET(book, ref$, MID$(s$, eq + 1))
+NEXT i
+
+DIM failed = 0
+IF LEN(gets) = 0 THEN
+    DIM all_refs = Ordered(book)
+    FOR i = 0 TO LEN(all_refs) - 1
+        PRINT all_refs[i]; TAB$; CELLS.TEXT$(book, all_refs[i])
+        IF IsError(book, all_refs[i]) THEN
+            DEBUG.PRINT ErrorLine$(book, all_refs[i])
+            failed = failed + 1
+        ENDIF
+    NEXT i
+ELSE
+    FOR i = 0 TO LEN(gets) - 1
+        DIM rows = []
+        TRY
+            rows = CELLS.REFS(gets[i])
+        CATCH
+            Usage(ERRMSG$)
+        ENDTRY
+        DIM r = 0
+        FOR r = 0 TO LEN(rows) - 1
+            DIM row_refs = rows[r]
+            DIM texts = []
+            DIM c = 0
+            FOR c = 0 TO LEN(row_refs) - 1
+                DIM cell$ = row_refs[c]
+                texts = APPEND(texts, CELLS.TEXT$(book, cell$))
+                IF IsError(book, cell$) THEN
+                    DEBUG.PRINT ErrorLine$(book, cell$)
+                    failed = failed + 1
+                ENDIF
+            NEXT c
+            PRINT JOIN(texts, TAB$)
+        NEXT r
+    NEXT i
+ENDIF
+IF failed > 0 THEN END 1
+END 0
