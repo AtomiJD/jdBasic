@@ -53,6 +53,43 @@ PRINT CELLS.RANGE(s, "C1:C3")       ' [1, 2, 3]: the answer spilled down
 | `CELLS.AT$(col, row)` | the address of column `col` (1 is A) and row `row` |
 | `CELLS.CONFIG` | the tuning numbers: `max_spill_cells` (100000) |
 | `CELLS.TUNE(name$, value)` | sets a tuning number |
+| `CELLS.SET_INPUT(sheet, ref$, source$)` | sets a cell and marks it as an input that a caller may set from outside |
+| `CELLS.IS_INPUT(sheet, ref$)`, `CELLS.INPUTS(sheet)` | whether a cell is an input; the inputs by row and column |
+| `CELLS.CODE(sheet, code$, [trusted])` | the code tab: FUNCs and SUBs every formula may call; screened like a formula unless `trusted`, refused with an error when it does not pass; the cells that call its FUNCs compute again |
+| `CELLS.CODE$(sheet)` | the code tab as it was set |
+| `CELLS.WRITE$(sheet)`, `CELLS.SAVE(sheet, path$)` | the sheet as `.jdsheet` text, or into a file |
+| `CELLS.READ(text$, [trusted])`, `CELLS.LOAD(path$, [trusted])` | a sheet from `.jdsheet` text or a file, every cell computed once |
+
+## The .jdsheet file
+
+A sheet is text, one row per cell in the order of rows and columns, so a
+change shows as a change of one line in `git diff`:
+
+```
+' jdsheet 1
+INPUT B1: 2600
+A2: Rent
+B2: 950
+B3: 420
+B4 = SUM(B2:B3)
+B5 = income - B4
+B6 = Half(B5)
+NAME income = B1
+CODE
+FUNC Half(x)
+    RETURN x / 2
+ENDFUNC
+```
+
+- `REF: text` is a constant, everything after the colon and one space as
+  it is; `REF = expression` is a formula.
+- `INPUT` in front marks an input; `NAME name = REF` names a cell.
+- After a row `CODE`, the rest of the file is jdBasic: the FUNCs and SUBs
+  the formulas may call.
+- Rows starting with `'` and blank rows are ignored. Values are not
+  stored: loading computes them.
+- The code of a file is screened like a formula unless `trusted` is given:
+  a sheet someone sent does not run `KILL` or `OS.EXEC` when it is opened.
 
 ## Notes
 
@@ -78,8 +115,10 @@ PRINT CELLS.RANGE(s, "C1:C3")       ' [1, 2, 3]: the answer spilled down
 - **Formulas are interpreted**, also in a compiled program: the answer is
   computed in the program's VM with `EXECUTE` and `EVAL`, and only single
   values come out of it.
-- Not yet: the `.jdsheet` file and a code tab of FUNCs (#1159), the command
-  line (#1160), notebooks (#1161), pictures as values (#1162), CSV and xlsx
+- **The code tab** is defined in the program's VM with `EXECUTE`: its FUNCs
+  share names with the program's own, so a sheet's FUNC of the same name as
+  one of the program replaces it. Give a sheet's FUNCs names of their own.
+- Not yet: the command line (#1160), notebooks (#1161), pictures as values (#1162), CSV and xlsx
   (#1163).
 
 ## Speed
