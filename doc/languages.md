@@ -1033,6 +1033,11 @@ Identifiers are case-insensitive, so `filter` collides too.
 place; both are described under *Functional Syntax* and *Higher Order
 Function*.
 
+An array literal may hold function references, in any combination of variables
+holding one, `LAMBDA`s written in place and `name@`: after
+`ops = [add7, LAMBDA x -> x * 2, Triple@]` the cell read into a variable
+(`g = ops[0]`) can be called. Both backends answer alike.
+
 ## Functional Syntax
 
 **Function chaining (The Pipe Operator **`|>`**)**

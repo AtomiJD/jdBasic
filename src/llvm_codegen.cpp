@@ -10651,7 +10651,12 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     // A local that a later assignment feeds from an index read holds its
     // value with a tag from the start, so a read placed before that
     // assignment in the source, inside a loop, sees the current kind.
-    if (stmt.var_type == VarType::NONE &&
+    // `DIM x AS DYNAMIC` without a value arrives as an empty literal and
+    // counts the same: its slot must not stay typed as an array.
+    bool untyped_dim = stmt.var_type == VarType::NONE ||
+        (stmt.var_type == VarType::ANY && stmt.expr &&
+         stmt.expr->kind == ExprKind::ARRAY_LITERAL && stmt.expr->args.empty());
+    if (untyped_dim &&
         (scopes.size() > 1 ? runtime_later_locals.count(stmt.var_name)
                            : runtime_later_globals.count(stmt.var_name)) &&
         rhs.tag != JD_TAG_RUNTIME && rhs.tag != JD_TAG_FUNCREF &&
@@ -13403,6 +13408,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     // A VM value (an AWAIT result, a number the VM answered)
                     // is kept and read through its cell tag.
                     if (e.tag == JD_TAG_VM_HANDLE) any_runtime = true;
+                    // A function reference is told from a number, text or
+                    // array only by its cell tag.
+                    if (e.tag == JD_TAG_FUNCREF) any_runtime = true;
                     if (e.tag == JD_TAG_ARR || e.tag == JD_TAG_STR ||
                         e.tag == JD_TAG_NATIVE_MAP || e.tag == JD_TAG_VM_HANDLE)
                         saw_ptr_elem = true;
@@ -13412,6 +13420,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     else saw_non_date_elem = true;
                     elems.push_back(e);
                 }
+                if (bind_literal_funcrefs(expr, elems)) any_runtime = true;
                 // Ragged literal ([3, [4,5]]): the array-wide nested bit would
                 // claim every cell is a pointer, so readers decode the plain
                 // ones as addresses. Per-element tags are the only encoding
@@ -13445,6 +13454,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                         // A bool cell keeps its tag; an integer is a number.
                         store_tag = elem.tag == JD_TAG_BOOL ? JD_TAG_BOOL : JD_TAG_F64;
                         if (elem.tag == JD_TAG_BOOL) any_runtime = true;
+                    }
+                    else if (elem.tag == JD_TAG_FUNCREF) {
+                        // The pointer's bits, as PUSH stores them; neither a
+                        // nested array nor a string.
+                        fval = pun_i64_to_f64(LLVMBuildPtrToInt(builder, fval, i64_type, "ptoi"));
                     }
                     else if (elem.tag == JD_TAG_STR || elem.tag == JD_TAG_ARR) {
                         // ptr (string or array) → encode as f64
@@ -24147,6 +24161,50 @@ bool LLVMCodegen::adopts_value(const std::string& var, const Expr* value) {
     default:
         return false;
     }
+}
+
+// A `name@` cell of a literal that also holds a function reference is one
+// itself; beside names and plain values only it stays the text of the name.
+// Where only a run-time tag can tell, both are emitted and the tag picks.
+// Answers whether any cell now carries a kind of its own.
+bool LLVMCodegen::bind_literal_funcrefs(const Expr& lit, std::vector<TypedValue>& elems) {
+    if (std::none_of(lit.args.begin(), lit.args.end(), [](const auto& a) {
+            return a->kind == ExprKind::LITERAL_STRING && a->is_funcref_lit; }))
+        return false;
+    bool known_ref = false;
+    LLVMValueRef seen_ref = nullptr;
+    for (auto& el : elems) {
+        if (el.tag == JD_TAG_FUNCREF) known_ref = true;
+        if (el.tag != JD_TAG_RUNTIME || !el.runtime_tag) continue;
+        LLVMValueRef is_ref = LLVMBuildICmp(builder, LLVMIntEQ, el.runtime_tag,
+            LLVMConstInt(i32_type, JD_TAG_FUNCREF, 0), "lit_isref");
+        seen_ref = seen_ref ? LLVMBuildOr(builder, seen_ref, is_ref, "lit_anyref") : is_ref;
+    }
+    if (!known_ref && !seen_ref) return false;
+    bool bound = false;
+    for (size_t i = 0; i < elems.size(); i++) {
+        const Expr& a = *lit.args[i];
+        if (a.kind != ExprKind::LITERAL_STRING || !a.is_funcref_lit) continue;
+        auto uf = user_functions.find(a.str_val);
+        LLVMValueRef w = uf != user_functions.end()
+            ? build_funcref_wrapper(a.str_val, (int)uf->second.param_tags.size())
+            : builtin_funcref_by_name(a.str_val);
+        if (!w) continue;
+        if (known_ref) {
+            elems[i] = { w, JD_TAG_FUNCREF };
+        } else {
+            LLVMValueRef bits = LLVMBuildSelect(builder, seen_ref,
+                LLVMBuildPtrToInt(builder, w, i64_type, "lit_ref_i"),
+                LLVMBuildPtrToInt(builder, elems[i].val, i64_type, "lit_name_i"), "lit_ref_bits");
+            TypedValue either{ bits, JD_TAG_RUNTIME };
+            either.runtime_tag = LLVMBuildSelect(builder, seen_ref,
+                LLVMConstInt(i32_type, JD_TAG_FUNCREF, 0),
+                LLVMConstInt(i32_type, JD_TAG_STR, 0), "lit_ref_tag");
+            elems[i] = either;
+        }
+        bound = true;
+    }
+    return bound;
 }
 
 // Whether a cell of a literal being built counts the container an element

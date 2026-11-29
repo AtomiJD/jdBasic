@@ -600,6 +600,7 @@ private:
     friend struct ScopedJoin;
     bool rc_on = false;
     int rc_escape = 0;
+    bool bind_literal_funcrefs(const Expr& lit, std::vector<TypedValue>& elems);
     static bool rc_tag(int t) {
         return t == JD_TAG_ARR || t == JD_TAG_NATIVE_MAP || t == JD_TAG_RUNTIME;
     }
