@@ -1973,6 +1973,7 @@ JDRT_API int32_t jdrt_tagged_arr_get(JdRT handle, int64_t val_bits, int32_t val_
         else if (arr->flags & 2) t = jd_tag(JdTag::STR);
         else if (arr->flags & 4) t = jd_tag(JdTag::BOOL);
         else if (arr->flags & 1) t = jd_tag(JdTag::ARR);
+        else if (arr->flags & 16) t = jd_tag(JdTag::DATE);
         else t = jd_tag(JdTag::F64);
         // An integer or bool cell holds a real double and travels as the
         // integer its tag names.

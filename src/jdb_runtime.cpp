@@ -7279,6 +7279,10 @@ char* jdb_frmv(JdbArray* arr) {
                         ? jdrt_val_to_str(g_jdrt_handle, u.i) : nullptr;
                     emit(vs ? vs : "");
                     bridge_text_free(vs);
+                } else if (t == JD_TAG_DATE) {
+                    char* iso = jdb_cvdate_num(arr->data[i]);
+                    emit(iso ? iso : "");
+                    free(iso);
                 } else if (t == 8) {  // BOOL
                     emit(arr->data[i] != 0.0 ? "TRUE" : "FALSE");
                 } else {       // F64 / I64 / unknown

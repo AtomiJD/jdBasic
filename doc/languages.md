@@ -2636,7 +2636,10 @@ SQL.CLOSE(db)
 **Calendar units and clock units are different questions.** A `DateTime` is an
 instant, stored as seconds since 1970-01-01 UTC - the same representation
 interpreted and compiled, so `TYPEOF` answers `DATE` in both, through a map
-field and an array cell as well. A date written into a map, by key or in a map
+field and an array cell as well. The variable of a `FOR EACH` over an array of
+dates holds a date, and so does a parameter without `AS` of a `SUB` or `FUNC`
+that is handed one; a parameter called with a date in one place and a number or
+a text in another answers each call by its own kind. A date written into a map, by key or in a map
 literal, stays a date there, and `PRINT` of the map shows its date and time.
 `IIF` with a date in both arms answers a date. Two kinds of arithmetic act on it
 and they do not agree across a daylight saving change, by design:
@@ -2687,9 +2690,8 @@ force now, because the rules of the time are not in the machine.
 tagged as a date: it prints as a timestamp and `TYPEOF` says `DATE`. Compiled,
 it is the timestamp itself, an ISO string, and `TYPEOF` says `STRING`. The
 verbs above take either, so the difference only shows when a program asks a
-date what type it is, or prints a date that it read out of an array a builtin
-gave it: interpreted that cell is still a date, compiled it is the epoch
-number. `FORMAT_DATE$` accepts both and is the portable way to render one.
+date what type it is. A cell of a date array a builtin gave, read by index or by
+a `FOR EACH` variable, is a date compiled as well. `FORMAT_DATE$` accepts both and is the portable way to render one.
 
 ### Type Inspection
 

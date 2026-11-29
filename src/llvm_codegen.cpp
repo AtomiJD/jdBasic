@@ -1202,6 +1202,13 @@ static bool is_forms_event_handler_name(const std::string& name) {
     return false;
 }
 
+// `AS DATE` parses as a STRING type with the label DATE.
+static bool stmt_declares_date(const Stmt& s) {
+    std::string up = s.label;
+    std::transform(up.begin(), up.end(), up.begin(), ::toupper);
+    return up == "DATE";
+}
+
 void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
     // Phase 1: collect function signatures with initial param types from name convention
     struct FuncDecl {
@@ -1688,7 +1695,8 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                   s.expr->func_name.back() != '$' && infer_expr_tag(*s.expr) == JD_TAG_ARR)))
                 top_dollar_arrays.insert(s.var_name);
             if (s.kind == StmtKind::DIM && !s.var_name.empty()) {
-                if (s.var_type == VarType::STRING) top_declared_kinds[s.var_name] = JD_TAG_STR;
+                if (s.var_type == VarType::STRING && !stmt_declares_date(s))
+                    top_declared_kinds[s.var_name] = JD_TAG_STR;
                 else if (s.var_type == VarType::ARRAY) top_declared_kinds[s.var_name] = JD_TAG_ARR;
                 else if (s.var_type == VarType::OBJECT && names_no_type(s)) top_declared_kinds[s.var_name] = JD_TAG_NATIVE_MAP;
             }
@@ -2390,7 +2398,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         if (in_fn_body && !s.var_name.empty() &&
             (s.kind == StmtKind::DIM || s.kind == StmtKind::LET || s.kind == StmtKind::ASSIGN)) {
             int k = -1;
-            if (s.var_type == VarType::STRING) k = JD_TAG_STR;
+            if (s.var_type == VarType::STRING && !stmt_declares_date(s)) k = JD_TAG_STR;
             else if (s.var_type == VarType::ARRAY) k = JD_TAG_ARR;
             else if (s.var_type == VarType::OBJECT) k = JD_TAG_NATIVE_MAP;
             // a declared number holds a number whatever its initializer
@@ -2524,6 +2532,207 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 }
             };
             for (auto& b : wbody->body) if (b) walk_inner(*b);
+        }
+    }
+
+    // An untyped parameter that any call site may hand a date is
+    // runtime-typed, so the kind travels with the value. Names are followed
+    // per body until nothing changes; "may" is enough, since a runtime-typed
+    // parameter carries a number or a text as what it is.
+    {
+        // Keys are body + '/' + name; the main program is the empty body.
+        // value: may be a date. holds: a container that may hold dates.
+        std::unordered_set<std::string> locals, value, holds;
+        bool grew = true;
+        auto key = [&](const std::string& body, const std::string& name) {
+            std::string k = body + "/" + name;
+            return locals.count(k) ? k : "/" + name;
+        };
+        auto mark = [&](std::unordered_set<std::string>& set, const std::string& k) {
+            if (set.insert(k).second) grew = true;
+        };
+        // A function's answer is kept under its name with no body.
+        auto answer = [](const std::string& fn) { return "=" + fn; };
+        std::function<bool(const Expr&, const std::string&)> is_date;
+        std::function<bool(const Expr&, const std::string&)> holds_date =
+            [&](const Expr& e, const std::string& body) -> bool {
+            switch (e.kind) {
+                case ExprKind::VARIABLE: return holds.count(key(body, e.str_val)) > 0;
+                case ExprKind::INDEX:
+                case ExprKind::MEMBER_ACCESS:
+                    return e.left && holds_date(*e.left, body);
+                case ExprKind::CALL: {
+                    auto cit = find_callee(e.func_name);
+                    if (cit != decls.end()) return holds.count(answer(cit->first)) > 0;
+                    break;
+                }
+                case ExprKind::ARRAY_LITERAL:
+                case ExprKind::MAP_LITERAL: break;
+                default: return false;
+            }
+            for (auto& a : e.args)
+                if (a && (is_date(*a, body) || holds_date(*a, body))) return true;
+            return false;
+        };
+        is_date = [&](const Expr& e, const std::string& body) -> bool {
+            switch (e.kind) {
+                case ExprKind::VARIABLE: {
+                    if (value.count(key(body, e.str_val))) return true;
+                    size_t dot = e.str_val.find('.');
+                    return dot != std::string::npos &&
+                           holds.count(key(body, e.str_val.substr(0, dot))) > 0;
+                }
+                case ExprKind::INDEX:
+                case ExprKind::MEMBER_ACCESS:
+                    return e.left && holds_date(*e.left, body);
+                case ExprKind::CALL: {
+                    auto cit = find_callee(e.func_name);
+                    if (cit != decls.end()) return value.count(answer(cit->first)) > 0;
+                    std::string up = e.func_name;
+                    for (auto& c : up) c = (char)toupper((unsigned char)c);
+                    if (up == "IIF" && e.args.size() == 3)
+                        return (e.args[1] && is_date(*e.args[1], body)) ||
+                               (e.args[2] && is_date(*e.args[2], body));
+                    return builtin_returns_date(up);
+                }
+                case ExprKind::BINARY: {
+                    if (!e.left || !e.right) return false;
+                    if (e.op != TokenType::PLUS && e.op != TokenType::MINUS &&
+                        e.op != TokenType::COALESCE) return false;
+                    bool l = is_date(*e.left, body), r = is_date(*e.right, body);
+                    if (e.op == TokenType::COALESCE) return l || r;
+                    // date - date is a span, a plain number.
+                    return e.op == TokenType::PLUS ? l != r : l && !r;
+                }
+                default: return false;
+            }
+        };
+
+        // Parameters that may receive a date, as callee and index.
+        std::set<std::pair<std::string, size_t>> dated_params;
+        auto takes = [&](const std::string& callee, size_t i, const Expr& arg,
+                         const std::string& body) {
+            const Param& p = decls[callee].stmt->params()[i];
+            std::string k = callee + "/" + p.name;
+            if (holds_date(arg, body)) mark(holds, k);
+            if (is_date(arg, body)) {
+                mark(value, k);
+                dated_params.insert({ callee, i });
+            }
+        };
+        std::function<void(const Expr&, const std::string&)> walk_expr =
+            [&](const Expr& e, const std::string& body) {
+            if (e.kind == ExprKind::CALL) {
+                auto cit = find_callee(e.func_name);
+                if (cit != decls.end() && cit->second.stmt) {
+                    for (size_t i = 0; i < e.args.size() &&
+                         i < cit->second.stmt->params().size(); i++)
+                        if (e.args[i]) takes(cit->first, i, *e.args[i], body);
+                } else if (const Stmt* method = called_method_of(e)) {
+                    for (size_t i = 0; i < e.args.size(); i++) {
+                        if (!e.args[i] || !is_date(*e.args[i], body)) continue;
+                        const Param& p = method->params()[i + 1];
+                        if (p.type != VarType::NONE ||
+                            (!p.name.empty() && p.name.back() == '$'))
+                            continue;
+                        auto& flags = method_runtime_params[method->func_name];
+                        if (flags.size() < method->params().size())
+                            flags.resize(method->params().size(), false);
+                        flags[i + 1] = true;
+                    }
+                }
+            }
+            if (e.left) walk_expr(*e.left, body);
+            if (e.right) walk_expr(*e.right, body);
+            for (auto& a : e.args) if (a) walk_expr(*a, body);
+        };
+        std::function<void(const Stmt&, const std::string&)> walk_stmt =
+            [&](const Stmt& s, const std::string& outer) {
+            std::string body = outer;
+            if (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB) {
+                body = s.func_name;
+                auto dit = decls.find(body);
+                for (size_t i = 0; i < s.params().size(); i++) {
+                    mark(locals, body + "/" + s.params()[i].name);
+                    const Expr* d = s.params()[i].default_value.get();
+                    if (d && dit != decls.end() && dit->second.stmt == &s)
+                        takes(body, i, *d, "");
+                }
+            }
+            if (!body.empty() && s.kind == StmtKind::DIM && !s.var_name.empty())
+                mark(locals, body + "/" + s.var_name);
+            bool assigns = s.kind == StmtKind::DIM || s.kind == StmtKind::LET ||
+                           s.kind == StmtKind::ASSIGN;
+            if (assigns && !s.var_name.empty()) {
+                std::string k = key(body, s.var_name);
+                bool open = (s.var_type == VarType::NONE || s.var_type == VarType::ANY) &&
+                            s.var_name.back() != '$';
+                if (stmt_declares_date(s) ||
+                    (open && s.expr && is_date(*s.expr, body)))
+                    mark(value, k);
+                if (s.expr && holds_date(*s.expr, body)) mark(holds, k);
+                size_t dot = s.var_name.find('.');
+                if (dot != std::string::npos && s.expr && is_date(*s.expr, body))
+                    mark(holds, key(body, s.var_name.substr(0, dot)));
+            }
+            if (s.kind == StmtKind::INDEX_ASSIGN && !s.var_name.empty() && s.expr &&
+                (is_date(*s.expr, body) || holds_date(*s.expr, body)))
+                mark(holds, key(body, s.var_name));
+            if (s.kind == StmtKind::FOR_EACH && !s.var_name.empty() && s.expr &&
+                holds_date(*s.expr, body)) {
+                mark(value, key(body, s.var_name));
+                mark(holds, key(body, s.var_name));
+            }
+            if (s.kind == StmtKind::RETURN && s.expr && !body.empty()) {
+                if (is_date(*s.expr, body)) mark(value, answer(body));
+                if (holds_date(*s.expr, body)) mark(holds, answer(body));
+            }
+            if (s.expr) walk_expr(*s.expr, body);
+            if (s.loop_cond) walk_expr(*s.loop_cond, body);
+            if (s.end_expr) walk_expr(*s.end_expr, body);
+            if (s.step_expr) walk_expr(*s.step_expr, body);
+            for (auto& pe : s.print_exprs) if (pe) walk_expr(*pe, body);
+            for (auto& ic : s.index_chain) if (ic) walk_expr(*ic, body);
+            for (auto& b : s.body) if (b) walk_stmt(*b, body);
+            for (auto& br : s.branches) {
+                if (br.condition) walk_expr(*br.condition, body);
+                for (auto& b : br.body) if (b) walk_stmt(*b, body);
+            }
+            for (auto& c : s.catch_body()) if (c) walk_stmt(*c, body);
+            for (auto& f : s.finally_body()) if (f) walk_stmt(*f, body);
+        };
+        while (grew) {
+            grew = false;
+            for (auto& st : program) if (st) walk_stmt(*st, "");
+        }
+
+        for (auto& [name, i] : dated_params) {
+            auto& decl = decls[name];
+            const Param& p = decl.stmt->params()[i];
+            if (p.type != VarType::NONE || (!p.name.empty() && p.name.back() == '$') ||
+                i >= decl.tags.size() || decl.tags[i] == JD_TAG_FUNCREF ||
+                event_handler_subs.count(name) || http_handler_subs.count(name))
+                continue;
+            decl.tags[i] = JD_TAG_RUNTIME;
+            // A FUNC that hands the parameter back answers either kind too.
+            if (decl.stmt->kind != StmtKind::FUNCTION || decl.is_async ||
+                decl.stmt->return_type != VarType::NONE ||
+                (!name.empty() && name.back() == '$'))
+                continue;
+            std::function<bool(const Stmt&)> hands_it_back = [&](const Stmt& s) -> bool {
+                if (s.kind == StmtKind::RETURN && s.expr &&
+                    s.expr->kind == ExprKind::VARIABLE && s.expr->str_val == p.name)
+                    return true;
+                for (auto& b : s.body) if (b && hands_it_back(*b)) return true;
+                for (auto& br : s.branches)
+                    for (auto& b : br.body) if (b && hands_it_back(*b)) return true;
+                for (auto& c : s.catch_body()) if (c && hands_it_back(*c)) return true;
+                for (auto& f : s.finally_body()) if (f && hands_it_back(*f)) return true;
+                return false;
+            };
+            if ((decl.return_tag == JD_TAG_F64 || decl.return_tag == JD_TAG_STR) &&
+                hands_it_back(*decl.stmt))
+                decl.return_tag = JD_TAG_RUNTIME;
         }
     }
 
@@ -3755,6 +3964,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         {
             std::unordered_map<std::string, int> gkinds;
             auto kind_of_stmt = [&](const Stmt& st) -> int {
+                if (stmt_declares_date(st)) return -1;
                 if (st.var_type == VarType::STRING) return JD_TAG_STR;
                 if (st.var_type == VarType::ARRAY) return JD_TAG_ARR;
                 if (st.var_type == VarType::OBJECT) return JD_TAG_NATIVE_MAP;
@@ -17253,7 +17463,7 @@ void LLVMCodegen::push_runtime_arg(const TypedValue& av, std::vector<LLVMValueRe
         tag_i32 = LLVMConstInt(i32_type, av.tag, 0);
     } else if (jd_is_f64_tag(av.tag)) {
         val_i64 = pun_f64_to_i64(av.val);
-        tag_i32 = LLVMConstInt(i32_type, JD_TAG_F64, 0);
+        tag_i32 = LLVMConstInt(i32_type, av.tag, 0);
     } else if (av.tag == JD_TAG_BOOL) {
         val_i64 = LLVMBuildSExt(builder, av.val, i64_type, "av_b2i");
         tag_i32 = LLVMConstInt(i32_type, JD_TAG_BOOL, 0);
@@ -17331,15 +17541,18 @@ LLVMValueRef LLVMCodegen::funcref_take_arg_tag(unsigned idx, LLVMValueRef bits) 
     return funcref_num_tag(LLVMBuildSelect(builder, unset, from_loop, t, "fr_tag2"));
 }
 
-// As funcref_wire_tag, but an integer or truth value keeps its tag: it
-// crossed the wire as the double of its value.
+// As funcref_wire_tag, but an integer, truth value or date keeps its tag:
+// it crossed the wire as the double of its value.
 LLVMValueRef LLVMCodegen::funcref_num_tag(LLVMValueRef t) {
     LLVMValueRef is_int = LLVMBuildICmp(builder, LLVMIntEQ, t,
         LLVMConstInt(i32_type, JD_TAG_I64, 0), "fr_isint");
     LLVMValueRef is_bool = LLVMBuildICmp(builder, LLVMIntEQ, t,
         LLVMConstInt(i32_type, JD_TAG_BOOL, 0), "fr_isbool");
-    LLVMValueRef intish = LLVMBuildOr(builder, is_int, is_bool, "fr_intish");
-    return LLVMBuildSelect(builder, intish, t, funcref_wire_tag(t), "fr_ntag");
+    LLVMValueRef is_date = LLVMBuildICmp(builder, LLVMIntEQ, t,
+        LLVMConstInt(i32_type, JD_TAG_DATE, 0), "fr_isdate");
+    LLVMValueRef keep = LLVMBuildOr(builder, LLVMBuildOr(builder, is_int, is_bool, "fr_intish"),
+                                    is_date, "fr_keep");
+    return LLVMBuildSelect(builder, keep, t, funcref_wire_tag(t), "fr_ntag");
 }
 
 // The i64 slot of a runtime-typed value from its wire double and the tag
@@ -18174,7 +18387,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                     } else {
                         args.push_back(coerce_to(av, f64_type));
                         wire_tag = LLVMConstInt(i32_type,
-                            av.tag == JD_TAG_I64 ? JD_TAG_I64 : JD_TAG_F64, 0);
+                            av.tag == JD_TAG_I64 || av.tag == JD_TAG_DATE ? av.tag : JD_TAG_F64, 0);
                     }
                     wire_tags.push_back(wire_tag);
                     arg_types.push_back(f64_type);
@@ -18331,6 +18544,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                     LLVMValueRef wire_tag = LLVMConstInt(i32_type, JD_TAG_F64, 0);
                     if (jd_is_f64_tag(av.tag)) {
                         as_f64 = av.val;
+                        wire_tag = LLVMConstInt(i32_type, av.tag, 0);
                     } else if (av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL) {
                         as_f64 = LLVMBuildSIToFP(builder, av.val, f64_type, "i2f");
                         if (av.tag == JD_TAG_I64)
@@ -22507,9 +22721,11 @@ LLVMValueRef LLVMCodegen::runtime_to_text(LLVMValueRef bits, LLVMValueRef rtag) 
     LLVMBasicBlockRef bb_vmh  = LLVMAppendBasicBlock(current_fn, "rtt.vmh");
     LLVMBasicBlockRef bb_int  = LLVMAppendBasicBlock(current_fn, "rtt.int");
     LLVMBasicBlockRef bb_f64  = LLVMAppendBasicBlock(current_fn, "rtt.f64");
+    LLVMBasicBlockRef bb_date = LLVMAppendBasicBlock(current_fn, "rtt.date");
     LLVMBasicBlockRef bb_join = LLVMAppendBasicBlock(current_fn, "rtt.join");
 
-    LLVMValueRef sw = LLVMBuildSwitch(builder, rtag, bb_f64, 7);
+    LLVMValueRef sw = LLVMBuildSwitch(builder, rtag, bb_f64, 8);
+    LLVMAddCase(sw, LLVMConstInt(i32_type, JD_TAG_DATE, 0), bb_date);
     LLVMAddCase(sw, LLVMConstInt(i32_type, JD_TAG_STR, 0), bb_str);
     LLVMAddCase(sw, LLVMConstInt(i32_type, JD_TAG_NONE, 0), bb_none);
     LLVMAddCase(sw, LLVMConstInt(i32_type, JD_TAG_BOOL, 0), bb_bool);
@@ -22518,8 +22734,8 @@ LLVMValueRef LLVMCodegen::runtime_to_text(LLVMValueRef bits, LLVMValueRef rtag) 
     LLVMAddCase(sw, LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), bb_vmh);
     LLVMAddCase(sw, LLVMConstInt(i32_type, JD_TAG_I64, 0), bb_int);
 
-    LLVMValueRef vals[8];
-    LLVMBasicBlockRef ends[8];
+    LLVMValueRef vals[9];
+    LLVMBasicBlockRef ends[9];
     int n = 0;
     auto leg = [&](LLVMBasicBlockRef bb, LLVMValueRef v) {
         LLVMBuildBr(builder, bb_join);
@@ -22579,6 +22795,14 @@ LLVMValueRef LLVMCodegen::runtime_to_text(LLVMValueRef bits, LLVMValueRef rtag) 
         auto& fn = runtime_funcs["STR$"];
         LLVMValueRef args[] = { pun_i64_to_f64(bits) };
         leg(bb_f64, LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 1, "rtt_f64"));
+    }
+
+    LLVMPositionBuilderAtEnd(builder, bb_date);
+    {
+        auto& fn = runtime_funcs["__format_date_num"];
+        LLVMValueRef args[] = { pun_i64_to_f64(bits), LLVMConstNull(i8_ptr_type),
+            LLVMConstReal(f64_type, std::numeric_limits<double>::quiet_NaN()) };
+        leg(bb_date, LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "rtt_date"));
     }
 
     LLVMPositionBuilderAtEnd(builder, bb_join);
