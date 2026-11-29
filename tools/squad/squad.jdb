@@ -221,12 +221,12 @@ FUNC AGENT(stage$, model$, prompt$, tools$, secs)
     DIM answer_file$ AS STRING = work$ + "/" + stage$ + ".out.txt"
     TXTWRITER prompt_file$, prompt$
     DIM cmd$ AS STRING = "timeout -k 15 " + STR$(secs) + " " + q$ + claude$ + q$ + " -p --model " + model$
-    DIM advised AS INTEGER = FALSE
+    DIM has_advisor AS INTEGER = FALSE
     DIM ad AS INTEGER
     FOR ad = 0 TO LEN(ADVISED) - 1
-        IF STARTSWITH(stage$, ADVISED[ad]) THEN advised = TRUE
+        IF STARTSWITH(stage$, ADVISED[ad]) THEN has_advisor = TRUE
     NEXT ad
-    IF advised ANDALSO ADVISOR_MODEL$ <> "" THEN
+    IF has_advisor ANDALSO ADVISOR_MODEL$ <> "" THEN
         cmd$ = cmd$ + " --settings " + q$ + "{" + CHR$(34) + "advisorModel" + CHR$(34) + ":" + CHR$(34) + ADVISOR_MODEL$ + CHR$(34) + "}" + q$
         tools$ = tools$ + ",advisor"
     ENDIF
@@ -234,7 +234,7 @@ FUNC AGENT(stage$, model$, prompt$, tools$, secs)
     cmd$ = cmd$ + " --disallowedTools " + q$ + "Agent,Task,WebFetch,WebSearch,Bash(git push:*),Bash(git commit:*)" + q$
     cmd$ = cmd$ + " < " + q$ + prompt_file$ + q$
     IF dry_run THEN
-        NOTE("- " + stage$ + " (dry run): " + model$ + IIF(advised, " with advisor " + ADVISOR_MODEL$, "") + ", tools " + tools$ + ", " + STR$(secs) + " s")
+        NOTE("- " + stage$ + " (dry run): " + model$ + IIF(has_advisor, " with advisor " + ADVISOR_MODEL$, "") + ", tools " + tools$ + ", " + STR$(secs) + " s")
         RETURN {"ok": TRUE, "output": ""}
     ENDIF
     DIM head_before$ AS STRING = GIT$("rev-parse HEAD")
