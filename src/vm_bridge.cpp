@@ -1662,6 +1662,20 @@ static int32_t value_to_tagged(JdRTImpl* rt, const Value& v, int64_t* out_val) {
     }
 }
 
+// An array of rows, however deep: every cell is an array of numbers or of
+// such rows. A level that mixes numbers and arrays does not qualify.
+static bool is_row_nest(const Value& v) {
+    if (v.type != ValueType::ARRAY || v.as_array()->elements.empty()) return false;
+    for (auto& row : v.as_array()->elements) {
+        if (row.type != ValueType::ARRAY) return false;
+        if (is_row_nest(row)) continue;
+        for (auto& e : row.as_array()->elements)
+            if (e.type == ValueType::STRING || e.type == ValueType::OBJECT ||
+                e.type == ValueType::ARRAY) return false;
+    }
+    return true;
+}
+
 // A call whose answer the signature table records no kind for, because only
 // the running program knows one. Answers the bits and says what they are.
 JDRT_API int64_t jdrt_call_typed_tagged(JdRT handle, const char* name,
@@ -1675,7 +1689,15 @@ JDRT_API int64_t jdrt_call_typed_tagged(JdRT handle, const char* name,
         rt->vm.event_poll();
         rt->last_error.clear();
         int64_t bits = 0;
-        int32_t t = value_to_tagged(rt, result, &bits);
+        int32_t t;
+        // A matrix is a native array too, so SUM and arithmetic reach its
+        // cells.
+        if (is_row_nest(result)) {
+            bits = (int64_t)(intptr_t)value_to_jdbarray(result);
+            t = jd_tag(JdTag::ARR);
+        } else {
+            t = value_to_tagged(rt, result, &bits);
+        }
         if (out_tag) *out_tag = t;
         return bits;
     } catch (const std::exception& e) {

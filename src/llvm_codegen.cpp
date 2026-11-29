@@ -3670,6 +3670,165 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
             };
             for (auto& st : program) if (st) gwalk(*st);
         }
+        // A builtin such as EVAL or REGEX.MATCH answers a value whose kind
+        // is only known at run time. A parameter handed such an answer, as
+        // the call itself, through a variable or out of a container, takes
+        // the tag with it.
+        {
+            using Names = std::unordered_set<std::string>;
+            // Whether the expression is or holds such an answer, given the
+            // names that do.
+            std::function<bool(const Expr&, const Names&)> holds =
+                [&](const Expr& e, const Names& held) -> bool {
+                auto any_arg = [&]() {
+                    for (auto& a : e.args) if (a && holds(*a, held)) return true;
+                    return false;
+                };
+                switch (e.kind) {
+                    case ExprKind::CALL: {
+                        if (find_callee(e.func_name) != decls.end()) return false;
+                        std::string up = e.func_name;
+                        for (auto& c : up) c = (char)toupper((unsigned char)c);
+                        return builtin_ret(up) == BuiltinRet::Any ||
+                               (up == "APPEND" && any_arg());
+                    }
+                    case ExprKind::VARIABLE:
+                        return held.count(e.str_val) > 0 ||
+                               held.count(e.str_val.substr(0, e.str_val.find('.'))) > 0;
+                    case ExprKind::INDEX:
+                    case ExprKind::MEMBER_ACCESS:
+                        return e.left && holds(*e.left, held);
+                    case ExprKind::ARRAY_LITERAL:
+                    case ExprKind::MAP_LITERAL:
+                        return any_arg();
+                    default:
+                        return false;
+                }
+            };
+            // Every statement under `root`; SUB, FUNC and method bodies are
+            // units of their own.
+            auto each_stmt = [](const Stmt& root, const std::function<void(const Stmt&)>& fn) {
+                std::function<void(const Stmt&)> walk = [&](const Stmt& st) {
+                    if (st.kind == StmtKind::FUNCTION || st.kind == StmtKind::SUB) return;
+                    fn(st);
+                    for (auto& b : st.body) if (b) walk(*b);
+                    for (auto& br : st.branches) for (auto& b : br.body) if (b) walk(*b);
+                    for (auto& c : st.catch_body()) if (c) walk(*c);
+                    for (auto& f : st.finally_body()) if (f) walk(*f);
+                };
+                walk(root);
+            };
+            struct Unit {
+                std::vector<const Stmt*> stmts;
+                const Stmt* fn = nullptr;   // unset for the main program
+                Names locals;               // parameters and DIMs
+                // Names declared AS a type: passed whole they keep that type,
+                // but what is read out of one may still be such an answer.
+                Names typed;
+            };
+            std::vector<Unit> units(1);
+            for (auto& st : program) if (st) units[0].stmts.push_back(st.get());
+            auto add_unit = [&](const Stmt& fn) {
+                Unit u;
+                u.fn = &fn;
+                for (auto& b : fn.body) if (b) u.stmts.push_back(b.get());
+                for (auto& p : fn.params()) u.locals.insert(p.name);
+                units.push_back(std::move(u));
+            };
+            for (auto& [name, decl] : decls) if (decl.stmt) add_unit(*decl.stmt);
+            for (auto& st : program)
+                if (st && st->kind == StmtKind::TYPE_DECL)
+                    for (auto& m : st->body) if (m) add_unit(*m);
+            for (auto& u : units)
+                for (auto* root : u.stmts)
+                    each_stmt(*root, [&](const Stmt& st) {
+                        if (st.kind != StmtKind::DIM) return;
+                        u.locals.insert(st.var_name);
+                        if (st.var_type != VarType::NONE) u.typed.insert(st.var_name);
+                    });
+
+            // Adds to `held` the names a unit gives such an answer.
+            auto collect = [&](const Unit& u, Names& held) {
+                auto add = [&](const std::string& n) {
+                    if (!n.empty() && n.back() != '$') held.insert(n);
+                };
+                size_t before;
+                do {
+                    before = held.size();
+                    for (auto* root : u.stmts)
+                        each_stmt(*root, [&](const Stmt& st) {
+                            if (st.kind == StmtKind::EXPR_STMT && st.expr &&
+                                st.expr->kind == ExprKind::CALL &&
+                                st.expr->args.size() == 2 && st.expr->args[0] &&
+                                st.expr->args[1] &&
+                                st.expr->args[0]->kind == ExprKind::VARIABLE) {
+                                std::string up = st.expr->func_name;
+                                for (auto& c : up) c = (char)toupper((unsigned char)c);
+                                if (up == "PUSH" && holds(*st.expr->args[1], held))
+                                    add(st.expr->args[0]->str_val);
+                            }
+                            if (!st.expr || !holds(*st.expr, held)) return;
+                            if (st.kind == StmtKind::DIM || st.kind == StmtKind::LET ||
+                                st.kind == StmtKind::ASSIGN ||
+                                st.kind == StmtKind::INDEX_ASSIGN ||
+                                st.kind == StmtKind::FOR_EACH)
+                                add(st.var_name);
+                        });
+                } while (held.size() != before);
+            };
+            Names globals;
+            collect(units[0], globals);
+
+            for (auto& u : units) {
+                // A body sees the globals its own names do not shadow.
+                Names held = globals, typed = u.typed;
+                if (u.fn) {
+                    for (auto& n : u.locals) held.erase(n);
+                    collect(u, held);
+                    for (auto& n : units[0].typed)
+                        if (!u.locals.count(n)) typed.insert(n);
+                }
+                std::function<void(const Expr&)> scan = [&](const Expr& e) {
+                    if (e.kind == ExprKind::CALL) {
+                        auto cit = find_callee(e.func_name);
+                        if (cit != decls.end() && cit->second.stmt) {
+                            auto& callee = cit->second;
+                            for (size_t ai = 0; ai < e.args.size() && ai < callee.tags.size() &&
+                                 ai < callee.stmt->params().size(); ai++) {
+                                const Expr* a = e.args[ai].get();
+                                if (!a || !holds(*a, held)) continue;
+                                if (a->kind == ExprKind::VARIABLE && typed.count(a->str_val))
+                                    continue;
+                                const Param& cp = callee.stmt->params()[ai];
+                                if (cp.type != VarType::NONE ||
+                                    (!cp.name.empty() && cp.name.back() == '$')) continue;
+                                if (ai == 0 && callee.stmt->kind == StmtKind::SUB &&
+                                    event_handler_subs.count(cit->first)) continue;
+                                callee.tags[ai] = JD_TAG_RUNTIME;
+                            }
+                        }
+                    }
+                    for (auto& a : e.args) if (a) scan(*a);
+                    if (e.left) scan(*e.left);
+                    if (e.right) scan(*e.right);
+                };
+                auto scan_opt = [&](const ExprPtr& e) { if (e) scan(*e); };
+                for (auto* root : u.stmts)
+                    each_stmt(*root, [&](const Stmt& st) {
+                        scan_opt(st.expr);
+                        scan_opt(st.loop_cond);
+                        scan_opt(st.end_expr);
+                        scan_opt(st.step_expr);
+                        for (auto& pe : st.print_exprs) scan_opt(pe);
+                        for (auto& ic : st.index_chain) scan_opt(ic);
+                        for (auto& ca : st.ctor_args()) scan_opt(ca);
+                        for (auto& br : st.branches) {
+                            scan_opt(br.condition);
+                            for (auto& [lo, hi] : br.case_labels) { scan_opt(lo); scan_opt(hi); }
+                        }
+                    });
+            }
+        }
         // A parameter left out at one call site stands in its own default,
         // so that literal counts as a kind the slot has to hold.
         for (auto& [name, decl] : decls) {
