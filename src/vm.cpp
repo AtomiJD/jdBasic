@@ -2367,10 +2367,12 @@ void VM::run() {
 
         // ── Arrays ───────────────────────────────────────────
 
-        case OpCode::MAKE_ARRAY: {
+        case OpCode::MAKE_ARRAY:
+        case OpCode::MAKE_CLOSURE: {
             uint16_t count = read_u16();
             Value arr = Value::make_array();
             auto* obj = arr.as_array();
+            obj->is_closure = (op == OpCode::MAKE_CLOSURE);
             obj->elements.resize(count);
             for (int i = count - 1; i >= 0; i--) {
                 obj->elements[i] = pop();

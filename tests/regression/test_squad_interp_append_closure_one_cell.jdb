@@ -1,0 +1,400 @@
+' APPEND(array, closure), the closure being a LAMBDA USE(...) value, adds
+' exactly one cell holding that closure. Ticket 1214.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckLen(list AS ARRAY, want AS INTEGER, label$)
+    Check(LEN(list) = want, label$ + " (LEN should be " + STR$(want) + ", is " + STR$(LEN(list)) + ")")
+ENDSUB
+
+' Reads cell idx into a DYNAMIC variable, calls it with a number
+SUB CheckCall(list AS ARRAY, idx AS INTEGER, arg AS INTEGER, want AS INTEGER, label$)
+    DIM f AS DYNAMIC
+    DIM got AS DYNAMIC
+    IF idx >= LEN(list) THEN
+        Check(FALSE, label$ + " (there is no such cell)")
+        RETURN
+    ENDIF
+    TRY
+        f = list[idx]
+        got = f(arg)
+        Check(("" + got) = ("" + want), label$ + " (answered " + ("" + got) + ")")
+    CATCH
+        Check(FALSE, label$ + " (raised: " + ERRMSG$ + ")")
+    ENDTRY
+ENDSUB
+
+SUB CheckTextCall(list AS ARRAY, idx AS INTEGER, arg$, want$, label$)
+    DIM f AS DYNAMIC
+    DIM got AS DYNAMIC
+    IF idx >= LEN(list) THEN
+        Check(FALSE, label$ + " (there is no such cell)")
+        RETURN
+    ENDIF
+    TRY
+        f = list[idx]
+        got = f(arg$)
+        Check(("" + got) = want$, label$ + " (answered " + ("" + got) + ")")
+    CATCH
+        Check(FALSE, label$ + " (raised: " + ERRMSG$ + ")")
+    ENDTRY
+ENDSUB
+
+FUNC MakeAdder(base_value AS INTEGER)
+    RETURN LAMBDA USE(base_value) x -> x + base_value
+ENDFUNC
+
+FUNC Twice(n AS INTEGER) AS INTEGER
+    RETURN n * 2
+ENDFUNC
+
+' ---- 1. the closure comes from a variable that holds it -------------------
+DIM k AS INTEGER = 7
+DIM held AS DYNAMIC
+held = LAMBDA USE(k) x -> x * 10 + k
+
+DIM none_yet AS ARRAY = []
+DIM from_var AS ARRAY
+from_var = APPEND(none_yet, held)
+CheckLen(from_var, 1, "APPEND of a closure variable to an empty array adds exactly one cell")
+CheckCall(from_var, 0, 3, 37, "the cell appended from a variable answers as the closure does")
+CheckLen(none_yet, 0, "APPEND answers a new array and leaves the empty one empty")
+
+DIM literal_empty AS ARRAY
+literal_empty = APPEND([], held)
+CheckLen(literal_empty, 1, "APPEND of a closure to the literal [] adds exactly one cell")
+CheckCall(literal_empty, 0, 1, 17, "the cell appended to the literal [] answers as the closure does")
+
+DIM direct AS DYNAMIC
+DIM direct_got AS INTEGER = 0
+TRY
+    direct = from_var[0]
+    direct_got = direct(5)
+    Check(direct_got = 57, "in the main program the cell read into a DYNAMIC variable and called answers as the closure does")
+CATCH
+    Check(FALSE, "in the main program calling the cell should not raise: " + ERRMSG$)
+ENDTRY
+
+DIM two AS ARRAY
+two = APPEND(from_var, held)
+CheckLen(two, 2, "APPEND of a closure to a one-element array of closures adds one cell")
+CheckCall(two, 0, 2, 27, "the first cell stays callable after another closure is appended")
+CheckCall(two, 1, 4, 47, "the last cell holds the appended closure")
+
+DIM numbers AS ARRAY = [11, 12]
+DIM mixed AS ARRAY
+mixed = APPEND(numbers, held)
+CheckLen(mixed, 3, "APPEND of a closure to an array of two numbers gives three cells")
+IF LEN(mixed) = 3 THEN
+    Check(mixed[0] = 11 ANDALSO mixed[1] = 12, "the old number cells are unchanged")
+ENDIF
+CheckCall(mixed, 2, 6, 67, "the last cell after the numbers is the closure")
+
+' ---- 2. the closure is the answer of a FUNC --------------------------------
+DIM adders AS ARRAY = []
+adders = APPEND(adders, MakeAdder(100))
+CheckLen(adders, 1, "APPEND(adders, MakeAdder(100)) adds exactly one cell")
+CheckCall(adders, 0, 5, 105, "the appended MakeAdder(100) answers 105 for 5")
+
+DIM amounts AS ARRAY = [200, 300]
+DIM setting AS MAP
+setting{"amount"} = 400
+DIM base_amount AS INTEGER = 500
+adders = APPEND(adders, MakeAdder(base_amount))
+adders = APPEND(adders, MakeAdder(amounts[0]))
+adders = APPEND(adders, MakeAdder(setting{"amount"}))
+adders = APPEND(adders, MakeAdder(Twice(300)))
+adders = APPEND(adders, MakeAdder(amounts[1] + 400))
+CheckLen(adders, 6, "six appended closures from a FUNC give six cells")
+CheckCall(adders, 0, 1, 101, "a closure built from a literal keeps its capture")
+CheckCall(adders, 1, 1, 501, "a closure built from a variable keeps its capture")
+CheckCall(adders, 2, 1, 201, "a closure built from an array cell keeps its capture")
+CheckCall(adders, 3, 1, 401, "a closure built from a map field keeps its capture")
+CheckCall(adders, 4, 1, 601, "a closure built from a function answer keeps its capture")
+CheckCall(adders, 5, 1, 701, "a closure built from an expression is the last cell")
+
+' ---- 3. the closure is written in place ------------------------------------
+DIM placed AS ARRAY = []
+placed = APPEND(placed, LAMBDA USE(k) x -> x * 10 + k)
+CheckLen(placed, 1, "a closure written in place adds exactly one cell")
+CheckCall(placed, 0, 8, 87, "the closure written in place answers as written")
+placed = APPEND(placed, LAMBDA USE(k) x -> x - k)
+CheckLen(placed, 2, "a second closure written in place adds one cell")
+CheckCall(placed, 1, 20, 13, "the second closure written in place is the last cell")
+
+' ---- 4. the closure is a cell of an array or a field of a map ---------------
+DIM source AS ARRAY = []
+PUSH(source, MakeAdder(30))
+DIM from_cell AS ARRAY
+from_cell = APPEND([], source[0])
+CheckLen(from_cell, 1, "a closure taken from an array cell adds exactly one cell")
+CheckCall(from_cell, 0, 2, 32, "the closure taken from an array cell stays callable")
+
+DIM shelf AS MAP
+shelf{"c"} = MakeAdder(40)
+DIM from_field AS ARRAY
+from_field = APPEND([], shelf{"c"})
+CheckLen(from_field, 1, "a closure taken from a map field adds exactly one cell")
+CheckCall(from_field, 0, 2, 42, "the closure taken from a map field stays callable")
+
+' ---- 5. inside a FUNC, the array then RETURNed ------------------------------
+FUNC BuildInside(seed AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM local_k AS INTEGER = 0
+    DIM c AS DYNAMIC
+    local_k = seed + 1
+    c = LAMBDA USE(local_k) x -> x + local_k
+    out = APPEND(out, c)
+    out = APPEND(out, MakeAdder(seed + 2))
+    out = APPEND(out, LAMBDA USE(seed) x -> x * seed)
+    CheckLen(out, 3, "inside a FUNC three appended closures give three cells")
+    CheckCall(out, 0, 100, 100 + seed + 1, "inside a FUNC the closure from a variable is callable")
+    CheckCall(out, 2, 3, 3 * seed, "inside a FUNC the closure written in place is callable")
+    DIM f AS DYNAMIC
+    DIM got AS INTEGER = 0
+    TRY
+        f = out[1]
+        got = f(100)
+        Check(got = 100 + seed + 2, "inside a FUNC the cell read into a DYNAMIC variable answers as the closure does")
+    CATCH
+        Check(FALSE, "inside a FUNC calling the cell should not raise: " + ERRMSG$)
+    ENDTRY
+    RETURN out
+ENDFUNC
+
+DIM returned AS ARRAY
+returned = BuildInside(20)
+CheckLen(returned, 3, "the RETURNed array keeps one cell per closure")
+CheckCall(returned, 0, 1, 22, "the first closure of the RETURNed array is callable")
+CheckCall(returned, 1, 1, 23, "the middle closure of the RETURNed array is callable")
+CheckCall(returned, 2, 4, 80, "the last closure of the RETURNed array is callable")
+
+' ---- 6. in a loop each cell keeps its own iteration's capture ---------------
+DIM looped AS ARRAY = []
+DIM step_k AS INTEGER = 0
+DIM i AS INTEGER = 0
+FOR i = 0 TO 3
+    step_k = i * 10
+    looped = APPEND(looped, LAMBDA USE(step_k) x -> x + step_k)
+NEXT i
+CheckLen(looped, 4, "four loop iterations give four cells")
+CheckCall(looped, 0, 1, 1, "the first cell keeps the first iteration's capture")
+CheckCall(looped, 1, 1, 11, "the second cell keeps the second iteration's capture")
+CheckCall(looped, 2, 1, 21, "the third cell keeps the third iteration's capture")
+CheckCall(looped, 3, 1, 31, "the last cell keeps the last iteration's capture")
+
+DIM looped_made AS ARRAY = []
+FOR i = 1 TO 3
+    looped_made = APPEND(looped_made, MakeAdder(i * 100))
+NEXT i
+CheckLen(looped_made, 3, "three FUNC closures appended in a loop give three cells")
+CheckCall(looped_made, 0, 7, 107, "the first looped FUNC closure keeps its capture")
+CheckCall(looped_made, 2, 7, 307, "the last looped FUNC closure keeps its capture")
+
+FUNC LoopInside(count_wanted AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM j AS INTEGER = 0
+    DIM factor AS INTEGER = 0
+    FOR j = 1 TO count_wanted
+        factor = j + 1
+        out = APPEND(out, LAMBDA USE(factor) x -> x * factor)
+    NEXT j
+    RETURN out
+ENDFUNC
+
+DIM by_factor AS ARRAY
+by_factor = LoopInside(3)
+CheckLen(by_factor, 3, "a loop inside a FUNC gives one cell per iteration")
+CheckCall(by_factor, 0, 5, 10, "the first closure built in a FUNC loop keeps factor 2")
+CheckCall(by_factor, 1, 5, 15, "the second closure built in a FUNC loop keeps factor 3")
+CheckCall(by_factor, 2, 5, 20, "the last closure built in a FUNC loop keeps factor 4")
+
+' ---- 7. an array held in a map field ----------------------------------------
+DIM m AS MAP
+m{"list"} = []
+m{"list"} = APPEND(m{"list"}, held)
+DIM seen AS ARRAY
+seen = m{"list"}
+CheckLen(seen, 1, "APPEND to an empty array in a map field adds exactly one cell")
+m{"list"} = APPEND(m{"list"}, MakeAdder(60))
+m{"list"} = APPEND(m{"list"}, LAMBDA USE(k) x -> x + k)
+seen = m{"list"}
+CheckLen(seen, 3, "three closures appended to a map field give three cells")
+CheckCall(seen, 0, 1, 17, "the first closure in the map field is callable")
+CheckCall(seen, 1, 1, 61, "the second closure in the map field is callable")
+CheckCall(seen, 2, 1, 8, "the last closure in the map field is callable")
+
+SUB MapInside()
+    DIM box AS MAP
+    DIM got_list AS ARRAY
+    box{"list"} = []
+    box{"list"} = APPEND(box{"list"}, MakeAdder(70))
+    got_list = box{"list"}
+    CheckLen(got_list, 1, "inside a SUB a closure appended to a map field is one cell")
+    CheckCall(got_list, 0, 1, 71, "inside a SUB the closure in the map field is callable")
+ENDSUB
+MapInside()
+
+' ---- 8. several captures, array and map captures ----------------------------
+DIM p AS INTEGER = 2
+DIM q AS INTEGER = 3
+DIM r AS INTEGER = 5
+DIM multi AS ARRAY = []
+multi = APPEND(multi, LAMBDA USE(p, q) x -> x * 100 + p * 10 + q)
+CheckLen(multi, 1, "a closure with two captures is one cell")
+CheckCall(multi, 0, 4, 423, "the closure with two captures sees both in order")
+multi = APPEND(multi, LAMBDA USE(p, q, r) x -> x * 1000 + p * 100 + q * 10 + r)
+CheckLen(multi, 2, "a closure with three captures is one cell")
+CheckCall(multi, 1, 1, 1235, "the closure with three captures sees all of them")
+
+DIM items AS ARRAY = [10, 20, 30]
+DIM by_array AS ARRAY = []
+by_array = APPEND(by_array, LAMBDA USE(items) n -> items[n])
+CheckLen(by_array, 1, "a closure that captures an array is still one cell")
+CheckCall(by_array, 0, 0, 10, "the closure with an array capture reads the first element")
+CheckCall(by_array, 0, 2, 30, "the closure with an array capture reads the last element")
+
+DIM conf AS MAP
+conf{"n"} = 5
+DIM by_map AS ARRAY = []
+by_map = APPEND(by_map, LAMBDA USE(conf) n -> conf{"n"} + n)
+CheckLen(by_map, 1, "a closure that captures a map is still one cell")
+CheckCall(by_map, 0, 2, 7, "the closure with a map capture answers from the map")
+
+DIM both AS ARRAY = []
+both = APPEND(both, LAMBDA USE(items, conf) n -> items[n] + conf{"n"})
+CheckLen(both, 1, "a closure that captures an array and a map is one cell")
+CheckCall(both, 0, 1, 25, "the closure with an array and a map capture uses both")
+
+DIM prefix$ = "id-"
+DIM by_text AS ARRAY = []
+by_text = APPEND(by_text, LAMBDA USE(prefix$) s$ -> prefix$ + s$)
+CheckLen(by_text, 1, "a closure that captures a string is one cell")
+CheckTextCall(by_text, 0, "a7", "id-a7", "the closure with a string capture answers the joined text")
+
+' ---- 9. two arrays of closures concatenate their cells ----------------------
+DIM left_set AS ARRAY = []
+DIM right_set AS ARRAY = []
+PUSH(left_set, MakeAdder(1))
+PUSH(left_set, MakeAdder(2))
+PUSH(left_set, MakeAdder(3))
+PUSH(right_set, MakeAdder(4))
+PUSH(right_set, MakeAdder(5))
+DIM joined AS ARRAY
+joined = APPEND(left_set, right_set)
+CheckLen(joined, 5, "APPEND of two arrays of closures concatenates 3 + 2 cells")
+CheckCall(joined, 0, 10, 11, "the first concatenated closure is callable")
+CheckCall(joined, 2, 10, 13, "the last closure of the first array is callable")
+CheckCall(joined, 3, 10, 14, "the first closure of the second array is callable")
+CheckCall(joined, 4, 10, 15, "the last concatenated closure is callable")
+
+DIM lone_a AS ARRAY = []
+DIM lone_b AS ARRAY = []
+PUSH(lone_a, MakeAdder(8))
+PUSH(lone_b, MakeAdder(9))
+DIM pair AS ARRAY
+pair = APPEND(lone_a, lone_b)
+CheckLen(pair, 2, "APPEND of two one-element arrays of closures gives two cells")
+CheckCall(pair, 0, 1, 9, "the cell from the first one-element array is callable")
+CheckCall(pair, 1, 1, 10, "the cell from the second one-element array is callable")
+
+DIM kept_left AS ARRAY
+kept_left = APPEND(lone_a, [])
+CheckLen(kept_left, 1, "APPEND of an empty array to an array of closures adds nothing")
+CheckCall(kept_left, 0, 2, 10, "the closure stays callable after appending an empty array")
+DIM kept_right AS ARRAY
+kept_right = APPEND([], lone_b)
+CheckLen(kept_right, 1, "APPEND of a one-closure array to an empty array gives its one cell")
+CheckCall(kept_right, 0, 2, 11, "the closure concatenated onto an empty array is callable")
+
+DIM grown AS ARRAY = []
+grown = APPEND(grown, MakeAdder(1000))
+grown = APPEND(grown, MakeAdder(2000))
+DIM regrown AS ARRAY
+regrown = APPEND(grown, grown)
+CheckLen(regrown, 4, "arrays of closures built by APPEND concatenate their cells")
+CheckCall(regrown, 3, 1, 2001, "the last cell of arrays built by APPEND is callable")
+
+' ---- 10. ordinary arrays of a text and a number still add two cells ---------
+SUB CheckTotals(res AS ARRAY, form$)
+    CheckLen(res, 3, form$ + ": an array of a text and a number adds two cells")
+    IF LEN(res) = 3 THEN
+        Check(res[0] = "a", form$ + ": the old cell stays")
+        Check(res[1] = "total", form$ + ": the text is its own cell")
+        Check(res[2] = 5, form$ + ": the number is its own cell")
+    ENDIF
+ENDSUB
+
+FUNC TotalRow() AS ARRAY
+    RETURN ["total", 5]
+ENDFUNC
+
+FUNC TotalsInside() AS ARRAY
+    DIM head AS ARRAY = ["a"]
+    DIM tail_row AS ARRAY = ["total", 5]
+    RETURN APPEND(head, tail_row)
+ENDFUNC
+
+DIM plain AS ARRAY
+plain = APPEND(["a"], ["total", 5])
+CheckTotals(plain, "literal")
+
+DIM head_row AS ARRAY = ["a"]
+DIM total_row AS ARRAY = ["total", 5]
+plain = APPEND(head_row, total_row)
+CheckTotals(plain, "variable")
+
+DIM amount AS INTEGER = 3
+plain = APPEND(["a"], ["tot" + "al", amount + 2])
+CheckTotals(plain, "expression")
+
+plain = APPEND(["a"], TotalRow())
+CheckTotals(plain, "function answer")
+
+DIM rows AS ARRAY = [["total", 5]]
+plain = APPEND(["a"], rows[0])
+CheckTotals(plain, "array cell")
+
+DIM sheet AS MAP
+sheet{"row"} = ["total", 5]
+plain = APPEND(["a"], sheet{"row"})
+CheckTotals(plain, "map field")
+
+plain = TotalsInside()
+CheckTotals(plain, "inside a FUNC")
+
+' ---- 11. a lambda without USE appends as one element ------------------------
+DIM bare AS DYNAMIC
+bare = LAMBDA x -> x * 3
+DIM bare_list AS ARRAY = []
+bare_list = APPEND(bare_list, bare)
+CheckLen(bare_list, 1, "a lambda without USE in a variable appends as one element")
+CheckCall(bare_list, 0, 4, 12, "the appended lambda without USE is callable")
+bare_list = APPEND(bare_list, LAMBDA x -> x + 50)
+CheckLen(bare_list, 2, "a lambda without USE written in place appends as one element")
+CheckCall(bare_list, 1, 4, 54, "the lambda without USE written in place is callable")
+
+' ---- 12. a closure that arrives as a parameter of a FUNC -------------------
+FUNC AddGiven(list AS ARRAY, c AS DYNAMIC) AS ARRAY
+    RETURN APPEND(list, c)
+ENDFUNC
+
+DIM given AS ARRAY
+given = AddGiven([], held)
+CheckLen(given, 1, "a closure handed to a FUNC as a parameter appends as one cell")
+CheckCall(given, 0, 9, 97, "the closure appended from a parameter is callable")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

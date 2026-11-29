@@ -85,7 +85,7 @@ bool get_str(std::istream& i, std::string& s, uint32_t cap) {
 // The opcode set the file was built against. Adding an opcode changes
 // the count and an older file is refused; reordering the existing ones
 // does not, which is what the format revision beside it is for.
-uint32_t opcode_count() { return (uint32_t)OpCode::FOREACH_NEXT + 1u; }
+uint32_t opcode_count() { return (uint32_t)OpCode::MAKE_CLOSURE + 1u; }
 
 bool write_value(std::ostream& o, const Value& v, std::string& err) {
     put_u8(o, (uint8_t)v.type);

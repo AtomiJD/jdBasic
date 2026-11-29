@@ -288,7 +288,7 @@ Description: Returns TRUE if any element in an array is true, otherwise FALSE.
 
 [APPEND]
 Syntax: APPEND(array, value)
-Description: Appends a value or another array to an array, returning a new flat 1D array.
+Description: Appends a value or another array to an array, returning a new flat 1D array. A LAMBDA USE(...) closure given as the value becomes one cell.
 
 [AS]
 Syntax: DIM variable AS type

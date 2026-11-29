@@ -967,6 +967,9 @@ static bool udt_is_live(const void* p) {
     return g_udt_live && g_udt_live->count(p) > 0;
 }
 
+// p is the value of a LAMBDA USE(...), not a plain function pointer.
+static bool closure_is_live(const void* p);
+
 // The counts know k as an array (asked on the thread that owns them only).
 static bool rc_knows_array(uintptr_t k);
 static JdbArray* known_row(const JdbArray* arr, int64_t idx) {
@@ -2012,6 +2015,14 @@ JdbArray* jdb_array_append_arr(JdbArray* a, JdbArray* b) {
         int64_t bits = (int64_t)(intptr_t)b;
         memcpy(&d, &bits, sizeof d);
         return jdb_array_append_tagged(a, d, JD_TAG_ARR);
+    }
+    // So is a closure that arrives where an array is expected: its pointer
+    // becomes one cell.
+    if (b && closure_is_live(b)) {
+        double d;
+        int64_t bits = (int64_t)(intptr_t)b;
+        memcpy(&d, &bits, sizeof d);
+        return jdb_array_append(a, d);
     }
     return jdb_guard([&]() -> JdbArray* {
         int64_t alen = a ? a->length : 0;
@@ -7775,6 +7786,13 @@ void jdb_closure_set(void* h, int32_t i, int64_t bits, int32_t tag) {
         bits = (int64_t)(intptr_t)jdb_str_dup_binary((const char*)(intptr_t)bits);
     c->bits[i] = bits;
     c->tags[i] = tag;
+}
+
+static bool closure_is_live(const void* p) {
+    uintptr_t a = (uintptr_t)p;
+    if (!p || a < g_clo_lo.load(std::memory_order_relaxed) ||
+        a > g_clo_hi.load(std::memory_order_relaxed)) return false;
+    return ((const JdbClosure*)p)->magic == JDB_CLOSURE_MAGIC;
 }
 
 // Answers the function pointer to call, and keeps the captured values of a
