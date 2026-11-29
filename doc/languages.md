@@ -1403,7 +1403,7 @@ jdBasic uses a modern, structured error handling system. The old ON ERROR system
 * **`FINALLY`**: This block of code is always executed after the TRY or CATCH block, regardless of whether an error occurred. Use it for cleanup tasks like closing files.
 * **`ENDTRY`**: Ends the error handling block.
 
-Inside a CATCH block, you can use the following built-in variables:
+Inside a CATCH block, you can use the following built-in variables. A `TRY` inside the CATCH block, also one in a `SUB` or `FUNC` called from it, that catches an error of its own does not empty them: they still describe a caught error.
 
 * **`ERR`**: The numeric error code.
 * **`ERL`**: The line number where the error occurred.

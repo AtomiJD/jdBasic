@@ -315,10 +315,10 @@ char* jdb_output_capture_peek() {
 // checks of another thread.
 static thread_local char    g_err_msg[512] = "";
 static thread_local int64_t g_err_code     = 0;
-// Shadow copies that persist through a catch body. The per-statement err
-// check needs g_err_code to go to zero on catch entry or it would keep
-// re-tripping; user code inside the catch still expects ERR / ERRMSG$
-// to return the caught values. Reads fall back to these shadows.
+// Shadow copies of the last error. The per-statement err check needs
+// g_err_code to go to zero on catch entry or it would keep re-tripping;
+// ERR / ERRMSG$ still return the caught values, also in an outer catch body
+// after a nested TRY has ended. Reads fall back to these shadows.
 static thread_local char    g_last_msg[512] = "";
 static thread_local int64_t g_last_code     = 0;
 // The line the error happened on, which is the first check to see it. The
@@ -364,13 +364,11 @@ void jdb_err_set(const char* msg, int64_t code) {
     g_err_line = 0;
 }
 
+// Ends the pending error. The shadows stay for the reads.
 void jdb_err_clear() {
     g_err_msg[0] = '\0';
     g_err_code = 0;
-    g_last_msg[0] = '\0';
-    g_last_code = 0;
     g_err_line = 0;
-    g_last_line = 0;
 }
 
 const char* jdb_err_msg() {
@@ -461,8 +459,8 @@ int32_t jdb_recursion_enter() {
 // Soft clear used by a native catch block on entry: zeroes only the
 // error code so the per-statement propagation check inside the catch
 // body doesn't re-trip, while leaving g_err_msg intact so ERRMSG$ can
-// still return the caught message. The real err_clear runs when the
-// catch body finishes.
+// still return the caught message. err_clear runs when the catch body
+// finishes.
 void jdb_err_code_clear() {
     g_err_code = 0;
 }

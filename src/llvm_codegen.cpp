@@ -7025,9 +7025,8 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
             }
             for (auto& s : stmt.catch_body()) { if (s) codegen_stmt(*s); }
             if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) {
-                // Hard-clear g_err_msg when leaving the catch body - a
-                // THROW outside this TRY mustn't see the previously-caught
-                // message leaking through ERRMSG$.
+                // Leaving the catch body ends the pending error. ERRMSG$,
+                // ERR and ERL keep answering for the last caught one.
                 auto& ec = runtime_funcs["__err_clear"];
                 LLVMBuildCall2(builder, ec.fn_type, ec.fn, nullptr, 0, "");
                 LLVMBuildBr(builder, after_bb);
