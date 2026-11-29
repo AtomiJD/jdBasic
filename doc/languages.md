@@ -1007,7 +1007,9 @@ compile error instead of a silent local.
 A declaration without a value is enough: `DIM g AS ARRAY` in the main program
 is an empty array `[]` that every FUNC and SUB of the file reads and writes as
 a whole (`g = APPEND(g, n)`) or by cell (`g[i] = v`), on both backends, just as
-`DIM g AS ARRAY = []` is.
+`DIM g AS ARRAY = []` is. The same holds for `AS MAP` (an empty map `{}`) and
+for a module's `EXPORT DIM name AS ARRAY` or `AS MAP`, which the importing
+program reads and writes as `MODULE.name`.
 
 `STATIC DIM` keeps a slot across calls; see *STATIC Local Variables*.
 

@@ -180,6 +180,12 @@ static bool is_handle_returner(const std::string& fn_name) {
     return builtin_is(fn_name, BuiltinRet::Handle);
 }
 
+// A DIM whose `label` names no user type: it is empty, or it holds the
+// marker EXPORT puts there.
+static bool names_no_type(const Stmt& s) {
+    return s.label.empty() || s.label == "__EXPORT__";
+}
+
 // True when a FUNC answers a map it builds itself: a RETURN of a map literal,
 // of a local declared from one or AS MAP, or of a parameter declared AS MAP.
 // What an `AS MAP` FUNC hands back, as a JD_TAG_*.
@@ -1684,7 +1690,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
             if (s.kind == StmtKind::DIM && !s.var_name.empty()) {
                 if (s.var_type == VarType::STRING) top_declared_kinds[s.var_name] = JD_TAG_STR;
                 else if (s.var_type == VarType::ARRAY) top_declared_kinds[s.var_name] = JD_TAG_ARR;
-                else if (s.var_type == VarType::OBJECT && s.label.empty()) top_declared_kinds[s.var_name] = JD_TAG_NATIVE_MAP;
+                else if (s.var_type == VarType::OBJECT && names_no_type(s)) top_declared_kinds[s.var_name] = JD_TAG_NATIVE_MAP;
             }
             for (auto& b : s.body) if (b) find_dollar_arrays(*b);
             for (auto& br : s.branches) for (auto& b : br.body) if (b) find_dollar_arrays(*b);
@@ -1746,7 +1752,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 kinds[s.var_name] = rt;
         }
         if (s.kind == StmtKind::DIM && !s.var_name.empty() &&
-            s.var_type == VarType::OBJECT && s.label.empty())
+            s.var_type == VarType::OBJECT && names_no_type(s))
             kinds[s.var_name] = JD_TAG_NATIVE_MAP;
         if (s.kind == StmtKind::INDEX_ASSIGN && !s.var_name.empty() &&
             s.index_chain.size() == 1 && s.expr) {
@@ -2809,7 +2815,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         // tagged f64, the caller's slot held the map pointer as a number, and
         // every later write to it was dropped on the floor.
         if (s.kind == StmtKind::DIM && !s.var_name.empty() &&
-            s.var_type == VarType::OBJECT && s.label.empty()) {
+            s.var_type == VarType::OBJECT && names_no_type(s)) {
             local_kinds[s.var_name] = JD_TAG_NATIVE_MAP;
         }
         if (s.kind == StmtKind::RETURN && s.expr) {
@@ -4563,7 +4569,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
             // A declared type names the kind even without an initialiser.
             if (s.kind == StmtKind::DIM && !s.var_name.empty()) {
                 int declared = 0;
-                if (s.var_type == VarType::OBJECT && s.label.empty()) declared = JD_TAG_NATIVE_MAP;
+                if (s.var_type == VarType::OBJECT && names_no_type(s)) declared = JD_TAG_NATIVE_MAP;
                 else if (s.var_type == VarType::ARRAY) declared = JD_TAG_ARR;
                 else if (s.var_type == VarType::STRING) declared = JD_TAG_STR;
                 if (declared != 0) {
@@ -6393,7 +6399,7 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                 else if (stmt->kind == StmtKind::DIM && stmt->var_type == VarType::OBJECT)
                     tag = JD_TAG_NATIVE_MAP;
                 else if (stmt->kind == StmtKind::DIM && stmt->var_type == VarType::ARRAY &&
-                         stmt->label.empty() && !stmt->expr)
+                         names_no_type(*stmt) && !stmt->expr)
                     tag = JD_TAG_ARR;   // bare `DIM g AS ARRAY`: codegen_dim makes it []
                 else if (stmt->kind == StmtKind::DIM && stmt->label.size() == 4 &&
                          toupper((unsigned char)stmt->label[0]) == 'D' &&
@@ -9865,7 +9871,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     // delegation below, so even a bare `DIM m AS MAP` is covered and `[m, ...]`
     // element reads route through the per-cell-tag getter instead of the
     // numeric default. UDT instances carry a non-empty label and are excluded.
-    if ((stmt.var_type == VarType::OBJECT && stmt.label.empty()) ||
+    if ((stmt.var_type == VarType::OBJECT && names_no_type(stmt)) ||
         (stmt.expr && stmt.expr->kind == ExprKind::MAP_LITERAL))
         map_scalar_vars.insert(stmt.var_name);
 
@@ -10038,14 +10044,19 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     // no-init switch above only covers scalar tags; without this an
     // `AS ARRAY` slot would stay JD_TAG_I64 and the first array assignment
     // would trip the STRICT "cannot assign ARRAY to INTEGER" check.
-    if (stmt.var_type == VarType::ARRAY && stmt.label.empty() && !stmt.expr) {
+    if (stmt.var_type == VarType::ARRAY && names_no_type(stmt) && !stmt.expr) {
         auto& arr_new = runtime_funcs["__array_new"];
         LLVMValueRef size_arg[] = { LLVMConstInt(i64_type, 0, 0) };
         LLVMValueRef a = LLVMBuildCall2(builder, arr_new.fn_type, arr_new.fn,
                                          size_arg, 1, "arr");
         a = rc_born(a, JD_TAG_ARR);
         VarInfo* vi = dim_slot();
-        if (vi) { rc_slot_store(vi->alloca_val, a, vi->tag, JD_TAG_ARR); vi->tag = JD_TAG_ARR; }
+        if (vi && vi->tag == JD_TAG_RUNTIME && vi->runtime_tag_alloca) {
+            // A slot that later takes other kinds keeps reading its tag.
+            rc_slot_store(vi->alloca_val, LLVMBuildPtrToInt(builder, a, i64_type, "arr2i"), JD_TAG_RUNTIME, JD_TAG_ARR);
+            LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_ARR, 0), vi->runtime_tag_alloca);
+        }
+        else if (vi) { rc_slot_store(vi->alloca_val, a, vi->tag, JD_TAG_ARR); vi->tag = JD_TAG_ARR; }
         else {
             VarInfo& nv = create_var(stmt.var_name, JD_TAG_ARR);
             rc_slot_store(nv.alloca_val, a, JD_TAG_ARR, JD_TAG_ARR);
@@ -10054,13 +10065,18 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     }
 
     // DIM x AS OBJECT (or MAP) → empty native map
-    if (stmt.var_type == VarType::OBJECT && stmt.label.empty() && !stmt.expr) {
+    if (stmt.var_type == VarType::OBJECT && names_no_type(stmt) && !stmt.expr) {
         auto& map_new = runtime_funcs["__map_new"];
         LLVMValueRef m = LLVMBuildCall2(builder, map_new.fn_type, map_new.fn,
                                          nullptr, 0, "obj");
         m = rc_born(m, JD_TAG_NATIVE_MAP);
         VarInfo* vi = dim_slot();
-        if (vi) { rc_slot_store(vi->alloca_val, m, vi->tag, JD_TAG_NATIVE_MAP); vi->tag = JD_TAG_NATIVE_MAP; }
+        if (vi && vi->tag == JD_TAG_RUNTIME && vi->runtime_tag_alloca) {
+            rc_slot_store(vi->alloca_val, LLVMBuildPtrToInt(builder, m, i64_type, "map2i"), JD_TAG_RUNTIME, JD_TAG_NATIVE_MAP);
+            LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_NATIVE_MAP, 0), vi->runtime_tag_alloca);
+            vi->tag = JD_TAG_NATIVE_MAP;
+        }
+        else if (vi) { rc_slot_store(vi->alloca_val, m, vi->tag, JD_TAG_NATIVE_MAP); vi->tag = JD_TAG_NATIVE_MAP; }
         else {
             VarInfo& nv = create_var(stmt.var_name, JD_TAG_NATIVE_MAP);
             rc_slot_store(nv.alloca_val, m, JD_TAG_NATIVE_MAP, JD_TAG_NATIVE_MAP);
@@ -10600,7 +10616,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     if (stmt.var_type == VarType::STRING ||
         (!stmt.var_name.empty() && stmt.var_name.back() == '$'))
         dim_leaf_hint = JD_TAG_STR;
-    else if (stmt.var_type == VarType::OBJECT && stmt.label.empty())
+    else if (stmt.var_type == VarType::OBJECT && names_no_type(stmt))
         dim_leaf_hint = JD_TAG_NATIVE_MAP;
     else if (stmt.var_type == VarType::NONE &&
              (scopes.size() > 1 ? runtime_later_locals.count(stmt.var_name)

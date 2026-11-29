@@ -1,0 +1,509 @@
+' A module's EXPORT DIM name AS MAP or AS ARRAY without a value is an empty map
+' or array, interpreted and compiled, as with = {} and = []. Ticket 1219.
+'
+' The companion modules and the programs that import them are written to a temp
+' directory. Each program runs interpreted and compiled and prints one line per
+' check, which is counted here. In the source lines ~ stands for a double quote.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM nl$ AS STRING = CHR$(10)
+DIM src$ AS STRING = ""
+DIM work$ AS STRING = ""
+DIM compiler$ AS STRING = ""
+DIM seen_values$ AS STRING = ""
+DIM interp_values$ AS STRING = ""
+DIM compiled_values$ AS STRING = ""
+DIM made_files AS ARRAY = []
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB L(text$)
+    src$ = src$ + REPLACE$(text$, "~", CHR$(34)) + nl$
+ENDSUB
+
+SUB SaveSource(file_name$)
+    DIM full$ AS STRING = work$ + "/" + file_name$
+    TXTWRITER full$, src$
+    made_files = APPEND(made_files, full$)
+    src$ = ""
+ENDSUB
+
+SUB Judge(output$, title$)
+    DIM rows AS ARRAY = SPLIT(output$, CHR$(10))
+    DIM done AS BOOLEAN = FALSE
+    DIM k AS INTEGER = 0
+    DIM row$ AS STRING = ""
+    seen_values$ = ""
+    FOR k = 0 TO LEN(rows) - 1
+        row$ = TRIM$(REPLACE$("" + rows[k], CHR$(13), ""))
+        IF LEFT$(row$, 3) = "OK|" THEN
+            passed = passed + 1
+        ELSEIF LEFT$(row$, 3) = "NO|" THEN
+            Check(FALSE, title$ + ": " + MID$(row$, 3))
+        ELSEIF LEFT$(row$, 4) = "VAL|" THEN
+            seen_values$ = seen_values$ + row$ + ";"
+        ELSEIF row$ = "DONE" THEN
+            done = TRUE
+        ENDIF
+    NEXT k
+    Check(done, title$ + ": the program runs to its end")
+    IF NOT done THEN PRINT "  output was: "; output$
+ENDSUB
+
+' Starts the program text of one case: the import and the check helpers
+SUB Prologue(module_name$)
+    src$ = ""
+    L("OPTION ~EXPLICIT~")
+    L("IMPORT " + module_name$)
+    L("SUB Expect(got$, want$, label$)")
+    L("    IF got$ = want$ THEN")
+    L("        PRINT ~OK|~; label$")
+    L("    ELSE")
+    L("        PRINT ~NO|~; label$; ~ (want ~; want$; ~, got ~; got$; ~)~")
+    L("    ENDIF")
+    L("ENDSUB")
+ENDSUB
+
+SUB RunCase(case_name$, title$)
+    L("PRINT ~DONE~")
+    SaveSource(case_name$ + ".jdb")
+    DIM source_path$ AS STRING = work$ + "/" + case_name$ + ".jdb"
+    DIM exe_path$ AS STRING = work$ + "/" + case_name$ + ".exe"
+    DIM child AS MAP
+    interp_values$ = ""
+    compiled_values$ = ""
+
+    child = OS.EXEC(compiler$, [source_path$])
+    Judge("" + child{"output"}, title$ + ", interpreted")
+    interp_values$ = seen_values$
+
+    child = OS.EXEC(compiler$, ["-c", source_path$])
+    IF FILE.EXISTS(exe_path$) THEN
+        Check(TRUE, title$ + ": -c accepts the program")
+        made_files = APPEND(made_files, exe_path$)
+        child = OS.EXEC(exe_path$, [])
+        Judge("" + child{"output"}, title$ + ", compiled")
+        compiled_values$ = seen_values$
+    ELSE
+        Check(FALSE, title$ + ": -c accepts the program")
+        PRINT "  compiler said: "; child{"output"}
+    ENDIF
+ENDSUB
+
+SUB WriteModules()
+    src$ = ""
+    L("EXPORT MODULE SQBD")
+    L("EXPORT DIM conf AS MAP")
+    L("EXPORT DIM items AS ARRAY")
+    L("EXPORT SUB PutKey(k AS STRING, n AS INTEGER)")
+    L("    conf{k} = n")
+    L("ENDSUB")
+    L("EXPORT FUNC SizeInside() AS INTEGER")
+    L("    RETURN MAP.SIZE(conf)")
+    L("ENDFUNC")
+    L("EXPORT FUNC ValueInside$(k AS STRING)")
+    L("    RETURN ~~ + conf{k}")
+    L("ENDFUNC")
+    L("EXPORT FUNC LenInside() AS INTEGER")
+    L("    RETURN LEN(items)")
+    L("ENDFUNC")
+    L("EXPORT FUNC TypeInside$()")
+    L("    RETURN TYPEOF(items)")
+    L("ENDFUNC")
+    L("EXPORT FUNC CellInside$(i AS INTEGER)")
+    L("    RETURN ~~ + items[i]")
+    L("ENDFUNC")
+    L("EXPORT SUB AddItem(n AS INTEGER)")
+    L("    items = APPEND(items, n)")
+    L("ENDSUB")
+    L("EXPORT SUB SetTwo(a AS INTEGER, b AS INTEGER)")
+    L("    items = [a, b]")
+    L("ENDSUB")
+    L("EXPORT SUB ClearItems()")
+    L("    items = []")
+    L("ENDSUB")
+    L("EXPORT SUB SetCell(i AS INTEGER, v AS INTEGER)")
+    L("    items[i] = v")
+    L("ENDSUB")
+    SaveSource("SQBD.jdb")
+
+    L("EXPORT MODULE SQBDKIND")
+    L("EXPORT DIM word AS STRING")
+    L("EXPORT DIM flag AS BOOLEAN")
+    L("EXPORT DIM whole AS INTEGER")
+    L("EXPORT DIM real AS DOUBLE")
+    L("EXPORT DIM v[3]")
+    L("DIM hidden AS MAP")
+    L("DIM secret AS ARRAY")
+    L("EXPORT SUB HidePut(k AS STRING, n AS INTEGER)")
+    L("    hidden{k} = n")
+    L("ENDSUB")
+    L("EXPORT FUNC HiddenSize() AS INTEGER")
+    L("    RETURN MAP.SIZE(hidden)")
+    L("ENDFUNC")
+    L("EXPORT FUNC HiddenValue$(k AS STRING)")
+    L("    RETURN ~~ + hidden{k}")
+    L("ENDFUNC")
+    L("EXPORT SUB SecretAdd(n AS INTEGER)")
+    L("    secret = APPEND(secret, n)")
+    L("ENDSUB")
+    L("EXPORT SUB SecretCell(i AS INTEGER, n AS INTEGER)")
+    L("    secret[i] = n")
+    L("ENDSUB")
+    L("EXPORT FUNC SecretLen() AS INTEGER")
+    L("    RETURN LEN(secret)")
+    L("ENDFUNC")
+    L("EXPORT FUNC SecretAt$(i AS INTEGER)")
+    L("    RETURN ~~ + secret[i]")
+    L("ENDFUNC")
+    SaveSource("SQBDKIND.jdb")
+ENDSUB
+
+SUB CaseBeforeWrite()
+    Prologue("SQBD")
+    L("Expect(~~ + MAP.SIZE(SQBD.conf), ~0~, ~before any write MAP.SIZE(M.conf) is 0~)")
+    L("Expect(~~ + MAP.EXISTS(SQBD.conf, ~a~), ~~ + FALSE, ~before any write a key is absent~)")
+    L("Expect(~~ + LEN(SQBD.items), ~0~, ~before any write LEN(M.items) is 0~)")
+    L("Expect(TYPEOF(SQBD.items), ~ARRAY~, ~before any write TYPEOF(M.items) is ARRAY~)")
+    L("Expect(~~ + SQBD.SizeInside(), ~0~, ~before any write the map is empty inside the module~)")
+    L("Expect(~~ + SQBD.LenInside(), ~0~, ~before any write the array is empty inside the module~)")
+    L("Expect(SQBD.TypeInside$(), ~ARRAY~, ~before any write the module sees an ARRAY~)")
+    L("SUB Look()")
+    L("    Expect(~~ + MAP.SIZE(SQBD.conf), ~0~, ~in a SUB of the program the unwritten map has size 0~)")
+    L("    Expect(~~ + LEN(SQBD.items), ~0~, ~in a SUB of the program the unwritten array has LEN 0~)")
+    L("    Expect(TYPEOF(SQBD.items), ~ARRAY~, ~in a SUB of the program the unwritten array is an ARRAY~)")
+    L("ENDSUB")
+    L("Look()")
+    L("DIM m AS MAP = SQBD.conf")
+    L("Expect(~~ + MAP.SIZE(m), ~0~, ~DIM m AS MAP = M.conf of an unwritten map is empty~)")
+    RunCase("before", "before any write")
+ENDSUB
+
+SUB CaseMapByModule()
+    Prologue("SQBD")
+    L("FUNC KeyName() AS STRING")
+    L("    RETURN ~call~")
+    L("ENDFUNC")
+    L("FUNC Seven() AS INTEGER")
+    L("    RETURN 7")
+    L("ENDFUNC")
+    L("SQBD.PutKey(~a~, 3)")
+    L("Expect(~~ + MAP.SIZE(SQBD.conf), ~1~, ~one entry written by the module is seen by MAP.SIZE~)")
+    L("Expect(~~ + SQBD.conf{~a~}, ~3~, ~M.conf{key} sees the entry the module wrote~)")
+    L("Expect(~~ + SQBD.SizeInside(), ~1~, ~MAP.SIZE inside the module sees the entry~)")
+    L("DIM key_var AS STRING = ~b~")
+    L("DIM num AS INTEGER = 4")
+    L("SQBD.PutKey(key_var, num)")
+    L("SQBD.PutKey(~c~ + ~d~, num * 5)")
+    L("SQBD.PutKey(KeyName(), Seven())")
+    L("DIM keys AS ARRAY = [~cell~]")
+    L("DIM nums AS ARRAY = [11]")
+    L("SQBD.PutKey(keys[0], nums[0])")
+    L("DIM box AS MAP")
+    L("box{~k~} = ~field~")
+    L("box{~n~} = 12")
+    L("SQBD.PutKey(box{~k~}, box{~n~})")
+    L("Expect(~~ + MAP.SIZE(SQBD.conf), ~6~, ~MAP.SIZE counts every key the module wrote~)")
+    L("Expect(~~ + SQBD.SizeInside(), ~6~, ~the module counts every key it wrote~)")
+    L("Expect(~~ + SQBD.conf{key_var}, ~4~, ~an entry with a variable key and value is kept~)")
+    L("Expect(~~ + SQBD.conf{~cd~}, ~20~, ~an entry with an expression key and value is kept~)")
+    L("Expect(~~ + SQBD.conf{~call~}, ~7~, ~an entry from FUNC answers is kept~)")
+    L("Expect(~~ + SQBD.conf{~cell~}, ~11~, ~an entry from array cells is kept~)")
+    L("Expect(~~ + SQBD.conf{~field~}, ~12~, ~an entry from map fields is kept~)")
+    L("Expect(SQBD.ValueInside$(~a~), ~3~, ~the module reads back the first entry~)")
+    L("Expect(~~ + MAP.EXISTS(SQBD.conf, ~a~), ~~ + TRUE, ~MAP.EXISTS sees a written key~)")
+    L("Expect(~~ + MAP.EXISTS(SQBD.conf, ~zz~), ~~ + FALSE, ~MAP.EXISTS is false for an absent key~)")
+    L("SQBD.PutKey(~a~, 30)")
+    L("Expect(~~ + MAP.SIZE(SQBD.conf), ~6~, ~writing a key again keeps the size~)")
+    L("Expect(~~ + SQBD.conf{~a~}, ~30~, ~writing a key again replaces the value~)")
+    L("DIM m AS MAP = SQBD.conf")
+    L("Expect(~~ + MAP.SIZE(m), ~6~, ~DIM m AS MAP = M.conf has every entry~)")
+    L("Expect(~~ + m{~a~}, ~30~, ~DIM m AS MAP = M.conf sees the value~)")
+    L("SUB Look()")
+    L("    SQBD.PutKey(~in_sub~, 8)")
+    L("    DIM inner AS MAP = SQBD.conf")
+    L("    Expect(~~ + MAP.SIZE(SQBD.conf), ~7~, ~a SUB of the program sees the size~)")
+    L("    Expect(~~ + SQBD.conf{~in_sub~}, ~8~, ~a SUB of the program reads the entry~)")
+    L("    Expect(~~ + inner{~in_sub~}, ~8~, ~DIM AS MAP in a SUB sees the entry~)")
+    L("    Expect(~~ + MAP.EXISTS(SQBD.conf, ~in_sub~), ~~ + TRUE, ~MAP.EXISTS in a SUB sees the key~)")
+    L("ENDSUB")
+    L("Look()")
+    RunCase("mapmodule", "map written by a SUB of the module")
+ENDSUB
+
+SUB CaseMapByProgram()
+    Prologue("SQBD")
+    L("FUNC KeyName() AS STRING")
+    L("    RETURN ~call~")
+    L("ENDFUNC")
+    L("FUNC Seven() AS INTEGER")
+    L("    RETURN 7")
+    L("ENDFUNC")
+    L("SQBD.conf[~k~] = 1")
+    L("Expect(~~ + MAP.SIZE(SQBD.conf), ~1~, ~M.conf[key] = v keeps the entry~)")
+    L("Expect(~~ + SQBD.conf{~k~}, ~1~, ~M.conf{key} reads what the program wrote~)")
+    L("Expect(~~ + MAP.EXISTS(SQBD.conf, ~k~), ~~ + TRUE, ~MAP.EXISTS sees a key the program wrote~)")
+    L("Expect(~~ + MAP.EXISTS(SQBD.conf, ~none~), ~~ + FALSE, ~MAP.EXISTS is false for an absent key~)")
+    L("Expect(~~ + SQBD.SizeInside(), ~1~, ~the module sees the entry the program wrote~)")
+    L("Expect(SQBD.ValueInside$(~k~), ~1~, ~the module reads the value the program wrote~)")
+    L("DIM key_var AS STRING = ~b~")
+    L("DIM num AS INTEGER = 4")
+    L("SQBD.conf[key_var] = num")
+    L("SQBD.conf[~c~ + ~d~] = num * 5")
+    L("SQBD.conf[KeyName()] = Seven()")
+    L("DIM keys AS ARRAY = [~cell~]")
+    L("DIM nums AS ARRAY = [11]")
+    L("SQBD.conf[keys[0]] = nums[0]")
+    L("DIM box AS MAP")
+    L("box{~k~} = ~field~")
+    L("box{~n~} = 12")
+    L("SQBD.conf[box{~k~}] = box{~n~}")
+    L("SQBD.conf[~word~] = ~text~")
+    L("Expect(~~ + MAP.SIZE(SQBD.conf), ~7~, ~every key the program wrote is counted~)")
+    L("Expect(~~ + SQBD.conf{~b~}, ~4~, ~a variable key and value are kept~)")
+    L("Expect(~~ + SQBD.conf{~cd~}, ~20~, ~an expression key and value are kept~)")
+    L("Expect(~~ + SQBD.conf{~call~}, ~7~, ~FUNC answers as key and value are kept~)")
+    L("Expect(~~ + SQBD.conf{~cell~}, ~11~, ~array cells as key and value are kept~)")
+    L("Expect(~~ + SQBD.conf{~field~}, ~12~, ~map fields as key and value are kept~)")
+    L("Expect(~~ + SQBD.conf{~word~}, ~text~, ~a text value is kept~)")
+    L("SUB Store()")
+    L("    SQBD.conf[~in_sub~] = 8")
+    L("    Expect(~~ + SQBD.conf{~in_sub~}, ~8~, ~M.conf[key] = v inside a SUB of the program keeps the entry~)")
+    L("ENDSUB")
+    L("FUNC StoreAndCount() AS INTEGER")
+    L("    DIM local_key AS STRING = ~in_func~")
+    L("    SQBD.conf[local_key] = 9")
+    L("    RETURN MAP.SIZE(SQBD.conf)")
+    L("ENDFUNC")
+    L("Store()")
+    L("Expect(~~ + StoreAndCount(), ~9~, ~a FUNC of the program writes the map and sees its size~)")
+    L("DIM m AS MAP = SQBD.conf")
+    L("Expect(~~ + MAP.SIZE(m), ~9~, ~DIM m AS MAP = M.conf has every entry~)")
+    L("Expect(~~ + m{~in_func~}, ~9~, ~DIM m AS MAP = M.conf sees the last entry~)")
+    L("Expect(SQBD.ValueInside$(~in_sub~), ~8~, ~the module sees an entry written by a SUB of the program~)")
+    RunCase("mapprogram", "map written from the program")
+ENDSUB
+
+' Writes of the array from the main program, one program per way of writing
+SUB CaseArrayWholeMain()
+    Prologue("SQBD")
+    L("FUNC Five() AS INTEGER")
+    L("    RETURN 5")
+    L("ENDFUNC")
+    L("FUNC PairList() AS ARRAY")
+    L("    RETURN [21, 22]")
+    L("ENDFUNC")
+    L("SQBD.items = APPEND(SQBD.items, 2)")
+    L("Expect(~~ + LEN(SQBD.items), ~1~, ~APPEND to the empty array gives one element~)")
+    L("Expect(~~ + SQBD.items[0], ~2~, ~the appended literal is the only cell~)")
+    L("DIM num AS INTEGER = 3")
+    L("DIM nums AS ARRAY = [6]")
+    L("DIM box AS MAP")
+    L("box{~n~} = 7")
+    L("box{~list~} = [31, 32, 33]")
+    L("SQBD.items = APPEND(SQBD.items, num)")
+    L("SQBD.items = APPEND(SQBD.items, num + 1)")
+    L("SQBD.items = APPEND(SQBD.items, Five())")
+    L("SQBD.items = APPEND(SQBD.items, nums[0])")
+    L("SQBD.items = APPEND(SQBD.items, box{~n~})")
+    L("Expect(~~ + LEN(SQBD.items), ~6~, ~each APPEND adds one element~)")
+    L("Expect(~~ + SQBD.items[1] + ~,~ + SQBD.items[2] + ~,~ + SQBD.items[3], ~3,4,5~, ~appended variable, expression and FUNC answer~)")
+    L("Expect(~~ + SQBD.items[4] + ~,~ + SQBD.items[5], ~6,7~, ~appended array cell and map field~)")
+    L("Expect(~~ + SQBD.LenInside(), ~6~, ~the module sees the appended elements~)")
+    L("SQBD.items = [4, 5]")
+    L("Expect(~~ + LEN(SQBD.items) + ~:~ + SQBD.items[0] + ~,~ + SQBD.items[1], ~2:4,5~, ~M.items = [4, 5] replaces the array~)")
+    L("Expect(SQBD.CellInside$(1), ~5~, ~the module sees the assigned literal~)")
+    L("DIM other AS ARRAY = [14, 15, 16]")
+    L("SQBD.items = other")
+    L("Expect(~~ + LEN(SQBD.items) + ~:~ + SQBD.items[2], ~3:16~, ~M.items takes an array from a variable~)")
+    L("SQBD.items = PairList()")
+    L("Expect(~~ + LEN(SQBD.items) + ~:~ + SQBD.items[1], ~2:22~, ~M.items takes the answer of a FUNC~)")
+    L("DIM nest AS ARRAY = [[41], [42, 43]]")
+    L("SQBD.items = nest[1]")
+    L("Expect(~~ + LEN(SQBD.items) + ~:~ + SQBD.items[1], ~2:43~, ~M.items takes an array from an array cell~)")
+    L("SQBD.items = box{~list~}")
+    L("Expect(~~ + LEN(SQBD.items) + ~:~ + SQBD.items[2], ~3:33~, ~M.items takes an array from a map field~)")
+    L("SQBD.items = []")
+    L("Expect(~~ + LEN(SQBD.items), ~0~, ~M.items = [] empties the array~)")
+    L("Expect(TYPEOF(SQBD.items), ~ARRAY~, ~the emptied array is still an ARRAY~)")
+    L("Expect(~~ + SQBD.LenInside(), ~0~, ~the module sees the emptied array~)")
+    RunCase("wholemain", "array assigned as a whole by the main program")
+ENDSUB
+
+SUB CaseArrayWholeSub()
+    Prologue("SQBD")
+    L("SUB AddOne(n AS INTEGER)")
+    L("    SQBD.items = APPEND(SQBD.items, n)")
+    L("ENDSUB")
+    L("AddOne 1")
+    L("Expect(~~ + LEN(SQBD.items) + ~:~ + SQBD.items[0], ~1:1~, ~a SUB of the program appends to the empty array~)")
+    L("AddOne 2")
+    L("Expect(~~ + LEN(SQBD.items) + ~:~ + SQBD.items[1], ~2:2~, ~a second APPEND from the SUB adds at the end~)")
+    L("SUB Replace2()")
+    L("    SQBD.items = [4, 5]")
+    L("ENDSUB")
+    L("Replace2()")
+    L("Expect(~~ + LEN(SQBD.items) + ~:~ + SQBD.items[0] + ~,~ + SQBD.items[1], ~2:4,5~, ~a SUB of the program assigns a literal~)")
+    L("Expect(~~ + SQBD.LenInside(), ~2~, ~the module sees what the SUB of the program assigned~)")
+    L("FUNC Refill() AS INTEGER")
+    L("    DIM local_list AS ARRAY = [7, 8, 9]")
+    L("    SQBD.items = local_list")
+    L("    SQBD.items = APPEND(SQBD.items, 10)")
+    L("    RETURN LEN(SQBD.items)")
+    L("ENDFUNC")
+    L("Expect(~~ + Refill(), ~4~, ~a FUNC of the program assigns the array as a whole~)")
+    L("Expect(~~ + SQBD.items[3], ~10~, ~the main program sees the last element the FUNC wrote~)")
+    RunCase("wholesub", "array assigned as a whole by a SUB of the program")
+ENDSUB
+
+SUB CaseArrayCellMain()
+    Prologue("SQBD")
+    L("FUNC Five() AS INTEGER")
+    L("    RETURN 5")
+    L("ENDFUNC")
+    L("SQBD.AddItem(1)")
+    L("SQBD.items[0] = 8")
+    L("Expect(~~ + SQBD.items[0], ~8~, ~M.items[0] = 8 writes the only cell~)")
+    L("Expect(~~ + LEN(SQBD.items), ~1~, ~a cell write keeps the length~)")
+    L("SQBD.AddItem(2)")
+    L("SQBD.AddItem(3)")
+    L("DIM at AS INTEGER = 2")
+    L("DIM num AS INTEGER = 13")
+    L("SQBD.items[at] = num")
+    L("Expect(~~ + SQBD.items[2], ~13~, ~the last cell is written with a variable index and value~)")
+    L("SQBD.items[at - 1] = num * 2")
+    L("Expect(~~ + SQBD.items[1], ~26~, ~a cell is written with an expression index and value~)")
+    L("SQBD.items[0] = Five()")
+    L("Expect(~~ + SQBD.items[0], ~5~, ~a cell takes the answer of a FUNC~)")
+    L("DIM nums AS ARRAY = [17]")
+    L("SQBD.items[1] = nums[0]")
+    L("Expect(~~ + SQBD.items[1], ~17~, ~a cell takes an array cell~)")
+    L("DIM box AS MAP")
+    L("box{~n~} = 19")
+    L("SQBD.items[2] = box{~n~}")
+    L("Expect(~~ + SQBD.items[2], ~19~, ~a cell takes a map field~)")
+    L("Expect(SQBD.CellInside$(2), ~19~, ~the module sees a cell the program wrote~)")
+    RunCase("cellmain", "array written by cell from the main program")
+ENDSUB
+
+SUB CaseArrayCellSub()
+    Prologue("SQBD")
+    L("SQBD.AddItem(1)")
+    L("SQBD.AddItem(2)")
+    L("SUB Poke(i AS INTEGER, v AS INTEGER)")
+    L("    SQBD.items[i] = v")
+    L("ENDSUB")
+    L("Poke 0, 8")
+    L("Poke 1, 9")
+    L("Expect(~~ + SQBD.items[0] + ~,~ + SQBD.items[1], ~8,9~, ~a SUB of the program writes the first and last cell~)")
+    L("Expect(~~ + LEN(SQBD.items), ~2~, ~cell writes from a SUB keep the length~)")
+    L("Expect(SQBD.CellInside$(1), ~9~, ~the module sees a cell a SUB of the program wrote~)")
+    RunCase("cellsub", "array written by cell from a SUB of the program")
+ENDSUB
+
+' The assignment from the program stands in each of these, so -c has to take it
+SUB CaseArrayInside()
+    Prologue("SQBD")
+    L("SQBD.AddItem(1)")
+    L("Expect(~~ + LEN(SQBD.items) + ~:~ + SQBD.items[0], ~1:1~, ~the module appends to its empty array~)")
+    L("SQBD.AddItem(2)")
+    L("SQBD.SetCell(1, 8)")
+    L("Expect(~~ + SQBD.items[1], ~8~, ~the module writes the last cell~)")
+    L("SQBD.SetCell(0, 6)")
+    L("Expect(~~ + SQBD.items[0], ~6~, ~the module writes the first cell~)")
+    L("SQBD.SetTwo(4, 5)")
+    L("Expect(~~ + LEN(SQBD.items) + ~:~ + SQBD.items[0] + ~,~ + SQBD.items[1], ~2:4,5~, ~the module assigns the array as a whole~)")
+    L("Expect(~~ + SQBD.LenInside(), ~2~, ~the module sees its own length~)")
+    L("SQBD.ClearItems()")
+    L("Expect(~~ + LEN(SQBD.items), ~0~, ~the module empties the array~)")
+    L("Expect(TYPEOF(SQBD.items), ~ARRAY~, ~the array the module emptied is an ARRAY~)")
+    RunCase("inside", "array assigned inside the module only")
+ENDSUB
+
+SUB CaseOtherKinds()
+    Prologue("SQBDKIND")
+    L("PRINT ~VAL|~; ~[~; SQBDKIND.word; ~]~")
+    L("PRINT ~VAL|~; SQBDKIND.flag")
+    L("PRINT ~VAL|~; SQBDKIND.whole")
+    L("PRINT ~VAL|~; SQBDKIND.real")
+    L("PRINT ~VAL|~; LEN(SQBDKIND.v)")
+    L("PRINT ~VAL|~; SQBDKIND.v[0]; ~,~; SQBDKIND.v[2]")
+    L("PRINT ~VAL|~; TYPEOF(SQBDKIND.word); ~,~; TYPEOF(SQBDKIND.flag); ~,~; TYPEOF(SQBDKIND.v)")
+    L("Expect(~~ + LEN(SQBDKIND.v), ~3~, ~EXPORT DIM v[3] has three cells~)")
+    L("SQBDKIND.word = ~hi~")
+    L("SQBDKIND.flag = TRUE")
+    L("SQBDKIND.whole = 41")
+    L("SQBDKIND.real = 2.5")
+    L("SQBDKIND.v[2] = 9")
+    L("Expect(SQBDKIND.word, ~hi~, ~an exported STRING keeps what is assigned~)")
+    L("Expect(~~ + SQBDKIND.flag, ~~ + TRUE, ~an exported BOOLEAN keeps what is assigned~)")
+    L("Expect(~~ + SQBDKIND.whole, ~41~, ~an exported INTEGER keeps what is assigned~)")
+    L("Expect(~~ + SQBDKIND.real, ~2.5~, ~an exported DOUBLE keeps what is assigned~)")
+    L("Expect(~~ + SQBDKIND.v[2], ~9~, ~the last cell of an exported v[3] keeps what is assigned~)")
+    RunCase("kinds", "other kinds of EXPORT DIM")
+    Check(interp_values$ <> "" ANDALSO interp_values$ = compiled_values$, "other kinds without a value answer the same on both backends (interpreted " + interp_values$ + " compiled " + compiled_values$ + ")")
+ENDSUB
+
+SUB CaseHidden()
+    Prologue("SQBDKIND")
+    L("Expect(~~ + SQBDKIND.HiddenSize(), ~0~, ~a non-exported DIM AS MAP starts empty~)")
+    L("Expect(~~ + SQBDKIND.SecretLen(), ~0~, ~a non-exported DIM AS ARRAY starts empty~)")
+    L("SQBDKIND.HidePut(~a~, 3)")
+    L("Expect(~~ + SQBDKIND.HiddenSize(), ~1~, ~a non-exported map keeps an entry~)")
+    L("Expect(SQBDKIND.HiddenValue$(~a~), ~3~, ~a non-exported map answers its entry~)")
+    L("SQBDKIND.SecretAdd(1)")
+    L("SQBDKIND.SecretAdd(2)")
+    L("SQBDKIND.SecretCell(1, 8)")
+    L("Expect(~~ + SQBDKIND.SecretLen(), ~2~, ~a non-exported array grows by APPEND~)")
+    L("Expect(SQBDKIND.SecretAt$(1), ~8~, ~a non-exported array is written by cell~)")
+    RunCase("hidden", "non-exported DIM in a module")
+ENDSUB
+
+DIM candidates AS ARRAY = ["build/jdbasic", "../../build/jdbasic", "build\jdBasic.exe", "..\..\build\jdBasic.exe"]
+DIM c AS INTEGER = 0
+FOR c = 0 TO LEN(candidates) - 1
+    IF compiler$ = "" ANDALSO FILE.EXISTS("" + candidates[c]) THEN compiler$ = "" + candidates[c]
+NEXT c
+
+IF compiler$ = "" THEN
+    Check(FALSE, "the jdBasic binary is found under build/")
+ELSE
+    ' a compiled child finds its runtime library beside the compiler
+    IF INSTR(compiler$, "/") >= 0 THEN SETENV "LD_LIBRARY_PATH", LEFT$(compiler$, LEN(compiler$) - LEN("/jdbasic"))
+    work$ = MKTEMP$("sqbd")
+    MKDIR work$
+    WriteModules()
+    CaseBeforeWrite()
+    CaseMapByModule()
+    CaseMapByProgram()
+    CaseArrayWholeMain()
+    CaseArrayWholeSub()
+    CaseArrayCellMain()
+    CaseArrayCellSub()
+    CaseArrayInside()
+    CaseOtherKinds()
+    CaseHidden()
+    IF FILE.EXISTS(work$ + "/jdbasic_default.ttf") THEN made_files = APPEND(made_files, work$ + "/jdbasic_default.ttf")
+    DIM f AS INTEGER = 0
+    FOR f = 0 TO LEN(made_files) - 1
+        KILL "" + made_files[f]
+    NEXT f
+    TRY
+        RMDIR work$
+    CATCH
+        PRINT "note: temp directory left behind: "; work$
+    ENDTRY
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
