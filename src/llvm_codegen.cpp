@@ -875,6 +875,10 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_udt_get_obj", "__udt_get_obj", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
     reg("jdb_udt_get_tagged", "__udt_get_tagged", i32_type,
         {i64_type, i32_type, i8_ptr_type, i8_ptr_type, i32_type, i8_ptr_type}, JD_TAG_I64);
+    reg("jdb_udt_has_member", "__udt_has_member", i32_type,
+        { i64_type, i32_type, i8_ptr_type }, JD_TAG_I64);
+    reg("jdb_udt_get_own", "__udt_get_own", i32_type,
+        { i64_type, i32_type, i8_ptr_type, i8_ptr_type, i8_ptr_type }, JD_TAG_I64);
     reg("jdb_udt_set_tagged", "__udt_set_tagged", void_type,
         {i64_type, i32_type, i8_ptr_type, i8_ptr_type, i64_type, i32_type}, -1);
     reg("jdb_udt_method_of", "__udt_method_of", i32_type,
@@ -8503,6 +8507,9 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
                 val = codegen_expr(*stmt.expr);
             }
             member_set(mparts, val, stmt.line);
+            // A member keeps its own copy of a text.
+            if (val.tag == JD_TAG_STR) drop_fresh_temp(*stmt.expr, val);
+            else drop_read_temp(val);
             return;
         }
     }
@@ -22029,8 +22036,47 @@ LLVMCodegen::TypedValue LLVMCodegen::member_walk(const std::vector<std::string>&
     head.str_val = parts[0];
     head.line = line;
     TypedValue cur = codegen_expr(head);
-    for (size_t i = 1; i < upto && i < parts.size(); i++) cur = member_get(cur, parts[i]);
+    for (size_t i = 1; i < upto && i < parts.size(); i++) {
+        const std::string& name = parts[i];
+        LLVMValueRef to_vm = not_instance_member(cur, name);
+        if (!to_vm) {
+            cur = member_get(cur, name);
+            continue;
+        }
+        TypedValue obj = cur;
+        cur = runtime_owner_split(obj, [&]() -> TypedValue {
+            return member_get(obj, name);
+        }, [&]() -> TypedValue {
+            LLVMValueRef field_str = LLVMBuildGlobalStringPtr(builder, name.c_str(), ".fld");
+            LLVMValueRef kinds = LLVMBuildGlobalStringPtr(builder,
+                udt_kind_table(name, true).c_str(), ".kinds");
+            LLVMValueRef out = scratch_alloca(i64_type, "udt_out");
+            auto& fn = runtime_funcs["__udt_get_own"];
+            LLVMValueRef args[] = { obj.val, obj.runtime_tag, field_str, kinds, out };
+            LLVMValueRef rtag = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 5, "udt_tag");
+            LLVMValueRef rval = LLVMBuildLoad2(builder, i64_type, out, "udt_val");
+            emit_err_check();
+            return { rval, JD_TAG_RUNTIME, rtag };
+        }, to_vm);
+        // The instance's text is a copy: a slot that stores it takes it.
+        cur.fresh_native = LLVMBuildAnd(builder, LLVMBuildNot(builder, to_vm, "udt_has"),
+            LLVMBuildICmp(builder, LLVMIntEQ, cur.runtime_tag,
+                LLVMConstInt(i32_type, JD_TAG_STR, 0), "udt_isstr"), "udt_fresh");
+    }
     return cur;
+}
+
+LLVMValueRef LLVMCodegen::not_instance_member(const TypedValue& obj, const std::string& name) {
+    if (obj.tag != JD_TAG_RUNTIME || !obj.runtime_tag ||
+        LLVMGetTypeKind(LLVMTypeOf(obj.val)) != LLVMIntegerTypeKind)
+        return nullptr;
+    std::string table = udt_kind_table(name);
+    if (table.empty()) return nullptr;
+    LLVMValueRef kinds = LLVMBuildGlobalStringPtr(builder, table.c_str(), ".kinds");
+    auto& fn = runtime_funcs["__udt_has_member"];
+    LLVMValueRef args[] = { obj.val, obj.runtime_tag, kinds };
+    LLVMValueRef has = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "udt_has");
+    return LLVMBuildICmp(builder, LLVMIntEQ, has, LLVMConstInt(i32_type, 0, 0), "udt_hasnt");
 }
 
 // Calls the last part of a member chain as a method with the arguments
@@ -22106,7 +22152,30 @@ bool LLVMCodegen::member_expr(const Expr& x) {
 
 // Writes the last part of a member chain with a value.
 void LLVMCodegen::member_set(const std::vector<std::string>& parts, const TypedValue& val, int line) {
-    member_set_value(member_walk(parts, parts.size() - 1, line), parts.back(), val);
+    TypedValue obj = member_walk(parts, parts.size() - 1, line);
+    const std::string& name = parts.back();
+    LLVMValueRef to_vm = not_instance_member(obj, name);
+    if (!to_vm) {
+        member_set_value(obj, name, val);
+        return;
+    }
+    TypedValue none{ LLVMConstInt(i64_type, 0, 0), JD_TAG_RUNTIME,
+                     LLVMConstInt(i32_type, JD_TAG_NONE, 0) };
+    runtime_owner_split(obj, [&]() -> TypedValue {
+        member_set_value(obj, name, val);
+        return none;
+    }, [&]() -> TypedValue {
+        LLVMValueRef vbits = nullptr, vtag = nullptr;
+        to_bits_tag(val, vbits, vtag);
+        LLVMValueRef field_str = LLVMBuildGlobalStringPtr(builder, name.c_str(), ".fld");
+        LLVMValueRef kinds = LLVMBuildGlobalStringPtr(builder,
+            udt_kind_table(name).c_str(), ".kinds");
+        auto& fn = runtime_funcs["__udt_set_tagged"];
+        LLVMValueRef args[] = { obj.val, obj.runtime_tag, field_str, kinds, vbits, vtag };
+        LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 6, "");
+        emit_err_check();
+        return none;
+    }, to_vm);
 }
 
 // Writes a member of a runtime object with a value.
@@ -22366,21 +22435,23 @@ bool LLVMCodegen::owner_keeps_hint(const Expr& owner) {
     return vi && vi->tag == JD_TAG_ARR;
 }
 
-std::string LLVMCodegen::udt_kind_table(const std::string& field) {
+std::string LLVMCodegen::udt_kind_table(const std::string& field, bool ints) {
     std::string t;
     for (auto& [tn, flds] : udt_types)
         for (auto& f : flds) {
             if (f.name != field) continue;
             const char* k = f.is_string ? "s" : !f.udt_type.empty() ? "o"
-                          : f.is_map ? "m" : f.is_bool ? "b" : "n";
+                          : f.is_map ? "m" : f.is_bool ? "b"
+                          : ints && f.is_int ? "i" : "n";
             t += tn + "=" + k + ";";
         }
     return t;
 }
 
 LLVMCodegen::TypedValue LLVMCodegen::runtime_owner_split(const TypedValue& obj,
-        const std::function<TypedValue()>& vm, const std::function<TypedValue()>& native) {
-    LLVMValueRef is_vm = LLVMBuildICmp(builder, LLVMIntEQ, obj.runtime_tag,
+        const std::function<TypedValue()>& vm, const std::function<TypedValue()>& native,
+        LLVMValueRef to_vm) {
+    LLVMValueRef is_vm = to_vm ? to_vm : LLVMBuildICmp(builder, LLVMIntEQ, obj.runtime_tag,
         LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "own_isvm");
     LLVMBasicBlockRef bb_vm = LLVMAppendBasicBlock(current_fn, "own.vm");
     LLVMBasicBlockRef bb_nat = LLVMAppendBasicBlock(current_fn, "own.native");

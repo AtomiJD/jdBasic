@@ -7398,7 +7398,7 @@ const char* jdb_udt_get_str(JdbObject* obj, const char* field) {
 }
 
 // What a TYPE declares a member as, from a table "TYPE=k;..." the compiler
-// writes per member name: n number, b BOOLEAN, m MAP, s STRING, o an
+// writes per member name: n number, i whole number, b BOOLEAN, m MAP, s STRING, o an
 // instance. 0 when the object's type does not declare it.
 static char udt_kind_in(const char* table, const JdbObject* obj) {
     const char* tn = obj->type_name ? obj->type_name : "";
@@ -7411,6 +7411,14 @@ static char udt_kind_in(const char* table, const JdbObject* obj) {
         if (p) p++;
     }
     return 0;
+}
+
+// Whether a runtime-tagged value is an instance whose TYPE declares the
+// member kinds is the table of.
+int32_t jdb_udt_has_member(int64_t bits, int32_t tag, const char* kinds) {
+    if (tag != JD_TAG_ARR && tag != JD_TAG_NATIVE_MAP) return 0;
+    const JdbObject* obj = (const JdbObject*)(intptr_t)bits;
+    return obj && udt_is_live(obj) && udt_kind_in(kinds, obj) ? 1 : 0;
 }
 
 // A member declared AS MAP: one never assigned gets its empty map on the
@@ -7478,6 +7486,23 @@ int32_t jdb_udt_get_tagged(int64_t bits, int32_t tag, const char* field,
     return JD_TAG_F64;
 }
 
+// jdb_udt_get_tagged for a dotted name: a text is a copy the reader owns,
+// and a member the table names i (whole number) answers a whole number.
+int32_t jdb_udt_get_own(int64_t bits, int32_t tag, const char* field,
+                        const char* kinds, int64_t* out) {
+    int32_t got = jdb_udt_get_tagged(bits, tag, field, kinds, 0, out);
+    if (got == JD_TAG_STR) {
+        *out = (int64_t)(intptr_t)jdb_str_own((const char*)(intptr_t)*out);
+    } else if (got == JD_TAG_F64 &&
+               udt_kind_in(kinds, (const JdbObject*)(intptr_t)bits) == 'i') {
+        union { double d; int64_t i; } u;
+        u.i = *out;
+        *out = (int64_t)u.d;
+        return JD_TAG_I64;
+    }
+    return got;
+}
+
 // Writes a member of a runtime-tagged value. An instance keeps the member
 // in the store its type declares it in; a map takes the name as a key.
 void jdb_udt_set_tagged(int64_t bits, int32_t tag, const char* field,
@@ -7485,6 +7510,9 @@ void jdb_udt_set_tagged(int64_t bits, int32_t tag, const char* field,
     union { double d; int64_t i; } u;
     u.i = vbits;
     double num = (vtag == JD_TAG_I64 || vtag == JD_TAG_BOOL) ? (double)vbits : u.d;
+    // A value typed as a map at compile time may be an instance.
+    if (tag == JD_TAG_NATIVE_MAP && bits && udt_is_live((const void*)(intptr_t)bits))
+        tag = JD_TAG_ARR;
     if (tag == JD_TAG_NATIVE_MAP && bits) {
         jdb_map_set_tagged((JdbMap*)(intptr_t)bits, field, num, vtag);
         return;

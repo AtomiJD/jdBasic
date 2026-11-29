@@ -950,6 +950,10 @@ parameter is generated as a number where the call goes through generated code,
 which is the case for a mapper handed to `SELECT`/`FILTER` or a reducer handed
 to `AGG`.
 
+In a direct call, an untyped parameter that holds a `TYPE` instance reads and
+writes the instance's fields as `q.field`, in both backends, and a write is
+visible to the caller.
+
 Parameters with a default are described under *Optional parameters*.
 
 Scalars are passed by value. An **array or a map reaches the body as the

@@ -758,13 +758,16 @@ private:
     // Whether the owner of a member read takes the hint of what the member
     // is wanted as: anything but an element read, and a cell of an array.
     bool owner_keeps_hint(const Expr& owner);
-    // "TYPE=k;..." for every TYPE that declares a member of this name.
-    std::string udt_kind_table(const std::string& field);
+    // "TYPE=k;..." for every TYPE that declares a member of this name; with
+    // ints a whole-number member is i instead of n.
+    std::string udt_kind_table(const std::string& field, bool ints = false);
     // Runs vm() when a runtime-tagged value holds a VM or COM object and
-    // native() otherwise; joins their runtime-tagged answers.
+    // native() otherwise; joins their runtime-tagged answers. to_vm, when
+    // given, is the condition for vm() instead of the tag.
     TypedValue runtime_owner_split(const TypedValue& obj,
                                    const std::function<TypedValue()>& vm,
-                                   const std::function<TypedValue()>& native);
+                                   const std::function<TypedValue()>& native,
+                                   LLVMValueRef to_vm = nullptr);
     // A method called on a runtime-tagged value, dispatched on the type of
     // the instance it holds; args are evaluated already.
     TypedValue udt_call_runtime(const TypedValue& obj, const std::string& method,
@@ -861,6 +864,10 @@ private:
     void to_bits_tag(const TypedValue& tv, LLVMValueRef& bits, LLVMValueRef& tag);
     bool member_chain(const std::string& dotted, std::vector<std::string>& parts);
     TypedValue member_get(const TypedValue& obj, const std::string& name);
+    // The condition for the bridge leg of a dotted name on a runtime-tagged
+    // variable: true unless it holds an instance whose TYPE declares the
+    // member. Null when the value cannot be one.
+    LLVMValueRef not_instance_member(const TypedValue& obj, const std::string& name);
     TypedValue member_walk(const std::vector<std::string>& parts, size_t upto, int line);
     TypedValue member_call(const std::vector<std::string>& parts, const Expr& call);
     TypedValue member_call_on(const TypedValue& obj, const std::string& method,
