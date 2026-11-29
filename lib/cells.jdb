@@ -1,0 +1,745 @@
+' cells.jdb - a sheet of cells that compute themselves, without a window:
+' constants and formulas in Excel notation (=SUM(A1:A10) * 1.19), a
+' dependency graph that recalculates only what depends on a change, errors
+' per cell (#ERR, #REF, #CYCLE, #SPILL) and arrays that spill into the
+' cells below. The engine of jdSheet and of notebooks; it runs wherever
+' jdBasic runs.
+'
+'   IMPORT CELLS
+'   DIM s = CELLS.NEW()
+'   CELLS.SET(s, "A1", "4")
+'   CELLS.SET(s, "A2", "=A1 * 2.5")
+'   PRINT CELLS.GET(s, "A2")          ' 10
+'   CELLS.SET(s, "A1", "6")
+'   PRINT CELLS.TEXT$(s, "A2")        ' 15
+'
+' A formula is a jdBasic expression in which cell references (A1, $B$2),
+' ranges (A1:C3, an array) and names stand for their values. It may call
+' builtins but no file, process, network or window command: it is
+' screened before it runs. Stands in for: formulas, pycel, formulas of
+' openpyxl.
+' version: 1.0.0
+EXPORT MODULE CELLS
+
+' The tuning numbers, read with CELLS.CONFIG{...}, set with CELLS.TUNE:
+'   max_spill_cells   an array answer with more cells shows #SPILL
+EXPORT DIM CONFIG AS MAP = {"max_spill_cells": 100000}
+
+' Sets one of the tuning numbers: CELLS.TUNE("max_spill_cells", 5000)
+EXPORT SUB TUNE(name$, value)
+    IF NOT MAP.EXISTS(CONFIG, name$) THEN THROW "CELLS.TUNE: no tuning number " + name$
+    CONFIG{name$} = value
+ENDSUB
+
+' Prefixes and words a formula may not use, read on a copy with its texts
+' blanked out.
+DIM BANNED_PREFIXES = ["OS", "FILE", "PATH", "HTTP", "NET", "NODE", "SQL", "COM", "FORM", "GFX", "GL", "AUDIO", "SOUND", "MIDI", "PY", "SERIAL", "CLIPBOARD", "TUI", "GUI", "IMAGE", "ZIP", "AI", "CHAN", "THREAD", "JDB", "SYS", "WAV", "FX"]
+' Words a formula may use that are neither cells, names nor calls
+DIM PLAIN_WORDS = ["AND", "OR", "NOT", "XOR", "MOD", "ANDALSO", "ORELSE", "TRUE", "FALSE", "NONE", "NULL", "NOTHING", "LAMBDA", "USE", "VBCRLF", "VBTAB", "VBNEWLINE", "SHL", "SHR"]
+DIM BANNED_WORDS = ["KILL", "SHELL", "DECLARE", "EXECUTE", "EVAL", "RMDIR", "MKDIR", "TXTWRITER", "BINWRITER", "CSVWRITER", "CD", "CHDIR", "SETENV", "SAVE", "LOAD", "SAVEWS", "LOADWS", "RUN", "CHAIN", "CREATEOBJECT", "GETOBJECT", "INPUT", "INPUTBOX$", "FILEOPEN$", "FILESAVE$", "PYTHON$", "RECUR", "RAISEEVENT", "STOP", "END"]
+
+EXPORT FUNC NEW()
+    DIM s AS MAP
+    s{"src"} = {}
+    s{"val"} = {}
+    s{"state"} = {}
+    s{"msg"} = {}
+    s{"deps"} = {}
+    s{"users"} = {}
+    s{"spill"} = {}
+    s{"spilled_by"} = {}
+    s{"names"} = {}
+    s{"blocked"} = {}
+    RETURN s
+ENDFUNC
+
+' ---------------------------------------------------------------- refs
+
+FUNC IsLetter(c$)
+    RETURN c$ >= "A" ANDALSO c$ <= "Z"
+ENDFUNC
+
+FUNC IsDigit(c$)
+    RETURN c$ >= "0" ANDALSO c$ <= "9"
+ENDFUNC
+
+' A1 in upper case without $ markers, or "" when the text is no reference
+EXPORT FUNC REF$(text$)
+    DIM t$ = UCASE$(REPLACE$(TRIM$(text$), "$", ""))
+    IF NOT REGEX.MATCH("[A-Z]{1,3}[1-9][0-9]*", t$) THEN RETURN ""
+    RETURN t$
+ENDFUNC
+
+FUNC ColOf(ref$)
+    DIM n = 0
+    DIM i = 0
+    DO WHILE i < LEN(ref$) ANDALSO IsLetter(MID$(ref$, i, 1))
+        n = n * 26 + ASC(MID$(ref$, i, 1)) - 64
+        i = i + 1
+    LOOP
+    RETURN n
+ENDFUNC
+
+FUNC RowOf(ref$)
+    DIM i = 0
+    DO WHILE i < LEN(ref$) ANDALSO IsLetter(MID$(ref$, i, 1))
+        i = i + 1
+    LOOP
+    RETURN VAL(MID$(ref$, i))
+ENDFUNC
+
+FUNC Letters$(col)
+    DIM out$ = ""
+    DIM n = col
+    DO WHILE n > 0
+        DIM r = (n - 1) MOD 26
+        out$ = CHR$(65 + r) + out$
+        n = INT((n - 1) / 26)
+    LOOP
+    RETURN out$
+ENDFUNC
+
+EXPORT FUNC AT$(col, row)
+    RETURN Letters$(col) + STR$(row)
+ENDFUNC
+
+' The cells of a range A1:C3 row by row, and its shape
+FUNC RangeCells(a$, b$)
+    DIM c1 = ColOf(a$)
+    DIM c2 = ColOf(b$)
+    DIM r1 = RowOf(a$)
+    DIM r2 = RowOf(b$)
+    IF c2 < c1 THEN
+        DIM tc = c1
+        c1 = c2
+        c2 = tc
+    ENDIF
+    IF r2 < r1 THEN
+        DIM tr = r1
+        r1 = r2
+        r2 = tr
+    ENDIF
+    DIM refs = []
+    DIM r = 0
+    DIM c = 0
+    FOR r = r1 TO r2
+        FOR c = c1 TO c2
+            refs = APPEND(refs, AT$(c, r))
+        NEXT c
+    NEXT r
+    RETURN {"refs": refs, "rows": r2 - r1 + 1, "cols": c2 - c1 + 1}
+ENDFUNC
+
+' ---------------------------------------------------------------- values
+
+' A value written as jdBasic source, for a formula to read
+FUNC Literal$(v)
+    IF ISSTR(v) THEN RETURN CHR$(34) + REPLACE$(v, CHR$(34), CHR$(34) + CHR$(34)) + CHR$(34)
+    IF ISBOOL(v) THEN RETURN IIF(v, "TRUE", "FALSE")
+    IF ISARR(v) THEN
+        DIM parts = []
+        DIM i = 0
+        FOR i = 0 TO LEN(v) - 1
+            parts = APPEND(parts, Literal$(v[i]))
+        NEXT i
+        RETURN "[" + JOIN(parts, ", ") + "]"
+    ENDIF
+    IF ISNUM(v) THEN RETURN STR$(v)
+    RETURN "0"
+ENDFUNC
+
+FUNC ValueOf(sheet, ref$)
+    IF MAP.EXISTS(sheet{"val"}, ref$) THEN RETURN sheet{"val"}{ref$}
+    RETURN 0
+ENDFUNC
+
+FUNC RangeLiteral$(sheet, a$, b$)
+    DIM rg = RangeCells(a$, b$)
+    DIM refs = rg{"refs"}
+    DIM cols = rg{"cols"}
+    DIM rows = rg{"rows"}
+    DIM cells = []
+    DIM i = 0
+    FOR i = 0 TO LEN(refs) - 1
+        cells = APPEND(cells, Literal$(ValueOf(sheet, refs[i])))
+    NEXT i
+    IF rows = 1 ORELSE cols = 1 THEN RETURN "[" + JOIN(cells, ", ") + "]"
+    DIM lines = []
+    DIM r = 0
+    FOR r = 0 TO rows - 1
+        lines = APPEND(lines, "[" + JOIN(TAKE(cols, DROP(r * cols, cells)), ", ") + "]")
+    NEXT r
+    RETURN "[" + JOIN(lines, ", ") + "]"
+ENDFUNC
+
+' A constant cell: a number, TRUE or FALSE, else the text as it is
+FUNC ConstantOf(src$)
+    DIM t$ = TRIM$(src$)
+    ' no capturing group: with one, REGEX.MATCH answers the groups
+    IF REGEX.MATCH("[-+]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)(?:[eE][-+]?[0-9]+)?", t$) THEN RETURN VAL(t$)
+    IF UCASE$(t$) = "TRUE" THEN RETURN TRUE
+    IF UCASE$(t$) = "FALSE" THEN RETURN FALSE
+    RETURN src$
+ENDFUNC
+
+' ---------------------------------------------------------------- formulas
+
+' The formula's text with each reference, range and name either kept or
+' replaced by its value; answers {"refs": cells read, "text": source}.
+FUNC Translate(sheet, formula$, with_values)
+    DIM chars = -formula$
+    DIM n = LEN(chars)
+    DIM out$ = ""
+    DIM refs = []
+    DIM unknown = []
+    DIM lambda_vars = []
+    DIM in_params = FALSE
+    DIM i = 0
+    DO WHILE i < n
+        DIM ch$ = chars[i]
+        IF ch$ = CHR$(34) THEN
+            ' a text literal, "" inside it is a quote
+            DIM j = i + 1
+            DO WHILE j < n
+                IF chars[j] = CHR$(34) THEN
+                    IF j + 1 < n ANDALSO chars[j + 1] = CHR$(34) THEN
+                        j = j + 2
+                    ELSE
+                        EXITDO
+                    ENDIF
+                ELSE
+                    j = j + 1
+                ENDIF
+            LOOP
+            out$ = out$ + JOIN(TAKE(j - i + 1, DROP(i, chars)), "")
+            i = j + 1
+        ELSEIF IsLetter(UCASE$(ch$)) ORELSE ch$ = "$" ORELSE ch$ = "_" THEN
+            DIM k = i
+            DO WHILE k < n ANDALSO (IsLetter(UCASE$(chars[k])) ORELSE IsDigit(chars[k]) ORELSE chars[k] = "$" ORELSE chars[k] = "_" ORELSE chars[k] = ".")
+                k = k + 1
+            LOOP
+            DIM tok$ = JOIN(TAKE(k - i, DROP(i, chars)), "")
+            ' what follows the word, spaces aside
+            DIM m = k
+            DO WHILE m < n ANDALSO chars[m] = " "
+                m = m + 1
+            LOOP
+            DIM called = m < n ANDALSO chars[m] = "("
+            DIM after_dot = i > 0 ANDALSO chars[i - 1] = "."
+            DIM ref$ = ""
+            IF NOT called ANDALSO NOT after_dot THEN
+                ref$ = REF$(tok$)
+                IF ref$ = "" ANDALSO MAP.EXISTS(sheet{"names"}, UCASE$(tok$)) THEN ref$ = sheet{"names"}{UCASE$(tok$)}
+            ENDIF
+            IF ref$ = "" THEN
+                ' a word that is no call, no keyword and no lambda variable
+                DIM up$ = UCASE$(tok$)
+                IF up$ = "LAMBDA" THEN in_params = TRUE
+                IF in_params ANDALSO up$ <> "LAMBDA" ANDALSO up$ <> "USE" THEN lambda_vars = APPEND(lambda_vars, up$)
+                IF NOT called ANDALSO NOT after_dot ANDALSO NOT in_params ANDALSO INSTR(up$, ".") < 0 ANDALSO FIND_IN_ARRAY(PLAIN_WORDS, up$) < 0 ANDALSO FIND_IN_ARRAY(lambda_vars, up$) < 0 THEN unknown = APPEND(unknown, up$)
+                out$ = out$ + tok$
+                i = k
+            ELSEIF m < n ANDALSO chars[m] = ":" THEN
+                ' a range: the reference after the colon
+                DIM p = m + 1
+                DO WHILE p < n ANDALSO chars[p] = " "
+                    p = p + 1
+                LOOP
+                DIM q = p
+                DO WHILE q < n ANDALSO (IsLetter(UCASE$(chars[q])) ORELSE IsDigit(chars[q]) ORELSE chars[q] = "$")
+                    q = q + 1
+                LOOP
+                DIM ref2$ = REF$(JOIN(TAKE(q - p, DROP(p, chars)), ""))
+                IF ref2$ = "" THEN THROW "not a range: " + tok$ + ":" + JOIN(TAKE(q - p, DROP(p, chars)), "")
+                DIM rg = RangeCells(ref$, ref2$)
+                DIM rr = rg{"refs"}
+                DIM t = 0
+                FOR t = 0 TO LEN(rr) - 1
+                    refs = APPEND(refs, rr[t])
+                NEXT t
+                IF with_values THEN
+                    out$ = out$ + RangeLiteral$(sheet, ref$, ref2$)
+                ELSE
+                    out$ = out$ + ref$ + ":" + ref2$
+                ENDIF
+                i = q
+            ELSE
+                refs = APPEND(refs, ref$)
+                IF with_values THEN
+                    out$ = out$ + Literal$(ValueOf(sheet, ref$))
+                ELSE
+                    out$ = out$ + ref$
+                ENDIF
+                i = k
+            ENDIF
+        ELSE
+            ' the arrow ends the variables of a lambda
+            IF ch$ = "-" ANDALSO i + 1 < n ANDALSO chars[i + 1] = ">" THEN in_params = FALSE
+            out$ = out$ + ch$
+            i = i + 1
+        ENDIF
+    LOOP
+    RETURN {"refs": UNIQUE(refs), "text": out$, "unknown": UNIQUE(unknown)}
+ENDFUNC
+
+' The first word of the formula it may not use, or ""
+FUNC Banned$(text$)
+    DIM blank$ = REGEX.REPLACE$("""([^""]|"""")*""", text$, CHR$(34) + CHR$(34))
+    DIM words = REGEX.FINDALL("[A-Za-z_][A-Za-z0-9_.$]*", blank$)
+    DIM w = 0
+    FOR w = 0 TO LEN(words) - 1
+        DIM word$ = UCASE$("" + words[w])
+        DIM dot_at = INSTR(word$, ".")
+        IF dot_at > 0 ANDALSO FIND_IN_ARRAY(BANNED_PREFIXES, LEFT$(word$, dot_at)) >= 0 THEN RETURN word$
+        IF FIND_IN_ARRAY(BANNED_WORDS, word$) >= 0 THEN RETURN word$
+    NEXT w
+    RETURN ""
+ENDFUNC
+
+' ---------------------------------------------------------------- state
+
+SUB Mark(sheet, ref$, state$, msg$)
+    sheet{"state"}{ref$} = state$
+    sheet{"msg"}{ref$} = msg$
+ENDSUB
+
+FUNC StateOf$(sheet, ref$)
+    IF MAP.EXISTS(sheet{"state"}, ref$) THEN RETURN sheet{"state"}{ref$}
+    RETURN ""
+ENDFUNC
+
+FUNC IsError(sheet, ref$)
+    DIM st$ = StateOf$(sheet, ref$)
+    RETURN st$ = "#ERR" ORELSE st$ = "#REF" ORELSE st$ = "#CYCLE" ORELSE st$ = "#SPILL"
+ENDFUNC
+
+FUNC ListOf(sheet, key$, ref$)
+    IF MAP.EXISTS(sheet{key$}, ref$) THEN RETURN sheet{key$}{ref$}
+    RETURN []
+ENDFUNC
+
+SUB Link(sheet, ref$, deps)
+    DIM old = ListOf(sheet, "deps", ref$)
+    DIM i = 0
+    FOR i = 0 TO LEN(old) - 1
+        DIM was$ AS STRING = old[i]
+        DIM u = ListOf(sheet, "users", was$)
+        DIM kept = []
+        DIM j = 0
+        FOR j = 0 TO LEN(u) - 1
+            IF u[j] <> ref$ THEN kept = APPEND(kept, u[j])
+        NEXT j
+        sheet{"users"}{was$} = kept
+    NEXT i
+    sheet{"deps"}{ref$} = deps
+    FOR i = 0 TO LEN(deps) - 1
+        DIM dep$ AS STRING = deps[i]
+        DIM v = ListOf(sheet, "users", dep$)
+        IF FIND_IN_ARRAY(v, ref$) < 0 THEN sheet{"users"}{dep$} = APPEND(v, ref$)
+    NEXT i
+ENDSUB
+
+' Takes away what the cell spilled the last time; answers the cells that
+' lost a value.
+FUNC Unspill(sheet, ref$)
+    DIM gone = ListOf(sheet, "spill", ref$)
+    DIM i = 0
+    DIM freed = []
+    FOR i = 0 TO LEN(gone) - 1
+        DIM cell$ AS STRING = gone[i]
+        DIM mine = MAP.EXISTS(sheet{"spilled_by"}, cell$) ANDALSO sheet{"spilled_by"}{cell$} = ref$
+        IF mine ANDALSO NOT MAP.EXISTS(sheet{"src"}, cell$) THEN
+            MAP.DELETE(sheet{"val"}, cell$)
+            MAP.DELETE(sheet{"state"}, cell$)
+            freed = APPEND(freed, cell$)
+        ENDIF
+        IF mine THEN MAP.DELETE(sheet{"spilled_by"}, cell$)
+    NEXT i
+    MAP.DELETE(sheet{"spill"}, ref$)
+    RETURN freed
+ENDFUNC
+
+' Puts an array answer into the cell and the ones below and to the right;
+' answers the cells it wrote besides the origin, or "" when it may not.
+FUNC Spill(sheet, ref$, v)
+    DIM col = ColOf(ref$)
+    DIM row = RowOf(ref$)
+    DIM grid = []
+    DIM i = 0
+    IF LEN(v) > 0 ANDALSO ISARR(v[0]) THEN
+        grid = v
+    ELSE
+        FOR i = 0 TO LEN(v) - 1
+            grid = APPEND(grid, [[v[i]]])
+        NEXT i
+    ENDIF
+    DIM total = 0
+    FOR i = 0 TO LEN(grid) - 1
+        total = total + LEN(grid[i])
+    NEXT i
+    IF total > CONFIG{"max_spill_cells"} THEN
+        Mark(sheet, ref$, "#SPILL", "the answer has " + STR$(total) + " cells, more than max_spill_cells")
+        RETURN ""
+    ENDIF
+    ' every target must be free: no source of its own, no other origin
+    DIM targets = []
+    DIM r = 0
+    DIM c = 0
+    FOR r = 0 TO LEN(grid) - 1
+        FOR c = 0 TO LEN(grid[r]) - 1
+            DIM at$ = AT$(col + c, row + r)
+            IF at$ <> ref$ THEN
+                IF MAP.EXISTS(sheet{"src"}, at$) THEN
+                    sheet{"blocked"}{at$} = ref$
+                    Mark(sheet, ref$, "#SPILL", at$ + " is in the way")
+                    RETURN ""
+                ENDIF
+                IF MAP.EXISTS(sheet{"spilled_by"}, at$) ANDALSO sheet{"spilled_by"}{at$} <> ref$ THEN
+                    Mark(sheet, ref$, "#SPILL", at$ + " holds the answer of " + sheet{"spilled_by"}{at$})
+                    RETURN ""
+                ENDIF
+                targets = APPEND(targets, at$)
+            ENDIF
+        NEXT c
+    NEXT r
+    FOR r = 0 TO LEN(grid) - 1
+        FOR c = 0 TO LEN(grid[r]) - 1
+            DIM to$ = AT$(col + c, row + r)
+            sheet{"val"}{to$} = grid[r][c]
+            IF to$ <> ref$ THEN
+                sheet{"spilled_by"}{to$} = ref$
+                Mark(sheet, to$, "ok", "")
+            ENDIF
+        NEXT c
+    NEXT r
+    sheet{"spill"}{ref$} = targets
+    RETURN targets
+ENDFUNC
+
+' Computes one cell from its source; answers the cells whose value changed
+' besides it (spill targets gained or lost).
+FUNC Compute(sheet, ref$)
+    DIM moved = Unspill(sheet, ref$)
+    IF NOT MAP.EXISTS(sheet{"src"}, ref$) THEN
+        MAP.DELETE(sheet{"val"}, ref$)
+        MAP.DELETE(sheet{"state"}, ref$)
+        RETURN moved
+    ENDIF
+    DIM src$ = sheet{"src"}{ref$}
+    IF LEFT$(src$, 1) <> "=" THEN
+        sheet{"val"}{ref$} = ConstantOf(src$)
+        Mark(sheet, ref$, "ok", "")
+        RETURN moved
+    ENDIF
+    DIM deps = ListOf(sheet, "deps", ref$)
+    DIM i = 0
+    FOR i = 0 TO LEN(deps) - 1
+        IF IsError(sheet, deps[i]) THEN
+            sheet{"val"}{ref$} = 0
+            Mark(sheet, ref$, "#REF", "reads " + deps[i] + ", which is " + StateOf$(sheet, deps[i]))
+            RETURN moved
+        ENDIF
+    NEXT i
+    DIM text$ = ""
+    DIM unknown = []
+    TRY
+        DIM tr = Translate(sheet, MID$(src$, 1), TRUE)
+        text$ = tr{"text"}
+        unknown = tr{"unknown"}
+    CATCH
+        sheet{"val"}{ref$} = 0
+        Mark(sheet, ref$, "#ERR", ERRMSG$)
+        RETURN moved
+    ENDTRY
+    IF LEN(unknown) > 0 THEN
+        sheet{"val"}{ref$} = 0
+        Mark(sheet, ref$, "#ERR", "unknown name: " + JOIN(unknown, ", "))
+        RETURN moved
+    ENDIF
+    DIM bad$ = Banned$(text$)
+    IF bad$ <> "" THEN
+        sheet{"val"}{ref$} = 0
+        Mark(sheet, ref$, "#ERR", bad$ + " is not allowed in a formula")
+        RETURN moved
+    ENDIF
+    ' The answer stays in the formula VM; only single values come out, so
+    ' no array has to cross from there into a compiled program.
+    DIM v = 0
+    DIM n_items = 0
+    DIM nested = FALSE
+    TRY
+        EXECUTE("__CELLS_ANSWER = " + text$)
+        IF EVAL("ISARR(__CELLS_ANSWER)") THEN
+            n_items = EVAL("LEN(__CELLS_ANSWER)")
+            IF n_items > 0 THEN nested = EVAL("ISARR(__CELLS_ANSWER[0])")
+        ELSE
+            v = EVAL("__CELLS_ANSWER")
+        ENDIF
+    CATCH
+        sheet{"val"}{ref$} = 0
+        Mark(sheet, ref$, "#ERR", ERRMSG$)
+        RETURN moved
+    ENDTRY
+    IF n_items > 0 THEN
+        DIM grid = []
+        DIM gi = 0
+        FOR gi = 0 TO n_items - 1
+            DIM cells_row = []
+            IF nested THEN
+                DIM width = EVAL("LEN(__CELLS_ANSWER[" + STR$(gi) + "])")
+                DIM gj = 0
+                FOR gj = 0 TO width - 1
+                    cells_row = APPEND(cells_row, [EVAL("__CELLS_ANSWER[" + STR$(gi) + "][" + STR$(gj) + "]")])
+                NEXT gj
+            ELSE
+                cells_row = [EVAL("__CELLS_ANSWER[" + STR$(gi) + "]")]
+            ENDIF
+            grid = APPEND(grid, [cells_row])
+        NEXT gi
+        DIM got = Spill(sheet, ref$, grid)
+        IF ISSTR(got) THEN
+            sheet{"val"}{ref$} = 0
+            RETURN moved
+        ENDIF
+        Mark(sheet, ref$, "ok", "")
+        FOR i = 0 TO LEN(got) - 1
+            moved = APPEND(moved, got[i])
+        NEXT i
+        RETURN moved
+    ENDIF
+    sheet{"val"}{ref$} = v
+    Mark(sheet, ref$, "ok", "")
+    RETURN moved
+ENDFUNC
+
+' The cells to compute again after start changed: start and every cell
+' that reads it, directly or through others.
+FUNC Affected(sheet, start)
+    DIM seen AS MAP
+    DIM order = []
+    DIM queue = start
+    DO WHILE LEN(queue) > 0
+        DIM r$ = queue[0]
+        queue = DROP(1, queue)
+        IF NOT MAP.EXISTS(seen, r$) THEN
+            seen{r$} = 1
+            order = APPEND(order, r$)
+            DIM u = ListOf(sheet, "users", r$)
+            DIM i = 0
+            FOR i = 0 TO LEN(u) - 1
+                queue = APPEND(queue, u[i])
+            NEXT i
+        ENDIF
+    LOOP
+    RETURN order
+ENDFUNC
+
+' Recomputes the cells in an order where every cell comes after the cells
+' it reads; what is left over sits on a cycle.
+SUB Recalc(sheet, start, depth)
+    DIM todo = Affected(sheet, start)
+    DIM inside AS MAP
+    DIM i = 0
+    FOR i = 0 TO LEN(todo) - 1
+        DIM in$ AS STRING = todo[i]
+        inside{in$} = 1
+    NEXT i
+    DIM waiting AS MAP
+    FOR i = 0 TO LEN(todo) - 1
+        DIM me$ AS STRING = todo[i]
+        DIM d = ListOf(sheet, "deps", me$)
+        DIM n = 0
+        DIM j = 0
+        FOR j = 0 TO LEN(d) - 1
+            DIM dj$ AS STRING = d[j]
+            IF MAP.EXISTS(inside, dj$) ANDALSO dj$ <> me$ THEN n = n + 1
+            IF dj$ = me$ THEN n = n + 1
+        NEXT j
+        waiting{me$} = n
+    NEXT i
+    DIM ready = []
+    FOR i = 0 TO LEN(todo) - 1
+        DIM w$ AS STRING = todo[i]
+        IF waiting{w$} = 0 THEN ready = APPEND(ready, w$)
+    NEXT i
+    DIM done AS MAP
+    DIM moved = []
+    DO WHILE LEN(ready) > 0
+        DIM r$ = ready[0]
+        ready = DROP(1, ready)
+        done{r$} = 1
+        DIM m = Compute(sheet, r$)
+        FOR i = 0 TO LEN(m) - 1
+            moved = APPEND(moved, m[i])
+        NEXT i
+        DIM u = ListOf(sheet, "users", r$)
+        FOR i = 0 TO LEN(u) - 1
+            DIM ui$ AS STRING = u[i]
+            IF MAP.EXISTS(waiting, ui$) THEN
+                waiting{ui$} = waiting{ui$} - 1
+                IF waiting{ui$} = 0 THEN ready = APPEND(ready, ui$)
+            ENDIF
+        NEXT i
+    LOOP
+    FOR i = 0 TO LEN(todo) - 1
+        DIM left_over$ AS STRING = todo[i]
+        IF NOT MAP.EXISTS(done, left_over$) THEN
+            sheet{"val"}{left_over$} = 0
+            Mark(sheet, left_over$, "#CYCLE", CyclePath$(sheet, left_over$, inside))
+        ENDIF
+    NEXT i
+    ' cells that a spill filled or emptied are read by others too
+    IF LEN(moved) > 0 ANDALSO depth < 8 THEN
+        DIM again = []
+        FOR i = 0 TO LEN(moved) - 1
+            DIM uu = ListOf(sheet, "users", moved[i])
+            DIM k = 0
+            FOR k = 0 TO LEN(uu) - 1
+                again = APPEND(again, uu[k])
+            NEXT k
+        NEXT i
+        IF LEN(again) > 0 THEN Recalc(sheet, UNIQUE(again), depth + 1)
+    ENDIF
+ENDSUB
+
+' A1 -> B1 -> A1: the way round from a cell on a cycle
+FUNC CyclePath$(sheet, ref$, inside)
+    DIM path = [ref$]
+    DIM cur$ = ref$
+    DIM steps = 0
+    DO WHILE steps < 1000
+        DIM d = ListOf(sheet, "deps", cur$)
+        DIM nxt$ = ""
+        DIM i = 0
+        FOR i = 0 TO LEN(d) - 1
+            IF MAP.EXISTS(inside, d[i]) ANDALSO nxt$ = "" THEN nxt$ = d[i]
+        NEXT i
+        IF nxt$ = "" THEN RETURN JOIN(path, " -> ")
+        DIM at = FIND_IN_ARRAY(path, nxt$)
+        path = APPEND(path, nxt$)
+        IF at >= 0 THEN RETURN JOIN(DROP(at, path), " -> ")
+        cur$ = nxt$
+        steps = steps + 1
+    LOOP
+    RETURN JOIN(path, " -> ")
+ENDFUNC
+
+' ---------------------------------------------------------------- API
+
+' Sets a cell: "=" and a formula, or a constant (a number, TRUE, FALSE or
+' text); an empty source clears it. Recomputes what depends on it.
+EXPORT SUB SET(sheet, ref_text$, source$)
+    DIM ref$ = REF$(ref_text$)
+    IF ref$ = "" THEN THROW "CELLS.SET: not a cell: " + ref_text$
+    IF source$ = "" THEN
+        MAP.DELETE(sheet{"src"}, ref$)
+        Link(sheet, ref$, [])
+    ELSE
+        sheet{"src"}{ref$} = source$
+        DIM deps = []
+        IF LEFT$(source$, 1) = "=" THEN
+            TRY
+                deps = Translate(sheet, MID$(source$, 1), FALSE){"refs"}
+            CATCH
+                deps = []
+            ENDTRY
+        ENDIF
+        Link(sheet, ref$, deps)
+    ENDIF
+    ' an origin whose answer this cell now holds or no longer blocks
+    DIM start = [ref$]
+    IF MAP.EXISTS(sheet{"spilled_by"}, ref$) THEN start = APPEND([sheet{"spilled_by"}{ref$}], start)
+    IF MAP.EXISTS(sheet{"blocked"}, ref$) THEN
+        start = APPEND(start, sheet{"blocked"}{ref$})
+        MAP.DELETE(sheet{"blocked"}, ref$)
+    ENDIF
+    Recalc(sheet, start, 0)
+ENDSUB
+
+' The value of a cell: a number, a truth value or a text; 0 for an empty
+' cell or one with an error.
+EXPORT FUNC GET(sheet, ref_text$)
+    DIM ref$ = REF$(ref_text$)
+    IF ref$ = "" THEN THROW "CELLS.GET: not a cell: " + ref_text$
+    RETURN ValueOf(sheet, ref$)
+ENDFUNC
+
+' What the cell shows: its value as text, or its error (#ERR, #REF, ...)
+EXPORT FUNC TEXT$(sheet, ref_text$)
+    DIM ref$ = REF$(ref_text$)
+    IF ref$ = "" THEN THROW "CELLS.TEXT$: not a cell: " + ref_text$
+    IF IsError(sheet, ref$) THEN RETURN StateOf$(sheet, ref$)
+    IF NOT MAP.EXISTS(sheet{"val"}, ref$) THEN RETURN ""
+    RETURN STR$(sheet{"val"}{ref$})
+ENDFUNC
+
+' "" for an empty cell, "ok", or #ERR, #REF, #CYCLE, #SPILL
+EXPORT FUNC STATE$(sheet, ref_text$)
+    RETURN StateOf$(sheet, REF$(ref_text$))
+ENDFUNC
+
+' Why a cell shows its error: the message, the cell read, the path round
+' a cycle, the cell in the way of a spill
+EXPORT FUNC MESSAGE$(sheet, ref_text$)
+    DIM ref$ = REF$(ref_text$)
+    IF MAP.EXISTS(sheet{"msg"}, ref$) THEN RETURN sheet{"msg"}{ref$}
+    RETURN ""
+ENDFUNC
+
+' The source of a cell as it was set, "" when it has none
+EXPORT FUNC SOURCE$(sheet, ref_text$)
+    DIM ref$ = REF$(ref_text$)
+    IF MAP.EXISTS(sheet{"src"}, ref$) THEN RETURN sheet{"src"}{ref$}
+    RETURN ""
+ENDFUNC
+
+' The values of a range A1:C3: an array for one row or one column, rows of
+' arrays otherwise
+EXPORT FUNC RANGE(sheet, range_text$)
+    DIM parts = SPLIT(range_text$, ":")
+    IF LEN(parts) = 1 THEN RETURN [GET(sheet, parts[0])]
+    DIM a$ = REF$(parts[0])
+    DIM b$ = REF$(parts[1])
+    IF a$ = "" ORELSE b$ = "" THEN THROW "CELLS.RANGE: not a range: " + range_text$
+    RETURN EVAL(RangeLiteral$(sheet, a$, b$))
+ENDFUNC
+
+' Gives a cell a name formulas can use in its place
+EXPORT SUB NAME(sheet, name$, ref_text$)
+    DIM ref$ = REF$(ref_text$)
+    IF ref$ = "" THEN THROW "CELLS.NAME: not a cell: " + ref_text$
+    sheet{"names"}{UCASE$(name$)} = ref$
+    ' formulas that use the name read the cell from now on
+    DIM srcs = MAP.KEYS(sheet{"src"})
+    DIM again = []
+    DIM i = 0
+    FOR i = 0 TO LEN(srcs) - 1
+        DIM at_ref$ AS STRING = srcs[i]
+        DIM s$ = sheet{"src"}{at_ref$}
+        IF LEFT$(s$, 1) = "=" ANDALSO INSTR(UCASE$(s$), UCASE$(name$)) >= 0 THEN
+            DIM deps = []
+            TRY
+                deps = Translate(sheet, MID$(s$, 1), FALSE){"refs"}
+            CATCH
+                deps = []
+            ENDTRY
+            Link(sheet, at_ref$, deps)
+            again = APPEND(again, at_ref$)
+        ENDIF
+    NEXT i
+    IF LEN(again) > 0 THEN Recalc(sheet, again, 0)
+ENDSUB
+
+' The cells that have a source, in no particular order
+EXPORT FUNC FILLED(sheet)
+    RETURN MAP.KEYS(sheet{"src"})
+ENDFUNC
+
+' The cells a cell reads, and the cells that read it
+EXPORT FUNC READS(sheet, ref_text$)
+    RETURN ListOf(sheet, "deps", REF$(ref_text$))
+ENDFUNC
+
+EXPORT FUNC READERS(sheet, ref_text$)
+    RETURN ListOf(sheet, "users", REF$(ref_text$))
+ENDFUNC
