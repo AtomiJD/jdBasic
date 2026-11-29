@@ -7,6 +7,8 @@
 '   jdBasic tools/synthgen.jdb fetch  <tag>
 '   jdBasic tools/synthgen.jdb verify <tag>
 '   jdBasic tools/synthgen.jdb repair <tag> <limit> <source_tag>...
+'   jdBasic tools/synthgen.jdb hunt   <tag> [count]
+'   jdBasic tools/synthgen.jdb minimize <tag> <file.jdb>
 '
 ' build   one request per (topic x angle x replica); a topic is a set of
 '         sections of doc/languages.md, sent with doc/llms-primer.md as a
@@ -31,8 +33,10 @@
 '         OpenAI-compatible server) for <count> programs (50) and verifies
 '         each at once. A crash of either backend, or a program both run
 '         and the compiled one answers otherwise, lands in
-'         dataset/synth/divergent/hunt/ as <signature>_<n>.jdb with a .txt of
-'         both outputs; the first two of a signature are kept, the rest
+'         dataset/synth/divergent/hunt/ as <signature>_<n>.jdb, cut down to the
+'         fewest lines that still show it (the original beside it as
+'         .full.jdb; HUNT_MIN_TRIES 300 runs, HUNT_MIN_SECS 240), with a .txt
+'         of both outputs; the first two of a signature are kept, the rest
 '         counted in dataset/synth/hunt_sigs.json. Counts per call go to
 '         dataset/synth/hunt_<tag>.stats.jsonl.
 '
@@ -754,8 +758,11 @@ FUNC FindingKind$(v)
     RETURN "diverge"
 ENDFUNC
 
+' The program's own name, which a shell puts into a crash report, says
+' nothing about the defect and would make every run look like another.
 FUNC Shape$(text$)
-    RETURN LEFT$(REGEX.REPLACE$("[0-9]+", TRIM$(text$), "#"), 120)
+    DIM t$ = REGEX.REPLACE$("[A-Za-z0-9_./-]+\.(exe|jdb)", TRIM$(text$), "PROG")
+    RETURN LEFT$(REGEX.REPLACE$("[0-9]+", t$, "#"), 120)
 ENDFUNC
 
 ' The finding with the program's own numbers taken out, so that one cause
@@ -804,6 +811,60 @@ FUNC HuntNote$(kind$, sig$, commit$, task$, v)
     RETURN t$
 ENDFUNC
 
+FUNC LineCount(code$)
+    RETURN LEN(SPLIT(TRIM$(REPLACE$(code$, CHR$(13), "")), CHR$(10)))
+ENDFUNC
+
+DIM HUNT_MIN_TRIES = 300
+DIM HUNT_MIN_MS = 240000
+IF VAL(GETENV$("HUNT_MIN_TRIES")) > 0 THEN HUNT_MIN_TRIES = VAL(GETENV$("HUNT_MIN_TRIES"))
+IF VAL(GETENV$("HUNT_MIN_SECS")) > 0 THEN HUNT_MIN_MS = VAL(GETENV$("HUNT_MIN_SECS")) * 1000
+DIM MIN_SEQ = 0
+
+' Whether a cut-down program still shows the finding: the same kind and the
+' same signature, so the reduction keeps the defect it started with and
+' does not wander off to another.
+FUNC StillFails(code$, kind$, sig$)
+    MIN_SEQ = MIN_SEQ + 1
+    DIM name$ = "min_" + STR$(OS.PID()) + "_" + STR$(MIN_SEQ)
+    DIM v = Verdict(name$, code$)
+    IF FILE.EXISTS(WORK_DIR$ + "/" + name$ + ".jdb") THEN KILL WORK_DIR$ + "/" + name$ + ".jdb"
+    DIM k$ = FindingKind$(v)
+    IF k$ <> kind$ THEN RETURN FALSE
+    RETURN Signature$(k$, v) = sig$
+ENDFUNC
+
+' The finding's program cut to the fewest lines that still show it: runs
+' of lines are taken out, from half the program down to single lines, and a
+' cut is kept when StillFails says so. A cut that breaks a block fails the
+' lint at once and costs little. Stops after HUNT_MIN_TRIES runs or
+' HUNT_MIN_MS milliseconds with what it has.
+FUNC Reduce$(code$, kind$, sig$)
+    DIM rows = FILTER(LAMBDA r -> TRIM$(r) <> "", SPLIT(REPLACE$(code$, CHR$(13), ""), CHR$(10)))
+    DIM n0 = LEN(rows)
+    DIM tries = 0
+    DIM t0 = TICK()
+    DIM span = INT(LEN(rows) / 2)
+    IF span < 1 THEN span = 1
+    DO WHILE span >= 1 ANDALSO tries < HUNT_MIN_TRIES ANDALSO TICK() - t0 < HUNT_MIN_MS
+        DIM cut_any = FALSE
+        DIM i = 0
+        DO WHILE i < LEN(rows) ANDALSO tries < HUNT_MIN_TRIES ANDALSO TICK() - t0 < HUNT_MIN_MS
+            DIM cand = APPEND(TAKE(i, rows), DROP(i + span, rows))
+            tries = tries + 1
+            IF LEN(cand) > 0 ANDALSO StillFails(JOIN(cand, CHR$(10)), kind$, sig$) THEN
+                rows = cand
+                cut_any = TRUE
+            ELSE
+                i = i + span
+            ENDIF
+        LOOP
+        IF NOT cut_any THEN span = INT(span / 2)
+    LOOP
+    IF LEN(rows) = n0 THEN RETURN code$
+    RETURN JOIN(rows, CHR$(10)) + CHR$(10)
+ENDFUNC
+
 SUB Bump(counts, key$)
     counts{key$} = counts{key$} + 1
 ENDSUB
@@ -819,7 +880,7 @@ SUB DoHunt(tag$, n_wanted)
     IF FILE.EXISTS(sig_path$) THEN sigs = JSON.PARSE(TXTREADER$(sig_path$))
     DIM commit$ = TRIM$(Shell("git rev-parse --short HEAD"){"output"})
     DIM rng = RNG.NEW(OS.PID() * 7919 + INT(TICK()) MOD 100000)
-    DIM counts = {"programs": 0, "empty": 0, "unsafe": 0, "lint": 0, "interp": 0, "compile": 0, "green": 0, "nondet": 0, "finds": 0, "kept": 0}
+    DIM counts = {"programs": 0, "empty": 0, "unsafe": 0, "lint": 0, "interp": 0, "compile": 0, "green": 0, "nondet": 0, "finds": 0, "kept": 0, "lines_before": 0, "lines_after": 0}
     DIM stamp$ = FORMAT_DATE$(NOW(), "%Y%m%d_%H%M%S")
     DIM i = 0
     FOR i = 1 TO n_wanted
@@ -852,9 +913,20 @@ SUB DoHunt(tag$, n_wanted)
             mark$ = "FIND " + kind$ + " " + key$ + " #" + STR$(seen + 1)
             IF seen < HUNT_KEEP THEN
                 DIM base$ = HUNT_DIR$ + "/" + key$ + "_" + STR$(seen + 1)
-                TXTWRITER base$ + ".jdb", code$
-                TXTWRITER base$ + ".txt", HuntNote$(kind$, sig$, commit$, task$, v)
+                DIM small$ = Reduce$(code$, kind$, sig$)
+                DIM small_v = v
+                IF small$ <> code$ THEN
+                    small_v = Verdict(tag$ + "_min_" + key$, small$)
+                    IF FILE.EXISTS(WORK_DIR$ + "/" + tag$ + "_min_" + key$ + ".jdb") THEN KILL WORK_DIR$ + "/" + tag$ + "_min_" + key$ + ".jdb"
+                    TXTWRITER base$ + ".full.jdb", code$
+                ENDIF
+                TXTWRITER base$ + ".jdb", small$
+                DIM note$ = HuntNote$(kind$, sig$, commit$, task$, small_v)
+                note$ = "lines: " + STR$(LineCount(small$)) + " of " + STR$(LineCount(code$)) + CHR$(10) + note$
+                TXTWRITER base$ + ".txt", note$
                 Bump(counts, "kept")
+                counts{"lines_before"} = counts{"lines_before"} + LineCount(code$)
+                counts{"lines_after"} = counts{"lines_after"} + LineCount(small$)
             ENDIF
             TXTWRITER sig_path$, JSON.STRINGIFY$(sigs)
         ENDIF
@@ -903,6 +975,26 @@ SWITCH mode$
             PUSH(sources, args[a])
         NEXT
         DoRepair(tag$, cap, sources)
+    CASE "minimize"
+        ' minimize <tag> <file.jdb>: cuts one program down as a finding would be
+        IF LEN(args) < 4 THEN
+            PRINT "usage: synthgen.jdb minimize <tag> <file.jdb>"
+            END
+        ENDIF
+        MakeDir(WORK_DIR$)
+        DIM m_code$ = TXTREADER$(args[3])
+        DIM m_v = Verdict(tag$ + "_probe", m_code$)
+        DIM m_kind$ = FindingKind$(m_v)
+        IF m_kind$ = "" THEN
+            PRINT "no finding: "; LEFT$(m_v{"detail"}, 200)
+            END 1
+        ENDIF
+        DIM m_sig$ = Signature$(m_kind$, m_v)
+        DIM m_t0 = TICK()
+        DIM m_small$ = Reduce$(m_code$, m_kind$, m_sig$)
+        PRINT m_kind$; " | "; m_sig$
+        PRINT "lines "; LineCount(m_code$); " -> "; LineCount(m_small$); " in "; INT((TICK() - m_t0) / 1000); " s, "; MIN_SEQ; " runs"
+        PRINT m_small$
     CASE "hunt"
         DIM n_hunt = 50
         IF LEN(args) > 3 THEN n_hunt = VAL(args[3])
