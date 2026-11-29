@@ -10316,9 +10316,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                 ctor_vec_tags.push_back(want_tag);
             }
 
-            TypedValue size_val = codegen_expr(*shape_args[0]);
-            LLVMValueRef n = jd_is_f64_tag(size_val.tag)
-                ? LLVMBuildFPToSI(builder, size_val.val, i64_type, "ftoi") : size_val.val;
+            LLVMValueRef n = codegen_array_size(*shape_args[0]);
 
             // Pre-size the array to N and write into the fixed-size buffer.
             // Growing it via APPEND per slot would be quadratic: APPEND is
@@ -10400,18 +10398,15 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         !stmt.expr->args.empty() && stmt.expr->args[0]->kind == ExprKind::ARRAY_LITERAL) {
         auto& shape_args = stmt.expr->args[0]->args;
         if (!shape_args.empty()) {
-            auto to_i64 = [&](const Expr& e) {
-                TypedValue v = codegen_expr(e);
-                return jd_is_f64_tag(v.tag) ? LLVMBuildFPToSI(builder, v.val, i64_type, "ftoi") : v.val;
-            };
             LLVMValueRef arr;
             if (shape_args.size() == 1) {
                 auto& arr_new = runtime_funcs["__array_new"];
-                LLVMValueRef args[] = { to_i64(*shape_args[0]) };
+                LLVMValueRef args[] = { codegen_array_size(*shape_args[0]) };
                 arr = LLVMBuildCall2(builder, arr_new.fn_type, arr_new.fn, args, 1, "arr");
             } else {
                 auto& arr_new_2d = runtime_funcs["__array_new_2d"];
-                LLVMValueRef args[] = { to_i64(*shape_args[0]), to_i64(*shape_args[1]), LLVMConstReal(f64_type, 0.0) };
+                LLVMValueRef args[] = { codegen_array_size(*shape_args[0]), codegen_array_size(*shape_args[1]),
+                                        LLVMConstReal(f64_type, 0.0) };
                 arr = LLVMBuildCall2(builder, arr_new_2d.fn_type, arr_new_2d.fn, args, 3, "arr2d");
             }
             arr = rc_born(arr, JD_TAG_ARR, true);
@@ -17732,20 +17727,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         expr.args[0] && expr.args[0]->kind == ExprKind::ARRAY_LITERAL) {
         auto& shape_args = expr.args[0]->args;
         bool is_ones = (name == "ONES");
-        auto to_i64 = [&](const Expr& e) {
-            TypedValue v = codegen_expr(e);
-            return jd_is_f64_tag(v.tag) ? LLVMBuildFPToSI(builder, v.val, i64_type, "ftoi") : v.val;
-        };
         if (shape_args.size() == 1) {
             auto& fn = runtime_funcs[is_ones ? "ONES" : "__array_new"];
-            LLVMValueRef args[] = { to_i64(*shape_args[0]) };
+            LLVMValueRef args[] = { codegen_array_size(*shape_args[0]) };
             TypedValue out{ LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 1, "arr1d"), JD_TAG_ARR };
             out.fresh_container = true;
             return out;
         }
         if (shape_args.size() == 2) {
             auto& fn = runtime_funcs["__array_new_2d"];
-            LLVMValueRef args[] = { to_i64(*shape_args[0]), to_i64(*shape_args[1]),
+            LLVMValueRef args[] = { codegen_array_size(*shape_args[0]), codegen_array_size(*shape_args[1]),
                                     LLVMConstReal(f64_type, is_ones ? 1.0 : 0.0) };
             TypedValue out{ LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "arr2d"), JD_TAG_ARR };
             out.fresh_container = true;
@@ -24544,6 +24535,17 @@ LLVMCodegen::TypedValue LLVMCodegen::scalar_text(const TypedValue& av, bool cell
     TypedValue out{ s, JD_TAG_STR };
     out.owned = true;
     return out;
+}
+
+// An array size as an i64, a fraction truncated. A value whose kind only the
+// running program knows is read as its number first.
+LLVMValueRef LLVMCodegen::codegen_array_size(const Expr& e) {
+    TypedValue v = codegen_expr(e);
+    if ((v.tag == JD_TAG_RUNTIME && v.runtime_tag) || v.tag == JD_TAG_VM_HANDLE)
+        v.val = coerce_to(v, f64_type);
+    if (LLVMTypeOf(v.val) == f64_type)
+        return LLVMBuildFPToSI(builder, v.val, i64_type, "size_i");
+    return v.val;
 }
 
 LLVMValueRef LLVMCodegen::coerce_to(TypedValue tv, LLVMTypeRef target) {
