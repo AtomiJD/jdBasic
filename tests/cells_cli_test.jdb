@@ -91,6 +91,35 @@ Check(r{"code"} = 2 ANDALSO INSTR(r{"out"}, "unknown command: sum") >= 0, "an un
 r = Tool(tool$, ["check", budget$ + ".none"])
 Check(r{"code"} = 2 ANDALSO INSTR(r{"out"}, "no such file") >= 0, "a missing sheet is a usage error")
 
+' Notebooks
+FUNC Notes$(text$)
+    DIM p$ = MKTEMP$("nbk") + ".md"
+    TXTWRITER p$, text$
+    RETURN p$
+ENDFUNC
+DIM fe$ = "```"
+DIM notes$ = Notes$("# Notes" + nl$ + fe$ + "jdb" + nl$ + "DIM argv = 41" + nl$ + "DIM i = argv + 1" + nl$ + fe$ + nl$ + "Text between." + nl$ + fe$ + "jdb" + nl$ + "PRINT i" + nl$ + fe$ + nl$)
+r = Tool(tool$, ["run", notes$])
+Check(r{"code"} = 0 ANDALSO INSTR(r{"out"}, "2 blocks, 0 failed") >= 0, "run of a notebook runs its blocks, even ones that use the tool's own names")
+DIM after$ = REPLACE$(TXTREADER$(notes$), CHR$(13), "")
+Check(INSTR(after$, "PRINT i" + nl$ + fe$ + nl$ + fe$ + "output" + nl$ + "42" + nl$ + fe$ + nl$) >= 0, "run writes the output below its block into the file")
+Check(INSTR(after$, "Text between.") >= 0 ANDALSO STARTSWITH(after$, "# Notes" + nl$), "the text of the notebook stays")
+r = Tool(tool$, ["check", notes$])
+Check(r{"code"} = 0 ANDALSO INSTR(r{"out"}, "ok, 2 blocks") >= 0, "check passes right after run")
+TXTWRITER notes$, REPLACE$(after$, "DIM argv = 41", "DIM argv = 50")
+r = Tool(tool$, ["check", notes$])
+Check(r{"code"} = 1 ANDALSO INSTR(r{"out"}, "block 2 (line 7): was: 42  now: 51") >= 0, "check exits 1 and names a block whose output changed")
+Check(INSTR(REPLACE$(TXTREADER$(notes$), CHR$(13), ""), nl$ + "42" + nl$) >= 0, "check does not write the file")
+DIM failing$ = Notes$(fe$ + "jdb" + nl$ + "PRINT 1 / 0" + nl$ + fe$ + nl$ + fe$ + "jdb" + nl$ + "KILL ""cli_nothing_here""" + nl$ + fe$ + nl$)
+r = Tool(tool$, ["run", failing$])
+Check(r{"code"} = 1 ANDALSO INSTR(r{"out"}, "2 blocks, 2 failed") >= 0, "run exits 1 when a block fails")
+DIM failing_text$ = TXTREADER$(failing$)
+Check(INSTR(failing_text$, "error: Division by zero") >= 0 ANDALSO INSTR(failing_text$, "error: KILL is not allowed in a notebook that is not trusted") >= 0, "the errors are the blocks' outputs; a KILL block does not run untrusted")
+r = Tool(tool$, ["run", notes$, "--get", "A1"])
+Check(r{"code"} = 2, "a notebook takes no --get")
+
+KILL notes$
+KILL failing$
 KILL budget$
 KILL broken$
 KILL hostile$

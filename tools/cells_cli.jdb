@@ -1,8 +1,12 @@
-' cells_cli.jdb - a sheet of lib/cells.jdb from the command line, without a window.
+' cells_cli.jdb - sheets and notebooks of lib/cells.jdb from the command
+' line, without a window.
 '
 '   jdbasic tools/cells_cli.jdb run   sheet.jdsheet [--set B2=6 ...] [--get D2:D12 ...] [--trust]
 '   jdbasic tools/cells_cli.jdb check sheet.jdsheet [--trust]
+'   jdbasic tools/cells_cli.jdb run   notes.md [--trust]
+'   jdbasic tools/cells_cli.jdb check notes.md [--trust]
 '
+' A sheet:
 ' run    loads the sheet, sets the inputs named by --set (a cell the sheet
 '        marks INPUT; the value is a constant or =formula), and prints what
 '        each --get names: one row of the range per line, the cells of a row
@@ -12,18 +16,29 @@
 ' check  loads the sheet and exits 1 when any cell shows an error, naming
 '        each with its reason on stderr; prints "ok" and the count otherwise.
 '
-' --trust lets the sheet's code tab use file, process and network calls;
-' without it such code is refused and the sheet does not load.
-' Exit 2 for a usage error or a sheet that does not load.
+' A notebook (Markdown with jdb blocks):
+' run    runs every block from the top and writes each output into the
+'        output block below it, in the file. Exit 1 when a block failed.
+' check  runs every block and exits 1 when an output comes out otherwise
+'        than the file holds, naming each block on stderr; the file is not
+'        written.
+'
+' --trust lets the sheet's code tab and the notebook's blocks use file,
+' process and network calls; without it a sheet with such code does not
+' load and such a block does not run.
+' Exit 2 for a usage error or a file that does not load.
+'
+' The notebook's blocks run in this program's VM: a block that defines a
+' FUNC named like one of the FUNCs below replaces it.
 
 IMPORT CELLS
-
-DIM TAB$ = CHR$(9)
 
 SUB Usage(msg$)
     IF msg$ <> "" THEN DEBUG.PRINT "cells: " + msg$
     DEBUG.PRINT "usage: cells run   sheet.jdsheet [--set B2=6 ...] [--get D2:D12 ...] [--trust]"
     DEBUG.PRINT "       cells check sheet.jdsheet [--trust]"
+    DEBUG.PRINT "       cells run   notes.md [--trust]"
+    DEBUG.PRINT "       cells check notes.md [--trust]"
     END 2
 ENDSUB
 
@@ -57,7 +72,6 @@ FUNC Ordered(sheet)
 ENDFUNC
 
 FUNC OpenSheet(path$, trusted)
-    IF NOT FILE.EXISTS(path$) THEN Usage("no such file: " + path$)
     DIM loaded = NONE
     TRY
         loaded = CELLS.LOAD(path$, trusted)
@@ -68,100 +82,165 @@ FUNC OpenSheet(path$, trusted)
     RETURN loaded
 ENDFUNC
 
-DIM argv = DROP(1, OS.ARGS())
-IF LEN(argv) < 2 THEN Usage("")
-DIM verb$ = LCASE$(argv[0])
-DIM path$ = argv[1]
-DIM sets = []
-DIM gets = []
-DIM trusted = 0
-DIM i = 2
-DO WHILE i < LEN(argv)
-    DIM a$ = argv[i]
-    IF a$ = "--trust" THEN
-        trusted = 1
-    ELSEIF a$ = "--set" ANDALSO i + 1 < LEN(argv) THEN
-        i = i + 1
-        sets = APPEND(sets, argv[i])
-    ELSEIF a$ = "--get" ANDALSO i + 1 < LEN(argv) THEN
-        i = i + 1
-        gets = APPEND(gets, argv[i])
-    ELSE
-        Usage("unknown argument: " + a$)
-    ENDIF
-    i = i + 1
-LOOP
-IF verb$ <> "run" ANDALSO verb$ <> "check" THEN Usage("unknown command: " + verb$)
-IF verb$ = "check" ANDALSO LEN(sets) + LEN(gets) > 0 THEN Usage("check takes no --set or --get")
+FUNC OpenNotebook(path$, trusted)
+    DIM loaded = NONE
+    TRY
+        loaded = CELLS.NB_LOAD(path$, trusted)
+    CATCH
+        DEBUG.PRINT "cells: " + path$ + ": " + ERRMSG$
+        END 2
+    ENDTRY
+    RETURN loaded
+ENDFUNC
 
-DIM book = OpenSheet(path$, trusted)
+' The first row where two outputs differ, as "was: ... now: ..."
+FUNC FirstDifference$(held$, now$)
+    DIM a = SPLIT(held$, CHR$(10))
+    DIM b = SPLIT(now$, CHR$(10))
+    DIM i = 0
+    DO WHILE i < LEN(a) ANDALSO i < LEN(b)
+        IF a[i] <> b[i] THEN EXITDO
+        i = i + 1
+    LOOP
+    DIM was$ = "(nothing)"
+    DIM got$ = "(nothing)"
+    IF i < LEN(a) ANDALSO a[i] <> "" THEN was$ = a[i]
+    IF i < LEN(b) ANDALSO b[i] <> "" THEN got$ = b[i]
+    RETURN "was: " + was$ + "  now: " + got$
+ENDFUNC
 
-IF verb$ = "check" THEN
-    DIM filled = Ordered(book)
-    DIM bad = 0
-    FOR i = 0 TO LEN(filled) - 1
-        IF IsError(book, filled[i]) THEN
-            DEBUG.PRINT ErrorLine$(book, filled[i])
-            bad = bad + 1
+SUB NotebookCommand(verb$, path$, trusted)
+    DIM nb = OpenNotebook(path$, trusted)
+    DIM n_blocks = CELLS.NB_COUNT(nb)
+    DIM failed = CELLS.NB_RUN(nb)
+    DIM k = 0
+    IF verb$ = "check" THEN
+        DIM stale = CELLS.NB_STALE(nb)
+        FOR k = 0 TO LEN(stale) - 1
+            DIM b = stale[k]
+            DEBUG.PRINT "block " + STR$(b + 1) + " (line " + STR$(CELLS.NB_LINE(nb, b)) + "): " + FirstDifference$(CELLS.NB_STORED$(nb, b), CELLS.NB_OUTPUT$(nb, b))
+        NEXT k
+        IF LEN(stale) > 0 THEN
+            DEBUG.PRINT "cells: " + STR$(LEN(stale)) + " of " + STR$(n_blocks) + " blocks give another output than the file holds"
+            END 1
         ENDIF
-    NEXT i
-    IF bad > 0 THEN
-        DEBUG.PRINT "cells: " + STR$(bad) + " of " + STR$(LEN(filled)) + " cells show an error"
-        END 1
+        PRINT "ok, "; n_blocks; " blocks"
+        END 0
     ENDIF
-    PRINT "ok, "; LEN(filled); " cells"
+    CELLS.NB_SAVE(nb, path$)
+    FOR k = 0 TO n_blocks - 1
+        IF CELLS.NB_FAILED(nb, k) THEN DEBUG.PRINT "block " + STR$(k + 1) + " (line " + STR$(CELLS.NB_LINE(nb, k)) + ") failed"
+    NEXT k
+    PRINT n_blocks; " blocks, "; failed; " failed, written to "; path$
+    IF failed > 0 THEN END 1
     END 0
-ENDIF
+ENDSUB
 
-FOR i = 0 TO LEN(sets) - 1
-    DIM s$ = sets[i]
-    DIM eq = INSTR(s$, "=")
-    IF eq <= 0 THEN Usage("--set needs CELL=value: " + s$)
-    DIM ref$ = CELLS.REF$(LEFT$(s$, eq))
-    IF ref$ = "" THEN Usage("not a cell: " + LEFT$(s$, eq))
-    IF NOT CELLS.IS_INPUT(book, ref$) THEN
-        DIM inputs = CELLS.INPUTS(book)
-        DIM known$ = "none"
-        IF LEN(inputs) > 0 THEN known$ = JOIN(inputs, ", ")
-        Usage(ref$ + " is no input of the sheet; its inputs: " + known$)
-    ENDIF
-    CELLS.SET(book, ref$, MID$(s$, eq + 1))
-NEXT i
-
-DIM failed = 0
-IF LEN(gets) = 0 THEN
-    DIM all_refs = Ordered(book)
-    FOR i = 0 TO LEN(all_refs) - 1
-        PRINT all_refs[i]; TAB$; CELLS.TEXT$(book, all_refs[i])
-        IF IsError(book, all_refs[i]) THEN
-            DEBUG.PRINT ErrorLine$(book, all_refs[i])
-            failed = failed + 1
+SUB SheetCommand(verb$, path$, trusted, sets, gets)
+    DIM tab$ = CHR$(9)
+    DIM book = OpenSheet(path$, trusted)
+    DIM i = 0
+    IF verb$ = "check" THEN
+        DIM filled = Ordered(book)
+        DIM bad = 0
+        FOR i = 0 TO LEN(filled) - 1
+            IF IsError(book, filled[i]) THEN
+                DEBUG.PRINT ErrorLine$(book, filled[i])
+                bad = bad + 1
+            ENDIF
+        NEXT i
+        IF bad > 0 THEN
+            DEBUG.PRINT "cells: " + STR$(bad) + " of " + STR$(LEN(filled)) + " cells show an error"
+            END 1
         ENDIF
+        PRINT "ok, "; LEN(filled); " cells"
+        END 0
+    ENDIF
+    FOR i = 0 TO LEN(sets) - 1
+        DIM s$ = sets[i]
+        DIM eq = INSTR(s$, "=")
+        IF eq <= 0 THEN Usage("--set needs CELL=value: " + s$)
+        DIM ref$ = CELLS.REF$(LEFT$(s$, eq))
+        IF ref$ = "" THEN Usage("not a cell: " + LEFT$(s$, eq))
+        IF NOT CELLS.IS_INPUT(book, ref$) THEN
+            DIM inputs = CELLS.INPUTS(book)
+            DIM known$ = "none"
+            IF LEN(inputs) > 0 THEN known$ = JOIN(inputs, ", ")
+            Usage(ref$ + " is no input of the sheet; its inputs: " + known$)
+        ENDIF
+        CELLS.SET(book, ref$, MID$(s$, eq + 1))
     NEXT i
-ELSE
-    FOR i = 0 TO LEN(gets) - 1
-        DIM rows = []
-        TRY
-            rows = CELLS.REFS(gets[i])
-        CATCH
-            Usage(ERRMSG$)
-        ENDTRY
-        DIM r = 0
-        FOR r = 0 TO LEN(rows) - 1
-            DIM row_refs = rows[r]
-            DIM texts = []
-            DIM c = 0
-            FOR c = 0 TO LEN(row_refs) - 1
-                DIM cell$ = row_refs[c]
-                texts = APPEND(texts, CELLS.TEXT$(book, cell$))
-                IF IsError(book, cell$) THEN
-                    DEBUG.PRINT ErrorLine$(book, cell$)
-                    failed = failed + 1
-                ENDIF
-            NEXT c
-            PRINT JOIN(texts, TAB$)
-        NEXT r
-    NEXT i
-ENDIF
-IF failed > 0 THEN END 1
-END 0
+    DIM failed = 0
+    IF LEN(gets) = 0 THEN
+        DIM all_refs = Ordered(book)
+        FOR i = 0 TO LEN(all_refs) - 1
+            PRINT all_refs[i]; tab$; CELLS.TEXT$(book, all_refs[i])
+            IF IsError(book, all_refs[i]) THEN
+                DEBUG.PRINT ErrorLine$(book, all_refs[i])
+                failed = failed + 1
+            ENDIF
+        NEXT i
+    ELSE
+        FOR i = 0 TO LEN(gets) - 1
+            DIM rows = []
+            TRY
+                rows = CELLS.REFS(gets[i])
+            CATCH
+                Usage(ERRMSG$)
+            ENDTRY
+            DIM r = 0
+            FOR r = 0 TO LEN(rows) - 1
+                DIM row_refs = rows[r]
+                DIM texts = []
+                DIM c = 0
+                FOR c = 0 TO LEN(row_refs) - 1
+                    DIM cell$ = row_refs[c]
+                    texts = APPEND(texts, CELLS.TEXT$(book, cell$))
+                    IF IsError(book, cell$) THEN
+                        DEBUG.PRINT ErrorLine$(book, cell$)
+                        failed = failed + 1
+                    ENDIF
+                NEXT c
+                PRINT JOIN(texts, tab$)
+            NEXT r
+        NEXT i
+    ENDIF
+    IF failed > 0 THEN END 1
+    END 0
+ENDSUB
+
+SUB Main()
+    DIM argv = DROP(1, OS.ARGS())
+    IF LEN(argv) < 2 THEN Usage("")
+    DIM verb$ = LCASE$(argv[0])
+    DIM path$ = argv[1]
+    DIM sets = []
+    DIM gets = []
+    DIM trusted = 0
+    DIM i = 2
+    DO WHILE i < LEN(argv)
+        DIM a$ = argv[i]
+        IF a$ = "--trust" THEN
+            trusted = 1
+        ELSEIF a$ = "--set" ANDALSO i + 1 < LEN(argv) THEN
+            i = i + 1
+            sets = APPEND(sets, argv[i])
+        ELSEIF a$ = "--get" ANDALSO i + 1 < LEN(argv) THEN
+            i = i + 1
+            gets = APPEND(gets, argv[i])
+        ELSE
+            Usage("unknown argument: " + a$)
+        ENDIF
+        i = i + 1
+    LOOP
+    IF verb$ <> "run" ANDALSO verb$ <> "check" THEN Usage("unknown command: " + verb$)
+    IF NOT FILE.EXISTS(path$) THEN Usage("no such file: " + path$)
+    IF LCASE$(PATH.EXT$(path$)) = ".md" THEN
+        IF LEN(sets) + LEN(gets) > 0 THEN Usage("a notebook takes no --set or --get")
+        NotebookCommand(verb$, path$, trusted)
+    ENDIF
+    IF verb$ = "check" ANDALSO LEN(sets) + LEN(gets) > 0 THEN Usage("check takes no --set or --get")
+    SheetCommand(verb$, path$, trusted, sets, gets)
+ENDSUB
+
+Main()
