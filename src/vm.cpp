@@ -1040,10 +1040,12 @@ void VM::run() {
                 throw jdError(ErrCode::RUNTIME_ERROR, "FOR EACH: the state of the loop was overwritten");
             int64_t pos = se[0].to_int();
             bool two = se[1].to_int() != 0;
+            // Always three values, so the stack stays balanced whatever the
+            // state says: a loop with one variable drops the first.
             auto push_pass = [&](Value first, Value second) {
                 if (sp + 3 > stack.size()) stack.resize(stack.size() * 2);
                 stack[sp++] = state;
-                if (two) stack[sp++] = std::move(first);
+                stack[sp++] = two ? std::move(first) : Value::make_none();
                 stack[sp++] = std::move(second);
             };
 

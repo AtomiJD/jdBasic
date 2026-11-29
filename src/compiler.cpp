@@ -692,11 +692,12 @@ void Compiler::compile_stmt(const Stmt& stmt) {
             size_t exit_patch = current_chunk().code.size();
             current_chunk().emit_i16(0, stmt.line); // placeholder
 
-            // Stack now: [..., new_state, value], or with two loop variables
-            // [..., new_state, index or key, value]. Pop the values into the
-            // loop variables, then new_state back to the temp slot.
+            // Stack now: [..., new_state, index or key, value]. Pop the values
+            // into the loop variables (one variable drops the index), then
+            // new_state back to the temp slot.
             emit_var_store(stmt.var_name, stmt.line, /*prefer_local=*/false);
             if (pair) emit_var_store(stmt.label, stmt.line, /*prefer_local=*/false);
+            else current_chunk().emit(OpCode::POP, stmt.line);
             emit_store_temp(state_slot);
 
             // Body
