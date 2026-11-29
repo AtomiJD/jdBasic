@@ -622,6 +622,10 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_map_is_none", "__map_is_none", i64_type,  {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_map_delete", "__map_delete", i64_type,    {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_map_free_tree", "__map_free_tree", void_type, {i8_ptr_type}, -1);
+    reg("jdb_map_merge", "__map_merge", void_type, {i64_type, i32_type, i64_type, i32_type}, -1);
+    reg("jdb_map_clear", "__map_clear", void_type, {i64_type, i32_type}, -1);
+    reg("jdb_map_set_origin", "__map_set_origin", void_type, {i8_ptr_type, i64_type}, -1);
+    reg("jdb_udt_get_map", "__udt_get_map", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_NATIVE_MAP);
     reg("jdb_rc_new",     "__rc_new",     i8_ptr_type, {i8_ptr_type, i32_type}, -1);
     reg("jdb_rc_new_rows", "__rc_new_rows", i8_ptr_type, {i8_ptr_type}, -1);
     reg("jdb_rc_pin",     "__rc_pin",     void_type, {i64_type}, -1);
@@ -12979,15 +12983,17 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                             LLVMValueRef result = LLVMBuildCall2(builder, get_fn.fn_type,
                                                     get_fn.fn, args, 2, "fget");
                             return { result, JD_TAG_STR };
+                        } else if (leaf_fld && leaf_fld->is_map) {
+                            auto& get_fn = runtime_funcs["__udt_get_map"];
+                            LLVMValueRef args[] = { obj_ptr, field_str };
+                            return { LLVMBuildCall2(builder, get_fn.fn_type, get_fn.fn,
+                                                    args, 2, "fmap"),
+                                     JD_TAG_NATIVE_MAP };
                         } else {
                             auto& get_fn = runtime_funcs["__udt_get_f64"];
                             LLVMValueRef args[] = { obj_ptr, field_str };
                             LLVMValueRef result = LLVMBuildCall2(builder, get_fn.fn_type,
                                                     get_fn.fn, args, 2, "fget");
-                            // A field declared AS MAP holds the map's pointer in its slot.
-                            if (leaf_fld && leaf_fld->is_map)
-                                return { LLVMBuildIntToPtr(builder, pun_f64_to_i64(result), i8_ptr_type, "fmap"),
-                                         JD_TAG_NATIVE_MAP };
                             if (leaf_fld && leaf_fld->is_bool)
                                 return { LLVMBuildZExt(builder, LLVMBuildFCmp(builder, LLVMRealONE, result, LLVMConstReal(f64_type, 0.0), "fbool_nz"), i64_type, "fbool"), JD_TAG_BOOL };
                             if (leaf_fld && leaf_fld->is_int)
@@ -13240,14 +13246,15 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 LLVMValueRef args[] = { obj_ptr, field_str };
                 LLVMValueRef result = LLVMBuildCall2(builder, get_fn.fn_type, get_fn.fn, args, 2, "fget");
                 return { result, JD_TAG_STR };
+            } else if (is_map_field) {
+                auto& get_fn = runtime_funcs["__udt_get_map"];
+                LLVMValueRef args[] = { obj_ptr, field_str };
+                return { LLVMBuildCall2(builder, get_fn.fn_type, get_fn.fn, args, 2, "fmap"),
+                         JD_TAG_NATIVE_MAP };
             } else {
                 auto& get_fn = runtime_funcs["__udt_get_f64"];
                 LLVMValueRef args[] = { obj_ptr, field_str };
                 LLVMValueRef result = LLVMBuildCall2(builder, get_fn.fn_type, get_fn.fn, args, 2, "fget");
-                // A field declared AS MAP holds the map's pointer in its slot.
-                if (is_map_field)
-                    return { LLVMBuildIntToPtr(builder, pun_f64_to_i64(result), i8_ptr_type, "fmap"),
-                             JD_TAG_NATIVE_MAP };
                 if (is_bool_field)
                     return { LLVMBuildZExt(builder, LLVMBuildFCmp(builder, LLVMRealONE, result, LLVMConstReal(f64_type, 0.0), "fbool_nz"), i64_type, "fbool"), JD_TAG_BOOL };
                 if (is_int_field)
@@ -20948,6 +20955,54 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         }
     }
 
+    // MAP.MERGE(dst, src) and MAP.CLEAR(map) change the map the program
+    // holds, so they take it as (bits, tag) instead of a bridge copy.
+    if ((upper == "MAP.MERGE" && expr.args.size() == 2) ||
+        (upper == "MAP.CLEAR" && expr.args.size() == 1)) {
+        std::vector<LLVMValueRef> a;
+        for (const TypedValue& v : arg_cache) {
+            LLVMValueRef bits;
+            LLVMValueRef tag = LLVMConstInt(i32_type, v.tag, 0);
+            if (v.tag == JD_TAG_RUNTIME && v.runtime_tag) {
+                bits = v.val;
+                tag = v.runtime_tag;
+            } else if (jd_is_f64_tag(v.tag)) {
+                bits = pun_f64_to_i64(v.val);
+                tag = LLVMConstInt(i32_type, JD_TAG_F64, 0);
+            } else if (v.tag == JD_TAG_STR || v.tag == JD_TAG_ARR ||
+                       v.tag == JD_TAG_NATIVE_MAP) {
+                bits = LLVMBuildPtrToInt(builder, v.val, i64_type, "map_p");
+            } else {
+                bits = LLVMBuildIntCast2(builder, v.val, i64_type, v.tag != JD_TAG_BOOL, "map_i");
+            }
+            a.push_back(bits);
+            a.push_back(tag);
+        }
+        auto& fn = runtime_funcs[upper == "MAP.MERGE" ? "__map_merge" : "__map_clear"];
+        LLVMBuildCall2(builder, fn.fn_type, fn.fn, a.data(), (unsigned)a.size(), "");
+        for (size_t i = 0; i < arg_cache.size(); i++) {
+            drop_fresh_temp(*expr.args[i], arg_cache[i]);
+            drop_read_temp(arg_cache[i]);
+            // The call copied what it needed out of a flat literal. A nested
+            // literal is shared with the destination, so that one stays.
+            if (arg_cache[i].tag == JD_TAG_NATIVE_MAP &&
+                expr.args[i]->kind == ExprKind::MAP_LITERAL &&
+                pure_map_literals.count(arg_cache[i].val) &&
+                std::none_of(expr.args[i]->args.begin(), expr.args[i]->args.end(),
+                             [](const auto& v) { return v && v->kind == ExprKind::MAP_LITERAL; })) {
+                auto& mfree = runtime_funcs["__map_free_tree"];
+                LLVMValueRef d[] = { arg_cache[i].val };
+                LLVMBuildCall2(builder, mfree.fn_type, mfree.fn, d, 1, "");
+            }
+        }
+        emit_err_code_branch();
+        TypedValue none;
+        none.val = LLVMConstInt(i64_type, 0, 0);
+        none.tag = JD_TAG_RUNTIME;
+        none.runtime_tag = LLVMConstInt(i32_type, JD_TAG_NONE, 0);
+        return none;
+    }
+
     // MAP.EXISTS(map, key$) - intercept to call __map_has directly.
     // The bridge has no NATIVE_MAP path, so going through jdrt_call_typed_f64
     // downgrades the map to I64, the VM's MAP.EXISTS does as_object() → empty,
@@ -24143,6 +24198,11 @@ LLVMValueRef LLVMCodegen::vm_container_param(const TypedValue& av, int expected_
     LLVMValueRef ca[] = { rt, bits };
     LLVMValueRef built = LLVMBuildCall2(builder, conv->fn_type, conv->fn, ca, 2, "vcp_built");
     built = rc_born(built, is_map ? JD_TAG_NATIVE_MAP : JD_TAG_ARR, !is_map);
+    if (is_map) {
+        auto& origin = runtime_funcs["__map_set_origin"];
+        LLVMValueRef oa[] = { built, bits };
+        LLVMBuildCall2(builder, origin.fn_type, origin.fn, oa, 2, "");
+    }
     LLVMBasicBlockRef bb_vm_end = LLVMGetInsertBlock(builder);
     LLVMBuildBr(builder, bb_join);
 

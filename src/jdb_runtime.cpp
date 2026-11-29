@@ -3208,6 +3208,7 @@ struct JdbMap {
     int32_t* tags;
     void* index;     // MapIndex*, or null while none is built
     int32_t lower_keys;  // made by a builtin; see jdb_lower_keys.h
+    int64_t vm_origin;   // the VM map this one was copied from for a parameter, or 0
 };
 
 JdbMap* jdb_map_new() {
@@ -3220,6 +3221,7 @@ JdbMap* jdb_map_new() {
     m->tags = nullptr;
     m->index = nullptr;
     m->lower_keys = 0;
+    m->vm_origin = 0;
     return m;
 }
 
@@ -3647,6 +3649,144 @@ int64_t jdb_map_delete(JdbMap* m, const char* key) {
     }
     m->count--;
     return 1;
+}
+
+// ── MAP.CLEAR / MAP.MERGE ────────────────────────────────────
+// The arguments arrive as (bits, tag): a native map, a VM value, or an f64
+// slot carrying the pointer bits of a map.
+
+extern "C" void jdrt_call_typed_void(void* rt, const char* name,
+                                     const int64_t* args, const int32_t* tags, int nargs);
+extern "C" int64_t jdrt_map_to_handle(void* rt, void* map);
+extern "C" void* jdrt_handle_to_map(void* rt, int64_t h);
+
+// A map parameter handed a VM map works on a native copy. The copy keeps the
+// handle, so MAP.MERGE and MAP.CLEAR reach the caller's map too.
+void jdb_map_set_origin(JdbMap* m, int64_t h) {
+    if (m) m->vm_origin = h;
+}
+
+static bool map_has_origin(const JdbMap* m) {
+    return m->vm_origin && g_jdrt_handle &&
+           jdrt_val_kind(g_jdrt_handle, m->vm_origin) == 5;  // an object
+}
+
+static void vm_map_merge(int64_t dst, int64_t src, int32_t src_kind) {
+    if (src_kind == JD_TAG_NATIVE_MAP)
+        src = jdrt_map_to_handle(g_jdrt_handle, (void*)(intptr_t)src);
+    const int64_t args[] = { dst, src };
+    const int32_t tags[] = { JD_TAG_VM_HANDLE, JD_TAG_VM_HANDLE };
+    jdrt_call_typed_void(g_jdrt_handle, "MAP.MERGE", args, tags, 2);
+}
+
+static void vm_map_clear(int64_t map) {
+    const int32_t tags[] = { JD_TAG_VM_HANDLE };
+    jdrt_call_typed_void(g_jdrt_handle, "MAP.CLEAR", &map, tags, 1);
+}
+
+// NATIVE_MAP or VM_HANDLE for what can be used as a map, NONE for the rest.
+static int32_t map_arg_kind(int64_t bits, int32_t tag) {
+    if (tag == JD_TAG_VM_HANDLE) return g_jdrt_handle ? JD_TAG_VM_HANDLE : JD_TAG_NONE;
+    if ((uint64_t)bits < 4096 || (uint64_t)bits >= (1ULL << 47) ||
+        udt_is_live((const void*)(intptr_t)bits))
+        return JD_TAG_NONE;
+    if (tag == JD_TAG_NATIVE_MAP) return JD_TAG_NATIVE_MAP;
+    if (tag == JD_TAG_F64 && rc_kind_of((uintptr_t)bits) != JD_TAG_ARR) return JD_TAG_NATIVE_MAP;
+    if ((tag == JD_TAG_I64 || tag == JD_TAG_ARR) &&
+        rc_kind_of((uintptr_t)bits) == JD_TAG_NATIVE_MAP)
+        return JD_TAG_NATIVE_MAP;
+    return JD_TAG_NONE;
+}
+
+// Every key of src goes into dst. dst takes its own copy of a string and
+// counts for a container it now shares with src.
+static void map_copy_cells(JdbMap* dst, const JdbMap* src) {
+    for (int64_t i = 0; i < src->count; i++) {
+        const char* key = src->keys[i];
+        if (!key) continue;
+        int32_t tag = src->tags[i];
+        double val = src->values[i];
+        bool container = tag == JD_TAG_ARR || tag == JD_TAG_NATIVE_MAP;
+        int64_t at = map_find(dst, key);
+        // The cell that holds this very value already counts for it.
+        if (at >= 0 && tag != JD_TAG_STR && dst->tags[at] == tag &&
+            memcmp(&dst->values[at], &val, sizeof val) == 0)
+            continue;
+        jdb_map_set_tagged(dst, key, val, tag);
+        if (container) {
+            union { double d; int64_t i; } u; u.d = val;
+            jdb_rc_adopt((int64_t)(intptr_t)dst, u.i);
+        }
+    }
+}
+
+// Merges a VM map into a native one through a native copy of it. The
+// containers of the copy go to the counts and to dst; the rest is freed.
+static void map_merge_from_vm(JdbMap* dst, int64_t h) {
+    JdbMap* copy = (JdbMap*)jdrt_handle_to_map(g_jdrt_handle, h);
+    if (!copy) return;
+    for (int64_t i = 0; i < copy->count; i++)
+        if (copy->tags[i] == JD_TAG_ARR || copy->tags[i] == JD_TAG_NATIVE_MAP) {
+            union { double d; int64_t i; } u; u.d = copy->values[i];
+            jdb_rc_new((void*)(intptr_t)u.i, copy->tags[i]);
+        }
+    map_copy_cells(dst, copy);
+    for (int64_t i = 0; i < copy->count; i++) {
+        free(copy->keys[i]);
+        if (copy->tags[i] == JD_TAG_STR) {
+            union { double d; int64_t i; } u; u.d = copy->values[i];
+            jdrt_str_free((char*)(intptr_t)u.i);
+        }
+    }
+    free(copy->keys);
+    free(copy->values);
+    free(copy->tags);
+    free(copy);
+}
+
+void jdb_map_merge(int64_t dst, int32_t dst_tag, int64_t src, int32_t src_tag) {
+    jdb_guard_void([&] {
+        int32_t dk = map_arg_kind(dst, dst_tag);
+        int32_t sk = map_arg_kind(src, src_tag);
+        if (dk == JD_TAG_NONE) {
+            jdb_err_set("MAP.MERGE: the first argument must be a map", 1);
+            return;
+        }
+        if (sk == JD_TAG_NONE) {
+            jdb_err_set("MAP.MERGE: the second argument must be a map", 1);
+            return;
+        }
+        if (dk == JD_TAG_VM_HANDLE) {
+            vm_map_merge(dst, src, sk);
+            return;
+        }
+        JdbMap* m = (JdbMap*)(intptr_t)dst;
+        if (map_has_origin(m)) vm_map_merge(m->vm_origin, src, sk);
+        if (sk == JD_TAG_VM_HANDLE) map_merge_from_vm(m, src);
+        else if (src != dst) map_copy_cells(m, (const JdbMap*)(intptr_t)src);
+    });
+}
+
+void jdb_map_clear(int64_t map, int32_t tag) {
+    jdb_guard_void([&] {
+        int32_t kind = map_arg_kind(map, tag);
+        if (kind == JD_TAG_NONE) {
+            jdb_err_set("MAP.CLEAR: the argument must be a map", 1);
+            return;
+        }
+        if (kind == JD_TAG_VM_HANDLE) {
+            vm_map_clear(map);
+            return;
+        }
+        JdbMap* m = (JdbMap*)(intptr_t)map;
+        if (map_has_origin(m)) vm_map_clear(m->vm_origin);
+        map_index_drop(m);
+        for (int64_t i = 0; i < m->count; i++) {
+            free(m->keys[i]);
+            map_let_go(m, m->tags[i], m->values[i]);
+        }
+        m->count = 0;
+    });
 }
 
 // Frees a map the program owns outright, with its keys, its strings and the
@@ -7237,6 +7377,21 @@ static char udt_kind_in(const char* table, const JdbObject* obj) {
     return 0;
 }
 
+// A member declared AS MAP: one never assigned gets its empty map on the
+// first read, so a write through the read reaches the instance.
+void* jdb_udt_get_map(JdbObject* obj, const char* field) {
+    return jdb_guard([&]() -> void* {
+        if (!obj || !field) return nullptr;
+        double& slot = obj->num_fields[field];
+        union { double d; int64_t i; } u; u.d = slot;
+        if (!u.i) {
+            u.i = (int64_t)(intptr_t)jdb_map_new();
+            slot = u.d;
+        }
+        return (void*)(intptr_t)u.i;
+    }, [] { return (void*)nullptr; });
+}
+
 // A member of a runtime-tagged value (a map value, an untyped cell):
 // answers the tag, the bits go to *out. A text is borrowed, as with
 // jdb_udt_get_str. A map has keys, not members, and a member the
@@ -7280,7 +7435,10 @@ int32_t jdb_udt_get_tagged(int64_t bits, int32_t tag, const char* field,
     union { double d; int64_t i; } u;
     u.d = d;
     *out = u.i;
-    if (k == 'm') return u.i ? JD_TAG_NATIVE_MAP : JD_TAG_NONE;
+    if (k == 'm') {
+        *out = (int64_t)(intptr_t)jdb_udt_get_map(obj, field);
+        return *out ? JD_TAG_NATIVE_MAP : JD_TAG_NONE;
+    }
     return JD_TAG_F64;
 }
 

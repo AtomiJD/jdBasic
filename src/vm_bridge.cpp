@@ -1139,6 +1139,7 @@ struct JdbMapFwd {
     int32_t* tags;
     void*    index;  // the runtime's key index; null in a map made here
     int32_t  lower_keys;  // see jdb_lower_keys.h
+    int64_t  vm_origin;  // set by the runtime; 0 in a map made here
 };
 
 // Walk a native JdbMap*, build a fresh Value::OBJECT mirroring its
@@ -1231,6 +1232,7 @@ static JdbMapFwd* new_jdbmap(int64_t room) {
     m->tags = (int32_t*)malloc(sizeof(int32_t) * m->capacity);
     m->index = nullptr;
     m->lower_keys = 0;
+    m->vm_origin = 0;
     return m;
 }
 

@@ -2206,7 +2206,7 @@ PRINT MAP.EXISTS(MyMap, "Version")                 ' Output: FALSE
 
 #### `MAP.CLEAR(map)`
 
-Removes all key-value pairs from a map, leaving it empty. This is a procedure.
+Removes all key-value pairs from a map, leaving it empty. This is a procedure. It changes the map that is passed, also through an `AS MAP` parameter or a `TYPE` member.
 
 * **`map`**: The Map variable to clear.
 
@@ -2240,7 +2240,7 @@ PRINT MAP.SIZE(EmptyMap) ' Output: 0
 
 #### `MAP.MERGE(destination_map, source_map)`
 
-Copies all key-value pairs from a source map into a destination map. This is a procedure. If a key from the source map already exists in the destination, its value will be overwritten.
+Copies all key-value pairs from a source map into a destination map. This is a procedure. If a key from the source map already exists in the destination, its value will be overwritten and the key keeps its position; new keys follow in the order of the source. It changes the destination that is passed, also through an `AS MAP` parameter or a `TYPE` member. A `TYPE` member declared `AS MAP` starts as an empty map.
 
 * **`destination_map`**: The Map variable to be modified.
 * **`source_map`**: The Map variable to copy items from.
