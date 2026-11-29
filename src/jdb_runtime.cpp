@@ -7563,6 +7563,13 @@ int32_t jdb_udt_has_member(int64_t bits, int32_t tag, const char* kinds) {
     return obj && udt_is_live(obj) && udt_kind_in(kinds, obj) ? 1 : 0;
 }
 
+// Whether a runtime-tagged value is an instance of a TYPE.
+int32_t jdb_udt_is_instance(int64_t bits, int32_t tag) {
+    if (tag != JD_TAG_ARR && tag != JD_TAG_NATIVE_MAP) return 0;
+    const JdbObject* obj = (const JdbObject*)(intptr_t)bits;
+    return obj && udt_is_live(obj) && obj->type_name && *obj->type_name ? 1 : 0;
+}
+
 // A member declared AS MAP: one never assigned gets its empty map on the
 // first read, so a write through the read reaches the instance.
 void* jdb_udt_get_map(JdbObject* obj, const char* field) {

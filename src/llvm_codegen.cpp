@@ -914,6 +914,8 @@ void LLVMCodegen::declare_runtime_functions() {
         {i64_type, i32_type, i8_ptr_type, i8_ptr_type, i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_udt_has_member", "__udt_has_member", i32_type,
         { i64_type, i32_type, i8_ptr_type }, JD_TAG_I64);
+    reg("jdb_udt_is_instance", "__udt_is_instance", i32_type,
+        { i64_type, i32_type }, JD_TAG_I64);
     reg("jdb_udt_get_own", "__udt_get_own", i32_type,
         { i64_type, i32_type, i8_ptr_type, i8_ptr_type, i8_ptr_type }, JD_TAG_I64);
     reg("jdb_udt_set_tagged", "__udt_set_tagged", void_type,
@@ -3500,6 +3502,115 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 if (f && body_index_assigns_param(*f, pname)) return true;
             return false;
         };
+
+        // A parameter a method is called on, itself, through a local that
+        // took it or in a function it is passed on to, may hold an instance
+        // of any TYPE: only the tag that travels with the value reaches the
+        // method.
+        bool has_types = false;
+        std::unordered_set<std::string> type_methods;
+        for (auto& st : program) {
+            if (!st || st->kind != StmtKind::TYPE_DECL) continue;
+            has_types = true;
+            for (auto& m : st->body)
+                if (m) type_methods.insert(m->func_name.substr(m->func_name.rfind('.') + 1));
+        }
+        if (has_types) {
+            using Receivers = std::unordered_map<std::string, std::unordered_set<std::string>>;
+            auto each_expr = [](const Stmt& root, const std::function<void(const Expr&)>& fn) {
+                std::function<void(const Expr&)> in = [&](const Expr& x) {
+                    fn(x);
+                    for (auto& a : x.args) if (a) in(*a);
+                    if (x.left) in(*x.left);
+                    if (x.right) in(*x.right);
+                };
+                auto opt = [&](const ExprPtr& e) { if (e) in(*e); };
+                std::function<void(const Stmt&)> walk = [&](const Stmt& st) {
+                    opt(st.expr);
+                    opt(st.loop_cond);
+                    opt(st.end_expr);
+                    opt(st.step_expr);
+                    for (auto& pe : st.print_exprs) opt(pe);
+                    for (auto& ic : st.index_chain) opt(ic);
+                    for (auto& ca : st.ctor_args()) opt(ca);
+                    for (auto& b : st.body) if (b) walk(*b);
+                    for (auto& br : st.branches) {
+                        opt(br.condition);
+                        for (auto& [lo, hi] : br.case_labels) { opt(lo); opt(hi); }
+                        for (auto& b : br.body) if (b) walk(*b);
+                    }
+                    for (auto& c : st.catch_body()) if (c) walk(*c);
+                    for (auto& f : st.finally_body()) if (f) walk(*f);
+                };
+                walk(root);
+            };
+            // The names per function that are receivers; with declared_only
+            // just those of a method some TYPE declares.
+            auto find_receivers = [&](bool declared_only) {
+                Receivers receivers;
+                for (bool grew = true; grew;) {
+                    grew = false;
+                    for (auto& [name, decl] : decls) {
+                        if (!decl.stmt) continue;
+                        auto& names = receivers[name];
+                        auto add = [&](const std::string& n) {
+                            if (names.insert(n).second) grew = true;
+                        };
+                        each_expr(*decl.stmt, [&](const Expr& x) {
+                            if (x.kind != ExprKind::CALL) return;
+                            auto cit = find_callee(x.func_name);
+                            if (cit == decls.end()) {
+                                size_t dot = x.func_name.find('.');
+                                if (dot != std::string::npos && x.func_name.find('.', dot + 1) ==
+                                    std::string::npos && !builtin_sig(x.func_name) &&
+                                    (!declared_only || type_methods.count(x.func_name.substr(dot + 1))))
+                                    add(x.func_name.substr(0, dot));
+                                return;
+                            }
+                            if (!cit->second.stmt) return;
+                            const auto& cps = cit->second.stmt->params();
+                            for (size_t ai = 0; ai < x.args.size() && ai < cps.size(); ai++) {
+                                const Expr* a = x.args[ai].get();
+                                if (a && a->kind == ExprKind::VARIABLE &&
+                                    receivers[cit->first].count(cps[ai].name))
+                                    add(a->str_val);
+                            }
+                        });
+                        std::function<void(const Stmt&)> aliases = [&](const Stmt& st) {
+                            if ((st.kind == StmtKind::DIM || st.kind == StmtKind::LET ||
+                                 st.kind == StmtKind::ASSIGN) && st.expr &&
+                                st.expr->kind == ExprKind::VARIABLE && names.count(st.var_name))
+                                add(st.expr->str_val);
+                            for (auto& b : st.body) if (b) aliases(*b);
+                            for (auto& br : st.branches) for (auto& b : br.body) if (b) aliases(*b);
+                            for (auto& c : st.catch_body()) if (c) aliases(*c);
+                            for (auto& f : st.finally_body()) if (f) aliases(*f);
+                        };
+                        aliases(*decl.stmt);
+                    }
+                }
+                return receivers;
+            };
+            Receivers any = find_receivers(false), declared = find_receivers(true);
+            for (auto& [name, decl] : decls) {
+                if (!decl.stmt) continue;
+                const auto& params = decl.stmt->params();
+                for (size_t pi = 0; pi < params.size() && pi < decl.tags.size(); pi++) {
+                    const auto& p = params[pi];
+                    if (!p.name.empty() && p.name.back() == '$') continue;
+                    if (p.type != VarType::NONE) continue;
+                    if (pi == 0 && decl.stmt->kind == StmtKind::SUB &&
+                        event_handler_subs.count(name)) continue;
+                    // An instance may have typed the slot as a number (an
+                    // array cell), an array or a map. A map keeps its slot
+                    // unless the method is one of a TYPE.
+                    int t = decl.tags[pi];
+                    if (t != JD_TAG_F64 && t != JD_TAG_ARR && t != JD_TAG_NATIVE_MAP) continue;
+                    if ((t == JD_TAG_NATIVE_MAP ? declared : any)[name].count(p.name))
+                        decl.tags[pi] = JD_TAG_RUNTIME;
+                }
+            }
+        }
 
         for (auto& [name, decl] : decls) {
             if (!decl.stmt) continue;
@@ -13090,9 +13201,10 @@ void LLVMCodegen::codegen_type_decl(const Stmt& stmt) {
     for (auto& method : stmt.body) {
         if (method && (method->kind == StmtKind::FUNCTION || method->kind == StmtKind::SUB)) {
             bool is_sub = (method->kind == StmtKind::SUB);
-            bool returns_str = (!is_sub && !method->func_name.empty() && method->func_name.back() == '$');
-            // Without the $ name, the method answers text when a RETURN hands
-            // back text or a local that was given text.
+            bool returns_str = !is_sub && ((!method->func_name.empty() && method->func_name.back() == '$') ||
+                                           method->return_type == VarType::STRING);
+            // Without the $ name or AS STRING, the method answers text when a
+            // RETURN hands back text or a local that was given text.
             if (!returns_str && !is_sub) {
                 std::unordered_set<std::string> text_locals;
                 std::function<void(const Stmt&)> find_text_locals = [&](const Stmt& s) {
@@ -22512,11 +22624,25 @@ LLVMCodegen::TypedValue LLVMCodegen::member_call(const std::vector<std::string>&
 }
 
 // Calls a method of a runtime object with the given argument expressions.
+// A runtime-tagged value that holds a TYPE instance runs the method of that
+// TYPE; anything else goes through the bridge.
 LLVMCodegen::TypedValue LLVMCodegen::member_call_on(const TypedValue& obj, const std::string& method,
                                                     const std::vector<ExprPtr>& call_args) {
     std::vector<TypedValue> vals;
     for (auto& a : call_args) vals.push_back(codegen_expr(*a));
-    return member_call_values(obj, method, vals);
+    if (udt_types.empty() || obj.tag != JD_TAG_RUNTIME || !obj.runtime_tag ||
+        LLVMGetTypeKind(LLVMTypeOf(obj.val)) != LLVMIntegerTypeKind)
+        return member_call_values(obj, method, vals);
+    auto& fn = runtime_funcs["__udt_is_instance"];
+    LLVMValueRef args[] = { obj.val, obj.runtime_tag };
+    LLVMValueRef is = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 2, "udt_is");
+    LLVMValueRef to_vm = LLVMBuildICmp(builder, LLVMIntEQ, is,
+        LLVMConstInt(i32_type, 0, 0), "udt_isnt");
+    return runtime_owner_split(obj, [&]() -> TypedValue {
+        return member_call_values(obj, method, vals);
+    }, [&]() -> TypedValue {
+        return udt_call_runtime(obj, method, vals);
+    }, to_vm);
 }
 
 // Calls a method of a runtime object with arguments evaluated already.

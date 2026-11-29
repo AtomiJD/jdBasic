@@ -953,8 +953,11 @@ which is the case for a mapper handed to `SELECT`/`FILTER` or a reducer handed
 to `AGG`.
 
 In a direct call, an untyped parameter that holds a `TYPE` instance reads and
-writes the instance's fields as `q.field`, in both backends, and a write is
-visible to the caller.
+writes the instance's fields as `q.field` and calls its methods as
+`q.Method(args)`, in both backends, and a write is visible to the caller. The
+call runs the method of the instance's own `TYPE`; a method it does not have
+raises `Undefined function: ITEM.NOPE`. The same holds for a local that took
+the parameter (`DIM z = q`).
 
 Parameters with a default are described under *Optional parameters*.
 
