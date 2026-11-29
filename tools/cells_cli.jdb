@@ -5,6 +5,7 @@
 '   jdbasic tools/cells_cli.jdb check sheet.jdsheet [--trust]
 '   jdbasic tools/cells_cli.jdb run   notes.md [--trust]
 '   jdbasic tools/cells_cli.jdb check notes.md [--trust]
+'   jdbasic tools/cells_cli.jdb serve notes.md [--port 8100] [--trust]
 '
 ' A sheet:
 ' run    loads the sheet, sets the inputs named by --set (a cell the sheet
@@ -22,6 +23,10 @@
 ' check  runs every block and exits 1 when an output comes out otherwise
 '        than the file holds, naming each block on stderr; the file is not
 '        written.
+' serve  runs the notebook and shows it in the browser at the address it
+'        prints (127.0.0.1 only, with a token every request must carry):
+'        each block editable with Run, Run all, and Save into the file.
+'        The page is tools/cells_notebook.html.
 '
 ' --trust lets the sheet's code tab and the notebook's blocks use file,
 ' process and network calls; without it a sheet with such code does not
@@ -39,6 +44,7 @@ SUB Usage(msg$)
     DEBUG.PRINT "       cells check sheet.jdsheet [--trust]"
     DEBUG.PRINT "       cells run   notes.md [--trust]"
     DEBUG.PRINT "       cells check notes.md [--trust]"
+    DEBUG.PRINT "       cells serve notes.md [--port 8100] [--trust]"
     END 2
 ENDSUB
 
@@ -136,6 +142,146 @@ SUB NotebookCommand(verb$, path$, trusted)
     END 0
 ENDSUB
 
+' ---------------------------------------------------------------- serve
+
+' The notebook the server shows, kept where the handlers find it. The
+' names are long so a notebook's own globals do not meet them.
+DIM CELLSRV_NB = NONE
+DIM CELLSRV_PATH$ = ""
+DIM CELLSRV_TOKEN$ = ""
+DIM CELLSRV_PORT = 0
+DIM CELLSRV_PAGE$ = ""
+
+FUNC CellsrvAnswer(status, body$, type$)
+    RETURN {"__http_status": status, "__http_body": body$, "__http_content_type": type$}
+ENDFUNC
+
+FUNC CellsrvJson(v)
+    RETURN CellsrvAnswer(200, JSON.STRINGIFY$(v), "application/json; charset=utf-8")
+ENDFUNC
+
+FUNC CellsrvRefuse(status, msg$)
+    RETURN CellsrvAnswer(status, JSON.STRINGIFY$({"error": msg$}), "application/json; charset=utf-8")
+ENDFUNC
+
+' A request is let in when it names this server as its host, so a page that
+' renames another site to 127.0.0.1 does not reach it, and carries the token.
+FUNC CellsrvAllowed(req, token$)
+    DIM host$ = ""
+    IF MAP.EXISTS(req, "headers") ANDALSO MAP.EXISTS(req{"headers"}, "host") THEN host$ = LCASE$(req{"headers"}{"host"})
+    DIM port$ = STR$(CELLSRV_PORT)
+    IF host$ <> "127.0.0.1:" + port$ ANDALSO host$ <> "localhost:" + port$ THEN RETURN FALSE
+    RETURN token$ <> "" ANDALSO token$ = CELLSRV_TOKEN$
+ENDFUNC
+
+FUNC CellsrvParam$(req, name$)
+    IF MAP.EXISTS(req, "params") ANDALSO MAP.EXISTS(req{"params"}, name$) THEN RETURN "" + req{"params"}{name$}
+    RETURN ""
+ENDFUNC
+
+FUNC CellsrvBody(req)
+    DIM body = NONE
+    TRY
+        body = JSON.PARSE(req{"body"})
+    CATCH
+        RETURN NONE
+    ENDTRY
+    IF NOT ISMAP(body) THEN RETURN NONE
+    RETURN body
+ENDFUNC
+
+FUNC CellsrvTokenOf$(body)
+    IF TYPEOF(body) = "NONE" THEN RETURN ""
+    IF NOT MAP.EXISTS(body, "token") THEN RETURN ""
+    RETURN "" + body{"token"}
+ENDFUNC
+
+' The whole notebook as the page reads it
+FUNC CellsrvState()
+    DIM nb = CELLSRV_NB
+    DIM blocks = []
+    DIM texts = []
+    DIM i = 0
+    FOR i = 0 TO CELLS.NB_COUNT(nb) - 1
+        blocks = APPEND(blocks, [{"code": CELLS.NB_CODE$(nb, i), "output": CELLS.NB_OUTPUT$(nb, i), "failed": CELLS.NB_FAILED(nb, i), "line": CELLS.NB_LINE(nb, i)}])
+        texts = APPEND(texts, CELLS.NB_TEXT$(nb, i))
+    NEXT i
+    texts = APPEND(texts, CELLS.NB_TEXT$(nb, CELLS.NB_COUNT(nb)))
+    RETURN {"name": PATH.BASENAME$(CELLSRV_PATH$), "trusted": CELLSRV_NB{"trusted"} <> 0, "blocks": blocks, "texts": texts}
+ENDFUNC
+
+FUNC CellsrvPage(req)
+    IF NOT CellsrvAllowed(req, CellsrvParam$(req, "token")) THEN RETURN CellsrvAnswer(403, "Open the address the server printed, with its token.", "text/plain; charset=utf-8")
+    RETURN CellsrvAnswer(200, CELLSRV_PAGE$, "text/html; charset=utf-8")
+ENDFUNC
+
+FUNC CellsrvNotebook(req)
+    IF NOT CellsrvAllowed(req, CellsrvParam$(req, "token")) THEN RETURN CellsrvRefuse(403, "no or a wrong token")
+    RETURN CellsrvJson(CellsrvState())
+ENDFUNC
+
+FUNC CellsrvRun(req)
+    DIM body = CellsrvBody(req)
+    IF NOT CellsrvAllowed(req, CellsrvTokenOf$(body)) THEN RETURN CellsrvRefuse(403, "no or a wrong token")
+    IF NOT MAP.EXISTS(body, "block") ORELSE NOT MAP.EXISTS(body, "code") THEN RETURN CellsrvRefuse(400, "block and code are needed")
+    DIM b = INT(VAL("" + body{"block"}))
+    IF b < 0 ORELSE b >= CELLS.NB_COUNT(CELLSRV_NB) THEN RETURN CellsrvRefuse(400, "no such block")
+    DIM ran = CELLS.NB_SET(CELLSRV_NB, b, "" + body{"code"})
+    DIM state = CellsrvState()
+    state{"ran"} = ran
+    RETURN CellsrvJson(state)
+ENDFUNC
+
+FUNC CellsrvRunAll(req)
+    DIM body = CellsrvBody(req)
+    IF NOT CellsrvAllowed(req, CellsrvTokenOf$(body)) THEN RETURN CellsrvRefuse(403, "no or a wrong token")
+    IF MAP.EXISTS(body, "codes") ANDALSO ISARR(body{"codes"}) THEN
+        DIM codes = body{"codes"}
+        DIM i = 0
+        FOR i = 0 TO MIN([LEN(codes), CELLS.NB_COUNT(CELLSRV_NB)]) - 1
+            DIM c$ = "" + codes[i]
+            IF c$ <> CELLS.NB_CODE$(CELLSRV_NB, i) THEN CELLS.NB_EDIT(CELLSRV_NB, i, c$)
+        NEXT i
+    ENDIF
+    DIM failed = CELLS.NB_RUN(CELLSRV_NB)
+    RETURN CellsrvJson(CellsrvState())
+ENDFUNC
+
+FUNC CellsrvSave(req)
+    DIM body = CellsrvBody(req)
+    IF NOT CellsrvAllowed(req, CellsrvTokenOf$(body)) THEN RETURN CellsrvRefuse(403, "no or a wrong token")
+    CELLS.NB_SAVE(CELLSRV_NB, CELLSRV_PATH$)
+    RETURN CellsrvJson({"saved": CELLSRV_PATH$})
+ENDFUNC
+
+SUB ServeNotebook(path$, trusted, port)
+    DIM page$ = PATH.JOIN$(PATH.DIRNAME$(PATH.ABS$(OS.ARGS()[0])), "cells_notebook.html")
+    IF NOT FILE.EXISTS(page$) THEN
+        DEBUG.PRINT "cells: the page is missing: " + page$
+        END 2
+    ENDIF
+    CELLSRV_PAGE$ = TXTREADER$(page$)
+    CELLSRV_NB = OpenNotebook(path$, trusted)
+    CELLSRV_PATH$ = path$
+    CELLSRV_PORT = port
+    CELLSRV_TOKEN$ = LEFT$(CODEC.SHA256$(CODEC.RANDOMBYTES$(32)), 32)
+    DIM failed = CELLS.NB_RUN(CELLSRV_NB)
+    HTTP.SERVER.ON_GET("/", CellsrvPage@)
+    HTTP.SERVER.ON_GET("/api/notebook", CellsrvNotebook@)
+    HTTP.SERVER.ON_POST("/api/run", CellsrvRun@)
+    HTTP.SERVER.ON_POST("/api/runall", CellsrvRunAll@)
+    HTTP.SERVER.ON_POST("/api/save", CellsrvSave@)
+    IF NOT HTTP.SERVER.START(port, "127.0.0.1") THEN
+        DEBUG.PRINT "cells: port " + STR$(port) + " is taken; give another with --port"
+        END 2
+    ENDIF
+    DEBUG.PRINT "Notebook " + path$ + ": " + STR$(CELLS.NB_COUNT(CELLSRV_NB)) + " blocks, " + STR$(failed) + " failed"
+    DEBUG.PRINT "Open  http://127.0.0.1:" + STR$(port) + "/?token=" + CELLSRV_TOKEN$
+    DEBUG.PRINT "Ctrl+C ends the server; Save in the page writes the file."
+    HTTP.SERVER.WAIT()
+    END 0
+ENDSUB
+
 SUB SheetCommand(verb$, path$, trusted, sets, gets)
     DIM tab$ = CHR$(9)
     DIM book = OpenSheet(path$, trusted)
@@ -217,11 +363,16 @@ SUB Main()
     DIM sets = []
     DIM gets = []
     DIM trusted = 0
+    DIM port = CELLS.CONFIG{"serve_port"}
     DIM i = 2
     DO WHILE i < LEN(argv)
         DIM a$ = argv[i]
         IF a$ = "--trust" THEN
             trusted = 1
+        ELSEIF a$ = "--port" ANDALSO i + 1 < LEN(argv) THEN
+            i = i + 1
+            port = INT(VAL(argv[i]))
+            IF port < 1 ORELSE port > 65535 THEN Usage("--port needs a number from 1 to 65535")
         ELSEIF a$ = "--set" ANDALSO i + 1 < LEN(argv) THEN
             i = i + 1
             sets = APPEND(sets, argv[i])
@@ -233,12 +384,14 @@ SUB Main()
         ENDIF
         i = i + 1
     LOOP
-    IF verb$ <> "run" ANDALSO verb$ <> "check" THEN Usage("unknown command: " + verb$)
+    IF verb$ <> "run" ANDALSO verb$ <> "check" ANDALSO verb$ <> "serve" THEN Usage("unknown command: " + verb$)
     IF NOT FILE.EXISTS(path$) THEN Usage("no such file: " + path$)
     IF LCASE$(PATH.EXT$(path$)) = ".md" THEN
         IF LEN(sets) + LEN(gets) > 0 THEN Usage("a notebook takes no --set or --get")
+        IF verb$ = "serve" THEN ServeNotebook(path$, trusted, port)
         NotebookCommand(verb$, path$, trusted)
     ENDIF
+    IF verb$ = "serve" THEN Usage("serve takes a notebook (.md); a sheet comes with #1164")
     IF verb$ = "check" ANDALSO LEN(sets) + LEN(gets) > 0 THEN Usage("check takes no --set or --get")
     SheetCommand(verb$, path$, trusted, sets, gets)
 ENDSUB

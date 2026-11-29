@@ -28,7 +28,8 @@ EXPORT MODULE CELLS
 ' The tuning numbers, read with CELLS.CONFIG{...}, set with CELLS.TUNE:
 '   max_spill_cells         an array answer with more cells shows #SPILL
 '   notebook_output_lines   a longer block output is cut, with a note
-EXPORT DIM CONFIG AS MAP = {"max_spill_cells": 100000, "notebook_output_lines": 200}
+'   serve_port              the port tools/cells_cli.jdb serve listens on
+EXPORT DIM CONFIG AS MAP = {"max_spill_cells": 100000, "notebook_output_lines": 200, "serve_port": 8100}
 
 ' Sets one of the tuning numbers: CELLS.TUNE("max_spill_cells", 5000)
 EXPORT SUB TUNE(name$, value)
@@ -1175,6 +1176,13 @@ EXPORT FUNC NB_LINE(nb, i)
     RETURN nb{"line"}{NbKey$(nb, i)}
 ENDFUNC
 
+' The Markdown text before block i; i = NB_COUNT gives the text after the
+' last block
+EXPORT FUNC NB_TEXT$(nb, i)
+    IF i = nb{"count"} THEN RETURN nb{"tail"}
+    RETURN nb{"before"}{NbKey$(nb, i)}
+ENDFUNC
+
 ' The printed output of code run in the VM, and the error that ended it
 FUNC Captured(code$)
     DIM out$ = ""
@@ -1294,6 +1302,13 @@ EXPORT FUNC NB_SET(nb, i, code$)
     NEXT k
     RETURN ran
 ENDFUNC
+
+' Replaces the code of block i without running anything
+EXPORT SUB NB_EDIT(nb, i, code$)
+    DIM i$ = NbKey$(nb, i)
+    nb{"code"}{i$} = code$
+    NbNames(nb, i$)
+ENDSUB
 
 ' The blocks whose output of the last run differs from the one the file held
 EXPORT FUNC NB_STALE(nb)
