@@ -164,4 +164,69 @@ TESTKIT.EQ(CELLS.STATE$(s, "A1"), "", "an empty source clears a cell")
 TESTKIT.EQ(CELLS.GET(s, "C1"), 0, "its readers see 0")
 TESTKIT.EQ(LEN(CELLS.FILLED(s)), 2, "FILLED lists the cells with a source")
 
+TESTKIT.SUITE("inputs")
+s = CELLS.NEW()
+CELLS.SET_INPUT(s, "B2", "4")
+CELLS.SET(s, "B3", "=B2 * 3")
+TESTKIT.ISTRUE(CELLS.IS_INPUT(s, "b2"), "an input is marked")
+TESTKIT.ISFALSE(CELLS.IS_INPUT(s, "B3"), "a plain cell is not")
+TESTKIT.EQ(CELLS.GET(s, "B3"), 12, "an input is read like any cell")
+CELLS.SET_INPUT(s, "A1", "1")
+TESTKIT.EQARRAY(CELLS.INPUTS(s), ["A1", "B2"], "INPUTS by row")
+
+TESTKIT.SUITE("code tab")
+s = CELLS.NEW()
+CELLS.SET(s, "A1", "100")
+CELLS.SET(s, "A2", "=CellsTestGross(A1)")
+TESTKIT.EQ(CELLS.TEXT$(s, "A2"), "#ERR", "a FUNC nobody defined is an error")
+CELLS.CODE(s, "FUNC CellsTestGross(x)" + CHR$(10) + "    RETURN ROUND(x * 1.19, 2)" + CHR$(10) + "ENDFUNC")
+TESTKIT.EQ(CELLS.GET(s, "A2"), 119, "the code tab defines it and its callers compute")
+CELLS.CODE(s, "FUNC CellsTestGross(x)" + CHR$(10) + "    RETURN x * 2" + CHR$(10) + "ENDFUNC")
+TESTKIT.EQ(CELLS.GET(s, "A2"), 200, "a changed FUNC recalculates its callers")
+DIM refused$ = ""
+TRY
+    CELLS.CODE(s, "FUNC CellsTestBad(x)" + CHR$(10) + "    KILL ""x""" + CHR$(10) + "    RETURN 0" + CHR$(10) + "ENDFUNC")
+CATCH
+    refused$ = ERRMSG$
+ENDTRY
+TESTKIT.ISTRUE(INSTR(refused$, "KILL is not allowed") >= 0, "code that is not trusted is screened")
+TESTKIT.EQ(CELLS.GET(s, "A2"), 200, "a refused code tab changes nothing")
+
+TESTKIT.SUITE(".jdsheet files")
+DIM nl$ = CHR$(10)
+DIM sheet_text$ = "' a budget" + nl$ + "INPUT B1: 2600" + nl$ + "A2: Rent" + nl$ + "B2: 950" + nl$ + "B3: 420" + nl$ + "B4 = SUM(B2:B3)" + nl$ + "B5 = income - B4" + nl$ + "B6 = CellsTestHalf(B5)" + nl$ + "NAME income = B1" + nl$ + "CODE" + nl$ + "FUNC CellsTestHalf(x)" + nl$ + "    RETURN x / 2" + nl$ + "ENDFUNC"
+s = CELLS.READ(sheet_text$)
+TESTKIT.EQ(CELLS.GET(s, "A2"), "Rent", "a text constant is read")
+TESTKIT.EQ(CELLS.GET(s, "B4"), 1370, "a formula is computed on loading")
+TESTKIT.EQ(CELLS.GET(s, "B5"), 1230, "a name given after the formula that uses it")
+TESTKIT.EQ(CELLS.GET(s, "B6"), 615, "a FUNC of the code section")
+TESTKIT.ISTRUE(CELLS.IS_INPUT(s, "B1"), "an INPUT row is an input")
+DIM written$ = CELLS.WRITE$(s)
+TESTKIT.ISTRUE(INSTR(written$, "INPUT B1: 2600") >= 0, "WRITE$ keeps the input")
+TESTKIT.ISTRUE(INSTR(written$, "B4 = SUM(B2:B3)") >= 0, "WRITE$ writes a formula without its =")
+TESTKIT.ISTRUE(INSTR(written$, "NAME income = B1") >= 0, "WRITE$ keeps the name")
+TESTKIT.ISFALSE(INSTR(written$, "1370") >= 0, "WRITE$ stores no value")
+TESTKIT.ISTRUE(INSTR(written$, "B2: 950") < INSTR(written$, "B3: 420"), "rows come in order")
+DIM again = CELLS.READ(written$)
+TESTKIT.EQ(CELLS.WRITE$(again), written$, "reading what was written gives the same text")
+DIM path$ = MKTEMP$("cel")
+CELLS.SAVE(s, path$)
+DIM loaded = CELLS.LOAD(path$)
+KILL path$
+TESTKIT.EQ(CELLS.GET(loaded, "B6"), 615, "SAVE and LOAD")
+DIM bad_load$ = ""
+TRY
+    DIM evil = CELLS.READ("A1: 1" + nl$ + "CODE" + nl$ + "FUNC CellsTestEvil()" + nl$ + "    DIM r = OS.EXEC(""x"")" + nl$ + "    RETURN 0" + nl$ + "ENDFUNC")
+CATCH
+    bad_load$ = ERRMSG$
+ENDTRY
+TESTKIT.ISTRUE(INSTR(bad_load$, "OS.EXEC is not allowed") >= 0, "a sheet's code with OS.EXEC is refused unless trusted")
+DIM bad_row$ = ""
+TRY
+    DIM broken = CELLS.READ("A1 4")
+CATCH
+    bad_row$ = ERRMSG$
+ENDTRY
+TESTKIT.ISTRUE(INSTR(bad_row$, "line 1") >= 0, "a broken row names its line")
+
 TESTKIT.REPORT()

@@ -18,7 +18,11 @@
 ' builtins but no file, process, network or window command: it is
 ' screened before it runs. Stands in for: formulas, pycel, formulas of
 ' openpyxl.
-' version: 1.0.0
+' A sheet is kept as text in a .jdsheet file (CELLS.SAVE, CELLS.LOAD): one
+' row per cell, `A1: 120` a constant and `B3 = A1 * 1.19` a formula,
+' `INPUT B2: 4` an input, `NAME rate = B2`, then after a CODE row the
+' FUNCs the formulas may call. Values are not stored; loading computes them.
+' version: 1.1.0
 EXPORT MODULE CELLS
 
 ' The tuning numbers, read with CELLS.CONFIG{...}, set with CELLS.TUNE:
@@ -50,6 +54,9 @@ EXPORT FUNC NEW()
     s{"spilled_by"} = {}
     s{"names"} = {}
     s{"blocked"} = {}
+    s{"inputs"} = {}
+    s{"code"} = ""
+    s{"funcs"} = []
     RETURN s
 ENDFUNC
 
@@ -742,4 +749,210 @@ ENDFUNC
 
 EXPORT FUNC READERS(sheet, ref_text$)
     RETURN ListOf(sheet, "users", REF$(ref_text$))
+ENDFUNC
+
+' ---------------------------------------------------------------- inputs
+
+' Sets a cell that callers may set from outside, the way a command line or
+' a service feeds a sheet; otherwise as SET.
+EXPORT SUB SET_INPUT(sheet, ref_text$, source$)
+    DIM ref$ = REF$(ref_text$)
+    IF ref$ = "" THEN THROW "CELLS.SET_INPUT: not a cell: " + ref_text$
+    sheet{"inputs"}{ref$} = 1
+    SET(sheet, ref$, source$)
+ENDSUB
+
+EXPORT FUNC IS_INPUT(sheet, ref_text$)
+    RETURN MAP.EXISTS(sheet{"inputs"}, REF$(ref_text$))
+ENDFUNC
+
+' The input cells, by row and column
+EXPORT FUNC INPUTS(sheet)
+    RETURN InOrder(MAP.KEYS(sheet{"inputs"}))
+ENDFUNC
+
+' Cells in the order a sheet reads: row by row, left to right
+FUNC InOrder(refs)
+    IF LEN(refs) = 0 THEN RETURN []
+    DIM keys = []
+    DIM i = 0
+    FOR i = 0 TO LEN(refs) - 1
+        DIM r$ AS STRING = refs[i]
+        keys = APPEND(keys, RowOf(r$) * 100000 + ColOf(r$))
+    NEXT i
+    DIM order = GRADE(keys)
+    DIM out = []
+    FOR i = 0 TO LEN(order) - 1
+        out = APPEND(out, refs[order[i]])
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' ---------------------------------------------------------------- code
+
+' The FUNCs a formula calls, by name in upper case
+FUNC CallsOf(src$)
+    DIM found = REGEX.FINDALL("[A-Za-z_][A-Za-z0-9_.]*[ ]*[(]", src$)
+    DIM out = []
+    DIM i = 0
+    FOR i = 0 TO LEN(found) - 1
+        DIM w$ AS STRING = "" + found[i]
+        out = APPEND(out, UCASE$(TRIM$(LEFT$(w$, LEN(w$) - 1))))
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' The code tab: FUNCs and SUBs every formula of the sheet may call. Code a
+' sheet brought with it is screened like a formula unless trusted is TRUE,
+' and code that does not pass is refused with an error. The cells whose
+' formulas call one of the FUNCs it defines, or defined before, compute
+' again.
+EXPORT SUB CODE(sheet, code$, trusted = 0)
+    IF NOT trusted THEN
+        DIM bad$ = Banned$(code$)
+        IF bad$ <> "" THEN THROW "CELLS.CODE: " + bad$ + " is not allowed in the code of a sheet that is not trusted"
+    ENDIF
+    DIM defined = []
+    IF TRIM$(code$) <> "" THEN
+        ' the names one by one, so the list is the program's own array
+        DIM names_of = JDB.NAMES(code$)
+        DIM listed = names_of{"funcs"}
+        DIM f = 0
+        FOR f = 0 TO LEN(listed) - 1
+            DIM fname$ AS STRING = listed[f]
+            defined = APPEND(defined, fname$)
+        NEXT f
+        EXECUTE(code$)
+    ENDIF
+    DIM touched = APPEND(sheet{"funcs"}, defined)
+    sheet{"code"} = code$
+    sheet{"funcs"} = defined
+    DIM srcs = MAP.KEYS(sheet{"src"})
+    DIM again = []
+    DIM i = 0
+    FOR i = 0 TO LEN(srcs) - 1
+        DIM at_ref$ AS STRING = srcs[i]
+        DIM src$ = sheet{"src"}{at_ref$}
+        IF LEFT$(src$, 1) = "=" THEN
+            DIM calls = CallsOf(src$)
+            DIM j = 0
+            FOR j = 0 TO LEN(calls) - 1
+                IF FIND_IN_ARRAY(touched, calls[j]) >= 0 ANDALSO FIND_IN_ARRAY(again, at_ref$) < 0 THEN again = APPEND(again, at_ref$)
+            NEXT j
+        ENDIF
+    NEXT i
+    IF LEN(again) > 0 THEN Recalc(sheet, again, 0)
+ENDSUB
+
+EXPORT FUNC CODE$(sheet)
+    RETURN sheet{"code"}
+ENDFUNC
+
+' ---------------------------------------------------------------- files
+
+' The sheet as .jdsheet text: rows by row and column, names, the code
+EXPORT FUNC WRITE$(sheet)
+    DIM nl$ = CHR$(10)
+    DIM out$ = "' jdsheet 1" + nl$
+    DIM refs = InOrder(MAP.KEYS(sheet{"src"}))
+    DIM i = 0
+    FOR i = 0 TO LEN(refs) - 1
+        DIM r$ AS STRING = refs[i]
+        DIM src$ = sheet{"src"}{r$}
+        DIM lead$ = ""
+        IF MAP.EXISTS(sheet{"inputs"}, r$) THEN lead$ = "INPUT "
+        IF LEFT$(src$, 1) = "=" THEN
+            out$ = out$ + lead$ + r$ + " = " + TRIM$(MID$(src$, 1)) + nl$
+        ELSE
+            out$ = out$ + lead$ + r$ + ": " + src$ + nl$
+        ENDIF
+    NEXT i
+    DIM names = MAP.KEYS(sheet{"names"})
+    names = SORT(names)
+    FOR i = 0 TO LEN(names) - 1
+        DIM nm$ AS STRING = names[i]
+        out$ = out$ + "NAME " + LCASE$(nm$) + " = " + sheet{"names"}{nm$} + nl$
+    NEXT i
+    IF TRIM$(sheet{"code"}) <> "" THEN out$ = out$ + "CODE" + nl$ + sheet{"code"} + nl$
+    RETURN out$
+ENDFUNC
+
+EXPORT SUB SAVE(sheet, path$)
+    TXTWRITER path$, WRITE$(sheet)
+ENDSUB
+
+' A sheet from .jdsheet text. Every cell is set first and computed once at
+' the end, in the order of what reads what. Code is screened unless trusted.
+EXPORT FUNC READ(text$, trusted = 0)
+    DIM s = NEW()
+    DIM rows = SPLIT(REPLACE$(text$, CHR$(13), ""), CHR$(10))
+    DIM code_rows = []
+    DIM in_code = FALSE
+    DIM i = 0
+    FOR i = 0 TO LEN(rows) - 1
+        DIM row$ AS STRING = rows[i]
+        DIM t$ = TRIM$(row$)
+        IF in_code THEN
+            code_rows = APPEND(code_rows, row$)
+        ELSEIF t$ = "" ORELSE LEFT$(t$, 1) = "'" THEN
+            ' blank or a comment
+        ELSEIF UCASE$(t$) = "CODE" THEN
+            in_code = TRUE
+        ELSEIF UCASE$(LEFT$(t$, 5)) = "NAME " THEN
+            DIM eq = INSTR(t$, "=")
+            IF eq < 0 THEN THROW "CELLS.READ: line " + STR$(i + 1) + ": NAME needs = and a cell"
+            DIM nm$ = TRIM$(MID$(t$, 5, eq - 5))
+            DIM target$ = REF$(MID$(t$, eq + 1))
+            IF nm$ = "" ORELSE target$ = "" THEN THROW "CELLS.READ: line " + STR$(i + 1) + ": " + t$
+            s{"names"}{UCASE$(nm$)} = target$
+        ELSE
+            DIM is_input = FALSE
+            IF UCASE$(LEFT$(t$, 6)) = "INPUT " THEN
+                is_input = TRUE
+                t$ = TRIM$(MID$(t$, 6))
+            ENDIF
+            DIM colon = INSTR(t$, ":")
+            DIM equal = INSTR(t$, "=")
+            DIM cut = colon
+            DIM formula = FALSE
+            IF equal >= 0 ANDALSO (colon < 0 ORELSE equal < colon) THEN
+                cut = equal
+                formula = TRUE
+            ENDIF
+            IF cut < 0 THEN THROW "CELLS.READ: line " + STR$(i + 1) + ": a cell needs : or =: " + t$
+            DIM ref$ = REF$(LEFT$(t$, cut))
+            IF ref$ = "" THEN THROW "CELLS.READ: line " + STR$(i + 1) + ": not a cell: " + LEFT$(t$, cut)
+            DIM body$ = MID$(t$, cut + 1)
+            IF LEFT$(body$, 1) = " " THEN body$ = MID$(body$, 1)
+            IF formula THEN body$ = "=" + TRIM$(body$)
+            s{"src"}{ref$} = body$
+            IF is_input THEN s{"inputs"}{ref$} = 1
+        ENDIF
+    NEXT i
+    ' the blank rows a file ends with are no part of the code
+    DO WHILE LEN(code_rows) > 0 ANDALSO TRIM$(code_rows[LEN(code_rows) - 1]) = ""
+        code_rows = TAKE(LEN(code_rows) - 1, code_rows)
+    LOOP
+    IF LEN(code_rows) > 0 THEN CODE(s, JOIN(code_rows, CHR$(10)), trusted)
+    ' the links of every formula, then one computation of all
+    DIM refs = MAP.KEYS(s{"src"})
+    FOR i = 0 TO LEN(refs) - 1
+        DIM r$ AS STRING = refs[i]
+        DIM src$ = s{"src"}{r$}
+        DIM deps = []
+        IF LEFT$(src$, 1) = "=" THEN
+            TRY
+                deps = Translate(s, MID$(src$, 1), FALSE){"refs"}
+            CATCH
+                deps = []
+            ENDTRY
+        ENDIF
+        Link(s, r$, deps)
+    NEXT i
+    IF LEN(refs) > 0 THEN Recalc(s, refs, 0)
+    RETURN s
+ENDFUNC
+
+EXPORT FUNC LOAD(path$, trusted = 0)
+    RETURN READ(TXTREADER$(path$), trusted)
 ENDFUNC
