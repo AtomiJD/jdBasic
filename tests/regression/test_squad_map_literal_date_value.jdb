@@ -1,0 +1,195 @@
+' A date written as a value in a map literal keeps its kind, exactly as with
+' m{"key"} = value.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' The value is read out of the map here: handing the date itself to a parameter
+' would lose its kind before it could be tested.
+SUB CheckDateKey(label$, holder AS MAP, key$, want$)
+    Check label$ + ": TYPEOF answers DATE", TYPEOF(holder{key$}) = "DATE"
+    Check label$ + ": printing shows the date and time " + want$, STR$(holder{key$}) = want$
+    DIM back AS DATE = holder{key$}
+    Check label$ + ": DIM back AS DATE holds the same instant", FORMAT_DATE$(back, "%Y-%m-%d %H:%M:%S") = want$
+ENDSUB
+
+DIM d AS DATE = CVDATE("2026-03-01 00:00:00")
+DIM d2 AS DATE = CVDATE("2026-03-03 00:00:00")
+DIM text0$ = "2026-03-01 00:00:00"
+DIM q$ = CHR$(34)
+DIM shownText$ = "{" + q$ + "v" + q$ + ": " + text0$ + "}"
+DIM jsonText$ = "{" + q$ + "v" + q$ + ":" + q$ + text0$ + q$ + "}"
+DIM nestedJson$ = "{" + q$ + "in" + q$ + ":" + jsonText$ + "}"
+DIM nextDay$ = "2026-03-02 00:00:00"
+DIM prevDay$ = "2026-02-28 00:00:00"
+DIM lastText$ = "2026-03-03 00:00:00"
+
+' Reference behaviour: index assignment
+DIM ref AS MAP
+ref{"v"} = d
+CheckDateKey "assigned with m{key} = value", ref, "v", text0$
+Check "assigned: PRINT m shows the date", STR$(ref) = shownText$
+Check "assigned: JSON.STRINGIFY$ shows the date as text", JSON.STRINGIFY$(ref) = jsonText$
+
+' ---- value forms in a DIM initializer ----
+
+DIM mVar AS MAP = {"v": d}
+PRINT "variable: "; mVar{"v"}; " "; TYPEOF(mVar{"v"})
+CheckDateKey "variable AS DATE in a map literal", mVar, "v", text0$
+Check "variable AS DATE: reading back at top level answers DATE", TYPEOF(mVar{"v"}) = "DATE"
+Check "variable AS DATE: PRINT m shows {v: 2026-03-01 00:00:00}", STR$(mVar) = shownText$
+Check "variable AS DATE: JSON.STRINGIFY$ shows {v:2026-03-01 00:00:00} with the date quoted", JSON.STRINGIFY$(mVar) = jsonText$
+DIM again AS DATE = mVar{"v"}
+Check "DIM back AS DATE = m{v} equals the original date", again = d
+Check "DIM back AS DATE = m{v} is zero seconds from the original", DATEDIFF("S", d, again) = 0
+
+DIM k = DATEADD("D", 1, d)
+DIM mUntyped AS MAP = {"v": k}
+CheckDateKey "untyped DIM k = DATEADD(...) in a map literal", mUntyped, "v", nextDay$
+
+DIM mCv AS MAP = {"v": CVDATE("2026-03-01 00:00:00")}
+CheckDateKey "CVDATE call in a map literal", mCv, "v", text0$
+Check "CVDATE call: JSON.STRINGIFY$ shows the date as text", JSON.STRINGIFY$(mCv) = jsonText$
+
+DIM mAdd AS MAP = {"v": DATEADD("D", 1, d)}
+CheckDateKey "DATEADD call in a map literal", mAdd, "v", nextDay$
+
+DIM utcRef AS DATE = DATE.UTC(2026, 3, 1, 12, 0, 0)
+DIM utcText$ = FORMAT_DATE$(utcRef, "%Y-%m-%d %H:%M:%S")
+DIM mUtc AS MAP = {"v": DATE.UTC(2026, 3, 1, 12, 0, 0)}
+CheckDateKey "DATE.UTC call in a map literal", mUtc, "v", utcText$
+
+DIM mPlus AS MAP = {"v": d + 86400}
+CheckDateKey "d + 86400 in a map literal", mPlus, "v", nextDay$
+
+DIM mMinus AS MAP = {"v": d - 86400}
+CheckDateKey "d - 86400 in a map literal", mMinus, "v", prevDay$
+
+DIM arr = [d, DATEADD("D", 1, d), d2]
+DIM mCell0 AS MAP = {"v": arr[0]}
+CheckDateKey "first cell of a date array in a map literal", mCell0, "v", text0$
+DIM mCell1 AS MAP = {"v": arr[1]}
+CheckDateKey "cell arr[1] of a date array in a map literal", mCell1, "v", nextDay$
+DIM mCell2 AS MAP = {"v": arr[2]}
+CheckDateKey "last cell of a date array in a map literal", mCell2, "v", lastText$
+
+DIM one = [d]
+DIM mSingle AS MAP = {"v": one[0]}
+CheckDateKey "cell of a one-element date array in a map literal", mSingle, "v", text0$
+
+DIM pickFirst AS BOOLEAN = TRUE
+DIM mIifA AS MAP = {"v": IIF(pickFirst, d, d2)}
+CheckDateKey "IIF of dates, true branch, in a map literal", mIifA, "v", text0$
+DIM mIifB AS MAP = {"v": IIF(NOT pickFirst, d, d2)}
+CheckDateKey "IIF of dates, false branch, in a map literal", mIifB, "v", lastText$
+
+DIM mField AS MAP = {"v": ref{"v"}}
+CheckDateKey "date field of a map in a map literal", mField, "v", text0$
+
+DIM mixed = [7, d]
+DIM mMixed AS MAP = {"v": mixed[1]}
+CheckDateKey "date cell of a mixed array in a map literal", mMixed, "v", text0$
+
+' ---- places of the literal ----
+
+DIM mNest AS MAP = {"in": {"v": d}}
+DIM innerMap AS MAP = mNest{"in"}
+CheckDateKey "nested map literal", innerMap, "v", text0$
+Check "nested map literal: JSON.STRINGIFY$ shows the date as text", JSON.STRINGIFY$(mNest) = nestedJson$
+
+DIM inList = [{"v": d}]
+DIM listItem AS MAP = inList[0]
+CheckDateKey "map literal inside an array literal", listItem, "v", text0$
+
+SUB TakeMap(got AS MAP)
+    CheckDateKey "map literal as argument of a SUB", got, "v", text0$
+    Check "argument of a SUB: JSON.STRINGIFY$ shows the date as text", JSON.STRINGIFY$(got) = jsonText$
+ENDSUB
+
+TakeMap({"v": d})
+
+DIM grown = []
+grown = APPEND(grown, {"v": d})
+grown = APPEND(grown, {"v": d2})
+DIM firstItem AS MAP = grown[0]
+CheckDateKey "map literal as argument of APPEND, empty array", firstItem, "v", text0$
+DIM lastItem AS MAP = grown[1]
+CheckDateKey "map literal as argument of APPEND, last element", lastItem, "v", lastText$
+
+FUNC Wrap()
+    RETURN {"v": d}
+ENDFUNC
+
+DIM wrapped AS MAP = Wrap()
+CheckDateKey "RETURN {v: d} from a FUNC", wrapped, "v", text0$
+Check "RETURN from a FUNC: PRINT m shows the date", STR$(wrapped) = shownText$
+
+' ---- built inside a FUNC from its own locals ----
+
+FUNC InsideFunc()
+    DIM here AS DATE = CVDATE("2026-03-01 00:00:00")
+    DIM later = DATEADD("D", 1, here)
+    DIM cells = [here, later]
+    DIM src AS MAP
+    src{"v"} = here
+
+    DIM a AS MAP = {"v": here}
+    CheckDateKey "inside a FUNC, variable AS DATE", a, "v", "2026-03-01 00:00:00"
+    DIM b AS MAP = {"v": later}
+    CheckDateKey "inside a FUNC, untyped variable", b, "v", "2026-03-02 00:00:00"
+    DIM c AS MAP = {"v": CVDATE("2026-03-01 00:00:00")}
+    CheckDateKey "inside a FUNC, CVDATE call", c, "v", "2026-03-01 00:00:00"
+    DIM e AS MAP = {"v": here - 86400}
+    CheckDateKey "inside a FUNC, d - 86400", e, "v", "2026-02-28 00:00:00"
+    DIM f AS MAP = {"v": cells[1]}
+    CheckDateKey "inside a FUNC, cell of a date array", f, "v", "2026-03-02 00:00:00"
+    DIM g AS MAP = {"v": src{"v"}}
+    CheckDateKey "inside a FUNC, date field of a map", g, "v", "2026-03-01 00:00:00"
+    DIM h AS MAP = {"v": IIF(TRUE, here, later)}
+    CheckDateKey "inside a FUNC, IIF of dates", h, "v", "2026-03-01 00:00:00"
+    RETURN 0
+ENDFUNC
+
+DIM ignored = InsideFunc()
+
+' ---- what must stay as it is ----
+
+DIM spans AS MAP = {"sub": d2 - d, "diff": DATEDIFF("D", d, d2), "zero": d - d}
+Check "date - date in a map literal is a number, not a date", TYPEOF(spans{"sub"}) = "FLOAT64"
+Check "date - date of two days is 172800 seconds", spans{"sub"} = 172800
+Check "DATEDIFF in a map literal is not a date", TYPEOF(spans{"diff"}) <> "DATE" ANDALSO ISNUM(spans{"diff"})
+Check "DATEDIFF in days is 2", spans{"diff"} = 2
+Check "date - itself is the number 0", TYPEOF(spans{"zero"}) = "FLOAT64" ANDALSO spans{"zero"} = 0
+
+DIM list3 = [1, 2, 3]
+DIM sub1 AS MAP
+sub1{"x"} = 5
+DIM all AS MAP = {"s": "text", "e": "", "n": 42, "z": 0, "yes": TRUE, "no": FALSE, "a": list3, "m": sub1, "when": d}
+Check "a string in the same literal is unchanged", TYPEOF(all{"s"}) = "STRING" ANDALSO all{"s"} = "text"
+Check "an empty string in the same literal is unchanged", TYPEOF(all{"e"}) = "STRING" ANDALSO LEN(all{"e"}) = 0
+Check "a number in the same literal is unchanged", ISNUM(all{"n"}) ANDALSO all{"n"} = 42
+Check "zero in the same literal is unchanged", ISNUM(all{"z"}) ANDALSO all{"z"} = 0
+Check "TRUE in the same literal is unchanged", TYPEOF(all{"yes"}) = "BOOLEAN" ANDALSO all{"yes"} = TRUE
+Check "FALSE in the same literal is unchanged", TYPEOF(all{"no"}) = "BOOLEAN" ANDALSO all{"no"} = FALSE
+Check "an array in the same literal is still an array", TYPEOF(all{"a"}) = "ARRAY"
+DIM gotList = all{"a"}
+Check "an array in the same literal keeps its cells", LEN(gotList) = 3 ANDALSO gotList[0] = 1 ANDALSO gotList[2] = 3
+Check "a map in the same literal is still a map", TYPEOF(all{"m"}) = "OBJECT"
+DIM gotMap AS MAP = all{"m"}
+Check "a map in the same literal keeps its value", gotMap{"x"} = 5
+CheckDateKey "date as the last key beside other kinds", all, "when", text0$
+
+Check "a date cell of a mixed array already works", TYPEOF(mixed[1]) = "DATE" ANDALSO STR$(mixed[1]) = text0$
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

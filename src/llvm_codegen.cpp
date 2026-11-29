@@ -6065,6 +6065,11 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                                 return JD_TAG_ARR;
                             }
                         }
+                        // IIF of two dates answers a date.
+                        if (upper == "IIF" && e->args.size() == 3 &&
+                            infer_tag(e->args[1].get()) == JD_TAG_DATE &&
+                            infer_tag(e->args[2].get()) == JD_TAG_DATE)
+                            return JD_TAG_DATE;
                         // BF_DATE outranks the table's Str: the signature
                         // records what the ISO-string form answered, the flag
                         // records that the value is a date, and a date is
@@ -13415,6 +13420,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     auto& set_tg = runtime_funcs["__map_set_tagged"];
                     LLVMValueRef args[] = { m, key, fv,
                         LLVMConstInt(i32_type, JD_TAG_BOOL, 0) };
+                    LLVMBuildCall2(builder, set_tg.fn_type, set_tg.fn, args, 4, "");
+                } else if (v.tag == JD_TAG_DATE) {
+                    // The cell holds the epoch seconds, the tag says it is a date.
+                    auto& set_tg = runtime_funcs["__map_set_tagged"];
+                    LLVMValueRef args[] = { m, key, coerce_to(v, f64_type),
+                        LLVMConstInt(i32_type, JD_TAG_DATE, 0) };
                     LLVMBuildCall2(builder, set_tg.fn_type, set_tg.fn, args, 4, "");
                 } else if (v.tag == JD_TAG_I64) {
                     // Keep the integer identity. Untagged, the cell is just a
@@ -21305,6 +21316,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             LLVMValueRef cond_i1 = to_i1(cond);
             return { LLVMBuildSelect(builder, cond_i1, val1.val, val2.val, "iif"),
                      JD_TAG_STR };
+        }
+        // Two dates answer a date, whichever is chosen.
+        if (val1.tag == JD_TAG_DATE && val2.tag == JD_TAG_DATE) {
+            LLVMValueRef cond_i1 = to_i1(cond);
+            return { LLVMBuildSelect(builder, cond_i1, val1.val, val2.val, "iif"),
+                     JD_TAG_DATE };
         }
         auto rt_arm = [](const TypedValue& v) {
             return (v.tag == JD_TAG_RUNTIME && v.runtime_tag) || v.tag == JD_TAG_VM_HANDLE;

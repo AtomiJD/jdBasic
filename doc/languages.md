@@ -2625,8 +2625,10 @@ SQL.CLOSE(db)
 **Calendar units and clock units are different questions.** A `DateTime` is an
 instant, stored as seconds since 1970-01-01 UTC - the same representation
 interpreted and compiled, so `TYPEOF` answers `DATE` in both, through a map
-field and an array cell as well. Two kinds of arithmetic act on it and they do
-not agree across a daylight saving change, by design:
+field and an array cell as well. A date written into a map, by key or in a map
+literal, stays a date there, and `PRINT` of the map shows its date and time.
+`IIF` with a date in both arms answers a date. Two kinds of arithmetic act on it
+and they do not agree across a daylight saving change, by design:
 
 | | counts | across a clock change |
 |---|---|---|

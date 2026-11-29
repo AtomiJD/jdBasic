@@ -5987,6 +5987,12 @@ static void jdb_value_text(std::string& out, double val, int32_t tag) {
         case JD_TAG_BOOL:
             out += val != 0.0 ? "TRUE" : "FALSE";
             return;
+        case JD_TAG_DATE: {
+            char* iso = jdb_cvdate_num(val);
+            if (iso) out += iso;
+            free(iso);
+            return;
+        }
         default:
             jdb_format_double(num, sizeof num, val);
             out += num;
