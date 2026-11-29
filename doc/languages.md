@@ -1093,7 +1093,7 @@ PRINT FILTER(LAMBDA w -> LEN(w) = 3, ["pdf", "docx"])  ' [pdf]
 PRINT REDUCE(LAMBDA acc$, r -> acc$ + r{"n"}, rows, "")  ' ab
 ```
 
-Inside a `FUNC`, a lambda reads the function's locals through `USE(...)`, as in the interpreter: `FILTER(LAMBDA USE(lim) x -> x > lim, nums)`. Under `-c` each closure carries its own copy of the captured values, so the `MakeAdder` example above compiles and `Add5` and `Add100` answer 15 and 110. A capture may be a number, a string, an array or a map, and a lambda built once per loop iteration keeps the value that iteration gave it. A closure a `FUNC` returns is a function reference like any other: it can be handed to `SELECT`, `FILTER` or `REDUCE`, passed to a `FUNC` that calls it, and what it answers keeps its kind, a truth value included (`PRINT JOIN(SELECT(MakeAdder(5), [1, 2]), ",")` prints `6,7`).
+Inside a `FUNC`, a lambda reads the function's locals through `USE(...)`, as in the interpreter: `FILTER(LAMBDA USE(lim) x -> x > lim, nums)`. `USE(...)` takes the value each named variable holds when the `LAMBDA` expression is evaluated, for a variable of the main program as for a local: a later assignment to the variable does not change what the lambda answers, while a write into the same array, map or instance is seen. Under `-c` each closure carries its own copy of the captured values, wherever the `LAMBDA` stands, so the `MakeAdder` example above compiles and `Add5` and `Add100` answer 15 and 110. A capture may be a number, a string, an array or a map, and a lambda built once per loop iteration keeps the value that iteration gave it. A closure a `FUNC` returns is a function reference like any other: it can be handed to `SELECT`, `FILTER` or `REDUCE`, passed to a `FUNC` that calls it, and what it answers keeps its kind, a truth value included (`PRINT JOIN(SELECT(MakeAdder(5), [1, 2]), ",")` prints `6,7`).
 
 ### Function as operators
 
@@ -1806,7 +1806,12 @@ go of and that nothing counts any more are freed: `row = [i, i + 1]` or
 not count, so whatever reaches them is kept for good instead: a cell of an
 array or a map (`grid[i] = row`, `PUSH(list, row)`, `m{"k"} = row`, a
 literal inside a literal), a builtin that does more than read its arguments,
-and the captures of a `LAMBDA USE(...)`. What a global variable lets go of
+and the captures of a `LAMBDA USE(...)`. A `LAMBDA USE(...)` written straight
+into `SELECT`, `FILTER`, `TAKE_WHILE`, `DROP_WHILE`, `REDUCE` or `OUTER` whose
+body is a comparison, or is known at compile time to answer a number, a text
+or a truth value, keeps nothing of a variable of the main program; any other,
+a cell as the whole answer (`x -> row[x]`) included, keeps every value it
+captured. What a global variable lets go of
 waits for the end of a pass of a loop at the top level of the program, and
 so does what a parameter lets go of. A program with an `ASYNC FUNC` counts
 nothing, since another thread reads its containers at the same time. An

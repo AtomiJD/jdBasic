@@ -146,6 +146,8 @@ public:
     // Set while a SELECT stands for `array |> fn`: fn goes to every value
     // that is not an array, the nesting kept.
     const Expr* m_pipe_select = nullptr;
+    const Expr* m_freed_lambda = nullptr;
+    std::unordered_set<LLVMValueRef> global_closures;
 
     // Transient: when set to 0/1/2, an INDEX leaf on a Map (native tag=4 or
     // VM handle tag=6) picks the matching get_* runtime function so the
@@ -670,6 +672,7 @@ private:
     bool param_escapes_at(const std::string& fn, size_t i) const;
 
     std::string dim_funcref_name(const TypedValue& tv);
+    bool is_text_concat(const Expr& e) const;
     static const Expr* stored_lambda_src(const Expr* e);
     bool hof_fn_answers_str(const Expr& fn_arg) const;
     void record_stored_lambda(VarInfo& vi, const Expr* e, const TypedValue& rhs);

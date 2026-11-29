@@ -67,12 +67,49 @@ const LLVMCodegen::StaticType* LLVMCodegen::global_type(const std::string& name)
     return it == type_env.end() ? nullptr : &it->second;
 }
 
+// A `+` chain of text literals, `$` names, `$` calls over single values and
+// number literals, with at least one text among them: "a" + STR$(i).
+bool LLVMCodegen::is_text_concat(const Expr& e) const {
+    if (e.kind != ExprKind::BINARY || e.op != TokenType::PLUS) return false;
+    bool text = false;
+    std::function<bool(const Expr&)> single = [&](const Expr& p) -> bool {
+        switch (p.kind) {
+        case ExprKind::LITERAL_STRING: text = true; return !p.is_funcref_lit;
+        case ExprKind::LITERAL_INT: case ExprKind::LITERAL_FLOAT: return true;
+        case ExprKind::VARIABLE:
+            if (p.str_val.empty() || p.str_val.back() != '$') return false;
+            text = true;
+            return true;
+        case ExprKind::CALL:
+            // A $ call handed an array may answer an array of texts.
+            if (p.func_name.empty() || p.func_name.back() != '$') return false;
+            for (auto& a : p.args) {
+                if (!a) continue;
+                using K = StaticType::Kind;
+                K k = infer_expr_type(*a).kind;
+                if (k != K::INTEGER && k != K::NUMBER && k != K::STRING &&
+                    k != K::BOOLEAN && k != K::DATE) return false;
+            }
+            text = true;
+            return true;
+        case ExprKind::BINARY:
+            return p.op == TokenType::PLUS && p.left && p.right &&
+                   single(*p.left) && single(*p.right);
+        default: return false;
+        }
+    };
+    return single(e) && text;
+}
+
 // Name of the function a funcref RHS points at, upper-cased to match the
-// interpreter's rendering. Empty for anything that is not a funcref.
+// interpreter's rendering. A closure over globals alone answers the name of
+// its lambda. Empty for anything that is not a funcref.
 std::string LLVMCodegen::dim_funcref_name(const TypedValue& tv) {
-    if (tv.tag != JD_TAG_FUNCREF || !tv.val || !LLVMIsAFunction(tv.val)) return "";
+    if (tv.tag != JD_TAG_FUNCREF || !tv.val) return "";
+    LLVMValueRef fn = global_closures.count(tv.val) ? LLVMGetOperand(tv.val, 0) : tv.val;
+    if (!LLVMIsAFunction(fn)) return "";
     size_t nlen = 0;
-    const char* n = LLVMGetValueName2(tv.val, &nlen);
+    const char* n = LLVMGetValueName2(fn, &nlen);
     if (!n || !nlen) return "";
     std::string s(n, nlen);
     for (auto& c : s) c = (char)toupper((unsigned char)c);
@@ -8647,7 +8684,11 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
             else if (el_is_runtime_typed(a.get())) has_runtime = true;
             else has_non_str = true;
         }
-        if (has_runtime)                 mixed_array_vars.insert(stmt.var_name);
+        bool all_concat = !stmt.expr->args.empty() &&
+            std::all_of(stmt.expr->args.begin(), stmt.expr->args.end(),
+                        [&](const auto& a) { return a && is_text_concat(*a); });
+        if (all_concat)                  string_array_vars.insert(stmt.var_name);
+        else if (has_runtime)            mixed_array_vars.insert(stmt.var_name);
         else if (has_str && has_non_str) mixed_array_vars.insert(stmt.var_name);
         else if (has_date && has_non_date) mixed_array_vars.insert(stmt.var_name);
         else if (has_str)                string_array_vars.insert(stmt.var_name);
@@ -8971,15 +9012,7 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
 
     // The referenced function is an LLVM constant right here; once it has been
     // stored and loaded back it is just a pointer, so capture the name now.
-    std::string fr_name;
-    if (rhs.tag == JD_TAG_FUNCREF && rhs.val && LLVMIsAFunction(rhs.val)) {
-        size_t nlen = 0;
-        const char* n = LLVMGetValueName2(rhs.val, &nlen);
-        if (n && nlen) {
-            fr_name.assign(n, nlen);
-            for (auto& c : fr_name) c = (char)toupper((unsigned char)c);
-        }
-    }
+    std::string fr_name = dim_funcref_name(rhs);
 
     VarInfo* vi = lookup_var(stmt.var_name);
     // Cross-module isolation: a bare-name assignment inside a SUB/FUNC
@@ -9847,7 +9880,11 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             else if (el_is_runtime_typed(a.get())) has_runtime = true;
             else has_non_str = true;
         }
-        if (has_runtime)                 mixed_array_vars.insert(stmt.var_name);
+        bool all_concat = !stmt.expr->args.empty() &&
+            std::all_of(stmt.expr->args.begin(), stmt.expr->args.end(),
+                        [&](const auto& a) { return a && is_text_concat(*a); });
+        if (all_concat)                  string_array_vars.insert(stmt.var_name);
+        else if (has_runtime)            mixed_array_vars.insert(stmt.var_name);
         else if (has_str && has_non_str) mixed_array_vars.insert(stmt.var_name);
         else if (has_date && has_non_date) mixed_array_vars.insert(stmt.var_name);
         else if (has_str)                string_array_vars.insert(stmt.var_name);
@@ -13773,16 +13810,18 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             current_retval_alloca = nullptr;
             try_stack.clear();
             in_lambda = true;
+            // Freed right after the call it is written into.
+            bool freed_after = m_freed_lambda == &expr;
             int hof_mode = hof_lambda_mode;
             int elem_hint = hof_elem_hint;
             int acc_hint = hof_acc_hint;
             hof_lambda_mode = 0;
 
             // USE(...) values: each closure instance holds its own copy,
-            // filled in the enclosing function and read back inside the
+            // filled where the LAMBDA is evaluated and read back inside the
             // lambda, so two closures of one lambda keep different values.
-            // A capture that already lives in a module global needs none -
-            // there the lambda reads the global directly.
+            // A local and a module global are copied alike; a function
+            // reference held in a global is read live.
             // A name in the body that belongs to the function being compiled
             // is a local of the enclosing frame. Reading it from the lambda is
             // not valid IR, so say what is missing instead of letting the
@@ -13819,7 +13858,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             std::vector<std::pair<std::string, VarInfo>> captured;
             for (auto& cname : expr.lambda_captures) {
                 VarInfo* ov = lookup_var(cname);
-                if (!ov || !ov->alloca_val || !LLVMIsAAllocaInst(ov->alloca_val)) continue;
+                if (!ov || !ov->alloca_val) continue;
+                if (!LLVMIsAAllocaInst(ov->alloca_val) &&
+                    (!LLVMIsAGlobalVariable(ov->alloca_val) || ov->tag == JD_TAG_FUNCREF))
+                    continue;
                 captured.push_back({ cname, *ov });
             }
 
@@ -13913,6 +13955,19 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 ScopedLeafTag _lt(this, cell_body ? JD_TAG_RUNTIME : m_want_leaf_tag);
                 body = codegen_expr(*expr.right);
             }
+            // A number, text, truth value or comparison cannot carry a
+            // capture out.
+            bool plain_answer = body.tag == JD_TAG_F64 || body.tag == JD_TAG_I64 ||
+                                body.tag == JD_TAG_BOOL || body.tag == JD_TAG_STR ||
+                                body.tag == JD_TAG_DATE;
+            if (expr.right->kind == ExprKind::BINARY)
+                switch (expr.right->op) {
+                case TokenType::EQ: case TokenType::NE: case TokenType::ASSIGN:
+                case TokenType::LT: case TokenType::LE:
+                case TokenType::GT: case TokenType::GE:
+                    plain_answer = true; break;
+                default: break;
+                }
 
             LLVMValueRef ret_val = body.val;
             if (hof_mode != 0) {
@@ -14090,14 +14145,21 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             };
             LLVMValueRef clo = LLVMBuildCall2(builder, cnew->fn_type, cnew->fn,
                                               nargs, 2, "closure");
+            if (std::all_of(captured.begin(), captured.end(), [](const auto& c) {
+                    return LLVMIsAGlobalVariable(c.second.alloca_val) != nullptr; }))
+                global_closures.insert(clo);
             for (size_t ci = 0; ci < captured.size(); ci++) {
                 const VarInfo& src = captured[ci].second;
                 int ctag = src.tag;
-                LLVMTypeRef sty = LLVMGetAllocatedType(src.alloca_val);
+                // The kind decides the type of the load: a global retagged
+                // after its slot was made keeps the slot's first type.
+                bool as_ptr = ctag == JD_TAG_STR || ctag == JD_TAG_ARR ||
+                              ctag == JD_TAG_NATIVE_MAP || ctag == JD_TAG_FUNCREF;
+                LLVMTypeRef sty = as_ptr ? i8_ptr_type :
+                                  jd_is_f64_tag(ctag) ? f64_type : i64_type;
                 LLVMValueRef v = LLVMBuildLoad2(builder, sty, src.alloca_val, "cap_v");
                 LLVMValueRef bits;
-                if (ctag == JD_TAG_STR || ctag == JD_TAG_ARR ||
-                    ctag == JD_TAG_NATIVE_MAP || ctag == JD_TAG_FUNCREF) {
+                if (as_ptr) {
                     bits = LLVMBuildPtrToInt(builder, v, i64_type, "cap_p2i");
                 } else if (jd_is_f64_tag(ctag)) {
                     bits = pun_f64_to_i64(v);
@@ -14109,8 +14171,38 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     tagv = LLVMBuildLoad2(builder, i32_type, src.runtime_tag_alloca,
                                           "cap_rtag");
                 // jdb_closure_set copies a text for the closure; an array or
-                // map stays alive as long as anything may call it.
-                if (rc_on && rc_tag(ctag)) {
+                // map stays alive as long as anything may call it. A closure
+                // freed after its call, answering a plain value, keeps
+                // nothing of a global: what the global lets go of outlasts
+                // the statement.
+                bool global = LLVMIsAGlobalVariable(src.alloca_val) != nullptr;
+                bool kept = !(global && freed_after && plain_answer);
+                // A VM value a global holds is released when the global is
+                // reassigned; a closure that stays takes it over.
+                LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
+                if (global && kept && hg &&
+                    (ctag == JD_TAG_VM_HANDLE || ctag == JD_TAG_RUNTIME)) {
+                    auto* prom = get_runtime_func("__jdrt_promote_handle");
+                    LLVMBasicBlockRef bb_from = LLVMGetInsertBlock(builder);
+                    LLVMBasicBlockRef bb_vm = LLVMAppendBasicBlock(current_fn, "cap.vm");
+                    LLVMBasicBlockRef bb_end = LLVMAppendBasicBlock(current_fn, "cap.end");
+                    LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, tagv,
+                        LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "cap_isvm"),
+                        bb_vm, bb_end);
+                    LLVMPositionBuilderAtEnd(builder, bb_vm);
+                    LLVMValueRef pa[] = {
+                        LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt"), bits };
+                    LLVMValueRef ph = LLVMBuildCall2(builder, prom->fn_type, prom->fn,
+                                                     pa, 2, "cap_ph");
+                    LLVMBuildBr(builder, bb_end);
+                    LLVMPositionBuilderAtEnd(builder, bb_end);
+                    LLVMValueRef phi = LLVMBuildPhi(builder, i64_type, "cap_bits_v");
+                    LLVMValueRef vals[] = { bits, ph };
+                    LLVMBasicBlockRef from[] = { bb_from, bb_vm };
+                    LLVMAddIncoming(phi, vals, from, 2);
+                    bits = phi;
+                }
+                if (rc_on && kept && rc_tag(ctag)) {
                     auto& pin = runtime_funcs["__rc_pin"];
                     LLVMBuildCall2(builder, pin.fn_type, pin.fn, &bits, 1, "");
                 }
@@ -18411,6 +18503,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 return { LLVMConstReal(f64_type, 0.0), JD_TAG_F64 };
             }
         }
+        // Every caller frees a LAMBDA written here once its call returns.
+        if (e.kind == ExprKind::LAMBDA_EXPR) m_freed_lambda = &e;
         return codegen_expr(e);
     };
 

@@ -592,6 +592,14 @@ ELSEIF pattern$ = "maptexts" THEN
         total = total + MapsWithTexts(i MOD 5 + 2)
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
+ELSEIF pattern$ = "useglobal" THEN
+    DIM useRow AS ARRAY = []
+    FOR i = 1 TO passes
+        useRow = [i, i + 1]
+        total = total + REDUCE(LAMBDA USE(useRow) acc, x -> acc + useRow[0], [1], 0)
+        total = total + LEN(FILTER(LAMBDA USE(useRow) x -> x < useRow[0], [1]))
+        IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
+    NEXT i
 ELSEIF pattern$ = "mapjson" THEN
     FOR i = 1 TO passes
         sink$ = JsonOfMap$(i)
