@@ -103,6 +103,42 @@ inline int format_double(char* out, int cap, double v, const Punct& p) {
     return o;
 }
 
+// A double as JSON writes it: the shortest of 15, 16 or 17 significant digits
+// that reads back as the same value, a dot whatever the locale, an exponent
+// without leading zeros (2.5e-7), 0 for -0 and null for NaN and the
+// infinities, which JSON has no number for.
+inline int format_json_double(char* out, int cap, double v) {
+    if (cap < 2) { if (cap > 0) out[0] = '\0'; return 0; }
+    if (v != v || std::isinf(v)) return std::snprintf(out, cap, "null");
+    if (v == 0.0) return std::snprintf(out, cap, "0");
+    char raw[64];
+    int n = 0;
+    for (int digits = 15; digits <= 17; digits++) {
+        n = std::snprintf(raw, sizeof(raw), "%.*g", digits, v);
+        if (n > 0 && n < (int)sizeof(raw) && std::strtod(raw, nullptr) == v) break;
+    }
+    if (n <= 0 || n >= (int)sizeof(raw)) return std::snprintf(out, cap, "null");
+    int o = 0;
+    for (int i = 0; i < n && o < cap - 1; i++) {
+        char c = raw[i];
+        if (c == 'e' || c == 'E') {
+            out[o++] = 'e';
+            int j = i + 1;
+            if (j < n && (raw[j] == '+' || raw[j] == '-')) {
+                if (raw[j] == '-' && o < cap - 1) out[o++] = '-';
+                j++;
+            }
+            while (j < n - 1 && raw[j] == '0') j++;
+            for (; j < n && o < cap - 1; j++) out[o++] = raw[j];
+            break;
+        }
+        bool digit = c >= '0' && c <= '9';
+        out[o++] = (digit || c == '-') ? c : '.';
+    }
+    out[o] = '\0';
+    return o;
+}
+
 // The number a text starts with, the way VAL reads it: leading space
 // skipped, the longest prefix strtod accepts, 0 for none.
 inline double parse_prefix(const char* s) {

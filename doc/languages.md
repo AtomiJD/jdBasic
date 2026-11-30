@@ -2272,7 +2272,7 @@ Creates a Map directly from a string formatted as a JSON object (e.g., `{"key":"
 ### JSON Functions
 
 * **`JSON.PARSE(json_string$)`**: Parses a JSON string and returns a `Map` or an `Array`, accessed the usual way. It has no `$`, because a `$` marks a function that answers a string and this one answers a container.
-* **`JSON.STRINGIFY$(map_or_array)`**: Takes a `Map` or `Array` variable and returns its compact JSON string representation. Use it to build API payloads. **Native (`-c`):** only `Map`/`Array` are supported. A UDT instance does not marshal across the VM bridge and is rejected at compile time (the interpreter still stringifies a UDT to `{"__TYPE__":...}`). To serialise a UDT under `-c`, copy its fields into a `Map` first, or build the JSON string from the fields directly.
+* **`JSON.STRINGIFY$(map_or_array)`**: Takes a `Map` or `Array` variable and returns its compact JSON string representation. Use it to build API payloads. A number is written with the digits it needs to read back as the same value (`1/3` is `0.3333333333333333`, `-2.5e-7` stays `-2.5e-7`), with a dot whatever `SETLOCALE` chose and an exponent without leading zeros; `-0` is `0`, and NaN and the infinities, which JSON has no number for, are `null`. **Native (`-c`):** only `Map`/`Array` are supported. A UDT instance does not marshal across the VM bridge and is rejected at compile time (the interpreter still stringifies a UDT to `{"__TYPE__":...}`). To serialise a UDT under `-c`, copy its fields into a `Map` first, or build the JSON string from the fields directly.
 
 ### COM Automation Functions
 

@@ -140,6 +140,11 @@ Range: `v1.3.0..HEAD`.
 
 ## Fixed
 
+- **`JSON.STRINGIFY$` keeps numbers whole** (#1259): it wrote six
+  significant digits, so `1/3` came out as `0.333333` and `-2.5e-7` as `-0`.
+  A number now has the digits it needs to read back as the same value, on
+  both backends and wherever the VM writes JSON (HTTP answers, the MCP
+  server); `NaN` and the infinities are `null`.
 - **`FOR EACH` keeps the VM stack balanced** whatever its hidden state
   holds: a loop variable count taken from that state, or a state of another
   shape, walked the stack or indexed past it.
