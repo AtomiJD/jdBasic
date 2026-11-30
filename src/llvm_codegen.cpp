@@ -7492,6 +7492,8 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     auto saved_param_names = std::move(current_param_names);
     auto saved_untyped_params = std::move(current_untyped_params);
     auto saved_udt_locals = std::move(current_udt_locals);
+    auto saved_orphan_loop_slots = std::move(orphan_loop_slots);
+    orphan_loop_slots.clear();
     current_param_names.clear();
     current_untyped_params.clear();
     current_udt_locals.clear();
@@ -7870,6 +7872,7 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     current_param_names = std::move(saved_param_names);
     current_untyped_params = std::move(saved_untyped_params);
     current_udt_locals = std::move(saved_udt_locals);
+    orphan_loop_slots = std::move(saved_orphan_loop_slots);
     copy_param_returns = saved_copy_param_returns;
     array_array_vars = std::move(saved_array_array);
     field_array_vars = std::move(saved_field_array);
@@ -12040,6 +12043,21 @@ void LLVMCodegen::rc_retain_slot(LLVMValueRef slot) {
 void LLVMCodegen::rc_release_locals(size_t first_scope) {
     if (!rc_on) return;
     auto& fn = runtime_funcs["__rc_release"];
+    for (LLVMValueRef slot : orphan_loop_slots) {
+        auto fit = rc_count_flags.find(slot);
+        if (fit == rc_count_flags.end()) continue;
+        LLVMTypeRef i8t = LLVMInt8TypeInContext(ctx);
+        LLVMValueRef counted = LLVMBuildICmp(builder, LLVMIntNE,
+            LLVMBuildLoad2(builder, i8t, fit->second, "rc_ocnt"), LLVMConstInt(i8t, 0, 0), "rc_ocounted");
+        LLVMBasicBlockRef bb_rel = LLVMAppendBasicBlock(current_fn, "rco.release");
+        LLVMBasicBlockRef bb_end = LLVMAppendBasicBlock(current_fn, "rco.end");
+        LLVMBuildCondBr(builder, counted, bb_rel, bb_end);
+        LLVMPositionBuilderAtEnd(builder, bb_rel);
+        LLVMValueRef a[] = { LLVMBuildLoad2(builder, i64_type, slot, "rc_oloc"), LLVMConstInt(i32_type, 0, 0) };
+        LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 2, "");
+        LLVMBuildBr(builder, bb_end);
+        LLVMPositionBuilderAtEnd(builder, bb_end);
+    }
     for (size_t s = first_scope; s < scopes.size(); s++)
         for (auto& [name, vi] : scopes[s].vars) {
             if (!rc_tag(vi.tag) || !vi.alloca_val || LLVMIsAGlobalVariable(vi.alloca_val)) continue;
@@ -12451,6 +12469,14 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
     };
     std::string key_slot = stmt.label.empty() ? "" : loop_slot_name(stmt.label);
     std::string var_slot = loop_slot_name(stmt.var_name);
+    // A loop of a name this FUNC's scope already holds gets a new slot; the
+    // old one keeps whatever it counted until the FUNC ends.
+    if (scopes.size() > 1) {
+        auto old = scopes.back().vars.find(var_slot);
+        if (old != scopes.back().vars.end() && old->second.alloca_val &&
+            rc_count_flags.count(old->second.alloca_val))
+            orphan_loop_slots.push_back(old->second.alloca_val);
+    }
     VarInfo* key_vi = stmt.label.empty() ? nullptr : make_loop_var(key_slot, JD_TAG_I64);
     VarInfo* var_vi = make_loop_var(var_slot, numeric_tag);
     int iter_tag = var_vi->tag;
@@ -12553,13 +12579,15 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
         if (iter_tag == JD_TAG_STR) {
             LLVMBuildStore(builder, runtime_to_str(ebits, etag), var_vi->alloca_val);
         } else {
-            // A global loop variable outlives the walk, which frees a
-            // temporary collection and its cells when it ends, so it counts
-            // an array or a map it holds. Its flag says whether it counted
-            // what it holds now: only that is let go of on the next pass,
-            // never the bits a text or a number left in the slot.
+            // The loop variable counts an array or a map it holds: the walk
+            // frees a temporary collection when it ends, and a write in the
+            // body can let go of the cell the element came from while the
+            // variable still reads it. Its flag says whether it counted what
+            // it holds now: only that is let go of on the next pass and when
+            // a FUNC ends, never the bits a text or a number left in it.
             LLVMValueRef slot = var_vi->alloca_val;
-            if (rc_on && scopes.size() <= 1 && LLVMIsAGlobalVariable(slot)) {
+            bool slot_global = LLVMIsAGlobalVariable(slot) != nullptr;
+            if (rc_on && (scopes.size() > 1 || slot_global)) {
                 LLVMTypeRef i8t = LLVMInt8TypeInContext(ctx);
                 LLVMValueRef flag = rc_count_flag(slot);
                 LLVMValueRef old_bits = LLVMBuildLoad2(builder, i64_type, slot, "fe_old");
@@ -12571,7 +12599,7 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
                 LLVMPositionBuilderAtEnd(builder, bb_rel);
                 {
                     auto& rel = runtime_funcs["__rc_release"];
-                    LLVMValueRef a[] = { old_bits, LLVMConstInt(i32_type, 1, 0) };
+                    LLVMValueRef a[] = { old_bits, LLVMConstInt(i32_type, slot_global ? 1 : 0, 0) };
                     LLVMBuildCall2(builder, rel.fn_type, rel.fn, a, 2, "");
                 }
                 LLVMBuildBr(builder, bb_store);
@@ -23420,6 +23448,12 @@ void LLVMCodegen::scan_child_owners(const std::vector<StmtPtr>& program) {
             } else if (e.left) scan(*e.left, false);
             if (e.right) scan(*e.right, false);
             for (auto& a : e.args) if (a) scan(*a, false);
+            return;
+        // A variable as an element of a literal is a cell that counts what
+        // the variable holds (literal_cell_counts), so it is a counted
+        // holder like a slot and lets nothing out of the counts.
+        case ExprKind::ARRAY_LITERAL: case ExprKind::MAP_LITERAL:
+            for (auto& a : e.args) if (a && !is_var(a.get())) scan(*a, true);
             return;
         case ExprKind::BINARY: case ExprKind::UNARY:
             if (e.left) scan(*e.left, false);

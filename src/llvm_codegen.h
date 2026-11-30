@@ -541,6 +541,10 @@ private:
     // Parameter names of the function being generated: an element read
     // out of an untyped array parameter asks the cell for its kind.
     std::unordered_set<std::string> current_param_names;
+    // Loop variable slots of the FUNC being compiled that a later loop of the
+    // same name replaced in the scope: the FUNC's exit lets go of what they
+    // counted, as of its live locals.
+    std::vector<LLVMValueRef> orphan_loop_slots;
     // Those of them declared without a user type: a global object of the
     // same name does not describe them.
     std::unordered_set<std::string> current_untyped_params;

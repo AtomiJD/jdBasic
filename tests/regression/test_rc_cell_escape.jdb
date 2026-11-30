@@ -106,7 +106,54 @@ FOR k = 1 TO 1
     ex[0] = 0
 NEXT k
 Check(ez[0][0]{"a"} = 1, "an escaping copy keeps the maps it shares")
-PRINT LEN(ez)
+
+' 7. a variable inside a literal, read through the literal into another
+' container, while the variable's own array writes over its cell
+DIM lx = []
+PUSH lx, {"name": "alpha"}
+DIM ly = [lx]
+DIM lw = []
+PUSH lw, ly[0][0]
+DIM lm = {"inner": lx}
+DIM lv = []
+PUSH lv, lm{"inner"}[0]
+FOR k = 1 TO 1
+    lx[0] = {"name": "beta"}
+NEXT k
+Check(lw[0]{"name"} = "alpha", "a map read through an array literal outlives the cell it came from")
+Check(lv[0]{"name"} = "alpha", "and one read through a map literal")
+Check(ly[0][0]{"name"} = "beta", "the literal sees the variable's new map")
+
+' 8. a FOR EACH variable inside a SUB keeps the map it walks to, while the
+' body writes over the cell the map came from
+DIM fx = []
+PUSH fx, {"name": "alpha"}
+DIM fy = [fx]
+DIM fa = fx
+DIM seen_lit$ = ""
+DIM seen_alias$ = ""
+SUB WalkLiteral()
+    FOR EACH m IN fy[0]
+        DIM j = 0
+        FOR j = 1 TO 1
+            fx[0] = {"name": "beta"}
+        NEXT j
+        seen_lit$ = m{"name"}
+    NEXT
+ENDSUB
+SUB WalkAlias()
+    FOR EACH m IN fa
+        DIM j = 0
+        FOR j = 1 TO 1
+            fx[0] = {"name": "gamma"}
+        NEXT j
+        seen_alias$ = m{"name"}
+    NEXT
+ENDSUB
+WalkLiteral()
+Check(seen_lit$ = "alpha", "a loop variable in a SUB walking through a literal keeps its map")
+WalkAlias()
+Check(seen_alias$ = "beta", "and one walking through an alias")
 
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1
