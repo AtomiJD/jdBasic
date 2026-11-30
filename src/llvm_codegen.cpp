@@ -13721,6 +13721,13 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 static const std::unordered_set<std::string> flat_answers = {
                     "APPEND", "SORT", "FILTER", "TAKE_WHILE", "INSERT" };
                 if (rc_rule && escapes && flat_answers.count(up)) escapes = false;
+                // Under the rule a fresh answer counts the containers in its cells
+                // (rc_new_rows, rc_new_flat), so only a builtin that writes a
+                // container argument into a place that outlives the call keeps it.
+                static const std::unordered_set<std::string> rule_keepers = {
+                    "PUSH", "CHAN.SEND", "MAP.MERGE", "COPYV", "FILLV",
+                    "PLACE", "MVINS", "MVLET" };
+                if (rc_rule && escapes && !rule_keepers.count(up)) escapes = false;
             }
             TypedValue r;
             {
@@ -23723,6 +23730,7 @@ bool LLVMCodegen::adopts_value(const std::string& var, const Expr* value) {
 // first holder of; a variable's slot counts what it holds, so the cell joins
 // it, and a container some other cell already counts stays pinned instead.
 bool LLVMCodegen::literal_cell_counts(const Expr& e) {
+    if (rc_rule) return true;  // under the rule every cell counts what it holds
     switch (e.kind) {
     case ExprKind::ARRAY_LITERAL: case ExprKind::MAP_LITERAL: case ExprKind::CALL:
     case ExprKind::BINARY: case ExprKind::UNARY:
