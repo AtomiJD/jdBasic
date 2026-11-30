@@ -58,6 +58,11 @@ not upload the zips produced by the build step; the sign step rewrites them.
   For a version release also run the module library through both backends -
   `for f in tests/jdlibs/*_selftest.jdb` interpreted and again through `-c` - and sum the
   `N passed` lines; that number goes in the notes. Delete the `.exe` files afterwards.
+- Refresh the files for language models: `jdbasic tools/make_llms.jdb` regenerates
+  `llms-full.txt` from the primer, guides, `lib/README.md` and `languages.md`; then read
+  `llms.txt` (the index, written by hand) against what changed - release line, size of
+  the full file, module count, new modules or guides worth a line, the facts list - and
+  commit both with the release.
 
 ### Security pass (before the packs are built)
 
