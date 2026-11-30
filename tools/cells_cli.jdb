@@ -1,7 +1,7 @@
 ' cells_cli.jdb - sheets and notebooks of lib/cells.jdb from the command
 ' line, without a window.
 '
-'   jdbasic tools/cells_cli.jdb run   sheet.jdsheet [--set B2=6 ...] [--get D2:D12 ...] [--trust]
+'   jdbasic tools/cells_cli.jdb run   sheet.jdsheet [--set B2=6 ...] [--get D2:D12 ...] [--csv out.csv] [--xlsx out.xlsx] [--trust]
 '   jdbasic tools/cells_cli.jdb check sheet.jdsheet [--trust]
 '   jdbasic tools/cells_cli.jdb run   notes.md [--trust]
 '   jdbasic tools/cells_cli.jdb check notes.md [--trust]
@@ -13,7 +13,9 @@
 '        each --get names: one row of the range per line, the cells of a row
 '        separated by a tab, as the cells show them. Without --get every
 '        cell with a source is printed as "A1<tab>text". Exit 1 when a cell
-'        it prints shows an error; the reason goes to stderr.
+'        it prints shows an error; the reason goes to stderr. --csv and
+'        --xlsx write the values of the whole sheet from A1, after the
+'        --set, into a file; without --get nothing is printed then.
 ' check  loads the sheet and exits 1 when any cell shows an error, naming
 '        each with its reason on stderr; prints "ok" and the count otherwise.
 '
@@ -40,7 +42,7 @@ IMPORT CELLS
 
 SUB Usage(msg$)
     IF msg$ <> "" THEN DEBUG.PRINT "cells: " + msg$
-    DEBUG.PRINT "usage: cells run   sheet.jdsheet [--set B2=6 ...] [--get D2:D12 ...] [--trust]"
+    DEBUG.PRINT "usage: cells run   sheet.jdsheet [--set B2=6 ...] [--get D2:D12 ...] [--csv out.csv] [--xlsx out.xlsx] [--trust]"
     DEBUG.PRINT "       cells check sheet.jdsheet [--trust]"
     DEBUG.PRINT "       cells run   notes.md [--trust]"
     DEBUG.PRINT "       cells check notes.md [--trust]"
@@ -282,7 +284,7 @@ SUB ServeNotebook(path$, trusted, port)
     END 0
 ENDSUB
 
-SUB SheetCommand(verb$, path$, trusted, sets, gets)
+SUB SheetCommand(verb$, path$, trusted, sets, gets, exports)
     DIM tab$ = CHR$(9)
     DIM book = OpenSheet(path$, trusted)
     DIM i = 0
@@ -316,8 +318,20 @@ SUB SheetCommand(verb$, path$, trusted, sets, gets)
         ENDIF
         CELLS.SET(book, ref$, MID$(s$, eq + 1))
     NEXT i
+    FOR i = 0 TO LEN(exports) - 1
+        DIM out$ = exports[i]
+        DIM n_rows = 0
+        IF LCASE$(PATH.EXT$(out$)) = ".xlsx" THEN
+            n_rows = CELLS.EXPORT_XLSX(book, out$)
+        ELSE
+            n_rows = CELLS.EXPORT_CSV(book, out$)
+        ENDIF
+        DEBUG.PRINT "cells: " + STR$(n_rows) + " rows of values written to " + out$
+    NEXT i
     DIM failed = 0
-    IF LEN(gets) = 0 THEN
+    IF LEN(gets) = 0 ANDALSO LEN(exports) > 0 THEN
+        ' the values went to the files; nothing to print
+    ELSEIF LEN(gets) = 0 THEN
         DIM all_refs = Ordered(book)
         FOR i = 0 TO LEN(all_refs) - 1
             PRINT all_refs[i]; tab$; CELLS.TEXT$(book, all_refs[i])
@@ -362,6 +376,7 @@ SUB Main()
     DIM path$ = argv[1]
     DIM sets = []
     DIM gets = []
+    DIM exports = []
     DIM trusted = 0
     DIM port = CELLS.CONFIG{"serve_port"}
     DIM i = 2
@@ -379,6 +394,11 @@ SUB Main()
         ELSEIF a$ = "--get" ANDALSO i + 1 < LEN(argv) THEN
             i = i + 1
             gets = APPEND(gets, argv[i])
+        ELSEIF (a$ = "--csv" ORELSE a$ = "--xlsx") ANDALSO i + 1 < LEN(argv) THEN
+            i = i + 1
+            DIM want$ = "." + MID$(a$, 2)
+            IF LCASE$(PATH.EXT$(argv[i])) <> want$ THEN Usage(a$ + " needs a file ending in " + want$)
+            exports = APPEND(exports, argv[i])
         ELSE
             Usage("unknown argument: " + a$)
         ENDIF
@@ -387,13 +407,13 @@ SUB Main()
     IF verb$ <> "run" ANDALSO verb$ <> "check" ANDALSO verb$ <> "serve" THEN Usage("unknown command: " + verb$)
     IF NOT FILE.EXISTS(path$) THEN Usage("no such file: " + path$)
     IF LCASE$(PATH.EXT$(path$)) = ".md" THEN
-        IF LEN(sets) + LEN(gets) > 0 THEN Usage("a notebook takes no --set or --get")
+        IF LEN(sets) + LEN(gets) + LEN(exports) > 0 THEN Usage("a notebook takes no --set, --get, --csv or --xlsx")
         IF verb$ = "serve" THEN ServeNotebook(path$, trusted, port)
         NotebookCommand(verb$, path$, trusted)
     ENDIF
     IF verb$ = "serve" THEN Usage("serve takes a notebook (.md); a sheet comes with #1164")
-    IF verb$ = "check" ANDALSO LEN(sets) + LEN(gets) > 0 THEN Usage("check takes no --set or --get")
-    SheetCommand(verb$, path$, trusted, sets, gets)
+    IF verb$ = "check" ANDALSO LEN(sets) + LEN(gets) + LEN(exports) > 0 THEN Usage("check takes no --set, --get, --csv or --xlsx")
+    SheetCommand(verb$, path$, trusted, sets, gets, exports)
 ENDSUB
 
 Main()

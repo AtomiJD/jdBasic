@@ -436,8 +436,24 @@ FUNC SheetXml$(s, strings, string_index, formats, fills, xfs)
     RETURN out$ + "</sheetData></worksheet>"
 ENDFUNC
 
+' A number as the shortest of 15 or 17 significant digits that reads back
+' as the same value
+FUNC NumText$(v)
+    DIM s$ = FORMAT$("{:.15g}", v)
+    IF VAL(s$) <> v THEN s$ = FORMAT$("{:.17g}", v)
+    RETURN s$
+ENDFUNC
+
 FUNC Cell$(ref$, v, style, strings, string_index)
     DIM t$ = TYPEOF(v)
+    ' {"text": s} is a text even when s starts with =
+    IF ISMAP(v) THEN
+        IF NOT MAP.EXISTS(v, "text") THEN THROW "XLSX: a map in a cell needs a text field"
+        DIM forced$ = "" + v{"text"}
+        DIM attrs$ = "<c" + Attr$("r", ref$)
+        IF style > 0 THEN attrs$ = attrs$ + Attr$("s", STR$(style))
+        RETURN attrs$ + Attr$("t", "s") + "><v>" + STR$(StringIndex(strings, string_index, forced$)) + "</v></c>"
+    ENDIF
     IF t$ = "NONE" THEN
         IF style = 0 THEN RETURN ""
         RETURN "<c" + Attr$("r", ref$) + Attr$("s", STR$(style)) + "/>"
@@ -453,7 +469,7 @@ FUNC Cell$(ref$, v, style, strings, string_index)
         IF v THEN b$ = "1"
         RETURN open$ + Attr$("t", "b") + "><v>" + b$ + "</v></c>"
     ENDIF
-    RETURN open$ + "><v>" + STR$(v) + "</v></c>"
+    RETURN open$ + "><v>" + NumText$(v) + "</v></c>"
 ENDFUNC
 
 ' ── reading ──────────────────────────────────────────────────
@@ -713,6 +729,11 @@ FUNC CellXml$(ref$, style$, value)
     DIM head$ = "<c r=" + CHR$(34) + ref$ + CHR$(34) + style$
     DIM kind$ = TYPEOF(value)
     IF kind$ = "NONE" THEN RETURN head$ + "/>"
+    IF ISMAP(value) THEN
+        IF NOT MAP.EXISTS(value, "text") THEN THROW "XLSX.SETCELL: a map needs a text field"
+        RETURN head$ + " t=" + CHR$(34) + "inlineStr" + CHR$(34) + "><is><t>" + _
+               Escape$("" + value{"text"}) + "</t></is></c>"
+    ENDIF
     IF kind$ = "BOOLEAN" THEN
         DIM b$ = "0"
         IF value THEN b$ = "1"
@@ -726,7 +747,7 @@ FUNC CellXml$(ref$, style$, value)
         RETURN head$ + " t=" + CHR$(34) + "inlineStr" + CHR$(34) + "><is><t>" + _
                Escape$(text$) + "</t></is></c>"
     ENDIF
-    RETURN head$ + "><v>" + STR$(value) + "</v></c>"
+    RETURN head$ + "><v>" + NumText$(value) + "</v></c>"
 ENDFUNC
 
 ' The sheet XML with one cell replaced, the cell created when it is absent

@@ -1,6 +1,8 @@
 ' cells_cli_test.jdb - tools/cells_cli.jdb from the outside: run with --set
 ' and --get, the input guard, check, --trust and the exit codes.
 
+IMPORT XLSX
+
 DIM passed = 0
 DIM failed = 0
 
@@ -90,6 +92,21 @@ Check(r{"code"} = 2 ANDALSO INSTR(r{"out"}, "unknown command: sum") >= 0, "an un
 
 r = Tool(tool$, ["check", budget$ + ".none"])
 Check(r{"code"} = 2 ANDALSO INSTR(r{"out"}, "no such file") >= 0, "a missing sheet is a usage error")
+
+' Values out to CSV and xlsx
+DIM out_csv$ = MKTEMP$("cxo") + ".csv"
+DIM out_xlsx$ = MKTEMP$("cxo") + ".xlsx"
+r = Tool(tool$, ["run", budget$, "--set", "B3=150", "--csv", out_csv$, "--xlsx", out_xlsx$])
+Check(r{"code"} = 0 ANDALSO INSTR(r{"out"}, "rows of values written to") >= 0, "run --csv --xlsx writes the files")
+DIM out_text$ = REPLACE$(TXTREADER$(out_csv$), CHR$(13), "")
+Check(INSTR(out_text$, ",150") >= 0, "the CSV holds the value set by --set")
+Check(INSTR(out_text$, ",1100") >= 0, "and what the formulas computed from it")
+DIM out_book = XLSX.READ(out_xlsx$)
+Check(out_book{"Sheet1"}[3][1] = 1100, "the xlsx holds the computed values")
+r = Tool(tool$, ["run", budget$, "--csv", out_csv$ + ".txt"])
+Check(r{"code"} = 2, "--csv needs a file ending in .csv")
+KILL out_csv$
+KILL out_xlsx$
 
 ' Notebooks
 FUNC Notes$(text$)

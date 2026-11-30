@@ -2,7 +2,7 @@
 ' recalculation of what depends on a change, ranges, spills, names, the
 ' four errors and the formula screen.
 
-IMPORT TESTKIT, CELLS
+IMPORT TESTKIT, CELLS, XLSX
 
 TESTKIT.SUITE("references")
 TESTKIT.EQ(CELLS.REF$("a1"), "A1", "a reference in lower case")
@@ -243,6 +243,85 @@ CATCH
     bad_range$ = ERRMSG$
 ENDTRY
 TESTKIT.ISTRUE(INSTR(bad_range$, "not a cell or range") >= 0, "a word that is no cell is refused")
+
+TESTKIT.SUITE("texts with a leading '")
+DIM sq = CELLS.NEW()
+CELLS.SET(sq, "A1", "'=1+1")
+CELLS.SET(sq, "A2", "'007")
+CELLS.SET(sq, "A3", "'TRUE")
+CELLS.SET(sq, "A4", "=LEN(A2)")
+TESTKIT.EQ(CELLS.GET(sq, "A1"), "=1+1", "'= is a text, not a formula")
+TESTKIT.EQ(CELLS.GET(sq, "A2"), "007", "'007 is the text 007")
+TESTKIT.EQ(TYPEOF(CELLS.GET(sq, "A3")), "STRING", "'TRUE is a text")
+TESTKIT.EQ(CELLS.GET(sq, "A4"), 3, "a formula reads the text without the '")
+TESTKIT.EQ(CELLS.SOURCE$(sq, "A2"), "'007", "the source keeps the '")
+
+TESTKIT.SUITE("values in and out")
+DIM ex = CELLS.NEW()
+DIM n_put = CELLS.PUT(ex, "B2", [["Item", "Qty", "Price"], ["Bolt", 40, 0.15], ["=HACK()", 12, 1 / 3], ["007", TRUE, NONE]])
+TESTKIT.EQ(n_put, 12, "PUT sets every value of the rows")
+TESTKIT.EQ(CELLS.GET(ex, "C3"), 40, "a number stays a number")
+TESTKIT.EQ(CELLS.GET(ex, "D4"), 1 / 3, "a number in full")
+TESTKIT.EQ(CELLS.GET(ex, "B4"), "=HACK()", "a text starting with = stays a text")
+TESTKIT.EQ(CELLS.STATE$(ex, "B4"), "ok", "and runs nothing")
+TESTKIT.EQ(CELLS.GET(ex, "B5"), "007", "a text that looks like a number stays a text")
+TESTKIT.ISTRUE(CELLS.GET(ex, "C5") = TRUE, "a truth value stays one")
+TESTKIT.EQ(CELLS.STATE$(ex, "D5"), "", "NONE leaves the cell empty")
+DIM n_row = CELLS.PUT(ex, "F1", [1, 2, 3])
+TESTKIT.EQ(CELLS.TEXT$(ex, "H1"), "3", "a flat array is one row")
+CELLS.SET(ex, "F2", "=SORT([3, 1, 2])")
+TESTKIT.EQ(CELLS.USED$(ex), "B1:H5", "USED$ from the first to the last row and column in use, spills included")
+DIM got = CELLS.ROWS(ex, "B3:D4")
+TESTKIT.EQ(got[0][0], "Bolt", "ROWS of a range, row by row")
+TESTKIT.EQ(got[1][2], 1 / 3, "with the values as they are")
+DIM whole = CELLS.ROWS(ex)
+TESTKIT.EQ(LEN(whole), 5, "ROWS without a range runs from A1 to the last row")
+TESTKIT.EQ(LEN(whole[0]), 8, "and to the last column")
+TESTKIT.EQ(TYPEOF(whole[0][0]), "NONE", "an empty cell is NONE")
+TESTKIT.EQ(whole[2][5], 2, "a spilled value is a value")
+CELLS.SET(ex, "E2", "=1/0")
+TESTKIT.EQ(CELLS.ROWS(ex, "E2")[0][0], "#ERR", "a cell with an error shows its error")
+CELLS.SET(ex, "E2", "")
+TESTKIT.EQ(TYPEOF(CELLS.ROWS(ex, "E2")[0][0]), "NONE", "a cleared cell is empty again")
+
+DIM xdir$ = MKTEMP$("cxc")
+MKDIR xdir$
+DIM csv_path$ = xdir$ + "/out.csv"
+DIM n_csv = CELLS.EXPORT_CSV(ex, csv_path$)
+TESTKIT.EQ(n_csv, 5, "EXPORT_CSV writes a row per row")
+DIM csv_text$ = REPLACE$(TXTREADER$(csv_path$), CHR$(13), "")
+TESTKIT.ISTRUE(INSTR(csv_text$, ",Bolt,40,0.15,") >= 0, "values as they show")
+TESTKIT.ISTRUE(INSTR(csv_text$, "'=HACK()") >= 0, "a text starting with = gets a ' so a spreadsheet program does not run it")
+TESTKIT.ISTRUE(INSTR(csv_text$, "'007") >= 0, "a text that looks like a number gets a '")
+TESTKIT.ISTRUE(INSTR(csv_text$, "0.333333333333333") >= 0, "numbers in full")
+DIM back = CELLS.NEW()
+DIM n_back = CELLS.IMPORT_CSV(back, "A1", csv_path$)
+TESTKIT.EQ(CELLS.GET(back, "B4"), "=HACK()", "IMPORT_CSV reads the ' as text")
+TESTKIT.EQ(CELLS.GET(back, "B5"), "007", "and keeps 007 a text")
+TESTKIT.EQ(CELLS.GET(back, "D4"), 1 / 3, "and the number exactly")
+TESTKIT.ISTRUE(CELLS.GET(back, "C5") = TRUE, "TRUE comes back a truth value")
+TXTWRITER xdir$ + "/plain.csv", "a;=1+2;3.5" + CHR$(10) + "x y;TRUE;" + CHR$(10)
+DIM plain = CELLS.NEW()
+DIM n_plain = CELLS.IMPORT_CSV(plain, "C3", xdir$ + "/plain.csv", ";")
+TESTKIT.EQ(CELLS.GET(plain, "D3"), "=1+2", "a CSV field starting with = is a text, never a formula")
+TESTKIT.EQ(CELLS.GET(plain, "E3"), 3.5, "fields land from the given cell on, with the delimiter given")
+TESTKIT.EQ(CELLS.GET(plain, "C4"), "x y", "a text field")
+
+DIM xlsx_path$ = xdir$ + "/out.xlsx"
+DIM n_xlsx = CELLS.EXPORT_XLSX(ex, xlsx_path$, "", "Stock")
+TESTKIT.EQ(n_xlsx, 5, "EXPORT_XLSX writes a row per row")
+DIM xbook = XLSX.READ(xlsx_path$)
+TESTKIT.EQ(xbook{"Stock"}[3][1], "=HACK()", "a text starting with = is a text in the workbook")
+TESTKIT.EQ(xbook{"Stock"}[3][3], 1 / 3, "a number in full")
+DIM xin = CELLS.NEW()
+DIM n_xin = CELLS.IMPORT_XLSX(xin, "A1", xlsx_path$)
+TESTKIT.EQ(CELLS.GET(xin, "B5"), "007", "IMPORT_XLSX keeps a text a text")
+TESTKIT.EQ(CELLS.GET(xin, "B4"), "=HACK()", "and a text starting with =")
+TESTKIT.EQ(CELLS.ROWS(xin, "B2:D3")[1][2], 0.15, "and numbers")
+KILL csv_path$
+KILL xdir$ + "/plain.csv"
+KILL xlsx_path$
+RMDIR xdir$
 
 TESTKIT.SUITE("notebooks")
 DIM fe$ = "```"
