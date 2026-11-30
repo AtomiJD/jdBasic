@@ -79,5 +79,34 @@ Check(loose{"k"} = 3, "and a loop variable the top level never DIMmed")
 rec = {"k": 9}
 Check(rec{"k"} = 9, "the global takes a new map afterwards")
 
+' 5. the copy x = APPEND(x, v) makes shares the maps and rows of the array
+' another variable still holds
+DIM ax = []
+ax = APPEND(ax, {"a": 1})
+DIM ay = ax
+ax = APPEND(ax, {"b": 2})
+FOR k = 1 TO 1
+    ay[0] = 0
+NEXT k
+Check(ax[0]{"a"} = 1, "a map the APPEND copy shares outlives the alias writing over its cell")
+DIM mx = [[1, 2]]
+DIM mz = APPEND(mx, {"b": 2})
+FOR k = 1 TO 1
+    mx = []
+NEXT k
+Check(mz[0][1] = 2, "a row the APPEND copy shares outlives its matrix")
+
+' 6. a copy that escapes into a holder that counts nothing
+DIM ex = []
+ex = APPEND(ex, {"a": 1})
+DIM ey = ex
+DIM ez = []
+PUSH ez, APPEND(ey, {"b": 2})
+FOR k = 1 TO 1
+    ex[0] = 0
+NEXT k
+Check(ez[0][0]{"a"} = 1, "an escaping copy keeps the maps it shares")
+PRINT LEN(ez)
+
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

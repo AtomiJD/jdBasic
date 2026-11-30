@@ -4187,6 +4187,56 @@ extern "C" void* jdb_rc_new(void* p, int32_t kind) {
     return p;
 }
 
+// A fresh array over another array's cells (APPEND's copy, SORT, INSERT):
+// it shares the other array's maps and rows and counts as a holder of each,
+// so the other array letting go of one, or writing over its cell, does not
+// free it under this one. A row the other array holds outside the counts
+// is entered as that array's first.
+extern "C" void* jdb_rc_new_flat(void* p) {
+    if (!p || !rc_ready()) return p;
+    bool fresh = !rc_find((uintptr_t)p) && !(((JdbArray*)p)->flags & JDB_ARR_IMPLICIT_ROW);
+    jdb_rc_new(p, JD_TAG_ARR);
+    if (!fresh) return p;
+    RcEntry* e = rc_find((uintptr_t)p);
+    JdbArray* a = (JdbArray*)p;
+    if (!e || !a->data || (!arr_tagged(a) && !arr_all_rows(a))) return p;
+    for (int64_t i = 0; i < a->length; i++) {
+        if (cell_kind(a, i) == JD_TAG_NATIVE_MAP) {
+            union { double d; int64_t i; } u; u.d = a->data[i];
+            if ((uintptr_t)u.i < 2) continue;
+            if (RcEntry* held = rc_find((uintptr_t)u.i)) rc_hold(held, e->key, e->gen);
+            continue;
+        }
+        JdbArray* row = rc_cell_row(a, i);
+        if (!row || udt_is_live(row)) continue;
+        if ((row->flags & JDB_ARR_IMPLICIT_ROW) && row->parent != a) rc_row_out(row);
+        if (RcEntry* held = rc_find((uintptr_t)row)) rc_hold(held, e->key, e->gen);
+    }
+    return p;
+}
+
+// A fresh array that escapes uncounted (into a builtin that keeps it, a
+// cell of a holder that counts nothing): it is never freed, so the maps and
+// rows it shares with another array are kept for good as well, instead of
+// going when that array lets go of them.
+extern "C" void jdb_rc_pin_cells(void* p) {
+    if (!p || !g_rc.cap || !rc_ready()) return;
+    JdbArray* a = (JdbArray*)p;
+    if (!a->data || (!arr_tagged(a) && !arr_all_rows(a))) return;
+    for (int64_t i = 0; i < a->length; i++) {
+        if (cell_kind(a, i) == JD_TAG_NATIVE_MAP) {
+            union { double d; int64_t i; } u; u.d = a->data[i];
+            if ((uintptr_t)u.i < 2) continue;
+            if (RcEntry* held = rc_find((uintptr_t)u.i)) held->pinned = 1;
+            continue;
+        }
+        JdbArray* row = rc_cell_row(a, i);
+        if (!row || udt_is_live(row)) continue;
+        if ((row->flags & JDB_ARR_IMPLICIT_ROW) && row->parent != a) rc_row_out(row);
+        if (RcEntry* held = rc_find((uintptr_t)row)) held->pinned = 1;
+    }
+}
+
 // A fresh matrix: the array and the rows it owns.
 extern "C" void* jdb_rc_new_rows(void* p) {
     if (!p || !rc_ready()) return p;
