@@ -13419,6 +13419,65 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
         // like a literal: a slot that stores it keeps it, the end of the
         // pass frees it otherwise.
         case ExprKind::BINARY: {
+            // = and <> with NONE ask whether the value is NONE: ISNONE knows
+            // every kind a value can arrive as.
+            if ((expr.op == TokenType::EQ || expr.op == TokenType::ASSIGN || expr.op == TokenType::NE) &&
+                expr.left && expr.right) {
+                auto is_none = [&](const Expr& e) {
+                    if (e.kind != ExprKind::VARIABLE) return false;
+                    std::string u = e.str_val;
+                    std::transform(u.begin(), u.end(), u.begin(), ::toupper);
+                    return (u == "NONE" || u == "NULL" || u == "NOTHING") && !lookup_var(e.str_val);
+                };
+                const Expr* other = is_none(*expr.right) ? expr.left.get()
+                                  : is_none(*expr.left) ? expr.right.get() : nullptr;
+                if (other) {
+                    bool ne = expr.op == TokenType::NE;
+                    Expr test;
+                    test.kind = ExprKind::CALL;
+                    test.func_name = "ISNONE";
+                    test.line = expr.line;
+                    test.args.emplace_back(const_cast<Expr*>(other));
+                    struct Unborrow { Expr& e; ~Unborrow() { e.args[0].release(); } } unborrow{ test };
+                    TypedValue r = codegen_expr(test);
+                    LLVMValueRef v = r.val;
+                    if (LLVMTypeOf(v) != i64_type) v = LLVMBuildZExt(builder, v, i64_type, "none_ext");
+                    if (ne) v = LLVMBuildXor(builder, v, LLVMConstInt(i64_type, 1, 0), "not_none");
+                    return { v, JD_TAG_BOOL };
+                }
+                // Two variables, one of them runtime-typed: when either holds
+                // NONE, they are equal only if both do.
+                auto runtime_var = [&](const Expr& e) {
+                    if (e.kind != ExprKind::VARIABLE) return false;
+                    VarInfo* vi = lookup_var(e.str_val);
+                    return vi && vi->tag == JD_TAG_RUNTIME;
+                };
+                if (expr.left->kind == ExprKind::VARIABLE && expr.right->kind == ExprKind::VARIABLE &&
+                    lookup_var(expr.left->str_val) && lookup_var(expr.right->str_val) &&
+                    (runtime_var(*expr.left) || runtime_var(*expr.right))) {
+                    auto none_of = [&](Expr* side) {
+                        Expr test;
+                        test.kind = ExprKind::CALL;
+                        test.func_name = "ISNONE";
+                        test.line = expr.line;
+                        test.args.emplace_back(side);
+                        struct Unborrow { Expr& e; ~Unborrow() { e.args[0].release(); } } unborrow{ test };
+                        LLVMValueRef v = codegen_expr(test).val;
+                        if (LLVMTypeOf(v) != i64_type) v = LLVMBuildZExt(builder, v, i64_type, "none_ext");
+                        return v;
+                    };
+                    LLVMValueRef ln = none_of(expr.left.get());
+                    LLVMValueRef rn = none_of(expr.right.get());
+                    TypedValue plain = codegen_binary(expr);
+                    LLVMValueRef pv = plain.val;
+                    if (LLVMTypeOf(pv) != i64_type) pv = LLVMBuildZExt(builder, pv, i64_type, "cmp_ext");
+                    LLVMValueRef any = LLVMBuildICmp(builder, LLVMIntNE,
+                        LLVMBuildOr(builder, ln, rn, "none_any"), LLVMConstInt(i64_type, 0, 0), "none_anyb");
+                    LLVMValueRef both = LLVMBuildAnd(builder, ln, rn, "none_both");
+                    if (expr.op == TokenType::NE) both = LLVMBuildXor(builder, both, LLVMConstInt(i64_type, 1, 0), "none_nboth");
+                    return { LLVMBuildSelect(builder, any, both, pv, "none_cmp"), JD_TAG_BOOL };
+                }
+            }
             TypedValue r = codegen_binary(expr);
             if (r.tag == JD_TAG_ARR && r.val && LLVMGetTypeKind(LLVMTypeOf(r.val)) == LLVMPointerTypeKind)
                 r.val = rc_born(r.val, JD_TAG_ARR, true);
@@ -15398,18 +15457,31 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
                                                 &mptr, 1, "cat_map_s");
             LLVMBuildBr(builder, bb_join);
             LLVMBasicBlockRef bb_map_end = LLVMGetInsertBlock(builder);
+            // NONE joins as Empty: the other side alone.
+            LLVMBasicBlockRef bb_none = LLVMAppendBasicBlock(current_fn, "cat.none");
+            LLVMBasicBlockRef bb_other = LLVMAppendBasicBlock(current_fn, "cat.other");
             LLVMPositionBuilderAtEnd(builder, bb_rest);
+            LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
+                LLVMConstInt(i32_type, JD_TAG_NONE, 0), "cat_isnone"), bb_none, bb_other);
+            LLVMPositionBuilderAtEnd(builder, bb_none);
+            LLVMValueRef s_none = LLVMBuildGlobalStringPtr(builder, "", "cat_none_s");
+            LLVMBuildBr(builder, bb_join);
+            LLVMBasicBlockRef bb_none_end = LLVMGetInsertBlock(builder);
+            LLVMPositionBuilderAtEnd(builder, bb_other);
             LLVMValueRef s_rest = to_string_ptr(tv);
             LLVMBuildBr(builder, bb_join);
             LLVMBasicBlockRef bb_rest_end = LLVMGetInsertBlock(builder);
             LLVMPositionBuilderAtEnd(builder, bb_join);
             LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "cat_rt_s");
-            LLVMValueRef vals[] = { s_arr, s_map, s_rest };
-            LLVMBasicBlockRef bbs[] = { bb_arr_end, bb_map_end, bb_rest_end };
-            LLVMAddIncoming(phi, vals, bbs, 3);
+            LLVMValueRef vals[] = { s_arr, s_map, s_none, s_rest };
+            LLVMBasicBlockRef bbs[] = { bb_arr_end, bb_map_end, bb_none_end, bb_rest_end };
+            LLVMAddIncoming(phi, vals, bbs, 4);
             LLVMValueRef is_vmh = LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
                 LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "cat_isvmh");
-            LLVMValueRef kept = LLVMBuildOr(builder, is_str, is_vmh, "cat_kept");
+            LLVMValueRef is_none = LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
+                LLVMConstInt(i32_type, JD_TAG_NONE, 0), "cat_isnone");
+            LLVMValueRef kept = LLVMBuildOr(builder, LLVMBuildOr(builder, is_str, is_none, "cat_k0"),
+                                            is_vmh, "cat_kept");
             runtime_drops.push_back({ phi, LLVMBuildNot(builder, kept, "cat_local"), is_vmh });
             return phi;
         };
@@ -15816,8 +15888,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
             LLVMBuildCondBr(builder, any_str, bb_join, bb_sum);
 
             LLVMPositionBuilderAtEnd(builder, bb_join);
-            LLVMValueRef ls = runtime_to_str(lhs.val, lhs.runtime_tag);
-            LLVMValueRef rs = runtime_to_str(rhs.val, rhs.runtime_tag);
+            LLVMValueRef ls = runtime_to_str(lhs.val, lhs.runtime_tag, "");
+            LLVMValueRef rs = runtime_to_str(rhs.val, rhs.runtime_tag, "");
             auto& cat = runtime_funcs["__str_concat"];
             LLVMValueRef cargs[] = { ls, rs };
             LLVMValueRef joined = LLVMBuildCall2(builder, cat.fn_type, cat.fn, cargs, 2, "dyy_cat");
@@ -20022,6 +20094,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                         LLVMValueRef ord = LLVMBuildFCmp(builder, LLVMRealORD, av.val, av.val, "isnum_ord");
                         return { LLVMBuildZExt(builder, ord, i64_type, "ext"), JD_TAG_BOOL };
                     }
+                    if (none_test && jd_is_f64_tag(av.tag) && arg.kind == ExprKind::CALL &&
+                        user_functions.count(arg.func_name) &&
+                        LLVMGetTypeKind(LLVMTypeOf(av.val)) == LLVMDoubleTypeKind) {
+                        LLVMValueRef uno = LLVMBuildFCmp(builder, LLVMRealUNO, av.val, av.val, "isnone_uno");
+                        return { LLVMBuildZExt(builder, uno, i64_type, "ext"), JD_TAG_BOOL };
+                    }
                     drop_fresh_temp(arg, av);
                     bool hit = false;
                     if (upper == "ISNUM") hit = av.tag == JD_TAG_I64 || jd_is_f64_tag(av.tag);
@@ -21936,7 +22014,7 @@ LLVMValueRef LLVMCodegen::pun_i64_to_f64(LLVMValueRef i64_val) {
 
 // A runtime-tagged value carries its type at run time, so the string case is
 // a pointer already in the bits and everything else has to be rendered.
-LLVMValueRef LLVMCodegen::runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag) {
+LLVMValueRef LLVMCodegen::runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag, const char* none_text) {
     LLVMBasicBlockRef bb_str   = LLVMAppendBasicBlock(current_fn, "rt2s.str");
     LLVMBasicBlockRef bb_none  = LLVMAppendBasicBlock(current_fn, "rt2s.none");
     LLVMBasicBlockRef bb_other = LLVMAppendBasicBlock(current_fn, "rt2s.other");
@@ -21955,7 +22033,7 @@ LLVMValueRef LLVMCodegen::runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag) {
     LLVMBuildCondBr(builder, is_none, bb_none, bb_other);
 
     LLVMPositionBuilderAtEnd(builder, bb_none);
-    LLVMValueRef as_none = LLVMBuildGlobalStringPtr(builder, "NONE", "rt2s_none");
+    LLVMValueRef as_none = LLVMBuildGlobalStringPtr(builder, none_text, "rt2s_none");
     LLVMBuildBr(builder, bb_join);
     LLVMBasicBlockRef none_end = LLVMGetInsertBlock(builder);
 

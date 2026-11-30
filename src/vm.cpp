@@ -82,6 +82,11 @@ void install_seh_translator_for_this_thread() {}
 // The text operators: + joins, text - text removes every occurrence,
 // text * n repeats, text / n and n / text slice; anything else joins.
 static Value string_binop(const Value& a, const Value& b, OpCode op) {
+    // NONE joins as Empty: the text alone.
+    if (op == OpCode::ADD && (a.type == ValueType::NONE || b.type == ValueType::NONE)) {
+        if (a.type == ValueType::NONE && b.type == ValueType::NONE) return Value::make_string("");
+        return Value::make_string(a.type == ValueType::NONE ? b.to_string() : a.to_string());
+    }
     if (op == OpCode::SUB && a.type == ValueType::STRING && b.type == ValueType::STRING)
         return Value::make_string(jdb_text::remove_all(a.as_string()->data, b.as_string()->data));
     if (op == OpCode::MUL && a.type == ValueType::STRING)
@@ -1578,6 +1583,13 @@ void VM::run() {
             }
             Value b = pop();
             Value a = pop();
+            // = and <> with NONE ask whether the value is NONE, also of an
+            // array, so they do not go cell by cell.
+            if ((op == OpCode::CMP_EQ || op == OpCode::CMP_NE) &&
+                (a.type == ValueType::NONE || b.type == ValueType::NONE)) {
+                push(compare(a, b, op));
+                break;
+            }
             // An array on either side compares cell by cell, under the same
             // shape rule as the arithmetic.
             push(array_pair(a, b, [&](const Value& x, const Value& y) { return compare(x, y, op); }));
@@ -2947,6 +2959,12 @@ void VM::run() {
                     case OpCode::LOAD_VAR_CMP_EQ_CONST: cmp_op = OpCode::CMP_EQ; break;
                     default: cmp_op = OpCode::CMP_NE; break;
                 }
+                if ((cmp_op == OpCode::CMP_EQ || cmp_op == OpCode::CMP_NE) &&
+                    (a.type == ValueType::NONE || c.type == ValueType::NONE)) {
+                    Value r = compare(a, c, cmp_op);
+                    stack[sp++] = r;
+                    break;
+                }
                 // Element-wise comparison, RECURSIVE so 2-D matrices keep
                 // their shape - matches the unfused CMP_EQ handler.
                 std::function<Value(const Value&, const Value&)> rec =
@@ -3204,6 +3222,12 @@ static Value array_pair(const Value& a, const Value& b,
 // ── Comparison helper ────────────────────────────────────────
 
 Value VM::compare(const Value& a, const Value& b, OpCode op) {
+    // NONE equals only NONE; ordering takes it as 0 below.
+    if ((op == OpCode::CMP_EQ || op == OpCode::CMP_NE) &&
+        (a.type == ValueType::NONE || b.type == ValueType::NONE)) {
+        bool eq = a.type == ValueType::NONE && b.type == ValueType::NONE;
+        return Value::make_bool(op == OpCode::CMP_EQ ? eq : !eq);
+    }
     // String comparison
     if (a.type == ValueType::STRING && b.type == ValueType::STRING) {
         const std::string& sa = a.as_string()->data;

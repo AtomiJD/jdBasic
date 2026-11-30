@@ -907,7 +907,7 @@ private:
 
     // Turn a runtime-tagged value into a string pointer, so a slot declared
     // AS STRING keeps its type instead of being retagged by the assignment.
-    LLVMValueRef runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag);
+    LLVMValueRef runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag, const char* none_text = "NONE");
 
     // Emit object file and link
     bool emit_object_file(const std::string& obj_path);

@@ -213,6 +213,7 @@ PRINT MultiLine$
 * `INTEGER` vs `INTEGER` → integer comparison
 * `DOUBLE` vs `DOUBLE` → double comparison
 * Mixed → promote to **DOUBLE** for comparison
+* **NONE** equals only NONE: `x = NONE` is `TRUE` exactly when `x` is `NONE`, and `x <> NONE` is its negation, so `0 = NONE`, `"" = NONE` and `"x" = NONE` are `FALSE` and `m{"k"} = NONE` tests whether the key is missing, also for a key that holds `0` or `""`. In arithmetic, joining and ordering `NONE` counts as VB6's Empty: `NONE + 1` is `1`, `"a" + NONE` is `"a"`, and `NONE < 1` orders it as `0`. A variable declared without a value starts as `0`, not `NONE`. Interpreter and `-c` alike.
 
 ### `TYPEOF`
 
@@ -359,10 +360,8 @@ PRINT m{"x"} ?? m{"y"} ?? "last" ' last - chains right to left
 
 `??` asks whether the left side is **absent**, not whether it is false.
 That is the difference from `ORELSE`, which would have replaced all
-three of the middle cases. It matters because `x = NONE` is a trap in
-jdBasic: that comparison reads true for values that are not NONE at all,
-so the correct long form is `TYPEOF(x) = "NONE"`. `??` makes the right
-thing shorter than the wrong one.
+three of the middle cases. The long form of the test is `x = NONE`, which
+is true exactly when `x` is NONE; `??` makes it shorter.
 
 The right side is only evaluated when it is needed.
 
@@ -927,8 +926,8 @@ Shout("leise")
 ```
 
 `RETURN` leaves a `FUNC` with a value. A `FUNC` that reaches `ENDFUNC` without
-one answers `NONE`, which `TYPEOF` reports as `"NONE"` - worth testing for,
-because `= NONE` is true for any value (see the note under *Comparisons*).
+one answers `NONE`, which `TYPEOF` reports as `"NONE"` and `= NONE` tests
+(see the note under *Comparisons*).
 
 `EXITSUB` leaves a `SUB` early, `EXITFUNC` a `FUNC`; neither carries a value.
 The two are the same statement, so either one works in either kind.

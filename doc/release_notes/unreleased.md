@@ -123,6 +123,15 @@ Range: `v1.3.0..HEAD`.
 
 ## Changed
 
+- **`= NONE` asks whether a value is NONE** (#1270): `0 = NONE`,
+  `"" = NONE` and `"x" = NONE` are FALSE, so `m{"k"} = NONE` tests a
+  missing key also when the key holds 0 or a text; `<> NONE` is the
+  opposite. Joined to a text NONE is empty (`"a" + NONE` is `"a"`, it was
+  `"aNONE"`); arithmetic and ordering still take it as 0. Interpreter and
+  `-c`. A program that used `= NONE` to catch 0 or `""` needs `= 0` or
+  `= ""`; none in the repository did.
+- **`AS VARIANT`** (#1262): the type a declaration without `AS` has, now
+  with a name, for DIM, parameters and FUNC answers.
 - **A FUNC from `EXECUTE`, `EVAL`, the REPL or `jdb_eval` sees the
   globals the VM holds** (#1226): it reads and assigns a global an earlier
   chunk created, as a function in a single file does; a global created

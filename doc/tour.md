@@ -378,7 +378,7 @@ The compiled program needs `jdbrt.dll` beside it; `-c` copies it there.
 |---|---|
 | Positions and indexes count from 0 | `MID$`, `INSTR`, `arr[0]`; `INSTR` answers `-1` when absent |
 | `IOTA` counts from 1 | `IOTA(5)` is `[1, 2, 3, 4, 5]`; `IOTA(5, 0)` starts at 0 |
-| `x = NONE` is true for `0` and `""` | test absence with `TYPEOF(x) = "NONE"` or use `??` |
+| `x = NONE` is true only for NONE | a key holding `0` or `""` is there; `??` is the short form |
 | Builtin names are reserved | no variable or function called `COUNT`, `LINE`, `STEP`, `LEN`, ... |
 | No `\n` in strings | `CHR$(10)`, or `VBNEWLINE` for `CR LF` |
 

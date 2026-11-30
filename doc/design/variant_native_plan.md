@@ -58,6 +58,24 @@ interpreter's compiler and VM 6,100.
 
 `AS DYNAMIC` keeps its meaning, an array of VARIANT cells.
 
+## NONE
+
+Today `0 = NONE`, `"" = NONE` and even `"x" = NONE` are TRUE, so testing a
+missing map key with `m{"k"} = NONE` is wrong for a key that holds 0 or a
+text; the repository avoids the comparison (3 uses against 361 of `ISNONE`
+and `TYPEOF(...) = "NONE"`).
+
+8. **Equality with NONE is identity.** `x = NONE` is TRUE exactly when `x`
+   is NONE; `x <> NONE` is its negation. `0 = NONE`, `"" = NONE` and
+   `"x" = NONE` are FALSE.
+9. **Arithmetic and joining stay as VB6 treats Empty.** `NONE + 1` is 1,
+   `"a" + NONE` is `"a"`, `NONE < 1` orders NONE as 0.
+10. **A declaration without a value still starts as 0.** `DIM v` and
+    `DIM v AS VARIANT` start as 0, not NONE, so `DIM count` followed by
+    `IF count = 0` keeps working under rule 8.
+11. **Both backends alike.** Compiled, NONE is the VM's NONE, carried by a
+    VARIANT; a missing map key reads NONE; PRINT shows NONE.
+
 ## Stages
 
 Each stage is measured and can be reverted on its own. Every stage ends
@@ -74,6 +92,7 @@ leak check.
    raises a catchable error. Counted over the repository: how many places
    warn.
 3. **FOR counters** typed by decision 5.
+   **NONE** (#1270): equality is identity, decisions 8 to 11, both backends.
 4. **Prototype and measurement** of decision 6 for arrays and maps behind a
    switch: the leak patterns, the four gate suites under poison and three
    benchmarks (a numeric loop, a loop over maps, the compiled HTTP server)
