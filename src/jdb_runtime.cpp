@@ -3766,6 +3766,14 @@ static bool g_rc_rule = false;
 static uint64_t g_rc_rule_pins = 0;
 extern "C" void jdb_rc_set_rule(void) { g_rc_rule = true; }
 
+// JDB_RC_TRACE=1: every change of a count, with the container and the count
+// after it, on stderr.
+static int g_rc_trace = -1;
+static void rc_trace(const char* what, uintptr_t k, int rc) {
+    if (g_rc_trace < 0) g_rc_trace = std::getenv("JDB_RC_TRACE") != nullptr;
+    if (g_rc_trace) fprintf(stderr, "RC %-8s %p %d\n", what, (void*)k, rc);
+}
+
 static void rc_keep(RcEntry* e) {
     if (!g_rc_rule) { e->pinned = 1; return; }
     e->rc++;
@@ -3919,6 +3927,7 @@ static void rc_release_child(uintptr_t holder, uint64_t holder_gen, double bits)
     union { double d; int64_t i; } u; u.d = bits;
     RcEntry* c = rc_find((uintptr_t)u.i);
     if (!c || !rc_let_go(c, holder, holder_gen)) return;
+    rc_trace("cellgo", c->key, c->rc - 1);
     if (--c->rc > 0 || c->pinned) return;
     if (!rc_guest_may_free(c->gen)) {
         g_rc.zombies.push_back({ c->key, c->gen });
@@ -3933,6 +3942,7 @@ static void rc_release_child(uintptr_t holder, uint64_t holder_gen, double bits)
 }
 
 static void rc_free_container(uintptr_t k, uint8_t kind, bool owns_cells, uint64_t gen) {
+    rc_trace("free", k, 0);
     if (!g_iif_built.empty()) g_iif_built.erase((const void*)k);
     if ((const void*)k == g_iif_answer) g_iif_answer = nullptr;
     if (kind == JD_TAG_ARR) {
@@ -4101,6 +4111,7 @@ static void rc_hold(RcEntry* c, uintptr_t holder, uint64_t holder_gen) {
     c->rc++;
     if (g_rc_rule) {
         ((JdbArray*)holder)->flags |= JDB_ARR_OWNS_CHILDREN;
+        rc_trace("hold", c->key, c->rc);
         return;
     }
     if (c->owner) {
@@ -4161,8 +4172,9 @@ static void rc_register_children(uintptr_t parent_key, uint64_t parent_gen) {
             }
             continue;
         }
-        if (!(row->flags & (1 | 8))) {
-            // A row of numbers belongs to this matrix without an entry.
+        if (!g_rc_rule && !(row->flags & (1 | 8))) {
+            // A row of numbers belongs to this matrix without an entry; under
+            // the rule every row is counted like any other cell.
             row->flags |= JDB_ARR_IMPLICIT_ROW | JDB_ARR_ROW_SEEN;
             row->parent = a;
             a->parent = a;
@@ -4283,9 +4295,10 @@ extern "C" void jdb_rc_adopt(int64_t parent_bits, int64_t child_bits) {
     RcEntry* p = rc_find((uintptr_t)parent_bits);
     if (g_rc_rule) {
         if (p == c) return;
-        if (!p) { rc_keep(c); return; }
+        if (!p) { rc_keep(c); rc_trace("keep", c->key, c->rc); return; }
         c->rc++;
         if (p->kind == JD_TAG_ARR) ((JdbArray*)p->key)->flags |= JDB_ARR_OWNS_CHILDREN;
+        rc_trace("adopt", c->key, c->rc);
         return;
     }
     if (!p || p == c || c->pinned) {
@@ -4440,13 +4453,14 @@ extern "C" void jdb_rc_pin(int64_t bits) {
 
 extern "C" void jdb_rc_retain(int64_t bits) {
     if (!g_rc.cap || !rc_ready()) return;
-    if (RcEntry* e = rc_find((uintptr_t)bits)) e->rc++;
+    if (RcEntry* e = rc_find((uintptr_t)bits)) { e->rc++; rc_trace("retain", e->key, e->rc); }
 }
 
 extern "C" void jdb_rc_release(int64_t bits, int32_t global) {
     if (!g_rc.cap || !rc_ready()) return;
     RcEntry* e = rc_find((uintptr_t)bits);
     if (!e || e->rc <= 0) return;
+    rc_trace("release", e->key, e->rc - 1);
     if (--e->rc == 0 && !e->pinned)
         (global ? g_rc.zombies : g_rc.pool).push_back({ e->key, e->gen });
 }
