@@ -12009,8 +12009,7 @@ void LLVMCodegen::rc_slot_store(LLVMValueRef slot, LLVMValueRef val, int old_tag
     LLVMValueRef gflag = LLVMConstInt(i32_type, global ? 1 : 0, 0);
     bool turns = !rc_tag(old_tag) && rc_tag(new_tag);
     auto fit = rc_count_flags.find(slot);
-    // Under the rule every slot counts what it holds.
-    if (rc_rule || (!turns && fit == rc_count_flags.end())) {
+    if (!turns && fit == rc_count_flags.end()) {
         auto& fn = runtime_funcs["__rc_assign"];
         LLVMValueRef a[] = { old_bits, rc_bits(val), gflag };
         LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 3, "");
@@ -12055,11 +12054,6 @@ void LLVMCodegen::rc_release_locals(size_t first_scope) {
     for (LLVMValueRef slot : orphan_loop_slots) {
         auto fit = rc_count_flags.find(slot);
         if (fit == rc_count_flags.end()) continue;
-        if (rc_rule) {
-            LLVMValueRef a[] = { LLVMBuildLoad2(builder, i64_type, slot, "rc_oloc"), LLVMConstInt(i32_type, 0, 0) };
-            LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 2, "");
-            continue;
-        }
         LLVMTypeRef i8t = LLVMInt8TypeInContext(ctx);
         LLVMValueRef counted = LLVMBuildICmp(builder, LLVMIntNE,
             LLVMBuildLoad2(builder, i8t, fit->second, "rc_ocnt"), LLVMConstInt(i8t, 0, 0), "rc_ocounted");
@@ -12079,7 +12073,7 @@ void LLVMCodegen::rc_release_locals(size_t first_scope) {
             LLVMValueRef a[] = { LLVMBuildLoad2(builder, i64_type, vi.alloca_val, "rc_loc"),
                                  LLVMConstInt(i32_type, param ? 1 : 0, 0) };
             auto fit = rc_count_flags.find(vi.alloca_val);
-            if (rc_rule || fit == rc_count_flags.end()) {
+            if (fit == rc_count_flags.end()) {
                 LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 2, "");
                 continue;
             }
