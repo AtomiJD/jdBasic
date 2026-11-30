@@ -2444,7 +2444,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 
 ### Array & Matrix Functions
 
-* **`APPEND(array, value)`**: Appends a scalar value or all elements of another array to a given array, returning a new flat 1D array. An instance of a user TYPE is one value: it becomes one cell, `TYPEOF` of that cell is `"OBJECT"`, and the cell read into a variable of the TYPE gives the instance's fields. A closure, the value of a `LAMBDA USE(...)`, given as `value` is one value too: it becomes one cell, and the cell read into a variable can be called. Two arrays of closures concatenate their cells. Both backends answer alike.
+* **`APPEND(array, value)`**: Appends a scalar value or all elements of another array to a given array, returning a new flat 1D array. An instance of a user TYPE is one value: it becomes one cell, `TYPEOF` of that cell is `"OBJECT"`, and the cell read into a variable of the TYPE gives the instance's fields. A lambda given as `value` is one value too, also a closure, the value of a `LAMBDA USE(...)`: it becomes one cell, whatever the other cells hold, texts included, and the cell read into a variable can be called. Two arrays of closures concatenate their cells. Both backends answer alike.
 * **`DIFF(array1, array2) -> array`**: Set difference: the elements of `array1` that do not occur in `array2`, in `array1`'s order and with its repeats kept. Elements compare by their string form, so `2` and `"2"` match. `DIFF([1,2,2,3], [2])` is `[1, 3]`. It is not a successive difference (NumPy's `diff`).
 * **`IOTA(N, [B=1], [S=1]) -> vector`**: Generates a vector of N numbers starting from B with step S. B,S defaults to 1 if not provided.
 * **`SUM(array, [axis])`**, **`PRODUCT(array, [axis])`**, **`MIN(array, [axis])`**, **`MAX(array, [axis])`**, **`MEAN(array, [axis])`**, **`MEDIAN(array, [axis])`**, **`VARIANCE(array, [axis])`**, **`STDEV(array, [axis])`**, **`ANY(array, [axis])`**, **`ALL(array, [axis])`**: The reductions. Functions that reduce an array to a single value (`SUM(my_array)`, every cell of every depth) or along one axis (`SUM(my_array, axis)`): the answer is the array with that axis taken out. For a matrix axis 0 reduces down the rows (one value per column) and axis 1 across each row; for a 3-D array `[B][M][K]` axis 0 answers `[M][K]`, axis 2 answers `[B][M]`. An axis the array does not have is an error.
@@ -2529,7 +2529,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 
 * **`INDEXOF(array, value) -> number`**: Same as `FIND_IN_ARRAY`: returns the first 0-based index of a value, or -1 if not found.
 * **`COUNT(array, [value]) -> number`**: Counts occurrences of `value` in `array`. Without the second argument, returns the total length.
-* **`POP(array) -> value`** / **`PUSH(array, value)`**: Stack-like operations on an array.
+* **`POP(array) -> value`** / **`PUSH(array, value)`**: Stack-like operations on an array. A lambda pushed onto an array is one cell, also onto an array that holds texts, and the cell read into a variable can be called.
 * **`HISTOGRAM(array, [bins]) -> array`**: Counts the values in `bins` equal-width bins (default 10) from the smallest to the largest value; the largest value lands in the last bin. Returns the counts only.
 * **`HISTEDGES(array, [bins]) -> array`**: The `bins + 1` edges those counts fall between. `HISTOGRAM([1,2,2,3,3,3,4], 4)` is `[1, 2, 3, 1]` and `HISTEDGES` of the same call is `[1, 1.75, 2.5, 3.25, 4]`.
 

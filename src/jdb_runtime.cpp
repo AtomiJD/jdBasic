@@ -2098,7 +2098,7 @@ JdbArray* jdb_array_append_arr(JdbArray* a, JdbArray* b) {
         double d;
         int64_t bits = (int64_t)(intptr_t)b;
         memcpy(&d, &bits, sizeof d);
-        return jdb_array_append(a, d);
+        return jdb_array_append_tagged(a, d, JD_TAG_FUNCREF);
     }
     return jdb_guard([&]() -> JdbArray* {
         int64_t alen = a ? a->length : 0;

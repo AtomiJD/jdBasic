@@ -1922,6 +1922,117 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         }
         return found == 1 ? method : nullptr;
     };
+    // An array that APPEND or PUSH may hand a lambda reads per cell: a lambda
+    // written in place, a name declared AS DYNAMIC or fed a lambda, the answer
+    // of a FUNC returning one of these, or a parameter without AS that a body
+    // puts into a global. Names are told apart by the body they belong to.
+    {
+        std::unordered_set<std::string> locals, params, callable, callable_funcs, holders;
+        auto key = [&](const std::string& body, const std::string& n) {
+            std::string k = body + "/" + n;
+            return locals.count(k) ? k : n;
+        };
+        std::function<bool(const Expr&, const std::string&)> may_be_lambda =
+            [&](const Expr& e, const std::string& body) -> bool {
+            if (e.kind == ExprKind::LAMBDA_EXPR) return true;
+            // A cell or field of a container that was given a lambda.
+            if (e.kind == ExprKind::INDEX && e.left && e.left->kind == ExprKind::VARIABLE)
+                return holders.count(key(body, e.left->str_val)) > 0;
+            if (e.kind == ExprKind::VARIABLE) return callable.count(key(body, e.str_val)) > 0;
+            return e.kind == ExprKind::CALL && callable_funcs.count(e.func_name) > 0;
+        };
+        std::function<void(const Stmt&, const std::string&,
+                           const std::function<void(const Stmt&, const std::string&)>&)> each =
+            [&](const Stmt& s, const std::string& outer,
+                const std::function<void(const Stmt&, const std::string&)>& visit) {
+            const std::string body = (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB)
+                                         ? s.func_name : outer;
+            visit(s, body);
+            for (auto& b : s.body) if (b) each(*b, body, visit);
+            for (auto& br : s.branches) for (auto& b : br.body) if (b) each(*b, body, visit);
+            for (auto& c : s.catch_body()) if (c) each(*c, body, visit);
+            for (auto& f : s.finally_body()) if (f) each(*f, body, visit);
+        };
+        auto every = [&](const std::function<void(const Stmt&, const std::string&)>& visit) {
+            for (auto& st : program) if (st) each(*st, "", visit);
+        };
+        every([&](const Stmt& s, const std::string& body) {
+            if (body.empty()) return;
+            if (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB)
+                for (auto& p : s.params()) {
+                    locals.insert(body + "/" + p.name);
+                    if ((p.type == VarType::NONE || p.type == VarType::ANY) &&
+                        !p.name.empty() && p.name.back() != '$')
+                        params.insert(body + "/" + p.name);
+                }
+            if (s.kind == StmtKind::DIM && !s.var_name.empty())
+                locals.insert(body + "/" + s.var_name);
+        });
+        auto given = [&](const Expr& e, const std::string& body) {
+            for (auto& a2 : e.args) if (a2 && may_be_lambda(*a2, body)) return true;
+            return false;
+        };
+        for (size_t before = SIZE_MAX;
+             before != callable.size() + callable_funcs.size() + holders.size(); ) {
+            before = callable.size() + callable_funcs.size() + holders.size();
+            every([&](const Stmt& s, const std::string& body) {
+                if (s.kind == StmtKind::INDEX_ASSIGN && !s.var_name.empty() && s.expr &&
+                    may_be_lambda(*s.expr, body))
+                    holders.insert(key(body, s.var_name));
+                if (s.expr && s.expr->kind == ExprKind::CALL && s.expr->args.size() == 2 &&
+                    s.expr->args[0] && s.expr->args[0]->kind == ExprKind::VARIABLE) {
+                    std::string u = s.expr->func_name;
+                    std::transform(u.begin(), u.end(), u.begin(), ::toupper);
+                    if (u == "PUSH" && s.expr->args[1] && may_be_lambda(*s.expr->args[1], body))
+                        holders.insert(key(body, s.expr->args[0]->str_val));
+                    if (u == "APPEND" && !s.var_name.empty() && s.expr->args[1] &&
+                        may_be_lambda(*s.expr->args[1], body))
+                        holders.insert(key(body, s.var_name));
+                }
+                if ((s.kind == StmtKind::LET || s.kind == StmtKind::ASSIGN ||
+                     s.kind == StmtKind::DIM) && !s.var_name.empty() && s.expr &&
+                    s.index_chain.empty()) {
+                    if ((s.kind == StmtKind::DIM && s.var_type == VarType::ANY) ||
+                        may_be_lambda(*s.expr, body))
+                        callable.insert(key(body, s.var_name));
+                    if ((s.expr->kind == ExprKind::ARRAY_LITERAL ||
+                         s.expr->kind == ExprKind::MAP_LITERAL) && given(*s.expr, body))
+                        holders.insert(key(body, s.var_name));
+                }
+                if (s.kind == StmtKind::FOR_EACH && s.expr &&
+                    s.expr->kind == ExprKind::VARIABLE &&
+                    holders.count(key(body, s.expr->str_val)))
+                    callable.insert(key(body, s.var_name));
+                if (s.kind == StmtKind::RETURN && s.expr && !body.empty() &&
+                    may_be_lambda(*s.expr, body))
+                    callable_funcs.insert(body);
+            });
+        }
+        std::function<void(const Expr*, const std::string&, const std::string&)> added =
+            [&](const Expr* e, const std::string& result, const std::string& body) {
+            if (!e) return;
+            if (e->kind == ExprKind::CALL && e->args.size() == 2 && e->args[0] && e->args[1]) {
+                std::string u = e->func_name;
+                std::transform(u.begin(), u.end(), u.begin(), ::toupper);
+                std::string target;
+                if (u == "APPEND") target = result;
+                else if (u == "PUSH" && e->args[0]->kind == ExprKind::VARIABLE)
+                    target = e->args[0]->str_val;
+                const Expr& v = *e->args[1];
+                if (!target.empty() &&
+                    (may_be_lambda(v, body) ||
+                     (v.kind == ExprKind::VARIABLE && params.count(body + "/" + v.str_val) &&
+                      !locals.count(body + "/" + target))))
+                    number_cell_vars.insert(target);
+            }
+            for (auto& a2 : e->args) added(a2.get(), "", body);
+            added(e->left.get(), "", body);
+            added(e->right.get(), "", body);
+        };
+        every([&](const Stmt& s, const std::string& body) {
+            added(s.expr.get(), s.var_name, body);
+        });
+    }
     // A name one cell of which is handed a value that may not be a text, in
     // the main program or in a FUNC, SUB or method, reads per cell even when
     // the rest of its cells are texts. An argument handed to a parameter
@@ -6967,6 +7078,68 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                 for (auto& kv : scopes[0].vars)
                     if (kv.second.tag == JD_TAG_RUNTIME) ++after;
             if (after == before) break;
+        }
+        // `DIM x AS DYNAMIC` types a global as an array. One that a FUNC or
+        // SUB reads, and that is assigned something else than an array, holds
+        // whatever kind was stored, so it carries a tag.
+        {
+            std::unordered_set<std::string> open_dims, read_in_body, other_values;
+            for (auto& st : program)
+                if (st && st->kind == StmtKind::DIM && st->var_type == VarType::ANY && st->expr &&
+                    st->expr->kind == ExprKind::ARRAY_LITERAL && st->expr->args.empty())
+                    open_dims.insert(st->var_name);
+            std::unordered_set<std::string> locals;
+            bool in_body = false;
+            std::function<void(const Expr*)> reads = [&](const Expr* e) {
+                if (!e) return;
+                if (in_body && e->kind == ExprKind::VARIABLE && !locals.count(e->str_val))
+                    read_in_body.insert(e->str_val);
+                for (auto& a : e->args) reads(a.get());
+                reads(e->left.get());
+                reads(e->right.get());
+            };
+            std::function<void(const Stmt&)> collect_locals = [&](const Stmt& s) {
+                if (s.kind == StmtKind::DIM) locals.insert(s.var_name);
+                for (auto& b : s.body) if (b) collect_locals(*b);
+                for (auto& br : s.branches) for (auto& b : br.body) if (b) collect_locals(*b);
+                for (auto& b : s.catch_body()) if (b) collect_locals(*b);
+                for (auto& b : s.finally_body()) if (b) collect_locals(*b);
+            };
+            std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
+                bool body = s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB;
+                if (body) {
+                    locals.clear();
+                    for (auto& p : s.params()) locals.insert(p.name);
+                    collect_locals(s);
+                    in_body = true;
+                }
+                if ((s.kind == StmtKind::LET || s.kind == StmtKind::ASSIGN) && s.expr &&
+                    !locals.count(s.var_name) && s.expr->kind != ExprKind::ARRAY_LITERAL &&
+                    !(s.expr->kind == ExprKind::CALL &&
+                      builtin_is(s.expr->func_name, BuiltinRet::Arr)))
+                    other_values.insert(s.var_name);
+                reads(s.expr.get());
+                reads(s.loop_cond.get());
+                reads(s.end_expr.get());
+                reads(s.step_expr.get());
+                for (auto& pe : s.print_exprs) reads(pe.get());
+                for (auto& ie : s.index_chain) reads(ie.get());
+                for (auto& br : s.branches) reads(br.condition.get());
+                for (auto& b : s.body) if (b) walk(*b);
+                for (auto& br : s.branches) for (auto& b : br.body) if (b) walk(*b);
+                for (auto& b : s.catch_body()) if (b) walk(*b);
+                for (auto& b : s.finally_body()) if (b) walk(*b);
+                if (body) { in_body = false; locals.clear(); }
+            };
+            for (auto& st : program) if (st) walk(*st);
+            for (auto& n : open_dims) {
+                if (!read_in_body.count(n) || !other_values.count(n) || scopes.empty()) continue;
+                auto it = scopes[0].vars.find(n);
+                if (it != scopes[0].vars.end() && it->second.tag == JD_TAG_ARR) {
+                    it->second.tag = JD_TAG_RUNTIME;
+                    tagged_dynamic_dims.insert(n);
+                }
+            }
         }
         // A FUNC compiled next reads a runtime-typed global through its tag
         // slot, so every such global has one before the bodies are emitted.
@@ -18203,6 +18376,15 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             LLVMAddIncoming(phi, vals, bbs, 2);
             return appended_array(phi);
         }
+        if (a.tag == JD_TAG_ARR && b.tag == JD_TAG_FUNCREF) {
+            // A function pointer is told from a text or an array only by
+            // its cell tag, as PUSH and the array literal store it.
+            LLVMValueRef bits = LLVMBuildPtrToInt(builder, b.val, i64_type, "app_f2i");
+            auto& fn = runtime_funcs["__arr_append_tagged"];
+            LLVMValueRef args[] = { a.val, pun_i64_to_f64(bits),
+                                    LLVMConstInt(i32_type, JD_TAG_FUNCREF, 0) };
+            return appended_array(LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "appfn"));
+        }
         if (a.tag == JD_TAG_ARR && b.tag == JD_TAG_STR) {
             // The cell carries its own tag, so a name list that started
             // out per-cell tagged keeps reading the new cell as a string.
@@ -19308,7 +19490,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         }
         // Every caller frees a LAMBDA written here once its call returns.
         if (e.kind == ExprKind::LAMBDA_EXPR) m_freed_lambda = &e;
-        return codegen_expr(e);
+        TypedValue v = codegen_expr(e);
+        // A tagged DYNAMIC global in this place holds a function reference.
+        if (e.kind == ExprKind::VARIABLE && v.tag == JD_TAG_RUNTIME &&
+            tagged_dynamic_dims.count(e.str_val))
+            return { LLVMBuildIntToPtr(builder, v.val, i8_ptr_type, "dyn_fn"), JD_TAG_FUNCREF };
+        return v;
     };
 
     // A funcref maps each element to a string when it's a $-suffixed

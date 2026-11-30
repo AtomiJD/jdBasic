@@ -345,6 +345,8 @@ private:
     // Vars one cell of which is written with a value that may not be a text
     // (`a[2] = 5`). A string array among them reads per cell.
     std::unordered_set<std::string> number_cell_vars;
+    // `DIM x AS DYNAMIC` globals that were given a tag slot up front.
+    std::unordered_set<std::string> tagged_dynamic_dims;
     bool text_cells_only(const std::string& name) const {
         return string_array_vars.count(name) > 0 && number_cell_vars.count(name) == 0;
     }

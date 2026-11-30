@@ -1,0 +1,496 @@
+' A lambda put with APPEND or PUSH into an array that holds a text is one
+' cell, and that cell read into a variable can be called. Ticket 1237.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckLen(list AS ARRAY, want AS INTEGER, label$)
+    Check(LEN(list) = want, label$ + ": LEN should be " + STR$(want) + ", is " + STR$(LEN(list)))
+ENDSUB
+
+SUB CheckText(list AS ARRAY, idx AS INTEGER, want$, label$)
+    IF idx >= LEN(list) THEN
+        Check(FALSE, label$ + ": there is no such cell")
+        RETURN
+    ENDIF
+    TRY
+        DIM cell AS DYNAMIC
+        cell = list[idx]
+        Check(("" + cell) = want$, label$ + ": the text should still read as " + want$)
+    CATCH
+        Check(FALSE, label$ + ": raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB CheckCall(list AS ARRAY, idx AS INTEGER, arg AS INTEGER, want AS INTEGER, label$)
+    IF idx >= LEN(list) THEN
+        Check(FALSE, label$ + ": there is no such cell")
+        RETURN
+    ENDIF
+    TRY
+        DIM g = list[idx]
+        DIM got AS DYNAMIC
+        got = g(arg)
+        Check(("" + got) = ("" + want), label$ + ": should answer " + STR$(want))
+    CATCH
+        Check(FALSE, label$ + ": the cell should be callable, raised " + ERRMSG$)
+    ENDTRY
+ENDSUB
+
+FUNC Maker(n AS INTEGER)
+    RETURN LAMBDA USE(n) v -> v * 10 + n
+ENDFUNC
+
+FUNC Dbl(v AS INTEGER) AS INTEGER
+    RETURN v * 2
+ENDFUNC
+
+FUNC Word$(n AS INTEGER)
+    RETURN "word" + STR$(n)
+ENDFUNC
+
+DIM add7 AS DYNAMIC
+add7 = LAMBDA v -> v + 7
+DIM k AS INTEGER = 100
+DIM add_k AS DYNAMIC
+add_k = LAMBDA USE(k) v -> v + k
+
+' ---- literal of texts, each form of the lambda ---------------------------
+DIM lit AS ARRAY = ["name"]
+lit = APPEND(lit, add7)
+CheckLen(lit, 2, "APPEND of a lambda variable to a literal of texts adds exactly one cell")
+CheckText(lit, 0, "name", "literal of texts, text before the lambda")
+DIM g_lit = lit[1]
+TRY
+    Check(g_lit(1) = 8, "main program: the cell appended to a literal of texts answers what the lambda answers")
+    PRINT lit[0]; " "; g_lit(1)
+CATCH
+    Check(FALSE, "main program: the cell appended to a literal of texts should be callable, raised " + ERRMSG$)
+ENDTRY
+CheckCall(lit, 1, 1, 8, "lambda variable appended to a literal of texts")
+
+DIM place AS ARRAY = ["name"]
+place = APPEND(place, LAMBDA v -> v * 3)
+CheckLen(place, 2, "APPEND of a lambda written in place adds exactly one cell")
+CheckText(place, 0, "name", "lambda in place, text before it")
+CheckCall(place, 1, 4, 12, "lambda written in place, appended after a text")
+
+DIM cap_var AS ARRAY = ["name"]
+cap_var = APPEND(cap_var, add_k)
+CheckLen(cap_var, 2, "APPEND of a USE lambda variable adds exactly one cell")
+CheckText(cap_var, 0, "name", "USE lambda variable, text before it")
+CheckCall(cap_var, 1, 5, 105, "USE lambda in a variable, appended after a text")
+
+DIM cap_place AS ARRAY = ["name"]
+cap_place = APPEND(cap_place, LAMBDA USE(k) v -> v + k)
+CheckLen(cap_place, 2, "APPEND of a USE lambda in place adds exactly one cell")
+CheckText(cap_place, 0, "name", "USE lambda in place, text before it")
+CheckCall(cap_place, 1, 6, 106, "USE lambda written in place, appended after a text")
+
+DIM made AS ARRAY = ["name"]
+made = APPEND(made, Maker(5))
+CheckLen(made, 2, "APPEND of a FUNC's lambda adds exactly one cell")
+CheckText(made, 0, "name", "FUNC result, text before it")
+CheckCall(made, 1, 3, 35, "lambda answered by a FUNC, appended after a text")
+
+DIM paren AS ARRAY = ["name"]
+paren = APPEND(paren, (add7))
+CheckLen(paren, 2, "APPEND of a parenthesised lambda adds exactly one cell")
+CheckCall(paren, 1, 2, 9, "lambda given as an expression, appended after a text")
+
+' ---- [] that got a text by APPEND ----------------------------------------
+DIM grown AS ARRAY = []
+grown = APPEND(grown, "name")
+CheckLen(grown, 1, "[] after one APPEND of a text")
+grown = APPEND(grown, add7)
+CheckLen(grown, 2, "APPEND of a lambda to [] that got a text adds exactly one cell")
+CheckText(grown, 0, "name", "[] that got a text, text before the lambda")
+DIM g_grown = grown[1]
+TRY
+    Check(g_grown(10) = 17, "main program: lambda appended to [] that got a text answers what the lambda answers")
+    PRINT grown[0]; " "; g_grown(10)
+CATCH
+    Check(FALSE, "main program: lambda appended to [] that got a text should be callable, raised " + ERRMSG$)
+ENDTRY
+CheckCall(grown, 1, 0, 7, "lambda appended to [] that got a text")
+
+' ---- the answer of SPLIT --------------------------------------------------
+DIM parts AS ARRAY
+parts = SPLIT("a,b", ",")
+parts = APPEND(parts, add7)
+CheckLen(parts, 3, "APPEND of a lambda to the answer of SPLIT adds exactly one cell")
+CheckText(parts, 0, "a", "SPLIT result, first text")
+CheckText(parts, 1, "b", "SPLIT result, last text")
+CheckCall(parts, 2, 3, 10, "lambda appended to the answer of SPLIT")
+DIM m_split = parts[2]
+TRY
+    Check(m_split(3) = 10, "main program: the cell appended to the answer of SPLIT answers what the lambda answers")
+CATCH
+    Check(FALSE, "main program: the cell appended to the answer of SPLIT should be callable, raised " + ERRMSG$)
+ENDTRY
+
+DIM one_part AS ARRAY
+one_part = SPLIT("solo", ",")
+one_part = APPEND(one_part, Maker(2))
+CheckLen(one_part, 2, "APPEND to a one-element SPLIT answer adds exactly one cell")
+CheckText(one_part, 0, "solo", "one-element SPLIT result")
+CheckCall(one_part, 1, 1, 12, "FUNC result appended to a one-element SPLIT answer")
+
+' ---- a SUB appends to a main-program array --------------------------------
+DIM names AS ARRAY = ["name"]
+SUB AddVar()
+    names = APPEND(names, add7)
+ENDSUB
+TRY
+    AddVar()
+CATCH
+    Check(FALSE, "the SUB AddVar should put its lambdas into the array, raised " + ERRMSG$)
+ENDTRY
+CheckLen(names, 2, "APPEND in a SUB to a main-program array adds exactly one cell")
+CheckText(names, 0, "name", "array appended to by a SUB, text before the lambda")
+CheckCall(names, 1, 20, 27, "lambda appended by a SUB")
+IF LEN(names) > 1 THEN
+    DIM m_sub = names[1]
+    TRY
+        Check(m_sub(20) = 27, "main program: the cell a SUB appended answers what the lambda answers")
+    CATCH
+        Check(FALSE, "main program: the cell a SUB appended should be callable, raised " + ERRMSG$)
+    ENDTRY
+ELSE
+    Check(FALSE, "main program: the cell a SUB appended should exist")
+ENDIF
+
+DIM names2 AS ARRAY = []
+names2 = APPEND(names2, "x")
+SUB AddOthers()
+    names2 = APPEND(names2, LAMBDA v -> v * 3)
+    names2 = APPEND(names2, add_k)
+    names2 = APPEND(names2, Maker(4))
+ENDSUB
+TRY
+    AddOthers()
+CATCH
+    Check(FALSE, "the SUB AddOthers should put its lambdas into the array, raised " + ERRMSG$)
+ENDTRY
+CheckLen(names2, 4, "three APPENDs in a SUB add exactly three cells")
+CheckText(names2, 0, "x", "SUB appends, text before the lambdas")
+CheckCall(names2, 1, 5, 15, "lambda in place appended in a SUB")
+CheckCall(names2, 2, 5, 105, "USE lambda appended in a SUB")
+CheckCall(names2, 3, 5, 54, "FUNC result appended in a SUB")
+
+' ---- another target --------------------------------------------------------
+DIM src AS ARRAY = ["p", "q"]
+DIM dst AS ARRAY
+dst = APPEND(src, add7)
+CheckLen(src, 2, "b = APPEND(a, lambda) leaves the length of a")
+CheckText(src, 0, "p", "b = APPEND(a, lambda) leaves the first cell of a")
+CheckText(src, 1, "q", "b = APPEND(a, lambda) leaves the last cell of a")
+CheckLen(dst, 3, "b = APPEND(a, lambda) is one cell longer than a")
+CheckText(dst, 0, "p", "b = APPEND(a, lambda), first text of b")
+CheckText(dst, 1, "q", "b = APPEND(a, lambda), last text of b")
+CheckCall(dst, 2, 1, 8, "b = APPEND(a, lambda), the new cell of b")
+DIM m_dst = dst[2]
+TRY
+    Check(m_dst(1) = 8, "main program: the new cell of b = APPEND(a, lambda) answers what the lambda answers")
+CATCH
+    Check(FALSE, "main program: the new cell of b = APPEND(a, lambda) should be callable, raised " + ERRMSG$)
+ENDTRY
+
+' ---- several lambdas with texts between them, texts from every source ----
+DIM var_text$ = "from-var"
+DIM cells AS ARRAY = ["c0", "c1"]
+DIM rec AS MAP = {"t": "from-map"}
+DIM mix AS ARRAY = []
+mix = APPEND(mix, "first")
+mix = APPEND(mix, add7)
+CheckLen(mix, 2, "mixed: first lambda")
+mix = APPEND(mix, var_text$)
+CheckLen(mix, 3, "mixed: text from a variable after a lambda")
+mix = APPEND(mix, LAMBDA v -> v * 3)
+CheckLen(mix, 4, "mixed: second lambda")
+mix = APPEND(mix, "ex" + "pr")
+mix = APPEND(mix, add_k)
+CheckLen(mix, 6, "mixed: third lambda")
+mix = APPEND(mix, Word$(9))
+mix = APPEND(mix, Maker(5))
+CheckLen(mix, 8, "mixed: fourth lambda")
+mix = APPEND(mix, cells[1])
+mix = APPEND(mix, rec{"t"})
+CheckLen(mix, 10, "mixed: every APPEND adds exactly one cell")
+CheckText(mix, 0, "first", "mixed: literal text before the lambdas")
+CheckCall(mix, 1, 2, 9, "mixed: first lambda calls its own lambda")
+CheckText(mix, 2, "from-var", "mixed: text from a variable")
+CheckCall(mix, 3, 2, 6, "mixed: second lambda calls its own lambda")
+CheckText(mix, 4, "expr", "mixed: text from an expression")
+CheckCall(mix, 5, 2, 102, "mixed: third lambda calls its own lambda")
+CheckText(mix, 6, "word9", "mixed: text from a function call")
+CheckCall(mix, 7, 2, 25, "mixed: fourth lambda calls its own lambda")
+DIM m_mix = mix[7]
+TRY
+    Check(m_mix(2) = 25, "main program: the fourth lambda between texts answers what the lambda answers")
+CATCH
+    Check(FALSE, "main program: the fourth lambda between texts should be callable, raised " + ERRMSG$)
+ENDTRY
+CheckText(mix, 8, "c1", "mixed: text from an array cell")
+CheckText(mix, 9, "from-map", "mixed: last text, from a map field")
+
+DIM adjacent AS ARRAY = ["t"]
+adjacent = APPEND(adjacent, add7)
+adjacent = APPEND(adjacent, add_k)
+CheckLen(adjacent, 3, "two lambdas in a row add two cells")
+CheckCall(adjacent, 1, 1, 8, "two lambdas in a row, the first")
+CheckCall(adjacent, 2, 1, 101, "two lambdas in a row, the last")
+
+' ---- PUSH ------------------------------------------------------------------
+DIM bare_var AS ARRAY = ["name"]
+PUSH bare_var, add7
+DIM g_bare_var = bare_var[1]
+TRY
+    Check(g_bare_var(1) = 8, "main program: a lambda variable PUSHed and read at once answers what the lambda answers")
+CATCH
+    Check(FALSE, "main program: a lambda variable PUSHed and read at once should be callable, raised " + ERRMSG$)
+ENDTRY
+Check(LEN(bare_var) = 2, "a lambda variable PUSHed and read at once: PUSH adds exactly one cell")
+DIM bare_place AS ARRAY = ["name"]
+PUSH bare_place, LAMBDA v -> v * 3
+DIM g_bare_place = bare_place[1]
+TRY
+    Check(g_bare_place(4) = 12, "main program: a lambda in place PUSHed and read at once answers what the lambda answers")
+CATCH
+    Check(FALSE, "main program: a lambda in place PUSHed and read at once should be callable, raised " + ERRMSG$)
+ENDTRY
+Check(LEN(bare_place) = 2, "a lambda in place PUSHed and read at once: PUSH adds exactly one cell")
+DIM bare_use AS ARRAY = ["name"]
+PUSH bare_use, add_k
+DIM g_bare_use = bare_use[1]
+TRY
+    Check(g_bare_use(4) = 104, "main program: a USE lambda PUSHed and read at once answers what the lambda answers")
+CATCH
+    Check(FALSE, "main program: a USE lambda PUSHed and read at once should be callable, raised " + ERRMSG$)
+ENDTRY
+Check(LEN(bare_use) = 2, "a USE lambda PUSHed and read at once: PUSH adds exactly one cell")
+DIM bare_made AS ARRAY = ["name"]
+PUSH bare_made, Maker(8)
+DIM g_bare_made = bare_made[1]
+TRY
+    Check(g_bare_made(4) = 48, "main program: a FUNC's lambda PUSHed and read at once answers what the lambda answers")
+CATCH
+    Check(FALSE, "main program: a FUNC's lambda PUSHed and read at once should be callable, raised " + ERRMSG$)
+ENDTRY
+Check(LEN(bare_made) = 2, "a FUNC's lambda PUSHed and read at once: PUSH adds exactly one cell")
+
+DIM stack AS ARRAY = ["name"]
+PUSH stack, add7
+CheckLen(stack, 2, "PUSH of a lambda variable adds exactly one cell")
+PUSH stack, "between"
+PUSH stack, LAMBDA v -> v * 3
+CheckLen(stack, 4, "PUSH of a lambda in place adds exactly one cell")
+PUSH stack, add_k
+CheckLen(stack, 5, "PUSH of a USE lambda variable adds exactly one cell")
+PUSH stack, LAMBDA USE(k) v -> v - k
+CheckLen(stack, 6, "PUSH of a USE lambda in place adds exactly one cell")
+PUSH(stack, Maker(8))
+CheckLen(stack, 7, "PUSH of a FUNC's lambda adds exactly one cell")
+PUSH stack, "end"
+CheckText(stack, 0, "name", "PUSH: text before the lambdas")
+CheckCall(stack, 1, 1, 8, "PUSH: lambda variable")
+CheckText(stack, 2, "between", "PUSH: text between lambdas")
+CheckCall(stack, 3, 4, 12, "PUSH: lambda in place")
+CheckCall(stack, 4, 4, 104, "PUSH: USE lambda variable")
+CheckCall(stack, 5, 104, 4, "PUSH: USE lambda in place")
+CheckCall(stack, 6, 4, 48, "PUSH: lambda answered by a FUNC")
+CheckText(stack, 7, "end", "PUSH: text after the lambdas")
+DIM m_push_var = stack[1]
+TRY
+    Check(m_push_var(1) = 8, "main program: a PUSHed lambda variable answers what the lambda answers")
+CATCH
+    Check(FALSE, "main program: a PUSHed lambda variable should be callable, raised " + ERRMSG$)
+ENDTRY
+DIM m_push_place = stack[3]
+TRY
+    Check(m_push_place(4) = 12, "main program: a lambda written in place and PUSHed answers what the lambda answers")
+CATCH
+    Check(FALSE, "main program: a lambda written in place and PUSHed should be callable, raised " + ERRMSG$)
+ENDTRY
+DIM m_push_use = stack[4]
+TRY
+    Check(m_push_use(4) = 104, "main program: a PUSHed USE lambda variable answers what the lambda answers")
+CATCH
+    Check(FALSE, "main program: a PUSHed USE lambda variable should be callable, raised " + ERRMSG$)
+ENDTRY
+DIM m_push_use_place = stack[5]
+TRY
+    Check(m_push_use_place(104) = 4, "main program: a USE lambda written in place and PUSHed answers what the lambda answers")
+CATCH
+    Check(FALSE, "main program: a USE lambda written in place and PUSHed should be callable, raised " + ERRMSG$)
+ENDTRY
+DIM m_push_made = stack[6]
+TRY
+    Check(m_push_made(4) = 48, "main program: a PUSHed lambda answered by a FUNC answers what the lambda answers")
+CATCH
+    Check(FALSE, "main program: a PUSHed lambda answered by a FUNC should be callable, raised " + ERRMSG$)
+ENDTRY
+PRINT stack[0]; " "; stack[2]; " "; stack[7]
+
+DIM pushed_empty AS ARRAY = []
+PUSH pushed_empty, "name"
+PUSH pushed_empty, add7
+CheckLen(pushed_empty, 2, "PUSH of a lambda to [] that got a text adds exactly one cell")
+CheckText(pushed_empty, 0, "name", "PUSH to [] that got a text")
+CheckCall(pushed_empty, 1, 2, 9, "PUSH of a lambda to [] that got a text")
+DIM m_push_empty = pushed_empty[1]
+TRY
+    Check(m_push_empty(2) = 9, "main program: a lambda PUSHed to [] that got a text answers what the lambda answers")
+CATCH
+    Check(FALSE, "main program: a lambda PUSHed to [] that got a text should be callable, raised " + ERRMSG$)
+ENDTRY
+
+DIM pushed_split AS ARRAY
+pushed_split = SPLIT("a,b", ",")
+PUSH pushed_split, add7
+CheckLen(pushed_split, 3, "PUSH to the answer of SPLIT adds exactly one cell")
+CheckText(pushed_split, 1, "b", "PUSH to the answer of SPLIT, last text")
+CheckCall(pushed_split, 2, 2, 9, "PUSH of a lambda to the answer of SPLIT")
+DIM m_push_split = pushed_split[2]
+TRY
+    Check(m_push_split(2) = 9, "main program: a lambda PUSHed to the answer of SPLIT answers what the lambda answers")
+CATCH
+    Check(FALSE, "main program: a lambda PUSHed to the answer of SPLIT should be callable, raised " + ERRMSG$)
+ENDTRY
+
+DIM pushed_sub AS ARRAY = ["name"]
+SUB PushOne()
+    PUSH pushed_sub, add7
+ENDSUB
+TRY
+    PushOne()
+CATCH
+    Check(FALSE, "the SUB PushOne should put its lambdas into the array, raised " + ERRMSG$)
+ENDTRY
+CheckLen(pushed_sub, 2, "PUSH in a SUB adds exactly one cell")
+CheckCall(pushed_sub, 1, 3, 10, "PUSH of a lambda in a SUB")
+IF LEN(pushed_sub) > 1 THEN
+    DIM m_push_sub = pushed_sub[1]
+    TRY
+        Check(m_push_sub(3) = 10, "main program: the cell a SUB PUSHed answers what the lambda answers")
+    CATCH
+        Check(FALSE, "main program: the cell a SUB PUSHed should be callable, raised " + ERRMSG$)
+    ENDTRY
+ELSE
+    Check(FALSE, "main program: the cell a SUB PUSHed should exist")
+ENDIF
+
+' ---- from inside a FUNC ----------------------------------------------------
+FUNC LocalAppend() AS ARRAY
+    DIM list AS ARRAY = []
+    list = APPEND(list, "in-func")
+    DIM own AS DYNAMIC
+    own = LAMBDA v -> v + 7
+    DIM bonus AS INTEGER = 50
+    list = APPEND(list, own)
+    list = APPEND(list, LAMBDA v -> v * 3)
+    list = APPEND(list, LAMBDA USE(bonus) v -> v + bonus)
+    list = APPEND(list, Maker(6))
+    DIM g = list[1]
+    TRY
+        Check(g(1) = 8, "inside a FUNC: the appended cell read there answers what the lambda answers")
+    CATCH
+        Check(FALSE, "inside a FUNC: the appended cell should be callable, raised " + ERRMSG$)
+    ENDTRY
+    RETURN list
+ENDFUNC
+
+DIM from_func AS ARRAY
+from_func = LocalAppend()
+CheckLen(from_func, 5, "APPENDs inside a FUNC add one cell each")
+CheckText(from_func, 0, "in-func", "inside a FUNC, text before the lambdas")
+CheckCall(from_func, 1, 2, 9, "inside a FUNC, lambda variable")
+CheckCall(from_func, 2, 2, 6, "inside a FUNC, lambda in place")
+CheckCall(from_func, 3, 2, 52, "inside a FUNC, USE lambda")
+CheckCall(from_func, 4, 2, 26, "inside a FUNC, lambda answered by a FUNC")
+
+FUNC LocalPush() AS ARRAY
+    DIM list AS ARRAY = ["in-func"]
+    DIM own AS DYNAMIC
+    own = LAMBDA v -> v + 7
+    PUSH list, own
+    RETURN list
+ENDFUNC
+
+DIM from_push AS ARRAY
+from_push = LocalPush()
+CheckLen(from_push, 2, "PUSH inside a FUNC adds one cell")
+CheckText(from_push, 0, "in-func", "PUSH inside a FUNC, text")
+CheckCall(from_push, 1, 4, 11, "PUSH inside a FUNC, lambda variable")
+
+' ---- already working, must stay so -----------------------------------------
+DIM empty_start AS ARRAY = []
+empty_start = APPEND(empty_start, add7)
+CheckLen(empty_start, 1, "lambda appended to [] is one cell")
+CheckCall(empty_start, 0, 1, 8, "lambda appended to []")
+
+DIM nums AS ARRAY = [1, 2]
+nums = APPEND(nums, add7)
+CheckLen(nums, 3, "lambda appended to numbers is one cell")
+CheckCall(nums, 2, 1, 8, "lambda appended to an array of numbers")
+
+DIM holder AS ARRAY = [add7]
+DIM from_cell AS ARRAY = ["name"]
+from_cell = APPEND(from_cell, holder[0])
+CheckLen(from_cell, 2, "lambda from an array cell is one cell")
+CheckText(from_cell, 0, "name", "lambda from an array cell, text")
+CheckCall(from_cell, 1, 1, 8, "lambda read from an array cell, appended to a text array")
+
+DIM box AS MAP = {}
+box{"f"} = add7
+DIM from_map AS ARRAY = ["name"]
+from_map = APPEND(from_map, box{"f"})
+CheckLen(from_map, 2, "lambda from a map field is one cell")
+CheckText(from_map, 0, "name", "lambda from a map field, text")
+CheckCall(from_map, 1, 1, 8, "lambda read from a map field, appended to a text array")
+
+DIM with_ref AS ARRAY = ["name"]
+with_ref = APPEND(with_ref, Dbl@)
+CheckLen(with_ref, 2, "function reference is one cell")
+CheckText(with_ref, 0, "name", "function reference, text")
+CheckCall(with_ref, 1, 21, 42, "function reference Dbl@ appended to a text array")
+
+DIM literal_mix AS ARRAY = ["name", add7]
+CheckLen(literal_mix, 2, "array literal of a text and a lambda")
+CheckText(literal_mix, 0, "name", "array literal, text")
+CheckCall(literal_mix, 1, 1, 8, "array literal [text, lambda]")
+
+DIM words AS ARRAY = ["name"]
+DIM pack AS ARRAY = [add7, add_k]
+words = APPEND(words, pack)
+CheckLen(words, 3, "APPEND(words, array of two lambdas) adds two cells")
+CheckText(words, 0, "name", "APPEND of an array of lambdas, text")
+CheckCall(words, 1, 1, 8, "APPEND(words, array of lambdas), first")
+CheckCall(words, 2, 1, 101, "APPEND(words, array of lambdas), last")
+
+FUNC TextThenParam(callee) AS ARRAY
+    DIM list AS ARRAY = []
+    list = APPEND(list, "head")
+    list = APPEND(list, callee)
+    RETURN list
+ENDFUNC
+
+DIM by_param AS ARRAY
+by_param = TextThenParam(add7)
+CheckLen(by_param, 2, "FUNC appending a text and an untyped parameter")
+CheckText(by_param, 0, "head", "untyped parameter case, text")
+CheckCall(by_param, 1, 1, 8, "untyped parameter holding a lambda, appended after a text")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
