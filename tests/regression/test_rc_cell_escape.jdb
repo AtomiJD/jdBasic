@@ -1,0 +1,83 @@
+' A map an array's cell counts stays alive while another holder still
+' points at it: the answer of a shape builtin, a value read through an alias
+' into another container, a global loop variable of FOR EACH. Each check
+' reads the map after the holder it came from let go of it; compiled under
+' JDB_RC_POISON=1 a freed map reads NONE.
+
+DIM passed = 0
+DIM failed = 0
+
+SUB Check(ok, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+DIM k AS INTEGER
+DIM i AS INTEGER
+
+' 1. shape builtins copy map cells of an array that adopted them
+DIM rows = []
+FOR i = 1 TO 3
+    PUSH rows, {"n": i}
+NEXT i
+DIM rev = REVERSE(rows)
+DIM firsts = TAKE(2, rows)
+DIM lasts = DROP(1, rows)
+FOR k = 1 TO 1
+    rows = []
+NEXT k
+Check(rev[0]{"n"} = 3, "REVERSE keeps the maps it copied")
+Check(firsts[1]{"n"} = 2, "TAKE keeps the maps it copied")
+Check(lasts[1]{"n"} = 3, "DROP keeps the maps it copied")
+
+' 2. a read through an alias into another container
+DIM x = []
+PUSH x, {"name": "alpha"}
+DIM y = x
+DIM w = []
+PUSH w, y[0]
+DIM into_cell = [0]
+into_cell[0] = y[0]
+DIM into_map AS MAP
+into_map{"held"} = y[0]
+DIM into_lit = [y[0]]
+FOR k = 1 TO 1
+    x[0] = {"name": "beta"}
+NEXT k
+Check(w[0]{"name"} = "alpha", "PUSH of a cell read through an alias")
+Check(into_cell[0]{"name"} = "alpha", "a cell set from a cell read through an alias")
+Check(into_map{"held"}{"name"} = "alpha", "a map field set from a cell read through an alias")
+Check(into_lit[0]{"name"} = "alpha", "an array literal of a cell read through an alias")
+Check(x[0]{"name"} = "beta", "the source holds its new map")
+
+' 3. a literal that adopts its children
+DIM nested = [[{"a": 1}]]
+DIM w3 = []
+PUSH w3, nested[0][0]
+FOR k = 1 TO 1
+    nested[0] = 0
+NEXT k
+Check(w3[0]{"a"} = 1, "PUSH of a cell of a nested literal")
+
+' 4. a global FOR EACH variable keeps a map of a temporary array
+DIM rec = {"k": 1}
+DIM r = 0
+FOR r = 1 TO 200
+    FOR EACH rec IN [{"k": r}, {"k": 2}]
+    NEXT
+NEXT r
+Check(rec{"k"} = 2, "a global FOR EACH variable keeps its last map past 64 passes")
+FOR r = 1 TO 200
+    FOR EACH loose IN [{"k": r}, {"k": 3}]
+    NEXT
+NEXT r
+Check(loose{"k"} = 3, "and a loop variable the top level never DIMmed")
+rec = {"k": 9}
+Check(rec{"k"} = 9, "the global takes a new map afterwards")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

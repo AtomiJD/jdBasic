@@ -12551,7 +12551,49 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
         if (iter_tag == JD_TAG_STR) {
             LLVMBuildStore(builder, runtime_to_str(ebits, etag), var_vi->alloca_val);
         } else {
-            LLVMBuildStore(builder, ebits, var_vi->alloca_val);
+            // A global loop variable outlives the walk, which frees a
+            // temporary collection and its cells when it ends, so it counts
+            // an array or a map it holds. Its flag says whether it counted
+            // what it holds now: only that is let go of on the next pass,
+            // never the bits a text or a number left in the slot.
+            LLVMValueRef slot = var_vi->alloca_val;
+            if (rc_on && scopes.size() <= 1 && LLVMIsAGlobalVariable(slot)) {
+                LLVMTypeRef i8t = LLVMInt8TypeInContext(ctx);
+                LLVMValueRef flag = rc_count_flag(slot);
+                LLVMValueRef old_bits = LLVMBuildLoad2(builder, i64_type, slot, "fe_old");
+                LLVMValueRef counted = LLVMBuildICmp(builder, LLVMIntNE,
+                    LLVMBuildLoad2(builder, i8t, flag, "fe_cnt"), LLVMConstInt(i8t, 0, 0), "fe_counted");
+                LLVMBasicBlockRef bb_rel = LLVMAppendBasicBlock(current_fn, "fe.release");
+                LLVMBasicBlockRef bb_store = LLVMAppendBasicBlock(current_fn, "fe.store");
+                LLVMBuildCondBr(builder, counted, bb_rel, bb_store);
+                LLVMPositionBuilderAtEnd(builder, bb_rel);
+                {
+                    auto& rel = runtime_funcs["__rc_release"];
+                    LLVMValueRef a[] = { old_bits, LLVMConstInt(i32_type, 1, 0) };
+                    LLVMBuildCall2(builder, rel.fn_type, rel.fn, a, 2, "");
+                }
+                LLVMBuildBr(builder, bb_store);
+                LLVMPositionBuilderAtEnd(builder, bb_store);
+                LLVMBuildStore(builder, ebits, slot);
+                LLVMValueRef is_cont = LLVMBuildOr(builder,
+                    LLVMBuildICmp(builder, LLVMIntEQ, etag, LLVMConstInt(i32_type, JD_TAG_ARR, 0), "fe_isarr"),
+                    LLVMBuildICmp(builder, LLVMIntEQ, etag, LLVMConstInt(i32_type, JD_TAG_NATIVE_MAP, 0), "fe_ismap"),
+                    "fe_iscont");
+                LLVMBasicBlockRef bb_ret = LLVMAppendBasicBlock(current_fn, "fe.retain");
+                LLVMBasicBlockRef bb_done = LLVMAppendBasicBlock(current_fn, "fe.stored");
+                LLVMBuildCondBr(builder, is_cont, bb_ret, bb_done);
+                LLVMPositionBuilderAtEnd(builder, bb_ret);
+                {
+                    auto& ret = runtime_funcs["__rc_retain"];
+                    LLVMValueRef r[] = { ebits };
+                    LLVMBuildCall2(builder, ret.fn_type, ret.fn, r, 1, "");
+                }
+                LLVMBuildBr(builder, bb_done);
+                LLVMPositionBuilderAtEnd(builder, bb_done);
+                LLVMBuildStore(builder, LLVMBuildZExt(builder, is_cont, i8t, "fe_cntv"), flag);
+            } else {
+                LLVMBuildStore(builder, ebits, slot);
+            }
             LLVMBuildStore(builder, etag, var_vi->runtime_tag_alloca);
         }
     }
@@ -12883,6 +12925,23 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                          "the expression nests too deeply to compile");
         }
         throw StackExhausted();
+    }
+    // A container read out of a cell where the value escapes (into another
+    // array, a closure, a builtin that keeps it) is pinned itself: pinning
+    // only the variable it was read from leaves it counted by that cell
+    // alone, which frees it when the cell is written over. Whatever the
+    // bits turn out to hold, the runtime pins only containers it counts.
+    if (rc_on && rc_escape && expr.kind == ExprKind::INDEX && m_index_pinning != &expr) {
+        const Expr* outer = m_index_pinning;
+        m_index_pinning = &expr;
+        TypedValue r = codegen_expr(expr);
+        m_index_pinning = outer;
+        if (r.val && (rc_tag(r.tag) || r.tag == JD_TAG_F64 || r.tag == JD_TAG_RUNTIME)) {
+            auto& fn = runtime_funcs["__rc_pin"];
+            LLVMValueRef a[] = { rc_bits(r.val) };
+            LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 1, "");
+        }
+        return r;
     }
     switch (expr.kind) {
         case ExprKind::LITERAL_INT:

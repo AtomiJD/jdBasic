@@ -146,6 +146,8 @@ public:
     // Set while a SELECT stands for `array |> fn`: fn goes to every value
     // that is not an array, the nesting kept.
     const Expr* m_pipe_select = nullptr;
+    // The INDEX expression whose escaping answer codegen_expr is pinning.
+    const Expr* m_index_pinning = nullptr;
 
     // Transient: when set to 0/1/2, an INDEX leaf on a Map (native tag=4 or
     // VM handle tag=6) picks the matching get_* runtime function so the

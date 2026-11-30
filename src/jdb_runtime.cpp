@@ -4096,6 +4096,18 @@ static void rc_register_children(uintptr_t parent_key, uint64_t parent_gen) {
     bool any = false;
     bool seen_any = false;
     for (int64_t i = 0; i < a->length; i++) {
+        // A map the counts know, in a cell of a new array (a builtin's copy
+        // of another array's cells), counts this array as a holder too, so
+        // the array it came from cannot free it under this one.
+        if (cell_kind(a, i) == JD_TAG_NATIVE_MAP) {
+            union { double d; int64_t i; } um; um.d = a->data[i];
+            if ((uintptr_t)um.i >= 2)
+                if (RcEntry* held = rc_find((uintptr_t)um.i)) {
+                    rc_hold(held, parent_key, parent_gen);
+                    any = true;
+                }
+            continue;
+        }
         if (!cell_is_arr(a, i)) continue;
         union { double d; int64_t i; } u; u.d = a->data[i];
         uintptr_t ck = (uintptr_t)u.i;
