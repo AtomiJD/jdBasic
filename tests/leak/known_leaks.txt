@@ -10,3 +10,4 @@ native   appendmap  #1181
 native   httpglobal #1181
 native   jsonret    #1181
 native   mapjson    #1181
+native   maptexts   #1181
