@@ -595,6 +595,9 @@ private:
     friend struct ScopedRcEscape;
     friend struct ScopedJoin;
     bool rc_on = false;
+    // JDB_RC_RULE at compile time: containers counted by one rule (epic #1261
+    // stage 4 prototype); the program tells its runtime at start.
+    bool rc_rule = false;
     int rc_escape = 0;
     static bool rc_tag(int t) {
         return t == JD_TAG_ARR || t == JD_TAG_NATIVE_MAP || t == JD_TAG_RUNTIME;

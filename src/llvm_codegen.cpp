@@ -691,6 +691,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_rc_guest_enter",     "__rc_guest_enter", i64_type, {}, -1);
     reg("jdb_rc_guest_leave",     "__rc_guest_leave", void_type, {i64_type}, -1);
     reg("jdb_rc_park",            "__rc_park", void_type, {i32_type}, -1);
+    reg("jdb_rc_set_rule",        "__rc_set_rule", void_type, {}, -1);
     reg("jdb_rc_sole_array",      "__rc_sole_array", i32_type, {i64_type}, -1);
     reg("jdrt_set_rc_guest_hooks", "__jdrt_set_rc_guest_hooks", void_type, {i8_ptr_type, i8_ptr_type}, -1);
     reg("jdb_rc_func_leave",      "__rc_func_leave", void_type, {}, -1);
@@ -5304,6 +5305,7 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
         };
         for (auto& s : program) if (s) scan(*s);
         rc_on = !concurrent && !std::getenv("JDB_NO_RC");
+        rc_rule = rc_on && std::getenv("JDB_RC_RULE") != nullptr;
     }
     {
         std::unordered_set<std::string> dyn_dims;
@@ -5424,6 +5426,11 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                 LLVMBuildCall2(builder, cfn_it->second.fn_type, cfn_it->second.fn, args, 3, "");
             }
         }
+    }
+    if (rc_rule) {
+        auto rule_it = runtime_funcs.find("__rc_set_rule");
+        if (rule_it != runtime_funcs.end())
+            LLVMBuildCall2(builder, rule_it->second.fn_type, rule_it->second.fn, nullptr, 0, "");
     }
     if (rc_on && !http_handler_subs.empty()) {
         auto allow_it = runtime_funcs.find("__rc_allow_guests");
@@ -8308,8 +8315,9 @@ bool LLVMCodegen::codegen_self_append(const Stmt& stmt) {
     TypedValue cell_tv;
     LLVMValueRef grown;
     {
-        // A value the array does not adopt is pinned, as PUSH keeps it.
-        ScopedRcEscape _esc(this, true);
+        // A value the array does not adopt is pinned, as PUSH keeps it;
+        // under the rule the new cell counts it (emit_push_cell adopts).
+        ScopedRcEscape _esc(this, !rc_rule);
         grown = emit_push_cell(*target, *item, cur, cell_tv);
     }
     LLVMBuildStore(builder, grown, vi->alloca_val);
@@ -12001,7 +12009,8 @@ void LLVMCodegen::rc_slot_store(LLVMValueRef slot, LLVMValueRef val, int old_tag
     LLVMValueRef gflag = LLVMConstInt(i32_type, global ? 1 : 0, 0);
     bool turns = !rc_tag(old_tag) && rc_tag(new_tag);
     auto fit = rc_count_flags.find(slot);
-    if (!turns && fit == rc_count_flags.end()) {
+    // Under the rule every slot counts what it holds.
+    if (rc_rule || (!turns && fit == rc_count_flags.end())) {
         auto& fn = runtime_funcs["__rc_assign"];
         LLVMValueRef a[] = { old_bits, rc_bits(val), gflag };
         LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 3, "");
@@ -12046,6 +12055,11 @@ void LLVMCodegen::rc_release_locals(size_t first_scope) {
     for (LLVMValueRef slot : orphan_loop_slots) {
         auto fit = rc_count_flags.find(slot);
         if (fit == rc_count_flags.end()) continue;
+        if (rc_rule) {
+            LLVMValueRef a[] = { LLVMBuildLoad2(builder, i64_type, slot, "rc_oloc"), LLVMConstInt(i32_type, 0, 0) };
+            LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 2, "");
+            continue;
+        }
         LLVMTypeRef i8t = LLVMInt8TypeInContext(ctx);
         LLVMValueRef counted = LLVMBuildICmp(builder, LLVMIntNE,
             LLVMBuildLoad2(builder, i8t, fit->second, "rc_ocnt"), LLVMConstInt(i8t, 0, 0), "rc_ocounted");
@@ -12065,7 +12079,7 @@ void LLVMCodegen::rc_release_locals(size_t first_scope) {
             LLVMValueRef a[] = { LLVMBuildLoad2(builder, i64_type, vi.alloca_val, "rc_loc"),
                                  LLVMConstInt(i32_type, param ? 1 : 0, 0) };
             auto fit = rc_count_flags.find(vi.alloca_val);
-            if (fit == rc_count_flags.end()) {
+            if (rc_rule || fit == rc_count_flags.end()) {
                 LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 2, "");
                 continue;
             }
@@ -13702,6 +13716,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     for (auto& a : expr.args) if (!flat_or_scalar(a.get())) all_flat = false;
                     if (all_flat) escapes = false;
                 }
+                // Under the rule an answer over its arguments' cells counts
+                // them itself (rc_new_flat), so the arguments do not escape.
+                static const std::unordered_set<std::string> flat_answers = {
+                    "APPEND", "SORT", "FILTER", "TAKE_WHILE", "INSERT" };
+                if (rc_rule && escapes && flat_answers.count(up)) escapes = false;
             }
             TypedValue r;
             {
@@ -23673,6 +23692,7 @@ void LLVMCodegen::scan_child_owners(const std::vector<StmtPtr>& program) {
 // cell read stays out: the cell it came from may hold it without counting.
 bool LLVMCodegen::adopts_value(const std::string& var, const Expr* value) {
     if (!rc_on || !value) return false;
+    if (rc_rule) return true;  // under the rule every cell counts what it holds
     // A container made by the write itself (a literal, a call, an operator)
     // has the cell of a parameter's container as its first holder too: the
     // runtime counts it there when it knows that container and holds it for

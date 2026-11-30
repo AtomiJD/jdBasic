@@ -1,0 +1,18 @@
+' Loop over maps: build rows, store them in an array, read them back.
+DIM n AS INTEGER = 200000
+DIM rows AS ARRAY = []
+DIM total AS DOUBLE = 0
+DIM i AS INTEGER = 0
+DIM t0 AS DOUBLE = TICK()
+FOR i = 1 TO n
+    DIM row AS MAP = {"id": i, "qty": i MOD 10, "name": "item"}
+    rows = APPEND(rows, row)
+NEXT i
+FOR EACH r IN rows
+    total = total + r{"qty"}
+NEXT
+DIM index AS MAP = {}
+FOR i = 0 TO 9999
+    index{STR$(i)} = rows[i]
+NEXT i
+PRINT "maps_ms "; TICK() - t0; " "; total; " "; MAP.SIZE(index)

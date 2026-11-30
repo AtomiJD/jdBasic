@@ -3757,6 +3757,21 @@ static inline size_t rc_hash(uintptr_t k) {
     return (size_t)k;
 }
 
+static uint64_t g_rc_finds = 0;  // registry lookups, for JDB_RC_STATS
+
+// A program compiled with JDB_RC_RULE counts every container by one rule:
+// each slot or cell that holds it owns one count, and it goes at zero. A
+// pin is then a count nobody gives back, tallied for JDB_RC_STATS.
+static bool g_rc_rule = false;
+static uint64_t g_rc_rule_pins = 0;
+extern "C" void jdb_rc_set_rule(void) { g_rc_rule = true; }
+
+static void rc_keep(RcEntry* e) {
+    if (!g_rc_rule) { e->pinned = 1; return; }
+    e->rc++;
+    g_rc_rule_pins++;
+}
+
 // JDB_RC_STATS=1: what the counts still hold when the program ends, to
 // tell a container kept for good (pinned) from one nobody released.
 static void rc_debug_stats() {
@@ -3768,8 +3783,9 @@ static void rc_debug_stats() {
         if (e.pinned) pinned++;
         if (e.rc == 0) zero++;
     }
-    fprintf(stderr, "RCSTATS live=%zu pinned=%zu rc0=%zu pool=%zu zombies=%zu extra=%zu\n",
-            live, pinned, zero, g_rc.pool.size(), g_rc.zombies.size(), g_rc.extra.size());
+    fprintf(stderr, "RCSTATS live=%zu pinned=%zu rc0=%zu pool=%zu zombies=%zu extra=%zu finds=%llu rule_pins=%llu\n",
+            live, pinned, zero, g_rc.pool.size(), g_rc.zombies.size(), g_rc.extra.size(),
+            (unsigned long long)g_rc_finds, (unsigned long long)g_rc_rule_pins);
 }
 
 static bool rc_ready() {
@@ -3792,6 +3808,7 @@ static bool rc_on_owner() {
 }
 
 static RcEntry* rc_find(uintptr_t k) {
+    g_rc_finds++;
     if (!g_rc.cap || k < 2) return nullptr;
     size_t mask = g_rc.cap - 1;
     for (size_t i = rc_hash(k) & mask;; i = (i + 1) & mask) {
@@ -3878,6 +3895,7 @@ static void rc_free_implicit_row(JdbArray* row);
 // One cell of holder lets go of c: the owner's, else one of the holders
 // beyond it. FALSE when holder does not count for c.
 static bool rc_let_go(RcEntry* c, uintptr_t holder, uint64_t holder_gen) {
+    if (g_rc_rule) return true;
     if (c->owner == holder && c->owner_gen == holder_gen) {
         c->owner = 0;
         return true;
@@ -4081,6 +4099,10 @@ static void rc_implicit_overwrite(JdbArray* arr, int64_t idx) {
 static void rc_hold(RcEntry* c, uintptr_t holder, uint64_t holder_gen) {
     if (c->pinned || c->key == holder) return;
     c->rc++;
+    if (g_rc_rule) {
+        ((JdbArray*)holder)->flags |= JDB_ARR_OWNS_CHILDREN;
+        return;
+    }
     if (c->owner) {
         g_rc.extra[c->key].push_back({ holder, holder_gen });
     } else {
@@ -4227,13 +4249,13 @@ extern "C" void jdb_rc_pin_cells(void* p) {
         if (cell_kind(a, i) == JD_TAG_NATIVE_MAP) {
             union { double d; int64_t i; } u; u.d = a->data[i];
             if ((uintptr_t)u.i < 2) continue;
-            if (RcEntry* held = rc_find((uintptr_t)u.i)) held->pinned = 1;
+            if (RcEntry* held = rc_find((uintptr_t)u.i)) rc_keep(held);
             continue;
         }
         JdbArray* row = rc_cell_row(a, i);
         if (!row || udt_is_live(row)) continue;
         if ((row->flags & JDB_ARR_IMPLICIT_ROW) && row->parent != a) rc_row_out(row);
-        if (RcEntry* held = rc_find((uintptr_t)row)) held->pinned = 1;
+        if (RcEntry* held = rc_find((uintptr_t)row)) rc_keep(held);
     }
 }
 
@@ -4259,6 +4281,13 @@ extern "C" void jdb_rc_adopt(int64_t parent_bits, int64_t child_bits) {
     RcEntry* c = rc_find((uintptr_t)child_bits);
     if (!c) return;
     RcEntry* p = rc_find((uintptr_t)parent_bits);
+    if (g_rc_rule) {
+        if (p == c) return;
+        if (!p) { rc_keep(c); return; }
+        c->rc++;
+        if (p->kind == JD_TAG_ARR) ((JdbArray*)p->key)->flags |= JDB_ARR_OWNS_CHILDREN;
+        return;
+    }
     if (!p || p == c || c->pinned) {
         c->pinned = 1;
         return;
@@ -4294,6 +4323,10 @@ extern "C" void jdb_rc_adopt_cell(int64_t parent_bits, int64_t idx, int64_t chil
 // handed out. A container some cell holds without counting stays as it is.
 extern "C" void jdb_rc_adopt_cell_read(int64_t parent_bits, int64_t idx, int64_t child_bits) {
     if (!g_rc.cap || !rc_ready()) return;
+    if (g_rc_rule) {
+        jdb_rc_adopt_cell(parent_bits, idx, child_bits);
+        return;
+    }
     RcEntry* c = rc_find((uintptr_t)child_bits);
     if (!c || c->pinned || (!c->owner && !g_rc.extra.count(c->key))) {
         g_kept_arr = nullptr;
@@ -4402,7 +4435,7 @@ extern "C" void jdb_rc_take_cells(int64_t bits) {
 
 extern "C" void jdb_rc_pin(int64_t bits) {
     if (!g_rc.cap || !rc_ready()) return;
-    if (RcEntry* e = rc_find((uintptr_t)bits)) e->pinned = 1;
+    if (RcEntry* e = rc_find((uintptr_t)bits)) rc_keep(e);
 }
 
 extern "C" void jdb_rc_retain(int64_t bits) {
