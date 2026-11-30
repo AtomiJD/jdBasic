@@ -1,0 +1,338 @@
+' VARIANT: a variable, parameter or FUNC answer that holds a value of any
+' kind and may hold another kind after the next assignment. AS VARIANT
+' declares what a declaration without AS declares; TYPEOF answers the kind
+' of the value held now, never VARIANT; VARIANT is a type name only after AS.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+SUB CheckEq(got$ AS STRING, want$ AS STRING, what$ AS STRING)
+    Check(got$ = want$, what$)
+    IF got$ <> want$ THEN PRINT "      expected [" + want$ + "], got [" + got$ + "]"
+ENDSUB
+
+FUNC Pick(k AS INTEGER) AS VARIANT
+    IF k = 1 THEN RETURN 42
+    IF k = 2 THEN RETURN "forty-two"
+    IF k = 3 THEN RETURN TRUE
+    IF k = 4 THEN RETURN [4, 5, 6]
+    IF k = 5 THEN RETURN {"n": 7}
+    RETURN NONE
+ENDFUNC
+
+FUNC PickPlain(k AS INTEGER)
+    IF k = 1 THEN RETURN 42
+    IF k = 2 THEN RETURN "forty-two"
+    IF k = 3 THEN RETURN TRUE
+    IF k = 4 THEN RETURN [4, 5, 6]
+    IF k = 5 THEN RETURN {"n": 7}
+    RETURN NONE
+ENDFUNC
+
+FUNC KindOf$(x AS VARIANT) AS STRING
+    RETURN TYPEOF(x)
+ENDFUNC
+
+FUNC KindOfPlain$(x) AS STRING
+    RETURN TYPEOF(x)
+ENDFUNC
+
+FUNC Echo(x AS VARIANT) AS VARIANT
+    RETURN x
+ENDFUNC
+
+FUNC Twice(x AS VARIANT) AS VARIANT
+    RETURN x + x
+ENDFUNC
+
+FUNC LocalVariant$() AS STRING
+    DIM lv AS VARIANT
+    DIM trail$ AS STRING = TYPEOF(lv)
+    lv = "in"
+    trail$ = trail$ + "," + TYPEOF(lv)
+    lv = [1]
+    trail$ = trail$ + "," + TYPEOF(lv)
+    lv = 2.5
+    trail$ = trail$ + "," + TYPEOF(lv)
+    RETURN trail$
+ENDFUNC
+
+FUNC NamedVariant(VARIANT AS VARIANT) AS VARIANT
+    RETURN VARIANT
+ENDFUNC
+
+FUNC FirstCell(arr AS ARRAY) AS VARIANT
+    DIM c AS VARIANT = arr[0]
+    RETURN c
+ENDFUNC
+
+' --- DIM without a value starts as 0, as DIM without AS does
+DIM v0 AS VARIANT
+DIM p0
+Check(ISNUM(v0), "a DIM AS VARIANT without a value holds a number")
+Check(v0 = 0, "a DIM AS VARIANT without a value starts as 0")
+CheckEq(TYPEOF(v0), TYPEOF(p0), "a DIM AS VARIANT without a value has the kind DIM without AS gives")
+Check(TYPEOF(v0) <> "VARIANT", "TYPEOF of a fresh VARIANT is not VARIANT")
+
+' --- DIM with a value, in several forms
+DIM srcNum AS INTEGER = 11
+DIM srcArr AS ARRAY = [3, "c", FALSE]
+DIM srcMap AS MAP = {"k": "mapval", "n": 9}
+DIM vLit AS VARIANT = 5
+DIM vVar AS VARIANT = srcNum
+DIM vExpr AS VARIANT = srcNum * 2 + 1
+DIM vCall AS VARIANT = LEN("abcd")
+DIM vCell AS VARIANT = srcArr[1]
+DIM vField AS VARIANT = srcMap{"k"}
+DIM vStr AS VARIANT = "text"
+DIM vBool AS VARIANT = TRUE
+DIM vArr AS VARIANT = [1, 2, 3]
+DIM vMap AS VARIANT = {"a": 1}
+DIM vNone AS VARIANT = NONE
+Check(vLit = 5, "DIM AS VARIANT takes a literal number")
+CheckEq(TYPEOF(vLit), "INT64", "TYPEOF of a VARIANT holding 5 is INT64")
+Check(vVar = 11, "DIM AS VARIANT takes the value of a variable")
+Check(vExpr = 23, "DIM AS VARIANT takes the value of an expression")
+Check(vCall = 4, "DIM AS VARIANT takes the answer of a function call")
+CheckEq(TYPEOF(vCell), "STRING", "DIM AS VARIANT from an array cell holding text is STRING")
+Check(vCell = "c", "DIM AS VARIANT takes the text of an array cell")
+CheckEq(TYPEOF(vField), "STRING", "DIM AS VARIANT from a map field holding text is STRING")
+Check(vField = "mapval", "DIM AS VARIANT takes the text of a map field")
+CheckEq(TYPEOF(vStr), "STRING", "TYPEOF of a VARIANT DIMmed with text is STRING")
+CheckEq(TYPEOF(vBool), "BOOLEAN", "TYPEOF of a VARIANT DIMmed with TRUE is BOOLEAN")
+Check(vBool = TRUE, "a VARIANT DIMmed with TRUE holds TRUE")
+CheckEq(TYPEOF(vArr), "ARRAY", "TYPEOF of a VARIANT DIMmed with an array is ARRAY")
+Check(LEN(vArr) = 3, "a VARIANT DIMmed with an array holds its three cells")
+CheckEq(TYPEOF(vMap), "OBJECT", "TYPEOF of a VARIANT DIMmed with a map is OBJECT")
+Check(vMap{"a"} = 1, "a VARIANT DIMmed with a map holds its field")
+CheckEq(TYPEOF(vNone), "NONE", "TYPEOF of a VARIANT DIMmed with NONE is NONE")
+Check(ISNONE(vNone), "a VARIANT DIMmed with NONE is NONE")
+
+' --- one VARIANT, reassigned through every kind
+DIM v AS VARIANT = 1
+DIM seen$ AS STRING = TYPEOF(v)
+v = "now text"
+CheckEq(TYPEOF(v), "STRING", "a VARIANT holding a number takes text, TYPEOF is STRING")
+Check(v = "now text", "the VARIANT reads back the text")
+seen$ = seen$ + "," + TYPEOF(v)
+v = FALSE
+CheckEq(TYPEOF(v), "BOOLEAN", "the VARIANT then takes a truth value, TYPEOF is BOOLEAN")
+Check(v = FALSE, "the VARIANT reads back FALSE")
+seen$ = seen$ + "," + TYPEOF(v)
+v = [10, 20, 30, 40]
+CheckEq(TYPEOF(v), "ARRAY", "the VARIANT then takes an array, TYPEOF is ARRAY")
+Check(LEN(v) = 4, "the VARIANT holds the four cells")
+Check(v[3] = 40, "the last cell of the array in the VARIANT reads 40")
+seen$ = seen$ + "," + TYPEOF(v)
+v = {"x": "ex", "y": 2}
+CheckEq(TYPEOF(v), "OBJECT", "the VARIANT then takes a map, TYPEOF is OBJECT")
+Check(v{"x"} = "ex", "the map in the VARIANT reads its field")
+seen$ = seen$ + "," + TYPEOF(v)
+v = NONE
+CheckEq(TYPEOF(v), "NONE", "the VARIANT then takes NONE, TYPEOF is NONE")
+seen$ = seen$ + "," + TYPEOF(v)
+v = 2.5
+CheckEq(TYPEOF(v), "FLOAT64", "the VARIANT then takes 2.5, TYPEOF is FLOAT64")
+Check(v = 2.5, "the VARIANT reads back 2.5")
+seen$ = seen$ + "," + TYPEOF(v)
+v = 7
+CheckEq(TYPEOF(v), "INT64", "the VARIANT back at an integer, TYPEOF is INT64")
+seen$ = seen$ + "," + TYPEOF(v)
+CheckEq(seen$, "INT64,STRING,BOOLEAN,ARRAY,OBJECT,NONE,FLOAT64,INT64", "TYPEOF follows every assignment and never says VARIANT")
+Check(INSTR(seen$, "VARIANT") < 0, "no TYPEOF answer along the way is VARIANT")
+
+' reassigned from a variable, an expression, a call, a cell and a field
+v = srcMap
+CheckEq(TYPEOF(v), "OBJECT", "the VARIANT takes a map held in a variable")
+v = srcNum * 3
+Check(v = 33, "the VARIANT takes an expression")
+v = UCASE$("abc")
+Check(v = "ABC", "the VARIANT takes the answer of a function call")
+v = srcArr[2]
+CheckEq(TYPEOF(v), "BOOLEAN", "the VARIANT takes a truth value from an array cell")
+v = srcMap{"n"}
+Check(v = 9, "the VARIANT takes a number from a map field")
+v = Pick(4)
+CheckEq(TYPEOF(v), "ARRAY", "the VARIANT takes an array from a FUNC answer")
+
+' --- a date
+DIM vDate AS VARIANT = NOW()
+IF OS.FEATURE("INTERPRETER") THEN
+    CheckEq(TYPEOF(vDate), "DATE", "a VARIANT holding NOW() has TYPEOF DATE")
+ELSE
+    PRINT "interpreter-only: TYPEOF of a date (the native backend answers STRING by documentation)"
+ENDIF
+vDate = "after the date"
+CheckEq(TYPEOF(vDate), "STRING", "a VARIANT holding a date takes text afterwards")
+
+' --- a VARIANT holding an array, indexed and changed
+DIM va AS VARIANT = [1, 2, 3]
+va[0] = 100
+Check(va[0] = 100, "a cell of an array in a VARIANT can be changed")
+va[2] = "three"
+CheckEq(TYPEOF(va[2]), "STRING", "the last cell of an array in a VARIANT takes text")
+Check(va[2] = "three", "the last cell reads the text")
+Check(va[1] = 2, "the other cell keeps its value")
+va = APPEND(va, 4)
+Check(LEN(va) = 4, "an array in a VARIANT grows with APPEND")
+Check(va[3] = 4, "the appended last cell reads 4")
+DIM idx AS INTEGER = 1
+va[idx] = idx * 50
+Check(va[1] = 50, "a cell picked by a variable index takes an expression")
+
+DIM vOne AS VARIANT = [9]
+Check(LEN(vOne) = 1, "a VARIANT holds a one-cell array")
+vOne[0] = "nine"
+Check(vOne[0] = "nine", "the only cell of a one-cell array in a VARIANT is changed")
+
+DIM vEmpty AS VARIANT = []
+CheckEq(TYPEOF(vEmpty), "ARRAY", "a VARIANT holds an empty array")
+Check(LEN(vEmpty) = 0, "the empty array in a VARIANT has no cells")
+
+' --- a VARIANT holding a map, indexed and changed
+DIM vm AS VARIANT = {"a": 1}
+vm{"a"} = "one"
+Check(vm{"a"} = "one", "a field of a map in a VARIANT takes another kind")
+vm{"b"} = [7, 8]
+CheckEq(TYPEOF(vm{"b"}), "ARRAY", "a new field of a map in a VARIANT holds an array")
+Check(vm{"b"}[1] = 8, "the array in the map field is indexed")
+CheckEq(TYPEOF(vm{"missing"}), "NONE", "an absent key of a map in a VARIANT reads NONE")
+DIM key$ AS STRING = "c"
+vm{key$} = TRUE
+Check(vm{"c"} = TRUE, "a field named by a variable takes a truth value")
+
+' --- a parameter AS VARIANT takes every kind, as one without AS does
+CheckEq(KindOf$(3), "INT64", "a VARIANT parameter takes a number")
+CheckEq(KindOf$("s"), "STRING", "a VARIANT parameter takes text")
+CheckEq(KindOf$(FALSE), "BOOLEAN", "a VARIANT parameter takes a truth value")
+CheckEq(KindOf$([1, 2]), "ARRAY", "a VARIANT parameter takes an array")
+CheckEq(KindOf$({"q": 1}), "OBJECT", "a VARIANT parameter takes a map")
+CheckEq(KindOf$(NONE), "NONE", "a VARIANT parameter takes NONE")
+CheckEq(KindOf$(srcArr[0]), KindOfPlain$(srcArr[0]), "a VARIANT parameter sees an array cell as a plain parameter does")
+CheckEq(KindOf$(srcMap{"k"}), "STRING", "a VARIANT parameter takes a map field")
+CheckEq(KindOf$(Pick(5)), "OBJECT", "a VARIANT parameter takes a FUNC answer")
+CheckEq(KindOf$(srcNum + 0.5), "FLOAT64", "a VARIANT parameter takes an expression")
+DIM k AS INTEGER
+FOR k = 1 TO 6
+    CheckEq(KindOf$(Pick(k)), KindOfPlain$(Pick(k)), "x AS VARIANT and x without AS see the same kind, case " + STR$(k))
+NEXT k
+Check(Echo(5) = 5, "a VARIANT parameter passes a number through")
+Check(Echo("e") = "e", "a VARIANT parameter passes text through")
+Check(Echo([1, 2, 3])[2] = 3, "a VARIANT parameter passes an array through, its last cell indexed")
+Check(Echo({"z": "zed"}){"z"} = "zed", "a VARIANT parameter passes a map through")
+Check(Twice(4) = 8, "a VARIANT parameter adds as a number")
+Check(Twice("ab") = "abab", "a VARIANT parameter adds as text")
+
+' --- a FUNC answer AS VARIANT
+CheckEq(TYPEOF(Pick(1)), "INT64", "a FUNC AS VARIANT answers a number")
+Check(Pick(1) = 42, "the number answer is 42")
+CheckEq(TYPEOF(Pick(2)), "STRING", "a FUNC AS VARIANT answers text")
+Check(Pick(2) = "forty-two", "the text answer reads back")
+CheckEq(TYPEOF(Pick(3)), "BOOLEAN", "a FUNC AS VARIANT answers a truth value")
+CheckEq(TYPEOF(Pick(4)), "ARRAY", "a FUNC AS VARIANT answers an array")
+Check(Pick(4)[2] = 6, "the last cell of the array answer reads 6")
+CheckEq(TYPEOF(Pick(5)), "OBJECT", "a FUNC AS VARIANT answers a map")
+Check(Pick(5){"n"} = 7, "the map answer reads its field")
+CheckEq(TYPEOF(Pick(6)), "NONE", "a FUNC AS VARIANT answers NONE")
+FOR k = 1 TO 6
+    Check(TYPEOF(Pick(k)) <> "VARIANT", "TYPEOF of a FUNC AS VARIANT answer is not VARIANT, case " + STR$(k))
+    CheckEq(TYPEOF(Pick(k)), TYPEOF(PickPlain(k)), "FUNC AS VARIANT answers as a FUNC without AS, case " + STR$(k))
+NEXT k
+
+' --- a VARIANT DIMmed inside a FUNC
+CheckEq(LocalVariant$(), TYPEOF(p0) + ",STRING,ARRAY,FLOAT64", "a VARIANT local to a FUNC starts as DIM does and follows each assignment")
+CheckEq(LocalVariant$(), TYPEOF(p0) + ",STRING,ARRAY,FLOAT64", "and starts afresh on the next call")
+
+' --- VARIANT as an ordinary name
+DIM variant AS INTEGER = 3
+Check(variant = 3, "a variable may be called variant")
+variant = variant + 1
+Check(VARIANT = 4, "variant and VARIANT name the same variable")
+Check(Variant * 2 = 8, "Variant reads the same variable in an expression")
+DIM vNext AS VARIANT = variant
+Check(vNext = 4, "AS VARIANT next to a variable called variant takes its value")
+CheckEq(TYPEOF(variant), "INT64", "the variable called variant keeps its declared kind")
+CheckEq(TYPEOF(NamedVariant("p")), "STRING", "a parameter called VARIANT AS VARIANT takes text")
+Check(NamedVariant(9) = 9, "a parameter called VARIANT AS VARIANT takes a number")
+Check(variant = 4, "the parameter called VARIANT leaves the global variant alone")
+DIM nameMap AS MAP = {"VARIANT": "key", "variant": "lower"}
+Check(nameMap{"VARIANT"} = "key", "VARIANT is an ordinary map key")
+DIM label$ AS STRING = "VARIANT"
+Check(LEN(label$) = 7, "VARIANT is ordinary text in a string")
+
+' --- values read out of a map or an AS ARRAY / AS DYNAMIC cell are VARIANTs
+DIM mixed AS ARRAY = [1, "two", TRUE, [3, 4], {"five": 5}]
+DIM cellV AS VARIANT
+cellV = mixed[0]
+Check(ISNUM(cellV), "a number cell of AS ARRAY stored in a VARIANT is a number")
+Check(cellV = 1, "the number cell reads 1")
+cellV = mixed[1]
+CheckEq(TYPEOF(cellV), "STRING", "a text cell of AS ARRAY stored in a VARIANT is STRING")
+cellV = mixed[2]
+CheckEq(TYPEOF(cellV), "BOOLEAN", "a truth cell of AS ARRAY stored in a VARIANT is BOOLEAN")
+cellV = mixed[3]
+CheckEq(TYPEOF(cellV), "ARRAY", "an array cell of AS ARRAY stored in a VARIANT is ARRAY")
+Check(cellV[1] = 4, "the array from the cell is indexed")
+cellV = mixed[4]
+CheckEq(TYPEOF(cellV), "OBJECT", "the last cell, a map, of AS ARRAY stored in a VARIANT is OBJECT")
+Check(cellV{"five"} = 5, "the map from the cell reads its field")
+CheckEq(TYPEOF(FirstCell(["first", 2])), "STRING", "a cell read in a FUNC into a VARIANT is answered with its kind")
+Check(FirstCell([8, "x"]) = 8, "a number cell read in a FUNC into a VARIANT reads 8")
+
+DIM dyn AS DYNAMIC = ["d", 2, FALSE]
+DIM dynV AS VARIANT = dyn[0]
+CheckEq(TYPEOF(dynV), "STRING", "a text cell of AS DYNAMIC stored in a VARIANT is STRING")
+dynV = dyn[1]
+Check(dynV = 2, "a number cell of AS DYNAMIC stored in a VARIANT reads 2")
+dynV = dyn[2]
+CheckEq(TYPEOF(dynV), "BOOLEAN", "the last cell of AS DYNAMIC stored in a VARIANT is BOOLEAN")
+
+DIM rec AS MAP = {"name": "Ada", "age": 36, "ok": TRUE, "tags": ["a", "b"], "sub": {"z": 1}}
+DIM fieldV AS VARIANT = rec{"name"}
+CheckEq(TYPEOF(fieldV), "STRING", "a text field of a map stored in a VARIANT is STRING")
+fieldV = rec{"age"}
+Check(fieldV = 36, "a number field of a map stored in a VARIANT reads 36")
+fieldV = rec{"ok"}
+CheckEq(TYPEOF(fieldV), "BOOLEAN", "a truth field of a map stored in a VARIANT is BOOLEAN")
+fieldV = rec{"tags"}
+CheckEq(TYPEOF(fieldV), "ARRAY", "an array field of a map stored in a VARIANT is ARRAY")
+Check(fieldV[1] = "b", "the array from the field is indexed")
+fieldV = rec{"sub"}
+CheckEq(TYPEOF(fieldV), "OBJECT", "a map field of a map stored in a VARIANT is OBJECT")
+fieldV = rec{"absent"}
+CheckEq(TYPEOF(fieldV), "NONE", "an absent key of a map stored in a VARIANT is NONE")
+
+' --- AS VARIANT is what a declaration without AS declares
+DIM plain = 1
+DIM typed AS VARIANT = 1
+plain = "p"
+typed = "p"
+CheckEq(TYPEOF(typed), TYPEOF(plain), "DIM AS VARIANT and DIM without AS take text alike")
+plain = [1]
+typed = [1]
+CheckEq(TYPEOF(typed), TYPEOF(plain), "DIM AS VARIANT and DIM without AS take an array alike")
+
+DIM assignErr$ AS STRING = ""
+TRY
+    DIM vAny AS VARIANT = 1
+    vAny = "s"
+    vAny = {"m": 1}
+    vAny = NONE
+CATCH
+    assignErr$ = ERRMSG$
+ENDTRY
+CheckEq(assignErr$, "", "assigning values of other kinds to a VARIANT raises no error")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
