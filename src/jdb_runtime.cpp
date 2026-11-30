@@ -8220,16 +8220,29 @@ JdbArray* jdb_filter_fn(JdbMapFn fn, JdbArray* arr) {
     }, [] { return jdb_array_new(0); });
 }
 
+// The accumulator walk of REDUCE over the cells from `first` on.
+static double reduce_from(JdbReduceFn fn, JdbArray* arr, double acc, int64_t first) {
+    HofDepth hof_depth_scope;
+    for (int64_t i = first, n = arr->length; i < n && i < arr->length; i++) {
+        hof_publish(arr, i);
+        acc = call_compiled(fn, acc, arr->data[i]);
+    }
+    return acc;
+}
+
 double jdb_reduce_fn(JdbReduceFn fn, JdbArray* arr, double init) {
     return jdb_guard([&]() -> double {
-        if (!arr) return init;
-        double acc = init;
-        HofDepth hof_depth_scope;
-        for (int64_t i = 0, n = arr->length; i < n && i < arr->length; i++) {
-            hof_publish(arr, i);
-            acc = call_compiled(fn, acc, arr->data[i]);
-        }
-        return acc;
+        return arr ? reduce_from(fn, arr, init, 0) : init;
+    }, [] { return 0.0; });
+}
+
+// REDUCE without a start value: a first cell that is a number is the start
+// and the walk begins at the second cell. Otherwise the start is 0.
+double jdb_reduce_first_fn(JdbReduceFn fn, JdbArray* arr) {
+    return jdb_guard([&]() -> double {
+        if (!arr) return 0.0;
+        if (arr->length > 0 && cell_is_num(arr, 0)) return reduce_from(fn, arr, arr->data[0], 1);
+        return reduce_from(fn, arr, 0.0, 0);
     }, [] { return 0.0; });
 }
 

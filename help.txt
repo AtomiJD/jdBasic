@@ -2683,7 +2683,7 @@ Description: A file path in the OS temp directory that nothing else is using. Th
 
 [MOD]
 Syntax: number MOD number
-Description: Returns the remainder of an integer division.
+Description: Returns the remainder of an integer division. A divisor of zero raises the error Division by zero.
 
 [MODULE]
 Syntax: EXPORT MODULE

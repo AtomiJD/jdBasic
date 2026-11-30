@@ -958,6 +958,8 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_drop_while_fn", "__drop_while_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
     // jdb_reduce_fn(fn_ptr, array, init) -> double
     reg("jdb_reduce_fn", "__reduce_fn", f64_type, {i8_ptr_type, i8_ptr_type, f64_type}, JD_TAG_F64);
+    // jdb_reduce_first_fn(fn_ptr, array) -> double, the first cell is the start
+    reg("jdb_reduce_first_fn", "__reduce_first_fn", f64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
     // jdb_outer_fn(a, b, op_fn) -> 2D table; op is a double(double,double) funcref
     reg("jdb_outer_fn", "__outer_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
     // jdb_agg_fn(reducer_fn, keys, values, reduced_tag) -> [[key, reduced], ...]
@@ -19699,9 +19701,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             } else {
                 init_val = LLVMConstReal(f64_type, 0.0);
             }
-            auto& fn = runtime_funcs["__reduce_fn"];
+            const bool has_init = expr.args.size() >= 3;
+            auto& fn = runtime_funcs[has_init ? "__reduce_fn" : "__reduce_first_fn"];
             LLVMValueRef args[] = { closure_enter(fn_val.val), arr_ptr, init_val };
-            LLVMValueRef result = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "red");
+            LLVMValueRef result = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, has_init ? 3 : 2, "red");
             closure_leave(fn_val.val, expr.args[0].get());
             if (acc == JD_TAG_STR || acc == JD_TAG_ARR || acc == JD_TAG_NATIVE_MAP) {
                 LLVMValueRef p = LLVMBuildIntToPtr(builder, pun_f64_to_i64(result),
