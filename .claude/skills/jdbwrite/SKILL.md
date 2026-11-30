@@ -76,4 +76,4 @@ Comment **only** what is not obvious from the code or the variable/function name
 | bare `=` array copy, then mutate | force a fresh copy with `+ 0` |
 | `LEFT$(s, INSTR(s,d) - 1)` | INSTR is 0-based: `LEFT$(s, INSTR(s,d))` |
 | `IF v = NONE` on an installed runtime older than #1270 (TRUE for 0 and "") | `TYPEOF(v) = "NONE"` works everywhere |
-| `"" + obj{"missing"}` -> `"NONE"` | guard with TYPEOF first, then coerce |
+| `"" + obj{"missing"}` -> `"NONE"` on a runtime older than #1270 (now `""`) | `obj{"missing"} ?? ""` works everywhere |

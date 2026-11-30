@@ -279,7 +279,7 @@ Expected (interpreter):
 
 ## #1235 - Compiled, a missing map key joined to a text gives `0` (`"[" + m{"title"} + "]"` prints `[0]`); the interpreter prints `[NONE]`
 
-Class A (inference of an untyped value), test of stage #1266.
+Fixed on both backends by #1270 (NONE joins as an empty text); kept as a check.
 
 ```basic
 OPTION "EXPLICIT"
@@ -291,12 +291,12 @@ PRINT m{"title"} + "x"
 PRINT m{"title"}
 ```
 
-Expected (interpreter):
+Expected (both backends):
 
 ```
-[NONE]
-NONEbo
-NONEx
+[]
+bo
+x
 NONE
 ```
 

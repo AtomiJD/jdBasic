@@ -50,7 +50,7 @@ Read these before writing any jdBasic. Each one is a real, recurring mistake.
 | `5 AND 3` is bitwise | `AND`, `OR`, `NOT`, `XOR` are logical; bitwise is `BAND`, `BOR`, `BXOR`, `BNOT`, `SHL`, `SHR` |
 | `AND` stops early | `AND` and `OR` evaluate both sides; `ANDALSO` and `ORELSE` stop early |
 | `MAX(a, b)` | `MAX`, `MIN`, `SUM`, `MEAN` reduce **one array**: `MAX([a, b])` |
-| `IF x = NONE` tests absence | `x = NONE` is also true for `0` and `""`; use `TYPEOF(x) = "NONE"` or `??` |
+| `x = NONE` is true for `0` | it is true only for NONE (since #1270); `??` is the short form |
 | `TYPEOF(m) = "MAP"` | a map is `"OBJECT"`; numbers are `"INT64"` and `"FLOAT64"`, test with `ISNUM` |
 | `PI`, `E`, `TAU` | the constants are `MATH.PI` and `MATH.E`; there is no bare `PI` |
 | `TIMER` for frame time | `TICK()` answers milliseconds since start |
@@ -253,7 +253,7 @@ PRINT TYPEOF(MATH.PI), ROUND(MATH.PI, 4)
 ```
 
 ```text
-TRUE TRUE
+FALSE FALSE
 FALSE TRUE
 TRUE 118
 5 2

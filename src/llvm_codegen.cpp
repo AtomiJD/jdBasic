@@ -13445,16 +13445,33 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     if (ne) v = LLVMBuildXor(builder, v, LLVMConstInt(i64_type, 1, 0), "not_none");
                     return { v, JD_TAG_BOOL };
                 }
-                // Two variables, one of them runtime-typed: when either holds
-                // NONE, they are equal only if both do.
-                auto runtime_var = [&](const Expr& e) {
-                    if (e.kind != ExprKind::VARIABLE) return false;
-                    VarInfo* vi = lookup_var(e.str_val);
-                    return vi && vi->tag == JD_TAG_RUNTIME;
+                // Reads that may hold NONE (a runtime-typed variable, a cell or
+                // key of a map or runtime-typed value): when either side is
+                // NONE, they are equal only if both are. Only plain reads, which
+                // may be evaluated more than once.
+                std::function<bool(const Expr&)> pure_read = [&](const Expr& e) -> bool {
+                    switch (e.kind) {
+                        case ExprKind::LITERAL_INT: case ExprKind::LITERAL_FLOAT:
+                        case ExprKind::LITERAL_STRING: case ExprKind::LITERAL_BOOL: return true;
+                        case ExprKind::VARIABLE: return lookup_var(e.str_val) != nullptr;
+                        case ExprKind::INDEX:
+                            if (!e.left || !pure_read(*e.left) || (e.right && !pure_read(*e.right))) return false;
+                            for (auto& a : e.args) if (a && !pure_read(*a)) return false;
+                            return true;
+                        default: return false;
+                    }
                 };
-                if (expr.left->kind == ExprKind::VARIABLE && expr.right->kind == ExprKind::VARIABLE &&
-                    lookup_var(expr.left->str_val) && lookup_var(expr.right->str_val) &&
-                    (runtime_var(*expr.left) || runtime_var(*expr.right))) {
+                auto may_be_none = [&](const Expr& e) {
+                    const Expr* root = &e;
+                    bool cell = false;
+                    while (root->kind == ExprKind::INDEX && root->left) { root = root->left.get(); cell = true; }
+                    if (root->kind != ExprKind::VARIABLE) return false;
+                    VarInfo* vi = lookup_var(root->str_val);
+                    if (!vi) return false;
+                    return vi->tag == JD_TAG_RUNTIME || (cell && vi->tag == JD_TAG_NATIVE_MAP);
+                };
+                if (pure_read(*expr.left) && pure_read(*expr.right) &&
+                    (may_be_none(*expr.left) || may_be_none(*expr.right))) {
                     auto none_of = [&](Expr* side) {
                         Expr test;
                         test.kind = ExprKind::CALL;

@@ -337,5 +337,14 @@ CheckEq(branch$, "none", "IF m{k} = NONE takes the THEN branch for a missing key
 IF ev$ <> NONE THEN branch$ = "set" ELSE branch$ = "unset"
 CheckEq(branch$, "set", "IF s$ <> NONE takes the THEN branch for an empty text")
 
+
+' --- a missing key against a value that is not NONE
+DIM cells AS ARRAY = [0, 5]
+Check(NOT (m{"nope"} = 0), "a missing key = 0 is FALSE")
+Check(NOT (m{"nope"} = ""), "a missing key = an empty text is FALSE")
+Check(m{"nope"} <> 0, "a missing key <> 0 is TRUE")
+Check(m{"nope"} = m{"gone"}, "two missing keys are equal")
+Check(NOT (cells[0] = m{"nope"}), "a cell holding 0 = a missing key is FALSE")
+Check(NOT (m{"zero"} = m{"nope"}), "a key holding 0 = a missing key is FALSE")
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1
