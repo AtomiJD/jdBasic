@@ -340,6 +340,7 @@ void run_source(VM& vm, const std::string& source) {
     LOAD_TRACE("enter");
     Compiler c;
     c.seed_globals(vm.get_global_names());
+    c.seed_declared_globals(vm.dim_globals);
     // The token stream and the syntax tree are finished once the chunk
     // is built - the chunk owns its own constants and names - so they go
     // before the program runs rather than sitting beside it for its whole
@@ -366,6 +367,7 @@ void run_source(VM& vm, const std::string& source) {
         LOAD_TRACE("compiled");
     }
     LOAD_TRACE("freed");
+    vm.dim_globals.insert(c.declared_globals().begin(), c.declared_globals().end());
     vm.run_code(c.main_chunk(), c.functions());
     LOAD_TRACE("ran");
 }
@@ -383,6 +385,7 @@ std::string recompile_source(VM& vm, const std::string& source) {
     auto ast = parser.parse();
     Compiler c;
     c.seed_globals(vm.get_global_names());
+    c.seed_declared_globals(vm.dim_globals);
     c.compile(ast);
     auto& fns = c.functions();
     auto [added, updated] = vm.merge_funcs(fns);

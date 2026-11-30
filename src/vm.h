@@ -125,6 +125,12 @@ public:
     // to the next and `DIM x AS T` would be refused. Cleared by reset().
     std::unordered_set<std::string> known_types;
 
+    // Globals a chunk declared with DIM at its top level. A FOR or FOR EACH
+    // inside a FUNC of a later chunk loops over such a global, while a name
+    // that is global only because a top-level loop or assignment made it
+    // stays the FUNC's own. Cleared by reset().
+    std::unordered_set<std::string> dim_globals;
+
     // Callback for EXECUTE/EVAL - set by the host to provide compilation
     using CompileAndRunFunc = std::function<void(VM&, const std::string&)>;
     using CompileAndEvalFunc = std::function<Value(VM&, const std::string&)>;

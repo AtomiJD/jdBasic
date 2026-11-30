@@ -5060,6 +5060,7 @@ bool LLVMCodegen::compile(const std::vector<StmtPtr>& program,
     init_module();
     declare_runtime_functions();
     create_main_function();
+    collect_dim_globals(program);
     declare_functions(program);
     // A FUNC or SUB declared inside a block (IF, a loop, SELECT, TRY or
     // another FUNC) gets no compiled function, so its calls would compile
@@ -5231,6 +5232,7 @@ bool LLVMCodegen::emit_ir(const std::vector<StmtPtr>& program) {
     init_module();
     declare_runtime_functions();
     create_main_function();
+    collect_dim_globals(program);
     declare_functions(program);
     codegen_program(program);
     if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder)))
@@ -11755,13 +11757,19 @@ void LLVMCodegen::codegen_for(const Stmt& stmt) {
     // a double slot makes every read of the variable a denormal near zero, and
     // truncating a fractional STEP to an integer gives a step of 0.
     VarInfo* vi = lookup_var(stmt.var_name);
-    // Inside a FUNC or SUB the control variable is local even when a global
-    // has its name, as in the interpreter.
+    // Inside a FUNC or SUB the control variable is the global only when the
+    // top level DIMs that name and the FUNC does not; otherwise it is local.
     if (vi && scopes.size() > 1) {
         bool local = false;
         for (size_t si = 1; si < scopes.size() && !local; si++)
             local = scopes[si].vars.count(stmt.var_name) > 0;
-        if (!local) vi = nullptr;
+        if (!local && !loop_var_is_global(stmt.var_name)) vi = nullptr;
+        if (vi && !local && !jd_is_f64_tag(vi->tag) && vi->tag != JD_TAG_I64 && vi->tag != JD_TAG_RUNTIME) {
+            report_error(stmt.source_file(), stmt.line,
+                "FOR " + stmt.var_name + " counts with the global " + stmt.var_name +
+                ", which does not hold a number; DIM a counter of its own in the FUNC");
+            vi = nullptr;
+        }
     }
     LLVMValueRef var_alloca;
     bool use_f64 = false;
@@ -12413,8 +12421,36 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
         }
         return v;
     };
-    VarInfo* key_vi = stmt.label.empty() ? nullptr : make_loop_var(stmt.label, JD_TAG_I64);
-    VarInfo* var_vi = make_loop_var(stmt.var_name, numeric_tag);
+    // Inside a FUNC a loop variable named like a DIMmed global is that
+    // global: the pass walks a hidden local, and each pass assigns it to
+    // the global the way `name = value` does, counts and kinds included.
+    // Only a global that holds a number, a truth value or a date takes the
+    // pass's value as a plain copy. A text, a map or an array would keep a
+    // cell of the walked collection that the walk frees when it ends, so
+    // such a global is refused until it can own what it takes (#1213).
+    auto loop_slot_name = [&](const std::string& name) -> std::string {
+        if (scopes.size() <= 1 || name.empty() || !loop_var_is_global(name))
+            return name;
+        VarInfo* gv = lookup_var(name);
+        if (!gv) return name;
+        int gt = gv->tag;
+        bool copied = gt == JD_TAG_I64 || jd_is_f64_tag(gt) ||
+                      gt == JD_TAG_BOOL || gt == JD_TAG_DATE;
+        if (!copied) {
+            report_error(stmt.source_file(), stmt.line,
+                "FOR EACH " + name + " walks with the global " + name +
+                ", which holds a text, a map, an array or a value of any kind; compiled, a loop "
+                "in a FUNC may for now write only a global that holds a number (#1213). DIM a "
+                "variable of its own in the FUNC");
+            return name;
+        }
+        std::string hidden = "__each" + std::to_string(each_global_counter++) + "_" + name;
+        return hidden;
+    };
+    std::string key_slot = stmt.label.empty() ? "" : loop_slot_name(stmt.label);
+    std::string var_slot = loop_slot_name(stmt.var_name);
+    VarInfo* key_vi = stmt.label.empty() ? nullptr : make_loop_var(key_slot, JD_TAG_I64);
+    VarInfo* var_vi = make_loop_var(var_slot, numeric_tag);
     int iter_tag = var_vi->tag;
 
     LLVMBasicBlockRef cond_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "each.cond");
@@ -12520,6 +12556,19 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
         }
     }
 
+    // The pass's value into the global the loop variable names
+    auto assign_global = [&](const std::string& global_name, const std::string& slot) {
+        if (slot == global_name) return;
+        Stmt as;
+        as.kind = StmtKind::ASSIGN;
+        as.var_name = global_name;
+        as.line = stmt.line;
+        as.file = stmt.file;
+        as.expr = make_var(slot, stmt.line);
+        codegen_let_or_assign(as);
+    };
+    if (!stmt.label.empty()) assign_global(stmt.label, key_slot);
+    assign_global(stmt.var_name, var_slot);
     for (auto& s : stmt.body) { if (s) codegen_stmt(*s); }
     if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder)))
         LLVMBuildBr(builder, inc_bb);
@@ -22463,11 +22512,12 @@ bool LLVMCodegen::expr_involves_strings(const Expr& e) {
 std::unordered_set<std::string> LLVMCodegen::fn_local_names(const Stmt& fn) const {
     std::unordered_set<std::string> names;
     for (auto& p : fn.params()) names.insert(p.name);
+    std::vector<std::string> loop_vars;
     std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
         if (s.kind == StmtKind::DIM && !s.var_name.empty()) names.insert(s.var_name);
         if ((s.kind == StmtKind::FOR_LOOP || s.kind == StmtKind::FOR_EACH) && !s.var_name.empty())
-            names.insert(s.var_name);
-        if (s.kind == StmtKind::FOR_EACH && !s.label.empty()) names.insert(s.label);
+            loop_vars.push_back(s.var_name);
+        if (s.kind == StmtKind::FOR_EACH && !s.label.empty()) loop_vars.push_back(s.label);
         for (auto& n : s.destruct_vars()) names.insert(n);
         for (auto& br : s.branches) for (auto& b : br.body) if (b) walk(*b);
         for (auto& b : s.body)           if (b) walk(*b);
@@ -22475,7 +22525,30 @@ std::unordered_set<std::string> LLVMCodegen::fn_local_names(const Stmt& fn) cons
         for (auto& f : s.finally_body()) if (f) walk(*f);
     };
     for (auto& b : fn.body) if (b) walk(*b);
+    // A loop over a DIMmed global the FUNC does not declare is the global.
+    for (auto& v : loop_vars)
+        if (names.count(v) || !dim_globals.count(v)) names.insert(v);
     return names;
+}
+
+void LLVMCodegen::collect_dim_globals(const std::vector<StmtPtr>& program) {
+    std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
+        if (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB ||
+            s.kind == StmtKind::TYPE_DECL) return;
+        if (s.kind == StmtKind::DIM && !s.var_name.empty()) dim_globals.insert(s.var_name);
+        for (auto& br : s.branches) for (auto& b : br.body) if (b) walk(*b);
+        for (auto& b : s.body)           if (b) walk(*b);
+        for (auto& c : s.catch_body())   if (c) walk(*c);
+        for (auto& f : s.finally_body()) if (f) walk(*f);
+    };
+    for (auto& s : program) if (s) walk(*s);
+}
+
+bool LLVMCodegen::loop_var_is_global(const std::string& name) const {
+    if (scopes.size() <= 1) return true;
+    for (size_t si = 1; si < scopes.size(); si++)
+        if (scopes[si].vars.count(name)) return false;
+    return dim_globals.count(name) > 0;
 }
 
 // The variables whose own buffer an expression can evaluate to, rather than

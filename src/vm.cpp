@@ -439,6 +439,7 @@ void VM::reset() {
     is_stopped = false;
     event_handlers.clear();
     known_types.clear();
+    dim_globals.clear();
     func_map_generation++;
 }
 
@@ -1031,7 +1032,10 @@ void VM::run() {
             auto& se = state.as_array()->elements;
             // The state is a variable of the program, so code can overwrite
             // it; only the shape this opcode built is read.
-            bool state_ok = se.size() >= 3 && se[0].to_int() >= 0;
+            // An array or a string keeps a third entry, a map the key and
+            // value arrays; a channel and NONE need the position only.
+            size_t need = (iter.type == ValueType::ARRAY || iter.type == ValueType::STRING) ? 3 : 2;
+            bool state_ok = se.size() >= need && se[0].to_int() >= 0;
             if (state_ok && iter.type == ValueType::OBJECT)
                 state_ok = se.size() >= 4 && se[2].type == ValueType::ARRAY &&
                            se[3].type == ValueType::ARRAY &&

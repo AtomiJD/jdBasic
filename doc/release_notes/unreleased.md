@@ -4,6 +4,17 @@ Range: `v1.3.0..HEAD`.
 
 ## New
 
+- **`lib/cells.jdb`: a sheet and a notebook on one engine, without a
+  window** (#1157-#1165): cells in Excel notation (`=SUM(A1:A10) * 1.19`)
+  that compute themselves, ranges as arrays, spills, names and per-cell
+  errors, formulas screened before they run; `.jdsheet` files with a code
+  tab; Markdown notebooks whose `jdb` blocks rerun with the blocks that read
+  what they write, their outputs kept below them; CSV and xlsx values in
+  and out, formulas never translated. `tools/cells_cli.jdb` runs, checks
+  and exports sheets and notebooks from the command line (`check` for CI)
+  and serves a notebook in the browser on 127.0.0.1 with a token.
+- **`JDB.NAMES(code$)`** (#1157): the names a snippet reads, writes and
+  defines, from its parse tree without running it.
 - **`FORM.PRINTAREA()`** (#1116): the width and height inside the page
   setup's margins in twips, for the printer and paper chosen last or the
   default printer, so a program can lay content out to the page before it
@@ -112,7 +123,26 @@ Range: `v1.3.0..HEAD`.
 
 ## Changed
 
+- **A FUNC from `EXECUTE`, `EVAL`, the REPL or `jdb_eval` sees the
+  globals the VM holds** (#1226): it reads and assigns a global an earlier
+  chunk created, as a function in a single file does; a global created
+  after it was compiled is still not seen until it is defined again.
+- **Loop variables inside a FUNC or SUB** (#1251): a `FOR` or `FOR EACH`
+  counts with the global of its name when the top level declares it with
+  `DIM` and the FUNC does not; any other loop variable is the FUNC's own,
+  also one a top-level loop made global without `DIM`. Before, `FOR` was
+  always local and `FOR EACH` wrote the global in the interpreter only.
+  `--lint` names every loop that writes a global. Compiled, a `FOR EACH`
+  in a FUNC over a global that holds a text, a map or an array is refused
+  for now (#1213); the interpreter writes it.
+- **P-code revision 3**: `FOREACH_NEXT` pushes three values for every loop;
+  an older runtime refuses the new p-code with the revision named.
+
 ## Fixed
+
+- **`FOR EACH` keeps the VM stack balanced** whatever its hidden state
+  holds: a loop variable count taken from that state, or a state of another
+  shape, walked the stack or indexed past it.
 
 - **`MKTEMP$` never answers the same path twice** (#1131): on Windows two
   calls right after each other could answer one path, so a program that

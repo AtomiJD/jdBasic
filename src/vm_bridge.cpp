@@ -120,7 +120,9 @@ static void run_on_vm(VM& vm, const std::string& source) {
     auto ast = parser.parse();
     Compiler compiler;
     compiler.seed_globals(vm.get_global_names());
+    compiler.seed_declared_globals(vm.dim_globals);
     compiler.compile(ast);
+    vm.dim_globals.insert(compiler.declared_globals().begin(), compiler.declared_globals().end());
     vm.run_code(compiler.main_chunk(), compiler.functions());
 }
 

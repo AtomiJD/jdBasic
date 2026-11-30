@@ -1,0 +1,127 @@
+' A FOR or FOR EACH inside a FUNC or SUB loops over the global of its name
+' when the top level declares that name with DIM and the FUNC does not; a
+' name that is global only because a top-level loop or assignment made it
+' stays the FUNC's own. Both backends alike.
+
+DIM passed = 0
+DIM failed = 0
+
+SUB Check(ok, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+DIM item = "main"
+DIM n = 100
+DIM num_item = 0
+DIM count_to AS INTEGER = 0
+DIM pos = 0
+DIM val_at = 0
+DIM nl$ = CHR$(10)
+
+SUB EachNum()
+    FOR EACH num_item IN [3, 4]
+    NEXT
+ENDSUB
+
+SUB CountN()
+    FOR n = 1 TO 2
+    NEXT n
+ENDSUB
+
+SUB CountTyped()
+    FOR count_to = 5 TO 7
+    NEXT count_to
+ENDSUB
+
+SUB EachPair()
+    FOR EACH pos, val_at IN [10, 20]
+    NEXT
+ENDSUB
+
+FUNC OwnItem()
+    DIM item = "own"
+    FOR EACH item IN ["p", "q"]
+    NEXT
+    RETURN item
+ENDFUNC
+
+FUNC ParamItem(item)
+    FOR EACH item IN ["r", "s"]
+    NEXT
+    RETURN item
+ENDFUNC
+
+' What the global holds while the loop runs, as a FUNC called from the body
+FUNC SeenNum()
+    RETURN num_item
+ENDFUNC
+
+FUNC SeenDuring()
+    DIM seen = 0.0
+    FOR EACH num_item IN [5, 6]
+        seen = seen * 10 + SeenNum()
+    NEXT
+    RETURN seen
+ENDFUNC
+
+EachNum()
+Check(num_item = 4, "FOR EACH in a SUB leaves the DIMmed global at its last element")
+CountN()
+Check(n = 3, "FOR in a SUB counts with the DIMmed global, which ends past the bound")
+CountTyped()
+Check(count_to = 8, "a typed whole-number global")
+EachPair()
+Check(pos = 1 ANDALSO val_at = 20, "both variables of a FOR EACH pair")
+Check(OwnItem() = "q" ANDALSO item = "main", "a FUNC that DIMs the name keeps the loop its own")
+Check(ParamItem("x") = "s" ANDALSO item = "main", "a parameter of the name keeps the loop its own")
+Check(SeenDuring() = 56, "a FUNC called from the body sees each element in the global")
+
+' Text globals run through the VM on both backends: compiled, a FOR EACH in
+' a FUNC may not write a text global yet (#1213).
+EXECUTE("DIM lv_item = ""main""" + nl$ + "DIM lv_label$ AS STRING = ""main""")
+EXECUTE("SUB LvEachItem()" + nl$ + "    FOR EACH lv_item IN [""a"", ""b""]" + nl$ + "    NEXT" + nl$ + "ENDSUB")
+EXECUTE("SUB LvEachLabel()" + nl$ + "    FOR EACH lv_label$ IN [""x"", ""y"", ""z""]" + nl$ + "    NEXT" + nl$ + "ENDSUB")
+EXECUTE("LvEachItem()" + nl$ + "LvEachLabel()")
+Check(EVAL("lv_item") = "b", "FOR EACH in a SUB writes a DIMmed text global (the #1251 case)")
+Check(EVAL("lv_label$") = "z", "a typed text global")
+
+' A counter of a top-level loop without DIM is no declared global: a FUNC
+' called from inside that loop counts with its own.
+FUNC InnerSum(k)
+    DIM total = 0
+    FOR i = 1 TO k
+        total = total + i
+    NEXT i
+    RETURN total
+ENDFUNC
+
+FUNC InnerEach$()
+    DIM s$ = ""
+    FOR EACH w IN ["m", "n"]
+        s$ = s$ + w
+    NEXT
+    RETURN s$
+ENDFUNC
+
+DIM outer_runs = 0
+DIM sums = ""
+FOR i = 1 TO 3
+    outer_runs = outer_runs + 1
+    sums = sums + STR$(InnerSum(4)) + " "
+NEXT i
+Check(outer_runs = 3, "a FUNC with FOR i does not touch the counter of the top-level loop")
+Check(sums = "10 10 10 ", "and counts on its own")
+
+DIM eaches = ""
+FOR EACH w IN ["a", "b"]
+    eaches = eaches + w + InnerEach$()
+NEXT
+Check(eaches = "amnbmn", "a FUNC with FOR EACH w leaves the top-level loop variable alone")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

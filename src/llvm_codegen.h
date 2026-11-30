@@ -629,6 +629,14 @@ private:
     void free_closure_in_slot(LLVMValueRef slot, bool note_local = true);
     void scan_param_escapes(const std::vector<StmtPtr>& program);
     std::unordered_set<std::string> fn_local_names(const Stmt& fn) const;
+    // The globals the top level declares with DIM. A FOR or FOR EACH inside
+    // a FUNC or SUB loops over such a global unless the FUNC declares the
+    // name itself; any other loop variable there is the FUNC's own.
+    std::unordered_set<std::string> dim_globals;
+    void collect_dim_globals(const std::vector<StmtPtr>& program);
+    // Whether a loop variable inside the FUNC being compiled is the global.
+    bool loop_var_is_global(const std::string& name) const;
+    int each_global_counter = 0;
     bool body_lets_escape(const std::vector<StmtPtr>& body, const std::string& p);
     // FOR EACH loops after which the keys or characters walked can go.
     std::unordered_set<const Stmt*> foreach_release;

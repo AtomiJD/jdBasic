@@ -77,6 +77,12 @@ uint16_t Compiler::resolve_var(const std::string& name) {
     return slot;
 }
 
+bool Compiler::loop_var_is_global(const std::string& name) const {
+    if (scopes.size() <= 1) return true;
+    if (scopes.back().locals.count(name) > 0) return false;
+    return dim_globals.count(name) > 0;
+}
+
 bool Compiler::should_use_global(const std::string& name) const {
     // Always global if in main scope
     if (scopes.size() <= 1) return true;
@@ -252,8 +258,11 @@ void Compiler::collect_globals(const std::vector<StmtPtr>& program) {
 
 void Compiler::collect_globals_stmt(const Stmt& stmt) {
     switch (stmt.kind) {
-        case StmtKind::LET:
         case StmtKind::DIM:
+            known_globals.insert(stmt.var_name);
+            dim_globals.insert(stmt.var_name);
+            break;
+        case StmtKind::LET:
         case StmtKind::ASSIGN:
             known_globals.insert(stmt.var_name);
             break;
@@ -694,7 +703,14 @@ void Compiler::compile_stmt(const Stmt& stmt) {
 
             // Stack now: [..., new_state, index or key, value]. Pop the values
             // into the loop variables (one variable drops the index), then
-            // new_state back to the temp slot.
+            // new_state back to the temp slot. Inside a function a loop
+            // variable is the global only for a name the top level DIMs.
+            if (scopes.size() > 1) {
+                if (!loop_var_is_global(stmt.var_name) && current_scope().locals.count(stmt.var_name) == 0)
+                    resolve_local(stmt.var_name);
+                if (pair && !loop_var_is_global(stmt.label) && current_scope().locals.count(stmt.label) == 0)
+                    resolve_local(stmt.label);
+            }
             emit_var_store(stmt.var_name, stmt.line, /*prefer_local=*/false);
             if (pair) emit_var_store(stmt.label, stmt.line, /*prefer_local=*/false);
             else current_chunk().emit(OpCode::POP, stmt.line);
@@ -1249,9 +1265,11 @@ void Compiler::compile_for(const Stmt& stmt) {
 
     // 1. Initialize: var = start
     compile_expr(*stmt.expr);
-    // Inside a function, the loop variable is always local - force-register
-    // it so the inner FOR doesn't clobber an outer global with the same name.
-    if (scopes.size() > 1 && scopes.back().locals.count(stmt.var_name) == 0) {
+    // Inside a function the loop variable is the global only when the top
+    // level declared that name with DIM; otherwise it is the function's own,
+    // so a FUNC does not count with the counter of a top-level loop.
+    if (scopes.size() > 1 && !loop_var_is_global(stmt.var_name) &&
+        scopes.back().locals.count(stmt.var_name) == 0) {
         resolve_local(stmt.var_name);
     }
     bool is_global = should_use_global(stmt.var_name);

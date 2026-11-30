@@ -55,6 +55,13 @@ public:
             if (kv.first.compare(0, 2, "__") != 0) known_globals.insert(kv.first);
     }
 
+    // The globals declared with DIM at the top level: this compilation's,
+    // and those of earlier chunks on the same VM.
+    const std::unordered_set<std::string>& declared_globals() const { return dim_globals; }
+    void seed_declared_globals(const std::unordered_set<std::string>& names) {
+        dim_globals.insert(names.begin(), names.end());
+    }
+
 private:
     std::vector<CompilerScope> scopes;
     std::vector<FuncProto> funcs;
@@ -82,6 +89,12 @@ private:
 
     // Known global variable names (collected before function compilation)
     std::unordered_set<std::string> known_globals;
+    // The subset declared with DIM at the top level. Only these are the
+    // globals a FOR or FOR EACH inside a FUNC loops over; any other loop
+    // variable there is the FUNC's own.
+    std::unordered_set<std::string> dim_globals;
+    // Whether a loop inside the FUNC being compiled uses the global name.
+    bool loop_var_is_global(const std::string& name) const;
     // Names declared AS STRING without the sigil, so INPUT keeps text in them.
     std::unordered_set<std::string> string_typed_vars;
 
