@@ -25,6 +25,11 @@
 #include <functional>
 #include <cstring>
 
+static std::string type_report_upper(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), ::toupper);
+    return s;
+}
+
 namespace {
 // What jdrt_val_kind answers. Their own numbering rather than ValueType's, so
 // reordering an interpreter enum cannot silently change what an already
@@ -5854,6 +5859,7 @@ bool LLVMCodegen::is_unknown_module_name(const std::string& dotted) {
 bool LLVMCodegen::compile(const std::vector<StmtPtr>& program,
                            const std::string& output_exe,
                            const std::string& source_path) {
+    type_report_main = source_path;
     init_module();
     declare_runtime_functions();
     create_main_function();
@@ -5943,6 +5949,7 @@ bool LLVMCodegen::compile(const std::vector<StmtPtr>& program,
     }
 
     codegen_program(program);
+    write_type_report(program);
 
     // STRICT/EXPLICIT diagnostics accumulated during codegen_program are
     // fatal - print them all so the user sees every violation, not just
@@ -7577,6 +7584,7 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
             break;
         case StmtKind::DIM:
             codegen_dim(stmt);
+            type_site_dim(stmt);
             finish_pending_adopts();
             break;
         case StmtKind::INDEX_ASSIGN:
@@ -8859,6 +8867,8 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
             ScopedLeafTag _lt(this, ret_ty == dyn_ret_ty() ? JD_TAG_RUNTIME : -1);
             rv = codegen_expr(*stmt.expr);
         }
+        if (type_report)
+            type_note_key("R\t" + type_report_upper(current_fn_name), rv, stmt.expr.get());
         // An owned local the result may be (a bare read, either side of ??,
         // whatever the result kind) leaves the frame with the caller; its
         // shadow is cleared so the exit block keeps it.
@@ -9991,6 +10001,12 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         stmt.expr->kind == ExprKind::VARIABLE &&
         current_date_params.count(stmt.expr->str_val)) {
         rhs = { text_into_date(rhs.val), JD_TAG_DATE };
+    }
+    if (type_report && vi && stmt.expr) {
+        type_note_slot(vi->alloca_val, rhs, stmt.expr.get());
+        if (current_param_names.count(stmt.var_name))
+            type_note_key("B\t" + type_report_upper(current_fn_name) + "\t" +
+                          type_report_upper(stmt.var_name), rhs, stmt.expr.get());
     }
     // Under JDB_VARIANT a variable that holds its value with its tag keeps
     // doing so whatever is assigned.
@@ -19716,6 +19732,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 ScopedLeafTag _lt(this, arg_leaf_hint);
                 av = codegen_expr(*call_args[i]);
             }
+            if (type_report)
+                type_note_key("P\t" + type_report_upper(name) + "\t" + std::to_string(i),
+                              av, call_args[i]);
             if (av.tag == JD_TAG_STR && !std::getenv("JDB_NO_STROWN") &&
                 (av.owned || expr_yields_fresh_string(*call_args[i])) &&
                 !param_escapes_at(name, i))
@@ -24859,6 +24878,116 @@ bool LLVMCodegen::variant_fresh_text(const TypedValue& rhs, const Expr* src) {
     }
     return (src->kind == ExprKind::BINARY || src->kind == ExprKind::CALL) &&
            (rhs.owned || expr_yields_fresh_string(*src));
+}
+
+std::string LLVMCodegen::type_tag_name(int tag) {
+    if (tag == JD_TAG_I64) return "INTEGER";
+    if (tag == JD_TAG_DATE) return "DATE";
+    if (jd_is_f64_tag(tag)) return "DOUBLE";
+    switch (tag) {
+        case JD_TAG_STR: return "STRING";
+        case JD_TAG_BOOL: return "BOOLEAN";
+        case JD_TAG_DATE: return "DATE";
+        case JD_TAG_ARR: return "ARRAY";
+        case JD_TAG_NATIVE_MAP: return "MAP";
+        case JD_TAG_FUNCREF: return "FUNCREF";
+        case JD_TAG_NONE: return "NONE";
+        case -1: return "VOID";
+        default: return "VARIANT";
+    }
+}
+
+std::string LLVMCodegen::type_kind_name(const TypedValue& v, const Expr* src) {
+    if (src) {
+        std::string udt = expr_udt_type(*src);
+        if (!udt.empty()) return udt;
+    }
+    return type_tag_name(v.tag);
+}
+
+void LLVMCodegen::type_note_slot(LLVMValueRef slot, const TypedValue& v, const Expr* src) {
+    if (!type_report || !slot) return;
+    type_seen_slot[slot].insert(type_kind_name(v, src));
+}
+
+void LLVMCodegen::type_note_key(const std::string& key, const TypedValue& v, const Expr* src) {
+    if (!type_report) return;
+    type_seen_key[key].insert(type_kind_name(v, src));
+}
+
+// A DIM without a type, after codegen_dim made its slot.
+void LLVMCodegen::type_site_dim(const Stmt& stmt) {
+    if (!type_report || stmt.var_type != VarType::NONE || stmt.var_name.empty() ||
+        stmt.var_name.back() == '$' || !(stmt.label.empty() || stmt.label == "__EXPORT__"))
+        return;
+    VarInfo* vi = lookup_var(stmt.var_name);
+    if (!vi || !vi->alloca_val || type_site_of_slot.count(vi->alloca_val)) return;
+    TypeSite site;
+    site.kind = "dim";
+    site.file = stmt.source_file().empty() ? type_report_main : stmt.source_file();
+    site.scope = current_fn_name;
+    site.name = stmt.var_name;
+    site.line = stmt.line;
+    site.chosen = stmt.expr ? type_tag_name(vi->tag) : "NONE";
+    if (stmt.expr) {
+        std::string udt = expr_udt_type(*stmt.expr);
+        if (!udt.empty()) site.chosen = udt;
+    }
+    type_site_of_slot[vi->alloca_val] = type_sites.size();
+    type_sites.push_back(site);
+}
+
+void LLVMCodegen::write_type_report(const std::vector<StmtPtr>& program) {
+    if (!type_report) return;
+    FILE* f = std::fopen(std::getenv("JDB_TYPE_REPORT"), "ab");
+    if (!f) return;
+    auto join = [](const std::set<std::string>& s) {
+        std::string out;
+        for (auto& k : s) { if (!out.empty()) out += ","; out += k; }
+        return out;
+    };
+    auto emit = [&](const TypeSite& s, const std::set<std::string>& seen) {
+        std::fprintf(f, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", s.kind.c_str(), s.file.c_str(),
+                     s.line, s.scope.c_str(), s.name.c_str(), s.chosen.c_str(),
+                     join(seen).c_str());
+    };
+    for (auto& [slot, idx] : type_site_of_slot) {
+        auto it = type_seen_slot.find(slot);
+        emit(type_sites[idx], it == type_seen_slot.end() ? std::set<std::string>{} : it->second);
+    }
+    for (auto& sp : program) {
+        if (!sp || (sp->kind != StmtKind::FUNCTION && sp->kind != StmtKind::SUB)) continue;
+        const Stmt& fn = *sp;
+        auto fit = user_functions.find(fn.func_name);
+        if (fit == user_functions.end()) fit = user_functions.find(type_report_upper(fn.func_name));
+        std::string file = fn.source_file().empty() ? type_report_main : fn.source_file();
+        std::string up = type_report_upper(fn.func_name);
+        for (size_t i = 0; i < fn.params().size(); i++) {
+            const Param& p = fn.params()[i];
+            if (p.type != VarType::NONE || p.name.empty() || p.name.back() == '$') continue;
+            TypeSite s;
+            s.kind = "param"; s.file = file; s.line = fn.line; s.scope = fn.func_name; s.name = p.name;
+            s.chosen = fit != user_functions.end() && i < fit->second.param_tags.size()
+                ? type_tag_name(fit->second.param_tags[i]) : "VARIANT";
+            std::set<std::string> seen;
+            auto k = type_seen_key.find("P\t" + up + "\t" + std::to_string(i));
+            if (k != type_seen_key.end()) seen = k->second;
+            auto b = type_seen_key.find("B\t" + up + "\t" + type_report_upper(p.name));
+            if (b != type_seen_key.end()) seen.insert(b->second.begin(), b->second.end());
+            emit(s, seen);
+        }
+        if (fn.kind == StmtKind::FUNCTION && fn.return_type == VarType::NONE &&
+            !fn.func_name.empty() && fn.func_name.back() != '$') {
+            TypeSite s;
+            s.kind = "func"; s.file = file; s.line = fn.line; s.scope = fn.func_name; s.name = fn.func_name;
+            s.chosen = fit != user_functions.end() ? type_tag_name(fit->second.return_tag) : "VARIANT";
+            std::set<std::string> seen;
+            auto k = type_seen_key.find("R\t" + up);
+            if (k != type_seen_key.end()) seen = k->second;
+            emit(s, seen);
+        }
+    }
+    std::fclose(f);
 }
 
 // A string going into a runtime-tagged slot that owns its text. Only a text

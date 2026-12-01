@@ -7,6 +7,9 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <stack>
+#include <set>
+#include <map>
+#include <cstdlib>
 #include "ast.h"
 #include "jdb_tags.h"
 #include "llvm-c/Core.h"
@@ -598,6 +601,22 @@ private:
     bool copy_param_returns = false;
     const Stmt* escape_scan_fn = nullptr;
     static bool string_param(const Stmt& fn, const std::string& name);
+    // JDB_TYPE_REPORT=<file>: every DIM, parameter and FUNC answer without
+    // a type, the kind -c gave it and the kinds stored into it, appended
+    // to <file> as tab-separated lines (tools/jdb_type_dims.jdb reads it).
+    bool type_report = std::getenv("JDB_TYPE_REPORT") != nullptr;
+    std::string type_report_main;
+    struct TypeSite { std::string kind, file, scope, name, chosen; int line = 0; };
+    std::vector<TypeSite> type_sites;
+    std::unordered_map<LLVMValueRef, size_t> type_site_of_slot;
+    std::unordered_map<LLVMValueRef, std::set<std::string>> type_seen_slot;
+    std::map<std::string, std::set<std::string>> type_seen_key;
+    std::string type_kind_name(const TypedValue& v, const Expr* src);
+    static std::string type_tag_name(int tag);
+    void type_note_slot(LLVMValueRef slot, const TypedValue& v, const Expr* src);
+    void type_note_key(const std::string& key, const TypedValue& v, const Expr* src);
+    void type_site_dim(const Stmt& stmt);
+    void write_type_report(const std::vector<StmtPtr>& program);
     // Maps built by a MAP_LITERAL whose cells are scalars, strings and maps
     // of the same kind: nothing else points into them, so a consumer that
     // copies the map may free the whole tree (jdb_map_free_tree).

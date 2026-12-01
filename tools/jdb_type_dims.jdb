@@ -1,0 +1,415 @@
+' Gives every DIM, parameter and FUNC answer without a type in the sources
+' of tools/native_sources.txt the type -c needs. The types come from the
+' compiler itself: each entry program is compiled with JDB_TYPE_REPORT set,
+' which records what -c chose for every untyped declaration and every kind
+' stored into it. A declaration that saw one kind takes it; INTEGER and
+' DOUBLE together take DOUBLE; anything else takes VARIANT.
+'
+'   jdBasic tools/jdb_type_dims.jdb collect REPORT.tsv   compile every entry
+'   jdBasic tools/jdb_type_dims.jdb plan REPORT.tsv [--set GLOB] [--out PLAN.tsv]
+'       [--write-to DIR | --write]
+'
+' Run from the repository root. plan prints per set the counts by type,
+' and with --out every declaration: file:line, the line as it is and as it
+' would be. --write-to DIR writes the rewritten files under DIR, --write
+' writes them in place. Lines it cannot rewrite safely (a continuation, a
+' header it cannot read) stay as they are and are counted "by hand";
+' declarations no compile reached take VARIANT and are counted apart.
+OPTION "EXPLICIT"
+
+DIM tab$ AS STRING = CHR$(9)
+DIM cli = OS.ARGS()
+IF LEN(cli) < 3 THEN
+    PRINT "usage: jdBasic tools/jdb_type_dims.jdb collect|plan REPORT.tsv [--set GLOB] [--out PLAN.tsv]"
+    END 1
+ENDIF
+IF NOT FILE.EXISTS("tools/native_sources.txt") THEN
+    PRINT "jdb_type_dims: run from the repository root"
+    END 1
+ENDIF
+DIM mode$ AS STRING = LCASE$(cli[1])
+DIM report$ AS STRING = cli[2]
+DIM only_set$ AS STRING = ""
+DIM plan_out$ AS STRING = ""
+DIM write_dir$ AS STRING = ""
+DIM write_inplace AS BOOLEAN = FALSE
+DIM ai AS INTEGER = 0
+FOR ai = 3 TO LEN(cli) - 1
+    IF cli[ai] = "--set" ANDALSO ai + 1 < LEN(cli) THEN only_set$ = cli[ai + 1]
+    IF cli[ai] = "--out" ANDALSO ai + 1 < LEN(cli) THEN plan_out$ = cli[ai + 1]
+    IF cli[ai] = "--write-to" ANDALSO ai + 1 < LEN(cli) THEN write_dir$ = cli[ai + 1]
+    IF cli[ai] = "--write" THEN write_inplace = TRUE
+NEXT ai
+
+' A path as the report and the listing compare it.
+FUNC PathKey$(p$ AS STRING) AS STRING
+    DIM full$ AS STRING = PATH.ABS$(p$)
+    RETURN LCASE$(REPLACE$(full$, "\", "/"))
+ENDFUNC
+
+' REGEX.MATCH answers the groups when the pattern has some, else a truth value.
+FUNC Hit(rx$ AS STRING, text$ AS STRING) AS BOOLEAN
+    DIM m = REGEX.MATCH(rx$, text$)
+    IF ISARR(m) THEN RETURN TRUE
+    RETURN m = TRUE
+ENDFUNC
+
+FUNC GlobRegex$(glob$ AS STRING) AS STRING
+    DIM out$ AS STRING = "^"
+    DIM chars = -glob$
+    DIM ci AS INTEGER = 0
+    WHILE ci < LEN(chars)
+        DIM ch$ AS STRING = chars[ci]
+        IF ch$ = "*" ANDALSO ci + 2 < LEN(chars) ANDALSO chars[ci + 1] = "*" ANDALSO chars[ci + 2] = "/" THEN
+            out$ = out$ + "(.*/)?"
+            ci = ci + 3
+            CONTINUEDO
+        ENDIF
+        IF ch$ = "*" THEN
+            out$ = out$ + "[^/]*"
+        ELSEIF INSTR(".()[]{}+?^$|\", ch$) >= 0 THEN
+            out$ = out$ + "\" + ch$
+        ELSE
+            out$ = out$ + ch$
+        ENDIF
+        ci = ci + 1
+    WEND
+    RETURN out$ + "$"
+ENDFUNC
+
+FUNC ListedGlobs() AS ARRAY
+    DIM out AS ARRAY = []
+    DIM rows = SPLIT(REPLACE$(TXTREADER$("tools/native_sources.txt"), CHR$(13), ""), CHR$(10))
+    DIM ri AS INTEGER = 0
+    FOR ri = 0 TO LEN(rows) - 1
+        DIM row$ AS STRING = TRIM$(rows[ri])
+        IF row$ <> "" ANDALSO LEFT$(row$, 1) <> "#" THEN out = APPEND(out, row$)
+    NEXT ri
+    RETURN out
+ENDFUNC
+
+' The tracked .jdb files a glob matches, as repository paths.
+FUNC FilesOf(glob$ AS STRING, tracked AS ARRAY) AS ARRAY
+    DIM rx$ AS STRING = GlobRegex$(glob$)
+    DIM out AS ARRAY = []
+    DIM ti AS INTEGER = 0
+    FOR ti = 0 TO LEN(tracked) - 1
+        DIM f$ AS STRING = tracked[ti]
+        IF Hit(rx$, f$) THEN out = APPEND(out, f$)
+    NEXT ti
+    RETURN out
+ENDFUNC
+
+FUNC TrackedJdb() AS ARRAY
+    DIM r = OS.EXEC("git", ["ls-files", "*.jdb"])
+    DIM rows = SPLIT(REPLACE$(r{"output"}, CHR$(13), ""), CHR$(10))
+    RETURN FILTER(LAMBDA x -> x <> "", rows)
+ENDFUNC
+
+FUNC IsModule(path$ AS STRING) AS BOOLEAN
+    DIM rows = SPLIT(TXTREADER$(path$), CHR$(10))
+    DIM ri AS INTEGER = 0
+    FOR ri = 0 TO LEN(rows) - 1
+        IF STARTSWITH(UCASE$(TRIM$(rows[ri])), "EXPORT MODULE") THEN RETURN TRUE
+    NEXT ri
+    RETURN FALSE
+ENDFUNC
+
+' ---------------------------------------------------------------- collect
+SUB Collect(out$ AS STRING)
+    DIM tracked AS ARRAY = TrackedJdb()
+    DIM entries AS ARRAY = []
+    DIM globs AS ARRAY = ListedGlobs()
+    DIM gi AS INTEGER = 0
+    FOR gi = 0 TO LEN(globs) - 1
+        IF only_set$ <> "" ANDALSO globs[gi] <> only_set$ THEN CONTINUEFOR
+        DIM files AS ARRAY = FilesOf(globs[gi], tracked)
+        DIM fi AS INTEGER = 0
+        FOR fi = 0 TO LEN(files) - 1
+            IF NOT IsModule(files[fi]) THEN entries = APPEND(entries, files[fi])
+        NEXT fi
+    NEXT gi
+    ' The modules of lib/ are compiled through their self tests.
+    IF only_set$ = "" ORELSE only_set$ = "lib/*.jdb" THEN
+        entries = APPEND(entries, FilesOf("tests/jdlibs/*_selftest.jdb", tracked))
+    ENDIF
+    IF FILE.EXISTS(out$) THEN KILL out$
+    SETENV "JDB_TYPE_REPORT", PATH.ABS$(out$)
+    DIM exe$ AS STRING = MKTEMP$("typedims") + ".exe"
+    DIM failed AS INTEGER = 0
+    DIM ei AS INTEGER = 0
+    FOR ei = 0 TO LEN(entries) - 1
+        DIM src$ AS STRING = entries[ei]
+        ' The book's recipes import their shared modules from recipes/lib.
+        IF STARTSWITH(src$, "jdb/demos/automate_book/") THEN
+            SETENV "JDBASIC_PATH", PATH.ABS$("jdb/demos/automate_book/recipes/lib")
+        ELSE
+            SETENV "JDBASIC_PATH", ""
+        ENDIF
+        DIM r = OS.EXEC(OS.SELF$(), ["-c", "-o", exe$, src$])
+        IF NOT FILE.EXISTS(exe$) THEN
+            failed = failed + 1
+            PRINT "refused: "; src$
+        ELSE
+            KILL exe$
+        ENDIF
+    NEXT ei
+    SETENV "JDB_TYPE_REPORT", ""
+    PRINT "compiled "; LEN(entries) - failed; " of "; LEN(entries); " entries into "; out$
+ENDSUB
+
+' ---------------------------------------------------------------- plan
+' The type a declaration gets from the kinds it saw, and why when it is not
+' unanimous.
+FUNC Decide(kinds AS ARRAY) AS ARRAY
+    DIM uniq AS ARRAY = UNIQUE(FILTER(LAMBDA x -> x <> "" ANDALSO x <> "NONE" ANDALSO x <> "VOID", kinds))
+    IF LEN(uniq) = 0 THEN RETURN ["VARIANT", "no kind seen"]
+    IF LEN(uniq) = 1 THEN
+        IF uniq[0] = "FUNCREF" THEN RETURN ["VARIANT", "function reference"]
+        RETURN [uniq[0], ""]
+    ENDIF
+    IF LEN(uniq) = 2 ANDALSO INDEXOF(uniq, "INTEGER") >= 0 ANDALSO INDEXOF(uniq, "DOUBLE") >= 0 THEN
+        RETURN ["DOUBLE", "INTEGER and DOUBLE"]
+    ENDIF
+    RETURN ["VARIANT", JOIN(uniq, "+")]
+ENDFUNC
+
+' Position just past the name of `DIM name` on a line, or -1.
+FUNC DimNameEnd(line$ AS STRING, name$ AS STRING) AS INTEGER
+    DIM up$ AS STRING = UCASE$(line$)
+    DIM rx$ AS STRING = "^\s*DIM\s+" + UCASE$(name$) + "(\s*=.*|\s*|\s*'.*)"
+    IF NOT Hit(rx$, up$) THEN RETURN -1
+    DIM at AS INTEGER = INSTR(up$, "DIM")
+    DIM p AS INTEGER = INSTR(at + 3, up$, UCASE$(name$))
+    RETURN p + LEN(name$)
+ENDFUNC
+
+' The header with each untyped parameter in names given its type, and the
+' answer typed when ret$ is not "". "" when the header cannot be read.
+FUNC TypeHeader$(line$ AS STRING, params AS MAP, ret$ AS STRING) AS STRING
+    DIM open_at AS INTEGER = INSTR(line$, "(")
+    IF open_at < 0 THEN RETURN ""
+    DIM depth AS INTEGER = 0
+    DIM close_at AS INTEGER = -1
+    DIM chars = -line$
+    DIM ci AS INTEGER = 0
+    FOR ci = open_at TO LEN(chars) - 1
+        IF chars[ci] = "(" THEN depth = depth + 1
+        IF chars[ci] = ")" THEN
+            depth = depth - 1
+            IF depth = 0 THEN
+                close_at = ci
+                EXITFOR
+            ENDIF
+        ENDIF
+    NEXT ci
+    IF close_at < 0 THEN RETURN ""
+    DIM inner$ AS STRING = MID$(line$, open_at + 1, close_at - open_at - 1)
+    IF INSTR(inner$, CHR$(34)) >= 0 THEN RETURN ""
+    DIM parts = SPLIT(inner$, ",")
+    DIM part_i AS INTEGER = 0
+    FOR part_i = 0 TO LEN(parts) - 1
+        DIM part$ AS STRING = parts[part_i]
+        DIM bare$ AS STRING = UCASE$(TRIM$(part$))
+        DIM eq AS INTEGER = INSTR(bare$, "=")
+        IF eq >= 0 THEN bare$ = TRIM$(LEFT$(bare$, eq))
+        IF MAP.EXISTS(params, bare$) ANDALSO INSTR(UCASE$(part$), " AS ") < 0 THEN
+            DIM trail$ AS STRING = ""
+            DIM eqp AS INTEGER = INSTR(part$, "=")
+            IF eqp >= 0 THEN
+                trail$ = " " + TRIM$(MID$(part$, eqp))
+                part$ = RTRIM$(LEFT$(part$, eqp))
+            ELSE
+                part$ = RTRIM$(part$)
+            ENDIF
+            parts[part_i] = part$ + " AS " + params{bare$} + trail$
+        ENDIF
+    NEXT part_i
+    DIM rest$ AS STRING = MID$(line$, close_at + 1)
+    IF ret$ <> "" THEN
+        IF Hit("^\s*AS\s.*", UCASE$(rest$)) THEN RETURN ""
+        rest$ = " AS " + ret$ + rest$
+    ENDIF
+    RETURN LEFT$(line$, open_at + 1) + JOIN(parts, ",") + ")" + rest$
+ENDFUNC
+
+' Untyped declarations a file has, found from its text: "dim|line|NAME",
+' "param|line|NAME", "func|line|NAME".
+FUNC TextSites(path$ AS STRING) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM rows = SPLIT(REPLACE$(TXTREADER$(path$), CHR$(13), ""), CHR$(10))
+    DIM ri AS INTEGER = 0
+    FOR ri = 0 TO LEN(rows) - 1
+        DIM up$ AS STRING = UCASE$(TRIM$(rows[ri]))
+        DIM m = REGEX.MATCH("^DIM\s+([A-Z_][A-Z0-9_]*)(\s*=.*|\s*'.*|\s*)$", up$)
+        IF ISARR(m) ANDALSO INSTR(up$, " AS ") < 0 THEN
+            out = APPEND(out, "dim|" + STR$(ri + 1) + "|" + m[0])
+        ENDIF
+        DIM h = REGEX.MATCH("^(ASYNC\s+)?(FUNC|SUB)\s+([A-Z_][A-Z0-9_.]*)\s*\((.*)\)(.*)$", up$)
+        IF ISARR(h) THEN
+            IF h[1] = "FUNC" ANDALSO RIGHT$(h[2], 1) <> "$" ANDALSO NOT Hit("^\s*AS\s.*", h[4]) THEN
+                out = APPEND(out, "func|" + STR$(ri + 1) + "|" + h[2])
+            ENDIF
+            DIM plist = SPLIT(h[3], ",")
+            DIM pj AS INTEGER = 0
+            FOR pj = 0 TO LEN(plist) - 1
+                DIM pn$ AS STRING = TRIM$(plist[pj])
+                IF INSTR(pn$, "=") >= 0 THEN pn$ = TRIM$(LEFT$(pn$, INSTR(pn$, "=")))
+                IF pn$ <> "" ANDALSO RIGHT$(pn$, 1) <> "$" ANDALSO INSTR(" " + pn$, " AS ") < 0 THEN
+                    out = APPEND(out, "param|" + STR$(ri + 1) + "|" + pn$)
+                ENDIF
+            NEXT pj
+        ENDIF
+    NEXT ri
+    RETURN out
+ENDFUNC
+
+' The file with the rewritten lines of plan_rows, in place or under
+' write_dir$; a line without a safe rewrite stays as it is.
+SUB WriteFile(path$ AS STRING, src AS ARRAY, plan_rows AS ARRAY)
+    DIM lines AS ARRAY = src + ""
+    DIM changed AS INTEGER = 0
+    DIM wi AS INTEGER = 0
+    FOR wi = 0 TO LEN(plan_rows) - 1
+        DIM row = plan_rows[wi]
+        IF row[1] <> path$ ORELSE row[8] = "" ORELSE row[8] = "*" THEN CONTINUEFOR
+        DIM li AS INTEGER = VAL(row[2]) - 1
+        IF lines[li] <> row[8] THEN
+            lines[li] = row[8]
+            changed = changed + 1
+        ENDIF
+    NEXT wi
+    DIM target$ AS STRING = path$
+    IF write_dir$ <> "" THEN target$ = PATH.JOIN$(write_dir$, path$)
+    IF changed = 0 ANDALSO write_dir$ = "" THEN RETURN
+    IF NOT FILE.ISDIR(PATH.DIRNAME$(target$)) THEN MKDIR PATH.DIRNAME$(target$)
+    DIM eol$ AS STRING = CHR$(10)
+    IF INSTR(TXTREADER$(path$), CHR$(13) + CHR$(10)) >= 0 THEN eol$ = CHR$(13) + CHR$(10)
+    TXTWRITER target$, JOIN(lines, eol$)
+ENDSUB
+
+SUB Plan(rep$ AS STRING)
+    ' kinds seen per declaration, unioned over every compile
+    DIM seen AS MAP = {}
+    DIM rows = SPLIT(REPLACE$(TXTREADER$(rep$), CHR$(13), ""), CHR$(10))
+    DIM ri AS INTEGER = 0
+    FOR ri = 0 TO LEN(rows) - 1
+        IF rows[ri] = "" THEN CONTINUEFOR
+        DIM cols = SPLIT(rows[ri], tab$)
+        IF LEN(cols) < 7 THEN CONTINUEFOR
+        DIM site_name$ AS STRING = UCASE$(cols[4])
+        ' A module's FUNC is __MODULE__NAME inside the compiler.
+        IF cols[0] = "func" ANDALSO STARTSWITH(site_name$, "__") THEN
+            DIM cut_at AS INTEGER = INSTR(2, site_name$, "__")
+            IF cut_at > 2 THEN site_name$ = MID$(site_name$, cut_at + 2)
+        ENDIF
+        DIM site_key$ AS STRING = PathKey$(cols[1]) + "|" + cols[0] + "|" + cols[2] + "|" + site_name$
+        DIM kinds AS ARRAY = []
+        IF NOT (cols[0] = "param" ANDALSO cols[6] <> "") THEN kinds = APPEND(kinds, cols[5])
+        IF cols[6] <> "" THEN kinds = APPEND(kinds, SPLIT(cols[6], ","))
+        IF MAP.EXISTS(seen, site_key$) THEN
+            seen{site_key$} = APPEND(seen{site_key$}, kinds)
+        ELSE
+            seen{site_key$} = kinds
+        ENDIF
+    NEXT ri
+
+    DIM tracked AS ARRAY = TrackedJdb()
+    DIM globs AS ARRAY = ListedGlobs()
+    DIM plan_rows AS ARRAY = []
+    DIM gi AS INTEGER = 0
+    FOR gi = 0 TO LEN(globs) - 1
+        DIM glob$ AS STRING = globs[gi]
+        IF only_set$ <> "" ANDALSO glob$ <> only_set$ THEN CONTINUEFOR
+        DIM counts AS MAP = {}
+        DIM n_hand AS INTEGER = 0
+        DIM n_unreached AS INTEGER = 0
+        DIM files AS ARRAY = FilesOf(glob$, tracked)
+        DIM fi AS INTEGER = 0
+        FOR fi = 0 TO LEN(files) - 1
+            DIM path$ AS STRING = files[fi]
+            DIM pkey$ AS STRING = PathKey$(path$)
+            DIM src = SPLIT(REPLACE$(TXTREADER$(path$), CHR$(13), ""), CHR$(10))
+            DIM sites AS ARRAY = TextSites(path$)
+            ' per header line: parameters to type and the answer type
+            DIM header_params AS MAP = {}
+            DIM header_ret AS MAP = {}
+            DIM si AS INTEGER = 0
+            FOR si = 0 TO LEN(sites) - 1
+                DIM sp = SPLIT(sites[si], "|")
+                DIM kind$ AS STRING = sp[0]
+                DIM lno$ AS STRING = sp[1]
+                DIM nm$ AS STRING = sp[2]
+                DIM k$ AS STRING = pkey$ + "|" + kind$ + "|" + lno$ + "|" + nm$
+                DIM verdict AS ARRAY = ["VARIANT", "no compile reached it"]
+                IF MAP.EXISTS(seen, k$) THEN
+                    verdict = Decide(seen{k$})
+                ELSE
+                    n_unreached = n_unreached + 1
+                ENDIF
+                DIM chosen$ AS STRING = verdict[0]
+                counts{chosen$} = (counts{chosen$} ?? 0) + 1
+                DIM li AS INTEGER = VAL(lno$) - 1
+                DIM old$ AS STRING = src[li]
+                IF kind$ = "dim" THEN
+                    DIM cut AS INTEGER = DimNameEnd(old$, nm$)
+                    DIM new$ AS STRING = ""
+                    IF cut >= 0 ANDALSO RIGHT$(RTRIM$(old$), 2) <> " _" THEN
+                        new$ = LEFT$(old$, cut) + " AS " + chosen$ + MID$(old$, cut)
+                    ELSE
+                        n_hand = n_hand + 1
+                    ENDIF
+                    PUSH plan_rows, [glob$, path$, lno$, kind$, nm$, chosen$, verdict[1], old$, new$]
+                ELSE
+                    IF NOT MAP.EXISTS(header_params, lno$) THEN header_params{lno$} = {}
+                    IF kind$ = "param" THEN
+                        DIM hp AS MAP = header_params{lno$}
+                        hp{nm$} = chosen$
+                        header_params{lno$} = hp
+                    ELSE
+                        header_ret{lno$} = chosen$
+                    ENDIF
+                    PUSH plan_rows, [glob$, path$, lno$, kind$, nm$, chosen$, verdict[1], old$, "*"]
+                ENDIF
+            NEXT si
+            ' One rewrite per header line, shared by its parameter and answer rows.
+            DIM pr AS INTEGER = 0
+            FOR pr = 0 TO LEN(plan_rows) - 1
+                DIM row = plan_rows[pr]
+                IF row[1] <> path$ ORELSE row[8] <> "*" THEN CONTINUEFOR
+                DIM hl$ AS STRING = row[2]
+                DIM old_h$ AS STRING = src[VAL(hl$) - 1]
+                DIM new_h$ AS STRING = TypeHeader$(old_h$, header_params{hl$} ?? {}, header_ret{hl$} ?? "")
+                IF new_h$ = "" ORELSE RIGHT$(RTRIM$(old_h$), 2) = " _" THEN n_hand = n_hand + 1
+                row[8] = new_h$
+                plan_rows[pr] = row
+            NEXT pr
+            IF write_dir$ <> "" ORELSE write_inplace THEN WriteFile(path$, src, plan_rows)
+        NEXT fi
+        DIM summary$ AS STRING = ""
+        DIM ck = SORT(MAP.KEYS(counts))
+        DIM ki AS INTEGER = 0
+        FOR ki = 0 TO LEN(ck) - 1
+            summary$ = summary$ + " " + ck[ki] + "=" + STR$(counts{ck[ki]})
+        NEXT ki
+        PRINT glob$; ": files "; LEN(files); ","; summary$; ", by hand "; n_hand; ", not reached "; n_unreached
+    NEXT gi
+    IF plan_out$ <> "" THEN
+        DIM text$ AS STRING = "set" + tab$ + "file" + tab$ + "line" + tab$ + "kind" + tab$ + "name" + tab$ + "type" + tab$ + "why" + tab$ + "old" + tab$ + "new" + CHR$(10)
+        DIM row_i AS INTEGER = 0
+        FOR row_i = 0 TO LEN(plan_rows) - 1
+            text$ = text$ + JOIN(plan_rows[row_i], tab$) + CHR$(10)
+        NEXT row_i
+        TXTWRITER plan_out$, text$
+        PRINT "plan: "; LEN(plan_rows); " rows in "; plan_out$
+    ENDIF
+ENDSUB
+
+IF mode$ = "collect" THEN
+    Collect(report$)
+ELSEIF mode$ = "plan" THEN
+    Plan(report$)
+ELSE
+    PRINT "unknown mode "; mode$
+    END 1
+ENDIF

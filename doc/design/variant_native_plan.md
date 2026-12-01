@@ -44,6 +44,9 @@ interpreter's compiler and VM 6,100.
    ending in `$` being a STRING. The interpreter stays loose. The sources
    compiled with `-c` are listed in `tools/native_sources.txt`; everything
    else is interpreter-only, and the parity sweep compiles only that list.
+   A LAMBDA parameter and a FOR EACH variable take the element type of the
+   collection when that is declared, else they are VARIANT: a rule with a
+   declared source, not an inference.
 3. **Typed stays fast.** `AS INTEGER`, `AS DOUBLE`, `AS BOOLEAN`, `AS STRING`,
    `AS DATE` and typed arrays keep their unboxed native form.
 4. **A VARIANT into a typed slot is a checked conversion.** `DIM n AS
@@ -52,6 +55,11 @@ interpreter's compiler and VM 6,100.
    that does not convert raises an error TRY catches. Never a crash, never
    a silently wrong value. `CINT`, `CDBL`, `CSTR$`, `CBOOL` and the like
    silence the warning: the developer said what the data is.
+   **2026-12-01:** a variable that holds numbers and is filled from a map
+   or another VARIANT source is declared with its number type, and the
+   read says so: `DIM attempts AS INTEGER = CINT(opts{"attempts"})`, not
+   `AS VARIANT`. VAL never crashes: a text that is no number, or a value
+   VAL cannot read, answers 0.
 5. **A `FOR` counter without `DIM` is INTEGER**, or DOUBLE when a bound or
    the step is not whole.
 6. **Counting by one rule.** Every slot that can hold a container (an
