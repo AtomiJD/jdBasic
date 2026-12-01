@@ -2445,6 +2445,8 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 
 ### Array & Matrix Functions
 
+> **Which builtins change their argument.** A command changes the array or map it is given: `PUSH`, `POP`, `FILLV`, `COPYV`, `MAP.DELETE`, `MAP.CLEAR` and `MAP.MERGE`. Where a command also has a function form (`FILLV(arr, v)`, `COPYV(dst, src)`), the function answers the same, changed array. Every other builtin that answers an array or a map answers a new one and leaves its arguments unchanged: `APPEND`, `INSERT$`, `PLACE`, `MVINS`, `MVLET`, `REVERSE`, `SORT`, `TAKE`, `DROP`, `SLICE`, `SHUFFLE` and the rest. The new array is shallow: a row or a map in one of its cells is the same row or map as in the source, as arrays and maps are shared by reference everywhere (see the mutator note at `FILLV` for a deep copy).
+
 * **`APPEND(array, value)`**: Appends a scalar value or all elements of another array to a given array, returning a new flat 1D array. An instance of a user TYPE is one value: it becomes one cell, `TYPEOF` of that cell is `"OBJECT"`, and the cell read into a variable of the TYPE gives the instance's fields. A lambda given as `value` is one value too, also a closure, the value of a `LAMBDA USE(...)`: it becomes one cell, whatever the other cells hold, texts included, and the cell read into a variable can be called. Two arrays of closures concatenate their cells. Both backends answer alike.
 * **`DIFF(array1, array2) -> array`**: Set difference: the elements of `array1` that do not occur in `array2`, in `array1`'s order and with its repeats kept. Elements compare by their string form, so `2` and `"2"` match. `DIFF([1,2,2,3], [2])` is `[1, 3]`. It is not a successive difference (NumPy's `diff`).
 * **`IOTA(N, [B=1], [S=1]) -> vector`**: Generates a vector of N numbers starting from B with step S. B,S defaults to 1 if not provided.
@@ -2512,7 +2514,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 * **`SORT(array, [descending]) -> array`**: Returns a sorted copy of a 1D array, ascending, or descending when `descending` is `TRUE`. When the first element is a string the array sorts as strings (byte order, so `"C"` before `"a"`), otherwise by numeric value. `SORT([3,1,2], TRUE)` is `[3, 2, 1]`. A matrix comes back unchanged; sort rows with `XSORT`.
 * **`XSORT(array, [dimension], [descending_bool]) -> array`**: A high-performance sort that can operate along a dimension of a 2D matrix. Sorts numbers and strings (lexicographic); in a mixed array numbers order before strings. For a 2D matrix, `dimension` selects the column whose values order the rows; string key columns work (`XSORT(rows, 0)` sorts `[["bob",30],["alice",25]]` by name).
 * **`CONVOLVE(array, kernel, [wrap_mode]) -> array`**: Slides `kernel` over `array`, centred on each element, and sums the products; the result has the shape of `array`. A vector takes a vector kernel, a matrix a matrix kernel. The kernel is **not flipped**, so strictly this is a correlation; for a symmetric kernel the two agree, otherwise reverse the kernel first for a true convolution. `wrap_mode` `TRUE` wraps around the edges, `FALSE` (the default) treats cells outside as absent. `CONVOLVE([1,2,3,4], [1,1,1])` is `[3, 6, 9, 7]`.
-* **`PLACE(destination_array, source_array, coordinates_vector) -> array`**: Places a source array into a destination array at a given coordinate.
+* **`PLACE(destination_array, source_array, coordinates_vector) -> array`**: Places a source array into a destination array at a given coordinate. It answers a new array; `destination_array` stays unchanged.
 
 #### Constructors & Flattening
 
@@ -2530,7 +2532,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 
 * **`INDEXOF(array, value) -> number`**: Same as `FIND_IN_ARRAY`: returns the first 0-based index of a value, or -1 if not found.
 * **`COUNT(array, [value]) -> number`**: Counts occurrences of `value` in `array`. Without the second argument, returns the total length.
-* **`POP(array) -> value`** / **`PUSH(array, value)`**: Stack-like operations on an array. A lambda pushed onto an array is one cell, also onto an array that holds texts, and the cell read into a variable can be called.
+* **`POP(array) -> value`** / **`PUSH(array, value)`**: Stack-like operations on an array. `PUSH` adds `value` at the end, `POP` removes the last cell and answers it; both change the array itself. A lambda pushed onto an array is one cell, also onto an array that holds texts, and the cell read into a variable can be called.
 * **`HISTOGRAM(array, [bins]) -> array`**: Counts the values in `bins` equal-width bins (default 10) from the smallest to the largest value; the largest value lands in the last bin. Returns the counts only.
 * **`HISTEDGES(array, [bins]) -> array`**: The `bins + 1` edges those counts fall between. `HISTOGRAM([1,2,2,3,3,3,4], 4)` is `[1, 2, 3, 1]` and `HISTEDGES` of the same call is `[1, 1.75, 2.5, 3.25, 4]`.
 
