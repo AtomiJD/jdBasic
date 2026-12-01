@@ -9129,8 +9129,10 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
     // doing so whatever is assigned.
     if (variant_mode && vi && vi->tag == JD_TAG_RUNTIME && vi->runtime_tag_alloca &&
         rhs.tag != JD_TAG_RUNTIME && variant_boxable(rhs.tag)) {
+        bool fresh_text = variant_fresh_text(rhs, stmt.expr.get());
         auto [bits, tag] = to_tagged_bits(rhs);
         rhs.val = bits; rhs.tag = JD_TAG_RUNTIME; rhs.runtime_tag = tag;
+        if (fresh_text) rhs.fresh_native = LLVMConstInt(LLVMInt1TypeInContext(ctx), 1, 0);
     }
     // Tag 7 (runtime-tagged): ALWAYS store as tag 7 with companion alloca.
     // Never coerce to a concrete type - the runtime tag carries the truth
@@ -10484,8 +10486,10 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         (stmt.var_name.empty() || stmt.var_name.back() != '$') &&
         variant_boxable(rhs.tag) && expr_udt_type(*stmt.expr).empty() &&
         !(stmt.expr->kind == ExprKind::CALL && user_functions.count(stmt.expr->func_name))) {
+        bool fresh_text = variant_fresh_text(rhs, stmt.expr.get());
         auto [bits, tag] = to_tagged_bits(rhs);
         rhs.val = bits; rhs.tag = JD_TAG_RUNTIME; rhs.runtime_tag = tag;
+        if (fresh_text) rhs.fresh_native = LLVMConstInt(LLVMInt1TypeInContext(ctx), 1, 0);
     }
     // Tag 7 (runtime-tagged): mirror codegen_let_or_assign - store
     // the value AND a companion runtime-tag alloca so later reads can
@@ -12576,6 +12580,10 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
         int gt = gv->tag;
         bool copied = gt == JD_TAG_I64 || jd_is_f64_tag(gt) ||
                       gt == JD_TAG_BOOL || gt == JD_TAG_DATE;
+        // Under JDB_VARIANT a global that holds its value with its tag takes
+        // each pass's value as an assignment does, a text as a copy of its
+        // own (assign_global).
+        if (variant_mode && gt == JD_TAG_RUNTIME && gv->runtime_tag_alloca) copied = true;
         if (!copied) {
             report_error(stmt.source_file(), stmt.line,
                 "FOR EACH " + name + " walks with the global " + name +
@@ -12751,6 +12759,41 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
     // The pass's value into the global the loop variable names
     auto assign_global = [&](const std::string& global_name, const std::string& slot) {
         if (slot == global_name) return;
+        VarInfo* gv = variant_mode ? lookup_var(global_name) : nullptr;
+        if (gv && gv->tag == JD_TAG_RUNTIME && gv->runtime_tag_alloca) {
+            TypedValue tv = codegen_expr(*make_var(slot, stmt.line));
+            if (tv.tag != JD_TAG_RUNTIME) {
+                auto [bits, tag] = to_tagged_bits(tv);
+                tv = { bits, JD_TAG_RUNTIME, tag };
+            }
+            // A text cell stays the walked collection's: the global takes a
+            // copy, which it owns when nothing else may hold its text.
+            LLVMValueRef is_str = LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
+                LLVMConstInt(i32_type, JD_TAG_STR, 0), "each_isstr");
+            LLVMBasicBlockRef bb_from = LLVMGetInsertBlock(builder);
+            LLVMBasicBlockRef bb_c = LLVMAppendBasicBlock(current_fn, "each.copy");
+            LLVMBasicBlockRef bb_m = LLVMAppendBasicBlock(current_fn, "each.copied");
+            LLVMBuildCondBr(builder, is_str, bb_c, bb_m);
+            LLVMPositionBuilderAtEnd(builder, bb_c);
+            auto& own = runtime_funcs["__str_own"];
+            LLVMValueRef sp = LLVMBuildIntToPtr(builder, tv.val, i8_ptr_type, "each_s");
+            LLVMValueRef cp = LLVMBuildCall2(builder, own.fn_type, own.fn, &sp, 1, "each_copy");
+            LLVMValueRef cbits = LLVMBuildPtrToInt(builder, cp, i64_type, "each_cbits");
+            LLVMBasicBlockRef bb_c_end = LLVMGetInsertBlock(builder);
+            LLVMBuildBr(builder, bb_m);
+            LLVMPositionBuilderAtEnd(builder, bb_m);
+            LLVMValueRef v = LLVMBuildPhi(builder, i64_type, "each_v");
+            LLVMValueRef vals[] = { cbits, tv.val };
+            LLVMBasicBlockRef bbs[] = { bb_c_end, bb_from };
+            LLVMAddIncoming(v, vals, bbs, 2);
+            tv.val = v;
+            tv.fresh_ptr = nullptr;
+            tv.fresh_native = is_str;
+            if (owns_text_slot(global_name, gv)) adopt_runtime_text(global_name, tv);
+            rc_slot_store(gv->alloca_val, tv.val, JD_TAG_RUNTIME, JD_TAG_RUNTIME);
+            LLVMBuildStore(builder, tv.runtime_tag, gv->runtime_tag_alloca);
+            return;
+        }
         Stmt as;
         as.kind = StmtKind::ASSIGN;
         as.var_name = global_name;
@@ -16242,9 +16285,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
             LLVMBasicBlockRef bbs[] = { bb_join_end, bb_sum_end };
             LLVMAddIncoming(pv, vals, bbs, 2);
             LLVMAddIncoming(pt, tags, bbs, 2);
+            LLVMValueRef pf = LLVMBuildPhi(builder, LLVMInt1TypeInContext(ctx), "dyy_fresh");
+            LLVMValueRef fv[] = { LLVMConstInt(LLVMInt1TypeInContext(ctx), 1, 0),
+                                  LLVMConstInt(LLVMInt1TypeInContext(ctx), 0, 0) };
+            LLVMAddIncoming(pf, fv, bbs, 2);
             drop_read_temp(lhs);
             drop_read_temp(rhs);
-            return { pv, JD_TAG_RUNTIME, pt };
+            // The joined text is a new one in this program's heap.
+            TypedValue out{ pv, JD_TAG_RUNTIME, pt };
+            out.fresh_native = pf;
+            return out;
         }
     }
 
@@ -18569,7 +18619,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 (av.owned || expr_yields_fresh_string(*call_args[i])) &&
                 !param_escapes_at(name, i))
                 user_drops.push_back(av.val);
-            if (av.tag == JD_TAG_RUNTIME && av.fresh_ptr && !param_escapes_at(name, i))
+            if (av.tag == JD_TAG_RUNTIME && (av.fresh_ptr || av.fresh_native) &&
+                !param_escapes_at(name, i))
                 user_read_drops.push_back(av);
             if (expected_tag == JD_TAG_RUNTIME) {
                 push_runtime_arg(av, args);
@@ -23370,9 +23421,15 @@ void LLVMCodegen::scan_owned_str_globals(const std::vector<StmtPtr>& program) {
         for (auto& br : s.branches)
             if (br.condition) scan_escapes(*br.condition);
         // Every other way a name can be written.
+        // Under JDB_VARIANT a FOR EACH in a FUNC gives the global a copy of a
+        // text cell (assign_global), and one at the top level leaves the
+        // owned text in the shadow until the next assignment drops it.
+        auto each_owns = [&](const std::string& n) {
+            return variant_mode && s.kind == StmtKind::FOR_EACH && !n.empty() && n.back() != '$';
+        };
         if (s.kind == StmtKind::FOR_LOOP || s.kind == StmtKind::FOR_EACH)
-            if (!s.var_name.empty()) banned.insert(s.var_name);
-        if (s.kind == StmtKind::FOR_EACH && !s.label.empty())
+            if (!s.var_name.empty() && !each_owns(s.var_name)) banned.insert(s.var_name);
+        if (s.kind == StmtKind::FOR_EACH && !s.label.empty() && !each_owns(s.label))
             banned.insert(s.label);
         if (s.kind == StmtKind::REACT_ASSIGN && !s.var_name.empty())
             banned.insert(s.var_name);
@@ -23474,6 +23531,20 @@ void LLVMCodegen::adopt_runtime_text(const std::string& var_name, TypedValue& rh
             LLVMBuildIntToPtr(builder, rhs.val, i8_ptr_type, "own_rt"),
             LLVMConstNull(i8_ptr_type), "own_keep");
     LLVMBuildStore(builder, keep, shadow);
+}
+
+// A text made right here (an operator, a builtin that answers a new one),
+// which a slot that holds its value with its tag takes over under JDB_VARIANT.
+bool LLVMCodegen::variant_fresh_text(const TypedValue& rhs, const Expr* src) {
+    if (rhs.tag != JD_TAG_STR || !src || std::getenv("JDB_NO_STROWN")) return false;
+    if (src->kind == ExprKind::CALL) {
+        std::string up = src->func_name;
+        std::transform(up.begin(), up.end(), up.begin(), ::toupper);
+        if (user_functions.count(src->func_name) || user_functions.count(up) ||
+            src->func_name.find('.') != std::string::npos) return false;
+    }
+    return (src->kind == ExprKind::BINARY || src->kind == ExprKind::CALL) &&
+           (rhs.owned || expr_yields_fresh_string(*src));
 }
 
 // A string going into a runtime-tagged slot that owns its text. Only a text

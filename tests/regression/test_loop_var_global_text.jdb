@@ -1,0 +1,63 @@
+' A FOR EACH inside a SUB or FUNC that walks with a DIMmed global leaves the
+' global at the last element whatever its kind: a text from a collection the
+' walk frees, a number, an array, a map. Compiled, this takes JDB_VARIANT;
+' without it -c refuses a loop in a FUNC that writes such a global (#1213).
+
+DIM passed = 0
+DIM failed = 0
+
+SUB Check(ok, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+DIM word = 0
+DIM kept = 0
+DIM label = "start"
+
+SUB WalkTexts()
+    FOR EACH word IN SPLIT("alpha,beta,gamma", ",")
+    NEXT
+ENDSUB
+
+SUB WalkMixed(k)
+    FOR EACH kept IN [1, "two", 3.5, [4, 5, k]]
+    NEXT
+ENDSUB
+
+SUB WalkMap(k)
+    FOR EACH kept IN [[k], {"a": k}]
+    NEXT
+ENDSUB
+
+FUNC Peek()
+    RETURN word
+ENDFUNC
+
+FUNC Relabel()
+    FOR EACH label IN ["x" + STR$(1), "y" + STR$(2)]
+    NEXT
+    RETURN label + "!"
+ENDFUNC
+
+DIM i = 0
+FOR i = 1 TO 200
+    WalkTexts()
+NEXT i
+Check(word = "gamma", "a text from a freed collection stays readable")
+Check(TYPEOF(word) = "STRING", "the global takes the text kind")
+Check(Peek() = "gamma", "a FUNC reads the global's text")
+WalkMixed(6)
+Check(TYPEOF(kept) = "ARRAY" ANDALSO LEN(kept) = 3 ANDALSO kept[2] = 6, "an array as the last element")
+WalkMap(7)
+Check(ISMAP(kept) ANDALSO kept{"a"} = 7, "a map as the last element")
+Check(Relabel() = "y2!" ANDALSO label = "y2", "a global that held a text before")
+word = "a" + STR$(1)
+Check(word = "a1", "the global takes a new text after the walk")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
