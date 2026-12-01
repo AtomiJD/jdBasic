@@ -182,6 +182,7 @@ bool Parser::is_type_token(TokenType t) const {
 
 VarType Parser::parse_type() {
     last_udt_name.clear();
+    last_type_variant = false;
     // MAP as alias for OBJECT
     if (current().type == TokenType::IDENTIFIER && current().value == "MAP") {
         advance();
@@ -198,6 +199,7 @@ VarType Parser::parse_type() {
     // type name only here, so a variable may still be called variant.
     if (current().type == TokenType::IDENTIFIER && current().value == "VARIANT") {
         advance();
+        last_type_variant = true;
         return VarType::NONE;
     }
     // User-defined type names (any unrecognized IDENTIFIER in type context).
@@ -1287,6 +1289,7 @@ StmtPtr Parser::parse_dim_clause(int ln) {
     s->kind = StmtKind::DIM;
     s->var_name = name;
     s->var_type = vt;
+    s->declares_variant = as_variant;
     s->elem_type = et;
     s->label = udt_name;
     s->expr = std::move(val);
@@ -1517,6 +1520,7 @@ std::vector<Param> Parser::parse_params() {
                 p.as_date = check(TokenType::IDENTIFIER) && current().value == "DATE";
                 p.type = parse_type();
                 p.type_name = last_udt_name;
+                p.as_variant = last_type_variant;
             }
             if (match(TokenType::ASSIGN)) {
                 p.default_value = parse_expr();
@@ -1576,6 +1580,7 @@ StmtPtr Parser::parse_function() {
     if (match(TokenType::AS)) {
         s->returns_date = check(TokenType::IDENTIFIER) && current().value == "DATE";
         s->return_type = parse_type();
+        s->declares_variant = last_type_variant;
         if (!last_udt_name.empty()) s->ext().return_udt = last_udt_name;
     }
     expect_newline();

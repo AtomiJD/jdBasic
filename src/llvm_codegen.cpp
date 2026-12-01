@@ -5860,6 +5860,20 @@ bool LLVMCodegen::compile(const std::vector<StmtPtr>& program,
                            const std::string& output_exe,
                            const std::string& source_path) {
     type_report_main = source_path;
+    // A declaration AS VARIANT holds its value with its tag, so a program
+    // that has one compiles under the VARIANT model, as JDB_VARIANT does.
+    if (!variant_mode && !std::getenv("JDB_NO_VARIANT")) {
+        std::function<bool(const Stmt&)> declares = [&](const Stmt& s) -> bool {
+            if (s.declares_variant) return true;
+            for (auto& p : s.params()) if (p.as_variant) return true;
+            for (auto& b : s.body) if (b && declares(*b)) return true;
+            for (auto& br : s.branches) for (auto& b : br.body) if (b && declares(*b)) return true;
+            for (auto& c : s.catch_body()) if (c && declares(*c)) return true;
+            for (auto& f : s.finally_body()) if (f && declares(*f)) return true;
+            return false;
+        };
+        for (auto& s : program) if (s && declares(*s)) { variant_mode = true; break; }
+    }
     init_module();
     declare_runtime_functions();
     create_main_function();

@@ -133,6 +133,8 @@ private:
     VarType parse_type();
     // The user type the last parse_type() saw, empty for a builtin type.
     std::string last_udt_name;
+    // The type parse_type read last was VARIANT (which it answers as NONE).
+    bool last_type_variant = false;
 
     // Statements
     StmtPtr parse_statement();
