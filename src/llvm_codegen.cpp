@@ -15250,6 +15250,19 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 LLVMValueRef as_i64 = pun_f64_to_i64(val);
                 return { as_i64, JD_TAG_RUNTIME, tag_v };
             }
+            // Under JDB_VARIANT a cell of an array without an element type is a
+            // value of any kind and answers with its own tag, unless the
+            // reader asked for a number.
+            if (variant_mode && m_want_leaf_tag != JD_TAG_F64 && m_want_leaf_tag != JD_TAG_I64 &&
+                !(expr.left && expr.left->kind == ExprKind::VARIABLE && var_udt_type.count(expr.left->str_val))) {
+                auto& gtg = runtime_funcs["__arr_get_tagged"];
+                LLVMValueRef out_tag = scratch_alloca(i32_type, "var_gt_tag");
+                LLVMValueRef getargs[] = { arr_ptr, idx, out_tag };
+                LLVMValueRef val = LLVMBuildCall2(builder, gtg.fn_type, gtg.fn,
+                    getargs, 3, "var_gt");
+                LLVMValueRef tag_v = LLVMBuildLoad2(builder, i32_type, out_tag, "var_gt_tagv");
+                return { pun_f64_to_i64(val), JD_TAG_RUNTIME, tag_v };
+            }
             // Plain numeric / untyped array: legacy f64 element.
             return { result, JD_TAG_F64 };
         }
