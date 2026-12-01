@@ -1079,6 +1079,7 @@ inline constexpr BuiltinSig kBuiltinSigs[] = {
     {"__EVENT_RAISE", BuiltinRet::None, BF_NO_VEC},
     {"__FFI_DECLARE", BuiltinRet::None, BF_NO_VEC},
     {"__MAKE_UDT_ARRAY__", BuiltinRet::Unknown, BF_NO_VEC},
+    {"__TYPETRACE", BuiltinRet::None, BF_NO_VEC | BF_READS_ARGS},
 };
 
 // Compares a name case-insensitively with an upper-case table name:

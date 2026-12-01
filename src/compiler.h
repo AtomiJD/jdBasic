@@ -3,6 +3,7 @@
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
+#include <cstdlib>
 #include "ast.h"
 #include "bytecode.h"
 
@@ -97,6 +98,16 @@ private:
     bool loop_var_is_global(const std::string& name) const;
     // Names declared AS STRING without the sigil, so INPUT keeps text in them.
     std::unordered_set<std::string> string_typed_vars;
+
+    // JDB_TYPE_TRACE=<file>: every store, parameter and RETURN also hands
+    // its value to __TYPETRACE, which writes the kind it holds
+    // (tools/jdb_type_dims.jdb reads the file).
+    bool type_trace = std::getenv("JDB_TYPE_TRACE") != nullptr;
+    std::string trace_file;
+    std::string trace_scope;
+    std::string trace_main_file;
+    void emit_type_trace(const std::string& kind, const std::string& scope,
+                         const std::string& name, int line);
 
     // Loop context for EXITFOR/CONTINUFOR etc.
     struct LoopCtx {

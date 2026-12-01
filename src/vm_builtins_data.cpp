@@ -3,6 +3,10 @@
 #include "vm_internal.h"
 #include "jdb_shape.h"
 #include "jdb_stack.h"
+#include <mutex>
+#include <unordered_set>
+#include <cstdio>
+#include <cstdlib>
 
 // The number a conversion function reads from its argument. A string is
 // parsed whole, surrounding spaces allowed; any other text is a type mismatch.
@@ -68,6 +72,34 @@ void VM::register_data_builtins() {
         }
         return Value::make_string("UNKNOWN");
     };
+    // __TYPETRACE(value, key$): what the compiler emits after each store,
+    // parameter and RETURN under JDB_TYPE_TRACE. Writes "key<TAB>kind" once
+    // per distinct pair.
+    register_native("__TYPETRACE", 2, 2, [typeof_one](const std::vector<Value>& args) -> Value {
+        static std::mutex trace_lock;
+        static std::unordered_set<std::string> seen;
+        static FILE* out = nullptr;
+        const char* path = std::getenv("JDB_TYPE_TRACE");
+        if (!path || !*path) return Value::make_none();
+        const Value& v = args[0];
+        std::string kind;
+        if (v.type == ValueType::OBJECT) {
+            ObjectObj* o = v.as_object();
+            Value* tn = o ? o->get("__TYPE__") : nullptr;
+            kind = tn && tn->type == ValueType::STRING ? tn->to_string() : "MAP";
+        } else {
+            kind = typeof_one(v).to_string();
+        }
+        std::string line = args[1].to_string() + "\t" + kind;
+        std::lock_guard<std::mutex> hold(trace_lock);
+        if (!seen.insert(line).second) return Value::make_none();
+        if (!out) out = std::fopen(path, "ab");
+        if (out) {
+            std::fprintf(out, "%s\n", line.c_str());
+            std::fflush(out);
+        }
+        return Value::make_none();
+    });
     register_native("TYPEOF", 1, -1, [typeof_one](const std::vector<Value>& args) -> Value {
         if (args.size() == 1) return typeof_one(args[0]);
         // Multiple args: return array of type strings

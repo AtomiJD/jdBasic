@@ -155,7 +155,24 @@ void Compiler::emit_var_load(const std::string& name, int line) {
     current_chunk().emit_u16(slot, line);
 }
 
+// Hands the value on top of the stack to __TYPETRACE and drops it.
+void Compiler::emit_type_trace(const std::string& kind, const std::string& scope,
+                               const std::string& name, int line) {
+    std::string key = kind + "\t" + trace_file + "\t" + scope + "\t" + name;
+    emit_constant(Value::make_string(key), line);
+    uint16_t fi = current_chunk().add_constant(Value::make_string("__TYPETRACE"));
+    current_chunk().emit(OpCode::CALL, line);
+    current_chunk().emit_u16(fi, line);
+    current_chunk().emit_u8(2, line);
+    current_chunk().emit(OpCode::POP, line);
+}
+
 void Compiler::emit_var_store(const std::string& name, int line, bool prefer_local) {
+    if (type_trace && !is_static_name(name)) {
+        bool global = !prefer_local && should_use_global(name);
+        current_chunk().emit(OpCode::DUP, line);
+        emit_type_trace("store", global ? "" : trace_scope, name, line);
+    }
     if (is_static_name(name)) {
         current_chunk().emit(OpCode::STORE_STATIC, line);
         current_chunk().emit_u16(lookup_static_slot(scopes, name), line);
@@ -317,6 +334,7 @@ void Compiler::collect_globals_expr(const Expr& expr) {
 void Compiler::compile(const std::vector<StmtPtr>& program, const std::string& main_source_file) {
     // Set source file on main chunk for debugger
     current_chunk().source_file = main_source_file;
+    trace_main_file = main_source_file;
 
     // OPTION "EXPLICIT": a name read or assigned without a declaration in
     // that file stops the program before it runs.
@@ -400,6 +418,8 @@ void Compiler::compile_stmt(const Stmt& stmt) {
                                  ": the program nests too deeply to compile");
     if (!stmt.source_file().empty() && stmt.kind != StmtKind::SUB && stmt.kind != StmtKind::FUNCTION)
         current_chunk().note_file(stmt.source_file());
+    if (type_trace)
+        trace_file = stmt.source_file().empty() ? trace_main_file : stmt.source_file();
     switch (stmt.kind) {
         case StmtKind::LET:          compile_let(stmt); break;
         case StmtKind::DIM:          compile_dim(stmt); break;
@@ -870,6 +890,11 @@ void Compiler::compile_let(const Stmt& stmt) {
         current_chunk().emit(OpCode::CAST, stmt.line);
         current_chunk().emit_u8(vartype_to_valuetype_byte(stmt.var_type), stmt.line);
     }
+    if (type_trace) {
+        current_chunk().emit(OpCode::DUP, stmt.line);
+        emit_type_trace("store", scopes.size() > 1 && !stmt.is_const ? trace_scope : "",
+                        stmt.var_name, stmt.line);
+    }
     // LET always declares a LOCAL variable in function scope
     if (scopes.size() > 1 && !stmt.is_const) {
         uint16_t slot = resolve_local(stmt.var_name);
@@ -1052,6 +1077,10 @@ void Compiler::compile_dim(const Stmt& stmt) {
         current_chunk().emit_u8(vartype_to_valuetype_byte(stmt.var_type), stmt.line);
     }
     if (stmt.var_type == VarType::STRING) string_typed_vars.insert(stmt.var_name);
+    if (type_trace) {
+        current_chunk().emit(OpCode::DUP, stmt.line);
+        emit_type_trace("store", scopes.size() > 1 ? trace_scope : "", stmt.var_name, stmt.line);
+    }
     // DIM always declares a LOCAL variable in function scope
     if (scopes.size() > 1) {
         // Reject DIM-shadows-parameter: BASIC is case-insensitive, so
@@ -1350,6 +1379,10 @@ void Compiler::emit_leave_switches(size_t to_depth, int line) {
 void Compiler::compile_return(const Stmt& stmt) {
     if (stmt.expr) {
         compile_expr(*stmt.expr);
+        if (type_trace && !trace_scope.empty()) {
+            current_chunk().emit(OpCode::DUP, stmt.line);
+            emit_type_trace("return", trace_scope, trace_scope, stmt.line);
+        }
         switch (current_scope().return_type) {
             case VarType::BOOLEAN: case VarType::BYTE:
             case VarType::INT16: case VarType::INT32: case VarType::INT64:
@@ -1425,7 +1458,19 @@ void Compiler::compile_sub(const Stmt& stmt) {
     // A module SUB's undeclared assignments are its own locals.
     for (auto& n : stmt.implicit_locals()) resolve_local(n);
 
+    std::string saved_trace_scope = trace_scope;
+    if (type_trace) {
+        trace_scope = stmt.func_name;
+        trace_file = stmt.source_file().empty() ? trace_main_file : stmt.source_file();
+        for (auto& p : stmt.params()) {
+            current_chunk().emit(OpCode::LOAD_VAR, stmt.line);
+            current_chunk().emit_u16(resolve_local(p.name), stmt.line);
+            emit_type_trace("param", trace_scope, p.name, stmt.line);
+        }
+    }
+
     for (auto& s : stmt.body) compile_stmt(*s);
+    trace_scope = saved_trace_scope;
     current_chunk().emit(OpCode::RETURN_VOID, stmt.line);
 
     // Resolve GOTO labels for THIS chunk before moving it out
@@ -1471,7 +1516,19 @@ void Compiler::compile_function(const Stmt& stmt) {
     // A module FUNC's undeclared assignments are its own locals.
     for (auto& n : stmt.implicit_locals()) resolve_local(n);
 
+    std::string saved_trace_scope = trace_scope;
+    if (type_trace) {
+        trace_scope = stmt.func_name;
+        trace_file = stmt.source_file().empty() ? trace_main_file : stmt.source_file();
+        for (auto& p : stmt.params()) {
+            current_chunk().emit(OpCode::LOAD_VAR, stmt.line);
+            current_chunk().emit_u16(resolve_local(p.name), stmt.line);
+            emit_type_trace("param", trace_scope, p.name, stmt.line);
+        }
+    }
+
     for (auto& s : stmt.body) compile_stmt(*s);
+    trace_scope = saved_trace_scope;
 
     // Implicit return NONE if no explicit return
     emit_constant(Value::make_none(), stmt.line);

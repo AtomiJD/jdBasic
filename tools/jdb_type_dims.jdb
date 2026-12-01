@@ -1,12 +1,14 @@
 ' Gives every DIM, parameter and FUNC answer without a type in the sources
-' of tools/native_sources.txt the type -c needs. The types come from the
-' compiler itself: each entry program is compiled with JDB_TYPE_REPORT set,
-' which records what -c chose for every untyped declaration and every kind
-' stored into it. A declaration that saw one kind takes it; INTEGER and
-' DOUBLE together take DOUBLE; anything else takes VARIANT.
+' of tools/native_sources.txt the type -c needs. The types are the kinds
+' the interpreter observed: the tests run with JDB_TYPE_TRACE set, which
+' records the kind of every value stored, passed and returned. A
+' declaration that saw one kind takes it; INTEGER and DOUBLE together take
+' DOUBLE; anything else takes VARIANT. A DIM no run reached takes the kind
+' of its literal initializer, else VARIANT. The kinds -c infers are not
+' used: they are guesses.
 '
-'   jdBasic tools/jdb_type_dims.jdb collect REPORT.tsv   compile every entry
-'   jdBasic tools/jdb_type_dims.jdb plan REPORT.tsv [--set GLOB] [--out PLAN.tsv]
+'   jdBasic tools/jdb_type_dims.jdb trace TRACE.tsv [--set GLOB]
+'   jdBasic tools/jdb_type_dims.jdb plan TRACE.tsv [--set GLOB] [--out PLAN.tsv]
 '       [--write-to DIR | --write]
 '
 ' Run from the repository root. plan prints per set the counts by type,
@@ -14,13 +16,14 @@
 ' would be. --write-to DIR writes the rewritten files under DIR, --write
 ' writes them in place. Lines it cannot rewrite safely (a continuation, a
 ' header it cannot read) stay as they are and are counted "by hand";
-' declarations no compile reached take VARIANT and are counted apart.
+' declarations no run reached and without a literal take VARIANT and are
+' counted "not observed".
 OPTION "EXPLICIT"
 
 DIM tab$ AS STRING = CHR$(9)
 DIM cli = OS.ARGS()
 IF LEN(cli) < 3 THEN
-    PRINT "usage: jdBasic tools/jdb_type_dims.jdb collect|plan REPORT.tsv [--set GLOB] [--out PLAN.tsv]"
+    PRINT "usage: jdBasic tools/jdb_type_dims.jdb trace|plan TRACE.tsv [--set GLOB] [--out PLAN.tsv]"
     END 1
 ENDIF
 IF NOT FILE.EXISTS("tools/native_sources.txt") THEN
@@ -44,7 +47,9 @@ NEXT ai
 ' A path as the report and the listing compare it.
 FUNC PathKey$(p$ AS STRING) AS STRING
     DIM full$ AS STRING = PATH.ABS$(p$)
-    RETURN LCASE$(REPLACE$(full$, "\", "/"))
+    DIM key$ AS STRING = LCASE$(REPLACE$(full$, "\", "/"))
+    ' build/lib is a link to lib/, where the interpreter finds the modules.
+    RETURN REPLACE$(key$, "/build/lib/", "/lib/")
 ENDFUNC
 
 ' REGEX.MATCH answers the groups when the pattern has some, else a truth value.
@@ -115,57 +120,104 @@ FUNC IsModule(path$ AS STRING) AS BOOLEAN
     RETURN FALSE
 ENDFUNC
 
-' ---------------------------------------------------------------- collect
-SUB Collect(out$ AS STRING)
-    DIM tracked AS ARRAY = TrackedJdb()
+' ---------------------------------------------------------------- trace
+' The programs run to observe kinds: tests only, never a program that acts
+' on files or windows. lib/ runs through its self tests, the book through
+' the tests of its recipes, the gate through its suites.
+FUNC TraceEntries(tracked AS ARRAY) AS ARRAY
     DIM entries AS ARRAY = []
-    DIM globs AS ARRAY = ListedGlobs()
-    DIM gi AS INTEGER = 0
-    FOR gi = 0 TO LEN(globs) - 1
-        IF only_set$ <> "" ANDALSO globs[gi] <> only_set$ THEN CONTINUEFOR
-        DIM files AS ARRAY = FilesOf(globs[gi], tracked)
-        DIM fi AS INTEGER = 0
-        FOR fi = 0 TO LEN(files) - 1
-            IF NOT IsModule(files[fi]) THEN entries = APPEND(entries, files[fi])
-        NEXT fi
-    NEXT gi
-    ' The modules of lib/ are compiled through their self tests.
     IF only_set$ = "" ORELSE only_set$ = "lib/*.jdb" THEN
         entries = APPEND(entries, FilesOf("tests/jdlibs/*_selftest.jdb", tracked))
     ENDIF
+    IF only_set$ = "" ORELSE only_set$ = "tests/gate/*.jdb" THEN
+        entries = APPEND(entries, FilesOf("tests/gate/*.jdb", tracked))
+    ENDIF
+    IF only_set$ = "" ORELSE only_set$ = "jdb/demos/automate_book/recipes/**/*.jdb" THEN
+        entries = APPEND(entries, FilesOf("jdb/demos/automate_book/recipes/**/*_test.jdb", tracked))
+    ENDIF
+    RETURN entries
+ENDFUNC
+
+SUB Trace(out$ AS STRING)
+    DIM tracked AS ARRAY = TrackedJdb()
+    DIM entries AS ARRAY = TraceEntries(tracked)
     IF FILE.EXISTS(out$) THEN KILL out$
-    SETENV "JDB_TYPE_REPORT", PATH.ABS$(out$)
-    DIM exe$ AS STRING = MKTEMP$("typedims") + ".exe"
-    DIM failed AS INTEGER = 0
+    DIM all$ AS STRING = ""
+    DIM n_late AS INTEGER = 0
     DIM ei AS INTEGER = 0
     FOR ei = 0 TO LEN(entries) - 1
         DIM src$ AS STRING = entries[ei]
+        DIM one$ AS STRING = MKTEMP$("typetrace") + ".tsv"
+        DIM env AS MAP = {"JDB_TYPE_TRACE": one$, "JDBASIC_PATH": ""}
         ' The book's recipes import their shared modules from recipes/lib.
         IF STARTSWITH(src$, "jdb/demos/automate_book/") THEN
-            SETENV "JDBASIC_PATH", PATH.ABS$("jdb/demos/automate_book/recipes/lib")
-        ELSE
-            SETENV "JDBASIC_PATH", ""
+            env{"JDBASIC_PATH"} = PATH.ABS$("jdb/demos/automate_book/recipes/lib")
         ENDIF
-        DIM r = OS.EXEC(OS.SELF$(), ["-c", "-o", exe$, src$])
-        IF NOT FILE.EXISTS(exe$) THEN
-            failed = failed + 1
-            PRINT "refused: "; src$
-        ELSE
-            KILL exe$
+        DIM opts AS MAP = {"cwd": PATH.ABS$(PATH.DIRNAME$(src$)), "env": env, "output": one$ + ".log", "hidden": TRUE}
+        DIM pid AS INTEGER = OS.SPAWN(OS.SELF$(), [PATH.BASENAME$(src$)], opts)
+        DIM code AS INTEGER = OS.WAIT(pid, 120000)
+        IF OS.ALIVE(pid) THEN
+            DIM gone AS BOOLEAN = OS.KILL(pid)
+            n_late = n_late + 1
+            PRINT "stopped after 120 s: "; src$
         ENDIF
+        IF FILE.EXISTS(one$) THEN
+            ' The main program's statements carry no file name.
+            DIM main$ AS STRING = PATH.ABS$(src$)
+            DIM rows = SPLIT(REPLACE$(TXTREADER$(one$), CHR$(13), ""), CHR$(10))
+            DIM ri AS INTEGER = 0
+            FOR ri = 0 TO LEN(rows) - 1
+                IF rows[ri] = "" THEN CONTINUEFOR
+                DIM cols = SPLIT(rows[ri], tab$)
+                IF LEN(cols) >= 5 ANDALSO cols[1] = "" THEN cols[1] = main$
+                all$ = all$ + JOIN(cols, tab$) + CHR$(10)
+            NEXT ri
+            KILL one$
+        ENDIF
+        IF FILE.EXISTS(one$ + ".log") THEN KILL one$ + ".log"
     NEXT ei
-    SETENV "JDB_TYPE_REPORT", ""
-    PRINT "compiled "; LEN(entries) - failed; " of "; LEN(entries); " entries into "; out$
+    TXTWRITER out$, all$
+    PRINT "ran "; LEN(entries); " entries ("; n_late; " stopped), trace in "; out$
 ENDSUB
 
 ' ---------------------------------------------------------------- plan
 ' The type a declaration gets from the kinds it saw, and why when it is not
 ' unanimous.
+' The type name of a kind TYPEOF reports.
+FUNC TypeOfKind$(kind$ AS STRING) AS STRING
+    SWITCH kind$
+        CASE "INT64", "INT32", "INT16", "BYTE"
+            RETURN "INTEGER"
+        CASE "FLOAT64", "FLOAT32", "FLOAT16"
+            RETURN "DOUBLE"
+        CASE "TENSOR"
+            RETURN "VARIANT"
+    ENDSWITCH
+    RETURN kind$
+ENDFUNC
+
+' The kind a DIM's initializer has when it is a literal, else "".
+FUNC LiteralKind$(line$ AS STRING) AS STRING
+    DIM eq AS INTEGER = INSTR(line$, "=")
+    IF eq < 0 THEN RETURN ""
+    DIM init$ AS STRING = TRIM$(MID$(line$, eq + 1))
+    DIM cm AS INTEGER = INSTR(init$, " '")
+    IF cm >= 0 THEN init$ = TRIM$(LEFT$(init$, cm))
+    DIM up$ AS STRING = UCASE$(init$)
+    IF Hit("^-?[0-9]+$", init$) THEN RETURN "INTEGER"
+    IF Hit("^-?([0-9]+\.[0-9]*|\.[0-9]+)(E[-+]?[0-9]+)?$", up$) ORELSE Hit("^-?[0-9]+E[-+]?[0-9]+$", up$) THEN RETURN "DOUBLE"
+    IF up$ = "TRUE" ORELSE up$ = "FALSE" THEN RETURN "BOOLEAN"
+    IF LEFT$(init$, 1) = CHR$(34) ANDALSO RIGHT$(init$, 1) = CHR$(34) THEN RETURN "STRING"
+    IF LEFT$(init$, 1) = "[" ANDALSO RIGHT$(init$, 1) = "]" THEN RETURN "ARRAY"
+    IF LEFT$(init$, 1) = "{" ANDALSO RIGHT$(init$, 1) = "}" THEN RETURN "MAP"
+    RETURN ""
+ENDFUNC
+
 FUNC Decide(kinds AS ARRAY) AS ARRAY
     DIM uniq AS ARRAY = UNIQUE(FILTER(LAMBDA x -> x <> "" ANDALSO x <> "NONE" ANDALSO x <> "VOID", kinds))
     IF LEN(uniq) = 0 THEN RETURN ["VARIANT", "no kind seen"]
     IF LEN(uniq) = 1 THEN
-        IF uniq[0] = "FUNCREF" THEN RETURN ["VARIANT", "function reference"]
+        IF uniq[0] = "FUNCREF" ORELSE uniq[0] = "VARIANT" THEN RETURN ["VARIANT", uniq[0]]
         RETURN [uniq[0], ""]
     ENDIF
     IF LEN(uniq) = 2 ANDALSO INDEXOF(uniq, "INTEGER") >= 0 ANDALSO INDEXOF(uniq, "DOUBLE") >= 0 THEN
@@ -177,7 +229,7 @@ ENDFUNC
 ' Position just past the name of `DIM name` on a line, or -1.
 FUNC DimNameEnd(line$ AS STRING, name$ AS STRING) AS INTEGER
     DIM up$ AS STRING = UCASE$(line$)
-    DIM rx$ AS STRING = "^\s*DIM\s+" + UCASE$(name$) + "(\s*=.*|\s*|\s*'.*)"
+    DIM rx$ AS STRING = "^\s*(?:EXPORT\s+)?DIM\s+" + UCASE$(name$) + "(\s*=.*|\s*|\s*'.*)"
     IF NOT Hit(rx$, up$) THEN RETURN -1
     DIM at AS INTEGER = INSTR(up$, "DIM")
     DIM p AS INTEGER = INSTR(at + 3, up$, UCASE$(name$))
@@ -189,12 +241,23 @@ ENDFUNC
 FUNC TypeHeader$(line$ AS STRING, params AS MAP, ret$ AS STRING) AS STRING
     DIM open_at AS INTEGER = INSTR(line$, "(")
     IF open_at < 0 THEN RETURN ""
+    ' The closing parenthesis and the commas between parameters, outside
+    ' the quotes of a text default.
     DIM depth AS INTEGER = 0
     DIM close_at AS INTEGER = -1
+    DIM quoted AS BOOLEAN = FALSE
+    DIM parts AS ARRAY = []
+    DIM part_start AS INTEGER = open_at + 1
     DIM chars = -line$
     DIM ci AS INTEGER = 0
     FOR ci = open_at TO LEN(chars) - 1
+        IF chars[ci] = CHR$(34) THEN quoted = NOT quoted
+        IF quoted THEN CONTINUEFOR
         IF chars[ci] = "(" THEN depth = depth + 1
+        IF chars[ci] = "," ANDALSO depth = 1 THEN
+            PUSH parts, MID$(line$, part_start, ci - part_start)
+            part_start = ci + 1
+        ENDIF
         IF chars[ci] = ")" THEN
             depth = depth - 1
             IF depth = 0 THEN
@@ -204,9 +267,8 @@ FUNC TypeHeader$(line$ AS STRING, params AS MAP, ret$ AS STRING) AS STRING
         ENDIF
     NEXT ci
     IF close_at < 0 THEN RETURN ""
-    DIM inner$ AS STRING = MID$(line$, open_at + 1, close_at - open_at - 1)
-    IF INSTR(inner$, CHR$(34)) >= 0 THEN RETURN ""
-    DIM parts = SPLIT(inner$, ",")
+    PUSH parts, MID$(line$, part_start, close_at - part_start)
+    IF close_at = open_at + 1 THEN parts = []
     DIM part_i AS INTEGER = 0
     FOR part_i = 0 TO LEN(parts) - 1
         DIM part$ AS STRING = parts[part_i]
@@ -239,24 +301,29 @@ FUNC TextSites(path$ AS STRING) AS ARRAY
     DIM out AS ARRAY = []
     DIM rows = SPLIT(REPLACE$(TXTREADER$(path$), CHR$(13), ""), CHR$(10))
     DIM ri AS INTEGER = 0
+    DIM scope$ AS STRING = ""
     FOR ri = 0 TO LEN(rows) - 1
         DIM up$ AS STRING = UCASE$(TRIM$(rows[ri]))
-        DIM m = REGEX.MATCH("^DIM\s+([A-Z_][A-Z0-9_]*)(\s*=.*|\s*'.*|\s*)$", up$)
+        DIM m = REGEX.MATCH("^(?:EXPORT\s+)?DIM\s+([A-Z_][A-Z0-9_]*)(\s*=.*|\s*'.*|\s*)$", up$)
         IF ISARR(m) ANDALSO INSTR(up$, " AS ") < 0 THEN
-            out = APPEND(out, "dim|" + STR$(ri + 1) + "|" + m[0])
+            out = APPEND(out, "dim|" + STR$(ri + 1) + "|" + m[0] + "|" + scope$)
         ENDIF
-        DIM h = REGEX.MATCH("^(ASYNC\s+)?(FUNC|SUB)\s+([A-Z_][A-Z0-9_.]*)\s*\((.*)\)(.*)$", up$)
+        DIM h = REGEX.MATCH("^(?:EXPORT\s+)?(ASYNC\s+)?(FUNC|SUB)\s+([A-Z_][A-Z0-9_.]*)\s*\((.*)\)(.*)$", up$)
+        IF Hit("^(ENDFUNC|ENDSUB|END\s+FUNC|END\s+SUB)\b.*", up$) THEN scope$ = ""
         IF ISARR(h) THEN
+            ' A module FUNC or a TYPE method is MODULE.NAME at run time.
+            scope$ = h[2]
+            IF INSTR(scope$, ".") >= 0 THEN scope$ = MID$(scope$, INSTR(scope$, ".") + 1)
             IF h[1] = "FUNC" ANDALSO RIGHT$(h[2], 1) <> "$" ANDALSO NOT Hit("^\s*AS\s.*", h[4]) THEN
-                out = APPEND(out, "func|" + STR$(ri + 1) + "|" + h[2])
+                out = APPEND(out, "func|" + STR$(ri + 1) + "|" + h[2] + "|" + scope$)
             ENDIF
             DIM plist = SPLIT(h[3], ",")
             DIM pj AS INTEGER = 0
             FOR pj = 0 TO LEN(plist) - 1
                 DIM pn$ AS STRING = TRIM$(plist[pj])
                 IF INSTR(pn$, "=") >= 0 THEN pn$ = TRIM$(LEFT$(pn$, INSTR(pn$, "=")))
-                IF pn$ <> "" ANDALSO RIGHT$(pn$, 1) <> "$" ANDALSO INSTR(" " + pn$, " AS ") < 0 THEN
-                    out = APPEND(out, "param|" + STR$(ri + 1) + "|" + pn$)
+                IF Hit("^[A-Z_][A-Z0-9_]*$", pn$) THEN
+                    out = APPEND(out, "param|" + STR$(ri + 1) + "|" + pn$ + "|" + scope$)
                 ENDIF
             NEXT pj
         ENDIF
@@ -289,28 +356,34 @@ SUB WriteFile(path$ AS STRING, src AS ARRAY, plan_rows AS ARRAY)
 ENDSUB
 
 SUB Plan(rep$ AS STRING)
-    ' kinds seen per declaration, unioned over every compile
+    ' kinds observed per declaration, unioned over every run:
+    ' file|dim|SCOPE|NAME, file|param|FUNC|NAME, file|func|FUNC|FUNC
     DIM seen AS MAP = {}
     DIM rows = SPLIT(REPLACE$(TXTREADER$(rep$), CHR$(13), ""), CHR$(10))
     DIM ri AS INTEGER = 0
     FOR ri = 0 TO LEN(rows) - 1
         IF rows[ri] = "" THEN CONTINUEFOR
         DIM cols = SPLIT(rows[ri], tab$)
-        IF LEN(cols) < 7 THEN CONTINUEFOR
-        DIM site_name$ AS STRING = UCASE$(cols[4])
-        ' A module's FUNC is __MODULE__NAME inside the compiler.
-        IF cols[0] = "func" ANDALSO STARTSWITH(site_name$, "__") THEN
-            DIM cut_at AS INTEGER = INSTR(2, site_name$, "__")
-            IF cut_at > 2 THEN site_name$ = MID$(site_name$, cut_at + 2)
+        IF LEN(cols) < 5 THEN CONTINUEFOR
+        DIM scope_name$ AS STRING = UCASE$(cols[2])
+        IF INSTR(scope_name$, ".") >= 0 THEN scope_name$ = MID$(scope_name$, INSTR(scope_name$, ".") + 1)
+        DIM site_kind$ AS STRING = "dim"
+        DIM site_name$ AS STRING = UCASE$(cols[3])
+        ' A module's global is __MODULE__NAME at run time.
+        IF STARTSWITH(site_name$, "__") ANDALSO INSTR(2, site_name$, "__") > 2 THEN
+            site_name$ = MID$(site_name$, INSTR(2, site_name$, "__") + 2)
         ENDIF
-        DIM site_key$ AS STRING = PathKey$(cols[1]) + "|" + cols[0] + "|" + cols[2] + "|" + site_name$
-        DIM kinds AS ARRAY = []
-        IF NOT (cols[0] = "param" ANDALSO cols[6] <> "") THEN kinds = APPEND(kinds, cols[5])
-        IF cols[6] <> "" THEN kinds = APPEND(kinds, SPLIT(cols[6], ","))
+        IF cols[0] = "param" THEN site_kind$ = "param"
+        IF cols[0] = "return" THEN
+            site_kind$ = "func"
+            site_name$ = scope_name$
+        ENDIF
+        DIM site_key$ AS STRING = PathKey$(cols[1]) + "|" + site_kind$ + "|" + scope_name$ + "|" + site_name$
+        DIM kind$ AS STRING = TypeOfKind$(cols[4])
         IF MAP.EXISTS(seen, site_key$) THEN
-            seen{site_key$} = APPEND(seen{site_key$}, kinds)
+            seen{site_key$} = APPEND(seen{site_key$}, kind$)
         ELSE
-            seen{site_key$} = kinds
+            seen{site_key$} = [kind$]
         ENDIF
     NEXT ri
 
@@ -340,21 +413,24 @@ SUB Plan(rep$ AS STRING)
                 DIM kind$ AS STRING = sp[0]
                 DIM lno$ AS STRING = sp[1]
                 DIM nm$ AS STRING = sp[2]
-                DIM k$ AS STRING = pkey$ + "|" + kind$ + "|" + lno$ + "|" + nm$
-                DIM verdict AS ARRAY = ["VARIANT", "no compile reached it"]
+                DIM sc$ AS STRING = sp[3]
+                DIM k$ AS STRING = pkey$ + "|" + kind$ + "|" + sc$ + "|" + nm$
+                DIM li AS INTEGER = VAL(lno$) - 1
+                DIM old$ AS STRING = src[li]
+                DIM verdict AS ARRAY = ["VARIANT", "not observed"]
                 IF MAP.EXISTS(seen, k$) THEN
                     verdict = Decide(seen{k$})
+                ELSEIF kind$ = "dim" ANDALSO LiteralKind$(old$) <> "" THEN
+                    verdict = [LiteralKind$(old$), "literal, not observed"]
                 ELSE
                     n_unreached = n_unreached + 1
                 ENDIF
                 DIM chosen$ AS STRING = verdict[0]
                 counts{chosen$} = (counts{chosen$} ?? 0) + 1
-                DIM li AS INTEGER = VAL(lno$) - 1
-                DIM old$ AS STRING = src[li]
                 IF kind$ = "dim" THEN
                     DIM cut AS INTEGER = DimNameEnd(old$, nm$)
                     DIM new$ AS STRING = ""
-                    IF cut >= 0 ANDALSO RIGHT$(RTRIM$(old$), 2) <> " _" THEN
+                    IF cut >= 0 THEN
                         new$ = LEFT$(old$, cut) + " AS " + chosen$ + MID$(old$, cut)
                     ELSE
                         n_hand = n_hand + 1
@@ -392,7 +468,7 @@ SUB Plan(rep$ AS STRING)
         FOR ki = 0 TO LEN(ck) - 1
             summary$ = summary$ + " " + ck[ki] + "=" + STR$(counts{ck[ki]})
         NEXT ki
-        PRINT glob$; ": files "; LEN(files); ","; summary$; ", by hand "; n_hand; ", not reached "; n_unreached
+        PRINT glob$; ": files "; LEN(files); ","; summary$; ", by hand "; n_hand; ", not observed "; n_unreached
     NEXT gi
     IF plan_out$ <> "" THEN
         DIM text$ AS STRING = "set" + tab$ + "file" + tab$ + "line" + tab$ + "kind" + tab$ + "name" + tab$ + "type" + tab$ + "why" + tab$ + "old" + tab$ + "new" + CHR$(10)
@@ -405,8 +481,8 @@ SUB Plan(rep$ AS STRING)
     ENDIF
 ENDSUB
 
-IF mode$ = "collect" THEN
-    Collect(report$)
+IF mode$ = "trace" THEN
+    Trace(report$)
 ELSEIF mode$ = "plan" THEN
     Plan(report$)
 ELSE
