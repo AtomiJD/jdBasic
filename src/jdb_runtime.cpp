@@ -6049,7 +6049,20 @@ int64_t jdb_dyn_arith(int64_t a, int32_t ta, int64_t b, int32_t tb,
             if (y == 0.0) { jdb_err_set("Division by zero", 12); r = 0.0; }
             else r = x / y;
             break;
-        default: r = 0.0; break;
+        case 10: r = std::pow(x, y); break;
+        default:
+            // Bitwise, shifts, MOD and integer division answer a whole number.
+            if (op >= 4 && op <= 11) {
+                if (op == 11 && to_i64(y) == 0) {
+                    jdb_err_set("Division by zero", 12);
+                    if (out_tag) *out_tag = JD_TAG_I64;
+                    return 0;
+                }
+                if (out_tag) *out_tag = JD_TAG_I64;
+                return to_i64(scalar_op(x, y, op));
+            }
+            r = 0.0;
+            break;
     }
     union { double d; int64_t i; } u; u.d = r; return u.i;
 }

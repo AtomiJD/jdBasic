@@ -15406,7 +15406,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
     // kinds are known, as two tagged operands do (jdb_dyn_arith).
     if (variant_mode &&
         (expr.op == TokenType::PLUS || expr.op == TokenType::MINUS ||
-         expr.op == TokenType::STAR || expr.op == TokenType::SLASH)) {
+         expr.op == TokenType::STAR || expr.op == TokenType::SLASH ||
+         expr.op == TokenType::CARET || expr.op == TokenType::MOD ||
+         expr.op == TokenType::BACKSLASH || expr.op == TokenType::BAND ||
+         expr.op == TokenType::BOR || expr.op == TokenType::BXOR ||
+         expr.op == TokenType::SHL || expr.op == TokenType::SHR)) {
         bool lt_ = lhs.tag == JD_TAG_RUNTIME && lhs.runtime_tag;
         bool rt_ = rhs.tag == JD_TAG_RUNTIME && rhs.runtime_tag;
         if (lt_ != rt_) {
@@ -15942,7 +15946,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
     }
 
     // Power operator (^)
-    if (expr.op == TokenType::CARET) {
+    if (expr.op == TokenType::CARET &&
+        !(variant_mode && (lhs.tag == JD_TAG_RUNTIME || rhs.tag == JD_TAG_RUNTIME))) {
         if (lhs.tag == JD_TAG_ARR || rhs.tag == JD_TAG_ARR) {
             const int32_t POW_OP = 10;
             if (lhs.tag == JD_TAG_ARR && rhs.tag == JD_TAG_ARR) {
@@ -16203,6 +16208,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
             case TokenType::MINUS: dyn_op = 1; break;
             case TokenType::STAR:  dyn_op = 2; break;
             case TokenType::SLASH: dyn_op = 3; break;
+            case TokenType::CARET:     if (variant_mode) dyn_op = 10; break;
+            case TokenType::MOD:       if (variant_mode) dyn_op = 9; break;
+            case TokenType::BACKSLASH: if (variant_mode) dyn_op = 11; break;
+            case TokenType::BAND:      if (variant_mode) dyn_op = 4; break;
+            case TokenType::BOR:       if (variant_mode) dyn_op = 5; break;
+            case TokenType::BXOR:      if (variant_mode) dyn_op = 6; break;
+            case TokenType::SHL:       if (variant_mode) dyn_op = 7; break;
+            case TokenType::SHR:       if (variant_mode) dyn_op = 8; break;
             default: break;
         }
         if (dyn_op >= 0) {
