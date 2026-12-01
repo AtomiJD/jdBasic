@@ -1,0 +1,8 @@
+OPTION "EXPLICIT"
+DIM v AS ARRAY = [10, 100]
+DIM s AS ARRAY = STACK(1, [10, 20, 30], [100, 200, 300])
+DIM mixed AS ARRAY = [[1, 2], "x"]
+PRINT "known: " + v
+PRINT "row: " + s[0]
+PRINT "cell: " + mixed[0]
+PRINT LEN("n=" + v); " "; LEN("n=" + s[0]); " "; LEN("n=" + mixed[0])

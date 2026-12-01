@@ -1,0 +1,11 @@
+OPTION "EXPLICIT"
+DIM d AS DYNAMIC = ["a", 2, 3.5, TRUE]
+PRINT TYPEOF(d[0]); " "; TYPEOF(d[1]); " "; TYPEOF(d[2]); " "; TYPEOF(d[3])
+DIM na AS ARRAY = [1, 2, 3]
+na[1] = "two"
+PRINT TYPEOF(na[0]); " "; TYPEOF(na[1])
+DIM n[2] AS INTEGER
+PRINT TYPEOF(n[0])
+DIM dd[2] AS DOUBLE
+dd[0] = 3
+PRINT TYPEOF(dd[0])

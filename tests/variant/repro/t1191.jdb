@@ -1,0 +1,18 @@
+OPTION "EXPLICIT"
+FUNC Tag(a)
+    RETURN a + "!"
+ENDFUNC
+FUNC Lead(a)
+    RETURN "<" + a
+ENDFUNC
+FUNC TagTyped(a AS ARRAY) AS ARRAY
+    RETURN a + "!"
+ENDFUNC
+DIM sa AS ARRAY = ["p", "q"]
+DIM na AS ARRAY = [1, 2]
+PRINT "typed: "; TagTyped(sa)
+PRINT "len: "; LEN(Tag(sa))
+PRINT "text arg: "; Tag("p")
+PRINT "tag: "; Tag(sa)
+PRINT "lead: "; Lead(sa)
+PRINT "numbers: "; Tag(na)

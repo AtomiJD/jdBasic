@@ -1,0 +1,13 @@
+OPTION "EXPLICIT"
+DIM s AS ARRAY = STACK(1, [10, 20, 30], [100, 200, 300])
+DIM r = s[0]
+PRINT "untyped: "; r
+PRINT "len: "; LEN(r)
+PRINT "sum: "; SUM(r)
+PRINT "cell: "; r[1]
+PRINT "kind: "; TYPEOF(r)
+DIM q AS ARRAY = s[0]
+PRINT "typed: "; q
+DIM B AS ARRAY = [[1, 2], [3, 4]] + 0
+DIM r3 = B[1]
+PRINT "arith: "; r3

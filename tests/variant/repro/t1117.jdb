@@ -1,0 +1,4 @@
+OPTION "EXPLICIT"
+DIM a AS ARRAY = [FILE.STAT("some_file")]
+PRINT TYPEOF(a[0])      ' OBJECT
+PRINT a[0]{"size"}      ' Unhandled exception: Cannot index into -nan

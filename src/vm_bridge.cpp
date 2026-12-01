@@ -596,6 +596,12 @@ static std::vector<Value> typed_args_to_values(JdRTImpl* rt, const int64_t* args
                 vargs.push_back(Value::make_bool(args[i] != 0));
                 break;
             }
+            case JdTag::DATE: {
+                double d;
+                memcpy(&d, &args[i], sizeof(double));
+                vargs.push_back(Value::make_date(d));
+                break;
+            }
             case JdTag::NONE:
                 vargs.push_back(Value::make_none());
                 break;

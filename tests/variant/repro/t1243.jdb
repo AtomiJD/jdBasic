@@ -1,0 +1,8 @@
+OPTION "EXPLICIT"
+DIM d AS DATE = CVDATE("2026-03-01")
+DIM m AS MAP = {"k": d}
+DIM v = m{"k"}
+PRINT TYPEOF(v); " "; v
+DIM l = v + 86400
+PRINT TYPEOF(l); " "; l
+PRINT m{"k"} + 86400

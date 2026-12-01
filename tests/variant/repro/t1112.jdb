@@ -1,0 +1,9 @@
+FUNC GridLocal()
+    DIM localGrid = [[1, 0], [0, 1]]
+    RETURN IIF(localGrid, "on", "off")
+ENDFUNC
+FUNC FlatFromLocalMap()
+    DIM localFlags = [1, 0, 1]
+    DIM localNames = {"yes": "y", "no": "n"}
+    RETURN IIF(localFlags, localNames{"yes"}, localNames{"no"})
+ENDFUNC

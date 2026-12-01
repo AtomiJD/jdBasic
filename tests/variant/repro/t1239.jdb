@@ -1,0 +1,12 @@
+OPTION "EXPLICIT"
+TYPE S
+    FUNC Lit()
+        RETURN [8, 9]
+    ENDFUNC
+    FUNC Word()
+        RETURN "w"
+    ENDFUNC
+ENDTYPE
+DIM o AS S
+PRINT o.Lit()
+PRINT o.Word()
