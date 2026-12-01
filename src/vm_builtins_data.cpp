@@ -92,7 +92,8 @@ void VM::register_data_builtins() {
             // A function reference is the text of a FUNC's name.
             if (v.type == ValueType::STRING) {
                 std::string up = v.to_string();
-                std::transform(up.begin(), up.end(), up.begin(), ::toupper);
+                std::transform(up.begin(), up.end(), up.begin(),
+                               [](unsigned char c) { return (char)std::toupper(c); });
                 if (!up.empty() && func_map.count(up)) kind = "FUNCREF";
             }
             if (v.type == ValueType::ARRAY && v.as_array() && v.as_array()->is_closure)
