@@ -917,6 +917,7 @@ private:
     // A value of any kind as the bits and the tag of a runtime-tagged slot.
     std::pair<LLVMValueRef, LLVMValueRef> to_tagged_bits(const TypedValue& v);
     TypedValue codegen_builtin_via_vm(const Expr& expr, const std::string& upper);
+    TypedValue variant_vm_answer(LLVMValueRef bits, LLVMValueRef tag);
     static bool variant_boxable(int t) {
         return t == JD_TAG_I64 || t == JD_TAG_F64 || t == JD_TAG_DATE || t == JD_TAG_BOOL ||
                t == JD_TAG_STR || t == JD_TAG_ARR || t == JD_TAG_NATIVE_MAP;

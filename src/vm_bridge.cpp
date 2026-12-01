@@ -1115,8 +1115,16 @@ static JdbArray* value_to_jdbarray(const Value& v) {
     // A date among cells that are not dates needs its tag too: the
     // array-wide date flag speaks only for an array whose every cell is one.
     // A map cell is told from an inner array by its tag, a truth value among
-    // numbers from a number by its tag.
-    if ((has_string && has_other) || has_none || has_map ||
+    // numbers from a number by its tag. A pointer cell next to any cell that
+    // holds a plain value is told by its tag too, or a number whose bits look
+    // like an address would be read as a row.
+    int64_t ptr_cells = 0;
+    for (int64_t i = 0; i < r->length; i++) {
+        int8_t t = cell_tags[(size_t)i];
+        if (t == 2 || t == 3 || t == (int8_t)jd_tag(JdTag::NATIVE_MAP)) ptr_cells++;
+    }
+    bool ptr_with_values = ptr_cells > 0 && ptr_cells < r->length;
+    if ((has_string && has_other) || has_none || has_map || ptr_with_values ||
         (date_cells > 0 && date_cells != r->length) ||
         (bool_cells > 0 && bool_cells != r->length)) {
         r->elem_tags = (int8_t*)malloc((size_t)(r->length > 0 ? r->length : 1));
@@ -1653,6 +1661,59 @@ JDRT_API int64_t jdrt_call_typed_tagged(JdRT handle, const char* name,
         Value result = rt->vm.call_function(name, vargs);
         rt->vm.event_poll();
         rt->last_error.clear();
+        int64_t bits = 0;
+        int32_t t = value_to_tagged(rt, result, &bits);
+        if (out_tag) *out_tag = t;
+        return bits;
+    } catch (const std::exception& e) {
+        rt->last_error = e.what();
+        return 0;
+    } catch (...) {
+        rt->last_error = "Internal error in the runtime";
+        return 0;
+    }
+}
+
+// An array whose every level holds only plain numbers or only rows of the
+// same kind: a vector or a matrix of any rank, which a native array holds
+// without per-cell tags and without cells it would have to own.
+static bool numeric_tree(const Value& v, int depth) {
+    if (v.type != ValueType::ARRAY || depth > 64) return false;
+    bool rows = false, nums = false;
+    for (const auto& e : v.as_array()->elements) {
+        if (e.type == ValueType::ARRAY) {
+            if (nums || !numeric_tree(e, depth + 1)) return false;
+            rows = true;
+        } else if ((e.type == ValueType::FLOAT64 && e.subtype != ValueSubtype::DATE) ||
+                   e.type == ValueType::INT64 || e.type == ValueType::INT32 ||
+                   e.type == ValueType::INT16 || e.type == ValueType::BYTE) {
+            if (rows) return false;
+            nums = true;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+// jdrt_call_typed_tagged for a builtin a compiled program runs in the VM on a
+// value of any kind: an answer that is a vector or a matrix of numbers comes
+// back as a native array, so the program computes on with it natively; any
+// other answer comes back as jdrt_call_typed_tagged answers it.
+JDRT_API int64_t jdrt_call_typed_native(JdRT handle, const char* name,
+                                        const int64_t* args, const int32_t* tags,
+                                        int nargs, int32_t* out_tag) {
+    auto* rt = resolve_rt(handle);
+    if (out_tag) *out_tag = jd_tag(JdTag::NONE);
+    try {
+        auto vargs = typed_args_to_values(rt, args, tags, nargs);
+        Value result = rt->vm.call_function(name, vargs);
+        rt->vm.event_poll();
+        rt->last_error.clear();
+        if (numeric_tree(result, 0)) {
+            if (out_tag) *out_tag = jd_tag(JdTag::ARR);
+            return (int64_t)(intptr_t)value_to_jdbarray(result);
+        }
         int64_t bits = 0;
         int32_t t = value_to_tagged(rt, result, &bits);
         if (out_tag) *out_tag = t;

@@ -141,6 +141,11 @@ JDRT_API void*  jdrt_call_typed_arr(JdRT rt, const char* name,
 JDRT_API int64_t jdrt_call_typed_tagged(JdRT rt, const char* name,
                                         const int64_t* args, const int32_t* tags,
                                         int nargs, int32_t* out_tag);
+// The same for a builtin run in the VM on a value of any kind: an array
+// answer comes back as a native array whatever its cells hold.
+JDRT_API int64_t jdrt_call_typed_native(JdRT rt, const char* name,
+                                        const int64_t* args, const int32_t* tags,
+                                        int nargs, int32_t* out_tag);
 
 // What a handler wrote into the info map it was handed. A compiled handler
 // gets a copy on its own side of the bridge, so this carries the fields back
