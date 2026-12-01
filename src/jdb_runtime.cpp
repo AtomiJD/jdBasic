@@ -5962,6 +5962,10 @@ int64_t jdb_dyn_cmp_arr(int64_t a, int32_t ta, int64_t b, int32_t tb,
         return (int64_t)(intptr_t)out;
     }
     if (out_tag) *out_tag = JD_TAG_BOOL;
+    // = and <> with NONE: equal only when both are NONE (the caller reads the
+    // answer as an ordering, 0 for equal).
+    if ((op == 0 || op == 1) && (ta == JD_TAG_NONE || tb == JD_TAG_NONE))
+        return (ta == JD_TAG_NONE && tb == JD_TAG_NONE) ? 0 : 1;
     return jdb_dyn_cmp(a, ta, b, tb);
 }
 

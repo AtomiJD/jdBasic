@@ -4732,6 +4732,34 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         if (fdecl.return_tag != -1 && http_handler_subs.count(fname))
             fdecl.return_tag = JD_TAG_RUNTIME;
 
+    // Under JDB_VARIANT a FUNC without AS answers its value with its tag.
+    // One that answers a TYPE instance, a method, an ASYNC FUNC and one that
+    // answers a function reference keep their own form.
+    if (variant_mode) {
+        for (auto& [fname, fdecl] : decls) {
+            if (fdecl.return_tag == -1 || fdecl.return_tag == JD_TAG_RUNTIME ||
+                fdecl.return_tag == JD_TAG_FUNCREF || fdecl.is_async || !fdecl.stmt ||
+                fdecl.stmt->kind != StmtKind::FUNCTION ||
+                fdecl.stmt->return_type != VarType::NONE || fname.find('.') != std::string::npos)
+                continue;
+            std::unordered_set<std::string> udt_locals;
+            bool answers_udt = false;
+            std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
+                if (s.kind == StmtKind::DIM && !s.label.empty() && udt_types.count(s.label))
+                    udt_locals.insert(s.var_name);
+                if (s.kind == StmtKind::RETURN && s.expr && s.expr->kind == ExprKind::VARIABLE &&
+                    udt_locals.count(s.expr->str_val))
+                    answers_udt = true;
+                for (auto& b : s.body) if (b) walk(*b);
+                for (auto& br : s.branches) for (auto& b : br.body) if (b) walk(*b);
+                for (auto& b : s.catch_body()) if (b) walk(*b);
+                for (auto& b : s.finally_body()) if (b) walk(*b);
+            };
+            for (auto& b : fdecl.stmt->body) if (b) walk(*b);
+            if (!answers_udt) fdecl.return_tag = JD_TAG_RUNTIME;
+        }
+    }
+
     // Phase 4: create LLVM functions with inferred types
     for (auto& [name, decl] : decls) {
         std::vector<LLVMTypeRef> param_types;
@@ -5306,7 +5334,6 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
         for (auto& s : program) if (s) scan(*s);
         rc_on = !concurrent && !std::getenv("JDB_NO_RC");
         rc_rule = rc_on && std::getenv("JDB_RC_RULE") != nullptr;
-        variant_mode = std::getenv("JDB_VARIANT") != nullptr;
     }
     {
         std::unordered_set<std::string> dyn_dims;
@@ -13525,6 +13552,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     LLVMValueRef ln = none_of(expr.left.get());
                     LLVMValueRef rn = none_of(expr.right.get());
                     TypedValue plain = codegen_binary(expr);
+                    // A comparison the runtime decided (an array behind a tag compares
+                    // cell by cell) already knows NONE.
+                    if (plain.tag == JD_TAG_RUNTIME) return plain;
                     LLVMValueRef pv = plain.val;
                     if (LLVMGetTypeKind(LLVMTypeOf(pv)) != LLVMIntegerTypeKind) pv = coerce_to(plain, i64_type);
                     else if (LLVMTypeOf(pv) != i64_type) pv = LLVMBuildZExt(builder, pv, i64_type, "cmp_ext");
@@ -13972,6 +14002,19 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 if (uit != user_functions.end()) {
                     auto& fi = uit->second;
                     LLVMTypeRef fn_type = LLVMGlobalGetValueType(fi.fn);
+                    // A parameter that takes any kind arrives as the bits and the tag.
+                    if (fi.param_tags.size() == 1 && fi.param_tags[0] == JD_TAG_RUNTIME &&
+                        LLVMCountParamTypes(fn_type) == 2) {
+                        auto [bits, tag] = to_tagged_bits(left_val);
+                        LLVMValueRef targs[] = { bits, tag };
+                        if (LLVMGetReturnType(fn_type) == void_type) {
+                            LLVMBuildCall2(builder, fn_type, fi.fn, targs, 2, "");
+                            return { LLVMConstReal(f64_type, 0.0), JD_TAG_F64 };
+                        }
+                        LLVMValueRef tres = LLVMBuildCall2(builder, fn_type, fi.fn, targs, 2, "pipe");
+                        if (fi.return_tag == JD_TAG_RUNTIME) return unpack_dyn_ret(tres);
+                        return { tres, fi.return_tag };
+                    }
                     if (LLVMCountParamTypes(fn_type) != 1) {
                         report_error(m_current_stmt_file, expr.line,
                             "a pipe into " + fn_name + " needs a function of one parameter");
@@ -13988,6 +14031,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                         return { LLVMConstReal(f64_type, 0.0), JD_TAG_F64 };
                     }
                     LLVMValueRef result = LLVMBuildCall2(builder, fn_type, fi.fn, args, 1, "pipe");
+                    if (fi.return_tag == JD_TAG_RUNTIME) return unpack_dyn_ret(result);
                     return { result, fi.return_tag };
                 }
             } else if (expr.right->kind == ExprKind::CALL) {
@@ -15341,6 +15385,21 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
     {
         ScopedLeafTag _lr(this, cell_hint(*expr.right, *expr.left));
         rhs = codegen_expr(*expr.right);
+    }
+    // Under JDB_VARIANT arithmetic with a value of any kind runs where the
+    // kinds are known, as two tagged operands do (jdb_dyn_arith).
+    if (variant_mode &&
+        (expr.op == TokenType::PLUS || expr.op == TokenType::MINUS ||
+         expr.op == TokenType::STAR || expr.op == TokenType::SLASH)) {
+        bool lt_ = lhs.tag == JD_TAG_RUNTIME && lhs.runtime_tag;
+        bool rt_ = rhs.tag == JD_TAG_RUNTIME && rhs.runtime_tag;
+        if (lt_ != rt_) {
+            TypedValue& other = lt_ ? rhs : lhs;
+            if (variant_boxable(other.tag)) {
+                auto [bits, tag] = to_tagged_bits(other);
+                other.val = bits; other.tag = JD_TAG_RUNTIME; other.runtime_tag = tag;
+            }
+        }
     }
     // An array on either side compares element-wise, so it belongs to the
     // array block below; answering one truth value for the whole array is
