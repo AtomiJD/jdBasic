@@ -25,7 +25,7 @@
 #include <functional>
 #include <cstring>
 
-static std::string type_report_upper(std::string s) {
+static std::string upper_name(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), ::toupper);
     return s;
 }
@@ -8882,7 +8882,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
             rv = codegen_expr(*stmt.expr);
         }
         if (type_report)
-            type_note_key("R\t" + type_report_upper(current_fn_name), rv, stmt.expr.get());
+            type_note_key("R\t" + upper_name(current_fn_name), rv, stmt.expr.get());
         // An owned local the result may be (a bare read, either side of ??,
         // whatever the result kind) leaves the frame with the caller; its
         // shadow is cleared so the exit block keeps it.
@@ -9372,15 +9372,15 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         std::string up_name = stmt.var_name;
         std::transform(up_name.begin(), up_name.end(), up_name.begin(), ::toupper);
         // Track BOOLEAN-typed vars so TYPEOF reports "BOOLEAN" (storage is i64).
-        if (stmt.var_type == VarType::BOOLEAN) bool_vars.insert(up_name);
+        if (stmt.var_type == VarType::BOOLEAN) note_bool_name(stmt.var_name, false);
         else if (stmt.expr && stmt.expr->kind == ExprKind::LITERAL_BOOL)
-            bool_vars.insert(up_name);
+            note_bool_name(stmt.var_name, false);
         // Track date-producing initializers so TYPEOF reports "DATE".
         if (stmt.expr && stmt.expr->kind == ExprKind::CALL) {
             std::string fn_up = stmt.expr->func_name;
             std::transform(fn_up.begin(), fn_up.end(), fn_up.begin(), ::toupper);
             if (builtin_returns_date(fn_up))
-                date_vars.insert(up_name);
+                note_date_name(stmt.var_name, false);
         }
         if (stmt.is_const) {
             const_vars.insert(up_name);
@@ -9612,7 +9612,7 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
             if (e->kind == ExprKind::VARIABLE) {
                 std::string up = e->str_val;
                 std::transform(up.begin(), up.end(), up.begin(), ::toupper);
-                if (date_vars.count(up)) return true;
+                if (is_date_name(e->str_val)) return true;
                 VarInfo* ev = lookup_var(e->str_val);
                 return ev && ev->tag == JD_TAG_DATE;
             }
@@ -10019,8 +10019,8 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
     if (type_report && vi && stmt.expr) {
         type_note_slot(vi->alloca_val, rhs, stmt.expr.get());
         if (current_param_names.count(stmt.var_name))
-            type_note_key("B\t" + type_report_upper(current_fn_name) + "\t" +
-                          type_report_upper(stmt.var_name), rhs, stmt.expr.get());
+            type_note_key("B\t" + upper_name(current_fn_name) + "\t" +
+                          upper_name(stmt.var_name), rhs, stmt.expr.get());
     }
     // Under JDB_VARIANT a variable that holds its value with its tag keeps
     // doing so whatever is assigned.
@@ -10166,7 +10166,7 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         // DIM has retagged it, so consult the declaration record.
         std::string vn_up = stmt.var_name;
         std::transform(vn_up.begin(), vn_up.end(), vn_up.begin(), ::toupper);
-        bool declared_bool = bool_vars.count(vn_up) != 0;
+        bool declared_bool = is_bool_name(stmt.var_name);
         bool bool_int_pair =
             (vi->tag == JD_TAG_BOOL && rhs.tag == JD_TAG_I64) ||
             (declared_bool && rhs.tag == JD_TAG_BOOL);
@@ -10384,7 +10384,7 @@ void LLVMCodegen::codegen_static_dim(const Stmt& stmt) {
             tag = JD_TAG_DATE; slot_type = f64_type;
             std::string up = stmt.var_name;
             std::transform(up.begin(), up.end(), up.begin(), ::toupper);
-            date_vars.insert(up);
+            note_date_name(stmt.var_name, true);
         }
     }
 
@@ -10548,11 +10548,11 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     if (stmt.var_type == VarType::BOOLEAN) {
         std::string up = stmt.var_name;
         std::transform(up.begin(), up.end(), up.begin(), ::toupper);
-        bool_vars.insert(up);
+        note_bool_name(stmt.var_name, true);
     } else if (stmt.expr && stmt.expr->kind == ExprKind::LITERAL_BOOL) {
         std::string up = stmt.var_name;
         std::transform(up.begin(), up.end(), up.begin(), ::toupper);
-        bool_vars.insert(up);
+        note_bool_name(stmt.var_name, true);
     }
     // Track date-producing initializers so TYPEOF reports "DATE".
     if (stmt.expr && stmt.expr->kind == ExprKind::CALL) {
@@ -10561,7 +10561,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         if (builtin_returns_date(fn_up)) {
             std::string up = stmt.var_name;
             std::transform(up.begin(), up.end(), up.begin(), ::toupper);
-            date_vars.insert(up);
+            note_date_name(stmt.var_name, true);
         }
     }
 
@@ -10600,7 +10600,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             LLVMBuildStore(builder, init, nv.alloca_val);
             std::string up = stmt.var_name;
             std::transform(up.begin(), up.end(), up.begin(), ::toupper);
-            date_vars.insert(up);
+            note_date_name(stmt.var_name, true);
             return;
         }
     }
@@ -10852,7 +10852,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             if (e->kind == ExprKind::VARIABLE) {
                 std::string up = e->str_val;
                 std::transform(up.begin(), up.end(), up.begin(), ::toupper);
-                if (date_vars.count(up)) return true;
+                if (is_date_name(e->str_val)) return true;
                 VarInfo* ev = lookup_var(e->str_val);
                 return ev && ev->tag == JD_TAG_DATE;
             }
@@ -14633,7 +14633,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             if (tag == JD_TAG_I64) {
                 std::string up = expr.str_val;
                 std::transform(up.begin(), up.end(), up.begin(), ::toupper);
-                if (bool_vars.count(up)) tag = JD_TAG_BOOL;
+                if (is_bool_name(expr.str_val)) tag = JD_TAG_BOOL;
             }
             TypedValue loaded{ LLVMBuildLoad2(builder, load_type, vi->alloca_val,
                                               expr.str_val.c_str()), tag };
@@ -19747,7 +19747,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 av = codegen_expr(*call_args[i]);
             }
             if (type_report)
-                type_note_key("P\t" + type_report_upper(name) + "\t" + std::to_string(i),
+                type_note_key("P\t" + upper_name(name) + "\t" + std::to_string(i),
                               av, call_args[i]);
             if (av.tag == JD_TAG_STR && !std::getenv("JDB_NO_STROWN") &&
                 (av.owned || expr_yields_fresh_string(*call_args[i])) &&
@@ -21899,7 +21899,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             std::string up = arg.str_val;
             std::transform(up.begin(), up.end(), up.begin(), ::toupper);
             VarInfo* v = lookup_var(arg.str_val);
-            bool_var = bool_vars.count(up) || (v && v->tag == JD_TAG_BOOL);
+            bool_var = is_bool_name(arg.str_val) || (v && v->tag == JD_TAG_BOOL);
         }
         if (upper == "ISBOOL") {
             result = arg.kind == ExprKind::LITERAL_BOOL || bool_var;
@@ -21961,10 +21961,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         if (expr.args[0]->kind == ExprKind::VARIABLE) {
             std::string up = expr.args[0]->str_val;
             std::transform(up.begin(), up.end(), up.begin(), ::toupper);
-            if (bool_vars.count(up)) {
+            if (is_bool_name(expr.args[0]->str_val)) {
                 return { LLVMBuildGlobalStringPtr(builder, "BOOLEAN", ".tof"), JD_TAG_STR };
             }
-            if (date_vars.count(up)) {
+            if (is_date_name(expr.args[0]->str_val)) {
                 return { LLVMBuildGlobalStringPtr(builder, "DATE", ".tof"), JD_TAG_STR };
             }
         }
@@ -24973,9 +24973,9 @@ void LLVMCodegen::write_type_report(const std::vector<StmtPtr>& program) {
         if (!sp || (sp->kind != StmtKind::FUNCTION && sp->kind != StmtKind::SUB)) continue;
         const Stmt& fn = *sp;
         auto fit = user_functions.find(fn.func_name);
-        if (fit == user_functions.end()) fit = user_functions.find(type_report_upper(fn.func_name));
+        if (fit == user_functions.end()) fit = user_functions.find(upper_name(fn.func_name));
         std::string file = fn.source_file().empty() ? type_report_main : fn.source_file();
-        std::string up = type_report_upper(fn.func_name);
+        std::string up = upper_name(fn.func_name);
         for (size_t i = 0; i < fn.params().size(); i++) {
             const Param& p = fn.params()[i];
             if (p.type != VarType::NONE || p.name.empty() || p.name.back() == '$') continue;
@@ -24986,7 +24986,7 @@ void LLVMCodegen::write_type_report(const std::vector<StmtPtr>& program) {
             std::set<std::string> seen;
             auto k = type_seen_key.find("P\t" + up + "\t" + std::to_string(i));
             if (k != type_seen_key.end()) seen = k->second;
-            auto b = type_seen_key.find("B\t" + up + "\t" + type_report_upper(p.name));
+            auto b = type_seen_key.find("B\t" + up + "\t" + upper_name(p.name));
             if (b != type_seen_key.end()) seen.insert(b->second.begin(), b->second.end());
             emit(s, seen);
         }
@@ -25547,6 +25547,27 @@ void LLVMCodegen::build_owner_locals(const std::vector<StmtPtr>& program) {
             for (auto& m : stmt->body)
                 if (m && (m->kind == StmtKind::FUNCTION || m->kind == StmtKind::SUB)) add_fn(*m);
     }
+}
+
+// A name is the FUNC's own (a local, a STATIC or a parameter) when a scope
+// of the FUNC holds it, or nothing holds it yet.
+bool LLVMCodegen::named_in(const std::unordered_set<std::string>& set, const std::string& name) {
+    std::string up = upper_name(name);
+    bool own = false;
+    for (size_t i = scopes.size(); i-- > 1 && !own; ) own = scopes[i].vars.count(name) > 0;
+    if (scopes.size() > 1 && (own || !lookup_var(name)))
+        return set.count(current_fn_name + '\x1f' + up) > 0;
+    return set.count(up) > 0;
+}
+
+void LLVMCodegen::note_named(std::unordered_set<std::string>& set, const std::string& name, bool declaring) {
+    std::string up = upper_name(name);
+    bool own = declaring;
+    for (size_t i = scopes.size(); i-- > 1 && !own; ) own = scopes[i].vars.count(name) > 0;
+    if (scopes.size() > 1 && (own || !lookup_var(name)))
+        set.insert(current_fn_name + '\x1f' + up);
+    else
+        set.insert(up);
 }
 
 std::string LLVMCodegen::owner_key(const std::string& fn, const std::string& name) const {

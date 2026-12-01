@@ -1,0 +1,64 @@
+' A variable declared BOOLEAN or holding a date in one FUNC says nothing
+' about a variable of the same name in another FUNC; a global keeps its
+' kind everywhere. Both backends alike.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+DIM shared_flag AS BOOLEAN = TRUE
+
+FUNC Flag(m AS MAP) AS BOOLEAN
+    DIM raw AS BOOLEAN = m{"on"}
+    RETURN raw
+ENDFUNC
+
+FUNC FlagKind$(m AS MAP)
+    DIM raw AS BOOLEAN = m{"on"}
+    RETURN TYPEOF(raw)
+ENDFUNC
+
+FUNC Stamp() AS DOUBLE
+    DIM when = CVDATE("2026-12-01")
+    RETURN YEAR(when)
+ENDFUNC
+
+FUNC StampKind$()
+    DIM when = CVDATE("2026-12-01")
+    RETURN TYPEOF(when)
+ENDFUNC
+
+FUNC RawKind$(raw AS VARIANT)
+    DIM kind$ = TYPEOF(raw)
+    RETURN kind$
+ENDFUNC
+
+FUNC WhenKind$(when AS VARIANT)
+    RETURN TYPEOF(when)
+ENDFUNC
+
+FUNC SharedKind$()
+    RETURN TYPEOF(shared_flag)
+ENDFUNC
+
+DIM m AS MAP = {"on": TRUE}
+Check(Flag(m), "the BOOLEAN local reads its value")
+Check(FlagKind$(m) = "BOOLEAN", "the BOOLEAN local is BOOLEAN in its FUNC")
+Check(RawKind$("text") = "STRING", "a parameter of the same name holds a text")
+Check(RawKind$(42) = "INT64", "and a whole number")
+Check(Stamp() = 2026, "the date local reads its year")
+Check(StampKind$() = "DATE", "the date local is DATE in its FUNC")
+Check(WhenKind$("text") = "STRING", "a parameter of the same name as a date local holds a text")
+Check(WhenKind$(7) = "INT64", "and a whole number")
+Check(SharedKind$() = "BOOLEAN", "a BOOLEAN global is BOOLEAN inside a FUNC")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
