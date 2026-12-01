@@ -21913,11 +21913,20 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         }
     }
 
-    // VAL of a number is that number, as in the interpreter.
+    // Handle VAL with pointer-encoded doubles (from OS.ARGS array elements)
     if (upper == "VAL" && expr.args.size() == 1) {
         TypedValue av = arg_cache[0];
-        if (av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL || jd_is_f64_tag(av.tag))
+        // VAL of a number is that number, as in the interpreter; handing an
+        // integer to the text parser made a pointer of it.
+        if (av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL)
             return { coerce_to(av, f64_type), JD_TAG_F64 };
+        if (jd_is_f64_tag(av.tag)) {
+            // f64 value - might be a pointer-encoded string from OS.ARGS
+            auto& fn = runtime_funcs["__val_ptr"];
+            LLVMValueRef args[] = { av.val };
+            LLVMValueRef result = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 1, "val");
+            return { result, JD_TAG_F64 };
+        }
     }
 
     // 3. Try runtime builtin (uppercase lookup)
