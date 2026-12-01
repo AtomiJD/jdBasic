@@ -5977,6 +5977,25 @@ int64_t jdb_dyn_cmp_arr(int64_t a, int32_t ta, int64_t b, int32_t tb,
 // answer from out_tag.
 int64_t jdb_dyn_arith(int64_t a, int32_t ta, int64_t b, int32_t tb,
                       int32_t op, int32_t* out_tag) {
+    // A VM value (a map field read through the bridge) takes part as the
+    // text or the number it holds.
+    std::string vm_text[2];
+    auto resolve = [&](int64_t& bits, int32_t& t, int side) {
+        if (t != JD_TAG_VM_HANDLE || !g_jdrt_handle) return;
+        if (jdrt_val_kind(g_jdrt_handle, bits) == 3) {
+            const char* s = jdrt_val_to_str(g_jdrt_handle, bits);
+            vm_text[side] = s ? s : "";
+            if (s) jdrt_str_free((char*)s);
+            bits = (int64_t)(intptr_t)vm_text[side].c_str();
+            t = JD_TAG_STR;
+        } else {
+            double d = jdrt_val_to_f64(g_jdrt_handle, bits);
+            memcpy(&bits, &d, sizeof d);
+            t = JD_TAG_F64;
+        }
+    };
+    resolve(a, ta, 0);
+    resolve(b, tb, 1);
     bool a_arr = (ta == JD_TAG_ARR), b_arr = (tb == JD_TAG_ARR);
     if (a_arr || b_arr) {
         if (out_tag) *out_tag = JD_TAG_ARR;
