@@ -4759,6 +4759,20 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
             for (auto& b : fdecl.stmt->body) if (b) walk(*b);
             if (!answers_udt) fdecl.return_tag = JD_TAG_RUNTIME;
         }
+        // A parameter without AS takes its value with its tag. A method, an
+        // ASYNC FUNC and a handler the runtime calls keep their own form.
+        for (auto& [fname, fdecl] : decls) {
+            if (!fdecl.stmt || fdecl.is_async || fname.find('.') != std::string::npos ||
+                event_handler_subs.count(fname) || http_handler_subs.count(fname))
+                continue;
+            const auto& ps = fdecl.stmt->params();
+            for (size_t i = 0; i < ps.size() && i < fdecl.tags.size(); i++) {
+                if (ps[i].type != VarType::NONE || !ps[i].type_name.empty()) continue;
+                if (!ps[i].name.empty() && ps[i].name.back() == '$') continue;
+                if (fdecl.tags[i] == JD_TAG_FUNCREF) continue;
+                fdecl.tags[i] = JD_TAG_RUNTIME;
+            }
+        }
     }
 
     // Phase 4: create LLVM functions with inferred types
