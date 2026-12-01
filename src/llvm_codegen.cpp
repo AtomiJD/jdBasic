@@ -4733,6 +4733,11 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         if (fdecl.return_tag != -1 && http_handler_subs.count(fname))
             fdecl.return_tag = JD_TAG_RUNTIME;
 
+    // A TYPE method is named Type.Method; a module's FUNC is Module.Name.
+    auto is_type_method = [&](const std::string& fname) {
+        size_t dot = fname.find('.');
+        return dot != std::string::npos && udt_types.count(fname.substr(0, dot)) != 0;
+    };
     // Under JDB_VARIANT a FUNC without AS answers its value with its tag.
     // One that answers a TYPE instance, a method, an ASYNC FUNC and one that
     // answers a function reference keep their own form.
@@ -4741,7 +4746,8 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
             if (fdecl.return_tag == -1 || fdecl.return_tag == JD_TAG_RUNTIME ||
                 fdecl.return_tag == JD_TAG_FUNCREF || fdecl.is_async || !fdecl.stmt ||
                 fdecl.stmt->kind != StmtKind::FUNCTION ||
-                fdecl.stmt->return_type != VarType::NONE || fname.find('.') != std::string::npos)
+                fdecl.stmt->return_type != VarType::NONE || is_type_method(fname) ||
+                (!fname.empty() && fname.back() == '$'))
                 continue;
             std::unordered_set<std::string> udt_locals;
             bool answers_udt = false;
@@ -4762,7 +4768,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         // A parameter without AS takes its value with its tag. A method, an
         // ASYNC FUNC and a handler the runtime calls keep their own form.
         for (auto& [fname, fdecl] : decls) {
-            if (!fdecl.stmt || fdecl.is_async || fname.find('.') != std::string::npos ||
+            if (!fdecl.stmt || fdecl.is_async || is_type_method(fname) ||
                 event_handler_subs.count(fname) || http_handler_subs.count(fname))
                 continue;
             const auto& ps = fdecl.stmt->params();
@@ -22666,7 +22672,8 @@ void LLVMCodegen::to_bits_tag(const TypedValue& tv, LLVMValueRef& bits, LLVMValu
         tag = LLVMConstInt(i32_type, tv.tag, 0);
     } else if (jd_is_f64_tag(tv.tag)) {
         bits = pun_f64_to_i64(tv.val);
-        tag = LLVMConstInt(i32_type, JD_TAG_F64, 0);
+        // Under JDB_VARIANT a date keeps saying it is one.
+        tag = LLVMConstInt(i32_type, variant_mode && tv.tag == JD_TAG_DATE ? JD_TAG_DATE : JD_TAG_F64, 0);
     } else {
         bits = tv.val;
         LLVMTypeRef t = LLVMTypeOf(bits);
