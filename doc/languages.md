@@ -200,8 +200,8 @@ PRINT MultiLine$
 | `+` `-` `*`                           | `INTEGER, INTEGER`         | INTEGER | Integer arithmetic (overflow policy applies).                                                   |
 | `+` `-` `*`                           | otherwise                  | DOUBLE  | If any side is DOUBLE, result is DOUBLE.                                                        |
 | `/`                                   | any                        | DOUBLE  | Floating division.                                                                              |
-| `\`                                   | numeric (integer division) | INTEGER | **Truncates toward zero**; division by zero is an error.                                        |
-| `MOD`                                 | numeric remainder          | INTEGER | `a - trunc(a/b) * b`; division by zero is an error.                                             |
+| `\`                                   | numeric (integer division) | INTEGER | **Truncates toward zero**; division by zero is an error, also for any zero cell of an array divisor.                                     |
+| `MOD`                                 | numeric remainder          | INTEGER | `a - trunc(a/b) * b`; division by zero is an error, also for any zero cell of an array divisor.                                          |
 | `^`                                   | numeric                    | DOUBLE  | Power.                                                                                          |
 | `BAND` `BOR` `BXOR` `BNOT` `SHL` `SHR` | numeric                    | INTEGER | Operands coerced to 64-bit integer (trunc toward 0 first). `BNOT` is unary prefix. Shift counts are clamped to `0..63`. |
 

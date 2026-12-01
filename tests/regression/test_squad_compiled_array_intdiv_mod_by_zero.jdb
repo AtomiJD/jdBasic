@@ -1,0 +1,335 @@
+' \ and MOD on an array with a zero divisor cell (scalar zero, array with a zero
+' cell, scalar over such an array, nested cells) raise "Division by zero" and
+' produce no result; non-zero divisors keep working. Ticket 1247.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckRaised(raised AS BOOLEAN, msg$ AS STRING, kept AS BOOLEAN, label$ AS STRING)
+    Check(raised, label$ + " raises an error")
+    Check(msg$ = "Division by zero", label$ + " raises Division by zero")
+    Check(kept, label$ + " produces no result")
+ENDSUB
+
+SUB CheckSame(got AS ARRAY, want AS ARRAY, label$ AS STRING)
+    Check(LEN(got) = LEN(want) ANDALSO SUM(ABS(got - want)) = 0, label$)
+ENDSUB
+
+FUNC ZeroInt() AS INTEGER
+    RETURN 0
+ENDFUNC
+
+FUNC ZeroCol() AS ARRAY
+    RETURN [1, 0]
+ENDFUNC
+
+FUNC InFuncDiv() AS BOOLEAN
+    DIM v AS ARRAY = [5, 6]
+    DIM z AS INTEGER = 0
+    DIM r AS ARRAY = [-1, -1]
+    DIM msg$ AS STRING = ""
+    TRY
+        r = v \ z
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$ = "Division by zero" ANDALSO r[0] = -1
+ENDFUNC
+
+FUNC InFuncMod() AS BOOLEAN
+    DIM v AS ARRAY = [5, 6]
+    DIM w AS ARRAY = [2, 0]
+    DIM r AS ARRAY = [-1, -1]
+    DIM msg$ AS STRING = ""
+    TRY
+        r = v MOD w
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$ = "Division by zero" ANDALSO r[0] = -1
+ENDFUNC
+
+DIM v AS ARRAY = [5, 6]
+DIM z AS ARRAY = [1, 0]
+DIM zi AS INTEGER = 0
+DIM r AS ARRAY = [-1, -1]
+DIM raised AS BOOLEAN = FALSE
+DIM msg$ AS STRING = ""
+DIM m AS ARRAY = [[1, 2], [3, 4]]
+DIM mz AS ARRAY = [[1, 2], [3, 0]]
+DIM mr AS ARRAY = [[-1, -1], [-1, -1]]
+DIM holder AS MAP
+holder{"zero"} = 0
+holder{"arr"} = [4, 0]
+
+' ---- non-zero divisors keep working ----
+CheckSame(v \ 2, [2, 3], "[5,6] \ 2 is [2, 3]")
+CheckSame(v MOD 2, [1, 0], "[5,6] MOD 2 is [1, 0]")
+CheckSame([7, 9] \ [2, 4], [3, 2], "[7,9] \ [2,4] is [3, 2]")
+CheckSame([7, 9] MOD [2, 4], [1, 1], "[7,9] MOD [2,4] is [1, 1]")
+CheckSame(7 \ [2, 3], [3, 2], "7 \ [2,3] is [3, 2]")
+CheckSame(7 MOD [2, 3], [1, 1], "7 MOD [2,3] is [1, 1]")
+CheckSame(-7 \ [2], [-3], "-7 \ [2] truncates toward zero")
+Check(v[0] \ 2 = 2 ANDALSO v[0] MOD 2 = 1, "scalar cell forms with a non-zero divisor work")
+
+' ---- array op scalar zero ----
+FOR EACH k IN [0, 1, 2, 3, 4, 5, 6, 7]
+    raised = FALSE
+    msg$ = ""
+    r = [-1, -1]
+    TRY
+        SWITCH k
+            CASE 0
+                r = v \ 0
+            CASE 1
+                r = v MOD 0
+            CASE 2
+                r = v \ zi
+            CASE 3
+                r = v MOD zi
+            CASE 4
+                r = v \ ZeroInt()
+            CASE 5
+                r = v MOD ZeroInt()
+            CASE 6
+                r = v \ (zi * 3)
+            CASE 7
+                r = v MOD holder{"zero"}
+        ENDSWITCH
+    CATCH
+        raised = TRUE
+        msg$ = ERRMSG$
+    ENDTRY
+    CheckRaised(raised, msg$, r[0] = -1 ANDALSO r[1] = -1, "array op scalar zero, form " + STR$(k))
+NEXT
+
+' ---- array op array with a zero cell ----
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = v \ [1, 0]
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, r[0] = -1, "array \ array literal with a zero cell")
+
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = v MOD [1, 0]
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, r[0] = -1, "array MOD array literal with a zero cell")
+
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = v \ z
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, r[0] = -1, "array \ array variable with a zero cell")
+
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = v MOD z
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, r[0] = -1, "array MOD array variable with a zero cell")
+
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = v \ ZeroCol()
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, r[0] = -1, "array \ answer of a call with a zero cell")
+
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = v MOD holder{"arr"}
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, r[0] = -1, "array MOD array held in a map field with a zero cell")
+
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = v \ (z + 0)
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, r[0] = -1, "array \ array expression with a zero cell")
+
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = [8, 9] \ [0, 1]
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, r[0] = -1, "a zero in the first divisor cell")
+
+' ---- scalar op array with a zero cell ----
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = 7 \ z
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, r[0] = -1, "7 \ array with a zero cell")
+
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = 7 MOD z
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, r[0] = -1, "7 MOD array with a zero cell")
+
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = 7 \ [0, 1]
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, r[0] = -1, "7 \ array literal with a zero cell")
+
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = 7 MOD ZeroCol()
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, r[0] = -1, "7 MOD answer of a call with a zero cell")
+
+' ---- nested arrays / matrix cells ----
+raised = FALSE
+msg$ = ""
+mr = [[-1, -1], [-1, -1]]
+TRY
+    mr = m \ mz
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, mr[0][0] = -1, "matrix \ matrix with a zero cell")
+
+raised = FALSE
+msg$ = ""
+mr = [[-1, -1], [-1, -1]]
+TRY
+    mr = m MOD mz
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, mr[0][0] = -1, "matrix MOD matrix with a zero cell")
+
+raised = FALSE
+msg$ = ""
+mr = [[-1, -1], [-1, -1]]
+TRY
+    mr = m \ 0
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, mr[0][0] = -1, "matrix \ scalar zero")
+
+raised = FALSE
+msg$ = ""
+mr = [[-1, -1], [-1, -1]]
+TRY
+    mr = m MOD zi
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, mr[0][0] = -1, "matrix MOD scalar zero variable")
+
+raised = FALSE
+msg$ = ""
+mr = [[-1, -1], [-1, -1]]
+TRY
+    mr = 7 \ mz
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckRaised(raised, msg$, mr[0][0] = -1, "7 \ matrix with a zero cell")
+
+CheckSame(m \ 2, [[0, 1], [1, 2]], "matrix \ 2 works")
+CheckSame(m MOD 2, [[1, 0], [1, 0]], "matrix MOD 2 works")
+
+' ---- scalar cell forms (already raise) ----
+raised = FALSE
+msg$ = ""
+TRY
+    Check(v[0] MOD zi = 0, "not reached")
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Check(raised ANDALSO msg$ = "Division by zero", "v[0] MOD zi raises Division by zero")
+
+raised = FALSE
+msg$ = ""
+TRY
+    Check(v[0] \ zi = 0, "not reached")
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Check(raised ANDALSO msg$ = "Division by zero", "v[0] \ zi raises Division by zero")
+
+' ---- inside a FUNC ----
+Check(InFuncDiv(), "inside a FUNC, array \ zero variable raises Division by zero")
+Check(InFuncMod(), "inside a FUNC, array MOD array with a zero cell raises Division by zero")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

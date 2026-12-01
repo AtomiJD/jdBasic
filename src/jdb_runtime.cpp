@@ -3246,14 +3246,33 @@ static JdbArray* arr_pair(JdbArray* a, JdbArray* b, int op, bool cmp) {
     return r;
 }
 
+// Some number cell of a, at any depth, is 0.
+static bool arr_has_zero(const JdbArray* a) {
+    if (!a) return false;
+    for (int64_t i = 0; i < a->length; i++) {
+        int k = cell_kind(a, i);
+        if (k == JD_TAG_ARR) { if (arr_has_zero(decode_inner(a->data[i]))) return true; }
+        else if (kind_is_num(k) && a->data[i] == 0.0) return true;
+    }
+    return false;
+}
+
 // op: 0=add,1=sub,2=mul,3=div
 JdbArray* jdb_array_binop(JdbArray* a, JdbArray* b, int32_t op) {
     return jdb_guard([&]() -> JdbArray* {
+        if ((op == 9 || op == 11) && arr_has_zero(b)) {
+            jdb_err_set("Division by zero", 12);
+            return jdb_array_new(0);
+        }
         return arr_pair(a, b, op, false);
     }, [] { return jdb_array_new(0); });
 }
 JdbArray* jdb_array_scalar_op(JdbArray* a, double s, int32_t op, int32_t scalar_left) {
     return jdb_guard([&]() -> JdbArray* {
+        if ((op == 9 || op == 11) && (scalar_left ? arr_has_zero(a) : s == 0.0)) {
+            jdb_err_set("Division by zero", 12);
+            return jdb_array_new(0);
+        }
         return arr_scalar_op(a, s, op, scalar_left != 0);
     }, [] { return jdb_array_new(0); });
 }

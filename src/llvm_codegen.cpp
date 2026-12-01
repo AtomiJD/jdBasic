@@ -17455,6 +17455,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
             LLVMValueRef sargs[] = { aptr, scalar, LLVMConstInt(i32_type, aop, 0),
                                      LLVMConstInt(i32_type, l_rt ? 0 : 1, 0) };
             LLVMValueRef ares = LLVMBuildCall2(builder, sop.fn_type, sop.fn, sargs, 4, "dop_asop");
+            if (aop == 9 || aop == 11) emit_err_code_branch();
             ares = rc_born(ares, JD_TAG_ARR, true);
             LLVMValueRef abits = LLVMBuildPtrToInt(builder, ares, i64_type, "dop_abits");
             LLVMBuildBr(builder, bb_join);
@@ -17642,6 +17643,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
                         LLVMConstInt(i32_type, arith_op, 0),
                         LLVMConstInt(i32_type, arr_is_lhs ? 0 : 1, 0) };
                     s_res = LLVMBuildCall2(builder, sfn.fn_type, sfn.fn, sargs, 4, "dynop_as");
+                    if (arith_op == 9 || arith_op == 11) emit_err_code_branch();
                 } else {
                     auto& sfn = runtime_funcs["__arr_cmp_scalar"];
                     LLVMValueRef sargs[] = { arr_tv.val, s_val,
@@ -17690,7 +17692,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
                 auto& fn = runtime_funcs["__arr_scalar_op"];
                 LLVMValueRef args[] = { lhs.val, scalar, LLVMConstInt(i32_type, arith_op, 0),
                                          LLVMConstInt(i32_type, 0, 0) };
-                return { LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 4, "asop"), JD_TAG_ARR };
+                LLVMValueRef sres = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 4, "asop");
+                if (arith_op == 9 || arith_op == 11) emit_err_code_branch();
+                return { sres, JD_TAG_ARR };
             }
             if (cmp_op >= 0) {
                 auto& fn = runtime_funcs["__arr_cmp_scalar"];
@@ -17714,7 +17718,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
                 auto& fn = runtime_funcs["__arr_scalar_op"];
                 LLVMValueRef args[] = { rhs.val, scalar, LLVMConstInt(i32_type, arith_op, 0),
                                          LLVMConstInt(i32_type, 1, 0) };
-                return { LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 4, "asop"), JD_TAG_ARR };
+                LLVMValueRef sres = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 4, "asop");
+                if (arith_op == 9 || arith_op == 11) emit_err_code_branch();
+                return { sres, JD_TAG_ARR };
             }
             if (cmp_op >= 0) {
                 auto& fn = runtime_funcs["__arr_cmp_scalar"];
