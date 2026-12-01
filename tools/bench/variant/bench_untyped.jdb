@@ -1,0 +1,12 @@
+' The numeric loop of bench_numeric with untyped variables: under JDB_VARIANT
+' every one of them is a value of any kind.
+DIM n = 3000000
+DIM acc = 0
+DIM xs = ZEROS([1000])
+DIM i = 0
+DIM t0 = TICK()
+FOR i = 0 TO n - 1
+    acc = acc + (i MOD 7) * 0.5
+    xs[i MOD 1000] = acc
+NEXT i
+PRINT "untyped_ms "; TICK() - t0; " "; ROUND(acc, 1)
