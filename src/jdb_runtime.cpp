@@ -41,6 +41,7 @@
 #else
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <cerrno>
 #include <unistd.h>
 // POSIX has strdup; MSVC provides the underscore-prefixed _strdup. Map one
 // to the other so the call sites don't need a forest of #ifdefs.
