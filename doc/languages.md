@@ -2524,7 +2524,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 * **`COPYV dst, src`** / **`COPYV(dst, src) -> dst`**: **In-place** bulk copy from `src` into `dst`. Same-shape fast path is a single `memcpy`. On shape mismatch broadcasts cyclically (`dst[i] = src[i mod len(src)]`) and never throws. `src` may also be a scalar, in which case `COPYV` behaves like `FILLV`. Returns `dst` for chaining.
   > **Mutator note:** `FILLV` and `COPYV` modify the destination array's storage in place (unlike `ZEROS` which allocates a fresh array, or `dst = src + 0` which deep-copies). Use for bulk pixel buffers, visplane resets, and any hot loop where you'd otherwise pay per-element jdBasic overhead.
 * **`RANGE(start, stop, [step=1]) -> vector`**: Python-style range; returns `[start, start+step, ..., stop)`.
-* **`LINSPACE(start, stop, n) -> vector`**: Returns `n` evenly spaced samples over `[start, stop]` inclusive.
+* **`LINSPACE(start, stop, n) -> vector`**: Returns `n` evenly spaced samples over `[start, stop]` inclusive. `n = 0` gives an empty vector and `n = 1` gives `[start]`.
 * **`FLATTEN(array) -> vector`**: Flattens a multi-dimensional array into a 1D vector.
 * **`ZIP(arr1, arr2, ...) -> 2D matrix`**: Combines multiple vectors into a matrix where each row is `[arr1[i], arr2[i], ...]`.
 

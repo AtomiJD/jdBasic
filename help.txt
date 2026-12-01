@@ -1632,7 +1632,7 @@ Description: The names a snippet reads, writes and defines, taken from its parse
 
 [LINSPACE]
 Syntax: LINSPACE(start, stop, n) -> vector
-Description: Returns n evenly spaced samples over [start, stop] inclusive.
+Description: Returns n evenly spaced samples over [start, stop] inclusive. n = 0 gives an empty vector, n = 1 gives [start].
 
 [MEAN]
 Syntax: MEAN(array) or MEAN(matrix, dimension) -> number or array

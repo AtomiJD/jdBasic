@@ -1242,7 +1242,8 @@ void VM::register_array_builtins() {
         double start = args[0].to_double(), end = args[1].to_double();
         int n = (int)args[2].to_int();
         Value r = Value::make_array();
-        if (n <= 1) { r.as_array()->elements.push_back(Value::make_f64(start)); return r; }
+        if (n == 0) return r;
+        if (n < 0 || n == 1) { r.as_array()->elements.push_back(Value::make_f64(start)); return r; }
         for (int i = 0; i < n; i++)
             r.as_array()->elements.push_back(Value::make_f64(start + (end - start) * i / (n - 1)));
         return r;
