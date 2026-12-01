@@ -768,6 +768,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_dyn_truth", "__dyn_truth", i64_type, {i64_type, i32_type}, JD_TAG_I64);
     reg("jdb_dyn_arith", "__dyn_arith", i64_type, {i64_type, i32_type, i64_type, i32_type, i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_dyn_cmp_arr", "__dyn_cmp_arr", i64_type, {i64_type, i32_type, i64_type, i32_type, i32_type, i8_ptr_type}, JD_TAG_I64);
+    reg("jdb_dyn_logic", "__dyn_logic", i64_type, {i64_type, i32_type, i64_type, i32_type, i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_str_ne",   "__str_ne",  i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_ltrim",    "LTRIM$",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
     reg("jdb_rtrim",    "RTRIM$",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
@@ -15282,6 +15283,21 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
                 return { LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "acmp"), JD_TAG_ARR };
             }
         }
+        // Under JDB_VARIANT a side of any kind decides at run time whether
+        // the operation goes cell by cell.
+        if (plain_logic && variant_mode &&
+            ((lhs_check.tag == JD_TAG_RUNTIME && lhs_check.runtime_tag) ||
+             (rhs_early.tag == JD_TAG_RUNTIME && rhs_early.runtime_tag))) {
+            LLVMValueRef lb_, lt_, rb_, rt_;
+            to_bits_tag(lhs_check, lb_, lt_);
+            to_bits_tag(rhs_early, rb_, rt_);
+            auto& fn = runtime_funcs["__dyn_logic"];
+            LLVMValueRef out_tag = scratch_alloca(i32_type, "dlog_tag");
+            LLVMValueRef a[] = { lb_, lt_, rb_, rt_,
+                LLVMConstInt(i32_type, expr.op == TokenType::AND ? 2 : 3, 0), out_tag };
+            LLVMValueRef bits = LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 6, "dlog");
+            return { bits, JD_TAG_RUNTIME, LLVMBuildLoad2(builder, i32_type, out_tag, "dlog_t") };
+        }
         if (plain_logic) {
             LLVMValueRef lb = to_i1(lhs_check);
             LLVMValueRef rb = to_i1(rhs_early);
@@ -16617,6 +16633,19 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
 
 LLVMCodegen::TypedValue LLVMCodegen::codegen_unary(const Expr& expr) {
     TypedValue operand = codegen_expr(*expr.right);
+    // Under JDB_VARIANT NOT of a value of any kind goes cell by cell when an
+    // array is behind the tag.
+    if (expr.op == TokenType::NOT) {
+        if (variant_mode && operand.tag == JD_TAG_RUNTIME && operand.runtime_tag) {
+            auto& fn = runtime_funcs["__dyn_logic"];
+            LLVMValueRef out_tag = scratch_alloca(i32_type, "dnot_tag");
+            LLVMValueRef a[] = { operand.val, operand.runtime_tag,
+                LLVMConstInt(i64_type, 0, 0), LLVMConstInt(i32_type, JD_TAG_NONE, 0),
+                LLVMConstInt(i32_type, 4, 0), out_tag };
+            LLVMValueRef bits = LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 6, "dnot");
+            return { bits, JD_TAG_RUNTIME, LLVMBuildLoad2(builder, i32_type, out_tag, "dnot_t") };
+        }
+    }
     // Minus on a value whose kind only the running program knows: a string
     // splits into its characters, an array negates per cell, a number negates.
     if (expr.op == TokenType::MINUS && operand.tag == JD_TAG_RUNTIME && operand.runtime_tag) {

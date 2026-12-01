@@ -6072,6 +6072,38 @@ int64_t jdb_dyn_truth(int64_t bits, int32_t tag) {
     return dyn_num(bits, tag) != 0.0;
 }
 
+// AND (op 2), OR (op 3) and NOT (op 4, b unused) where an operand only names
+// its kind when it runs: an array on either side makes it cell by cell,
+// anything else answers one truth value. The caller reads the kind of the
+// answer from out_tag.
+int64_t jdb_dyn_logic(int64_t a, int32_t ta, int64_t b, int32_t tb,
+                      int32_t op, int32_t* out_tag) {
+    if (op == 4) {
+        if (ta == JD_TAG_ARR) {
+            if (out_tag) *out_tag = JD_TAG_ARR;
+            return (int64_t)(intptr_t)jdb_array_cmp_scalar((JdbArray*)(intptr_t)a, 0.0, 0);
+        }
+        if (out_tag) *out_tag = JD_TAG_BOOL;
+        return jdb_dyn_truth(a, ta) ? 0 : 1;
+    }
+    auto scalar = [](int64_t bits, int32_t t) -> double {
+        return t == JD_TAG_STR ? (double)jdb_dyn_truth(bits, t) : dyn_num(bits, t);
+    };
+    if (ta == JD_TAG_ARR && tb == JD_TAG_ARR) {
+        if (out_tag) *out_tag = JD_TAG_ARR;
+        return (int64_t)(intptr_t)jdb_array_cmp_arr((JdbArray*)(intptr_t)a, (JdbArray*)(intptr_t)b, op);
+    }
+    if (ta == JD_TAG_ARR || tb == JD_TAG_ARR) {
+        if (out_tag) *out_tag = JD_TAG_ARR;
+        JdbArray* arr = (JdbArray*)(intptr_t)(ta == JD_TAG_ARR ? a : b);
+        double s = ta == JD_TAG_ARR ? scalar(b, tb) : scalar(a, ta);
+        return (int64_t)(intptr_t)jdb_array_cmp_scalar(arr, s, op);
+    }
+    if (out_tag) *out_tag = JD_TAG_BOOL;
+    bool x = jdb_dyn_truth(a, ta) != 0, y = jdb_dyn_truth(b, tb) != 0;
+    return op == 2 ? (x && y) : (x || y);
+}
+
 int64_t jdb_str_cmp(const char* a, const char* b) {
     if (a == b) return 0;
     if (!a) return -1;
