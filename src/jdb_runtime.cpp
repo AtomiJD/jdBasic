@@ -8003,6 +8003,19 @@ void jdb_udt_set_tagged(int64_t bits, int32_t tag, const char* field,
         jdb_udt_set_obj(obj, field, vtag == JD_TAG_ARR && udt_is_live(v) ? (JdbObject*)v : nullptr);
     } else if (k == 'b') {
         jdb_udt_set_f64(obj, field, vtag == JD_TAG_STR ? 0.0 : (num != 0.0 ? 1.0 : 0.0));
+    } else if (k == 'm') {
+        // The slot is read back as a JdbMap*: only a map goes in, a VM map
+        // as a native copy.
+        if (vtag == JD_TAG_NATIVE_MAP && vbits && !udt_is_live((void*)(intptr_t)vbits)) {
+            jdb_udt_set_f64(obj, field, u.d);
+        } else if (vtag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
+            JdbMap* m = jdb_map_new();
+            map_merge_from_vm(m, vbits);
+            union { double d; int64_t i; } w; w.i = (int64_t)(intptr_t)m;
+            jdb_udt_set_f64(obj, field, w.d);
+        } else {
+            jdb_err_set("Cannot assign this value to a member declared AS MAP", 1);
+        }
     } else {
         jdb_udt_set_f64(obj, field, vtag == JD_TAG_STR || vtag == JD_TAG_NONE ? 0.0 : num);
     }
