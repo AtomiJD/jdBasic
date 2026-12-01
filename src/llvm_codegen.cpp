@@ -6317,7 +6317,9 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
             std::unordered_set<std::string> untyped;
             for (auto& s : program)
                 if (s && s->kind == StmtKind::DIM && s->var_type == VarType::NONE && s->expr &&
-                    !s->var_name.empty() && s->var_name.back() != '$')
+                    !s->var_name.empty() && s->var_name.back() != '$' &&
+                    !(s->expr->kind == ExprKind::CALL && user_functions.count(s->expr->func_name)) &&
+                    expr_udt_type(*s->expr).empty())
                     untyped.insert(s->var_name);
             for (auto& kv : scopes[0].vars)
                 if (untyped.count(kv.first) && variant_boxable(kv.second.tag))
@@ -10251,7 +10253,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     else if (stmt.var_type == VarType::OBJECT && stmt.label.empty())
         dim_leaf_hint = JD_TAG_NATIVE_MAP;
     else if (stmt.var_type == VarType::NONE &&
-             (variant_mode ||
+             ((variant_mode && stmt.expr && stmt.expr->kind == ExprKind::INDEX) ||
               (scopes.size() > 1 ? runtime_later_locals.count(stmt.var_name)
                                  : runtime_later_globals.count(stmt.var_name))))
         dim_leaf_hint = JD_TAG_RUNTIME;
@@ -10399,7 +10401,8 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     // Under JDB_VARIANT a declaration without AS holds its value with its
     // tag, whatever kind the initializer has.
     if (variant_mode && stmt.var_type == VarType::NONE && rhs.tag != JD_TAG_RUNTIME &&
-        variant_boxable(rhs.tag)) {
+        variant_boxable(rhs.tag) && expr_udt_type(*stmt.expr).empty() &&
+        !(stmt.expr->kind == ExprKind::CALL && user_functions.count(stmt.expr->func_name))) {
         auto [bits, tag] = to_tagged_bits(rhs);
         rhs.val = bits; rhs.tag = JD_TAG_RUNTIME; rhs.runtime_tag = tag;
     }
@@ -17362,6 +17365,74 @@ static bool builds_fresh_texts(const Expr* e) {
     return makers.count(up) > 0;
 }
 
+// Under JDB_VARIANT: a builtin that only reads its arguments, called with a
+// value whose kind only the running program knows, runs in the VM through
+// the bridge, so it computes what the interpreter computes; the answer comes
+// back with its kind.
+LLVMCodegen::TypedValue LLVMCodegen::codegen_builtin_via_vm(const Expr& expr, const std::string& upper) {
+    LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
+    auto& fn = runtime_funcs["__jdrt_call_typed_tagged"];
+    int nargs = (int)expr.args.size();
+    LLVMBasicBlockRef cur_bb = LLVMGetInsertBlock(builder);
+    LLVMBasicBlockRef entry_bb = LLVMGetEntryBasicBlock(current_fn);
+    LLVMValueRef first_instr = LLVMGetFirstInstruction(entry_bb);
+    if (first_instr) LLVMPositionBuilderBefore(builder, first_instr);
+    else LLVMPositionBuilderAtEnd(builder, entry_bb);
+    LLVMValueRef args_ptr = LLVMBuildArrayAlloca(builder, i64_type,
+        LLVMConstInt(i32_type, nargs > 0 ? nargs : 1, 0), "vv_args");
+    LLVMValueRef tags_ptr = LLVMBuildArrayAlloca(builder, i32_type,
+        LLVMConstInt(i32_type, nargs > 0 ? nargs : 1, 0), "vv_tags");
+    LLVMPositionBuilderAtEnd(builder, cur_bb);
+    auto* boxer = get_runtime_func("__jdrt_map_to_handle");
+    for (int i = 0; i < nargs; i++) {
+        TypedValue av;
+        {
+            ScopedLeafTag _lt(this, JD_TAG_RUNTIME);
+            av = codegen_expr(*expr.args[i]);
+        }
+        auto [bits, tag] = to_tagged_bits(av);
+        // A native map has no wire form: it crosses as a VM copy.
+        if (boxer) {
+            LLVMValueRef is_map = LLVMBuildICmp(builder, LLVMIntEQ, tag,
+                LLVMConstInt(i32_type, JD_TAG_NATIVE_MAP, 0), "vv_ismap");
+            LLVMBasicBlockRef bb_map = LLVMAppendBasicBlock(current_fn, "vv.map");
+            LLVMBasicBlockRef bb_non = LLVMAppendBasicBlock(current_fn, "vv.non");
+            LLVMBasicBlockRef bb_mrg = LLVMAppendBasicBlock(current_fn, "vv.mrg");
+            LLVMBuildCondBr(builder, is_map, bb_map, bb_non);
+            LLVMPositionBuilderAtEnd(builder, bb_map);
+            LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
+            LLVMValueRef bargs[] = { rt, LLVMBuildIntToPtr(builder, bits, i8_ptr_type, "vv_mptr") };
+            LLVMValueRef boxed = LLVMBuildCall2(builder, boxer->fn_type, boxer->fn, bargs, 2, "vv_mtoh");
+            LLVMBuildBr(builder, bb_mrg);
+            LLVMBasicBlockRef bb_map_end = LLVMGetInsertBlock(builder);
+            LLVMPositionBuilderAtEnd(builder, bb_non);
+            LLVMBuildBr(builder, bb_mrg);
+            LLVMBasicBlockRef bb_non_end = LLVMGetInsertBlock(builder);
+            LLVMPositionBuilderAtEnd(builder, bb_mrg);
+            LLVMBasicBlockRef ebs[] = { bb_map_end, bb_non_end };
+            LLVMValueRef bphi = LLVMBuildPhi(builder, i64_type, "vv_bits");
+            LLVMValueRef bvs[] = { boxed, bits };
+            LLVMAddIncoming(bphi, bvs, ebs, 2);
+            LLVMValueRef tphi = LLVMBuildPhi(builder, i32_type, "vv_tag");
+            LLVMValueRef tvs[] = { LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), tag };
+            LLVMAddIncoming(tphi, tvs, ebs, 2);
+            bits = bphi;
+            tag = tphi;
+        }
+        LLVMValueRef idx[] = { LLVMConstInt(i32_type, i, 0) };
+        LLVMBuildStore(builder, bits, LLVMBuildGEP2(builder, i64_type, args_ptr, idx, 1, "vv_a"));
+        LLVMBuildStore(builder, tag, LLVMBuildGEP2(builder, i32_type, tags_ptr, idx, 1, "vv_t"));
+    }
+    LLVMValueRef tag_slot = scratch_alloca(i32_type, "vv_rtag");
+    LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_NONE, 0), tag_slot);
+    LLVMValueRef cargs[] = { LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt"),
+                             LLVMBuildGlobalStringPtr(builder, upper.c_str(), ".vvfn"),
+                             args_ptr, tags_ptr, LLVMConstInt(i32_type, nargs, 0), tag_slot };
+    LLVMValueRef result = LLVMBuildCall2(builder, fn.fn_type, fn.fn, cargs, 6, "vv");
+    LLVMValueRef tag_v = LLVMBuildLoad2(builder, i32_type, tag_slot, "vv_t");
+    return { result, JD_TAG_RUNTIME, tag_v };
+}
+
 LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
     std::string name = expr.func_name;
     // A preset lives only while this call is generated: whichever path
@@ -17378,6 +17449,30 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
     // container, and an argument that reads a field would otherwise be
     // taken for the base of that step and rejected as a scalar.
     ScopedPtrResult _args_no_ptr(this, false);
+
+    if (variant_mode && !user_functions.count(name) && LLVMGetNamedGlobal(module, "__jdrt_handle")) {
+        std::string up = name;
+        for (auto& c : up) c = (char)toupper((unsigned char)c);
+        // Only an answer that shares nothing with the arguments: a VM copy of
+        // an argument container would lose the identity of its cells.
+        // The kind tests and LEN read a tagged value natively, also one the VM
+        // has no form for (an array holding a TYPE instance).
+        static const std::unordered_set<std::string> native_kind_readers = {
+            "LEN", "TYPEOF", "ISNUM", "ISSTR", "ISARR", "ISMAP", "ISBOOL",
+            "ISNONE", "ISNULL" };
+        if (builtin_sig(up) && (builtin_reads_args(up) || up == "LENV") &&
+            !native_kind_readers.count(up)) {
+            bool tagged = false;
+            for (const auto& a : expr.args) {
+                const Expr* root = a.get();
+                while (root && root->kind == ExprKind::INDEX) root = root->left.get();
+                if (root && root->kind == ExprKind::VARIABLE)
+                    if (VarInfo* v = lookup_var(root->str_val))
+                        if (v->tag == JD_TAG_RUNTIME) tagged = true;
+            }
+            if (tagged) return codegen_builtin_via_vm(expr, up);
+        }
+    }
 
     // A builtin called with fewer arguments than the VM requires raises the
     // VM's error when the call is reached, after its arguments are evaluated.
@@ -21521,7 +21616,15 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         if (upper == "__TXTREADER_ENC") upper = "TXTREADER$";
         else if (upper == "__TXTWRITER_ENC") upper = "TXTWRITER";
     }
-    if (rit != runtime_funcs.end() && !handle_into_ptr &&
+    // Under JDB_VARIANT a builtin that only reads its arguments, handed a
+    // value whose kind only the running program knows, runs in the VM: it
+    // computes what the interpreter computes and answers with the kind.
+    bool variant_via_vm = false;
+    if (variant_mode && rit != runtime_funcs.end() &&
+        (builtin_reads_args(upper) || upper == "LENV"))
+        for (size_t i = 0; i < arg_cache.size(); i++)
+            if (arg_cache[i].tag == JD_TAG_RUNTIME && arg_cache[i].runtime_tag) variant_via_vm = true;
+    if (rit != runtime_funcs.end() && !handle_into_ptr && !variant_via_vm &&
         expr.args.size() <= LLVMCountParamTypes(rit->second.fn_type)) {
         // If the user passed MORE args than the direct binding accepts, fall
         // through to the VM bridge so optional tail args (e.g. an optional TZ
@@ -21925,7 +22028,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             LLVMValueRef call_args[] = { handle, name_str, args_ptr, tags_ptr,
                 LLVMConstInt(i32_type, nargs, 0) };
 
-            if (sig_ret == BuiltinRet::None) {
+            if (variant_via_vm) {
+                auto& fn = runtime_funcs["__jdrt_call_typed_tagged"];
+                LLVMValueRef tag_slot = scratch_alloca(i32_type, "vmvar_tag");
+                LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_NONE, 0), tag_slot);
+                LLVMValueRef targs[] = { call_args[0], call_args[1], call_args[2],
+                                         call_args[3], call_args[4], tag_slot };
+                LLVMValueRef result = bridge_call(fn, targs, 6, "vmvar");
+                LLVMValueRef tag_v = LLVMBuildLoad2(builder, i32_type, tag_slot, "vmvar_t");
+                return { result, JD_TAG_RUNTIME, tag_v };
+            } else if (sig_ret == BuiltinRet::None) {
                 // A procedure. The interpreter answers NONE, so the compiled
                 // form answers the same shape a NONE literal does: a
                 // runtime-tagged zero.
