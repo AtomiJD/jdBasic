@@ -4746,7 +4746,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
             if (fdecl.return_tag == -1 || fdecl.return_tag == JD_TAG_RUNTIME ||
                 fdecl.return_tag == JD_TAG_FUNCREF || fdecl.is_async || !fdecl.stmt ||
                 fdecl.stmt->kind != StmtKind::FUNCTION ||
-                fdecl.stmt->return_type != VarType::NONE || is_type_method(fname) ||
+                fdecl.stmt->return_type != VarType::NONE ||
                 (!fname.empty() && fname.back() == '$'))
                 continue;
             std::unordered_set<std::string> udt_locals;
@@ -13036,8 +13036,12 @@ void LLVMCodegen::codegen_type_decl(const Stmt& stmt) {
                     ptags.push_back(sp ? 2 : ip ? JD_TAG_I64 : 1);
                 }
             }
+            // Under JDB_VARIANT a method without AS answers its value with its tag.
+            bool tagged_answer = variant_mode && !is_sub && !returns_str &&
+                                 method->return_type == VarType::NONE;
+            if (tagged_answer) ret_tag = JD_TAG_RUNTIME;
             LLVMTypeRef mft = LLVMFunctionType(
-                is_sub ? void_type : (returns_str ? i8_ptr_type :
+                is_sub ? void_type : tagged_answer ? dyn_ret_ty() : (returns_str ? i8_ptr_type :
                                     (ret_tag == JD_TAG_BOOL || ret_tag == JD_TAG_I64) ? i64_type : f64_type),
                 ptypes.data(), (unsigned)ptypes.size(), 0);
             LLVMValueRef mfn = LLVMAddFunction(module, method->func_name.c_str(), mft);
