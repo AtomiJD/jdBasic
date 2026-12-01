@@ -6866,6 +6866,35 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
                 break;
             }
             TypedValue arr = codegen_expr(*stmt.expr);
+            // Under JDB_VARIANT the source is held with its tag in a name of its
+            // own, and each target is assigned its cell as `t = src[i]`, so a
+            // target of any kind takes the cell with the cell's kind.
+            if (variant_mode && variant_boxable(arr.tag) || (variant_mode && arr.tag == JD_TAG_RUNTIME)) {
+                std::string src = "__DESTRUCT_SRC_" + std::to_string(stmt.line);
+                auto [bits, tag] = to_tagged_bits(arr);
+                VarInfo* sv = lookup_var(src);
+                if (!sv) {
+                    sv = &create_var(src, JD_TAG_RUNTIME);
+                    LLVMBasicBlockRef cur = LLVMGetInsertBlock(builder);
+                    LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(current_fn);
+                    LLVMValueRef first = LLVMGetFirstInstruction(entry);
+                    if (first) LLVMPositionBuilderBefore(builder, first);
+                    else LLVMPositionBuilderAtEnd(builder, entry);
+                    sv->runtime_tag_alloca = LLVMBuildAlloca(builder, i32_type, (src + ".rtag").c_str());
+                    LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_NONE, 0), sv->runtime_tag_alloca);
+                    LLVMPositionBuilderAtEnd(builder, cur);
+                }
+                rc_slot_store(sv->alloca_val, bits, JD_TAG_RUNTIME, JD_TAG_RUNTIME);
+                LLVMBuildStore(builder, tag, sv->runtime_tag_alloca);
+                for (size_t i = 0; i < stmt.destruct_vars().size(); i++) {
+                    synth_stmts.push_back(make_let(stmt.destruct_vars()[i], VarType::NONE,
+                        make_index(make_var(src, stmt.line),
+                                   make_int_lit((int64_t)i, stmt.line), stmt.line),
+                        stmt.line));
+                    codegen_stmt(*synth_stmts.back());
+                }
+                break;
+            }
             if (arr.tag != JD_TAG_ARR) break;  // not an array, can't destructure
             auto& get_fn = runtime_funcs["__array_get"];
             for (size_t i = 0; i < stmt.destruct_vars().size(); i++) {
@@ -10429,6 +10458,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     // Under JDB_VARIANT a declaration without AS holds its value with its
     // tag, whatever kind the initializer has.
     if (variant_mode && stmt.var_type == VarType::NONE && rhs.tag != JD_TAG_RUNTIME &&
+        (stmt.var_name.empty() || stmt.var_name.back() != '$') &&
         variant_boxable(rhs.tag) && expr_udt_type(*stmt.expr).empty() &&
         !(stmt.expr->kind == ExprKind::CALL && user_functions.count(stmt.expr->func_name))) {
         auto [bits, tag] = to_tagged_bits(rhs);

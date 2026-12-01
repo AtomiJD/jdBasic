@@ -6039,6 +6039,23 @@ int64_t jdb_dyn_arith(int64_t a, int32_t ta, int64_t b, int32_t tb,
             return r;
         }
     }
+    // The bitwise operators, the shifts, MOD and \ on two whole numbers are
+    // whole-number arithmetic, exact past 2^53.
+    if ((ta == JD_TAG_I64 || ta == JD_TAG_BOOL) && (tb == JD_TAG_I64 || tb == JD_TAG_BOOL) &&
+        op >= 4 && op <= 11 && op != 10) {
+        if (out_tag) *out_tag = JD_TAG_I64;
+        switch (op) {
+            case 4: return a & b;
+            case 5: return a | b;
+            case 6: return a ^ b;
+            case 7: return jdb_num::shift_left(a, b);
+            case 8: return jdb_num::shift_right(a, b);
+            case 9: return b != 0 ? jdb_num::int_mod(a, b) : 0;
+            default:
+                if (b == 0) { jdb_err_set("Division by zero", 12); return 0; }
+                return jdb_num::int_div(a, b);
+        }
+    }
     if (out_tag) *out_tag = JD_TAG_F64;
     double x = dyn_num(a, ta), y = dyn_num(b, tb), r = 0.0;
     switch (op) {
