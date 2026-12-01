@@ -40,6 +40,7 @@
 #include <io.h>
 #else
 #include <sys/stat.h>
+#include <fcntl.h>
 #include <unistd.h>
 // POSIX has strdup; MSVC provides the underscore-prefixed _strdup. Map one
 // to the other so the call sites don't need a forest of #ifdefs.
@@ -5832,13 +5833,64 @@ const char* jdb_array_get_str(JdbArray* arr, int64_t idx) {
     return (const char*)p;
 }
 
+// Copies up to n bytes from p into out, a page at a time, and stops at the
+// first NUL or at the first byte the process cannot read; answers how many
+// it copied. On Windows, Linux and macOS the read goes through a system call
+// that reports a bad address instead of faulting, so no address can end the
+// program there.
+static size_t copy_readable(const void* p, char* out, size_t n) {
+    const size_t chunk_max = 4096;
+    size_t done = 0;
+    while (done < n) {
+        uintptr_t at = (uintptr_t)p + done;
+        size_t chunk = chunk_max - (size_t)(at & (chunk_max - 1));
+        if (chunk > n - done) chunk = n - done;
+        size_t got = 0;
+#if defined(_WIN32)
+        SIZE_T read_n = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), (LPCVOID)at, out + done, chunk, &read_n))
+            break;
+        got = (size_t)read_n;
+#elif defined(__linux__) || defined(__APPLE__)
+        static std::mutex probe_lock;
+        static int probe_fds[2] = { -1, -1 };
+        std::lock_guard<std::mutex> hold(probe_lock);
+        if (probe_fds[0] < 0) {
+            if (pipe(probe_fds) != 0) { probe_fds[0] = -1; break; }
+            fcntl(probe_fds[0], F_SETFD, FD_CLOEXEC);
+            fcntl(probe_fds[1], F_SETFD, FD_CLOEXEC);
+        }
+        ssize_t w = write(probe_fds[1], (const void*)at, chunk);
+        if (w <= 0) break;
+        ssize_t r = read(probe_fds[0], out + done, (size_t)w);
+        if (r <= 0) break;
+        got = (size_t)r;
+#else
+        memcpy(out + done, (const void*)at, chunk);
+        got = chunk;
+#endif
+        if (got == 0) break;
+        bool ended = memchr(out + done, 0, got) != nullptr;
+        done += got;
+        if (ended || got < chunk) break;
+    }
+    return done;
+}
+
 // VAL of a cell the compiler holds as a double: the bits of a string
 // pointer (an OS.ARGS cell) are read as that string, a number is itself.
+// Bits that look like an address the process cannot read are a number too
+// small to matter, and VAL answers 0 for them.
 double jdb_val_ptr(double encoded_ptr) {
     if (!bits_look_ptr(encoded_ptr)) return encoded_ptr;
     intptr_t p;
     memcpy(&p, &encoded_ptr, sizeof(p));
-    return atof((const char*)p);
+    const size_t probe = 64;
+    char text[probe + 1];
+    size_t got = copy_readable((const void*)p, text, probe);
+    if (got == 0) return 0.0;
+    text[got] = '\0';
+    return atof(text);
 }
 
 // ── FORMAT$ ─────────────────────────────────────────────────

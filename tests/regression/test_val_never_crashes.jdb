@@ -1,0 +1,32 @@
+' VAL never ends the program: a text that is no number answers 0, and a
+' number too small to tell from a pointer is read as a number or as 0.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC ValOf(v AS DOUBLE) AS DOUBLE
+    RETURN VAL(v)
+ENDFUNC
+
+Check(VAL("abc") = 0, "a text that is no number")
+Check(VAL("") = 0, "the empty text")
+Check(VAL("42") = 42, "a whole number")
+Check(VAL("-2.5") = -2.5, "a fraction")
+DIM tiny AS DOUBLE = VAL("1e-310")
+Check(ABS(tiny) < 1E-300, "a subnormal from text")
+Check(ABS(VAL(tiny)) < 1E-300, "VAL of a subnormal number")
+Check(ABS(ValOf(tiny)) < 1E-300, "VAL of a subnormal through a parameter")
+DIM big AS DOUBLE = 4.5E-320
+Check(ABS(VAL(big)) < 1E-300, "VAL of a number whose bits point nowhere")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
