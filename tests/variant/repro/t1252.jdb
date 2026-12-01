@@ -1,0 +1,9 @@
+OPTION "EXPLICIT"
+FUNC Plus1(v)
+    RETURN v + 1
+ENDFUNC
+DIM op = Plus1@
+FUNC OnlyCall()
+    RETURN op(30)
+ENDFUNC
+PRINT OnlyCall()

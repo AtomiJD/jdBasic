@@ -1,0 +1,10 @@
+OPTION "EXPLICIT"
+DIM v AS ARRAY = [10, 100]
+DIM s AS ARRAY = STACK(1, [10, 20, 30], [100, 200, 300])
+DIM mixed AS ARRAY = [[1, 2], "x"]
+DIM mp AS MAP = {"flat": [9, 10]}
+PRINT "known: "; FORMAT$("{}", v)
+PRINT "row: "; FORMAT$("{}", s[0])
+PRINT "cell: "; FORMAT$("{}", mixed[0])
+PRINT "map: "; FORMAT$("{}", mp{"flat"})
+PRINT "text cell: "; FORMAT$("{}", mixed[1])

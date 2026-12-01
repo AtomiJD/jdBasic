@@ -598,6 +598,9 @@ private:
     // JDB_RC_RULE at compile time: containers counted by one rule (epic #1261
     // stage 4 prototype); the program tells its runtime at start.
     bool rc_rule = false;
+    // JDB_VARIANT at compile time (epic #1261 stage 5): a variable without
+    // AS holds its value as bits and a run-time tag, whatever is assigned.
+    bool variant_mode = false;
     int rc_escape = 0;
     static bool rc_tag(int t) {
         return t == JD_TAG_ARR || t == JD_TAG_NATIVE_MAP || t == JD_TAG_RUNTIME;
@@ -911,6 +914,12 @@ private:
     // Turn a runtime-tagged value into a string pointer, so a slot declared
     // AS STRING keeps its type instead of being retagged by the assignment.
     LLVMValueRef runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag, const char* none_text = "NONE");
+    // A value of any kind as the bits and the tag of a runtime-tagged slot.
+    std::pair<LLVMValueRef, LLVMValueRef> to_tagged_bits(const TypedValue& v);
+    static bool variant_boxable(int t) {
+        return t == JD_TAG_I64 || t == JD_TAG_F64 || t == JD_TAG_DATE || t == JD_TAG_BOOL ||
+               t == JD_TAG_STR || t == JD_TAG_ARR || t == JD_TAG_NATIVE_MAP;
+    }
 
     // Emit object file and link
     bool emit_object_file(const std::string& obj_path);

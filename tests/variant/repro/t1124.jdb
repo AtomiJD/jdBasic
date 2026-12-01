@@ -1,0 +1,6 @@
+OPTION "EXPLICIT"
+FUNC Twice(n AS INTEGER) AS INTEGER
+    RETURN n * 2
+ENDFUNC
+DIM m = JSON.PARSE("[21, 22]")
+PRINT Twice(m[0])      ' interpreter 42, native 14

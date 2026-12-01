@@ -5306,6 +5306,7 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
         for (auto& s : program) if (s) scan(*s);
         rc_on = !concurrent && !std::getenv("JDB_NO_RC");
         rc_rule = rc_on && std::getenv("JDB_RC_RULE") != nullptr;
+        variant_mode = std::getenv("JDB_VARIANT") != nullptr;
     }
     {
         std::unordered_set<std::string> dyn_dims;
@@ -6309,6 +6310,18 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                 for (auto& kv : scopes[0].vars)
                     if (kv.second.tag == JD_TAG_RUNTIME) ++after;
             if (after == before) break;
+        }
+        // Under JDB_VARIANT every global declared without AS holds its value
+        // with its tag from the start, so every body reads it the same way.
+        if (variant_mode && !scopes.empty()) {
+            std::unordered_set<std::string> untyped;
+            for (auto& s : program)
+                if (s && s->kind == StmtKind::DIM && s->var_type == VarType::NONE && s->expr &&
+                    !s->var_name.empty() && s->var_name.back() != '$')
+                    untyped.insert(s->var_name);
+            for (auto& kv : scopes[0].vars)
+                if (untyped.count(kv.first) && variant_boxable(kv.second.tag))
+                    kv.second.tag = JD_TAG_RUNTIME;
         }
         // A FUNC compiled next reads a runtime-typed global through its tag
         // slot, so every such global has one before the bodies are emitted.
@@ -9030,6 +9043,13 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         if (vi->tag == JD_TAG_I64) rhs = { LLVMBuildFPToSI(builder, f, i64_type, "decl_i"), JD_TAG_I64 };
         else rhs = { f, vi->tag };
     }
+    // Under JDB_VARIANT a variable that holds its value with its tag keeps
+    // doing so whatever is assigned.
+    if (variant_mode && vi && vi->tag == JD_TAG_RUNTIME && vi->runtime_tag_alloca &&
+        rhs.tag != JD_TAG_RUNTIME && variant_boxable(rhs.tag)) {
+        auto [bits, tag] = to_tagged_bits(rhs);
+        rhs.val = bits; rhs.tag = JD_TAG_RUNTIME; rhs.runtime_tag = tag;
+    }
     // Tag 7 (runtime-tagged): ALWAYS store as tag 7 with companion alloca.
     // Never coerce to a concrete type - the runtime tag carries the truth
     // about what the value IS (could be f64, string, array, VM handle).
@@ -10231,8 +10251,9 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     else if (stmt.var_type == VarType::OBJECT && stmt.label.empty())
         dim_leaf_hint = JD_TAG_NATIVE_MAP;
     else if (stmt.var_type == VarType::NONE &&
-             (scopes.size() > 1 ? runtime_later_locals.count(stmt.var_name)
-                                : runtime_later_globals.count(stmt.var_name)))
+             (variant_mode ||
+              (scopes.size() > 1 ? runtime_later_locals.count(stmt.var_name)
+                                 : runtime_later_globals.count(stmt.var_name))))
         dim_leaf_hint = JD_TAG_RUNTIME;
     else if (stmt.var_type == VarType::ARRAY)
         // A row read by position names no kind of its own: the cell tells.
@@ -10374,6 +10395,13 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             rhs.val = LLVMBuildFPToSI(builder, rhs.val, i64_type, "dim_as_int");
             rhs.tag = JD_TAG_I64;
         }
+    }
+    // Under JDB_VARIANT a declaration without AS holds its value with its
+    // tag, whatever kind the initializer has.
+    if (variant_mode && stmt.var_type == VarType::NONE && rhs.tag != JD_TAG_RUNTIME &&
+        variant_boxable(rhs.tag)) {
+        auto [bits, tag] = to_tagged_bits(rhs);
+        rhs.val = bits; rhs.tag = JD_TAG_RUNTIME; rhs.runtime_tag = tag;
     }
     // Tag 7 (runtime-tagged): mirror codegen_let_or_assign - store
     // the value AND a companion runtime-tag alloca so later reads can
@@ -13495,7 +13523,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     LLVMValueRef rn = none_of(expr.right.get());
                     TypedValue plain = codegen_binary(expr);
                     LLVMValueRef pv = plain.val;
-                    if (LLVMTypeOf(pv) != i64_type) pv = LLVMBuildZExt(builder, pv, i64_type, "cmp_ext");
+                    if (LLVMGetTypeKind(LLVMTypeOf(pv)) != LLVMIntegerTypeKind) pv = coerce_to(plain, i64_type);
+                    else if (LLVMTypeOf(pv) != i64_type) pv = LLVMBuildZExt(builder, pv, i64_type, "cmp_ext");
                     LLVMValueRef any = LLVMBuildICmp(builder, LLVMIntNE,
                         LLVMBuildOr(builder, ln, rn, "none_any"), LLVMConstInt(i64_type, 0, 0), "none_anyb");
                     LLVMValueRef both = LLVMBuildAnd(builder, ln, rn, "none_both");
@@ -17424,7 +17453,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         text_cells_only(expr.args[0]->str_val)) {
         TypedValue a = codegen_expr(*expr.args[0]);
         auto& fn = runtime_funcs["__unique_str"];
-        LLVMValueRef args[] = { a.val };
+        LLVMValueRef args[] = { coerce_to(a, i8_ptr_type) };
         return { LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 1, "uniqs"), JD_TAG_ARR };
     }
 
@@ -19151,6 +19180,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                     LLVMValueRef as_i = pun_f64_to_i64(tv.val);
                     return LLVMBuildIntToPtr(builder, as_i, i8_ptr_type, "itoptr");
                 }
+                if (LLVMGetTypeKind(LLVMTypeOf(tv.val)) != LLVMPointerTypeKind) return coerce_to(tv, i8_ptr_type);
                 return tv.val;
             };
             auto& fn = runtime_funcs["__agg_fn"];
@@ -22049,6 +22079,30 @@ LLVMValueRef LLVMCodegen::pun_i64_to_f64(LLVMValueRef i64_val) {
     return LLVMBuildLoad2(builder, f64_type, alloca, "pf");
 }
 
+std::pair<LLVMValueRef, LLVMValueRef> LLVMCodegen::to_tagged_bits(const TypedValue& v) {
+    LLVMValueRef bits, tag;
+    if (v.tag == JD_TAG_RUNTIME && v.runtime_tag) {
+        bits = v.val;
+        tag = v.runtime_tag;
+    } else if (jd_is_f64_tag(v.tag)) {
+        bits = pun_f64_to_i64(v.val);
+        tag = LLVMConstInt(i32_type, v.tag == JD_TAG_DATE ? JD_TAG_DATE : JD_TAG_F64, 0);
+    } else if (v.tag == JD_TAG_I64 || v.tag == JD_TAG_VM_HANDLE) {
+        bits = LLVMBuildIntCast2(builder, v.val, i64_type, 1, "tb_i");
+        tag = LLVMConstInt(i32_type, v.tag, 0);
+    } else if (v.tag == JD_TAG_BOOL) {
+        bits = LLVMBuildIntCast2(builder, v.val, i64_type, 0, "tb_b");
+        tag = LLVMConstInt(i32_type, JD_TAG_BOOL, 0);
+    } else if (v.tag == JD_TAG_STR || v.tag == JD_TAG_ARR || v.tag == JD_TAG_NATIVE_MAP) {
+        bits = LLVMBuildPtrToInt(builder, v.val, i64_type, "tb_p");
+        tag = LLVMConstInt(i32_type, v.tag, 0);
+    } else {
+        bits = pun_f64_to_i64(coerce_to(v, f64_type));
+        tag = LLVMConstInt(i32_type, JD_TAG_F64, 0);
+    }
+    return { bits, tag };
+}
+
 // A runtime-tagged value carries its type at run time, so the string case is
 // a pointer already in the bits and everything else has to be rendered.
 LLVMValueRef LLVMCodegen::runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag, const char* none_text) {
@@ -24798,7 +24852,8 @@ LLVMCodegen::TypedValue LLVMCodegen::coerce_to_tag(TypedValue tv, int target_tag
     // A date wants the f64 conversion and then says it is a date.
     if (jd_is_f64_tag(target_tag)) return { coerce_to(tv, f64_type), target_tag };
     if (target_tag == JD_TAG_I64) return { coerce_to(tv, i64_type), JD_TAG_I64 };
-    if (target_tag == JD_TAG_STR || target_tag == JD_TAG_ARR) return { coerce_to(tv, i8_ptr_type), target_tag };
+    if (target_tag == JD_TAG_STR || target_tag == JD_TAG_ARR || target_tag == JD_TAG_NATIVE_MAP)
+        return { coerce_to(tv, i8_ptr_type), target_tag };
     return tv;
 }
 

@@ -1,0 +1,7 @@
+SUB Run(calls AS INTEGER)
+    DIM i AS INTEGER
+    DIM answer = []
+    FOR i = 1 TO calls
+        answer = IIF([1, 0, 1], 1, 2)
+    NEXT
+ENDSUB

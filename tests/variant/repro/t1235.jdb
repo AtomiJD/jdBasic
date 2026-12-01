@@ -1,0 +1,7 @@
+OPTION "EXPLICIT"
+DIM m AS MAP = {"name": "bo"}
+PRINT "[" + m{"title"} + "]"
+DIM s AS STRING = m{"title"} + m{"name"}
+PRINT s
+PRINT m{"title"} + "x"
+PRINT m{"title"}

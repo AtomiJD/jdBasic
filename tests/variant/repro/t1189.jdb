@@ -1,0 +1,7 @@
+OPTION "EXPLICIT"
+FUNC Nothing()
+    RETURN NONE
+ENDFUNC
+PRINT TYPEOF(Nothing())
+DIM r = Nothing()
+PRINT TYPEOF(r); " "; ISNONE(r); " "; r

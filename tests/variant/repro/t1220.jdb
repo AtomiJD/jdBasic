@@ -1,0 +1,14 @@
+OPTION "EXPLICIT"
+FUNC Rows()
+    DIM r = EVAL("[[1, 2], [3, 4]]")
+    RETURN r
+ENDFUNC
+FUNC Direct()
+    RETURN EVAL("[1, 2, 3]")
+ENDFUNC
+FUNC Parts(t$)
+    RETURN REGEX.MATCH("(\d+)-(\d+)", t$)
+ENDFUNC
+PRINT Rows()
+PRINT Direct()
+PRINT Parts("10-20")

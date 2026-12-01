@@ -1,0 +1,16 @@
+OPTION "EXPLICIT"
+TYPE S
+    FUNC Flag()
+        DIM n AS INTEGER = 1
+        RETURN n > 0
+    ENDFUNC
+    FUNC When()
+        RETURN CVDATE("2026-03-01")
+    ENDFUNC
+    FUNC Nothing2()
+    ENDFUNC
+ENDTYPE
+DIM o AS S
+PRINT o.Flag()
+PRINT o.When()
+PRINT o.Nothing2()

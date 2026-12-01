@@ -1,0 +1,9 @@
+OPTION "EXPLICIT"
+FUNC Record(rec, acc)
+    acc{rec{"user"}} = rec{"score"}
+    RETURN MAP.SIZE(acc)
+ENDFUNC
+DIM accepted = {}
+DIM n AS INTEGER = Record(JSON.PARSE("{""user"": ""ada"", ""score"": 90}"), accepted)
+n = Record(JSON.PARSE("{""user"": ""bob"", ""score"": 89.5}"), accepted)
+PRINT n

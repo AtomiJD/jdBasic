@@ -1,0 +1,12 @@
+OPTION "EXPLICIT"
+FUNC One(x)
+    RETURN x + 1
+ENDFUNC
+FUNC CallCell(f, v)
+    RETURN f(v) * 2
+ENDFUNC
+DIM fns = [One@, One@]
+DIM k = fns[1]
+PRINT "cell to variable: "; k(5)
+PRINT "array cell: "; CallCell(fns[1], 5)
+PRINT "done"
