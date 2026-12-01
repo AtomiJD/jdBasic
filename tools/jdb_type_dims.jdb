@@ -214,10 +214,12 @@ FUNC LiteralKind$(line$ AS STRING) AS STRING
 ENDFUNC
 
 FUNC Decide(kinds AS ARRAY) AS ARRAY
-    DIM uniq AS ARRAY = UNIQUE(FILTER(LAMBDA x -> x <> "" ANDALSO x <> "NONE" ANDALSO x <> "VOID", kinds))
+    ' NONE counts: a slot of a number or text type cannot hold it.
+    DIM uniq AS ARRAY = UNIQUE(FILTER(LAMBDA x -> x <> "" ANDALSO x <> "VOID", kinds))
     IF LEN(uniq) = 0 THEN RETURN ["VARIANT", "no kind seen"]
+    IF INDEXOF(uniq, "FUNCREF") >= 0 THEN RETURN ["FUNCREF", "function reference, left as it is"]
     IF LEN(uniq) = 1 THEN
-        IF uniq[0] = "FUNCREF" ORELSE uniq[0] = "VARIANT" THEN RETURN ["VARIANT", uniq[0]]
+        IF uniq[0] = "VARIANT" ORELSE uniq[0] = "NONE" THEN RETURN ["VARIANT", uniq[0]]
         RETURN [uniq[0], ""]
     ENDIF
     IF LEN(uniq) = 2 ANDALSO INDEXOF(uniq, "INTEGER") >= 0 ANDALSO INDEXOF(uniq, "DOUBLE") >= 0 THEN
@@ -295,8 +297,23 @@ FUNC TypeHeader$(line$ AS STRING, params AS MAP, ret$ AS STRING) AS STRING
     RETURN LEFT$(line$, open_at + 1) + JOIN(parts, ",") + ")" + rest$
 ENDFUNC
 
-' Untyped declarations a file has, found from its text: "dim|line|NAME",
-' "param|line|NAME", "func|line|NAME".
+' Whether the body of the FUNC or SUB whose header is row `from` calls
+' name$ as a function: then it holds a function reference.
+FUNC CalledInBody(rows AS ARRAY, from AS INTEGER, name$ AS STRING) AS BOOLEAN
+    DIM rx$ AS STRING = ".*\b" + name$ + "\s*\(.*"
+    DIM bi AS INTEGER = 0
+    FOR bi = from + 1 TO LEN(rows) - 1
+        DIM up$ AS STRING = UCASE$(TRIM$(rows[bi]))
+        IF Hit("^(ENDFUNC|ENDSUB|END\s+FUNC|END\s+SUB)\b.*", up$) THEN RETURN FALSE
+        IF LEFT$(up$, 1) <> "'" ANDALSO Hit(rx$, up$) THEN RETURN TRUE
+    NEXT bi
+    RETURN FALSE
+ENDFUNC
+
+' Untyped declarations a file has, found from its text:
+' "kind|line|NAME|SCOPE|HINT" with kind dim, param or func. HINT is FUNCREF
+' for a function reference, else the kind of a literal initializer or
+' parameter default, else "".
 FUNC TextSites(path$ AS STRING) AS ARRAY
     DIM out AS ARRAY = []
     DIM rows = SPLIT(REPLACE$(TXTREADER$(path$), CHR$(13), ""), CHR$(10))
@@ -306,24 +323,29 @@ FUNC TextSites(path$ AS STRING) AS ARRAY
         DIM up$ AS STRING = UCASE$(TRIM$(rows[ri]))
         DIM m = REGEX.MATCH("^(?:EXPORT\s+)?DIM\s+([A-Z_][A-Z0-9_]*)(\s*=.*|\s*'.*|\s*)$", up$)
         IF ISARR(m) ANDALSO INSTR(up$, " AS ") < 0 THEN
-            out = APPEND(out, "dim|" + STR$(ri + 1) + "|" + m[0] + "|" + scope$)
+            DIM dim_hint$ AS STRING = LiteralKind$(rows[ri])
+            IF Hit(".*=\s*(LAMBDA\b.*|[A-Z_][A-Z0-9_.]*@\s*('.*)?)", up$) THEN dim_hint$ = "FUNCREF"
+            out = APPEND(out, "dim|" + STR$(ri + 1) + "|" + m[0] + "|" + scope$ + "|" + dim_hint$)
         ENDIF
-        DIM h = REGEX.MATCH("^(?:EXPORT\s+)?(ASYNC\s+)?(FUNC|SUB)\s+([A-Z_][A-Z0-9_.]*)\s*\((.*)\)(.*)$", up$)
+        DIM h = REGEX.MATCH("^(?:EXPORT\s+)?(ASYNC\s+)?(FUNC|SUB)\s+([A-Z_][A-Z0-9_.]*\$?)\s*\((.*)\)(.*)$", up$)
         IF Hit("^(ENDFUNC|ENDSUB|END\s+FUNC|END\s+SUB)\b.*", up$) THEN scope$ = ""
         IF ISARR(h) THEN
             ' A module FUNC or a TYPE method is MODULE.NAME at run time.
             scope$ = h[2]
             IF INSTR(scope$, ".") >= 0 THEN scope$ = MID$(scope$, INSTR(scope$, ".") + 1)
             IF h[1] = "FUNC" ANDALSO RIGHT$(h[2], 1) <> "$" ANDALSO NOT Hit("^\s*AS\s.*", h[4]) THEN
-                out = APPEND(out, "func|" + STR$(ri + 1) + "|" + h[2] + "|" + scope$)
+                out = APPEND(out, "func|" + STR$(ri + 1) + "|" + h[2] + "|" + scope$ + "|")
             ENDIF
             DIM plist = SPLIT(h[3], ",")
             DIM pj AS INTEGER = 0
             FOR pj = 0 TO LEN(plist) - 1
-                DIM pn$ AS STRING = TRIM$(plist[pj])
+                DIM whole$ AS STRING = TRIM$(plist[pj])
+                DIM pn$ AS STRING = whole$
                 IF INSTR(pn$, "=") >= 0 THEN pn$ = TRIM$(LEFT$(pn$, INSTR(pn$, "=")))
                 IF Hit("^[A-Z_][A-Z0-9_]*$", pn$) THEN
-                    out = APPEND(out, "param|" + STR$(ri + 1) + "|" + pn$ + "|" + scope$)
+                    DIM param_hint$ AS STRING = LiteralKind$(whole$)
+                    IF CalledInBody(rows, ri, pn$) THEN param_hint$ = "FUNCREF"
+                    out = APPEND(out, "param|" + STR$(ri + 1) + "|" + pn$ + "|" + scope$ + "|" + param_hint$)
                 ENDIF
             NEXT pj
         ENDIF
@@ -365,8 +387,12 @@ SUB Plan(rep$ AS STRING)
         IF rows[ri] = "" THEN CONTINUEFOR
         DIM cols = SPLIT(rows[ri], tab$)
         IF LEN(cols) < 5 THEN CONTINUEFOR
+        ' A module's FUNC is MODULE.NAME when exported, __MODULE__NAME when not.
         DIM scope_name$ AS STRING = UCASE$(cols[2])
         IF INSTR(scope_name$, ".") >= 0 THEN scope_name$ = MID$(scope_name$, INSTR(scope_name$, ".") + 1)
+        IF STARTSWITH(scope_name$, "__") ANDALSO INSTR(2, scope_name$, "__") > 2 THEN
+            scope_name$ = MID$(scope_name$, INSTR(2, scope_name$, "__") + 2)
+        ENDIF
         DIM site_kind$ AS STRING = "dim"
         DIM site_name$ AS STRING = UCASE$(cols[3])
         ' A module's global is __MODULE__NAME at run time.
@@ -417,16 +443,28 @@ SUB Plan(rep$ AS STRING)
                 DIM k$ AS STRING = pkey$ + "|" + kind$ + "|" + sc$ + "|" + nm$
                 DIM li AS INTEGER = VAL(lno$) - 1
                 DIM old$ AS STRING = src[li]
+                DIM hint$ AS STRING = ""
+                IF LEN(sp) > 4 THEN hint$ = sp[4]
                 DIM verdict AS ARRAY = ["VARIANT", "not observed"]
-                IF MAP.EXISTS(seen, k$) THEN
-                    verdict = Decide(seen{k$})
-                ELSEIF kind$ = "dim" ANDALSO LiteralKind$(old$) <> "" THEN
-                    verdict = [LiteralKind$(old$), "literal, not observed"]
+                IF hint$ = "FUNCREF" THEN
+                    ' No type names a function reference yet: the line stays.
+                    verdict = ["FUNCREF", "function reference, left as it is"]
+                ELSEIF MAP.EXISTS(seen, k$) THEN
+                    DIM observed AS ARRAY = seen{k$}
+                    ' A parameter's default is a value it can hold.
+                    IF kind$ = "param" ANDALSO hint$ <> "" THEN observed = APPEND(observed, hint$)
+                    verdict = Decide(observed)
+                ELSEIF hint$ <> "" THEN
+                    verdict = [hint$, "literal, not observed"]
                 ELSE
                     n_unreached = n_unreached + 1
                 ENDIF
                 DIM chosen$ AS STRING = verdict[0]
                 counts{chosen$} = (counts{chosen$} ?? 0) + 1
+                IF chosen$ = "FUNCREF" THEN
+                    PUSH plan_rows, [glob$, path$, lno$, kind$, nm$, chosen$, verdict[1], old$, ""]
+                    CONTINUEFOR
+                ENDIF
                 IF kind$ = "dim" THEN
                     DIM cut AS INTEGER = DimNameEnd(old$, nm$)
                     DIM new$ AS STRING = ""
