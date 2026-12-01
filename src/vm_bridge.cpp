@@ -992,6 +992,34 @@ JDRT_API int64_t jdrt_obj_delete(JdRT handle, int64_t h, const char* key) {
     }, [] { return 0; });
 }
 
+// A step of a chained write on the VM value at `h`: `key` names a map entry,
+// a null key means position `idx`. Answers 0 when it can be taken, 1 when
+// there is no container, 2 for a position outside the array. Unless `leaf`,
+// `out` gets a new handle on the map or array under the key.
+JDRT_API int32_t jdrt_step_write(JdRT handle, int64_t h, const char* key, int64_t idx,
+                                 int32_t leaf, int64_t* out) {
+    return bridge_guard(handle, [&]() -> int32_t {
+        *out = 0;
+        auto* rt = resolve_rt(handle);
+        auto it = rt->value_store.find(h);
+        if (it == rt->value_store.end()) return 1;
+        const Value* v = nullptr;
+        if (it->second.type == ValueType::OBJECT) {
+            if (leaf) return 0;
+            v = it->second.as_object()->get(key ? std::string(key) : std::to_string(idx));
+        } else if (it->second.type == ValueType::ARRAY && !key) {
+            auto* a = it->second.as_array();
+            if (idx < 0 || (size_t)idx >= a->elements.size()) return 2;
+            if (leaf) return 0;
+            v = &a->elements[(size_t)idx];
+        }
+        if (!v || (v->type != ValueType::OBJECT && v->type != ValueType::ARRAY)) return 1;
+        Value child = *v;
+        *out = rt->store_value(std::move(child));
+        return 0;
+    }, [] { return 1; });
+}
+
 // Write `key` into the VM object at handle `h` from a native (bits, tag) pair.
 // Arrays and native maps are copied into VM values.
 JDRT_API void jdrt_obj_set_tagged(JdRT handle, int64_t h, const char* key, int64_t bits, int32_t tag) {
@@ -1156,6 +1184,7 @@ struct JdbMapFwd {
     int32_t* tags;
     void*    index;  // the runtime's key index; null in a map made here
     int32_t  lower_keys;  // see jdb_lower_keys.h
+    int64_t  vm_origin;  // set by the runtime; 0 in a map made here
 };
 
 // Walk a native JdbMap*, build a fresh Value::OBJECT mirroring its
@@ -1248,6 +1277,7 @@ static JdbMapFwd* new_jdbmap(int64_t room) {
     m->tags = (int32_t*)malloc(sizeof(int32_t) * m->capacity);
     m->index = nullptr;
     m->lower_keys = 0;
+    m->vm_origin = 0;
     return m;
 }
 
@@ -1649,6 +1679,20 @@ static int32_t value_to_tagged(JdRTImpl* rt, const Value& v, int64_t* out_val) {
     }
 }
 
+// An array of rows, however deep: every cell is an array of numbers or of
+// such rows. A level that mixes numbers and arrays does not qualify.
+static bool is_row_nest(const Value& v) {
+    if (v.type != ValueType::ARRAY || v.as_array()->elements.empty()) return false;
+    for (auto& row : v.as_array()->elements) {
+        if (row.type != ValueType::ARRAY) return false;
+        if (is_row_nest(row)) continue;
+        for (auto& e : row.as_array()->elements)
+            if (e.type == ValueType::STRING || e.type == ValueType::OBJECT ||
+                e.type == ValueType::ARRAY) return false;
+    }
+    return true;
+}
+
 // A call whose answer the signature table records no kind for, because only
 // the running program knows one. Answers the bits and says what they are.
 JDRT_API int64_t jdrt_call_typed_tagged(JdRT handle, const char* name,
@@ -1662,7 +1706,15 @@ JDRT_API int64_t jdrt_call_typed_tagged(JdRT handle, const char* name,
         rt->vm.event_poll();
         rt->last_error.clear();
         int64_t bits = 0;
-        int32_t t = value_to_tagged(rt, result, &bits);
+        int32_t t;
+        // A matrix is a native array too, so SUM and arithmetic reach its
+        // cells.
+        if (is_row_nest(result)) {
+            bits = (int64_t)(intptr_t)value_to_jdbarray(result);
+            t = jd_tag(JdTag::ARR);
+        } else {
+            t = value_to_tagged(rt, result, &bits);
+        }
         if (out_tag) *out_tag = t;
         return bits;
     } catch (const std::exception& e) {

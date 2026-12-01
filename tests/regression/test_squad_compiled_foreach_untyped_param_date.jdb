@@ -1,0 +1,414 @@
+' A date read by a FOR EACH variable, or received by a parameter without AS,
+' keeps its kind: TYPEOF answers DATE and PRINT and STR$ show the timestamp.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' Takes TYPEOF and STR$ as texts, evaluated where the date is, so the date
+' itself is not handed on to the helper.
+SUB CheckDate(label$, kind$, shown$, want$)
+    Check label$ + ": TYPEOF is DATE", kind$ = "DATE"
+    Check label$ + ": STR$ shows " + want$, shown$ = want$
+ENDSUB
+
+DIM text1$ = "2026-03-01 00:00:00"
+DIM text2$ = "2026-03-02 12:34:56"
+DIM text3$ = "2026-03-03 00:00:00"
+
+DIM d1 AS DATE = CVDATE("2026-03-01 00:00:00")
+DIM d2 AS DATE = CVDATE("2026-03-02 12:34:56")
+DIM d3 AS DATE = CVDATE("2026-03-03 00:00:00")
+
+DIM wants AS ARRAY = [text1$, text2$, text3$]
+
+' ---- 1. FOR EACH over an AS ARRAY variable ----
+
+DIM fromVars AS ARRAY = [d1, d2, d3]
+DIM nVars AS INTEGER = 0
+FOR EACH a IN fromVars
+    CheckDate "FOR EACH over an array of date variables, cell " + STR$(nVars), TYPEOF(a), STR$(a), wants[nVars]
+    PRINT "loop: "; TYPEOF(a); " "; a
+    DIM keptA = a
+    CheckDate "DIM kept = loop variable is a date, cell " + STR$(nVars), TYPEOF(keptA), STR$(keptA), wants[nVars]
+    Check "loop variable: YEAR answers 2026, cell " + STR$(nVars), YEAR(a) = 2026
+    nVars = nVars + 1
+NEXT
+Check "FOR EACH visits all three dates", nVars = 3
+CheckDate "after the loop the variable holds the last date", TYPEOF(a), STR$(a), text3$
+
+DIM fromCalls AS ARRAY = [CVDATE("2026-03-01 00:00:00"), CVDATE("2026-03-02 12:34:56"), CVDATE("2026-03-03 00:00:00")]
+DIM nCalls AS INTEGER = 0
+FOR EACH b IN fromCalls
+    CheckDate "FOR EACH over an array of CVDATE calls, cell " + STR$(nCalls), TYPEOF(b), STR$(b), wants[nCalls]
+    nCalls = nCalls + 1
+NEXT
+Check "FOR EACH over CVDATE cells visits all three", nCalls = 3
+
+DIM oneDate AS ARRAY = [d2]
+DIM nSingle AS INTEGER = 0
+FOR EACH c1 IN oneDate
+    CheckDate "FOR EACH over a one-element date array", TYPEOF(c1), STR$(c1), text2$
+    nSingle = nSingle + 1
+NEXT
+Check "a one-element date array is visited once", nSingle = 1
+
+DIM nothingThere AS ARRAY = []
+DIM nEmpty AS INTEGER = 0
+FOR EACH z IN nothingThere
+    nEmpty = nEmpty + 1
+NEXT
+Check "an empty array is visited no time", nEmpty = 0
+
+' ---- 1. array literal written in the FOR EACH ----
+
+DIM nLit AS INTEGER = 0
+FOR EACH e1 IN [d1]
+    CheckDate "FOR EACH y IN [d]", TYPEOF(e1), STR$(e1), text1$
+    DIM keptLit = e1
+    CheckDate "DIM kept = loop variable of FOR EACH IN [d]", TYPEOF(keptLit), STR$(keptLit), text1$
+    nLit = nLit + 1
+NEXT
+Check "FOR EACH IN [d] runs once", nLit = 1
+
+DIM nLit3 AS INTEGER = 0
+FOR EACH e2 IN [d1, d2, d3]
+    CheckDate "FOR EACH over a literal of date variables, cell " + STR$(nLit3), TYPEOF(e2), STR$(e2), wants[nLit3]
+    nLit3 = nLit3 + 1
+NEXT
+Check "FOR EACH over a literal of three dates runs three times", nLit3 = 3
+
+DIM nLitCall AS INTEGER = 0
+FOR EACH e3 IN [CVDATE("2026-03-02 12:34:56")]
+    CheckDate "FOR EACH over a literal with a CVDATE call", TYPEOF(e3), STR$(e3), text2$
+    nLitCall = nLitCall + 1
+NEXT
+Check "FOR EACH over a literal with a CVDATE call runs once", nLitCall = 1
+
+' ---- 1. two-variable form ----
+
+DIM nTwo AS INTEGER = 0
+FOR EACH idx, elem IN fromVars
+    CheckDate "FOR EACH i, e: e is the date, cell " + STR$(nTwo), TYPEOF(elem), STR$(elem), wants[nTwo]
+    Check "FOR EACH i, e: i stays the index " + STR$(nTwo), idx = nTwo
+    Check "FOR EACH i, e: i is not a date " + STR$(nTwo), ISNUM(idx) ANDALSO TYPEOF(idx) <> "DATE"
+    DIM keptElem = elem
+    CheckDate "DIM kept = e of the two-variable form, cell " + STR$(nTwo), TYPEOF(keptElem), STR$(keptElem), wants[nTwo]
+    nTwo = nTwo + 1
+NEXT
+Check "FOR EACH i, e visits all three", nTwo = 3
+
+DIM nTwoLit AS INTEGER = 0
+FOR EACH idxLit, elemLit IN [d3]
+    CheckDate "FOR EACH i, e over a literal: e is the date", TYPEOF(elemLit), STR$(elemLit), text3$
+    Check "FOR EACH i, e over a literal: i is 0", idxLit = 0
+    nTwoLit = nTwoLit + 1
+NEXT
+Check "FOR EACH i, e over a one-element literal runs once", nTwoLit = 1
+
+' ---- 1. inside a SUB / FUNC ----
+
+SUB WalkParam(items AS ARRAY)
+    DIM n AS INTEGER = 0
+    FOR EACH p IN items
+        CheckDate "in a SUB over an array parameter, cell " + STR$(n), TYPEOF(p), STR$(p), wants[n]
+        DIM keptP = p
+        CheckDate "in a SUB, DIM kept from the loop variable over a parameter, cell " + STR$(n), TYPEOF(keptP), STR$(keptP), wants[n]
+        n = n + 1
+    NEXT
+    Check "in a SUB the array parameter is walked to the last date", n = 3
+ENDSUB
+WalkParam fromVars
+
+SUB WalkGlobal()
+    DIM n AS INTEGER = 0
+    FOR EACH g IN fromVars
+        CheckDate "in a SUB over a main-program array, cell " + STR$(n), TYPEOF(g), STR$(g), wants[n]
+        DIM keptG = g
+        CheckDate "in a SUB, DIM kept from the loop variable over a main-program array, cell " + STR$(n), TYPEOF(keptG), STR$(keptG), wants[n]
+        n = n + 1
+    NEXT
+    Check "in a SUB the main-program array is walked to the last date", n = 3
+    DIM m AS INTEGER = 0
+    FOR EACH i, g2 IN fromCalls
+        CheckDate "in a SUB, FOR EACH i, e over a main-program array, cell " + STR$(m), TYPEOF(g2), STR$(g2), wants[m]
+        Check "in a SUB, i stays the index " + STR$(m), i = m
+        m = m + 1
+    NEXT
+    Check "in a SUB, FOR EACH i, e visits all three", m = 3
+ENDSUB
+WalkGlobal
+
+FUNC WalkParamFunc$(items AS ARRAY)
+    DIM acc$ = ""
+    FOR EACH f IN items
+        acc$ = acc$ + TYPEOF(f) + " " + STR$(f) + ";"
+    NEXT
+    RETURN acc$
+ENDFUNC
+DIM walkWant$ = "DATE " + text1$ + ";DATE " + text2$ + ";DATE " + text3$ + ";"
+Check "in a FUNC over an array parameter every element is a date with its timestamp", WalkParamFunc$(fromVars) = walkWant$
+
+FUNC WalkGlobalFunc$()
+    DIM acc$ = ""
+    FOR EACH f2 IN fromCalls
+        acc$ = acc$ + TYPEOF(f2) + " " + STR$(f2) + ";"
+    NEXT
+    RETURN acc$
+ENDFUNC
+Check "in a FUNC over a main-program array every element is a date with its timestamp", WalkGlobalFunc$() = walkWant$
+
+SUB WalkLocalLiteral()
+    DIM here AS DATE = CVDATE("2026-03-02 12:34:56")
+    DIM n AS INTEGER = 0
+    FOR EACH w IN [here]
+        CheckDate "in a SUB, FOR EACH over a literal of a local date", TYPEOF(w), STR$(w), text2$
+        n = n + 1
+    NEXT
+    Check "in a SUB the literal of a local date is walked once", n = 1
+ENDSUB
+WalkLocalLiteral
+
+' ---- 2. parameter without AS ----
+' One callee per argument form, so that no call site helps another.
+
+SUB ShowVar(q)
+    CheckDate "parameter receives an AS DATE variable, Show(d)", TYPEOF(q), STR$(q), text1$
+    PRINT "param: "; TYPEOF(q); " "; q
+    DIM c = q
+    CheckDate "DIM c = q inside the callee is a date", TYPEOF(c), STR$(c), text1$
+    Check "YEAR(q) keeps working", YEAR(q) = 2026
+    Check "MONTH(q) and DAY(q) answer 3 and 1", MONTH(q) = 3 ANDALSO DAY(q) = 1
+ENDSUB
+ShowVar(d1)
+
+SUB ShowBare(q)
+    CheckDate "parameter receives an AS DATE variable, Show d", TYPEOF(q), STR$(q), text2$
+ENDSUB
+ShowBare d2
+
+SUB ShowCall(q)
+    CheckDate "parameter receives a CVDATE call", TYPEOF(q), STR$(q), text2$
+    DIM c = q
+    CheckDate "DIM c = q from a CVDATE argument", TYPEOF(c), STR$(c), text2$
+    Check "YEAR(q) of a CVDATE argument is 2026", YEAR(q) = 2026
+ENDSUB
+ShowCall(CVDATE("2026-03-02 12:34:56"))
+
+DIM due AS ARRAY = [d1, d2, d3]
+
+SUB ShowCell(q, want$)
+    CheckDate "parameter receives a cell of a date array, " + want$, TYPEOF(q), STR$(q), want$
+    DIM c = q
+    CheckDate "DIM c = q from a cell argument, " + want$, TYPEOF(c), STR$(c), want$
+    Check "YEAR(q) of a cell argument is 2026, " + want$, YEAR(q) = 2026
+ENDSUB
+ShowCell(due[0], text1$)
+ShowCell(due[1], text2$)
+ShowCell due[2], text3$
+DIM pos1 AS INTEGER = 1
+ShowCell(due[pos1], text2$)
+ShowCell(due[pos1 + 1], text3$)
+
+SUB ShowExpr(q)
+    CheckDate "parameter receives d + 86400", TYPEOF(q), STR$(q), "2026-03-02 00:00:00"
+ENDSUB
+ShowExpr(d1 + 86400)
+
+SUB ShowAdded(q)
+    CheckDate "parameter receives a DATEADD call", TYPEOF(q), STR$(q), "2026-03-02 00:00:00"
+ENDSUB
+ShowAdded(DATEADD("D", 1, d1))
+
+DIM holder AS MAP
+holder{"when"} = d2
+
+SUB ShowField(q)
+    CheckDate "parameter receives a date field of a map", TYPEOF(q), STR$(q), text2$
+ENDSUB
+ShowField(holder{"when"})
+
+SUB ShowTwo(q, r)
+    CheckDate "first of two parameters without AS", TYPEOF(q), STR$(q), text1$
+    CheckDate "second of two parameters without AS", TYPEOF(r), STR$(r), text3$
+ENDSUB
+ShowTwo d1, d3
+
+SUB ShowBeside(q, n)
+    CheckDate "date parameter beside a number parameter", TYPEOF(q), STR$(q), text1$
+    Check "number parameter beside a date stays a number", ISNUM(n) ANDALSO TYPEOF(n) <> "DATE" ANDALSO n = 0
+ENDSUB
+ShowBeside d1, 0
+
+SUB Inner(r)
+    CheckDate "q passed on to another parameter without AS keeps the date", TYPEOF(r), STR$(r), text2$
+    DIM c = r
+    CheckDate "DIM c of a passed-on date is a date", TYPEOF(c), STR$(c), text2$
+    Check "YEAR of a passed-on date is 2026", YEAR(r) = 2026
+ENDSUB
+SUB Relay(q)
+    Inner(q)
+    Inner q
+ENDSUB
+Relay(d2)
+
+FUNC Describe$(v)
+    RETURN TYPEOF(v) + " " + STR$(v)
+ENDFUNC
+Check "FUNC: TYPEOF(v) and STR$(v) of an AS DATE variable", Describe$(d1) = "DATE " + text1$
+Check "FUNC: TYPEOF(v) and STR$(v) of a CVDATE call", Describe$(CVDATE("2026-03-02 12:34:56")) = "DATE " + text2$
+Check "FUNC: TYPEOF(v) and STR$(v) of a date array cell", Describe$(due[2]) = "DATE " + text3$
+
+FUNC Forward$(v)
+    RETURN Describe$(v)
+ENDFUNC
+Check "FUNC passing v on to another FUNC keeps the date", Forward$(d2) = "DATE " + text2$
+
+FUNC KeepInFunc$(v)
+    DIM c = v
+    RETURN TYPEOF(c) + " " + STR$(c) + " " + STR$(YEAR(v))
+ENDFUNC
+Check "FUNC: DIM c = v is a date and YEAR(v) works", KeepInFunc$(d1) = "DATE " + text1$ + " 2026"
+
+SUB FromLocalVar(q)
+    CheckDate "inside a SUB, a local AS DATE variable as argument", TYPEOF(q), STR$(q), text1$
+ENDSUB
+SUB FromLocalCall(q)
+    CheckDate "inside a SUB, a CVDATE call as argument", TYPEOF(q), STR$(q), text2$
+ENDSUB
+SUB FromLocalCell(q)
+    CheckDate "inside a SUB, a cell of a local date array as argument", TYPEOF(q), STR$(q), text3$
+ENDSUB
+SUB CallFromInside()
+    DIM here AS DATE = CVDATE("2026-03-01 00:00:00")
+    DIM cells AS ARRAY = [here, CVDATE("2026-03-03 00:00:00")]
+    FromLocalVar here
+    FromLocalCall(CVDATE("2026-03-02 12:34:56"))
+    FromLocalCell(cells[1])
+ENDSUB
+CallFromInside
+
+FUNC AskFromInside$()
+    DIM here AS DATE = CVDATE("2026-03-03 00:00:00")
+    RETURN Describe$(here)
+ENDFUNC
+Check "inside a FUNC, a local date passed to a parameter without AS", AskFromInside$() = "DATE " + text3$
+
+' ---- 3. one parameter, a date at one call and another kind at another ----
+
+FUNC DateOrNum$(v)
+    RETURN TYPEOF(v) + " " + STR$(v)
+ENDFUNC
+Check "date first, number later: the date call answers DATE", DateOrNum$(d1) = "DATE " + text1$
+Check "date first, number later: the number call answers INT64 5", DateOrNum$(5) = "INT64 5"
+
+FUNC NumOrDate$(v)
+    RETURN TYPEOF(v) + " " + STR$(v)
+ENDFUNC
+Check "number first, date later: the number call answers INT64 5", NumOrDate$(5) = "INT64 5"
+Check "number first, date later: the date call answers DATE", NumOrDate$(d1) = "DATE " + text1$
+
+FUNC DateOrText$(v)
+    RETURN TYPEOF(v) + " " + STR$(v)
+ENDFUNC
+Check "date or text: the date call answers DATE", DateOrText$(d2) = "DATE " + text2$
+Check "date or text: the text call answers STRING x", DateOrText$("x") = "STRING x"
+
+FUNC DateOrBool$(v)
+    RETURN TYPEOF(v) + " " + STR$(v)
+ENDFUNC
+Check "date or boolean: the date call answers DATE", DateOrBool$(d3) = "DATE " + text3$
+Check "date or boolean: the boolean call answers BOOLEAN TRUE", DateOrBool$(TRUE) = "BOOLEAN TRUE"
+
+SUB AnyKind(v, want$)
+    Check "a parameter called with several kinds answers " + want$, TYPEOF(v) + " " + STR$(v) = want$
+ENDSUB
+AnyKind 5, "INT64 5"
+AnyKind d1, "DATE " + text1$
+AnyKind "x", "STRING x"
+AnyKind CVDATE("2026-03-02 12:34:56"), "DATE " + text2$
+AnyKind TRUE, "BOOLEAN TRUE"
+AnyKind due[2], "DATE " + text3$
+
+' ---- 3. numbers stay numbers ----
+
+SUB OnlyNumbers(n, want AS DOUBLE)
+    Check "a parameter that only receives numbers stays a number, " + STR$(want), ISNUM(n) ANDALSO TYPEOF(n) <> "DATE" ANDALSO n = want
+    DIM c = n
+    Check "DIM c of a number parameter stays a number, " + STR$(want), TYPEOF(c) <> "DATE" ANDALSO STR$(c) = STR$(want)
+ENDSUB
+DIM seven AS INTEGER = 7
+DIM nums AS ARRAY = [10, 20, 30]
+DIM numMap AS MAP
+numMap{"n"} = 42
+OnlyNumbers 0, 0
+OnlyNumbers seven, 7
+OnlyNumbers seven * 3, 21
+OnlyNumbers LEN(nums), 3
+OnlyNumbers nums[2], 30
+OnlyNumbers numMap{"n"}, 42
+OnlyNumbers 1772319600, 1772319600
+
+DIM numSum AS INTEGER = 0
+FOR EACH num IN nums
+    Check "FOR EACH over numbers gives numbers", ISNUM(num) ANDALSO TYPEOF(num) <> "DATE"
+    numSum = numSum + num
+NEXT
+Check "FOR EACH over numbers adds up to 60", numSum = 60
+
+DIM iotaSum AS INTEGER = 0
+DIM iotaText$ = ""
+FOR EACH it IN IOTA(4)
+    Check "FOR EACH over IOTA gives numbers", ISNUM(it) ANDALSO TYPEOF(it) <> "DATE"
+    iotaSum = iotaSum + it
+    iotaText$ = iotaText$ + STR$(it) + ";"
+NEXT
+Check "FOR EACH over IOTA(4) adds up to 10", iotaSum = 10
+Check "FOR EACH over IOTA(4) prints plain numbers", iotaText$ = "1;2;3;4;"
+
+DIM litSum AS INTEGER = 0
+FOR EACH litNum IN [0]
+    Check "FOR EACH over a literal [0] gives the number 0", TYPEOF(litNum) <> "DATE" ANDALSO STR$(litNum) = "0"
+    litSum = litSum + 1
+NEXT
+Check "FOR EACH over [0] runs once", litSum = 1
+
+' ---- 3. arithmetic and comparison ----
+
+Check "d3 - d1 is 172800 seconds", d3 - d1 = 172800
+Check "d1 + 86400 stays a date", TYPEOF(d1 + 86400) = "DATE" ANDALSO STR$(d1 + 86400) = "2026-03-02 00:00:00"
+Check "earlier date compares less", d1 < d2 ANDALSO d3 > d2
+Check "a date equals the same instant", d1 = CVDATE("2026-03-01 00:00:00") ANDALSO d1 <> d3
+Check "a date array cell compares as before", due[0] = d1 ANDALSO due[2] > due[1]
+Check "a date array cell difference is 172800", due[2] - due[0] = 172800
+
+DIM spanWants AS ARRAY = [0, 172800]
+DIM nSpan AS INTEGER = 0
+DIM later AS INTEGER = 0
+FOR EACH cmp IN [d1, d3]
+    Check "loop variable minus a date is the span in seconds, cell " + STR$(nSpan), cmp - d1 = spanWants[nSpan]
+    IF cmp > d1 THEN later = later + 1
+    Check "loop variable compares with the dates it came from", cmp >= d1 ANDALSO cmp <= d3
+    nSpan = nSpan + 1
+NEXT
+Check "one loop date is later than the first", later = 1
+
+SUB Compare(q)
+    Check "parameter date minus a date is 172800 seconds", q - d1 = 172800
+    Check "parameter date compares equal to its source", q = d3
+    Check "parameter date compares later than an earlier date", q > d1 ANDALSO NOT (q < d2)
+    Check "DATEDIFF of a parameter date is 2 days", DATEDIFF("D", d1, q) = 2
+ENDSUB
+Compare d3
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

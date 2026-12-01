@@ -1,0 +1,673 @@
+' Inside a SUB or FUNC, a parameter declared without AS that holds a TYPE
+' instance gives access to the instance's fields, the same as a parameter
+' declared AS <Type>, on both backends.
+
+OPTION "EXPLICIT"
+
+TYPE Part
+    big AS LONG
+    small AS INTEGER
+    ratio AS DOUBLE
+    tag AS STRING
+    flag AS BOOLEAN
+    code AS STRING
+ENDTYPE
+
+' Same field names as Part, at other positions; big and code have other kinds.
+TYPE Gauge
+    code AS LONG
+    flag AS BOOLEAN
+    tag AS STRING
+    ratio AS DOUBLE
+    big AS DOUBLE
+ENDTYPE
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM capturing AS BOOLEAN = FALSE
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB StartCapture()
+    capturing = TRUE
+    OUTPUT.CAPTURE_BEGIN
+ENDSUB
+
+SUB CheckPrinted(want AS STRING, label AS STRING)
+    DIM shown AS STRING = OUTPUT.CAPTURE_END$()
+    capturing = FALSE
+    shown = shown - CHR$(13) - CHR$(10)
+    Check(shown = want, label + " (printed '" + shown + "', expected '" + want + "')")
+ENDSUB
+
+SUB Raised(section AS STRING, message AS STRING)
+    IF capturing THEN
+        DIM dropped AS STRING = OUTPUT.CAPTURE_END$()
+        capturing = FALSE
+    ENDIF
+    Check(FALSE, section + ": no error is raised (got: " + message + ")")
+ENDSUB
+
+SUB Fill(p AS Part, big AS LONG, small AS INTEGER, ratio AS DOUBLE, tag AS STRING, flag AS BOOLEAN)
+    p.big = big
+    p.small = small
+    p.ratio = ratio
+    p.tag = tag
+    p.flag = flag
+ENDSUB
+
+' ---- reads through an untyped parameter ----
+SUB ShowBig(q)
+    PRINT q.big
+ENDSUB
+
+SUB ShowSmall(q)
+    PRINT q.small
+ENDSUB
+
+SUB ShowRatio(q)
+    PRINT q.ratio
+ENDSUB
+
+SUB ShowTag(q)
+    PRINT q.tag
+ENDSUB
+
+SUB ShowFlag(q)
+    PRINT q.flag
+ENDSUB
+
+SUB ShowCode(q)
+    PRINT q.code
+ENDSUB
+
+SUB ShowBigAfterText(q)
+    PRINT "big: "; q.big
+ENDSUB
+
+SUB ShowRatioAfterText(q)
+    PRINT "ratio: "; q.ratio
+ENDSUB
+
+SUB ShowTagAfterText(q)
+    PRINT "tag: "; q.tag
+ENDSUB
+
+SUB ShowFlagAfterText(q)
+    PRINT "flag: "; q.flag
+ENDSUB
+
+FUNC BigPlusOne(q)
+    RETURN q.big + 1
+ENDFUNC
+
+FUNC BigOf(q) AS LONG
+    DIM x AS LONG = q.big
+    RETURN x
+ENDFUNC
+
+FUNC SmallOf(q) AS LONG
+    DIM x AS LONG = q.small
+    RETURN x
+ENDFUNC
+
+FUNC RatioOf(q) AS DOUBLE
+    DIM d AS DOUBLE = q.ratio
+    RETURN d
+ENDFUNC
+
+FUNC TagOf(q) AS STRING
+    DIM s AS STRING = q.tag
+    RETURN s
+ENDFUNC
+
+FUNC FlagOf(q) AS BOOLEAN
+    IF q.flag THEN
+        RETURN TRUE
+    ELSE
+        RETURN FALSE
+    ENDIF
+ENDFUNC
+
+FUNC BigOver(q, limit AS LONG) AS BOOLEAN
+    IF q.big > limit THEN RETURN TRUE
+    RETURN FALSE
+ENDFUNC
+
+FUNC TagIs(q, want AS STRING) AS BOOLEAN
+    IF q.tag = want THEN RETURN TRUE
+    RETURN FALSE
+ENDFUNC
+
+FUNC Mixed(q) AS DOUBLE
+    RETURN q.big * 10 + q.small + q.ratio * 2
+ENDFUNC
+
+FUNC SecondParamBig(offset AS LONG, q) AS LONG
+    RETURN offset + q.big
+ENDFUNC
+
+FUNC TwoParts(q, r) AS LONG
+    RETURN q.big * 100 + r.big
+ENDFUNC
+
+DIM one AS Part
+Fill(one, 5, -3, 2.5, "five", TRUE)
+DIM blank AS Part
+
+TRY
+    StartCapture()
+    ShowBig(one)
+    CheckPrinted("5", "PRINT q.big alone shows the LONG field as a whole number")
+    StartCapture()
+    ShowSmall(one)
+    CheckPrinted("-3", "PRINT q.small alone shows the INTEGER field, negative")
+    StartCapture()
+    ShowRatio(one)
+    CheckPrinted("2.5", "PRINT q.ratio alone shows the DOUBLE field")
+    StartCapture()
+    ShowTag(one)
+    CheckPrinted("five", "PRINT q.tag alone shows the STRING field")
+    StartCapture()
+    ShowFlag(one)
+    CheckPrinted("TRUE", "PRINT q.flag alone shows the BOOLEAN field")
+CATCH
+    Raised("PRINT of a field alone", ERRMSG$)
+ENDTRY
+
+TRY
+    StartCapture()
+    ShowBigAfterText(one)
+    CheckPrinted("big: 5", "PRINT of a text then q.big shows the number field")
+    StartCapture()
+    ShowRatioAfterText(one)
+    CheckPrinted("ratio: 2.5", "PRINT of a text then q.ratio shows the DOUBLE field")
+    StartCapture()
+    ShowTagAfterText(one)
+    CheckPrinted("tag: five", "PRINT of a text then q.tag shows the STRING field")
+    StartCapture()
+    ShowFlagAfterText(one)
+    CheckPrinted("flag: TRUE", "PRINT of a text then q.flag shows the BOOLEAN field")
+CATCH
+    Raised("PRINT of a field after a text", ERRMSG$)
+ENDTRY
+
+TRY
+    Check(BigPlusOne(one) = 6, "RETURN q.big + 1 answers the field plus one")
+    Check(Mixed(one) = 52, "number fields take part in arithmetic: 5 * 10 - 3 + 2.5 * 2 is 52")
+    Check(SecondParamBig(100, one) = 105, "an untyped second parameter gives access to the field")
+CATCH
+    Raised("fields in arithmetic", ERRMSG$)
+ENDTRY
+
+TRY
+    Check(BigOf(one) = 5, "DIM x AS LONG = q.big takes the LONG field")
+    Check(SmallOf(one) = -3, "DIM x AS LONG = q.small takes the INTEGER field")
+    Check(RatioOf(one) = 2.5, "DIM d AS DOUBLE = q.ratio takes the DOUBLE field")
+    Check(TagOf(one) = "five", "DIM s AS STRING = q.tag takes the STRING field")
+CATCH
+    Raised("DIM from a field", ERRMSG$)
+ENDTRY
+
+TRY
+    Check(FlagOf(one) = TRUE, "IF q.flag takes the THEN branch for a TRUE field")
+    Check(FlagOf(blank) = FALSE, "IF q.flag takes the ELSE branch for a FALSE field")
+    Check(BigOver(one, 4) = TRUE, "IF q.big > 4 holds for a field of 5")
+    Check(BigOver(one, 5) = FALSE, "IF q.big > 5 does not hold for a field of 5")
+    Check(TagIs(one, "five") = TRUE, "IF q.tag = ""five"" holds for that text")
+    Check(TagIs(one, "six") = FALSE, "IF q.tag = ""six"" does not hold for another text")
+CATCH
+    Raised("fields in IF", ERRMSG$)
+ENDTRY
+
+TRY
+    Check(BigOf(blank) = 0, "a number field never set reads 0")
+    Check(RatioOf(blank) = 0, "a DOUBLE field never set reads 0")
+    Check(TagOf(blank) = "", "a STRING field never set reads the empty text")
+    Check(BigPlusOne(blank) = 1, "RETURN q.big + 1 on a field of 0 answers 1")
+    StartCapture()
+    ShowTagAfterText(blank)
+    CheckPrinted("tag: ", "PRINT of a text then an empty STRING field shows only the text")
+CATCH
+    Raised("zero and empty fields", ERRMSG$)
+ENDTRY
+
+DIM two AS Part
+Fill(two, 7, 1, 0.5, "seven", FALSE)
+TRY
+    Check(TwoParts(one, two) = 507, "two untyped parameters each read their own instance")
+    Check(TwoParts(two, one) = 705, "two untyped parameters, instances swapped")
+    Check(TwoParts(one, one) = 505, "one instance handed to two untyped parameters")
+CATCH
+    Raised("two untyped parameters", ERRMSG$)
+ENDTRY
+
+' ---- the argument is an array cell ----
+DIM crate[3] AS Part
+Fill(crate[0], 10, 1, 1.5, "first", TRUE)
+Fill(crate[1], 20, 2, 2.5, "middle", FALSE)
+Fill(crate[2], 30, 3, 3.5, "last", TRUE)
+DIM lone[1] AS Part
+Fill(lone[0], 99, 9, 9.5, "only", TRUE)
+DIM pos AS INTEGER = 1
+
+TRY
+    Check(BigOf(crate[0]) = 10, "argument arr[0]: q.big is the first cell's field")
+    Check(TagOf(crate[pos]) = "middle", "argument arr[i]: q.tag is that cell's field")
+    Check(TagOf(crate[pos + 1]) = "last", "argument arr[i + 1], the last cell: q.tag is its field")
+    Check(RatioOf(crate[2]) = 3.5, "argument the last cell: q.ratio is its field")
+    Check(FlagOf(crate[1]) = FALSE, "argument a middle cell: q.flag is its FALSE field")
+    Check(BigPlusOne(lone[0]) = 100, "argument the cell of a one-element array: q.big + 1")
+    StartCapture()
+    ShowTagAfterText(crate[0])
+    CheckPrinted("tag: first", "argument arr[0]: PRINT of a text then q.tag")
+CATCH
+    Raised("array cell argument, read", ERRMSG$)
+ENDTRY
+
+' ---- writes, seen by the caller ----
+SUB PutBig(q, v AS LONG)
+    q.big = v
+ENDSUB
+
+SUB PutSmall(q, v AS INTEGER)
+    q.small = v
+ENDSUB
+
+SUB PutRatio(q, v AS DOUBLE)
+    q.ratio = v
+ENDSUB
+
+SUB PutTag(q, v AS STRING)
+    q.tag = v
+ENDSUB
+
+SUB PutFlag(q, v AS BOOLEAN)
+    q.flag = v
+ENDSUB
+
+SUB Bump(q)
+    q.big = q.big + 1
+ENDSUB
+
+SUB Extend(q)
+    q.tag = q.tag + "!"
+ENDSUB
+
+SUB Toggle(q)
+    q.flag = NOT q.flag
+ENDSUB
+
+SUB Halve(q)
+    q.ratio = q.ratio / 2
+ENDSUB
+
+SUB WriteLiterals(q)
+    q.big = 41
+    q.small = -8
+    q.ratio = 6.25
+    q.tag = "literal"
+    q.flag = TRUE
+ENDSUB
+
+SUB WriteZeroes(q)
+    q.big = 0
+    q.small = 0
+    q.ratio = 0.0
+    q.tag = ""
+    q.flag = FALSE
+ENDSUB
+
+FUNC GiveNum() AS LONG
+    RETURN 64
+ENDFUNC
+
+FUNC GiveText() AS STRING
+    RETURN "answer"
+ENDFUNC
+
+SUB WriteFromVariables(q)
+    DIM n AS LONG = 11
+    DIM s AS STRING = "variable"
+    q.big = n
+    q.tag = s
+ENDSUB
+
+SUB WriteFromExpressions(q)
+    DIM n AS LONG = 11
+    DIM s AS STRING = "expr"
+    q.big = n * 3 + 1
+    q.tag = s + "ession"
+ENDSUB
+
+SUB WriteFromCalls(q)
+    q.big = GiveNum()
+    q.tag = GiveText()
+ENDSUB
+
+SUB WriteFromCells(q)
+    DIM nums[2] AS LONG
+    DIM texts[2] AS STRING
+    nums[1] = 73
+    texts[1] = "cell"
+    q.big = nums[1]
+    q.tag = texts[1]
+ENDSUB
+
+SUB WriteFromMapFields(q)
+    DIM m AS MAP
+    m{"n"} = 85
+    m{"s"} = "field"
+    q.big = m{"n"}
+    q.tag = m{"s"}
+ENDSUB
+
+FUNC WriteThenRead(q) AS LONG
+    q.big = 21
+    RETURN q.big * 2
+ENDFUNC
+
+DIM target AS Part
+TRY
+    WriteLiterals(target)
+    Check(target.big = 41, "q.big = literal is seen by the caller")
+    Check(target.small = -8, "q.small = negative literal is seen by the caller")
+    Check(target.ratio = 6.25, "q.ratio = literal is seen by the caller")
+    Check(target.tag = "literal", "q.tag = literal text is seen by the caller")
+    Check(target.flag = TRUE, "q.flag = TRUE is seen by the caller")
+    WriteZeroes(target)
+    Check(target.big = 0, "q.big = 0 is seen by the caller")
+    Check(target.small = 0, "q.small = 0 is seen by the caller")
+    Check(target.ratio = 0, "q.ratio = 0.0 is seen by the caller")
+    Check(target.tag = "", "q.tag = empty text is seen by the caller")
+    Check(target.flag = FALSE, "q.flag = FALSE is seen by the caller")
+CATCH
+    Raised("write of literals", ERRMSG$)
+ENDTRY
+
+TRY
+    WriteFromVariables(target)
+    Check(target.big = 11 AND target.tag = "variable", "q.field = a local variable is seen by the caller")
+    WriteFromExpressions(target)
+    Check(target.big = 34 AND target.tag = "expression", "q.field = an expression is seen by the caller")
+    WriteFromCalls(target)
+    Check(target.big = 64 AND target.tag = "answer", "q.field = a function's answer is seen by the caller")
+    WriteFromCells(target)
+    Check(target.big = 73 AND target.tag = "cell", "q.field = an array cell is seen by the caller")
+    WriteFromMapFields(target)
+    Check(target.big = 85 AND target.tag = "field", "q.field = a map field is seen by the caller")
+CATCH
+    Raised("write of values in several forms", ERRMSG$)
+ENDTRY
+
+DIM wanted AS LONG = 12
+DIM wantedText$ = "param"
+DIM numCells[2] AS LONG
+numCells[1] = 14
+DIM textCells[2] AS STRING
+textCells[1] = "from cell"
+DIM source AS MAP
+source{"n"} = 15
+source{"s"} = "from map"
+
+TRY
+    PutBig(target, 9)
+    Check(target.big = 9, "q.big = v with v handed in as a literal")
+    PutBig(target, wanted)
+    Check(target.big = 12, "q.big = v with v handed in as a variable")
+    PutBig(target, wanted + 1)
+    Check(target.big = 13, "q.big = v with v handed in as an expression")
+    PutBig(target, numCells[1])
+    Check(target.big = 14, "q.big = v with v handed in as an array cell")
+    PutBig(target, source{"n"})
+    Check(target.big = 15, "q.big = v with v handed in as a map field")
+    PutBig(target, GiveNum())
+    Check(target.big = 64, "q.big = v with v handed in as a function's answer")
+    PutSmall(target, 4)
+    Check(target.small = 4, "q.small = v is seen by the caller")
+    PutRatio(target, wanted / 8)
+    Check(target.ratio = 1.5, "q.ratio = v is seen by the caller")
+CATCH
+    Raised("write of a handed-in number", ERRMSG$)
+ENDTRY
+
+TRY
+    PutTag(target, "lit")
+    Check(target.tag = "lit", "q.tag = v with v handed in as a literal")
+    PutTag(target, wantedText$)
+    Check(target.tag = "param", "q.tag = v with v handed in as a variable")
+    PutTag(target, wantedText$ + "eter")
+    Check(target.tag = "parameter", "q.tag = v with v handed in as an expression")
+    PutTag(target, textCells[1])
+    Check(target.tag = "from cell", "q.tag = v with v handed in as an array cell")
+    PutTag(target, source{"s"})
+    Check(target.tag = "from map", "q.tag = v with v handed in as a map field")
+    PutTag(target, GiveText())
+    Check(target.tag = "answer", "q.tag = v with v handed in as a function's answer")
+    PutFlag(target, TRUE)
+    Check(target.flag = TRUE, "q.flag = v with v TRUE")
+    PutFlag(target, FALSE)
+    Check(target.flag = FALSE, "q.flag = v with v FALSE")
+CATCH
+    Raised("write of a handed-in text or boolean", ERRMSG$)
+ENDTRY
+
+DIM counter AS Part
+Fill(counter, 8, 0, 5.0, "go", FALSE)
+TRY
+    Bump(counter)
+    Check(counter.big = 9, "q.big = q.big + 1 adds one to the caller's field")
+    Bump(counter)
+    Bump(counter)
+    Check(counter.big = 11, "q.big = q.big + 1 three times adds three")
+    Extend(counter)
+    Check(counter.tag = "go!", "q.tag = q.tag + ""!"" extends the caller's text")
+    Toggle(counter)
+    Check(counter.flag = TRUE, "q.flag = NOT q.flag flips the caller's field")
+    Halve(counter)
+    Check(counter.ratio = 2.5, "q.ratio = q.ratio / 2 halves the caller's field")
+    Check(WriteThenRead(counter) = 42, "a field written through q is read back through q")
+    Check(counter.big = 21, "a FUNC's write through q is seen by the caller")
+CATCH
+    Raised("write computed from the same field", ERRMSG$)
+ENDTRY
+
+TRY
+    Bump(crate[0])
+    Check(crate[0].big = 11, "argument arr[0]: a write is seen in that cell")
+    PutTag(crate[pos], "changed")
+    Check(crate[1].tag = "changed", "argument arr[i]: a write is seen in that cell")
+    Bump(crate[pos + 1])
+    Check(crate[2].big = 31, "argument the last cell: a write is seen in that cell")
+    Check(crate[1].big = 20, "a write to one cell leaves its neighbour's field")
+    Check(crate[0].tag = "first", "a write to one cell leaves another cell's text")
+    Bump(lone[0])
+    Check(lone[0].big = 100, "argument the cell of a one-element array: a write is seen")
+CATCH
+    Raised("array cell argument, write", ERRMSG$)
+ENDTRY
+
+' ---- the parameter of an outer SUB handed on to an inner one ----
+SUB OuterShow(q)
+    ShowTagAfterText(q)
+ENDSUB
+
+FUNC InnerBig(r) AS LONG
+    RETURN r.big
+ENDFUNC
+
+FUNC OuterBig(q) AS LONG
+    RETURN InnerBig(q) + 1
+ENDFUNC
+
+FUNC OutermostBig(q) AS LONG
+    RETURN OuterBig(q) + 1
+ENDFUNC
+
+SUB OuterBump(q)
+    Bump(q)
+    q.tag = q.tag + "+outer"
+ENDSUB
+
+SUB OutermostBump(q)
+    OuterBump(q)
+ENDSUB
+
+FUNC TypedOuterBig(p AS Part) AS LONG
+    RETURN InnerBig(p)
+ENDFUNC
+
+SUB TypedOuterBump(p AS Part)
+    Bump(p)
+ENDSUB
+
+DIM passedOn AS Part
+Fill(passedOn, 50, 0, 0.0, "base", FALSE)
+TRY
+    StartCapture()
+    OuterShow(passedOn)
+    CheckPrinted("tag: base", "an untyped parameter handed on to an inner SUB reads the field")
+    Check(OuterBig(passedOn) = 51, "an untyped parameter handed on to an inner FUNC reads the field")
+    Check(OutermostBig(passedOn) = 52, "handed on through two levels, the field is read")
+    OuterBump(passedOn)
+    Check(passedOn.big = 51, "an inner SUB's write is seen by the outermost caller")
+    Check(passedOn.tag = "base+outer", "the outer SUB's write after the inner call is seen too")
+    OutermostBump(passedOn)
+    Check(passedOn.big = 52, "a write through two levels is seen by the caller")
+    Check(OuterBig(crate[2]) = crate[2].big + 1, "an array cell handed on to an inner FUNC reads the field")
+CATCH
+    Raised("untyped parameter handed on", ERRMSG$)
+ENDTRY
+
+' ---- one SUB, instances of two TYPEs ----
+DIM part1 AS Part
+Fill(part1, 5, 0, 2.5, "part", TRUE)
+part1.code = "A7"
+DIM gauge1 AS Gauge
+gauge1.big = 7.25
+gauge1.ratio = 0.75
+gauge1.tag = "gauge"
+gauge1.flag = FALSE
+gauge1.code = 303
+
+TRY
+    Check(TagOf(part1) = "part", "two TYPEs, first TYPE: q.tag is its own field")
+    Check(TagOf(gauge1) = "gauge", "two TYPEs, second TYPE: q.tag is its own field")
+    Check(RatioOf(part1) = 2.5, "two TYPEs, first TYPE: q.ratio is its own field")
+    Check(RatioOf(gauge1) = 0.75, "two TYPEs, second TYPE: q.ratio is its own field")
+    Check(FlagOf(part1) = TRUE, "two TYPEs, first TYPE: q.flag is its own field")
+    Check(FlagOf(gauge1) = FALSE, "two TYPEs, second TYPE: q.flag is its own field")
+    Check(BigPlusOne(part1) = 6, "two TYPEs, big is a LONG in the first: q.big + 1")
+    Check(BigPlusOne(gauge1) = 8.25, "two TYPEs, big is a DOUBLE in the second: q.big + 1 keeps the fraction")
+    Check(TagOf(part1) = "part", "two TYPEs, back to the first after the second")
+CATCH
+    Raised("two TYPEs, reads", ERRMSG$)
+ENDTRY
+
+TRY
+    StartCapture()
+    ShowCode(part1)
+    CheckPrinted("A7", "two TYPEs, code is a STRING in the first")
+    StartCapture()
+    ShowCode(gauge1)
+    CheckPrinted("303", "two TYPEs, code is a LONG in the second")
+    StartCapture()
+    ShowBig(gauge1)
+    CheckPrinted("7.25", "two TYPEs, PRINT q.big shows the DOUBLE of the second")
+    StartCapture()
+    ShowBigAfterText(part1)
+    CheckPrinted("big: 5", "two TYPEs, PRINT q.big shows the whole number of the first")
+CATCH
+    Raised("two TYPEs, PRINT", ERRMSG$)
+ENDTRY
+
+TRY
+    Bump(part1)
+    Bump(gauge1)
+    Check(part1.big = 6, "two TYPEs, q.big = q.big + 1 changes the first TYPE's field")
+    Check(gauge1.big = 8.25, "two TYPEs, q.big = q.big + 1 changes the second TYPE's field")
+    PutTag(gauge1, "g2")
+    PutTag(part1, "p2")
+    Check(gauge1.tag = "g2", "two TYPEs, q.tag = v writes the second TYPE's field")
+    Check(part1.tag = "p2", "two TYPEs, q.tag = v writes the first TYPE's field")
+    PutRatio(gauge1, 4.5)
+    Check(gauge1.ratio = 4.5, "two TYPEs, q.ratio = v writes the second TYPE's field")
+    Check(gauge1.code = 303, "two TYPEs, writes leave the second TYPE's other fields")
+    Check(part1.code = "A7", "two TYPEs, writes leave the first TYPE's other fields")
+CATCH
+    Raised("two TYPEs, writes", ERRMSG$)
+ENDTRY
+
+' ---- everything local to a FUNC ----
+FUNC LocalInstance() AS STRING
+    DIM p AS Part
+    p.big = 3
+    p.tag = "loc"
+    Bump(p)
+    Extend(p)
+    RETURN STR$(p.big) + " " + p.tag + " " + STR$(BigPlusOne(p)) + " " + TagOf(p)
+ENDFUNC
+
+FUNC LocalCells() AS STRING
+    DIM shelf[2] AS Part
+    shelf[0].big = 1
+    shelf[1].big = 2
+    shelf[1].tag = "end"
+    Bump(shelf[0])
+    Bump(shelf[1])
+    RETURN STR$(shelf[0].big) + " " + STR$(shelf[1].big) + " " + TagOf(shelf[1]) + " " + STR$(BigOf(shelf[0]))
+ENDFUNC
+
+TRY
+    Check(LocalInstance() = "4 loc! 5 loc!", "an instance local to a FUNC is read and written through untyped parameters")
+CATCH
+    Raised("instance local to a FUNC", ERRMSG$)
+ENDTRY
+
+TRY
+    Check(LocalCells() = "2 3 end 2", "cells of an array local to a FUNC are read and written through untyped parameters")
+CATCH
+    Raised("array local to a FUNC", ERRMSG$)
+ENDTRY
+
+' ---- unchanged: a parameter declared AS <Type> ----
+FUNC TypedRead(p AS Part) AS STRING
+    DIM x AS LONG = p.big
+    DIM s AS STRING = p.tag
+    RETURN s + " " + STR$(x + 1)
+ENDFUNC
+
+SUB TypedWrite(p AS Part)
+    p.big = p.big + 1
+    p.tag = "typed"
+ENDSUB
+
+DIM typed AS Part
+Fill(typed, 5, 0, 0.0, "five", FALSE)
+TRY
+    Check(TypedRead(typed) = "five 6", "a parameter AS Part still reads the fields")
+    TypedWrite(typed)
+    Check(typed.big = 6 AND typed.tag = "typed", "a parameter AS Part still writes the caller's instance")
+CATCH
+    Raised("parameter AS Part", ERRMSG$)
+ENDTRY
+
+' ---- a parameter AS Part handed on to an untyped one ----
+TRY
+    Check(TypedOuterBig(passedOn) = passedOn.big, "a parameter AS Part handed on to an untyped one reads the field")
+    DIM before AS LONG = passedOn.big
+    TypedOuterBump(passedOn)
+    Check(passedOn.big = before + 1, "a parameter AS Part handed on to an untyped one writes the field")
+CATCH
+    Raised("typed parameter handed on to an untyped one", ERRMSG$)
+ENDTRY
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

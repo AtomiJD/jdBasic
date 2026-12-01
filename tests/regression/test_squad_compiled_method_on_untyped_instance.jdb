@@ -1,0 +1,1496 @@
+' q.Method(args) runs the method of the TYPE of the instance q holds, compiled
+' as interpreted, when q is a parameter without AS or a variable that took such
+' an instance.
+
+OPTION "EXPLICIT"
+
+TYPE Item
+    big AS LONG
+    tag AS STRING
+
+    FUNC Twice()
+        RETURN THIS.big * 2
+    ENDFUNC
+
+    FUNC Label() AS STRING
+        RETURN "item " + THIS.tag
+    ENDFUNC
+
+    FUNC Plus(a AS LONG, b AS LONG) AS LONG
+        RETURN THIS.big + a * 10 + b
+    ENDFUNC
+
+    FUNC Wrap(head AS STRING, tail AS STRING) AS STRING
+        RETURN head + THIS.tag + tail
+    ENDFUNC
+
+    ' Box has no Solo.
+    FUNC Solo()
+        RETURN THIS.big + 100
+    ENDFUNC
+
+    SUB Grow(amount AS LONG)
+        THIS.big = THIS.big + amount
+    ENDSUB
+ENDTYPE
+
+' Same method names as Item, with the fields in another order.
+TYPE Box
+    tag AS STRING
+    side AS LONG
+
+    FUNC Twice()
+        RETURN 7
+    ENDFUNC
+
+    FUNC Label() AS STRING
+        RETURN "box " + THIS.tag
+    ENDFUNC
+
+    FUNC Plus(a AS LONG, b AS LONG) AS LONG
+        RETURN THIS.side * 1000 + a * 10 + b
+    ENDFUNC
+
+    FUNC Wrap(head AS STRING, tail AS STRING) AS STRING
+        RETURN tail + THIS.tag + head
+    ENDFUNC
+
+    SUB Grow(amount AS LONG)
+        THIS.side = THIS.side + amount * 100
+    ENDSUB
+ENDTYPE
+
+DIM passedCount AS INTEGER = 0
+DIM failedCount AS INTEGER = 0
+DIM capturing AS BOOLEAN = FALSE
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passedCount = passedCount + 1
+    ELSE
+        failedCount = failedCount + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB CheckNum(actual AS DOUBLE, wanted AS DOUBLE, label AS STRING)
+    Check(actual = wanted, label + " (wanted " + wanted + ", got " + actual + ")")
+ENDSUB
+
+SUB CheckText(actual AS STRING, wanted AS STRING, label AS STRING)
+    Check(actual = wanted, label + " (wanted '" + wanted + "', got '" + actual + "')")
+ENDSUB
+
+SUB Raised(label AS STRING, message AS STRING)
+    IF capturing THEN
+        DIM dropped AS STRING = OUTPUT.CAPTURE_END$()
+        capturing = FALSE
+    ENDIF
+    Check(FALSE, label + " (raised: " + message + ")")
+ENDSUB
+
+SUB StartCapture()
+    capturing = TRUE
+    OUTPUT.CAPTURE_BEGIN
+ENDSUB
+
+SUB CheckPrinted(wanted AS STRING, label AS STRING)
+    DIM shown AS STRING = OUTPUT.CAPTURE_END$()
+    capturing = FALSE
+    shown = shown - CHR$(13) - CHR$(10)
+    CheckText(shown, wanted, label)
+ENDSUB
+
+FUNC Make() AS Item
+    DIM made AS Item
+    made.big = 31
+    made.tag = "made"
+    RETURN made
+ENDFUNC
+
+FUNC Pass(p)
+    RETURN p
+ENDFUNC
+
+FUNC Three() AS LONG
+    RETURN 3
+ENDFUNC
+
+' ---- receivers: parameters without AS ----
+FUNC D(q)
+    RETURN q.Twice()
+ENDFUNC
+
+FUNC DLabel$(q)
+    RETURN q.Label()
+ENDFUNC
+
+FUNC DPlus(q, a, b)
+    RETURN q.Plus(a, b)
+ENDFUNC
+
+FUNC DWrap$(q, head$, tail$)
+    RETURN q.Wrap(head$, tail$)
+ENDFUNC
+
+FUNC DSolo(q)
+    RETURN q.Solo()
+ENDFUNC
+
+FUNC Relay(q)
+    RETURN D(q)
+ENDFUNC
+
+FUNC RelayTwiceOver(q)
+    RETURN Relay(q)
+ENDFUNC
+
+DIM seenNum AS DOUBLE = 0
+DIM seenText AS STRING = ""
+
+SUB STwice(q)
+    seenNum = q.Twice()
+ENDSUB
+
+SUB SLabel(q)
+    seenText = q.Label()
+ENDSUB
+
+SUB SPlus(q)
+    seenNum = q.Plus(2, 3)
+ENDSUB
+
+SUB SWrap(q)
+    seenText = q.Wrap("<", ">")
+ENDSUB
+
+SUB SRelay(q)
+    STwice(q)
+ENDSUB
+
+SUB GrowParen(q)
+    q.Grow(2)
+ENDSUB
+
+SUB GrowBare(q)
+    q.Grow 3
+ENDSUB
+
+SUB GrowBy(q, amount)
+    q.Grow amount
+    q.Grow(amount + 1)
+ENDSUB
+
+SUB GrowRelay(q)
+    GrowParen(q)
+    GrowBare(q)
+ENDSUB
+
+FUNC GrowInFunc(q)
+    q.Grow(2)
+    q.Grow 3
+    RETURN q.Twice()
+ENDFUNC
+
+FUNC MissingCall$(q)
+    DIM message AS STRING = "no error was raised"
+    TRY
+        q.Nope()
+    CATCH
+        message = ERRMSG$
+    ENDTRY
+    RETURN message
+ENDFUNC
+
+SUB CallNopeInExpression(q)
+    PRINT q.Nope(1, 2) + 1
+ENDSUB
+
+FUNC MissingSolo$(q)
+    DIM message AS STRING = "no error was raised"
+    TRY
+        PRINT q.Solo()
+    CATCH
+        message = ERRMSG$
+    ENDTRY
+    RETURN message
+ENDFUNC
+
+' ---- the instances ----
+DIM one AS Item
+one.big = 5
+one.tag = "one"
+
+DIM zero AS Item
+
+DIM crate AS Box
+crate.side = 4
+crate.tag = "cube"
+
+DIM arr[2] AS Item
+arr[0].big = 11
+arr[0].tag = "first"
+arr[1].big = 13
+arr[1].tag = "last"
+
+DIM lone[1] AS Item
+lone[0].big = 17
+lone[0].tag = "single"
+
+DIM mapped AS Item
+mapped.big = 21
+mapped.tag = "mapped"
+
+DIM m AS MAP = {}
+m{"a"} = mapped
+m{"b"} = crate
+
+' ---- receivers that must stay as they are ----
+TRY
+    CheckNum(one.Twice(), 10, "a method on a typed variable runs")
+CATCH
+    Raised("a method on a typed variable runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(crate.Twice(), 7, "a method on a typed variable of the second TYPE runs its own")
+CATCH
+    Raised("a method on a typed variable of the second TYPE runs its own", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(arr[1].Twice(), 26, "a method on the last array cell runs")
+CATCH
+    Raised("a method on the last array cell runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(m{"a"}.Label(), "item mapped", "a method on a map value runs")
+CATCH
+    Raised("a method on a map value runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(m{"a"}.Twice(), 42, "m{key}.Twice() runs")
+CATCH
+    Raised("m{key}.Twice() runs", ERRMSG$)
+ENDTRY
+DIM t AS DYNAMIC
+t = one
+TRY
+    CheckNum(t.Twice(), 10, "a main-program DIM AS DYNAMIC variable assigned an instance runs its method")
+CATCH
+    Raised("a main-program DIM AS DYNAMIC variable assigned an instance runs its method", ERRMSG$)
+ENDTRY
+DIM v = arr[0]
+TRY
+    CheckNum(v.Twice(), 22, "a main-program variable that took an array cell runs its method")
+CATCH
+    Raised("a main-program variable that took an array cell runs its method", ERRMSG$)
+ENDTRY
+
+' ---- an untyped parameter of a FUNC and of a SUB, by where the instance comes from ----
+TRY
+    CheckNum(D(one), 10, "untyped parameter handed a typed variable: FUNC runs q.Twice()")
+CATCH
+    Raised("untyped parameter handed a typed variable: FUNC runs q.Twice()", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(DLabel$(one), "item one", "untyped parameter handed a typed variable: FUNC runs q.Label()")
+CATCH
+    Raised("untyped parameter handed a typed variable: FUNC runs q.Label()", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DPlus(one, 2, 3), 28, "untyped parameter handed a typed variable: FUNC runs q.Plus with 2 arguments")
+CATCH
+    Raised("untyped parameter handed a typed variable: FUNC runs q.Plus with 2 arguments", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(DWrap$(one, "<", ">"), "<one>", "untyped parameter handed a typed variable: FUNC runs q.Wrap with 2 texts")
+CATCH
+    Raised("untyped parameter handed a typed variable: FUNC runs q.Wrap with 2 texts", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DSolo(one), 105, "untyped parameter handed a typed variable: FUNC runs a method only its TYPE has")
+CATCH
+    Raised("untyped parameter handed a typed variable: FUNC runs a method only its TYPE has", ERRMSG$)
+ENDTRY
+TRY
+    STwice(one)
+    CheckNum(seenNum, 10, "untyped parameter handed a typed variable: SUB runs q.Twice()")
+CATCH
+    Raised("untyped parameter handed a typed variable: SUB runs q.Twice()", ERRMSG$)
+ENDTRY
+TRY
+    SLabel(one)
+    CheckText(seenText, "item one", "untyped parameter handed a typed variable: SUB runs q.Label()")
+CATCH
+    Raised("untyped parameter handed a typed variable: SUB runs q.Label()", ERRMSG$)
+ENDTRY
+TRY
+    SPlus(one)
+    CheckNum(seenNum, 28, "untyped parameter handed a typed variable: SUB runs q.Plus with 2 arguments")
+CATCH
+    Raised("untyped parameter handed a typed variable: SUB runs q.Plus with 2 arguments", ERRMSG$)
+ENDTRY
+TRY
+    SWrap(one)
+    CheckText(seenText, "<one>", "untyped parameter handed a typed variable: SUB runs q.Wrap with 2 texts")
+CATCH
+    Raised("untyped parameter handed a typed variable: SUB runs q.Wrap with 2 texts", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(Relay(one), 10, "untyped parameter handed a typed variable: passed on to another untyped parameter runs the method")
+CATCH
+    Raised("untyped parameter handed a typed variable: passed on to another untyped parameter runs the method", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(RelayTwiceOver(one), 10, "untyped parameter handed a typed variable: passed on twice runs the method")
+CATCH
+    Raised("untyped parameter handed a typed variable: passed on twice runs the method", ERRMSG$)
+ENDTRY
+TRY
+    SRelay(one)
+    CheckNum(seenNum, 10, "untyped parameter handed a typed variable: SUB passes it on and the method runs")
+CATCH
+    Raised("untyped parameter handed a typed variable: SUB passes it on and the method runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(D(arr[0]), 22, "untyped parameter handed the first array cell: FUNC runs q.Twice()")
+CATCH
+    Raised("untyped parameter handed the first array cell: FUNC runs q.Twice()", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(DLabel$(arr[0]), "item first", "untyped parameter handed the first array cell: FUNC runs q.Label()")
+CATCH
+    Raised("untyped parameter handed the first array cell: FUNC runs q.Label()", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DPlus(arr[0], 2, 3), 34, "untyped parameter handed the first array cell: FUNC runs q.Plus with 2 arguments")
+CATCH
+    Raised("untyped parameter handed the first array cell: FUNC runs q.Plus with 2 arguments", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(DWrap$(arr[0], "<", ">"), "<first>", "untyped parameter handed the first array cell: FUNC runs q.Wrap with 2 texts")
+CATCH
+    Raised("untyped parameter handed the first array cell: FUNC runs q.Wrap with 2 texts", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DSolo(arr[0]), 111, "untyped parameter handed the first array cell: FUNC runs a method only its TYPE has")
+CATCH
+    Raised("untyped parameter handed the first array cell: FUNC runs a method only its TYPE has", ERRMSG$)
+ENDTRY
+TRY
+    STwice(arr[0])
+    CheckNum(seenNum, 22, "untyped parameter handed the first array cell: SUB runs q.Twice()")
+CATCH
+    Raised("untyped parameter handed the first array cell: SUB runs q.Twice()", ERRMSG$)
+ENDTRY
+TRY
+    SLabel(arr[0])
+    CheckText(seenText, "item first", "untyped parameter handed the first array cell: SUB runs q.Label()")
+CATCH
+    Raised("untyped parameter handed the first array cell: SUB runs q.Label()", ERRMSG$)
+ENDTRY
+TRY
+    SPlus(arr[0])
+    CheckNum(seenNum, 34, "untyped parameter handed the first array cell: SUB runs q.Plus with 2 arguments")
+CATCH
+    Raised("untyped parameter handed the first array cell: SUB runs q.Plus with 2 arguments", ERRMSG$)
+ENDTRY
+TRY
+    SWrap(arr[0])
+    CheckText(seenText, "<first>", "untyped parameter handed the first array cell: SUB runs q.Wrap with 2 texts")
+CATCH
+    Raised("untyped parameter handed the first array cell: SUB runs q.Wrap with 2 texts", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(Relay(arr[0]), 22, "untyped parameter handed the first array cell: passed on to another untyped parameter runs the method")
+CATCH
+    Raised("untyped parameter handed the first array cell: passed on to another untyped parameter runs the method", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(RelayTwiceOver(arr[0]), 22, "untyped parameter handed the first array cell: passed on twice runs the method")
+CATCH
+    Raised("untyped parameter handed the first array cell: passed on twice runs the method", ERRMSG$)
+ENDTRY
+TRY
+    SRelay(arr[0])
+    CheckNum(seenNum, 22, "untyped parameter handed the first array cell: SUB passes it on and the method runs")
+CATCH
+    Raised("untyped parameter handed the first array cell: SUB passes it on and the method runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(D(arr[1]), 26, "untyped parameter handed the last array cell: FUNC runs q.Twice()")
+CATCH
+    Raised("untyped parameter handed the last array cell: FUNC runs q.Twice()", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(DLabel$(arr[1]), "item last", "untyped parameter handed the last array cell: FUNC runs q.Label()")
+CATCH
+    Raised("untyped parameter handed the last array cell: FUNC runs q.Label()", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DPlus(arr[1], 2, 3), 36, "untyped parameter handed the last array cell: FUNC runs q.Plus with 2 arguments")
+CATCH
+    Raised("untyped parameter handed the last array cell: FUNC runs q.Plus with 2 arguments", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(DWrap$(arr[1], "<", ">"), "<last>", "untyped parameter handed the last array cell: FUNC runs q.Wrap with 2 texts")
+CATCH
+    Raised("untyped parameter handed the last array cell: FUNC runs q.Wrap with 2 texts", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DSolo(arr[1]), 113, "untyped parameter handed the last array cell: FUNC runs a method only its TYPE has")
+CATCH
+    Raised("untyped parameter handed the last array cell: FUNC runs a method only its TYPE has", ERRMSG$)
+ENDTRY
+TRY
+    STwice(arr[1])
+    CheckNum(seenNum, 26, "untyped parameter handed the last array cell: SUB runs q.Twice()")
+CATCH
+    Raised("untyped parameter handed the last array cell: SUB runs q.Twice()", ERRMSG$)
+ENDTRY
+TRY
+    SLabel(arr[1])
+    CheckText(seenText, "item last", "untyped parameter handed the last array cell: SUB runs q.Label()")
+CATCH
+    Raised("untyped parameter handed the last array cell: SUB runs q.Label()", ERRMSG$)
+ENDTRY
+TRY
+    SPlus(arr[1])
+    CheckNum(seenNum, 36, "untyped parameter handed the last array cell: SUB runs q.Plus with 2 arguments")
+CATCH
+    Raised("untyped parameter handed the last array cell: SUB runs q.Plus with 2 arguments", ERRMSG$)
+ENDTRY
+TRY
+    SWrap(arr[1])
+    CheckText(seenText, "<last>", "untyped parameter handed the last array cell: SUB runs q.Wrap with 2 texts")
+CATCH
+    Raised("untyped parameter handed the last array cell: SUB runs q.Wrap with 2 texts", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(Relay(arr[1]), 26, "untyped parameter handed the last array cell: passed on to another untyped parameter runs the method")
+CATCH
+    Raised("untyped parameter handed the last array cell: passed on to another untyped parameter runs the method", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(RelayTwiceOver(arr[1]), 26, "untyped parameter handed the last array cell: passed on twice runs the method")
+CATCH
+    Raised("untyped parameter handed the last array cell: passed on twice runs the method", ERRMSG$)
+ENDTRY
+TRY
+    SRelay(arr[1])
+    CheckNum(seenNum, 26, "untyped parameter handed the last array cell: SUB passes it on and the method runs")
+CATCH
+    Raised("untyped parameter handed the last array cell: SUB passes it on and the method runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(D(lone[0]), 34, "untyped parameter handed the cell of a one-element array: FUNC runs q.Twice()")
+CATCH
+    Raised("untyped parameter handed the cell of a one-element array: FUNC runs q.Twice()", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(DLabel$(lone[0]), "item single", "untyped parameter handed the cell of a one-element array: FUNC runs q.Label()")
+CATCH
+    Raised("untyped parameter handed the cell of a one-element array: FUNC runs q.Label()", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DPlus(lone[0], 2, 3), 40, "untyped parameter handed the cell of a one-element array: FUNC runs q.Plus with 2 arguments")
+CATCH
+    Raised("untyped parameter handed the cell of a one-element array: FUNC runs q.Plus with 2 arguments", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(DWrap$(lone[0], "<", ">"), "<single>", "untyped parameter handed the cell of a one-element array: FUNC runs q.Wrap with 2 texts")
+CATCH
+    Raised("untyped parameter handed the cell of a one-element array: FUNC runs q.Wrap with 2 texts", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DSolo(lone[0]), 117, "untyped parameter handed the cell of a one-element array: FUNC runs a method only its TYPE has")
+CATCH
+    Raised("untyped parameter handed the cell of a one-element array: FUNC runs a method only its TYPE has", ERRMSG$)
+ENDTRY
+TRY
+    STwice(lone[0])
+    CheckNum(seenNum, 34, "untyped parameter handed the cell of a one-element array: SUB runs q.Twice()")
+CATCH
+    Raised("untyped parameter handed the cell of a one-element array: SUB runs q.Twice()", ERRMSG$)
+ENDTRY
+TRY
+    SLabel(lone[0])
+    CheckText(seenText, "item single", "untyped parameter handed the cell of a one-element array: SUB runs q.Label()")
+CATCH
+    Raised("untyped parameter handed the cell of a one-element array: SUB runs q.Label()", ERRMSG$)
+ENDTRY
+TRY
+    SPlus(lone[0])
+    CheckNum(seenNum, 40, "untyped parameter handed the cell of a one-element array: SUB runs q.Plus with 2 arguments")
+CATCH
+    Raised("untyped parameter handed the cell of a one-element array: SUB runs q.Plus with 2 arguments", ERRMSG$)
+ENDTRY
+TRY
+    SWrap(lone[0])
+    CheckText(seenText, "<single>", "untyped parameter handed the cell of a one-element array: SUB runs q.Wrap with 2 texts")
+CATCH
+    Raised("untyped parameter handed the cell of a one-element array: SUB runs q.Wrap with 2 texts", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(Relay(lone[0]), 34, "untyped parameter handed the cell of a one-element array: passed on to another untyped parameter runs the method")
+CATCH
+    Raised("untyped parameter handed the cell of a one-element array: passed on to another untyped parameter runs the method", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(RelayTwiceOver(lone[0]), 34, "untyped parameter handed the cell of a one-element array: passed on twice runs the method")
+CATCH
+    Raised("untyped parameter handed the cell of a one-element array: passed on twice runs the method", ERRMSG$)
+ENDTRY
+TRY
+    SRelay(lone[0])
+    CheckNum(seenNum, 34, "untyped parameter handed the cell of a one-element array: SUB passes it on and the method runs")
+CATCH
+    Raised("untyped parameter handed the cell of a one-element array: SUB passes it on and the method runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(D(m{"a"}), 42, "untyped parameter handed a map value: FUNC runs q.Twice()")
+CATCH
+    Raised("untyped parameter handed a map value: FUNC runs q.Twice()", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(DLabel$(m{"a"}), "item mapped", "untyped parameter handed a map value: FUNC runs q.Label()")
+CATCH
+    Raised("untyped parameter handed a map value: FUNC runs q.Label()", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DPlus(m{"a"}, 2, 3), 44, "untyped parameter handed a map value: FUNC runs q.Plus with 2 arguments")
+CATCH
+    Raised("untyped parameter handed a map value: FUNC runs q.Plus with 2 arguments", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(DWrap$(m{"a"}, "<", ">"), "<mapped>", "untyped parameter handed a map value: FUNC runs q.Wrap with 2 texts")
+CATCH
+    Raised("untyped parameter handed a map value: FUNC runs q.Wrap with 2 texts", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DSolo(m{"a"}), 121, "untyped parameter handed a map value: FUNC runs a method only its TYPE has")
+CATCH
+    Raised("untyped parameter handed a map value: FUNC runs a method only its TYPE has", ERRMSG$)
+ENDTRY
+TRY
+    STwice(m{"a"})
+    CheckNum(seenNum, 42, "untyped parameter handed a map value: SUB runs q.Twice()")
+CATCH
+    Raised("untyped parameter handed a map value: SUB runs q.Twice()", ERRMSG$)
+ENDTRY
+TRY
+    SLabel(m{"a"})
+    CheckText(seenText, "item mapped", "untyped parameter handed a map value: SUB runs q.Label()")
+CATCH
+    Raised("untyped parameter handed a map value: SUB runs q.Label()", ERRMSG$)
+ENDTRY
+TRY
+    SPlus(m{"a"})
+    CheckNum(seenNum, 44, "untyped parameter handed a map value: SUB runs q.Plus with 2 arguments")
+CATCH
+    Raised("untyped parameter handed a map value: SUB runs q.Plus with 2 arguments", ERRMSG$)
+ENDTRY
+TRY
+    SWrap(m{"a"})
+    CheckText(seenText, "<mapped>", "untyped parameter handed a map value: SUB runs q.Wrap with 2 texts")
+CATCH
+    Raised("untyped parameter handed a map value: SUB runs q.Wrap with 2 texts", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(Relay(m{"a"}), 42, "untyped parameter handed a map value: passed on to another untyped parameter runs the method")
+CATCH
+    Raised("untyped parameter handed a map value: passed on to another untyped parameter runs the method", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(RelayTwiceOver(m{"a"}), 42, "untyped parameter handed a map value: passed on twice runs the method")
+CATCH
+    Raised("untyped parameter handed a map value: passed on twice runs the method", ERRMSG$)
+ENDTRY
+TRY
+    SRelay(m{"a"})
+    CheckNum(seenNum, 42, "untyped parameter handed a map value: SUB passes it on and the method runs")
+CATCH
+    Raised("untyped parameter handed a map value: SUB passes it on and the method runs", ERRMSG$)
+ENDTRY
+
+DIM idx AS INTEGER = 1
+DIM key$ = "a"
+
+TRY
+    CheckNum(D(arr[idx]), 26, "a cell read through a variable index runs the method in a parameter")
+CATCH
+    Raised("a cell read through a variable index runs the method in a parameter", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(D(arr[idx - 1]), 22, "a cell read through an expression index runs the method in a parameter")
+CATCH
+    Raised("a cell read through an expression index runs the method in a parameter", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(D(m{key$}), 42, "a map value read through a variable key runs the method in a parameter")
+CATCH
+    Raised("a map value read through a variable key runs the method in a parameter", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(D(zero), 0, "an instance with a zero field answers 0 through a parameter")
+CATCH
+    Raised("an instance with a zero field answers 0 through a parameter", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(DLabel$(zero), "item ", "an instance with an empty text field answers its label through a parameter")
+CATCH
+    Raised("an instance with an empty text field answers its label through a parameter", ERRMSG$)
+ENDTRY
+
+' ---- several TYPEs that declare the same method names ----
+TRY
+    CheckNum(D(one), 10, "D(one) gives 10")
+CATCH
+    Raised("D(one) gives 10", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(D(crate), 7, "D(box) gives Box's 7")
+CATCH
+    Raised("D(box) gives Box's 7", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(D(one), 10, "D(one) gives 10 again after a Box went through the same parameter")
+CATCH
+    Raised("D(one) gives 10 again after a Box went through the same parameter", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(DLabel$(crate), "box cube", "a Box in a parameter runs Box's Label")
+CATCH
+    Raised("a Box in a parameter runs Box's Label", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DPlus(crate, 2, 3), 4023, "a Box in a parameter runs Box's Plus")
+CATCH
+    Raised("a Box in a parameter runs Box's Plus", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(DWrap$(crate, "<", ">"), ">cube<", "a Box in a parameter runs Box's Wrap")
+CATCH
+    Raised("a Box in a parameter runs Box's Wrap", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(D(m{"b"}), 7, "a Box from a map value runs Box's Twice")
+CATCH
+    Raised("a Box from a map value runs Box's Twice", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(Relay(crate), 7, "a Box passed on to another untyped parameter runs Box's Twice")
+CATCH
+    Raised("a Box passed on to another untyped parameter runs Box's Twice", ERRMSG$)
+ENDTRY
+TRY
+    STwice(crate)
+    CheckNum(seenNum, 7, "a Box in a SUB parameter runs Box's Twice")
+CATCH
+    Raised("a Box in a SUB parameter runs Box's Twice", ERRMSG$)
+ENDTRY
+
+' ---- the result is usable ----
+TRY
+    StartCapture()
+    PRINT D(one) + 1
+    CheckPrinted("11", "PRINT D(one) + 1 prints 11")
+CATCH
+    Raised("PRINT D(one) + 1 prints 11", ERRMSG$)
+ENDTRY
+TRY
+    StartCapture()
+    PRINT D(crate) + 1
+    CheckPrinted("8", "PRINT D(crate) + 1 prints 8")
+CATCH
+    Raised("PRINT D(crate) + 1 prints 8", ERRMSG$)
+ENDTRY
+TRY
+    StartCapture()
+    PRINT DLabel$(one) + "!"
+    CheckPrinted("item one!", "a text answer can be joined to a text")
+CATCH
+    Raised("a text answer can be joined to a text", ERRMSG$)
+ENDTRY
+TRY
+    StartCapture()
+    PRINT D(arr[0]) * D(crate)
+    CheckPrinted("154", "two answers can be multiplied")
+CATCH
+    Raised("two answers can be multiplied", ERRMSG$)
+ENDTRY
+
+' ---- arguments in several forms ----
+DIM argA AS LONG = 2
+DIM argB AS LONG = 3
+DIM args[2] AS LONG
+args[0] = 2
+args[1] = 3
+DIM argMap AS MAP = {"a": 2, "b": 3}
+
+TRY
+    CheckNum(DPlus(one, 2, 3), 28, "q.Plus takes literals handed through untyped parameters")
+CATCH
+    Raised("q.Plus takes literals handed through untyped parameters", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DPlus(one, argA, argB), 28, "q.Plus takes variables handed through untyped parameters")
+CATCH
+    Raised("q.Plus takes variables handed through untyped parameters", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DPlus(one, argA * 1, argB + 0), 28, "q.Plus takes expressions handed through untyped parameters")
+CATCH
+    Raised("q.Plus takes expressions handed through untyped parameters", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DPlus(one, Three() - 1, Three()), 28, "q.Plus takes function calls handed through untyped parameters")
+CATCH
+    Raised("q.Plus takes function calls handed through untyped parameters", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DPlus(one, args[0], args[1]), 28, "q.Plus takes array cells handed through untyped parameters")
+CATCH
+    Raised("q.Plus takes array cells handed through untyped parameters", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DPlus(one, argMap{"a"}, argMap{"b"}), 28, "q.Plus takes map fields handed through untyped parameters")
+CATCH
+    Raised("q.Plus takes map fields handed through untyped parameters", ERRMSG$)
+ENDTRY
+
+FUNC PlusInside(q, form AS INTEGER)
+    DIM a AS LONG = 2
+    DIM b AS LONG = 3
+    DIM cells[2] AS LONG
+    cells[0] = 2
+    cells[1] = 3
+    DIM fields AS MAP = {"a": 2, "b": 3}
+    DIM answer AS LONG = 0
+    SWITCH form
+        CASE 0
+            answer = q.Plus(2, 3)
+        CASE 1
+            answer = q.Plus(a, b)
+        CASE 2
+            answer = q.Plus(a * 1, b + 0)
+        CASE 3
+            answer = q.Plus(Three() - 1, Three())
+        CASE 4
+            answer = q.Plus(cells[0], cells[1])
+        CASE 5
+            answer = q.Plus(fields{"a"}, fields{"b"})
+    ENDSWITCH
+    RETURN answer
+ENDFUNC
+
+TRY
+    CheckNum(PlusInside(one, 0), 28, "q.Plus written in the body takes literals")
+CATCH
+    Raised("q.Plus written in the body takes literals", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(PlusInside(crate, 0), 4023, "q.Plus on a Box written in the body takes literals")
+CATCH
+    Raised("q.Plus on a Box written in the body takes literals", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(PlusInside(one, 1), 28, "q.Plus written in the body takes variables")
+CATCH
+    Raised("q.Plus written in the body takes variables", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(PlusInside(crate, 1), 4023, "q.Plus on a Box written in the body takes variables")
+CATCH
+    Raised("q.Plus on a Box written in the body takes variables", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(PlusInside(one, 2), 28, "q.Plus written in the body takes expressions")
+CATCH
+    Raised("q.Plus written in the body takes expressions", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(PlusInside(crate, 2), 4023, "q.Plus on a Box written in the body takes expressions")
+CATCH
+    Raised("q.Plus on a Box written in the body takes expressions", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(PlusInside(one, 3), 28, "q.Plus written in the body takes function calls")
+CATCH
+    Raised("q.Plus written in the body takes function calls", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(PlusInside(crate, 3), 4023, "q.Plus on a Box written in the body takes function calls")
+CATCH
+    Raised("q.Plus on a Box written in the body takes function calls", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(PlusInside(one, 4), 28, "q.Plus written in the body takes array cells")
+CATCH
+    Raised("q.Plus written in the body takes array cells", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(PlusInside(crate, 4), 4023, "q.Plus on a Box written in the body takes array cells")
+CATCH
+    Raised("q.Plus on a Box written in the body takes array cells", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(PlusInside(one, 5), 28, "q.Plus written in the body takes map fields")
+CATCH
+    Raised("q.Plus written in the body takes map fields", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(PlusInside(crate, 5), 4023, "q.Plus on a Box written in the body takes map fields")
+CATCH
+    Raised("q.Plus on a Box written in the body takes map fields", ERRMSG$)
+ENDTRY
+
+FUNC WrapInside$(q)
+    DIM heads[1] AS STRING
+    heads[0] = "<"
+    DIM fields AS MAP = {"tail": ">"}
+    RETURN q.Wrap(heads[0], fields{"tail"})
+ENDFUNC
+
+TRY
+    CheckText(WrapInside$(one), "<one>", "q.Wrap takes a text array cell and a text map field")
+CATCH
+    Raised("q.Wrap takes a text array cell and a text map field", ERRMSG$)
+ENDTRY
+
+' ---- called from inside a FUNC ----
+FUNC FromFunc(which AS INTEGER)
+    DIM own AS Item
+    own.big = 41
+    DIM cells[1] AS Item
+    cells[0].big = 43
+    DIM held AS MAP = {}
+    held{"k"} = own
+    DIM answer AS LONG = 0
+    SWITCH which
+        CASE 0
+            answer = D(own)
+        CASE 1
+            answer = D(cells[0])
+        CASE 2
+            answer = D(held{"k"})
+        CASE 3
+            answer = D(Make())
+    ENDSWITCH
+    RETURN answer
+ENDFUNC
+
+TRY
+    CheckNum(FromFunc(0), 82, "inside a FUNC, an untyped parameter handed a local typed variable runs the method")
+CATCH
+    Raised("inside a FUNC, an untyped parameter handed a local typed variable runs the method", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(FromFunc(1), 86, "inside a FUNC, an untyped parameter handed a local array cell runs the method")
+CATCH
+    Raised("inside a FUNC, an untyped parameter handed a local array cell runs the method", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(FromFunc(2), 82, "inside a FUNC, an untyped parameter handed a local map value runs the method")
+CATCH
+    Raised("inside a FUNC, an untyped parameter handed a local map value runs the method", ERRMSG$)
+ENDTRY
+
+' ---- DIM z = q in a SUB ----
+SUB LocalPlain(q, twice AS LONG, label$, plus AS LONG, who AS STRING)
+    DIM z = q
+    TRY
+        CheckNum(z.Twice(), twice, "DIM z = q, " + who + ": z.Twice() runs")
+    CATCH
+        Raised("DIM z = q, " + who + ": z.Twice() runs", ERRMSG$)
+    ENDTRY
+    TRY
+        CheckText(z.Label(), label$, "DIM z = q, " + who + ": z.Label() runs")
+    CATCH
+        Raised("DIM z = q, " + who + ": z.Label() runs", ERRMSG$)
+    ENDTRY
+    TRY
+        CheckNum(z.Plus(2, 3), plus, "DIM z = q, " + who + ": z.Plus with 2 arguments runs")
+    CATCH
+        Raised("DIM z = q, " + who + ": z.Plus with 2 arguments runs", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB LocalPlainGrow(q)
+    DIM z = q
+    z.Grow(2)
+    z.Grow 3
+ENDSUB
+
+FUNC LocalPlainMissing$(q)
+    DIM z = q
+    DIM message AS STRING = "no error was raised"
+    TRY
+        z.Nope()
+    CATCH
+        message = ERRMSG$
+    ENDTRY
+    RETURN message
+ENDFUNC
+
+TRY
+    LocalPlain(one, 10, "item one", 28, "a typed variable")
+CATCH
+    Raised("DIM z = q, a typed variable: the SUB runs through", ERRMSG$)
+ENDTRY
+TRY
+    LocalPlain(crate, 7, "box cube", 4023, "a Box")
+CATCH
+    Raised("DIM z = q, a Box: the SUB runs through", ERRMSG$)
+ENDTRY
+TRY
+    LocalPlain(arr[0], 22, "item first", 34, "an array cell")
+CATCH
+    Raised("DIM z = q, an array cell: the SUB runs through", ERRMSG$)
+ENDTRY
+TRY
+    LocalPlain(m{"a"}, 42, "item mapped", 44, "a map value")
+CATCH
+    Raised("DIM z = q, a map value: the SUB runs through", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(LocalPlainMissing$(one), "Undefined function: ITEM.NOPE", "DIM z = q: a method Item lacks raises Undefined function: ITEM.NOPE")
+CATCH
+    Raised("DIM z = q: a method Item lacks raises Undefined function: ITEM.NOPE", ERRMSG$)
+ENDTRY
+
+' ---- DIM z AS DYNAMIC = q in a SUB ----
+SUB LocalDynamic(q, twice AS LONG, label$, plus AS LONG, who AS STRING)
+    DIM z AS DYNAMIC = q
+    TRY
+        CheckNum(z.Twice(), twice, "DIM z AS DYNAMIC = q, " + who + ": z.Twice() runs")
+    CATCH
+        Raised("DIM z AS DYNAMIC = q, " + who + ": z.Twice() runs", ERRMSG$)
+    ENDTRY
+    TRY
+        CheckText(z.Label(), label$, "DIM z AS DYNAMIC = q, " + who + ": z.Label() runs")
+    CATCH
+        Raised("DIM z AS DYNAMIC = q, " + who + ": z.Label() runs", ERRMSG$)
+    ENDTRY
+    TRY
+        CheckNum(z.Plus(2, 3), plus, "DIM z AS DYNAMIC = q, " + who + ": z.Plus with 2 arguments runs")
+    CATCH
+        Raised("DIM z AS DYNAMIC = q, " + who + ": z.Plus with 2 arguments runs", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB LocalDynamicGrow(q)
+    DIM z AS DYNAMIC = q
+    z.Grow(2)
+    z.Grow 3
+ENDSUB
+
+FUNC LocalDynamicMissing$(q)
+    DIM z AS DYNAMIC = q
+    DIM message AS STRING = "no error was raised"
+    TRY
+        z.Nope()
+    CATCH
+        message = ERRMSG$
+    ENDTRY
+    RETURN message
+ENDFUNC
+
+TRY
+    LocalDynamic(one, 10, "item one", 28, "a typed variable")
+CATCH
+    Raised("DIM z AS DYNAMIC = q, a typed variable: the SUB runs through", ERRMSG$)
+ENDTRY
+TRY
+    LocalDynamic(crate, 7, "box cube", 4023, "a Box")
+CATCH
+    Raised("DIM z AS DYNAMIC = q, a Box: the SUB runs through", ERRMSG$)
+ENDTRY
+TRY
+    LocalDynamic(arr[0], 22, "item first", 34, "an array cell")
+CATCH
+    Raised("DIM z AS DYNAMIC = q, an array cell: the SUB runs through", ERRMSG$)
+ENDTRY
+TRY
+    LocalDynamic(m{"a"}, 42, "item mapped", 44, "a map value")
+CATCH
+    Raised("DIM z AS DYNAMIC = q, a map value: the SUB runs through", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(LocalDynamicMissing$(one), "Undefined function: ITEM.NOPE", "DIM z AS DYNAMIC = q: a method Item lacks raises Undefined function: ITEM.NOPE")
+CATCH
+    Raised("DIM z AS DYNAMIC = q: a method Item lacks raises Undefined function: ITEM.NOPE", ERRMSG$)
+ENDTRY
+
+' ---- main-program variables that took a map value or an untyped FUNC's answer ----
+DIM x = m{"a"}
+DIM xb = m{"b"}
+DIM r = Pass(one)
+DIM rb = Pass(crate)
+
+TRY
+    CheckNum(x.Twice(), 42, "DIM x = m{k}: Twice() runs")
+CATCH
+    Raised("DIM x = m{k}: Twice() runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(x.Label(), "item mapped", "DIM x = m{k}: Label() runs")
+CATCH
+    Raised("DIM x = m{k}: Label() runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(x.Plus(2, 3), 44, "DIM x = m{k}: Plus with 2 arguments runs")
+CATCH
+    Raised("DIM x = m{k}: Plus with 2 arguments runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(xb.Twice(), 7, "DIM x = m{k} holding a Box: Twice() runs")
+CATCH
+    Raised("DIM x = m{k} holding a Box: Twice() runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(xb.Label(), "box cube", "DIM x = m{k} holding a Box: Label() runs")
+CATCH
+    Raised("DIM x = m{k} holding a Box: Label() runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(xb.Plus(2, 3), 4023, "DIM x = m{k} holding a Box: Plus with 2 arguments runs")
+CATCH
+    Raised("DIM x = m{k} holding a Box: Plus with 2 arguments runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(r.Twice(), 10, "DIM r = Pass(one): Twice() runs")
+CATCH
+    Raised("DIM r = Pass(one): Twice() runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(r.Label(), "item one", "DIM r = Pass(one): Label() runs")
+CATCH
+    Raised("DIM r = Pass(one): Label() runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(r.Plus(2, 3), 28, "DIM r = Pass(one): Plus with 2 arguments runs")
+CATCH
+    Raised("DIM r = Pass(one): Plus with 2 arguments runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(rb.Twice(), 7, "DIM r = Pass(crate): Twice() runs")
+CATCH
+    Raised("DIM r = Pass(crate): Twice() runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(rb.Label(), "box cube", "DIM r = Pass(crate): Label() runs")
+CATCH
+    Raised("DIM r = Pass(crate): Label() runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(rb.Plus(2, 3), 4023, "DIM r = Pass(crate): Plus with 2 arguments runs")
+CATCH
+    Raised("DIM r = Pass(crate): Plus with 2 arguments runs", ERRMSG$)
+ENDTRY
+
+' ---- a method the TYPE lacks ----
+TRY
+    CheckText(MissingCall$(one), "Undefined function: ITEM.NOPE", "untyped parameter handed a typed variable: a method Item lacks raises Undefined function: ITEM.NOPE")
+CATCH
+    Raised("untyped parameter handed a typed variable: a method Item lacks raises Undefined function: ITEM.NOPE", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(MissingCall$(arr[0]), "Undefined function: ITEM.NOPE", "untyped parameter handed the first array cell: a method Item lacks raises Undefined function: ITEM.NOPE")
+CATCH
+    Raised("untyped parameter handed the first array cell: a method Item lacks raises Undefined function: ITEM.NOPE", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(MissingCall$(arr[1]), "Undefined function: ITEM.NOPE", "untyped parameter handed the last array cell: a method Item lacks raises Undefined function: ITEM.NOPE")
+CATCH
+    Raised("untyped parameter handed the last array cell: a method Item lacks raises Undefined function: ITEM.NOPE", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(MissingCall$(lone[0]), "Undefined function: ITEM.NOPE", "untyped parameter handed the cell of a one-element array: a method Item lacks raises Undefined function: ITEM.NOPE")
+CATCH
+    Raised("untyped parameter handed the cell of a one-element array: a method Item lacks raises Undefined function: ITEM.NOPE", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(MissingCall$(m{"a"}), "Undefined function: ITEM.NOPE", "untyped parameter handed a map value: a method Item lacks raises Undefined function: ITEM.NOPE")
+CATCH
+    Raised("untyped parameter handed a map value: a method Item lacks raises Undefined function: ITEM.NOPE", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(MissingCall$(crate), "Undefined function: BOX.NOPE", "a method Box lacks raises Undefined function: BOX.NOPE")
+CATCH
+    Raised("a method Box lacks raises Undefined function: BOX.NOPE", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(MissingSolo$(crate), "Undefined function: BOX.SOLO", "a method only another TYPE has raises Undefined function: BOX.SOLO")
+CATCH
+    Raised("a method only another TYPE has raises Undefined function: BOX.SOLO", ERRMSG$)
+ENDTRY
+TRY
+    CallNopeInExpression(one)
+    Check(FALSE, "a missing method in an expression reaches the caller's TRY (no error was raised)")
+CATCH
+    CheckText(ERRMSG$, "Undefined function: ITEM.NOPE", "a missing method in an expression reaches the caller's TRY")
+ENDTRY
+TRY
+    x.Nope()
+    Check(FALSE, "a missing method on DIM x = m{k} raises Undefined function: ITEM.NOPE (no error was raised)")
+CATCH
+    CheckText(ERRMSG$, "Undefined function: ITEM.NOPE", "a missing method on DIM x = m{k} raises Undefined function: ITEM.NOPE")
+ENDTRY
+TRY
+    r.Nope()
+    Check(FALSE, "a missing method on DIM r = Pass(one) raises Undefined function: ITEM.NOPE (no error was raised)")
+CATCH
+    CheckText(ERRMSG$, "Undefined function: ITEM.NOPE", "a missing method on DIM r = Pass(one) raises Undefined function: ITEM.NOPE")
+ENDTRY
+
+' ---- SUB methods change THIS, and the caller sees it ----
+TRY
+    one.big = 50
+    GrowParen(one)
+    CheckNum(one.big, 52, "q.Grow(2) on a typed variable is visible to the caller")
+CATCH
+    Raised("q.Grow(2) on a typed variable is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    one.big = 50
+    GrowBare(one)
+    CheckNum(one.big, 53, "q.Grow 3 on a typed variable is visible to the caller")
+CATCH
+    Raised("q.Grow 3 on a typed variable is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    one.big = 50
+    GrowBy(one, 4)
+    CheckNum(one.big, 59, "q.Grow with a variable and an expression on a typed variable is visible to the caller")
+CATCH
+    Raised("q.Grow with a variable and an expression on a typed variable is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    one.big = 50
+    GrowRelay(one)
+    CheckNum(one.big, 55, "q.Grow after passing q on on a typed variable is visible to the caller")
+CATCH
+    Raised("q.Grow after passing q on on a typed variable is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    arr[0].big = 50
+    GrowParen(arr[0])
+    CheckNum(arr[0].big, 52, "q.Grow(2) on the first array cell is visible to the caller")
+CATCH
+    Raised("q.Grow(2) on the first array cell is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    arr[0].big = 50
+    GrowBare(arr[0])
+    CheckNum(arr[0].big, 53, "q.Grow 3 on the first array cell is visible to the caller")
+CATCH
+    Raised("q.Grow 3 on the first array cell is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    arr[0].big = 50
+    GrowBy(arr[0], 4)
+    CheckNum(arr[0].big, 59, "q.Grow with a variable and an expression on the first array cell is visible to the caller")
+CATCH
+    Raised("q.Grow with a variable and an expression on the first array cell is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    arr[0].big = 50
+    GrowRelay(arr[0])
+    CheckNum(arr[0].big, 55, "q.Grow after passing q on on the first array cell is visible to the caller")
+CATCH
+    Raised("q.Grow after passing q on on the first array cell is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    arr[1].big = 50
+    GrowParen(arr[idx])
+    CheckNum(arr[1].big, 52, "q.Grow(2) on the last array cell is visible to the caller")
+CATCH
+    Raised("q.Grow(2) on the last array cell is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    arr[1].big = 50
+    GrowBare(arr[idx])
+    CheckNum(arr[1].big, 53, "q.Grow 3 on the last array cell is visible to the caller")
+CATCH
+    Raised("q.Grow 3 on the last array cell is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    arr[1].big = 50
+    GrowBy(arr[idx], 4)
+    CheckNum(arr[1].big, 59, "q.Grow with a variable and an expression on the last array cell is visible to the caller")
+CATCH
+    Raised("q.Grow with a variable and an expression on the last array cell is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    arr[1].big = 50
+    GrowRelay(arr[idx])
+    CheckNum(arr[1].big, 55, "q.Grow after passing q on on the last array cell is visible to the caller")
+CATCH
+    Raised("q.Grow after passing q on on the last array cell is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    mapped.big = 50
+    GrowParen(m{"a"})
+    CheckNum(mapped.big, 52, "q.Grow(2) on a map value is visible to the caller")
+CATCH
+    Raised("q.Grow(2) on a map value is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    mapped.big = 50
+    GrowBare(m{"a"})
+    CheckNum(mapped.big, 53, "q.Grow 3 on a map value is visible to the caller")
+CATCH
+    Raised("q.Grow 3 on a map value is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    mapped.big = 50
+    GrowBy(m{"a"}, 4)
+    CheckNum(mapped.big, 59, "q.Grow with a variable and an expression on a map value is visible to the caller")
+CATCH
+    Raised("q.Grow with a variable and an expression on a map value is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    mapped.big = 50
+    GrowRelay(m{"a"})
+    CheckNum(mapped.big, 55, "q.Grow after passing q on on a map value is visible to the caller")
+CATCH
+    Raised("q.Grow after passing q on on a map value is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    crate.side = 50
+    GrowParen(crate)
+    CheckNum(crate.side, 250, "q.Grow(2) on a Box is visible to the caller")
+CATCH
+    Raised("q.Grow(2) on a Box is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    crate.side = 50
+    GrowBare(crate)
+    CheckNum(crate.side, 350, "q.Grow 3 on a Box is visible to the caller")
+CATCH
+    Raised("q.Grow 3 on a Box is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    crate.side = 50
+    GrowBy(crate, 4)
+    CheckNum(crate.side, 950, "q.Grow with a variable and an expression on a Box is visible to the caller")
+CATCH
+    Raised("q.Grow with a variable and an expression on a Box is visible to the caller", ERRMSG$)
+ENDTRY
+TRY
+    crate.side = 50
+    GrowRelay(crate)
+    CheckNum(crate.side, 550, "q.Grow after passing q on on a Box is visible to the caller")
+CATCH
+    Raised("q.Grow after passing q on on a Box is visible to the caller", ERRMSG$)
+ENDTRY
+
+one.big = 50
+TRY
+    LocalPlainGrow(one)
+    CheckNum(one.big, 55, "DIM z = q: Grow through z is visible to the caller")
+CATCH
+    Raised("DIM z = q: Grow through z is visible to the caller", ERRMSG$)
+ENDTRY
+one.big = 50
+TRY
+    LocalDynamicGrow(one)
+    CheckNum(one.big, 55, "DIM z AS DYNAMIC = q: Grow through z is visible to the caller")
+CATCH
+    Raised("DIM z AS DYNAMIC = q: Grow through z is visible to the caller", ERRMSG$)
+ENDTRY
+one.big = 50
+TRY
+    CheckNum(GrowInFunc(one), 110, "a FUNC runs q.Grow and then q.Twice() sees the change")
+CATCH
+    Raised("a FUNC runs q.Grow and then q.Twice() sees the change", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(one.big, 55, "Grow run inside a FUNC is visible to the caller")
+CATCH
+    Raised("Grow run inside a FUNC is visible to the caller", ERRMSG$)
+ENDTRY
+mapped.big = 50
+TRY
+    x.Grow(2)
+    x.Grow 3
+    CheckNum(mapped.big, 55, "Grow through DIM x = m{k} changes the instance in the map")
+CATCH
+    Raised("Grow through DIM x = m{k} changes the instance in the map", ERRMSG$)
+ENDTRY
+one.big = 50
+TRY
+    r.Grow(2)
+    r.Grow 3
+    CheckNum(one.big, 55, "Grow through DIM r = Pass(one) is visible on one")
+CATCH
+    Raised("Grow through DIM r = Pass(one) is visible on one", ERRMSG$)
+ENDTRY
+
+' ---- an untyped FUNC's answer handed straight to an untyped parameter ----
+one.big = 5
+TRY
+    CheckNum(D(Pass(one)), 10, "untyped parameter handed an untyped FUNC that returns its parameter: FUNC runs q.Twice()")
+CATCH
+    Raised("untyped parameter handed an untyped FUNC that returns its parameter: FUNC runs q.Twice()", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(DLabel$(Pass(one)), "item one", "untyped parameter handed an untyped FUNC that returns its parameter: FUNC runs q.Label()")
+CATCH
+    Raised("untyped parameter handed an untyped FUNC that returns its parameter: FUNC runs q.Label()", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DPlus(Pass(one), 2, 3), 28, "untyped parameter handed an untyped FUNC that returns its parameter: FUNC runs q.Plus with 2 arguments")
+CATCH
+    Raised("untyped parameter handed an untyped FUNC that returns its parameter: FUNC runs q.Plus with 2 arguments", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(DWrap$(Pass(one), "<", ">"), "<one>", "untyped parameter handed an untyped FUNC that returns its parameter: FUNC runs q.Wrap with 2 texts")
+CATCH
+    Raised("untyped parameter handed an untyped FUNC that returns its parameter: FUNC runs q.Wrap with 2 texts", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DSolo(Pass(one)), 105, "untyped parameter handed an untyped FUNC that returns its parameter: FUNC runs a method only its TYPE has")
+CATCH
+    Raised("untyped parameter handed an untyped FUNC that returns its parameter: FUNC runs a method only its TYPE has", ERRMSG$)
+ENDTRY
+TRY
+    STwice(Pass(one))
+    CheckNum(seenNum, 10, "untyped parameter handed an untyped FUNC that returns its parameter: SUB runs q.Twice()")
+CATCH
+    Raised("untyped parameter handed an untyped FUNC that returns its parameter: SUB runs q.Twice()", ERRMSG$)
+ENDTRY
+TRY
+    SLabel(Pass(one))
+    CheckText(seenText, "item one", "untyped parameter handed an untyped FUNC that returns its parameter: SUB runs q.Label()")
+CATCH
+    Raised("untyped parameter handed an untyped FUNC that returns its parameter: SUB runs q.Label()", ERRMSG$)
+ENDTRY
+TRY
+    SPlus(Pass(one))
+    CheckNum(seenNum, 28, "untyped parameter handed an untyped FUNC that returns its parameter: SUB runs q.Plus with 2 arguments")
+CATCH
+    Raised("untyped parameter handed an untyped FUNC that returns its parameter: SUB runs q.Plus with 2 arguments", ERRMSG$)
+ENDTRY
+TRY
+    SWrap(Pass(one))
+    CheckText(seenText, "<one>", "untyped parameter handed an untyped FUNC that returns its parameter: SUB runs q.Wrap with 2 texts")
+CATCH
+    Raised("untyped parameter handed an untyped FUNC that returns its parameter: SUB runs q.Wrap with 2 texts", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(Relay(Pass(one)), 10, "untyped parameter handed an untyped FUNC that returns its parameter: passed on to another untyped parameter runs the method")
+CATCH
+    Raised("untyped parameter handed an untyped FUNC that returns its parameter: passed on to another untyped parameter runs the method", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(RelayTwiceOver(Pass(one)), 10, "untyped parameter handed an untyped FUNC that returns its parameter: passed on twice runs the method")
+CATCH
+    Raised("untyped parameter handed an untyped FUNC that returns its parameter: passed on twice runs the method", ERRMSG$)
+ENDTRY
+TRY
+    SRelay(Pass(one))
+    CheckNum(seenNum, 10, "untyped parameter handed an untyped FUNC that returns its parameter: SUB passes it on and the method runs")
+CATCH
+    Raised("untyped parameter handed an untyped FUNC that returns its parameter: SUB passes it on and the method runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(D(Pass(crate)), 7, "a Box returned by an untyped FUNC runs Box's Twice")
+CATCH
+    Raised("a Box returned by an untyped FUNC runs Box's Twice", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(MissingCall$(Pass(one)), "Undefined function: ITEM.NOPE", "untyped parameter handed an untyped FUNC that returns its parameter: a method Item lacks raises Undefined function: ITEM.NOPE")
+CATCH
+    Raised("untyped parameter handed an untyped FUNC that returns its parameter: a method Item lacks raises Undefined function: ITEM.NOPE", ERRMSG$)
+ENDTRY
+
+' ---- a FUNC declared AS the TYPE handed to an untyped parameter ----
+TRY
+    CheckNum(D(Make()), 62, "untyped parameter handed a FUNC declared AS the TYPE: FUNC runs q.Twice()")
+CATCH
+    Raised("untyped parameter handed a FUNC declared AS the TYPE: FUNC runs q.Twice()", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(DLabel$(Make()), "item made", "untyped parameter handed a FUNC declared AS the TYPE: FUNC runs q.Label()")
+CATCH
+    Raised("untyped parameter handed a FUNC declared AS the TYPE: FUNC runs q.Label()", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DPlus(Make(), 2, 3), 54, "untyped parameter handed a FUNC declared AS the TYPE: FUNC runs q.Plus with 2 arguments")
+CATCH
+    Raised("untyped parameter handed a FUNC declared AS the TYPE: FUNC runs q.Plus with 2 arguments", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(DWrap$(Make(), "<", ">"), "<made>", "untyped parameter handed a FUNC declared AS the TYPE: FUNC runs q.Wrap with 2 texts")
+CATCH
+    Raised("untyped parameter handed a FUNC declared AS the TYPE: FUNC runs q.Wrap with 2 texts", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(DSolo(Make()), 131, "untyped parameter handed a FUNC declared AS the TYPE: FUNC runs a method only its TYPE has")
+CATCH
+    Raised("untyped parameter handed a FUNC declared AS the TYPE: FUNC runs a method only its TYPE has", ERRMSG$)
+ENDTRY
+TRY
+    STwice(Make())
+    CheckNum(seenNum, 62, "untyped parameter handed a FUNC declared AS the TYPE: SUB runs q.Twice()")
+CATCH
+    Raised("untyped parameter handed a FUNC declared AS the TYPE: SUB runs q.Twice()", ERRMSG$)
+ENDTRY
+TRY
+    SLabel(Make())
+    CheckText(seenText, "item made", "untyped parameter handed a FUNC declared AS the TYPE: SUB runs q.Label()")
+CATCH
+    Raised("untyped parameter handed a FUNC declared AS the TYPE: SUB runs q.Label()", ERRMSG$)
+ENDTRY
+TRY
+    SPlus(Make())
+    CheckNum(seenNum, 54, "untyped parameter handed a FUNC declared AS the TYPE: SUB runs q.Plus with 2 arguments")
+CATCH
+    Raised("untyped parameter handed a FUNC declared AS the TYPE: SUB runs q.Plus with 2 arguments", ERRMSG$)
+ENDTRY
+TRY
+    SWrap(Make())
+    CheckText(seenText, "<made>", "untyped parameter handed a FUNC declared AS the TYPE: SUB runs q.Wrap with 2 texts")
+CATCH
+    Raised("untyped parameter handed a FUNC declared AS the TYPE: SUB runs q.Wrap with 2 texts", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(Relay(Make()), 62, "untyped parameter handed a FUNC declared AS the TYPE: passed on to another untyped parameter runs the method")
+CATCH
+    Raised("untyped parameter handed a FUNC declared AS the TYPE: passed on to another untyped parameter runs the method", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(RelayTwiceOver(Make()), 62, "untyped parameter handed a FUNC declared AS the TYPE: passed on twice runs the method")
+CATCH
+    Raised("untyped parameter handed a FUNC declared AS the TYPE: passed on twice runs the method", ERRMSG$)
+ENDTRY
+TRY
+    SRelay(Make())
+    CheckNum(seenNum, 62, "untyped parameter handed a FUNC declared AS the TYPE: SUB passes it on and the method runs")
+CATCH
+    Raised("untyped parameter handed a FUNC declared AS the TYPE: SUB passes it on and the method runs", ERRMSG$)
+ENDTRY
+TRY
+    CheckNum(FromFunc(3), 62, "inside a FUNC, an untyped parameter handed a FUNC declared AS the TYPE runs the method")
+CATCH
+    Raised("inside a FUNC, an untyped parameter handed a FUNC declared AS the TYPE runs the method", ERRMSG$)
+ENDTRY
+TRY
+    LocalPlain(Make(), 62, "item made", 54, "a FUNC result")
+CATCH
+    Raised("DIM z = q, a FUNC result: the SUB runs through", ERRMSG$)
+ENDTRY
+TRY
+    LocalDynamic(Make(), 62, "item made", 54, "a FUNC result")
+CATCH
+    Raised("DIM z AS DYNAMIC = q, a FUNC result: the SUB runs through", ERRMSG$)
+ENDTRY
+TRY
+    CheckText(MissingCall$(Make()), "Undefined function: ITEM.NOPE", "untyped parameter handed a FUNC declared AS the TYPE: a method Item lacks raises Undefined function: ITEM.NOPE")
+CATCH
+    Raised("untyped parameter handed a FUNC declared AS the TYPE: a method Item lacks raises Undefined function: ITEM.NOPE", ERRMSG$)
+ENDTRY
+
+PRINT "RESULTS: "; passedCount; " passed, "; failedCount; " failed"
+IF failedCount > 0 THEN END 1

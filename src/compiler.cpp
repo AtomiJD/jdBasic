@@ -1705,7 +1705,7 @@ void Compiler::compile_expr(const Expr& expr) {
                 // stands: a local or parameter there, else the global.
                 for (auto& cap : expr.lambda_captures)
                     emit_var_load(cap, expr.line);
-                current_chunk().emit(OpCode::MAKE_ARRAY, expr.line);
+                current_chunk().emit(OpCode::MAKE_CLOSURE, expr.line);
                 current_chunk().emit_u16(static_cast<uint16_t>(1 + expr.lambda_captures.size()), expr.line);
             }
             break;

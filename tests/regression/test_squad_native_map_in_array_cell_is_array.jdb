@@ -1,0 +1,294 @@
+' A map stored into a cell of an array made with DIM name[n] is read back as
+' that map, so MAP functions, AS MAP variables and AS MAP parameters take the
+' cell. Number cells and array cells keep working. Ticket 1205.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC MakeItem(id AS INTEGER) AS MAP
+    DIM item AS MAP
+    item{"id"} = id
+    RETURN item
+ENDFUNC
+
+FUNC IdOf(item AS MAP) AS INTEGER
+    DIM found AS INTEGER = item{"id"}
+    RETURN found
+ENDFUNC
+
+FUNC SizeOf(item AS MAP) AS INTEGER
+    RETURN MAP.SIZE(item)
+ENDFUNC
+
+FUNC HasKey(item AS MAP, wanted$) AS BOOLEAN
+    RETURN MAP.EXISTS(item, wanted$)
+ENDFUNC
+
+FUNC IdKey$()
+    RETURN "id"
+ENDFUNC
+
+FUNC One() AS INTEGER
+    RETURN 1
+ENDFUNC
+
+' ---------- arrays of arrays ----------
+DIM rows[3]
+rows[0] = [1, 2]
+rows[2] = [3, 4]
+Check(TYPEOF(rows[0]) = "ARRAY", "arrays of arrays: an array stored into a cell still reads as an array")
+Check(LEN(rows[0]) = 2, "arrays of arrays: the stored array has its 2 elements")
+DIM shifted AS ARRAY = rows[0] + 10
+Check(shifted[0] = 11 ANDALSO shifted[1] = 12, "arrays of arrays: cell + number is element-wise")
+DIM product AS ARRAY = rows[0] * rows[2]
+Check(product[0] = 3 ANDALSO product[1] = 8, "arrays of arrays: cell * cell is element-wise in the last cell too")
+Check(SUM(rows[2]) = 7, "arrays of arrays: SUM of the last cell is 7")
+
+' ---------- the smallest form: a map literal in a cell ----------
+DIM list[4]
+list[0] = {"a": 1}
+list[3] = 7
+Check(list[3] + 1 = 8, "number cell beside a map literal: list[3] + 1 is 8")
+DIM literalField AS INTEGER = list[0]{"a"}
+Check(literalField = 1, "map literal cell: list[0]{""a""} is 1")
+
+DIM plainMap AS MAP = {"a": 1}
+DIM shownVariable$ = ""
+DIM shownCell$ = ""
+OUTPUT.CAPTURE_BEGIN
+PRINT plainMap
+shownVariable$ = OUTPUT.CAPTURE_END$()
+OUTPUT.CAPTURE_BEGIN
+PRINT list[0]
+shownCell$ = OUTPUT.CAPTURE_END$()
+Check(shownCell$ = shownVariable$, "map literal cell: PRINT list[0] shows the map")
+
+Check(TYPEOF(list[0]) = "OBJECT", "map literal cell: TYPEOF is OBJECT")
+Check(ISMAP(list[0]), "map literal cell: ISMAP is TRUE")
+Check(MAP.SIZE(list[0]) = 1, "map literal cell: MAP.SIZE is 1")
+Check(MAP.EXISTS(list[0], "a"), "map literal cell: MAP.EXISTS finds the key")
+Check(NOT MAP.EXISTS(list[0], "zz"), "map literal cell: MAP.EXISTS is FALSE for an absent key")
+DIM literalKeys AS ARRAY = MAP.KEYS(list[0])
+Check(LEN(literalKeys) = 1, "map literal cell: MAP.KEYS has 1 key")
+Check(literalKeys[0] = "a", "map literal cell: MAP.KEYS answers the key a")
+
+DIM declared AS MAP = list[0]
+Check(MAP.SIZE(declared) = 1, "DIM m AS MAP = list[0]: MAP.SIZE is 1")
+DIM declaredField AS INTEGER = declared{"a"}
+Check(declaredField = 1, "DIM m AS MAP = list[0]: m{""a""} is 1")
+
+DIM assigned AS MAP
+assigned = list[0]
+Check(MAP.EXISTS(assigned, "a"), "m = list[0]: MAP.EXISTS finds the key")
+DIM assignedField AS INTEGER = assigned{"a"}
+Check(assignedField = 1, "m = list[0]: m{""a""} is 1")
+
+Check(SizeOf(list[0]) = 1, "list[0] passed to a parameter AS MAP: size is 1")
+Check(HasKey(list[0], "a"), "list[0] passed to a parameter AS MAP: key is found")
+
+' ---------- empty map, one-element array, last cell ----------
+DIM oneCell[1]
+oneCell[0] = {}
+Check(ISMAP(oneCell[0]), "empty map in a one-element array: ISMAP is TRUE")
+Check(MAP.SIZE(oneCell[0]) = 0, "empty map cell: MAP.SIZE is 0")
+Check(NOT MAP.EXISTS(oneCell[0], "id"), "empty map cell: no key exists")
+DIM noKeys AS ARRAY = MAP.KEYS(oneCell[0])
+Check(LEN(noKeys) = 0, "empty map cell: MAP.KEYS is empty")
+DIM emptyRead AS MAP = oneCell[0]
+Check(MAP.SIZE(emptyRead) = 0, "empty map cell into AS MAP: size is 0")
+
+' ---------- every form of the written value ----------
+DIM items[9]
+DIM seven AS INTEGER = 7
+
+items[0] = {"id": 2}
+items[1] = MakeItem(3)
+DIM fromFunc AS MAP = MakeItem(4)
+items[2] = fromFunc
+DIM laterFunc AS MAP
+laterFunc = MakeItem(5)
+items[3] = laterFunc
+DIM fromLiteral AS MAP = {"id": 6}
+items[4] = fromLiteral
+DIM byKey AS MAP
+byKey{"id"} = seven
+items[5] = byKey
+items[6] = {"id": seven + 1}
+items[7] = MakeItem(seven + 2)
+items[8] = {"id": 10, "name": "last"}
+
+Check(IdOf(items[0]) = 2, "written map literal: the cell answers id 2")
+Check(IdOf(items[1]) = 3, "written FUNC result: the cell answers id 3")
+Check(IdOf(items[2]) = 4, "written variable from a FUNC: the cell answers id 4")
+Check(IdOf(items[3]) = 5, "written variable assigned from a FUNC after a bare DIM: id 5")
+Check(IdOf(items[4]) = 6, "written variable from a literal: id 6")
+Check(IdOf(items[5]) = 7, "written variable filled by key beside other forms: id 7")
+Check(IdOf(items[6]) = 8, "written literal with a computed value: id 8")
+Check(IdOf(items[7]) = 9, "written FUNC result with a computed argument: id 9")
+Check(IdOf(items[8]) = 10, "written literal in the last cell: id 10")
+
+DIM pos AS INTEGER = 0
+FOR pos = 0 TO 7
+    Check(ISMAP(items[pos]), "computed index: cell " + STR$(pos) + " is a map")
+    Check(MAP.SIZE(items[pos]) = 1, "computed index: MAP.SIZE of cell " + STR$(pos) + " is 1")
+    Check(MAP.EXISTS(items[pos], "id"), "computed index: id exists in cell " + STR$(pos))
+    DIM loopKeys AS ARRAY = MAP.KEYS(items[pos])
+    Check(LEN(loopKeys) = 1 ANDALSO loopKeys[0] = "id", "computed index: MAP.KEYS of cell " + STR$(pos) + " is id")
+    DIM loopMap AS MAP = items[pos]
+    DIM loopId AS INTEGER = loopMap{"id"}
+    Check(loopId = pos + 2, "computed index: DIM m AS MAP = list[i] reads id of cell " + STR$(pos))
+NEXT pos
+
+Check(MAP.SIZE(items[seven + 1]) = 2, "expression index: the last cell has 2 keys")
+DIM lastKeys AS ARRAY = SORT(MAP.KEYS(items[4 * 2]))
+Check(LEN(lastKeys) = 2 ANDALSO lastKeys[0] = "id" ANDALSO lastKeys[1] = "name", "last cell: MAP.KEYS has id and name")
+DIM lastName$ = items[8]{"name"}
+Check(lastName$ = "last", "last cell: list[8]{""name""} is last")
+DIM lastId AS INTEGER = items[8]{"id"}
+Check(lastId = 10, "last cell: list[8]{""id""} is 10")
+
+DIM reused AS MAP
+reused = items[One()]
+Check(IdOf(reused) = 3, "m = list[i] with the index from a FUNC: id 3")
+reused = items[seven]
+Check(IdOf(reused) = 9, "m = list[i] again with a variable index: id 9")
+
+' ---------- the key in every form ----------
+DIM keyName$ = "id"
+DIM keyCells AS ARRAY = ["id"]
+DIM keyBox AS MAP = {"k": "id"}
+Check(MAP.EXISTS(items[1], keyName$), "MAP.EXISTS with a variable key")
+Check(MAP.EXISTS(items[1], "i" + "d"), "MAP.EXISTS with an expression key")
+Check(MAP.EXISTS(items[1], IdKey$()), "MAP.EXISTS with a FUNC result key")
+Check(MAP.EXISTS(items[1], keyCells[0]), "MAP.EXISTS with a key from an array cell")
+Check(MAP.EXISTS(items[1], keyBox{"k"}), "MAP.EXISTS with a key from a map field")
+Check(NOT MAP.EXISTS(items[1], keyName$ + "x"), "MAP.EXISTS is FALSE for an absent computed key")
+
+' ---------- the written map comes from a cell or a map field ----------
+DIM copies[3]
+copies[0] = items[1]
+DIM holder AS MAP
+holder{"item"} = MakeItem(11)
+copies[1] = holder{"item"}
+DIM plainCells AS ARRAY = [MakeItem(12)]
+copies[2] = plainCells[0]
+Check(MAP.SIZE(copies[0]) = 1 ANDALSO IdOf(copies[0]) = 3, "written map from another cell: id 3")
+Check(MAP.SIZE(copies[1]) = 1 ANDALSO IdOf(copies[1]) = 11, "written map from a map field: id 11")
+Check(MAP.SIZE(copies[2]) = 1 ANDALSO IdOf(copies[2]) = 12, "written map from a cell of an array literal: id 12")
+
+' ---------- maps, numbers, text and arrays in one array ----------
+DIM mixed[5]
+mixed[0] = {"id": 21}
+mixed[1] = [5, 6]
+mixed[2] = "word"
+mixed[3] = 7
+mixed[4] = MakeItem(22)
+Check(mixed[3] + 1 = 8, "mixed array: the number cell + 1 is 8")
+Check(TYPEOF(mixed[1]) = "ARRAY", "mixed array: the array cell reads as an array")
+DIM doubled AS ARRAY = mixed[1] * 2
+Check(doubled[0] = 10 ANDALSO doubled[1] = 12, "mixed array: arithmetic on the array cell is element-wise")
+DIM word$ = mixed[2]
+Check(word$ = "word", "mixed array: the text cell is still the text")
+Check(MAP.SIZE(mixed[0]) = 1 ANDALSO IdOf(mixed[0]) = 21, "mixed array: the first cell is the map")
+Check(MAP.SIZE(mixed[4]) = 1 ANDALSO IdOf(mixed[4]) = 22, "mixed array: the last cell is the map")
+
+' ---------- DIM name[n] AS MAP ----------
+DIM typed[2] AS MAP
+typed[0] = {"id": 31}
+typed[1] = MakeItem(32)
+Check(ISMAP(typed[0]), "DIM list[n] AS MAP: the cell is a map")
+Check(MAP.SIZE(typed[0]) = 1, "DIM list[n] AS MAP: MAP.SIZE is 1")
+Check(MAP.EXISTS(typed[1], "id"), "DIM list[n] AS MAP: MAP.EXISTS in the last cell")
+DIM typedRead AS MAP = typed[1]
+Check(IdOf(typedRead) = 32, "DIM list[n] AS MAP: DIM m AS MAP = list[1] reads id 32")
+
+' ---------- array local to a SUB ----------
+SUB LocalInSub()
+    DIM near[4]
+    DIM v AS MAP = MakeItem(41)
+    DIM w AS MAP
+    w{"id"} = 42
+    near[0] = v
+    near[1] = w
+    near[2] = {"id": 43}
+    near[3] = 7
+    Check(near[3] + 1 = 8, "local in a SUB: the number cell + 1 is 8")
+    Check(ISMAP(near[0]), "local in a SUB: the cell is a map")
+    Check(MAP.SIZE(near[0]) = 1, "local in a SUB: MAP.SIZE is 1")
+    Check(MAP.EXISTS(near[1], "id"), "local in a SUB: MAP.EXISTS finds the key")
+    Check(NOT MAP.EXISTS(near[1], "no"), "local in a SUB: absent key is FALSE")
+    DIM nearKeys AS ARRAY = MAP.KEYS(near[2])
+    Check(LEN(nearKeys) = 1 ANDALSO nearKeys[0] = "id", "local in a SUB: MAP.KEYS is id")
+    DIM got AS MAP = near[0]
+    Check(IdOf(got) = 41, "local in a SUB: DIM m AS MAP = list[0] reads id 41")
+    got = near[1]
+    Check(IdOf(got) = 42, "local in a SUB: m = list[1] reads id 42")
+    Check(IdOf(near[2]) = 43, "local in a SUB: the cell passed AS MAP reads id 43")
+ENDSUB
+LocalInSub()
+
+' ---------- array local to a FUNC ----------
+FUNC LocalInFunc() AS INTEGER
+    DIM near[3]
+    DIM v AS MAP
+    v = MakeItem(100)
+    near[0] = v
+    near[1] = MakeItem(20)
+    near[2] = {"id": 3}
+    DIM total AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 2
+        DIM got AS MAP = near[k]
+        total = total + MAP.SIZE(near[k]) * 1000 + IdOf(got)
+    NEXT k
+    IF NOT MAP.EXISTS(near[2], "id") THEN total = -1
+    RETURN total
+ENDFUNC
+Check(LocalInFunc() = 3123, "local in a FUNC: every cell is its map")
+
+' ---------- main-program array written in one SUB, read elsewhere ----------
+DIM shared_cells[4]
+
+SUB FillShared()
+    DIM v AS MAP = {"id": 52}
+    shared_cells[0] = {"id": 51}
+    shared_cells[1] = v
+    shared_cells[2] = MakeItem(53)
+    shared_cells[3] = 7
+ENDSUB
+
+SUB ReadShared()
+    Check(shared_cells[3] + 1 = 8, "shared array read in a SUB: the number cell + 1 is 8")
+    Check(MAP.SIZE(shared_cells[0]) = 1, "shared array read in a SUB: MAP.SIZE is 1")
+    Check(MAP.EXISTS(shared_cells[1], "id"), "shared array read in a SUB: MAP.EXISTS finds the key")
+    DIM sharedKeys AS ARRAY = MAP.KEYS(shared_cells[2])
+    Check(LEN(sharedKeys) = 1 ANDALSO sharedKeys[0] = "id", "shared array read in a SUB: MAP.KEYS is id")
+    DIM got AS MAP = shared_cells[1]
+    Check(IdOf(got) = 52, "shared array read in a SUB: DIM m AS MAP reads id 52")
+    got = shared_cells[2]
+    Check(IdOf(got) = 53, "shared array read in a SUB: m = list[2] reads id 53")
+    Check(IdOf(shared_cells[0]) = 51, "shared array read in a SUB: the cell passed AS MAP reads id 51")
+ENDSUB
+
+FillShared()
+ReadShared()
+Check(shared_cells[3] + 1 = 8, "shared array read in main: the number cell + 1 is 8")
+Check(ISMAP(shared_cells[0]), "shared array read in main: the cell is a map")
+Check(MAP.SIZE(shared_cells[1]) = 1, "shared array read in main: MAP.SIZE is 1")
+Check(MAP.EXISTS(shared_cells[2], "id"), "shared array read in main: MAP.EXISTS finds the key")
+DIM mainRead AS MAP = shared_cells[0]
+Check(IdOf(mainRead) = 51, "shared array read in main: DIM m AS MAP reads id 51")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

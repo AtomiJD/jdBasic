@@ -32,6 +32,8 @@ public:
     // The number of arguments each of those builtins requires, as the VM
     // registers it; a call with fewer raises the VM's run-time error.
     std::unordered_map<std::string, int> known_native_min;
+    // Modules the program imports, directly or through another module.
+    std::unordered_set<std::string> imported_modules;
 
 #ifdef KERNEL
     // Freestanding target: emit an ELF object for a bare-metal loader instead
@@ -146,6 +148,8 @@ public:
     // Set while a SELECT stands for `array |> fn`: fn goes to every value
     // that is not an array, the nesting kept.
     const Expr* m_pipe_select = nullptr;
+    const Expr* m_freed_lambda = nullptr;
+    std::unordered_set<LLVMValueRef> global_closures;
     // The INDEX expression whose escaping answer codegen_expr is pinning.
     const Expr* m_index_pinning = nullptr;
 
@@ -343,6 +347,8 @@ private:
     // Vars one cell of which is written with a value that may not be a text
     // (`a[2] = 5`). A string array among them reads per cell.
     std::unordered_set<std::string> number_cell_vars;
+    // `DIM x AS DYNAMIC` globals that were given a tag slot up front.
+    std::unordered_set<std::string> tagged_dynamic_dims;
     bool text_cells_only(const std::string& name) const {
         return string_array_vars.count(name) > 0 && number_cell_vars.count(name) == 0;
     }
@@ -378,6 +384,14 @@ private:
     std::unordered_set<std::string> pushed_arrays;
     std::unordered_map<std::string, std::unordered_set<std::string>> local_array_array_by_fn;
     std::unordered_map<std::string, std::unordered_set<std::string>> local_field_array_by_fn;
+    // Arrays one cell of which is written with a map, by the FUNC/SUB that
+    // owns them ("" for globals). Locals and parameters join
+    // mixed_array_vars for that body only.
+    std::unordered_map<std::string, std::unordered_set<std::string>> local_map_cell_by_fn;
+    // Every such name, local or global, for the return tag.
+    std::unordered_set<std::string> map_cell_names;
+    // FUNCs declared AS a user type: what they answer is no map.
+    std::unordered_set<std::string> udt_returning_funcs;
 
     // Maps a top-level-DIM'd global name to the source file it came from.
     // Used by codegen_let_or_assign to decide whether an implicit assignment
@@ -548,6 +562,8 @@ private:
     // Those of them declared without a user type: a global object of the
     // same name does not describe them.
     std::unordered_set<std::string> current_untyped_params;
+    // Parameters declared AS DATE; they arrive as the date's text.
+    std::unordered_set<std::string> current_date_params;
     // Locals of that function declared AS a user type.
     std::unordered_set<std::string> current_udt_locals;
     // The same for top-level variables, over the whole program: a SUB body
@@ -602,6 +618,7 @@ private:
     // AS holds its value as bits and a run-time tag, whatever is assigned.
     bool variant_mode = std::getenv("JDB_VARIANT") != nullptr;
     int rc_escape = 0;
+    bool bind_literal_funcrefs(const Expr& lit, std::vector<TypedValue>& elems);
     static bool rc_tag(int t) {
         return t == JD_TAG_ARR || t == JD_TAG_NATIVE_MAP || t == JD_TAG_RUNTIME;
     }
@@ -690,6 +707,7 @@ private:
     bool param_escapes_at(const std::string& fn, size_t i) const;
 
     std::string dim_funcref_name(const TypedValue& tv);
+    bool is_text_concat(const Expr& e) const;
     static const Expr* stored_lambda_src(const Expr* e);
     bool hof_fn_answers_str(const Expr& fn_arg) const;
     void record_stored_lambda(VarInfo& vi, const Expr* e, const TypedValue& rhs);
@@ -715,6 +733,8 @@ private:
     // reads/writes route through the regular alloca-based load/store path.
     void codegen_static_dim(const Stmt& stmt);
     void codegen_index_assign(const Stmt& stmt);
+    void codegen_chain_set(const Stmt& stmt, const VarInfo& vi,
+                           const std::vector<TypedValue>& keys);
     void codegen_print(const Stmt& stmt);
     void runtime_type_loop_vars(const Stmt& loop);
     // Names DIMmed with a type (AS INTEGER, AS DOUBLE...): a loop never
@@ -723,6 +743,8 @@ private:
     // Top-level names DIMmed AS a number, known before any FUNC or SUB that
     // writes them is compiled.
     std::unordered_set<std::string> declared_number_globals;
+    // Globals DIMmed AS DATE.
+    std::unordered_set<std::string> declared_date_globals;
     // Number globals an assignment adds tagged cells to (`t = t + m{k}`):
     // their DIM keeps them runtime-typed instead of narrowing to the
     // initializer's kind.
@@ -763,7 +785,10 @@ private:
     void register_udt_fields(const Stmt& type_decl);
     const UDTField* udt_field(const std::string& type_name, const std::string& field_name);
     // A member declared as a whole number, read from its double slot.
-    TypedValue udt_int_read(LLVMValueRef slot_f64);
+    TypedValue udt_int_read(LLVMValueRef obj, LLVMValueRef field);
+    void udt_set_number(LLVMValueRef obj, LLVMValueRef field, const TypedValue& val,
+                        const UDTField* fld);
+    LLVMValueRef runtime_to_int(const TypedValue& tv);
     // Static user type of an expression, empty when unknown.
     std::string expr_udt_type(const Expr& e);
     // Static user type named by a dotted path: root variable, then fields.
@@ -778,17 +803,27 @@ private:
     // Whether the owner of a member read takes the hint of what the member
     // is wanted as: anything but an element read, and a cell of an array.
     bool owner_keeps_hint(const Expr& owner);
-    // "TYPE=k;..." for every TYPE that declares a member of this name.
-    std::string udt_kind_table(const std::string& field);
+    // "TYPE=k;..." for every TYPE that declares a member of this name; with
+    // ints a whole-number member is i instead of n.
+    std::string udt_kind_table(const std::string& field, bool ints = false);
     // Runs vm() when a runtime-tagged value holds a VM or COM object and
-    // native() otherwise; joins their runtime-tagged answers.
+    // native() otherwise; joins their runtime-tagged answers. to_vm, when
+    // given, is the condition for vm() instead of the tag.
     TypedValue runtime_owner_split(const TypedValue& obj,
                                    const std::function<TypedValue()>& vm,
-                                   const std::function<TypedValue()>& native);
+                                   const std::function<TypedValue()>& native,
+                                   LLVMValueRef to_vm = nullptr);
     // A method called on a runtime-tagged value, dispatched on the type of
     // the instance it holds; args are evaluated already.
     TypedValue udt_call_runtime(const TypedValue& obj, const std::string& method,
                                 const std::vector<TypedValue>& args);
+    // Whether a method call on an instance picks the method by the instance's
+    // TYPE: there are several TYPEs and one declares it with nargs parameters.
+    bool udt_method_by_instance(const std::string& method, size_t nargs);
+    // Evaluates args and calls the method of the TYPE of the instance at
+    // this_ptr.
+    TypedValue udt_call_instance(LLVMValueRef this_ptr, const std::string& method,
+                                 const std::vector<ExprPtr>& args);
     // A runtime-tagged value in the shape an untyped (f64) parameter takes.
     LLVMValueRef runtime_to_untyped_param(TypedValue tv);
     // A run-time typed argument for a pointer parameter; fresh_arr and
@@ -873,7 +908,15 @@ private:
     // Any value as (i64 bits, i32 tag), the pair a runtime-tagged slot holds.
     void to_bits_tag(const TypedValue& tv, LLVMValueRef& bits, LLVMValueRef& tag);
     bool member_chain(const std::string& dotted, std::vector<std::string>& parts);
+    // Every dotted name a declaration in the program introduces.
+    std::unordered_set<std::string> declared_dotted;
+    void collect_declared_dotted(const std::vector<StmtPtr>& stmts);
+    bool is_unknown_module_name(const std::string& dotted);
     TypedValue member_get(const TypedValue& obj, const std::string& name);
+    // The condition for the bridge leg of a dotted name on a runtime-tagged
+    // variable: true unless it holds an instance whose TYPE declares the
+    // member. Null when the value cannot be one.
+    LLVMValueRef not_instance_member(const TypedValue& obj, const std::string& name);
     TypedValue member_walk(const std::vector<std::string>& parts, size_t upto, int line);
     TypedValue member_call(const std::vector<std::string>& parts, const Expr& call);
     TypedValue member_call_on(const TypedValue& obj, const std::string& method,
@@ -886,8 +929,12 @@ private:
     // A runtime-tagged value rendered the way PRINT would show it.
     LLVMValueRef runtime_to_text(LLVMValueRef bits, LLVMValueRef rtag);
     RuntimeFunc* get_runtime_func(const std::string& name);
+    LLVMValueRef text_into_date(LLVMValueRef text);
+    LLVMValueRef runtime_into_date(TypedValue tv);
     // Coerce a TypedValue to the expected LLVM type (prevents type mismatches)
     LLVMValueRef coerce_to(TypedValue tv, LLVMTypeRef target);
+    LLVMValueRef codegen_array_size(const Expr& e);
+    LLVMValueRef codegen_filled(const Expr& shape, double fill, const std::string& name);
     // The text STR$ gives a number, truth value or date, as a fresh owned
     // string; with cell also a run-time-typed cell read, whose text is
     // copied. Any other value is answered unchanged.

@@ -136,7 +136,7 @@ jdBasic supports a variety of data types. While variables are variants and can h
 * **Number**: 64-bit double-precision floating-point numbers.
 * **String**: Text of variable length. String variable names traditionally end with a `$` suffix (e.g., `A$`).
 * **DateTime**: A type for storing date and time values, created with `NOW()` or `CVDATE()`.
-* **Array**: A multi-dimensional array of other Basic values. An array not declared `AS STRING` takes a value of any kind in any cell: after `DIM a = ["p", "q", "r"] : a[2] = 5` (or `a = APPEND(a, 5)`), `a[2]` reads as the number 5 and `a[0]` still as the text `p`. This holds interpreted and compiled, also when the store happens in a `SUB` the array was handed to, in a `FUNC` that returns the array, and in an array that `SORT`, `REVERSE`, `TAKE` and the like make from it.
+* **Array**: A multi-dimensional array of other Basic values. An array not declared `AS STRING` takes a value of any kind in any cell: after `DIM a = ["p", "q", "r"] : a[2] = 5` (or `a = APPEND(a, 5)`), `a[2]` reads as the number 5 and `a[0]` still as the text `p`. This holds interpreted and compiled, also when the store happens in a `SUB` the array was handed to, in a `FUNC` that returns the array, and in an array that `SORT`, `REVERSE`, `TAKE` and the like make from it. A map in a cell is a map: after `DIM list[2] : list[0] = {"id": 2}`, `MAP.SIZE(list[0])` is 1, and `list[0]` can be assigned to an `AS MAP` variable or passed to an `AS MAP` parameter, and an untyped `FUNC` can `RETURN list[i]`, whatever that cell holds. An instance of a `TYPE` stored in a cell beside a map still takes its method calls.
 * **Map**: A key-value dictionary where keys are strings and values can be any Basic value. Used for creating complex data structures.
 * **Tensor**: A multi-dimensional floating-point value used by the AI functions, built with `AI.TENSOR(data, [shape])` from nested arrays. `TYPEOF` reports it as `ARRAY`. The autodiff and layer-training operations this type once carried are no longer part of the runtime; see the note on neural networks near the end of this document.
 * **Sized numeric types**: `DIM` also accepts explicit widths: `INT16`, `INT32`, `INT64` for signed integers and `FLOAT16`, `FLOAT32`, `FLOAT64` for floating point, plus `CHAR` for a single character and `BYTE`. The classic-BASIC spellings are aliases of these: `INTEGER` and `LONG` are `INT64`, `SHORT` is `INT16`, `DOUBLE` is `FLOAT64`, `SINGLE` is `FLOAT32`, `BOOL` is `BOOLEAN`.
@@ -276,7 +276,7 @@ DIM A AS INTEGER = 2
 DIM M AS MAP = {"Name":"Atomi"}
 ```
 
-`AS DATE` declares a slot that holds a point in time: it reads and prints as a date on both backends, `TYPEOF` answers `DATE`, and one that was declared without a value reads as empty text until something is assigned.
+`AS DATE` declares a slot that holds a point in time: it reads and prints as a date on both backends, `TYPEOF` answers `DATE`, and one that was declared without a value reads as empty text until something is assigned. A module's `EXPORT DIM name AS DATE` is such a slot too, read and written as `MODULE.name` from the importing program and by its bare name inside the module. Compiled, assigning an `AS DATE` parameter, a map field or an array cell to it keeps it a date; text arriving that way is parsed as `CVDATE` does, and empty text leaves it empty. Compiled, a `FUNC ... AS DATE` whose every `RETURN` is a date call such as `CVDATE` or `DATEADD` answers a date, except an `ASYNC FUNC` or one taken as a function reference with `@`, which answer the date's text.
 
 **`DIM array[size1, size2, ...]`**
 Declares an N-dimensional array with given sizes.
@@ -664,8 +664,8 @@ ENDIF
 You can create your own complex data structures, similar to a `struct` in C or a simple class, using the **`TYPE...ENDTYPE`** block. This allows you to group related variables into a single object.
 
 * **`TYPE TypeName`**: Begins the definition of a new custom type.
-* **`MemberName AS Type`** (or `DIM MemberName AS Type`): Inside the block, you declare the data members (properties) of the type. Supported data types include `INTEGER`, `DOUBLE`, `STRING`, `BOOLEAN`, `DATE`, `MAP`, and another user type: a member declared `AS` a user type holds an instance of it (`box.p.x = 3`), its methods answer on it (`box.p.Label()`, also through a variable that took it, `DIM q AS Point = box.p`) unless the type has a `SUB DISPOSE`, and `TYPEOF` answers `OBJECT` for it. A member declared as a whole-number kind (`INTEGER`, `LONG`, `INT64`, `INT32`, `INT16`, `BYTE`) reads back as a whole number on both backends: `TYPEOF` answers `INT64`, and under STRICT it can be assigned to a variable declared `AS INTEGER`. A keyword cannot name a member (`In AS Inner` is a parse error, since `IN` is a keyword), and anything else in the block than members and methods is refused. Under `OPTION "STRICT"`, which `-c` applies by default, every member needs its `AS` clause (a name ending in `$` counts as `STRING`); a bare member is a compile error, because the native program has no kind to read its value back with.
-* **`SUB` / `FUNC`**: You can define methods (procedures and functions) that operate on the type's data. Inside a method, use the **`THIS`** keyword to refer to the specific object instance the method was called on.
+* **`MemberName AS Type`** (or `DIM MemberName AS Type`): Inside the block, you declare the data members (properties) of the type. Supported data types include `INTEGER`, `DOUBLE`, `STRING`, `BOOLEAN`, `DATE`, `MAP`, and another user type: a member declared `AS` a user type holds an instance of it (`box.p.x = 3`), its methods answer on it (`box.p.Label()`, also through a variable that took it, `DIM q AS Point = box.p`) unless the type has a `SUB DISPOSE`, and `TYPEOF` answers `OBJECT` for it. A member declared as a whole-number kind (`INTEGER`, `LONG`, `INT64`, `INT32`, `INT16`, `BYTE`) reads back as a whole number on both backends: `TYPEOF` answers `INT64`, and under STRICT it can be assigned to a variable declared `AS INTEGER`. A whole number written into such a member of an instance of a declared `TYPE` keeps all its 64 bits when read by name there; compiled, a read through a parameter without `AS` goes through a double. A keyword cannot name a member (`In AS Inner` is a parse error, since `IN` is a keyword), and anything else in the block than members and methods is refused. Under `OPTION "STRICT"`, which `-c` applies by default, every member needs its `AS` clause (a name ending in `$` counts as `STRING`); a bare member is a compile error, because the native program has no kind to read its value back with.
+* **`SUB` / `FUNC`**: You can define methods (procedures and functions) that operate on the type's data. Inside a method, use the **`THIS`** keyword to refer to the specific object instance the method was called on. A call runs the method of the instance's own TYPE, whatever other TYPEs have of that name, also on an array cell (`shapes[i].Area()`) and on a variable that took the cell (`s = shapes[i]`); a method that TYPE does not have raises `Undefined function: BOX.LABEL`.
 * **`SUB INIT([params])`**: Optional **constructor**. Runs automatically after the implicit field defaults whenever the type is instantiated with `DIM x AS TypeName(args)`. If `INIT` takes no parameters, it also runs for the bare form `DIM x AS TypeName`. If `INIT` takes parameters, the bare form leaves the object default-initialised so legacy code that calls `obj.INIT(args)` manually keeps working. `DIM x AS TypeName = value` makes no new instance and runs no `INIT`: `x` names the instance `value` gives (a variable, a FUNC result, an array cell, a member or a parameter), as `DIM x AS TypeName : x = value` does, and like that form the native compiler runs `DISPOSE` on `x` when it goes out of scope.
 * **`SUB DISPOSE()`**: Optional **destructor**. Always parameter-less. The interpreter runs `DISPOSE` automatically when the object loses its last reference (going out of scope, being re-assigned, last copy released). The native compiler runs `DISPOSE` when a tracked local goes out of scope (function return / end of `main`); it does *not* fire on re-assignment, since native UDTs are not refcounted.
 * **`ENDTYPE`**: Ends the type definition.
@@ -874,6 +874,8 @@ RESPONSE_JSON = JSON.PARSE(RESPONSE$)
 AI_MESSAGE$ = RESPONSE_JSON{"choices"}[0]{"message"}{"content"}
 ```
 
+A chain is assigned to the same way, `m{"u"}{keys[0]} = v`: a `{key}` may be any text, such as an array cell, a map field or a `FOR EACH` variable, and an `[index]` that is a number is a position in an array, whether the map was built by the program or came from `JSON.PARSE`.
+
 A chain may also start at a call when it is assigned to: `F(x){"k"} = v`, `F(x)[i] = v` and `F(x){"a"}{"b"} = v` write into the map or array the call returned, since maps and arrays are references; `F(x).field = v` is a compile error. Read, `F(x).field` answers the member of the instance the call returned, as `e = F(x) : e.field` does, whatever path through the FUNC returned it, and goes on through a member that is itself a TYPE (`MkBox().p.x`); on a map the call returned it is NONE, since a map has keys, not members.
 
 A chain may end on a member of a TYPE instance held in a map: `mp{"pt"}.x`,
@@ -950,6 +952,13 @@ parameter is generated as a number where the call goes through generated code,
 which is the case for a mapper handed to `SELECT`/`FILTER` or a reducer handed
 to `AGG`.
 
+In a direct call, an untyped parameter that holds a `TYPE` instance reads and
+writes the instance's fields as `q.field` and calls its methods as
+`q.Method(args)`, in both backends, and a write is visible to the caller. The
+call runs the method of the instance's own `TYPE`; a method it does not have
+raises `Undefined function: ITEM.NOPE`. The same holds for a local that took
+the parameter (`DIM z = q`).
+
 Parameters with a default are described under *Optional parameters*.
 
 Scalars are passed by value. An **array or a map reaches the body as the
@@ -998,7 +1007,9 @@ compile error instead of a silent local.
 A declaration without a value is enough: `DIM g AS ARRAY` in the main program
 is an empty array `[]` that every FUNC and SUB of the file reads and writes as
 a whole (`g = APPEND(g, n)`) or by cell (`g[i] = v`), on both backends, just as
-`DIM g AS ARRAY = []` is.
+`DIM g AS ARRAY = []` is. The same holds for `AS MAP` (an empty map `{}`) and
+for a module's `EXPORT DIM name AS ARRAY` or `AS MAP`, which the importing
+program reads and writes as `MODULE.name`.
 
 `STATIC DIM` keeps a slot across calls; see *STATIC Local Variables*.
 
@@ -1023,6 +1034,11 @@ Identifiers are case-insensitive, so `filter` collides too.
 `name@` is a reference to a named `FUNC` or `SUB`, and a `LAMBDA` is written in
 place; both are described under *Functional Syntax* and *Higher Order
 Function*.
+
+An array literal may hold function references, in any combination of variables
+holding one, `LAMBDA`s written in place and `name@`: after
+`ops = [add7, LAMBDA x -> x * 2, Triple@]` the cell read into a variable
+(`g = ops[0]`) can be called. Both backends answer alike.
 
 ## Functional Syntax
 
@@ -1089,7 +1105,7 @@ PRINT FILTER(LAMBDA w -> LEN(w) = 3, ["pdf", "docx"])  ' [pdf]
 PRINT REDUCE(LAMBDA acc$, r -> acc$ + r{"n"}, rows, "")  ' ab
 ```
 
-Inside a `FUNC`, a lambda reads the function's locals through `USE(...)`, as in the interpreter: `FILTER(LAMBDA USE(lim) x -> x > lim, nums)`. Under `-c` each closure carries its own copy of the captured values, so the `MakeAdder` example above compiles and `Add5` and `Add100` answer 15 and 110. A capture may be a number, a string, an array or a map, and a lambda built once per loop iteration keeps the value that iteration gave it. A closure a `FUNC` returns is a function reference like any other: it can be handed to `SELECT`, `FILTER` or `REDUCE`, passed to a `FUNC` that calls it, and what it answers keeps its kind, a truth value included (`PRINT JOIN(SELECT(MakeAdder(5), [1, 2]), ",")` prints `6,7`).
+Inside a `FUNC`, a lambda reads the function's locals through `USE(...)`, as in the interpreter: `FILTER(LAMBDA USE(lim) x -> x > lim, nums)`. `USE(...)` takes the value each named variable holds when the `LAMBDA` expression is evaluated, for a variable of the main program as for a local: a later assignment to the variable does not change what the lambda answers, while a write into the same array, map or instance is seen. Under `-c` each closure carries its own copy of the captured values, wherever the `LAMBDA` stands, so the `MakeAdder` example above compiles and `Add5` and `Add100` answer 15 and 110. A capture may be a number, a string, an array or a map, and a lambda built once per loop iteration keeps the value that iteration gave it. A closure a `FUNC` returns is a function reference like any other: it can be handed to `SELECT`, `FILTER` or `REDUCE`, passed to a `FUNC` that calls it, and what it answers keeps its kind, a truth value included (`PRINT JOIN(SELECT(MakeAdder(5), [1, 2]), ",")` prints `6,7`).
 
 ### Function as operators
 
@@ -1318,6 +1334,7 @@ NEXT
 * **`EXPORT MODULE [module]`**: Marks a file as EXPORT for importing with IMPORT
   * A `FUNC` or `SUB` in a module that assigns a name it never declared gets a **local** of that name; it never writes the importing program's global. A module that carries its own `OPTION "EXPLICIT"`, and any module of a program compiled with `-c`, refuses such an assignment with the name and line; the importing program's `OPTION` does not reach into the module. `DIM name` (or `LET name = value`, or a module-level declaration) is the remedy; `other.field = value` and loop variables are never meant here.
   * Modules run their top-level code in the order the IMPORTs reach them, so of two modules that import each other the one imported second runs first. A top-level read of the other module's variable or `CONST` (`DIM a[OTHER.SIZE]`) before that module has set it is refused when the program loads. Read it inside a `FUNC` or `SUB`, or set it in the other module before its `IMPORT` line.
+  * The importing program sees what the module exports. A `MODULE.name` the module does not have, or declares without `EXPORT`, is an undeclared name there: under `OPTION "EXPLICIT"` the interpreter stops with error 20, and `jdBasic -c` refuses a read of it and a top-level write to it, with or without the option (not with `OPTION "EXPLICITOFF"`). Without the option the interpreter reads it as `NONE`. The module's own code may name any of its variables and constants bare or as `MODULE.name`.
 * **`DECLARE FUNC name LIB "lib" ALIAS "export_name" (params) AS rettype`**: Declares a foreign function from a shared library so it can be called from jdBasic. See the **Foreign Function Interface** section below.
 * **`CLIPBOARD.SET text$, [rtf$], [html$]`**: Sets the system clipboard text. The UTF-8 string lands as Unicode text, so other programs see umlauts and the rest intact. `rtf$` (an RTF document, such as a `RICHTEXT`'s `SELRTF`) and `html$` (an HTML fragment in UTF-8; the clipboard header around it is added) put formatted versions of the same content next to it; an empty one is left out. They go on the clipboard before the text, HTML first, because a program takes the first format it understands: Word pastes the HTML, a plain editor the text. Windows only; elsewhere the call does nothing.
 * **`CLIPBOARD.GET$() -> string$`**: Returns the text currently in the system clipboard, read as Unicode text and returned as UTF-8.
@@ -1398,7 +1415,7 @@ jdBasic uses a modern, structured error handling system. The old ON ERROR system
 * **`FINALLY`**: This block of code is always executed after the TRY or CATCH block, regardless of whether an error occurred. Use it for cleanup tasks like closing files.
 * **`ENDTRY`**: Ends the error handling block.
 
-Inside a CATCH block, you can use the following built-in variables:
+Inside a CATCH block, you can use the following built-in variables. A `TRY` inside the CATCH block, also one in a `SUB` or `FUNC` called from it, that catches an error of its own does not empty them: they still describe a caught error.
 
 * **`ERR`**: The numeric error code.
 * **`ERL`**: The line number where the error occurred.
@@ -1462,7 +1479,7 @@ ENDTRY
 
 > **Scope binding is per compilation unit.** Every dynamically compiled chunk (an `EXECUTE` string, an `EVAL`, a REPL line, an MCP `jdb_eval` call) is its own unit. A `FUNC` or `LAMBDA` body treats a free name as global when the name is a global of its own unit or one the VM already holds when the unit is compiled, the way a function in a single file treats the file's globals: it reads and assigns that global, while a `DIM` or a parameter of the same name stays its own, and a loop variable follows the rule for loop variables inside a FUNC (a global an earlier unit declared with `DIM` counts as declared at the top level). So a function defined in a later unit reads a global an earlier unit created. A global that comes into being only after the function was compiled is not seen: the function reads `NONE` until it is defined again. `LOADWS` replays the whole workspace source as a single unit.
 
-> **In a compiled program** (`jdBasic -c`) `EXECUTE` and `EVAL` run in a VM of their own beside the compiled code. The strings compile and run, their `PRINT` output appears, and the globals they create live on for later `EXECUTE` and `EVAL` calls. The compiled program's own variables are not part of that VM: a string cannot read them (`EVAL("x")` gives `NONE`) and cannot write them (`EXECUTE "x = 99"`, or `JDB.GLOBAL_SET` inside the string, leaves the program's `x` unchanged). Hand values in as text built into the string, and get a result back through `EVAL`. Code that depends on sharing variables checks `OS.FEATURE("INTERPRETER")` first.
+> **In a compiled program** (`jdBasic -c`) `EXECUTE` and `EVAL` run in a VM of their own beside the compiled code. The strings compile and run, their `PRINT` output appears, and the globals they create live on for later `EXECUTE` and `EVAL` calls. The compiled program's own variables are not part of that VM: a string cannot read them (`EVAL("x")` gives `NONE`) and cannot write them (`EXECUTE "x = 99"`, or `JDB.GLOBAL_SET` inside the string, leaves the program's `x` unchanged). Hand values in as text built into the string, and get a result back through `EVAL`. The result is a value of the compiled program: kept in a variable, an array cell or a map field it can be handed to a `SUB` or `FUNC` parameter without `AS`, and the body treats it as the interpreter does. The same holds for `REGEX.MATCH` and `JDB.GLOBAL_GET`. An answer that is an array of rows of numbers, however deep, arrives as an array of the compiled program, so `SUM` and arithmetic reach every cell. Code that depends on sharing variables checks `OS.FEATURE("INTERPRETER")` first.
 
 ### Development & Debugging
 
@@ -1803,7 +1820,12 @@ go of and that nothing counts any more are freed: `row = [i, i + 1]` or
 not count, so whatever reaches them is kept for good instead: a cell of an
 array or a map (`grid[i] = row`, `PUSH(list, row)`, `m{"k"} = row`, a
 literal inside a literal), a builtin that does more than read its arguments,
-and the captures of a `LAMBDA USE(...)`. What a global variable lets go of
+and the captures of a `LAMBDA USE(...)`. A `LAMBDA USE(...)` written straight
+into `SELECT`, `FILTER`, `TAKE_WHILE`, `DROP_WHILE`, `REDUCE` or `OUTER` whose
+body is a comparison, or is known at compile time to answer a number, a text
+or a truth value, keeps nothing of a variable of the main program; any other,
+a cell as the whole answer (`x -> row[x]`) included, keeps every value it
+captured. What a global variable lets go of
 waits for the end of a pass of a loop at the top level of the program, and
 so does what a parameter lets go of. A program with an `ASYNC FUNC` counts
 nothing, since another thread reads its containers at the same time. An
@@ -2208,7 +2230,7 @@ PRINT MAP.EXISTS(MyMap, "Version")                 ' Output: FALSE
 
 #### `MAP.CLEAR(map)`
 
-Removes all key-value pairs from a map, leaving it empty. This is a procedure.
+Removes all key-value pairs from a map, leaving it empty. This is a procedure. It changes the map that is passed, also through an `AS MAP` parameter or a `TYPE` member.
 
 * **`map`**: The Map variable to clear.
 
@@ -2242,7 +2264,7 @@ PRINT MAP.SIZE(EmptyMap) ' Output: 0
 
 #### `MAP.MERGE(destination_map, source_map)`
 
-Copies all key-value pairs from a source map into a destination map. This is a procedure. If a key from the source map already exists in the destination, its value will be overwritten.
+Copies all key-value pairs from a source map into a destination map. This is a procedure. If a key from the source map already exists in the destination, its value will be overwritten and the key keeps its position; new keys follow in the order of the source. It changes the destination that is passed, also through an `AS MAP` parameter or a `TYPE` member. A `TYPE` member declared `AS MAP` starts as an empty map.
 
 * **`destination_map`**: The Map variable to be modified.
 * **`source_map`**: The Map variable to copy items from.
@@ -2404,6 +2426,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 #### Utility
 
 * **`IIF(condition, value_if_true, value_if_false) -> value or array`**: A vectorized ternary operator. Evaluates a condition (scalar or array) and returns the corresponding true/false value element-wise.
+  * A scalar condition answers the value it chooses. Two whole-number arms answer a whole number with all 64 bits (`best = IIF(stock > best, stock, best)`), two `BOOLEAN` arms a `BOOLEAN`, on both backends; under STRICT the answer can be assigned to a variable declared `AS INTEGER` or `AS BOOLEAN`.
   * An array condition answers an array of its own shape (nested rows included, an empty condition an empty array); cell `i` is the true value where `condition[i]` is not zero, else the false value. This holds wherever the condition comes from: a variable, a comparison, a map field, a cell, a FUNC result or an untyped parameter. A value that is an array as long as the condition gives its own cell `i`. Each cell keeps the kind of the value it came from, so `IIF([TRUE, FALSE], "pos", 0)` is `[pos, 0]`.
 
 ### Regular Expression Functions
@@ -2424,7 +2447,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 
 > **Which builtins change their argument.** A command changes the array or map it is given: `PUSH`, `POP`, `FILLV`, `COPYV`, `MAP.DELETE`, `MAP.CLEAR` and `MAP.MERGE`. Where a command also has a function form (`FILLV(arr, v)`, `COPYV(dst, src)`), the function answers the same, changed array. Every other builtin that answers an array or a map answers a new one and leaves its arguments unchanged: `APPEND`, `INSERT$`, `PLACE`, `MVINS`, `MVLET`, `REVERSE`, `SORT`, `TAKE`, `DROP`, `SLICE`, `SHUFFLE` and the rest. The new array is shallow: a row or a map in one of its cells is the same row or map as in the source, as arrays and maps are shared by reference everywhere (see the mutator note at `FILLV` for a deep copy).
 
-* **`APPEND(array, value)`**: Appends a scalar value or all elements of another array to a given array, returning a new flat 1D array. An instance of a user TYPE is one value: it becomes one cell, `TYPEOF` of that cell is `"OBJECT"`, and the cell read into a variable of the TYPE gives the instance's fields. Both backends answer alike.
+* **`APPEND(array, value)`**: Appends a scalar value or all elements of another array to a given array, returning a new flat 1D array. An instance of a user TYPE is one value: it becomes one cell, `TYPEOF` of that cell is `"OBJECT"`, and the cell read into a variable of the TYPE gives the instance's fields. A lambda given as `value` is one value too, also a closure, the value of a `LAMBDA USE(...)`: it becomes one cell, whatever the other cells hold, texts included, and the cell read into a variable can be called. Two arrays of closures concatenate their cells. Both backends answer alike.
 * **`DIFF(array1, array2) -> array`**: Set difference: the elements of `array1` that do not occur in `array2`, in `array1`'s order and with its repeats kept. Elements compare by their string form, so `2` and `"2"` match. `DIFF([1,2,2,3], [2])` is `[1, 3]`. It is not a successive difference (NumPy's `diff`).
 * **`IOTA(N, [B=1], [S=1]) -> vector`**: Generates a vector of N numbers starting from B with step S. B,S defaults to 1 if not provided.
 * **`SUM(array, [axis])`**, **`PRODUCT(array, [axis])`**, **`MIN(array, [axis])`**, **`MAX(array, [axis])`**, **`MEAN(array, [axis])`**, **`MEDIAN(array, [axis])`**, **`VARIANCE(array, [axis])`**, **`STDEV(array, [axis])`**, **`ANY(array, [axis])`**, **`ALL(array, [axis])`**: The reductions. Functions that reduce an array to a single value (`SUM(my_array)`, every cell of every depth) or along one axis (`SUM(my_array, axis)`): the answer is the array with that axis taken out. For a matrix axis 0 reduces down the rows (one value per column) and axis 1 across each row; for a 3-D array `[B][M][K]` axis 0 answers `[M][K]`, axis 2 answers `[B][M]`. An axis the array does not have is an error.
@@ -2442,7 +2465,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 * **`FILTER(function@, array) -> array`**: Filters an array by applying a user-defined predicate function to each element. It returns a new 1D array containing only the elements for which the predicate function returned `TRUE`. The provided function must accept one argument and should return a boolean value.
 
   > **Native (`-c`) and string arrays:** `SELECT`/`FILTER` over string arrays compile native, including string-returning mappers (`SELECT(upper$@, names)`) and predicates over strings; `FILTER` preserves the element type of its source. A named `FUNC` used as mapper or predicate that *receives* a string must declare its parameter as a string (`FUNC f(s$)` or `AS STRING`); an untyped `FUNC` parameter (`FUNC f(s)`) is treated as a number under `-c` and reads the string as garbage. A `LAMBDA` written in place needs no such declaration: see *Lambda parameters under `-c`* in the lambda section.
-* **`REDUCE(function@, array, [initial_value]) -> value`**: Performs a cumulative reduction on an array using a user-provided function.
+* **`REDUCE(function@, array, [initial_value]) -> value`**: Performs a cumulative reduction on an array using a user-provided function. Without `initial_value` the first element is the start and the function is first called with the second one: `REDUCE(LAMBDA a, b -> a - b, [10, 3])` is 7 (under `-c` this holds where the first element is a number or a truth value).
 * **`TAKE(N, array)`**, **`DROP(N, array)`**: Takes or drops N elements from the beginning (or end if N is negative) of an array.
 * **`TAKE_WHILE(predicate@, array) -> array`**: Returns the longest prefix of `array` for which `predicate(element)` is true. Stops at the first false. Compiles native (the predicate runs through its funcref wrapper).
 * **`DROP_WHILE(predicate@, array) -> array`**: Drops the longest prefix where `predicate(element)` is true, returning the remainder. Compiles native.
@@ -2495,8 +2518,8 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 
 #### Constructors & Flattening
 
-* **`ZEROS(shape_vector) -> array`**: Creates an array of the given shape filled with zeros.
-* **`ONES(shape_vector) -> array`**: Creates an array of the given shape filled with ones.
+* **`ZEROS(shape_vector) -> array`**: Creates an array of the given shape filled with zeros. The shape is any array value (a literal, a variable, a result, an expression) with one entry per dimension; a plain number `n` gives a flat array of `n` elements.
+* **`ONES(shape_vector) -> array`**: Creates an array of the given shape filled with ones. The shape is read as for `ZEROS`.
 * **`FILLV arr, value`** / **`FILLV(arr, value) -> arr`**: **In-place** bulk fill of every leaf element of `arr` with `value`. Recurses into nested arrays (2D, 3D, ...). Returns the same array handle (the function form is useful for chaining; statement form is the typical use). Works in interpreter AND `-c` native compile; native uses `memset`/`std::fill_n` over the flat double buffer for memset-speed (~50× faster than `ZEROS([...])` + slice-assign loop for large arrays). String / Object values not supported.
 * **`COPYV dst, src`** / **`COPYV(dst, src) -> dst`**: **In-place** bulk copy from `src` into `dst`. Same-shape fast path is a single `memcpy`. On shape mismatch broadcasts cyclically (`dst[i] = src[i mod len(src)]`) and never throws. `src` may also be a scalar, in which case `COPYV` behaves like `FILLV`. Returns `dst` for chaining.
   > **Mutator note:** `FILLV` and `COPYV` modify the destination array's storage in place (unlike `ZEROS` which allocates a fresh array, or `dst = src + 0` which deep-copies). Use for bulk pixel buffers, visplane resets, and any hot loop where you'd otherwise pay per-element jdBasic overhead.
@@ -2509,7 +2532,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 
 * **`INDEXOF(array, value) -> number`**: Same as `FIND_IN_ARRAY`: returns the first 0-based index of a value, or -1 if not found.
 * **`COUNT(array, [value]) -> number`**: Counts occurrences of `value` in `array`. Without the second argument, returns the total length.
-* **`POP(array) -> value`** / **`PUSH(array, value)`**: Stack-like operations on an array. `PUSH` adds `value` at the end, `POP` removes the last cell and answers it; both change the array itself.
+* **`POP(array) -> value`** / **`PUSH(array, value)`**: Stack-like operations on an array. `PUSH` adds `value` at the end, `POP` removes the last cell and answers it; both change the array itself. A lambda pushed onto an array is one cell, also onto an array that holds texts, and the cell read into a variable can be called.
 * **`HISTOGRAM(array, [bins]) -> array`**: Counts the values in `bins` equal-width bins (default 10) from the smallest to the largest value; the largest value lands in the last bin. Returns the counts only.
 * **`HISTEDGES(array, [bins]) -> array`**: The `bins + 1` edges those counts fall between. `HISTOGRAM([1,2,2,3,3,3,4], 4)` is `[1, 2, 3, 1]` and `HISTEDGES` of the same call is `[1, 1.75, 2.5, 3.25, 4]`.
 
@@ -2617,8 +2640,13 @@ SQL.CLOSE(db)
 **Calendar units and clock units are different questions.** A `DateTime` is an
 instant, stored as seconds since 1970-01-01 UTC - the same representation
 interpreted and compiled, so `TYPEOF` answers `DATE` in both, through a map
-field and an array cell as well. Two kinds of arithmetic act on it and they do
-not agree across a daylight saving change, by design:
+field and an array cell as well. The variable of a `FOR EACH` over an array of
+dates holds a date, and so does a parameter without `AS` of a `SUB` or `FUNC`
+that is handed one; a parameter called with a date in one place and a number or
+a text in another answers each call by its own kind. A date written into a map, by key or in a map
+literal, stays a date there, and `PRINT` of the map shows its date and time.
+`IIF` with a date in both arms answers a date. Two kinds of arithmetic act on it
+and they do not agree across a daylight saving change, by design:
 
 | | counts | across a clock change |
 |---|---|---|
@@ -2666,9 +2694,8 @@ force now, because the rules of the time are not in the machine.
 tagged as a date: it prints as a timestamp and `TYPEOF` says `DATE`. Compiled,
 it is the timestamp itself, an ISO string, and `TYPEOF` says `STRING`. The
 verbs above take either, so the difference only shows when a program asks a
-date what type it is, or prints a date that it read out of an array a builtin
-gave it: interpreted that cell is still a date, compiled it is the epoch
-number. `FORMAT_DATE$` accepts both and is the portable way to render one.
+date what type it is. A cell of a date array a builtin gave, read by index or by
+a `FOR EACH` variable, is a date compiled as well. `FORMAT_DATE$` accepts both and is the portable way to render one.
 
 ### Type Inspection
 

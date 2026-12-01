@@ -1,0 +1,611 @@
+' a MOD b with a divisor of zero raises "Division by zero", the error \ and /
+' raise: TRY...CATCH takes it, the target keeps its old value, the rest of the
+' TRY block is skipped, and uncaught it ends the program. Ticket 1234.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Raised(msg$, kept AS BOOLEAN, reached AS BOOLEAN, label$)
+    Check(msg$ = "Division by zero", label$ + " raises Division by zero")
+    Check(kept, label$ + ": the target keeps its old value")
+    Check(NOT reached, label$ + ": the rest of the TRY block is skipped")
+ENDSUB
+
+FUNC ZeroInt() AS INTEGER
+    RETURN 0
+ENDFUNC
+
+FUNC ZeroDouble() AS DOUBLE
+    RETURN 0.0
+ENDFUNC
+
+FUNC ZeroPlain()
+    RETURN 0
+ENDFUNC
+
+FUNC SevenInt() AS INTEGER
+    RETURN 7
+ENDFUNC
+
+FUNC TypedRest(a AS INTEGER, b AS INTEGER) AS INTEGER
+    RETURN a MOD b
+ENDFUNC
+
+FUNC TypedRestDouble(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
+    RETURN a MOD b
+ENDFUNC
+
+FUNC UntypedRest(a, b)
+    RETURN a MOD b
+ENDFUNC
+
+' The three FUNCs below answer TRUE when all of the TRY behaviour holds.
+FUNC LocalsHold() AS BOOLEAN
+    DIM a AS INTEGER = 7
+    DIM z AS INTEGER = 0
+    DIM r AS INTEGER = 99
+    DIM msg$ AS STRING = ""
+    DIM reached AS BOOLEAN = FALSE
+    TRY
+        r = a MOD z
+        reached = TRUE
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$ = "Division by zero" ANDALSO r = 99 ANDALSO NOT reached
+ENDFUNC
+
+FUNC DoubleLocalsHold() AS BOOLEAN
+    DIM a AS DOUBLE = 7.5
+    DIM z AS DOUBLE = 0.0
+    DIM r AS DOUBLE = 99.0
+    DIM msg$ AS STRING = ""
+    DIM reached AS BOOLEAN = FALSE
+    TRY
+        r = a MOD z
+        reached = TRUE
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$ = "Division by zero" ANDALSO r = 99.0 ANDALSO NOT reached
+ENDFUNC
+
+FUNC CellsAndFieldsHold() AS BOOLEAN
+    DIM cells AS ARRAY = [7, 0]
+    DIM box AS MAP
+    box{"a"} = 7
+    box{"z"} = 0
+    DIM r AS DOUBLE = 99.0
+    DIM hits AS INTEGER = 0
+    TRY
+        r = cells[0] MOD cells[1]
+    CATCH
+        IF ERRMSG$ = "Division by zero" THEN hits = hits + 1
+    ENDTRY
+    TRY
+        r = box{"a"} MOD box{"z"}
+    CATCH
+        IF ERRMSG$ = "Division by zero" THEN hits = hits + 1
+    ENDTRY
+    RETURN hits = 2 ANDALSO r = 99.0
+ENDFUNC
+
+SUB SubLocals()
+    DIM a AS INTEGER = 7
+    DIM z AS INTEGER = 0
+    DIM r AS INTEGER = 99
+    DIM msg$ AS STRING = ""
+    DIM reached AS BOOLEAN = FALSE
+    TRY
+        r = a MOD z
+        reached = TRUE
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Raised(msg$, r = 99, reached, "MOD of locals of a SUB")
+    msg$ = ""
+    reached = FALSE
+    TRY
+        a = a MOD z
+        reached = TRUE
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Raised(msg$, a = 7, reached, "x = x MOD k with k 0 in a SUB")
+ENDSUB
+
+SUB SubParams(a AS INTEGER, b AS INTEGER, c, d)
+    DIM r AS INTEGER = 99
+    DIM msg$ AS STRING = ""
+    DIM reached AS BOOLEAN = FALSE
+    TRY
+        r = a MOD b
+        reached = TRUE
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Raised(msg$, r = 99, reached, "MOD of typed parameters of a SUB")
+    msg$ = ""
+    reached = FALSE
+    TRY
+        r = c MOD d
+        reached = TRUE
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Raised(msg$, r = 99, reached, "MOD of untyped parameters of a SUB")
+ENDSUB
+
+DIM r AS INTEGER = 99
+DIM d AS DOUBLE = 99.0
+DIM msg$ AS STRING = ""
+DIM reached AS BOOLEAN = FALSE
+DIM seven AS INTEGER = 7
+DIM zero AS INTEGER = 0
+DIM seven_d AS DOUBLE = 7.5
+DIM zero_d AS DOUBLE = 0.0
+
+' literals
+TRY
+    r = 7 MOD 0
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, r = 99, reached, "literal MOD literal 0")
+
+r = 99
+msg$ = ""
+reached = FALSE
+TRY
+    r = -7 MOD 0
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, r = 99, reached, "negative literal MOD 0")
+
+r = 99
+msg$ = ""
+reached = FALSE
+TRY
+    r = 0 MOD 0
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, r = 99, reached, "0 MOD 0")
+
+msg$ = ""
+reached = FALSE
+TRY
+    d = 7.5 MOD 0.0
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, d = 99.0, reached, "DOUBLE literal MOD 0.0")
+
+' variables of the main program, all INTEGER and DOUBLE pairings
+r = 99
+msg$ = ""
+reached = FALSE
+TRY
+    r = seven MOD zero
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, r = 99, reached, "INTEGER variable MOD INTEGER variable 0")
+
+d = 99.0
+msg$ = ""
+reached = FALSE
+TRY
+    d = seven_d MOD zero_d
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, d = 99.0, reached, "DOUBLE variable MOD DOUBLE variable 0.0")
+
+d = 99.0
+msg$ = ""
+reached = FALSE
+TRY
+    d = seven MOD zero_d
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, d = 99.0, reached, "INTEGER MOD DOUBLE 0.0")
+
+d = 99.0
+msg$ = ""
+reached = FALSE
+TRY
+    d = seven_d MOD zero
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, d = 99.0, reached, "DOUBLE MOD INTEGER 0")
+
+' expressions and FUNC results
+r = 99
+msg$ = ""
+reached = FALSE
+TRY
+    r = (seven + 1) MOD (seven - 7)
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, r = 99, reached, "expression MOD expression that is 0")
+
+r = 99
+msg$ = ""
+reached = FALSE
+TRY
+    r = SevenInt() MOD ZeroInt()
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, r = 99, reached, "FUNC result MOD INTEGER FUNC result 0")
+
+d = 99.0
+msg$ = ""
+reached = FALSE
+TRY
+    d = seven_d MOD ZeroDouble()
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, d = 99.0, reached, "MOD of a DOUBLE FUNC result 0.0")
+
+r = 99
+msg$ = ""
+reached = FALSE
+TRY
+    r = seven MOD ZeroPlain()
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, r = 99, reached, "MOD of an untyped FUNC result 0")
+
+' array cells: first, last, only one
+DIM nums AS ARRAY = [0, 7, 0]
+DIM lone_cell AS ARRAY = [0]
+
+d = 99.0
+msg$ = ""
+reached = FALSE
+TRY
+    d = nums[1] MOD nums[0]
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, d = 99.0, reached, "array cell MOD first cell 0")
+
+d = 99.0
+msg$ = ""
+reached = FALSE
+TRY
+    d = nums[1] MOD nums[LEN(nums) - 1]
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, d = 99.0, reached, "array cell MOD last cell 0")
+
+d = 99.0
+msg$ = ""
+reached = FALSE
+TRY
+    d = seven MOD lone_cell[0]
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, d = 99.0, reached, "MOD of the only cell 0")
+
+DIM targets AS ARRAY = [99]
+msg$ = ""
+reached = FALSE
+TRY
+    targets[0] = seven MOD zero
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, targets[0] = 99, reached, "MOD by 0 assigned to an array cell")
+
+' map values
+DIM box AS MAP
+box{"a"} = 7
+box{"z"} = 0
+box{"zd"} = 0.0
+box{"t"} = 99
+
+d = 99.0
+msg$ = ""
+reached = FALSE
+TRY
+    d = box{"a"} MOD box{"z"}
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, d = 99.0, reached, "map value MOD map value 0")
+
+d = 99.0
+msg$ = ""
+reached = FALSE
+TRY
+    d = box{"a"} MOD box{"zd"}
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, d = 99.0, reached, "map value MOD map value 0.0")
+
+msg$ = ""
+reached = FALSE
+TRY
+    box{"t"} = seven MOD zero
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, box{"t"} = 99, reached, "MOD by 0 assigned to a map field")
+
+' x = x MOD k
+DIM x AS INTEGER = 13
+msg$ = ""
+reached = FALSE
+TRY
+    x = x MOD zero
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, x = 13, reached, "x = x MOD k with k 0")
+
+msg$ = ""
+reached = FALSE
+TRY
+    x = x MOD 0
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, x = 13, reached, "x = x MOD literal 0")
+
+DIM y AS DOUBLE = 13.5
+msg$ = ""
+reached = FALSE
+TRY
+    y = y MOD zero_d
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, y = 13.5, reached, "x = x MOD k with DOUBLE k 0.0")
+
+' SUB, FUNC and parameters
+SubLocals()
+SubParams(7, 0, 7, 0)
+Check(LocalsHold(), "MOD of locals of a FUNC raises, keeps the target, skips the rest of TRY")
+Check(DoubleLocalsHold(), "MOD of DOUBLE locals of a FUNC raises, keeps the target, skips the rest of TRY")
+Check(CellsAndFieldsHold(), "inside a FUNC, MOD of array cells and of map values by 0 raises")
+
+r = 99
+msg$ = ""
+reached = FALSE
+TRY
+    r = TypedRest(7, 0)
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, r = 99, reached, "MOD of typed INTEGER parameters of a FUNC")
+
+d = 99.0
+msg$ = ""
+reached = FALSE
+TRY
+    d = TypedRestDouble(7.5, 0.0)
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, d = 99.0, reached, "MOD of typed DOUBLE parameters of a FUNC")
+
+d = 99.0
+msg$ = ""
+reached = FALSE
+TRY
+    d = UntypedRest(seven, zero)
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, d = 99.0, reached, "MOD of untyped INTEGER parameters of a FUNC")
+
+d = 99.0
+msg$ = ""
+reached = FALSE
+TRY
+    d = UntypedRest(seven_d, zero_d)
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, d = 99.0, reached, "MOD of untyped DOUBLE parameters of a FUNC")
+
+' lambda, called once by REDUCE
+d = 99.0
+msg$ = ""
+reached = FALSE
+TRY
+    d = REDUCE(LAMBDA acc, v -> acc MOD v, [7, 0])
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Raised(msg$, d = 99.0, reached, "MOD by 0 inside a lambda")
+Check(REDUCE(LAMBDA acc, v -> acc MOD v, [10, 3]) = 1, "inside a lambda 10 MOD 3 is 1")
+
+' the same error as \ and /, which keep raising
+DIM mod_code AS INTEGER = -1
+DIM idiv_code AS INTEGER = -2
+DIM div_code AS INTEGER = -3
+TRY
+    r = seven MOD zero
+CATCH
+    mod_code = ERR
+ENDTRY
+
+r = 99
+msg$ = ""
+reached = FALSE
+TRY
+    r = seven \ zero
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+    idiv_code = ERR
+ENDTRY
+Raised(msg$, r = 99, reached, "integer division \ by 0")
+
+d = 99.0
+msg$ = ""
+reached = FALSE
+TRY
+    d = seven / zero
+    reached = TRUE
+CATCH
+    msg$ = ERRMSG$
+    div_code = ERR
+ENDTRY
+Raised(msg$, d = 99.0, reached, "division / by 0")
+Check(mod_code = idiv_code, "MOD by 0 raises the same error code as \ by 0")
+Check(mod_code = div_code, "MOD by 0 raises the same error code as / by 0")
+
+' non-zero divisors and a zero dividend stay as they are
+DIM ten AS INTEGER = 10
+DIM three AS INTEGER = 3
+DIM minus_seven AS INTEGER = -7
+DIM five AS INTEGER = 5
+Check(10 MOD 3 = 1, "10 MOD 3 is 1 (literals)")
+Check(-7 MOD 3 = -1, "-7 MOD 3 is -1 (literals)")
+Check(0 MOD 5 = 0, "0 MOD 5 is 0 (literals)")
+Check(ten MOD three = 1, "10 MOD 3 is 1 (variables)")
+Check(minus_seven MOD three = -1, "-7 MOD 3 is -1 (variables)")
+Check(zero MOD five = 0, "0 MOD 5 is 0 (variables)")
+Check((ten + 0) MOD (three * 1) = 1, "10 MOD 3 is 1 (expressions)")
+Check(TypedRest(10, 3) = 1, "10 MOD 3 is 1 (typed parameters)")
+Check(TypedRest(-7, 3) = -1, "-7 MOD 3 is -1 (typed parameters)")
+Check(TypedRest(0, 5) = 0, "0 MOD 5 is 0 (typed parameters)")
+Check(UntypedRest(10, 3) = 1, "10 MOD 3 is 1 (untyped parameters)")
+Check(UntypedRest(-7, 3) = -1, "-7 MOD 3 is -1 (untyped parameters)")
+Check(UntypedRest(0, 5) = 0, "0 MOD 5 is 0 (untyped parameters)")
+Check(TypedRestDouble(10.0, 3.0) = 1.0, "10.0 MOD 3.0 is 1 (DOUBLE)")
+Check(TypedRestDouble(0.0, 5.0) = 0.0, "0.0 MOD 5.0 is 0 (DOUBLE)")
+Check(SevenInt() MOD three = 1, "7 MOD 3 is 1 (FUNC result)")
+DIM pairs AS ARRAY = [10, 3, -7, 0, 5]
+Check(pairs[0] MOD pairs[1] = 1, "10 MOD 3 is 1 (array cells)")
+Check(pairs[2] MOD pairs[1] = -1, "-7 MOD 3 is -1 (array cells)")
+Check(pairs[3] MOD pairs[LEN(pairs) - 1] = 0, "0 MOD 5 is 0 (array cells)")
+box{"ten"} = 10
+box{"three"} = 3
+box{"five"} = 5
+Check(box{"ten"} MOD box{"three"} = 1, "10 MOD 3 is 1 (map values)")
+Check(box{"z"} MOD box{"five"} = 0, "0 MOD 5 is 0 (map values)")
+
+msg$ = ""
+r = 99
+TRY
+    r = zero MOD five
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(msg$ = "" ANDALSO r = 0, "0 MOD 5 is 0 and is no error")
+
+' uncaught, in a child program of its own
+DIM work$ AS STRING = ""
+DIM jdb$ AS STRING = ""
+
+SUB EndsProgram(output$, title$)
+    Check(INSTR(output$, "MARKONE") >= 0, title$ + ": the program runs up to the MOD")
+    Check(INSTR(output$, "MARKTWO") < 0, title$ + ": uncaught MOD by 0 ends the program")
+    Check(INSTR(output$, "Division by zero") >= 0, title$ + ": uncaught MOD by 0 reports Division by zero")
+ENDSUB
+
+SUB Uncaught()
+    DIM q$ AS STRING = CHR$(34)
+    DIM nl$ AS STRING = CHR$(10)
+    DIM source$ AS STRING = "OPTION " + q$ + "EXPLICIT" + q$ + nl$
+    source$ = source$ + "DIM a AS INTEGER = 7" + nl$
+    source$ = source$ + "DIM z AS INTEGER = 0" + nl$
+    source$ = source$ + "PRINT " + q$ + "MARK" + q$ + " + " + q$ + "ONE" + q$ + nl$
+    source$ = source$ + "a = a MOD z" + nl$
+    source$ = source$ + "PRINT " + q$ + "MARK" + q$ + " + " + q$ + "TWO" + q$ + nl$
+    DIM source_path$ AS STRING = work$ + "/uncaught.jdb"
+    DIM exe_path$ AS STRING = work$ + "/uncaught.exe"
+    TXTWRITER source_path$, source$
+
+    DIM child AS MAP = OS.EXEC(jdb$, [source_path$])
+    EndsProgram("" + child{"output"}, "interpreted child")
+
+    child = OS.EXEC(jdb$, ["-c", source_path$])
+    IF FILE.EXISTS(exe_path$) THEN
+        child = OS.EXEC(exe_path$, [])
+        EndsProgram("" + child{"output"}, "compiled child")
+        KILL exe_path$
+    ELSE
+        Check(FALSE, "-c accepts a program with MOD by 0 in it")
+        PRINT "  compiler said: "; child{"output"}
+    ENDIF
+    KILL source_path$
+ENDSUB
+
+DIM candidates AS ARRAY = ["build/jdbasic", "../../build/jdbasic", "build\jdBasic.exe", "..\..\build\jdBasic.exe"]
+DIM c AS INTEGER = 0
+FOR c = 0 TO LEN(candidates) - 1
+    IF jdb$ = "" ANDALSO FILE.EXISTS("" + candidates[c]) THEN jdb$ = "" + candidates[c]
+NEXT c
+
+IF jdb$ = "" THEN
+    Check(FALSE, "the jdBasic binary is found under build/")
+ELSE
+    ' a compiled child finds its runtime library beside the compiler
+    IF INSTR(jdb$, "/") >= 0 THEN SETENV "LD_LIBRARY_PATH", LEFT$(jdb$, LEN(jdb$) - LEN("/jdbasic"))
+    work$ = MKTEMP$("sqmodzero")
+    MKDIR work$
+    Uncaught()
+    TRY
+        IF FILE.EXISTS(work$ + "/jdbasic_default.ttf") THEN KILL work$ + "/jdbasic_default.ttf"
+        RMDIR work$
+    CATCH
+        PRINT "note: temp directory left behind: "; work$
+    ENDTRY
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -39,6 +39,12 @@ IF pattern$ = "concat" THEN
         sink$ = "row " + STR$(i)
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
+ELSEIF pattern$ = "shapefill" THEN
+    DIM sizes AS ARRAY = [2, 3, 4]
+    FOR i = 1 TO passes
+        total = total + LEN(ZEROS(sizes)) + LEN(ONES([2, 3, 4])) + CubeRows(2)
+        IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
+    NEXT i
 ELSEIF pattern$ = "mapread" THEN
     DIM bag AS MAP
     bag{"k"} = "value"
@@ -592,6 +598,14 @@ ELSEIF pattern$ = "maptexts" THEN
         total = total + MapsWithTexts(i MOD 5 + 2)
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
+ELSEIF pattern$ = "useglobal" THEN
+    DIM useRow AS ARRAY = []
+    FOR i = 1 TO passes
+        useRow = [i, i + 1]
+        total = total + REDUCE(LAMBDA USE(useRow) acc, x -> acc + useRow[0], [1], 0)
+        total = total + LEN(FILTER(LAMBDA USE(useRow) x -> x < useRow[0], [1]))
+        IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
+    NEXT i
 ELSEIF pattern$ = "mapjson" THEN
     FOR i = 1 TO passes
         sink$ = JsonOfMap$(i)
@@ -771,4 +785,11 @@ ENDFUNC
 FUNC JsonOfMap$(n)
     DIM m AS MAP = {"id": 1, "name": "item " + STR$(n)}
     RETURN JSON.STRINGIFY$(m)
+ENDFUNC
+
+FUNC CubeRows(n AS INTEGER) AS INTEGER
+    DIM cube[n, n, n]
+    DIM shape = [n, n]
+    DIM grid AS ARRAY = ONES(shape * 2)
+    RETURN LEN(cube) + LEN(grid)
 ENDFUNC

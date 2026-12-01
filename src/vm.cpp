@@ -1423,7 +1423,9 @@ void VM::run() {
                         case OpCode::IDIV:
                             if (y == 0) { int eln = cf.chunk->line_at(trace_ip); throw jdError(ErrCode::DIVISION_BY_ZERO, "Division by zero", eln); }
                             r = jdb_num::int_div(x, y); break; // truncates toward zero
-                        case OpCode::MOD_OP: r = (y != 0) ? jdb_num::int_mod(x, y) : 0; break;
+                        case OpCode::MOD_OP:
+                            if (y == 0) { int eln = cf.chunk->line_at(trace_ip); throw jdError(ErrCode::DIVISION_BY_ZERO, "Division by zero", eln); }
+                            r = jdb_num::int_mod(x, y); break;
                         default: r = 0;
                     }
                     if (overflow) {
@@ -1475,7 +1477,9 @@ void VM::run() {
                             if (y == 0.0) { int eln = cf.chunk->line_at(trace_ip); throw jdError(ErrCode::DIVISION_BY_ZERO, "Division by zero", eln); }
                             // Truncates toward zero, like C++ integer division
                             r = (double)(int64_t)(x / y); want_int = true; break;
-                        case OpCode::MOD_OP: r = (y != 0.0) ? std::fmod(x, y) : 0.0; break;
+                        case OpCode::MOD_OP:
+                            if (y == 0.0) { int eln = cf.chunk->line_at(trace_ip); throw jdError(ErrCode::DIVISION_BY_ZERO, "Division by zero", eln); }
+                            r = std::fmod(x, y); break;
                         default: r = 0.0;
                     }
                     if (want_int) {
@@ -2383,10 +2387,12 @@ void VM::run() {
 
         // ── Arrays ───────────────────────────────────────────
 
-        case OpCode::MAKE_ARRAY: {
+        case OpCode::MAKE_ARRAY:
+        case OpCode::MAKE_CLOSURE: {
             uint16_t count = read_u16();
             Value arr = Value::make_array();
             auto* obj = arr.as_array();
+            obj->is_closure = (op == OpCode::MAKE_CLOSURE);
             obj->elements.resize(count);
             for (int i = count - 1; i >= 0; i--) {
                 obj->elements[i] = pop();
@@ -3136,7 +3142,9 @@ Value VM::arithmetic(const Value& a, const Value& b, OpCode op) {
             case OpCode::IDIV:
                 if (ib == 0) throw jdError(ErrCode::DIVISION_BY_ZERO, "Division by zero");
                 result = jdb_num::int_div(ia, ib); break;
-            case OpCode::MOD_OP: result = (ib != 0) ? jdb_num::int_mod(ia, ib) : 0; break;
+            case OpCode::MOD_OP:
+                if (ib == 0) throw jdError(ErrCode::DIVISION_BY_ZERO, "Division by zero");
+                result = jdb_num::int_mod(ia, ib); break;
             default: result = 0;
         }
         if (overflow) {
@@ -3167,7 +3175,9 @@ Value VM::arithmetic(const Value& a, const Value& b, OpCode op) {
             if (db == 0.0) throw jdError(ErrCode::DIVISION_BY_ZERO, "Division by zero");
             // Integer division on floats: truncate toward zero, return INT64
             return Value::make_i64((int64_t)(da / db));
-        case OpCode::MOD_OP: result = (db != 0.0) ? std::fmod(da, db) : 0.0; break;
+        case OpCode::MOD_OP:
+            if (db == 0.0) throw jdError(ErrCode::DIVISION_BY_ZERO, "Division by zero");
+            result = std::fmod(da, db); break;
         case OpCode::POW:    result = std::pow(da, db); break;
         default: result = 0.0;
     }

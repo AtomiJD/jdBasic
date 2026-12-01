@@ -1,0 +1,413 @@
+' A method called on an array cell that holds a TYPE instance runs the method
+' of that instance's own TYPE, whatever other TYPEs have of that name.
+
+OPTION "EXPLICIT"
+
+TYPE Tile
+    w AS INTEGER
+    h AS INTEGER
+
+    FUNC Label() AS STRING
+        RETURN "tile " + THIS.w
+    ENDFUNC
+
+    FUNC Area()
+        RETURN THIS.w * THIS.h
+    ENDFUNC
+
+    SUB Grow(amount AS INTEGER, times AS INTEGER)
+        THIS.w = THIS.w + amount
+        THIS.h = THIS.h + times
+    ENDSUB
+
+    FUNC Corners()
+        RETURN 4
+    ENDFUNC
+ENDTYPE
+
+TYPE Disc
+    r AS INTEGER
+
+    FUNC Label() AS STRING
+        RETURN "disc " + THIS.r
+    ENDFUNC
+
+    FUNC Area()
+        RETURN 3 * THIS.r * THIS.r
+    ENDFUNC
+
+    SUB Grow(amount AS INTEGER, times AS INTEGER)
+        THIS.r = THIS.r + amount * times
+    ENDSUB
+
+    FUNC Diameter()
+        RETURN 2 * THIS.r
+    ENDFUNC
+ENDTYPE
+
+' Has none of Label, Area, Grow.
+TYPE Box
+    side AS INTEGER
+
+    FUNC Volume()
+        RETURN THIS.side * THIS.side * THIS.side
+    ENDFUNC
+ENDTYPE
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; label
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+SUB CheckText(actual AS STRING, wanted AS STRING, label AS STRING)
+    Check(actual = wanted, label + " (wanted '" + wanted + "', got '" + actual + "')")
+ENDSUB
+
+SUB CheckNum(actual AS DOUBLE, wanted AS DOUBLE, label AS STRING)
+    Check(actual = wanted, label + " (wanted " + wanted + ", got " + actual + ")")
+ENDSUB
+
+FUNC LastIndex() AS INTEGER
+    RETURN 3
+ENDFUNC
+
+FUNC Two() AS INTEGER
+    RETURN 2
+ENDFUNC
+
+DIM c AS Disc
+c.r = 2
+DIM q AS Tile
+q.w = 10
+q.h = 10
+DIM bx AS Box
+bx.side = 3
+
+DIM i0 AS INTEGER = 0
+DIM i1 AS INTEGER = 1
+DIM idx AS ARRAY = [0, 1, 2, 3]
+DIM where AS MAP = {"disc": 2, "tile": 1}
+DIM s AS STRING = ""
+DIM n AS DOUBLE = 0
+
+' ---- statically typed receivers ----
+DIM sd AS Disc
+sd.r = 4
+CheckText(sd.Label(), "disc 4", "a statically typed variable runs its TYPE's Label")
+CheckNum(sd.Area(), 48, "a statically typed variable runs its TYPE's Area")
+sd.Grow(1, 2)
+CheckNum(sd.r, 6, "a statically typed variable runs its TYPE's Grow")
+
+DIM discs[3] AS Disc
+discs[0].r = 1
+discs[2].r = 5
+CheckText(discs[0].Label(), "disc 1", "a cell of a typed array, literal index 0, runs Disc.Label")
+CheckText(discs[i0 + 2].Label(), "disc 5", "the last cell of a typed array, expression index, runs Disc.Label")
+CheckNum(discs[Two()].Area(), 75, "a cell of a typed array, function call index, runs Disc.Area")
+discs[2].Grow(1, 1)
+CheckNum(discs[2].r, 6, "a cell of a typed array runs Disc.Grow")
+
+' ---- map cells ----
+DIM mp AS MAP
+mp{"a"} = c
+mp{"b"} = q
+mp{"x"} = bx
+CheckText(mp{"a"}.Label(), "disc 2", "a map cell holding a Disc runs Disc.Label")
+CheckText(mp{"b"}.Label(), "tile 10", "a map cell holding a Tile runs Tile.Label")
+CheckNum(mp{"a"}.Area(), 12, "a map cell holding a Disc runs Disc.Area")
+CheckNum(mp{"b"}.Area(), 100, "a map cell holding a Tile runs Tile.Area")
+
+' ---- matrix cells ----
+DIM grid[2, 2]
+grid[0, 0] = c
+grid[1, 1] = q
+CheckText(grid[0, 0].Label(), "disc 2", "the first matrix cell runs Disc.Label")
+CheckText(grid[i1, i1].Label(), "tile 10", "the last matrix cell runs Tile.Label")
+CheckNum(grid[0, 0].Area(), 12, "a matrix cell holding a Disc runs Disc.Area")
+CheckNum(grid[1, 1].Area(), 100, "a matrix cell holding a Tile runs Tile.Area")
+
+' ---- APPEND-built array ----
+DIM grown AS ARRAY = []
+grown = APPEND(grown, c)
+grown = APPEND(grown, q)
+CheckText(grown[0].Label(), "disc 2", "a cell of an APPEND-built array runs Disc.Label")
+CheckText(grown[1].Label(), "tile 10", "a cell of an APPEND-built array runs Tile.Label")
+CheckNum(grown[0].Area(), 12, "a cell of an APPEND-built array runs Disc.Area")
+CheckNum(grown[i1].Area(), 100, "a cell of an APPEND-built array runs Tile.Area")
+
+' ---- AS ARRAY parameter ----
+SUB CheckParamArray(items AS ARRAY)
+    CheckText(items[0].Label(), "disc 2", "a cell of an AS ARRAY parameter runs Disc.Label")
+    CheckText(items[1].Label(), "tile 10", "a cell of an AS ARRAY parameter runs Tile.Label")
+    CheckNum(items[0].Area(), 12, "a cell of an AS ARRAY parameter runs Disc.Area")
+    CheckNum(items[1].Area(), 100, "a cell of an AS ARRAY parameter runs Tile.Area")
+ENDSUB
+
+DIM handed AS ARRAY = [c, q]
+CheckParamArray(handed)
+
+' ---- DIM a[n] filled by a[i] = instance ----
+DIM things[4]
+things[0] = c
+things[i1] = q
+things[Two()] = c
+things[3] = q
+
+CheckText(things[0].Label(), "disc 2", "DIM a[n] cell, literal index, runs Disc.Label")
+CheckText(things[1].Label(), "tile 10", "DIM a[n] cell, literal index, runs Tile.Label")
+CheckText(things[i0].Label(), "disc 2", "DIM a[n] cell, variable index, runs Disc.Label")
+CheckText(things[i1].Label(), "tile 10", "DIM a[n] cell, variable index, runs Tile.Label")
+CheckText(things[i1 + 1].Label(), "disc 2", "DIM a[n] cell, expression index, runs Disc.Label")
+CheckText(things[LastIndex()].Label(), "tile 10", "DIM a[n] last cell, function call index, runs Tile.Label")
+CheckText(things[idx[2]].Label(), "disc 2", "DIM a[n] cell, index from an array cell, runs Disc.Label")
+CheckText(things[where{"tile"}].Label(), "tile 10", "DIM a[n] cell, index from a map field, runs Tile.Label")
+
+CheckNum(things[0].Area(), 12, "DIM a[n] cell, literal index, runs Disc.Area")
+CheckNum(things[1].Area(), 100, "DIM a[n] cell, literal index, runs Tile.Area")
+CheckNum(things[i0].Area(), 12, "DIM a[n] cell, variable index, runs Disc.Area")
+CheckNum(things[LastIndex()].Area(), 100, "DIM a[n] last cell, function call index, runs Tile.Area")
+CheckNum(things[where{"disc"}].Area(), 12, "DIM a[n] cell, index from a map field, runs Disc.Area")
+CheckNum(things[0].Area() + things[1].Area(), 112, "two Area answers from cells add up in an expression")
+CheckText("" + things[0].Area(), "12", "Area of a Disc cell, a FUNC without result type, prints as a number")
+CheckText("" + things[1].Area(), "100", "Area of a Tile cell, a FUNC without result type, prints as a number")
+
+FUNC CellLabel(at AS INTEGER) AS STRING
+    DIM own[2]
+    DIM d AS Disc
+    d.r = 7
+    DIM t AS Tile
+    t.w = 8
+    t.h = 2
+    own[0] = d
+    own[1] = t
+    RETURN own[at].Label()
+ENDFUNC
+CheckText(CellLabel(0), "disc 7", "inside a FUNC a DIM a[n] cell runs Disc.Label")
+CheckText(CellLabel(1), "tile 8", "inside a FUNC a DIM a[n] cell runs Tile.Label")
+
+' ---- one element ----
+DIM lone[1]
+lone[0] = c
+CheckText(lone[0].Label(), "disc 2", "the cell of a one element array runs Disc.Label")
+CheckNum(lone[0].Area(), 12, "the cell of a one element array runs Disc.Area")
+DIM loneLit AS ARRAY = [c]
+CheckText(loneLit[0].Label(), "disc 2", "the cell of a one element literal array runs Disc.Label")
+
+' ---- array built from a literal ----
+DIM lit AS ARRAY = [c, q]
+CheckText(lit[0].Label(), "disc 2", "a literal array cell runs Disc.Label")
+CheckText(lit[1].Label(), "tile 10", "a literal array cell runs Tile.Label")
+CheckText(lit[i0].Label(), "disc 2", "a literal array cell, variable index, runs Disc.Label")
+CheckText(lit[i1].Label(), "tile 10", "a literal array cell, variable index, runs Tile.Label")
+CheckNum(lit[0].Area(), 12, "a literal array cell runs Disc.Area")
+CheckNum(lit[1].Area(), 100, "a literal array cell runs Tile.Area")
+
+DIM swapped AS ARRAY = [q, c]
+CheckText(swapped[0].Label(), "tile 10", "a literal array with the Tile first runs Tile.Label")
+CheckText(swapped[1].Label(), "disc 2", "a literal array with the Disc last runs Disc.Label")
+
+' ---- local array filled from parameters AS <TYPE> ----
+SUB CheckLocalArray(d AS Disc, t AS Tile)
+    DIM own[2]
+    own[0] = d
+    own[1] = t
+    DIM k AS INTEGER = 1
+    CheckText(own[0].Label(), "disc 2", "a SUB's local array filled from a parameter runs Disc.Label")
+    CheckText(own[k].Label(), "tile 10", "a SUB's local array filled from a parameter runs Tile.Label")
+    CheckNum(own[0].Area(), 12, "a SUB's local array filled from a parameter runs Disc.Area")
+    CheckNum(own[k].Area(), 100, "a SUB's local array filled from a parameter runs Tile.Area")
+    DIM built AS ARRAY = [d, t]
+    CheckText(built[0].Label(), "disc 2", "a SUB's local literal array of parameters runs Disc.Label")
+    CheckText(built[1].Label(), "tile 10", "a SUB's local literal array of parameters runs Tile.Label")
+ENDSUB
+CheckLocalArray(c, q)
+
+FUNC LocalAreas(d AS Disc, t AS Tile) AS STRING
+    DIM own[2]
+    own[0] = d
+    own[1] = t
+    RETURN "" + own[0].Area() + " " + own[1].Area()
+ENDFUNC
+CheckText(LocalAreas(c, q), "12 100", "a FUNC's local array filled from parameters runs each TYPE's Area")
+
+' ---- DYNAMIC variables that took the cell ----
+DIM it AS DYNAMIC
+it = things[0]
+CheckText(it.Label(), "disc 2", "a DYNAMIC variable that took a Disc cell runs Disc.Label")
+CheckNum(it.Area(), 12, "a DYNAMIC variable that took a Disc cell runs Disc.Area")
+it = things[1]
+CheckText(it.Label(), "tile 10", "a DYNAMIC variable that took a Tile cell runs Tile.Label")
+CheckNum(it.Area(), 100, "a DYNAMIC variable that took a Tile cell runs Tile.Area")
+it = lit[0]
+CheckText(it.Label(), "disc 2", "a DYNAMIC variable that took a literal array's Disc cell runs Disc.Label")
+
+FUNC DynLabel(at AS INTEGER, d AS Disc, t AS Tile) AS STRING
+    DIM own AS ARRAY = [d, t]
+    DIM taken AS DYNAMIC
+    taken = own[at]
+    RETURN taken.Label()
+ENDFUNC
+CheckText(DynLabel(0, c, q), "disc 2", "inside a FUNC a DYNAMIC variable runs Disc.Label")
+CheckText(DynLabel(1, c, q), "tile 10", "inside a FUNC a DYNAMIC variable runs Tile.Label")
+
+' ---- only one TYPE declares the method ----
+DIM solo[3]
+solo[0] = c
+solo[1] = q
+solo[2] = bx
+CheckNum(solo[0].Diameter(), 4, "a method only Disc declares runs on a Disc cell")
+CheckNum(solo[1].Corners(), 4, "a method only Tile declares runs on a Tile cell")
+CheckNum(solo[Two()].Volume(), 27, "a method only Box declares runs on the last cell")
+DIM soloLit AS ARRAY = [bx]
+CheckNum(soloLit[0].Volume(), 27, "a method only Box declares runs on a literal array cell")
+
+' ---- the instance's TYPE has no method of that name ----
+DIM caught AS BOOLEAN = FALSE
+DIM message AS STRING = ""
+
+SUB CheckRaised(wanted AS STRING, label AS STRING)
+    Check(caught, label + " raises")
+    CheckText(message, wanted, label + " sets ERRMSG$")
+    caught = FALSE
+    message = ""
+ENDSUB
+
+TRY
+    s = solo[2].Label()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("Undefined function: BOX.LABEL", "Label on a Box cell, literal index,")
+
+DIM boxAt AS INTEGER = 2
+TRY
+    s = solo[boxAt].Label()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("Undefined function: BOX.LABEL", "Label on a Box cell, variable index,")
+
+TRY
+    n = solo[2].Area()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("Undefined function: BOX.AREA", "Area on a Box cell")
+
+DIM boxes AS ARRAY = [c, bx]
+TRY
+    s = boxes[1].Label()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("Undefined function: BOX.LABEL", "Label on a literal array's Box cell")
+
+TRY
+    it = solo[2]
+    s = "" + it.Label()
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("Undefined function: BOX.LABEL", "Label on a DYNAMIC variable holding a Box")
+
+TRY
+    solo[2].Grow(1, 1)
+CATCH
+    caught = TRUE
+    message = ERRMSG$
+ENDTRY
+CheckRaised("Undefined function: BOX.GROW", "the SUB Grow on a Box cell")
+CheckNum(solo[2].Volume(), 27, "a refused Grow leaves the Box as it was")
+
+SUB TryInside(item AS Box)
+    DIM own[1]
+    own[0] = item
+    DIM got AS STRING = ""
+    TRY
+        got = own[0].Label()
+    CATCH
+        caught = TRUE
+        message = ERRMSG$
+    ENDTRY
+ENDSUB
+TryInside(bx)
+CheckRaised("Undefined function: BOX.LABEL", "Label on a Box cell inside a SUB")
+
+' ---- SUB with arguments, called as a statement ----
+DIM gd AS Disc
+gd.r = 2
+DIM gt AS Tile
+gt.w = 10
+gt.h = 10
+DIM herd[2]
+herd[0] = gd
+herd[1] = gt
+
+herd[0].Grow(1, 1)
+CheckNum(gd.r, 3, "Grow with literals on a Disc cell changes the variable it was stored from")
+CheckText(herd[0].Label(), "disc 3", "the Disc cell shows its own growth")
+herd[1].Grow(5, 2)
+CheckNum(gt.w, 15, "Grow with literals on a Tile cell changes the Tile's w")
+CheckNum(gt.h, 12, "Grow with literals on a Tile cell changes the Tile's h")
+
+DIM amt AS INTEGER = 2
+DIM reps AS INTEGER = 3
+herd[i0].Grow(amt, reps)
+CheckNum(gd.r, 9, "Grow with variables on a Disc cell")
+herd[i0].Grow(amt - 1, reps - 2)
+CheckNum(gd.r, 10, "Grow with expressions on a Disc cell")
+herd[i0].Grow(Two(), LastIndex())
+CheckNum(gd.r, 16, "Grow with function call answers on a Disc cell")
+herd[i0].Grow(idx[1], idx[2])
+CheckNum(gd.r, 18, "Grow with array cells on a Disc cell")
+herd[i0].Grow(where{"disc"}, where{"tile"})
+CheckNum(gd.r, 20, "Grow with map fields on a Disc cell")
+herd[i1].Grow(amt, reps)
+CheckNum(gt.w, 17, "Grow with variables on a Tile cell changes w")
+CheckNum(gt.h, 15, "Grow with variables on a Tile cell changes h")
+CheckNum(herd[0].Area(), 1200, "Area of the grown Disc cell")
+CheckNum(herd[1].Area(), 255, "Area of the grown Tile cell")
+
+DIM ld AS Disc
+ld.r = 2
+DIM lt AS Tile
+lt.w = 10
+lt.h = 10
+DIM pair AS ARRAY = [ld, lt]
+pair[0].Grow(1, 1)
+pair[1].Grow(5, 5)
+CheckNum(ld.r, 3, "Grow on a literal array's Disc cell changes the stored variable")
+CheckNum(lt.w, 15, "Grow on a literal array's Tile cell changes w")
+CheckNum(lt.h, 15, "Grow on a literal array's Tile cell changes h")
+
+SUB GrowInLocal(d AS Disc, t AS Tile)
+    DIM own[2]
+    own[0] = d
+    own[1] = t
+    own[0].Grow(2, 2)
+    own[1].Grow(1, 4)
+ENDSUB
+GrowInLocal(ld, lt)
+CheckNum(ld.r, 7, "Grow on a SUB's local array cell changes the caller's Disc")
+CheckNum(lt.w, 16, "Grow on a SUB's local array cell changes the caller's Tile w")
+CheckNum(lt.h, 19, "Grow on a SUB's local array cell changes the caller's Tile h")
+
+DIM mover AS DYNAMIC
+mover = pair[0]
+mover.Grow(1, 3)
+CheckNum(ld.r, 10, "Grow through a DYNAMIC variable that took the cell changes the same Disc")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

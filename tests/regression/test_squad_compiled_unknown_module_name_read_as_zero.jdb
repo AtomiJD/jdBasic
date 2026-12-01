@@ -1,0 +1,409 @@
+' A read of Module.name where the imported module has no such name, or does not
+' export it, is refused by jdBasic -c with "undeclared variable", as a write to
+' it is. Names that do resolve keep working on both backends. Ticket 1211.
+'
+' The modules and the programs that import them are written to a temp directory.
+' A refused program must leave no exe. An accepted program runs interpreted and
+' compiled and prints one line per check, which is counted here. In the source
+' lines ~ stands for a double quote.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM nl$ AS STRING = CHR$(10)
+DIM src$ AS STRING = ""
+DIM work$ AS STRING = ""
+DIM compiler$ AS STRING = ""
+DIM made_files AS ARRAY = []
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB L(text$)
+    src$ = src$ + REPLACE$(text$, "~", CHR$(34)) + nl$
+ENDSUB
+
+SUB SaveSource(file_name$)
+    DIM full$ AS STRING = work$ + "/" + file_name$
+    TXTWRITER full$, src$
+    made_files = APPEND(made_files, full$)
+    src$ = ""
+ENDSUB
+
+SUB Judge(output$, title$)
+    DIM rows AS ARRAY = SPLIT(output$, CHR$(10))
+    DIM done AS BOOLEAN = FALSE
+    DIM k AS INTEGER = 0
+    DIM row$ AS STRING = ""
+    FOR k = 0 TO LEN(rows) - 1
+        row$ = TRIM$(REPLACE$("" + rows[k], CHR$(13), ""))
+        IF LEFT$(row$, 3) = "OK|" THEN
+            passed = passed + 1
+        ELSEIF LEFT$(row$, 3) = "NO|" THEN
+            Check(FALSE, title$ + ": " + MID$(row$, 3))
+        ELSEIF row$ = "DONE" THEN
+            done = TRUE
+        ENDIF
+    NEXT k
+    Check(done, title$ + ": the program runs to its end")
+    IF NOT done THEN PRINT "  output was: "; output$
+ENDSUB
+
+SUB Prologue(module_name$)
+    src$ = ""
+    L("OPTION ~EXPLICIT~")
+    L("IMPORT " + module_name$)
+    L("SUB Expect(got$, want$, label$)")
+    L("    IF got$ = want$ THEN")
+    L("        PRINT ~OK|~; label$")
+    L("    ELSE")
+    L("        PRINT ~NO|~; label$; ~ (want ~; want$; ~, got ~; got$; ~)~")
+    L("    ENDIF")
+    L("ENDSUB")
+ENDSUB
+
+' Runs the program in src$ interpreted and compiled
+SUB RunCase(case_name$, title$)
+    L("PRINT ~DONE~")
+    SaveSource(case_name$ + ".jdb")
+    DIM source_path$ AS STRING = work$ + "/" + case_name$ + ".jdb"
+    DIM exe_path$ AS STRING = work$ + "/" + case_name$ + ".exe"
+    DIM child AS MAP
+
+    child = OS.EXEC(compiler$, [source_path$])
+    Judge("" + child{"output"}, title$ + ", interpreted")
+
+    child = OS.EXEC(compiler$, ["-c", source_path$])
+    IF FILE.EXISTS(exe_path$) THEN
+        Check(TRUE, title$ + ": -c accepts the program")
+        made_files = APPEND(made_files, exe_path$)
+        child = OS.EXEC(exe_path$, [])
+        Judge("" + child{"output"}, title$ + ", compiled")
+    ELSE
+        Check(FALSE, title$ + ": -c accepts the program")
+        PRINT "  compiler said: "; child{"output"}
+    ENDIF
+ENDSUB
+
+' -c has to refuse the program: no exe, and the name with its line in the message
+SUB Refused(case_name$, program$, wanted$, line_no AS INTEGER, title$)
+    DIM source_path$ AS STRING = work$ + "/" + case_name$ + ".jdb"
+    DIM exe_path$ AS STRING = work$ + "/" + case_name$ + ".exe"
+    TXTWRITER source_path$, program$
+    made_files = APPEND(made_files, source_path$)
+    DIM child AS MAP = OS.EXEC(compiler$, ["-c", source_path$])
+    DIM said$ AS STRING = UCASE$("" + child{"output"})
+    DIM no_exe AS BOOLEAN = NOT FILE.EXISTS(exe_path$)
+    DIM named AS BOOLEAN = INSTR(said$, "UNDECLARED VARIABLE '" + UCASE$(wanted$) + "'") >= 0
+    DIM lined AS BOOLEAN = INSTR(said$, "AT " + line_no + ": UNDECLARED VARIABLE") >= 0
+    Check(no_exe, title$ + ": -c writes no exe")
+    Check(named, title$ + ": -c says undeclared variable '" + wanted$ + "'")
+    Check(lined, title$ + ": -c names line " + line_no)
+    IF NOT no_exe THEN made_files = APPEND(made_files, exe_path$)
+ENDSUB
+
+' body$ starts on line 3 of the program; | separates its lines
+SUB RefusedExplicit(case_name$, body$, wanted$, line_no AS INTEGER, title$)
+    src$ = ""
+    L("OPTION ~EXPLICIT~")
+    L("IMPORT SQMQ")
+    L(REPLACE$(body$, "|", nl$))
+    DIM program$ AS STRING = src$
+    src$ = ""
+    Refused(case_name$, program$, wanted$, line_no, title$)
+ENDSUB
+
+SUB InterpreterRefuses(case_name$, body$, wanted$, title$)
+    src$ = ""
+    L("OPTION ~EXPLICIT~")
+    L("IMPORT SQMQ")
+    L(body$)
+    SaveSource(case_name$ + ".jdb")
+    DIM child AS MAP = OS.EXEC(compiler$, [work$ + "/" + case_name$ + ".jdb"])
+    DIM said$ AS STRING = UCASE$("" + child{"output"})
+    Check(INSTR(said$, "UNDECLARED VARIABLE '" + UCASE$(wanted$) + "'") >= 0, title$ + ": the interpreter refuses '" + wanted$ + "'")
+    Check(INSTR(said$, "#20") >= 0, title$ + ": the interpreter stops with error 20")
+ENDSUB
+
+SUB WriteModules()
+    src$ = ""
+    L("EXPORT MODULE SQMQ")
+    L("DIM hidden AS INTEGER = 4")
+    L("DIM secret AS ARRAY = [1, 2]")
+    L("EXPORT DIM count AS INTEGER = 7")
+    L("EXPORT DIM zero AS INTEGER = 0")
+    L("EXPORT DIM blank AS STRING = ~~")
+    L("EXPORT DIM cfg AS MAP = {~a~: 5}")
+    L("EXPORT DIM nocfg AS MAP = {}")
+    L("EXPORT DIM v AS ARRAY = [10, 20, 30]")
+    L("EXPORT DIM nov AS ARRAY = []")
+    L("EXPORT DIM one AS ARRAY = [8]")
+    L("EXPORT CONST LIMIT = 50")
+    L("EXPORT ENUM Shade")
+    L("    DARK")
+    L("    LIGHT")
+    L("ENDENUM")
+    L("EXPORT FUNC Twice(n AS INTEGER) AS INTEGER")
+    L("    RETURN n * 2")
+    L("ENDFUNC")
+    L("EXPORT SUB Bump()")
+    L("    count = count + 1")
+    L("ENDSUB")
+    L("EXPORT FUNC BareSum() AS INTEGER")
+    L("    RETURN count + hidden + LIMIT + v[1] + cfg{~a~}")
+    L("ENDFUNC")
+    L("EXPORT FUNC QualifiedSum() AS INTEGER")
+    L("    RETURN SQMQ.count + hidden + SQMQ.LIMIT + SQMQ.v[1] + SQMQ.cfg{~a~}")
+    L("ENDFUNC")
+    L("EXPORT FUNC QualifiedHidden$()")
+    L("    RETURN ~~ + SQMQ.hidden")
+    L("ENDFUNC")
+    L("EXPORT FUNC SecretSum() AS INTEGER")
+    L("    RETURN secret[0] + secret[1]")
+    L("ENDFUNC")
+    SaveSource("SQMQ.jdb")
+
+    L("EXPORT MODULE SQMQB")
+    L("EXPORT DIM count AS INTEGER = 21")
+    SaveSource("SQMQB.jdb")
+
+    L("EXPORT MODULE SQMQA")
+    L("IMPORT SQMQB")
+    L("EXPORT FUNC FromB() AS INTEGER")
+    L("    RETURN SQMQB.count")
+    L("ENDFUNC")
+    SaveSource("SQMQA.jdb")
+ENDSUB
+
+SUB RefusalCases()
+    RefusedExplicit("typo", "PRINT SQMQ.cuont", "SQMQ.cuont", 3, "PRINT of a misspelled name")
+    RefusedExplicit("private", "PRINT SQMQ.hidden + 1", "SQMQ.hidden", 3, "a name declared without EXPORT")
+    RefusedExplicit("privbare", "PRINT SQMQ.hidden", "SQMQ.hidden", 3, "a not exported name printed alone")
+    RefusedExplicit("othercase", "PRINT sqmq.Cuont", "SQMQ.cuont", 3, "misspelled name with the module in other case")
+    RefusedExplicit("insub", "SUB Show()|    PRINT SQMQ.cuont|ENDSUB|Show()", "SQMQ.cuont", 4, "read inside a SUB")
+    RefusedExplicit("insubpriv", "SUB Show()|    PRINT SQMQ.hidden|ENDSUB|Show()", "SQMQ.hidden", 4, "not exported name read inside a SUB")
+    RefusedExplicit("infunc", "FUNC Get() AS INTEGER|    RETURN SQMQ.cuont|ENDFUNC|PRINT Get()", "SQMQ.cuont", 4, "read inside a FUNC")
+    RefusedExplicit("infuncexpr", "FUNC Get() AS INTEGER|    DIM n AS INTEGER = 1|    n = n + SQMQ.hidden|    RETURN n|ENDFUNC|PRINT Get()", "SQMQ.hidden", 5, "read in an expression inside a FUNC")
+    RefusedExplicit("ifcond", "IF SQMQ.cuont = 0 THEN|    PRINT 1|ENDIF", "SQMQ.cuont", 3, "read in an IF condition")
+    RefusedExplicit("argbuiltin", "PRINT ABS(SQMQ.cuont)", "SQMQ.cuont", 3, "argument of a builtin call")
+    RefusedExplicit("argmodule", "PRINT SQMQ.Twice(SQMQ.cuont)", "SQMQ.cuont", 3, "argument of a module FUNC call")
+    RefusedExplicit("argsub", "SUB ShowArg(n)|    PRINT n|ENDSUB|ShowArg(SQMQ.hidden)", "SQMQ.hidden", 6, "argument of a SUB call")
+    RefusedExplicit("rhs", "DIM x AS INTEGER = 0|x = SQMQ.cuont|PRINT x", "SQMQ.cuont", 4, "right side of an assignment")
+    RefusedExplicit("rhsdim", "DIM x AS INTEGER = SQMQ.hidden|PRINT x", "SQMQ.hidden", 3, "value of a DIM")
+    RefusedExplicit("rhsmodule", "SQMQ.count = SQMQ.cuont + 1", "SQMQ.cuont", 3, "right side of an assignment to a module variable")
+    RefusedExplicit("rhscell", "DIM a AS ARRAY = [0]|a[0] = SQMQ.cuont", "SQMQ.cuont", 4, "value written to an array cell")
+    RefusedExplicit("rhsfield", "DIM m AS MAP|m{~k~} = SQMQ.cuont", "SQMQ.cuont", 4, "value written to a map field")
+    RefusedExplicit("literal", "DIM a AS ARRAY = [1, SQMQ.cuont]|PRINT LEN(a)", "SQMQ.cuont", 3, "element of an array literal")
+    RefusedExplicit("idxzero", "PRINT SQMQ.cuont[0]", "SQMQ.cuont", 3, "unknown name followed by an index")
+    RefusedExplicit("idxvar", "DIM i AS INTEGER = 1|PRINT SQMQ.cuont[i + 1]", "SQMQ.cuont", 4, "unknown name followed by a computed index")
+    RefusedExplicit("idxpriv", "PRINT SQMQ.secret[1]", "SQMQ.secret", 3, "not exported array followed by an index")
+    RefusedExplicit("key", "PRINT SQMQ.cuont{~a~}", "SQMQ.cuont", 3, "unknown name followed by a key")
+    RefusedExplicit("keyvar", "DIM k AS STRING = ~a~|PRINT SQMQ.cuont{k}", "SQMQ.cuont", 4, "unknown name followed by a variable key")
+    RefusedExplicit("idxfunc", "FUNC Get() AS INTEGER|    RETURN SQMQ.cuont[0]|ENDFUNC|PRINT Get()", "SQMQ.cuont", 4, "unknown name indexed inside a FUNC")
+    RefusedExplicit("write", "SQMQ.cuont = 5", "SQMQ.cuont", 3, "write to an unknown name")
+
+    src$ = ""
+    L("IMPORT SQMQ")
+    L("PRINT SQMQ.cuont")
+    DIM loose$ AS STRING = src$
+    src$ = ""
+    Refused("loose", loose$, "SQMQ.cuont", 2, "without OPTION EXPLICIT a misspelled name")
+
+    L("IMPORT SQMQ")
+    L("PRINT ~OK|without the option the interpreter runs the read~")
+    L("IF TYPEOF(SQMQ.cuont) = ~NONE~ THEN PRINT ~OK|~; ~NONE~ ELSE PRINT ~NO|without the option the interpreter answers NONE~")
+    L("PRINT ~DONE~")
+    SaveSource("loosei.jdb")
+    DIM child AS MAP = OS.EXEC(compiler$, [work$ + "/loosei.jdb"])
+    Judge("" + child{"output"}, "without OPTION EXPLICIT, interpreted")
+
+    InterpreterRefuses("itypo", "PRINT SQMQ.cuont", "SQMQ.cuont", "misspelled name")
+    InterpreterRefuses("ipriv", "PRINT SQMQ.hidden + 1", "SQMQ.hidden", "name declared without EXPORT")
+ENDSUB
+
+SUB CaseVariables()
+    Prologue("SQMQ")
+    L("FUNC Five() AS INTEGER")
+    L("    RETURN 5")
+    L("ENDFUNC")
+    L("Expect(~~ + SQMQ.count, ~7~, ~an exported variable is read~)")
+    L("Expect(~~ + (SQMQ.count + 1), ~8~, ~an exported variable is read in an expression~)")
+    L("Expect(~~ + SQMQ.zero, ~0~, ~an exported variable holding 0 is read~)")
+    L("Expect(~[~ + SQMQ.blank + ~]~, ~[]~, ~an exported empty string is read~)")
+    L("Expect(~~ + sqmq.Count, ~7~, ~a module name written in other case is accepted~)")
+    L("Expect(~~ + SQMQ.COUNT, ~7~, ~a member name written in other case is accepted~)")
+    L("SQMQ.count = 9")
+    L("Expect(~~ + SQMQ.count, ~9~, ~an exported variable takes a literal~)")
+    L("DIM num AS INTEGER = 11")
+    L("SQMQ.count = num")
+    L("Expect(~~ + SQMQ.count, ~11~, ~an exported variable takes a variable~)")
+    L("SQMQ.count = num * 2")
+    L("Expect(~~ + SQMQ.count, ~22~, ~an exported variable takes an expression~)")
+    L("SQMQ.count = Five()")
+    L("Expect(~~ + SQMQ.count, ~5~, ~an exported variable takes a FUNC answer~)")
+    L("DIM a AS ARRAY = [13]")
+    L("SQMQ.count = CINT(a[0])")
+    L("Expect(~~ + SQMQ.count, ~13~, ~an exported variable takes an array cell~)")
+    L("DIM box AS MAP")
+    L("box{~n~} = 15")
+    L("SQMQ.count = CINT(box{~n~})")
+    L("Expect(~~ + SQMQ.count, ~15~, ~an exported variable takes a map field~)")
+    L("SQMQ.count = SQMQ.count + 1")
+    L("Expect(~~ + SQMQ.count, ~16~, ~an exported variable is read and written in one statement~)")
+    L("DIM got AS INTEGER = SQMQ.count")
+    L("Expect(~~ + got, ~16~, ~an exported variable is the value of a DIM~)")
+    L("IF SQMQ.count = 16 THEN Expect(~yes~, ~yes~, ~an exported variable is read in an IF condition~) ELSE Expect(~no~, ~yes~, ~an exported variable is read in an IF condition~)")
+    L("Expect(~~ + SQMQ.Twice(SQMQ.count), ~32~, ~an exported variable is a call argument~)")
+    L("SUB Look()")
+    L("    SQMQ.count = SQMQ.count + 4")
+    L("    Expect(~~ + SQMQ.count, ~20~, ~a SUB of the program reads and writes an exported variable~)")
+    L("ENDSUB")
+    L("FUNC Peek() AS INTEGER")
+    L("    RETURN sqmq.count + 1")
+    L("ENDFUNC")
+    L("Look()")
+    L("Expect(~~ + Peek(), ~21~, ~a FUNC of the program reads an exported variable~)")
+    RunCase("vars", "exported variables")
+ENDSUB
+
+SUB CaseContainers()
+    Prologue("SQMQ")
+    L("Expect(~~ + SQMQ.LIMIT, ~50~, ~an exported CONST is read~)")
+    L("Expect(~~ + sqmq.limit, ~50~, ~an exported CONST is read in other case~)")
+    L("Expect(~~ + SQMQ.cfg{~a~}, ~5~, ~a key of an exported MAP is read~)")
+    L("DIM k AS STRING = ~a~")
+    L("Expect(~~ + SQMQ.cfg{k}, ~5~, ~a variable key of an exported MAP is read~)")
+    L("Expect(~~ + MAP.SIZE(SQMQ.cfg), ~1~, ~an exported MAP is a call argument~)")
+    L("Expect(~~ + MAP.SIZE(SQMQ.nocfg), ~0~, ~an exported empty MAP is read~)")
+    L("Expect(~~ + SQMQ.v[0], ~10~, ~the first cell of an exported ARRAY is read~)")
+    L("Expect(~~ + SQMQ.v[1], ~20~, ~a cell of an exported ARRAY is read~)")
+    L("DIM i AS INTEGER = 1")
+    L("Expect(~~ + SQMQ.v[i + 1], ~30~, ~the last cell of an exported ARRAY is read~)")
+    L("Expect(~~ + LEN(SQMQ.v), ~3~, ~an exported ARRAY is a call argument~)")
+    L("Expect(~~ + LEN(SQMQ.nov), ~0~, ~an exported empty ARRAY is read~)")
+    L("Expect(~~ + SQMQ.one[0], ~8~, ~the only cell of an exported ARRAY is read~)")
+    L("SQMQ.v[1] = 25")
+    L("Expect(~~ + SQMQ.v[1], ~25~, ~a cell of an exported ARRAY is written~)")
+    L("FUNC Peek() AS INTEGER")
+    L("    RETURN SQMQ.LIMIT + SQMQ.v[2] + SQMQ.cfg{~a~}")
+    L("ENDFUNC")
+    L("Expect(~~ + Peek(), ~85~, ~a FUNC of the program reads CONST, ARRAY and MAP~)")
+    RunCase("containers", "exported CONST, MAP and ARRAY")
+ENDSUB
+
+SUB CaseCalls()
+    Prologue("SQMQ")
+    L("Expect(~~ + SQMQ.Twice(4), ~8~, ~an exported FUNC is called~)")
+    L("SQMQ.Bump()")
+    L("Expect(~~ + SQMQ.count, ~8~, ~an exported SUB is called~)")
+    L("Expect(~~ + SELECT(SQMQ.Twice@, [1, 2, 3])[2], ~6~, ~Module.Fn@ is passed to a builtin~)")
+    L("DIM f = SQMQ.Twice@")
+    L("Expect(~~ + f(21), ~42~, ~Module.Fn@ kept in a variable is called~)")
+    L("FUNC Peek() AS INTEGER")
+    L("    RETURN SELECT(SQMQ.Twice@, [5])[0]")
+    L("ENDFUNC")
+    L("Expect(~~ + Peek(), ~10~, ~Module.Fn@ is used inside a FUNC~)")
+    RunCase("calls", "exported FUNC, SUB and Fn@")
+ENDSUB
+
+SUB CaseOwnNames()
+    Prologue("SQMQ")
+    ' 7 + 4 + 50 + 20 + 5
+    L("Expect(~~ + SQMQ.BareSum(), ~86~, ~a module reads its own names unqualified~)")
+    L("Expect(~~ + SQMQ.QualifiedSum(), ~86~, ~a module reads its own names qualified~)")
+    L("Expect(~~ + SQMQ.SecretSum(), ~3~, ~a module indexes its own not exported array~)")
+    RunCase("own", "a module's own code")
+
+    Prologue("SQMQ")
+    L("Expect(SQMQ.QualifiedHidden$(), ~4~, ~a module reads its own not exported name qualified~)")
+    RunCase("ownhidden", "a module's own code, not exported name")
+ENDSUB
+
+SUB CaseThroughModule()
+    Prologue("SQMQA")
+    L("Expect(~~ + SQMQB.count, ~21~, ~a module reached through another module is read~)")
+    L("Expect(~~ + SQMQA.FromB(), ~21~, ~the module in between reads it too~)")
+    L("FUNC Peek() AS INTEGER")
+    L("    RETURN SQMQB.count + 1")
+    L("ENDFUNC")
+    L("Expect(~~ + Peek(), ~22~, ~a FUNC reads a module reached through another module~)")
+    RunCase("through", "module reached through another module")
+ENDSUB
+
+SUB CaseEnum()
+    Prologue("SQMQ")
+    L("Expect(~~ + Shade.DARK, ~0~, ~the first member of an exported ENUM is read by its bare name~)")
+    L("Expect(~~ + Shade.LIGHT, ~1~, ~an exported ENUM is read by its bare name~)")
+    L("FUNC Peek() AS INTEGER")
+    L("    RETURN Shade.LIGHT + 1")
+    L("ENDFUNC")
+    L("Expect(~~ + Peek(), ~2~, ~a FUNC reads an exported ENUM~)")
+    RunCase("enum", "exported ENUM")
+ENDSUB
+
+SUB CaseOtherDotted()
+    Prologue("SQMQ")
+    L("TYPE Point")
+    L("    x AS INTEGER")
+    L("ENDTYPE")
+    L("DIM p AS Point")
+    L("p.x = 3")
+    L("Expect(~~ + p.x, ~3~, ~a TYPE field is read~)")
+    L("DIM m AS MAP")
+    L("Expect(TYPEOF(m.x), ~NONE~, ~m.x on a MAP without the key is NONE~)")
+    L("Expect(~~ + (MATH.PI > 3.14 ANDALSO MATH.PI < 3.15), ~~ + TRUE, ~MATH.PI is read~)")
+    L("Expect(~~ + (MATH.E > 2.71 ANDALSO MATH.E < 2.72), ~~ + TRUE, ~MATH.E is read~)")
+    L("FUNC Peek() AS INTEGER")
+    L("    DIM q AS Point")
+    L("    q.x = 4")
+    L("    DIM inner AS MAP")
+    L("    Expect(TYPEOF(inner.x), ~NONE~, ~m.x on a MAP inside a FUNC is NONE~)")
+    L("    RETURN q.x + p.x")
+    L("ENDFUNC")
+    L("Expect(~~ + Peek(), ~7~, ~TYPE fields are read inside a FUNC~)")
+    RunCase("dotted", "dotted names whose head is no module")
+ENDSUB
+
+DIM candidates AS ARRAY = ["build/jdbasic", "../../build/jdbasic", "build\jdBasic.exe", "..\..\build\jdBasic.exe"]
+DIM c AS INTEGER = 0
+FOR c = 0 TO LEN(candidates) - 1
+    IF compiler$ = "" ANDALSO FILE.EXISTS("" + candidates[c]) THEN compiler$ = "" + candidates[c]
+NEXT c
+
+IF compiler$ = "" THEN
+    Check(FALSE, "the jdBasic binary is found under build/")
+ELSE
+    ' a compiled child finds its runtime library beside the compiler
+    IF INSTR(compiler$, "/") >= 0 THEN SETENV "LD_LIBRARY_PATH", LEFT$(compiler$, LEN(compiler$) - LEN("/jdbasic"))
+    work$ = MKTEMP$("sqmq")
+    MKDIR work$
+    WriteModules()
+    CaseVariables()
+    CaseContainers()
+    CaseCalls()
+    CaseOwnNames()
+    CaseThroughModule()
+    CaseEnum()
+    CaseOtherDotted()
+    RefusalCases()
+    IF FILE.EXISTS(work$ + "/jdbasic_default.ttf") THEN made_files = APPEND(made_files, work$ + "/jdbasic_default.ttf")
+    DIM f AS INTEGER = 0
+    FOR f = 0 TO LEN(made_files) - 1
+        KILL "" + made_files[f]
+    NEXT f
+    TRY
+        RMDIR work$
+    CATCH
+        PRINT "note: temp directory left behind: "; work$
+    ENDTRY
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

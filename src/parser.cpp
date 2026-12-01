@@ -961,7 +961,11 @@ StmtPtr Parser::parse_statement() {
             if (stmt->kind == StmtKind::FUNCTION || stmt->kind == StmtKind::SUB ||
                 stmt->kind == StmtKind::TYPE_DECL ||
                 stmt->kind == StmtKind::DIM || stmt->kind == StmtKind::LET) {
-                stmt->label = "__EXPORT__";
+                // AS DATE is recorded only in the label of the DIM
+                if (stmt->kind == StmtKind::DIM && upper_copy(stmt->label) == "DATE")
+                    stmt->exported_date = true;
+                else
+                    stmt->label = "__EXPORT__";
             }
             return stmt;
         }
@@ -1510,6 +1514,7 @@ std::vector<Param> Parser::parse_params() {
             Param p;
             p.name = expect(TokenType::IDENTIFIER, "parameter name").value;
             if (match(TokenType::AS)) {
+                p.as_date = check(TokenType::IDENTIFIER) && current().value == "DATE";
                 p.type = parse_type();
                 p.type_name = last_udt_name;
             }
@@ -1569,7 +1574,9 @@ StmtPtr Parser::parse_function() {
     s->ext().params = parse_params();
 
     if (match(TokenType::AS)) {
+        s->returns_date = check(TokenType::IDENTIFIER) && current().value == "DATE";
         s->return_type = parse_type();
+        if (!last_udt_name.empty()) s->ext().return_udt = last_udt_name;
     }
     expect_newline();
     skip_newlines();
@@ -2901,7 +2908,8 @@ std::vector<StmtPtr> Parser::import_module(const std::string& module_name, int l
         if (s->kind == StmtKind::LET || s->kind == StmtKind::DIM) {
             if (s->var_name.find('.') == std::string::npos) {
                 module_vars.insert(s->var_name);
-                if (s->label == "__EXPORT__") exported_vars.insert(s->var_name);
+                if (s->label == "__EXPORT__" || s->exported_date)
+                    exported_vars.insert(s->var_name);
             }
         }
         if (s->kind == StmtKind::ASSIGN) {
@@ -3002,8 +3010,11 @@ std::vector<StmtPtr> Parser::import_module(const std::string& module_name, int l
     for (auto& v : module_vars) {
         if (exported_vars.count(v))
             var_map[v] = module_name + "." + v;
-        else
+        else {
             var_map[v] = "__" + module_name + "__" + v;
+            // The module's own code may name it `MODULE.name` too.
+            var_map[module_name + "." + v] = var_map[v];
+        }
     }
 
     // Apply renames only to own module statements (skip already-renamed sub-imports)
@@ -3017,7 +3028,7 @@ std::vector<StmtPtr> Parser::import_module(const std::string& module_name, int l
                 is_subimport = true;
         }
         if (s->kind == StmtKind::LET || s->kind == StmtKind::DIM || s->kind == StmtKind::ASSIGN) {
-            if (s->var_name.find('.') != std::string::npos ||
+            if ((s->var_name.find('.') != std::string::npos && !var_map.count(s->var_name)) ||
                 s->var_name.substr(0, 2) == "__") {
                 is_subimport = true;
             }

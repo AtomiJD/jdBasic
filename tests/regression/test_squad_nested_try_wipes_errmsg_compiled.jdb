@@ -1,0 +1,524 @@
+' After a TRY inside a CATCH block has caught its own error and ended, ERRMSG$,
+' ERR, ERL and STACK$ of the outer CATCH still describe a caught error. Whether
+' that is the outer or the inner one is left open, so either is accepted, as
+' long as all of them name the same one and -c names the one the interpreter names.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: " + label
+    ENDIF
+ENDSUB
+
+' The outer error, as read before anything nested ran
+DIM outerMsg AS STRING = ""
+DIM outerCode AS INTEGER = 0
+DIM outerLine AS INTEGER = 0
+' The inner error, as read in its own CATCH
+DIM innerMsg AS STRING = ""
+DIM innerCode AS INTEGER = 0
+DIM innerLine AS INTEGER = 0
+
+SUB NoteOuter()
+    outerMsg = ERRMSG$
+    outerCode = ERR
+    outerLine = ERL
+    innerMsg = ""
+    innerCode = 0
+    innerLine = 0
+ENDSUB
+
+SUB NoteInner()
+    innerMsg = ERRMSG$
+    innerCode = ERR
+    innerLine = ERL
+ENDSUB
+
+FUNC StackFollows(stk AS STRING, lineNo AS INTEGER) AS BOOLEAN
+    DIM want AS STRING = "line " + STR$(lineNo) + " "
+    RETURN LEFT$(stk + " ", LEN(want)) = want
+ENDFUNC
+
+SUB Judge(form AS STRING, msg AS STRING, code AS INTEGER, lineNo AS INTEGER, stk AS STRING)
+    DIM isOuter AS BOOLEAN = msg = outerMsg ANDALSO code = outerCode ANDALSO lineNo = outerLine
+    DIM isInner AS BOOLEAN = msg = innerMsg ANDALSO code = innerCode ANDALSO lineNo = innerLine
+    Check(form + ": the outer error was caught with a message, code and line", outerMsg <> "" ANDALSO outerCode <> 0 ANDALSO outerLine <> 0)
+    Check(form + ": the inner error was caught with a message, code and line", innerMsg <> "" ANDALSO innerCode <> 0 ANDALSO innerLine <> 0)
+    Check(form + ": ERRMSG$ is never empty after a nested TRY", msg <> "")
+    Check(form + ": ERR is never 0 after a nested TRY", code <> 0)
+    Check(form + ": ERL is never 0 after a nested TRY", lineNo <> 0)
+    Check(form + ": ERRMSG$ is the message of a caught error", msg = outerMsg ORELSE msg = innerMsg)
+    Check(form + ": ERRMSG$, ERR and ERL describe one and the same caught error", isOuter ORELSE isInner)
+    Check(form + ": STACK$ follows ERL", lineNo <> 0 ANDALSO StackFollows(stk, lineNo))
+ENDSUB
+
+' ---- helpers that carry their own TRY ----
+
+SUB LogThrow(note AS STRING)
+    TRY
+        THROW note
+    CATCH
+        NoteInner()
+    ENDTRY
+ENDSUB
+
+FUNC LogThrowFunc(note AS STRING) AS INTEGER
+    TRY
+        THROW note
+    CATCH
+        NoteInner()
+    ENDTRY
+    RETURN 7
+ENDFUNC
+
+SUB LogIndexError(position AS INTEGER)
+    DIM cells AS ARRAY = [10, 20, 30]
+    TRY
+        PRINT cells[position]
+    CATCH
+        NoteInner()
+    ENDTRY
+ENDSUB
+
+SUB LogNothing()
+    DIM x AS INTEGER = 0
+    TRY
+        x = 1 + 1
+    CATCH
+        Check("a TRY that raises nothing does not enter its CATCH", FALSE)
+    ENDTRY
+ENDSUB
+
+SUB LogDeep()
+    TRY
+        THROW "deep first"
+    CATCH
+        LogThrow("deep second")
+    ENDTRY
+ENDSUB
+
+FUNC Wording(part AS STRING) AS STRING
+    RETURN "from func " + part
+ENDFUNC
+
+SUB ReadInSub(form AS STRING)
+    Judge(form, ERRMSG$, ERR, ERL, STACK$)
+ENDSUB
+
+' ---- form 1: TRY written directly inside a CATCH ----
+
+TRY
+    THROW "outer literal"
+CATCH
+    NoteOuter()
+    TRY
+        THROW "inner literal"
+    CATCH
+        NoteInner()
+    ENDTRY
+    Judge("direct nested TRY", ERRMSG$, ERR, ERL, STACK$)
+ENDTRY
+
+DIM outerVar AS STRING = "outer variable"
+DIM innerVar AS STRING = "inner variable"
+TRY
+    THROW outerVar
+CATCH
+    NoteOuter()
+    TRY
+        THROW innerVar
+    CATCH
+        NoteInner()
+    ENDTRY
+    Judge("nested TRY, messages from variables", ERRMSG$, ERR, ERL, STACK$)
+ENDTRY
+
+TRY
+    THROW "outer " + outerVar
+CATCH
+    NoteOuter()
+    TRY
+        THROW "inner " + STR$(6 * 7)
+    CATCH
+        NoteInner()
+    ENDTRY
+    Judge("nested TRY, messages from expressions", ERRMSG$, ERR, ERL, STACK$)
+ENDTRY
+
+TRY
+    THROW Wording("outer")
+CATCH
+    NoteOuter()
+    TRY
+        THROW Wording("inner")
+    CATCH
+        NoteInner()
+    ENDTRY
+    Judge("nested TRY, messages from function calls", ERRMSG$, ERR, ERL, STACK$)
+ENDTRY
+
+DIM texts AS ARRAY = ["outer cell", "inner cell"]
+TRY
+    THROW texts[0]
+CATCH
+    NoteOuter()
+    TRY
+        THROW texts[1]
+    CATCH
+        NoteInner()
+    ENDTRY
+    Judge("nested TRY, messages from array cells", ERRMSG$, ERR, ERL, STACK$)
+ENDTRY
+
+DIM fields AS MAP = {"first": "outer field", "second": "inner field"}
+TRY
+    THROW fields{"first"}
+CATCH
+    NoteOuter()
+    TRY
+        THROW fields{"second"}
+    CATCH
+        NoteInner()
+    ENDTRY
+    Judge("nested TRY, messages from map fields", ERRMSG$, ERR, ERL, STACK$)
+ENDTRY
+
+SUB DirectInsideSub()
+    TRY
+        THROW "outer in sub"
+    CATCH
+        NoteOuter()
+        TRY
+            THROW "inner in sub"
+        CATCH
+            NoteInner()
+        ENDTRY
+        Judge("nested TRY written inside a SUB", ERRMSG$, ERR, ERL, STACK$)
+    ENDTRY
+ENDSUB
+DirectInsideSub()
+
+' the values read into a variable, an array cell and a map field
+TRY
+    THROW "outer stored"
+CATCH
+    NoteOuter()
+    TRY
+        THROW "inner stored"
+    CATCH
+        NoteInner()
+    ENDTRY
+    DIM msgCells AS ARRAY = [ERRMSG$]
+    DIM stored AS MAP = {"code": ERR, "line": ERL}
+    DIM joined AS STRING = "<" + ERRMSG$ + ">"
+    Check("an array cell filled from ERRMSG$ holds a caught message", msgCells[0] = outerMsg ORELSE msgCells[0] = innerMsg)
+    Check("a map field filled from ERR is not 0", stored{"code"} <> 0)
+    Check("a map field filled from ERL is the line of a caught error", stored{"line"} = outerLine ORELSE stored{"line"} = innerLine)
+    Check("an expression with ERRMSG$ holds a caught message", joined = "<" + outerMsg + ">" ORELSE joined = "<" + innerMsg + ">")
+    Check("ERRMSG$ has a length above 0 when handed to a builtin", LEN(ERRMSG$) > 0)
+ENDTRY
+
+' ---- form 2: the nesting is only known at run time ----
+
+' the helper also runs outside any CATCH
+LogThrow("outside any catch")
+
+TRY
+    THROW "outer before logging sub"
+CATCH
+    NoteOuter()
+    LogThrow("inside logging sub")
+    Judge("SUB with its own TRY", ERRMSG$, ERR, ERL, STACK$)
+ENDTRY
+
+TRY
+    THROW "outer before logging func"
+CATCH
+    NoteOuter()
+    DIM answer AS INTEGER = LogThrowFunc("inside logging func")
+    Check("the FUNC with its own TRY still returns its value", answer = 7)
+    Judge("FUNC with its own TRY", ERRMSG$, ERR, ERL, STACK$)
+ENDTRY
+
+TRY
+    THROW "outer before several calls"
+CATCH
+    NoteOuter()
+    DIM i AS INTEGER = 0
+    FOR i = 1 TO 3
+        LogThrow("call " + STR$(i))
+    NEXT i
+    Judge("logging SUB called three times", ERRMSG$, ERR, ERL, STACK$)
+ENDTRY
+
+TRY
+    THROW "outer before two levels"
+CATCH
+    NoteOuter()
+    LogDeep()
+    DIM deepMsg AS STRING = ERRMSG$
+    Check("after two levels of nested TRY ERRMSG$ is a caught message", deepMsg = outerMsg ORELSE deepMsg = "deep first" ORELSE deepMsg = "deep second")
+    Check("after two levels of nested TRY ERR is not 0", ERR <> 0)
+    Check("after two levels of nested TRY ERL is not 0", ERL <> 0)
+    Check("after two levels of nested TRY STACK$ follows ERL", StackFollows(STACK$, ERL))
+ENDTRY
+
+' ---- form 3: errors raised by the runtime ----
+
+DIM three AS ARRAY = [1, 2, 3]
+DIM none_ AS ARRAY = []
+DIM sink AS DOUBLE = 0
+
+TRY
+    THROW "outer before index error"
+CATCH
+    NoteOuter()
+    TRY
+        sink = three[3]
+    CATCH
+        NoteInner()
+    ENDTRY
+    Judge("inner error: index one past the last element", ERRMSG$, ERR, ERL, STACK$)
+ENDTRY
+
+TRY
+    THROW "outer before empty array"
+CATCH
+    NoteOuter()
+    TRY
+        sink = none_[0]
+    CATCH
+        NoteInner()
+    ENDTRY
+    Judge("inner error: index into an empty array", ERRMSG$, ERR, ERL, STACK$)
+ENDTRY
+
+TRY
+    THROW "outer before helper index error"
+CATCH
+    NoteOuter()
+    LogIndexError(10)
+    Judge("runtime error inside a helper SUB", ERRMSG$, ERR, ERL, STACK$)
+ENDTRY
+
+TRY
+    sink = three[8]
+CATCH
+    NoteOuter()
+    TRY
+        THROW "inner after runtime outer"
+    CATCH
+        NoteInner()
+    ENDTRY
+    Judge("outer runtime error, inner THROW", ERRMSG$, ERR, ERL, STACK$)
+ENDTRY
+
+' ---- form 4: where the read happens ----
+
+TRY
+    THROW "outer read in sub"
+CATCH
+    NoteOuter()
+    TRY
+        THROW "inner read in sub"
+    CATCH
+        NoteInner()
+    ENDTRY
+    ReadInSub("read in a SUB called from the CATCH")
+ENDTRY
+
+TRY
+    THROW "outer logged then read in sub"
+CATCH
+    NoteOuter()
+    LogThrow("inner logged then read in sub")
+    ReadInSub("helper first, then read in another SUB")
+ENDTRY
+
+FUNC ReturnedDirect() AS STRING
+    TRY
+        THROW "outer returned direct"
+    CATCH
+        NoteOuter()
+        TRY
+            THROW "inner returned direct"
+        CATCH
+            NoteInner()
+        ENDTRY
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "catch did not run"
+ENDFUNC
+
+FUNC ReturnedAfterHelper() AS STRING
+    TRY
+        THROW "outer returned helper"
+    CATCH
+        NoteOuter()
+        LogThrow("inner returned helper")
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN "catch did not run"
+ENDFUNC
+
+DIM got AS STRING = ReturnedDirect()
+Check("RETURN ERRMSG$ after a nested TRY answers a caught message", got = outerMsg ORELSE got = innerMsg)
+got = ReturnedAfterHelper()
+Check("RETURN ERRMSG$ after a helper with TRY answers a caught message", got = outerMsg ORELSE got = innerMsg)
+
+' ---- a nested TRY that raises nothing ----
+
+TRY
+    THROW "outer stays"
+CATCH
+    NoteOuter()
+    DIM stackBefore AS STRING = STACK$
+    DIM quiet AS INTEGER = 0
+    TRY
+        quiet = 5
+    CATCH
+        quiet = -1
+    ENDTRY
+    Check("a nested TRY that raises nothing runs its body only", quiet = 5)
+    Check("a quiet nested TRY leaves ERRMSG$ unchanged", ERRMSG$ = "outer stays")
+    Check("a quiet nested TRY leaves ERR unchanged", ERR = outerCode ANDALSO ERR <> 0)
+    Check("a quiet nested TRY leaves ERL unchanged", ERL = outerLine ANDALSO ERL <> 0)
+    Check("a quiet nested TRY leaves STACK$ unchanged", STACK$ = stackBefore)
+    LogNothing()
+    Check("a helper with a quiet TRY leaves ERRMSG$ unchanged", ERRMSG$ = "outer stays")
+    Check("a helper with a quiet TRY leaves ERR unchanged", ERR = outerCode)
+    Check("a helper with a quiet TRY leaves ERL unchanged", ERL = outerLine)
+    Check("a helper with a quiet TRY leaves STACK$ unchanged", STACK$ = stackBefore)
+ENDTRY
+
+' ---- THROW "again " + ERRMSG$ from an inner CATCH ----
+
+DIM reached AS STRING = ""
+TRY
+    TRY
+        THROW "first"
+    CATCH
+        THROW "again " + ERRMSG$
+    ENDTRY
+CATCH
+    reached = ERRMSG$
+ENDTRY
+Check("THROW 'again ' + ERRMSG$ reaches the outer CATCH with that text", reached = "again first")
+
+reached = ""
+TRY
+    THROW "top"
+CATCH
+    TRY
+        TRY
+            THROW "nested"
+        CATCH
+            THROW "again " + ERRMSG$
+        ENDTRY
+    CATCH
+        reached = ERRMSG$
+    ENDTRY
+    Check("after a rethrow caught inside a CATCH, ERRMSG$ is still not empty", ERRMSG$ <> "")
+    Check("after a rethrow caught inside a CATCH, ERR is still not 0", ERR <> 0)
+    Check("after a rethrow caught inside a CATCH, ERL is still not 0", ERL <> 0)
+ENDTRY
+Check("a rethrow inside a CATCH block reaches the enclosing CATCH with that text", reached = "again nested")
+
+SUB Rethrow()
+    TRY
+        THROW "in rethrow"
+    CATCH
+        THROW "again " + ERRMSG$
+    ENDTRY
+ENDSUB
+
+reached = ""
+TRY
+    Rethrow()
+CATCH
+    reached = ERRMSG$
+ENDTRY
+Check("a rethrow out of a SUB reaches the caller's CATCH with that text", reached = "again in rethrow")
+
+' ---- an earlier error is not pending ----
+
+DIM steps AS INTEGER = 0
+DIM wrongCatch AS INTEGER = 0
+TRY
+    THROW "pending probe"
+CATCH
+    LogThrow("pending inner")
+    steps = steps + 1
+    sink = three[2]
+    Check("a statement after a nested catch runs normally", sink = 3)
+    TRY
+        steps = steps + 1
+        sink = LEN(Wording("x"))
+        steps = steps + 1
+    CATCH
+        wrongCatch = wrongCatch + 1
+    ENDTRY
+    LogNothing()
+    steps = steps + 1
+ENDTRY
+Check("the statements after a nested catch all run", steps = 4)
+Check("a later TRY inside the CATCH does not act as if an error were pending", wrongCatch = 0)
+
+TRY
+    steps = steps + 1
+    LogNothing()
+    sink = three[0]
+    steps = steps + 1
+CATCH
+    wrongCatch = wrongCatch + 1
+ENDTRY
+Check("a later TRY after all those errors runs its whole body", steps = 6 ANDALSO sink = 1)
+Check("a later TRY after all those errors does not enter its CATCH", wrongCatch = 0)
+
+reached = ""
+TRY
+    THROW "fresh"
+CATCH
+    reached = ERRMSG$
+ENDTRY
+Check("a new error after earlier ones is reported with its own message", reached = "fresh")
+
+' ---- -c answers what the interpreter answers ----
+
+' EXECUTE runs its string in the interpreter, in a compiled program too.
+DIM nl AS STRING = CHR$(10)
+DIM q AS STRING = CHR$(34)
+DIM script AS STRING = "DIM ex_seen AS STRING" + nl
+script = script + "TRY" + nl
+script = script + "    THROW " + q + "same outer" + q + nl
+script = script + "CATCH" + nl
+script = script + "    TRY" + nl
+script = script + "        THROW " + q + "same inner" + q + nl
+script = script + "    CATCH" + nl
+script = script + "    ENDTRY" + nl
+script = script + "    ex_seen = ERRMSG$" + nl
+script = script + "ENDTRY" + nl
+EXECUTE script
+DIM interpreted AS STRING = EVAL("ex_seen")
+
+DIM native AS STRING = ""
+TRY
+    THROW "same outer"
+CATCH
+    TRY
+        THROW "same inner"
+    CATCH
+    ENDTRY
+    native = ERRMSG$
+ENDTRY
+Check("the interpreter sees a caught message after a nested TRY", interpreted = "same outer" ORELSE interpreted = "same inner")
+Check("this program sees after a nested TRY what the interpreter sees", native = interpreted)
+
+PRINT "RESULTS: " + STR$(passed) + " passed, " + STR$(failed) + " failed"
+IF failed > 0 THEN END 1

@@ -281,6 +281,8 @@ struct Param {
     // The user type named after AS, when there is one; OBJECT alone does
     // not say which.
     std::string type_name;
+    // `AS DATE`; `type` alone says STRING.
+    bool as_date = false;
     // A trailing parameter may name what it stands for when the caller
     // leaves it out. Literals only: a default that had to be evaluated
     // would need a scope to be evaluated in, and there is none at the
@@ -297,6 +299,8 @@ struct StmtTypeMember { std::string name; VarType type; std::string type_name; }
 struct StmtExtra {
     // SUB / FUNCTION
     std::vector<Param> params;
+    // FUNCTION: the user type named after AS, when there is one.
+    std::string return_udt;
     // DESTRUCTURE: [var1, var2, ...] = expr
     std::vector<std::string> destruct_vars;
     // ENUM_DECL: {name, value} pairs
@@ -361,6 +365,8 @@ struct Stmt {
     // export marker of a FUNC or DIM, the text of a REACT formula, and the
     // first of two FOR EACH loop variables (the index or key)
     std::string label;
+    // EXPORT DIM x AS DATE: `label` keeps the type name, this marks the export
+    bool exported_date = false;
 
     // IF
     std::vector<IfBranch> branches;
@@ -368,6 +374,7 @@ struct Stmt {
     // SUB / FUNCTION: func_name, ext().params
     std::string func_name;
     VarType return_type = VarType::NONE;
+    bool returns_date = false;   // FUNC ... AS DATE
     std::vector<StmtPtr> body;
 
     // DO_LOOP
@@ -405,6 +412,7 @@ struct Stmt {
     const std::vector<ExprPtr>& ctor_args() const { return x ? x->ctor_args : StmtExtra::none().ctor_args; }
     const std::vector<StmtPtr>& catch_body() const { return x ? x->catch_body : StmtExtra::none().catch_body; }
     const std::vector<StmtPtr>& finally_body() const { return x ? x->finally_body : StmtExtra::none().finally_body; }
+    const std::string& return_udt() const { return x ? x->return_udt : StmtExtra::none().return_udt; }
     const std::vector<std::string>& implicit_locals() const { return x ? x->implicit_locals : StmtExtra::none().implicit_locals; }
 
     Stmt() : kind(StmtKind::LET) {}

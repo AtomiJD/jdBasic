@@ -1,0 +1,2896 @@
+' A value whose kind is only known at run time (EVAL, REGEX.MATCH,
+' JDB.GLOBAL_GET), held in a variable and handed to a parameter without AS,
+' behaves inside the SUB or FUNC body as it does in the interpreter.
+' Each probe has its own body, so that no other use of the parameter in the
+' same body or from another call site influences it.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM raisedFlag AS BOOLEAN = FALSE
+DIM answer AS DOUBLE = 0
+DIM quoteMark AS STRING = CHR$(34)
+
+SUB Expect(label AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' Ends the running output capture and compares it, line breaks removed.
+SUB Verify(label AS STRING, want AS STRING)
+    DIM got AS STRING = OUTPUT.CAPTURE_END$()
+    got = REPLACE$(REPLACE$(got, CHR$(13), ""), CHR$(10), "")
+    Expect(label, got = want)
+    IF got <> want THEN PRINT "    expected <"; want; "> got <"; got; ">"
+ENDSUB
+
+FUNC SourceText$()
+    RETURN "[4, 5]"
+ENDFUNC
+
+SUB Probe1(p)
+    PRINT p
+ENDSUB
+
+SUB Probe2(p)
+    PRINT LEN(p)
+ENDSUB
+
+SUB Probe3(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe4(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe5(p)
+    PRINT p[0]
+ENDSUB
+
+SUB Probe6(p)
+    PRINT p[1]
+ENDSUB
+
+SUB Probe7(p)
+    PRINT p[0] + 1
+ENDSUB
+
+SUB Probe8(p)
+    DIM t = 0
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(p) - 1
+        t = t + p[i]
+    NEXT i
+    PRINT t
+ENDSUB
+
+SUB Probe9(p)
+    PRINT ISARR(p[0])
+ENDSUB
+
+SUB Probe10(p)
+    DIM copyArr AS ARRAY = p
+    PRINT copyArr
+ENDSUB
+
+SUB Probe11(p)
+    PRINT TYPEOF(p)
+ENDSUB
+
+SUB Probe12(p)
+    FOR EACH x IN p
+        PRINT x; ";";
+    NEXT
+ENDSUB
+
+SUB Probe13(p)
+    PRINT ISARR(p)
+ENDSUB
+
+FUNC Probe14(p)
+    PRINT p
+    RETURN 1
+ENDFUNC
+
+FUNC Probe15(p)
+    PRINT LEN(p)
+    RETURN 1
+ENDFUNC
+
+FUNC Probe16(p)
+    PRINT SUM(p)
+    RETURN 1
+ENDFUNC
+
+FUNC Probe17(p)
+    PRINT p + 1
+    RETURN 1
+ENDFUNC
+
+FUNC Probe18(p)
+    PRINT p[0]
+    RETURN 1
+ENDFUNC
+
+FUNC Probe19(p)
+    PRINT p[1]
+    RETURN 1
+ENDFUNC
+
+FUNC Probe20(p)
+    PRINT p[0] + 1
+    RETURN 1
+ENDFUNC
+
+FUNC Probe21(p)
+    DIM t = 0
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(p) - 1
+        t = t + p[i]
+    NEXT i
+    PRINT t
+    RETURN 1
+ENDFUNC
+
+FUNC Probe22(p)
+    PRINT ISARR(p[0])
+    RETURN 1
+ENDFUNC
+
+FUNC Probe23(p)
+    DIM copyArr AS ARRAY = p
+    PRINT copyArr
+    RETURN 1
+ENDFUNC
+
+FUNC Probe24(p)
+    PRINT TYPEOF(p)
+    RETURN 1
+ENDFUNC
+
+FUNC Probe25(p)
+    FOR EACH x IN p
+        PRINT x; ";";
+    NEXT
+    RETURN 1
+ENDFUNC
+
+FUNC Probe26(p)
+    PRINT ISARR(p)
+    RETURN 1
+ENDFUNC
+
+SUB Probe27(p)
+    PRINT p
+ENDSUB
+
+SUB Probe28(p)
+    PRINT LEN(p)
+ENDSUB
+
+SUB Probe29(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe30(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe31(p)
+    PRINT ISARR(p[0])
+ENDSUB
+
+SUB Probe32(p)
+    PRINT LEN(p[0])
+ENDSUB
+
+SUB Probe33(p)
+    DIM row = p[1]
+    PRINT row
+ENDSUB
+
+SUB Probe34(p)
+    PRINT p[1][1]
+ENDSUB
+
+SUB Probe35(p)
+    DIM copyArr AS ARRAY = p
+    PRINT copyArr
+ENDSUB
+
+SUB Probe36(p)
+    PRINT TYPEOF(p)
+ENDSUB
+
+SUB Probe37(p)
+    FOR EACH x IN p
+        PRINT x; ";";
+    NEXT
+ENDSUB
+
+FUNC Probe38(p)
+    PRINT p
+    RETURN 1
+ENDFUNC
+
+FUNC Probe39(p)
+    DIM row = p[1]
+    PRINT row
+    RETURN 1
+ENDFUNC
+
+FUNC Probe40(p)
+    PRINT p[1][1]
+    RETURN 1
+ENDFUNC
+
+FUNC Probe41(p)
+    PRINT SUM(p)
+    RETURN 1
+ENDFUNC
+
+SUB Probe42(p)
+    PRINT p
+ENDSUB
+
+SUB Probe43(p)
+    PRINT LEN(p)
+ENDSUB
+
+SUB Probe44(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe45(p)
+    DIM t = 0
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(p) - 1
+        t = t + p[i]
+    NEXT i
+    PRINT t
+ENDSUB
+
+SUB Probe46(p)
+    FOR EACH x IN p
+        PRINT x; ";";
+    NEXT
+ENDSUB
+
+SUB Probe47(p)
+    DIM copyArr AS ARRAY = p
+    PRINT copyArr
+ENDSUB
+
+SUB Probe48(p)
+    PRINT TYPEOF(p)
+ENDSUB
+
+SUB Probe49(p)
+    PRINT p
+ENDSUB
+
+SUB Probe50(p)
+    PRINT LEN(p)
+ENDSUB
+
+SUB Probe51(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe52(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe53(p)
+    PRINT p[0]
+ENDSUB
+
+SUB Probe54(p)
+    DIM t = 0
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(p) - 1
+        t = t + p[i]
+    NEXT i
+    PRINT t
+ENDSUB
+
+SUB Probe55(p)
+    FOR EACH x IN p
+        PRINT x; ";";
+    NEXT
+ENDSUB
+
+SUB Probe56(p)
+    PRINT p{"a"}
+ENDSUB
+
+SUB Probe57(p)
+    PRINT p{"a"} + 1
+ENDSUB
+
+SUB Probe58(p)
+    PRINT TYPEOF(p{"zz"})
+ENDSUB
+
+SUB Probe59(p)
+    PRINT TYPEOF(p)
+ENDSUB
+
+SUB Probe60(p)
+    FOR EACH x IN p
+        PRINT x; ";";
+    NEXT
+ENDSUB
+
+SUB Probe61(p)
+    PRINT ISARR(p)
+ENDSUB
+
+FUNC Probe62(p)
+    PRINT p{"a"}
+    RETURN 1
+ENDFUNC
+
+FUNC Probe63(p)
+    PRINT p{"a"} + 1
+    RETURN 1
+ENDFUNC
+
+FUNC Probe64(p)
+    PRINT TYPEOF(p{"zz"})
+    RETURN 1
+ENDFUNC
+
+SUB Probe65(p)
+    PRINT p
+ENDSUB
+
+SUB Probe66(p)
+    PRINT LEN(p)
+ENDSUB
+
+SUB Probe67(p)
+    PRINT TYPEOF(p)
+ENDSUB
+
+SUB Probe68(p)
+    FOR EACH x IN p
+        PRINT x; ";";
+    NEXT
+ENDSUB
+
+SUB Probe69(p)
+    PRINT ISARR(p)
+ENDSUB
+
+SUB Probe70(p)
+    PRINT p
+ENDSUB
+
+SUB Probe71(p)
+    PRINT LEN(p)
+ENDSUB
+
+SUB Probe72(p)
+    PRINT TYPEOF(p)
+ENDSUB
+
+SUB Probe73(p)
+    FOR EACH x IN p
+        PRINT x; ";";
+    NEXT
+ENDSUB
+
+SUB Probe74(p)
+    PRINT p
+ENDSUB
+
+SUB Probe75(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe76(p)
+    PRINT TYPEOF(p)
+ENDSUB
+
+SUB Probe77(p)
+    PRINT ISARR(p)
+ENDSUB
+
+FUNC Probe78(p)
+    PRINT p
+    RETURN 1
+ENDFUNC
+
+FUNC Probe79(p)
+    PRINT p + 1
+    RETURN 1
+ENDFUNC
+
+SUB Probe80(p)
+    PRINT p
+ENDSUB
+
+SUB Probe81(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe82(p)
+    PRINT p
+ENDSUB
+
+SUB Probe83(p)
+    PRINT TYPEOF(p)
+ENDSUB
+
+SUB Probe84(p)
+    PRINT ISARR(p)
+ENDSUB
+
+SUB Probe85(p)
+    FOR EACH x IN p
+        PRINT x
+    NEXT
+ENDSUB
+
+SUB Probe86(p)
+    PRINT p
+ENDSUB
+
+SUB Probe87(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe88(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe89(p)
+    PRINT p[1]
+ENDSUB
+
+SUB Probe90(p)
+    PRINT p
+ENDSUB
+
+SUB Probe91(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe92(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe93(p)
+    PRINT p[1]
+ENDSUB
+
+SUB Probe94(p)
+    PRINT p
+ENDSUB
+
+SUB Probe95(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe96(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe97(p)
+    PRINT p[1]
+ENDSUB
+
+SUB Probe98(p)
+    PRINT p
+ENDSUB
+
+SUB Probe99(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe100(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe101(p)
+    PRINT p[1]
+ENDSUB
+
+SUB Probe102(p)
+    PRINT p
+ENDSUB
+
+SUB Probe103(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe104(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe105(p)
+    PRINT p[1]
+ENDSUB
+
+SUB Probe106(p)
+    PRINT p
+ENDSUB
+
+SUB Probe107(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe108(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe109(p)
+    PRINT p[1]
+ENDSUB
+
+SUB Probe110(p)
+    PRINT p
+ENDSUB
+
+SUB Probe111(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe112(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe113(p)
+    PRINT p[1]
+ENDSUB
+
+SUB Probe114(p)
+    PRINT p
+ENDSUB
+
+SUB Probe115(p)
+    PRINT LEN(p)
+ENDSUB
+
+SUB Probe116(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe117(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe118(p)
+    PRINT p[0]
+ENDSUB
+
+SUB Probe119(p)
+    PRINT p[1]
+ENDSUB
+
+SUB Probe120(p)
+    PRINT p[0] + 1
+ENDSUB
+
+SUB Probe121(p)
+    DIM t = 0
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(p) - 1
+        t = t + p[i]
+    NEXT i
+    PRINT t
+ENDSUB
+
+SUB Probe122(p)
+    PRINT ISARR(p[0])
+ENDSUB
+
+SUB Probe123(p)
+    DIM copyArr AS ARRAY = p
+    PRINT copyArr
+ENDSUB
+
+SUB Probe124(p)
+    PRINT TYPEOF(p)
+ENDSUB
+
+SUB Probe125(p)
+    FOR EACH x IN p
+        PRINT x; ";";
+    NEXT
+ENDSUB
+
+SUB Probe126(p)
+    PRINT ISARR(p)
+ENDSUB
+
+SUB Probe127(p)
+    PRINT p
+ENDSUB
+
+SUB Probe128(p)
+    PRINT LEN(p)
+ENDSUB
+
+SUB Probe129(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe130(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe131(p)
+    PRINT p[0]
+ENDSUB
+
+SUB Probe132(p)
+    PRINT p[1]
+ENDSUB
+
+SUB Probe133(p)
+    PRINT p[0] + 1
+ENDSUB
+
+SUB Probe134(p)
+    DIM t = 0
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(p) - 1
+        t = t + p[i]
+    NEXT i
+    PRINT t
+ENDSUB
+
+SUB Probe135(p)
+    PRINT ISARR(p[0])
+ENDSUB
+
+SUB Probe136(p)
+    DIM copyArr AS ARRAY = p
+    PRINT copyArr
+ENDSUB
+
+SUB Probe137(p)
+    PRINT TYPEOF(p)
+ENDSUB
+
+SUB Probe138(p)
+    FOR EACH x IN p
+        PRINT x; ";";
+    NEXT
+ENDSUB
+
+SUB Probe139(p)
+    PRINT ISARR(p)
+ENDSUB
+
+SUB Probe140(p)
+    PRINT p
+ENDSUB
+
+SUB Probe141(p)
+    DIM row = p[1]
+    PRINT row
+ENDSUB
+
+SUB Probe142(p)
+    PRINT p[1][1]
+ENDSUB
+
+SUB Probe143(p)
+    PRINT LEN(p[0])
+ENDSUB
+
+SUB Probe144(p)
+    PRINT p
+ENDSUB
+
+SUB Probe145(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe146(p)
+    PRINT p + 1
+ENDSUB
+
+FUNC Probe147(p)
+    PRINT p
+    RETURN 1
+ENDFUNC
+
+FUNC Probe148(p)
+    PRINT SUM(p)
+    RETURN 1
+ENDFUNC
+
+FUNC Probe149(p)
+    PRINT p[1]
+    RETURN 1
+ENDFUNC
+
+FUNC RunLocalFunc()
+    DIM answer AS DOUBLE
+    DIM localArr = EVAL("[4, 5]")
+    DIM localNest = EVAL("[[1, 2], [3, 4]]")
+    DIM localLater = EVAL("0")
+    localLater = EVAL("[4, 5]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe127 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, statement call: PRINT v shows the value", "[4, 5]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe128 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, statement call: LEN(v) counts it", "2")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe129 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, statement call: SUM(v) adds the cells", "9")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe130 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, statement call: v + 1 adds one", "[5, 6]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe131 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, statement call: v[0] is the first cell", "4")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe132 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, statement call: v[1] is the second cell", "5")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe133 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, statement call: v[0] + 1 adds one to the first cell", "5")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe134 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, statement call: t = t + v[i] from 0 totals the cells", "9")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe135 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, statement call: ISARR(v[0]) tells whether the first cell is an array", "FALSE")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe136 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, statement call: DIM q AS ARRAY = v holds the array", "[4, 5]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe137 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, statement call: TYPEOF(v) names the kind", "ARRAY")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe138 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, statement call: FOR EACH walks it", "4;5;")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe139 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, statement call: ISARR(v) tells whether it is an array", "TRUE")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe140 localNest
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, statement call: PRINT v shows the value", "[[1, 2], [3, 4]]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe141 localNest
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, statement call: DIM row = v[1] takes the second cell", "[3, 4]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe142 localNest
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, statement call: v[1][1] reads the inner cell", "4")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe143 localNest
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, statement call: LEN(v[0]) counts the first cell", "2")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe144 localLater
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC assigned later, statement call: PRINT v shows the value", "[4, 5]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe145 localLater
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC assigned later, statement call: SUM(v) adds the cells", "9")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe146 localLater
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC assigned later, statement call: v + 1 adds one", "[5, 6]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        answer = Probe147(localArr)
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, call in an expression: PRINT v shows the value", "[4, 5]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        answer = Probe148(localArr)
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, call in an expression: SUM(v) adds the cells", "9")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        answer = Probe149(localArr)
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a FUNC, call in an expression: v[1] is the second cell", "5")
+    RETURN 1
+ENDFUNC
+
+SUB Probe150(p)
+    PRINT p
+ENDSUB
+
+SUB Probe151(p)
+    PRINT LEN(p)
+ENDSUB
+
+SUB Probe152(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe153(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe154(p)
+    PRINT p[0]
+ENDSUB
+
+SUB Probe155(p)
+    PRINT p[1]
+ENDSUB
+
+SUB Probe156(p)
+    PRINT p[0] + 1
+ENDSUB
+
+SUB Probe157(p)
+    DIM t = 0
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(p) - 1
+        t = t + p[i]
+    NEXT i
+    PRINT t
+ENDSUB
+
+SUB Probe158(p)
+    PRINT ISARR(p[0])
+ENDSUB
+
+SUB Probe159(p)
+    DIM copyArr AS ARRAY = p
+    PRINT copyArr
+ENDSUB
+
+SUB Probe160(p)
+    PRINT TYPEOF(p)
+ENDSUB
+
+SUB Probe161(p)
+    FOR EACH x IN p
+        PRINT x; ";";
+    NEXT
+ENDSUB
+
+SUB Probe162(p)
+    PRINT ISARR(p)
+ENDSUB
+
+SUB Probe163(p)
+    PRINT p
+ENDSUB
+
+SUB Probe164(p)
+    DIM row = p[1]
+    PRINT row
+ENDSUB
+
+SUB Probe165(p)
+    PRINT p[1][1]
+ENDSUB
+
+SUB Probe166(p)
+    PRINT LEN(p[0])
+ENDSUB
+
+SUB Probe167(p)
+    PRINT p
+ENDSUB
+
+SUB Probe168(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe169(p)
+    PRINT p + 1
+ENDSUB
+
+FUNC Probe170(p)
+    PRINT p
+    RETURN 1
+ENDFUNC
+
+FUNC Probe171(p)
+    PRINT SUM(p)
+    RETURN 1
+ENDFUNC
+
+FUNC Probe172(p)
+    PRINT p[1]
+    RETURN 1
+ENDFUNC
+
+SUB RunLocalSub()
+    DIM answer AS DOUBLE
+    DIM localArr = EVAL("[4, 5]")
+    DIM localNest = EVAL("[[1, 2], [3, 4]]")
+    DIM localLater = EVAL("0")
+    localLater = EVAL("[4, 5]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe150 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, statement call: PRINT v shows the value", "[4, 5]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe151 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, statement call: LEN(v) counts it", "2")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe152 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, statement call: SUM(v) adds the cells", "9")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe153 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, statement call: v + 1 adds one", "[5, 6]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe154 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, statement call: v[0] is the first cell", "4")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe155 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, statement call: v[1] is the second cell", "5")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe156 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, statement call: v[0] + 1 adds one to the first cell", "5")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe157 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, statement call: t = t + v[i] from 0 totals the cells", "9")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe158 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, statement call: ISARR(v[0]) tells whether the first cell is an array", "FALSE")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe159 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, statement call: DIM q AS ARRAY = v holds the array", "[4, 5]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe160 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, statement call: TYPEOF(v) names the kind", "ARRAY")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe161 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, statement call: FOR EACH walks it", "4;5;")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe162 localArr
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, statement call: ISARR(v) tells whether it is an array", "TRUE")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe163 localNest
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, statement call: PRINT v shows the value", "[[1, 2], [3, 4]]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe164 localNest
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, statement call: DIM row = v[1] takes the second cell", "[3, 4]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe165 localNest
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, statement call: v[1][1] reads the inner cell", "4")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe166 localNest
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, statement call: LEN(v[0]) counts the first cell", "2")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe167 localLater
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB assigned later, statement call: PRINT v shows the value", "[4, 5]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe168 localLater
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB assigned later, statement call: SUM(v) adds the cells", "9")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        Probe169 localLater
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB assigned later, statement call: v + 1 adds one", "[5, 6]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        answer = Probe170(localArr)
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, call in an expression: PRINT v shows the value", "[4, 5]")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        answer = Probe171(localArr)
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, call in an expression: SUM(v) adds the cells", "9")
+    OUTPUT.CAPTURE_BEGIN
+    TRY
+        answer = Probe172(localArr)
+    CATCH
+        PRINT "raised: "; ERRMSG$
+    ENDTRY
+    Verify("local EVAL in a SUB, call in an expression: v[1] is the second cell", "5")
+ENDSUB
+
+SUB Probe173(p)
+    PRINT p
+ENDSUB
+
+SUB Probe174(p)
+    PRINT LEN(p)
+ENDSUB
+
+SUB Probe175(p)
+    PRINT p[0]
+ENDSUB
+
+SUB Probe176(p)
+    PRINT p[1]
+ENDSUB
+
+SUB Probe177(p)
+    PRINT ISARR(p[0])
+ENDSUB
+
+SUB Probe178(p)
+    PRINT LEN(p[0])
+ENDSUB
+
+SUB Probe179(p)
+    DIM row = p[1]
+    PRINT row
+ENDSUB
+
+SUB Probe180(p)
+    DIM copyArr AS ARRAY = p
+    PRINT copyArr
+ENDSUB
+
+SUB Probe181(p)
+    PRINT TYPEOF(p)
+ENDSUB
+
+SUB Probe182(p)
+    FOR EACH x IN p
+        PRINT x; ";";
+    NEXT
+ENDSUB
+
+FUNC Probe183(p)
+    PRINT p
+    RETURN 1
+ENDFUNC
+
+FUNC Probe184(p)
+    PRINT LEN(p)
+    RETURN 1
+ENDFUNC
+
+FUNC Probe185(p)
+    PRINT p[0]
+    RETURN 1
+ENDFUNC
+
+FUNC Probe186(p)
+    PRINT p[1]
+    RETURN 1
+ENDFUNC
+
+SUB Probe187(p)
+    PRINT p
+ENDSUB
+
+SUB Probe188(p)
+    PRINT LEN(p)
+ENDSUB
+
+SUB Probe189(p)
+    PRINT p[0]
+ENDSUB
+
+SUB Probe190(p)
+    PRINT p
+ENDSUB
+
+SUB Probe191(p)
+    PRINT TYPEOF(p)
+ENDSUB
+
+SUB Probe192(p)
+    PRINT ISARR(p)
+ENDSUB
+
+SUB Probe193(p)
+    PRINT p
+ENDSUB
+
+SUB Probe194(p)
+    PRINT LEN(p)
+ENDSUB
+
+SUB Probe195(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe196(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe197(p)
+    PRINT p[0]
+ENDSUB
+
+SUB Probe198(p)
+    PRINT p[1]
+ENDSUB
+
+SUB Probe199(p)
+    PRINT p[0] + 1
+ENDSUB
+
+SUB Probe200(p)
+    DIM t = 0
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(p) - 1
+        t = t + p[i]
+    NEXT i
+    PRINT t
+ENDSUB
+
+SUB Probe201(p)
+    PRINT ISARR(p[0])
+ENDSUB
+
+SUB Probe202(p)
+    DIM copyArr AS ARRAY = p
+    PRINT copyArr
+ENDSUB
+
+SUB Probe203(p)
+    PRINT TYPEOF(p)
+ENDSUB
+
+SUB Probe204(p)
+    FOR EACH x IN p
+        PRINT x; ";";
+    NEXT
+ENDSUB
+
+SUB Probe205(p)
+    PRINT ISARR(p)
+ENDSUB
+
+SUB Probe206(p)
+    PRINT TYPEOF(p)
+ENDSUB
+
+SUB Probe207(p)
+    PRINT p
+ENDSUB
+
+SUB Probe208(p)
+    PRINT LEN(p)
+ENDSUB
+
+SUB Probe209(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe210(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe211(p)
+    PRINT p[1]
+ENDSUB
+
+SUB Probe212(p)
+    DIM t = 0
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(p) - 1
+        t = t + p[i]
+    NEXT i
+    PRINT t
+ENDSUB
+
+SUB Probe213(p)
+    DIM copyArr AS ARRAY = p
+    PRINT copyArr
+ENDSUB
+
+SUB Probe214(p)
+    FOR EACH x IN p
+        PRINT x; ";";
+    NEXT
+ENDSUB
+
+SUB Probe215(p)
+    PRINT p
+ENDSUB
+
+SUB Probe216(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe217(p)
+    PRINT p
+ENDSUB
+
+SUB Probe218(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe219(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe220(p)
+    PRINT p[1]
+ENDSUB
+
+SUB Probe221(p)
+    PRINT TYPEOF(p)
+ENDSUB
+
+FUNC Probe222(p)
+    PRINT p + 1
+    RETURN 1
+ENDFUNC
+
+FUNC Probe223(p)
+    PRINT p + 1
+    RETURN 1
+ENDFUNC
+
+SUB Probe224(p)
+    PRINT p
+ENDSUB
+
+SUB Probe225(p)
+    Probe224 p
+ENDSUB
+
+SUB Probe226(p)
+    PRINT SUM(p)
+ENDSUB
+
+SUB Probe227(p)
+    Probe226 p
+ENDSUB
+
+SUB Probe228(p)
+    PRINT p + 1
+ENDSUB
+
+SUB Probe229(p)
+    Probe228 p
+ENDSUB
+
+SUB Probe230(p)
+    PRINT p[1]
+ENDSUB
+
+SUB Probe231(p)
+    Probe230 p
+ENDSUB
+
+SUB Probe232(p)
+    DIM t = 0
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(p) - 1
+        t = t + p[i]
+    NEXT i
+    PRINT t
+ENDSUB
+
+SUB Probe233(p)
+    Probe232 p
+ENDSUB
+
+SUB Probe234(p)
+    DIM copyArr AS ARRAY = p
+    PRINT copyArr
+ENDSUB
+
+SUB Probe235(p)
+    Probe234 p
+ENDSUB
+
+SUB Probe236(p)
+    DIM row = p[1]
+    PRINT row
+ENDSUB
+
+SUB Probe237(p)
+    Probe236 p
+ENDSUB
+
+SUB Probe238(p)
+    Probe237 p
+ENDSUB
+
+SUB Probe239(p)
+    PRINT p[1][1]
+ENDSUB
+
+SUB Probe240(p)
+    Probe239 p
+ENDSUB
+
+SUB Probe241(p)
+    Probe240 p
+ENDSUB
+
+' array held in a main-level variable
+DIM vArr = EVAL("[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe1 vArr
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, statement call: PRINT v shows the value", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe2 vArr
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, statement call: LEN(v) counts it", "2")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe3 vArr
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, statement call: SUM(v) adds the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe4 vArr
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, statement call: v + 1 adds one", "[5, 6]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe5 vArr
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, statement call: v[0] is the first cell", "4")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe6 vArr
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, statement call: v[1] is the second cell", "5")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe7 vArr
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, statement call: v[0] + 1 adds one to the first cell", "5")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe8 vArr
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, statement call: t = t + v[i] from 0 totals the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe9 vArr
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, statement call: ISARR(v[0]) tells whether the first cell is an array", "FALSE")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe10 vArr
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, statement call: DIM q AS ARRAY = v holds the array", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe11 vArr
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, statement call: TYPEOF(v) names the kind", "ARRAY")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe12 vArr
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, statement call: FOR EACH walks it", "4;5;")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe13 vArr
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, statement call: ISARR(v) tells whether it is an array", "TRUE")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe14(vArr)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, call in an expression: PRINT v shows the value", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe15(vArr)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, call in an expression: LEN(v) counts it", "2")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe16(vArr)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, call in an expression: SUM(v) adds the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe17(vArr)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, call in an expression: v + 1 adds one", "[5, 6]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe18(vArr)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, call in an expression: v[0] is the first cell", "4")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe19(vArr)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, call in an expression: v[1] is the second cell", "5")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe20(vArr)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, call in an expression: v[0] + 1 adds one to the first cell", "5")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe21(vArr)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, call in an expression: t = t + v[i] from 0 totals the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe22(vArr)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, call in an expression: ISARR(v[0]) tells whether the first cell is an array", "FALSE")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe23(vArr)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, call in an expression: DIM q AS ARRAY = v holds the array", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe24(vArr)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, call in an expression: TYPEOF(v) names the kind", "ARRAY")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe25(vArr)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, call in an expression: FOR EACH walks it", "4;5;")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe26(vArr)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("main-level EVAL array, call in an expression: ISARR(v) tells whether it is an array", "TRUE")
+
+' nested array
+DIM vNest = EVAL("[[1, 2], [3, 4]]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe27 vNest
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL nested array, statement call: PRINT v shows the value", "[[1, 2], [3, 4]]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe28 vNest
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL nested array, statement call: LEN(v) counts it", "2")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe29 vNest
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL nested array, statement call: SUM(v) adds the cells", "10")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe30 vNest
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL nested array, statement call: v + 1 adds one", "[[2, 3], [4, 5]]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe31 vNest
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL nested array, statement call: ISARR(v[0]) tells whether the first cell is an array", "TRUE")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe32 vNest
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL nested array, statement call: LEN(v[0]) counts the first cell", "2")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe33 vNest
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL nested array, statement call: DIM row = v[1] takes the second cell", "[3, 4]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe34 vNest
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL nested array, statement call: v[1][1] reads the inner cell", "4")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe35 vNest
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL nested array, statement call: DIM q AS ARRAY = v holds the array", "[[1, 2], [3, 4]]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe36 vNest
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL nested array, statement call: TYPEOF(v) names the kind", "ARRAY")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe37 vNest
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL nested array, statement call: FOR EACH walks it", "[1, 2];[3, 4];")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe38(vNest)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL nested array, call in an expression: PRINT v shows the value", "[[1, 2], [3, 4]]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe39(vNest)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL nested array, call in an expression: DIM row = v[1] takes the second cell", "[3, 4]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe40(vNest)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL nested array, call in an expression: v[1][1] reads the inner cell", "4")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe41(vNest)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL nested array, call in an expression: SUM(v) adds the cells", "10")
+
+' empty and one-element arrays
+DIM vEmpty = EVAL("[]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe42 vEmpty
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL empty array, statement call: PRINT v shows the value", "[]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe43 vEmpty
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL empty array, statement call: LEN(v) counts it", "0")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe44 vEmpty
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL empty array, statement call: SUM(v) adds the cells", "0")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe45 vEmpty
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL empty array, statement call: t = t + v[i] from 0 totals the cells", "0")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe46 vEmpty
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL empty array, statement call: FOR EACH walks it", "")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe47 vEmpty
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL empty array, statement call: DIM q AS ARRAY = v holds the array", "[]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe48 vEmpty
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL empty array, statement call: TYPEOF(v) names the kind", "ARRAY")
+DIM vOne = EVAL("[9]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe49 vOne
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL one-element array, statement call: PRINT v shows the value", "[9]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe50 vOne
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL one-element array, statement call: LEN(v) counts it", "1")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe51 vOne
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL one-element array, statement call: SUM(v) adds the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe52 vOne
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL one-element array, statement call: v + 1 adds one", "[10]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe53 vOne
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL one-element array, statement call: v[0] is the first cell", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe54 vOne
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL one-element array, statement call: t = t + v[i] from 0 totals the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe55 vOne
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL one-element array, statement call: FOR EACH walks it", "9;")
+
+' map
+DIM vMap = EVAL("{" + quoteMark + "a" + quoteMark + ": 7, " + quoteMark + "b" + quoteMark + ": 3}")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe56 vMap
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL map, statement call: a map key reads its value", "7")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe57 vMap
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL map, statement call: a map value plus 1", "8")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe58 vMap
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL map, statement call: an absent key is NONE", "NONE")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe59 vMap
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL map, statement call: TYPEOF(v) names the kind", "OBJECT")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe60 vMap
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL map, statement call: FOR EACH walks it", "a;b;")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe61 vMap
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL map, statement call: ISARR(v) tells whether it is an array", "FALSE")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe62(vMap)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL map, call in an expression: a map key reads its value", "7")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe63(vMap)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL map, call in an expression: a map value plus 1", "8")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe64(vMap)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL map, call in an expression: an absent key is NONE", "NONE")
+
+' text, number, boolean
+DIM vText = EVAL(quoteMark + "abc" + quoteMark)
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe65 vText
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL text, statement call: PRINT v shows the value", "abc")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe66 vText
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL text, statement call: LEN(v) counts it", "3")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe67 vText
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL text, statement call: TYPEOF(v) names the kind", "STRING")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe68 vText
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL text, statement call: FOR EACH walks it", "a;b;c;")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe69 vText
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL text, statement call: ISARR(v) tells whether it is an array", "FALSE")
+DIM vBlank = EVAL(quoteMark + quoteMark)
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe70 vBlank
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL empty text, statement call: PRINT v shows the value", "")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe71 vBlank
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL empty text, statement call: LEN(v) counts it", "0")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe72 vBlank
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL empty text, statement call: TYPEOF(v) names the kind", "STRING")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe73 vBlank
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL empty text, statement call: FOR EACH walks it", "")
+DIM vNum = EVAL("2.5")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe74 vNum
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL number, statement call: PRINT v shows the value", "2.5")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe75 vNum
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL number, statement call: v + 1 adds one", "3.5")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe76 vNum
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL number, statement call: TYPEOF(v) names the kind", "FLOAT64")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe77 vNum
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL number, statement call: ISARR(v) tells whether it is an array", "FALSE")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe78(vNum)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL number, call in an expression: PRINT v shows the value", "2.5")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe79(vNum)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL number, call in an expression: v + 1 adds one", "3.5")
+DIM vZero = EVAL("0")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe80 vZero
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL zero, statement call: PRINT v shows the value", "0")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe81 vZero
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL zero, statement call: v + 1 adds one", "1")
+DIM vBool = EVAL("1 = 1")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe82 vBool
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL boolean, statement call: PRINT v shows the value", "TRUE")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe83 vBool
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL boolean, statement call: TYPEOF(v) names the kind", "BOOLEAN")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe84 vBool
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL boolean, statement call: ISARR(v) tells whether it is an array", "FALSE")
+raisedFlag = FALSE
+TRY
+    Probe85 vNum
+CATCH
+    raisedFlag = TRUE
+ENDTRY
+Expect("FOR EACH over a number held in a parameter raises an error", raisedFlag)
+
+' the EVAL string in other forms
+DIM srcVar AS STRING = "[4, 5]"
+DIM srcCells AS ARRAY = ["[4, 5]"]
+DIM srcMap AS MAP = {"src": "[4, 5]"}
+DIM vForm0 = EVAL(srcVar)
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe86 vForm0
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of a variable, statement call: PRINT v shows the value", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe87 vForm0
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of a variable, statement call: SUM(v) adds the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe88 vForm0
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of a variable, statement call: v + 1 adds one", "[5, 6]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe89 vForm0
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of a variable, statement call: v[1] is the second cell", "5")
+DIM vForm1 = EVAL("[4," + " 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe90 vForm1
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of an expression, statement call: PRINT v shows the value", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe91 vForm1
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of an expression, statement call: SUM(v) adds the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe92 vForm1
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of an expression, statement call: v + 1 adds one", "[5, 6]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe93 vForm1
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of an expression, statement call: v[1] is the second cell", "5")
+DIM vForm2 = EVAL(SourceText$())
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe94 vForm2
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of a function answer, statement call: PRINT v shows the value", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe95 vForm2
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of a function answer, statement call: SUM(v) adds the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe96 vForm2
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of a function answer, statement call: v + 1 adds one", "[5, 6]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe97 vForm2
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of a function answer, statement call: v[1] is the second cell", "5")
+DIM vForm3 = EVAL(srcCells[0])
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe98 vForm3
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of an array cell, statement call: PRINT v shows the value", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe99 vForm3
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of an array cell, statement call: SUM(v) adds the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe100 vForm3
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of an array cell, statement call: v + 1 adds one", "[5, 6]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe101 vForm3
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of an array cell, statement call: v[1] is the second cell", "5")
+DIM vForm4 = EVAL(srcMap{"src"})
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe102 vForm4
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of a map field, statement call: PRINT v shows the value", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe103 vForm4
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of a map field, statement call: SUM(v) adds the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe104 vForm4
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of a map field, statement call: v + 1 adds one", "[5, 6]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe105 vForm4
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL of a map field, statement call: v[1] is the second cell", "5")
+
+' the EVAL answer kept in an array cell or a map field
+DIM boxCells AS ARRAY = [0, 0]
+boxCells[1] = EVAL("[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe106 boxCells[1]
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL array in an array cell, statement call: PRINT v shows the value", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe107 boxCells[1]
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL array in an array cell, statement call: SUM(v) adds the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe108 boxCells[1]
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL array in an array cell, statement call: v + 1 adds one", "[5, 6]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe109 boxCells[1]
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL array in an array cell, statement call: v[1] is the second cell", "5")
+DIM boxMap AS MAP
+boxMap{"v"} = EVAL("[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe110 boxMap{"v"}
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL array in a map field, statement call: PRINT v shows the value", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe111 boxMap{"v"}
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL array in a map field, statement call: SUM(v) adds the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe112 boxMap{"v"}
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL array in a map field, statement call: v + 1 adds one", "[5, 6]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe113 boxMap{"v"}
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("EVAL array in a map field, statement call: v[1] is the second cell", "5")
+
+' assigned to an existing variable
+DIM later = EVAL("0")
+later = EVAL("[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe114 later
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("x = EVAL on an existing variable, statement call: PRINT v shows the value", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe115 later
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("x = EVAL on an existing variable, statement call: LEN(v) counts it", "2")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe116 later
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("x = EVAL on an existing variable, statement call: SUM(v) adds the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe117 later
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("x = EVAL on an existing variable, statement call: v + 1 adds one", "[5, 6]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe118 later
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("x = EVAL on an existing variable, statement call: v[0] is the first cell", "4")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe119 later
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("x = EVAL on an existing variable, statement call: v[1] is the second cell", "5")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe120 later
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("x = EVAL on an existing variable, statement call: v[0] + 1 adds one to the first cell", "5")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe121 later
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("x = EVAL on an existing variable, statement call: t = t + v[i] from 0 totals the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe122 later
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("x = EVAL on an existing variable, statement call: ISARR(v[0]) tells whether the first cell is an array", "FALSE")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe123 later
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("x = EVAL on an existing variable, statement call: DIM q AS ARRAY = v holds the array", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe124 later
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("x = EVAL on an existing variable, statement call: TYPEOF(v) names the kind", "ARRAY")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe125 later
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("x = EVAL on an existing variable, statement call: FOR EACH walks it", "4;5;")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe126 later
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("x = EVAL on an existing variable, statement call: ISARR(v) tells whether it is an array", "TRUE")
+
+' local variable inside a FUNC and a SUB
+answer = RunLocalFunc()
+RunLocalSub
+
+' REGEX.MATCH with groups
+DIM groups = REGEX.MATCH("^([0-9]+)-([0-9]+)$", "12-345")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe173 groups
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH groups, statement call: PRINT v shows the value", "[12, 345]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe174 groups
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH groups, statement call: LEN(v) counts it", "2")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe175 groups
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH groups, statement call: v[0] is the first cell", "12")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe176 groups
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH groups, statement call: v[1] is the second cell", "345")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe177 groups
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH groups, statement call: ISARR(v[0]) tells whether the first cell is an array", "FALSE")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe178 groups
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH groups, statement call: LEN(v[0]) counts the first cell", "2")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe179 groups
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH groups, statement call: DIM row = v[1] takes the second cell", "345")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe180 groups
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH groups, statement call: DIM q AS ARRAY = v holds the array", "[12, 345]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe181 groups
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH groups, statement call: TYPEOF(v) names the kind", "ARRAY")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe182 groups
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH groups, statement call: FOR EACH walks it", "12;345;")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe183(groups)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH groups, call in an expression: PRINT v shows the value", "[12, 345]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe184(groups)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH groups, call in an expression: LEN(v) counts it", "2")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe185(groups)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH groups, call in an expression: v[0] is the first cell", "12")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe186(groups)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH groups, call in an expression: v[1] is the second cell", "345")
+DIM oneGroup = REGEX.MATCH("^(a+)$", "aaa")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe187 oneGroup
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH with one group, statement call: PRINT v shows the value", "[aaa]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe188 oneGroup
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH with one group, statement call: LEN(v) counts it", "1")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe189 oneGroup
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH with one group, statement call: v[0] is the first cell", "aaa")
+DIM noHit = REGEX.MATCH("^(a)$", "zz")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe190 noHit
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH without a match, statement call: PRINT v shows the value", "FALSE")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe191 noHit
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH without a match, statement call: TYPEOF(v) names the kind", "BOOLEAN")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe192 noHit
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("REGEX.MATCH without a match, statement call: ISARR(v) tells whether it is an array", "FALSE")
+
+' JDB.GLOBAL_GET
+JDB.GLOBAL_SET("shelfArr", [4, 5])
+DIM fetched = JDB.GLOBAL_GET("shelfArr")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe193 fetched
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("JDB.GLOBAL_GET array, statement call: PRINT v shows the value", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe194 fetched
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("JDB.GLOBAL_GET array, statement call: LEN(v) counts it", "2")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe195 fetched
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("JDB.GLOBAL_GET array, statement call: SUM(v) adds the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe196 fetched
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("JDB.GLOBAL_GET array, statement call: v + 1 adds one", "[5, 6]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe197 fetched
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("JDB.GLOBAL_GET array, statement call: v[0] is the first cell", "4")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe198 fetched
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("JDB.GLOBAL_GET array, statement call: v[1] is the second cell", "5")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe199 fetched
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("JDB.GLOBAL_GET array, statement call: v[0] + 1 adds one to the first cell", "5")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe200 fetched
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("JDB.GLOBAL_GET array, statement call: t = t + v[i] from 0 totals the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe201 fetched
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("JDB.GLOBAL_GET array, statement call: ISARR(v[0]) tells whether the first cell is an array", "FALSE")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe202 fetched
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("JDB.GLOBAL_GET array, statement call: DIM q AS ARRAY = v holds the array", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe203 fetched
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("JDB.GLOBAL_GET array, statement call: TYPEOF(v) names the kind", "ARRAY")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe204 fetched
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("JDB.GLOBAL_GET array, statement call: FOR EACH walks it", "4;5;")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe205 fetched
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("JDB.GLOBAL_GET array, statement call: ISARR(v) tells whether it is an array", "TRUE")
+DIM unknown = JDB.GLOBAL_GET("neverStored")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe206 unknown
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("JDB.GLOBAL_GET of an unknown name, statement call: TYPEOF(v) names the kind", "NONE")
+
+' direct EVAL call as the argument
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe207 EVAL("[4, 5]")
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("direct S EVAL(...), statement call: PRINT v shows the value", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe208 EVAL("[4, 5]")
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("direct S EVAL(...), statement call: LEN(v) counts it", "2")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe209 EVAL("[4, 5]")
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("direct S EVAL(...), statement call: SUM(v) adds the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe210 EVAL("[4, 5]")
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("direct S EVAL(...), statement call: v + 1 adds one", "[5, 6]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe211 EVAL("[4, 5]")
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("direct S EVAL(...), statement call: v[1] is the second cell", "5")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe212 EVAL("[4, 5]")
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("direct S EVAL(...), statement call: t = t + v[i] from 0 totals the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe213 EVAL("[4, 5]")
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("direct S EVAL(...), statement call: DIM q AS ARRAY = v holds the array", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe214 EVAL("[4, 5]")
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("direct S EVAL(...), statement call: FOR EACH walks it", "4;5;")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe215 EVAL("[1]")
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("direct S EVAL of one element, statement call: PRINT v shows the value", "[1]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe216 EVAL("[1]")
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("direct S EVAL of one element, statement call: SUM(v) adds the cells", "1")
+
+' one SUB with several call sites
+DIM mixed = EVAL("[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe217 mixed
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("SUB shared by call sites, argument EVAL variable: PRINT v shows the value", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe217([1, 2, 3])
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("SUB shared by call sites, argument [1, 2, 3]: PRINT v shows the value", "[1, 2, 3]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe217(12)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("SUB shared by call sites, argument 12: PRINT v shows the value", "12")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe218 mixed
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("SUB shared by call sites, argument EVAL variable: v + 1 adds one", "[5, 6]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe218([1, 2])
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("SUB shared by call sites, argument [1, 2]: v + 1 adds one", "[2, 3]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe218(10)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("SUB shared by call sites, argument 10: v + 1 adds one", "11")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe219 mixed
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("SUB shared by call sites, argument EVAL variable: SUM(v) adds the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe219([1, 2, 3])
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("SUB shared by call sites, argument [1, 2, 3]: SUM(v) adds the cells", "6")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe220([7, 8])
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("SUB shared by call sites, argument [7, 8]: v[1] is the second cell", "8")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe220 mixed
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("SUB shared by call sites, argument EVAL variable: v[1] is the second cell", "5")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe221(12.5)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("SUB shared by call sites, argument 12.5: TYPEOF(v) names the kind", "FLOAT64")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe221 mixed
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("SUB shared by call sites, argument EVAL variable: TYPEOF(v) names the kind", "ARRAY")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe221([1])
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("SUB shared by call sites, argument [1]: TYPEOF(v) names the kind", "ARRAY")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe222(mixed)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("FUNC shared by call sites, argument EVAL variable: v + 1", "[5, 6]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe222(3)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("FUNC shared by call sites, argument 3: v + 1", "4")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe223(3)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("FUNC shared by call sites, argument 3: v + 1", "4")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    answer = Probe223(mixed)
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("FUNC shared by call sites, argument EVAL variable: v + 1", "[5, 6]")
+
+' parameter handed on to a second SUB
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe225 mixed
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("handed on to a second SUB: PRINT v shows the value", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe227 mixed
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("handed on to a second SUB: SUM(v) adds the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe229 mixed
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("handed on to a second SUB: v + 1 adds one", "[5, 6]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe231 mixed
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("handed on to a second SUB: v[1] is the second cell", "5")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe233 mixed
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("handed on to a second SUB: t = t + v[i] from 0 totals the cells", "9")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe235 mixed
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("handed on to a second SUB: DIM q AS ARRAY = v holds the array", "[4, 5]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe238 vNest
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("handed on twice, nested array: DIM row = v[1] takes the second cell", "[3, 4]")
+OUTPUT.CAPTURE_BEGIN
+TRY
+    Probe241 vNest
+CATCH
+    PRINT "raised: "; ERRMSG$
+ENDTRY
+Verify("handed on twice, nested array: v[1][1] reads the inner cell", "4")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

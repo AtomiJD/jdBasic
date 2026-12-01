@@ -1,0 +1,488 @@
+' A number is the same array size whatever way it reached the variable. For a
+' number whose kind is only known at run time, a compiled program sizes
+' DIM z[k], ZEROS([k]), ONES([k]) and DIM cells[k] AS Type like the
+' interpreter does and like a literal size; a fraction is truncated.
+
+OPTION "EXPLICIT"
+
+TYPE Tile
+    hp AS INTEGER
+    title AS STRING
+ENDTYPE
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' want cells, and the first and the last of them can be written and read
+SUB CheckVector(vec AS ARRAY, want AS INTEGER, label$)
+    Check(LEN(vec) = want, label$ + ": has " + STR$(want) + " elements")
+    IF LEN(vec) = want THEN
+        vec[0] = 4
+        vec[want - 1] = 9
+        Check(vec[want - 1] = 9, label$ + ": the last element is writable and readable")
+        IF want > 1 THEN Check(vec[0] = 4, label$ + ": the first element is writable and readable")
+    ENDIF
+ENDSUB
+
+SUB CheckGrid(grid AS ARRAY, rows AS INTEGER, cols AS INTEGER, label$)
+    Check(LEN(grid) = rows, label$ + ": has " + STR$(rows) + " rows")
+    IF LEN(grid) = rows THEN
+        Check(LEN(grid[0]) = cols, label$ + ": the first row has " + STR$(cols) + " columns")
+        Check(LEN(grid[rows - 1]) = cols, label$ + ": the last row has " + STR$(cols) + " columns")
+        IF LEN(grid[rows - 1]) = cols THEN
+            grid[rows - 1][cols - 1] = 8
+            Check(grid[rows - 1][cols - 1] = 8, label$ + ": the last element is writable and readable")
+        ENDIF
+    ENDIF
+ENDSUB
+
+SUB CheckFilled(vec AS ARRAY, want AS INTEGER, fill AS INTEGER, label$)
+    Check(LEN(vec) = want, label$ + ": has " + STR$(want) + " elements")
+    Check(SUM(vec) = want * fill, label$ + ": every element is " + STR$(fill))
+ENDSUB
+
+SUB CheckTable(grid AS ARRAY, rows AS INTEGER, cols AS INTEGER, fill AS INTEGER, label$)
+    Check(LEN(grid) = rows, label$ + ": has " + STR$(rows) + " rows")
+    IF LEN(grid) = rows THEN
+        Check(LEN(grid[0]) = cols, label$ + ": the first row has " + STR$(cols) + " columns")
+        Check(LEN(grid[rows - 1]) = cols, label$ + ": the last row has " + STR$(cols) + " columns")
+        Check(SUM(grid[0]) = cols * fill, label$ + ": the first row is filled with " + STR$(fill))
+        Check(SUM(grid[rows - 1]) = cols * fill, label$ + ": the last row is filled with " + STR$(fill))
+    ENDIF
+ENDSUB
+
+FUNC Pick(idx AS INTEGER)
+    DIM pool AS ARRAY = [3, 5, 2]
+    RETURN pool[idx]
+ENDFUNC
+
+FUNC CountOf(items AS ARRAY) AS INTEGER
+    RETURN LEN(items)
+ENDFUNC
+
+' ---------------- controls: sizes that work today ----------------
+
+DIM sizes AS ARRAY = [3, 5]
+DIM three AS ARRAY = [10, 20, 30]
+
+DIM lit_z[3]
+CheckVector(lit_z, 3, "literal size, DIM z[3]")
+DIM lit_g[2, 3]
+CheckGrid(lit_g, 2, 3, "literal size, DIM g[2, 3]")
+CheckFilled(ZEROS([3]), 3, 0, "literal size, ZEROS([3])")
+CheckFilled(ONES([3]), 3, 1, "literal size, ONES([3])")
+CheckTable(ZEROS([3, 2]), 3, 2, 0, "literal size, ZEROS([3, 2])")
+CheckTable(ONES([2, 3]), 2, 3, 1, "literal size, ONES([2, 3])")
+DIM lit_cells[3] AS Tile
+Check(LEN(lit_cells) = 3, "literal size, DIM cells[3] AS Tile has 3 cells")
+lit_cells[2].hp = 12
+lit_cells[2].title = "last"
+Check(lit_cells[2].hp = 12 AND lit_cells[2].title = "last", "literal size, DIM cells[3] AS Tile: fields of the last cell are writable and readable")
+
+DIM once = sizes[1]
+DIM once_z[once]
+CheckVector(once_z, 5, "DIM k = sizes[1] assigned once, DIM z[k]")
+CheckFilled(ZEROS([once]), 5, 0, "DIM k = sizes[1] assigned once, ZEROS([k])")
+
+DIM relit = sizes[1]
+relit = 4
+DIM relit_z[relit]
+CheckVector(relit_z, 4, "k = 4 after a first value from a cell, DIM z[k]")
+CheckFilled(ONES([relit]), 4, 1, "k = 4 after a first value from a cell, ONES([k])")
+
+DIM relen = sizes[1]
+relen = LEN(three)
+DIM relen_z[relen]
+CheckVector(relen_z, 3, "k = LEN(a) after a first value from a cell, DIM z[k]")
+DIM relen_g[2, relen]
+CheckGrid(relen_g, 2, 3, "k = LEN(a) after a first value from a cell, DIM g[2, k]")
+CheckFilled(ZEROS([relen]), 3, 0, "k = LEN(a) after a first value from a cell, ZEROS([k])")
+CheckTable(ONES([2, relen]), 2, 3, 1, "k = LEN(a) after a first value from a cell, ONES([2, k])")
+
+SUB UntypedSize(n)
+    DIM d[n]
+    CheckVector(d, 3, "untyped parameter as size, DIM d[n]")
+    CheckFilled(ZEROS([n]), 3, 0, "untyped parameter as size, ZEROS([n])")
+ENDSUB
+UntypedSize(3)
+UntypedSize(sizes[0])
+UntypedSize(Pick(0))
+
+DIM cfg AS MAP = {"n": 3}
+DIM map_z[cfg{"n"}]
+CheckVector(map_z, 3, "map field as size, DIM z[cfg{n}]")
+CheckFilled(ONES([cfg{"n"}]), 3, 1, "map field as size, ONES([cfg{n}])")
+
+DIM call_e[Pick(0)]
+CheckVector(call_e, 3, "FUNC result as size, DIM e[Pick(0)]")
+CheckFilled(ZEROS([Pick(0)]), 3, 0, "FUNC result as size, ZEROS([Pick(0)])")
+
+DIM dy AS DYNAMIC = sizes[0]
+DIM dy_z[dy]
+CheckVector(dy_z, 3, "DIM dy AS DYNAMIC = sizes[0], DIM z[dy]")
+CheckFilled(ZEROS([dy]), 3, 0, "DIM dy AS DYNAMIC = sizes[0], ZEROS([dy])")
+
+DIM cell_z[sizes[0]]
+CheckVector(cell_z, 3, "array cell as size, DIM z[sizes[0]]")
+CheckFilled(ONES([sizes[0]]), 3, 1, "array cell as size, ONES([sizes[0]])")
+
+DIM other = sizes[1]
+other = sizes[0]
+CheckFilled(IOTA(other, 0), 3, 1, "IOTA(k, 0) of 3 holds 0, 1, 2")
+Check(LEN(SPACE$(other)) = 3, "SPACE$(k) gives k blanks")
+Check(LEFT$("abcdef", other) = "abc", "LEFT$(s$, k) gives the first k characters")
+CheckFilled(RESHAPE([1], [other]), 3, 1, "RESHAPE(a, [k]) gives k elements")
+Check(three[other - 1] = 30, "x[k - 1] reads the last element")
+
+' ---------------- k = sizes[1] followed by k = sizes[0] ----------------
+
+DIM k = sizes[1]
+k = sizes[0]
+Check(k = 3, "k assigned from sizes[0] is 3")
+
+TRY
+    DIM a_z[k]
+    CheckVector(a_z, 3, "k from a cell, DIM z[k]")
+CATCH
+    Check(FALSE, "k from a cell, DIM z[k] raises no error")
+ENDTRY
+
+TRY
+    DIM a_g[2, k]
+    CheckGrid(a_g, 2, 3, "k from a cell, DIM g[2, k]")
+CATCH
+    Check(FALSE, "k from a cell, DIM g[2, k] raises no error")
+ENDTRY
+
+TRY
+    DIM a_kk[k, k]
+    CheckGrid(a_kk, 3, 3, "k from a cell, DIM g[k, k]")
+CATCH
+    Check(FALSE, "k from a cell, DIM g[k, k] raises no error")
+ENDTRY
+
+TRY
+    DIM a_zeros AS ARRAY = ZEROS([k])
+    CheckFilled(a_zeros, 3, 0, "k from a cell, DIM AS ARRAY = ZEROS([k])")
+CATCH
+    Check(FALSE, "k from a cell, DIM AS ARRAY = ZEROS([k]) raises no error")
+ENDTRY
+
+TRY
+    DIM a_ones AS ARRAY = ONES([k])
+    CheckFilled(a_ones, 3, 1, "k from a cell, DIM AS ARRAY = ONES([k])")
+CATCH
+    Check(FALSE, "k from a cell, DIM AS ARRAY = ONES([k]) raises no error")
+ENDTRY
+
+TRY
+    DIM a_zk2 AS ARRAY = ZEROS([k, 2])
+    CheckTable(a_zk2, 3, 2, 0, "k from a cell, DIM AS ARRAY = ZEROS([k, 2])")
+CATCH
+    Check(FALSE, "k from a cell, ZEROS([k, 2]) raises no error")
+ENDTRY
+
+TRY
+    DIM a_o2k AS ARRAY = ONES([2, k])
+    CheckTable(a_o2k, 2, 3, 1, "k from a cell, DIM AS ARRAY = ONES([2, k])")
+CATCH
+    Check(FALSE, "k from a cell, ONES([2, k]) raises no error")
+ENDTRY
+
+TRY
+    DIM a_later AS ARRAY = [7]
+    a_later = ZEROS([k])
+    CheckFilled(a_later, 3, 0, "k from a cell, assignment a = ZEROS([k])")
+    a_later = ONES([k])
+    CheckFilled(a_later, 3, 1, "k from a cell, assignment a = ONES([k])")
+    a_later = ZEROS([k, 2])
+    CheckTable(a_later, 3, 2, 0, "k from a cell, assignment a = ZEROS([k, 2])")
+    a_later = ONES([2, k])
+    CheckTable(a_later, 2, 3, 1, "k from a cell, assignment a = ONES([2, k])")
+CATCH
+    Check(FALSE, "k from a cell, assigning ZEROS or ONES of k raises no error")
+ENDTRY
+
+TRY
+    CheckFilled(ZEROS([k]), 3, 0, "k from a cell, ZEROS([k]) as an argument")
+    CheckFilled(ONES([k]), 3, 1, "k from a cell, ONES([k]) as an argument")
+    CheckTable(ZEROS([k, 2]), 3, 2, 0, "k from a cell, ZEROS([k, 2]) as an argument")
+    CheckTable(ONES([2, k]), 2, 3, 1, "k from a cell, ONES([2, k]) as an argument")
+CATCH
+    Check(FALSE, "k from a cell, ZEROS or ONES of k as an argument raises no error")
+ENDTRY
+
+' ---------------- an expression over such a variable ----------------
+
+TRY
+    DIM x_z[k + 1]
+    CheckVector(x_z, 4, "k from a cell, DIM z[k + 1]")
+    DIM x_g[k - 1, k + 1]
+    CheckGrid(x_g, 2, 4, "k from a cell, DIM g[k - 1, k + 1]")
+    CheckFilled(ZEROS([k + 1]), 4, 0, "k from a cell, ZEROS([k + 1])")
+    CheckFilled(ONES([k + 1]), 4, 1, "k from a cell, ONES([k + 1])")
+    CheckTable(ONES([2, k + 1]), 2, 4, 1, "k from a cell, ONES([2, k + 1])")
+CATCH
+    Check(FALSE, "an expression over k from a cell as size raises no error")
+ENDTRY
+
+' ---------------- one element ----------------
+
+DIM single_sizes AS ARRAY = [1]
+DIM u = sizes[1]
+u = single_sizes[0]
+
+TRY
+    DIM u_z[u]
+    CheckVector(u_z, 1, "k = 1 from a cell, DIM z[k]")
+    DIM u_g[u, u]
+    CheckGrid(u_g, 1, 1, "k = 1 from a cell, DIM g[k, k]")
+    CheckFilled(ZEROS([u]), 1, 0, "k = 1 from a cell, ZEROS([k])")
+    CheckFilled(ONES([u]), 1, 1, "k = 1 from a cell, ONES([k])")
+CATCH
+    Check(FALSE, "k = 1 from a cell as size raises no error")
+ENDTRY
+
+' ---------------- c = sizes[i] inside a FOR loop ----------------
+
+DIM steps AS ARRAY = [3, 1, 2]
+DIM c = 0
+DIM i AS INTEGER
+
+FOR i = 0 TO LEN(steps) - 1
+    c = steps[i]
+    TRY
+        DIM f_z[c]
+        CheckVector(f_z, c, "c = sizes[i] in a FOR loop, DIM z[c], pass " + STR$(i))
+        DIM f_g[2, c]
+        CheckGrid(f_g, 2, c, "c = sizes[i] in a FOR loop, DIM g[2, c], pass " + STR$(i))
+        DIM f_zeros AS ARRAY = ZEROS([c])
+        CheckFilled(f_zeros, c, 0, "c = sizes[i] in a FOR loop, ZEROS([c]), pass " + STR$(i))
+        CheckFilled(ONES([c]), c, 1, "c = sizes[i] in a FOR loop, ONES([c]), pass " + STR$(i))
+    CATCH
+        Check(FALSE, "c = sizes[i] in a FOR loop as size raises no error, pass " + STR$(i))
+    ENDTRY
+NEXT i
+
+' ---------------- FOR EACH ----------------
+
+DIM n = 0
+DIM seen AS INTEGER = 0
+
+FOR EACH n IN steps
+    TRY
+        DIM e_z[n]
+        CheckVector(e_z, steps[seen], "FOR EACH n IN sizes, DIM z[n]")
+        DIM e_g[n, n]
+        CheckGrid(e_g, steps[seen], steps[seen], "FOR EACH n IN sizes, DIM g[n, n]")
+        CheckFilled(ZEROS([n]), steps[seen], 0, "FOR EACH n IN sizes, ZEROS([n])")
+        CheckFilled(ONES([n]), steps[seen], 1, "FOR EACH n IN sizes, ONES([n])")
+    CATCH
+        Check(FALSE, "FOR EACH n IN sizes: n as size raises no error")
+    ENDTRY
+    seen = seen + 1
+NEXT n
+Check(seen = 3, "FOR EACH walks all three sizes")
+
+' ---------------- other sources of a runtime-kind number ----------------
+
+DIM m = sizes[1]
+m = cfg{"n"}
+TRY
+    DIM m_z[m]
+    CheckVector(m_z, 3, "k assigned from a map field, DIM z[k]")
+    CheckFilled(ZEROS([m]), 3, 0, "k assigned from a map field, ZEROS([k])")
+CATCH
+    Check(FALSE, "k assigned from a map field as size raises no error")
+ENDTRY
+
+DIM r = sizes[1]
+r = Pick(0)
+TRY
+    DIM r_z[r]
+    CheckVector(r_z, 3, "k assigned from a FUNC result, DIM z[k]")
+    CheckFilled(ONES([r]), 3, 1, "k assigned from a FUNC result, ONES([k])")
+CATCH
+    Check(FALSE, "k assigned from a FUNC result as size raises no error")
+ENDTRY
+
+' ---------------- local inside a SUB with an AS ARRAY parameter ----------------
+
+SUB LocalFromCells(dims AS ARRAY)
+    DIM loc = dims[1]
+    loc = dims[0]
+    TRY
+        DIM s_z[loc]
+        CheckVector(s_z, 3, "local in a SUB, DIM z[k]")
+        DIM s_g[2, loc]
+        CheckGrid(s_g, 2, 3, "local in a SUB, DIM g[2, k]")
+        DIM s_kk[loc, loc]
+        CheckGrid(s_kk, 3, 3, "local in a SUB, DIM g[k, k]")
+        DIM s_arr AS ARRAY = ZEROS([loc])
+        CheckFilled(s_arr, 3, 0, "local in a SUB, DIM AS ARRAY = ZEROS([k])")
+        s_arr = ONES([loc])
+        CheckFilled(s_arr, 3, 1, "local in a SUB, assignment a = ONES([k])")
+        CheckTable(ZEROS([loc, 2]), 3, 2, 0, "local in a SUB, ZEROS([k, 2])")
+        CheckTable(ONES([2, loc]), 2, 3, 1, "local in a SUB, ONES([2, k])")
+        DIM s_next[loc + 1]
+        CheckVector(s_next, 4, "local in a SUB, DIM z[k + 1]")
+    CATCH
+        Check(FALSE, "local in a SUB assigned from a cell: as size raises no error")
+    ENDTRY
+
+    DIM cnt = 0
+    DIM j AS INTEGER
+    FOR j = 0 TO LEN(dims) - 1
+        cnt = dims[j]
+        TRY
+            DIM sf_z[cnt]
+            CheckVector(sf_z, dims[j], "local in a SUB assigned in a FOR loop, DIM z[c]")
+            CheckFilled(ZEROS([cnt]), dims[j], 0, "local in a SUB assigned in a FOR loop, ZEROS([c])")
+        CATCH
+            Check(FALSE, "local in a SUB assigned in a FOR loop: as size raises no error")
+        ENDTRY
+    NEXT j
+
+    DIM each_n = 0
+    DIM at AS INTEGER = 0
+    FOR EACH each_n IN dims
+        TRY
+            DIM se_z[each_n]
+            CheckVector(se_z, dims[at], "FOR EACH in a SUB, DIM z[n]")
+            CheckFilled(ONES([each_n]), dims[at], 1, "FOR EACH in a SUB, ONES([n])")
+        CATCH
+            Check(FALSE, "FOR EACH in a SUB: n as size raises no error")
+        ENDTRY
+        at = at + 1
+    NEXT each_n
+ENDSUB
+LocalFromCells(sizes)
+
+FUNC BuiltInFunc(dims AS ARRAY) AS INTEGER
+    DIM w = dims[1]
+    w = dims[0]
+    DIM fn_z[w]
+    DIM fn_o AS ARRAY = ONES([w, 2])
+    RETURN LEN(fn_z) * 100 + SUM(fn_o[0]) + SUM(fn_o[w - 1]) + LEN(fn_o) * 10
+ENDFUNC
+
+TRY
+    ' 3 elements, two rows of two ones, 3 rows
+    Check(BuiltInFunc(sizes) = 334, "local in a FUNC sizes DIM z[k] and ONES([k, 2]) with k = 3")
+CATCH
+    Check(FALSE, "local in a FUNC assigned from a cell: as size raises no error")
+ENDTRY
+
+' ---------------- a fraction is truncated ----------------
+
+DIM fractions AS ARRAY = [3.7, 2.9]
+DIM q = fractions[0]
+q = fractions[1]
+
+TRY
+    DIM q_z[q]
+    CheckVector(q_z, 2, "2.9 from a cell, DIM z[k] truncates to 2")
+    DIM q_g[q, q]
+    CheckGrid(q_g, 2, 2, "2.9 from a cell, DIM g[k, k] truncates to 2 by 2")
+    CheckFilled(ZEROS([q]), 2, 0, "2.9 from a cell, ZEROS([k]) truncates to 2")
+    CheckFilled(ONES([q]), 2, 1, "2.9 from a cell, ONES([k]) truncates to 2")
+    CheckTable(ONES([2, q]), 2, 2, 1, "2.9 from a cell, ONES([2, k]) truncates to 2")
+CATCH
+    Check(FALSE, "a fraction from a cell as size raises no error")
+ENDTRY
+
+TRY
+    DIM lf_z[2.9]
+    CheckVector(lf_z, 2, "literal 2.9, DIM z[2.9] truncates to 2")
+    CheckFilled(ZEROS([2.9]), 2, 0, "literal 2.9, ZEROS([2.9]) truncates to 2")
+CATCH
+    Check(FALSE, "a literal fraction as size raises no error")
+ENDTRY
+
+' ---------------- integer kind and double kind in one runtime variable ----------------
+
+DIM both = sizes[1]
+both = CountOf(three)
+
+TRY
+    DIM bi_z[both]
+    CheckVector(bi_z, 3, "integer-kind runtime value, DIM z[k]")
+    DIM bi_g[both, 2]
+    CheckGrid(bi_g, 3, 2, "integer-kind runtime value, DIM g[k, 2]")
+    CheckFilled(ZEROS([both]), 3, 0, "integer-kind runtime value, ZEROS([k])")
+    CheckFilled(ONES([both]), 3, 1, "integer-kind runtime value, ONES([k])")
+
+    both = single_sizes[0] + 1
+    DIM bd_z[both]
+    CheckVector(bd_z, 2, "the same variable given a number from a cell again, DIM z[k]")
+    CheckFilled(ZEROS([both]), 2, 0, "the same variable given a number from a cell again, ZEROS([k])")
+
+    both = LEN(sizes)
+    CheckFilled(ONES([both]), 2, 1, "the same variable given LEN again, ONES([k])")
+CATCH
+    Check(FALSE, "an integer-kind or double-kind runtime value as size raises no error")
+ENDTRY
+
+' ---------------- array of TYPE instances (last: a hang here hides nothing else) ----------------
+
+SUB CheckTiles(tiles AS ARRAY, want AS INTEGER, label$)
+    Check(LEN(tiles) = want, label$ + ": has " + STR$(want) + " cells")
+ENDSUB
+
+DIM ik = sizes[1]
+ik = CountOf(three)
+TRY
+    DIM i_cells[ik] AS Tile
+    CheckTiles(i_cells, 3, "integer-kind runtime value, DIM cells[k] AS Tile")
+    i_cells[2].hp = 31
+    Check(i_cells[2].hp = 31, "integer-kind runtime value: a field of the last cell is writable and readable")
+CATCH
+    Check(FALSE, "integer-kind runtime value, DIM cells[k] AS Tile raises no error")
+ENDTRY
+
+DIM tk = sizes[1]
+tk = sizes[0]
+TRY
+    DIM t_cells[tk] AS Tile
+    CheckTiles(t_cells, 3, "k from a cell, DIM cells[k] AS Tile")
+    t_cells[0].hp = 11
+    t_cells[2].hp = 13
+    t_cells[2].title = "end"
+    Check(t_cells[0].hp = 11, "k from a cell: a field of the first cell is writable and readable")
+    Check(t_cells[2].hp = 13 AND t_cells[2].title = "end", "k from a cell: fields of the last cell are writable and readable")
+CATCH
+    Check(FALSE, "k from a cell, DIM cells[k] AS Tile raises no error")
+ENDTRY
+
+TRY
+    DIM tq_cells[q] AS Tile
+    CheckTiles(tq_cells, 2, "2.9 from a cell, DIM cells[k] AS Tile truncates to 2")
+CATCH
+    Check(FALSE, "2.9 from a cell, DIM cells[k] AS Tile raises no error")
+ENDTRY
+
+SUB LocalTiles(dims AS ARRAY)
+    DIM loc = dims[1]
+    loc = dims[0]
+    TRY
+        DIM st_cells[loc] AS Tile
+        CheckTiles(st_cells, 3, "local in a SUB, DIM cells[k] AS Tile")
+        st_cells[2].title = "sub"
+        Check(st_cells[2].title = "sub", "local in a SUB: a field of the last cell is writable and readable")
+    CATCH
+        Check(FALSE, "local in a SUB, DIM cells[k] AS Tile raises no error")
+    ENDTRY
+ENDSUB
+LocalTiles(sizes)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

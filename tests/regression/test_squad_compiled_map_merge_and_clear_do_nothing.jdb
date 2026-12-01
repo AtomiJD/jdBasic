@@ -1,0 +1,424 @@
+' MAP.MERGE copies every pair of the source into the destination and MAP.CLEAR
+' empties a map, in place, in both backends, whatever form the map arrives in
+' and whether the call is written with or without parentheses.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Joined(items AS ARRAY) AS STRING
+    DIM buffer AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(items) - 1
+        buffer = buffer + STR$(items[i]) + ";"
+    NEXT
+    RETURN buffer
+ENDFUNC
+
+TYPE Box
+    Data AS MAP
+    Label AS STRING
+ENDTYPE
+
+FUNC MakeSource() AS MAP
+    RETURN {"b": 20, "c": 30}
+ENDFUNC
+
+FUNC MakeTarget() AS MAP
+    RETURN {"a": 1, "b": 2}
+ENDFUNC
+
+' a=1, b=2 merged with b=20, c=30 gives a=1, b=20, c=30 in this order.
+SUB CheckMerged(m AS MAP, what$)
+    Check(MAP.SIZE(m) = 3, what$ + ": dst has the three keys a, b, c")
+    Check(Joined(MAP.KEYS(m)) = "a;b;c;", what$ + ": b keeps its position and c follows")
+    Check(MAP.EXISTS(m, "a") ANDALSO m{"a"} = 1, what$ + ": a key only dst had keeps its value")
+    Check(MAP.EXISTS(m, "b") ANDALSO m{"b"} = 20, what$ + ": a key dst already had gets src's value")
+    Check(MAP.EXISTS(m, "c") ANDALSO m{"c"} = 30, what$ + ": a new key of src is in dst")
+ENDSUB
+
+SUB CheckCleared(m AS MAP, what$)
+    Check(MAP.SIZE(m) = 0, what$ + ": MAP.SIZE is 0 after MAP.CLEAR")
+    Check(NOT MAP.EXISTS(m, "a"), what$ + ": MAP.EXISTS is FALSE for the first old key")
+    Check(NOT MAP.EXISTS(m, "b"), what$ + ": MAP.EXISTS is FALSE for the last old key")
+ENDSUB
+
+' ================= MAP.MERGE: destination forms =================
+
+' ---- map variable with a literal, both call forms ----
+DIM dstStmt AS MAP = {"a": 1, "b": 2}
+DIM srcStmt AS MAP = {"b": 20, "c": 30}
+MAP.MERGE dstStmt, srcStmt
+CheckMerged(dstStmt, "statement form, variable into variable")
+Check(MAP.SIZE(srcStmt) = 2, "statement form: src keeps its size")
+Check(Joined(MAP.KEYS(srcStmt)) = "b;c;", "statement form: src keeps its keys")
+Check(srcStmt{"b"} = 20 AND srcStmt{"c"} = 30, "statement form: src keeps its values")
+
+DIM dstParen AS MAP = {"a": 1, "b": 2}
+DIM srcParen AS MAP = {"b": 20, "c": 30}
+MAP.MERGE(dstParen, srcParen)
+CheckMerged(dstParen, "parentheses form, variable into variable")
+Check(MAP.SIZE(srcParen) = 2, "parentheses form: src keeps its size")
+Check(NOT MAP.EXISTS(srcParen, "a"), "parentheses form: src gets no key of dst")
+
+dstParen{"c"} = 99
+Check(srcParen{"c"} = 30, "setting a key of dst after the merge leaves src unchanged")
+
+' ---- source forms ----
+DIM dstLit AS MAP = {"a": 1, "b": 2}
+MAP.MERGE dstLit, {"b": 20, "c": 30}
+CheckMerged(dstLit, "src a literal, statement form")
+
+DIM dstLitP AS MAP = {"a": 1, "b": 2}
+MAP.MERGE(dstLitP, {"b": 20, "c": 30})
+CheckMerged(dstLitP, "src a literal, parentheses form")
+
+DIM tens AS INTEGER = 10
+DIM dstExpr AS MAP = {"a": 1, "b": 2}
+MAP.MERGE dstExpr, {"b": tens * 2, "c": tens + 20}
+CheckMerged(dstExpr, "src a literal with calculated values")
+
+DIM dstCall AS MAP = {"a": 1, "b": 2}
+MAP.MERGE dstCall, MakeSource()
+CheckMerged(dstCall, "src a FUNC result, statement form")
+
+DIM dstCallP AS MAP = {"a": 1, "b": 2}
+MAP.MERGE(dstCallP, MakeSource())
+CheckMerged(dstCallP, "src a FUNC result, parentheses form")
+
+DIM dstFromSrc AS MAP = {"a": 1, "b": 2}
+DIM parsedSrc AS MAP = MAP.FROM("{""b"": 20, ""c"": 30}")
+MAP.MERGE dstFromSrc, parsedSrc
+CheckMerged(dstFromSrc, "src a variable holding a MAP.FROM result")
+Check(MAP.SIZE(parsedSrc) = 2, "a MAP.FROM src keeps its size")
+
+DIM dstFromDirect AS MAP = {"a": 1, "b": 2}
+MAP.MERGE(dstFromDirect, MAP.FROM("{""b"": 20, ""c"": 30}"))
+CheckMerged(dstFromDirect, "src a MAP.FROM call")
+
+DIM srcCells AS ARRAY = [{"b": 20, "c": 30}]
+DIM dstCellSrc AS MAP = {"a": 1, "b": 2}
+MAP.MERGE dstCellSrc, srcCells[0]
+CheckMerged(dstCellSrc, "src a cell of an array")
+
+DIM srcHolder AS MAP = {"s": {"b": 20, "c": 30}}
+DIM dstFieldSrc AS MAP = {"a": 1, "b": 2}
+MAP.MERGE dstFieldSrc, srcHolder{"s"}
+CheckMerged(dstFieldSrc, "src a field of a map")
+
+DIM srcBox AS Box
+srcBox.Data = {"b": 20, "c": 30}
+DIM dstMemberSrc AS MAP = {"a": 1, "b": 2}
+MAP.MERGE dstMemberSrc, srcBox.Data
+CheckMerged(dstMemberSrc, "src a TYPE member")
+
+' ---- empty DIM m AS MAP ----
+DIM dstEmpty AS MAP
+DIM srcTwo AS MAP = {"b": 20, "c": 30}
+MAP.MERGE dstEmpty, srcTwo
+Check(MAP.SIZE(dstEmpty) = 2, "empty dst gets both keys of src")
+Check(Joined(MAP.KEYS(dstEmpty)) = "b;c;", "empty dst: new keys follow in src's order")
+Check(MAP.EXISTS(dstEmpty, "c") ANDALSO dstEmpty{"c"} = 30, "empty dst: the last key of src has its value")
+
+DIM dstOrder AS MAP = {"m": 1}
+MAP.MERGE(dstOrder, {"z": 2, "m": 3, "a": 4})
+Check(Joined(MAP.KEYS(dstOrder)) = "m;z;a;", "an existing key keeps its position, new keys follow in src's order")
+Check(MAP.EXISTS(dstOrder, "m") ANDALSO dstOrder{"m"} = 3, "the existing key has src's value")
+
+' ---- edges: empty and one-key maps ----
+DIM dstKeep AS MAP = {"a": 1}
+DIM srcNothing AS MAP
+MAP.MERGE dstKeep, srcNothing
+Check(MAP.SIZE(dstKeep) = 1 AND dstKeep{"a"} = 1, "merging an empty src leaves dst as it was")
+Check(MAP.SIZE(srcNothing) = 0, "an empty src stays empty")
+
+DIM dstBothEmpty AS MAP
+MAP.MERGE(dstBothEmpty, srcNothing)
+Check(MAP.SIZE(dstBothEmpty) = 0, "merging an empty map into an empty map leaves it empty")
+
+DIM dstOne AS MAP
+MAP.MERGE dstOne, {"only": 7}
+Check(MAP.SIZE(dstOne) = 1, "a one-key src into an empty dst gives one key")
+Check(MAP.EXISTS(dstOne, "only") ANDALSO dstOne{"only"} = 7, "the one key has its value")
+
+' ---- variable that took a FUNC's map result ----
+DIM dstResult AS MAP = MakeTarget()
+MAP.MERGE dstResult, MakeSource()
+CheckMerged(dstResult, "dst took a FUNC result, statement form")
+
+DIM dstResultP AS MAP
+dstResultP = MakeTarget()
+MAP.MERGE(dstResultP, srcTwo)
+CheckMerged(dstResultP, "dst assigned a FUNC result, parentheses form")
+
+' ---- AS MAP parameter ----
+SUB MergeIntoParam(target AS MAP, extra AS MAP)
+    MAP.MERGE target, extra
+ENDSUB
+
+SUB MergeIntoParamP(target AS MAP)
+    MAP.MERGE(target, {"b": 20, "c": 30})
+ENDSUB
+
+DIM dstArg AS MAP = {"a": 1, "b": 2}
+MergeIntoParam(dstArg, srcTwo)
+CheckMerged(dstArg, "dst an AS MAP parameter, the caller sees the change")
+
+DIM dstArgP AS MAP = {"a": 1, "b": 2}
+MergeIntoParamP(dstArgP)
+CheckMerged(dstArgP, "dst an AS MAP parameter, parentheses form")
+
+' ---- inside a FUNC ----
+FUNC MergeLocally() AS STRING
+    DIM here AS MAP = {"a": 1, "b": 2}
+    DIM there AS MAP = {"b": 20, "c": 30}
+    MAP.MERGE here, there
+    IF MAP.SIZE(here) <> 3 THEN RETURN "size " + STR$(MAP.SIZE(here))
+    RETURN Joined(MAP.KEYS(here)) + STR$(here{"a"} + here{"b"} + here{"c"})
+ENDFUNC
+
+Check(MergeLocally() = "a;b;c;51", "merge of two maps local to a FUNC copies the keys of src")
+
+DIM dstGlobal AS MAP = {"a": 1, "b": 2}
+SUB MergeIntoGlobal()
+    MAP.MERGE(dstGlobal, MakeSource())
+ENDSUB
+MergeIntoGlobal()
+CheckMerged(dstGlobal, "merge into a global map from inside a SUB")
+
+' ---- dst a MAP.FROM map ----
+DIM dstParsed AS MAP = MAP.FROM("{""a"": 1}")
+MAP.MERGE dstParsed, {"b": 20, "c": 30}
+Check(MAP.SIZE(dstParsed) = 3, "dst from MAP.FROM takes the keys of a literal")
+Check(Joined(MAP.KEYS(dstParsed)) = "a;b;c;", "dst from MAP.FROM: new keys follow in src's order")
+Check(MAP.EXISTS(dstParsed, "c") ANDALSO dstParsed{"c"} = 30, "dst from MAP.FROM has src's value")
+
+DIM dstParsedBoth AS MAP = MAP.FROM("{""a"": 1}")
+MAP.MERGE(dstParsedBoth, MAP.FROM("{""a"": 5}"))
+Check(MAP.SIZE(dstParsedBoth) = 1, "MAP.FROM into MAP.FROM with the same key keeps one key")
+Check(dstParsedBoth{"a"} = 5, "MAP.FROM into MAP.FROM: the existing key gets src's value")
+
+' ---- cell of an array of maps ----
+DIM cellList AS ARRAY = [{"a": 1, "b": 2}, {"a": 1, "b": 2}, {"z": 0}]
+MAP.MERGE cellList[0], srcTwo
+Check(MAP.SIZE(cellList[0]) = 3, "dst a cell of an array of maps gets the new key")
+Check(Joined(MAP.KEYS(cellList[0])) = "a;b;c;", "dst a cell: positions and order are right")
+Check(MAP.SIZE(cellList[1]) = 2, "merging into one cell leaves the next cell alone")
+DIM cellIdx AS INTEGER = 0
+MAP.MERGE(cellList[cellIdx + 1], {"b": 20, "c": 30})
+Check(MAP.SIZE(cellList[1]) = 3, "dst a cell at a calculated index, parentheses form")
+MAP.MERGE cellList[2], MakeSource()
+Check(MAP.SIZE(cellList[2]) = 3, "dst the last cell of the array gets the keys of src")
+Check(Joined(MAP.KEYS(cellList[2])) = "z;b;c;", "dst the last cell: new keys follow in src's order")
+
+' ---- TYPE member declared AS MAP ----
+DIM crate AS Box
+crate.Data = {"a": 1, "b": 2}
+MAP.MERGE crate.Data, srcTwo
+CheckMerged(crate.Data, "dst a TYPE member, statement form")
+
+DIM crateP AS Box
+crateP.Data = {"a": 1, "b": 2}
+MAP.MERGE(crateP.Data, MakeSource())
+CheckMerged(crateP.Data, "dst a TYPE member, parentheses form")
+
+DIM crateEmpty AS Box
+MAP.MERGE crateEmpty.Data, {"only": 7}
+Check(MAP.SIZE(crateEmpty.Data) = 1, "dst a TYPE member never assigned gets the key of src")
+
+' ---- map inside a map ----
+DIM outer AS MAP = {"in": {"a": 1, "b": 2}, "other": 5}
+MAP.MERGE outer{"in"}, srcTwo
+CheckMerged(outer{"in"}, "dst a map inside a map, statement form")
+Check(MAP.SIZE(outer) = 2, "merging into outer{""in""} adds no key to outer")
+
+DIM outerP AS MAP = {"in": {"a": 1, "b": 2}}
+DIM innerKey$ = "in"
+MAP.MERGE(outerP{innerKey$}, {"b": 20, "c": 30})
+CheckMerged(outerP{"in"}, "dst a map inside a map, parentheses form and key in a variable")
+
+' ---- merging a map into itself ----
+DIM selfMap AS MAP = {"a": 1, "b": "two"}
+MAP.MERGE selfMap, selfMap
+Check(MAP.SIZE(selfMap) = 2, "a map merged into itself keeps its size")
+Check(Joined(MAP.KEYS(selfMap)) = "a;b;", "a map merged into itself keeps its key order")
+Check(selfMap{"a"} = 1 AND selfMap{"b"} = "two", "a map merged into itself keeps its values")
+MAP.MERGE(selfMap, selfMap)
+Check(MAP.SIZE(selfMap) = 2 AND selfMap{"b"} = "two", "self merge with parentheses leaves the map as it was")
+
+DIM selfDeep AS MAP = {"s": "word", "list": [4, 5], "sub": {"x": 9}}
+MAP.MERGE selfDeep, selfDeep
+Check(selfDeep{"s"} = "word", "self merge keeps a text value")
+Check(LEN(selfDeep{"list"}) = 2, "self merge keeps an array value")
+Check(selfDeep{"sub"}{"x"} = 9, "self merge keeps a nested map value")
+
+' ---- values keep their kind ----
+SUB CheckKinds(m AS MAP, what$)
+    Check(MAP.SIZE(m) = 5, what$ + ": all five keys arrive")
+    Check(MAP.EXISTS(m, "num") ANDALSO m{"num"} + 1 = 43, what$ + ": a number stays a number")
+    Check(MAP.EXISTS(m, "txt") ANDALSO m{"txt"} = "hello world", what$ + ": a text stays readable")
+    Check(MAP.EXISTS(m, "flag") ANDALSO STR$(m{"flag"}) = "TRUE", what$ + ": a boolean stays a boolean")
+    DIM listOk AS BOOLEAN = FALSE
+    IF MAP.EXISTS(m, "arr") THEN
+        DIM got AS ARRAY = m{"arr"}
+        IF LEN(got) = 3 THEN listOk = (got[0] = 7 AND got[2] = 9)
+    ENDIF
+    Check(listOk, what$ + ": an array stays an array with its cells")
+    DIM nestOk AS BOOLEAN = FALSE
+    IF MAP.EXISTS(m, "sub") THEN
+        DIM child AS MAP = m{"sub"}
+        IF MAP.SIZE(child) = 1 THEN nestOk = (child{"name"} = "inner text")
+    ENDIF
+    Check(nestOk, what$ + ": a nested map stays a map with its values")
+ENDSUB
+
+' The strings are built at run time and the source map is local to the SUB.
+SUB FillFromLocal(target AS MAP)
+    DIM word$ = "hello"
+    DIM temp AS MAP
+    temp{"num"} = 6 * 7
+    temp{"txt"} = word$ + " world"
+    temp{"flag"} = TRUE
+    temp{"arr"} = [7, 8, 9]
+    temp{"sub"} = {"name": "inner " + "text"}
+    MAP.MERGE target, temp
+ENDSUB
+
+SUB Churn()
+    DIM i AS INTEGER
+    FOR i = 1 TO 200
+        DIM junk AS MAP = {"txt": "xxxxx " + STR$(i), "arr": [i, i, i], "sub": {"name": "junk " + STR$(i)}}
+        DIM noise$ = "yyyyy " + STR$(i)
+    NEXT
+ENDSUB
+
+DIM keeper AS MAP
+FillFromLocal(keeper)
+Churn()
+CheckKinds(keeper, "local src of a SUB, read after it is out of scope")
+
+DIM keeperParsed AS MAP = MAP.FROM("{}")
+FillFromLocal(keeperParsed)
+Churn()
+CheckKinds(keeperParsed, "local src merged into a MAP.FROM map")
+
+DIM keeperBox AS Box
+SUB FillBox()
+    DIM temp AS MAP = {"txt": "boxed " + "text"}
+    MAP.MERGE keeperBox.Data, temp
+ENDSUB
+FillBox()
+Churn()
+Check(MAP.EXISTS(keeperBox.Data, "txt") ANDALSO keeperBox.Data{"txt"} = "boxed text", "a TYPE member keeps a text merged from a SUB's local map")
+
+DIM parsedKinds AS MAP
+MAP.MERGE parsedKinds, MAP.FROM("{""num"": 42, ""txt"": ""hello world""}")
+Churn()
+Check(MAP.SIZE(parsedKinds) = 2, "MAP.FROM src merged into a native map: both keys arrive")
+Check(MAP.EXISTS(parsedKinds, "num") ANDALSO parsedKinds{"num"} + 1 = 43, "MAP.FROM src: a number stays a number")
+Check(MAP.EXISTS(parsedKinds, "txt") ANDALSO parsedKinds{"txt"} = "hello world", "MAP.FROM src: a text stays readable")
+
+DIM retype AS MAP = {"k": 5, "j": "five"}
+MAP.MERGE retype, {"k": "now text", "j": 12}
+Check(retype{"k"} = "now text", "a number is overwritten by src's text")
+Check(retype{"j"} + 1 = 13, "a text is overwritten by src's number")
+
+' ================= MAP.CLEAR =================
+
+DIM wipeStmt AS MAP = {"a": 1, "b": 2}
+MAP.CLEAR wipeStmt
+CheckCleared(wipeStmt, "variable, statement form")
+
+DIM wipeParen AS MAP = {"a": "x", "b": [1, 2]}
+MAP.CLEAR(wipeParen)
+CheckCleared(wipeParen, "variable, parentheses form")
+
+wipeStmt{"c"} = 3
+Check(MAP.SIZE(wipeStmt) = 1 AND wipeStmt{"c"} = 3, "a cleared map can be filled again by a key assignment")
+wipeStmt{"a"} = 11
+Check(Joined(MAP.KEYS(wipeStmt)) = "c;a;", "a cleared map takes an old key again as a new one")
+MAP.MERGE wipeParen, {"a": 1, "b": 2}
+Check(MAP.SIZE(wipeParen) = 2 AND wipeParen{"b"} = 2, "a cleared map can be filled again by MAP.MERGE")
+
+DIM wipeEmpty AS MAP
+MAP.CLEAR wipeEmpty
+Check(MAP.SIZE(wipeEmpty) = 0, "clearing an empty map leaves it empty")
+
+DIM wipeOne AS MAP = {"a": 1}
+MAP.CLEAR(wipeOne)
+Check(MAP.SIZE(wipeOne) = 0 AND NOT MAP.EXISTS(wipeOne, "a"), "clearing a one-key map removes the key")
+
+DIM wipeResult AS MAP = MakeTarget()
+MAP.CLEAR wipeResult
+CheckCleared(wipeResult, "variable that took a FUNC result")
+
+DIM wipeParsed AS MAP = MAP.FROM("{""a"": 1, ""b"": 2}")
+MAP.CLEAR(wipeParsed)
+CheckCleared(wipeParsed, "map from MAP.FROM")
+
+SUB WipeParam(target AS MAP)
+    MAP.CLEAR target
+ENDSUB
+
+SUB WipeParamP(target AS MAP)
+    MAP.CLEAR(target)
+ENDSUB
+
+DIM wipeArg AS MAP = {"a": 1, "b": 2}
+WipeParam(wipeArg)
+CheckCleared(wipeArg, "AS MAP parameter, the caller sees the change")
+
+DIM wipeArgP AS MAP = {"a": 1, "b": 2}
+WipeParamP(wipeArgP)
+CheckCleared(wipeArgP, "AS MAP parameter, parentheses form")
+
+FUNC WipeLocally() AS INTEGER
+    DIM here AS MAP = {"a": 1, "b": 2}
+    MAP.CLEAR here
+    IF MAP.EXISTS(here, "a") THEN RETURN -1
+    RETURN MAP.SIZE(here)
+ENDFUNC
+Check(WipeLocally() = 0, "a map local to a FUNC is empty after MAP.CLEAR")
+
+DIM wipeCells AS ARRAY = [{"a": 1, "b": 2}, {"a": 1, "b": 2}]
+MAP.CLEAR wipeCells[1]
+CheckCleared(wipeCells[1], "last cell of an array of maps")
+Check(MAP.SIZE(wipeCells[0]) = 2, "clearing one cell leaves the other cell alone")
+MAP.CLEAR(wipeCells[0])
+CheckCleared(wipeCells[0], "first cell of an array, parentheses form")
+
+DIM wipeBox AS Box
+wipeBox.Data = {"a": 1, "b": 2}
+wipeBox.Label = "kept"
+MAP.CLEAR wipeBox.Data
+CheckCleared(wipeBox.Data, "TYPE member, statement form")
+Check(wipeBox.Label = "kept", "clearing a TYPE member leaves the other member alone")
+MAP.MERGE wipeBox.Data, {"c": 3}
+Check(MAP.SIZE(wipeBox.Data) = 1, "a cleared TYPE member can be filled again")
+
+DIM wipeBoxP AS Box
+wipeBoxP.Data = {"a": 1, "b": 2}
+MAP.CLEAR(wipeBoxP.Data)
+CheckCleared(wipeBoxP.Data, "TYPE member, parentheses form")
+
+DIM wipeOuter AS MAP = {"in": {"a": 1, "b": 2}, "other": 5}
+MAP.CLEAR wipeOuter{"in"}
+CheckCleared(wipeOuter{"in"}, "map inside a map, statement form")
+Check(MAP.SIZE(wipeOuter) = 2 AND wipeOuter{"other"} = 5, "clearing outer{""in""} leaves outer's keys alone")
+
+DIM wipeOuterP AS MAP = {"in": {"a": 1, "b": 2}}
+MAP.CLEAR(wipeOuterP{"in"})
+CheckCleared(wipeOuterP{"in"}, "map inside a map, parentheses form")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

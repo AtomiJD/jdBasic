@@ -133,6 +133,10 @@ enum class OpCode : uint8_t {
     // - Anything else: jump immediately (zero iterations) to keep
     //   parity with the prior LEN=0 behaviour.
     FOREACH_NEXT,                // i16 exit_offset
+
+    // The value of a LAMBDA USE(...): the lambda's name and its captures,
+    // gathered into an array marked as a closure.
+    MAKE_CLOSURE,                // u16 count
 };
 
 // Flag in the CAST operand: cast numbers and booleans, pass any other value through.
@@ -393,6 +397,7 @@ inline int opcode_width(OpCode op) {
         case OpCode::STORE_STATIC:
         case OpCode::INPUT_VAR:
         case OpCode::MAKE_ARRAY:
+        case OpCode::MAKE_CLOSURE:
         case OpCode::MAKE_MAP:
         case OpCode::GET_FIELD:
         case OpCode::SET_FIELD:

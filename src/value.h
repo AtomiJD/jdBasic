@@ -137,6 +137,7 @@ struct StringObj : HeapObject {
 struct ArrayObj : HeapObject {
     std::vector<Value> elements;
     ValueType elem_type = ValueType::NONE;
+    bool is_closure = false;   // [name, capture...] of a LAMBDA USE(...)
 };
 
 struct TensorObj : HeapObject {

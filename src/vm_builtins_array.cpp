@@ -290,8 +290,10 @@ void VM::register_array_builtins() {
     // ── APPEND ───────────────────────────────────────────────
     register_native("APPEND", 2, 2, [](const std::vector<Value>& args) -> Value {
         std::vector<Value> flat;
-        for (auto& a : args) {
-            if (a.type == ValueType::ARRAY)
+        for (size_t i = 0; i < args.size(); i++) {
+            const Value& a = args[i];
+            // A closure appended as the value is one cell, not its parts.
+            if (a.type == ValueType::ARRAY && !(i == 1 && a.as_array()->is_closure))
                 for (auto& e : a.as_array()->elements) flat.push_back(e);
             else flat.push_back(a);
         }

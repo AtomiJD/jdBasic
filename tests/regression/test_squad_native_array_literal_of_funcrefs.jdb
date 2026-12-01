@@ -1,0 +1,395 @@
+' An array literal whose cells are function references compiles under -c and
+' behaves as in the interpreter. Ticket 1215.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckLen(list AS ARRAY, want AS INTEGER, label$)
+    Check(LEN(list) = want, label$ + " (LEN should be " + STR$(want) + ", is " + STR$(LEN(list)) + ")")
+ENDSUB
+
+' Reads cell idx into a variable and calls that variable
+SUB CheckCall(list AS ARRAY, idx AS INTEGER, arg AS INTEGER, want AS INTEGER, label$)
+    DIM picked AS DYNAMIC
+    DIM answer AS DYNAMIC
+    IF idx >= LEN(list) THEN
+        Check(FALSE, label$ + " (there is no such cell)")
+        RETURN
+    ENDIF
+    TRY
+        picked = list[idx]
+        answer = picked(arg)
+        Check(("" + answer) = ("" + want), label$ + " (answered " + ("" + answer) + ")")
+    CATCH
+        Check(FALSE, label$ + " (raised: " + ERRMSG$ + ")")
+    ENDTRY
+ENDSUB
+
+FUNC Triple(n AS INTEGER) AS INTEGER
+    RETURN n * 3
+ENDFUNC
+
+FUNC Negate(n AS INTEGER) AS INTEGER
+    RETURN 0 - n
+ENDFUNC
+
+FUNC MakeAdder(base_value AS INTEGER)
+    RETURN LAMBDA USE(base_value) x -> x + base_value
+ENDFUNC
+
+DIM add7 AS DYNAMIC
+add7 = LAMBDA x -> x + 7
+DIM dbl AS DYNAMIC
+dbl = LAMBDA x -> x * 2
+DIM offset_n AS INTEGER = 100
+DIM addn AS DYNAMIC
+addn = LAMBDA USE(offset_n) x -> x + offset_n
+
+' ---- 1. variables holding a capture-free LAMBDA ----------------------------
+DIM pair_ops AS ARRAY = [add7, dbl]
+CheckLen(pair_ops, 2, "[add7, dbl] has as many elements as were written")
+CheckCall(pair_ops, 0, 5, 12, "the first cell of [add7, dbl] calls add7")
+CheckCall(pair_ops, 1, 5, 10, "the last cell of [add7, dbl] calls dbl")
+
+DIM single_op AS ARRAY = [add7]
+CheckLen(single_op, 1, "a one-element literal [add7] has one element")
+CheckCall(single_op, 0, 0, 7, "the only cell of [add7] calls add7")
+
+DIM main_pick AS DYNAMIC
+DIM main_answer AS INTEGER = 0
+TRY
+    main_pick = pair_ops[1]
+    main_answer = CINT(main_pick(21))
+    Check(main_answer = 42, "in the main program the cell read into a variable calls that function")
+CATCH
+    Check(FALSE, "in the main program calling a cell should not raise: " + ERRMSG$)
+ENDTRY
+
+' the variables stay usable after they were put into a literal
+Check(add7(1) = 8, "add7 still answers after it was written into a literal")
+Check(dbl(4) = 8, "dbl still answers after it was written into a literal")
+
+' ---- 2. a variable holding a LAMBDA USE(...) -------------------------------
+DIM closure_one AS ARRAY = [addn]
+CheckLen(closure_one, 1, "[addn] has one element")
+CheckCall(closure_one, 0, 5, 105, "the closure in [addn] uses its captured value")
+Check(addn(1) = 101, "addn still answers after it was written into a literal")
+
+offset_n = 900
+DIM closure_later AS ARRAY = [addn]
+CheckCall(closure_later, 0, 1, 101, "the closure in a literal keeps the value captured when the LAMBDA was evaluated")
+
+' ---- 3. a LAMBDA written in place ------------------------------------------
+DIM inline_one AS ARRAY = [LAMBDA v -> v - 1]
+CheckLen(inline_one, 1, "[LAMBDA v -> v - 1] has one element")
+CheckCall(inline_one, 0, 10, 9, "the LAMBDA written in place is callable from its cell")
+
+DIM inline_two AS ARRAY = [LAMBDA v -> v - 1, LAMBDA w -> w * w]
+CheckLen(inline_two, 2, "two LAMBDAs written in place give two elements")
+CheckCall(inline_two, 0, 6, 5, "the first LAMBDA written in place is the first cell")
+CheckCall(inline_two, 1, 6, 36, "the second LAMBDA written in place is the last cell")
+
+DIM cap_k AS INTEGER = 4
+DIM inline_use AS ARRAY = [LAMBDA USE(cap_k) v -> v * 10 + cap_k]
+CheckLen(inline_use, 1, "a LAMBDA USE written in place gives one element")
+CheckCall(inline_use, 0, 3, 34, "the LAMBDA USE written in place uses its captured value")
+
+' ---- 4. Name@ of a user FUNC ------------------------------------------------
+DIM name_one AS ARRAY = [Triple@]
+CheckLen(name_one, 1, "[Triple@] has one element")
+CheckCall(name_one, 0, 4, 12, "[Triple@] keeps working")
+
+DIM name_two AS ARRAY = [Triple@, Negate@]
+CheckLen(name_two, 2, "[Triple@, Negate@] has two elements")
+CheckCall(name_two, 0, 5, 15, "the first Name@ cell calls Triple")
+CheckCall(name_two, 1, 5, -5, "the last Name@ cell calls Negate")
+
+' ---- 5. a variable holding Name@ --------------------------------------------
+DIM ref AS DYNAMIC = Triple@
+DIM ref_list AS ARRAY = [ref, Triple@]
+CheckLen(ref_list, 2, "[ref, Triple@] has two elements")
+CheckCall(ref_list, 0, 7, 21, "the cell from the variable holding Triple@ calls Triple")
+CheckCall(ref_list, 1, 8, 24, "the Triple@ cell beside a variable calls Triple")
+
+DIM ref_only AS ARRAY = [ref]
+CheckLen(ref_only, 1, "[ref] has one element")
+CheckCall(ref_only, 0, 2, 6, "the only cell of [ref] calls Triple")
+
+' ---- 6. every kind of reference in one literal ------------------------------
+DIM all_kinds AS ARRAY = [add7, addn, LAMBDA v -> v - 1, Triple@, ref, dbl]
+CheckLen(all_kinds, 6, "a literal mixing every kind of reference has six elements")
+CheckCall(all_kinds, 0, 10, 17, "mixed literal: the capture-free LAMBDA variable")
+CheckCall(all_kinds, 1, 10, 110, "mixed literal: the LAMBDA USE variable")
+CheckCall(all_kinds, 2, 10, 9, "mixed literal: the LAMBDA written in place")
+CheckCall(all_kinds, 3, 10, 30, "mixed literal: Name@")
+CheckCall(all_kinds, 4, 10, 30, "mixed literal: the variable holding Name@")
+CheckCall(all_kinds, 5, 11, 22, "mixed literal: the last element")
+
+DIM name_first AS ARRAY = [Negate@, add7]
+CheckLen(name_first, 2, "a literal starting with Name@ followed by a variable has two elements")
+CheckCall(name_first, 0, 3, -3, "the leading Name@ cell calls Negate")
+CheckCall(name_first, 1, 3, 10, "the variable after Name@ calls add7")
+
+DIM repeated AS ARRAY = [addn, addn, addn]
+CheckLen(repeated, 3, "the same closure written three times gives three elements")
+CheckCall(repeated, 0, 2, 102, "the first repeated closure is callable")
+CheckCall(repeated, 2, 3, 103, "the last repeated closure is callable")
+
+' ---- 7. references from a FUNC answer, an array cell, a map field, IIF ------
+DIM made AS ARRAY = [MakeAdder(30), MakeAdder(40)]
+CheckLen(made, 2, "a literal of FUNC answers has two elements")
+CheckCall(made, 0, 1, 31, "the first closure returned by a FUNC keeps its capture")
+CheckCall(made, 1, 1, 41, "the last closure returned by a FUNC keeps its capture")
+
+DIM source_cells AS ARRAY = []
+PUSH(source_cells, add7)
+PUSH(source_cells, MakeAdder(50))
+DIM from_cells AS ARRAY = [source_cells[0], source_cells[1]]
+CheckLen(from_cells, 2, "a literal of array cells holding references has two elements")
+CheckCall(from_cells, 0, 1, 8, "a reference taken from an array cell is callable")
+CheckCall(from_cells, 1, 1, 51, "a closure taken from an array cell uses its capture")
+
+DIM shelf AS MAP
+shelf{"plain"} = dbl
+shelf{"closed"} = MakeAdder(60)
+DIM from_fields AS ARRAY = [shelf{"plain"}, shelf{"closed"}]
+CheckLen(from_fields, 2, "a literal of map fields holding references has two elements")
+CheckCall(from_fields, 0, 9, 18, "a reference taken from a map field is callable")
+CheckCall(from_fields, 1, 9, 69, "a closure taken from a map field uses its capture")
+
+' ---- 8. assignment of a literal to an existing array and to a map field -----
+DIM assigned AS ARRAY
+assigned = [add7, addn]
+CheckLen(assigned, 2, "a literal assigned to an existing array has two elements")
+CheckCall(assigned, 0, 2, 9, "the assigned literal calls add7")
+CheckCall(assigned, 1, 2, 102, "the assigned literal calls the closure")
+
+DIM holder AS MAP
+holder{"ops"} = [dbl, Triple@]
+DIM taken AS ARRAY
+taken = holder{"ops"}
+CheckLen(taken, 2, "a literal stored in a map field has two elements")
+CheckCall(taken, 0, 6, 12, "the first reference stored in a map field is callable")
+CheckCall(taken, 1, 6, 18, "the last reference stored in a map field is callable")
+
+' ---- 9. FOR EACH over a literal ---------------------------------------------
+DIM trail$ = ""
+TRY
+    FOR EACH op IN [add7, dbl]
+        trail$ = trail$ + STR$(op(5)) + ";"
+    NEXT
+    Check(trail$ = "12;10;", "FOR EACH over [add7, dbl] calls each in order (got " + trail$ + ")")
+CATCH
+    Check(FALSE, "FOR EACH over [add7, dbl] should not raise: " + ERRMSG$)
+ENDTRY
+
+trail$ = ""
+TRY
+    FOR EACH op2 IN [addn, LAMBDA v -> v - 1, Triple@, ref]
+        trail$ = trail$ + STR$(op2(4)) + ";"
+    NEXT
+    Check(trail$ = "104;3;12;12;", "FOR EACH over a mixed literal calls each in order (got " + trail$ + ")")
+CATCH
+    Check(FALSE, "FOR EACH over a mixed literal should not raise: " + ERRMSG$)
+ENDTRY
+
+trail$ = ""
+TRY
+    FOR EACH op3 IN [addn]
+        trail$ = trail$ + STR$(op3(1)) + ";"
+    NEXT
+    Check(trail$ = "101;", "FOR EACH over a one-element literal calls it once (got " + trail$ + ")")
+CATCH
+    Check(FALSE, "FOR EACH over [addn] should not raise: " + ERRMSG$)
+ENDTRY
+
+trail$ = ""
+TRY
+    FOR EACH op4 IN all_kinds
+        trail$ = trail$ + STR$(op4(2)) + ";"
+    NEXT
+    Check(trail$ = "9;102;1;6;6;4;", "FOR EACH over an array built from a literal calls each in order (got " + trail$ + ")")
+CATCH
+    Check(FALSE, "FOR EACH over a stored literal should not raise: " + ERRMSG$)
+ENDTRY
+
+' ---- 10. nested literals ----------------------------------------------------
+DIM add1 AS DYNAMIC
+add1 = LAMBDA x -> x + 1
+DIM grid AS ARRAY = [[add1], [add1]]
+CheckLen(grid, 2, "[[add1], [add1]] has two rows")
+TRY
+    DIM row AS DYNAMIC = grid[1]
+    DIM w AS DYNAMIC = row[0]
+    Check(LEN(row) = 1, "the last row of [[add1], [add1]] has one element")
+    Check(w(2) = 3, "the reference in the last nested row calls add1")
+CATCH
+    Check(FALSE, "reading and calling a nested reference should not raise: " + ERRMSG$)
+ENDTRY
+
+DIM deep AS ARRAY = [[add7, addn], [LAMBDA v -> v - 1, Triple@, ref]]
+CheckLen(deep, 2, "a nested literal of mixed references has two rows")
+TRY
+    DIM upper AS ARRAY
+    upper = deep[0]
+    DIM lower AS ARRAY
+    lower = deep[1]
+    CheckLen(upper, 2, "the first nested row has two elements")
+    CheckLen(lower, 3, "the last nested row has three elements")
+    CheckCall(upper, 0, 1, 8, "nested: capture-free LAMBDA variable")
+    CheckCall(upper, 1, 1, 101, "nested: LAMBDA USE variable")
+    CheckCall(lower, 0, 5, 4, "nested: LAMBDA written in place")
+    CheckCall(lower, 1, 5, 15, "nested: Name@")
+    CheckCall(lower, 2, 6, 18, "nested: variable holding Name@")
+CATCH
+    Check(FALSE, "reading the rows of a nested literal should not raise: " + ERRMSG$)
+ENDTRY
+
+' ---- 11. parameter without AS that received a function reference ------------
+SUB Reg(cb, arg AS INTEGER, want AS INTEGER, form$)
+    DIM held AS ARRAY = [cb]
+    CheckLen(held, 1, form$ + ": [cb] has one element")
+    CheckCall(held, 0, arg, want, form$ + ": the cell from the parameter calls the function")
+ENDSUB
+
+Reg(add7, 1, 8, "parameter given a capture-free LAMBDA variable")
+Reg(addn, 1, 101, "parameter given a LAMBDA USE variable")
+Reg(LAMBDA v -> v - 1, 9, 8, "parameter given a LAMBDA written in place")
+Reg(Triple@, 3, 9, "parameter given Name@")
+Reg(ref, 4, 12, "parameter given a variable holding Name@")
+Reg(MakeAdder(70), 1, 71, "parameter given the answer of a FUNC")
+Reg(source_cells[1], 2, 52, "parameter given an array cell")
+Reg(shelf{"closed"}, 2, 62, "parameter given a map field")
+
+SUB RegTwice(cb)
+    DIM doubled AS ARRAY = [cb, Negate@, cb]
+    CheckLen(doubled, 3, "a parameter written twice beside Name@ gives three elements")
+    CheckCall(doubled, 0, 2, 9, "the first use of the parameter is callable")
+    CheckCall(doubled, 1, 2, -2, "the Name@ between two parameter cells is callable")
+    CheckCall(doubled, 2, 3, 10, "the last use of the parameter is callable")
+    DIM sum_seen AS INTEGER = 0
+    FOR EACH par_op IN [cb]
+        sum_seen = sum_seen + CINT(par_op(5))
+    NEXT
+    Check(sum_seen = 12, "FOR EACH over [cb] inside a SUB calls the function")
+ENDSUB
+
+RegTwice(add7)
+
+' ---- 12. literals inside a FUNC and a SUB -----------------------------------
+SUB InsideSub()
+    DIM loc_add AS DYNAMIC
+    loc_add = LAMBDA y -> y + 3
+    DIM loc_base AS INTEGER = 20
+    DIM loc_closure AS DYNAMIC
+    loc_closure = LAMBDA USE(loc_base) y -> y + loc_base
+    DIM loc_ref AS DYNAMIC = Negate@
+    DIM loc_list AS ARRAY = [loc_add, loc_closure, LAMBDA z -> z * 5, Triple@, loc_ref, add7, addn]
+    CheckLen(loc_list, 7, "inside a SUB a mixed literal has seven elements")
+    CheckCall(loc_list, 0, 1, 4, "inside a SUB: local capture-free LAMBDA")
+    CheckCall(loc_list, 1, 1, 21, "inside a SUB: LAMBDA USE of a local")
+    CheckCall(loc_list, 2, 2, 10, "inside a SUB: LAMBDA written in place")
+    CheckCall(loc_list, 3, 2, 6, "inside a SUB: Name@")
+    CheckCall(loc_list, 4, 2, -2, "inside a SUB: local holding Name@")
+    CheckCall(loc_list, 5, 2, 9, "inside a SUB: global capture-free LAMBDA")
+    CheckCall(loc_list, 6, 2, 102, "inside a SUB: the last element, a global closure")
+
+    DIM sub_trail$ = ""
+    TRY
+        FOR EACH sub_op IN [loc_add, loc_closure]
+            sub_trail$ = sub_trail$ + STR$(sub_op(2)) + ";"
+        NEXT
+        Check(sub_trail$ = "5;22;", "inside a SUB FOR EACH over a literal calls each in order (got " + sub_trail$ + ")")
+    CATCH
+        Check(FALSE, "inside a SUB FOR EACH over a literal should not raise: " + ERRMSG$)
+    ENDTRY
+
+    DIM sub_grid AS ARRAY = [[loc_closure], [loc_add]]
+    TRY
+        DIM sub_row AS DYNAMIC = sub_grid[1]
+        DIM sub_w AS DYNAMIC = sub_row[0]
+        Check(sub_w(2) = 5, "inside a SUB the reference in a nested literal is callable")
+    CATCH
+        Check(FALSE, "inside a SUB calling a nested reference should not raise: " + ERRMSG$)
+    ENDTRY
+ENDSUB
+
+InsideSub()
+
+FUNC BuildFromParam(seed AS INTEGER) AS ARRAY
+    DIM own_k AS INTEGER = 0
+    own_k = seed + 1
+    DIM from_param AS DYNAMIC
+    from_param = LAMBDA USE(seed) y -> y * seed
+    DIM from_local AS DYNAMIC
+    from_local = LAMBDA USE(own_k) y -> y + own_k
+    RETURN [from_param, from_local, LAMBDA USE(seed, own_k) y -> y * 100 + seed * 10 + own_k]
+ENDFUNC
+
+DIM built_a AS ARRAY
+built_a = BuildFromParam(3)
+DIM built_b AS ARRAY
+built_b = BuildFromParam(5)
+CheckLen(built_a, 3, "a literal RETURNed by a FUNC has three elements")
+CheckCall(built_a, 0, 7, 21, "RETURNed literal: LAMBDA USE of a parameter")
+CheckCall(built_a, 1, 7, 11, "RETURNed literal: LAMBDA USE of a local")
+CheckCall(built_a, 2, 1, 134, "RETURNed literal: LAMBDA USE written in place")
+CheckCall(built_b, 0, 7, 35, "a second call has its own capture of the parameter")
+CheckCall(built_b, 1, 7, 13, "a second call has its own capture of the local")
+CheckCall(built_b, 2, 1, 156, "a second call has its own captures in the LAMBDA written in place")
+
+FUNC UseInside() AS INTEGER
+    DIM fn_base AS INTEGER = 8
+    DIM fn_list AS ARRAY = [LAMBDA USE(fn_base) y -> y + fn_base, MakeAdder(fn_base * 2)]
+    DIM total AS INTEGER = 0
+    DIM fn_pick AS DYNAMIC
+    fn_pick = fn_list[0]
+    total = CINT(fn_pick(1))
+    fn_pick = fn_list[1]
+    total = total * 100 + CINT(fn_pick(1))
+    RETURN total
+ENDFUNC
+
+TRY
+    Check(UseInside() = 917, "inside a FUNC the cells of a literal are read into a variable and called")
+CATCH
+    Check(FALSE, "calling cells inside a FUNC should not raise: " + ERRMSG$)
+ENDTRY
+
+' ---- 13. a literal built again and again in a loop --------------------------
+DIM kept AS ARRAY = []
+DIM turn AS INTEGER = 0
+DIM turn_k AS INTEGER = 0
+DIM loop_sum AS INTEGER = 0
+TRY
+    FOR turn = 1 TO 50
+        turn_k = turn
+        DIM batch AS ARRAY = [add7, addn, LAMBDA USE(turn_k) y -> y + turn_k]
+        DIM batch_pick AS DYNAMIC
+        batch_pick = batch[2]
+        loop_sum = loop_sum + CINT(batch_pick(0))
+        IF turn = 1 THEN kept = [batch[2], add7]
+    NEXT turn
+    Check(loop_sum = 1275, "each loop iteration's literal calls its own closure")
+CATCH
+    Check(FALSE, "building literals in a loop should not raise: " + ERRMSG$)
+ENDTRY
+CheckLen(kept, 2, "the literal kept from the first iteration has two elements")
+CheckCall(kept, 0, 0, 1, "a closure kept from the first iteration outlives the later literals")
+CheckCall(kept, 1, 0, 7, "add7 survives literals that were dropped")
+Check(add7(3) = 10, "add7 still answers after many literals held it")
+Check(addn(3) = 103, "addn still answers after many literals held it")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
