@@ -1,0 +1,13 @@
+' Compiled HTTP server for the request benchmark: answers JSON built from a map.
+FUNC Answer(req)
+    DIM body AS MAP = {"ok": TRUE, "path": req{"path"}, "items": [1, 2, 3]}
+    RETURN JSON.STRINGIFY$(body)
+ENDFUNC
+FUNC Quit(req)
+    HTTP.SERVER.STOP
+    RETURN "bye"
+ENDFUNC
+HTTP.SERVER.ON_GET("/item", Answer@)
+HTTP.SERVER.ON_GET("/quit", Quit@)
+HTTP.SERVER.START(8731, "127.0.0.1")
+HTTP.SERVER.WAIT

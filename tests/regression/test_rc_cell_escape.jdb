@@ -1,0 +1,159 @@
+' A map an array's cell counts stays alive while another holder still
+' points at it: the answer of a shape builtin, a value read through an alias
+' into another container, a global loop variable of FOR EACH. Each check
+' reads the map after the holder it came from let go of it; compiled under
+' JDB_RC_POISON=1 a freed map reads NONE.
+
+DIM passed = 0
+DIM failed = 0
+
+SUB Check(ok, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+DIM k AS INTEGER
+DIM i AS INTEGER
+
+' 1. shape builtins copy map cells of an array that adopted them
+DIM rows = []
+FOR i = 1 TO 3
+    PUSH rows, {"n": i}
+NEXT i
+DIM rev = REVERSE(rows)
+DIM firsts = TAKE(2, rows)
+DIM lasts = DROP(1, rows)
+FOR k = 1 TO 1
+    rows = []
+NEXT k
+Check(rev[0]{"n"} = 3, "REVERSE keeps the maps it copied")
+Check(firsts[1]{"n"} = 2, "TAKE keeps the maps it copied")
+Check(lasts[1]{"n"} = 3, "DROP keeps the maps it copied")
+
+' 2. a read through an alias into another container
+DIM x = []
+PUSH x, {"name": "alpha"}
+DIM y = x
+DIM w = []
+PUSH w, y[0]
+DIM into_cell = [0]
+into_cell[0] = y[0]
+DIM into_map AS MAP
+into_map{"held"} = y[0]
+DIM into_lit = [y[0]]
+FOR k = 1 TO 1
+    x[0] = {"name": "beta"}
+NEXT k
+Check(w[0]{"name"} = "alpha", "PUSH of a cell read through an alias")
+Check(into_cell[0]{"name"} = "alpha", "a cell set from a cell read through an alias")
+Check(into_map{"held"}{"name"} = "alpha", "a map field set from a cell read through an alias")
+Check(into_lit[0]{"name"} = "alpha", "an array literal of a cell read through an alias")
+Check(x[0]{"name"} = "beta", "the source holds its new map")
+
+' 3. a literal that adopts its children
+DIM nested = [[{"a": 1}]]
+DIM w3 = []
+PUSH w3, nested[0][0]
+FOR k = 1 TO 1
+    nested[0] = 0
+NEXT k
+Check(w3[0]{"a"} = 1, "PUSH of a cell of a nested literal")
+
+' 4. a global FOR EACH variable keeps a map of a temporary array
+DIM rec = {"k": 1}
+DIM r = 0
+FOR r = 1 TO 200
+    FOR EACH rec IN [{"k": r}, {"k": 2}]
+    NEXT
+NEXT r
+Check(rec{"k"} = 2, "a global FOR EACH variable keeps its last map past 64 passes")
+FOR r = 1 TO 200
+    FOR EACH loose IN [{"k": r}, {"k": 3}]
+    NEXT
+NEXT r
+Check(loose{"k"} = 3, "and a loop variable the top level never DIMmed")
+rec = {"k": 9}
+Check(rec{"k"} = 9, "the global takes a new map afterwards")
+
+' 5. the copy x = APPEND(x, v) makes shares the maps and rows of the array
+' another variable still holds
+DIM ax = []
+ax = APPEND(ax, {"a": 1})
+DIM ay = ax
+ax = APPEND(ax, {"b": 2})
+FOR k = 1 TO 1
+    ay[0] = 0
+NEXT k
+Check(ax[0]{"a"} = 1, "a map the APPEND copy shares outlives the alias writing over its cell")
+DIM mx = [[1, 2]]
+DIM mz = APPEND(mx, {"b": 2})
+FOR k = 1 TO 1
+    mx = []
+NEXT k
+Check(mz[0][1] = 2, "a row the APPEND copy shares outlives its matrix")
+
+' 6. a copy that escapes into a holder that counts nothing
+DIM ex = []
+ex = APPEND(ex, {"a": 1})
+DIM ey = ex
+DIM ez = []
+PUSH ez, APPEND(ey, {"b": 2})
+FOR k = 1 TO 1
+    ex[0] = 0
+NEXT k
+Check(ez[0][0]{"a"} = 1, "an escaping copy keeps the maps it shares")
+
+' 7. a variable inside a literal, read through the literal into another
+' container, while the variable's own array writes over its cell
+DIM lx = []
+PUSH lx, {"name": "alpha"}
+DIM ly = [lx]
+DIM lw = []
+PUSH lw, ly[0][0]
+DIM lm = {"inner": lx}
+DIM lv = []
+PUSH lv, lm{"inner"}[0]
+FOR k = 1 TO 1
+    lx[0] = {"name": "beta"}
+NEXT k
+Check(lw[0]{"name"} = "alpha", "a map read through an array literal outlives the cell it came from")
+Check(lv[0]{"name"} = "alpha", "and one read through a map literal")
+Check(ly[0][0]{"name"} = "beta", "the literal sees the variable's new map")
+
+' 8. a FOR EACH variable inside a SUB keeps the map it walks to, while the
+' body writes over the cell the map came from
+DIM fx = []
+PUSH fx, {"name": "alpha"}
+DIM fy = [fx]
+DIM fa = fx
+DIM seen_lit$ = ""
+DIM seen_alias$ = ""
+SUB WalkLiteral()
+    FOR EACH m IN fy[0]
+        DIM j = 0
+        FOR j = 1 TO 1
+            fx[0] = {"name": "beta"}
+        NEXT j
+        seen_lit$ = m{"name"}
+    NEXT
+ENDSUB
+SUB WalkAlias()
+    FOR EACH m IN fa
+        DIM j = 0
+        FOR j = 1 TO 1
+            fx[0] = {"name": "gamma"}
+        NEXT j
+        seen_alias$ = m{"name"}
+    NEXT
+ENDSUB
+WalkLiteral()
+Check(seen_lit$ = "alpha", "a loop variable in a SUB walking through a literal keeps its map")
+WalkAlias()
+Check(seen_alias$ = "beta", "and one walking through an alias")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

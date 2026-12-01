@@ -1,0 +1,350 @@
+' NONE equals only NONE: x = NONE is TRUE exactly when x is NONE and
+' x <> NONE is its negation, so 0, "" and "x" are not NONE and m{"k"} = NONE
+' tests whether a key is missing. In arithmetic, joining and ordering NONE
+' counts as VB6's Empty (0, or "" beside a text). A variable declared
+' without a value starts as 0, not NONE.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+SUB CheckEq(got$ AS STRING, want$ AS STRING, what$ AS STRING)
+    Check(got$ = want$, what$)
+    IF got$ <> want$ THEN PRINT "      expected [" + want$ + "], got [" + got$ + "]"
+ENDSUB
+
+SUB CheckNum(got AS DOUBLE, want AS DOUBLE, what$ AS STRING)
+    Check(got = want, what$)
+    IF got <> want THEN PRINT "      expected [" + STR$(want) + "], got [" + STR$(got) + "]"
+ENDSUB
+
+FUNC NoAnswer()
+    DIM unused AS INTEGER = 1
+ENDFUNC
+
+FUNC NoneF()
+    RETURN NONE
+ENDFUNC
+
+FUNC ZeroF() AS INTEGER
+    RETURN 0
+ENDFUNC
+
+FUNC EmptyF$() AS STRING
+    RETURN ""
+ENDFUNC
+
+FUNC NumIsNone(v AS DOUBLE) AS BOOLEAN
+    RETURN v = NONE
+ENDFUNC
+
+FUNC NumIsNotNone(v AS DOUBLE) AS BOOLEAN
+    RETURN v <> NONE
+ENDFUNC
+
+FUNC TextIsNone(s$ AS STRING) AS BOOLEAN
+    RETURN s$ = NONE
+ENDFUNC
+
+FUNC TextIsNotNone(s$ AS STRING) AS BOOLEAN
+    RETURN s$ <> NONE
+ENDFUNC
+
+FUNC KeyMissing(mp AS MAP, k$ AS STRING) AS BOOLEAN
+    RETURN mp{k$} = NONE
+ENDFUNC
+
+FUNC KeyPresent(mp AS MAP, k$ AS STRING) AS BOOLEAN
+    RETURN mp{k$} <> NONE
+ENDFUNC
+
+FUNC FreshLocalIsZero() AS BOOLEAN
+    DIM fresh AS VARIANT
+    RETURN fresh = 0
+ENDFUNC
+
+FUNC FreshLocalIsNone() AS BOOLEAN
+    DIM fresh AS VARIANT
+    RETURN fresh = NONE
+ENDFUNC
+
+FUNC NoneInFuncEqualsNone() AS BOOLEAN
+    DIM inner = NONE
+    RETURN inner = NONE
+ENDFUNC
+
+' --- NONE against NONE
+Check(NONE = NONE, "NONE = NONE is TRUE")
+Check(NOT (NONE <> NONE), "NONE <> NONE is FALSE")
+
+' --- literals on both sides of = and <>
+Check(NOT (0 = NONE), "0 = NONE is FALSE")
+Check(NOT (NONE = 0), "NONE = 0 is FALSE")
+Check(0 <> NONE, "0 <> NONE is TRUE")
+Check(NONE <> 0, "NONE <> 0 is TRUE")
+Check(NOT (0.0 = NONE), "0.0 = NONE is FALSE")
+Check(NOT (NONE = 0.0), "NONE = 0.0 is FALSE")
+Check(0.0 <> NONE, "0.0 <> NONE is TRUE")
+Check(NONE <> 0.0, "NONE <> 0.0 is TRUE")
+Check(NOT ("" = NONE), """"" = NONE is FALSE")
+Check(NOT (NONE = ""), "NONE = """" is FALSE")
+Check("" <> NONE, """"" <> NONE is TRUE")
+Check(NONE <> "", "NONE <> """" is TRUE")
+Check(NOT ("x" = NONE), """x"" = NONE is FALSE")
+Check(NOT (NONE = "x"), "NONE = ""x"" is FALSE")
+Check("x" <> NONE, """x"" <> NONE is TRUE")
+Check(NONE <> "x", "NONE <> ""x"" is TRUE")
+Check(NOT (TRUE = NONE), "TRUE = NONE is FALSE")
+Check(NOT (NONE = TRUE), "NONE = TRUE is FALSE")
+Check(TRUE <> NONE, "TRUE <> NONE is TRUE")
+Check(NONE <> TRUE, "NONE <> TRUE is TRUE")
+Check(NOT (FALSE = NONE), "FALSE = NONE is FALSE")
+Check(NOT (NONE = FALSE), "NONE = FALSE is FALSE")
+Check(FALSE <> NONE, "FALSE <> NONE is TRUE")
+Check(NONE <> FALSE, "NONE <> FALSE is TRUE")
+Check(NOT (7 = NONE), "a non-zero number = NONE is FALSE")
+Check(NOT (-1 = NONE), "a negative number = NONE is FALSE")
+Check(NOT ((2 - 2) = NONE), "an expression giving 0 = NONE is FALSE")
+Check(NOT (("a" + "") = NONE), "an expression giving a text = NONE is FALSE")
+
+' --- an empty array and a map, on both sides
+DIM emptyArr AS ARRAY = []
+DIM someArr AS ARRAY = [1, 2]
+DIM emptyMap AS MAP
+DIM someMap AS MAP = {"a": 1}
+Check(NOT (emptyArr = NONE), "an empty array = NONE is FALSE")
+Check(NOT (NONE = emptyArr), "NONE = an empty array is FALSE")
+Check(emptyArr <> NONE, "an empty array <> NONE is TRUE")
+Check(NONE <> emptyArr, "NONE <> an empty array is TRUE")
+Check(NOT (someArr = NONE), "an array of two numbers = NONE is FALSE")
+Check(someArr <> NONE, "an array of two numbers <> NONE is TRUE")
+Check(NOT (emptyMap = NONE), "an empty map = NONE is FALSE")
+Check(NOT (NONE = emptyMap), "NONE = an empty map is FALSE")
+Check(emptyMap <> NONE, "an empty map <> NONE is TRUE")
+Check(NONE <> emptyMap, "NONE <> an empty map is TRUE")
+Check(NOT (someMap = NONE), "a map with a key = NONE is FALSE")
+Check(NOT (NONE = someMap), "NONE = a map with a key is FALSE")
+Check(someMap <> NONE, "a map with a key <> NONE is TRUE")
+Check(NONE <> someMap, "NONE <> a map with a key is TRUE")
+
+' --- through variables
+DIM nv = NONE
+DIM zv AS INTEGER = 0
+DIM zd AS DOUBLE = 0.0
+DIM ev$ AS STRING = ""
+DIM xv$ AS STRING = "x"
+DIM fv AS BOOLEAN = FALSE
+DIM tv AS BOOLEAN = TRUE
+Check(nv = NONE, "a variable holding NONE = NONE is TRUE")
+Check(NONE = nv, "NONE = a variable holding NONE is TRUE")
+Check(NOT (nv <> NONE), "a variable holding NONE <> NONE is FALSE")
+Check(NOT (zv = NONE), "an INTEGER variable holding 0 = NONE is FALSE")
+Check(NOT (NONE = zv), "NONE = an INTEGER variable holding 0 is FALSE")
+Check(zv <> NONE, "an INTEGER variable holding 0 <> NONE is TRUE")
+Check(NOT (zd = NONE), "a DOUBLE variable holding 0.0 = NONE is FALSE")
+Check(zd <> NONE, "a DOUBLE variable holding 0.0 <> NONE is TRUE")
+Check(NOT (ev$ = NONE), "a STRING variable holding """" = NONE is FALSE")
+Check(NOT (NONE = ev$), "NONE = a STRING variable holding """" is FALSE")
+Check(ev$ <> NONE, "a STRING variable holding """" <> NONE is TRUE")
+Check(NOT (xv$ = NONE), "a STRING variable holding ""x"" = NONE is FALSE")
+Check(xv$ <> NONE, "a STRING variable holding ""x"" <> NONE is TRUE")
+Check(NOT (fv = NONE), "a BOOLEAN variable holding FALSE = NONE is FALSE")
+Check(fv <> NONE, "a BOOLEAN variable holding FALSE <> NONE is TRUE")
+Check(NOT (tv = NONE), "a BOOLEAN variable holding TRUE = NONE is FALSE")
+Check(tv <> NONE, "a BOOLEAN variable holding TRUE <> NONE is TRUE")
+Check(NOT (nv = zv), "a variable holding NONE = an INTEGER variable holding 0 is FALSE")
+Check(NOT (nv = ev$), "a variable holding NONE = a STRING variable holding """" is FALSE")
+Check(nv <> zv, "a variable holding NONE <> an INTEGER variable holding 0 is TRUE")
+
+' --- map reads: missing keys and keys holding 0, "", FALSE
+DIM m AS MAP = {"zero": 0, "empty": "", "no": FALSE, "x": "x", "real": 0.0}
+Check(m{"missing"} = NONE, "m{missing} = NONE is TRUE for a missing key")
+Check(NONE = m{"missing"}, "NONE = m{missing} is TRUE for a missing key")
+Check(NOT (m{"missing"} <> NONE), "m{missing} <> NONE is FALSE for a missing key")
+Check(NOT (m{"zero"} = NONE), "m{k} = NONE is FALSE for a key that holds 0")
+Check(m{"zero"} <> NONE, "m{k} <> NONE is TRUE for a key that holds 0")
+Check(NOT (NONE = m{"zero"}), "NONE = m{k} is FALSE for a key that holds 0")
+Check(NOT (m{"real"} = NONE), "m{k} = NONE is FALSE for a key that holds 0.0")
+Check(NOT (m{"empty"} = NONE), "m{k} = NONE is FALSE for a key that holds """"")
+Check(m{"empty"} <> NONE, "m{k} <> NONE is TRUE for a key that holds """"")
+Check(NOT (NONE = m{"empty"}), "NONE = m{k} is FALSE for a key that holds """"")
+Check(NOT (m{"no"} = NONE), "m{k} = NONE is FALSE for a key that holds FALSE")
+Check(m{"no"} <> NONE, "m{k} <> NONE is TRUE for a key that holds FALSE")
+Check(NOT (m{"x"} = NONE), "m{k} = NONE is FALSE for a key that holds ""x""")
+DIM keyName$ AS STRING = "zero"
+Check(NOT (m{keyName$} = NONE), "m{k$} = NONE is FALSE for a key in a variable that holds 0")
+Check(m{"ze" + "ro"} <> NONE, "m{expression} <> NONE is TRUE for a key that holds 0")
+Check(m{keyName$ + "!"} = NONE, "m{expression} = NONE is TRUE for a missing key")
+DIM nested AS MAP = {"inner": {"zero": 0}}
+Check(NOT (nested{"inner"}{"zero"} = NONE), "a nested key that holds 0 is not NONE")
+Check(nested{"inner"}{"gone"} = NONE, "a missing nested key is NONE")
+
+' --- JSON null
+DIM j AS MAP = JSON.PARSE("{""a"": null, ""z"": 0, ""s"": """"}")
+Check(j{"a"} = NONE, "a key that holds JSON null = NONE is TRUE")
+Check(NOT (j{"a"} <> NONE), "a key that holds JSON null <> NONE is FALSE")
+Check(j{"b"} = NONE, "a key missing from parsed JSON = NONE is TRUE")
+Check(NOT (j{"z"} = NONE), "a JSON 0 = NONE is FALSE")
+Check(NOT (j{"s"} = NONE), "a JSON empty string = NONE is FALSE")
+
+' --- array cells
+DIM cells AS ARRAY = [0, "", FALSE]
+Check(NOT (cells[0] = NONE), "an array cell holding 0 = NONE is FALSE")
+Check(cells[0] <> NONE, "an array cell holding 0 <> NONE is TRUE")
+Check(NOT (cells[1] = NONE), "an array cell holding """" = NONE is FALSE")
+Check(NOT (cells[2] = NONE), "an array cell holding FALSE = NONE is FALSE")
+Check(NOT (cells[LEN(cells) - 1] = NONE), "the last cell holding FALSE = NONE is FALSE")
+
+' --- FUNC answers
+Check(NoAnswer() = NONE, "a FUNC that reaches ENDFUNC without a value = NONE is TRUE")
+Check(NONE = NoAnswer(), "NONE = a FUNC that reaches ENDFUNC without a value is TRUE")
+Check(NOT (NoAnswer() <> NONE), "a FUNC that reaches ENDFUNC without a value <> NONE is FALSE")
+Check(NoneF() = NONE, "a FUNC that returns NONE = NONE is TRUE")
+Check(NOT (ZeroF() = NONE), "a FUNC that returns 0 = NONE is FALSE")
+Check(ZeroF() <> NONE, "a FUNC that returns 0 <> NONE is TRUE")
+Check(NOT (EmptyF$() = NONE), "a FUNC that returns """" = NONE is FALSE")
+Check(EmptyF$() <> NONE, "a FUNC that returns """" <> NONE is TRUE")
+Check(NOT NumIsNone(0), "inside a FUNC a DOUBLE parameter holding 0 = NONE is FALSE")
+Check(NumIsNotNone(0), "inside a FUNC a DOUBLE parameter holding 0 <> NONE is TRUE")
+Check(NOT TextIsNone(""), "inside a FUNC a STRING parameter holding """" = NONE is FALSE")
+Check(TextIsNotNone(""), "inside a FUNC a STRING parameter holding """" <> NONE is TRUE")
+Check(KeyMissing(m, "missing"), "inside a FUNC mp{k$} = NONE is TRUE for a missing key")
+Check(NOT KeyMissing(m, "zero"), "inside a FUNC mp{k$} = NONE is FALSE for a key that holds 0")
+Check(NOT KeyMissing(m, "empty"), "inside a FUNC mp{k$} = NONE is FALSE for a key that holds """"")
+Check(KeyPresent(m, "zero"), "inside a FUNC mp{k$} <> NONE is TRUE for a key that holds 0")
+Check(NOT KeyPresent(m, "missing"), "inside a FUNC mp{k$} <> NONE is FALSE for a missing key")
+Check(NoneInFuncEqualsNone(), "inside a FUNC a local holding NONE = NONE is TRUE")
+
+' --- NONE in arithmetic counts as 0
+CheckNum(NONE + 1, 1, "NONE + 1 is 1")
+CheckNum(1 + NONE, 1, "1 + NONE is 1")
+CheckNum(NONE - 1, -1, "NONE - 1 is -1")
+CheckNum(5 - NONE, 5, "5 - NONE is 5")
+CheckNum(NONE * 3, 0, "NONE * 3 is 0")
+CheckNum(3 * NONE, 0, "3 * NONE is 0")
+CheckNum(NONE + 2.5, 2.5, "NONE + 2.5 is 2.5")
+CheckNum(nv + 1, 1, "a variable holding NONE + 1 is 1")
+CheckNum(10 - nv, 10, "10 - a variable holding NONE is 10")
+CheckNum(nv * 4, 0, "a variable holding NONE * 4 is 0")
+CheckNum(m{"missing"} + 1, 1, "a missing key + 1 is 1")
+CheckNum(m{"missing"} * 7, 0, "a missing key * 7 is 0")
+CheckNum(2 - m{"missing"}, 2, "2 - a missing key is 2")
+CheckNum(j{"a"} + 1, 1, "a JSON null + 1 is 1")
+CheckNum(NoAnswer() + 1, 1, "a FUNC without a value + 1 is 1")
+CheckNum(NoneF() - 3, -3, "a FUNC that returns NONE - 3 is -3")
+CheckNum(zv + NONE, 0, "an INTEGER variable holding 0 + NONE is 0")
+
+' --- NONE in joining counts as ""
+CheckEq("a" + NONE, "a", """a"" + NONE is ""a""")
+CheckEq(NONE + "a", "a", "NONE + ""a"" is ""a""")
+CheckEq("" + NONE, "", """"" + NONE is """"")
+CheckEq(xv$ + nv, "x", "a text variable + a variable holding NONE is the text")
+CheckEq(nv + xv$, "x", "a variable holding NONE + a text variable is the text")
+CheckEq("k=" + m{"missing"}, "k=", "a text + a missing key is the text")
+CheckEq(m{"missing"} + "!", "!", "a missing key + a text is the text")
+CheckEq("v" + NoAnswer(), "v", "a text + a FUNC without a value is the text")
+CheckEq(NoneF() + "w", "w", "a FUNC that returns NONE + a text is the text")
+CheckEq("n" + j{"a"}, "n", "a text + a JSON null is the text")
+
+' --- NONE in ordering counts as 0
+Check(NONE < 1, "NONE < 1 is TRUE")
+Check(NOT (NONE < 0), "NONE < 0 is FALSE")
+Check(NOT (NONE < -1), "NONE < -1 is FALSE")
+Check(NONE > -1, "NONE > -1 is TRUE")
+Check(NOT (NONE > 0), "NONE > 0 is FALSE")
+Check(NOT (NONE > 1), "NONE > 1 is FALSE")
+Check(NONE <= 0, "NONE <= 0 is TRUE")
+Check(NONE <= 1, "NONE <= 1 is TRUE")
+Check(NOT (NONE <= -1), "NONE <= -1 is FALSE")
+Check(NONE >= 0, "NONE >= 0 is TRUE")
+Check(NONE >= -1, "NONE >= -1 is TRUE")
+Check(NOT (NONE >= 1), "NONE >= 1 is FALSE")
+Check(1 > NONE, "1 > NONE is TRUE")
+Check(-1 < NONE, "-1 < NONE is TRUE")
+Check(0 <= NONE, "0 <= NONE is TRUE")
+Check(0 >= NONE, "0 >= NONE is TRUE")
+Check(NOT (0 < NONE), "0 < NONE is FALSE")
+Check(NONE < 0.5, "NONE < 0.5 is TRUE")
+Check(NONE > -0.5, "NONE > -0.5 is TRUE")
+Check(nv < 1, "a variable holding NONE < 1 is TRUE")
+Check(nv >= 0, "a variable holding NONE >= 0 is TRUE")
+Check(m{"missing"} < 1, "a missing key < 1 is TRUE")
+Check(m{"missing"} > -1, "a missing key > -1 is TRUE")
+Check(NOT (m{"missing"} > 0), "a missing key > 0 is FALSE")
+Check(NoAnswer() <= 0, "a FUNC without a value <= 0 is TRUE")
+Check(NoneF() < 2, "a FUNC that returns NONE < 2 is TRUE")
+Check(3 > m{"missing"}, "3 > a missing key is TRUE")
+
+' --- a variable declared without a value starts as 0, not NONE
+DIM freshInt AS INTEGER
+DIM freshVar AS VARIANT
+Check(NOT ISNONE(freshVar), "ISNONE of a VARIANT declared without a value is FALSE")
+Check(TYPEOF(freshVar) <> "NONE", "TYPEOF of a VARIANT declared without a value is not NONE")
+Check(freshInt = 0, "an INTEGER declared without a value = 0 is TRUE")
+Check(NOT (freshInt = NONE), "an INTEGER declared without a value = NONE is FALSE")
+Check(freshVar = 0, "a VARIANT declared without a value = 0 is TRUE")
+Check(NOT (freshVar = NONE), "a VARIANT declared without a value = NONE is FALSE")
+Check(freshVar <> NONE, "a VARIANT declared without a value <> NONE is TRUE")
+' -c refuses a DIM with neither a type nor a value under STRICT
+IF OS.FEATURE("INTERPRETER") THEN
+    EXECUTE("DIM ne_fresh")
+    Check(EVAL("ne_fresh = 0"), "a variable declared without AS and without a value = 0 is TRUE")
+    Check(NOT EVAL("ne_fresh = NONE"), "a variable declared without AS and without a value = NONE is FALSE")
+    Check(EVAL("ne_fresh <> NONE"), "a variable declared without AS and without a value <> NONE is TRUE")
+    Check(NOT EVAL("ISNONE(ne_fresh)"), "ISNONE of a variable declared without AS and without a value is FALSE")
+ELSE
+    PRINT "interpreter-only: DIM without AS and without a value"
+ENDIF
+Check(FreshLocalIsZero(), "inside a FUNC a variable declared without a value = 0 is TRUE")
+Check(NOT FreshLocalIsNone(), "inside a FUNC a variable declared without a value = NONE is FALSE")
+
+' --- related rules
+Check(ISNONE(NONE), "ISNONE(NONE) is TRUE")
+Check(NOT ISNONE(0), "ISNONE(0) is FALSE")
+Check(NOT ISNONE(""), "ISNONE("""") is FALSE")
+Check(NOT ISNONE(FALSE), "ISNONE(FALSE) is FALSE")
+Check(ISNONE(m{"missing"}), "ISNONE of a missing key is TRUE")
+Check(NOT ISNONE(m{"zero"}), "ISNONE of a key that holds 0 is FALSE")
+Check(ISNONE(NoAnswer()), "ISNONE of a FUNC without a value is TRUE")
+CheckEq(TYPEOF(NONE), "NONE", "TYPEOF(NONE) is NONE")
+CheckEq(TYPEOF(m{"missing"}), "NONE", "TYPEOF of a missing key is NONE")
+CheckEq(TYPEOF(j{"a"}), "NONE", "TYPEOF of a JSON null is NONE")
+CheckNum(m{"missing"} ?? 42, 42, "?? replaces a missing key")
+CheckNum(m{"zero"} ?? 42, 0, "?? keeps a key that holds 0")
+CheckEq(m{"empty"} ?? "gone", "", "?? keeps a key that holds """"")
+
+' --- = NONE and ISNONE agree
+Check((m{"missing"} = NONE) = ISNONE(m{"missing"}), "m{missing} = NONE agrees with ISNONE")
+Check((m{"zero"} = NONE) = ISNONE(m{"zero"}), "m{zero} = NONE agrees with ISNONE")
+Check((zv = NONE) = ISNONE(zv), "a variable holding 0 = NONE agrees with ISNONE")
+
+' --- in an IF condition
+DIM branch$ AS STRING = ""
+IF m{"zero"} = NONE THEN branch$ = "none" ELSE branch$ = "value"
+CheckEq(branch$, "value", "IF m{k} = NONE takes the ELSE branch for a key that holds 0")
+IF m{"missing"} = NONE THEN branch$ = "none" ELSE branch$ = "value"
+CheckEq(branch$, "none", "IF m{k} = NONE takes the THEN branch for a missing key")
+IF ev$ <> NONE THEN branch$ = "set" ELSE branch$ = "unset"
+CheckEq(branch$, "set", "IF s$ <> NONE takes the THEN branch for an empty text")
+
+
+' --- a missing key against a value that is not NONE
+DIM cells AS ARRAY = [0, 5]
+Check(NOT (m{"nope"} = 0), "a missing key = 0 is FALSE")
+Check(NOT (m{"nope"} = ""), "a missing key = an empty text is FALSE")
+Check(m{"nope"} <> 0, "a missing key <> 0 is TRUE")
+Check(m{"nope"} = m{"gone"}, "two missing keys are equal")
+Check(NOT (cells[0] = m{"nope"}), "a cell holding 0 = a missing key is FALSE")
+Check(NOT (m{"zero"} = m{"nope"}), "a key holding 0 = a missing key is FALSE")
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

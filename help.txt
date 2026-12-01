@@ -4385,6 +4385,13 @@ Description: Converts a string to a number: the number at the start of the strin
 Syntax: VARIANCE(array) or VARIANCE(matrix, dimension) -> number or array
 Description: Variance (dispersion) of an array.
 
+[VARIANT]
+Syntax: DIM v AS VARIANT   |   FUNC f(x AS VARIANT) AS VARIANT
+Description: A variable, parameter or FUNC answer that holds any value and
+may hold a value of another kind after the next assignment; what a
+declaration without AS declares. TYPEOF answers the kind of the value it
+holds now. A type name only after AS.
+
 [VARS]
 Syntax: VARS() -> array
 Description: Returns the names of all currently defined global variables.

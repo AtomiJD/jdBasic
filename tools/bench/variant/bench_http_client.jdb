@@ -1,0 +1,11 @@
+' Client for bench_http_server: N requests, then /quit.
+DIM n AS INTEGER = 3000
+DIM i AS INTEGER = 0
+DIM got AS INTEGER = 0
+DIM t0 AS DOUBLE = TICK()
+FOR i = 1 TO n
+    DIM s$ = HTTP.GET$("http://127.0.0.1:8731/item")
+    IF LEN(s$) > 0 THEN got = got + 1
+NEXT i
+PRINT "http_ms "; TICK() - t0; " "; got
+DIM q$ = HTTP.GET$("http://127.0.0.1:8731/quit")

@@ -38,7 +38,7 @@ PRINT CELLS.RANGE(s, "C1:C3")       ' [1, 2, 3]: the answer spilled down
 | Call | Answers |
 |---|---|
 | `CELLS.NEW()` | an empty sheet, a map the caller holds |
-| `CELLS.SET(sheet, ref$, source$)` | sets a cell: `"=..."` a formula, else a constant (a number, `TRUE`, `FALSE`, or text as it is); `""` clears it; recalculates what reads it |
+| `CELLS.SET(sheet, ref$, source$)` | sets a cell: `"=..."` a formula, else a constant (a number, `TRUE`, `FALSE`, or text as it is; a leading `'` makes the rest a text, as in Excel: `'=1`, `'007`); `""` clears it; recalculates what reads it |
 | `CELLS.GET(sheet, ref$)` | the value: a number, a truth value or a text; 0 for an empty cell or one with an error |
 | `CELLS.TEXT$(sheet, ref$)` | what the cell shows: its value as text, or `#ERR`, `#REF`, `#CYCLE`, `#SPILL` |
 | `CELLS.STATE$(sheet, ref$)` | `""` for an empty cell, `"ok"`, or the error |
@@ -91,6 +91,44 @@ ENDFUNC
   stored: loading computes them.
 - The code of a file is screened like a formula unless `trusted` is given:
   a sheet someone sent does not run `KILL` or `OS.EXEC` when it is opened.
+
+## Values in and out: CSV and xlsx
+
+Only values cross. A formula is never translated, neither from Excel nor
+to it: an import sets constants, an export writes what the cells show.
+
+```basic
+DIM s = CELLS.NEW()
+DIM n = CELLS.IMPORT_CSV(s, "A1", "stock.csv")      ' the fields from A1 on
+CELLS.SET(s, "E1", "=SUM(C1:C40)")
+DIM rows = CELLS.EXPORT_XLSX(s, "stock.xlsx")        ' values, from A1
+```
+
+| Call | Answers |
+|---|---|
+| `CELLS.PUT(sheet, ref$, rows)` | sets the values of rows (or one flat row) as constants from `ref$` on; `NONE` or `""` clears a cell; the number of cells set |
+| `CELLS.ROWS(sheet, [range$])` | the values of a range as rows, `NONE` for an empty cell and the error text (`#ERR`, ...) for a cell with an error; without a range from `A1` to the last row and column in use |
+| `CELLS.USED$(sheet)` | the range from the first to the last row and column that hold a source or a spilled value, `""` for an empty sheet |
+| `CELLS.IMPORT_CSV(sheet, ref$, path$, [delimiter$])` | a CSV file's fields from `ref$` on; the number of cells set |
+| `CELLS.IMPORT_XLSX(sheet, ref$, path$, [sheet_name$])` | an xlsx sheet's values (the first sheet unless named) from `ref$` on; the number of cells set |
+| `CELLS.EXPORT_CSV(sheet, path$, [range$], [delimiter$])` | writes the values of a range, or of the sheet from `A1`, to a CSV file; the number of rows |
+| `CELLS.EXPORT_XLSX(sheet, path$, [range$], [sheet_name$])` | the same as one sheet of an xlsx file (`Sheet1` unless named); the number of rows |
+
+- **Texts stay texts.** A value put or imported is a constant: a text that
+  would read as a formula, a number or a truth value (`=HACK()`, `007`,
+  `TRUE`) gets a leading `'` in its source and stays the text it was.
+- **CSV is read as typed:** `12` a number, `TRUE` a truth value, `'007` the
+  text `007`; a field starting with `=` is a text, never a formula.
+- **CSV export guards against formula injection:** a text starting with
+  `=`, `+`, `-`, `@`, a tab or a carriage return, or one that would read
+  as a number or a truth value, is written with a leading `'`, which a
+  spreadsheet program and `IMPORT_CSV` read as text.
+- **xlsx export** writes every text as text, so none becomes a formula in
+  Excel, and every number with the digits it needs to read back the same.
+- **xlsx import** takes the value Excel cached for a formula cell and a
+  date as its text (`2026-11-30`); a workbook that no program has
+  computed brings its formula cells empty.
+- An error cell exports as its text (`#ERR`, `#REF`, ...).
 
 ## Notebooks
 
@@ -164,6 +202,7 @@ Windows, Linux and macOS:
 
 ```
 jdbasic tools/cells_cli.jdb run   budget.jdsheet --set B4=100 --get B5:B7
+jdbasic tools/cells_cli.jdb run   budget.jdsheet --set B4=100 --csv out.csv --xlsx out.xlsx
 jdbasic tools/cells_cli.jdb check budget.jdsheet
 jdbasic tools/cells_cli.jdb run   notes.md
 jdbasic tools/cells_cli.jdb check notes.md
@@ -174,6 +213,8 @@ jdbasic tools/cells_cli.jdb serve notes.md [--port 8100]
   formula after `=`) and prints each `--get` range a row per line, the
   cells of a row separated by a tab, as the cells show them. Without
   `--get` it prints every cell with a source as `A1<tab>text`.
+- `--csv out.csv` and `--xlsx out.xlsx` write the values of the whole
+  sheet from `A1`, after the `--set`; without `--get` nothing is printed.
 - `--set` takes only cells the sheet marks `INPUT`; any other is refused
   with the inputs named.
 - `check` exits 1 when a cell shows an error and names each one with its
@@ -227,8 +268,7 @@ jdbasic tools/cells_cli.jdb serve notes.md [--port 8100]
 - **The code tab** is defined in the program's VM with `EXECUTE`: its FUNCs
   share names with the program's own, so a sheet's FUNC of the same name as
   one of the program replaces it. Give a sheet's FUNCs names of their own.
-- Not yet: pictures as values (#1162), CSV and xlsx
-  (#1163).
+- Not yet: pictures as values (#1162).
 
 ## Speed
 

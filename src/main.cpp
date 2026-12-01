@@ -405,6 +405,7 @@ static int run_source(const std::string& source, bool show_timing) {
     // The script's own TYPEs must outlive its main chunk: an EXECUTE inside it
     // compiles separately and would not otherwise know them.
     for (const auto& t : compiler.types()) vm.known_types.insert(t);
+    vm.dim_globals.insert(compiler.declared_globals().begin(), compiler.declared_globals().end());
     vm.load(compiler.main_chunk(), compiler.functions());
 #ifdef GFX
     // An error that ends the program stops the audio thread and the window
@@ -477,10 +478,12 @@ void run_on_vm(VM& vm, const std::string& source, bool later_definition_wins) {
     Compiler compiler;
     compiler.seed_types(vm.known_types);
     compiler.seed_globals(vm.get_global_names());
+    compiler.seed_declared_globals(vm.dim_globals);
     compiler.compile(ast);
     // Publish back, so the next REPL line or EXECUTE still knows this chunk's
-    // TYPEs. Each chunk compiles on its own; the VM is what outlives them.
+    // TYPEs and DIMs. Each chunk compiles on its own; the VM outlives them.
     for (const auto& t : compiler.types()) vm.known_types.insert(t);
+    vm.dim_globals.insert(compiler.declared_globals().begin(), compiler.declared_globals().end());
     vm.run_code(compiler.main_chunk(), compiler.functions());
 }
 
@@ -504,6 +507,7 @@ std::string recompile_on_vm(VM& vm, const std::string& source) {
     Compiler compiler;
     compiler.seed_types(vm.known_types);
     compiler.seed_globals(vm.get_global_names());
+    compiler.seed_declared_globals(vm.dim_globals);
     compiler.compile(ast);
     for (const auto& t : compiler.types()) vm.known_types.insert(t);
     auto& fns = compiler.functions();
@@ -1648,6 +1652,53 @@ void console_execute(const std::string& cmd, VM& vm, std::string& program_buffer
             for (auto& u : find_unforeseeable_results(ast, unrecorded_return_kind))
                 sort_in(unforeseeable, u, "a kind read as a number");
 
+            // Loops in a FUNC or SUB that count with a global the top level
+            // DIMs: legal, and the way two loops come to share one counter.
+            std::vector<std::string> loop_globals;
+            {
+                std::unordered_set<std::string> dimmed;
+                std::function<void(const Stmt&)> top = [&](const Stmt& s) {
+                    if (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB ||
+                        s.kind == StmtKind::TYPE_DECL) return;
+                    if (s.kind == StmtKind::DIM && !s.var_name.empty()) dimmed.insert(s.var_name);
+                    for (auto& br : s.branches) for (auto& b : br.body) if (b) top(*b);
+                    for (auto& b : s.body) if (b) top(*b);
+                    for (auto& c : s.catch_body()) if (c) top(*c);
+                    for (auto& f : s.finally_body()) if (f) top(*f);
+                };
+                for (auto& s : ast) if (s) top(*s);
+                for (auto& fn : ast) {
+                    if (!fn || (fn->kind != StmtKind::FUNCTION && fn->kind != StmtKind::SUB)) continue;
+                    std::unordered_set<std::string> own;
+                    for (auto& p : fn->params()) own.insert(p.name);
+                    std::function<void(const Stmt&)> dims = [&](const Stmt& s) {
+                        if (s.kind == StmtKind::DIM && !s.var_name.empty()) own.insert(s.var_name);
+                        for (auto& br : s.branches) for (auto& b : br.body) if (b) dims(*b);
+                        for (auto& b : s.body) if (b) dims(*b);
+                        for (auto& c : s.catch_body()) if (c) dims(*c);
+                        for (auto& f : s.finally_body()) if (f) dims(*f);
+                    };
+                    for (auto& b : fn->body) if (b) dims(*b);
+                    std::function<void(const Stmt&)> loops = [&](const Stmt& s) {
+                        if (s.kind == StmtKind::FOR_LOOP || s.kind == StmtKind::FOR_EACH) {
+                            std::vector<std::string> vars{ s.var_name };
+                            if (s.kind == StmtKind::FOR_EACH && !s.label.empty()) vars.push_back(s.label);
+                            for (auto& v : vars)
+                                if (!v.empty() && dimmed.count(v) && !own.count(v))
+                                    loop_globals.push_back((s.source_file().empty() ? std::string() : s.source_file() + ":") +
+                                        "line " + std::to_string(s.line) + ": " +
+                                        (s.kind == StmtKind::FOR_EACH ? "FOR EACH " : "FOR ") + v +
+                                        " in " + fn->func_name + " counts with the global " + v);
+                        }
+                        for (auto& br : s.branches) for (auto& b : br.body) if (b) loops(*b);
+                        for (auto& b : s.body) if (b) loops(*b);
+                        for (auto& c : s.catch_body()) if (c) loops(*c);
+                        for (auto& f : s.finally_body()) if (f) loops(*f);
+                    };
+                    for (auto& b : fn->body) if (b) loops(*b);
+                }
+            }
+
             vm.emit("LINT: Parsed OK.\n");
             vm.emit("  " + std::to_string(ast.size()) + " top-level statements\n");
             vm.emit("  " + std::to_string(defined_funcs.size()) + " function/sub definitions\n");
@@ -1705,6 +1756,20 @@ void console_execute(const std::string& cmd, VM& vm, std::string& program_buffer
                         break;
                     }
                     vm.emit("    " + u + "\n");
+                }
+            }
+            if (!loop_globals.empty()) {
+                warnings += (int)loop_globals.size();
+                vm.emit("  Loops in a FUNC that count with a global: " +
+                        std::to_string(loop_globals.size()) + "\n");
+                int shown = 0;
+                for (auto& l : loop_globals) {
+                    if (++shown > 10) {
+                        vm.emit("    ... (+" + std::to_string(loop_globals.size() - 10) +
+                                " more)\n");
+                        break;
+                    }
+                    vm.emit("    " + l + "\n");
                 }
             }
             if (!old_names.empty()) {

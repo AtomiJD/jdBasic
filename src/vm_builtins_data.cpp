@@ -385,12 +385,13 @@ void VM::register_data_builtins() {
                 // A date prints as a timestamp, which is text, so it is
                 // quoted like text. Written bare it is not JSON at all.
                 // A number is written with a dot and no grouping whatever
-                // locale SETLOCALE chose, since JSON knows no other.
+                // locale SETLOCALE chose, since JSON knows no other, with the
+                // digits it needs to read back as the same value.
                 case ValueType::FLOAT64: {
                     if (v.subtype == ValueSubtype::DATE)
                         return escape_string(v.to_string());
                     char buf[512];
-                    jdb_num::format_double(buf, sizeof(buf), v.f64, jdb_num::Punct{});
+                    jdb_num::format_json_double(buf, sizeof(buf), v.f64);
                     return std::string(buf);
                 }
                 case ValueType::BYTE: case ValueType::INT16:
@@ -401,7 +402,7 @@ void VM::register_data_builtins() {
                 }
                 case ValueType::FLOAT16: case ValueType::FLOAT32: {
                     char buf[512];
-                    jdb_num::format_double(buf, sizeof(buf), v.to_double(), jdb_num::Punct{});
+                    jdb_num::format_json_double(buf, sizeof(buf), v.to_double());
                     return std::string(buf);
                 }
                 case ValueType::ARRAY: {

@@ -672,6 +672,8 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_udt_get_map", "__udt_get_map", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_NATIVE_MAP);
     reg("jdb_rc_new",     "__rc_new",     i8_ptr_type, {i8_ptr_type, i32_type}, -1);
     reg("jdb_rc_new_rows", "__rc_new_rows", i8_ptr_type, {i8_ptr_type}, -1);
+    reg("jdb_rc_new_flat", "__rc_new_flat", i8_ptr_type, {i8_ptr_type}, -1);
+    reg("jdb_rc_pin_cells", "__rc_pin_cells", void_type, {i8_ptr_type}, -1);
     reg("jdb_rc_pin",     "__rc_pin",     void_type, {i64_type}, -1);
     reg("jdb_rc_own_cells", "__rc_own_cells", void_type, {i64_type}, -1);
     reg("jdb_rc_own_iif_cells", "__rc_own_iif_cells", void_type, {i64_type}, -1);
@@ -737,6 +739,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_rc_guest_enter",     "__rc_guest_enter", i64_type, {}, -1);
     reg("jdb_rc_guest_leave",     "__rc_guest_leave", void_type, {i64_type}, -1);
     reg("jdb_rc_park",            "__rc_park", void_type, {i32_type}, -1);
+    reg("jdb_rc_set_rule",        "__rc_set_rule", void_type, {}, -1);
     reg("jdb_rc_sole_array",      "__rc_sole_array", i32_type, {i64_type}, -1);
     reg("jdrt_set_rc_guest_hooks", "__jdrt_set_rc_guest_hooks", void_type, {i8_ptr_type, i8_ptr_type}, -1);
     reg("jdb_rc_func_leave",      "__rc_func_leave", void_type, {}, -1);
@@ -5802,6 +5805,7 @@ bool LLVMCodegen::compile(const std::vector<StmtPtr>& program,
     init_module();
     declare_runtime_functions();
     create_main_function();
+    collect_dim_globals(program);
     declare_functions(program);
     // A FUNC or SUB declared inside a block (IF, a loop, SELECT, TRY or
     // another FUNC) gets no compiled function, so its calls would compile
@@ -5974,6 +5978,7 @@ bool LLVMCodegen::emit_ir(const std::vector<StmtPtr>& program) {
     init_module();
     declare_runtime_functions();
     create_main_function();
+    collect_dim_globals(program);
     declare_functions(program);
     codegen_program(program);
     if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder)))
@@ -6043,6 +6048,7 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
         };
         for (auto& s : program) if (s) scan(*s);
         rc_on = !concurrent && !std::getenv("JDB_NO_RC");
+        rc_rule = rc_on && std::getenv("JDB_RC_RULE") != nullptr;
     }
     {
         std::unordered_set<std::string> dyn_dims;
@@ -6163,6 +6169,11 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                 LLVMBuildCall2(builder, cfn_it->second.fn_type, cfn_it->second.fn, args, 3, "");
             }
         }
+    }
+    if (rc_rule) {
+        auto rule_it = runtime_funcs.find("__rc_set_rule");
+        if (rule_it != runtime_funcs.end())
+            LLVMBuildCall2(builder, rule_it->second.fn_type, rule_it->second.fn, nullptr, 0, "");
     }
     if (rc_on && !http_handler_subs.empty()) {
         auto allow_it = runtime_funcs.find("__rc_allow_guests");
@@ -8330,6 +8341,8 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     auto saved_untyped_params = std::move(current_untyped_params);
     auto saved_date_params = std::move(current_date_params);
     auto saved_udt_locals = std::move(current_udt_locals);
+    auto saved_orphan_loop_slots = std::move(orphan_loop_slots);
+    orphan_loop_slots.clear();
     current_param_names.clear();
     current_untyped_params.clear();
     current_date_params.clear();
@@ -8714,6 +8727,7 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     current_untyped_params = std::move(saved_untyped_params);
     current_date_params = std::move(saved_date_params);
     current_udt_locals = std::move(saved_udt_locals);
+    orphan_loop_slots = std::move(saved_orphan_loop_slots);
     copy_param_returns = saved_copy_param_returns;
     array_array_vars = std::move(saved_array_array);
     field_array_vars = std::move(saved_field_array);
@@ -9149,8 +9163,9 @@ bool LLVMCodegen::codegen_self_append(const Stmt& stmt) {
     TypedValue cell_tv;
     LLVMValueRef grown;
     {
-        // A value the array does not adopt is pinned, as PUSH keeps it.
-        ScopedRcEscape _esc(this, true);
+        // A value the array does not adopt is pinned, as PUSH keeps it;
+        // under the rule the new cell counts it (emit_push_cell adopts).
+        ScopedRcEscape _esc(this, !rc_rule);
         grown = emit_push_cell(*target, *item, cur, cell_tv);
     }
     LLVMBuildStore(builder, grown, vi->alloca_val);
@@ -12740,13 +12755,19 @@ void LLVMCodegen::codegen_for(const Stmt& stmt) {
     // a double slot makes every read of the variable a denormal near zero, and
     // truncating a fractional STEP to an integer gives a step of 0.
     VarInfo* vi = lookup_var(stmt.var_name);
-    // Inside a FUNC or SUB the control variable is local even when a global
-    // has its name, as in the interpreter.
+    // Inside a FUNC or SUB the control variable is the global only when the
+    // top level DIMs that name and the FUNC does not; otherwise it is local.
     if (vi && scopes.size() > 1) {
         bool local = false;
         for (size_t si = 1; si < scopes.size() && !local; si++)
             local = scopes[si].vars.count(stmt.var_name) > 0;
-        if (!local) vi = nullptr;
+        if (!local && !loop_var_is_global(stmt.var_name)) vi = nullptr;
+        if (vi && !local && !jd_is_f64_tag(vi->tag) && vi->tag != JD_TAG_I64 && vi->tag != JD_TAG_RUNTIME) {
+            report_error(stmt.source_file(), stmt.line,
+                "FOR " + stmt.var_name + " counts with the global " + stmt.var_name +
+                ", which does not hold a number; DIM a counter of its own in the FUNC");
+            vi = nullptr;
+        }
     }
     LLVMValueRef var_alloca;
     bool use_f64 = false;
@@ -13015,6 +13036,21 @@ void LLVMCodegen::rc_retain_slot(LLVMValueRef slot) {
 void LLVMCodegen::rc_release_locals(size_t first_scope) {
     if (!rc_on) return;
     auto& fn = runtime_funcs["__rc_release"];
+    for (LLVMValueRef slot : orphan_loop_slots) {
+        auto fit = rc_count_flags.find(slot);
+        if (fit == rc_count_flags.end()) continue;
+        LLVMTypeRef i8t = LLVMInt8TypeInContext(ctx);
+        LLVMValueRef counted = LLVMBuildICmp(builder, LLVMIntNE,
+            LLVMBuildLoad2(builder, i8t, fit->second, "rc_ocnt"), LLVMConstInt(i8t, 0, 0), "rc_ocounted");
+        LLVMBasicBlockRef bb_rel = LLVMAppendBasicBlock(current_fn, "rco.release");
+        LLVMBasicBlockRef bb_end = LLVMAppendBasicBlock(current_fn, "rco.end");
+        LLVMBuildCondBr(builder, counted, bb_rel, bb_end);
+        LLVMPositionBuilderAtEnd(builder, bb_rel);
+        LLVMValueRef a[] = { LLVMBuildLoad2(builder, i64_type, slot, "rc_oloc"), LLVMConstInt(i32_type, 0, 0) };
+        LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 2, "");
+        LLVMBuildBr(builder, bb_end);
+        LLVMPositionBuilderAtEnd(builder, bb_end);
+    }
     for (size_t s = first_scope; s < scopes.size(); s++)
         for (auto& [name, vi] : scopes[s].vars) {
             if (!rc_tag(vi.tag) || !vi.alloca_val || LLVMIsAGlobalVariable(vi.alloca_val)) continue;
@@ -13398,8 +13434,44 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
         }
         return v;
     };
-    VarInfo* key_vi = stmt.label.empty() ? nullptr : make_loop_var(stmt.label, JD_TAG_I64);
-    VarInfo* var_vi = make_loop_var(stmt.var_name, numeric_tag);
+    // Inside a FUNC a loop variable named like a DIMmed global is that
+    // global: the pass walks a hidden local, and each pass assigns it to
+    // the global the way `name = value` does, counts and kinds included.
+    // Only a global that holds a number, a truth value or a date takes the
+    // pass's value as a plain copy. A text, a map or an array would keep a
+    // cell of the walked collection that the walk frees when it ends, so
+    // such a global is refused until it can own what it takes (#1213).
+    auto loop_slot_name = [&](const std::string& name) -> std::string {
+        if (scopes.size() <= 1 || name.empty() || !loop_var_is_global(name))
+            return name;
+        VarInfo* gv = lookup_var(name);
+        if (!gv) return name;
+        int gt = gv->tag;
+        bool copied = gt == JD_TAG_I64 || jd_is_f64_tag(gt) ||
+                      gt == JD_TAG_BOOL || gt == JD_TAG_DATE;
+        if (!copied) {
+            report_error(stmt.source_file(), stmt.line,
+                "FOR EACH " + name + " walks with the global " + name +
+                ", which holds a text, a map, an array or a value of any kind; compiled, a loop "
+                "in a FUNC may for now write only a global that holds a number (#1213). DIM a "
+                "variable of its own in the FUNC");
+            return name;
+        }
+        std::string hidden = "__each" + std::to_string(each_global_counter++) + "_" + name;
+        return hidden;
+    };
+    std::string key_slot = stmt.label.empty() ? "" : loop_slot_name(stmt.label);
+    std::string var_slot = loop_slot_name(stmt.var_name);
+    // A loop of a name this FUNC's scope already holds gets a new slot; the
+    // old one keeps whatever it counted until the FUNC ends.
+    if (scopes.size() > 1) {
+        auto old = scopes.back().vars.find(var_slot);
+        if (old != scopes.back().vars.end() && old->second.alloca_val &&
+            rc_count_flags.count(old->second.alloca_val))
+            orphan_loop_slots.push_back(old->second.alloca_val);
+    }
+    VarInfo* key_vi = stmt.label.empty() ? nullptr : make_loop_var(key_slot, JD_TAG_I64);
+    VarInfo* var_vi = make_loop_var(var_slot, numeric_tag);
     int iter_tag = var_vi->tag;
 
     LLVMBasicBlockRef cond_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "each.cond");
@@ -13500,11 +13572,68 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
         if (iter_tag == JD_TAG_STR) {
             LLVMBuildStore(builder, runtime_to_str(ebits, etag), var_vi->alloca_val);
         } else {
-            LLVMBuildStore(builder, ebits, var_vi->alloca_val);
+            // The loop variable counts an array or a map it holds: the walk
+            // frees a temporary collection when it ends, and a write in the
+            // body can let go of the cell the element came from while the
+            // variable still reads it. Its flag says whether it counted what
+            // it holds now: only that is let go of on the next pass and when
+            // a FUNC ends, never the bits a text or a number left in it.
+            LLVMValueRef slot = var_vi->alloca_val;
+            bool slot_global = LLVMIsAGlobalVariable(slot) != nullptr;
+            if (rc_on && (scopes.size() > 1 || slot_global)) {
+                LLVMTypeRef i8t = LLVMInt8TypeInContext(ctx);
+                LLVMValueRef flag = rc_count_flag(slot);
+                LLVMValueRef old_bits = LLVMBuildLoad2(builder, i64_type, slot, "fe_old");
+                LLVMValueRef counted = LLVMBuildICmp(builder, LLVMIntNE,
+                    LLVMBuildLoad2(builder, i8t, flag, "fe_cnt"), LLVMConstInt(i8t, 0, 0), "fe_counted");
+                LLVMBasicBlockRef bb_rel = LLVMAppendBasicBlock(current_fn, "fe.release");
+                LLVMBasicBlockRef bb_store = LLVMAppendBasicBlock(current_fn, "fe.store");
+                LLVMBuildCondBr(builder, counted, bb_rel, bb_store);
+                LLVMPositionBuilderAtEnd(builder, bb_rel);
+                {
+                    auto& rel = runtime_funcs["__rc_release"];
+                    LLVMValueRef a[] = { old_bits, LLVMConstInt(i32_type, slot_global ? 1 : 0, 0) };
+                    LLVMBuildCall2(builder, rel.fn_type, rel.fn, a, 2, "");
+                }
+                LLVMBuildBr(builder, bb_store);
+                LLVMPositionBuilderAtEnd(builder, bb_store);
+                LLVMBuildStore(builder, ebits, slot);
+                LLVMValueRef is_cont = LLVMBuildOr(builder,
+                    LLVMBuildICmp(builder, LLVMIntEQ, etag, LLVMConstInt(i32_type, JD_TAG_ARR, 0), "fe_isarr"),
+                    LLVMBuildICmp(builder, LLVMIntEQ, etag, LLVMConstInt(i32_type, JD_TAG_NATIVE_MAP, 0), "fe_ismap"),
+                    "fe_iscont");
+                LLVMBasicBlockRef bb_ret = LLVMAppendBasicBlock(current_fn, "fe.retain");
+                LLVMBasicBlockRef bb_done = LLVMAppendBasicBlock(current_fn, "fe.stored");
+                LLVMBuildCondBr(builder, is_cont, bb_ret, bb_done);
+                LLVMPositionBuilderAtEnd(builder, bb_ret);
+                {
+                    auto& ret = runtime_funcs["__rc_retain"];
+                    LLVMValueRef r[] = { ebits };
+                    LLVMBuildCall2(builder, ret.fn_type, ret.fn, r, 1, "");
+                }
+                LLVMBuildBr(builder, bb_done);
+                LLVMPositionBuilderAtEnd(builder, bb_done);
+                LLVMBuildStore(builder, LLVMBuildZExt(builder, is_cont, i8t, "fe_cntv"), flag);
+            } else {
+                LLVMBuildStore(builder, ebits, slot);
+            }
             LLVMBuildStore(builder, etag, var_vi->runtime_tag_alloca);
         }
     }
 
+    // The pass's value into the global the loop variable names
+    auto assign_global = [&](const std::string& global_name, const std::string& slot) {
+        if (slot == global_name) return;
+        Stmt as;
+        as.kind = StmtKind::ASSIGN;
+        as.var_name = global_name;
+        as.line = stmt.line;
+        as.file = stmt.file;
+        as.expr = make_var(slot, stmt.line);
+        codegen_let_or_assign(as);
+    };
+    if (!stmt.label.empty()) assign_global(stmt.label, key_slot);
+    assign_global(stmt.var_name, var_slot);
     for (auto& s : stmt.body) { if (s) codegen_stmt(*s); }
     if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder)))
         LLVMBuildBr(builder, inc_bb);
@@ -13842,6 +13971,23 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                          "the expression nests too deeply to compile");
         }
         throw StackExhausted();
+    }
+    // A container read out of a cell where the value escapes (into another
+    // array, a closure, a builtin that keeps it) is pinned itself: pinning
+    // only the variable it was read from leaves it counted by that cell
+    // alone, which frees it when the cell is written over. Whatever the
+    // bits turn out to hold, the runtime pins only containers it counts.
+    if (rc_on && rc_escape && expr.kind == ExprKind::INDEX && m_index_pinning != &expr) {
+        const Expr* outer = m_index_pinning;
+        m_index_pinning = &expr;
+        TypedValue r = codegen_expr(expr);
+        m_index_pinning = outer;
+        if (r.val && (rc_tag(r.tag) || r.tag == JD_TAG_F64 || r.tag == JD_TAG_RUNTIME)) {
+            auto& fn = runtime_funcs["__rc_pin"];
+            LLVMValueRef a[] = { rc_bits(r.val) };
+            LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 1, "");
+        }
+        return r;
     }
     switch (expr.kind) {
         case ExprKind::LITERAL_INT:
@@ -14305,6 +14451,82 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
         // like a literal: a slot that stores it keeps it, the end of the
         // pass frees it otherwise.
         case ExprKind::BINARY: {
+            // = and <> with NONE ask whether the value is NONE: ISNONE knows
+            // every kind a value can arrive as.
+            if ((expr.op == TokenType::EQ || expr.op == TokenType::ASSIGN || expr.op == TokenType::NE) &&
+                expr.left && expr.right) {
+                auto is_none = [&](const Expr& e) {
+                    if (e.kind != ExprKind::VARIABLE) return false;
+                    std::string u = e.str_val;
+                    std::transform(u.begin(), u.end(), u.begin(), ::toupper);
+                    return (u == "NONE" || u == "NULL" || u == "NOTHING") && !lookup_var(e.str_val);
+                };
+                const Expr* other = is_none(*expr.right) ? expr.left.get()
+                                  : is_none(*expr.left) ? expr.right.get() : nullptr;
+                if (other) {
+                    bool ne = expr.op == TokenType::NE;
+                    Expr test;
+                    test.kind = ExprKind::CALL;
+                    test.func_name = "ISNONE";
+                    test.line = expr.line;
+                    test.args.emplace_back(const_cast<Expr*>(other));
+                    struct Unborrow { Expr& e; ~Unborrow() { e.args[0].release(); } } unborrow{ test };
+                    TypedValue r = codegen_expr(test);
+                    LLVMValueRef v = r.val;
+                    if (LLVMTypeOf(v) != i64_type) v = LLVMBuildZExt(builder, v, i64_type, "none_ext");
+                    if (ne) v = LLVMBuildXor(builder, v, LLVMConstInt(i64_type, 1, 0), "not_none");
+                    return { v, JD_TAG_BOOL };
+                }
+                // Reads that may hold NONE (a runtime-typed variable, a cell or
+                // key of a map or runtime-typed value): when either side is
+                // NONE, they are equal only if both are. Only plain reads, which
+                // may be evaluated more than once.
+                std::function<bool(const Expr&)> pure_read = [&](const Expr& e) -> bool {
+                    switch (e.kind) {
+                        case ExprKind::LITERAL_INT: case ExprKind::LITERAL_FLOAT:
+                        case ExprKind::LITERAL_STRING: case ExprKind::LITERAL_BOOL: return true;
+                        case ExprKind::VARIABLE: return lookup_var(e.str_val) != nullptr;
+                        case ExprKind::INDEX:
+                            if (!e.left || !pure_read(*e.left) || (e.right && !pure_read(*e.right))) return false;
+                            for (auto& a : e.args) if (a && !pure_read(*a)) return false;
+                            return true;
+                        default: return false;
+                    }
+                };
+                auto may_be_none = [&](const Expr& e) {
+                    const Expr* root = &e;
+                    bool cell = false;
+                    while (root->kind == ExprKind::INDEX && root->left) { root = root->left.get(); cell = true; }
+                    if (root->kind != ExprKind::VARIABLE) return false;
+                    VarInfo* vi = lookup_var(root->str_val);
+                    if (!vi) return false;
+                    return vi->tag == JD_TAG_RUNTIME || (cell && vi->tag == JD_TAG_NATIVE_MAP);
+                };
+                if (pure_read(*expr.left) && pure_read(*expr.right) &&
+                    (may_be_none(*expr.left) || may_be_none(*expr.right))) {
+                    auto none_of = [&](Expr* side) {
+                        Expr test;
+                        test.kind = ExprKind::CALL;
+                        test.func_name = "ISNONE";
+                        test.line = expr.line;
+                        test.args.emplace_back(side);
+                        struct Unborrow { Expr& e; ~Unborrow() { e.args[0].release(); } } unborrow{ test };
+                        LLVMValueRef v = codegen_expr(test).val;
+                        if (LLVMTypeOf(v) != i64_type) v = LLVMBuildZExt(builder, v, i64_type, "none_ext");
+                        return v;
+                    };
+                    LLVMValueRef ln = none_of(expr.left.get());
+                    LLVMValueRef rn = none_of(expr.right.get());
+                    TypedValue plain = codegen_binary(expr);
+                    LLVMValueRef pv = plain.val;
+                    if (LLVMTypeOf(pv) != i64_type) pv = LLVMBuildZExt(builder, pv, i64_type, "cmp_ext");
+                    LLVMValueRef any = LLVMBuildICmp(builder, LLVMIntNE,
+                        LLVMBuildOr(builder, ln, rn, "none_any"), LLVMConstInt(i64_type, 0, 0), "none_anyb");
+                    LLVMValueRef both = LLVMBuildAnd(builder, ln, rn, "none_both");
+                    if (expr.op == TokenType::NE) both = LLVMBuildXor(builder, both, LLVMConstInt(i64_type, 1, 0), "none_nboth");
+                    return { LLVMBuildSelect(builder, any, both, pv, "none_cmp"), JD_TAG_BOOL };
+                }
+            }
             TypedValue r = codegen_binary(expr);
             if (r.tag == JD_TAG_ARR && r.val && LLVMGetTypeKind(LLVMTypeOf(r.val)) == LLVMPointerTypeKind)
                 r.val = rc_born(r.val, JD_TAG_ARR, true);
@@ -14513,6 +14735,18 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     for (auto& a : expr.args) if (!flat_or_scalar(a.get())) all_flat = false;
                     if (all_flat) escapes = false;
                 }
+                // Under the rule an answer over its arguments' cells counts
+                // them itself (rc_new_flat), so the arguments do not escape.
+                static const std::unordered_set<std::string> flat_answers = {
+                    "APPEND", "SORT", "FILTER", "TAKE_WHILE", "INSERT" };
+                if (rc_rule && escapes && flat_answers.count(up)) escapes = false;
+                // Under the rule a fresh answer counts the containers in its cells
+                // (rc_new_rows, rc_new_flat), so only a builtin that writes a
+                // container argument into a place that outlives the call keeps it.
+                static const std::unordered_set<std::string> rule_keepers = {
+                    "PUSH", "CHAN.SEND", "MAP.MERGE", "COPYV", "FILLV",
+                    "PLACE", "MVINS", "MVLET" };
+                if (rc_rule && escapes && !rule_keepers.count(up)) escapes = false;
             }
             TypedValue r;
             {
@@ -14527,7 +14761,21 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                            return u == "IIF"; }());
             if (r.fresh_container && (r.tag == JD_TAG_ARR || r.tag == JD_TAG_NATIVE_MAP) &&
                 LLVMGetTypeKind(LLVMTypeOf(r.val)) == LLVMPointerTypeKind) {
-                r.val = rc_born(r.val, r.tag, !r.fresh_flat);
+                if (r.tag == JD_TAG_ARR && rc_on && rc_escape) {
+                    // Escaping uncounted, it keeps what its cells share.
+                    auto& fn = runtime_funcs["__rc_pin_cells"];
+                    LLVMValueRef a[] = { r.val };
+                    LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 1, "");
+                }
+                if (r.fresh_flat && r.tag == JD_TAG_ARR && rc_on && !rc_escape) {
+                    // Over another array's cells: it counts as a holder of the
+                    // maps and rows it shares with that array.
+                    auto& fn = runtime_funcs["__rc_new_flat"];
+                    LLVMValueRef a[] = { r.val };
+                    r.val = LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 1, "rc_new_flat");
+                } else {
+                    r.val = rc_born(r.val, r.tag, !r.fresh_flat);
+                }
                 if (rc_on && !rc_escape && r.tag == JD_TAG_ARR &&
                     (&expr == cell_owner_rhs || (iif && &expr == read_only_operand))) {
                     // Texts handed on from an argument become the array's
@@ -16326,18 +16574,31 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
                                                 &mptr, 1, "cat_map_s");
             LLVMBuildBr(builder, bb_join);
             LLVMBasicBlockRef bb_map_end = LLVMGetInsertBlock(builder);
+            // NONE joins as Empty: the other side alone.
+            LLVMBasicBlockRef bb_none = LLVMAppendBasicBlock(current_fn, "cat.none");
+            LLVMBasicBlockRef bb_other = LLVMAppendBasicBlock(current_fn, "cat.other");
             LLVMPositionBuilderAtEnd(builder, bb_rest);
+            LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
+                LLVMConstInt(i32_type, JD_TAG_NONE, 0), "cat_isnone"), bb_none, bb_other);
+            LLVMPositionBuilderAtEnd(builder, bb_none);
+            LLVMValueRef s_none = LLVMBuildGlobalStringPtr(builder, "", "cat_none_s");
+            LLVMBuildBr(builder, bb_join);
+            LLVMBasicBlockRef bb_none_end = LLVMGetInsertBlock(builder);
+            LLVMPositionBuilderAtEnd(builder, bb_other);
             LLVMValueRef s_rest = to_string_ptr(tv);
             LLVMBuildBr(builder, bb_join);
             LLVMBasicBlockRef bb_rest_end = LLVMGetInsertBlock(builder);
             LLVMPositionBuilderAtEnd(builder, bb_join);
             LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "cat_rt_s");
-            LLVMValueRef vals[] = { s_arr, s_map, s_rest };
-            LLVMBasicBlockRef bbs[] = { bb_arr_end, bb_map_end, bb_rest_end };
-            LLVMAddIncoming(phi, vals, bbs, 3);
+            LLVMValueRef vals[] = { s_arr, s_map, s_none, s_rest };
+            LLVMBasicBlockRef bbs[] = { bb_arr_end, bb_map_end, bb_none_end, bb_rest_end };
+            LLVMAddIncoming(phi, vals, bbs, 4);
             LLVMValueRef is_vmh = LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
                 LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "cat_isvmh");
-            LLVMValueRef kept = LLVMBuildOr(builder, is_str, is_vmh, "cat_kept");
+            LLVMValueRef is_none = LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
+                LLVMConstInt(i32_type, JD_TAG_NONE, 0), "cat_isnone");
+            LLVMValueRef kept = LLVMBuildOr(builder, LLVMBuildOr(builder, is_str, is_none, "cat_k0"),
+                                            is_vmh, "cat_kept");
             runtime_drops.push_back({ phi, LLVMBuildNot(builder, kept, "cat_local"), is_vmh });
             return phi;
         };
@@ -16744,8 +17005,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
             LLVMBuildCondBr(builder, any_str, bb_join, bb_sum);
 
             LLVMPositionBuilderAtEnd(builder, bb_join);
-            LLVMValueRef ls = runtime_to_str(lhs.val, lhs.runtime_tag);
-            LLVMValueRef rs = runtime_to_str(rhs.val, rhs.runtime_tag);
+            LLVMValueRef ls = runtime_to_str(lhs.val, lhs.runtime_tag, "");
+            LLVMValueRef rs = runtime_to_str(rhs.val, rhs.runtime_tag, "");
             auto& cat = runtime_funcs["__str_concat"];
             LLVMValueRef cargs[] = { ls, rs };
             LLVMValueRef joined = LLVMBuildCall2(builder, cat.fn_type, cat.fn, cargs, 2, "dyy_cat");
@@ -20979,6 +21240,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                         LLVMValueRef ord = LLVMBuildFCmp(builder, LLVMRealORD, av.val, av.val, "isnum_ord");
                         return { LLVMBuildZExt(builder, ord, i64_type, "ext"), JD_TAG_BOOL };
                     }
+                    if (none_test && jd_is_f64_tag(av.tag) && arg.kind == ExprKind::CALL &&
+                        user_functions.count(arg.func_name) &&
+                        LLVMGetTypeKind(LLVMTypeOf(av.val)) == LLVMDoubleTypeKind) {
+                        LLVMValueRef uno = LLVMBuildFCmp(builder, LLVMRealUNO, av.val, av.val, "isnone_uno");
+                        return { LLVMBuildZExt(builder, uno, i64_type, "ext"), JD_TAG_BOOL };
+                    }
                     drop_fresh_temp(arg, av);
                     bool hit = false;
                     if (upper == "ISNUM") hit = av.tag == JD_TAG_I64 || jd_is_f64_tag(av.tag);
@@ -22955,7 +23222,7 @@ LLVMValueRef LLVMCodegen::pun_i64_to_f64(LLVMValueRef i64_val) {
 
 // A runtime-tagged value carries its type at run time, so the string case is
 // a pointer already in the bits and everything else has to be rendered.
-LLVMValueRef LLVMCodegen::runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag) {
+LLVMValueRef LLVMCodegen::runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag, const char* none_text) {
     LLVMBasicBlockRef bb_str   = LLVMAppendBasicBlock(current_fn, "rt2s.str");
     LLVMBasicBlockRef bb_none  = LLVMAppendBasicBlock(current_fn, "rt2s.none");
     LLVMBasicBlockRef bb_other = LLVMAppendBasicBlock(current_fn, "rt2s.other");
@@ -22974,7 +23241,7 @@ LLVMValueRef LLVMCodegen::runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag) {
     LLVMBuildCondBr(builder, is_none, bb_none, bb_other);
 
     LLVMPositionBuilderAtEnd(builder, bb_none);
-    LLVMValueRef as_none = LLVMBuildGlobalStringPtr(builder, "NONE", "rt2s_none");
+    LLVMValueRef as_none = LLVMBuildGlobalStringPtr(builder, none_text, "rt2s_none");
     LLVMBuildBr(builder, bb_join);
     LLVMBasicBlockRef none_end = LLVMGetInsertBlock(builder);
 
@@ -23777,11 +24044,12 @@ bool LLVMCodegen::expr_involves_strings(const Expr& e) {
 std::unordered_set<std::string> LLVMCodegen::fn_local_names(const Stmt& fn) const {
     std::unordered_set<std::string> names;
     for (auto& p : fn.params()) names.insert(p.name);
+    std::vector<std::string> loop_vars;
     std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
         if (s.kind == StmtKind::DIM && !s.var_name.empty()) names.insert(s.var_name);
         if ((s.kind == StmtKind::FOR_LOOP || s.kind == StmtKind::FOR_EACH) && !s.var_name.empty())
-            names.insert(s.var_name);
-        if (s.kind == StmtKind::FOR_EACH && !s.label.empty()) names.insert(s.label);
+            loop_vars.push_back(s.var_name);
+        if (s.kind == StmtKind::FOR_EACH && !s.label.empty()) loop_vars.push_back(s.label);
         for (auto& n : s.destruct_vars()) names.insert(n);
         for (auto& br : s.branches) for (auto& b : br.body) if (b) walk(*b);
         for (auto& b : s.body)           if (b) walk(*b);
@@ -23789,7 +24057,30 @@ std::unordered_set<std::string> LLVMCodegen::fn_local_names(const Stmt& fn) cons
         for (auto& f : s.finally_body()) if (f) walk(*f);
     };
     for (auto& b : fn.body) if (b) walk(*b);
+    // A loop over a DIMmed global the FUNC does not declare is the global.
+    for (auto& v : loop_vars)
+        if (names.count(v) || !dim_globals.count(v)) names.insert(v);
     return names;
+}
+
+void LLVMCodegen::collect_dim_globals(const std::vector<StmtPtr>& program) {
+    std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
+        if (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB ||
+            s.kind == StmtKind::TYPE_DECL) return;
+        if (s.kind == StmtKind::DIM && !s.var_name.empty()) dim_globals.insert(s.var_name);
+        for (auto& br : s.branches) for (auto& b : br.body) if (b) walk(*b);
+        for (auto& b : s.body)           if (b) walk(*b);
+        for (auto& c : s.catch_body())   if (c) walk(*c);
+        for (auto& f : s.finally_body()) if (f) walk(*f);
+    };
+    for (auto& s : program) if (s) walk(*s);
+}
+
+bool LLVMCodegen::loop_var_is_global(const std::string& name) const {
+    if (scopes.size() <= 1) return true;
+    for (size_t si = 1; si < scopes.size(); si++)
+        if (scopes[si].vars.count(name)) return false;
+    return dim_globals.count(name) > 0;
 }
 
 // The variables whose own buffer an expression can evaluate to, rather than
@@ -24587,6 +24878,12 @@ void LLVMCodegen::scan_child_owners(const std::vector<StmtPtr>& program) {
             if (e.right) scan(*e.right, false);
             for (auto& a : e.args) if (a) scan(*a, false);
             return;
+        // A variable as an element of a literal is a cell that counts what
+        // the variable holds (literal_cell_counts), so it is a counted
+        // holder like a slot and lets nothing out of the counts.
+        case ExprKind::ARRAY_LITERAL: case ExprKind::MAP_LITERAL:
+            for (auto& a : e.args) if (a && !is_var(a.get())) scan(*a, true);
+            return;
         case ExprKind::BINARY: case ExprKind::UNARY:
             if (e.left) scan(*e.left, false);
             if (e.right) scan(*e.right, false);
@@ -24634,7 +24931,21 @@ void LLVMCodegen::scan_child_owners(const std::vector<StmtPtr>& program) {
         // A container copied out of a cell is counted by the slot it lands
         // in, and its own cells by the container itself, so the variable may
         // write them as it may write a literal's.
-        if (assigns && s.expr && !s.var_name.empty() && !is_lit(s.expr.get()) &&
+        // `x = APPEND(x, v)` grows x the way PUSH does when x alone holds its
+        // array (codegen_self_append), so it makes x a holder of v as PUSH
+        // does, and only v is looked at for what it lets out.
+        bool self_append = false;
+        if ((s.kind == StmtKind::LET || s.kind == StmtKind::ASSIGN) && s.expr &&
+            s.expr->kind == ExprKind::CALL && s.expr->args.size() == 2 &&
+            is_var(s.expr->args[0].get()) && s.expr->args[1]) {
+            std::string fu = s.expr->func_name, tu = s.expr->args[0]->str_val, vu = s.var_name;
+            for (auto* t : { &fu, &tu, &vu }) std::transform(t->begin(), t->end(), t->begin(), ::toupper);
+            self_append = fu == "APPEND" && tu == vu;
+        }
+        if (self_append) {
+            if (is_counted(s.expr->args[1].get())) candidates.insert(K(s.var_name));
+            scan(*s.expr->args[1], true);
+        } else if (assigns && s.expr && !s.var_name.empty() && !is_lit(s.expr.get()) &&
             !map_cell_of_var(s.expr.get()))
             banned.insert(K(s.var_name));
         if (s.kind == StmtKind::INDEX_ASSIGN && !s.var_name.empty() &&
@@ -24657,7 +24968,7 @@ void LLVMCodegen::scan_child_owners(const std::vector<StmtPtr>& program) {
         // one more holder of the same container, which keeps its cells.
         bool whole_store = (assigns || s.kind == StmtKind::INDEX_ASSIGN) &&
                            !s.var_name.empty() && is_var(s.expr.get());
-        if (s.expr && !whole_store)
+        if (s.expr && !whole_store && !self_append)
             scan(*s.expr, !slot_copy && s.kind != StmtKind::EXPR_STMT && s.kind != StmtKind::IF);
         for (auto& e : s.print_exprs) if (e) scan(*e, false);
         for (auto& e : s.index_chain) if (e) scan(*e, false);
@@ -24696,6 +25007,7 @@ void LLVMCodegen::scan_child_owners(const std::vector<StmtPtr>& program) {
 // cell read stays out: the cell it came from may hold it without counting.
 bool LLVMCodegen::adopts_value(const std::string& var, const Expr* value) {
     if (!rc_on || !value) return false;
+    if (rc_rule) return true;  // under the rule every cell counts what it holds
     // A container made by the write itself (a literal, a call, an operator)
     // has the cell of a parameter's container as its first holder too: the
     // runtime counts it there when it knows that container and holds it for
@@ -24770,6 +25082,7 @@ bool LLVMCodegen::bind_literal_funcrefs(const Expr& lit, std::vector<TypedValue>
 // first holder of; a variable's slot counts what it holds, so the cell joins
 // it, and a container some other cell already counts stays pinned instead.
 bool LLVMCodegen::literal_cell_counts(const Expr& e) {
+    if (rc_rule) return true;  // under the rule every cell counts what it holds
     switch (e.kind) {
     case ExprKind::ARRAY_LITERAL: case ExprKind::MAP_LITERAL: case ExprKind::CALL:
     case ExprKind::BINARY: case ExprKind::UNARY:

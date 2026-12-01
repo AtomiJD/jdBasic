@@ -194,6 +194,12 @@ VarType Parser::parse_type() {
         advance();
         return VarType::STRING;
     }
+    // VARIANT holds any value: what a declaration without AS declares. A
+    // type name only here, so a variable may still be called variant.
+    if (current().type == TokenType::IDENTIFIER && current().value == "VARIANT") {
+        advance();
+        return VarType::NONE;
+    }
     // User-defined type names (any unrecognized IDENTIFIER in type context).
     // Recorded rather than trusted: validate_type_refs() rejects the ones that
     // never get a TYPE declaration, so a typo cannot silently become an empty
@@ -1165,11 +1171,13 @@ StmtPtr Parser::parse_dim_clause(int ln) {
         vt = VarType::ARRAY;
     }
 
+    bool as_variant = false;
     if (match(TokenType::AS)) {
         if (current().type == TokenType::IDENTIFIER && current().value == "REACT") {
             advance();
         }
-        if (current().type == TokenType::IDENTIFIER && current().value != "MAP") {
+        as_variant = current().type == TokenType::IDENTIFIER && current().value == "VARIANT";
+        if (current().type == TokenType::IDENTIFIER && current().value != "MAP" && !as_variant) {
             udt_name = current().value;
             // Allow dotted type names: MODULE.TypeName
             while (peek_at(1).type == TokenType::DOT) {
@@ -1265,6 +1273,8 @@ StmtPtr Parser::parse_dim_clause(int ln) {
     if (match(TokenType::ASSIGN)) {
         val = parse_expr();
     }
+    // `DIM x AS VARIANT` without a value starts as 0, as `DIM x` does.
+    if (as_variant && !val) val = make_int_lit(0, ln);
     // `DIM x AS DYNAMIC` without a value is `DIM x AS DYNAMIC = []`.
     if (vt == VarType::ANY && !val) {
         auto lit = std::make_unique<Expr>();

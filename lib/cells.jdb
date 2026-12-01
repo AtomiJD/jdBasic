@@ -25,6 +25,8 @@
 ' version: 1.1.0
 EXPORT MODULE CELLS
 
+IMPORT XLSX
+
 ' The tuning numbers, read with CELLS.CONFIG{...}, set with CELLS.TUNE:
 '   max_spill_cells         an array answer with more cells shows #SPILL
 '   notebook_output_lines   a longer block output is cut, with a note
@@ -183,6 +185,8 @@ ENDFUNC
 
 ' A constant cell: a number, TRUE or FALSE, else the text as it is
 FUNC ConstantOf(src$)
+    ' a leading ' makes the rest a text, as in Excel: '=1, '007, 'TRUE
+    IF LEFT$(src$, 1) = "'" THEN RETURN MID$(src$, 1)
     DIM t$ = TRIM$(src$)
     ' no capturing group: with one, REGEX.MATCH answers the groups
     IF REGEX.MATCH("[-+]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)(?:[eE][-+]?[0-9]+)?", t$) THEN RETURN VAL(t$)
@@ -979,6 +983,229 @@ ENDFUNC
 
 EXPORT FUNC LOAD(path$, trusted = 0)
     RETURN READ(TXTREADER$(path$), trusted)
+ENDFUNC
+
+' ---------------------------------------------------------------- exchange
+
+' Values in and out of CSV and xlsx. Only values cross: a formula is never
+' translated either way, an import sets constants, an export writes what
+' the cells show.
+
+' A number as the shortest of 15 or 17 significant digits that reads back
+' as the same value
+FUNC NumText$(v)
+    DIM s$ = FORMAT$("{:.15g}", v)
+    IF VAL(s$) <> v THEN s$ = FORMAT$("{:.17g}", v)
+    RETURN s$
+ENDFUNC
+
+' The source that sets a cell to the value v as a constant: a text that
+' would read as a formula, a number or a truth value gets a leading '
+FUNC SourceOf$(v)
+    IF TYPEOF(v) = "NONE" THEN RETURN ""
+    IF ISBOOL(v) THEN
+        IF v THEN RETURN "TRUE"
+        RETURN "FALSE"
+    ENDIF
+    IF ISNUM(v) THEN RETURN NumText$(v)
+    DIM t$ = "" + v
+    IF t$ = "" THEN RETURN ""
+    DIM first$ = LEFT$(t$, 1)
+    IF first$ = "=" ORELSE first$ = "'" THEN RETURN "'" + t$
+    IF NOT ISSTR(ConstantOf(t$)) THEN RETURN "'" + t$
+    RETURN t$
+ENDFUNC
+
+' Sets the values of rows (an array of rows, or one row as a flat array) as
+' constants with their first one at ref$; an empty value clears its cell.
+' Answers the number of cells set.
+EXPORT FUNC PUT(sheet, ref_text$, rows)
+    DIM top$ = REF$(ref_text$)
+    IF top$ = "" THEN THROW "CELLS.PUT: not a cell: " + ref_text$
+    IF NOT ISARR(rows) THEN THROW "CELLS.PUT: rows must be an array"
+    DIM grid = rows
+    IF LEN(rows) > 0 ANDALSO NOT ISARR(rows[0]) THEN grid = [rows]
+    DIM c0 = ColOf(top$)
+    DIM r0 = RowOf(top$)
+    DIM n_set = 0
+    DIM r = 0
+    FOR r = 0 TO LEN(grid) - 1
+        DIM one_row = grid[r]
+        DIM c = 0
+        FOR c = 0 TO LEN(one_row) - 1
+            SET(sheet, AT$(c0 + c, r0 + r), SourceOf$(one_row[c]))
+            n_set = n_set + 1
+        NEXT c
+    NEXT r
+    RETURN n_set
+ENDFUNC
+
+' The range from the first to the last row and column that hold a source
+' or a spilled value, "" for an empty sheet
+EXPORT FUNC USED$(sheet)
+    DIM refs = APPEND(MAP.KEYS(sheet{"src"}), MAP.KEYS(sheet{"val"}))
+    IF LEN(refs) = 0 THEN RETURN ""
+    DIM c1 = 0
+    DIM c2 = 0
+    DIM r1 = 0
+    DIM r2 = 0
+    DIM i = 0
+    FOR i = 0 TO LEN(refs) - 1
+        DIM ref$ AS STRING = refs[i]
+        DIM c = ColOf(ref$)
+        DIM r = RowOf(ref$)
+        IF i = 0 ORELSE c < c1 THEN c1 = c
+        IF i = 0 ORELSE c > c2 THEN c2 = c
+        IF i = 0 ORELSE r < r1 THEN r1 = r
+        IF i = 0 ORELSE r > r2 THEN r2 = r
+    NEXT i
+    RETURN AT$(c1, r1) + ":" + AT$(c2, r2)
+ENDFUNC
+
+' The value one cell shows for an export: NONE for an empty cell, the error
+' text (#ERR, #REF, ...) for a cell with an error
+FUNC ShownValue(sheet, ref$)
+    IF IsError(sheet, ref$) THEN RETURN StateOf$(sheet, ref$)
+    IF MAP.EXISTS(sheet{"val"}, ref$) THEN RETURN sheet{"val"}{ref$}
+    RETURN NONE
+ENDFUNC
+
+' The values of a range as rows, NONE for an empty cell; without a range,
+' from A1 to the last row and column in use
+EXPORT FUNC ROWS(sheet, range_text$ = "")
+    DIM span$ = range_text$
+    IF span$ = "" THEN
+        DIM used$ = USED$(sheet)
+        IF used$ = "" THEN RETURN []
+        span$ = "A1:" + SPLIT(used$, ":")[1]
+    ENDIF
+    DIM addresses = REFS(span$)
+    DIM out = []
+    DIM r = 0
+    FOR r = 0 TO LEN(addresses) - 1
+        DIM row_refs = addresses[r]
+        DIM one_row = []
+        DIM c = 0
+        FOR c = 0 TO LEN(row_refs) - 1
+            DIM cell$ AS STRING = row_refs[c]
+            one_row = APPEND(one_row, [ShownValue(sheet, cell$)])
+        NEXT c
+        out = APPEND(out, [one_row])
+    NEXT r
+    RETURN out
+ENDFUNC
+
+' A CSV file's fields as constants from ref$ on, read as typed: 12 a number,
+' TRUE a truth value, '007 the text 007; a field starting with = is a text.
+' Answers the number of cells set.
+EXPORT FUNC IMPORT_CSV(sheet, ref_text$, path$, delimiter$ = ",")
+    DIM top$ = REF$(ref_text$)
+    IF top$ = "" THEN THROW "CELLS.IMPORT_CSV: not a cell: " + ref_text$
+    DIM rows = CSVREADER(path$, delimiter$, FALSE)
+    DIM c0 = ColOf(top$)
+    DIM r0 = RowOf(top$)
+    DIM n_set = 0
+    DIM r = 0
+    FOR r = 0 TO LEN(rows) - 1
+        DIM one_row = rows[r]
+        DIM c = 0
+        FOR c = 0 TO LEN(one_row) - 1
+            DIM field = one_row[c]
+            DIM src$ = ""
+            IF ISNUM(field) THEN
+                src$ = NumText$(field)
+            ELSE
+                src$ = "" + field
+                IF LEFT$(src$, 1) = "=" THEN src$ = "'" + src$
+            ENDIF
+            SET(sheet, AT$(c0 + c, r0 + r), src$)
+            n_set = n_set + 1
+        NEXT c
+    NEXT r
+    RETURN n_set
+ENDFUNC
+
+' The values of an xlsx sheet (the first one, or the one named) as
+' constants from ref$ on; a formula cell brings the value Excel cached,
+' a date its text. Answers the number of cells set.
+EXPORT FUNC IMPORT_XLSX(sheet, ref_text$, path$, sheet_name$ = "")
+    DIM name$ = sheet_name$
+    IF name$ = "" THEN
+        DIM names = XLSX.SHEETS(path$)
+        IF LEN(names) = 0 THEN THROW "CELLS.IMPORT_XLSX: no sheet in " + path$
+        name$ = names[0]
+    ENDIF
+    DIM book = XLSX.READ(path$, TRUE)
+    IF NOT MAP.EXISTS(book, name$) THEN THROW "CELLS.IMPORT_XLSX: no sheet " + name$ + " in " + path$
+    RETURN PUT(sheet, ref_text$, book{name$})
+ENDFUNC
+
+' A field of a CSV export: a text that a spreadsheet program would read as
+' a formula, a number or a truth value gets a leading ', which IMPORT_CSV
+' and spreadsheet programs read as "this is text"
+FUNC CsvField$(v)
+    IF TYPEOF(v) = "NONE" THEN RETURN ""
+    IF ISBOOL(v) THEN
+        IF v THEN RETURN "TRUE"
+        RETURN "FALSE"
+    ENDIF
+    IF ISNUM(v) THEN RETURN NumText$(v)
+    DIM t$ = "" + v
+    IF t$ = "" THEN RETURN ""
+    DIM first$ = LEFT$(t$, 1)
+    IF first$ = "=" ORELSE first$ = "+" ORELSE first$ = "-" ORELSE first$ = "@" ORELSE first$ = "'" ORELSE first$ = CHR$(9) ORELSE first$ = CHR$(13) THEN RETURN "'" + t$
+    IF NOT ISSTR(ConstantOf(t$)) THEN RETURN "'" + t$
+    RETURN t$
+ENDFUNC
+
+' Writes the values of a range, or of the sheet from A1, to a CSV file;
+' answers the number of rows written
+EXPORT FUNC EXPORT_CSV(sheet, path$, range_text$ = "", delimiter$ = ",")
+    DIM rows = ROWS(sheet, range_text$)
+    DIM fields = []
+    DIM r = 0
+    FOR r = 0 TO LEN(rows) - 1
+        DIM one_row = rows[r]
+        DIM texts = []
+        DIM c = 0
+        FOR c = 0 TO LEN(one_row) - 1
+            texts = APPEND(texts, [CsvField$(one_row[c])])
+        NEXT c
+        fields = APPEND(fields, [texts])
+    NEXT r
+    IF LEN(fields) = 0 THEN
+        TXTWRITER path$, ""
+    ELSE
+        CSVWRITER path$, fields, delimiter$
+    ENDIF
+    RETURN LEN(fields)
+ENDFUNC
+
+' Writes the values of a range, or of the sheet from A1, as one sheet of an
+' xlsx file; every text is written as text, so none becomes a formula.
+' Answers the number of rows written.
+EXPORT FUNC EXPORT_XLSX(sheet, path$, range_text$ = "", sheet_name$ = "Sheet1")
+    DIM rows = ROWS(sheet, range_text$)
+    DIM out = []
+    DIM r = 0
+    FOR r = 0 TO LEN(rows) - 1
+        DIM one_row = rows[r]
+        DIM cells_out = []
+        DIM c = 0
+        FOR c = 0 TO LEN(one_row) - 1
+            DIM v = one_row[c]
+            IF ISSTR(v) THEN
+                cells_out = APPEND(cells_out, [{"text": v}])
+            ELSE
+                cells_out = APPEND(cells_out, [v])
+            ENDIF
+        NEXT c
+        out = APPEND(out, [cells_out])
+    NEXT r
+    DIM wb = XLSX.NEW()
+    DIM ws = XLSX.SHEET(wb, sheet_name$, out, FALSE)
+    DIM parts = XLSX.WRITE(path$, wb)
+    RETURN LEN(out)
 ENDFUNC
 
 ' ---------------------------------------------------------------- notebooks

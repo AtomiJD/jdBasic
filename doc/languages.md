@@ -142,6 +142,7 @@ jdBasic supports a variety of data types. While variables are variants and can h
 * **Sized numeric types**: `DIM` also accepts explicit widths: `INT16`, `INT32`, `INT64` for signed integers and `FLOAT16`, `FLOAT32`, `FLOAT64` for floating point, plus `CHAR` for a single character and `BYTE`. The classic-BASIC spellings are aliases of these: `INTEGER` and `LONG` are `INT64`, `SHORT` is `INT16`, `DOUBLE` is `FLOAT64`, `SINGLE` is `FLOAT32`, `BOOL` is `BOOLEAN`.
 * **JsonObject**: A special type returned by `JSON.PARSE`, which can be accessed like a Map or Array.
 * **ComObject**: A special type returned by `CREATEOBJECT`, representing an instance of a COM Automation object.
+* **VARIANT**: A variable, parameter or FUNC answer that holds any value: a number, a text, a truth value, a date, an array, a map or `NONE`, and may hold a value of another kind after the next assignment. `AS VARIANT` declares what a declaration without `AS` declares: `DIM v AS VARIANT` is `DIM v`, `FUNC F(x AS VARIANT) AS VARIANT` is `FUNC F(x)`. A `DIM v AS VARIANT` without a value starts as `0`, as `DIM v` does. `TYPEOF` answers the kind of the value it holds now, never `VARIANT`. `VARIANT` is a type name only after `AS`; a variable may still be called `variant`. A value read out of a map or out of an array cell of `AS ARRAY` or `AS DYNAMIC` is a VARIANT. The native compiler is moving to compile every VARIANT as the interpreter's own value (trakr epic #1261); until then `-c` compiles `AS VARIANT` like a declaration without `AS`.
 * **DYNAMIC**: A tagged-mixed array, opt-in storage for arrays whose elements have heterogeneous types known only at runtime (e.g. `[m{"name"}, m{"age"}, m{"email"}]`). Each cell carries its own JdTag so reads via `arr[i]` recover the actual type. Use on FUNC parameters or DIM destinations that receive such arrays:
 
 ```basic
@@ -212,6 +213,7 @@ PRINT MultiLine$
 * `INTEGER` vs `INTEGER` → integer comparison
 * `DOUBLE` vs `DOUBLE` → double comparison
 * Mixed → promote to **DOUBLE** for comparison
+* **NONE** equals only NONE: `x = NONE` is `TRUE` exactly when `x` is `NONE`, and `x <> NONE` is its negation, so `0 = NONE`, `"" = NONE` and `"x" = NONE` are `FALSE` and `m{"k"} = NONE` tests whether the key is missing, also for a key that holds `0` or `""`. In arithmetic, joining and ordering `NONE` counts as VB6's Empty: `NONE + 1` is `1`, `"a" + NONE` is `"a"`, and `NONE < 1` orders it as `0`. A variable declared without a value starts as `0`, not `NONE`. Interpreter and `-c` alike.
 
 ### `TYPEOF`
 
@@ -358,10 +360,8 @@ PRINT m{"x"} ?? m{"y"} ?? "last" ' last - chains right to left
 
 `??` asks whether the left side is **absent**, not whether it is false.
 That is the difference from `ORELSE`, which would have replaced all
-three of the middle cases. It matters because `x = NONE` is a trap in
-jdBasic: that comparison reads true for values that are not NONE at all,
-so the correct long form is `TYPEOF(x) = "NONE"`. `??` makes the right
-thing shorter than the wrong one.
+three of the middle cases. The long form of the test is `x = NONE`, which
+is true exactly when `x` is NONE; `??` makes it shorter.
 
 The right side is only evaluated when it is needed.
 
@@ -928,8 +928,8 @@ Shout("leise")
 ```
 
 `RETURN` leaves a `FUNC` with a value. A `FUNC` that reaches `ENDFUNC` without
-one answers `NONE`, which `TYPEOF` reports as `"NONE"` - worth testing for,
-because `= NONE` is true for any value (see the note under *Comparisons*).
+one answers `NONE`, which `TYPEOF` reports as `"NONE"` and `= NONE` tests
+(see the note under *Comparisons*).
 
 `EXITSUB` leaves a `SUB` early, `EXITFUNC` a `FUNC`; neither carries a value.
 The two are the same statement, so either one works in either kind.
@@ -1275,6 +1275,7 @@ ENDIF
   * The loop works on what the collection held when it started: an array is walked up to its length at entry (elements added in the body are not visited), a map over the keys and values it had at entry.
   * The loop declares its variables (no `DIM`, also with `OPTION "EXPLICIT"` and under `-c`); after the loop they hold the values of the last pass. A name ending in `$` takes strings. `EXITFOR` and `CONTINUEFOR` work as in a counted loop.
   * A channel is walked only by the interpreter: `FOR EACH v IN ch` waits for each value until the channel closes. Compiled, it raises an error; use `DO ... CHAN.RECV ... IS_EOF` there.
+* **Loop variables inside a FUNC or SUB.** A `FOR` or `FOR EACH` inside a FUNC or SUB counts with the global of its name when the top level declares that name with `DIM` and the FUNC declares it neither with `DIM` nor as a parameter: the loop writes the global on every pass, a FUNC called from the body sees each value there, and the global keeps the value of the last pass (a `FOR` the one past its bound). Any other loop variable is the FUNC's own, also one that is global only because a loop or an assignment at the top level made it, so a FUNC called from inside `FOR i = ...` at the top level does not count with that `i`. Both backends alike; under `-c` the global's type has to take the loop's values (a `FOR` over a global that holds text is refused), and for now a `FOR EACH` in a FUNC may write only a global that holds a number, a truth value or a date; one that holds a text, a map, an array or a value of any kind is refused (#1213), the interpreter writes it. `--lint` names every loop that writes a global.
 
 ```basic
 DIM prices AS MAP
@@ -1476,7 +1477,7 @@ ENDTRY
     PRINT EVAL(MyFormula$) ' Evaluates the formula using current X and Y
 ```
 
-> **Scope binding is per compilation unit.** Every dynamically compiled chunk (an `EXECUTE` string, an `EVAL`, a REPL line, an MCP `jdb_eval` call) is its own unit. A `FUNC` or `LAMBDA` body treats a free name as global when the name is a global of its own unit or one the VM already holds when the unit is compiled, the way a function in a single file treats the file's globals: it reads and assigns that global, while a `DIM`, a parameter or a `FOR` variable of the same name stays its own. So a function defined in a later unit reads a global an earlier unit created. A global that comes into being only after the function was compiled is not seen: the function reads `NONE` until it is defined again. `LOADWS` replays the whole workspace source as a single unit.
+> **Scope binding is per compilation unit.** Every dynamically compiled chunk (an `EXECUTE` string, an `EVAL`, a REPL line, an MCP `jdb_eval` call) is its own unit. A `FUNC` or `LAMBDA` body treats a free name as global when the name is a global of its own unit or one the VM already holds when the unit is compiled, the way a function in a single file treats the file's globals: it reads and assigns that global, while a `DIM` or a parameter of the same name stays its own, and a loop variable follows the rule for loop variables inside a FUNC (a global an earlier unit declared with `DIM` counts as declared at the top level). So a function defined in a later unit reads a global an earlier unit created. A global that comes into being only after the function was compiled is not seen: the function reads `NONE` until it is defined again. `LOADWS` replays the whole workspace source as a single unit.
 
 > **In a compiled program** (`jdBasic -c`) `EXECUTE` and `EVAL` run in a VM of their own beside the compiled code. The strings compile and run, their `PRINT` output appears, and the globals they create live on for later `EXECUTE` and `EVAL` calls. The compiled program's own variables are not part of that VM: a string cannot read them (`EVAL("x")` gives `NONE`) and cannot write them (`EXECUTE "x = 99"`, or `JDB.GLOBAL_SET` inside the string, leaves the program's `x` unchanged). Hand values in as text built into the string, and get a result back through `EVAL`. The result is a value of the compiled program: kept in a variable, an array cell or a map field it can be handed to a `SUB` or `FUNC` parameter without `AS`, and the body treats it as the interpreter does. The same holds for `REGEX.MATCH` and `JDB.GLOBAL_GET`. An answer that is an array of rows of numbers, however deep, arrives as an array of the compiled program, so `SUM` and arithmetic reach every cell. Code that depends on sharing variables checks `OS.FEATURE("INTERPRETER")` first.
 
@@ -2293,7 +2294,7 @@ Creates a Map directly from a string formatted as a JSON object (e.g., `{"key":"
 ### JSON Functions
 
 * **`JSON.PARSE(json_string$)`**: Parses a JSON string and returns a `Map` or an `Array`, accessed the usual way. It has no `$`, because a `$` marks a function that answers a string and this one answers a container.
-* **`JSON.STRINGIFY$(map_or_array)`**: Takes a `Map` or `Array` variable and returns its compact JSON string representation. Use it to build API payloads. **Native (`-c`):** only `Map`/`Array` are supported. A UDT instance does not marshal across the VM bridge and is rejected at compile time (the interpreter still stringifies a UDT to `{"__TYPE__":...}`). To serialise a UDT under `-c`, copy its fields into a `Map` first, or build the JSON string from the fields directly.
+* **`JSON.STRINGIFY$(map_or_array)`**: Takes a `Map` or `Array` variable and returns its compact JSON string representation. Use it to build API payloads. A number is written with the digits it needs to read back as the same value (`1/3` is `0.3333333333333333`, `-2.5e-7` stays `-2.5e-7`), with a dot whatever `SETLOCALE` chose and an exponent without leading zeros; `-0` is `0`, and NaN and the infinities, which JSON has no number for, are `null`. **Native (`-c`):** only `Map`/`Array` are supported. A UDT instance does not marshal across the VM bridge and is rejected at compile time (the interpreter still stringifies a UDT to `{"__TYPE__":...}`). To serialise a UDT under `-c`, copy its fields into a `Map` first, or build the JSON string from the fields directly.
 
 ### COM Automation Functions
 
@@ -2714,7 +2715,7 @@ a `FOR EACH` variable, is a date compiled as well. `FORMAT_DATE$` accepts both a
     * `writes`: the global variables the snippet assigns or declares at its top level: `x = ...`, `DIM x`, a cell or member write `x[i] = ...` or `x{"k"} = ...` (which changes x), the variable of a top-level `FOR` or `FOR EACH`, and the targets of a destructuring assignment.
     * `funcs`: the FUNCs and SUBs it defines.
     * `reads`: every other name it reads: global variables, at its top level and inside its FUNC and SUB bodies, and FUNCs and SUBs it calls that it does not define itself. At the top level a name counts as read when a statement reads it before the snippet has written it (`x = x + 1` reads x, `x = 1` then `PRINT x` does not); inside a body, a name the snippet writes at its top level is not listed.
-    * Never listed: builtins and built-in constants, a FUNC's or SUB's parameters, its own `DIM`s and `FOR` variables, the variables of a `LAMBDA`, and imported module names. Of a dotted name (`p.x`, `p.Move()`, a member write `p.x = 1`) only the part before the first dot is a name.
+    * Never listed: builtins and built-in constants, a FUNC's or SUB's parameters, its own `DIM`s and `FOR` variables, the variables of a `LAMBDA`, and imported module names. A loop in a FUNC over a global that an earlier snippet declared with `DIM` writes that global (see loop variables inside a FUNC), which the snippet alone does not show, so it is not listed either. Of a dotted name (`p.x`, `p.Move()`, a member write `p.x = 1`) only the part before the first dot is a name.
     * A name keeps its suffix (`s$` is `S$`). Each list has its own order, the order in which the names first appear in it. `FOR EACH k, v IN m` writes K, then V.
     * The order is the order of the text, not of the run: a write inside an `IF` counts as done for every later statement. A cell write `arr[0] = 9` writes ARR and reads only its index and value. A FUNC body's assignment to a name it did not `DIM` is not a write; what it reads there is read as anywhere in a body. A funcref `Name@` of a FUNC the snippet does not define is a read of NAME.
     * An empty snippet answers three empty arrays. A snippet that does not parse raises the parse error, as `EXECUTE` would.

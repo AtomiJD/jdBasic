@@ -77,7 +77,11 @@ does not calculate shows it empty until Excel opens the file.
 
 Writing: a string goes to the shared strings table, a number is a
 number, a boolean a boolean, a string starting with `=` is a formula,
-`NONE` leaves the cell empty.
+`NONE` leaves the cell empty. A map `{"text": s}` is always the text `s`,
+also when it starts with `=` or looks like a number: the way to write a
+value someone typed without it becoming a formula in Excel. A number is
+written with as many digits as it needs to read back as the same value
+(15, or 17 where 15 are not enough).
 
 Reading: numbers and booleans come back typed, strings unescaped
 (numeric character references such as `&#252;` and `&#xFC;`, which

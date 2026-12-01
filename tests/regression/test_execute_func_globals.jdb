@@ -1,7 +1,7 @@
 ' A FUNC or LAMBDA compiled by EXECUTE or EVAL treats the globals the VM
 ' already holds as globals, the way a function in a single file treats the
-' file's own: it reads and assigns them, while a DIM, a parameter or a FOR
-' variable of the same name stays its own.
+' file's own: it reads and assigns them, while a DIM or a parameter of the
+' same name stays its own; a loop over a DIMmed global counts with it.
 
 OPTION "EXPLICIT"
 
@@ -55,8 +55,8 @@ CheckEq(STR$(EVAL("XgParam(100)")), "101", "a parameter of the same name hides t
 
 EXECUTE("DIM xg_i = 100")
 EXECUTE(Src$(["FUNC XgLoop()", "    DIM s = 0", "    FOR xg_i = 1 TO 3", "        s = s + xg_i", "    NEXT xg_i", "    RETURN s", "ENDFUNC"]))
-CheckEq(STR$(EVAL("XgLoop()")), "6", "a FOR variable named like a global counts in the FUNC")
-CheckEq(STR$(EVAL("xg_i")), "100", "and leaves the global as it was")
+CheckEq(STR$(EVAL("XgLoop()")), "6", "a FOR over a global an earlier chunk DIMmed counts in the FUNC")
+CheckEq(STR$(EVAL("xg_i")), "4", "with that global, which ends past the bound")
 
 EXECUTE("DIM xg_double = LAMBDA v -> v * xg_rate")
 CheckEq(STR$(EVAL("xg_double(2)")), "10", "a LAMBDA from a later EXECUTE reads the global")

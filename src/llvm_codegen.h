@@ -150,6 +150,8 @@ public:
     const Expr* m_pipe_select = nullptr;
     const Expr* m_freed_lambda = nullptr;
     std::unordered_set<LLVMValueRef> global_closures;
+    // The INDEX expression whose escaping answer codegen_expr is pinning.
+    const Expr* m_index_pinning = nullptr;
 
     // Transient: when set to 0/1/2, an INDEX leaf on a Map (native tag=4 or
     // VM handle tag=6) picks the matching get_* runtime function so the
@@ -553,6 +555,10 @@ private:
     // Parameter names of the function being generated: an element read
     // out of an untyped array parameter asks the cell for its kind.
     std::unordered_set<std::string> current_param_names;
+    // Loop variable slots of the FUNC being compiled that a later loop of the
+    // same name replaced in the scope: the FUNC's exit lets go of what they
+    // counted, as of its live locals.
+    std::vector<LLVMValueRef> orphan_loop_slots;
     // Those of them declared without a user type: a global object of the
     // same name does not describe them.
     std::unordered_set<std::string> current_untyped_params;
@@ -605,6 +611,9 @@ private:
     friend struct ScopedRcEscape;
     friend struct ScopedJoin;
     bool rc_on = false;
+    // JDB_RC_RULE at compile time: containers counted by one rule (epic #1261
+    // stage 4 prototype); the program tells its runtime at start.
+    bool rc_rule = false;
     int rc_escape = 0;
     bool bind_literal_funcrefs(const Expr& lit, std::vector<TypedValue>& elems);
     static bool rc_tag(int t) {
@@ -646,6 +655,14 @@ private:
     void free_closure_in_slot(LLVMValueRef slot, bool note_local = true);
     void scan_param_escapes(const std::vector<StmtPtr>& program);
     std::unordered_set<std::string> fn_local_names(const Stmt& fn) const;
+    // The globals the top level declares with DIM. A FOR or FOR EACH inside
+    // a FUNC or SUB loops over such a global unless the FUNC declares the
+    // name itself; any other loop variable there is the FUNC's own.
+    std::unordered_set<std::string> dim_globals;
+    void collect_dim_globals(const std::vector<StmtPtr>& program);
+    // Whether a loop variable inside the FUNC being compiled is the global.
+    bool loop_var_is_global(const std::string& name) const;
+    int each_global_counter = 0;
     bool body_lets_escape(const std::vector<StmtPtr>& body, const std::string& p);
     // FOR EACH loops after which the keys or characters walked can go.
     std::unordered_set<const Stmt*> foreach_release;
@@ -940,7 +957,7 @@ private:
 
     // Turn a runtime-tagged value into a string pointer, so a slot declared
     // AS STRING keeps its type instead of being retagged by the assignment.
-    LLVMValueRef runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag);
+    LLVMValueRef runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag, const char* none_text = "NONE");
 
     // Emit object file and link
     bool emit_object_file(const std::string& obj_path);

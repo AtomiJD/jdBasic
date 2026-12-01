@@ -232,4 +232,28 @@ TESTKIT.EQ(TRIM$(ed_cseq$), "A B C D E", "cells in a row stay in column order")
 ' A sheet that is not there is an error, not a silent no-op
 TESTKIT.THROWS(MissingSheet@, ed_h, "SETCELL on a sheet that is not there throws")
 
+TESTKIT.SUITE("numbers in full and texts that look like formulas")
+DIM pr_wb = XLSX.NEW()
+DIM pr_sheet = XLSX.SHEET(pr_wb, "P", [[1 / 3, -2.5e-7, 0.1 + 0.2, 123456789.25], [{"text": "=SUM(A1:B1)"}, "=1+1", {"text": "007"}, 42]], FALSE)
+DIM pr_path$ = work$ + "/precise.xlsx"
+DIM pr_parts = XLSX.WRITE(pr_path$, pr_wb)
+DIM pr_rows = XLSX.READ(pr_path$){"P"}
+TESTKIT.EQ(pr_rows[0][0], 1 / 3, "1/3 reads back as the same double")
+TESTKIT.EQ(pr_rows[0][1], -2.5e-7, "a small number is not rounded to 0")
+TESTKIT.EQ(pr_rows[0][2], 0.1 + 0.2, "0.1 + 0.2 reads back exactly")
+TESTKIT.EQ(pr_rows[0][3], 123456789.25, "a large number keeps its fraction")
+TESTKIT.EQ(pr_rows[1][0], "=SUM(A1:B1)", "a {text} value is a text, also when it starts with =")
+TESTKIT.EQ(pr_rows[1][2], "007", "and a text that looks like a number stays a text")
+DIM pr_xml$ = ZIP.READ(pr_path$){"xl/worksheets/sheet1.xml"}
+TESTKIT.ISTRUE(INSTR(pr_xml$, "<f>1+1</f>") >= 0, "a plain string starting with = is still a formula")
+TESTKIT.ISTRUE(INSTR(pr_xml$, "<v>0.3</v>") < 0 ANDALSO INSTR(pr_xml$, "<v>0.30000000000000004</v>") >= 0, "a number needing 17 digits gets them")
+TESTKIT.ISTRUE(INSTR(pr_xml$, "<v>42</v>") >= 0, "a whole number stays short")
+DIM pr_h = XLSX.EDIT(pr_path$)
+XLSX.SETCELL(pr_h, "P", "E1", 2 / 3)
+XLSX.SETCELL(pr_h, "P", "E2", {"text": "=not a formula"})
+DIM pr_saved = XLSX.SAVEAS(pr_h, pr_path$)
+DIM pr_back = XLSX.READ(pr_path$){"P"}
+TESTKIT.EQ(pr_back[0][4], 2 / 3, "SETCELL writes a number in full")
+TESTKIT.EQ(pr_back[1][4], "=not a formula", "SETCELL writes a {text} value as text")
+
 PRINT TESTKIT.REPORT()
