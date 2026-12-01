@@ -5860,11 +5860,17 @@ static size_t copy_readable(const void* p, char* out, size_t n) {
             fcntl(probe_fds[0], F_SETFD, FD_CLOEXEC);
             fcntl(probe_fds[1], F_SETFD, FD_CLOEXEC);
         }
-        ssize_t w = write(probe_fds[1], (const void*)at, chunk);
+        ssize_t w;
+        do { w = write(probe_fds[1], (const void*)at, chunk); } while (w < 0 && errno == EINTR);
         if (w <= 0) break;
-        ssize_t r = read(probe_fds[0], out + done, (size_t)w);
-        if (r <= 0) break;
-        got = (size_t)r;
+        // Everything written comes back out, so the pipe is empty for the
+        // next call.
+        while (got < (size_t)w) {
+            ssize_t r = read(probe_fds[0], out + done + got, (size_t)w - got);
+            if (r < 0 && errno == EINTR) continue;
+            if (r <= 0) break;
+            got += (size_t)r;
+        }
 #else
         memcpy(out + done, (const void*)at, chunk);
         got = chunk;
