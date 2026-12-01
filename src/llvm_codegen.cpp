@@ -7869,7 +7869,7 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
         // A parameter counts what it holds for the call, so a caller's slot
         // written over meanwhile does not free it under the body.
         if (rc_tag(ptag)) rc_retain_slot(vi.alloca_val);
-        if (is_evt_handler && i == 0) {
+        if (is_evt_handler && i == 0 && !variant_mode) {
             map_array_vars.insert(stmt.params()[i].name);
         }
     }
@@ -17591,7 +17591,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         static const std::unordered_set<std::string> native_kind_readers = {
             "LEN", "TYPEOF", "ISNUM", "ISSTR", "ISARR", "ISMAP", "ISBOOL",
             "ISNONE", "ISNULL" };
-        if (builtin_sig(up) && (builtin_reads_args(up) || up == "LENV") &&
+        // A builtin that works cell by cell (no NO_VEC) answers a fresh array
+        // of single values, which shares nothing with its arguments either.
+        const BuiltinSig* vsig = builtin_sig(up);
+        if (vsig && !(vsig->flags & BF_KEEPS_ARGS) &&
+            (builtin_reads_args(up) || up == "LENV" || !(vsig->flags & BF_NO_VEC)) &&
             !native_kind_readers.count(up)) {
             bool tagged = false;
             for (const auto& a : expr.args) {
