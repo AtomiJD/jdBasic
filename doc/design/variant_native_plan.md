@@ -36,6 +36,14 @@ interpreter's compiler and VM 6,100.
    value read out of a map. `-c` stays STRICT and EXPLICIT: every variable
    is declared; VARIANT is what an undeclared type is, not a way around
    the declaration.
+   **Amended 2026-12-01:** for `DIM` this goes further. Under `-c` a `DIM`
+   names its type: `DIM x` and `DIM x = 0` are compile errors, also in an
+   IMPORTed module, and a value whose kind is not known is declared
+   `DIM x AS VARIANT`. Nothing is inferred from the initializer. The same
+   holds for a parameter and a FUNC answer: each names its type, a name
+   ending in `$` being a STRING. The interpreter stays loose. The sources
+   compiled with `-c` are listed in `tools/native_sources.txt`; everything
+   else is interpreter-only, and the parity sweep compiles only that list.
 3. **Typed stays fast.** `AS INTEGER`, `AS DOUBLE`, `AS BOOLEAN`, `AS STRING`,
    `AS DATE` and typed arrays keep their unboxed native form.
 4. **A VARIANT into a typed slot is a checked conversion.** `DIM n AS

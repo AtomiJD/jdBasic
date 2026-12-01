@@ -1,0 +1,36 @@
+# Sources that are compiled with -c and must follow its rules:
+# STRICT and EXPLICIT; every DIM, parameter and FUNC answer names its
+# type (AS VARIANT when the kind is not known; a $ name is a STRING),
+# IMPORTed modules included.
+# Every .jdb not matched here is interpreter-only, and parity compiles
+# only the files matched here.
+#
+# One glob per line, relative to the repository root.
+
+# Libraries: IMPORTed by every compiled program; checked with -c by
+# tools/check_lib.jdb and the tests/jdlibs selftests.
+lib/*.jdb
+
+# The book: every recipe main program is compiled by
+# jdb/demos/automate_book/tools/check_mains.jdb. Recipe files are printed
+# listings: a change is a change to the manuscript as well.
+jdb/demos/automate_book/recipes/**/*.jdb
+
+# Tools shipped as executables (.props compile them with -c).
+jdb/demos/forms/jdtexti/*.jdb
+jdb/demos/forms/jdbrush/*.jdb
+jdb/demos/forms/jdpix/*.jdb
+
+# The two real programs the gate compiles and starts (Step 3).
+fluppi/rpg_demo.jdb
+jdb/emu/*.jdb
+
+# The gate: the suites run on both backends.
+tests/gate/*.jdb
+
+# The VB6 pack's README shows "jdBasic.exe -c demos\tasklist.jdb".
+jdb/demos/forms/tasklist.jdb
+
+# Benchmarks that measure the compiled backend.
+tests/bench_globals.jdb
+tests/bench_native_string_memory.jdb
