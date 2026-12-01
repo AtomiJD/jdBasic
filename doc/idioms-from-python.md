@@ -90,7 +90,7 @@ DIM d AS MAP = {"name": "Atomi", "age": 42}
 | `del d["k"]` | `MAP.DELETE(d, "k")` |
 | `d.keys()` / `values()` / `items()` | `MAP.KEYS(d)` / `MAP.VALUES(d)` / `MAP.ITEMS(d)` |
 | `len(d)` | `MAP.SIZE(d)` |
-| `{**a, **b}` (merge) | `MAP.MERGE(a, b)` |
+| `a.update(b)` (merge into `a`) | `MAP.MERGE a, b` (changes `a`) |
 | `for k, v in d.items()` | `FOR EACH k$, v IN d ... NEXT` (insertion order) |
 
 ## JSON

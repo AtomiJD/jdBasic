@@ -68,7 +68,7 @@ Read these before writing any jdBasic. Each one is a real, recurring mistake.
 | `5 AND 3` is bitwise | `AND`, `OR`, `NOT`, `XOR` are logical; bitwise is `BAND`, `BOR`, `BXOR`, `BNOT`, `SHL`, `SHR` |
 | `AND` stops early | `AND` and `OR` evaluate both sides; `ANDALSO` and `ORELSE` stop early |
 | `MAX(a, b)` | `MAX`, `MIN`, `SUM`, `MEAN` reduce **one array**: `MAX([a, b])` |
-| `IF x = NONE` tests absence | `x = NONE` is also true for `0` and `""`; use `TYPEOF(x) = "NONE"` or `??` |
+| `x = NONE` is true for `0` | it is true only for NONE (since #1270); `??` is the short form |
 | `TYPEOF(m) = "MAP"` | a map is `"OBJECT"`; numbers are `"INT64"` and `"FLOAT64"`, test with `ISNUM` |
 | `PI`, `E`, `TAU` | the constants are `MATH.PI` and `MATH.E`; there is no bare `PI` |
 | `TIMER` for frame time | `TICK()` answers milliseconds since start |
@@ -271,7 +271,7 @@ PRINT TYPEOF(MATH.PI), ROUND(MATH.PI, 4)
 ```
 
 ```text
-TRUE TRUE
+FALSE FALSE
 FALSE TRUE
 TRUE 118
 5 2
@@ -902,18 +902,18 @@ no email
 
 A missing key reads as `NONE`. `??` gives the left side unless it is absent.
 
-**The one trap to know:** do not test for absence with `= NONE`. The
-comparison is also true for `0` and for an empty string. Ask the type
-instead:
+`= NONE` is true only for NONE itself, so a key that holds `0` or an
+empty text is there:
 
 ```basic
 PRINT 0 = NONE, "" = NONE
-PRINT TYPEOF(0) = "NONE"
+DIM row = {"zero": 0}
+PRINT row{"zero"} = NONE, row{"email"} = NONE
 ```
 
 ```text
-TRUE TRUE
-FALSE
+FALSE FALSE
+FALSE TRUE
 ```
 
 ## 5. Control flow
@@ -1135,7 +1135,7 @@ The compiled program needs `jdbrt.dll` beside it; `-c` copies it there.
 |---|---|
 | Positions and indexes count from 0 | `MID$`, `INSTR`, `arr[0]`; `INSTR` answers `-1` when absent |
 | `IOTA` counts from 1 | `IOTA(5)` is `[1, 2, 3, 4, 5]`; `IOTA(5, 0)` starts at 0 |
-| `x = NONE` is true for `0` and `""` | test absence with `TYPEOF(x) = "NONE"` or use `??` |
+| `x = NONE` is true only for NONE | a key holding `0` or `""` is there; `??` is the short form |
 | Builtin names are reserved | no variable or function called `COUNT`, `LINE`, `STEP`, `LEN`, ... |
 | No `\n` in strings | `CHR$(10)`, or `VBNEWLINE` for `CR LF` |
 
@@ -1255,7 +1255,7 @@ DIM d AS MAP = {"name": "Atomi", "age": 42}
 | `del d["k"]` | `MAP.DELETE(d, "k")` |
 | `d.keys()` / `values()` / `items()` | `MAP.KEYS(d)` / `MAP.VALUES(d)` / `MAP.ITEMS(d)` |
 | `len(d)` | `MAP.SIZE(d)` |
-| `{**a, **b}` (merge) | `MAP.MERGE(a, b)` |
+| `a.update(b)` (merge into `a`) | `MAP.MERGE a, b` (changes `a`) |
 | `for k, v in d.items()` | `FOR EACH k$, v IN d ... NEXT` (insertion order) |
 
 ## JSON
@@ -5656,6 +5656,7 @@ jdBasic supports a variety of data types. While variables are variants and can h
 * **Sized numeric types**: `DIM` also accepts explicit widths: `INT16`, `INT32`, `INT64` for signed integers and `FLOAT16`, `FLOAT32`, `FLOAT64` for floating point, plus `CHAR` for a single character and `BYTE`. The classic-BASIC spellings are aliases of these: `INTEGER` and `LONG` are `INT64`, `SHORT` is `INT16`, `DOUBLE` is `FLOAT64`, `SINGLE` is `FLOAT32`, `BOOL` is `BOOLEAN`.
 * **JsonObject**: A special type returned by `JSON.PARSE`, which can be accessed like a Map or Array.
 * **ComObject**: A special type returned by `CREATEOBJECT`, representing an instance of a COM Automation object.
+* **VARIANT**: A variable, parameter or FUNC answer that holds any value: a number, a text, a truth value, a date, an array, a map or `NONE`, and may hold a value of another kind after the next assignment. `AS VARIANT` declares what a declaration without `AS` declares: `DIM v AS VARIANT` is `DIM v`, `FUNC F(x AS VARIANT) AS VARIANT` is `FUNC F(x)`. A `DIM v AS VARIANT` without a value starts as `0`, as `DIM v` does. `TYPEOF` answers the kind of the value it holds now, never `VARIANT`. `VARIANT` is a type name only after `AS`; a variable may still be called `variant`. A value read out of a map or out of an array cell of `AS ARRAY` or `AS DYNAMIC` is a VARIANT. The native compiler is moving to compile every VARIANT as the interpreter's own value (trakr epic #1261); until then `-c` compiles `AS VARIANT` like a declaration without `AS`.
 * **DYNAMIC**: A tagged-mixed array, opt-in storage for arrays whose elements have heterogeneous types known only at runtime (e.g. `[m{"name"}, m{"age"}, m{"email"}]`). Each cell carries its own JdTag so reads via `arr[i]` recover the actual type. Use on FUNC parameters or DIM destinations that receive such arrays:
 
 ```basic
@@ -5726,6 +5727,7 @@ PRINT MultiLine$
 * `INTEGER` vs `INTEGER` → integer comparison
 * `DOUBLE` vs `DOUBLE` → double comparison
 * Mixed → promote to **DOUBLE** for comparison
+* **NONE** equals only NONE: `x = NONE` is `TRUE` exactly when `x` is `NONE`, and `x <> NONE` is its negation, so `0 = NONE`, `"" = NONE` and `"x" = NONE` are `FALSE` and `m{"k"} = NONE` tests whether the key is missing, also for a key that holds `0` or `""`. In arithmetic, joining and ordering `NONE` counts as VB6's Empty: `NONE + 1` is `1`, `"a" + NONE` is `"a"`, and `NONE < 1` orders it as `0`. A variable declared without a value starts as `0`, not `NONE`. Interpreter and `-c` alike.
 
 ### `TYPEOF`
 
@@ -5872,10 +5874,8 @@ PRINT m{"x"} ?? m{"y"} ?? "last" ' last - chains right to left
 
 `??` asks whether the left side is **absent**, not whether it is false.
 That is the difference from `ORELSE`, which would have replaced all
-three of the middle cases. It matters because `x = NONE` is a trap in
-jdBasic: that comparison reads true for values that are not NONE at all,
-so the correct long form is `TYPEOF(x) = "NONE"`. `??` makes the right
-thing shorter than the wrong one.
+three of the middle cases. The long form of the test is `x = NONE`, which
+is true exactly when `x` is NONE; `??` makes it shorter.
 
 The right side is only evaluated when it is needed.
 
@@ -6440,8 +6440,8 @@ Shout("leise")
 ```
 
 `RETURN` leaves a `FUNC` with a value. A `FUNC` that reaches `ENDFUNC` without
-one answers `NONE`, which `TYPEOF` reports as `"NONE"` - worth testing for,
-because `= NONE` is true for any value (see the note under *Comparisons*).
+one answers `NONE`, which `TYPEOF` reports as `"NONE"` and `= NONE` tests
+(see the note under *Comparisons*).
 
 `EXITSUB` leaves a `SUB` early, `EXITFUNC` a `FUNC`; neither carries a value.
 The two are the same statement, so either one works in either kind.
@@ -7786,7 +7786,7 @@ Creates a Map directly from a string formatted as a JSON object (e.g., `{"key":"
 ### JSON Functions
 
 * **`JSON.PARSE(json_string$)`**: Parses a JSON string and returns a `Map` or an `Array`, accessed the usual way. It has no `$`, because a `$` marks a function that answers a string and this one answers a container.
-* **`JSON.STRINGIFY$(map_or_array)`**: Takes a `Map` or `Array` variable and returns its compact JSON string representation. Use it to build API payloads. **Native (`-c`):** only `Map`/`Array` are supported. A UDT instance does not marshal across the VM bridge and is rejected at compile time (the interpreter still stringifies a UDT to `{"__TYPE__":...}`). To serialise a UDT under `-c`, copy its fields into a `Map` first, or build the JSON string from the fields directly.
+* **`JSON.STRINGIFY$(map_or_array)`**: Takes a `Map` or `Array` variable and returns its compact JSON string representation. Use it to build API payloads. A number is written with the digits it needs to read back as the same value (`1/3` is `0.3333333333333333`, `-2.5e-7` stays `-2.5e-7`), with a dot whatever `SETLOCALE` chose and an exponent without leading zeros; `-0` is `0`, and NaN and the infinities, which JSON has no number for, are `null`. **Native (`-c`):** only `Map`/`Array` are supported. A UDT instance does not marshal across the VM bridge and is rejected at compile time (the interpreter still stringifies a UDT to `{"__TYPE__":...}`). To serialise a UDT under `-c`, copy its fields into a `Map` first, or build the JSON string from the fields directly.
 
 ### COM Automation Functions
 
@@ -7936,6 +7936,8 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 
 ### Array & Matrix Functions
 
+> **Which builtins change their argument.** A command changes the array or map it is given: `PUSH`, `POP`, `FILLV`, `COPYV`, `MAP.DELETE`, `MAP.CLEAR` and `MAP.MERGE`. Where a command also has a function form (`FILLV(arr, v)`, `COPYV(dst, src)`), the function answers the same, changed array. Every other builtin that answers an array or a map answers a new one and leaves its arguments unchanged: `APPEND`, `INSERT$`, `PLACE`, `MVINS`, `MVLET`, `REVERSE`, `SORT`, `TAKE`, `DROP`, `SLICE`, `SHUFFLE` and the rest. The new array is shallow: a row or a map in one of its cells is the same row or map as in the source, as arrays and maps are shared by reference everywhere (see the mutator note at `FILLV` for a deep copy).
+
 * **`APPEND(array, value)`**: Appends a scalar value or all elements of another array to a given array, returning a new flat 1D array. An instance of a user TYPE is one value: it becomes one cell, `TYPEOF` of that cell is `"OBJECT"`, and the cell read into a variable of the TYPE gives the instance's fields. Both backends answer alike.
 * **`DIFF(array1, array2) -> array`**: Set difference: the elements of `array1` that do not occur in `array2`, in `array1`'s order and with its repeats kept. Elements compare by their string form, so `2` and `"2"` match. `DIFF([1,2,2,3], [2])` is `[1, 3]`. It is not a successive difference (NumPy's `diff`).
 * **`IOTA(N, [B=1], [S=1]) -> vector`**: Generates a vector of N numbers starting from B with step S. B,S defaults to 1 if not provided.
@@ -8003,7 +8005,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 * **`SORT(array, [descending]) -> array`**: Returns a sorted copy of a 1D array, ascending, or descending when `descending` is `TRUE`. When the first element is a string the array sorts as strings (byte order, so `"C"` before `"a"`), otherwise by numeric value. `SORT([3,1,2], TRUE)` is `[3, 2, 1]`. A matrix comes back unchanged; sort rows with `XSORT`.
 * **`XSORT(array, [dimension], [descending_bool]) -> array`**: A high-performance sort that can operate along a dimension of a 2D matrix. Sorts numbers and strings (lexicographic); in a mixed array numbers order before strings. For a 2D matrix, `dimension` selects the column whose values order the rows; string key columns work (`XSORT(rows, 0)` sorts `[["bob",30],["alice",25]]` by name).
 * **`CONVOLVE(array, kernel, [wrap_mode]) -> array`**: Slides `kernel` over `array`, centred on each element, and sums the products; the result has the shape of `array`. A vector takes a vector kernel, a matrix a matrix kernel. The kernel is **not flipped**, so strictly this is a correlation; for a symmetric kernel the two agree, otherwise reverse the kernel first for a true convolution. `wrap_mode` `TRUE` wraps around the edges, `FALSE` (the default) treats cells outside as absent. `CONVOLVE([1,2,3,4], [1,1,1])` is `[3, 6, 9, 7]`.
-* **`PLACE(destination_array, source_array, coordinates_vector) -> array`**: Places a source array into a destination array at a given coordinate.
+* **`PLACE(destination_array, source_array, coordinates_vector) -> array`**: Places a source array into a destination array at a given coordinate. It answers a new array; `destination_array` stays unchanged.
 
 #### Constructors & Flattening
 
@@ -8021,7 +8023,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 
 * **`INDEXOF(array, value) -> number`**: Same as `FIND_IN_ARRAY`: returns the first 0-based index of a value, or -1 if not found.
 * **`COUNT(array, [value]) -> number`**: Counts occurrences of `value` in `array`. Without the second argument, returns the total length.
-* **`POP(array) -> value`** / **`PUSH(array, value)`**: Stack-like operations on an array.
+* **`POP(array) -> value`** / **`PUSH(array, value)`**: Stack-like operations on an array. `PUSH` adds `value` at the end, `POP` removes the last cell and answers it; both change the array itself.
 * **`HISTOGRAM(array, [bins]) -> array`**: Counts the values in `bins` equal-width bins (default 10) from the smallest to the largest value; the largest value lands in the last bin. Returns the counts only.
 * **`HISTEDGES(array, [bins]) -> array`**: The `bins + 1` edges those counts fall between. `HISTOGRAM([1,2,2,3,3,3,4], 4)` is `[1, 2, 3, 1]` and `HISTEDGES` of the same call is `[1, 1.75, 2.5, 3.25, 4]`.
 
@@ -15527,6 +15529,13 @@ Description: Converts a string to a number: the number at the start of the strin
 [VARIANCE]
 Syntax: VARIANCE(array) or VARIANCE(matrix, dimension) -> number or array
 Description: Variance (dispersion) of an array.
+
+[VARIANT]
+Syntax: DIM v AS VARIANT   |   FUNC f(x AS VARIANT) AS VARIANT
+Description: A variable, parameter or FUNC answer that holds any value and
+may hold a value of another kind after the next assignment; what a
+declaration without AS declares. TYPEOF answers the kind of the value it
+holds now. A type name only after AS.
 
 [VARS]
 Syntax: VARS() -> array
