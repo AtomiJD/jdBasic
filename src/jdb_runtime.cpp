@@ -6077,6 +6077,11 @@ int64_t jdb_dyn_arith(int64_t a, int32_t ta, int64_t b, int32_t tb,
     }
     if (out_tag) *out_tag = JD_TAG_F64;
     double x = dyn_num(a, ta), y = dyn_num(b, tb), r = 0.0;
+    // Seconds added to a date or taken from one leave a date, as the VM's
+    // jdb_date_arith; the difference of two dates is a number of seconds.
+    if (out_tag && ((op == 0 && (ta == JD_TAG_DATE) != (tb == JD_TAG_DATE)) ||
+                    (op == 1 && ta == JD_TAG_DATE && tb != JD_TAG_DATE)))
+        *out_tag = JD_TAG_DATE;
     switch (op) {
         case 0: r = x + y; break;
         case 1: r = x - y; break;
@@ -7182,6 +7187,10 @@ char* jdb_frmv(JdbArray* arr) {
                     bridge_text_free(vs);
                 } else if (t == 8) {  // BOOL
                     emit(arr->data[i] != 0.0 ? "TRUE" : "FALSE");
+                } else if (t == JD_TAG_DATE) {
+                    char* iso = jdb_cvdate_num(arr->data[i]);
+                    emit(iso ? iso : "");
+                    free(iso);
                 } else {       // F64 / I64 / unknown
                     char num[512];
                     jdb_format_double(num, sizeof(num), arr->data[i]);

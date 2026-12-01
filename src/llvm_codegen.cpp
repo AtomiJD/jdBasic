@@ -13377,6 +13377,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     LLVMValueRef args[] = { m, key, fv,
                         LLVMConstInt(i32_type, JD_TAG_I64, 0) };
                     LLVMBuildCall2(builder, set_tg.fn_type, set_tg.fn, args, 4, "");
+                } else if (variant_mode && v.tag == JD_TAG_DATE) {
+                    // Under JDB_VARIANT a date in a map stays a date.
+                    auto& set_tg = runtime_funcs["__map_set_tagged"];
+                    LLVMValueRef args[] = { m, key, v.val, LLVMConstInt(i32_type, JD_TAG_DATE, 0) };
+                    LLVMBuildCall2(builder, set_tg.fn_type, set_tg.fn, args, 4, "");
                 } else {
                     LLVMValueRef fv = coerce_to(v, f64_type);
                     auto& set_f64 = runtime_funcs["__map_set_f64"];
@@ -17850,6 +17855,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             LLVMBasicBlockRef bbs[] = { flat_end, cell_end };
             LLVMAddIncoming(phi, vals, bbs, 2);
             return appended_array(phi);
+        }
+        if (variant_mode && a.tag == JD_TAG_ARR && b.tag == JD_TAG_DATE) {
+            // Under JDB_VARIANT a date appended keeps saying it is one.
+            auto& fn = runtime_funcs["__arr_append_tagged"];
+            LLVMValueRef args[] = { a.val, b.val, LLVMConstInt(i32_type, JD_TAG_DATE, 0) };
+            return appended_array(LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "appd"));
         }
         if (a.tag == JD_TAG_ARR && b.tag == JD_TAG_STR) {
             // The cell carries its own tag, so a name list that started
