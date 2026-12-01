@@ -34,7 +34,7 @@ SUB WalkMap(k)
     NEXT
 ENDSUB
 
-FUNC Peek()
+FUNC WordNow()
     RETURN word
 ENDFUNC
 
@@ -50,7 +50,7 @@ FOR i = 1 TO 200
 NEXT i
 Check(word = "gamma", "a text from a freed collection stays readable")
 Check(TYPEOF(word) = "STRING", "the global takes the text kind")
-Check(Peek() = "gamma", "a FUNC reads the global's text")
+Check(WordNow() = "gamma", "a FUNC reads the global's text")
 WalkMixed(6)
 Check(TYPEOF(kept) = "ARRAY" ANDALSO LEN(kept) = 3 ANDALSO kept[2] = 6, "an array as the last element")
 WalkMap(7)
