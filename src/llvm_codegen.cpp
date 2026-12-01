@@ -13356,9 +13356,7 @@ void LLVMCodegen::codegen_switch(const Stmt& stmt) {
     switch_exits.push_back(merge_bb);
 
     // 0=eq, 1=ge, 2=le. Returns an i1 (or sign-equivalent) comparison
-    // result. Strings only support equality; range bounds with strings is
-    // a hard compile-time error, surfaced as an LLVM verification fail
-    // upstream - left as a future ergonomic.
+    // result. String labels compare by equality or, for ranges, by __str_cmp.
     auto build_cmp = [&](TypedValue sv, TypedValue cv, int op_kind) -> LLVMValueRef {
         // A string CASE label → string equality. The switch value may be STR
         // or RUNTIME-tagged (e.g. `SWITCH method$` where method$ was read from
@@ -13369,8 +13367,15 @@ void LLVMCodegen::codegen_switch(const Stmt& stmt) {
             (sv.tag == JD_TAG_STR || sv.tag == JD_TAG_RUNTIME)) {
             LLVMValueRef sp = (sv.tag == JD_TAG_STR) ? sv.val
                                                      : coerce_to(sv, i8_ptr_type);
-            auto& fn = runtime_funcs["__str_eq"];
             LLVMValueRef args[] = { sp, cv.val };
+            if (op_kind != 0) {
+                auto& cf = runtime_funcs["__str_cmp"];
+                return LLVMBuildICmp(builder,
+                    op_kind == 1 ? LLVMIntSGE : LLVMIntSLE,
+                    LLVMBuildCall2(builder, cf.fn_type, cf.fn, args, 2, "scmp"),
+                    LLVMConstInt(i64_type, 0, 0), "cmp");
+            }
+            auto& fn = runtime_funcs["__str_eq"];
             return LLVMBuildICmp(builder, LLVMIntNE,
                 LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 2, "eq"),
                 LLVMConstInt(i64_type, 0, 0), "cmp");
