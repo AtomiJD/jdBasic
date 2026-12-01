@@ -17590,12 +17590,17 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         // has no form for (an array holding a TYPE instance).
         static const std::unordered_set<std::string> native_kind_readers = {
             "LEN", "TYPEOF", "ISNUM", "ISSTR", "ISARR", "ISMAP", "ISBOOL",
-            "ISNONE", "ISNULL" };
+            "ISNONE", "ISNULL",
+            // Higher-order builtins call a compiled function, which the VM cannot.
+            "REDUCE", "SELECT", "FILTER", "TAKE_WHILE", "DROP_WHILE", "AGG", "OUTER",
+            "GROUPBY", "INTEGRATE", "SCAN" };
         // A builtin that works cell by cell (no NO_VEC) answers a fresh array
         // of single values, which shares nothing with its arguments either.
         const BuiltinSig* vsig = builtin_sig(up);
         if (vsig && !(vsig->flags & BF_KEEPS_ARGS) &&
-            (builtin_reads_args(up) || up == "LENV" || !(vsig->flags & BF_NO_VEC)) &&
+            (builtin_reads_args(up) || up == "LENV" || !(vsig->flags & BF_NO_VEC) ||
+             vsig->ret == BuiltinRet::I64 || vsig->ret == BuiltinRet::F64 ||
+             vsig->ret == BuiltinRet::Bool) &&
             !native_kind_readers.count(up)) {
             bool tagged = false;
             for (const auto& a : expr.args) {
@@ -18650,6 +18655,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
     if (upper == "FORMAT$" && expr.args.size() >= 2) {
         // FORMAT$(fmt_string, arg1, [arg2, [arg3, [arg4]]])
         TypedValue fmt_tv = codegen_expr(*expr.args[0]);
+        // A format text whose kind only the running program knows is read as text.
+        if (fmt_tv.tag == JD_TAG_RUNTIME && fmt_tv.runtime_tag) fmt_tv = { to_string_ptr(fmt_tv), JD_TAG_STR };
         int nargs = (int)expr.args.size() - 1;
         if (nargs > 4) {
             report_error("", expr.line,
