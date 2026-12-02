@@ -1,0 +1,322 @@
+' A cell of a module's EXPORT DIM name AS MAP / AS ARRAY is written and read
+' from the importing program as MODULE.name{"k"} and MODULE.name[i][j], on both
+' backends. Ticket 1245.
+'
+' The module and each importing program are written to a temp directory and run
+' interpreted and compiled. In the source lines ~ stands for a double quote.
+' A program prints one value per line and ends with DONE; the test compares the
+' lines, joined by "|", with the expected text.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM nl$ AS STRING = CHR$(10)
+DIM src$ AS STRING = ""
+DIM work$ AS STRING = ""
+DIM compiler$ AS STRING = ""
+DIM made_files AS ARRAY = []
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB L(text$)
+    src$ = src$ + REPLACE$(text$, "~", CHR$(34)) + nl$
+ENDSUB
+
+SUB SaveSource(file_name$)
+    DIM full$ AS STRING = work$ + "/" + file_name$
+    TXTWRITER full$, src$
+    made_files = APPEND(made_files, full$)
+    src$ = ""
+ENDSUB
+
+FUNC Joined$(output$)
+    DIM rows AS ARRAY = SPLIT(output$, CHR$(10))
+    DIM k AS INTEGER = 0
+    DIM row$ AS STRING = ""
+    DIM result$ AS STRING = ""
+    DIM done AS BOOLEAN = FALSE
+    FOR k = 0 TO LEN(rows) - 1
+        row$ = TRIM$(REPLACE$("" + rows[k], CHR$(13), ""))
+        IF row$ = "DONE" THEN
+            done = TRUE
+        ELSEIF row$ <> "" THEN
+            IF result$ <> "" THEN result$ = result$ + "|"
+            result$ = result$ + row$
+        ENDIF
+    NEXT k
+    IF NOT done THEN result$ = result$ + " <no DONE: program did not finish>"
+    RETURN result$
+ENDFUNC
+
+SUB WriteModule()
+    src$ = ""
+    L("EXPORT MODULE SQMODCELLW")
+    L("OPTION ~EXPLICIT~")
+    L("EXPORT DIM cfg AS MAP")
+    L("EXPORT DIM grid AS ARRAY")
+    L("EXPORT SUB Fill()")
+    L("    grid = [[1, 2], [3, 4]]")
+    L("    cfg = {~n~: 1}")
+    L("ENDSUB")
+    L("EXPORT FUNC CfgN() AS INTEGER")
+    L("    RETURN cfg{~n~}")
+    L("ENDFUNC")
+    L("EXPORT FUNC GridAt(i AS INTEGER, j AS INTEGER) AS INTEGER")
+    L("    RETURN grid[i, j]")
+    L("ENDFUNC")
+    L("EXPORT SUB SetCfg(v AS INTEGER)")
+    L("    cfg{~n~} = v")
+    L("ENDSUB")
+    L("EXPORT SUB SetGrid(i AS INTEGER, j AS INTEGER, v AS INTEGER)")
+    L("    grid[i, j] = v")
+    L("ENDSUB")
+    SaveSource("SQMODCELLW.jdb")
+ENDSUB
+
+' Runs a program made of the body lines in src$ (after the import and Fill)
+SUB RunCase(case_name$, title$, wanted$)
+    DIM body$ AS STRING = src$
+    src$ = ""
+    L("OPTION ~EXPLICIT~")
+    L("IMPORT SQMODCELLW")
+    L("SQMODCELLW.Fill()")
+    src$ = src$ + body$
+    L("PRINT ~DONE~")
+    SaveSource(case_name$ + ".jdb")
+    DIM source_path$ AS STRING = work$ + "/" + case_name$ + ".jdb"
+    DIM exe_path$ AS STRING = work$ + "/" + case_name$ + ".exe"
+    DIM child AS MAP
+
+    child = OS.EXEC(compiler$, [source_path$])
+    DIM got$ AS STRING = Joined$("" + child{"output"})
+    Check(got$ = wanted$, title$ + ", interpreted (want " + wanted$ + ", got " + got$ + ")")
+
+    child = OS.EXEC(compiler$, ["-c", source_path$])
+    IF FILE.EXISTS(exe_path$) THEN
+        made_files = APPEND(made_files, exe_path$)
+        child = OS.EXEC(exe_path$, [])
+        got$ = Joined$("" + child{"output"})
+        Check(got$ = wanted$, title$ + ", compiled (want " + wanted$ + ", got " + got$ + ")")
+    ELSE
+        Check(FALSE, title$ + ", compiled: -c accepts the program")
+        PRINT "  compiler said: "; child{"output"}
+    ENDIF
+ENDSUB
+
+SUB CaseMapCell()
+    src$ = ""
+    L("SQMODCELLW.cfg{~k~} = 5")
+    L("PRINT SQMODCELLW.cfg{~k~}")
+    L("SQMODCELLW.cfg{~k~} = 0")
+    L("PRINT SQMODCELLW.cfg{~k~}")
+    L("SQMODCELLW.cfg{~n~} = SQMODCELLW.cfg{~n~} + 1")
+    L("PRINT SQMODCELLW.cfg{~n~}")
+    L("SQMODCELLW.cfg{~n~} = SQMODCELLW.cfg{~n~} + 1")
+    L("PRINT SQMODCELLW.cfg{~n~}")
+    RunCase("cell_map_literal", "a module map cell written with a literal and incremented", "5|0|2|3")
+ENDSUB
+
+SUB CaseMapValueForms()
+    src$ = ""
+    L("DIM v AS INTEGER = 11")
+    L("DIM a AS ARRAY = [20, 21, 22]")
+    L("DIM m AS MAP = {~f~: 33}")
+    L("FUNC Forty() AS INTEGER")
+    L("    RETURN 44")
+    L("ENDFUNC")
+    L("FUNC SetInside() AS INTEGER")
+    L("    SQMODCELLW.cfg{~inner~} = 66")
+    L("    RETURN SQMODCELLW.cfg{~inner~}")
+    L("ENDFUNC")
+    L("SQMODCELLW.cfg{~a~} = v")
+    L("SQMODCELLW.cfg{~b~} = v * 2 + 1")
+    L("SQMODCELLW.cfg{~c~} = Forty()")
+    L("SQMODCELLW.cfg{~d~} = a[2]")
+    L("SQMODCELLW.cfg{~e~} = m{~f~}")
+    L("PRINT SQMODCELLW.cfg{~a~}")
+    L("PRINT SQMODCELLW.cfg{~b~}")
+    L("PRINT SQMODCELLW.cfg{~c~}")
+    L("PRINT SQMODCELLW.cfg{~d~}")
+    L("PRINT SQMODCELLW.cfg{~e~}")
+    L("PRINT SetInside()")
+    L("PRINT SQMODCELLW.cfg{~inner~}")
+    RunCase("cell_map_forms", "a module map cell takes a variable, expression, call, array cell, map field and a write inside a FUNC", "11|23|44|22|33|66|66")
+ENDSUB
+
+SUB CaseMapKeyForms()
+    src$ = ""
+    L("DIM key$ AS STRING = ~dyn~")
+    L("SQMODCELLW.cfg{key$} = 7")
+    L("PRINT SQMODCELLW.cfg{key$}")
+    L("PRINT SQMODCELLW.cfg{~dy~ + ~n~}")
+    L("DIM names AS ARRAY = [~x~, ~y~]")
+    L("SQMODCELLW.cfg{names[1]} = 8")
+    L("PRINT SQMODCELLW.cfg{~y~}")
+    RunCase("cell_map_keys", "a module map cell is addressed by a variable, an expression and an array cell as key", "7|7|8")
+ENDSUB
+
+SUB CaseMapModuleSees()
+    src$ = ""
+    L("SQMODCELLW.cfg{~n~} = 41")
+    L("PRINT SQMODCELLW.CfgN()")
+    L("SQMODCELLW.SetCfg(9)")
+    L("PRINT SQMODCELLW.cfg{~n~}")
+    L("SQMODCELLW.Fill()")
+    L("PRINT SQMODCELLW.cfg{~n~}")
+    RunCase("cell_map_module", "the module's own SUBs see a map cell written by the program and the program sees theirs", "41|9|1")
+ENDSUB
+
+SUB CaseGridChained()
+    src$ = ""
+    L("SQMODCELLW.grid[0][1] = 7")
+    L("SQMODCELLW.grid[1][0] = 9")
+    L("PRINT SQMODCELLW.grid[0][1]")
+    L("PRINT SQMODCELLW.grid[1][0]")
+    L("PRINT SQMODCELLW.grid[0, 1]")
+    L("PRINT SQMODCELLW.grid[1, 0]")
+    L("PRINT SQMODCELLW.grid")
+    RunCase("cell_grid_chained", "a chained index writes a module matrix cell and both read forms see it", "7|9|7|9|[[1, 7], [9, 4]]")
+ENDSUB
+
+SUB CaseGridComma()
+    src$ = ""
+    L("SQMODCELLW.grid[0, 1] = 7")
+    L("SQMODCELLW.grid[1, 0] = 9")
+    L("PRINT SQMODCELLW.grid[0][1]")
+    L("PRINT SQMODCELLW.grid[1][0]")
+    L("PRINT SQMODCELLW.grid")
+    RunCase("cell_grid_comma", "a comma index writes a module matrix cell and the chained read sees it", "7|9|[[1, 7], [9, 4]]")
+ENDSUB
+
+SUB CaseGridEdges()
+    src$ = ""
+    L("SQMODCELLW.grid[0][0] = 100")
+    L("SQMODCELLW.grid[1][1] = 400")
+    L("PRINT SQMODCELLW.grid[0][0]")
+    L("PRINT SQMODCELLW.grid[1][1]")
+    L("PRINT SQMODCELLW.grid")
+    L("SQMODCELLW.grid[1][1] = SQMODCELLW.grid[1][1] + 1")
+    L("PRINT SQMODCELLW.grid[1, 1]")
+    RunCase("cell_grid_edges", "the first and the last cell of a module matrix are written by chained index", "100|400|[[100, 2], [3, 400]]|401")
+ENDSUB
+
+SUB CaseGridValueForms()
+    src$ = ""
+    L("DIM v AS INTEGER = 5")
+    L("DIM a AS ARRAY = [60, 61]")
+    L("DIM m AS MAP = {~f~: 70}")
+    L("FUNC Eighty() AS INTEGER")
+    L("    RETURN 80")
+    L("ENDFUNC")
+    L("FUNC SetInside() AS INTEGER")
+    L("    SQMODCELLW.grid[1][1] = 99")
+    L("    SQMODCELLW.grid[0, 0] = 98")
+    L("    RETURN SQMODCELLW.grid[1][1] + SQMODCELLW.grid[0][0]")
+    L("ENDFUNC")
+    L("DIM i AS INTEGER = 1")
+    L("DIM j AS INTEGER = 0")
+    L("SQMODCELLW.grid[0][0] = v")
+    L("SQMODCELLW.grid[0][1] = v + 10")
+    L("SQMODCELLW.grid[i][j] = Eighty()")
+    L("SQMODCELLW.grid[i][i] = a[1]")
+    L("PRINT SQMODCELLW.grid")
+    L("SQMODCELLW.grid[0][0] = m{~f~}")
+    L("PRINT SQMODCELLW.grid[0][0]")
+    L("PRINT SetInside()")
+    L("PRINT SQMODCELLW.grid")
+    RunCase("cell_grid_forms", "a module matrix cell takes a variable, expression, call, array cell, map field, variable indexes and a write inside a FUNC", "[[5, 15], [80, 61]]|70|197|[[98, 15], [80, 99]]")
+ENDSUB
+
+SUB CaseGridSingleIndex()
+    src$ = ""
+    L("SQMODCELLW.grid[1] = [8, 8]")
+    L("PRINT SQMODCELLW.grid")
+    L("SQMODCELLW.grid[0][1] = 7")
+    L("PRINT SQMODCELLW.grid")
+    RunCase("cell_grid_row", "a single index still assigns a whole row of a module matrix", "[[1, 2], [8, 8]]|[[1, 7], [8, 8]]")
+ENDSUB
+
+SUB CaseGridModuleSees()
+    src$ = ""
+    L("SQMODCELLW.grid[0][1] = 7")
+    L("PRINT SQMODCELLW.GridAt(0, 1)")
+    L("SQMODCELLW.SetGrid(1, 0, 9)")
+    L("PRINT SQMODCELLW.grid[1][0]")
+    L("SQMODCELLW.Fill()")
+    L("PRINT SQMODCELLW.grid")
+    L("SQMODCELLW.grid[1][0] = 5")
+    L("PRINT SQMODCELLW.GridAt(1, 0)")
+    RunCase("cell_grid_module", "the module's own SUBs see a matrix cell written by the program and Fill's whole assignment is seen", "7|9|[[1, 2], [3, 4]]|5")
+ENDSUB
+
+SUB CaseUnchangedNeighbours()
+    src$ = ""
+    L("SQMODCELLW.cfg{~extra~} = 3")
+    L("PRINT SQMODCELLW.cfg{~n~}")
+    L("PRINT SQMODCELLW.cfg{~extra~}")
+    L("PRINT LEN(SQMODCELLW.grid)")
+    L("SQMODCELLW.grid[1][1] = 0")
+    L("PRINT LEN(SQMODCELLW.grid)")
+    L("PRINT SQMODCELLW.grid[1][0]")
+    RunCase("cell_neighbours", "a cell write leaves the other cells and the size alone", "1|3|2|2|3")
+ENDSUB
+
+SUB CaseBadIndexRaises()
+    src$ = ""
+    L("DIM raised AS BOOLEAN = FALSE")
+    L("TRY")
+    L("    SQMODCELLW.grid[5][0] = 1")
+    L("CATCH")
+    L("    raised = TRUE")
+    L("ENDTRY")
+    L("IF raised THEN PRINT ~raised~ ELSE PRINT ~silent~")
+    RunCase("cell_grid_bad_row", "a row past the end of a module matrix raises when written by chained index", "raised")
+ENDSUB
+
+DIM candidates AS ARRAY = ["build/jdbasic", "../../build/jdbasic", "build\jdBasic.exe", "..\..\build\jdBasic.exe"]
+DIM c AS INTEGER = 0
+FOR c = 0 TO LEN(candidates) - 1
+    IF compiler$ = "" ANDALSO FILE.EXISTS("" + candidates[c]) THEN compiler$ = "" + candidates[c]
+NEXT c
+
+IF compiler$ = "" THEN
+    Check(FALSE, "the jdBasic binary is found under build/")
+ELSE
+    IF INSTR(compiler$, "/") >= 0 THEN SETENV "LD_LIBRARY_PATH", LEFT$(compiler$, LEN(compiler$) - LEN("/jdbasic"))
+    work$ = MKTEMP$("sqmcw")
+    MKDIR work$
+    WriteModule()
+    CaseMapCell()
+    CaseMapValueForms()
+    CaseMapKeyForms()
+    CaseMapModuleSees()
+    CaseGridChained()
+    CaseGridComma()
+    CaseGridEdges()
+    CaseGridValueForms()
+    CaseGridSingleIndex()
+    CaseGridModuleSees()
+    CaseUnchangedNeighbours()
+    CaseBadIndexRaises()
+    IF FILE.EXISTS(work$ + "/jdbasic_default.ttf") THEN made_files = APPEND(made_files, work$ + "/jdbasic_default.ttf")
+    DIM f AS INTEGER = 0
+    FOR f = 0 TO LEN(made_files) - 1
+        KILL "" + made_files[f]
+    NEXT f
+    TRY
+        RMDIR work$
+    CATCH
+        PRINT "note: temp directory left behind: "; work$
+    ENDTRY
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
