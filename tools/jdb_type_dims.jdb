@@ -250,17 +250,17 @@ FUNC TypeHeader$(line$ AS STRING, params AS MAP, ret$ AS STRING) AS STRING
     DIM quoted AS BOOLEAN = FALSE
     DIM parts AS ARRAY = []
     DIM part_start AS INTEGER = open_at + 1
-    DIM chars = -line$
     DIM ci AS INTEGER = 0
-    FOR ci = open_at TO LEN(chars) - 1
-        IF chars[ci] = CHR$(34) THEN quoted = NOT quoted
+    FOR ci = open_at TO LEN(line$) - 1
+        DIM ch$ AS STRING = MID$(line$, ci, 1)
+        IF ch$ = CHR$(34) THEN quoted = NOT quoted
         IF quoted THEN CONTINUEFOR
-        IF chars[ci] = "(" THEN depth = depth + 1
-        IF chars[ci] = "," ANDALSO depth = 1 THEN
+        IF ch$ = "(" THEN depth = depth + 1
+        IF ch$ = "," ANDALSO depth = 1 THEN
             PUSH parts, MID$(line$, part_start, ci - part_start)
             part_start = ci + 1
         ENDIF
-        IF chars[ci] = ")" THEN
+        IF ch$ = ")" THEN
             depth = depth - 1
             IF depth = 0 THEN
                 close_at = ci
