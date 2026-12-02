@@ -2731,6 +2731,11 @@ static inline int64_t to_i64(double d) {
     return (int64_t)d;
 }
 
+// A finite divisor with a fraction: the quotient is truncated, not the divisor.
+static inline bool frac_divisor(double b) {
+    return std::isfinite(b) && b != std::trunc(b);
+}
+
 static inline double scalar_op(double a, double b, int op) {
     switch (op) {
         case 0: return a + b;
@@ -2751,12 +2756,14 @@ static inline double scalar_op(double a, double b, int op) {
             return (double)jdb_num::shift_right(to_i64(a), to_i64(b));
         }
         case 9: { // MOD - integer modulo (matches interp's MOD on doubles)
+            if (frac_divisor(b)) return std::fmod(a, b);
             int64_t bi = to_i64(b);
             if (bi == 0) return 0;
             return (double)jdb_num::int_mod(to_i64(a), bi);
         }
         case 10: return std::pow(a, b);
         case 11: { // integer division, truncating toward zero
+            if (frac_divisor(b)) return (double)to_i64(a / b);
             int64_t bi = to_i64(b);
             if (bi == 0) return 0;
             return (double)jdb_num::int_div(to_i64(a), bi);
@@ -6581,7 +6588,7 @@ int64_t jdb_dyn_arith(int64_t a, int32_t ta, int64_t b, int32_t tb,
         default:
             // Bitwise, shifts, MOD and integer division answer a whole number.
             if (op >= 4 && op <= 11) {
-                if (op == 11 && to_i64(y) == 0) {
+                if (op == 11 && y == 0.0) {
                     jdb_err_set("Division by zero", 12);
                     if (out_tag) *out_tag = JD_TAG_I64;
                     return 0;
