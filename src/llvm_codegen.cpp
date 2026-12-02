@@ -15006,6 +15006,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             TypedValue r;
             {
                 ScopedRcEscape _esc(this, escapes);
+                // What a call answers is its own kind: the reads among its
+                // arguments are not decoded as the kind the target wants
+                // (CDATE(info{"mtime"}) for a DOUBLE). IIF hands one of them
+                // back as it is.
+                ScopedLeafTag _args(this, upper_name(expr.func_name) == "IIF" ? m_want_leaf_tag : -1);
                 r = codegen_call(expr);
             }
             m_raise_pending = true;

@@ -26,5 +26,13 @@ Check(apart = 172800, "the difference of two dates, into an AS DOUBLE DIM")
 DIM apart_whole AS INTEGER = day_b - day_a
 Check(apart_whole = 172800, "into an AS INTEGER DIM")
 
+' A map read inside a call's arguments is read as what it holds, not as
+' the kind the declared target wants.
+DIM stamp AS MAP = {"from": "2026-01-01", "name": "report"}
+DIM span AS DOUBLE = DATEDIFF("D", CDATE(stamp{"from"}), CDATE("2026-01-04"))
+Check(span = 3, "a date text read from a map, in a call, into an AS DOUBLE DIM")
+DIM name_len AS INTEGER = LEN(stamp{"name"})
+Check(name_len = 6, "a text read from a map, in a call, into an AS INTEGER DIM")
+
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1
