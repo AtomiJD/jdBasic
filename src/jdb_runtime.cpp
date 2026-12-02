@@ -1214,6 +1214,29 @@ JdbArray* jdb_array_gather(JdbArray* arr, JdbArray* idx) {
     }, [] { return jdb_array_new(0); });
 }
 
+// The gather of a base whose kind only the running program knows: an array,
+// or the pointer bits an untyped slot carries as F64. Any other value has no
+// positions; that is the interpreter's error, and the answer is empty.
+JdbArray* jdb_array_gather_tagged(int64_t base, int32_t base_tag, JdbArray* idx) {
+    bool ptr_bits = (uint64_t)base >= 4096 && (uint64_t)base < (1ULL << 47);
+    if (base_tag == JD_TAG_ARR || (base_tag == JD_TAG_F64 && ptr_bits))
+        return jdb_array_gather((JdbArray*)(intptr_t)base, idx);
+    char msg[160];
+    if (base_tag == JD_TAG_I64) {
+        snprintf(msg, sizeof msg, "Cannot index into %lld", (long long)base);
+    } else if (base_tag == JD_TAG_F64) {
+        double d;
+        memcpy(&d, &base, sizeof d);
+        char num[64];
+        jdb_format_double(num, sizeof num, d);
+        snprintf(msg, sizeof msg, "Cannot index into %s", num);
+    } else {
+        snprintf(msg, sizeof msg, "Cannot index into this type");
+    }
+    jdb_err_set(msg, 99);
+    return jdb_array_new(0);
+}
+
 int64_t jdb_array_len(JdbArray* arr) {
     return arr ? arr->length : 0;
 }

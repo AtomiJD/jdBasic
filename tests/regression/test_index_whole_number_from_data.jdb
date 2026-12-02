@@ -25,7 +25,23 @@ FUNC IndexError$(text$, at AS INTEGER)
     RETURN ""
 ENDFUNC
 
+FUNC GatherError$(text$)
+    DIM m AS VARIANT = JSON.PARSE(text$)
+    DIM it AS VARIANT = m{"items"}
+    TRY
+        DIM got AS VARIANT = it[[0, 1]]
+        RETURN "read " + JSON.STRINGIFY$(got)
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
 DIM q$ = CHR$(34)
+DIM g1$ = GatherError$("{" + q$ + "items" + q$ + ": 70000}")
+Check(INSTR(g1$, "Cannot index into") >= 0, "positions of a number: " + g1$)
+DIM g2$ = GatherError$("{" + q$ + "items" + q$ + ": [10, 20, 30]}")
+Check(g2$ = "read [10,20]", "positions of a real array: " + g2$)
 DIM e1$ = IndexError$("{" + q$ + "items" + q$ + ": 70000}", 0)
 Check(INSTR(e1$, "Cannot index into") >= 0, "a small number: " + e1$)
 DIM e2$ = IndexError$("{" + q$ + "items" + q$ + ": 140737488355000}", 1)
