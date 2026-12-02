@@ -18742,9 +18742,15 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
     for (int i = 0; i < arity; i++) {
         LLVMValueRef p = LLVMGetParam(wrap_fn, i);
         int expected = fi.param_tags[i];
+        // A map or array parameter reads the argument's kind before the slot
+        // is emptied: a VM value (a request map a router hands on) is built
+        // into a native one, as a direct call does.
+        LLVMValueRef container_tag = nullptr;
+        if (expected == JD_TAG_NATIVE_MAP || expected == JD_TAG_ARR)
+            container_tag = funcref_take_arg_tag(i, pun_f64_to_i64(p));
         // Every slot this call may have filled is emptied here, whatever the
         // parameter's kind, so no tag is left for the next call to read.
-        if (expected != JD_TAG_RUNTIME && (unsigned)i < kFuncrefTagSlots)
+        else if (expected != JD_TAG_RUNTIME && (unsigned)i < kFuncrefTagSlots)
             LLVMBuildStore(builder, LLVMConstInt(i32_type, -1, 1), funcref_arg_slot(i));
         // Param signature mirrors codegen_call: ptr-shaped tags get i8*,
         // i64 stays as i64, everything else passes as f64.
@@ -18760,7 +18766,16 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
             LLVMValueRef none = (expected == JD_TAG_STR)
                 ? LLVMBuildGlobalStringPtr(builder, "", "fr_empty")
                 : LLVMConstNull(i8_ptr_type);
-            p = LLVMBuildSelect(builder, bits_may_be_ptr(p), as_ptr, none, "fr_ptrarg");
+            LLVMValueRef plain = LLVMBuildSelect(builder, bits_may_be_ptr(p), as_ptr, none, "fr_ptrarg");
+            if (container_tag) {
+                TypedValue held{ pun_f64_to_i64(p), JD_TAG_RUNTIME, container_tag };
+                LLVMValueRef built = vm_container_param(held, expected);
+                LLVMValueRef is_vmh = LLVMBuildICmp(builder, LLVMIntEQ, container_tag,
+                    LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "fr_isvmh");
+                p = LLVMBuildSelect(builder, is_vmh, built, plain, "fr_cont");
+            } else {
+                p = plain;
+            }
         } else if (expected == JD_TAG_RUNTIME) {
             // A runtime-typed parameter takes two slots. The uniform f64
             // ABI carries no tag; an indirect call site leaves the tag in
