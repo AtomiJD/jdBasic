@@ -546,7 +546,7 @@ Description: Hyperbolic cosine. Vectorizes element-wise over arrays.
 
 [COUNT]
 Syntax: COUNT(array, [value]) -> number
-Description: Counts occurrences of value in array. Without the second argument, returns the total length.
+Description: Counts occurrences of value in array. A text value counts the cells whose text is equal to it (exact, case-sensitive). Without the second argument, returns the total length.
 
 [CROSS]
 Syntax: CROSS(a, b) -> vector

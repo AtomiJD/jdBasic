@@ -623,6 +623,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_array_count","COUNT",        i64_type, {i8_ptr_type, f64_type}, JD_TAG_I64);
     reg("jdb_array_indexof","INDEXOF",    i64_type, {i8_ptr_type, f64_type}, JD_TAG_I64);
     reg("jdb_array_indexof_str","__indexof_str", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+    reg("jdb_array_count_str","__count_str", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_array_has_str","__arr_has_str", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_array_has_num","__arr_has_num", i64_type, {i8_ptr_type, f64_type}, JD_TAG_I64);
     reg("jdb_array_unique","UNIQUE",      i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
@@ -22659,6 +22660,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             // An IIF arm answers whatever it holds: a cell read keeps its kind.
             if (upper == "IIF" && i > 0 && expr.args[i] && expr.args[i]->kind == ExprKind::INDEX)
                 hint = JD_TAG_RUNTIME;
+            // The value COUNT looks for may be a text or a number.
+            if (upper == "COUNT" && i == 1)
+                hint = expr.args[i] && expr.args[i]->kind == ExprKind::INDEX ? JD_TAG_RUNTIME : -1;
             // An IIF condition read from a cell or a map field may hold an
             // array, which IIF picks from cell by cell.
             if (upper == "IIF" && i == 0 && expr.args.size() == 3 &&
@@ -23543,6 +23547,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         }
     }
     auto rit = runtime_funcs.find(upper);
+    // COUNT of a text value compares the cells by content.
+    if (upper == "COUNT" && arg_cache.size() == 2 && arg_cache[1].tag == JD_TAG_STR)
+        rit = runtime_funcs.find("__count_str");
     // A direct binding takes native representations: an array is a JdbArray*,
     // a string a char*. A VM handle is neither - it is a key into the bridge's
     // value store, a small integer - so coercing one into a pointer parameter
@@ -23657,21 +23664,25 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         // A builtin that only reads its string arguments, and answers no
         // string or a fresh one, leaves an argument this expression
         // allocated with nobody holding it: it dies after the call.
+        // COUNT reads the text it looks for and keeps nothing of it.
+        auto reads_text = [&](size_t i) {
+            return builtin_reads_args(upper) || (upper == "COUNT" && i == 1);
+        };
         std::vector<LLVMValueRef> native_drops;
-        if (!std::getenv("JDB_NO_STROWN") && builtin_reads_args(upper) &&
+        if (!std::getenv("JDB_NO_STROWN") &&
             (rf.return_tag != JD_TAG_STR || builtin_fresh_string(upper)))
             for (size_t i = 0; i < expr.args.size() && i < param_count; i++)
-                if (arg_cache[i].tag == JD_TAG_STR && expr.args[i] &&
+                if (reads_text(i) && arg_cache[i].tag == JD_TAG_STR && expr.args[i] &&
                     (arg_cache[i].owned || expr_yields_fresh_string(*expr.args[i])) &&
                     LLVMGetTypeKind(LLVMTypeOf(arg_cache[i].val)) == LLVMPointerTypeKind)
                     native_drops.push_back(arg_cache[i].val);
         // A read of run-time kind that made a text of its own for this call
         // (a key read on a map hands out a copy) goes with it as well.
         std::vector<TypedValue> read_drops;
-        if (!std::getenv("JDB_NO_STROWN") && builtin_reads_args(upper) &&
+        if (!std::getenv("JDB_NO_STROWN") &&
             (rf.return_tag != JD_TAG_STR || builtin_fresh_string(upper)))
             for (size_t i = 0; i < expr.args.size() && i < param_count; i++)
-                if (arg_cache[i].tag == JD_TAG_RUNTIME &&
+                if (reads_text(i) && arg_cache[i].tag == JD_TAG_RUNTIME &&
                     (arg_cache[i].fresh_ptr || arg_cache[i].fresh_native))
                     read_drops.push_back(arg_cache[i]);
         // An array or text made from a VM value for this call goes back to
@@ -23723,9 +23734,36 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             }
             return { LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
         } else {
-            LLVMValueRef result = LLVMBuildCall2(builder, rf.fn_type, rf.fn,
-                                                  args.empty() ? nullptr : args.data(),
-                                                  (unsigned)args.size(), "call");
+            LLVMValueRef result = nullptr;
+            if (upper == "COUNT" && args.size() == 2 && arg_cache.size() == 2 &&
+                arg_cache[1].tag == JD_TAG_RUNTIME && arg_cache[1].runtime_tag) {
+                // Only the running program knows whether the value is a text.
+                LLVMValueRef is_str = LLVMBuildICmp(builder, LLVMIntEQ, arg_cache[1].runtime_tag,
+                    LLVMConstInt(i32_type, JD_TAG_STR, 0), "cnt_isstr");
+                LLVMBasicBlockRef bb_s = LLVMAppendBasicBlock(current_fn, "cnt.str");
+                LLVMBasicBlockRef bb_n = LLVMAppendBasicBlock(current_fn, "cnt.num");
+                LLVMBasicBlockRef bb_j = LLVMAppendBasicBlock(current_fn, "cnt.join");
+                LLVMBuildCondBr(builder, is_str, bb_s, bb_n);
+                LLVMPositionBuilderAtEnd(builder, bb_s);
+                auto& fs = runtime_funcs["__count_str"];
+                LLVMValueRef sargs[] = { args[0],
+                    LLVMBuildIntToPtr(builder, arg_cache[1].val, i8_ptr_type, "cnt_sptr") };
+                LLVMValueRef rs = LLVMBuildCall2(builder, fs.fn_type, fs.fn, sargs, 2, "cnts");
+                LLVMBuildBr(builder, bb_j);
+                LLVMBasicBlockRef s_end = LLVMGetInsertBlock(builder);
+                LLVMPositionBuilderAtEnd(builder, bb_n);
+                LLVMValueRef rn = LLVMBuildCall2(builder, rf.fn_type, rf.fn, args.data(), 2, "cntn");
+                LLVMBuildBr(builder, bb_j);
+                LLVMBasicBlockRef n_end = LLVMGetInsertBlock(builder);
+                LLVMPositionBuilderAtEnd(builder, bb_j);
+                result = LLVMBuildPhi(builder, i64_type, "cnt_res");
+                LLVMValueRef vals[] = { rs, rn };
+                LLVMBasicBlockRef bbs[] = { s_end, n_end };
+                LLVMAddIncoming(result, vals, bbs, 2);
+            } else
+                result = LLVMBuildCall2(builder, rf.fn_type, rf.fn,
+                                        args.empty() ? nullptr : args.data(),
+                                        (unsigned)args.size(), "call");
             drop_native_args();
             if (upper == "DATEDIFF" || upper == "DATEADD") emit_err_code_branch();
             // APPEND(arr, <string scalar>) stores the string ptr bit-punned but

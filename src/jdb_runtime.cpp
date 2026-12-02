@@ -2220,6 +2220,25 @@ int64_t jdb_array_count(JdbArray* arr, double val) {
     return c;
 }
 
+// COUNT of a text: the cells whose text, or a number's as PRINT writes
+// it, equals the needle.
+int64_t jdb_array_count_str(JdbArray* arr, const char* needle) {
+    if (!arr) return 0;
+    if (!needle) needle = "";
+    bool plain = arr_all_num(arr);
+    int64_t c = 0;
+    char buf[512];
+    for (int64_t i = 0; i < arr->length; i++) {
+        union { double d; int64_t i; } u; u.d = arr->data[i];
+        const char* s;
+        if (!plain && cell_is_text(arr, i)) s = (const char*)(intptr_t)u.i;
+        else if (plain || cell_is_num(arr, i)) { jdb_format_double(buf, sizeof(buf), u.d); s = buf; }
+        else continue;
+        if (jdb_str_cmp(s ? s : "", needle) == 0) c++;
+    }
+    return c;
+}
+
 int64_t jdb_array_indexof(JdbArray* arr, double val) {
     if (!arr) return -1;
     bool plain = arr_all_num(arr);

@@ -2535,7 +2535,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 #### Searching & Counting
 
 * **`INDEXOF(array, value) -> number`**: Same as `FIND_IN_ARRAY`: returns the first 0-based index of a value, or -1 if not found.
-* **`COUNT(array, [value]) -> number`**: Counts occurrences of `value` in `array`. Without the second argument, returns the total length.
+* **`COUNT(array, [value]) -> number`**: Counts occurrences of `value` in `array`. A text value counts the cells whose text is equal to it (exact, case-sensitive), so `COUNT(SPLIT("a,b,a", ","), "a")` is 2; a number cell counts when its text as `PRINT` writes it is equal, so `COUNT([1, 2, 2], "2")` is 2. Without the second argument, returns the total length.
 * **`POP(array) -> value`** / **`PUSH(array, value)`**: Stack-like operations on an array. `PUSH` adds `value` at the end, `POP` removes the last cell and answers it; both change the array itself. A lambda pushed onto an array is one cell, also onto an array that holds texts, and the cell read into a variable can be called.
 * **`HISTOGRAM(array, [bins]) -> array`**: Counts the values in `bins` equal-width bins (default 10) from the smallest to the largest value; the largest value lands in the last bin. Returns the counts only.
 * **`HISTEDGES(array, [bins]) -> array`**: The `bins + 1` edges those counts fall between. `HISTOGRAM([1,2,2,3,3,3,4], 4)` is `[1, 2, 3, 1]` and `HISTEDGES` of the same call is `[1, 1.75, 2.5, 3.25, 4]`.

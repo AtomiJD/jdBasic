@@ -1,0 +1,113 @@
+' COUNT(array, value) answers how many cells of an array of texts equal a
+' text value (exact, case-sensitive), whatever form the value arrives in.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Pick$()
+    RETURN "b"
+ENDFUNC
+
+FUNC CountIn(list AS ARRAY, who$) AS INTEGER
+    RETURN COUNT(list, who$)
+ENDFUNC
+
+FUNC CountLiteralInside(list AS ARRAY) AS INTEGER
+    RETURN COUNT(list, "a")
+ENDFUNC
+
+FUNC CountLocal() AS INTEGER
+    DIM local_words AS ARRAY = ["x", "y", "x", "x"]
+    DIM needle$ = "x"
+    RETURN COUNT(local_words, needle$)
+ENDFUNC
+
+FUNC MakeWords() AS ARRAY
+    DIM made AS ARRAY = ["a", "b", "a", "c"]
+    RETURN made
+ENDFUNC
+
+DIM w AS ARRAY = ["a", "b", "a", "c"]
+
+' literal
+Check(COUNT(w, "a") = 2, "COUNT of a text literal counts the equal cells (a occurs 2 times)")
+Check(COUNT(w, "b") = 1, "COUNT of a text literal that occurs once answers 1")
+Check(COUNT(w, "c") = 1, "COUNT of a text literal equal to the last cell answers 1")
+Check(COUNT(w, "z") = 0, "COUNT of a text literal that does not occur answers 0")
+Check(COUNT(w, "A") = 0, "COUNT of a text is case-sensitive (A does not match a)")
+Check(COUNT(w, "a ") = 0, "COUNT of a text compares byte for byte (a with a space does not match a)")
+
+' variable
+DIM q$ = "a"
+Check(COUNT(w, q$) = 2, "COUNT of a $ variable counts the equal cells")
+DIM qs AS STRING = "c"
+Check(COUNT(w, qs) = 1, "COUNT of a variable AS STRING counts the equal cells")
+DIM absent$ = "nothing here"
+Check(COUNT(w, absent$) = 0, "COUNT of a $ variable that does not occur answers 0")
+
+' array cell
+Check(COUNT(w, w[0]) = 2, "COUNT of an array cell value counts the equal cells")
+Check(COUNT(w, w[3]) = 1, "COUNT of the last array cell value counts the equal cells")
+
+' map field
+DIM m AS MAP = {"k": "a", "j": "b"}
+Check(COUNT(w, m{"k"}) = 2, "COUNT of a map field value counts the equal cells")
+Check(COUNT(w, m{"j"}) = 1, "COUNT of another map field value counts the equal cells")
+
+' function result
+Check(COUNT(w, Pick$()) = 1, "COUNT of a FUNC result counts the equal cells")
+
+' expressions
+Check(COUNT(w, LCASE$("A")) = 2, "COUNT of LCASE$(A) counts the cells equal to a")
+Check(COUNT(w, "a" + "") = 2, "COUNT of the expression a + empty text counts the equal cells")
+Check(COUNT(w, q$ + "") = 2, "COUNT of a variable concatenated with empty text counts the equal cells")
+
+' inside a FUNC
+Check(CountIn(w, "a") = 2, "COUNT inside a FUNC through who$ and list AS ARRAY counts the equal cells")
+Check(CountIn(w, q$) = 2, "COUNT inside a FUNC given a variable counts the equal cells")
+Check(CountIn(w, "z") = 0, "COUNT inside a FUNC of a value that does not occur answers 0")
+Check(CountLiteralInside(w) = 2, "COUNT of a text literal inside a FUNC on a parameter array counts the equal cells")
+Check(CountLocal() = 3, "COUNT inside a FUNC on a local array and local variable counts the equal cells")
+
+' array sources
+Check(COUNT(SPLIT("a,b,a,c", ","), "a") = 2, "COUNT on an array from SPLIT counts the equal cells")
+DIM parts AS ARRAY = SPLIT("x,y,x", ",")
+Check(COUNT(parts, "x") = 2, "COUNT on a SPLIT result held in a variable counts the equal cells")
+Check(COUNT(MakeWords(), "a") = 2, "COUNT on an array answered by a FUNC counts the equal cells")
+Check(CountIn(SPLIT("p,q,p", ","), "p") = 2, "COUNT inside a FUNC on a SPLIT array passed as parameter counts the equal cells")
+
+' edges
+DIM empty AS ARRAY = []
+Check(COUNT(empty, "a") = 0, "COUNT on an empty array answers 0")
+Check(COUNT(empty, q$) = 0, "COUNT of a variable on an empty array answers 0")
+Check(COUNT(SPLIT("x,,y,x", ","), "") = 1, "COUNT of the empty text counts the empty cells (1)")
+DIM nothing_text$ = ""
+Check(COUNT(SPLIT("x,,y,x", ","), nothing_text$) = 1, "COUNT of an empty-text variable counts the empty cells (1)")
+Check(COUNT(SPLIT("x,,y,x", ","), "x") = 2, "COUNT of x in a SPLIT with an empty cell answers 2")
+DIM one_cell AS ARRAY = ["only"]
+Check(COUNT(one_cell, "only") = 1, "COUNT on a one-element array of the matching text answers 1")
+Check(COUNT(one_cell, "other") = 0, "COUNT on a one-element array of a different text answers 0")
+Check(COUNT(w) = 4, "COUNT with one argument stays the length (4 for 4 cells)")
+Check(COUNT(SPLIT("x,,y,x", ",")) = 4, "COUNT of a SPLIT with one argument stays the length (4)")
+
+' numbers keep working
+Check(COUNT([1, 2, 2, 3], 2) = 2, "COUNT of a number in an array of numbers answers 2")
+DIM nums AS ARRAY = [1, 2, 2, 3]
+DIM two AS INTEGER = 2
+Check(COUNT(nums, two) = 2, "COUNT of a number variable in an array of numbers answers 2")
+Check(COUNT(nums, 1 + 2) = 1, "COUNT of a number expression in an array of numbers answers 1")
+Check(COUNT(nums, 9) = 0, "COUNT of a number that does not occur answers 0")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
