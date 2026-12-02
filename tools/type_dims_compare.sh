@@ -29,7 +29,12 @@ mkdir -p "$work" && work=$(cd "$work" && pwd)
 export WORK="$work"
 orig="$work/orig"
 new="$work/new"
-case "$work" in /*/*) rm -rf "$orig" "$new" ;; *) echo "bad work directory"; exit 1 ;; esac
+# Only a directory this tool made (its marker) or an empty one is cleared.
+if [ -n "$(ls -A "$work")" ] && [ ! -f "$work/.type_dims_compare" ]; then
+    echo "$work is not empty and was not made by this tool"; exit 1
+fi
+touch "$work/.type_dims_compare"
+rm -rf "$orig" "$new"
 mkdir -p "$orig" "$new"
 
 counts() { grep -aoE "[0-9]+ passed, [0-9]+ failed|RESULTS?:.*|ALL TESTS PASSED" | tail -1; }
@@ -54,10 +59,13 @@ run_test() {
 }
 export -f run_test
 
-# plan GLOB DIR: the rewrite of the set into WORKDIR/new; stops when it wrote nothing
+# plan GLOB: the rewrite of the set into WORKDIR/new; stops unless the
+# codemod reports the files it typed
 plan() {
-    (cd "$root" && "$J" tools/jdb_type_dims.jdb plan "$trace" --set "$1" --write-to "$new" 2>&1 | tail -1 | cut -c1-300)
-    [ -d "$new/$2" ] || { echo "the rewrite wrote nothing to $new/$2"; exit 1; }
+    local said
+    said=$(cd "$root" && "$J" tools/jdb_type_dims.jdb plan "$trace" --set "$1" --write-to "$new" 2>&1 | tail -1)
+    echo "${said:0:300}"
+    case "$said" in *": files "*) ;; *) echo "the rewrite failed"; exit 1 ;; esac
 }
 
 summary() {
@@ -69,7 +77,7 @@ case "$set_name" in
 lib)
     mkdir -p "$orig/lib"
     cp "$root"/lib/*.jdb "$orig/lib/"
-    plan "lib/*.jdb" lib
+    plan "lib/*.jdb"
     for d in "$orig/lib" "$new/lib"; do
         cp "$root"/tests/jdlibs/*_selftest.jdb "$d/"
         cp -r "$root/tests/jdlibs/fixtures" "$d/"
@@ -88,7 +96,7 @@ gate)
     mkdir -p "$orig/tests" "$new/tests"
     cp -r "$root/tests/gate" "$orig/tests/gate"
     cp -r "$root/tests/gate" "$new/tests/gate"
-    plan "tests/gate/*.jdb" tests/gate
+    plan "tests/gate/*.jdb"
     # side TREE: the five suites one after the other, one column pair per suite
     one_side() {
         local d="$WORK/$1/tests/gate" f i
@@ -109,7 +117,7 @@ book)
     mkdir -p "$orig/$(dirname $rel)" "$new/$(dirname $rel)"
     cp -r "$root/$rel" "$orig/$rel"
     cp -r "$root/$rel" "$new/$rel"
-    plan "$rel/**/*.jdb" "$rel"
+    plan "$rel/**/*.jdb"
     export REL=$rel
     # Some recipes need their exe in their own directory; the tests of one
     # directory share it, so one job takes a whole directory.
