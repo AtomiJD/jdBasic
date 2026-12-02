@@ -10,56 +10,57 @@
 
 IMPORT WORKCONF, INBOXAI, MAIL, OUTBOX, LOGGER, VAULT
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "inbox_assistant."
 DIM home$ = "~/Documents/AutomateWork"
 DIM saved$ = home$ + "/saved mail"
 DIM inbox$ = WORKCONF.FOLDER$(cfg, key$ + "inbox", saved$)
 DIM own$ = home$ + "/drafts"
 DIM drafts$ = WORKCONF.FOLDER$(cfg, key$ + "drafts", own$)
-DIM most = WORKCONF.VALUE(cfg, key$ + "max_mails", 20)
+DIM most AS DOUBLE = WORKCONF.VALUE(cfg, key$ + "max_mails", 20)
 DIM me$ = WORKCONF.VALUE(cfg, "user.name", "")
 DIM from$ = OUTBOX.FROM$(cfg)
 DIM work$ = WORKCONF.FOLDER$(cfg, "paths.work", home$)
 DIM log_dir$ = PATH.JOIN$(work$, "logs")
 MKDIR log_dir$
-DIM lg = LOGGER.NEW("inbox_assistant")
+DIM lg AS MAP = LOGGER.NEW("inbox_assistant")
 LOGGER.TO_FILE(lg, PATH.JOIN$(log_dir$, "inbox_assistant.log"))
 MKDIR drafts$
 
 IF WORKCONF.FLAG("send") THEN
-    DIM result = OUTBOX.SEND_ALL(cfg, OUTBOX.ASK$(cfg))
+    DIM result AS MAP = OUTBOX.SEND_ALL(cfg, OUTBOX.ASK$(cfg))
     PRINT "sent "; result{"sent"}; " mail(s)"
     END
 ENDIF
 
 IF WORKCONF.FLAG("approve") THEN
-    DIM ready = INBOXAI.APPROVED(drafts$)
+    DIM ready AS ARRAY = INBOXAI.APPROVED(drafts$)
     DIM done$ = PATH.JOIN$(drafts$, "done")
     MKDIR done$
-    DIM a = 0
+    DIM a AS INTEGER = 0
     FOR a = 0 TO LEN(ready) - 1
         DIM name$ = ready[a]
         DIM path$ = PATH.JOIN$(drafts$, name$)
-        DIM msg = INBOXAI.TO_MESSAGE(INBOXAI.READ_DRAFT(path$), from$)
+        DIM msg AS MAP = _
+            INBOXAI.TO_MESSAGE(INBOXAI.READ_DRAFT(path$), from$)
         DIM eml$ = REPLACE$(name$, ".txt", ".eml")
         PRINT "outbox  "; OUTBOX.PUT$(msg, cfg, eml$)
         FILE.MOVE(path$, done$, TRUE)
         LOGGER.INFO(lg, "approved " + name$)
     NEXT a
     PRINT LEN(ready); " approved draft(s) in the outbox"
-    DIM waits = INBOXAI.WAITING(drafts$)
-    DIM w = 0
+    DIM waits AS ARRAY = INBOXAI.WAITING(drafts$)
+    DIM w AS INTEGER = 0
     FOR w = 0 TO LEN(waits) - 1
         PRINT waits[w]
     NEXT w
     END
 ENDIF
 
-DIM pending = INBOXAI.PENDING(inbox$, INBOXAI.SEEN(drafts$))
+DIM pending AS ARRAY = INBOXAI.PENDING(inbox$, INBOXAI.SEEN(drafts$))
 IF LEN(pending) > most THEN pending = TAKE(most, pending)
 IF WORKCONF.FLAG("dry-run") THEN
-    DIM p = 0
+    DIM p AS INTEGER = 0
     FOR p = 0 TO LEN(pending) - 1
         PRINT "would ask about "; pending[p]
     NEXT p
@@ -72,14 +73,14 @@ IF own_server$ = "" ANDALSO GETENV$("OPENAI_API_KEY") = "" ANDALSO _
     GETENV$("ANTHROPIC_API_KEY") = "" THEN
     api_key$ = VAULT.FIND$("AutomateWork/ai-key", "", "API key: ")
 ENDIF
-DIM ai = INBOXAI.CLIENT(cfg, api_key$)
-DIM drafted = 0
-DIM k = 0
+DIM ai AS MAP = INBOXAI.CLIENT(cfg, api_key$)
+DIM drafted AS INTEGER = 0
+DIM k AS INTEGER = 0
 FOR k = 0 TO LEN(pending) - 1
     DIM file$ = pending[k]
     TRY
-        DIM parsed = MAIL.PARSEFILE(PATH.JOIN$(inbox$, file$))
-        DIM d = INBOXAI.DRAFT(ai, parsed, me$)
+        DIM parsed AS MAP = MAIL.PARSEFILE(PATH.JOIN$(inbox$, file$))
+        DIM d AS MAP = INBOXAI.DRAFT(ai, parsed, me$)
         PRINT file$; ": "; d{"summary"}
         IF d{"needs_reply"} THEN
             DIM text$ = INBOXAI.DRAFT_TEXT$(parsed, d, file$)

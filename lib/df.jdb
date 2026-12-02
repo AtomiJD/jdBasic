@@ -21,9 +21,9 @@ IMPORT CONSOLE
 CONST KEY_SEP$ = CHR$(31)
 
 ' A fresh array with the same elements.
-FUNC Copy(arr)
-    DIM out = []
-    DIM i = 0
+FUNC Copy(arr AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(arr) - 1
         PUSH(out, arr[i])
     NEXT i
@@ -33,14 +33,14 @@ ENDFUNC
 ' ── construction ───────────────────────────────────────────────
 
 ' A frame from a 2D array of rows and the column names.
-EXPORT FUNC FROM(matrix, names)
-    DIM cols = []
-    DIM c = 0
+EXPORT FUNC FROM(matrix AS ARRAY, names AS ARRAY) AS MAP
+    DIM cols AS ARRAY = []
+    DIM c AS INTEGER = 0
     FOR c = 0 TO LEN(names) - 1
-        DIM col = []
-        DIM r = 0
+        DIM col AS ARRAY = []
+        DIM r AS INTEGER = 0
         FOR r = 0 TO LEN(matrix) - 1
-            DIM row = matrix[r]
+            DIM row AS ARRAY = matrix[r]
             IF c < LEN(row) THEN
                 PUSH(col, row[c])
             ELSE
@@ -53,22 +53,22 @@ EXPORT FUNC FROM(matrix, names)
 ENDFUNC
 
 ' A frame from an array of maps; the columns are the union of the keys.
-EXPORT FUNC FROMROWS(rows)
-    DIM names = []
-    DIM r = 0
+EXPORT FUNC FROMROWS(rows AS ARRAY) AS MAP
+    DIM names AS ARRAY = []
+    DIM r AS INTEGER = 0
     FOR r = 0 TO LEN(rows) - 1
-        DIM keys = MAP.KEYS(rows[r])
-        DIM k = 0
+        DIM keys AS ARRAY = MAP.KEYS(rows[r])
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(keys) - 1
             IF NOT (keys[k] IN names) THEN names = APPEND(names, keys[k])
         NEXT k
     NEXT r
-    DIM cols = []
-    DIM c = 0
+    DIM cols AS ARRAY = []
+    DIM c AS INTEGER = 0
     FOR c = 0 TO LEN(names) - 1
-        DIM col = []
+        DIM col AS ARRAY = []
         FOR r = 0 TO LEN(rows) - 1
-            DIM row = rows[r]
+            DIM row AS MAP = rows[r]
             IF MAP.EXISTS(row, names[c]) THEN
                 PUSH(col, row{names[c]})
             ELSE
@@ -81,10 +81,10 @@ EXPORT FUNC FROMROWS(rows)
 ENDFUNC
 
 ' A frame from columns given as a map of name to array.
-EXPORT FUNC FROMCOLS(columns)
-    DIM names = MAP.KEYS(columns)
-    DIM cols = []
-    DIM c = 0
+EXPORT FUNC FROMCOLS(columns AS MAP) AS MAP
+    DIM names AS ARRAY = MAP.KEYS(columns)
+    DIM cols AS ARRAY = []
+    DIM c AS INTEGER = 0
     FOR c = 0 TO LEN(names) - 1
         PUSH(cols, Copy(columns{names[c]}))
     NEXT c
@@ -93,9 +93,9 @@ ENDFUNC
 
 ' A CSV file with a header line; the optional types list is handed to
 ' CSVREADER ("STRING", "INTEGER", "DOUBLE", "DATE", "BOOLEAN", "AUTO").
-EXPORT FUNC READCSV(path$, delim$ = ",", types = 0)
-    DIM names = CSVHEADER(path$, delim$)
-    DIM matrix = []
+EXPORT FUNC READCSV(path$, delim$ = ",", types AS VARIANT = 0) AS MAP
+    DIM names AS ARRAY = CSVHEADER(path$, delim$)
+    DIM matrix AS ARRAY = []
     IF TYPEOF(types) = "ARRAY" THEN
         matrix = CSVREADER(path$, delim$, TRUE, types)
     ELSE
@@ -104,7 +104,7 @@ EXPORT FUNC READCSV(path$, delim$ = ",", types = 0)
     RETURN FROM(matrix, names)
 ENDFUNC
 
-FUNC Frame(names, cols)
+FUNC Frame(names AS ARRAY, cols AS ARRAY) AS MAP
     DIM f AS MAP
     f{"names"} = names
     f{"cols"} = cols
@@ -113,31 +113,31 @@ ENDFUNC
 
 ' ── shape and access ───────────────────────────────────────────
 
-EXPORT FUNC NAMES(df)
+EXPORT FUNC NAMES(df AS MAP) AS ARRAY
     RETURN Copy(df{"names"})
 ENDFUNC
 
-EXPORT FUNC NROWS(df)
-    DIM cols = df{"cols"}
+EXPORT FUNC NROWS(df AS MAP) AS INTEGER
+    DIM cols AS ARRAY = df{"cols"}
     IF LEN(cols) = 0 THEN RETURN 0
     RETURN LEN(cols[0])
 ENDFUNC
 
-EXPORT FUNC NCOLS(df)
+EXPORT FUNC NCOLS(df AS MAP) AS INTEGER
     RETURN LEN(df{"names"})
 ENDFUNC
 
-EXPORT FUNC SHAPE(df)
+EXPORT FUNC SHAPE(df AS MAP) AS ARRAY
     RETURN [NROWS(df), NCOLS(df)]
 ENDFUNC
 
-EXPORT FUNC HAS(df, name$)
+EXPORT FUNC HAS(df AS MAP, name$) AS BOOLEAN
     RETURN name$ IN df{"names"}
 ENDFUNC
 
-FUNC IndexOfName(df, name$)
-    DIM names = df{"names"}
-    DIM i = 0
+FUNC IndexOfName(df AS MAP, name$) AS DOUBLE
+    DIM names AS ARRAY = df{"names"}
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(names) - 1
         IF names[i] = name$ THEN RETURN i
     NEXT i
@@ -145,30 +145,30 @@ FUNC IndexOfName(df, name$)
 ENDFUNC
 
 ' The column array itself.
-EXPORT FUNC COL(df, name$)
-    DIM cols = df{"cols"}
+EXPORT FUNC COL(df AS MAP, name$) AS ARRAY
+    DIM cols AS ARRAY = df{"cols"}
     RETURN cols[IndexOfName(df, name$)]
 ENDFUNC
 
 ' One row as a map.
-EXPORT FUNC ROW(df, i)
+EXPORT FUNC ROW(df AS MAP, i AS DOUBLE) AS MAP
     IF i < 0 ORELSE i >= NROWS(df) THEN THROW "DF: row " + STR$(i) + " is out of range"
-    DIM names = df{"names"}
-    DIM cols = df{"cols"}
+    DIM names AS ARRAY = df{"names"}
+    DIM cols AS ARRAY = df{"cols"}
     DIM m AS MAP
-    DIM c = 0
+    DIM c AS INTEGER = 0
     FOR c = 0 TO LEN(names) - 1
-        DIM col = cols[c]
+        DIM col AS ARRAY = cols[c]
         m{names[c]} = col[i]
     NEXT c
     RETURN m
 ENDFUNC
 
 ' Every row as a map.
-EXPORT FUNC ROWS(df)
-    DIM out = []
-    DIM n = NROWS(df)
-    DIM i = 0
+EXPORT FUNC ROWS(df AS MAP) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM n AS DOUBLE = NROWS(df)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO n - 1
         PUSH(out, ROW(df, i))
     NEXT i
@@ -176,16 +176,16 @@ EXPORT FUNC ROWS(df)
 ENDFUNC
 
 ' The rows as a 2D array.
-EXPORT FUNC MATRIX(df)
-    DIM out = []
-    DIM cols = df{"cols"}
-    DIM n = NROWS(df)
-    DIM i = 0
+EXPORT FUNC MATRIX(df AS MAP) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM cols AS ARRAY = df{"cols"}
+    DIM n AS DOUBLE = NROWS(df)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO n - 1
-        DIM row = []
-        DIM c = 0
+        DIM row AS ARRAY = []
+        DIM c AS INTEGER = 0
         FOR c = 0 TO LEN(cols) - 1
-            DIM col = cols[c]
+            DIM col AS ARRAY = cols[c]
             PUSH(row, col[i])
         NEXT c
         PUSH(out, row)
@@ -194,42 +194,42 @@ EXPORT FUNC MATRIX(df)
 ENDFUNC
 
 ' Rows from the index, as many as asked; a count of 0 takes to the end.
-EXPORT FUNC SLICE(df, start, n_rows = 0)
+EXPORT FUNC SLICE(df AS MAP, start AS DOUBLE, n_rows AS DOUBLE = 0) AS MAP
     RETURN RowsFrom(df, start, n_rows)
 ENDFUNC
 
-FUNC RowsFrom(df, start, n_rows)
-    DIM n = NROWS(df)
+FUNC RowsFrom(df AS MAP, start AS DOUBLE, n_rows AS DOUBLE) AS MAP
+    DIM n AS DOUBLE = NROWS(df)
     IF start < 0 THEN start = 0
-    DIM last = n
+    DIM last AS DOUBLE = n
     IF n_rows > 0 ANDALSO start + n_rows < n THEN last = start + n_rows
-    DIM idx = []
-    DIM i = 0
+    DIM idx AS ARRAY = []
+    DIM i AS DOUBLE = 0
     FOR i = start TO last - 1
         PUSH(idx, i)
     NEXT i
     RETURN Gather(df, idx)
 ENDFUNC
 
-EXPORT FUNC HEAD(df, n_rows = 5)
+EXPORT FUNC HEAD(df AS MAP, n_rows AS DOUBLE = 5) AS MAP
     RETURN RowsFrom(df, 0, n_rows)
 ENDFUNC
 
-EXPORT FUNC TAIL(df, n_rows = 5)
-    DIM n = NROWS(df)
+EXPORT FUNC TAIL(df AS MAP, n_rows AS DOUBLE = 5) AS MAP
+    DIM n AS DOUBLE = NROWS(df)
     IF n_rows > n THEN n_rows = n
     RETURN RowsFrom(df, n - n_rows, n_rows)
 ENDFUNC
 
 ' The frame with the rows named by an index array, in that order.
-FUNC Gather(df, idx)
-    DIM cols = df{"cols"}
-    DIM out = []
-    DIM c = 0
+FUNC Gather(df AS MAP, idx AS ARRAY) AS MAP
+    DIM cols AS ARRAY = df{"cols"}
+    DIM out AS ARRAY = []
+    DIM c AS INTEGER = 0
     FOR c = 0 TO LEN(cols) - 1
-        DIM col = cols[c]
-        DIM picked = []
-        DIM i = 0
+        DIM col AS ARRAY = cols[c]
+        DIM picked AS ARRAY = []
+        DIM i AS INTEGER = 0
         FOR i = 0 TO LEN(idx) - 1
             PUSH(picked, col[idx[i]])
         NEXT i
@@ -242,20 +242,20 @@ ENDFUNC
 
 ' The frame with a column added or replaced: source is an array of the
 ' frame's length, or a function of the row map.
-EXPORT FUNC WITH(df, name$, source)
-    DIM n = NROWS(df)
-    DIM col = []
+EXPORT FUNC WITH(df AS MAP, name$, source) AS MAP
+    DIM n AS DOUBLE = NROWS(df)
+    DIM col AS ARRAY = []
     IF TYPEOF(source) = "ARRAY" THEN
         IF LEN(source) <> n THEN THROW "DF.WITH: " + STR$(LEN(source)) + " values for " + STR$(n) + " rows"
         col = Copy(source)
     ELSE
-        DIM i = 0
+        DIM i AS INTEGER = 0
         FOR i = 0 TO n - 1
             PUSH(col, source(ROW(df, i)))
         NEXT i
     ENDIF
-    DIM names = Copy(df{"names"})
-    DIM cols = Copy(df{"cols"})
+    DIM names AS ARRAY = Copy(df{"names"})
+    DIM cols AS ARRAY = Copy(df{"cols"})
     IF name$ IN names THEN
         cols[IndexOfName(df, name$)] = col
     ELSE
@@ -266,20 +266,20 @@ EXPORT FUNC WITH(df, name$, source)
 ENDFUNC
 
 ' The frame with only the named columns, in that order.
-EXPORT FUNC SELECT(df, names)
+EXPORT FUNC SELECT(df AS MAP, names AS VARIANT) AS MAP
     RETURN Keep(df, names)
 ENDFUNC
 
-FUNC Keep(df, names)
-    DIM want = []
+FUNC Keep(df AS MAP, names AS VARIANT) AS MAP
+    DIM want AS ARRAY = []
     IF TYPEOF(names) = "STRING" THEN
         PUSH(want, names)
     ELSE
         want = Copy(names)
     ENDIF
-    DIM cols = df{"cols"}
-    DIM out = []
-    DIM i = 0
+    DIM cols AS ARRAY = df{"cols"}
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(want) - 1
         PUSH(out, cols[IndexOfName(df, want[i])])
     NEXT i
@@ -287,20 +287,20 @@ FUNC Keep(df, names)
 ENDFUNC
 
 ' The frame without the named columns.
-EXPORT FUNC DROP(df, names)
-    DIM gone = names
+EXPORT FUNC DROP(df AS MAP, names AS VARIANT) AS MAP
+    DIM gone AS VARIANT = names
     IF TYPEOF(names) = "STRING" THEN gone = [names]
-    DIM keep = []
-    DIM all_names = df{"names"}
-    DIM i = 0
+    DIM keep AS ARRAY = []
+    DIM all_names AS ARRAY = df{"names"}
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(all_names) - 1
         IF NOT (all_names[i] IN gone) THEN keep = APPEND(keep, all_names[i])
     NEXT i
     RETURN Keep(df, keep)
 ENDFUNC
 
-EXPORT FUNC RENAME(df, old$, new$)
-    DIM names = Copy(df{"names"})
+EXPORT FUNC RENAME(df AS MAP, old$, new$) AS MAP
+    DIM names AS ARRAY = Copy(df{"names"})
     names[IndexOfName(df, old$)] = new$
     RETURN Frame(names, Copy(df{"cols"}))
 ENDFUNC
@@ -308,9 +308,9 @@ ENDFUNC
 ' ── rows ───────────────────────────────────────────────────────
 
 ' The rows for which the mask (an array of truth values) is true.
-EXPORT FUNC WHERE(df, mask)
-    DIM idx = []
-    DIM i = 0
+EXPORT FUNC WHERE(df AS MAP, mask AS ARRAY) AS MAP
+    DIM idx AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(mask) - 1
         IF mask[i] THEN PUSH(idx, i)
     NEXT i
@@ -318,10 +318,10 @@ EXPORT FUNC WHERE(df, mask)
 ENDFUNC
 
 ' The rows for which the predicate on the row map is true.
-EXPORT FUNC FILTER(df, pred)
-    DIM idx = []
-    DIM n = NROWS(df)
-    DIM i = 0
+EXPORT FUNC FILTER(df AS MAP, pred) AS MAP
+    DIM idx AS ARRAY = []
+    DIM n AS DOUBLE = NROWS(df)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO n - 1
         IF pred(ROW(df, i)) THEN PUSH(idx, i)
     NEXT i
@@ -329,33 +329,33 @@ EXPORT FUNC FILTER(df, pred)
 ENDFUNC
 
 ' The rows ordered by a column, ascending unless desc is set.
-EXPORT FUNC SORT(df, name$, desc = FALSE)
-    DIM order = GRADE(COL(df, name$))
+EXPORT FUNC SORT(df AS MAP, name$, desc AS BOOLEAN = FALSE) AS MAP
+    DIM order AS ARRAY = GRADE(COL(df, name$))
     IF desc THEN order = REVERSE(order)
     RETURN Gather(df, order)
 ENDFUNC
 
 ' The distinct values of a column in first-seen order.
-EXPORT FUNC DISTINCT(df, name$)
+EXPORT FUNC DISTINCT(df AS MAP, name$) AS ARRAY
     RETURN UNIQUE(COL(df, name$))
 ENDFUNC
 
 ' ── grouping ───────────────────────────────────────────────────
 
 ' One key string per row from one or several key columns.
-FUNC KeyStrings(df, keys)
-    DIM cols = []
-    DIM k = 0
+FUNC KeyStrings(df AS MAP, keys AS ARRAY) AS ARRAY
+    DIM cols AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(keys) - 1
         PUSH(cols, COL(df, keys[k]))
     NEXT k
-    DIM n = NROWS(df)
-    DIM out = []
-    DIM i = 0
+    DIM n AS DOUBLE = NROWS(df)
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO n - 1
         DIM key$ = ""
         FOR k = 0 TO LEN(cols) - 1
-            DIM col = cols[k]
+            DIM col AS ARRAY = cols[k]
             IF k > 0 THEN key$ = key$ + KEY_SEP$
             key$ = key$ + Cell$(col[i])
         NEXT k
@@ -364,7 +364,7 @@ FUNC KeyStrings(df, keys)
     RETURN out
 ENDFUNC
 
-FUNC Cell$(v)
+FUNC Cell$(v AS VARIANT)
     DIM t$ = TYPEOF(v)
     IF t$ = "NONE" THEN RETURN ""
     IF t$ = "STRING" THEN RETURN v
@@ -377,15 +377,15 @@ ENDFUNC
 
 ' The groups of a key list in first-seen order: "keys" holds one key
 ' string per group, "rows" the row indices of each group.
-FUNC Groups(key_strings)
+FUNC Groups(key_strings AS ARRAY) AS MAP
     DIM slot AS MAP
-    DIM keys = []
-    DIM rows = []
-    DIM i = 0
+    DIM keys AS ARRAY = []
+    DIM rows AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(key_strings) - 1
         DIM key$ = key_strings[i]
         IF MAP.EXISTS(slot, key$) THEN
-            DIM members = rows[slot{key$}]
+            DIM members AS ARRAY = rows[slot{key$}]
             PUSH(members, i)
         ELSE
             slot{key$} = LEN(keys)
@@ -400,9 +400,9 @@ FUNC Groups(key_strings)
 ENDFUNC
 
 ' The elements of a column at the given indices.
-FUNC Pick(col, idx)
-    DIM out = []
-    DIM i = 0
+FUNC Pick(col AS ARRAY, idx AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(idx) - 1
         PUSH(out, col[idx[i]])
     NEXT i
@@ -411,13 +411,13 @@ ENDFUNC
 
 ' One value per group: the named reduction of the column over the
 ' group's rows.
-FUNC Aggregate(groups, col, how$)
+FUNC Aggregate(groups AS MAP, col AS ARRAY, how$) AS ARRAY
     DIM h$ = LCASE$(how$)
-    DIM rows = groups{"rows"}
-    DIM out = []
-    DIM g = 0
+    DIM rows AS ARRAY = groups{"rows"}
+    DIM out AS ARRAY = []
+    DIM g AS INTEGER = 0
     FOR g = 0 TO LEN(rows) - 1
-        DIM members = rows[g]
+        DIM members AS ARRAY = rows[g]
         IF h$ = "count" THEN
             PUSH(out, LEN(members))
         ELSEIF h$ = "first" THEN
@@ -425,7 +425,7 @@ FUNC Aggregate(groups, col, how$)
         ELSEIF h$ = "last" THEN
             PUSH(out, col[members[LEN(members) - 1]])
         ELSE
-            DIM vals = Pick(col, members)
+            DIM vals AS ARRAY = Pick(col, members)
             IF h$ = "sum" THEN
                 PUSH(out, SUM(vals))
             ELSEIF h$ = "mean" ORELSE h$ = "avg" THEN
@@ -453,27 +453,27 @@ ENDFUNC
 ' One row per distinct key, the keys first: keys is a column name or a
 ' list of names; aggs maps an output name to [how, column], where how is
 ' sum, mean, min, max, median, stdev, first, last or count (no column).
-EXPORT FUNC GROUPBY(df, keys, aggs)
-    DIM key_names = []
+EXPORT FUNC GROUPBY(df AS MAP, keys, aggs AS MAP) AS MAP
+    DIM key_names AS ARRAY = []
     IF TYPEOF(keys) = "STRING" THEN
         PUSH(key_names, keys)
     ELSE
         key_names = Copy(keys)
     ENDIF
-    DIM groups = Groups(KeyStrings(df, key_names))
-    DIM names = []
-    DIM cols = []
-    DIM k = 0
+    DIM groups AS MAP = Groups(KeyStrings(df, key_names))
+    DIM names AS ARRAY = []
+    DIM cols AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(key_names) - 1
         names = APPEND(names, key_names[k])
         PUSH(cols, Aggregate(groups, COL(df, key_names[k]), "first"))
     NEXT k
-    DIM outs = MAP.KEYS(aggs)
-    DIM a = 0
+    DIM outs AS ARRAY = MAP.KEYS(aggs)
+    DIM a AS INTEGER = 0
     FOR a = 0 TO LEN(outs) - 1
-        DIM spec = aggs{outs[a]}
+        DIM spec AS ARRAY = aggs{outs[a]}
         DIM how$ = spec[0]
-        DIM source = groups{"keys"}
+        DIM source AS ARRAY = groups{"keys"}
         IF LEN(spec) > 1 THEN source = COL(df, spec[1])
         names = APPEND(names, outs[a])
         PUSH(cols, Aggregate(groups, source, how$))
@@ -486,7 +486,7 @@ ENDFUNC
 ' Rows of a joined with the matching rows of b: keys is a column name in
 ' both, or [a_name, b_name]; how is "inner" (default) or "left". A name
 ' b shares with a gets the suffix "_b".
-EXPORT FUNC JOIN(a, b, keys, how$ = "inner")
+EXPORT FUNC JOIN(a AS MAP, b AS MAP, keys AS VARIANT, how$ = "inner") AS MAP
     DIM a_key$ = ""
     DIM b_key$ = ""
     IF TYPEOF(keys) = "STRING" THEN
@@ -496,22 +496,22 @@ EXPORT FUNC JOIN(a, b, keys, how$ = "inner")
         a_key$ = keys[0]
         b_key$ = keys[1]
     ENDIF
-    DIM b_keys = KeyStrings(b, [b_key$])
+    DIM b_keys AS ARRAY = KeyStrings(b, [b_key$])
     DIM lookup AS MAP
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(b_keys) - 1
-        DIM hits = []
+        DIM hits AS ARRAY = []
         IF MAP.EXISTS(lookup, b_keys[i]) THEN hits = lookup{b_keys[i]}
         PUSH(hits, i)
         lookup{b_keys[i]} = hits
     NEXT i
-    DIM a_keys = KeyStrings(a, [a_key$])
-    DIM a_idx = []
-    DIM b_idx = []
+    DIM a_keys AS ARRAY = KeyStrings(a, [a_key$])
+    DIM a_idx AS ARRAY = []
+    DIM b_idx AS ARRAY = []
     FOR i = 0 TO LEN(a_keys) - 1
         IF MAP.EXISTS(lookup, a_keys[i]) THEN
-            DIM matches = lookup{a_keys[i]}
-            DIM m = 0
+            DIM matches AS ARRAY = lookup{a_keys[i]}
+            DIM m AS INTEGER = 0
             FOR m = 0 TO LEN(matches) - 1
                 PUSH(a_idx, i)
                 PUSH(b_idx, matches[m])
@@ -521,18 +521,18 @@ EXPORT FUNC JOIN(a, b, keys, how$ = "inner")
             PUSH(b_idx, -1)
         ENDIF
     NEXT i
-    DIM left_rows = Gather(a, a_idx)
-    DIM names = left_rows{"names"}
-    DIM cols = left_rows{"cols"}
-    DIM b_names = b{"names"}
-    DIM b_cols = b{"cols"}
-    DIM c = 0
+    DIM left_rows AS MAP = Gather(a, a_idx)
+    DIM names AS ARRAY = left_rows{"names"}
+    DIM cols AS ARRAY = left_rows{"cols"}
+    DIM b_names AS ARRAY = b{"names"}
+    DIM b_cols AS ARRAY = b{"cols"}
+    DIM c AS INTEGER = 0
     FOR c = 0 TO LEN(b_names) - 1
         IF b_names[c] = b_key$ THEN CONTINUEFOR
         DIM name$ = b_names[c]
         IF name$ IN names THEN name$ = name$ + "_b"
-        DIM src = b_cols[c]
-        DIM col = []
+        DIM src AS ARRAY = b_cols[c]
+        DIM col AS ARRAY = []
         FOR i = 0 TO LEN(b_idx) - 1
             IF b_idx[i] < 0 THEN
                 PUSH(col, NONE)
@@ -549,24 +549,24 @@ ENDFUNC
 ' A wide table: one row per value of rows$, one column per value of
 ' cols$, each cell the aggregate of value$ (sum by default, or count,
 ' mean, min, max); an empty cell is NONE.
-EXPORT FUNC PIVOT(df, rows$, cols$, value$, how$ = "sum")
-    DIM grouped = GROUPBY(df, [rows$, cols$], {"v": [how$, value$]})
-    DIM row_keys = UNIQUE(COL(df, rows$))
-    DIM col_keys = UNIQUE(COL(df, cols$))
+EXPORT FUNC PIVOT(df AS MAP, rows$, cols$, value$, how$ = "sum") AS MAP
+    DIM grouped AS MAP = GROUPBY(df, [rows$, cols$], {"v": [how$, value$]})
+    DIM row_keys AS ARRAY = UNIQUE(COL(df, rows$))
+    DIM col_keys AS ARRAY = UNIQUE(COL(df, cols$))
     DIM lookup AS MAP
-    DIM g_rows = COL(grouped, rows$)
-    DIM g_cols = COL(grouped, cols$)
-    DIM g_vals = COL(grouped, "v")
-    DIM i = 0
+    DIM g_rows AS ARRAY = COL(grouped, rows$)
+    DIM g_cols AS ARRAY = COL(grouped, cols$)
+    DIM g_vals AS ARRAY = COL(grouped, "v")
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(g_vals) - 1
         lookup{Cell$(g_rows[i]) + KEY_SEP$ + Cell$(g_cols[i])} = g_vals[i]
     NEXT i
-    DIM names = [rows$]
-    DIM cols = [Copy(row_keys)]
-    DIM c = 0
+    DIM names AS ARRAY = [rows$]
+    DIM cols AS ARRAY = [Copy(row_keys)]
+    DIM c AS INTEGER = 0
     FOR c = 0 TO LEN(col_keys) - 1
-        DIM col = []
-        DIM r = 0
+        DIM col AS ARRAY = []
+        DIM r AS INTEGER = 0
         FOR r = 0 TO LEN(row_keys) - 1
             DIM k$ = Cell$(row_keys[r]) + KEY_SEP$ + Cell$(col_keys[c])
             IF MAP.EXISTS(lookup, k$) THEN
@@ -583,8 +583,8 @@ ENDFUNC
 
 ' ── statistics ─────────────────────────────────────────────────
 
-FUNC IsNumberColumn(col)
-    DIM i = 0
+FUNC IsNumberColumn(col AS ARRAY) AS BOOLEAN
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(col) - 1
         DIM t$ = TYPEOF(col[i])
         IF t$ = "STRING" ORELSE t$ = "BOOLEAN" ORELSE t$ = "ARRAY" ORELSE t$ = "OBJECT" THEN RETURN FALSE
@@ -593,18 +593,18 @@ FUNC IsNumberColumn(col)
 ENDFUNC
 
 ' One row per numeric column: count, mean, min, max, stdev.
-EXPORT FUNC DESCRIBE(df)
-    DIM names = df{"names"}
-    DIM cols = df{"cols"}
-    DIM column = []
-    DIM counts = []
-    DIM means = []
-    DIM low = []
-    DIM high = []
-    DIM spread = []
-    DIM c = 0
+EXPORT FUNC DESCRIBE(df AS MAP) AS MAP
+    DIM names AS ARRAY = df{"names"}
+    DIM cols AS ARRAY = df{"cols"}
+    DIM column AS ARRAY = []
+    DIM counts AS ARRAY = []
+    DIM means AS ARRAY = []
+    DIM low AS ARRAY = []
+    DIM high AS ARRAY = []
+    DIM spread AS ARRAY = []
+    DIM c AS INTEGER = 0
     FOR c = 0 TO LEN(names) - 1
-        DIM col = cols[c]
+        DIM col AS ARRAY = cols[c]
         IF NOT IsNumberColumn(col) THEN CONTINUEFOR
         PUSH(column, names[c])
         PUSH(counts, LEN(col))
@@ -622,18 +622,18 @@ ENDFUNC
 
 ' ── output ─────────────────────────────────────────────────────
 
-EXPORT SUB WRITECSV(df, path$, delim$ = ",", digits = 0)
+EXPORT SUB WRITECSV(df AS MAP, path$, delim$ = ",", digits AS DOUBLE = 0)
     CSVWRITER path$, MATRIX(df), delim$, df{"names"}, digits
 ENDSUB
 
 ' The first rows as a CONSOLE table; n_rows 0 prints every row.
-EXPORT FUNC TEXT$(df, n_rows = 10, opts = 0)
-    DIM shown = df
+EXPORT FUNC TEXT$(df AS MAP, n_rows AS DOUBLE = 10, opts AS VARIANT = 0)
+    DIM shown AS MAP = df
     IF n_rows > 0 ANDALSO NROWS(df) > n_rows THEN shown = HEAD(df, n_rows)
     DIM table_opts AS MAP
     IF TYPEOF(opts) = "OBJECT" THEN
-        DIM given = MAP.KEYS(opts)
-        DIM i = 0
+        DIM given AS ARRAY = MAP.KEYS(opts)
+        DIM i AS INTEGER = 0
         FOR i = 0 TO LEN(given) - 1
             table_opts{given[i]} = opts{given[i]}
         NEXT i
@@ -644,6 +644,6 @@ EXPORT FUNC TEXT$(df, n_rows = 10, opts = 0)
     RETURN text$
 ENDFUNC
 
-EXPORT SUB SHOW(df, n_rows = 10, opts = 0)
+EXPORT SUB SHOW(df AS VARIANT, n_rows AS DOUBLE = 10, opts AS VARIANT = 0)
     PRINT TEXT$(df, n_rows, opts)
 ENDSUB

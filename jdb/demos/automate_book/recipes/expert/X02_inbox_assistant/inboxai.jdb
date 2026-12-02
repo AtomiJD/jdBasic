@@ -16,12 +16,12 @@ DIM gLF$ = CHR$(10)
 
 ' The language model client from the [inbox_assistant] settings. An
 ' empty key$ leaves the key to OPENAI_API_KEY or ANTHROPIC_API_KEY.
-EXPORT FUNC CLIENT(cfg, key$)
+EXPORT FUNC CLIENT(cfg AS MAP, key$) AS MAP
     DIM k$ = "inbox_assistant."
     DIM provider$ = WORKCONF.VALUE(cfg, k$ + "provider", "openai")
     DIM model$ = WORKCONF.VALUE(cfg, k$ + "model", "gpt-4o-mini")
     DIM base$ = WORKCONF.VALUE(cfg, k$ + "base_url", "")
-    DIM ai = LLMAPI.NEW(provider$, model$, key$, base$)
+    DIM ai AS MAP = LLMAPI.NEW(provider$, model$, key$, base$)
     LLMAPI.SET(ai, "temperature", 0.2)
     RETURN ai
 ENDFUNC
@@ -40,7 +40,7 @@ EXPORT FUNC RULES$(me$)
 ENDFUNC
 
 ' The mail as the text the model reads, cut to max_chars.
-EXPORT FUNC PROMPT$(parsed, max_chars)
+EXPORT FUNC PROMPT$(parsed AS MAP, max_chars AS DOUBLE)
     DIM p$ = "From: " + parsed{"from"} + gLF$
     p$ = p$ + "Subject: " + parsed{"subject"} + gLF$
     p$ = p$ + "Date: " + parsed{"date"} + gLF$ + gLF$
@@ -49,7 +49,7 @@ ENDFUNC
 
 ' A summary and a reply for one parsed mail, as a map with summary,
 ' needs_reply and reply. A busy or unreachable server is asked again.
-EXPORT FUNC DRAFT(ai, parsed, me$)
+EXPORT FUNC DRAFT(ai AS MAP, parsed AS MAP, me$) AS MAP
     LLMAPI.SYSTEM(ai, RULES$(me$))
     DIM shape AS MAP
     shape{"summary"} = "string!"
@@ -58,8 +58,8 @@ EXPORT FUNC DRAFT(ai, parsed, me$)
     DIM prompt$ = PROMPT$(parsed, 6000)
     DIM answer AS MAP
     DIM why$ = ""
-    DIM got = FALSE
-    DIM tries = 0
+    DIM got AS BOOLEAN = FALSE
+    DIM tries AS INTEGER = 0
     FOR tries = 1 TO 3
         TRY
             answer = LLMAPI.JSON(ai, prompt$, shape)
@@ -76,10 +76,10 @@ EXPORT FUNC DRAFT(ai, parsed, me$)
 ENDFUNC
 
 ' The saved mails of inbox$ not yet in the seen list, sorted by name.
-EXPORT FUNC PENDING(inbox$, seen)
-    DIM names = SORT(FILE.LIST(PATH.JOIN$(inbox$, "*.eml")))
-    DIM out = []
-    DIM k = 0
+EXPORT FUNC PENDING(inbox$, seen AS ARRAY) AS ARRAY
+    DIM names AS ARRAY = SORT(FILE.LIST(PATH.JOIN$(inbox$, "*.eml")))
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM name$ = names[k]
         IF NOT Listed(name$, seen) THEN PUSH(out, name$)
@@ -87,8 +87,8 @@ EXPORT FUNC PENDING(inbox$, seen)
     RETURN out
 ENDFUNC
 
-FUNC Listed(name$, names)
-    DIM j = 0
+FUNC Listed(name$, names AS ARRAY) AS BOOLEAN
+    DIM j AS INTEGER = 0
     FOR j = 0 TO LEN(names) - 1
         DIM each$ = names[j]
         IF each$ = name$ THEN RETURN TRUE
@@ -97,11 +97,12 @@ FUNC Listed(name$, names)
 ENDFUNC
 
 ' The names in the seen file of the drafts folder, one per line.
-EXPORT FUNC SEEN(drafts$)
+EXPORT FUNC SEEN(drafts$) AS ARRAY
     DIM path$ = PATH.JOIN$(drafts$, "seen.txt")
     IF NOT FILE.EXISTS(path$) THEN RETURN []
-    DIM rows = SPLIT(REPLACE$(TXTREADER$(path$), CHR$(13), ""), gLF$)
-    DIM names = SELECT(LAMBDA s$ -> TRIM$(s$), rows)
+    DIM rows AS ARRAY = _
+        SPLIT(REPLACE$(TXTREADER$(path$), CHR$(13), ""), gLF$)
+    DIM names AS ARRAY = SELECT(LAMBDA s$ -> TRIM$(s$), rows)
     RETURN FILTER(LAMBDA s$ -> s$ <> "", names)
 ENDFUNC
 
@@ -114,7 +115,7 @@ EXPORT SUB MARK_SEEN(drafts$, name$)
 ENDSUB
 
 ' The text of a draft file: header lines, a line ---, the reply.
-EXPORT FUNC DRAFT_TEXT$(parsed, d, source$)
+EXPORT FUNC DRAFT_TEXT$(parsed AS MAP, d AS MAP, source$)
     DIM subject$ = parsed{"subject"}
     IF NOT STARTSWITH(LCASE$(subject$), "re:") THEN
         subject$ = "Re: " + subject$
@@ -130,18 +131,18 @@ ENDFUNC
 
 ' A draft file read back as a map: approve, to, subject, in_reply_to,
 ' summary, source and body.
-EXPORT FUNC READ_DRAFT(path$)
+EXPORT FUNC READ_DRAFT(path$) AS MAP
     DIM enc$ = TXTENCODING$(path$)
     DIM text$ = REPLACE$(TXTREADER$(path$, enc$), CHR$(13), "")
-    DIM cut = INSTR(text$, gLF$ + "---" + gLF$)
+    DIM cut AS INTEGER = INSTR(text$, gLF$ + "---" + gLF$)
     IF cut < 0 THEN THROW "No line --- in " + path$
     DIM d AS MAP
     d{"body"} = TRIM$(MID$(text$, cut + 5))
-    DIM rows = SPLIT(LEFT$(text$, cut), gLF$)
-    DIM k = 0
+    DIM rows AS ARRAY = SPLIT(LEFT$(text$, cut), gLF$)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rows) - 1
         DIM row$ = rows[k]
-        DIM colon = INSTR(row$, ":")
+        DIM colon AS INTEGER = INSTR(row$, ":")
         IF colon > 0 THEN
             DIM key$ = LCASE$(TRIM$(LEFT$(row$, colon)))
             key$ = REPLACE$(key$, "-", "_")
@@ -156,16 +157,17 @@ ENDFUNC
 
 ' The drafts the person approved and filled in, as file names. A
 ' draft that still holds [CHECK] waits for the person.
-EXPORT FUNC APPROVED(drafts$)
-    DIM names = SORT(FILE.LIST(PATH.JOIN$(drafts$, "*.txt")))
-    DIM out = []
-    DIM k = 0
+EXPORT FUNC APPROVED(drafts$) AS ARRAY
+    DIM names AS ARRAY = SORT(FILE.LIST(PATH.JOIN$(drafts$, "*.txt")))
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM name$ = names[k]
         IF name$ <> "seen.txt" THEN
-            DIM d = READ_DRAFT(PATH.JOIN$(drafts$, name$))
-            DIM open_spot = INSTR(d{"body"}, "[CHECK]") >= 0
-            DIM ready = d{"approve"} ANDALSO NOT open_spot
+            DIM d AS MAP = READ_DRAFT(PATH.JOIN$(drafts$, name$))
+            DIM open_spot AS BOOLEAN = _
+                INSTR(d{"body"}, "[CHECK]") >= 0
+            DIM ready AS BOOLEAN = d{"approve"} ANDALSO NOT open_spot
             IF ready THEN PUSH(out, name$)
         ENDIF
     NEXT k
@@ -174,15 +176,16 @@ ENDFUNC
 
 ' The drafts set to yes that still wait, each with the reason, such as
 ' "mueller.txt waits: it still holds [CHECK]".
-EXPORT FUNC WAITING(drafts$)
-    DIM names = SORT(FILE.LIST(PATH.JOIN$(drafts$, "*.txt")))
-    DIM out = []
-    DIM k = 0
+EXPORT FUNC WAITING(drafts$) AS ARRAY
+    DIM names AS ARRAY = SORT(FILE.LIST(PATH.JOIN$(drafts$, "*.txt")))
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM name$ = names[k]
         IF name$ <> "seen.txt" THEN
-            DIM d = READ_DRAFT(PATH.JOIN$(drafts$, name$))
-            DIM open_spot = INSTR(d{"body"}, "[CHECK]") >= 0
+            DIM d AS MAP = READ_DRAFT(PATH.JOIN$(drafts$, name$))
+            DIM open_spot AS BOOLEAN = _
+                INSTR(d{"body"}, "[CHECK]") >= 0
             IF d{"approve"} ANDALSO open_spot THEN
                 PUSH(out, name$ + " waits: it still holds [CHECK]")
             ENDIF
@@ -192,8 +195,8 @@ EXPORT FUNC WAITING(drafts$)
 ENDFUNC
 
 ' An approved draft as a mail, answering the mail it came from.
-EXPORT FUNC TO_MESSAGE(d, from$)
-    DIM msg = MAIL.MESSAGE(from$, d{"to"}, d{"subject"})
+EXPORT FUNC TO_MESSAGE(d AS MAP, from$) AS MAP
+    DIM msg AS MAP = MAIL.MESSAGE(from$, d{"to"}, d{"subject"})
     IF d{"in_reply_to"} <> "" THEN
         MAIL.HEADER(msg, "In-Reply-To", d{"in_reply_to"})
         MAIL.HEADER(msg, "References", d{"in_reply_to"})

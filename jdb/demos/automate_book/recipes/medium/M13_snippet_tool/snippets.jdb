@@ -11,7 +11,7 @@ EXPORT MODULE SNIPPETS
 
 ' TRUE for a name that can be a snippet: letters, German ones
 ' included, digits, _ and -; no spaces.
-EXPORT FUNC VALID_NAME(snip$)
+EXPORT FUNC VALID_NAME(snip$) AS BOOLEAN
     IF snip$ = "" ORELSE LEN(snip$) > 40 THEN RETURN FALSE
     DIM letter$ = "[A-Za-z0-9_-]|ä|ö|ü|Ä|Ö|Ü|ß"
     RETURN LEN(REGEX.FINDALL("^(?:" + letter$ + ")+$", snip$)) > 0
@@ -23,21 +23,22 @@ FUNC FileOf$(folder$, snip$)
 ENDFUNC
 
 ' The names of the .txt files in the folder, sorted.
-FUNC Stems(folder$)
+FUNC Stems(folder$) AS ARRAY
     IF NOT FILE.ISDIR(folder$) THEN RETURN []
-    DIM files = FILE.LIST(PATH.JOIN$(folder$, "*.txt"))
+    DIM files AS ARRAY = FILE.LIST(PATH.JOIN$(folder$, "*.txt"))
     RETURN SORT(SELECT(LAMBDA f$ -> LEFT$(f$, LEN(f$) - 4), files))
 ENDFUNC
 
 ' The names of all snippets in the folder, sorted.
-EXPORT FUNC LIST(folder$)
+EXPORT FUNC LIST(folder$) AS ARRAY
     RETURN FILTER(LAMBDA s$ -> VALID_NAME(s$), Stems(folder$))
 ENDFUNC
 
 ' The .txt files of the folder whose names cannot be a snippet name,
 ' such as one with a space: they are left out until renamed.
-EXPORT FUNC LEFT_OUT(folder$)
-    DIM odd = FILTER(LAMBDA s$ -> NOT VALID_NAME(s$), Stems(folder$))
+EXPORT FUNC LEFT_OUT(folder$) AS ARRAY
+    DIM odd AS ARRAY = _
+        FILTER(LAMBDA s$ -> NOT VALID_NAME(s$), Stems(folder$))
     RETURN SELECT(LAMBDA s$ -> s$ + ".txt", odd)
 ENDFUNC
 
@@ -50,7 +51,7 @@ EXPORT FUNC READ$(folder$, snip$)
 ENDFUNC
 
 ' Saves a snippet; an existing one is replaced only with replace.
-EXPORT SUB WRITE(folder$, snip$, txt$, replace)
+EXPORT SUB WRITE(folder$, snip$, txt$, replace AS BOOLEAN)
     DIM path$ = FileOf$(folder$, snip$)
     IF FILE.EXISTS(path$) ANDALSO NOT replace THEN
         THROW "A snippet called " + snip$ + " exists; use --force"
@@ -60,18 +61,19 @@ EXPORT SUB WRITE(folder$, snip$, txt$, replace)
 ENDSUB
 
 ' The placeholder names of a text, each once, in order.
-EXPORT FUNC PLACEHOLDERS(txt$)
-    DIM found = REGEX.FINDALL("\{\{ *([A-Za-z0-9_]+) *\}\}", txt$)
+EXPORT FUNC PLACEHOLDERS(txt$) AS ARRAY
+    DIM found AS ARRAY = _
+        REGEX.FINDALL("\{\{ *([A-Za-z0-9_]+) *\}\}", txt$)
     RETURN UNIQUE(SELECT(LAMBDA hit -> LCASE$(hit[0]), found))
 ENDFUNC
 
 ' Values from settings like "name=Ann": a map, names in small letters.
-EXPORT FUNC VALUES(pairs)
+EXPORT FUNC VALUES(pairs AS ARRAY) AS MAP
     DIM out AS MAP
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(pairs) - 1
         DIM pair$ = pairs[k]
-        DIM at = INSTR(pair$, "=")
+        DIM at AS INTEGER = INSTR(pair$, "=")
         IF at <= 0 THEN THROW "Use name=value, not " + pair$
         DIM key$ = LCASE$(TRIM$(LEFT$(pair$, at)))
         out{key$} = MID$(pair$, at + 1, LEN(pair$))
@@ -81,13 +83,13 @@ ENDFUNC
 
 ' The text with every placeholder that has a value replaced. Answers
 ' "text" and "missing", the names that had no value.
-EXPORT FUNC FILL(txt$, values)
+EXPORT FUNC FILL(txt$, values AS MAP) AS MAP
     DIM out$ = ""
-    DIM missing = []
+    DIM missing AS ARRAY = []
     DIM rest$ = txt$
     DO
-        DIM open_at = INSTR(rest$, "{{")
-        DIM close_at = -1
+        DIM open_at AS INTEGER = INSTR(rest$, "{{")
+        DIM close_at AS INTEGER = -1
         IF open_at >= 0 THEN close_at = INSTR(open_at, rest$, "}}")
         IF close_at < 0 THEN EXITDO
         DIM inner$ = MID$(rest$, open_at + 2, close_at - open_at - 2)
@@ -108,10 +110,10 @@ ENDFUNC
 ' The values for a snippet: the standing ones from the settings, then
 ' today's date, then the ones from the command line, each later one
 ' winning over an earlier one.
-EXPORT FUNC MERGE(standing, today$, given)
+EXPORT FUNC MERGE(standing AS MAP, today$, given AS MAP) AS MAP
     DIM out AS MAP
-    DIM keys = MAP.KEYS(standing)
-    DIM k = 0
+    DIM keys AS ARRAY = MAP.KEYS(standing)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(keys) - 1
         out{LCASE$(keys[k])} = standing{keys[k]}
     NEXT k

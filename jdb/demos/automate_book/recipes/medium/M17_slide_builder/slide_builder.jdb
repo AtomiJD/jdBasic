@@ -8,13 +8,13 @@
 
 IMPORT WORKCONF, XLSX, SLIDES
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "slide_builder."
 DIM home$ = "~/Documents/AutomateWork/slides"
 DIM folder$ = WORKCONF.FOLDER$(cfg, key$ + "folder", home$)
 DIM out_dir$ = WORKCONF.FOLDER$(cfg, key$ + "out_folder", "")
 DIM tab$ = WORKCONF.VALUE(cfg, key$ + "tab", "")
-DIM dry_run = WORKCONF.FLAG("dry-run")
+DIM dry_run AS BOOLEAN = WORKCONF.FLAG("dry-run")
 
 DIM source$ = SLIDES.SOURCE_ARG$(OS.ARGS())
 IF source$ = "" THEN
@@ -33,9 +33,9 @@ ENDIF
 DIM base$ = PATH.DIRNAME$(source$)
 DIM got AS MAP
 IF LCASE$(RIGHT$(source$, 5)) = ".xlsx" THEN
-    DIM book = XLSX.READ(source$)
+    DIM book AS MAP = XLSX.READ(source$)
     IF tab$ = "" THEN
-        DIM tabs = XLSX.SHEETS(source$)
+        DIM tabs AS ARRAY = XLSX.SHEETS(source$)
         tab$ = tabs[0]
     ENDIF
     IF NOT MAP.EXISTS(book, tab$) THEN
@@ -48,13 +48,13 @@ ELSE
     got = SLIDES.FROM_OUTLINE(TXTREADER$(source$, enc$), base$)
 ENDIF
 
-DIM errors = got{"errors"}
+DIM errors AS ARRAY = got{"errors"}
 IF LEN(errors) > 0 THEN
     PRINT "The slides cannot be built:"
     PRINT "  "; JOIN(errors, CHR$(10) + "  ")
     END 1
 ENDIF
-DIM slides = got{"slides"}
+DIM slides AS ARRAY = got{"slides"}
 PRINT JOIN(SLIDES.PLAN_LINES(slides), CHR$(10))
 IF dry_run THEN
     PRINT "Nothing written (dry run)."
@@ -63,6 +63,6 @@ ENDIF
 
 DIM target$ = SLIDES.FREE_PATH$(SLIDES.TARGET$(source$, out_dir$))
 IF out_dir$ <> "" THEN MKDIR out_dir$
-DIM first = slides[0]
-DIM n = SLIDES.BUILD(slides, first{"title"}, target$)
+DIM first AS VARIANT = slides[0]
+DIM n AS DOUBLE = SLIDES.BUILD(slides, first{"title"}, target$)
 PRINT "Wrote "; target$; " ("; n; " slides)"

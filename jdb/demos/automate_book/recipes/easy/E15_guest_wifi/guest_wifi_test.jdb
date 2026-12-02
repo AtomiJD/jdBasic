@@ -8,11 +8,11 @@ DIM Q$ = CHR$(34)
 DIM folder$ = MKTEMP$("wifi")
 MKDIR folder$
 
-FUNC BadSecurity(x)
+FUNC BadSecurity(x AS DOUBLE) AS VARIANT
     RETURN WIFICARD.PAYLOAD$("a", "b", "WPA9", FALSE)
 ENDFUNC
 
-FUNC TooMany(path$)
+FUNC TooMany(path$) AS VARIANT
     RETURN WIFICARD.SHEET("a", "b", "WIFI:T:nopass;S:a;;", path$, 9)
 ENDFUNC
 
@@ -31,10 +31,10 @@ TESTKIT.THROWS(BadSecurity@, 0, "an unknown security is refused")
 TESTKIT.SUITE("the cards")
 DIM payload$ = WIFICARD.PAYLOAD$("Miller Guests", "Coffee:2026", "WPA", FALSE)
 DIM pdf$ = PATH.JOIN$(folder$, "wifi.pdf")
-DIM r = WIFICARD.SHEET("Miller Guests", "Coffee:2026", payload$, pdf$, 8)
+DIM r AS MAP = WIFICARD.SHEET("Miller Guests", "Coffee:2026", payload$, pdf$, 8)
 TESTKIT.EQ(r{"cards"}, 8, "eight cards")
 TESTKIT.EQ(r{"modules"}, 33, "a version 4 code for this payload")
-DIM code = QR.MATRIX(payload$, {"ecc": "M"})
+DIM code AS ARRAY = QR.MATRIX(payload$, {"ecc": "M"})
 TESTKIT.EQ(LEN(code), 33, "the matrix has as many rows")
 TESTKIT.EQ(QR.INFO(){"size"}, 17 + 4 * QR.INFO(){"version"}, "17 plus 4 modules per version")
 DIM bytes$ = BINREADER$(pdf$)
@@ -55,9 +55,9 @@ KILL one$
 RMDIR folder$
 TESTKIT.REPORT()
 
-FUNC Occurrences(hay$, needle$)
-    DIM n = 0
-    DIM at = INSTR(hay$, needle$)
+FUNC Occurrences(hay$, needle$) AS DOUBLE
+    DIM n AS INTEGER = 0
+    DIM at AS INTEGER = INSTR(hay$, needle$)
     DO WHILE at >= 0
         n = n + 1
         at = CINT(INSTR(at + LEN(needle$), hay$, needle$))

@@ -10,7 +10,7 @@
 
 IMPORT WORKCONF, HARVEST, CONF, LOGGER
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "web_harvester."
 DIM home$ = "~/Documents/AutomateWork/harvest"
 DIM folder$ = WORKCONF.FOLDER$(cfg, key$ + "folder", home$)
@@ -18,37 +18,37 @@ DIM own$ = PATH.JOIN$(PATH.DIRNAME$(OS.ARGS()[0]), "targets.toml")
 DIM targets$ = WORKCONF.FOLDER$(cfg, key$ + "targets", _
     PATH.JOIN$(folder$, "targets.toml"))
 IF NOT FILE.EXISTS(targets$) THEN targets$ = own$
-DIM spec = CONF.TOML(targets$)
+DIM spec AS MAP = CONF.TOML(targets$)
 IF NOT MAP.EXISTS(spec, "target") THEN
     THROW "No [[target]] in " + targets$
 ENDIF
-DIM targets = spec{"target"}
-DIM delay = WORKCONF.VALUE(cfg, key$ + "delay_seconds", 5)
-DIM hours = WORKCONF.VALUE(cfg, key$ + "cache_hours", 12)
+DIM targets AS ARRAY = spec{"target"}
+DIM delay AS DOUBLE = WORKCONF.VALUE(cfg, key$ + "delay_seconds", 5)
+DIM hours AS DOUBLE = WORKCONF.VALUE(cfg, key$ + "cache_hours", 12)
 DIM agent$ = "AutomateWork harvester (jdBasic)"
 DIM contact$ = WORKCONF.VALUE(cfg, "user.email", "")
 IF contact$ <> "" THEN agent$ = agent$ + "; " + contact$
 DIM output$ = PATH.JOIN$(folder$, "harvest.csv")
-DIM dry_run = WORKCONF.FLAG("dry-run")
+DIM dry_run AS BOOLEAN = WORKCONF.FLAG("dry-run")
 
-DIM lg = LOGGER.NEW("web_harvester")
+DIM lg AS MAP = LOGGER.NEW("web_harvester")
 LOGGER.TO_CONSOLE(lg, FALSE)
 IF NOT dry_run THEN
     MKDIR folder$
     LOGGER.TO_FILE(lg, PATH.JOIN$(folder$, "harvest.log"), 1000000, 2)
 ENDIF
 
-DIM opts = {"agent": agent$, "delay": delay, "hours": hours}
+DIM opts AS MAP = {"agent": agent$, "delay": delay, "hours": hours}
 opts{"cache"} = PATH.JOIN$(folder$, "cache.json")
-DIM h = HARVEST.NEW(opts)
+DIM h AS MAP = HARVEST.NEW(opts)
 DIM now$ = FORMAT_DATE$(NOW(), "%Y-%m-%d %H:%M:%S")
-DIM rows = HARVEST.RUN(h, targets, now$)
+DIM rows AS ARRAY = HARVEST.RUN(h, targets, now$)
 
-DIM failed = 0
-DIM lines = []
-DIM k = 0
+DIM failed AS INTEGER = 0
+DIM lines AS ARRAY = []
+DIM k AS INTEGER = 0
 FOR k = 0 TO LEN(rows) - 1
-    DIM row = rows[k]
+    DIM row AS ARRAY = rows[k]
     IF row[5] <> "ok" THEN
         failed = failed + 1
         LOGGER.WARN(lg, row[1] + ": " + row[5])
@@ -57,7 +57,7 @@ FOR k = 0 TO LEN(rows) - 1
     ENDIF
     PUSH(lines, HARVEST.CSVLINE$(row))
 NEXT k
-DIM notes = h{"notes"}
+DIM notes AS ARRAY = h{"notes"}
 FOR k = 0 TO LEN(notes) - 1
     IF dry_run THEN PRINT notes[k]
     LOGGER.WARN(lg, notes[k])
@@ -74,7 +74,7 @@ DIM text$ = bom$ + "time,name,value,number,url,status" + CHR$(10)
 IF FILE.EXISTS(output$) THEN text$ = bom$ + TXTREADER$(output$)
 TXTWRITER output$, text$ + JOIN(lines, CHR$(10)) + CHR$(10)
 DIM book$ = PATH.JOIN$(folder$, "harvest.xlsx")
-DIM n_rows = HARVEST.WORKBOOK(output$, book$)
+DIM n_rows AS DOUBLE = HARVEST.WORKBOOK(output$, book$)
 PRINT "harvest.csv and harvest.xlsx: "; n_rows; " rows"
 HARVEST.SAVE(h, opts{"cache"})
 LOGGER.INFO(lg, "harvest written", {"values": LEN(rows) - failed, _

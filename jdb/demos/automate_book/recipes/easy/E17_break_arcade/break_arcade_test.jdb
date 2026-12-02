@@ -5,17 +5,17 @@
 
 IMPORT TESTKIT, ARCADE
 
-FUNC BadDirection(x)
+FUNC BadDirection(x AS DOUBLE) AS VARIANT
     RETURN ARCADE.MOVE(ARCADE.EMPTY_BOARD(), "sideways")
 ENDFUNC
 
-FUNC RowOf(r)
-    DIM slid = ARCADE.SLIDE_ROW(r)
+FUNC RowOf(r AS ARRAY) AS ARRAY
+    DIM slid AS MAP = ARCADE.SLIDE_ROW(r)
     RETURN slid{"row"}
 ENDFUNC
 
-FUNC GainOf(r)
-    DIM slid = ARCADE.SLIDE_ROW(r)
+FUNC GainOf(r AS ARRAY) AS DOUBLE
+    DIM slid AS MAP = ARCADE.SLIDE_ROW(r)
     RETURN slid{"gain"}
 ENDFUNC
 
@@ -29,40 +29,42 @@ TESTKIT.EQARRAY(RowOf([0, 0, 0, 8]), [8, 0, 0, 0], "a tile slides all the way")
 TESTKIT.EQ(GainOf([2, 4, 8, 16]), 0, "no join, no points")
 
 TESTKIT.SUITE("the board")
-DIM b = [[2, 0, 0, 2], [0, 4, 0, 4], [0, 0, 0, 0], [8, 0, 0, 0]]
-DIM l = ARCADE.MOVE(b, "left")
+DIM b AS ARRAY = _
+    [[2, 0, 0, 2], [0, 4, 0, 4], [0, 0, 0, 0], [8, 0, 0, 0]]
+DIM l AS MAP = ARCADE.MOVE(b, "left")
 TESTKIT.EQARRAY(l{"board"}[0], [4, 0, 0, 0], "left joins the first row")
 TESTKIT.EQ(l{"gain"}, 12, "and the second, for 4 and 8 points")
-DIM rt = ARCADE.MOVE(b, "right")
+DIM rt AS MAP = ARCADE.MOVE(b, "right")
 TESTKIT.EQARRAY(rt{"board"}[3], [0, 0, 0, 8], "right slides to the right edge")
-DIM up = ARCADE.MOVE(b, "up")
+DIM up AS MAP = ARCADE.MOVE(b, "up")
 TESTKIT.EQARRAY(up{"board"}[0], [2, 4, 0, 2], "up moves the columns")
-DIM dn = ARCADE.MOVE(b, "DOWN")
+DIM dn AS MAP = ARCADE.MOVE(b, "DOWN")
 TESTKIT.EQARRAY(dn{"board"}[3], [8, 4, 0, 4], "down, in any case")
-DIM still = ARCADE.MOVE([[2, 4, 8, 16], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], "left")
+DIM still AS MAP = ARCADE.MOVE([[2, 4, 8, 16], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], "left")
 TESTKIT.ISFALSE(still{"moved"}, "a move that changes nothing is no move")
 TESTKIT.THROWS(BadDirection@, 0, "an unknown direction is an error")
 
 TESTKIT.SUITE("new tiles")
-DIM g1 = ARCADE.NEW_GAME(42)
-DIM g2 = ARCADE.NEW_GAME(42)
+DIM g1 AS MAP = ARCADE.NEW_GAME(42)
+DIM g2 AS MAP = ARCADE.NEW_GAME(42)
 TESTKIT.ISTRUE(ARCADE.SAME(g1{"board"}, g2{"board"}), "the same seed gives the same game")
 TESTKIT.EQ(LEN(ARCADE.EMPTY_CELLS(g1{"board"})), 14, "a new game has two tiles")
 TESTKIT.EQ(g1{"score"}, 0, "and no points yet")
-DIM full = [[2, 4, 2, 4], [4, 2, 4, 2], [2, 4, 2, 4], [4, 2, 4, 2]]
-DIM sp = ARCADE.SPAWN(full, 5)
+DIM full AS ARRAY = _
+    [[2, 4, 2, 4], [4, 2, 4, 2], [2, 4, 2, 4], [4, 2, 4, 2]]
+DIM sp AS MAP = ARCADE.SPAWN(full, 5)
 TESTKIT.ISTRUE(ARCADE.SAME(sp{"board"}, full), "a full board gets no tile")
-DIM fours = 0
-DIM s = 1
-DIM k = 0
+DIM fours AS INTEGER = 0
+DIM s AS DOUBLE = 1
+DIM k AS INTEGER = 0
 FOR k = 1 TO 200
-    DIM one = ARCADE.SPAWN(ARCADE.EMPTY_BOARD(), s)
+    DIM one AS MAP = ARCADE.SPAWN(ARCADE.EMPTY_BOARD(), s)
     s = one{"seed"}
     IF ARCADE.TOP_TILE(one{"board"}) = 4 THEN fours = fours + 1
 NEXT k
 TESTKIT.ISTRUE(fours > 5 ANDALSO fours < 50, "now and then a 4 instead of a 2")
-DIM t = ARCADE.TURN(g1, "left")
-DIM tiles_after = 16 - LEN(ARCADE.EMPTY_CELLS(t{"board"}))
+DIM t AS MAP = ARCADE.TURN(g1, "left")
+DIM tiles_after AS DOUBLE = 16 - LEN(ARCADE.EMPTY_CELLS(t{"board"}))
 TESTKIT.ISTRUE(tiles_after >= 2, "a turn that moved adds a tile")
 
 TESTKIT.SUITE("the end")
@@ -91,7 +93,7 @@ IF NOT FILE.EXISTS(here$) THEN
 ENDIF
 IF OS.FEATURE("INTERPRETER") ANDALSO FILE.EXISTS(here$) THEN
     TESTKIT.SUITE("the window")
-    DIM w = OS.EXEC(OS.SELF$(), [here$, "--selftest"])
+    DIM w AS VARIANT = OS.EXEC(OS.SELF$(), [here$, "--selftest"])
     TESTKIT.EQ(w{"exit_code"}, 0, "the game plays itself")
     TESTKIT.ISTRUE(INSTR(w{"output"}, "ALL ARCADE WINDOW TESTS PASSED") >= 0, _
         "and every check of it passes")

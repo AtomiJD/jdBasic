@@ -20,64 +20,64 @@ md$ = md$ + "![chart](chart.png)" + LF$ + "> Thank the team." + LF$ + "> Then th
 md$ = md$ + "## By region" + LF$ + "| Region | Q4 |" + LF$ + "|---|---|" + LF$ + "| North | 1.3 M |" + LF$
 
 TESTKIT.SUITE("the outline")
-DIM got = SLIDES.FROM_OUTLINE(md$, folder$)
+DIM got AS MAP = SLIDES.FROM_OUTLINE(md$, folder$)
 TESTKIT.EQ(LEN(got{"errors"}), 0, "a good outline has no mistakes")
-DIM slides = got{"slides"}
+DIM slides AS ARRAY = got{"slides"}
 TESTKIT.EQ(LEN(slides), 3, "a title slide and two slides")
-DIM s1 = slides[0]
+DIM s1 AS MAP = slides[0]
 TESTKIT.EQ(s1{"kind"}, "title", "# makes the title slide")
 TESTKIT.EQ(s1{"subtitle"}, "Sales team", "the line under it is its subtitle")
-DIM s2 = slides[1]
+DIM s2 AS MAP = slides[1]
 TESTKIT.EQARRAY(s2{"bullets"}, ["Revenue up", "  in the north"], "points, one indented")
 TESTKIT.EQ(s2{"image"}, pic$, "the picture, found next to the outline")
 TESTKIT.EQ(s2{"notes"}, "Thank the team." + LF$ + "Then the numbers.", "notes from > lines")
-DIM s3 = slides[2]
-DIM rows = s3{"table"}
+DIM s3 AS MAP = slides[2]
+DIM rows AS ARRAY = s3{"table"}
 TESTKIT.EQ(LEN(rows), 2, "the table without its rule line")
 TESTKIT.EQARRAY(rows[1], ["North", "1.3 M"], "the cells, trimmed")
 
 TESTKIT.SUITE("mistakes in an outline")
-DIM bad = SLIDES.FROM_OUTLINE("- a point first" + LF$ + "## Slide" + LF$ + "![x](missing.png)" + LF$ + "plain text", folder$)
-DIM errors = bad{"errors"}
+DIM bad AS MAP = SLIDES.FROM_OUTLINE("- a point first" + LF$ + "## Slide" + LF$ + "![x](missing.png)" + LF$ + "plain text", folder$)
+DIM errors AS ARRAY = bad{"errors"}
 TESTKIT.EQ(LEN(errors), 3, "three mistakes")
 TESTKIT.EQ(errors[0], "line 1: text before the first title", "with their line")
 TESTKIT.EQ(errors[1], "line 3: no picture missing.png", "a missing picture")
 TESTKIT.EQ(errors[2], "line 4: not a point, picture, table, note", "a line it cannot read")
-DIM empty = SLIDES.FROM_OUTLINE("", folder$)
+DIM empty AS MAP = SLIDES.FROM_OUTLINE("", folder$)
 TESTKIT.EQ(empty{"errors"}[0], "the outline has no title", "an empty outline")
 
 TESTKIT.SUITE("a sheet")
-DIM sheet_rows = [["Title", "Points", "Picture", "Notes"], ["Plan 2027", "Jonas Example", "", ""], ["Goals", "Grow; Hire", "chart.png", "Short."], ["", "skipped", "", ""], ["Risks", "", "", ""]]
-DIM from_rows = SLIDES.FROM_ROWS(sheet_rows, folder$)
+DIM sheet_rows AS ARRAY = [["Title", "Points", "Picture", "Notes"], ["Plan 2027", "Jonas Example", "", ""], ["Goals", "Grow; Hire", "chart.png", "Short."], ["", "skipped", "", ""], ["Risks", "", "", ""]]
+DIM from_rows AS MAP = SLIDES.FROM_ROWS(sheet_rows, folder$)
 TESTKIT.EQ(LEN(from_rows{"errors"}), 0, "a good sheet")
-DIM rs = from_rows{"slides"}
+DIM rs AS ARRAY = from_rows{"slides"}
 TESTKIT.EQ(LEN(rs), 3, "one slide per row with a title")
-DIM r1 = rs[0]
+DIM r1 AS MAP = rs[0]
 TESTKIT.EQ(r1{"kind"}, "title", "the first row is the title slide")
 TESTKIT.EQ(r1{"subtitle"}, "Jonas Example", "its points the line below")
-DIM r2 = rs[1]
+DIM r2 AS MAP = rs[1]
 TESTKIT.EQARRAY(r2{"bullets"}, ["Grow", "Hire"], "points split at ;")
 TESTKIT.EQ(r2{"notes"}, "Short.", "the notes")
-DIM no_title = SLIDES.FROM_ROWS([["Name"], ["x"]], folder$)
+DIM no_title AS MAP = SLIDES.FROM_ROWS([["Name"], ["x"]], folder$)
 TESTKIT.EQ(no_title{"errors"}[0], "the sheet has no column Title", "a sheet without Title")
 DIM book$ = PATH.JOIN$(folder$, "plan.xlsx")
-DIM wb = XLSX.NEW()
-DIM sh = XLSX.SHEET(wb, "Slides", sheet_rows)
+DIM wb AS MAP = XLSX.NEW()
+DIM sh AS MAP = XLSX.SHEET(wb, "Slides", sheet_rows)
 XLSX.WRITE(book$, wb)
-DIM read_back = XLSX.READ(book$)
-DIM again = SLIDES.FROM_ROWS(read_back{"Slides"}, folder$)
+DIM read_back AS MAP = XLSX.READ(book$)
+DIM again AS MAP = SLIDES.FROM_ROWS(read_back{"Slides"}, folder$)
 TESTKIT.EQ(LEN(again{"slides"}), 3, "the same from a real workbook")
 
 TESTKIT.SUITE("the dry run")
-DIM plan = SLIDES.PLAN_LINES(slides)
+DIM plan AS ARRAY = SLIDES.PLAN_LINES(slides)
 TESTKIT.EQ(plan[0], "1 Team Review (title slide)", "the title slide")
 TESTKIT.EQ(plan[1], "2 Highlights: 2 points, picture chart.png, notes", "what a slide holds")
-DIM crowded = []
-DIM ci = 0
+DIM crowded AS ARRAY = []
+DIM ci AS INTEGER = 0
 FOR ci = 1 TO 14
     PUSH(crowded, "A point of about one hundred characters that a speaker wrote into the outline for slide two")
 NEXT ci
-DIM crowded_plan = SLIDES.PLAN_LINES([{"title": "Many", "kind": "content", "bullets": crowded, "image": "", "table": [], "notes": ""}])
+DIM crowded_plan AS ARRAY = SLIDES.PLAN_LINES([{"title": "Many", "kind": "content", "bullets": crowded, "image": "", "table": [], "notes": ""}])
 TESTKIT.ISTRUE(INSTR(crowded_plan[0], "% to fit") >= 0, "a slide with too much text says it is shown smaller")
 TESTKIT.EQ(plan[2], "3 By region: 2 table rows", "a table")
 
@@ -85,12 +85,12 @@ TESTKIT.SUITE("the file")
 DIM target$ = SLIDES.TARGET$(PATH.JOIN$(folder$, "review.md"), "")
 TESTKIT.EQ(PATH.BASENAME$(target$), "review.pptx", "the name of the outline with .pptx")
 TESTKIT.EQ(SLIDES.BUILD(slides, "Team Review", target$), 3, "three slides written")
-DIM deck = PPTX.READ(target$)
-DIM d2 = deck[1]
+DIM deck AS ARRAY = PPTX.READ(target$)
+DIM d2 AS MAP = deck[1]
 TESTKIT.EQ(d2{"title"}, "Highlights", "read back: the title")
 TESTKIT.EQ(d2{"pictures"}, 1, "the picture")
 TESTKIT.EQ(d2{"notes"}, "Thank the team." + LF$ + "Then the numbers.", "the notes")
-DIM d3 = deck[2]
+DIM d3 AS MAP = deck[2]
 TESTKIT.EQ(LEN(d3{"table"}), 2, "and the table")
 DIM next$ = SLIDES.FREE_PATH$(target$)
 TESTKIT.EQ(PATH.BASENAME$(next$), "review (2).pptx", "a second run gets a new name")

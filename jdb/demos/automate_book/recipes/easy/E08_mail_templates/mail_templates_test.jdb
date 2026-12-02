@@ -13,7 +13,7 @@ TXTWRITER PATH.JOIN$(folder$, "b_reply.txt"), "Hi {{ to }}"
 TXTWRITER PATH.JOIN$(folder$, "a_note.txt"), "x"
 TXTWRITER PATH.JOIN$(folder$, "ignored.md"), "y"
 
-FUNC NoSuchTemplate(dir$)
+FUNC NoSuchTemplate(dir$) AS VARIANT
     RETURN MAILTPL.TEMPLATE$(dir$, "nope")
 ENDFUNC
 
@@ -25,8 +25,8 @@ TESTKIT.THROWS(NoSuchTemplate@, folder$, "an unknown template is an error")
 TESTKIT.EQARRAY(MAILTPL.NAMES(here$), ["follow_up", "out_of_office", "thanks"], "the three that come with the book")
 
 TESTKIT.SUITE("values")
-DIM day = CDATE("2026-10-02")
-DIM v = MAILTPL.VALUES("Mia Schmidt", "Kind regards", "Ms O'Neil & Co", day)
+DIM day AS DATE = CDATE("2026-10-02")
+DIM v AS MAP = MAILTPL.VALUES("Mia Schmidt", "Kind regards", "Ms O'Neil & Co", day)
 TESTKIT.EQ(v{"date"}, "2 October 2026", "the date written out")
 TESTKIT.EQ(v{"weekday"}, "Friday", "and its weekday")
 TESTKIT.EQ(v{"next_workday"}, "Monday", "and the working day after it")

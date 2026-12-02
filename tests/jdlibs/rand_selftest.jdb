@@ -400,4 +400,29 @@ TESTKIT.THROWS(EmptyChoice@, 0, "a choice from an empty list")
 TESTKIT.THROWS(NoTable@, 0, "an alias table that does not exist")
 TESTKIT.THROWS(NoWeights@, 0, "weights that add up to nothing")
 
+
+TESTKIT.SUITE("fractions")
+DIM gf = RAND.GENERATOR(11)
+DIM fk AS INTEGER = 0
+DIM lo_n AS DOUBLE = 1
+DIM hi_n AS DOUBLE = -1
+DIM in_u AS BOOLEAN = TRUE
+DIM in_t AS BOOLEAN = TRUE
+FOR fk = 1 TO 200
+    DIM nv AS DOUBLE = RAND.NORMAL(gf, 0, 0.1)
+    IF nv < lo_n THEN lo_n = nv
+    IF nv > hi_n THEN hi_n = nv
+    DIM uv AS DOUBLE = RAND.UNIFORM(gf, 0.5, 1.5)
+    IF uv < 0.5 ORELSE uv >= 1.5 THEN in_u = FALSE
+    DIM tv AS DOUBLE = RAND.TRIANGULAR(gf, 0.2, 0.5, 0.9)
+    IF tv < 0.2 ORELSE tv > 0.9 THEN in_t = FALSE
+NEXT fk
+TESTKIT.ISTRUE(hi_n > lo_n ANDALSO hi_n < 1 ANDALSO lo_n > -1, "a normal draw with sigma 0.1 spreads a little")
+TESTKIT.ISTRUE(in_u, "a uniform draw between 0.5 and 1.5 stays there")
+TESTKIT.ISTRUE(in_t, "a triangular draw between 0.2 and 0.9 stays there")
+DIM wi AS INTEGER = RAND.WEIGHTED(gf, [0.3, 0.7])
+TESTKIT.ISTRUE(wi = 0 ORELSE wi = 1, "weights below one are weights")
+DIM frac_table = RAND.ALIAS([0.25, 0.75])
+TESTKIT.ISTRUE(RAND.ALIASDRAW(gf, frac_table) >= 0, "an alias table from fractions")
+
 TESTKIT.REPORT()

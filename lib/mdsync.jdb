@@ -30,11 +30,11 @@ DIM ROW_OFF_SYNC AS STRING = CHR$(65531)
 ' A table is one paragraph: its rows, each a row-start line and a line of
 ' cells ending in the row end, with the breaks between them; at the end of
 ' the document the empty line after it belongs to it too.
-FUNC ViewParas(rt AS DOUBLE)
+FUNC ViewParas(rt AS DOUBLE) AS MAP
     DIM t$ = FORM.GET(rt, "TEXT")
-    DIM lines = SPLIT(t$, CRLF_CH)
-    DIM texts = []
-    DIM i = 0
+    DIM lines AS ARRAY = SPLIT(t$, CRLF_CH)
+    DIM texts AS ARRAY = []
+    DIM i AS INTEGER = 0
     DO WHILE i < LEN(lines)
         DIM one$ = lines[i]
         i = i + 1
@@ -62,9 +62,9 @@ FUNC ViewParas(rt AS DOUBLE)
         texts = APPEND(texts, one$)
     LOOP
     IF LEN(texts) = 0 THEN texts = [""]
-    DIM starts = []
+    DIM starts AS ARRAY = []
     DIM at_pos AS INTEGER = 0
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(texts) - 1
         starts = APPEND(starts, at_pos)
         at_pos = at_pos + LEN(texts[k]) + 2
@@ -78,9 +78,9 @@ ENDFUNC
 
 ' TRUE when a table paragraph has a break inside a cell: every line but the
 ' last is a row start or ends a row.
-FUNC StrayBreak(text$)
-    DIM lines = SPLIT(text$, CRLF_CH)
-    DIM k = 0
+FUNC StrayBreak(text$) AS VARIANT
+    DIM lines AS ARRAY = SPLIT(text$, CRLF_CH)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(lines) - 2
         IF lines[k] <> ROW_ON_SYNC ANDALSO RIGHT$(lines[k], LEN(ROW_OFF_SYNC)) <> ROW_OFF_SYNC THEN RETURN TRUE
     NEXT k
@@ -88,7 +88,7 @@ FUNC StrayBreak(text$)
 ENDFUNC
 
 ' The paragraph a view byte offset falls in.
-FUNC ParaAt(vp, at_pos AS INTEGER) AS INTEGER
+FUNC ParaAt(vp AS MAP, at_pos AS INTEGER) AS INTEGER
     DIM target AS INTEGER = at_pos
     DIM starts AS ARRAY = vp{"starts"}
     DIM k AS INTEGER = LEN(starts) - 1
@@ -101,14 +101,14 @@ FUNC ParaAt(vp, at_pos AS INTEGER) AS INTEGER
     RETURN k
 ENDFUNC
 
-FUNC ParaStart(vp, k AS INTEGER) AS INTEGER
+FUNC ParaStart(vp AS MAP, k AS INTEGER) AS INTEGER
     DIM starts AS ARRAY = vp{"starts"}
     DIM at AS INTEGER = starts[k]
     RETURN at
 ENDFUNC
 
 ' The byte offset where paragraph k's text ends (before its break).
-FUNC ParaEnd(vp, k AS INTEGER) AS INTEGER
+FUNC ParaEnd(vp AS MAP, k AS INTEGER) AS INTEGER
     DIM texts AS ARRAY = vp{"texts"}
     DIM one$ = texts[k]
     RETURN ParaStart(vp, k) + LEN(one$)
@@ -116,14 +116,14 @@ ENDFUNC
 
 ' RUNS of paragraphs [a, b), one array per paragraph. Selection and scroll
 ' are left as they were.
-FUNC RunsOf(rt AS DOUBLE, vp, a, b)
-    DIM out = []
+FUNC RunsOf(rt AS DOUBLE, vp AS MAP, a AS DOUBLE, b AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = []
     IF b <= a THEN RETURN out
-    DIM texts = vp{"texts"}
-    DIM starts = vp{"starts"}
-    DIM from = starts[a]
-    DIM upto = starts[b - 1] + LEN(texts[b - 1])
-    DIM whole = []
+    DIM texts AS ARRAY = vp{"texts"}
+    DIM starts AS ARRAY = vp{"starts"}
+    DIM from AS DOUBLE = starts[a]
+    DIM upto AS DOUBLE = starts[b - 1] + LEN(texts[b - 1])
+    DIM whole AS ARRAY = []
     IF upto > from THEN
         DIM keep_start AS INTEGER = FORM.GET(rt, "SELSTART")
         DIM keep_len AS INTEGER = FORM.GET(rt, "SELLENGTH")
@@ -135,12 +135,12 @@ FUNC RunsOf(rt AS DOUBLE, vp, a, b)
     ENDIF
     ' each run goes to the paragraph it starts in; the break that ends a
     ' paragraph is no run of it, a break inside a table is
-    DIM cur = []
-    DIM cur_p = a
-    DIM k = 0
+    DIM cur AS ARRAY = []
+    DIM cur_p AS DOUBLE = a
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(whole) - 1
-        DIM run_at AS INTEGER = whole[k]{"start"}
-        DIM pk = ParaAt(vp, run_at)
+        DIM run_at AS INTEGER = CLNG(whole[k]{"start"})
+        DIM pk AS DOUBLE = ParaAt(vp, run_at)
         IF pk < a ORELSE pk >= b THEN CONTINUEFOR
         IF whole[k]{"text"} = CRLF_CH ANDALSO run_at >= ParaEnd(vp, pk) THEN CONTINUEFOR
         DO WHILE cur_p < pk
@@ -158,10 +158,10 @@ FUNC RunsOf(rt AS DOUBLE, vp, a, b)
     RETURN out
 ENDFUNC
 
-FUNC RtfOf$(doc, blocks)
-    DIM parts = []
-    DIM kinds = []
-    DIM k = 0
+FUNC RtfOf$(doc AS MAP, blocks AS ARRAY)
+    DIM parts AS ARRAY = []
+    DIM kinds AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(blocks) - 1
         parts = APPEND(parts, MDRICH.RTF$(blocks[k], doc{"opts"}))
         kinds = APPEND(kinds, blocks[k]{"kind"})
@@ -171,15 +171,15 @@ ENDFUNC
 
 ' Replaces view paragraphs [a, b) with the drawing of blocks. The caller
 ' keeps the selection.
-SUB ReplaceParas(doc, a, b, blocks)
+SUB ReplaceParas(doc AS MAP, a AS DOUBLE, b AS DOUBLE, blocks AS ARRAY)
     DIM rt AS DOUBLE = doc{"rt"}
-    DIM vp = ViewParas(rt)
-    DIM n = LEN(vp{"texts"})
+    DIM vp AS MAP = ViewParas(rt)
+    DIM n AS INTEGER = LEN(vp{"texts"})
     ' RichEdit widens a selection that reaches a table past the table's end,
     ' so a range with a table in it, before or after, is drawn by drawing
     ' the whole document again
-    DIM k = 0
-    DIM with_table = FALSE
+    DIM k AS DOUBLE = 0
+    DIM with_table AS BOOLEAN = FALSE
     FOR k = 0 TO LEN(blocks) - 1
         IF blocks[k]{"kind"} = "table" THEN with_table = TRUE
     NEXT k
@@ -190,10 +190,10 @@ SUB ReplaceParas(doc, a, b, blocks)
         FORM.SET(rt, "TEXTRTF", MDRICH.DOC$(doc{"blocks"}, doc{"opts"}))
         RETURN
     ENDIF
-    DIM starts = vp{"starts"}
-    DIM from = 0
+    DIM starts AS ARRAY = vp{"starts"}
+    DIM from AS DOUBLE = 0
     IF a < n THEN from = starts[a] ELSE from = vp{"length"}
-    DIM upto = vp{"length"}
+    DIM upto AS DOUBLE = vp{"length"}
     IF b < n THEN upto = starts[b]
     IF LEN(blocks) = 0 ANDALSO b >= n ANDALSO a > 0 THEN
         ' dropping the last paragraphs takes the break in front of them
@@ -216,7 +216,7 @@ SUB ReplaceParas(doc, a, b, blocks)
         ' at the end of the document the closing \par of the drawing is a
         ' paragraph too many; dropping it keeps the last one's format
         IF b >= n THEN
-            DIM after = ViewParas(rt)
+            DIM after AS MAP = ViewParas(rt)
             IF LEN(after{"texts"}) > a + LEN(blocks) THEN
                 FORM.SET(rt, "SELSTART", after{"length"} - 2)
                 FORM.SET(rt, "SELLENGTH", 2)
@@ -226,11 +226,11 @@ SUB ReplaceParas(doc, a, b, blocks)
     ENDIF
 ENDSUB
 
-FUNC Offsets(blocks)
-    DIM offset = 0
-    DIM k = 0
+FUNC Offsets(blocks AS ARRAY) AS ARRAY
+    DIM offset AS DOUBLE = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(blocks) - 1
-        DIM b = blocks[k]
+        DIM b AS MAP = blocks[k]
         b{"src"} = b{"lead"} + b{"body"} + b{"tail"}
         b{"start"} = offset
         offset = offset + LEN(b{"src"})
@@ -239,9 +239,9 @@ FUNC Offsets(blocks)
     RETURN blocks
 ENDFUNC
 
-FUNC JoinSrc$(blocks, a, b)
+FUNC JoinSrc$(blocks AS ARRAY, a AS DOUBLE, b AS DOUBLE)
     DIM out$ = ""
-    DIM k = 0
+    DIM k AS DOUBLE = 0
     FOR k = a TO b - 1
         out$ = out$ + blocks[k]{"src"}
     NEXT k
@@ -250,7 +250,7 @@ ENDFUNC
 
 ' Binds a RICHTEXT to a Markdown source and draws it. opts{"base"} is the
 ' folder image paths are relative to.
-EXPORT FUNC OPEN(rt AS DOUBLE, md$, opts = 0)
+EXPORT FUNC OPEN(rt AS DOUBLE, md$, opts AS VARIANT = 0) AS MAP
     DIM doc AS MAP
     doc{"rt"} = rt
     DIM o AS MAP
@@ -268,13 +268,13 @@ ENDFUNC
 
 ' Changes drawing options (base, dark) and draws the view again, the
 ' selection kept. Answers TRUE when an option changed.
-EXPORT FUNC SETOPTS(doc, opts)
-    DIM o = doc{"opts"}
-    DIM changed = FALSE
-    DIM keys = MAP.KEYS(opts)
-    DIM k = 0
+EXPORT FUNC SETOPTS(doc AS VARIANT, opts AS VARIANT) AS VARIANT
+    DIM o AS VARIANT = doc{"opts"}
+    DIM changed AS BOOLEAN = FALSE
+    DIM keys AS ARRAY = MAP.KEYS(opts)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(keys) - 1
-        DIM same = FALSE
+        DIM same AS BOOLEAN = FALSE
         IF MAP.EXISTS(o, keys[k]) THEN same = o{keys[k]} = opts{keys[k]}
         IF NOT same THEN
             o{keys[k]} = opts{keys[k]}
@@ -286,7 +286,7 @@ EXPORT FUNC SETOPTS(doc, opts)
     DIM rt AS DOUBLE = doc{"rt"}
     DIM sel_start AS INTEGER = FORM.GET(rt, "SELSTART")
     DIM sel_len AS INTEGER = FORM.GET(rt, "SELLENGTH")
-    DIM was_modified = FORM.GET(rt, "MODIFIED")
+    DIM was_modified AS VARIANT = FORM.GET(rt, "MODIFIED")
     FORM.SET(rt, "TEXTRTF", MDRICH.DOC$(doc{"blocks"}, o))
     FORM.SET(rt, "SELSTART", sel_start)
     FORM.SET(rt, "SELLENGTH", sel_len)
@@ -295,48 +295,48 @@ EXPORT FUNC SETOPTS(doc, opts)
     RETURN TRUE
 ENDFUNC
 
-EXPORT FUNC SOURCE$(doc)
+EXPORT FUNC SOURCE$(doc AS MAP)
     RETURN doc{"src"}
 ENDFUNC
 
-EXPORT FUNC BLOCKS(doc)
+EXPORT FUNC BLOCKS(doc AS MAP) AS ARRAY
     RETURN doc{"blocks"}
 ENDFUNC
 
 ' The RUNS of every view paragraph, one array per paragraph, a table as
 ' one; what MDRICH.SAME and MDRICH.MD$ read for a block.
-EXPORT FUNC VIEWRUNS(doc)
+EXPORT FUNC VIEWRUNS(doc AS VARIANT) AS VARIANT
     DIM rt AS DOUBLE = doc{"rt"}
-    DIM vp = ViewParas(rt)
+    DIM vp AS VARIANT = ViewParas(rt)
     RETURN RunsOf(rt, vp, 0, LEN(vp{"texts"}))
 ENDFUNC
 
 ' The block whose paragraph holds a view byte offset.
-EXPORT FUNC BLOCKAT(doc, at_pos AS INTEGER)
+EXPORT FUNC BLOCKAT(doc AS VARIANT, at_pos AS INTEGER) AS VARIANT
     DIM rt AS DOUBLE = doc{"rt"}
     RETURN ParaAt(ViewParas(rt), at_pos)
 ENDFUNC
 
 ' The view byte offset where block k's paragraph starts.
-EXPORT FUNC VIEWPOS(doc, k AS INTEGER)
+EXPORT FUNC VIEWPOS(doc AS VARIANT, k AS INTEGER) AS VARIANT
     DIM rt AS DOUBLE = doc{"rt"}
-    DIM vp = ViewParas(rt)
+    DIM vp AS VARIANT = ViewParas(rt)
     IF k >= LEN(vp{"starts"}) THEN RETURN ParaStart(vp, LEN(vp{"starts"}) - 1)
     RETURN ParaStart(vp, k)
 ENDFUNC
 
 ' The source byte offset where block k's own lines start.
-EXPORT FUNC SOURCEPOS(doc, k)
-    DIM blocks = doc{"blocks"}
+EXPORT FUNC SOURCEPOS(doc AS VARIANT, k AS VARIANT) AS VARIANT
+    DIM blocks AS VARIANT = doc{"blocks"}
     IF k >= LEN(blocks) THEN RETURN LEN(doc{"src"})
     RETURN blocks[k]{"start"} + LEN(blocks[k]{"lead"})
 ENDFUNC
 
 ' The block a source byte offset falls in.
-EXPORT FUNC BLOCKOFSOURCE(doc, at_pos AS INTEGER)
+EXPORT FUNC BLOCKOFSOURCE(doc AS VARIANT, at_pos AS INTEGER) AS VARIANT
     DIM target AS INTEGER = at_pos
-    DIM blocks = doc{"blocks"}
-    DIM k = 0
+    DIM blocks AS VARIANT = doc{"blocks"}
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(blocks) - 1
         IF target < blocks[k]{"end"} THEN RETURN k
     NEXT k
@@ -352,30 +352,30 @@ ENDFUNC
 ' Whether a blank line has to stand between two blocks so the source reads
 ' back as two: anything followed by a paragraph, a paragraph followed by a
 ' rule (it would turn the paragraph into a heading).
-FUNC NeedsGap(prev, nxt)
+FUNC NeedsGap(prev AS VARIANT, nxt AS VARIANT) AS VARIANT
     IF nxt{"kind"} = "para" ANDALSO nxt{"body"} <> "" THEN RETURN TRUE
     IF prev{"kind"} = "para" ANDALSO nxt{"kind"} = "rule" THEN RETURN TRUE
     IF prev{"kind"} = "item" ANDALSO nxt{"kind"} <> "item" THEN RETURN TRUE
     RETURN FALSE
 ENDFUNC
 
-FUNC Gap(prev, nxt)
+FUNC Gap(prev AS MAP, nxt AS MAP) AS MAP
     IF prev{"tail"} = "" ANDALSO NeedsGap(prev, nxt) THEN prev{"tail"} = prev{"eol"}
     RETURN prev
 ENDFUNC
 
 ' A block for a paragraph that shows runs, modelled on model, drawn as the
 ' paragraph currently looks (drawn$).
-FUNC Rebuild(model, runs, drawn$)
+FUNC Rebuild(model AS MAP, runs AS ARRAY, drawn$) AS MAP
     DIM body$ = MDRICH.BODY$(model, runs, drawn$)
-    DIM nb = 0
+    DIM nb AS VARIANT = 0
     IF body$ = "" ANDALSO model{"kind"} = "para" THEN
         nb = MDRICH.NEWBLOCK("para", model)
         nb{"body"} = ""
     ELSEIF body$ = model{"body"} THEN
         nb = model
     ELSE
-        DIM parsed = MDRICH.BLOCKS(body$)
+        DIM parsed AS ARRAY = MDRICH.BLOCKS(body$)
         IF LEN(parsed) = 0 THEN
             nb = MDRICH.NEWBLOCK("para", model)
             nb{"body"} = ""
@@ -394,25 +394,25 @@ FUNC Rebuild(model, runs, drawn$)
 ENDFUNC
 
 ' TRUE when byte i of t$ continues a UTF-8 character.
-FUNC IsCont(t$, i)
+FUNC IsCont(t$, i AS DOUBLE) AS BOOLEAN
     IF i < 0 ORELSE i >= LEN(t$) THEN RETURN FALSE
-    DIM c = BYTEAT(t$, i)
+    DIM c AS INTEGER = BYTEAT(t$, i)
     RETURN c >= 128 ANDALSO c < 192
 ENDFUNC
 
 ' The source span between old and new text, trimmed to what differs. Both
 ' ends fall on character boundaries, so a changed character is replaced
 ' whole even where its first bytes agree (ä and ü share C3).
-FUNC Span(old$, new$, base)
-    DIM p = 0
-    DIM lim = MIN([LEN(old$), LEN(new$)])
+FUNC Span(old$, new$, base AS DOUBLE) AS MAP
+    DIM p AS INTEGER = 0
+    DIM lim AS DOUBLE = MIN([LEN(old$), LEN(new$)])
     DO WHILE p < lim ANDALSO MID$(old$, p, 1) = MID$(new$, p, 1)
         p = p + 1
     LOOP
     DO WHILE p > 0 ANDALSO (IsCont(old$, p) ORELSE IsCont(new$, p))
         p = p - 1
     LOOP
-    DIM s = 0
+    DIM s AS INTEGER = 0
     DO WHILE s < lim - p ANDALSO MID$(old$, LEN(old$) - 1 - s, 1) = MID$(new$, LEN(new$) - 1 - s, 1)
         s = s + 1
     LOOP
@@ -427,7 +427,7 @@ FUNC Span(old$, new$, base)
     RETURN d
 ENDFUNC
 
-FUNC NoChange()
+FUNC NoChange() AS VARIANT
     DIM d AS MAP
     d{"changed"} = FALSE
     d{"start"} = 0
@@ -441,21 +441,21 @@ ENDFUNC
 ' last line of the block leaves it: that line goes and the new paragraph,
 ' with whatever was typed into it since, stays. Answers the view's
 ' paragraphs as they are afterwards.
-FUNC KeepInBlock(doc, vp)
+FUNC KeepInBlock(doc AS MAP, vp AS MAP) AS MAP
     DIM rt AS DOUBLE = doc{"rt"}
-    DIM newt = vp{"texts"}
-    DIM oldt = doc{"vtexts"}
-    DIM blocks = doc{"blocks"}
+    DIM newt AS ARRAY = vp{"texts"}
+    DIM oldt AS ARRAY = doc{"vtexts"}
+    DIM blocks AS ARRAY = doc{"blocks"}
     IF LEN(blocks) = 0 ORELSE LEN(oldt) <> LEN(blocks) ORELSE LEN(newt) <> LEN(oldt) + 1 THEN RETURN vp
     IF FORM.GET(rt, "SELLENGTH") <> 0 THEN RETURN vp
     DIM caret AS INTEGER = FORM.GET(rt, "SELSTART")
     ' after Enter the caret is in the paragraph split off, at its start
     ' unless more was typed before this sync
-    DIM p = ParaAt(vp, caret) - 1
+    DIM p AS VARIANT = ParaAt(vp, caret) - 1
     IF p < 0 ORELSE p >= LEN(blocks) THEN RETURN vp
     DIM kind$ = blocks[p]{"kind"}
     IF kind$ <> "code" ANDALSO kind$ <> "raw" THEN RETURN vp
-    DIM k = 0
+    DIM k AS DOUBLE = 0
     FOR k = 0 TO p - 1
         IF newt[k] <> oldt[k] THEN RETURN vp
     NEXT k
@@ -483,21 +483,21 @@ ENDFUNC
 
 ' Reconciles the source with the view after an edit there. Answers a map:
 ' changed, and the source span start / old_len / text that replaces it.
-EXPORT FUNC VIEWCHANGED(doc)
+EXPORT FUNC VIEWCHANGED(doc AS MAP) AS MAP
     DIM rt AS DOUBLE = doc{"rt"}
-    DIM vp = KeepInBlock(doc, ViewParas(rt))
-    DIM newt = vp{"texts"}
-    DIM oldt = doc{"vtexts"}
-    DIM blocks = doc{"blocks"}
+    DIM vp AS MAP = KeepInBlock(doc, ViewParas(rt))
+    DIM newt AS ARRAY = vp{"texts"}
+    DIM oldt AS ARRAY = doc{"vtexts"}
+    DIM blocks AS ARRAY = doc{"blocks"}
     ' an empty document still shows one empty paragraph, which is no block
     IF LEN(blocks) = 0 THEN oldt = []
-    DIM n_old = LEN(oldt)
-    DIM n_new = LEN(newt)
-    DIM p = 0
+    DIM n_old AS INTEGER = LEN(oldt)
+    DIM n_new AS INTEGER = LEN(newt)
+    DIM p AS INTEGER = 0
     DO WHILE p < n_old ANDALSO p < n_new ANDALSO oldt[p] = newt[p]
         p = p + 1
     LOOP
-    DIM s = 0
+    DIM s AS INTEGER = 0
     DO WHILE s < n_old - p ANDALSO s < n_new - p ANDALSO oldt[n_old - 1 - s] = newt[n_new - 1 - s]
         s = s + 1
     LOOP
@@ -505,11 +505,11 @@ EXPORT FUNC VIEWCHANGED(doc)
     ' leaves the text alone
     DIM sel_start AS INTEGER = FORM.GET(rt, "SELSTART")
     DIM sel_len AS INTEGER = FORM.GET(rt, "SELLENGTH")
-    DIM sel_a = ParaAt(vp, sel_start)
+    DIM sel_a AS DOUBLE = ParaAt(vp, sel_start)
     DIM sel_end AS INTEGER = sel_start + sel_len
-    DIM sel_b = ParaAt(vp, sel_end)
-    DIM na = p
-    DIM nb = n_new - s
+    DIM sel_b AS DOUBLE = ParaAt(vp, sel_end)
+    DIM na AS DOUBLE = p
+    DIM nb AS DOUBLE = n_new - s
     IF nb <= na ANDALSO n_new = n_old THEN
         na = sel_a
         nb = sel_b + 1
@@ -517,25 +517,25 @@ EXPORT FUNC VIEWCHANGED(doc)
         IF sel_a < na THEN na = sel_a
         IF sel_b + 1 > nb THEN nb = sel_b + 1
     ENDIF
-    DIM oa = na
-    DIM ob = nb - n_new + n_old
+    DIM oa AS DOUBLE = na
+    DIM ob AS DOUBLE = nb - n_new + n_old
     IF nb > n_new THEN nb = n_new
     IF oa > LEN(blocks) THEN oa = LEN(blocks)
     IF ob > LEN(blocks) THEN ob = LEN(blocks)
     IF ob < oa THEN ob = oa
 
-    DIM runs = RunsOf(rt, vp, na, nb)
-    DIM q = ob - oa
-    DIM m = nb - na
+    DIM runs AS ARRAY = RunsOf(rt, vp, na, nb)
+    DIM q AS DOUBLE = ob - oa
+    DIM m AS DOUBLE = nb - na
     IF m = 0 ANDALSO q = 0 THEN RETURN NoChange()
 
     ' Which new paragraph is which old block: in order, except that new
     ' empty paragraphs in front of an unchanged run of old ones are new
     ' blocks (Enter at the start of a paragraph).
-    DIM lead_new = 0
-    DIM k = 0
+    DIM lead_new AS DOUBLE = 0
+    DIM k AS INTEGER = 0
     IF m > q ANDALSO q > 0 THEN
-        DIM aligned = TRUE
+        DIM aligned AS BOOLEAN = TRUE
         FOR k = 0 TO q - 1
             IF newt[na + m - q + k] <> oldt[oa + k] THEN aligned = FALSE
         NEXT k
@@ -549,20 +549,20 @@ EXPORT FUNC VIEWCHANGED(doc)
     IF q > 0 THEN end_tail$ = blocks[ob - 1]{"tail"}
     DIM first_lead$ = ""
     IF LEN(blocks) > 0 THEN first_lead$ = blocks[0]{"lead"}
-    DIM fresh = []
-    DIM redraw = []
-    DIM identity = []
-    DIM j = 0
+    DIM fresh AS ARRAY = []
+    DIM redraw AS ARRAY = []
+    DIM identity AS ARRAY = []
+    DIM j AS DOUBLE = 0
     FOR j = 0 TO m - 1
-        DIM model = 0
+        DIM model AS VARIANT = 0
         DIM drawn$ = "para"
-        DIM idx = j - lead_new
-        DIM is_old = idx >= 0 ANDALSO idx < q
+        DIM idx AS DOUBLE = j - lead_new
+        DIM is_old AS BOOLEAN = idx >= 0 ANDALSO idx < q
         IF is_old THEN
             model = blocks[oa + idx]
             drawn$ = model{"kind"}
         ELSE
-            DIM prev = 0
+            DIM prev AS VARIANT = 0
             IF j < lead_new THEN
                 prev = blocks[oa]
             ELSEIF LEN(fresh) > 0 THEN
@@ -579,7 +579,7 @@ EXPORT FUNC VIEWCHANGED(doc)
         ENDIF
         DIM keep_lead$ = model{"lead"}
         DIM keep_tail$ = model{"tail"}
-        DIM nbk = Rebuild(model, runs[j], drawn$)
+        DIM nbk AS MAP = Rebuild(model, runs[j], drawn$)
         nbk{"lead"} = ""
         nbk{"tail"} = ""
         IF is_old THEN
@@ -588,7 +588,7 @@ EXPORT FUNC VIEWCHANGED(doc)
         ENDIF
         fresh = APPEND(fresh, nbk)
         identity = APPEND(identity, is_old)
-        DIM again = NOT is_old ORELSE drawn$ <> nbk{"kind"} ORELSE NOT MDRICH.SAME(nbk, runs[j])
+        DIM again AS BOOLEAN = NOT is_old ORELSE drawn$ <> nbk{"kind"} ORELSE NOT MDRICH.SAME(nbk, runs[j])
         IF nbk{"kind"} = "item" ANDALSO nbk{"ordered"} THEN
             IF LEFT$(newt[na + j], LEN(nbk{"marker"}) + 1) <> nbk{"marker"} + TAB_SYNC THEN again = TRUE
         ENDIF
@@ -597,13 +597,13 @@ EXPORT FUNC VIEWCHANGED(doc)
         redraw = APPEND(redraw, again)
     NEXT j
 
-    DIM before = []
+    DIM before AS ARRAY = []
     IF oa > 0 THEN before = TAKE(oa, blocks)
-    DIM after = []
+    DIM after AS ARRAY = []
     IF ob < LEN(blocks) THEN after = DROP(ob, blocks)
-    DIM old_from = 0
+    DIM old_from AS DOUBLE = 0
     IF oa > 0 THEN old_from = blocks[oa - 1]{"start"}
-    DIM old_to = LEN(doc{"src"})
+    DIM old_to AS DOUBLE = LEN(doc{"src"})
     IF ob < LEN(blocks) THEN old_to = blocks[ob]{"end"}
     DIM old_span$ = MID$(doc{"src"}, old_from, old_to - old_from)
 
@@ -619,7 +619,7 @@ EXPORT FUNC VIEWCHANGED(doc)
         ENDIF
         IF oa = 0 ANDALSO q > 0 THEN fresh[0]{"lead"} = first_lead$
     ENDIF
-    DIM g = 0
+    DIM g AS INTEGER = 0
     FOR g = 0 TO LEN(fresh) - 2
         fresh[g] = Gap(fresh[g], fresh[g + 1])
     NEXT g
@@ -627,7 +627,7 @@ EXPORT FUNC VIEWCHANGED(doc)
     IF LEN(fresh) > 0 ANDALSO LEN(after) > 0 THEN fresh[LEN(fresh) - 1] = Gap(fresh[LEN(fresh) - 1], after[0])
     IF LEN(fresh) = 0 ANDALSO LEN(before) > 0 ANDALSO LEN(after) > 0 THEN before[LEN(before) - 1] = Gap(before[LEN(before) - 1], after[0])
 
-    DIM whole = []
+    DIM whole AS ARRAY = []
     FOR k = 0 TO LEN(before) - 1
         whole = APPEND(whole, before[k])
     NEXT k
@@ -638,19 +638,19 @@ EXPORT FUNC VIEWCHANGED(doc)
         whole = APPEND(whole, after[k])
     NEXT k
     ' the old blocks share their maps with whole: their ends are read now
-    DIM old_ends = []
+    DIM old_ends AS ARRAY = []
     FOR k = 0 TO LEN(blocks) - 1
         old_ends = APPEND(old_ends, blocks[k]{"end"})
     NEXT k
-    DIM rn = Renumber(whole, oa, oa + LEN(fresh))
+    DIM rn AS MAP = Renumber(whole, oa, oa + LEN(fresh))
     whole = Offsets(rn{"blocks"})
-    DIM renumbered = rn{"changed"}
-    DIM grown = LEN(fresh) - q
-    DIM last_ren = -1
+    DIM renumbered AS ARRAY = rn{"changed"}
+    DIM grown AS DOUBLE = LEN(fresh) - q
+    DIM last_ren AS DOUBLE = -1
     IF LEN(renumbered) > 0 THEN last_ren = renumbered[LEN(renumbered) - 1]
-    DIM new_from = 0
+    DIM new_from AS DOUBLE = 0
     IF oa > 0 THEN new_from = whole[oa - 1]{"start"}
-    DIM new_to = LEN(JoinSrc$(whole, 0, LEN(whole)))
+    DIM new_to AS DOUBLE = LEN(JoinSrc$(whole, 0, LEN(whole)))
     IF ob < LEN(blocks) THEN new_to = whole[oa + LEN(fresh)]{"end"}
     ' items renumbered past the edit belong to the span too
     IF last_ren >= oa + LEN(fresh) THEN
@@ -664,23 +664,23 @@ EXPORT FUNC VIEWCHANGED(doc)
         IF renumbered[k] >= oa ANDALSO renumbered[k] < oa + m THEN redraw[renumbered[k] - oa] = TRUE
     NEXT k
     DIM new_src$ = JoinSrc$(whole, 0, LEN(whole))
-    DIM d = Span(old_span$, MID$(new_src$, new_from, new_to - new_from), old_from)
+    DIM d AS MAP = Span(old_span$, MID$(new_src$, new_from, new_to - new_from), old_from)
     doc{"blocks"} = whole
     doc{"src"} = new_src$
 
     ' redraw the paragraphs whose look no longer fits their block, keeping
     ' the caret the same distance from its paragraph's end
     DIM caret AS INTEGER = FORM.GET(rt, "SELSTART")
-    DIM caret_para = ParaAt(vp, caret)
+    DIM caret_para AS DOUBLE = ParaAt(vp, caret)
     DIM from_end AS INTEGER = ParaEnd(vp, caret_para) - caret
-    DIM touched = FALSE
+    DIM touched AS BOOLEAN = FALSE
     j = 0
     DO WHILE j < m
         IF NOT redraw[j] THEN
             j = j + 1
             CONTINUEDO
         ENDIF
-        DIM run_end = j
+        DIM run_end AS VARIANT = j
         DO WHILE run_end < m ANDALSO redraw[run_end]
             run_end = run_end + 1
         LOOP
@@ -691,15 +691,15 @@ EXPORT FUNC VIEWCHANGED(doc)
     ' the numbers are drawn as text: an item renumbered past the edit is
     ' drawn again too
     FOR k = 0 TO LEN(renumbered) - 1
-        DIM ri = renumbered[k]
+        DIM ri AS VARIANT = renumbered[k]
         IF ri >= oa + m THEN
             ReplaceParas(doc, na + ri - oa, na + ri - oa + 1, [whole[ri]])
             touched = TRUE
         ENDIF
     NEXT k
     IF touched THEN
-        DIM vp2 = ViewParas(rt)
-        DIM cp = MIN([caret_para, LEN(vp2{"texts"}) - 1])
+        DIM vp2 AS VARIANT = ViewParas(rt)
+        DIM cp AS VARIANT = MIN([caret_para, LEN(vp2{"texts"}) - 1])
         DIM at_pos AS INTEGER = ParaEnd(vp2, cp) - from_end
         IF at_pos < ParaStart(vp2, cp) THEN at_pos = ParaStart(vp2, cp)
         FORM.SET(rt, "SELSTART", at_pos)
@@ -711,18 +711,18 @@ ENDFUNC
 
 ' Takes a new source (an edit in the source editor) and redraws the blocks
 ' that changed. Answers TRUE when the view changed.
-EXPORT FUNC SOURCECHANGED(doc, md$)
+EXPORT FUNC SOURCECHANGED(doc AS MAP, md$) AS BOOLEAN
     IF md$ = doc{"src"} THEN RETURN FALSE
     DIM rt AS DOUBLE = doc{"rt"}
-    DIM old = doc{"blocks"}
-    DIM fresh = MDRICH.BLOCKS(md$)
-    DIM n_old = LEN(old)
-    DIM n_new = LEN(fresh)
-    DIM p = 0
+    DIM old AS ARRAY = doc{"blocks"}
+    DIM fresh AS ARRAY = MDRICH.BLOCKS(md$)
+    DIM n_old AS INTEGER = LEN(old)
+    DIM n_new AS INTEGER = LEN(fresh)
+    DIM p AS INTEGER = 0
     DO WHILE p < n_old ANDALSO p < n_new ANDALSO SameBlock(old[p], fresh[p])
         p = p + 1
     LOOP
-    DIM s = 0
+    DIM s AS INTEGER = 0
     DO WHILE s < n_old - p ANDALSO s < n_new - p ANDALSO SameBlock(old[n_old - 1 - s], fresh[n_new - 1 - s])
         s = s + 1
     LOOP
@@ -737,14 +737,14 @@ EXPORT FUNC SOURCECHANGED(doc, md$)
 ENDFUNC
 
 ' Two blocks draw the same paragraph.
-FUNC SameBlock(a, b)
+FUNC SameBlock(a AS MAP, b AS MAP) AS BOOLEAN
     IF a{"body"} <> b{"body"} ORELSE a{"kind"} <> b{"kind"} THEN RETURN FALSE
     IF a{"kind"} = "item" THEN RETURN a{"level"} = b{"level"}
     RETURN TRUE
 ENDFUNC
 
 ' Block b as ordered item number n, its marker's delimiter kept.
-FUNC WithNumber(b, n)
+FUNC WithNumber(b AS VARIANT, n AS VARIANT) AS VARIANT
     DIM old_m$ = b{"marker"}
     DIM new_m$ = STR$(n) + RIGHT$(old_m$, 1)
     DIM ind$ = b{"indent"}
@@ -759,14 +759,14 @@ ENDFUNC
 ' after the one before it. Past b the first item that already has its
 ' number ends the walk, so a list nobody touched keeps its bytes. Nested
 ' items are passed over. Answers {blocks, changed: indices renumbered}.
-FUNC Renumber(blocks, a, b)
-    DIM changed = []
-    DIM expect = -1
-    DIM lvl = -1
+FUNC Renumber(blocks AS ARRAY, a AS DOUBLE, b AS DOUBLE) AS MAP
+    DIM changed AS ARRAY = []
+    DIM expect AS DOUBLE = -1
+    DIM lvl AS DOUBLE = -1
     DIM delim$ = ""
-    DIM k = 0
+    DIM k AS DOUBLE = 0
     IF a > 0 ANDALSO a <= LEN(blocks) THEN
-        DIM pb = blocks[a - 1]
+        DIM pb AS MAP = blocks[a - 1]
         IF pb{"kind"} = "item" ANDALSO pb{"ordered"} THEN
             expect = pb{"number"} + 1
             lvl = pb{"level"}
@@ -774,7 +774,7 @@ FUNC Renumber(blocks, a, b)
         ENDIF
     ENDIF
     FOR k = MAX([0, a]) TO LEN(blocks) - 1
-        DIM bk = blocks[k]
+        DIM bk AS MAP = blocks[k]
         IF bk{"kind"} <> "item" THEN EXITFOR
         IF lvl >= 0 ANDALSO bk{"level"} > lvl THEN CONTINUEFOR
         IF lvl >= 0 ANDALSO bk{"level"} < lvl THEN EXITFOR
@@ -807,9 +807,9 @@ ENDFUNC
 ' Inserts Markdown after block k (k = -1: at the top) as blocks of their
 ' own, with the blank lines that keep them apart, and puts the view caret
 ' at the first of them. Answers the source span as VIEWCHANGED does.
-EXPORT FUNC INSERT(doc, k, md$)
+EXPORT FUNC INSERT(doc AS VARIANT, k AS VARIANT, md$) AS VARIANT
     DIM rt AS DOUBLE = doc{"rt"}
-    DIM blocks = doc{"blocks"}
+    DIM blocks AS VARIANT = doc{"blocks"}
     DIM src$ = doc{"src"}
     DIM eol$ = CHR$(10)
     IF LEN(blocks) > 0 THEN eol$ = blocks[0]{"eol"}
@@ -830,7 +830,7 @@ EXPORT FUNC INSERT(doc, k, md$)
     d{"start"} = at_pos
     d{"old_len"} = 0
     d{"text"} = lead$ + piece$
-    DIM redrawn = SOURCECHANGED(doc, head$ + lead$ + piece$ + rest$)
+    DIM redrawn AS VARIANT = SOURCECHANGED(doc, head$ + lead$ + piece$ + rest$)
     DIM first AS INTEGER = CINT(BLOCKOFSOURCE(doc, at_pos + LEN(lead$)))
     FORM.SET(rt, "SELSTART", CINT(VIEWPOS(doc, first)))
     FORM.SET(rt, "SELLENGTH", 0)
@@ -840,21 +840,21 @@ ENDFUNC
 ' Turns block k into another kind (para, heading with a level, item,
 ' ordered item, quote, code), keeping its text. Answers the source span as
 ' VIEWCHANGED does.
-EXPORT FUNC SETKIND(doc, k, kind$, level = 1)
+EXPORT FUNC SETKIND(doc AS VARIANT, k AS VARIANT, kind$, level AS DOUBLE = 1) AS VARIANT
     DIM rt AS DOUBLE = doc{"rt"}
-    DIM blocks = doc{"blocks"}
+    DIM blocks AS VARIANT = doc{"blocks"}
     IF k < 0 ORELSE k >= LEN(blocks) THEN RETURN NoChange()
-    DIM old = blocks[k]
-    DIM old_ends = []
-    DIM bi = 0
+    DIM old AS VARIANT = blocks[k]
+    DIM old_ends AS ARRAY = []
+    DIM bi AS INTEGER = 0
     FOR bi = 0 TO LEN(blocks) - 1
         old_ends = APPEND(old_ends, blocks[bi]{"end"})
     NEXT bi
-    DIM vp = ViewParas(rt)
-    DIM runs = RunsOf(rt, vp, k, k + 1)
+    DIM vp AS VARIANT = ViewParas(rt)
+    DIM runs AS VARIANT = RunsOf(rt, vp, k, k + 1)
     DIM want$ = kind$
     IF kind$ = "ordered" THEN want$ = "item"
-    DIM model = MDRICH.NEWBLOCK(want$, old)
+    DIM model AS VARIANT = MDRICH.NEWBLOCK(want$, old)
     IF want$ = "heading" THEN model{"level"} = level
     IF kind$ = "ordered" THEN
         model{"ordered"} = TRUE
@@ -871,10 +871,10 @@ EXPORT FUNC SETKIND(doc, k, kind$, level = 1)
         model{"ordered"} = FALSE
         model{"cont"} = "  "
     ENDIF
-    DIM nb = Rebuild(model, runs[0], old{"kind"})
+    DIM nb AS VARIANT = Rebuild(model, runs[0], old{"kind"})
     nb{"lead"} = old{"lead"}
     nb{"tail"} = old{"tail"}
-    DIM old_from = old{"start"}
+    DIM old_from AS VARIANT = old{"start"}
     DIM old_span$ = old{"src"}
     blocks[k] = nb
     IF k > 0 THEN blocks[k - 1] = Gap(blocks[k - 1], nb)
@@ -883,15 +883,15 @@ EXPORT FUNC SETKIND(doc, k, kind$, level = 1)
         old_from = blocks[k - 1]{"start"}
         old_span$ = MID$(doc{"src"}, old_from, old{"end"} - old_from)
     ENDIF
-    DIM rn = Renumber(Offsets(blocks), k, k + 1)
+    DIM rn AS VARIANT = Renumber(Offsets(blocks), k, k + 1)
     blocks = Offsets(rn{"blocks"})
-    DIM renumbered = rn{"changed"}
+    DIM renumbered AS VARIANT = rn{"changed"}
     doc{"blocks"} = blocks
     DIM new_src$ = JoinSrc$(blocks, 0, LEN(blocks))
-    DIM span_to = k
+    DIM span_to AS VARIANT = k
     IF LEN(renumbered) > 0 THEN span_to = MAX([k, renumbered[LEN(renumbered) - 1]])
     IF span_to > k THEN old_span$ = MID$(doc{"src"}, old_from, old_ends[span_to] - old_from)
-    DIM d = Span(old_span$, MID$(new_src$, old_from, blocks[span_to]{"end"} - old_from), old_from)
+    DIM d AS VARIANT = Span(old_span$, MID$(new_src$, old_from, blocks[span_to]{"end"} - old_from), old_from)
     doc{"src"} = new_src$
     DIM caret AS INTEGER = FORM.GET(rt, "SELSTART")
     DIM from_end AS INTEGER = ParaEnd(vp, k) - caret
@@ -899,7 +899,7 @@ EXPORT FUNC SETKIND(doc, k, kind$, level = 1)
     FOR bi = 0 TO LEN(renumbered) - 1
         IF renumbered[bi] <> k THEN ReplaceParas(doc, renumbered[bi], renumbered[bi] + 1, [blocks[renumbered[bi]]])
     NEXT bi
-    DIM vp2 = ViewParas(rt)
+    DIM vp2 AS VARIANT = ViewParas(rt)
     FORM.SET(rt, "SELSTART", MAX([ParaStart(vp2, k), ParaEnd(vp2, k) - from_end]))
     doc{"vtexts"} = vp2{"texts"}
     RETURN d
@@ -907,23 +907,23 @@ ENDFUNC
 
 ' Where the view caret is in a table: {block, row, col} with row 0 the
 ' header, or block -1 outside a table.
-EXPORT FUNC TABLEPOS(doc)
+EXPORT FUNC TABLEPOS(doc AS VARIANT) AS VARIANT
     DIM rt AS DOUBLE = doc{"rt"}
-    DIM vp = ViewParas(rt)
+    DIM vp AS VARIANT = ViewParas(rt)
     DIM caret AS INTEGER = FORM.GET(rt, "SELSTART")
-    DIM k = ParaAt(vp, caret)
+    DIM k AS VARIANT = ParaAt(vp, caret)
     DIM r AS MAP
     r{"block"} = -1
     r{"row"} = 0
     r{"col"} = 0
-    DIM blocks = doc{"blocks"}
+    DIM blocks AS VARIANT = doc{"blocks"}
     IF k >= LEN(blocks) THEN RETURN r
     IF blocks[k]{"kind"} <> "table" THEN RETURN r
     DIM before$ = LEFT$(vp{"texts"}[k], caret - ParaStart(vp, k))
     r{"block"} = k
     r{"row"} = MAX([0, LEN(SPLIT(before$, ROW_ON_SYNC)) - 2])
     DIM in_row$ = before$
-    DIM row_at = INSTR(before$, ROW_ON_SYNC)
+    DIM row_at AS INTEGER = INSTR(before$, ROW_ON_SYNC)
     DO WHILE row_at >= 0
         in_row$ = MID$(before$, row_at + LEN(ROW_ON_SYNC), LEN(before$))
         row_at = INSTR(row_at + 1, before$, ROW_ON_SYNC)
@@ -934,46 +934,46 @@ ENDFUNC
 
 ' The same for a source byte offset: the line of the table it is on (the
 ' delimiter row counts as the header) and the cells left of it.
-EXPORT FUNC SOURCETABLEPOS(doc, at_pos AS INTEGER)
+EXPORT FUNC SOURCETABLEPOS(doc AS VARIANT, at_pos AS INTEGER) AS VARIANT
     DIM r AS MAP
     r{"block"} = -1
     r{"row"} = 0
     r{"col"} = 0
-    DIM blocks = doc{"blocks"}
+    DIM blocks AS VARIANT = doc{"blocks"}
     IF LEN(blocks) = 0 THEN RETURN r
-    DIM k = BLOCKOFSOURCE(doc, at_pos)
-    DIM b = blocks[k]
+    DIM k AS VARIANT = BLOCKOFSOURCE(doc, at_pos)
+    DIM b AS VARIANT = blocks[k]
     IF b{"kind"} <> "table" THEN RETURN r
-    DIM body_at = b{"start"} + LEN(b{"lead"})
+    DIM body_at AS VARIANT = b{"start"} + LEN(b{"lead"})
     DIM before$ = MID$(doc{"src"}, body_at, MAX([0, MIN([at_pos - body_at, LEN(b{"body"})])]))
-    DIM lines = SPLIT(before$, b{"eol"})
-    DIM line_no = LEN(lines) - 1
+    DIM lines AS ARRAY = SPLIT(before$, b{"eol"})
+    DIM line_no AS VARIANT = LEN(lines) - 1
     r{"block"} = k
     r{"row"} = MAX([0, line_no - 1])
-    DIM cols = LEN(MDRICH.CELLS(lines[line_no] + "x")) - 1
+    DIM cols AS VARIANT = LEN(MDRICH.CELLS(lines[line_no] + "x")) - 1
     r{"col"} = MAX([0, cols])
     RETURN r
 ENDFUNC
 
 ' The source lines of table block k, and a row of empty cells for it.
-FUNC TableLines(doc, k)
-    DIM b = doc{"blocks"}[k]
+FUNC TableLines(doc AS VARIANT, k AS VARIANT) AS VARIANT
+    DIM b AS VARIANT = doc{"blocks"}[k]
     DIM body$ = b{"body"}
     IF RIGHT$(body$, LEN(b{"eol"})) = b{"eol"} THEN body$ = LEFT$(body$, LEN(body$) - LEN(b{"eol"}))
     RETURN SPLIT(body$, b{"eol"})
 ENDFUNC
 
-FUNC TableLine$(cells, pipes)
+FUNC TableLine$(cells AS VARIANT, pipes AS VARIANT)
     DIM row_text$ = JOIN(cells, " | ")
     IF pipes THEN row_text$ = "| " + row_text$ + " |"
     RETURN row_text$
 ENDFUNC
 
 ' Replaces table block k's lines and redraws; answers the span.
-FUNC SetTableLines(doc, k, lines)
-    DIM b = doc{"blocks"}[k]
+FUNC SetTableLines(doc AS VARIANT, k AS VARIANT, lines AS VARIANT) AS VARIANT
+    DIM b AS VARIANT = doc{"blocks"}[k]
     DIM old$ = doc{"src"}
-    DIM at_pos = b{"start"} + LEN(b{"lead"})
+    DIM at_pos AS VARIANT = b{"start"} + LEN(b{"lead"})
     DIM new_body$ = JOIN(lines, b{"eol"})
     IF RIGHT$(b{"body"}, LEN(b{"eol"})) = b{"eol"} THEN new_body$ = new_body$ + b{"eol"}
     DIM new$ = LEFT$(old$, at_pos) + new_body$ + MID$(old$, at_pos + LEN(b{"body"}), LEN(old$))
@@ -982,18 +982,18 @@ FUNC SetTableLines(doc, k, lines)
     d{"start"} = at_pos
     d{"old_len"} = LEN(b{"body"})
     d{"text"} = new_body$
-    DIM redrawn = SOURCECHANGED(doc, new$)
+    DIM redrawn AS VARIANT = SOURCECHANGED(doc, new$)
     RETURN d
 ENDFUNC
 
 ' Puts the view caret into cell (row, col) of table block k.
-SUB CaretToCell(doc, k, row, col)
+SUB CaretToCell(doc AS VARIANT, k AS VARIANT, row AS VARIANT, col AS VARIANT)
     DIM rt AS DOUBLE = doc{"rt"}
-    DIM vp = ViewParas(rt)
+    DIM vp AS VARIANT = ViewParas(rt)
     IF k >= LEN(vp{"texts"}) THEN RETURN
     DIM t$ = vp{"texts"}[k]
-    DIM p = 0
-    DIM n = 0
+    DIM p AS DOUBLE = 0
+    DIM n AS INTEGER = 0
     FOR n = 0 TO row
         p = INSTR(p, t$, ROW_ON_SYNC) + LEN(ROW_ON_SYNC) + 2
     NEXT n
@@ -1007,48 +1007,48 @@ ENDSUB
 ' Adds an empty row below the row the view caret is in (below the header
 ' for the header row), or with from_source the row at source offset src_pos.
 ' Answers the span, unchanged outside a table.
-EXPORT FUNC ADDROW(doc, from_source = FALSE, src_pos = 0)
-    DIM pos = TABLEPOS(doc)
+EXPORT FUNC ADDROW(doc AS VARIANT, from_source AS BOOLEAN = FALSE, src_pos AS DOUBLE = 0) AS VARIANT
+    DIM pos AS VARIANT = TABLEPOS(doc)
     IF from_source THEN pos = SOURCETABLEPOS(doc, src_pos)
     IF pos{"block"} < 0 THEN RETURN NoChange()
-    DIM k = pos{"block"}
-    DIM b = doc{"blocks"}[k]
-    DIM lines = TableLines(doc, k)
-    DIM empties = []
-    DIM c = 0
+    DIM k AS VARIANT = pos{"block"}
+    DIM b AS VARIANT = doc{"blocks"}[k]
+    DIM lines AS VARIANT = TableLines(doc, k)
+    DIM empties AS ARRAY = []
+    DIM c AS INTEGER = 0
     FOR c = 1 TO LEN(MDRICH.CELLS(lines[1]))
         empties = APPEND(empties, " ")
     NEXT c
-    DIM at_line = pos{"row"} + 2
+    DIM at_line AS VARIANT = pos{"row"} + 2
     IF pos{"row"} = 0 THEN at_line = 2
-    DIM out = []
-    DIM i = 0
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(lines) - 1
         IF i = at_line THEN out = APPEND(out, TableLine$(empties, b{"pipes"}))
         out = APPEND(out, lines[i])
     NEXT i
     IF at_line >= LEN(lines) THEN out = APPEND(out, TableLine$(empties, b{"pipes"}))
-    DIM d = SetTableLines(doc, k, out)
+    DIM d AS VARIANT = SetTableLines(doc, k, out)
     CaretToCell(doc, k, at_line - 1, 0)
     RETURN d
 ENDFUNC
 
 ' Adds an empty column right of the cell the view caret is in, or with
 ' from_source the cell at source offset src_pos.
-EXPORT FUNC ADDCOL(doc, from_source = FALSE, src_pos = 0)
-    DIM pos = TABLEPOS(doc)
+EXPORT FUNC ADDCOL(doc AS VARIANT, from_source AS BOOLEAN = FALSE, src_pos AS DOUBLE = 0) AS VARIANT
+    DIM pos AS VARIANT = TABLEPOS(doc)
     IF from_source THEN pos = SOURCETABLEPOS(doc, src_pos)
     IF pos{"block"} < 0 THEN RETURN NoChange()
-    DIM k = pos{"block"}
-    DIM b = doc{"blocks"}[k]
-    DIM lines = TableLines(doc, k)
-    DIM after = pos{"col"}
-    DIM out = []
-    DIM i = 0
+    DIM k AS VARIANT = pos{"block"}
+    DIM b AS VARIANT = doc{"blocks"}[k]
+    DIM lines AS VARIANT = TableLines(doc, k)
+    DIM after AS VARIANT = pos{"col"}
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(lines) - 1
-        DIM cells = MDRICH.CELLS(lines[i])
-        DIM fresh = []
-        DIM c = 0
+        DIM cells AS VARIANT = MDRICH.CELLS(lines[i])
+        DIM fresh AS ARRAY = []
+        DIM c AS INTEGER = 0
         FOR c = 0 TO LEN(cells) - 1
             fresh = APPEND(fresh, cells[c])
             IF c = after THEN fresh = APPEND(fresh, IIF(i = 1, "---", " "))
@@ -1056,13 +1056,13 @@ EXPORT FUNC ADDCOL(doc, from_source = FALSE, src_pos = 0)
         IF after >= LEN(cells) THEN fresh = APPEND(fresh, IIF(i = 1, "---", " "))
         out = APPEND(out, TableLine$(fresh, b{"pipes"}))
     NEXT i
-    DIM d = SetTableLines(doc, k, out)
+    DIM d AS VARIANT = SetTableLines(doc, k, out)
     CaretToCell(doc, k, pos{"row"}, after + 1)
     RETURN d
 ENDFUNC
 
 ' Makes the selection in the view a link to url$ and reconciles.
-EXPORT FUNC SETLINK(doc, url$)
+EXPORT FUNC SETLINK(doc AS VARIANT, url$) AS VARIANT
     DIM rt AS DOUBLE = doc{"rt"}
     DIM text$ = FORM.GET(rt, "SELTEXT")
     IF text$ = "" THEN RETURN NoChange()
@@ -1071,12 +1071,12 @@ EXPORT FUNC SETLINK(doc, url$)
     DIM sel_len AS INTEGER = FORM.GET(rt, "SELLENGTH")
     ' text typed but not yet reconciled has no block to hold the URL; a
     ' redraw while reconciling leaves the text but drops the selection
-    DIM pending = VIEWCHANGED(doc)
+    DIM pending AS VARIANT = VIEWCHANGED(doc)
     FORM.SET(rt, "SELSTART", sel_at)
     FORM.SET(rt, "SELLENGTH", sel_len)
-    DIM k = BLOCKAT(doc, sel_at)
+    DIM k AS VARIANT = BLOCKAT(doc, sel_at)
     IF k < LEN(doc{"blocks"}) THEN
-        DIM b = doc{"blocks"}[k]
+        DIM b AS VARIANT = doc{"blocks"}[k]
         DIM ln AS MAP
         ln{"text"} = text$
         ln{"inner"} = text$
@@ -1086,6 +1086,6 @@ EXPORT FUNC SETLINK(doc, url$)
     FORM.SET(rt, "SELLINK", TRUE)
     FORM.SET(rt, "SELCOLOR", 26316)
     FORM.SET(rt, "SELUNDERLINE", TRUE)
-    DIM after = VIEWCHANGED(doc)
+    DIM after AS VARIANT = VIEWCHANGED(doc)
     RETURN Span(before$, doc{"src"}, 0)
 ENDFUNC

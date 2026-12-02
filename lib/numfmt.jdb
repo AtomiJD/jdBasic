@@ -27,8 +27,8 @@ DIM gPOUND$ = CHR$(194) + CHR$(163)
 ' ── locales ────────────────────────────────────────────────────
 
 ' The locales this module knows.
-EXPORT FUNC LOCALES()
-    DIM out = []
+EXPORT FUNC LOCALES() AS ARRAY
+    DIM out AS ARRAY = []
     PUSH(out, "de-DE")
     PUSH(out, "de-AT")
     PUSH(out, "de-CH")
@@ -62,9 +62,9 @@ FUNC GroupMark$(key$)
 ENDFUNC
 
 ' The decimal mark and the group separator of a locale, as a two item array.
-EXPORT FUNC SEPARATORS(locale$)
+EXPORT FUNC SEPARATORS(locale$) AS ARRAY
     DIM key$ = LocaleKey$(locale$)
-    DIM out = []
+    DIM out AS ARRAY = []
     PUSH(out, DecimalMark$(key$))
     PUSH(out, GroupMark$(key$))
     RETURN out
@@ -73,18 +73,18 @@ ENDFUNC
 ' ── numbers ────────────────────────────────────────────────────
 
 ' Rounds to a number of decimals, a half away from zero.
-EXPORT FUNC ROUNDTO(value, decimals = 2)
-    DIM scale = 10 ^ decimals
-    DIM scaled = ABS(CDBL(value)) * scale
+EXPORT FUNC ROUNDTO(value AS DOUBLE, decimals AS DOUBLE = 2) AS DOUBLE
+    DIM scale AS DOUBLE = 10 ^ decimals
+    DIM scaled AS DOUBLE = ABS(CDBL(value)) * scale
     ' a tiny nudge keeps 1.005 from rounding down, as its binary form would
-    DIM whole = FLOOR(scaled + 0.5 + 1e-9)
-    DIM out = whole / scale
+    DIM whole AS DOUBLE = FLOOR(scaled + 0.5 + 1e-9)
+    DIM out AS DOUBLE = whole / scale
     IF value < 0 THEN out = -out
     RETURN out
 ENDFUNC
 
 ' The value with grouped thousands and a fixed number of decimals.
-EXPORT FUNC NUMBER$(value, decimals = 2, locale$ = "de-DE")
+EXPORT FUNC NUMBER$(value AS DOUBLE, decimals AS DOUBLE = 2, locale$ = "de-DE")
     DIM key$ = LocaleKey$(locale$)
     DIM body$ = Digits$(ABS(ROUNDTO(value, decimals)), decimals, key$)
     IF ROUNDTO(value, decimals) < 0 THEN RETURN "-" + body$
@@ -92,13 +92,13 @@ EXPORT FUNC NUMBER$(value, decimals = 2, locale$ = "de-DE")
 ENDFUNC
 
 ' The unsigned value rounded already: groups of three and the decimals.
-FUNC Digits$(amount, decimals, key$)
-    DIM whole = FLOOR(amount + 1e-9)
+FUNC Digits$(amount AS DOUBLE, decimals AS DOUBLE, key$)
+    DIM whole AS DOUBLE = FLOOR(amount + 1e-9)
     DIM int_part$ = STR$(CLNG(whole))
     DIM grouped$ = Grouped$(int_part$, GroupMark$(key$))
     IF decimals <= 0 THEN RETURN grouped$
-    DIM frac = amount - whole
-    DIM frac_digits = CLNG(FLOOR(frac * (10 ^ decimals) + 0.5))
+    DIM frac AS DOUBLE = amount - whole
+    DIM frac_digits AS INTEGER = CLNG(FLOOR(frac * (10 ^ decimals) + 0.5))
     IF frac_digits >= 10 ^ decimals THEN
         frac_digits = 0
         grouped$ = Grouped$(STR$(CLNG(whole) + 1), GroupMark$(key$))
@@ -108,10 +108,10 @@ ENDFUNC
 
 FUNC Grouped$(digits$, mark$)
     IF LEN(digits$) <= 3 THEN RETURN digits$
-    DIM parts = []
-    DIM head = LEN(digits$) MOD 3
+    DIM parts AS ARRAY = []
+    DIM head AS DOUBLE = LEN(digits$) MOD 3
     IF head > 0 THEN PUSH(parts, LEFT$(digits$, head))
-    DIM at = head
+    DIM at AS DOUBLE = head
     DO WHILE at < LEN(digits$)
         PUSH(parts, MID$(digits$, at, 3))
         at = at + 3
@@ -140,12 +140,12 @@ EXPORT FUNC SYMBOL$(code$, locale$ = "de-DE")
 ENDFUNC
 
 ' A money amount the way the locale writes it, sign and symbol in place.
-EXPORT FUNC CURRENCY$(value, code$ = "EUR", locale$ = "de-DE", decimals = 2)
+EXPORT FUNC CURRENCY$(value AS DOUBLE, code$ = "EUR", locale$ = "de-DE", decimals AS DOUBLE = 2)
     DIM key$ = LocaleKey$(locale$)
-    DIM rounded = ROUNDTO(value, decimals)
+    DIM rounded AS DOUBLE = ROUNDTO(value, decimals)
     DIM body$ = Digits$(ABS(rounded), decimals, key$)
     DIM sym$ = SYMBOL$(code$, key$)
-    DIM minus = rounded < 0
+    DIM minus AS BOOLEAN = rounded < 0
     IF key$ = "DE-DE" ORELSE key$ = "FR-FR" THEN
         IF minus THEN RETURN "-" + body$ + gNBSP$ + sym$
         RETURN body$ + gNBSP$ + sym$
@@ -164,7 +164,7 @@ ENDFUNC
 
 ' A fraction as a percentage: 0.256 is 26 %. German and French put a
 ' non-breaking space before the sign.
-EXPORT FUNC PERCENT$(fraction, decimals = 0, locale$ = "de-DE")
+EXPORT FUNC PERCENT$(fraction AS DOUBLE, decimals AS DOUBLE = 0, locale$ = "de-DE")
     DIM key$ = LocaleKey$(locale$)
     DIM text$ = NUMBER$(CDBL(fraction) * 100.0, decimals, key$)
     IF key$ = "DE-DE" ORELSE key$ = "DE-AT" ORELSE key$ = "FR-FR" THEN RETURN text$ + gNBSP$ + "%"
@@ -174,13 +174,13 @@ ENDFUNC
 ' A number read back from how the locale writes it: group separators,
 ' spaces, currency signs and codes and a percent sign are ignored, the
 ' locale's decimal mark decides. A text without a digit gives 0.
-EXPORT FUNC PARSENUMBER(text$, locale$ = "de-DE")
+EXPORT FUNC PARSENUMBER(text$, locale$ = "de-DE") AS DOUBLE
     DIM key$ = LocaleKey$(locale$)
     DIM dec$ = DecimalMark$(key$)
-    DIM kept = []
-    DIM minus = FALSE
-    DIM seen_digit = FALSE
-    DIM i = 0
+    DIM kept AS ARRAY = []
+    DIM minus AS BOOLEAN = FALSE
+    DIM seen_digit AS BOOLEAN = FALSE
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(text$) - 1
         DIM ch$ = MID$(text$, i, 1)
         IF ch$ >= "0" ANDALSO ch$ <= "9" THEN
@@ -193,7 +193,7 @@ EXPORT FUNC PARSENUMBER(text$, locale$ = "de-DE")
         ENDIF
     NEXT i
     IF NOT seen_digit THEN RETURN 0
-    DIM out = VAL(JOIN(kept, ""))
+    DIM out AS DOUBLE = VAL(JOIN(kept, ""))
     IF minus THEN out = -out
     RETURN out
 ENDFUNC
@@ -204,8 +204,8 @@ ENDFUNC
 ' 999,999,999,999,999. German writes a number below a million as one word;
 ' English uses "and" and commas the British way ("two thousand and
 ' twenty-six").
-EXPORT FUNC WORDS$(n, lang$ = "de")
-    DIM value = CLNG(ROUNDTO(n, 0))
+EXPORT FUNC WORDS$(n AS DOUBLE, lang$ = "de")
+    DIM value AS INTEGER = CLNG(ROUNDTO(n, 0))
     DIM language$ = LCASE$(LEFT$(TRIM$(lang$), 2))
     IF language$ <> "de" ANDALSO language$ <> "en" THEN THROW "NUMFMT: no words for the language " + lang$
     IF value = 0 THEN
@@ -217,24 +217,24 @@ EXPORT FUNC WORDS$(n, lang$ = "de")
     RETURN English$(value)
 ENDFUNC
 
-FUNC GermanUnit$(d)
-    DIM names = ["", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf", "zwölf", "dreizehn", "vierzehn", "fünfzehn", "sechzehn", "siebzehn", "achtzehn", "neunzehn"]
+FUNC GermanUnit$(d AS DOUBLE)
+    DIM names AS ARRAY = ["", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf", "zwölf", "dreizehn", "vierzehn", "fünfzehn", "sechzehn", "siebzehn", "achtzehn", "neunzehn"]
     DIM word$ = names[d]
     RETURN word$
 ENDFUNC
 
-FUNC GermanTen$(d)
-    DIM names = ["", "", "zwanzig", "dreißig", "vierzig", "fünfzig", "sechzig", "siebzig", "achtzig", "neunzig"]
+FUNC GermanTen$(d AS DOUBLE)
+    DIM names AS ARRAY = ["", "", "zwanzig", "dreißig", "vierzig", "fünfzig", "sechzig", "siebzig", "achtzig", "neunzig"]
     DIM word$ = names[d]
     RETURN word$
 ENDFUNC
 
 ' 1 to 999 as one German word. One takes its short form before the word
 ' for a hundred, before a tens ending and before the word for a thousand.
-FUNC GermanSmall$(n, final)
+FUNC GermanSmall$(n AS DOUBLE, final AS BOOLEAN)
     DIM out$ = ""
-    DIM hundreds = n \ 100
-    DIM rest = n MOD 100
+    DIM hundreds AS DOUBLE = n \ 100
+    DIM rest AS DOUBLE = n MOD 100
     IF hundreds > 0 THEN
         IF hundreds = 1 THEN
             out$ = "einhundert"
@@ -248,24 +248,24 @@ FUNC GermanSmall$(n, final)
         RETURN out$ + "ein"
     ENDIF
     IF rest < 20 THEN RETURN out$ + GermanUnit$(rest)
-    DIM ones_digit = rest MOD 10
-    DIM tens = rest \ 10
+    DIM ones_digit AS DOUBLE = rest MOD 10
+    DIM tens AS DOUBLE = rest \ 10
     IF ones_digit = 0 THEN RETURN out$ + GermanTen$(tens)
     DIM one_word$ = GermanUnit$(ones_digit)
     IF ones_digit = 1 THEN one_word$ = "ein"
     RETURN out$ + one_word$ + "und" + GermanTen$(tens)
 ENDFUNC
 
-FUNC German$(n)
-    DIM parts = []
-    DIM rest = n
-    DIM scales = [1000000000000, 1000000000, 1000000]
-    DIM singular = ["eine Billion", "eine Milliarde", "eine Million"]
-    DIM plural = [" Billionen", " Milliarden", " Millionen"]
-    DIM s = 0
+FUNC German$(n AS DOUBLE)
+    DIM parts AS ARRAY = []
+    DIM rest AS DOUBLE = n
+    DIM scales AS ARRAY = [1000000000000, 1000000000, 1000000]
+    DIM singular AS ARRAY = ["eine Billion", "eine Milliarde", "eine Million"]
+    DIM plural AS ARRAY = [" Billionen", " Milliarden", " Millionen"]
+    DIM s AS INTEGER = 0
     FOR s = 0 TO 2
-        DIM unit = scales[s]
-        DIM count_of = rest \ unit
+        DIM unit AS DOUBLE = scales[s]
+        DIM count_of AS DOUBLE = rest \ unit
         IF count_of > 0 THEN
             IF count_of = 1 THEN
                 DIM one$ = singular[s]
@@ -282,53 +282,53 @@ FUNC German$(n)
 ENDFUNC
 
 ' 1 to 999999 as one German word.
-FUNC GermanSmallThousands$(n)
-    DIM thousands = n \ 1000
-    DIM rest = n MOD 1000
+FUNC GermanSmallThousands$(n AS DOUBLE)
+    DIM thousands AS DOUBLE = n \ 1000
+    DIM rest AS DOUBLE = n MOD 1000
     DIM out$ = ""
     IF thousands > 0 THEN out$ = GermanSmall$(thousands, FALSE) + "tausend"
     IF rest > 0 THEN out$ = out$ + GermanSmall$(rest, TRUE)
     RETURN out$
 ENDFUNC
 
-FUNC EnglishUnit$(d)
-    DIM names = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
+FUNC EnglishUnit$(d AS DOUBLE)
+    DIM names AS ARRAY = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
     DIM word$ = names[d]
     RETURN word$
 ENDFUNC
 
-FUNC EnglishTen$(d)
-    DIM names = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+FUNC EnglishTen$(d AS DOUBLE)
+    DIM names AS ARRAY = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
     DIM word$ = names[d]
     RETURN word$
 ENDFUNC
 
 ' 1 to 99.
-FUNC EnglishTens$(n)
+FUNC EnglishTens$(n AS DOUBLE)
     IF n < 20 THEN RETURN EnglishUnit$(n)
-    DIM ones_digit = n MOD 10
+    DIM ones_digit AS DOUBLE = n MOD 10
     IF ones_digit = 0 THEN RETURN EnglishTen$(n \ 10)
     RETURN EnglishTen$(n \ 10) + "-" + EnglishUnit$(ones_digit)
 ENDFUNC
 
 ' 1 to 999: "one hundred and twenty-one".
-FUNC EnglishSmall$(n)
-    DIM hundreds = n \ 100
-    DIM rest = n MOD 100
+FUNC EnglishSmall$(n AS DOUBLE)
+    DIM hundreds AS DOUBLE = n \ 100
+    DIM rest AS DOUBLE = n MOD 100
     IF hundreds = 0 THEN RETURN EnglishTens$(rest)
     IF rest = 0 THEN RETURN EnglishUnit$(hundreds) + " hundred"
     RETURN EnglishUnit$(hundreds) + " hundred and " + EnglishTens$(rest)
 ENDFUNC
 
-FUNC English$(n)
-    DIM parts = []
-    DIM rest = n
-    DIM scales = [1000000000000, 1000000000, 1000000, 1000]
-    DIM names = [" trillion", " billion", " million", " thousand"]
-    DIM s = 0
+FUNC English$(n AS DOUBLE)
+    DIM parts AS ARRAY = []
+    DIM rest AS DOUBLE = n
+    DIM scales AS ARRAY = [1000000000000, 1000000000, 1000000, 1000]
+    DIM names AS ARRAY = [" trillion", " billion", " million", " thousand"]
+    DIM s AS INTEGER = 0
     FOR s = 0 TO 3
-        DIM unit = scales[s]
-        DIM count_of = rest \ unit
+        DIM unit AS DOUBLE = scales[s]
+        DIM count_of AS DOUBLE = rest \ unit
         IF count_of > 0 THEN
             DIM scale_name$ = names[s]
             PUSH(parts, EnglishSmall$(count_of) + scale_name$)
@@ -348,12 +348,12 @@ ENDFUNC
 ' A money amount in words, the way it is written on a cheque or in a
 ' contract, in German or in English ("two hundred and nine euros and
 ' eighty cents"). Cents are left out when there are none.
-EXPORT FUNC AMOUNTWORDS$(amount, code$ = "EUR", lang$ = "de")
+EXPORT FUNC AMOUNTWORDS$(amount AS DOUBLE, code$ = "EUR", lang$ = "de")
     DIM language$ = LCASE$(LEFT$(TRIM$(lang$), 2))
-    DIM rounded = ROUNDTO(ABS(CDBL(amount)), 2)
-    DIM whole = CLNG(FLOOR(rounded + 1e-9))
-    DIM cents = CLNG(FLOOR((rounded - whole) * 100 + 0.5))
-    DIM names = CurrencyWords(UCASE$(code$), language$)
+    DIM rounded AS DOUBLE = ROUNDTO(ABS(CDBL(amount)), 2)
+    DIM whole AS INTEGER = CLNG(FLOOR(rounded + 1e-9))
+    DIM cents AS INTEGER = CLNG(FLOOR((rounded - whole) * 100 + 0.5))
+    DIM names AS ARRAY = CurrencyWords(UCASE$(code$), language$)
     DIM major_one$ = names[0]
     DIM major_many$ = names[1]
     DIM minor_one$ = names[2]
@@ -389,8 +389,8 @@ EXPORT FUNC AMOUNTWORDS$(amount, code$ = "EUR", lang$ = "de")
 ENDFUNC
 
 ' The names of a currency and its hundredth: one and many of each.
-FUNC CurrencyWords(code$, language$)
-    DIM out = []
+FUNC CurrencyWords(code$, language$) AS ARRAY
+    DIM out AS ARRAY = []
     IF language$ = "de" THEN
         IF code$ = "EUR" THEN
             PUSH(out, "Euro")
@@ -452,8 +452,8 @@ ENDFUNC
 ' ── account and tax identifiers ────────────────────────────────
 
 FUNC Compact$(text$)
-    DIM kept = []
-    DIM i = 0
+    DIM kept AS ARRAY = []
+    DIM i AS INTEGER = 0
     DIM up$ = UCASE$(text$)
     FOR i = 0 TO LEN(up$) - 1
         DIM ch$ = MID$(up$, i, 1)
@@ -470,7 +470,7 @@ ENDFUNC
 ' Whether an IBAN is right: its check digits (ISO 13616), a country of the
 ' SWIFT registry and the length and layout of that country's account
 ' number (VALID.ISIBAN).
-EXPORT FUNC ISIBAN(text$)
+EXPORT FUNC ISIBAN(text$) AS BOOLEAN
     RETURN VALID.ISIBAN(text$)
 ENDFUNC
 
@@ -483,7 +483,7 @@ ENDFUNC
 
 ' Whether a German VAT identification number has nine digits, the first not
 ' 0, and the check digit of ISO 7064 MOD 11,10 (VALID.ISVATID).
-EXPORT FUNC ISVATID(text$)
+EXPORT FUNC ISVATID(text$) AS BOOLEAN
     DIM compact$ = VATID$(text$)
     RETURN VALID.ISVATID(compact$)
 ENDFUNC
@@ -494,8 +494,8 @@ ENDFUNC
 ' the layout of the nationwide 13 digit form. F is the tax office, B the
 ' district, U the distinguishing digits and P the check digit; any other
 ' digit is fixed.
-FUNC TaxFormats()
-    DIM out = []
+FUNC TaxFormats() AS ARRAY
+    DIM out AS ARRAY = []
     PUSH(out, ["Baden-Württemberg", "BW", "FFBBBUUUUP", "28FF0BBBUUUUP"])
     PUSH(out, ["Bayern", "BY", "FFFBBBUUUUP", "9FFF0BBBUUUUP"])
     PUSH(out, ["Berlin", "BE", "FFBBBUUUUP", "11FF0BBBUUUUP"])
@@ -516,8 +516,8 @@ FUNC TaxFormats()
 ENDFUNC
 
 FUNC OnlyDigits$(text$)
-    DIM kept = []
-    DIM i = 0
+    DIM kept AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(text$) - 1
         DIM ch$ = MID$(text$, i, 1)
         IF ch$ >= "0" ANDALSO ch$ <= "9" THEN PUSH(kept, ch$)
@@ -528,8 +528,8 @@ ENDFUNC
 ' A state name reduced to plain small letters, the u with diaeresis as ue.
 FUNC RegionKey$(name$)
     DIM low$ = LCASE$(REPLACE$(REPLACE$(name$, CHR$(195) + CHR$(188), "ue"), CHR$(195) + CHR$(156), "ue"))
-    DIM kept = []
-    DIM i = 0
+    DIM kept AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(low$) - 1
         DIM ch$ = MID$(low$, i, 1)
         IF ch$ >= "a" ANDALSO ch$ <= "z" THEN PUSH(kept, ch$)
@@ -538,12 +538,12 @@ FUNC RegionKey$(name$)
 ENDFUNC
 
 ' The row of a state named by its name or its short code, or -1.
-FUNC TaxRowIndex(region$)
+FUNC TaxRowIndex(region$) AS DOUBLE
     DIM want$ = RegionKey$(region$)
-    DIM rows = TaxFormats()
-    DIM i = 0
+    DIM rows AS ARRAY = TaxFormats()
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(rows) - 1
-        DIM row = rows[i]
+        DIM row AS ARRAY = rows[i]
         DIM name$ = row[0]
         DIM code$ = row[1]
         IF RegionKey$(name$) = want$ ORELSE LCASE$(code$) = want$ THEN RETURN i
@@ -553,14 +553,14 @@ ENDFUNC
 
 ' The digits a layout gives each of F, B, U and P, as a four item array,
 ' or an empty array when the digits do not fit the layout.
-FUNC TaxGroups(layout$, digits$)
-    DIM out = []
+FUNC TaxGroups(layout$, digits$) AS ARRAY
+    DIM out AS ARRAY = []
     IF LEN(layout$) <> LEN(digits$) THEN RETURN out
     DIM f$ = ""
     DIM b$ = ""
     DIM u$ = ""
     DIM p$ = ""
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(layout$) - 1
         DIM mark$ = MID$(layout$, i, 1)
         DIM digit$ = MID$(digits$, i, 1)
@@ -584,13 +584,13 @@ FUNC TaxGroups(layout$, digits$)
 ENDFUNC
 
 ' A layout filled with the digits of F, B, U and P.
-FUNC TaxPlace$(layout$, groups)
+FUNC TaxPlace$(layout$, groups AS ARRAY)
     DIM f$ = groups[0]
     DIM b$ = groups[1]
     DIM u$ = groups[2]
     DIM p$ = groups[3]
-    DIM parts = []
-    DIM i = 0
+    DIM parts AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(layout$) - 1
         DIM mark$ = MID$(layout$, i, 1)
         IF mark$ = "F" THEN
@@ -617,13 +617,13 @@ ENDFUNC
 EXPORT FUNC FEDERALTAXNUMBER$(text$, region$ = "")
     DIM digits$ = OnlyDigits$(text$)
     IF LEN(digits$) = 13 THEN RETURN digits$
-    DIM index = TaxRowIndex(region$)
+    DIM index AS DOUBLE = TaxRowIndex(region$)
     IF index < 0 THEN THROW "NUMFMT: no German state called " + region$
-    DIM rows = TaxFormats()
-    DIM row = rows[index]
+    DIM rows AS ARRAY = TaxFormats()
+    DIM row AS ARRAY = rows[index]
     DIM regional$ = row[2]
     DIM nationwide$ = row[3]
-    DIM groups = TaxGroups(regional$, digits$)
+    DIM groups AS ARRAY = TaxGroups(regional$, digits$)
     IF LEN(groups) = 0 THEN THROW "NUMFMT: " + text$ + " is not written the way that state writes tax numbers"
     RETURN TaxPlace$(nationwide$, groups)
 ENDFUNC
@@ -631,10 +631,10 @@ ENDFUNC
 ' The state a nationwide 13 digit tax number belongs to, or "".
 EXPORT FUNC TAXREGION$(text$)
     DIM digits$ = OnlyDigits$(text$)
-    DIM rows = TaxFormats()
-    DIM i = 0
+    DIM rows AS ARRAY = TaxFormats()
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(rows) - 1
-        DIM row = rows[i]
+        DIM row AS ARRAY = rows[i]
         DIM nationwide$ = row[3]
         IF LEN(TaxGroups(nationwide$, digits$)) > 0 THEN
             DIM name$ = row[0]
@@ -649,15 +649,15 @@ ENDFUNC
 ' the name or short code of the state.
 EXPORT FUNC TAXNUMBER$(text$, region$ = "")
     DIM digits$ = OnlyDigits$(text$)
-    DIM rows = TaxFormats()
-    DIM index = -1
-    DIM groups = []
+    DIM rows AS ARRAY = TaxFormats()
+    DIM index AS DOUBLE = -1
+    DIM groups AS ARRAY = []
     IF LEN(digits$) = 13 THEN
-        DIM i = 0
+        DIM i AS INTEGER = 0
         FOR i = 0 TO LEN(rows) - 1
-            DIM probe_row = rows[i]
+            DIM probe_row AS ARRAY = rows[i]
             DIM probe_layout$ = probe_row[3]
-            DIM found = TaxGroups(probe_layout$, digits$)
+            DIM found AS ARRAY = TaxGroups(probe_layout$, digits$)
             IF LEN(found) > 0 THEN
                 index = i
                 groups = found
@@ -667,17 +667,17 @@ EXPORT FUNC TAXNUMBER$(text$, region$ = "")
     ELSE
         index = TaxRowIndex(region$)
         IF index >= 0 THEN
-            DIM own_row = rows[index]
+            DIM own_row AS ARRAY = rows[index]
             DIM own_layout$ = own_row[2]
             groups = TaxGroups(own_layout$, digits$)
         ENDIF
     ENDIF
     IF index < 0 ORELSE LEN(groups) = 0 THEN THROW "NUMFMT: " + text$ + " is not a German tax number"
-    DIM row = rows[index]
+    DIM row AS ARRAY = rows[index]
     DIM code$ = row[1]
     DIM layout$ = row[2]
     DIM lead$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     DO WHILE k < LEN(layout$) ANDALSO MID$(layout$, k, 1) >= "0" ANDALSO MID$(layout$, k, 1) <= "9"
         lead$ = lead$ + MID$(layout$, k, 1)
         k = k + 1

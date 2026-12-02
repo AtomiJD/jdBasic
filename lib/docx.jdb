@@ -41,13 +41,13 @@ ENDFUNC
 ' elements.
 FUNC TextXml$(t$)
     DIM out$ = ""
-    DIM lines = SPLIT(t$, gLF$)
-    DIM k = 0
-    DIM j = 0
+    DIM lines AS ARRAY = SPLIT(t$, gLF$)
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR k = 0 TO LEN(lines) - 1
         IF k > 0 THEN out$ = out$ + "<w:br/>"
         DIM line_text$ = lines[k]
-        DIM cells = SPLIT(line_text$, gTB$)
+        DIM cells AS ARRAY = SPLIT(line_text$, gTB$)
         FOR j = 0 TO LEN(cells) - 1
             IF j > 0 THEN out$ = out$ + "<w:tab/>"
             DIM piece$ = cells[j]
@@ -57,7 +57,7 @@ FUNC TextXml$(t$)
     RETURN out$
 ENDFUNC
 
-FUNC RunXml$(t$, bold, italic)
+FUNC RunXml$(t$, bold AS BOOLEAN, italic AS BOOLEAN)
     IF t$ = "" THEN RETURN ""
     DIM rpr$ = ""
     IF bold THEN rpr$ = rpr$ + "<w:b/>"
@@ -80,16 +80,16 @@ ENDFUNC
 ' Runs from text with **bold**, *italic*, `code` and [text](target) marks.
 FUNC Runs$(text$)
     DIM out$ = ""
-    DIM bold = FALSE
-    DIM italic = FALSE
+    DIM bold AS BOOLEAN = FALSE
+    DIM italic AS BOOLEAN = FALSE
     DIM cur$ = ""
-    DIM k = 0
-    DIM n = LEN(text$)
+    DIM k AS DOUBLE = 0
+    DIM n AS INTEGER = LEN(text$)
     DO WHILE k < n
         DIM ch$ = MID$(text$, k, 1)
-        DIM code_end = -1
-        DIM link_mid = -1
-        DIM link_end = -1
+        DIM code_end AS INTEGER = -1
+        DIM link_mid AS INTEGER = -1
+        DIM link_end AS INTEGER = -1
         IF ch$ = "`" THEN code_end = CINT(INSTR(MID$(text$, k + 1, n), "`"))
         IF ch$ = "[" THEN
             link_mid = CINT(INSTR(MID$(text$, k + 1, n), "]("))
@@ -128,11 +128,11 @@ FUNC FieldRuns$(text$)
     DIM out$ = ""
     DIM rest$ = text$
     DO WHILE rest$ <> ""
-        DIM at_page = CINT(INSTR(rest$, "{page}"))
-        DIM at_pages = CINT(INSTR(rest$, "{pages}"))
-        DIM at_n = at_page
+        DIM at_page AS INTEGER = CINT(INSTR(rest$, "{page}"))
+        DIM at_pages AS INTEGER = CINT(INSTR(rest$, "{pages}"))
+        DIM at_n AS DOUBLE = at_page
         DIM code$ = "PAGE"
-        DIM mark_len = 6
+        DIM mark_len AS INTEGER = 6
         IF at_pages >= 0 ANDALSO (at_page < 0 ORELSE at_pages < at_page) THEN
             at_n = at_pages
             code$ = "NUMPAGES"
@@ -153,28 +153,28 @@ ENDFUNC
 ' ── building ───────────────────────────────────────────────────
 
 ' A new, empty document.
-EXPORT FUNC NEW()
-    DIM body = []
-    DIM lists = []
-    DIM images = []
-    DIM page_box = {"w": 11906, "h": 16838, "top": 1417, "right": 1417, "bottom": 1134, "left": 1417}
+EXPORT FUNC NEW() AS MAP
+    DIM body AS ARRAY = []
+    DIM lists AS ARRAY = []
+    DIM images AS ARRAY = []
+    DIM page_box AS MAP = {"w": 11906, "h": 16838, "top": 1417, "right": 1417, "bottom": 1134, "left": 1417}
     RETURN {"body": body, "lists": lists, "images": images, "page": page_box, "lang": "de-DE", "header": "", "footer": "", "title": "", "last": ""}
 ENDFUNC
 
-SUB AddBlock(doc, xml$, kind$)
-    DIM body = doc{"body"}
+SUB AddBlock(doc AS MAP, xml$, kind$)
+    DIM body AS ARRAY = doc{"body"}
     PUSH(body, xml$)
     doc{"last"} = kind$
 ENDSUB
 
 ' The title in the document properties.
-EXPORT SUB TITLE(doc, text$)
+EXPORT SUB TITLE(doc AS MAP, text$)
     doc{"title"} = text$
 ENDSUB
 
 ' A heading of level 1, 2 or 3.
-EXPORT SUB HEADING(doc, text$, level = 1)
-    DIM lvl = level
+EXPORT SUB HEADING(doc AS MAP, text$, level AS DOUBLE = 1)
+    DIM lvl AS DOUBLE = level
     IF lvl < 1 THEN lvl = 1
     IF lvl > 3 THEN lvl = 3
     AddBlock(doc, "<w:p><w:pPr><w:pStyle w:val='Heading" + STR$(lvl) + "'/></w:pPr>" + Runs$(text$) + "</w:p>", "p")
@@ -190,19 +190,19 @@ ENDFUNC
 
 ' A paragraph; **bold** and *italic* marks, tabs and line breaks in the text
 ' are kept. align$ is "left", "center", "right" or "justify".
-EXPORT SUB PARAGRAPH(doc, text$, align$ = "")
+EXPORT SUB PARAGRAPH(doc AS MAP, text$, align$ = "")
     DIM ppr$ = ""
     IF align$ <> "" THEN ppr$ = "<w:pPr><w:jc w:val='" + JcOf$(align$) + "'/></w:pPr>"
     AddBlock(doc, "<w:p>" + ppr$ + Runs$(text$) + "</w:p>", "p")
 ENDSUB
 
-FUNC ListItem$(text$, num_id)
+FUNC ListItem$(text$, num_id AS DOUBLE)
     RETURN "<w:p><w:pPr><w:pStyle w:val='ListParagraph'/><w:numPr><w:ilvl w:val='0'/><w:numId w:val='" + STR$(num_id) + "'/></w:numPr></w:pPr>" + Runs$(text$) + "</w:p>"
 ENDFUNC
 
 ' A bullet list, one paragraph per item.
-EXPORT SUB BULLETS(doc, items)
-    DIM k = 0
+EXPORT SUB BULLETS(doc AS MAP, items AS ARRAY)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(items) - 1
         DIM item$ = items[k]
         AddBlock(doc, ListItem$(item$, 1), "p")
@@ -210,11 +210,11 @@ EXPORT SUB BULLETS(doc, items)
 ENDSUB
 
 ' A numbered list that starts at 1.
-EXPORT SUB NUMBERED(doc, items)
-    DIM lists = doc{"lists"}
+EXPORT SUB NUMBERED(doc AS MAP, items AS ARRAY)
+    DIM lists AS ARRAY = doc{"lists"}
     PUSH(lists, 1)
-    DIM num_id = LEN(lists) + 1
-    DIM k = 0
+    DIM num_id AS DOUBLE = LEN(lists) + 1
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(items) - 1
         DIM item$ = items[k]
         AddBlock(doc, ListItem$(item$, num_id), "p")
@@ -223,30 +223,30 @@ ENDSUB
 
 ' A table with grid lines from rows of text; with header true the first row
 ' is bold and repeats on every page.
-EXPORT SUB TABLE(doc, rows, header = TRUE)
-    DIM cols = 0
-    DIM r = 0
-    DIM c = 0
+EXPORT SUB TABLE(doc AS MAP, rows AS ARRAY, header AS BOOLEAN = TRUE)
+    DIM cols AS INTEGER = 0
+    DIM r AS INTEGER = 0
+    DIM c AS INTEGER = 0
     FOR r = 0 TO LEN(rows) - 1
-        DIM row_w = rows[r]
+        DIM row_w AS ARRAY = rows[r]
         IF LEN(row_w) > cols THEN cols = LEN(row_w)
     NEXT r
     IF cols = 0 THEN cols = 1
-    DIM width = FLOOR(9072 / cols)
+    DIM width AS DOUBLE = FLOOR(9072 / cols)
     DIM out$ = "<w:tbl><w:tblPr><w:tblStyle w:val='TableGrid'/><w:tblW w:w='0' w:type='auto'/><w:tblLook w:val='04A0' w:firstRow='1' w:lastRow='0' w:firstColumn='1' w:lastColumn='0' w:noHBand='0' w:noVBand='1'/></w:tblPr><w:tblGrid>"
     FOR c = 0 TO cols - 1
         out$ = out$ + "<w:gridCol w:w='" + STR$(width) + "'/>"
     NEXT c
     out$ = out$ + "</w:tblGrid>"
     FOR r = 0 TO LEN(rows) - 1
-        DIM row = rows[r]
-        DIM is_head = (r = 0 ANDALSO header)
+        DIM row AS ARRAY = rows[r]
+        DIM is_head AS BOOLEAN = (r = 0 ANDALSO header)
         out$ = out$ + "<w:tr>"
         IF is_head THEN out$ = out$ + "<w:trPr><w:tblHeader/></w:trPr>"
         FOR c = 0 TO cols - 1
             DIM cell$ = ""
             IF c < LEN(row) THEN
-                DIM v = row[c]
+                DIM v AS STRING = row[c]
                 cell$ = "" + v
             ENDIF
             DIM runs$ = Runs$(cell$)
@@ -259,13 +259,13 @@ EXPORT SUB TABLE(doc, rows, header = TRUE)
 ENDSUB
 
 ' Starts a new page.
-EXPORT SUB PAGEBREAK(doc)
+EXPORT SUB PAGEBREAK(doc AS MAP)
     AddBlock(doc, "<w:p><w:r><w:br w:type='page'/></w:r></w:p>", "p")
 ENDSUB
 
 ' A code listing in the code font on a shaded background; spaces, tabs and
 ' line breaks are kept, a trailing line break is dropped.
-EXPORT SUB CODE(doc, text$)
+EXPORT SUB CODE(doc AS MAP, text$)
     DIM t$ = REPLACE$(text$, CHR$(13), "")
     DO WHILE RIGHT$(t$, 1) = gLF$
         t$ = LEFT$(t$, LEN(t$) - 1)
@@ -275,7 +275,7 @@ ENDSUB
 
 ' A shaded box with a bold title line above its text; an empty title leaves
 ' the line out.
-EXPORT SUB NOTE(doc, title$, text$)
+EXPORT SUB NOTE(doc AS MAP, title$, text$)
     DIM head$ = ""
     IF title$ <> "" THEN head$ = RunXml$(title$, TRUE, FALSE) + "<w:r><w:br/></w:r>"
     AddBlock(doc, "<w:p><w:pPr><w:pStyle w:val='Note'/></w:pPr>" + head$ + Runs$(text$) + "</w:p>", "p")
@@ -283,34 +283,34 @@ ENDSUB
 
 ' A table of contents over the headings of level 1 to levels; Word fills it
 ' when the document is opened.
-EXPORT SUB TOC(doc, levels = 3, text$ = "Update this field to build the table of contents.")
+EXPORT SUB TOC(doc AS MAP, levels AS DOUBLE = 3, text$ = "Update this field to build the table of contents.")
     DIM field$ = " TOC \o " + CHR$(34) + "1-" + STR$(levels) + CHR$(34) + " \h \z \u "
     AddBlock(doc, "<w:p><w:r><w:fldChar w:fldCharType='begin' w:dirty='true'/></w:r><w:r><w:instrText xml:space='preserve'>" + field$ + "</w:instrText></w:r><w:r><w:fldChar w:fldCharType='separate'/></w:r>" + Runs$(text$) + "<w:r><w:fldChar w:fldCharType='end'/></w:r></w:p>", "p")
 ENDSUB
 
-FUNC ByteOf(s$, i)
+FUNC ByteOf(s$, i AS DOUBLE) AS INTEGER
     RETURN ASC(MID$(s$, i, 1))
 ENDFUNC
 
 ' [kind$, width, height] of a PNG or JPEG held in a string, in pixels.
-FUNC ImageInfo(data$)
-    DIM n = LEN(data$)
+FUNC ImageInfo(data$) AS ARRAY
+    DIM n AS INTEGER = LEN(data$)
     IF n > 24 ANDALSO LEFT$(data$, 4) = CHR$(137) + "PNG" THEN
-        DIM pw = ((ByteOf(data$, 16) * 256 + ByteOf(data$, 17)) * 256 + ByteOf(data$, 18)) * 256 + ByteOf(data$, 19)
-        DIM ph = ((ByteOf(data$, 20) * 256 + ByteOf(data$, 21)) * 256 + ByteOf(data$, 22)) * 256 + ByteOf(data$, 23)
+        DIM pw AS DOUBLE = ((ByteOf(data$, 16) * 256 + ByteOf(data$, 17)) * 256 + ByteOf(data$, 18)) * 256 + ByteOf(data$, 19)
+        DIM ph AS DOUBLE = ((ByteOf(data$, 20) * 256 + ByteOf(data$, 21)) * 256 + ByteOf(data$, 22)) * 256 + ByteOf(data$, 23)
         RETURN ["png", pw, ph]
     ENDIF
     IF n > 4 ANDALSO ByteOf(data$, 0) = 255 ANDALSO ByteOf(data$, 1) = 216 THEN
-        DIM k = 2
+        DIM k AS DOUBLE = 2
         DO WHILE k + 9 < n
             IF ByteOf(data$, k) <> 255 THEN
                 k = k + 1
             ELSE
-                DIM marker = ByteOf(data$, k + 1)
-                DIM seg = ByteOf(data$, k + 2) * 256 + ByteOf(data$, k + 3)
+                DIM marker AS DOUBLE = ByteOf(data$, k + 1)
+                DIM seg AS DOUBLE = ByteOf(data$, k + 2) * 256 + ByteOf(data$, k + 3)
                 IF marker >= 192 ANDALSO marker <= 207 ANDALSO marker <> 196 ANDALSO marker <> 200 ANDALSO marker <> 204 THEN
-                    DIM jh = ByteOf(data$, k + 5) * 256 + ByteOf(data$, k + 6)
-                    DIM jw = ByteOf(data$, k + 7) * 256 + ByteOf(data$, k + 8)
+                    DIM jh AS DOUBLE = ByteOf(data$, k + 5) * 256 + ByteOf(data$, k + 6)
+                    DIM jw AS DOUBLE = ByteOf(data$, k + 7) * 256 + ByteOf(data$, k + 8)
                     RETURN ["jpeg", jw, jh]
                 ENDIF
                 IF marker = 216 ORELSE marker = 1 ORELSE (marker >= 208 ANDALSO marker <= 215) THEN
@@ -327,18 +327,18 @@ ENDFUNC
 
 ' A picture from a PNG or JPEG file in a paragraph of its own, centred,
 ' width_cm wide (0: its size at 96 dots per inch).
-EXPORT SUB IMAGE(doc, path$, width_cm = 0)
+EXPORT SUB IMAGE(doc AS MAP, path$, width_cm AS DOUBLE = 0)
     DIM data$ = BINREADER$(path$)
-    DIM info = ImageInfo(data$)
+    DIM info AS ARRAY = ImageInfo(data$)
     DIM kind$ = info[0]
-    DIM px_w = info[1]
-    DIM px_h = info[2]
-    DIM images = doc{"images"}
-    DIM n = LEN(images) + 1
+    DIM px_w AS DOUBLE = info[1]
+    DIM px_h AS DOUBLE = info[2]
+    DIM images AS ARRAY = doc{"images"}
+    DIM n AS DOUBLE = LEN(images) + 1
     DIM img_name$ = "image" + STR$(n) + "." + kind$
     PUSH(images, {"name": img_name$, "data": data$})
-    DIM cx = px_w * 9525
-    DIM cy = px_h * 9525
+    DIM cx AS DOUBLE = px_w * 9525
+    DIM cy AS DOUBLE = px_h * 9525
     IF width_cm > 0 THEN
         cx = ROUND(width_cm * 360000)
         cy = ROUND(cx * px_h / px_w)
@@ -350,30 +350,30 @@ EXPORT SUB IMAGE(doc, path$, width_cm = 0)
 ENDSUB
 
 ' The page size and the four margins in millimetres.
-EXPORT SUB PAGESETUP(doc, width_mm, height_mm, margin_mm = 25)
-    DIM tw = 1440 / 25.4
-    DIM m = ROUND(margin_mm * tw)
+EXPORT SUB PAGESETUP(doc AS MAP, width_mm AS DOUBLE, height_mm AS DOUBLE, margin_mm AS DOUBLE = 25)
+    DIM tw AS DOUBLE = 1440 / 25.4
+    DIM m AS DOUBLE = ROUND(margin_mm * tw)
     doc{"page"} = {"w": ROUND(width_mm * tw), "h": ROUND(height_mm * tw), "top": m, "right": m, "bottom": m, "left": m}
 ENDSUB
 
 ' The language Word checks the spelling in, such as "en-US" or "de-DE".
-EXPORT SUB LANGUAGE(doc, tag$)
+EXPORT SUB LANGUAGE(doc AS MAP, tag$)
     doc{"lang"} = tag$
 ENDSUB
 
 ' The text at the top of every page; {page} and {pages} are page numbers.
-EXPORT SUB HEADER(doc, text$)
+EXPORT SUB HEADER(doc AS MAP, text$)
     doc{"header"} = text$
 ENDSUB
 
 ' The text at the bottom of every page; {page} and {pages} are page numbers.
-EXPORT SUB FOOTER(doc, text$)
+EXPORT SUB FOOTER(doc AS MAP, text$)
     doc{"footer"} = text$
 ENDSUB
 
 ' ── writing ────────────────────────────────────────────────────
 
-FUNC ContentTypes$(has_header, has_footer)
+FUNC ContentTypes$(has_header AS BOOLEAN, has_footer AS BOOLEAN)
     DIM out$ = gHead$ + "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'>"
     out$ = out$ + "<Default Extension='rels' ContentType='application/vnd.openxmlformats-package.relationships+xml'/>"
     out$ = out$ + "<Default Extension='xml' ContentType='application/xml'/>"
@@ -402,16 +402,16 @@ FUNC RootRels$()
     RETURN out$ + "</Relationships>"
 ENDFUNC
 
-FUNC DocRels$(has_header, has_footer, images)
+FUNC DocRels$(has_header AS BOOLEAN, has_footer AS BOOLEAN, images AS ARRAY)
     DIM out$ = gHead$ + "<Relationships xmlns='" + gRelNs$ + "'>"
     out$ = out$ + Rel$("rId1", gRelOffice$ + "styles", "styles.xml")
     out$ = out$ + Rel$("rId2", gRelOffice$ + "numbering", "numbering.xml")
     out$ = out$ + Rel$("rId3", gRelOffice$ + "settings", "settings.xml")
     IF has_header THEN out$ = out$ + Rel$("rId4", gRelOffice$ + "header", "header1.xml")
     IF has_footer THEN out$ = out$ + Rel$("rId5", gRelOffice$ + "footer", "footer1.xml")
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(images) - 1
-        DIM img = images[k]
+        DIM img AS MAP = images[k]
         DIM img_file$ = img{"name"}
         out$ = out$ + Rel$("rIdImg" + STR$(k + 1), gRelOffice$ + "image", "media/" + img_file$)
     NEXT k
@@ -432,7 +432,7 @@ FUNC SettingsXml$()
     RETURN gHead$ + "<w:settings " + gNsW$ + "><w:defaultTabStop w:val='708'/><w:characterSpacingControl w:val='doNotCompress'/><w:compat><w:compatSetting w:name='compatibilityMode' w:uri='http://schemas.microsoft.com/office/word' w:val='15'/></w:compat></w:settings>"
 ENDFUNC
 
-FUNC HeadingStyle$(level, size$)
+FUNC HeadingStyle$(level AS DOUBLE, size$)
     DIM id$ = "Heading" + STR$(level)
     RETURN "<w:style w:type='paragraph' w:styleId='" + id$ + "'><w:name w:val='heading " + STR$(level) + "'/><w:basedOn w:val='Normal'/><w:next w:val='Normal'/><w:uiPriority w:val='9'/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before='240' w:after='80'/><w:outlineLvl w:val='" + STR$(level - 1) + "'/></w:pPr><w:rPr><w:b/><w:color w:val='1F3864'/><w:sz w:val='" + size$ + "'/><w:szCs w:val='" + size$ + "'/></w:rPr></w:style>"
 ENDFUNC
@@ -457,20 +457,20 @@ FUNC Level$(fmt$, text$)
     RETURN "<w:lvl w:ilvl='0'><w:start w:val='1'/><w:numFmt w:val='" + fmt$ + "'/><w:lvlText w:val='" + text$ + "'/><w:lvlJc w:val='left'/><w:pPr><w:ind w:left='720' w:hanging='360'/></w:pPr></w:lvl>"
 ENDFUNC
 
-FUNC NumberingXml$(n_lists)
+FUNC NumberingXml$(n_lists AS DOUBLE)
     DIM out$ = gHead$ + "<w:numbering " + gNsW$ + ">"
     out$ = out$ + "<w:abstractNum w:abstractNumId='0'><w:multiLevelType w:val='hybridMultilevel'/>" + Level$("bullet", "•") + "</w:abstractNum>"
     out$ = out$ + "<w:abstractNum w:abstractNumId='1'><w:multiLevelType w:val='hybridMultilevel'/>" + Level$("decimal", "%1.") + "</w:abstractNum>"
     out$ = out$ + "<w:num w:numId='1'><w:abstractNumId w:val='0'/></w:num>"
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 1 TO n_lists
         out$ = out$ + "<w:num w:numId='" + STR$(k + 1) + "'><w:abstractNumId w:val='1'/><w:lvlOverride w:ilvl='0'><w:startOverride w:val='1'/></w:lvlOverride></w:num>"
     NEXT k
     RETURN out$ + "</w:numbering>"
 ENDFUNC
 
-FUNC DocumentXml$(doc, has_header, has_footer)
-    DIM body = doc{"body"}
+FUNC DocumentXml$(doc AS MAP, has_header AS BOOLEAN, has_footer AS BOOLEAN)
+    DIM body AS ARRAY = doc{"body"}
     DIM last$ = doc{"last"}
     DIM out$ = gHead$ + "<w:document " + gNsW$ + "><w:body>"
     IF LEN(body) > 0 THEN out$ = out$ + JOIN(body, "")
@@ -478,7 +478,7 @@ FUNC DocumentXml$(doc, has_header, has_footer)
     out$ = out$ + "<w:sectPr>"
     IF has_header THEN out$ = out$ + "<w:headerReference w:type='default' r:id='rId4'/>"
     IF has_footer THEN out$ = out$ + "<w:footerReference w:type='default' r:id='rId5'/>"
-    DIM pg = doc{"page"}
+    DIM pg AS MAP = doc{"page"}
     out$ = out$ + "<w:pgSz w:w='" + STR$(pg{"w"}) + "' w:h='" + STR$(pg{"h"}) + "'/><w:pgMar w:top='" + STR$(pg{"top"}) + "' w:right='" + STR$(pg{"right"}) + "' w:bottom='" + STR$(pg{"bottom"}) + "' w:left='" + STR$(pg{"left"}) + "' w:header='708' w:footer='708' w:gutter='0'/></w:sectPr>"
     RETURN out$ + "</w:body></w:document>"
 ENDFUNC
@@ -488,19 +488,19 @@ FUNC PartXml$(tag$, text$)
 ENDFUNC
 
 ' Writes the document; answers the number of parts in the file.
-EXPORT FUNC WRITE(doc, path$)
+EXPORT FUNC WRITE(doc AS MAP, path$) AS DOUBLE
     DIM header$ = doc{"header"}
     DIM footer$ = doc{"footer"}
     DIM title$ = doc{"title"}
-    DIM lists = doc{"lists"}
-    DIM has_header = header$ <> ""
-    DIM has_footer = footer$ <> ""
+    DIM lists AS ARRAY = doc{"lists"}
+    DIM has_header AS BOOLEAN = header$ <> ""
+    DIM has_footer AS BOOLEAN = footer$ <> ""
     DIM entries AS MAP
     entries{"[Content_Types].xml"} = ContentTypes$(has_header, has_footer)
     entries{"_rels/.rels"} = RootRels$()
     entries{"docProps/core.xml"} = CoreXml$(title$)
     entries{"docProps/app.xml"} = AppXml$()
-    DIM images = doc{"images"}
+    DIM images AS ARRAY = doc{"images"}
     entries{"word/_rels/document.xml.rels"} = DocRels$(has_header, has_footer, images)
     entries{"word/styles.xml"} = StylesXml$(doc{"lang"})
     entries{"word/numbering.xml"} = NumberingXml$(LEN(lists))
@@ -508,9 +508,9 @@ EXPORT FUNC WRITE(doc, path$)
     entries{"word/document.xml"} = DocumentXml$(doc, has_header, has_footer)
     IF has_header THEN entries{"word/header1.xml"} = PartXml$("hdr", header$)
     IF has_footer THEN entries{"word/footer1.xml"} = PartXml$("ftr", footer$)
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(images) - 1
-        DIM img = images[k]
+        DIM img AS MAP = images[k]
         DIM img_file$ = img{"name"}
         entries{"word/media/" + img_file$} = img{"data"}
     NEXT k
@@ -519,8 +519,8 @@ ENDFUNC
 
 ' ── templates ──────────────────────────────────────────────────
 
-FUNC IsNameChar(c$)
-    DIM code_n = ASC(c$)
+FUNC IsNameChar(c$) AS BOOLEAN
+    DIM code_n AS INTEGER = ASC(c$)
     IF code_n >= 48 ANDALSO code_n <= 57 THEN RETURN TRUE
     IF code_n >= 65 ANDALSO code_n <= 90 THEN RETURN TRUE
     IF code_n >= 97 ANDALSO code_n <= 122 THEN RETURN TRUE
@@ -530,7 +530,7 @@ ENDFUNC
 FUNC PlaceholderName$(inner$)
     DIM name$ = TRIM$(inner$)
     IF name$ = "" THEN RETURN ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(name$) - 1
         IF NOT IsNameChar(MID$(name$, k, 1)) THEN RETURN ""
     NEXT k
@@ -540,28 +540,28 @@ ENDFUNC
 ' An XML part with its {{name}} placeholders replaced by the values in
 ' gFillValues, read paragraph by paragraph across the text of all runs.
 ' Every name found is pushed to names, every replacement to done.
-FUNC FillPart$(xml$, names, done)
+FUNC FillPart$(xml$, names AS ARRAY, done AS ARRAY)
     DIM fill_gen$ = "0"
     IF MAP.EXISTS(gFillValues, "#gen") THEN fill_gen$ = gFillValues{"#gen"}
-    DIM t_open = []
-    DIM t_start = []
-    DIM t_end = []
-    DIM t_text = []
-    DIM t_para = []
-    DIM para = 0
-    DIM at_i = 0
-    DIM n = LEN(xml$)
+    DIM t_open AS ARRAY = []
+    DIM t_start AS ARRAY = []
+    DIM t_end AS ARRAY = []
+    DIM t_text AS ARRAY = []
+    DIM t_para AS ARRAY = []
+    DIM para AS INTEGER = 0
+    DIM at_i AS DOUBLE = 0
+    DIM n AS INTEGER = LEN(xml$)
     DO WHILE at_i < n
-        DIM lt = CINT(INSTR(at_i, xml$, "<"))
+        DIM lt AS INTEGER = CINT(INSTR(at_i, xml$, "<"))
         IF lt < 0 THEN EXITDO
         DIM head5$ = MID$(xml$, lt, 5)
         IF head5$ = "<w:t>" ORELSE head5$ = "<w:t " THEN
-            DIM gt = CINT(INSTR(lt, xml$, ">"))
+            DIM gt AS INTEGER = CINT(INSTR(lt, xml$, ">"))
             IF gt < 0 THEN EXITDO
             IF MID$(xml$, gt - 1, 1) = "/" THEN
                 at_i = gt + 1
             ELSE
-                DIM close_at = CINT(INSTR(gt, xml$, "</w:t>"))
+                DIM close_at AS INTEGER = CINT(INSTR(gt, xml$, "</w:t>"))
                 IF close_at < 0 THEN EXITDO
                 PUSH(t_open, lt)
                 PUSH(t_start, gt + 1)
@@ -575,28 +575,28 @@ FUNC FillPart$(xml$, names, done)
             at_i = lt + 1
         ENDIF
     LOOP
-    DIM total = LEN(t_text)
+    DIM total AS INTEGER = LEN(t_text)
     IF total = 0 THEN RETURN xml$
-    DIM g0 = 0
-    DIM k = 0
+    DIM g0 AS DOUBLE = 0
+    DIM k AS DOUBLE = 0
     DO WHILE g0 < total
-        DIM this_para = t_para[g0]
-        DIM g1 = g0
+        DIM this_para AS DOUBLE = t_para[g0]
+        DIM g1 AS DOUBLE = g0
         DO WHILE g1 < total
-            DIM gp = t_para[g1]
+            DIM gp AS DOUBLE = t_para[g1]
             IF gp <> this_para THEN EXITDO
             g1 = g1 + 1
         LOOP
-        DIM search_from = 0
+        DIM search_from AS DOUBLE = 0
         DO WHILE TRUE
             DIM joined$ = ""
             FOR k = g0 TO g1 - 1
                 DIM part$ = t_text[k]
                 joined$ = joined$ + part$
             NEXT k
-            DIM open_at = CINT(INSTR(search_from, joined$, "{{"))
+            DIM open_at AS INTEGER = CINT(INSTR(search_from, joined$, "{{"))
             IF open_at < 0 THEN EXITDO
-            DIM shut_at = CINT(INSTR(open_at + 2, joined$, "}}"))
+            DIM shut_at AS INTEGER = CINT(INSTR(open_at + 2, joined$, "}}"))
             IF shut_at < 0 THEN EXITDO
             DIM name$ = PlaceholderName$(MID$(joined$, open_at + 2, shut_at - open_at - 2))
             IF name$ = "" THEN
@@ -611,16 +611,16 @@ FUNC FillPart$(xml$, names, done)
             ENDIF
             DIM raw_value$ = gFillValues{value_key$}
             DIM value$ = Esc$(raw_value$)
-            DIM stop_at = shut_at + 2
+            DIM stop_at AS DOUBLE = shut_at + 2
             ' Find the pieces that hold the first and the last character.
-            DIM offset = 0
-            DIM first_k = -1
-            DIM first_off = 0
-            DIM last_k = -1
-            DIM last_off = 0
+            DIM offset AS DOUBLE = 0
+            DIM first_k AS DOUBLE = -1
+            DIM first_off AS DOUBLE = 0
+            DIM last_k AS DOUBLE = -1
+            DIM last_off AS DOUBLE = 0
             FOR k = g0 TO g1 - 1
                 DIM seg$ = t_text[k]
-                DIM seg_len = LEN(seg$)
+                DIM seg_len AS INTEGER = LEN(seg$)
                 IF first_k < 0 ANDALSO open_at < offset + seg_len THEN
                     first_k = k
                     first_off = offset
@@ -648,11 +648,11 @@ FUNC FillPart$(xml$, names, done)
         g0 = g1
     LOOP
     DIM out$ = ""
-    DIM last_at = 0
+    DIM last_at AS DOUBLE = 0
     FOR k = 0 TO total - 1
-        DIM o = t_open[k]
-        DIM s = t_start[k]
-        DIM e_at = t_end[k]
+        DIM o AS DOUBLE = t_open[k]
+        DIM s AS DOUBLE = t_start[k]
+        DIM e_at AS DOUBLE = t_end[k]
         DIM new_text$ = t_text[k]
         DIM tag$ = MID$(xml$, o, s - o)
         IF tag$ = "<w:t>" ANDALSO (LEFT$(new_text$, 1) = " " ORELSE RIGHT$(new_text$, 1) = " ") THEN tag$ = "<w:t xml:space='preserve'>"
@@ -673,7 +673,7 @@ FUNC NextGeneration$()
     RETURN gen$
 ENDFUNC
 
-FUNC IsTextPart(name$)
+FUNC IsTextPart(name$) AS BOOLEAN
     IF name$ = "word/document.xml" THEN RETURN TRUE
     IF RIGHT$(name$, 4) <> ".xml" THEN RETURN FALSE
     RETURN LEFT$(name$, 11) = "word/header" ORELSE LEFT$(name$, 11) = "word/footer"
@@ -681,13 +681,13 @@ ENDFUNC
 
 ' The placeholder names in a document, its header and footer, each once, in
 ' the order they first appear.
-EXPORT FUNC PLACEHOLDERS(path$)
-    DIM parts = ZIP.READ(path$)
+EXPORT FUNC PLACEHOLDERS(path$) AS ARRAY
+    DIM parts AS MAP = ZIP.READ(path$)
     DIM gen$ = NextGeneration$()
-    DIM names = []
-    DIM done = []
-    DIM keys = MAP.KEYS(parts)
-    DIM k = 0
+    DIM names AS ARRAY = []
+    DIM done AS ARRAY = []
+    DIM keys AS ARRAY = MAP.KEYS(parts)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(keys) - 1
         DIM key$ = keys[k]
         IF IsTextPart(key$) THEN
@@ -696,7 +696,7 @@ EXPORT FUNC PLACEHOLDERS(path$)
         ENDIF
     NEXT k
     DIM seen AS MAP
-    DIM out = []
+    DIM out AS ARRAY = []
     FOR k = 0 TO LEN(names) - 1
         DIM nm$ = names[k]
         IF NOT MAP.EXISTS(seen, nm$) THEN
@@ -710,20 +710,20 @@ ENDFUNC
 ' A copy of a document with its {{name}} placeholders replaced by the values
 ' of the map, in the body, the headers and the footers; answers how many
 ' were replaced. Placeholders without a value stay as they are.
-EXPORT FUNC FILL(src_path$, dst_path$, values)
-    DIM parts = ZIP.READ(src_path$)
+EXPORT FUNC FILL(src_path$, dst_path$, values AS MAP) AS INTEGER
+    DIM parts AS MAP = ZIP.READ(src_path$)
     DIM gen$ = NextGeneration$()
-    DIM value_keys = MAP.KEYS(values)
-    DIM k = 0
+    DIM value_keys AS ARRAY = MAP.KEYS(values)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(value_keys) - 1
         DIM vk$ = value_keys[k]
-        DIM vv = values{vk$}
+        DIM vv AS VARIANT = values{vk$}
         gFillValues{gen$ + "|" + vk$} = "" + vv
     NEXT k
-    DIM names = []
-    DIM done = []
+    DIM names AS ARRAY = []
+    DIM done AS ARRAY = []
     DIM out_parts AS MAP
-    DIM keys = MAP.KEYS(parts)
+    DIM keys AS ARRAY = MAP.KEYS(parts)
     FOR k = 0 TO LEN(keys) - 1
         DIM key$ = keys[k]
         DIM content$ = parts{key$}
@@ -742,12 +742,12 @@ ENDFUNC
 
 ' The text of a paragraph: runs, tabs and line breaks, without field codes
 ' and deleted text.
-FUNC NodeText$(xdoc, id)
-    DIM kids = XML.CHILDREN(xdoc, id)
+FUNC NodeText$(xdoc AS MAP, id AS DOUBLE)
+    DIM kids AS ARRAY = XML.CHILDREN(xdoc, id)
     DIM out$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(kids) - 1
-        DIM c = kids[k]
+        DIM c AS DOUBLE = kids[k]
         IF XML.KIND$(xdoc, c) = "element" THEN
             DIM nm$ = XML.NAME$(xdoc, c)
             IF nm$ = "w:t" THEN
@@ -767,27 +767,27 @@ ENDFUNC
 ' The paragraphs of the body as texts and its tables as arrays of rows of
 ' cell texts, in a map with "paragraphs" and "tables". Paragraphs inside
 ' tables belong to their cells, joined by line breaks.
-EXPORT FUNC READ(path$)
-    DIM parts = ZIP.READ(path$)
+EXPORT FUNC READ(path$) AS MAP
+    DIM parts AS MAP = ZIP.READ(path$)
     IF NOT MAP.EXISTS(parts, "word/document.xml") THEN THROW "DOCX.READ: not a Word document (word/document.xml is missing)"
     DIM xml$ = parts{"word/document.xml"}
-    DIM xdoc = XML.PARSE(xml$)
-    DIM body = XML.FIND(xdoc, "/w:document/w:body")
-    DIM paragraphs = []
-    DIM tables = []
+    DIM xdoc AS MAP = XML.PARSE(xml$)
+    DIM body AS DOUBLE = XML.FIND(xdoc, "/w:document/w:body")
+    DIM paragraphs AS ARRAY = []
+    DIM tables AS ARRAY = []
     IF body < 0 THEN RETURN {"paragraphs": paragraphs, "tables": tables}
-    DIM blocks = []
-    DIM top = XML.ELEMENTS(xdoc, body)
-    DIM k = 0
-    DIM j = 0
+    DIM blocks AS ARRAY = []
+    DIM top AS ARRAY = XML.ELEMENTS(xdoc, body)
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR k = 0 TO LEN(top) - 1
-        DIM e_id = top[k]
+        DIM e_id AS DOUBLE = top[k]
         IF XML.NAME$(xdoc, e_id) = "w:sdt" THEN
-            DIM inner = XML.FIND(xdoc, "w:sdtContent", e_id)
+            DIM inner AS VARIANT = XML.FIND(xdoc, "w:sdtContent", e_id)
             IF inner >= 0 THEN
-                DIM inner_kids = XML.ELEMENTS(xdoc, inner)
+                DIM inner_kids AS VARIANT = XML.ELEMENTS(xdoc, inner)
                 FOR j = 0 TO LEN(inner_kids) - 1
-                    DIM ik = inner_kids[j]
+                    DIM ik AS VARIANT = inner_kids[j]
                     PUSH(blocks, ik)
                 NEXT j
             ENDIF
@@ -795,27 +795,27 @@ EXPORT FUNC READ(path$)
             PUSH(blocks, e_id)
         ENDIF
     NEXT k
-    DIM r = 0
-    DIM c = 0
-    DIM p = 0
+    DIM r AS INTEGER = 0
+    DIM c AS INTEGER = 0
+    DIM p AS INTEGER = 0
     FOR k = 0 TO LEN(blocks) - 1
-        DIM b = blocks[k]
+        DIM b AS DOUBLE = blocks[k]
         DIM bname$ = XML.NAME$(xdoc, b)
         IF bname$ = "w:p" THEN
             PUSH(paragraphs, NodeText$(xdoc, b))
         ELSEIF bname$ = "w:tbl" THEN
-            DIM table = []
-            DIM trs = XML.ELEMENTS(xdoc, b, "w:tr")
+            DIM table AS ARRAY = []
+            DIM trs AS ARRAY = XML.ELEMENTS(xdoc, b, "w:tr")
             FOR r = 0 TO LEN(trs) - 1
-                DIM tr = trs[r]
-                DIM row = []
-                DIM tcs = XML.ELEMENTS(xdoc, tr, "w:tc")
+                DIM tr AS DOUBLE = trs[r]
+                DIM row AS ARRAY = []
+                DIM tcs AS ARRAY = XML.ELEMENTS(xdoc, tr, "w:tc")
                 FOR c = 0 TO LEN(tcs) - 1
-                    DIM tc = tcs[c]
-                    DIM ps = XML.ELEMENTS(xdoc, tc, "w:p")
+                    DIM tc AS DOUBLE = tcs[c]
+                    DIM ps AS ARRAY = XML.ELEMENTS(xdoc, tc, "w:p")
                     DIM cell$ = ""
                     FOR p = 0 TO LEN(ps) - 1
-                        DIM pid = ps[p]
+                        DIM pid AS DOUBLE = ps[p]
                         IF p > 0 THEN cell$ = cell$ + gLF$
                         cell$ = cell$ + NodeText$(xdoc, pid)
                     NEXT p
@@ -830,15 +830,15 @@ EXPORT FUNC READ(path$)
 ENDFUNC
 
 ' The paragraphs of the body as texts.
-EXPORT FUNC PARAGRAPHS(path$)
-    DIM got = READ(path$)
-    DIM out = got{"paragraphs"}
+EXPORT FUNC PARAGRAPHS(path$) AS ARRAY
+    DIM got AS MAP = READ(path$)
+    DIM out AS ARRAY = got{"paragraphs"}
     RETURN out
 ENDFUNC
 
 ' The tables of the body, each an array of rows of cell texts.
-EXPORT FUNC TABLES(path$)
-    DIM got = READ(path$)
-    DIM out = got{"tables"}
+EXPORT FUNC TABLES(path$) AS ARRAY
+    DIM got AS MAP = READ(path$)
+    DIM out AS ARRAY = got{"tables"}
     RETURN out
 ENDFUNC

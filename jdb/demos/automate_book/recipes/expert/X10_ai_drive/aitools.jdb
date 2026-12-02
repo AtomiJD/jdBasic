@@ -14,29 +14,29 @@ IMPORT WORKCONF, CONF, OUTBOX, MAIL, LOGGER
 DIM gLF$ = CHR$(10)
 
 ' The settings of work.conf, read again for every call.
-FUNC Settings()
+FUNC Settings() AS MAP
     RETURN WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 ENDFUNC
 
-FUNC WorkDir$(cfg)
+FUNC WorkDir$(cfg AS MAP)
     DIM home$ = "~/Documents/AutomateWork"
     RETURN WORKCONF.FOLDER$(cfg, "paths.work", home$)
 ENDFUNC
 
 ' The installed recipes as maps with id, name, summary, folder,
 ' program and section, read from their recipe.toml files.
-EXPORT FUNC RECIPES(work$)
+EXPORT FUNC RECIPES(work$) AS ARRAY
     DIM root$ = PATH.JOIN$(work$, "recipes")
-    DIM out = []
+    DIM out AS ARRAY = []
     IF NOT FILE.ISDIR(root$) THEN RETURN out
-    DIM names = SORT(FILE.LIST(PATH.JOIN$(root$, "*")))
-    DIM k = 0
+    DIM names AS ARRAY = SORT(FILE.LIST(PATH.JOIN$(root$, "*")))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM entry$ = names[k]
         DIM folder$ = PATH.JOIN$(root$, entry$)
         DIM toml$ = PATH.JOIN$(folder$, "recipe.toml")
         IF FILE.EXISTS(toml$) THEN
-            DIM t = CONF.TOML(toml$)
+            DIM t AS MAP = CONF.TOML(toml$)
             DIM r AS MAP
             r{"id"} = CONF.GET(t, "id", "")
             r{"name"} = CONF.GET(t, "name", "")
@@ -50,8 +50,8 @@ EXPORT FUNC RECIPES(work$)
     RETURN out
 ENDFUNC
 
-FUNC FindRecipe(recipes, id$)
-    DIM hits = FILTER(LAMBDA USE(id$) r -> _
+FUNC FindRecipe(recipes AS ARRAY, id$) AS MAP
+    DIM hits AS ARRAY = FILTER(LAMBDA USE(id$) r -> _
         UCASE$(r{"id"}) = UCASE$(id$), recipes)
     DIM hint$ = "; list_recipes names them."
     IF LEN(hits) = 0 THEN THROW "No recipe " + id$ + hint$
@@ -61,16 +61,16 @@ FUNC FindRecipe(recipes, id$)
 ENDFUNC
 
 ' TRUE when [ai_drive] allow names the recipe for real runs.
-EXPORT FUNC ALLOWED(cfg, id$)
-    DIM allow = CONF.GET(cfg, "ai_drive.allow", [])
+EXPORT FUNC ALLOWED(cfg AS MAP, id$) AS BOOLEAN
+    DIM allow AS ARRAY = CONF.GET(cfg, "ai_drive.allow", [])
     RETURN UCASE$(id$) IN SELECT(LAMBDA s$ -> UCASE$(s$), allow)
 ENDFUNC
 
 ' Writes one line about a tool call to logs/ai_drive.jsonl.
-SUB Audit(cfg, tool$, args$, outcome$)
+SUB Audit(cfg AS MAP, tool$, args$, outcome$)
     DIM logs$ = PATH.JOIN$(WorkDir$(cfg), "logs")
     MKDIR logs$
-    DIM lg = LOGGER.NEW("ai_drive")
+    DIM lg AS MAP = LOGGER.NEW("ai_drive")
     LOGGER.TO_JSONL(lg, PATH.JOIN$(logs$, "ai_drive.jsonl"))
     DIM fields AS MAP
     fields{"tool"} = tool$
@@ -79,13 +79,13 @@ SUB Audit(cfg, tool$, args$, outcome$)
 ENDSUB
 
 ' list_recipes: every installed recipe with id, name and summary.
-EXPORT FUNC TOOL_LIST(args$)
-    DIM cfg = Settings()
-    DIM all = RECIPES(WorkDir$(cfg))
-    DIM out = []
-    DIM k = 0
+EXPORT FUNC TOOL_LIST(args$) AS STRING
+    DIM cfg AS MAP = Settings()
+    DIM all AS ARRAY = RECIPES(WorkDir$(cfg))
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(all) - 1
-        DIM r = all[k]
+        DIM r AS MAP = all[k]
         DIM one AS MAP
         one{"id"} = r{"id"}
         one{"name"} = r{"name"}
@@ -98,29 +98,29 @@ EXPORT FUNC TOOL_LIST(args$)
 ENDFUNC
 
 ' recipe_log: the last lines of a recipe's log file.
-EXPORT FUNC TOOL_LOG(args$)
-    DIM cfg = Settings()
-    DIM a = JSON.PARSE(args$)
-    DIM r = FindRecipe(RECIPES(WorkDir$(cfg)), a{"id"})
+EXPORT FUNC TOOL_LOG(args$) AS STRING
+    DIM cfg AS MAP = Settings()
+    DIM a AS MAP = JSON.PARSE(args$)
+    DIM r AS MAP = FindRecipe(RECIPES(WorkDir$(cfg)), a{"id"})
     DIM name$ = r{"section"} + ".log"
     DIM path$ = PATH.JOIN$(WorkDir$(cfg), "logs", name$)
     Audit(cfg, "recipe_log", args$, r{"id"})
     IF NOT FILE.EXISTS(path$) THEN RETURN "No log yet for " + r{"id"}
-    DIM rows = SPLIT(TRIM$(TXTREADER$(path$)), gLF$)
-    DIM keep = 20
+    DIM rows AS ARRAY = SPLIT(TRIM$(TXTREADER$(path$)), gLF$)
+    DIM keep AS INTEGER = 20
     IF LEN(rows) < keep THEN keep = LEN(rows)
     RETURN JOIN(TAKE(-keep, rows), gLF$)
 ENDFUNC
 
 ' outbox: the mails that wait in the outbox. Nothing is sent.
-EXPORT FUNC TOOL_OUTBOX(args$)
-    DIM cfg = Settings()
-    DIM files = OUTBOX.PENDING(cfg)
-    DIM out = []
-    DIM k = 0
+EXPORT FUNC TOOL_OUTBOX(args$) AS STRING
+    DIM cfg AS MAP = Settings()
+    DIM files AS ARRAY = OUTBOX.PENDING(cfg)
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(files) - 1
         DIM path$ = files[k]
-        DIM m = MAIL.PARSEFILE(path$)
+        DIM m AS MAP = MAIL.PARSEFILE(path$)
         DIM one AS MAP
         one{"file"} = PATH.BASENAME$(path$)
         one{"to"} = JOIN(m{"to"}, ", ")
@@ -133,11 +133,11 @@ ENDFUNC
 
 ' run_recipe: runs a recipe and answers its output. It is a dry run
 ' unless for_real is true and [ai_drive] allow names the recipe.
-EXPORT FUNC TOOL_RUN(args$)
-    DIM cfg = Settings()
-    DIM a = JSON.PARSE(args$)
-    DIM r = FindRecipe(RECIPES(WorkDir$(cfg)), a{"id"})
-    DIM for_real = FALSE
+EXPORT FUNC TOOL_RUN(args$) AS STRING
+    DIM cfg AS MAP = Settings()
+    DIM a AS MAP = JSON.PARSE(args$)
+    DIM r AS MAP = FindRecipe(RECIPES(WorkDir$(cfg)), a{"id"})
+    DIM for_real AS BOOLEAN = FALSE
     IF MAP.EXISTS(a, "for_real") THEN for_real = a{"for_real"}
     IF for_real ANDALSO NOT ALLOWED(cfg, r{"id"}) THEN
         Audit(cfg, "run_recipe", args$, "refused")
@@ -145,17 +145,18 @@ EXPORT FUNC TOOL_RUN(args$)
     ENDIF
     DIM jdbasic$ = WORKCONF.VALUE(cfg, "paths.jdbasic", "jdbasic")
     DIM program$ = PATH.JOIN$(r{"folder"}, r{"program"})
-    DIM argv = [program$, "--config", WORKCONF.CONFIG_PATH$()]
+    DIM argv AS ARRAY = _
+        [program$, "--config", WORKCONF.CONFIG_PATH$()]
     IF NOT for_real THEN PUSH(argv, "--dry-run")
     ' A recipe gets two minutes; a server or a window that never ends
     ' is ended, so the assistant gets an answer and nothing runs on.
     DIM log$ = MKTEMP$("airun") + ".txt"
-    DIM opts = {"output": log$, "hidden": TRUE}
-    DIM pid = OS.SPAWN(jdbasic$, argv, opts)
-    DIM code = OS.WAIT(pid, 120000)
+    DIM opts AS MAP = {"output": log$, "hidden": TRUE}
+    DIM pid AS VARIANT = OS.SPAWN(jdbasic$, argv, opts)
+    DIM code AS VARIANT = OS.WAIT(pid, 120000)
     DIM text$ = ""
     IF TYPEOF(code) = "NONE" THEN
-        DIM ended = OS.KILL(pid)
+        DIM ended AS VARIANT = OS.KILL(pid)
         code = -1
         text$ = "ended after two minutes without finishing" + gLF$
     ENDIF
@@ -172,8 +173,8 @@ ENDFUNC
 
 ' The manifests the MCP server reads, one per tool, for the module
 ' at module$.
-EXPORT FUNC MANIFESTS(module$)
-    DIM none AS MAP
+EXPORT FUNC MANIFESTS(module$) AS ARRAY
+    DIM no_params AS MAP
     DIM by_id AS MAP
     DIM id_field AS MAP
     id_field{"type"} = "string"
@@ -183,20 +184,23 @@ EXPORT FUNC MANIFESTS(module$)
     run_args{"id"} = by_id{"id"}
     run_args{"for_real"} = {"type": "boolean", _
         "description": "Run for real; only for allowed recipes"}
-    DIM out = []
+    DIM out AS ARRAY = []
     PUSH(out, Manifest("list_recipes", "TOOL_LIST", module$, _
-        "The person's automations: id, name, summary.", none, []))
+        "The person's automations: id, name, summary.", _
+        no_params, []))
     PUSH(out, Manifest("recipe_log", "TOOL_LOG", module$, _
         "The last lines of one automation's log.", by_id, ["id"]))
     PUSH(out, Manifest("outbox", "TOOL_OUTBOX", module$, _
-        "Mails waiting in the outbox. Nothing is sent.", none, []))
+        "Mails waiting in the outbox. Nothing is sent.", _
+        no_params, []))
     PUSH(out, Manifest("run_recipe", "TOOL_RUN", module$, _
         "Runs an automation, as a dry run unless allowed.", _
         run_args, ["id"]))
     RETURN out
 ENDFUNC
 
-FUNC Manifest(name$, handler$, module$, about$, props, needed)
+FUNC Manifest(name$, handler$, module$, about$, props AS MAP, _
+    needed AS ARRAY) AS MAP
     DIM schema AS MAP
     schema{"type"} = "object"
     schema{"properties"} = props
@@ -212,7 +216,7 @@ ENDFUNC
 
 ' The tool names the MCP server offers for tools$, asked over stdio
 ' the way an agent asks. scratch$ is a folder for the request file.
-EXPORT FUNC CHECK(jdbasic$, tools$, scratch$)
+EXPORT FUNC CHECK(jdbasic$, tools$, scratch$) AS VARIANT
     DIM q$ = CHR$(34)
     DIM hello$ = "{" + q$ + "jsonrpc" + q$ + ":" + q$ + "2.0" + q$
     DIM ask$ = "," + q$ + "method" + q$ + ":" + q$
@@ -222,23 +226,24 @@ EXPORT FUNC CHECK(jdbasic$, tools$, scratch$)
     list$ = list$ + "tools/list" + q$ + "}"
     DIM req$ = PATH.JOIN$(scratch$, "mcp_check.txt")
     TXTWRITER req$, init$ + gLF$ + list$ + gLF$
-    DIM argv = ["/c", jdbasic$, "--mcp", "--tools-only", tools$]
+    DIM argv AS ARRAY = _
+        ["/c", jdbasic$, "--mcp", "--tools-only", tools$]
     PUSH(argv, "<")
     PUSH(argv, req$)
-    DIM res = OS.EXEC("cmd", argv)
+    DIM res AS MAP = OS.EXEC("cmd", argv)
     KILL req$
-    DIM rows = SPLIT(res{"output"}, gLF$)
-    DIM names = []
-    DIM k = 0
+    DIM rows AS ARRAY = SPLIT(res{"output"}, gLF$)
+    DIM names AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rows) - 1
         DIM row$ = TRIM$(rows[k])
         ' The server writes one reply per line; what it says
         ' about itself is not JSON and is not a reply.
         IF LEFT$(row$, 1) <> "{" THEN CONTINUEFOR
-        DIM reply = JSON.PARSE(row$)
+        DIM reply AS VARIANT = JSON.PARSE(row$)
         IF TYPEOF(reply) = "OBJECT" ANDALSO IsListReply(reply) THEN
-            DIM tools = reply{"result"}{"tools"}
-            DIM j = 0
+            DIM tools AS VARIANT = reply{"result"}{"tools"}
+            DIM j AS INTEGER = 0
             FOR j = 0 TO LEN(tools) - 1
                 PUSH(names, tools[j]{"name"})
             NEXT j
@@ -247,7 +252,7 @@ EXPORT FUNC CHECK(jdbasic$, tools$, scratch$)
     RETURN names
 ENDFUNC
 
-FUNC IsListReply(reply)
+FUNC IsListReply(reply AS VARIANT) AS VARIANT
     IF NOT MAP.EXISTS(reply, "id") THEN RETURN FALSE
     IF reply{"id"} <> 2 THEN RETURN FALSE
     RETURN MAP.EXISTS(reply, "result")

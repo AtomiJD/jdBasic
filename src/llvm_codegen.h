@@ -163,6 +163,9 @@ public:
     //
     // RAII rule: NEVER mutate directly. Use ScopedLeafTag below.
     int m_want_leaf_tag = -1;
+    // The leaf hint the expression around a call had: its arguments are read
+    // without one, a method's owner with this.
+    int m_call_leaf_tag = -1;
 
 private:
     LLVMContextRef ctx;
@@ -231,6 +234,10 @@ private:
         // parameter tag happens once, here as everywhere.
         std::vector<const Expr*> param_defaults;
         bool is_async = false;      // ASYNC FUNC: call site spawns a thread
+        // The type each parameter was declared with (NONE for none or AS
+        // VARIANT): a text handed to a number parameter is converted, one
+        // handed to a container parameter is refused.
+        std::vector<VarType> declared_types;
     };
     std::unordered_map<std::string, FuncInfo> user_functions;
 

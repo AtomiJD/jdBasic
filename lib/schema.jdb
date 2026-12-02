@@ -38,7 +38,7 @@ IMPORT VALID
 
 CONST TYPES = ["string", "number", "integer", "boolean", "array", "map", "any"]
 
-EXPORT FUNC NEW(fields)
+EXPORT FUNC NEW(fields AS MAP) AS MAP
     DIM s AS MAP
     s{"kind"} = "schema"
     s{"fields"} = Canon(fields)
@@ -46,17 +46,17 @@ EXPORT FUNC NEW(fields)
 ENDFUNC
 
 ' Turns every declaration into the map form, recursively.
-FUNC Canon(fields)
+FUNC Canon(fields AS MAP) AS MAP
     DIM out AS MAP
-    DIM names = MAP.KEYS(fields)
-    DIM i = 0
+    DIM names AS ARRAY = MAP.KEYS(fields)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(names) - 1
         out{names[i]} = NormalizeOne(fields{names[i]}, names[i])
     NEXT i
     RETURN out
 ENDFUNC
 
-FUNC NormalizeOne(decl, name$)
+FUNC NormalizeOne(decl AS VARIANT, name$) AS MAP
     DIM d AS MAP
     IF TYPEOF(decl) = "STRING" THEN
         DIM text$ = decl
@@ -77,8 +77,8 @@ FUNC NormalizeOne(decl, name$)
             d{"fields"} = decl{"fields"}
             d{"required"} = FALSE
         ELSE
-            DIM keys = MAP.KEYS(decl)
-            DIM i = 0
+            DIM keys AS ARRAY = MAP.KEYS(decl)
+            DIM i AS INTEGER = 0
             FOR i = 0 TO LEN(keys) - 1
                 d{keys[i]} = decl{keys[i]}
             NEXT i
@@ -99,25 +99,25 @@ FUNC NormalizeOne(decl, name$)
     IF NOT (d{"type"} IN TYPES) THEN THROW "SCHEMA: field " + name$ + " has unknown type " + d{"type"}
     IF MAP.EXISTS(d, "format") THEN
         DIM wanted_format$ = LCASE$(d{"format"})
-        DIM known_formats = VALID.FORMATS()
+        DIM known_formats AS ARRAY = VALID.FORMATS()
         IF NOT (wanted_format$ IN known_formats) THEN THROW "SCHEMA: field " + name$ + " has unknown format " + wanted_format$
     ENDIF
     RETURN d
 ENDFUNC
 
-EXPORT FUNC CHECK(s, payload, opts = 0)
-    DIM coerce = FALSE
-    DIM strict = FALSE
+EXPORT FUNC CHECK(s AS MAP, payload AS VARIANT, opts AS VARIANT = 0) AS MAP
+    DIM coerce AS BOOLEAN = FALSE
+    DIM strict AS BOOLEAN = FALSE
     IF TYPEOF(opts) = "OBJECT" THEN
         IF MAP.EXISTS(opts, "coerce") THEN coerce = opts{"coerce"}
         IF MAP.EXISTS(opts, "strict") THEN strict = opts{"strict"}
     ENDIF
-    DIM errors = []
-    DIM value = CheckFields(s{"fields"}, payload, "", errors, coerce, strict)
+    DIM errors AS ARRAY = []
+    DIM value AS MAP = CheckFields(s{"fields"}, payload, "", errors, coerce, strict)
     RETURN {"ok": LEN(errors) = 0, "errors": errors, "value": value}
 ENDFUNC
 
-EXPORT FUNC VALID(s, payload)
+EXPORT FUNC VALID(s AS MAP, payload AS MAP) AS BOOLEAN
     RETURN CHECK(s, payload){"ok"}
 ENDFUNC
 
@@ -126,17 +126,17 @@ FUNC Join$(path$, name$)
     RETURN path$ + "." + name$
 ENDFUNC
 
-FUNC CheckFields(fields, payload, path$, errors, coerce, strict)
+FUNC CheckFields(fields AS MAP, payload AS VARIANT, path$, errors AS ARRAY, coerce AS BOOLEAN, strict AS BOOLEAN) AS MAP
     DIM out AS MAP
     IF TYPEOF(payload) <> "OBJECT" THEN
         PUSH(errors, Where$(path$) + "expected a map, got " + Kind$(payload))
         RETURN out
     ENDIF
-    DIM names = MAP.KEYS(fields)
-    DIM i = 0
+    DIM names AS ARRAY = MAP.KEYS(fields)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(names) - 1
         DIM name$ = names[i]
-        DIM d = fields{name$}
+        DIM d AS MAP = fields{name$}
         DIM here$ = Join$(path$, name$)
         IF MAP.EXISTS(payload, name$) ANDALSO TYPEOF(payload{name$}) <> "NONE" THEN
             out{name$} = CheckValue(d, payload{name$}, here$, errors, coerce, strict)
@@ -147,7 +147,7 @@ FUNC CheckFields(fields, payload, path$, errors, coerce, strict)
         ENDIF
     NEXT i
     IF strict THEN
-        DIM given = MAP.KEYS(payload)
+        DIM given AS ARRAY = MAP.KEYS(payload)
         FOR i = 0 TO LEN(given) - 1
             IF NOT MAP.EXISTS(fields, given[i]) THEN
                 PUSH(errors, Join$(path$, given[i]) + ": not declared")
@@ -163,33 +163,33 @@ FUNC Where$(path$)
 ENDFUNC
 
 ' The type name the way a message should read it.
-FUNC Kind$(v)
+FUNC Kind$(v AS VARIANT)
     DIM t$ = TYPEOF(v)
     IF t$ = "INT64" OR t$ = "FLOAT64" THEN RETURN "number"
     IF t$ = "OBJECT" THEN RETURN "map"
     RETURN LCASE$(t$)
 ENDFUNC
 
-FUNC IsNumber(v)
+FUNC IsNumber(v AS VARIANT) AS BOOLEAN
     DIM t$ = TYPEOF(v)
     RETURN t$ = "INT64" OR t$ = "FLOAT64"
 ENDFUNC
 
-FUNC IsWhole(v)
+FUNC IsWhole(v AS DOUBLE) AS BOOLEAN
     RETURN IsNumber(v) ANDALSO v = INT(v)
 ENDFUNC
 
-FUNC LooksNumeric(text$)
+FUNC LooksNumeric(text$) AS BOOLEAN
     RETURN REGEX.MATCH("^-?[0-9]+(?:\.[0-9]+)?$", text$)
 ENDFUNC
 
 ' Validates one value against its declaration and returns the value to
 ' keep, coerced where allowed. Every complaint is pushed onto errors,
 ' which the caller owns.
-FUNC CheckValue(d, v, path$, errors, coerce, strict)
+FUNC CheckValue(d AS MAP, v AS VARIANT, path$, errors AS ARRAY, coerce AS BOOLEAN, strict AS BOOLEAN) AS VARIANT
     DIM type$ = d{"type"}
     DIM t$ = TYPEOF(v)
-    DIM keep = v
+    DIM keep AS VARIANT = v
 
     IF type$ = "string" THEN
         IF t$ <> "STRING" THEN
@@ -247,8 +247,8 @@ FUNC CheckValue(d, v, path$, errors, coerce, strict)
         IF MAP.EXISTS(d, "min") ANDALSO LEN(v) < d{"min"} THEN PUSH(errors, path$ + ": fewer than " + STR$(d{"min"}) + " items")
         IF MAP.EXISTS(d, "max") ANDALSO LEN(v) > d{"max"} THEN PUSH(errors, path$ + ": more than " + STR$(d{"max"}) + " items")
         IF MAP.EXISTS(d, "items") THEN
-            DIM kept = []
-            DIM i = 0
+            DIM kept AS ARRAY = []
+            DIM i AS INTEGER = 0
             FOR i = 0 TO LEN(v) - 1
                 PUSH(kept, CheckValue(d{"items"}, v[i], path$ + "[" + STR$(i) + "]", errors, coerce, strict))
             NEXT i
@@ -270,8 +270,8 @@ FUNC CheckValue(d, v, path$, errors, coerce, strict)
     RETURN keep
 ENDFUNC
 
-FUNC InList(v, allowed)
-    DIM i = 0
+FUNC InList(v AS VARIANT, allowed AS ARRAY) AS BOOLEAN
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(allowed) - 1
         IF TYPEOF(allowed[i]) = TYPEOF(v) ORELSE (IsNumber(allowed[i]) ANDALSO IsNumber(v)) THEN
             IF allowed[i] = v THEN RETURN TRUE
@@ -280,7 +280,7 @@ FUNC InList(v, allowed)
     RETURN FALSE
 ENDFUNC
 
-FUNC AsText$(v)
+FUNC AsText$(v AS VARIANT)
     IF TYPEOF(v) = "BOOLEAN" THEN
         IF v THEN RETURN "true"
         RETURN "false"
@@ -290,19 +290,19 @@ ENDFUNC
 
 ' JSON Schema (draft 2020-12 vocabulary) for the whole declaration, the
 ' form the structured-output modes of the LLM APIs take.
-EXPORT FUNC JSONSCHEMA$(s)
+EXPORT FUNC JSONSCHEMA$(s AS MAP)
     RETURN JSON.STRINGIFY$(ObjectSchema(s{"fields"}))
 ENDFUNC
 
-EXPORT FUNC JSONSCHEMA(s)
+EXPORT FUNC JSONSCHEMA(s AS MAP) AS MAP
     RETURN ObjectSchema(s{"fields"})
 ENDFUNC
 
-FUNC ObjectSchema(fields)
+FUNC ObjectSchema(fields AS MAP) AS MAP
     DIM props AS MAP
-    DIM required = []
-    DIM names = MAP.KEYS(fields)
-    DIM i = 0
+    DIM required AS ARRAY = []
+    DIM names AS ARRAY = MAP.KEYS(fields)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(names) - 1
         props{names[i]} = FieldSchema(fields{names[i]})
         IF fields{names[i]}{"required"} THEN required = APPEND(required, names[i])
@@ -315,7 +315,7 @@ FUNC ObjectSchema(fields)
     RETURN out
 ENDFUNC
 
-FUNC FieldSchema(d)
+FUNC FieldSchema(d AS MAP) AS MAP
     DIM out AS MAP
     DIM type$ = d{"type"}
     IF type$ = "map" THEN

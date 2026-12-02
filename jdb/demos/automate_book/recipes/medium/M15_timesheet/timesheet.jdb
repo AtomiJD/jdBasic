@@ -11,23 +11,23 @@ EXPORT MODULE TIMESHEET
 IMPORT DOCX, MAIL, WORKCONF
 
 ' The events of the Time Tracker's log as rows [time, event, project].
-EXPORT FUNC EVENTS(log_path$)
+EXPORT FUNC EVENTS(log_path$) AS ARRAY
     IF NOT FILE.EXISTS(log_path$) THEN
         THROW "No time log at " + log_path$
     ENDIF
-    DIM kinds = ["STRING", "STRING", "STRING"]
+    DIM kinds AS ARRAY = ["STRING", "STRING", "STRING"]
     RETURN WORKCONF.READ_CSV(log_path$, ",", TRUE, kinds)
 ENDFUNC
 
 ' The blocks of work: maps with "project", "start" and "stop"
 ' ("" while it runs). A start while another block runs ends it.
-EXPORT FUNC SESSIONS(events)
-    DIM out = []
-    DIM running = FALSE
-    DIM cur = {"project": "", "start": "", "stop": ""}
-    DIM k = 0
+EXPORT FUNC SESSIONS(events AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM running AS BOOLEAN = FALSE
+    DIM cur AS MAP = {"project": "", "start": "", "stop": ""}
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(events) - 1
-        DIM ev = events[k]
+        DIM ev AS ARRAY = events[k]
         DIM when$ = ev[0]
         DIM what$ = ev[1]
         IF running THEN
@@ -48,30 +48,31 @@ ENDFUNC
 
 ' A day (YYYY-MM-DD) at noon, where an hour more or less from
 ' daylight saving time keeps the date.
-FUNC Noon(day$)
+FUNC Noon(day$) AS DATE
     RETURN CDATE(day$ + " 12:00:00")
 ENDFUNC
 
 ' The month before the one a day (YYYY-MM-DD) is in, as YYYY-MM.
 EXPORT FUNC LAST_MONTH$(day$)
     DIM first$ = LEFT$(day$, 8) + "01"
-    DIM before = DATEADD("D", -1, Noon(first$))
+    DIM before AS DATE = DATEADD("D", -1, Noon(first$))
     RETURN LEFT$(FORMAT_DATE$(before, "%Y-%m-%d"), 7)
 ENDFUNC
 
 ' The Monday of the week a day (YYYY-MM-DD) belongs to.
 EXPORT FUNC MONDAY$(day$)
-    DIM back = (VAL(FORMAT_DATE$(Noon(day$), "%w")) + 6) MOD 7
+    DIM back AS DOUBLE = _
+        (VAL(FORMAT_DATE$(Noon(day$), "%w")) + 6) MOD 7
     RETURN FORMAT_DATE$(DATEADD("D", -back, Noon(day$)), "%Y-%m-%d")
 ENDFUNC
 
-FUNC DayAfter$(day$, n)
+FUNC DayAfter$(day$, n AS DOUBLE)
     RETURN FORMAT_DATE$(DATEADD("D", n, Noon(day$)), "%Y-%m-%d")
 ENDFUNC
 
 ' The Mondays of every week that has a day in the month (YYYY-MM).
-EXPORT FUNC WEEKS(month$)
-    DIM out = []
+EXPORT FUNC WEEKS(month$) AS ARRAY
+    DIM out AS ARRAY = []
     DIM monday$ = MONDAY$(month$ + "-01")
     DO WHILE LEFT$(monday$, 7) <= month$
         PUSH(out, monday$)
@@ -81,38 +82,39 @@ EXPORT FUNC WEEKS(month$)
 ENDFUNC
 
 ' Hours of a block; a running block counts until now$.
-FUNC Hours(s, now$)
+FUNC Hours(s AS MAP, now$) AS DOUBLE
     DIM stop$ = s{"stop"}
     IF stop$ = "" THEN stop$ = now$
     RETURN DATEDIFF("N", CDATE(s{"start"}), CDATE(stop$)) / 60
 ENDFUNC
 
-FUNC Two$(h)
+FUNC Two$(h AS DOUBLE)
     RETURN FORMAT$("{:.2f}", h)
 ENDFUNC
 
 ' Hours with two decimals, or an empty cell for none.
-FUNC Cell$(h)
+FUNC Cell$(h AS DOUBLE)
     IF h = 0 THEN RETURN ""
     RETURN Two$(h)
 ENDFUNC
 
 ' Hours per project and day for one week: a map from project to seven
 ' numbers, Monday first; days outside the month stay 0.
-EXPORT FUNC WEEK_HOURS(sessions, monday$, month$, now$)
+EXPORT FUNC WEEK_HOURS(sessions AS ARRAY, monday$, month$, _
+    now$) AS MAP
     DIM table AS MAP
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(sessions) - 1
-        DIM s = sessions[k]
+        DIM s AS MAP = sessions[k]
         DIM day$ = LEFT$(s{"start"}, 10)
-        DIM col = DATEDIFF("D", Noon(monday$), Noon(day$))
-        DIM inside = LEFT$(day$, 7) = month$
+        DIM col AS DOUBLE = DATEDIFF("D", Noon(monday$), Noon(day$))
+        DIM inside AS BOOLEAN = LEFT$(day$, 7) = month$
         IF col >= 0 ANDALSO col <= 6 ANDALSO inside THEN
             DIM project$ = s{"project"}
             IF NOT MAP.EXISTS(table, project$) THEN
                 table{project$} = ZEROS(7)
             ENDIF
-            DIM row = table{project$}
+            DIM row AS ARRAY = table{project$}
             row[col] = row[col] + Hours(s, now$)
             table{project$} = row
         ENDIF
@@ -122,10 +124,11 @@ ENDFUNC
 
 ' The table of a week: a header with the dates, a row per project with
 ' its total, and a row with the totals of each day.
-EXPORT FUNC WEEK_ROWS(table, monday$, month$)
-    DIM names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-    DIM head = ["Project"]
-    DIM d = 0
+EXPORT FUNC WEEK_ROWS(table AS MAP, monday$, month$) AS ARRAY
+    DIM names AS ARRAY = _
+        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    DIM head AS ARRAY = ["Project"]
+    DIM d AS INTEGER = 0
     FOR d = 0 TO 6
         DIM date$ = DayAfter$(monday$, d)
         DIM dd$ = MID$(date$, 8, 2) + "." + MID$(date$, 5, 2) + "."
@@ -134,34 +137,34 @@ EXPORT FUNC WEEK_ROWS(table, monday$, month$)
         PUSH(head, label$)
     NEXT d
     PUSH(head, "Total")
-    DIM rows = [head]
-    DIM day_sums = ZEROS(7)
-    DIM projects = SORT(MAP.KEYS(table))
-    DIM p = 0
+    DIM rows AS ARRAY = [head]
+    DIM day_sums AS ARRAY = ZEROS(7)
+    DIM projects AS ARRAY = SORT(MAP.KEYS(table))
+    DIM p AS INTEGER = 0
     FOR p = 0 TO LEN(projects) - 1
-        DIM hours = table{projects[p]}
+        DIM hours AS ARRAY = table{projects[p]}
         FOR d = 0 TO 6
             day_sums[d] = day_sums[d] + hours[d]
         NEXT d
-        DIM cells = SELECT(LAMBDA h -> Cell$(h), hours)
+        DIM cells AS ARRAY = SELECT(LAMBDA h -> Cell$(h), hours)
         PUSH(rows, APPEND([projects[p]], _
             APPEND(cells, [Two$(SUM(hours))])))
     NEXT p
-    DIM foot = SELECT(LAMBDA h -> Two$(h), day_sums)
+    DIM foot AS ARRAY = SELECT(LAMBDA h -> Two$(h), day_sums)
     PUSH(rows, APPEND(["Total"], _
         APPEND(foot, [Two$(SUM(day_sums))])))
     RETURN rows
 ENDFUNC
 
 ' Hours per project for the whole month.
-EXPORT FUNC MONTH_TOTALS(sessions, month$, now$)
+EXPORT FUNC MONTH_TOTALS(sessions AS ARRAY, month$, now$) AS MAP
     DIM out AS MAP
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(sessions) - 1
-        DIM s = sessions[k]
+        DIM s AS MAP = sessions[k]
         IF LEFT$(s{"start"}, 7) = month$ THEN
             DIM project$ = s{"project"}
-            DIM h = 0.0
+            DIM h AS DOUBLE = 0.0
             IF MAP.EXISTS(out, project$) THEN h = out{project$}
             out{project$} = h + Hours(s, now$)
         ENDIF
@@ -170,19 +173,19 @@ EXPORT FUNC MONTH_TOTALS(sessions, month$, now$)
 ENDFUNC
 
 ' The hours of all projects together.
-FUNC MonthHours(totals)
+FUNC MonthHours(totals AS MAP) AS DOUBLE
     RETURN SUM(SELECT(LAMBDA USE(totals) n$ -> totals{n$}, _
         MAP.KEYS(totals)))
 ENDFUNC
 
 ' The table of the month: a row per project with its hours and a
 ' row with the total.
-EXPORT FUNC TOTAL_ROWS(totals)
-    DIM names = SORT(MAP.KEYS(totals))
-    DIM body = SELECT(LAMBDA USE(totals) n$ -> _
+EXPORT FUNC TOTAL_ROWS(totals AS MAP) AS ARRAY
+    DIM names AS ARRAY = SORT(MAP.KEYS(totals))
+    DIM body AS ARRAY = SELECT(LAMBDA USE(totals) n$ -> _
         [n$, Two$(totals{n$})], names)
-    DIM rows = APPEND([["Project", "Hours"]], body)
-    DIM foot = ["Total", Two$(MonthHours(totals))]
+    DIM rows AS ARRAY = APPEND([["Project", "Hours"]], body)
+    DIM foot AS ARRAY = ["Total", Two$(MonthHours(totals))]
     PUSH(rows, foot)
     RETURN rows
 ENDFUNC
@@ -193,24 +196,25 @@ EXPORT FUNC MONTH_NAME$(month$)
 ENDFUNC
 
 ' The timesheet as a Word file; answers the hours of the month.
-EXPORT FUNC DOCUMENT(path$, person$, month$, sessions, now$)
-    DIM doc = DOCX.NEW()
+EXPORT FUNC DOCUMENT(path$, person$, month$, sessions AS ARRAY, _
+    now$) AS DOUBLE
+    DIM doc AS MAP = DOCX.NEW()
     DOCX.LANGUAGE(doc, "en-US")
     DIM title$ = "Timesheet " + MONTH_NAME$(month$)
     DOCX.TITLE(doc, title$ + ", " + person$)
     DOCX.HEADING(doc, title$)
     DOCX.PARAGRAPH(doc, "**" + person$ + "**")
-    DIM mondays = WEEKS(month$)
-    DIM k = 0
+    DIM mondays AS ARRAY = WEEKS(month$)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(mondays) - 1
         DIM monday$ = mondays[k]
-        DIM table = WEEK_HOURS(sessions, monday$, month$, now$)
+        DIM table AS MAP = WEEK_HOURS(sessions, monday$, month$, now$)
         IF LEN(MAP.KEYS(table)) > 0 THEN
             DOCX.HEADING(doc, "Week from " + monday$, 2)
             DOCX.TABLE(doc, WEEK_ROWS(table, monday$, month$), TRUE)
         ENDIF
     NEXT k
-    DIM totals = MONTH_TOTALS(sessions, month$, now$)
+    DIM totals AS MAP = MONTH_TOTALS(sessions, month$, now$)
     DOCX.HEADING(doc, "Totals per project", 2)
     DOCX.TABLE(doc, TOTAL_ROWS(totals), TRUE)
     DOCX.PARAGRAPH(doc, "")
@@ -222,9 +226,10 @@ EXPORT FUNC DOCUMENT(path$, person$, month$, sessions, now$)
 ENDFUNC
 
 ' The mail that carries the timesheet to the boss.
-EXPORT FUNC MESSAGE(from$, to$, person$, month$, path$, hours)
+EXPORT FUNC MESSAGE(from$, to$, person$, month$, path$, _
+    hours AS DOUBLE) AS MAP
     DIM subject$ = "Timesheet " + MONTH_NAME$(month$) + ", " + person$
-    DIM msg = MAIL.MESSAGE(from$, to$, subject$)
+    DIM msg AS MAP = MAIL.MESSAGE(from$, to$, subject$)
     DIM body$ = "Hello," + CHR$(10) + CHR$(10)
     body$ = body$ + "attached is my timesheet for "
     body$ = body$ + MONTH_NAME$(month$)

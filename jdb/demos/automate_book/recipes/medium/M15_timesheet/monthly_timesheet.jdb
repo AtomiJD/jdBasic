@@ -10,12 +10,12 @@
 
 IMPORT WORKCONF, TIMESHEET, OUTBOX
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 
 IF WORKCONF.FLAG("send") THEN
-    DIM result = OUTBOX.SEND_ALL(cfg, OUTBOX.ASK$(cfg))
+    DIM result AS MAP = OUTBOX.SEND_ALL(cfg, OUTBOX.ASK$(cfg))
     PRINT result{"sent"}; " sent"
-    DIM f = 0
+    DIM f AS INTEGER = 0
     FOR f = 0 TO LEN(result{"failed"}) - 1
         PRINT "  not sent: "; result{"failed"}[f]
     NEXT f
@@ -33,7 +33,7 @@ DIM boss$ = WORKCONF.VALUE(cfg, key$ + "boss", "")
 DIM person$ = WORKCONF.VALUE(cfg, "user.name", "")
 DIM now$ = FORMAT_DATE$(NOW(), "%Y-%m-%d %H:%M:%S")
 DIM month$ = WORKCONF.ARG$("month")
-DIM asked = month$ <> ""
+DIM asked AS BOOLEAN = month$ <> ""
 IF NOT asked THEN month$ = TIMESHEET.LAST_MONTH$(LEFT$(now$, 10))
 
 DIM sheet$ = PATH.JOIN$(folder$, "Timesheet " + month$ + ".docx")
@@ -42,9 +42,9 @@ IF FILE.EXISTS(sheet$) ANDALSO NOT asked THEN
     END
 ENDIF
 
-DIM work = TIMESHEET.SESSIONS(TIMESHEET.EVENTS(log$))
-DIM totals = TIMESHEET.MONTH_TOTALS(work, month$, now$)
-DIM projects = SORT(MAP.KEYS(totals))
+DIM work AS ARRAY = TIMESHEET.SESSIONS(TIMESHEET.EVENTS(log$))
+DIM totals AS MAP = TIMESHEET.MONTH_TOTALS(work, month$, now$)
+DIM projects AS ARRAY = SORT(MAP.KEYS(totals))
 IF LEN(projects) = 0 THEN
     PRINT "No work logged in "; month$
     END
@@ -52,9 +52,9 @@ ENDIF
 
 IF WORKCONF.FLAG("dry-run") THEN
     PRINT "Timesheet "; TIMESHEET.MONTH_NAME$(month$); ", "; person$
-    DIM p = 0
+    DIM p AS INTEGER = 0
     FOR p = 0 TO LEN(projects) - 1
-        DIM h = totals{projects[p]}
+        DIM h AS VARIANT = totals{projects[p]}
         PRINT "  "; projects[p]; ": "; FORMAT$("{:.2f}", h); " hours"
     NEXT p
     PRINT "would write "; sheet$
@@ -63,14 +63,15 @@ IF WORKCONF.FLAG("dry-run") THEN
 ENDIF
 
 MKDIR folder$
-DIM hours = TIMESHEET.DOCUMENT(sheet$, person$, month$, work, now$)
+DIM hours AS DOUBLE = _
+    TIMESHEET.DOCUMENT(sheet$, person$, month$, work, now$)
 PRINT "Wrote "; sheet$; " ("; FORMAT$("{:.2f}", hours); " hours)"
 IF boss$ = "" THEN
     PRINT "No [timesheet] boss in work.conf, so no mail."
 ELSE
     DIM from$ = OUTBOX.FROM$(cfg)
-    DIM msg = TIMESHEET.MESSAGE(from$, boss$, person$, month$, _
-        sheet$, hours)
+    DIM msg AS VARIANT = TIMESHEET.MESSAGE(from$, boss$, person$, _
+        month$, sheet$, hours)
     DIM eml_name$ = "timesheet " + month$ + ".eml"
     PRINT "In the outbox: "; OUTBOX.PUT$(msg, cfg, eml_name$)
     PRINT "Send it with: jdbasic monthly_timesheet.jdb --send"

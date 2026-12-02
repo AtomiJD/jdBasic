@@ -13,38 +13,38 @@ toml$ = toml$ + "email = " + Q$ + "jonas@example.com" + Q$ + LF$
 toml$ = toml$ + "[mail]" + LF$ + "server = " + Q$ + "smtp://127.0.0.1:1" + Q$ + LF$
 toml$ = toml$ + "user = " + Q$ + "jonas" + Q$ + LF$
 toml$ = toml$ + "outbox = " + Q$ + box$ + Q$ + LF$
-DIM cfg = CONF.TOML_TEXT(toml$)
+DIM cfg AS MAP = CONF.TOML_TEXT(toml$)
 
-FUNC NoServer(x)
+FUNC NoServer(x AS DOUBLE) AS VARIANT
     RETURN OUTBOX.SERVER(CONF.TOML_TEXT("[mail]"), "pw")
 ENDFUNC
 
 TESTKIT.SUITE("settings")
 TESTKIT.EQ(OUTBOX.FROM$(cfg), "Jonas Example <jonas@example.com>", "the sender from [user]")
 TESTKIT.EQ(OUTBOX.FOLDER$(cfg), box$, "the outbox from [mail]")
-DIM server = OUTBOX.SERVER(cfg, "secret")
+DIM server AS MAP = OUTBOX.SERVER(cfg, "secret")
 TESTKIT.EQ(server{"url"}, "smtp://127.0.0.1:1", "the server")
 TESTKIT.EQ(server{"password"}, "secret", "and the password given, not read")
 TESTKIT.THROWS(NoServer@, 0, "a missing server is an error")
 
 TESTKIT.SUITE("the outbox")
-DIM msg = MAIL.MESSAGE(OUTBOX.FROM$(cfg), "anna@example.com", "Status")
+DIM msg AS MAP = MAIL.MESSAGE(OUTBOX.FROM$(cfg), "anna@example.com", "Status")
 MAIL.CC(msg, "boss@example.com")
 MAIL.PLAIN(msg, "All on track.")
 DIM path$ = OUTBOX.PUT$(msg, cfg, "status.eml")
 TESTKIT.ISTRUE(FILE.EXISTS(path$), "the message is in the outbox")
 TESTKIT.EQ(LEN(OUTBOX.PENDING(cfg)), 1, "and waits there")
-DIM args = OUTBOX.SEND_ARGS(path$, server, "cfg.txt")
+DIM args AS ARRAY = OUTBOX.SEND_ARGS(path$, server, "cfg.txt")
 DIM joined$ = JOIN(args, " ")
 TESTKIT.ISTRUE(INSTR(joined$, "--mail-from jonas@example.com") >= 0, "the sender is the bare address")
 TESTKIT.ISTRUE(INSTR(joined$, "--mail-rcpt anna@example.com") >= 0, "To is a recipient")
 TESTKIT.ISTRUE(INSTR(joined$, "--mail-rcpt boss@example.com") >= 0, "and Cc")
 TESTKIT.ISTRUE(INSTR(joined$, "--upload-file " + path$) >= 0, "the file is sent as it is")
 TESTKIT.ISTRUE(INSTR(joined$, "secret") < 0, "the password is not on the command line")
-DIM dry = OUTBOX.DRY_SEND(cfg)
+DIM dry AS MAP = OUTBOX.DRY_SEND(cfg)
 TESTKIT.EQ(dry{"sent"}, 0, "a dry run sends nothing")
 TESTKIT.ISTRUE(FILE.EXISTS(path$), "and leaves the message where it is")
-DIM r = OUTBOX.SEND_ALL(cfg, "secret")
+DIM r AS MAP = OUTBOX.SEND_ALL(cfg, "secret")
 TESTKIT.EQ(r{"sent"}, 0, "nothing goes out without a server")
 TESTKIT.EQ(LEN(r{"failed"}), 1, "the failure is reported")
 TESTKIT.ISTRUE(FILE.EXISTS(path$), "and the message stays in the outbox")
@@ -54,22 +54,22 @@ TESTKIT.EQ(OUTBOX.SENDS_WITH$(cfg), "smtp", "SMTP is the default")
 DIM empty$ = REPLACE$(PATH.JOIN$(folder$, "empty"), "\", "/")
 DIM ol_toml$ = "[mail]" + LF$ + "send_with = " + Q$ + "Outlook" + Q$ + LF$
 ol_toml$ = ol_toml$ + "outbox = " + Q$ + empty$ + Q$ + LF$
-DIM ol_cfg = CONF.TOML_TEXT(ol_toml$)
+DIM ol_cfg AS MAP = CONF.TOML_TEXT(ol_toml$)
 TESTKIT.EQ(OUTBOX.SENDS_WITH$(ol_cfg), "outlook", "send_with chooses Outlook")
 TESTKIT.EQ(OUTBOX.ASK$(ol_cfg), "", "and no password is asked for")
-DIM none = OUTBOX.SEND_ALL(ol_cfg, "")
-TESTKIT.EQ(none{"sent"}, 0, "an empty outbox leaves Outlook alone")
-TESTKIT.EQ(LEN(none{"failed"}), 0, "and nothing fails")
+DIM empty_outbox AS MAP = OUTBOX.SEND_ALL(ol_cfg, "")
+TESTKIT.EQ(empty_outbox{"sent"}, 0, "an empty outbox leaves Outlook alone")
+TESTKIT.EQ(LEN(empty_outbox{"failed"}), 0, "and nothing fails")
 
 TESTKIT.SUITE("a refused password and a missing sender")
-FUNC NoSender(x)
-    DIM bare = MAIL.MESSAGE("", "anna@example.com", "Status")
+FUNC NoSender(x AS DOUBLE) AS VARIANT
+    DIM bare AS MAP = MAIL.MESSAGE("", "anna@example.com", "Status")
     RETURN OUTBOX.PUT$(bare, cfg, "nosender.eml")
 ENDFUNC
 TESTKIT.THROWS(NoSender@, 0, "a message without a sender is refused")
 TESTKIT.ISTRUE(NOT FILE.EXISTS(PATH.JOIN$(box$, "nosender.eml")), "and not written")
 DIM quiet$ = REPLACE$(PATH.JOIN$(folder$, "quiet"), "\", "/")
-DIM quiet_cfg = CONF.TOML_TEXT("[mail]" + LF$ + "outbox = " + Q$ + quiet$ + Q$ + LF$)
+DIM quiet_cfg AS MAP = CONF.TOML_TEXT("[mail]" + LF$ + "outbox = " + Q$ + quiet$ + Q$ + LF$)
 TESTKIT.EQ(OUTBOX.ASK$(quiet_cfg), "", "an empty outbox asks for no password")
 
 ' A server that refuses every login: three mails cost one failed login,
@@ -98,8 +98,8 @@ IF OS.FEATURE("INTERPRETER") THEN
     s$ = s$ + "    TXTWRITER " + Q$ + REPLACE$(log$, "\", "/") + Q$ + ", STR$(logins)" + LF$
     s$ = s$ + "LOOP" + LF$
     TXTWRITER stub$, s$
-    DIM pid = OS.SPAWN(OS.SELF$(), [stub$])
-    DIM waited = 0
+    DIM pid AS DOUBLE = OS.SPAWN(OS.SELF$(), [stub$])
+    DIM waited AS INTEGER = 0
     DO WHILE NOT FILE.EXISTS(log$ + ".port") ANDALSO waited < 50
         SLEEP 100
         waited = waited + 1
@@ -111,15 +111,15 @@ IF OS.FEATURE("INTERPRETER") THEN
     d$ = d$ + "[mail]" + LF$ + "server = " + Q$ + "smtp://127.0.0.1:" + port$ + Q$ + LF$
     d$ = d$ + "user = " + Q$ + "jonas" + Q$ + LF$
     d$ = d$ + "outbox = " + Q$ + deny$ + Q$ + LF$
-    DIM deny_cfg = CONF.TOML_TEXT(d$)
-    DIM m = 0
+    DIM deny_cfg AS MAP = CONF.TOML_TEXT(d$)
+    DIM m AS INTEGER = 0
     FOR m = 1 TO 3
-        DIM dm = MAIL.MESSAGE(OUTBOX.FROM$(deny_cfg), "anna@example.com", "Mail " + STR$(m))
+        DIM dm AS MAP = MAIL.MESSAGE(OUTBOX.FROM$(deny_cfg), "anna@example.com", "Mail " + STR$(m))
         MAIL.PLAIN(dm, "text")
         DIM put$ = OUTBOX.PUT$(dm, deny_cfg, "m" + STR$(m) + ".eml")
     NEXT m
-    DIM denied = OUTBOX.SEND_ALL(deny_cfg, "wrong")
-    DIM ended = OS.KILL(pid)
+    DIM denied AS MAP = OUTBOX.SEND_ALL(deny_cfg, "wrong")
+    DIM ended AS BOOLEAN = OS.KILL(pid)
     TESTKIT.EQ(denied{"sent"}, 0, "nothing is sent with a refused password")
     TESTKIT.EQ(LEN(denied{"failed"}), 3, "every mail is reported")
     TESTKIT.ISTRUE(INSTR(denied{"failed"}[2], "not tried") >= 0, "the later ones as not tried")

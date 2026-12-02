@@ -17,9 +17,9 @@ IMPORT XLSX
 
 ' The regular expression for a file pattern with * and ?.
 FUNC GlobRegex$(pattern$)
-    DIM chars = -LCASE$(pattern$)
+    DIM chars AS ARRAY = -LCASE$(pattern$)
     DIM out$ = "^"
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(chars) - 1
         DIM ch$ = chars[k]
         IF ch$ = "*" THEN
@@ -37,31 +37,31 @@ ENDFUNC
 
 ' TRUE when a file name fits a pattern such as "*.csv" or
 ' "invoice_??.pdf", in small or capital letters.
-EXPORT FUNC MATCHES(file_name$, pattern$)
+EXPORT FUNC MATCHES(file_name$, pattern$) AS BOOLEAN
     DIM rx$ = GlobRegex$(pattern$)
     RETURN LEN(REGEX.FINDALL(rx$, LCASE$(file_name$))) > 0
 ENDFUNC
 
 ' Two rules: CSV files become workbooks, every other file is moved,
 ' both into target$ and renamed by rename$.
-EXPORT FUNC DEFAULT_RULES(target$, rename$)
-    DIM csv = {"match": "*.csv", "convert": "xlsx", _
+EXPORT FUNC DEFAULT_RULES(target$, rename$) AS ARRAY
+    DIM csv AS MAP = {"match": "*.csv", "convert": "xlsx", _
         "rename": rename$, "target": target$}
-    DIM rest = {"match": "*", "convert": "", "rename": rename$, _
-        "target": target$}
+    DIM rest AS MAP = {"match": "*", "convert": "", _
+        "rename": rename$, "target": target$}
     RETURN [csv, rest]
 ENDFUNC
 
 ' The first rule whose "match" fits the file name, an empty map when
 ' no rule does.
-EXPORT FUNC RULE_FOR(rules, file_name$)
-    DIM k = 0
+EXPORT FUNC RULE_FOR(rules AS ARRAY, file_name$) AS MAP
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rules) - 1
-        DIM r = rules[k]
+        DIM r AS MAP = rules[k]
         IF MATCHES(file_name$, r{"match"}) THEN RETURN r
     NEXT k
-    DIM none AS MAP
-    RETURN none
+    DIM no_rule AS MAP
+    RETURN no_rule
 ENDFUNC
 
 ' A new file name from a pattern and an extension: {name} is the old
@@ -81,12 +81,13 @@ ENDFUNC
 ' TRUE when this run may work on the folder: there is no lock file,
 ' or one older than stale_minutes that a stopped run left behind.
 ' Writes the lock with the time now.
-EXPORT FUNC LOCK(path$, now, stale_minutes)
+EXPORT FUNC LOCK(path$, now AS DATE, _
+    stale_minutes AS DOUBLE) AS BOOLEAN
     IF FILE.EXISTS(path$) THEN
         DIM since$ = TRIM$(TXTREADER$(path$))
         ' A lock without a readable time, left by a crash while it was
         ' written, counts as stale.
-        DIM age = stale_minutes
+        DIM age AS DOUBLE = stale_minutes
         TRY
             age = DATEDIFF("N", CDATE(since$), now)
         CATCH
@@ -107,18 +108,19 @@ ENDSUB
 ' and "convert". Files changed less than settle_seconds ago are still
 ' being copied and wait for the next run, as do files no rule matches
 ' and names that start with a dot.
-EXPORT FUNC PLAN(folder$, rules, settle_seconds, now)
-    DIM jobs = []
-    DIM entries = FILE.LIST(PATH.JOIN$(folder$, "*"))
-    DIM k = 0
+EXPORT FUNC PLAN(folder$, rules AS ARRAY, settle_seconds AS DOUBLE, _
+    now AS DATE) AS ARRAY
+    DIM jobs AS ARRAY = []
+    DIM entries AS ARRAY = FILE.LIST(PATH.JOIN$(folder$, "*"))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(entries) - 1
         DIM file_name$ = entries[k]
         DIM from$ = PATH.JOIN$(folder$, file_name$)
-        DIM info = FILE.STAT(from$)
+        DIM info AS MAP = FILE.STAT(from$)
         DIM changed$ = info{"mtime"}
-        DIM age = DATEDIFF("S", CDATE(changed$), now)
-        DIM r = RULE_FOR(rules, file_name$)
-        DIM usable = LEFT$(file_name$, 1) <> "." ANDALSO _
+        DIM age AS DOUBLE = DATEDIFF("S", CDATE(changed$), now)
+        DIM r AS MAP = RULE_FOR(rules, file_name$)
+        DIM usable AS BOOLEAN = LEFT$(file_name$, 1) <> "." ANDALSO _
             NOT info{"is_dir"} ANDALSO MAP.EXISTS(r, "match")
         IF usable ANDALSO age >= settle_seconds THEN
             DIM ext$ = PATH.EXT$(file_name$)
@@ -139,7 +141,7 @@ ENDFUNC
 ' mark is the one of the file, a point or a comma.
 EXPORT FUNC NUMBER$(field$, decimal$)
     DIM t$ = TRIM$(field$)
-    DIM digits = LEN(REGEX.REPLACE$("[^0-9]", t$, ""))
+    DIM digits AS INTEGER = LEN(REGEX.REPLACE$("[^0-9]", t$, ""))
     IF digits = 0 ORELSE digits > 15 THEN RETURN ""
     DIM whole$ = "-?(?:0|[1-9][0-9]*)"
     IF decimal$ = "," THEN
@@ -160,18 +162,18 @@ ENDFUNC
 ' doubled quotes and line breaks, as Excel writes a cell with
 ' Alt+Enter. A quoted field stays text; other fields that are numbers
 ' become numbers. Empty lines are left out.
-EXPORT FUNC CSV_ROWS(text$, sep$, decimal$)
-    DIM rows = []
-    DIM row = []
+EXPORT FUNC CSV_ROWS(text$, sep$, decimal$) AS ARRAY
+    DIM rows AS ARRAY = []
+    DIM row AS ARRAY = []
     DIM cur$ = ""
-    DIM quoted = FALSE
-    DIM was_quoted = FALSE
+    DIM quoted AS BOOLEAN = FALSE
+    DIM was_quoted AS BOOLEAN = FALSE
     DIM row_text$ = ""
     DIM q$ = CHR$(34)
     DIM nl$ = CHR$(10)
-    DIM chars = -REPLACE$(text$, CHR$(13), "")
-    DIM n = LEN(chars)
-    DIM k = 0
+    DIM chars AS ARRAY = -REPLACE$(text$, CHR$(13), "")
+    DIM n AS INTEGER = LEN(chars)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO n
         DIM ch$ = nl$
         IF k < n THEN ch$ = chars[k]
@@ -217,8 +219,8 @@ ENDFUNC
 
 ' The fields of one CSV line, with quoted fields that hold the
 ' separator or doubled quotes; numbers with a decimal point.
-EXPORT FUNC CSV_FIELDS(line$, sep$)
-    DIM rows = CSV_ROWS(line$, sep$, ".")
+EXPORT FUNC CSV_FIELDS(line$, sep$) AS ARRAY
+    DIM rows AS ARRAY = CSV_ROWS(line$, sep$, ".")
     IF LEN(rows) = 0 THEN RETURN []
     RETURN rows[0]
 ENDFUNC
@@ -232,12 +234,12 @@ ENDFUNC
 
 ' A CSV file written as a workbook with one sheet "Data" and a frozen
 ' header row. Answers the number of rows below the header.
-EXPORT FUNC CSV_TO_XLSX(src$, dest$, sep$)
+EXPORT FUNC CSV_TO_XLSX(src$, dest$, sep$) AS DOUBLE
     DIM enc$ = TXTENCODING$(src$)
     DIM text$ = TXTREADER$(src$, enc$)
-    DIM rows = CSV_ROWS(text$, sep$, DECIMAL$(sep$))
-    DIM wb = XLSX.NEW()
-    DIM sheet = XLSX.SHEET(wb, "Data", rows)
+    DIM rows AS ARRAY = CSV_ROWS(text$, sep$, DECIMAL$(sep$))
+    DIM wb AS MAP = XLSX.NEW()
+    DIM sheet AS MAP = XLSX.SHEET(wb, "Data", rows)
     XLSX.FREEZE(sheet, 1)
     XLSX.WRITE(dest$, wb)
     RETURN LEN(rows) - 1
@@ -249,7 +251,7 @@ FUNC FreePath$(path$)
     IF NOT FILE.EXISTS(path$) THEN RETURN path$
     DIM ext$ = PATH.EXT$(path$)
     DIM stem$ = LEFT$(path$, LEN(path$) - LEN(ext$))
-    DIM n = 2
+    DIM n AS INTEGER = 2
     DO WHILE FILE.EXISTS(stem$ + " (" + STR$(n) + ")" + ext$)
         n = n + 1
     LOOP
@@ -260,12 +262,12 @@ ENDFUNC
 ' file that becomes a workbook is kept in the subfolder "originals"
 ' of its target. A job that fails is logged and the rest go on.
 ' Answers the log lines.
-EXPORT FUNC APPLY(jobs, sep$, log$, now)
+EXPORT FUNC APPLY(jobs AS ARRAY, sep$, log$, now AS DATE) AS ARRAY
     DIM stamp$ = FORMAT_DATE$(now, "%Y-%m-%d %H:%M")
-    DIM lines = []
-    DIM k = 0
+    DIM lines AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(jobs) - 1
-        DIM job = jobs[k]
+        DIM job AS MAP = jobs[k]
         DIM from$ = job{"from"}
         DIM to$ = FreePath$(job{"to"})
         DIM new$ = PATH.BASENAME$(to$)
@@ -282,7 +284,7 @@ EXPORT FUNC APPLY(jobs, sep$, log$, now)
                 old$ = FreePath$(old$)
                 FILE.MOVE(from$, old$)
                 TRY
-                    DIM n = CSV_TO_XLSX(old$, to$, sep$)
+                    DIM n AS DOUBLE = CSV_TO_XLSX(old$, to$, sep$)
                     what$ = "made " + new$ + " (" + STR$(n) + " rows)"
                 CATCH
                     DIM why$ = ERRMSG$

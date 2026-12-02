@@ -17,8 +17,8 @@ EXPORT MODULE RETRY
 
 ' The value the function answers. When every attempt fails the last
 ' error is raised again.
-EXPORT FUNC RUN(fn, arg = 0, opts = 0)
-    DIM report = ATTEMPT(fn, arg, opts)
+EXPORT FUNC RUN(fn, arg AS VARIANT = 0, opts AS VARIANT = 0) AS VARIANT
+    DIM report AS MAP = ATTEMPT(fn, arg, opts)
     IF report{"ok"} THEN RETURN report{"value"}
     DIM reason$ = report{"error"}
     THROW reason$
@@ -26,14 +26,14 @@ ENDFUNC
 
 ' The same, as a report that never raises: ok, value, error, attempts,
 ' elapsed in milliseconds, and the waits that were taken.
-EXPORT FUNC ATTEMPT(fn, arg = 0, opts = 0)
-    DIM attempts = 3
-    DIM delay = 100.0
-    DIM factor = 2.0
-    DIM jitter = 0.0
-    DIM max_ms = 0.0
-    DIM has_filter = FALSE
-    DIM has_notice = FALSE
+EXPORT FUNC ATTEMPT(fn, arg AS VARIANT = 0, opts AS VARIANT = 0) AS MAP
+    DIM attempts AS DOUBLE = 3
+    DIM delay AS DOUBLE = 100.0
+    DIM factor AS DOUBLE = 2.0
+    DIM jitter AS DOUBLE = 0.0
+    DIM max_ms AS DOUBLE = 0.0
+    DIM has_filter AS BOOLEAN = FALSE
+    DIM has_notice AS BOOLEAN = FALSE
     DIM decider = 0
     DIM notice = 0
     IF TYPEOF(opts) = "OBJECT" THEN
@@ -53,14 +53,14 @@ EXPORT FUNC ATTEMPT(fn, arg = 0, opts = 0)
     ENDIF
     IF attempts < 1 THEN attempts = 1
     DIM out AS MAP
-    DIM waits = []
-    DIM started = TICK()
+    DIM waits AS ARRAY = []
+    DIM started AS DOUBLE = TICK()
     DIM reason$ = ""
-    DIM value = NONE
-    DIM ok = FALSE
-    DIM tries = 0
-    DIM wait = delay
-    DIM i = 0
+    DIM value AS VARIANT = NONE
+    DIM ok AS BOOLEAN = FALSE
+    DIM tries AS DOUBLE = 0
+    DIM wait AS DOUBLE = delay
+    DIM i AS INTEGER = 0
     FOR i = 1 TO attempts
         tries = i
         reason$ = ""
@@ -72,12 +72,12 @@ EXPORT FUNC ATTEMPT(fn, arg = 0, opts = 0)
         ENDTRY
         IF ok THEN EXITFOR
         IF i >= attempts THEN EXITFOR
-        DIM again = TRUE
+        DIM again AS BOOLEAN = TRUE
         IF has_filter THEN again = decider(reason$)
         IF NOT again THEN EXITFOR
-        DIM pause = Spread(wait, jitter)
+        DIM pause AS DOUBLE = Spread(wait, jitter)
         IF max_ms > 0 THEN
-            DIM spent = TICK() - started
+            DIM spent AS DOUBLE = TICK() - started
             IF spent + pause > max_ms THEN pause = max_ms - spent
             ' Less than a millisecond left is no wait at all, and another
             ' attempt without one would run the ceiling out on tries.
@@ -88,7 +88,7 @@ EXPORT FUNC ATTEMPT(fn, arg = 0, opts = 0)
             news{"attempt"} = i
             news{"delay"} = pause
             news{"error"} = reason$
-            DIM ignored = notice(news)
+            DIM ignored AS DOUBLE = notice(news)
         ENDIF
         PUSH(waits, pause)
         SLEEP pause
@@ -105,23 +105,23 @@ ENDFUNC
 
 ' The waits a run would take, without taking them: useful to show a
 ' plan or to check one.
-EXPORT FUNC DELAYS(opts = 0)
-    DIM attempts = 3
-    DIM delay = 100.0
-    DIM factor = 2.0
-    DIM max_ms = 0.0
+EXPORT FUNC DELAYS(opts AS VARIANT = 0) AS ARRAY
+    DIM attempts AS DOUBLE = 3
+    DIM delay AS DOUBLE = 100.0
+    DIM factor AS DOUBLE = 2.0
+    DIM max_ms AS DOUBLE = 0.0
     IF TYPEOF(opts) = "OBJECT" THEN
         IF MAP.EXISTS(opts, "attempts") THEN attempts = opts{"attempts"}
         IF MAP.EXISTS(opts, "delay") THEN delay = opts{"delay"}
         IF MAP.EXISTS(opts, "factor") THEN factor = opts{"factor"}
         IF MAP.EXISTS(opts, "max_ms") THEN max_ms = opts{"max_ms"}
     ENDIF
-    DIM out = []
-    DIM wait = delay
-    DIM total = 0.0
-    DIM i = 1
+    DIM out AS ARRAY = []
+    DIM wait AS DOUBLE = delay
+    DIM total AS DOUBLE = 0.0
+    DIM i AS INTEGER = 1
     FOR i = 1 TO attempts - 1
-        DIM pause = wait
+        DIM pause AS DOUBLE = wait
         IF max_ms > 0 THEN
             IF total + pause > max_ms THEN pause = max_ms - total
             IF pause < 1 THEN EXITFOR
@@ -135,7 +135,7 @@ ENDFUNC
 
 ' A predicate for RETRY: TRUE when the message names something that
 ' passes, a timeout or a busy server rather than a wrong request.
-EXPORT FUNC TRANSIENT(message$)
+EXPORT FUNC TRANSIENT(message$) AS BOOLEAN
     DIM low$ = LCASE$(message$)
     IF INSTR(low$, "timeout") >= 0 THEN RETURN TRUE
     IF INSTR(low$, "timed out") >= 0 THEN RETURN TRUE
@@ -154,10 +154,10 @@ EXPORT FUNC TRANSIENT(message$)
 ENDFUNC
 
 ' The wait with its random share added, never below zero.
-FUNC Spread(wait, jitter)
+FUNC Spread(wait AS DOUBLE, jitter AS DOUBLE) AS DOUBLE
     IF jitter <= 0 THEN RETURN wait
-    DIM jitter_shift = wait * jitter * (2 * RND(1) - 1)
-    DIM out = wait + jitter_shift
+    DIM jitter_shift AS DOUBLE = wait * jitter * (2 * RND(1) - 1)
+    DIM out AS DOUBLE = wait + jitter_shift
     IF out < 0 THEN RETURN 0
     RETURN out
 ENDFUNC

@@ -10,7 +10,7 @@
 
 IMPORT WORKCONF, CALBRIDGE, DT, LOGGER
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "calendar_bridge."
 DIM client_id$ = WORKCONF.VALUE(cfg, key$ + "client_id", "")
 IF client_id$ = "" THEN THROW "Set client_id in [calendar_bridge]."
@@ -19,18 +19,19 @@ DIM authority$ = WORKCONF.VALUE(cfg, key$ + "authority", _
     CALBRIDGE.AUTHORITY$(tenant$))
 DIM api$ = WORKCONF.VALUE(cfg, key$ + "api", _
     "https://graph.microsoft.com/v1.0")
-DIM days = WORKCONF.VALUE(cfg, key$ + "days", 14)
+DIM days AS VARIANT = WORKCONF.VALUE(cfg, key$ + "days", 14)
 DIM label$ = WORKCONF.VALUE(cfg, key$ + "label", "Busy (work)")
-DIM show_titles = WORKCONF.VALUE(cfg, key$ + "show_titles", FALSE)
+DIM show_titles AS VARIANT = _
+    WORKCONF.VALUE(cfg, key$ + "show_titles", FALSE)
 DIM out_home$ = "~/Documents/AutomateWork/calendar/work-busy.ics"
 DIM output$ = WORKCONF.FOLDER$(cfg, key$ + "output", out_home$)
 DIM token_home$ = "~/.automatework/calendar_token.json"
 DIM token_file$ = WORKCONF.FOLDER$(cfg, key$ + "token_file", _
     token_home$)
 DIM secret$ = GETENV$("AUTOMATEWORK_CALENDAR_SECRET")
-DIM dry_run = WORKCONF.FLAG("dry-run")
+DIM dry_run AS BOOLEAN = WORKCONF.FLAG("dry-run")
 
-DIM lg = LOGGER.NEW("calendar_bridge")
+DIM lg AS MAP = LOGGER.NEW("calendar_bridge")
 LOGGER.TO_CONSOLE(lg, FALSE)
 IF NOT dry_run THEN
     MKDIR PATH.DIRNAME$(output$)
@@ -38,7 +39,7 @@ IF NOT dry_run THEN
     LOGGER.TO_FILE(lg, log$, 1000000, 2)
 ENDIF
 
-DIM app = CALBRIDGE.CLIENT(client_id$, secret$, authority$)
+DIM app AS MAP = CALBRIDGE.CLIENT(client_id$, secret$, authority$)
 CALBRIDGE.KEEP(app, token_file$)
 IF WORKCONF.FLAG("login") THEN
     IF CALBRIDGE.LOGIN(app, 900) THEN
@@ -51,9 +52,9 @@ IF NOT CALBRIDGE.SIGNED_IN(app) THEN
     THROW "Not signed in yet: run calendar_bridge.jdb --login once."
 ENDIF
 
-DIM t_from = DT.STARTOF(DT.NOW(), "day")
-DIM t_to = t_from + days * 86400
-DIM events = []
+DIM t_from AS DOUBLE = DT.STARTOF(DT.NOW(), "day")
+DIM t_to AS VARIANT = t_from + days * 86400
+DIM events AS ARRAY = []
 TRY
     events = CALBRIDGE.FETCH(app, api$, t_from, t_to, 2000)
 CATCH
@@ -64,13 +65,13 @@ CATCH
 ENDTRY
 CALBRIDGE.SAVE(app)
 
-DIM blocks = CALBRIDGE.BLOCKS(events, label$, show_titles)
-DIM change = CALBRIDGE.CHANGES(output$, blocks)
+DIM blocks AS ARRAY = CALBRIDGE.BLOCKS(events, label$, show_titles)
+DIM change AS MAP = CALBRIDGE.CHANGES(output$, blocks)
 IF dry_run THEN
-    DIM local = DT.LOCAL_OFFSET()
-    DIM k = 0
+    DIM local AS DOUBLE = DT.LOCAL_OFFSET()
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(blocks) - 1
-        DIM b = blocks[k]
+        DIM b AS VARIANT = blocks[k]
         DIM when$ = DT.FMT$(b{"start"}, "%a %d.%m. %H:%M", local)
         IF b{"all_day"} THEN
             when$ = DT.FMT$(b{"start"}, "%a %d.%m.", 0) + " all day"

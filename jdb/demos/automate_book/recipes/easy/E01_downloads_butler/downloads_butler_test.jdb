@@ -3,8 +3,8 @@
 
 IMPORT TESTKIT, BUTLER
 
-DIM rules = BUTLER.DEFAULT_RULES()
-DIM later = CDATE("2099-01-01 00:00:00")
+DIM rules AS MAP = BUTLER.DEFAULT_RULES()
+DIM later AS DATE = CDATE("2099-01-01 00:00:00")
 DIM folder$ = MKTEMP$("butler")
 DIM source$ = PATH.JOIN$(folder$, "Downloads")
 DIM target$ = PATH.JOIN$(folder$, "Sorted")
@@ -16,10 +16,10 @@ TXTWRITER PATH.JOIN$(source$, "notes"), "plain"
 TXTWRITER PATH.JOIN$(source$, "big video.mp4.crdownload"), "partial"
 DIM month$ = LEFT$(FILE.STAT(PATH.JOIN$(source$, "holiday.jpg")){"mtime"}, 7)
 
-FUNC ToOf$(moves, name$)
-    DIM k = 0
+FUNC ToOf$(moves AS ARRAY, name$)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(moves) - 1
-        DIM m = moves[k]
+        DIM m AS MAP = moves[k]
         IF PATH.BASENAME$(m{"from"}) = name$ THEN RETURN m{"to"}
     NEXT k
     RETURN ""
@@ -42,7 +42,7 @@ TESTKIT.EQ(LEN(BUTLER.PLAN(source$, target$, rules, 24, NOW())), 0, "files young
 DIM busy$ = PATH.JOIN$(target$, "Images", month$)
 MKDIR busy$
 TXTWRITER PATH.JOIN$(busy$, "holiday.jpg"), "older"
-DIM moves = BUTLER.PLAN(source$, target$, rules, 24, later)
+DIM moves AS ARRAY = BUTLER.PLAN(source$, target$, rules, 24, later)
 TESTKIT.EQ(LEN(moves), 3, "three finished files, the folder and the partial download stay")
 TESTKIT.EQ(ToOf$(moves, "Rechnung Müller.PDF"), PATH.JOIN$(target$, "Documents", month$, "Rechnung Müller.PDF"), "a document into its month")
 TESTKIT.EQ(ToOf$(moves, "holiday.jpg"), PATH.JOIN$(busy$, "holiday (2).jpg"), "a name already in the target gets a number")

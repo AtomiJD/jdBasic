@@ -1,0 +1,76 @@
+' A parameter declared with a number type keeps it whatever one caller
+' hands it: a caller passing a text variable or a text call does not turn
+' the parameter into a text for the callers passing numbers. Both backends
+' alike.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC Num$(xv AS DOUBLE)
+    RETURN STR$(ROUND(xv, 2))
+ENDFUNC
+
+FUNC Twice(n AS INTEGER) AS INTEGER
+    RETURN n * 2
+ENDFUNC
+
+FUNC Rotate$(angle AS INTEGER, cx AS INTEGER = 0)
+    IF cx = 0 THEN RETURN "rotate(" + Num$(angle) + ")"
+    RETURN "rotate(" + Num$(angle) + " " + Num$(cx) + ")"
+ENDFUNC
+
+SUB TextCallers(labels AS ARRAY, show AS BOOLEAN)
+    DIM v AS STRING = labels[0]
+    IF show THEN PRINT Num$(v); Twice(v); Num$(UCASE$(v))
+ENDSUB
+
+TextCallers(["a"], FALSE)
+Check(Rotate$(45) = "rotate(45)", "an integer handed on to an AS DOUBLE parameter")
+Check(Rotate$(90, 10) = "rotate(90 10)", "and two of them")
+Check(Num$(1.256) = "1.26", "a fraction")
+Check(Twice(21) = 42, "an AS INTEGER parameter another caller hands a text")
+
+FUNC Half(x AS DOUBLE) AS DOUBLE
+    RETURN x / 2
+ENDFUNC
+
+' Compiled, a text for a number parameter is read as VAL reads it; the
+' interpreter hands the text itself on.
+IF NOT OS.FEATURE("INTERPRETER") THEN
+    DIM digits$ = "21"
+    Check(Twice(digits$) = 42, "a text for an AS INTEGER parameter is its number")
+    Check(Half("5") = 2.5, "a text for an AS DOUBLE parameter is its number")
+    Check(Half("x") = 0, "a text that is no number is 0")
+    Check(Echo("2.5") = 2.5, "an AS DOUBLE FUNC answering a text answers its number")
+ENDIF
+
+' An AS VARIANT parameter holds each caller's value with its kind; a text
+' caller does not make it a text parameter for the callers passing numbers.
+FUNC Amount(cell AS VARIANT) AS DOUBLE
+    DIM kind$ = TYPEOF(cell)
+    IF kind$ = "FLOAT64" ORELSE kind$ = "INT64" THEN RETURN cell
+    RETURN VAL(TRIM$("" + cell))
+ENDFUNC
+
+FUNC Echo(s$) AS DOUBLE
+    RETURN s$
+ENDFUNC
+
+DIM qty AS INTEGER = Amount(10)
+DIM price AS DOUBLE = Amount(4.5)
+Check(qty * price = 45, "numbers through an AS VARIANT parameter")
+Check(Amount(" 3.25 ") = 3.25, "and a text through the same one")
+DIM order_row AS MAP = {"item": "paper", "quantity": qty, "price": price}
+Check(order_row{"quantity"} * order_row{"price"} = 45, "kept as numbers in a map")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

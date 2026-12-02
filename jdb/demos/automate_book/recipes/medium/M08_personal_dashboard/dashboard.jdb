@@ -16,15 +16,16 @@ DIM gTemplate$ = ""
 
 ' The Monday of the week a day (YYYY-MM-DD) belongs to.
 EXPORT FUNC MONDAY$(day$)
-    DIM back = (VAL(FORMAT_DATE$(CDATE(day$), "%w")) + 6) MOD 7
+    DIM back AS DOUBLE = _
+        (VAL(FORMAT_DATE$(CDATE(day$), "%w")) + 6) MOD 7
     RETURN FORMAT_DATE$(DATEADD("D", -back, CDATE(day$)), "%Y-%m-%d")
 ENDFUNC
 
-SUB AddBlock(per, monday$, start$, stop$, project$)
-    DIM col = DATEDIFF("D", CDATE(monday$), CDATE(start$))
+SUB AddBlock(per AS MAP, monday$, start$, stop$, project$)
+    DIM col AS DOUBLE = DATEDIFF("D", CDATE(monday$), CDATE(start$))
     IF col < 0 ORELSE col > 6 THEN RETURN
-    DIM minutes = DATEDIFF("N", CDATE(start$), CDATE(stop$))
-    DIM had = 0
+    DIM minutes AS DOUBLE = DATEDIFF("N", CDATE(start$), CDATE(stop$))
+    DIM had AS DOUBLE = 0
     IF MAP.EXISTS(per, project$) THEN had = per{project$}
     per{project$} = had + minutes / 60
 ENDSUB
@@ -32,18 +33,18 @@ ENDSUB
 ' Hours per project from the time log (time,event,project) for the
 ' week from monday$: maps with "project" and "hours", most first. A
 ' block counts on the day it started; a running block until now$.
-EXPORT FUNC HOURS(log_path$, monday$, now$)
+EXPORT FUNC HOURS(log_path$, monday$, now$) AS ARRAY
     DIM per AS MAP
-    DIM rows = []
+    DIM rows AS ARRAY = []
     IF FILE.EXISTS(log_path$) THEN
-        DIM kinds = ["STRING", "STRING", "STRING"]
+        DIM kinds AS ARRAY = ["STRING", "STRING", "STRING"]
         rows = WORKCONF.READ_CSV(log_path$, ",", TRUE, kinds)
     ENDIF
     DIM start$ = ""
     DIM project$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rows) - 1
-        DIM r = rows[k]
+        DIM r AS ARRAY = rows[k]
         DIM when$ = r[0]
         DIM what$ = r[1]
         IF start$ <> "" THEN
@@ -59,8 +60,8 @@ EXPORT FUNC HOURS(log_path$, monday$, now$)
     IF start$ <> "" THEN
         AddBlock(per, monday$, start$, now$, project$)
     ENDIF
-    DIM names = MAP.KEYS(per)
-    DIM totals = SELECT(LAMBDA USE(per) p$ -> _
+    DIM names AS ARRAY = MAP.KEYS(per)
+    DIM totals AS ARRAY = SELECT(LAMBDA USE(per) p$ -> _
         ROUND(per{p$} * 10) / 10, names)
     RETURN SELECT(LAMBDA USE(names, totals) i -> _
         {"project": names[i], "hours": totals[i]}, _
@@ -68,26 +69,26 @@ EXPORT FUNC HOURS(log_path$, monday$, now$)
 ENDFUNC
 
 ' The open items (lines starting "- [ ]") of a notes file.
-EXPORT FUNC TODO(file$)
+EXPORT FUNC TODO(file$) AS ARRAY
     IF NOT FILE.EXISTS(file$) THEN RETURN []
     DIM enc$ = TXTENCODING$(file$)
-    DIM lines = SPLIT(TXTREADER$(file$, enc$), CHR$(10))
-    DIM open = FILTER(LAMBDA l$ -> LEFT$(TRIM$(l$), 5) = "- [ ]", _
-        lines)
+    DIM lines AS ARRAY = SPLIT(TXTREADER$(file$, enc$), CHR$(10))
+    DIM open AS ARRAY = FILTER(LAMBDA l$ -> LEFT$(TRIM$(l$), _
+        5) = "- [ ]", lines)
     RETURN SELECT(LAMBDA l$ -> TRIM$(MID$(TRIM$(l$), 5, LEN(l$))), _
         open)
 ENDFUNC
 
 ' The files directly in a folder: a map with "files" and "bytes".
-EXPORT FUNC FOLDER(folder$)
-    DIM files = 0
-    DIM bytes = 0
+EXPORT FUNC FOLDER(folder$) AS MAP
+    DIM files AS INTEGER = 0
+    DIM bytes AS DOUBLE = 0
     IF FILE.ISDIR(folder$) THEN
-        DIM names = FILE.LIST(PATH.JOIN$(folder$, "*"))
-        DIM k = 0
+        DIM names AS ARRAY = FILE.LIST(PATH.JOIN$(folder$, "*"))
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(names) - 1
             DIM base$ = names[k]
-            DIM info = FILE.STAT(PATH.JOIN$(folder$, base$))
+            DIM info AS MAP = FILE.STAT(PATH.JOIN$(folder$, base$))
             IF NOT info{"is_dir"} THEN
                 files = files + 1
                 bytes = bytes + info{"size"}
@@ -98,11 +99,11 @@ EXPORT FUNC FOLDER(folder$)
 ENDFUNC
 
 ' A size in bytes as text with KB, MB or GB.
-EXPORT FUNC HUMAN$(bytes)
+EXPORT FUNC HUMAN$(bytes AS DOUBLE)
     IF bytes < 1024 THEN RETURN STR$(bytes) + " bytes"
-    DIM units = ["KB", "MB", "GB", "TB"]
-    DIM v = bytes / 1024
-    DIM u = 0
+    DIM units AS ARRAY = ["KB", "MB", "GB", "TB"]
+    DIM v AS DOUBLE = bytes / 1024
+    DIM u AS INTEGER = 0
     DO WHILE v >= 1024 ANDALSO u < 3
         v = v / 1024
         u = u + 1
@@ -112,12 +113,12 @@ ENDFUNC
 
 ' All numbers of the page as one map. sources has "log", "todo",
 ' "downloads" and "cfg" (the settings, for the outbox).
-EXPORT FUNC NUMBERS(sources, now$)
+EXPORT FUNC NUMBERS(sources AS MAP, now$) AS MAP
     DIM monday$ = MONDAY$(LEFT$(now$, 10))
-    DIM hours = HOURS(sources{"log"}, monday$, now$)
-    DIM total = SUM(SELECT(LAMBDA h -> h{"hours"}, hours))
-    DIM down = FOLDER(sources{"downloads"})
-    DIM out = {"week_of": monday$, "hours": hours}
+    DIM hours AS ARRAY = HOURS(sources{"log"}, monday$, now$)
+    DIM total AS DOUBLE = SUM(SELECT(LAMBDA h -> h{"hours"}, hours))
+    DIM down AS MAP = FOLDER(sources{"downloads"})
+    DIM out AS MAP = {"week_of": monday$, "hours": hours}
     out{"total_hours"} = ROUND(total * 10) / 10
     out{"todo"} = TODO(sources{"todo"})
     out{"outbox"} = LEN(OUTBOX.PENDING(sources{"cfg"}))
@@ -127,15 +128,15 @@ EXPORT FUNC NUMBERS(sources, now$)
 ENDFUNC
 
 ' The hours as a bar chart, SVG markup.
-EXPORT FUNC CHART$(numbers)
-    DIM hours = numbers{"hours"}
-    DIM labels = SELECT(LAMBDA h -> h{"project"}, hours)
-    DIM values = SELECT(LAMBDA h -> h{"hours"}, hours)
+EXPORT FUNC CHART$(numbers AS MAP)
+    DIM hours AS ARRAY = numbers{"hours"}
+    DIM labels AS ARRAY = SELECT(LAMBDA h -> h{"project"}, hours)
+    DIM values AS ARRAY = SELECT(LAMBDA h -> h{"hours"}, hours)
     IF LEN(labels) = 0 THEN
         labels = ["no hours yet"]
         values = [0]
     ENDIF
-    DIM c = SVG.CHART("bar", 560, 300)
+    DIM c AS DOUBLE = SVG.CHART("bar", 560, 300)
     SVG.SETOPT(c, "theme", "light")
     SVG.SETOPT(c, "legend", "none")
     SVG.SETOPT(c, "values", 1)
@@ -146,8 +147,8 @@ EXPORT FUNC CHART$(numbers)
 ENDFUNC
 
 ' The whole page from the template.
-EXPORT FUNC PAGE$(numbers, template$)
-    DIM model = numbers
+EXPORT FUNC PAGE$(numbers AS MAP, template$)
+    DIM model AS MAP = numbers
     model{"chart"} = CHART$(numbers)
     model{"open_count"} = LEN(numbers{"todo"})
     RETURN TMPL.RENDER$(template$, model)
@@ -157,22 +158,22 @@ FUNC Now$()
     RETURN FORMAT_DATE$(NOW(), "%Y-%m-%d %H:%M:%S")
 ENDFUNC
 
-FUNC ShowPage(request)
+FUNC ShowPage(request AS MAP) AS STRING
     RETURN PAGE$(NUMBERS(gSources, Now$()), gTemplate$)
 ENDFUNC
 
-FUNC ShowData(request)
+FUNC ShowData(request AS MAP) AS MAP
     RETURN NUMBERS(gSources, Now$())
 ENDFUNC
 
-FUNC ShowChart(request)
+FUNC ShowChart(request AS MAP) AS MAP
     DIM svg$ = CHART$(NUMBERS(gSources, Now$()))
     RETURN JDWEB.REPLY(svg$, 200, "image/svg+xml")
 ENDFUNC
 
 ' Registers the page at /, its numbers at /data.json and the chart
 ' at /chart.svg.
-EXPORT SUB MOUNT(sources, template$)
+EXPORT SUB MOUNT(sources AS MAP, template$)
     gSources = sources
     gTemplate$ = template$
     JDWEB.GET("/", ShowPage@)

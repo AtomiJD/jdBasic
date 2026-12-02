@@ -11,13 +11,13 @@ EXPORT MODULE PLANNER
 
 IMPORT PDFGEN
 
-DIM gDays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+DIM gDays AS ARRAY = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 ' The day a word names, "Mon" to "Sun", or "" when it names none.
 FUNC DayOf$(word$)
     DIM w$ = LCASE$(TRIM$(word$))
     IF LEN(w$) < 3 ORELSE LEN(w$) > 9 THEN RETURN ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO 6
         DIM d$ = gDays[k]
         IF LEFT$(w$, 3) = LCASE$(d$) THEN RETURN d$
@@ -28,19 +28,19 @@ ENDFUNC
 ' The tasks of a to-do text: a map per line with "day" ("" for the
 ' whole week), "text" and "important". Empty lines and lines starting
 ' with # are skipped.
-EXPORT FUNC PARSE(text$)
-    DIM tasks = []
-    DIM rows = SPLIT(REPLACE$(text$, CHR$(13), ""), CHR$(10))
-    DIM k = 0
+EXPORT FUNC PARSE(text$) AS ARRAY
+    DIM tasks AS ARRAY = []
+    DIM rows AS ARRAY = SPLIT(REPLACE$(text$, CHR$(13), ""), CHR$(10))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rows) - 1
         DIM t$ = TRIM$(rows[k])
         IF t$ <> "" ANDALSO NOT STARTSWITH(t$, "#") THEN
             DIM day$ = ""
-            DIM colon = CINT(INSTR(t$, ":"))
+            DIM colon AS INTEGER = CINT(INSTR(t$, ":"))
             IF colon > 0 THEN day$ = DayOf$(LEFT$(t$, colon))
             DIM rest$ = MID$(t$, colon + 1, LEN(t$))
             IF day$ <> "" THEN t$ = TRIM$(rest$)
-            DIM important = STARTSWITH(t$, "!")
+            DIM important AS BOOLEAN = STARTSWITH(t$, "!")
             IF important THEN t$ = TRIM$(MID$(t$, 1, LEN(t$)))
             IF t$ <> "" THEN
                 PUSH(tasks, {"day": day$, "text": t$, _
@@ -53,8 +53,8 @@ ENDFUNC
 
 ' The Monday of the week a date falls in. The weekday comes from
 ' FORMAT_DATE, 0 for Sunday.
-EXPORT FUNC MONDAY(d)
-    DIM wd = VAL(FORMAT_DATE$(d, "%w"))
+EXPORT FUNC MONDAY(d AS DATE) AS DATE
+    DIM wd AS DOUBLE = VAL(FORMAT_DATE$(d, "%w"))
     RETURN DATEADD("D", -((wd + 6) MOD 7), d)
 ENDFUNC
 
@@ -62,32 +62,33 @@ ENDFUNC
 ' the tasks of the whole week, which also takes the weekend's tasks
 ' when the plan has five days. Answers "title" and "columns", each
 ' column a map of "label" and "tasks".
-EXPORT FUNC PLAN(tasks, monday, n_days)
-    DIM columns = []
-    DIM k = 0
-    DIM j = 0
+EXPORT FUNC PLAN(tasks AS ARRAY, monday AS DATE, _
+    n_days AS DOUBLE) AS MAP
+    DIM columns AS ARRAY = []
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR k = 0 TO n_days - 1
-        DIM d = DATEADD("D", k, monday)
+        DIM d AS DATE = DATEADD("D", k, monday)
         DIM label$ = gDays[k] + " " + STR$(DAY(d))
         PUSH(columns, {"label": label$, "tasks": []})
     NEXT k
     PUSH(columns, {"label": "Any day", "tasks": []})
     FOR j = 0 TO LEN(tasks) - 1
-        DIM t = tasks[j]
-        DIM at = n_days
+        DIM t AS MAP = tasks[j]
+        DIM at AS DOUBLE = n_days
         FOR k = 0 TO n_days - 1
             IF t{"day"} = gDays[k] THEN at = k
         NEXT k
-        DIM col = columns[at]
-        DIM bucket = col{"tasks"}
+        DIM col AS MAP = columns[at]
+        DIM bucket AS ARRAY = col{"tasks"}
         PUSH(bucket, t)
     NEXT j
     RETURN {"title": TITLE$(monday, n_days), "columns": columns}
 ENDFUNC
 
 ' "Week 41: 5 to 9 October 2026", with both months when it spans two.
-EXPORT FUNC TITLE$(monday, n_days)
-    DIM last = DATEADD("D", n_days - 1, monday)
+EXPORT FUNC TITLE$(monday AS DATE, n_days AS DOUBLE)
+    DIM last AS DATE = DATEADD("D", n_days - 1, monday)
     DIM first$ = STR$(DAY(monday))
     IF MONTH(monday) <> MONTH(last) THEN
         first$ = first$ + " " + FORMAT_DATE$(monday, "%B")
@@ -101,31 +102,32 @@ ENDFUNC
 ' box to tick before every task and lines to write on below. Answers
 ' "placed" (tasks on the page) and "hidden" (tasks that did not fit,
 ' counted as "+ n more").
-EXPORT FUNC WRITE(plan, path$)
-    DIM pdf = PDFGEN.DOC({"size": "A4", "landscape": TRUE, _
+EXPORT FUNC WRITE(plan AS MAP, path$) AS MAP
+    DIM pdf AS MAP = PDFGEN.DOC({"size": "A4", "landscape": TRUE, _
         "margin": 12})
     PDFGEN.SETINFO(pdf, plan{"title"}, "", "Printable Week")
     PDFGEN.ADDPAGE(pdf)
     PDFGEN.USEFONT(pdf, "helvetica", "B", 16)
     PDFGEN.TEXTAT(pdf, 12, 20, plan{"title"})
-    DIM columns = plan{"columns"}
-    DIM n = LEN(columns)
-    DIM col_w = (297 - 24) / n
-    DIM bottom = 210 - 14
-    DIM placed = 0
-    DIM hidden = 0
-    DIM k = 0
+    DIM columns AS ARRAY = plan{"columns"}
+    DIM n AS INTEGER = LEN(columns)
+    DIM col_w AS DOUBLE = (297 - 24) / n
+    DIM bottom AS DOUBLE = 210 - 14
+    DIM placed AS DOUBLE = 0
+    DIM hidden AS DOUBLE = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO n - 1
-        DIM col = columns[k]
-        DIM x = 12 + k * col_w
+        DIM col AS MAP = columns[k]
+        DIM x AS DOUBLE = 12 + k * col_w
         PDFGEN.SETFILL(pdf, 225, 233, 245)
         PDFGEN.BOX(pdf, x, 26, col_w - 2, 8, "F")
         PDFGEN.USEFONT(pdf, "helvetica", "B", 10)
         PDFGEN.SETCOLOR(pdf, 31, 56, 100)
         PDFGEN.TEXTAT(pdf, x + 2, 31.5, col{"label"})
         PDFGEN.SETCOLOR(pdf, 0, 0, 0)
-        DIM col_tasks = col{"tasks"}
-        DIM shown = Column(pdf, col_tasks, x, 38, col_w - 2, bottom)
+        DIM col_tasks AS ARRAY = col{"tasks"}
+        DIM shown AS DOUBLE = _
+            Column(pdf, col_tasks, x, 38, col_w - 2, bottom)
         placed = placed + shown
         hidden = hidden + LEN(col_tasks) - shown
     NEXT k
@@ -134,16 +136,17 @@ EXPORT FUNC WRITE(plan, path$)
 ENDFUNC
 
 ' The tasks of one column from y down to bottom; answers how many fit.
-FUNC Column(pdf, tasks, x, y, w, bottom)
-    DIM lead = 4.6
-    DIM k = 0
+FUNC Column(pdf AS MAP, tasks AS ARRAY, x AS DOUBLE, y AS DOUBLE, _
+    w AS DOUBLE, bottom AS DOUBLE) AS DOUBLE
+    DIM lead AS DOUBLE = 4.6
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(tasks) - 1
-        DIM t = tasks[k]
+        DIM t AS MAP = tasks[k]
         DIM sty$ = ""
         IF t{"important"} THEN sty$ = "B"
         PDFGEN.USEFONT(pdf, "helvetica", sty$, 9.5)
-        DIM rows = PDFGEN.SPLITLINES(pdf, t{"text"}, w - 7)
-        DIM need = LEN(rows) * lead + 2
+        DIM rows AS ARRAY = PDFGEN.SPLITLINES(pdf, t{"text"}, w - 7)
+        DIM need AS DOUBLE = LEN(rows) * lead + 2
         IF y + need > bottom - lead THEN
             PDFGEN.USEFONT(pdf, "helvetica", "I", 9)
             DIM more$ = "+ " + STR$(LEN(tasks) - k) + " more"
@@ -153,7 +156,7 @@ FUNC Column(pdf, tasks, x, y, w, bottom)
         PDFGEN.SETDRAW(pdf, 120, 120, 120)
         PDFGEN.SETLINEWIDTH(pdf, 0.3)
         PDFGEN.BOX(pdf, x + 1, y + 0.6, 3.4, 3.4, "D")
-        DIM j = 0
+        DIM j AS INTEGER = 0
         FOR j = 0 TO LEN(rows) - 1
             PDFGEN.TEXTAT(pdf, x + 6.5, y + 3.5 + j * lead, rows[j])
         NEXT j
@@ -165,10 +168,11 @@ ENDFUNC
 
 ' Light lines below y down to bottom, for tasks written in by hand,
 ' on a 7 mm grid that is the same in every column.
-SUB Ruled(pdf, x, y, w, bottom)
+SUB Ruled(pdf AS MAP, x AS DOUBLE, y AS DOUBLE, w AS DOUBLE, _
+    bottom AS DOUBLE)
     PDFGEN.SETDRAW(pdf, 215, 215, 215)
     PDFGEN.SETLINEWIDTH(pdf, 0.2)
-    DIM ly = 38
+    DIM ly AS INTEGER = 38
     DO WHILE ly < y + 3
         ly = ly + 7
     LOOP

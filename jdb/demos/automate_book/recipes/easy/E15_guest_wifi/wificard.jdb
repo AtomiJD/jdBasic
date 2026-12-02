@@ -13,8 +13,8 @@ IMPORT QR, PDFGEN
 ' of \ ; , : and the double quote.
 EXPORT FUNC ESCAPE$(s$)
     DIM out$ = ""
-    DIM chars = -s$
-    DIM k = 0
+    DIM chars AS ARRAY = -s$
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(chars) - 1
         DIM c$ = chars[k]
         IF INSTR("\;,:" + CHR$(34), c$) >= 0 THEN out$ = out$ + "\"
@@ -25,7 +25,7 @@ ENDFUNC
 
 ' The text of the QR code: security is "WPA" (also for WPA2 and WPA3),
 ' "WEP" or "nopass" for an open network; hidden adds H:true.
-EXPORT FUNC PAYLOAD$(ssid$, password$, security$, hidden)
+EXPORT FUNC PAYLOAD$(ssid$, password$, security$, hidden AS BOOLEAN)
     DIM sec$ = UCASE$(TRIM$(security$))
     IF sec$ = "WPA2" ORELSE sec$ = "WPA3" THEN sec$ = "WPA"
     IF sec$ = "NOPASS" ORELSE sec$ = "" THEN sec$ = "nopass"
@@ -41,7 +41,8 @@ EXPORT FUNC PAYLOAD$(ssid$, password$, security$, hidden)
 ENDFUNC
 
 ' One card of 85 by 55 mm with its top left corner at x, y.
-SUB Card(pdf, code, x, y, ssid$, password$)
+SUB Card(pdf AS MAP, code AS ARRAY, x AS DOUBLE, y AS DOUBLE, ssid$, _
+    password$)
     PDFGEN.SETDRAW(pdf, 190, 190, 190)
     PDFGEN.SETLINEWIDTH(pdf, 0.2)
     PDFGEN.BOX(pdf, x, y, 85, 55, "D")
@@ -68,19 +69,20 @@ ENDSUB
 
 ' An A4 page with n_cards cards (1 to 8) to cut out. Answers "cards"
 ' and "modules", the QR code's size in modules per side.
-EXPORT FUNC SHEET(ssid$, password$, payload$, path$, n_cards)
+EXPORT FUNC SHEET(ssid$, password$, payload$, path$, _
+    n_cards AS DOUBLE) AS MAP
     IF n_cards < 1 ORELSE n_cards > 8 THEN
         THROW "WIFICARD: 1 to 8 cards fit on a page"
     ENDIF
-    DIM code = QR.MATRIX(payload$, {"ecc": "M"})
-    DIM size = QR.INFO(){"size"}
-    DIM pdf = PDFGEN.DOC({"size": "A4", "margin": 15})
+    DIM code AS ARRAY = QR.MATRIX(payload$, {"ecc": "M"})
+    DIM size AS DOUBLE = QR.INFO(){"size"}
+    DIM pdf AS MAP = PDFGEN.DOC({"size": "A4", "margin": 15})
     PDFGEN.SETINFO(pdf, "Guest Wi-Fi " + ssid$, "", "Wi-Fi cards")
     PDFGEN.ADDPAGE(pdf)
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO n_cards - 1
-        DIM x = 15 + (k MOD 2) * 95
-        DIM y = 15 + (k \ 2) * 68
+        DIM x AS DOUBLE = 15 + (k MOD 2) * 95
+        DIM y AS DOUBLE = 15 + (k \ 2) * 68
         Card(pdf, code, x, y, ssid$, password$)
     NEXT k
     PDFGEN.WRITEFILE(pdf, path$)

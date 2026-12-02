@@ -5,7 +5,7 @@
 IMPORT TESTKIT, FORMFILL, INPUTKIT
 
 DIM LF$ = CHR$(10)
-DIM values = ["Mia Example", "", "Sales", "0711 123456"]
+DIM values AS ARRAY = ["Mia Example", "", "Sales", "0711 123456"]
 
 TESTKIT.SUITE("the macro")
 DIM m$ = FORMFILL.MACRO$("", values, FALSE)
@@ -17,17 +17,17 @@ TESTKIT.EQ(sent$, "window Travel Request" + LF$ + "type x" + LF$ + "key enter", 
 TESTKIT.EQ(FORMFILL.MACRO$("", [], TRUE), "", "no values, no key strokes")
 
 TESTKIT.SUITE("the job")
-DIM job = FORMFILL.JOB("", values, FALSE)
+DIM job AS MAP = FORMFILL.JOB("", values, FALSE)
 TESTKIT.EQ(LEN(job{"errors"}), 0, "the values make a good macro")
 TESTKIT.EQ(LEN(job{"steps"}), 6, "three texts and three Tabs")
 DIM umlaut$ = "M" + CHR$(195) + CHR$(188) + "ller"
-DIM j2 = FORMFILL.JOB("", [umlaut$], FALSE)
-DIM first = j2{"steps"}[0]
+DIM j2 AS MAP = FORMFILL.JOB("", [umlaut$], FALSE)
+DIM first AS MAP = j2{"steps"}[0]
 TESTKIT.EQ(first{"arg"}, umlaut$, "an umlaut stays what it is")
 
 TESTKIT.SUITE("the dry run")
 OUTPUT.CAPTURE_BEGIN
-DIM n = INPUTKIT.RUN_STEPS(job{"steps"}, TRUE)
+DIM n AS DOUBLE = INPUTKIT.RUN_STEPS(job{"steps"}, TRUE)
 DIM said$ = OUTPUT.CAPTURE_END$()
 TESTKIT.EQ(n, 6, "every step is counted")
 TESTKIT.ISTRUE(INSTR(said$, "line 1: would type 'Mia Example'") >= 0, "and printed")

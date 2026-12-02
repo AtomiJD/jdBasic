@@ -9,8 +9,9 @@
 EXPORT MODULE LAUNCHER
 
 ' The settings key of a weekday, 0 for Sunday to 6 for Saturday.
-EXPORT FUNC DAY_KEY$(weekday)
-    DIM keys = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+EXPORT FUNC DAY_KEY$(weekday AS DOUBLE)
+    DIM keys AS ARRAY = _
+        ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
     RETURN keys[weekday MOD 7]
 ENDFUNC
 
@@ -35,11 +36,11 @@ EXPORT FUNC OPENER$(os$)
 ENDFUNC
 
 ' A list setting as an array of texts; a missing key is an empty list.
-FUNC ListOf(settings, key$)
-    DIM out = []
+FUNC ListOf(settings AS MAP, key$) AS ARRAY
+    DIM out AS ARRAY = []
     IF NOT MAP.EXISTS(settings, key$) THEN RETURN out
-    DIM items = settings{key$}
-    DIM k = 0
+    DIM items AS ARRAY = settings{key$}
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(items) - 1
         DIM item$ = items[k]
         PUSH(out, item$)
@@ -50,15 +51,15 @@ ENDFUNC
 ' The launches for a weekday: the "every_day" list first, then the
 ' list of that day, each target once. A launch is a map with
 ' "target", "kind", "program" and "args".
-EXPORT FUNC PLAN(settings, weekday, os$)
-    DIM wanted = APPEND(ListOf(settings, "every_day"), _
+EXPORT FUNC PLAN(settings AS MAP, weekday AS DOUBLE, os$) AS ARRAY
+    DIM wanted AS ARRAY = APPEND(ListOf(settings, "every_day"), _
         ListOf(settings, DAY_KEY$(weekday)))
     DIM seen AS MAP
-    DIM plan = []
-    DIM k = 0
+    DIM plan AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(wanted) - 1
         DIM target$ = wanted[k]
-        DIM fresh = NOT MAP.EXISTS(seen, target$)
+        DIM fresh AS BOOLEAN = NOT MAP.EXISTS(seen, target$)
         IF TRIM$(target$) <> "" ANDALSO fresh THEN
             seen{target$} = TRUE
             DIM launch AS MAP
@@ -80,15 +81,15 @@ ENDFUNC
 
 ' Opens every target of the plan and prints a line for each; with
 ' dry_run it only prints them. Answers the number of targets.
-EXPORT FUNC START(plan, dry_run)
-    DIM k = 0
+EXPORT FUNC START(plan AS ARRAY, dry_run AS BOOLEAN) AS INTEGER
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(plan) - 1
-        DIM launch = plan[k]
+        DIM launch AS MAP = plan[k]
         DIM target$ = launch{"target"}
         IF dry_run THEN
             PRINT "would open "; target$
         ELSE
-            DIM r = OS.EXEC(launch{"program"}, launch{"args"})
+            DIM r AS MAP = OS.EXEC(launch{"program"}, launch{"args"})
             PRINT "opened "; target$
         ENDIF
     NEXT k

@@ -10,13 +10,13 @@ EXPORT MODULE DISKSPACE
 
 ' Adds every file under a folder to found as [size, path] and answers
 ' their total size. Hidden files and folders are left out.
-FUNC Walk(folder$, found)
-    DIM total = 0
-    DIM names = FILE.LIST(PATH.JOIN$(folder$, "*"))
-    DIM k = 0
+FUNC Walk(folder$, found AS ARRAY) AS DOUBLE
+    DIM total AS DOUBLE = 0
+    DIM names AS ARRAY = FILE.LIST(PATH.JOIN$(folder$, "*"))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM full$ = PATH.JOIN$(folder$, names[k])
-        DIM info = FILE.STAT(full$)
+        DIM info AS MAP = FILE.STAT(full$)
         IF NOT info{"hidden"} THEN
             IF info{"is_dir"} THEN
                 total = total + Walk(full$, found)
@@ -32,23 +32,23 @@ ENDFUNC
 ' The sizes under a folder: a map with "root", "total", "folders"
 ' ([name, bytes] for each folder right below it, the files directly in
 ' it under "(files here)") and "files" ([bytes, path] for every file).
-EXPORT FUNC SCAN(root$)
-    DIM found = []
-    DIM folders = []
-    DIM loose = 0
-    DIM total = 0
-    DIM names = FILE.LIST(PATH.JOIN$(root$, "*"))
-    DIM k = 0
+EXPORT FUNC SCAN(root$) AS MAP
+    DIM found AS ARRAY = []
+    DIM folders AS ARRAY = []
+    DIM loose AS DOUBLE = 0
+    DIM total AS DOUBLE = 0
+    DIM names AS ARRAY = FILE.LIST(PATH.JOIN$(root$, "*"))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM full$ = PATH.JOIN$(root$, names[k])
-        DIM info = FILE.STAT(full$)
+        DIM info AS MAP = FILE.STAT(full$)
         IF NOT info{"hidden"} THEN
             IF info{"is_dir"} THEN
-                DIM sz = Walk(full$, found)
+                DIM sz AS DOUBLE = Walk(full$, found)
                 total = total + sz
                 PUSH(folders, [names[k], sz])
             ELSE
-                DIM fsz = info{"size"}
+                DIM fsz AS DOUBLE = info{"size"}
                 loose = loose + fsz
                 total = total + fsz
                 PUSH(found, [fsz, full$])
@@ -61,15 +61,17 @@ EXPORT FUNC SCAN(root$)
 ENDFUNC
 
 ' The n largest entries of a list of pairs by the pair element at col.
-EXPORT FUNC LARGEST(pairs, col, n)
+EXPORT FUNC LARGEST(pairs AS ARRAY, col AS DOUBLE, _
+    n AS DOUBLE) AS ARRAY
     IF LEN(pairs) = 0 THEN RETURN []
-    DIM sizes = SELECT(LAMBDA USE(col) p -> 0 - p[col], pairs)
-    DIM order = TAKE(n, GRADE(sizes))
+    DIM sizes AS ARRAY = _
+        SELECT(LAMBDA USE(col) p -> 0 - p[col], pairs)
+    DIM order AS ARRAY = TAKE(n, GRADE(sizes))
     RETURN SELECT(LAMBDA USE(pairs) i -> pairs[i], order)
 ENDFUNC
 
 ' A size in bytes as "812 KB", "4.3 MB" or "1.25 GB".
-EXPORT FUNC HUMAN$(bytes)
+EXPORT FUNC HUMAN$(bytes AS DOUBLE)
     IF bytes < 1024 THEN RETURN STR$(bytes) + " bytes"
     IF bytes < 1048576 THEN RETURN STR$(ROUND(bytes / 1024)) + " KB"
     IF bytes < 1073741824 THEN
@@ -80,9 +82,9 @@ ENDFUNC
 
 ' The report as text: the total with a warning when it is above
 ' warn_gb, the largest folders and the n largest files.
-EXPORT FUNC REPORT$(scan, n, warn_gb)
-    DIM out = []
-    DIM total = scan{"total"}
+EXPORT FUNC REPORT$(scan AS MAP, n AS DOUBLE, warn_gb AS DOUBLE)
+    DIM out AS ARRAY = []
+    DIM total AS DOUBLE = scan{"total"}
     DIM head$ = "Disk space under " + scan{"root"} + ": "
     PUSH(out, head$ + HUMAN$(total))
     IF total > warn_gb * 1073741824 THEN
@@ -91,15 +93,15 @@ EXPORT FUNC REPORT$(scan, n, warn_gb)
     PUSH(out, "(Free space: see the properties of the drive.)")
     PUSH(out, "")
     PUSH(out, "Largest folders")
-    DIM big = LARGEST(scan{"folders"}, 1, n)
-    DIM k = 0
+    DIM big AS ARRAY = LARGEST(scan{"folders"}, 1, n)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(big) - 1
         DIM fsize$ = LPAD$(HUMAN$(big[k][1]), 10, " ")
         PUSH(out, fsize$ + "  " + big[k][0])
     NEXT k
     PUSH(out, "")
     PUSH(out, "Largest files")
-    DIM files_big = LARGEST(scan{"files"}, 0, n)
+    DIM files_big AS ARRAY = LARGEST(scan{"files"}, 0, n)
     FOR k = 0 TO LEN(files_big) - 1
         DIM size$ = LPAD$(HUMAN$(files_big[k][0]), 10, " ")
         PUSH(out, size$ + "  " + files_big[k][1])

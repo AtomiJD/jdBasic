@@ -1,0 +1,79 @@
+' A variable declared AS MAP holds whatever map it was last given, a parsed
+' JSON object or a map literal, whichever branch ran; and a map read out of
+' an array handed in AS ARRAY is the map the cell holds. Both backends alike.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+DIM q$ = CHR$(34)
+DIM one$ = "{" + q$ + "x" + q$ + ":1}"
+
+FUNC Parsed(s$, reset AS BOOLEAN) AS MAP
+    DIM a AS MAP = JSON.PARSE(s$)
+    IF reset THEN a = {}
+    RETURN a
+ENDFUNC
+
+FUNC Literal(s$, reparse AS BOOLEAN) AS MAP
+    DIM b AS MAP = {"y": 2}
+    IF reparse THEN b = JSON.PARSE(s$)
+    RETURN b
+ENDFUNC
+
+FUNC Calls(s$) AS ARRAY
+    DIM calls AS ARRAY = []
+    DIM args AS MAP = JSON.PARSE(s$)
+    IF TYPEOF(args) = "NONE" THEN args = {}
+    PUSH(calls, {"id": "c1", "arguments": args})
+    RETURN calls
+ENDFUNC
+
+FUNC Total(runs AS ARRAY) AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(runs) - 1
+        DIM r AS MAP = runs[k]
+        n = n + r{"x"}
+    NEXT k
+    RETURN n
+ENDFUNC
+
+FUNC Bump(runs AS ARRAY) AS INTEGER
+    DIM r AS MAP = runs[0]
+    r{"x"} = 5
+    RETURN 0
+ENDFUNC
+
+Check(JSON.STRINGIFY$(Parsed(one$, FALSE)) = one$, "a parsed map stays when the branch that resets it does not run")
+Check(MAP.SIZE(Parsed(one$, TRUE)) = 0, "and is the empty literal when it runs")
+Check(Literal(one$, FALSE){"y"} = 2, "a literal map stays when the branch that parses does not run")
+Check(Literal(one$, TRUE){"x"} = 1, "and is the parsed map when it runs")
+
+DIM global_map AS MAP = JSON.PARSE(one$)
+IF passed < 0 THEN global_map = {}
+Check(MAP.SIZE(global_map) = 1, "a global parsed map survives a branch that did not run")
+
+DIM got AS ARRAY = Calls(one$)
+Check(got[0]{"arguments"}{"x"} = 1, "a parsed map kept inside a pushed map literal")
+
+DIM parsed_rows = JSON.PARSE("[" + one$ + "," + one$ + "]")
+DIM native_rows = [{"x": 1}, {"x": 2}]
+Check(Total(parsed_rows) = 2, "maps read from a parsed array handed in AS ARRAY")
+Check(Total(native_rows) = 3, "maps read from a native array handed in AS ARRAY")
+
+DIM z AS INTEGER = Bump(parsed_rows)
+Check(parsed_rows[0]{"x"} = 5, "a change through the map read from a parsed array reaches the array")
+z = Bump(native_rows)
+Check(native_rows[0]{"x"} = 5, "and through one read from a native array")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

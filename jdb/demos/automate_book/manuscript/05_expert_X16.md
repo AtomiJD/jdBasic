@@ -39,9 +39,10 @@ numbers are the region of the check:
 ```basic
 IMPORT IMG
 DIM title$ = "Order Entry - Version 4"
-DIM rc = OS.SCREENSHOT("C:/temp/window.png", "client", title$)
-DIM shot = IMG.READPNG("C:/temp/window.png")
-DIM button = IMG.CROP(shot, 12, 44, 96, 24)
+DIM rc AS INTEGER = _
+    OS.SCREENSHOT("C:/temp/window.png", "client", title$)
+DIM shot AS MAP = IMG.READPNG("C:/temp/window.png")
+DIM button AS MAP = IMG.CROP(shot, 12, 44, 96, 24)
 IMG.WRITEPNG(button, "new_button.png")
 ```
 

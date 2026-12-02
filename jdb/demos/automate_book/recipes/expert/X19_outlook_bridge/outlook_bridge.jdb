@@ -10,12 +10,12 @@
 
 IMPORT WORKCONF, OLBRIDGE, OUTBOX
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 
 IF WORKCONF.FLAG("send") THEN
-    DIM result = OUTBOX.SEND_OUTLOOK(cfg)
+    DIM result AS MAP = OUTBOX.SEND_OUTLOOK(cfg)
     PRINT result{"sent"}; " sent through Outlook"
-    DIM f = 0
+    DIM f AS INTEGER = 0
     FOR f = 0 TO LEN(result{"failed"}) - 1
         PRINT "  not sent: "; result{"failed"}[f]
     NEXT f
@@ -28,12 +28,13 @@ DIM ics$ = WORKCONF.FOLDER$(cfg, key$ + "calendar_file", ics_home$)
 DIM mail_home$ = "~/Documents/AutomateWork/saved mail"
 DIM mail_key$ = key$ + "mail_folder"
 DIM mail_dir$ = WORKCONF.FOLDER$(cfg, mail_key$, mail_home$)
-DIM days = WORKCONF.VALUE(cfg, key$ + "days", 1)
-DIM most = WORKCONF.VALUE(cfg, key$ + "mails", 50)
+DIM days AS VARIANT = WORKCONF.VALUE(cfg, key$ + "days", 1)
+DIM most AS VARIANT = WORKCONF.VALUE(cfg, key$ + "mails", 50)
 
 DIM today$ = FORMAT_DATE$(NOW(), "%Y-%m-%d")
-DIM t_from = CDBL(CDATE(today$ + " 00:00:00"))
-DIM t_to = CDBL(DATEADD("D", days, CDATE(today$ + " 00:00:00")))
+DIM t_from AS DOUBLE = CDBL(CDATE(today$ + " 00:00:00"))
+DIM t_to AS DOUBLE = _
+    CDBL(DATEADD("D", days, CDATE(today$ + " 00:00:00")))
 
 IF WORKCONF.FLAG("dry-run") THEN
     PRINT "would read "; days; " day(s) of appointments from "; today$
@@ -43,9 +44,9 @@ IF WORKCONF.FLAG("dry-run") THEN
     END
 ENDIF
 
-DIM ol = CREATEOBJECT("Outlook.Application")
-DIM events = []
-DIM mails = []
+DIM ol AS VARIANT = CREATEOBJECT("Outlook.Application")
+DIM events AS ARRAY = []
+DIM mails AS ARRAY = []
 TRY
     events = OLBRIDGE.EVENTS(ol, t_from, t_to)
     IF most > 0 THEN mails = OLBRIDGE.MAILS(ol, most)
@@ -62,10 +63,10 @@ TXTWRITER ics$, OLBRIDGE.ICS$(events)
 PRINT LEN(events); " appointment(s) in "; ics$
 
 MKDIR mail_dir$
-DIM saved = 0
-DIM k = 0
+DIM saved AS INTEGER = 0
+DIM k AS INTEGER = 0
 FOR k = 0 TO LEN(mails) - 1
-    DIM m = mails[k]
+    DIM m AS VARIANT = mails[k]
     DIM path$ = PATH.JOIN$(mail_dir$, OLBRIDGE.FILE_NAME$(m))
     IF NOT FILE.EXISTS(path$) THEN
         TXTWRITER path$, OLBRIDGE.EML$(m)

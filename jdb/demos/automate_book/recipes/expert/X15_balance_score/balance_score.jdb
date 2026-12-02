@@ -11,7 +11,7 @@
 
 IMPORT WORKCONF, BALANCE, OUTBOX, JDWEB, DT
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "balance_score."
 DIM here$ = PATH.DIRNAME$(OS.ARGS()[0])
 DIM time_home$ = "~/Documents/AutomateWork/time"
@@ -40,15 +40,15 @@ rules{"weight_late"} = WORKCONF.VALUE(cfg, key$ + "weight_late", 3)
 rules{"weight_mail"} = WORKCONF.VALUE(cfg, key$ + "weight_mail", 1)
 
 DIM log_file$ = PATH.JOIN$(time_dir$, "log.csv")
-DIM sources = {"log": log_file$, "calendar": ics$}
+DIM sources AS MAP = {"log": log_file$, "calendar": ics$}
 sources{"outbox"} = OUTBOX.FOLDER$(cfg)
 
 IF WORKCONF.FLAG("print") ORELSE WORKCONF.FLAG("dry-run") THEN
-    DIM n = rules{"weeks"}
-    DIM weeks = BALANCE.WEEKS(sources, rules, DT.NOW(), n)
-    DIM k = 0
+    DIM n AS DOUBLE = rules{"weeks"}
+    DIM weeks AS ARRAY = BALANCE.WEEKS(sources, rules, DT.NOW(), n)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(weeks) - 1
-        DIM w = weeks[k]
+        DIM w AS MAP = weeks[k]
         DIM week$ = w{"week"}
         PRINT week$; "  "; FORMAT$("{:>3}", w{"score"}); "  "; _
             FORMAT$("{:.1f}", w{"hours"}); " hours"
@@ -59,13 +59,14 @@ ENDIF
 IF NOT FILE.EXISTS(tpl$) THEN THROW "No page template at " + tpl$
 DIM save$ = WORKCONF.ARG$("save")
 IF save$ <> "" THEN
-    DIM all = BALANCE.WEEKS(sources, rules, DT.NOW(), rules{"weeks"})
+    DIM all AS ARRAY = _
+        BALANCE.WEEKS(sources, rules, DT.NOW(), rules{"weeks"})
     TXTWRITER save$, BALANCE.PAGE$(all, rules, tpl$)
     PRINT "wrote "; save$
     END
 ENDIF
 
-DIM port = WORKCONF.VALUE(cfg, key$ + "port", 8767)
+DIM port AS VARIANT = WORKCONF.VALUE(cfg, key$ + "port", 8767)
 BALANCE.MOUNT(sources, rules, tpl$)
 IF NOT JDWEB.LISTEN(port) THEN
     THROW "Port " + STR$(port) + " is taken. Change it in work.conf."

@@ -32,16 +32,17 @@ DIM gShortDate$ = ""
 
 ' TRUE when Windows knows the COM class, such as "Excel.Application".
 ' Only the registration is looked up; nothing is started.
-EXPORT FUNC INSTALLED(prog_id$)
+EXPORT FUNC INSTALLED(prog_id$) AS BOOLEAN
     DIM look$ = "[type]::GetTypeFromProgID('" + prog_id$ + "')"
     DIM ask$ = "if (" + look$ + ") { 'yes' }"
-    DIM r = OS.EXEC("powershell", ["-NoProfile", "-Command", ask$])
+    DIM r AS MAP = _
+        OS.EXEC("powershell", ["-NoProfile", "-Command", ask$])
     RETURN INSTR(r{"output"}, "yes") >= 0
 ENDFUNC
 
 ' Makes an Office application that CREATEOBJECT started work without
 ' a window and without dialogs.
-EXPORT SUB PREPARE(app, prog_id$)
+EXPORT SUB PREPARE(app AS VARIANT, prog_id$)
     DIM id$ = UCASE$(prog_id$)
     IF STARTSWITH(id$, "OUTLOOK") THEN RETURN
     IF STARTSWITH(id$, "WORD") THEN
@@ -60,13 +61,13 @@ ENDSUB
 ' running. PowerPoint runs once per user: CREATEOBJECT hands over the
 ' PowerPoint the person has open, so it is quit only when it is hidden
 ' and holds no presentation, which means this program started it.
-EXPORT SUB CLOSE_APP(app, prog_id$)
+EXPORT SUB CLOSE_APP(app AS VARIANT, prog_id$)
     DIM id$ = UCASE$(prog_id$)
     IF STARTSWITH(id$, "OUTLOOK") THEN RETURN
     TRY
-        DIM ours = TRUE
+        DIM ours AS BOOLEAN = TRUE
         IF STARTSWITH(id$, "POWERPOINT") THEN
-            DIM open_list = app.Presentations
+            DIM open_list AS VARIANT = app.Presentations
             ours = open_list.Count = 0 ANDALSO NOT app.Visible
             RELEASEOBJECT(open_list)
         ENDIF
@@ -103,10 +104,10 @@ EXPORT FUNC PDF_PATH$(src$, out_dir$)
 ENDFUNC
 
 ' TRUE when the PDF is missing or older than the document.
-EXPORT FUNC NEEDS_PDF(src$, pdf$)
+EXPORT FUNC NEEDS_PDF(src$, pdf$) AS BOOLEAN
     IF NOT FILE.EXISTS(pdf$) THEN RETURN TRUE
-    DIM s = FILE.STAT(src$)
-    DIM p = FILE.STAT(pdf$)
+    DIM s AS MAP = FILE.STAT(src$)
+    DIM p AS MAP = FILE.STAT(pdf$)
     DIM src_time$ = s{"mtime"}
     DIM pdf_time$ = p{"mtime"}
     RETURN src_time$ > pdf_time$
@@ -115,27 +116,27 @@ ENDFUNC
 ' Saves a document as PDF with its own Office program, opened read-
 ' only, closed and let go again; an error names the file and the
 ' reason.
-EXPORT SUB SAVE_PDF(app, kind$, src$, pdf$)
+EXPORT SUB SAVE_PDF(app AS VARIANT, kind$, src$, pdf$)
     DIM full$ = REPLACE$(src$, "/", "\")
     DIM out$ = REPLACE$(pdf$, "/", "\")
     TRY
         IF kind$ = "word" THEN
-            DIM docs = app.Documents
-            DIM doc = docs.Open(full$, FALSE, TRUE)
+            DIM docs AS VARIANT = app.Documents
+            DIM doc AS VARIANT = docs.Open(full$, FALSE, TRUE)
             doc.ExportAsFixedFormat(out$, WD_FORMAT_PDF)
             doc.Close(WD_NO_SAVE)
             RELEASEOBJECT(doc)
             RELEASEOBJECT(docs)
         ELSEIF kind$ = "powerpoint" THEN
-            DIM pres_list = app.Presentations
-            DIM pres = pres_list.Open(full$, -1, 0, 0)
+            DIM pres_list AS VARIANT = app.Presentations
+            DIM pres AS VARIANT = pres_list.Open(full$, -1, 0, 0)
             pres.SaveAs(out$, PP_SAVE_AS_PDF)
             pres.Close()
             RELEASEOBJECT(pres)
             RELEASEOBJECT(pres_list)
         ELSEIF kind$ = "excel" THEN
-            DIM books = app.Workbooks
-            DIM wb = books.Open(full$, 0, TRUE)
+            DIM books AS VARIANT = app.Workbooks
+            DIM wb AS VARIANT = books.Open(full$, 0, TRUE)
             wb.ExportAsFixedFormat(XL_TYPE_PDF, out$)
             wb.Close(FALSE)
             RELEASEOBJECT(wb)
@@ -153,13 +154,14 @@ ENDSUB
 EXPORT FUNC SHORT_DATE$()
     IF gShortDate$ <> "" THEN RETURN gShortDate$
     DIM key$ = "HKCU\Control Panel\International"
-    DIM r = OS.EXEC("reg", ["query", key$, "/v", "sShortDate"])
+    DIM r AS MAP = OS.EXEC("reg", ["query", key$, "/v", "sShortDate"])
     DIM found$ = "yyyy-MM-dd"
-    DIM rows = SPLIT(REPLACE$(r{"output"}, CHR$(13), ""), CHR$(10))
-    DIM k = 0
+    DIM rows AS ARRAY = _
+        SPLIT(REPLACE$(r{"output"}, CHR$(13), ""), CHR$(10))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rows) - 1
         DIM row$ = TRIM$(rows[k])
-        DIM at = INSTR(row$, "REG_SZ")
+        DIM at AS INTEGER = INSTR(row$, "REG_SZ")
         IF STARTSWITH(row$, "sShortDate") ANDALSO at > 0 THEN
             found$ = TRIM$(MID$(row$, at + 6))
         ENDIF
@@ -170,13 +172,13 @@ ENDFUNC
 
 ' A time as Outlook's filters read it: the date in the short date
 ' pattern, then the clock as HH:MM.
-EXPORT FUNC LOCAL_DATE$(t, pattern$)
+EXPORT FUNC LOCAL_DATE$(t AS DATE, pattern$)
     DIM out$ = ""
-    DIM n = LEN(pattern$)
-    DIM k = 0
+    DIM n AS INTEGER = LEN(pattern$)
+    DIM k AS DOUBLE = 0
     DO WHILE k < n
         DIM c$ = MID$(pattern$, k, 1)
-        DIM run = 1
+        DIM run AS INTEGER = 1
         DO WHILE k + run < n ANDALSO MID$(pattern$, k + run, 1) = c$
             run = run + 1
         LOOP
@@ -188,17 +190,17 @@ ENDFUNC
 
 ' One run of a date pattern, such as "yyyy", "MM" or "d", for a time;
 ' any other character as it is.
-FUNC DatePart$(t, c$, run)
+FUNC DatePart$(t AS DATE, c$, run AS DOUBLE)
     IF c$ = "y" ANDALSO run >= 4 THEN RETURN FORMAT_DATE$(t, "%Y")
     IF c$ = "y" THEN RETURN FORMAT_DATE$(t, "%y")
-    DIM m = VAL(FORMAT_DATE$(t, "%m"))
-    DIM d = VAL(FORMAT_DATE$(t, "%d"))
+    DIM m AS DOUBLE = VAL(FORMAT_DATE$(t, "%m"))
+    DIM d AS DOUBLE = VAL(FORMAT_DATE$(t, "%d"))
     IF c$ = "M" ANDALSO run >= 2 THEN RETURN Two$(m)
     IF c$ = "M" THEN RETURN STR$(m)
     IF c$ = "d" ANDALSO run >= 2 THEN RETURN Two$(d)
     IF c$ = "d" THEN RETURN STR$(d)
     DIM same$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 1 TO run
         same$ = same$ + c$
     NEXT k
@@ -208,23 +210,23 @@ ENDFUNC
 ' The time in a date text as Office writes it for this user (the
 ' short date pattern, then HH:MM:SS, maybe with AM or PM), as a date
 ' value; 0 when the text is no date.
-EXPORT FUNC PARSE_DATE(text$, pattern$)
+EXPORT FUNC PARSE_DATE(text$, pattern$) AS DOUBLE
     DIM t$ = TRIM$(text$)
     IF t$ = "" THEN RETURN 0.0
-    DIM sp = INSTR(t$, " ")
+    DIM sp AS INTEGER = INSTR(t$, " ")
     DIM date_part$ = t$
     DIM clock$ = "00:00:00"
     IF sp > 0 THEN
         date_part$ = LEFT$(t$, sp)
         clock$ = TRIM$(MID$(t$, sp + 1))
     ENDIF
-    DIM nums = Numbers(date_part$)
+    DIM nums AS ARRAY = Numbers(date_part$)
     IF LEN(nums) < 3 THEN RETURN 0.0
     DIM order$ = Order$(pattern$)
-    DIM y = 0
-    DIM m = 0
-    DIM d = 0
-    DIM k = 0
+    DIM y AS DOUBLE = 0
+    DIM m AS DOUBLE = 0
+    DIM d AS DOUBLE = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO 2
         DIM part$ = MID$(order$, k, 1)
         IF part$ = "y" THEN y = nums[k]
@@ -232,10 +234,10 @@ EXPORT FUNC PARSE_DATE(text$, pattern$)
         IF part$ = "d" THEN d = nums[k]
     NEXT k
     IF y < 100 THEN y = y + 2000
-    DIM hms = Numbers(clock$)
-    DIM h = 0
-    DIM mi = 0
-    DIM s = 0
+    DIM hms AS ARRAY = Numbers(clock$)
+    DIM h AS DOUBLE = 0
+    DIM mi AS DOUBLE = 0
+    DIM s AS DOUBLE = 0
     IF LEN(hms) > 0 THEN h = hms[0]
     IF LEN(hms) > 1 THEN mi = hms[1]
     IF LEN(hms) > 2 THEN s = hms[2]
@@ -250,10 +252,10 @@ ENDFUNC
 ' The order of year, month and day in a date pattern, such as "dMy".
 FUNC Order$(pattern$)
     DIM out$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(pattern$) - 1
         DIM c$ = MID$(pattern$, k, 1)
-        DIM part = c$ = "y" ORELSE c$ = "M" ORELSE c$ = "d"
+        DIM part AS BOOLEAN = c$ = "y" ORELSE c$ = "M" ORELSE c$ = "d"
         IF part ANDALSO INSTR(out$, c$) < 0 THEN out$ = out$ + c$
     NEXT k
     IF LEN(out$) < 3 THEN RETURN "yMd"
@@ -261,10 +263,10 @@ FUNC Order$(pattern$)
 ENDFUNC
 
 ' The whole numbers in a text, in order.
-FUNC Numbers(text$)
-    DIM out = []
+FUNC Numbers(text$) AS ARRAY
+    DIM out AS ARRAY = []
     DIM cur$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(text$)
         DIM c$ = ""
         IF k < LEN(text$) THEN c$ = MID$(text$, k, 1)
@@ -279,28 +281,28 @@ FUNC Numbers(text$)
 ENDFUNC
 
 ' A number with two digits.
-FUNC Two$(n)
+FUNC Two$(n AS DOUBLE)
     RETURN RIGHT$("0" + STR$(INT(n)), 2)
 ENDFUNC
 
 ' What an Outlook mail made from a parsed .eml file holds: "to", "cc"
 ' (addresses joined with "; "), "subject", "body", "html" and the
 ' number of attachments.
-EXPORT FUNC MAIL_FIELDS(parsed)
+EXPORT FUNC MAIL_FIELDS(parsed AS MAP) AS MAP
     DIM f AS MAP
     f{"to"} = Joined$(parsed{"to"})
     f{"cc"} = Joined$(parsed{"cc"})
     f{"subject"} = "" + parsed{"subject"}
     f{"body"} = "" + parsed{"text"}
     f{"html"} = "" + parsed{"html"}
-    DIM names = parsed{"att_names"}
+    DIM names AS VARIANT = parsed{"att_names"}
     f{"attachments"} = 0
     IF TYPEOF(names) = "ARRAY" THEN f{"attachments"} = LEN(names)
     RETURN f
 ENDFUNC
 
 ' Addresses as Outlook takes them in To and Cc.
-FUNC Joined$(list)
+FUNC Joined$(list AS VARIANT)
     IF TYPEOF(list) <> "ARRAY" THEN RETURN ""
     RETURN JOIN(list, "; ")
 ENDFUNC
@@ -308,9 +310,9 @@ ENDFUNC
 ' Sends a parsed .eml file through Outlook: a new mail with its
 ' fields and attachments, sent from the account Outlook uses.
 ' temp_dir$ holds the attachments while Outlook reads them.
-EXPORT SUB OUTLOOK_SEND(ol, parsed, temp_dir$)
-    DIM f = MAIL_FIELDS(parsed)
-    DIM item = ol.CreateItem(OL_MAIL_ITEM)
+EXPORT SUB OUTLOOK_SEND(ol AS VARIANT, parsed AS VARIANT, temp_dir$)
+    DIM f AS MAP = MAIL_FIELDS(parsed)
+    DIM item AS VARIANT = ol.CreateItem(OL_MAIL_ITEM)
     item.To = f{"to"}
     IF f{"cc"} <> "" THEN item.CC = f{"cc"}
     item.Subject = f{"subject"}
@@ -319,18 +321,18 @@ EXPORT SUB OUTLOOK_SEND(ol, parsed, temp_dir$)
     ELSE
         item.Body = f{"body"}
     ENDIF
-    DIM n = f{"attachments"}
+    DIM n AS VARIANT = f{"attachments"}
     IF n > 0 THEN
         MKDIR temp_dir$
-        DIM names = parsed{"att_names"}
-        DIM atts = item.Attachments
-        DIM k = 0
+        DIM names AS VARIANT = parsed{"att_names"}
+        DIM atts AS VARIANT = item.Attachments
+        DIM k AS INTEGER = 0
         FOR k = 0 TO n - 1
             DIM one$ = names[k]
             DIM joined$ = PATH.JOIN$(temp_dir$, one$)
             DIM path$ = REPLACE$(joined$, "/", "\")
             MAIL.SAVEATTACHMENT(parsed, k, path$)
-            DIM a = atts.Add(path$, OL_BY_VALUE)
+            DIM a AS VARIANT = atts.Add(path$, OL_BY_VALUE)
             RELEASEOBJECT(a)
         NEXT k
         RELEASEOBJECT(atts)

@@ -19,6 +19,7 @@ IMPORT MD
 IMPORT APPREG
 
 DIM APP_NAME AS STRING = "jdTexti"
+DIM APP_VERSION AS STRING = "1.5"
 DIM PROG_ID AS STRING = "jdTexti.Document"
 DIM DOC_EXTS AS ARRAY = [".txt", ".md", ".markdown", ".log"]
 DIM CR AS STRING = CHR$(13)
@@ -244,6 +245,7 @@ SUB APPLY_COLORS()
         back = DARK_BACK
         fore = DARK_FORE
     ENDIF
+    FORM.SET(frm, "BACKCOLOR", IIF(dark_on, $2B2B2B, $F0F0F0))
     FORM.SET(txt, "BACKCOLOR", back)
     FORM.SET(txt, "FORECOLOR", fore)
     IF split_bar <> 0 THEN FORM.SET(split_bar, "COLOR", IIF(dark_on, $3C3C3C, $D8D8D8))
@@ -1709,7 +1711,7 @@ SUB MNUDARK_CLICK(e)
 ENDSUB
 
 SUB MNUABOUT_CLICK(e)
-    MSGBOX(APP_NAME + CRLF + CRLF + "A plain-text and Markdown editor written in jdBasic" + CRLF + "on native Windows forms.", 64, "About " + APP_NAME)
+    MSGBOX(APP_NAME + " " + APP_VERSION + CRLF + CRLF + "A plain-text and Markdown editor written in jdBasic" + CRLF + "on native Windows forms.", 64, "About " + APP_NAME)
 ENDSUB
 
 FUNC REGISTER_APP() AS INTEGER

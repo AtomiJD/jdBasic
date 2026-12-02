@@ -23,7 +23,8 @@ ENDFUNC
 ' with a quote inside written twice.
 FUNC Field$(name$)
     DIM q$ = CHR$(34)
-    DIM plain = INSTR(name$, ",") < 0 ANDALSO INSTR(name$, q$) < 0
+    DIM plain AS BOOLEAN = _
+        INSTR(name$, ",") < 0 ANDALSO INSTR(name$, q$) < 0
     IF plain THEN RETURN name$
     RETURN q$ + REPLACE$(name$, q$, q$ + q$) + q$
 ENDFUNC
@@ -41,22 +42,22 @@ EXPORT SUB RECORD(log_path$, when$, event$, project$)
 ENDSUB
 
 ' The events of the log as rows of [time, event, project].
-EXPORT FUNC EVENTS(log_path$)
+EXPORT FUNC EVENTS(log_path$) AS ARRAY
     IF NOT FILE.EXISTS(log_path$) THEN RETURN []
-    DIM kinds = ["STRING", "STRING", "STRING"]
+    DIM kinds AS ARRAY = ["STRING", "STRING", "STRING"]
     RETURN WORKCONF.READ_CSV(log_path$, ",", TRUE, kinds)
 ENDFUNC
 
 ' The blocks of work the events describe: maps with "project",
 ' "start" and "stop" ("" while it is still running). A start while
 ' another block runs ends that one first.
-EXPORT FUNC SESSIONS(events)
-    DIM out = []
-    DIM in_block = FALSE
-    DIM cur = {"project": "", "start": "", "stop": ""}
-    DIM k = 0
+EXPORT FUNC SESSIONS(events AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM in_block AS BOOLEAN = FALSE
+    DIM cur AS MAP = {"project": "", "start": "", "stop": ""}
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(events) - 1
-        DIM ev = events[k]
+        DIM ev AS ARRAY = events[k]
         DIM when$ = ev[0]
         DIM what$ = ev[1]
         IF in_block THEN
@@ -76,34 +77,35 @@ EXPORT FUNC SESSIONS(events)
 ENDFUNC
 
 ' The project of the block that is still running, "" when none is.
-EXPORT FUNC RUNNING$(sessions)
+EXPORT FUNC RUNNING$(sessions AS ARRAY)
     IF LEN(sessions) = 0 THEN RETURN ""
-    DIM last = sessions[LEN(sessions) - 1]
+    DIM last AS MAP = sessions[LEN(sessions) - 1]
     IF last{"stop"} = "" THEN RETURN last{"project"}
     RETURN ""
 ENDFUNC
 
 ' The Monday of the week a day (YYYY-MM-DD) belongs to.
 EXPORT FUNC MONDAY$(day$)
-    DIM back = (VAL(FORMAT_DATE$(CDATE(day$), "%w")) + 6) MOD 7
+    DIM back AS DOUBLE = _
+        (VAL(FORMAT_DATE$(CDATE(day$), "%w")) + 6) MOD 7
     RETURN FORMAT_DATE$(DATEADD("D", -back, CDATE(day$)), "%Y-%m-%d")
 ENDFUNC
 
 ' The minutes between two times written YYYY-MM-DD HH:MM:SS.
-EXPORT FUNC MINUTES(start$, stop$)
+EXPORT FUNC MINUTES(start$, stop$) AS DOUBLE
     RETURN DATEDIFF("N", CDATE(start$), CDATE(stop$))
 ENDFUNC
 
 ' Hours per project and weekday for the week from monday$: a map from
 ' project to seven numbers, Monday first. A block counts on the day
 ' it started; a running block counts until now$.
-EXPORT FUNC WEEK_TABLE(sessions, monday$, now$)
+EXPORT FUNC WEEK_TABLE(sessions AS ARRAY, monday$, now$) AS MAP
     DIM table AS MAP
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(sessions) - 1
-        DIM s = sessions[k]
+        DIM s AS MAP = sessions[k]
         DIM day$ = LEFT$(s{"start"}, 10)
-        DIM col = DATEDIFF("D", CDATE(monday$), CDATE(day$))
+        DIM col AS DOUBLE = DATEDIFF("D", CDATE(monday$), CDATE(day$))
         IF col >= 0 ANDALSO col <= 6 THEN
             DIM stop$ = s{"stop"}
             IF stop$ = "" THEN stop$ = now$
@@ -111,7 +113,7 @@ EXPORT FUNC WEEK_TABLE(sessions, monday$, now$)
             IF NOT MAP.EXISTS(table, project$) THEN
                 table{project$} = ZEROS(7)
             ENDIF
-            DIM hours = table{project$}
+            DIM hours AS ARRAY = table{project$}
             hours[col] = hours[col] + MINUTES(s{"start"}, stop$) / 60
             table{project$} = hours
         ENDIF
@@ -120,29 +122,29 @@ EXPORT FUNC WEEK_TABLE(sessions, monday$, now$)
 ENDFUNC
 
 ' Hours rounded to two decimals.
-FUNC Hours2(h)
+FUNC Hours2(h AS DOUBLE) AS DOUBLE
     RETURN ROUND(h * 100) / 100
 ENDFUNC
 
 ' The week as rows for a sheet: a header with the days, one row per
 ' project with its total, and a row with the totals of every day.
-EXPORT FUNC SHEET_ROWS(table, monday$)
-    DIM head = ["Project"]
-    DIM k = 0
-    DIM d = 0
+EXPORT FUNC SHEET_ROWS(table AS MAP, monday$) AS ARRAY
+    DIM head AS ARRAY = ["Project"]
+    DIM k AS INTEGER = 0
+    DIM d AS INTEGER = 0
     FOR k = 0 TO 6
-        DIM day = DATEADD("D", k, CDATE(monday$))
+        DIM day AS DATE = DATEADD("D", k, CDATE(monday$))
         PUSH(head, FORMAT_DATE$(day, "%a %d.%m."))
     NEXT k
     PUSH(head, "Total")
-    DIM rows = [head]
-    DIM sums = ZEROS(7)
-    DIM projects = SORT(MAP.KEYS(table))
+    DIM rows AS ARRAY = [head]
+    DIM sums AS ARRAY = ZEROS(7)
+    DIM projects AS ARRAY = SORT(MAP.KEYS(table))
     FOR k = 0 TO LEN(projects) - 1
         DIM p$ = projects[k]
-        DIM hours = table{p$}
-        DIM row = [p$]
-        DIM total = 0
+        DIM hours AS ARRAY = table{p$}
+        DIM row AS ARRAY = [p$]
+        DIM total AS DOUBLE = 0
         FOR d = 0 TO 6
             PUSH(row, Hours2(hours[d]))
             total = total + hours[d]
@@ -151,7 +153,7 @@ EXPORT FUNC SHEET_ROWS(table, monday$)
         PUSH(row, Hours2(total))
         PUSH(rows, row)
     NEXT k
-    DIM last = ["Total"]
+    DIM last AS ARRAY = ["Total"]
     FOR d = 0 TO 6
         PUSH(last, Hours2(sums[d]))
     NEXT d
@@ -161,13 +163,13 @@ EXPORT FUNC SHEET_ROWS(table, monday$)
 ENDFUNC
 
 ' Writes the rows as an Excel sheet with the hours in two decimals.
-EXPORT SUB WRITE_SHEET(rows, path$)
+EXPORT SUB WRITE_SHEET(rows AS ARRAY, path$)
     DIM folder$ = PATH.DIRNAME$(path$)
     IF folder$ <> "" THEN MKDIR folder$
-    DIM wb = XLSX.NEW()
-    DIM sheet = XLSX.SHEET(wb, "Week", rows)
+    DIM wb AS MAP = XLSX.NEW()
+    DIM sheet AS MAP = XLSX.SHEET(wb, "Week", rows)
     XLSX.COLUMN(sheet, "A", {"width": 24})
-    DIM c = 2
+    DIM c AS INTEGER = 2
     FOR c = 2 TO 9
         XLSX.COLUMN(sheet, c, {"width": 11, "format": "0.00"})
     NEXT c

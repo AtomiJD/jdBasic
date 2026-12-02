@@ -13,25 +13,25 @@ EXPORT MODULE RITUAL
 DIM gLF$ = CHR$(10)
 
 ' The weekday number of a date given as YYYY-MM-DD, 0 for Sunday.
-EXPORT FUNC WEEKDAY_OF(day$)
+EXPORT FUNC WEEKDAY_OF(day$) AS DOUBLE
     RETURN VAL(FORMAT_DATE$(CDATE(day$), "%w"))
 ENDFUNC
 
 ' The Monday of the week a day belongs to, as YYYY-MM-DD.
 EXPORT FUNC MONDAY$(day$)
-    DIM back = (WEEKDAY_OF(day$) + 6) MOD 7
+    DIM back AS DOUBLE = (WEEKDAY_OF(day$) + 6) MOD 7
     RETURN FORMAT_DATE$(DATEADD("D", -back, CDATE(day$)), "%Y-%m-%d")
 ENDFUNC
 
 ' A mood answer as a number from 1 to 5, or 0 when it is none.
-EXPORT FUNC MOOD(answer$)
-    DIM v = VAL(TRIM$(answer$))
+EXPORT FUNC MOOD(answer$) AS DOUBLE
+    DIM v AS DOUBLE = VAL(TRIM$(answer$))
     IF v < 1 ORELSE v > 5 ORELSE v <> INT(v) THEN RETURN 0
     RETURN v
 ENDFUNC
 
 ' One journal entry as text.
-EXPORT FUNC ENTRY$(day$, done$, tomorrow$, mood)
+EXPORT FUNC ENTRY$(day$, done$, tomorrow$, mood AS DOUBLE)
     DIM weekday$ = FORMAT_DATE$(CDATE(day$), "%A")
     DIM out$ = "## " + day$ + " " + weekday$ + gLF$
     out$ = out$ + "Mood: " + STR$(mood) + " of 5" + gLF$
@@ -54,17 +54,18 @@ EXPORT FUNC TEXT_OF$(journal$)
 ENDFUNC
 
 ' The entries of a journal file, oldest first.
-EXPORT FUNC ENTRIES(journal$)
+EXPORT FUNC ENTRIES(journal$) AS ARRAY
     RETURN PARSE(TEXT_OF$(journal$))
 ENDFUNC
 
 ' The entries of journal text, oldest first: maps with "day", "mood",
 ' "done" and "tomorrow".
-EXPORT FUNC PARSE(journal_text$)
-    DIM out = []
-    DIM rows = SPLIT(REPLACE$(journal_text$, CHR$(13), ""), gLF$)
-    DIM cur = {"day": ""}
-    DIM k = 0
+EXPORT FUNC PARSE(journal_text$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM rows AS ARRAY = _
+        SPLIT(REPLACE$(journal_text$, CHR$(13), ""), gLF$)
+    DIM cur AS MAP = {"day": ""}
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rows) - 1
         DIM row$ = rows[k]
         IF STARTSWITH(row$, "## ") THEN
@@ -84,9 +85,9 @@ EXPORT FUNC PARSE(journal_text$)
 ENDFUNC
 
 ' The entries from the Monday to the Sunday of the week of day$.
-EXPORT FUNC WEEK(entries, day$)
+EXPORT FUNC WEEK(entries AS ARRAY, day$) AS ARRAY
     DIM first$ = MONDAY$(day$)
-    DIM sunday = DATEADD("D", 6, CDATE(first$))
+    DIM sunday AS DATE = DATEADD("D", 6, CDATE(first$))
     DIM last$ = FORMAT_DATE$(sunday, "%Y-%m-%d")
     RETURN FILTER(LAMBDA USE(first$, last$) e -> _
         e{"day"} >= first$ ANDALSO e{"day"} <= last$, entries)
@@ -94,12 +95,12 @@ ENDFUNC
 
 ' A summary of a week's entries: days written, the average mood, the
 ' things done and what is still open from the last day.
-EXPORT FUNC SUMMARY$(week)
+EXPORT FUNC SUMMARY$(week AS ARRAY)
     IF LEN(week) = 0 THEN RETURN "No entries this week."
-    DIM all_moods = SELECT(LAMBDA e -> e{"mood"}, week)
-    DIM moods = FILTER(LAMBDA m -> m > 0, all_moods)
-    DIM written = FILTER(LAMBDA e -> e{"done"} <> "", week)
-    DIM done = SELECT(LAMBDA e -> "- " + e{"done"}, written)
+    DIM all_moods AS ARRAY = SELECT(LAMBDA e -> e{"mood"}, week)
+    DIM moods AS ARRAY = FILTER(LAMBDA m -> m > 0, all_moods)
+    DIM written AS ARRAY = FILTER(LAMBDA e -> e{"done"} <> "", week)
+    DIM done AS ARRAY = SELECT(LAMBDA e -> "- " + e{"done"}, written)
     DIM out$ = "Week of " + MONDAY$(week[0]{"day"}) + ": "
     out$ = out$ + STR$(LEN(week)) + " days in the journal"
     IF LEN(moods) > 0 THEN

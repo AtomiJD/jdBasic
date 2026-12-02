@@ -7,16 +7,16 @@
 
 IMPORT WORKCONF, MINE
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "my_recipe."
 DIM folder$ = WORKCONF.FOLDER$(cfg, key$ + "folder", "~/Documents")
 DIM archive$ = WORKCONF.FOLDER$(cfg, key$ + "archive", _
     PATH.JOIN$(folder$, "Archive"))
-DIM days = WORKCONF.VALUE(cfg, key$ + "days", 90)
-DIM dry_run = WORKCONF.FLAG("dry-run")
+DIM days AS VARIANT = WORKCONF.VALUE(cfg, key$ + "days", 90)
+DIM dry_run AS BOOLEAN = WORKCONF.FLAG("dry-run")
 
-DIM moves = MINE.PLAN(folder$, days, NOW())
-DIM n = MINE.APPLY(moves, archive$, dry_run)
+DIM moves AS ARRAY = MINE.PLAN(folder$, days, NOW())
+DIM n AS DOUBLE = MINE.APPLY(moves, archive$, dry_run)
 IF n = 0 THEN
     PRINT "Nothing older than "; days; " days in "; folder$
 ELSEIF dry_run THEN

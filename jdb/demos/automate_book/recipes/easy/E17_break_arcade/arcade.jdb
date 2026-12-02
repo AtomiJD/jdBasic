@@ -13,16 +13,16 @@ EXPORT MODULE ARCADE
 CONST SIZE = 4
 
 ' The next number of the random sequence, from 1 to 2147483646.
-EXPORT FUNC NEXT_SEED(seed)
-    DIM s = seed MOD 2147483647
+EXPORT FUNC NEXT_SEED(seed AS DOUBLE) AS DOUBLE
+    DIM s AS DOUBLE = seed MOD 2147483647
     IF s <= 0 THEN s = s + 2147483646
     RETURN (s * 16807) MOD 2147483647
 ENDFUNC
 
 ' An empty board.
-EXPORT FUNC EMPTY_BOARD()
-    DIM rows = []
-    DIM r = 0
+EXPORT FUNC EMPTY_BOARD() AS ARRAY
+    DIM rows AS ARRAY = []
+    DIM r AS INTEGER = 0
     FOR r = 1 TO SIZE
         PUSH(rows, [0, 0, 0, 0])
     NEXT r
@@ -31,13 +31,13 @@ ENDFUNC
 
 ' One row slid to the left: answers "row" and "gain", the points the
 ' joined tiles bring. A tile joins at most once per move.
-EXPORT FUNC SLIDE_ROW(row)
-    DIM tiles = FILTER(LAMBDA x -> x <> 0, row)
-    DIM out = []
-    DIM gain = 0
-    DIM k = 0
+EXPORT FUNC SLIDE_ROW(row AS ARRAY) AS MAP
+    DIM tiles AS ARRAY = FILTER(LAMBDA x -> x <> 0, row)
+    DIM out AS ARRAY = []
+    DIM gain AS DOUBLE = 0
+    DIM k AS INTEGER = 0
     DO WHILE k < LEN(tiles)
-        DIM here = tiles[k]
+        DIM here AS DOUBLE = tiles[k]
         IF k + 1 < LEN(tiles) ANDALSO tiles[k + 1] = here THEN
             PUSH(out, here * 2)
             gain = gain + here * 2
@@ -54,12 +54,12 @@ EXPORT FUNC SLIDE_ROW(row)
 ENDFUNC
 
 ' Whether two boards hold the same tiles.
-EXPORT FUNC SAME(a, b)
-    DIM r = 0
-    DIM c = 0
+EXPORT FUNC SAME(a AS ARRAY, b AS ARRAY) AS BOOLEAN
+    DIM r AS INTEGER = 0
+    DIM c AS INTEGER = 0
     FOR r = 0 TO SIZE - 1
-        DIM ra = a[r]
-        DIM rb = b[r]
+        DIM ra AS ARRAY = a[r]
+        DIM rb AS ARRAY = b[r]
         FOR c = 0 TO SIZE - 1
             IF ra[c] <> rb[c] THEN RETURN FALSE
         NEXT c
@@ -69,21 +69,21 @@ ENDFUNC
 
 ' One move of the whole board, dir$ "left", "right", "up" or "down".
 ' Answers "board", "gain" and "moved" (FALSE when nothing changed).
-EXPORT FUNC MOVE(board, dir$)
+EXPORT FUNC MOVE(board AS ARRAY, dir$) AS MAP
     DIM d$ = LCASE$(dir$)
     IF NOT (d$ IN ["left", "right", "up", "down"]) THEN
         THROW "ARCADE: no direction " + dir$
     ENDIF
-    DIM work = board
+    DIM work AS ARRAY = board
     IF d$ = "up" ORELSE d$ = "down" THEN work = TRANSPOSE(board)
-    DIM rows = []
-    DIM gain = 0
-    DIM r = 0
+    DIM rows AS ARRAY = []
+    DIM gain AS DOUBLE = 0
+    DIM r AS INTEGER = 0
     FOR r = 0 TO SIZE - 1
-        DIM row = work[r]
+        DIM row AS ARRAY = work[r]
         IF d$ = "right" ORELSE d$ = "down" THEN row = REVERSE(row)
-        DIM slid = SLIDE_ROW(row)
-        DIM new_row = slid{"row"}
+        DIM slid AS MAP = SLIDE_ROW(row)
+        DIM new_row AS ARRAY = slid{"row"}
         IF d$ = "right" ORELSE d$ = "down" THEN
             new_row = REVERSE(new_row)
         ENDIF
@@ -99,12 +99,12 @@ EXPORT FUNC MOVE(board, dir$)
 ENDFUNC
 
 ' The empty cells of a board as [row, column] pairs, row by row.
-EXPORT FUNC EMPTY_CELLS(board)
-    DIM out = []
-    DIM r = 0
-    DIM c = 0
+EXPORT FUNC EMPTY_CELLS(board AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM r AS INTEGER = 0
+    DIM c AS INTEGER = 0
     FOR r = 0 TO SIZE - 1
-        DIM cells = board[r]
+        DIM cells AS ARRAY = board[r]
         FOR c = 0 TO SIZE - 1
             IF cells[c] = 0 THEN PUSH(out, [r, c])
         NEXT c
@@ -114,23 +114,23 @@ ENDFUNC
 
 ' A new tile in a random empty cell: a 2, or a 4 one time in ten.
 ' Answers "board" and "seed", the seed for the next tile.
-EXPORT FUNC SPAWN(board, seed)
-    DIM free = EMPTY_CELLS(board)
+EXPORT FUNC SPAWN(board AS ARRAY, seed AS DOUBLE) AS MAP
+    DIM free AS ARRAY = EMPTY_CELLS(board)
     DIM result AS MAP
     result{"board"} = board
     result{"seed"} = seed
     IF LEN(free) = 0 THEN RETURN result
-    DIM s1 = NEXT_SEED(seed)
-    DIM s2 = NEXT_SEED(s1)
-    DIM spot = free[s1 MOD LEN(free)]
-    DIM value = 2
+    DIM s1 AS DOUBLE = NEXT_SEED(seed)
+    DIM s2 AS DOUBLE = NEXT_SEED(s1)
+    DIM spot AS ARRAY = free[s1 MOD LEN(free)]
+    DIM value AS INTEGER = 2
     IF s2 MOD 10 = 0 THEN value = 4
-    DIM rows = []
-    DIM r = 0
-    DIM c = 0
+    DIM rows AS ARRAY = []
+    DIM r AS INTEGER = 0
+    DIM c AS INTEGER = 0
     FOR r = 0 TO SIZE - 1
-        DIM old = board[r]
-        DIM row = []
+        DIM old AS ARRAY = board[r]
+        DIM row AS ARRAY = []
         FOR c = 0 TO SIZE - 1
             IF r = spot[0] ANDALSO c = spot[1] THEN
                 PUSH(row, value)
@@ -147,9 +147,9 @@ ENDFUNC
 
 ' A new game: two tiles on an empty board. Answers "board", "seed"
 ' and "score".
-EXPORT FUNC NEW_GAME(seed)
-    DIM first = SPAWN(EMPTY_BOARD(), seed)
-    DIM second = SPAWN(first{"board"}, first{"seed"})
+EXPORT FUNC NEW_GAME(seed AS DOUBLE) AS MAP
+    DIM first AS MAP = SPAWN(EMPTY_BOARD(), seed)
+    DIM second AS MAP = SPAWN(first{"board"}, first{"seed"})
     DIM game AS MAP
     game{"board"} = second{"board"}
     game{"seed"} = second{"seed"}
@@ -159,15 +159,15 @@ ENDFUNC
 
 ' One turn: the move, and a new tile when the move changed the board.
 ' Answers the game with "moved" added.
-EXPORT FUNC TURN(game, dir$)
-    DIM m = MOVE(game{"board"}, dir$)
+EXPORT FUNC TURN(game AS MAP, dir$) AS MAP
+    DIM m AS MAP = MOVE(game{"board"}, dir$)
     DIM after AS MAP
     after{"board"} = m{"board"}
     after{"seed"} = game{"seed"}
     after{"score"} = game{"score"} + m{"gain"}
     after{"moved"} = m{"moved"}
     IF m{"moved"} THEN
-        DIM s = SPAWN(m{"board"}, game{"seed"})
+        DIM s AS MAP = SPAWN(m{"board"}, game{"seed"})
         after{"board"} = s{"board"}
         after{"seed"} = s{"seed"}
     ENDIF
@@ -175,19 +175,19 @@ EXPORT FUNC TURN(game, dir$)
 ENDFUNC
 
 ' Whether any move can still change the board.
-EXPORT FUNC CAN_MOVE(board)
+EXPORT FUNC CAN_MOVE(board AS ARRAY) AS BOOLEAN
     IF LEN(EMPTY_CELLS(board)) > 0 THEN RETURN TRUE
-    DIM d = 0
-    DIM dirs = ["left", "right", "up", "down"]
+    DIM d AS INTEGER = 0
+    DIM dirs AS ARRAY = ["left", "right", "up", "down"]
     FOR d = 0 TO 3
-        DIM m = MOVE(board, dirs[d])
+        DIM m AS MAP = MOVE(board, dirs[d])
         IF m{"moved"} THEN RETURN TRUE
     NEXT d
     RETURN FALSE
 ENDFUNC
 
 ' The largest tile on the board.
-EXPORT FUNC TOP_TILE(board)
+EXPORT FUNC TOP_TILE(board AS ARRAY) AS DOUBLE
     RETURN MAX(SELECT(LAMBDA row -> MAX(row), board))
 ENDFUNC
 
@@ -202,7 +202,7 @@ EXPORT FUNC KEY_DIR$(key$)
 ENDFUNC
 
 ' The best score kept in a file, 0 when there is none yet.
-EXPORT FUNC BEST(path$)
+EXPORT FUNC BEST(path$) AS DOUBLE
     IF NOT FILE.EXISTS(path$) THEN RETURN 0
     DIM t$ = TRIM$(TXTREADER$(path$))
     IF t$ = "" THEN RETURN 0
@@ -211,7 +211,7 @@ ENDFUNC
 
 ' Keeps score as the best when it beats the one in the file; answers
 ' TRUE for a new best.
-EXPORT FUNC KEEP_BEST(path$, score)
+EXPORT FUNC KEEP_BEST(path$, score AS DOUBLE) AS BOOLEAN
     IF score <= BEST(path$) THEN RETURN FALSE
     MKDIR PATH.DIRNAME$(path$)
     TXTWRITER path$, STR$(score) + CHR$(10)
@@ -219,10 +219,10 @@ EXPORT FUNC KEEP_BEST(path$, score)
 ENDFUNC
 
 ' The text of the clock: minutes and seconds left, such as "2:05".
-EXPORT FUNC CLOCK$(ms_left)
-    DIM s = INT(ms_left / 1000)
+EXPORT FUNC CLOCK$(ms_left AS DOUBLE)
+    DIM s AS DOUBLE = INT(ms_left / 1000)
     IF s < 0 THEN s = 0
-    DIM sec = s MOD 60
+    DIM sec AS DOUBLE = s MOD 60
     DIM sec$ = STR$(sec)
     IF sec < 10 THEN sec$ = "0" + sec$
     RETURN STR$(INT(s / 60)) + ":" + sec$

@@ -18,24 +18,24 @@ DIM gMonths$ = "JanFebMarAprMayJunJulAugSepOctNovDec"
 
 ' The names of the people in a calendar file, from the CN parameter
 ' of its ATTENDEE and ORGANIZER lines: lower case address to name.
-EXPORT FUNC NAMES(ics_text$)
+EXPORT FUNC NAMES(ics_text$) AS MAP
     DIM out AS MAP
     DIM flat$ = REPLACE$(ics_text$, CHR$(13), "")
     flat$ = REPLACE$(flat$, gLF$ + " ", "")
     flat$ = REPLACE$(flat$, gLF$ + CHR$(9), "")
-    DIM rows = SPLIT(flat$, gLF$)
-    DIM k = 0
+    DIM rows AS ARRAY = SPLIT(flat$, gLF$)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rows) - 1
         DIM row$ = rows[k]
         DIM up$ = UCASE$(row$)
-        DIM person = STARTSWITH(up$, "ATTENDEE")
+        DIM person AS BOOLEAN = STARTSWITH(up$, "ATTENDEE")
         IF STARTSWITH(up$, "ORGANIZER") THEN person = TRUE
-        DIM at = INSTR(up$, "MAILTO:")
-        DIM cn = INSTR(up$, "CN=")
+        DIM at AS INTEGER = INSTR(up$, "MAILTO:")
+        DIM cn AS INTEGER = INSTR(up$, "CN=")
         IF person ANDALSO at > 0 ANDALSO cn > 0 ANDALSO cn < at THEN
             DIM mail$ = LCASE$(TRIM$(MID$(row$, at + 7)))
             DIM rest$ = MID$(row$, cn + 3, at - cn - 3)
-            DIM cut = INSTR(rest$, ";")
+            DIM cut AS INTEGER = INSTR(rest$, ";")
             IF cut < 0 THEN cut = INSTR(rest$, ":")
             IF cut >= 0 THEN rest$ = LEFT$(rest$, cut)
             out{mail$} = TRIM$(REPLACE$(rest$, CHR$(34), ""))
@@ -49,19 +49,19 @@ ENDFUNC
 ' instant; a time without one names a wall clock, which ICAL
 ' reads in this zone, so this clock gives back the digits the
 ' file writes.
-FUNC Clock$(t_in)
+FUNC Clock$(t_in AS DOUBLE)
     RETURN FORMAT_DATE$(CDBL(t_in), "%H:%M")
 ENDFUNC
 
 ' The date an instant falls on, as YYYY-MM-DD.
-FUNC Day$(t_in)
+FUNC Day$(t_in AS DOUBLE)
     RETURN FORMAT_DATE$(CDBL(t_in), "%Y-%m-%d")
 ENDFUNC
 
 ' A name as people say it: "Berg, Anna", as Outlook and Exchange
 ' write it, becomes "Anna Berg".
 EXPORT FUNC NAME$(cn$)
-    DIM comma = INSTR(cn$, ",")
+    DIM comma AS INTEGER = INSTR(cn$, ",")
     IF comma < 0 THEN RETURN TRIM$(cn$)
     DIM last$ = TRIM$(LEFT$(cn$, comma))
     RETURN TRIM$(MID$(cn$, comma + 1)) + " " + last$
@@ -69,11 +69,11 @@ ENDFUNC
 
 ' The people of an event as maps with name and mail. The name comes
 ' from the CN of the event's own ATTENDEE line, else from names.
-FUNC People(cal, ev, names)
-    DIM who = ICAL.VALUES(cal, ev, "ATTENDEE")
-    DIM cns = ICAL.PARAMS(cal, ev, "ATTENDEE", "CN")
-    DIM out = []
-    DIM k = 0
+FUNC People(cal AS DOUBLE, ev AS DOUBLE, names AS MAP) AS ARRAY
+    DIM who AS ARRAY = ICAL.VALUES(cal, ev, "ATTENDEE")
+    DIM cns AS ARRAY = ICAL.PARAMS(cal, ev, "ATTENDEE", "CN")
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(who) - 1
         DIM cn$ = REPLACE$(cns[k], CHR$(34), "")
         PUSH(out, Person(who[k], cn$, names))
@@ -82,7 +82,7 @@ FUNC People(cal, ev, names)
 ENDFUNC
 
 ' One ATTENDEE value as a map with name and mail.
-FUNC Person(w$, cn$, names)
+FUNC Person(w$, cn$, names AS MAP) AS MAP
     DIM addr$ = LCASE$(w$)
     IF STARTSWITH(addr$, "mailto:") THEN addr$ = MID$(addr$, 7)
     DIM shown$ = addr$
@@ -95,26 +95,26 @@ ENDFUNC
 ' their start: maps with title, start, end, location and people, a
 ' list of maps with name and mail. Days blocked whole and cancelled
 ' meetings are left out.
-EXPORT FUNC MEETINGS(ics_path$, day$)
+EXPORT FUNC MEETINGS(ics_path$, day$) AS ARRAY
     IF NOT FILE.EXISTS(ics_path$) THEN
         THROW "No calendar file at " + ics_path$
     ENDIF
     DIM text$ = TXTREADER$(ics_path$, TXTENCODING$(ics_path$))
-    DIM names = NAMES(text$)
-    DIM cal = ICAL.PARSE(text$)
-    DIM noon = CDATE(day$ + " 12:00:00")
-    DIM t_from = CDBL(DATEADD("D", -1, noon))
-    DIM t_to = CDBL(DATEADD("D", 1, noon))
-    DIM frame = ICAL.EXPAND(cal, t_from, t_to)
-    DIM found = []
-    DIM keys = []
-    DIM k = 0
+    DIM names AS MAP = NAMES(text$)
+    DIM cal AS DOUBLE = ICAL.PARSE(text$)
+    DIM noon AS DATE = CDATE(day$ + " 12:00:00")
+    DIM t_from AS DOUBLE = CDBL(DATEADD("D", -1, noon))
+    DIM t_to AS DOUBLE = CDBL(DATEADD("D", 1, noon))
+    DIM frame AS MAP = ICAL.EXPAND(cal, t_from, t_to)
+    DIM found AS ARRAY = []
+    DIM keys AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO DF.NROWS(frame) - 1
-        DIM r = DF.ROW(frame, k)
-        DIM ev = r{"event"}
-        DIM today = Day$(r{"start"}) = day$
+        DIM r AS MAP = DF.ROW(frame, k)
+        DIM ev AS DOUBLE = r{"event"}
+        DIM today AS BOOLEAN = Day$(r{"start"}) = day$
         DIM state$ = UCASE$(ICAL.PROP$(cal, ev, "STATUS", ""))
-        DIM held = state$ <> "CANCELLED"
+        DIM held AS BOOLEAN = state$ <> "CANCELLED"
         IF today ANDALSO held ANDALSO NOT ICAL.ALLDAY(cal, ev) THEN
             DIM m AS MAP
             m{"title"} = r{"summary"}
@@ -132,12 +132,12 @@ ENDFUNC
 ' The meetings without one address among their people: you are an
 ' attendee of every invitation you get, and every mail you sent or got
 ' would count as a mail with the people of every meeting.
-EXPORT FUNC WITHOUT(meetings, mail$)
+EXPORT FUNC WITHOUT(meetings AS ARRAY, mail$) AS ARRAY
     DIM me$ = LCASE$(TRIM$(mail$))
     IF me$ = "" THEN RETURN meetings
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(meetings) - 1
-        DIM m = meetings[k]
+        DIM m AS MAP = meetings[k]
         m{"people"} = FILTER(LAMBDA USE(me$) p -> p{"mail"} <> me$, _
             m{"people"})
     NEXT k
@@ -146,21 +146,22 @@ ENDFUNC
 
 ' The items in the order of their keys (each ending in CHR$(1) and
 ' the item's number), newest first when backwards, at most most.
-FUNC InOrder(items, keys, backwards, most)
-    DIM order = SORT(keys)
+FUNC InOrder(items AS ARRAY, keys AS ARRAY, backwards AS BOOLEAN, _
+    most AS DOUBLE) AS ARRAY
+    DIM order AS ARRAY = SORT(keys)
     IF backwards THEN order = REVERSE(order)
-    DIM picked = TAKE(most, order)
+    DIM picked AS ARRAY = TAKE(most, order)
     RETURN SELECT(LAMBDA USE(items) key$ -> _
         items[ItemNo(key$)], picked)
 ENDFUNC
 
 ' The item number at the end of a key.
-FUNC ItemNo(key$)
+FUNC ItemNo(key$) AS INTEGER
     RETURN CINT(MID$(key$, INSTR(key$, CHR$(1)) + 1))
 ENDFUNC
 
 ' The mail addresses of a meeting's people, lower case.
-FUNC Addresses(meeting)
+FUNC Addresses(meeting AS MAP) AS ARRAY
     RETURN SELECT(LAMBDA p -> p{"mail"}, meeting{"people"})
 ENDFUNC
 
@@ -168,19 +169,19 @@ ENDFUNC
 ' clock, so mails sort by the moment they were sent whatever zone
 ' they were written in; "" for a header that is no date.
 EXPORT FUNC SORTDATE$(date$)
-    DIM t = DT.PARSE(TRIM$(date$))
+    DIM t AS VARIANT = DT.PARSE(TRIM$(date$))
     IF TYPEOF(t) = "NONE" THEN RETURN ""
     RETURN DT.FMT$(t, "%Y-%m-%d %H:%M", DT.OFFSET_AT(t))
 ENDFUNC
 
 ' Whether a parsed mail is from or to one of the addresses.
-FUNC Involves(parsed, addresses)
-    DIM all = [MAIL.BAREADDRESS$(parsed{"from"})]
-    DIM lists = [parsed{"to"}, parsed{"cc"}]
-    DIM k = 0
-    DIM j = 0
+FUNC Involves(parsed AS MAP, addresses AS ARRAY) AS BOOLEAN
+    DIM all AS ARRAY = [MAIL.BAREADDRESS$(parsed{"from"})]
+    DIM lists AS ARRAY = [parsed{"to"}, parsed{"cc"}]
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR k = 0 TO LEN(lists) - 1
-        DIM one = lists[k]
+        DIM one AS VARIANT = lists[k]
         IF TYPEOF(one) = "ARRAY" THEN
             FOR j = 0 TO LEN(one) - 1
                 DIM to$ = one[j]
@@ -200,7 +201,7 @@ ENDFUNC
 
 ' A parsed mail as a map with from, subject, date and text (its
 ' first 300 characters on one line).
-FUNC Summed(parsed)
+FUNC Summed(parsed AS MAP) AS MAP
     DIM m AS MAP
     m{"from"} = parsed{"from"}
     m{"subject"} = parsed{"subject"}
@@ -212,22 +213,24 @@ ENDFUNC
 
 ' The newest mails with the meeting's people from the .eml files of
 ' the folders, at most most of them, as maps from Summed.
-EXPORT FUNC MAILS(folders, meeting, most)
-    DIM addresses = Addresses(meeting)
-    DIM found = []
-    DIM keys = []
-    DIM f = 0
-    DIM k = 0
+EXPORT FUNC MAILS(folders AS ARRAY, meeting AS MAP, _
+    most AS DOUBLE) AS ARRAY
+    DIM addresses AS ARRAY = Addresses(meeting)
+    DIM found AS ARRAY = []
+    DIM keys AS ARRAY = []
+    DIM f AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR f = 0 TO LEN(folders) - 1
         DIM folder$ = folders[f]
         IF FILE.ISDIR(folder$) THEN
-            DIM names = FILE.LIST(PATH.JOIN$(folder$, "*.eml"))
+            DIM names AS ARRAY = _
+                FILE.LIST(PATH.JOIN$(folder$, "*.eml"))
             FOR k = 0 TO LEN(names) - 1
                 DIM file$ = names[k]
                 DIM path$ = PATH.JOIN$(folder$, file$)
-                DIM parsed = MAIL.PARSEFILE(path$)
+                DIM parsed AS MAP = MAIL.PARSEFILE(path$)
                 IF Involves(parsed, addresses) THEN
-                    DIM m = Summed(parsed)
+                    DIM m AS MAP = Summed(parsed)
                     PUSH(found, m)
                     DIM n$ = STR$(LEN(found) - 1)
                     PUSH(keys, m{"date"} + CHR$(1) + n$)
@@ -240,19 +243,21 @@ ENDFUNC
 
 ' The open items (- [ ] lines) of a notes file that name one of the
 ' meeting's people by first name or the meeting's title.
-EXPORT FUNC ITEMS(notes_path$, meeting)
-    DIM out = []
+EXPORT FUNC ITEMS(notes_path$, meeting AS MAP) AS ARRAY
+    DIM out AS ARRAY = []
     IF NOT FILE.EXISTS(notes_path$) THEN RETURN out
-    DIM firsts = SELECT(LAMBDA p -> FirstName$(p{"name"}), _
+    DIM firsts AS ARRAY = SELECT(LAMBDA p -> FirstName$(p{"name"}), _
         meeting{"people"})
-    DIM real = FILTER(LAMBDA s$ -> _
+    DIM real AS ARRAY = FILTER(LAMBDA s$ -> _
         LEN(s$) >= 3 ANDALSO INSTR(s$, "@") < 0, firsts)
-    DIM words = APPEND([LCASE$(meeting{"title"})], real)
+    DIM words AS ARRAY = APPEND([LCASE$(meeting{"title"})], real)
     DIM enc$ = TXTENCODING$(notes_path$)
     DIM text$ = REPLACE$(TXTREADER$(notes_path$, enc$), CHR$(13), "")
-    DIM rows = SELECT(LAMBDA s$ -> TRIM$(s$), SPLIT(text$, gLF$))
-    DIM open = FILTER(LAMBDA s$ -> STARTSWITH(s$, "- [ ]"), rows)
-    DIM texts = SELECT(LAMBDA s$ -> TRIM$(MID$(s$, 5)), open)
+    DIM rows AS ARRAY = _
+        SELECT(LAMBDA s$ -> TRIM$(s$), SPLIT(text$, gLF$))
+    DIM open AS ARRAY = _
+        FILTER(LAMBDA s$ -> STARTSWITH(s$, "- [ ]"), rows)
+    DIM texts AS ARRAY = SELECT(LAMBDA s$ -> TRIM$(MID$(s$, 5)), open)
     RETURN FILTER(LAMBDA USE(words) s$ -> Mentions(s$, words), texts)
 ENDFUNC
 
@@ -265,34 +270,35 @@ ENDFUNC
 ' sides, so a name is found as a word and not inside one.
 FUNC Spaced$(text$)
     DIM letters$ = "((?:[a-z0-9]|ä|ö|ü|ß)+)"
-    DIM found = REGEX.FINDALL(letters$, LCASE$(text$))
+    DIM found AS ARRAY = REGEX.FINDALL(letters$, LCASE$(text$))
     RETURN " " + JOIN(SELECT(LAMBDA f -> f[0], found), " ") + " "
 ENDFUNC
 
 ' Whether an item names one of the words, as whole words: Jan is
 ' not found in January, nor Tom in Tomaten.
-FUNC Mentions(item$, words)
+FUNC Mentions(item$, words AS ARRAY) AS BOOLEAN
     DIM low$ = Spaced$(item$)
-    DIM hits = FILTER(LAMBDA USE(low$) w$ -> _
+    DIM hits AS ARRAY = FILTER(LAMBDA USE(low$) w$ -> _
         INSTR(low$, Spaced$(w$)) >= 0, words)
     RETURN LEN(hits) > 0
 ENDFUNC
 
 ' The names of a meeting's people, joined by commas.
-FUNC NameList$(meeting)
-    DIM names = SELECT(LAMBDA p -> p{"name"}, meeting{"people"})
+FUNC NameList$(meeting AS MAP)
+    DIM names AS ARRAY = _
+        SELECT(LAMBDA p -> p{"name"}, meeting{"people"})
     RETURN JOIN(names, ", ")
 ENDFUNC
 
 ' What the language model reads about one meeting.
-EXPORT FUNC PROMPT$(meeting, mails, items)
+EXPORT FUNC PROMPT$(meeting AS MAP, mails AS ARRAY, items AS ARRAY)
     DIM p$ = "Meeting: " + meeting{"title"} + ", " + meeting{"start"}
     p$ = p$ + " to " + meeting{"end"} + gLF$
     p$ = p$ + "People: " + NameList$(meeting) + gLF$ + gLF$
     p$ = p$ + "Recent mails:" + gLF$
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(mails) - 1
-        DIM m = mails[k]
+        DIM m AS MAP = mails[k]
         p$ = p$ + "- " + m{"date"} + " from " + m{"from"} + ": "
         p$ = p$ + m{"subject"} + ". " + m{"text"} + gLF$
     NEXT k
@@ -312,8 +318,8 @@ ENDFUNC
 
 ' The language model client: provider, model and base URL from the
 ' settings; an empty key$ leaves the key to the environment.
-EXPORT FUNC CLIENT(provider$, model$, base$, key$)
-    DIM ai = LLMAPI.NEW(provider$, model$, key$, base$)
+EXPORT FUNC CLIENT(provider$, model$, base$, key$) AS MAP
+    DIM ai AS MAP = LLMAPI.NEW(provider$, model$, key$, base$)
     LLMAPI.SET(ai, "temperature", 0.2)
     LLMAPI.SYSTEM(ai, RULES$())
     RETURN ai
@@ -321,12 +327,12 @@ ENDFUNC
 
 ' The model's summary of a prompt; a busy or unreachable server is
 ' asked again up to three times.
-EXPORT FUNC SUMMARY$(ai, prompt$)
+EXPORT FUNC SUMMARY$(ai AS MAP, prompt$)
     DIM why$ = ""
-    DIM tries = 0
+    DIM tries AS INTEGER = 0
     FOR tries = 1 TO 3
         DIM text$ = ""
-        DIM got = FALSE
+        DIM got AS BOOLEAN = FALSE
         TRY
             text$ = LLMAPI.ASK$(ai, prompt$)
             got = TRUE
@@ -341,13 +347,14 @@ EXPORT FUNC SUMMARY$(ai, prompt$)
 ENDFUNC
 
 ' A count with its word, "1 mail" or "3 mails".
-FUNC Count$(n, one$, many$)
+FUNC Count$(n AS DOUBLE, one$, many$)
     IF n = 1 THEN RETURN "1 " + one$
     RETURN STR$(n) + " " + many$
 ENDFUNC
 
 ' One line per meeting for a dry run.
-EXPORT FUNC PLAN_LINE$(meeting, n_mails, n_items)
+EXPORT FUNC PLAN_LINE$(meeting AS MAP, n_mails AS DOUBLE, _
+    n_items AS DOUBLE)
     DIM t$ = meeting{"start"} + "-" + meeting{"end"} + "  "
     t$ = t$ + meeting{"title"} + "  ("
     t$ = t$ + Count$(LEN(meeting{"people"}), "person", "people")
@@ -356,7 +363,7 @@ EXPORT FUNC PLAN_LINE$(meeting, n_mails, n_items)
 ENDFUNC
 
 ' A heading and a block of text at the cursor, wrapped to the page.
-SUB Section(pdf, title$, text$)
+SUB Section(pdf AS MAP, title$, text$)
     PDFGEN.USEFONT(pdf, "helvetica", "B", 11)
     PDFGEN.LN(pdf, 4)
     PDFGEN.CELL(pdf, 170, 6, title$)
@@ -366,20 +373,20 @@ SUB Section(pdf, title$, text$)
 ENDSUB
 
 ' The mails of a page, one line each.
-FUNC MailText$(mails)
+FUNC MailText$(mails AS ARRAY)
     IF LEN(mails) = 0 THEN RETURN "No recent mails with these people."
     RETURN JOIN(SELECT(LAMBDA ml -> MailLine$(ml), mails), gLF$)
 ENDFUNC
 
 ' One mail of a page as a line.
-FUNC MailLine$(ml)
+FUNC MailLine$(ml AS MAP)
     DIM who$ = MAIL.ADDRESSNAME$(ml{"from"})
     IF who$ = "" THEN who$ = ml{"from"}
     RETURN ml{"date"} + "  " + who$ + ": " + ml{"subject"}
 ENDFUNC
 
 ' The open items of a page, one line each.
-FUNC ItemText$(items)
+FUNC ItemText$(items AS ARRAY)
     IF LEN(items) = 0 THEN RETURN "No open items name this meeting."
     RETURN JOIN(SELECT(LAMBDA s$ -> "[ ] " + s$, items), gLF$)
 ENDFUNC
@@ -387,14 +394,14 @@ ENDFUNC
 ' The briefing as a PDF: one page per meeting with its time, place,
 ' people, summary, mails and open items. Each entry of pages is a map
 ' with meeting, mails, items and summary.
-EXPORT SUB WRITE_PDF(path$, day$, pages)
-    DIM pdf = PDFGEN.DOC()
+EXPORT SUB WRITE_PDF(path$, day$, pages AS ARRAY)
+    DIM pdf AS MAP = PDFGEN.DOC()
     PDFGEN.SETINFO(pdf, "Briefing " + day$, "Meeting Briefing")
     PDFGEN.SETFOOTER(pdf, "Briefing " + day$ + ", page {page}")
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(pages) - 1
-        DIM pg = pages[k]
-        DIM m = pg{"meeting"}
+        DIM pg AS MAP = pages[k]
+        DIM m AS MAP = pg{"meeting"}
         PDFGEN.ADDPAGE(pdf)
         PDFGEN.USEFONT(pdf, "helvetica", "B", 16)
         PDFGEN.TEXTAT(pdf, 20, 25, m{"title"})

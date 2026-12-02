@@ -3,13 +3,16 @@
 ' the interpreter observed: the tests run with JDB_TYPE_TRACE set, which
 ' records the kind of every value stored, passed and returned. A
 ' declaration that saw one kind takes it; INTEGER and DOUBLE together take
-' DOUBLE; anything else takes VARIANT. A DIM no run reached takes the kind
+' DOUBLE, and INTEGER stays only where the code writes the number whole (a
+' whole literal, LEN, CLNG, a FOR count; a parameter never), else DOUBLE;
+' anything else takes VARIANT, and so does a declaration whose FUNC
+' asks for its kind (TYPEOF, ISSTR, ...). A DIM no run reached takes the kind
 ' of its literal initializer, else VARIANT. The kinds -c infers are not
 ' used: they are guesses.
 '
 '   jdBasic tools/jdb_type_dims.jdb trace TRACE.tsv [--set GLOB]
 '   jdBasic tools/jdb_type_dims.jdb plan TRACE.tsv [--set GLOB] [--out PLAN.tsv]
-'       [--write-to DIR | --write]
+'       [--write-to DIR | --write] [--width N]
 '
 ' Run from the repository root. plan prints per set the counts by type,
 ' and with --out every declaration: file:line, the line as it is and as it
@@ -17,7 +20,12 @@
 ' writes them in place. Lines it cannot rewrite safely (a continuation, a
 ' header it cannot read) stay as they are and are counted "by hand";
 ' declarations no run reached and without a literal take VARIANT and are
-' counted "not observed".
+' counted "not observed". A rewritten file also gets CLNG(...) around a map
+' read that fills an INTEGER (n = m{"k"}), as -c needs. --width N breaks a
+' line the types make wider than N columns with _ (a DIM after its =, a
+' header after a comma); one that cannot be broken so is counted.
+' A DIM no run reached whose initializer is one call to a FUNC takes the
+' FUNC's declared answer, or the one kind the runs saw it answer.
 OPTION "EXPLICIT"
 
 DIM tab$ AS STRING = CHR$(9)
@@ -36,12 +44,17 @@ DIM only_set$ AS STRING = ""
 DIM plan_out$ AS STRING = ""
 DIM write_dir$ AS STRING = ""
 DIM write_inplace AS BOOLEAN = FALSE
+DIM n_clng AS INTEGER = 0
+DIM wrap_width AS INTEGER = 0
+DIM n_wrapped AS INTEGER = 0
+DIM n_too_wide AS INTEGER = 0
 DIM ai AS INTEGER = 0
 FOR ai = 3 TO LEN(cli) - 1
     IF cli[ai] = "--set" ANDALSO ai + 1 < LEN(cli) THEN only_set$ = cli[ai + 1]
     IF cli[ai] = "--out" ANDALSO ai + 1 < LEN(cli) THEN plan_out$ = cli[ai + 1]
     IF cli[ai] = "--write-to" ANDALSO ai + 1 < LEN(cli) THEN write_dir$ = cli[ai + 1]
     IF cli[ai] = "--write" THEN write_inplace = TRUE
+    IF cli[ai] = "--width" ANDALSO ai + 1 < LEN(cli) THEN wrap_width = CINT(cli[ai + 1])
 NEXT ai
 
 ' A path as the report and the listing compare it.
@@ -50,6 +63,16 @@ FUNC PathKey$(p$ AS STRING) AS STRING
     DIM key$ AS STRING = LCASE$(REPLACE$(full$, "\", "/"))
     ' build/lib is a link to lib/, where the interpreter finds the modules.
     RETURN REPLACE$(key$, "/build/lib/", "/lib/")
+ENDFUNC
+
+' The code of a line: each text literal emptied and a comment cut off, so
+' a word such as AS inside them is not read as code.
+FUNC CodeOf$(line$ AS STRING) AS STRING
+    DIM q$ AS STRING = CHR$(34)
+    DIM code$ AS STRING = REGEX.REPLACE$(q$ + "[^" + q$ + "]*" + q$, line$, q$ + q$)
+    DIM cut AS INTEGER = INSTR(code$, "'")
+    IF cut >= 0 THEN code$ = LEFT$(code$, cut)
+    RETURN code$
 ENDFUNC
 
 ' REGEX.MATCH answers the groups when the pattern has some, else a truth value.
@@ -210,7 +233,118 @@ FUNC LiteralKind$(line$ AS STRING) AS STRING
     IF LEFT$(init$, 1) = CHR$(34) ANDALSO RIGHT$(init$, 1) = CHR$(34) THEN RETURN "STRING"
     IF LEFT$(init$, 1) = "[" ANDALSO RIGHT$(init$, 1) = "]" THEN RETURN "ARRAY"
     IF LEFT$(init$, 1) = "{" ANDALSO RIGHT$(init$, 1) = "}" THEN RETURN "MAP"
+    RETURN CallKind$(up$)
+ENDFUNC
+
+' The kind a builtin's documented signature answers, when the initializer
+' is nothing but one call to it (a run reaches no such line to observe).
+FUNC CallKind$(up$ AS STRING) AS STRING
+    SWITCH CallName$(up$)
+        CASE "LEN", "INSTR", "ASC", "BYTEAT", "CLNG", "CINT", "SQL.EXEC"
+            RETURN "INTEGER"
+        CASE "VAL", "CDBL", "TICK", "DATEDIFF", "ROUND"
+            RETURN "DOUBLE"
+        CASE "CDATE", "DATEADD", "NOW", "EOMONTH"
+            RETURN "DATE"
+        CASE "SPLIT", "MAP.KEYS", "MAP.VALUES", "UNPACK", "FILE.LIST", "SQL.TABLE", "SQL.QUERY", "SQL.COLUMNS", "IOTA", "SORT", "FILTER", "SELECT"
+            RETURN "ARRAY"
+        CASE "OS.EXEC", "FILE.STAT"
+            RETURN "MAP"
+        CASE "FILE.EXISTS", "FILE.ISDIR", "MAP.EXISTS", "STARTSWITH", "ENDSWITH"
+            RETURN "BOOLEAN"
+    ENDSWITCH
     RETURN ""
+ENDFUNC
+
+' The name of the one call an initializer (in capitals) consists of, else "".
+FUNC CallName$(up$ AS STRING) AS STRING
+    DIM m = REGEX.MATCH("^([A-Z_][A-Z0-9_.]*\$?)\((.*)\)$", up$)
+    IF NOT ISARR(m) THEN RETURN ""
+    ' The parenthesis after the name must be the one that closes at the end.
+    DIM depth AS INTEGER = 0
+    DIM quoted AS BOOLEAN = FALSE
+    DIM ci AS INTEGER = 0
+    DIM inner$ AS STRING = m[1]
+    FOR ci = 0 TO LEN(inner$) - 1
+        DIM ch$ AS STRING = MID$(inner$, ci, 1)
+        IF ch$ = CHR$(34) THEN quoted = NOT quoted
+        IF quoted THEN CONTINUEFOR
+        IF ch$ = "(" THEN depth = depth + 1
+        IF ch$ = ")" THEN depth = depth - 1
+        IF depth < 0 THEN RETURN ""
+    NEXT ci
+    IF depth <> 0 THEN RETURN ""
+    RETURN m[0]
+ENDFUNC
+
+' Module name -> file, for the modules of lib/ and of the set; filled by Plan.
+DIM module_files AS MAP = {}
+DIM source_cache AS MAP = {}
+
+FUNC SourceLines(path$ AS STRING) AS ARRAY
+    IF NOT MAP.EXISTS(source_cache, path$) THEN
+        source_cache{path$} = SPLIT(REPLACE$(TXTREADER$(path$), CHR$(13), ""), CHR$(10))
+    ENDIF
+    RETURN source_cache{path$}
+ENDFUNC
+
+SUB IndexModules(paths AS ARRAY)
+    FOR EACH p$ IN paths
+        FOR EACH row$ IN SourceLines(p$)
+            DIM m = REGEX.MATCH("^\s*EXPORT\s+MODULE\s+([A-Za-z_][A-Za-z0-9_]*).*", row$)
+            IF ISARR(m) THEN
+                module_files{UCASE$(m[0])} = p$
+                EXITFOR
+            ENDIF
+        NEXT
+    NEXT
+ENDSUB
+
+' The answer type of FUNC fn$ in path$: the AS of its header, else the
+' kinds the runs saw it answer; "" when neither names one type, or when the
+' FUNC can answer NONE through EXITFUNC.
+FUNC FuncAnswer$(path$ AS STRING, fn$ AS STRING, seen AS MAP) AS STRING
+    DIM src AS ARRAY = SourceLines(path$)
+    DIM li AS INTEGER = 0
+    FOR li = 0 TO LEN(src) - 1
+        DIM code$ AS STRING = UCASE$(TRIM$(CodeOf$(src[li])))
+        IF NOT Hit("^(EXPORT\s+)?FUNC\s+" + REPLACE$(fn$, "$", "\$") + "\s*\(.*", code$) THEN CONTINUEFOR
+        DIM declared = REGEX.MATCH(".*\)\s*AS\s+([A-Z]+)$", code$)
+        IF ISARR(declared) THEN
+            IF declared[0] = "VARIANT" THEN RETURN ""
+            RETURN declared[0]
+        ENDIF
+        DIM bi AS INTEGER = 0
+        FOR bi = li + 1 TO LEN(src) - 1
+            DIM body$ AS STRING = UCASE$(TRIM$(CodeOf$(src[bi])))
+            IF STARTSWITH(body$, "ENDFUNC") THEN EXITFOR
+            IF STARTSWITH(body$, "EXITFUNC") ORELSE INSTR(body$, " EXITFUNC") >= 0 THEN RETURN ""
+        NEXT bi
+        DIM key$ AS STRING = PathKey$(path$) + "|func|" + fn$ + "|" + fn$
+        IF NOT MAP.EXISTS(seen, key$) THEN RETURN ""
+        DIM verdict AS ARRAY = Decide(seen{key$})
+        IF verdict[0] = "INTEGER" THEN RETURN "DOUBLE"
+        IF verdict[0] = "VARIANT" ORELSE verdict[0] = "FUNCREF" THEN RETURN ""
+        RETURN verdict[0]
+    NEXT li
+    RETURN ""
+ENDFUNC
+
+' The answer type of the one FUNC call a DIM's initializer consists of, a
+' FUNC of the same file or MODULE.NAME of a module; "" when there is none.
+FUNC InitAnswer$(line$ AS STRING, path$ AS STRING, seen AS MAP) AS STRING
+    DIM eq AS INTEGER = INSTR(line$, "=")
+    IF eq < 0 THEN RETURN ""
+    DIM init$ AS STRING = TRIM$(MID$(line$, eq + 1))
+    DIM cm AS INTEGER = INSTR(init$, " '")
+    IF cm >= 0 THEN init$ = TRIM$(LEFT$(init$, cm))
+    DIM name$ AS STRING = CallName$(UCASE$(init$))
+    IF name$ = "" THEN RETURN ""
+    DIM dot AS INTEGER = INSTR(name$, ".")
+    IF dot < 0 THEN RETURN FuncAnswer$(path$, name$, seen)
+    DIM mod$ AS STRING = LEFT$(name$, dot)
+    IF NOT MAP.EXISTS(module_files, mod$) THEN RETURN ""
+    RETURN FuncAnswer$(module_files{mod$}, MID$(name$, dot + 1), seen)
 ENDFUNC
 
 FUNC Decide(kinds AS ARRAY) AS ARRAY
@@ -250,17 +384,17 @@ FUNC TypeHeader$(line$ AS STRING, params AS MAP, ret$ AS STRING) AS STRING
     DIM quoted AS BOOLEAN = FALSE
     DIM parts AS ARRAY = []
     DIM part_start AS INTEGER = open_at + 1
-    DIM chars = -line$
     DIM ci AS INTEGER = 0
-    FOR ci = open_at TO LEN(chars) - 1
-        IF chars[ci] = CHR$(34) THEN quoted = NOT quoted
+    FOR ci = open_at TO LEN(line$) - 1
+        DIM ch$ AS STRING = MID$(line$, ci, 1)
+        IF ch$ = CHR$(34) THEN quoted = NOT quoted
         IF quoted THEN CONTINUEFOR
-        IF chars[ci] = "(" THEN depth = depth + 1
-        IF chars[ci] = "," ANDALSO depth = 1 THEN
+        IF ch$ = "(" THEN depth = depth + 1
+        IF ch$ = "," ANDALSO depth = 1 THEN
             PUSH parts, MID$(line$, part_start, ci - part_start)
             part_start = ci + 1
         ENDIF
-        IF chars[ci] = ")" THEN
+        IF ch$ = ")" THEN
             depth = depth - 1
             IF depth = 0 THEN
                 close_at = ci
@@ -277,7 +411,7 @@ FUNC TypeHeader$(line$ AS STRING, params AS MAP, ret$ AS STRING) AS STRING
         DIM bare$ AS STRING = UCASE$(TRIM$(part$))
         DIM eq AS INTEGER = INSTR(bare$, "=")
         IF eq >= 0 THEN bare$ = TRIM$(LEFT$(bare$, eq))
-        IF MAP.EXISTS(params, bare$) ANDALSO INSTR(UCASE$(part$), " AS ") < 0 THEN
+        IF MAP.EXISTS(params, bare$) ANDALSO INSTR(UCASE$(CodeOf$(part$)), " AS ") < 0 THEN
             DIM trail$ AS STRING = ""
             DIM eqp AS INTEGER = INSTR(part$, "=")
             IF eqp >= 0 THEN
@@ -300,7 +434,16 @@ ENDFUNC
 ' Whether the body of the FUNC or SUB whose header is row `from` calls
 ' name$ as a function: then it holds a function reference.
 FUNC CalledInBody(rows AS ARRAY, from AS INTEGER, name$ AS STRING) AS BOOLEAN
-    DIM rx$ AS STRING = ".*\b" + name$ + "\s*\(.*"
+    RETURN BodyHits(rows, from, ".*\b" + name$ + "\s*\(.*")
+ENDFUNC
+
+' Whether the code after row `from`, up to the end of its FUNC or SUB,
+' asks what kind name$ holds: then it is meant to hold more than one.
+FUNC AsksKind(rows AS ARRAY, from AS INTEGER, name$ AS STRING) AS BOOLEAN
+    RETURN BodyHits(rows, from, ".*\b(TYPEOF|ISSTR|ISNUM|ISMAP|ISARR|ISNONE|ISBOOL)\s*\(\s*" + name$ + "\s*\).*")
+ENDFUNC
+
+FUNC BodyHits(rows AS ARRAY, from AS INTEGER, rx$ AS STRING) AS BOOLEAN
     DIM bi AS INTEGER = 0
     FOR bi = from + 1 TO LEN(rows) - 1
         DIM up$ AS STRING = UCASE$(TRIM$(rows[bi]))
@@ -310,8 +453,58 @@ FUNC CalledInBody(rows AS ARRAY, from AS INTEGER, name$ AS STRING) AS BOOLEAN
     RETURN FALSE
 ENDFUNC
 
+' Whether an expression is a whole number by how it is written: a whole
+' literal, a builtin that answers one, or name$ plus or minus a whole literal.
+FUNC WholeExpr(expr$ AS STRING, name$ AS STRING) AS BOOLEAN
+    DIM code$ AS STRING = UCASE$(TRIM$(CodeOf$(expr$)))
+    IF Hit("^-?[0-9]+$", code$) THEN RETURN TRUE
+    IF CallKind$(code$) = "INTEGER" THEN RETURN TRUE
+    IF name$ <> "" ANDALSO Hit("^" + name$ + "\s*[-+]\s*[0-9]+$", code$) THEN RETURN TRUE
+    RETURN FALSE
+ENDFUNC
+
+' Whether every value name$ is given after row `from` is whole by how it is
+' written: assignments and FOR loops, up to the end of the FUNC or SUB, or
+' the whole file for a name declared at the top level.
+FUNC WholeAfter(rows AS ARRAY, from AS INTEGER, name$ AS STRING, in_fn AS BOOLEAN) AS BOOLEAN
+    DIM set_rx$ AS STRING = "^(?:.*\bTHEN\s+|.*\bELSE\s+)?" + name$ + "\s*=\s*(.+)$"
+    DIM for_rx$ AS STRING = "^FOR\s+" + name$ + "\s*=\s*(.+?)\s+TO\s+.+?(?:\s+STEP\s+(.+))?$"
+    DIM bi AS INTEGER = 0
+    FOR bi = from + 1 TO LEN(rows) - 1
+        DIM code$ AS STRING = UCASE$(TRIM$(CodeOf$(rows[bi])))
+        IF in_fn ANDALSO Hit("^(ENDFUNC|ENDSUB|END\s+FUNC|END\s+SUB)\b.*", code$) THEN RETURN TRUE
+        DIM f = REGEX.MATCH(for_rx$, code$)
+        IF ISARR(f) THEN
+            IF NOT WholeExpr(f[0], "") THEN RETURN FALSE
+            IF f[1] <> "" ANDALSO NOT Hit("^-?[0-9]+$", TRIM$(f[1])) THEN RETURN FALSE
+            CONTINUEFOR
+        ENDIF
+        IF Hit("^INPUT\b.*\b" + name$ + "\b.*", code$) THEN RETURN FALSE
+        DIM a = REGEX.MATCH(set_rx$, code$)
+        IF ISARR(a) ANDALSO NOT WholeExpr(a[0], name$) THEN RETURN FALSE
+    NEXT bi
+    RETURN TRUE
+ENDFUNC
+
+' Whether every RETURN of the FUNC whose header is row `from` is whole by
+' how it is written.
+FUNC WholeAnswers(rows AS ARRAY, from AS INTEGER) AS BOOLEAN
+    DIM answered AS BOOLEAN = FALSE
+    DIM bi AS INTEGER = 0
+    FOR bi = from + 1 TO LEN(rows) - 1
+        DIM code$ AS STRING = UCASE$(TRIM$(CodeOf$(rows[bi])))
+        IF Hit("^(ENDFUNC|END\s+FUNC)\b.*", code$) THEN EXITFOR
+        DIM r = REGEX.MATCH("^(?:.*\bTHEN\s+|.*\bELSE\s+)?RETURN\s+(.+)$", code$)
+        IF ISARR(r) THEN
+            IF NOT WholeExpr(r[0], "") THEN RETURN FALSE
+            answered = TRUE
+        ENDIF
+    NEXT bi
+    RETURN answered
+ENDFUNC
+
 ' Untyped declarations a file has, found from its text:
-' "kind|line|NAME|SCOPE|HINT" with kind dim, param or func. HINT is FUNCREF
+' "kind|line|NAME|SCOPE|HINT|WHOLE" with kind dim, param or func. HINT is FUNCREF
 ' for a function reference, else the kind of a literal initializer or
 ' parameter default, else "".
 FUNC TextSites(path$ AS STRING) AS ARRAY
@@ -322,10 +515,18 @@ FUNC TextSites(path$ AS STRING) AS ARRAY
     FOR ri = 0 TO LEN(rows) - 1
         DIM up$ AS STRING = UCASE$(TRIM$(rows[ri]))
         DIM m = REGEX.MATCH("^(?:EXPORT\s+)?DIM\s+([A-Z_][A-Z0-9_]*)(\s*=.*|\s*'.*|\s*)$", up$)
-        IF ISARR(m) ANDALSO INSTR(up$, " AS ") < 0 THEN
+        IF ISARR(m) ANDALSO INSTR(CodeOf$(up$), " AS ") < 0 THEN
             DIM dim_hint$ AS STRING = LiteralKind$(rows[ri])
+            IF scope$ <> "" ANDALSO AsksKind(rows, ri, m[0]) THEN dim_hint$ = "ASKS"
             IF Hit(".*=\s*(LAMBDA\b.*|[A-Z_][A-Z0-9_.]*@\s*('.*)?)", up$) THEN dim_hint$ = "FUNCREF"
-            out = APPEND(out, "dim|" + STR$(ri + 1) + "|" + m[0] + "|" + scope$ + "|" + dim_hint$)
+            ' A whole number by how it is written: its initializer and every
+            ' value it is given later.
+            DIM init_at AS INTEGER = INSTR(CodeOf$(up$), "=")
+            DIM whole_init AS BOOLEAN = init_at < 0
+            IF init_at >= 0 THEN whole_init = WholeExpr(MID$(rows[ri], INSTR(rows[ri], "=") + 1), "")
+            DIM dim_whole$ AS STRING = "0"
+            IF whole_init ANDALSO WholeAfter(rows, ri, m[0], scope$ <> "") THEN dim_whole$ = "1"
+            out = APPEND(out, "dim|" + STR$(ri + 1) + "|" + m[0] + "|" + scope$ + "|" + dim_hint$ + "|" + dim_whole$)
         ENDIF
         DIM h = REGEX.MATCH("^(?:EXPORT\s+)?(ASYNC\s+)?(FUNC|SUB)\s+([A-Z_][A-Z0-9_.]*\$?)\s*\((.*)\)(.*)$", up$)
         IF Hit("^(ENDFUNC|ENDSUB|END\s+FUNC|END\s+SUB)\b.*", up$) THEN scope$ = ""
@@ -334,7 +535,12 @@ FUNC TextSites(path$ AS STRING) AS ARRAY
             scope$ = h[2]
             IF INSTR(scope$, ".") >= 0 THEN scope$ = MID$(scope$, INSTR(scope$, ".") + 1)
             IF h[1] = "FUNC" ANDALSO RIGHT$(h[2], 1) <> "$" ANDALSO NOT Hit("^\s*AS\s.*", h[4]) THEN
-                out = APPEND(out, "func|" + STR$(ri + 1) + "|" + h[2] + "|" + scope$ + "|")
+                ' EXITFUNC answers NONE, which no RETURN puts in the trace.
+                DIM exits$ AS STRING = ""
+                IF BodyHits(rows, ri, ".*\bEXITFUNC\b.*") THEN exits$ = "NONE"
+                DIM fn_whole$ AS STRING = "0"
+                IF WholeAnswers(rows, ri) THEN fn_whole$ = "1"
+                out = APPEND(out, "func|" + STR$(ri + 1) + "|" + h[2] + "|" + scope$ + "|" + exits$ + "|" + fn_whole$)
             ENDIF
             DIM plist = SPLIT(h[3], ",")
             DIM pj AS INTEGER = 0
@@ -344,8 +550,9 @@ FUNC TextSites(path$ AS STRING) AS ARRAY
                 IF INSTR(pn$, "=") >= 0 THEN pn$ = TRIM$(LEFT$(pn$, INSTR(pn$, "=")))
                 IF Hit("^[A-Z_][A-Z0-9_]*$", pn$) THEN
                     DIM param_hint$ AS STRING = LiteralKind$(whole$)
+                    IF AsksKind(rows, ri, pn$) THEN param_hint$ = "ASKS"
                     IF CalledInBody(rows, ri, pn$) THEN param_hint$ = "FUNCREF"
-                    out = APPEND(out, "param|" + STR$(ri + 1) + "|" + pn$ + "|" + scope$ + "|" + param_hint$)
+                    out = APPEND(out, "param|" + STR$(ri + 1) + "|" + pn$ + "|" + scope$ + "|" + param_hint$ + "|0")
                 ENDIF
             NEXT pj
         ENDIF
@@ -355,6 +562,153 @@ ENDFUNC
 
 ' The file with the rewritten lines of plan_rows, in place or under
 ' write_dir$; a line without a safe rewrite stays as it is.
+' A map holds numbers without a kind -c can see, so an INTEGER filled
+' straight from a map read takes it through CLNG (CINT is 32-bit): n = m{"k"}, also after
+' THEN and as a DIM's initializer. INTEGER names are the FUNC's parameters
+' and DIMs declared AS INTEGER, and the globals. Answers how many lines.
+FUNC ClngMapReads(lines AS ARRAY) AS INTEGER
+    DIM read_rx$ AS STRING = "[A-Z_][A-Z0-9_.]*(?:\{[^{}]*\}|\[[^\[\]]*\])*\{[^{}]*\}"
+    DIM line_rx$ AS STRING = "^(\s*(?:.*\bTHEN\s+)?(?:DIM\s+)?)([A-Z_][A-Z0-9_]*)((?:\s+AS\s+INTEGER)?\s*=\s*)(" + read_rx$ + ")(\s*(?:'.*)?)$"
+    DIM globals AS MAP = {}
+    DIM locals AS MAP = {}
+    DIM in_fn AS BOOLEAN = FALSE
+    DIM n AS INTEGER = 0
+    DIM li AS INTEGER = 0
+    FOR li = 0 TO LEN(lines) - 1
+        DIM up$ AS STRING = UCASE$(lines[li])
+        DIM bare$ AS STRING = TRIM$(up$)
+        DIM h = REGEX.MATCH("^(?:EXPORT\s+)?(?:ASYNC\s+)?(?:FUNC|SUB)\s+[A-Z_][A-Z0-9_.]*\$?\s*\((.*)\).*$", bare$)
+        IF ISARR(h) THEN
+            in_fn = TRUE
+            locals = {}
+            DIM ps = SPLIT(h[0], ",")
+            DIM p_i AS INTEGER = 0
+            FOR p_i = 0 TO LEN(ps) - 1
+                DIM pm = REGEX.MATCH("^\s*([A-Z_][A-Z0-9_]*\$?)(.*)$", ps[p_i])
+                IF ISARR(pm) THEN locals{pm[0]} = Hit("^\s+AS\s+INTEGER\b.*", pm[1])
+            NEXT p_i
+            CONTINUEFOR
+        ENDIF
+        IF Hit("^(ENDFUNC|ENDSUB|END\s+FUNC|END\s+SUB)\b.*", bare$) THEN
+            in_fn = FALSE
+            locals = {}
+            CONTINUEFOR
+        ENDIF
+        ' Every declared name counts, so a local of another type hides a
+        ' global INTEGER of the same name.
+        DIM dm = REGEX.MATCH("^(?:EXPORT\s+)?DIM\s+([A-Z_][A-Z0-9_]*\$?)(.*)$", bare$)
+        IF ISARR(dm) THEN
+            DIM is_int AS BOOLEAN = Hit("^\s+AS\s+INTEGER\b.*", dm[1])
+            IF in_fn THEN
+                locals{dm[0]} = is_int
+            ELSE
+                globals{dm[0]} = is_int
+            ENDIF
+        ENDIF
+        IF LEFT$(bare$, 1) = "'" THEN CONTINUEFOR
+        DIM m = REGEX.MATCH(line_rx$, up$)
+        IF NOT ISARR(m) THEN CONTINUEFOR
+        DIM is_integer AS BOOLEAN = FALSE
+        IF in_fn ANDALSO MAP.EXISTS(locals, m[1]) THEN
+            is_integer = locals{m[1]}
+        ELSEIF MAP.EXISTS(globals, m[1]) THEN
+            is_integer = globals{m[1]}
+        ENDIF
+        IF NOT is_integer THEN CONTINUEFOR
+        ' The upper-cased line has the same byte positions as the line.
+        DIM at AS INTEGER = LEN(m[0]) + LEN(m[1]) + LEN(m[2])
+        DIM src$ AS STRING = lines[li]
+        lines[li] = LEFT$(src$, at) + "CLNG(" + MID$(src$, at, LEN(m[3])) + ")" + MID$(src$, at + LEN(m[3]))
+        n = n + 1
+    NEXT li
+    n_clng = n_clng + n
+    RETURN n
+ENDFUNC
+
+' The columns a line takes on a page, a tab as four.
+FUNC Columns(line$ AS STRING) AS INTEGER
+    RETURN LEN(-REPLACE$(line$, tab$, "    "))
+ENDFUNC
+
+' Positions in line$ that lie outside text literals and at bracket depth
+' want_depth (any depth when it is negative), where ch$ stands.
+FUNC TopLevelAt(line$ AS STRING, ch$ AS STRING, want_depth AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM chars AS ARRAY = -line$
+    DIM depth AS INTEGER = 0
+    DIM quoted AS BOOLEAN = FALSE
+    DIM ci AS INTEGER = 0
+    FOR ci = 0 TO LEN(chars) - 1
+        DIM c$ AS STRING = chars[ci]
+        IF c$ = CHR$(34) THEN quoted = NOT quoted
+        IF quoted THEN CONTINUEFOR
+        IF c$ = "'" THEN EXITFOR
+        IF c$ = ch$ ANDALSO (want_depth < 0 ORELSE depth = want_depth) THEN PUSH(out, ci)
+        IF c$ = "(" ORELSE c$ = "[" ORELSE c$ = "{" THEN depth = depth + 1
+        IF c$ = ")" ORELSE c$ = "]" ORELSE c$ = "}" THEN depth = depth - 1
+    NEXT ci
+    RETURN out
+ENDFUNC
+
+' A line made too wide by its types, broken with _ into lines of at most
+' width columns: a DIM after its =, or after its last comma that fits when
+' the DIM goes on in the next line (cont$ is that line's indent), a FUNC or
+' SUB header after a comma of its parameter list. [] when it does not fit
+' that way.
+FUNC Wrapped(line$ AS STRING, width AS INTEGER, cont$ AS STRING) AS ARRAY
+    DIM chars AS ARRAY = -line$
+    DIM indent$ AS STRING = LEFT$(line$, LEN(line$) - LEN(LTRIM$(line$)))
+    IF cont$ = "" THEN cont$ = indent$ + "    "
+    DIM code$ AS STRING = UCASE$(LTRIM$(line$))
+    IF Hit("^(EXPORT\s+)?DIM\s.*\s_$", RTRIM$(code$)) THEN
+        DIM body$ AS STRING = RTRIM$(line$)
+        body$ = RTRIM$(LEFT$(body$, LEN(body$) - 2))
+        DIM bchars AS ARRAY = -body$
+        DIM comma_cut AS INTEGER = -1
+        FOR EACH at IN TopLevelAt(body$, ",", -1)
+            IF Columns(JOIN(TAKE(at + 1, bchars), "")) + 2 <= width THEN comma_cut = at
+        NEXT
+        IF comma_cut < 0 THEN
+            ' No comma fits: the value goes to a line of its own.
+            DIM eq_at AS ARRAY = TopLevelAt(body$, "=", 0)
+            IF LEN(eq_at) = 0 THEN RETURN []
+            DIM lhs$ AS STRING = RTRIM$(JOIN(TAKE(eq_at[0] + 1, bchars), "")) + " _"
+            DIM rhs$ AS STRING = indent$ + "    " + LTRIM$(JOIN(DROP(eq_at[0] + 1, bchars), "")) + " _"
+            IF Columns(lhs$) > width ORELSE Columns(rhs$) > width THEN RETURN []
+            RETURN [lhs$, rhs$]
+        ENDIF
+        DIM first$ AS STRING = JOIN(TAKE(comma_cut + 1, bchars), "") + " _"
+        DIM second$ AS STRING = cont$ + LTRIM$(JOIN(DROP(comma_cut + 1, bchars), "")) + " _"
+        IF Columns(second$) > width THEN RETURN []
+        RETURN [first$, second$]
+    ENDIF
+    IF Hit("^(EXPORT\s+)?DIM\s.*", code$) THEN
+        DIM eqs AS ARRAY = TopLevelAt(line$, "=", 0)
+        IF LEN(eqs) = 0 THEN RETURN []
+        DIM head$ AS STRING = RTRIM$(JOIN(TAKE(eqs[0] + 1, chars), "")) + " _"
+        DIM tail$ AS STRING = cont$ + TRIM$(JOIN(DROP(eqs[0] + 1, chars), ""))
+        IF Columns(head$) > width ORELSE Columns(tail$) > width THEN RETURN []
+        RETURN [head$, tail$]
+    ENDIF
+    IF NOT Hit("^(EXPORT\s+)?(FUNC|SUB|ASYNC\s+FUNC)\s.*", code$) THEN RETURN []
+    DIM out AS ARRAY = []
+    DIM rest AS ARRAY = chars
+    DIM lead$ AS STRING = ""
+    DO WHILE Columns(lead$ + JOIN(rest, "")) > width
+        DIM commas AS ARRAY = TopLevelAt(JOIN(rest, ""), ",", IIF(LEN(out) = 0, 1, 0))
+        DIM cut AS INTEGER = -1
+        FOR EACH at IN commas
+            IF Columns(lead$ + JOIN(TAKE(at + 1, rest), "")) + 2 <= width THEN cut = at
+        NEXT
+        IF cut < 0 THEN RETURN []
+        PUSH(out, lead$ + JOIN(TAKE(cut + 1, rest), "") + " _")
+        rest = -LTRIM$(JOIN(DROP(cut + 1, rest), ""))
+        lead$ = cont$
+    LOOP
+    PUSH(out, lead$ + JOIN(rest, ""))
+    RETURN out
+ENDFUNC
+
 SUB WriteFile(path$ AS STRING, src AS ARRAY, plan_rows AS ARRAY)
     DIM lines AS ARRAY = src + ""
     DIM changed AS INTEGER = 0
@@ -368,6 +722,41 @@ SUB WriteFile(path$ AS STRING, src AS ARRAY, plan_rows AS ARRAY)
             changed = changed + 1
         ENDIF
     NEXT wi
+    changed = changed + ClngMapReads(lines)
+    IF wrap_width > 0 THEN
+        DIM wrapped AS ARRAY = []
+        DIM wl AS INTEGER = 0
+        DO WHILE wl < LEN(lines)
+            DIM one$ AS STRING = lines[wl]
+            IF one$ <> src[wl] ANDALSO Columns(one$) > wrap_width ANDALSO Columns(src[wl]) <= wrap_width THEN
+                ' A line that goes on: its new last part joins the next line
+                ' when both fit on one.
+                DIM goes_on AS BOOLEAN = RIGHT$(RTRIM$(one$), 2) = " _" ANDALSO wl + 1 < LEN(lines)
+                DIM next_indent$ AS STRING = ""
+                IF goes_on THEN next_indent$ = LEFT$(lines[wl + 1], LEN(lines[wl + 1]) - LEN(LTRIM$(lines[wl + 1])))
+                DIM parts AS ARRAY = Wrapped(one$, wrap_width, next_indent$)
+                IF LEN(parts) = 0 THEN
+                    n_too_wide = n_too_wide + 1
+                    PUSH(wrapped, one$)
+                ELSE
+                    n_wrapped = n_wrapped + 1
+                    IF goes_on THEN
+                        DIM last$ AS STRING = RTRIM$(parts[LEN(parts) - 1])
+                        DIM joined$ AS STRING = RTRIM$(LEFT$(last$, LEN(last$) - 2)) + " " + LTRIM$(lines[wl + 1])
+                        IF Columns(joined$) <= wrap_width THEN
+                            parts[LEN(parts) - 1] = joined$
+                            wl = wl + 1
+                        ENDIF
+                    ENDIF
+                    wrapped = APPEND(wrapped, parts)
+                ENDIF
+            ELSE
+                PUSH(wrapped, one$)
+            ENDIF
+            wl = wl + 1
+        LOOP
+        lines = wrapped
+    ENDIF
     DIM target$ AS STRING = path$
     IF write_dir$ <> "" THEN target$ = PATH.JOIN$(write_dir$, path$)
     IF changed = 0 ANDALSO write_dir$ = "" THEN RETURN
@@ -424,6 +813,9 @@ SUB Plan(rep$ AS STRING)
         DIM n_hand AS INTEGER = 0
         DIM n_unreached AS INTEGER = 0
         DIM files AS ARRAY = FilesOf(glob$, tracked)
+        module_files = {}
+        IndexModules(FilesOf("lib/*.jdb", tracked))
+        IndexModules(files)
         DIM fi AS INTEGER = 0
         FOR fi = 0 TO LEN(files) - 1
             DIM path$ AS STRING = files[fi]
@@ -449,15 +841,31 @@ SUB Plan(rep$ AS STRING)
                 IF hint$ = "FUNCREF" THEN
                     ' No type names a function reference yet: the line stays.
                     verdict = ["FUNCREF", "function reference, left as it is"]
+                ELSEIF hint$ = "ASKS" THEN
+                    verdict = ["VARIANT", "the code asks for its kind"]
                 ELSEIF MAP.EXISTS(seen, k$) THEN
                     DIM observed AS ARRAY = seen{k$}
-                    ' A parameter's default is a value it can hold.
-                    IF kind$ = "param" ANDALSO hint$ <> "" THEN observed = APPEND(observed, hint$)
+                    ' A parameter's default is a value it can hold, and a FUNC
+                    ' with EXITFUNC can answer NONE.
+                    IF (kind$ = "param" ORELSE kind$ = "func") ANDALSO hint$ <> "" THEN observed = APPEND(observed, hint$)
                     verdict = Decide(observed)
+                ELSEIF hint$ = "NONE" THEN
+                    verdict = ["VARIANT", "answers NONE through EXITFUNC"]
                 ELSEIF hint$ <> "" THEN
                     verdict = [hint$, "literal, not observed"]
                 ELSE
-                    n_unreached = n_unreached + 1
+                    DIM via$ AS STRING = ""
+                    IF kind$ = "dim" THEN via$ = InitAnswer$(old$, path$, seen)
+                    IF via$ <> "" THEN
+                        verdict = [via$, "the answer of the FUNC it calls"]
+                    ELSE
+                        n_unreached = n_unreached + 1
+                    ENDIF
+                ENDIF
+                ' Whole numbers seen in a run say nothing about the next caller:
+                ' INTEGER only where the code makes the number whole.
+                IF verdict[0] = "INTEGER" ANDALSO NOT (LEN(sp) > 5 ANDALSO sp[5] = "1") THEN
+                    verdict = ["DOUBLE", "whole numbers seen, not whole by how it is written"]
                 ENDIF
                 DIM chosen$ AS STRING = verdict[0]
                 counts{chosen$} = (counts{chosen$} ?? 0) + 1
@@ -506,7 +914,9 @@ SUB Plan(rep$ AS STRING)
         FOR ki = 0 TO LEN(ck) - 1
             summary$ = summary$ + " " + ck[ki] + "=" + STR$(counts{ck[ki]})
         NEXT ki
-        PRINT glob$; ": files "; LEN(files); ","; summary$; ", by hand "; n_hand; ", not observed "; n_unreached
+        DIM wrap_note$ AS STRING = ""
+        IF wrap_width > 0 THEN wrap_note$ = ", wrapped " + STR$(n_wrapped) + ", still wider than " + STR$(wrap_width) + " " + STR$(n_too_wide)
+        PRINT glob$; ": files "; LEN(files); ","; summary$; ", by hand "; n_hand; ", not observed "; n_unreached; ", CLNG at map reads "; n_clng; wrap_note$
     NEXT gi
     IF plan_out$ <> "" THEN
         DIM text$ AS STRING = "set" + tab$ + "file" + tab$ + "line" + tab$ + "kind" + tab$ + "name" + tab$ + "type" + tab$ + "why" + tab$ + "old" + tab$ + "new" + CHR$(10)

@@ -29,18 +29,18 @@ EXPORT MODULE CONF
 
 CONST WHITESPACE = " " + CHR$(9) + CHR$(13)
 
-EXPORT FUNC ENV(path$, apply = FALSE)
+EXPORT FUNC ENV(path$, apply AS BOOLEAN = FALSE) AS MAP
     RETURN ENV_TEXT(TXTREADER$(path$), apply)
 ENDFUNC
 
-EXPORT FUNC INI(path$, policy$ = "last")
+EXPORT FUNC INI(path$, policy$ = "last") AS MAP
     RETURN INI_TEXT(TXTREADER$(path$), policy$)
 ENDFUNC
 
 ' A mistake in the file is an error that names the file and its line.
-EXPORT FUNC TOML(path$)
+EXPORT FUNC TOML(path$) AS MAP
     DIM text$ = TXTREADER$(path$)
-    DIM cfg = {}
+    DIM cfg AS MAP = {}
     TRY
         cfg = TOML_TEXT(text$)
     CATCH
@@ -52,10 +52,10 @@ EXPORT FUNC TOML(path$)
 ENDFUNC
 
 ' A nested read with a dotted path and a fallback for a missing key.
-EXPORT FUNC GET(cfg, path$, fallback = 0)
-    DIM here = cfg
-    DIM parts = SPLIT(path$, ".")
-    DIM i = 0
+EXPORT FUNC GET(cfg AS MAP, path$, fallback AS VARIANT = 0) AS VARIANT
+    DIM here AS VARIANT = cfg
+    DIM parts AS ARRAY = SPLIT(path$, ".")
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(parts) - 1
         IF TYPEOF(here) <> "OBJECT" THEN RETURN fallback
         IF NOT MAP.EXISTS(here, parts[i]) THEN RETURN fallback
@@ -64,13 +64,13 @@ EXPORT FUNC GET(cfg, path$, fallback = 0)
     RETURN here
 ENDFUNC
 
-FUNC Lines(text$)
+FUNC Lines(text$) AS ARRAY
     RETURN SPLIT(REPLACE$(text$, CHR$(13), ""), CHR$(10))
 ENDFUNC
 
 FUNC Strip$(text$)
-    DIM a = 0
-    DIM b = LEN(text$)
+    DIM a AS INTEGER = 0
+    DIM b AS INTEGER = LEN(text$)
     DO WHILE a < b ANDALSO INSTR(WHITESPACE, MID$(text$, a, 1)) >= 0
         a = a + 1
     LOOP
@@ -82,15 +82,15 @@ ENDFUNC
 
 ' ── dotenv ─────────────────────────────────────────────────────
 
-EXPORT FUNC ENV_TEXT(text$, apply = FALSE)
+EXPORT FUNC ENV_TEXT(text$, apply AS BOOLEAN = FALSE) AS MAP
     DIM out AS MAP
-    DIM rows = Lines(text$)
-    DIM i = 0
+    DIM rows AS ARRAY = Lines(text$)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(rows) - 1
         DIM row$ = Strip$(rows[i])
         IF LEN(row$) = 0 ORELSE STARTSWITH(row$, "#") THEN CONTINUEFOR
         IF STARTSWITH(row$, "export ") THEN row$ = Strip$(MID$(row$, 7, LEN(row$) - 7))
-        DIM eq = INSTR(row$, "=")
+        DIM eq AS INTEGER = INSTR(row$, "=")
         IF eq < 0 THEN CONTINUEFOR
         DIM key$ = Strip$(LEFT$(row$, eq))
         DIM raw$ = Strip$(MID$(row$, eq + 1, LEN(row$) - eq - 1))
@@ -104,7 +104,7 @@ FUNC EnvValue$(raw$)
     IF LEN(raw$) = 0 THEN RETURN ""
     DIM first$ = LEFT$(raw$, 1)
     IF first$ = CHR$(34) THEN
-        DIM close = INSTR(1, raw$, CHR$(34))
+        DIM close AS INTEGER = INSTR(1, raw$, CHR$(34))
         DO WHILE close > 0 ANDALSO MID$(raw$, close - 1, 1) = CHR$(92)
             close = INSTR(close + 1, raw$, CHR$(34))
         LOOP
@@ -112,11 +112,11 @@ FUNC EnvValue$(raw$)
         RETURN Unescape$(MID$(raw$, 1, close - 1))
     ENDIF
     IF first$ = "'" THEN
-        DIM close2 = INSTR(1, raw$, "'")
+        DIM close2 AS INTEGER = INSTR(1, raw$, "'")
         IF close2 < 0 THEN close2 = LEN(raw$)
         RETURN MID$(raw$, 1, close2 - 1)
     ENDIF
-    DIM hash = INSTR(raw$, " #")
+    DIM hash AS INTEGER = INSTR(raw$, " #")
     IF hash >= 0 THEN raw$ = Strip$(LEFT$(raw$, hash))
     RETURN raw$
 ENDFUNC
@@ -124,7 +124,7 @@ ENDFUNC
 ' The escapes a double quoted value may carry.
 FUNC Unescape$(text$)
     DIM out$ = ""
-    DIM i = 0
+    DIM i AS INTEGER = 0
     DIM bs$ = CHR$(92)
     DO WHILE i < LEN(text$)
         DIM ch$ = MID$(text$, i, 1)
@@ -150,12 +150,12 @@ ENDFUNC
 
 ' ── INI ────────────────────────────────────────────────────────
 
-EXPORT FUNC INI_TEXT(text$, policy$ = "last")
+EXPORT FUNC INI_TEXT(text$, policy$ = "last") AS MAP
     DIM out AS MAP
     DIM section$ = ""
     out{""} = {}
-    DIM rows = Lines(text$)
-    DIM i = 0
+    DIM rows AS ARRAY = Lines(text$)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(rows) - 1
         DIM row$ = Strip$(rows[i])
         IF LEN(row$) = 0 ORELSE STARTSWITH(row$, ";") ORELSE STARTSWITH(row$, "#") THEN CONTINUEFOR
@@ -164,13 +164,13 @@ EXPORT FUNC INI_TEXT(text$, policy$ = "last")
             IF NOT MAP.EXISTS(out, section$) THEN out{section$} = {}
             CONTINUEFOR
         ENDIF
-        DIM eq = INSTR(row$, "=")
-        DIM colon = INSTR(row$, ":")
+        DIM eq AS DOUBLE = INSTR(row$, "=")
+        DIM colon AS INTEGER = INSTR(row$, ":")
         IF eq < 0 ORELSE (colon >= 0 ANDALSO colon < eq) THEN eq = colon
         IF eq < 0 THEN CONTINUEFOR
         DIM key$ = Strip$(LEFT$(row$, eq))
         DIM value$ = Strip$(MID$(row$, eq + 1, LEN(row$) - eq - 1))
-        DIM sec = out{section$}
+        DIM sec AS MAP = out{section$}
         IF MAP.EXISTS(sec, key$) THEN
             IF policy$ = "error" THEN THROW "CONF.INI: duplicate key " + key$ + " in [" + section$ + "]"
             IF policy$ = "first" THEN CONTINUEFOR
@@ -186,7 +186,7 @@ ENDFUNC
 
 ' The text of a TOML line up to a # outside quotes.
 FUNC NoComment$(row$)
-    DIM i = 0
+    DIM i AS INTEGER = 0
     DIM quote$ = ""
     DO WHILE i < LEN(row$)
         DIM ch$ = MID$(row$, i, 1)
@@ -204,10 +204,10 @@ FUNC NoComment$(row$)
 ENDFUNC
 
 ' Brackets opened minus brackets closed on a line, outside quotes and comments.
-FUNC Depth(row$)
+FUNC Depth(row$) AS DOUBLE
     DIM t$ = NoComment$(row$)
-    DIM d = 0
-    DIM i = 0
+    DIM d AS INTEGER = 0
+    DIM i AS INTEGER = 0
     DIM quote$ = ""
     DO WHILE i < LEN(t$)
         DIM ch$ = MID$(t$, i, 1)
@@ -228,14 +228,14 @@ ENDFUNC
 ' The lines with an array that spans several lines joined into one. The
 ' joined row stays at the index of its first line and the lines it took
 ' in are left empty, so row k is still line k + 1 of the file.
-FUNC JoinedRows(rows)
-    DIM out = []
-    DIM k = 0
+FUNC JoinedRows(rows AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     DO WHILE k < LEN(rows)
         DIM row$ = rows[k]
         k = k + 1
-        DIM taken = 0
-        DIM depth = 0
+        DIM taken AS INTEGER = 0
+        DIM depth AS DOUBLE = 0
         IF NOT STARTSWITH(Strip$(row$), "[") THEN depth = Depth(row$)
         IF depth > 0 THEN
             row$ = NoComment$(row$)
@@ -248,7 +248,7 @@ FUNC JoinedRows(rows)
             LOOP
         ENDIF
         PUSH(out, row$)
-        DIM t = 0
+        DIM t AS INTEGER = 0
         FOR t = 1 TO taken
             PUSH(out, "")
         NEXT t
@@ -256,11 +256,11 @@ FUNC JoinedRows(rows)
     RETURN out
 ENDFUNC
 
-EXPORT FUNC TOML_TEXT(text$)
+EXPORT FUNC TOML_TEXT(text$) AS MAP
     DIM root AS MAP
-    DIM current = root
-    DIM rows = JoinedRows(Lines(text$))
-    DIM i = 0
+    DIM current AS MAP = root
+    DIM rows AS ARRAY = JoinedRows(Lines(text$))
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(rows) - 1
         DIM row$ = Strip$(rows[i])
         IF LEN(row$) = 0 ORELSE STARTSWITH(row$, "#") THEN CONTINUEFOR
@@ -278,11 +278,11 @@ EXPORT FUNC TOML_TEXT(text$)
             ENDIF
             CONTINUEFOR
         ENDIF
-        DIM eq = KeyEnd(row$)
+        DIM eq AS DOUBLE = KeyEnd(row$)
         IF eq < 0 THEN THROW where$ + "a setting needs the form name = value: " + row$
         DIM key$ = BareKey$(Strip$(LEFT$(row$, eq)))
         DIM rest$ = Strip$(MID$(row$, eq + 1, LEN(row$) - eq - 1))
-        DIM parsed = {}
+        DIM parsed AS MAP = {}
         TRY
             parsed = ReadValue(rest$, 0)
         CATCH
@@ -296,8 +296,8 @@ EXPORT FUNC TOML_TEXT(text$)
 ENDFUNC
 
 ' The position of the = that separates key and value, outside quotes.
-FUNC KeyEnd(row$)
-    DIM i = 0
+FUNC KeyEnd(row$) AS DOUBLE
+    DIM i AS INTEGER = 0
     DIM quote$ = ""
     FOR i = 0 TO LEN(row$) - 1
         DIM ch$ = MID$(row$, i, 1)
@@ -321,14 +321,14 @@ FUNC BareKey$(key$)
 ENDFUNC
 
 ' Walks or creates the nested tables of a dotted path and returns the last.
-FUNC Table(root, path$)
-    DIM here = root
-    DIM parts = SPLIT(path$, ".")
-    DIM i = 0
+FUNC Table(root AS MAP, path$) AS MAP
+    DIM here AS MAP = root
+    DIM parts AS ARRAY = SPLIT(path$, ".")
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(parts) - 1
         DIM name$ = BareKey$(Strip$(parts[i]))
         IF NOT MAP.EXISTS(here, name$) THEN here{name$} = {}
-        DIM nxt = here{name$}
+        DIM nxt AS VARIANT = here{name$}
         IF TYPEOF(nxt) = "ARRAY" THEN
             nxt = nxt[LEN(nxt) - 1]
         ENDIF
@@ -338,20 +338,20 @@ FUNC Table(root, path$)
 ENDFUNC
 
 ' [[path]]: appends a fresh table to the array at path and returns it.
-FUNC NewTableEntry(root, path$)
-    DIM parts = SPLIT(path$, ".")
-    DIM parent = root
-    DIM i = 0
+FUNC NewTableEntry(root AS MAP, path$) AS MAP
+    DIM parts AS ARRAY = SPLIT(path$, ".")
+    DIM parent AS MAP = root
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(parts) - 2
         DIM name$ = BareKey$(Strip$(parts[i]))
         IF NOT MAP.EXISTS(parent, name$) THEN parent{name$} = {}
-        DIM nxt = parent{name$}
+        DIM nxt AS VARIANT = parent{name$}
         IF TYPEOF(nxt) = "ARRAY" THEN nxt = nxt[LEN(nxt) - 1]
         parent = nxt
     NEXT i
     DIM last$ = BareKey$(Strip$(parts[LEN(parts) - 1]))
     IF NOT MAP.EXISTS(parent, last$) THEN parent{last$} = []
-    DIM entries = parent{last$}
+    DIM entries AS ARRAY = parent{last$}
     DIM fresh AS MAP
     PUSH(entries, fresh)
     parent{last$} = entries
@@ -360,19 +360,19 @@ ENDFUNC
 
 ' Reads one value starting at pos; answers {"value", "end"} where end is
 ' the position after the value.
-FUNC ReadValue(text$, pos)
-    DIM i = SkipSpace(text$, pos)
+FUNC ReadValue(text$, pos AS DOUBLE) AS MAP
+    DIM i AS DOUBLE = SkipSpace(text$, pos)
     IF i >= LEN(text$) THEN THROW "CONF.TOML: a value is missing"
     DIM ch$ = MID$(text$, i, 1)
     IF ch$ = CHR$(34) THEN RETURN ReadBasicString(text$, i)
     IF ch$ = "'" THEN
-        DIM close = INSTR(i + 1, text$, "'")
+        DIM close AS INTEGER = INSTR(i + 1, text$, "'")
         IF close < 0 THEN THROW "CONF.TOML: unterminated string"
         RETURN {"value": MID$(text$, i + 1, close - i - 1), "end": close + 1}
     ENDIF
     IF ch$ = "[" THEN RETURN ReadArray(text$, i)
     IF ch$ = "{" THEN RETURN ReadInline(text$, i)
-    DIM tail = i
+    DIM tail AS DOUBLE = i
     DO WHILE tail < LEN(text$)
         DIM c$ = MID$(text$, tail, 1)
         IF c$ = "," OR c$ = "]" OR c$ = "}" OR c$ = "#" THEN EXITDO
@@ -382,16 +382,16 @@ FUNC ReadValue(text$, pos)
     RETURN {"value": Scalar(token$), "end": tail}
 ENDFUNC
 
-FUNC SkipSpace(text$, pos)
-    DIM i = pos
+FUNC SkipSpace(text$, pos AS DOUBLE) AS DOUBLE
+    DIM i AS DOUBLE = pos
     DO WHILE i < LEN(text$) ANDALSO INSTR(WHITESPACE, MID$(text$, i, 1)) >= 0
         i = i + 1
     LOOP
     RETURN i
 ENDFUNC
 
-FUNC ReadBasicString(text$, pos)
-    DIM i = pos + 1
+FUNC ReadBasicString(text$, pos AS DOUBLE) AS MAP
+    DIM i AS DOUBLE = pos + 1
     DIM raw$ = ""
     DIM bs$ = CHR$(92)
     DO WHILE i < LEN(text$)
@@ -419,7 +419,7 @@ FUNC TomlUnescape$(raw$)
         THROW "CONF.TOML: " + CHR$(34) + raw$ + CHR$(34) + " is a Windows path in double quotes, where a backslash starts an escape; " + hint$
     ENDIF
     DIM out$ = ""
-    DIM i = 0
+    DIM i AS DOUBLE = 0
     DO WHILE i < LEN(raw$)
         DIM ch$ = MID$(raw$, i, 1)
         IF ch$ <> bs$ THEN
@@ -428,18 +428,18 @@ FUNC TomlUnescape$(raw$)
             CONTINUEDO
         ENDIF
         DIM nx$ = MID$(raw$, i + 1, 1)
-        DIM at = INSTR("btnfr" + CHR$(34) + bs$, nx$)
+        DIM at AS INTEGER = INSTR("btnfr" + CHR$(34) + bs$, nx$)
         IF nx$ <> "" ANDALSO at >= 0 THEN
             out$ = out$ + MID$(CHR$(8) + CHR$(9) + CHR$(10) + CHR$(12) + CHR$(13) + CHR$(34) + bs$, at, 1)
             i = i + 2
         ELSEIF nx$ = "u" ORELSE nx$ = "U" THEN
-            DIM width = 4
+            DIM width AS INTEGER = 4
             IF nx$ = "U" THEN width = 8
             DIM digits$ = MID$(raw$, i + 2, width)
             IF LEN(digits$) < width ORELSE NOT REGEX.MATCH("[0-9A-Fa-f]+", digits$) THEN
                 THROW "CONF.TOML: " + bs$ + nx$ + " needs " + STR$(width) + " hex digits; to write a path, " + hint$
             ENDIF
-            DIM code = VAL("0x" + digits$)
+            DIM code AS DOUBLE = VAL("0x" + digits$)
             IF code >= 128 ANDALSO code <= 255 THEN
                 out$ = out$ + CHR$(192 + INT(code / 64)) + CHR$(128 + code MOD 64)
             ELSE
@@ -453,31 +453,31 @@ FUNC TomlUnescape$(raw$)
     RETURN out$
 ENDFUNC
 
-FUNC ReadArray(text$, pos)
-    DIM items = []
-    DIM i = pos + 1
+FUNC ReadArray(text$, pos AS DOUBLE) AS MAP
+    DIM items AS ARRAY = []
+    DIM i AS DOUBLE = pos + 1
     DO
         i = SkipSpace(text$, i)
         IF i >= LEN(text$) THEN THROW "CONF.TOML: unterminated array"
         IF MID$(text$, i, 1) = "]" THEN RETURN {"value": items, "end": i + 1}
-        DIM item = ReadValue(text$, i)
+        DIM item AS MAP = ReadValue(text$, i)
         PUSH(items, item{"value"})
         i = SkipSpace(text$, item{"end"})
         IF i < LEN(text$) ANDALSO MID$(text$, i, 1) = "," THEN i = i + 1
     LOOP
 ENDFUNC
 
-FUNC ReadInline(text$, pos)
+FUNC ReadInline(text$, pos AS DOUBLE) AS MAP
     DIM table AS MAP
-    DIM i = pos + 1
+    DIM i AS DOUBLE = pos + 1
     DO
         i = SkipSpace(text$, i)
         IF i >= LEN(text$) THEN THROW "CONF.TOML: unterminated inline table"
         IF MID$(text$, i, 1) = "}" THEN RETURN {"value": table, "end": i + 1}
-        DIM eq = INSTR(i, text$, "=")
+        DIM eq AS INTEGER = INSTR(i, text$, "=")
         IF eq < 0 THEN THROW "CONF.TOML: inline table without ="
         DIM key$ = BareKey$(Strip$(MID$(text$, i, eq - i)))
-        DIM item = ReadValue(text$, eq + 1)
+        DIM item AS MAP = ReadValue(text$, eq + 1)
         table{key$} = item{"value"}
         i = SkipSpace(text$, item{"end"})
         IF i < LEN(text$) ANDALSO MID$(text$, i, 1) = "," THEN i = i + 1
@@ -486,7 +486,7 @@ ENDFUNC
 
 ' A bare token: boolean, integer, float, or a date or time kept as text.
 ' Any other bare word is an error.
-FUNC Scalar(token$)
+FUNC Scalar(token$) AS VARIANT
     IF token$ = "true" THEN RETURN TRUE
     IF token$ = "false" THEN RETURN FALSE
     DIM plain$ = REPLACE$(token$, "_", "")

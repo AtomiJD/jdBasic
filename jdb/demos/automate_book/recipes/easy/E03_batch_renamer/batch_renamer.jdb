@@ -7,17 +7,17 @@
 
 IMPORT WORKCONF, RENAMER
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "batch_renamer."
 DIM scans$ = "~/Documents/Scans"
 DIM folder$ = WORKCONF.FOLDER$(cfg, key$ + "folder", scans$)
 DIM usual$ = "{date} {name}{ext}"
 DIM pattern$ = WORKCONF.VALUE(cfg, key$ + "pattern", usual$)
-DIM extensions = WORKCONF.VALUE(cfg, key$ + "extensions", [])
-DIM dry_run = WORKCONF.FLAG("dry-run")
+DIM extensions AS ARRAY = WORKCONF.VALUE(cfg, key$ + "extensions", [])
+DIM dry_run AS BOOLEAN = WORKCONF.FLAG("dry-run")
 
-DIM plan = RENAMER.PLAN(folder$, pattern$, extensions)
-DIM n_renamed = RENAMER.APPLY(plan, dry_run)
+DIM plan AS ARRAY = RENAMER.PLAN(folder$, pattern$, extensions)
+DIM n_renamed AS DOUBLE = RENAMER.APPLY(plan, dry_run)
 DIM files$ = WORKCONF.PLURAL$(n_renamed, "file")
 IF n_renamed = 0 THEN
     PRINT "Nothing to rename in "; folder$

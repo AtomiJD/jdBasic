@@ -24,20 +24,20 @@ DIM gCR$ = CHR$(13)
 
 ' ── characters ─────────────────────────────────────────────────
 
-FUNC CharLen(s$)
+FUNC CharLen(s$) AS INTEGER
     IF s$ = "" THEN RETURN 0
     RETURN LEN(-s$)
 ENDFUNC
 
-FUNC CharAt$(cs, i)
+FUNC CharAt$(cs AS ARRAY, i AS DOUBLE)
     IF i < 0 ORELSE i >= LEN(cs) THEN RETURN ""
     DIM c$ = cs[i]
     RETURN c$
 ENDFUNC
 
-FUNC JoinRange$(cs, start, count_n)
+FUNC JoinRange$(cs AS ARRAY, start AS DOUBLE, count_n AS DOUBLE)
     DIM out$ = ""
-    DIM k = 0
+    DIM k AS DOUBLE = 0
     FOR k = start TO start + count_n - 1
         DIM c$ = cs[k]
         out$ = out$ + c$
@@ -45,9 +45,9 @@ FUNC JoinRange$(cs, start, count_n)
     RETURN out$
 ENDFUNC
 
-FUNC DropLast(items)
-    DIM out = []
-    DIM k = 0
+FUNC DropLast(items AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(items) - 2
         DIM s$ = items[k]
         PUSH(out, s$)
@@ -73,9 +73,9 @@ ENDFUNC
 
 ' Letters and digits beyond ASCII, as Python's \w sees the characters that
 ' occur in Latin-1 and in general punctuation.
-FUNC IsNonAsciiWord(c$)
-    DIM b0 = ASC(c$)
-    DIM b1 = ASC(MID$(c$, 1, 1))
+FUNC IsNonAsciiWord(c$) AS BOOLEAN
+    DIM b0 AS INTEGER = ASC(c$)
+    DIM b1 AS INTEGER = ASC(MID$(c$, 1, 1))
     IF b0 = 194 THEN
         IF b1 = 170 ORELSE b1 = 178 ORELSE b1 = 179 ORELSE b1 = 181 ORELSE b1 = 185 ORELSE b1 = 186 THEN RETURN TRUE
         IF b1 >= 188 ANDALSO b1 <= 190 THEN RETURN TRUE
@@ -89,10 +89,10 @@ FUNC IsNonAsciiWord(c$)
     RETURN TRUE
 ENDFUNC
 
-FUNC IsAsciiWordChar(c$)
+FUNC IsAsciiWordChar(c$) AS BOOLEAN
     IF c$ = "" THEN RETURN FALSE
     IF LEN(c$) > 1 THEN RETURN IsNonAsciiWord(c$)
-    DIM b0 = ASC(c$)
+    DIM b0 AS INTEGER = ASC(c$)
     IF b0 >= 48 ANDALSO b0 <= 57 THEN RETURN TRUE
     IF b0 >= 65 ANDALSO b0 <= 90 THEN RETURN TRUE
     IF b0 >= 97 ANDALSO b0 <= 122 THEN RETURN TRUE
@@ -100,26 +100,26 @@ FUNC IsAsciiWordChar(c$)
 ENDFUNC
 
 ' A letter for textwrap: a word character that is not an ASCII digit.
-FUNC IsLetterChar(c$)
+FUNC IsLetterChar(c$) AS BOOLEAN
     IF NOT IsAsciiWordChar(c$) THEN RETURN FALSE
     IF LEN(c$) = 1 ANDALSO ASC(c$) >= 48 ANDALSO ASC(c$) <= 57 THEN RETURN FALSE
     RETURN TRUE
 ENDFUNC
 
-FUNC IsWordPunct(c$)
+FUNC IsWordPunct(c$) AS BOOLEAN
     IF IsAsciiWordChar(c$) THEN RETURN TRUE
     RETURN c$ = "!" ORELSE c$ = CHR$(34) ORELSE c$ = "'" ORELSE c$ = "&" ORELSE c$ = "." ORELSE c$ = "," ORELSE c$ = "?"
 ENDFUNC
 
 ' Whitespace as Python's str.isspace sees it.
-FUNC IsSpaceChar(c$)
+FUNC IsSpaceChar(c$) AS BOOLEAN
     IF c$ = "" THEN RETURN FALSE
-    DIM b0 = ASC(c$)
+    DIM b0 AS INTEGER = ASC(c$)
     IF LEN(c$) = 1 THEN RETURN b0 = 32 ORELSE (b0 >= 9 ANDALSO b0 <= 13) ORELSE (b0 >= 28 ANDALSO b0 <= 31)
-    DIM b1 = ASC(MID$(c$, 1, 1))
+    DIM b1 AS INTEGER = ASC(MID$(c$, 1, 1))
     IF b0 = 194 THEN RETURN b1 = 133 ORELSE b1 = 160
     IF b0 = 226 ANDALSO LEN(c$) = 3 THEN
-        DIM b2 = ASC(MID$(c$, 2, 1))
+        DIM b2 AS INTEGER = ASC(MID$(c$, 2, 1))
         IF b1 = 128 ANDALSO ((b2 >= 128 ANDALSO b2 <= 138) ORELSE b2 = 168 ORELSE b2 = 169 ORELSE b2 = 175) THEN RETURN TRUE
         IF b1 = 129 ANDALSO b2 = 159 THEN RETURN TRUE
     ENDIF
@@ -127,10 +127,10 @@ FUNC IsSpaceChar(c$)
     RETURN FALSE
 ENDFUNC
 
-FUNC AllSpace(s$)
+FUNC AllSpace(s$) AS BOOLEAN
     IF s$ = "" THEN RETURN FALSE
-    DIM cs = -s$
-    DIM k = 0
+    DIM cs AS ARRAY = -s$
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(cs) - 1
         DIM c$ = cs[k]
         IF NOT IsSpaceChar(c$) THEN RETURN FALSE
@@ -139,41 +139,41 @@ FUNC AllSpace(s$)
 ENDFUNC
 
 ' The number of characters.
-EXPORT FUNC LENGTH(text$)
+EXPORT FUNC LENGTH(text$) AS DOUBLE
     RETURN CharLen(text$)
 ENDFUNC
 
 ' The first count_n characters.
-EXPORT FUNC HEAD$(text$, count_n)
+EXPORT FUNC HEAD$(text$, count_n AS DOUBLE)
     IF count_n <= 0 THEN RETURN ""
-    DIM cs = -text$
+    DIM cs AS ARRAY = -text$
     IF count_n >= LEN(cs) THEN RETURN text$
     RETURN JoinRange$(cs, 0, count_n)
 ENDFUNC
 
 ' The last count_n characters.
-EXPORT FUNC TAIL$(text$, count_n)
+EXPORT FUNC TAIL$(text$, count_n AS DOUBLE)
     IF count_n <= 0 THEN RETURN ""
-    DIM cs = -text$
+    DIM cs AS ARRAY = -text$
     IF count_n >= LEN(cs) THEN RETURN text$
     RETURN JoinRange$(cs, LEN(cs) - count_n, count_n)
 ENDFUNC
 
 ' count_n characters from position start, counted from 0.
-EXPORT FUNC SLICE$(text$, start, count_n)
-    DIM cs = -text$
-    DIM from_i = start
+EXPORT FUNC SLICE$(text$, start AS DOUBLE, count_n AS DOUBLE)
+    DIM cs AS ARRAY = -text$
+    DIM from_i AS DOUBLE = start
     IF from_i < 0 THEN from_i = 0
-    DIM to_i = start + count_n
+    DIM to_i AS DOUBLE = start + count_n
     IF to_i > LEN(cs) THEN to_i = LEN(cs)
     IF to_i <= from_i THEN RETURN ""
     RETURN JoinRange$(cs, from_i, to_i - from_i)
 ENDFUNC
 
 ' The text cut to width characters with mark$ at the end when it is longer.
-EXPORT FUNC ELLIPSIS$(text$, width, mark$ = "…")
+EXPORT FUNC ELLIPSIS$(text$, width AS DOUBLE, mark$ = "…")
     IF CharLen(text$) <= width THEN RETURN text$
-    DIM keep_n = width - CharLen(mark$)
+    DIM keep_n AS DOUBLE = width - CharLen(mark$)
     IF keep_n <= 0 THEN RETURN HEAD$(mark$, width)
     RETURN RTrimSpaces$(HEAD$(text$, keep_n)) + mark$
 ENDFUNC
@@ -181,8 +181,8 @@ ENDFUNC
 ' ── whole words ────────────────────────────────────────────────
 
 ' The Unicode code point of the first character of c$.
-FUNC CodePoint(c$)
-    DIM b0 = BYTEAT(c$, 0)
+FUNC CodePoint(c$) AS DOUBLE
+    DIM b0 AS INTEGER = BYTEAT(c$, 0)
     IF b0 < 192 ORELSE LEN(c$) < 2 THEN RETURN b0
     IF b0 < 224 THEN RETURN (b0 MOD 32) * 64 + BYTEAT(c$, 1) MOD 64
     IF b0 < 240 ORELSE LEN(c$) < 4 THEN RETURN (b0 MOD 16) * 4096 + (BYTEAT(c$, 1) MOD 64) * 64 + BYTEAT(c$, 2) MOD 64
@@ -192,11 +192,11 @@ ENDFUNC
 ' TRUE when the character c$ belongs to a word: an ASCII letter, digit or
 ' underscore, or a letter past ASCII. Punctuation, symbols, spaces and
 ' emoji do not: ä, é, ß and Ж count, „ “ – … €, × and a no-break space not.
-EXPORT FUNC ISWORDCHAR(c$)
+EXPORT FUNC ISWORDCHAR(c$) AS BOOLEAN
     IF c$ = "" THEN RETURN FALSE
-    DIM b0 = BYTEAT(c$, 0)
+    DIM b0 AS INTEGER = BYTEAT(c$, 0)
     IF b0 < 128 THEN RETURN INSTR("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_", LEFT$(c$, 1)) >= 0
-    DIM cp = CodePoint(c$)
+    DIM cp AS DOUBLE = CodePoint(c$)
     IF cp < 192 ORELSE cp = 215 ORELSE cp = 247 THEN RETURN FALSE
     IF cp >= 8192 ANDALSO cp <= 11263 THEN RETURN FALSE
     IF cp >= 12288 ANDALSO cp <= 12351 THEN RETURN FALSE
@@ -208,10 +208,10 @@ ENDFUNC
 ' stands as a whole word, -1 when there is none. The characters on either
 ' side of a hit are read whole, so an umlaut next to it is part of the word
 ' and a quote mark or a dash is not. Positions count bytes, as INSTR does.
-EXPORT FUNC FINDWORD(hay$, needle$, start = 0)
-    DIM hit = INSTR(start, hay$, needle$)
+EXPORT FUNC FINDWORD(hay$, needle$, start AS DOUBLE = 0) AS DOUBLE
+    DIM hit AS INTEGER = INSTR(start, hay$, needle$)
     DO WHILE hit >= 0
-        DIM back = hit - 4
+        DIM back AS DOUBLE = hit - 4
         IF back < 0 THEN back = 0
         DIM before$ = RIGHTW$(MID$(hay$, back, hit - back), 1)
         DIM after$ = MIDW$(MID$(hay$, hit + LEN(needle$), 4), 0, 1)
@@ -225,16 +225,16 @@ ENDFUNC
 
 ' Tabs expanded to the next multiple of eight, every other ASCII whitespace
 ' character a space.
-FUNC MungedChars(text$)
-    DIM cs = -text$
-    DIM out = []
-    DIM column_n = 0
-    DIM k = 0
-    DIM pk = 0
+FUNC MungedChars(text$) AS ARRAY
+    DIM cs AS ARRAY = -text$
+    DIM out AS ARRAY = []
+    DIM column_n AS DOUBLE = 0
+    DIM k AS INTEGER = 0
+    DIM pk AS INTEGER = 0
     FOR k = 0 TO LEN(cs) - 1
         DIM c$ = cs[k]
         IF c$ = gTB$ THEN
-            DIM pad_n = 8 - (column_n - 8 * FLOOR(column_n / 8))
+            DIM pad_n AS DOUBLE = 8 - (column_n - 8 * FLOOR(column_n / 8))
             FOR pk = 1 TO pad_n
                 PUSH(out, " ")
             NEXT pk
@@ -255,9 +255,9 @@ ENDFUNC
 
 ' The hyphens from position q when two or more of them run into a word
 ' character, else 0.
-FUNC DashRun(cs, q)
-    DIM n = LEN(cs)
-    DIM stop_i = q
+FUNC DashRun(cs AS ARRAY, q AS DOUBLE) AS DOUBLE
+    DIM n AS INTEGER = LEN(cs)
+    DIM stop_i AS DOUBLE = q
     DO WHILE stop_i < n
         DIM c$ = cs[stop_i]
         IF c$ <> "-" THEN EXITDO
@@ -269,8 +269,8 @@ FUNC DashRun(cs, q)
 ENDFUNC
 
 ' Whether a line may break after the hyphen at q of a compound word.
-FUNC HyphenBreak(cs, q)
-    DIM behind = FALSE
+FUNC HyphenBreak(cs AS ARRAY, q AS DOUBLE) AS BOOLEAN
+    DIM behind AS BOOLEAN = FALSE
     IF IsLetterChar(CharAt$(cs, q - 2)) ANDALSO IsLetterChar(CharAt$(cs, q - 1)) THEN behind = TRUE
     IF IsLetterChar(CharAt$(cs, q - 3)) ANDALSO CharAt$(cs, q - 2) = "-" ANDALSO IsLetterChar(CharAt$(cs, q - 1)) THEN behind = TRUE
     IF NOT behind THEN RETURN FALSE
@@ -281,13 +281,13 @@ ENDFUNC
 
 ' The pieces a line may break between: runs of spaces, dashes between
 ' words, and words, split after the hyphens of compound words.
-FUNC SplitChunks(cs)
-    DIM chunks = []
-    DIM n = LEN(cs)
-    DIM at_i = 0
+FUNC SplitChunks(cs AS ARRAY) AS ARRAY
+    DIM chunks AS ARRAY = []
+    DIM n AS INTEGER = LEN(cs)
+    DIM at_i AS DOUBLE = 0
     DO WHILE at_i < n
         DIM c$ = cs[at_i]
-        DIM stop_i = at_i
+        DIM stop_i AS DOUBLE = at_i
         IF c$ = " " THEN
             DO WHILE stop_i < n
                 DIM sp$ = cs[stop_i]
@@ -295,15 +295,15 @@ FUNC SplitChunks(cs)
                 stop_i = stop_i + 1
             LOOP
         ELSE
-            DIM dashes = 0
+            DIM dashes AS DOUBLE = 0
             IF c$ = "-" ANDALSO at_i > 0 THEN
                 IF IsWordPunct(CharAt$(cs, at_i - 1)) THEN dashes = DashRun(cs, at_i)
             ENDIF
             IF dashes > 0 THEN
                 stop_i = at_i + dashes
             ELSE
-                DIM q = at_i + 1
-                DIM found = FALSE
+                DIM q AS DOUBLE = at_i + 1
+                DIM found AS BOOLEAN = FALSE
                 DO WHILE NOT found
                     IF q < n ANDALSO CharAt$(cs, q) = "-" ANDALSO HyphenBreak(cs, q) THEN
                         stop_i = q + 1
@@ -326,30 +326,30 @@ FUNC SplitChunks(cs)
     RETURN chunks
 ENDFUNC
 
-FUNC IsBlank(s$)
+FUNC IsBlank(s$) AS BOOLEAN
     RETURN TRIM$(s$) = ""
 ENDFUNC
 
 ' textwrap's line filling: max_lines 0 for no limit, placeholder$ for the
 ' end of a text cut at max_lines.
-FUNC WrapLines(text$, width, max_lines, placeholder$)
+FUNC WrapLines(text$, width AS DOUBLE, max_lines AS DOUBLE, placeholder$) AS ARRAY
     IF width <= 0 THEN THROW "TEXTX: invalid width " + STR$(width)
     IF max_lines > 0 ANDALSO CharLen(LTrimSpaces$(placeholder$)) > width THEN THROW "TEXTX: placeholder too large for max width"
-    DIM chunks = SplitChunks(MungedChars(text$))
-    DIM lines = []
-    DIM total = LEN(chunks)
-    DIM ci = 0
-    DIM k = 0
+    DIM chunks AS ARRAY = SplitChunks(MungedChars(text$))
+    DIM lines AS ARRAY = []
+    DIM total AS INTEGER = LEN(chunks)
+    DIM ci AS INTEGER = 0
+    DIM k AS INTEGER = 0
     DO WHILE ci < total
-        DIM cur = []
-        DIM cur_len = 0
+        DIM cur AS ARRAY = []
+        DIM cur_len AS DOUBLE = 0
         IF LEN(lines) > 0 THEN
             DIM lead$ = chunks[ci]
             IF IsBlank(lead$) THEN ci = ci + 1
         ENDIF
         DO WHILE ci < total
             DIM piece$ = chunks[ci]
-            DIM piece_len = CharLen(piece$)
+            DIM piece_len AS DOUBLE = CharLen(piece$)
             IF cur_len + piece_len <= width THEN
                 PUSH(cur, piece$)
                 cur_len = cur_len + piece_len
@@ -361,18 +361,18 @@ FUNC WrapLines(text$, width, max_lines, placeholder$)
         IF ci < total THEN
             DIM big_piece$ = chunks[ci]
             IF CharLen(big_piece$) > width THEN
-                DIM space_left = width - cur_len
+                DIM space_left AS DOUBLE = width - cur_len
                 IF space_left > 0 THEN
-                    DIM lc = -big_piece$
-                    DIM cut_at = space_left
+                    DIM lc AS ARRAY = -big_piece$
+                    DIM cut_at AS DOUBLE = space_left
                     IF LEN(lc) > space_left THEN
-                        DIM hyphen = -1
+                        DIM hyphen AS DOUBLE = -1
                         FOR k = 0 TO space_left - 1
                             DIM hc$ = lc[k]
                             IF hc$ = "-" THEN hyphen = k
                         NEXT k
                         IF hyphen > 0 THEN
-                            DIM other = FALSE
+                            DIM other AS BOOLEAN = FALSE
                             FOR k = 0 TO hyphen - 1
                                 DIM oc$ = lc[k]
                                 IF oc$ <> "-" THEN other = TRUE
@@ -401,7 +401,7 @@ FUNC WrapLines(text$, width, max_lines, placeholder$)
             ENDIF
         ENDIF
         IF LEN(cur) > 0 THEN
-            DIM fits = FALSE
+            DIM fits AS BOOLEAN = FALSE
             IF max_lines <= 0 ORELSE LEN(lines) + 1 < max_lines THEN fits = TRUE
             IF NOT fits ANDALSO cur_len <= width THEN
                 IF ci >= total THEN
@@ -414,7 +414,7 @@ FUNC WrapLines(text$, width, max_lines, placeholder$)
             IF fits THEN
                 PUSH(lines, JOIN(cur, ""))
             ELSE
-                DIM placed = FALSE
+                DIM placed AS BOOLEAN = FALSE
                 DO WHILE LEN(cur) > 0
                     DIM end_piece$ = cur[LEN(cur) - 1]
                     IF NOT IsBlank(end_piece$) ANDALSO cur_len + CharLen(placeholder$) <= width THEN
@@ -427,7 +427,7 @@ FUNC WrapLines(text$, width, max_lines, placeholder$)
                     cur = DropLast(cur)
                 LOOP
                 IF NOT placed THEN
-                    DIM merged = FALSE
+                    DIM merged AS BOOLEAN = FALSE
                     IF LEN(lines) > 0 THEN
                         DIM last_line$ = lines[LEN(lines) - 1]
                         DIM prev_line$ = RTrimSpaces$(last_line$)
@@ -447,22 +447,22 @@ ENDFUNC
 
 ' The lines of a paragraph no longer than width characters: tabs expanded,
 ' line breaks read as spaces, words broken only when longer than a line.
-EXPORT FUNC WRAP(text$, width = 70)
+EXPORT FUNC WRAP(text$, width AS DOUBLE = 70) AS ARRAY
     RETURN WrapLines(text$, width, 0, "")
 ENDFUNC
 
 ' WRAP joined with line breaks.
-EXPORT FUNC FILL$(text$, width = 70)
-    DIM lines = WrapLines(text$, width, 0, "")
+EXPORT FUNC FILL$(text$, width AS DOUBLE = 70)
+    DIM lines AS ARRAY = WrapLines(text$, width, 0, "")
     IF LEN(lines) = 0 THEN RETURN ""
     RETURN JOIN(lines, gLF$)
 ENDFUNC
 
-FUNC SpaceWords(text$)
-    DIM cs = -text$
-    DIM words = []
+FUNC SpaceWords(text$) AS ARRAY
+    DIM cs AS ARRAY = -text$
+    DIM words AS ARRAY = []
     DIM word$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(cs) - 1
         DIM c$ = cs[k]
         IF IsSpaceChar(c$) THEN
@@ -478,11 +478,11 @@ ENDFUNC
 
 ' The text on one line of at most width characters: whitespace collapsed,
 ' and when it is still too long, as many words as fit and the placeholder.
-EXPORT FUNC SHORTEN$(text$, width, placeholder$ = " [...]")
-    DIM words = SpaceWords(text$)
+EXPORT FUNC SHORTEN$(text$, width AS DOUBLE, placeholder$ = " [...]")
+    DIM words AS ARRAY = SpaceWords(text$)
     DIM flat$ = ""
     IF LEN(words) > 0 THEN flat$ = JOIN(words, " ")
-    DIM lines = WrapLines(flat$, width, 1, placeholder$)
+    DIM lines AS ARRAY = WrapLines(flat$, width, 1, placeholder$)
     IF LEN(lines) = 0 THEN RETURN ""
     RETURN JOIN(lines, gLF$)
 ENDFUNC
@@ -491,11 +491,11 @@ ENDFUNC
 ' whitespace become empty.
 EXPORT FUNC DEDENT$(text$)
     IF text$ = "" THEN RETURN ""
-    DIM rows = SPLIT(text$, gLF$)
-    DIM have = FALSE
+    DIM rows AS ARRAY = SPLIT(text$, gLF$)
+    DIM have AS BOOLEAN = FALSE
     DIM lo$ = ""
     DIM hi$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rows) - 1
         DIM row$ = rows[k]
         IF row$ <> "" ANDALSO NOT AllSpace(row$) THEN
@@ -509,10 +509,10 @@ EXPORT FUNC DEDENT$(text$)
             ENDIF
         ENDIF
     NEXT k
-    DIM margin = 0
+    DIM margin AS DOUBLE = 0
     IF have THEN
-        DIM lc = -lo$
-        DIM hc = -hi$
+        DIM lc AS ARRAY = -lo$
+        DIM hc AS ARRAY = -hi$
         FOR k = 0 TO LEN(lc) - 1
             margin = k
             DIM a$ = lc[k]
@@ -520,7 +520,7 @@ EXPORT FUNC DEDENT$(text$)
             IF a$ <> b$ ORELSE (a$ <> " " ANDALSO a$ <> gTB$) THEN EXITFOR
         NEXT k
     ENDIF
-    DIM out = []
+    DIM out AS ARRAY = []
     FOR k = 0 TO LEN(rows) - 1
         DIM src$ = rows[k]
         IF AllSpace(src$) THEN
@@ -539,15 +539,15 @@ ENDFUNC
 
 ' prefix$ put in front of every line that holds more than whitespace.
 EXPORT FUNC INDENT$(text$, prefix$)
-    DIM cs = -text$
+    DIM cs AS ARRAY = -text$
     DIM out$ = ""
     DIM row$ = ""
-    DIM n = LEN(cs)
-    DIM k = 0
+    DIM n AS INTEGER = LEN(cs)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO n - 1
         DIM c$ = cs[k]
         row$ = row$ + c$
-        DIM ends = FALSE
+        DIM ends AS BOOLEAN = FALSE
         IF c$ = gLF$ ORELSE c$ = CHR$(11) ORELSE c$ = CHR$(12) ORELSE c$ = CHR$(28) ORELSE c$ = CHR$(29) ORELSE c$ = CHR$(30) THEN ends = TRUE
         IF c$ = CHR$(194) + CHR$(133) ORELSE c$ = CHR$(226) + CHR$(128) + CHR$(168) ORELSE c$ = CHR$(226) + CHR$(128) + CHR$(169) THEN ends = TRUE
         IF c$ = gCR$ THEN
@@ -575,7 +575,7 @@ FUNC GermanFold$(c$)
     RETURN c$
 ENDFUNC
 
-FUNC AsciiOf$(c$, slug_form)
+FUNC AsciiOf$(c$, slug_form AS DOUBLE)
     IF LEN(c$) = 1 THEN RETURN c$
     IF slug_form ANDALSO MAP.EXISTS(gSlugAscii, c$) THEN
         DIM s$ = gSlugAscii{c$}
@@ -591,10 +591,10 @@ ENDFUNC
 ' The text in ASCII the way unidecode writes it, for Latin-1, Latin
 ' Extended-A and common punctuation; other characters beyond ASCII are left
 ' out. With german true, umlauts become ae, oe, ue and the sharp s ss.
-EXPORT FUNC ASCII$(text$, german = 0)
-    DIM cs = -text$
+EXPORT FUNC ASCII$(text$, german AS DOUBLE = 0)
+    DIM cs AS ARRAY = -text$
     DIM out$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(cs) - 1
         DIM c$ = cs[k]
         IF german THEN
@@ -609,12 +609,12 @@ EXPORT FUNC ASCII$(text$, german = 0)
     RETURN out$
 ENDFUNC
 
-FUNC HexValue(digits$)
-    DIM total = 0
-    DIM k = 0
+FUNC HexValue(digits$) AS VARIANT
+    DIM total AS DOUBLE = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(digits$) - 1
         DIM d$ = UCASE$(MID$(digits$, k, 1))
-        DIM code_n = ASC(d$)
+        DIM code_n AS INTEGER = ASC(d$)
         IF code_n >= 48 ANDALSO code_n <= 57 THEN
             total = total * 16 + code_n - 48
         ELSEIF code_n >= 65 ANDALSO code_n <= 70 THEN
@@ -626,11 +626,11 @@ FUNC HexValue(digits$)
     RETURN total
 ENDFUNC
 
-FUNC IsDigits(s$)
+FUNC IsDigits(s$) AS BOOLEAN
     IF s$ = "" THEN RETURN FALSE
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(s$) - 1
-        DIM code_n = ASC(MID$(s$, k, 1))
+        DIM code_n AS INTEGER = ASC(MID$(s$, k, 1))
         IF code_n < 48 ORELSE code_n > 57 THEN RETURN FALSE
     NEXT k
     RETURN TRUE
@@ -641,17 +641,17 @@ ENDFUNC
 FUNC DecodeEntities$(s$)
     IF INSTR(s$, "&") < 0 THEN RETURN s$
     DIM out$ = ""
-    DIM at_i = 0
-    DIM n = LEN(s$)
+    DIM at_i AS DOUBLE = 0
+    DIM n AS INTEGER = LEN(s$)
     DO WHILE at_i < n
         DIM c$ = MID$(s$, at_i, 1)
-        DIM done = FALSE
+        DIM done AS BOOLEAN = FALSE
         IF c$ = "&" THEN
-            DIM semi = CINT(INSTR(at_i + 1, s$, ";"))
+            DIM semi AS INTEGER = CINT(INSTR(at_i + 1, s$, ";"))
             IF semi > at_i + 1 ANDALSO semi - at_i <= 12 THEN
                 DIM ent$ = MID$(s$, at_i + 1, semi - at_i - 1)
                 DIM got$ = ""
-                DIM known = TRUE
+                DIM known AS BOOLEAN = TRUE
                 IF ent$ = "amp" THEN
                     got$ = "&"
                 ELSEIF ent$ = "lt" THEN
@@ -663,11 +663,11 @@ FUNC DecodeEntities$(s$)
                 ELSEIF ent$ = "nbsp" THEN
                     got$ = " "
                 ELSEIF LEFT$(ent$, 2) = "#x" ANDALSO HexValue(MID$(ent$, 2, LEN(ent$))) >= 0 ANDALSO LEN(ent$) > 2 THEN
-                    DIM hex_n = HexValue(MID$(ent$, 2, LEN(ent$)))
+                    DIM hex_n AS VARIANT = HexValue(MID$(ent$, 2, LEN(ent$)))
                     got$ = " "
                     IF hex_n < 128 THEN got$ = CHR$(hex_n)
                 ELSEIF LEFT$(ent$, 1) = "#" ANDALSO IsDigits(MID$(ent$, 1, LEN(ent$))) THEN
-                    DIM dec_n = VAL(MID$(ent$, 1, LEN(ent$)))
+                    DIM dec_n AS DOUBLE = VAL(MID$(ent$, 1, LEN(ent$)))
                     got$ = " "
                     IF dec_n < 128 THEN got$ = CHR$(dec_n)
                 ELSE
@@ -688,16 +688,16 @@ FUNC DecodeEntities$(s$)
     RETURN out$
 ENDFUNC
 
-FUNC IsAsciiAlnum(c$)
-    DIM code_n = ASC(c$)
+FUNC IsAsciiAlnum(c$) AS BOOLEAN
+    DIM code_n AS INTEGER = ASC(c$)
     IF code_n >= 48 ANDALSO code_n <= 57 THEN RETURN TRUE
     IF code_n >= 65 ANDALSO code_n <= 90 THEN RETURN TRUE
     RETURN code_n >= 97 ANDALSO code_n <= 122
 ENDFUNC
 
-FUNC IsAsciiDigit(c$)
+FUNC IsAsciiDigit(c$) AS BOOLEAN
     IF c$ = "" THEN RETURN FALSE
-    DIM code_n = ASC(c$)
+    DIM code_n AS INTEGER = ASC(c$)
     RETURN code_n >= 48 ANDALSO code_n <= 57
 ENDFUNC
 
@@ -705,10 +705,10 @@ ENDFUNC
 ' every run of other characters a single separator, apostrophes and the
 ' commas inside numbers dropped. max_len cuts the slug (0 for no limit);
 ' german true writes umlauts as ae, oe, ue and the sharp s as ss.
-EXPORT FUNC SLUG$(text$, sep$ = "-", max_len = 0, german = 0)
-    DIM cs = -text$
+EXPORT FUNC SLUG$(text$, sep$ = "-", max_len AS DOUBLE = 0, german AS DOUBLE = 0)
+    DIM cs AS ARRAY = -text$
     DIM flat$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(cs) - 1
         DIM c$ = cs[k]
         IF german THEN
@@ -726,7 +726,7 @@ EXPORT FUNC SLUG$(text$, sep$ = "-", max_len = 0, german = 0)
     NEXT k
     flat$ = REPLACE$(LCASE$(DecodeEntities$(flat$)), "'", "")
     DIM clean$ = ""
-    DIM n = LEN(flat$)
+    DIM n AS INTEGER = LEN(flat$)
     FOR k = 0 TO n - 1
         DIM fc$ = MID$(flat$, k, 1)
         IF fc$ = "," ANDALSO k > 0 ANDALSO k < n - 1 ANDALSO IsAsciiDigit(MID$(flat$, k - 1, 1)) ANDALSO IsAsciiDigit(MID$(flat$, k + 1, 1)) THEN
@@ -758,23 +758,23 @@ ENDFUNC
 
 ' ── numbers ────────────────────────────────────────────────────
 
-FUNC TowardZero(x)
+FUNC TowardZero(x AS DOUBLE) AS DOUBLE
     IF x < 0 THEN RETURN -FLOOR(-x)
     RETURN FLOOR(x)
 ENDFUNC
 
 ' Python's round: a half goes to the even neighbour.
-FUNC RoundEven(x)
-    DIM low = FLOOR(x)
-    DIM delta = x - low
+FUNC RoundEven(x AS DOUBLE) AS DOUBLE
+    DIM low AS DOUBLE = FLOOR(x)
+    DIM delta AS DOUBLE = x - low
     IF delta > 0.5 THEN RETURN low + 1
     IF delta < 0.5 THEN RETURN low
     IF low - 2 * FLOOR(low / 2) = 0 THEN RETURN low
     RETURN low + 1
 ENDFUNC
 
-FUNC IntText$(x)
-    DIM whole = TowardZero(x)
+FUNC IntText$(x AS DOUBLE)
+    DIM whole AS DOUBLE = TowardZero(x)
     IF whole = 0 THEN RETURN "0"
     RETURN STR$(whole)
 ENDFUNC
@@ -786,14 +786,14 @@ FUNC LangKey$(lang$)
     RETURN ""
 ENDFUNC
 
-FUNC Tr$(german, en$, de$)
+FUNC Tr$(german AS BOOLEAN, en$, de$)
     IF german THEN RETURN de$
     RETURN en$
 ENDFUNC
 
 ' Digits in groups of three: a comma and a decimal point in English, a
 ' point and a decimal comma in German.
-FUNC GroupDigits$(value, german)
+FUNC GroupDigits$(value AS DOUBLE, german AS BOOLEAN)
     DIM text$ = STR$(value)
     DIM minus$ = ""
     IF LEFT$(text$, 1) = "-" THEN
@@ -802,15 +802,15 @@ FUNC GroupDigits$(value, german)
     ENDIF
     DIM whole$ = text$
     DIM frac$ = ""
-    DIM dot_at = CINT(INSTR(text$, "."))
+    DIM dot_at AS INTEGER = CINT(INSTR(text$, "."))
     IF dot_at >= 0 THEN
         whole$ = LEFT$(text$, dot_at)
         frac$ = MID$(text$, dot_at + 1, LEN(text$))
     ENDIF
     DIM group$ = Tr$(german, ",", ".")
     DIM out$ = ""
-    DIM placed = 0
-    DIM k = 0
+    DIM placed AS INTEGER = 0
+    DIM k AS DOUBLE = 0
     FOR k = LEN(whole$) - 1 TO 0 STEP -1
         IF placed > 0 ANDALSO placed - 3 * FLOOR(placed / 3) = 0 THEN out$ = group$ + out$
         out$ = MID$(whole$, k, 1) + out$
@@ -820,11 +820,11 @@ FUNC GroupDigits$(value, german)
     RETURN minus$ + out$
 ENDFUNC
 
-FUNC SizeSuffix$(mode$, expo)
+FUNC SizeSuffix$(mode$, expo AS DOUBLE)
     DIM names$ = "kB MB GB TB PB EB ZB YB RB QB"
     IF mode$ = "binary" THEN names$ = "KiB MiB GiB TiB PiB EiB ZiB YiB RiB QiB"
     IF mode$ = "gnu" THEN names$ = "K M G T P E Z Y R Q"
-    DIM parts = SPLIT(names$, " ")
+    DIM parts AS ARRAY = SPLIT(names$, " ")
     DIM s$ = parts[expo - 1]
     RETURN s$
 ENDFUNC
@@ -832,19 +832,19 @@ ENDFUNC
 ' A number of bytes the way humanize's naturalsize writes it: "1.5 MB" with
 ' style$ "decimal" (powers of 1000), "1.4 MiB" with "binary", "1.4M" with
 ' "gnu" (both powers of 1024).
-EXPORT FUNC FILESIZE$(size_n, style$ = "decimal")
+EXPORT FUNC FILESIZE$(size_n AS DOUBLE, style$ = "decimal")
     DIM mode$ = LCASE$(style$)
     IF mode$ <> "decimal" ANDALSO mode$ <> "binary" ANDALSO mode$ <> "gnu" THEN THROW "TEXTX: no size style called " + style$
-    DIM base_n = 1000.0
+    DIM base_n AS DOUBLE = 1000.0
     IF mode$ <> "decimal" THEN base_n = 1024.0
-    DIM value = CDBL(size_n)
-    DIM mag = ABS(value)
+    DIM value AS DOUBLE = CDBL(size_n)
+    DIM mag AS DOUBLE = ABS(value)
     IF mag = 1 ANDALSO mode$ <> "gnu" THEN RETURN IntText$(value) + " Byte"
     IF mag < base_n THEN
         IF mode$ = "gnu" THEN RETURN IntText$(value) + "B"
         RETURN IntText$(value) + " Bytes"
     ENDIF
-    DIM expo = FLOOR(LOG(mag) / LOG(base_n))
+    DIM expo AS DOUBLE = FLOOR(LOG(mag) / LOG(base_n))
     IF expo > 10 THEN expo = 10
     IF expo < 10 THEN
         IF ABS(VAL(FORMAT$("{:.1f}", mag / (base_n ^ expo)))) >= base_n THEN expo = expo + 1
@@ -856,11 +856,11 @@ ENDFUNC
 
 ' A whole number with its thousands grouped: 1,234,567 in English,
 ' 1.234.567 in German.
-EXPORT FUNC INTCOMMA$(value, lang$ = "en")
+EXPORT FUNC INTCOMMA$(value AS DOUBLE, lang$ = "en")
     RETURN GroupDigits$(value, LangKey$(lang$) = "de")
 ENDFUNC
 
-FUNC PowerName$(spot, german, count_n)
+FUNC PowerName$(spot AS DOUBLE, german AS BOOLEAN, count_n AS DOUBLE)
     DIM en_names$ = "thousand million billion trillion quadrillion quintillion sextillion"
     DIM de_one$ = "Tausend Million Milliarde Billion Billiarde Trillion Trilliarde"
     DIM de_many$ = "Tausend Millionen Milliarden Billionen Billiarden Trillionen Trilliarden"
@@ -869,7 +869,7 @@ FUNC PowerName$(spot, german, count_n)
         pick$ = de_many$
         IF count_n = 1 THEN pick$ = de_one$
     ENDIF
-    DIM parts = SPLIT(pick$, " ")
+    DIM parts AS ARRAY = SPLIT(pick$, " ")
     DIM s$ = parts[spot]
     RETURN s$
 ENDFUNC
@@ -877,26 +877,26 @@ ENDFUNC
 ' A large number in words the way humanize's intword writes it: 1.2
 ' million, with a decimal comma in German; below a thousand the number
 ' itself.
-EXPORT FUNC INTWORD$(value, lang$ = "en")
-    DIM german = (LangKey$(lang$) = "de")
-    DIM whole = TowardZero(CDBL(value))
+EXPORT FUNC INTWORD$(value AS DOUBLE, lang$ = "en")
+    DIM german AS BOOLEAN = (LangKey$(lang$) = "de")
+    DIM whole AS DOUBLE = TowardZero(CDBL(value))
     DIM minus$ = ""
     IF whole < 0 THEN
         minus$ = "-"
         whole = -whole
     ENDIF
     IF whole < 1000 THEN RETURN minus$ + IntText$(whole)
-    DIM powers = [1000.0, 1000000.0, 1000000000.0, 1000000000000.0, 1000000000000000.0, 1000000000000000000.0, 1000000000000000000000.0]
-    DIM spot = 0
-    DIM k = 0
+    DIM powers AS ARRAY = [1000.0, 1000000.0, 1000000000.0, 1000000000000.0, 1000000000000000.0, 1000000000000000000.0, 1000000000000000000000.0]
+    DIM spot AS DOUBLE = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(powers) - 1
-        DIM pw = powers[k]
+        DIM pw AS DOUBLE = powers[k]
         IF whole >= pw THEN spot = k
     NEXT k
-    DIM here = powers[spot]
-    DIM rounded = VAL(FORMAT$("{:.1f}", whole / here))
+    DIM here AS DOUBLE = powers[spot]
+    DIM rounded AS DOUBLE = VAL(FORMAT$("{:.1f}", whole / here))
     IF spot < LEN(powers) - 1 THEN
-        DIM next_pw = powers[spot + 1]
+        DIM next_pw AS DOUBLE = powers[spot + 1]
         IF rounded * here = next_pw THEN
             spot = spot + 1
             rounded = 1.0
@@ -908,12 +908,12 @@ EXPORT FUNC INTWORD$(value, lang$ = "en")
 ENDFUNC
 
 ' 1st, 2nd, 3rd, 11th in English; 1., 2., 3. in German.
-EXPORT FUNC ORDINAL$(value, lang$ = "en")
-    DIM german = (LangKey$(lang$) = "de")
-    DIM whole = TowardZero(CDBL(value))
+EXPORT FUNC ORDINAL$(value AS DOUBLE, lang$ = "en")
+    DIM german AS BOOLEAN = (LangKey$(lang$) = "de")
+    DIM whole AS DOUBLE = TowardZero(CDBL(value))
     IF german THEN RETURN IntText$(whole) + "."
-    DIM hundred = whole - 100 * FLOOR(whole / 100)
-    DIM digit = whole - 10 * FLOOR(whole / 10)
+    DIM hundred AS DOUBLE = whole - 100 * FLOOR(whole / 100)
+    DIM digit AS DOUBLE = whole - 10 * FLOOR(whole / 10)
     IF hundred = 11 ORELSE hundred = 12 ORELSE hundred = 13 THEN digit = 0
     DIM suffix$ = "th"
     IF digit = 1 THEN suffix$ = "st"
@@ -926,16 +926,16 @@ ENDFUNC
 
 ' The days, seconds and microseconds of a number of seconds without its
 ' sign, the way a Python timedelta holds them.
-FUNC DeltaParts(secs_in)
-    DIM mag = ABS(CDBL(secs_in))
-    DIM whole = FLOOR(mag)
-    DIM n_usecs = RoundEven((mag - whole) * 1000000.0)
+FUNC DeltaParts(secs_in AS DOUBLE) AS ARRAY
+    DIM mag AS DOUBLE = ABS(CDBL(secs_in))
+    DIM whole AS DOUBLE = FLOOR(mag)
+    DIM n_usecs AS DOUBLE = RoundEven((mag - whole) * 1000000.0)
     IF n_usecs >= 1000000 THEN
         whole = whole + 1
         n_usecs = n_usecs - 1000000
     ENDIF
-    DIM n_days = FLOOR(whole / 86400)
-    DIM parts = []
+    DIM n_days AS DOUBLE = FLOOR(whole / 86400)
+    DIM parts AS ARRAY = []
     PUSH(parts, n_days)
     PUSH(parts, whole - n_days * 86400)
     PUSH(parts, n_usecs)
@@ -943,52 +943,52 @@ FUNC DeltaParts(secs_in)
 ENDFUNC
 
 ' The name of a time unit for a count: 0 microsecond up to 7 year.
-FUNC UnitWord$(german, unit, count_n)
+FUNC UnitWord$(german AS BOOLEAN, unit AS DOUBLE, count_n AS DOUBLE)
     DIM en_names$ = "microsecond millisecond second minute hour day month year"
     DIM de_one$ = "Mikrosekunde Millisekunde Sekunde Minute Stunde Tag Monat Jahr"
     DIM de_many$ = "Mikrosekunden Millisekunden Sekunden Minuten Stunden Tage Monate Jahre"
     IF german THEN
         IF count_n = 1 THEN
-            DIM one_parts = SPLIT(de_one$, " ")
+            DIM one_parts AS ARRAY = SPLIT(de_one$, " ")
             DIM one$ = one_parts[unit]
             RETURN one$
         ENDIF
-        DIM many_parts = SPLIT(de_many$, " ")
+        DIM many_parts AS ARRAY = SPLIT(de_many$, " ")
         DIM many$ = many_parts[unit]
         RETURN many$
     ENDIF
-    DIM en_parts = SPLIT(en_names$, " ")
+    DIM en_parts AS ARRAY = SPLIT(en_names$, " ")
     DIM en$ = en_parts[unit]
     IF count_n = 1 THEN RETURN en$
     RETURN en$ + "s"
 ENDFUNC
 
-FUNC CountText$(german, count_n, unit)
+FUNC CountText$(german AS BOOLEAN, count_n AS DOUBLE, unit AS DOUBLE)
     RETURN IntText$(count_n) + " " + UnitWord$(german, unit, count_n)
 ENDFUNC
 
 ' A duration in the words humanize's naturaldelta finds for it: "45
 ' seconds", "2 hours", "1 year, 3 months", in English or German. The sign is
 ' ignored.
-EXPORT FUNC DURATION$(secs_in, lang$ = "en")
-    DIM german = (LangKey$(lang$) = "de")
-    DIM parts = DeltaParts(secs_in)
-    DIM n_days = parts[0]
-    DIM n_secs = parts[1]
-    DIM n_years = FLOOR(n_days / 365)
-    DIM rest_days = n_days - n_years * 365
-    DIM n_months = RoundEven(rest_days / 30.5)
+EXPORT FUNC DURATION$(secs_in AS DOUBLE, lang$ = "en")
+    DIM german AS BOOLEAN = (LangKey$(lang$) = "de")
+    DIM parts AS ARRAY = DeltaParts(secs_in)
+    DIM n_days AS DOUBLE = parts[0]
+    DIM n_secs AS DOUBLE = parts[1]
+    DIM n_years AS DOUBLE = FLOOR(n_days / 365)
+    DIM rest_days AS DOUBLE = n_days - n_years * 365
+    DIM n_months AS DOUBLE = RoundEven(rest_days / 30.5)
     IF n_years = 0 ANDALSO rest_days < 1 THEN
         IF n_secs = 0 THEN RETURN Tr$(german, "a moment", "ein Moment")
         IF n_secs = 1 THEN RETURN Tr$(german, "a second", "eine Sekunde")
         IF n_secs < 60 THEN RETURN CountText$(german, n_secs, 2)
         IF n_secs < 3600 THEN
-            DIM n_minutes = RoundEven(n_secs / 60)
+            DIM n_minutes AS DOUBLE = RoundEven(n_secs / 60)
             IF n_minutes = 1 THEN RETURN Tr$(german, "a minute", "eine Minute")
             IF n_minutes = 60 THEN RETURN Tr$(german, "an hour", "eine Stunde")
             RETURN CountText$(german, n_minutes, 3)
         ENDIF
-        DIM n_hours = RoundEven(n_secs / 3600)
+        DIM n_hours AS DOUBLE = RoundEven(n_secs / 3600)
         IF n_hours = 1 THEN RETURN Tr$(german, "an hour", "eine Stunde")
         IF n_hours = 24 THEN RETURN Tr$(german, "a day", "ein Tag")
         RETURN CountText$(german, n_hours, 4)
@@ -1013,15 +1013,15 @@ ENDFUNC
 ' A number of seconds as a time in the past, the way humanize's naturaltime
 ' writes it: "3 minutes ago", or with future true "3 minutes from now", in
 ' English or German. Less than half a second is "now".
-EXPORT FUNC RELATIVE$(secs_in, lang$ = "en", future = 0)
-    DIM german = (LangKey$(lang$) = "de")
+EXPORT FUNC RELATIVE$(secs_in AS DOUBLE, lang$ = "en", future AS DOUBLE = 0)
+    DIM german AS BOOLEAN = (LangKey$(lang$) = "de")
     DIM said$ = DURATION$(RoundEven(CDBL(secs_in)), lang$)
     IF said$ = Tr$(german, "a moment", "ein Moment") THEN RETURN Tr$(german, "now", "jetzt")
     IF future THEN RETURN said$ + Tr$(german, " from now", " ab jetzt")
     RETURN Tr$(german, said$ + " ago", "vor " + said$)
 ENDFUNC
 
-FUNC UnitIndex(name$)
+FUNC UnitIndex(name$) AS INTEGER
     DIM key$ = LCASE$(name$)
     IF key$ = "microseconds" THEN RETURN 0
     IF key$ = "milliseconds" THEN RETURN 1
@@ -1037,8 +1037,8 @@ ENDFUNC
 
 ' The quotient and remainder of one step of precisedelta: the smallest unit
 ' shown takes a rounded fraction, the units below it take nothing.
-FUNC QuotRem(value, divisor, unit, min_unit)
-    DIM out = []
+FUNC QuotRem(value AS DOUBLE, divisor AS DOUBLE, unit AS DOUBLE, min_unit AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = []
     IF unit = min_unit THEN
         PUSH(out, VAL(FORMAT$("{:.2f}", value / divisor)))
         PUSH(out, 0.0)
@@ -1046,7 +1046,7 @@ FUNC QuotRem(value, divisor, unit, min_unit)
         PUSH(out, 0.0)
         PUSH(out, CDBL(value))
     ELSE
-        DIM quot = FLOOR(value / divisor)
+        DIM quot AS DOUBLE = FLOOR(value / divisor)
         PUSH(out, quot)
         PUSH(out, TowardZero(value - quot * divisor))
     ENDIF
@@ -1058,35 +1058,35 @@ ENDFUNC
 ' German. min_unit$ is "microseconds", "milliseconds",
 ' "seconds", "minutes", "hours", "days", "months" or "years"; the smallest
 ' unit may show two decimals.
-EXPORT FUNC PRECISE$(secs_in, lang$ = "en", min_unit$ = "seconds")
-    DIM german = (LangKey$(lang$) = "de")
-    DIM m = UnitIndex(min_unit$)
-    DIM parts = DeltaParts(secs_in)
-    DIM n_days = parts[0]
-    DIM n_secs = parts[1]
-    DIM n_usecs = parts[2]
-    DIM r_years = QuotRem(n_days, 365, 7, m)
-    DIM n_years = r_years[0]
+EXPORT FUNC PRECISE$(secs_in AS DOUBLE, lang$ = "en", min_unit$ = "seconds")
+    DIM german AS BOOLEAN = (LangKey$(lang$) = "de")
+    DIM m AS DOUBLE = UnitIndex(min_unit$)
+    DIM parts AS ARRAY = DeltaParts(secs_in)
+    DIM n_days AS DOUBLE = parts[0]
+    DIM n_secs AS DOUBLE = parts[1]
+    DIM n_usecs AS DOUBLE = parts[2]
+    DIM r_years AS ARRAY = QuotRem(n_days, 365, 7, m)
+    DIM n_years AS DOUBLE = r_years[0]
     n_days = r_years[1]
-    DIM r_months = QuotRem(n_days, 30.5, 6, m)
-    DIM n_months = r_months[0]
+    DIM r_months AS ARRAY = QuotRem(n_days, 30.5, 6, m)
+    DIM n_months AS DOUBLE = r_months[0]
     n_days = r_months[1]
     n_secs = n_days * 86400 + n_secs
-    DIM r_days = QuotRem(n_secs, 86400, 5, m)
+    DIM r_days AS ARRAY = QuotRem(n_secs, 86400, 5, m)
     n_days = r_days[0]
     n_secs = r_days[1]
-    DIM r_hours = QuotRem(n_secs, 3600, 4, m)
-    DIM n_hours = r_hours[0]
+    DIM r_hours AS ARRAY = QuotRem(n_secs, 3600, 4, m)
+    DIM n_hours AS DOUBLE = r_hours[0]
     n_secs = r_hours[1]
-    DIM r_minutes = QuotRem(n_secs, 60, 3, m)
-    DIM n_minutes = r_minutes[0]
+    DIM r_minutes AS ARRAY = QuotRem(n_secs, 60, 3, m)
+    DIM n_minutes AS DOUBLE = r_minutes[0]
     n_secs = r_minutes[1]
     n_usecs = n_secs * 1000000 + n_usecs
-    DIM r_secs = QuotRem(n_usecs, 1000000, 2, m)
+    DIM r_secs AS ARRAY = QuotRem(n_usecs, 1000000, 2, m)
     n_secs = r_secs[0]
     n_usecs = r_secs[1]
-    DIM r_msecs = QuotRem(n_usecs, 1000, 1, m)
-    DIM n_msecs = r_msecs[0]
+    DIM r_msecs AS ARRAY = QuotRem(n_usecs, 1000, 1, m)
+    DIM n_msecs AS DOUBLE = r_msecs[0]
     n_usecs = r_msecs[1]
     IF n_msecs >= 1000 ANDALSO m <= 2 THEN
         n_msecs = n_msecs - 1000
@@ -1112,7 +1112,7 @@ EXPORT FUNC PRECISE$(secs_in, lang$ = "en", min_unit$ = "seconds")
         n_months = n_months - 12
         n_years = n_years + 1
     ENDIF
-    DIM amounts = []
+    DIM amounts AS ARRAY = []
     PUSH(amounts, CDBL(n_years))
     PUSH(amounts, CDBL(n_months))
     PUSH(amounts, CDBL(n_days))
@@ -1121,13 +1121,13 @@ EXPORT FUNC PRECISE$(secs_in, lang$ = "en", min_unit$ = "seconds")
     PUSH(amounts, CDBL(n_secs))
     PUSH(amounts, CDBL(n_msecs))
     PUSH(amounts, CDBL(n_usecs))
-    DIM texts = []
-    DIM k = 0
+    DIM texts AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO 7
-        DIM unit = 7 - k
-        DIM amount = amounts[k]
+        DIM unit AS DOUBLE = 7 - k
+        DIM amount AS DOUBLE = amounts[k]
         IF amount > 0 ORELSE (LEN(texts) = 0 ANDALSO unit = m) THEN
-            DIM plural_n = TowardZero(amount)
+            DIM plural_n AS DOUBLE = TowardZero(amount)
             IF amount > 1 ANDALSO amount < 2 THEN plural_n = 2
             DIM word$ = UnitWord$(german, unit, plural_n)
             IF unit = m ANDALSO amount - FLOOR(amount) > 0 THEN
@@ -1144,7 +1144,7 @@ EXPORT FUNC PRECISE$(secs_in, lang$ = "en", min_unit$ = "seconds")
         DIM only$ = texts[0]
         RETURN only$
     ENDIF
-    DIM head = []
+    DIM head AS ARRAY = []
     FOR k = 0 TO LEN(texts) - 2
         DIM t$ = texts[k]
         PUSH(head, t$)

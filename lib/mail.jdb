@@ -24,7 +24,7 @@ DIM gHexDigits$ = "0123456789ABCDEF"
 
 ' A new message. recipients is one address, several separated by commas,
 ' or an array; an address may carry a name: "Ann Example <ann@example.org>".
-EXPORT FUNC MESSAGE(from$, recipients, subject$)
+EXPORT FUNC MESSAGE(from$, recipients AS VARIANT, subject$) AS MAP
     DIM msg AS MAP
     msg{"from"} = from$
     msg{"to"} = ADDRESSES(recipients)
@@ -45,49 +45,49 @@ EXPORT FUNC MESSAGE(from$, recipients, subject$)
     RETURN msg
 ENDFUNC
 
-EXPORT SUB PLAIN(msg, text$)
+EXPORT SUB PLAIN(msg AS MAP, text$)
     msg{"text"} = text$
 ENDSUB
 
-EXPORT SUB HTMLBODY(msg, html$)
+EXPORT SUB HTMLBODY(msg AS MAP, html$)
     msg{"html"} = html$
 ENDSUB
 
-EXPORT SUB CC(msg, recipients)
+EXPORT SUB CC(msg AS MAP, recipients AS VARIANT)
     msg{"cc"} = AppendAll(msg{"cc"}, ADDRESSES(recipients))
 ENDSUB
 
-EXPORT SUB BCC(msg, recipients)
+EXPORT SUB BCC(msg AS MAP, recipients AS VARIANT)
     msg{"bcc"} = AppendAll(msg{"bcc"}, ADDRESSES(recipients))
 ENDSUB
 
-EXPORT SUB REPLYTO(msg, address$)
+EXPORT SUB REPLYTO(msg AS MAP, address$)
     msg{"reply_to"} = address$
 ENDSUB
 
 ' Any other header; a value with characters beyond ASCII is encoded.
-EXPORT SUB HEADER(msg, name$, value$)
-    DIM names = msg{"extra_names"}
+EXPORT SUB HEADER(msg AS MAP, name$, value$)
+    DIM names AS ARRAY = msg{"extra_names"}
     PUSH(names, name$)
     msg{"extra_names"} = names
-    DIM values = msg{"extra_values"}
+    DIM values AS ARRAY = msg{"extra_values"}
     PUSH(values, value$)
     msg{"extra_values"} = values
 ENDSUB
 
 ' The Date header as written, instead of the time of building.
-EXPORT SUB SETDATE(msg, date_text$)
+EXPORT SUB SETDATE(msg AS MAP, date_text$)
     msg{"date"} = date_text$
 ENDSUB
 
 ' The Message-ID as written, angle brackets included, instead of a new one.
-EXPORT SUB SETID(msg, id$)
+EXPORT SUB SETID(msg AS MAP, id$)
     msg{"id"} = id$
 ENDSUB
 
 ' Attaches a file. The name shown defaults to the file's name, the MIME
 ' type to the one its extension stands for.
-EXPORT SUB ATTACH(msg, path$, name$ = "", mime$ = "")
+EXPORT SUB ATTACH(msg AS MAP, path$, name$ = "", mime$ = "")
     IF NOT FILE.EXISTS(path$) THEN THROW "MAIL: no such file " + path$
     DIM shown$ = name$
     IF shown$ = "" THEN shown$ = PATH.BASENAME$(path$)
@@ -97,37 +97,37 @@ EXPORT SUB ATTACH(msg, path$, name$ = "", mime$ = "")
 ENDSUB
 
 ' Attaches bytes held in a string.
-EXPORT SUB ATTACHDATA(msg, name$, data$, mime$ = "")
+EXPORT SUB ATTACHDATA(msg AS MAP, name$, data$, mime$ = "")
     DIM kind$ = mime$
     IF kind$ = "" THEN kind$ = MIMETYPE$(name$)
     AddAttachment(msg, name$, kind$, CODEC.BASE64_ENCODE$(data$), "")
 ENDSUB
 
 ' An image the HTML part shows with <img src="cid:...">.
-EXPORT SUB INLINE(msg, path$, cid$)
+EXPORT SUB INLINE(msg AS MAP, path$, cid$)
     IF NOT FILE.EXISTS(path$) THEN THROW "MAIL: no such file " + path$
     DIM shown$ = PATH.BASENAME$(path$)
     AddAttachment(msg, shown$, MIMETYPE$(shown$), CODEC.BASE64_ENCODE$(BINREADER$(path$)), cid$)
 ENDSUB
 
-SUB AddAttachment(msg, name$, mime$, data64$, cid$)
-    DIM names = msg{"att_names"}
+SUB AddAttachment(msg AS MAP, name$, mime$, data64$, cid$)
+    DIM names AS ARRAY = msg{"att_names"}
     PUSH(names, name$)
     msg{"att_names"} = names
-    DIM mimes = msg{"att_mimes"}
+    DIM mimes AS ARRAY = msg{"att_mimes"}
     PUSH(mimes, mime$)
     msg{"att_mimes"} = mimes
-    DIM datas = msg{"att_data"}
+    DIM datas AS ARRAY = msg{"att_data"}
     PUSH(datas, data64$)
     msg{"att_data"} = datas
-    DIM cids = msg{"att_cids"}
+    DIM cids AS ARRAY = msg{"att_cids"}
     PUSH(cids, cid$)
     msg{"att_cids"} = cids
 ENDSUB
 
-FUNC AppendAll(head_list, tail_list)
-    DIM out = []
-    DIM i = 0
+FUNC AppendAll(head_list AS ARRAY, tail_list AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(head_list) - 1
         DIM a$ = head_list[i]
         PUSH(out, a$)
@@ -164,10 +164,10 @@ ENDFUNC
 
 ' Addresses from a comma separated text or an array. A comma inside quotes
 ' or angle brackets belongs to the address.
-EXPORT FUNC ADDRESSES(recipients)
-    DIM out = []
+EXPORT FUNC ADDRESSES(recipients AS VARIANT) AS ARRAY
+    DIM out AS ARRAY = []
     IF TYPEOF(recipients) = "ARRAY" THEN
-        DIM i = 0
+        DIM i AS INTEGER = 0
         FOR i = 0 TO LEN(recipients) - 1
             DIM given$ = recipients[i]
             IF TRIM$(given$) <> "" THEN PUSH(out, TRIM$(given$))
@@ -176,9 +176,9 @@ EXPORT FUNC ADDRESSES(recipients)
     ENDIF
     DIM text$ = recipients
     DIM current$ = ""
-    DIM quoted = FALSE
-    DIM angled = FALSE
-    DIM k = 0
+    DIM quoted AS BOOLEAN = FALSE
+    DIM angled AS BOOLEAN = FALSE
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(text$) - 1
         DIM ch$ = MID$(text$, k, 1)
         IF ch$ = gQ$ THEN quoted = NOT quoted
@@ -197,15 +197,15 @@ ENDFUNC
 
 ' The bare address of "Name <address>", or the text itself.
 EXPORT FUNC BAREADDRESS$(address$)
-    DIM open_at = INSTR(address$, "<")
-    DIM close_at = INSTR(address$, ">")
+    DIM open_at AS INTEGER = INSTR(address$, "<")
+    DIM close_at AS INTEGER = INSTR(address$, ">")
     IF open_at >= 0 ANDALSO close_at > open_at THEN RETURN TRIM$(MID$(address$, open_at + 1, close_at - open_at - 1))
     RETURN TRIM$(address$)
 ENDFUNC
 
 ' The name part of "Name <address>", without quotes, or "".
 EXPORT FUNC ADDRESSNAME$(address$)
-    DIM open_at = INSTR(address$, "<")
+    DIM open_at AS INTEGER = INSTR(address$, "<")
     IF open_at < 0 THEN RETURN ""
     DIM shown$ = TRIM$(LEFT$(address$, open_at))
     IF LEN(shown$) >= 2 ANDALSO LEFT$(shown$, 1) = gQ$ ANDALSO RIGHT$(shown$, 1) = gQ$ THEN shown$ = MID$(shown$, 1, LEN(shown$) - 2)
@@ -220,7 +220,7 @@ FUNC HeaderAddress$(address$)
     IF shown$ = "" THEN RETURN bare$
     IF NOT IsPlainAscii(shown$) THEN RETURN ENCODEHEADER$(shown$) + " <" + bare$ + ">"
     DIM specials$ = "()<>[]:;@\,." + gQ$
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(shown$) - 1
         IF INSTR(specials$, MID$(shown$, i, 1)) >= 0 THEN RETURN gQ$ + REPLACE$(REPLACE$(shown$, "\", "\\"), gQ$, "\" + gQ$) + gQ$ + " <" + bare$ + ">"
     NEXT i
@@ -229,15 +229,15 @@ ENDFUNC
 
 FUNC DomainOf$(address$)
     DIM bare$ = BAREADDRESS$(address$)
-    DIM at = INSTR(bare$, "@")
+    DIM at AS INTEGER = INSTR(bare$, "@")
     IF at < 0 THEN RETURN "localhost"
     RETURN MID$(bare$, at + 1)
 ENDFUNC
 
-FUNC IsPlainAscii(text$)
-    DIM i = 0
+FUNC IsPlainAscii(text$) AS BOOLEAN
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(text$) - 1
-        DIM code = BYTEAT(text$, i)
+        DIM code AS INTEGER = BYTEAT(text$, i)
         IF code < 32 ORELSE code > 126 THEN RETURN FALSE
     NEXT i
     RETURN TRUE
@@ -250,11 +250,11 @@ ENDFUNC
 ' folded onto continuation lines. A plain ASCII value stays as it is.
 EXPORT FUNC ENCODEHEADER$(text$)
     IF IsPlainAscii(text$) THEN RETURN text$
-    DIM words = []
+    DIM words AS ARRAY = []
     DIM piece$ = ""
-    DIM i = 0
+    DIM i AS DOUBLE = 0
     DO WHILE i < LEN(text$)
-        DIM step_len = CharLen(text$, i)
+        DIM step_len AS DOUBLE = CharLen(text$, i)
         IF LEN(piece$) + step_len > 45 THEN
             PUSH(words, "=?UTF-8?B?" + CODEC.BASE64_ENCODE$(piece$) + "?=")
             piece$ = ""
@@ -266,8 +266,8 @@ EXPORT FUNC ENCODEHEADER$(text$)
     RETURN JOIN(words, gCRLF$ + " ")
 ENDFUNC
 
-FUNC CharLen(text$, at)
-    DIM lead = BYTEAT(text$, at)
+FUNC CharLen(text$, at AS DOUBLE) AS INTEGER
+    DIM lead AS INTEGER = BYTEAT(text$, at)
     IF lead >= 240 THEN RETURN 4
     IF lead >= 224 THEN RETURN 3
     IF lead >= 192 THEN RETURN 2
@@ -281,20 +281,20 @@ EXPORT FUNC DECODEHEADER$(text$)
     DIM src$ = REPLACE$(REPLACE$(text$, gCRLF$ + " ", " "), gCRLF$ + CHR$(9), " ")
     src$ = REPLACE$(REPLACE$(src$, gLF$ + " ", " "), gLF$ + CHR$(9), " ")
     IF INSTR(src$, "=?") < 0 THEN RETURN src$
-    DIM parts = []
+    DIM parts AS ARRAY = []
     DIM pending$ = ""
-    DIM last_was_word = FALSE
-    DIM at = 0
+    DIM last_was_word AS BOOLEAN = FALSE
+    DIM at AS DOUBLE = 0
     DO WHILE at < LEN(src$)
-        DIM start = INSTR(at, src$, "=?")
+        DIM start AS INTEGER = INSTR(at, src$, "=?")
         IF start < 0 THEN
             PUSH(parts, pending$ + MID$(src$, at))
             EXITDO
         ENDIF
-        DIM q1 = INSTR(start + 2, src$, "?")
-        DIM q2 = -1
+        DIM q1 AS INTEGER = INSTR(start + 2, src$, "?")
+        DIM q2 AS INTEGER = -1
         IF q1 >= 0 THEN q2 = INSTR(q1 + 1, src$, "?")
-        DIM finish = -1
+        DIM finish AS INTEGER = -1
         IF q2 >= 0 THEN finish = INSTR(q2 + 1, src$, "?=")
         IF finish < 0 THEN
             PUSH(parts, pending$ + MID$(src$, at))
@@ -323,10 +323,10 @@ ENDFUNC
 FUNC ToUtf8$(raw$, charset$)
     DIM cs$ = LCASE$(charset$)
     IF cs$ <> "iso-8859-1" ANDALSO cs$ <> "latin1" ANDALSO cs$ <> "windows-1252" ANDALSO cs$ <> "cp1252" ANDALSO cs$ <> "us-ascii" THEN RETURN raw$
-    DIM parts = []
-    DIM i = 0
+    DIM parts AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(raw$) - 1
-        DIM code = BYTEAT(raw$, i)
+        DIM code AS INTEGER = BYTEAT(raw$, i)
         IF code < 128 THEN
             PUSH(parts, CHR$(code))
         ELSEIF code = 128 THEN
@@ -343,18 +343,18 @@ ENDFUNC
 ' or tab at the end of a line encoded, CRLF line ends.
 EXPORT FUNC QPENCODE$(text$)
     DIM src$ = REPLACE$(REPLACE$(text$, gCRLF$, gLF$), CHR$(13), gLF$)
-    DIM ends_with_break = RIGHT$(src$, 1) = gLF$
+    DIM ends_with_break AS BOOLEAN = RIGHT$(src$, 1) = gLF$
     IF ends_with_break THEN src$ = LEFT$(src$, LEN(src$) - 1)
-    DIM lines = SPLIT(src$, gLF$)
-    DIM out = []
-    DIM n = 0
+    DIM lines AS ARRAY = SPLIT(src$, gLF$)
+    DIM out AS ARRAY = []
+    DIM n AS INTEGER = 0
     FOR n = 0 TO LEN(lines) - 1
         DIM line_in$ = lines[n]
         DIM enc$ = QpBytes$(line_in$)
-        DIM start = 0
-        DIM last_start = LEN(enc$) - 1 - 76
+        DIM start AS DOUBLE = 0
+        DIM last_start AS DOUBLE = LEN(enc$) - 1 - 76
         DO WHILE start <= last_start
-            DIM stop_at = start + 75
+            DIM stop_at AS DOUBLE = start + 75
             IF MID$(enc$, stop_at - 2, 1) = "=" THEN
                 PUSH(out, MID$(enc$, start, stop_at - 2 - start) + "=")
                 start = stop_at - 2
@@ -368,7 +368,7 @@ EXPORT FUNC QPENCODE$(text$)
         LOOP
         DIM last_ch$ = RIGHT$(enc$, 1)
         IF LEN(enc$) > 0 ANDALSO (last_ch$ = " " ORELSE last_ch$ = CHR$(9)) THEN
-            DIM room = start - last_start
+            DIM room AS DOUBLE = start - last_start
             DIM quoted$ = "=20"
             IF last_ch$ = CHR$(9) THEN quoted$ = "=09"
             DIM body$ = MID$(enc$, start, LEN(enc$) - 1 - start)
@@ -390,10 +390,10 @@ EXPORT FUNC QPENCODE$(text$)
 ENDFUNC
 
 FUNC QpBytes$(line$)
-    DIM parts = []
-    DIM i = 0
+    DIM parts AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(line$) - 1
-        DIM code = BYTEAT(line$, i)
+        DIM code AS INTEGER = BYTEAT(line$, i)
         IF code = 61 ORELSE code > 126 ORELSE (code < 32 ANDALSO code <> 9) THEN
             PUSH(parts, "=" + MID$(gHexDigits$, code \ 16, 1) + MID$(gHexDigits$, code MOD 16, 1))
         ELSE
@@ -407,17 +407,17 @@ ENDFUNC
 EXPORT FUNC QPDECODE$(text$)
     DIM src$ = REPLACE$(REPLACE$(text$, "=" + gCRLF$, ""), "=" + gLF$, "")
     IF INSTR(src$, "=") < 0 THEN RETURN src$
-    DIM parts = []
-    DIM i = 0
+    DIM parts AS ARRAY = []
+    DIM i AS DOUBLE = 0
     DO WHILE i < LEN(src$)
-        DIM eq = INSTR(i, src$, "=")
+        DIM eq AS INTEGER = INSTR(i, src$, "=")
         IF eq < 0 THEN
             PUSH(parts, MID$(src$, i))
             EXITDO
         ENDIF
         IF eq > i THEN PUSH(parts, MID$(src$, i, eq - i))
-        DIM hi = INSTR(gHexDigits$, UCASE$(MID$(src$, eq + 1, 1)))
-        DIM lo = INSTR(gHexDigits$, UCASE$(MID$(src$, eq + 2, 1)))
+        DIM hi AS INTEGER = INSTR(gHexDigits$, UCASE$(MID$(src$, eq + 1, 1)))
+        DIM lo AS INTEGER = INSTR(gHexDigits$, UCASE$(MID$(src$, eq + 2, 1)))
         IF eq + 2 < LEN(src$) ANDALSO hi >= 0 ANDALSO lo >= 0 THEN
             PUSH(parts, CHR$(hi * 16 + lo))
             i = eq + 3
@@ -431,8 +431,8 @@ ENDFUNC
 
 ' Base64 text in lines of 76 characters.
 FUNC Wrap76$(data64$)
-    DIM parts = []
-    DIM at = 0
+    DIM parts AS ARRAY = []
+    DIM at AS INTEGER = 0
     DO WHILE at < LEN(data64$)
         PUSH(parts, MID$(data64$, at, 76))
         at = at + 76
@@ -443,26 +443,26 @@ ENDFUNC
 ' ── the message text ───────────────────────────────────────────
 
 ' The message as the text of an RFC 5322 message with CRLF line ends.
-EXPORT FUNC BUILD$(msg)
+EXPORT FUNC BUILD$(msg AS MAP)
     DIM from$ = msg{"from"}
     DIM id$ = msg{"id"}
     IF id$ = "" THEN id$ = "<" + CODEC.UUID$() + "@" + DomainOf$(from$) + ">"
     DIM msg_date$ = msg{"date"}
     IF msg_date$ = "" THEN msg_date$ = DATENOW$()
-    DIM lines = []
+    DIM lines AS ARRAY = []
     PUSH(lines, "Date: " + msg_date$)
     PUSH(lines, "From: " + HeaderAddress$(from$))
     PUSH(lines, "To: " + AddressLine$(msg{"to"}))
-    DIM cc_list = msg{"cc"}
+    DIM cc_list AS ARRAY = msg{"cc"}
     IF LEN(cc_list) > 0 THEN PUSH(lines, "Cc: " + AddressLine$(cc_list))
     DIM reply$ = msg{"reply_to"}
     IF reply$ <> "" THEN PUSH(lines, "Reply-To: " + HeaderAddress$(reply$))
     DIM subject$ = msg{"subject"}
     PUSH(lines, "Subject: " + ENCODEHEADER$(subject$))
     PUSH(lines, "Message-ID: " + id$)
-    DIM extra_names = msg{"extra_names"}
-    DIM extra_values = msg{"extra_values"}
-    DIM i = 0
+    DIM extra_names AS ARRAY = msg{"extra_names"}
+    DIM extra_values AS ARRAY = msg{"extra_values"}
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(extra_names) - 1
         DIM extra_name$ = extra_names[i]
         DIM extra_value$ = extra_values[i]
@@ -472,9 +472,9 @@ EXPORT FUNC BUILD$(msg)
     RETURN JOIN(lines, gCRLF$) + gCRLF$ + Body$(msg, id$)
 ENDFUNC
 
-FUNC AddressLine$(items)
-    DIM parts = []
-    DIM i = 0
+FUNC AddressLine$(items AS ARRAY)
+    DIM parts AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(items) - 1
         DIM one$ = items[i]
         PUSH(parts, HeaderAddress$(one$))
@@ -484,16 +484,16 @@ ENDFUNC
 
 ' The Content headers and the body: the text and HTML parts, inline images
 ' beside the HTML, attachments after both.
-FUNC Body$(msg, id$)
+FUNC Body$(msg AS MAP, id$)
     DIM text$ = msg{"text"}
     DIM html$ = msg{"html"}
-    DIM names = msg{"att_names"}
-    DIM mimes = msg{"att_mimes"}
-    DIM datas = msg{"att_data"}
-    DIM cids = msg{"att_cids"}
-    DIM inline_parts = []
-    DIM file_parts = []
-    DIM i = 0
+    DIM names AS ARRAY = msg{"att_names"}
+    DIM mimes AS ARRAY = msg{"att_mimes"}
+    DIM datas AS ARRAY = msg{"att_data"}
+    DIM cids AS ARRAY = msg{"att_cids"}
+    DIM inline_parts AS ARRAY = []
+    DIM file_parts AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(names) - 1
         DIM att_name$ = names[i]
         DIM att_mime$ = mimes[i]
@@ -510,7 +510,7 @@ FUNC Body$(msg, id$)
     IF html$ <> "" THEN
         DIM html_part$ = TextPart$(html$, "html")
         IF LEN(inline_parts) > 0 THEN
-            DIM related = []
+            DIM related AS ARRAY = []
             PUSH(related, html_part$)
             FOR i = 0 TO LEN(inline_parts) - 1
                 DIM inline_part$ = inline_parts[i]
@@ -519,7 +519,7 @@ FUNC Body$(msg, id$)
             html_part$ = Multipart$("related", Boundary$(id$, "related"), related)
         ENDIF
         IF text$ <> "" THEN
-            DIM alternatives = []
+            DIM alternatives AS ARRAY = []
             PUSH(alternatives, TextPart$(text$, "plain"))
             PUSH(alternatives, html_part$)
             content$ = Multipart$("alternative", Boundary$(id$, "alternative"), alternatives)
@@ -530,7 +530,7 @@ FUNC Body$(msg, id$)
         content$ = TextPart$(text$, "plain")
     ENDIF
     IF LEN(file_parts) = 0 THEN RETURN content$
-    DIM mixed = []
+    DIM mixed AS ARRAY = []
     PUSH(mixed, content$)
     FOR i = 0 TO LEN(file_parts) - 1
         DIM file_part$ = file_parts[i]
@@ -549,7 +549,7 @@ FUNC TextPart$(text$, subtype$)
 ENDFUNC
 
 FUNC AttachmentPart$(name$, mime$, data64$, cid$)
-    DIM lines = []
+    DIM lines AS ARRAY = []
     PUSH(lines, "Content-Type: " + mime$ + "; " + NameParam$("name", name$))
     PUSH(lines, "Content-Transfer-Encoding: base64")
     IF cid$ <> "" THEN
@@ -565,10 +565,10 @@ ENDFUNC
 ' RFC 2231 value (name*=UTF-8''...) and an encoded word for older readers.
 FUNC NameParam$(key$, value$)
     IF IsPlainAscii(value$) ANDALSO INSTR(value$, gQ$) < 0 ANDALSO INSTR(value$, "\") < 0 THEN RETURN key$ + "=" + gQ$ + value$ + gQ$
-    DIM pct = []
-    DIM i = 0
+    DIM pct AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(value$) - 1
-        DIM code = BYTEAT(value$, i)
+        DIM code AS INTEGER = BYTEAT(value$, i)
         DIM ch$ = CHR$(code)
         IF (ch$ >= "A" ANDALSO ch$ <= "Z") ORELSE (ch$ >= "a" ANDALSO ch$ <= "z") ORELSE (ch$ >= "0" ANDALSO ch$ <= "9") ORELSE INSTR("-._~", ch$) >= 0 THEN
             PUSH(pct, ch$)
@@ -579,11 +579,11 @@ FUNC NameParam$(key$, value$)
     RETURN key$ + "*=UTF-8''" + JOIN(pct, "")
 ENDFUNC
 
-FUNC Multipart$(subtype$, boundary$, parts)
-    DIM out = []
+FUNC Multipart$(subtype$, boundary$, parts AS ARRAY)
+    DIM out AS ARRAY = []
     PUSH(out, "Content-Type: multipart/" + subtype$ + "; boundary=" + gQ$ + boundary$ + gQ$)
     PUSH(out, "")
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(parts) - 1
         DIM part$ = parts[i]
         PUSH(out, "--" + boundary$)
@@ -596,27 +596,27 @@ ENDFUNC
 
 ' The current time as an RFC 5322 date: "Sun, 13 Sep 2026 08:15:36 +0200".
 EXPORT FUNC DATENOW$()
-    DIM stamp = NOW()
-    DIM here = DATE.PARTS(stamp)
-    DIM utc = DATE.PARTS(stamp, 0)
-    DIM day_shift = CLNG(here{"yday"}) - CLNG(utc{"yday"})
+    DIM stamp AS DATE = NOW()
+    DIM here AS MAP = DATE.PARTS(stamp)
+    DIM utc AS MAP = DATE.PARTS(stamp, 0)
+    DIM day_shift AS DOUBLE = CLNG(here{"yday"}) - CLNG(utc{"yday"})
     IF CLNG(here{"year"}) > CLNG(utc{"year"}) THEN day_shift = 1
     IF CLNG(here{"year"}) < CLNG(utc{"year"}) THEN day_shift = -1
-    DIM offset = day_shift * 1440 + (CLNG(here{"hour"}) - CLNG(utc{"hour"})) * 60 + CLNG(here{"minute"}) - CLNG(utc{"minute"})
+    DIM offset AS DOUBLE = day_shift * 1440 + (CLNG(here{"hour"}) - CLNG(utc{"hour"})) * 60 + CLNG(here{"minute"}) - CLNG(utc{"minute"})
     RETURN DATETEXT$(CLNG(here{"year"}), CLNG(here{"month"}), CLNG(here{"day"}), CLNG(here{"hour"}), CLNG(here{"minute"}), CLNG(here{"second"}), offset)
 ENDFUNC
 
 ' An RFC 5322 date from its parts and the offset from UTC in minutes.
-EXPORT FUNC DATETEXT$(yr, mo, dy, hr, mi, sec, offset_minutes)
-    DIM day_names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-    DIM month_names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-    DIM stamp = DATE.UTC(yr, mo, dy, 12, 0, 0)
-    DIM parts = DATE.PARTS(stamp, 0)
-    DIM wd = CLNG(parts{"weekday"})
+EXPORT FUNC DATETEXT$(yr AS DOUBLE, mo AS DOUBLE, dy AS DOUBLE, hr AS DOUBLE, mi AS DOUBLE, sec AS DOUBLE, offset_minutes AS DOUBLE)
+    DIM day_names AS ARRAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    DIM month_names AS ARRAY = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    DIM stamp AS DATE = DATE.UTC(yr, mo, dy, 12, 0, 0)
+    DIM parts AS MAP = DATE.PARTS(stamp, 0)
+    DIM wd AS INTEGER = CLNG(parts{"weekday"})
     DIM day_name$ = day_names[wd]
     DIM month_name$ = month_names[mo - 1]
     DIM sign_char$ = "+"
-    DIM off = offset_minutes
+    DIM off AS DOUBLE = offset_minutes
     IF off < 0 THEN
         sign_char$ = "-"
         off = -off
@@ -626,7 +626,7 @@ EXPORT FUNC DATETEXT$(yr, mo, dy, hr, mi, sec, offset_minutes)
 ENDFUNC
 
 ' Writes the message to an .eml file.
-EXPORT SUB WRITEEML(msg, path$)
+EXPORT SUB WRITEEML(msg AS MAP, path$)
     TXTWRITER path$, BUILD$(msg)
 ENDSUB
 
@@ -636,8 +636,8 @@ ENDSUB
 ' "url" (smtp://host:587 or smtps://host:465), "starttls" (TRUE demands
 ' TLS on a smtp:// connection), "timeout" in seconds (30). Credentials go
 ' into a config file, never onto the command line.
-EXPORT FUNC COMMAND(msg, server, eml_path$ = "message.eml", config_path$ = "")
-    DIM args = []
+EXPORT FUNC COMMAND(msg AS MAP, server AS MAP, eml_path$ = "message.eml", config_path$ = "") AS ARRAY
+    DIM args AS ARRAY = []
     PUSH(args, "--silent")
     PUSH(args, "--show-error")
     PUSH(args, "--url")
@@ -647,14 +647,14 @@ EXPORT FUNC COMMAND(msg, server, eml_path$ = "message.eml", config_path$ = "")
         IF server{"starttls"} THEN PUSH(args, "--ssl-reqd")
     ENDIF
     PUSH(args, "--max-time")
-    DIM seconds = 30
+    DIM seconds AS INTEGER = 30
     IF MAP.EXISTS(server, "timeout") THEN seconds = CLNG(server{"timeout"})
     PUSH(args, STR$(seconds))
     PUSH(args, "--mail-from")
     DIM from$ = msg{"from"}
     PUSH(args, BAREADDRESS$(from$))
-    DIM everyone = AppendAll(AppendAll(msg{"to"}, msg{"cc"}), msg{"bcc"})
-    DIM i = 0
+    DIM everyone AS ARRAY = AppendAll(AppendAll(msg{"to"}, msg{"cc"}), msg{"bcc"})
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(everyone) - 1
         DIM rcpt$ = everyone[i]
         PUSH(args, "--mail-rcpt")
@@ -671,7 +671,7 @@ ENDFUNC
 
 ' Sends the message through curl. server: "url", "user", "password",
 ' "starttls", "timeout". Answers a map with "ok", "exit_code" and "output".
-EXPORT FUNC SEND(msg, server)
+EXPORT FUNC SEND(msg AS VARIANT, server AS VARIANT) AS VARIANT
     IF NOT MAP.EXISTS(server, "url") THEN THROW "MAIL: the server map needs a url"
     DIM eml_path$ = MKTEMP$("mail") + ".eml"
     TXTWRITER eml_path$, BUILD$(msg)
@@ -684,11 +684,11 @@ EXPORT FUNC SEND(msg, server)
         DIM secret$ = REPLACE$(REPLACE$(user$ + ":" + password$, "\", "\\"), gQ$, "\" + gQ$)
         TXTWRITER config_path$, "user = " + gQ$ + secret$ + gQ$ + gLF$
     ENDIF
-    DIM result = OS.EXEC("curl", COMMAND(msg, server, eml_path$, config_path$))
+    DIM result AS MAP = OS.EXEC("curl", COMMAND(msg, server, eml_path$, config_path$))
     IF FILE.EXISTS(eml_path$) THEN KILL eml_path$
     IF config_path$ <> "" ANDALSO FILE.EXISTS(config_path$) THEN KILL config_path$
     DIM out AS MAP
-    DIM code = CLNG(result{"exit_code"})
+    DIM code AS INTEGER = CLNG(result{"exit_code"})
     DIM out_text$ = result{"output"}
     out{"ok"} = code = 0
     out{"exit_code"} = code
@@ -702,7 +702,7 @@ ENDFUNC
 ' values decoded), "from", "to" and "cc" (arrays), "subject", "date",
 ' "message_id", "text", "html", and the attachments as "att_names",
 ' "att_mimes", "att_cids" and "att_sizes", in order.
-EXPORT FUNC PARSE(eml$)
+EXPORT FUNC PARSE(eml$) AS MAP
     DIM parsed AS MAP
     DIM empty_headers AS MAP
     parsed{"headers"} = empty_headers
@@ -714,14 +714,14 @@ EXPORT FUNC PARSE(eml$)
     parsed{"att_sizes"} = []
     parsed{"att_base64"} = []
     DIM src$ = REPLACE$(eml$, gCRLF$, gLF$)
-    DIM split_at = INSTR(src$, gLF$ + gLF$)
+    DIM split_at AS INTEGER = INSTR(src$, gLF$ + gLF$)
     DIM head$ = src$
     DIM body$ = ""
     IF split_at >= 0 THEN
         head$ = LEFT$(src$, split_at)
         body$ = MID$(src$, split_at + 2)
     ENDIF
-    DIM headers = HeaderMap(head$)
+    DIM headers AS MAP = HeaderMap(head$)
     parsed{"headers"} = headers
     parsed{"from"} = HeaderOf$(headers, "from")
     parsed{"to"} = ADDRESSES(HeaderOf$(headers, "to"))
@@ -733,44 +733,44 @@ EXPORT FUNC PARSE(eml$)
     RETURN parsed
 ENDFUNC
 
-EXPORT FUNC PARSEFILE(path$)
+EXPORT FUNC PARSEFILE(path$) AS MAP
     IF NOT FILE.EXISTS(path$) THEN THROW "MAIL: no such file " + path$
     RETURN PARSE(TXTREADER$(path$))
 ENDFUNC
 
 ' One header of a parsed message by its name in any case, or "".
-EXPORT FUNC HEADERVALUE$(parsed, name$)
-    DIM headers = parsed{"headers"}
+EXPORT FUNC HEADERVALUE$(parsed AS MAP, name$)
+    DIM headers AS MAP = parsed{"headers"}
     RETURN HeaderOf$(headers, LCASE$(name$))
 ENDFUNC
 
 ' The decoded bytes of an attachment of a parsed message.
-EXPORT FUNC ATTACHMENTDATA$(parsed, index)
-    DIM all_att = parsed{"att_base64"}
+EXPORT FUNC ATTACHMENTDATA$(parsed AS MAP, index AS DOUBLE)
+    DIM all_att AS ARRAY = parsed{"att_base64"}
     DIM data64$ = all_att[index]
     RETURN CODEC.BASE64_DECODE$(data64$)
 ENDFUNC
 
 ' Writes an attachment of a parsed message to a file.
-EXPORT SUB SAVEATTACHMENT(parsed, index, path$)
-    DIM all_att = parsed{"att_base64"}
+EXPORT SUB SAVEATTACHMENT(parsed AS MAP, index AS DOUBLE, path$)
+    DIM all_att AS ARRAY = parsed{"att_base64"}
     DIM data64$ = all_att[index]
     BINWRITER path$, CODEC.BASE64_DECODE$(data64$)
 ENDSUB
 
-FUNC HeaderMap(head$)
+FUNC HeaderMap(head$) AS MAP
     DIM out AS MAP
-    DIM lines = SPLIT(head$, gLF$)
+    DIM lines AS ARRAY = SPLIT(head$, gLF$)
     DIM name$ = ""
     DIM value$ = ""
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(lines) - 1
         DIM row$ = lines[i]
         IF LEN(row$) > 0 ANDALSO (LEFT$(row$, 1) = " " ORELSE LEFT$(row$, 1) = CHR$(9)) THEN
             value$ = value$ + " " + TRIM$(row$)
         ELSE
             IF name$ <> "" ANDALSO NOT MAP.EXISTS(out, name$) THEN out{name$} = DECODEHEADER$(TRIM$(value$))
-            DIM colon = INSTR(row$, ":")
+            DIM colon AS INTEGER = INSTR(row$, ":")
             IF colon > 0 THEN
                 name$ = LCASE$(TRIM$(LEFT$(row$, colon)))
                 value$ = MID$(row$, colon + 1)
@@ -783,7 +783,7 @@ FUNC HeaderMap(head$)
     RETURN out
 ENDFUNC
 
-FUNC HeaderOf$(headers, name$)
+FUNC HeaderOf$(headers AS MAP, name$)
     IF NOT MAP.EXISTS(headers, name$) THEN RETURN ""
     DIM value$ = headers{name$}
     RETURN value$
@@ -791,18 +791,18 @@ ENDFUNC
 
 ' A parameter of a header value like: text/plain; charset="utf-8".
 FUNC Param$(value$, key$)
-    DIM pieces = SPLIT(value$, ";")
-    DIM i = 0
+    DIM pieces AS ARRAY = SPLIT(value$, ";")
+    DIM i AS INTEGER = 0
     FOR i = 1 TO LEN(pieces) - 1
         DIM piece$ = TRIM$(pieces[i])
-        DIM eq = INSTR(piece$, "=")
+        DIM eq AS INTEGER = INSTR(piece$, "=")
         IF eq > 0 THEN
             DIM this_key$ = LCASE$(TRIM$(LEFT$(piece$, eq)))
             DIM this_value$ = TRIM$(MID$(piece$, eq + 1))
             IF LEN(this_value$) >= 2 ANDALSO LEFT$(this_value$, 1) = gQ$ ANDALSO RIGHT$(this_value$, 1) = gQ$ THEN this_value$ = MID$(this_value$, 1, LEN(this_value$) - 2)
             IF this_key$ = key$ THEN RETURN DECODEHEADER$(this_value$)
             IF this_key$ = key$ + "*" THEN
-                DIM quote_at = INSTR(this_value$, "''")
+                DIM quote_at AS INTEGER = INSTR(this_value$, "''")
                 IF quote_at >= 0 THEN this_value$ = MID$(this_value$, quote_at + 2)
                 RETURN PctDecode$(this_value$)
             ENDIF
@@ -812,12 +812,12 @@ FUNC Param$(value$, key$)
 ENDFUNC
 
 FUNC PctDecode$(text$)
-    DIM parts = []
-    DIM i = 0
+    DIM parts AS ARRAY = []
+    DIM i AS INTEGER = 0
     DO WHILE i < LEN(text$)
         DIM ch$ = MID$(text$, i, 1)
-        DIM hi = -1
-        DIM lo = -1
+        DIM hi AS INTEGER = -1
+        DIM lo AS INTEGER = -1
         IF ch$ = "%" ANDALSO i + 2 < LEN(text$) + 0 THEN
             hi = INSTR(gHexDigits$, UCASE$(MID$(text$, i + 1, 1)))
             lo = INSTR(gHexDigits$, UCASE$(MID$(text$, i + 2, 1)))
@@ -836,23 +836,23 @@ ENDFUNC
 ' One MIME entity: a multipart is split at its boundary and each part
 ' read in turn; a text part fills text or html once; everything with a
 ' file name, or a disposition of attachment, is an attachment.
-SUB ReadPart(parsed, headers, body$)
+SUB ReadPart(parsed AS MAP, headers AS MAP, body$)
     DIM content_type$ = HeaderOf$(headers, "content-type")
     IF content_type$ = "" THEN content_type$ = "text/plain"
-    DIM type_parts = SPLIT(content_type$, ";")
+    DIM type_parts AS ARRAY = SPLIT(content_type$, ";")
     DIM first_part$ = type_parts[0]
     DIM mime$ = LCASE$(TRIM$(first_part$))
     IF LEFT$(mime$, 10) = "multipart/" THEN
         DIM boundary$ = Param$(content_type$, "boundary")
         IF boundary$ <> "" THEN
             DIM marker$ = "--" + boundary$
-            DIM pieces = SPLIT(gLF$ + body$, gLF$ + marker$)
-            DIM i = 0
+            DIM pieces AS ARRAY = SPLIT(gLF$ + body$, gLF$ + marker$)
+            DIM i AS INTEGER = 0
             FOR i = 1 TO LEN(pieces) - 1
                 DIM piece$ = pieces[i]
                 IF LEFT$(piece$, 2) <> "--" THEN
                     IF LEFT$(piece$, 1) = gLF$ THEN piece$ = MID$(piece$, 1)
-                    DIM split_at = INSTR(piece$, gLF$ + gLF$)
+                    DIM split_at AS INTEGER = INSTR(piece$, gLF$ + gLF$)
                     DIM part_head$ = piece$
                     DIM part_body$ = ""
                     IF LEFT$(piece$, 1) = gLF$ THEN
@@ -874,7 +874,7 @@ SUB ReadPart(parsed, headers, body$)
     IF file_name$ = "" THEN file_name$ = Param$(content_type$, "name")
     DIM cid$ = HeaderOf$(headers, "content-id")
     cid$ = REPLACE$(REPLACE$(TRIM$(cid$), "<", ""), ">", "")
-    DIM is_attachment = file_name$ <> "" ORELSE LEFT$(LCASE$(TRIM$(disposition$)), 10) = "attachment"
+    DIM is_attachment AS BOOLEAN = file_name$ <> "" ORELSE LEFT$(LCASE$(TRIM$(disposition$)), 10) = "attachment"
     IF NOT is_attachment ANDALSO (mime$ = "text/plain" ORELSE mime$ = "text/html") THEN
         DIM decoded$ = body$
         IF transfer$ = "quoted-printable" THEN decoded$ = QPDECODE$(REPLACE$(body$, gLF$, gCRLF$))
@@ -898,19 +898,19 @@ SUB ReadPart(parsed, headers, body$)
         data64$ = CODEC.BASE64_ENCODE$(body$)
     ENDIF
     IF file_name$ = "" THEN file_name$ = "part" + STR$(LEN(parsed{"att_names"}) + 1)
-    DIM names = parsed{"att_names"}
+    DIM names AS ARRAY = parsed{"att_names"}
     PUSH(names, file_name$)
     parsed{"att_names"} = names
-    DIM mimes = parsed{"att_mimes"}
+    DIM mimes AS ARRAY = parsed{"att_mimes"}
     PUSH(mimes, mime$)
     parsed{"att_mimes"} = mimes
-    DIM cids = parsed{"att_cids"}
+    DIM cids AS ARRAY = parsed{"att_cids"}
     PUSH(cids, cid$)
     parsed{"att_cids"} = cids
-    DIM sizes = parsed{"att_sizes"}
+    DIM sizes AS ARRAY = parsed{"att_sizes"}
     PUSH(sizes, LEN(CODEC.BASE64_DECODE$(data64$)))
     parsed{"att_sizes"} = sizes
-    DIM datas = parsed{"att_base64"}
+    DIM datas AS ARRAY = parsed{"att_base64"}
     PUSH(datas, data64$)
     parsed{"att_base64"} = datas
 ENDSUB

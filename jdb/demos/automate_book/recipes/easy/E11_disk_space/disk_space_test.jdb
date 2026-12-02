@@ -15,9 +15,9 @@ TXTWRITER PATH.JOIN$(videos$, "intro.mp4"), REPEAT$("v", 3000)
 TXTWRITER PATH.JOIN$(docs$, "letter.docx"), REPEAT$("d", 700)
 TXTWRITER PATH.JOIN$(root$, "notes.txt"), REPEAT$("n", 100)
 
-FUNC Folder(scan, name$)
-    DIM folders = scan{"folders"}
-    DIM k = 0
+FUNC Folder(scan AS MAP, name$) AS DOUBLE
+    DIM folders AS ARRAY = scan{"folders"}
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(folders) - 1
         IF folders[k][0] = name$ THEN RETURN folders[k][1]
     NEXT k
@@ -25,7 +25,7 @@ FUNC Folder(scan, name$)
 ENDFUNC
 
 TESTKIT.SUITE("scanning")
-DIM scan = DISKSPACE.SCAN(root$)
+DIM scan AS MAP = DISKSPACE.SCAN(root$)
 TESTKIT.EQ(scan{"total"}, 8800, "every byte under the folder")
 TESTKIT.EQ(Folder(scan, "Videos"), 8000, "a folder counts its subfolders")
 TESTKIT.EQ(Folder(scan, "Documents"), 700, "another folder")
@@ -33,11 +33,11 @@ TESTKIT.EQ(Folder(scan, "(files here)"), 100, "the loose files")
 TESTKIT.EQ(LEN(scan{"files"}), 4, "four files")
 
 TESTKIT.SUITE("ordering")
-DIM big = DISKSPACE.LARGEST(scan{"files"}, 0, 2)
+DIM big AS ARRAY = DISKSPACE.LARGEST(scan{"files"}, 0, 2)
 TESTKIT.EQ(LEN(big), 2, "the two largest files")
 TESTKIT.EQ(PATH.BASENAME$(big[0][1]), "lake.mp4", "the largest first")
 TESTKIT.EQ(PATH.BASENAME$(big[1][1]), "intro.mp4", "then the next")
-DIM top = DISKSPACE.LARGEST(scan{"folders"}, 1, 10)
+DIM top AS ARRAY = DISKSPACE.LARGEST(scan{"folders"}, 1, 10)
 TESTKIT.EQ(top[0][0], "Videos", "the largest folder first")
 TESTKIT.EQ(LEN(DISKSPACE.LARGEST([], 0, 5)), 0, "an empty list")
 

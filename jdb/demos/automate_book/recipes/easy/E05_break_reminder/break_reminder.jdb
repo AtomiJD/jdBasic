@@ -8,22 +8,24 @@
 
 IMPORT WORKCONF, BREAKS
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "break_reminder."
 DIM start$ = WORKCONF.VALUE(cfg, key$ + "start", "08:30")
 DIM end$ = WORKCONF.VALUE(cfg, key$ + "end", "17:30")
-DIM every = WORKCONF.VALUE(cfg, key$ + "every_minutes", 50)
-DIM weekdays = WORKCONF.VALUE(cfg, key$ + "workdays_only", TRUE)
+DIM every AS DOUBLE = WORKCONF.VALUE(cfg, key$ + "every_minutes", 50)
+DIM weekdays AS BOOLEAN = _
+    WORKCONF.VALUE(cfg, key$ + "workdays_only", TRUE)
 DIM text$ = "Time for a break: stand up, stretch, drink some water."
 DIM message$ = WORKCONF.VALUE(cfg, key$ + "message", text$)
 DIM home$ = "~/Documents/AutomateWork/logs/break_reminder.txt"
 DIM state$ = WORKCONF.FOLDER$(cfg, key$ + "state_file", home$)
-DIM dry_run = WORKCONF.FLAG("dry-run")
+DIM dry_run AS BOOLEAN = WORKCONF.FLAG("dry-run")
 
 DIM last$ = ""
 IF FILE.EXISTS(state$) THEN last$ = TRIM$(TXTREADER$(state$))
-DIM moment = NOW()
-DIM due = BREAKS.DUE(moment, last$, start$, end$, every, weekdays)
+DIM moment AS DATE = NOW()
+DIM due AS BOOLEAN = _
+    BREAKS.DUE(moment, last$, start$, end$, every, weekdays)
 IF NOT due THEN
     PRINT "No break due."
 ELSEIF dry_run THEN
@@ -35,5 +37,5 @@ ELSEIF NOT OS.FEATURE("FORMS") THEN
 ELSE
     MKDIR PATH.DIRNAME$(state$)
     TXTWRITER state$, BREAKS.STAMP$(moment)
-    DIM button = MSGBOX(message$, 64, "Break Reminder")
+    DIM button AS VARIANT = MSGBOX(message$, 64, "Break Reminder")
 ENDIF

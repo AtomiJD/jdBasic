@@ -12,20 +12,21 @@
 EXPORT MODULE TESTRUN
 
 ' The folders below root$, root$ itself first, three levels deep.
-EXPORT FUNC FOLDERS(root$)
-    DIM out = [root$]
-    DIM k = 0
+EXPORT FUNC FOLDERS(root$) AS ARRAY
+    DIM out AS ARRAY = [root$]
+    DIM k AS INTEGER = 0
     DO WHILE k < LEN(out)
         DIM here$ = out[k]
         DIM rest$ = MID$(here$, LEN(root$), LEN(here$))
-        DIM depth = LEN(SPLIT(rest$, "/"))
+        DIM depth AS INTEGER = LEN(SPLIT(rest$, "/"))
         IF depth <= 3 THEN
-            DIM names = SORT(FILE.LIST(PATH.JOIN$(here$, "*")))
-            DIM j = 0
+            DIM names AS ARRAY = _
+                SORT(FILE.LIST(PATH.JOIN$(here$, "*")))
+            DIM j AS INTEGER = 0
             FOR j = 0 TO LEN(names) - 1
                 DIM name$ = names[j]
                 DIM sub$ = here$ + "/" + name$
-                DIM hidden = LEFT$(name$, 1) = "."
+                DIM hidden AS BOOLEAN = LEFT$(name$, 1) = "."
                 IF FILE.ISDIR(sub$) ANDALSO NOT hidden THEN
                     PUSH(out, sub$)
                 ENDIF
@@ -37,14 +38,14 @@ EXPORT FUNC FOLDERS(root$)
 ENDFUNC
 
 ' The test files below root$, sorted by path.
-EXPORT FUNC FIND(root$)
-    DIM dirs = FOLDERS(root$)
-    DIM out = []
-    DIM k = 0
-    DIM j = 0
+EXPORT FUNC FIND(root$) AS ARRAY
+    DIM dirs AS ARRAY = FOLDERS(root$)
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR k = 0 TO LEN(dirs) - 1
         DIM dir$ = dirs[k]
-        DIM names = FILE.LIST(PATH.JOIN$(dir$, "*.jdb"))
+        DIM names AS ARRAY = FILE.LIST(PATH.JOIN$(dir$, "*.jdb"))
         FOR j = 0 TO LEN(names) - 1
             DIM name$ = names[j]
             IF ENDSWITH(name$, "_test.jdb") ORELSE _
@@ -78,17 +79,17 @@ ENDFUNC
 
 ' The module search path for the tests, as full paths: the folders
 ' given first, then every folder below root$ that holds a .jdb file.
-EXPORT FUNC SEARCH_PATH$(root$, first)
-    DIM parts = []
-    DIM k = 0
+EXPORT FUNC SEARCH_PATH$(root$, first AS ARRAY)
+    DIM parts AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(first) - 1
         DIM given$ = first[k]
         PUSH(parts, ABSOLUTE$(given$))
     NEXT k
-    DIM dirs = FOLDERS(root$)
+    DIM dirs AS ARRAY = FOLDERS(root$)
     FOR k = 0 TO LEN(dirs) - 1
         DIM dir$ = dirs[k]
-        DIM sources = FILE.LIST(PATH.JOIN$(dir$, "*.jdb"))
+        DIM sources AS ARRAY = FILE.LIST(PATH.JOIN$(dir$, "*.jdb"))
         IF LEN(sources) > 0 THEN PUSH(parts, dir$)
     NEXT k
     RETURN JOIN(parts, ";")
@@ -98,7 +99,7 @@ ENDFUNC
 EXPORT FUNC PLAIN$(text$)
     DIM esc$ = CHR$(27)
     DIM out$ = ""
-    DIM i = 0
+    DIM i AS INTEGER = 0
     DO WHILE i < LEN(text$)
         DIM c$ = MID$(text$, i, 1)
         IF c$ = esc$ THEN
@@ -115,13 +116,13 @@ ENDFUNC
 
 ' The counts of a TESTKIT summary line ("12 passed, 1 failed"), as
 ' a map with "passed" and "failed"; both -1 when there is none.
-EXPORT FUNC COUNTS(output$)
-    DIM out = {"passed": -1, "failed": -1}
+EXPORT FUNC COUNTS(output$) AS MAP
+    DIM out AS MAP = {"passed": -1, "failed": -1}
     DIM text$ = REPLACE$(PLAIN$(output$), CHR$(13), "")
-    DIM lines = SPLIT(text$, CHR$(10))
-    DIM k = 0
+    DIM lines AS ARRAY = SPLIT(text$, CHR$(10))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(lines) - 1
-        DIM words = SPLIT(TRIM$(lines[k]), " ")
+        DIM words AS ARRAY = SPLIT(TRIM$(lines[k]), " ")
         IF LEN(words) >= 4 ANDALSO words[1] = "passed," THEN
             out{"passed"} = VAL(words[0])
             out{"failed"} = VAL(words[2])
@@ -132,29 +133,30 @@ ENDFUNC
 
 FUNC LastLine$(output$)
     DIM text$ = TRIM$(REPLACE$(PLAIN$(output$), CHR$(13), ""))
-    DIM lines = SPLIT(text$, CHR$(10))
+    DIM lines AS ARRAY = SPLIT(text$, CHR$(10))
     IF LEN(lines) = 0 THEN RETURN ""
     RETURN lines[LEN(lines) - 1]
 ENDFUNC
 
 ' Runs one test in its folder, ended after limit_s seconds: a test
 ' that waits for the network or for a key must not hold up the rest.
-FUNC RunOnce(jdbasic$, file$, limit_s)
-    DIM t0 = TICK()
+FUNC RunOnce(jdbasic$, file$, limit_s AS DOUBLE) AS MAP
+    DIM t0 AS DOUBLE = TICK()
     DIM program$ = jdbasic$
     IF INSTR(program$, "/") >= 0 ORELSE INSTR(program$, "\") >= 0 THEN
         program$ = ABSOLUTE$(program$)
     ENDIF
     DIM full$ = ABSOLUTE$(file$)
     DIM log$ = MKTEMP$("testrun") + ".txt"
-    DIM opts = {"output": log$, "hidden": TRUE}
+    DIM opts AS MAP = {"output": log$, "hidden": TRUE}
     opts{"cwd"} = PATH.DIRNAME$(full$)
-    DIM pid = OS.SPAWN(program$, [PATH.BASENAME$(full$)], opts)
-    DIM code = OS.WAIT(pid, limit_s * 1000)
-    DIM timed_out = TYPEOF(code) = "NONE"
+    DIM pid AS DOUBLE = _
+        OS.SPAWN(program$, [PATH.BASENAME$(full$)], opts)
+    DIM code AS VARIANT = OS.WAIT(pid, limit_s * 1000)
+    DIM timed_out AS BOOLEAN = TYPEOF(code) = "NONE"
     IF timed_out THEN
-        DIM ended = OS.KILL(pid)
-        DIM gone = OS.WAIT(pid, 5000)
+        DIM ended AS BOOLEAN = OS.KILL(pid)
+        DIM gone AS DOUBLE = OS.WAIT(pid, 5000)
         code = -1
     ENDIF
     DIM output$ = ""
@@ -167,8 +169,8 @@ FUNC RunOnce(jdbasic$, file$, limit_s)
             output$ = output$ + CHR$(10) + "not ended: " + ERRMSG$
         ENDTRY
     ENDIF
-    DIM c = COUNTS(output$)
-    DIM out = {"file": file$, "exit": code}
+    DIM c AS MAP = COUNTS(output$)
+    DIM out AS MAP = {"file": file$, "exit": code}
     out{"ok"} = code = 0 ANDALSO c{"failed"} <= 0
     out{"timeout"} = timed_out
     out{"passed"} = c{"passed"}
@@ -185,16 +187,17 @@ ENDFUNC
 ' search$, ended after limit_s seconds. A test that fails is run a
 ' second time: "status" is "ok", "flaky" when only the second run
 ' passed, or "failed"; one that ran out of time is not tried again.
-EXPORT FUNC RUN_ONE(jdbasic$, file$, search$, limit_s)
-    DIM parts = SPLIT(search$, ";")
-    DIM full = []
-    DIM k = 0
+EXPORT FUNC RUN_ONE(jdbasic$, file$, search$, _
+    limit_s AS DOUBLE) AS MAP
+    DIM parts AS ARRAY = SPLIT(search$, ";")
+    DIM full AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(parts) - 1
         DIM part$ = parts[k]
         IF part$ <> "" THEN PUSH(full, ABSOLUTE$(part$))
     NEXT k
     SETENV "JDBASIC_PATH", JOIN(full, ";")
-    DIM first = RunOnce(jdbasic$, file$, limit_s)
+    DIM first AS MAP = RunOnce(jdbasic$, file$, limit_s)
     IF first{"ok"} THEN
         first{"status"} = "ok"
         RETURN first
@@ -203,7 +206,7 @@ EXPORT FUNC RUN_ONE(jdbasic$, file$, search$, limit_s)
         first{"status"} = "failed"
         RETURN first
     ENDIF
-    DIM again = RunOnce(jdbasic$, file$, limit_s)
+    DIM again AS MAP = RunOnce(jdbasic$, file$, limit_s)
     IF again{"ok"} THEN
         again{"status"} = "flaky"
         RETURN again
@@ -213,9 +216,10 @@ EXPORT FUNC RUN_ONE(jdbasic$, file$, search$, limit_s)
 ENDFUNC
 
 ' Runs every test of the list and answers one result map per test.
-EXPORT FUNC RUN_ALL(jdbasic$, files, search$, limit_s)
-    DIM out = []
-    DIM k = 0
+EXPORT FUNC RUN_ALL(jdbasic$, files AS ARRAY, search$, _
+    limit_s AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(files) - 1
         DIM file$ = files[k]
         PUSH(out, RUN_ONE(jdbasic$, file$, search$, limit_s))
@@ -224,11 +228,11 @@ EXPORT FUNC RUN_ALL(jdbasic$, files, search$, limit_s)
 ENDFUNC
 
 ' How many results have the status, "ok", "flaky" or "failed".
-EXPORT FUNC TALLY_OF(results, status$)
-    DIM n = 0
-    DIM k = 0
+EXPORT FUNC TALLY_OF(results AS ARRAY, status$) AS DOUBLE
+    DIM n AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(results) - 1
-        DIM r = results[k]
+        DIM r AS MAP = results[k]
         IF r{"status"} = status$ THEN n = n + 1
     NEXT k
     RETURN n
@@ -236,19 +240,19 @@ ENDFUNC
 
 ' The results as a report: a summary line, then one line per test,
 ' the failed ones first with the last line they printed.
-EXPORT FUNC REPORT$(results, when$)
+EXPORT FUNC REPORT$(results AS ARRAY, when$)
     DIM LF$ = CHR$(10)
-    DIM bad = TALLY_OF(results, "failed")
+    DIM bad AS DOUBLE = TALLY_OF(results, "failed")
     DIM out$ = "Test report " + when$ + ": " + STR$(LEN(results))
     out$ = out$ + " tests, " + STR$(bad) + " failed, "
-    DIM flaky = TALLY_OF(results, "flaky")
+    DIM flaky AS DOUBLE = TALLY_OF(results, "flaky")
     out$ = out$ + STR$(flaky) + " flaky" + LF$ + LF$
-    DIM order = ["failed", "flaky", "ok"]
-    DIM s = 0
-    DIM k = 0
+    DIM order AS ARRAY = ["failed", "flaky", "ok"]
+    DIM s AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR s = 0 TO 2
         FOR k = 0 TO LEN(results) - 1
-            DIM r = results[k]
+            DIM r AS MAP = results[k]
             IF r{"status"} = order[s] THEN
                 DIM word$ = UCASE$(order[s])
                 IF MAP.EXISTS(r, "timeout") THEN

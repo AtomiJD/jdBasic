@@ -8,8 +8,8 @@ EXPORT MODULE INVOICE_WORD
 IMPORT DOCX, INVOICES
 
 ' The invoice as a Word file: the same parts as the PDF page.
-EXPORT SUB WRITE(inv, number$, company, path$)
-    DIM doc = DOCX.NEW()
+EXPORT SUB WRITE(inv AS VARIANT, number$, company AS VARIANT, path$)
+    DIM doc AS MAP = DOCX.NEW()
     DOCX.LANGUAGE(doc, "en-GB")
     DOCX.TITLE(doc, "Invoice " + number$)
     DOCX.PARAGRAPH(doc, "**" + company{"name"} + "**")
@@ -18,8 +18,8 @@ EXPORT SUB WRITE(inv, number$, company, path$)
         DOCX.PARAGRAPH(doc, "Tax number: " + company{"tax_id"})
     ENDIF
     DOCX.PARAGRAPH(doc, inv{"customer"})
-    DIM lines = inv{"address"}
-    DIM k = 0
+    DIM lines AS VARIANT = inv{"address"}
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(lines) - 1
         DOCX.PARAGRAPH(doc, lines[k])
     NEXT k

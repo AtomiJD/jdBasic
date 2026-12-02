@@ -14,7 +14,7 @@ EXPORT MODULE SLIDES
 
 IMPORT PPTX
 
-FUNC NewSlide(kind$, title$)
+FUNC NewSlide(kind$, title$) AS MAP
     DIM s AS MAP
     s{"kind"} = kind$
     s{"title"} = title$
@@ -27,7 +27,7 @@ FUNC NewSlide(kind$, title$)
 ENDFUNC
 
 ' The cells of a Markdown table line, trimmed.
-FUNC Cells(t$)
+FUNC Cells(t$) AS ARRAY
     DIM inner$ = TRIM$(t$)
     IF LEFT$(inner$, 1) = "|" THEN inner$ = MID$(inner$, 1)
     IF RIGHT$(inner$, 1) = "|" THEN
@@ -37,7 +37,7 @@ FUNC Cells(t$)
 ENDFUNC
 
 ' Whether a table line only separates the header, such as |---|---|.
-FUNC IsRule(t$)
+FUNC IsRule(t$) AS BOOLEAN
     DIM rest$ = REPLACE$(REPLACE$(TRIM$(t$), "|", ""), "-", "")
     rest$ = REPLACE$(rest$, ":", "")
     RETURN TRIM$(rest$) = ""
@@ -48,13 +48,13 @@ ENDFUNC
 ' point ("  - point" one level in), "![text](file)" a picture, lines
 ' of "| a | b |" a table, and "> text" the speaker notes. Pictures are
 ' looked up from base$. Answers "slides" and "errors".
-EXPORT FUNC FROM_OUTLINE(text$, base$)
-    DIM slides = []
-    DIM errors = []
-    DIM src = SPLIT(REPLACE$(text$, CHR$(13), ""), CHR$(10))
+EXPORT FUNC FROM_OUTLINE(text$, base$) AS MAP
+    DIM slides AS ARRAY = []
+    DIM errors AS ARRAY = []
+    DIM src AS ARRAY = SPLIT(REPLACE$(text$, CHR$(13), ""), CHR$(10))
     DIM cur AS MAP
-    DIM have = FALSE
-    DIM k = 0
+    DIM have AS BOOLEAN = FALSE
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(src) - 1
         DIM raw$ = src[k]
         DIM t$ = TRIM$(raw$)
@@ -73,11 +73,11 @@ EXPORT FUNC FROM_OUTLINE(text$, base$)
         ELSEIF STARTSWITH(t$, "- ") ORELSE STARTSWITH(t$, "* ") THEN
             DIM point$ = TRIM$(MID$(t$, 2))
             IF STARTSWITH(raw$, "  ") THEN point$ = "  " + point$
-            DIM points = cur{"bullets"}
+            DIM points AS ARRAY = cur{"bullets"}
             PUSH(points, point$)
             cur{"bullets"} = points
         ELSEIF STARTSWITH(t$, "![") ANDALSO INSTR(t$, "](") > 0 THEN
-            DIM open_at = INSTR(t$, "](")
+            DIM open_at AS INTEGER = INSTR(t$, "](")
             DIM file$ = MID$(t$, open_at + 2, LEN(t$) - open_at - 3)
             DIM pic$ = PATH.JOIN$(base$, file$)
             IF NOT FILE.EXISTS(pic$) THEN
@@ -87,7 +87,7 @@ EXPORT FUNC FROM_OUTLINE(text$, base$)
             ENDIF
         ELSEIF STARTSWITH(t$, "|") THEN
             IF NOT IsRule(t$) THEN
-                DIM rows = cur{"table"}
+                DIM rows AS ARRAY = cur{"table"}
                 PUSH(rows, Cells(t$))
                 cur{"table"} = rows
             ENDIF
@@ -108,8 +108,8 @@ EXPORT FUNC FROM_OUTLINE(text$, base$)
 ENDFUNC
 
 ' The number of the column named name$ in a header row, -1 if none.
-FUNC ColumnOf(header, name$)
-    DIM k = 0
+FUNC ColumnOf(header AS ARRAY, name$) AS DOUBLE
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(header) - 1
         DIM h$ = LCASE$(TRIM$("" + header[k]))
         IF h$ = name$ THEN RETURN k
@@ -117,7 +117,7 @@ FUNC ColumnOf(header, name$)
     RETURN -1
 ENDFUNC
 
-FUNC CellOf$(row, col)
+FUNC CellOf$(row AS ARRAY, col AS DOUBLE)
     IF col < 0 ORELSE col >= LEN(row) THEN RETURN ""
     RETURN TRIM$("" + row[col])
 ENDFUNC
@@ -125,25 +125,25 @@ ENDFUNC
 ' The slides of a sheet with the columns Title, Points, Picture and
 ' Notes (Points separated by ";"). The first row under the header is
 ' the title slide, its Points the line below the title.
-EXPORT FUNC FROM_ROWS(rows, base$)
-    DIM slides = []
-    DIM errors = []
+EXPORT FUNC FROM_ROWS(rows AS ARRAY, base$) AS MAP
+    DIM slides AS ARRAY = []
+    DIM errors AS ARRAY = []
     IF LEN(rows) < 2 THEN
         PUSH(errors, "the sheet needs a header and a row per slide")
         RETURN {"slides": slides, "errors": errors}
     ENDIF
-    DIM header = rows[0]
-    DIM c_title = ColumnOf(header, "title")
-    DIM c_points = ColumnOf(header, "points")
-    DIM c_pic = ColumnOf(header, "picture")
-    DIM c_notes = ColumnOf(header, "notes")
+    DIM header AS ARRAY = rows[0]
+    DIM c_title AS DOUBLE = ColumnOf(header, "title")
+    DIM c_points AS DOUBLE = ColumnOf(header, "points")
+    DIM c_pic AS DOUBLE = ColumnOf(header, "picture")
+    DIM c_notes AS DOUBLE = ColumnOf(header, "notes")
     IF c_title < 0 THEN
         PUSH(errors, "the sheet has no column Title")
         RETURN {"slides": slides, "errors": errors}
     ENDIF
-    DIM r = 0
+    DIM r AS INTEGER = 0
     FOR r = 1 TO LEN(rows) - 1
-        DIM row = rows[r]
+        DIM row AS ARRAY = rows[r]
         DIM title$ = CellOf$(row, c_title)
         IF title$ = "" THEN CONTINUEFOR
         DIM points$ = CellOf$(row, c_points)
@@ -153,7 +153,7 @@ EXPORT FUNC FROM_ROWS(rows, base$)
             s{"subtitle"} = points$
         ELSE
             s = NewSlide("content", title$)
-            DIM parts = SELECT(LAMBDA p$ -> TRIM$(p$), _
+            DIM parts AS ARRAY = SELECT(LAMBDA p$ -> TRIM$(p$), _
                 SPLIT(points$, ";"))
             s{"bullets"} = FILTER(LAMBDA p$ -> p$ <> "", parts)
         ENDIF
@@ -175,24 +175,24 @@ EXPORT FUNC FROM_ROWS(rows, base$)
 ENDFUNC
 
 ' One line per slide for a dry run.
-EXPORT FUNC PLAN_LINES(slides)
-    DIM out = []
-    DIM k = 0
+EXPORT FUNC PLAN_LINES(slides AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(slides) - 1
-        DIM s = slides[k]
+        DIM s AS MAP = slides[k]
         DIM text$ = STR$(k + 1) + " " + s{"title"}
         IF s{"kind"} = "title" THEN text$ = text$ + " (title slide)"
-        DIM parts = []
-        DIM n_points = LEN(s{"bullets"})
+        DIM parts AS ARRAY = []
+        DIM n_points AS INTEGER = LEN(s{"bullets"})
         IF n_points > 0 THEN PUSH(parts, STR$(n_points) + " points")
-        DIM pct = PPTX.BULLET_SCALE(s{"bullets"})
+        DIM pct AS DOUBLE = PPTX.BULLET_SCALE(s{"bullets"})
         IF n_points > 0 ANDALSO pct < 100 THEN
             PUSH(parts, "shown at " + STR$(pct) + " % to fit")
         ENDIF
         DIM pic$ = s{"image"}
         DIM pic_name$ = PATH.BASENAME$(pic$)
         IF pic$ <> "" THEN PUSH(parts, "picture " + pic_name$)
-        DIM n_rows = LEN(s{"table"})
+        DIM n_rows AS INTEGER = LEN(s{"table"})
         IF n_rows > 0 THEN PUSH(parts, STR$(n_rows) + " table rows")
         IF s{"notes"} <> "" THEN PUSH(parts, "notes")
         IF LEN(parts) > 0 THEN
@@ -204,12 +204,12 @@ EXPORT FUNC PLAN_LINES(slides)
 ENDFUNC
 
 ' Writes the slides as a PowerPoint file; answers how many.
-EXPORT FUNC BUILD(slides, title$, path$)
-    DIM deck = PPTX.NEW(title$)
-    DIM k = 0
+EXPORT FUNC BUILD(slides AS ARRAY, title$, path$) AS DOUBLE
+    DIM deck AS MAP = PPTX.NEW(title$)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(slides) - 1
-        DIM s = slides[k]
-        DIM n = 0
+        DIM s AS MAP = slides[k]
+        DIM n AS DOUBLE = 0
         IF s{"kind"} = "title" THEN
             n = PPTX.TITLE_SLIDE(deck, s{"title"}, s{"subtitle"})
         ELSE
@@ -217,7 +217,7 @@ EXPORT FUNC BUILD(slides, title$, path$)
         ENDIF
         DIM pic$ = s{"image"}
         IF pic$ <> "" THEN PPTX.IMAGE(deck, pic$)
-        DIM rows = s{"table"}
+        DIM rows AS ARRAY = s{"table"}
         IF LEN(rows) > 0 THEN PPTX.TABLE(deck, rows, TRUE)
         DIM notes$ = s{"notes"}
         IF notes$ <> "" THEN PPTX.NOTES(deck, notes$)
@@ -229,8 +229,8 @@ ENDFUNC
 ' out_dir$ when it is not "".
 EXPORT FUNC TARGET$(source$, out_dir$)
     DIM name$ = PATH.BASENAME$(source$)
-    DIM dot = -1
-    DIM k = 0
+    DIM dot AS DOUBLE = -1
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(name$) - 1
         IF MID$(name$, k, 1) = "." THEN dot = k
     NEXT k
@@ -246,7 +246,7 @@ ENDFUNC
 EXPORT FUNC FREE_PATH$(path$)
     IF NOT FILE.EXISTS(path$) THEN RETURN path$
     DIM stem$ = LEFT$(path$, LEN(path$) - 5)
-    DIM n = 2
+    DIM n AS INTEGER = 2
     DO WHILE FILE.EXISTS(stem$ + " (" + STR$(n) + ").pptx")
         n = n + 1
     LOOP
@@ -254,8 +254,8 @@ EXPORT FUNC FREE_PATH$(path$)
 ENDFUNC
 
 ' The first argument on the command line that is not an option.
-EXPORT FUNC SOURCE_ARG$(argv)
-    DIM k = 1
+EXPORT FUNC SOURCE_ARG$(argv AS ARRAY)
+    DIM k AS INTEGER = 1
     DO WHILE k < LEN(argv)
         DIM a$ = argv[k]
         IF a$ = "--config" THEN

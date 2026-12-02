@@ -7,8 +7,8 @@ IMPORT TESTKIT, TICKETSYNC, JDWEB
 DIM LF$ = CHR$(10)
 DIM gTitles AS MAP
 DIM gStates AS MAP
-DIM gCalls = []
-DIM gBusy = 1
+DIM gCalls AS ARRAY = []
+DIM gBusy AS INTEGER = 1
 DIM gAuth$ = ""
 gTitles{"101"} = "Fix VAT rounding in the report"
 gStates{"101"} = "open"
@@ -25,7 +25,7 @@ gOwners{"103"} = "lena"
 gOwners{"104"} = "lena"
 
 ' One ticket by its number, whoever has it now.
-FUNC GetTicket(request)
+FUNC GetTicket(request AS MAP) AS MAP
     DIM id$ = JDWEB.PARAM$(request, "id")
     IF NOT MAP.EXISTS(gTitles, id$) THEN RETURN JDWEB.REPLY("no", 404, "text/plain")
     DIM t AS MAP
@@ -36,16 +36,16 @@ FUNC GetTicket(request)
     RETURN JDWEB.REPLY_JSON(t)
 ENDFUNC
 
-FUNC ListTickets(request)
+FUNC ListTickets(request AS MAP) AS MAP
     DIM who$ = JDWEB.PARAM$(request, "assignee")
-    DIM page = 1
-    DIM per = 100
+    DIM page AS INTEGER = 1
+    DIM per AS INTEGER = 100
     IF JDWEB.PARAM$(request, "page") <> "" THEN page = CINT(VAL(JDWEB.PARAM$(request, "page")))
     IF JDWEB.PARAM$(request, "per_page") <> "" THEN per = CINT(VAL(JDWEB.PARAM$(request, "per_page")))
     PUSH(gCalls, "GET " + who$)
-    DIM hs = request{"headers"}
-    DIM names = MAP.KEYS(hs)
-    DIM h = 0
+    DIM hs AS MAP = request{"headers"}
+    DIM names AS ARRAY = MAP.KEYS(hs)
+    DIM h AS INTEGER = 0
     FOR h = 0 TO LEN(names) - 1
         DIM hn$ = names[h]
         IF LCASE$(hn$) = "authorization" THEN gAuth$ = hs{hn$}
@@ -54,12 +54,12 @@ FUNC ListTickets(request)
         gBusy = gBusy - 1
         RETURN JDWEB.REPLY("busy", 503, "text/plain")
     ENDIF
-    DIM all = []
-    DIM ids = SORT(MAP.KEYS(gTitles))
-    DIM k = 0
+    DIM all AS ARRAY = []
+    DIM ids AS ARRAY = SORT(MAP.KEYS(gTitles))
+    DIM k AS DOUBLE = 0
     FOR k = 0 TO LEN(ids) - 1
         DIM id$ = ids[k]
-        DIM mine = TRUE
+        DIM mine AS BOOLEAN = TRUE
         IF MAP.EXISTS(gOwners, id$) THEN mine = gOwners{id$} = who$
         IF gStates{id$} = "open" ANDALSO mine THEN
             DIM t AS MAP
@@ -68,16 +68,16 @@ FUNC ListTickets(request)
             PUSH(all, t)
         ENDIF
     NEXT k
-    DIM out = []
+    DIM out AS ARRAY = []
     FOR k = (page - 1) * per TO page * per - 1
         IF k < LEN(all) THEN PUSH(out, all[k])
     NEXT k
     RETURN JDWEB.REPLY_JSON(out)
 ENDFUNC
 
-FUNC ChangeTicket(request)
+FUNC ChangeTicket(request AS MAP) AS MAP
     DIM id$ = JDWEB.PARAM$(request, "id")
-    DIM body = JSON.PARSE(request{"body"})
+    DIM body AS MAP = JSON.PARSE(request{"body"})
     gStates{id$} = body{"state"}
     PUSH(gCalls, "PATCH " + id$ + " " + body{"state"})
     DIM t AS MAP
@@ -86,8 +86,8 @@ FUNC ChangeTicket(request)
     RETURN JDWEB.REPLY_JSON(t)
 ENDFUNC
 
-FUNC NewTicket(request)
-    DIM body = JSON.PARSE(request{"body"})
+FUNC NewTicket(request AS MAP) AS MAP
+    DIM body AS MAP = JSON.PARSE(request{"body"})
     DIM id$ = "105"
     gTitles{id$} = body{"title"}
     gStates{id$} = "open"
@@ -98,15 +98,15 @@ FUNC NewTicket(request)
     RETURN JDWEB.REPLY_JSON(t, 201)
 ENDFUNC
 
-FUNC FreePort(seed$)
+FUNC FreePort(seed$) AS DOUBLE
     DIM hex$ = CODEC.SHA256$(seed$)
-    DIM port = 0
-    DIM i = 0
+    DIM port AS DOUBLE = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO 3
         port = port * 16 + INSTR("0123456789abcdef", MID$(hex$, i, 1))
     NEXT i
     port = 20000 + port MOD 30000
-    DIM last_port = port + 50
+    DIM last_port AS DOUBLE = port + 50
     DO WHILE NOT JDWEB.LISTEN(port) ANDALSO port < last_port
         port = port + 1
     LOOP
@@ -122,7 +122,7 @@ todo$ = todo$ + "- [ ] Call Jonas about the plan" + LF$
 todo$ = todo$ + LF$ + "Notes stay as they are." + LF$
 
 TESTKIT.SUITE("the to-do file")
-DIM items = TICKETSYNC.PARSE(todo$)
+DIM items AS ARRAY = TICKETSYNC.PARSE(todo$)
 TESTKIT.EQ(LEN(items), 8, "every line is an item")
 TESTKIT.EQ(items[0]{"kind"}, "text", "a heading is text")
 TESTKIT.EQ(items[1]{"id"}, "101", "a task names its ticket")
@@ -137,11 +137,12 @@ JDWEB.GET("/api/tickets/:id", GetTicket@)
 JDWEB.PATCH("/api/tickets/:id", ChangeTicket@)
 JDWEB.POST("/api/tickets", NewTicket@)
 DIM folder$ = MKTEMP$("ticketsync")
-DIM port = FreePort(folder$)
-DIM api = TICKETSYNC.SESSION("http://127.0.0.1:" + STR$(port), "tk-1")
+DIM port AS DOUBLE = FreePort(folder$)
+DIM api AS MAP = _
+    TICKETSYNC.SESSION("http://127.0.0.1:" + STR$(port), "tk-1")
 
 TESTKIT.SUITE("the tracker")
-DIM open = TICKETSYNC.OPEN_TICKETS(api, "lena")
+DIM open AS ARRAY = TICKETSYNC.OPEN_TICKETS(api, "lena")
 TESTKIT.EQ(LEN(open), 3, "the open tickets")
 TESTKIT.EQ(gCalls[0], "GET lena", "of the person")
 TESTKIT.EQ(LEN(gCalls), 2, "a busy tracker is asked again")
@@ -149,16 +150,16 @@ TESTKIT.EQ(gAuth$, "Bearer tk-1", "with the token")
 TESTKIT.EQ(open[0]{"id"}, "101", "ids as text")
 
 TESTKIT.SUITE("the plan")
-DIM parsed = TICKETSYNC.PARSE(todo$)
-DIM closed = TICKETSYNC.CLOSED(api, parsed, open)
+DIM parsed AS ARRAY = TICKETSYNC.PARSE(todo$)
+DIM closed AS MAP = TICKETSYNC.CLOSED(api, parsed, open)
 TESTKIT.EQARRAY(MAP.KEYS(closed), ["103"], "a ticket missing from the list is asked for: closed")
-DIM plan = TICKETSYNC.PLAN(parsed, open, closed)
-DIM remote = plan{"remote"}
+DIM plan AS MAP = TICKETSYNC.PLAN(parsed, open, closed)
+DIM remote AS ARRAY = plan{"remote"}
 TESTKIT.EQ(LEN(remote), 2, "two calls for the tracker")
 TESTKIT.EQ(remote[0]{"do"}, "close", "the ticked task closes its ticket")
 TESTKIT.EQ(remote[0]{"id"}, "102", "that one")
 TESTKIT.EQ(remote[1]{"do"}, "create", "the new task becomes a ticket")
-DIM after = plan{"items"}
+DIM after AS ARRAY = plan{"items"}
 TESTKIT.EQ(after[1]{"title"}, "Fix VAT rounding in the report", _
     "a renamed ticket renames its task")
 TESTKIT.ISTRUE(after[3]{"done"}, "a ticket closed elsewhere is ticked")
@@ -166,7 +167,7 @@ TESTKIT.EQ(LEN(after), 9, "a new ticket is added as a task")
 TESTKIT.EQ(after[8]{"id"}, "104", "that one")
 
 TESTKIT.SUITE("carrying it out")
-DIM said = TICKETSYNC.APPLY(plan, api, "lena", TRUE)
+DIM said AS ARRAY = TICKETSYNC.APPLY(plan, api, "lena", TRUE)
 TESTKIT.EQ(LEN(said), 3, "a dry run says what it would do")
 TESTKIT.EQ(said[2], "would tick #103: closed in the tracker", "the tick too")
 TESTKIT.ISTRUE(STARTSWITH(said[0], "would close #102"), "the close")
@@ -184,9 +185,9 @@ TESTKIT.ISTRUE(INSTR(written$, "- [ ] Check travel costs of Q3 (#104)") _
     >= 0, "lists the ticket that was missing")
 TESTKIT.ISTRUE(INSTR(written$, "Notes stay as they are.") >= 0, _
     "and keeps the other lines")
-DIM again_items = TICKETSYNC.PARSE(written$)
-DIM again_open = TICKETSYNC.OPEN_TICKETS(api, "lena")
-DIM again = TICKETSYNC.PLAN(again_items, again_open, _
+DIM again_items AS ARRAY = TICKETSYNC.PARSE(written$)
+DIM again_open AS ARRAY = TICKETSYNC.OPEN_TICKETS(api, "lena")
+DIM again AS MAP = TICKETSYNC.PLAN(again_items, again_open, _
     TICKETSYNC.CLOSED(api, again_items, again_open))
 TESTKIT.EQ(LEN(again{"remote"}), 0, "a second run has nothing to do")
 
@@ -195,17 +196,17 @@ gTitles{"106"} = "Check the travel policy"
 gStates{"106"} = "open"
 gOwners{"106"} = "ben"
 DIM handed$ = "- [ ] Check the travel policy (#106)" + LF$
-DIM h_items = TICKETSYNC.PARSE(handed$)
-DIM h_open = TICKETSYNC.OPEN_TICKETS(api, "lena")
-DIM h_plan = TICKETSYNC.PLAN(h_items, h_open, TICKETSYNC.CLOSED(api, h_items, h_open))
+DIM h_items AS ARRAY = TICKETSYNC.PARSE(handed$)
+DIM h_open AS ARRAY = TICKETSYNC.OPEN_TICKETS(api, "lena")
+DIM h_plan AS MAP = TICKETSYNC.PLAN(h_items, h_open, TICKETSYNC.CLOSED(api, h_items, h_open))
 TESTKIT.ISFALSE(h_plan{"items"}[0]{"done"}, "a ticket handed to someone else stays unticked")
 gTitles{"107"} = "Fourth open ticket"
 gStates{"107"} = "open"
 gOwners{"107"} = "lena"
-DIM paged = TICKETSYNC.OPEN_TICKETS(api, "lena", 2)
+DIM paged AS ARRAY = TICKETSYNC.OPEN_TICKETS(api, "lena", 2)
 TESTKIT.EQ(LEN(paged), LEN(TICKETSYNC.OPEN_TICKETS(api, "lena")), "pages of two bring every open ticket")
-DIM page_items = TICKETSYNC.PARSE("- [ ] Fourth open ticket (#107)" + LF$)
-DIM page_plan = TICKETSYNC.PLAN(page_items, paged, TICKETSYNC.CLOSED(api, page_items, paged))
+DIM page_items AS ARRAY = TICKETSYNC.PARSE("- [ ] Fourth open ticket (#107)" + LF$)
+DIM page_plan AS MAP = TICKETSYNC.PLAN(page_items, paged, TICKETSYNC.CLOSED(api, page_items, paged))
 TESTKIT.ISFALSE(page_plan{"items"}[0]{"done"}, "a ticket on a later page stays unticked")
 
 HTTP.SERVER.STOP()

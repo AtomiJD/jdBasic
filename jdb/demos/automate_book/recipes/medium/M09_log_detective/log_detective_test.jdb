@@ -14,11 +14,13 @@ IF NOT FILE.EXISTS(log_path$) THEN
 ENDIF
 
 TESTKIT.SUITE("lines")
-DIM p = LOGSCAN.PARSE("2026-10-05 09:14:03 ERROR Timeout after 30 s")
+DIM p AS MAP = _
+    LOGSCAN.PARSE("2026-10-05 09:14:03 ERROR Timeout after 30 s")
 TESTKIT.EQ(p{"hour"}, "2026-10-05 09", "the hour of a line")
 TESTKIT.EQ(p{"level"}, "ERROR", "its level")
 TESTKIT.EQ(p{"message"}, "Timeout after 30 s", "and its message")
-DIM w = LOGSCAN.PARSE("2026-10-05T10:12:30 [warning] low memory")
+DIM w AS MAP = _
+    LOGSCAN.PARSE("2026-10-05T10:12:30 [warning] low memory")
 TESTKIT.EQ(w{"level"}, "WARN", "WARNING in any case counts as WARN")
 TESTKIT.EQ(w{"message"}, "low memory", "brackets and colons are not part of the message")
 TESTKIT.EQ(LOGSCAN.PARSE("2026-10-05 10:12:30 FATAL: lost"){"level"}, "ERROR", "FATAL counts as an error")
@@ -31,7 +33,7 @@ TESTKIT.EQ(LOGSCAN.ISO_DAY$("05.10.2026"), "2026-10-05", "a German day is kept a
 TESTKIT.EQ(LOGSCAN.SIGNATURE$("Timeout after 30 s on job 4711"), "Timeout after # s on job #", "numbers do not split a message")
 
 TESTKIT.SUITE("the example log")
-DIM stats = LOGSCAN.NEW()
+DIM stats AS MAP = LOGSCAN.NEW()
 LOGSCAN.SCAN_TEXT(stats, TXTREADER$(log_path$))
 TESTKIT.EQ(stats{"lines"}, 11, "eleven lines")
 TESTKIT.EQ(stats{"skipped"}, 1, "one of them without a time stamp")
@@ -39,7 +41,7 @@ TESTKIT.EQ(LOGSCAN.TOTAL(stats, "ERROR"), 5, "five errors")
 TESTKIT.EQ(LOGSCAN.TOTAL(stats, "WARN"), 3, "three warnings")
 TESTKIT.EQ(stats{"hours"}{"2026-10-05 09"}{"ERROR"}, 3, "three errors at nine")
 TESTKIT.EQ(LOGSCAN.WORST_HOUR$(stats), "2026-10-05 09", "the worst hour")
-DIM top = LOGSCAN.TOP_MESSAGES(stats)
+DIM top AS ARRAY = LOGSCAN.TOP_MESSAGES(stats)
 TESTKIT.EQ(top[0], "Timeout after # s on job #", "the timeout is the most frequent error")
 DIM top0$ = top[0]
 TESTKIT.EQ(stats{"messages"}{top0$}, 3, "three times")

@@ -18,10 +18,10 @@ CONST PIXEL_GAP = 48
 DIM gKinds$ = "|wait_window|check|click|doubleclick|type|key|pause|"
 
 ' A list of n numbers from a job field, or 0 when it is not one.
-FUNC Numbers(v, n)
+FUNC Numbers(v AS VARIANT, n AS DOUBLE) AS VARIANT
     IF TYPEOF(v) <> "ARRAY" THEN RETURN 0
     IF LEN(v) <> n THEN RETURN 0
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO n - 1
         DIM kind$ = TYPEOF(v[k])
         DIM tag$ = "|" + kind$ + "|"
@@ -33,7 +33,7 @@ FUNC Numbers(v, n)
 ENDFUNC
 
 ' A field of a step, or the fallback when the step leaves it out.
-FUNC Field(s, name$, fallback)
+FUNC Field(s AS MAP, name$, fallback AS VARIANT) AS VARIANT
     IF MAP.EXISTS(s, name$) THEN RETURN s{name$}
     RETURN fallback
 ENDFUNC
@@ -41,9 +41,10 @@ ENDFUNC
 ' A number field of a step, or the fallback when the step leaves it
 ' out. A field that holds text, such as ms = "long", adds an error and
 ' answers the fallback.
-FUNC NumberField(s, name$, fallback, where$, errors)
+FUNC NumberField(s AS MAP, name$, fallback AS DOUBLE, where$, _
+    errors AS ARRAY) AS DOUBLE
     IF NOT MAP.EXISTS(s, name$) THEN RETURN fallback
-    DIM v = s{name$}
+    DIM v AS VARIANT = s{name$}
     DIM kind$ = TYPEOF(v)
     IF kind$ = "INT64" ORELSE kind$ = "FLOAT64" ORELSE _
         kind$ = "INTEGER" THEN RETURN v
@@ -56,19 +57,19 @@ ENDFUNC
 ' The job in a TOML text as {"window", "steps", "errors"}; pictures
 ' are looked up in base_dir$. Each step gets "do", "line" (its number
 ' from 1), "tries" and the fields its kind needs.
-EXPORT FUNC PARSE_JOB(toml$, base_dir$)
-    DIM t = CONF.TOML_TEXT(toml$)
-    DIM errors = []
-    DIM steps = []
+EXPORT FUNC PARSE_JOB(toml$, base_dir$) AS MAP
+    DIM t AS MAP = CONF.TOML_TEXT(toml$)
+    DIM errors AS ARRAY = []
+    DIM steps AS ARRAY = []
     DIM window$ = ""
     IF MAP.EXISTS(t, "window") THEN window$ = t{"window"}
     IF window$ = "" THEN PUSH(errors, "the job names no window")
-    DIM raw = []
+    DIM raw AS ARRAY = []
     IF MAP.EXISTS(t, "step") THEN raw = t{"step"}
     IF LEN(raw) = 0 THEN PUSH(errors, "the job has no [[step]]")
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(raw) - 1
-        DIM r = raw[k]
+        DIM r AS MAP = raw[k]
         DIM where$ = "step " + STR$(k + 1) + ": "
         DIM do$ = LCASE$(Field(r, "do", ""))
         DIM s AS MAP
@@ -78,12 +79,12 @@ EXPORT FUNC PARSE_JOB(toml$, base_dir$)
         IF INSTR(gKinds$, "|" + do$ + "|") < 0 THEN
             PUSH(errors, where$ + "unknown do = '" + do$ + "'")
         ELSEIF do$ = "wait_window" THEN
-            DIM wait_s = NumberField(r, "timeout_s", 30, _
+            DIM wait_s AS DOUBLE = NumberField(r, "timeout_s", 30, _
                 where$, errors)
             s{"timeout_s"} = wait_s
             PUSH(steps, s)
         ELSEIF do$ = "check" THEN
-            DIM region = Numbers(Field(r, "region", 0), 4)
+            DIM region AS VARIANT = Numbers(Field(r, "region", 0), 4)
             DIM pic$ = Field(r, "image", "")
             DIM path$ = PATH.JOIN$(base_dir$, pic$)
             IF TYPEOF(region) <> "ARRAY" THEN
@@ -94,13 +95,13 @@ EXPORT FUNC PARSE_JOB(toml$, base_dir$)
             ELSE
                 s{"region"} = region
                 s{"image"} = path$
-                DIM tol = NumberField(r, "tolerance", 2, _
+                DIM tol AS DOUBLE = NumberField(r, "tolerance", 2, _
                     where$, errors)
                 s{"tolerance"} = tol
                 PUSH(steps, s)
             ENDIF
         ELSEIF do$ = "click" ORELSE do$ = "doubleclick" THEN
-            DIM at = Numbers(Field(r, "at", 0), 2)
+            DIM at AS VARIANT = Numbers(Field(r, "at", 0), 2)
             IF TYPEOF(at) <> "ARRAY" THEN
                 PUSH(errors, where$ + do$ + " needs at = [x, y]")
             ELSE
@@ -117,7 +118,7 @@ EXPORT FUNC PARSE_JOB(toml$, base_dir$)
             ENDIF
         ELSEIF do$ = "key" THEN
             DIM keys$ = Field(r, "keys", "")
-            DIM c = INPUTKIT.COMBO(keys$, FALSE)
+            DIM c AS MAP = INPUTKIT.COMBO(keys$, FALSE)
             IF c{"error"} <> "" THEN
                 PUSH(errors, where$ + c{"error"})
             ELSE
@@ -133,7 +134,7 @@ EXPORT FUNC PARSE_JOB(toml$, base_dir$)
 ENDFUNC
 
 ' The job in a file; pictures sit next to it.
-EXPORT FUNC LOAD(path$)
+EXPORT FUNC LOAD(path$) AS MAP
     IF NOT FILE.EXISTS(path$) THEN
         DIM missing$ = "no job file " + PATH.NORMALIZE$(path$)
         RETURN {"window": "", "steps": [], "errors": [missing$]}
@@ -143,7 +144,7 @@ EXPORT FUNC LOAD(path$)
 ENDFUNC
 
 ' One step as a line of a plan.
-EXPORT FUNC PLAN_LINE$(s, window$)
+EXPORT FUNC PLAN_LINE$(s AS MAP, window$)
     DIM do$ = s{"do"}
     DIM head$ = "step " + STR$(s{"line"}) + ": "
     DIM out$ = head$ + do$
@@ -151,12 +152,12 @@ EXPORT FUNC PLAN_LINE$(s, window$)
         out$ = head$ + "wait up to " + STR$(s{"timeout_s"})
         out$ = out$ + " s for '" + window$ + "'"
     ELSEIF do$ = "check" THEN
-        DIM rg = s{"region"}
+        DIM rg AS ARRAY = s{"region"}
         out$ = head$ + "check " + STR$(rg[2]) + " x " + STR$(rg[3])
         out$ = out$ + " at " + STR$(rg[0]) + ", " + STR$(rg[1])
         out$ = out$ + " against " + PATH.BASENAME$(s{"image"})
     ELSEIF do$ = "click" ORELSE do$ = "doubleclick" THEN
-        DIM at = s{"at"}
+        DIM at AS ARRAY = s{"at"}
         out$ = head$ + do$ + " at " + STR$(at[0]) + ", " + STR$(at[1])
     ELSEIF do$ = "type" THEN
         out$ = head$ + "type '" + s{"text"} + "'"
@@ -172,14 +173,14 @@ EXPORT FUNC PLAN_LINE$(s, window$)
 ENDFUNC
 
 ' Every step of a job as a line of a plan.
-EXPORT FUNC PLAN_LINES(job)
+EXPORT FUNC PLAN_LINES(job AS MAP) AS ARRAY
     DIM window$ = job{"window"}
     RETURN SELECT(LAMBDA USE(window$) s -> PLAN_LINE$(s, window$), _
         job{"steps"})
 ENDFUNC
 
 ' A point inside the window as a point of the screen.
-EXPORT FUNC SCREEN_POINT(origin, at)
+EXPORT FUNC SCREEN_POINT(origin AS ARRAY, at AS ARRAY) AS ARRAY
     RETURN [origin[0] + at[0], origin[1] + at[1]]
 ENDFUNC
 
@@ -188,33 +189,35 @@ ENDFUNC
 ' PIXEL_GAP. A blinking cursor is a few pixels, another label on the
 ' button many. A region that does not fit, or a picture of another
 ' size, counts 255.
-EXPORT FUNC REGION_DIFF(shot, ref, region)
-    DIM rx = region[0]
-    DIM ry = region[1]
-    DIM w = region[2]
-    DIM h = region[3]
-    DIM sw = shot{"width"}
+EXPORT FUNC REGION_DIFF(shot AS MAP, ref AS MAP, _
+    region AS ARRAY) AS DOUBLE
+    DIM rx AS DOUBLE = region[0]
+    DIM ry AS DOUBLE = region[1]
+    DIM w AS DOUBLE = region[2]
+    DIM h AS DOUBLE = region[3]
+    DIM sw AS DOUBLE = shot{"width"}
     IF ref{"width"} <> w ORELSE ref{"height"} <> h THEN RETURN 255
     IF rx + w > sw ORELSE ry + h > shot{"height"} THEN RETURN 255
-    DIM cs = shot{"channels"}
-    DIM cr = ref{"channels"}
-    DIM ps = shot{"pixels"}
-    DIM pr = ref{"pixels"}
-    DIM differ = 0
-    DIM x = 0
-    DIM y = 0
-    DIM ch = 0
+    DIM cs AS DOUBLE = shot{"channels"}
+    DIM cr AS DOUBLE = ref{"channels"}
+    DIM ps AS ARRAY = shot{"pixels"}
+    DIM pr AS ARRAY = ref{"pixels"}
+    DIM differ AS INTEGER = 0
+    DIM x AS INTEGER = 0
+    DIM y AS INTEGER = 0
+    DIM ch AS INTEGER = 0
     FOR y = 0 TO h - 1
         FOR x = 0 TO w - 1
-            DIM at_s = ((ry + y) * sw + rx + x) * cs
-            DIM at_r = (y * w + x) * cr
-            DIM worst = 0
+            DIM at_s AS DOUBLE = ((ry + y) * sw + rx + x) * cs
+            DIM at_r AS DOUBLE = (y * w + x) * cr
+            DIM worst AS DOUBLE = 0
             FOR ch = 0 TO 2
-                DIM s_ch = ch
+                DIM s_ch AS DOUBLE = ch
                 IF cs < 3 THEN s_ch = 0
-                DIM r_ch = ch
+                DIM r_ch AS DOUBLE = ch
                 IF cr < 3 THEN r_ch = 0
-                DIM gap = ABS(ps[at_s + s_ch] - pr[at_r + r_ch])
+                DIM gap AS DOUBLE = _
+                    ABS(ps[at_s + s_ch] - pr[at_r + r_ch])
                 IF gap > worst THEN worst = gap
             NEXT ch
             IF worst > PIXEL_GAP THEN differ = differ + 1
@@ -224,17 +227,19 @@ EXPORT FUNC REGION_DIFF(shot, ref, region)
 ENDFUNC
 
 ' Whether the region looks like the picture, within the tolerance.
-EXPORT FUNC MATCHES(shot, ref, region, tolerance)
+EXPORT FUNC MATCHES(shot AS MAP, ref AS MAP, region AS ARRAY, _
+    tolerance AS DOUBLE) AS BOOLEAN
     RETURN REGION_DIFF(shot, ref, region) <= tolerance
 ENDFUNC
 
 ' Carries out one step once; answers "" or why it did not work.
-FUNC Attempt(s, window$, shot$)
+FUNC Attempt(s AS VARIANT, window$, shot$) AS VARIANT
     DIM do$ = s{"do"}
     IF do$ = "wait_window" THEN
-        DIM hwnd = INPUTKIT.WAITWINDOW(window$, s{"timeout_s"} * 1000)
+        DIM hwnd AS VARIANT = _
+            INPUTKIT.WAITWINDOW(window$, s{"timeout_s"} * 1000)
         IF hwnd = 0 THEN RETURN "the window did not come"
-        DIM front = INPUTKIT.ACTIVATE(window$)
+        DIM front AS VARIANT = INPUTKIT.ACTIVATE(window$)
         IF NOT front THEN RETURN "it stayed behind"
         RETURN ""
     ENDIF
@@ -242,22 +247,23 @@ FUNC Attempt(s, window$, shot$)
         SLEEP s{"ms"}
         RETURN ""
     ENDIF
-    DIM win = INPUTKIT.FINDWINDOW(window$)
+    DIM win AS VARIANT = INPUTKIT.FINDWINDOW(window$)
     IF win = 0 THEN RETURN "the window is gone"
     IF NOT INPUTKIT.ACTIVATE(window$) THEN RETURN "it stayed behind"
     IF do$ = "check" THEN
         IF OS.SCREENSHOT(shot$, "client", window$) <> 0 THEN
             RETURN "no screenshot of the window"
         ENDIF
-        DIM shot = IMG.READPNG(shot$)
-        DIM ref = IMG.READPNG(s{"image"})
-        DIM d = REGION_DIFF(shot, ref, s{"region"})
+        DIM shot AS MAP = IMG.READPNG(shot$)
+        DIM ref AS MAP = IMG.READPNG(s{"image"})
+        DIM d AS DOUBLE = REGION_DIFF(shot, ref, s{"region"})
         IF d > s{"tolerance"} THEN
             RETURN FORMAT$("{:.1f}", d) + " % of the region differs"
         ENDIF
     ELSEIF do$ = "click" ORELSE do$ = "doubleclick" THEN
-        DIM p = SCREEN_POINT(INPUTKIT.CLIENT_ORIGIN(win), s{"at"})
-        DIM n = 1
+        DIM p AS ARRAY = _
+            SCREEN_POINT(INPUTKIT.CLIENT_ORIGIN(win), s{"at"})
+        DIM n AS INTEGER = 1
         IF do$ = "doubleclick" THEN n = 2
         INPUTKIT.CLICK(p[0], p[1], "left", n)
     ELSEIF do$ = "type" THEN
@@ -271,16 +277,16 @@ ENDFUNC
 ' Runs the job: each step up to its tries, a second between tries, a
 ' log line for each. The emergency stop of INPUTKIT ends it at once.
 ' Answers {"ok": TRUE or FALSE, "step": the step that failed, "why"}.
-EXPORT FUNC RUN(job, lg, shots_dir$)
-    DIM steps = job{"steps"}
+EXPORT FUNC RUN(job AS VARIANT, lg AS VARIANT, shots_dir$) AS VARIANT
+    DIM steps AS VARIANT = job{"steps"}
     DIM window$ = job{"window"}
     DIM shot$ = PATH.JOIN$(shots_dir$, "robot_check.png")
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(steps) - 1
-        DIM s = steps[k]
+        DIM s AS VARIANT = steps[k]
         DIM what$ = PLAN_LINE$(s, window$)
         DIM why$ = ""
-        DIM try_no = 0
+        DIM try_no AS INTEGER = 0
         DO
             try_no = try_no + 1
             TRY
@@ -289,7 +295,7 @@ EXPORT FUNC RUN(job, lg, shots_dir$)
                 why$ = ERRMSG$
                 IF INSTR(why$, "stopped") >= 0 THEN
                     LOGGER.WARN(lg, what$ + ": " + why$)
-                    DIM stop_at = s{"line"}
+                    DIM stop_at AS VARIANT = s{"line"}
                     RETURN {"ok": FALSE, "step": stop_at, "why": why$}
                 ENDIF
             ENDTRY

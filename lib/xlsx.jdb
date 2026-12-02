@@ -49,11 +49,11 @@ CONST CT_XML = "application/xml"
 
 ' ── building ─────────────────────────────────────────────────
 
-EXPORT FUNC NEW()
+EXPORT FUNC NEW() AS MAP
     RETURN {"sheets": []}
 ENDFUNC
 
-EXPORT FUNC SHEET(wb, name$, rows, header = TRUE)
+EXPORT FUNC SHEET(wb AS MAP, name$, rows AS ARRAY, header AS BOOLEAN = TRUE) AS MAP
     DIM s AS MAP
     s{"name"} = name$
     s{"rows"} = rows
@@ -62,19 +62,19 @@ EXPORT FUNC SHEET(wb, name$, rows, header = TRUE)
     s{"cells"} = {}
     s{"freeze_rows"} = 0
     s{"freeze_cols"} = 0
-    DIM sheets = wb{"sheets"}
+    DIM sheets AS ARRAY = wb{"sheets"}
     PUSH(sheets, s)
     wb{"sheets"} = sheets
     RETURN s
 ENDFUNC
 
 ' col is a letter ("C") or a 1-based index; opts carries "width" and "format".
-EXPORT SUB COLUMN(s, col, opts)
-    DIM index = col
+EXPORT SUB COLUMN(s AS MAP, col AS VARIANT, opts AS MAP)
+    DIM index AS VARIANT = col
     IF TYPEOF(col) = "STRING" THEN index = COL_INDEX(col)
-    DIM columns = s{"columns"}
+    DIM columns AS MAP = s{"columns"}
     DIM key$ = STR$(index)
-    DIM entry = {}
+    DIM entry AS MAP = {}
     IF MAP.EXISTS(columns, key$) THEN entry = columns{key$}
     IF MAP.EXISTS(opts, "width") THEN entry{"width"} = opts{"width"}
     IF MAP.EXISTS(opts, "format") THEN entry{"format"} = opts{"format"}
@@ -84,15 +84,15 @@ ENDSUB
 
 ' ref$ is a cell ("B7") or a range ("A7:H7"); opts carries "fill"
 ' (RRGGBB or AARRGGBB), "bold" and "format", which beats the column's.
-EXPORT SUB STYLE(s, ref$, opts)
-    DIM cells = s{"cells"}
-    DIM bounds = RefBounds(ref$)
-    DIM r = 0
-    DIM c = 0
+EXPORT SUB STYLE(s AS MAP, ref$, opts AS MAP)
+    DIM cells AS MAP = s{"cells"}
+    DIM bounds AS ARRAY = RefBounds(ref$)
+    DIM r AS DOUBLE = 0
+    DIM c AS DOUBLE = 0
     FOR r = bounds[0] TO bounds[2]
         FOR c = bounds[1] TO bounds[3]
             DIM key$ = STR$(r) + "," + STR$(c)
-            DIM entry = {}
+            DIM entry AS MAP = {}
             IF MAP.EXISTS(cells, key$) THEN entry = cells{key$}
             IF MAP.EXISTS(opts, "fill") THEN entry{"fill"} = Argb$(opts{"fill"})
             IF MAP.EXISTS(opts, "bold") THEN entry{"bold"} = opts{"bold"}
@@ -103,7 +103,7 @@ EXPORT SUB STYLE(s, ref$, opts)
     s{"cells"} = cells
 ENDSUB
 
-EXPORT SUB FREEZE(s, rows, cols = 0)
+EXPORT SUB FREEZE(s AS MAP, rows AS DOUBLE, cols AS DOUBLE = 0)
     s{"freeze_rows"} = rows
     s{"freeze_cols"} = cols
 ENDSUB
@@ -116,19 +116,19 @@ FUNC Argb$(color$)
 ENDFUNC
 
 ' The 1-based [top, left, bottom, right] of a cell or a range.
-FUNC RefBounds(ref$)
-    DIM parts = SPLIT(UCASE$(ref$), ":")
-    DIM one = CellRef(parts[0])
-    DIM two = one
+FUNC RefBounds(ref$) AS ARRAY
+    DIM parts AS ARRAY = SPLIT(UCASE$(ref$), ":")
+    DIM one AS ARRAY = CellRef(parts[0])
+    DIM two AS ARRAY = one
     IF LEN(parts) > 1 THEN two = CellRef(parts[1])
     RETURN [MIN([one[0], two[0]]), MIN([one[1], two[1]]), MAX([one[0], two[0]]), MAX([one[1], two[1]])]
 ENDFUNC
 
 ' "B7" is row 7, column 2.
-FUNC CellRef(ref$)
-    DIM digit_at = 0
+FUNC CellRef(ref$) AS ARRAY
+    DIM digit_at AS INTEGER = 0
     DO WHILE digit_at < LEN(ref$)
-        DIM c = ASC(MID$(ref$, digit_at, 1))
+        DIM c AS INTEGER = ASC(MID$(ref$, digit_at, 1))
         IF c >= 48 ANDALSO c <= 57 THEN EXITDO
         digit_at = digit_at + 1
     LOOP
@@ -137,23 +137,23 @@ FUNC CellRef(ref$)
 ENDFUNC
 
 ' "A" is 1, "Z" 26, "AA" 27.
-EXPORT FUNC COL_INDEX(letters$)
-    DIM n = 0
-    DIM i = 0
+EXPORT FUNC COL_INDEX(letters$) AS DOUBLE
+    DIM n AS DOUBLE = 0
+    DIM i AS INTEGER = 0
     DIM up$ = UCASE$(letters$)
     FOR i = 0 TO LEN(up$) - 1
-        DIM c = ASC(MID$(up$, i, 1))
+        DIM c AS INTEGER = ASC(MID$(up$, i, 1))
         IF c < 65 OR c > 90 THEN EXITFOR
         n = n * 26 + (c - 64)
     NEXT i
     RETURN n
 ENDFUNC
 
-EXPORT FUNC COL_LETTERS$(index)
+EXPORT FUNC COL_LETTERS$(index AS DOUBLE)
     DIM out$ = ""
-    DIM n = index
+    DIM n AS DOUBLE = index
     DO WHILE n > 0
-        DIM r = (n - 1) MOD 26
+        DIM r AS DOUBLE = (n - 1) MOD 26
         out$ = CHR$(65 + r) + out$
         n = INT((n - 1) / 26)
     LOOP
@@ -173,16 +173,16 @@ FUNC Attr$(name$, value$)
 ENDFUNC
 
 ' A code point in UTF-8. CHR$ answers a single byte for 128 to 255.
-FUNC CharOf$(code)
+FUNC CharOf$(code AS DOUBLE)
     IF code < 128 ORELSE code > 255 THEN RETURN CHR$(code)
     RETURN CHR$(192 + INT(code / 64)) + CHR$(128 + code MOD 64)
 ENDFUNC
 
 ' The number of a character reference without its &# and ;, decimal or
 ' x and hex digits; -1 when it is none.
-FUNC RefCode(t$)
+FUNC RefCode(t$) AS DOUBLE
     DIM digits$ = "0123456789"
-    DIM base = 10
+    DIM base AS INTEGER = 10
     DIM body$ = t$
     IF LEFT$(t$, 1) = "x" ORELSE LEFT$(t$, 1) = "X" THEN
         digits$ = "0123456789abcdef"
@@ -190,10 +190,10 @@ FUNC RefCode(t$)
         body$ = MID$(t$, 1)
     ENDIF
     IF body$ = "" THEN RETURN -1
-    DIM code = 0
-    DIM i = 0
+    DIM code AS DOUBLE = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(body$) - 1
-        DIM d = INSTR(digits$, LCASE$(MID$(body$, i, 1)))
+        DIM d AS INTEGER = INSTR(digits$, LCASE$(MID$(body$, i, 1)))
         IF d < 0 THEN RETURN -1
         code = code * base + d
     NEXT i
@@ -205,13 +205,13 @@ ENDFUNC
 ' looks like one stays as it is.
 FUNC NumRefs$(text$)
     IF INSTR(text$, "&#") < 0 THEN RETURN text$
-    DIM parts = SPLIT(text$, "&#")
+    DIM parts AS ARRAY = SPLIT(text$, "&#")
     DIM out$ = parts[0]
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 1 TO LEN(parts) - 1
         DIM p$ = parts[i]
-        DIM semi = INSTR(p$, ";")
-        DIM code = -1
+        DIM semi AS INTEGER = INSTR(p$, ";")
+        DIM code AS DOUBLE = -1
         IF semi > 0 ANDALSO semi <= 8 THEN code = RefCode(LEFT$(p$, semi))
         IF code > 0 THEN
             out$ = out$ + CharOf$(code) + MID$(p$, semi + 1)
@@ -233,20 +233,20 @@ FUNC Unescape$(text$)
 ENDFUNC
 
 ' Writes the workbook; answers the number of archive entries.
-EXPORT FUNC WRITE(path$, wb)
-    DIM strings = []
+EXPORT FUNC WRITE(path$, wb AS MAP) AS DOUBLE
+    DIM strings AS ARRAY = []
     DIM string_index AS MAP
-    DIM formats = []
-    DIM fills = []
+    DIM formats AS ARRAY = []
+    DIM fills AS ARRAY = []
     DIM entries AS MAP
-    DIM sheets = wb{"sheets"}
+    DIM sheets AS ARRAY = wb{"sheets"}
     IF LEN(sheets) = 0 THEN THROW "XLSX.WRITE: a workbook needs at least one sheet"
 
     ' Styles are numbered as the sheets ask for them: 0 plain, 1 bold,
     ' then one record per distinct number format, font and fill triple.
-    DIM xfs = ["-1,0,-1", "-1,1,-1"]
-    DIM sheet_xml = []
-    DIM i = 0
+    DIM xfs AS ARRAY = ["-1,0,-1", "-1,1,-1"]
+    DIM sheet_xml AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(sheets) - 1
         PUSH(sheet_xml, SheetXml$(sheets[i], strings, string_index, formats, fills, xfs))
     NEXT i
@@ -265,32 +265,32 @@ EXPORT FUNC WRITE(path$, wb)
     RETURN ZIP.WRITE(path$, entries)
 ENDFUNC
 
-FUNC ContentTypes$(n)
+FUNC ContentTypes$(n AS DOUBLE)
     DIM out$ = XML_HEAD + "<Types" + Attr$("xmlns", NS_TYPES) + ">"
     out$ = out$ + "<Default" + Attr$("Extension", "rels") + Attr$("ContentType", CT_RELS) + "/>"
     out$ = out$ + "<Default" + Attr$("Extension", "xml") + Attr$("ContentType", CT_XML) + "/>"
     out$ = out$ + "<Override" + Attr$("PartName", "/xl/workbook.xml") + Attr$("ContentType", CT_SHEET) + "/>"
     out$ = out$ + "<Override" + Attr$("PartName", "/xl/styles.xml") + Attr$("ContentType", CT_STYLES) + "/>"
     out$ = out$ + "<Override" + Attr$("PartName", "/xl/sharedStrings.xml") + Attr$("ContentType", CT_STRINGS) + "/>"
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 1 TO n
         out$ = out$ + "<Override" + Attr$("PartName", "/xl/worksheets/sheet" + STR$(i) + ".xml") + Attr$("ContentType", CT_WORKSHEET) + "/>"
     NEXT i
     RETURN out$ + "</Types>"
 ENDFUNC
 
-FUNC WorkbookXml$(sheets)
+FUNC WorkbookXml$(sheets AS ARRAY)
     DIM out$ = XML_HEAD + "<workbook" + Attr$("xmlns", NS_MAIN) + Attr$("xmlns:r", NS_REL) + "><sheets>"
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(sheets) - 1
         out$ = out$ + "<sheet" + Attr$("name", sheets[i]{"name"}) + Attr$("sheetId", STR$(i + 1)) + Attr$("r:id", "rId" + STR$(i + 1)) + "/>"
     NEXT i
     RETURN out$ + "</sheets></workbook>"
 ENDFUNC
 
-FUNC WorkbookRels$(n)
+FUNC WorkbookRels$(n AS DOUBLE)
     DIM out$ = XML_HEAD + "<Relationships" + Attr$("xmlns", NS_PKG_REL) + ">"
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 1 TO n
         out$ = out$ + "<Relationship" + Attr$("Id", "rId" + STR$(i)) + Attr$("Type", REL_SHEET) + Attr$("Target", "worksheets/sheet" + STR$(i) + ".xml") + "/>"
     NEXT i
@@ -299,9 +299,9 @@ FUNC WorkbookRels$(n)
     RETURN out$ + "</Relationships>"
 ENDFUNC
 
-FUNC StylesXml$(formats, fills, xfs)
+FUNC StylesXml$(formats AS ARRAY, fills AS ARRAY, xfs AS ARRAY)
     DIM out$ = XML_HEAD + "<styleSheet" + Attr$("xmlns", NS_MAIN) + ">"
-    DIM i = 0
+    DIM i AS INTEGER = 0
     IF LEN(formats) > 0 THEN
         out$ = out$ + "<numFmts" + Attr$("count", STR$(LEN(formats))) + ">"
         FOR i = 0 TO LEN(formats) - 1
@@ -322,7 +322,7 @@ FUNC StylesXml$(formats, fills, xfs)
     out$ = out$ + "<cellStyleXfs count=" + CHR$(34) + "1" + CHR$(34) + "><xf numFmtId=" + CHR$(34) + "0" + CHR$(34) + " fontId=" + CHR$(34) + "0" + CHR$(34) + " fillId=" + CHR$(34) + "0" + CHR$(34) + " borderId=" + CHR$(34) + "0" + CHR$(34) + "/></cellStyleXfs>"
     out$ = out$ + "<cellXfs" + Attr$("count", STR$(LEN(xfs))) + ">"
     FOR i = 0 TO LEN(xfs) - 1
-        DIM parts = SPLIT(xfs[i], ",")
+        DIM parts AS ARRAY = SPLIT(xfs[i], ",")
         out$ = out$ + Xf$(VAL(parts[0]), VAL(parts[1]), VAL(parts[2]))
     NEXT i
     out$ = out$ + "</cellXfs>"
@@ -331,10 +331,10 @@ FUNC StylesXml$(formats, fills, xfs)
 ENDFUNC
 
 ' fmt, fill: the entry in the registry, or -1 for none.
-FUNC Xf$(fmt, font, fill)
-    DIM num_fmt = 0
+FUNC Xf$(fmt AS DOUBLE, font AS DOUBLE, fill AS DOUBLE)
+    DIM num_fmt AS DOUBLE = 0
     IF fmt >= 0 THEN num_fmt = 164 + fmt
-    DIM fill_id = 0
+    DIM fill_id AS DOUBLE = 0
     IF fill >= 0 THEN fill_id = 2 + fill
     DIM out$ = "<xf" + Attr$("numFmtId", STR$(num_fmt)) + Attr$("fontId", STR$(font)) + Attr$("fillId", STR$(fill_id)) + Attr$("borderId", "0") + Attr$("xfId", "0")
     IF num_fmt > 0 THEN out$ = out$ + Attr$("applyNumberFormat", "1")
@@ -343,9 +343,9 @@ FUNC Xf$(fmt, font, fill)
     RETURN out$ + "/>"
 ENDFUNC
 
-FUNC SharedStrings$(strings)
+FUNC SharedStrings$(strings AS ARRAY)
     DIM out$ = XML_HEAD + "<sst" + Attr$("xmlns", NS_MAIN) + Attr$("count", STR$(LEN(strings))) + Attr$("uniqueCount", STR$(LEN(strings))) + ">"
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(strings) - 1
         out$ = out$ + "<si><t" + Attr$("xml:space", "preserve") + ">" + Escape$(strings[i]) + "</t></si>"
     NEXT i
@@ -354,16 +354,16 @@ ENDFUNC
 
 ' The cellXfs index of a number format, a font and a fill, adding each
 ' part and the record itself on first use.
-FUNC StyleIndex(formats, fills, xfs, code$, font, color$)
-    DIM fmt = -1
+FUNC StyleIndex(formats AS ARRAY, fills AS ARRAY, xfs AS ARRAY, code$, font AS DOUBLE, color$) AS DOUBLE
+    DIM fmt AS DOUBLE = -1
     IF LEN(code$) > 0 THEN fmt = ListIndex(formats, code$)
-    DIM fill = -1
+    DIM fill AS DOUBLE = -1
     IF LEN(color$) > 0 THEN fill = ListIndex(fills, color$)
     RETURN ListIndex(xfs, STR$(fmt) + "," + STR$(font) + "," + STR$(fill))
 ENDFUNC
 
-FUNC ListIndex(items, value$)
-    DIM i = 0
+FUNC ListIndex(items AS ARRAY, value$) AS DOUBLE
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(items) - 1
         IF items[i] = value$ THEN RETURN i
     NEXT i
@@ -371,20 +371,20 @@ FUNC ListIndex(items, value$)
     RETURN LEN(items) - 1
 ENDFUNC
 
-FUNC StringIndex(strings, string_index, text$)
+FUNC StringIndex(strings AS ARRAY, string_index AS MAP, text$) AS DOUBLE
     IF MAP.EXISTS(string_index, text$) THEN RETURN string_index{text$}
     PUSH(strings, text$)
     string_index{text$} = LEN(strings) - 1
     RETURN LEN(strings) - 1
 ENDFUNC
 
-FUNC SheetXml$(s, strings, string_index, formats, fills, xfs)
-    DIM rows = s{"rows"}
-    DIM columns = s{"columns"}
-    DIM cells = s{"cells"}
+FUNC SheetXml$(s AS MAP, strings AS ARRAY, string_index AS MAP, formats AS ARRAY, fills AS ARRAY, xfs AS ARRAY)
+    DIM rows AS ARRAY = s{"rows"}
+    DIM columns AS MAP = s{"columns"}
+    DIM cells AS MAP = s{"cells"}
     DIM col_format AS MAP
-    DIM keys = MAP.KEYS(columns)
-    DIM i = 0
+    DIM keys AS ARRAY = MAP.KEYS(columns)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(keys) - 1
         IF MAP.EXISTS(columns{keys[i]}, "format") THEN col_format{keys[i]} = columns{keys[i]}{"format"}
     NEXT i
@@ -401,7 +401,7 @@ FUNC SheetXml$(s, strings, string_index, formats, fills, xfs)
     IF LEN(keys) > 0 THEN
         DIM widths$ = ""
         FOR i = 0 TO LEN(keys) - 1
-            DIM spec = columns{keys[i]}
+            DIM spec AS MAP = columns{keys[i]}
             IF MAP.EXISTS(spec, "width") THEN
                 widths$ = widths$ + "<col" + Attr$("min", keys[i]) + Attr$("max", keys[i]) + Attr$("width", STR$(spec{"width"})) + Attr$("customWidth", "1") + "/>"
             ENDIF
@@ -409,25 +409,25 @@ FUNC SheetXml$(s, strings, string_index, formats, fills, xfs)
         IF LEN(widths$) > 0 THEN out$ = out$ + "<cols>" + widths$ + "</cols>"
     ENDIF
     out$ = out$ + "<sheetData>"
-    DIM r = 0
+    DIM r AS INTEGER = 0
     FOR r = 0 TO LEN(rows) - 1
-        DIM row = rows[r]
+        DIM row AS ARRAY = rows[r]
         DIM cells$ = ""
-        DIM c = 0
+        DIM c AS INTEGER = 0
         FOR c = 0 TO LEN(row) - 1
-            DIM font = 0
+            DIM font AS INTEGER = 0
             IF r = 0 ANDALSO s{"header"} THEN font = 1
             DIM code$ = ""
             IF font = 0 ANDALSO MAP.EXISTS(col_format, STR$(c + 1)) THEN code$ = col_format{STR$(c + 1)}
             DIM color$ = ""
             DIM cell_key$ = STR$(r + 1) + "," + STR$(c + 1)
             IF MAP.EXISTS(cells, cell_key$) THEN
-                DIM cell_spec = cells{cell_key$}
+                DIM cell_spec AS MAP = cells{cell_key$}
                 IF MAP.EXISTS(cell_spec, "fill") THEN color$ = cell_spec{"fill"}
                 IF MAP.EXISTS(cell_spec, "bold") ANDALSO cell_spec{"bold"} THEN font = 1
                 IF MAP.EXISTS(cell_spec, "format") THEN code$ = cell_spec{"format"}
             ENDIF
-            DIM style = 0
+            DIM style AS DOUBLE = 0
             IF font > 0 OR LEN(code$) > 0 OR LEN(color$) > 0 THEN style = StyleIndex(formats, fills, xfs, code$, font, color$)
             cells$ = cells$ + Cell$(COL_LETTERS$(c + 1) + STR$(r + 1), row[c], style, strings, string_index)
         NEXT c
@@ -438,13 +438,13 @@ ENDFUNC
 
 ' A number as the shortest of 15 or 17 significant digits that reads back
 ' as the same value
-FUNC NumText$(v)
+FUNC NumText$(v AS DOUBLE)
     DIM s$ = FORMAT$("{:.15g}", v)
     IF VAL(s$) <> v THEN s$ = FORMAT$("{:.17g}", v)
     RETURN s$
 ENDFUNC
 
-FUNC Cell$(ref$, v, style, strings, string_index)
+FUNC Cell$(ref$, v AS VARIANT, style AS DOUBLE, strings AS ARRAY, string_index AS MAP)
     DIM t$ = TYPEOF(v)
     ' {"text": s} is a text even when s starts with =
     IF ISMAP(v) THEN
@@ -474,11 +474,11 @@ ENDFUNC
 
 ' ── reading ──────────────────────────────────────────────────
 
-EXPORT FUNC SHEETS(path$)
-    DIM parts = ZIP.READ(path$)
-    DIM names = []
-    DIM found = SheetList(parts)
-    DIM i = 0
+EXPORT FUNC SHEETS(path$) AS ARRAY
+    DIM parts AS MAP = ZIP.READ(path$)
+    DIM names AS ARRAY = []
+    DIM found AS ARRAY = SheetList(parts)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(found) - 1
         PUSH(names, found[i]{"name"})
     NEXT i
@@ -488,14 +488,14 @@ ENDFUNC
 ' dates_as_text: a number in a cell formatted as a date comes back as
 ' the text YYYY-MM-DD (YYYY-MM-DD HH:MM with a time of day), the way Excel
 ' shows a date, instead of its serial number.
-EXPORT FUNC READ(path$, dates_as_text = FALSE)
-    DIM parts = ZIP.READ(path$)
-    DIM strings = SharedStringList(parts)
-    DIM date_styles = []
+EXPORT FUNC READ(path$, dates_as_text AS BOOLEAN = FALSE) AS MAP
+    DIM parts AS MAP = ZIP.READ(path$)
+    DIM strings AS ARRAY = SharedStringList(parts)
+    DIM date_styles AS ARRAY = []
     IF dates_as_text THEN date_styles = DateStyles(parts)
     DIM out AS MAP
-    DIM found = SheetList(parts)
-    DIM i = 0
+    DIM found AS ARRAY = SheetList(parts)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(found) - 1
         DIM entry$ = found[i]{"entry"}
         IF NOT MAP.EXISTS(parts, entry$) THEN THROW "XLSX.READ: missing " + entry$
@@ -506,7 +506,7 @@ ENDFUNC
 
 ' A number format that shows a date: a day or a year outside quoted text
 ' and [colour] or [condition] sections.
-FUNC IsDateCode(code$)
+FUNC IsDateCode(code$) AS BOOLEAN
     DIM bare$ = REGEX.REPLACE$(CHR$(34) + "[^" + CHR$(34) + "]*" + CHR$(34), code$, "")
     bare$ = LCASE$(REGEX.REPLACE$("\[[^\]]*\]", bare$, ""))
     RETURN INSTR(bare$, "d") >= 0 ORELSE INSTR(bare$, "y") >= 0
@@ -515,23 +515,23 @@ ENDFUNC
 ' Per cell style (the s attribute of a cell): TRUE when it shows a date.
 ' Built-in formats 14 to 17 and 22 are dates; 164 and up are the
 ' workbook's own, named in numFmts.
-FUNC DateStyles(parts)
-    DIM out = []
+FUNC DateStyles(parts AS MAP) AS ARRAY
+    DIM out AS ARRAY = []
     IF NOT MAP.EXISTS(parts, "xl/styles.xml") THEN RETURN out
     DIM styles$ = parts{"xl/styles.xml"}
     DIM custom AS MAP
-    DIM fmts = REGEX.FINDALL("<numFmt\b([^>]*)>", styles$)
-    DIM i = 0
+    DIM fmts AS ARRAY = REGEX.FINDALL("<numFmt\b([^>]*)>", styles$)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(fmts) - 1
         custom{AttrOf$(fmts[i][0], "numFmtId")} = Unescape$(AttrOf$(fmts[i][0], "formatCode"))
     NEXT i
-    DIM section = REGEX.FINDALL("<cellXfs\b[^>]*>([\s\S]*?)</cellXfs>", styles$)
+    DIM section AS ARRAY = REGEX.FINDALL("<cellXfs\b[^>]*>([\s\S]*?)</cellXfs>", styles$)
     IF LEN(section) = 0 THEN RETURN out
-    DIM xfs = REGEX.FINDALL("<xf\b([^>]*)>", section[0][0])
+    DIM xfs AS ARRAY = REGEX.FINDALL("<xf\b([^>]*)>", section[0][0])
     FOR i = 0 TO LEN(xfs) - 1
         DIM id$ = AttrOf$(xfs[i][0], "numFmtId")
-        DIM id = CINT(VAL(id$))
-        DIM is_date = (id >= 14 ANDALSO id <= 17) ORELSE id = 22
+        DIM id AS INTEGER = CINT(VAL(id$))
+        DIM is_date AS BOOLEAN = (id >= 14 ANDALSO id <= 17) ORELSE id = 22
         IF NOT is_date ANDALSO MAP.EXISTS(custom, id$) THEN is_date = IsDateCode(custom{id$})
         PUSH(out, is_date)
     NEXT i
@@ -540,19 +540,19 @@ ENDFUNC
 
 ' A serial number as Excel shows a date: days since 1899-12-30, a fraction
 ' is the time of day.
-FUNC DateText$(serial)
-    DIM d = DATEADD("d", serial, "1899-12-30")
+FUNC DateText$(serial AS DOUBLE)
+    DIM d AS DATE = DATEADD("d", serial, "1899-12-30")
     IF serial = INT(serial) THEN RETURN FORMAT_DATE$(d, "%Y-%m-%d")
     RETURN FORMAT_DATE$(d, "%Y-%m-%d %H:%M")
 ENDFUNC
 
 ' Sheet names with the archive entry each points to, in workbook order.
-FUNC SheetList(parts)
+FUNC SheetList(parts AS MAP) AS ARRAY
     IF NOT MAP.EXISTS(parts, "xl/workbook.xml") THEN THROW "XLSX: not a workbook (xl/workbook.xml is missing)"
     DIM rels AS MAP
     IF MAP.EXISTS(parts, "xl/_rels/workbook.xml.rels") THEN
-        DIM rel_tags = REGEX.FINDALL("<Relationship\b([^>]*)/?>", parts{"xl/_rels/workbook.xml.rels"})
-        DIM k = 0
+        DIM rel_tags AS ARRAY = REGEX.FINDALL("<Relationship\b([^>]*)/?>", parts{"xl/_rels/workbook.xml.rels"})
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(rel_tags) - 1
             DIM attrs$ = rel_tags[k][0]
             DIM id$ = AttrOf$(attrs$, "Id")
@@ -565,9 +565,9 @@ FUNC SheetList(parts)
             rels{id$} = target$
         NEXT k
     ENDIF
-    DIM out = []
-    DIM tags = REGEX.FINDALL("<sheet\b([^>]*)/?>", parts{"xl/workbook.xml"})
-    DIM i = 0
+    DIM out AS ARRAY = []
+    DIM tags AS ARRAY = REGEX.FINDALL("<sheet\b([^>]*)/?>", parts{"xl/workbook.xml"})
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(tags) - 1
         DIM a$ = tags[i][0]
         DIM name$ = Unescape$(AttrOf$(a$, "name"))
@@ -580,16 +580,16 @@ FUNC SheetList(parts)
 ENDFUNC
 
 FUNC AttrOf$(attrs$, name$)
-    DIM found = REGEX.FINDALL("\s" + name$ + "=" + CHR$(34) + "([^" + CHR$(34) + "]*)" + CHR$(34), attrs$)
+    DIM found AS ARRAY = REGEX.FINDALL("\s" + name$ + "=" + CHR$(34) + "([^" + CHR$(34) + "]*)" + CHR$(34), attrs$)
     IF LEN(found) = 0 THEN RETURN ""
     RETURN found[0][0]
 ENDFUNC
 
-FUNC SharedStringList(parts)
-    DIM out = []
+FUNC SharedStringList(parts AS MAP) AS ARRAY
+    DIM out AS ARRAY = []
     IF NOT MAP.EXISTS(parts, "xl/sharedStrings.xml") THEN RETURN out
-    DIM items = REGEX.FINDALL("<si>([\s\S]*?)</si>", parts{"xl/sharedStrings.xml"})
-    DIM i = 0
+    DIM items AS ARRAY = REGEX.FINDALL("<si>([\s\S]*?)</si>", parts{"xl/sharedStrings.xml"})
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(items) - 1
         PUSH(out, TextOf$(items[i][0]))
     NEXT i
@@ -598,31 +598,31 @@ ENDFUNC
 
 ' The text of one shared string: every <t> run joined, rich text included.
 FUNC TextOf$(si$)
-    DIM runs = REGEX.FINDALL("<t(?:\s[^>]*)?>([\s\S]*?)</t>", si$)
+    DIM runs AS ARRAY = REGEX.FINDALL("<t(?:\s[^>]*)?>([\s\S]*?)</t>", si$)
     DIM text$ = ""
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(runs) - 1
         text$ = text$ + runs[i][0]
     NEXT i
     RETURN Unescape$(text$)
 ENDFUNC
 
-FUNC SheetRows(xml$, strings, date_styles)
-    DIM rows = []
-    DIM width = 0
-    DIM row_tags = REGEX.FINDALL("<row\b([^>]*)>([\s\S]*?)</row>", xml$)
-    DIM r = 0
+FUNC SheetRows(xml$, strings AS ARRAY, date_styles AS ARRAY) AS ARRAY
+    DIM rows AS ARRAY = []
+    DIM width AS INTEGER = 0
+    DIM row_tags AS ARRAY = REGEX.FINDALL("<row\b([^>]*)>([\s\S]*?)</row>", xml$)
+    DIM r AS INTEGER = 0
     FOR r = 0 TO LEN(row_tags) - 1
         ' A row the writer skipped is an empty row in the result.
-        DIM row_no = CINT(VAL(AttrOf$(row_tags[r][0], "r")))
+        DIM row_no AS INTEGER = CINT(VAL(AttrOf$(row_tags[r][0], "r")))
         DO WHILE row_no > 0 ANDALSO LEN(rows) < row_no - 1
             PUSH(rows, [])
         LOOP
-        DIM cells = REGEX.FINDALL("<c\s+r=" + CHR$(34) + "([A-Z]+)([0-9]+)" + CHR$(34) + "([^>]*?)(?:/>|>([\s\S]*?)</c>)", row_tags[r][1])
-        DIM row = []
-        DIM c = 0
+        DIM cells AS ARRAY = REGEX.FINDALL("<c\s+r=" + CHR$(34) + "([A-Z]+)([0-9]+)" + CHR$(34) + "([^>]*?)(?:/>|>([\s\S]*?)</c>)", row_tags[r][1])
+        DIM row AS ARRAY = []
+        DIM c AS INTEGER = 0
         FOR c = 0 TO LEN(cells) - 1
-            DIM col = COL_INDEX(cells[c][0])
+            DIM col AS DOUBLE = COL_INDEX(cells[c][0])
             DO WHILE LEN(row) < col - 1
                 PUSH(row, "")
             LOOP
@@ -632,7 +632,7 @@ FUNC SheetRows(xml$, strings, date_styles)
         PUSH(rows, row)
     NEXT r
     FOR r = 0 TO LEN(rows) - 1
-        DIM padded = rows[r]
+        DIM padded AS ARRAY = rows[r]
         DO WHILE LEN(padded) < width
             PUSH(padded, "")
         LOOP
@@ -640,10 +640,10 @@ FUNC SheetRows(xml$, strings, date_styles)
     RETURN rows
 ENDFUNC
 
-FUNC CellValue(attrs$, inner$, strings, date_styles)
+FUNC CellValue(attrs$, inner$, strings AS ARRAY, date_styles AS ARRAY) AS VARIANT
     DIM t$ = AttrOf$(attrs$, "t")
     IF t$ = "inlineStr" THEN RETURN TextOf$(inner$)
-    DIM v = REGEX.FINDALL("<v>([\s\S]*?)</v>", inner$)
+    DIM v AS ARRAY = REGEX.FINDALL("<v>([\s\S]*?)</v>", inner$)
     IF LEN(v) = 0 THEN RETURN ""
     DIM raw$ = v[0][0]
     IF t$ = "s" THEN RETURN strings[CINT(VAL(raw$))]
@@ -652,7 +652,7 @@ FUNC CellValue(attrs$, inner$, strings, date_styles)
     IF LEN(date_styles) > 0 THEN
         DIM s$ = AttrOf$(attrs$, "s")
         IF s$ <> "" THEN
-            DIM style = CINT(VAL(s$))
+            DIM style AS INTEGER = CINT(VAL(s$))
             IF style < LEN(date_styles) ANDALSO date_styles[style] THEN RETURN DateText$(VAL(raw$))
         ENDIF
     ENDIF
@@ -678,40 +678,40 @@ ENDFUNC
 ' Setting a value on a formula cell drops the formula - that is what asking
 ' for a literal there means.
 
-EXPORT FUNC EDIT(path$)
+EXPORT FUNC EDIT(path$) AS MAP
     DIM h AS MAP
-    DIM parts = ZIP.READ(path$)
+    DIM parts AS MAP = ZIP.READ(path$)
     h{"parts"} = parts
     h{"sheets"} = SheetList(parts)
     RETURN h
 ENDFUNC
 
 ' The archive entry a sheet name points to.
-FUNC EntryOf$(h, sheet$, who$)
-    DIM found = h{"sheets"}
-    DIM i = 0
+FUNC EntryOf$(h AS MAP, sheet$, who$)
+    DIM found AS ARRAY = h{"sheets"}
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(found) - 1
-        DIM row = found[i]
+        DIM row AS MAP = found[i]
         IF row{"name"} = sheet$ THEN RETURN row{"entry"}
     NEXT i
     THROW who$ + ": no sheet named " + sheet$
 ENDFUNC
 
-EXPORT SUB SETCELL(h, sheet$, ref$, value)
+EXPORT SUB SETCELL(h AS MAP, sheet$, ref$, value AS VARIANT)
     DIM entry$ = EntryOf$(h, sheet$, "XLSX.SETCELL")
     ' The parts map is a reference, so patching an entry in place updates
     ' the archive the handle carries.
-    DIM parts = h{"parts"}
+    DIM parts AS MAP = h{"parts"}
     parts{entry$} = PatchCell$(parts{entry$}, UCASE$(TRIM$(ref$)), value)
 ENDSUB
 
-EXPORT FUNC SAVEAS(h, path$)
+EXPORT FUNC SAVEAS(h AS MAP, path$) AS DOUBLE
     RETURN ZIP.WRITE(path$, h{"parts"})
 ENDFUNC
 
 ' The letters and the row number of a reference: "BC12" -> "BC" and 12.
 FUNC RefCol$(ref$)
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(ref$) - 1
         DIM ch$ = MID$(ref$, i, 1)
         IF ch$ < "A" ORELSE ch$ > "Z" THEN RETURN LEFT$(ref$, i)
@@ -719,13 +719,13 @@ FUNC RefCol$(ref$)
     RETURN ref$
 ENDFUNC
 
-FUNC RefRow(ref$)
+FUNC RefRow(ref$) AS INTEGER
     DIM letters$ = RefCol$(ref$)
     RETURN CINT(VAL(MID$(ref$, LEN(letters$), LEN(ref$))))
 ENDFUNC
 
 ' One cell element, carrying over the style index the sheet already had.
-FUNC CellXml$(ref$, style$, value)
+FUNC CellXml$(ref$, style$, value AS VARIANT)
     DIM head$ = "<c r=" + CHR$(34) + ref$ + CHR$(34) + style$
     DIM kind$ = TYPEOF(value)
     IF kind$ = "NONE" THEN RETURN head$ + "/>"
@@ -753,14 +753,14 @@ ENDFUNC
 ' The sheet XML with one cell replaced, the cell created when it is absent
 ' and its row created when that is absent too. Rows and cells stay in order,
 ' which Excel requires.
-FUNC PatchCell$(xml$, ref$, value)
+FUNC PatchCell$(xml$, ref$, value AS VARIANT)
     DIM letters$ = RefCol$(ref$)
-    DIM row_no = RefRow(ref$)
+    DIM row_no AS DOUBLE = RefRow(ref$)
     IF letters$ = "" ORELSE row_no <= 0 THEN THROW "XLSX.SETCELL: " + ref$ + " is not a cell reference"
-    DIM col_no = COL_INDEX(letters$)
+    DIM col_no AS DOUBLE = COL_INDEX(letters$)
 
     ' the row this cell belongs to
-    DIM rows = REGEX.FINDALL("<row\b[^>]*\br=" + CHR$(34) + STR$(row_no) + CHR$(34) + "[^>]*>[\s\S]*?</row>", xml$)
+    DIM rows AS ARRAY = REGEX.FINDALL("<row\b[^>]*\br=" + CHR$(34) + STR$(row_no) + CHR$(34) + "[^>]*>[\s\S]*?</row>", xml$)
     IF LEN(rows) = 0 THEN
         DIM fresh$ = "<row r=" + CHR$(34) + STR$(row_no) + CHR$(34) + ">" + _
                      CellXml$(ref$, "", value) + "</row>"
@@ -769,7 +769,7 @@ FUNC PatchCell$(xml$, ref$, value)
     DIM row$ = rows[0]
 
     ' the cell inside it
-    DIM cells = REGEX.FINDALL("<c\s+r=" + CHR$(34) + ref$ + CHR$(34) + "([^>]*?)(?:/>|>[\s\S]*?</c>)", row$)
+    DIM cells AS ARRAY = REGEX.FINDALL("<c\s+r=" + CHR$(34) + ref$ + CHR$(34) + "([^>]*?)(?:/>|>[\s\S]*?</c>)", row$)
     DIM patched$ = ""
     IF LEN(cells) > 0 THEN
         DIM whole$ = CellMatch$(row$, ref$)
@@ -790,49 +790,49 @@ ENDFUNC
 
 ' The whole <c .../> or <c ...>...</c> element for a reference.
 FUNC CellMatch$(row$, ref$)
-    DIM found = REGEX.FINDALL("(<c\s+r=" + CHR$(34) + ref$ + CHR$(34) + "[^>]*?(?:/>|>[\s\S]*?</c>))", row$)
+    DIM found AS ARRAY = REGEX.FINDALL("(<c\s+r=" + CHR$(34) + ref$ + CHR$(34) + "[^>]*?(?:/>|>[\s\S]*?</c>))", row$)
     IF LEN(found) = 0 THEN RETURN ""
     RETURN found[0][0]
 ENDFUNC
 
 ' A cell put in column order inside a row element.
-FUNC InsertCell$(row$, col_no, cell$)
-    DIM cells = REGEX.FINDALL("<c\s+r=" + CHR$(34) + "([A-Z]+)[0-9]+" + CHR$(34) + "[^>]*?(?:/>|>[\s\S]*?</c>)", row$)
-    DIM i = 0
+FUNC InsertCell$(row$, col_no AS DOUBLE, cell$)
+    DIM cells AS ARRAY = REGEX.FINDALL("<c\s+r=" + CHR$(34) + "([A-Z]+)[0-9]+" + CHR$(34) + "[^>]*?(?:/>|>[\s\S]*?</c>)", row$)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(cells) - 1
         IF COL_INDEX(cells[i][0]) > col_no THEN
             DIM ahead$ = CellMatch2$(row$, cells[i][0])
             RETURN REPLACE$(row$, ahead$, cell$ + ahead$)
         ENDIF
     NEXT i
-    DIM close_at = CINT(INSTR(row$, "</row>"))
+    DIM close_at AS INTEGER = CINT(INSTR(row$, "</row>"))
     RETURN LEFT$(row$, close_at) + cell$ + MID$(row$, close_at, LEN(row$))
 ENDFUNC
 
 ' The cell element whose reference starts with these letters, in this row.
 FUNC CellMatch2$(row$, letters$)
-    DIM found = REGEX.FINDALL("(<c\s+r=" + CHR$(34) + letters$ + "[0-9]+" + CHR$(34) + "[^>]*?(?:/>|>[\s\S]*?</c>))", row$)
+    DIM found AS VARIANT = REGEX.FINDALL("(<c\s+r=" + CHR$(34) + letters$ + "[0-9]+" + CHR$(34) + "[^>]*?(?:/>|>[\s\S]*?</c>))", row$)
     IF LEN(found) = 0 THEN RETURN ""
     RETURN found[0][0]
 ENDFUNC
 
 ' A row put in row order inside sheetData.
-FUNC InsertRow$(xml$, row_no, row$)
-    DIM rows = REGEX.FINDALL("<row\b[^>]*\br=" + CHR$(34) + "([0-9]+)" + CHR$(34) + "[^>]*>[\s\S]*?</row>", xml$)
-    DIM i = 0
+FUNC InsertRow$(xml$, row_no AS DOUBLE, row$)
+    DIM rows AS ARRAY = REGEX.FINDALL("<row\b[^>]*\br=" + CHR$(34) + "([0-9]+)" + CHR$(34) + "[^>]*>[\s\S]*?</row>", xml$)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(rows) - 1
         IF CINT(VAL(rows[i][0])) > row_no THEN
             DIM ahead$ = RowMatch$(xml$, rows[i][0])
             RETURN REPLACE$(xml$, ahead$, row$ + ahead$)
         ENDIF
     NEXT i
-    DIM close_at = CINT(INSTR(xml$, "</sheetData>"))
+    DIM close_at AS INTEGER = CINT(INSTR(xml$, "</sheetData>"))
     IF close_at < 0 THEN THROW "XLSX.SETCELL: the sheet has no sheetData"
     RETURN LEFT$(xml$, close_at) + row$ + MID$(xml$, close_at, LEN(xml$))
 ENDFUNC
 
 FUNC RowMatch$(xml$, row_no$)
-    DIM found = REGEX.FINDALL("(<row\b[^>]*\br=" + CHR$(34) + row_no$ + CHR$(34) + "[^>]*>[\s\S]*?</row>)", xml$)
+    DIM found AS ARRAY = REGEX.FINDALL("(<row\b[^>]*\br=" + CHR$(34) + row_no$ + CHR$(34) + "[^>]*>[\s\S]*?</row>)", xml$)
     IF LEN(found) = 0 THEN RETURN ""
     RETURN found[0][0]
 ENDFUNC

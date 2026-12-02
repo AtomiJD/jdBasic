@@ -69,13 +69,13 @@ line. You will see that in loops further down.
 ### Variables and DIM
 
 A variable is a name for a value that the program keeps while it runs.
-You create one with `DIM` and give it a value with `=`. After that you
-can use the name wherever you would use the value, and you can give it a
-new value.
+You create one with `DIM`, say with `AS` what kind of value it holds,
+and give it a value with `=`. After that you can use the name wherever
+you would use the value, and you can give it a new value.
 
 ```basic
-DIM invoices = 12
-DIM paid = 9
+DIM invoices AS INTEGER = 12
+DIM paid AS INTEGER = 9
 PRINT "Open: "; invoices - paid
 invoices = invoices + 3
 PRINT "After the post came: "; invoices
@@ -86,9 +86,20 @@ Open: 3
 After the post came: 15
 ```
 
+The kinds the recipes use are few. `INTEGER` is a whole number, such as
+a count of files. `DOUBLE` is a number that may have a fractional part,
+such as hours or money. `BOOLEAN` is `TRUE` or `FALSE`, `DATE` a point
+in time, `ARRAY` a list and `MAP` a table of names and values; the
+sections below introduce each of them. `VARIANT` takes any kind, for a
+value whose kind is only known when the program runs, such as a setting
+that may be a number or a text. The interpreter also runs a `DIM`
+without `AS`, but the compiler you meet in "From Script to Program"
+needs the kind of every variable, and the recipes name it everywhere.
+
 A name ending in `$` holds text. This is an old BASIC habit, and the
 recipes keep it because it makes a listing easier to read: when you see
-`folder$`, you know it is text without looking further.
+`folder$`, you know it is text without looking further. Such a name
+needs no `AS`: the `$` already says it holds text.
 
 ```basic
 DIM person$ = "Mia"
@@ -116,7 +127,7 @@ you try things out and treacherous in a program you rely on: a typing
 mistake in a name gives no error, only a wrong result.
 
 ```basic
-DIM total = 10
+DIM total AS INTEGER = 10
 PRINT totl + 1
 PRINT TYPEOF(totl)
 ```
@@ -133,7 +144,7 @@ stops before it runs and names the line:
 
 ```basic
 OPTION "EXPLICIT"
-DIM total = 10
+DIM total AS INTEGER = 10
 PRINT totl + 1
 ```
 
@@ -186,7 +197,7 @@ PRINT ROUND(2 / 3, 2)
 joins them into one longer text:
 
 ```basic
-DIM files = 3
+DIM files AS INTEGER = 3
 PRINT "You have " + files + " new files."
 PRINT "1" + "1", 1 + 1
 ```
@@ -221,7 +232,7 @@ text that starts with `$` before the quote may hold expressions between
 double curly braces, and jdBasic puts in their values:
 
 ```basic
-DIM n = 3
+DIM n AS INTEGER = 3
 DIM folder$ = "Downloads"
 PRINT $"{{n}} files are waiting in {{folder$}}."
 PRINT $"That is {{n * 2}} minutes of sorting."
@@ -331,7 +342,7 @@ several values in it:
 
 ```basic
 DIM line_text$ = "Mia;mia@example.com;Projects"
-DIM parts = SPLIT(line_text$, ";")
+DIM parts AS ARRAY = SPLIT(line_text$, ";")
 PRINT parts
 PRINT parts[1]
 PRINT JOIN(parts, " / ")
@@ -370,7 +381,7 @@ number of entries, and a number in square brackets after the name picks
 one entry. The first entry has the number 0.
 
 ```basic
-DIM files = ["offer.pdf", "photo.jpg", "notes.txt"]
+DIM files AS ARRAY = ["offer.pdf", "photo.jpg", "notes.txt"]
 PRINT LEN(files)
 PRINT files[0]
 PRINT files[2]
@@ -389,10 +400,10 @@ leaves the old one as it is. `SORT` answers a sorted copy, in reverse
 order when you add `TRUE`:
 
 ```basic
-DIM files = ["offer.pdf", "photo.jpg"]
+DIM files AS ARRAY = ["offer.pdf", "photo.jpg"]
 PUSH(files, "budget.xlsx")
 PRINT files
-DIM longer = APPEND(files, "agenda.docx")
+DIM longer AS ARRAY = APPEND(files, "agenda.docx")
 PRINT LEN(files), LEN(longer)
 PRINT SORT(files)
 PRINT SORT([3, 10, 7], TRUE)
@@ -410,7 +421,7 @@ entries. The Downloads Butler in E01 uses exactly this to decide what
 kind of file it has in front of it:
 
 ```basic
-DIM images = ["jpg", "jpeg", "png", "heic"]
+DIM images AS ARRAY = ["jpg", "jpeg", "png", "heic"]
 PRINT "png" IN images
 PRINT "pdf" IN images
 ```
@@ -428,7 +439,7 @@ and you read a value with the name in curly braces after the map. The
 names are called *keys*.
 
 ```basic
-DIM kinds = {"pdf": "Documents", "jpg": "Images"}
+DIM kinds AS MAP = {"pdf": "Documents", "jpg": "Images"}
 PRINT kinds{"pdf"}
 kinds{"zip"} = "Archives"
 PRINT MAP.KEYS(kinds)
@@ -446,7 +457,7 @@ Reading a key that is not in the map gives `NONE`, jdBasic's word for
 many programs short:
 
 ```basic
-DIM kinds = {"pdf": "Documents", "jpg": "Images"}
+DIM kinds AS MAP = {"pdf": "Documents", "jpg": "Images"}
 PRINT kinds{"exe"} ?? "Other"
 PRINT kinds{"pdf"} ?? "Other"
 ```
@@ -469,7 +480,7 @@ condition compares values: `=` equal, `<>` not equal, `<`, `>`, `<=` and
 `ELSEIF` and `ELSE` branches and ends with `ENDIF`.
 
 ```basic
-DIM size_mb = 1500
+DIM size_mb AS INTEGER = 1500
 IF size_mb > 1000 THEN
     PRINT "a large file"
 ELSEIF size_mb > 100 THEN
@@ -490,8 +501,8 @@ keep them in a variable. `AND` and `OR` combine two conditions, `NOT`
 turns one around:
 
 ```basic
-DIM hour = 18
-DIM weekday = TRUE
+DIM hour AS INTEGER = 18
+DIM weekday AS BOOLEAN = TRUE
 PRINT hour >= 17 AND weekday
 PRINT hour < 8 OR NOT weekday
 PRINT "Mia" = "mia"
@@ -512,7 +523,7 @@ answer is clear. That matters when the second condition only makes
 sense if the first one holds:
 
 ```basic
-DIM kinds = {"pdf": "Documents"}
+DIM kinds AS MAP = {"pdf": "Documents"}
 DIM ext$ = "zip"
 IF MAP.EXISTS(kinds, ext$) ANDALSO kinds{ext$} = "Documents" THEN
     PRINT "a document"
@@ -531,7 +542,7 @@ something else
 number to the second, and the lines in between run once for each:
 
 ```basic
-DIM k = 0
+DIM k AS INTEGER = 0
 FOR k = 1 TO 3
     PRINT "Reminder number "; k
 NEXT k
@@ -572,7 +583,7 @@ On a map, `FOR EACH` with two names gives each key with its value, in
 the order the keys were added:
 
 ```basic
-DIM hours = {"Project A": 12, "Project B": 7.5}
+DIM hours AS MAP = {"Project A": 12, "Project B": 7.5}
 FOR EACH project$, h IN hours
     PRINT project$; ": "; h; " hours"
 NEXT
@@ -587,7 +598,7 @@ Project B: 7.5 hours
 for "until there is nothing left to do":
 
 ```basic
-DIM remaining = 3
+DIM remaining AS INTEGER = 3
 DO WHILE remaining > 0
     PRINT "files left: "; remaining
     remaining = remaining - 1
@@ -618,7 +629,7 @@ Arithmetic and the functions for numbers work on a whole list.
 `IOTA(n)` makes the list of the numbers from 1 to n:
 
 ```basic
-DIM hours = [7.5, 8, 6.25, 9]
+DIM hours AS ARRAY = [7.5, 8, 6.25, 9]
 PRINT SUM(hours)
 PRINT MAX(hours) - MIN(hours)
 PRINT hours * 60
@@ -639,7 +650,8 @@ the arrow and its result after it. `LAMBDA f$ -> UCASE$(f$)` reads as
 "take f$ and answer it in capitals":
 
 ```basic
-DIM files = ["offer.pdf", "photo.jpg", "budget.xlsx", "notes.pdf"]
+DIM files AS ARRAY = ["offer.pdf", "photo.jpg", "budget.xlsx", _
+    "notes.pdf"]
 PRINT SELECT(LAMBDA f$ -> UCASE$(f$), files)
 PRINT FILTER(LAMBDA f$ -> ENDSWITH(f$, ".pdf"), files)
 PRINT LEN(FILTER(LAMBDA f$ -> ENDSWITH(f$, ".pdf"), files))
@@ -655,10 +667,10 @@ When the test is longer than one expression, write it as a function of
 its own and hand it over with `@` after its name:
 
 ```basic
-FUNC IsWorkday(day$)
+FUNC IsWorkday(day$) AS BOOLEAN
     RETURN NOT (day$ IN ["Sat", "Sun"])
 ENDFUNC
-DIM days = ["Mon", "Tue", "Sat", "Sun", "Fri"]
+DIM days AS ARRAY = ["Mon", "Tue", "Sat", "Sun", "Fri"]
 PRINT FILTER(IsWorkday@, days)
 ```
 
@@ -672,8 +684,8 @@ so names can be sorted by their hours. `UNIQUE` drops repeated
 entries:
 
 ```basic
-DIM names = ["Mia", "Jonas", "Lena"]
-DIM hours = [6.5, 9, 7.25]
+DIM names AS ARRAY = ["Mia", "Jonas", "Lena"]
+DIM hours AS ARRAY = [6.5, 9, 7.25]
 PRINT GRADE(hours)
 PRINT names[GRADE(hours)]
 PRINT UNIQUE(["pdf", "jpg", "pdf", "docx", "jpg"])
@@ -689,11 +701,11 @@ The same works on a list of maps, which is how the recipes hold rows
 of a sheet or entries of a log:
 
 ```basic
-DIM team = [{"name": "Mia", "hours": 6.5}, _
+DIM team AS ARRAY = [{"name": "Mia", "hours": 6.5}, _
     {"name": "Jonas", "hours": 9}]
 PRINT SELECT(LAMBDA p -> p{"name"}, team)
 PRINT SUM(SELECT(LAMBDA p -> p{"hours"}, team))
-DIM busy = FILTER(LAMBDA p -> p{"hours"} > 8, team)
+DIM busy AS ARRAY = FILTER(LAMBDA p -> p{"hours"} > 8, team)
 PRINT busy[0]{"name"}
 ```
 
@@ -719,10 +731,10 @@ variables and parameters by itself. Name the ones it needs in
 `USE(...)` before its parameter:
 
 ```basic
-FUNC Busy(team, limit)
+FUNC Busy(team AS ARRAY, limit AS DOUBLE) AS ARRAY
     RETURN FILTER(LAMBDA USE(limit) p -> p{"hours"} > limit, team)
 ENDFUNC
-DIM team = [{"name": "Mia", "hours": 6.5}, _
+DIM team AS ARRAY = [{"name": "Mia", "hours": 6.5}, _
     {"name": "Jonas", "hours": 9}]
 PRINT SELECT(LAMBDA p -> p{"name"}, Busy(team, 7))
 ```
@@ -757,7 +769,7 @@ year, `%m` for the month, `%d` for the day, `%H` and `%M` for hours and
 minutes, `%A` and `%B` for the names of the weekday and the month:
 
 ```basic
-DIM start = CDATE("2026-10-01 08:30:00")
+DIM start AS DATE = CDATE("2026-10-01 08:30:00")
 PRINT FORMAT_DATE(start, "%Y-%m-%d %H:%M")
 PRINT FORMAT_DATE(start, "%A, %d %B %Y")
 PRINT YEAR(start), MONTH(start), DAY(start)
@@ -775,10 +787,10 @@ how many units lie between two dates. Note the order of the values:
 the unit comes first, then the number or the earlier date.
 
 ```basic
-DIM start = CDATE("2026-10-01 08:30:00")
+DIM start AS DATE = CDATE("2026-10-01 08:30:00")
 PRINT FORMAT_DATE(DATEADD("D", 3, start), "%Y-%m-%d")
 PRINT FORMAT_DATE(DATEADD("H", 9, start), "%H:%M")
-DIM finish = CDATE("2026-10-01 17:00:00")
+DIM finish AS DATE = CDATE("2026-10-01 17:00:00")
 PRINT DATEDIFF("H", start, finish)
 PRINT DATEDIFF("N", start, CDATE("2026-10-01 09:15:00"))
 PRINT DATEDIFF("D", CDATE("2026-10-01"), CDATE("2026-12-24"))
@@ -798,8 +810,8 @@ digit, 0 for Sunday, 1 for Monday and so on up to 6 for Saturday. The
 recipes use it to tell weekdays from weekends.
 
 ```basic
-DIM friday = CDATE("2026-10-02 16:00:00")
-DIM wd = VAL(FORMAT_DATE(friday, "%w"))
+DIM friday AS DATE = CDATE("2026-10-02 16:00:00")
+DIM wd AS INTEGER = VAL(FORMAT_DATE(friday, "%w"))
 PRINT wd
 IF wd = 5 THEN PRINT "Friday: time for the week summary"
 IF wd = 0 OR wd = 6 THEN PRINT "weekend"
@@ -820,15 +832,17 @@ given day, such as a Friday or the last day of February.
 When a program does the same thing in several places, you give that
 thing a name. A `FUNC` takes values, called *parameters*, calculates
 something and hands back the result with `RETURN`. A `SUB` does
-something and hands back nothing. A parameter may have a default value,
-which is used when the caller leaves it out.
+something and hands back nothing. A parameter names its kind with `AS`
+as a variable does, and the `AS` after the closing bracket names the
+kind of the result. A parameter may have a default value, which is used
+when the caller leaves it out.
 
 ```basic
-FUNC Minutes(hours)
+FUNC Minutes(hours AS DOUBLE) AS DOUBLE
     RETURN hours * 60
 ENDFUNC
 
-FUNC Greeting$(person$, polite = TRUE)
+FUNC Greeting$(person$, polite AS BOOLEAN = TRUE)
     IF polite THEN RETURN "Dear " + person$ + ","
     RETURN "Hi " + person$ + ","
 ENDFUNC
@@ -850,7 +864,8 @@ Dear Ms Miller,
 Hi Jonas,
 ```
 
-As with variables, a function whose name ends in `$` hands back text.
+As with variables, a function whose name ends in `$` hands back text
+and needs no `AS` for its result.
 Variables created inside a function belong to it and disappear when it
 returns, so two functions can each have their own `k` without getting in
 each other's way.
@@ -871,7 +886,7 @@ them with the module's name, a dot and the function's name:
 ```basic
 IMPORT CONF
 DIM q$ = CHR$(34)
-DIM cfg = CONF.TOML_TEXT("[mail]" + CHR$(10) + "to = " + q$ + _
+DIM cfg AS MAP = CONF.TOML_TEXT("[mail]" + CHR$(10) + "to = " + q$ + _
     "mia@example.com" + q$)
 PRINT CONF.GET(cfg, "mail.to", "nobody")
 PRINT CONF.GET(cfg, "mail.cc", "nobody")
@@ -891,7 +906,7 @@ and by marking the functions others may call with `EXPORT`:
 ```basic
 EXPORT MODULE BUTLER
 
-EXPORT FUNC KIND$(file_name$, rules)
+EXPORT FUNC KIND$(file_name$, rules AS MAP)
     ' ...
 ENDFUNC
 ```
@@ -911,7 +926,7 @@ do. `ERRMSG$` holds the message:
 
 ```basic
 TRY
-    DIM v = CINT("twelve")
+    DIM v AS INTEGER = CINT("twelve")
     PRINT "a number"
 CATCH
     PRINT "Problem: "; ERRMSG$
@@ -956,7 +971,7 @@ it does, in one or two sentences.
 
 ```basic
 ' The minutes a chore costs in a year, at so many minutes a week.
-FUNC YearMinutes(per_week)
+FUNC YearMinutes(per_week AS DOUBLE) AS DOUBLE
     RETURN per_week * 46   ' working weeks, without holidays
 ENDFUNC
 PRINT YearMinutes(15)
@@ -976,9 +991,9 @@ straight: `{:<12}` fills to twelve places with the text on the left,
 And `SUM` adds up a whole list at once.
 
 ```basic
-DIM items = ["Paper", "Toner", "Delivery"]
-DIM prices = [45.9, 123.8, 9]
-DIM k = 0
+DIM items AS ARRAY = ["Paper", "Toner", "Delivery"]
+DIM prices AS ARRAY = [45.9, 123.8, 9]
+DIM k AS INTEGER = 0
 FOR k = 0 TO LEN(items) - 1
     PRINT FORMAT$("{:<12}{:>8.2f}", items[k], prices[k])
 NEXT k
@@ -999,9 +1014,9 @@ stores minutes can print them as hours and minutes with `\` and `MOD`
 from the section on numbers:
 
 ```basic
-FUNC Clock$(minutes)
-    DIM h = minutes \ 60
-    DIM m = minutes MOD 60
+FUNC Clock$(minutes AS INTEGER)
+    DIM h AS INTEGER = minutes \ 60
+    DIM m AS INTEGER = minutes MOD 60
     RETURN STR$(h) + ":" + RIGHT$("0" + STR$(m), 2)
 ENDFUNC
 PRINT Clock$(95)
@@ -1054,7 +1069,7 @@ Later it could come from a file or from the calendar, as in E12 and
 E09, but while you develop it is easiest to have it right there:
 
 ```basic
-DIM meetings = [ _
+DIM meetings AS ARRAY = [ _
     {"title": "Team round", "minutes": 60, "people": 8}, _
     {"title": "Customer call", "minutes": 30, "people": 3}, _
     {"title": "Planning", "minutes": 90, "people": 5}]
@@ -1072,13 +1087,13 @@ times the people in it. A `FOR EACH` loop over the list and a variable
 for the sum do that:
 
 ```basic
-DIM meetings = [ _
+DIM meetings AS ARRAY = [ _
     {"title": "Team round", "minutes": 60, "people": 8}, _
     {"title": "Customer call", "minutes": 30, "people": 3}, _
     {"title": "Planning", "minutes": 90, "people": 5}]
-DIM total = 0
+DIM total AS DOUBLE = 0
 FOR EACH m IN meetings
-    DIM cost = m{"minutes"} * m{"people"}
+    DIM cost AS DOUBLE = m{"minutes"} * m{"people"}
     PRINT FORMAT$("{:<15}{:>6} person minutes", m{"title"}, cost)
     total = total + cost
 NEXT
@@ -1100,17 +1115,17 @@ understands without doing arithmetic. With an hourly rate the hours
 become money:
 
 ```basic
-FUNC PersonHours(meetings)
-    DIM total = 0
+FUNC PersonHours(meetings AS ARRAY) AS DOUBLE
+    DIM total AS DOUBLE = 0
     FOR EACH m IN meetings
         total = total + m{"minutes"} * m{"people"}
     NEXT
     RETURN total / 60
 ENDFUNC
-DIM week = [{"minutes": 60, "people": 8}, _
+DIM week AS ARRAY = [{"minutes": 60, "people": 8}, _
     {"minutes": 30, "people": 3}, {"minutes": 90, "people": 5}]
-DIM hours = PersonHours(week)
-DIM rate = 55
+DIM hours AS DOUBLE = PersonHours(week)
+DIM rate AS INTEGER = 55
 PRINT FORMAT$("{:.1f} hours, about {:.0f} EUR at {} EUR an hour", _
     hours, hours * rate, rate)
 ```
@@ -1136,8 +1151,8 @@ list: the program's own file first, then every word you typed after it.
 `IN` tells whether a switch is among them:
 
 ```basic
-DIM args = OS.ARGS()
-DIM dry_run = "--dry-run" IN args
+DIM args AS ARRAY = OS.ARGS()
+DIM dry_run AS BOOLEAN = "--dry-run" IN args
 IF dry_run THEN
     PRINT "only showing what would happen"
 ELSE
@@ -1174,10 +1189,11 @@ skip = ["desktop.ini", "thumbs.db"]
 A recipe reads this with three lines that look the same in all of them:
 
 ```
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "downloads_butler."
 DIM source$ = WORKCONF.FOLDER$(cfg, key$ + "source", "~")
-DIM min_age = WORKCONF.VALUE(cfg, key$ + "min_age_hours", 24)
+DIM min_age AS DOUBLE = _
+    WORKCONF.VALUE(cfg, key$ + "min_age_hours", 24)
 ```
 
 The first line finds `work.conf` and reads it. The last two take one
@@ -1200,7 +1216,7 @@ kind of error, the text after it the explanation, and `at line 2` the
 line of the program:
 
 ```basic
-DIM files = ["offer.pdf"]
+DIM files AS ARRAY = ["offer.pdf"]
 PRINT files[3]
 ```
 
@@ -1347,7 +1363,7 @@ DIM folder$ = MKTEMP$("book")
 MKDIR folder$
 DIM todo$ = PATH.JOIN$(folder$, "todo.txt")
 TXTWRITER todo$, "call Jonas" + CHR$(10) + "! send offer" + CHR$(10)
-DIM lines_read = SPLIT(TRIM$(TXTREADER$(todo$)), CHR$(10))
+DIM lines_read AS ARRAY = SPLIT(TRIM$(TXTREADER$(todo$)), CHR$(10))
 FOR EACH task$ IN lines_read
     IF STARTSWITH(task$, "!") THEN PRINT "important: "; task$
 NEXT
@@ -1376,7 +1392,7 @@ DIM note$ = PATH.JOIN$(folder$, "note.txt")
 PRINT FILE.EXISTS(note$)
 TXTWRITER note$, "hello"
 PRINT FILE.EXISTS(note$), FILE.SIZE(note$)
-DIM info = FILE.STAT(note$)
+DIM info AS MAP = FILE.STAT(note$)
 PRINT info{"size"}, info{"is_dir"}, info{"hidden"}
 PRINT LEN(info{"mtime"}); " characters, such as 2026-10-01 18:30:00"
 KILL note$
@@ -1542,8 +1558,8 @@ duplicate finder in E10 and the disk space report in E11 walk your
 folders this way.
 
 ```basic
-FUNC AllFiles(folder$)
-    DIM out = []
+FUNC AllFiles(folder$) AS ARRAY
+    DIM out AS ARRAY = []
     FOR EACH entry$ IN SORT(DIR$(PATH.JOIN$(folder$, "*")))
         DIM full$ = PATH.JOIN$(folder$, entry$)
         IF FILE.ISDIR(full$) THEN
@@ -1560,7 +1576,7 @@ MKDIR PATH.JOIN$(root$, "2026", "October")
 TXTWRITER PATH.JOIN$(root$, "readme.txt"), "x"
 TXTWRITER PATH.JOIN$(root$, "2026", "plan.xlsx"), "x"
 TXTWRITER PATH.JOIN$(root$, "2026", "October", "offer.pdf"), "x"
-DIM found = AllFiles(root$)
+DIM found AS ARRAY = AllFiles(root$)
 PRINT LEN(found); " files"
 FOR EACH f$ IN found
     PRINT PATH.BASENAME$(f$)
@@ -1595,8 +1611,8 @@ The second step carries the plan out. With `--dry-run`, the program
 stops after the first step and prints the plan.
 
 ```basic
-FUNC Plan(names)
-    DIM moves = []
+FUNC Plan(names AS ARRAY) AS ARRAY
+    DIM moves AS ARRAY = []
     FOR EACH n$ IN names
         IF ENDSWITH(n$, ".pdf") THEN
             PUSH(moves, {"from": n$, "to": "Documents/" + n$})
@@ -1605,13 +1621,13 @@ FUNC Plan(names)
     RETURN moves
 ENDFUNC
 
-SUB Show(moves)
+SUB Show(moves AS ARRAY)
     FOR EACH m IN moves
         PRINT "would move "; m{"from"}; " -> "; m{"to"}
     NEXT
 ENDSUB
 
-DIM moves = Plan(["offer.pdf", "photo.jpg", "invoice.pdf"])
+DIM moves AS ARRAY = Plan(["offer.pdf", "photo.jpg", "invoice.pdf"])
 Show(moves)
 PRINT LEN(moves); " files would move"
 ```
@@ -1642,7 +1658,8 @@ MKDIR folder$
 FOR EACH f$ IN ["offer.pdf", "holiday.jpg", "notes.txt"]
     TXTWRITER PATH.JOIN$(folder$, f$), "x"
 NEXT
-DIM kinds = {"pdf": "Documents", "txt": "Documents", "jpg": "Images"}
+DIM kinds AS MAP = {"pdf": "Documents", "txt": "Documents", _
+    "jpg": "Images"}
 FOR EACH f$ IN SORT(DIR$(PATH.JOIN$(folder$, "*")))
     DIM ext$ = LCASE$(MID$(PATH.EXT$(f$), 1, 10))
     DIM kind$ = kinds{ext$} ?? "Other"
@@ -1652,7 +1669,8 @@ FOR EACH f$ IN SORT(DIR$(PATH.JOIN$(folder$, "*")))
     PRINT f$; " -> "; kind$
 NEXT
 FOR EACH k$, kind$ IN kinds
-    DIM moved = DIR$(PATH.JOIN$(folder$, "Sorted", kind$, "*"))
+    DIM moved AS ARRAY = _
+        DIR$(PATH.JOIN$(folder$, "Sorted", kind$, "*"))
     FOR EACH f$ IN moved
         KILL PATH.JOIN$(folder$, "Sorted", kind$, f$)
     NEXT

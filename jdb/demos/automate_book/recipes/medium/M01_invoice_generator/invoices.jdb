@@ -14,12 +14,12 @@ IMPORT MAIL
 ' The position of each column in the header row, by its name in any
 ' case. A missing column is an error that names it; the column
 ' address may be left out and is then -1.
-EXPORT FUNC COLUMNS(header)
-    DIM wanted = ["customer", "email", "item", "quantity", "price", _
-        "address"]
+EXPORT FUNC COLUMNS(header AS ARRAY) AS MAP
+    DIM wanted AS ARRAY = ["customer", "email", "item", "quantity", _
+        "price", "address"]
     DIM out AS MAP
-    DIM k = 0
-    DIM j = 0
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR k = 0 TO LEN(wanted) - 1
         out{wanted[k]} = -1
         FOR j = 0 TO LEN(header) - 1
@@ -35,7 +35,7 @@ ENDFUNC
 ' The number in a cell of a quantity or price column. Text is taken
 ' only when it is a plain number such as 4.50; anything else stops
 ' with the row of the sheet, so no invoice is written with a guess.
-EXPORT FUNC AMOUNT(cell, what$, row)
+EXPORT FUNC AMOUNT(cell AS VARIANT, what$, row AS DOUBLE) AS DOUBLE
     DIM where$ = "Row " + STR$(row) + ": " + what$
     DIM kind$ = TYPEOF(cell)
     IF kind$ = "FLOAT64" ORELSE kind$ = "INT64" THEN RETURN cell
@@ -57,13 +57,13 @@ ENDFUNC
 ' "customer", "email", "address" and "lines" (maps with item,
 ' quantity, price). The address is a list of lines, empty when the
 ' sheet has no column for it.
-EXPORT FUNC GROUP(rows)
-    DIM col = COLUMNS(rows[0])
-    DIM out = []
+EXPORT FUNC GROUP(rows AS ARRAY) AS ARRAY
+    DIM col AS MAP = COLUMNS(rows[0])
+    DIM out AS ARRAY = []
     DIM where AS MAP
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 1 TO LEN(rows) - 1
-        DIM r = rows[k]
+        DIM r AS ARRAY = rows[k]
         DIM who$ = TRIM$("" + r[col{"customer"}])
         IF who$ <> "" THEN
             IF NOT MAP.EXISTS(where, who$) THEN
@@ -72,11 +72,13 @@ EXPORT FUNC GROUP(rows)
                 PUSH(out, {"customer": who$, "email": mail$, _
                     "address": AddressOf(r, col), "lines": []})
             ENDIF
-            DIM inv = out[where{who$}]
+            DIM inv AS MAP = out[where{who$}]
             DIM item$ = "" + r[col{"item"}]
-            DIM qty = AMOUNT(r[col{"quantity"}], "quantity", k + 1)
-            DIM price = AMOUNT(r[col{"price"}], "price", k + 1)
-            DIM inv_lines = inv{"lines"}
+            DIM qty AS DOUBLE = _
+                AMOUNT(r[col{"quantity"}], "quantity", k + 1)
+            DIM price AS DOUBLE = _
+                AMOUNT(r[col{"price"}], "price", k + 1)
+            DIM inv_lines AS ARRAY = inv{"lines"}
             PUSH(inv_lines, {"item": item$, "quantity": qty, _
                 "price": price})
         ENDIF
@@ -86,20 +88,22 @@ ENDFUNC
 
 ' The lines of the address cell of a row: one per line of the cell,
 ' or one per part between commas when it is a single line.
-FUNC AddressOf(r, col)
+FUNC AddressOf(r AS ARRAY, col AS MAP) AS ARRAY
     IF col{"address"} < 0 THEN RETURN []
     DIM text$ = REPLACE$(TRIM$("" + r[col{"address"}]), CHR$(13), "")
     IF text$ = "" THEN RETURN []
     DIM sep$ = CHR$(10)
     IF INSTR(text$, sep$) < 0 THEN sep$ = ","
-    DIM parts = SELECT(LAMBDA s$ -> TRIM$(s$), SPLIT(text$, sep$))
+    DIM parts AS ARRAY = _
+        SELECT(LAMBDA s$ -> TRIM$(s$), SPLIT(text$, sep$))
     RETURN FILTER(LAMBDA s$ -> s$ <> "", parts)
 ENDFUNC
 
 ' The invoice with "net", "vat" and "gross" added, each rounded to
 ' cents; vat_percent such as 19.
-EXPORT FUNC TOTALS(inv, vat_percent)
-    DIM net = SUM(SELECT(LAMBDA ln -> ln{"quantity"} * ln{"price"}, _
+EXPORT FUNC TOTALS(inv AS MAP, vat_percent AS DOUBLE) AS MAP
+    DIM net AS DOUBLE = _
+        SUM(SELECT(LAMBDA ln -> ln{"quantity"} * ln{"price"}, _
         inv{"lines"}))
     inv{"net"} = ROUND(net * 100) / 100
     inv{"vat"} = ROUND(net * vat_percent) / 100
@@ -109,7 +113,7 @@ EXPORT FUNC TOTALS(inv, vat_percent)
 ENDFUNC
 
 ' The last number stored in the counter file, 0 when there is none.
-EXPORT FUNC LAST_NUMBER(counter$)
+EXPORT FUNC LAST_NUMBER(counter$) AS DOUBLE
     IF NOT FILE.EXISTS(counter$) THEN RETURN 0
     RETURN VAL(TRIM$(TXTREADER$(counter$)))
 ENDFUNC
@@ -117,7 +121,8 @@ ENDFUNC
 ' The next n invoice numbers after the one stored in the counter file,
 ' such as RE-2026-0007, with four digits at least and more after 9999;
 ' the file is not changed.
-EXPORT FUNC NEXT_NUMBERS(counter$, prefix$, year$, n)
+EXPORT FUNC NEXT_NUMBERS(counter$, prefix$, year$, _
+    n AS DOUBLE) AS ARRAY
     RETURN SELECT(LAMBDA USE(prefix$, year$) v -> _
         prefix$ + year$ + "-" + FORMAT$("{:04d}", v), _
         LAST_NUMBER(counter$) + IOTA(n))
@@ -131,11 +136,11 @@ EXPORT FUNC INVOICED$(folder$, tab$)
     DIM log$ = PATH.JOIN$(folder$, "invoiced.txt")
     IF NOT FILE.EXISTS(log$) THEN RETURN ""
     DIM text$ = REPLACE$(TXTREADER$(log$), CHR$(13), "")
-    DIM rows = SPLIT(text$, CHR$(10))
+    DIM rows AS ARRAY = SPLIT(text$, CHR$(10))
     DIM found$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rows) - 1
-        DIM parts = SPLIT(rows[k], CHR$(9))
+        DIM parts AS ARRAY = SPLIT(rows[k], CHR$(9))
         IF LEN(parts) = 4 ANDALSO parts[0] = tab$ THEN
             found$ = rows[k]
         ENDIF
@@ -153,28 +158,28 @@ EXPORT SUB NOTE_INVOICED(folder$, tab$, date$, first$, last$)
         last$ + CHR$(10)
 ENDSUB
 
-EXPORT FUNC MONEY$(v)
+EXPORT FUNC MONEY$(v AS DOUBLE)
     RETURN FORMAT$("{:.2f}", v) + " EUR"
 ENDFUNC
 
 ' The rows of the invoice table, the header first.
-EXPORT FUNC TABLE_ROWS(inv)
-    DIM body = SELECT(LAMBDA ln -> _
+EXPORT FUNC TABLE_ROWS(inv AS MAP) AS ARRAY
+    DIM body AS ARRAY = SELECT(LAMBDA ln -> _
         [ln{"item"}, STR$(ln{"quantity"}), MONEY$(ln{"price"}), _
         MONEY$(ln{"quantity"} * ln{"price"})], inv{"lines"})
     RETURN APPEND([["Item", "Quantity", "Price", "Amount"]], body)
 ENDFUNC
 
-EXPORT FUNC TOTAL_LINES(inv)
+EXPORT FUNC TOTAL_LINES(inv AS MAP) AS ARRAY
     DIM vat$ = "VAT " + STR$(inv{"vat_percent"}) + " %"
     RETURN [["Net", MONEY$(inv{"net"})], [vat$, MONEY$(inv{"vat"})], _
         ["Total", MONEY$(inv{"gross"})]]
 ENDFUNC
 
 ' The mail that goes with an invoice, the file attached.
-EXPORT FUNC MAIL_FOR(inv, number$, sender$, attachment$)
+EXPORT FUNC MAIL_FOR(inv AS MAP, number$, sender$, attachment$) AS MAP
     DIM subject$ = "Invoice " + number$
-    DIM m = MAIL.MESSAGE(sender$, inv{"email"}, subject$)
+    DIM m AS MAP = MAIL.MESSAGE(sender$, inv{"email"}, subject$)
     DIM body$ = "Hello," + CHR$(10) + CHR$(10)
     body$ = body$ + "please find invoice " + number$ + " attached, "
     body$ = body$ + "total " + MONEY$(inv{"gross"}) + "." + CHR$(10)
@@ -185,7 +190,7 @@ EXPORT FUNC MAIL_FOR(inv, number$, sender$, attachment$)
 ENDFUNC
 
 ' A text field of a map such as company, "" when it is not there.
-EXPORT FUNC FIELD$(m, key$)
+EXPORT FUNC FIELD$(m AS MAP, key$)
     IF NOT MAP.EXISTS(m, key$) THEN RETURN ""
     RETURN "" + m{key$}
 ENDFUNC

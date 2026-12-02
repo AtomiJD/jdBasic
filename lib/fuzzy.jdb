@@ -17,9 +17,9 @@ EXPORT MODULE FUZZY
 ' ── characters ─────────────────────────────────────────────────
 
 ' A part of a character array: count characters from position start.
-FUNC SliceChars(cs, start, count_n)
-    DIM out = []
-    DIM k = 0
+FUNC SliceChars(cs AS ARRAY, start AS DOUBLE, count_n AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS DOUBLE = 0
     FOR k = start TO start + count_n - 1
         DIM c$ = cs[k]
         PUSH(out, c$)
@@ -29,28 +29,28 @@ ENDFUNC
 
 ' Lower case for ASCII and for the capitals of Latin-1 (À to Þ).
 FUNC LowerChar$(c$)
-    DIM b0 = ASC(c$)
+    DIM b0 AS INTEGER = ASC(c$)
     IF LEN(c$) = 1 THEN
         IF b0 >= 65 ANDALSO b0 <= 90 THEN RETURN CHR$(b0 + 32)
         RETURN c$
     ENDIF
     IF b0 = 195 ANDALSO LEN(c$) = 2 THEN
-        DIM b1 = ASC(MID$(c$, 1, 1))
+        DIM b1 AS INTEGER = ASC(MID$(c$, 1, 1))
         IF b1 >= 128 ANDALSO b1 <= 158 ANDALSO b1 <> 151 THEN RETURN CHR$(195) + CHR$(b1 + 32)
     ENDIF
     RETURN c$
 ENDFUNC
 
 ' Whether a character counts as a letter or digit for PREP$.
-FUNC IsWordChar(c$)
-    DIM b0 = ASC(c$)
+FUNC IsWordChar(c$) AS BOOLEAN
+    DIM b0 AS INTEGER = ASC(c$)
     IF LEN(c$) = 1 THEN
         IF b0 >= 48 ANDALSO b0 <= 57 THEN RETURN TRUE
         IF b0 >= 65 ANDALSO b0 <= 90 THEN RETURN TRUE
         IF b0 >= 97 ANDALSO b0 <= 122 THEN RETURN TRUE
         RETURN FALSE
     ENDIF
-    DIM b1 = ASC(MID$(c$, 1, 1))
+    DIM b1 AS INTEGER = ASC(MID$(c$, 1, 1))
     IF b0 = 194 THEN
         IF b1 = 170 ORELSE b1 = 178 ORELSE b1 = 179 ORELSE b1 = 181 ORELSE b1 = 185 ORELSE b1 = 186 THEN RETURN TRUE
         IF b1 >= 188 ANDALSO b1 <= 190 THEN RETURN TRUE
@@ -67,9 +67,9 @@ ENDFUNC
 ' Lower case, every character that is not a letter or a digit turned into a
 ' space, spaces at both ends removed: rapidfuzz's default_process.
 EXPORT FUNC PREP$(text$)
-    DIM cs = -text$
+    DIM cs AS ARRAY = -text$
     DIM out$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(cs) - 1
         DIM c$ = cs[k]
         IF IsWordChar(c$) THEN
@@ -82,11 +82,11 @@ EXPORT FUNC PREP$(text$)
 ENDFUNC
 
 ' The words of a text, split at spaces, tabs and line breaks.
-FUNC WordsOf(text$)
+FUNC WordsOf(text$) AS ARRAY
     DIM flat$ = REPLACE$(REPLACE$(REPLACE$(text$, CHR$(9), " "), CHR$(10), " "), CHR$(13), " ")
-    DIM parts = SPLIT(flat$, " ")
-    DIM out = []
-    DIM k = 0
+    DIM parts AS ARRAY = SPLIT(flat$, " ")
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(parts) - 1
         DIM w$ = parts[k]
         IF w$ <> "" THEN PUSH(out, w$)
@@ -95,12 +95,12 @@ FUNC WordsOf(text$)
 ENDFUNC
 
 ' Sorted words without repeats.
-FUNC UniqueSorted(words)
-    DIM out = []
+FUNC UniqueSorted(words AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
     IF LEN(words) = 0 THEN RETURN out
-    DIM sorted_w = SORT(words)
+    DIM sorted_w AS ARRAY = SORT(words)
     DIM prev$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(sorted_w) - 1
         DIM w$ = sorted_w[k]
         IF k = 0 ORELSE w$ <> prev$ THEN PUSH(out, w$)
@@ -109,37 +109,37 @@ FUNC UniqueSorted(words)
     RETURN out
 ENDFUNC
 
-FUNC SortedJoin$(words)
+FUNC SortedJoin$(words AS ARRAY)
     IF LEN(words) = 0 THEN RETURN ""
     RETURN JOIN(SORT(words), " ")
 ENDFUNC
 
-FUNC JoinWords$(words)
+FUNC JoinWords$(words AS ARRAY)
     IF LEN(words) = 0 THEN RETURN ""
     RETURN JOIN(words, " ")
 ENDFUNC
 
 ' ── edit distances ─────────────────────────────────────────────
 
-FUNC LevenshteinChars(s, t)
-    DIM n = LEN(s)
-    DIM m = LEN(t)
+FUNC LevenshteinChars(s AS ARRAY, t AS ARRAY) AS DOUBLE
+    DIM n AS INTEGER = LEN(s)
+    DIM m AS INTEGER = LEN(t)
     IF n = 0 THEN RETURN m
     IF m = 0 THEN RETURN n
-    DIM prev = IOTA(m + 1, 0)
-    DIM cur = IOTA(m + 1, 0)
-    DIM i = 0
-    DIM j = 0
+    DIM prev AS ARRAY = IOTA(m + 1, 0)
+    DIM cur AS ARRAY = IOTA(m + 1, 0)
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR i = 1 TO n
         DIM si$ = s[i - 1]
         cur[0] = i
         FOR j = 1 TO m
             DIM tj$ = t[j - 1]
-            DIM cost = 1
+            DIM cost AS INTEGER = 1
             IF si$ = tj$ THEN cost = 0
-            DIM cell = prev[j - 1] + cost
-            DIM from_up = prev[j] + 1
-            DIM from_side = cur[j - 1] + 1
+            DIM cell AS DOUBLE = prev[j - 1] + cost
+            DIM from_up AS DOUBLE = prev[j] + 1
+            DIM from_side AS DOUBLE = cur[j - 1] + 1
             IF from_up < cell THEN cell = from_up
             IF from_side < cell THEN cell = from_side
             cur[j] = cell
@@ -152,37 +152,37 @@ FUNC LevenshteinChars(s, t)
 ENDFUNC
 
 ' Insertions, deletions and substitutions that turn one text into the other.
-EXPORT FUNC LEVENSHTEIN(a$, b$)
+EXPORT FUNC LEVENSHTEIN(a$, b$) AS DOUBLE
     RETURN LevenshteinChars(-a$, -b$)
 ENDFUNC
 
-FUNC OsaChars(s, t)
-    DIM n = LEN(s)
-    DIM m = LEN(t)
+FUNC OsaChars(s AS ARRAY, t AS ARRAY) AS DOUBLE
+    DIM n AS INTEGER = LEN(s)
+    DIM m AS INTEGER = LEN(t)
     IF n = 0 THEN RETURN m
     IF m = 0 THEN RETURN n
-    DIM older = IOTA(m + 1, 0)
-    DIM prev = IOTA(m + 1, 0)
-    DIM cur = IOTA(m + 1, 0)
-    DIM i = 0
-    DIM j = 0
+    DIM older AS ARRAY = IOTA(m + 1, 0)
+    DIM prev AS ARRAY = IOTA(m + 1, 0)
+    DIM cur AS ARRAY = IOTA(m + 1, 0)
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR i = 1 TO n
         DIM si$ = s[i - 1]
         cur[0] = i
         FOR j = 1 TO m
             DIM tj$ = t[j - 1]
-            DIM cost = 1
+            DIM cost AS INTEGER = 1
             IF si$ = tj$ THEN cost = 0
-            DIM cell = prev[j - 1] + cost
-            DIM from_up = prev[j] + 1
-            DIM from_side = cur[j - 1] + 1
+            DIM cell AS DOUBLE = prev[j - 1] + cost
+            DIM from_up AS DOUBLE = prev[j] + 1
+            DIM from_side AS DOUBLE = cur[j - 1] + 1
             IF from_up < cell THEN cell = from_up
             IF from_side < cell THEN cell = from_side
             IF i > 1 ANDALSO j > 1 THEN
                 DIM sb$ = s[i - 2]
                 DIM tb$ = t[j - 2]
                 IF si$ = tb$ ANDALSO sb$ = tj$ THEN
-                    DIM swapped = older[j - 2] + 1
+                    DIM swapped AS DOUBLE = older[j - 2] + 1
                     IF swapped < cell THEN cell = swapped
                 ENDIF
             ENDIF
@@ -198,42 +198,42 @@ ENDFUNC
 
 ' Like LEVENSHTEIN, and two neighbouring characters swapped count as one
 ' edit, as long as no character is edited twice (optimal string alignment).
-EXPORT FUNC OSA(a$, b$)
+EXPORT FUNC OSA(a$, b$) AS DOUBLE
     RETURN OsaChars(-a$, -b$)
 ENDFUNC
 
 ' Unrestricted Damerau-Levenshtein after Zhao and Sahni: a swap may also be
 ' edited again ("CA" to "ABC" is 2).
-FUNC DamerauChars(s, t)
-    DIM n = LEN(s)
-    DIM m = LEN(t)
-    DIM maxv = n + 1
+FUNC DamerauChars(s AS ARRAY, t AS ARRAY) AS DOUBLE
+    DIM n AS INTEGER = LEN(s)
+    DIM m AS INTEGER = LEN(t)
+    DIM maxv AS DOUBLE = n + 1
     IF m > n THEN maxv = m + 1
-    DIM width = m + 2
+    DIM width AS DOUBLE = m + 2
     DIM last_row AS MAP
-    DIM fr = IOTA(width, 0) * 0 + maxv
-    DIM older = IOTA(width, 0) * 0 + maxv
-    DIM prev = IOTA(width, 0)
+    DIM fr AS ARRAY = IOTA(width, 0) * 0 + maxv
+    DIM older AS ARRAY = IOTA(width, 0) * 0 + maxv
+    DIM prev AS ARRAY = IOTA(width, 0)
     prev[width - 1] = maxv
-    DIM cur = IOTA(width, 0) * 0
-    DIM i = 0
-    DIM j = 0
+    DIM cur AS ARRAY = IOTA(width, 0) * 0
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR i = 1 TO n
         FOR j = 0 TO width - 1
             cur[j] = older[j]
         NEXT j
         DIM si$ = s[i - 1]
-        DIM last_col = -1
-        DIM last_i2l1 = cur[0]
+        DIM last_col AS DOUBLE = -1
+        DIM last_i2l1 AS DOUBLE = cur[0]
         cur[0] = i
-        DIM tt = maxv
+        DIM tt AS DOUBLE = maxv
         FOR j = 1 TO m
             DIM tj$ = t[j - 1]
-            DIM cost = 1
+            DIM cost AS INTEGER = 1
             IF si$ = tj$ THEN cost = 0
-            DIM cell = prev[j - 1] + cost
-            DIM from_side = cur[j - 1] + 1
-            DIM from_up = prev[j] + 1
+            DIM cell AS DOUBLE = prev[j - 1] + cost
+            DIM from_side AS DOUBLE = cur[j - 1] + 1
+            DIM from_up AS DOUBLE = prev[j] + 1
             IF from_side < cell THEN cell = from_side
             IF from_up < cell THEN cell = from_up
             IF cost = 0 THEN
@@ -245,13 +245,13 @@ FUNC DamerauChars(s, t)
                 ENDIF
                 tt = last_i2l1
             ELSE
-                DIM row_k = -1
+                DIM row_k AS DOUBLE = -1
                 IF MAP.EXISTS(last_row, tj$) THEN row_k = last_row{tj$}
                 IF j - last_col = 1 THEN
-                    DIM swap_a = fr[j] + (i - row_k)
+                    DIM swap_a AS DOUBLE = fr[j] + (i - row_k)
                     IF swap_a < cell THEN cell = swap_a
                 ELSEIF i - row_k = 1 THEN
-                    DIM swap_b = tt + (j - last_col)
+                    DIM swap_b AS DOUBLE = tt + (j - last_col)
                     IF swap_b < cell THEN cell = swap_b
                 ENDIF
             ENDIF
@@ -267,18 +267,18 @@ FUNC DamerauChars(s, t)
     RETURN prev[m]
 ENDFUNC
 
-EXPORT FUNC DAMERAU(a$, b$)
+EXPORT FUNC DAMERAU(a$, b$) AS DOUBLE
     RETURN DamerauChars(-a$, -b$)
 ENDFUNC
 
-FUNC LcsChars(s, t)
-    DIM n = LEN(s)
-    DIM m = LEN(t)
+FUNC LcsChars(s AS ARRAY, t AS ARRAY) AS DOUBLE
+    DIM n AS INTEGER = LEN(s)
+    DIM m AS INTEGER = LEN(t)
     IF n = 0 ORELSE m = 0 THEN RETURN 0
-    DIM prev = IOTA(m + 1, 0) * 0
-    DIM cur = IOTA(m + 1, 0) * 0
-    DIM i = 0
-    DIM j = 0
+    DIM prev AS ARRAY = IOTA(m + 1, 0) * 0
+    DIM cur AS ARRAY = IOTA(m + 1, 0) * 0
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR i = 1 TO n
         DIM si$ = s[i - 1]
         FOR j = 1 TO m
@@ -286,8 +286,8 @@ FUNC LcsChars(s, t)
             IF si$ = tj$ THEN
                 cur[j] = prev[j - 1] + 1
             ELSE
-                DIM from_up = prev[j]
-                DIM from_side = cur[j - 1]
+                DIM from_up AS DOUBLE = prev[j]
+                DIM from_side AS DOUBLE = cur[j - 1]
                 IF from_up > from_side THEN
                     cur[j] = from_up
                 ELSE
@@ -302,20 +302,20 @@ FUNC LcsChars(s, t)
     RETURN prev[m]
 ENDFUNC
 
-FUNC IndelChars(s, t)
+FUNC IndelChars(s AS ARRAY, t AS ARRAY) AS DOUBLE
     RETURN LEN(s) + LEN(t) - 2 * LcsChars(s, t)
 ENDFUNC
 
 ' Insertions and deletions only: a substitution costs two.
-EXPORT FUNC INDEL(a$, b$)
+EXPORT FUNC INDEL(a$, b$) AS DOUBLE
     RETURN IndelChars(-a$, -b$)
 ENDFUNC
 
 ' ── Jaro ───────────────────────────────────────────────────────
 
-FUNC JaroChars(s, t)
-    DIM pl = LEN(s)
-    DIM tl = LEN(t)
+FUNC JaroChars(s AS ARRAY, t AS ARRAY) AS DOUBLE
+    DIM pl AS INTEGER = LEN(s)
+    DIM tl AS INTEGER = LEN(t)
     IF pl = 0 ANDALSO tl = 0 THEN RETURN 1.0
     IF pl = 0 ORELSE tl = 0 THEN RETURN 0.0
     IF pl = 1 ANDALSO tl = 1 THEN
@@ -324,24 +324,24 @@ FUNC JaroChars(s, t)
         IF one_s$ = one_t$ THEN RETURN 1.0
         RETURN 0.0
     ENDIF
-    DIM s_use = pl
-    DIM bound = 0
+    DIM s_use AS DOUBLE = pl
+    DIM bound AS DOUBLE = 0
     IF tl > pl THEN
         bound = CINT(FLOOR(tl / 2)) - 1
     ELSE
         bound = CINT(FLOOR(pl / 2)) - 1
         IF pl > tl + bound THEN s_use = tl + bound
     ENDIF
-    DIM s_flags = IOTA(pl, 0) * 0
-    DIM t_flags = IOTA(tl, 0) * 0
-    DIM common = 0
-    DIM i = 0
-    DIM j = 0
+    DIM s_flags AS ARRAY = IOTA(pl, 0) * 0
+    DIM t_flags AS ARRAY = IOTA(tl, 0) * 0
+    DIM common AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    DIM j AS DOUBLE = 0
     FOR i = 0 TO s_use - 1
         DIM si$ = s[i]
-        DIM lo_j = i - bound
+        DIM lo_j AS DOUBLE = i - bound
         IF lo_j < 0 THEN lo_j = 0
-        DIM hi_j = i + bound
+        DIM hi_j AS DOUBLE = i + bound
         IF hi_j > tl - 1 THEN hi_j = tl - 1
         IF lo_j <= hi_j THEN
             FOR j = lo_j TO hi_j
@@ -356,11 +356,11 @@ FUNC JaroChars(s, t)
         ENDIF
     NEXT i
     IF common = 0 THEN RETURN 0.0
-    DIM k = 0
-    DIM trans = 0
+    DIM k AS DOUBLE = 0
+    DIM trans AS INTEGER = 0
     FOR i = 0 TO pl - 1
         IF s_flags[i] = 1 THEN
-            DIM hit_j = k
+            DIM hit_j AS DOUBLE = k
             FOR j = k TO tl - 1
                 IF t_flags[j] = 1 THEN
                     hit_j = j
@@ -373,24 +373,24 @@ FUNC JaroChars(s, t)
             IF sc$ <> tc$ THEN trans = trans + 1
         ENDIF
     NEXT i
-    DIM half = CINT(FLOOR(trans / 2))
-    DIM sim = (common / pl + common / tl + (common - half) / common) / 3.0
+    DIM half AS INTEGER = CINT(FLOOR(trans / 2))
+    DIM sim AS DOUBLE = (common / pl + common / tl + (common - half) / common) / 3.0
     RETURN sim
 ENDFUNC
 
 ' Jaro similarity between 0 and 1.
-EXPORT FUNC JARO(a$, b$)
+EXPORT FUNC JARO(a$, b$) AS DOUBLE
     RETURN JaroChars(-a$, -b$)
 ENDFUNC
 
-FUNC JaroWinklerChars(s, t, weight)
-    DIM sim = JaroChars(s, t)
+FUNC JaroWinklerChars(s AS ARRAY, t AS ARRAY, weight AS DOUBLE) AS DOUBLE
+    DIM sim AS DOUBLE = JaroChars(s, t)
     IF sim <= 0.7 THEN RETURN sim
-    DIM limit_n = LEN(s)
+    DIM limit_n AS INTEGER = LEN(s)
     IF LEN(t) < limit_n THEN limit_n = LEN(t)
     IF limit_n > 4 THEN limit_n = 4
-    DIM prefix = 0
-    DIM k = 0
+    DIM prefix AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO limit_n - 1
         DIM sc$ = s[k]
         DIM tc$ = t[k]
@@ -404,43 +404,43 @@ ENDFUNC
 
 ' Jaro-Winkler similarity between 0 and 1: a common start of up to four
 ' characters raises a Jaro score above 0.7.
-EXPORT FUNC JAROWINKLER(a$, b$, weight = 0.1)
+EXPORT FUNC JAROWINKLER(a$, b$, weight AS DOUBLE = 0.1) AS DOUBLE
     RETURN JaroWinklerChars(-a$, -b$, weight)
 ENDFUNC
 
 ' ── ratios ─────────────────────────────────────────────────────
 
-FUNC NormScore(dist, lensum)
+FUNC NormScore(dist AS DOUBLE, lensum AS DOUBLE) AS DOUBLE
     IF lensum = 0 THEN RETURN 100.0
     RETURN 100.0 - 100.0 * dist / lensum
 ENDFUNC
 
-FUNC RatioChars(s, t)
+FUNC RatioChars(s AS ARRAY, t AS ARRAY) AS DOUBLE
     RETURN NormScore(IndelChars(s, t), LEN(s) + LEN(t))
 ENDFUNC
 
 ' Similarity from 0 to 100 from the insertions and deletions.
-EXPORT FUNC RATIO(a$, b$)
+EXPORT FUNC RATIO(a$, b$) AS DOUBLE
     RETURN RatioChars(-a$, -b$)
 ENDFUNC
 
 ' The best RATIO of the shorter text against every window of the longer
 ' one that could hold the best alignment.
-FUNC PartialImpl(shorter, longer)
-    DIM len1 = LEN(shorter)
-    DIM len2 = LEN(longer)
+FUNC PartialImpl(shorter AS ARRAY, longer AS ARRAY) AS DOUBLE
+    DIM len1 AS INTEGER = LEN(shorter)
+    DIM len2 AS INTEGER = LEN(longer)
     DIM seen AS MAP
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO len1 - 1
         DIM ch$ = shorter[k]
         seen{ch$} = 1
     NEXT k
-    DIM best = 0.0
-    DIM i = 0
+    DIM best AS DOUBLE = 0.0
+    DIM i AS DOUBLE = 0
     FOR i = 1 TO len1 - 1
         DIM end_a$ = longer[i - 1]
         IF MAP.EXISTS(seen, end_a$) THEN
-            DIM pts_a = RatioChars(shorter, SliceChars(longer, 0, i))
+            DIM pts_a AS DOUBLE = RatioChars(shorter, SliceChars(longer, 0, i))
             IF pts_a > best THEN best = pts_a
             IF best >= 100 THEN RETURN 100.0
         ENDIF
@@ -448,7 +448,7 @@ FUNC PartialImpl(shorter, longer)
     FOR i = 0 TO len2 - len1 - 1
         DIM end_b$ = longer[i + len1 - 1]
         IF MAP.EXISTS(seen, end_b$) THEN
-            DIM pts_b = RatioChars(shorter, SliceChars(longer, i, len1))
+            DIM pts_b AS DOUBLE = RatioChars(shorter, SliceChars(longer, i, len1))
             IF pts_b > best THEN best = pts_b
             IF best >= 100 THEN RETURN 100.0
         ENDIF
@@ -456,7 +456,7 @@ FUNC PartialImpl(shorter, longer)
     FOR i = len2 - len1 TO len2 - 1
         DIM start_c$ = longer[i]
         IF MAP.EXISTS(seen, start_c$) THEN
-            DIM pts_c = RatioChars(shorter, SliceChars(longer, i, len2 - i))
+            DIM pts_c AS DOUBLE = RatioChars(shorter, SliceChars(longer, i, len2 - i))
             IF pts_c > best THEN best = pts_c
             IF best >= 100 THEN RETURN 100.0
         ENDIF
@@ -464,31 +464,31 @@ FUNC PartialImpl(shorter, longer)
     RETURN best
 ENDFUNC
 
-FUNC PartialChars(s, t)
-    DIM n = LEN(s)
-    DIM m = LEN(t)
+FUNC PartialChars(s AS ARRAY, t AS ARRAY) AS DOUBLE
+    DIM n AS INTEGER = LEN(s)
+    DIM m AS INTEGER = LEN(t)
     IF n = 0 ANDALSO m = 0 THEN RETURN 100.0
     IF n = 0 ORELSE m = 0 THEN RETURN 0.0
-    DIM best = 0.0
+    DIM best AS DOUBLE = 0.0
     IF n <= m THEN
         best = PartialImpl(s, t)
     ELSE
         best = PartialImpl(t, s)
     ENDIF
     IF best < 100 ANDALSO n = m THEN
-        DIM other = PartialImpl(t, s)
+        DIM other AS DOUBLE = PartialImpl(t, s)
         IF other > best THEN best = other
     ENDIF
     RETURN best
 ENDFUNC
 
 ' The RATIO of the shorter text against the best matching part of the longer.
-EXPORT FUNC PARTIALRATIO(a$, b$)
+EXPORT FUNC PARTIALRATIO(a$, b$) AS DOUBLE
     RETURN PartialChars(-a$, -b$)
 ENDFUNC
 
 ' RATIO of the two texts with their words sorted.
-EXPORT FUNC TOKENSORTRATIO(a$, b$)
+EXPORT FUNC TOKENSORTRATIO(a$, b$) AS DOUBLE
     DIM sa$ = SortedJoin$(WordsOf(a$))
     DIM sb$ = SortedJoin$(WordsOf(b$))
     RETURN RatioChars(-sa$, -sb$)
@@ -496,20 +496,20 @@ ENDFUNC
 
 ' The words both texts share compared with each text's own words: 100 when
 ' the words of one are all among the words of the other.
-EXPORT FUNC TOKENSETRATIO(a$, b$)
-    DIM wa = UniqueSorted(WordsOf(a$))
-    DIM wb = UniqueSorted(WordsOf(b$))
+EXPORT FUNC TOKENSETRATIO(a$, b$) AS DOUBLE
+    DIM wa AS ARRAY = UniqueSorted(WordsOf(a$))
+    DIM wb AS ARRAY = UniqueSorted(WordsOf(b$))
     IF LEN(wa) = 0 ORELSE LEN(wb) = 0 THEN RETURN 0.0
     DIM in_b AS MAP
     DIM in_a AS MAP
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(wb) - 1
         DIM wbk$ = wb[k]
         in_b{wbk$} = 1
     NEXT k
-    DIM inter = []
-    DIM only_a = []
-    DIM only_b = []
+    DIM inter AS ARRAY = []
+    DIM only_a AS ARRAY = []
+    DIM only_b AS ARRAY = []
     FOR k = 0 TO LEN(wa) - 1
         DIM wak$ = wa[k]
         in_a{wak$} = 1
@@ -526,41 +526,41 @@ EXPORT FUNC TOKENSETRATIO(a$, b$)
     IF LEN(inter) > 0 ANDALSO (LEN(only_a) = 0 ORELSE LEN(only_b) = 0) THEN RETURN 100.0
     DIM ab$ = JoinWords$(only_a)
     DIM ba$ = JoinWords$(only_b)
-    DIM ab_chars = -ab$
-    DIM ba_chars = -ba$
-    DIM ab_len = LEN(ab_chars)
-    DIM ba_len = LEN(ba_chars)
+    DIM ab_chars AS ARRAY = -ab$
+    DIM ba_chars AS ARRAY = -ba$
+    DIM ab_len AS INTEGER = LEN(ab_chars)
+    DIM ba_len AS INTEGER = LEN(ba_chars)
     DIM sect$ = JoinWords$(inter)
-    DIM sect_len = LEN(-sect$)
-    DIM gap = 0
+    DIM sect_len AS INTEGER = LEN(-sect$)
+    DIM gap AS INTEGER = 0
     IF sect_len > 0 THEN gap = 1
-    DIM sect_ab_len = sect_len + gap + ab_len
-    DIM sect_ba_len = sect_len + gap + ba_len
-    DIM best = NormScore(IndelChars(ab_chars, ba_chars), sect_ab_len + sect_ba_len)
+    DIM sect_ab_len AS DOUBLE = sect_len + gap + ab_len
+    DIM sect_ba_len AS DOUBLE = sect_len + gap + ba_len
+    DIM best AS DOUBLE = NormScore(IndelChars(ab_chars, ba_chars), sect_ab_len + sect_ba_len)
     IF sect_len = 0 THEN RETURN best
-    DIM with_a = NormScore(gap + ab_len, sect_len + sect_ab_len)
-    DIM with_b = NormScore(gap + ba_len, sect_len + sect_ba_len)
+    DIM with_a AS DOUBLE = NormScore(gap + ab_len, sect_len + sect_ab_len)
+    DIM with_b AS DOUBLE = NormScore(gap + ba_len, sect_len + sect_ba_len)
     IF with_a > best THEN best = with_a
     IF with_b > best THEN best = with_b
     RETURN best
 ENDFUNC
 
 ' The better of TOKENSORTRATIO and TOKENSETRATIO.
-EXPORT FUNC TOKENRATIO(a$, b$)
-    DIM by_set = TOKENSETRATIO(a$, b$)
-    DIM by_sort = TOKENSORTRATIO(a$, b$)
+EXPORT FUNC TOKENRATIO(a$, b$) AS DOUBLE
+    DIM by_set AS DOUBLE = TOKENSETRATIO(a$, b$)
+    DIM by_sort AS DOUBLE = TOKENSORTRATIO(a$, b$)
     IF by_sort > by_set THEN RETURN by_sort
     RETURN by_set
 ENDFUNC
 
 ' PARTIALRATIO on the sorted words, and on the words the texts do not share.
-EXPORT FUNC PARTIALTOKENRATIO(a$, b$)
-    DIM la = WordsOf(a$)
-    DIM lb = WordsOf(b$)
-    DIM ua = UniqueSorted(la)
-    DIM ub = UniqueSorted(lb)
+EXPORT FUNC PARTIALTOKENRATIO(a$, b$) AS DOUBLE
+    DIM la AS ARRAY = WordsOf(a$)
+    DIM lb AS ARRAY = WordsOf(b$)
+    DIM ua AS ARRAY = UniqueSorted(la)
+    DIM ub AS ARRAY = UniqueSorted(lb)
     DIM in_b AS MAP
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(ub) - 1
         DIM ubk$ = ub[k]
         in_b{ubk$} = 1
@@ -571,11 +571,11 @@ EXPORT FUNC PARTIALTOKENRATIO(a$, b$)
     NEXT k
     DIM sa$ = SortedJoin$(la)
     DIM sb$ = SortedJoin$(lb)
-    DIM best = PartialChars(-sa$, -sb$)
+    DIM best AS DOUBLE = PartialChars(-sa$, -sb$)
     IF LEN(la) = LEN(ua) ANDALSO LEN(lb) = LEN(ub) THEN RETURN best
     DIM ja$ = JoinWords$(ua)
     DIM jb$ = JoinWords$(ub)
-    DIM other = PartialChars(-ja$, -jb$)
+    DIM other AS VARIANT = PartialChars(-ja$, -jb$)
     IF other > best THEN best = other
     RETURN best
 ENDFUNC
@@ -583,25 +583,25 @@ ENDFUNC
 ' A weighted mix of the other ratios, rapidfuzz's WRatio: RATIO, then the
 ' word based ratios for texts of similar length, the partial ones when one
 ' text is at least half as long again as the other.
-EXPORT FUNC WRATIO(a$, b$)
-    DIM s = -a$
-    DIM t = -b$
-    DIM n = LEN(s)
-    DIM m = LEN(t)
+EXPORT FUNC WRATIO(a$, b$) AS DOUBLE
+    DIM s AS ARRAY = -a$
+    DIM t AS ARRAY = -b$
+    DIM n AS INTEGER = LEN(s)
+    DIM m AS INTEGER = LEN(t)
     IF n = 0 ORELSE m = 0 THEN RETURN 0.0
-    DIM len_ratio = CDBL(m) / n
+    DIM len_ratio AS DOUBLE = CDBL(m) / n
     IF n > m THEN len_ratio = CDBL(n) / m
-    DIM best = RatioChars(s, t)
+    DIM best AS DOUBLE = RatioChars(s, t)
     IF len_ratio < 1.5 THEN
-        DIM by_token = TOKENRATIO(a$, b$) * 0.95
+        DIM by_token AS DOUBLE = TOKENRATIO(a$, b$) * 0.95
         IF by_token > best THEN best = by_token
         RETURN best
     ENDIF
-    DIM scale = 0.9
+    DIM scale AS DOUBLE = 0.9
     IF len_ratio > 8.0 THEN scale = 0.6
-    DIM by_part = PartialChars(s, t) * scale
+    DIM by_part AS DOUBLE = PartialChars(s, t) * scale
     IF by_part > best THEN best = by_part
-    DIM by_part_token = PARTIALTOKENRATIO(a$, b$) * 0.95 * scale
+    DIM by_part_token AS DOUBLE = PARTIALTOKENRATIO(a$, b$) * 0.95 * scale
     IF by_part_token > best THEN best = by_part_token
     RETURN best
 ENDFUNC
@@ -611,7 +611,7 @@ ENDFUNC
 ' The score from 0 to 100 of a scorer named "ratio", "partial",
 ' "token_sort", "token_set", "token", "partial_token", "wratio", "jaro" or
 ' "jaro_winkler"; with clean true both texts go through PREP$ first.
-EXPORT FUNC SCORE(a$, b$, scorer$ = "wratio", clean = 0)
+EXPORT FUNC SCORE(a$, b$, scorer$ = "wratio", clean AS DOUBLE = 0) AS DOUBLE
     DIM x$ = a$
     DIM y$ = b$
     IF clean THEN
@@ -635,29 +635,29 @@ ENDFUNC
 ' The best matches of a text in a list, best first, as maps with "choice",
 ' "score" and "index"; at most limit_n of them (0 for all), none below
 ' cutoff. Equal scores keep the order of the list.
-EXPORT FUNC EXTRACT(query$, choices, limit_n = 5, scorer$ = "wratio", cutoff = 0, clean = 0)
+EXPORT FUNC EXTRACT(query$, choices AS ARRAY, limit_n AS DOUBLE = 5, scorer$ = "wratio", cutoff AS DOUBLE = 0, clean AS DOUBLE = 0) AS ARRAY
     DIM q$ = query$
     IF clean THEN q$ = PREP$(query$)
-    DIM total = LEN(choices)
-    DIM out = []
+    DIM total AS INTEGER = LEN(choices)
+    DIM out AS ARRAY = []
     IF total = 0 THEN RETURN out
-    DIM scores = []
-    DIM k = 0
+    DIM scores AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO total - 1
         DIM c$ = choices[k]
         IF clean THEN c$ = PREP$(c$)
-        DIM pts = SCORE(q$, c$, scorer$, 0)
+        DIM pts AS DOUBLE = SCORE(q$, c$, scorer$, 0)
         PUSH(scores, CDBL(pts))
     NEXT k
-    DIM taken = IOTA(total, 0) * 0
-    DIM wanted = limit_n
+    DIM taken AS ARRAY = IOTA(total, 0) * 0
+    DIM wanted AS DOUBLE = limit_n
     IF wanted <= 0 ORELSE wanted > total THEN wanted = total
-    DIM r = 0
+    DIM r AS INTEGER = 0
     FOR r = 0 TO wanted - 1
-        DIM best_i = -1
-        DIM best_pts = 0.0
+        DIM best_i AS DOUBLE = -1
+        DIM best_pts AS DOUBLE = 0.0
         FOR k = 0 TO total - 1
-            DIM here = scores[k]
+            DIM here AS DOUBLE = scores[k]
             IF taken[k] = 0 ANDALSO here >= cutoff THEN
                 IF best_i < 0 ORELSE here > best_pts THEN
                     best_i = k
@@ -675,8 +675,8 @@ ENDFUNC
 
 ' The best match of a text in a list as a map with "choice", "score" and
 ' "index"; index -1 and an empty choice when nothing reaches the cutoff.
-EXPORT FUNC EXTRACTONE(query$, choices, scorer$ = "wratio", cutoff = 0, clean = 0)
-    DIM found = EXTRACT(query$, choices, 1, scorer$, cutoff, clean)
+EXPORT FUNC EXTRACTONE(query$, choices AS ARRAY, scorer$ = "wratio", cutoff AS DOUBLE = 0, clean AS DOUBLE = 0) AS MAP
+    DIM found AS ARRAY = EXTRACT(query$, choices, 1, scorer$, cutoff, clean)
     IF LEN(found) > 0 THEN RETURN found[0]
     RETURN {"choice": "", "score": 0.0, "index": -1}
 ENDFUNC
@@ -686,7 +686,7 @@ ENDFUNC
 ' Latin-1 letters with an accent as their base letter, lower case input.
 FUNC BaseLetter$(c$)
     IF LEN(c$) <> 2 ORELSE ASC(c$) <> 195 THEN RETURN c$
-    DIM b1 = ASC(MID$(c$, 1, 1))
+    DIM b1 AS INTEGER = ASC(MID$(c$, 1, 1))
     IF (b1 >= 160 ANDALSO b1 <= 163) ORELSE b1 = 165 THEN RETURN "a"
     IF b1 = 167 THEN RETURN "c"
     IF b1 >= 168 ANDALSO b1 <= 171 THEN RETURN "e"
@@ -698,15 +698,15 @@ FUNC BaseLetter$(c$)
     RETURN c$
 ENDFUNC
 
-FUNC InSet(c$, set$)
+FUNC InSet(c$, set$) AS BOOLEAN
     IF c$ = "" THEN RETURN FALSE
     RETURN INSTR(set$, c$) >= 0
 ENDFUNC
 
 FUNC KoelnerWord$(word$)
-    DIM cs = -word$
-    DIM letters = []
-    DIM k = 0
+    DIM cs AS ARRAY = -word$
+    DIM letters AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(cs) - 1
         DIM c$ = cs[k]
         IF c$ = "ä" THEN
@@ -725,9 +725,9 @@ FUNC KoelnerWord$(word$)
             IF LEN(plain$) = 1 ANDALSO ASC(plain$) >= 97 ANDALSO ASC(plain$) <= 122 THEN PUSH(letters, plain$)
         ENDIF
     NEXT k
-    DIM n = LEN(letters)
+    DIM n AS INTEGER = LEN(letters)
     ' d and t, x
-    DIM step1 = []
+    DIM step1 AS ARRAY = []
     FOR k = 0 TO n - 1
         DIM c1$ = letters[k]
         DIM next1$ = ""
@@ -753,7 +753,7 @@ FUNC KoelnerWord$(word$)
     NEXT k
     ' c, then p and the other lip sounds
     n = LEN(step1)
-    DIM step2 = []
+    DIM step2 AS ARRAY = []
     FOR k = 0 TO n - 1
         DIM c2$ = step1[k]
         DIM next2$ = ""
@@ -797,7 +797,7 @@ FUNC KoelnerWord$(word$)
     ' repeated digits collapse, zeros stay only in front
     n = LEN(step2)
     DIM code$ = ""
-    DIM kept = 0
+    DIM kept AS INTEGER = 0
     FOR k = 0 TO n - 1
         DIM d$ = step2[k]
         DIM next3$ = ""
@@ -814,15 +814,15 @@ ENDFUNC
 ' space; a hyphen separates words too. Names that sound alike in German get
 ' the same code: Meier, Mayer and Maier are all 67.
 EXPORT FUNC KOELNER$(text$)
-    DIM cs = -REPLACE$(text$, "-", " ")
+    DIM cs AS ARRAY = -REPLACE$(text$, "-", " ")
     DIM low$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(cs) - 1
         DIM c$ = cs[k]
         low$ = low$ + LowerChar$(c$)
     NEXT k
-    DIM words = SPLIT(low$, " ")
-    DIM codes = []
+    DIM words AS ARRAY = SPLIT(low$, " ")
+    DIM codes AS ARRAY = []
     FOR k = 0 TO LEN(words) - 1
         DIM w$ = words[k]
         PUSH(codes, KoelnerWord$(w$))
@@ -845,9 +845,9 @@ ENDFUNC
 ' Latin-1 letters and umlauts count as their base letter and ß as s, other
 ' characters beyond ASCII are left out.
 EXPORT FUNC SOUNDEX$(name$)
-    DIM cs = -name$
-    DIM plain = []
-    DIM k = 0
+    DIM cs AS ARRAY = -name$
+    DIM plain AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(cs) - 1
         DIM c$ = cs[k]
         DIM low$ = BaseLetter$(LowerChar$(c$))

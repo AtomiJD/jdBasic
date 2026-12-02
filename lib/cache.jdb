@@ -18,10 +18,10 @@ CONST PART_SEP$ = CHR$(31)
 ' ── making one ─────────────────────────────────────────────────
 
 ' opts: "max" (0 for no limit), "ttl" in seconds (0 for no expiry).
-EXPORT FUNC NEW(opts = 0)
+EXPORT FUNC NEW(opts AS VARIANT = 0) AS MAP
     DIM c AS MAP
-    DIM limit = 0
-    DIM ttl = 0.0
+    DIM limit AS DOUBLE = 0
+    DIM ttl AS DOUBLE = 0.0
     IF TYPEOF(opts) = "OBJECT" THEN
         IF MAP.EXISTS(opts, "max") THEN limit = opts{"max"}
         IF MAP.EXISTS(opts, "ttl") THEN ttl = opts{"ttl"}
@@ -48,51 +48,51 @@ ENDFUNC
 
 ' The value for the key, computed by the function when it is not there
 ' or no longer fresh.
-EXPORT FUNC GET(c, key$, fn, arg = 0)
-    DIM at = Live(c, key$)
+EXPORT FUNC GET(c AS MAP, key$, fn, arg AS VARIANT = 0) AS VARIANT
+    DIM at AS DOUBLE = Live(c, key$)
     IF at >= 0 THEN
         c{"hits"} = c{"hits"} + 1
         Touch(c, at)
-        DIM values = c{"values"}
+        DIM values AS ARRAY = c{"values"}
         RETURN values[at]
     ENDIF
     c{"misses"} = c{"misses"} + 1
-    DIM fresh = fn(arg)
+    DIM fresh AS VARIANT = fn(arg)
     Store(c, key$, fresh)
     RETURN fresh
 ENDFUNC
 
 ' The value for the key, or the fallback. Counts as a read.
-EXPORT FUNC FETCH(c, key$, fallback = 0)
-    DIM at = Live(c, key$)
+EXPORT FUNC FETCH(c AS MAP, key$, fallback AS VARIANT = 0) AS VARIANT
+    DIM at AS DOUBLE = Live(c, key$)
     IF at < 0 THEN
         c{"misses"} = c{"misses"} + 1
         RETURN fallback
     ENDIF
     c{"hits"} = c{"hits"} + 1
     Touch(c, at)
-    DIM values = c{"values"}
+    DIM values AS ARRAY = c{"values"}
     RETURN values[at]
 ENDFUNC
 
 ' Puts a value in, replacing what was there.
-EXPORT SUB PUT(c, key$, value)
+EXPORT SUB PUT(c AS MAP, key$, value AS VARIANT)
     Store(c, key$, value)
 ENDSUB
 
 ' Whether the key is there and still fresh. Counts as nothing.
-EXPORT FUNC HAS(c, key$)
+EXPORT FUNC HAS(c AS MAP, key$) AS BOOLEAN
     RETURN Live(c, key$) >= 0
 ENDFUNC
 
 ' Throws one key out.
-EXPORT SUB INVALIDATE(c, key$)
-    DIM slots = c{"slots"}
+EXPORT SUB INVALIDATE(c AS MAP, key$)
+    DIM slots AS MAP = c{"slots"}
     IF MAP.EXISTS(slots, key$) THEN Release(c, slots{key$})
 ENDSUB
 
 ' Throws everything out, keeping the counts.
-EXPORT SUB CLEAR(c)
+EXPORT SUB CLEAR(c AS MAP)
     DIM slots AS MAP
     c{"slots"} = slots
     c{"keys"} = []
@@ -103,25 +103,25 @@ EXPORT SUB CLEAR(c)
     c{"size"} = 0
 ENDSUB
 
-EXPORT FUNC SIZE(c)
+EXPORT FUNC SIZE(c AS MAP) AS DOUBLE
     RETURN c{"size"}
 ENDFUNC
 
 ' The keys that are still fresh, the one read longest ago first.
-EXPORT FUNC KEYS(c)
-    DIM keys = c{"keys"}
-    DIM used = c{"used"}
-    DIM order = []
-    DIM i = 0
+EXPORT FUNC KEYS(c AS MAP) AS ARRAY
+    DIM keys AS ARRAY = c{"keys"}
+    DIM used AS ARRAY = c{"used"}
+    DIM order AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(keys) - 1
         IF Alive(c, i) THEN PUSH(order, i)
     NEXT i
-    DIM out = []
-    DIM n = 0
+    DIM out AS ARRAY = []
+    DIM n AS INTEGER = 0
     FOR n = 0 TO LEN(order) - 1
-        DIM pick = -1
-        DIM oldest = 0.0
-        DIM k = 0
+        DIM pick AS DOUBLE = -1
+        DIM oldest AS DOUBLE = 0.0
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(order) - 1
             IF order[k] >= 0 THEN
                 IF pick < 0 ORELSE used[order[k]] < oldest THEN
@@ -140,7 +140,7 @@ ENDFUNC
 
 ' hits, misses, evictions, expired, size, max, ttl, and the share of
 ' reads that were answered from the cache.
-EXPORT FUNC STATS(c)
+EXPORT FUNC STATS(c AS MAP) AS MAP
     DIM out AS MAP
     out{"hits"} = c{"hits"}
     out{"misses"} = c{"misses"}
@@ -149,7 +149,7 @@ EXPORT FUNC STATS(c)
     out{"size"} = c{"size"}
     out{"max"} = c{"max"}
     out{"ttl"} = c{"ttl"}
-    DIM reads = c{"hits"} + c{"misses"}
+    DIM reads AS DOUBLE = c{"hits"} + c{"misses"}
     IF reads = 0 THEN
         out{"hit_rate"} = 0
     ELSE
@@ -162,24 +162,24 @@ ENDFUNC
 
 ' One key from several parts, whatever shape they have. The same parts
 ' always give the same key.
-EXPORT FUNC KEY$(parts)
+EXPORT FUNC KEY$(parts AS ARRAY)
     RETURN Part$(parts)
 ENDFUNC
 
-FUNC Part$(value)
+FUNC Part$(value AS VARIANT)
     DIM kind$ = TYPEOF(value)
     IF kind$ = "ARRAY" THEN
-        DIM pieces = []
-        DIM i = 0
+        DIM pieces AS ARRAY = []
+        DIM i AS INTEGER = 0
         FOR i = 0 TO LEN(value) - 1
             PUSH(pieces, Part$(value[i]))
         NEXT i
         RETURN "[" + JOIN(pieces, PART_SEP$) + "]"
     ENDIF
     IF kind$ = "OBJECT" THEN
-        DIM keys = MAP.KEYS(value)
-        DIM entries = []
-        DIM k = 0
+        DIM keys AS ARRAY = MAP.KEYS(value)
+        DIM entries AS ARRAY = []
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(keys) - 1
             DIM name$ = keys[k]
             PUSH(entries, name$ + ":" + Part$(value{name$}))
@@ -198,21 +198,21 @@ ENDFUNC
 ' ── the file on disk ───────────────────────────────────────────
 
 ' Writes what is in the cache, with how long each entry has left.
-EXPORT SUB SAVE(c, path$)
-    DIM entries = []
-    DIM keys = c{"keys"}
-    DIM values = c{"values"}
-    DIM stamps = c{"stamps"}
-    DIM ttl = c{"ttl"}
-    DIM now_s = Seconds()
-    DIM i = 0
+EXPORT SUB SAVE(c AS MAP, path$)
+    DIM entries AS ARRAY = []
+    DIM keys AS ARRAY = c{"keys"}
+    DIM values AS ARRAY = c{"values"}
+    DIM stamps AS ARRAY = c{"stamps"}
+    DIM ttl AS DOUBLE = c{"ttl"}
+    DIM now_s AS DOUBLE = Seconds()
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(keys) - 1
         IF Alive(c, i) THEN
             DIM entry AS MAP
             DIM key$ = keys[i]
             entry{"key"} = key$
             entry{"value"} = values[i]
-            DIM left_s = 0.0
+            DIM left_s AS DOUBLE = 0.0
             IF ttl > 0 THEN left_s = ttl - (now_s - stamps[i])
             entry{"left"} = left_s
             PUSH(entries, entry)
@@ -227,8 +227,8 @@ ENDSUB
 
 ' Reads one back, each entry with the time it had left when it was
 ' written. An entry that had already run out is dropped.
-EXPORT FUNC LOAD(path$, opts = 0)
-    DIM raw = JSON.PARSE(TXTREADER$(path$))
+EXPORT FUNC LOAD(path$, opts AS VARIANT = 0) AS MAP
+    DIM raw AS MAP = JSON.PARSE(TXTREADER$(path$))
     DIM settings AS MAP
     settings{"max"} = raw{"max"}
     settings{"ttl"} = raw{"ttl"}
@@ -236,20 +236,20 @@ EXPORT FUNC LOAD(path$, opts = 0)
         IF MAP.EXISTS(opts, "max") THEN settings{"max"} = opts{"max"}
         IF MAP.EXISTS(opts, "ttl") THEN settings{"ttl"} = opts{"ttl"}
     ENDIF
-    DIM c = NEW(settings)
-    DIM entries = raw{"entries"}
-    DIM ttl = c{"ttl"}
-    DIM now_s = Seconds()
-    DIM i = 0
+    DIM c AS MAP = NEW(settings)
+    DIM entries AS ARRAY = raw{"entries"}
+    DIM ttl AS DOUBLE = c{"ttl"}
+    DIM now_s AS DOUBLE = Seconds()
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(entries) - 1
-        DIM entry = entries[i]
-        DIM left_s = entry{"left"}
+        DIM entry AS MAP = entries[i]
+        DIM left_s AS DOUBLE = entry{"left"}
         IF ttl <= 0 ORELSE left_s > 0 THEN
             DIM key$ = entry{"key"}
             Store(c, key$, entry{"value"})
             IF ttl > 0 THEN
-                DIM stamps = c{"stamps"}
-                DIM at = Live(c, key$)
+                DIM stamps AS ARRAY = c{"stamps"}
+                DIM at AS DOUBLE = Live(c, key$)
                 IF at >= 0 THEN stamps[at] = now_s - (ttl - left_s)
             ENDIF
         ENDIF
@@ -260,27 +260,27 @@ ENDFUNC
 ' ── the slots underneath ───────────────────────────────────────
 
 ' Seconds that count up evenly, whatever the wall clock does.
-FUNC Seconds()
+FUNC Seconds() AS DOUBLE
     RETURN TICK() / 1000
 ENDFUNC
 
-FUNC Alive(c, at)
-    DIM keys = c{"keys"}
+FUNC Alive(c AS MAP, at AS DOUBLE) AS BOOLEAN
+    DIM keys AS ARRAY = c{"keys"}
     IF at < 0 ORELSE at >= LEN(keys) THEN RETURN FALSE
-    DIM used = c{"used"}
+    DIM used AS ARRAY = c{"used"}
     RETURN used[at] > 0
 ENDFUNC
 
 ' The slot of a key that is there and fresh, or -1. An entry whose time
 ' ran out is thrown away here.
-FUNC Live(c, key$)
-    DIM slots = c{"slots"}
+FUNC Live(c AS MAP, key$) AS DOUBLE
+    DIM slots AS MAP = c{"slots"}
     IF NOT MAP.EXISTS(slots, key$) THEN RETURN -1
-    DIM at = slots{key$}
+    DIM at AS DOUBLE = slots{key$}
     IF NOT Alive(c, at) THEN RETURN -1
-    DIM ttl = c{"ttl"}
+    DIM ttl AS DOUBLE = c{"ttl"}
     IF ttl > 0 THEN
-        DIM stamps = c{"stamps"}
+        DIM stamps AS ARRAY = c{"stamps"}
         IF Seconds() - stamps[at] > ttl THEN
             Release(c, at)
             c{"expired"} = c{"expired"} + 1
@@ -290,33 +290,33 @@ FUNC Live(c, key$)
     RETURN at
 ENDFUNC
 
-SUB Touch(c, at)
+SUB Touch(c AS MAP, at AS DOUBLE)
     c{"clock"} = c{"clock"} + 1
-    DIM used = c{"used"}
+    DIM used AS ARRAY = c{"used"}
     used[at] = c{"clock"}
 ENDSUB
 
-SUB Release(c, at)
-    DIM keys = c{"keys"}
-    DIM values = c{"values"}
-    DIM used = c{"used"}
-    DIM slots = c{"slots"}
+SUB Release(c AS MAP, at AS DOUBLE)
+    DIM keys AS ARRAY = c{"keys"}
+    DIM values AS ARRAY = c{"values"}
+    DIM used AS ARRAY = c{"used"}
+    DIM slots AS MAP = c{"slots"}
     DIM key$ = keys[at]
     MAP.DELETE(slots, key$)
     keys[at] = ""
     values[at] = NONE
     used[at] = 0
-    DIM free = c{"free"}
+    DIM free AS ARRAY = c{"free"}
     PUSH(free, at)
     c{"size"} = c{"size"} - 1
 ENDSUB
 
 ' Throws out the entry that was read longest ago.
-SUB Evict(c)
-    DIM used = c{"used"}
-    DIM pick = -1
-    DIM oldest = 0.0
-    DIM i = 0
+SUB Evict(c AS MAP)
+    DIM used AS ARRAY = c{"used"}
+    DIM pick AS DOUBLE = -1
+    DIM oldest AS DOUBLE = 0.0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(used) - 1
         IF used[i] > 0 THEN
             IF pick < 0 ORELSE used[i] < oldest THEN
@@ -331,21 +331,21 @@ SUB Evict(c)
     ENDIF
 ENDSUB
 
-SUB Store(c, key$, value)
-    DIM slots = c{"slots"}
-    DIM keys = c{"keys"}
-    DIM values = c{"values"}
-    DIM stamps = c{"stamps"}
-    DIM used = c{"used"}
-    DIM at = -1
+SUB Store(c AS MAP, key$, value AS VARIANT)
+    DIM slots AS MAP = c{"slots"}
+    DIM keys AS ARRAY = c{"keys"}
+    DIM values AS ARRAY = c{"values"}
+    DIM stamps AS ARRAY = c{"stamps"}
+    DIM used AS ARRAY = c{"used"}
+    DIM at AS DOUBLE = -1
     IF MAP.EXISTS(slots, key$) THEN
         at = slots{key$}
         IF NOT Alive(c, at) THEN at = -1
     ENDIF
     IF at < 0 THEN
-        DIM limit = c{"max"}
+        DIM limit AS DOUBLE = c{"max"}
         IF limit > 0 ANDALSO c{"size"} >= limit THEN Evict(c)
-        DIM free = c{"free"}
+        DIM free AS ARRAY = c{"free"}
         IF LEN(free) > 0 THEN
             at = free[LEN(free) - 1]
             c{"free"} = Shorter(free)
@@ -365,9 +365,9 @@ SUB Store(c, key$, value)
     Touch(c, at)
 ENDSUB
 
-FUNC Shorter(arr)
-    DIM out = []
-    DIM i = 0
+FUNC Shorter(arr AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(arr) - 2
         PUSH(out, arr[i])
     NEXT i

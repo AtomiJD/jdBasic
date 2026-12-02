@@ -8,10 +8,10 @@ IMPORT TESTKIT, MERGER, XLSX
 
 DIM folder$ = MKTEMP$("merger")
 MKDIR folder$
-DIM head = ["Project", "Hours", "Costs", "Note"]
+DIM head AS ARRAY = ["Project", "Hours", "Costs", "Note"]
 
-SUB Report(file$, rows)
-    DIM wb = XLSX.NEW()
+SUB Report(file$, rows AS ARRAY)
+    DIM wb AS MAP = XLSX.NEW()
     XLSX.SHEET(wb, "October", rows)
     XLSX.WRITE(PATH.JOIN$(folder$, file$), wb)
 ENDSUB
@@ -23,8 +23,8 @@ Report("ben.xlsx", [head, ["Beta", 6, 120, "late"], _
 Report("cleo.xlsx", [head, ["Alpha", 3, 75, ""], ["", "", "", ""]])
 
 TESTKIT.SUITE("reading")
-DIM empty = []
-DIM reports = MERGER.REPORTS(folder$, "", empty)
+DIM empty AS ARRAY = []
+DIM reports AS ARRAY = MERGER.REPORTS(folder$, "", empty)
 TESTKIT.EQ(LEN(reports), 3, "every workbook in the folder")
 TESTKIT.EQ(reports[1]{"person"}, "ben", "named after its file")
 TESTKIT.EQARRAY(MERGER.MISSING(reports, ["Anna", "Ben", "Dora"]), _
@@ -32,7 +32,7 @@ TESTKIT.EQARRAY(MERGER.MISSING(reports, ["Anna", "Ben", "Dora"]), _
 TESTKIT.EQ(LEN(MERGER.ODD_HEADERS(reports)), 0, "the same columns")
 
 TESTKIT.SUITE("totals")
-DIM t = MERGER.TOTALS(reports)
+DIM t AS ARRAY = MERGER.TOTALS(reports)
 TESTKIT.EQ(LEN(t), 4, "the header and three projects")
 TESTKIT.EQARRAY(t[0], head, "the header of the first report")
 TESTKIT.EQ(t[1][0], "Alpha", "in the order they first appear")
@@ -48,7 +48,7 @@ DIM out$ = PATH.JOIN$(folder$, "team.xlsx")
 TESTKIT.EQ(MERGER.WRITE(out$, reports, t), 4, "four sheets")
 TESTKIT.EQARRAY(XLSX.SHEETS(out$), ["Total", "anna", "ben", "cleo"], _
     "the totals first")
-DIM back = XLSX.READ(out$)
+DIM back AS MAP = XLSX.READ(out$)
 TESTKIT.NEAR(back{"Total"}[2][1], 10, 0.0001, "the totals read back")
 TESTKIT.EQ(back{"ben"}[2][0], "Gamma", "and each report as it was")
 TESTKIT.EQ(MERGER.SHEET_NAME$("a/b:c*d?e[f]"), "a_b_c_d_e_f_", _
@@ -56,20 +56,20 @@ TESTKIT.EQ(MERGER.SHEET_NAME$("a/b:c*d?e[f]"), "a_b_c_d_e_f_", _
 
 TESTKIT.SUITE("an odd report")
 Report("dan.xlsx", [["Project", "Hours"], ["Alpha", 1]])
-DIM more = MERGER.REPORTS(folder$, "", empty)
+DIM more AS ARRAY = MERGER.REPORTS(folder$, "", empty)
 TESTKIT.EQARRAY(MERGER.ODD_HEADERS(more), ["dan"], "other columns")
 
 TESTKIT.SUITE("columns in another order")
 KILL out$
 Report("erin.xlsx", [["Project", "Costs", "Hours", "Note"], ["Beta", 99.99, 2, ""]])
-DIM empty_book = XLSX.NEW()
-DIM blank = XLSX.SHEET(empty_book, "Sheet1", [])
+DIM empty_book AS MAP = XLSX.NEW()
+DIM blank AS MAP = XLSX.SHEET(empty_book, "Sheet1", [])
 XLSX.WRITE(PATH.JOIN$(folder$, "blank.xlsx"), empty_book)
-DIM left_out = []
-DIM mixed = MERGER.REPORTS(folder$, "", left_out)
+DIM left_out AS ARRAY = []
+DIM mixed AS ARRAY = MERGER.REPORTS(folder$, "", left_out)
 TESTKIT.EQARRAY(left_out, ["blank.xlsx"], "an empty workbook is left out and named")
 TESTKIT.EQARRAY(MERGER.ODD_HEADERS(mixed), ["dan"], "another order is not odd")
-DIM mt = MERGER.TOTALS(mixed)
+DIM mt AS ARRAY = MERGER.TOTALS(mixed)
 TESTKIT.NEAR(mt[2][1], 12, 0.0001, "Beta's hours by the column name")
 TESTKIT.NEAR(mt[2][2], 299.99, 0.0001, "and its costs")
 

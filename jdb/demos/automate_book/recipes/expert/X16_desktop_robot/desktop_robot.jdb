@@ -8,7 +8,7 @@
 
 IMPORT WORKCONF, LOGGER, INPUTKIT, ROBOT
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "desktop_robot."
 DIM home$ = "~/Documents/AutomateWork"
 DIM job_home$ = home$ + "/robot/order_entry.toml"
@@ -16,24 +16,24 @@ DIM job_path$ = WORKCONF.FOLDER$(cfg, key$ + "job", job_home$)
 IF WORKCONF.ARG$("job") <> "" THEN
     job_path$ = WORKCONF.EXPAND$(WORKCONF.ARG$("job"))
 ENDIF
-DIM wait_s = WORKCONF.VALUE(cfg, key$ + "countdown", 5)
-DIM dry_run = WORKCONF.FLAG("dry-run")
+DIM wait_s AS DOUBLE = WORKCONF.VALUE(cfg, key$ + "countdown", 5)
+DIM dry_run AS BOOLEAN = WORKCONF.FLAG("dry-run")
 
 DIM work$ = WORKCONF.FOLDER$(cfg, "paths.work", home$)
 DIM logs$ = PATH.JOIN$(work$, "logs")
 MKDIR logs$
-DIM lg = LOGGER.NEW("desktop_robot")
+DIM lg AS MAP = LOGGER.NEW("desktop_robot")
 LOGGER.TO_CONSOLE(lg, FALSE)
 LOGGER.TO_FILE(lg, PATH.JOIN$(logs$, "desktop_robot.log"))
 
-DIM job = ROBOT.LOAD(job_path$)
-DIM errors = job{"errors"}
+DIM job AS MAP = ROBOT.LOAD(job_path$)
+DIM errors AS ARRAY = job{"errors"}
 IF LEN(errors) > 0 THEN
     PRINT "The job has mistakes:"
     PRINT "  "; JOIN(errors, CHR$(10) + "  ")
     END 1
 ENDIF
-DIM plan = ROBOT.PLAN_LINES(job)
+DIM plan AS ARRAY = ROBOT.PLAN_LINES(job)
 IF dry_run THEN
     DIM title$ = job{"window"}
     PRINT "Job "; PATH.BASENAME$(job_path$); " for '"; title$; "':"
@@ -44,9 +44,9 @@ ENDIF
 
 LOGGER.INFO(lg, "job started", {"job": job_path$})
 INPUTKIT.COUNTDOWN(wait_s)
-DIM r = ROBOT.RUN(job, lg, logs$)
+DIM r AS VARIANT = ROBOT.RUN(job, lg, logs$)
 IF NOT r{"ok"} THEN
-    DIM why = {"step": r{"step"}, "why": r{"why"}}
+    DIM why AS MAP = {"step": r{"step"}, "why": r{"why"}}
     LOGGER.ERROR(lg, "job stopped", why)
     END 1
 ENDIF

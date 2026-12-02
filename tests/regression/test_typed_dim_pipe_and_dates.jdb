@@ -1,0 +1,72 @@
+' A declared DIM takes what its initializer answers: a value piped into a
+' lambda is the lambda's result, not a function reference, and the
+' difference of two dates is a number of seconds. Both backends alike.
+
+TYPE Box
+    Label AS STRING
+    FUNC Info() AS MAP
+        RETURN {"label": THIS.Label}
+    ENDFUNC
+    FUNC Size() AS INTEGER
+        RETURN LEN(THIS.Label)
+    ENDFUNC
+    FUNC Tag$(n AS DOUBLE)
+        RETURN THIS.Label + "#" + STR$(n)
+    ENDFUNC
+    FUNC Days(stamp$) AS DOUBLE
+        RETURN DATEDIFF("D", CDATE(stamp$), CDATE("2026-01-04"))
+    ENDFUNC
+ENDTYPE
+
+' A method's arguments are read as what they hold, as a call's are.
+FUNC TagOf$(b AS Box, nums AS ARRAY)
+    DIM s AS STRING = b.Tag$(nums[0])
+    RETURN s
+ENDFUNC
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+DIM piped AS INTEGER = 21 |> lambda x -> x * 2
+Check(piped = 42, "a value piped into a lambda, into an AS INTEGER DIM")
+DIM halved AS DOUBLE = 5 |> lambda x -> x / 2
+Check(halved = 2.5, "into an AS DOUBLE DIM")
+
+DIM day_a AS DATE = CDATE("2026-01-10 12:00:00")
+DIM day_b AS DATE = CDATE("2026-01-12 12:00:00")
+DIM apart AS DOUBLE = day_b - day_a
+Check(apart = 172800, "the difference of two dates, into an AS DOUBLE DIM")
+DIM apart_whole AS INTEGER = day_b - day_a
+Check(apart_whole = 172800, "into an AS INTEGER DIM")
+
+' A map read inside a call's arguments is read as what it holds, not as
+' the kind the declared target wants.
+DIM stamp AS MAP = {"from": "2026-01-01", "name": "report"}
+DIM span AS DOUBLE = DATEDIFF("D", CDATE(stamp{"from"}), CDATE("2026-01-04"))
+Check(span = 3, "a date text read from a map, in a call, into an AS DOUBLE DIM")
+DIM name_len AS INTEGER = LEN(stamp{"name"})
+Check(name_len = 6, "a text read from a map, in a call, into an AS INTEGER DIM")
+
+' A method called on an array cell reads the cell as the object it holds.
+DIM first_box AS Box
+first_box.Label = "first"
+DIM boxes = [first_box]
+DIM box_info AS MAP = boxes[0].Info()
+Check(box_info{"label"} = "first", "a method answering a map, on an array cell, into an AS MAP DIM")
+DIM box_size AS INTEGER = boxes[0].Size()
+Check(box_size = 5, "a method answering a number, into an AS INTEGER DIM")
+Check(TagOf$(first_box, [3]) = "first#3", "a number cell as a method's argument, into an AS STRING DIM")
+DIM box_days AS DOUBLE = first_box.Days(stamp{"from"})
+Check(box_days = 3, "a date text read from a map as a method's argument, into an AS DOUBLE DIM")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

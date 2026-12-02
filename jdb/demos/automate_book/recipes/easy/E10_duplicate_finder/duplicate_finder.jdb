@@ -7,26 +7,28 @@
 
 IMPORT WORKCONF, DUPES
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "duplicate_finder."
-DIM folders = WORKCONF.VALUE(cfg, key$ + "folders", ["~/Documents"])
+DIM folders AS ARRAY = _
+    WORKCONF.VALUE(cfg, key$ + "folders", ["~/Documents"])
 DIM report_default$ = "~/Documents/AutomateWork/duplicates.xlsx"
 DIM report$ = WORKCONF.FOLDER$(cfg, key$ + "report", report_default$)
-DIM min_kb = WORKCONF.VALUE(cfg, key$ + "min_size_kb", 1)
+DIM min_kb AS DOUBLE = WORKCONF.VALUE(cfg, key$ + "min_size_kb", 1)
 
-DIM roots = SELECT(LAMBDA f$ -> WORKCONF.EXPAND$(f$), folders)
-DIM paths = DUPES.FILES(roots)
+DIM roots AS ARRAY = _
+    SELECT(LAMBDA f$ -> WORKCONF.EXPAND$(f$), folders)
+DIM paths AS ARRAY = DUPES.FILES(roots)
 PRINT LEN(paths); " files looked at"
-DIM groups = DUPES.GROUPS(paths, min_kb * 1024)
+DIM groups AS ARRAY = DUPES.GROUPS(paths, min_kb * 1024)
 IF LEN(groups) = 0 THEN
     PRINT "No file is stored twice."
 ELSE
-    DIM sizes = SELECT(LAMBDA g -> LEN(g{"files"}), groups)
-    DIM n_rows = CINT(SUM(sizes))
+    DIM sizes AS ARRAY = SELECT(LAMBDA g -> LEN(g{"files"}), groups)
+    DIM n_rows AS INTEGER = CINT(SUM(sizes))
     IF NOT WORKCONF.FLAG("dry-run") THEN
         n_rows = CINT(DUPES.REPORT(groups, report$))
     ENDIF
-    DIM mb = ROUND(DUPES.WASTED(groups) / 1048576, 1)
+    DIM mb AS DOUBLE = ROUND(DUPES.WASTED(groups) / 1048576, 1)
     PRINT LEN(groups); " groups, "; n_rows; " files, ";
     PRINT mb; " MB in copies"
     IF WORKCONF.FLAG("dry-run") THEN

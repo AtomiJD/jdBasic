@@ -15,24 +15,24 @@
 ' version: 1.0.0
 EXPORT MODULE STRUCT
 
-DIM gLayoutNames = []
-DIM gLayoutEndian = []
+DIM gLayoutNames AS ARRAY = []
+DIM gLayoutEndian AS ARRAY = []
 
-DIM gFieldLayout = []
-DIM gFieldName = []
-DIM gFieldKind = []
-DIM gFieldType = []
-DIM gFieldCount = []
-DIM gFieldEndian = []
-DIM gFieldChild = []
-DIM gFieldMagicNum = []
-DIM gFieldMagicText = []
-DIM gFieldBitStart = []
-DIM gFieldBitCount = []
-DIM gFieldOrder = []
+DIM gFieldLayout AS ARRAY = []
+DIM gFieldName AS ARRAY = []
+DIM gFieldKind AS ARRAY = []
+DIM gFieldType AS ARRAY = []
+DIM gFieldCount AS ARRAY = []
+DIM gFieldEndian AS ARRAY = []
+DIM gFieldChild AS ARRAY = []
+DIM gFieldMagicNum AS ARRAY = []
+DIM gFieldMagicText AS ARRAY = []
+DIM gFieldBitStart AS ARRAY = []
+DIM gFieldBitCount AS ARRAY = []
+DIM gFieldOrder AS ARRAY = []
 
-DIM gBitName = []
-DIM gBitWidth = []
+DIM gBitName AS ARRAY = []
+DIM gBitWidth AS ARRAY = []
 
 ' ---- types ----
 
@@ -49,7 +49,7 @@ FUNC TypeCode$(type$)
     RETURN ""
 ENDFUNC
 
-FUNC TypeSize(type$)
+FUNC TypeSize(type$) AS INTEGER
     IF type$ = "u8" ORELSE type$ = "i8" THEN RETURN 1
     IF type$ = "u16" ORELSE type$ = "i16" THEN RETURN 2
     IF type$ = "u32" ORELSE type$ = "i32" ORELSE type$ = "f32" THEN RETURN 4
@@ -57,11 +57,11 @@ FUNC TypeSize(type$)
     RETURN 0
 ENDFUNC
 
-FUNC IsIntegerType(type$)
+FUNC IsIntegerType(type$) AS BOOLEAN
     RETURN type$ = "u8" ORELSE type$ = "i8" ORELSE type$ = "u16" ORELSE type$ = "i16" ORELSE type$ = "u32" ORELSE type$ = "i32" ORELSE type$ = "i64"
 ENDFUNC
 
-FUNC TypeLow(type$)
+FUNC TypeLow(type$) AS DOUBLE
     IF type$ = "i8" THEN RETURN -128
     IF type$ = "i16" THEN RETURN -32768
     IF type$ = "i32" THEN RETURN -2147483648.0
@@ -69,7 +69,7 @@ FUNC TypeLow(type$)
     RETURN 0
 ENDFUNC
 
-FUNC TypeHigh(type$)
+FUNC TypeHigh(type$) AS DOUBLE
     IF type$ = "u8" THEN RETURN 255
     IF type$ = "i8" THEN RETURN 127
     IF type$ = "u16" THEN RETURN 65535
@@ -87,13 +87,13 @@ FUNC CheckEndian$(endian$, where$)
     RETURN ""
 ENDFUNC
 
-FUNC CheckLayout(layout, where$)
-    DIM id = CLNG(layout)
+FUNC CheckLayout(layout AS DOUBLE, where$) AS DOUBLE
+    DIM id AS INTEGER = CLNG(layout)
     IF id < 0 ORELSE id >= LEN(gLayoutNames) THEN THROW "STRUCT." + where$ + ": no layout " + STR$(id)
     RETURN id
 ENDFUNC
 
-SUB AddField(id, name$, kind$, type$, n_items, endian$, child)
+SUB AddField(id AS DOUBLE, name$, kind$, type$, n_items AS DOUBLE, endian$, child AS DOUBLE)
     PUSH(gFieldLayout, id)
     PUSH(gFieldName, name$)
     PUSH(gFieldKind, kind$)
@@ -112,7 +112,7 @@ ENDSUB
 
 ' A new, empty layout; endian$ is "<" (little, the default) or ">" (big)
 ' for the fields that do not name their own.
-EXPORT FUNC LAYOUT(name$, endian$ = "<")
+EXPORT FUNC LAYOUT(name$, endian$ = "<") AS DOUBLE
     DIM byte_order$ = CheckEndian$(endian$, "LAYOUT")
     PUSH(gLayoutNames, name$)
     PUSH(gLayoutEndian, byte_order$)
@@ -121,10 +121,10 @@ ENDFUNC
 
 ' A field: a number type, "str" with n_items bytes, or "pad" with n_items
 ' skipped bytes. For a number type n_items above 1 makes an array.
-EXPORT SUB FIELD(layout, name$, type$, n_items = 1, endian$ = "")
-    DIM id = CheckLayout(layout, "FIELD")
+EXPORT SUB FIELD(layout AS DOUBLE, name$, type$, n_items AS DOUBLE = 1, endian$ = "")
+    DIM id AS DOUBLE = CheckLayout(layout, "FIELD")
     DIM t$ = LCASE$(type$)
-    DIM n = CLNG(n_items)
+    DIM n AS INTEGER = CLNG(n_items)
     IF n < 1 THEN THROW "STRUCT.FIELD: " + name$ + " needs a count of at least 1"
     DIM byte_order$ = ""
     IF endian$ <> "" THEN byte_order$ = CheckEndian$(endian$, "FIELD")
@@ -141,11 +141,11 @@ ENDSUB
 
 ' A field holding another layout, n_items times (an array of maps when
 ' n_items is above 1).
-EXPORT SUB NESTED(layout, name$, child, n_items = 1)
-    DIM id = CheckLayout(layout, "NESTED")
-    DIM child_id = CheckLayout(child, "NESTED")
+EXPORT SUB NESTED(layout AS DOUBLE, name$, child AS DOUBLE, n_items AS DOUBLE = 1)
+    DIM id AS DOUBLE = CheckLayout(layout, "NESTED")
+    DIM child_id AS DOUBLE = CheckLayout(child, "NESTED")
     IF child_id = id THEN THROW "STRUCT.NESTED: a layout cannot hold itself"
-    DIM n = CLNG(n_items)
+    DIM n AS INTEGER = CLNG(n_items)
     IF n < 1 THEN THROW "STRUCT.NESTED: " + name$ + " needs a count of at least 1"
     AddField(id, name$, "nested", "", n, "", child_id)
 ENDSUB
@@ -153,10 +153,10 @@ ENDSUB
 ' A field with a fixed value: a number type with a number, or "str" with a
 ' text whose length is the field's size. READ refuses data where it differs;
 ' WRITE$ always writes it.
-EXPORT SUB MAGIC(layout, name$, type$, value)
-    DIM id = CheckLayout(layout, "MAGIC")
+EXPORT SUB MAGIC(layout AS DOUBLE, name$, type$, value AS VARIANT)
+    DIM id AS DOUBLE = CheckLayout(layout, "MAGIC")
     DIM t$ = LCASE$(type$)
-    DIM at = LEN(gFieldName)
+    DIM at AS INTEGER = LEN(gFieldName)
     IF t$ = "str" THEN
         DIM text_value$ = "" + value
         IF LEN(text_value$) < 1 THEN THROW "STRUCT.MAGIC: " + name$ + " needs a text"
@@ -175,31 +175,31 @@ ENDSUB
 ' lowest bit, "msb" from the highest; by default little endian layouts use
 ' lsb and big endian ones msb, which is how C compilers lay out bit fields
 ' and what ctypes' LittleEndianStructure and BigEndianStructure do.
-EXPORT SUB BITS(layout, type$, spec$, order$ = "", endian$ = "")
-    DIM id = CheckLayout(layout, "BITS")
+EXPORT SUB BITS(layout AS DOUBLE, type$, spec$, order$ = "", endian$ = "")
+    DIM id AS DOUBLE = CheckLayout(layout, "BITS")
     DIM t$ = LCASE$(type$)
     IF t$ <> "u8" ANDALSO t$ <> "u16" ANDALSO t$ <> "u32" THEN THROW "STRUCT.BITS: the unit is u8, u16 or u32, not " + type$
     DIM o$ = LCASE$(order$)
     IF o$ <> "" ANDALSO o$ <> "lsb" ANDALSO o$ <> "msb" THEN THROW "STRUCT.BITS: order is lsb or msb, not " + order$
     DIM byte_order$ = ""
     IF endian$ <> "" THEN byte_order$ = CheckEndian$(endian$, "BITS")
-    DIM parts = SPLIT(spec$, ",")
-    DIM start = LEN(gBitName)
-    DIM used = 0
-    DIM k = 0
+    DIM parts AS ARRAY = SPLIT(spec$, ",")
+    DIM start AS INTEGER = LEN(gBitName)
+    DIM used AS DOUBLE = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(parts) - 1
         DIM part$ = TRIM$(parts[k])
-        DIM colon = CLNG(INSTR(part$, ":"))
+        DIM colon AS INTEGER = CLNG(INSTR(part$, ":"))
         IF colon < 1 THEN THROW "STRUCT.BITS: " + part$ + " is not name:width"
         DIM bit_name$ = TRIM$(LEFT$(part$, colon))
-        DIM width = CLNG(VAL(TRIM$(MID$(part$, colon + 1, LEN(part$)))))
+        DIM width AS INTEGER = CLNG(VAL(TRIM$(MID$(part$, colon + 1, LEN(part$)))))
         IF width < 1 THEN THROW "STRUCT.BITS: " + bit_name$ + " needs a width of at least 1"
         used = used + width
         PUSH(gBitName, bit_name$)
         PUSH(gBitWidth, width)
     NEXT k
     IF used > TypeSize(t$) * 8 THEN THROW "STRUCT.BITS: " + STR$(used) + " bits do not fit a " + t$
-    DIM at = LEN(gFieldName)
+    DIM at AS INTEGER = LEN(gFieldName)
     AddField(id, "", "bits", t$, 1, byte_order$, -1)
     gFieldBitStart[at] = start
     gFieldBitCount[at] = LEN(parts)
@@ -208,9 +208,9 @@ ENDSUB
 
 ' ---- sizes and offsets ----
 
-FUNC FieldSize(f)
+FUNC FieldSize(f AS DOUBLE) AS DOUBLE
     DIM kind$ = gFieldKind[f]
-    DIM n = CLNG(gFieldCount[f])
+    DIM n AS INTEGER = CLNG(gFieldCount[f])
     IF kind$ = "str" ORELSE kind$ = "pad" THEN RETURN n
     IF kind$ = "nested" THEN RETURN LayoutSize(CLNG(gFieldChild[f])) * n
     DIM t$ = gFieldType[f]
@@ -221,9 +221,9 @@ FUNC FieldSize(f)
     RETURN TypeSize(t$) * n
 ENDFUNC
 
-FUNC LayoutSize(id)
-    DIM total = 0
-    DIM f = 0
+FUNC LayoutSize(id AS DOUBLE) AS DOUBLE
+    DIM total AS DOUBLE = 0
+    DIM f AS INTEGER = 0
     FOR f = 0 TO LEN(gFieldLayout) - 1
         IF CLNG(gFieldLayout[f]) = id THEN total = total + FieldSize(f)
     NEXT f
@@ -231,23 +231,23 @@ FUNC LayoutSize(id)
 ENDFUNC
 
 ' The size of a layout in bytes.
-EXPORT FUNC SIZE(layout)
+EXPORT FUNC SIZE(layout AS DOUBLE) AS DOUBLE
     RETURN LayoutSize(CheckLayout(layout, "SIZE"))
 ENDFUNC
 
 ' The byte offset of a field. path$ may go into nested layouts with dots,
 ' and into an array of layouts with a number: "entries.2.x". A bit field
 ' answers the offset of the integer that holds it.
-EXPORT FUNC OFFSETOF(layout, path$)
-    DIM id = CheckLayout(layout, "OFFSETOF")
-    DIM segs = SPLIT(path$, ".")
-    DIM total = 0
-    DIM s = 0
+EXPORT FUNC OFFSETOF(layout AS DOUBLE, path$) AS DOUBLE
+    DIM id AS DOUBLE = CheckLayout(layout, "OFFSETOF")
+    DIM segs AS ARRAY = SPLIT(path$, ".")
+    DIM total AS DOUBLE = 0
+    DIM s AS INTEGER = 0
     FOR s = 0 TO LEN(segs) - 1
         DIM seg$ = segs[s]
-        DIM found = -1
-        DIM pos = 0
-        DIM f = 0
+        DIM found AS DOUBLE = -1
+        DIM pos AS DOUBLE = 0
+        DIM f AS INTEGER = 0
         FOR f = 0 TO LEN(gFieldLayout) - 1
             IF CLNG(gFieldLayout[f]) = id ANDALSO found < 0 THEN
                 IF FieldHas(f, seg$) THEN
@@ -262,12 +262,12 @@ EXPORT FUNC OFFSETOF(layout, path$)
         DIM kind$ = gFieldKind[found]
         IF s < LEN(segs) - 1 THEN
             IF kind$ <> "nested" THEN THROW "STRUCT.OFFSETOF: " + seg$ + " holds no fields"
-            DIM child = CLNG(gFieldChild[found])
-            DIM n = CLNG(gFieldCount[found])
+            DIM child AS INTEGER = CLNG(gFieldChild[found])
+            DIM n AS INTEGER = CLNG(gFieldCount[found])
             IF n > 1 THEN
                 s = s + 1
                 DIM index$ = segs[s]
-                DIM index = CLNG(VAL(index$))
+                DIM index AS INTEGER = CLNG(VAL(index$))
                 IF index < 0 ORELSE index >= n THEN THROW "STRUCT.OFFSETOF: index " + index$ + " outside " + seg$
                 total = total + index * LayoutSize(child)
             ENDIF
@@ -277,14 +277,14 @@ EXPORT FUNC OFFSETOF(layout, path$)
     RETURN total
 ENDFUNC
 
-FUNC FieldHas(f, name$)
+FUNC FieldHas(f AS DOUBLE, name$) AS BOOLEAN
     DIM field_name$ = gFieldName[f]
     IF field_name$ = name$ ANDALSO field_name$ <> "" THEN RETURN TRUE
     DIM kind$ = gFieldKind[f]
     IF kind$ <> "bits" THEN RETURN FALSE
-    DIM start = CLNG(gFieldBitStart[f])
-    DIM n = CLNG(gFieldBitCount[f])
-    DIM k = 0
+    DIM start AS INTEGER = CLNG(gFieldBitStart[f])
+    DIM n AS INTEGER = CLNG(gFieldBitCount[f])
+    DIM k AS INTEGER = 0
     FOR k = 0 TO n - 1
         DIM bit_name$ = gBitName[start + k]
         IF bit_name$ = name$ THEN RETURN TRUE
@@ -293,17 +293,17 @@ FUNC FieldHas(f, name$)
 ENDFUNC
 
 ' The names of a layout's fields in order, bit fields by their own names.
-EXPORT FUNC FIELDNAMES(layout)
-    DIM id = CheckLayout(layout, "FIELDNAMES")
-    DIM out = []
-    DIM f = 0
-    DIM k = 0
+EXPORT FUNC FIELDNAMES(layout AS DOUBLE) AS ARRAY
+    DIM id AS DOUBLE = CheckLayout(layout, "FIELDNAMES")
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR f = 0 TO LEN(gFieldLayout) - 1
         IF CLNG(gFieldLayout[f]) = id THEN
             DIM kind$ = gFieldKind[f]
             IF kind$ = "bits" THEN
-                DIM start = CLNG(gFieldBitStart[f])
-                DIM n = CLNG(gFieldBitCount[f])
+                DIM start AS INTEGER = CLNG(gFieldBitStart[f])
+                DIM n AS INTEGER = CLNG(gFieldBitCount[f])
                 FOR k = 0 TO n - 1
                     DIM bit_name$ = gBitName[start + k]
                     PUSH(out, bit_name$)
@@ -319,7 +319,7 @@ ENDFUNC
 
 ' ---- reading ----
 
-FUNC EndianOf$(id, f)
+FUNC EndianOf$(id AS DOUBLE, f AS DOUBLE)
     DIM own$ = gFieldEndian[f]
     IF own$ <> "" THEN RETURN own$
     DIM layout_endian$ = gLayoutEndian[id]
@@ -327,8 +327,8 @@ FUNC EndianOf$(id, f)
 ENDFUNC
 
 FUNC TrimNul$(text$)
-    DIM keep = LEN(text$)
-    DIM k = 0
+    DIM keep AS DOUBLE = LEN(text$)
+    DIM k AS DOUBLE = 0
     FOR k = LEN(text$) - 1 TO 0 STEP -1
         IF BYTEAT(text$, k) <> 0 THEN EXITFOR
         keep = k
@@ -336,91 +336,91 @@ FUNC TrimNul$(text$)
     RETURN LEFT$(text$, keep)
 ENDFUNC
 
-FUNC TextOf$(values, name$)
+FUNC TextOf$(values AS MAP, name$)
     IF NOT MAP.EXISTS(values, name$) THEN RETURN ""
-    DIM given = values{name$}
+    DIM given AS VARIANT = values{name$}
     IF TYPEOF(given) <> "STRING" THEN RETURN "" + given
     DIM text$ = given
     RETURN text$
 ENDFUNC
 
-FUNC BitShift(order$, used, width, unit_bits)
+FUNC BitShift(order$, used AS DOUBLE, width AS DOUBLE, unit_bits AS DOUBLE) AS DOUBLE
     IF order$ = "msb" THEN RETURN unit_bits - used - width
     RETURN used
 ENDFUNC
 
-FUNC BitMask(width)
+FUNC BitMask(width AS DOUBLE) AS DOUBLE
     RETURN SHL(1, width) - 1
 ENDFUNC
 
-FUNC ReadAt(id, data$, base)
+FUNC ReadAt(id AS DOUBLE, data$, base AS DOUBLE) AS MAP
     DIM out AS MAP
-    DIM pos = CLNG(base)
-    DIM f = 0
-    DIM k = 0
+    DIM pos AS DOUBLE = CLNG(base)
+    DIM f AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR f = 0 TO LEN(gFieldLayout) - 1
         IF CLNG(gFieldLayout[f]) = id THEN
             DIM kind$ = gFieldKind[f]
             DIM field_name$ = gFieldName[f]
             DIM t$ = gFieldType[f]
-            DIM n = CLNG(gFieldCount[f])
+            DIM n AS INTEGER = CLNG(gFieldCount[f])
             IF kind$ = "number" THEN
                 DIM fmt$ = EndianOf$(id, f) + TypeCode$(t$)
                 IF n > 1 THEN fmt$ = EndianOf$(id, f) + STR$(n) + TypeCode$(t$)
-                DIM got = UNPACK(fmt$, data$, pos)
+                DIM got AS ARRAY = UNPACK(fmt$, data$, pos)
                 IF n = 1 THEN
-                    DIM one = got[0]
+                    DIM one AS DOUBLE = got[0]
                     out{field_name$} = one
                 ELSE
-                    DIM many = []
+                    DIM many AS ARRAY = []
                     FOR k = 0 TO n - 1
-                        DIM cell = got[k]
+                        DIM cell AS DOUBLE = got[k]
                         PUSH(many, cell)
                     NEXT k
                     out{field_name$} = many
                 ENDIF
             ELSEIF kind$ = "str" THEN
-                DIM got_text = UNPACK(STR$(n) + "a", data$, pos)
+                DIM got_text AS ARRAY = UNPACK(STR$(n) + "a", data$, pos)
                 DIM raw$ = got_text[0]
                 out{field_name$} = TrimNul$(raw$)
             ELSEIF kind$ = "magic" THEN
                 IF t$ = "str" THEN
-                    DIM got_magic = UNPACK(STR$(n) + "a", data$, pos)
+                    DIM got_magic AS ARRAY = UNPACK(STR$(n) + "a", data$, pos)
                     DIM seen$ = got_magic[0]
                     DIM want$ = gFieldMagicText[f]
                     IF seen$ <> want$ THEN THROW "STRUCT.READ: " + field_name$ + " is " + seen$ + ", expected " + want$
                     out{field_name$} = seen$
                 ELSE
-                    DIM got_num = UNPACK(EndianOf$(id, f) + TypeCode$(t$), data$, pos)
-                    DIM seen = got_num[0]
-                    DIM want = gFieldMagicNum[f]
+                    DIM got_num AS ARRAY = UNPACK(EndianOf$(id, f) + TypeCode$(t$), data$, pos)
+                    DIM seen AS VARIANT = got_num[0]
+                    DIM want AS VARIANT = gFieldMagicNum[f]
                     IF seen <> want THEN THROW "STRUCT.READ: " + field_name$ + " is " + STR$(seen) + ", expected " + STR$(want)
                     out{field_name$} = seen
                 ENDIF
             ELSEIF kind$ = "bits" THEN
-                DIM got_unit = UNPACK(EndianOf$(id, f) + TypeCode$(t$), data$, pos)
-                DIM unit = got_unit[0]
+                DIM got_unit AS ARRAY = UNPACK(EndianOf$(id, f) + TypeCode$(t$), data$, pos)
+                DIM unit AS DOUBLE = got_unit[0]
                 DIM order$ = BitOrder$(id, f)
-                DIM unit_bits = TypeSize(t$) * 8
-                DIM start = CLNG(gFieldBitStart[f])
-                DIM used = 0
+                DIM unit_bits AS DOUBLE = TypeSize(t$) * 8
+                DIM start AS INTEGER = CLNG(gFieldBitStart[f])
+                DIM used AS DOUBLE = 0
                 FOR k = 0 TO CLNG(gFieldBitCount[f]) - 1
                     DIM bit_name$ = gBitName[start + k]
-                    DIM width = CLNG(gBitWidth[start + k])
-                    DIM shift_by = BitShift(order$, used, width, unit_bits)
+                    DIM width AS INTEGER = CLNG(gBitWidth[start + k])
+                    DIM shift_by AS DOUBLE = BitShift(order$, used, width, unit_bits)
                     out{bit_name$} = SHR(unit, shift_by) BAND BitMask(width)
                     used = used + width
                 NEXT k
             ELSEIF kind$ = "nested" THEN
-                DIM child = CLNG(gFieldChild[f])
-                DIM child_size = LayoutSize(child)
+                DIM child AS INTEGER = CLNG(gFieldChild[f])
+                DIM child_size AS DOUBLE = LayoutSize(child)
                 IF n = 1 THEN
-                    DIM sub_map = ReadAt(child, data$, pos)
+                    DIM sub_map AS MAP = ReadAt(child, data$, pos)
                     out{field_name$} = sub_map
                 ELSE
-                    DIM rows = []
+                    DIM rows AS ARRAY = []
                     FOR k = 0 TO n - 1
-                        DIM row = ReadAt(child, data$, pos + k * child_size)
+                        DIM row AS MAP = ReadAt(child, data$, pos + k * child_size)
                         PUSH(rows, row)
                     NEXT k
                     out{field_name$} = rows
@@ -432,7 +432,7 @@ FUNC ReadAt(id, data$, base)
     RETURN out
 ENDFUNC
 
-FUNC BitOrder$(id, f)
+FUNC BitOrder$(id AS DOUBLE, f AS DOUBLE)
     DIM own$ = gFieldOrder[f]
     IF own$ <> "" THEN RETURN own$
     IF EndianOf$(id, f) = ">" THEN RETURN "msb"
@@ -443,20 +443,20 @@ ENDFUNC
 ' arrays of numbers, texts with trailing NUL bytes removed, and maps (or
 ' arrays of maps) for nested layouts. Too little data, or a MAGIC field
 ' that differs, raises an error.
-EXPORT FUNC READ(layout, data$, offset = 0)
-    DIM id = CheckLayout(layout, "READ")
-    DIM start = CLNG(offset)
+EXPORT FUNC READ(layout AS DOUBLE, data$, offset AS DOUBLE = 0) AS MAP
+    DIM id AS DOUBLE = CheckLayout(layout, "READ")
+    DIM start AS INTEGER = CLNG(offset)
     IF start < 0 THEN THROW "STRUCT.READ: offset below 0"
     IF LEN(data$) - start < LayoutSize(id) THEN THROW "STRUCT.READ: " + STR$(LayoutSize(id)) + " bytes needed at offset " + STR$(start) + ", " + STR$(LEN(data$) - start) + " there"
-    DIM out = ReadAt(id, data$, start)
+    DIM out AS MAP = ReadAt(id, data$, start)
     RETURN out
 ENDFUNC
 
 ' ---- writing ----
 
-FUNC NumberOf(values, name$, where$)
+FUNC NumberOf(values AS MAP, name$, where$) AS DOUBLE
     IF NOT MAP.EXISTS(values, name$) THEN RETURN 0
-    DIM v = values{name$}
+    DIM v AS VARIANT = values{name$}
     DIM kind$ = TYPEOF(v)
     IF kind$ = "BOOLEAN" THEN
         IF v THEN RETURN 1
@@ -466,7 +466,7 @@ FUNC NumberOf(values, name$, where$)
     RETURN v
 ENDFUNC
 
-FUNC PackNumber$(endian$, t$, v, name$)
+FUNC PackNumber$(endian$, t$, v AS DOUBLE, name$)
     IF IsIntegerType(t$) THEN
         IF v <> INT(v) THEN THROW "STRUCT.WRITE$: " + name$ + " is " + STR$(v) + ", not a whole number for " + t$
         IF v < TypeLow(t$) ORELSE v > TypeHigh(t$) THEN THROW "STRUCT.WRITE$: " + name$ + " is " + STR$(v) + ", outside " + t$
@@ -474,26 +474,26 @@ FUNC PackNumber$(endian$, t$, v, name$)
     RETURN PACK$(endian$ + TypeCode$(t$), v)
 ENDFUNC
 
-FUNC WriteAt$(id, values)
+FUNC WriteAt$(id AS DOUBLE, values AS MAP)
     DIM out$ = ""
-    DIM f = 0
-    DIM k = 0
+    DIM f AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR f = 0 TO LEN(gFieldLayout) - 1
         IF CLNG(gFieldLayout[f]) = id THEN
             DIM kind$ = gFieldKind[f]
             DIM field_name$ = gFieldName[f]
             DIM t$ = gFieldType[f]
-            DIM n = CLNG(gFieldCount[f])
+            DIM n AS INTEGER = CLNG(gFieldCount[f])
             DIM byte_order$ = EndianOf$(id, f)
             IF kind$ = "number" THEN
                 IF n = 1 THEN
                     out$ = out$ + PackNumber$(byte_order$, t$, NumberOf(values, field_name$, "WRITE$"), field_name$)
                 ELSE
-                    DIM items = []
+                    DIM items AS VARIANT = []
                     IF MAP.EXISTS(values, field_name$) THEN items = values{field_name$}
                     IF TYPEOF(items) <> "ARRAY" THEN THROW "STRUCT.WRITE$: " + field_name$ + " needs an array of " + STR$(n)
                     FOR k = 0 TO n - 1
-                        DIM item = 0
+                        DIM item AS DOUBLE = 0
                         IF k < LEN(items) THEN item = items[k]
                         out$ = out$ + PackNumber$(byte_order$, t$, item, field_name$ + "[" + STR$(k) + "]")
                     NEXT k
@@ -509,37 +509,37 @@ FUNC WriteAt$(id, values)
                     DIM magic_text$ = gFieldMagicText[f]
                     out$ = out$ + PACK$(STR$(n) + "a", magic_text$)
                 ELSE
-                    DIM magic_num = gFieldMagicNum[f]
+                    DIM magic_num AS VARIANT = gFieldMagicNum[f]
                     out$ = out$ + PackNumber$(byte_order$, t$, magic_num, field_name$)
                 ENDIF
             ELSEIF kind$ = "bits" THEN
                 DIM order$ = BitOrder$(id, f)
-                DIM unit_bits = TypeSize(t$) * 8
-                DIM start = CLNG(gFieldBitStart[f])
-                DIM used = 0
-                DIM unit = 0
+                DIM unit_bits AS DOUBLE = TypeSize(t$) * 8
+                DIM start AS INTEGER = CLNG(gFieldBitStart[f])
+                DIM used AS DOUBLE = 0
+                DIM unit AS DOUBLE = 0
                 FOR k = 0 TO CLNG(gFieldBitCount[f]) - 1
                     DIM bit_name$ = gBitName[start + k]
-                    DIM width = CLNG(gBitWidth[start + k])
-                    DIM bit_value = NumberOf(values, bit_name$, "WRITE$")
+                    DIM width AS INTEGER = CLNG(gBitWidth[start + k])
+                    DIM bit_value AS DOUBLE = NumberOf(values, bit_name$, "WRITE$")
                     IF bit_value < 0 ORELSE bit_value > BitMask(width) ORELSE bit_value <> INT(bit_value) THEN THROW "STRUCT.WRITE$: " + bit_name$ + " is " + STR$(bit_value) + ", outside " + STR$(width) + " bits"
                     unit = unit BOR SHL(CLNG(bit_value), BitShift(order$, used, width, unit_bits))
                     used = used + width
                 NEXT k
                 out$ = out$ + PACK$(byte_order$ + TypeCode$(t$), unit)
             ELSEIF kind$ = "nested" THEN
-                DIM child = CLNG(gFieldChild[f])
+                DIM child AS INTEGER = CLNG(gFieldChild[f])
                 DIM empty AS MAP
                 IF n = 1 THEN
-                    DIM sub_values = empty
+                    DIM sub_values AS MAP = empty
                     IF MAP.EXISTS(values, field_name$) THEN sub_values = values{field_name$}
                     out$ = out$ + WriteAt$(child, sub_values)
                 ELSE
-                    DIM rows = []
+                    DIM rows AS VARIANT = []
                     IF MAP.EXISTS(values, field_name$) THEN rows = values{field_name$}
                     FOR k = 0 TO n - 1
                         IF TYPEOF(rows) = "ARRAY" ANDALSO k < LEN(rows) THEN
-                            DIM row = rows[k]
+                            DIM row AS MAP = rows[k]
                             out$ = out$ + WriteAt$(child, row)
                         ELSE
                             out$ = out$ + WriteAt$(child, empty)
@@ -555,8 +555,8 @@ ENDFUNC
 ' The layout written from a map as READ returns it: a missing number is 0,
 ' a missing text empty, a missing nested layout all zeros. A whole number
 ' outside its type, or a text longer than its field, raises an error.
-EXPORT FUNC WRITE$(layout, values)
-    DIM id = CheckLayout(layout, "WRITE$")
+EXPORT FUNC WRITE$(layout AS DOUBLE, values AS MAP)
+    DIM id AS DOUBLE = CheckLayout(layout, "WRITE$")
     RETURN WriteAt$(id, values)
 ENDFUNC
 
@@ -564,10 +564,10 @@ ENDFUNC
 
 ' The CRC-16/MODBUS of data$ (polynomial 0xA001 reflected, start 0xFFFF),
 ' as Modbus RTU frames carry it little endian after the payload.
-EXPORT FUNC CRC16(data$, init = 65535)
-    DIM crc = CLNG(init)
-    DIM i = 0
-    DIM b = 0
+EXPORT FUNC CRC16(data$, init AS DOUBLE = 65535) AS DOUBLE
+    DIM crc AS DOUBLE = CLNG(init)
+    DIM i AS INTEGER = 0
+    DIM b AS INTEGER = 0
     FOR i = 0 TO LEN(data$) - 1
         crc = crc BXOR BYTEAT(data$, i)
         FOR b = 1 TO 8
@@ -585,9 +585,9 @@ ENDFUNC
 EXPORT FUNC HEXDUMP$(data$)
     DIM digits$ = "0123456789ABCDEF"
     DIM out$ = ""
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(data$) - 1
-        DIM v = BYTEAT(data$, i)
+        DIM v AS INTEGER = BYTEAT(data$, i)
         IF i > 0 THEN out$ = out$ + " "
         out$ = out$ + MID$(digits$, SHR(v, 4), 1) + MID$(digits$, v BAND 15, 1)
     NEXT i

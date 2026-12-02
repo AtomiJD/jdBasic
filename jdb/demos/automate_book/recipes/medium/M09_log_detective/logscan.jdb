@@ -18,7 +18,7 @@ DIM gLevel$ = "^(\[?)(FATAL|ERROR|WARNING|WARN)\b"
 ' Empty counters: "hours" (a map per hour of "ERROR" and "WARN"),
 ' "messages" (how often each error message came), "lines" and
 ' "skipped" (lines without a time stamp).
-EXPORT FUNC NEW()
+EXPORT FUNC NEW() AS MAP
     DIM hours AS MAP
     DIM messages AS MAP
     RETURN {"hours": hours, "messages": messages, "lines": 0, _
@@ -37,7 +37,7 @@ ENDFUNC
 ' hours sort by time whatever the time stamp looks like.
 EXPORT FUNC ISO_DAY$(day$)
     DIM dots$ = "^([0-9]{2})\.([0-9]{2})\.([0-9]{4})$"
-    DIM dmy = REGEX.FINDALL(dots$, day$)
+    DIM dmy AS ARRAY = REGEX.FINDALL(dots$, day$)
     IF LEN(dmy) = 0 THEN RETURN day$
     RETURN dmy[0][2] + "-" + dmy[0][1] + "-" + dmy[0][0]
 ENDFUNC
@@ -46,9 +46,9 @@ ENDFUNC
 ' "WARN" or "") and "message"; an empty map for a line without a time
 ' stamp at its start. The level is the first word after the time
 ' stamp, so "INFO job finished without error" is no error.
-EXPORT FUNC PARSE(line$)
+EXPORT FUNC PARSE(line$) AS MAP
     DIM found AS MAP
-    DIM stamp = REGEX.FINDALL(gStamp$, line$)
+    DIM stamp AS ARRAY = REGEX.FINDALL(gStamp$, line$)
     IF LEN(stamp) = 0 THEN RETURN found
     DIM hour$ = stamp[0][1]
     found{"hour"} = ISO_DAY$(stamp[0][0]) + " " + hour$
@@ -58,7 +58,7 @@ EXPORT FUNC PARSE(line$)
     DIM rest$ = REGEX.REPLACE$(gStamp$, line$, "")
     DIM clock$ = "^[0-9:.,]*(Z|[+-][0-9:]{4,5})?\s*"
     rest$ = REGEX.REPLACE$(clock$, rest$, "")
-    DIM lv = REGEX.FINDALL(gLevel$, UCASE$(rest$))
+    DIM lv AS ARRAY = REGEX.FINDALL(gLevel$, UCASE$(rest$))
     IF LEN(lv) > 0 THEN
         DIM word$ = lv[0][1]
         DIM text$ = MID$(rest$, LEN(lv[0][0]) + LEN(lv[0][1]), _
@@ -73,16 +73,16 @@ EXPORT FUNC PARSE(line$)
 ENDFUNC
 
 ' Adds the lines of a log text to the counters.
-EXPORT SUB SCAN_TEXT(stats, text$)
-    DIM rows = SPLIT(REPLACE$(text$, CHR$(13), ""), CHR$(10))
-    DIM hours = stats{"hours"}
-    DIM messages = stats{"messages"}
-    DIM k = 0
+EXPORT SUB SCAN_TEXT(stats AS MAP, text$)
+    DIM rows AS ARRAY = SPLIT(REPLACE$(text$, CHR$(13), ""), CHR$(10))
+    DIM hours AS MAP = stats{"hours"}
+    DIM messages AS MAP = stats{"messages"}
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rows) - 1
         DIM one$ = rows[k]
         IF TRIM$(one$) <> "" THEN
             stats{"lines"} = stats{"lines"} + 1
-            DIM p = PARSE(one$)
+            DIM p AS MAP = PARSE(one$)
             IF NOT MAP.EXISTS(p, "hour") THEN
                 stats{"skipped"} = stats{"skipped"} + 1
             ELSEIF p{"level"} <> "" THEN
@@ -90,7 +90,7 @@ EXPORT SUB SCAN_TEXT(stats, text$)
                 IF NOT MAP.EXISTS(hours, h$) THEN
                     hours{h$} = {"ERROR": 0, "WARN": 0}
                 ENDIF
-                DIM slot = hours{h$}
+                DIM slot AS MAP = hours{h$}
                 DIM lv$ = p{"level"}
                 slot{lv$} = slot{lv$} + 1
                 IF lv$ = "ERROR" THEN
@@ -106,26 +106,27 @@ EXPORT SUB SCAN_TEXT(stats, text$)
 ENDSUB
 
 ' The total of one level over all hours.
-EXPORT FUNC TOTAL(stats, level$)
-    DIM hours = stats{"hours"}
+EXPORT FUNC TOTAL(stats AS MAP, level$) AS DOUBLE
+    DIM hours AS MAP = stats{"hours"}
     RETURN SUM(SELECT(LAMBDA USE(hours, level$) h$ -> _
         hours{h$}{level$}, MAP.KEYS(hours)))
 ENDFUNC
 
 ' The error messages, the most frequent first.
-EXPORT FUNC TOP_MESSAGES(stats)
-    DIM messages = stats{"messages"}
-    DIM keys = MAP.KEYS(messages)
-    DIM counts = SELECT(LAMBDA USE(messages) m$ -> messages{m$}, keys)
+EXPORT FUNC TOP_MESSAGES(stats AS MAP) AS ARRAY
+    DIM messages AS MAP = stats{"messages"}
+    DIM keys AS ARRAY = MAP.KEYS(messages)
+    DIM counts AS ARRAY = _
+        SELECT(LAMBDA USE(messages) m$ -> messages{m$}, keys)
     RETURN SELECT(LAMBDA USE(keys) i -> keys[i], GRADE(-counts))
 ENDFUNC
 
 ' The busiest hour for errors, "" without any error.
-EXPORT FUNC WORST_HOUR$(stats)
-    DIM hours = stats{"hours"}
-    DIM keys = SORT(MAP.KEYS(hours))
+EXPORT FUNC WORST_HOUR$(stats AS MAP)
+    DIM hours AS MAP = stats{"hours"}
+    DIM keys AS ARRAY = SORT(MAP.KEYS(hours))
     IF LEN(keys) = 0 THEN RETURN ""
-    DIM most = MAX(SELECT(LAMBDA USE(hours) h$ -> _
+    DIM most AS DOUBLE = MAX(SELECT(LAMBDA USE(hours) h$ -> _
         hours{h$}{"ERROR"}, keys))
     IF most = 0 THEN RETURN ""
     RETURN FILTER(LAMBDA USE(hours, most) h$ -> _
@@ -134,10 +135,10 @@ ENDFUNC
 
 ' The report as text: the totals, the worst hour, the top_n error
 ' messages and the hours with their counts.
-EXPORT FUNC REPORT$(stats, top_n)
-    DIM out = []
-    DIM errors = TOTAL(stats, "ERROR")
-    DIM warnings = TOTAL(stats, "WARN")
+EXPORT FUNC REPORT$(stats AS MAP, top_n AS DOUBLE)
+    DIM out AS ARRAY = []
+    DIM errors AS DOUBLE = TOTAL(stats, "ERROR")
+    DIM warnings AS DOUBLE = TOTAL(stats, "WARN")
     DIM counts$ = WORKCONF.PLURAL$(stats{"lines"}, "line") + ", "
     counts$ = counts$ + WORKCONF.PLURAL$(errors, "error") + ", "
     counts$ = counts$ + WORKCONF.PLURAL$(warnings, "warning")
@@ -150,14 +151,14 @@ EXPORT FUNC REPORT$(stats, top_n)
     IF worst$ <> "" THEN PUSH(out, "Most errors: " + worst$ + ":00")
     PUSH(out, "")
     PUSH(out, "Most frequent errors")
-    DIM top = TAKE(top_n, TOP_MESSAGES(stats))
-    DIM messages = stats{"messages"}
+    DIM top AS ARRAY = TAKE(top_n, TOP_MESSAGES(stats))
+    DIM messages AS MAP = stats{"messages"}
     out = APPEND(out, SELECT(LAMBDA USE(messages) s$ -> _
         FORMAT$("{:>5}  ", messages{s$}) + s$, top))
     PUSH(out, "")
     PUSH(out, "Per hour          errors  warnings")
-    DIM hours = stats{"hours"}
-    DIM per_hour = SELECT(LAMBDA USE(hours) h$ -> _
+    DIM hours AS MAP = stats{"hours"}
+    DIM per_hour AS ARRAY = SELECT(LAMBDA USE(hours) h$ -> _
         "  " + h$ + ":00" + FORMAT$("{:>7}{:>10}", _
         hours{h$}{"ERROR"}, hours{h$}{"WARN"}), SORT(MAP.KEYS(hours)))
     out = APPEND(out, per_hour)
@@ -165,15 +166,16 @@ EXPORT FUNC REPORT$(stats, top_n)
 ENDFUNC
 
 ' A stacked bar chart of the errors and warnings per hour, as SVG.
-EXPORT SUB CHART(stats, path$)
-    DIM hours = stats{"hours"}
-    DIM keys = SORT(MAP.KEYS(hours))
-    DIM labels = SELECT(LAMBDA h$ -> MID$(h$, 5, 8) + "h", keys)
-    DIM errors = SELECT(LAMBDA USE(hours) h$ -> hours{h$}{"ERROR"}, _
-        keys)
-    DIM warnings = SELECT(LAMBDA USE(hours) h$ -> hours{h$}{"WARN"}, _
-        keys)
-    DIM c = SVG.CHART("stackedbar", 640, 320)
+EXPORT SUB CHART(stats AS MAP, path$)
+    DIM hours AS MAP = stats{"hours"}
+    DIM keys AS ARRAY = SORT(MAP.KEYS(hours))
+    DIM labels AS ARRAY = _
+        SELECT(LAMBDA h$ -> MID$(h$, 5, 8) + "h", keys)
+    DIM errors AS ARRAY = _
+        SELECT(LAMBDA USE(hours) h$ -> hours{h$}{"ERROR"}, keys)
+    DIM warnings AS ARRAY = _
+        SELECT(LAMBDA USE(hours) h$ -> hours{h$}{"WARN"}, keys)
+    DIM c AS DOUBLE = SVG.CHART("stackedbar", 640, 320)
     SVG.SETOPT(c, "theme", "light")
     SVG.SETOPT(c, "title", "Errors and warnings per hour")
     SVG.LABELS(c, labels)

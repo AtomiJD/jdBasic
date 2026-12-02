@@ -8,18 +8,18 @@
 
 IMPORT WORKCONF, WATCHER
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM home$ = "~/Documents/AutomateWork/watch"
 DIM store$ = WORKCONF.FOLDER$(cfg, "page_watcher.store", home$)
-DIM pages = WORKCONF.VALUE(cfg, "page_watcher.page", [])
-DIM dry_run = WORKCONF.FLAG("dry-run")
+DIM pages AS ARRAY = WORKCONF.VALUE(cfg, "page_watcher.page", [])
+DIM dry_run AS BOOLEAN = WORKCONF.FLAG("dry-run")
 IF LEN(pages) = 0 THEN PRINT "No pages to watch in work.conf."
 
-DIM changes = []
-DIM k = 0
+DIM changes AS ARRAY = []
+DIM k AS INTEGER = 0
 FOR k = 0 TO LEN(pages) - 1
-    DIM page = pages[k]
-    DIM r = WATCHER.CHECK(page, store$, dry_run)
+    DIM page AS VARIANT = pages[k]
+    DIM r AS MAP = WATCHER.CHECK(page, store$, dry_run)
     DIM state$ = r{"status"}
     PRINT page{"name"}; ": "; state$
     IF state$ = "changed" ORELSE state$ = "error" THEN

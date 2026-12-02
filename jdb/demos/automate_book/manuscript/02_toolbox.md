@@ -181,7 +181,7 @@ and run them from a command prompt in that folder with
 
 ```basic
 DIM who$ = "Mia"
-DIM day = CDATE("2026-10-05 08:30:00")
+DIM day AS DATE = CDATE("2026-10-05 08:30:00")
 PRINT "Good morning, " + who$ + "."
 PRINT "Today is " + FORMAT_DATE(day, "%A, %d %B %Y") + "."
 ```

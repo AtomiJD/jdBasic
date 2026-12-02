@@ -1,0 +1,45 @@
+' A FUNC called through a function reference takes a parsed map or array
+' (a VM value) for a parameter declared AS MAP or AS ARRAY as a direct call
+' does: a router handing a request map on to its handler. Both backends
+' alike.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC PathOf$(req AS MAP)
+    RETURN req{"path"}
+ENDFUNC
+
+FUNC ItemCount(items AS ARRAY) AS INTEGER
+    RETURN LEN(items)
+ENDFUNC
+
+FUNC Route$(handler, req AS VARIANT)
+    RETURN handler(req)
+ENDFUNC
+
+DIM q$ = CHR$(34)
+DIM parsed_req = JSON.PARSE("{" + q$ + "path" + q$ + ":" + q$ + "/api" + q$ + "}")
+DIM parsed_list = JSON.PARSE("[1,2,3]")
+
+DIM handler = PathOf$@
+Check(handler(parsed_req) = "/api", "a parsed map through a reference")
+Check(Route$(PathOf$@, parsed_req) = "/api", "handed on by a router")
+Check(handler({"path": "/n"}) = "/n", "a native map still")
+DIM counter = ItemCount@
+Check(counter(parsed_list) = 3, "a parsed array through a reference")
+Check(counter([1, 2]) = 2, "a native array still")
+DIM paths AS ARRAY = SELECT(PathOf$@, JSON.PARSE("[{" + q$ + "path" + q$ + ":" + q$ + "/a" + q$ + "}]"))
+Check(JOIN(paths, ",") = "/a", "each parsed map SELECT hands on")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

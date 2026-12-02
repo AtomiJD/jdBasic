@@ -7,11 +7,11 @@ DIM folder$ = MKTEMP$("mine")
 DIM archive$ = PATH.JOIN$(folder$, "Archive")
 MKDIR folder$
 TXTWRITER PATH.JOIN$(folder$, "report.docx"), "old"
-DIM later = DATEADD("D", 120, NOW())
+DIM later AS DATE = DATEADD("D", 120, NOW())
 
 TESTKIT.SUITE("the plan")
 TESTKIT.EQ(LEN(MINE.PLAN(folder$, 90, NOW())), 0, "a new file stays")
-DIM moves = MINE.PLAN(folder$, 90, later)
+DIM moves AS ARRAY = MINE.PLAN(folder$, 90, later)
 TESTKIT.EQ(LEN(moves), 1, "the same file 120 days later is old")
 TESTKIT.EQ(moves[0]{"name"}, "report.docx", "with its name")
 

@@ -33,20 +33,20 @@ CONST ST_OK = 0
 CONST ST_FAIL = 1
 CONST ST_SKIP = 2
 
-DIM gMode = 0
+DIM gMode AS DOUBLE = 0
 DIM gSuite$ = "default"
-DIM gCases = 0
-DIM gFails = 0
-DIM gSkips = 0
-DIM gMark = 0            ' TICK() at the end of the previous assertion
-DIM gRunStart = 0
-DIM gStarted = 0
-DIM gReported = 0        ' 1 once REPORT has run
+DIM gCases AS INTEGER = 0
+DIM gFails AS INTEGER = 0
+DIM gSkips AS INTEGER = 0
+DIM gMark AS DOUBLE = 0            ' TICK() at the end of the previous assertion
+DIM gRunStart AS DOUBLE = 0
+DIM gStarted AS INTEGER = 0
+DIM gReported AS INTEGER = 0        ' 1 once REPORT has run
 DIM gSuiteNames$ = []
 DIM gMessages$ = []
-DIM gStatus = []
+DIM gStatus AS ARRAY = []
 DIM gDetails$ = []
-DIM gMillis = []
+DIM gMillis AS ARRAY = []
 
 ' ANSI colours, blanked when output is redirected or a machine format is on.
 FUNC Paint$(code$, s$)
@@ -56,16 +56,16 @@ ENDFUNC
 
 ' Elements joined one by one. Kept apart from Show$ so this parameter is
 ' always an array: the native compiler gives a slot a single LLVM type.
-FUNC ShowArray$(arr)
+FUNC ShowArray$(arr AS VARIANT)
     DIM parts$ = []
-    DIM i
+    DIM i AS VARIANT
     FOR i = 0 TO LEN(arr) - 1
         parts$ = APPEND(parts$, ShowScalar$(arr[i]))
     NEXT i
     RETURN "[" + JOIN(parts$, ", ") + "]"
 ENDFUNC
 
-FUNC ShowScalar$(v)
+FUNC ShowScalar$(v AS VARIANT)
     DIM t$ = TYPEOF(v)
     IF t$ = "STRING" THEN RETURN CHR$(34) + v + CHR$(34)
     IF t$ = "NONE" THEN RETURN "NONE"
@@ -77,7 +77,7 @@ FUNC ShowScalar$(v)
 ENDFUNC
 
 ' A printable form of any value, including arrays and maps.
-FUNC Show$(v)
+FUNC Show$(v AS VARIANT)
     DIM t$ = TYPEOF(v)
     IF t$ = "ARRAY" THEN RETURN ShowArray$(v)
     IF t$ = "OBJECT" THEN RETURN "{" + JOIN(MAP.KEYS(v), ", ") + "}"
@@ -86,7 +86,7 @@ ENDFUNC
 
 ' Equality that does not fall into the NONE comparison trap: a NONE is only
 ' equal to another NONE, and values of different kinds never match.
-FUNC Same(a, b)
+FUNC Same(a AS VARIANT, b AS VARIANT) AS BOOLEAN
     DIM ta$ = TYPEOF(a)
     DIM tb$ = TYPEOF(b)
     IF ta$ = "NONE" ORELSE tb$ = "NONE" THEN RETURN (ta$ = "NONE") AND (tb$ = "NONE")
@@ -109,7 +109,7 @@ ENDFUNC
 
 ' A 2-D array is compared cell by cell after flattening: its rows are arrays
 ' themselves, which a native program cannot compare through ShowScalar$.
-FUNC SameArray(a AS ARRAY, b AS ARRAY)
+FUNC SameArray(a AS ARRAY, b AS ARRAY) AS BOOLEAN
     IF LEN(a) <> LEN(b) THEN RETURN FALSE
     IF LEN(a) = 0 THEN RETURN TRUE
     IF TYPEOF(a[0]) <> "ARRAY" ORELSE TYPEOF(b[0]) <> "ARRAY" THEN RETURN SameCells(a, b, LEN(a)) = 1
@@ -121,14 +121,14 @@ FUNC SameArray(a AS ARRAY, b AS ARRAY)
     RETURN SameCells(fa, fb, n) = 1
 ENDFUNC
 
-SUB Record(status, message$, detail$)
+SUB Record(status AS DOUBLE, message$, detail$)
     IF gStarted = 0 THEN
         gRunStart = TICK()
         gMark = gRunStart
         gStarted = 1
     ENDIF
-    DIM now_ms = TICK()
-    DIM elapsed = now_ms - gMark
+    DIM now_ms AS DOUBLE = TICK()
+    DIM elapsed AS DOUBLE = now_ms - gMark
     gCases = gCases + 1
     gSuiteNames$ = APPEND(gSuiteNames$, gSuite$)
     gMessages$ = APPEND(gMessages$, message$)
@@ -146,7 +146,7 @@ SUB Record(status, message$, detail$)
     ENDIF
 ENDSUB
 
-SUB EmitHuman(status, message$, detail$, ms)
+SUB EmitHuman(status AS DOUBLE, message$, detail$, ms AS DOUBLE)
     DIM head$ = ""
     IF status = ST_OK THEN head$ = Paint$("32", "  ok  ")
     IF status = ST_FAIL THEN head$ = Paint$("31", " FAIL ")
@@ -155,7 +155,7 @@ SUB EmitHuman(status, message$, detail$, ms)
     IF detail$ <> "" THEN PRINT "       " + Paint$("90", detail$)
 ENDSUB
 
-SUB EmitTap(status, message$, detail$)
+SUB EmitTap(status AS VARIANT, message$, detail$)
     DIM head$ = "ok "
     IF status = ST_FAIL THEN head$ = "not ok "
     DIM tail$ = ""
@@ -173,11 +173,11 @@ FUNC XmlEsc$(s$)
 ENDFUNC
 
 SUB EmitJunit()
-    DIM total_ms = TICK() - gRunStart
+    DIM total_ms AS VARIANT = TICK() - gRunStart
     PRINT "<?xml version=" + CHR$(34) + "1.0" + CHR$(34) + " encoding=" + CHR$(34) + "UTF-8" + CHR$(34) + "?>"
     PRINT "<testsuites tests=" + CHR$(34) + STR$(gCases) + CHR$(34) + " failures=" + CHR$(34) + STR$(gFails) + CHR$(34) + " skipped=" + CHR$(34) + STR$(gSkips) + CHR$(34) + " time=" + CHR$(34) + STR$(total_ms / 1000.0) + CHR$(34) + ">"
     PRINT "  <testsuite name=" + CHR$(34) + "jdBasic" + CHR$(34) + " tests=" + CHR$(34) + STR$(gCases) + CHR$(34) + ">"
-    DIM i
+    DIM i AS VARIANT
     FOR i = 0 TO gCases - 1
         DIM head$ = "    <testcase classname=" + CHR$(34) + XmlEsc$(gSuiteNames$[i]) + CHR$(34) + " name=" + CHR$(34) + XmlEsc$(gMessages$[i]) + CHR$(34) + " time=" + CHR$(34) + STR$(gMillis[i] / 1000.0) + CHR$(34)
         IF gStatus[i] = ST_OK THEN
@@ -218,7 +218,7 @@ ENDSUB
 ' The TYPEOF reads on both parameters are load bearing: they tell the native
 ' compiler these slots are runtime-typed, which is what lets one assertion
 ' take a number in one call and an array in the next.
-EXPORT SUB EQ(actual, expected, message$)
+EXPORT SUB EQ(actual AS VARIANT, expected AS VARIANT, message$)
     DIM ta$ = TYPEOF(actual)
     DIM te$ = TYPEOF(expected)
     IF ta$ = "ARRAY" ORELSE te$ = "ARRAY" THEN
@@ -230,7 +230,7 @@ EXPORT SUB EQ(actual, expected, message$)
     ENDIF
 ENDSUB
 
-EXPORT SUB NE(actual, unwanted, message$)
+EXPORT SUB NE(actual AS VARIANT, unwanted AS VARIANT, message$)
     DIM ta$ = TYPEOF(actual)
     DIM tu$ = TYPEOF(unwanted)
     IF ta$ = "ARRAY" ORELSE tu$ = "ARRAY" THEN
@@ -244,7 +244,7 @@ ENDSUB
 
 ' Arrays get their own pair: the parameters never hold anything else, so the
 ' contents survive the native compiler's single-type parameter slots.
-EXPORT SUB EQARRAY(actual, expected, message$)
+EXPORT SUB EQARRAY(actual AS ARRAY, expected AS ARRAY, message$)
     IF SameArray(actual, expected) THEN
         Record(ST_OK, message$, "")
     ELSE
@@ -252,7 +252,7 @@ EXPORT SUB EQARRAY(actual, expected, message$)
     ENDIF
 ENDSUB
 
-EXPORT SUB NEARRAY(actual, unwanted, message$)
+EXPORT SUB NEARRAY(actual AS ARRAY, unwanted AS ARRAY, message$)
     IF SameArray(actual, unwanted) THEN
         Record(ST_FAIL, message$, "expected anything but " + ShowArray$(unwanted))
     ELSE
@@ -260,7 +260,7 @@ EXPORT SUB NEARRAY(actual, unwanted, message$)
     ENDIF
 ENDSUB
 
-EXPORT SUB ISTRUE(cond, message$)
+EXPORT SUB ISTRUE(cond AS BOOLEAN, message$)
     IF cond THEN
         Record(ST_OK, message$, "")
     ELSE
@@ -268,7 +268,7 @@ EXPORT SUB ISTRUE(cond, message$)
     ENDIF
 ENDSUB
 
-EXPORT SUB ISFALSE(cond, message$)
+EXPORT SUB ISFALSE(cond AS BOOLEAN, message$)
     IF cond THEN
         Record(ST_FAIL, message$, "expected a false value, got " + Show$(cond))
     ELSE
@@ -276,8 +276,8 @@ EXPORT SUB ISFALSE(cond, message$)
     ENDIF
 ENDSUB
 
-EXPORT SUB NEAR(actual, expected, epsilon, message$)
-    DIM gap = ABS(actual - expected)
+EXPORT SUB NEAR(actual AS DOUBLE, expected AS DOUBLE, epsilon AS DOUBLE, message$)
+    DIM gap AS DOUBLE = ABS(actual - expected)
     IF gap <= epsilon THEN
         Record(ST_OK, message$, "")
     ELSE
@@ -286,10 +286,10 @@ EXPORT SUB NEAR(actual, expected, epsilon, message$)
 ENDSUB
 
 ' Passes when calling fn with arg raises an error.
-EXPORT SUB THROWS(fn, arg, message$)
-    DIM raised = 0
+EXPORT SUB THROWS(fn, arg AS VARIANT, message$)
+    DIM raised AS INTEGER = 0
     TRY
-        DIM ignored = fn(arg)
+        DIM ignored AS VARIANT = fn(arg)
     CATCH
         raised = 1
     ENDTRY
@@ -306,14 +306,14 @@ ENDSUB
 
 ' Prints the summary in the selected format and returns the failure count.
 ' Throws when anything failed so the process exits non-zero.
-EXPORT FUNC REPORT()
+EXPORT FUNC REPORT() AS DOUBLE
     IF gMode = MODE_JUNIT THEN
         EmitJunit()
     ELSEIF gMode = MODE_TAP THEN
         PRINT "1.." + STR$(gCases)
     ELSE
-        DIM total_ms = TICK() - gRunStart
-        DIM passed = gCases - gFails - gSkips
+        DIM total_ms AS DOUBLE = TICK() - gRunStart
+        DIM passed AS DOUBLE = gCases - gFails - gSkips
         DIM summary$ = STR$(passed) + " passed, " + STR$(gFails) + " failed, " + STR$(gSkips) + " skipped in " + STR$(total_ms) + " ms"
         PRINT ""
         IF gFails > 0 THEN

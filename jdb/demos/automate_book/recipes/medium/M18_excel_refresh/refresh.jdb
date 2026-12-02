@@ -23,14 +23,14 @@ ENDFUNC
 ' The sheets to export, written as the workbook writes them: the
 ' listed ones in their order, or all sheets when listed is empty.
 ' Answers {"sheets": [...], "unknown": [names not in the workbook]}.
-EXPORT FUNC CHOOSE(listed, available)
-    DIM sheets = []
-    DIM unknown = []
+EXPORT FUNC CHOOSE(listed AS ARRAY, available AS ARRAY) AS MAP
+    DIM sheets AS ARRAY = []
+    DIM unknown AS ARRAY = []
     IF LEN(listed) = 0 THEN
         RETURN {"sheets": available, "unknown": unknown}
     ENDIF
-    DIM k = 0
-    DIM j = 0
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR k = 0 TO LEN(listed) - 1
         DIM want$ = listed[k]
         DIM hit$ = ""
@@ -47,15 +47,16 @@ ENDFUNC
 ' without a window and quit at the end, and writes a PDF of each
 ' chosen sheet into out_dir$. Answers {"pdfs": [paths], "unknown":
 ' [sheet names the workbook does not have]}.
-EXPORT FUNC RUN(workbook$, listed, out_dir$, day$)
+EXPORT FUNC RUN(workbook$, listed AS VARIANT, out_dir$, _
+    day$) AS VARIANT
     DIM full$ = REPLACE$(workbook$, "/", "\")
-    DIM xl = CREATEOBJECT("Excel.Application")
+    DIM xl AS VARIANT = CREATEOBJECT("Excel.Application")
     xl.Visible = FALSE
     xl.DisplayAlerts = FALSE
-    DIM books = xl.Workbooks
-    DIM wb = books.Open(full$, 0, FALSE)
-    DIM pdfs = []
-    DIM unknown = []
+    DIM books AS VARIANT = xl.Workbooks
+    DIM wb AS VARIANT = books.Open(full$, 0, FALSE)
+    DIM pdfs AS ARRAY = []
+    DIM unknown AS ARRAY = []
     TRY
         ' Excel opens a workbook that someone else has open read-only,
         ' and then saves nothing without a word.
@@ -66,24 +67,24 @@ EXPORT FUNC RUN(workbook$, listed, out_dir$, day$)
         xl.CalculateUntilAsyncQueriesDone()
         xl.CalculateFull()
         wb.Save()
-        DIM wb_sheets = wb.Worksheets
-        DIM have = []
-        DIM k = 0
+        DIM wb_sheets AS VARIANT = wb.Worksheets
+        DIM have AS ARRAY = []
+        DIM k AS INTEGER = 0
         FOR k = 1 TO wb_sheets.Count
-            DIM ws = wb_sheets.Item(k)
+            DIM ws AS VARIANT = wb_sheets.Item(k)
             DIM ws_name$ = ws.Name
             PUSH(have, ws_name$)
             RELEASEOBJECT(ws)
         NEXT k
-        DIM picked = CHOOSE(listed, have)
+        DIM picked AS MAP = CHOOSE(listed, have)
         unknown = picked{"unknown"}
-        DIM names = picked{"sheets"}
+        DIM names AS VARIANT = picked{"sheets"}
         MKDIR out_dir$
         FOR k = 0 TO LEN(names) - 1
             DIM sheet$ = names[k]
             DIM file$ = PDF_NAME$(workbook$, sheet$, day$)
             DIM pdf$ = PATH.JOIN$(out_dir$, file$)
-            DIM sh = wb_sheets.Item(sheet$)
+            DIM sh AS VARIANT = wb_sheets.Item(sheet$)
             DIM win$ = REPLACE$(pdf$, "/", "\")
             sh.ExportAsFixedFormat(XL_TYPE_PDF, win$)
             RELEASEOBJECT(sh)
@@ -108,15 +109,15 @@ EXPORT FUNC RUN(workbook$, listed, out_dir$, day$)
 ENDFUNC
 
 ' The mail that carries the PDFs of a run to the people in to$.
-EXPORT FUNC MESSAGE(from$, to$, workbook$, day$, pdfs)
+EXPORT FUNC MESSAGE(from$, to$, workbook$, day$, pdfs AS ARRAY) AS MAP
     DIM base$ = PATH.BASENAME$(workbook$)
     DIM subject$ = base$ + ", " + day$
-    DIM msg = MAIL.MESSAGE(from$, SPLIT(to$, ","), subject$)
+    DIM msg AS MAP = MAIL.MESSAGE(from$, SPLIT(to$, ","), subject$)
     DIM body$ = "Good morning," + CHR$(10) + CHR$(10)
     body$ = body$ + "the refreshed report " + base$ + " of " + day$
     body$ = body$ + " is attached." + CHR$(10)
     MAIL.PLAIN(msg, body$)
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(pdfs) - 1
         DIM one$ = pdfs[k]
         MAIL.ATTACH(msg, one$)

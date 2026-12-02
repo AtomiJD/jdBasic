@@ -14,12 +14,12 @@ IMPORT XLSX
 
 ' The rules of the settings, texts like "shell = Travel", as a list
 ' of maps with "word" in lower case and "category".
-EXPORT FUNC RULES(texts)
-    DIM out = []
-    DIM k = 0
+EXPORT FUNC RULES(texts AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(texts) - 1
         DIM t$ = texts[k]
-        DIM eq = CINT(INSTR(t$, "="))
+        DIM eq AS INTEGER = CINT(INSTR(t$, "="))
         IF eq > 0 THEN
             DIM word$ = LCASE$(TRIM$(LEFT$(t$, eq)))
             DIM cat$ = TRIM$(MID$(t$, eq + 1, LEN(t$)))
@@ -34,7 +34,7 @@ ENDFUNC
 ' TRUE when the character before position at and the one after the
 ' word are no letters, so "rail" is found in "rail ticket" and not in
 ' "trailer".
-FUNC WholeWord(low$, at, word$)
+FUNC WholeWord(low$, at AS DOUBLE, word$) AS BOOLEAN
     DIM before$ = ""
     IF at > 0 THEN before$ = MID$(low$, at - 1, 1)
     DIM after$ = MID$(low$, at + LEN(word$), 1)
@@ -45,13 +45,13 @@ ENDFUNC
 
 ' The category of the first rule whose word stands in the name as a
 ' word of its own, else "Other".
-EXPORT FUNC CATEGORY$(name$, rules)
+EXPORT FUNC CATEGORY$(name$, rules AS ARRAY)
     DIM low$ = LCASE$(name$)
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rules) - 1
-        DIM r = rules[k]
+        DIM r AS MAP = rules[k]
         DIM word$ = r{"word"}
-        DIM at = CINT(INSTR(low$, word$))
+        DIM at AS INTEGER = CINT(INSTR(low$, word$))
         DO WHILE at >= 0
             IF WholeWord(low$, at, word$) THEN RETURN r{"category"}
             at = CINT(INSTR(at + 1, low$, word$))
@@ -61,15 +61,16 @@ EXPORT FUNC CATEGORY$(name$, rules)
 ENDFUNC
 
 ' TRUE for a year, month and day that are on the calendar.
-FUNC OnCalendar(y$, m$, d$)
-    DIM yy = VAL(y$)
-    DIM mm = VAL(m$)
-    DIM dd = VAL(d$)
+FUNC OnCalendar(y$, m$, d$) AS BOOLEAN
+    DIM yy AS DOUBLE = VAL(y$)
+    DIM mm AS DOUBLE = VAL(m$)
+    DIM dd AS DOUBLE = VAL(d$)
     IF mm < 1 ORELSE mm > 12 ORELSE dd < 1 THEN RETURN FALSE
-    DIM days = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-    DIM most = days[mm - 1]
-    DIM leap = (yy MOD 4 = 0 ANDALSO yy MOD 100 <> 0) ORELSE _
-        yy MOD 400 = 0
+    DIM days AS ARRAY = _
+        [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    DIM most AS DOUBLE = days[mm - 1]
+    DIM leap AS BOOLEAN = _
+        (yy MOD 4 = 0 ANDALSO yy MOD 100 <> 0) ORELSE yy MOD 400 = 0
     IF mm = 2 ANDALSO leap THEN most = 29
     RETURN dd <= most
 ENDFUNC
@@ -78,12 +79,12 @@ ENDFUNC
 ' or "03.10.2026", and as YYYY-MM-DD: a list of the two, empty when
 ' there is none. Digits next to it, as in a receipt number, and a day
 ' that is not on the calendar do not count.
-FUNC FindDate(name$)
+FUNC FindDate(name$) AS ARRAY
     DIM iso$ = "(?:^|[^0-9])((20[0-9]{2})-?([01][0-9])-?([0-3][0-9]))"
-    DIM g = REGEX.FINDALL(iso$ + "(?![0-9])", name$)
-    DIM k = 0
+    DIM g AS ARRAY = REGEX.FINDALL(iso$ + "(?![0-9])", name$)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(g) - 1
-        DIM a = g[k]
+        DIM a AS ARRAY = g[k]
         IF OnCalendar(a[1], a[2], a[3]) THEN
             RETURN [a[0], a[1] + "-" + a[2] + "-" + a[3]]
         ENDIF
@@ -92,7 +93,7 @@ FUNC FindDate(name$)
     dots$ = dots$ + "(([0-3][0-9])\.([01][0-9])\.(20[0-9]{2}))"
     g = REGEX.FINDALL(dots$ + "(?![0-9])", name$)
     FOR k = 0 TO LEN(g) - 1
-        DIM b = g[k]
+        DIM b AS ARRAY = g[k]
         IF OnCalendar(b[3], b[2], b[1]) THEN
             RETURN [b[0], b[3] + "-" + b[2] + "-" + b[1]]
         ENDIF
@@ -103,7 +104,7 @@ ENDFUNC
 ' The date in a file name as YYYY-MM-DD: 2026-10-03, 20261003 or
 ' 03.10.2026; "" when there is none.
 EXPORT FUNC DATE$(name$)
-    DIM found = FindDate(name$)
+    DIM found AS ARRAY = FindDate(name$)
     IF LEN(found) = 0 THEN RETURN ""
     RETURN found[1]
 ENDFUNC
@@ -111,22 +112,22 @@ ENDFUNC
 ' The amount in a file name: the last number with two decimals after
 ' a point or a comma, such as 45.20, 45,20, 1,234.56 or 1.234,56; -1
 ' when there is none. The date of the name is no amount.
-EXPORT FUNC AMOUNT(name$)
+EXPORT FUNC AMOUNT(name$) AS DOUBLE
     DIM stem$ = LEFT$(name$, LEN(name$) - LEN(PATH.EXT$(name$)))
-    DIM found = FindDate(stem$)
+    DIM found AS ARRAY = FindDate(stem$)
     IF LEN(found) > 0 THEN stem$ = REPLACE$(stem$, found[0], " ")
     DIM whole$ = "([0-9]{1,3}(?:[.,'][0-9]{3})+|[0-9]+)"
     DIM pat$ = "(?:^|[^0-9.,])" + whole$ + "[.,]([0-9]{2})(?![0-9])"
-    DIM g = REGEX.FINDALL(pat$, stem$)
+    DIM g AS ARRAY = REGEX.FINDALL(pat$, stem$)
     IF LEN(g) = 0 THEN RETURN -1
-    DIM last = g[LEN(g) - 1]
+    DIM last AS ARRAY = g[LEN(g) - 1]
     DIM units$ = REGEX.REPLACE$("[.,']", last[0], "")
     RETURN VAL(units$ + "." + last[1])
 ENDFUNC
 
 ' Date, month, category and amount of a receipt; changed$ is the
 ' file's time, used when the name has no date.
-EXPORT FUNC PARSE(name$, rules, changed$ = "")
+EXPORT FUNC PARSE(name$, rules AS ARRAY, changed$ = "") AS MAP
     DIM stamp$ = DATE$(name$)
     IF stamp$ = "" THEN stamp$ = LEFT$(changed$, 10)
     DIM out AS MAP
@@ -144,7 +145,7 @@ EXPORT FUNC FREE_NAME$(folder$, file_name$)
     IF NOT FILE.EXISTS(candidate$) THEN RETURN candidate$
     DIM ext$ = PATH.EXT$(file_name$)
     DIM stem$ = LEFT$(file_name$, LEN(file_name$) - LEN(ext$))
-    DIM n = 2
+    DIM n AS INTEGER = 2
     DO
         DIM numbered$ = stem$ + " (" + STR$(n) + ")" + ext$
         candidate$ = PATH.JOIN$(folder$, numbered$)
@@ -157,23 +158,26 @@ ENDFUNC
 ' one row per file in its category folders, by category and name.
 ' A file without a date in its name has the day of its file time, the
 ' day it was filed by.
-EXPORT FUNC MONTH_ROWS(month_folder$)
-    DIM rows = [["Date", "Category", "File", "Amount"]]
+EXPORT FUNC MONTH_ROWS(month_folder$) AS ARRAY
+    DIM rows AS ARRAY = [["Date", "Category", "File", "Amount"]]
     IF NOT FILE.ISDIR(month_folder$) THEN RETURN rows
-    DIM cats = SORT(FILE.LIST(PATH.JOIN$(month_folder$, "*")))
-    DIM k = 0
-    DIM j = 0
+    DIM cats AS ARRAY = _
+        SORT(FILE.LIST(PATH.JOIN$(month_folder$, "*")))
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR k = 0 TO LEN(cats) - 1
         DIM cat$ = cats[k]
         DIM cat_dir$ = PATH.JOIN$(month_folder$, cat$)
         IF FILE.ISDIR(cat_dir$) THEN
-            DIM files = SORT(FILE.LIST(PATH.JOIN$(cat_dir$, "*")))
+            DIM files AS ARRAY = _
+                SORT(FILE.LIST(PATH.JOIN$(cat_dir$, "*")))
             FOR j = 0 TO LEN(files) - 1
                 DIM f$ = files[j]
-                DIM amount = AMOUNT(f$)
+                DIM amount AS DOUBLE = AMOUNT(f$)
                 DIM stamp$ = DATE$(f$)
                 IF stamp$ = "" THEN
-                    DIM info = FILE.STAT(PATH.JOIN$(cat_dir$, f$))
+                    DIM info AS MAP = _
+                        FILE.STAT(PATH.JOIN$(cat_dir$, f$))
                     stamp$ = LEFT$(info{"mtime"}, 10)
                 ENDIF
                 IF amount >= 0 THEN
@@ -188,19 +192,19 @@ EXPORT FUNC MONTH_ROWS(month_folder$)
 ENDFUNC
 
 ' The sum per category of the report rows, and "Total" last.
-EXPORT FUNC SUMS(rows)
-    DIM out = [["Category", "Amount", "Receipts"]]
+EXPORT FUNC SUMS(rows AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = [["Category", "Amount", "Receipts"]]
     DIM where AS MAP
-    DIM total = 0
-    DIM k = 0
+    DIM total AS DOUBLE = 0
+    DIM k AS INTEGER = 0
     FOR k = 1 TO LEN(rows) - 1
         DIM cat$ = rows[k][1]
         IF NOT MAP.EXISTS(where, cat$) THEN
             where{cat$} = LEN(out)
             PUSH(out, [cat$, 0, 0])
         ENDIF
-        DIM sum_row = out[where{cat$}]
-        DIM v = rows[k][3]
+        DIM sum_row AS ARRAY = out[where{cat$}]
+        DIM v AS VARIANT = rows[k][3]
         IF TYPEOF(v) <> "STRING" THEN
             sum_row[1] = sum_row[1] + v
             total = total + v
@@ -212,12 +216,12 @@ EXPORT FUNC SUMS(rows)
 ENDFUNC
 
 ' Writes the expense report: the sums first, then every receipt.
-EXPORT SUB WRITE_REPORT(path$, rows)
-    DIM wb = XLSX.NEW()
-    DIM s = XLSX.SHEET(wb, "Sums", SUMS(rows))
+EXPORT SUB WRITE_REPORT(path$, rows AS ARRAY)
+    DIM wb AS MAP = XLSX.NEW()
+    DIM s AS MAP = XLSX.SHEET(wb, "Sums", SUMS(rows))
     XLSX.COLUMN(s, "A", {"width": 20})
     XLSX.COLUMN(s, "B", {"format": "#,##0.00"})
-    DIM r = XLSX.SHEET(wb, "Receipts", rows)
+    DIM r AS MAP = XLSX.SHEET(wb, "Receipts", rows)
     XLSX.COLUMN(r, "C", {"width": 40})
     XLSX.COLUMN(r, "D", {"format": "#,##0.00"})
     XLSX.FREEZE(r, 1)
