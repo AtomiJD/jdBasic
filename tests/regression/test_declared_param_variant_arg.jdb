@@ -1,0 +1,49 @@
+' A parameter declared AS DOUBLE stays a number when a caller hands it a
+' variable that holds the answer of a FUNC AS VARIANT: TAKE(n, ...) in the
+' callee reads n as the count. Both backends alike.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+' A setting by its dotted path, else the fallback; a setting may be a
+' table, and the walk starts at the whole map.
+FUNC Setting(cfg AS MAP, path$, fallback AS VARIANT) AS VARIANT
+    DIM here AS VARIANT = cfg
+    FOR EACH part$ IN SPLIT(path$, ".")
+        IF TYPEOF(here) <> "OBJECT" THEN RETURN fallback
+        IF NOT MAP.EXISTS(here, part$) THEN RETURN fallback
+        here = here{part$}
+    NEXT
+    RETURN here
+ENDFUNC
+
+FUNC Largest(items AS ARRAY, n AS DOUBLE) AS ARRAY
+    IF LEN(items) = 0 THEN RETURN []
+    RETURN TAKE(n, items)
+ENDFUNC
+
+FUNC Report$(items AS ARRAY, n AS DOUBLE)
+    RETURN JOIN(Largest(items, n), ",")
+ENDFUNC
+
+DIM cfg AS MAP = {"top": 2, "mail": {"to": "mia@example.com"}}
+DIM mail AS MAP = Setting(cfg, "mail", {})
+DIM top AS DOUBLE = Setting(cfg, "top", 10)
+DIM most AS DOUBLE = Setting(cfg, "most", 3)
+
+Check(Report$(["a", "b", "c", "d"], top) = "a,b", "a setting read as the count")
+Check(Report$(["a", "b", "c", "d"], most) = "a,b,c", "the fallback as the count")
+Check(LEN(Largest(["a", "b"], top)) = 2, "called directly")
+Check(mail{"to"} = "mia@example.com", "a table setting stays a map")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

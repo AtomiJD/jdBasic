@@ -2292,8 +2292,10 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                         it->second.tags[i] = JD_TAG_STR;
                     // Promote param types from the call-site so the callee's
                     // LLVM signature matches and INDEX inside the body
-                    // dispatches against the right kind of value.
-                    if (e.args[i] && it->second.tags[i] == JD_TAG_F64) {
+                    // dispatches against the right kind of value. A parameter
+                    // declared AS DOUBLE or DATE stays a number: the caller's
+                    // value is converted at the call.
+                    if (!declared_kind && e.args[i] && it->second.tags[i] == JD_TAG_F64) {
                         auto& a = *e.args[i];
                         if (a.kind == ExprKind::ARRAY_LITERAL) it->second.tags[i] = JD_TAG_ARR;
                         else if (a.kind == ExprKind::MAP_LITERAL) it->second.tags[i] = JD_TAG_NATIVE_MAP;
@@ -3414,6 +3416,11 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                             }
                             if (want < 0) continue;
                             if (cit->second.tags[i] != JD_TAG_F64) continue;
+                            // A parameter declared with a type keeps it.
+                            if (cit->second.stmt && i < cit->second.stmt->params().size() &&
+                                (cit->second.stmt->params()[i].type != VarType::NONE ||
+                                 cit->second.stmt->params()[i].as_variant))
+                                continue;
                             auto sit = arg_tag_seen.find(cit->first);
                             if (sit != arg_tag_seen.end() && i < sit->second.size() &&
                                 !sit->second[i].empty() &&
@@ -3442,7 +3449,14 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                  s.kind == StmtKind::ASSIGN) && !s.var_name.empty() &&
                 s.expr && s.expr->kind == ExprKind::CALL) {
                 auto cit = decls.find(s.expr->func_name);
-                if (cit != decls.end() &&
+                // A DIM with a type holds that kind, whatever the call answers.
+                if (s.kind == StmtKind::DIM && s.var_type != VarType::NONE) {
+                    if (s.var_type == VarType::ARRAY) kinds[s.var_name] = JD_TAG_ARR;
+                    else if (s.var_type == VarType::OBJECT && names_no_type(s))
+                        kinds[s.var_name] = JD_TAG_NATIVE_MAP;
+                    else kinds.erase(s.var_name);
+                }
+                else if (cit != decls.end() &&
                     (cit->second.return_tag == JD_TAG_ARR ||
                      cit->second.return_tag == JD_TAG_NATIVE_MAP ||
                      cit->second.return_tag == JD_TAG_VM_HANDLE))
