@@ -39,5 +39,18 @@ Check(Rotate$(90, 10) = "rotate(90 10)", "and two of them")
 Check(Num$(1.256) = "1.26", "a fraction")
 Check(Twice(21) = 42, "an AS INTEGER parameter another caller hands a text")
 
+FUNC Half(x AS DOUBLE) AS DOUBLE
+    RETURN x / 2
+ENDFUNC
+
+' Compiled, a text for a number parameter is read as VAL reads it; the
+' interpreter hands the text itself on.
+IF NOT OS.FEATURE("INTERPRETER") THEN
+    DIM digits$ = "21"
+    Check(Twice(digits$) = 42, "a text for an AS INTEGER parameter is its number")
+    Check(Half("5") = 2.5, "a text for an AS DOUBLE parameter is its number")
+    Check(Half("x") = 0, "a text that is no number is 0")
+ENDIF
+
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

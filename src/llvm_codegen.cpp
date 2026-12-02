@@ -5540,6 +5540,9 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         if (decl.stmt)
             for (auto& p : decl.stmt->params()) defaults.push_back(p.default_value.get());
         user_functions[name] = { fn, decl.return_tag, decl.tags, defaults, decl.is_async };
+        if (decl.stmt)
+            for (auto& p : decl.stmt->params())
+                user_functions[name].declared_types.push_back(p.as_variant ? VarType::NONE : p.type);
     }
 }
 
@@ -19786,6 +19789,25 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             if (expected_tag == JD_TAG_RUNTIME) {
                 push_runtime_arg(av, args);
                 continue;
+            }
+            // A text for a parameter declared with another type: a number
+            // type reads it as VAL does, a container cannot take it.
+            if (av.tag == JD_TAG_STR && expected_tag != JD_TAG_STR &&
+                i < fi.declared_types.size() && fi.declared_types[i] != VarType::NONE &&
+                fi.declared_types[i] != VarType::STRING) {
+                VarType dt = fi.declared_types[i];
+                if (dt == VarType::OBJECT || dt == VarType::ARRAY || dt == VarType::ANY ||
+                    dt == VarType::TENSOR) {
+                    report_error(m_current_stmt_file, expr.line,
+                        "cannot pass a STRING to parameter " + std::to_string(i + 1) +
+                        " of " + name + ", which is declared " +
+                        (dt == VarType::OBJECT ? "AS MAP" : "AS ARRAY"));
+                } else {
+                    auto* vfn = get_runtime_func("VAL");
+                    LLVMValueRef va[] = { av.val };
+                    av = { LLVMBuildCall2(builder, vfn->fn_type, vfn->fn, va, 1, "arg_val"),
+                           JD_TAG_F64 };
+                }
             }
             LLVMTypeRef pt = (expected_tag == JD_TAG_STR || expected_tag == JD_TAG_ARR ||
                               expected_tag == JD_TAG_NATIVE_MAP || expected_tag == JD_TAG_FUNCREF) ? i8_ptr_type :

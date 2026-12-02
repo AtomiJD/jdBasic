@@ -231,6 +231,10 @@ private:
         // parameter tag happens once, here as everywhere.
         std::vector<const Expr*> param_defaults;
         bool is_async = false;      // ASYNC FUNC: call site spawns a thread
+        // The type each parameter was declared with (NONE for none or AS
+        // VARIANT): a text handed to a number parameter is converted, one
+        // handed to a container parameter is refused.
+        std::vector<VarType> declared_types;
     };
     std::unordered_map<std::string, FuncInfo> user_functions;
 
