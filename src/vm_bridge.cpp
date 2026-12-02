@@ -2011,11 +2011,12 @@ JDRT_API int32_t jdrt_tagged_arr_get(JdRT handle, int64_t val_bits, int32_t val_
         }
         if (val_tag == jd_tag(JdTag::NONE)) return jd_tag(JdTag::NONE);
         // Only an array has positions. A number names one only as the pointer
-        // bits an untyped slot carries; any other value is the interpreter's
+        // bits an untyped slot carries, and such a slot is F64; a whole number
+        // is a value, whatever its size, and indexing it is the interpreter's
         // error.
         bool ptr_bits = (uint64_t)val_bits >= 4096 && (uint64_t)val_bits < (1ULL << 47);
         bool arr_like = val_tag == jd_tag(JdTag::ARR) ||
-            ((val_tag == jd_tag(JdTag::F64) || val_tag == jd_tag(JdTag::I64)) && ptr_bits);
+            (val_tag == jd_tag(JdTag::F64) && ptr_bits);
         if (!arr_like) {
             if (val_tag == jd_tag(JdTag::I64)) {
                 rt->last_error = "Cannot index into " + std::to_string(val_bits);
@@ -2108,11 +2109,10 @@ JDRT_API void jdrt_tagged_arr_set(JdRT handle, int64_t val_bits, int32_t val_tag
             }
             if (it->second.type != ValueType::ARRAY) return;
             auto* a = it->second.as_array();
-            if (idx < 0) {
+            if (idx < 0 || (size_t)idx >= a->elements.size()) {
                 rt->last_error = "Array index out of bounds: " + std::to_string(idx);
                 return;
             }
-            if ((size_t)idx >= a->elements.size()) a->elements.resize((size_t)idx + 1);
             Value cell;
             switch (static_cast<JdTag>(tag)) {
                 case JdTag::I64:  cell = Value::make_i64(bits); break;

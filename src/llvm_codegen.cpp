@@ -561,6 +561,8 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_str_to_chars", "__str_to_chars", i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
     // Fancy/vector indexing helper: arr[indices_array] → new array.
     reg("jdb_array_gather", "__array_gather", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
+    reg("jdb_array_gather_tagged", "__array_gather_tagged", i8_ptr_type,
+        {i64_type, i32_type, i8_ptr_type}, JD_TAG_F64);
     reg("jdb_array_len",  "LEN",          i64_type, {i8_ptr_type}, JD_TAG_I64);
     reg("jdb_iota",       "IOTA",         i8_ptr_type, {i64_type}, JD_TAG_ARR);
     reg("jdb_iota3",      "__iota3",      i8_ptr_type, {f64_type, f64_type, f64_type}, JD_TAG_ARR);
@@ -16208,11 +16210,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 LLVMBuildBr(builder, bb_j);
                 LLVMBasicBlockRef vm_end = LLVMGetInsertBlock(builder);
                 LLVMPositionBuilderAtEnd(builder, bb_nat);
-                auto& ngather = runtime_funcs["__array_gather"];
-                LLVMValueRef nargs_[] = { LLVMBuildIntToPtr(builder, arr_tv.val, i8_ptr_type, "vgat_base"),
-                                          idx_tv.val };
+                auto& ngather = runtime_funcs["__array_gather_tagged"];
+                LLVMValueRef nargs_[] = { arr_tv.val, arr_tv.runtime_tag, idx_tv.val };
                 LLVMValueRef nres = rc_born(LLVMBuildCall2(builder, ngather.fn_type, ngather.fn,
-                                                           nargs_, 2, "ngather"), JD_TAG_ARR, true);
+                                                           nargs_, 3, "ngather"), JD_TAG_ARR, true);
                 LLVMValueRef nbits = LLVMBuildPtrToInt(builder, nres, i64_type, "vgat_nbits");
                 LLVMBuildBr(builder, bb_j);
                 LLVMBasicBlockRef nat_end = LLVMGetInsertBlock(builder);
@@ -16230,12 +16231,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             }
             if (arr_tv.tag == JD_TAG_RUNTIME && arr_tv.runtime_tag &&
                 idx_tv.tag == JD_TAG_ARR) {
-                auto& gather = runtime_funcs["__array_gather"];
-                LLVMValueRef base = LLVMBuildIntToPtr(builder, arr_tv.val,
-                                                      i8_ptr_type, "gat_base");
-                LLVMValueRef gargs[] = { base, idx_tv.val };
-                return { rc_born(LLVMBuildCall2(builder, gather.fn_type, gather.fn,
-                                                gargs, 2, "gather7"), JD_TAG_ARR, true), JD_TAG_ARR };
+                auto& gather = runtime_funcs["__array_gather_tagged"];
+                LLVMValueRef gargs[] = { arr_tv.val, arr_tv.runtime_tag, idx_tv.val };
+                LLVMValueRef gres7 = rc_born(LLVMBuildCall2(builder, gather.fn_type, gather.fn,
+                                                            gargs, 3, "gather7"), JD_TAG_ARR, true);
+                emit_err_check();
+                return { gres7, JD_TAG_ARR };
             }
             // The index is a mask or a list of positions whose kind only the
             // running program knows - what a comparison on a runtime-tagged
@@ -16280,12 +16281,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     gvm_end = LLVMGetInsertBlock(builder);
                     LLVMPositionBuilderAtEnd(builder, bb_gnat);
                 }
-                auto& gather = runtime_funcs["__array_gather"];
-                LLVMValueRef gargs[] = {
-                    LLVMBuildIntToPtr(builder, arr_tv.val, i8_ptr_type, "gat_base"),
+                auto& gather = runtime_funcs["__array_gather_tagged"];
+                LLVMValueRef gargs[] = { arr_tv.val, arr_tv.runtime_tag,
                     LLVMBuildIntToPtr(builder, idx_tv.val, i8_ptr_type, "gat_idx") };
                 LLVMValueRef gres = LLVMBuildCall2(builder, gather.fn_type, gather.fn,
-                                                   gargs, 2, "gather7d");
+                                                   gargs, 3, "gather7d");
                 gres = rc_born(gres, JD_TAG_ARR, true);
                 LLVMValueRef gbits = LLVMBuildPtrToInt(builder, gres, i64_type, "gat_bits");
                 LLVMBuildBr(builder, bb_j);
@@ -16337,6 +16337,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 }
                 // A key the bridge read out is not needed past the lookup.
                 drop_read_temp(idx_tv);
+                emit_err_check();
                 TypedValue r{ pv, JD_TAG_RUNTIME, pt };
                 r.fresh_ptr = pf;
                 return r;
