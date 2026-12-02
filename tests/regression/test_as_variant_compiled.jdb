@@ -1,0 +1,49 @@
+' A declaration AS VARIANT holds any value, compiled as interpreted, also
+' without JDB_VARIANT: a DIM, a parameter and a FUNC answer.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC KindOf$(p AS VARIANT) AS STRING
+    RETURN TYPEOF(p)
+ENDFUNC
+
+FUNC Pick(k AS INTEGER) AS VARIANT
+    IF k = 1 THEN RETURN "one"
+    IF k = 2 THEN RETURN [1, 2, 3]
+    RETURN 2.5
+ENDFUNC
+
+DIM x AS VARIANT = 0
+Check(TYPEOF(x) = "INT64", "starts as the whole number it was given")
+x = "a"
+Check(TYPEOF(x) = "STRING" ANDALSO x = "a", "takes a text")
+x = [1, 2]
+Check(TYPEOF(x) = "ARRAY" ANDALSO LEN(x) = 2, "takes an array")
+x = {"k": 7}
+Check(x{"k"} = 7, "takes a map")
+x = 1.5
+Check(x * 2 = 3, "takes a fraction and computes with it")
+
+Check(KindOf$(3.5) = "FLOAT64", "a parameter takes a number")
+Check(KindOf$("t") = "STRING", "the same parameter takes a text")
+Check(KindOf$([1]) = "ARRAY", "and an array")
+
+Check(Pick(1) = "one", "a FUNC answers a text")
+Check(LEN(Pick(2)) = 3, "the same FUNC answers an array")
+Check(Pick(3) = 2.5, "and a fraction")
+
+DIM empty AS VARIANT
+Check(empty = 0, "without a value it starts as 0")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -717,6 +717,15 @@ private:
     void build_owner_locals(const std::vector<StmtPtr>& program);
     std::string owner_key(const std::string& fn, const std::string& name) const;
     std::string owner_key_here(const std::string& name) const { return owner_key(current_fn_name, name); }
+    // bool_vars and date_vars hold a global's name, and a FUNC's own
+    // variable as FUNC + '\x1f' + NAME, so a BOOLEAN or a DATE in one FUNC
+    // says nothing about the same name in another.
+    bool named_in(const std::unordered_set<std::string>& set, const std::string& name);
+    void note_named(std::unordered_set<std::string>& set, const std::string& name, bool declaring);
+    bool is_bool_name(const std::string& name) { return named_in(bool_vars, name); }
+    void note_bool_name(const std::string& name, bool declaring) { note_named(bool_vars, name, declaring); }
+    bool is_date_name(const std::string& name) { return named_in(date_vars, name); }
+    void note_date_name(const std::string& name, bool declaring) { note_named(date_vars, name, declaring); }
     bool adopts_value(const std::string& var, const Expr* value);
     bool literal_cell_counts(const Expr& e);
     // cell_idx: adopt only if that cell of the array parent holds the child.

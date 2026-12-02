@@ -75,7 +75,7 @@ void VM::register_data_builtins() {
     // __TYPETRACE(value, key$): what the compiler emits after each store,
     // parameter and RETURN under JDB_TYPE_TRACE. Writes "key<TAB>kind" once
     // per distinct pair.
-    register_native("__TYPETRACE", 2, 2, [typeof_one](const std::vector<Value>& args) -> Value {
+    register_native("__TYPETRACE", 2, 2, [this, typeof_one](const std::vector<Value>& args) -> Value {
         static std::mutex trace_lock;
         static std::unordered_set<std::string> seen;
         static FILE* out = nullptr;
@@ -89,6 +89,15 @@ void VM::register_data_builtins() {
             kind = tn && tn->type == ValueType::STRING ? tn->to_string() : "MAP";
         } else {
             kind = typeof_one(v).to_string();
+            // A function reference is the text of a FUNC's name.
+            if (v.type == ValueType::STRING) {
+                std::string up = v.to_string();
+                std::transform(up.begin(), up.end(), up.begin(),
+                               [](unsigned char c) { return (char)std::toupper(c); });
+                if (!up.empty() && func_map.count(up)) kind = "FUNCREF";
+            }
+            if (v.type == ValueType::ARRAY && v.as_array() && v.as_array()->is_closure)
+                kind = "FUNCREF";
         }
         std::string line = args[1].to_string() + "\t" + kind;
         std::lock_guard<std::mutex> hold(trace_lock);

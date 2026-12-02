@@ -283,6 +283,8 @@ struct Param {
     std::string type_name;
     // `AS DATE`; `type` alone says STRING.
     bool as_date = false;
+    // `AS VARIANT`; `type` alone says NONE.
+    bool as_variant = false;
     // A trailing parameter may name what it stands for when the caller
     // leaves it out. Literals only: a default that had to be evaluated
     // would need a scope to be evaluated in, and there is none at the
@@ -375,6 +377,7 @@ struct Stmt {
     std::string func_name;
     VarType return_type = VarType::NONE;
     bool returns_date = false;   // FUNC ... AS DATE
+    bool declares_variant = false;  // DIM / LET / FUNC ... AS VARIANT
     std::vector<StmtPtr> body;
 
     // DO_LOOP
