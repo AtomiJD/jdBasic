@@ -234,24 +234,34 @@ inline double date_diff(char u, double epoch1, double epoch2) {
     }
 }
 
-// The text a date is written as: YYYY-MM-DD or DD.MM.YYYY, with an
-// optional time HH:MM[:SS] after a space or a T. False when the text is no
-// date, or the month, day or time is out of range.
+// The text a date is written as: YYYY-MM-DD or DD.MM.YYYY, optionally
+// followed by one space and a time HH:MM[:SS] (an ISO date also accepts a T
+// before the time). False when the text is no date, has other characters
+// after the date or the time, or the month, day or time is out of range.
 inline bool parse_text(const char* s, Civil& c) {
     if (!s) return false;
     int y = 0, mo = 0, d = 0, h = 0, mi = 0, se = 0;
-    int n = std::sscanf(s, "%d-%d-%d %d:%d:%d", &y, &mo, &d, &h, &mi, &se);
+    int p3 = -1, p5 = -1, p6 = -1;
+    int n = std::sscanf(s, "%d-%d-%d%n %d:%d%n:%d%n", &y, &mo, &d, &p3, &h, &mi, &p5, &se, &p6);
     if (n == 3) {
         int ty, tmo, td, th = 0, tmi = 0, tse = 0;
         if (std::sscanf(s, "%d-%d-%dT%d:%d:%d", &ty, &tmo, &td, &th, &tmi, &tse) > 3) {
             h = th; mi = tmi; se = tse;
+            p3 = -1;
+        } else if (s[p3] == 'T') {
+            p3 = -1;
         }
     }
     if (n < 3) {
-        n = std::sscanf(s, "%d.%d.%d %d:%d:%d", &d, &mo, &y, &h, &mi, &se);
+        p3 = p5 = p6 = -1;
+        n = std::sscanf(s, "%d.%d.%d%n %d:%d%n:%d%n", &d, &mo, &y, &p3, &h, &mi, &p5, &se, &p6);
         if (n >= 3 && y < 100) return false;
+        if (n == 3 && s[p3] == 'T') p3 = -1;
     }
-    if (n < 3) return false;
+    if (n < 3 || n == 4) return false;
+    int end = n == 3 ? p3 : n == 5 ? p5 : p6;
+    if (end >= 0 && s[end] != '\0') return false;
+    if (n > 3 && s[p3] != ' ') return false;
     if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= days_in_month(y, mo) &&
           h >= 0 && h <= 23 && mi >= 0 && mi <= 59 && se >= 0 && se <= 60)) return false;
     c.y = y; c.mo = mo; c.d = d; c.h = h; c.mi = mi; c.se = se;
