@@ -2111,7 +2111,23 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
     }
     // The kind a call-site argument certainly has, or 0 when only the
     // running program knows it.
-    auto arg_seen_kind = [&](const Expr& a) -> int {
+    // True when the arithmetic e (+ - * / ..., a sign) has the variable
+    // name among its operands.
+    std::function<bool(const Expr&, const std::string&)> arith_over_name =
+        [&](const Expr& x, const std::string& name) -> bool {
+        if (x.kind == ExprKind::VARIABLE) return x.str_val == name;
+        if (x.kind == ExprKind::BINARY) {
+            if (x.op == TokenType::IN || x.op == TokenType::ANDALSO ||
+                x.op == TokenType::ORELSE || x.op == TokenType::COALESCE)
+                return false;
+            return (x.left && arith_over_name(*x.left, name)) ||
+                   (x.right && arith_over_name(*x.right, name));
+        }
+        if (x.kind == ExprKind::UNARY)
+            return x.op != TokenType::NOT && x.right && arith_over_name(*x.right, name);
+        return false;
+    };
+    std::function<int(const Expr&)> arg_seen_kind = [&](const Expr& a) -> int {
         switch (a.kind) {
             case ExprKind::LITERAL_STRING: return a.is_funcref_lit ? 0 : JD_TAG_STR;
             case ExprKind::LITERAL_INT:
@@ -2136,6 +2152,19 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
             }
             case ExprKind::BINARY:
             case ExprKind::UNARY: {
+                // arithmetic with an array operand is an array
+                std::function<bool(const Expr&)> arr_leaf = [&](const Expr& x) -> bool {
+                    if (x.kind == ExprKind::BINARY) {
+                        if (x.op == TokenType::IN || x.op == TokenType::ANDALSO ||
+                            x.op == TokenType::ORELSE || x.op == TokenType::COALESCE)
+                            return false;
+                        return (x.left && arr_leaf(*x.left)) || (x.right && arr_leaf(*x.right));
+                    }
+                    if (x.kind == ExprKind::UNARY)
+                        return x.op != TokenType::NOT && x.right && arr_leaf(*x.right);
+                    return arg_seen_kind(x) == JD_TAG_ARR;
+                };
+                if (arr_leaf(a)) return JD_TAG_ARR;
                 // arithmetic the compiler knows to be a number counts as one,
                 // so a site handing a pointer kind meets it as a conflict
                 int t = infer_expr_tag(a);
@@ -2329,6 +2358,10 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                                     it->second.tags[i] = pit->second;
                             }
                         }
+                        // Arithmetic over an array (`v - 1`) hands an array.
+                        else if ((a.kind == ExprKind::BINARY || a.kind == ExprKind::UNARY) &&
+                                 arg_seen_kind(a) == JD_TAG_ARR)
+                            it->second.tags[i] = JD_TAG_ARR;
                         // Array-returning calls at the call site → promote
                         // the callee's param to match. Catches things like
                         // FUNC f(xs) called as `f(IOTA(n))` or
@@ -2398,9 +2431,16 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                                 if (x.kind == ExprKind::CALL &&
                                     (decls.count(x.func_name) ||
                                      builtin_has(x.func_name, BF_KEEPS_ARGS)))
-                                    for (auto& arg : x.args)
+                                    for (auto& arg : x.args) {
                                         if (arg && arg->kind == ExprKind::VARIABLE &&
                                             arg->str_val == pname) return true;
+                                        // arithmetic over it handed to a FUNC
+                                        // is an array when the cell is one
+                                        if (arg && decls.count(x.func_name) &&
+                                            (arg->kind == ExprKind::BINARY ||
+                                             arg->kind == ExprKind::UNARY) &&
+                                            arith_over_name(*arg, pname)) return true;
+                                    }
                                 if (x.left && param_handed_on(*x.left)) return true;
                                 if (x.right && param_handed_on(*x.right)) return true;
                                 for (auto& arg : x.args)
@@ -4468,6 +4508,29 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 std::unordered_map<std::string, size_t> pidx;
                 for (size_t i = 0; i < fdecl.stmt->params().size(); i++)
                     pidx[fdecl.stmt->params()[i].name] = i;
+                // Arithmetic (+ - * / ..., a sign) over a parameter that holds
+                // an array or is runtime-typed may answer an array.
+                std::function<bool(const Expr&)> arith_over_rt = [&](const Expr& x) -> bool {
+                    if (x.kind == ExprKind::VARIABLE) {
+                        auto pit = pidx.find(x.str_val);
+                        if (pit == pidx.end() || pit->second >= fdecl.tags.size()) return false;
+                        int t = fdecl.tags[pit->second];
+                        return t == JD_TAG_ARR || t == JD_TAG_RUNTIME;
+                    }
+                    if (x.kind == ExprKind::BINARY) {
+                        if (x.op == TokenType::IN || x.op == TokenType::ANDALSO ||
+                            x.op == TokenType::ORELSE || x.op == TokenType::COALESCE)
+                            return false;
+                        return (x.left && arith_over_rt(*x.left)) ||
+                               (x.right && arith_over_rt(*x.right));
+                    }
+                    if (x.kind == ExprKind::UNARY && x.op != TokenType::NOT)
+                        return x.right && arith_over_rt(*x.right);
+                    return false;
+                };
+                auto is_arith = [](const Expr* a) {
+                    return a && (a->kind == ExprKind::BINARY || a->kind == ExprKind::UNARY);
+                };
 
                 std::function<void(const Expr&)> scan = [&](const Expr& e) {
                     if (e.kind == ExprKind::CALL) {
@@ -4477,6 +4540,17 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                                  ai < callee.tags.size() &&
                                  ai < callee.stmt->params().size(); ai++) {
                                 const Expr* a = e.args[ai].get();
+                                // Arithmetic that may answer an array or a
+                                // number makes a number slot runtime-typed.
+                                if (is_arith(a)) {
+                                    const auto& cp = callee.stmt->params()[ai];
+                                    if (cp.type != VarType::NONE ||
+                                        (!cp.name.empty() && cp.name.back() == '$')) continue;
+                                    if (callee.tags[ai] != JD_TAG_F64 || !arith_over_rt(*a)) continue;
+                                    callee.tags[ai] = JD_TAG_RUNTIME;
+                                    rt_spread = true;
+                                    continue;
+                                }
                                 if (!a || a->kind != ExprKind::VARIABLE) continue;
                                 auto pit = pidx.find(a->str_val);
                                 if (pit == pidx.end()) continue;
@@ -4517,10 +4591,16 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                             // pointer-kind parameter takes either kind.
                             for (size_t ai = 0; ai < e.args.size(); ai++) {
                                 const Expr* a = e.args[ai].get();
-                                if (!a || a->kind != ExprKind::VARIABLE) continue;
-                                auto pit = pidx.find(a->str_val);
-                                if (pit == pidx.end() || pit->second >= fdecl.tags.size()) continue;
-                                int src = fdecl.tags[pit->second];
+                                if (ai + 1 >= method->params().size()) break;
+                                int src = JD_TAG_F64;
+                                if (is_arith(a)) {
+                                    if (arith_over_rt(*a)) src = JD_TAG_RUNTIME;
+                                } else {
+                                    if (!a || a->kind != ExprKind::VARIABLE) continue;
+                                    auto pit = pidx.find(a->str_val);
+                                    if (pit == pidx.end() || pit->second >= fdecl.tags.size()) continue;
+                                    src = fdecl.tags[pit->second];
+                                }
                                 if (src != JD_TAG_RUNTIME && src != JD_TAG_STR && src != JD_TAG_ARR &&
                                     src != JD_TAG_NATIVE_MAP && src != JD_TAG_VM_HANDLE)
                                     continue;

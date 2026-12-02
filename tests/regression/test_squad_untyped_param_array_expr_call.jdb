@@ -1,0 +1,244 @@
+' A parameter without AS takes whatever the caller hands it, an array
+' included, compiled as interpreted. FUNC SumSq(x) : RETURN SUM(x * x) gives
+' the same answer whether the array reaches it as an array expression built
+' from another FUNC's untyped parameter, from main, or as a bare variable.
+' Each case has its own pair of FUNCs, since the compiler infers a parameter's
+' kind from every call site of the program. The AS VARIANT controls are left
+' out: a parameter AS VARIANT anywhere in the program is seen to make the
+' untyped cases right, so they cannot share this file.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Near(label$, got AS DOUBLE, want AS DOUBLE)
+    IF ABS(got - want) < 0.000001 THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$; " (got "; got; ", want "; want; ")"
+    ENDIF
+ENDSUB
+
+' ---- the repro: callee defined first, caller after, x - 1 ----
+
+FUNC SumSq(x)
+    RETURN SUM(x * x)
+ENDFUNC
+
+FUNC Shifted(x)
+    RETURN SumSq(x - 1)
+ENDFUNC
+
+' ---- caller defined before the callee ----
+
+FUNC ShiftedEarly(x)
+    RETURN SumSqLate(x - 1)
+ENDFUNC
+
+FUNC SumSqLate(x)
+    RETURN SUM(x * x)
+ENDFUNC
+
+' ---- x * 2 ----
+
+FUNC SumSqDoubled(x)
+    RETURN SUM(x * x)
+ENDFUNC
+
+FUNC Doubled(x)
+    RETURN SumSqDoubled(x * 2)
+ENDFUNC
+
+' ---- x - MEAN(x) ----
+
+FUNC SumSqCentered(x)
+    RETURN SUM(x * x)
+ENDFUNC
+
+FUNC Centered(x)
+    RETURN SumSqCentered(x - MEAN(x))
+ENDFUNC
+
+' ---- the caller a SUB ----
+
+DIM subResult AS DOUBLE = -1
+
+FUNC SumSqForSub(x)
+    RETURN SUM(x * x)
+ENDFUNC
+
+SUB ShiftIntoGlobal(tag$, x)
+    subResult = SumSqForSub(x - 1)
+ENDSUB
+
+' ---- two levels of nesting: x - 1, then y - 1 ----
+
+FUNC SumSqDeep(x)
+    RETURN SUM(x * x)
+ENDFUNC
+
+FUNC MiddleLevel(y)
+    RETURN SumSqDeep(y - 1)
+ENDFUNC
+
+FUNC TopLevel(x)
+    RETURN MiddleLevel(x - 1)
+ENDFUNC
+
+' ---- a one-element array ----
+
+FUNC SumSqOne(x)
+    RETURN SUM(x * x)
+ENDFUNC
+
+FUNC ShiftedOne(x)
+    RETURN SumSqOne(x - 1)
+ENDFUNC
+
+' ---- result AS DOUBLE with bare parameters on both FUNCs ----
+
+FUNC SumSqDbl(x) AS DOUBLE
+    RETURN SUM(x * x)
+ENDFUNC
+
+FUNC ShiftedDbl(x) AS DOUBLE
+    RETURN SumSqDbl(x - 1)
+ENDFUNC
+
+' ---- controls: a parameter AS ARRAY on one of the FUNCs ----
+
+FUNC SumSqArray(arrVals AS ARRAY)
+    RETURN SUM(arrVals * arrVals)
+ENDFUNC
+
+FUNC ShiftedToArray(x)
+    RETURN SumSqArray(x - 1)
+ENDFUNC
+
+FUNC SumSqPlainB(x)
+    RETURN SUM(x * x)
+ENDFUNC
+
+FUNC ShiftedFromArray(arrIn AS ARRAY)
+    RETURN SumSqPlainB(arrIn - 1)
+ENDFUNC
+
+' ---- controls: called from main with v - 1, and with a bare variable ----
+
+FUNC SumSqFromMain(mainVals)
+    RETURN SUM(mainVals * mainVals)
+ENDFUNC
+
+FUNC SumSqBare(bareVals)
+    RETURN SUM(bareVals * bareVals)
+ENDFUNC
+
+FUNC ShiftedBare(x)
+    RETURN SumSqBare(x - 1)
+ENDFUNC
+
+' ---- the outer argument in several forms, each through its own pair ----
+
+FUNC SumSqVar(x)
+    RETURN SUM(x * x)
+ENDFUNC
+
+FUNC ShiftedVar(x)
+    RETURN SumSqVar(x - 1)
+ENDFUNC
+
+FUNC SumSqExpr(x)
+    RETURN SUM(x * x)
+ENDFUNC
+
+FUNC ShiftedExpr(x)
+    RETURN SumSqExpr(x - 1)
+ENDFUNC
+
+FUNC SumSqCall(x)
+    RETURN SUM(x * x)
+ENDFUNC
+
+FUNC ShiftedCall(x)
+    RETURN SumSqCall(x - 1)
+ENDFUNC
+
+FUNC MakeEvens()
+    RETURN [2.0, 4.0, 6.0]
+ENDFUNC
+
+FUNC SumSqCells(x)
+    RETURN SUM(x * x)
+ENDFUNC
+
+FUNC ShiftedCells(x)
+    RETURN SumSqCells(x - 1)
+ENDFUNC
+
+FUNC SumSqField(x)
+    RETURN SUM(x * x)
+ENDFUNC
+
+FUNC ShiftedField(x)
+    RETURN SumSqField(x - 1)
+ENDFUNC
+
+FUNC SumSqInner(x)
+    RETURN SUM(x * x)
+ENDFUNC
+
+FUNC ShiftedInner(x)
+    RETURN SumSqInner(x - 1)
+ENDFUNC
+
+FUNC FromInsideFunc() AS DOUBLE
+    RETURN ShiftedInner([2.0, 4.0, 6.0])
+ENDFUNC
+
+' ---- checks ----
+
+DIM evens AS ARRAY = [2.0, 4.0, 6.0]
+DIM box AS MAP = {"v": [2.0, 4.0, 6.0]}
+
+Near "Shifted([2,4,6]) through SumSq(x - 1) is 35", Shifted([2.0, 4.0, 6.0]), 35
+Near "caller defined before the callee: x - 1 gives 35", ShiftedEarly([2.0, 4.0, 6.0]), 35
+Near "x * 2 handed to an untyped parameter gives 224", Doubled([2.0, 4.0, 6.0]), 224
+Near "x - MEAN(x) handed to an untyped parameter gives 8", Centered([2.0, 4.0, 6.0]), 8
+
+ShiftIntoGlobal "sub", [2.0, 4.0, 6.0]
+Near "a SUB handing x - 1 to an untyped parameter gives 35", subResult, 35
+
+Near "a one-element array [3] shifted by 1 gives 4", ShiftedOne([3.0]), 4
+Near "result AS DOUBLE with bare parameters on both FUNCs gives 35", ShiftedDbl([2.0, 4.0, 6.0]), 35
+
+Near "control: callee parameter AS ARRAY gives 35", ShiftedToArray([2.0, 4.0, 6.0]), 35
+Near "control: caller parameter AS ARRAY gives 35", ShiftedFromArray([2.0, 4.0, 6.0]), 35
+Near "control: v - 1 from main handed to an untyped parameter gives 35", SumSqFromMain(evens - 1), 35
+Near "control: a bare array variable handed to SumSqBare gives 56", SumSqBare(evens), 56
+Near "control: with a bare-variable call elsewhere, Shifted gives 35", ShiftedBare([2.0, 4.0, 6.0]), 35
+
+Near "outer argument a variable: 35", ShiftedVar(evens), 35
+Near "outer argument the answer of a FUNC: 35", ShiftedCall(MakeEvens()), 35
+Near "outer argument built from array cells: 35", ShiftedCells([evens[0], evens[1], evens[2]]), 35
+Near "outer argument a field of a map: 35", ShiftedField(box{"v"}), 35
+Near "called from inside a FUNC: 35", FromInsideFunc(), 35
+
+DIM viaDim AS DOUBLE = Shifted([2.0, 4.0, 6.0])
+Check "Shifted's answer kept in a DOUBLE is 35", viaDim = 35
+
+' Last, since compiled these may end the program.
+Near "outer argument an expression [1,3,5] + 1: 35", ShiftedExpr([1.0, 3.0, 5.0] + 1), 35
+Near "two levels of nesting, x - 1 then y - 1, gives 0+4+16 = 20", TopLevel([2.0, 4.0, 6.0]), 20
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
