@@ -14,48 +14,48 @@
 
 EXPORT MODULE TTF
 
-FUNC U16(data$, at)
+FUNC U16(data$, at AS INTEGER) AS INTEGER
     RETURN UNPACK(">s", data$, at)[0]
 ENDFUNC
 
-FUNC S16(data$, at)
+FUNC S16(data$, at AS INTEGER) AS INTEGER
     RETURN UNPACK(">h", data$, at)[0]
 ENDFUNC
 
-FUNC U32(data$, at)
+FUNC U32(data$, at AS INTEGER) AS INTEGER
     RETURN UNPACK(">i", data$, at)[0]
 ENDFUNC
 
 ' The offsets of the font's tables by their four-letter tag.
-FUNC Tables(data$)
-    DIM n = U16(data$, 4)
+FUNC Tables(data$) AS MAP
+    DIM n AS INTEGER = U16(data$, 4)
     DIM out AS MAP
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO n - 1
-        DIM rec = UNPACK(">4aiii", data$, 12 + 16 * k)
+        DIM rec AS ARRAY = UNPACK(">4aiii", data$, 12 + 16 * k)
         out{rec[0]} = rec[2]
     NEXT k
     RETURN out
 ENDFUNC
 
-FUNC Need(tables, tag$)
+FUNC Need(tables AS MAP, tag$) AS INTEGER
     IF NOT MAP.EXISTS(tables, tag$) THEN THROW "TTF: the font has no " + tag$ + " table"
     RETURN tables{tag$}
 ENDFUNC
 
 ' The PostScript name from the name table, spaces left out.
-FUNC PsName$(data$, tables)
+FUNC PsName$(data$, tables AS MAP)
     IF NOT MAP.EXISTS(tables, "name") THEN RETURN "Font"
-    DIM base = tables{"name"}
-    DIM n = U16(data$, base + 2)
-    DIM strings = base + U16(data$, base + 4)
-    DIM k = 0
+    DIM base AS INTEGER = CLNG(tables{"name"})
+    DIM n AS INTEGER = U16(data$, base + 2)
+    DIM strings AS INTEGER = base + U16(data$, base + 4)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO n - 1
-        DIM rec = UNPACK(">6s", data$, base + 6 + 12 * k)
+        DIM rec AS ARRAY = UNPACK(">6s", data$, base + 6 + 12 * k)
         IF rec[3] = 6 THEN
             DIM raw$ = MID$(data$, strings + rec[5], rec[4])
             IF rec[0] = 3 ORELSE rec[0] = 0 THEN
-                DIM units = UNPACK(">" + STR$(rec[4] \ 2) + "s", raw$, 0)
+                DIM units AS ARRAY = UNPACK(">" + STR$(rec[4] \ 2) + "s", raw$, 0)
                 raw$ = JOIN(SELECT(LAMBDA u -> CHR$(u), units), "")
             ENDIF
             RETURN REPLACE$(raw$, " ", "")
@@ -66,27 +66,27 @@ ENDFUNC
 
 ' The glyph of every code point the font maps: an array over the Basic
 ' Multilingual Plane and a map for the code points above it.
-SUB ReadCmap(font, data$, tables)
-    DIM base = Need(tables, "cmap")
-    DIM n = U16(data$, base + 2)
-    DIM best12 = -1
-    DIM best4 = -1
-    DIM k = 0
+SUB ReadCmap(font AS MAP, data$, tables AS MAP)
+    DIM base AS INTEGER = Need(tables, "cmap")
+    DIM n AS INTEGER = U16(data$, base + 2)
+    DIM best12 AS INTEGER = -1
+    DIM best4 AS INTEGER = -1
+    DIM k AS INTEGER = 0
     FOR k = 0 TO n - 1
-        DIM rec = UNPACK(">ssi", data$, base + 4 + 8 * k)
-        DIM sub_at = base + rec[2]
-        DIM fmt = U16(data$, sub_at)
+        DIM rec AS ARRAY = UNPACK(">ssi", data$, base + 4 + 8 * k)
+        DIM sub_at AS INTEGER = base + rec[2]
+        DIM fmt AS INTEGER = U16(data$, sub_at)
         IF fmt = 12 ANDALSO (rec[0] = 3 ORELSE rec[0] = 0) THEN best12 = sub_at
         IF fmt = 4 ANDALSO (rec[0] = 3 ORELSE rec[0] = 0) ANDALSO best4 < 0 THEN best4 = sub_at
     NEXT k
-    DIM bmp = ZEROS(65536)
+    DIM bmp AS ARRAY = ZEROS(65536)
     DIM high AS MAP
-    DIM c = 0
+    DIM c AS INTEGER = 0
     IF best12 >= 0 THEN
-        DIM groups = U32(data$, best12 + 12)
-        DIM g = 0
+        DIM groups AS INTEGER = U32(data$, best12 + 12)
+        DIM g AS INTEGER = 0
         FOR g = 0 TO groups - 1
-            DIM grp = UNPACK(">3i", data$, best12 + 16 + 12 * g)
+            DIM grp AS ARRAY = UNPACK(">3i", data$, best12 + 16 + 12 * g)
             FOR c = grp[0] TO grp[1]
                 IF c < 65536 THEN
                     bmp[c] = grp[2] + c - grp[0]
@@ -96,18 +96,18 @@ SUB ReadCmap(font, data$, tables)
             NEXT c
         NEXT g
     ELSEIF best4 >= 0 THEN
-        DIM seg2 = U16(data$, best4 + 6)
-        DIM segs = seg2 \ 2
-        DIM ends = UNPACK(">" + STR$(segs) + "s", data$, best4 + 14)
-        DIM starts = UNPACK(">" + STR$(segs) + "s", data$, best4 + 16 + seg2)
-        DIM deltas = UNPACK(">" + STR$(segs) + "h", data$, best4 + 16 + 2 * seg2)
-        DIM range_at = best4 + 16 + 3 * seg2
-        DIM ranges = UNPACK(">" + STR$(segs) + "s", data$, range_at)
-        DIM s = 0
+        DIM seg2 AS VARIANT = U16(data$, best4 + 6)
+        DIM segs AS VARIANT = seg2 \ 2
+        DIM ends AS ARRAY = UNPACK(">" + STR$(segs) + "s", data$, best4 + 14)
+        DIM starts AS ARRAY = UNPACK(">" + STR$(segs) + "s", data$, best4 + 16 + seg2)
+        DIM deltas AS ARRAY = UNPACK(">" + STR$(segs) + "h", data$, best4 + 16 + 2 * seg2)
+        DIM range_at AS VARIANT = best4 + 16 + 3 * seg2
+        DIM ranges AS ARRAY = UNPACK(">" + STR$(segs) + "s", data$, range_at)
+        DIM s AS INTEGER = 0
         FOR s = 0 TO segs - 1
             FOR c = starts[s] TO ends[s]
                 IF c < 65535 THEN
-                    DIM gid = 0
+                    DIM gid AS INTEGER = 0
                     IF ranges[s] = 0 THEN
                         gid = (c + deltas[s]) MOD 65536
                     ELSE
@@ -130,19 +130,19 @@ ENDSUB
 ' "upem", "ascent", "descent", "cap", "bbox" [x0, y0, x1, y1], "italic"
 ' (degrees), "monospace" (TRUE for a fixed pitch), "glyphs" and "widths"
 ' (one per glyph, in font units).
-EXPORT FUNC LOAD(path$)
+EXPORT FUNC LOAD(path$) AS MAP
     IF NOT FILE.EXISTS(path$) THEN THROW "TTF: no such file " + path$
     DIM data$ = BINREADER$(path$)
     IF LEN(data$) < 12 THEN THROW "TTF: not a font file: " + path$
-    DIM tag = U32(data$, 0)
+    DIM tag AS INTEGER = U32(data$, 0)
     IF tag <> 65536 ANDALSO LEFT$(data$, 4) <> "true" THEN THROW "TTF: not a TrueType font (OpenType with CFF outlines is not supported): " + path$
-    DIM tables = Tables(data$)
-    DIM head = Need(tables, "head")
-    DIM hhea = Need(tables, "hhea")
-    DIM maxp = Need(tables, "maxp")
-    DIM hmtx = Need(tables, "hmtx")
-    DIM glyf = Need(tables, "glyf")
-    DIM loca = Need(tables, "loca")
+    DIM tables AS MAP = Tables(data$)
+    DIM head AS INTEGER = Need(tables, "head")
+    DIM hhea AS INTEGER = Need(tables, "hhea")
+    DIM maxp AS INTEGER = Need(tables, "maxp")
+    DIM hmtx AS INTEGER = Need(tables, "hmtx")
+    DIM glyf AS INTEGER = Need(tables, "glyf")
+    DIM loca AS INTEGER = Need(tables, "loca")
     DIM font AS MAP
     font{"data"} = data$
     font{"path"} = path$
@@ -153,7 +153,7 @@ EXPORT FUNC LOAD(path$)
     font{"descent"} = S16(data$, hhea + 6)
     font{"cap"} = font{"ascent"}
     IF MAP.EXISTS(tables, "OS/2") THEN
-        DIM os2 = tables{"OS/2"}
+        DIM os2 AS INTEGER = CLNG(tables{"OS/2"})
         IF U16(data$, os2) >= 2 THEN font{"cap"} = S16(data$, os2 + 88)
     ENDIF
     font{"italic"} = 0
@@ -162,11 +162,11 @@ EXPORT FUNC LOAD(path$)
         font{"italic"} = UNPACK(">n", data$, tables{"post"} + 4)[0] / 65536
         font{"monospace"} = U32(data$, tables{"post"} + 12) <> 0
     ENDIF
-    DIM n_glyphs = U16(data$, maxp + 4)
-    DIM n_metrics = U16(data$, hhea + 34)
-    DIM pairs = UNPACK(">" + STR$(2 * n_metrics) + "s", data$, hmtx)
-    DIM widths = ZEROS(n_glyphs)
-    DIM k = 0
+    DIM n_glyphs AS INTEGER = U16(data$, maxp + 4)
+    DIM n_metrics AS INTEGER = U16(data$, hhea + 34)
+    DIM pairs AS ARRAY = UNPACK(">" + STR$(2 * n_metrics) + "s", data$, hmtx)
+    DIM widths AS ARRAY = ZEROS(n_glyphs)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO n_glyphs - 1
         IF k < n_metrics THEN
             widths[k] = pairs[2 * k]
@@ -185,16 +185,16 @@ EXPORT FUNC LOAD(path$)
 ENDFUNC
 
 ' The Unicode code points of a UTF-8 text.
-EXPORT FUNC CODEPOINTS(text$)
-    DIM out = []
-    DIM n = LEN(text$)
+EXPORT FUNC CODEPOINTS(text$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM n AS INTEGER = LEN(text$)
     IF n = 0 THEN RETURN out
-    DIM b = UNPACK(STR$(n) + "b", text$, 0)
-    DIM i = 0
+    DIM b AS ARRAY = UNPACK(STR$(n) + "b", text$, 0)
+    DIM i AS INTEGER = 0
     DO WHILE i < n
-        DIM lead = b[i]
-        DIM code = lead
-        DIM more = 0
+        DIM lead AS INTEGER = b[i]
+        DIM code AS INTEGER = lead
+        DIM more AS INTEGER = 0
         IF lead >= 240 THEN
             code = lead - 240
             more = 3
@@ -207,7 +207,7 @@ EXPORT FUNC CODEPOINTS(text$)
         ELSEIF lead >= 128 THEN
             code = 65533
         ENDIF
-        DIM k = 0
+        DIM k AS INTEGER = 0
         FOR k = 1 TO more
             IF i + k < n THEN code = code * 64 + (b[i + k] - 128)
         NEXT k
@@ -218,18 +218,18 @@ EXPORT FUNC CODEPOINTS(text$)
 ENDFUNC
 
 ' The glyph for a code point, 0 (the font's .notdef) when it has none.
-EXPORT FUNC GLYPH(font, code)
+EXPORT FUNC GLYPH(font AS MAP, code AS INTEGER) AS INTEGER
     IF code >= 0 ANDALSO code < 65536 THEN RETURN font{"bmp"}[code]
-    DIM high = font{"high"}
+    DIM high AS VARIANT = font{"high"}
     IF MAP.EXISTS(high, STR$(code)) THEN RETURN high{STR$(code)}
     RETURN 0
 ENDFUNC
 
 ' The glyphs of a text, one per character.
-EXPORT FUNC GLYPHS(font, text$)
-    DIM codes = CODEPOINTS(text$)
-    DIM out = ZEROS(LEN(codes))
-    DIM k = 0
+EXPORT FUNC GLYPHS(font AS MAP, text$) AS ARRAY
+    DIM codes AS ARRAY = CODEPOINTS(text$)
+    DIM out AS ARRAY = ZEROS(LEN(codes))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(codes) - 1
         out[k] = GLYPH(font, codes[k])
     NEXT k
@@ -237,26 +237,26 @@ EXPORT FUNC GLYPHS(font, text$)
 ENDFUNC
 
 ' The advance width of a text in font units.
-EXPORT FUNC WIDTH(font, text$)
-    DIM glyphs = GLYPHS(font, text$)
-    DIM widths = font{"widths"}
-    DIM total = 0
-    DIM k = 0
+EXPORT FUNC WIDTH(font AS MAP, text$) AS INTEGER
+    DIM glyphs AS ARRAY = GLYPHS(font, text$)
+    DIM widths AS ARRAY = font{"widths"}
+    DIM total AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(glyphs) - 1
         total = total + widths[glyphs[k]]
     NEXT k
     RETURN total
 ENDFUNC
 
-EXPORT FUNC UPEM(font)
+EXPORT FUNC UPEM(font AS MAP) AS INTEGER
     RETURN font{"upem"}
 ENDFUNC
 
 ' The code points of a text the font has no glyph for.
-EXPORT FUNC MISSING(font, text$)
-    DIM codes = CODEPOINTS(text$)
-    DIM out = []
-    DIM k = 0
+EXPORT FUNC MISSING(font AS MAP, text$) AS ARRAY
+    DIM codes AS ARRAY = CODEPOINTS(text$)
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(codes) - 1
         IF codes[k] > 32 ANDALSO GLYPH(font, codes[k]) = 0 THEN PUSH(out, codes[k])
     NEXT k
@@ -265,29 +265,29 @@ ENDFUNC
 
 ' ── outlines ───────────────────────────────────────────────────
 
-FUNC S8(data$, at)
-    DIM v = BYTEAT(data$, at)
+FUNC S8(data$, at AS VARIANT) AS VARIANT
+    DIM v AS INTEGER = BYTEAT(data$, at)
     IF v >= 128 THEN RETURN v - 256
     RETURN v
 ENDFUNC
 
 ' Where glyph gid starts in the glyf table and where the next one starts;
 ' a glyph with no outline (a space) has the same number twice.
-FUNC GlyphSpan(font, gid)
+FUNC GlyphSpan(font AS MAP, gid AS INTEGER) AS ARRAY
     DIM data$ = font{"data"}
-    DIM loca = font{"loca"}
+    DIM loca AS INTEGER = CLNG(font{"loca"})
     IF font{"loca_long"} THEN RETURN [U32(data$, loca + 4 * gid), U32(data$, loca + 4 * gid + 4)]
     RETURN [2 * U16(data$, loca + 2 * gid), 2 * U16(data$, loca + 2 * gid + 2)]
 ENDFUNC
 
 ' Appends the points of a quadratic curve from (x0, y0) over the control
 ' point (cx, cy) to (x1, y1), flattened into six straight pieces.
-SUB AppendCurve(poly, x0, y0, cx, cy, x1, y1)
-    DIM segs = 6
-    DIM k = 0
+SUB AppendCurve(poly AS ARRAY, x0 AS DOUBLE, y0 AS DOUBLE, cx AS INTEGER, cy AS INTEGER, x1 AS DOUBLE, y1 AS DOUBLE)
+    DIM segs AS INTEGER = 6
+    DIM k AS INTEGER = 0
     FOR k = 1 TO segs
-        DIM t = k / segs
-        DIM u = 1 - t
+        DIM t AS DOUBLE = k / segs
+        DIM u AS DOUBLE = 1 - t
         PUSH(poly, u * u * x0 + 2 * u * t * cx + t * t * x1)
         PUSH(poly, u * u * y0 + 2 * u * t * cy + t * t * y1)
     NEXT k
@@ -297,13 +297,13 @@ ENDSUB
 ' [x0, y0, x1, y1, ...]. Two off points in a row imply an on point halfway
 ' between them; a contour that starts off the curve starts at the last
 ' point, or halfway when that one is off the curve too.
-FUNC ContourPolygon(xs, ys, ons)
-    DIM n = LEN(xs)
-    DIM poly = []
+FUNC ContourPolygon(xs AS ARRAY, ys AS ARRAY, ons AS ARRAY) AS ARRAY
+    DIM n AS INTEGER = LEN(xs)
+    DIM poly AS ARRAY = []
     IF n = 0 THEN RETURN poly
-    DIM sx = xs[0]
-    DIM sy = ys[0]
-    DIM first = 1
+    DIM sx AS INTEGER = xs[0]
+    DIM sy AS INTEGER = ys[0]
+    DIM first AS INTEGER = 1
     IF ons[0] = 0 THEN
         first = 0
         IF ons[n - 1] = 1 THEN
@@ -316,16 +316,16 @@ FUNC ContourPolygon(xs, ys, ons)
     ENDIF
     PUSH(poly, sx)
     PUSH(poly, sy)
-    DIM px = sx
-    DIM py = sy
-    DIM have_ctrl = 0
-    DIM cx = 0
-    DIM cy = 0
-    DIM k = 0
+    DIM px AS DOUBLE = sx
+    DIM py AS DOUBLE = sy
+    DIM have_ctrl AS INTEGER = 0
+    DIM cx AS INTEGER = 0
+    DIM cy AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR k = first TO n
-        DIM x = sx
-        DIM y = sy
-        DIM on_curve = 1
+        DIM x AS INTEGER = sx
+        DIM y AS INTEGER = sy
+        DIM on_curve AS INTEGER = 1
         IF k < n THEN
             x = xs[k]
             y = ys[k]
@@ -343,8 +343,8 @@ FUNC ContourPolygon(xs, ys, ons)
             py = y
         ELSE
             IF have_ctrl = 1 THEN
-                DIM mx = (cx + x) / 2
-                DIM my = (cy + y) / 2
+                DIM mx AS DOUBLE = (cx + x) / 2
+                DIM my AS DOUBLE = (cy + y) / 2
                 AppendCurve(poly, px, py, cx, cy, mx, my)
                 px = mx
                 py = my
@@ -359,36 +359,36 @@ ENDFUNC
 
 ' The contours of a simple glyph at offset at, each a closed polygon in
 ' font units, transformed by [a b c d dx dy].
-FUNC SimpleContours(data$, at, n_contours, m)
-    DIM out = []
-    DIM ends = UNPACK(">" + STR$(n_contours) + "s", data$, at + 10)
-    DIM n_points = ends[n_contours - 1] + 1
-    DIM instr_len = U16(data$, at + 10 + 2 * n_contours)
-    DIM p = at + 12 + 2 * n_contours + instr_len
-    DIM flags = ZEROS(n_points)
-    DIM k = 0
+FUNC SimpleContours(data$, at AS INTEGER, n_contours AS INTEGER, m AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM ends AS ARRAY = UNPACK(">" + STR$(n_contours) + "s", data$, at + 10)
+    DIM n_points AS INTEGER = ends[n_contours - 1] + 1
+    DIM instr_len AS INTEGER = U16(data$, at + 10 + 2 * n_contours)
+    DIM p AS INTEGER = at + 12 + 2 * n_contours + instr_len
+    DIM flags AS ARRAY = ZEROS(n_points)
+    DIM k AS INTEGER = 0
     DO WHILE k < n_points
-        DIM f = BYTEAT(data$, p)
+        DIM f AS INTEGER = BYTEAT(data$, p)
         p = p + 1
         flags[k] = f
         k = k + 1
         IF (f BAND 8) <> 0 THEN
-            DIM rep = BYTEAT(data$, p)
+            DIM rep AS INTEGER = BYTEAT(data$, p)
             p = p + 1
-            DIM r = 0
+            DIM r AS INTEGER = 0
             FOR r = 1 TO rep
                 IF k < n_points THEN flags[k] = f
                 k = k + 1
             NEXT r
         ENDIF
     LOOP
-    DIM xs = ZEROS(n_points)
-    DIM ys = ZEROS(n_points)
-    DIM v = 0
+    DIM xs AS ARRAY = ZEROS(n_points)
+    DIM ys AS ARRAY = ZEROS(n_points)
+    DIM v AS INTEGER = 0
     FOR k = 0 TO n_points - 1
-        DIM fx = flags[k]
+        DIM fx AS INTEGER = flags[k]
         IF (fx BAND 2) <> 0 THEN
-            DIM dx = BYTEAT(data$, p)
+            DIM dx AS INTEGER = BYTEAT(data$, p)
             p = p + 1
             IF (fx BAND 16) = 0 THEN dx = -dx
             v = v + dx
@@ -400,9 +400,9 @@ FUNC SimpleContours(data$, at, n_contours, m)
     NEXT k
     v = 0
     FOR k = 0 TO n_points - 1
-        DIM fy = flags[k]
+        DIM fy AS INTEGER = flags[k]
         IF (fy BAND 4) <> 0 THEN
-            DIM dy = BYTEAT(data$, p)
+            DIM dy AS INTEGER = BYTEAT(data$, p)
             p = p + 1
             IF (fy BAND 32) = 0 THEN dy = -dy
             v = v + dy
@@ -412,53 +412,53 @@ FUNC SimpleContours(data$, at, n_contours, m)
         ENDIF
         ys[k] = v
     NEXT k
-    DIM start = 0
-    DIM c = 0
+    DIM start AS INTEGER = 0
+    DIM c AS INTEGER = 0
     FOR c = 0 TO n_contours - 1
-        DIM last = ends[c]
-        DIM cxs = []
-        DIM cys = []
-        DIM ons = []
+        DIM last AS INTEGER = ends[c]
+        DIM cxs AS ARRAY = []
+        DIM cys AS ARRAY = []
+        DIM ons AS ARRAY = []
         FOR k = start TO last
-            DIM x = xs[k]
-            DIM y = ys[k]
+            DIM x AS INTEGER = xs[k]
+            DIM y AS INTEGER = ys[k]
             PUSH(cxs, m[0] * x + m[2] * y + m[4])
             PUSH(cys, m[1] * x + m[3] * y + m[5])
             PUSH(ons, IIF((flags[k] BAND 1) <> 0, 1, 0))
         NEXT k
-        DIM poly = ContourPolygon(cxs, cys, ons)
+        DIM poly AS ARRAY = ContourPolygon(cxs, cys, ons)
         IF LEN(poly) >= 6 THEN PUSH(out, poly)
         start = last + 1
     NEXT c
     RETURN out
 ENDFUNC
 
-FUNC F2Dot14(data$, at)
+FUNC F2Dot14(data$, at AS VARIANT) AS VARIANT
     RETURN S16(data$, at) / 16384
 ENDFUNC
 
 ' The contours of glyph gid under the transform m, composite glyphs
 ' resolved through their parts.
-FUNC GlyphContours(font, gid, m, depth)
-    DIM out = []
+FUNC GlyphContours(font AS MAP, gid AS INTEGER, m AS ARRAY, depth AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = []
     IF depth > 8 ORELSE gid < 0 ORELSE gid >= font{"glyphs"} THEN RETURN out
-    DIM span = GlyphSpan(font, gid)
+    DIM span AS ARRAY = GlyphSpan(font, gid)
     IF span[1] <= span[0] THEN RETURN out
     DIM data$ = font{"data"}
-    DIM at = font{"glyf"} + span[0]
-    DIM n_contours = S16(data$, at)
+    DIM at AS INTEGER = font{"glyf"} + span[0]
+    DIM n_contours AS INTEGER = S16(data$, at)
     IF n_contours >= 0 THEN
         IF n_contours = 0 THEN RETURN out
         RETURN SimpleContours(data$, at, n_contours, m)
     ENDIF
-    DIM p = at + 10
-    DIM more = 1
+    DIM p AS VARIANT = at + 10
+    DIM more AS INTEGER = 1
     DO WHILE more = 1
-        DIM flags = U16(data$, p)
-        DIM part = U16(data$, p + 2)
+        DIM flags AS VARIANT = U16(data$, p)
+        DIM part AS VARIANT = U16(data$, p + 2)
         p = p + 4
-        DIM dx = 0
-        DIM dy = 0
+        DIM dx AS INTEGER = 0
+        DIM dy AS INTEGER = 0
         IF (flags BAND 1) <> 0 THEN
             dx = S16(data$, p)
             dy = S16(data$, p + 2)
@@ -472,10 +472,10 @@ FUNC GlyphContours(font, gid, m, depth)
             dx = 0
             dy = 0
         ENDIF
-        DIM a = 1
-        DIM b = 0
-        DIM c = 0
-        DIM d = 1
+        DIM a AS INTEGER = 1
+        DIM b AS INTEGER = 0
+        DIM c AS INTEGER = 0
+        DIM d AS INTEGER = 1
         IF (flags BAND 8) <> 0 THEN
             a = F2Dot14(data$, p)
             d = a
@@ -492,9 +492,9 @@ FUNC GlyphContours(font, gid, m, depth)
             p = p + 8
         ENDIF
         ' the part's own transform first, then the caller's
-        DIM part_m = [m[0] * a + m[2] * b, m[1] * a + m[3] * b, m[0] * c + m[2] * d, m[1] * c + m[3] * d, m[0] * dx + m[2] * dy + m[4], m[1] * dx + m[3] * dy + m[5]]
-        DIM parts = GlyphContours(font, part, part_m, depth + 1)
-        DIM k = 0
+        DIM part_m AS ARRAY = [m[0] * a + m[2] * b, m[1] * a + m[3] * b, m[0] * c + m[2] * d, m[1] * c + m[3] * d, m[0] * dx + m[2] * dy + m[4], m[1] * dx + m[3] * dy + m[5]]
+        DIM parts AS VARIANT = GlyphContours(font, part, part_m, depth + 1)
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(parts) - 1
             PUSH(out, parts[k])
         NEXT k
@@ -506,11 +506,11 @@ ENDFUNC
 ' The outline of a glyph: an array of closed contours, each a flat
 ' [x0, y0, x1, y1, ...] polygon in font units with y up, the quadratic
 ' curves flattened. A space answers an empty array. Read once per glyph.
-EXPORT FUNC OUTLINE(font, gid)
-    DIM cache = font{"outlines"}
+EXPORT FUNC OUTLINE(font AS MAP, gid AS INTEGER) AS ARRAY
+    DIM cache AS MAP = font{"outlines"}
     DIM key$ = STR$(gid)
     IF MAP.EXISTS(cache, key$) THEN RETURN cache{key$}
-    DIM contours = GlyphContours(font, gid, [1, 0, 0, 1, 0, 0], 0)
+    DIM contours AS ARRAY = GlyphContours(font, gid, [1, 0, 0, 1, 0, 0], 0)
     cache{key$} = contours
     RETURN contours
 ENDFUNC

@@ -14,12 +14,12 @@ EXPORT MODULE ML
 
 ' ── values and labels ──────────────────────────────────────────
 
-FUNC NumCell(v)
+FUNC NumCell(v AS VARIANT) AS BOOLEAN
     DIM kind$ = TYPEOF(v)
     RETURN kind$ = "INT64" ORELSE kind$ = "FLOAT64" ORELSE kind$ = "NUMBER"
 ENDFUNC
 
-FUNC KeyOf$(v)
+FUNC KeyOf$(v AS VARIANT)
     DIM kind$ = TYPEOF(v)
     IF kind$ = "STRING" THEN
         DIM s$ = v
@@ -28,30 +28,30 @@ FUNC KeyOf$(v)
     RETURN STR$(v)
 ENDFUNC
 
-FUNC OptNum(opts, opt_name$, fallback)
+FUNC OptNum(opts AS VARIANT, opt_name$, fallback AS DOUBLE) AS DOUBLE
     IF TYPEOF(opts) <> "OBJECT" THEN RETURN fallback
     IF NOT MAP.EXISTS(opts, opt_name$) THEN RETURN fallback
-    DIM v = opts{opt_name$}
+    DIM v AS DOUBLE = opts{opt_name$}
     RETURN v * 1.0
 ENDFUNC
 
-FUNC OptText$(opts, opt_name$, fallback$)
+FUNC OptText$(opts AS VARIANT, opt_name$, fallback$)
     IF TYPEOF(opts) <> "OBJECT" THEN RETURN fallback$
     IF NOT MAP.EXISTS(opts, opt_name$) THEN RETURN fallback$
-    DIM v = opts{opt_name$}
+    DIM v AS VARIANT = opts{opt_name$}
     DIM s$ = v
     RETURN s$
 ENDFUNC
 
 ' The distinct labels, sorted: numbers by value, text by its characters.
-FUNC ClassesOf(y_vals)
+FUNC ClassesOf(y_vals AS ARRAY) AS ARRAY
     DIM seen AS MAP
-    DIM nums = []
-    DIM texts = []
-    DIM all_numbers = 1
-    DIM i = 0
+    DIM nums AS ARRAY = []
+    DIM texts AS ARRAY = []
+    DIM all_numbers AS INTEGER = 1
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(y_vals) - 1
-        DIM v = y_vals[i]
+        DIM v AS VARIANT = y_vals[i]
         DIM key_text$ = KeyOf$(v)
         IF NOT MAP.EXISTS(seen, key_text$) THEN
             seen{key_text$} = 1
@@ -68,30 +68,30 @@ FUNC ClassesOf(y_vals)
     RETURN SORT(texts)
 ENDFUNC
 
-FUNC ClassKeys(class_list)
-    DIM out = []
-    DIM i = 0
+FUNC ClassKeys(class_list AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(class_list) - 1
-        DIM c = class_list[i]
+        DIM c AS VARIANT = class_list[i]
         PUSH(out, KeyOf$(c))
     NEXT i
     RETURN out
 ENDFUNC
 
 ' The position of each label among the class keys, -1 for an unknown one.
-FUNC LabelIndexes(y_vals, class_keys)
+FUNC LabelIndexes(y_vals AS ARRAY, class_keys AS ARRAY) AS ARRAY
     DIM lookup AS MAP
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(class_keys) - 1
         DIM ck$ = class_keys[i]
         lookup{ck$} = i
     NEXT i
-    DIM out = []
+    DIM out AS ARRAY = []
     FOR i = 0 TO LEN(y_vals) - 1
-        DIM v = y_vals[i]
+        DIM v AS VARIANT = y_vals[i]
         DIM key_text$ = KeyOf$(v)
         IF MAP.EXISTS(lookup, key_text$) THEN
-            DIM at = lookup{key_text$}
+            DIM at AS INTEGER = CLNG(lookup{key_text$})
             PUSH(out, at)
         ELSE
             PUSH(out, -1)
@@ -100,26 +100,26 @@ FUNC LabelIndexes(y_vals, class_keys)
     RETURN out
 ENDFUNC
 
-FUNC ColCount(x_rows)
+FUNC ColCount(x_rows AS ARRAY) AS INTEGER
     IF LEN(x_rows) = 0 THEN RETURN 0
-    DIM first = x_rows[0]
+    DIM first AS ARRAY = x_rows[0]
     RETURN LEN(first)
 ENDFUNC
 
-FUNC ZeroList(n_items)
-    DIM out = []
-    DIM i = 0
+FUNC ZeroList(n_items AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 1 TO n_items
         PUSH(out, 0.0)
     NEXT i
     RETURN out
 ENDFUNC
 
-FUNC CopyNums(v)
-    DIM out = []
-    DIM i = 0
+FUNC CopyNums(v AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(v) - 1
-        DIM xv = v[i]
+        DIM xv AS DOUBLE = v[i]
         PUSH(out, xv * 1.0)
     NEXT i
     RETURN out
@@ -130,31 +130,31 @@ ENDFUNC
 ' Rows and labels shuffled with a seed and cut into a training and a test
 ' part; the test part holds test_share of the rows, rounded up. Answers a
 ' map with x_train, x_test, y_train and y_test.
-EXPORT FUNC TRAINTEST(x_rows, y_vals, test_share = 0.25, seed = 42)
-    DIM n_rows = LEN(x_rows)
+EXPORT FUNC TRAINTEST(x_rows AS ARRAY, y_vals AS ARRAY, test_share AS DOUBLE = 0.25, seed AS INTEGER = 42) AS MAP
+    DIM n_rows AS INTEGER = LEN(x_rows)
     RANDOMSEED(seed)
-    DIM idx = []
-    DIM i = 0
+    DIM idx AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO n_rows - 1
         PUSH(idx, i)
     NEXT i
     FOR i = n_rows - 1 TO 1 STEP -1
-        DIM j = INT(RANDOM() * (i + 1))
+        DIM j AS INTEGER = INT(RANDOM() * (i + 1))
         IF j > i THEN j = i
-        DIM held = idx[i]
+        DIM held AS INTEGER = idx[i]
         idx[i] = idx[j]
         idx[j] = held
     NEXT i
-    DIM n_test = CEIL(n_rows * test_share)
+    DIM n_test AS DOUBLE = CEIL(n_rows * test_share)
     IF n_test > n_rows THEN n_test = n_rows
-    DIM x_train = []
-    DIM x_test = []
-    DIM y_train = []
-    DIM y_test = []
+    DIM x_train AS ARRAY = []
+    DIM x_test AS ARRAY = []
+    DIM y_train AS ARRAY = []
+    DIM y_test AS ARRAY = []
     FOR i = 0 TO n_rows - 1
-        DIM at = idx[i]
-        DIM r = x_rows[at]
-        DIM label_value = y_vals[at]
+        DIM at AS INTEGER = idx[i]
+        DIM r AS ARRAY = x_rows[at]
+        DIM label_value AS STRING = y_vals[at]
         IF i < n_test THEN
             PUSH(x_test, r)
             PUSH(y_test, label_value)
@@ -173,22 +173,22 @@ ENDFUNC
 
 ' ── preprocessing ──────────────────────────────────────────────
 
-FUNC FitScaler(kind$, x_rows)
-    DIM n_rows = LEN(x_rows)
-    DIM n_cols = ColCount(x_rows)
-    DIM first_stat = ZeroList(n_cols)
-    DIM second_stat = ZeroList(n_cols)
-    DIM i = 0
-    DIM j = 0
+FUNC FitScaler(kind$, x_rows AS ARRAY) AS MAP
+    DIM n_rows AS INTEGER = LEN(x_rows)
+    DIM n_cols AS INTEGER = ColCount(x_rows)
+    DIM first_stat AS ARRAY = ZeroList(n_cols)
+    DIM second_stat AS ARRAY = ZeroList(n_cols)
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
     IF kind$ = "minmax" THEN
-        DIM first_row = x_rows[0]
+        DIM first_row AS ARRAY = x_rows[0]
         first_stat = CopyNums(first_row)
         second_stat = CopyNums(first_row)
     ENDIF
     FOR i = 0 TO n_rows - 1
-        DIM r = x_rows[i]
+        DIM r AS ARRAY = x_rows[i]
         FOR j = 0 TO n_cols - 1
-            DIM v = r[j]
+            DIM v AS DOUBLE = r[j]
             IF kind$ = "minmax" THEN
                 IF v < first_stat[j] THEN first_stat[j] = v
                 IF v > second_stat[j] THEN second_stat[j] = v
@@ -204,11 +204,11 @@ FUNC FitScaler(kind$, x_rows)
         model{"min"} = first_stat
         model{"max"} = second_stat
     ELSE
-        DIM means = ZeroList(n_cols)
-        DIM scales = ZeroList(n_cols)
+        DIM means AS ARRAY = ZeroList(n_cols)
+        DIM scales AS ARRAY = ZeroList(n_cols)
         FOR j = 0 TO n_cols - 1
-            DIM mean_j = first_stat[j] / n_rows
-            DIM var_j = second_stat[j] / n_rows - mean_j * mean_j
+            DIM mean_j AS DOUBLE = first_stat[j] / n_rows
+            DIM var_j AS DOUBLE = second_stat[j] / n_rows - mean_j * mean_j
             IF var_j < 0 THEN var_j = 0.0
             means[j] = mean_j
             scales[j] = SQR(var_j)
@@ -220,17 +220,17 @@ FUNC FitScaler(kind$, x_rows)
     RETURN model
 ENDFUNC
 
-FUNC ScaleRows(model, x_rows)
+FUNC ScaleRows(model AS MAP, x_rows AS ARRAY) AS ARRAY
     DIM kind$ = model{"kind"}
-    DIM lows = []
-    DIM spans = []
-    DIM j = 0
+    DIM lows AS ARRAY = []
+    DIM spans AS ARRAY = []
+    DIM j AS INTEGER = 0
     IF kind$ = "minmax" THEN
-        DIM mins = model{"min"}
-        DIM maxs = model{"max"}
+        DIM mins AS ARRAY = model{"min"}
+        DIM maxs AS ARRAY = model{"max"}
         FOR j = 0 TO LEN(mins) - 1
-            DIM lo = mins[j]
-            DIM hi = maxs[j]
+            DIM lo AS DOUBLE = mins[j]
+            DIM hi AS DOUBLE = maxs[j]
             PUSH(lows, lo)
             IF hi - lo = 0 THEN
                 PUSH(spans, 1.0)
@@ -242,15 +242,15 @@ FUNC ScaleRows(model, x_rows)
         lows = model{"mean"}
         spans = model{"scale"}
     ENDIF
-    DIM out = []
-    DIM i = 0
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(x_rows) - 1
-        DIM r = x_rows[i]
-        DIM scaled = []
+        DIM r AS ARRAY = x_rows[i]
+        DIM scaled AS ARRAY = []
         FOR j = 0 TO LEN(lows) - 1
-            DIM v = r[j]
-            DIM base_j = lows[j]
-            DIM span_j = spans[j]
+            DIM v AS DOUBLE = r[j]
+            DIM base_j AS DOUBLE = lows[j]
+            DIM span_j AS DOUBLE = spans[j]
             PUSH(scaled, (v - base_j) / span_j)
         NEXT j
         PUSH(out, scaled)
@@ -258,22 +258,22 @@ FUNC ScaleRows(model, x_rows)
     RETURN out
 ENDFUNC
 
-FUNC FitOneHot(leaf_values)
+FUNC FitOneHot(leaf_values AS ARRAY) AS MAP
     DIM model AS MAP
     model{"kind"} = "onehot"
     model{"categories"} = ClassesOf(leaf_values)
     RETURN model
 ENDFUNC
 
-FUNC OneHotRows(model, leaf_values)
-    DIM cats = model{"categories"}
-    DIM idx = LabelIndexes(leaf_values, ClassKeys(cats))
-    DIM out = []
-    DIM i = 0
-    DIM j = 0
+FUNC OneHotRows(model AS MAP, leaf_values AS ARRAY) AS ARRAY
+    DIM cats AS ARRAY = model{"categories"}
+    DIM idx AS ARRAY = LabelIndexes(leaf_values, ClassKeys(cats))
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR i = 0 TO LEN(idx) - 1
-        DIM at = idx[i]
-        DIM hot = []
+        DIM at AS INTEGER = idx[i]
+        DIM hot AS ARRAY = []
         FOR j = 0 TO LEN(cats) - 1
             IF j = at THEN
                 PUSH(hot, 1.0)
@@ -288,20 +288,20 @@ ENDFUNC
 
 ' ── linear models ──────────────────────────────────────────────
 
-FUNC FitLinear(kind$, x_rows, y_vals, ridge_alpha)
-    DIM n_rows = LEN(x_rows)
-    DIM p = ColCount(x_rows)
-    DIM xbar = ZeroList(p)
-    DIM ybar = 0.0
-    DIM i = 0
-    DIM a = 0
-    DIM b = 0
+FUNC FitLinear(kind$, x_rows AS ARRAY, y_vals AS ARRAY, ridge_alpha AS DOUBLE) AS MAP
+    DIM n_rows AS INTEGER = LEN(x_rows)
+    DIM p AS INTEGER = ColCount(x_rows)
+    DIM xbar AS ARRAY = ZeroList(p)
+    DIM ybar AS DOUBLE = 0.0
+    DIM i AS INTEGER = 0
+    DIM a AS INTEGER = 0
+    DIM b AS INTEGER = 0
     FOR i = 0 TO n_rows - 1
-        DIM r = x_rows[i]
-        DIM yi = y_vals[i]
+        DIM r AS ARRAY = x_rows[i]
+        DIM yi AS DOUBLE = y_vals[i]
         ybar = ybar + yi
         FOR a = 0 TO p - 1
-            DIM va = r[a]
+            DIM va AS DOUBLE = r[a]
             xbar[a] = xbar[a] + va
         NEXT a
     NEXT i
@@ -309,21 +309,21 @@ FUNC FitLinear(kind$, x_rows, y_vals, ridge_alpha)
     FOR a = 0 TO p - 1
         xbar[a] = xbar[a] / n_rows
     NEXT a
-    DIM gram = ZeroList(p * p)
-    DIM rhs = ZeroList(p)
+    DIM gram AS ARRAY = ZeroList(p * p)
+    DIM rhs AS ARRAY = ZeroList(p)
     FOR i = 0 TO n_rows - 1
-        DIM row_i = x_rows[i]
-        DIM yc = y_vals[i] - ybar
-        DIM centered = []
+        DIM row_i AS ARRAY = x_rows[i]
+        DIM yc AS DOUBLE = y_vals[i] - ybar
+        DIM centered AS ARRAY = []
         FOR a = 0 TO p - 1
-            DIM ca = row_i[a]
+            DIM ca AS DOUBLE = row_i[a]
             PUSH(centered, ca - xbar[a])
         NEXT a
         FOR a = 0 TO p - 1
-            DIM xa = centered[a]
+            DIM xa AS DOUBLE = centered[a]
             rhs[a] = rhs[a] + xa * yc
             FOR b = a TO p - 1
-                DIM xb = centered[b]
+                DIM xb AS DOUBLE = centered[b]
                 gram[a * p + b] = gram[a * p + b] + xa * xb
             NEXT b
         NEXT a
@@ -334,10 +334,10 @@ FUNC FitLinear(kind$, x_rows, y_vals, ridge_alpha)
         NEXT b
         gram[a * p + a] = gram[a * p + a] + ridge_alpha
     NEXT a
-    DIM coef = SOLVE(RESHAPE(gram, [p, p]), rhs)
-    DIM intercept = ybar
+    DIM coef AS ARRAY = SOLVE(RESHAPE(gram, [p, p]), rhs)
+    DIM intercept AS DOUBLE = ybar
     FOR a = 0 TO p - 1
-        DIM coef_a = coef[a]
+        DIM coef_a AS DOUBLE = coef[a]
         intercept = intercept - coef_a * xbar[a]
     NEXT a
     DIM model AS MAP
@@ -348,18 +348,18 @@ FUNC FitLinear(kind$, x_rows, y_vals, ridge_alpha)
     RETURN model
 ENDFUNC
 
-FUNC PredictLinear(model, x_rows)
-    DIM coef = model{"coef"}
-    DIM intercept = model{"intercept"}
-    DIM out = []
-    DIM i = 0
-    DIM a = 0
+FUNC PredictLinear(model AS MAP, x_rows AS ARRAY) AS ARRAY
+    DIM coef AS ARRAY = model{"coef"}
+    DIM intercept AS DOUBLE = model{"intercept"}
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
+    DIM a AS INTEGER = 0
     FOR i = 0 TO LEN(x_rows) - 1
-        DIM r = x_rows[i]
-        DIM s = intercept * 1.0
+        DIM r AS ARRAY = x_rows[i]
+        DIM s AS DOUBLE = intercept * 1.0
         FOR a = 0 TO LEN(coef) - 1
-            DIM ca = coef[a]
-            DIM va = r[a]
+            DIM ca AS DOUBLE = coef[a]
+            DIM va AS DOUBLE = r[a]
             s = s + ca * va
         NEXT a
         PUSH(out, s)
@@ -370,26 +370,26 @@ ENDFUNC
 ' ── logistic regression ────────────────────────────────────────
 
 ' The class probabilities of every row as one flat array, row by row.
-FUNC SoftmaxRows(theta, n_classes, p, x_rows)
-    DIM d = p + 1
-    DIM out = []
-    DIM i = 0
-    DIM k = 0
-    DIM a = 0
+FUNC SoftmaxRows(theta AS ARRAY, n_classes AS INTEGER, p AS INTEGER, x_rows AS ARRAY) AS ARRAY
+    DIM d AS INTEGER = p + 1
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM a AS INTEGER = 0
     FOR i = 0 TO LEN(x_rows) - 1
-        DIM r = x_rows[i]
-        DIM logits = []
-        DIM top = -1E+300
+        DIM r AS ARRAY = x_rows[i]
+        DIM logits AS ARRAY = []
+        DIM top AS DOUBLE = -1E+300
         FOR k = 0 TO n_classes - 1
-            DIM z = theta[k * d + p]
+            DIM z AS DOUBLE = theta[k * d + p]
             FOR a = 0 TO p - 1
-                DIM va = r[a]
+                DIM va AS DOUBLE = r[a]
                 z = z + theta[k * d + a] * va
             NEXT a
             PUSH(logits, z)
             IF z > top THEN top = z
         NEXT k
-        DIM total = 0.0
+        DIM total AS DOUBLE = 0.0
         FOR k = 0 TO n_classes - 1
             total = total + EXP(logits[k] - top)
         NEXT k
@@ -400,23 +400,23 @@ FUNC SoftmaxRows(theta, n_classes, p, x_rows)
     RETURN out
 ENDFUNC
 
-FUNC LogisticObjective(theta, n_classes, p, x_rows, yidx, c_value)
-    DIM probs = SoftmaxRows(theta, n_classes, p, x_rows)
-    DIM d = p + 1
-    DIM loss = 0.0
-    DIM i = 0
-    DIM k = 0
-    DIM a = 0
+FUNC LogisticObjective(theta AS ARRAY, n_classes AS INTEGER, p AS INTEGER, x_rows AS ARRAY, yidx AS ARRAY, c_value AS DOUBLE) AS DOUBLE
+    DIM probs AS ARRAY = SoftmaxRows(theta, n_classes, p, x_rows)
+    DIM d AS INTEGER = p + 1
+    DIM loss AS DOUBLE = 0.0
+    DIM i AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM a AS INTEGER = 0
     FOR i = 0 TO LEN(x_rows) - 1
-        DIM yk = yidx[i]
-        DIM pk = probs[i * n_classes + yk]
+        DIM yk AS INTEGER = yidx[i]
+        DIM pk AS DOUBLE = probs[i * n_classes + yk]
         IF pk < 1E-300 THEN pk = 1E-300
         loss = loss - LOG(pk)
     NEXT i
-    DIM penalty = 0.0
+    DIM penalty AS DOUBLE = 0.0
     FOR k = 0 TO n_classes - 1
         FOR a = 0 TO p - 1
-            DIM w = theta[k * d + a]
+            DIM w AS DOUBLE = theta[k * d + a]
             penalty = penalty + w * w
         NEXT a
     NEXT k
@@ -426,51 +426,51 @@ ENDFUNC
 ' Multinomial logistic regression with an L2 penalty, minimising
 ' C * log loss + |W|^2 / 2 as scikit-learn does, by Newton's method with a
 ' backtracking line search.
-FUNC FitLogistic(x_rows, y_vals, c_value, max_iter, tol)
-    DIM class_list = ClassesOf(y_vals)
-    DIM n_classes = LEN(class_list)
-    DIM yidx = LabelIndexes(y_vals, ClassKeys(class_list))
-    DIM n_rows = LEN(x_rows)
-    DIM p = ColCount(x_rows)
-    DIM d = p + 1
-    DIM dim_all = n_classes * d
-    DIM theta = ZeroList(dim_all)
-    DIM iter = 0
-    DIM i = 0
-    DIM k = 0
-    DIM l = 0
-    DIM a = 0
-    DIM c = 0
-    DIM going = 1
-    DIM objective = LogisticObjective(theta, n_classes, p, x_rows, yidx, c_value)
+FUNC FitLogistic(x_rows AS ARRAY, y_vals AS ARRAY, c_value AS DOUBLE, max_iter AS INTEGER, tol AS DOUBLE) AS MAP
+    DIM class_list AS ARRAY = ClassesOf(y_vals)
+    DIM n_classes AS INTEGER = LEN(class_list)
+    DIM yidx AS ARRAY = LabelIndexes(y_vals, ClassKeys(class_list))
+    DIM n_rows AS INTEGER = LEN(x_rows)
+    DIM p AS INTEGER = ColCount(x_rows)
+    DIM d AS INTEGER = p + 1
+    DIM dim_all AS INTEGER = n_classes * d
+    DIM theta AS ARRAY = ZeroList(dim_all)
+    DIM iter AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM l AS INTEGER = 0
+    DIM a AS INTEGER = 0
+    DIM c AS INTEGER = 0
+    DIM going AS INTEGER = 1
+    DIM objective AS DOUBLE = LogisticObjective(theta, n_classes, p, x_rows, yidx, c_value)
     DO WHILE going = 1 ANDALSO iter < max_iter
         iter = iter + 1
-        DIM probs = SoftmaxRows(theta, n_classes, p, x_rows)
-        DIM grad = ZeroList(dim_all)
-        DIM hess = ZeroList(dim_all * dim_all)
+        DIM probs AS ARRAY = SoftmaxRows(theta, n_classes, p, x_rows)
+        DIM grad AS ARRAY = ZeroList(dim_all)
+        DIM hess AS ARRAY = ZeroList(dim_all * dim_all)
         FOR i = 0 TO n_rows - 1
-            DIM r = x_rows[i]
-            DIM ext_row = []
+            DIM r AS ARRAY = x_rows[i]
+            DIM ext_row AS ARRAY = []
             FOR a = 0 TO p - 1
-                DIM va = r[a]
+                DIM va AS DOUBLE = r[a]
                 PUSH(ext_row, va * 1.0)
             NEXT a
             PUSH(ext_row, 1.0)
-            DIM yk = yidx[i]
+            DIM yk AS INTEGER = yidx[i]
             FOR k = 0 TO n_classes - 1
-                DIM pk = probs[i * n_classes + k]
-                DIM resid = pk
+                DIM pk AS DOUBLE = probs[i * n_classes + k]
+                DIM resid AS DOUBLE = pk
                 IF k = yk THEN resid = pk - 1
                 FOR a = 0 TO d - 1
                     grad[k * d + a] = grad[k * d + a] + resid * ext_row[a]
                 NEXT a
                 FOR l = 0 TO n_classes - 1
-                    DIM pl = probs[i * n_classes + l]
-                    DIM weight = 0 - pk * pl
+                    DIM pl AS DOUBLE = probs[i * n_classes + l]
+                    DIM weight AS DOUBLE = 0 - pk * pl
                     IF k = l THEN weight = pk * (1 - pk)
                     FOR a = 0 TO d - 1
-                        DIM wa = weight * ext_row[a]
-                        DIM row_at = (k * d + a) * dim_all + l * d
+                        DIM wa AS DOUBLE = weight * ext_row[a]
+                        DIM row_at AS INTEGER = (k * d + a) * dim_all + l * d
                         FOR c = 0 TO d - 1
                             hess[row_at + c] = hess[row_at + c] + wa * ext_row[c]
                         NEXT c
@@ -480,7 +480,7 @@ FUNC FitLogistic(x_rows, y_vals, c_value, max_iter, tol)
         NEXT i
         FOR k = 0 TO n_classes - 1
             FOR a = 0 TO d - 1
-                DIM at = k * d + a
+                DIM at AS INTEGER = k * d + a
                 IF a < p THEN
                     grad[at] = grad[at] + theta[at] / c_value
                     hess[at * dim_all + at] = hess[at * dim_all + at] + 1 / c_value
@@ -489,16 +489,16 @@ FUNC FitLogistic(x_rows, y_vals, c_value, max_iter, tol)
                 ENDIF
             NEXT a
         NEXT k
-        DIM newton_step = SOLVE(RESHAPE(hess, [dim_all, dim_all]), grad)
-        DIM t = 1.0
-        DIM accepted = 0
-        DIM tries = 0
-        DIM trial = ZeroList(dim_all)
+        DIM newton_step AS ARRAY = SOLVE(RESHAPE(hess, [dim_all, dim_all]), grad)
+        DIM t AS DOUBLE = 1.0
+        DIM accepted AS INTEGER = 0
+        DIM tries AS INTEGER = 0
+        DIM trial AS ARRAY = ZeroList(dim_all)
         DO WHILE accepted = 0 ANDALSO tries < 30
             FOR a = 0 TO dim_all - 1
                 trial[a] = theta[a] - t * newton_step[a]
             NEXT a
-            DIM trial_objective = LogisticObjective(trial, n_classes, p, x_rows, yidx, c_value)
+            DIM trial_objective AS DOUBLE = LogisticObjective(trial, n_classes, p, x_rows, yidx, c_value)
             IF trial_objective <= objective + 1E-12 THEN
                 accepted = 1
                 objective = trial_objective
@@ -507,17 +507,17 @@ FUNC FitLogistic(x_rows, y_vals, c_value, max_iter, tol)
                 tries = tries + 1
             ENDIF
         LOOP
-        DIM biggest = 0.0
+        DIM biggest AS DOUBLE = 0.0
         FOR a = 0 TO dim_all - 1
             IF ABS(trial[a] - theta[a]) > biggest THEN biggest = ABS(trial[a] - theta[a])
             theta[a] = trial[a]
         NEXT a
         IF biggest < tol ORELSE accepted = 0 THEN going = 0
     LOOP
-    DIM coef_rows = []
-    DIM intercepts = []
+    DIM coef_rows AS ARRAY = []
+    DIM intercepts AS ARRAY = []
     FOR k = 0 TO n_classes - 1
-        DIM coef_row = []
+        DIM coef_row AS ARRAY = []
         FOR a = 0 TO p - 1
             PUSH(coef_row, theta[k * d + a])
         NEXT a
@@ -534,19 +534,19 @@ FUNC FitLogistic(x_rows, y_vals, c_value, max_iter, tol)
     RETURN model
 ENDFUNC
 
-FUNC ThetaOf(model)
-    DIM coef_rows = model{"coef"}
-    DIM intercepts = model{"intercept"}
-    DIM theta = []
-    DIM k = 0
-    DIM a = 0
+FUNC ThetaOf(model AS MAP) AS ARRAY
+    DIM coef_rows AS ARRAY = model{"coef"}
+    DIM intercepts AS ARRAY = model{"intercept"}
+    DIM theta AS ARRAY = []
+    DIM k AS INTEGER = 0
+    DIM a AS INTEGER = 0
     FOR k = 0 TO LEN(coef_rows) - 1
-        DIM coef_row = coef_rows[k]
+        DIM coef_row AS ARRAY = coef_rows[k]
         FOR a = 0 TO LEN(coef_row) - 1
-            DIM w = coef_row[a]
+            DIM w AS DOUBLE = coef_row[a]
             PUSH(theta, w * 1.0)
         NEXT a
-        DIM b = intercepts[k]
+        DIM b AS DOUBLE = intercepts[k]
         PUSH(theta, b * 1.0)
     NEXT k
     RETURN theta
@@ -554,8 +554,8 @@ ENDFUNC
 
 ' ── nearest neighbours ─────────────────────────────────────────
 
-FUNC FitKnn(x_rows, y_vals, k_near)
-    DIM class_list = ClassesOf(y_vals)
+FUNC FitKnn(x_rows AS ARRAY, y_vals AS ARRAY, k_near AS INTEGER) AS MAP
+    DIM class_list AS ARRAY = ClassesOf(y_vals)
     DIM model AS MAP
     model{"kind"} = "knn"
     model{"k"} = k_near
@@ -566,37 +566,37 @@ FUNC FitKnn(x_rows, y_vals, k_near)
 ENDFUNC
 
 ' The vote shares of the k nearest training rows for every row, flat.
-FUNC KnnShares(model, x_rows)
-    DIM train = model{"x"}
-    DIM yidx = model{"y_index"}
-    DIM class_list = model{"classes"}
-    DIM n_classes = LEN(class_list)
-    DIM k_near = CINT(model{"k"})
-    DIM n_train = LEN(train)
+FUNC KnnShares(model AS MAP, x_rows AS ARRAY) AS ARRAY
+    DIM train AS ARRAY = model{"x"}
+    DIM yidx AS ARRAY = model{"y_index"}
+    DIM class_list AS ARRAY = model{"classes"}
+    DIM n_classes AS INTEGER = LEN(class_list)
+    DIM k_near AS INTEGER = CINT(model{"k"})
+    DIM n_train AS INTEGER = LEN(train)
     IF k_near > n_train THEN k_near = n_train
-    DIM out = []
-    DIM i = 0
-    DIM t = 0
-    DIM a = 0
-    DIM m = 0
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
+    DIM t AS INTEGER = 0
+    DIM a AS INTEGER = 0
+    DIM m AS INTEGER = 0
     FOR i = 0 TO LEN(x_rows) - 1
-        DIM q = x_rows[i]
-        DIM dists = []
+        DIM q AS ARRAY = x_rows[i]
+        DIM dists AS ARRAY = []
         FOR t = 0 TO n_train - 1
-            DIM tr = train[t]
-            DIM dist = 0.0
+            DIM tr AS ARRAY = train[t]
+            DIM dist AS DOUBLE = 0.0
             FOR a = 0 TO LEN(q) - 1
-                DIM qa = q[a]
-                DIM ta = tr[a]
+                DIM qa AS DOUBLE = q[a]
+                DIM ta AS DOUBLE = tr[a]
                 dist = dist + (qa - ta) * (qa - ta)
             NEXT a
             PUSH(dists, dist)
         NEXT t
-        DIM taken = ZeroList(n_train)
-        DIM votes = ZeroList(n_classes)
+        DIM taken AS ARRAY = ZeroList(n_train)
+        DIM votes AS ARRAY = ZeroList(n_classes)
         FOR m = 1 TO k_near
-            DIM best = -1
-            DIM best_dist = 1E+300
+            DIM best AS INTEGER = -1
+            DIM best_dist AS DOUBLE = 1E+300
             FOR t = 0 TO n_train - 1
                 IF taken[t] = 0 ANDALSO dists[t] < best_dist THEN
                     best = t
@@ -604,7 +604,7 @@ FUNC KnnShares(model, x_rows)
                 ENDIF
             NEXT t
             taken[best] = 1
-            DIM label_at = yidx[best]
+            DIM label_at AS INTEGER = yidx[best]
             votes[label_at] = votes[label_at] + 1
         NEXT m
         FOR a = 0 TO n_classes - 1
@@ -616,17 +616,17 @@ ENDFUNC
 
 ' ── k-means ────────────────────────────────────────────────────
 
-FUNC NearestCenter(r, centers)
-    DIM best = 0
-    DIM best_dist = 1E+300
-    DIM c = 0
-    DIM a = 0
+FUNC NearestCenter(r AS ARRAY, centers AS ARRAY) AS INTEGER
+    DIM best AS INTEGER = 0
+    DIM best_dist AS DOUBLE = 1E+300
+    DIM c AS INTEGER = 0
+    DIM a AS INTEGER = 0
     FOR c = 0 TO LEN(centers) - 1
-        DIM center = centers[c]
-        DIM dist = 0.0
+        DIM center AS ARRAY = centers[c]
+        DIM dist AS DOUBLE = 0.0
         FOR a = 0 TO LEN(center) - 1
-            DIM ra = r[a]
-            DIM ca = center[a]
+            DIM ra AS DOUBLE = r[a]
+            DIM ca AS DOUBLE = center[a]
             dist = dist + (ra - ca) * (ra - ca)
         NEXT a
         IF dist < best_dist THEN
@@ -637,97 +637,97 @@ FUNC NearestCenter(r, centers)
     RETURN best
 ENDFUNC
 
-FUNC SqDist(r, center)
-    DIM dist = 0.0
-    DIM a = 0
+FUNC SqDist(r AS ARRAY, center AS ARRAY) AS DOUBLE
+    DIM dist AS DOUBLE = 0.0
+    DIM a AS INTEGER = 0
     FOR a = 0 TO LEN(center) - 1
-        DIM ra = r[a]
-        DIM ca = center[a]
+        DIM ra AS DOUBLE = r[a]
+        DIM ca AS DOUBLE = center[a]
         dist = dist + (ra - ca) * (ra - ca)
     NEXT a
     RETURN dist
 ENDFUNC
 
-FUNC FitKmeans(x_rows, opts)
-    DIM n_rows = LEN(x_rows)
-    DIM p = ColCount(x_rows)
-    DIM centers = []
-    DIM i = 0
-    DIM c = 0
-    DIM a = 0
+FUNC FitKmeans(x_rows AS ARRAY, opts AS VARIANT) AS MAP
+    DIM n_rows AS INTEGER = LEN(x_rows)
+    DIM p AS INTEGER = ColCount(x_rows)
+    DIM centers AS ARRAY = []
+    DIM i AS INTEGER = 0
+    DIM c AS INTEGER = 0
+    DIM a AS INTEGER = 0
     IF TYPEOF(opts) = "OBJECT" ANDALSO MAP.EXISTS(opts, "init") THEN
-        DIM init_rows = opts{"init"}
+        DIM init_rows AS ARRAY = opts{"init"}
         FOR c = 0 TO LEN(init_rows) - 1
-            DIM init_row = init_rows[c]
+            DIM init_row AS ARRAY = init_rows[c]
             PUSH(centers, CopyNums(init_row))
         NEXT c
     ELSE
-        DIM k_clusters = CINT(OptNum(opts, "k", 3))
+        DIM k_clusters AS INTEGER = CINT(OptNum(opts, "k", 3))
         RANDOMSEED(CINT(OptNum(opts, "seed", 42)))
-        DIM first_at = INT(RANDOM() * n_rows)
+        DIM first_at AS INTEGER = INT(RANDOM() * n_rows)
         IF first_at >= n_rows THEN first_at = n_rows - 1
-        DIM first_row = x_rows[first_at]
+        DIM first_row AS ARRAY = x_rows[first_at]
         PUSH(centers, CopyNums(first_row))
         DO WHILE LEN(centers) < k_clusters
-            DIM weights = []
-            DIM total = 0.0
+            DIM weights AS ARRAY = []
+            DIM total AS DOUBLE = 0.0
             FOR i = 0 TO n_rows - 1
-                DIM ri = x_rows[i]
-                DIM nearest = centers[NearestCenter(ri, centers)]
-                DIM dw = SqDist(ri, nearest)
+                DIM ri AS ARRAY = x_rows[i]
+                DIM nearest AS ARRAY = centers[NearestCenter(ri, centers)]
+                DIM dw AS DOUBLE = SqDist(ri, nearest)
                 PUSH(weights, dw)
                 total = total + dw
             NEXT i
-            DIM pick = RANDOM() * total
-            DIM chosen = n_rows - 1
-            DIM run_sum = 0.0
+            DIM pick AS DOUBLE = RANDOM() * total
+            DIM chosen AS INTEGER = n_rows - 1
+            DIM run_sum AS DOUBLE = 0.0
             FOR i = 0 TO n_rows - 1
                 run_sum = run_sum + weights[i]
                 IF run_sum >= pick ANDALSO chosen = n_rows - 1 ANDALSO weights[i] > 0 THEN chosen = i
             NEXT i
-            DIM chosen_row = x_rows[chosen]
+            DIM chosen_row AS ARRAY = x_rows[chosen]
             PUSH(centers, CopyNums(chosen_row))
         LOOP
     ENDIF
-    DIM n_clusters = LEN(centers)
-    DIM max_iter = CINT(OptNum(opts, "max_iter", 300))
-    DIM labels = []
+    DIM n_clusters AS INTEGER = LEN(centers)
+    DIM max_iter AS INTEGER = CINT(OptNum(opts, "max_iter", 300))
+    DIM labels AS ARRAY = []
     FOR i = 0 TO n_rows - 1
         PUSH(labels, -1)
     NEXT i
-    DIM iter = 0
-    DIM changed = 1
+    DIM iter AS INTEGER = 0
+    DIM changed AS INTEGER = 1
     DO WHILE changed = 1 ANDALSO iter < max_iter
         iter = iter + 1
         changed = 0
         FOR i = 0 TO n_rows - 1
-            DIM row_i = x_rows[i]
-            DIM near = NearestCenter(row_i, centers)
+            DIM row_i AS ARRAY = x_rows[i]
+            DIM near AS INTEGER = NearestCenter(row_i, centers)
             IF near <> labels[i] THEN
                 labels[i] = near
                 changed = 1
             ENDIF
         NEXT i
-        DIM sums = ZeroList(n_clusters * p)
-        DIM counts = ZeroList(n_clusters)
+        DIM sums AS ARRAY = ZeroList(n_clusters * p)
+        DIM counts AS ARRAY = ZeroList(n_clusters)
         FOR i = 0 TO n_rows - 1
-            DIM row_s = x_rows[i]
-            DIM li = labels[i]
+            DIM row_s AS ARRAY = x_rows[i]
+            DIM li AS INTEGER = labels[i]
             counts[li] = counts[li] + 1
             FOR a = 0 TO p - 1
-                DIM va = row_s[a]
+                DIM va AS DOUBLE = row_s[a]
                 sums[li * p + a] = sums[li * p + a] + va
             NEXT a
         NEXT i
-        DIM moved = []
+        DIM moved AS ARRAY = []
         FOR c = 0 TO n_clusters - 1
-            DIM old_center = centers[c]
-            DIM new_center = []
+            DIM old_center AS ARRAY = centers[c]
+            DIM new_center AS ARRAY = []
             FOR a = 0 TO p - 1
                 IF counts[c] > 0 THEN
                     PUSH(new_center, sums[c * p + a] / counts[c])
                 ELSE
-                    DIM keep_a = old_center[a]
+                    DIM keep_a AS VARIANT = old_center[a]
                     PUSH(new_center, keep_a)
                 ENDIF
             NEXT a
@@ -735,12 +735,12 @@ FUNC FitKmeans(x_rows, opts)
         NEXT c
         centers = moved
     LOOP
-    DIM inertia = 0.0
+    DIM inertia AS DOUBLE = 0.0
     FOR i = 0 TO n_rows - 1
-        DIM row_f = x_rows[i]
-        DIM lf = NearestCenter(row_f, centers)
+        DIM row_f AS ARRAY = x_rows[i]
+        DIM lf AS INTEGER = NearestCenter(row_f, centers)
         labels[i] = lf
-        DIM cf = centers[lf]
+        DIM cf AS ARRAY = centers[lf]
         inertia = inertia + SqDist(row_f, cf)
     NEXT i
     DIM model AS MAP
@@ -757,30 +757,30 @@ ENDFUNC
 ' A CART classification tree: at every node the split of one feature at
 ' the midpoint between two neighbouring values that lowers the Gini
 ' impurity most, until max_depth, min_samples_split or a pure node.
-FUNC FitTree(x_rows, y_vals, max_depth, min_split)
-    DIM class_list = ClassesOf(y_vals)
-    DIM n_classes = LEN(class_list)
-    DIM yidx = LabelIndexes(y_vals, ClassKeys(class_list))
-    DIM n_rows = LEN(x_rows)
-    DIM p = ColCount(x_rows)
-    DIM order = []
-    DIM i = 0
-    DIM s = 0
-    DIM f = 0
-    DIM c = 0
+FUNC FitTree(x_rows AS ARRAY, y_vals AS ARRAY, max_depth AS INTEGER, min_split AS INTEGER) AS MAP
+    DIM class_list AS ARRAY = ClassesOf(y_vals)
+    DIM n_classes AS INTEGER = LEN(class_list)
+    DIM yidx AS ARRAY = LabelIndexes(y_vals, ClassKeys(class_list))
+    DIM n_rows AS INTEGER = LEN(x_rows)
+    DIM p AS INTEGER = ColCount(x_rows)
+    DIM order AS ARRAY = []
+    DIM i AS INTEGER = 0
+    DIM s AS INTEGER = 0
+    DIM f AS INTEGER = 0
+    DIM c AS INTEGER = 0
     FOR i = 0 TO n_rows - 1
         PUSH(order, i)
     NEXT i
-    DIM t_feature = []
-    DIM t_threshold = []
-    DIM t_left = []
-    DIM t_right = []
-    DIM t_value = []
-    DIM t_counts = []
-    DIM q_node = []
-    DIM q_lo = []
-    DIM q_hi = []
-    DIM q_depth = []
+    DIM t_feature AS ARRAY = []
+    DIM t_threshold AS ARRAY = []
+    DIM t_left AS ARRAY = []
+    DIM t_right AS ARRAY = []
+    DIM t_value AS ARRAY = []
+    DIM t_counts AS ARRAY = []
+    DIM q_node AS ARRAY = []
+    DIM q_lo AS ARRAY = []
+    DIM q_hi AS ARRAY = []
+    DIM q_depth AS ARRAY = []
     PUSH(t_feature, -1)
     PUSH(t_threshold, 0.0)
     PUSH(t_left, -1)
@@ -790,22 +790,22 @@ FUNC FitTree(x_rows, y_vals, max_depth, min_split)
     PUSH(q_lo, 0)
     PUSH(q_hi, n_rows)
     PUSH(q_depth, 0)
-    DIM q_at = 0
+    DIM q_at AS INTEGER = 0
     DO WHILE q_at < LEN(q_node)
-        DIM node_id = q_node[q_at]
-        DIM lo = q_lo[q_at]
-        DIM hi = q_hi[q_at]
-        DIM depth = q_depth[q_at]
+        DIM node_id AS INTEGER = q_node[q_at]
+        DIM lo AS INTEGER = q_lo[q_at]
+        DIM hi AS INTEGER = q_hi[q_at]
+        DIM depth AS INTEGER = q_depth[q_at]
         q_at = q_at + 1
-        DIM m = hi - lo
-        DIM counts = ZeroList(n_classes)
+        DIM m AS INTEGER = hi - lo
+        DIM counts AS ARRAY = ZeroList(n_classes)
         FOR i = lo TO hi - 1
-            DIM oi = order[i]
-            DIM yi = yidx[oi]
+            DIM oi AS INTEGER = order[i]
+            DIM yi AS INTEGER = yidx[oi]
             counts[yi] = counts[yi] + 1
         NEXT i
-        DIM majority = 0
-        DIM gini = 1.0
+        DIM majority AS INTEGER = 0
+        DIM gini AS DOUBLE = 1.0
         FOR c = 0 TO n_classes - 1
             IF counts[c] > counts[majority] THEN majority = c
             gini = gini - (counts[c] / m) * (counts[c] / m)
@@ -814,41 +814,41 @@ FUNC FitTree(x_rows, y_vals, max_depth, min_split)
         FOR c = 0 TO n_classes - 1
             PUSH(t_counts, counts[c])
         NEXT c
-        DIM best_f = -1
-        DIM best_t = 0.0
-        DIM best_score = gini - 0.0000001
+        DIM best_f AS INTEGER = -1
+        DIM best_t AS DOUBLE = 0.0
+        DIM best_score AS DOUBLE = gini - 0.0000001
         IF depth < max_depth ANDALSO m >= min_split ANDALSO gini > 0 THEN
             FOR f = 0 TO p - 1
-                DIM vals = []
-                DIM labs = []
+                DIM vals AS ARRAY = []
+                DIM labs AS ARRAY = []
                 FOR i = lo TO hi - 1
-                    DIM o2 = order[i]
-                    DIM row_o = x_rows[o2]
-                    DIM vf = row_o[f]
+                    DIM o2 AS INTEGER = order[i]
+                    DIM row_o AS ARRAY = x_rows[o2]
+                    DIM vf AS DOUBLE = row_o[f]
                     PUSH(vals, vf * 1.0)
                     PUSH(labs, yidx[o2])
                 NEXT i
-                DIM sorted_at = GRADE(vals)
-                DIM left_counts = ZeroList(n_classes)
-                DIM right_counts = CopyNums(counts)
+                DIM sorted_at AS ARRAY = GRADE(vals)
+                DIM left_counts AS ARRAY = ZeroList(n_classes)
+                DIM right_counts AS ARRAY = CopyNums(counts)
                 FOR s = 0 TO m - 2
-                    DIM si = sorted_at[s]
-                    DIM sn = sorted_at[s + 1]
-                    DIM moved_label = labs[si]
+                    DIM si AS INTEGER = sorted_at[s]
+                    DIM sn AS INTEGER = sorted_at[s + 1]
+                    DIM moved_label AS INTEGER = labs[si]
                     left_counts[moved_label] = left_counts[moved_label] + 1
                     right_counts[moved_label] = right_counts[moved_label] - 1
-                    DIM v_here = vals[si]
-                    DIM v_next = vals[sn]
+                    DIM v_here AS DOUBLE = vals[si]
+                    DIM v_next AS DOUBLE = vals[sn]
                     IF v_next > v_here THEN
-                        DIM n_left = s + 1
-                        DIM n_right = m - n_left
-                        DIM gini_left = 1.0
-                        DIM gini_right = 1.0
+                        DIM n_left AS INTEGER = s + 1
+                        DIM n_right AS INTEGER = m - n_left
+                        DIM gini_left AS DOUBLE = 1.0
+                        DIM gini_right AS DOUBLE = 1.0
                         FOR c = 0 TO n_classes - 1
                             gini_left = gini_left - (left_counts[c] / n_left) * (left_counts[c] / n_left)
                             gini_right = gini_right - (right_counts[c] / n_right) * (right_counts[c] / n_right)
                         NEXT c
-                        DIM split_score = (n_left * gini_left + n_right * gini_right) / m
+                        DIM split_score AS DOUBLE = (n_left * gini_left + n_right * gini_right) / m
                         IF split_score < best_score - 0.000000000001 THEN
                             best_score = split_score
                             best_f = f
@@ -859,12 +859,12 @@ FUNC FitTree(x_rows, y_vals, max_depth, min_split)
             NEXT f
         ENDIF
         IF best_f >= 0 THEN
-            DIM left_part = []
-            DIM right_part = []
+            DIM left_part AS ARRAY = []
+            DIM right_part AS ARRAY = []
             FOR i = lo TO hi - 1
-                DIM o3 = order[i]
-                DIM row_p = x_rows[o3]
-                DIM vp = row_p[best_f]
+                DIM o3 AS INTEGER = order[i]
+                DIM row_p AS ARRAY = x_rows[o3]
+                DIM vp AS DOUBLE = row_p[best_f]
                 IF vp <= best_t THEN
                     PUSH(left_part, o3)
                 ELSE
@@ -877,8 +877,8 @@ FUNC FitTree(x_rows, y_vals, max_depth, min_split)
             FOR i = 0 TO LEN(right_part) - 1
                 order[lo + LEN(left_part) + i] = right_part[i]
             NEXT i
-            DIM left_id = LEN(t_feature)
-            DIM right_id = left_id + 1
+            DIM left_id AS INTEGER = LEN(t_feature)
+            DIM right_id AS INTEGER = left_id + 1
             FOR c = 0 TO 1
                 PUSH(t_feature, -1)
                 PUSH(t_threshold, 0.0)
@@ -912,20 +912,20 @@ FUNC FitTree(x_rows, y_vals, max_depth, min_split)
     RETURN model
 ENDFUNC
 
-FUNC TreeLeaves(model, x_rows)
-    DIM feat_idx = model{"feature"}
-    DIM threshold = model{"threshold"}
-    DIM left_ids = model{"left"}
-    DIM right_ids = model{"right"}
-    DIM out = []
-    DIM i = 0
+FUNC TreeLeaves(model AS MAP, x_rows AS ARRAY) AS ARRAY
+    DIM feat_idx AS ARRAY = model{"feature"}
+    DIM threshold AS ARRAY = model{"threshold"}
+    DIM left_ids AS ARRAY = model{"left"}
+    DIM right_ids AS ARRAY = model{"right"}
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(x_rows) - 1
-        DIM r = x_rows[i]
-        DIM node_id = 0
-        DIM f = feat_idx[node_id]
+        DIM r AS ARRAY = x_rows[i]
+        DIM node_id AS INTEGER = 0
+        DIM f AS DOUBLE = feat_idx[node_id]
         DO WHILE f >= 0
-            DIM v = r[CINT(f)]
-            DIM limit = threshold[node_id]
+            DIM v AS DOUBLE = r[CINT(f)]
+            DIM limit AS DOUBLE = threshold[node_id]
             IF v <= limit THEN
                 node_id = CINT(left_ids[node_id])
             ELSE
@@ -948,7 +948,7 @@ ENDFUNC
 '   knn {"k": 5}
 '   kmeans {"k": 3, "init": rows, "seed": 42, "max_iter": 300}
 '   tree {"max_depth": 1000, "min_samples_split": 2}
-EXPORT FUNC FIT(kind$, x_rows, y_vals, opts = 0)
+EXPORT FUNC FIT(kind$, x_rows AS ARRAY, y_vals AS ARRAY, opts AS VARIANT = 0) AS MAP
     DIM k$ = LCASE$(kind$)
     DIM opts_kind$ = TYPEOF(opts)
     IF k$ = "standard" ORELSE k$ = "minmax" THEN RETURN FitScaler(k$, x_rows)
@@ -964,7 +964,7 @@ EXPORT FUNC FIT(kind$, x_rows, y_vals, opts = 0)
 ENDFUNC
 
 ' Scaled rows for a standard or minmax model; one-hot rows for onehot.
-EXPORT FUNC TRANSFORM(model, x_rows)
+EXPORT FUNC TRANSFORM(model AS MAP, x_rows AS ARRAY) AS ARRAY
     DIM kind$ = model{"kind"}
     IF kind$ = "standard" ORELSE kind$ = "minmax" THEN RETURN ScaleRows(model, x_rows)
     IF kind$ = "onehot" THEN RETURN OneHotRows(model, x_rows)
@@ -972,55 +972,55 @@ EXPORT FUNC TRANSFORM(model, x_rows)
     RETURN 0
 ENDFUNC
 
-FUNC ArgmaxRows(shares, n_classes, class_list)
-    DIM out = []
-    DIM n_rows = LEN(shares) \ n_classes
-    DIM i = 0
-    DIM k = 0
+FUNC ArgmaxRows(shares AS ARRAY, n_classes AS INTEGER, class_list AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM n_rows AS INTEGER = LEN(shares) \ n_classes
+    DIM i AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR i = 0 TO n_rows - 1
-        DIM best = 0
+        DIM best AS INTEGER = 0
         FOR k = 1 TO n_classes - 1
             IF shares[i * n_classes + k] > shares[i * n_classes + best] THEN best = k
         NEXT k
-        DIM label_value = class_list[best]
+        DIM label_value AS VARIANT = class_list[best]
         PUSH(out, label_value)
     NEXT i
     RETURN out
 ENDFUNC
 
 ' The predictions for rows: labels, targets, or the cluster of each row.
-EXPORT FUNC PREDICT(model, x_rows)
+EXPORT FUNC PREDICT(model AS MAP, x_rows AS ARRAY) AS ARRAY
     DIM kind$ = model{"kind"}
     IF kind$ = "linear" ORELSE kind$ = "ridge" THEN RETURN PredictLinear(model, x_rows)
     IF kind$ = "logistic" THEN
-        DIM class_list = model{"classes"}
-        DIM p = LEN(ThetaOf(model)) \ LEN(class_list) - 1
+        DIM class_list AS ARRAY = model{"classes"}
+        DIM p AS INTEGER = LEN(ThetaOf(model)) \ LEN(class_list) - 1
         RETURN ArgmaxRows(SoftmaxRows(ThetaOf(model), LEN(class_list), p, x_rows), LEN(class_list), class_list)
     ENDIF
     IF kind$ = "knn" THEN
-        DIM knn_classes = model{"classes"}
+        DIM knn_classes AS ARRAY = model{"classes"}
         RETURN ArgmaxRows(KnnShares(model, x_rows), LEN(knn_classes), knn_classes)
     ENDIF
     IF kind$ = "kmeans" THEN
-        DIM centers = model{"centers"}
-        DIM clusters = []
-        DIM i = 0
+        DIM centers AS VARIANT = model{"centers"}
+        DIM clusters AS ARRAY = []
+        DIM i AS INTEGER = 0
         FOR i = 0 TO LEN(x_rows) - 1
-            DIM r = x_rows[i]
+            DIM r AS VARIANT = x_rows[i]
             PUSH(clusters, NearestCenter(r, centers))
         NEXT i
         RETURN clusters
     ENDIF
     IF kind$ = "tree" THEN
-        DIM tree_classes = model{"classes"}
-        DIM leaf_values = model{"value"}
-        DIM leaves = TreeLeaves(model, x_rows)
-        DIM labels = []
-        DIM j = 0
+        DIM tree_classes AS ARRAY = model{"classes"}
+        DIM leaf_values AS ARRAY = model{"value"}
+        DIM leaves AS ARRAY = TreeLeaves(model, x_rows)
+        DIM labels AS ARRAY = []
+        DIM j AS INTEGER = 0
         FOR j = 0 TO LEN(leaves) - 1
-            DIM leaf = leaves[j]
-            DIM class_at = leaf_values[CINT(leaf)]
-            DIM label_value = tree_classes[CINT(class_at)]
+            DIM leaf AS INTEGER = leaves[j]
+            DIM class_at AS DOUBLE = leaf_values[CINT(leaf)]
+            DIM label_value AS VARIANT = tree_classes[CINT(class_at)]
             PUSH(labels, label_value)
         NEXT j
         RETURN labels
@@ -1031,24 +1031,24 @@ ENDFUNC
 
 ' The class probabilities of every row, one row per input row in the order
 ' of CLASSES: the softmax of a logistic model, the vote shares of knn.
-EXPORT FUNC PROBA(model, x_rows)
+EXPORT FUNC PROBA(model AS MAP, x_rows AS ARRAY) AS ARRAY
     DIM kind$ = model{"kind"}
-    DIM class_list = model{"classes"}
-    DIM n_classes = LEN(class_list)
-    DIM flat = []
+    DIM class_list AS ARRAY = model{"classes"}
+    DIM n_classes AS INTEGER = LEN(class_list)
+    DIM flat AS ARRAY = []
     IF kind$ = "logistic" THEN
-        DIM theta = ThetaOf(model)
+        DIM theta AS ARRAY = ThetaOf(model)
         flat = SoftmaxRows(theta, n_classes, LEN(theta) \ n_classes - 1, x_rows)
     ELSEIF kind$ = "knn" THEN
         flat = KnnShares(model, x_rows)
     ELSE
         THROW "ML: a " + kind$ + " model has no probabilities"
     ENDIF
-    DIM out = []
-    DIM i = 0
-    DIM k = 0
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR i = 0 TO LEN(flat) \ n_classes - 1
-        DIM row_p = []
+        DIM row_p AS ARRAY = []
         FOR k = 0 TO n_classes - 1
             PUSH(row_p, flat[i * n_classes + k])
         NEXT k
@@ -1057,39 +1057,39 @@ EXPORT FUNC PROBA(model, x_rows)
     RETURN out
 ENDFUNC
 
-EXPORT FUNC CLASSES(model)
+EXPORT FUNC CLASSES(model AS MAP) AS ARRAY
     IF NOT MAP.EXISTS(model, "classes") THEN THROW "ML: the model has no classes"
-    DIM class_list = model{"classes"}
+    DIM class_list AS ARRAY = model{"classes"}
     RETURN class_list
 ENDFUNC
 
 ' ── metrics ────────────────────────────────────────────────────
 
-FUNC AccuracyOf(y_true, y_pred)
+FUNC AccuracyOf(y_true AS ARRAY, y_pred AS ARRAY) AS DOUBLE
     IF LEN(y_true) = 0 THEN RETURN 0.0
-    DIM hits = 0
-    DIM i = 0
+    DIM hits AS INTEGER = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(y_true) - 1
-        DIM a = y_true[i]
-        DIM b = y_pred[i]
+        DIM a AS VARIANT = y_true[i]
+        DIM b AS VARIANT = y_pred[i]
         IF KeyOf$(a) = KeyOf$(b) THEN hits = hits + 1
     NEXT i
     RETURN hits / LEN(y_true)
 ENDFUNC
 
-FUNC R2Of(y_true, y_pred)
-    DIM n_items = LEN(y_true)
-    DIM mean_y = 0.0
-    DIM i = 0
+FUNC R2Of(y_true AS ARRAY, y_pred AS ARRAY) AS DOUBLE
+    DIM n_items AS INTEGER = LEN(y_true)
+    DIM mean_y AS DOUBLE = 0.0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO n_items - 1
         mean_y = mean_y + y_true[i]
     NEXT i
     mean_y = mean_y / n_items
-    DIM ss_res = 0.0
-    DIM ss_tot = 0.0
+    DIM ss_res AS DOUBLE = 0.0
+    DIM ss_tot AS DOUBLE = 0.0
     FOR i = 0 TO n_items - 1
-        DIM yt = y_true[i]
-        DIM yp = y_pred[i]
+        DIM yt AS DOUBLE = y_true[i]
+        DIM yp AS DOUBLE = y_pred[i]
         ss_res = ss_res + (yt - yp) * (yt - yp)
         ss_tot = ss_tot + (yt - mean_y) * (yt - mean_y)
     NEXT i
@@ -1098,37 +1098,37 @@ FUNC R2Of(y_true, y_pred)
 ENDFUNC
 
 ' The share of rows whose predicted label is the true one.
-EXPORT FUNC ACCURACY(y_true, y_pred)
+EXPORT FUNC ACCURACY(y_true AS ARRAY, y_pred AS ARRAY) AS DOUBLE
     RETURN AccuracyOf(y_true, y_pred)
 ENDFUNC
 
 ' Rows of counts: row i is the true label, column j the predicted one,
 ' the labels of both sorted.
-EXPORT FUNC CONFUSION(y_true, y_pred)
-    DIM both = []
-    DIM i = 0
-    DIM j = 0
+EXPORT FUNC CONFUSION(y_true AS ARRAY, y_pred AS ARRAY) AS ARRAY
+    DIM both AS ARRAY = []
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR i = 0 TO LEN(y_true) - 1
-        DIM a = y_true[i]
+        DIM a AS INTEGER = y_true[i]
         PUSH(both, a)
     NEXT i
     FOR i = 0 TO LEN(y_pred) - 1
-        DIM b = y_pred[i]
+        DIM b AS DOUBLE = y_pred[i]
         PUSH(both, b)
     NEXT i
-    DIM key_list = ClassKeys(ClassesOf(both))
-    DIM n_labels = LEN(key_list)
-    DIM ti = LabelIndexes(y_true, key_list)
-    DIM pi_ = LabelIndexes(y_pred, key_list)
-    DIM counts = ZeroList(n_labels * n_labels)
+    DIM key_list AS ARRAY = ClassKeys(ClassesOf(both))
+    DIM n_labels AS INTEGER = LEN(key_list)
+    DIM ti AS ARRAY = LabelIndexes(y_true, key_list)
+    DIM pi_ AS ARRAY = LabelIndexes(y_pred, key_list)
+    DIM counts AS ARRAY = ZeroList(n_labels * n_labels)
     FOR i = 0 TO LEN(ti) - 1
-        DIM r = ti[i]
-        DIM c = pi_[i]
+        DIM r AS INTEGER = ti[i]
+        DIM c AS INTEGER = pi_[i]
         counts[r * n_labels + c] = counts[r * n_labels + c] + 1
     NEXT i
-    DIM out = []
+    DIM out AS ARRAY = []
     FOR i = 0 TO n_labels - 1
-        DIM row_c = []
+        DIM row_c AS ARRAY = []
         FOR j = 0 TO n_labels - 1
             PUSH(row_c, counts[i * n_labels + j])
         NEXT j
@@ -1140,20 +1140,20 @@ ENDFUNC
 ' precision, recall or f1 by average: binary (the positive label 1, the
 ' default when the labels are 0 and 1), macro (the default otherwise),
 ' weighted (by support) or micro.
-FUNC ClassMetric(which$, y_true, y_pred, average$)
-    DIM both = []
-    DIM i = 0
+FUNC ClassMetric(which$, y_true AS ARRAY, y_pred AS ARRAY, average$) AS DOUBLE
+    DIM both AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(y_true) - 1
-        DIM a = y_true[i]
+        DIM a AS INTEGER = y_true[i]
         PUSH(both, a)
     NEXT i
     FOR i = 0 TO LEN(y_pred) - 1
-        DIM b = y_pred[i]
+        DIM b AS DOUBLE = y_pred[i]
         PUSH(both, b)
     NEXT i
-    DIM class_list = ClassesOf(both)
-    DIM key_list = ClassKeys(class_list)
-    DIM n_labels = LEN(key_list)
+    DIM class_list AS ARRAY = ClassesOf(both)
+    DIM key_list AS ARRAY = ClassKeys(class_list)
+    DIM n_labels AS INTEGER = LEN(key_list)
     DIM how$ = LCASE$(average$)
     IF how$ = "" THEN
         how$ = "macro"
@@ -1164,15 +1164,15 @@ FUNC ClassMetric(which$, y_true, y_pred, average$)
             IF (k0$ = "0" ORELSE k0$ = "1") ANDALSO (k1$ = "1") THEN how$ = "binary"
         ENDIF
     ENDIF
-    DIM ti = LabelIndexes(y_true, key_list)
-    DIM pi_ = LabelIndexes(y_pred, key_list)
-    DIM tp = ZeroList(n_labels)
-    DIM fp = ZeroList(n_labels)
-    DIM fn = ZeroList(n_labels)
-    DIM support = ZeroList(n_labels)
+    DIM ti AS ARRAY = LabelIndexes(y_true, key_list)
+    DIM pi_ AS ARRAY = LabelIndexes(y_pred, key_list)
+    DIM tp AS ARRAY = ZeroList(n_labels)
+    DIM fp AS ARRAY = ZeroList(n_labels)
+    DIM fn AS ARRAY = ZeroList(n_labels)
+    DIM support AS ARRAY = ZeroList(n_labels)
     FOR i = 0 TO LEN(ti) - 1
-        DIM t = ti[i]
-        DIM p = pi_[i]
+        DIM t AS INTEGER = ti[i]
+        DIM p AS INTEGER = pi_[i]
         support[t] = support[t] + 1
         IF t = p THEN
             tp[t] = tp[t] + 1
@@ -1184,15 +1184,15 @@ FUNC ClassMetric(which$, y_true, y_pred, average$)
     IF how$ = "micro" THEN
         RETURN AccuracyOf(y_true, y_pred)
     ENDIF
-    DIM total = 0.0
-    DIM weight_sum = 0.0
-    DIM c = 0
+    DIM total AS DOUBLE = 0.0
+    DIM weight_sum AS DOUBLE = 0.0
+    DIM c AS INTEGER = 0
     FOR c = 0 TO n_labels - 1
-        DIM prec = 0.0
-        DIM rec = 0.0
+        DIM prec AS DOUBLE = 0.0
+        DIM rec AS DOUBLE = 0.0
         IF tp[c] + fp[c] > 0 THEN prec = tp[c] / (tp[c] + fp[c])
         IF tp[c] + fn[c] > 0 THEN rec = tp[c] / (tp[c] + fn[c])
-        DIM value = prec
+        DIM value AS DOUBLE = prec
         IF which$ = "recall" THEN value = rec
         IF which$ = "f1" THEN
             value = 0.0
@@ -1213,36 +1213,36 @@ FUNC ClassMetric(which$, y_true, y_pred, average$)
     RETURN total / weight_sum
 ENDFUNC
 
-EXPORT FUNC PRECISION(y_true, y_pred, average$ = "")
+EXPORT FUNC PRECISION(y_true AS ARRAY, y_pred AS ARRAY, average$ = "") AS DOUBLE
     RETURN ClassMetric("precision", y_true, y_pred, average$)
 ENDFUNC
 
-EXPORT FUNC RECALL(y_true, y_pred, average$ = "")
+EXPORT FUNC RECALL(y_true AS ARRAY, y_pred AS ARRAY, average$ = "") AS DOUBLE
     RETURN ClassMetric("recall", y_true, y_pred, average$)
 ENDFUNC
 
-EXPORT FUNC F1(y_true, y_pred, average$ = "")
+EXPORT FUNC F1(y_true AS ARRAY, y_pred AS ARRAY, average$ = "") AS DOUBLE
     RETURN ClassMetric("f1", y_true, y_pred, average$)
 ENDFUNC
 
 ' The coefficient of determination.
-EXPORT FUNC R2(y_true, y_pred)
+EXPORT FUNC R2(y_true AS ARRAY, y_pred AS ARRAY) AS DOUBLE
     RETURN R2Of(y_true, y_pred)
 ENDFUNC
 
-EXPORT FUNC MSE(y_true, y_pred)
-    DIM total = 0.0
-    DIM i = 0
+EXPORT FUNC MSE(y_true AS ARRAY, y_pred AS ARRAY) AS DOUBLE
+    DIM total AS DOUBLE = 0.0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(y_true) - 1
-        DIM d = y_true[i] - y_pred[i]
+        DIM d AS DOUBLE = y_true[i] - y_pred[i]
         total = total + d * d
     NEXT i
     RETURN total / LEN(y_true)
 ENDFUNC
 
-EXPORT FUNC MAE(y_true, y_pred)
-    DIM total = 0.0
-    DIM i = 0
+EXPORT FUNC MAE(y_true AS ARRAY, y_pred AS ARRAY) AS DOUBLE
+    DIM total AS DOUBLE = 0.0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(y_true) - 1
         total = total + ABS(y_true[i] - y_pred[i])
     NEXT i
@@ -1251,16 +1251,16 @@ ENDFUNC
 
 ' The accuracy of a classifier, the R squared of a regression, the inertia
 ' of k-means on the rows.
-EXPORT FUNC SCORE(model, x_rows, y_vals)
+EXPORT FUNC SCORE(model AS MAP, x_rows AS ARRAY, y_vals AS ARRAY) AS DOUBLE
     DIM kind$ = model{"kind"}
     IF kind$ = "linear" ORELSE kind$ = "ridge" THEN RETURN R2Of(y_vals, PredictLinear(model, x_rows))
     IF kind$ = "kmeans" THEN
-        DIM centers = model{"centers"}
-        DIM inertia = 0.0
-        DIM i = 0
+        DIM centers AS ARRAY = model{"centers"}
+        DIM inertia AS DOUBLE = 0.0
+        DIM i AS INTEGER = 0
         FOR i = 0 TO LEN(x_rows) - 1
-            DIM r = x_rows[i]
-            DIM c = centers[NearestCenter(r, centers)]
+            DIM r AS ARRAY = x_rows[i]
+            DIM c AS ARRAY = centers[NearestCenter(r, centers)]
             inertia = inertia + SqDist(r, c)
         NEXT i
         RETURN inertia
@@ -1270,7 +1270,7 @@ ENDFUNC
 
 ' ── storing ────────────────────────────────────────────────────
 
-FUNC NumText$(v)
+FUNC NumText$(v AS DOUBLE)
     RETURN FORMAT$("{:.17e}", v)
 ENDFUNC
 
@@ -1283,29 +1283,29 @@ ENDFUNC
 
 ' The model as JSON text, every number with all 17 significant digits so
 ' it reads back to the same double.
-EXPORT FUNC TOJSON$(model)
-    DIM field_names = MAP.KEYS(model)
-    DIM pieces = []
-    DIM k = 0
-    DIM i = 0
-    DIM j = 0
+EXPORT FUNC TOJSON$(model AS MAP)
+    DIM field_names AS ARRAY = MAP.KEYS(model)
+    DIM pieces AS ARRAY = []
+    DIM k AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR k = 0 TO LEN(field_names) - 1
         DIM field$ = field_names[k]
-        DIM v = model{field$}
+        DIM v AS VARIANT = model{field$}
         DIM kind$ = TYPEOF(v)
         DIM text$ = ""
         IF kind$ = "STRING" THEN
             DIM plain$ = v
             text$ = QuotedText$(plain$)
         ELSEIF kind$ = "ARRAY" THEN
-            DIM items = []
+            DIM items AS ARRAY = []
             FOR i = 0 TO LEN(v) - 1
-                DIM item = v[i]
+                DIM item AS VARIANT = v[i]
                 DIM item_kind$ = TYPEOF(item)
                 IF item_kind$ = "ARRAY" THEN
-                    DIM inner = []
+                    DIM inner AS ARRAY = []
                     FOR j = 0 TO LEN(item) - 1
-                        DIM cell = item[j]
+                        DIM cell AS DOUBLE = item[j]
                         PUSH(inner, NumText$(cell))
                     NEXT j
                     PUSH(items, "[" + JOIN(inner, ",") + "]")
@@ -1326,28 +1326,28 @@ EXPORT FUNC TOJSON$(model)
 ENDFUNC
 
 ' A model from the JSON TOJSON$ wrote.
-EXPORT FUNC FROMJSON(text_in$)
-    DIM parsed = JSON.PARSE(text_in$)
+EXPORT FUNC FROMJSON(text_in$) AS MAP
+    DIM parsed AS VARIANT = JSON.PARSE(text_in$)
     DIM parsed_kind$ = TYPEOF(parsed)
     IF parsed_kind$ = "STRING" ORELSE parsed_kind$ = "NONE" ORELSE parsed_kind$ = "ARRAY" THEN THROW "ML: the text is not a model"
     DIM model AS MAP
-    DIM names = MAP.KEYS(parsed)
-    DIM k = 0
-    DIM i = 0
-    DIM j = 0
+    DIM names AS ARRAY = MAP.KEYS(parsed)
+    DIM k AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM field$ = names[k]
-        DIM v = parsed{field$}
+        DIM v AS VARIANT = parsed{field$}
         DIM kind$ = TYPEOF(v)
         IF kind$ = "ARRAY" THEN
-            DIM copied = []
+            DIM copied AS ARRAY = []
             FOR i = 0 TO LEN(v) - 1
-                DIM item = v[i]
+                DIM item AS VARIANT = v[i]
                 DIM item_kind$ = TYPEOF(item)
                 IF item_kind$ = "ARRAY" THEN
-                    DIM inner = []
+                    DIM inner AS ARRAY = []
                     FOR j = 0 TO LEN(item) - 1
-                        DIM cell = item[j]
+                        DIM cell AS DOUBLE = item[j]
                         PUSH(inner, cell * 1.0)
                     NEXT j
                     PUSH(copied, inner)

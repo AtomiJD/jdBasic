@@ -22,23 +22,23 @@ EXPORT MODULE RAND
 CONST TWO_PI = 6.283185307179586
 CONST LOG_2PI = 1.8378770664093453
 
-DIM gDefault = 0
+DIM gDefault AS INTEGER = 0
 
 ' Alias tables, laid out one after another: a table is a start and a size.
-DIM gAliasStart = []
-DIM gAliasSize = []
-DIM gAliasProb = []
-DIM gAliasIndex = []
+DIM gAliasStart AS ARRAY = []
+DIM gAliasSize AS ARRAY = []
+DIM gAliasProb AS ARRAY = []
+DIM gAliasIndex AS ARRAY = []
 
 ' Reservoirs: k slots each, the items seen so far, and the slot texts.
-DIM gResStart = []
-DIM gResSize = []
-DIM gResSeen = []
-DIM gResItems = []
+DIM gResStart AS ARRAY = []
+DIM gResSize AS ARRAY = []
+DIM gResSeen AS ARRAY = []
+DIM gResItems AS ARRAY = []
 
 ' ── generators ─────────────────────────────────────────────────
 
-FUNC Gen(gen)
+FUNC Gen(gen AS INTEGER) AS INTEGER
     IF gen > 0 THEN RETURN gen
     IF gDefault = 0 THEN gDefault = RNG.NEW(1)
     RETURN gDefault
@@ -46,18 +46,18 @@ ENDFUNC
 
 ' A new generator from a seed. Two generators never share a sequence
 ' position; free one with FREE when it is no longer needed.
-EXPORT FUNC GENERATOR(seed)
-    DIM made = RNG.NEW(seed)
+EXPORT FUNC GENERATOR(seed AS INTEGER) AS INTEGER
+    DIM made AS INTEGER = RNG.NEW(seed)
     RETURN made
 ENDFUNC
 
 ' The generator back to the RNG builtins.
-EXPORT SUB FREE(gen)
+EXPORT SUB FREE(gen AS INTEGER)
     IF gen > 0 THEN RNG.FREE(gen)
 ENDSUB
 
 ' Seeds the default generator, the one generator 0 stands for.
-EXPORT SUB SEED(n)
+EXPORT SUB SEED(n AS INTEGER)
     IF gDefault > 0 THEN RNG.FREE(gDefault)
     gDefault = RNG.NEW(n)
 ENDSUB
@@ -65,115 +65,115 @@ ENDSUB
 ' ── uniform ────────────────────────────────────────────────────
 
 ' A number in [0, 1).
-EXPORT FUNC UNIT(gen)
-    DIM u = RNG.NEXT(Gen(gen))
+EXPORT FUNC UNIT(gen) AS DOUBLE
+    DIM u AS DOUBLE = RNG.NEXT(Gen(gen))
     RETURN u
 ENDFUNC
 
 ' A number in [low, high).
-EXPORT FUNC UNIFORM(gen, low, high)
-    DIM u = RNG.NEXT(Gen(gen))
+EXPORT FUNC UNIFORM(gen, low AS INTEGER, high AS INTEGER) AS DOUBLE
+    DIM u AS DOUBLE = RNG.NEXT(Gen(gen))
     RETURN low + (high - low) * u
 ENDFUNC
 
 ' A whole number from low to high, both included, without modulo bias.
-EXPORT FUNC INTRANGE(gen, low, high)
-    DIM v = RNG.INT(Gen(gen), CLNG(low), CLNG(high))
+EXPORT FUNC INTRANGE(gen, low AS INTEGER, high AS INTEGER) AS INTEGER
+    DIM v AS INTEGER = RNG.INT(Gen(gen), CLNG(low), CLNG(high))
     RETURN CLNG(v)
 ENDFUNC
 
 ' ── continuous distributions ───────────────────────────────────
 
 ' The standard normal by Box-Muller, one pair of uniforms per value.
-FUNC StdNormal(g)
-    DIM u1 = 1.0 - RNG.NEXT(g)
-    DIM u2 = RNG.NEXT(g)
+FUNC StdNormal(g AS INTEGER) AS DOUBLE
+    DIM u1 AS DOUBLE = 1.0 - RNG.NEXT(g)
+    DIM u2 AS DOUBLE = RNG.NEXT(g)
     RETURN SQR(-2.0 * LOG(u1)) * COS(TWO_PI * u2)
 ENDFUNC
 
-EXPORT FUNC NORMAL(gen, mu = 0, sigma = 1)
+EXPORT FUNC NORMAL(gen, mu AS DOUBLE = 0, sigma AS INTEGER = 1) AS DOUBLE
     IF sigma < 0 THEN THROW "RAND.NORMAL: sigma must not be negative"
     RETURN mu + sigma * StdNormal(Gen(gen))
 ENDFUNC
 
-EXPORT FUNC LOGNORMAL(gen, mu = 0, sigma = 1)
+EXPORT FUNC LOGNORMAL(gen, mu AS DOUBLE = 0, sigma AS DOUBLE = 1) AS DOUBLE
     IF sigma < 0 THEN THROW "RAND.LOGNORMAL: sigma must not be negative"
     RETURN EXP(mu + sigma * StdNormal(Gen(gen)))
 ENDFUNC
 
 ' Waiting times with a rate: the mean is 1 / rate.
-EXPORT FUNC EXPONENTIAL(gen, rate = 1)
+EXPORT FUNC EXPONENTIAL(gen, rate AS DOUBLE = 1) AS DOUBLE
     IF rate <= 0 THEN THROW "RAND.EXPONENTIAL: rate must be positive"
-    DIM u = RNG.NEXT(Gen(gen))
+    DIM u AS DOUBLE = RNG.NEXT(Gen(gen))
     RETURN -LOG(1.0 - u) / rate
 ENDFUNC
 
 ' low <= x <= high with the peak at mode, by the inverse of its CDF.
-EXPORT FUNC TRIANGULAR(gen, low, mode, high)
+EXPORT FUNC TRIANGULAR(gen, low AS INTEGER, mode AS DOUBLE, high AS INTEGER) AS DOUBLE
     IF NOT (low <= mode ANDALSO mode <= high ANDALSO low < high) THEN THROW "RAND.TRIANGULAR: needs low <= mode <= high and low < high"
-    DIM u = RNG.NEXT(Gen(gen))
-    DIM cut = (mode - low) / (high - low)
+    DIM u AS DOUBLE = RNG.NEXT(Gen(gen))
+    DIM cut AS DOUBLE = (mode - low) / (high - low)
     IF u < cut THEN RETURN low + SQR(u * (high - low) * (mode - low))
     RETURN high - SQR((1.0 - u) * (high - low) * (high - mode))
 ENDFUNC
 
 ' Gamma with shape 1 or more: Marsaglia and Tsang's rejection from a
 ' Wilson-Hilferty transformed normal.
-FUNC GammaLarge(g, shape)
-    DIM d = shape - 1.0 / 3.0
-    DIM root3 = 3.0 * SQR(d)
-    DIM attempt = 0
+FUNC GammaLarge(g AS INTEGER, shape AS DOUBLE) AS DOUBLE
+    DIM d AS DOUBLE = shape - 1.0 / 3.0
+    DIM root3 AS DOUBLE = 3.0 * SQR(d)
+    DIM attempt AS INTEGER = 0
     FOR attempt = 1 TO 100000
-        DIM z = StdNormal(g)
-        DIM base = 1.0 + z / root3
+        DIM z AS DOUBLE = StdNormal(g)
+        DIM base AS DOUBLE = 1.0 + z / root3
         IF base > 0 THEN
-            DIM x = d * base * base * base
-            DIM lhs = LOG(1.0 - RNG.NEXT(g))
+            DIM x AS DOUBLE = d * base * base * base
+            DIM lhs AS DOUBLE = LOG(1.0 - RNG.NEXT(g))
             IF lhs < 0.5 * z * z + d * LOG(x / d) - x + d THEN RETURN x
         ENDIF
     NEXT attempt
     THROW "RAND.GAMMA: no value accepted"
 ENDFUNC
 
-FUNC GammaStd(g, shape)
+FUNC GammaStd(g AS INTEGER, shape AS DOUBLE) AS DOUBLE
     IF shape >= 1 THEN RETURN GammaLarge(g, shape)
-    DIM boosted = GammaLarge(g, shape + 1.0)
-    DIM u = 1.0 - RNG.NEXT(g)
+    DIM boosted AS DOUBLE = GammaLarge(g, shape + 1.0)
+    DIM u AS DOUBLE = 1.0 - RNG.NEXT(g)
     RETURN boosted * EXP(LOG(u) / shape)
 ENDFUNC
 
 ' Gamma with shape k and scale theta: the mean is k * theta.
-EXPORT FUNC GAMMA(gen, shape, scale = 1)
+EXPORT FUNC GAMMA(gen, shape AS DOUBLE, scale AS DOUBLE = 1) AS DOUBLE
     IF shape <= 0 ORELSE scale <= 0 THEN THROW "RAND.GAMMA: shape and scale must be positive"
     RETURN scale * GammaStd(Gen(gen), shape)
 ENDFUNC
 
 ' Beta(a, b) as X / (X + Y) of two gamma draws.
-EXPORT FUNC BETA(gen, a, b)
+EXPORT FUNC BETA(gen, a AS DOUBLE, b AS DOUBLE) AS DOUBLE
     IF a <= 0 ORELSE b <= 0 THEN THROW "RAND.BETA: a and b must be positive"
-    DIM g = Gen(gen)
-    DIM x = GammaStd(g, a)
-    DIM y = GammaStd(g, b)
+    DIM g AS INTEGER = Gen(gen)
+    DIM x AS DOUBLE = GammaStd(g, a)
+    DIM y AS DOUBLE = GammaStd(g, b)
     RETURN x / (x + y)
 ENDFUNC
 
 ' ── discrete distributions ─────────────────────────────────────
 
 ' log(Gamma(x)) as numpy's random module computes it.
-FUNC LogGamma(x)
+FUNC LogGamma(x AS DOUBLE) AS DOUBLE
     IF x = 1.0 ORELSE x = 2.0 THEN RETURN 0.0
-    DIM coeff = [0.08333333333333333, -0.002777777777777778, 0.0007936507936507937, -0.0005952380952380952, 0.0008417508417508418, -0.001917526917526918, 0.00641025641025641, -0.02955065359477124, 0.1796443723688307, -1.3924322169059]
-    DIM n = 0
+    DIM coeff AS ARRAY = [0.08333333333333333, -0.002777777777777778, 0.0007936507936507937, -0.0005952380952380952, 0.0008417508417508418, -0.001917526917526918, 0.00641025641025641, -0.02955065359477124, 0.1796443723688307, -1.3924322169059]
+    DIM n AS INTEGER = 0
     IF x < 7.0 THEN n = CLNG(INT(7.0 - x))
-    DIM x0 = x + n
-    DIM x2 = (1.0 / x0) * (1.0 / x0)
-    DIM gl0 = coeff[9]
-    DIM k = 0
+    DIM x0 AS DOUBLE = x + n
+    DIM x2 AS DOUBLE = (1.0 / x0) * (1.0 / x0)
+    DIM gl0 AS DOUBLE = coeff[9]
+    DIM k AS INTEGER = 0
     FOR k = 8 TO 0 STEP -1
-        DIM ck = coeff[k]
+        DIM ck AS DOUBLE = coeff[k]
         gl0 = gl0 * x2 + ck
     NEXT k
-    DIM gl = gl0 / x0 + 0.5 * LOG_2PI + (x0 - 0.5) * LOG(x0) - x0
+    DIM gl AS DOUBLE = gl0 / x0 + 0.5 * LOG_2PI + (x0 - 0.5) * LOG(x0) - x0
     IF x < 7.0 THEN
         FOR k = 1 TO n
             gl = gl - LOG(x0 - 1.0)
@@ -184,15 +184,15 @@ FUNC LogGamma(x)
 ENDFUNC
 
 ' Poisson: multiplying uniforms below 10, Hormann's PTRS from 10 on.
-EXPORT FUNC POISSON(gen, lam)
+EXPORT FUNC POISSON(gen, lam AS DOUBLE) AS INTEGER
     IF lam < 0 THEN THROW "RAND.POISSON: lambda must not be negative"
     IF lam = 0 THEN RETURN 0
-    DIM g = Gen(gen)
-    DIM attempt = 0
+    DIM g AS INTEGER = Gen(gen)
+    DIM attempt AS INTEGER = 0
     IF lam < 10 THEN
-        DIM limit = EXP(-lam)
-        DIM prod = 1.0
-        DIM count_k = 0
+        DIM limit AS DOUBLE = EXP(-lam)
+        DIM prod AS DOUBLE = 1.0
+        DIM count_k AS INTEGER = 0
         FOR attempt = 1 TO 100000
             prod = prod * RNG.NEXT(g)
             IF prod <= limit THEN EXITFOR
@@ -200,17 +200,17 @@ EXPORT FUNC POISSON(gen, lam)
         NEXT attempt
         RETURN CLNG(count_k)
     ENDIF
-    DIM slam = SQR(lam)
-    DIM loglam = LOG(lam)
-    DIM b = 0.931 + 2.53 * slam
-    DIM a = -0.059 + 0.02483 * b
-    DIM invalpha = 1.1239 + 1.1328 / (b - 3.4)
-    DIM vr = 0.9277 - 3.6224 / (b - 2.0)
+    DIM slam AS DOUBLE = SQR(lam)
+    DIM loglam AS DOUBLE = LOG(lam)
+    DIM b AS DOUBLE = 0.931 + 2.53 * slam
+    DIM a AS DOUBLE = -0.059 + 0.02483 * b
+    DIM invalpha AS DOUBLE = 1.1239 + 1.1328 / (b - 3.4)
+    DIM vr AS DOUBLE = 0.9277 - 3.6224 / (b - 2.0)
     FOR attempt = 1 TO 100000
-        DIM u = RNG.NEXT(g) - 0.5
-        DIM v = RNG.NEXT(g)
-        DIM us = 0.5 - ABS(u)
-        DIM kk = INT((2.0 * a / us + b) * u + lam + 0.43)
+        DIM u AS DOUBLE = RNG.NEXT(g) - 0.5
+        DIM v AS DOUBLE = RNG.NEXT(g)
+        DIM us AS DOUBLE = 0.5 - ABS(u)
+        DIM kk AS INTEGER = INT((2.0 * a / us + b) * u + lam + 0.43)
         IF us >= 0.07 ANDALSO v <= vr THEN RETURN CLNG(kk)
         IF kk >= 0 ANDALSO NOT (us < 0.013 ANDALSO v > us) THEN
             IF LOG(v) + LOG(invalpha) - LOG(a / (us * us) + b) <= -lam + kk * loglam - LogGamma(kk + 1.0) THEN RETURN CLNG(kk)
@@ -221,29 +221,29 @@ ENDFUNC
 
 ' Successes in n trials with probability p: inversion while n * min(p, 1-p)
 ' is at most 30, Hormann's BTRS above.
-EXPORT FUNC BINOMIAL(gen, n, p)
+EXPORT FUNC BINOMIAL(gen, n AS INTEGER, p AS DOUBLE) AS INTEGER
     IF n < 0 ORELSE p < 0 ORELSE p > 1 THEN THROW "RAND.BINOMIAL: needs n >= 0 and 0 <= p <= 1"
-    DIM trials = CLNG(n)
+    DIM trials AS INTEGER = CLNG(n)
     IF trials = 0 ORELSE p = 0 THEN RETURN 0
     IF p = 1 THEN RETURN trials
-    DIM g = Gen(gen)
-    DIM flip = FALSE
-    DIM pp = p
+    DIM g AS INTEGER = Gen(gen)
+    DIM flip AS BOOLEAN = FALSE
+    DIM pp AS DOUBLE = p
     IF p > 0.5 THEN
         pp = 1.0 - p
         flip = TRUE
     ENDIF
-    DIM q = 1.0 - pp
-    DIM result_k = 0
-    DIM attempt = 0
+    DIM q AS DOUBLE = 1.0 - pp
+    DIM result_k AS INTEGER = 0
+    DIM attempt AS INTEGER = 0
     IF trials * pp <= 30 THEN
-        DIM qn = EXP(trials * LOG(q))
-        DIM np = trials * pp
-        DIM bound = np + 10.0 * SQR(np * q + 1.0)
+        DIM qn AS DOUBLE = EXP(trials * LOG(q))
+        DIM np AS DOUBLE = trials * pp
+        DIM bound AS DOUBLE = np + 10.0 * SQR(np * q + 1.0)
         IF bound > trials THEN bound = trials
-        DIM x = 0
-        DIM px = qn
-        DIM u = RNG.NEXT(g)
+        DIM x AS INTEGER = 0
+        DIM px AS DOUBLE = qn
+        DIM u AS DOUBLE = RNG.NEXT(g)
         FOR attempt = 1 TO 10000000
             IF u <= px THEN EXITFOR
             x = x + 1
@@ -258,28 +258,28 @@ EXPORT FUNC BINOMIAL(gen, n, p)
         NEXT attempt
         result_k = x
     ELSE
-        DIM spq = SQR(trials * pp * q)
-        DIM bb = 1.15 + 2.53 * spq
-        DIM aa = -0.0873 + 0.0248 * bb + 0.01 * pp
-        DIM cc = trials * pp + 0.5
-        DIM alpha = (2.83 + 5.1 / bb) * spq
-        DIM vr = 0.92 - 4.2 / bb
-        DIM m = INT((trials + 1) * pp)
-        DIM lpq = LOG(pp / q)
-        DIM h = LogGamma(m + 1.0) + LogGamma(trials - m + 1.0)
-        DIM accepted = FALSE
+        DIM spq AS DOUBLE = SQR(trials * pp * q)
+        DIM bb AS DOUBLE = 1.15 + 2.53 * spq
+        DIM aa AS DOUBLE = -0.0873 + 0.0248 * bb + 0.01 * pp
+        DIM cc AS DOUBLE = trials * pp + 0.5
+        DIM alpha AS DOUBLE = (2.83 + 5.1 / bb) * spq
+        DIM vr AS DOUBLE = 0.92 - 4.2 / bb
+        DIM m AS INTEGER = INT((trials + 1) * pp)
+        DIM lpq AS DOUBLE = LOG(pp / q)
+        DIM h AS DOUBLE = LogGamma(m + 1.0) + LogGamma(trials - m + 1.0)
+        DIM accepted AS BOOLEAN = FALSE
         FOR attempt = 1 TO 100000
-            DIM uu = RNG.NEXT(g) - 0.5
-            DIM vv = RNG.NEXT(g)
-            DIM us = 0.5 - ABS(uu)
-            DIM kk = INT((2.0 * aa / us + bb) * uu + cc)
+            DIM uu AS DOUBLE = RNG.NEXT(g) - 0.5
+            DIM vv AS DOUBLE = RNG.NEXT(g)
+            DIM us AS DOUBLE = 0.5 - ABS(uu)
+            DIM kk AS INTEGER = INT((2.0 * aa / us + bb) * uu + cc)
             IF kk >= 0 ANDALSO kk <= trials THEN
                 IF us >= 0.07 ANDALSO vv <= vr THEN
                     result_k = kk
                     accepted = TRUE
                     EXITFOR
                 ENDIF
-                DIM lv = LOG(vv * alpha / (aa / (us * us) + bb))
+                DIM lv AS DOUBLE = LOG(vv * alpha / (aa / (us * us) + bb))
                 IF lv <= h - LogGamma(kk + 1.0) - LogGamma(trials - kk + 1.0) + (kk - m) * lpq THEN
                     result_k = kk
                     accepted = TRUE
@@ -297,14 +297,14 @@ ENDFUNC
 ' (low, high), "normal" (mu, sigma), "lognormal" (mu, sigma; a sigma of 0 or none means 1, as the default of NORMAL), "exponential"
 ' (rate), "gamma" (shape, scale), "beta" (a, b), "triangular" (low, mode,
 ' high), "poisson" (lambda), "binomial" (n, p).
-EXPORT FUNC DRAWS(gen, kind$, n, p1 = 0, p2 = 0, p3 = 0)
-    DIM out = []
+EXPORT FUNC DRAWS(gen AS INTEGER, kind$, n AS INTEGER, p1 AS DOUBLE = 0, p2 AS DOUBLE = 0, p3 AS INTEGER = 0) AS ARRAY
+    DIM out AS ARRAY = []
     DIM which$ = LCASE$(kind$)
-    DIM sigma = p2
+    DIM sigma AS DOUBLE = p2
     IF sigma = 0 THEN sigma = 1
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 1 TO CLNG(n)
-        DIM v = 0.0
+        DIM v AS DOUBLE = 0.0
         IF which$ = "unit" THEN
             v = UNIT(gen)
         ELSEIF which$ = "uniform" THEN
@@ -340,19 +340,19 @@ ENDFUNC
 ' The index of one weight, drawn in proportion to the weights by a walk
 ' through their running total. For many draws from the same weights build
 ' an ALIAS table instead.
-EXPORT FUNC WEIGHTED(gen, weights)
-    DIM total = 0.0
-    DIM i = 0
+EXPORT FUNC WEIGHTED(gen, weights AS ARRAY) AS INTEGER
+    DIM total AS DOUBLE = 0.0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(weights) - 1
-        DIM w = weights[i]
+        DIM w AS INTEGER = weights[i]
         IF w < 0 THEN THROW "RAND.WEIGHTED: weights must not be negative"
         total = total + w
     NEXT i
     IF total <= 0 THEN THROW "RAND.WEIGHTED: the weights add up to nothing"
-    DIM target = RNG.NEXT(Gen(gen)) * total
-    DIM running = 0.0
+    DIM target AS DOUBLE = RNG.NEXT(Gen(gen)) * total
+    DIM running AS DOUBLE = 0.0
     FOR i = 0 TO LEN(weights) - 1
-        DIM wi = weights[i]
+        DIM wi AS INTEGER = weights[i]
         running = running + wi
         IF target < running THEN RETURN CLNG(i)
     NEXT i
@@ -361,22 +361,22 @@ ENDFUNC
 
 ' An alias table for the weights (Vose's method); ALIASDRAW draws an index
 ' from it in constant time.
-EXPORT FUNC ALIAS(weights)
-    DIM n = LEN(weights)
+EXPORT FUNC ALIAS(weights AS ARRAY) AS INTEGER
+    DIM n AS INTEGER = LEN(weights)
     IF n = 0 THEN THROW "RAND.ALIAS: no weights"
-    DIM total = 0.0
-    DIM i = 0
+    DIM total AS DOUBLE = 0.0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO n - 1
-        DIM w = weights[i]
+        DIM w AS INTEGER = weights[i]
         IF w < 0 THEN THROW "RAND.ALIAS: weights must not be negative"
         total = total + w
     NEXT i
     IF total <= 0 THEN THROW "RAND.ALIAS: the weights add up to nothing"
-    DIM scaled = ZEROS(n) + 0.0
-    DIM small = []
-    DIM large = []
+    DIM scaled AS ARRAY = ZEROS(n) + 0.0
+    DIM small AS ARRAY = []
+    DIM large AS ARRAY = []
     FOR i = 0 TO n - 1
-        DIM wv = weights[i]
+        DIM wv AS INTEGER = weights[i]
         scaled[i] = wv * n / total
         IF scaled[i] < 1.0 THEN
             PUSH(small, i)
@@ -384,18 +384,18 @@ EXPORT FUNC ALIAS(weights)
             PUSH(large, i)
         ENDIF
     NEXT i
-    DIM start = LEN(gAliasProb)
+    DIM start AS INTEGER = LEN(gAliasProb)
     FOR i = 0 TO n - 1
         PUSH(gAliasProb, 1.0)
         PUSH(gAliasIndex, i)
     NEXT i
-    DIM si = 0
-    DIM li = 0
-    DIM guard = 0
+    DIM si AS INTEGER = 0
+    DIM li AS INTEGER = 0
+    DIM guard AS INTEGER = 0
     FOR guard = 1 TO 2 * n + 2
         IF si >= LEN(small) ORELSE li >= LEN(large) THEN EXITFOR
-        DIM s = CLNG(small[si])
-        DIM l = CLNG(large[li])
+        DIM s AS INTEGER = CLNG(small[si])
+        DIM l AS INTEGER = CLNG(large[li])
         si = si + 1
         gAliasProb[start + s] = scaled[s]
         gAliasIndex[start + s] = l
@@ -412,38 +412,38 @@ ENDFUNC
 
 ' An index drawn from an ALIAS table: one whole number picks a column, one
 ' uniform picks the column's own index or its alias.
-EXPORT FUNC ALIASDRAW(gen, table)
-    DIM t = CLNG(table) - 1
+EXPORT FUNC ALIASDRAW(gen, table AS INTEGER) AS INTEGER
+    DIM t AS INTEGER = CLNG(table) - 1
     IF t < 0 ORELSE t >= LEN(gAliasStart) THEN THROW "RAND.ALIASDRAW: no such table"
-    DIM g = Gen(gen)
-    DIM start = CLNG(gAliasStart[t])
-    DIM n = CLNG(gAliasSize[t])
-    DIM col = CLNG(RNG.INT(g, 0, n - 1))
-    DIM u = RNG.NEXT(g)
-    DIM keep = gAliasProb[start + col]
+    DIM g AS INTEGER = Gen(gen)
+    DIM start AS INTEGER = CLNG(gAliasStart[t])
+    DIM n AS INTEGER = CLNG(gAliasSize[t])
+    DIM col AS INTEGER = CLNG(RNG.INT(g, 0, n - 1))
+    DIM u AS DOUBLE = RNG.NEXT(g)
+    DIM keep AS DOUBLE = gAliasProb[start + col]
     IF u < keep THEN RETURN CLNG(col)
-    DIM other = gAliasIndex[start + col]
+    DIM other AS INTEGER = gAliasIndex[start + col]
     RETURN CLNG(other)
 ENDFUNC
 
 ' ── sampling ───────────────────────────────────────────────────
 
 ' One entry of a list.
-EXPORT FUNC CHOICE(gen, items)
+EXPORT FUNC CHOICE(gen, items AS ARRAY) AS STRING
     IF LEN(items) = 0 THEN THROW "RAND.CHOICE: the list is empty"
-    DIM at = CLNG(RNG.INT(Gen(gen), 0, LEN(items) - 1))
-    DIM item = items[at]
+    DIM at AS INTEGER = CLNG(RNG.INT(Gen(gen), 0, LEN(items) - 1))
+    DIM item AS STRING = items[at]
     RETURN item
 ENDFUNC
 
 ' k entries drawn with replacement.
-EXPORT FUNC CHOICES(gen, items, k)
+EXPORT FUNC CHOICES(gen, items AS ARRAY, k AS INTEGER) AS ARRAY
     IF LEN(items) = 0 THEN THROW "RAND.CHOICES: the list is empty"
-    DIM g = Gen(gen)
-    DIM out = []
-    DIM i = 0
+    DIM g AS INTEGER = Gen(gen)
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 1 TO CLNG(k)
-        DIM at = CLNG(RNG.INT(g, 0, LEN(items) - 1))
+        DIM at AS INTEGER = CLNG(RNG.INT(g, 0, LEN(items) - 1))
         PUSH(out, items[at])
     NEXT i
     RETURN out
@@ -451,17 +451,17 @@ ENDFUNC
 
 ' The positions 0 to n - 1 in a random order, the first k of them settled
 ' by a partial Fisher-Yates shuffle.
-FUNC ShuffledIndex(g, n, k)
-    DIM idx = []
-    DIM i = 0
+FUNC ShuffledIndex(g AS INTEGER, n AS INTEGER, k AS INTEGER) AS ARRAY
+    DIM idx AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO n - 1
         PUSH(idx, i)
     NEXT i
-    DIM upto = k
+    DIM upto AS INTEGER = k
     IF upto > n - 1 THEN upto = n - 1
     FOR i = 0 TO upto - 1
-        DIM j = CLNG(RNG.INT(g, i, n - 1))
-        DIM keep = idx[i]
+        DIM j AS INTEGER = CLNG(RNG.INT(g, i, n - 1))
+        DIM keep AS INTEGER = idx[i]
         idx[i] = idx[j]
         idx[j] = keep
     NEXT i
@@ -469,40 +469,40 @@ FUNC ShuffledIndex(g, n, k)
 ENDFUNC
 
 ' k different entries (without replacement), in the order they were drawn.
-EXPORT FUNC SAMPLE(gen, items, k)
-    DIM n = LEN(items)
-    DIM want = CLNG(k)
+EXPORT FUNC SAMPLE(gen, items AS ARRAY, k AS INTEGER) AS ARRAY
+    DIM n AS INTEGER = LEN(items)
+    DIM want AS INTEGER = CLNG(k)
     IF want > n THEN THROW "RAND.SAMPLE: more entries asked for than the list has"
-    DIM order = ShuffledIndex(Gen(gen), n, want)
-    DIM out = []
-    DIM i = 0
+    DIM order AS ARRAY = ShuffledIndex(Gen(gen), n, want)
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO want - 1
-        DIM at = CLNG(order[i])
+        DIM at AS INTEGER = CLNG(order[i])
         PUSH(out, items[at])
     NEXT i
     RETURN out
 ENDFUNC
 
 ' A new array with the entries of the list in a random order.
-EXPORT FUNC SHUFFLED(gen, items)
-    DIM n = LEN(items)
-    DIM order = ShuffledIndex(Gen(gen), n, n)
-    DIM out = []
-    DIM i = 0
+EXPORT FUNC SHUFFLED(gen, items AS ARRAY) AS ARRAY
+    DIM n AS INTEGER = LEN(items)
+    DIM order AS ARRAY = ShuffledIndex(Gen(gen), n, n)
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO n - 1
-        DIM at = CLNG(order[i])
+        DIM at AS INTEGER = CLNG(order[i])
         PUSH(out, items[at])
     NEXT i
     RETURN out
 ENDFUNC
 
 ' The numbers 0 to n - 1 in a random order.
-EXPORT FUNC PERMUTATION(gen, n)
-    DIM order = ShuffledIndex(Gen(gen), CLNG(n), CLNG(n))
-    DIM out = []
-    DIM i = 0
+EXPORT FUNC PERMUTATION(gen, n AS INTEGER) AS ARRAY
+    DIM order AS ARRAY = ShuffledIndex(Gen(gen), CLNG(n), CLNG(n))
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO CLNG(n) - 1
-        DIM v = order[i]
+        DIM v AS INTEGER = order[i]
         PUSH(out, CLNG(v))
     NEXT i
     RETURN out
@@ -510,9 +510,9 @@ ENDFUNC
 
 ' k entries of a list chosen uniformly by reservoir sampling (Algorithm R),
 ' in reservoir order: the same entries SAMPLE-like, in one pass.
-EXPORT FUNC RESERVOIR(gen, items, k)
-    DIM box = RESERVOIR_START(k)
-    DIM i = 0
+EXPORT FUNC RESERVOIR(gen AS INTEGER, items AS ARRAY, k AS INTEGER) AS ARRAY
+    DIM box AS INTEGER = RESERVOIR_START(k)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(items) - 1
         DIM item$ = "" + items[i]
         RESERVOIR_OFFER(gen, box, item$)
@@ -521,10 +521,10 @@ EXPORT FUNC RESERVOIR(gen, items, k)
 ENDFUNC
 
 ' A reservoir of k slots for a stream of texts too long to hold.
-EXPORT FUNC RESERVOIR_START(k)
+EXPORT FUNC RESERVOIR_START(k AS INTEGER) AS INTEGER
     IF k < 1 THEN THROW "RAND.RESERVOIR_START: k must be at least 1"
-    DIM start = LEN(gResItems)
-    DIM i = 0
+    DIM start AS INTEGER = LEN(gResItems)
+    DIM i AS INTEGER = 0
     FOR i = 1 TO CLNG(k)
         PUSH(gResItems, "")
     NEXT i
@@ -536,32 +536,32 @@ ENDFUNC
 
 ' One more item of the stream: the first k fill the slots, item number i
 ' after that replaces a random slot with probability k / i.
-EXPORT SUB RESERVOIR_OFFER(gen, box, item$)
-    DIM r = CLNG(box) - 1
+EXPORT SUB RESERVOIR_OFFER(gen, box AS INTEGER, item$)
+    DIM r AS INTEGER = CLNG(box) - 1
     IF r < 0 ORELSE r >= LEN(gResStart) THEN THROW "RAND.RESERVOIR_OFFER: no such reservoir"
-    DIM start = CLNG(gResStart[r])
-    DIM k = CLNG(gResSize[r])
-    DIM seen = CLNG(gResSeen[r]) + 1
+    DIM start AS INTEGER = CLNG(gResStart[r])
+    DIM k AS INTEGER = CLNG(gResSize[r])
+    DIM seen AS INTEGER = CLNG(gResSeen[r]) + 1
     gResSeen[r] = seen
     IF seen <= k THEN
         gResItems[start + seen - 1] = item$
     ELSE
-        DIM j = CLNG(RNG.INT(Gen(gen), 0, seen - 1))
+        DIM j AS INTEGER = CLNG(RNG.INT(Gen(gen), 0, seen - 1))
         IF j < k THEN gResItems[start + j] = item$
     ENDIF
 ENDSUB
 
 ' The items the reservoir holds: k of them, or all seen when fewer came.
-EXPORT FUNC RESERVOIR_ITEMS(box)
-    DIM r = CLNG(box) - 1
+EXPORT FUNC RESERVOIR_ITEMS(box AS INTEGER) AS ARRAY
+    DIM r AS INTEGER = CLNG(box) - 1
     IF r < 0 ORELSE r >= LEN(gResStart) THEN THROW "RAND.RESERVOIR_ITEMS: no such reservoir"
-    DIM start = CLNG(gResStart[r])
-    DIM k = CLNG(gResSize[r])
-    DIM seen = CLNG(gResSeen[r])
-    DIM held = k
+    DIM start AS INTEGER = CLNG(gResStart[r])
+    DIM k AS INTEGER = CLNG(gResSize[r])
+    DIM seen AS INTEGER = CLNG(gResSeen[r])
+    DIM held AS INTEGER = k
     IF seen < k THEN held = seen
-    DIM out = []
-    DIM i = 0
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO held - 1
         DIM slot$ = gResItems[start + i]
         PUSH(out, slot$)
@@ -570,9 +570,9 @@ EXPORT FUNC RESERVOIR_ITEMS(box)
 ENDFUNC
 
 ' How many items a reservoir has been offered.
-EXPORT FUNC RESERVOIR_SEEN(box)
-    DIM r = CLNG(box) - 1
+EXPORT FUNC RESERVOIR_SEEN(box AS INTEGER) AS INTEGER
+    DIM r AS INTEGER = CLNG(box) - 1
     IF r < 0 ORELSE r >= LEN(gResStart) THEN THROW "RAND.RESERVOIR_SEEN: no such reservoir"
-    DIM seen = gResSeen[r]
+    DIM seen AS INTEGER = gResSeen[r]
     RETURN CLNG(seen)
 ENDFUNC

@@ -37,14 +37,14 @@ CONST KIND_STR = "str"
 CONST KIND_NUM = "num"
 CONST KIND_MANY = "many"
 
-EXPORT FUNC NEW(name$, about$)
+EXPORT FUNC NEW(name$, about$) AS MAP
     DIM spec AS MAP
     INIT(spec, name$, about$)
     RETURN spec
 ENDFUNC
 
 ' Fills a map the caller already has. NEW is the usual way in.
-EXPORT SUB INIT(spec, name$, about$)
+EXPORT SUB INIT(spec AS MAP, name$, about$)
     spec{"name"} = name$
     spec{"about"} = about$
     spec{"version"} = ""
@@ -54,14 +54,14 @@ EXPORT SUB INIT(spec, name$, about$)
     spec{"cmdname"} = ""
 ENDSUB
 
-EXPORT SUB VERSION(spec, text$)
+EXPORT SUB VERSION(spec AS MAP, text$)
     spec{"version"} = text$
 ENDSUB
 
 ' Each kind carries its default in its own call rather than through one
 ' shared parameter: a slot that takes a string in one call and an array in
 ' the next has no single type for the native compiler to give it.
-FUNC NewOpt(long_name$, short_name$, help_text$, kind$)
+FUNC NewOpt(long_name$, short_name$, help_text$, kind$) AS MAP
     DIM o AS MAP
     o{"long"} = long_name$
     o{"short"} = short_name$
@@ -71,32 +71,32 @@ FUNC NewOpt(long_name$, short_name$, help_text$, kind$)
 ENDFUNC
 
 ' A switch. Present means TRUE, absent means FALSE.
-EXPORT SUB FLAG(spec, long_name$, short_name$, help_text$)
-    DIM o = NewOpt(long_name$, short_name$, help_text$, KIND_FLAG)
+EXPORT SUB FLAG(spec AS MAP, long_name$, short_name$, help_text$)
+    DIM o AS MAP = NewOpt(long_name$, short_name$, help_text$, KIND_FLAG)
     o{"default"} = FALSE
     spec{"opts"} = APPEND(spec{"opts"}, o)
 ENDSUB
 
-EXPORT SUB OPT(spec, long_name$, short_name$, help_text$, fallback$)
-    DIM o = NewOpt(long_name$, short_name$, help_text$, KIND_STR)
+EXPORT SUB OPT(spec AS MAP, long_name$, short_name$, help_text$, fallback$)
+    DIM o AS MAP = NewOpt(long_name$, short_name$, help_text$, KIND_STR)
     o{"default"} = fallback$
     spec{"opts"} = APPEND(spec{"opts"}, o)
 ENDSUB
 
-EXPORT SUB NUM(spec, long_name$, short_name$, help_text$, fallback)
-    DIM o = NewOpt(long_name$, short_name$, help_text$, KIND_NUM)
+EXPORT SUB NUM(spec AS MAP, long_name$, short_name$, help_text$, fallback AS INTEGER)
+    DIM o AS MAP = NewOpt(long_name$, short_name$, help_text$, KIND_NUM)
     o{"default"} = fallback
     spec{"opts"} = APPEND(spec{"opts"}, o)
 ENDSUB
 
 ' Collects every occurrence into an array, empty when never given.
-EXPORT SUB MANY(spec, long_name$, short_name$, help_text$)
-    DIM o = NewOpt(long_name$, short_name$, help_text$, KIND_MANY)
+EXPORT SUB MANY(spec AS MAP, long_name$, short_name$, help_text$)
+    DIM o AS MAP = NewOpt(long_name$, short_name$, help_text$, KIND_MANY)
     o{"default"} = []
     spec{"opts"} = APPEND(spec{"opts"}, o)
 ENDSUB
 
-EXPORT SUB ARG(spec, name$, help_text$, required)
+EXPORT SUB ARG(spec AS MAP, name$, help_text$, required AS BOOLEAN)
     DIM a AS MAP
     a{"name"} = name$
     a{"help"} = help_text$
@@ -107,7 +107,7 @@ ENDSUB
 ' Returns the subcommand's own spec, which takes options the same way the root
 ' one does. It stays live after being attached, so options may be added to it
 ' before or after this call.
-EXPORT FUNC CMD(spec, name$, about$)
+EXPORT FUNC CMD(spec AS MAP, name$, about$) AS MAP
     DIM sub_spec AS MAP
     INIT(sub_spec, spec{"name"} + " " + name$, about$)
     sub_spec{"cmdname"} = name$
@@ -118,20 +118,20 @@ ENDFUNC
 ' The lookups answer with a position, not with the entry or an empty stand-in.
 ' A function that returns a map on one path and something else on the other
 ' has no single shape for the native compiler to give it.
-FUNC FindOptAt(spec, long_name$, short_name$)
-    DIM opts = spec{"opts"}
-    DIM i
+FUNC FindOptAt(spec AS MAP, long_name$, short_name$) AS INTEGER
+    DIM opts AS ARRAY = spec{"opts"}
+    DIM i AS INTEGER
     FOR i = 0 TO LEN(opts) - 1
-        DIM o = opts[i]
+        DIM o AS MAP = opts[i]
         IF LEN(long_name$) > 0 AND o{"long"} = long_name$ THEN RETURN i
         IF LEN(short_name$) > 0 AND o{"short"} = short_name$ THEN RETURN i
     NEXT i
     RETURN -1
 ENDFUNC
 
-FUNC FindCmdAt(spec, name$)
-    DIM cmds = spec{"cmds"}
-    DIM i
+FUNC FindCmdAt(spec AS MAP, name$) AS INTEGER
+    DIM cmds AS ARRAY = spec{"cmds"}
+    DIM i AS INTEGER
     FOR i = 0 TO LEN(cmds) - 1
         IF cmds[i]{"cmdname"} = name$ THEN RETURN i
     NEXT i
@@ -141,23 +141,23 @@ ENDFUNC
 ' A subcommand reads its own options and the tool's. The merged copy is built
 ' per parse instead of written into the attached spec, so the declared
 ' subcommand keeps its own option list for a later parse.
-FUNC MergedSpec(parent, chosen)
+FUNC MergedSpec(parent AS MAP, chosen AS MAP) AS MAP
     DIM merged AS MAP
     INIT(merged, chosen{"name"}, chosen{"about"})
     merged{"cmdname"} = chosen{"cmdname"}
     merged{"version"} = parent{"version"}
-    DIM own = chosen{"opts"}
-    DIM i
+    DIM own AS ARRAY = chosen{"opts"}
+    DIM i AS INTEGER
     FOR i = 0 TO LEN(own) - 1
         merged{"opts"} = APPEND(merged{"opts"}, own[i])
     NEXT i
-    DIM tool_opts = parent{"opts"}
+    DIM tool_opts AS ARRAY = parent{"opts"}
     FOR i = 0 TO LEN(tool_opts) - 1
         IF FindOptAt(merged, tool_opts[i]{"long"}, tool_opts[i]{"short"}) < 0 THEN
             merged{"opts"} = APPEND(merged{"opts"}, tool_opts[i])
         ENDIF
     NEXT i
-    DIM wanted = chosen{"args"}
+    DIM wanted AS ARRAY = chosen{"args"}
     FOR i = 0 TO LEN(wanted) - 1
         merged{"args"} = APPEND(merged{"args"}, wanted[i])
     NEXT i
@@ -165,9 +165,9 @@ FUNC MergedSpec(parent, chosen)
 ENDFUNC
 
 ' Every option starts at its default, so a caller never has to test presence.
-SUB SeedDefaults(spec, got)
-    DIM opts = spec{"opts"}
-    DIM i
+SUB SeedDefaults(spec AS MAP, got AS MAP)
+    DIM opts AS ARRAY = spec{"opts"}
+    DIM i AS INTEGER
     FOR i = 0 TO LEN(opts) - 1
         DIM name$ = opts[i]{"long"}
         ' A repeatable option needs a fresh array per parse. Handing out the
@@ -181,13 +181,13 @@ SUB SeedDefaults(spec, got)
     NEXT i
 ENDSUB
 
-SUB Fail(got, message$)
+SUB Fail(got AS MAP, message$)
     got{"ok"} = FALSE
     IF LEN(got{"error"}) = 0 THEN got{"error"} = message$
 ENDSUB
 
 ' Reads one option and returns how many argv entries it consumed.
-FUNC TakeValue(o, got, argv, at, inline_value$, has_inline)
+FUNC TakeValue(o AS MAP, got AS MAP, argv AS ARRAY, at AS INTEGER, inline_value$, has_inline AS BOOLEAN) AS INTEGER
     DIM kind$ = o{"kind"}
     DIM key$ = o{"long"}
     IF kind$ = KIND_FLAG THEN
@@ -200,7 +200,7 @@ FUNC TakeValue(o, got, argv, at, inline_value$, has_inline)
     ENDIF
 
     DIM raw$ = ""
-    DIM used = 1
+    DIM used AS INTEGER = 1
     IF has_inline THEN
         raw$ = inline_value$
     ELSE
@@ -226,11 +226,11 @@ FUNC TakeValue(o, got, argv, at, inline_value$, has_inline)
     RETURN used
 ENDFUNC
 
-FUNC LooksNumeric(text$)
+FUNC LooksNumeric(text$) AS BOOLEAN
     IF LEN(text$) = 0 THEN RETURN FALSE
-    DIM digits = 0
-    DIM dots = 0
-    DIM i
+    DIM digits AS INTEGER = 0
+    DIM dots AS INTEGER = 0
+    DIM i AS INTEGER
     FOR i = 0 TO LEN(text$) - 1
         DIM ch$ = MID$(text$, i, 1)
         IF ch$ >= "0" AND ch$ <= "9" THEN
@@ -248,10 +248,10 @@ ENDFUNC
 
 ' Parses one spec's options out of argv starting at `from`, stopping at the
 ' first bare word when the spec has subcommands. Returns the result map.
-FUNC ParseInto(spec, got, argv, from, stop_at_word)
-    DIM i = from
-    DIM only_positionals = 0
-    DIM positionals = []
+FUNC ParseInto(spec AS MAP, got AS MAP, argv AS ARRAY, from AS INTEGER, stop_at_word AS INTEGER) AS MAP
+    DIM i AS INTEGER = from
+    DIM only_positionals AS INTEGER = 0
+    DIM positionals AS ARRAY = []
 
     DO WHILE i <= LEN(argv) - 1
         DIM token$ = argv[i]
@@ -270,10 +270,10 @@ FUNC ParseInto(spec, got, argv, from, stop_at_word)
 
         IF STARTSWITH(token$, "--") THEN
             DIM body$ = MID$(token$, 2, LEN(token$) - 2)
-            DIM eq = INSTR(body$, "=")
+            DIM eq AS INTEGER = INSTR(body$, "=")
             DIM name$ = body$
             DIM inline$ = ""
-            DIM has_inline = FALSE
+            DIM has_inline AS BOOLEAN = FALSE
             IF eq >= 0 THEN
                 name$ = LEFT$(body$, eq)
                 inline$ = MID$(body$, eq + 1, LEN(body$) - eq - 1)
@@ -289,7 +289,7 @@ FUNC ParseInto(spec, got, argv, from, stop_at_word)
                 i = i + 1
                 CONTINUEDO
             ENDIF
-            DIM at = FindOptAt(spec, name$, "")
+            DIM at AS INTEGER = FindOptAt(spec, name$, "")
             IF at < 0 THEN
                 Fail(got, "unknown option --" + name$)
                 i = i + 1
@@ -301,15 +301,15 @@ FUNC ParseInto(spec, got, argv, from, stop_at_word)
 
         IF STARTSWITH(token$, "-") AND LEN(token$) > 1 THEN
             DIM letters$ = MID$(token$, 1, LEN(token$) - 1)
-            DIM k
-            DIM consumed = 1
+            DIM k AS INTEGER
+            DIM consumed AS INTEGER = 1
             FOR k = 0 TO LEN(letters$) - 1
                 DIM letter$ = MID$(letters$, k, 1)
                 IF letter$ = "h" THEN
                     got{"help"} = TRUE
                     CONTINUEFOR
                 ENDIF
-                DIM sat = FindOptAt(spec, "", letter$)
+                DIM sat AS INTEGER = FindOptAt(spec, "", letter$)
                 IF sat < 0 THEN
                     Fail(got, "unknown option -" + letter$)
                     CONTINUEFOR
@@ -345,7 +345,7 @@ ENDFUNC
 ' does not. Only an entry that carries a directory separator or an .exe suffix
 ' counts as that path - a bare word is a command or a positional, even when a
 ' directory of the same name happens to exist.
-FUNC LooksLikeProgramPath(text$)
+FUNC LooksLikeProgramPath(text$) AS BOOLEAN
     IF LEN(text$) = 0 ORELSE STARTSWITH(text$, "-") THEN RETURN FALSE
     IF ENDSWITH(LCASE$(text$), ".exe") THEN RETURN TRUE
     IF INSTR(text$, "/") >= 0 ORELSE INSTR(text$, CHR$(92)) >= 0 THEN RETURN FILE.EXISTS(text$)
@@ -355,11 +355,11 @@ ENDFUNC
 ' What the user actually typed: OS.ARGS without the leading program path,
 ' which both backends put there. Useful for asking whether any argument was
 ' given at all before handing the rest to PARSE.
-EXPORT FUNC ARGV()
-    DIM raw = OS.ARGS()
-    DIM out = []
-    DIM i
-    DIM start = 0
+EXPORT FUNC ARGV() AS VARIANT
+    DIM raw AS VARIANT = OS.ARGS()
+    DIM out AS ARRAY = []
+    DIM i AS VARIANT
+    DIM start AS INTEGER = 0
     IF LEN(raw) > 0 THEN
         IF LooksLikeProgramPath(raw[0]) ORELSE ENDSWITH(LCASE$(raw[0]), ".jdb") THEN start = 1
     ENDIF
@@ -369,7 +369,7 @@ EXPORT FUNC ARGV()
     RETURN out
 ENDFUNC
 
-EXPORT FUNC PARSE(spec, argv)
+EXPORT FUNC PARSE(spec AS MAP, argv AS ARRAY) AS MAP
     DIM got AS MAP
     got{"ok"} = TRUE
     got{"error"} = ""
@@ -379,24 +379,24 @@ EXPORT FUNC PARSE(spec, argv)
     got{"args"} = []
     SeedDefaults(spec, got)
 
-    DIM start = 0
+    DIM start AS INTEGER = 0
     IF LEN(argv) > 0 THEN
         IF LooksLikeProgramPath(argv[0]) THEN start = 1
     ENDIF
 
-    DIM has_cmds = 0
+    DIM has_cmds AS INTEGER = 0
     IF LEN(spec{"cmds"}) > 0 THEN has_cmds = 1
 
     got = ParseInto(spec, got, argv, start, has_cmds)
 
     IF LEN(got{"command"}) > 0 THEN
-        DIM cat = FindCmdAt(spec, got{"command"})
+        DIM cat AS INTEGER = FindCmdAt(spec, got{"command"})
         IF cat < 0 THEN
             Fail(got, "unknown command " + got{"command"})
             RETURN got
         ENDIF
-        DIM chosen = spec{"cmds"}[cat]
-        DIM effective = MergedSpec(spec, chosen)
+        DIM chosen AS MAP = spec{"cmds"}[cat]
+        DIM effective AS MAP = MergedSpec(spec, chosen)
         SeedDefaults(chosen, got)
         got = ParseInto(effective, got, argv, got{"rest_at"}, 0)
         CheckRequired(effective, got)
@@ -412,11 +412,11 @@ EXPORT FUNC PARSE(spec, argv)
     RETURN got
 ENDFUNC
 
-SUB CheckRequired(spec, got)
+SUB CheckRequired(spec AS MAP, got AS MAP)
     IF got{"help"} ORELSE got{"wantversion"} THEN RETURN
-    DIM wanted = spec{"args"}
-    DIM given = got{"args"}
-    DIM i
+    DIM wanted AS ARRAY = spec{"args"}
+    DIM given AS ARRAY = got{"args"}
+    DIM i AS INTEGER
     FOR i = 0 TO LEN(wanted) - 1
         IF wanted[i]{"required"} AND i > LEN(given) - 1 THEN
             Fail(got, "missing argument " + wanted[i]{"name"})
@@ -424,12 +424,12 @@ SUB CheckRequired(spec, got)
     NEXT i
 ENDSUB
 
-FUNC UsageLine$(spec)
+FUNC UsageLine$(spec AS MAP)
     DIM parts$ = "usage: " + spec{"name"}
     IF LEN(spec{"opts"}) > 0 THEN parts$ = parts$ + " [options]"
     IF LEN(spec{"cmds"}) > 0 THEN parts$ = parts$ + " <command>"
-    DIM wanted = spec{"args"}
-    DIM i
+    DIM wanted AS ARRAY = spec{"args"}
+    DIM i AS INTEGER
     FOR i = 0 TO LEN(wanted) - 1
         IF wanted[i]{"required"} THEN
             parts$ = parts$ + " <" + wanted[i]{"name"} + ">"
@@ -440,7 +440,7 @@ FUNC UsageLine$(spec)
     RETURN parts$
 ENDFUNC
 
-FUNC OptLabel$(o)
+FUNC OptLabel$(o AS MAP)
     DIM label$ = "  "
     IF LEN(o{"short"}) > 0 THEN
         label$ = label$ + "-" + o{"short"} + ", "
@@ -455,35 +455,35 @@ FUNC OptLabel$(o)
 ENDFUNC
 
 ' Left column width, so options, arguments and commands line up together.
-FUNC ColumnWidth(spec)
-    DIM widest = 12
-    DIM opts = spec{"opts"}
-    DIM i
+FUNC ColumnWidth(spec AS MAP) AS INTEGER
+    DIM widest AS INTEGER = 12
+    DIM opts AS ARRAY = spec{"opts"}
+    DIM i AS INTEGER
     FOR i = 0 TO LEN(opts) - 1
-        DIM w = LEN(OptLabel$(opts[i]))
+        DIM w AS INTEGER = LEN(OptLabel$(opts[i]))
         IF w > widest THEN widest = w
     NEXT i
-    DIM cmds = spec{"cmds"}
+    DIM cmds AS ARRAY = spec{"cmds"}
     FOR i = 0 TO LEN(cmds) - 1
-        DIM cw = LEN(cmds[i]{"cmdname"}) + 2
+        DIM cw AS INTEGER = LEN(cmds[i]{"cmdname"}) + 2
         IF cw > widest THEN widest = cw
     NEXT i
-    DIM wanted = spec{"args"}
+    DIM wanted AS ARRAY = spec{"args"}
     FOR i = 0 TO LEN(wanted) - 1
-        DIM aw = LEN(wanted[i]{"name"}) + 2
+        DIM aw AS INTEGER = LEN(wanted[i]{"name"}) + 2
         IF aw > widest THEN widest = aw
     NEXT i
     RETURN widest + 2
 ENDFUNC
 
-EXPORT FUNC HELP$(spec)
+EXPORT FUNC HELP$(spec AS MAP)
     DIM nl$ = CHR$(10)
-    DIM width = ColumnWidth(spec)
+    DIM width AS INTEGER = ColumnWidth(spec)
     DIM out$ = UsageLine$(spec) + nl$
     IF LEN(spec{"about"}) > 0 THEN out$ = out$ + nl$ + spec{"about"} + nl$
 
-    DIM wanted = spec{"args"}
-    DIM i
+    DIM wanted AS ARRAY = spec{"args"}
+    DIM i AS INTEGER
     IF LEN(wanted) > 0 THEN
         out$ = out$ + nl$ + "arguments:" + nl$
         FOR i = 0 TO LEN(wanted) - 1
@@ -491,7 +491,7 @@ EXPORT FUNC HELP$(spec)
         NEXT i
     ENDIF
 
-    DIM opts = spec{"opts"}
+    DIM opts AS ARRAY = spec{"opts"}
     out$ = out$ + nl$ + "options:" + nl$
     FOR i = 0 TO LEN(opts) - 1
         DIM line_text$ = RPAD$(OptLabel$(opts[i]), width, " ") + opts[i]{"help"}
@@ -504,7 +504,7 @@ EXPORT FUNC HELP$(spec)
         out$ = out$ + RPAD$("      --version", width, " ") + "show the version" + nl$
     ENDIF
 
-    DIM cmds = spec{"cmds"}
+    DIM cmds AS ARRAY = spec{"cmds"}
     IF LEN(cmds) > 0 THEN
         out$ = out$ + nl$ + "commands:" + nl$
         FOR i = 0 TO LEN(cmds) - 1
@@ -517,18 +517,18 @@ ENDFUNC
 ' The exit status to leave behind after DONE said to stop: 2 when the command
 ' line was wrong, which is what a shell expects from a tool called incorrectly,
 ' and 0 when help or the version was all that was wanted.
-EXPORT FUNC STATUS(got)
+EXPORT FUNC STATUS(got AS MAP) AS INTEGER
     IF NOT got{"ok"} THEN RETURN 2
     RETURN 0
 ENDFUNC
 
 ' TRUE when the program should stop: help or version was asked for, or the
 ' command line did not parse. The message goes to stdout either way.
-EXPORT FUNC DONE(spec, got)
+EXPORT FUNC DONE(spec AS MAP, got AS MAP) AS BOOLEAN
     IF got{"help"} THEN
         ' `tool build --help` is a question about build, not about tool.
         IF LEN(got{"command"}) > 0 THEN
-            DIM cat = FindCmdAt(spec, got{"command"})
+            DIM cat AS INTEGER = FindCmdAt(spec, got{"command"})
             IF cat >= 0 THEN
                 PRINT HELP$(MergedSpec(spec, spec{"cmds"}[cat]))
                 RETURN TRUE

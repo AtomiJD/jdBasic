@@ -19,9 +19,9 @@ IMPORT CONF, YAML, NUMFMT, TMPL
 ' Texts by "locale|key", the locale normalized.
 DIM gTexts AS MAP
 ' Plural rules as parallel rows: language, category, rule text.
-DIM gRuleLangs = []
-DIM gRuleCats = []
-DIM gRuleTexts = []
+DIM gRuleLangs AS ARRAY = []
+DIM gRuleCats AS ARRAY = []
+DIM gRuleTexts AS ARRAY = []
 DIM gState AS MAP
 gState{"current"} = "en"
 gState{"default"} = "en"
@@ -32,9 +32,9 @@ gState{"rules"} = 0
 ' A language tag in its usual spelling: "DE_at" -> "de-AT",
 ' "zh-hant-tw" -> "zh-Hant-TW".
 EXPORT FUNC NORMALIZE$(tag$)
-    DIM parts = SPLIT(REPLACE$(TRIM$(tag$), "_", "-"), "-")
+    DIM parts AS ARRAY = SPLIT(REPLACE$(TRIM$(tag$), "_", "-"), "-")
     DIM out$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(parts) - 1
         DIM part$ = parts[k]
         IF part$ <> "" THEN
@@ -55,9 +55,9 @@ EXPORT FUNC NORMALIZE$(tag$)
     RETURN out$
 ENDFUNC
 
-FUNC IsDigits(text$)
+FUNC IsDigits(text$) AS BOOLEAN
     IF LEN(text$) = 0 THEN RETURN FALSE
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(text$) - 1
         DIM ch$ = MID$(text$, k, 1)
         IF ch$ < "0" ORELSE ch$ > "9" THEN RETURN FALSE
@@ -67,7 +67,7 @@ ENDFUNC
 
 FUNC LangOf$(locale$)
     DIM tag$ = NORMALIZE$(locale$)
-    DIM cut = CINT(INSTR(tag$, "-"))
+    DIM cut AS INTEGER = CINT(INSTR(tag$, "-"))
     IF cut < 0 THEN RETURN tag$
     RETURN LEFT$(tag$, cut)
 ENDFUNC
@@ -102,25 +102,25 @@ ENDFUNC
 
 ' The locales a lookup tries in turn: the locale, then with its last part
 ' taken off, down to the language, then the default locale and its chain.
-EXPORT FUNC FALLBACKS(locale$ = "")
-    DIM chain = []
+EXPORT FUNC FALLBACKS(locale$ = "") AS ARRAY
+    DIM chain AS ARRAY = []
     AddChain(chain, Pick$(locale$))
     DIM d$ = gState{"default"}
     AddChain(chain, d$)
     RETURN chain
 ENDFUNC
 
-SUB AddChain(chain, tag$)
+SUB AddChain(chain AS ARRAY, tag$)
     DIM rest$ = tag$
     DO WHILE rest$ <> ""
-        DIM seen = FALSE
-        DIM k = 0
+        DIM seen AS BOOLEAN = FALSE
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(chain) - 1
             DIM have$ = chain[k]
             IF have$ = rest$ THEN seen = TRUE
         NEXT k
         IF NOT seen THEN PUSH(chain, rest$)
-        DIM cut = -1
+        DIM cut AS INTEGER = -1
         FOR k = 0 TO LEN(rest$) - 1
             IF MID$(rest$, k, 1) = "-" THEN cut = k
         NEXT k
@@ -141,21 +141,21 @@ ENDSUB
 
 ' The texts of a map, nested maps as dotted keys ("menu.file.open");
 ' the number of texts added.
-EXPORT FUNC ADDMAP(locale$, catalog)
-    DIM added = CLNG(Walk(NORMALIZE$(locale$), "", catalog))
+EXPORT FUNC ADDMAP(locale$, catalog AS VARIANT) AS VARIANT
+    DIM added AS INTEGER = CLNG(Walk(NORMALIZE$(locale$), "", catalog))
     RETURN added
 ENDFUNC
 
-FUNC Walk(tag$, prefix$, node)
+FUNC Walk(tag$, prefix$, node AS VARIANT) AS INTEGER
     IF TYPEOF(node) <> "OBJECT" THEN RETURN 0
-    DIM added = 0
-    DIM names = MAP.KEYS(node)
-    DIM k = 0
+    DIM added AS INTEGER = 0
+    DIM names AS ARRAY = MAP.KEYS(node)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM name$ = names[k]
         DIM full$ = name$
         IF prefix$ <> "" THEN full$ = prefix$ + "." + name$
-        DIM v = node{name$}
+        DIM v AS VARIANT = node{name$}
         DIM kind$ = TYPEOF(v)
         IF kind$ = "OBJECT" THEN
             added = added + CLNG(Walk(tag$, full$, v))
@@ -173,22 +173,22 @@ ENDFUNC
 
 ' A catalog from text in "json", "yaml", "toml" or "ini"; INI sections
 ' become the first part of a dotted key.
-EXPORT FUNC LOADTEXT(locale$, text$, fmt$)
+EXPORT FUNC LOADTEXT(locale$, text$, fmt$) AS INTEGER
     DIM kind$ = LCASE$(TRIM$(fmt$))
     IF kind$ = "json" THEN
-        DIM parsed = JSON.PARSE(text$)
+        DIM parsed AS MAP = JSON.PARSE(text$)
         RETURN CLNG(Walk(NORMALIZE$(locale$), "", parsed))
     ENDIF
     IF kind$ = "yaml" ORELSE kind$ = "yml" THEN
-        DIM tree = YAML.PARSE(text$)
+        DIM tree AS MAP = YAML.PARSE(text$)
         RETURN CLNG(Walk(NORMALIZE$(locale$), "", tree))
     ENDIF
     IF kind$ = "toml" THEN
-        DIM toml = CONF.TOML_TEXT(text$)
+        DIM toml AS MAP = CONF.TOML_TEXT(text$)
         RETURN CLNG(Walk(NORMALIZE$(locale$), "", toml))
     ENDIF
     IF kind$ = "ini" THEN
-        DIM ini = CONF.INI_TEXT(text$)
+        DIM ini AS MAP = CONF.INI_TEXT(text$)
         RETURN CLNG(Walk(NORMALIZE$(locale$), "", ini))
     ENDIF
     THROW "I18N.LOADTEXT: unknown format " + fmt$
@@ -196,10 +196,10 @@ EXPORT FUNC LOADTEXT(locale$, text$, fmt$)
 ENDFUNC
 
 ' A catalog file; the format comes from its extension.
-EXPORT FUNC LOADFILE(locale$, path$)
+EXPORT FUNC LOADFILE(locale$, path$) AS INTEGER
     IF NOT FILE.EXISTS(path$) THEN THROW "I18N.LOADFILE: no file " + path$
-    DIM dot_at = -1
-    DIM k = 0
+    DIM dot_at AS INTEGER = -1
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(path$) - 1
         IF MID$(path$, k, 1) = "." THEN dot_at = k
     NEXT k
@@ -210,9 +210,9 @@ ENDFUNC
 
 ' The texts of a locale are forgotten; "" forgets every catalog.
 EXPORT SUB FORGET(locale$ = "")
-    DIM names = MAP.KEYS(gTexts)
+    DIM names AS ARRAY = MAP.KEYS(gTexts)
     DIM prefix$ = NORMALIZE$(locale$) + "|"
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM name$ = names[k]
         IF locale$ = "" ORELSE LEFT$(name$, LEN(prefix$)) = prefix$ THEN MAP.DELETE(gTexts, name$)
@@ -221,8 +221,8 @@ ENDSUB
 
 ' The locale of the chain that has the key, or "".
 FUNC FoundIn$(key$, locale$)
-    DIM chain = FALLBACKS(locale$)
-    DIM k = 0
+    DIM chain AS ARRAY = FALLBACKS(locale$)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(chain) - 1
         DIM tag$ = chain[k]
         IF MAP.EXISTS(gTexts, tag$ + "|" + key$) THEN RETURN tag$
@@ -231,13 +231,13 @@ FUNC FoundIn$(key$, locale$)
 ENDFUNC
 
 ' Whether a key has a text in the chain of the locale.
-EXPORT FUNC HAS(key$, locale$ = "")
+EXPORT FUNC HAS(key$, locale$ = "") AS BOOLEAN
     RETURN FoundIn$(key$, locale$) <> ""
 ENDFUNC
 
 ' The text of a key with its placeholders filled from vars; the key itself
 ' when no locale of the chain has it.
-EXPORT FUNC T$(key$, values = 0, locale$ = "")
+EXPORT FUNC T$(key$, values AS VARIANT = 0, locale$ = "")
     DIM tag$ = FoundIn$(key$, locale$)
     IF tag$ = "" THEN RETURN key$
     DIM text$ = gTexts{tag$ + "|" + key$}
@@ -247,7 +247,7 @@ ENDFUNC
 ' The text of key.<category> for a count, where the category comes from the
 ' plural rules of the locale; key.other when that category has no text.
 ' {count} holds the count as it was given.
-EXPORT FUNC N$(key$, number, values = 0, locale$ = "")
+EXPORT FUNC N$(key$, number AS VARIANT, values AS VARIANT = 0, locale$ = "")
     DIM amount$ = ""
     IF TYPEOF(number) = "STRING" THEN
         DIM given$ = number
@@ -265,11 +265,11 @@ EXPORT FUNC N$(key$, number, values = 0, locale$ = "")
     IF tag$ = "" THEN RETURN key$
     DIM filled AS MAP
     IF TYPEOF(values) = "OBJECT" THEN
-        DIM names = MAP.KEYS(values)
-        DIM k = 0
+        DIM names AS ARRAY = MAP.KEYS(values)
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(names) - 1
             DIM name$ = names[k]
-            DIM v = values{name$}
+            DIM v AS STRING = values{name$}
             filled{name$} = v
         NEXT k
     ENDIF
@@ -280,11 +280,11 @@ ENDFUNC
 
 ' {name} replaced by vars{name}; {{ and }} give a brace; a placeholder
 ' without a value stays as it is.
-EXPORT FUNC FILL$(text$, values = 0)
-    DIM has_vars = (TYPEOF(values) = "OBJECT")
+EXPORT FUNC FILL$(text$, values AS VARIANT = 0)
+    DIM has_vars AS BOOLEAN = (TYPEOF(values) = "OBJECT")
     DIM out$ = ""
-    DIM k = 0
-    DIM n = LEN(text$)
+    DIM k AS INTEGER = 0
+    DIM n AS INTEGER = LEN(text$)
     DO WHILE k < n
         DIM ch$ = MID$(text$, k, 1)
         IF ch$ = "{" ANDALSO k + 1 < n ANDALSO MID$(text$, k + 1, 1) = "{" THEN
@@ -294,7 +294,7 @@ EXPORT FUNC FILL$(text$, values = 0)
             out$ = out$ + "}"
             k = k + 2
         ELSEIF ch$ = "{" THEN
-            DIM close = CINT(INSTR(k + 1, text$, "}"))
+            DIM close AS INTEGER = CINT(INSTR(k + 1, text$, "}"))
             IF close < 0 THEN
                 out$ = out$ + MID$(text$, k, n)
                 k = n
@@ -313,7 +313,7 @@ EXPORT FUNC FILL$(text$, values = 0)
     RETURN out$
 ENDFUNC
 
-FUNC ValueText$(v)
+FUNC ValueText$(v AS VARIANT)
     DIM kind$ = TYPEOF(v)
     IF kind$ = "STRING" THEN
         DIM s$ = v
@@ -328,17 +328,17 @@ FUNC ValueText$(v)
     RETURN "" + v
 ENDFUNC
 
-FUNC NumberText$(x)
+FUNC NumberText$(x AS DOUBLE)
     IF x = INT(x) ANDALSO ABS(x) < 9007199254740992 THEN RETURN STR$(CLNG(x))
     RETURN STR$(x)
 ENDFUNC
 
 ' Every key a locale has texts for, sorted.
-EXPORT FUNC KEYS(locale$)
+EXPORT FUNC KEYS(locale$) AS ARRAY
     DIM prefix$ = NORMALIZE$(locale$) + "|"
-    DIM names = MAP.KEYS(gTexts)
-    DIM out = []
-    DIM k = 0
+    DIM names AS ARRAY = MAP.KEYS(gTexts)
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM name$ = names[k]
         IF LEFT$(name$, LEN(prefix$)) = prefix$ THEN PUSH(out, MID$(name$, LEN(prefix$), LEN(name$)))
@@ -349,7 +349,7 @@ ENDFUNC
 ' ---- plural rules (CLDR) ----
 
 SUB EnsureRules()
-    DIM loaded = gState{"rules"}
+    DIM loaded AS INTEGER = CLNG(gState{"rules"})
     IF loaded = 0 THEN
         gState{"rules"} = 1
         PutRule("en", "one", "i in 1 and v in 0")
@@ -363,8 +363,8 @@ SUB EnsureRules()
 ENDSUB
 
 SUB PutRule(lang$, category$, rule$)
-    DIM k = 0
-    DIM at = -1
+    DIM k AS INTEGER = 0
+    DIM at AS INTEGER = -1
     FOR k = 0 TO LEN(gRuleLangs) - 1
         DIM l$ = gRuleLangs[k]
         DIM c$ = gRuleCats[k]
@@ -387,11 +387,11 @@ EXPORT SUB ADDRULE(lang$, category$, rule$)
 ENDSUB
 
 ' The rules of a language as a map of category to rule text.
-EXPORT FUNC RULES(lang$)
+EXPORT FUNC RULES(lang$) AS MAP
     EnsureRules()
     DIM out AS MAP
     DIM want$ = LCASE$(TRIM$(lang$))
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gRuleLangs) - 1
         DIM l$ = gRuleLangs[k]
         IF l$ = want$ THEN
@@ -406,7 +406,7 @@ ENDFUNC
 ' The CLDR plural category of a number in a locale: zero, one, two, few,
 ' many or other. A number given as text keeps its visible decimals, so "1"
 ' and "1.0" can differ.
-EXPORT FUNC PLURAL$(number, locale$ = "")
+EXPORT FUNC PLURAL$(number AS VARIANT, locale$ = "")
     EnsureRules()
     DIM text$ = ""
     IF TYPEOF(number) = "STRING" THEN
@@ -418,7 +418,7 @@ EXPORT FUNC PLURAL$(number, locale$ = "")
     IF LEFT$(text$, 1) = "-" ORELSE LEFT$(text$, 1) = "+" THEN text$ = MID$(text$, 1, LEN(text$))
     DIM int$ = text$
     DIM frac$ = ""
-    DIM dot_at = CINT(INSTR(text$, "."))
+    DIM dot_at AS INTEGER = CINT(INSTR(text$, "."))
     IF dot_at >= 0 THEN
         int$ = LEFT$(text$, dot_at)
         frac$ = MID$(text$, dot_at + 1, LEN(text$))
@@ -440,11 +440,11 @@ EXPORT FUNC PLURAL$(number, locale$ = "")
     ops{"e"} = 0
     ops{"c"} = 0
     DIM lang$ = LangOf$(Pick$(locale$))
-    DIM order = ["zero", "one", "two", "few", "many"]
-    DIM o = 0
+    DIM order AS ARRAY = ["zero", "one", "two", "few", "many"]
+    DIM o AS INTEGER = 0
     FOR o = 0 TO LEN(order) - 1
         DIM want$ = order[o]
-        DIM k = 0
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(gRuleLangs) - 1
             DIM l$ = gRuleLangs[k]
             DIM c$ = gRuleCats[k]
@@ -458,15 +458,15 @@ EXPORT FUNC PLURAL$(number, locale$ = "")
 ENDFUNC
 
 ' A rule: conditions joined by "and", those groups joined by "or".
-FUNC RuleHolds(rule$, ops)
+FUNC RuleHolds(rule$, ops AS MAP) AS BOOLEAN
     IF TRIM$(rule$) = "" THEN RETURN FALSE
-    DIM alternatives = SPLIT(rule$, " or ")
-    DIM a = 0
+    DIM alternatives AS ARRAY = SPLIT(rule$, " or ")
+    DIM a AS INTEGER = 0
     FOR a = 0 TO LEN(alternatives) - 1
         DIM alt$ = alternatives[a]
-        DIM conditions = SPLIT(alt$, " and ")
-        DIM all_hold = TRUE
-        DIM c = 0
+        DIM conditions AS ARRAY = SPLIT(alt$, " and ")
+        DIM all_hold AS BOOLEAN = TRUE
+        DIM c AS INTEGER = 0
         FOR c = 0 TO LEN(conditions) - 1
             DIM cond$ = conditions[c]
             IF NOT ConditionHolds(cond$, ops) THEN all_hold = FALSE
@@ -478,10 +478,10 @@ ENDFUNC
 
 ' One condition: an operand, an optional "mod m" or "% m", then in, not in,
 ' =, !=, within or not within, then values and ranges like 0,1 or 2..4.
-FUNC ConditionHolds(cond$, ops)
-    DIM words = SPLIT(TRIM$(cond$), " ")
-    DIM parts = []
-    DIM k = 0
+FUNC ConditionHolds(cond$, ops AS MAP) AS BOOLEAN
+    DIM words AS ARRAY = SPLIT(TRIM$(cond$), " ")
+    DIM parts AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(words) - 1
         DIM w$ = words[k]
         IF w$ <> "" THEN PUSH(parts, w$)
@@ -489,16 +489,16 @@ FUNC ConditionHolds(cond$, ops)
     IF LEN(parts) < 3 THEN THROW "I18N: a plural condition needs an operand, a relation and values: " + cond$
     DIM operand$ = parts[0]
     IF NOT MAP.EXISTS(ops, operand$) THEN THROW "I18N: unknown plural operand " + operand$
-    DIM x = ops{operand$}
-    DIM at = 1
+    DIM x AS DOUBLE = ops{operand$}
+    DIM at AS INTEGER = 1
     DIM head$ = parts[at]
     IF head$ = "mod" ORELSE head$ = "%" THEN
         DIM m_text$ = parts[at + 1]
-        DIM modulus = VAL(m_text$)
+        DIM modulus AS DOUBLE = VAL(m_text$)
         x = x - INT(x / modulus) * modulus
         at = at + 2
     ENDIF
-    DIM negate = FALSE
+    DIM negate AS BOOLEAN = FALSE
     DIM relation$ = parts[at]
     IF relation$ = "not" THEN
         negate = TRUE
@@ -516,14 +516,14 @@ FUNC ConditionHolds(cond$, ops)
         DIM piece$ = parts[k]
         values$ = values$ + piece$
     NEXT k
-    DIM whole_only = (relation$ = "in")
-    DIM hit = FALSE
-    DIM items = SPLIT(values$, ",")
+    DIM whole_only AS BOOLEAN = (relation$ = "in")
+    DIM hit AS BOOLEAN = FALSE
+    DIM items AS ARRAY = SPLIT(values$, ",")
     FOR k = 0 TO LEN(items) - 1
         DIM item$ = items[k]
-        DIM low = 0.0
-        DIM high = 0.0
-        DIM span = CINT(INSTR(item$, ".."))
+        DIM low AS DOUBLE = 0.0
+        DIM high AS DOUBLE = 0.0
+        DIM span AS INTEGER = CINT(INSTR(item$, ".."))
         IF span >= 0 THEN
             low = VAL(LEFT$(item$, span))
             high = VAL(MID$(item$, span + 2, LEN(item$)))
@@ -544,27 +544,27 @@ ENDFUNC
 ' The language tags of an Accept-Language header, normalized, highest
 ' quality first and in header order among equal ones; q=0 and * are left
 ' out.
-EXPORT FUNC ACCEPT(header$)
-    DIM tags = []
-    DIM weights = []
-    DIM entries = SPLIT(header$, ",")
-    DIM k = 0
+EXPORT FUNC ACCEPT(header$) AS ARRAY
+    DIM tags AS ARRAY = []
+    DIM weights AS ARRAY = []
+    DIM entries AS ARRAY = SPLIT(header$, ",")
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(entries) - 1
         DIM entry$ = TRIM$(entries[k])
         IF entry$ <> "" THEN
-            DIM pieces = SPLIT(entry$, ";")
+            DIM pieces AS ARRAY = SPLIT(entry$, ";")
             DIM tag$ = TRIM$(pieces[0])
-            DIM q = 1.0
-            DIM p = 0
+            DIM q AS DOUBLE = 1.0
+            DIM p AS INTEGER = 0
             FOR p = 1 TO LEN(pieces) - 1
                 DIM param$ = LCASE$(TRIM$(pieces[p]))
                 IF LEFT$(param$, 2) = "q=" THEN q = VAL(MID$(param$, 2, LEN(param$)))
             NEXT p
             IF tag$ <> "" ANDALSO tag$ <> "*" ANDALSO q > 0 THEN
-                DIM spot = LEN(tags)
-                DIM s = 0
+                DIM spot AS INTEGER = LEN(tags)
+                DIM s AS INTEGER = 0
                 FOR s = LEN(tags) - 1 TO 0 STEP -1
-                    DIM wq = weights[s]
+                    DIM wq AS DOUBLE = weights[s]
                     IF wq < q THEN spot = s
                 NEXT s
                 tags = InsertText(tags, spot, NORMALIZE$(tag$))
@@ -575,9 +575,9 @@ EXPORT FUNC ACCEPT(header$)
     RETURN tags
 ENDFUNC
 
-FUNC InsertText(items, spot, text$)
-    DIM out = []
-    DIM k = 0
+FUNC InsertText(items AS ARRAY, spot AS INTEGER, text$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(items) - 1
         IF k = spot THEN PUSH(out, text$)
         DIM old$ = items[k]
@@ -587,12 +587,12 @@ FUNC InsertText(items, spot, text$)
     RETURN out
 ENDFUNC
 
-FUNC InsertNumber(items, spot, value)
-    DIM out = []
-    DIM k = 0
+FUNC InsertNumber(items AS ARRAY, spot AS INTEGER, value AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(items) - 1
         IF k = spot THEN PUSH(out, value)
-        DIM old = items[k]
+        DIM old AS DOUBLE = items[k]
         PUSH(out, old)
     NEXT k
     IF spot >= LEN(items) THEN PUSH(out, value)
@@ -604,20 +604,20 @@ ENDFUNC
 ' turn: an available locale spelled the same (letter case aside), then its
 ' language alone, then for a bare language the first available locale of
 ' that language. The answer is spelled as in available.
-EXPORT FUNC NEGOTIATE$(preferred, available)
-    DIM wanted = []
+EXPORT FUNC NEGOTIATE$(preferred AS VARIANT, available AS ARRAY)
+    DIM wanted AS ARRAY = []
     IF TYPEOF(preferred) = "STRING" THEN
         DIM header$ = preferred
         wanted = ACCEPT(header$)
     ELSE
-        DIM p = 0
+        DIM p AS INTEGER = 0
         FOR p = 0 TO LEN(preferred) - 1
             DIM given$ = preferred[p]
             PUSH(wanted, given$)
         NEXT p
     ENDIF
-    DIM k = 0
-    DIM a = 0
+    DIM k AS INTEGER = 0
+    DIM a AS INTEGER = 0
     FOR k = 0 TO LEN(wanted) - 1
         DIM want$ = NORMALIZE$(wanted[k])
         FOR a = 0 TO LEN(available) - 1
@@ -642,13 +642,13 @@ ENDFUNC
 
 ' The locale for a JDWEB request from its Accept-Language header, among the
 ' available ones; default$ (or the default locale) when none fits.
-EXPORT FUNC LOCALE_OF$(request, available, default$ = "")
+EXPORT FUNC LOCALE_OF$(request AS VARIANT, available AS ARRAY, default$ = "")
     DIM header$ = ""
     IF TYPEOF(request) = "OBJECT" THEN
         IF MAP.EXISTS(request, "headers") THEN
-            DIM hs = request{"headers"}
+            DIM hs AS VARIANT = request{"headers"}
             IF TYPEOF(hs) = "OBJECT" ANDALSO MAP.EXISTS(hs, "accept-language") THEN
-                DIM raw = hs{"accept-language"}
+                DIM raw AS STRING = hs{"accept-language"}
                 header$ = "" + raw
             ENDIF
         ENDIF
@@ -666,8 +666,8 @@ ENDFUNC
 ' main locale of its language (de-DE, en-US, fr-FR), else en-US.
 EXPORT FUNC NUMFMTLOCALE$(locale$ = "")
     DIM tag$ = Pick$(locale$)
-    DIM known = NUMFMT.LOCALES()
-    DIM k = 0
+    DIM known AS ARRAY = NUMFMT.LOCALES()
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(known) - 1
         DIM have$ = known[k]
         IF NORMALIZE$(have$) = tag$ THEN RETURN have$
@@ -685,12 +685,12 @@ EXPORT FUNC DTLANG$(locale$ = "")
 ENDFUNC
 
 ' A number the way the locale writes it, through NUMFMT.
-EXPORT FUNC NUMBER$(value, decimals = 2, locale$ = "")
+EXPORT FUNC NUMBER$(value AS DOUBLE, decimals AS INTEGER = 2, locale$ = "")
     RETURN NUMFMT.NUMBER$(value, decimals, NUMFMTLOCALE$(locale$))
 ENDFUNC
 
 ' An amount with its currency the way the locale writes it, through NUMFMT.
-EXPORT FUNC CURRENCY$(value, code$ = "EUR", locale$ = "", decimals = 2)
+EXPORT FUNC CURRENCY$(value AS DOUBLE, code$ = "EUR", locale$ = "", decimals AS INTEGER = 2)
     RETURN NUMFMT.CURRENCY$(value, code$, NUMFMTLOCALE$(locale$), decimals)
 ENDFUNC
 
@@ -709,7 +709,7 @@ ENDFUNC
 
 ' The number filter; arg$ is the number of decimals (2).
 EXPORT FUNC FILTER_NUMBER$(text$, arg$)
-    DIM places = 2
+    DIM places AS INTEGER = 2
     IF TRIM$(arg$) <> "" THEN places = CLNG(VAL(arg$))
     RETURN NUMBER$(VAL(text$), places)
 ENDFUNC

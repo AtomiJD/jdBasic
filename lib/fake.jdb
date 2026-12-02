@@ -18,75 +18,75 @@ EXPORT MODULE FAKE
 CONST TWO32 = 4294967296.0
 CONST LETTERS$ = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
-DIM gState = 1
+DIM gState AS DOUBLE = 1
 DIM gLocale$ = "en"
 
-DIM gFirstEn = ["Alice", "Oliver", "Grace", "Henry", "Maya", "Felix", "Nora", "Arthur", _
+DIM gFirstEn AS ARRAY = ["Alice", "Oliver", "Grace", "Henry", "Maya", "Felix", "Nora", "Arthur", _
                 "Iris", "Leo", "Clara", "Hugo", "Ruby", "Milo", "Edith", "Jasper", _
                 "Sylvia", "Rowan", "Agnes", "Theo", "Lydia", "Caspar", "Nell", "Otto"]
-DIM gLastEn = ["Mercer", "Whitfield", "Alder", "Bramley", "Cobb", "Drummond", "Ellery", _
+DIM gLastEn AS ARRAY = ["Mercer", "Whitfield", "Alder", "Bramley", "Cobb", "Drummond", "Ellery", _
                "Fenwick", "Garrick", "Hollis", "Inchbold", "Jarrow", "Kemp", "Lockhart", _
                "Marsden", "Noakes", "Oakley", "Pettigrew", "Quill", "Rutherford", _
                "Stanhope", "Thorne", "Underhill", "Vance"]
-DIM gFirstDe = ["Annika", "Bastian", "Carla", "Dieter", "Elke", "Florian", "Gudrun", _
+DIM gFirstDe AS ARRAY = ["Annika", "Bastian", "Carla", "Dieter", "Elke", "Florian", "Gudrun", _
                 "Hartmut", "Ilse", "Jonas", "Katrin", "Lukas", "Martina", "Niklas", _
                 "Ottilie", "Philipp", "Rike", "Sebastian", "Theresa", "Ulrich", _
                 "Vera", "Wolfgang", "Xenia", "Yannick"]
-DIM gLastDe = ["Albrecht", "Brandtner", "Coels", "Dettmer", "Ehrlich", "Faber", _
+DIM gLastDe AS ARRAY = ["Albrecht", "Brandtner", "Coels", "Dettmer", "Ehrlich", "Faber", _
                "Gerlach", "Hartwig", "Imhoff", "Junghans", "Kellermann", "Lindner", _
                "Marquardt", "Neuhaus", "Oswald", "Pflueger", "Quandt", "Rothmann", _
                "Sauerbier", "Terhaag", "Uhlig", "Vollmer", "Wegener", "Ziegler"]
 
-DIM gCityEn = ["Bristol", "Leeds", "Norwich", "Dundee", "Bath", "York", "Exeter", _
+DIM gCityEn AS ARRAY = ["Bristol", "Leeds", "Norwich", "Dundee", "Bath", "York", "Exeter", _
                "Carlisle", "Galway", "Cork", "Portland", "Boulder", "Savannah", _
                "Duluth", "Halifax", "Kingston", "Geelong", "Hobart"]
-DIM gCityDe = ["Aachen", "Bamberg", "Cottbus", "Detmold", "Emden", "Flensburg", _
+DIM gCityDe AS ARRAY = ["Aachen", "Bamberg", "Cottbus", "Detmold", "Emden", "Flensburg", _
                "Goerlitz", "Hameln", "Ingolstadt", "Jena", "Kempten", "Landshut", _
                "Marburg", "Nordhorn", "Osnabrueck", "Passau", "Rosenheim", "Siegen"]
 
-DIM gStreetEn = ["Alder", "Bakers", "Chapel", "Dover", "Elm", "Foundry", "Granary", _
+DIM gStreetEn AS ARRAY = ["Alder", "Bakers", "Chapel", "Dover", "Elm", "Foundry", "Granary", _
                  "Harbour", "Ivy", "Kiln", "Lantern", "Mill", "Orchard", "Pier", _
                  "Quarry", "Rope", "Saltern", "Tanner"]
-DIM gStreetSuffixEn = ["Street", "Lane", "Road", "Walk", "Row", "Close", "Yard", "Rise"]
-DIM gStreetDe = ["Ahorn", "Birken", "Brunnen", "Domhof", "Eichen", "Fischer", "Garten", _
+DIM gStreetSuffixEn AS ARRAY = ["Street", "Lane", "Road", "Walk", "Row", "Close", "Yard", "Rise"]
+DIM gStreetDe AS ARRAY = ["Ahorn", "Birken", "Brunnen", "Domhof", "Eichen", "Fischer", "Garten", _
                  "Hafen", "Kirch", "Lindenhof", "Muehlen", "Nordwall", "Obst", _
                  "Pfarr", "Rosen", "Schmiede", "Tuchmacher", "Weiden"]
-DIM gStreetSuffixDe = ["strasse", "weg", "gasse", "allee", "platz", "ring"]
+DIM gStreetSuffixDe AS ARRAY = ["strasse", "weg", "gasse", "allee", "platz", "ring"]
 
-DIM gCountryEn = ["United Kingdom", "Ireland", "United States", "Canada", "Australia"]
-DIM gCountryDe = ["Deutschland", "Oesterreich", "Schweiz"]
+DIM gCountryEn AS ARRAY = ["United Kingdom", "Ireland", "United States", "Canada", "Australia"]
+DIM gCountryDe AS ARRAY = ["Deutschland", "Oesterreich", "Schweiz"]
 
-DIM gCompanyEn = ["Northwind", "Blackwater", "Meridian", "Ravenscourt", "Halcyon", _
+DIM gCompanyEn AS ARRAY = ["Northwind", "Blackwater", "Meridian", "Ravenscourt", "Halcyon", _
                   "Pennine", "Silverbeck", "Ashgrove", "Kestrel", "Thornbury", _
                   "Lantern Bay", "Ironbridge"]
-DIM gCompanyTailEn = ["Logistics", "Trading", "Works", "Systems", "Foundry", "Supplies", _
+DIM gCompanyTailEn AS ARRAY = ["Logistics", "Trading", "Works", "Systems", "Foundry", "Supplies", _
                       "Partners", "Mills", "Instruments", "Joinery"]
-DIM gCompanyFormEn = ["Ltd", "PLC", "LLP", "and Sons", "Group"]
-DIM gCompanyDe = ["Nordwind", "Schwarzwasser", "Meridian", "Rabenhof", "Sonnenberg", _
+DIM gCompanyFormEn AS ARRAY = ["Ltd", "PLC", "LLP", "and Sons", "Group"]
+DIM gCompanyDe AS ARRAY = ["Nordwind", "Schwarzwasser", "Meridian", "Rabenhof", "Sonnenberg", _
                   "Westfalen", "Silberbach", "Eschenhof", "Falkenstein", "Dornbusch", _
                   "Laternenbucht", "Eisenbruecke"]
-DIM gCompanyTailDe = ["Logistik", "Handel", "Werke", "Systeme", "Giesserei", "Bedarf", _
+DIM gCompanyTailDe AS ARRAY = ["Logistik", "Handel", "Werke", "Systeme", "Giesserei", "Bedarf", _
                       "Partner", "Muehlen", "Instrumente", "Tischlerei"]
-DIM gCompanyFormDe = ["GmbH", "AG", "KG", "GmbH und Co. KG", "eG"]
+DIM gCompanyFormDe AS ARRAY = ["GmbH", "AG", "KG", "GmbH und Co. KG", "eG"]
 
-DIM gJobEn = ["Warehouse Supervisor", "Cost Accountant", "Field Engineer", _
+DIM gJobEn AS ARRAY = ["Warehouse Supervisor", "Cost Accountant", "Field Engineer", _
               "Buyer", "Quality Inspector", "Dispatch Planner", "Systems Analyst", _
               "Bookkeeper", "Maintenance Fitter", "Account Manager", _
               "Production Scheduler", "Technical Writer"]
-DIM gJobDe = ["Lagerleiter", "Kostenrechner", "Aussendiensttechniker", _
+DIM gJobDe AS ARRAY = ["Lagerleiter", "Kostenrechner", "Aussendiensttechniker", _
               "Einkaeufer", "Qualitaetspruefer", "Versandplaner", "Systemanalytiker", _
               "Buchhalter", "Instandhalter", "Kundenbetreuer", _
               "Fertigungsplaner", "Technischer Redakteur"]
-DIM gDeptEn = ["Sales", "Purchasing", "Production", "Logistics", "Finance", _
+DIM gDeptEn AS ARRAY = ["Sales", "Purchasing", "Production", "Logistics", "Finance", _
                "Engineering", "Support", "Quality"]
-DIM gDeptDe = ["Vertrieb", "Einkauf", "Fertigung", "Logistik", "Finanzen", _
+DIM gDeptDe AS ARRAY = ["Vertrieb", "Einkauf", "Fertigung", "Logistik", "Finanzen", _
                "Technik", "Support", "Qualitaet"]
 
-DIM gDomains = ["example.com", "example.net", "example.org", "test.example"]
-DIM gBanksDe = ["DEUT", "COBA", "GENO", "SOLA", "PBNK", "HYVE"]
-DIM gBanksEn = ["BARC", "LOYD", "NWBK", "HBUK", "MIDL", "ABBY"]
+DIM gDomains AS ARRAY = ["example.com", "example.net", "example.org", "test.example"]
+DIM gBanksDe AS ARRAY = ["DEUT", "COBA", "GENO", "SOLA", "PBNK", "HYVE"]
+DIM gBanksEn AS ARRAY = ["BARC", "LOYD", "NWBK", "HBUK", "MIDL", "ABBY"]
 
-DIM gLorem = ["lorem", "ipsum", "dolor", "sit", "amet", "consectetur", "adipiscing", _
+DIM gLorem AS ARRAY = ["lorem", "ipsum", "dolor", "sit", "amet", "consectetur", "adipiscing", _
               "elit", "sed", "do", "eiusmod", "tempor", "incididunt", "ut", "labore", _
               "et", "dolore", "magna", "aliqua", "enim", "ad", "minim", "veniam", _
               "quis", "nostrud", "exercitation", "ullamco", "laboris", "nisi", _
@@ -98,28 +98,28 @@ DIM gLorem = ["lorem", "ipsum", "dolor", "sit", "amet", "consectetur", "adipisci
 
 ' When above 0, the RNG handle draws come from instead of the generator
 ' written here.
-DIM gRngGen = 0
+DIM gRngGen AS INTEGER = 0
 
 ' Switches to the RNG builtins (xoshiro256**) seeded with n: other values
 ' than SEED gives, the same in both backends. SEED switches back.
-EXPORT SUB SEEDRNG(n)
+EXPORT SUB SEEDRNG(n AS INTEGER)
     IF gRngGen > 0 THEN RNG.FREE(gRngGen)
     gRngGen = RNG.NEW(n)
 ENDSUB
 
 ' Sets where the run starts. The same seed gives the same values in the
 ' same order, on any machine and in either backend.
-EXPORT SUB SEED(n)
+EXPORT SUB SEED(n AS INTEGER)
     IF gRngGen > 0 THEN
         RNG.FREE(gRngGen)
         gRngGen = 0
     ENDIF
-    DIM start = INT(ABS(n)) MOD TWO32
+    DIM start AS DOUBLE = INT(ABS(n)) MOD TWO32
     IF start = 0 THEN start = 1
     gState = start
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 1 TO 8
-        DIM ignored = Advance()
+        DIM ignored AS DOUBLE = Advance()
     NEXT i
 ENDSUB
 
@@ -135,34 +135,34 @@ EXPORT FUNC LOCALE$()
 ENDFUNC
 
 ' A whole number from low to high, both ends included.
-EXPORT FUNC NUMBER(low, high)
+EXPORT FUNC NUMBER(low AS DOUBLE, high AS DOUBLE) AS DOUBLE
     IF high <= low THEN RETURN low
     RETURN low + INT(Unit() * (high - low + 1))
 ENDFUNC
 
 ' A number between low and high, rounded to so many places.
-EXPORT FUNC DECIMAL(low, high, places = 2)
+EXPORT FUNC DECIMAL(low AS DOUBLE, high AS DOUBLE, places AS INTEGER = 2) AS DOUBLE
     RETURN ROUND(low + Unit() * (high - low), places)
 ENDFUNC
 
 ' TRUE that share of the time: CHANCE(0.25) is true one time in four.
-EXPORT FUNC CHANCE(share)
+EXPORT FUNC CHANCE(share AS DOUBLE) AS BOOLEAN
     RETURN Unit() < share
 ENDFUNC
 
 ' One entry of a list, whatever it holds.
-EXPORT FUNC PICK(items)
+EXPORT FUNC PICK(items AS ARRAY) AS VARIANT
     IF LEN(items) = 0 THEN RETURN NONE
     RETURN items[NUMBER(0, LEN(items) - 1)]
 ENDFUNC
 
 ' The same entries in another order.
-EXPORT FUNC SHUFFLE(items)
-    DIM out = Copied(items)
-    DIM i = 0
+EXPORT FUNC SHUFFLE(items AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = Copied(items)
+    DIM i AS INTEGER = 0
     FOR i = LEN(out) - 1 TO 1 STEP -1
-        DIM j = NUMBER(0, i)
-        DIM keep = out[i]
+        DIM j AS INTEGER = NUMBER(0, i)
+        DIM keep AS INTEGER = out[i]
         out[i] = out[j]
         out[j] = keep
     NEXT i
@@ -170,12 +170,12 @@ EXPORT FUNC SHUFFLE(items)
 ENDFUNC
 
 ' So many entries of the list, none of them twice.
-EXPORT FUNC SAMPLE(items, n)
-    DIM mixed = SHUFFLE(items)
-    DIM out = []
-    DIM want = n
+EXPORT FUNC SAMPLE(items AS ARRAY, n AS INTEGER) AS ARRAY
+    DIM mixed AS ARRAY = SHUFFLE(items)
+    DIM out AS ARRAY = []
+    DIM want AS INTEGER = n
     IF want > LEN(mixed) THEN want = LEN(mixed)
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO want - 1
         PUSH(out, mixed[i])
     NEXT i
@@ -202,7 +202,7 @@ ENDFUNC
 EXPORT FUNC USERNAME$()
     DIM first$ = LCASE$(FIRSTNAME$())
     DIM last$ = LCASE$(LASTNAME$())
-    DIM shape = NUMBER(0, 2)
+    DIM shape AS INTEGER = NUMBER(0, 2)
     IF shape = 0 THEN RETURN first$ + "." + last$
     IF shape = 1 THEN RETURN LEFT$(first$, 1) + last$
     RETURN last$ + STR$(NUMBER(10, 99))
@@ -236,7 +236,7 @@ EXPORT FUNC COUNTRY$()
 ENDFUNC
 
 ' street, postcode, city and country as a map.
-EXPORT FUNC ADDRESS()
+EXPORT FUNC ADDRESS() AS MAP
     DIM out AS MAP
     out{"street"} = STREET$()
     out{"postcode"} = POSTCODE$()
@@ -247,7 +247,7 @@ ENDFUNC
 
 ' The same on one line, in the order the locale writes it.
 EXPORT FUNC ADDRESSLINE$()
-    DIM where = ADDRESS()
+    DIM where AS MAP = ADDRESS()
     IF gLocale$ = "de" THEN RETURN where{"street"} + ", " + where{"postcode"} + " " + where{"city"}
     RETURN where{"street"} + ", " + where{"city"} + " " + where{"postcode"}
 ENDFUNC
@@ -309,10 +309,10 @@ ENDFUNC
 ' A date between the two given, both written as YYYY-MM-DD and both
 ' included.
 EXPORT FUNC ISODATE$(from$, to$)
-    DIM first = DayOf(from$)
-    DIM last = DayOf(to$)
+    DIM first AS DOUBLE = DayOf(from$)
+    DIM last AS DOUBLE = DayOf(to$)
     IF last < first THEN
-        DIM keep = first
+        DIM keep AS DOUBLE = first
         first = last
         last = keep
     ENDIF
@@ -330,9 +330,9 @@ EXPORT FUNC WORD$()
     RETURN PICK(gLorem)
 ENDFUNC
 
-EXPORT FUNC WORDS$(n)
-    DIM parts = []
-    DIM i = 0
+EXPORT FUNC WORDS$(n AS DOUBLE)
+    DIM parts AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 1 TO n
         PUSH(parts, WORD$())
     NEXT i
@@ -340,18 +340,18 @@ EXPORT FUNC WORDS$(n)
 ENDFUNC
 
 ' A sentence of so many words, capitalised and closed with a full stop.
-EXPORT FUNC SENTENCE$(words = 0)
-    DIM n = words
+EXPORT FUNC SENTENCE$(words AS INTEGER = 0)
+    DIM n AS INTEGER = words
     IF n <= 0 THEN n = NUMBER(6, 14)
     DIM body$ = WORDS$(n)
     RETURN UCASE$(LEFT$(body$, 1)) + MID$(body$, 1) + "."
 ENDFUNC
 
-EXPORT FUNC PARAGRAPH$(sentences = 0)
-    DIM n = sentences
+EXPORT FUNC PARAGRAPH$(sentences AS INTEGER = 0)
+    DIM n AS INTEGER = sentences
     IF n <= 0 THEN n = NUMBER(3, 6)
-    DIM parts = []
-    DIM i = 0
+    DIM parts AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 1 TO n
         PUSH(parts, SENTENCE$(0))
     NEXT i
@@ -368,22 +368,22 @@ EXPORT FUNC UUID$()
 ENDFUNC
 
 ' A reference of the shape a system hands out: a prefix and a number.
-EXPORT FUNC ID$(prefix$, digits = 6)
+EXPORT FUNC ID$(prefix$, digits AS INTEGER = 6)
     RETURN prefix$ + Digits$(digits)
 ENDFUNC
 
 ' ── tables ─────────────────────────────────────────────────────
 
 ' The column names a spec asks for, in the order it names them.
-EXPORT FUNC FIELDS(spec)
+EXPORT FUNC FIELDS(spec AS MAP) AS ARRAY
     RETURN MAP.KEYS(spec)
 ENDFUNC
 
 ' One row: the value for each field of the spec, in the same order.
-EXPORT FUNC ROW(spec, at = 1)
-    DIM names = MAP.KEYS(spec)
-    DIM out = []
-    DIM i = 0
+EXPORT FUNC ROW(spec AS MAP, at AS INTEGER = 1) AS ARRAY
+    DIM names AS ARRAY = MAP.KEYS(spec)
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(names) - 1
         DIM kind$ = spec{names[i]}
         PUSH(out, Value(kind$, at))
@@ -392,9 +392,9 @@ EXPORT FUNC ROW(spec, at = 1)
 ENDFUNC
 
 ' A matrix of n rows, ready for DF.FROM(rows, FAKE.FIELDS(spec)).
-EXPORT FUNC ROWS(n, spec)
-    DIM out = []
-    DIM i = 1
+EXPORT FUNC ROWS(n AS INTEGER, spec AS MAP) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 1
     FOR i = 1 TO n
         PUSH(out, ROW(spec, i))
     NEXT i
@@ -403,14 +403,14 @@ ENDFUNC
 
 ' ── underneath ─────────────────────────────────────────────────
 
-FUNC Advance()
+FUNC Advance() AS DOUBLE
     gState = (1664525 * gState + 1013904223) MOD TWO32
     RETURN gState
 ENDFUNC
 
-FUNC Unit()
+FUNC Unit() AS DOUBLE
     IF gRngGen > 0 THEN
-        DIM u = RNG.NEXT(gRngGen)
+        DIM u AS DOUBLE = RNG.NEXT(gRngGen)
         RETURN u
     ENDIF
     RETURN Advance() / TWO32
@@ -420,26 +420,26 @@ FUNC Letter$()
     RETURN MID$(LETTERS$, NUMBER(0, 25), 1)
 ENDFUNC
 
-FUNC Digits$(n)
+FUNC Digits$(n AS INTEGER)
     DIM out$ = ""
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 1 TO n
         out$ = out$ + STR$(NUMBER(0, 9))
     NEXT i
     RETURN out$
 ENDFUNC
 
-FUNC HexRun$(n)
+FUNC HexRun$(n AS INTEGER)
     DIM signs$ = "0123456789abcdef"
     DIM out$ = ""
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 1 TO n
         out$ = out$ + MID$(signs$, NUMBER(0, 15), 1)
     NEXT i
     RETURN out$
 ENDFUNC
 
-FUNC Pad$(value, width)
+FUNC Pad$(value AS DOUBLE, width AS INTEGER)
     DIM out$ = STR$(value)
     DO
         IF LEN(out$) >= width THEN EXITDO
@@ -448,9 +448,9 @@ FUNC Pad$(value, width)
     RETURN out$
 ENDFUNC
 
-FUNC Copied(items)
-    DIM out = []
-    DIM i = 0
+FUNC Copied(items AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(items) - 1
         PUSH(out, items[i])
     NEXT i
@@ -461,10 +461,10 @@ ENDFUNC
 ' account number is read when its check digits are worked out.
 FUNC Numeric$(text$)
     DIM out$ = ""
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(text$) - 1
         DIM ch$ = UCASE$(MID$(text$, i, 1))
-        DIM at = INSTR(LETTERS$, ch$)
+        DIM at AS INTEGER = INSTR(LETTERS$, ch$)
         IF at >= 0 THEN
             out$ = out$ + STR$(at + 10)
         ELSE
@@ -474,9 +474,9 @@ FUNC Numeric$(text$)
     RETURN out$
 ENDFUNC
 
-FUNC Mod97(digits$)
-    DIM rest = 0
-    DIM i = 0
+FUNC Mod97(digits$) AS DOUBLE
+    DIM rest AS DOUBLE = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(digits$) - 1
         rest = (rest * 10 + VAL(MID$(digits$, i, 1))) MOD 97
     NEXT i
@@ -484,41 +484,41 @@ FUNC Mod97(digits$)
 ENDFUNC
 
 FUNC Checked$(country$, bban$)
-    DIM rest = Mod97(Numeric$(bban$ + country$ + "00"))
+    DIM rest AS DOUBLE = Mod97(Numeric$(bban$ + country$ + "00"))
     RETURN Pad$(98 - rest, 2)
 ENDFUNC
 
 ' Days since 1970-01-01 for a date written as YYYY-MM-DD.
-FUNC DayOf(text$)
-    DIM parts = SPLIT(text$, "-")
-    DIM y = VAL(parts[0])
-    DIM m = 1
-    DIM d = 1
+FUNC DayOf(text$) AS DOUBLE
+    DIM parts AS ARRAY = SPLIT(text$, "-")
+    DIM y AS DOUBLE = VAL(parts[0])
+    DIM m AS DOUBLE = 1
+    DIM d AS DOUBLE = 1
     IF LEN(parts) > 1 THEN m = VAL(parts[1])
     IF LEN(parts) > 2 THEN d = VAL(parts[2])
-    DIM shifted = y
+    DIM shifted AS DOUBLE = y
     IF m <= 2 THEN shifted = y - 1
-    DIM era = INT(shifted / 400)
+    DIM era AS INTEGER = INT(shifted / 400)
     IF shifted < 0 THEN era = INT((shifted - 399) / 400)
-    DIM yoe = shifted - era * 400
-    DIM mp = (m + 9) MOD 12
-    DIM doy = INT((153 * mp + 2) / 5) + d - 1
-    DIM doe = yoe * 365 + INT(yoe / 4) - INT(yoe / 100) + doy
+    DIM yoe AS DOUBLE = shifted - era * 400
+    DIM mp AS DOUBLE = (m + 9) MOD 12
+    DIM doy AS DOUBLE = INT((153 * mp + 2) / 5) + d - 1
+    DIM doe AS DOUBLE = yoe * 365 + INT(yoe / 4) - INT(yoe / 100) + doy
     RETURN era * 146097 + doe - 719468
 ENDFUNC
 
 ' The other way round.
-FUNC DateOf(days)
-    DIM shifted = days + 719468
-    DIM era = INT(shifted / 146097)
+FUNC DateOf(days AS DOUBLE) AS STRING
+    DIM shifted AS DOUBLE = days + 719468
+    DIM era AS INTEGER = INT(shifted / 146097)
     IF shifted < 0 THEN era = INT((shifted - 146096) / 146097)
-    DIM doe = shifted - era * 146097
-    DIM yoe = INT((doe - INT(doe / 1460) + INT(doe / 36524) - INT(doe / 146096)) / 365)
-    DIM y = yoe + era * 400
-    DIM doy = doe - (365 * yoe + INT(yoe / 4) - INT(yoe / 100))
-    DIM mp = INT((5 * doy + 2) / 153)
-    DIM d = doy - INT((153 * mp + 2) / 5) + 1
-    DIM m = mp + 3
+    DIM doe AS DOUBLE = shifted - era * 146097
+    DIM yoe AS INTEGER = INT((doe - INT(doe / 1460) + INT(doe / 36524) - INT(doe / 146096)) / 365)
+    DIM y AS INTEGER = yoe + era * 400
+    DIM doy AS DOUBLE = doe - (365 * yoe + INT(yoe / 4) - INT(yoe / 100))
+    DIM mp AS INTEGER = INT((5 * doy + 2) / 153)
+    DIM d AS DOUBLE = doy - INT((153 * mp + 2) / 5) + 1
+    DIM m AS INTEGER = mp + 3
     IF mp >= 10 THEN m = mp - 9
     IF m <= 2 THEN y = y + 1
     RETURN STR$(y) + "-" + Pad$(m, 2) + "-" + Pad$(d, 2)
@@ -527,10 +527,10 @@ ENDFUNC
 ' One value for a field of a spec. A kind may carry its bounds after a
 ' colon: "int:1..100", "price:5..500", "date:2024-01-01..2024-12-31",
 ' "words:8", "pick:north|south|east".
-FUNC Value(kind$, at)
+FUNC Value(kind$, at AS INTEGER) AS VARIANT
     DIM name$ = kind$
     DIM arg$ = ""
-    DIM colon = INSTR(kind$, ":")
+    DIM colon AS INTEGER = INSTR(kind$, ":")
     IF colon >= 0 THEN
         name$ = LEFT$(kind$, colon)
         arg$ = MID$(kind$, colon + 1)
@@ -560,7 +560,7 @@ FUNC Value(kind$, at)
     IF name$ = "paragraph" THEN RETURN PARAGRAPH$(0)
     IF name$ = "bool" THEN RETURN CHANCE(0.5)
     IF name$ = "words" THEN
-        DIM howmany = 5
+        DIM howmany AS DOUBLE = 5
         IF LEN(arg$) > 0 THEN howmany = VAL(arg$)
         RETURN WORDS$(howmany)
     ENDIF
@@ -571,30 +571,30 @@ FUNC Value(kind$, at)
     ENDIF
     IF name$ = "pick" THEN RETURN PICK(SPLIT(arg$, "|"))
     IF name$ = "int" THEN
-        DIM bounds = Bounds(arg$, "1", "100")
+        DIM bounds AS ARRAY = Bounds(arg$, "1", "100")
         RETURN NUMBER(VAL(bounds[0]), VAL(bounds[1]))
     ENDIF
     IF name$ = "price" ORELSE name$ = "decimal" THEN
-        DIM span = Bounds(arg$, "1", "1000")
+        DIM span AS ARRAY = Bounds(arg$, "1", "1000")
         RETURN DECIMAL(VAL(span[0]), VAL(span[1]), 2)
     ENDIF
     IF name$ = "date" THEN
-        DIM days = Bounds(arg$, "2020-01-01", "2026-12-31")
+        DIM days AS ARRAY = Bounds(arg$, "2020-01-01", "2026-12-31")
         RETURN ISODATE$(days[0], days[1])
     ENDIF
     IF name$ = "datetime" THEN
-        DIM moment = Bounds(arg$, "2020-01-01", "2026-12-31")
+        DIM moment AS VARIANT = Bounds(arg$, "2020-01-01", "2026-12-31")
         RETURN ISOTIME$(moment[0], moment[1])
     ENDIF
     RETURN kind$
 ENDFUNC
 
 ' The two ends of a "low..high" argument, or the fallbacks.
-FUNC Bounds(arg$, low, high)
-    DIM out = [low, high]
-    DIM at = INSTR(arg$, "..")
+FUNC Bounds(arg$, low AS STRING, high AS STRING) AS ARRAY
+    DIM out AS ARRAY = [low, high]
+    DIM at AS INTEGER = INSTR(arg$, "..")
     IF at < 0 THEN RETURN out
-    DIM pair = []
+    DIM pair AS ARRAY = []
     PUSH(pair, LEFT$(arg$, at))
     PUSH(pair, MID$(arg$, at + 2))
     RETURN pair

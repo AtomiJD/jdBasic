@@ -20,7 +20,7 @@ EXPORT MODULE DB
 DIM LF$ = CHR$(10)
 DIM DIGIT_CHARS$ = "0123456789"
 
-FUNC Literal$(v)
+FUNC Literal$(v AS VARIANT)
     DIM kind$ = TYPEOF(v)
     IF kind$ = "STRING" THEN
         DIM s$ = v
@@ -35,7 +35,7 @@ FUNC Literal$(v)
     IF kind$ <> "INT64" ANDALSO kind$ <> "FLOAT64" ANDALSO kind$ <> "INTEGER" ANDALSO kind$ <> "DOUBLE" THEN
         THROW "DB: cannot store a value of type " + kind$
     ENDIF
-    DIM n = v * 1.0
+    DIM n AS DOUBLE = v * 1.0
     IF n <> n ORELSE ABS(n) > 1.7976931348623157E308 THEN THROW "DB: a number is not finite"
     DIM digits$ = NumberDigits$(ABS(n))
     IF n < 0 THEN RETURN "(-" + digits$ + ")"
@@ -55,22 +55,22 @@ ENDFUNC
 ' The shortest digits, from 15 to 17 significant ones, that read back as the
 ' same double: whole numbers below 2^53 as they are, others with decimals,
 ' and magnitudes beyond 1e20 or below 1e-20 with an exponent.
-FUNC NumberDigits$(magnitude)
+FUNC NumberDigits$(magnitude AS DOUBLE)
     IF magnitude = INT(magnitude) ANDALSO magnitude < 9007199254740992.0 THEN RETURN FORMAT$("{:.0f}", magnitude)
-    DIM expo = FLOOR(LOG10(magnitude))
-    DIM p = 15
+    DIM expo AS DOUBLE = FLOOR(LOG10(magnitude))
+    DIM p AS INTEGER = 15
     DIM candidate$ = ""
     IF expo >= -20 ANDALSO expo <= 20 THEN
         FOR p = 15 TO 17
-            DIM decimals = p - 1 - expo
+            DIM decimals AS DOUBLE = p - 1 - expo
             IF decimals < 0 THEN decimals = 0
             candidate$ = TrimZeros$(FORMAT$("{:." + FORMAT$("{:d}", decimals) + "f}", magnitude))
             IF VAL(candidate$) = magnitude THEN RETURN candidate$
         NEXT p
         RETURN candidate$
     ENDIF
-    DIM half = INT(expo / 2)
-    DIM scaled = magnitude / (10.0 ^ half) / (10.0 ^ (expo - half))
+    DIM half AS INTEGER = INT(expo / 2)
+    DIM scaled AS DOUBLE = magnitude / (10.0 ^ half) / (10.0 ^ (expo - half))
     IF scaled >= 10.0 THEN
         scaled = scaled / 10.0
         expo = expo + 1
@@ -91,12 +91,12 @@ FUNC QuoteName$(name$)
 ENDFUNC
 
 ' Replaces each ? outside quoted text and quoted names with the next value.
-FUNC FillIn$(template$, bound)
+FUNC FillIn$(template$, bound AS ARRAY)
     DIM out$ = ""
     DIM open_quote$ = ""
-    DIM used = 0
-    DIM n_values = LEN(bound)
-    DIM k = 0
+    DIM used AS INTEGER = 0
+    DIM n_values AS INTEGER = LEN(bound)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(template$) - 1
         DIM ch$ = MID$(template$, k, 1)
         IF open_quote$ <> "" THEN
@@ -117,18 +117,18 @@ FUNC FillIn$(template$, bound)
     RETURN out$
 ENDFUNC
 
-FUNC RunSql(h, sql_text$)
-    DIM rc = SQL.EXEC(h, sql_text$)
+FUNC RunSql(h AS INTEGER, sql_text$) AS INTEGER
+    DIM rc AS INTEGER = SQL.EXEC(h, sql_text$)
     IF rc < 0 THEN THROW "DB: " + SQL.ERRMSG$(h) + " in: " + LEFT$(sql_text$, 300)
     RETURN rc
 ENDFUNC
 
-FUNC ChangedRows(h)
-    DIM t = SQL.TABLE(h, "SELECT changes()")
+FUNC ChangedRows(h AS INTEGER) AS INTEGER
+    DIM t AS ARRAY = SQL.TABLE(h, "SELECT changes()")
     RETURN CINT(t[0, 0])
 ENDFUNC
 
-FUNC NewQuery(table$)
+FUNC NewQuery(table$) AS MAP
     DIM q AS MAP
     q{"from"} = table$
     q{"cols"} = "*"
@@ -143,7 +143,7 @@ FUNC NewQuery(table$)
     RETURN q
 ENDFUNC
 
-FUNC SqlOf$(q)
+FUNC SqlOf$(q AS MAP)
     DIM raw_text$ = q{"raw"}
     IF raw_text$ <> "" THEN RETURN raw_text$
     DIM cols$ = q{"cols"}
@@ -169,7 +169,7 @@ FUNC SqlOf$(q)
     RETURN out$
 ENDFUNC
 
-SUB AddCondition(q, key$, cond$, bound)
+SUB AddCondition(q AS MAP, key$, cond$, bound AS ARRAY)
     DIM raw_text$ = q{"raw"}
     IF raw_text$ <> "" THEN THROW "DB: a STMT query takes no further clauses"
     DIM filled$ = "(" + FillIn$(cond$, bound) + ")"
@@ -181,7 +181,7 @@ SUB AddCondition(q, key$, cond$, bound)
     ENDIF
 ENDSUB
 
-SUB SetClause(q, key$, text_in$)
+SUB SetClause(q AS MAP, key$, text_in$)
     DIM raw_text$ = q{"raw"}
     IF raw_text$ <> "" THEN THROW "DB: a STMT query takes no further clauses"
     q{key$} = text_in$
@@ -189,12 +189,12 @@ ENDSUB
 
 ' Selects every column of the query next to its SQLite storage class, so a
 ' NULL is told from 0 and an integer from a real in both backends.
-FUNC Typed$(h, sql_text$)
-    DIM col_names = SQL.COLUMNS(h, sql_text$)
-    DIM n_cols = LEN(col_names)
+FUNC Typed$(h AS INTEGER, sql_text$)
+    DIM col_names AS ARRAY = SQL.COLUMNS(h, sql_text$)
+    DIM n_cols AS INTEGER = LEN(col_names)
     IF n_cols = 0 THEN RETURN ""
     DIM out$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO n_cols - 1
         DIM col$ = col_names[k]
         DIM ref$ = "db_q." + QuoteName$(col$)
@@ -204,13 +204,13 @@ FUNC Typed$(h, sql_text$)
     RETURN "SELECT " + out$ + " FROM (" + sql_text$ + ") AS db_q"
 ENDFUNC
 
-SUB PutCell(row_map, col$, v, kind$)
+SUB PutCell(row_map AS MAP, col$, v AS VARIANT, kind$)
     IF kind$ = "null" THEN
     ELSEIF kind$ = "text" ORELSE kind$ = "blob" THEN
         DIM s$ = v
         row_map{col$} = s$
     ELSE
-        DIM n = v
+        DIM n AS DOUBLE = v
         row_map{col$} = n
     ENDIF
 ENDSUB
@@ -225,34 +225,34 @@ ENDFUNC
 
 ' ---------------------------------------------------------------- connection
 
-EXPORT FUNC OPEN(path$)
-    DIM h = SQL.OPEN(path$)
+EXPORT FUNC OPEN(path$) AS INTEGER
+    DIM h AS INTEGER = SQL.OPEN(path$)
     IF h = 0 THEN THROW "DB: cannot open " + path$ + ": " + SQL.ERRMSG$(h)
     RETURN h
 ENDFUNC
 
-EXPORT SUB CLOSE(h)
+EXPORT SUB CLOSE(h AS INTEGER)
     SQL.CLOSE(h)
 ENDSUB
 
-EXPORT FUNC EXEC(h, sql_text$, bound)
-    DIM rc = RunSql(h, FillIn$(sql_text$, bound))
+EXPORT FUNC EXEC(h AS INTEGER, sql_text$, bound AS ARRAY) AS INTEGER
+    DIM rc AS INTEGER = RunSql(h, FillIn$(sql_text$, bound))
     RETURN ChangedRows(h)
 ENDFUNC
 
-EXPORT SUB BEGIN(h)
-    DIM rc = RunSql(h, "BEGIN")
+EXPORT SUB BEGIN(h AS INTEGER)
+    DIM rc AS INTEGER = RunSql(h, "BEGIN")
 ENDSUB
 
-EXPORT SUB COMMIT(h)
-    DIM rc = RunSql(h, "COMMIT")
+EXPORT SUB COMMIT(h AS INTEGER)
+    DIM rc AS INTEGER = RunSql(h, "COMMIT")
 ENDSUB
 
-EXPORT SUB ROLLBACK(h)
-    DIM rc = SQL.EXEC(h, "ROLLBACK")
+EXPORT SUB ROLLBACK(h AS INTEGER)
+    DIM rc AS INTEGER = SQL.EXEC(h, "ROLLBACK")
 ENDSUB
 
-EXPORT FUNC QUOTE$(v)
+EXPORT FUNC QUOTE$(v AS VARIANT)
     RETURN Literal$(v)
 ENDFUNC
 
@@ -262,69 +262,69 @@ ENDFUNC
 
 ' ------------------------------------------------------------------- builder
 
-EXPORT FUNC FROM(table$)
+EXPORT FUNC FROM(table$) AS MAP
     RETURN NewQuery(table$)
 ENDFUNC
 
-EXPORT FUNC STMT(sql_text$, bound)
-    DIM q = NewQuery("")
+EXPORT FUNC STMT(sql_text$, bound AS ARRAY) AS MAP
+    DIM q AS MAP = NewQuery("")
     q{"raw"} = FillIn$(Trimmed$(sql_text$), bound)
     RETURN q
 ENDFUNC
 
-EXPORT SUB SELECT(q, cols$)
+EXPORT SUB SELECT(q AS MAP, cols$)
     SetClause(q, "cols", cols$)
 ENDSUB
 
-EXPORT SUB JOIN(q, table$, on_cond$)
+EXPORT SUB JOIN(q AS MAP, table$, on_cond$)
     DIM prev$ = q{"joins"}
     SetClause(q, "joins", prev$ + " JOIN " + table$ + " ON " + on_cond$)
 ENDSUB
 
-EXPORT SUB LEFTJOIN(q, table$, on_cond$)
+EXPORT SUB LEFTJOIN(q AS MAP, table$, on_cond$)
     DIM prev$ = q{"joins"}
     SetClause(q, "joins", prev$ + " LEFT JOIN " + table$ + " ON " + on_cond$)
 ENDSUB
 
-EXPORT SUB WHERE(q, cond$, bound)
+EXPORT SUB WHERE(q AS MAP, cond$, bound AS ARRAY)
     AddCondition(q, "where", cond$, bound)
 ENDSUB
 
-EXPORT SUB GROUPBY(q, cols$)
+EXPORT SUB GROUPBY(q AS MAP, cols$)
     SetClause(q, "group", cols$)
 ENDSUB
 
-EXPORT SUB HAVING(q, cond$, bound)
+EXPORT SUB HAVING(q AS MAP, cond$, bound AS ARRAY)
     AddCondition(q, "having", cond$, bound)
 ENDSUB
 
-EXPORT SUB ORDERBY(q, cols$)
+EXPORT SUB ORDERBY(q AS MAP, cols$)
     SetClause(q, "order", cols$)
 ENDSUB
 
-EXPORT SUB LIMIT(q, n)
+EXPORT SUB LIMIT(q AS MAP, n AS INTEGER)
     SetClause(q, "limit", FORMAT$("{}", CINT(n)))
 ENDSUB
 
-EXPORT SUB OFFSET(q, n)
+EXPORT SUB OFFSET(q AS MAP, n AS INTEGER)
     SetClause(q, "offset", FORMAT$("{}", CINT(n)))
 ENDSUB
 
-EXPORT FUNC SQL$(q)
+EXPORT FUNC SQL$(q AS MAP)
     RETURN SqlOf$(q)
 ENDFUNC
 
 ' ------------------------------------------------------------------- reading
 
-EXPORT FUNC ROWS(h, q)
+EXPORT FUNC ROWS(h AS INTEGER, q AS MAP) AS ARRAY
     DIM sql_text$ = SqlOf$(q)
-    DIM out = []
+    DIM out AS ARRAY = []
     DIM typed$ = Typed$(h, sql_text$)
     IF typed$ = "" THEN RETURN out
-    DIM col_names = SQL.COLUMNS(h, sql_text$)
-    DIM t = SQL.TABLE(h, typed$)
-    DIM r = 0
-    DIM k = 0
+    DIM col_names AS ARRAY = SQL.COLUMNS(h, sql_text$)
+    DIM t AS ARRAY = SQL.TABLE(h, typed$)
+    DIM r AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR r = 0 TO LEN(t) - 1
         DIM row_map AS MAP
         FOR k = 0 TO LEN(col_names) - 1
@@ -336,15 +336,15 @@ EXPORT FUNC ROWS(h, q)
     RETURN out
 ENDFUNC
 
-EXPORT FUNC FIRST(h, q)
+EXPORT FUNC FIRST(h AS INTEGER, q AS MAP) AS MAP
     DIM sql_text$ = SqlOf$(q)
     DIM row_map AS MAP
     DIM typed$ = Typed$(h, sql_text$)
     IF typed$ = "" THEN RETURN row_map
-    DIM col_names = SQL.COLUMNS(h, sql_text$)
-    DIM t = SQL.TABLE(h, typed$ + " LIMIT 1")
+    DIM col_names AS ARRAY = SQL.COLUMNS(h, sql_text$)
+    DIM t AS ARRAY = SQL.TABLE(h, typed$ + " LIMIT 1")
     IF LEN(t) = 0 THEN RETURN row_map
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(col_names) - 1
         DIM col$ = col_names[k]
         PutCell(row_map, col$, t[0, k * 2], t[0, k * 2 + 1])
@@ -352,37 +352,37 @@ EXPORT FUNC FIRST(h, q)
     RETURN row_map
 ENDFUNC
 
-EXPORT FUNC VALUE(h, q)
+EXPORT FUNC VALUE(h AS INTEGER, q AS MAP) AS VARIANT
     DIM sql_text$ = SqlOf$(q)
     DIM cell_map AS MAP
     DIM typed$ = Typed$(h, sql_text$)
     IF typed$ = "" THEN RETURN NONE
-    DIM col_names = SQL.COLUMNS(h, sql_text$)
+    DIM col_names AS ARRAY = SQL.COLUMNS(h, sql_text$)
     DIM col$ = col_names[0]
-    DIM t = SQL.TABLE(h, typed$ + " LIMIT 1")
+    DIM t AS ARRAY = SQL.TABLE(h, typed$ + " LIMIT 1")
     IF LEN(t) = 0 THEN RETURN NONE
     PutCell(cell_map, col$, t[0, 0], t[0, 1])
     IF NOT MAP.EXISTS(cell_map, col$) THEN RETURN NONE
     RETURN cell_map{col$}
 ENDFUNC
 
-EXPORT FUNC COUNT(h, q)
-    DIM t = SQL.TABLE(h, "SELECT count(*) FROM (" + SqlOf$(q) + ")")
+EXPORT FUNC COUNT(h AS INTEGER, q AS MAP) AS INTEGER
+    DIM t AS ARRAY = SQL.TABLE(h, "SELECT count(*) FROM (" + SqlOf$(q) + ")")
     RETURN CINT(t[0, 0])
 ENDFUNC
 
-EXPORT FUNC MATRIX(h, q)
+EXPORT FUNC MATRIX(h AS INTEGER, q AS MAP) AS ARRAY
     RETURN SQL.TABLE(h, SqlOf$(q))
 ENDFUNC
 
-EXPORT FUNC COLUMNS(h, q)
+EXPORT FUNC COLUMNS(h AS INTEGER, q AS MAP) AS ARRAY
     RETURN SQL.COLUMNS(h, SqlOf$(q))
 ENDFUNC
 
-EXPORT FUNC TABLES(h)
-    DIM t = SQL.TABLE(h, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-    DIM out = []
-    DIM r = 0
+EXPORT FUNC TABLES(h AS INTEGER) AS ARRAY
+    DIM t AS ARRAY = SQL.TABLE(h, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+    DIM out AS ARRAY = []
+    DIM r AS INTEGER = 0
     FOR r = 0 TO LEN(t) - 1
         DIM name$ = t[r, 0]
         PUSH(out, name$)
@@ -390,22 +390,22 @@ EXPORT FUNC TABLES(h)
     RETURN out
 ENDFUNC
 
-EXPORT FUNC HASTABLE(h, table$)
-    DIM t = SQL.TABLE(h, "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = " + Literal$(table$))
+EXPORT FUNC HASTABLE(h AS INTEGER, table$) AS BOOLEAN
+    DIM t AS ARRAY = SQL.TABLE(h, "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = " + Literal$(table$))
     RETURN CINT(t[0, 0]) > 0
 ENDFUNC
 
 ' ------------------------------------------------------------------- writing
 
-EXPORT FUNC INSERT(h, table$, row_in)
-    DIM key_list = MAP.KEYS(row_in)
+EXPORT FUNC INSERT(h AS INTEGER, table$, row_in AS MAP) AS INTEGER
+    DIM key_list AS ARRAY = MAP.KEYS(row_in)
     DIM sql_text$ = "INSERT INTO " + QuoteName$(table$)
     IF LEN(key_list) = 0 THEN
         sql_text$ = sql_text$ + " DEFAULT VALUES"
     ELSE
         DIM names$ = ""
         DIM literals$ = ""
-        DIM k = 0
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(key_list) - 1
             DIM key$ = key_list[k]
             IF k > 0 THEN
@@ -417,19 +417,19 @@ EXPORT FUNC INSERT(h, table$, row_in)
         NEXT k
         sql_text$ = sql_text$ + " (" + names$ + ") VALUES (" + literals$ + ")"
     ENDIF
-    DIM rc = RunSql(h, sql_text$)
-    DIM t = SQL.TABLE(h, "SELECT last_insert_rowid()")
+    DIM rc AS INTEGER = RunSql(h, sql_text$)
+    DIM t AS ARRAY = SQL.TABLE(h, "SELECT last_insert_rowid()")
     RETURN CINT(t[0, 0])
 ENDFUNC
 
 ' Inserts the rows of a table (one row per line, one column per name) in one
 ' savepoint: either every row lands or none.
-EXPORT FUNC INSERTMANY(h, table$, col_names, data)
-    DIM n_rows = LEN(data)
+EXPORT FUNC INSERTMANY(h AS INTEGER, table$, col_names AS ARRAY, data AS ARRAY) AS INTEGER
+    DIM n_rows AS INTEGER = LEN(data)
     IF n_rows = 0 THEN RETURN 0
-    DIM n_cols = LEN(col_names)
+    DIM n_cols AS INTEGER = LEN(col_names)
     DIM head$ = "INSERT INTO " + QuoteName$(table$) + " ("
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO n_cols - 1
         DIM col$ = col_names[k]
         IF k > 0 THEN head$ = head$ + ", "
@@ -437,7 +437,7 @@ EXPORT FUNC INSERTMANY(h, table$, col_names, data)
     NEXT k
     head$ = head$ + ") VALUES "
     DIM batch$ = "SAVEPOINT db_many;"
-    DIM r = 0
+    DIM r AS INTEGER = 0
     FOR r = 0 TO n_rows - 1
         IF r MOD 200 = 0 THEN
             IF r > 0 THEN batch$ = batch$ + ";"
@@ -455,7 +455,7 @@ EXPORT FUNC INSERTMANY(h, table$, col_names, data)
     batch$ = batch$ + ";" + LF$ + "RELEASE db_many;"
     IF SQL.EXEC(h, batch$) < 0 THEN
         DIM msg$ = SQL.ERRMSG$(h)
-        DIM undone = SQL.EXEC(h, "ROLLBACK TO db_many; RELEASE db_many")
+        DIM undone AS INTEGER = SQL.EXEC(h, "ROLLBACK TO db_many; RELEASE db_many")
         THROW "DB: " + msg$ + " while inserting into " + table$
     ENDIF
     RETURN n_rows
@@ -463,12 +463,12 @@ ENDFUNC
 
 ' Inserts the row, or updates the other columns of the row whose key columns
 ' (comma separated) already hold these values.
-EXPORT FUNC UPSERT(h, table$, row_in, key_cols$)
-    DIM key_list = MAP.KEYS(row_in)
-    DIM key_parts = SPLIT(key_cols$, ",")
+EXPORT FUNC UPSERT(h AS INTEGER, table$, row_in AS MAP, key_cols$) AS INTEGER
+    DIM key_list AS ARRAY = MAP.KEYS(row_in)
+    DIM key_parts AS ARRAY = SPLIT(key_cols$, ",")
     DIM target$ = ""
     DIM key_set$ = ","
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(key_parts) - 1
         DIM part$ = key_parts[k]
         part$ = TRIM$(part$)
@@ -499,54 +499,54 @@ EXPORT FUNC UPSERT(h, table$, row_in, key_cols$)
     ELSE
         sql_text$ = sql_text$ + "UPDATE SET " + updates$
     ENDIF
-    DIM rc = RunSql(h, sql_text$)
+    DIM rc AS INTEGER = RunSql(h, sql_text$)
     RETURN ChangedRows(h)
 ENDFUNC
 
-EXPORT FUNC UPDATE(h, table$, set_map, cond$, bound)
+EXPORT FUNC UPDATE(h AS INTEGER, table$, set_map AS MAP, cond$, bound AS ARRAY) AS INTEGER
     IF TRIM$(cond$) = "" THEN THROW "DB: UPDATE needs a condition; pass " + CHR$(34) + "1" + CHR$(34) + " to change every row"
-    DIM key_list = MAP.KEYS(set_map)
+    DIM key_list AS ARRAY = MAP.KEYS(set_map)
     IF LEN(key_list) = 0 THEN RETURN 0
     DIM assigns$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(key_list) - 1
         DIM key$ = key_list[k]
         IF k > 0 THEN assigns$ = assigns$ + ", "
         assigns$ = assigns$ + QuoteName$(key$) + " = " + Literal$(set_map{key$})
     NEXT k
-    DIM rc = RunSql(h, "UPDATE " + QuoteName$(table$) + " SET " + assigns$ + " WHERE " + FillIn$(cond$, bound))
+    DIM rc AS INTEGER = RunSql(h, "UPDATE " + QuoteName$(table$) + " SET " + assigns$ + " WHERE " + FillIn$(cond$, bound))
     RETURN ChangedRows(h)
 ENDFUNC
 
-EXPORT FUNC DELETE(h, table$, cond$, bound)
+EXPORT FUNC DELETE(h AS INTEGER, table$, cond$, bound AS ARRAY) AS INTEGER
     IF TRIM$(cond$) = "" THEN THROW "DB: DELETE needs a condition; pass " + CHR$(34) + "1" + CHR$(34) + " to remove every row"
-    DIM rc = RunSql(h, "DELETE FROM " + QuoteName$(table$) + " WHERE " + FillIn$(cond$, bound))
+    DIM rc AS INTEGER = RunSql(h, "DELETE FROM " + QuoteName$(table$) + " WHERE " + FillIn$(cond$, bound))
     RETURN ChangedRows(h)
 ENDFUNC
 
 ' Creates the table unless it exists; the map names each column and its SQL
 ' type and constraints, e.g. {"id": "INTEGER PRIMARY KEY", "name": "TEXT NOT NULL"}.
-EXPORT SUB CREATE(h, table$, col_types)
-    DIM key_list = MAP.KEYS(col_types)
+EXPORT SUB CREATE(h AS INTEGER, table$, col_types AS MAP)
+    DIM key_list AS ARRAY = MAP.KEYS(col_types)
     DIM defs$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(key_list) - 1
         DIM key$ = key_list[k]
         DIM type$ = col_types{key$}
         IF k > 0 THEN defs$ = defs$ + ", "
         defs$ = defs$ + QuoteName$(key$) + " " + type$
     NEXT k
-    DIM rc = RunSql(h, "CREATE TABLE IF NOT EXISTS " + QuoteName$(table$) + " (" + defs$ + ")")
+    DIM rc AS INTEGER = RunSql(h, "CREATE TABLE IF NOT EXISTS " + QuoteName$(table$) + " (" + defs$ + ")")
 ENDSUB
 
 ' Creates the table unless it exists, with the columns of an example row:
 ' text as TEXT, whole numbers as INTEGER, other numbers as REAL, and an
 ' "id INTEGER PRIMARY KEY" first when the row has no id.
-EXPORT SUB CREATELIKE(h, table$, row_in)
-    DIM key_list = MAP.KEYS(row_in)
+EXPORT SUB CREATELIKE(h AS INTEGER, table$, row_in AS MAP)
+    DIM key_list AS ARRAY = MAP.KEYS(row_in)
     DIM defs$ = ""
-    DIM has_id = FALSE
-    DIM k = 0
+    DIM has_id AS BOOLEAN = FALSE
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(key_list) - 1
         DIM key$ = key_list[k]
         IF UCASE$(key$) = "ID" THEN has_id = TRUE
@@ -557,52 +557,52 @@ EXPORT SUB CREATELIKE(h, table$, row_in)
         IF defs$ <> "" THEN defs$ = defs$ + ", "
         defs$ = defs$ + QuoteName$(key$) + " " + TypeOfValue$(row_in{key$})
     NEXT k
-    DIM rc = RunSql(h, "CREATE TABLE IF NOT EXISTS " + QuoteName$(table$) + " (" + defs$ + ")")
+    DIM rc AS INTEGER = RunSql(h, "CREATE TABLE IF NOT EXISTS " + QuoteName$(table$) + " (" + defs$ + ")")
 ENDSUB
 
-FUNC TypeOfValue$(v)
+FUNC TypeOfValue$(v AS VARIANT)
     DIM kind$ = TYPEOF(v)
     IF kind$ = "STRING" THEN RETURN "TEXT"
     IF kind$ = "NONE" THEN RETURN "BLOB"
     IF kind$ = "BOOLEAN" THEN RETURN "INTEGER"
-    DIM n = v * 1.0
+    DIM n AS DOUBLE = v * 1.0
     IF n = INT(n) ANDALSO ABS(n) < 9007199254740992.0 THEN RETURN "INTEGER"
     RETURN "REAL"
 ENDFUNC
 
 ' ---------------------------------------------------------------- migrations
 
-SUB EnsureVersionTable(h)
-    DIM rc = RunSql(h, "CREATE TABLE IF NOT EXISTS db_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (datetime('now')))")
+SUB EnsureVersionTable(h AS INTEGER)
+    DIM rc AS INTEGER = RunSql(h, "CREATE TABLE IF NOT EXISTS db_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (datetime('now')))")
 ENDSUB
 
-FUNC CurrentVersion(h)
+FUNC CurrentVersion(h AS INTEGER) AS INTEGER
     EnsureVersionTable(h)
-    DIM t = SQL.TABLE(h, "SELECT coalesce(max(version), 0) FROM db_migrations")
+    DIM t AS ARRAY = SQL.TABLE(h, "SELECT coalesce(max(version), 0) FROM db_migrations")
     RETURN CINT(t[0, 0])
 ENDFUNC
 
-FUNC IsRecorded(h, step_no)
-    DIM t = SQL.TABLE(h, "SELECT count(*) FROM db_migrations WHERE version = " + FORMAT$("{}", step_no))
+FUNC IsRecorded(h AS INTEGER, step_no AS INTEGER) AS BOOLEAN
+    DIM t AS ARRAY = SQL.TABLE(h, "SELECT count(*) FROM db_migrations WHERE version = " + FORMAT$("{}", step_no))
     RETURN CINT(t[0, 0]) > 0
 ENDFUNC
 
 ' Runs one step and records it in one savepoint; the version row goes first,
 ' so a second process applying the same step fails before the step runs.
-SUB ApplyStep(h, step_no, name$, body$)
+SUB ApplyStep(h AS INTEGER, step_no AS INTEGER, name$, body$)
     DIM batch$ = "SAVEPOINT db_migrate;" + LF$
     batch$ = batch$ + "INSERT INTO db_migrations (version, name) VALUES (" + FORMAT$("{}", step_no) + ", " + Literal$(name$) + ");" + LF$
     batch$ = batch$ + body$ + LF$ + ";" + LF$ + "RELEASE db_migrate;"
     IF SQL.EXEC(h, batch$) < 0 THEN
         DIM msg$ = SQL.ERRMSG$(h)
-        DIM undone = SQL.EXEC(h, "ROLLBACK TO db_migrate; RELEASE db_migrate")
+        DIM undone AS INTEGER = SQL.EXEC(h, "ROLLBACK TO db_migrate; RELEASE db_migrate")
         THROW "DB: migration " + FORMAT$("{}", step_no) + " (" + name$ + ") failed: " + msg$
     ENDIF
 ENDSUB
 
 FUNC LeadingDigits$(name$)
     DIM out$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(name$) - 1
         DIM ch$ = MID$(name$, k, 1)
         IF INSTR(DIGIT_CHARS$, ch$) < 0 THEN EXITFOR
@@ -614,18 +614,18 @@ ENDFUNC
 ' Applies the files NNN_name.sql in a directory whose number is above the
 ' database version, in number order, each in its own savepoint. Answers how
 ' many ran; a second call answers 0.
-EXPORT FUNC MIGRATE(h, dir_path$)
-    DIM current = CurrentVersion(h)
-    DIM listing = FILE.LIST(dir_path$ + "/*.sql")
-    DIM step_nos = []
-    DIM file_names = []
-    DIM k = 0
-    DIM m = 0
+EXPORT FUNC MIGRATE(h AS INTEGER, dir_path$) AS INTEGER
+    DIM current AS INTEGER = CurrentVersion(h)
+    DIM listing AS ARRAY = FILE.LIST(dir_path$ + "/*.sql")
+    DIM step_nos AS ARRAY = []
+    DIM file_names AS ARRAY = []
+    DIM k AS INTEGER = 0
+    DIM m AS INTEGER = 0
     FOR k = 0 TO LEN(listing) - 1
         DIM file_name$ = listing[k]
         DIM digits$ = LeadingDigits$(file_name$)
         IF digits$ <> "" THEN
-            DIM step_no = CINT(VAL(digits$))
+            DIM step_no AS INTEGER = CINT(VAL(digits$))
             FOR m = 0 TO LEN(step_nos) - 1
                 IF step_nos[m] = step_no THEN THROW "DB: two migrations carry number " + digits$ + " in " + dir_path$
             NEXT m
@@ -636,10 +636,10 @@ EXPORT FUNC MIGRATE(h, dir_path$)
             PUSH(file_names, file_name$)
         ENDIF
     NEXT k
-    DIM applied = 0
-    DIM last_no = current
+    DIM applied AS INTEGER = 0
+    DIM last_no AS INTEGER = current
     DO
-        DIM best = -1
+        DIM best AS INTEGER = -1
         FOR k = 0 TO LEN(step_nos) - 1
             IF step_nos[k] > last_no THEN
                 IF best < 0 THEN
@@ -660,10 +660,10 @@ EXPORT FUNC MIGRATE(h, dir_path$)
 ENDFUNC
 
 ' Applies the steps of an array of SQL texts; step k (0-based) is version k + 1.
-EXPORT FUNC MIGRATESQL(h, steps)
-    DIM current = CurrentVersion(h)
-    DIM applied = 0
-    DIM k = 0
+EXPORT FUNC MIGRATESQL(h AS INTEGER, steps AS ARRAY) AS INTEGER
+    DIM current AS INTEGER = CurrentVersion(h)
+    DIM applied AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR k = current TO LEN(steps) - 1
         DIM body$ = steps[k]
         ApplyStep(h, k + 1, "step " + FORMAT$("{}", k + 1), body$)
@@ -672,6 +672,6 @@ EXPORT FUNC MIGRATESQL(h, steps)
     RETURN applied
 ENDFUNC
 
-EXPORT FUNC VERSION(h)
+EXPORT FUNC VERSION(h AS INTEGER) AS INTEGER
     RETURN CurrentVersion(h)
 ENDFUNC

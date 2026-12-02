@@ -30,7 +30,7 @@ EXPORT MODULE REQ
 
 CONST CRLF = CHR$(13) + CHR$(10)
 
-EXPORT FUNC NEW(base_url$)
+EXPORT FUNC NEW(base_url$) AS MAP
     DIM s AS MAP
     s{"base"} = base_url$
     s{"headers"} = {}
@@ -42,36 +42,36 @@ EXPORT FUNC NEW(base_url$)
     RETURN s
 ENDFUNC
 
-EXPORT SUB HEADER(s, name$, value$)
-    DIM h = s{"headers"}
+EXPORT SUB HEADER(s AS MAP, name$, value$)
+    DIM h AS MAP = s{"headers"}
     h{name$} = value$
     s{"headers"} = h
 ENDSUB
 
-EXPORT SUB BEARER(s, token$)
+EXPORT SUB BEARER(s AS MAP, token$)
     HEADER(s, "Authorization", "Bearer " + token$)
 ENDSUB
 
-EXPORT SUB BASIC(s, user$, pass$)
+EXPORT SUB BASIC(s AS MAP, user$, pass$)
     HEADER(s, "Authorization", "Basic " + CODEC.BASE64_ENCODE$(user$ + ":" + pass$))
 ENDSUB
 
-EXPORT SUB TIMEOUT(s, seconds)
+EXPORT SUB TIMEOUT(s AS MAP, seconds AS INTEGER)
     s{"timeout"} = seconds
 ENDSUB
 
 ' attempts counts the first try; 3 means one call and two retries.
-EXPORT SUB RETRIES(s, attempts, base_ms)
+EXPORT SUB RETRIES(s AS MAP, attempts AS INTEGER, base_ms AS INTEGER)
     s{"attempts"} = attempts
     s{"backoff_ms"} = base_ms
 ENDSUB
 
-EXPORT SUB RETRY_ON(s, statuses)
+EXPORT SUB RETRY_ON(s AS VARIANT, statuses AS VARIANT)
     s{"retry_on"} = statuses
 ENDSUB
 
-EXPORT SUB COOKIE(s, name$, value$)
-    DIM jar = s{"cookies"}
+EXPORT SUB COOKIE(s AS MAP, name$, value$)
+    DIM jar AS MAP = s{"cookies"}
     jar{name$} = value$
     s{"cookies"} = jar
 ENDSUB
@@ -79,9 +79,9 @@ ENDSUB
 ' Percent-encodes every byte outside the unreserved set of RFC 3986.
 EXPORT FUNC ENCODE$(text$)
     DIM out$ = ""
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(text$) - 1
-        DIM b = BYTEAT(text$, i)
+        DIM b AS INTEGER = BYTEAT(text$, i)
         IF (b >= 48 AND b <= 57) OR (b >= 65 AND b <= 90) OR (b >= 97 AND b <= 122) OR b = 45 OR b = 95 OR b = 46 OR b = 126 THEN
             out$ = out$ + CHR$(b)
         ELSE
@@ -94,10 +94,10 @@ EXPORT FUNC ENCODE$(text$)
 ENDFUNC
 
 ' A query string without the leading "?", keys in the map's order.
-EXPORT FUNC QUERY$(params)
+EXPORT FUNC QUERY$(params AS MAP)
     DIM parts$ = []
-    DIM keys = MAP.KEYS(params)
-    DIM i = 0
+    DIM keys AS ARRAY = MAP.KEYS(params)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(keys) - 1
         DIM k$ = keys[i]
         parts$ = APPEND(parts$, ENCODE$(k$) + "=" + ENCODE$(AsText$(params{k$})))
@@ -105,7 +105,7 @@ EXPORT FUNC QUERY$(params)
     RETURN JOIN(parts$, "&")
 ENDFUNC
 
-FUNC AsText$(v)
+FUNC AsText$(v AS VARIANT)
     DIM t$ = TYPEOF(v)
     IF t$ = "STRING" THEN RETURN v
     IF t$ = "BOOLEAN" THEN
@@ -116,7 +116,7 @@ FUNC AsText$(v)
     RETURN STR$(v)
 ENDFUNC
 
-FUNC FullUrl$(s, path$, query)
+FUNC FullUrl$(s AS MAP, path$, query AS VARIANT)
     DIM url$ = path$
     IF NOT STARTSWITH(path$, "http://") AND NOT STARTSWITH(path$, "https://") THEN
         url$ = s{"base"} + path$
@@ -136,13 +136,13 @@ ENDFUNC
 
 ' Sends the request with the session's headers, cookies and timeout in
 ' place, repeating it as the retry settings allow. Returns the response map.
-EXPORT FUNC SEND(s, method$, path$, body$ = "", content_type$ = "application/json", query = 0)
+EXPORT FUNC SEND(s AS MAP, method$, path$, body$ = "", content_type$ = "application/json", query AS VARIANT = 0) AS MAP
     DIM url$ = FullUrl$(s, path$, query)
-    DIM attempts = s{"attempts"}
+    DIM attempts AS INTEGER = CLNG(s{"attempts"})
     IF attempts < 1 THEN attempts = 1
-    DIM wait_ms = s{"backoff_ms"}
-    DIM r = 0
-    DIM attempt = 1
+    DIM wait_ms AS INTEGER = CLNG(s{"backoff_ms"})
+    DIM r AS VARIANT = 0
+    DIM attempt AS INTEGER = 1
     DO
         r = Once(s, method$, url$, body$, content_type$)
         IF NOT ShouldRetry(s, r) THEN EXITDO
@@ -154,29 +154,29 @@ EXPORT FUNC SEND(s, method$, path$, body$ = "", content_type$ = "application/jso
     RETURN r
 ENDFUNC
 
-FUNC ShouldRetry(s, r)
+FUNC ShouldRetry(s AS MAP, r AS MAP) AS BOOLEAN
     IF r{"status"} = 0 THEN RETURN TRUE
-    DIM retry_on = s{"retry_on"}
-    DIM i = 0
+    DIM retry_on AS ARRAY = s{"retry_on"}
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(retry_on) - 1
         IF r{"status"} = retry_on[i] THEN RETURN TRUE
     NEXT i
     RETURN FALSE
 ENDFUNC
 
-FUNC Once(s, method$, url$, body$, content_type$)
+FUNC Once(s AS MAP, method$, url$, body$, content_type$) AS MAP
     HTTP.CLEARHEADERS()
     HTTP.CLEARPARAMS()
     HTTP.CLEARCOOKIES()
     HTTP.SETTIMEOUT(s{"timeout"})
-    DIM h = s{"headers"}
-    DIM names = MAP.KEYS(h)
-    DIM i = 0
+    DIM h AS MAP = s{"headers"}
+    DIM names AS ARRAY = MAP.KEYS(h)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(names) - 1
         HTTP.SETHEADER(names[i], h{names[i]})
     NEXT i
-    DIM jar = s{"cookies"}
-    DIM cookie_names = MAP.KEYS(jar)
+    DIM jar AS MAP = s{"cookies"}
+    DIM cookie_names AS ARRAY = MAP.KEYS(jar)
     FOR i = 0 TO LEN(cookie_names) - 1
         HTTP.SETCOOKIE(cookie_names[i], jar{cookie_names[i]})
     NEXT i
@@ -189,7 +189,7 @@ FUNC Once(s, method$, url$, body$, content_type$)
     r{"error"} = ""
     r{"url"} = url$
     TRY
-        DIM raw = HTTP.REQUEST(method$, url$, body$, content_type$)
+        DIM raw AS MAP = HTTP.REQUEST(method$, url$, body$, content_type$)
         r{"status"} = raw{"status"}
         r{"body"} = raw{"body"}
         r{"headers"} = LowerKeys(raw{"headers"})
@@ -205,15 +205,15 @@ ENDFUNC
 
 ' Header names in lower case. A name that arrived in two spellings
 ' (Set-Cookie and set-cookie) keeps the values of both as one array.
-FUNC LowerKeys(headers)
+FUNC LowerKeys(headers AS MAP) AS MAP
     DIM out AS MAP
-    DIM names = MAP.KEYS(headers)
-    DIM i = 0
+    DIM names AS ARRAY = MAP.KEYS(headers)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(names) - 1
         DIM low$ = LCASE$(names[i])
-        DIM hv = headers{names[i]}
+        DIM hv AS STRING = headers{names[i]}
         IF MAP.EXISTS(out, low$) THEN
-            DIM merged = BothValues(out{low$}, hv)
+            DIM merged AS ARRAY = BothValues(out{low$}, hv)
             out{low$} = merged
         ELSE
             out{low$} = hv
@@ -222,9 +222,9 @@ FUNC LowerKeys(headers)
     RETURN out
 ENDFUNC
 
-FUNC BothValues(have, more)
-    DIM values_out = []
-    DIM i = 0
+FUNC BothValues(have AS VARIANT, more AS VARIANT) AS ARRAY
+    DIM values_out AS ARRAY = []
+    DIM i AS INTEGER = 0
     IF TYPEOF(have) = "ARRAY" THEN
         FOR i = 0 TO LEN(have) - 1
             DIM a$ = have[i]
@@ -248,11 +248,11 @@ ENDFUNC
 
 ' Keeps the name and value of every Set-Cookie header in the session jar; a
 ' response with several of them carries an array.
-SUB Remember(s, headers)
+SUB Remember(s AS MAP, headers AS MAP)
     IF NOT MAP.EXISTS(headers, "set-cookie") THEN RETURN
-    DIM raw = headers{"set-cookie"}
+    DIM raw AS VARIANT = headers{"set-cookie"}
     IF TYPEOF(raw) = "ARRAY" THEN
-        DIM i = 0
+        DIM i AS INTEGER = 0
         FOR i = 0 TO LEN(raw) - 1
             DIM each$ = raw[i]
             RememberOne(s, each$)
@@ -263,62 +263,62 @@ SUB Remember(s, headers)
     ENDIF
 ENDSUB
 
-SUB RememberOne(s, header$)
-    DIM semi = INSTR(header$, ";")
+SUB RememberOne(s AS MAP, header$)
+    DIM semi AS INTEGER = INSTR(header$, ";")
     IF semi >= 0 THEN header$ = LEFT$(header$, semi)
-    DIM eq = INSTR(header$, "=")
+    DIM eq AS INTEGER = INSTR(header$, "=")
     IF eq < 0 THEN RETURN
     COOKIE(s, TRIM$(LEFT$(header$, eq)), TRIM$(MID$(header$, eq + 1, LEN(header$) - eq - 1)))
 ENDSUB
 
-FUNC BodyOf$(body)
+FUNC BodyOf$(body AS VARIANT)
     DIM t$ = TYPEOF(body)
     IF t$ = "OBJECT" OR t$ = "ARRAY" THEN RETURN JSON.STRINGIFY$(body)
     IF t$ = "NONE" THEN RETURN ""
     RETURN AsText$(body)
 ENDFUNC
 
-EXPORT FUNC GET(s, path$, query = 0)
+EXPORT FUNC GET(s AS MAP, path$, query AS VARIANT = 0) AS MAP
     RETURN SEND(s, "GET", path$, "", "application/json", query)
 ENDFUNC
 
-EXPORT FUNC DEL(s, path$, query = 0)
+EXPORT FUNC DEL(s AS VARIANT, path$, query AS INTEGER = 0) AS VARIANT
     RETURN SEND(s, "DELETE", path$, "", "application/json", query)
 ENDFUNC
 
-EXPORT FUNC POST(s, path$, body = "", content_type$ = "application/json")
+EXPORT FUNC POST(s AS MAP, path$, body AS VARIANT = "", content_type$ = "application/json") AS MAP
     RETURN SEND(s, "POST", path$, BodyOf$(body), content_type$)
 ENDFUNC
 
-EXPORT FUNC PUT(s, path$, body = "", content_type$ = "application/json")
+EXPORT FUNC PUT(s AS VARIANT, path$, body AS STRING = "", content_type$ = "application/json") AS VARIANT
     RETURN SEND(s, "PUT", path$, BodyOf$(body), content_type$)
 ENDFUNC
 
-EXPORT FUNC PATCH(s, path$, body = "", content_type$ = "application/json")
+EXPORT FUNC PATCH(s AS VARIANT, path$, body AS STRING = "", content_type$ = "application/json") AS VARIANT
     RETURN SEND(s, "PATCH", path$, BodyOf$(body), content_type$)
 ENDFUNC
 
 ' application/x-www-form-urlencoded from a map of fields.
-EXPORT FUNC FORM(s, path$, fields)
+EXPORT FUNC FORM(s AS MAP, path$, fields AS MAP) AS MAP
     RETURN SEND(s, "POST", path$, QUERY$(fields), "application/x-www-form-urlencoded")
 ENDFUNC
 
 ' multipart/form-data: fields is a map of text parts, files a map of part
 ' name to a path, or to {"filename": ..., "content": ..., "type": ...}.
 ' Returns {"body", "type"}, the body and the content type with its boundary.
-EXPORT FUNC MULTIPART(fields, files)
+EXPORT FUNC MULTIPART(fields AS MAP, files AS MAP) AS MAP
     DIM boundary$ = "----jdBasicReq" + HEX$(INT(RND() * 2147483647)) + HEX$(INT(RND() * 2147483647))
     DIM body$ = ""
-    DIM names = MAP.KEYS(fields)
-    DIM i = 0
+    DIM names AS ARRAY = MAP.KEYS(fields)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(names) - 1
         body$ = body$ + "--" + boundary$ + CRLF
         body$ = body$ + "Content-Disposition: form-data; name=" + Quoted$(names[i]) + CRLF + CRLF
         body$ = body$ + AsText$(fields{names[i]}) + CRLF
     NEXT i
-    DIM parts = MAP.KEYS(files)
+    DIM parts AS ARRAY = MAP.KEYS(files)
     FOR i = 0 TO LEN(parts) - 1
-        DIM spec = files{parts[i]}
+        DIM spec AS VARIANT = files{parts[i]}
         DIM filename$ = ""
         DIM content$ = ""
         DIM type$ = "application/octet-stream"
@@ -339,8 +339,8 @@ EXPORT FUNC MULTIPART(fields, files)
     RETURN {"body": body$, "type": "multipart/form-data; boundary=" + boundary$}
 ENDFUNC
 
-EXPORT FUNC UPLOAD(s, path$, fields, files)
-    DIM part = MULTIPART(fields, files)
+EXPORT FUNC UPLOAD(s AS MAP, path$, fields AS MAP, files AS MAP) AS MAP
+    DIM part AS MAP = MULTIPART(fields, files)
     RETURN SEND(s, "POST", path$, part{"body"}, part{"type"})
 ENDFUNC
 
@@ -350,7 +350,7 @@ ENDFUNC
 
 FUNC BaseName$(path$)
     DIM name$ = path$
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = LEN(path$) - 1 TO 0 STEP -1
         DIM ch$ = MID$(path$, i, 1)
         IF ch$ = "/" OR ch$ = CHR$(92) THEN
@@ -362,19 +362,19 @@ FUNC BaseName$(path$)
 ENDFUNC
 
 ' The body parsed as JSON. Raises when the body is not JSON.
-EXPORT FUNC JSON(r)
-    DIM parsed = JSON.PARSE(r{"body"})
+EXPORT FUNC JSON(r AS MAP) AS MAP
+    DIM parsed AS VARIANT = JSON.PARSE(r{"body"})
     IF TYPEOF(parsed) = "NONE" THEN THROW "REQ.JSON: the body is not JSON: " + LEFT$(r{"body"}, 120)
     RETURN parsed
 ENDFUNC
 
-EXPORT FUNC TEXT$(r)
+EXPORT FUNC TEXT$(r AS MAP)
     RETURN r{"body"}
 ENDFUNC
 
 ' Raises with the status and the start of the body when the response is
 ' not a success, so a caller can lean on TRY instead of checking "ok".
-EXPORT FUNC RAISE_FOR_STATUS(r)
+EXPORT FUNC RAISE_FOR_STATUS(r AS MAP) AS VARIANT
     IF r{"ok"} THEN RETURN r
     IF r{"status"} = 0 THEN THROW "REQ: " + r{"error"}
     THROW "REQ: HTTP " + STR$(r{"status"}) + " for " + r{"url"} + ": " + LEFT$(r{"body"}, 200)

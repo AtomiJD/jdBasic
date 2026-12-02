@@ -55,6 +55,16 @@ FUNC PathKey$(p$ AS STRING) AS STRING
     RETURN REPLACE$(key$, "/build/lib/", "/lib/")
 ENDFUNC
 
+' The code of a line: each text literal emptied and a comment cut off, so
+' a word such as AS inside them is not read as code.
+FUNC CodeOf$(line$ AS STRING) AS STRING
+    DIM q$ AS STRING = CHR$(34)
+    DIM code$ AS STRING = REGEX.REPLACE$(q$ + "[^" + q$ + "]*" + q$, line$, q$ + q$)
+    DIM cut AS INTEGER = INSTR(code$, "'")
+    IF cut >= 0 THEN code$ = LEFT$(code$, cut)
+    RETURN code$
+ENDFUNC
+
 ' REGEX.MATCH answers the groups when the pattern has some, else a truth value.
 FUNC Hit(rx$ AS STRING, text$ AS STRING) AS BOOLEAN
     DIM m = REGEX.MATCH(rx$, text$)
@@ -213,6 +223,40 @@ FUNC LiteralKind$(line$ AS STRING) AS STRING
     IF LEFT$(init$, 1) = CHR$(34) ANDALSO RIGHT$(init$, 1) = CHR$(34) THEN RETURN "STRING"
     IF LEFT$(init$, 1) = "[" ANDALSO RIGHT$(init$, 1) = "]" THEN RETURN "ARRAY"
     IF LEFT$(init$, 1) = "{" ANDALSO RIGHT$(init$, 1) = "}" THEN RETURN "MAP"
+    RETURN CallKind$(up$)
+ENDFUNC
+
+' The kind a builtin's documented signature answers, when the initializer
+' is nothing but one call to it (a run reaches no such line to observe).
+FUNC CallKind$(up$ AS STRING) AS STRING
+    DIM m = REGEX.MATCH("^([A-Z_][A-Z0-9_.]*\$?)\((.*)\)$", up$)
+    IF NOT ISARR(m) THEN RETURN ""
+    ' The parenthesis after the name must be the one that closes at the end.
+    DIM depth AS INTEGER = 0
+    DIM quoted AS BOOLEAN = FALSE
+    DIM ci AS INTEGER = 0
+    DIM inner$ AS STRING = m[1]
+    FOR ci = 0 TO LEN(inner$) - 1
+        DIM ch$ AS STRING = MID$(inner$, ci, 1)
+        IF ch$ = CHR$(34) THEN quoted = NOT quoted
+        IF quoted THEN CONTINUEFOR
+        IF ch$ = "(" THEN depth = depth + 1
+        IF ch$ = ")" THEN depth = depth - 1
+        IF depth < 0 THEN RETURN ""
+    NEXT ci
+    IF depth <> 0 THEN RETURN ""
+    SWITCH m[0]
+        CASE "LEN", "INSTR", "ASC", "BYTEAT", "CLNG", "CINT", "SQL.EXEC"
+            RETURN "INTEGER"
+        CASE "VAL", "CDBL", "TICK"
+            RETURN "DOUBLE"
+        CASE "SPLIT", "MAP.KEYS", "MAP.VALUES", "UNPACK", "FILE.LIST", "SQL.TABLE", "SQL.QUERY", "SQL.COLUMNS", "IOTA", "SORT", "FILTER", "SELECT"
+            RETURN "ARRAY"
+        CASE "OS.EXEC", "FILE.STAT"
+            RETURN "MAP"
+        CASE "FILE.EXISTS", "FILE.ISDIR", "MAP.EXISTS", "STARTSWITH", "ENDSWITH"
+            RETURN "BOOLEAN"
+    ENDSWITCH
     RETURN ""
 ENDFUNC
 
@@ -280,7 +324,7 @@ FUNC TypeHeader$(line$ AS STRING, params AS MAP, ret$ AS STRING) AS STRING
         DIM bare$ AS STRING = UCASE$(TRIM$(part$))
         DIM eq AS INTEGER = INSTR(bare$, "=")
         IF eq >= 0 THEN bare$ = TRIM$(LEFT$(bare$, eq))
-        IF MAP.EXISTS(params, bare$) ANDALSO INSTR(UCASE$(part$), " AS ") < 0 THEN
+        IF MAP.EXISTS(params, bare$) ANDALSO INSTR(UCASE$(CodeOf$(part$)), " AS ") < 0 THEN
             DIM trail$ AS STRING = ""
             DIM eqp AS INTEGER = INSTR(part$, "=")
             IF eqp >= 0 THEN
@@ -334,7 +378,7 @@ FUNC TextSites(path$ AS STRING) AS ARRAY
     FOR ri = 0 TO LEN(rows) - 1
         DIM up$ AS STRING = UCASE$(TRIM$(rows[ri]))
         DIM m = REGEX.MATCH("^(?:EXPORT\s+)?DIM\s+([A-Z_][A-Z0-9_]*)(\s*=.*|\s*'.*|\s*)$", up$)
-        IF ISARR(m) ANDALSO INSTR(up$, " AS ") < 0 THEN
+        IF ISARR(m) ANDALSO INSTR(CodeOf$(up$), " AS ") < 0 THEN
             DIM dim_hint$ AS STRING = LiteralKind$(rows[ri])
             IF scope$ <> "" ANDALSO AsksKind(rows, ri, m[0]) THEN dim_hint$ = "ASKS"
             IF Hit(".*=\s*(LAMBDA\b.*|[A-Z_][A-Z0-9_.]*@\s*('.*)?)", up$) THEN dim_hint$ = "FUNCREF"

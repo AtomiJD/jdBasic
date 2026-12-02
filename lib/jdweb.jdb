@@ -26,22 +26,22 @@ EXPORT MODULE JDWEB
 IMPORT TMPL, SECRET
 
 DIM gConf AS MAP
-DIM gArgs = OS.ARGS()
+DIM gArgs AS ARRAY = OS.ARGS()
 DIM gAppScript$ = gArgs[0]
 gConf{"tpl"} = PATH.JOIN$(PATH.DIRNAME$(gAppScript$), "jdweb_tpl")
 gConf{"theme"} = ""
 DIM gEmptyModel AS MAP
 
-DIM gRouteMethods = []
-DIM gRoutePatterns = []
+DIM gRouteMethods AS ARRAY = []
+DIM gRoutePatterns AS ARRAY = []
 DIM gRouteFns AS MAP
-DIM gBeforeIds = []
+DIM gBeforeIds AS ARRAY = []
 DIM gBeforeFns AS MAP
-DIM gAfterIds = []
+DIM gAfterIds AS ARRAY = []
 DIM gAfterFns AS MAP
 DIM gHooks AS MAP
-DIM gStaticPrefixes = []
-DIM gStaticDirs = []
+DIM gStaticPrefixes AS ARRAY = []
+DIM gStaticDirs AS ARRAY = []
 
 ' Sessions by id: the map a handler writes, and when it was made and last
 ' used, in seconds since 1970.
@@ -61,7 +61,7 @@ gSessionConf{"auth_ttl"} = 2592000
 gSessionConf{"clock_shift"} = 0
 gSessionConf{"last_cleanup"} = 0
 gSessionConf{"csrf"} = FALSE
-DIM gCsrfExempt = []
+DIM gCsrfExempt AS ARRAY = []
 
 ' The route parameters and session changes of the request being answered;
 ' the server hands one request at a time to the VM.
@@ -73,8 +73,8 @@ FUNC ESC$(s$)
     RETURN REPLACE$(s$, "'", "''")
 ENDFUNC
 
-FUNC FIELD$(obj, key$)
-    DIM v = obj{key$}
+FUNC FIELD$(obj AS MAP, key$)
+    DIM v AS VARIANT = obj{key$}
     IF TYPEOF(v) = "NONE" THEN RETURN ""
     RETURN TRIM$("" + v)
 ENDFUNC
@@ -103,13 +103,13 @@ ENDFUNC
 
 ' ---- template rendering ----
 
-EXPORT FUNC RENDER$(tpl$, values)
+EXPORT FUNC RENDER$(tpl$, values AS VARIANT)
     DIM out$ = REPLACE$(tpl$, "##theme##", THEME$())
-    DIM keys = MAP.KEYS(values)
-    DIM k = 0
+    DIM keys AS ARRAY = MAP.KEYS(values)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(keys) - 1
         DIM key$ = keys[k]
-        DIM v = values{key$}
+        DIM v AS VARIANT = values{key$}
         out$ = REPLACE$(out$, "##" + key$ + "##", "" + v)
     NEXT k
     RETURN out$
@@ -119,10 +119,10 @@ EXPORT FUNC COOKIE_BANNER$()
     RETURN TMPL.RENDER$(PATH.JOIN$(TplDir$(), "cookiebar.html"), gEmptyModel)
 ENDFUNC
 
-EXPORT FUNC NAV_HTML$(cfg, active$)
+EXPORT FUNC NAV_HTML$(cfg AS MAP, active$)
     DIM model AS MAP
-    DIM app = cfg{"app"}
-    DIM sub_title = cfg{"sub"}
+    DIM app AS STRING = cfg{"app"}
+    DIM sub_title AS STRING = cfg{"sub"}
     model{"app"} = "" + app
     model{"sub"} = "" + sub_title
     model{"nav"} = cfg{"nav"}
@@ -132,9 +132,9 @@ ENDFUNC
 
 ' Full HTML document. navHtml$ may be "" (e.g. the login page). The EU cookie
 ' banner is appended only when the app config has "cookies": true.
-EXPORT FUNC PAGE$(cfg, title$, navHtml$, content$)
+EXPORT FUNC PAGE$(cfg AS MAP, title$, navHtml$, content$)
     DIM bar$ = ""
-    DIM ck = cfg{"cookies"}
+    DIM ck AS VARIANT = cfg{"cookies"}
     IF TYPEOF(ck) <> "NONE" ANDALSO ck = TRUE THEN bar$ = COOKIE_BANNER$()
     DIM model AS MAP
     model{"title"} = title$
@@ -142,9 +142,9 @@ EXPORT FUNC PAGE$(cfg, title$, navHtml$, content$)
     model{"nav"} = navHtml$
     model{"content"} = content$
     model{"cookiebar"} = bar$
-    DIM desc = cfg{"meta_desc"}
+    DIM desc AS VARIANT = cfg{"meta_desc"}
     IF TYPEOF(desc) <> "NONE" THEN model{"meta_desc"} = "" + desc
-    DIM app = cfg{"app"}
+    DIM app AS STRING = cfg{"app"}
     model{"site_name"} = "" + app
     RETURN TMPL.RENDER$(PATH.JOIN$(TplDir$(), "layout.html"), model)
 ENDFUNC
@@ -152,16 +152,16 @@ ENDFUNC
 ' Themed 404. Returns a rich-response map so the server sends status 404.
 ' Wire it with ON_MISSING, or with HTTP.SERVER.ON_NOTFOUND and a thin wrapper
 ' that returns JDWEB.NOT_FOUND$(cfg).
-EXPORT FUNC NOT_FOUND$(cfg)
-    DIM app = cfg{"app"}
+EXPORT FUNC NOT_FOUND$(cfg AS MAP)
+    DIM app AS STRING = cfg{"app"}
     DIM app$ = "" + app
     DIM c$ = TMPL.RENDER$(PATH.JOIN$(TplDir$(), "notfound.html"), gEmptyModel)
     DIM html$ = PAGE$(cfg, app$ + " - 404", "", c$)
     RETURN { "__http_status": 404, "__http_content_type": "text/html", "__http_body": html$ }
 ENDFUNC
 
-EXPORT FUNC LOGIN_PAGE$(cfg)
-    DIM app = cfg{"app"}
+EXPORT FUNC LOGIN_PAGE$(cfg AS VARIANT)
+    DIM app AS VARIANT = cfg{"app"}
     DIM app$ = "" + app
     DIM lm AS MAP
     lm{"app"} = app$
@@ -176,9 +176,9 @@ ENDFUNC
 ' everything beyond ASCII.
 FUNC CookieEncode$(text$)
     DIM out$ = ""
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(text$) - 1
-        DIM b = BYTEAT(text$, i)
+        DIM b AS INTEGER = BYTEAT(text$, i)
         IF b <= 32 ORELSE b >= 127 ORELSE b = 34 ORELSE b = 44 ORELSE b = 59 ORELSE b = 92 ORELSE b = 37 THEN
             out$ = out$ + "%" + RIGHT$("0" + HEX$(b), 2)
         ELSE
@@ -193,29 +193,29 @@ ENDFUNC
 ' 0 deletes the cookie), "path" (/), "domain", "secure" (FALSE), "httponly"
 ' (TRUE) and "samesite" (Lax; "" leaves it out). SameSite None always gets
 ' Secure, as browsers require.
-EXPORT FUNC COOKIE$(name$, value$, opts = 0)
+EXPORT FUNC COOKIE$(name$, value$, opts AS VARIANT = 0)
     DIM out$ = name$ + "=" + CookieEncode$(value$)
     DIM path$ = "/"
     DIM domain$ = ""
     DIM samesite$ = "Lax"
-    DIM secure = FALSE
-    DIM httponly = TRUE
+    DIM secure AS BOOLEAN = FALSE
+    DIM httponly AS BOOLEAN = TRUE
     DIM age$ = ""
     IF TYPEOF(opts) = "OBJECT" THEN
         IF MAP.EXISTS(opts, "path") THEN
-            DIM pv = opts{"path"}
+            DIM pv AS STRING = opts{"path"}
             path$ = "" + pv
         ENDIF
         IF MAP.EXISTS(opts, "domain") THEN
-            DIM dv = opts{"domain"}
+            DIM dv AS STRING = opts{"domain"}
             domain$ = "" + dv
         ENDIF
         IF MAP.EXISTS(opts, "samesite") THEN
-            DIM sv = opts{"samesite"}
+            DIM sv AS STRING = opts{"samesite"}
             samesite$ = "" + sv
         ENDIF
         IF MAP.EXISTS(opts, "secure") THEN
-            DIM secure_v = opts{"secure"}
+            DIM secure_v AS BOOLEAN = opts{"secure"}
             IF secure_v THEN
                 secure = TRUE
             ELSE
@@ -223,7 +223,7 @@ EXPORT FUNC COOKIE$(name$, value$, opts = 0)
             ENDIF
         ENDIF
         IF MAP.EXISTS(opts, "httponly") THEN
-            DIM http_v = opts{"httponly"}
+            DIM http_v AS BOOLEAN = opts{"httponly"}
             IF http_v THEN
                 httponly = TRUE
             ELSE
@@ -231,7 +231,7 @@ EXPORT FUNC COOKIE$(name$, value$, opts = 0)
             ENDIF
         ENDIF
         IF MAP.EXISTS(opts, "max_age") THEN
-            DIM age_v = opts{"max_age"}
+            DIM age_v AS INTEGER = CLNG(opts{"max_age"})
             age$ = STR$(CLNG(age_v))
         ENDIF
     ENDIF
@@ -246,22 +246,22 @@ EXPORT FUNC COOKIE$(name$, value$, opts = 0)
 ENDFUNC
 
 ' A copy of the response that sets a cookie, built by COOKIE$.
-EXPORT FUNC SET_COOKIE(response, name$, value$, opts = 0)
+EXPORT FUNC SET_COOKIE(response AS MAP, name$, value$, opts AS INTEGER = 0) AS MAP
     RETURN HEADER(response, "Set-Cookie", COOKIE$(name$, value$, opts))
 ENDFUNC
 
 ' A cookie the request carries, percent-decoded, or "".
-EXPORT FUNC COOKIE_VAL$(request, name$)
-    DIM reqHdrs = request{"headers"}
+EXPORT FUNC COOKIE_VAL$(request AS MAP, name$)
+    DIM reqHdrs AS VARIANT = request{"headers"}
     IF TYPEOF(reqHdrs) = "NONE" THEN RETURN ""
-    DIM raw = reqHdrs{"cookie"}
+    DIM raw AS VARIANT = reqHdrs{"cookie"}
     IF TYPEOF(raw) = "NONE" THEN RETURN ""
     DIM s$ = "; " + ("" + raw)
     DIM key$ = "; " + name$ + "="
-    DIM p = CINT(INSTR(s$, key$))
+    DIM p AS INTEGER = CINT(INSTR(s$, key$))
     IF p < 0 THEN RETURN ""
     DIM rest$ = MID$(s$, p + LEN(key$), LEN(s$))
-    DIM cut = CINT(INSTR(rest$, ";"))
+    DIM cut AS INTEGER = CINT(INSTR(rest$, ";"))
     IF cut >= 0 THEN rest$ = LEFT$(rest$, cut)
     RETURN PercentDecode$(rest$)
 ENDFUNC
@@ -274,30 +274,30 @@ EXPORT FUNC HASH_PW$(salt$, pw$)
     RETURN CODEC.SHA256$(salt$ + ":" + pw$)
 ENDFUNC
 
-FUNC PasswordMatches(pw$, salt$, stored$)
+FUNC PasswordMatches(pw$, salt$, stored$) AS BOOLEAN
     IF LEFT$(stored$, 14) = "pbkdf2-sha256$" ORELSE LEFT$(stored$, 14) = "pbkdf2_sha256$" THEN RETURN SECRET.VERIFY(pw$, stored$)
     RETURN SECRET.EQUAL(HASH_PW$(salt$, pw$), stored$)
 ENDFUNC
 
-FUNC AuthRounds()
+FUNC AuthRounds() AS INTEGER
     IF NOT MAP.EXISTS(gSessionConf, "auth_rounds") THEN RETURN 600000
-    DIM rounds = gSessionConf{"auth_rounds"}
+    DIM rounds AS INTEGER = CLNG(gSessionConf{"auth_rounds"})
     RETURN rounds
 ENDFUNC
 
 ' The signed-in user's name, or "". A sign-in unused for longer than the
 ' "auth_ttl" setting is removed; each use keeps it alive.
-EXPORT FUNC AUTH_USER$(db, request)
+EXPORT FUNC AUTH_USER$(db AS INTEGER, request AS MAP)
     DIM token$ = COOKIE_VAL$(request, "jdwsession")
     IF LEN(token$) = 0 THEN RETURN ""
-    DIM now_s = SessionNow()
+    DIM now_s AS INTEGER = SessionNow()
     DIM now$ = STR$(CLNG(now_s))
-    DIM rows = SQL.TABLE(db, "SELECT username, COALESCE(last_seen, " + now$ + "), last_seen IS NULL FROM sessions WHERE token = '" + ESC$(token$) + "'")
+    DIM rows AS ARRAY = SQL.TABLE(db, "SELECT username, COALESCE(last_seen, " + now$ + "), last_seen IS NULL FROM sessions WHERE token = '" + ESC$(token$) + "'")
     IF LEN(rows) = 0 THEN RETURN ""
     DIM who$ = rows[0, 0]
-    DIM seen = rows[0, 1]
-    DIM never = rows[0, 2]
-    DIM ttl = gSessionConf{"auth_ttl"}
+    DIM seen AS INTEGER = rows[0, 1]
+    DIM never AS INTEGER = rows[0, 2]
+    DIM ttl AS INTEGER = CLNG(gSessionConf{"auth_ttl"})
     IF ttl > 0 ANDALSO now_s - seen > ttl THEN
         SQL.EXEC(db, "DELETE FROM sessions WHERE token = '" + ESC$(token$) + "'")
         RETURN ""
@@ -308,7 +308,7 @@ EXPORT FUNC AUTH_USER$(db, request)
     RETURN who$
 ENDFUNC
 
-EXPORT FUNC UNAUTH()
+EXPORT FUNC UNAUTH() AS MAP
     RETURN { "__http_status": 401, "__http_content_type": "application/json", _
         "__http_body": JSON.STRINGIFY$({ "error": "unauthorized" }) }
 ENDFUNC
@@ -317,16 +317,16 @@ ENDFUNC
 ' the one to pass: it tells the client to fetch the new location with GET
 ' instead of sending the body again, which a route that only takes GET
 ' answers with 405.
-EXPORT FUNC REDIRECT_TO(loc$, status = 302)
+EXPORT FUNC REDIRECT_TO(loc$, status AS INTEGER = 302) AS MAP
     RETURN { "__http_status": status, "__http_headers": { "Location": loc$ }, "__http_body": "" }
 ENDFUNC
 
 ' A redirect for after a POST: the client fetches the new location with GET.
-EXPORT FUNC SEE_OTHER(loc$)
+EXPORT FUNC SEE_OTHER(loc$) AS MAP
     RETURN REDIRECT_TO(loc$, 303)
 ENDFUNC
 
-EXPORT SUB AUTH_INIT(db)
+EXPORT SUB AUTH_INIT(db AS INTEGER)
     SQL.EXEC(db, "CREATE TABLE IF NOT EXISTS users (" + _
         "id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, " + _
         "salt TEXT, pass_hash TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
@@ -338,9 +338,9 @@ EXPORT SUB AUTH_INIT(db)
     SQL.EXEC(db, "UPDATE sessions SET last_seen = " + STR$(CLNG(SessionNow())) + " WHERE last_seen IS NULL")
 ENDSUB
 
-EXPORT FUNC AUTH_LOGIN(db, request, secure)
-    DIM raw_body = request{"body"}
-    DIM body = JSON.PARSE(raw_body)
+EXPORT FUNC AUTH_LOGIN(db AS INTEGER, request AS MAP, secure AS BOOLEAN) AS MAP
+    DIM raw_body AS STRING = request{"body"}
+    DIM body AS MAP = JSON.PARSE(raw_body)
     DIM name$ = FIELD$(body, "name")
     DIM pw$ = FIELD$(body, "password")
     IF LEN(name$) = 0 ORELSE LEN(pw$) = 0 THEN RETURN { "error": "name and password required" }
@@ -348,24 +348,24 @@ EXPORT FUNC AUTH_LOGIN(db, request, secure)
     ' A password not set yet is NULL; the query reports it as a flag, so the
     ' cells read the same in both backends.
     DIM pick$ = "SELECT id, name, COALESCE(salt, ''), COALESCE(pass_hash, ''), pass_hash IS NULL FROM users WHERE name = '" + ESC$(name$) + "'"
-    DIM known = SQL.TABLE(db, pick$)
+    DIM known AS ARRAY = SQL.TABLE(db, pick$)
     IF LEN(known) = 0 THEN
-        DIM cnt = SQL.TABLE(db, "SELECT COUNT(*) FROM users")
-        DIM n_users = cnt[0, 0]
+        DIM cnt AS ARRAY = SQL.TABLE(db, "SELECT COUNT(*) FROM users")
+        DIM n_users AS INTEGER = cnt[0, 0]
         IF n_users > 0 THEN RETURN { "error": "unknown user" }
         SQL.EXEC(db, "INSERT INTO users (name) VALUES ('" + ESC$(name$) + "')")
     ENDIF
-    DIM rows = SQL.TABLE(db, pick$)
-    DIM uid = rows[0, 0]
+    DIM rows AS ARRAY = SQL.TABLE(db, pick$)
+    DIM uid AS INTEGER = rows[0, 0]
     DIM name2$ = rows[0, 1]
     DIM stored_salt$ = rows[0, 2]
     DIM stored_hash$ = rows[0, 3]
-    DIM no_hash = rows[0, 4]
+    DIM no_hash AS INTEGER = rows[0, 4]
 
     ' A password is kept as SECRET.HASH$. A row from the older salted SHA-256
     ' scheme, or one hashed with fewer rounds than auth_rounds, is hashed
     ' again with the password that just matched.
-    DIM renew = (no_hash <> 0)
+    DIM renew AS BOOLEAN = (no_hash <> 0)
     IF no_hash = 0 THEN
         IF NOT PasswordMatches(pw$, stored_salt$, stored_hash$) THEN RETURN { "error": "wrong password" }
         IF LEN(stored_salt$) > 0 ORELSE SECRET.NEEDS_REHASH(stored_hash$, AuthRounds()) THEN renew = TRUE
@@ -386,7 +386,7 @@ EXPORT FUNC AUTH_LOGIN(db, request, secure)
         "__http_body": JSON.STRINGIFY$({ "ok": TRUE, "name": name2$ }) }
 ENDFUNC
 
-EXPORT FUNC AUTH_LOGOUT(db, request)
+EXPORT FUNC AUTH_LOGOUT(db AS INTEGER, request AS MAP) AS MAP
     DIM token$ = COOKIE_VAL$(request, "jdwsession")
     IF LEN(token$) > 0 THEN SQL.EXEC(db, "DELETE FROM sessions WHERE token = '" + ESC$(token$) + "'")
     DIM gone AS MAP
@@ -396,7 +396,7 @@ EXPORT FUNC AUTH_LOGOUT(db, request)
         "__http_content_type": "application/json", "__http_body": "{}" }
 ENDFUNC
 
-EXPORT FUNC AUTH_ME(db, request)
+EXPORT FUNC AUTH_ME(db AS VARIANT, request AS VARIANT) AS VARIANT
     DIM u$ = AUTH_USER$(db, request)
     IF LEN(u$) = 0 THEN RETURN UNAUTH()
     RETURN { "name": u$ }
@@ -404,12 +404,12 @@ ENDFUNC
 
 ' The sign-ins unused for longer than the "auth_ttl" setting removed; the
 ' number removed.
-EXPORT FUNC AUTH_CLEANUP(db)
-    DIM ttl = gSessionConf{"auth_ttl"}
+EXPORT FUNC AUTH_CLEANUP(db AS INTEGER) AS INTEGER
+    DIM ttl AS INTEGER = CLNG(gSessionConf{"auth_ttl"})
     IF ttl <= 0 THEN RETURN 0
     DIM limit$ = STR$(CLNG(SessionNow() - ttl))
-    DIM counted = SQL.TABLE(db, "SELECT COUNT(*) FROM sessions WHERE last_seen < " + limit$)
-    DIM removed = counted[0, 0]
+    DIM counted AS ARRAY = SQL.TABLE(db, "SELECT COUNT(*) FROM sessions WHERE last_seen < " + limit$)
+    DIM removed AS INTEGER = counted[0, 0]
     SQL.EXEC(db, "DELETE FROM sessions WHERE last_seen < " + limit$)
     RETURN CLNG(removed)
 ENDFUNC
@@ -417,37 +417,37 @@ ENDFUNC
 ' ---- responses ----
 
 ' A response with a body, a status (200) and a content type (HTML).
-EXPORT FUNC REPLY(body$, status = 200, content_type$ = "text/html; charset=utf-8")
+EXPORT FUNC REPLY(body$, status AS INTEGER = 200, content_type$ = "text/html; charset=utf-8") AS MAP
     DIM hs AS MAP
     RETURN {"__http_status": status, "__http_content_type": content_type$, "__http_body": body$, "__http_headers": hs}
 ENDFUNC
 
 ' A value sent as JSON with a status (200).
-EXPORT FUNC REPLY_JSON(value, status = 200)
+EXPORT FUNC REPLY_JSON(value AS MAP, status AS INTEGER = 200) AS MAP
     RETURN REPLY(JSON.STRINGIFY$(value), status, "application/json; charset=utf-8")
 ENDFUNC
 
 ' A copy of the response with one more header. Another Set-Cookie is added
 ' beside the ones already there (the header value becomes an array); any
 ' other name replaces its value.
-EXPORT FUNC HEADER(response, name$, value$)
+EXPORT FUNC HEADER(response AS MAP, name$, value$) AS MAP
     DIM out AS MAP
     DIM fresh AS MAP
-    DIM keys = MAP.KEYS(response)
-    DIM k = 0
-    DIM j = 0
-    DIM c = 0
-    DIM adding_cookie = (LCASE$(name$) = "set-cookie")
+    DIM keys AS ARRAY = MAP.KEYS(response)
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DIM c AS INTEGER = 0
+    DIM adding_cookie AS BOOLEAN = (LCASE$(name$) = "set-cookie")
     DIM cookie_key$ = name$
-    DIM cookies = []
+    DIM cookies AS ARRAY = []
     FOR k = 0 TO LEN(keys) - 1
         DIM key$ = keys[k]
         IF key$ = "__http_headers" THEN
-            DIM old = response{key$}
-            DIM names = MAP.KEYS(old)
+            DIM old AS MAP = response{key$}
+            DIM names AS ARRAY = MAP.KEYS(old)
             FOR j = 0 TO LEN(names) - 1
                 DIM hn$ = names[j]
-                DIM hv = old{hn$}
+                DIM hv AS VARIANT = old{hn$}
                 IF adding_cookie ANDALSO LCASE$(hn$) = "set-cookie" THEN
                     cookie_key$ = hn$
                     IF TYPEOF(hv) = "ARRAY" THEN
@@ -464,7 +464,7 @@ EXPORT FUNC HEADER(response, name$, value$)
                 ENDIF
             NEXT j
         ELSE
-            DIM kv = response{key$}
+            DIM kv AS VARIANT = response{key$}
             out{key$} = kv
         ENDIF
     NEXT k
@@ -479,18 +479,18 @@ EXPORT FUNC HEADER(response, name$, value$)
 ENDFUNC
 
 ' What a before middleware returns to let the request go on.
-EXPORT FUNC PASS()
+EXPORT FUNC PASS() AS MAP
     RETURN {"__jdweb_pass": 1}
 ENDFUNC
 
-FUNC IsPass(value)
+FUNC IsPass(value AS VARIANT) AS BOOLEAN
     IF TYPEOF(value) <> "OBJECT" THEN RETURN FALSE
     RETURN MAP.EXISTS(value, "__jdweb_pass")
 ENDFUNC
 
 ' Any handler answer as a rich response: a string is HTML, a map or an array
 ' without __http_status is JSON, both with the given status.
-FUNC NormalizeStatus(value, status)
+FUNC NormalizeStatus(value AS VARIANT, status AS INTEGER) AS MAP
     DIM kind$ = TYPEOF(value)
     IF kind$ = "OBJECT" THEN
         IF MAP.EXISTS(value, "__http_status") THEN RETURN value
@@ -503,8 +503,8 @@ ENDFUNC
 
 ' ---- requests ----
 
-FUNC HexNibble(c$)
-    DIM code_n = ASC(UCASE$(c$))
+FUNC HexNibble(c$) AS INTEGER
+    DIM code_n AS INTEGER = ASC(UCASE$(c$))
     IF code_n >= 48 ANDALSO code_n <= 57 THEN RETURN code_n - 48
     IF code_n >= 65 ANDALSO code_n <= 70 THEN RETURN code_n - 55
     RETURN -1
@@ -513,8 +513,8 @@ ENDFUNC
 FUNC PercentDecode$(s$)
     IF INSTR(s$, "%") < 0 THEN RETURN s$
     DIM out$ = ""
-    DIM k = 0
-    DIM n = LEN(s$)
+    DIM k AS INTEGER = 0
+    DIM n AS INTEGER = LEN(s$)
     DO WHILE k < n
         DIM c$ = MID$(s$, k, 1)
         IF c$ = "%" ANDALSO k + 2 < n ANDALSO HexNibble(MID$(s$, k + 1, 1)) >= 0 ANDALSO HexNibble(MID$(s$, k + 2, 1)) >= 0 THEN
@@ -530,19 +530,19 @@ ENDFUNC
 
 ' A route parameter (":id" in the pattern) or, when there is none of that
 ' name, a query parameter; "" when neither is there.
-EXPORT FUNC PARAM$(request, name$)
+EXPORT FUNC PARAM$(request AS MAP, name$)
     IF MAP.EXISTS(gCurrent, "route") THEN
-        DIM route = gCurrent{"route"}
+        DIM route AS MAP = gCurrent{"route"}
         IF MAP.EXISTS(route, name$) THEN
             DIM rv$ = route{name$}
             RETURN rv$
         ENDIF
     ENDIF
     IF MAP.EXISTS(request, "params") THEN
-        DIM query = request{"params"}
+        DIM query AS VARIANT = request{"params"}
         IF TYPEOF(query) = "OBJECT" THEN
             IF MAP.EXISTS(query, name$) THEN
-                DIM qv = query{name$}
+                DIM qv AS STRING = query{name$}
                 RETURN "" + qv
             ENDIF
         ENDIF
@@ -569,7 +569,7 @@ EXPORT SUB POST(pattern$, handler)
     ROUTE("POST", pattern$, handler)
 ENDSUB
 
-EXPORT SUB PUT(pattern$, handler)
+EXPORT SUB PUT(pattern$, handler AS VARIANT)
     ROUTE("PUT", pattern$, handler)
 ENDSUB
 
@@ -577,7 +577,7 @@ EXPORT SUB DELETE(pattern$, handler)
     ROUTE("DELETE", pattern$, handler)
 ENDSUB
 
-EXPORT SUB PATCH(pattern$, handler)
+EXPORT SUB PATCH(pattern$, handler AS VARIANT)
     ROUTE("PATCH", pattern$, handler)
 ENDSUB
 
@@ -615,8 +615,8 @@ EXPORT SUB ON_ERROR(handler)
 ENDSUB
 
 ' The status of the response an AFTER function is called for.
-EXPORT FUNC CURRENT_STATUS()
-    DIM st = gCurrent{"status"}
+EXPORT FUNC CURRENT_STATUS() AS INTEGER
+    DIM st AS INTEGER = CLNG(gCurrent{"status"})
     RETURN st
 ENDFUNC
 
@@ -626,10 +626,10 @@ EXPORT FUNC ERROR_MESSAGE$()
     RETURN m$
 ENDFUNC
 
-FUNC Segments(path$)
-    DIM parts = SPLIT(path$, "/")
-    DIM out = []
-    DIM k = 0
+FUNC Segments(path$) AS ARRAY
+    DIM parts AS ARRAY = SPLIT(path$, "/")
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(parts) - 1
         DIM p$ = parts[k]
         IF p$ <> "" THEN PUSH(out, p$)
@@ -639,12 +639,12 @@ ENDFUNC
 
 ' The parameters of a path matched against a pattern, with the key
 ' __matched when it matches.
-FUNC MatchRoute(pattern$, path$)
+FUNC MatchRoute(pattern$, path$) AS MAP
     DIM got AS MAP
-    DIM ps = Segments(pattern$)
-    DIM xs = Segments(path$)
-    DIM k = 0
-    DIM j = 0
+    DIM ps AS ARRAY = Segments(pattern$)
+    DIM xs AS ARRAY = Segments(path$)
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR k = 0 TO LEN(ps) - 1
         DIM seg$ = ps[k]
         IF LEFT$(seg$, 1) = "*" THEN
@@ -673,12 +673,12 @@ FUNC MatchRoute(pattern$, path$)
     RETURN got
 ENDFUNC
 
-FUNC CallHandler(handler, request)
-    DIM result = REPLY("", 500, "text/plain; charset=utf-8")
-    DIM failed = FALSE
+FUNC CallHandler(handler, request AS MAP) AS MAP
+    DIM result AS MAP = REPLY("", 500, "text/plain; charset=utf-8")
+    DIM failed AS BOOLEAN = FALSE
     DIM msg$ = ""
     TRY
-        DIM answer = handler(request)
+        DIM answer AS VARIANT = handler(request)
         result = NormalizeStatus(answer, 200)
     CATCH
         failed = TRUE
@@ -688,15 +688,15 @@ FUNC CallHandler(handler, request)
     IF MAP.EXISTS(gHooks, "error") THEN
         DIM efn = gHooks{"error"}
         gCurrent{"error"} = msg$
-        DIM error_value = efn(request)
+        DIM error_value AS MAP = efn(request)
         RETURN NormalizeStatus(error_value, 500)
     ENDIF
     RETURN REPLY("Internal Server Error", 500, "text/plain; charset=utf-8")
 ENDFUNC
 
 FUNC MimeOf$(name$)
-    DIM dot_at = -1
-    DIM k = 0
+    DIM dot_at AS INTEGER = -1
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(name$) - 1
         IF MID$(name$, k, 1) = "." THEN dot_at = k
     NEXT k
@@ -731,14 +731,14 @@ EXPORT SUB ASSETS(prefix$, tpl_dir$)
     PUSH(gStaticDirs, tpl_dir$)
 ENDSUB
 
-FUNC StaticFile(path$)
+FUNC StaticFile(path$) AS MAP
     DIM none AS MAP
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gStaticPrefixes) - 1
         DIM pre$ = gStaticPrefixes[k]
         DIM tpl_dir$ = gStaticDirs[k]
         DIM rel$ = ""
-        DIM hit = FALSE
+        DIM hit AS BOOLEAN = FALSE
         IF pre$ = "/" ORELSE pre$ = "" THEN
             rel$ = MID$(path$, 1, LEN(path$))
             hit = TRUE
@@ -761,8 +761,8 @@ ENDFUNC
 
 ' ---- sessions ----
 
-FUNC SessionNow()
-    DIM clock_shift = gSessionConf{"clock_shift"}
+FUNC SessionNow() AS INTEGER
+    DIM clock_shift AS INTEGER = CLNG(gSessionConf{"clock_shift"})
     RETURN INT(NOW_EPOCH()) + clock_shift
 ENDFUNC
 
@@ -779,26 +779,26 @@ ENDFUNC
 ' (seconds a sign-in of AUTH_LOGIN lives after its last use, 2592000) and
 ' "auth_rounds" (PBKDF2 rounds of a stored password, 600000). Setting "db"
 ' drops the sessions held in memory, so they are read from the database.
-EXPORT SUB SESSION_CONFIG(opts)
+EXPORT SUB SESSION_CONFIG(opts AS MAP)
     DIM known$ = ",ttl,lifetime,cookie,secure,samesite,domain,path,db,auth_ttl,auth_rounds,"
-    DIM keys = MAP.KEYS(opts)
-    DIM k = 0
+    DIM keys AS ARRAY = MAP.KEYS(opts)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(keys) - 1
         DIM key$ = keys[k]
         IF INSTR(known$, "," + key$ + ",") < 0 THEN THROW "JDWEB.SESSION_CONFIG: unknown setting " + key$
     NEXT k
     FOR k = 0 TO LEN(keys) - 1
         DIM set_key$ = keys[k]
-        DIM v = opts{set_key$}
+        DIM v AS VARIANT = opts{set_key$}
         gSessionConf{set_key$} = v
     NEXT k
     IF MAP.EXISTS(opts, "db") THEN
-        DIM held = MAP.KEYS(gSessions)
+        DIM held AS ARRAY = MAP.KEYS(gSessions)
         FOR k = 0 TO LEN(held) - 1
             DIM held_sid$ = held[k]
             DropHeld(held_sid$)
         NEXT k
-        DIM db = gSessionConf{"db"}
+        DIM db AS INTEGER = CLNG(gSessionConf{"db"})
         IF db <> 0 THEN
             SQL.EXEC(db, "CREATE TABLE IF NOT EXISTS jdweb_sessions (id TEXT PRIMARY KEY, " + _
                 "data TEXT NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL)")
@@ -807,7 +807,7 @@ EXPORT SUB SESSION_CONFIG(opts)
 ENDSUB
 
 ' Moves the session clock by shift_seconds, for tests of expiry.
-EXPORT SUB SESSION_CLOCK(shift_seconds)
+EXPORT SUB SESSION_CLOCK(shift_seconds AS INTEGER)
     gSessionConf{"clock_shift"} = shift_seconds
 ENDSUB
 
@@ -819,22 +819,22 @@ ENDSUB
 
 SUB ForgetSession(sid$)
     DropHeld(sid$)
-    DIM db = gSessionConf{"db"}
+    DIM db AS INTEGER = CLNG(gSessionConf{"db"})
     IF db <> 0 THEN SQL.EXEC(db, "DELETE FROM jdweb_sessions WHERE id = '" + ESC$(sid$) + "'")
 ENDSUB
 
 ' Whether the session sid$ is held in memory, reading it from the database
 ' store when it is kept there.
-FUNC HeldOrLoaded(sid$)
+FUNC HeldOrLoaded(sid$) AS BOOLEAN
     IF MAP.EXISTS(gSessions, sid$) THEN RETURN TRUE
-    DIM db = gSessionConf{"db"}
+    DIM db AS INTEGER = CLNG(gSessionConf{"db"})
     IF db = 0 THEN RETURN FALSE
-    DIM rows = SQL.TABLE(db, "SELECT data, created, seen FROM jdweb_sessions WHERE id = '" + ESC$(sid$) + "'")
+    DIM rows AS ARRAY = SQL.TABLE(db, "SELECT data, created, seen FROM jdweb_sessions WHERE id = '" + ESC$(sid$) + "'")
     IF LEN(rows) = 0 THEN RETURN FALSE
     DIM data$ = rows[0, 0]
-    DIM created = rows[0, 1]
-    DIM seen = rows[0, 2]
-    DIM loaded = JSON.PARSE(data$)
+    DIM created AS INTEGER = rows[0, 1]
+    DIM seen AS INTEGER = rows[0, 2]
+    DIM loaded AS VARIANT = JSON.PARSE(data$)
     IF TYPEOF(loaded) <> "OBJECT" THEN RETURN FALSE
     gSessions{sid$} = loaded
     gSessionCreated{sid$} = created
@@ -843,21 +843,21 @@ FUNC HeldOrLoaded(sid$)
 ENDFUNC
 
 SUB SaveSession(sid$)
-    DIM db = gSessionConf{"db"}
+    DIM db AS INTEGER = CLNG(gSessionConf{"db"})
     IF db <> 0 ANDALSO MAP.EXISTS(gSessions, sid$) THEN
-        DIM data = gSessions{sid$}
-        DIM created = gSessionCreated{sid$}
-        DIM seen = gSessionSeen{sid$}
+        DIM data AS MAP = gSessions{sid$}
+        DIM created AS INTEGER = CLNG(gSessionCreated{sid$})
+        DIM seen AS INTEGER = CLNG(gSessionSeen{sid$})
         SQL.EXEC(db, "INSERT OR REPLACE INTO jdweb_sessions (id, data, created, seen) VALUES ('" + _
             ESC$(sid$) + "', '" + ESC$(JSON.STRINGIFY$(data)) + "', " + STR$(CLNG(created)) + ", " + STR$(CLNG(seen)) + ")")
     ENDIF
 ENDSUB
 
-FUNC IsExpired(sid$, now_s)
-    DIM ttl = gSessionConf{"ttl"}
-    DIM lifetime = gSessionConf{"lifetime"}
-    DIM seen = gSessionSeen{sid$}
-    DIM created = gSessionCreated{sid$}
+FUNC IsExpired(sid$, now_s AS INTEGER) AS BOOLEAN
+    DIM ttl AS INTEGER = CLNG(gSessionConf{"ttl"})
+    DIM lifetime AS INTEGER = CLNG(gSessionConf{"lifetime"})
+    DIM seen AS INTEGER = CLNG(gSessionSeen{sid$})
+    DIM created AS INTEGER = CLNG(gSessionCreated{sid$})
     IF ttl > 0 ANDALSO now_s - seen > ttl THEN RETURN TRUE
     IF lifetime > 0 ANDALSO now_s - created > lifetime THEN RETURN TRUE
     RETURN FALSE
@@ -866,14 +866,14 @@ ENDFUNC
 ' The id of the live session of this request: one made while answering it,
 ' or the one its cookie names when that has not expired. An expired session
 ' is forgotten. "" when there is none.
-FUNC LiveSid$(request)
+FUNC LiveSid$(request AS MAP)
     DIM made$ = ""
     IF MAP.EXISTS(gCurrent, "sid_new") THEN made$ = gCurrent{"sid_new"}
     IF made$ <> "" ANDALSO MAP.EXISTS(gSessions, made$) THEN RETURN made$
     DIM sid$ = COOKIE_VAL$(request, SessionCookie$())
     IF sid$ = "" THEN RETURN ""
     IF NOT HeldOrLoaded(sid$) THEN RETURN ""
-    DIM now_s = SessionNow()
+    DIM now_s AS INTEGER = SessionNow()
     IF IsExpired(sid$, now_s) THEN
         ForgetSession(sid$)
         RETURN ""
@@ -886,51 +886,51 @@ ENDFUNC
 ' The session map of the visitor. A new visitor, or one whose session
 ' expired, gets an empty one and the response sets its cookie; what is
 ' stored in the map stays for the next request.
-EXPORT FUNC SESSION(request)
+EXPORT FUNC SESSION(request AS MAP) AS MAP
     DIM sid$ = LiveSid$(request)
     IF sid$ = "" THEN
         sid$ = SECRET.TOKEN$()
         DIM fresh AS MAP
-        DIM now_s = SessionNow()
+        DIM now_s AS INTEGER = SessionNow()
         gSessions{sid$} = fresh
         gSessionCreated{sid$} = now_s
         gSessionSeen{sid$} = now_s
         gCurrent{"sid_new"} = sid$
     ENDIF
-    DIM stored = gSessions{sid$}
+    DIM stored AS MAP = gSessions{sid$}
     RETURN stored
 ENDFUNC
 
 ' The visitor's session moved to a new id with what it holds, and the old id
 ' forgotten. Call it when a visitor signs in, so an id known before the
 ' sign-in is worth nothing after it. The lifetime counts from here.
-EXPORT FUNC SESSION_ROTATE(request)
+EXPORT FUNC SESSION_ROTATE(request AS MAP) AS MAP
     DIM old$ = LiveSid$(request)
     DIM moved AS MAP
     IF old$ <> "" THEN
-        DIM kept = gSessions{old$}
-        DIM names = MAP.KEYS(kept)
-        DIM k = 0
+        DIM kept AS MAP = gSessions{old$}
+        DIM names AS ARRAY = MAP.KEYS(kept)
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(names) - 1
             DIM key$ = names[k]
-            DIM v = kept{key$}
+            DIM v AS INTEGER = CLNG(kept{key$})
             moved{key$} = v
         NEXT k
         ForgetSession(old$)
     ENDIF
     DIM sid$ = SECRET.TOKEN$()
-    DIM now_s = SessionNow()
+    DIM now_s AS INTEGER = SessionNow()
     gSessions{sid$} = moved
     gSessionCreated{sid$} = now_s
     gSessionSeen{sid$} = now_s
     gCurrent{"sid_new"} = sid$
     gCurrent{"sid_used"} = ""
-    DIM stored = gSessions{sid$}
+    DIM stored AS MAP = gSessions{sid$}
     RETURN stored
 ENDFUNC
 
 ' The visitor's session forgotten and its cookie cleared.
-EXPORT SUB SESSION_END(request)
+EXPORT SUB SESSION_END(request AS MAP)
     DIM sid$ = COOKIE_VAL$(request, SessionCookie$())
     IF sid$ <> "" THEN ForgetSession(sid$)
     DIM made$ = ""
@@ -943,13 +943,13 @@ ENDSUB
 
 ' The expired sessions removed from memory and from the database store; the
 ' number removed.
-EXPORT FUNC SESSION_CLEANUP()
-    DIM now_s = SessionNow()
-    DIM ttl = gSessionConf{"ttl"}
-    DIM lifetime = gSessionConf{"lifetime"}
-    DIM removed = 0
-    DIM ids = MAP.KEYS(gSessionSeen)
-    DIM k = 0
+EXPORT FUNC SESSION_CLEANUP() AS INTEGER
+    DIM now_s AS INTEGER = SessionNow()
+    DIM ttl AS INTEGER = CLNG(gSessionConf{"ttl"})
+    DIM lifetime AS INTEGER = CLNG(gSessionConf{"lifetime"})
+    DIM removed AS INTEGER = 0
+    DIM ids AS ARRAY = MAP.KEYS(gSessionSeen)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(ids) - 1
         DIM sid$ = ids[k]
         IF IsExpired(sid$, now_s) THEN
@@ -957,13 +957,13 @@ EXPORT FUNC SESSION_CLEANUP()
             removed = removed + 1
         ENDIF
     NEXT k
-    DIM db = gSessionConf{"db"}
+    DIM db AS INTEGER = CLNG(gSessionConf{"db"})
     IF db <> 0 ANDALSO (ttl > 0 ORELSE lifetime > 0) THEN
         DIM where$ = "0"
         IF ttl > 0 THEN where$ = where$ + " OR seen < " + STR$(CLNG(now_s - ttl))
         IF lifetime > 0 THEN where$ = where$ + " OR created < " + STR$(CLNG(now_s - lifetime))
-        DIM counted = SQL.TABLE(db, "SELECT COUNT(*) FROM jdweb_sessions WHERE " + where$)
-        DIM in_db = counted[0, 0]
+        DIM counted AS ARRAY = SQL.TABLE(db, "SELECT COUNT(*) FROM jdweb_sessions WHERE " + where$)
+        DIM in_db AS VARIANT = counted[0, 0]
         SQL.EXEC(db, "DELETE FROM jdweb_sessions WHERE " + where$)
         IF in_db > removed THEN removed = in_db
     ENDIF
@@ -975,8 +975,8 @@ ENDFUNC
 
 ' A message kept in the visitor's session until FLASHES reads it, usually on
 ' the page a redirect leads to. kind$ is free text such as info or error.
-EXPORT SUB FLASH(request, message$, kind$ = "info")
-    DIM sess = SESSION(request)
+EXPORT SUB FLASH(request AS MAP, message$, kind$ = "info")
+    DIM sess AS MAP = SESSION(request)
     DIM item$ = JSON.STRINGIFY$({"kind": kind$, "text": message$})
     DIM list$ = "[" + item$ + "]"
     IF MAP.EXISTS(sess, "__flash") THEN
@@ -988,17 +988,17 @@ ENDSUB
 
 ' The flash messages of the visitor as an array of maps with "kind" and
 ' "text", oldest first; reading them removes them.
-EXPORT FUNC FLASHES(request)
+EXPORT FUNC FLASHES(request AS MAP) AS ARRAY
     DIM sid$ = LiveSid$(request)
     DIM kept$ = "[]"
     IF sid$ <> "" THEN
-        DIM sess = gSessions{sid$}
+        DIM sess AS MAP = gSessions{sid$}
         IF MAP.EXISTS(sess, "__flash") THEN
             kept$ = sess{"__flash"}
             MAP.DELETE(sess, "__flash")
         ENDIF
     ENDIF
-    DIM parsed = JSON.PARSE(kept$)
+    DIM parsed AS ARRAY = JSON.PARSE(kept$)
     RETURN parsed
 ENDFUNC
 
@@ -1006,8 +1006,8 @@ ENDFUNC
 
 ' The CSRF token of the visitor's session, made on first use. A form sends
 ' it in a field named csrf_token, a script in an X-CSRF-Token header.
-EXPORT FUNC CSRF_TOKEN$(request)
-    DIM sess = SESSION(request)
+EXPORT FUNC CSRF_TOKEN$(request AS MAP)
+    DIM sess AS MAP = SESSION(request)
     IF MAP.EXISTS(sess, "__csrf") THEN
         DIM have$ = sess{"__csrf"}
         RETURN have$
@@ -1020,7 +1020,7 @@ ENDFUNC
 ' From here on POST, PUT, PATCH and DELETE need the session's CSRF token,
 ' except under the path prefixes CSRF_EXEMPT names; a request without the
 ' right token is answered with 403. CSRF_PROTECT(FALSE) turns it off.
-EXPORT SUB CSRF_PROTECT(enabled = TRUE)
+EXPORT SUB CSRF_PROTECT(enabled AS BOOLEAN = TRUE)
     IF enabled THEN
         gSessionConf{"csrf"} = TRUE
     ELSE
@@ -1036,25 +1036,25 @@ ENDSUB
 
 ' The CSRF token a request carries: the X-CSRF-Token header, or the
 ' csrf_token field of a form body.
-FUNC SentCsrf$(request)
-    DIM hs = request{"headers"}
-    DIM form = FALSE
+FUNC SentCsrf$(request AS MAP)
+    DIM hs AS VARIANT = request{"headers"}
+    DIM form AS BOOLEAN = FALSE
     IF TYPEOF(hs) = "OBJECT" THEN
         IF MAP.EXISTS(hs, "x-csrf-token") THEN
-            DIM hv = hs{"x-csrf-token"}
+            DIM hv AS STRING = hs{"x-csrf-token"}
             RETURN TRIM$("" + hv)
         ENDIF
         IF MAP.EXISTS(hs, "content-type") THEN
-            DIM ct = hs{"content-type"}
+            DIM ct AS STRING = hs{"content-type"}
             IF INSTR(LCASE$("" + ct), "application/x-www-form-urlencoded") >= 0 THEN form = TRUE
         ENDIF
     ENDIF
     IF NOT form THEN RETURN ""
-    DIM body = request{"body"}
+    DIM body AS VARIANT = request{"body"}
     IF TYPEOF(body) <> "STRING" THEN RETURN ""
     DIM body$ = body
-    DIM pairs = SPLIT(body$, "&")
-    DIM k = 0
+    DIM pairs AS ARRAY = SPLIT(body$, "&")
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(pairs) - 1
         DIM pair$ = pairs[k]
         IF LEFT$(pair$, 11) = "csrf_token=" THEN RETURN PercentDecode$(REPLACE$(MID$(pair$, 11, LEN(pair$)), "+", " "))
@@ -1062,11 +1062,11 @@ FUNC SentCsrf$(request)
     RETURN ""
 ENDFUNC
 
-FUNC CsrfRefused(request, method$, path$)
-    DIM active = gSessionConf{"csrf"}
+FUNC CsrfRefused(request AS MAP, method$, path$) AS BOOLEAN
+    DIM active AS BOOLEAN = gSessionConf{"csrf"}
     IF NOT active THEN RETURN FALSE
     IF method$ = "GET" ORELSE method$ = "HEAD" ORELSE method$ = "OPTIONS" THEN RETURN FALSE
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gCsrfExempt) - 1
         DIM pre$ = gCsrfExempt[k]
         IF LEFT$(path$, LEN(pre$)) = pre$ THEN RETURN FALSE
@@ -1075,7 +1075,7 @@ FUNC CsrfRefused(request, method$, path$)
     IF sent$ = "" THEN RETURN TRUE
     DIM sid$ = LiveSid$(request)
     IF sid$ = "" THEN RETURN TRUE
-    DIM sess = gSessions{sid$}
+    DIM sess AS MAP = gSessions{sid$}
     IF NOT MAP.EXISTS(sess, "__csrf") THEN RETURN TRUE
     DIM want$ = sess{"__csrf"}
     RETURN NOT SECRET.EQUAL(sent$, want$)
@@ -1083,40 +1083,40 @@ ENDFUNC
 
 ' ---- dispatch ----
 
-FUNC Finish(request, response)
-    DIM out = response
-    DIM k = 0
+FUNC Finish(request AS MAP, response AS MAP) AS MAP
+    DIM out AS MAP = response
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gAfterIds) - 1
         DIM akey$ = gAfterIds[k]
         DIM afn = gAfterFns{akey$}
-        DIM status_now = out{"__http_status"}
+        DIM status_now AS INTEGER = CLNG(out{"__http_status"})
         gCurrent{"status"} = status_now
-        DIM after_value = afn(request)
+        DIM after_value AS VARIANT = afn(request)
         IF TYPEOF(after_value) = "OBJECT" THEN
             IF MAP.EXISTS(after_value, "__http_status") THEN
                 out = after_value
             ELSE
-                DIM extra = MAP.KEYS(after_value)
-                DIM j = 0
+                DIM extra AS ARRAY = MAP.KEYS(after_value)
+                DIM j AS INTEGER = 0
                 FOR j = 0 TO LEN(extra) - 1
                     DIM en$ = extra[j]
-                    DIM ev = after_value{en$}
+                    DIM ev AS STRING = after_value{en$}
                     out = HEADER(out, en$, "" + ev)
                 NEXT j
             ENDIF
         ENDIF
     NEXT k
-    DIM ended = 0
-    IF MAP.EXISTS(gCurrent, "sid_end") THEN ended = gCurrent{"sid_end"}
+    DIM ended AS INTEGER = 0
+    IF MAP.EXISTS(gCurrent, "sid_end") THEN ended = CLNG(gCurrent{"sid_end"})
     DIM sid$ = ""
     IF MAP.EXISTS(gCurrent, "sid_new") THEN sid$ = gCurrent{"sid_new"}
     DIM used$ = ""
     IF MAP.EXISTS(gCurrent, "sid_used") THEN used$ = gCurrent{"sid_used"}
     DIM copts AS MAP
-    DIM c_path = gSessionConf{"path"}
-    DIM c_domain = gSessionConf{"domain"}
-    DIM c_secure = gSessionConf{"secure"}
-    DIM c_samesite = gSessionConf{"samesite"}
+    DIM c_path AS STRING = gSessionConf{"path"}
+    DIM c_domain AS STRING = gSessionConf{"domain"}
+    DIM c_secure AS BOOLEAN = gSessionConf{"secure"}
+    DIM c_samesite AS STRING = gSessionConf{"samesite"}
     copts{"path"} = c_path
     copts{"domain"} = c_domain
     copts{"secure"} = c_secure
@@ -1135,32 +1135,32 @@ ENDFUNC
 ' The answer to one request: before middleware, the CSRF check, the first
 ' route whose pattern and method match, the static folders, the missing
 ' handler, then the after middleware. MOUNT wires it to the server.
-EXPORT FUNC DISPATCH(request)
-    DIM m = request{"method"}
+EXPORT FUNC DISPATCH(request AS MAP) AS MAP
+    DIM m AS STRING = request{"method"}
     DIM method$ = UCASE$("" + m)
-    DIM pth = request{"path"}
+    DIM pth AS STRING = request{"path"}
     DIM path$ = "" + pth
     DIM no_route AS MAP
     gCurrent{"route"} = no_route
     gCurrent{"sid_new"} = ""
     gCurrent{"sid_used"} = ""
     gCurrent{"sid_end"} = 0
-    DIM last_sweep = gSessionConf{"last_cleanup"}
+    DIM last_sweep AS INTEGER = CLNG(gSessionConf{"last_cleanup"})
     IF SessionNow() - last_sweep >= 300 THEN
-        DIM swept = SESSION_CLEANUP()
+        DIM swept AS INTEGER = SESSION_CLEANUP()
     ENDIF
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gBeforeIds) - 1
         DIM bkey$ = gBeforeIds[k]
         DIM bfn = gBeforeFns{bkey$}
-        DIM early = bfn(request)
+        DIM early AS MAP = bfn(request)
         IF NOT IsPass(early) THEN RETURN Finish(request, NormalizeStatus(early, 200))
     NEXT k
     IF CsrfRefused(request, method$, path$) THEN RETURN Finish(request, REPLY("CSRF token missing or wrong", 403, "text/plain; charset=utf-8"))
     DIM allowed$ = ""
     FOR k = 0 TO LEN(gRoutePatterns) - 1
         DIM pat$ = gRoutePatterns[k]
-        DIM got = MatchRoute(pat$, path$)
+        DIM got AS MAP = MatchRoute(pat$, path$)
         IF MAP.EXISTS(got, "__matched") THEN
             DIM rmethod$ = gRouteMethods[k]
             IF rmethod$ = method$ ORELSE rmethod$ = "*" ORELSE (method$ = "HEAD" ANDALSO rmethod$ = "GET") THEN
@@ -1176,16 +1176,16 @@ EXPORT FUNC DISPATCH(request)
         ENDIF
     NEXT k
     IF allowed$ <> "" THEN
-        DIM refused = REPLY("Method Not Allowed", 405, "text/plain; charset=utf-8")
+        DIM refused AS MAP = REPLY("Method Not Allowed", 405, "text/plain; charset=utf-8")
         RETURN Finish(request, HEADER(refused, "Allow", allowed$))
     ENDIF
     IF method$ = "GET" ORELSE method$ = "HEAD" THEN
-        DIM served = StaticFile(path$)
+        DIM served AS MAP = StaticFile(path$)
         IF MAP.EXISTS(served, "__http_status") THEN RETURN Finish(request, served)
     ENDIF
     IF MAP.EXISTS(gHooks, "missing") THEN
         DIM mfn = gHooks{"missing"}
-        DIM missing_value = mfn(request)
+        DIM missing_value AS STRING = mfn(request)
         RETURN Finish(request, NormalizeStatus(missing_value, 404))
     ENDIF
     RETURN Finish(request, REPLY("Not Found", 404, "text/plain; charset=utf-8"))
@@ -1199,30 +1199,30 @@ EXPORT SUB MOUNT()
 ENDSUB
 
 ' The server started on port with the routes mounted; TRUE when it runs.
-EXPORT FUNC LISTEN(port, host$ = "127.0.0.1")
+EXPORT FUNC LISTEN(port AS INTEGER, host$ = "127.0.0.1") AS BOOLEAN
     MOUNT()
     RETURN HTTP.SERVER.START(port, host$)
 ENDFUNC
 
 ' The app served until a handler stops the server.
-EXPORT SUB SERVE(port, host$ = "127.0.0.1")
+EXPORT SUB SERVE(port AS VARIANT, host$ = "127.0.0.1")
     IF LISTEN(port, host$) THEN HTTP.SERVER.WAIT
     HTTP.SERVER.STOP
 ENDSUB
 
 ' ---- testing ----
 
-FUNC LowerKeys(headers)
+FUNC LowerKeys(headers AS VARIANT) AS MAP
     DIM out AS MAP
     IF TYPEOF(headers) <> "OBJECT" THEN RETURN out
-    DIM names = MAP.KEYS(headers)
-    DIM k = 0
+    DIM names AS ARRAY = MAP.KEYS(headers)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM hn$ = names[k]
         DIM low$ = LCASE$(hn$)
-        DIM hv = headers{hn$}
+        DIM hv AS VARIANT = headers{hn$}
         IF MAP.EXISTS(out, low$) THEN
-            DIM merged = BothValues(out{low$}, hv)
+            DIM merged AS ARRAY = BothValues(out{low$}, hv)
             out{low$} = merged
         ELSE
             out{low$} = hv
@@ -1233,9 +1233,9 @@ ENDFUNC
 
 ' The values of one header name that arrived in two spellings (Set-Cookie
 ' and set-cookie), as one array in arrival order.
-FUNC BothValues(have, more)
-    DIM values_out = []
-    DIM i = 0
+FUNC BothValues(have AS VARIANT, more AS VARIANT) AS ARRAY
+    DIM values_out AS ARRAY = []
+    DIM i AS INTEGER = 0
     IF TYPEOF(have) = "ARRAY" THEN
         FOR i = 0 TO LEN(have) - 1
             DIM a$ = have[i]
@@ -1260,16 +1260,16 @@ ENDFUNC
 ' A request to the app running in this process on port, as a map with
 ' "status", "body" and "headers" (lower-case names). headers is a map of
 ' request headers; a Content-Type among them sets the body's type.
-EXPORT FUNC FETCH(port, method$, path$, body$ = "", headers = 0)
+EXPORT FUNC FETCH(port AS INTEGER, method$, path$, body$ = "", headers AS VARIANT = 0) AS MAP
     HTTP.CLEARHEADERS()
     HTTP.CLEARCOOKIES()
     DIM ct$ = "application/json"
     IF TYPEOF(headers) = "OBJECT" THEN
-        DIM names = MAP.KEYS(headers)
-        DIM k = 0
+        DIM names AS ARRAY = MAP.KEYS(headers)
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(names) - 1
             DIM hn$ = names[k]
-            DIM hv = headers{hn$}
+            DIM hv AS STRING = headers{hn$}
             IF LCASE$(hn$) = "content-type" THEN
                 ct$ = "" + hv
             ELSE
@@ -1277,7 +1277,7 @@ EXPORT FUNC FETCH(port, method$, path$, body$ = "", headers = 0)
             ENDIF
         NEXT k
     ENDIF
-    DIM raw = HTTP.REQUEST(UCASE$(method$), "http://127.0.0.1:" + STR$(port) + path$, body$, ct$)
+    DIM raw AS MAP = HTTP.REQUEST(UCASE$(method$), "http://127.0.0.1:" + STR$(port) + path$, body$, ct$)
     HTTP.CLEARHEADERS()
     DIM out AS MAP
     out{"status"} = raw{"status"}
@@ -1288,12 +1288,12 @@ ENDFUNC
 
 ' The value a response from FETCH sets for a cookie, or "". A response that
 ' sets several cookies carries them as an array.
-EXPORT FUNC COOKIE_OF$(response, name$)
-    DIM hs = response{"headers"}
+EXPORT FUNC COOKIE_OF$(response AS MAP, name$)
+    DIM hs AS MAP = response{"headers"}
     IF NOT MAP.EXISTS(hs, "set-cookie") THEN RETURN ""
-    DIM raw = hs{"set-cookie"}
+    DIM raw AS VARIANT = hs{"set-cookie"}
     IF TYPEOF(raw) = "ARRAY" THEN
-        DIM i = 0
+        DIM i AS INTEGER = 0
         FOR i = 0 TO LEN(raw) - 1
             DIM each$ = raw[i]
             IF LEFT$(each$, LEN(name$) + 1) = name$ + "=" THEN RETURN CookieValue$(each$, name$)
@@ -1307,7 +1307,7 @@ ENDFUNC
 FUNC CookieValue$(header$, name$)
     IF LEFT$(header$, LEN(name$) + 1) <> name$ + "=" THEN RETURN ""
     DIM rest$ = MID$(header$, LEN(name$) + 1, LEN(header$))
-    DIM semi = CINT(INSTR(rest$, ";"))
+    DIM semi AS INTEGER = CINT(INSTR(rest$, ";"))
     IF semi >= 0 THEN rest$ = LEFT$(rest$, semi)
     RETURN PercentDecode$(rest$)
 ENDFUNC

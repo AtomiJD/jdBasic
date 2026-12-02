@@ -21,19 +21,19 @@ DIM gSchemeChars$ = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456
 ' The parts of a URL as written: scheme, user, password, host, port,
 ' path, query, fragment, and has_authority, has_query and has_fragment,
 ' which tell an empty part from a missing one.
-EXPORT FUNC PARSE(url$)
+EXPORT FUNC PARSE(url$) AS MAP
     DIM rest$ = url$
     DIM fragment$ = ""
-    DIM has_fragment = FALSE
-    DIM hash = INSTR(rest$, "#")
+    DIM has_fragment AS BOOLEAN = FALSE
+    DIM hash AS INTEGER = INSTR(rest$, "#")
     IF hash >= 0 THEN
         fragment$ = MID$(rest$, hash + 1)
         rest$ = LEFT$(rest$, hash)
         has_fragment = TRUE
     ENDIF
     DIM query$ = ""
-    DIM has_query = FALSE
-    DIM qmark = INSTR(rest$, "?")
+    DIM has_query AS BOOLEAN = FALSE
+    DIM qmark AS INTEGER = INSTR(rest$, "?")
     IF qmark >= 0 THEN
         query$ = MID$(rest$, qmark + 1)
         rest$ = LEFT$(rest$, qmark)
@@ -45,18 +45,18 @@ EXPORT FUNC PARSE(url$)
     DIM password$ = ""
     DIM host$ = ""
     DIM port$ = ""
-    DIM has_authority = FALSE
+    DIM has_authority AS BOOLEAN = FALSE
     IF LEFT$(rest$, 2) = "//" THEN
         has_authority = TRUE
-        DIM slash = INSTR(2, rest$, "/")
+        DIM slash AS INTEGER = INSTR(2, rest$, "/")
         IF slash < 0 THEN slash = LEN(rest$)
         DIM authority$ = MID$(rest$, 2, slash - 2)
         rest$ = MID$(rest$, slash)
-        DIM at_sign = LastIndex(authority$, "@")
+        DIM at_sign AS INTEGER = LastIndex(authority$, "@")
         IF at_sign >= 0 THEN
             DIM userinfo$ = LEFT$(authority$, at_sign)
             authority$ = MID$(authority$, at_sign + 1)
-            DIM colon = INSTR(userinfo$, ":")
+            DIM colon AS INTEGER = INSTR(userinfo$, ":")
             IF colon >= 0 THEN
                 user$ = LEFT$(userinfo$, colon)
                 password$ = MID$(userinfo$, colon + 1)
@@ -65,7 +65,7 @@ EXPORT FUNC PARSE(url$)
             ENDIF
         ENDIF
         host$ = authority$
-        DIM port_colon = LastIndex(authority$, ":")
+        DIM port_colon AS INTEGER = LastIndex(authority$, ":")
         IF port_colon >= 0 ANDALSO INSTR(port_colon, authority$, "]") < 0 THEN
             host$ = LEFT$(authority$, port_colon)
             port$ = MID$(authority$, port_colon + 1)
@@ -88,12 +88,12 @@ ENDFUNC
 
 ' The URL of a map of parts. A missing key counts as empty; a port may be
 ' a number; a path without its leading slash gets one when there is a host.
-EXPORT FUNC BUILD$(parts)
-    DIM pieces = []
+EXPORT FUNC BUILD$(parts AS MAP)
+    DIM pieces AS ARRAY = []
     DIM scheme$ = Part$(parts, "scheme")
     IF scheme$ <> "" THEN PUSH(pieces, scheme$ + ":")
     DIM host$ = Part$(parts, "host")
-    DIM with_authority = FALSE
+    DIM with_authority AS BOOLEAN = FALSE
     IF host$ <> "" ORELSE Flag(parts, "has_authority") THEN with_authority = TRUE
     IF with_authority THEN
         PUSH(pieces, "//")
@@ -119,13 +119,13 @@ EXPORT FUNC BUILD$(parts)
 ENDFUNC
 
 ' Whether the URL starts with a scheme.
-EXPORT FUNC ISABSOLUTE(url$)
+EXPORT FUNC ISABSOLUTE(url$) AS BOOLEAN
     RETURN SchemeOf$(url$) <> ""
 ENDFUNC
 
 ' scheme://host[:port], lowered, without a default port; "" without a host.
 EXPORT FUNC ORIGIN$(url$)
-    DIM u = PARSE(url$)
+    DIM u AS MAP = PARSE(url$)
     DIM scheme$ = LCASE$(Part$(u, "scheme"))
     DIM host$ = LCASE$(Part$(u, "host"))
     IF host$ = "" THEN RETURN ""
@@ -137,40 +137,40 @@ EXPORT FUNC ORIGIN$(url$)
 ENDFUNC
 
 FUNC SchemeOf$(piece$)
-    DIM colon = INSTR(piece$, ":")
+    DIM colon AS INTEGER = INSTR(piece$, ":")
     IF colon <= 0 THEN RETURN ""
     DIM candidate$ = LEFT$(piece$, colon)
     IF INSTR(gSchemeChars$, LEFT$(candidate$, 1)) < 0 ORELSE INSTR("0123456789+-.", LEFT$(candidate$, 1)) >= 0 THEN RETURN ""
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 1 TO LEN(candidate$) - 1
         IF INSTR(gSchemeChars$, MID$(candidate$, i, 1)) < 0 THEN RETURN ""
     NEXT i
     RETURN candidate$
 ENDFUNC
 
-FUNC LastIndex(piece$, mark$)
-    DIM i = 0
+FUNC LastIndex(piece$, mark$) AS INTEGER
+    DIM i AS INTEGER = 0
     FOR i = LEN(piece$) - 1 TO 0 STEP -1
         IF MID$(piece$, i, 1) = mark$ THEN RETURN i
     NEXT i
     RETURN -1
 ENDFUNC
 
-FUNC Part$(parts, key$)
+FUNC Part$(parts AS VARIANT, key$)
     IF TYPEOF(parts) <> "OBJECT" THEN RETURN ""
     IF NOT MAP.EXISTS(parts, key$) THEN RETURN ""
     RETURN AsText$(parts{key$})
 ENDFUNC
 
-FUNC Flag(parts, key$)
+FUNC Flag(parts AS VARIANT, key$) AS BOOLEAN
     IF TYPEOF(parts) <> "OBJECT" THEN RETURN FALSE
     IF NOT MAP.EXISTS(parts, key$) THEN RETURN FALSE
-    DIM raw = parts{key$}
+    DIM raw AS VARIANT = parts{key$}
     IF TYPEOF(raw) = "BOOLEAN" ORELSE TYPEOF(raw) = "NUMBER" THEN RETURN raw <> 0
     RETURN FALSE
 ENDFUNC
 
-FUNC AsText$(raw)
+FUNC AsText$(raw AS VARIANT)
     DIM kind$ = TYPEOF(raw)
     IF kind$ = "STRING" THEN
         DIM text$ = raw
@@ -196,8 +196,8 @@ ENDFUNC
 ' Percent-encodes every byte outside the unreserved set of RFC 3986 and
 ' the characters in keep$.
 EXPORT FUNC ENCODE$(text$, keep$ = "")
-    DIM pieces = []
-    DIM i = 0
+    DIM pieces AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(text$) - 1
         DIM ch$ = MID$(text$, i, 1)
         IF INSTR(gUnreserved$, ch$) >= 0 THEN
@@ -214,17 +214,17 @@ ENDFUNC
 ' Every %XX back to its byte. A % that starts no escape stays.
 EXPORT FUNC DECODE$(text$)
     IF INSTR(text$, "%") < 0 THEN RETURN text$
-    DIM pieces = []
-    DIM i = 0
+    DIM pieces AS ARRAY = []
+    DIM i AS INTEGER = 0
     DO WHILE i < LEN(text$)
-        DIM pct = INSTR(i, text$, "%")
+        DIM pct AS INTEGER = INSTR(i, text$, "%")
         IF pct < 0 THEN
             PUSH(pieces, MID$(text$, i))
             EXITDO
         ENDIF
         IF pct > i THEN PUSH(pieces, MID$(text$, i, pct - i))
-        DIM hi = HexValue(MID$(text$, pct + 1, 1))
-        DIM lo = HexValue(MID$(text$, pct + 2, 1))
+        DIM hi AS INTEGER = HexValue(MID$(text$, pct + 1, 1))
+        DIM lo AS INTEGER = HexValue(MID$(text$, pct + 2, 1))
         IF hi >= 0 ANDALSO lo >= 0 THEN
             PUSH(pieces, CHR$(hi * 16 + lo))
             i = pct + 3
@@ -245,11 +245,11 @@ EXPORT FUNC FORMDECODE$(text$)
     RETURN DECODE$(REPLACE$(text$, "+", " "))
 ENDFUNC
 
-FUNC Escaped$(code)
+FUNC Escaped$(code AS INTEGER)
     RETURN "%" + MID$(gHexDigits$, code \ 16, 1) + MID$(gHexDigits$, code MOD 16, 1)
 ENDFUNC
 
-FUNC HexValue(ch$)
+FUNC HexValue(ch$) AS INTEGER
     IF LEN(ch$) <> 1 THEN RETURN -1
     RETURN INSTR(gHexDigits$, UCASE$(ch$))
 ENDFUNC
@@ -259,14 +259,14 @@ ENDFUNC
 ' A query string as a map, a leading ? allowed. Keys and values are
 ' decoded with + as a space; a repeated key gives an array of its values
 ' in order; a key without = has the value "".
-EXPORT FUNC QUERYMAP(query$)
+EXPORT FUNC QUERYMAP(query$) AS MAP
     DIM out AS MAP
     DIM many AS MAP
     DIM src$ = query$
     IF LEFT$(src$, 1) = "?" THEN src$ = MID$(src$, 1)
     IF src$ = "" THEN RETURN out
-    DIM pairs = SPLIT(src$, "&")
-    DIM i = 0
+    DIM pairs AS ARRAY = SPLIT(src$, "&")
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(pairs) - 1
         DIM pair$ = pairs[i]
         IF pair$ <> "" THEN
@@ -275,12 +275,12 @@ EXPORT FUNC QUERYMAP(query$)
             IF NOT MAP.EXISTS(out, key$) THEN
                 out{key$} = value$
             ELSEIF MAP.EXISTS(many, key$) THEN
-                DIM bucket = out{key$}
+                DIM bucket AS ARRAY = out{key$}
                 PUSH(bucket, value$)
                 out{key$} = bucket
             ELSE
                 DIM first$ = out{key$}
-                DIM both = []
+                DIM both AS ARRAY = []
                 PUSH(both, first$)
                 PUSH(both, value$)
                 out{key$} = both
@@ -293,16 +293,16 @@ ENDFUNC
 
 ' A map as a query string, keys in the map's order. An array value
 ' repeats its key; numbers and booleans are written as text.
-EXPORT FUNC QUERY$(params)
-    DIM pieces = []
+EXPORT FUNC QUERY$(params AS VARIANT)
+    DIM pieces AS ARRAY = []
     IF TYPEOF(params) <> "OBJECT" THEN RETURN ""
-    DIM keys = MAP.KEYS(params)
-    DIM i = 0
+    DIM keys AS ARRAY = MAP.KEYS(params)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(keys) - 1
         DIM key$ = keys[i]
-        DIM raw = params{key$}
+        DIM raw AS VARIANT = params{key$}
         IF TYPEOF(raw) = "ARRAY" THEN
-            DIM j = 0
+            DIM j AS INTEGER = 0
             FOR j = 0 TO LEN(raw) - 1
                 PUSH(pieces, ENCODE$(key$) + "=" + ENCODE$(AsText$(raw[j])))
             NEXT j
@@ -314,13 +314,13 @@ EXPORT FUNC QUERY$(params)
 ENDFUNC
 
 FUNC PairKey$(pair$)
-    DIM eq = INSTR(pair$, "=")
+    DIM eq AS INTEGER = INSTR(pair$, "=")
     IF eq < 0 THEN RETURN FORMDECODE$(pair$)
     RETURN FORMDECODE$(LEFT$(pair$, eq))
 ENDFUNC
 
 FUNC PairValue$(pair$)
-    DIM eq = INSTR(pair$, "=")
+    DIM eq AS INTEGER = INSTR(pair$, "=")
     IF eq < 0 THEN RETURN ""
     RETURN FORMDECODE$(MID$(pair$, eq + 1))
 ENDFUNC
@@ -329,18 +329,18 @@ ENDFUNC
 
 ' The first value of a query parameter, or the fallback.
 EXPORT FUNC PARAM$(url$, key$, fallback$ = "")
-    DIM found = PARAMS(url$, key$)
+    DIM found AS ARRAY = PARAMS(url$, key$)
     IF LEN(found) = 0 THEN RETURN fallback$
     DIM first$ = found[0]
     RETURN first$
 ENDFUNC
 
 ' Every value of a query parameter, in order.
-EXPORT FUNC PARAMS(url$, key$)
-    DIM out = []
-    DIM u = PARSE(url$)
-    DIM pairs = SPLIT(Part$(u, "query"), "&")
-    DIM i = 0
+EXPORT FUNC PARAMS(url$, key$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM u AS MAP = PARSE(url$)
+    DIM pairs AS ARRAY = SPLIT(Part$(u, "query"), "&")
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(pairs) - 1
         DIM pair$ = pairs[i]
         IF pair$ <> "" ANDALSO PairKey$(pair$) = key$ THEN
@@ -354,12 +354,12 @@ ENDFUNC
 ' The URL with one value for the parameter: in the place of its first
 ' occurrence, or added at the end. Every other parameter stays as written.
 EXPORT FUNC SETPARAM$(url$, key$, value$)
-    DIM u = PARSE(url$)
+    DIM u AS MAP = PARSE(url$)
     DIM fresh$ = ENCODE$(key$) + "=" + ENCODE$(value$)
-    DIM kept = []
-    DIM placed = FALSE
-    DIM pairs = SPLIT(Part$(u, "query"), "&")
-    DIM i = 0
+    DIM kept AS ARRAY = []
+    DIM placed AS BOOLEAN = FALSE
+    DIM pairs AS ARRAY = SPLIT(Part$(u, "query"), "&")
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(pairs) - 1
         DIM pair$ = pairs[i]
         IF pair$ <> "" THEN
@@ -379,10 +379,10 @@ ENDFUNC
 
 ' The URL without the parameter, and without the ? when nothing is left.
 EXPORT FUNC DROPPARAM$(url$, key$)
-    DIM u = PARSE(url$)
-    DIM kept = []
-    DIM pairs = SPLIT(Part$(u, "query"), "&")
-    DIM i = 0
+    DIM u AS MAP = PARSE(url$)
+    DIM kept AS ARRAY = []
+    DIM pairs AS ARRAY = SPLIT(Part$(u, "query"), "&")
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(pairs) - 1
         DIM pair$ = pairs[i]
         IF pair$ <> "" ANDALSO PairKey$(pair$) <> key$ THEN PUSH(kept, pair$)
@@ -398,7 +398,7 @@ ENDFUNC
 
 ' The URL with one more path segment, encoded, joined with one slash.
 EXPORT FUNC JOINPATH$(url$, segment$)
-    DIM u = PARSE(url$)
+    DIM u AS MAP = PARSE(url$)
     DIM path$ = Part$(u, "path")
     IF RIGHT$(path$, 1) <> "/" THEN path$ = path$ + "/"
     u{"path"} = path$ + ENCODE$(segment$)
@@ -409,13 +409,13 @@ ENDFUNC
 
 ' A reference resolved against a base URL, RFC 3986 section 5.2.
 EXPORT FUNC RESOLVE$(base$, ref$)
-    DIM r = PARSE(ref$)
-    DIM b = PARSE(base$)
+    DIM r AS MAP = PARSE(ref$)
+    DIM b AS MAP = PARSE(base$)
     DIM ref_path$ = Part$(r, "path")
     DIM scheme$ = Part$(b, "scheme")
     DIM path$ = ""
-    DIM authority_from_ref = FALSE
-    DIM query_from_ref = TRUE
+    DIM authority_from_ref AS BOOLEAN = FALSE
+    DIM query_from_ref AS BOOLEAN = TRUE
     IF Part$(r, "scheme") <> "" ORELSE Flag(r, "has_authority") THEN
         IF Part$(r, "scheme") <> "" THEN scheme$ = Part$(r, "scheme")
         authority_from_ref = Flag(r, "has_authority") ORELSE Part$(r, "scheme") <> ""
@@ -458,9 +458,9 @@ ENDFUNC
 
 ' The path of a relative reference appended to the directory of the base
 ' path, RFC 3986 section 5.2.3.
-FUNC Merge$(base_path$, base_has_authority, ref_path$)
+FUNC Merge$(base_path$, base_has_authority AS BOOLEAN, ref_path$)
     IF base_has_authority ANDALSO base_path$ = "" THEN RETURN "/" + ref_path$
-    DIM last_slash = LastIndex(base_path$, "/")
+    DIM last_slash AS INTEGER = LastIndex(base_path$, "/")
     IF last_slash < 0 THEN RETURN ref_path$
     RETURN LEFT$(base_path$, last_slash + 1) + ref_path$
 ENDFUNC
@@ -469,7 +469,7 @@ ENDFUNC
 EXPORT FUNC REMOVEDOTS$(path$)
     IF INSTR(path$, ".") < 0 THEN RETURN path$
     DIM src$ = path$
-    DIM kept = []
+    DIM kept AS ARRAY = []
     DO WHILE LEN(src$) > 0
         IF LEFT$(src$, 3) = "../" THEN
             src$ = MID$(src$, 3)
@@ -492,9 +492,9 @@ EXPORT FUNC REMOVEDOTS$(path$)
         ELSEIF src$ = "." ORELSE src$ = ".." THEN
             src$ = ""
         ELSE
-            DIM from = 0
+            DIM from AS INTEGER = 0
             IF LEFT$(src$, 1) = "/" THEN from = 1
-            DIM next_slash = INSTR(from, src$, "/")
+            DIM next_slash AS INTEGER = INSTR(from, src$, "/")
             IF next_slash < 0 THEN next_slash = LEN(src$)
             PUSH(kept, LEFT$(src$, next_slash))
             src$ = MID$(src$, next_slash)
@@ -510,7 +510,7 @@ ENDFUNC
 ' made /, escapes of unreserved characters decoded and every other escape
 ' written with upper case hex.
 EXPORT FUNC CANONICAL$(url$)
-    DIM u = PARSE(url$)
+    DIM u AS MAP = PARSE(url$)
     DIM scheme$ = LCASE$(Part$(u, "scheme"))
     DIM t AS MAP
     t{"scheme"} = scheme$
@@ -533,17 +533,17 @@ ENDFUNC
 
 FUNC TidyEscapes$(text$)
     IF INSTR(text$, "%") < 0 THEN RETURN text$
-    DIM pieces = []
-    DIM i = 0
+    DIM pieces AS ARRAY = []
+    DIM i AS INTEGER = 0
     DO WHILE i < LEN(text$)
-        DIM pct = INSTR(i, text$, "%")
+        DIM pct AS INTEGER = INSTR(i, text$, "%")
         IF pct < 0 THEN
             PUSH(pieces, MID$(text$, i))
             EXITDO
         ENDIF
         IF pct > i THEN PUSH(pieces, MID$(text$, i, pct - i))
-        DIM hi = HexValue(MID$(text$, pct + 1, 1))
-        DIM lo = HexValue(MID$(text$, pct + 2, 1))
+        DIM hi AS INTEGER = HexValue(MID$(text$, pct + 1, 1))
+        DIM lo AS INTEGER = HexValue(MID$(text$, pct + 2, 1))
         IF hi >= 0 ANDALSO lo >= 0 THEN
             DIM ch$ = CHR$(hi * 16 + lo)
             IF INSTR(gUnreserved$, ch$) >= 0 THEN

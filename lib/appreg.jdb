@@ -47,7 +47,7 @@ ENDFUNC
 ' Registers the running program as `app$` that opens the extensions in
 ' exts (".jpg" and so on) through the ProgID prog_id$. Answers the number of
 ' values that could not be written, 0 when all went in.
-EXPORT FUNC REGISTER(app$, prog_id$, description$, type_name$, exts) AS INTEGER
+EXPORT FUNC REGISTER(app$, prog_id$, description$, type_name$, exts AS ARRAY) AS INTEGER
     IF NOT OnWindows() THEN RETURN -1
     DIM cmd$ = COMMAND$()
     DIM self$ = OS.SELF$()
@@ -81,7 +81,7 @@ ENDFUNC
 
 ' Takes back what REGISTER wrote; the program's own settings under
 ' Software\<app> stay. Answers 0, or -1 off Windows.
-EXPORT FUNC UNREGISTER(app$, prog_id$, exts) AS INTEGER
+EXPORT FUNC UNREGISTER(app$, prog_id$, exts AS ARRAY) AS INTEGER
     IF NOT OnWindows() THEN RETURN -1
     DIM rc AS INTEGER = 0
     rc = RegDeleteKeyValueA(gHKCU, "Software\RegisteredApplications", app$)
@@ -102,5 +102,5 @@ ENDFUNC
 ' it the default for each type.
 EXPORT SUB OPEN_SETTINGS(app$)
     IF NOT OnWindows() THEN RETURN
-    DIM pid = OS.SPAWN("explorer.exe", ["ms-settings:defaultapps?registeredAppUser=" + app$])
+    DIM pid AS VARIANT = OS.SPAWN("explorer.exe", ["ms-settings:defaultapps?registeredAppUser=" + app$])
 ENDSUB

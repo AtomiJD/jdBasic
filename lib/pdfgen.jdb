@@ -31,11 +31,11 @@ CONST PT_PER_MM = 2.834645669291339
 ' given), "width" and "height" in mm for any other size, "landscape"
 ' (FALSE), "margin" in mm (20) and "compress" (FALSE: the page contents
 ' stay readable text; TRUE deflates them).
-EXPORT FUNC DOC(opts = 0)
+EXPORT FUNC DOC(opts AS VARIANT = 0) AS MAP
     DIM size$ = "A4"
-    DIM landscape = FALSE
-    DIM margin_mm = 20.0
-    DIM compress = FALSE
+    DIM landscape AS BOOLEAN = FALSE
+    DIM margin_mm AS DOUBLE = 20.0
+    DIM compress AS BOOLEAN = FALSE
     IF TYPEOF(opts) = "OBJECT" THEN
         IF MAP.EXISTS(opts, "size") THEN
             DIM asked$ = opts{"size"}
@@ -49,8 +49,8 @@ EXPORT FUNC DOC(opts = 0)
             IF opts{"compress"} THEN compress = TRUE
         ENDIF
     ENDIF
-    DIM page_w = 210.0
-    DIM page_h = 297.0
+    DIM page_w AS DOUBLE = 210.0
+    DIM page_h AS DOUBLE = 297.0
     IF size$ = "A5" THEN
         page_w = 148.0
         page_h = 210.0
@@ -73,7 +73,7 @@ EXPORT FUNC DOC(opts = 0)
         ENDIF
     ENDIF
     IF landscape THEN
-        DIM turned = page_w
+        DIM turned AS DOUBLE = page_w
         page_w = page_h
         page_h = turned
     ENDIF
@@ -123,59 +123,59 @@ EXPORT FUNC DOC(opts = 0)
 ENDFUNC
 
 ' Starts a new page and puts the position at the top left margin.
-EXPORT SUB ADDPAGE(doc)
-    DIM ops = doc{"ops"}
+EXPORT SUB ADDPAGE(doc AS MAP)
+    DIM ops AS ARRAY = doc{"ops"}
     PUSH(ops, [])
     doc{"ops"} = ops
     doc{"page"} = LEN(ops)
-    DIM annots = doc{"annots"}
+    DIM annots AS ARRAY = doc{"annots"}
     PUSH(annots, [])
     doc{"x"} = doc{"margin"}
     doc{"y"} = doc{"margin"}
 ENDSUB
 
-SUB EnsurePage(doc)
+SUB EnsurePage(doc AS MAP)
     IF doc{"page"} = 0 THEN ADDPAGE(doc)
 ENDSUB
 
 ' The number of the page being written, from 1.
-EXPORT FUNC PAGENO(doc)
+EXPORT FUNC PAGENO(doc AS MAP) AS INTEGER
     RETURN doc{"page"}
 ENDFUNC
 
-EXPORT FUNC PAGECOUNT(doc)
+EXPORT FUNC PAGECOUNT(doc AS MAP) AS INTEGER
     RETURN LEN(doc{"ops"})
 ENDFUNC
 
-EXPORT FUNC PAGEWIDTH(doc)
+EXPORT FUNC PAGEWIDTH(doc AS MAP) AS DOUBLE
     RETURN CDBL(doc{"w"})
 ENDFUNC
 
-EXPORT FUNC PAGEHEIGHT(doc)
+EXPORT FUNC PAGEHEIGHT(doc AS MAP) AS DOUBLE
     RETURN CDBL(doc{"h"})
 ENDFUNC
 
-EXPORT FUNC POSX(doc)
+EXPORT FUNC POSX(doc AS MAP) AS DOUBLE
     RETURN CDBL(doc{"x"})
 ENDFUNC
 
-EXPORT FUNC POSY(doc)
+EXPORT FUNC POSY(doc AS MAP) AS DOUBLE
     RETURN CDBL(doc{"y"})
 ENDFUNC
 
-EXPORT SUB SETXY(doc, x, y)
+EXPORT SUB SETXY(doc AS MAP, x AS INTEGER, y AS INTEGER)
     doc{"x"} = CDBL(x)
     doc{"y"} = CDBL(y)
 ENDSUB
 
 ' Moves to the left margin, h mm further down.
-EXPORT SUB LN(doc, h)
+EXPORT SUB LN(doc AS MAP, h AS DOUBLE)
     doc{"x"} = doc{"margin"}
     doc{"y"} = CDBL(doc{"y"}) + CDBL(h)
 ENDSUB
 
 ' Title, author and subject in the document properties.
-EXPORT SUB SETINFO(doc, title$, author$ = "", subject$ = "")
+EXPORT SUB SETINFO(doc AS MAP, title$, author$ = "", subject$ = "")
     doc{"title"} = title$
     doc{"author"} = author$
     doc{"subject"} = subject$
@@ -183,7 +183,7 @@ ENDSUB
 
 ' A line written at the bottom of every page, in the font that is current
 ' now. {page} becomes the page number and {pages} the number of pages.
-EXPORT SUB SETFOOTER(doc, text$, align$ = "C")
+EXPORT SUB SETFOOTER(doc AS MAP, text$, align$ = "C")
     doc{"footer"} = text$
     doc{"footer_align"} = UCASE$(align$)
     DIM key$ = doc{"font"}
@@ -206,47 +206,47 @@ ENDFUNC
 ' Adds a TrueType font file as one style ("", "B", "I" or "BI") of a font
 ' family; USEFONT then chooses it by the family name. The whole file is
 ' embedded in the PDF, compressed.
-EXPORT SUB ADDFONT(doc, family$, path$, style$ = "")
+EXPORT SUB ADDFONT(doc AS MAP, family$, path$, style$ = "")
     IF NOT MAP.EXISTS(gTtfCache, path$) THEN gTtfCache{path$} = TTF.LOAD(path$)
     DIM fam$ = LCASE$(TRIM$(family$))
     DIM key$ = "ttf:" + fam$ + StyleOf$(style$)
-    DIM fonts = doc{"ttf"}
+    DIM fonts AS MAP = doc{"ttf"}
     fonts{key$} = gTtfCache{path$}
-    DIM families = doc{"ttf_families"}
+    DIM families AS MAP = doc{"ttf_families"}
     families{fam$} = TRUE
-    DIM used = doc{"used"}
+    DIM used AS MAP = doc{"used"}
     DIM glyphs AS MAP
     used{key$} = glyphs
 ENDSUB
 
-FUNC IsTtf(key$)
+FUNC IsTtf(key$) AS BOOLEAN
     RETURN LEFT$(key$, 4) = "ttf:"
 ENDFUNC
 
 ' The width of a text in a font and size, in mm.
-FUNC WidthOf(doc, key$, size, text$)
+FUNC WidthOf(doc AS MAP, key$, size AS DOUBLE, text$) AS DOUBLE
     IF IsTtf(key$) THEN
-        DIM font = doc{"ttf"}{key$}
+        DIM font AS MAP = doc{"ttf"}{key$}
         RETURN TTF.WIDTH(font, text$) * size / font{"upem"} / PT_PER_MM
     ENDIF
     RETURN BytesWidth(key$, Encoded$(key$, text$)) * size / 1000.0 / PT_PER_MM
 ENDFUNC
 
-FUNC Hex4$(n)
+FUNC Hex4$(n AS DOUBLE)
     RETURN RIGHT$("000" + HEX$(n), 4)
 ENDFUNC
 
 ' The string operand and Tj that show a text in a font. A TrueType font
 ' takes glyph numbers, two bytes each, and remembers the glyphs it used.
-FUNC ShowOp$(doc, key$, text$)
+FUNC ShowOp$(doc AS MAP, key$, text$)
     IF NOT IsTtf(key$) THEN RETURN "(" + Literal$(Encoded$(key$, text$)) + ") Tj"
-    DIM font = doc{"ttf"}{key$}
-    DIM codes = TTF.CODEPOINTS(text$)
-    DIM used = doc{"used"}{key$}
-    DIM hex = []
-    DIM k = 0
+    DIM font AS MAP = doc{"ttf"}{key$}
+    DIM codes AS ARRAY = TTF.CODEPOINTS(text$)
+    DIM used AS MAP = doc{"used"}{key$}
+    DIM hex AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(codes) - 1
-        DIM gid = TTF.GLYPH(font, codes[k])
+        DIM gid AS INTEGER = TTF.GLYPH(font, codes[k])
         used{STR$(gid)} = codes[k]
         PUSH(hex, Hex4$(gid))
     NEXT k
@@ -256,7 +256,7 @@ ENDFUNC
 ' Chooses a standard font: helvetica (or arial, sans), times (serif),
 ' courier (mono), symbol or zapfdingbats, with a style of "", "B", "I" or
 ' "BI", and a size in points when size is above 0.
-EXPORT SUB USEFONT(doc, family$, style$ = "", size = 0)
+EXPORT SUB USEFONT(doc AS MAP, family$, style$ = "", size AS INTEGER = 0)
     DIM fam$ = LCASE$(TRIM$(family$))
     IF MAP.EXISTS(doc{"ttf_families"}, fam$) THEN
         DIM tst$ = StyleOf$(style$)
@@ -283,34 +283,34 @@ EXPORT SUB USEFONT(doc, family$, style$ = "", size = 0)
     IF size > 0 THEN doc{"size"} = CDBL(size)
 ENDSUB
 
-EXPORT SUB SETCOLOR(doc, r, g, b)
+EXPORT SUB SETCOLOR(doc AS VARIANT, r AS VARIANT, g AS VARIANT, b AS VARIANT)
     doc{"text_rgb"} = Rgb$(r, g, b)
 ENDSUB
 
-EXPORT SUB SETFILL(doc, r, g, b)
+EXPORT SUB SETFILL(doc AS MAP, r AS INTEGER, g AS INTEGER, b AS INTEGER)
     doc{"fill_rgb"} = Rgb$(r, g, b)
 ENDSUB
 
-EXPORT SUB SETDRAW(doc, r, g, b)
+EXPORT SUB SETDRAW(doc AS MAP, r AS INTEGER, g AS INTEGER, b AS INTEGER)
     doc{"draw_rgb"} = Rgb$(r, g, b)
 ENDSUB
 
-EXPORT SUB SETLINEWIDTH(doc, mm)
+EXPORT SUB SETLINEWIDTH(doc AS MAP, mm AS DOUBLE)
     doc{"line_mm"} = CDBL(mm)
 ENDSUB
 
-FUNC Rgb$(r, g, b)
+FUNC Rgb$(r AS INTEGER, g AS INTEGER, b AS INTEGER)
     RETURN Frac$(r) + " " + Frac$(g) + " " + Frac$(b)
 ENDFUNC
 
-FUNC Frac$(c)
-    DIM v = CLAMP(CDBL(c) / 255.0, 0.0, 1.0)
+FUNC Frac$(c AS INTEGER)
+    DIM v AS DOUBLE = CLAMP(CDBL(c) / 255.0, 0.0, 1.0)
     RETURN FORMAT$("{:.3f}", v)
 ENDFUNC
 
-FUNC FontRefOf$(doc, key$)
-    DIM fonts = doc{"fonts"}
-    DIM i = 0
+FUNC FontRefOf$(doc AS MAP, key$)
+    DIM fonts AS ARRAY = doc{"fonts"}
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(fonts) - 1
         DIM have$ = fonts[i]
         IF have$ = key$ THEN RETURN "/F" + STR$(i + 1)
@@ -337,17 +337,17 @@ FUNC BaseFont$(key$)
     RETURN "ZapfDingbats"
 ENDFUNC
 
-FUNC GlyphWidths(key$)
+FUNC GlyphWidths(key$) AS ARRAY
     IF MAP.EXISTS(gWidths, key$) THEN RETURN gWidths{key$}
-    DIM table = []
+    DIM table AS ARRAY = []
     DIM raw$ = WidthTable$(key$)
-    DIM i = 0
+    DIM i AS INTEGER = 0
     IF raw$ = "" THEN
         FOR i = 0 TO 223
             PUSH(table, 600)
         NEXT i
     ELSE
-        DIM cells = SPLIT(raw$, ",")
+        DIM cells AS ARRAY = SPLIT(raw$, ",")
         FOR i = 0 TO LEN(cells) - 1
             DIM cell$ = cells[i]
             PUSH(table, VAL(cell$))
@@ -357,21 +357,21 @@ FUNC GlyphWidths(key$)
     RETURN table
 ENDFUNC
 
-FUNC BytesWidth(key$, bytes$)
-    DIM table = GlyphWidths(key$)
-    DIM total = 0
-    DIM i = 0
+FUNC BytesWidth(key$, bytes$) AS DOUBLE
+    DIM table AS ARRAY = GlyphWidths(key$)
+    DIM total AS DOUBLE = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(bytes$) - 1
-        DIM code = BYTEAT(bytes$, i)
+        DIM code AS INTEGER = BYTEAT(bytes$, i)
         IF code >= 32 THEN total = total + table[code - 32]
     NEXT i
     RETURN total
 ENDFUNC
 
 ' The width of a text in the current font, in mm.
-EXPORT FUNC STRWIDTH(doc, text$)
+EXPORT FUNC STRWIDTH(doc AS MAP, text$) AS DOUBLE
     DIM key$ = doc{"font"}
-    DIM size = CDBL(doc{"size"})
+    DIM size AS DOUBLE = CDBL(doc{"size"})
     RETURN WidthOf(doc, key$, size, text$)
 ENDFUNC
 
@@ -385,22 +385,22 @@ ENDFUNC
 ' A UTF-8 text as WinAnsi bytes. A character WinAnsi has no place for
 ' becomes "?", a line break or tab a space.
 EXPORT FUNC WINANSI$(text$)
-    DIM ascii = TRUE
-    DIM i = 0
+    DIM ascii AS BOOLEAN = TRUE
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(text$) - 1
-        DIM probe = BYTEAT(text$, i)
+        DIM probe AS INTEGER = BYTEAT(text$, i)
         IF probe >= 128 ORELSE probe < 32 THEN
             ascii = FALSE
             EXITFOR
         ENDIF
     NEXT i
     IF ascii THEN RETURN text$
-    DIM parts = []
+    DIM parts AS ARRAY = []
     i = 0
     DO WHILE i < LEN(text$)
-        DIM lead = BYTEAT(text$, i)
-        DIM code = lead
-        DIM more = 0
+        DIM lead AS INTEGER = BYTEAT(text$, i)
+        DIM code AS INTEGER = lead
+        DIM more AS INTEGER = 0
         IF lead >= 240 THEN
             code = lead - 240
             more = 3
@@ -413,7 +413,7 @@ EXPORT FUNC WINANSI$(text$)
         ELSEIF lead >= 128 THEN
             code = 63
         ENDIF
-        DIM k = 0
+        DIM k AS INTEGER = 0
         FOR k = 1 TO more
             IF i + k < LEN(text$) THEN code = code * 64 + (BYTEAT(text$, i + k) - 128)
         NEXT k
@@ -423,7 +423,7 @@ EXPORT FUNC WINANSI$(text$)
     RETURN JOIN(parts, "")
 ENDFUNC
 
-FUNC AnsiByte(code)
+FUNC AnsiByte(code AS INTEGER) AS INTEGER
     IF code = 9 ORELSE code = 10 ORELSE code = 13 THEN RETURN 32
     IF code >= 32 ANDALSO code < 127 THEN RETURN code
     IF code >= 160 ANDALSO code <= 255 THEN RETURN code
@@ -465,31 +465,31 @@ FUNC Literal$(bytes$)
     RETURN REPLACE$(out$, CHR$(13), "\r")
 ENDFUNC
 
-FUNC Num$(v)
-    DIM d = CDBL(v)
+FUNC Num$(v AS DOUBLE)
+    DIM d AS DOUBLE = CDBL(v)
     DIM out$ = FORMAT$("{:.2f}", d)
     IF out$ = "-0.00" THEN out$ = "0.00"
     RETURN out$
 ENDFUNC
 
-FUNC Pt$(mm)
+FUNC Pt$(mm AS DOUBLE)
     RETURN Num$(CDBL(mm) * PT_PER_MM)
 ENDFUNC
 
-FUNC Ypt$(doc, mm)
+FUNC Ypt$(doc AS MAP, mm AS DOUBLE)
     RETURN Num$((CDBL(doc{"h"}) - CDBL(mm)) * PT_PER_MM)
 ENDFUNC
 
-SUB Emit(doc, op$)
+SUB Emit(doc AS MAP, op$)
     EnsurePage(doc)
-    DIM ops = doc{"ops"}
-    DIM page_ops = ops[LEN(ops) - 1]
+    DIM ops AS ARRAY = doc{"ops"}
+    DIM page_ops AS ARRAY = ops[LEN(ops) - 1]
     PUSH(page_ops, op$)
 ENDSUB
 
 ' ── drawing text ───────────────────────────────────────────────
 
-FUNC TextOp$(doc, x, y, text$)
+FUNC TextOp$(doc AS MAP, x AS DOUBLE, y AS DOUBLE, text$)
     DIM key$ = doc{"font"}
     DIM ref$ = FontRefOf$(doc, key$)
     DIM rgb$ = doc{"text_rgb"}
@@ -498,7 +498,7 @@ ENDFUNC
 
 ' A text with its baseline at x, y. {page} becomes the page number and
 ' {pages} the number of pages.
-EXPORT SUB TEXTAT(doc, x, y, text$)
+EXPORT SUB TEXTAT(doc AS MAP, x AS INTEGER, y AS INTEGER, text$)
     EnsurePage(doc)
     DIM shown$ = REPLACE$(text$, "{page}", STR$(PAGENO(doc)))
     Emit(doc, TextOp$(doc, CDBL(x), CDBL(y), shown$))
@@ -506,12 +506,12 @@ ENDSUB
 
 ' A text with its baseline starting at x, y, turned by angle_deg degrees counter
 ' clockwise (90 runs up the page, -90 down it, as on a book spine).
-EXPORT SUB TEXTROTATED(doc, x, y, text$, angle_deg)
+EXPORT SUB TEXTROTATED(doc AS MAP, x AS INTEGER, y AS INTEGER, text$, angle_deg AS INTEGER)
     EnsurePage(doc)
     DIM key$ = doc{"font"}
     DIM ref$ = FontRefOf$(doc, key$)
     DIM rgb$ = doc{"text_rgb"}
-    DIM a = CDBL(angle_deg) * MATH.PI / 180
+    DIM a AS DOUBLE = CDBL(angle_deg) * MATH.PI / 180
     DIM m$ = FORMAT$("{:.5f} {:.5f} {:.5f}", COS(a), SIN(a), -SIN(a)) + " " + FORMAT$("{:.5f}", COS(a))
     Emit(doc, "BT " + ref$ + " " + Num$(doc{"size"}) + " Tf " + rgb$ + " rg " + m$ + " " + Pt$(x) + " " + Ypt$(doc, y) + " Tm " + ShowOp$(doc, key$, text$) + " ET")
 ENDSUB
@@ -520,13 +520,13 @@ ENDSUB
 ' aligned "L", "R" or "C", an optional frame and fill. A width of 0 reaches
 ' the right margin. The position moves to the right of the cell; a cell
 ' that does not fit above the bottom margin starts a new page.
-EXPORT SUB CELL(doc, w, h, text$, align$ = "L", border = 0, fill = 0)
+EXPORT SUB CELL(doc AS MAP, w AS DOUBLE, h AS DOUBLE, text$, align$ = "L", border AS INTEGER = 0, fill AS INTEGER = 0)
     EnsurePage(doc)
-    DIM x = CDBL(doc{"x"})
-    DIM y = CDBL(doc{"y"})
-    DIM cell_w = CDBL(w)
-    DIM cell_h = CDBL(h)
-    DIM margin_mm = CDBL(doc{"margin"})
+    DIM x AS DOUBLE = CDBL(doc{"x"})
+    DIM y AS DOUBLE = CDBL(doc{"y"})
+    DIM cell_w AS DOUBLE = CDBL(w)
+    DIM cell_h AS DOUBLE = CDBL(h)
+    DIM margin_mm AS DOUBLE = CDBL(doc{"margin"})
     IF cell_w <= 0 THEN cell_w = CDBL(doc{"w"}) - margin_mm - x
     IF y + cell_h > CDBL(doc{"h"}) - margin_mm ANDALSO y > margin_mm + 0.01 THEN
         ADDPAGE(doc)
@@ -540,12 +540,12 @@ EXPORT SUB CELL(doc, w, h, text$, align$ = "L", border = 0, fill = 0)
     IF border <> 0 THEN Emit(doc, StrokeSetup$(doc) + Pt$(x) + " " + Ypt$(doc, y + cell_h) + " " + Pt$(cell_w) + " " + Pt$(cell_h) + " re S")
     IF text$ <> "" THEN
         DIM shown$ = REPLACE$(text$, "{page}", STR$(PAGENO(doc)))
-        DIM text_w = STRWIDTH(doc, shown$)
-        DIM tx = x + 1.0
+        DIM text_w AS DOUBLE = STRWIDTH(doc, shown$)
+        DIM tx AS DOUBLE = x + 1.0
         DIM al$ = UCASE$(align$)
         IF al$ = "R" THEN tx = x + cell_w - 1.0 - text_w
         IF al$ = "C" THEN tx = x + (cell_w - text_w) / 2.0
-        DIM ty = y + cell_h / 2.0 + CDBL(doc{"size"}) / PT_PER_MM * 0.35
+        DIM ty AS DOUBLE = y + cell_h / 2.0 + CDBL(doc{"size"}) / PT_PER_MM * 0.35
         Emit(doc, TextOp$(doc, tx, ty, shown$))
     ENDIF
     doc{"x"} = x + cell_w
@@ -554,13 +554,13 @@ ENDSUB
 ' A paragraph wrapped into lines of lineh mm inside a width of w mm (0
 ' reaches the right margin), each line a cell. The position ends at the
 ' left edge of the paragraph, below it.
-EXPORT SUB MULTICELL(doc, w, lineh, text$, align$ = "L")
+EXPORT SUB MULTICELL(doc AS MAP, w AS INTEGER, lineh AS INTEGER, text$, align$ = "L")
     EnsurePage(doc)
-    DIM start_x = CDBL(doc{"x"})
-    DIM box_w = CDBL(w)
+    DIM start_x AS DOUBLE = CDBL(doc{"x"})
+    DIM box_w AS DOUBLE = CDBL(w)
     IF box_w <= 0 THEN box_w = CDBL(doc{"w"}) - CDBL(doc{"margin"}) - start_x
-    DIM rows = SPLITLINES(doc, text$, box_w - 2.0)
-    DIM i = 0
+    DIM rows AS ARRAY = SPLITLINES(doc, text$, box_w - 2.0)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(rows) - 1
         DIM one$ = rows[i]
         doc{"x"} = start_x
@@ -572,16 +572,16 @@ ENDSUB
 
 ' The lines a text breaks into at a width of w mm in the current font:
 ' at spaces, at every line break, and inside a word too long for a line.
-EXPORT FUNC SPLITLINES(doc, text$, w)
-    DIM out = []
-    DIM limit = CDBL(w)
-    DIM paras = SPLIT(REPLACE$(text$, CHR$(13), ""), gNL$)
-    DIM p = 0
+EXPORT FUNC SPLITLINES(doc AS MAP, text$, w AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM limit AS DOUBLE = CDBL(w)
+    DIM paras AS ARRAY = SPLIT(REPLACE$(text$, CHR$(13), ""), gNL$)
+    DIM p AS INTEGER = 0
     FOR p = 0 TO LEN(paras) - 1
         DIM para$ = paras[p]
-        DIM words = SPLIT(para$, " ")
+        DIM words AS ARRAY = SPLIT(para$, " ")
         DIM row$ = ""
-        DIM k = 0
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(words) - 1
             DIM word$ = words[k]
             IF word$ <> "" THEN
@@ -593,7 +593,7 @@ EXPORT FUNC SPLITLINES(doc, text$, w)
                     IF row$ <> "" THEN PUSH(out, row$)
                     row$ = word$
                     DO WHILE STRWIDTH(doc, row$) > limit ANDALSO CharCount(row$) > 1
-                        DIM cut = FitBytes(doc, row$, limit)
+                        DIM cut AS INTEGER = FitBytes(doc, row$, limit)
                         DIM head$ = LEFT$(row$, cut)
                         PUSH(out, head$)
                         row$ = MID$(row$, cut)
@@ -607,11 +607,11 @@ EXPORT FUNC SPLITLINES(doc, text$, w)
 ENDFUNC
 
 ' The text cut to fit w mm, with "..." when something was cut.
-EXPORT FUNC FIT$(doc, text$, w)
-    DIM limit = CDBL(w)
+EXPORT FUNC FIT$(doc AS MAP, text$, w AS DOUBLE)
+    DIM limit AS DOUBLE = CDBL(w)
     IF STRWIDTH(doc, text$) <= limit THEN RETURN text$
-    DIM keep = FitBytes(doc, text$, limit - STRWIDTH(doc, "..."))
-    DIM i = 0
+    DIM keep AS INTEGER = FitBytes(doc, text$, limit - STRWIDTH(doc, "..."))
+    DIM i AS INTEGER = 0
     DO WHILE keep > 0 ANDALSO STRWIDTH(doc, LEFT$(text$, keep) + "...") > limit
         keep = PrevBoundary(text$, keep)
     LOOP
@@ -619,17 +619,17 @@ EXPORT FUNC FIT$(doc, text$, w)
     RETURN LEFT$(text$, keep) + "..."
 ENDFUNC
 
-FUNC CharLen(text$, at)
-    DIM lead = BYTEAT(text$, at)
+FUNC CharLen(text$, at AS INTEGER) AS INTEGER
+    DIM lead AS INTEGER = BYTEAT(text$, at)
     IF lead >= 240 THEN RETURN 4
     IF lead >= 224 THEN RETURN 3
     IF lead >= 192 THEN RETURN 2
     RETURN 1
 ENDFUNC
 
-FUNC CharCount(text$)
-    DIM n = 0
-    DIM at = 0
+FUNC CharCount(text$) AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM at AS INTEGER = 0
     DO WHILE at < LEN(text$)
         at = at + CharLen(text$, at)
         n = n + 1
@@ -637,8 +637,8 @@ FUNC CharCount(text$)
     RETURN n
 ENDFUNC
 
-FUNC PrevBoundary(text$, at)
-    DIM back = at - 1
+FUNC PrevBoundary(text$, at AS VARIANT) AS VARIANT
+    DIM back AS VARIANT = at - 1
     DO WHILE back > 0 ANDALSO BYTEAT(text$, back) >= 128 ANDALSO BYTEAT(text$, back) < 192
         back = back - 1
     LOOP
@@ -647,11 +647,11 @@ ENDFUNC
 
 ' The longest start of the text, in whole characters and at least one,
 ' that fits w mm.
-FUNC FitBytes(doc, text$, w)
-    DIM best = CharLen(text$, 0)
-    DIM at = best
+FUNC FitBytes(doc AS MAP, text$, w AS DOUBLE) AS INTEGER
+    DIM best AS INTEGER = CharLen(text$, 0)
+    DIM at AS INTEGER = best
     DO WHILE at < LEN(text$)
-        DIM nxt = at + CharLen(text$, at)
+        DIM nxt AS INTEGER = at + CharLen(text$, at)
         IF STRWIDTH(doc, LEFT$(text$, nxt)) > w THEN EXITDO
         best = nxt
         at = nxt
@@ -661,17 +661,17 @@ ENDFUNC
 
 ' ── lines, boxes and images ────────────────────────────────────
 
-FUNC StrokeSetup$(doc)
+FUNC StrokeSetup$(doc AS MAP)
     DIM rgb$ = doc{"draw_rgb"}
     RETURN rgb$ + " RG " + Pt$(doc{"line_mm"}) + " w "
 ENDFUNC
 
-EXPORT SUB DRAWLINE(doc, x1, y1, x2, y2)
+EXPORT SUB DRAWLINE(doc AS MAP, x1 AS INTEGER, y1 AS INTEGER, x2 AS INTEGER, y2 AS INTEGER)
     Emit(doc, StrokeSetup$(doc) + Pt$(x1) + " " + Ypt$(doc, y1) + " m " + Pt$(x2) + " " + Ypt$(doc, y2) + " l S")
 ENDSUB
 
 ' A rectangle: style "D" draws the frame, "F" fills it, "DF" does both.
-EXPORT SUB BOX(doc, x, y, w, h, style$ = "D")
+EXPORT SUB BOX(doc AS MAP, x AS INTEGER, y AS DOUBLE, w AS INTEGER, h AS INTEGER, style$ = "D")
     DIM st$ = UCASE$(style$)
     DIM frame$ = Pt$(x) + " " + Ypt$(doc, CDBL(y) + CDBL(h)) + " " + Pt$(w) + " " + Pt$(h) + " re"
     DIM fill_rgb$ = doc{"fill_rgb"}
@@ -687,13 +687,13 @@ ENDSUB
 ' Several rectangles as one path: rects holds four numbers per row, x, y,
 ' width and height. Two rectangles that share an edge become one area this
 ' way, where filling each on its own leaves a pale seam between them.
-EXPORT SUB BOXES(doc, rects, style$ = "F")
+EXPORT SUB BOXES(doc AS MAP, rects AS ARRAY, style$ = "F")
     IF LEN(rects) = 0 THEN RETURN
     DIM st$ = UCASE$(style$)
     DIM path$ = ""
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(rects) - 1
-        DIM one = rects[i]
+        DIM one AS ARRAY = rects[i]
         path$ = path$ + Pt$(one[0]) + " " + Ypt$(doc, CDBL(one[1]) + CDBL(one[3])) + " " + _
             Pt$(one[2]) + " " + Pt$(one[3]) + " re "
     NEXT i
@@ -710,14 +710,14 @@ ENDSUB
 ' A JPEG image with its top left corner at x, y. With w or h at 0 the
 ' other one follows from the picture's proportions; with both at 0 it is
 ' drawn at 96 dots per inch. A file drawn twice is embedded once.
-EXPORT SUB IMAGE(doc, path$, x, y, w = 0, h = 0)
-    DIM index = ImageIndex(doc, path$)
-    DIM all_w = doc{"img_w"}
-    DIM all_h = doc{"img_h"}
-    DIM px_w = CDBL(all_w[index])
-    DIM px_h = CDBL(all_h[index])
-    DIM draw_w = CDBL(w)
-    DIM draw_h = CDBL(h)
+EXPORT SUB IMAGE(doc AS MAP, path$, x AS INTEGER, y AS INTEGER, w AS INTEGER = 0, h AS INTEGER = 0)
+    DIM index AS INTEGER = ImageIndex(doc, path$)
+    DIM all_w AS ARRAY = doc{"img_w"}
+    DIM all_h AS ARRAY = doc{"img_h"}
+    DIM px_w AS DOUBLE = CDBL(all_w[index])
+    DIM px_h AS DOUBLE = CDBL(all_h[index])
+    DIM draw_w AS DOUBLE = CDBL(w)
+    DIM draw_h AS DOUBLE = CDBL(h)
     IF draw_w <= 0 ANDALSO draw_h <= 0 THEN
         draw_w = px_w * 25.4 / 96.0
         draw_h = px_h * 25.4 / 96.0
@@ -729,21 +729,21 @@ EXPORT SUB IMAGE(doc, path$, x, y, w = 0, h = 0)
     Emit(doc, "q " + Pt$(draw_w) + " 0 0 " + Pt$(draw_h) + " " + Pt$(x) + " " + Ypt$(doc, CDBL(y) + draw_h) + " cm /Im" + STR$(index + 1) + " Do Q")
 ENDSUB
 
-FUNC ImageIndex(doc, path$)
-    DIM paths = doc{"img_paths"}
-    DIM i = 0
+FUNC ImageIndex(doc AS MAP, path$) AS INTEGER
+    DIM paths AS ARRAY = doc{"img_paths"}
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(paths) - 1
         DIM have$ = paths[i]
         IF have$ = path$ THEN RETURN i
     NEXT i
     IF NOT FILE.EXISTS(path$) THEN THROW "PDFGEN: no such image " + path$
     DIM data$ = BINREADER$(path$)
-    DIM kinds = doc{"img_kind"}
-    DIM alphas = doc{"img_alpha"}
-    DIM info = []
+    DIM kinds AS ARRAY = doc{"img_kind"}
+    DIM alphas AS ARRAY = doc{"img_alpha"}
+    DIM info AS ARRAY = []
     DIM stored$ = ""
     IF LEFT$(data$, 4) = CHR$(137) + "PNG" THEN
-        DIM png = PngParts(data$)
+        DIM png AS MAP = PngParts(data$)
         info = [png{"w"}, png{"h"}, png{"comps"}]
         stored$ = png{"color"}
         PUSH(kinds, "png")
@@ -756,16 +756,16 @@ FUNC ImageIndex(doc, path$)
     ENDIF
     PUSH(paths, path$)
     doc{"img_paths"} = paths
-    DIM datas = doc{"img_data"}
+    DIM datas AS ARRAY = doc{"img_data"}
     PUSH(datas, stored$)
     doc{"img_data"} = datas
-    DIM widths = doc{"img_w"}
+    DIM widths AS ARRAY = doc{"img_w"}
     PUSH(widths, info[0])
     doc{"img_w"} = widths
-    DIM heights = doc{"img_h"}
+    DIM heights AS ARRAY = doc{"img_h"}
     PUSH(heights, info[1])
     doc{"img_h"} = heights
-    DIM comps = doc{"img_comps"}
+    DIM comps AS ARRAY = doc{"img_comps"}
     PUSH(comps, info[2])
     doc{"img_comps"} = comps
     RETURN LEN(paths) - 1
@@ -774,40 +774,40 @@ ENDFUNC
 ' A PNG as the parts of a PDF image: "w", "h", "comps" (1 or 3), "color"
 ' (the samples, deflated) and "alpha" (the deflated alpha channel, "" when
 ' every pixel is opaque).
-FUNC PngParts(data$)
+FUNC PngParts(data$) AS MAP
     DIM im AS MAP = IMG.DECODE(data$)
-    DIM c = IMG.CHANNELS(im)
-    DIM n = IMG.WIDTH(im) * IMG.HEIGHT(im)
+    DIM c AS INTEGER = IMG.CHANNELS(im)
+    DIM n AS INTEGER = IMG.WIDTH(im) * IMG.HEIGHT(im)
     DIM out AS MAP
     out{"w"} = IMG.WIDTH(im)
     out{"h"} = IMG.HEIGHT(im)
     out{"alpha"} = ""
-    DIM comps = 3
+    DIM comps AS INTEGER = 3
     IF c <= 2 THEN comps = 1
     out{"comps"} = comps
-    DIM color_px = IMG.PIXELS(IMG.TOCHANNELS(im, comps))
+    DIM color_px AS ARRAY = IMG.PIXELS(IMG.TOCHANNELS(im, comps))
     out{"color"} = CODEC.DEFLATE$(JOIN(CHR$(color_px), ""), 9)
     IF c = 2 ORELSE c = 4 THEN
-        DIM alpha = SLICE(RESHAPE(IMG.PIXELS(im), [n, c]), 1, c - 1)
+        DIM alpha AS ARRAY = SLICE(RESHAPE(IMG.PIXELS(im), [n, c]), 1, c - 1)
         IF MIN(alpha) < 255 THEN out{"alpha"} = CODEC.DEFLATE$(JOIN(CHR$(alpha), ""), 9)
     ENDIF
     RETURN out
 ENDFUNC
 
 ' Width, height and colour components from the frame header of a JPEG.
-FUNC JpegInfo(data$)
+FUNC JpegInfo(data$) AS ARRAY
     IF LEN(data$) < 4 ORELSE BYTEAT(data$, 0) <> 255 ORELSE BYTEAT(data$, 1) <> 216 THEN THROW "PDFGEN: not a JPEG file"
-    DIM at = 2
+    DIM at AS INTEGER = 2
     DO WHILE at + 9 < LEN(data$)
         IF BYTEAT(data$, at) <> 255 THEN THROW "PDFGEN: a damaged JPEG file"
-        DIM marker = BYTEAT(data$, at + 1)
+        DIM marker AS INTEGER = BYTEAT(data$, at + 1)
         IF marker = 255 THEN
             at = at + 1
             CONTINUEDO
         ENDIF
-        DIM seg_len = BYTEAT(data$, at + 2) * 256 + BYTEAT(data$, at + 3)
+        DIM seg_len AS INTEGER = BYTEAT(data$, at + 2) * 256 + BYTEAT(data$, at + 3)
         IF marker >= 192 ANDALSO marker <= 207 ANDALSO marker <> 196 ANDALSO marker <> 200 ANDALSO marker <> 204 THEN
-            DIM info = []
+            DIM info AS ARRAY = []
             PUSH(info, BYTEAT(data$, at + 7) * 256 + BYTEAT(data$, at + 8))
             PUSH(info, BYTEAT(data$, at + 5) * 256 + BYTEAT(data$, at + 6))
             PUSH(info, BYTEAT(data$, at + 9))
@@ -824,10 +824,10 @@ ENDFUNC
 ' bytes and every backend writes the same file.
 FUNC HexOf$(data$)
     DIM digits$ = "0123456789ABCDEF"
-    DIM parts = []
-    DIM i = 0
+    DIM parts AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(data$) - 1
-        DIM code = BYTEAT(data$, i)
+        DIM code AS INTEGER = BYTEAT(data$, i)
         PUSH(parts, MID$(digits$, code \ 16, 1) + MID$(digits$, code MOD 16, 1))
         IF i MOD 40 = 39 THEN PUSH(parts, gNL$)
     NEXT i
@@ -842,14 +842,14 @@ ENDFUNC
 ' opts: "headers" (an array), "widths" in mm (the rest of the width is
 ' shared out), "align" ("L", "R" or "C" per column), "lineh" (7 mm) and
 ' "zebra" (every second row in the fill colour).
-EXPORT SUB TABLE(doc, rows, opts = 0)
+EXPORT SUB TABLE(doc AS MAP, rows AS ARRAY, opts AS VARIANT = 0)
     EnsurePage(doc)
-    DIM usable = CDBL(doc{"w"}) - 2.0 * CDBL(doc{"margin"})
-    DIM headers = []
-    DIM given_w = []
-    DIM given_al = []
-    DIM row_h = 7.0
-    DIM zebra = FALSE
+    DIM usable AS DOUBLE = CDBL(doc{"w"}) - 2.0 * CDBL(doc{"margin"})
+    DIM headers AS ARRAY = []
+    DIM given_w AS ARRAY = []
+    DIM given_al AS ARRAY = []
+    DIM row_h AS DOUBLE = 7.0
+    DIM zebra AS BOOLEAN = FALSE
     IF TYPEOF(opts) = "OBJECT" THEN
         IF MAP.EXISTS(opts, "headers") THEN headers = opts{"headers"}
         IF MAP.EXISTS(opts, "widths") THEN given_w = opts{"widths"}
@@ -859,18 +859,18 @@ EXPORT SUB TABLE(doc, rows, opts = 0)
             IF opts{"zebra"} THEN zebra = TRUE
         ENDIF
     ENDIF
-    DIM n_cols = LEN(headers)
-    DIM r = 0
+    DIM n_cols AS INTEGER = LEN(headers)
+    DIM r AS INTEGER = 0
     FOR r = 0 TO LEN(rows) - 1
-        DIM probe_row = rows[r]
+        DIM probe_row AS ARRAY = rows[r]
         IF LEN(probe_row) > n_cols THEN n_cols = LEN(probe_row)
     NEXT r
     IF n_cols = 0 THEN RETURN
-    DIM taken = 0.0
-    DIM open_cols = 0
-    DIM c = 0
+    DIM taken AS DOUBLE = 0.0
+    DIM open_cols AS INTEGER = 0
+    DIM c AS INTEGER = 0
     FOR c = 0 TO n_cols - 1
-        DIM asked_w = 0.0
+        DIM asked_w AS DOUBLE = 0.0
         IF c < LEN(given_w) THEN asked_w = CDBL(given_w[c])
         IF asked_w > 0 THEN
             taken = taken + asked_w
@@ -878,10 +878,10 @@ EXPORT SUB TABLE(doc, rows, opts = 0)
             open_cols = open_cols + 1
         ENDIF
     NEXT c
-    DIM col_w = []
-    DIM col_al = []
+    DIM col_w AS ARRAY = []
+    DIM col_al AS ARRAY = []
     FOR c = 0 TO n_cols - 1
-        DIM this_w = 0.0
+        DIM this_w AS DOUBLE = 0.0
         IF c < LEN(given_w) THEN this_w = CDBL(given_w[c])
         IF this_w > 0 THEN
             PUSH(col_w, this_w)
@@ -901,14 +901,14 @@ EXPORT SUB TABLE(doc, rows, opts = 0)
             ADDPAGE(doc)
             IF LEN(headers) > 0 THEN TableHeader(doc, headers, col_w, row_h)
         ENDIF
-        DIM cells = rows[r]
+        DIM cells AS ARRAY = rows[r]
         doc{"x"} = doc{"margin"}
         FOR c = 0 TO n_cols - 1
             DIM cell_text$ = ""
             IF c < LEN(cells) THEN cell_text$ = AsText$(cells[c])
-            DIM cw = CDBL(col_w[c])
+            DIM cw AS DOUBLE = CDBL(col_w[c])
             DIM ca$ = col_al[c]
-            DIM shade = 0
+            DIM shade AS INTEGER = 0
             IF zebra ANDALSO r MOD 2 = 1 THEN shade = 1
             CELL(doc, cw, row_h, FIT$(doc, cell_text$, cw - 2.0), ca$, 1, shade)
         NEXT c
@@ -916,23 +916,23 @@ EXPORT SUB TABLE(doc, rows, opts = 0)
     NEXT r
 ENDSUB
 
-SUB TableHeader(doc, headers, col_w, row_h)
+SUB TableHeader(doc AS MAP, headers AS ARRAY, col_w AS ARRAY, row_h AS DOUBLE)
     DIM fam$ = doc{"family"}
     DIM old_style$ = doc{"style"}
     USEFONT(doc, fam$, "B")
     doc{"x"} = doc{"margin"}
-    DIM c = 0
+    DIM c AS INTEGER = 0
     FOR c = 0 TO LEN(col_w) - 1
         DIM title$ = ""
         IF c < LEN(headers) THEN title$ = AsText$(headers[c])
-        DIM cw = CDBL(col_w[c])
+        DIM cw AS DOUBLE = CDBL(col_w[c])
         CELL(doc, cw, row_h, FIT$(doc, title$, cw - 2.0), "L", 1, 1)
     NEXT c
     LN(doc, row_h)
     USEFONT(doc, fam$, old_style$)
 ENDSUB
 
-FUNC AsText$(raw)
+FUNC AsText$(raw AS VARIANT)
     DIM kind$ = TYPEOF(raw)
     IF kind$ = "STRING" THEN
         DIM text$ = raw
@@ -949,7 +949,7 @@ ENDFUNC
 ' ── writing the file ───────────────────────────────────────────
 
 ' The document as the bytes of a PDF file.
-EXPORT FUNC BUILD$(doc)
+EXPORT FUNC BUILD$(doc AS MAP)
     EnsurePage(doc)
     DIM footer$ = doc{"footer"}
     IF footer$ <> "" THEN
@@ -959,33 +959,33 @@ EXPORT FUNC BUILD$(doc)
     IF LEN(doc{"fonts"}) = 0 THEN
         DIM default_ref$ = FontRefOf$(doc, "helvetica")
     ENDIF
-    DIM fonts = doc{"fonts"}
-    DIM ops = doc{"ops"}
-    DIM datas = doc{"img_data"}
-    DIM all_annots = doc{"annots"}
-    DIM n_pages = LEN(ops)
-    DIM n_fonts = LEN(fonts)
-    DIM n_images = LEN(datas)
-    DIM first_font = 4
-    DIM first_image = first_font + n_fonts
-    DIM first_page = first_image + n_images
-    DIM bodies = []
+    DIM fonts AS ARRAY = doc{"fonts"}
+    DIM ops AS ARRAY = doc{"ops"}
+    DIM datas AS ARRAY = doc{"img_data"}
+    DIM all_annots AS ARRAY = doc{"annots"}
+    DIM n_pages AS INTEGER = LEN(ops)
+    DIM n_fonts AS INTEGER = LEN(fonts)
+    DIM n_images AS INTEGER = LEN(datas)
+    DIM first_font AS INTEGER = 4
+    DIM first_image AS INTEGER = first_font + n_fonts
+    DIM first_page AS INTEGER = first_image + n_images
+    DIM bodies AS ARRAY = []
     PUSH(bodies, "")
-    DIM kids = []
-    DIM p = 0
+    DIM kids AS ARRAY = []
+    DIM p AS INTEGER = 0
     FOR p = 0 TO n_pages - 1
         PUSH(kids, STR$(first_page + 2 * p) + " 0 R")
     NEXT p
     PUSH(bodies, "<< /Type /Pages /Kids [" + JOIN(kids, " ") + "] /Count " + STR$(n_pages) + " >>")
     PUSH(bodies, InfoDict$(doc))
-    DIM font_refs = []
-    DIM f = 0
+    DIM font_refs AS ARRAY = []
+    DIM f AS INTEGER = 0
     FOR f = 0 TO n_fonts - 1
         PUSH(bodies, "")
         PUSH(font_refs, "/F" + STR$(f + 1) + " " + STR$(first_font + f) + " 0 R")
     NEXT f
-    DIM image_refs = []
-    DIM m = 0
+    DIM image_refs AS ARRAY = []
+    DIM m AS INTEGER = 0
     FOR m = 0 TO n_images - 1
         PUSH(bodies, "")
         PUSH(image_refs, "/Im" + STR$(m + 1) + " " + STR$(first_image + m) + " 0 R")
@@ -995,7 +995,7 @@ EXPORT FUNC BUILD$(doc)
     resources$ = resources$ + " >>"
     DIM media$ = "[0 0 " + Pt$(doc{"w"}) + " " + Pt$(doc{"h"}) + "]"
     FOR p = 0 TO n_pages - 1
-        DIM page_ops = ops[p]
+        DIM page_ops AS ARRAY = ops[p]
         DIM stream$ = JOIN(page_ops, gNL$)
         IF footer$ <> "" THEN stream$ = stream$ + gNL$ + FooterOp$(doc, p + 1, n_pages)
         stream$ = REPLACE$(stream$, "{pages}", STR$(n_pages))
@@ -1018,12 +1018,12 @@ EXPORT FUNC BUILD$(doc)
     DIM catalog$ = "<< /Type /Catalog /Pages 2 0 R"
     IF outlines$ <> "" THEN catalog$ = catalog$ + " /Outlines " + outlines$ + " /PageMode /UseOutlines"
     bodies[0] = catalog$ + " >>"
-    DIM parts = []
+    DIM parts AS ARRAY = []
     DIM head$ = "%PDF-1.4" + gNL$ + "%" + CHR$(226) + CHR$(227) + CHR$(207) + CHR$(211) + gNL$
     PUSH(parts, head$)
-    DIM offset = LEN(head$)
-    DIM offsets = []
-    DIM o = 0
+    DIM offset AS INTEGER = LEN(head$)
+    DIM offsets AS ARRAY = []
+    DIM o AS INTEGER = 0
     FOR o = 0 TO LEN(bodies) - 1
         PUSH(offsets, offset)
         DIM body$ = bodies[o]
@@ -1031,12 +1031,12 @@ EXPORT FUNC BUILD$(doc)
         PUSH(parts, obj$)
         offset = offset + LEN(obj$)
     NEXT o
-    DIM xref = []
+    DIM xref AS ARRAY = []
     PUSH(xref, "xref")
     PUSH(xref, "0 " + STR$(LEN(bodies) + 1))
     PUSH(xref, "0000000000 65535 f ")
     FOR o = 0 TO LEN(offsets) - 1
-        DIM off = CLNG(offsets[o])
+        DIM off AS INTEGER = CLNG(offsets[o])
         PUSH(xref, LPAD$(STR$(off), 10, "0") + " 00000 n ")
     NEXT o
     PUSH(parts, JOIN(xref, gNL$) + gNL$)
@@ -1045,13 +1045,13 @@ EXPORT FUNC BUILD$(doc)
 ENDFUNC
 
 ' Writes the PDF file.
-EXPORT SUB WRITEFILE(doc, path$)
+EXPORT SUB WRITEFILE(doc AS MAP, path$)
     BINWRITER path$, BUILD$(doc)
 ENDSUB
 
 ' A stream object: the dictionary entries in extra$, the data deflated when
 ' compress is set.
-FUNC StreamObj$(extra$, data$, compress)
+FUNC StreamObj$(extra$, data$, compress AS BOOLEAN)
     DIM body$ = data$
     DIM dict$ = "<<"
     IF extra$ <> "" THEN dict$ = dict$ + " " + extra$
@@ -1063,13 +1063,13 @@ FUNC StreamObj$(extra$, data$, compress)
 ENDFUNC
 
 ' Appends an object to the list and answers its number.
-FUNC NewObj(bodies, body$)
+FUNC NewObj(bodies AS ARRAY, body$) AS INTEGER
     PUSH(bodies, body$)
     RETURN LEN(bodies)
 ENDFUNC
 
-FUNC InfoDict$(doc)
-    DIM parts = []
+FUNC InfoDict$(doc AS MAP)
+    DIM parts AS ARRAY = []
     PUSH(parts, "<< /Producer (jdBasic PDFGEN)")
     DIM title$ = doc{"title"}
     DIM author$ = doc{"author"}
@@ -1089,27 +1089,27 @@ ENDFUNC
 
 ' ── embedded TrueType fonts ────────────────────────────────────
 
-FUNC Em(v, upem)
+FUNC Em(v AS INTEGER, upem AS INTEGER) AS STRING
     RETURN STR$(ROUND(v * 1000 / upem))
 ENDFUNC
 
 ' The glyph numbers a font used, sorted.
-FUNC UsedGlyphs(doc, key$)
-    DIM used = doc{"used"}{key$}
+FUNC UsedGlyphs(doc AS MAP, key$) AS ARRAY
+    DIM used AS MAP = doc{"used"}{key$}
     RETURN SORT(SELECT(LAMBDA s$ -> VAL(s$), MAP.KEYS(used)))
 ENDFUNC
 
 ' A code point as UTF-16BE hex digits.
-FUNC Utf16Hex$(code)
+FUNC Utf16Hex$(code AS INTEGER)
     IF code < 65536 THEN RETURN Hex4$(code)
-    DIM v = code - 65536
+    DIM v AS VARIANT = code - 65536
     RETURN Hex4$(55296 + v \ 1024) + Hex4$(56320 + v MOD 1024)
 ENDFUNC
 
 ' The ToUnicode CMap that maps the font's glyphs back to text.
-FUNC ToUnicode$(doc, key$, glyphs)
-    DIM used = doc{"used"}{key$}
-    DIM out = []
+FUNC ToUnicode$(doc AS MAP, key$, glyphs AS ARRAY)
+    DIM used AS MAP = doc{"used"}{key$}
+    DIM out AS ARRAY = []
     PUSH(out, "/CIDInit /ProcSet findresource begin")
     PUSH(out, "12 dict begin")
     PUSH(out, "begincmap")
@@ -1119,13 +1119,13 @@ FUNC ToUnicode$(doc, key$, glyphs)
     PUSH(out, "1 begincodespacerange")
     PUSH(out, "<0000> <FFFF>")
     PUSH(out, "endcodespacerange")
-    DIM k = 0
+    DIM k AS INTEGER = 0
     DO WHILE k < LEN(glyphs)
-        DIM block = TAKE(100, DROP(k, glyphs))
+        DIM block AS ARRAY = TAKE(100, DROP(k, glyphs))
         PUSH(out, STR$(LEN(block)) + " beginbfchar")
-        DIM j = 0
+        DIM j AS INTEGER = 0
         FOR j = 0 TO LEN(block) - 1
-            DIM g = block[j]
+            DIM g AS DOUBLE = block[j]
             PUSH(out, "<" + Hex4$(g) + "> <" + Utf16Hex$(used{STR$(g)}) + ">")
         NEXT j
         PUSH(out, "endbfchar")
@@ -1140,54 +1140,54 @@ ENDFUNC
 
 ' The Type0 font dictionary of an embedded TrueType font; its descendant
 ' font, descriptor, font file and ToUnicode map go to the end of the list.
-FUNC TtfFontObjs$(doc, key$, bodies)
-    DIM font = doc{"ttf"}{key$}
-    DIM upem = font{"upem"}
+FUNC TtfFontObjs$(doc AS MAP, key$, bodies AS ARRAY)
+    DIM font AS MAP = doc{"ttf"}{key$}
+    DIM upem AS INTEGER = CLNG(font{"upem"})
     DIM name$ = font{"name"}
-    DIM glyphs = UsedGlyphs(doc, key$)
-    DIM widths = font{"widths"}
-    DIM w = []
-    DIM k = 0
+    DIM glyphs AS ARRAY = UsedGlyphs(doc, key$)
+    DIM widths AS ARRAY = font{"widths"}
+    DIM w AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(glyphs) - 1
-        DIM g = glyphs[k]
+        DIM g AS DOUBLE = glyphs[k]
         PUSH(w, STR$(g) + " [" + Em(widths[g], upem) + "]")
     NEXT k
     DIM data$ = font{"data"}
-    DIM file_no = NewObj(bodies, StreamObj$("/Length1 " + STR$(LEN(data$)), data$, TRUE))
-    DIM flags = 32
+    DIM file_no AS INTEGER = NewObj(bodies, StreamObj$("/Length1 " + STR$(LEN(data$)), data$, TRUE))
+    DIM flags AS INTEGER = 32
     IF font{"monospace"} THEN flags = flags + 1
     IF INSTR(LCASE$(name$), "serif") >= 0 ANDALSO INSTR(LCASE$(name$), "sans") < 0 THEN flags = flags + 2
     IF font{"italic"} <> 0 THEN flags = flags + 64
-    DIM bbox = font{"bbox"}
+    DIM bbox AS ARRAY = font{"bbox"}
     DIM box$ = Em(bbox[0], upem) + " " + Em(bbox[1], upem) + " " + Em(bbox[2], upem) + " " + Em(bbox[3], upem)
     DIM desc$ = "<< /Type /FontDescriptor /FontName /" + name$ + " /Flags " + STR$(flags) + " /FontBBox [" + box$ + "] /ItalicAngle " + STR$(font{"italic"}) + " /Ascent " + Em(font{"ascent"}, upem) + " /Descent " + Em(font{"descent"}, upem) + " /CapHeight " + Em(font{"cap"}, upem) + " /StemV 80 /FontFile2 " + STR$(file_no) + " 0 R >>"
-    DIM desc_no = NewObj(bodies, desc$)
+    DIM desc_no AS INTEGER = NewObj(bodies, desc$)
     DIM cid$ = "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /" + name$ + " /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor " + STR$(desc_no) + " 0 R /CIDToGIDMap /Identity /W [" + JOIN(w, " ") + "] >>"
-    DIM cid_no = NewObj(bodies, cid$)
-    DIM uni_no = NewObj(bodies, StreamObj$("", ToUnicode$(doc, key$, glyphs), doc{"compress"}))
+    DIM cid_no AS INTEGER = NewObj(bodies, cid$)
+    DIM uni_no AS INTEGER = NewObj(bodies, StreamObj$("", ToUnicode$(doc, key$, glyphs), doc{"compress"}))
     RETURN "<< /Type /Font /Subtype /Type0 /BaseFont /" + name$ + " /Encoding /Identity-H /DescendantFonts [" + STR$(cid_no) + " 0 R] /ToUnicode " + STR$(uni_no) + " 0 R >>"
 ENDFUNC
 
 ' ── images ─────────────────────────────────────────────────────
 
-FUNC ImageObj$(doc, index, bodies)
-    DIM datas = doc{"img_data"}
+FUNC ImageObj$(doc AS MAP, index AS INTEGER, bodies AS ARRAY)
+    DIM datas AS ARRAY = doc{"img_data"}
     DIM data$ = datas[index]
-    DIM all_w = doc{"img_w"}
-    DIM all_h = doc{"img_h"}
-    DIM all_c = doc{"img_comps"}
-    DIM comps = all_c[index]
+    DIM all_w AS ARRAY = doc{"img_w"}
+    DIM all_h AS ARRAY = doc{"img_h"}
+    DIM all_c AS ARRAY = doc{"img_comps"}
+    DIM comps AS INTEGER = all_c[index]
     DIM color_space$ = "/DeviceRGB"
     IF comps = 1 THEN color_space$ = "/DeviceGray"
     IF comps = 4 THEN color_space$ = "/DeviceCMYK"
     DIM size$ = "/Width " + STR$(all_w[index]) + " /Height " + STR$(all_h[index])
-    DIM kinds = doc{"img_kind"}
+    DIM kinds AS ARRAY = doc{"img_kind"}
     IF kinds[index] = "png" THEN
-        DIM alphas = doc{"img_alpha"}
+        DIM alphas AS ARRAY = doc{"img_alpha"}
         DIM alpha$ = alphas[index]
         DIM mask$ = ""
         IF alpha$ <> "" THEN
-            DIM mask_no = NewObj(bodies, "<< /Type /XObject /Subtype /Image " + size$ + " /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length " + STR$(LEN(alpha$)) + " >>" + gNL$ + "stream" + gNL$ + alpha$ + gNL$ + "endstream")
+            DIM mask_no AS INTEGER = NewObj(bodies, "<< /Type /XObject /Subtype /Image " + size$ + " /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length " + STR$(LEN(alpha$)) + " >>" + gNL$ + "stream" + gNL$ + alpha$ + gNL$ + "endstream")
             mask$ = " /SMask " + STR$(mask_no) + " 0 R"
         ENDIF
         RETURN "<< /Type /XObject /Subtype /Image " + size$ + " /ColorSpace " + color_space$ + " /BitsPerComponent 8" + mask$ + " /Filter /FlateDecode /Length " + STR$(LEN(data$)) + " >>" + gNL$ + "stream" + gNL$ + data$ + gNL$ + "endstream"
@@ -1200,50 +1200,50 @@ ENDFUNC
 
 ' A clickable area of w by h mm at x, y on the current page. A target that
 ' starts with # jumps to the place DEST named, any other opens as a URL.
-EXPORT SUB LINK(doc, x, y, w, h, target$)
+EXPORT SUB LINK(doc AS MAP, x AS INTEGER, y AS INTEGER, w AS INTEGER, h AS INTEGER, target$)
     EnsurePage(doc)
-    DIM all_annots = doc{"annots"}
-    DIM page_annots = all_annots[doc{"page"} - 1]
+    DIM all_annots AS ARRAY = doc{"annots"}
+    DIM page_annots AS ARRAY = all_annots[doc{"page"} - 1]
     PUSH(page_annots, {"x": CDBL(x), "y": CDBL(y), "w": CDBL(w), "h": CDBL(h), "target": target$})
 ENDSUB
 
 ' Names the current page and position as a target for LINK.
-EXPORT SUB DEST(doc, name$)
+EXPORT SUB DEST(doc AS MAP, name$)
     EnsurePage(doc)
-    DIM at_y = CDBL(doc{"y"})
-    DIM dests = doc{"dests"}
+    DIM at_y AS DOUBLE = CDBL(doc{"y"})
+    DIM dests AS MAP = doc{"dests"}
     dests{name$} = {"page": doc{"page"}, "y": at_y}
 ENDSUB
 
 ' A bookmark at the current page and position; level 1 is a chapter, 2 a
 ' section under it, 3 a subsection.
-EXPORT SUB BOOKMARK(doc, title$, level = 1)
+EXPORT SUB BOOKMARK(doc AS MAP, title$, level AS INTEGER = 1)
     EnsurePage(doc)
-    DIM at_y = CDBL(doc{"y"})
-    DIM lv = CINT(level)
+    DIM at_y AS DOUBLE = CDBL(doc{"y"})
+    DIM lv AS INTEGER = CINT(level)
     IF lv < 1 THEN lv = 1
-    DIM items = doc{"outline"}
+    DIM items AS ARRAY = doc{"outline"}
     PUSH(items, {"title": title$, "level": lv, "page": doc{"page"}, "y": at_y})
 ENDSUB
 
-FUNC DestArray$(doc, first_page, page_no, y)
+FUNC DestArray$(doc AS MAP, first_page AS INTEGER, page_no AS INTEGER, y AS DOUBLE)
     RETURN "[" + STR$(first_page + 2 * (page_no - 1)) + " 0 R /XYZ null " + Ypt$(doc, y) + " null]"
 ENDFUNC
 
-FUNC AnnotsOf$(doc, page_annots, first_page)
+FUNC AnnotsOf$(doc AS MAP, page_annots AS ARRAY, first_page AS INTEGER)
     IF LEN(page_annots) = 0 THEN RETURN ""
-    DIM dests = doc{"dests"}
-    DIM out = []
-    DIM k = 0
+    DIM dests AS MAP = doc{"dests"}
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(page_annots) - 1
-        DIM a = page_annots[k]
+        DIM a AS MAP = page_annots[k]
         DIM target$ = a{"target"}
         DIM rect$ = Pt$(a{"x"}) + " " + Ypt$(doc, a{"y"} + a{"h"}) + " " + Pt$(a{"x"} + a{"w"}) + " " + Ypt$(doc, a{"y"})
         DIM action$ = ""
         IF LEFT$(target$, 1) = "#" THEN
             DIM dname$ = MID$(target$, 1, LEN(target$))
             IF NOT MAP.EXISTS(dests, dname$) THEN THROW "PDFGEN: a link points at " + target$ + ", which DEST never named"
-            DIM d = dests{dname$}
+            DIM d AS MAP = dests{dname$}
             action$ = "/Dest " + DestArray$(doc, first_page, d{"page"}, d{"y"})
         ELSE
             action$ = "/A << /S /URI /URI (" + Literal$(target$) + ") >>"
@@ -1255,9 +1255,9 @@ ENDFUNC
 
 ' A text as a PDF text string: UTF-16BE with its byte order mark.
 FUNC TextString$(text$)
-    DIM codes = TTF.CODEPOINTS(text$)
-    DIM hex = ["<FEFF"]
-    DIM k = 0
+    DIM codes AS ARRAY = TTF.CODEPOINTS(text$)
+    DIM hex AS ARRAY = ["<FEFF"]
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(codes) - 1
         PUSH(hex, Utf16Hex$(codes[k]))
     NEXT k
@@ -1266,20 +1266,20 @@ ENDFUNC
 
 ' The outline tree of the bookmarks; answers "n 0 R" of its root, or ""
 ' without bookmarks.
-FUNC OutlineObjs$(doc, bodies, first_page)
-    DIM items = doc{"outline"}
-    DIM n = LEN(items)
+FUNC OutlineObjs$(doc AS MAP, bodies AS ARRAY, first_page AS INTEGER)
+    DIM items AS ARRAY = doc{"outline"}
+    DIM n AS INTEGER = LEN(items)
     IF n = 0 THEN RETURN ""
-    DIM root_no = NewObj(bodies, "")
-    DIM first_no = LEN(bodies) + 1
-    DIM k = 0
+    DIM root_no AS INTEGER = NewObj(bodies, "")
+    DIM first_no AS INTEGER = LEN(bodies) + 1
+    DIM k AS INTEGER = 0
     FOR k = 0 TO n - 1
         PUSH(bodies, "")
     NEXT k
-    DIM parent = ZEROS(n)
+    DIM parent AS ARRAY = ZEROS(n)
     FOR k = 0 TO n - 1
         parent[k] = -1
-        DIM j = k - 1
+        DIM j AS INTEGER = k - 1
         DO WHILE j >= 0
             IF items[j]{"level"} < items[k]{"level"} THEN
                 parent[k] = j
@@ -1288,10 +1288,10 @@ FUNC OutlineObjs$(doc, bodies, first_page)
             j = j - 1
         LOOP
     NEXT k
-    DIM top_first = -1
-    DIM top_last = -1
+    DIM top_first AS INTEGER = -1
+    DIM top_last AS INTEGER = -1
     FOR k = 0 TO n - 1
-        DIM it = items[k]
+        DIM it AS MAP = items[k]
         DIM body$ = "<< /Title " + TextString$(it{"title"}) + " /Dest " + DestArray$(doc, first_page, it{"page"}, it{"y"})
         IF parent[k] < 0 THEN
             body$ = body$ + " /Parent " + STR$(root_no) + " 0 R"
@@ -1300,11 +1300,11 @@ FUNC OutlineObjs$(doc, bodies, first_page)
         ELSE
             body$ = body$ + " /Parent " + STR$(first_no + parent[k]) + " 0 R"
         ENDIF
-        DIM prev = -1
-        DIM nxt = -1
-        DIM kid_first = -1
-        DIM kid_last = -1
-        DIM kids = 0
+        DIM prev AS INTEGER = -1
+        DIM nxt AS INTEGER = -1
+        DIM kid_first AS INTEGER = -1
+        DIM kid_last AS INTEGER = -1
+        DIM kids AS INTEGER = 0
         FOR j = 0 TO n - 1
             IF j < k ANDALSO parent[j] = parent[k] THEN prev = j
             IF j > k ANDALSO parent[j] = parent[k] ANDALSO nxt < 0 THEN nxt = j
@@ -1323,18 +1323,18 @@ FUNC OutlineObjs$(doc, bodies, first_page)
     RETURN STR$(root_no) + " 0 R"
 ENDFUNC
 
-FUNC FooterOp$(doc, page_no, n_pages)
+FUNC FooterOp$(doc AS MAP, page_no AS INTEGER, n_pages AS INTEGER)
     DIM text$ = doc{"footer"}
     text$ = REPLACE$(REPLACE$(text$, "{page}", STR$(page_no)), "{pages}", STR$(n_pages))
     DIM key$ = doc{"footer_font"}
-    DIM size = CDBL(doc{"footer_size"})
-    DIM text_w = WidthOf(doc, key$, size, text$)
-    DIM margin_mm = CDBL(doc{"margin"})
-    DIM x = margin_mm
+    DIM size AS DOUBLE = CDBL(doc{"footer_size"})
+    DIM text_w AS DOUBLE = WidthOf(doc, key$, size, text$)
+    DIM margin_mm AS DOUBLE = CDBL(doc{"margin"})
+    DIM x AS DOUBLE = margin_mm
     DIM al$ = doc{"footer_align"}
     IF al$ = "R" THEN x = CDBL(doc{"w"}) - margin_mm - text_w
     IF al$ = "C" THEN x = (CDBL(doc{"w"}) - text_w) / 2.0
-    DIM y = CDBL(doc{"h"}) - margin_mm / 2.0
+    DIM y AS DOUBLE = CDBL(doc{"h"}) - margin_mm / 2.0
     RETURN "BT " + FontRefOf$(doc, key$) + " " + Num$(size) + " Tf 0 g " + Pt$(x) + " " + Ypt$(doc, y) + " Td " + ShowOp$(doc, key$, text$) + " ET"
 ENDFUNC
 

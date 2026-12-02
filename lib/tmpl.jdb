@@ -29,14 +29,14 @@ DIM gCache AS MAP        ' path -> compiled template map
 DIM gMtime AS MAP        ' path -> mtime string captured at parse time
 DIM gVoid AS MAP         ' a missing key here yields a NONE value
 DIM gEmptyBlocks AS MAP  ' shared empty block-override set (never mutated)
-DIM gCompiles = 0        ' cache-miss parse count (diagnostics / tests)
+DIM gCompiles AS INTEGER = 0        ' cache-miss parse count (diagnostics / tests)
 DIM gIncBase$ = ""       ' directory include/extends paths resolve against
-DIM gToks = []           ' token stream for the active parse pass
-DIM gPos = 0             ' cursor into gToks
+DIM gToks AS ARRAY = []           ' token stream for the active parse pass
+DIM gPos AS INTEGER = 0             ' cursor into gToks
 DIM gExt$ = ""           ' extends target collected during the active parse
 DIM gBlocks AS MAP       ' block bodies collected during the active parse
 
-FUNC VoidVal()
+FUNC VoidVal() AS VARIANT
     RETURN gVoid{"__none__"}
 ENDFUNC
 
@@ -49,7 +49,7 @@ FUNC EscHtml$(s$)
     RETURN r$
 ENDFUNC
 
-FUNC AsText$(v)
+FUNC AsText$(v AS VARIANT)
     DIM ty$ = TYPEOF(v)
     IF ty$ = "NONE" THEN RETURN ""
     IF ty$ = "ARRAY" ORELSE ty$ = "OBJECT" THEN RETURN ""
@@ -57,12 +57,12 @@ FUNC AsText$(v)
 ENDFUNC
 
 ' walk a dotted/bracket path into the model; NONE if any step is missing
-FUNC PathGet(path$, scope)
+FUNC PathGet(path$, scope AS MAP) AS VARIANT
     DIM p$ = REPLACE$(path$, "[", ".")
     p$ = REPLACE$(p$, "]", "")
-    DIM segs = SPLIT(p$, ".")
-    DIM cur = scope
-    DIM i
+    DIM segs AS ARRAY = SPLIT(p$, ".")
+    DIM cur AS VARIANT = scope
+    DIM i AS INTEGER
     FOR i = 0 TO LEN(segs) - 1
         DIM key$ = TRIM$(segs[i])
         IF key$ = "" THEN CONTINUEFOR
@@ -74,7 +74,7 @@ FUNC PathGet(path$, scope)
                 RETURN VoidVal()
             ENDIF
         ELSEIF ty$ = "ARRAY" THEN
-            DIM idx = VAL(key$)
+            DIM idx AS DOUBLE = VAL(key$)
             IF idx >= 0 ANDALSO idx < LEN(cur) THEN
                 cur = cur[idx]
             ELSE
@@ -87,17 +87,17 @@ FUNC PathGet(path$, scope)
     RETURN cur
 ENDFUNC
 
-FUNC CloneMap(m)
+FUNC CloneMap(m AS MAP) AS MAP
     DIM c AS MAP
-    DIM ks = MAP.KEYS(m)
-    DIM i
+    DIM ks AS ARRAY = MAP.KEYS(m)
+    DIM i AS INTEGER
     FOR i = 0 TO LEN(ks) - 1
         c{ks[i]} = m{ks[i]}
     NEXT i
     RETURN c
 ENDFUNC
 
-FUNC Truthy(v)
+FUNC Truthy(v AS VARIANT) AS BOOLEAN
     DIM ty$ = TYPEOF(v)
     IF ty$ = "NONE" THEN RETURN FALSE
     IF ty$ = "ARRAY" THEN RETURN LEN(v) > 0
@@ -107,7 +107,7 @@ FUNC Truthy(v)
 ENDFUNC
 
 ' resolve the right side of a comparison: a quoted literal, else a path
-FUNC RhsVal$(tok$, scope)
+FUNC RhsVal$(tok$, scope AS MAP)
     DIM t$ = TRIM$(tok$)
     IF LEN(t$) >= 2 THEN
         DIM f$ = LEFT$(t$, 1)
@@ -116,15 +116,15 @@ FUNC RhsVal$(tok$, scope)
     RETURN AsText$(PathGet(t$, scope))
 ENDFUNC
 
-FUNC EvalCond(expr$, scope)
+FUNC EvalCond(expr$, scope AS MAP) AS BOOLEAN
     DIM ex$ = TRIM$(expr$)
     IF LCASE$(LEFT$(ex$, 4)) = "not " THEN
         RETURN (NOT EvalCond(MID$(ex$, 4), scope))
     ENDIF
-    DIM neg = 0
-    DIM oppos = INSTR(0, ex$, "==")
+    DIM neg AS INTEGER = 0
+    DIM oppos AS INTEGER = INSTR(0, ex$, "==")
     IF oppos < 0 THEN
-        DIM np = INSTR(0, ex$, "!=")
+        DIM np AS INTEGER = INSTR(0, ex$, "!=")
         IF np >= 0 THEN
             oppos = np
             neg = 1
@@ -133,7 +133,7 @@ FUNC EvalCond(expr$, scope)
     IF oppos >= 0 THEN
         DIM lstr$ = AsText$(PathGet(TRIM$(LEFT$(ex$, oppos)), scope))
         DIM rstr$ = RhsVal$(TRIM$(MID$(ex$, oppos + 2)), scope)
-        DIM eq = (lstr$ = rstr$)
+        DIM eq AS BOOLEAN = (lstr$ = rstr$)
         IF neg THEN RETURN (NOT eq)
         RETURN eq
     ENDIF
@@ -180,12 +180,12 @@ ENDFUNC
 ' text$ its text; while no filter has turned the value into text, length
 ' and default still look at the value itself, so an array keeps its size.
 ' A custom filter receives the text and gives text back.
-FUNC Filtered$(vv, text0$, fl)
+FUNC Filtered$(vv AS VARIANT, text0$, fl AS ARRAY)
     DIM text$ = text0$
-    DIM whole = TRUE
-    DIM fi = 0
+    DIM whole AS BOOLEAN = TRUE
+    DIM fi AS INTEGER = 0
     FOR fi = 0 TO LEN(fl) - 1
-        DIM f = fl[fi]
+        DIM f AS MAP = fl[fi]
         DIM name$ = f{"name"}
         DIM arg$ = f{"arg"}
         IF name$ = "upper" THEN
@@ -198,7 +198,7 @@ FUNC Filtered$(vv, text0$, fl)
             text$ = TRIM$(text$)
             whole = FALSE
         ELSEIF name$ = "length" THEN
-            DIM n = LEN(text$)
+            DIM n AS INTEGER = LEN(text$)
             IF whole THEN
                 DIM kind$ = TYPEOF(vv)
                 IF kind$ = "ARRAY" THEN
@@ -216,7 +216,7 @@ FUNC Filtered$(vv, text0$, fl)
             text$ = FilterDate$(text$, arg$)
             whole = FALSE
         ELSEIF name$ = "default" THEN
-            DIM present = text$ <> ""
+            DIM present AS BOOLEAN = text$ <> ""
             IF whole THEN present = Truthy(vv)
             IF NOT present THEN
                 text$ = arg$
@@ -232,9 +232,9 @@ FUNC Filtered$(vv, text0$, fl)
     RETURN text$
 ENDFUNC
 
-FUNC ParseFilter(seg$)
+FUNC ParseFilter(seg$) AS MAP
     DIM m AS MAP
-    DIM cp = INSTR(0, seg$, ":")
+    DIM cp AS INTEGER = INSTR(0, seg$, ":")
     IF cp < 0 THEN
         m{"name"} = LCASE$(TRIM$(seg$))
         m{"arg"} = ""
@@ -247,14 +247,14 @@ ENDFUNC
 
 ' --- token constructors ---
 
-FUNC LitTok(s$)
+FUNC LitTok(s$) AS MAP
     DIM m AS MAP
     m{"tt"} = "lit"
     m{"s"} = s$
     RETURN m
 ENDFUNC
 
-FUNC VarTok(x$, raw)
+FUNC VarTok(x$, raw AS INTEGER) AS MAP
     DIM m AS MAP
     m{"tt"} = "var"
     m{"x"} = x$
@@ -262,7 +262,7 @@ FUNC VarTok(x$, raw)
     RETURN m
 ENDFUNC
 
-FUNC TagTok(g$)
+FUNC TagTok(g$) AS MAP
     DIM m AS MAP
     m{"tt"} = "tag"
     m{"g"} = g$
@@ -270,9 +270,9 @@ FUNC TagTok(g$)
 ENDFUNC
 
 ' position of the next {{ or {% at/after i, earliest wins; -1 if none
-FUNC NextMark(src$, i)
-    DIM a = INSTR(i, src$, "{{")
-    DIM b = INSTR(i, src$, "{%")
+FUNC NextMark(src$, i AS INTEGER) AS INTEGER
+    DIM a AS INTEGER = INSTR(i, src$, "{{")
+    DIM b AS INTEGER = INSTR(i, src$, "{%")
     IF a < 0 THEN RETURN b
     IF b < 0 THEN RETURN a
     IF a < b THEN RETURN a
@@ -280,19 +280,19 @@ FUNC NextMark(src$, i)
 ENDFUNC
 
 ' split a template into a flat token stream
-FUNC Lex(src$)
-    DIM toks = []
-    DIM i = 0
-    DIM n = LEN(src$)
+FUNC Lex(src$) AS ARRAY
+    DIM toks AS ARRAY = []
+    DIM i AS INTEGER = 0
+    DIM n AS INTEGER = LEN(src$)
     DO WHILE i < n
-        DIM mk = NextMark(src$, i)
+        DIM mk AS INTEGER = NextMark(src$, i)
         IF mk < 0 THEN
             toks = APPEND(toks, LitTok(MID$(src$, i)))
             EXITDO
         ENDIF
         IF mk > i THEN toks = APPEND(toks, LitTok(MID$(src$, i, mk - i)))
         IF MID$(src$, mk, 2) = "{%" THEN
-            DIM ce = INSTR(mk + 2, src$, "%}")
+            DIM ce AS INTEGER = INSTR(mk + 2, src$, "%}")
             IF ce < 0 THEN
                 toks = APPEND(toks, LitTok(MID$(src$, mk)))
                 EXITDO
@@ -300,16 +300,16 @@ FUNC Lex(src$)
             toks = APPEND(toks, TagTok(TRIM$(MID$(src$, mk + 2, ce - (mk + 2)))))
             i = ce + 2
         ELSE
-            DIM raw = 0
+            DIM raw AS INTEGER = 0
             DIM clo$ = "}}"
-            DIM hdr = 2
+            DIM hdr AS INTEGER = 2
             IF MID$(src$, mk, 3) = "{{{" THEN
                 raw = 1
                 clo$ = "}}}"
                 hdr = 3
             ENDIF
-            DIM es = mk + hdr
-            DIM cce = INSTR(es, src$, clo$)
+            DIM es AS INTEGER = mk + hdr
+            DIM cce AS INTEGER = INSTR(es, src$, clo$)
             IF cce < 0 THEN
                 toks = APPEND(toks, LitTok(MID$(src$, mk)))
                 EXITDO
@@ -324,13 +324,13 @@ ENDFUNC
 ' --- recursive-descent parser over gToks/gPos ---
 
 FUNC TagWord$(g$)
-    DIM sp = INSTR(0, g$, " ")
+    DIM sp AS INTEGER = INSTR(0, g$, " ")
     IF sp < 0 THEN RETURN LCASE$(TRIM$(g$))
     RETURN LCASE$(TRIM$(LEFT$(g$, sp)))
 ENDFUNC
 
 FUNC TagRest$(g$)
-    DIM sp = INSTR(0, g$, " ")
+    DIM sp AS INTEGER = INSTR(0, g$, " ")
     IF sp < 0 THEN RETURN ""
     RETURN TRIM$(MID$(g$, sp + 1))
 ENDFUNC
@@ -344,25 +344,25 @@ FUNC Unquote$(t0$)
     RETURN t$
 ENDFUNC
 
-FUNC InList(list$, w$)
+FUNC InList(list$, w$) AS BOOLEAN
     RETURN INSTR(0, " " + list$ + " ", " " + w$ + " ") >= 0
 ENDFUNC
 
-FUNC LitOp(s$)
+FUNC LitOp(s$) AS MAP
     DIM m AS MAP
     m{"t"} = "lit"
     m{"s"} = s$
     RETURN m
 ENDFUNC
 
-FUNC VarOp(x$, raw)
-    DIM parts = SPLIT(x$, "|")
+FUNC VarOp(x$, raw AS INTEGER) AS MAP
+    DIM parts AS ARRAY = SPLIT(x$, "|")
     DIM m AS MAP
     m{"t"} = "var"
     m{"x"} = TRIM$(parts[0])
     m{"raw"} = raw
-    DIM filters = []
-    DIM i
+    DIM filters AS ARRAY = []
+    DIM i AS INTEGER
     FOR i = 1 TO LEN(parts) - 1
         DIM seg$ = TRIM$(parts[i])
         IF seg$ <> "" THEN filters = APPEND(filters, ParseFilter(seg$))
@@ -371,24 +371,24 @@ FUNC VarOp(x$, raw)
     RETURN m
 ENDFUNC
 
-FUNC IncOp(path$)
+FUNC IncOp(path$) AS MAP
     DIM m AS MAP
     m{"t"} = "inc"
     m{"path"} = path$
     RETURN m
 ENDFUNC
 
-FUNC Branch(cond$, body)
+FUNC Branch(cond$, body AS ARRAY) AS MAP
     DIM m AS MAP
     m{"cond"} = cond$
     m{"body"} = body
     RETURN m
 ENDFUNC
 
-FUNC ParseSeq(stoppers$)
-    DIM ops = []
+FUNC ParseSeq(stoppers$) AS ARRAY
+    DIM ops AS ARRAY = []
     DO WHILE gPos < LEN(gToks)
-        DIM tk = gToks[gPos]
+        DIM tk AS MAP = gToks[gPos]
         DIM tt$ = tk{"tt"}
         IF tt$ = "lit" THEN
             ops = APPEND(ops, LitOp(tk{"s"}))
@@ -421,16 +421,16 @@ FUNC ParseSeq(stoppers$)
     RETURN ops
 ENDFUNC
 
-FUNC ParseIf()
-    DIM tk = gToks[gPos]
-    DIM branches = []
+FUNC ParseIf() AS MAP
+    DIM tk AS MAP = gToks[gPos]
+    DIM branches AS ARRAY = []
     branches = APPEND(branches, Branch("", []))
     DIM firstCond$ = TagRest$(tk{"g"})
     gPos = gPos + 1
     branches[0] = Branch(firstCond$, ParseSeq("elseif else endif"))
-    DIM elsebody = []
+    DIM elsebody AS ARRAY = []
     DO WHILE gPos < LEN(gToks)
-        DIM t2 = gToks[gPos]
+        DIM t2 AS MAP = gToks[gPos]
         DIM w$ = TagWord$(t2{"g"})
         IF w$ = "elseif" THEN
             DIM c2$ = TagRest$(t2{"g"})
@@ -453,13 +453,13 @@ FUNC ParseIf()
     RETURN m
 ENDFUNC
 
-FUNC ParseFor()
-    DIM tk = gToks[gPos]
+FUNC ParseFor() AS MAP
+    DIM tk AS MAP = gToks[gPos]
     DIM rest$ = TagRest$(tk{"g"})
     gPos = gPos + 1
-    DIM body = ParseSeq("endfor")
+    DIM body AS ARRAY = ParseSeq("endfor")
     IF gPos < LEN(gToks) THEN gPos = gPos + 1
-    DIM vpos = INSTR(0, rest$, " in ")
+    DIM vpos AS INTEGER = INSTR(0, rest$, " in ")
     DIM vname$ = ""
     DIM src$ = ""
     IF vpos >= 0 THEN
@@ -474,11 +474,11 @@ FUNC ParseFor()
     RETURN m
 ENDFUNC
 
-FUNC ParseBlock()
-    DIM tk = gToks[gPos]
+FUNC ParseBlock() AS MAP
+    DIM tk AS MAP = gToks[gPos]
     DIM nm$ = TRIM$(TagRest$(tk{"g"}))
     gPos = gPos + 1
-    DIM body = ParseSeq("endblock")
+    DIM body AS ARRAY = ParseSeq("endblock")
     IF gPos < LEN(gToks) THEN gPos = gPos + 1
     gBlocks{nm$} = body
     DIM m AS MAP
@@ -489,14 +489,14 @@ FUNC ParseBlock()
 ENDFUNC
 
 ' parse a source string into a compiled template: ops + extends + blocks
-FUNC BuildOps(src$)
+FUNC BuildOps(src$) AS MAP
     gCompiles = gCompiles + 1
     gExt$ = ""
     DIM freshBlocks AS MAP
     gBlocks = freshBlocks
     gToks = Lex(src$)
     gPos = 0
-    DIM ops = ParseSeq("")
+    DIM ops AS ARRAY = ParseSeq("")
     DIM tpl AS MAP
     tpl{"ops"} = ops
     tpl{"ext"} = gExt$
@@ -504,8 +504,8 @@ FUNC BuildOps(src$)
     RETURN tpl
 ENDFUNC
 
-FUNC BadTpl(msg$)
-    DIM ops = []
+FUNC BadTpl(msg$) AS MAP
+    DIM ops AS ARRAY = []
     ops = APPEND(ops, LitOp(msg$))
     DIM tpl AS MAP
     tpl{"ops"} = ops
@@ -515,12 +515,12 @@ FUNC BadTpl(msg$)
     RETURN tpl
 ENDFUNC
 
-FUNC LoadTpl(path$)
-    DIM st = FILE.STAT(path$)
+FUNC LoadTpl(path$) AS MAP
+    DIM st AS MAP = FILE.STAT(path$)
     IF NOT st{"exists"} THEN RETURN BadTpl("<!-- tmpl: not found: " + path$ + " -->")
     DIM mt$ = st{"mtime"}
     IF MAP.EXISTS(gCache, path$) ANDALSO gMtime{path$} = mt$ THEN RETURN gCache{path$}
-    DIM tpl = BuildOps(TXTREADER$(path$))
+    DIM tpl AS MAP = BuildOps(TXTREADER$(path$))
     gCache{path$} = tpl
     gMtime{path$} = mt$
     RETURN tpl
@@ -528,47 +528,47 @@ ENDFUNC
 
 ' --- rendering (blocks = active override set for {% block %}) ---
 
-FUNC EmitIf$(op, scope, blocks)
-    DIM branches = op{"branches"}
-    DIM i
+FUNC EmitIf$(op AS MAP, scope AS MAP, blocks AS MAP)
+    DIM branches AS ARRAY = op{"branches"}
+    DIM i AS INTEGER
     FOR i = 0 TO LEN(branches) - 1
-        DIM br = branches[i]
+        DIM br AS MAP = branches[i]
         IF EvalCond(br{"cond"}, scope) THEN RETURN EmitOps$(br{"body"}, scope, blocks)
     NEXT i
     RETURN EmitOps$(op{"else"}, scope, blocks)
 ENDFUNC
 
-FUNC EmitFor$(op, scope, blocks)
-    DIM seq = PathGet(op{"src"}, scope)
+FUNC EmitFor$(op AS MAP, scope AS MAP, blocks AS MAP)
+    DIM seq AS VARIANT = PathGet(op{"src"}, scope)
     IF TYPEOF(seq) <> "ARRAY" THEN RETURN ""
     DIM vname$ = op{"var"}
-    DIM body = op{"body"}
+    DIM body AS ARRAY = op{"body"}
     DIM out$ = ""
-    DIM i
+    DIM i AS INTEGER
     FOR i = 0 TO LEN(seq) - 1
-        DIM child = CloneMap(scope)
+        DIM child AS MAP = CloneMap(scope)
         child{vname$} = seq[i]
         out$ = out$ + EmitOps$(body, child, blocks)
     NEXT i
     RETURN out$
 ENDFUNC
 
-FUNC EmitInc$(op, scope)
-    DIM part = LoadTpl(gIncBase$ + op{"path"})
+FUNC EmitInc$(op AS MAP, scope AS MAP)
+    DIM part AS MAP = LoadTpl(gIncBase$ + op{"path"})
     RETURN EmitOps$(part{"ops"}, scope, gEmptyBlocks)
 ENDFUNC
 
-FUNC EmitOps$(ops, scope, blocks)
+FUNC EmitOps$(ops AS ARRAY, scope AS MAP, blocks AS MAP)
     DIM out$ = ""
-    DIM i
+    DIM i AS INTEGER
     FOR i = 0 TO LEN(ops) - 1
-        DIM op = ops[i]
+        DIM op AS MAP = ops[i]
         DIM ty$ = op{"t"}
         IF ty$ = "lit" THEN
             out$ = out$ + op{"s"}
         ELSEIF ty$ = "var" THEN
-            DIM vv = PathGet(op{"x"}, scope)
-            DIM fl = op{"filters"}
+            DIM vv AS VARIANT = PathGet(op{"x"}, scope)
+            DIM fl AS ARRAY = op{"filters"}
             DIM s$ = AsText$(vv)
             IF LEN(fl) > 0 THEN s$ = Filtered$(vv, s$, fl)
             IF op{"raw"} THEN
@@ -595,17 +595,17 @@ FUNC EmitOps$(ops, scope, blocks)
 ENDFUNC
 
 ' render a compiled template; if it extends a layout, fill the layout's blocks
-FUNC EmitTpl$(tpl, scope)
+FUNC EmitTpl$(tpl AS MAP, scope AS MAP)
     IF tpl{"ext"} = "" THEN RETURN EmitOps$(tpl{"ops"}, scope, gEmptyBlocks)
-    DIM layout = LoadTpl(gIncBase$ + tpl{"ext"})
+    DIM layout AS MAP = LoadTpl(gIncBase$ + tpl{"ext"})
     RETURN EmitOps$(layout{"ops"}, scope, tpl{"blocks"})
 ENDFUNC
 
 ' directory portion of a path (with trailing slash), or "" if none
 FUNC DirOf$(path$)
     DIM p$ = REPLACE$(path$, "\", "/")
-    DIM last = -1
-    DIM i
+    DIM last AS INTEGER = -1
+    DIM i AS INTEGER
     FOR i = 0 TO LEN(p$) - 1
         IF MID$(p$, i, 1) = "/" THEN last = i
     NEXT i
@@ -616,7 +616,7 @@ ENDFUNC
 ' --- public API ---
 
 ' render a template string directly (no caching, no file)
-EXPORT FUNC RENDERSTR$(src$, model)
+EXPORT FUNC RENDERSTR$(src$, model AS MAP)
     gIncBase$ = ""
     RETURN EmitTpl$(BuildOps(src$), model)
 ENDFUNC
@@ -624,7 +624,7 @@ ENDFUNC
 ' render a template file against the model; parses once, then serves from cache.
 ' The page a caller names has to be there; an include or a layout referred to
 ' from inside a template leaves a comment in the page instead.
-EXPORT FUNC RENDER$(path$, model)
+EXPORT FUNC RENDER$(path$, model AS MAP)
     IF NOT FILE.EXISTS(path$) THEN THROW "TMPL.RENDER$: no template at " + path$
     gIncBase$ = DirOf$(path$)
     RETURN EmitTpl$(LoadTpl(path$), model)
@@ -636,6 +636,6 @@ EXPORT SUB ADDFILTER(name$, fn)
 ENDSUB
 
 ' number of cache-miss parses so far (for tests / diagnostics)
-EXPORT FUNC COMPILES()
+EXPORT FUNC COMPILES() AS INTEGER
     RETURN gCompiles
 ENDFUNC
