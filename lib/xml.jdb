@@ -15,11 +15,11 @@
 EXPORT MODULE XML
 
 DIM gFull$ = ""
-DIM gBase AS INTEGER = 0
+DIM gBase AS DOUBLE = 0
 DIM gSrc$ = ""
-DIM gAt AS INTEGER = 0
+DIM gAt AS DOUBLE = 0
 DIM gKeepSpace AS BOOLEAN = FALSE
-DIM gRoot AS INTEGER = -1
+DIM gRoot AS DOUBLE = -1
 DIM gKind AS ARRAY = []
 DIM gName AS ARRAY = []
 DIM gBody AS ARRAY = []
@@ -55,7 +55,7 @@ EXPORT FUNC PARSE(xml$, opts AS VARIANT = 0) AS MAP
     ' instruction or document type subset may hold a "<" and is joined
     ' back up to its terminator first.
     DIM pieces AS ARRAY = SPLIT(gFull$, "<")
-    DIM cursor_at AS INTEGER = 0
+    DIM cursor_at AS DOUBLE = 0
     DIM k AS INTEGER = 0
     DO WHILE k < LEN(pieces)
         DIM group$ = pieces[k]
@@ -106,12 +106,12 @@ SUB ScanText()
         IF MID$(gSrc$, gAt, 1) <> "<" THEN
             TextRun()
         ELSEIF MID$(gSrc$, gAt, 4) = "<!--" THEN
-            DIM note_end AS INTEGER = Expect(INSTR(gAt + 4, gSrc$, "-->"), "a comment is never closed")
+            DIM note_end AS DOUBLE = Expect(INSTR(gAt + 4, gSrc$, "-->"), "a comment is never closed")
             Leaf(K_COMMENT, "", MID$(gSrc$, gAt + 4, note_end - gAt - 4))
             gAt = note_end + 3
         ELSEIF MID$(gSrc$, gAt, 9) = "<![CDATA[" THEN
             IF Top() = 0 THEN Fail("character data outside the root element")
-            DIM data_end AS INTEGER = Expect(INSTR(gAt + 9, gSrc$, "]]>"), "a CDATA section is never closed")
+            DIM data_end AS DOUBLE = Expect(INSTR(gAt + 9, gSrc$, "]]>"), "a CDATA section is never closed")
             Leaf(K_CDATA, "", MID$(gSrc$, gAt + 9, data_end - gAt - 9))
             gAt = data_end + 3
         ELSEIF MID$(gSrc$, gAt, 2) = "<!" THEN
@@ -128,7 +128,7 @@ ENDSUB
 
 ' The same from a file. A declared ISO-8859-1 or windows-1252 file is
 ' decoded to UTF-8; UTF-16 is recognised by its byte order mark.
-EXPORT FUNC PARSEFILE(path$, opts AS INTEGER = 0) AS MAP
+EXPORT FUNC PARSEFILE(path$, opts AS DOUBLE = 0) AS MAP
     IF NOT FILE.EXISTS(path$) THEN THROW "XML: no such file " + path$
     DIM raw$ = TXTREADER$(path$)
     DIM head$ = LCASE$(LEFT$(raw$, 200))
@@ -159,7 +159,7 @@ SUB Reset(xml$, opts AS VARIANT)
     gKids = []
     gUp = []
     gStack = []
-    DIM doc_node AS INTEGER = Node(K_DOCUMENT, "", -1, "")
+    DIM doc_node AS DOUBLE = Node(K_DOCUMENT, "", -1, "")
     PUSH(gStack, doc_node)
 ENDSUB
 
@@ -175,7 +175,7 @@ FUNC Bundle() AS MAP
     RETURN doc
 ENDFUNC
 
-FUNC Node(kind AS INTEGER, tag$, up AS INTEGER, body$) AS INTEGER
+FUNC Node(kind AS DOUBLE, tag$, up AS DOUBLE, body$) AS DOUBLE
     PUSH(gKind, kind)
     PUSH(gName, tag$)
     PUSH(gBody, body$)
@@ -186,18 +186,18 @@ FUNC Node(kind AS INTEGER, tag$, up AS INTEGER, body$) AS INTEGER
     RETURN LEN(gKind) - 1
 ENDFUNC
 
-SUB Leaf(kind AS INTEGER, tag$, body$)
-    DIM up AS INTEGER = Top()
-    DIM id AS INTEGER = Node(kind, tag$, up, body$)
+SUB Leaf(kind AS DOUBLE, tag$, body$)
+    DIM up AS DOUBLE = Top()
+    DIM id AS DOUBLE = Node(kind, tag$, up, body$)
     Adopt(up, id)
 ENDSUB
 
-SUB Adopt(up AS INTEGER, id AS INTEGER)
+SUB Adopt(up AS DOUBLE, id AS DOUBLE)
     DIM kids AS ARRAY = gKids[up]
     PUSH(kids, id)
 ENDSUB
 
-FUNC Top() AS INTEGER
+FUNC Top() AS DOUBLE
     RETURN gStack[LEN(gStack) - 1]
 ENDFUNC
 
@@ -217,7 +217,7 @@ SUB Fail(reason$)
     THROW "XML line " + STR$(LEN(before)) + ", column " + STR$(LEN(last$)) + ": " + reason$
 ENDSUB
 
-FUNC Expect(found AS INTEGER, reason$) AS INTEGER
+FUNC Expect(found AS DOUBLE, reason$) AS DOUBLE
     IF found < 0 THEN Fail(reason$)
     RETURN found
 ENDFUNC
@@ -245,7 +245,7 @@ SUB Doctype()
     DIM shut AS INTEGER = INSTR(gAt, gSrc$, ">")
     DIM bracket AS INTEGER = INSTR(gAt, gSrc$, "[")
     IF bracket >= 0 ANDALSO (shut < 0 ORELSE bracket < shut) THEN
-        DIM subset_end AS INTEGER = Expect(INSTR(bracket, gSrc$, "]"), "the document type is never closed")
+        DIM subset_end AS DOUBLE = Expect(INSTR(bracket, gSrc$, "]"), "the document type is never closed")
         shut = INSTR(subset_end, gSrc$, ">")
     ENDIF
     gAt = Expect(shut, "the document type is never closed") + 1
@@ -253,11 +253,11 @@ ENDSUB
 
 ' A processing instruction becomes a node; the XML declaration does not.
 SUB Instruction()
-    DIM shut AS INTEGER = Expect(INSTR(gAt + 2, gSrc$, "?>"), "a processing instruction is never closed")
+    DIM shut AS DOUBLE = Expect(INSTR(gAt + 2, gSrc$, "?>"), "a processing instruction is never closed")
     DIM inner$ = MID$(gSrc$, gAt + 2, shut - gAt - 2)
     DIM target$ = inner$
     DIM body$ = ""
-    DIM gap AS INTEGER = FirstGap(inner$)
+    DIM gap AS DOUBLE = FirstGap(inner$)
     IF gap >= 0 THEN
         target$ = LEFT$(inner$, gap)
         body$ = TRIM$(MID$(inner$, gap + 1))
@@ -270,8 +270,8 @@ SUB Instruction()
     gAt = shut + 2
 ENDSUB
 
-FUNC FirstGap(piece$) AS INTEGER
-    DIM best AS INTEGER = -1
+FUNC FirstGap(piece$) AS DOUBLE
+    DIM best AS DOUBLE = -1
     DIM marks AS ARRAY = [" ", CHR$(9), gNL$]
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(marks) - 1
@@ -283,7 +283,7 @@ FUNC FirstGap(piece$) AS INTEGER
 ENDFUNC
 
 SUB CloseTag()
-    DIM shut AS INTEGER = Expect(INSTR(gAt, gSrc$, ">"), "a closing tag is never finished")
+    DIM shut AS DOUBLE = Expect(INSTR(gAt, gSrc$, ">"), "a closing tag is never finished")
     DIM tag$ = TRIM$(REPLACE$(REPLACE$(MID$(gSrc$, gAt + 2, shut - gAt - 2), gNL$, " "), CHR$(9), " "))
     IF Top() = 0 THEN Fail("</" + tag$ + "> closes nothing")
     DIM open$ = gName[Top()]
@@ -296,7 +296,7 @@ SUB OpenTag()
     DIM tag$ = NameAt$(gAt + 1)
     IF tag$ = "" THEN Fail("a tag name was expected after <")
     IF Top() = 0 ANDALSO gRoot >= 0 THEN Fail("a second root element <" + tag$ + ">")
-    DIM start AS INTEGER = gAt
+    DIM start AS DOUBLE = gAt
     gAt = gAt + 1 + LEN(tag$)
     DIM keys AS ARRAY = []
     DIM vals AS ARRAY = []
@@ -326,7 +326,7 @@ SUB OpenTag()
         SkipSpace()
         DIM quote$ = MID$(gSrc$, gAt, 1)
         IF quote$ <> gQ$ ANDALSO quote$ <> "'" THEN Fail("the value of " + key$ + " is not quoted")
-        DIM ends AS INTEGER = Expect(INSTR(gAt + 1, gSrc$, quote$), "the value of " + key$ + " is never closed")
+        DIM ends AS DOUBLE = Expect(INSTR(gAt + 1, gSrc$, quote$), "the value of " + key$ + " is never closed")
         DIM raw$ = MID$(gSrc$, gAt + 1, ends - gAt - 1)
         IF INSTR(raw$, "<") >= 0 THEN Fail("the value of " + key$ + " contains <")
         DIM spaced$ = REPLACE$(REPLACE$(raw$, gNL$, " "), CHR$(9), " ")
@@ -334,8 +334,8 @@ SUB OpenTag()
         PUSH(vals, UNESCAPE$(spaced$))
         gAt = ends + 1
     LOOP
-    DIM up AS INTEGER = Top()
-    DIM id AS INTEGER = Node(K_ELEMENT, tag$, up, "")
+    DIM up AS DOUBLE = Top()
+    DIM id AS DOUBLE = Node(K_ELEMENT, tag$, up, "")
     DIM key_slot AS ARRAY = gKeys[id]
     DIM val_slot AS ARRAY = gVals[id]
     DIM a AS INTEGER = 0
@@ -351,10 +351,10 @@ SUB OpenTag()
 ENDSUB
 
 ' The name that starts at a position, or "" when none does.
-FUNC NameAt$(at AS INTEGER)
+FUNC NameAt$(at AS DOUBLE)
     IF at >= LEN(gSrc$) THEN RETURN ""
     IF INSTR("0123456789-.", MID$(gSrc$, at, 1)) >= 0 THEN RETURN ""
-    DIM i AS INTEGER = at
+    DIM i AS DOUBLE = at
     DO WHILE i < LEN(gSrc$)
         IF INSTR(gNameStop$, MID$(gSrc$, i, 1)) >= 0 THEN EXITDO
         i = i + 1
@@ -378,7 +378,7 @@ EXPORT FUNC SIZE(doc AS MAP) AS INTEGER
 ENDFUNC
 
 ' The root element, or -1 in a document that has none yet.
-EXPORT FUNC ROOT(doc AS MAP) AS INTEGER
+EXPORT FUNC ROOT(doc AS MAP) AS DOUBLE
     DIM kids AS ARRAY = CHILDREN(doc, 0)
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(kids) - 1
@@ -387,15 +387,15 @@ EXPORT FUNC ROOT(doc AS MAP) AS INTEGER
     RETURN -1
 ENDFUNC
 
-FUNC KindOf(doc AS MAP, id AS INTEGER) AS INTEGER
+FUNC KindOf(doc AS MAP, id AS DOUBLE) AS DOUBLE
     DIM kinds AS ARRAY = doc{"kind"}
     IF id < 0 ORELSE id >= LEN(kinds) THEN RETURN -1
     RETURN kinds[id]
 ENDFUNC
 
 ' "document", "element", "text", "cdata", "comment" or "pi".
-EXPORT FUNC KIND$(doc AS MAP, id AS INTEGER)
-    DIM k AS INTEGER = KindOf(doc, id)
+EXPORT FUNC KIND$(doc AS MAP, id AS DOUBLE)
+    DIM k AS DOUBLE = KindOf(doc, id)
     IF k = K_DOCUMENT THEN RETURN "document"
     IF k = K_ELEMENT THEN RETURN "element"
     IF k = K_TEXT THEN RETURN "text"
@@ -407,18 +407,18 @@ ENDFUNC
 
 ' The name as written, prefix included; the target of a processing
 ' instruction.
-EXPORT FUNC NAME$(doc AS MAP, id AS INTEGER)
+EXPORT FUNC NAME$(doc AS MAP, id AS DOUBLE)
     DIM names AS ARRAY = doc{"name"}
     IF id < 0 ORELSE id >= LEN(names) THEN RETURN ""
     DIM out$ = names[id]
     RETURN out$
 ENDFUNC
 
-EXPORT FUNC LOCAL$(doc AS MAP, id AS INTEGER)
+EXPORT FUNC LOCAL$(doc AS MAP, id AS DOUBLE)
     RETURN LocalOf$(NAME$(doc, id))
 ENDFUNC
 
-EXPORT FUNC PREFIX$(doc AS MAP, id AS INTEGER)
+EXPORT FUNC PREFIX$(doc AS MAP, id AS DOUBLE)
     RETURN PrefixOf$(NAME$(doc, id))
 ENDFUNC
 
@@ -436,13 +436,13 @@ ENDFUNC
 
 ' The namespace an element is in, from the nearest declaration of its
 ' prefix, or "" when there is none.
-EXPORT FUNC URI$(doc AS MAP, id AS INTEGER)
+EXPORT FUNC URI$(doc AS MAP, id AS DOUBLE)
     IF KindOf(doc, id) <> K_ELEMENT THEN RETURN ""
     DIM pfx$ = PREFIX$(doc, id)
     IF pfx$ = "xml" THEN RETURN "http://www.w3.org/XML/1998/namespace"
     DIM decl$ = "xmlns"
     IF pfx$ <> "" THEN decl$ = "xmlns:" + pfx$
-    DIM at AS INTEGER = id
+    DIM at AS DOUBLE = id
     DO WHILE at > 0
         IF HAS(doc, at, decl$) THEN RETURN ATTR$(doc, at, decl$)
         at = PARENT(doc, at)
@@ -450,25 +450,25 @@ EXPORT FUNC URI$(doc AS MAP, id AS INTEGER)
     RETURN ""
 ENDFUNC
 
-EXPORT FUNC PARENT(doc AS MAP, id AS INTEGER) AS INTEGER
+EXPORT FUNC PARENT(doc AS MAP, id AS DOUBLE) AS DOUBLE
     DIM ups AS ARRAY = doc{"parent"}
     IF id < 0 ORELSE id >= LEN(ups) THEN RETURN -1
     RETURN ups[id]
 ENDFUNC
 
 ' Every child node, in order.
-EXPORT FUNC CHILDREN(doc AS MAP, id AS INTEGER) AS ARRAY
+EXPORT FUNC CHILDREN(doc AS MAP, id AS DOUBLE) AS ARRAY
     DIM kids AS ARRAY = doc{"children"}
     IF id < 0 ORELSE id >= LEN(kids) THEN RETURN []
     RETURN kids[id]
 ENDFUNC
 
 ' The child elements, or only those that match a name test.
-EXPORT FUNC ELEMENTS(doc AS MAP, id AS INTEGER, test$ = "*") AS ARRAY
+EXPORT FUNC ELEMENTS(doc AS MAP, id AS DOUBLE, test$ = "*") AS ARRAY
     RETURN Named(doc, id, test$)
 ENDFUNC
 
-FUNC Named(doc AS MAP, owner AS INTEGER, test$) AS ARRAY
+FUNC Named(doc AS MAP, owner AS DOUBLE, test$) AS ARRAY
     DIM out AS ARRAY = []
     DIM kids AS ARRAY = CHILDREN(doc, owner)
     DIM i AS INTEGER = 0
@@ -478,20 +478,20 @@ FUNC Named(doc AS MAP, owner AS INTEGER, test$) AS ARRAY
     RETURN out
 ENDFUNC
 
-FUNC KeysOf(doc AS MAP, id AS INTEGER) AS ARRAY
+FUNC KeysOf(doc AS MAP, id AS DOUBLE) AS ARRAY
     DIM every_keys AS ARRAY = doc{"keys"}
     IF id < 0 ORELSE id >= LEN(every_keys) THEN RETURN []
     RETURN every_keys[id]
 ENDFUNC
 
-FUNC ValsOf(doc AS MAP, id AS INTEGER) AS ARRAY
+FUNC ValsOf(doc AS MAP, id AS DOUBLE) AS ARRAY
     DIM every_vals AS ARRAY = doc{"vals"}
     IF id < 0 ORELSE id >= LEN(every_vals) THEN RETURN []
     RETURN every_vals[id]
 ENDFUNC
 
 ' The attribute names in the order they were written.
-EXPORT FUNC ATTRNAMES(doc AS MAP, id AS INTEGER) AS ARRAY
+EXPORT FUNC ATTRNAMES(doc AS MAP, id AS DOUBLE) AS ARRAY
     DIM keys AS ARRAY = KeysOf(doc, id)
     DIM out AS ARRAY = []
     DIM i AS INTEGER = 0
@@ -503,7 +503,7 @@ EXPORT FUNC ATTRNAMES(doc AS MAP, id AS INTEGER) AS ARRAY
 ENDFUNC
 
 ' Every attribute as a map.
-EXPORT FUNC ATTRS(doc AS MAP, id AS INTEGER) AS MAP
+EXPORT FUNC ATTRS(doc AS MAP, id AS DOUBLE) AS MAP
     DIM out AS MAP
     DIM keys AS ARRAY = KeysOf(doc, id)
     DIM vals AS ARRAY = ValsOf(doc, id)
@@ -518,19 +518,19 @@ ENDFUNC
 
 ' One attribute, or the fallback when it is not there. Names are
 ' compared as written, prefix included.
-EXPORT FUNC ATTR$(doc AS MAP, id AS INTEGER, key$, fallback$ = "")
-    DIM at AS INTEGER = AttrIndex(doc, id, key$)
+EXPORT FUNC ATTR$(doc AS MAP, id AS DOUBLE, key$, fallback$ = "")
+    DIM at AS DOUBLE = AttrIndex(doc, id, key$)
     IF at < 0 THEN RETURN fallback$
     DIM vals AS ARRAY = ValsOf(doc, id)
     DIM out$ = vals[at]
     RETURN out$
 ENDFUNC
 
-EXPORT FUNC HAS(doc AS MAP, id AS INTEGER, key$) AS BOOLEAN
+EXPORT FUNC HAS(doc AS MAP, id AS DOUBLE, key$) AS BOOLEAN
     RETURN AttrIndex(doc, id, key$) >= 0
 ENDFUNC
 
-FUNC AttrIndex(doc AS MAP, id AS INTEGER, key$) AS INTEGER
+FUNC AttrIndex(doc AS MAP, id AS DOUBLE, key$) AS DOUBLE
     DIM keys AS ARRAY = KeysOf(doc, id)
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(keys) - 1
@@ -540,7 +540,7 @@ FUNC AttrIndex(doc AS MAP, id AS INTEGER, key$) AS INTEGER
     RETURN -1
 ENDFUNC
 
-FUNC BodyOf$(doc AS MAP, id AS INTEGER)
+FUNC BodyOf$(doc AS MAP, id AS DOUBLE)
     DIM bodies AS ARRAY = doc{"body"}
     DIM out$ = bodies[id]
     RETURN out$
@@ -549,15 +549,15 @@ ENDFUNC
 ' The text of an element or the document: every text and CDATA node
 ' below it, joined. For a text, CDATA, comment or processing instruction
 ' node, its own content.
-EXPORT FUNC TEXT$(doc AS MAP, id AS INTEGER)
-    DIM k AS INTEGER = KindOf(doc, id)
+EXPORT FUNC TEXT$(doc AS MAP, id AS DOUBLE)
+    DIM k AS DOUBLE = KindOf(doc, id)
     IF k < 0 THEN RETURN ""
     IF k >= K_TEXT THEN RETURN BodyOf$(doc, id)
     DIM parts AS ARRAY = []
     DIM kids AS ARRAY = CHILDREN(doc, id)
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(kids) - 1
-        DIM kk AS INTEGER = KindOf(doc, kids[i])
+        DIM kk AS DOUBLE = KindOf(doc, kids[i])
         IF kk = K_ELEMENT ORELSE kk = K_TEXT ORELSE kk = K_CDATA THEN
             DIM piece$ = TEXT$(doc, kids[i])
             PUSH(parts, piece$)
@@ -566,12 +566,12 @@ EXPORT FUNC TEXT$(doc AS MAP, id AS INTEGER)
     RETURN JOIN(parts, "")
 ENDFUNC
 
-FUNC OwnText$(doc AS MAP, id AS INTEGER)
+FUNC OwnText$(doc AS MAP, id AS DOUBLE)
     DIM parts AS ARRAY = []
     DIM kids AS ARRAY = CHILDREN(doc, id)
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(kids) - 1
-        DIM kk AS INTEGER = KindOf(doc, kids[i])
+        DIM kk AS DOUBLE = KindOf(doc, kids[i])
         IF kk = K_TEXT ORELSE kk = K_CDATA THEN
             DIM piece$ = BodyOf$(doc, kids[i])
             PUSH(parts, piece$)
@@ -584,7 +584,7 @@ ENDFUNC
 
 ' Every element the path reaches, in document order. A path that starts
 ' with / is taken from the document, any other one from root.
-EXPORT FUNC FINDALL(doc AS MAP, path$, root AS INTEGER = 0) AS ARRAY
+EXPORT FUNC FINDALL(doc AS MAP, path$, root AS DOUBLE = 0) AS ARRAY
     DIM steps AS ARRAY = Steps(path$)
     DIM ids AS ARRAY = Reach(doc, steps, path$, root)
     DIM tail$ = TailKind$(steps)
@@ -607,7 +607,7 @@ EXPORT FUNC FINDALL(doc AS MAP, path$, root AS INTEGER = 0) AS ARRAY
 ENDFUNC
 
 ' The first element the path reaches, or -1.
-EXPORT FUNC FIND(doc AS MAP, path$, root AS INTEGER = 0) AS INTEGER
+EXPORT FUNC FIND(doc AS MAP, path$, root AS DOUBLE = 0) AS DOUBLE
     DIM hits AS ARRAY = FINDALL(doc, path$, root)
     IF LEN(hits) = 0 THEN RETURN -1
     RETURN hits[0]
@@ -615,7 +615,7 @@ ENDFUNC
 
 ' The text of every element the path reaches, or the attribute values
 ' when it ends in @name, or the direct text when it ends in text().
-EXPORT FUNC VALUES(doc AS MAP, path$, root AS INTEGER = 0) AS ARRAY
+EXPORT FUNC VALUES(doc AS MAP, path$, root AS DOUBLE = 0) AS ARRAY
     DIM steps AS ARRAY = Steps(path$)
     DIM ids AS ARRAY = Reach(doc, steps, path$, root)
     DIM tail$ = TailKind$(steps)
@@ -632,7 +632,7 @@ EXPORT FUNC VALUES(doc AS MAP, path$, root AS INTEGER = 0) AS ARRAY
                     PUSH(out, one_val$)
                 NEXT v
             ELSE
-                DIM at AS INTEGER = AttrIndex(doc, ids[i], test$)
+                DIM at AS DOUBLE = AttrIndex(doc, ids[i], test$)
                 IF at >= 0 THEN
                     DIM found$ = vals[at]
                     PUSH(out, found$)
@@ -650,7 +650,7 @@ EXPORT FUNC VALUES(doc AS MAP, path$, root AS INTEGER = 0) AS ARRAY
 ENDFUNC
 
 ' The first of VALUES, or the fallback.
-EXPORT FUNC VALUE$(doc AS MAP, path$, fallback$ = "", root AS INTEGER = 0)
+EXPORT FUNC VALUE$(doc AS MAP, path$, fallback$ = "", root AS DOUBLE = 0)
     DIM got AS ARRAY = VALUES(doc, path$, root)
     IF LEN(got) = 0 THEN RETURN fallback$
     DIM out$ = got[0]
@@ -672,13 +672,13 @@ FUNC TailTest$(steps AS ARRAY)
     RETURN t$
 ENDFUNC
 
-FUNC Reach(doc AS MAP, steps AS ARRAY, path$, root AS INTEGER) AS ARRAY
-    DIM start AS INTEGER = root
+FUNC Reach(doc AS MAP, steps AS ARRAY, path$, root AS DOUBLE) AS ARRAY
+    DIM start AS DOUBLE = root
     IF LEFT$(TRIM$(path$), 1) = "/" THEN start = 0
     DIM context AS ARRAY = []
     PUSH(context, start)
     DIM upward AS BOOLEAN = FALSE
-    DIM last_step AS INTEGER = LEN(steps) - 1
+    DIM last_step AS DOUBLE = LEN(steps) - 1
     IF TailKind$(steps) <> "" THEN last_step = last_step - 1
     DIM s AS INTEGER = 0
     FOR s = 0 TO last_step
@@ -711,7 +711,7 @@ FUNC StepIds(doc AS MAP, context AS ARRAY, here AS MAP) AS ARRAY
         ENDIF
         DIM p AS INTEGER = 0
         FOR p = 0 TO LEN(owners) - 1
-            DIM owner AS INTEGER = owners[p]
+            DIM owner AS DOUBLE = owners[p]
             DIM found AS ARRAY = []
             IF sk$ = "self" THEN
                 PUSH(found, owner)
@@ -734,7 +734,7 @@ FUNC StepIds(doc AS MAP, context AS ARRAY, here AS MAP) AS ARRAY
     RETURN out
 ENDFUNC
 
-FUNC Fits(doc AS MAP, id AS INTEGER, test$) AS BOOLEAN
+FUNC Fits(doc AS MAP, id AS DOUBLE, test$) AS BOOLEAN
     IF KindOf(doc, id) <> K_ELEMENT THEN RETURN FALSE
     IF test$ = "*" THEN RETURN TRUE
     DIM qname$ = NAME$(doc, id)
@@ -775,7 +775,7 @@ FUNC Filtered(doc AS MAP, ids AS ARRAY, preds AS ARRAY) AS ARRAY
     RETURN current
 ENDFUNC
 
-FUNC Holds(doc AS MAP, id AS INTEGER, pred AS MAP) AS BOOLEAN
+FUNC Holds(doc AS MAP, id AS DOUBLE, pred AS MAP) AS BOOLEAN
     DIM pk$ = pred{"kind"}
     DIM key$ = pred{"name"}
     DIM op$ = pred{"op"}
@@ -878,13 +878,13 @@ ENDFUNC
 
 FUNC Predicates(src$) AS ARRAY
     DIM out AS ARRAY = []
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     DO WHILE i < LEN(src$)
         IF MID$(src$, i, 1) <> "[" THEN
             i = i + 1
             CONTINUEDO
         ENDIF
-        DIM j AS INTEGER = i + 1
+        DIM j AS DOUBLE = i + 1
         DIM quote$ = ""
         DO WHILE j < LEN(src$)
             DIM ch$ = MID$(src$, j, 1)
@@ -961,24 +961,24 @@ SUB Prime(doc AS MAP)
 ENDSUB
 
 ' The node and every element below it, in document order.
-FUNC Subtree(doc AS MAP, from AS INTEGER) AS ARRAY
+FUNC Subtree(doc AS MAP, from AS DOUBLE) AS ARRAY
     Prime(doc)
     GatherAll(from)
     RETURN Copy(gOut)
 ENDFUNC
 
-SUB GatherAll(id AS INTEGER)
+SUB GatherAll(id AS DOUBLE)
     PUSH(gOut, id)
     DIM kids AS ARRAY = gWalkKids[id]
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(kids) - 1
-        DIM kid AS INTEGER = kids[i]
+        DIM kid AS DOUBLE = kids[i]
         IF gWalkKinds[kid] = K_ELEMENT THEN GatherAll(kid)
     NEXT i
 ENDSUB
 
 ' The ids put back in document order by walking the tree below start.
-FUNC InOrder(doc AS MAP, start AS INTEGER, ids AS ARRAY) AS ARRAY
+FUNC InOrder(doc AS MAP, start AS DOUBLE, ids AS ARRAY) AS ARRAY
     DIM bag AS MAP
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(ids) - 1
@@ -989,12 +989,12 @@ FUNC InOrder(doc AS MAP, start AS INTEGER, ids AS ARRAY) AS ARRAY
     RETURN Copy(gOut)
 ENDFUNC
 
-SUB GatherSome(id AS INTEGER, bag AS MAP)
+SUB GatherSome(id AS DOUBLE, bag AS MAP)
     IF MAP.EXISTS(bag, STR$(id)) THEN PUSH(gOut, id)
     DIM kids AS ARRAY = gWalkKids[id]
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(kids) - 1
-        DIM kid AS INTEGER = kids[i]
+        DIM kid AS DOUBLE = kids[i]
         IF gWalkKinds[kid] = K_ELEMENT THEN GatherSome(kid, bag)
     NEXT i
 ENDSUB
@@ -1009,7 +1009,7 @@ FUNC Copy(arr AS ARRAY) AS ARRAY
 ENDFUNC
 
 ' An array of arrays with one cell replaced.
-FUNC WithCell(host AS ARRAY, at AS INTEGER, cell AS ARRAY) AS ARRAY
+FUNC WithCell(host AS ARRAY, at AS DOUBLE, cell AS ARRAY) AS ARRAY
     DIM out AS ARRAY = []
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(host) - 1
@@ -1030,9 +1030,9 @@ ENDFUNC
 ' or child elements is its text; any other one is a map with "@name" for
 ' attributes, "#text" for its own text and one key per child name, an
 ' array when the name repeats.
-EXPORT FUNC TOMAP(doc AS MAP, id AS INTEGER = 0) AS MAP
+EXPORT FUNC TOMAP(doc AS MAP, id AS DOUBLE = 0) AS MAP
     DIM wrapped AS MAP
-    DIM el AS INTEGER = id
+    DIM el AS DOUBLE = id
     IF KindOf(doc, id) = K_DOCUMENT THEN el = ROOT(doc)
     IF KindOf(doc, el) <> K_ELEMENT THEN RETURN wrapped
     DIM el_name$ = NAME$(doc, el)
@@ -1045,12 +1045,12 @@ EXPORT FUNC TOMAP(doc AS MAP, id AS INTEGER = 0) AS MAP
     RETURN wrapped
 ENDFUNC
 
-FUNC IsLeaf(doc AS MAP, id AS INTEGER) AS BOOLEAN
+FUNC IsLeaf(doc AS MAP, id AS DOUBLE) AS BOOLEAN
     RETURN LEN(KeysOf(doc, id)) = 0 ANDALSO LEN(Named(doc, id, "*")) = 0
 ENDFUNC
 
 ' The map of an element that is not a leaf.
-FUNC MapOf(doc AS MAP, id AS INTEGER) AS MAP
+FUNC MapOf(doc AS MAP, id AS DOUBLE) AS MAP
     DIM out AS MAP
     DIM keys AS ARRAY = KeysOf(doc, id)
     DIM vals AS ARRAY = ValsOf(doc, id)
@@ -1066,7 +1066,7 @@ FUNC MapOf(doc AS MAP, id AS INTEGER) AS MAP
     DIM many AS MAP
     DIM elems AS ARRAY = Named(doc, id, "*")
     FOR i = 0 TO LEN(elems) - 1
-        DIM kid AS INTEGER = elems[i]
+        DIM kid AS DOUBLE = elems[i]
         DIM kid_name$ = NAME$(doc, kid)
         DIM kid_leaf AS BOOLEAN = IsLeaf(doc, kid)
         IF NOT MAP.EXISTS(out, kid_name$) THEN
@@ -1113,35 +1113,35 @@ ENDFUNC
 EXPORT FUNC DOCUMENT(tag$) AS MAP
     Reset("", 0)
     DIM doc AS MAP = Bundle()
-    DIM top AS INTEGER = ELEMENT(doc, 0, tag$)
+    DIM top AS DOUBLE = ELEMENT(doc, 0, tag$)
     RETURN doc
 ENDFUNC
 
 ' A new element under parent, with an optional text inside it.
-EXPORT FUNC ELEMENT(doc AS MAP, parent AS INTEGER, tag$, content$ = "") AS INTEGER
+EXPORT FUNC ELEMENT(doc AS MAP, parent AS DOUBLE, tag$, content$ = "") AS DOUBLE
     IF tag$ = "" THEN THROW "XML: an element needs a name"
     IF parent = 0 ANDALSO ROOT(doc) >= 0 THEN THROW "XML: the document already has a root element"
-    DIM id AS INTEGER = Attach(doc,K_ELEMENT, tag$, parent, "")
+    DIM id AS DOUBLE = Attach(doc,K_ELEMENT, tag$, parent, "")
     IF content$ <> "" THEN
-        DIM leaf AS INTEGER = Attach(doc,K_TEXT, "", id, content$)
+        DIM leaf AS DOUBLE = Attach(doc,K_TEXT, "", id, content$)
     ENDIF
     RETURN id
 ENDFUNC
 
-EXPORT FUNC ADDTEXT(doc AS MAP, parent AS INTEGER, content$) AS INTEGER
+EXPORT FUNC ADDTEXT(doc AS MAP, parent AS DOUBLE, content$) AS DOUBLE
     RETURN Attach(doc,K_TEXT, "", parent, content$)
 ENDFUNC
 
-EXPORT FUNC ADDCDATA(doc AS MAP, parent AS INTEGER, content$) AS INTEGER
+EXPORT FUNC ADDCDATA(doc AS MAP, parent AS DOUBLE, content$) AS DOUBLE
     RETURN Attach(doc,K_CDATA, "", parent, content$)
 ENDFUNC
 
-EXPORT FUNC ADDCOMMENT(doc AS MAP, parent AS INTEGER, content$) AS INTEGER
+EXPORT FUNC ADDCOMMENT(doc AS MAP, parent AS DOUBLE, content$) AS DOUBLE
     RETURN Attach(doc,K_COMMENT, "", parent, content$)
 ENDFUNC
 
-FUNC Attach(doc AS MAP,kind AS INTEGER, tag$, parent AS INTEGER, body$) AS INTEGER
-    DIM parent_kind AS INTEGER = KindOf(doc, parent)
+FUNC Attach(doc AS MAP,kind AS DOUBLE, tag$, parent AS DOUBLE, body$) AS DOUBLE
+    DIM parent_kind AS DOUBLE = KindOf(doc, parent)
     IF parent_kind <> K_ELEMENT ANDALSO parent_kind <> K_DOCUMENT THEN THROW "XML: node " + STR$(parent) + " cannot hold children"
     IF parent_kind = K_DOCUMENT ANDALSO (kind = K_TEXT ORELSE kind = K_CDATA) THEN THROW "XML: text cannot stand outside the root element"
     DIM kinds AS ARRAY = doc{"kind"}
@@ -1162,7 +1162,7 @@ FUNC Attach(doc AS MAP,kind AS INTEGER, tag$, parent AS INTEGER, body$) AS INTEG
     DIM ups AS ARRAY = doc{"parent"}
     PUSH(ups, parent)
     doc{"parent"} = ups
-    DIM id AS INTEGER = LEN(kinds) - 1
+    DIM id AS DOUBLE = LEN(kinds) - 1
     DIM all_kids AS ARRAY = doc{"children"}
     PUSH(all_kids, [])
     DIM mine AS ARRAY = all_kids[parent]
@@ -1172,12 +1172,12 @@ FUNC Attach(doc AS MAP,kind AS INTEGER, tag$, parent AS INTEGER, body$) AS INTEG
 ENDFUNC
 
 ' Sets an attribute, keeping its place when it is already there.
-EXPORT SUB SETATTR(doc AS MAP, id AS INTEGER, key$, content$)
+EXPORT SUB SETATTR(doc AS MAP, id AS DOUBLE, key$, content$)
     DIM all_keys AS ARRAY = doc{"keys"}
     DIM all_vals AS ARRAY = doc{"vals"}
     DIM keys AS ARRAY = all_keys[id]
     DIM vals AS ARRAY = all_vals[id]
-    DIM at AS INTEGER = AttrIndex(doc, id, key$)
+    DIM at AS DOUBLE = AttrIndex(doc, id, key$)
     IF at < 0 THEN
         PUSH(keys, key$)
         PUSH(vals, content$)
@@ -1186,7 +1186,7 @@ EXPORT SUB SETATTR(doc AS MAP, id AS INTEGER, key$, content$)
     ENDIF
 ENDSUB
 
-EXPORT SUB DELATTR(doc AS MAP, id AS INTEGER, key$)
+EXPORT SUB DELATTR(doc AS MAP, id AS DOUBLE, key$)
     DIM all_keys AS ARRAY = doc{"keys"}
     DIM all_vals AS ARRAY = doc{"vals"}
     DIM keys AS ARRAY = all_keys[id]
@@ -1207,7 +1207,7 @@ EXPORT SUB DELATTR(doc AS MAP, id AS INTEGER, key$)
 ENDSUB
 
 ' Replaces everything inside an element with one text.
-EXPORT SUB SETTEXT(doc AS MAP, id AS INTEGER, content$)
+EXPORT SUB SETTEXT(doc AS MAP, id AS DOUBLE, content$)
     DIM all_kids AS ARRAY = doc{"children"}
     DIM old AS ARRAY = all_kids[id]
     DIM ups AS ARRAY = doc{"parent"}
@@ -1219,13 +1219,13 @@ EXPORT SUB SETTEXT(doc AS MAP, id AS INTEGER, content$)
     DIM nothing AS ARRAY = []
     doc{"children"} = WithCell(all_kids, id, nothing)
     IF content$ <> "" THEN
-        DIM leaf AS INTEGER = Attach(doc,K_TEXT, "", id, content$)
+        DIM leaf AS DOUBLE = Attach(doc,K_TEXT, "", id, content$)
     ENDIF
 ENDSUB
 
 ' Takes a node out of its parent. It stays in the arrays, unreachable.
-EXPORT SUB DETACH(doc AS MAP, id AS INTEGER)
-    DIM up AS INTEGER = PARENT(doc, id)
+EXPORT SUB DETACH(doc AS MAP, id AS DOUBLE)
+    DIM up AS DOUBLE = PARENT(doc, id)
     IF up >= 0 THEN
         DIM all_kids AS ARRAY = doc{"children"}
         DIM old AS ARRAY = all_kids[up]
@@ -1247,7 +1247,7 @@ ENDSUB
 ' indent$ is repeated per level; "" writes everything on one line. An
 ' element holding text keeps its children on its own line, so no
 ' whitespace is added to the text.
-EXPORT FUNC MARKUP$(doc AS MAP, id AS INTEGER = 0, indent$ = "  ")
+EXPORT FUNC MARKUP$(doc AS MAP, id AS DOUBLE = 0, indent$ = "  ")
     RETURN Emit$(doc, id, indent$, 0)
 ENDFUNC
 
@@ -1255,8 +1255,8 @@ EXPORT SUB WRITEFILE(doc AS MAP, path$, indent$ = "  ")
     TXTWRITER path$, MARKUP$(doc, 0, indent$) + gNL$
 ENDSUB
 
-FUNC Emit$(doc AS MAP, id AS INTEGER, indent$, depth AS INTEGER)
-    DIM k AS INTEGER = KindOf(doc, id)
+FUNC Emit$(doc AS MAP, id AS DOUBLE, indent$, depth AS DOUBLE)
+    DIM k AS DOUBLE = KindOf(doc, id)
     IF k = K_TEXT THEN RETURN ESCAPE$(BodyOf$(doc, id))
     IF k = K_CDATA THEN RETURN "<![CDATA[" + BodyOf$(doc, id) + "]]>"
     IF k = K_COMMENT THEN RETURN "<!--" + BodyOf$(doc, id) + "-->"
@@ -1299,17 +1299,17 @@ FUNC Emit$(doc AS MAP, id AS INTEGER, indent$, depth AS INTEGER)
     RETURN JOIN(parts, "")
 ENDFUNC
 
-FUNC HasText(doc AS MAP, id AS INTEGER) AS BOOLEAN
+FUNC HasText(doc AS MAP, id AS DOUBLE) AS BOOLEAN
     DIM kids AS ARRAY = CHILDREN(doc, id)
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(kids) - 1
-        DIM kk AS INTEGER = KindOf(doc, kids[i])
+        DIM kk AS DOUBLE = KindOf(doc, kids[i])
         IF kk = K_TEXT ORELSE kk = K_CDATA THEN RETURN TRUE
     NEXT i
     RETURN FALSE
 ENDFUNC
 
-FUNC AttrText$(doc AS MAP, id AS INTEGER)
+FUNC AttrText$(doc AS MAP, id AS DOUBLE)
     DIM keys AS ARRAY = KeysOf(doc, id)
     DIM vals AS ARRAY = ValsOf(doc, id)
     DIM parts AS ARRAY = []
@@ -1329,7 +1329,7 @@ ENDFUNC
 EXPORT FUNC UNESCAPE$(content$)
     IF INSTR(content$, "&") < 0 THEN RETURN content$
     DIM parts AS ARRAY = []
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     DO WHILE i < LEN(content$)
         DIM amp AS INTEGER = INSTR(i, content$, "&")
         IF amp < 0 THEN

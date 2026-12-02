@@ -44,12 +44,12 @@ EXPORT FUNC DECODE(token$) AS MAP
 ENDFUNC
 
 EXPORT FUNC VERIFY(token$, secret$, opts AS VARIANT = 0) AS MAP
-    DIM skew AS INTEGER = 0
+    DIM skew AS DOUBLE = 0
     DIM now_s AS DOUBLE = NOW_EPOCH()
     DIM want_iss$ = ""
     DIM want_aud$ = ""
     IF TYPEOF(opts) = "OBJECT" THEN
-        IF MAP.EXISTS(opts, "skew") THEN skew = CLNG(opts{"skew"})
+        IF MAP.EXISTS(opts, "skew") THEN skew = opts{"skew"}
         IF MAP.EXISTS(opts, "now") THEN now_s = opts{"now"}
         IF MAP.EXISTS(opts, "iss") THEN want_iss$ = opts{"iss"}
         IF MAP.EXISTS(opts, "aud") THEN want_aud$ = opts{"aud"}

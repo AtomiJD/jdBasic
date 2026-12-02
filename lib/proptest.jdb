@@ -30,7 +30,7 @@ DIM gUsed AS ARRAY = []
 DIM gBest AS ARRAY = []
 DIM gShrinks AS INTEGER = 0
 DIM gCalls AS INTEGER = 0
-DIM gMaxCalls AS INTEGER = 2000
+DIM gMaxCalls AS DOUBLE = 2000
 DIM gShownText$ = ""
 DIM gErrorText$ = ""
 
@@ -42,10 +42,10 @@ DIM gPickKinds AS ARRAY = []
 
 ' ------------------------------------------------------------------ choices
 
-DIM gCaseGen AS INTEGER = 0
+DIM gCaseGen AS DOUBLE = 0
 
 ' Every case draws from its own RNG generator (xoshiro256**).
-SUB StartCase(seed_value AS INTEGER)
+SUB StartCase(seed_value AS DOUBLE)
     IF gCaseGen > 0 THEN RNG.FREE(gCaseGen)
     gCaseGen = RNG.NEW(seed_value)
 ENDSUB
@@ -58,8 +58,8 @@ ENDFUNC
 
 ' A whole number from 0 to n - 1: drawn at random, or read back from the
 ' sequence being replayed, where a missing entry reads as 0.
-FUNC Choice(n AS INTEGER) AS INTEGER
-    DIM c AS INTEGER = 0
+FUNC Choice(n AS DOUBLE) AS DOUBLE
+    DIM c AS DOUBLE = 0
     IF gMode = 0 THEN
         c = INT(NextUnit() * n)
     ELSEIF gPos < LEN(gChoices) THEN
@@ -74,8 +74,8 @@ ENDFUNC
 
 ' 1 to go on with a list or a text, 0 to stop; at random it goes on three
 ' times in four.
-FUNC GoOn() AS INTEGER
-    DIM c AS INTEGER = 0
+FUNC GoOn() AS DOUBLE
+    DIM c AS DOUBLE = 0
     IF gMode = 0 THEN
         IF NextUnit() < 0.75 THEN c = 1
     ELSEIF gPos < LEN(gChoices) THEN
@@ -88,8 +88,8 @@ FUNC GoOn() AS INTEGER
     RETURN c
 ENDFUNC
 
-FUNC CaseSeed(seed AS INTEGER, case_no AS INTEGER) AS INTEGER
-    DIM base AS INTEGER = seed MOD 2147483646
+FUNC CaseSeed(seed AS DOUBLE, case_no AS DOUBLE) AS DOUBLE
+    DIM base AS DOUBLE = seed MOD 2147483646
     RETURN (base * 7919 + case_no * 104729) MOD 2147483646 + 1
 ENDFUNC
 
@@ -149,7 +149,7 @@ FUNC SplitTop(text_in$) AS ARRAY
     RETURN out
 ENDFUNC
 
-FUNC RangeLow(range_text$, fallback AS INTEGER) AS DOUBLE
+FUNC RangeLow(range_text$, fallback AS DOUBLE) AS DOUBLE
     DIM r$ = TRIM$(range_text$)
     IF r$ = "" THEN RETURN fallback
     DIM dots AS INTEGER = INSTR(r$, "..")
@@ -157,7 +157,7 @@ FUNC RangeLow(range_text$, fallback AS INTEGER) AS DOUBLE
     RETURN VAL(LEFT$(r$, dots))
 ENDFUNC
 
-FUNC RangeHigh(range_text$, fallback AS INTEGER) AS DOUBLE
+FUNC RangeHigh(range_text$, fallback AS DOUBLE) AS DOUBLE
     DIM r$ = TRIM$(range_text$)
     IF r$ = "" THEN RETURN fallback
     DIM dots AS INTEGER = INSTR(r$, "..")
@@ -165,7 +165,7 @@ FUNC RangeHigh(range_text$, fallback AS INTEGER) AS DOUBLE
     RETURN VAL(MID$(r$, dots + 2, LEN(r$)))
 ENDFUNC
 
-FUNC PickIndex(spec$) AS INTEGER
+FUNC PickIndex(spec$) AS DOUBLE
     DIM s$ = TRIM$(spec$)
     DIM hash AS INTEGER = INSTR(s$, "#")
     DIM idx AS INTEGER = CINT(VAL(MID$(s$, hash + 1, LEN(s$))))
@@ -216,15 +216,15 @@ ENDFUNC
 
 ' Whole numbers from lo to hi; choice 0 is the one nearest zero, then they
 ' alternate outwards: 0, 1, -1, 2, -2, ...
-FUNC IntDraw(lo_in AS DOUBLE, hi_in AS DOUBLE) AS INTEGER
+FUNC IntDraw(lo_in AS DOUBLE, hi_in AS DOUBLE) AS DOUBLE
     DIM lo AS INTEGER = CINT(lo_in)
     DIM hi AS INTEGER = CINT(hi_in)
     IF hi < lo THEN THROW "PROPTEST: the range " + FORMAT$("{}", lo) + ".." + FORMAT$("{}", hi) + " is empty"
-    DIM c AS INTEGER = Choice(hi - lo + 1)
+    DIM c AS DOUBLE = Choice(hi - lo + 1)
     IF lo >= 0 THEN RETURN lo + c
     IF hi <= 0 THEN RETURN hi - c
     IF c = 0 THEN RETURN 0
-    DIM side AS INTEGER = hi
+    DIM side AS DOUBLE = hi
     IF -lo < side THEN side = -lo
     IF c <= 2 * side THEN
         IF c MOD 2 = 1 THEN RETURN (c + 1) \ 2
@@ -238,7 +238,7 @@ ENDFUNC
 FUNC FloatDraw(lo AS DOUBLE, hi AS DOUBLE) AS DOUBLE
     DIM bound AS DOUBLE = ABS(lo)
     IF ABS(hi) > bound THEN bound = ABS(hi)
-    DIM negative AS INTEGER = Choice(2)
+    DIM negative AS DOUBLE = Choice(2)
     DIM v AS DOUBLE = Choice(1073741825) / 1073741824.0 * bound
     IF negative = 1 THEN v = -v
     IF v < lo THEN v = lo
@@ -264,7 +264,7 @@ FUNC DrawNum(spec$) AS DOUBLE
     THROW "PROPTEST: " + spec$ + " does not draw a number"
 ENDFUNC
 
-FUNC CharsDraw$(alphabet$, range_text$, lo_default AS INTEGER, hi_default AS INTEGER)
+FUNC CharsDraw$(alphabet$, range_text$, lo_default AS DOUBLE, hi_default AS DOUBLE)
     DIM lo AS DOUBLE = RangeLow(range_text$, lo_default)
     DIM hi AS DOUBLE = RangeHigh(range_text$, hi_default)
     DIM out$ = ""
@@ -307,7 +307,7 @@ FUNC DrawText$(spec$)
     IF head$ = "digits" THEN RETURN CharsDraw$(DIGIT_CHARS$, arg$, 1, 10)
     IF head$ = "fake" THEN RETURN FakeDraw$(LCASE$(arg$))
     IF head$ = "pick" THEN
-        DIM idx AS INTEGER = PickIndex(spec$)
+        DIM idx AS DOUBLE = PickIndex(spec$)
         DIM picked$ = gPickTexts[gPickStart[idx] + Choice(gPickCount[idx])]
         RETURN picked$
     ENDIF
@@ -528,7 +528,7 @@ FUNC Accepts(prop, spec$, kind$, cand AS ARRAY) AS BOOLEAN
     RETURN TRUE
 ENDFUNC
 
-FUNC Without(arr AS ARRAY, at AS INTEGER, block AS INTEGER) AS ARRAY
+FUNC Without(arr AS ARRAY, at AS DOUBLE, block AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = []
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(arr) - 1
@@ -537,7 +537,7 @@ FUNC Without(arr AS ARRAY, at AS INTEGER, block AS INTEGER) AS ARRAY
     RETURN out
 ENDFUNC
 
-FUNC WithValue(arr AS ARRAY, at AS INTEGER, v AS INTEGER) AS ARRAY
+FUNC WithValue(arr AS ARRAY, at AS DOUBLE, v AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = []
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(arr) - 1
@@ -550,7 +550,7 @@ FUNC WithValue(arr AS ARRAY, at AS INTEGER, v AS INTEGER) AS ARRAY
     RETURN out
 ENDFUNC
 
-FUNC WithPair(arr AS ARRAY, at_a AS INTEGER, at_b AS INTEGER, v AS INTEGER) AS ARRAY
+FUNC WithPair(arr AS ARRAY, at_a AS DOUBLE, at_b AS DOUBLE, v AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = []
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(arr) - 1
@@ -565,14 +565,14 @@ ENDFUNC
 
 ' Lowers entry at (and at_b, when it is 0 or more, to the same value) as far
 ' as the property keeps failing.
-FUNC LowerEntry(prop, spec$, kind$, at AS INTEGER, at_b AS INTEGER) AS BOOLEAN
+FUNC LowerEntry(prop, spec$, kind$, at AS DOUBLE, at_b AS DOUBLE) AS BOOLEAN
     IF at >= LEN(gBest) ORELSE at_b >= LEN(gBest) THEN RETURN FALSE
-    DIM hi_v AS INTEGER = gBest[at]
+    DIM hi_v AS DOUBLE = gBest[at]
     IF hi_v <= 0 THEN RETURN FALSE
     DIM moved AS BOOLEAN = FALSE
-    DIM lo_v AS INTEGER = -1
+    DIM lo_v AS DOUBLE = -1
     DO WHILE hi_v - lo_v > 1 ANDALSO gCalls < gMaxCalls
-        DIM mid_v AS INTEGER = (lo_v + hi_v) \ 2
+        DIM mid_v AS DOUBLE = (lo_v + hi_v) \ 2
         IF lo_v < 0 THEN mid_v = 0
         DIM cand AS ARRAY = []
         IF at_b >= 0 THEN
@@ -591,7 +591,7 @@ FUNC LowerEntry(prop, spec$, kind$, at AS INTEGER, at_b AS INTEGER) AS BOOLEAN
     RETURN moved
 ENDFUNC
 
-SUB Shrink(prop, spec$, kind$, start_choices AS ARRAY, max_calls AS INTEGER)
+SUB Shrink(prop, spec$, kind$, start_choices AS ARRAY, max_calls AS DOUBLE)
     gBest = CopyNums(start_choices)
     gShrinks = 0
     gCalls = 0
@@ -599,9 +599,9 @@ SUB Shrink(prop, spec$, kind$, start_choices AS ARRAY, max_calls AS INTEGER)
     DIM improved AS BOOLEAN = TRUE
     DO WHILE improved ANDALSO gCalls < gMaxCalls
         improved = FALSE
-        DIM block AS INTEGER = 8
+        DIM block AS DOUBLE = 8
         DO WHILE block >= 1
-            DIM at AS INTEGER = LEN(gBest) - block
+            DIM at AS DOUBLE = LEN(gBest) - block
             DO WHILE at >= 0 ANDALSO gCalls < gMaxCalls
                 IF Accepts(prop, spec$, kind$, Without(gBest, at, block)) THEN improved = TRUE
                 at = at - 1
@@ -616,7 +616,7 @@ SUB Shrink(prop, spec$, kind$, start_choices AS ARRAY, max_calls AS INTEGER)
         LOOP
         i = 0
         DO WHILE i < LEN(gBest) ANDALSO gCalls < gMaxCalls
-            DIM j AS INTEGER = i + 1
+            DIM j AS DOUBLE = i + 1
             DO WHILE j < LEN(gBest) ANDALSO gCalls < gMaxCalls
                 IF i < LEN(gBest) ANDALSO gBest[i] > 0 ANDALSO gBest[i] = gBest[j] THEN
                     IF LowerEntry(prop, spec$, kind$, i, j) THEN improved = TRUE
@@ -628,7 +628,7 @@ SUB Shrink(prop, spec$, kind$, start_choices AS ARRAY, max_calls AS INTEGER)
     LOOP
 ENDSUB
 
-FUNC OptNumber(opts AS VARIANT, key$, fallback AS DOUBLE) AS INTEGER
+FUNC OptNumber(opts AS VARIANT, key$, fallback AS DOUBLE) AS DOUBLE
     IF TYPEOF(opts) <> "OBJECT" THEN RETURN fallback
     IF NOT MAP.EXISTS(opts, key$) THEN RETURN fallback
     RETURN opts{key$}
@@ -637,7 +637,7 @@ ENDFUNC
 FUNC RunProperty(gen$, prop, opts AS MAP) AS MAP
     DIM kind$ = KindOf$(gen$)
     DIM runs AS INTEGER = CINT(OptNumber(opts, "runs", 100))
-    DIM seed AS INTEGER = OptNumber(opts, "seed", (NOW_EPOCH() * 1000.0 + TICK()) MOD 2147483646 + 1)
+    DIM seed AS DOUBLE = OptNumber(opts, "seed", (NOW_EPOCH() * 1000.0 + TICK()) MOD 2147483646 + 1)
     seed = CINT(seed)
     DIM max_calls AS INTEGER = CINT(OptNumber(opts, "max_shrinks", 2000))
     DIM report AS MAP
@@ -660,7 +660,7 @@ FUNC RunProperty(gen$, prop, opts AS MAP) AS MAP
             DIM first_shown$ = gShownText$
             DIM failing AS ARRAY = CopyNums(gUsed)
             Shrink(prop, gen$, kind$, failing, max_calls)
-            DIM shrink_calls AS INTEGER = gCalls
+            DIM shrink_calls AS DOUBLE = gCalls
             DIM replayed AS BOOLEAN = Fails(prop, gen$, kind$, gBest)
             DIM shown$ = gShownText$
             DIM error_text$ = gErrorText$
@@ -693,8 +693,8 @@ ENDFUNC
 ' every input, and fails with the minimal input and the seed that replays it.
 EXPORT SUB FORALL(name$, gen$, prop, opts AS VARIANT = 0)
     DIM rep AS MAP = RunProperty(gen$, prop, opts)
-    DIM runs AS INTEGER = CLNG(rep{"runs"})
-    DIM seed AS INTEGER = CLNG(rep{"seed"})
+    DIM runs AS DOUBLE = rep{"runs"}
+    DIM seed AS DOUBLE = rep{"seed"}
     IF rep{"ok"} THEN
         TESTKIT.ISTRUE(TRUE, name$ + " (" + FORMAT$("{}", runs) + " cases)")
     ELSE
@@ -708,7 +708,7 @@ EXPORT SUB FORALL(name$, gen$, prop, opts AS VARIANT = 0)
 ENDSUB
 
 ' n inputs a generator draws from a seed, shown as text.
-EXPORT FUNC EXAMPLES(gen$, n AS INTEGER, seed AS INTEGER) AS ARRAY
+EXPORT FUNC EXAMPLES(gen$, n AS DOUBLE, seed AS DOUBLE) AS ARRAY
     DIM kind$ = KindOf$(gen$)
     DIM out AS ARRAY = []
     DIM case_no AS INTEGER = 0
@@ -728,11 +728,11 @@ FUNC Num$(v AS DOUBLE)
     RETURN FORMAT$("{}", v)
 ENDFUNC
 
-EXPORT FUNC INTS$(lo AS INTEGER, hi AS INTEGER)
+EXPORT FUNC INTS$(lo AS DOUBLE, hi AS DOUBLE)
     RETURN "int:" + Num$(lo) + ".." + Num$(hi)
 ENDFUNC
 
-EXPORT FUNC FLOATS$(lo AS INTEGER, hi AS DOUBLE)
+EXPORT FUNC FLOATS$(lo AS DOUBLE, hi AS DOUBLE)
     RETURN "float:" + Num$(lo) + ".." + Num$(hi)
 ENDFUNC
 
@@ -740,15 +740,15 @@ EXPORT FUNC BOOLS$()
     RETURN "bool"
 ENDFUNC
 
-EXPORT FUNC TEXTS$(min_len AS INTEGER, max_len AS INTEGER)
+EXPORT FUNC TEXTS$(min_len AS DOUBLE, max_len AS DOUBLE)
     RETURN "text:" + Num$(min_len) + ".." + Num$(max_len)
 ENDFUNC
 
-EXPORT FUNC LETTERS$(min_len AS INTEGER, max_len AS INTEGER)
+EXPORT FUNC LETTERS$(min_len AS DOUBLE, max_len AS DOUBLE)
     RETURN "letters:" + Num$(min_len) + ".." + Num$(max_len)
 ENDFUNC
 
-EXPORT FUNC DIGITS$(min_len AS INTEGER, max_len AS INTEGER)
+EXPORT FUNC DIGITS$(min_len AS DOUBLE, max_len AS DOUBLE)
     RETURN "digits:" + Num$(min_len) + ".." + Num$(max_len)
 ENDFUNC
 
@@ -756,7 +756,7 @@ EXPORT FUNC FAKED$(kind$)
     RETURN "fake:" + kind$
 ENDFUNC
 
-EXPORT FUNC LISTOF$(gen$, min_len AS INTEGER, max_len AS INTEGER)
+EXPORT FUNC LISTOF$(gen$, min_len AS DOUBLE, max_len AS DOUBLE)
     RETURN "list(" + gen$ + "," + Num$(min_len) + ".." + Num$(max_len) + ")"
 ENDFUNC
 

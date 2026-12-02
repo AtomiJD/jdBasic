@@ -98,18 +98,18 @@ DIM gLorem AS ARRAY = ["lorem", "ipsum", "dolor", "sit", "amet", "consectetur", 
 
 ' When above 0, the RNG handle draws come from instead of the generator
 ' written here.
-DIM gRngGen AS INTEGER = 0
+DIM gRngGen AS DOUBLE = 0
 
 ' Switches to the RNG builtins (xoshiro256**) seeded with n: other values
 ' than SEED gives, the same in both backends. SEED switches back.
-EXPORT SUB SEEDRNG(n AS INTEGER)
+EXPORT SUB SEEDRNG(n AS DOUBLE)
     IF gRngGen > 0 THEN RNG.FREE(gRngGen)
     gRngGen = RNG.NEW(n)
 ENDSUB
 
 ' Sets where the run starts. The same seed gives the same values in the
 ' same order, on any machine and in either backend.
-EXPORT SUB SEED(n AS INTEGER)
+EXPORT SUB SEED(n AS DOUBLE)
     IF gRngGen > 0 THEN
         RNG.FREE(gRngGen)
         gRngGen = 0
@@ -141,7 +141,7 @@ EXPORT FUNC NUMBER(low AS DOUBLE, high AS DOUBLE) AS DOUBLE
 ENDFUNC
 
 ' A number between low and high, rounded to so many places.
-EXPORT FUNC DECIMAL(low AS DOUBLE, high AS DOUBLE, places AS INTEGER = 2) AS DOUBLE
+EXPORT FUNC DECIMAL(low AS DOUBLE, high AS DOUBLE, places AS DOUBLE = 2) AS DOUBLE
     RETURN ROUND(low + Unit() * (high - low), places)
 ENDFUNC
 
@@ -159,10 +159,10 @@ ENDFUNC
 ' The same entries in another order.
 EXPORT FUNC SHUFFLE(items AS ARRAY) AS ARRAY
     DIM out AS ARRAY = Copied(items)
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     FOR i = LEN(out) - 1 TO 1 STEP -1
-        DIM j AS INTEGER = NUMBER(0, i)
-        DIM keep AS INTEGER = out[i]
+        DIM j AS DOUBLE = NUMBER(0, i)
+        DIM keep AS DOUBLE = out[i]
         out[i] = out[j]
         out[j] = keep
     NEXT i
@@ -170,10 +170,10 @@ EXPORT FUNC SHUFFLE(items AS ARRAY) AS ARRAY
 ENDFUNC
 
 ' So many entries of the list, none of them twice.
-EXPORT FUNC SAMPLE(items AS ARRAY, n AS INTEGER) AS ARRAY
+EXPORT FUNC SAMPLE(items AS ARRAY, n AS DOUBLE) AS ARRAY
     DIM mixed AS ARRAY = SHUFFLE(items)
     DIM out AS ARRAY = []
-    DIM want AS INTEGER = n
+    DIM want AS DOUBLE = n
     IF want > LEN(mixed) THEN want = LEN(mixed)
     DIM i AS INTEGER = 0
     FOR i = 0 TO want - 1
@@ -202,7 +202,7 @@ ENDFUNC
 EXPORT FUNC USERNAME$()
     DIM first$ = LCASE$(FIRSTNAME$())
     DIM last$ = LCASE$(LASTNAME$())
-    DIM shape AS INTEGER = NUMBER(0, 2)
+    DIM shape AS DOUBLE = NUMBER(0, 2)
     IF shape = 0 THEN RETURN first$ + "." + last$
     IF shape = 1 THEN RETURN LEFT$(first$, 1) + last$
     RETURN last$ + STR$(NUMBER(10, 99))
@@ -340,15 +340,15 @@ EXPORT FUNC WORDS$(n AS DOUBLE)
 ENDFUNC
 
 ' A sentence of so many words, capitalised and closed with a full stop.
-EXPORT FUNC SENTENCE$(words AS INTEGER = 0)
-    DIM n AS INTEGER = words
+EXPORT FUNC SENTENCE$(words AS DOUBLE = 0)
+    DIM n AS DOUBLE = words
     IF n <= 0 THEN n = NUMBER(6, 14)
     DIM body$ = WORDS$(n)
     RETURN UCASE$(LEFT$(body$, 1)) + MID$(body$, 1) + "."
 ENDFUNC
 
-EXPORT FUNC PARAGRAPH$(sentences AS INTEGER = 0)
-    DIM n AS INTEGER = sentences
+EXPORT FUNC PARAGRAPH$(sentences AS DOUBLE = 0)
+    DIM n AS DOUBLE = sentences
     IF n <= 0 THEN n = NUMBER(3, 6)
     DIM parts AS ARRAY = []
     DIM i AS INTEGER = 0
@@ -368,7 +368,7 @@ EXPORT FUNC UUID$()
 ENDFUNC
 
 ' A reference of the shape a system hands out: a prefix and a number.
-EXPORT FUNC ID$(prefix$, digits AS INTEGER = 6)
+EXPORT FUNC ID$(prefix$, digits AS DOUBLE = 6)
     RETURN prefix$ + Digits$(digits)
 ENDFUNC
 
@@ -380,7 +380,7 @@ EXPORT FUNC FIELDS(spec AS MAP) AS ARRAY
 ENDFUNC
 
 ' One row: the value for each field of the spec, in the same order.
-EXPORT FUNC ROW(spec AS MAP, at AS INTEGER = 1) AS ARRAY
+EXPORT FUNC ROW(spec AS MAP, at AS DOUBLE = 1) AS ARRAY
     DIM names AS ARRAY = MAP.KEYS(spec)
     DIM out AS ARRAY = []
     DIM i AS INTEGER = 0
@@ -392,7 +392,7 @@ EXPORT FUNC ROW(spec AS MAP, at AS INTEGER = 1) AS ARRAY
 ENDFUNC
 
 ' A matrix of n rows, ready for DF.FROM(rows, FAKE.FIELDS(spec)).
-EXPORT FUNC ROWS(n AS INTEGER, spec AS MAP) AS ARRAY
+EXPORT FUNC ROWS(n AS DOUBLE, spec AS MAP) AS ARRAY
     DIM out AS ARRAY = []
     DIM i AS INTEGER = 1
     FOR i = 1 TO n
@@ -420,7 +420,7 @@ FUNC Letter$()
     RETURN MID$(LETTERS$, NUMBER(0, 25), 1)
 ENDFUNC
 
-FUNC Digits$(n AS INTEGER)
+FUNC Digits$(n AS DOUBLE)
     DIM out$ = ""
     DIM i AS INTEGER = 0
     FOR i = 1 TO n
@@ -429,7 +429,7 @@ FUNC Digits$(n AS INTEGER)
     RETURN out$
 ENDFUNC
 
-FUNC HexRun$(n AS INTEGER)
+FUNC HexRun$(n AS DOUBLE)
     DIM signs$ = "0123456789abcdef"
     DIM out$ = ""
     DIM i AS INTEGER = 0
@@ -439,7 +439,7 @@ FUNC HexRun$(n AS INTEGER)
     RETURN out$
 ENDFUNC
 
-FUNC Pad$(value AS DOUBLE, width AS INTEGER)
+FUNC Pad$(value AS DOUBLE, width AS DOUBLE)
     DIM out$ = STR$(value)
     DO
         IF LEN(out$) >= width THEN EXITDO
@@ -498,7 +498,7 @@ FUNC DayOf(text$) AS DOUBLE
     IF LEN(parts) > 2 THEN d = VAL(parts[2])
     DIM shifted AS DOUBLE = y
     IF m <= 2 THEN shifted = y - 1
-    DIM era AS INTEGER = INT(shifted / 400)
+    DIM era AS DOUBLE = INT(shifted / 400)
     IF shifted < 0 THEN era = INT((shifted - 399) / 400)
     DIM yoe AS DOUBLE = shifted - era * 400
     DIM mp AS DOUBLE = (m + 9) MOD 12
@@ -510,15 +510,15 @@ ENDFUNC
 ' The other way round.
 FUNC DateOf(days AS DOUBLE) AS STRING
     DIM shifted AS DOUBLE = days + 719468
-    DIM era AS INTEGER = INT(shifted / 146097)
+    DIM era AS DOUBLE = INT(shifted / 146097)
     IF shifted < 0 THEN era = INT((shifted - 146096) / 146097)
     DIM doe AS DOUBLE = shifted - era * 146097
-    DIM yoe AS INTEGER = INT((doe - INT(doe / 1460) + INT(doe / 36524) - INT(doe / 146096)) / 365)
-    DIM y AS INTEGER = yoe + era * 400
+    DIM yoe AS DOUBLE = INT((doe - INT(doe / 1460) + INT(doe / 36524) - INT(doe / 146096)) / 365)
+    DIM y AS DOUBLE = yoe + era * 400
     DIM doy AS DOUBLE = doe - (365 * yoe + INT(yoe / 4) - INT(yoe / 100))
-    DIM mp AS INTEGER = INT((5 * doy + 2) / 153)
+    DIM mp AS DOUBLE = INT((5 * doy + 2) / 153)
     DIM d AS DOUBLE = doy - INT((153 * mp + 2) / 5) + 1
-    DIM m AS INTEGER = mp + 3
+    DIM m AS DOUBLE = mp + 3
     IF mp >= 10 THEN m = mp - 9
     IF m <= 2 THEN y = y + 1
     RETURN STR$(y) + "-" + Pad$(m, 2) + "-" + Pad$(d, 2)
@@ -527,7 +527,7 @@ ENDFUNC
 ' One value for a field of a spec. A kind may carry its bounds after a
 ' colon: "int:1..100", "price:5..500", "date:2024-01-01..2024-12-31",
 ' "words:8", "pick:north|south|east".
-FUNC Value(kind$, at AS INTEGER) AS VARIANT
+FUNC Value(kind$, at AS DOUBLE) AS VARIANT
     DIM name$ = kind$
     DIM arg$ = ""
     DIM colon AS INTEGER = INSTR(kind$, ":")

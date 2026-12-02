@@ -3,7 +3,9 @@
 ' the interpreter observed: the tests run with JDB_TYPE_TRACE set, which
 ' records the kind of every value stored, passed and returned. A
 ' declaration that saw one kind takes it; INTEGER and DOUBLE together take
-' DOUBLE; anything else takes VARIANT, and so does a declaration whose FUNC
+' DOUBLE, and INTEGER stays only where the code writes the number whole (a
+' whole literal, LEN, CLNG, a FOR count; a parameter never), else DOUBLE;
+' anything else takes VARIANT, and so does a declaration whose FUNC
 ' asks for its kind (TYPEOF, ISSTR, ...). A DIM no run reached takes the kind
 ' of its literal initializer, else VARIANT. The kinds -c infers are not
 ' used: they are guesses.
@@ -366,8 +368,58 @@ FUNC BodyHits(rows AS ARRAY, from AS INTEGER, rx$ AS STRING) AS BOOLEAN
     RETURN FALSE
 ENDFUNC
 
+' Whether an expression is a whole number by how it is written: a whole
+' literal, a builtin that answers one, or name$ plus or minus a whole literal.
+FUNC WholeExpr(expr$ AS STRING, name$ AS STRING) AS BOOLEAN
+    DIM code$ AS STRING = UCASE$(TRIM$(CodeOf$(expr$)))
+    IF Hit("^-?[0-9]+$", code$) THEN RETURN TRUE
+    IF CallKind$(code$) = "INTEGER" THEN RETURN TRUE
+    IF name$ <> "" ANDALSO Hit("^" + name$ + "\s*[-+]\s*[0-9]+$", code$) THEN RETURN TRUE
+    RETURN FALSE
+ENDFUNC
+
+' Whether every value name$ is given after row `from` is whole by how it is
+' written: assignments and FOR loops, up to the end of the FUNC or SUB, or
+' the whole file for a name declared at the top level.
+FUNC WholeAfter(rows AS ARRAY, from AS INTEGER, name$ AS STRING, in_fn AS BOOLEAN) AS BOOLEAN
+    DIM set_rx$ AS STRING = "^(?:.*\bTHEN\s+|.*\bELSE\s+)?" + name$ + "\s*=\s*(.+)$"
+    DIM for_rx$ AS STRING = "^FOR\s+" + name$ + "\s*=\s*(.+?)\s+TO\s+.+?(?:\s+STEP\s+(.+))?$"
+    DIM bi AS INTEGER = 0
+    FOR bi = from + 1 TO LEN(rows) - 1
+        DIM code$ AS STRING = UCASE$(TRIM$(CodeOf$(rows[bi])))
+        IF in_fn ANDALSO Hit("^(ENDFUNC|ENDSUB|END\s+FUNC|END\s+SUB)\b.*", code$) THEN RETURN TRUE
+        DIM f = REGEX.MATCH(for_rx$, code$)
+        IF ISARR(f) THEN
+            IF NOT WholeExpr(f[0], "") THEN RETURN FALSE
+            IF f[1] <> "" ANDALSO NOT Hit("^-?[0-9]+$", TRIM$(f[1])) THEN RETURN FALSE
+            CONTINUEFOR
+        ENDIF
+        IF Hit("^INPUT\b.*\b" + name$ + "\b.*", code$) THEN RETURN FALSE
+        DIM a = REGEX.MATCH(set_rx$, code$)
+        IF ISARR(a) ANDALSO NOT WholeExpr(a[0], name$) THEN RETURN FALSE
+    NEXT bi
+    RETURN TRUE
+ENDFUNC
+
+' Whether every RETURN of the FUNC whose header is row `from` is whole by
+' how it is written.
+FUNC WholeAnswers(rows AS ARRAY, from AS INTEGER) AS BOOLEAN
+    DIM answered AS BOOLEAN = FALSE
+    DIM bi AS INTEGER = 0
+    FOR bi = from + 1 TO LEN(rows) - 1
+        DIM code$ AS STRING = UCASE$(TRIM$(CodeOf$(rows[bi])))
+        IF Hit("^(ENDFUNC|END\s+FUNC)\b.*", code$) THEN EXITFOR
+        DIM r = REGEX.MATCH("^(?:.*\bTHEN\s+|.*\bELSE\s+)?RETURN\s+(.+)$", code$)
+        IF ISARR(r) THEN
+            IF NOT WholeExpr(r[0], "") THEN RETURN FALSE
+            answered = TRUE
+        ENDIF
+    NEXT bi
+    RETURN answered
+ENDFUNC
+
 ' Untyped declarations a file has, found from its text:
-' "kind|line|NAME|SCOPE|HINT" with kind dim, param or func. HINT is FUNCREF
+' "kind|line|NAME|SCOPE|HINT|WHOLE" with kind dim, param or func. HINT is FUNCREF
 ' for a function reference, else the kind of a literal initializer or
 ' parameter default, else "".
 FUNC TextSites(path$ AS STRING) AS ARRAY
@@ -382,7 +434,14 @@ FUNC TextSites(path$ AS STRING) AS ARRAY
             DIM dim_hint$ AS STRING = LiteralKind$(rows[ri])
             IF scope$ <> "" ANDALSO AsksKind(rows, ri, m[0]) THEN dim_hint$ = "ASKS"
             IF Hit(".*=\s*(LAMBDA\b.*|[A-Z_][A-Z0-9_.]*@\s*('.*)?)", up$) THEN dim_hint$ = "FUNCREF"
-            out = APPEND(out, "dim|" + STR$(ri + 1) + "|" + m[0] + "|" + scope$ + "|" + dim_hint$)
+            ' A whole number by how it is written: its initializer and every
+            ' value it is given later.
+            DIM init_at AS INTEGER = INSTR(CodeOf$(up$), "=")
+            DIM whole_init AS BOOLEAN = init_at < 0
+            IF init_at >= 0 THEN whole_init = WholeExpr(MID$(rows[ri], INSTR(rows[ri], "=") + 1), "")
+            DIM dim_whole$ AS STRING = "0"
+            IF whole_init ANDALSO WholeAfter(rows, ri, m[0], scope$ <> "") THEN dim_whole$ = "1"
+            out = APPEND(out, "dim|" + STR$(ri + 1) + "|" + m[0] + "|" + scope$ + "|" + dim_hint$ + "|" + dim_whole$)
         ENDIF
         DIM h = REGEX.MATCH("^(?:EXPORT\s+)?(ASYNC\s+)?(FUNC|SUB)\s+([A-Z_][A-Z0-9_.]*\$?)\s*\((.*)\)(.*)$", up$)
         IF Hit("^(ENDFUNC|ENDSUB|END\s+FUNC|END\s+SUB)\b.*", up$) THEN scope$ = ""
@@ -394,7 +453,9 @@ FUNC TextSites(path$ AS STRING) AS ARRAY
                 ' EXITFUNC answers NONE, which no RETURN puts in the trace.
                 DIM exits$ AS STRING = ""
                 IF BodyHits(rows, ri, ".*\bEXITFUNC\b.*") THEN exits$ = "NONE"
-                out = APPEND(out, "func|" + STR$(ri + 1) + "|" + h[2] + "|" + scope$ + "|" + exits$)
+                DIM fn_whole$ AS STRING = "0"
+                IF WholeAnswers(rows, ri) THEN fn_whole$ = "1"
+                out = APPEND(out, "func|" + STR$(ri + 1) + "|" + h[2] + "|" + scope$ + "|" + exits$ + "|" + fn_whole$)
             ENDIF
             DIM plist = SPLIT(h[3], ",")
             DIM pj AS INTEGER = 0
@@ -406,7 +467,7 @@ FUNC TextSites(path$ AS STRING) AS ARRAY
                     DIM param_hint$ AS STRING = LiteralKind$(whole$)
                     IF AsksKind(rows, ri, pn$) THEN param_hint$ = "ASKS"
                     IF CalledInBody(rows, ri, pn$) THEN param_hint$ = "FUNCREF"
-                    out = APPEND(out, "param|" + STR$(ri + 1) + "|" + pn$ + "|" + scope$ + "|" + param_hint$)
+                    out = APPEND(out, "param|" + STR$(ri + 1) + "|" + pn$ + "|" + scope$ + "|" + param_hint$ + "|0")
                 ENDIF
             NEXT pj
         ENDIF
@@ -588,6 +649,11 @@ SUB Plan(rep$ AS STRING)
                     verdict = [hint$, "literal, not observed"]
                 ELSE
                     n_unreached = n_unreached + 1
+                ENDIF
+                ' Whole numbers seen in a run say nothing about the next caller:
+                ' INTEGER only where the code makes the number whole.
+                IF verdict[0] = "INTEGER" ANDALSO NOT (LEN(sp) > 5 ANDALSO sp[5] = "1") THEN
+                    verdict = ["DOUBLE", "whole numbers seen, not whole by how it is written"]
                 ENDIF
                 DIM chosen$ AS STRING = verdict[0]
                 counts{chosen$} = (counts{chosen$} ?? 0) + 1

@@ -20,10 +20,10 @@ CONST PART_SEP$ = CHR$(31)
 ' opts: "max" (0 for no limit), "ttl" in seconds (0 for no expiry).
 EXPORT FUNC NEW(opts AS VARIANT = 0) AS MAP
     DIM c AS MAP
-    DIM limit AS INTEGER = 0
+    DIM limit AS DOUBLE = 0
     DIM ttl AS DOUBLE = 0.0
     IF TYPEOF(opts) = "OBJECT" THEN
-        IF MAP.EXISTS(opts, "max") THEN limit = CLNG(opts{"max"})
+        IF MAP.EXISTS(opts, "max") THEN limit = opts{"max"}
         IF MAP.EXISTS(opts, "ttl") THEN ttl = opts{"ttl"}
     ENDIF
     DIM slots AS MAP
@@ -49,7 +49,7 @@ ENDFUNC
 ' The value for the key, computed by the function when it is not there
 ' or no longer fresh.
 EXPORT FUNC GET(c AS MAP, key$, fn, arg AS VARIANT = 0) AS VARIANT
-    DIM at AS INTEGER = Live(c, key$)
+    DIM at AS DOUBLE = Live(c, key$)
     IF at >= 0 THEN
         c{"hits"} = c{"hits"} + 1
         Touch(c, at)
@@ -64,7 +64,7 @@ ENDFUNC
 
 ' The value for the key, or the fallback. Counts as a read.
 EXPORT FUNC FETCH(c AS MAP, key$, fallback AS VARIANT = 0) AS VARIANT
-    DIM at AS INTEGER = Live(c, key$)
+    DIM at AS DOUBLE = Live(c, key$)
     IF at < 0 THEN
         c{"misses"} = c{"misses"} + 1
         RETURN fallback
@@ -103,7 +103,7 @@ EXPORT SUB CLEAR(c AS MAP)
     c{"size"} = 0
 ENDSUB
 
-EXPORT FUNC SIZE(c AS MAP) AS INTEGER
+EXPORT FUNC SIZE(c AS MAP) AS DOUBLE
     RETURN c{"size"}
 ENDFUNC
 
@@ -119,7 +119,7 @@ EXPORT FUNC KEYS(c AS MAP) AS ARRAY
     DIM out AS ARRAY = []
     DIM n AS INTEGER = 0
     FOR n = 0 TO LEN(order) - 1
-        DIM pick AS INTEGER = -1
+        DIM pick AS DOUBLE = -1
         DIM oldest AS DOUBLE = 0.0
         DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(order) - 1
@@ -149,7 +149,7 @@ EXPORT FUNC STATS(c AS MAP) AS MAP
     out{"size"} = c{"size"}
     out{"max"} = c{"max"}
     out{"ttl"} = c{"ttl"}
-    DIM reads AS INTEGER = c{"hits"} + c{"misses"}
+    DIM reads AS DOUBLE = c{"hits"} + c{"misses"}
     IF reads = 0 THEN
         out{"hit_rate"} = 0
     ELSE
@@ -249,7 +249,7 @@ EXPORT FUNC LOAD(path$, opts AS VARIANT = 0) AS MAP
             Store(c, key$, entry{"value"})
             IF ttl > 0 THEN
                 DIM stamps AS ARRAY = c{"stamps"}
-                DIM at AS INTEGER = Live(c, key$)
+                DIM at AS DOUBLE = Live(c, key$)
                 IF at >= 0 THEN stamps[at] = now_s - (ttl - left_s)
             ENDIF
         ENDIF
@@ -264,7 +264,7 @@ FUNC Seconds() AS DOUBLE
     RETURN TICK() / 1000
 ENDFUNC
 
-FUNC Alive(c AS MAP, at AS INTEGER) AS BOOLEAN
+FUNC Alive(c AS MAP, at AS DOUBLE) AS BOOLEAN
     DIM keys AS ARRAY = c{"keys"}
     IF at < 0 ORELSE at >= LEN(keys) THEN RETURN FALSE
     DIM used AS ARRAY = c{"used"}
@@ -273,10 +273,10 @@ ENDFUNC
 
 ' The slot of a key that is there and fresh, or -1. An entry whose time
 ' ran out is thrown away here.
-FUNC Live(c AS MAP, key$) AS INTEGER
+FUNC Live(c AS MAP, key$) AS DOUBLE
     DIM slots AS MAP = c{"slots"}
     IF NOT MAP.EXISTS(slots, key$) THEN RETURN -1
-    DIM at AS INTEGER = CLNG(slots{key$})
+    DIM at AS DOUBLE = slots{key$}
     IF NOT Alive(c, at) THEN RETURN -1
     DIM ttl AS DOUBLE = c{"ttl"}
     IF ttl > 0 THEN
@@ -290,13 +290,13 @@ FUNC Live(c AS MAP, key$) AS INTEGER
     RETURN at
 ENDFUNC
 
-SUB Touch(c AS MAP, at AS INTEGER)
+SUB Touch(c AS MAP, at AS DOUBLE)
     c{"clock"} = c{"clock"} + 1
     DIM used AS ARRAY = c{"used"}
     used[at] = c{"clock"}
 ENDSUB
 
-SUB Release(c AS MAP, at AS INTEGER)
+SUB Release(c AS MAP, at AS DOUBLE)
     DIM keys AS ARRAY = c{"keys"}
     DIM values AS ARRAY = c{"values"}
     DIM used AS ARRAY = c{"used"}
@@ -314,7 +314,7 @@ ENDSUB
 ' Throws out the entry that was read longest ago.
 SUB Evict(c AS MAP)
     DIM used AS ARRAY = c{"used"}
-    DIM pick AS INTEGER = -1
+    DIM pick AS DOUBLE = -1
     DIM oldest AS DOUBLE = 0.0
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(used) - 1
@@ -337,13 +337,13 @@ SUB Store(c AS MAP, key$, value AS VARIANT)
     DIM values AS ARRAY = c{"values"}
     DIM stamps AS ARRAY = c{"stamps"}
     DIM used AS ARRAY = c{"used"}
-    DIM at AS INTEGER = -1
+    DIM at AS DOUBLE = -1
     IF MAP.EXISTS(slots, key$) THEN
-        at = CLNG(slots{key$})
+        at = slots{key$}
         IF NOT Alive(c, at) THEN at = -1
     ENDIF
     IF at < 0 THEN
-        DIM limit AS INTEGER = CLNG(c{"max"})
+        DIM limit AS DOUBLE = c{"max"}
         IF limit > 0 ANDALSO c{"size"} >= limit THEN Evict(c)
         DIM free AS ARRAY = c{"free"}
         IF LEN(free) > 0 THEN

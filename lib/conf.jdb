@@ -164,7 +164,7 @@ EXPORT FUNC INI_TEXT(text$, policy$ = "last") AS MAP
             IF NOT MAP.EXISTS(out, section$) THEN out{section$} = {}
             CONTINUEFOR
         ENDIF
-        DIM eq AS INTEGER = INSTR(row$, "=")
+        DIM eq AS DOUBLE = INSTR(row$, "=")
         DIM colon AS INTEGER = INSTR(row$, ":")
         IF eq < 0 ORELSE (colon >= 0 ANDALSO colon < eq) THEN eq = colon
         IF eq < 0 THEN CONTINUEFOR
@@ -204,7 +204,7 @@ FUNC NoComment$(row$)
 ENDFUNC
 
 ' Brackets opened minus brackets closed on a line, outside quotes and comments.
-FUNC Depth(row$) AS INTEGER
+FUNC Depth(row$) AS DOUBLE
     DIM t$ = NoComment$(row$)
     DIM d AS INTEGER = 0
     DIM i AS INTEGER = 0
@@ -235,7 +235,7 @@ FUNC JoinedRows(rows AS ARRAY) AS ARRAY
         DIM row$ = rows[k]
         k = k + 1
         DIM taken AS INTEGER = 0
-        DIM depth AS INTEGER = 0
+        DIM depth AS DOUBLE = 0
         IF NOT STARTSWITH(Strip$(row$), "[") THEN depth = Depth(row$)
         IF depth > 0 THEN
             row$ = NoComment$(row$)
@@ -278,7 +278,7 @@ EXPORT FUNC TOML_TEXT(text$) AS MAP
             ENDIF
             CONTINUEFOR
         ENDIF
-        DIM eq AS INTEGER = KeyEnd(row$)
+        DIM eq AS DOUBLE = KeyEnd(row$)
         IF eq < 0 THEN THROW where$ + "a setting needs the form name = value: " + row$
         DIM key$ = BareKey$(Strip$(LEFT$(row$, eq)))
         DIM rest$ = Strip$(MID$(row$, eq + 1, LEN(row$) - eq - 1))
@@ -296,7 +296,7 @@ EXPORT FUNC TOML_TEXT(text$) AS MAP
 ENDFUNC
 
 ' The position of the = that separates key and value, outside quotes.
-FUNC KeyEnd(row$) AS INTEGER
+FUNC KeyEnd(row$) AS DOUBLE
     DIM i AS INTEGER = 0
     DIM quote$ = ""
     FOR i = 0 TO LEN(row$) - 1
@@ -360,8 +360,8 @@ ENDFUNC
 
 ' Reads one value starting at pos; answers {"value", "end"} where end is
 ' the position after the value.
-FUNC ReadValue(text$, pos AS INTEGER) AS MAP
-    DIM i AS INTEGER = SkipSpace(text$, pos)
+FUNC ReadValue(text$, pos AS DOUBLE) AS MAP
+    DIM i AS DOUBLE = SkipSpace(text$, pos)
     IF i >= LEN(text$) THEN THROW "CONF.TOML: a value is missing"
     DIM ch$ = MID$(text$, i, 1)
     IF ch$ = CHR$(34) THEN RETURN ReadBasicString(text$, i)
@@ -372,7 +372,7 @@ FUNC ReadValue(text$, pos AS INTEGER) AS MAP
     ENDIF
     IF ch$ = "[" THEN RETURN ReadArray(text$, i)
     IF ch$ = "{" THEN RETURN ReadInline(text$, i)
-    DIM tail AS INTEGER = i
+    DIM tail AS DOUBLE = i
     DO WHILE tail < LEN(text$)
         DIM c$ = MID$(text$, tail, 1)
         IF c$ = "," OR c$ = "]" OR c$ = "}" OR c$ = "#" THEN EXITDO
@@ -382,16 +382,16 @@ FUNC ReadValue(text$, pos AS INTEGER) AS MAP
     RETURN {"value": Scalar(token$), "end": tail}
 ENDFUNC
 
-FUNC SkipSpace(text$, pos AS INTEGER) AS INTEGER
-    DIM i AS INTEGER = pos
+FUNC SkipSpace(text$, pos AS DOUBLE) AS DOUBLE
+    DIM i AS DOUBLE = pos
     DO WHILE i < LEN(text$) ANDALSO INSTR(WHITESPACE, MID$(text$, i, 1)) >= 0
         i = i + 1
     LOOP
     RETURN i
 ENDFUNC
 
-FUNC ReadBasicString(text$, pos AS INTEGER) AS MAP
-    DIM i AS INTEGER = pos + 1
+FUNC ReadBasicString(text$, pos AS DOUBLE) AS MAP
+    DIM i AS DOUBLE = pos + 1
     DIM raw$ = ""
     DIM bs$ = CHR$(92)
     DO WHILE i < LEN(text$)
@@ -419,7 +419,7 @@ FUNC TomlUnescape$(raw$)
         THROW "CONF.TOML: " + CHR$(34) + raw$ + CHR$(34) + " is a Windows path in double quotes, where a backslash starts an escape; " + hint$
     ENDIF
     DIM out$ = ""
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     DO WHILE i < LEN(raw$)
         DIM ch$ = MID$(raw$, i, 1)
         IF ch$ <> bs$ THEN
@@ -453,9 +453,9 @@ FUNC TomlUnescape$(raw$)
     RETURN out$
 ENDFUNC
 
-FUNC ReadArray(text$, pos AS INTEGER) AS MAP
+FUNC ReadArray(text$, pos AS DOUBLE) AS MAP
     DIM items AS ARRAY = []
-    DIM i AS INTEGER = pos + 1
+    DIM i AS DOUBLE = pos + 1
     DO
         i = SkipSpace(text$, i)
         IF i >= LEN(text$) THEN THROW "CONF.TOML: unterminated array"
@@ -467,9 +467,9 @@ FUNC ReadArray(text$, pos AS INTEGER) AS MAP
     LOOP
 ENDFUNC
 
-FUNC ReadInline(text$, pos AS INTEGER) AS MAP
+FUNC ReadInline(text$, pos AS DOUBLE) AS MAP
     DIM table AS MAP
-    DIM i AS INTEGER = pos + 1
+    DIM i AS DOUBLE = pos + 1
     DO
         i = SkipSpace(text$, i)
         IF i >= LEN(text$) THEN THROW "CONF.TOML: unterminated inline table"

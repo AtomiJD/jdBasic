@@ -122,7 +122,7 @@ FUNC EvalCond(expr$, scope AS MAP) AS BOOLEAN
         RETURN (NOT EvalCond(MID$(ex$, 4), scope))
     ENDIF
     DIM neg AS INTEGER = 0
-    DIM oppos AS INTEGER = INSTR(0, ex$, "==")
+    DIM oppos AS DOUBLE = INSTR(0, ex$, "==")
     IF oppos < 0 THEN
         DIM np AS INTEGER = INSTR(0, ex$, "!=")
         IF np >= 0 THEN
@@ -254,7 +254,7 @@ FUNC LitTok(s$) AS MAP
     RETURN m
 ENDFUNC
 
-FUNC VarTok(x$, raw AS INTEGER) AS MAP
+FUNC VarTok(x$, raw AS DOUBLE) AS MAP
     DIM m AS MAP
     m{"tt"} = "var"
     m{"x"} = x$
@@ -270,7 +270,7 @@ FUNC TagTok(g$) AS MAP
 ENDFUNC
 
 ' position of the next {{ or {% at/after i, earliest wins; -1 if none
-FUNC NextMark(src$, i AS INTEGER) AS INTEGER
+FUNC NextMark(src$, i AS DOUBLE) AS DOUBLE
     DIM a AS INTEGER = INSTR(i, src$, "{{")
     DIM b AS INTEGER = INSTR(i, src$, "{%")
     IF a < 0 THEN RETURN b
@@ -282,10 +282,10 @@ ENDFUNC
 ' split a template into a flat token stream
 FUNC Lex(src$) AS ARRAY
     DIM toks AS ARRAY = []
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     DIM n AS INTEGER = LEN(src$)
     DO WHILE i < n
-        DIM mk AS INTEGER = NextMark(src$, i)
+        DIM mk AS DOUBLE = NextMark(src$, i)
         IF mk < 0 THEN
             toks = APPEND(toks, LitTok(MID$(src$, i)))
             EXITDO
@@ -308,7 +308,7 @@ FUNC Lex(src$) AS ARRAY
                 clo$ = "}}}"
                 hdr = 3
             ENDIF
-            DIM es AS INTEGER = mk + hdr
+            DIM es AS DOUBLE = mk + hdr
             DIM cce AS INTEGER = INSTR(es, src$, clo$)
             IF cce < 0 THEN
                 toks = APPEND(toks, LitTok(MID$(src$, mk)))
@@ -355,7 +355,7 @@ FUNC LitOp(s$) AS MAP
     RETURN m
 ENDFUNC
 
-FUNC VarOp(x$, raw AS INTEGER) AS MAP
+FUNC VarOp(x$, raw AS DOUBLE) AS MAP
     DIM parts AS ARRAY = SPLIT(x$, "|")
     DIM m AS MAP
     m{"t"} = "var"
@@ -604,7 +604,7 @@ ENDFUNC
 ' directory portion of a path (with trailing slash), or "" if none
 FUNC DirOf$(path$)
     DIM p$ = REPLACE$(path$, "\", "/")
-    DIM last AS INTEGER = -1
+    DIM last AS DOUBLE = -1
     DIM i AS INTEGER
     FOR i = 0 TO LEN(p$) - 1
         IF MID$(p$, i, 1) = "/" THEN last = i
@@ -636,6 +636,6 @@ EXPORT SUB ADDFILTER(name$, fn)
 ENDSUB
 
 ' number of cache-miss parses so far (for tests / diagnostics)
-EXPORT FUNC COMPILES() AS INTEGER
+EXPORT FUNC COMPILES() AS DOUBLE
     RETURN gCompiles
 ENDFUNC

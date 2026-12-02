@@ -147,7 +147,7 @@ ENDFUNC
 
 ' ── pictures ───────────────────────────────────────────────────
 
-FUNC ByteOf(s$, i AS INTEGER) AS INTEGER
+FUNC ByteOf(s$, i AS DOUBLE) AS INTEGER
     RETURN ASC(MID$(s$, i, 1))
 ENDFUNC
 
@@ -156,21 +156,21 @@ ENDFUNC
 FUNC ImageInfo(data$) AS MAP
     DIM n AS INTEGER = LEN(data$)
     IF n > 24 ANDALSO LEFT$(data$, 4) = CHR$(137) + "PNG" THEN
-        DIM pw AS INTEGER = ((ByteOf(data$, 16) * 256 + ByteOf(data$, 17)) * 256 + ByteOf(data$, 18)) * 256 + ByteOf(data$, 19)
-        DIM ph AS INTEGER = ((ByteOf(data$, 20) * 256 + ByteOf(data$, 21)) * 256 + ByteOf(data$, 22)) * 256 + ByteOf(data$, 23)
+        DIM pw AS DOUBLE = ((ByteOf(data$, 16) * 256 + ByteOf(data$, 17)) * 256 + ByteOf(data$, 18)) * 256 + ByteOf(data$, 19)
+        DIM ph AS DOUBLE = ((ByteOf(data$, 20) * 256 + ByteOf(data$, 21)) * 256 + ByteOf(data$, 22)) * 256 + ByteOf(data$, 23)
         RETURN {"kind": "png", "w": pw, "h": ph}
     ENDIF
     IF n > 4 ANDALSO ByteOf(data$, 0) = 255 ANDALSO ByteOf(data$, 1) = 216 THEN
-        DIM k AS INTEGER = 2
+        DIM k AS DOUBLE = 2
         DO WHILE k + 9 < n
             IF ByteOf(data$, k) <> 255 THEN
                 k = k + 1
             ELSE
-                DIM marker AS INTEGER = ByteOf(data$, k + 1)
-                DIM seg AS INTEGER = ByteOf(data$, k + 2) * 256 + ByteOf(data$, k + 3)
+                DIM marker AS DOUBLE = ByteOf(data$, k + 1)
+                DIM seg AS DOUBLE = ByteOf(data$, k + 2) * 256 + ByteOf(data$, k + 3)
                 IF marker >= 192 ANDALSO marker <= 207 ANDALSO marker <> 196 ANDALSO marker <> 200 ANDALSO marker <> 204 THEN
-                    DIM jh AS INTEGER = ByteOf(data$, k + 5) * 256 + ByteOf(data$, k + 6)
-                    DIM jw AS INTEGER = ByteOf(data$, k + 7) * 256 + ByteOf(data$, k + 8)
+                    DIM jh AS DOUBLE = ByteOf(data$, k + 5) * 256 + ByteOf(data$, k + 6)
+                    DIM jw AS DOUBLE = ByteOf(data$, k + 7) * 256 + ByteOf(data$, k + 8)
                     RETURN {"kind": "jpeg", "w": jw, "h": jh}
                 ENDIF
                 IF marker = 216 ORELSE marker = 1 ORELSE (marker >= 208 ANDALSO marker <= 215) THEN
@@ -201,21 +201,21 @@ FUNC Xfrm$(x AS DOUBLE, y AS DOUBLE, w AS DOUBLE, h AS DOUBLE)
 ENDFUNC
 
 ' A run of text: size in hundredths of a point, bold, and a colour.
-FUNC Run$(t$, size AS INTEGER, bold AS BOOLEAN, colour$)
+FUNC Run$(t$, size AS DOUBLE, bold AS BOOLEAN, colour$)
     DIM b$ = "0"
     IF bold THEN b$ = "1"
     RETURN "<a:r><a:rPr lang='en-US' sz='" + STR$(size) + "' b='" + b$ + "' dirty='0'><a:solidFill><a:srgbClr val='" + colour$ + "'/></a:solidFill><a:latin typeface='Calibri'/></a:rPr><a:t>" + Esc$(t$) + "</a:t></a:r>"
 ENDFUNC
 
 ' A text box shape with the given paragraphs (already XML).
-FUNC TextBox$(id AS INTEGER, name$, x AS INTEGER, y AS INTEGER, w AS DOUBLE, h AS INTEGER, paras$, anchor$)
+FUNC TextBox$(id AS DOUBLE, name$, x AS DOUBLE, y AS DOUBLE, w AS DOUBLE, h AS DOUBLE, paras$, anchor$)
     DIM sp$ = "<p:sp><p:nvSpPr><p:cNvPr id='" + STR$(id) + "' name='" + Esc$(name$) + "'/><p:cNvSpPr txBox='1'/><p:nvPr/></p:nvSpPr>"
     sp$ = sp$ + "<p:spPr>" + Xfrm$(x, y, w, h) + "<a:prstGeom prst='rect'><a:avLst/></a:prstGeom><a:noFill/></p:spPr>"
     sp$ = sp$ + "<p:txBody><a:bodyPr wrap='square' lIns='91440' tIns='45720' rIns='91440' bIns='45720' anchor='" + anchor$ + "'><a:normAutofit/></a:bodyPr><a:lstStyle/>" + paras$ + "</p:txBody></p:sp>"
     RETURN sp$
 ENDFUNC
 
-FUNC Para$(t$, size AS INTEGER, bold AS BOOLEAN, colour$, align$)
+FUNC Para$(t$, size AS DOUBLE, bold AS BOOLEAN, colour$, align$)
     RETURN "<a:p><a:pPr algn='" + align$ + "'/>" + Run$(t$, size, bold, colour$) + "</a:p>"
 ENDFUNC
 
@@ -228,7 +228,7 @@ FUNC BulletParas$(bullets AS ARRAY)
         DIM lvl AS INTEGER = 0
         IF LEFT$(b$, 2) = "  " THEN lvl = 1
         DIM t$ = TRIM$(b$)
-        DIM marl AS INTEGER = 342900 + lvl * 457200
+        DIM marl AS DOUBLE = 342900 + lvl * 457200
         DIM size AS INTEGER = 2400
         IF lvl = 1 THEN size = 2000
         out$ = out$ + "<a:p><a:pPr marL='" + STR$(marl) + "' lvl='" + STR$(lvl) + "' indent='-342900'><a:spcBef><a:spcPts val='600'/></a:spcBef><a:buFont typeface='Arial'/><a:buChar char='" + CHR$(226) + CHR$(128) + CHR$(162) + "'/></a:pPr>" + Run$(t$, size, FALSE, "333333") + "</a:p>"
@@ -263,7 +263,7 @@ ENDFUNC
 ' The font scale in percent at which a list of bullets fits a box of w
 ' by h EMU: 100 when it fits as it is, down to 40. PowerPoint applies
 ' the scale on opening, and shrinks a list again when it is edited.
-EXPORT FUNC FIT_SCALE(bullets AS ARRAY, w AS DOUBLE, h AS INTEGER) AS INTEGER
+EXPORT FUNC FIT_SCALE(bullets AS ARRAY, w AS DOUBLE, h AS DOUBLE) AS DOUBLE
     DIM room AS DOUBLE = (h - 2 * 45720) / 12700
     DIM pct AS INTEGER = 100
     DO WHILE pct > 40 ANDALSO ListHeight(bullets, w, pct / 100) > room
@@ -273,13 +273,13 @@ EXPORT FUNC FIT_SCALE(bullets AS ARRAY, w AS DOUBLE, h AS INTEGER) AS INTEGER
 ENDFUNC
 
 ' The scale of the bullets of a slide that has nothing else on it.
-EXPORT FUNC BULLET_SCALE(bullets AS ARRAY) AS INTEGER
+EXPORT FUNC BULLET_SCALE(bullets AS ARRAY) AS DOUBLE
     DIM top AS INTEGER = 1463040
     RETURN FIT_SCALE(bullets, SLIDE_W - 2 * MARGIN, SLIDE_H - top - MARGIN)
 ENDFUNC
 
 ' A text box whose text is shown at pct percent of its size.
-FUNC Scaled$(box$, pct AS INTEGER)
+FUNC Scaled$(box$, pct AS DOUBLE)
     IF pct >= 100 THEN RETURN box$
     DIM fit$ = "<a:normAutofit fontScale='" + STR$(pct * 1000) + _
         "' lnSpcReduction='10000'/>"
@@ -287,9 +287,9 @@ FUNC Scaled$(box$, pct AS INTEGER)
 ENDFUNC
 
 ' A picture shape fitted into the box x, y, w, h, keeping its shape.
-FUNC Picture$(id AS INTEGER, rel$, img AS MAP, x AS DOUBLE, y AS INTEGER, w AS DOUBLE, h AS INTEGER)
-    DIM pw AS INTEGER = CLNG(img{"w"})
-    DIM ph AS INTEGER = CLNG(img{"h"})
+FUNC Picture$(id AS DOUBLE, rel$, img AS MAP, x AS DOUBLE, y AS DOUBLE, w AS DOUBLE, h AS DOUBLE)
+    DIM pw AS DOUBLE = img{"w"}
+    DIM ph AS DOUBLE = img{"h"}
     DIM scale AS DOUBLE = w / pw
     IF ph * scale > h THEN scale = h / ph
     DIM cw AS DOUBLE = pw * scale
@@ -303,7 +303,7 @@ FUNC Picture$(id AS INTEGER, rel$, img AS MAP, x AS DOUBLE, y AS INTEGER, w AS D
 ENDFUNC
 
 ' A table frame in the box x, y, w with rows of texts.
-FUNC Table$(id AS INTEGER, rows AS ARRAY, header AS BOOLEAN, x AS INTEGER, y AS INTEGER, w AS INTEGER)
+FUNC Table$(id AS DOUBLE, rows AS ARRAY, header AS BOOLEAN, x AS DOUBLE, y AS DOUBLE, w AS DOUBLE)
     DIM n_cols AS INTEGER = 0
     DIM r AS INTEGER = 0
     DIM c AS INTEGER = 0
@@ -346,7 +346,7 @@ ENDFUNC
 
 ' The XML of one slide; the picture, if any, is relationship rId2.
 FUNC SlideXml$(deck AS MAP, s AS MAP)
-    DIM inner_w AS INTEGER = SLIDE_W - 2 * MARGIN
+    DIM inner_w AS DOUBLE = SLIDE_W - 2 * MARGIN
     DIM shapes$ = ""
     IF s{"kind"} = "title" THEN
         shapes$ = TextBox$(2, "Title", MARGIN, 2130000, inner_w, 1470000, Para$(s{"title"}, 4400, TRUE, "1F4E79", "ctr"), "b")
@@ -354,14 +354,14 @@ FUNC SlideXml$(deck AS MAP, s AS MAP)
     ELSE
         shapes$ = TextBox$(2, "Title", MARGIN, 274320, inner_w, 1005840, Para$(s{"title"}, 3600, TRUE, "1F4E79", "l"), "b")
         DIM top AS INTEGER = 1463040
-        DIM body_h AS INTEGER = SLIDE_H - top - MARGIN
+        DIM body_h AS DOUBLE = SLIDE_H - top - MARGIN
         DIM bullets AS ARRAY = s{"bullets"}
         DIM has_pic AS BOOLEAN = s{"image"} >= 0
         DIM has_table AS BOOLEAN = LEN(s{"table"}) > 0
         DIM body_w AS DOUBLE = inner_w
         IF has_pic ANDALSO LEN(bullets) > 0 THEN body_w = inner_w / 2 - 114300
         IF LEN(bullets) > 0 THEN
-            DIM list_h AS INTEGER = body_h
+            DIM list_h AS DOUBLE = body_h
             IF has_table THEN list_h = body_h / 2
             DIM box$ = TextBox$(3, "Content", MARGIN, top, body_w, list_h, BulletParas$(bullets), "t")
             shapes$ = shapes$ + Scaled$(box$, FIT_SCALE(bullets, body_w, list_h))
@@ -376,7 +376,7 @@ FUNC SlideXml$(deck AS MAP, s AS MAP)
             ENDIF
         ENDIF
         IF has_table THEN
-            DIM ty AS INTEGER = top
+            DIM ty AS DOUBLE = top
             IF LEN(bullets) > 0 THEN ty = top + body_h / 2
             shapes$ = shapes$ + Table$(5, s{"table"}, s{"header"}, MARGIN, ty, body_w)
         ENDIF
@@ -392,7 +392,7 @@ FUNC Rels$(inner$)
     RETURN gHead$ + "<Relationships xmlns='" + gRelNs$ + "'>" + inner$ + "</Relationships>"
 ENDFUNC
 
-FUNC SlideRels$(deck AS MAP, s AS MAP, n AS INTEGER)
+FUNC SlideRels$(deck AS MAP, s AS MAP, n AS DOUBLE)
     DIM inner$ = Rel$("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml")
     IF s{"image"} >= 0 THEN
         DIM media AS ARRAY = deck{"media"}

@@ -30,7 +30,7 @@ FUNC CopyNums(v AS ARRAY) AS ARRAY
     RETURN out
 ENDFUNC
 
-FUNC Filled(n_items AS INTEGER, value AS DOUBLE) AS ARRAY
+FUNC Filled(n_items AS DOUBLE, value AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = []
     DIM i AS INTEGER = 0
     FOR i = 0 TO n_items - 1
@@ -57,7 +57,7 @@ FUNC SignOne(v AS DOUBLE) AS DOUBLE
 ENDFUNC
 
 ' The rows of a flat row-major array.
-FUNC RowsOf(flat AS ARRAY, rows_n AS INTEGER, cols_n AS INTEGER) AS ARRAY
+FUNC RowsOf(flat AS ARRAY, rows_n AS DOUBLE, cols_n AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = []
     DIM r AS INTEGER = 0
     DIM c AS INTEGER = 0
@@ -75,10 +75,10 @@ ENDFUNC
 ' The singular value below which a value counts as zero: rcond times the
 ' largest one, rcond defaulting to machine epsilon times the larger
 ' dimension.
-FUNC Cutoff(s AS ARRAY, rows_n AS INTEGER, cols_n AS INTEGER, rcond AS DOUBLE) AS DOUBLE
+FUNC Cutoff(s AS ARRAY, rows_n AS DOUBLE, cols_n AS DOUBLE, rcond AS DOUBLE) AS DOUBLE
     DIM factor AS DOUBLE = rcond * 1.0
     IF factor <= 0 THEN
-        DIM larger AS INTEGER = rows_n
+        DIM larger AS DOUBLE = rows_n
         IF cols_n > larger THEN larger = cols_n
         factor = gEps * larger
     ENDIF
@@ -158,7 +158,7 @@ ENDFUNC
 
 ' The Moore-Penrose pseudo-inverse, rows by columns turned around, with the
 ' same cutoff as LSTSQ.
-EXPORT FUNC PINV(a AS ARRAY, rcond AS INTEGER = 0) AS ARRAY
+EXPORT FUNC PINV(a AS ARRAY, rcond AS DOUBLE = 0) AS ARRAY
     DIM rows_n AS INTEGER = LEN(a)
     DIM first AS ARRAY = a[0]
     DIM cols_n AS INTEGER = LEN(first)
@@ -195,13 +195,13 @@ ENDFUNC
 ' are scaled to unit length before the solve, as numpy.polyfit does.
 EXPORT FUNC POLYFIT(x AS ARRAY, y AS ARRAY, degree AS DOUBLE, weights AS VARIANT = 0) AS ARRAY
     DIM n_pts AS INTEGER = LEN(x)
-    DIM cols_n AS INTEGER = CLNG(degree) + 1
+    DIM cols_n AS DOUBLE = CLNG(degree) + 1
     IF degree < 0 THEN THROW "FIT.POLYFIT: the degree must be 0 or more"
     IF LEN(y) <> n_pts THEN THROW "FIT.POLYFIT: x and y need the same length"
     DIM weighted AS BOOLEAN = (TYPEOF(weights) = "ARRAY")
     DIM wv AS ARRAY = Filled(n_pts, 1.0)
     DIM i AS INTEGER = 0
-    DIM c AS INTEGER = 0
+    DIM c AS DOUBLE = 0
     IF weighted THEN
         IF LEN(weights) <> n_pts THEN THROW "FIT.POLYFIT: one weight per point"
         FOR i = 0 TO n_pts - 1
@@ -279,7 +279,7 @@ ENDFUNC
 ' The coefficients of the derivative, highest power first.
 EXPORT FUNC POLYDER(coeffs AS ARRAY) AS ARRAY
     DIM out AS ARRAY = []
-    DIM top AS INTEGER = LEN(coeffs) - 1
+    DIM top AS DOUBLE = LEN(coeffs) - 1
     IF top < 1 THEN
         PUSH(out, 0.0)
         RETURN out
@@ -352,7 +352,7 @@ EXPORT FUNC CURVEFIT(model, x AS ARRAY, y AS ARRAY, p0 AS ARRAY, opts AS VARIANT
     DIM maxiter AS INTEGER = 500
     DIM i AS INTEGER = 0
     DIM j AS INTEGER = 0
-    DIM k AS INTEGER = 0
+    DIM k AS DOUBLE = 0
     IF TYPEOF(opts) = "OBJECT" THEN
         IF MAP.EXISTS(opts, "sigma") THEN
             DIM given AS ARRAY = opts{"sigma"}
@@ -506,14 +506,14 @@ ENDFUNC
 
 ' The interval of sorted knots a value falls in: the largest i with
 ' knots[i] <= t, held between 0 and the second to last knot.
-FUNC IntervalOf(knots AS ARRAY, t AS DOUBLE) AS INTEGER
-    DIM last AS INTEGER = LEN(knots) - 2
+FUNC IntervalOf(knots AS ARRAY, t AS DOUBLE) AS DOUBLE
+    DIM last AS DOUBLE = LEN(knots) - 2
     DIM second_knot AS DOUBLE = knots[1]
     IF t < second_knot THEN RETURN 0
     DIM top AS DOUBLE = knots[last]
     IF t >= top THEN RETURN last
-    DIM lo AS INTEGER = 1
-    DIM hi AS INTEGER = last
+    DIM lo AS DOUBLE = 1
+    DIM hi AS DOUBLE = last
     DO WHILE hi - lo > 1
         DIM middle AS INTEGER = CLNG((lo + hi) / 2)
         DIM km AS DOUBLE = knots[middle]
@@ -569,7 +569,7 @@ FUNC SolveTridiagonal(lower_in AS ARRAY, diag_in AS ARRAY, upper_in AS ARRAY, rh
     DIM du AS ARRAY = CopyNums(upper_in)
     DIM bv AS ARRAY = CopyNums(rhs_in)
     DIM du2 AS ARRAY = Filled(n, 0.0)
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     FOR i = 0 TO n - 2
         DIM di AS DOUBLE = dg[i]
         DIM li AS DOUBLE = dl[i]
@@ -802,7 +802,7 @@ ENDFUNC
 ' A root of fn between a and b, where fn changes sign, by Brent's method as
 ' scipy.optimize.brentq does it. xtol 0 means 2e-12; the relative tolerance
 ' is four machine epsilons.
-EXPORT FUNC BRENT(fn, a AS DOUBLE, b AS DOUBLE, xtol AS INTEGER = 0) AS DOUBLE
+EXPORT FUNC BRENT(fn, a AS DOUBLE, b AS DOUBLE, xtol AS DOUBLE = 0) AS DOUBLE
     DIM tol_x AS DOUBLE = xtol * 1.0
     IF tol_x <= 0 THEN tol_x = 2E-12
     DIM tol_r AS DOUBLE = 4.0 * gEps
@@ -875,7 +875,7 @@ ENDFUNC
 
 ' A root of fn between a and b by halving the interval, as
 ' scipy.optimize.bisect does. xtol 0 means 2e-12.
-EXPORT FUNC BISECT(fn, a AS DOUBLE, b AS DOUBLE, xtol AS INTEGER = 0) AS DOUBLE
+EXPORT FUNC BISECT(fn, a AS DOUBLE, b AS DOUBLE, xtol AS DOUBLE = 0) AS DOUBLE
     DIM tol_x AS DOUBLE = xtol * 1.0
     IF tol_x <= 0 THEN tol_x = 2E-12
     DIM tol_r AS DOUBLE = 4.0 * gEps
@@ -903,7 +903,7 @@ ENDFUNC
 ' A root of fn near x0 by the secant method, the way scipy.optimize.newton
 ' runs without a derivative: the second start point is x0 moved by one part
 ' in ten thousand. tol 0 means 1.48e-8.
-EXPORT FUNC NEWTON(fn, x0 AS DOUBLE, tol AS INTEGER = 0) AS DOUBLE
+EXPORT FUNC NEWTON(fn, x0 AS DOUBLE, tol AS DOUBLE = 0) AS DOUBLE
     DIM tol_x AS DOUBLE = tol * 1.0
     IF tol_x <= 0 THEN tol_x = 1.48E-8
     DIM p0 AS DOUBLE = x0 * 1.0
@@ -946,7 +946,7 @@ ENDFUNC
 
 ' A root of fn near x0 by Newton's method with the derivative dfn.
 ' tol 0 means 1.48e-8. A zero derivative ends the search where it stands.
-EXPORT FUNC NEWTONDER(fn, dfn, x0 AS DOUBLE, tol AS INTEGER = 0) AS DOUBLE
+EXPORT FUNC NEWTONDER(fn, dfn, x0 AS DOUBLE, tol AS DOUBLE = 0) AS DOUBLE
     DIM tol_x AS DOUBLE = tol * 1.0
     IF tol_x <= 0 THEN tol_x = 1.48E-8
     DIM p0 AS DOUBLE = x0 * 1.0
@@ -970,7 +970,7 @@ ENDFUNC
 ' as scipy.optimize.minimize_scalar(method="bounded"). xatol 0 means 1e-5.
 ' A map with "x", "fun", "iterations" (the function evaluations) and
 ' "converged" (FALSE after 500 evaluations).
-EXPORT FUNC MINIMIZE(fn, a AS DOUBLE, b AS DOUBLE, xatol AS INTEGER = 0) AS MAP
+EXPORT FUNC MINIMIZE(fn, a AS DOUBLE, b AS DOUBLE, xatol AS DOUBLE = 0) AS MAP
     DIM tol_abs AS DOUBLE = xatol * 1.0
     IF tol_abs <= 0 THEN tol_abs = 1E-5
     IF a > b THEN THROW "FIT.MINIMIZE: a must not be above b"

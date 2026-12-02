@@ -37,7 +37,7 @@ DIM gFormats AS ARRAY = SPLIT("iban bic vatid ean upc gtin isbn luhn country cur
 ' ── ISO 4217 currencies ────────────────────────────────────────
 
 ' The position of a currency code in the table, or -1.
-FUNC CurrencyAt(code$) AS INTEGER
+FUNC CurrencyAt(code$) AS DOUBLE
     DIM want$ = UCASE$(TRIM$(code$))
     IF LEN(want$) <> 3 THEN RETURN -1
     DIM i AS INTEGER = 0
@@ -86,7 +86,7 @@ ENDFUNC
 
 ' The position of a country given by its alpha-2, alpha-3 or numeric code,
 ' or -1.
-FUNC CountryAt(code$) AS INTEGER
+FUNC CountryAt(code$) AS DOUBLE
     DIM want$ = UCASE$(TRIM$(code$))
     DIM i AS INTEGER = 0
     IF LEN(want$) = 2 THEN
@@ -169,13 +169,13 @@ FUNC DigitAt(text$, pos AS VARIANT) AS VARIANT
     RETURN ASC(MID$(text$, pos, 1)) - 48
 ENDFUNC
 
-FUNC PosMod(value AS INTEGER, divisor AS INTEGER) AS INTEGER
+FUNC PosMod(value AS DOUBLE, divisor AS DOUBLE) AS DOUBLE
     RETURN ((value MOD divisor) + divisor) MOD divisor
 ENDFUNC
 
 ' The remainder of a long string of digits, taken one digit at a time.
-FUNC DigitsMod(digits$, divisor AS INTEGER) AS INTEGER
-    DIM remainder AS INTEGER = 0
+FUNC DigitsMod(digits$, divisor AS DOUBLE) AS DOUBLE
+    DIM remainder AS DOUBLE = 0
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(digits$) - 1
         remainder = (remainder * 10 + ASC(MID$(digits$, i, 1)) - 48) MOD divisor
@@ -185,11 +185,11 @@ ENDFUNC
 
 ' The digits multiplied by the weights (a space-separated list) and added,
 ' as far as both reach.
-FUNC WeightedSum(digits$, weights$) AS INTEGER
+FUNC WeightedSum(digits$, weights$) AS DOUBLE
     DIM w AS ARRAY = SPLIT(weights$, " ")
     DIM n_terms AS INTEGER = LEN(w)
     IF LEN(digits$) < n_terms THEN n_terms = LEN(digits$)
-    DIM total AS INTEGER = 0
+    DIM total AS DOUBLE = 0
     DIM i AS INTEGER = 0
     FOR i = 0 TO n_terms - 1
         DIM wt$ = w[i]
@@ -198,12 +198,12 @@ FUNC WeightedSum(digits$, weights$) AS INTEGER
     RETURN total
 ENDFUNC
 
-FUNC LuhnSum(digits$) AS INTEGER
-    DIM total AS INTEGER = 0
+FUNC LuhnSum(digits$) AS DOUBLE
+    DIM total AS DOUBLE = 0
     DIM n_digits AS INTEGER = LEN(digits$)
     DIM i AS INTEGER = 0
     FOR i = 0 TO n_digits - 1
-        DIM v AS INTEGER = ASC(MID$(digits$, n_digits - 1 - i, 1)) - 48
+        DIM v AS DOUBLE = ASC(MID$(digits$, n_digits - 1 - i, 1)) - 48
         IF i MOD 2 = 1 THEN
             v = v * 2
             IF v > 9 THEN v = v - 9
@@ -214,18 +214,18 @@ FUNC LuhnSum(digits$) AS INTEGER
 ENDFUNC
 
 ' ISO 7064 MOD 11,10: a number is right when this is 1.
-FUNC Mod1110(digits$) AS INTEGER
-    DIM check AS INTEGER = 5
+FUNC Mod1110(digits$) AS DOUBLE
+    DIM check AS DOUBLE = 5
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(digits$) - 1
-        DIM doubled AS INTEGER = check
+        DIM doubled AS DOUBLE = check
         IF doubled = 0 THEN doubled = 10
         check = ((doubled * 2) MOD 11 + ASC(MID$(digits$, i, 1)) - 48) MOD 10
     NEXT i
     RETURN check
 ENDFUNC
 
-FUNC IsDate(yr AS INTEGER, mo AS INTEGER, dy AS INTEGER) AS BOOLEAN
+FUNC IsDate(yr AS DOUBLE, mo AS DOUBLE, dy AS DOUBLE) AS BOOLEAN
     IF mo < 1 ORELSE mo > 12 ORELSE dy < 1 ORELSE yr < 1 THEN RETURN FALSE
     DIM last_day AS INTEGER = 31
     IF mo = 4 ORELSE mo = 6 ORELSE mo = 9 ORELSE mo = 11 THEN last_day = 30
@@ -242,9 +242,9 @@ ENDFUNC
 
 ' The remainder modulo 97 of a text read as one number, letters counting
 ' 10 to 35 (ISO 7064 MOD 97-10), or -1 when a character is neither.
-EXPORT FUNC MOD97(text$) AS INTEGER
+EXPORT FUNC MOD97(text$) AS DOUBLE
     DIM up$ = UCASE$(text$)
-    DIM remainder AS INTEGER = 0
+    DIM remainder AS DOUBLE = 0
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(up$) - 1
         DIM code AS INTEGER = ASC(MID$(up$, i, 1))
@@ -274,7 +274,7 @@ ENDFUNC
 
 ' ── IBAN ───────────────────────────────────────────────────────
 
-FUNC IbanAt(country$) AS INTEGER
+FUNC IbanAt(country$) AS DOUBLE
     DIM want$ = UCASE$(TRIM$(country$))
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(gIbanCodes) - 1
@@ -286,8 +286,8 @@ ENDFUNC
 
 ' Whether a national account number has a registry layout such as "8!n10!n".
 FUNC FitsLayout(bban$, layout$) AS BOOLEAN
-    DIM at AS INTEGER = 0
-    DIM run_len AS INTEGER = 0
+    DIM at AS DOUBLE = 0
+    DIM run_len AS DOUBLE = 0
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(layout$) - 1
         DIM ch$ = MID$(layout$, i, 1)
@@ -306,9 +306,9 @@ FUNC FitsLayout(bban$, layout$) AS BOOLEAN
     RETURN at = LEN(bban$)
 ENDFUNC
 
-FUNC LayoutLength(layout$) AS INTEGER
-    DIM total AS INTEGER = 0
-    DIM run_len AS INTEGER = 0
+FUNC LayoutLength(layout$) AS DOUBLE
+    DIM total AS DOUBLE = 0
+    DIM run_len AS DOUBLE = 0
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(layout$) - 1
         DIM ch$ = MID$(layout$, i, 1)
@@ -332,14 +332,14 @@ ENDFUNC
 ' Spain: the two check digits of the CCC, one over the bank and branch,
 ' one over the account.
 FUNC CccDigit$(digits$)
-    DIM total AS INTEGER = 0
-    DIM factor AS INTEGER = 1
+    DIM total AS DOUBLE = 0
+    DIM factor AS DOUBLE = 1
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(digits$) - 1
         total = total + (ASC(MID$(digits$, i, 1)) - 48) * factor
         factor = factor * 2
     NEXT i
-    DIM check AS INTEGER = total MOD 11
+    DIM check AS DOUBLE = total MOD 11
     IF check >= 2 THEN check = 11 - check
     RETURN STR$(CINT(check))
 ENDFUNC
@@ -356,7 +356,7 @@ FUNC IbanNO(bban$) AS BOOLEAN
     IF LEFT$(account$, 4) = "0000" THEN account$ = MID$(account$, 4)
     IF LEN(account$) = 7 THEN RETURN CINT(LuhnSum(account$)) = 0
     IF LEN(account$) <> 11 THEN RETURN FALSE
-    DIM check AS INTEGER = CINT(WeightedSum(account$, "6 7 8 9 4 5 6 7 8 9")) MOD 11
+    DIM check AS DOUBLE = CINT(WeightedSum(account$, "6 7 8 9 4 5 6 7 8 9")) MOD 11
     RETURN STR$(check) = RIGHT$(account$, 1)
 ENDFUNC
 
@@ -402,12 +402,12 @@ EXPORT FUNC MAKEIBAN$(country$, bban$)
     DIM account$ = Strip$(bban$, " -./")
     DIM layout$ = gIbanLayouts[at]
     IF NOT FitsLayout(account$, layout$) THEN RETURN ""
-    DIM check AS INTEGER = 98 - CINT(MOD97(account$ + cc$ + "00"))
+    DIM check AS DOUBLE = 98 - CINT(MOD97(account$ + cc$ + "00"))
     RETURN cc$ + LPAD$(STR$(check), 2, "0") + account$
 ENDFUNC
 
 ' The length of a country's IBAN, or 0 for a country without one.
-EXPORT FUNC IBANLENGTH(country$) AS INTEGER
+EXPORT FUNC IBANLENGTH(country$) AS DOUBLE
     DIM at AS INTEGER = CINT(IbanAt(country$))
     IF at < 0 THEN RETURN 0
     DIM layout$ = gIbanLayouts[at]
@@ -482,7 +482,7 @@ FUNC VatBody$(cc$, body$)
     IF cc$ = "BE" ANDALSO LEN(body$) = 9 THEN RETURN "0" + body$
     IF (cc$ = "EL" ORELSE cc$ = "GR") ANDALSO LEN(body$) = 8 THEN RETURN "0" + body$
     IF cc$ = "NL" THEN
-        DIM keep AS INTEGER = LEN(body$) - 3
+        DIM keep AS DOUBLE = LEN(body$) - 3
         IF keep < 0 THEN keep = 0
         DIM head$ = LEFT$(body$, keep)
         IF LEN(head$) < 9 THEN head$ = LPAD$(head$, 9, "0")
@@ -560,8 +560,8 @@ ENDFUNC
 ' (PNF) or another body.
 FUNC VatBG(n$) AS BOOLEAN
     IF NOT IsDigits(n$) THEN RETURN FALSE
-    DIM total AS INTEGER = 0
-    DIM check AS INTEGER = 0
+    DIM total AS DOUBLE = 0
+    DIM check AS DOUBLE = 0
     DIM i AS INTEGER = 0
     IF LEN(n$) = 9 THEN
         FOR i = 0 TO 7
@@ -584,9 +584,9 @@ FUNC VatBG(n$) AS BOOLEAN
 ENDFUNC
 
 FUNC BgPerson(n$) AS BOOLEAN
-    DIM yr AS INTEGER = 1900 + Num(LEFT$(n$, 2))
-    DIM mo AS INTEGER = Num(MID$(n$, 2, 2))
-    DIM dy AS INTEGER = Num(MID$(n$, 4, 2))
+    DIM yr AS DOUBLE = 1900 + Num(LEFT$(n$, 2))
+    DIM mo AS DOUBLE = Num(MID$(n$, 2, 2))
+    DIM dy AS DOUBLE = Num(MID$(n$, 4, 2))
     IF mo > 40 THEN
         yr = yr + 100
         mo = mo - 40
@@ -595,12 +595,12 @@ FUNC BgPerson(n$) AS BOOLEAN
         mo = mo - 20
     ENDIF
     IF NOT IsDate(yr, mo, dy) THEN RETURN FALSE
-    DIM check AS INTEGER = CINT(WeightedSum(n$, "2 4 8 5 10 9 7 3 6")) MOD 11 MOD 10
+    DIM check AS DOUBLE = CINT(WeightedSum(n$, "2 4 8 5 10 9 7 3 6")) MOD 11 MOD 10
     RETURN STR$(check) = RIGHT$(n$, 1)
 ENDFUNC
 
 FUNC BgForeigner(n$) AS BOOLEAN
-    DIM check AS INTEGER = CINT(WeightedSum(n$, "21 19 17 13 11 9 7 3 1")) MOD 10
+    DIM check AS DOUBLE = CINT(WeightedSum(n$, "21 19 17 13 11 9 7 3 1")) MOD 10
     RETURN STR$(check) = RIGHT$(n$, 1)
 ENDFUNC
 
@@ -609,10 +609,10 @@ FUNC VatCY(n$) AS BOOLEAN
     IF LEN(n$) <> 9 ORELSE NOT IsDigits(LEFT$(n$, 8)) THEN RETURN FALSE
     IF LEFT$(n$, 2) = "12" THEN RETURN FALSE
     DIM odd_values AS ARRAY = SPLIT("1 0 5 7 9 13 15 17 19 21", " ")
-    DIM total AS INTEGER = 0
+    DIM total AS DOUBLE = 0
     DIM i AS INTEGER = 0
     FOR i = 0 TO 7
-        DIM d AS INTEGER = ASC(MID$(n$, i, 1)) - 48
+        DIM d AS DOUBLE = ASC(MID$(n$, i, 1)) - 48
         IF i MOD 2 = 0 THEN
             DIM value$ = odd_values[d]
             total = total + Num(value$)
@@ -627,7 +627,7 @@ ENDFUNC
 ' case, otherwise a birth number of nine or ten digits.
 FUNC VatCZ(n$) AS BOOLEAN
     IF NOT IsDigits(n$) THEN RETURN FALSE
-    DIM total AS INTEGER = 0
+    DIM total AS DOUBLE = 0
     DIM check AS INTEGER = 0
     DIM i AS INTEGER = 0
     IF LEN(n$) = 8 THEN
@@ -655,9 +655,9 @@ ENDFUNC
 ' whole number divisible by 11 (the last digit 0 when the rest leaves 10).
 FUNC BirthNumber(n$) AS BOOLEAN
     IF NOT IsDigits(n$) ORELSE (LEN(n$) <> 9 ANDALSO LEN(n$) <> 10) THEN RETURN FALSE
-    DIM yr AS INTEGER = 1900 + Num(LEFT$(n$, 2))
-    DIM mo AS INTEGER = Num(MID$(n$, 2, 2)) MOD 50 MOD 20
-    DIM dy AS INTEGER = Num(MID$(n$, 4, 2))
+    DIM yr AS DOUBLE = 1900 + Num(LEFT$(n$, 2))
+    DIM mo AS DOUBLE = Num(MID$(n$, 2, 2)) MOD 50 MOD 20
+    DIM dy AS DOUBLE = Num(MID$(n$, 4, 2))
     IF LEN(n$) = 9 THEN
         IF yr >= 1980 THEN yr = yr - 100
         IF yr > 1953 THEN RETURN FALSE
@@ -666,7 +666,7 @@ FUNC BirthNumber(n$) AS BOOLEAN
     ENDIF
     IF NOT IsDate(yr, mo, dy) THEN RETURN FALSE
     IF LEN(n$) = 9 THEN RETURN TRUE
-    DIM check AS INTEGER = CINT(DigitsMod(LEFT$(n$, 9), 11)) MOD 10
+    DIM check AS DOUBLE = CINT(DigitsMod(LEFT$(n$, 9), 11)) MOD 10
     RETURN STR$(check) = RIGHT$(n$, 1)
 ENDFUNC
 
@@ -691,7 +691,7 @@ ENDFUNC
 ' Greece: nine digits, the check digit from doubling.
 FUNC VatEL(n$) AS BOOLEAN
     IF LEN(n$) <> 9 ORELSE NOT IsDigits(n$) THEN RETURN FALSE
-    DIM total AS INTEGER = 0
+    DIM total AS DOUBLE = 0
     DIM i AS INTEGER = 0
     FOR i = 0 TO 7
         total = total * 2 + ASC(MID$(n$, i, 1)) - 48
@@ -741,7 +741,7 @@ FUNC VatFR(n$) AS BOOLEAN
     IF NOT IsDigits(siren$) THEN RETURN FALSE
     IF LEFT$(siren$, 3) <> "000" ANDALSO CINT(LuhnSum(siren$)) <> 0 THEN RETURN FALSE
     IF IsDigits(n$) THEN RETURN CINT(DigitsMod(siren$ + "12", 97)) = Num(LEFT$(n$, 2))
-    DIM check AS INTEGER = 0
+    DIM check AS DOUBLE = 0
     IF i0 <= 9 THEN
         check = i0 * 24 + i1 - 10
     ELSE
@@ -766,7 +766,7 @@ FUNC IeLetter$(number$)
     DIM alphabet$ = "WABCDEFGHIJKLMNOPQRSTUV"
     DIM padded$ = number$
     IF LEN(padded$) < 7 THEN padded$ = LPAD$(padded$, 7, "0")
-    DIM total AS INTEGER = 0
+    DIM total AS DOUBLE = 0
     DIM i AS INTEGER = 0
     FOR i = 0 TO 6
         total = total + (8 - i) * (ASC(MID$(padded$, i, 1)) - 48)
@@ -816,12 +816,12 @@ FUNC VatLT(n$) AS BOOLEAN
     ELSE
         RETURN FALSE
     ENDIF
-    DIM total AS INTEGER = 0
+    DIM total AS DOUBLE = 0
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(n$) - 2
         total = total + (1 + i MOD 9) * (ASC(MID$(n$, i, 1)) - 48)
     NEXT i
-    DIM check AS INTEGER = total MOD 11
+    DIM check AS DOUBLE = total MOD 11
     IF check = 10 THEN
         total = 0
         FOR i = 0 TO LEN(n$) - 2
@@ -839,7 +839,7 @@ FUNC VatLU(n$) AS BOOLEAN
 ENDFUNC
 
 FUNC LvPerson(n$) AS BOOLEAN
-    DIM check AS INTEGER = (1 + CINT(WeightedSum(n$, "10 5 8 4 2 1 6 3 7 9"))) MOD 11 MOD 10
+    DIM check AS DOUBLE = (1 + CINT(WeightedSum(n$, "10 5 8 4 2 1 6 3 7 9"))) MOD 11 MOD 10
     RETURN STR$(check) = RIGHT$(n$, 1)
 ENDFUNC
 
@@ -849,9 +849,9 @@ FUNC VatLV(n$) AS BOOLEAN
     IF LEN(n$) <> 11 ORELSE NOT IsDigits(n$) THEN RETURN FALSE
     IF LEFT$(n$, 1) > "3" THEN RETURN CINT(WeightedSum(n$, "9 1 4 8 3 10 2 5 7 6 1")) MOD 11 = 3
     IF LEFT$(n$, 2) = "32" THEN RETURN LvPerson(n$)
-    DIM dy AS INTEGER = Num(LEFT$(n$, 2))
-    DIM mo AS INTEGER = Num(MID$(n$, 2, 2))
-    DIM yr AS INTEGER = Num(MID$(n$, 4, 2)) + 1800 + Num(MID$(n$, 6, 1)) * 100
+    DIM dy AS DOUBLE = Num(LEFT$(n$, 2))
+    DIM mo AS DOUBLE = Num(MID$(n$, 2, 2))
+    DIM yr AS DOUBLE = Num(MID$(n$, 4, 2)) + 1800 + Num(MID$(n$, 6, 1)) * 100
     IF NOT IsDate(yr, mo, dy) THEN RETURN FALSE
     RETURN LvPerson(n$)
 ENDFUNC
@@ -864,7 +864,7 @@ ENDFUNC
 
 FUNC BsnOk(b$) AS BOOLEAN
     IF LEN(b$) <> 9 ORELSE NOT IsDigits(b$) ORELSE NOT REGEX.MATCH(".*[1-9].*", b$) THEN RETURN FALSE
-    DIM total AS INTEGER = 0
+    DIM total AS DOUBLE = 0
     DIM i AS INTEGER = 0
     FOR i = 0 TO 7
         total = total + (9 - i) * (ASC(MID$(b$, i, 1)) - 48)
@@ -893,7 +893,7 @@ ENDFUNC
 ' Portugal: nine digits, the first not 0, weighted modulo 11.
 FUNC VatPT(n$) AS BOOLEAN
     IF LEN(n$) <> 9 ORELSE NOT IsDigits(n$) ORELSE LEFT$(n$, 1) = "0" THEN RETURN FALSE
-    DIM check AS INTEGER = CINT(PosMod(11 - CINT(WeightedSum(n$, "9 8 7 6 5 4 3 2")), 11)) MOD 10
+    DIM check AS DOUBLE = CINT(PosMod(11 - CINT(WeightedSum(n$, "9 8 7 6 5 4 3 2")), 11)) MOD 10
     RETURN STR$(check) = RIGHT$(n$, 1)
 ENDFUNC
 
@@ -901,7 +901,7 @@ ENDFUNC
 ' and century, birth date, county and check digit.
 FUNC VatRO(n$) AS BOOLEAN
     IF NOT IsDigits(n$) THEN RETURN FALSE
-    DIM check AS INTEGER = 0
+    DIM check AS DOUBLE = 0
     IF LEN(n$) = 13 THEN
         IF LEFT$(n$, 1) = "0" THEN RETURN FALSE
         DIM century AS INTEGER = 1900
@@ -936,12 +936,12 @@ ENDFUNC
 ' Slovenia: eight digits, the first not 0, weighted modulo 11.
 FUNC VatSI(n$) AS BOOLEAN
     IF LEN(n$) <> 8 ORELSE NOT IsDigits(n$) ORELSE LEFT$(n$, 1) = "0" THEN RETURN FALSE
-    DIM total AS INTEGER = 0
+    DIM total AS DOUBLE = 0
     DIM i AS INTEGER = 0
     FOR i = 0 TO 6
         total = total + (8 - i) * (ASC(MID$(n$, i, 1)) - 48)
     NEXT i
-    DIM check AS INTEGER = 11 - total MOD 11
+    DIM check AS DOUBLE = 11 - total MOD 11
     IF check = 10 THEN check = 0
     RETURN STR$(check) = RIGHT$(n$, 1)
 ENDFUNC
@@ -960,7 +960,7 @@ ENDFUNC
 ' authority (HA) of three digits, alone or after 8888 with a check.
 FUNC VatXI(n$) AS BOOLEAN
     DIM lead$ = LEFT$(n$, 2)
-    DIM k AS INTEGER = 0
+    DIM k AS DOUBLE = 0
     IF LEN(n$) = 5 THEN
         IF NOT IsDigits(MID$(n$, 2)) THEN RETURN FALSE
         k = Num(MID$(n$, 2))
@@ -974,7 +974,7 @@ FUNC VatXI(n$) AS BOOLEAN
     ENDIF
     IF LEN(n$) <> 9 ANDALSO LEN(n$) <> 12 THEN RETURN FALSE
     IF NOT IsDigits(n$) THEN RETURN FALSE
-    DIM check AS INTEGER = CINT(WeightedSum(LEFT$(n$, 9), "8 7 6 5 4 3 2 10 1")) MOD 97
+    DIM check AS DOUBLE = CINT(WeightedSum(LEFT$(n$, 9), "8 7 6 5 4 3 2 10 1")) MOD 97
     IF Num(LEFT$(n$, 3)) >= 100 THEN RETURN check = 0 ORELSE check = 42 ORELSE check = 55
     RETURN check = 0
 ENDFUNC
@@ -984,11 +984,11 @@ ENDFUNC
 ' The GS1 check digit for the digits of an EAN, UPC or GTIN without it, or "".
 EXPORT FUNC EANDIGIT$(digits$)
     IF NOT IsDigits(digits$) THEN RETURN ""
-    DIM total AS INTEGER = 0
+    DIM total AS DOUBLE = 0
     DIM n_digits AS INTEGER = LEN(digits$)
     DIM i AS INTEGER = 0
     FOR i = 0 TO n_digits - 1
-        DIM d AS INTEGER = ASC(MID$(digits$, n_digits - 1 - i, 1)) - 48
+        DIM d AS DOUBLE = ASC(MID$(digits$, n_digits - 1 - i, 1)) - 48
         IF i MOD 2 = 0 THEN
             total = total + 3 * d
         ELSE
@@ -1029,12 +1029,12 @@ FUNC IsbnCompact$(text$)
 ENDFUNC
 
 FUNC Isbn10Digit$(nine$)
-    DIM total AS INTEGER = 0
+    DIM total AS DOUBLE = 0
     DIM i AS INTEGER = 0
     FOR i = 0 TO 8
         total = total + (i + 1) * (ASC(MID$(nine$, i, 1)) - 48)
     NEXT i
-    DIM check AS INTEGER = total MOD 11
+    DIM check AS DOUBLE = total MOD 11
     IF check = 10 THEN RETURN "X"
     RETURN STR$(check)
 ENDFUNC

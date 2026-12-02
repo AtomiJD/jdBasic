@@ -71,12 +71,12 @@ EXPORT FUNC CHARS(text$) AS ARRAY
     RETURN out
 ENDFUNC
 
-FUNC MinOf(x AS INTEGER, y AS INTEGER) AS INTEGER
+FUNC MinOf(x AS DOUBLE, y AS DOUBLE) AS DOUBLE
     IF x < y THEN RETURN x
     RETURN y
 ENDFUNC
 
-FUNC MaxOf(x AS INTEGER, y AS INTEGER) AS INTEGER
+FUNC MaxOf(x AS DOUBLE, y AS DOUBLE) AS DOUBLE
     IF x > y THEN RETURN x
     RETURN y
 ENDFUNC
@@ -88,20 +88,20 @@ ENDFUNC
 ' run is found first, then the parts left and right of it; with autojunk,
 ' an element that makes up more than 1% of a sequence of 200 or more
 ' cannot start a match.
-FUNC MatchBlocks(a AS ARRAY, b AS ARRAY, autojunk AS INTEGER) AS ARRAY
+FUNC MatchBlocks(a AS ARRAY, b AS ARRAY, autojunk AS DOUBLE) AS ARRAY
     DIM la AS INTEGER = LEN(a)
     DIM lb AS INTEGER = LEN(b)
-    DIM width AS INTEGER = lb + 1
+    DIM width AS DOUBLE = lb + 1
     DIM head AS MAP
     DIM counts AS MAP
     DIM nxt AS ARRAY = IOTA(width, 0) * 0 - 1
-    DIM j AS INTEGER = 0
+    DIM j AS DOUBLE = 0
     FOR j = lb - 1 TO 0 STEP -1
         DIM bj$ = b[j]
         IF MAP.EXISTS(head, bj$) THEN
-            DIM older AS INTEGER = CLNG(head{bj$})
+            DIM older AS DOUBLE = head{bj$}
             nxt[j] = older
-            DIM seen AS INTEGER = CLNG(counts{bj$})
+            DIM seen AS DOUBLE = counts{bj$}
             counts{bj$} = seen + 1
         ELSE
             counts{bj$} = 1
@@ -113,7 +113,7 @@ FUNC MatchBlocks(a AS ARRAY, b AS ARRAY, autojunk AS INTEGER) AS ARRAY
         DIM ntest AS DOUBLE = FLOOR(lb / 100) + 1
         FOR j = 0 TO lb - 1
             DIM pj$ = b[j]
-            DIM cnt AS INTEGER = CLNG(counts{pj$})
+            DIM cnt AS DOUBLE = counts{pj$}
             IF cnt > ntest THEN popular{pj$} = 1
         NEXT j
     ENDIF
@@ -130,29 +130,29 @@ FUNC MatchBlocks(a AS ARRAY, b AS ARRAY, autojunk AS INTEGER) AS ARRAY
     DIM found_i AS ARRAY = []
     DIM found_j AS ARRAY = []
     DIM found_k AS ARRAY = []
-    DIM stamp AS INTEGER = 0
-    DIM i AS INTEGER = 0
+    DIM stamp AS DOUBLE = 0
+    DIM i AS DOUBLE = 0
     DO WHILE top > 0
         top = top - 1
-        DIM alo AS INTEGER = q_alo[top]
-        DIM ahi AS INTEGER = q_ahi[top]
-        DIM blo AS INTEGER = q_blo[top]
-        DIM bhi AS INTEGER = q_bhi[top]
-        DIM besti AS INTEGER = alo
-        DIM bestj AS INTEGER = blo
-        DIM bestsize AS INTEGER = 0
+        DIM alo AS DOUBLE = q_alo[top]
+        DIM ahi AS DOUBLE = q_ahi[top]
+        DIM blo AS DOUBLE = q_blo[top]
+        DIM bhi AS DOUBLE = q_bhi[top]
+        DIM besti AS DOUBLE = alo
+        DIM bestj AS DOUBLE = blo
+        DIM bestsize AS DOUBLE = 0
         stamp = stamp + 3
         FOR i = alo TO ahi - 1
             DIM ai$ = a[i]
-            DIM here_stamp AS INTEGER = stamp + (i - alo)
-            DIM w_off AS INTEGER = 0
+            DIM here_stamp AS DOUBLE = stamp + (i - alo)
+            DIM w_off AS DOUBLE = 0
             IF (i - alo) - 2 * FLOOR((i - alo) / 2) = 1 THEN w_off = width
-            DIM r_off AS INTEGER = width - w_off
+            DIM r_off AS DOUBLE = width - w_off
             IF MAP.EXISTS(head, ai$) ANDALSO NOT MAP.EXISTS(popular, ai$) THEN
-                DIM jj AS INTEGER = CLNG(head{ai$})
+                DIM jj AS DOUBLE = head{ai$}
                 DO WHILE jj >= 0 ANDALSO jj < bhi
                     IF jj >= blo THEN
-                        DIM kk AS INTEGER = 1
+                        DIM kk AS DOUBLE = 1
                         IF jj > 0 THEN
                             IF run_mark[r_off + jj - 1] = here_stamp - 1 THEN kk = run_len[r_off + jj - 1] + 1
                         ENDIF
@@ -220,13 +220,13 @@ FUNC MatchBlocks(a AS ARRAY, b AS ARRAY, autojunk AS INTEGER) AS ARRAY
     DIM nb AS INTEGER = LEN(found_i)
     DIM taken AS ARRAY = IOTA(nb + 1, 0) * 0
     DIM out AS ARRAY = []
-    DIM i1 AS INTEGER = 0
-    DIM j1 AS INTEGER = 0
-    DIM k1 AS INTEGER = 0
+    DIM i1 AS DOUBLE = 0
+    DIM j1 AS DOUBLE = 0
+    DIM k1 AS DOUBLE = 0
     DIM r AS INTEGER = 0
     DIM t AS INTEGER = 0
     FOR r = 0 TO nb - 1
-        DIM pick AS INTEGER = -1
+        DIM pick AS DOUBLE = -1
         FOR t = 0 TO nb - 1
             IF taken[t] = 0 THEN
                 IF pick < 0 THEN
@@ -237,9 +237,9 @@ FUNC MatchBlocks(a AS ARRAY, b AS ARRAY, autojunk AS INTEGER) AS ARRAY
             ENDIF
         NEXT t
         taken[pick] = 1
-        DIM i2 AS INTEGER = found_i[pick]
-        DIM j2 AS INTEGER = found_j[pick]
-        DIM k2 AS INTEGER = found_k[pick]
+        DIM i2 AS DOUBLE = found_i[pick]
+        DIM j2 AS DOUBLE = found_j[pick]
+        DIM k2 AS DOUBLE = found_k[pick]
         IF i1 + k1 = i2 ANDALSO j1 + k1 = j2 THEN
             k1 = k1 + k2
         ELSE
@@ -266,16 +266,16 @@ ENDFUNC
 
 ' The edit operations as a flat array of (tag, i1, i2, j1, j2): tag 0 equal,
 ' 1 replace, 2 delete, 3 insert.
-FUNC OpsFlat(a AS ARRAY, b AS ARRAY, autojunk AS INTEGER) AS ARRAY
+FUNC OpsFlat(a AS ARRAY, b AS ARRAY, autojunk AS DOUBLE) AS ARRAY
     DIM blocks AS ARRAY = MatchBlocks(a, b, autojunk)
     DIM ops AS ARRAY = []
-    DIM i AS INTEGER = 0
-    DIM j AS INTEGER = 0
+    DIM i AS DOUBLE = 0
+    DIM j AS DOUBLE = 0
     DIM t AS INTEGER = 0
     FOR t = 0 TO FLOOR(LEN(blocks) / 3) - 1
-        DIM ai AS INTEGER = blocks[3 * t]
-        DIM bj AS INTEGER = blocks[3 * t + 1]
-        DIM size_n AS INTEGER = blocks[3 * t + 2]
+        DIM ai AS DOUBLE = blocks[3 * t]
+        DIM bj AS DOUBLE = blocks[3 * t + 1]
+        DIM size_n AS DOUBLE = blocks[3 * t + 2]
         DIM tag AS INTEGER = -1
         IF i < ai ANDALSO j < bj THEN
             tag = 1
@@ -304,7 +304,7 @@ FUNC OpsFlat(a AS ARRAY, b AS ARRAY, autojunk AS INTEGER) AS ARRAY
     RETURN ops
 ENDFUNC
 
-FUNC TagName$(tag AS INTEGER)
+FUNC TagName$(tag AS DOUBLE)
     IF tag = 1 THEN RETURN "replace"
     IF tag = 2 THEN RETURN "delete"
     IF tag = 3 THEN RETURN "insert"
@@ -314,14 +314,14 @@ ENDFUNC
 ' The runs two sequences share, as maps with "a", "b" and "size": a[a] to
 ' a[a + size - 1] equal b[b] to b[b + size - 1]. The last map is always
 ' (LEN(a), LEN(b), 0).
-EXPORT FUNC MATCHES(a AS ARRAY, b AS ARRAY, autojunk AS INTEGER = 1) AS ARRAY
+EXPORT FUNC MATCHES(a AS ARRAY, b AS ARRAY, autojunk AS DOUBLE = 1) AS ARRAY
     DIM blocks AS ARRAY = MatchBlocks(a, b, autojunk)
     DIM out AS ARRAY = []
     DIM t AS INTEGER = 0
     FOR t = 0 TO FLOOR(LEN(blocks) / 3) - 1
-        DIM ai AS INTEGER = blocks[3 * t]
-        DIM bj AS INTEGER = blocks[3 * t + 1]
-        DIM size_n AS INTEGER = blocks[3 * t + 2]
+        DIM ai AS DOUBLE = blocks[3 * t]
+        DIM bj AS DOUBLE = blocks[3 * t + 1]
+        DIM size_n AS DOUBLE = blocks[3 * t + 2]
         PUSH(out, {"a": ai, "b": bj, "size": size_n})
     NEXT t
     RETURN out
@@ -330,27 +330,27 @@ ENDFUNC
 ' How to turn a into b, as maps with "tag" ("equal", "replace", "delete" or
 ' "insert"), "a1", "a2", "b1" and "b2": a[a1] to a[a2 - 1] becomes b[b1] to
 ' b[b2 - 1].
-EXPORT FUNC OPCODES(a AS ARRAY, b AS ARRAY, autojunk AS INTEGER = 1) AS ARRAY
+EXPORT FUNC OPCODES(a AS ARRAY, b AS ARRAY, autojunk AS DOUBLE = 1) AS ARRAY
     DIM ops AS ARRAY = OpsFlat(a, b, autojunk)
     DIM out AS ARRAY = []
     DIM t AS INTEGER = 0
     FOR t = 0 TO FLOOR(LEN(ops) / 5) - 1
         DIM tag$ = TagName$(ops[5 * t])
-        DIM a1 AS INTEGER = ops[5 * t + 1]
-        DIM a2 AS INTEGER = ops[5 * t + 2]
-        DIM b1 AS INTEGER = ops[5 * t + 3]
-        DIM b2 AS INTEGER = ops[5 * t + 4]
+        DIM a1 AS DOUBLE = ops[5 * t + 1]
+        DIM a2 AS DOUBLE = ops[5 * t + 2]
+        DIM b1 AS DOUBLE = ops[5 * t + 3]
+        DIM b2 AS DOUBLE = ops[5 * t + 4]
         PUSH(out, {"tag": tag$, "a1": a1, "a2": a2, "b1": b1, "b2": b2})
     NEXT t
     RETURN out
 ENDFUNC
 
 ' Similarity from 0 to 1: twice the matched elements over all elements.
-EXPORT FUNC RATIO(a AS ARRAY, b AS ARRAY, autojunk AS INTEGER = 1) AS DOUBLE
-    DIM total AS INTEGER = LEN(a) + LEN(b)
+EXPORT FUNC RATIO(a AS ARRAY, b AS ARRAY, autojunk AS DOUBLE = 1) AS DOUBLE
+    DIM total AS DOUBLE = LEN(a) + LEN(b)
     IF total = 0 THEN RETURN 1.0
     DIM blocks AS ARRAY = MatchBlocks(a, b, autojunk)
-    DIM matched AS INTEGER = 0
+    DIM matched AS DOUBLE = 0
     DIM t AS INTEGER = 0
     FOR t = 0 TO FLOOR(LEN(blocks) / 3) - 1
         matched = matched + blocks[3 * t + 2]
@@ -360,7 +360,7 @@ ENDFUNC
 
 ' ── unified diffs ──────────────────────────────────────────────
 
-FUNC DropTail(items AS ARRAY, count_n AS INTEGER) AS ARRAY
+FUNC DropTail(items AS ARRAY, count_n AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = []
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(items) - count_n - 1
@@ -372,11 +372,11 @@ ENDFUNC
 
 ' The edit operations cut into hunks with n equal elements of context, as a
 ' flat array of (group, tag, i1, i2, j1, j2).
-FUNC GroupedOps(ops AS ARRAY, n AS INTEGER) AS ARRAY
+FUNC GroupedOps(ops AS ARRAY, n AS DOUBLE) AS ARRAY
     DIM codes AS ARRAY = []
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(ops) - 1
-        DIM v AS INTEGER = ops[k]
+        DIM v AS DOUBLE = ops[k]
         PUSH(codes, v)
     NEXT k
     IF LEN(codes) = 0 THEN
@@ -399,14 +399,14 @@ FUNC GroupedOps(ops AS ARRAY, n AS INTEGER) AS ARRAY
     DIM groups AS ARRAY = []
     DIM gid AS INTEGER = 0
     DIM gsize AS INTEGER = 0
-    DIM last_tag AS INTEGER = 0
+    DIM last_tag AS DOUBLE = 0
     DIM t AS INTEGER = 0
     FOR t = 0 TO nc - 1
-        DIM tag AS INTEGER = codes[5 * t]
-        DIM i1 AS INTEGER = codes[5 * t + 1]
-        DIM i2 AS INTEGER = codes[5 * t + 2]
-        DIM j1 AS INTEGER = codes[5 * t + 3]
-        DIM j2 AS INTEGER = codes[5 * t + 4]
+        DIM tag AS DOUBLE = codes[5 * t]
+        DIM i1 AS DOUBLE = codes[5 * t + 1]
+        DIM i2 AS DOUBLE = codes[5 * t + 2]
+        DIM j1 AS DOUBLE = codes[5 * t + 3]
+        DIM j2 AS DOUBLE = codes[5 * t + 4]
         IF tag = 0 ANDALSO i2 - i1 > n + n THEN
             PUSH(groups, gid)
             PUSH(groups, 0)
@@ -432,9 +432,9 @@ FUNC GroupedOps(ops AS ARRAY, n AS INTEGER) AS ARRAY
     RETURN groups
 ENDFUNC
 
-FUNC RangeText$(start AS INTEGER, stop_n AS INTEGER)
-    DIM beginning AS INTEGER = start + 1
-    DIM length_n AS INTEGER = stop_n - start
+FUNC RangeText$(start AS DOUBLE, stop_n AS DOUBLE)
+    DIM beginning AS DOUBLE = start + 1
+    DIM length_n AS DOUBLE = stop_n - start
     IF length_n = 1 THEN RETURN STR$(beginning)
     IF length_n = 0 THEN beginning = beginning - 1
     RETURN STR$(beginning) + "," + STR$(length_n)
@@ -451,7 +451,7 @@ FUNC MarkedLines(text$) AS ARRAY
     RETURN out
 ENDFUNC
 
-FUNC LineOut$(prefix$, seq AS ARRAY, x AS INTEGER)
+FUNC LineOut$(prefix$, seq AS ARRAY, x AS DOUBLE)
     DIM s$ = seq[x]
     IF RIGHT$(s$, 1) = gNoEol$ THEN RETURN prefix$ + LEFT$(s$, LEN(s$) - 1) + gLF$ + "\ No newline at end of file" + gLF$
     RETURN prefix$ + s$ + gLF$
@@ -461,31 +461,31 @@ ENDFUNC
 ' change (3), the way diff -u and difflib.unified_diff write it; empty when
 ' the texts are equal. A text without a line break at its end gets the
 ' "\ No newline at end of file" line.
-EXPORT FUNC UNIFIED$(old$, new$, from$ = "a", to$ = "b", context AS INTEGER = 3)
+EXPORT FUNC UNIFIED$(old$, new$, from$ = "a", to$ = "b", context AS DOUBLE = 3)
     DIM a AS ARRAY = MarkedLines(old$)
     DIM b AS ARRAY = MarkedLines(new$)
     DIM groups AS ARRAY = GroupedOps(OpsFlat(a, b, 1), context)
     IF LEN(groups) = 0 THEN RETURN ""
     DIM out$ = "--- " + from$ + gLF$ + "+++ " + to$ + gLF$
     DIM ng AS DOUBLE = FLOOR(LEN(groups) / 6)
-    DIM t AS INTEGER = 0
-    DIM u AS INTEGER = 0
-    DIM x AS INTEGER = 0
+    DIM t AS DOUBLE = 0
+    DIM u AS DOUBLE = 0
+    DIM x AS DOUBLE = 0
     DO WHILE t < ng
-        DIM g AS INTEGER = groups[6 * t]
-        DIM stop_t AS INTEGER = t
+        DIM g AS DOUBLE = groups[6 * t]
+        DIM stop_t AS DOUBLE = t
         DO WHILE stop_t + 1 < ng
-            DIM next_g AS INTEGER = groups[6 * (stop_t + 1)]
+            DIM next_g AS DOUBLE = groups[6 * (stop_t + 1)]
             IF next_g <> g THEN EXITDO
             stop_t = stop_t + 1
         LOOP
         out$ = out$ + "@@ -" + RangeText$(groups[6 * t + 2], groups[6 * stop_t + 3]) + " +" + RangeText$(groups[6 * t + 4], groups[6 * stop_t + 5]) + " @@" + gLF$
         FOR u = t TO stop_t
-            DIM tag AS INTEGER = groups[6 * u + 1]
-            DIM i1 AS INTEGER = groups[6 * u + 2]
-            DIM i2 AS INTEGER = groups[6 * u + 3]
-            DIM j1 AS INTEGER = groups[6 * u + 4]
-            DIM j2 AS INTEGER = groups[6 * u + 5]
+            DIM tag AS DOUBLE = groups[6 * u + 1]
+            DIM i1 AS DOUBLE = groups[6 * u + 2]
+            DIM i2 AS DOUBLE = groups[6 * u + 3]
+            DIM j1 AS DOUBLE = groups[6 * u + 4]
+            DIM j2 AS DOUBLE = groups[6 * u + 5]
             IF tag = 0 THEN
                 FOR x = i1 TO i2 - 1
                     out$ = out$ + LineOut$(" ", a, x)
@@ -530,10 +530,10 @@ EXPORT FUNC APPLY$(old$, patch$)
     DIM plines AS ARRAY = LINES(patch$)
     DIM np AS INTEGER = LEN(plines)
     DIM out AS ARRAY = []
-    DIM pos_old AS INTEGER = 0
+    DIM pos_old AS DOUBLE = 0
     DIM no_eol AS BOOLEAN = FALSE
     DIM p AS INTEGER = 0
-    DIM k AS INTEGER = 0
+    DIM k AS DOUBLE = 0
     DO WHILE p < np
         DIM pl$ = plines[p]
         IF LEFT$(pl$, 4) <> "@@ -" THEN
@@ -548,9 +548,9 @@ EXPORT FUNC APPLY$(old$, patch$)
         DIM gap2 AS INTEGER = CINT(INSTR(rest2$, " "))
         IF gap2 < 0 THEN gap2 = LEN(rest2$)
         DIM new_range AS ARRAY = ParseRange(LEFT$(rest2$, gap2))
-        DIM old_count AS INTEGER = old_range[1]
-        DIM new_count AS INTEGER = new_range[1]
-        DIM old_start AS INTEGER = old_range[0] - 1
+        DIM old_count AS DOUBLE = old_range[1]
+        DIM new_count AS DOUBLE = new_range[1]
+        DIM old_start AS DOUBLE = old_range[0] - 1
         IF old_count = 0 THEN old_start = old_range[0]
         IF old_start < pos_old ORELSE old_start > LEN(src) THEN THROW "TEXTDIFF: a hunk out of place: " + pl$
         FOR k = pos_old TO old_start - 1
@@ -593,7 +593,7 @@ EXPORT FUNC APPLY$(old$, patch$)
             p = p + 1
         LOOP
     LOOP
-    DIM tail_n AS INTEGER = LEN(src) - pos_old
+    DIM tail_n AS DOUBLE = LEN(src) - pos_old
     FOR k = pos_old TO LEN(src) - 1
         DIM rest_line$ = src[k]
         PUSH(out, rest_line$)
@@ -610,9 +610,9 @@ ENDFUNC
 
 ' ── inline diffs ───────────────────────────────────────────────
 
-FUNC JoinPart$(seq AS ARRAY, from_i AS INTEGER, to_i AS INTEGER)
+FUNC JoinPart$(seq AS ARRAY, from_i AS DOUBLE, to_i AS DOUBLE)
     DIM out$ = ""
-    DIM k AS INTEGER = 0
+    DIM k AS DOUBLE = 0
     FOR k = from_i TO to_i - 1
         DIM s$ = seq[k]
         out$ = out$ + s$
@@ -625,11 +625,11 @@ FUNC InlineDiff$(xa AS ARRAY, xb AS ARRAY)
     DIM out$ = ""
     DIM t AS INTEGER = 0
     FOR t = 0 TO FLOOR(LEN(ops) / 5) - 1
-        DIM tag AS INTEGER = ops[5 * t]
-        DIM i1 AS INTEGER = ops[5 * t + 1]
-        DIM i2 AS INTEGER = ops[5 * t + 2]
-        DIM j1 AS INTEGER = ops[5 * t + 3]
-        DIM j2 AS INTEGER = ops[5 * t + 4]
+        DIM tag AS DOUBLE = ops[5 * t]
+        DIM i1 AS DOUBLE = ops[5 * t + 1]
+        DIM i2 AS DOUBLE = ops[5 * t + 2]
+        DIM j1 AS DOUBLE = ops[5 * t + 3]
+        DIM j2 AS DOUBLE = ops[5 * t + 4]
         IF tag = 0 THEN out$ = out$ + JoinPart$(xa, i1, i2)
         IF tag = 1 ORELSE tag = 2 THEN out$ = out$ + "[-" + JoinPart$(xa, i1, i2) + "-]"
         IF tag = 1 ORELSE tag = 3 THEN out$ = out$ + "{+" + JoinPart$(xb, j1, j2) + "+}"

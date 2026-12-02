@@ -27,7 +27,7 @@ EXPORT FUNC RENDER$(text$, opts AS VARIANT = 0)
     RETURN Blocks$(lines, raw)
 ENDFUNC
 
-EXPORT FUNC FILE$(path$, opts AS INTEGER = 0)
+EXPORT FUNC FILE$(path$, opts AS DOUBLE = 0)
     RETURN RENDER$(TXTREADER$(path$), opts)
 ENDFUNC
 
@@ -96,7 +96,7 @@ FUNC StartsBlock(row$) AS BOOLEAN
 ENDFUNC
 
 ' A table header row at lines[i]: a row with a delimiter row under it.
-FUNC TableAt(lines AS ARRAY, i AS INTEGER) AS BOOLEAN
+FUNC TableAt(lines AS ARRAY, i AS DOUBLE) AS BOOLEAN
     IF i + 1 >= LEN(lines) THEN RETURN FALSE
     RETURN IsTableRow(lines[i]) ANDALSO IsDelimiterRow(lines[i + 1])
 ENDFUNC
@@ -261,7 +261,7 @@ ENDFUNC
 ' the item above them and are rendered again as blocks.
 FUNC List$(block AS ARRAY, raw AS BOOLEAN)
     DIM first AS MAP = ListItem(block[0])
-    DIM base AS INTEGER = CLNG(first{"indent"})
+    DIM base AS DOUBLE = first{"indent"}
     DIM ordered AS BOOLEAN = IsOrdered(first{"marker"})
     DIM items AS ARRAY = []
     DIM current AS VARIANT = NONE
@@ -273,7 +273,7 @@ FUNC List$(block AS ARRAY, raw AS BOOLEAN)
             IF TYPEOF(current) <> "NONE" THEN PUSH(items, current)
             current = {"text": item{"text"}, "rest": [], "width": item{"width"}}
         ELSEIF TYPEOF(current) <> "NONE" THEN
-            DIM strip AS INTEGER = CLNG(current{"width"})
+            DIM strip AS DOUBLE = current{"width"}
             DIM body$ = row$
             IF LEN(body$) >= strip ANDALSO LEFT$(body$, strip) = " " * strip THEN
                 body$ = MID$(body$, strip, LEN(body$) - strip)
@@ -392,7 +392,7 @@ FUNC Table$(rows AS ARRAY, delimiter$, raw AS BOOLEAN)
     RETURN JOIN(out, NL$)
 ENDFUNC
 
-FUNC AlignAttr$(aligns AS ARRAY, c AS INTEGER)
+FUNC AlignAttr$(aligns AS ARRAY, c AS DOUBLE)
     IF c >= LEN(aligns) ORELSE LEN(aligns[c]) = 0 THEN RETURN ""
     RETURN " style=" + CHR$(34) + "text-align:" + aligns[c] + CHR$(34)
 ENDFUNC
@@ -407,7 +407,7 @@ ENDFUNC
 
 FUNC Spans$(text$, raw AS BOOLEAN)
     DIM out$ = ""
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     DIM n AS INTEGER = LEN(text$)
     DIM plain$ = ""
     DO WHILE i < n
@@ -446,7 +446,7 @@ FUNC Spans$(text$, raw AS BOOLEAN)
             IF TYPEOF(img) <> "NONE" THEN
                 out$ = out$ + Flush$(plain$, raw) + "<img src=" + CHR$(34) + ESCAPE$(img{"url"}) + CHR$(34) + " alt=" + CHR$(34) + ESCAPE$(img{"text"}) + CHR$(34) + TitleAttr$(img) + " />"
                 plain$ = ""
-                i = CLNG(img{"end"})
+                i = img{"end"}
                 CONTINUEDO
             ENDIF
         ENDIF
@@ -456,7 +456,7 @@ FUNC Spans$(text$, raw AS BOOLEAN)
             IF TYPEOF(lnk) <> "NONE" THEN
                 out$ = out$ + Flush$(plain$, raw) + "<a href=" + CHR$(34) + ESCAPE$(lnk{"url"}) + CHR$(34) + TitleAttr$(lnk) + ">" + Spans$(lnk{"text"}, raw) + "</a>"
                 plain$ = ""
-                i = CLNG(lnk{"end"})
+                i = lnk{"end"}
                 CONTINUEDO
             ENDIF
         ENDIF
@@ -476,7 +476,7 @@ FUNC Spans$(text$, raw AS BOOLEAN)
         IF TYPEOF(span) <> "NONE" THEN
             out$ = out$ + Flush$(plain$, raw) + "<" + span{"tag"} + ">" + Spans$(span{"text"}, raw) + "</" + span{"tag"} + ">"
             plain$ = ""
-            i = CLNG(span{"end"})
+            i = span{"end"}
             CONTINUEDO
         ENDIF
         plain$ = plain$ + c$
@@ -493,7 +493,7 @@ FUNC Flush$(plain$, raw AS BOOLEAN)
 ENDFUNC
 
 ' The delimiter run at i and its closing partner: {"tag", "text", "end"}.
-FUNC SpanAt(text$, i AS INTEGER) AS VARIANT
+FUNC SpanAt(text$, i AS DOUBLE) AS VARIANT
     DIM n AS INTEGER = LEN(text$)
     DIM two$ = MID$(text$, i, 2)
     DIM one$ = MID$(text$, i, 1)
@@ -533,10 +533,10 @@ FUNC SpanAt(text$, i AS INTEGER) AS VARIANT
 ENDFUNC
 
 ' A link starting with the bracket at i: {"text", "url", "title", "end"}.
-FUNC LinkAt(text$, i AS INTEGER) AS VARIANT
+FUNC LinkAt(text$, i AS DOUBLE) AS VARIANT
     DIM n AS INTEGER = LEN(text$)
     DIM depth AS INTEGER = 0
-    DIM j AS INTEGER = i
+    DIM j AS DOUBLE = i
     DO WHILE j < n
         DIM c$ = MID$(text$, j, 1)
         IF c$ = CHR$(92) THEN

@@ -54,7 +54,7 @@ FUNC VersionNums(v$) AS ARRAY
     RETURN out
 ENDFUNC
 
-FUNC Joined$(major AS INTEGER, minor AS INTEGER, patch AS INTEGER)
+FUNC Joined$(major AS DOUBLE, minor AS DOUBLE, patch AS DOUBLE)
     RETURN STR$(major) + "." + STR$(minor) + "." + STR$(patch)
 ENDFUNC
 
@@ -65,8 +65,8 @@ EXPORT FUNC COMPARE(a$, b$) AS INTEGER
     DIM ys AS ARRAY = VersionNums(b$)
     DIM k AS INTEGER = 0
     FOR k = 0 TO 2
-        DIM xa AS INTEGER = xs[k]
-        DIM yb AS INTEGER = ys[k]
+        DIM xa AS DOUBLE = xs[k]
+        DIM yb AS DOUBLE = ys[k]
         IF xa < yb THEN RETURN -1
         IF xa > yb THEN RETURN 1
     NEXT k
@@ -85,11 +85,11 @@ FUNC TokenOk(ver$, token$) AS BOOLEAN
         t$ = TRIM$(MID$(t$, 1, LEN(t$)))
     ENDIF
     DIM n AS ARRAY = VersionNums(t$)
-    DIM major AS INTEGER = n[0]
-    DIM minor AS INTEGER = n[1]
-    DIM patch AS INTEGER = n[2]
-    DIM given AS INTEGER = PartCount(t$)
-    DIM c AS INTEGER = COMPARE(ver$, Joined$(major, minor, patch))
+    DIM major AS DOUBLE = n[0]
+    DIM minor AS DOUBLE = n[1]
+    DIM patch AS DOUBLE = n[2]
+    DIM given AS DOUBLE = PartCount(t$)
+    DIM c AS DOUBLE = COMPARE(ver$, Joined$(major, minor, patch))
     IF op$ = ">=" THEN RETURN c >= 0
     IF op$ = ">" THEN RETURN c > 0
     IF op$ = "<=" THEN RETURN c <= 0
@@ -486,7 +486,7 @@ FUNC LocalSource$(source$)
     IF IsGit(source$) THEN
         DIM clone$ = MKTEMP$("pkggit")
         DIM res AS MAP = OS.EXEC("git", ["clone", "--depth", "1", "--quiet", source$, clone$])
-        DIM code AS INTEGER = CLNG(res{"exit_code"})
+        DIM code AS DOUBLE = res{"exit_code"}
         IF code <> 0 THEN
             DIM why$ = res{"output"}
             THROW "PKG: git clone failed: " + TRIM$(why$)
@@ -590,7 +590,7 @@ ENDFUNC
 
 ' Removes installed modules by name ("TESTKIT, CLI"); answers how many were
 ' removed. Modules others require are not checked.
-EXPORT FUNC REMOVE(spec$, target$ = "") AS INTEGER
+EXPORT FUNC REMOVE(spec$, target$ = "") AS DOUBLE
     DIM folder$ = target$
     IF folder$ = "" THEN folder$ = LIBDIR$()
     DIM reg AS MAP = ReadRegistry(folder$)

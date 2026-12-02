@@ -252,9 +252,9 @@ EXPORT FUNC ENCODEHEADER$(text$)
     IF IsPlainAscii(text$) THEN RETURN text$
     DIM words AS ARRAY = []
     DIM piece$ = ""
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     DO WHILE i < LEN(text$)
-        DIM step_len AS INTEGER = CharLen(text$, i)
+        DIM step_len AS DOUBLE = CharLen(text$, i)
         IF LEN(piece$) + step_len > 45 THEN
             PUSH(words, "=?UTF-8?B?" + CODEC.BASE64_ENCODE$(piece$) + "?=")
             piece$ = ""
@@ -266,7 +266,7 @@ EXPORT FUNC ENCODEHEADER$(text$)
     RETURN JOIN(words, gCRLF$ + " ")
 ENDFUNC
 
-FUNC CharLen(text$, at AS INTEGER) AS INTEGER
+FUNC CharLen(text$, at AS DOUBLE) AS INTEGER
     DIM lead AS INTEGER = BYTEAT(text$, at)
     IF lead >= 240 THEN RETURN 4
     IF lead >= 224 THEN RETURN 3
@@ -284,7 +284,7 @@ EXPORT FUNC DECODEHEADER$(text$)
     DIM parts AS ARRAY = []
     DIM pending$ = ""
     DIM last_was_word AS BOOLEAN = FALSE
-    DIM at AS INTEGER = 0
+    DIM at AS DOUBLE = 0
     DO WHILE at < LEN(src$)
         DIM start AS INTEGER = INSTR(at, src$, "=?")
         IF start < 0 THEN
@@ -351,10 +351,10 @@ EXPORT FUNC QPENCODE$(text$)
     FOR n = 0 TO LEN(lines) - 1
         DIM line_in$ = lines[n]
         DIM enc$ = QpBytes$(line_in$)
-        DIM start AS INTEGER = 0
-        DIM last_start AS INTEGER = LEN(enc$) - 1 - 76
+        DIM start AS DOUBLE = 0
+        DIM last_start AS DOUBLE = LEN(enc$) - 1 - 76
         DO WHILE start <= last_start
-            DIM stop_at AS INTEGER = start + 75
+            DIM stop_at AS DOUBLE = start + 75
             IF MID$(enc$, stop_at - 2, 1) = "=" THEN
                 PUSH(out, MID$(enc$, start, stop_at - 2 - start) + "=")
                 start = stop_at - 2
@@ -368,7 +368,7 @@ EXPORT FUNC QPENCODE$(text$)
         LOOP
         DIM last_ch$ = RIGHT$(enc$, 1)
         IF LEN(enc$) > 0 ANDALSO (last_ch$ = " " ORELSE last_ch$ = CHR$(9)) THEN
-            DIM room AS INTEGER = start - last_start
+            DIM room AS DOUBLE = start - last_start
             DIM quoted$ = "=20"
             IF last_ch$ = CHR$(9) THEN quoted$ = "=09"
             DIM body$ = MID$(enc$, start, LEN(enc$) - 1 - start)
@@ -408,7 +408,7 @@ EXPORT FUNC QPDECODE$(text$)
     DIM src$ = REPLACE$(REPLACE$(text$, "=" + gCRLF$, ""), "=" + gLF$, "")
     IF INSTR(src$, "=") < 0 THEN RETURN src$
     DIM parts AS ARRAY = []
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     DO WHILE i < LEN(src$)
         DIM eq AS INTEGER = INSTR(i, src$, "=")
         IF eq < 0 THEN
@@ -599,15 +599,15 @@ EXPORT FUNC DATENOW$()
     DIM stamp AS DATE = NOW()
     DIM here AS MAP = DATE.PARTS(stamp)
     DIM utc AS MAP = DATE.PARTS(stamp, 0)
-    DIM day_shift AS INTEGER = CLNG(here{"yday"}) - CLNG(utc{"yday"})
+    DIM day_shift AS DOUBLE = CLNG(here{"yday"}) - CLNG(utc{"yday"})
     IF CLNG(here{"year"}) > CLNG(utc{"year"}) THEN day_shift = 1
     IF CLNG(here{"year"}) < CLNG(utc{"year"}) THEN day_shift = -1
-    DIM offset AS INTEGER = day_shift * 1440 + (CLNG(here{"hour"}) - CLNG(utc{"hour"})) * 60 + CLNG(here{"minute"}) - CLNG(utc{"minute"})
+    DIM offset AS DOUBLE = day_shift * 1440 + (CLNG(here{"hour"}) - CLNG(utc{"hour"})) * 60 + CLNG(here{"minute"}) - CLNG(utc{"minute"})
     RETURN DATETEXT$(CLNG(here{"year"}), CLNG(here{"month"}), CLNG(here{"day"}), CLNG(here{"hour"}), CLNG(here{"minute"}), CLNG(here{"second"}), offset)
 ENDFUNC
 
 ' An RFC 5322 date from its parts and the offset from UTC in minutes.
-EXPORT FUNC DATETEXT$(yr AS INTEGER, mo AS INTEGER, dy AS INTEGER, hr AS INTEGER, mi AS INTEGER, sec AS INTEGER, offset_minutes AS INTEGER)
+EXPORT FUNC DATETEXT$(yr AS DOUBLE, mo AS DOUBLE, dy AS DOUBLE, hr AS DOUBLE, mi AS DOUBLE, sec AS DOUBLE, offset_minutes AS DOUBLE)
     DIM day_names AS ARRAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     DIM month_names AS ARRAY = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
     DIM stamp AS DATE = DATE.UTC(yr, mo, dy, 12, 0, 0)
@@ -616,7 +616,7 @@ EXPORT FUNC DATETEXT$(yr AS INTEGER, mo AS INTEGER, dy AS INTEGER, hr AS INTEGER
     DIM day_name$ = day_names[wd]
     DIM month_name$ = month_names[mo - 1]
     DIM sign_char$ = "+"
-    DIM off AS INTEGER = offset_minutes
+    DIM off AS DOUBLE = offset_minutes
     IF off < 0 THEN
         sign_char$ = "-"
         off = -off
@@ -745,14 +745,14 @@ EXPORT FUNC HEADERVALUE$(parsed AS MAP, name$)
 ENDFUNC
 
 ' The decoded bytes of an attachment of a parsed message.
-EXPORT FUNC ATTACHMENTDATA$(parsed AS MAP, index AS INTEGER)
+EXPORT FUNC ATTACHMENTDATA$(parsed AS MAP, index AS DOUBLE)
     DIM all_att AS ARRAY = parsed{"att_base64"}
     DIM data64$ = all_att[index]
     RETURN CODEC.BASE64_DECODE$(data64$)
 ENDFUNC
 
 ' Writes an attachment of a parsed message to a file.
-EXPORT SUB SAVEATTACHMENT(parsed AS MAP, index AS INTEGER, path$)
+EXPORT SUB SAVEATTACHMENT(parsed AS MAP, index AS DOUBLE, path$)
     DIM all_att AS ARRAY = parsed{"att_base64"}
     DIM data64$ = all_att[index]
     BINWRITER path$, CODEC.BASE64_DECODE$(data64$)

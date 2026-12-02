@@ -50,7 +50,7 @@ FUNC SciRepr$(x AS DOUBLE)
     DIM ax AS DOUBLE = ABS(x)
     DIM lead$ = ""
     IF x < 0 THEN lead$ = "-"
-    DIM expo AS INTEGER = 0
+    DIM expo AS DOUBLE = 0
     DIM digits$ = ""
     IF ax >= 1 THEN
         DIM whole$ = FORMAT$("{:.0f}", ax)
@@ -70,7 +70,7 @@ FUNC SciRepr$(x AS DOUBLE)
     DIM k AS INTEGER = 0
     FOR k = 0 TO 17
         DIM mant$ = FORMAT$("{:." + STR$(k) + "f}", approx)
-        DIM use_expo AS INTEGER = expo
+        DIM use_expo AS DOUBLE = expo
         IF LEFT$(mant$, 2) = "10" THEN
             mant$ = "1" + MID$(mant$, 2, LEN(mant$))
             use_expo = expo + 1
@@ -133,7 +133,7 @@ ENDFUNC
 
 ' ---- registry ----
 
-FUNC NumberText$(v AS INTEGER)
+FUNC NumberText$(v AS DOUBLE)
     IF v = INT(v) ANDALSO ABS(v) < 1e15 THEN RETURN STR$(CLNG(v))
     RETURN ReprOf$(v)
 ENDFUNC
@@ -162,7 +162,7 @@ FUNC ValueCount(label_values AS VARIANT) AS INTEGER
     RETURN LEN(label_values)
 ENDFUNC
 
-FUNC Register(name$, doc$, kind$, label_names AS VARIANT, bucket_list AS VARIANT) AS INTEGER
+FUNC Register(name$, doc$, kind$, label_names AS VARIANT, bucket_list AS VARIANT) AS DOUBLE
     IF NOT REGEX.MATCH("[a-zA-Z_:][a-zA-Z0-9_:]*", name$) THEN THROW "METRICS: not a valid metric name: " + name$
     DIM full$ = name$
     IF kind$ = "counter" THEN
@@ -204,15 +204,15 @@ FUNC Register(name$, doc$, kind$, label_names AS VARIANT, bucket_list AS VARIANT
     PUSH(gLabelCount, n_labels)
     PUSH(gBoundStart, start)
     PUSH(gBoundCount, n_bounds)
-    DIM id AS INTEGER = LEN(gNames) - 1
+    DIM id AS DOUBLE = LEN(gNames) - 1
     IF n_labels = 0 THEN
-        DIM first AS INTEGER = SeriesAt(id, 0)
+        DIM first AS DOUBLE = SeriesAt(id, 0)
     ENDIF
     RETURN id
 ENDFUNC
 
 ' The index of the series of a metric for its label values, made on first use.
-FUNC SeriesAt(metric_id AS INTEGER, label_values AS VARIANT) AS INTEGER
+FUNC SeriesAt(metric_id AS DOUBLE, label_values AS VARIANT) AS DOUBLE
     DIM id AS INTEGER = CLNG(metric_id)
     IF id < 0 ORELSE id >= LEN(gNames) THEN THROW "METRICS: unknown metric"
     DIM want AS INTEGER = CLNG(gLabelCount[id])
@@ -220,7 +220,7 @@ FUNC SeriesAt(metric_id AS INTEGER, label_values AS VARIANT) AS INTEGER
     DIM joined$ = Joined$(label_values)
     DIM key$ = STR$(id) + gSep$ + joined$
     IF MAP.EXISTS(gSeriesIndex, key$) THEN
-        DIM found AS INTEGER = CLNG(gSeriesIndex{key$})
+        DIM found AS DOUBLE = gSeriesIndex{key$}
         RETURN CLNG(found)
     ENDIF
     PUSH(gSeriesMetric, id)
@@ -233,12 +233,12 @@ FUNC SeriesAt(metric_id AS INTEGER, label_values AS VARIANT) AS INTEGER
     FOR b = 0 TO n
         PUSH(gBucketCounts, 0.0)
     NEXT b
-    DIM made AS INTEGER = LEN(gSeriesMetric) - 1
+    DIM made AS DOUBLE = LEN(gSeriesMetric) - 1
     gSeriesIndex{key$} = made
     RETURN made
 ENDFUNC
 
-FUNC KindOf$(metric_id AS INTEGER)
+FUNC KindOf$(metric_id AS DOUBLE)
     DIM id AS INTEGER = CLNG(metric_id)
     IF id < 0 ORELSE id >= LEN(gKinds) THEN THROW "METRICS: unknown metric"
     DIM kind$ = gKinds[id]
@@ -246,23 +246,23 @@ FUNC KindOf$(metric_id AS INTEGER)
 ENDFUNC
 
 ' A counter: a value that only goes up; the exposition adds _total.
-EXPORT FUNC NEWCOUNTER(name$, doc$, label_names AS VARIANT = 0) AS INTEGER
+EXPORT FUNC NEWCOUNTER(name$, doc$, label_names AS VARIANT = 0) AS DOUBLE
     RETURN Register(name$, doc$, "counter", label_names, 0)
 ENDFUNC
 
 ' A gauge: a value that goes up and down.
-EXPORT FUNC NEWGAUGE(name$, doc$, label_names AS VARIANT = 0) AS INTEGER
+EXPORT FUNC NEWGAUGE(name$, doc$, label_names AS VARIANT = 0) AS DOUBLE
     RETURN Register(name$, doc$, "gauge", label_names, 0)
 ENDFUNC
 
 ' A histogram with rising bucket bounds (the Prometheus client's defaults
 ' from 0.005 to 10 seconds when none are given); +Inf is always added.
-EXPORT FUNC NEWHISTOGRAM(name$, doc$, label_names AS VARIANT = 0, bucket_list AS VARIANT = 0) AS INTEGER
+EXPORT FUNC NEWHISTOGRAM(name$, doc$, label_names AS VARIANT = 0, bucket_list AS VARIANT = 0) AS DOUBLE
     RETURN Register(name$, doc$, "histogram", label_names, bucket_list)
 ENDFUNC
 
 ' Adds amount to a counter or a gauge. A counter refuses a negative amount.
-EXPORT SUB INC(metric AS INTEGER, amount AS DOUBLE = 1, label_values AS VARIANT = 0)
+EXPORT SUB INC(metric AS DOUBLE, amount AS DOUBLE = 1, label_values AS VARIANT = 0)
     DIM kind$ = KindOf$(metric)
     IF kind$ = "histogram" THEN THROW "METRICS: INC needs a counter or a gauge"
     IF kind$ = "counter" ANDALSO amount < 0 THEN THROW "METRICS: a counter only goes up"
@@ -271,14 +271,14 @@ EXPORT SUB INC(metric AS INTEGER, amount AS DOUBLE = 1, label_values AS VARIANT 
 ENDSUB
 
 ' Subtracts amount from a gauge.
-EXPORT SUB DEC(metric AS INTEGER, amount AS DOUBLE = 1, label_values AS VARIANT = 0)
+EXPORT SUB DEC(metric AS DOUBLE, amount AS DOUBLE = 1, label_values AS VARIANT = 0)
     IF KindOf$(metric) <> "gauge" THEN THROW "METRICS: DEC needs a gauge"
     DIM s AS INTEGER = CLNG(SeriesAt(metric, label_values))
     gSeriesValue[s] = gSeriesValue[s] - amount
 ENDSUB
 
 ' Sets a gauge.
-EXPORT SUB SETVALUE(metric AS INTEGER, reading AS DOUBLE, label_values AS VARIANT = 0)
+EXPORT SUB SETVALUE(metric AS DOUBLE, reading AS DOUBLE, label_values AS VARIANT = 0)
     IF KindOf$(metric) <> "gauge" THEN THROW "METRICS: SETVALUE needs a gauge"
     DIM s AS INTEGER = CLNG(SeriesAt(metric, label_values))
     gSeriesValue[s] = reading + 0.0
@@ -286,7 +286,7 @@ ENDSUB
 
 ' Counts an observation in the first bucket whose bound it does not exceed,
 ' and adds it to the sum.
-EXPORT SUB OBSERVE(metric AS INTEGER, reading AS DOUBLE, label_values AS VARIANT = 0)
+EXPORT SUB OBSERVE(metric AS DOUBLE, reading AS DOUBLE, label_values AS VARIANT = 0)
     IF KindOf$(metric) <> "histogram" THEN THROW "METRICS: OBSERVE needs a histogram"
     DIM id AS INTEGER = CLNG(metric)
     DIM s AS INTEGER = CLNG(SeriesAt(metric, label_values))
@@ -294,13 +294,13 @@ EXPORT SUB OBSERVE(metric AS INTEGER, reading AS DOUBLE, label_values AS VARIANT
     gSeriesCount[s] = gSeriesCount[s] + 1
     DIM start AS INTEGER = CLNG(gBoundStart[id])
     DIM n AS INTEGER = CLNG(gBoundCount[id])
-    DIM slot AS INTEGER = n
-    DIM b AS INTEGER = 0
+    DIM slot AS DOUBLE = n
+    DIM b AS DOUBLE = 0
     FOR b = n - 1 TO 0 STEP -1
         DIM bound AS DOUBLE = gBounds[start + b]
         IF reading <= bound THEN slot = b
     NEXT b
-    DIM cell AS INTEGER = CLNG(gSeriesBucketStart[s]) + slot
+    DIM cell AS DOUBLE = CLNG(gSeriesBucketStart[s]) + slot
     gBucketCounts[cell] = gBucketCounts[cell] + 1
 ENDSUB
 
@@ -310,29 +310,29 @@ EXPORT FUNC STARTTIMER() AS DOUBLE
 ENDFUNC
 
 ' Observes the seconds passed since STARTTIMER.
-EXPORT SUB OBSERVE_SINCE(metric AS INTEGER, started AS DOUBLE, label_values AS INTEGER = 0)
+EXPORT SUB OBSERVE_SINCE(metric AS DOUBLE, started AS DOUBLE, label_values AS DOUBLE = 0)
     OBSERVE(metric, (TICK() - started) / 1000.0, label_values)
 ENDSUB
 
 ' The value of a counter or a gauge, the sum of a histogram; 0 for label
 ' values not used yet.
-EXPORT FUNC VALUE(metric AS INTEGER, label_values AS VARIANT = 0) AS DOUBLE
+EXPORT FUNC VALUE(metric AS DOUBLE, label_values AS VARIANT = 0) AS DOUBLE
     DIM id AS INTEGER = CLNG(metric)
     DIM kind$ = KindOf$(id)
     DIM key$ = STR$(id) + gSep$ + Joined$(label_values)
     IF NOT MAP.EXISTS(gSeriesIndex, key$) THEN RETURN 0.0
-    DIM s AS INTEGER = CLNG(gSeriesIndex{key$})
+    DIM s AS DOUBLE = gSeriesIndex{key$}
     DIM v AS DOUBLE = gSeriesValue[CLNG(s)]
     RETURN v
 ENDFUNC
 
 ' The number of observations of a histogram.
-EXPORT FUNC OBSERVATIONS(metric AS INTEGER, label_values AS VARIANT = 0) AS DOUBLE
+EXPORT FUNC OBSERVATIONS(metric AS DOUBLE, label_values AS VARIANT = 0) AS DOUBLE
     DIM id AS INTEGER = CLNG(metric)
     IF KindOf$(id) <> "histogram" THEN THROW "METRICS: OBSERVATIONS needs a histogram"
     DIM key$ = STR$(id) + gSep$ + Joined$(label_values)
     IF NOT MAP.EXISTS(gSeriesIndex, key$) THEN RETURN 0
-    DIM s AS INTEGER = CLNG(gSeriesIndex{key$})
+    DIM s AS DOUBLE = gSeriesIndex{key$}
     DIM c AS DOUBLE = gSeriesCount[CLNG(s)]
     RETURN c
 ENDFUNC
@@ -398,7 +398,7 @@ FUNC LabelText$(names_joined$, values_joined$, le$)
     ENDIF
     IF LEN(names) = 0 THEN RETURN ""
     DIM a AS INTEGER = 0
-    DIM c AS INTEGER = 0
+    DIM c AS DOUBLE = 0
     FOR a = 1 TO LEN(names) - 1
         FOR c = a TO 1 STEP -1
             DIM left_name$ = names[c - 1]
@@ -545,14 +545,14 @@ ENDFUNC
 
 ' A JDWEB after middleware, called with the status of the answer
 ' (JDWEB.CURRENT_STATUS()): counts the request and observes its latency.
-EXPORT FUNC WEB_AFTER(request AS MAP, status AS INTEGER) AS MAP
+EXPORT FUNC WEB_AFTER(request AS MAP, status AS DOUBLE) AS MAP
     DIM none AS MAP
     IF NOT MAP.EXISTS(gWeb, "started") THEN RETURN none
     DIM started AS DOUBLE = gWeb{"started"}
     DIM method$ = gWeb{"method"}
     DIM route$ = gWeb{"route"}
-    DIM requests AS INTEGER = CLNG(gWeb{"requests"})
-    DIM seconds AS INTEGER = CLNG(gWeb{"seconds"})
+    DIM requests AS DOUBLE = gWeb{"requests"}
+    DIM seconds AS DOUBLE = gWeb{"seconds"}
     DIM status$ = STR$(CLNG(status))
     INC(requests, 1, [method$, route$, status$])
     OBSERVE(seconds, (TICK() - started) / 1000.0, [method$, route$])

@@ -15,7 +15,7 @@
 EXPORT MODULE YAML
 
 DIM gLines AS ARRAY = []
-DIM gPos AS INTEGER = 0
+DIM gPos AS DOUBLE = 0
 DIM gFlow$ = ""
 DIM gAt AS INTEGER = 0
 
@@ -33,7 +33,7 @@ EXPORT FUNC PARSE_ALL(text$) AS ARRAY
     Source(text$)
     DIM out AS ARRAY = []
     DO
-        DIM at AS INTEGER = Significant()
+        DIM at AS DOUBLE = Significant()
         IF at < 0 THEN EXITDO
         DIM body$ = Body$(at)
         IF body$ = "..." THEN
@@ -90,7 +90,7 @@ SUB Source(text$)
 ENDSUB
 
 ' The index of the next line that carries something, or -1.
-FUNC Significant() AS INTEGER
+FUNC Significant() AS DOUBLE
     DO WHILE gPos < LEN(gLines)
         DIM text$ = gLines[gPos]
         DIM body$ = TRIM$(StripComment$(text$))
@@ -101,11 +101,11 @@ FUNC Significant() AS INTEGER
 ENDFUNC
 
 ' The content of a line without its indentation or trailing comment.
-FUNC Body$(at AS INTEGER)
+FUNC Body$(at AS DOUBLE)
     RETURN RTRIM$(LTRIM$(StripComment$(gLines[at])))
 ENDFUNC
 
-FUNC IndentOf(text$) AS INTEGER
+FUNC IndentOf(text$) AS DOUBLE
     DIM n AS INTEGER = 0
     DO WHILE n < LEN(text$) ANDALSO MID$(text$, n, 1) = " "
         n = n + 1
@@ -141,10 +141,10 @@ ENDFUNC
 ' ── the tree ───────────────────────────────────────────────────
 
 ' The value that starts at the cursor and is indented by at least indent.
-FUNC Node(indent AS INTEGER) AS VARIANT
-    DIM at AS INTEGER = Significant()
+FUNC Node(indent AS DOUBLE) AS VARIANT
+    DIM at AS DOUBLE = Significant()
     IF at < 0 THEN RETURN NONE
-    DIM ind AS INTEGER = IndentOf(gLines[at])
+    DIM ind AS DOUBLE = IndentOf(gLines[at])
     IF ind < indent THEN RETURN NONE
     DIM body$ = Body$(at)
     IF body$ = "---" ORELSE body$ = "..." THEN RETURN NONE
@@ -155,12 +155,12 @@ FUNC Node(indent AS INTEGER) AS VARIANT
     RETURN ScalarOf(body$, at)
 ENDFUNC
 
-FUNC Mapping(indent AS INTEGER) AS MAP
+FUNC Mapping(indent AS DOUBLE) AS MAP
     DIM out AS MAP
     DO
-        DIM at AS INTEGER = Significant()
+        DIM at AS DOUBLE = Significant()
         IF at < 0 THEN EXITDO
-        DIM ind AS INTEGER = IndentOf(gLines[at])
+        DIM ind AS DOUBLE = IndentOf(gLines[at])
         IF ind < indent THEN EXITDO
         DIM body$ = Body$(at)
         IF body$ = "---" ORELSE body$ = "..." THEN EXITDO
@@ -172,10 +172,10 @@ FUNC Mapping(indent AS INTEGER) AS MAP
         DIM rest$ = pair[1]
         gPos = at + 1
         IF rest$ = "" THEN
-            DIM nxt AS INTEGER = Significant()
+            DIM nxt AS DOUBLE = Significant()
             DIM nested AS VARIANT = NONE
             IF nxt >= 0 THEN
-                DIM nind AS INTEGER = IndentOf(gLines[nxt])
+                DIM nind AS DOUBLE = IndentOf(gLines[nxt])
                 DIM nbody$ = Body$(nxt)
                 IF nind > indent THEN
                     nested = Node(nind)
@@ -193,12 +193,12 @@ FUNC Mapping(indent AS INTEGER) AS MAP
     RETURN out
 ENDFUNC
 
-FUNC Sequence(indent AS INTEGER) AS ARRAY
+FUNC Sequence(indent AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = []
     DO
-        DIM at AS INTEGER = Significant()
+        DIM at AS DOUBLE = Significant()
         IF at < 0 THEN EXITDO
-        DIM ind AS INTEGER = IndentOf(gLines[at])
+        DIM ind AS DOUBLE = IndentOf(gLines[at])
         IF ind < indent THEN EXITDO
         DIM body$ = Body$(at)
         IF body$ <> "-" ANDALSO NOT STARTSWITH(body$, "- ") THEN EXITDO
@@ -207,14 +207,14 @@ FUNC Sequence(indent AS INTEGER) AS ARRAY
         DIM item$ = ""
         IF body$ <> "-" THEN item$ = LTRIM$(MID$(body$, 1))
         IF item$ = "" THEN
-            DIM nxt AS INTEGER = Significant()
+            DIM nxt AS DOUBLE = Significant()
             DIM nested AS VARIANT = NONE
             IF nxt >= 0 ANDALSO IndentOf(gLines[nxt]) > ind THEN nested = Node(IndentOf(gLines[nxt]))
             PUSH(out, nested)
         ELSE
             ' The item continues on the following lines at the column its
             ' own content starts in, so the line is read again from there.
-            DIM col AS INTEGER = ind + LEN(body$) - LEN(item$)
+            DIM col AS DOUBLE = ind + LEN(body$) - LEN(item$)
             gLines[at] = SPACE$(col) + item$
             gPos = at
             PUSH(out, Node(col))
@@ -239,10 +239,10 @@ FUNC IsBlockHeader(text$) AS BOOLEAN
 ENDFUNC
 
 ' The lines under a | or > header, folded and chomped as the header asks.
-FUNC BlockScalar$(header$, indent AS INTEGER)
+FUNC BlockScalar$(header$, indent AS DOUBLE)
     DIM fold AS BOOLEAN = LEFT$(header$, 1) = ">"
     DIM chomp$ = "clip"
-    DIM forced AS INTEGER = 0
+    DIM forced AS DOUBLE = 0
     DIM i AS INTEGER = 1
     DO WHILE i < LEN(header$)
         DIM ch$ = MID$(header$, i, 1)
@@ -252,7 +252,7 @@ FUNC BlockScalar$(header$, indent AS INTEGER)
         i = i + 1
     LOOP
     DIM body AS ARRAY = []
-    DIM block_indent AS INTEGER = forced
+    DIM block_indent AS DOUBLE = forced
     DO WHILE gPos < LEN(gLines)
         DIM text$ = RTRIM$(gLines[gPos])
         IF LEN(TRIM$(text$)) = 0 THEN
@@ -260,7 +260,7 @@ FUNC BlockScalar$(header$, indent AS INTEGER)
             gPos = gPos + 1
             CONTINUEDO
         ENDIF
-        DIM ind AS INTEGER = IndentOf(text$)
+        DIM ind AS DOUBLE = IndentOf(text$)
         IF ind <= indent THEN EXITDO
         IF block_indent = 0 THEN block_indent = ind
         IF ind < block_indent THEN EXITDO
@@ -303,7 +303,7 @@ FUNC Shorter(arr AS ARRAY) AS ARRAY
 ENDFUNC
 
 ' A plain, quoted or flow scalar with the type it implies.
-FUNC ScalarOf(text$, at AS INTEGER) AS VARIANT
+FUNC ScalarOf(text$, at AS DOUBLE) AS VARIANT
     DIM body$ = TRIM$(text$)
     IF LEN(body$) = 0 THEN RETURN NONE
     DIM head$ = LEFT$(body$, 1)
@@ -447,14 +447,14 @@ ENDFUNC
 ' ── flow collections ───────────────────────────────────────────
 
 ' A one line [a, b] or {k: v} collection.
-FUNC Flow(text$, at AS INTEGER) AS VARIANT
+FUNC Flow(text$, at AS DOUBLE) AS VARIANT
     gFlow$ = text$
     gAt = 0
     DIM value AS VARIANT = FlowValue(at)
     RETURN value
 ENDFUNC
 
-FUNC FlowValue(at AS INTEGER) AS VARIANT
+FUNC FlowValue(at AS DOUBLE) AS VARIANT
     FlowSkip()
     IF gAt >= LEN(gFlow$) THEN RETURN NONE
     DIM ch$ = MID$(gFlow$, gAt, 1)
@@ -512,7 +512,7 @@ ENDSUB
 
 ' The text up to the next delimiter, trimmed.
 FUNC FlowToken$(stops$)
-    DIM start AS INTEGER = gAt
+    DIM start AS DOUBLE = gAt
     DO WHILE gAt < LEN(gFlow$)
         DIM ch$ = MID$(gFlow$, gAt, 1)
         IF INSTR(stops$, ch$) >= 0 THEN EXITDO
@@ -523,7 +523,7 @@ ENDFUNC
 
 FUNC FlowQuoted$()
     DIM quote$ = MID$(gFlow$, gAt, 1)
-    DIM start AS INTEGER = gAt
+    DIM start AS DOUBLE = gAt
     gAt = gAt + 1
     DO WHILE gAt < LEN(gFlow$)
         DIM ch$ = MID$(gFlow$, gAt, 1)
@@ -537,7 +537,7 @@ FUNC FlowQuoted$()
     RETURN MID$(gFlow$, start, gAt - start)
 ENDFUNC
 
-SUB Fail(reason$, at AS INTEGER)
+SUB Fail(reason$, at AS DOUBLE)
     THROW "YAML line " + STR$(at + 1) + ": " + reason$
 ENDSUB
 
@@ -546,10 +546,10 @@ ENDSUB
 ' The value as YAML text, two spaces per level, with a trailing newline.
 ' opts: "indent" (2), "document" (FALSE) for a leading ---.
 EXPORT FUNC DUMP$(value AS MAP, opts AS VARIANT = 0)
-    DIM step_width AS INTEGER = 2
+    DIM step_width AS DOUBLE = 2
     DIM marker AS BOOLEAN = FALSE
     IF TYPEOF(opts) = "OBJECT" THEN
-        IF MAP.EXISTS(opts, "indent") THEN step_width = CLNG(opts{"indent"})
+        IF MAP.EXISTS(opts, "indent") THEN step_width = opts{"indent"}
         IF MAP.EXISTS(opts, "document") THEN marker = opts{"document"}
     ENDIF
     DIM out$ = ""
@@ -559,7 +559,7 @@ EXPORT FUNC DUMP$(value AS MAP, opts AS VARIANT = 0)
     RETURN out$ + JOIN(lines, CHR$(10)) + CHR$(10)
 ENDFUNC
 
-SUB Emit(lines AS ARRAY, value AS VARIANT, depth AS INTEGER, step_width AS INTEGER)
+SUB Emit(lines AS ARRAY, value AS VARIANT, depth AS DOUBLE, step_width AS DOUBLE)
     DIM pad$ = SPACE$(depth * step_width)
     DIM kind$ = TYPEOF(value)
     IF kind$ = "OBJECT" THEN
@@ -629,7 +629,7 @@ FUNC Multiline(value AS VARIANT) AS BOOLEAN
 ENDFUNC
 
 ' The lines of a block scalar under its header.
-SUB Block(lines AS ARRAY, text$, depth AS INTEGER, step_width AS INTEGER)
+SUB Block(lines AS ARRAY, text$, depth AS DOUBLE, step_width AS DOUBLE)
     DIM pad$ = SPACE$(depth * step_width)
     DIM body AS ARRAY = SPLIT(RTRIM$(text$), CHR$(10))
     DIM i AS INTEGER = 0

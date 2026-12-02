@@ -231,7 +231,7 @@ EXPORT FUNC COOKIE$(name$, value$, opts AS VARIANT = 0)
             ENDIF
         ENDIF
         IF MAP.EXISTS(opts, "max_age") THEN
-            DIM age_v AS INTEGER = CLNG(opts{"max_age"})
+            DIM age_v AS DOUBLE = opts{"max_age"}
             age$ = STR$(CLNG(age_v))
         ENDIF
     ENDIF
@@ -246,7 +246,7 @@ EXPORT FUNC COOKIE$(name$, value$, opts AS VARIANT = 0)
 ENDFUNC
 
 ' A copy of the response that sets a cookie, built by COOKIE$.
-EXPORT FUNC SET_COOKIE(response AS MAP, name$, value$, opts AS INTEGER = 0) AS MAP
+EXPORT FUNC SET_COOKIE(response AS MAP, name$, value$, opts AS DOUBLE = 0) AS MAP
     RETURN HEADER(response, "Set-Cookie", COOKIE$(name$, value$, opts))
 ENDFUNC
 
@@ -279,25 +279,25 @@ FUNC PasswordMatches(pw$, salt$, stored$) AS BOOLEAN
     RETURN SECRET.EQUAL(HASH_PW$(salt$, pw$), stored$)
 ENDFUNC
 
-FUNC AuthRounds() AS INTEGER
+FUNC AuthRounds() AS DOUBLE
     IF NOT MAP.EXISTS(gSessionConf, "auth_rounds") THEN RETURN 600000
-    DIM rounds AS INTEGER = CLNG(gSessionConf{"auth_rounds"})
+    DIM rounds AS DOUBLE = gSessionConf{"auth_rounds"}
     RETURN rounds
 ENDFUNC
 
 ' The signed-in user's name, or "". A sign-in unused for longer than the
 ' "auth_ttl" setting is removed; each use keeps it alive.
-EXPORT FUNC AUTH_USER$(db AS INTEGER, request AS MAP)
+EXPORT FUNC AUTH_USER$(db AS DOUBLE, request AS MAP)
     DIM token$ = COOKIE_VAL$(request, "jdwsession")
     IF LEN(token$) = 0 THEN RETURN ""
-    DIM now_s AS INTEGER = SessionNow()
+    DIM now_s AS DOUBLE = SessionNow()
     DIM now$ = STR$(CLNG(now_s))
     DIM rows AS ARRAY = SQL.TABLE(db, "SELECT username, COALESCE(last_seen, " + now$ + "), last_seen IS NULL FROM sessions WHERE token = '" + ESC$(token$) + "'")
     IF LEN(rows) = 0 THEN RETURN ""
     DIM who$ = rows[0, 0]
-    DIM seen AS INTEGER = rows[0, 1]
-    DIM never AS INTEGER = rows[0, 2]
-    DIM ttl AS INTEGER = CLNG(gSessionConf{"auth_ttl"})
+    DIM seen AS DOUBLE = rows[0, 1]
+    DIM never AS DOUBLE = rows[0, 2]
+    DIM ttl AS DOUBLE = gSessionConf{"auth_ttl"}
     IF ttl > 0 ANDALSO now_s - seen > ttl THEN
         SQL.EXEC(db, "DELETE FROM sessions WHERE token = '" + ESC$(token$) + "'")
         RETURN ""
@@ -317,7 +317,7 @@ ENDFUNC
 ' the one to pass: it tells the client to fetch the new location with GET
 ' instead of sending the body again, which a route that only takes GET
 ' answers with 405.
-EXPORT FUNC REDIRECT_TO(loc$, status AS INTEGER = 302) AS MAP
+EXPORT FUNC REDIRECT_TO(loc$, status AS DOUBLE = 302) AS MAP
     RETURN { "__http_status": status, "__http_headers": { "Location": loc$ }, "__http_body": "" }
 ENDFUNC
 
@@ -326,7 +326,7 @@ EXPORT FUNC SEE_OTHER(loc$) AS MAP
     RETURN REDIRECT_TO(loc$, 303)
 ENDFUNC
 
-EXPORT SUB AUTH_INIT(db AS INTEGER)
+EXPORT SUB AUTH_INIT(db AS DOUBLE)
     SQL.EXEC(db, "CREATE TABLE IF NOT EXISTS users (" + _
         "id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, " + _
         "salt TEXT, pass_hash TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
@@ -338,7 +338,7 @@ EXPORT SUB AUTH_INIT(db AS INTEGER)
     SQL.EXEC(db, "UPDATE sessions SET last_seen = " + STR$(CLNG(SessionNow())) + " WHERE last_seen IS NULL")
 ENDSUB
 
-EXPORT FUNC AUTH_LOGIN(db AS INTEGER, request AS MAP, secure AS BOOLEAN) AS MAP
+EXPORT FUNC AUTH_LOGIN(db AS DOUBLE, request AS MAP, secure AS BOOLEAN) AS MAP
     DIM raw_body AS STRING = request{"body"}
     DIM body AS MAP = JSON.PARSE(raw_body)
     DIM name$ = FIELD$(body, "name")
@@ -351,16 +351,16 @@ EXPORT FUNC AUTH_LOGIN(db AS INTEGER, request AS MAP, secure AS BOOLEAN) AS MAP
     DIM known AS ARRAY = SQL.TABLE(db, pick$)
     IF LEN(known) = 0 THEN
         DIM cnt AS ARRAY = SQL.TABLE(db, "SELECT COUNT(*) FROM users")
-        DIM n_users AS INTEGER = cnt[0, 0]
+        DIM n_users AS DOUBLE = cnt[0, 0]
         IF n_users > 0 THEN RETURN { "error": "unknown user" }
         SQL.EXEC(db, "INSERT INTO users (name) VALUES ('" + ESC$(name$) + "')")
     ENDIF
     DIM rows AS ARRAY = SQL.TABLE(db, pick$)
-    DIM uid AS INTEGER = rows[0, 0]
+    DIM uid AS DOUBLE = rows[0, 0]
     DIM name2$ = rows[0, 1]
     DIM stored_salt$ = rows[0, 2]
     DIM stored_hash$ = rows[0, 3]
-    DIM no_hash AS INTEGER = rows[0, 4]
+    DIM no_hash AS DOUBLE = rows[0, 4]
 
     ' A password is kept as SECRET.HASH$. A row from the older salted SHA-256
     ' scheme, or one hashed with fewer rounds than auth_rounds, is hashed
@@ -386,7 +386,7 @@ EXPORT FUNC AUTH_LOGIN(db AS INTEGER, request AS MAP, secure AS BOOLEAN) AS MAP
         "__http_body": JSON.STRINGIFY$({ "ok": TRUE, "name": name2$ }) }
 ENDFUNC
 
-EXPORT FUNC AUTH_LOGOUT(db AS INTEGER, request AS MAP) AS MAP
+EXPORT FUNC AUTH_LOGOUT(db AS DOUBLE, request AS MAP) AS MAP
     DIM token$ = COOKIE_VAL$(request, "jdwsession")
     IF LEN(token$) > 0 THEN SQL.EXEC(db, "DELETE FROM sessions WHERE token = '" + ESC$(token$) + "'")
     DIM gone AS MAP
@@ -404,12 +404,12 @@ ENDFUNC
 
 ' The sign-ins unused for longer than the "auth_ttl" setting removed; the
 ' number removed.
-EXPORT FUNC AUTH_CLEANUP(db AS INTEGER) AS INTEGER
-    DIM ttl AS INTEGER = CLNG(gSessionConf{"auth_ttl"})
+EXPORT FUNC AUTH_CLEANUP(db AS DOUBLE) AS INTEGER
+    DIM ttl AS DOUBLE = gSessionConf{"auth_ttl"}
     IF ttl <= 0 THEN RETURN 0
     DIM limit$ = STR$(CLNG(SessionNow() - ttl))
     DIM counted AS ARRAY = SQL.TABLE(db, "SELECT COUNT(*) FROM sessions WHERE last_seen < " + limit$)
-    DIM removed AS INTEGER = counted[0, 0]
+    DIM removed AS DOUBLE = counted[0, 0]
     SQL.EXEC(db, "DELETE FROM sessions WHERE last_seen < " + limit$)
     RETURN CLNG(removed)
 ENDFUNC
@@ -417,13 +417,13 @@ ENDFUNC
 ' ---- responses ----
 
 ' A response with a body, a status (200) and a content type (HTML).
-EXPORT FUNC REPLY(body$, status AS INTEGER = 200, content_type$ = "text/html; charset=utf-8") AS MAP
+EXPORT FUNC REPLY(body$, status AS DOUBLE = 200, content_type$ = "text/html; charset=utf-8") AS MAP
     DIM hs AS MAP
     RETURN {"__http_status": status, "__http_content_type": content_type$, "__http_body": body$, "__http_headers": hs}
 ENDFUNC
 
 ' A value sent as JSON with a status (200).
-EXPORT FUNC REPLY_JSON(value AS MAP, status AS INTEGER = 200) AS MAP
+EXPORT FUNC REPLY_JSON(value AS MAP, status AS DOUBLE = 200) AS MAP
     RETURN REPLY(JSON.STRINGIFY$(value), status, "application/json; charset=utf-8")
 ENDFUNC
 
@@ -490,7 +490,7 @@ ENDFUNC
 
 ' Any handler answer as a rich response: a string is HTML, a map or an array
 ' without __http_status is JSON, both with the given status.
-FUNC NormalizeStatus(value AS VARIANT, status AS INTEGER) AS MAP
+FUNC NormalizeStatus(value AS VARIANT, status AS DOUBLE) AS MAP
     DIM kind$ = TYPEOF(value)
     IF kind$ = "OBJECT" THEN
         IF MAP.EXISTS(value, "__http_status") THEN RETURN value
@@ -503,7 +503,7 @@ ENDFUNC
 
 ' ---- requests ----
 
-FUNC HexNibble(c$) AS INTEGER
+FUNC HexNibble(c$) AS DOUBLE
     DIM code_n AS INTEGER = ASC(UCASE$(c$))
     IF code_n >= 48 ANDALSO code_n <= 57 THEN RETURN code_n - 48
     IF code_n >= 65 ANDALSO code_n <= 70 THEN RETURN code_n - 55
@@ -615,8 +615,8 @@ EXPORT SUB ON_ERROR(handler)
 ENDSUB
 
 ' The status of the response an AFTER function is called for.
-EXPORT FUNC CURRENT_STATUS() AS INTEGER
-    DIM st AS INTEGER = CLNG(gCurrent{"status"})
+EXPORT FUNC CURRENT_STATUS() AS DOUBLE
+    DIM st AS DOUBLE = gCurrent{"status"}
     RETURN st
 ENDFUNC
 
@@ -644,7 +644,7 @@ FUNC MatchRoute(pattern$, path$) AS MAP
     DIM ps AS ARRAY = Segments(pattern$)
     DIM xs AS ARRAY = Segments(path$)
     DIM k AS INTEGER = 0
-    DIM j AS INTEGER = 0
+    DIM j AS DOUBLE = 0
     FOR k = 0 TO LEN(ps) - 1
         DIM seg$ = ps[k]
         IF LEFT$(seg$, 1) = "*" THEN
@@ -695,7 +695,7 @@ FUNC CallHandler(handler, request AS MAP) AS MAP
 ENDFUNC
 
 FUNC MimeOf$(name$)
-    DIM dot_at AS INTEGER = -1
+    DIM dot_at AS DOUBLE = -1
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(name$) - 1
         IF MID$(name$, k, 1) = "." THEN dot_at = k
@@ -761,8 +761,8 @@ ENDFUNC
 
 ' ---- sessions ----
 
-FUNC SessionNow() AS INTEGER
-    DIM clock_shift AS INTEGER = CLNG(gSessionConf{"clock_shift"})
+FUNC SessionNow() AS DOUBLE
+    DIM clock_shift AS DOUBLE = gSessionConf{"clock_shift"}
     RETURN INT(NOW_EPOCH()) + clock_shift
 ENDFUNC
 
@@ -798,7 +798,7 @@ EXPORT SUB SESSION_CONFIG(opts AS MAP)
             DIM held_sid$ = held[k]
             DropHeld(held_sid$)
         NEXT k
-        DIM db AS INTEGER = CLNG(gSessionConf{"db"})
+        DIM db AS DOUBLE = gSessionConf{"db"}
         IF db <> 0 THEN
             SQL.EXEC(db, "CREATE TABLE IF NOT EXISTS jdweb_sessions (id TEXT PRIMARY KEY, " + _
                 "data TEXT NOT NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL)")
@@ -807,7 +807,7 @@ EXPORT SUB SESSION_CONFIG(opts AS MAP)
 ENDSUB
 
 ' Moves the session clock by shift_seconds, for tests of expiry.
-EXPORT SUB SESSION_CLOCK(shift_seconds AS INTEGER)
+EXPORT SUB SESSION_CLOCK(shift_seconds AS DOUBLE)
     gSessionConf{"clock_shift"} = shift_seconds
 ENDSUB
 
@@ -819,7 +819,7 @@ ENDSUB
 
 SUB ForgetSession(sid$)
     DropHeld(sid$)
-    DIM db AS INTEGER = CLNG(gSessionConf{"db"})
+    DIM db AS DOUBLE = gSessionConf{"db"}
     IF db <> 0 THEN SQL.EXEC(db, "DELETE FROM jdweb_sessions WHERE id = '" + ESC$(sid$) + "'")
 ENDSUB
 
@@ -827,13 +827,13 @@ ENDSUB
 ' store when it is kept there.
 FUNC HeldOrLoaded(sid$) AS BOOLEAN
     IF MAP.EXISTS(gSessions, sid$) THEN RETURN TRUE
-    DIM db AS INTEGER = CLNG(gSessionConf{"db"})
+    DIM db AS DOUBLE = gSessionConf{"db"}
     IF db = 0 THEN RETURN FALSE
     DIM rows AS ARRAY = SQL.TABLE(db, "SELECT data, created, seen FROM jdweb_sessions WHERE id = '" + ESC$(sid$) + "'")
     IF LEN(rows) = 0 THEN RETURN FALSE
     DIM data$ = rows[0, 0]
-    DIM created AS INTEGER = rows[0, 1]
-    DIM seen AS INTEGER = rows[0, 2]
+    DIM created AS DOUBLE = rows[0, 1]
+    DIM seen AS DOUBLE = rows[0, 2]
     DIM loaded AS VARIANT = JSON.PARSE(data$)
     IF TYPEOF(loaded) <> "OBJECT" THEN RETURN FALSE
     gSessions{sid$} = loaded
@@ -843,21 +843,21 @@ FUNC HeldOrLoaded(sid$) AS BOOLEAN
 ENDFUNC
 
 SUB SaveSession(sid$)
-    DIM db AS INTEGER = CLNG(gSessionConf{"db"})
+    DIM db AS DOUBLE = gSessionConf{"db"}
     IF db <> 0 ANDALSO MAP.EXISTS(gSessions, sid$) THEN
         DIM data AS MAP = gSessions{sid$}
-        DIM created AS INTEGER = CLNG(gSessionCreated{sid$})
-        DIM seen AS INTEGER = CLNG(gSessionSeen{sid$})
+        DIM created AS DOUBLE = gSessionCreated{sid$}
+        DIM seen AS DOUBLE = gSessionSeen{sid$}
         SQL.EXEC(db, "INSERT OR REPLACE INTO jdweb_sessions (id, data, created, seen) VALUES ('" + _
             ESC$(sid$) + "', '" + ESC$(JSON.STRINGIFY$(data)) + "', " + STR$(CLNG(created)) + ", " + STR$(CLNG(seen)) + ")")
     ENDIF
 ENDSUB
 
-FUNC IsExpired(sid$, now_s AS INTEGER) AS BOOLEAN
-    DIM ttl AS INTEGER = CLNG(gSessionConf{"ttl"})
-    DIM lifetime AS INTEGER = CLNG(gSessionConf{"lifetime"})
-    DIM seen AS INTEGER = CLNG(gSessionSeen{sid$})
-    DIM created AS INTEGER = CLNG(gSessionCreated{sid$})
+FUNC IsExpired(sid$, now_s AS DOUBLE) AS BOOLEAN
+    DIM ttl AS DOUBLE = gSessionConf{"ttl"}
+    DIM lifetime AS DOUBLE = gSessionConf{"lifetime"}
+    DIM seen AS DOUBLE = gSessionSeen{sid$}
+    DIM created AS DOUBLE = gSessionCreated{sid$}
     IF ttl > 0 ANDALSO now_s - seen > ttl THEN RETURN TRUE
     IF lifetime > 0 ANDALSO now_s - created > lifetime THEN RETURN TRUE
     RETURN FALSE
@@ -873,7 +873,7 @@ FUNC LiveSid$(request AS MAP)
     DIM sid$ = COOKIE_VAL$(request, SessionCookie$())
     IF sid$ = "" THEN RETURN ""
     IF NOT HeldOrLoaded(sid$) THEN RETURN ""
-    DIM now_s AS INTEGER = SessionNow()
+    DIM now_s AS DOUBLE = SessionNow()
     IF IsExpired(sid$, now_s) THEN
         ForgetSession(sid$)
         RETURN ""
@@ -891,7 +891,7 @@ EXPORT FUNC SESSION(request AS MAP) AS MAP
     IF sid$ = "" THEN
         sid$ = SECRET.TOKEN$()
         DIM fresh AS MAP
-        DIM now_s AS INTEGER = SessionNow()
+        DIM now_s AS DOUBLE = SessionNow()
         gSessions{sid$} = fresh
         gSessionCreated{sid$} = now_s
         gSessionSeen{sid$} = now_s
@@ -913,13 +913,13 @@ EXPORT FUNC SESSION_ROTATE(request AS MAP) AS MAP
         DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(names) - 1
             DIM key$ = names[k]
-            DIM v AS INTEGER = CLNG(kept{key$})
+            DIM v AS DOUBLE = kept{key$}
             moved{key$} = v
         NEXT k
         ForgetSession(old$)
     ENDIF
     DIM sid$ = SECRET.TOKEN$()
-    DIM now_s AS INTEGER = SessionNow()
+    DIM now_s AS DOUBLE = SessionNow()
     gSessions{sid$} = moved
     gSessionCreated{sid$} = now_s
     gSessionSeen{sid$} = now_s
@@ -944,10 +944,10 @@ ENDSUB
 ' The expired sessions removed from memory and from the database store; the
 ' number removed.
 EXPORT FUNC SESSION_CLEANUP() AS INTEGER
-    DIM now_s AS INTEGER = SessionNow()
-    DIM ttl AS INTEGER = CLNG(gSessionConf{"ttl"})
-    DIM lifetime AS INTEGER = CLNG(gSessionConf{"lifetime"})
-    DIM removed AS INTEGER = 0
+    DIM now_s AS DOUBLE = SessionNow()
+    DIM ttl AS DOUBLE = gSessionConf{"ttl"}
+    DIM lifetime AS DOUBLE = gSessionConf{"lifetime"}
+    DIM removed AS DOUBLE = 0
     DIM ids AS ARRAY = MAP.KEYS(gSessionSeen)
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(ids) - 1
@@ -957,7 +957,7 @@ EXPORT FUNC SESSION_CLEANUP() AS INTEGER
             removed = removed + 1
         ENDIF
     NEXT k
-    DIM db AS INTEGER = CLNG(gSessionConf{"db"})
+    DIM db AS DOUBLE = gSessionConf{"db"}
     IF db <> 0 ANDALSO (ttl > 0 ORELSE lifetime > 0) THEN
         DIM where$ = "0"
         IF ttl > 0 THEN where$ = where$ + " OR seen < " + STR$(CLNG(now_s - ttl))
@@ -1089,7 +1089,7 @@ FUNC Finish(request AS MAP, response AS MAP) AS MAP
     FOR k = 0 TO LEN(gAfterIds) - 1
         DIM akey$ = gAfterIds[k]
         DIM afn = gAfterFns{akey$}
-        DIM status_now AS INTEGER = CLNG(out{"__http_status"})
+        DIM status_now AS DOUBLE = out{"__http_status"}
         gCurrent{"status"} = status_now
         DIM after_value AS VARIANT = afn(request)
         IF TYPEOF(after_value) = "OBJECT" THEN
@@ -1106,8 +1106,8 @@ FUNC Finish(request AS MAP, response AS MAP) AS MAP
             ENDIF
         ENDIF
     NEXT k
-    DIM ended AS INTEGER = 0
-    IF MAP.EXISTS(gCurrent, "sid_end") THEN ended = CLNG(gCurrent{"sid_end"})
+    DIM ended AS DOUBLE = 0
+    IF MAP.EXISTS(gCurrent, "sid_end") THEN ended = gCurrent{"sid_end"}
     DIM sid$ = ""
     IF MAP.EXISTS(gCurrent, "sid_new") THEN sid$ = gCurrent{"sid_new"}
     DIM used$ = ""
@@ -1145,9 +1145,9 @@ EXPORT FUNC DISPATCH(request AS MAP) AS MAP
     gCurrent{"sid_new"} = ""
     gCurrent{"sid_used"} = ""
     gCurrent{"sid_end"} = 0
-    DIM last_sweep AS INTEGER = CLNG(gSessionConf{"last_cleanup"})
+    DIM last_sweep AS DOUBLE = gSessionConf{"last_cleanup"}
     IF SessionNow() - last_sweep >= 300 THEN
-        DIM swept AS INTEGER = SESSION_CLEANUP()
+        DIM swept AS DOUBLE = SESSION_CLEANUP()
     ENDIF
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gBeforeIds) - 1
@@ -1199,7 +1199,7 @@ EXPORT SUB MOUNT()
 ENDSUB
 
 ' The server started on port with the routes mounted; TRUE when it runs.
-EXPORT FUNC LISTEN(port AS INTEGER, host$ = "127.0.0.1") AS BOOLEAN
+EXPORT FUNC LISTEN(port AS DOUBLE, host$ = "127.0.0.1") AS BOOLEAN
     MOUNT()
     RETURN HTTP.SERVER.START(port, host$)
 ENDFUNC
@@ -1260,7 +1260,7 @@ ENDFUNC
 ' A request to the app running in this process on port, as a map with
 ' "status", "body" and "headers" (lower-case names). headers is a map of
 ' request headers; a Content-Type among them sets the body's type.
-EXPORT FUNC FETCH(port AS INTEGER, method$, path$, body$ = "", headers AS VARIANT = 0) AS MAP
+EXPORT FUNC FETCH(port AS DOUBLE, method$, path$, body$ = "", headers AS VARIANT = 0) AS MAP
     HTTP.CLEARHEADERS()
     HTTP.CLEARCOOKIES()
     DIM ct$ = "application/json"

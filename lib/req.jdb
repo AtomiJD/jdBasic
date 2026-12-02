@@ -56,12 +56,12 @@ EXPORT SUB BASIC(s AS MAP, user$, pass$)
     HEADER(s, "Authorization", "Basic " + CODEC.BASE64_ENCODE$(user$ + ":" + pass$))
 ENDSUB
 
-EXPORT SUB TIMEOUT(s AS MAP, seconds AS INTEGER)
+EXPORT SUB TIMEOUT(s AS MAP, seconds AS DOUBLE)
     s{"timeout"} = seconds
 ENDSUB
 
 ' attempts counts the first try; 3 means one call and two retries.
-EXPORT SUB RETRIES(s AS MAP, attempts AS INTEGER, base_ms AS INTEGER)
+EXPORT SUB RETRIES(s AS MAP, attempts AS DOUBLE, base_ms AS DOUBLE)
     s{"attempts"} = attempts
     s{"backoff_ms"} = base_ms
 ENDSUB
@@ -138,9 +138,9 @@ ENDFUNC
 ' place, repeating it as the retry settings allow. Returns the response map.
 EXPORT FUNC SEND(s AS MAP, method$, path$, body$ = "", content_type$ = "application/json", query AS VARIANT = 0) AS MAP
     DIM url$ = FullUrl$(s, path$, query)
-    DIM attempts AS INTEGER = CLNG(s{"attempts"})
+    DIM attempts AS DOUBLE = s{"attempts"}
     IF attempts < 1 THEN attempts = 1
-    DIM wait_ms AS INTEGER = CLNG(s{"backoff_ms"})
+    DIM wait_ms AS DOUBLE = s{"backoff_ms"}
     DIM r AS VARIANT = 0
     DIM attempt AS INTEGER = 1
     DO
@@ -282,7 +282,7 @@ EXPORT FUNC GET(s AS MAP, path$, query AS VARIANT = 0) AS MAP
     RETURN SEND(s, "GET", path$, "", "application/json", query)
 ENDFUNC
 
-EXPORT FUNC DEL(s AS VARIANT, path$, query AS INTEGER = 0) AS VARIANT
+EXPORT FUNC DEL(s AS VARIANT, path$, query AS DOUBLE = 0) AS VARIANT
     RETURN SEND(s, "DELETE", path$, "", "application/json", query)
 ENDFUNC
 
@@ -350,7 +350,7 @@ ENDFUNC
 
 FUNC BaseName$(path$)
     DIM name$ = path$
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     FOR i = LEN(path$) - 1 TO 0 STEP -1
         DIM ch$ = MID$(path$, i, 1)
         IF ch$ = "/" OR ch$ = CHR$(92) THEN

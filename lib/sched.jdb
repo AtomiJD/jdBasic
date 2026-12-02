@@ -53,13 +53,13 @@ DIM gHalt AS BOOLEAN = FALSE
 
 ' ------------------------------------------------------------------ numbers
 
-FUNC FloorOf(value_in AS DOUBLE) AS INTEGER
-    DIM q AS INTEGER = INT(value_in)
+FUNC FloorOf(value_in AS DOUBLE) AS DOUBLE
+    DIM q AS DOUBLE = INT(value_in)
     IF q > value_in THEN q = q - 1
     RETURN q
 ENDFUNC
 
-FUNC CeilOf(value_in AS DOUBLE) AS INTEGER
+FUNC CeilOf(value_in AS DOUBLE) AS DOUBLE
     RETURN -FloorOf(-value_in)
 ENDFUNC
 
@@ -74,7 +74,7 @@ ENDFUNC
 
 ' ------------------------------------------------------------------ parsing
 
-FUNC ValueOf(tok$, low AS INTEGER, high AS INTEGER, names$, name_base AS INTEGER, field$) AS INTEGER
+FUNC ValueOf(tok$, low AS DOUBLE, high AS DOUBLE, names$, name_base AS DOUBLE, field$) AS DOUBLE
     DIM up$ = UCASE$(TRIM$(tok$))
     IF names$ <> "" ANDALSO LEN(up$) = 3 THEN
         DIM at AS INTEGER = INSTR(names$, up$)
@@ -87,7 +87,7 @@ FUNC ValueOf(tok$, low AS INTEGER, high AS INTEGER, names$, name_base AS INTEGER
 ENDFUNC
 
 ' One mark per value from 0 to high; index 0 of the day field marks L.
-FUNC FieldFlags$(text_in$, low AS INTEGER, high AS INTEGER, names$, name_base AS INTEGER, field$, allow_last AS BOOLEAN)
+FUNC FieldFlags$(text_in$, low AS DOUBLE, high AS DOUBLE, names$, name_base AS DOUBLE, field$, allow_last AS BOOLEAN)
     DIM marks AS ARRAY = []
     DIM k AS INTEGER = 0
     FOR k = 0 TO high
@@ -111,8 +111,8 @@ FUNC FieldFlags$(text_in$, low AS INTEGER, high AS INTEGER, names$, name_base AS
             IF stride < 1 THEN THROW "SCHED: a step of 0 in the " + field$ + " field"
             base$ = LEFT$(part$, slash)
         ENDIF
-        DIM first_v AS INTEGER = low
-        DIM last_v AS INTEGER = high
+        DIM first_v AS DOUBLE = low
+        DIM last_v AS DOUBLE = high
         IF base$ <> "*" THEN
             DIM dash AS INTEGER = INSTR(base$, "-")
             IF dash > 0 THEN
@@ -124,7 +124,7 @@ FUNC FieldFlags$(text_in$, low AS INTEGER, high AS INTEGER, names$, name_base AS
                 IF slash < 0 THEN last_v = first_v
             ENDIF
         ENDIF
-        DIM v AS INTEGER = first_v
+        DIM v AS DOUBLE = first_v
         DO WHILE v <= last_v
             marks[v] = 1
             v = v + stride
@@ -227,7 +227,7 @@ ENDFUNC
 
 ' ---------------------------------------------------------------- searching
 
-FUNC DayMatches(flags$, yy AS INTEGER, mm AS INTEGER, dd AS INTEGER, wd AS INTEGER) AS BOOLEAN
+FUNC DayMatches(flags$, yy AS DOUBLE, mm AS DOUBLE, dd AS DOUBLE, wd AS DOUBLE) AS BOOLEAN
     DIM dom_ok AS BOOLEAN = MID$(flags$, DOM_AT + dd, 1) = "1"
     IF NOT dom_ok ANDALSO MID$(flags$, DOM_AT, 1) = "1" ANDALSO dd = DT.DAYS_IN(yy, mm) THEN dom_ok = TRUE
     DIM dow_ok AS BOOLEAN = MID$(flags$, DOW_AT + wd, 1) = "1"
@@ -237,18 +237,18 @@ ENDFUNC
 
 FUNC NextCron(flags$, t AS DOUBLE, offset AS DOUBLE) AS DOUBLE
     DIM shift_s AS DOUBLE = offset * 3600.0
-    DIM first_min AS INTEGER = FloorOf((t + shift_s) / 60) * 60 + 60
-    DIM day_no AS INTEGER = FloorOf(first_min / 86400)
-    DIM rest AS INTEGER = first_min - day_no * 86400
-    DIM start_hour AS INTEGER = FloorOf(rest / 3600)
-    DIM start_minute AS INTEGER = FloorOf((rest - start_hour * 3600) / 60)
-    DIM last_day AS INTEGER = day_no + SEARCH_DAYS
+    DIM first_min AS DOUBLE = FloorOf((t + shift_s) / 60) * 60 + 60
+    DIM day_no AS DOUBLE = FloorOf(first_min / 86400)
+    DIM rest AS DOUBLE = first_min - day_no * 86400
+    DIM start_hour AS DOUBLE = FloorOf(rest / 3600)
+    DIM start_minute AS DOUBLE = FloorOf((rest - start_hour * 3600) / 60)
+    DIM last_day AS DOUBLE = day_no + SEARCH_DAYS
     DO WHILE day_no <= last_day
         DIM p AS MAP = DT.PARTS(day_no * 86400)
-        DIM yy AS INTEGER = CLNG(p{"year"})
-        DIM mm AS INTEGER = CLNG(p{"month"})
-        DIM dd AS INTEGER = CLNG(p{"day"})
-        DIM wd AS INTEGER = CLNG(p{"weekday"})
+        DIM yy AS DOUBLE = p{"year"}
+        DIM mm AS DOUBLE = p{"month"}
+        DIM dd AS DOUBLE = p{"day"}
+        DIM wd AS DOUBLE = p{"weekday"}
         IF MID$(flags$, MONTH_AT + mm, 1) <> "1" THEN
             day_no = day_no + DT.DAYS_IN(yy, mm) - dd + 1
             start_hour = 0
@@ -256,11 +256,11 @@ FUNC NextCron(flags$, t AS DOUBLE, offset AS DOUBLE) AS DOUBLE
             CONTINUEDO
         ENDIF
         IF DayMatches(flags$, yy, mm, dd, wd) THEN
-            DIM hh AS INTEGER = 0
-            DIM mi AS INTEGER = 0
+            DIM hh AS DOUBLE = 0
+            DIM mi AS DOUBLE = 0
             FOR hh = start_hour TO 23
                 IF MID$(flags$, HOUR_AT + hh, 1) = "1" THEN
-                    DIM mi_from AS INTEGER = 0
+                    DIM mi_from AS DOUBLE = 0
                     IF hh = start_hour THEN mi_from = start_minute
                     FOR mi = mi_from TO 59
                         IF MID$(flags$, MINUTE_AT + mi, 1) = "1" THEN RETURN day_no * 86400 + hh * 3600 + mi * 60 - shift_s
@@ -277,18 +277,18 @@ ENDFUNC
 
 FUNC PrevCron(flags$, t AS DOUBLE, offset AS DOUBLE) AS DOUBLE
     DIM shift_s AS DOUBLE = offset * 3600.0
-    DIM last_min AS INTEGER = CeilOf((t + shift_s) / 60) * 60 - 60
-    DIM day_no AS INTEGER = FloorOf(last_min / 86400)
-    DIM rest AS INTEGER = last_min - day_no * 86400
-    DIM start_hour AS INTEGER = FloorOf(rest / 3600)
-    DIM start_minute AS INTEGER = FloorOf((rest - start_hour * 3600) / 60)
-    DIM first_day AS INTEGER = day_no - SEARCH_DAYS
+    DIM last_min AS DOUBLE = CeilOf((t + shift_s) / 60) * 60 - 60
+    DIM day_no AS DOUBLE = FloorOf(last_min / 86400)
+    DIM rest AS DOUBLE = last_min - day_no * 86400
+    DIM start_hour AS DOUBLE = FloorOf(rest / 3600)
+    DIM start_minute AS DOUBLE = FloorOf((rest - start_hour * 3600) / 60)
+    DIM first_day AS DOUBLE = day_no - SEARCH_DAYS
     DO WHILE day_no >= first_day
         DIM p AS MAP = DT.PARTS(day_no * 86400)
-        DIM yy AS INTEGER = CLNG(p{"year"})
-        DIM mm AS INTEGER = CLNG(p{"month"})
-        DIM dd AS INTEGER = CLNG(p{"day"})
-        DIM wd AS INTEGER = CLNG(p{"weekday"})
+        DIM yy AS DOUBLE = p{"year"}
+        DIM mm AS DOUBLE = p{"month"}
+        DIM dd AS DOUBLE = p{"day"}
+        DIM wd AS DOUBLE = p{"weekday"}
         IF MID$(flags$, MONTH_AT + mm, 1) <> "1" THEN
             day_no = day_no - dd
             start_hour = 23
@@ -296,11 +296,11 @@ FUNC PrevCron(flags$, t AS DOUBLE, offset AS DOUBLE) AS DOUBLE
             CONTINUEDO
         ENDIF
         IF DayMatches(flags$, yy, mm, dd, wd) THEN
-            DIM hh AS INTEGER = 0
-            DIM mi AS INTEGER = 0
+            DIM hh AS DOUBLE = 0
+            DIM mi AS DOUBLE = 0
             FOR hh = start_hour TO 0 STEP -1
                 IF MID$(flags$, HOUR_AT + hh, 1) = "1" THEN
-                    DIM mi_from AS INTEGER = 59
+                    DIM mi_from AS DOUBLE = 59
                     IF hh = start_hour THEN mi_from = start_minute
                     FOR mi = mi_from TO 0 STEP -1
                         IF MID$(flags$, MINUTE_AT + mi, 1) = "1" THEN RETURN day_no * 86400 + hh * 3600 + mi * 60 - shift_s
@@ -340,9 +340,9 @@ EXPORT FUNC PREVRUN(when$, t AS DOUBLE, offset AS DOUBLE = 0) AS DOUBLE
     RETURN PrevOf(when$, t, offset)
 ENDFUNC
 
-EXPORT FUNC UPCOMING(when$, t AS DOUBLE, n AS INTEGER, offset AS INTEGER = 0) AS ARRAY
+EXPORT FUNC UPCOMING(when$, t AS DOUBLE, n AS DOUBLE, offset AS DOUBLE = 0) AS ARRAY
     DIM out AS ARRAY = []
-    DIM stride AS INTEGER = EverySeconds(when$)
+    DIM stride AS DOUBLE = EverySeconds(when$)
     DIM flags$ = ""
     IF stride = 0 THEN flags$ = Expand$(when$)
     DIM at AS DOUBLE = t
@@ -359,10 +359,10 @@ EXPORT FUNC UPCOMING(when$, t AS DOUBLE, n AS INTEGER, offset AS INTEGER = 0) AS
 ENDFUNC
 
 ' TRUE when t falls in a run minute (a run second for an interval).
-EXPORT FUNC MATCHES(when$, t AS DOUBLE, offset AS INTEGER = 0) AS BOOLEAN
+EXPORT FUNC MATCHES(when$, t AS DOUBLE, offset AS DOUBLE = 0) AS BOOLEAN
     DIM stride AS DOUBLE = EverySeconds(when$)
     IF stride > 0 THEN
-        DIM whole AS INTEGER = FloorOf(t)
+        DIM whole AS DOUBLE = FloorOf(t)
         RETURN NextOf(when$, whole - 1, offset) = whole
     ENDIF
     DIM shift_s AS DOUBLE = offset * 3600.0
@@ -373,7 +373,7 @@ ENDFUNC
 EXPORT FUNC PROBLEM$(when$)
     DIM msg$ = ""
     TRY
-        DIM stride AS INTEGER = EverySeconds(when$)
+        DIM stride AS DOUBLE = EverySeconds(when$)
         IF stride = 0 THEN
             DIM flags$ = Expand$(when$)
         ENDIF
@@ -389,7 +389,7 @@ ENDFUNC
 
 ' ---------------------------------------------------------------- job loop
 
-FUNC SlotOf(name$) AS INTEGER
+FUNC SlotOf(name$) AS DOUBLE
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gJobNames) - 1
         IF gActive[k] = 1 ANDALSO gJobNames[k] = name$ THEN RETURN k
@@ -397,13 +397,13 @@ FUNC SlotOf(name$) AS INTEGER
     RETURN -1
 ENDFUNC
 
-FUNC KnownSlot(name$) AS INTEGER
-    DIM k AS INTEGER = SlotOf(name$)
+FUNC KnownSlot(name$) AS DOUBLE
+    DIM k AS DOUBLE = SlotOf(name$)
     IF k < 0 THEN THROW "SCHED: no job named " + name$
     RETURN k
 ENDFUNC
 
-SUB LogNote(lvl$, message$, name$, due_at AS DOUBLE, tries AS INTEGER, error_text$)
+SUB LogNote(lvl$, message$, name$, due_at AS DOUBLE, tries AS DOUBLE, error_text$)
     IF NOT gHasLogger THEN RETURN
     DIM fields AS MAP
     fields{"job"} = name$
@@ -423,7 +423,7 @@ EXPORT SUB JOB(name$, when$, fn, opts AS VARIANT = 0)
     DIM offset AS DOUBLE = 0.0
     DIM policy$ = "once"
     DIM grace AS DOUBLE = 60.0
-    DIM attempts AS INTEGER = 1
+    DIM attempts AS DOUBLE = 1
     DIM delay_ms AS DOUBLE = 1000.0
     DIM lock$ = ""
     DIM lock_ttl AS DOUBLE = 3600.0
@@ -432,7 +432,7 @@ EXPORT SUB JOB(name$, when$, fn, opts AS VARIANT = 0)
         IF MAP.EXISTS(opts, "offset") THEN offset = opts{"offset"}
         IF MAP.EXISTS(opts, "policy") THEN policy$ = opts{"policy"}
         IF MAP.EXISTS(opts, "grace") THEN grace = opts{"grace"}
-        IF MAP.EXISTS(opts, "attempts") THEN attempts = CLNG(opts{"attempts"})
+        IF MAP.EXISTS(opts, "attempts") THEN attempts = opts{"attempts"}
         IF MAP.EXISTS(opts, "delay") THEN delay_ms = opts{"delay"}
         IF MAP.EXISTS(opts, "lock") THEN lock$ = opts{"lock"}
         IF MAP.EXISTS(opts, "lock_ttl") THEN lock_ttl = opts{"lock_ttl"}
@@ -441,7 +441,7 @@ EXPORT SUB JOB(name$, when$, fn, opts AS VARIANT = 0)
     policy$ = LCASE$(policy$)
     IF policy$ <> "once" ANDALSO policy$ <> "all" ANDALSO policy$ <> "skip" THEN THROW "SCHED: policy is once, all or skip, got " + policy$
     DIM first_due AS DOUBLE = NextOf(when$, start_at, offset)
-    DIM old AS INTEGER = SlotOf(name$)
+    DIM old AS DOUBLE = SlotOf(name$)
     IF old >= 0 THEN gActive[old] = 0
     PUSH(gJobNames, name$)
     PUSH(gJobWhens, when$)
@@ -464,7 +464,7 @@ EXPORT SUB JOB(name$, when$, fn, opts AS VARIANT = 0)
 ENDSUB
 
 EXPORT FUNC CANCEL(name$) AS BOOLEAN
-    DIM k AS INTEGER = SlotOf(name$)
+    DIM k AS DOUBLE = SlotOf(name$)
     IF k < 0 THEN RETURN FALSE
     gActive[k] = 0
     RETURN TRUE
@@ -496,7 +496,7 @@ ENDFUNC
 
 ' runs, fails, skips, next, last_due, last_error, when and policy of a job.
 EXPORT FUNC STATE(name$) AS MAP
-    DIM k AS INTEGER = KnownSlot(name$)
+    DIM k AS DOUBLE = KnownSlot(name$)
     DIM out AS MAP
     DIM when$ = gJobWhens[k]
     DIM policy$ = gPolicyNames[k]
@@ -525,7 +525,7 @@ ENDSUB
 
 ' One run through RETRY, under the job's lock file when it has one. Answers
 ' 0 when a live lock kept it from starting.
-FUNC RunOnce(k AS INTEGER, due_at AS DOUBLE) AS INTEGER
+FUNC RunOnce(k AS DOUBLE, due_at AS DOUBLE) AS INTEGER
     DIM name$ = gJobNames[k]
     DIM lock$ = gLockPaths[k]
     IF lock$ <> "" THEN
@@ -549,7 +549,7 @@ FUNC RunOnce(k AS INTEGER, due_at AS DOUBLE) AS INTEGER
     IF lock$ <> "" ANDALSO FILE.EXISTS(lock$) THEN KILL lock$
     gRuns[k] = gRuns[k] + 1
     gLastDue[k] = due_at
-    DIM tries AS INTEGER = CLNG(rep{"attempts"})
+    DIM tries AS DOUBLE = rep{"attempts"}
     IF rep{"ok"} THEN
         gLastErrors[k] = ""
         LogNote("INFO", "job ran", name$, due_at, tries, "")
@@ -562,12 +562,12 @@ FUNC RunOnce(k AS INTEGER, due_at AS DOUBLE) AS INTEGER
     RETURN 1
 ENDFUNC
 
-FUNC RunJob(k AS INTEGER, now_t AS DOUBLE) AS INTEGER
+FUNC RunJob(k AS DOUBLE, now_t AS DOUBLE) AS DOUBLE
     DIM when$ = gJobWhens[k]
     DIM policy$ = gPolicyNames[k]
     DIM offset AS DOUBLE = gOffsets[k]
     DIM due_at AS DOUBLE = gNext[k]
-    DIM ran AS INTEGER = 0
+    DIM ran AS DOUBLE = 0
     IF policy$ = "all" THEN
         DIM guard AS INTEGER = 0
         DO WHILE due_at <= now_t ANDALSO guard < 1000 ANDALSO gActive[k] = 1
@@ -592,8 +592,8 @@ FUNC RunJob(k AS INTEGER, now_t AS DOUBLE) AS INTEGER
     RETURN ran
 ENDFUNC
 
-FUNC RunAllDue(now_t AS DOUBLE) AS INTEGER
-    DIM ran AS INTEGER = 0
+FUNC RunAllDue(now_t AS DOUBLE) AS DOUBLE
+    DIM ran AS DOUBLE = 0
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gJobNames) - 1
         IF gActive[k] = 1 ANDALSO gBusy[k] = 0 ANDALSO gNext[k] <= now_t THEN ran = ran + RunJob(k, now_t)
@@ -603,15 +603,15 @@ ENDFUNC
 
 ' Runs every job that is due at the instant now and answers how many runs
 ' started. A job that is still running is left alone.
-EXPORT FUNC RUNDUE(now_t AS DOUBLE) AS INTEGER
+EXPORT FUNC RUNDUE(now_t AS DOUBLE) AS DOUBLE
     RETURN RunAllDue(now_t)
 ENDFUNC
 
 ' Runs jobs on the real clock until end_at (0 for no end) or HALT, sleeping
 ' until the next job is due. Answers the runs started.
-EXPORT FUNC SERVE(end_at AS DOUBLE) AS INTEGER
+EXPORT FUNC SERVE(end_at AS DOUBLE) AS DOUBLE
     gHalt = FALSE
-    DIM total AS INTEGER = 0
+    DIM total AS DOUBLE = 0
     DO
         DIM now_t AS DOUBLE = DT.NOW()
         total = total + RunAllDue(now_t)

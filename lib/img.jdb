@@ -51,7 +51,7 @@ ENDFUNC
 
 ' The first n values of a byte array as a binary string, built as base64
 ' character codes (never NUL) and decoded in one step.
-FUNC BytesText$(bytes AS ARRAY, n AS INTEGER)
+FUNC BytesText$(bytes AS ARRAY, n AS DOUBLE)
     IF n <= 0 THEN RETURN ""
     IF n < LEN(bytes) THEN RETURN JOIN(CHR$(TAKE(n, bytes)), "")
     RETURN JOIN(CHR$(bytes), "")
@@ -63,26 +63,26 @@ FUNC TextBytes(data$) AS ARRAY
     RETURN UNPACK(STR$(n) + "b", data$)
 ENDFUNC
 
-FUNC U32(data$, offset AS INTEGER) AS INTEGER
+FUNC U32(data$, offset AS DOUBLE) AS DOUBLE
     DIM vals AS ARRAY = UNPACK(">i", data$, offset)
-    DIM v AS INTEGER = vals[0]
+    DIM v AS DOUBLE = vals[0]
     RETURN v
 ENDFUNC
 
-FUNC Crc4$(crc AS INTEGER)
-    DIM hi AS INTEGER = INT(crc / 65536)
+FUNC Crc4$(crc AS DOUBLE)
+    DIM hi AS DOUBLE = INT(crc / 65536)
     RETURN PACK$(">ss", hi, crc - hi * 65536)
 ENDFUNC
 
 FUNC Chunk$(ctype$, body$)
-    DIM crc AS INTEGER = CODEC.CRC32(ctype$ + body$)
+    DIM crc AS DOUBLE = CODEC.CRC32(ctype$ + body$)
     RETURN PACK$(">i", LEN(body$)) + ctype$ + body$ + Crc4$(crc)
 ENDFUNC
 
-FUNC OptNumber(opts AS VARIANT, key$, fallback AS INTEGER) AS INTEGER
+FUNC OptNumber(opts AS VARIANT, key$, fallback AS DOUBLE) AS DOUBLE
     IF TYPEOF(opts) <> "OBJECT" THEN RETURN fallback
     IF NOT MAP.EXISTS(opts, key$) THEN RETURN fallback
-    DIM v AS INTEGER = CLNG(opts{key$})
+    DIM v AS DOUBLE = opts{key$}
     RETURN v
 ENDFUNC
 
@@ -93,14 +93,14 @@ FUNC OptText$(opts AS VARIANT, key$, fallback$)
     RETURN LCASE$("" + v)
 ENDFUNC
 
-FUNC Clip255(v AS INTEGER) AS INTEGER
+FUNC Clip255(v AS DOUBLE) AS DOUBLE
     IF v <= 0 THEN RETURN 0
     IF v >= 255 THEN RETURN 255
     RETURN v
 ENDFUNC
 
-FUNC Paeth(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
-    DIM p AS INTEGER = a + b - c
+FUNC Paeth(a AS DOUBLE, b AS DOUBLE, c AS DOUBLE) AS DOUBLE
+    DIM p AS DOUBLE = a + b - c
     DIM pa AS DOUBLE = ABS(p - a)
     DIM pb AS DOUBLE = ABS(p - b)
     DIM pc AS DOUBLE = ABS(p - c)
@@ -109,7 +109,7 @@ FUNC Paeth(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
     RETURN c
 ENDFUNC
 
-FUNC CheckImage(img AS VARIANT, who$) AS INTEGER
+FUNC CheckImage(img AS VARIANT, who$) AS DOUBLE
     IF TYPEOF(img) <> "OBJECT" THEN THROW who$ + ": an image map is needed"
     IF NOT MAP.EXISTS(img, "pixels") THEN THROW who$ + ": an image map is needed"
     DIM c AS INTEGER = CLNG(img{"channels"})
@@ -117,13 +117,13 @@ FUNC CheckImage(img AS VARIANT, who$) AS INTEGER
     RETURN c
 ENDFUNC
 
-FUNC Pack(w AS INTEGER, h AS INTEGER, c AS INTEGER, pixels AS ARRAY) AS MAP
+FUNC Pack(w AS DOUBLE, h AS DOUBLE, c AS DOUBLE, pixels AS ARRAY) AS MAP
     RETURN {"width": w, "height": h, "channels": c, "pixels": pixels}
 ENDFUNC
 
 ' ---- images ----
 
-EXPORT FUNC BLANK(w AS INTEGER, h AS INTEGER, c AS INTEGER = 4, value AS VARIANT = 0) AS MAP
+EXPORT FUNC BLANK(w AS DOUBLE, h AS DOUBLE, c AS DOUBLE = 4, value AS VARIANT = 0) AS MAP
     DIM iw AS INTEGER = CLNG(w)
     DIM ih AS INTEGER = CLNG(h)
     DIM ic AS INTEGER = CLNG(c)
@@ -163,7 +163,7 @@ EXPORT FUNC FROMPIXELS(w AS DOUBLE, h AS DOUBLE, c AS DOUBLE, pixels AS ARRAY) A
     DIM ic AS INTEGER = CLNG(c)
     IF ic < 1 ORELSE ic > 4 THEN THROW "IMG.FROMPIXELS: channels must be 1 to 4"
     IF LEN(pixels) <> iw * ih * ic THEN THROW "IMG.FROMPIXELS: expected " + STR$(iw * ih * ic) + " values, got " + STR$(LEN(pixels))
-    DIM n AS INTEGER = iw * ih * ic
+    DIM n AS DOUBLE = iw * ih * ic
     DIM out AS ARRAY = ZEROS(n)
     DIM i AS INTEGER = 0
     FOR i = 0 TO n - 1
@@ -187,7 +187,7 @@ ENDFUNC
 
 ' A fresh copy of the pixel values.
 EXPORT FUNC PIXELS(img AS MAP) AS ARRAY
-    DIM c AS INTEGER = CheckImage(img, "IMG.PIXELS")
+    DIM c AS DOUBLE = CheckImage(img, "IMG.PIXELS")
     DIM px AS ARRAY = img{"pixels"}
     DIM n AS INTEGER = LEN(px)
     DIM out AS ARRAY = ZEROS(n)
@@ -198,8 +198,8 @@ EXPORT FUNC PIXELS(img AS MAP) AS ARRAY
     RETURN out
 ENDFUNC
 
-EXPORT FUNC GETPIXEL(img AS MAP, x AS INTEGER, y AS INTEGER) AS ARRAY
-    DIM c AS INTEGER = CheckImage(img, "IMG.GETPIXEL")
+EXPORT FUNC GETPIXEL(img AS MAP, x AS DOUBLE, y AS DOUBLE) AS ARRAY
+    DIM c AS DOUBLE = CheckImage(img, "IMG.GETPIXEL")
     DIM w AS INTEGER = CLNG(img{"width"})
     DIM h AS INTEGER = CLNG(img{"height"})
     DIM ix AS INTEGER = CLNG(x)
@@ -217,16 +217,16 @@ ENDFUNC
 ' ---- PNG decoding ----
 
 ' The pixel rows of one pass with their filters undone, rowlen bytes each.
-FUNC Unfilter(bytes AS ARRAY, start AS INTEGER, ph AS INTEGER, rowlen AS INTEGER, bpp AS INTEGER) AS ARRAY
+FUNC Unfilter(bytes AS ARRAY, start AS DOUBLE, ph AS DOUBLE, rowlen AS DOUBLE, bpp AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = ZEROS(ph * rowlen)
     DIM y AS INTEGER = 0
     DIM i AS INTEGER = 0
     FOR y = 0 TO ph - 1
-        DIM line_at AS INTEGER = start + y * (rowlen + 1)
+        DIM line_at AS DOUBLE = start + y * (rowlen + 1)
         DIM ftype AS INTEGER = CLNG(bytes[line_at])
-        DIM src AS INTEGER = line_at + 1
-        DIM dst AS INTEGER = y * rowlen
-        DIM v AS INTEGER = 0
+        DIM src AS DOUBLE = line_at + 1
+        DIM dst AS DOUBLE = y * rowlen
+        DIM v AS DOUBLE = 0
         IF ftype = 0 ORELSE (ftype = 2 ANDALSO y = 0) THEN
             FOR i = 0 TO rowlen - 1
                 out[dst + i] = bytes[src + i]
@@ -246,8 +246,8 @@ FUNC Unfilter(bytes AS ARRAY, start AS INTEGER, ph AS INTEGER, rowlen AS INTEGER
             NEXT i
         ELSEIF ftype = 3 THEN
             FOR i = 0 TO rowlen - 1
-                DIM left_v AS INTEGER = 0
-                DIM up_v AS INTEGER = 0
+                DIM left_v AS DOUBLE = 0
+                DIM up_v AS DOUBLE = 0
                 IF i >= bpp THEN left_v = out[dst + i - bpp]
                 IF y > 0 THEN up_v = out[dst + i - rowlen]
                 v = bytes[src + i] + INT((left_v + up_v) / 2)
@@ -256,9 +256,9 @@ FUNC Unfilter(bytes AS ARRAY, start AS INTEGER, ph AS INTEGER, rowlen AS INTEGER
             NEXT i
         ELSEIF ftype = 4 THEN
             FOR i = 0 TO rowlen - 1
-                DIM pa_v AS INTEGER = 0
-                DIM pc_v AS INTEGER = 0
-                DIM pb_v AS INTEGER = out[dst + i - rowlen]
+                DIM pa_v AS DOUBLE = 0
+                DIM pc_v AS DOUBLE = 0
+                DIM pb_v AS DOUBLE = out[dst + i - rowlen]
                 IF i >= bpp THEN
                     pa_v = out[dst + i - bpp]
                     pc_v = out[dst + i - bpp - rowlen]
@@ -275,8 +275,8 @@ FUNC Unfilter(bytes AS ARRAY, start AS INTEGER, ph AS INTEGER, rowlen AS INTEGER
 ENDFUNC
 
 ' The raw samples of one pass at their own bit depth, pw * ph * spp values.
-FUNC PassSamples(rows AS ARRAY, pw AS INTEGER, ph AS INTEGER, rowlen AS INTEGER, depth AS INTEGER, spp AS INTEGER) AS ARRAY
-    DIM n AS INTEGER = pw * ph * spp
+FUNC PassSamples(rows AS ARRAY, pw AS DOUBLE, ph AS DOUBLE, rowlen AS DOUBLE, depth AS DOUBLE, spp AS DOUBLE) AS ARRAY
+    DIM n AS DOUBLE = pw * ph * spp
     DIM out AS ARRAY = ZEROS(n)
     DIM y AS INTEGER = 0
     DIM x AS INTEGER = 0
@@ -297,10 +297,10 @@ FUNC PassSamples(rows AS ARRAY, pw AS INTEGER, ph AS INTEGER, rowlen AS INTEGER,
         DIM levels AS DOUBLE = 2 ^ depth
         FOR y = 0 TO ph - 1
             FOR x = 0 TO pw - 1
-                DIM bitpos AS INTEGER = x * depth
-                DIM byte_v AS INTEGER = rows[y * rowlen + INT(bitpos / 8)]
-                DIM shift_n AS INTEGER = 8 - depth - (bitpos - INT(bitpos / 8) * 8)
-                DIM part AS INTEGER = INT(byte_v / (2 ^ shift_n))
+                DIM bitpos AS DOUBLE = x * depth
+                DIM byte_v AS DOUBLE = rows[y * rowlen + INT(bitpos / 8)]
+                DIM shift_n AS DOUBLE = 8 - depth - (bitpos - INT(bitpos / 8) * 8)
+                DIM part AS DOUBLE = INT(byte_v / (2 ^ shift_n))
                 out[y * pw + x] = part - INT(part / levels) * levels
             NEXT x
         NEXT y
@@ -310,7 +310,7 @@ ENDFUNC
 
 ' One pass converted to output pixels: 8-bit values, palettes resolved,
 ' tRNS turned into an alpha channel.
-FUNC PassPixels(samples AS ARRAY, npix AS INTEGER, info AS MAP, palette AS ARRAY, trns AS ARRAY) AS ARRAY
+FUNC PassPixels(samples AS ARRAY, npix AS DOUBLE, info AS MAP, palette AS ARRAY, trns AS ARRAY) AS ARRAY
     DIM ctype AS INTEGER = CLNG(info{"colortype"})
     DIM depth AS INTEGER = CLNG(info{"depth"})
     DIM outc AS INTEGER = CLNG(info{"channels"})
@@ -321,7 +321,7 @@ FUNC PassPixels(samples AS ARRAY, npix AS INTEGER, info AS MAP, palette AS ARRAY
     DIM k AS INTEGER = 0
     DIM s AS DOUBLE = 0
     IF ctype = 3 THEN
-        DIM pal_n AS INTEGER = INT(LEN(palette) / 3)
+        DIM pal_n AS DOUBLE = INT(LEN(palette) / 3)
         FOR p = 0 TO npix - 1
             DIM idx AS INTEGER = CLNG(samples[p])
             IF idx < pal_n THEN
@@ -330,7 +330,7 @@ FUNC PassPixels(samples AS ARRAY, npix AS INTEGER, info AS MAP, palette AS ARRAY
                 out[p * outc + 2] = palette[idx * 3 + 2]
             ENDIF
             IF outc = 4 THEN
-                DIM alpha_v AS INTEGER = 255
+                DIM alpha_v AS DOUBLE = 255
                 IF idx < has_trns THEN alpha_v = trns[idx]
                 out[p * outc + 3] = alpha_v
             ENDIF
@@ -370,18 +370,18 @@ FUNC ReadInfo(png$, who$) AS MAP
     DIM palette_body$ = ""
     DIM trns_body$ = ""
     DIM ihdr$ = ""
-    DIM pos AS INTEGER = 8
+    DIM pos AS DOUBLE = 8
     DIM guard AS INTEGER = 0
     DIM total AS INTEGER = LEN(png$)
     DIM ended AS INTEGER = 0
     FOR guard = 0 TO total
         IF pos + 12 > total THEN EXITFOR
-        DIM body_len AS INTEGER = U32(png$, pos)
+        DIM body_len AS DOUBLE = U32(png$, pos)
         DIM ctype$ = MID$(png$, pos + 4, 4)
         IF pos + 12 + body_len > total THEN THROW who$ + ": chunk " + ctype$ + " is truncated"
         DIM body$ = MID$(png$, pos + 8, body_len)
-        DIM want_crc AS INTEGER = U32(png$, pos + 8 + body_len)
-        DIM got_crc AS INTEGER = CODEC.CRC32(body$, CODEC.CRC32(ctype$))
+        DIM want_crc AS DOUBLE = U32(png$, pos + 8 + body_len)
+        DIM got_crc AS DOUBLE = CODEC.CRC32(body$, CODEC.CRC32(ctype$))
         IF got_crc <> want_crc THEN THROW who$ + ": CRC mismatch in chunk " + ctype$
         PUSH(chunk_names, ctype$)
         IF ctype$ = "IHDR" THEN ihdr$ = body$
@@ -397,11 +397,11 @@ FUNC ReadInfo(png$, who$) AS MAP
     IF LEN(ihdr$) <> 13 THEN THROW who$ + ": IHDR missing"
     IF ended = 0 THEN THROW who$ + ": IEND missing"
     DIM head AS ARRAY = UNPACK(">iibbbbb", ihdr$)
-    DIM w AS INTEGER = head[0]
-    DIM h AS INTEGER = head[1]
-    DIM depth AS INTEGER = head[2]
-    DIM ctype AS INTEGER = head[3]
-    DIM interlace AS INTEGER = head[6]
+    DIM w AS DOUBLE = head[0]
+    DIM h AS DOUBLE = head[1]
+    DIM depth AS DOUBLE = head[2]
+    DIM ctype AS DOUBLE = head[3]
+    DIM interlace AS DOUBLE = head[6]
     DIM spp AS INTEGER = 0
     IF ctype = 0 THEN spp = 1
     IF ctype = 2 THEN spp = 3
@@ -414,7 +414,7 @@ FUNC ReadInfo(png$, who$) AS MAP
     IF ctype = 3 ANDALSO (depth = 1 ORELSE depth = 2 ORELSE depth = 4 ORELSE depth = 8) THEN depth_ok = 1
     IF (ctype = 2 ORELSE ctype = 4 ORELSE ctype = 6) ANDALSO (depth = 8 ORELSE depth = 16) THEN depth_ok = 1
     IF depth_ok = 0 THEN THROW who$ + ": bit depth " + STR$(depth) + " is not valid for color type " + STR$(ctype)
-    DIM outc AS INTEGER = spp
+    DIM outc AS DOUBLE = spp
     IF ctype = 3 THEN
         outc = 3
         IF LEN(trns_body$) > 0 THEN outc = 4
@@ -453,7 +453,7 @@ EXPORT FUNC DECODE(png$) AS MAP
     DIM raw$ = CODEC.INFLATE$(idat$, "zlib")
     DIM bytes AS ARRAY = TextBytes(raw$)
     DIM nbytes AS INTEGER = LEN(bytes)
-    DIM bpp AS INTEGER = INT((depth * spp + 7) / 8)
+    DIM bpp AS DOUBLE = INT((depth * spp + 7) / 8)
     DIM pixels AS ARRAY = ZEROS(w * h * outc)
     DIM pass_x0 AS ARRAY = [0, 4, 0, 2, 0, 1, 0]
     DIM pass_y0 AS ARRAY = [0, 0, 4, 0, 2, 0, 1]
@@ -461,26 +461,26 @@ EXPORT FUNC DECODE(png$) AS MAP
     DIM pass_dy AS ARRAY = [8, 8, 8, 4, 4, 2, 2]
     DIM npass AS INTEGER = 7
     IF interlace = 0 THEN npass = 1
-    DIM pos AS INTEGER = 0
+    DIM pos AS DOUBLE = 0
     DIM pass_i AS INTEGER = 0
     DIM x AS INTEGER = 0
     DIM y AS INTEGER = 0
     DIM k AS INTEGER = 0
     FOR pass_i = 0 TO npass - 1
-        DIM x0 AS INTEGER = 0
-        DIM y0 AS INTEGER = 0
-        DIM dx AS INTEGER = 1
-        DIM dy AS INTEGER = 1
+        DIM x0 AS DOUBLE = 0
+        DIM y0 AS DOUBLE = 0
+        DIM dx AS DOUBLE = 1
+        DIM dy AS DOUBLE = 1
         IF interlace <> 0 THEN
             x0 = pass_x0[pass_i]
             y0 = pass_y0[pass_i]
             dx = pass_dx[pass_i]
             dy = pass_dy[pass_i]
         ENDIF
-        DIM pw AS INTEGER = INT((w - x0 + dx - 1) / dx)
-        DIM ph AS INTEGER = INT((h - y0 + dy - 1) / dy)
+        DIM pw AS DOUBLE = INT((w - x0 + dx - 1) / dx)
+        DIM ph AS DOUBLE = INT((h - y0 + dy - 1) / dy)
         IF pw > 0 ANDALSO ph > 0 THEN
-            DIM rowlen AS INTEGER = INT((pw * depth * spp + 7) / 8)
+            DIM rowlen AS DOUBLE = INT((pw * depth * spp + 7) / 8)
             IF pos + ph * (rowlen + 1) > nbytes THEN THROW "IMG.DECODE: image data is shorter than the header promises"
             DIM rows AS ARRAY = Unfilter(bytes, pos, ph, rowlen, bpp)
             pos = pos + ph * (rowlen + 1)
@@ -491,8 +491,8 @@ EXPORT FUNC DECODE(png$) AS MAP
             ENDIF
             FOR y = 0 TO ph - 1
                 FOR x = 0 TO pw - 1
-                    DIM dst AS INTEGER = ((y0 + y * dy) * w + x0 + x * dx) * outc
-                    DIM src AS INTEGER = (y * pw + x) * outc
+                    DIM dst AS DOUBLE = ((y0 + y * dy) * w + x0 + x * dx) * outc
+                    DIM src AS DOUBLE = (y * pw + x) * outc
                     FOR k = 0 TO outc - 1
                         pixels[dst + k] = part[src + k]
                     NEXT k
@@ -511,15 +511,15 @@ ENDFUNC
 ' ---- PNG encoding ----
 
 ' Filter type and residual sum of one row for the adaptive choice.
-FUNC RowCost(samples AS ARRAY, base AS INTEGER, prev_base AS INTEGER, rowlen AS INTEGER, bpp AS INTEGER, ftype AS INTEGER) AS INTEGER
-    DIM total AS INTEGER = 0
+FUNC RowCost(samples AS ARRAY, base AS DOUBLE, prev_base AS DOUBLE, rowlen AS DOUBLE, bpp AS DOUBLE, ftype AS DOUBLE) AS DOUBLE
+    DIM total AS DOUBLE = 0
     DIM i AS INTEGER = 0
-    DIM v AS INTEGER = 0
+    DIM v AS DOUBLE = 0
     FOR i = 0 TO rowlen - 1
-        DIM cur AS INTEGER = samples[base + i]
-        DIM a AS INTEGER = 0
-        DIM b AS INTEGER = 0
-        DIM c AS INTEGER = 0
+        DIM cur AS DOUBLE = samples[base + i]
+        DIM a AS DOUBLE = 0
+        DIM b AS DOUBLE = 0
+        DIM c AS DOUBLE = 0
         IF i >= bpp THEN a = samples[base + i - bpp]
         IF prev_base >= 0 THEN
             b = samples[prev_base + i]
@@ -539,7 +539,7 @@ ENDFUNC
 
 ' The scanlines unfiltered: a zero byte in front of every row, the bytes
 ' themselves straight from the samples, cut from one string of them all.
-FUNC PlainRows$(samples AS ARRAY, h AS INTEGER, rowlen AS INTEGER)
+FUNC PlainRows$(samples AS ARRAY, h AS DOUBLE, rowlen AS DOUBLE)
     ' TAKE hands the compiler an array it can see the kind of; a cell read
     ' straight out of the image map reaches CHR$ as a number under -c.
     DIM flat AS ARRAY = TAKE(LEN(samples), samples)
@@ -553,7 +553,7 @@ FUNC PlainRows$(samples AS ARRAY, h AS INTEGER, rowlen AS INTEGER)
 ENDFUNC
 
 ' Filter byte plus filtered row for every row.
-FUNC FilterRows(samples AS ARRAY, h AS INTEGER, rowlen AS INTEGER, bpp AS INTEGER, mode$) AS ARRAY
+FUNC FilterRows(samples AS ARRAY, h AS DOUBLE, rowlen AS DOUBLE, bpp AS DOUBLE, mode$) AS ARRAY
     DIM out AS ARRAY = ZEROS(h * (rowlen + 1))
     DIM fixed AS INTEGER = -1
     IF mode$ = "none" THEN fixed = 0
@@ -566,33 +566,33 @@ FUNC FilterRows(samples AS ARRAY, h AS INTEGER, rowlen AS INTEGER, bpp AS INTEGE
     DIM i AS INTEGER = 0
     DIM t AS INTEGER = 0
     FOR y = 0 TO h - 1
-        DIM base AS INTEGER = y * rowlen
-        DIM prev_base AS INTEGER = base - rowlen
+        DIM base AS DOUBLE = y * rowlen
+        DIM prev_base AS DOUBLE = base - rowlen
         IF y = 0 THEN prev_base = -1
-        DIM ftype AS INTEGER = fixed
+        DIM ftype AS DOUBLE = fixed
         IF fixed < 0 THEN
-            DIM best AS INTEGER = -1
+            DIM best AS DOUBLE = -1
             FOR t = 0 TO 4
-                DIM cost AS INTEGER = RowCost(samples, base, prev_base, rowlen, bpp, t)
+                DIM cost AS DOUBLE = RowCost(samples, base, prev_base, rowlen, bpp, t)
                 IF best < 0 ORELSE cost < best THEN
                     best = cost
                     ftype = t
                 ENDIF
             NEXT t
         ENDIF
-        DIM dst AS INTEGER = y * (rowlen + 1)
+        DIM dst AS DOUBLE = y * (rowlen + 1)
         out[dst] = ftype
         FOR i = 0 TO rowlen - 1
-            DIM cur AS INTEGER = samples[base + i]
-            DIM a AS INTEGER = 0
-            DIM b AS INTEGER = 0
-            DIM c AS INTEGER = 0
+            DIM cur AS DOUBLE = samples[base + i]
+            DIM a AS DOUBLE = 0
+            DIM b AS DOUBLE = 0
+            DIM c AS DOUBLE = 0
             IF i >= bpp THEN a = samples[base + i - bpp]
             IF prev_base >= 0 THEN
                 b = samples[prev_base + i]
                 IF i >= bpp THEN c = samples[prev_base + i - bpp]
             ENDIF
-            DIM v AS INTEGER = cur
+            DIM v AS DOUBLE = cur
             IF ftype = 1 THEN v = cur - a
             IF ftype = 2 THEN v = cur - b
             IF ftype = 3 THEN v = cur - INT((a + b) / 2)
@@ -605,7 +605,7 @@ FUNC FilterRows(samples AS ARRAY, h AS INTEGER, rowlen AS INTEGER, bpp AS INTEGE
 ENDFUNC
 
 EXPORT FUNC ENCODE$(img AS MAP, opts AS VARIANT = 0)
-    DIM c AS INTEGER = CheckImage(img, "IMG.ENCODE$")
+    DIM c AS DOUBLE = CheckImage(img, "IMG.ENCODE$")
     DIM w AS INTEGER = CLNG(img{"width"})
     DIM h AS INTEGER = CLNG(img{"height"})
     IF w < 1 ORELSE h < 1 THEN THROW "IMG.ENCODE$: PNG needs at least one pixel"
@@ -630,10 +630,10 @@ EXPORT FUNC ENCODE$(img AS MAP, opts AS VARIANT = 0)
         DIM indices AS ARRAY = ZEROS(w * h)
         DIM any_alpha AS INTEGER = 0
         FOR i = 0 TO w * h - 1
-            DIM r_v AS INTEGER = px[i * c]
-            DIM g_v AS INTEGER = px[i * c + 1]
-            DIM b_v AS INTEGER = px[i * c + 2]
-            DIM a_v AS INTEGER = 255
+            DIM r_v AS DOUBLE = px[i * c]
+            DIM g_v AS DOUBLE = px[i * c + 1]
+            DIM b_v AS DOUBLE = px[i * c + 2]
+            DIM a_v AS DOUBLE = 255
             IF c = 4 THEN a_v = px[i * c + 3]
             DIM key$ = STR$(((r_v * 256 + g_v) * 256 + b_v) * 256 + a_v)
             IF MAP.EXISTS(seen, key$) THEN
@@ -687,7 +687,7 @@ EXPORT FUNC WRITEPNG(img AS MAP, path$, opts AS VARIANT = 0) AS INTEGER
     RETURN LEN(png$)
 ENDFUNC
 
-EXPORT FUNC DATAURI$(img AS MAP, opts AS INTEGER = 0)
+EXPORT FUNC DATAURI$(img AS MAP, opts AS DOUBLE = 0)
     RETURN "data:image/png;base64," + CODEC.BASE64_ENCODE$(ENCODE$(img, opts))
 ENDFUNC
 
@@ -695,8 +695,8 @@ ENDFUNC
 
 ' The w by h window whose top left corner is x, y; pixels outside the
 ' source stay 0.
-EXPORT FUNC CROP(img AS MAP, x AS INTEGER, y AS INTEGER, w AS INTEGER, h AS INTEGER) AS MAP
-    DIM c AS INTEGER = CheckImage(img, "IMG.CROP")
+EXPORT FUNC CROP(img AS MAP, x AS DOUBLE, y AS DOUBLE, w AS DOUBLE, h AS DOUBLE) AS MAP
+    DIM c AS DOUBLE = CheckImage(img, "IMG.CROP")
     DIM sw AS INTEGER = CLNG(img{"width"})
     DIM sh AS INTEGER = CLNG(img{"height"})
     DIM ox AS INTEGER = CLNG(x)
@@ -710,10 +710,10 @@ EXPORT FUNC CROP(img AS MAP, x AS INTEGER, y AS INTEGER, w AS INTEGER, h AS INTE
     DIM col AS INTEGER = 0
     DIM k AS INTEGER = 0
     FOR row = 0 TO nh - 1
-        DIM sy AS INTEGER = oy + row
+        DIM sy AS DOUBLE = oy + row
         IF sy >= 0 ANDALSO sy < sh THEN
             FOR col = 0 TO nw - 1
-                DIM sx AS INTEGER = ox + col
+                DIM sx AS DOUBLE = ox + col
                 IF sx >= 0 ANDALSO sx < sw THEN
                     FOR k = 0 TO c - 1
                         out[(row * nw + col) * c + k] = px[(sy * sw + sx) * c + k]
@@ -726,7 +726,7 @@ EXPORT FUNC CROP(img AS MAP, x AS INTEGER, y AS INTEGER, w AS INTEGER, h AS INTE
 ENDFUNC
 
 EXPORT FUNC FLIPX(img AS MAP) AS MAP
-    DIM c AS INTEGER = CheckImage(img, "IMG.FLIPX")
+    DIM c AS DOUBLE = CheckImage(img, "IMG.FLIPX")
     DIM w AS INTEGER = CLNG(img{"width"})
     DIM h AS INTEGER = CLNG(img{"height"})
     DIM px AS ARRAY = img{"pixels"}
@@ -745,7 +745,7 @@ EXPORT FUNC FLIPX(img AS MAP) AS MAP
 ENDFUNC
 
 EXPORT FUNC FLIPY(img AS MAP) AS MAP
-    DIM c AS INTEGER = CheckImage(img, "IMG.FLIPY")
+    DIM c AS DOUBLE = CheckImage(img, "IMG.FLIPY")
     DIM w AS INTEGER = CLNG(img{"width"})
     DIM h AS INTEGER = CLNG(img{"height"})
     DIM px AS ARRAY = img{"pixels"}
@@ -753,8 +753,8 @@ EXPORT FUNC FLIPY(img AS MAP) AS MAP
     DIM row AS INTEGER = 0
     DIM i AS INTEGER = 0
     FOR row = 0 TO h - 1
-        DIM dst AS INTEGER = row * w * c
-        DIM src AS INTEGER = (h - 1 - row) * w * c
+        DIM dst AS DOUBLE = row * w * c
+        DIM src AS DOUBLE = (h - 1 - row) * w * c
         FOR i = 0 TO w * c - 1
             out[dst + i] = px[src + i]
         NEXT i
@@ -764,17 +764,17 @@ ENDFUNC
 
 ' Quarter turns counterclockwise, as Pillow's ROTATE_90, ROTATE_180 and
 ' ROTATE_270; negative turns go clockwise.
-EXPORT FUNC TURN(img AS MAP, quarter_turns AS INTEGER = 1) AS MAP
-    DIM c AS INTEGER = CheckImage(img, "IMG.TURN")
+EXPORT FUNC TURN(img AS MAP, quarter_turns AS DOUBLE = 1) AS MAP
+    DIM c AS DOUBLE = CheckImage(img, "IMG.TURN")
     DIM w AS INTEGER = CLNG(img{"width"})
     DIM h AS INTEGER = CLNG(img{"height"})
-    DIM q AS INTEGER = CLNG(quarter_turns)
+    DIM q AS DOUBLE = CLNG(quarter_turns)
     q = q - INT(q / 4) * 4
     IF q < 0 THEN q = q + 4
     DIM px AS ARRAY = img{"pixels"}
     DIM out AS ARRAY = ZEROS(w * h * c)
-    DIM nw AS INTEGER = w
-    DIM nh AS INTEGER = h
+    DIM nw AS DOUBLE = w
+    DIM nh AS DOUBLE = h
     IF q = 1 ORELSE q = 3 THEN
         nw = h
         nh = w
@@ -784,8 +784,8 @@ EXPORT FUNC TURN(img AS MAP, quarter_turns AS INTEGER = 1) AS MAP
     DIM k AS INTEGER = 0
     FOR row = 0 TO nh - 1
         FOR col = 0 TO nw - 1
-            DIM sx AS INTEGER = col
-            DIM sy AS INTEGER = row
+            DIM sx AS DOUBLE = col
+            DIM sy AS DOUBLE = row
             IF q = 1 THEN
                 sx = w - 1 - row
                 sy = col
@@ -806,14 +806,14 @@ ENDFUNC
 
 ' Pillow's bilinear coefficients for one axis: first source index, tap count
 ' and 22-bit fixed point weights per output position.
-FUNC AxisCoeffs(in_size AS INTEGER, out_size AS INTEGER) AS MAP
+FUNC AxisCoeffs(in_size AS DOUBLE, out_size AS DOUBLE) AS MAP
     DIM scale AS DOUBLE = in_size / out_size
     DIM fscale AS DOUBLE = scale
     IF fscale < 1 THEN fscale = 1
     DIM support AS DOUBLE = fscale
-    DIM reach AS INTEGER = INT(support)
+    DIM reach AS DOUBLE = INT(support)
     IF reach < support THEN reach = reach + 1
-    DIM ksize AS INTEGER = CLNG(reach) * 2 + 1
+    DIM ksize AS DOUBLE = CLNG(reach) * 2 + 1
     DIM first_at AS ARRAY = ZEROS(out_size)
     DIM taps AS ARRAY = ZEROS(out_size)
     DIM weights AS ARRAY = ZEROS(out_size * ksize)
@@ -823,9 +823,9 @@ FUNC AxisCoeffs(in_size AS INTEGER, out_size AS INTEGER) AS MAP
     FOR xx = 0 TO out_size - 1
         DIM center AS DOUBLE = (xx + 0.5) * scale
         DIM ss AS DOUBLE = 1.0 / fscale
-        DIM xmin AS INTEGER = INT(center - support + 0.5)
+        DIM xmin AS DOUBLE = INT(center - support + 0.5)
         IF xmin < 0 THEN xmin = 0
-        DIM xmax AS INTEGER = INT(center + support + 0.5)
+        DIM xmax AS DOUBLE = INT(center + support + 0.5)
         IF xmax > in_size THEN xmax = in_size
         xmax = xmax - xmin
         DIM ww AS DOUBLE = 0.0
@@ -847,7 +847,7 @@ FUNC AxisCoeffs(in_size AS INTEGER, out_size AS INTEGER) AS MAP
     RETURN {"first": first_at, "taps": taps, "weights": weights, "ksize": ksize}
 ENDFUNC
 
-FUNC HorizontalPass(src AS ARRAY, w AS INTEGER, h AS INTEGER, c AS INTEGER, nw AS INTEGER) AS ARRAY
+FUNC HorizontalPass(src AS ARRAY, w AS DOUBLE, h AS DOUBLE, c AS DOUBLE, nw AS DOUBLE) AS ARRAY
     DIM cf AS MAP = AxisCoeffs(w, nw)
     DIM first_at AS ARRAY = cf{"first"}
     DIM taps AS ARRAY = cf{"taps"}
@@ -863,7 +863,7 @@ FUNC HorizontalPass(src AS ARRAY, w AS INTEGER, h AS INTEGER, c AS INTEGER, nw A
             DIM xmin AS INTEGER = CLNG(first_at[x])
             DIM nt AS INTEGER = CLNG(taps[x])
             FOR k = 0 TO c - 1
-                DIM ss AS INTEGER = 2097152
+                DIM ss AS DOUBLE = 2097152
                 FOR t = 0 TO nt - 1
                     ss = ss + src[(y * w + xmin + t) * c + k] * weights[x * ksize + t]
                 NEXT t
@@ -874,7 +874,7 @@ FUNC HorizontalPass(src AS ARRAY, w AS INTEGER, h AS INTEGER, c AS INTEGER, nw A
     RETURN out
 ENDFUNC
 
-FUNC VerticalPass(src AS ARRAY, w AS INTEGER, h AS INTEGER, c AS INTEGER, nh AS INTEGER) AS ARRAY
+FUNC VerticalPass(src AS ARRAY, w AS DOUBLE, h AS DOUBLE, c AS DOUBLE, nh AS DOUBLE) AS ARRAY
     DIM cf AS MAP = AxisCoeffs(h, nh)
     DIM first_at AS ARRAY = cf{"first"}
     DIM taps AS ARRAY = cf{"taps"}
@@ -890,7 +890,7 @@ FUNC VerticalPass(src AS ARRAY, w AS INTEGER, h AS INTEGER, c AS INTEGER, nh AS 
         DIM nt AS INTEGER = CLNG(taps[y])
         FOR x = 0 TO w - 1
             FOR k = 0 TO c - 1
-                DIM ss AS INTEGER = 2097152
+                DIM ss AS DOUBLE = 2097152
                 FOR t = 0 TO nt - 1
                     ss = ss + src[((ymin + t) * w + x) * c + k] * weights[y * ksize + t]
                 NEXT t
@@ -902,30 +902,30 @@ FUNC VerticalPass(src AS ARRAY, w AS INTEGER, h AS INTEGER, c AS INTEGER, nh AS 
 ENDFUNC
 
 ' Color channels multiplied by alpha, as Pillow's RGBa and La modes.
-FUNC Premultiply(src AS ARRAY, n AS INTEGER, c AS INTEGER) AS ARRAY
+FUNC Premultiply(src AS ARRAY, n AS DOUBLE, c AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = ZEROS(n * c)
     DIM i AS INTEGER = 0
     DIM k AS INTEGER = 0
     FOR i = 0 TO n - 1
-        DIM a AS INTEGER = src[i * c + c - 1]
+        DIM a AS DOUBLE = src[i * c + c - 1]
         out[i * c + c - 1] = a
         FOR k = 0 TO c - 2
-            DIM tmp AS INTEGER = src[i * c + k] * a + 128
+            DIM tmp AS DOUBLE = src[i * c + k] * a + 128
             out[i * c + k] = INT((INT(tmp / 256) + tmp) / 256)
         NEXT k
     NEXT i
     RETURN out
 ENDFUNC
 
-FUNC Unpremultiply(src AS ARRAY, n AS INTEGER, c AS INTEGER) AS ARRAY
+FUNC Unpremultiply(src AS ARRAY, n AS DOUBLE, c AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = ZEROS(n * c)
     DIM i AS INTEGER = 0
     DIM k AS INTEGER = 0
     FOR i = 0 TO n - 1
-        DIM a AS INTEGER = src[i * c + c - 1]
+        DIM a AS DOUBLE = src[i * c + c - 1]
         out[i * c + c - 1] = a
         FOR k = 0 TO c - 2
-            DIM v AS INTEGER = src[i * c + k]
+            DIM v AS DOUBLE = src[i * c + k]
             IF a <> 0 ANDALSO a <> 255 THEN v = Clip255(INT(255 * v / a))
             out[i * c + k] = v
         NEXT k
@@ -933,7 +933,7 @@ FUNC Unpremultiply(src AS ARRAY, n AS INTEGER, c AS INTEGER) AS ARRAY
     RETURN out
 ENDFUNC
 
-FUNC NearestResize(img AS MAP, nw AS INTEGER, nh AS INTEGER) AS MAP
+FUNC NearestResize(img AS MAP, nw AS DOUBLE, nh AS DOUBLE) AS MAP
     DIM c AS INTEGER = CLNG(img{"channels"})
     DIM w AS INTEGER = CLNG(img{"width"})
     DIM h AS INTEGER = CLNG(img{"height"})
@@ -975,14 +975,14 @@ FUNC NearestResize(img AS MAP, nw AS INTEGER, nh AS INTEGER) AS MAP
     RETURN Pack(nw, nh, c, out)
 ENDFUNC
 
-FUNC BilinearResize(img AS MAP, nw AS INTEGER, nh AS INTEGER) AS MAP
+FUNC BilinearResize(img AS MAP, nw AS DOUBLE, nh AS DOUBLE) AS MAP
     DIM c AS INTEGER = CLNG(img{"channels"})
     DIM w AS INTEGER = CLNG(img{"width"})
     DIM h AS INTEGER = CLNG(img{"height"})
     DIM px AS ARRAY = img{"pixels"}
     DIM cur AS ARRAY = px
     IF c = 2 ORELSE c = 4 THEN cur = Premultiply(px, w * h, c)
-    DIM cw AS INTEGER = w
+    DIM cw AS DOUBLE = w
     IF nw <> w THEN
         cur = HorizontalPass(cur, w, h, c, nw)
         cw = nw
@@ -992,8 +992,8 @@ FUNC BilinearResize(img AS MAP, nw AS INTEGER, nh AS INTEGER) AS MAP
     RETURN Pack(nw, nh, c, cur)
 ENDFUNC
 
-EXPORT FUNC RESIZE(img AS MAP, w AS INTEGER, h AS INTEGER, method$ = "bilinear") AS MAP
-    DIM c AS INTEGER = CheckImage(img, "IMG.RESIZE")
+EXPORT FUNC RESIZE(img AS MAP, w AS DOUBLE, h AS DOUBLE, method$ = "bilinear") AS MAP
+    DIM c AS DOUBLE = CheckImage(img, "IMG.RESIZE")
     DIM nw AS INTEGER = CLNG(w)
     DIM nh AS INTEGER = CLNG(h)
     IF nw < 1 ORELSE nh < 1 THEN THROW "IMG.RESIZE: the new size must be at least 1 by 1"
@@ -1010,11 +1010,11 @@ ENDFUNC
 
 ' ITU-R 601-2 luma as Pillow's "L" conversion; alpha is dropped.
 EXPORT FUNC GRAY(img AS MAP) AS MAP
-    DIM c AS INTEGER = CheckImage(img, "IMG.GRAY")
+    DIM c AS DOUBLE = CheckImage(img, "IMG.GRAY")
     DIM w AS INTEGER = CLNG(img{"width"})
     DIM h AS INTEGER = CLNG(img{"height"})
     DIM px AS ARRAY = img{"pixels"}
-    DIM n AS INTEGER = w * h
+    DIM n AS DOUBLE = w * h
     DIM out AS ARRAY = ZEROS(n)
     DIM i AS INTEGER = 0
     IF c <= 2 THEN
@@ -1023,7 +1023,7 @@ EXPORT FUNC GRAY(img AS MAP) AS MAP
         NEXT i
     ELSE
         FOR i = 0 TO n - 1
-            DIM acc AS INTEGER = px[i * c] * 19595 + px[i * c + 1] * 38470 + px[i * c + 2] * 7471 + 32768
+            DIM acc AS DOUBLE = px[i * c] * 19595 + px[i * c + 1] * 38470 + px[i * c + 2] * 7471 + 32768
             out[i] = INT(acc / 65536)
         NEXT i
     ENDIF
@@ -1032,28 +1032,28 @@ ENDFUNC
 
 ' The image with the given channel count: gray spreads to RGB, RGB turns
 ' to gray by luma, a missing alpha is 255 and a dropped one is ignored.
-EXPORT FUNC TOCHANNELS(img AS MAP, channels_out AS INTEGER) AS MAP
-    DIM c AS INTEGER = CheckImage(img, "IMG.TOCHANNELS")
+EXPORT FUNC TOCHANNELS(img AS MAP, channels_out AS DOUBLE) AS MAP
+    DIM c AS DOUBLE = CheckImage(img, "IMG.TOCHANNELS")
     DIM nc AS INTEGER = CLNG(channels_out)
     IF nc < 1 ORELSE nc > 4 THEN THROW "IMG.TOCHANNELS: channels must be 1 to 4"
     DIM w AS INTEGER = CLNG(img{"width"})
     DIM h AS INTEGER = CLNG(img{"height"})
     DIM px AS ARRAY = img{"pixels"}
-    DIM n AS INTEGER = w * h
+    DIM n AS DOUBLE = w * h
     DIM out AS ARRAY = ZEROS(n * nc)
     DIM i AS INTEGER = 0
     FOR i = 0 TO n - 1
-        DIM r_v AS INTEGER = px[i * c]
-        DIM g_v AS INTEGER = r_v
-        DIM b_v AS INTEGER = r_v
-        DIM a_v AS INTEGER = 255
+        DIM r_v AS DOUBLE = px[i * c]
+        DIM g_v AS DOUBLE = r_v
+        DIM b_v AS DOUBLE = r_v
+        DIM a_v AS DOUBLE = 255
         IF c >= 3 THEN
             g_v = px[i * c + 1]
             b_v = px[i * c + 2]
         ENDIF
         IF c = 2 ORELSE c = 4 THEN a_v = px[i * c + c - 1]
         IF nc <= 2 THEN
-            DIM l_v AS INTEGER = r_v
+            DIM l_v AS DOUBLE = r_v
             IF c >= 3 THEN l_v = INT((r_v * 19595 + g_v * 38470 + b_v * 7471 + 32768) / 65536)
             out[i * nc] = l_v
         ELSE
@@ -1068,13 +1068,13 @@ ENDFUNC
 
 ' Convolution as Pillow's ImageFilter.Kernel: size 3 or 5, the kernel row by
 ' row, every channel filtered, the outer 1 (3x3) or 2 (5x5) pixels copied.
-EXPORT FUNC KERNEL(img AS MAP, weights AS ARRAY, size AS INTEGER, scale AS INTEGER = 0, offset AS DOUBLE = 0) AS MAP
-    DIM c AS INTEGER = CheckImage(img, "IMG.KERNEL")
+EXPORT FUNC KERNEL(img AS MAP, weights AS ARRAY, size AS DOUBLE, scale AS DOUBLE = 0, offset AS DOUBLE = 0) AS MAP
+    DIM c AS DOUBLE = CheckImage(img, "IMG.KERNEL")
     DIM ks AS INTEGER = CLNG(size)
     IF ks <> 3 ANDALSO ks <> 5 THEN THROW "IMG.KERNEL: size must be 3 or 5"
     IF LEN(weights) <> ks * ks THEN THROW "IMG.KERNEL: a size " + STR$(ks) + " kernel has " + STR$(ks * ks) + " weights"
     DIM kw AS ARRAY = ZEROS(ks * ks)
-    DIM divisor AS INTEGER = scale
+    DIM divisor AS DOUBLE = scale
     DIM i AS INTEGER = 0
     IF divisor = 0 THEN
         FOR i = 0 TO ks * ks - 1
@@ -1088,15 +1088,15 @@ EXPORT FUNC KERNEL(img AS MAP, weights AS ARRAY, size AS INTEGER, scale AS INTEG
     DIM w AS INTEGER = CLNG(img{"width"})
     DIM h AS INTEGER = CLNG(img{"height"})
     DIM px AS ARRAY = img{"pixels"}
-    DIM n AS INTEGER = w * h * c
+    DIM n AS DOUBLE = w * h * c
     DIM out AS ARRAY = ZEROS(n)
     FOR i = 0 TO n - 1
         out[i] = px[i]
     NEXT i
     IF w < ks ORELSE h < ks THEN RETURN Pack(w, h, c, out)
-    DIM m AS INTEGER = INT(ks / 2)
-    DIM y AS INTEGER = 0
-    DIM x AS INTEGER = 0
+    DIM m AS DOUBLE = INT(ks / 2)
+    DIM y AS DOUBLE = 0
+    DIM x AS DOUBLE = 0
     DIM k AS INTEGER = 0
     DIM ky AS INTEGER = 0
     DIM kx AS INTEGER = 0
@@ -1105,12 +1105,12 @@ EXPORT FUNC KERNEL(img AS MAP, weights AS ARRAY, size AS INTEGER, scale AS INTEG
             FOR k = 0 TO c - 1
                 DIM ss AS DOUBLE = offset
                 FOR ky = 0 TO ks - 1
-                    DIM src_row AS INTEGER = (y + m - ky) * w
+                    DIM src_row AS DOUBLE = (y + m - ky) * w
                     FOR kx = 0 TO ks - 1
                         ss = ss + px[(src_row + x - m + kx) * c + k] * kw[ky * ks + kx]
                     NEXT kx
                 NEXT ky
-                DIM v AS INTEGER = 0
+                DIM v AS DOUBLE = 0
                 IF ss >= 255 THEN
                     v = 255
                 ELSEIF ss > 0 THEN
@@ -1138,20 +1138,20 @@ ENDFUNC
 ' ---- palettes ----
 
 ' The most frequent axis ordering of a box of distinct colors.
-FUNC BoxStats(cr AS ARRAY, cg AS ARRAY, cb AS ARRAY, counts AS ARRAY, order AS ARRAY, first_i AS INTEGER, last_i AS INTEGER) AS MAP
-    DIM lo_r AS INTEGER = 255
-    DIM lo_g AS INTEGER = 255
-    DIM lo_b AS INTEGER = 255
-    DIM hi_r AS INTEGER = 0
-    DIM hi_g AS INTEGER = 0
-    DIM hi_b AS INTEGER = 0
-    DIM total AS INTEGER = 0
-    DIM i AS INTEGER = 0
+FUNC BoxStats(cr AS ARRAY, cg AS ARRAY, cb AS ARRAY, counts AS ARRAY, order AS ARRAY, first_i AS DOUBLE, last_i AS DOUBLE) AS MAP
+    DIM lo_r AS DOUBLE = 255
+    DIM lo_g AS DOUBLE = 255
+    DIM lo_b AS DOUBLE = 255
+    DIM hi_r AS DOUBLE = 0
+    DIM hi_g AS DOUBLE = 0
+    DIM hi_b AS DOUBLE = 0
+    DIM total AS DOUBLE = 0
+    DIM i AS DOUBLE = 0
     FOR i = first_i TO last_i
         DIM ci AS INTEGER = CLNG(order[i])
-        DIM r_v AS INTEGER = cr[ci]
-        DIM g_v AS INTEGER = cg[ci]
-        DIM b_v AS INTEGER = cb[ci]
+        DIM r_v AS DOUBLE = cr[ci]
+        DIM g_v AS DOUBLE = cg[ci]
+        DIM b_v AS DOUBLE = cb[ci]
         IF r_v < lo_r THEN lo_r = r_v
         IF g_v < lo_g THEN lo_g = g_v
         IF b_v < lo_b THEN lo_b = b_v
@@ -1161,7 +1161,7 @@ FUNC BoxStats(cr AS ARRAY, cg AS ARRAY, cb AS ARRAY, counts AS ARRAY, order AS A
         total = total + counts[ci]
     NEXT i
     DIM axis AS INTEGER = 0
-    DIM extent AS INTEGER = hi_r - lo_r
+    DIM extent AS DOUBLE = hi_r - lo_r
     IF hi_g - lo_g > extent THEN
         axis = 1
         extent = hi_g - lo_g
@@ -1175,12 +1175,12 @@ ENDFUNC
 
 ' Median cut over the distinct RGB colors, weighted by pixel count; the
 ' palette color of a box is its weighted mean. Alpha is kept as it is.
-FUNC MedianCut(img AS MAP, n_colors AS INTEGER) AS MAP
+FUNC MedianCut(img AS MAP, n_colors AS DOUBLE) AS MAP
     DIM c AS INTEGER = CLNG(img{"channels"})
     DIM w AS INTEGER = CLNG(img{"width"})
     DIM h AS INTEGER = CLNG(img{"height"})
     DIM px AS ARRAY = img{"pixels"}
-    DIM n AS INTEGER = w * h
+    DIM n AS DOUBLE = w * h
     DIM color_of AS MAP
     DIM cr AS ARRAY = []
     DIM cg AS ARRAY = []
@@ -1188,11 +1188,11 @@ FUNC MedianCut(img AS MAP, n_colors AS INTEGER) AS MAP
     DIM counts AS ARRAY = []
     DIM pix_color AS ARRAY = ZEROS(n)
     DIM ndistinct AS INTEGER = 0
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     FOR i = 0 TO n - 1
-        DIM r_v AS INTEGER = px[i * c]
-        DIM g_v AS INTEGER = r_v
-        DIM b_v AS INTEGER = r_v
+        DIM r_v AS DOUBLE = px[i * c]
+        DIM g_v AS DOUBLE = r_v
+        DIM b_v AS DOUBLE = r_v
         IF c >= 3 THEN
             g_v = px[i * c + 1]
             b_v = px[i * c + 2]
@@ -1225,13 +1225,13 @@ FUNC MedianCut(img AS MAP, n_colors AS INTEGER) AS MAP
     DIM b AS INTEGER = 0
     FOR guard = 0 TO n_colors
         IF nboxes >= n_colors THEN EXITFOR
-        DIM pick AS INTEGER = -1
-        DIM pick_extent AS INTEGER = 0
+        DIM pick AS DOUBLE = -1
+        DIM pick_extent AS DOUBLE = 0
         DIM pick_axis AS INTEGER = 0
         FOR b = 0 TO nboxes - 1
             IF box_last[b] > box_first[b] THEN
                 DIM st AS MAP = BoxStats(cr, cg, cb, counts, order, CLNG(box_first[b]), CLNG(box_last[b]))
-                DIM ext AS INTEGER = CLNG(st{"extent"})
+                DIM ext AS DOUBLE = st{"extent"}
                 IF ext > pick_extent THEN
                     pick = b
                     pick_extent = ext
@@ -1242,14 +1242,14 @@ FUNC MedianCut(img AS MAP, n_colors AS INTEGER) AS MAP
         IF pick < 0 THEN EXITFOR
         DIM f_i AS INTEGER = CLNG(box_first[pick])
         DIM l_i AS INTEGER = CLNG(box_last[pick])
-        DIM seg_n AS INTEGER = l_i - f_i + 1
+        DIM seg_n AS DOUBLE = l_i - f_i + 1
         DIM sort_keys AS ARRAY = ZEROS(seg_n)
         DIM seg AS ARRAY = ZEROS(seg_n)
-        DIM total AS INTEGER = 0
+        DIM total AS DOUBLE = 0
         FOR i = 0 TO seg_n - 1
             DIM oi AS INTEGER = CLNG(order[f_i + i])
             seg[i] = oi
-            DIM kv AS INTEGER = cr[oi]
+            DIM kv AS DOUBLE = cr[oi]
             IF pick_axis = 1 THEN kv = cg[oi]
             IF pick_axis = 2 THEN kv = cb[oi]
             sort_keys[i] = kv * 16777216 + oi
@@ -1257,11 +1257,11 @@ FUNC MedianCut(img AS MAP, n_colors AS INTEGER) AS MAP
         NEXT i
         DIM sorted_keys AS ARRAY = SORT(sort_keys)
         FOR i = 0 TO seg_n - 1
-            DIM sk AS INTEGER = sorted_keys[i]
+            DIM sk AS DOUBLE = sorted_keys[i]
             order[f_i + i] = sk - INT(sk / 16777216) * 16777216
         NEXT i
-        DIM running AS INTEGER = 0
-        DIM cut_at AS INTEGER = f_i
+        DIM running AS DOUBLE = 0
+        DIM cut_at AS DOUBLE = f_i
         FOR i = f_i TO l_i - 1
             running = running + counts[CLNG(order[i])]
             cut_at = i
@@ -1275,13 +1275,13 @@ FUNC MedianCut(img AS MAP, n_colors AS INTEGER) AS MAP
     DIM color_box AS ARRAY = ZEROS(ndistinct)
     DIM pal AS ARRAY = ZEROS(nboxes * 3)
     FOR b = 0 TO nboxes - 1
-        DIM sr AS INTEGER = 0
-        DIM sg AS INTEGER = 0
-        DIM sb AS INTEGER = 0
-        DIM weight AS INTEGER = 0
+        DIM sr AS DOUBLE = 0
+        DIM sg AS DOUBLE = 0
+        DIM sb AS DOUBLE = 0
+        DIM weight AS DOUBLE = 0
         FOR i = CLNG(box_first[b]) TO CLNG(box_last[b])
             DIM oc AS INTEGER = CLNG(order[i])
-            DIM cnt AS INTEGER = counts[oc]
+            DIM cnt AS DOUBLE = counts[oc]
             sr = sr + cr[oc] * cnt
             sg = sg + cg[oc] * cnt
             sb = sb + cb[oc] * cnt
@@ -1314,11 +1314,11 @@ FUNC WebPalette(img AS MAP) AS MAP
     DIM w AS INTEGER = CLNG(img{"width"})
     DIM h AS INTEGER = CLNG(img{"height"})
     DIM px AS ARRAY = img{"pixels"}
-    DIM n AS INTEGER = w * h * c
+    DIM n AS DOUBLE = w * h * c
     DIM out AS ARRAY = ZEROS(n)
     DIM i AS INTEGER = 0
     FOR i = 0 TO n - 1
-        DIM v AS INTEGER = px[i]
+        DIM v AS DOUBLE = px[i]
         IF (c = 2 ORELSE c = 4) ANDALSO (i - INT(i / c) * c) = c - 1 THEN
             out[i] = v
         ELSE
@@ -1328,8 +1328,8 @@ FUNC WebPalette(img AS MAP) AS MAP
     RETURN Pack(w, h, c, out)
 ENDFUNC
 
-EXPORT FUNC QUANTIZE(img AS MAP, n_colors AS INTEGER = 256, method$ = "mediancut") AS MAP
-    DIM c AS INTEGER = CheckImage(img, "IMG.QUANTIZE")
+EXPORT FUNC QUANTIZE(img AS MAP, n_colors AS DOUBLE = 256, method$ = "mediancut") AS MAP
+    DIM c AS DOUBLE = CheckImage(img, "IMG.QUANTIZE")
     DIM how$ = LCASE$(method$)
     IF how$ = "web" THEN RETURN WebPalette(img)
     IF how$ <> "mediancut" THEN THROW "IMG.QUANTIZE: method must be mediancut or web"
@@ -1340,16 +1340,16 @@ EXPORT FUNC QUANTIZE(img AS MAP, n_colors AS INTEGER = 256, method$ = "mediancut
 ENDFUNC
 
 ' The number of distinct colors (all channels) in an image.
-EXPORT FUNC COLORCOUNT(img AS MAP) AS INTEGER
-    DIM c AS INTEGER = CheckImage(img, "IMG.COLORCOUNT")
+EXPORT FUNC COLORCOUNT(img AS MAP) AS DOUBLE
+    DIM c AS DOUBLE = CheckImage(img, "IMG.COLORCOUNT")
     DIM px AS ARRAY = img{"pixels"}
-    DIM n AS INTEGER = CLNG(img{"width"}) * CLNG(img{"height"})
+    DIM n AS DOUBLE = CLNG(img{"width"}) * CLNG(img{"height"})
     DIM seen AS MAP
     DIM found AS INTEGER = 0
     DIM i AS INTEGER = 0
     DIM k AS INTEGER = 0
     FOR i = 0 TO n - 1
-        DIM key_v AS INTEGER = 0
+        DIM key_v AS DOUBLE = 0
         FOR k = 0 TO c - 1
             key_v = key_v * 256 + px[i * c + k]
         NEXT k
@@ -1366,9 +1366,9 @@ ENDFUNC
 
 ' src copied onto dst with its top left corner at x, y, converted to the
 ' channels of dst; the parts outside dst are cut off.
-EXPORT FUNC PASTE(dst AS MAP, src AS MAP, x AS INTEGER, y AS INTEGER) AS MAP
-    DIM dc AS INTEGER = CheckImage(dst, "IMG.PASTE")
-    DIM sc AS INTEGER = CheckImage(src, "IMG.PASTE")
+EXPORT FUNC PASTE(dst AS MAP, src AS MAP, x AS DOUBLE, y AS DOUBLE) AS MAP
+    DIM dc AS DOUBLE = CheckImage(dst, "IMG.PASTE")
+    DIM sc AS DOUBLE = CheckImage(src, "IMG.PASTE")
     DIM piece AS MAP = src
     IF sc <> dc THEN piece = TOCHANNELS(src, dc)
     DIM dw AS INTEGER = CLNG(dst{"width"})
@@ -1379,7 +1379,7 @@ EXPORT FUNC PASTE(dst AS MAP, src AS MAP, x AS INTEGER, y AS INTEGER) AS MAP
     DIM oy AS INTEGER = CLNG(y)
     DIM dpx AS ARRAY = dst{"pixels"}
     DIM spx AS ARRAY = piece{"pixels"}
-    DIM n AS INTEGER = dw * dh * dc
+    DIM n AS DOUBLE = dw * dh * dc
     DIM out AS ARRAY = ZEROS(n)
     DIM i AS INTEGER = 0
     FOR i = 0 TO n - 1
@@ -1389,10 +1389,10 @@ EXPORT FUNC PASTE(dst AS MAP, src AS MAP, x AS INTEGER, y AS INTEGER) AS MAP
     DIM col AS INTEGER = 0
     DIM k AS INTEGER = 0
     FOR row = 0 TO sh - 1
-        DIM ty AS INTEGER = oy + row
+        DIM ty AS DOUBLE = oy + row
         IF ty >= 0 ANDALSO ty < dh THEN
             FOR col = 0 TO sw - 1
-                DIM tx AS INTEGER = ox + col
+                DIM tx AS DOUBLE = ox + col
                 IF tx >= 0 ANDALSO tx < dw THEN
                     FOR k = 0 TO dc - 1
                         out[(ty * dw + tx) * dc + k] = spx[(row * sw + col) * dc + k]
@@ -1406,9 +1406,9 @@ ENDFUNC
 
 ' src laid over dst at x, y with Pillow's alpha_composite integer math; both
 ' are taken as RGBA and the result is RGBA.
-EXPORT FUNC COMPOSITE(dst AS MAP, src AS MAP, x AS INTEGER = 0, y AS INTEGER = 0) AS MAP
-    DIM dc AS INTEGER = CheckImage(dst, "IMG.COMPOSITE")
-    DIM sc AS INTEGER = CheckImage(src, "IMG.COMPOSITE")
+EXPORT FUNC COMPOSITE(dst AS MAP, src AS MAP, x AS DOUBLE = 0, y AS DOUBLE = 0) AS MAP
+    DIM dc AS DOUBLE = CheckImage(dst, "IMG.COMPOSITE")
+    DIM sc AS DOUBLE = CheckImage(src, "IMG.COMPOSITE")
     DIM base_img AS MAP = dst
     DIM over AS MAP = src
     IF dc <> 4 THEN base_img = TOCHANNELS(dst, 4)
@@ -1421,7 +1421,7 @@ EXPORT FUNC COMPOSITE(dst AS MAP, src AS MAP, x AS INTEGER = 0, y AS INTEGER = 0
     DIM oy AS INTEGER = CLNG(y)
     DIM dpx AS ARRAY = base_img{"pixels"}
     DIM spx AS ARRAY = over{"pixels"}
-    DIM n AS INTEGER = dw * dh * 4
+    DIM n AS DOUBLE = dw * dh * 4
     DIM out AS ARRAY = ZEROS(n)
     DIM i AS INTEGER = 0
     FOR i = 0 TO n - 1
@@ -1431,28 +1431,28 @@ EXPORT FUNC COMPOSITE(dst AS MAP, src AS MAP, x AS INTEGER = 0, y AS INTEGER = 0
     DIM col AS INTEGER = 0
     DIM k AS INTEGER = 0
     FOR row = 0 TO sh - 1
-        DIM ty AS INTEGER = oy + row
+        DIM ty AS DOUBLE = oy + row
         IF ty >= 0 ANDALSO ty < dh THEN
             FOR col = 0 TO sw - 1
-                DIM tx AS INTEGER = ox + col
+                DIM tx AS DOUBLE = ox + col
                 IF tx >= 0 ANDALSO tx < dw THEN
-                    DIM d_at AS INTEGER = (ty * dw + tx) * 4
-                    DIM s_at AS INTEGER = (row * sw + col) * 4
-                    DIM sa AS INTEGER = spx[s_at + 3]
-                    DIM da AS INTEGER = dpx[d_at + 3]
-                    DIM outa255 AS INTEGER = sa * 255 + da * (255 - sa)
+                    DIM d_at AS DOUBLE = (ty * dw + tx) * 4
+                    DIM s_at AS DOUBLE = (row * sw + col) * 4
+                    DIM sa AS DOUBLE = spx[s_at + 3]
+                    DIM da AS DOUBLE = dpx[d_at + 3]
+                    DIM outa255 AS DOUBLE = sa * 255 + da * (255 - sa)
                     IF outa255 = 0 THEN
                         FOR k = 0 TO 3
                             out[d_at + k] = 0
                         NEXT k
                     ELSE
-                        DIM coef1 AS INTEGER = INT(sa * 255 * 255 * 128 / outa255)
-                        DIM coef2 AS INTEGER = 255 * 128 - coef1
+                        DIM coef1 AS DOUBLE = INT(sa * 255 * 255 * 128 / outa255)
+                        DIM coef2 AS DOUBLE = 255 * 128 - coef1
                         FOR k = 0 TO 2
-                            DIM tmp AS INTEGER = spx[s_at + k] * coef1 + dpx[d_at + k] * coef2 + 16384
+                            DIM tmp AS DOUBLE = spx[s_at + k] * coef1 + dpx[d_at + k] * coef2 + 16384
                             out[d_at + k] = INT(INT((INT(tmp / 256) + tmp) / 256) / 128)
                         NEXT k
-                        DIM ta AS INTEGER = outa255 + 128
+                        DIM ta AS DOUBLE = outa255 + 128
                         out[d_at + 3] = INT((INT(ta / 256) + ta) / 256)
                     ENDIF
                 ENDIF

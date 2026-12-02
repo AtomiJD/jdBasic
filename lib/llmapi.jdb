@@ -163,7 +163,7 @@ FUNC Failed(c AS MAP, r AS MAP) AS VARIANT
     THROW "LLMAPI: " + c{"provider"} + " answered " + STR$(r{"status"}) + ": " + detail$
 ENDFUNC
 
-FUNC Reply(text$, calls AS ARRAY, usage_in AS INTEGER, usage_out AS INTEGER, finish$, raw AS VARIANT) AS MAP
+FUNC Reply(text$, calls AS ARRAY, usage_in AS DOUBLE, usage_out AS DOUBLE, finish$, raw AS VARIANT) AS MAP
     RETURN {"role": "assistant", "text": text$, "tool_calls": calls, "usage": {"input": usage_in, "output": usage_out}, "finish": finish$, "raw": raw, "json": 0}
 ENDFUNC
 
@@ -206,11 +206,11 @@ FUNC OpenAiChat(c AS MAP, turns AS ARRAY, js AS VARIANT) AS MAP
             PUSH(calls, {"id": tc{"id"}, "name": tc{"function"}{"name"}, "arguments": args})
         NEXT k
     ENDIF
-    DIM used_in AS INTEGER = 0
-    DIM used_out AS INTEGER = 0
+    DIM used_in AS DOUBLE = 0
+    DIM used_out AS DOUBLE = 0
     IF MAP.EXISTS(raw, "usage") THEN
-        used_in = CLNG(raw{"usage"}{"prompt_tokens"})
-        used_out = CLNG(raw{"usage"}{"completion_tokens"})
+        used_in = raw{"usage"}{"prompt_tokens"}
+        used_out = raw{"usage"}{"completion_tokens"}
     ENDIF
     DIM finish$ = ""
     IF MAP.EXISTS(choice, "finish_reason") THEN finish$ = choice{"finish_reason"}
@@ -323,11 +323,11 @@ FUNC AnthropicChat(c AS MAP, turns AS ARRAY, js AS VARIANT) AS MAP
             PUSH(calls, {"id": b{"id"}, "name": b{"name"}, "arguments": b{"input"}})
         ENDIF
     NEXT k
-    DIM used_in AS INTEGER = 0
-    DIM used_out AS INTEGER = 0
+    DIM used_in AS DOUBLE = 0
+    DIM used_out AS DOUBLE = 0
     IF MAP.EXISTS(raw, "usage") THEN
-        used_in = CLNG(raw{"usage"}{"input_tokens"})
-        used_out = CLNG(raw{"usage"}{"output_tokens"})
+        used_in = raw{"usage"}{"input_tokens"}
+        used_out = raw{"usage"}{"output_tokens"}
     ENDIF
     DIM finish$ = ""
     IF MAP.EXISTS(raw, "stop_reason") ANDALSO TYPEOF(raw{"stop_reason"}) = "STRING" THEN finish$ = raw{"stop_reason"}

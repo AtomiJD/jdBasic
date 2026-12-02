@@ -36,7 +36,7 @@ DIM gAlnum$ = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:"
 DIM gExp AS ARRAY = ZEROS(512)
 DIM gLog AS ARRAY = ZEROS(256)
 SUB FillField()
-    DIM field_value AS INTEGER = 1
+    DIM field_value AS DOUBLE = 1
     DIM k AS INTEGER = 0
     FOR k = 0 TO 254
         gExp[k] = field_value
@@ -65,7 +65,7 @@ FUNC LevelIndex(ecc$) AS INTEGER
     RETURN CINT(INSTR("LMQH", letter$))
 ENDFUNC
 
-FUNC GroupsOf(version AS INTEGER, level AS INTEGER) AS ARRAY
+FUNC GroupsOf(version AS DOUBLE, level AS DOUBLE) AS ARRAY
     DIM version_line$ = gEccTable[CLNG(version) - 1]
     DIM levels AS ARRAY = SPLIT(version_line$, "|")
     DIM groups_text$ = levels[CLNG(level)]
@@ -73,9 +73,9 @@ FUNC GroupsOf(version AS INTEGER, level AS INTEGER) AS ARRAY
 ENDFUNC
 
 ' The number of data codewords of a version at a level.
-FUNC DataWords(version AS INTEGER, level AS INTEGER) AS INTEGER
+FUNC DataWords(version AS DOUBLE, level AS DOUBLE) AS DOUBLE
     DIM groups AS ARRAY = GroupsOf(version, level)
-    DIM total AS INTEGER = 0
+    DIM total AS DOUBLE = 0
     DIM g AS INTEGER = 0
     FOR g = 0 TO LEN(groups) - 1
         DIM group$ = groups[g]
@@ -104,7 +104,7 @@ FUNC ModeOf(text$) AS INTEGER
     RETURN 4
 ENDFUNC
 
-FUNC CountBits(mode AS INTEGER, version AS INTEGER) AS INTEGER
+FUNC CountBits(mode AS DOUBLE, version AS DOUBLE) AS DOUBLE
     DIM size_class AS INTEGER = 0
     IF version > 9 THEN size_class = 1
     IF version > 26 THEN size_class = 2
@@ -114,10 +114,10 @@ FUNC CountBits(mode AS INTEGER, version AS INTEGER) AS INTEGER
     RETURN 16
 ENDFUNC
 
-FUNC NeededBits(mode AS INTEGER, n_len AS INTEGER, version AS INTEGER) AS INTEGER
-    DIM payload AS INTEGER = 8 * CLNG(n_len)
+FUNC NeededBits(mode AS DOUBLE, n_len AS DOUBLE, version AS DOUBLE) AS DOUBLE
+    DIM payload AS DOUBLE = 8 * CLNG(n_len)
     IF mode = 1 THEN
-        DIM rest AS INTEGER = CLNG(n_len) MOD 3
+        DIM rest AS DOUBLE = CLNG(n_len) MOD 3
         payload = 10 * CLNG(INT(n_len / 3))
         IF rest = 1 THEN payload = payload + 4
         IF rest = 2 THEN payload = payload + 7
@@ -127,10 +127,10 @@ FUNC NeededBits(mode AS INTEGER, n_len AS INTEGER, version AS INTEGER) AS INTEGE
     RETURN 4 + CLNG(CountBits(mode, version)) + payload
 ENDFUNC
 
-FUNC BitsOf$(value AS DOUBLE, width_bits AS INTEGER)
+FUNC BitsOf$(value AS DOUBLE, width_bits AS DOUBLE)
     DIM out$ = ""
     DIM whole AS INTEGER = CLNG(value)
-    DIM k AS INTEGER = 0
+    DIM k AS DOUBLE = 0
     FOR k = CLNG(width_bits) - 1 TO 0 STEP -1
         IF (SHR(whole, k) BAND 1) = 1 THEN
             out$ = out$ + "1"
@@ -141,18 +141,18 @@ FUNC BitsOf$(value AS DOUBLE, width_bits AS INTEGER)
     RETURN out$
 ENDFUNC
 
-FUNC GfMul(a AS INTEGER, b AS INTEGER) AS INTEGER
+FUNC GfMul(a AS DOUBLE, b AS DOUBLE) AS INTEGER
     IF a = 0 ORELSE b = 0 THEN RETURN 0
     RETURN CLNG(gExp[CLNG(gLog[CLNG(a)]) + CLNG(gLog[CLNG(b)])])
 ENDFUNC
 
 ' The generator polynomial of ec_len error codewords, highest power first.
-FUNC Generator(ec_len AS INTEGER) AS ARRAY
+FUNC Generator(ec_len AS DOUBLE) AS ARRAY
     IF CLNG(gExp[0]) = 0 THEN FillField()
     DIM gen AS ARRAY = ZEROS(ec_len + 1)
     gen[0] = 1
     DIM i AS INTEGER = 0
-    DIM j AS INTEGER = 0
+    DIM j AS DOUBLE = 0
     FOR i = 0 TO ec_len - 1
         FOR j = i + 1 TO 1 STEP -1
             gen[j] = CLNG(gen[j]) BXOR CLNG(GfMul(gen[j - 1], gExp[i]))
@@ -163,7 +163,7 @@ ENDFUNC
 
 ' The error codewords of one block: the remainder of the data polynomial
 ' divided by the generator, whose coefficients come in as logarithms.
-FUNC EccOf(words AS ARRAY, start AS INTEGER, count_words AS INTEGER, gen_log AS ARRAY, ec_len AS INTEGER) AS ARRAY
+FUNC EccOf(words AS ARRAY, start AS DOUBLE, count_words AS DOUBLE, gen_log AS ARRAY, ec_len AS DOUBLE) AS ARRAY
     DIM res AS ARRAY = ZEROS(count_words + ec_len)
     DIM k AS INTEGER = 0
     DIM j AS INTEGER = 0
@@ -186,7 +186,7 @@ FUNC EccOf(words AS ARRAY, start AS INTEGER, count_words AS INTEGER, gen_log AS 
     RETURN out
 ENDFUNC
 
-FUNC RemainderBits(version AS INTEGER) AS INTEGER
+FUNC RemainderBits(version AS DOUBLE) AS INTEGER
     IF version >= 2 ANDALSO version <= 6 THEN RETURN 7
     IF version >= 14 ANDALSO version <= 20 THEN RETURN 3
     IF version >= 21 ANDALSO version <= 27 THEN RETURN 4
@@ -197,10 +197,10 @@ ENDFUNC
 ' The final bit stream: mode, count and data bits, terminator, padding to a
 ' byte, pad codewords, then the data and error codewords interleaved over
 ' the blocks, then the remainder bits.
-FUNC Codewords(text$, mode AS INTEGER, version AS INTEGER, level AS INTEGER) AS ARRAY
+FUNC Codewords(text$, mode AS DOUBLE, version AS DOUBLE, level AS DOUBLE) AS ARRAY
     DIM n_len AS INTEGER = LEN(text$)
     DIM bit_pieces AS ARRAY = []
-    DIM at AS INTEGER = 0
+    DIM at AS DOUBLE = 0
     DIM q AS INTEGER = 0
     DIM z AS INTEGER = 0
     DIM g AS INTEGER = 0
@@ -209,7 +209,7 @@ FUNC Codewords(text$, mode AS INTEGER, version AS INTEGER, level AS INTEGER) AS 
     PUSH(bit_pieces, BitsOf$(n_len, CountBits(mode, version)))
     IF mode = 1 THEN
         DO WHILE at < n_len
-            DIM group_len AS INTEGER = n_len - at
+            DIM group_len AS DOUBLE = n_len - at
             IF group_len > 3 THEN group_len = 3
             DIM figures$ = MID$(text$, at, group_len)
             PUSH(bit_pieces, BitsOf$(VAL(figures$), group_len * 3 + 1))
@@ -235,14 +235,14 @@ FUNC Codewords(text$, mode AS INTEGER, version AS INTEGER, level AS INTEGER) AS 
     DIM bits$ = JOIN(bit_pieces, "")
 
     DIM capacity AS INTEGER = CLNG(DataWords(version, level))
-    DIM term AS INTEGER = capacity * 8 - LEN(bits$)
+    DIM term AS DOUBLE = capacity * 8 - LEN(bits$)
     IF term > 4 THEN term = 4
     IF term > 0 THEN bits$ = bits$ + REPEAT$("0", term)
-    DIM rem8 AS INTEGER = LEN(bits$) MOD 8
+    DIM rem8 AS DOUBLE = LEN(bits$) MOD 8
     IF rem8 > 0 THEN bits$ = bits$ + REPEAT$("0", 8 - rem8)
     DIM words AS ARRAY = []
     FOR q = 0 TO LEN(bits$) - 1 STEP 8
-        DIM word AS INTEGER = 0
+        DIM word AS DOUBLE = 0
         FOR z = 0 TO 7
             word = word * 2
             IF MID$(bits$, q + z, 1) = "1" THEN word = word + 1
@@ -262,8 +262,8 @@ FUNC Codewords(text$, mode AS INTEGER, version AS INTEGER, level AS INTEGER) AS 
     DIM groups AS ARRAY = GroupsOf(version, level)
     DIM starts AS ARRAY = []
     DIM lens AS ARRAY = []
-    DIM ec_len AS INTEGER = 0
-    DIM word_at AS INTEGER = 0
+    DIM ec_len AS DOUBLE = 0
+    DIM word_at AS DOUBLE = 0
     FOR g = 0 TO LEN(groups) - 1
         DIM group$ = groups[g]
         DIM spec AS ARRAY = SPLIT(group$, ",")
@@ -325,8 +325,8 @@ ENDFUNC
 ' The function patterns of a version on a flat n x n grid: finder patterns
 ' with their separators, timing patterns, alignment patterns, and the format
 ' and version areas reserved as 0. Every data module is 2.
-FUNC BaseCells(version AS INTEGER) AS ARRAY
-    DIM n AS INTEGER = 17 + 4 * CLNG(version)
+FUNC BaseCells(version AS DOUBLE) AS ARRAY
+    DIM n AS DOUBLE = 17 + 4 * CLNG(version)
     DIM cells AS ARRAY = ZEROS(n * n)
     DIM i AS INTEGER = 0
     FOR i = 0 TO n * n - 1
@@ -353,7 +353,7 @@ FUNC BaseCells(version AS INTEGER) AS ARRAY
         ENDIF
     NEXT i
     FOR i = 8 TO n - 9
-        DIM tbit AS INTEGER = 1 - (i MOD 2)
+        DIM tbit AS DOUBLE = 1 - (i MOD 2)
         cells[i * n + 6] = tbit
         cells[6 * n + i] = tbit
     NEXT i
@@ -365,8 +365,8 @@ FUNC BaseCells(version AS INTEGER) AS ARRAY
         DIM corner_left AS INTEGER = CLNG(lefts[f])
         FOR r = -1 TO 7
             FOR c = -1 TO 7
-                DIM rr AS INTEGER = corner_top + r
-                DIM cc AS INTEGER = corner_left + c
+                DIM rr AS DOUBLE = corner_top + r
+                DIM cc AS DOUBLE = corner_left + c
                 IF rr >= 0 ANDALSO rr < n ANDALSO cc >= 0 ANDALSO cc < n THEN
                     DIM v AS INTEGER = 0
                     IF r >= 0 ANDALSO r <= 6 ANDALSO c >= 0 ANDALSO c <= 6 THEN
@@ -413,8 +413,8 @@ FUNC BaseCells(version AS INTEGER) AS ARRAY
 ENDFUNC
 
 ' 1 when a data mask pattern darkens the module in row i, column j.
-FUNC MaskHit(mask_no AS INTEGER, i AS INTEGER, j AS INTEGER) AS INTEGER
-    DIM t AS INTEGER = i * j
+FUNC MaskHit(mask_no AS DOUBLE, i AS DOUBLE, j AS DOUBLE) AS INTEGER
+    DIM t AS DOUBLE = i * j
     IF mask_no = 0 THEN
         IF ((i + j) BAND 1) = 0 THEN RETURN 1
     ELSEIF mask_no = 1 THEN
@@ -435,7 +435,7 @@ FUNC MaskHit(mask_no AS INTEGER, i AS INTEGER, j AS INTEGER) AS INTEGER
     RETURN 0
 ENDFUNC
 
-FUNC Masked(cells AS ARRAY, isdata AS ARRAY, n AS INTEGER, mask_no AS INTEGER) AS ARRAY
+FUNC Masked(cells AS ARRAY, isdata AS ARRAY, n AS DOUBLE, mask_no AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = ZEROS(n * n)
     DIM i AS INTEGER = 0
     DIM j AS INTEGER = 0
@@ -444,7 +444,7 @@ FUNC Masked(cells AS ARRAY, isdata AS ARRAY, n AS INTEGER, mask_no AS INTEGER) A
     NEXT i
     FOR i = 0 TO n - 1
         FOR j = 0 TO n - 1
-            DIM p AS INTEGER = i * n + j
+            DIM p AS DOUBLE = i * n + j
             IF isdata[p] = 1 THEN
                 IF MaskHit(mask_no, i, j) = 1 THEN out[p] = 1 - out[p]
             ENDIF
@@ -456,16 +456,16 @@ ENDFUNC
 ' Penalty rule 3 on one row (stride 1) or column (stride n): 40 for each
 ' 1011101 run that touches the edge or has four light modules before or
 ' after it.
-FUNC N3Count(cells AS ARRAY, start AS INTEGER, stride AS INTEGER, n AS INTEGER) AS INTEGER
+FUNC N3Count(cells AS ARRAY, start AS DOUBLE, stride AS DOUBLE, n AS DOUBLE) AS DOUBLE
     DIM score AS INTEGER = 0
-    DIM from_i AS INTEGER = 0
-    DIM k AS INTEGER = 0
-    DIM q AS INTEGER = 0
+    DIM from_i AS DOUBLE = 0
+    DIM k AS DOUBLE = 0
+    DIM q AS DOUBLE = 0
     DO WHILE from_i <= n - 7
-        DIM found AS INTEGER = -1
+        DIM found AS DOUBLE = -1
         k = from_i
         DO WHILE found < 0 ANDALSO k <= n - 7
-            DIM first_at AS INTEGER = start + k * stride
+            DIM first_at AS DOUBLE = start + k * stride
             IF cells[first_at] = 1 ANDALSO cells[first_at + stride] = 0 ANDALSO cells[first_at + 2 * stride] = 1 ANDALSO cells[first_at + 3 * stride] = 1 ANDALSO cells[first_at + 4 * stride] = 1 ANDALSO cells[first_at + 5 * stride] = 0 ANDALSO cells[first_at + 6 * stride] = 1 THEN
                 found = k
             ELSE
@@ -478,7 +478,7 @@ FUNC N3Count(cells AS ARRAY, start AS INTEGER, stride AS INTEGER, n AS INTEGER) 
             DIM counted AS INTEGER = 0
             IF found = 0 ORELSE found = n - 7 THEN counted = 1
             IF counted = 0 THEN
-                DIM lo AS INTEGER = found - 4
+                DIM lo AS DOUBLE = found - 4
                 IF lo < 0 THEN lo = 0
                 DIM before_dark AS INTEGER = 0
                 FOR q = lo TO found - 1
@@ -487,7 +487,7 @@ FUNC N3Count(cells AS ARRAY, start AS INTEGER, stride AS INTEGER, n AS INTEGER) 
                 IF before_dark = 0 THEN counted = 1
             ENDIF
             IF counted = 0 THEN
-                DIM hi AS INTEGER = found + 11
+                DIM hi AS DOUBLE = found + 11
                 IF hi > n THEN hi = n
                 DIM after_dark AS INTEGER = 0
                 FOR q = found + 7 TO hi - 1
@@ -508,16 +508,16 @@ ENDFUNC
 
 ' The penalty score of a masked grid (ISO/IEC 18004 7.8.3): runs of five or
 ' more, 2 x 2 blocks, finder-like patterns and the share of dark modules.
-FUNC Penalty(cells AS ARRAY, n AS INTEGER) AS INTEGER
-    DIM s1 AS INTEGER = 0
+FUNC Penalty(cells AS ARRAY, n AS DOUBLE) AS DOUBLE
+    DIM s1 AS DOUBLE = 0
     DIM s2 AS INTEGER = 0
-    DIM s3 AS INTEGER = 0
-    DIM dark AS INTEGER = 0
+    DIM s3 AS DOUBLE = 0
+    DIM dark AS DOUBLE = 0
     DIM i AS INTEGER = 0
     DIM j AS INTEGER = 0
     FOR i = 0 TO n - 1
-        DIM row_prev AS INTEGER = -1
-        DIM col_prev AS INTEGER = -1
+        DIM row_prev AS DOUBLE = -1
+        DIM col_prev AS DOUBLE = -1
         DIM run_r AS INTEGER = 0
         DIM run_c AS INTEGER = 0
         FOR j = 0 TO n - 1
@@ -547,7 +547,7 @@ FUNC Penalty(cells AS ARRAY, n AS INTEGER) AS INTEGER
         IF run_c >= 5 THEN s1 = s1 + run_c - 2
     NEXT i
     DIM share AS DOUBLE = CDBL(dark) / CDBL(n * n)
-    DIM s4 AS INTEGER = 10 * CLNG(INT(ABS(share * 100 - 50) / 5))
+    DIM s4 AS DOUBLE = 10 * CLNG(INT(ABS(share * 100 - 50) / 5))
     RETURN s1 + s2 + s3 + s4
 ENDFUNC
 
@@ -575,12 +575,12 @@ EXPORT FUNC MATRIX(text$, opts AS VARIANT = 0) AS ARRAY
             IF level < 0 THEN THROW "QR.MATRIX: ecc must be L, M, Q or H"
         ENDIF
         IF MAP.EXISTS(opts, "version") THEN
-            DIM version_v AS INTEGER = CLNG(opts{"version"})
+            DIM version_v AS DOUBLE = opts{"version"}
             want_version = CINT(version_v)
             IF want_version < 0 ORELSE want_version > 40 THEN THROW "QR.MATRIX: version must be 1 to 40, or 0 for the smallest"
         ENDIF
         IF MAP.EXISTS(opts, "mask") THEN
-            DIM mask_v AS INTEGER = CLNG(opts{"mask"})
+            DIM mask_v AS DOUBLE = opts{"mask"}
             want_mask = CINT(mask_v)
             IF want_mask < -1 ORELSE want_mask > 7 THEN THROW "QR.MATRIX: mask must be 0 to 7, or -1 to choose"
         ENDIF
@@ -588,7 +588,7 @@ EXPORT FUNC MATRIX(text$, opts AS VARIANT = 0) AS ARRAY
 
     DIM mode AS INTEGER = CINT(ModeOf(text$))
     DIM n_len AS INTEGER = LEN(text$)
-    DIM version AS INTEGER = 0
+    DIM version AS DOUBLE = 0
     IF want_version > 0 THEN
         IF CLNG(NeededBits(mode, n_len, want_version)) > CLNG(DataWords(want_version, level)) * 8 THEN THROW "QR.MATRIX: the text does not fit version " + STR$(want_version)
         version = want_version
@@ -603,7 +603,7 @@ EXPORT FUNC MATRIX(text$, opts AS VARIANT = 0) AS ARRAY
     ENDIF
 
     DIM stream AS ARRAY = Codewords(text$, mode, version, level)
-    DIM n AS INTEGER = 17 + 4 * version
+    DIM n AS DOUBLE = 17 + 4 * version
     DIM cells AS ARRAY = BaseCells(version)
     DIM isdata AS ARRAY = ZEROS(n * n)
     DIM p AS INTEGER = 0
@@ -613,22 +613,22 @@ EXPORT FUNC MATRIX(text$, opts AS VARIANT = 0) AS ARRAY
 
     DIM idx AS INTEGER = 0
     DIM total_bits AS INTEGER = LEN(stream)
-    DIM right_edge AS INTEGER = n - 1
+    DIM right_edge AS DOUBLE = n - 1
     DIM vertical AS INTEGER = 0
     DIM z AS INTEGER = 0
     DO WHILE right_edge > 0
-        DIM col_r AS INTEGER = right_edge
+        DIM col_r AS DOUBLE = right_edge
         IF col_r <= 6 THEN col_r = col_r - 1
         DIM up AS INTEGER = 0
         IF (col_r BAND 2) = 0 THEN up = 1
         FOR vertical = 0 TO n - 1
             FOR z = 0 TO 1
-                DIM j AS INTEGER = col_r - z
-                DIM go_up AS INTEGER = up
+                DIM j AS DOUBLE = col_r - z
+                DIM go_up AS DOUBLE = up
                 IF j < 6 THEN go_up = 1 - up
-                DIM i AS INTEGER = vertical
+                DIM i AS DOUBLE = vertical
                 IF go_up = 1 THEN i = n - 1 - vertical
-                DIM cell_at AS INTEGER = i * n + j
+                DIM cell_at AS DOUBLE = i * n + j
                 IF cells[cell_at] = 2 ANDALSO idx < total_bits THEN
                     cells[cell_at] = stream[idx]
                     idx = idx + 1
@@ -638,8 +638,8 @@ EXPORT FUNC MATRIX(text$, opts AS VARIANT = 0) AS ARRAY
         right_edge = right_edge - 2
     LOOP
 
-    DIM best AS INTEGER = want_mask
-    DIM best_score AS INTEGER = -1
+    DIM best AS DOUBLE = want_mask
+    DIM best_score AS DOUBLE = -1
     IF best < 0 THEN
         DIM mask_no AS INTEGER = 0
         FOR mask_no = 0 TO 7
@@ -659,8 +659,8 @@ EXPORT FUNC MATRIX(text$, opts AS VARIANT = 0) AS ARRAY
     DIM voff AS INTEGER = 0
     DIM hoff AS INTEGER = 0
     FOR k = 0 TO 7
-        DIM vbit AS INTEGER = SHR(fi, k) BAND 1
-        DIM hbit AS INTEGER = SHR(fi, 14 - k) BAND 1
+        DIM vbit AS DOUBLE = SHR(fi, k) BAND 1
+        DIM hbit AS DOUBLE = SHR(fi, 14 - k) BAND 1
         IF k = 6 THEN
             voff = voff + 1
             hoff = 1
@@ -674,9 +674,9 @@ EXPORT FUNC MATRIX(text$, opts AS VARIANT = 0) AS ARRAY
     IF version >= 7 THEN
         DIM vi AS INTEGER = CLNG(gVersionBits[version - 7])
         FOR k = 0 TO 5
-            DIM b1 AS INTEGER = SHR(vi, k * 3) BAND 1
-            DIM b2 AS INTEGER = SHR(vi, k * 3 + 1) BAND 1
-            DIM b3 AS INTEGER = SHR(vi, k * 3 + 2) BAND 1
+            DIM b1 AS DOUBLE = SHR(vi, k * 3) BAND 1
+            DIM b2 AS DOUBLE = SHR(vi, k * 3 + 1) BAND 1
+            DIM b3 AS DOUBLE = SHR(vi, k * 3 + 2) BAND 1
             final[(n - 11) * n + k] = b1
             final[(n - 10) * n + k] = b2
             final[(n - 9) * n + k] = b3
@@ -720,7 +720,7 @@ ENDFUNC
 ' The code as lines of text with quiet modules around it, two characters per
 ' module. Light modules are full blocks and dark ones spaces, which scans on
 ' a dark terminal; on_light swaps them for a light background.
-EXPORT FUNC TEXT$(m AS ARRAY, quiet AS INTEGER = 2, on_light AS BOOLEAN = FALSE)
+EXPORT FUNC TEXT$(m AS ARRAY, quiet AS DOUBLE = 2, on_light AS BOOLEAN = FALSE)
     DIM n AS INTEGER = LEN(m)
     DIM full$ = CHR$(226) + CHR$(150) + CHR$(136)
     DIM dark$ = "  "
@@ -731,8 +731,8 @@ EXPORT FUNC TEXT$(m AS ARRAY, quiet AS INTEGER = 2, on_light AS BOOLEAN = FALSE)
     ENDIF
     DIM edge AS INTEGER = CLNG(quiet)
     DIM out$ = ""
-    DIM r AS INTEGER = 0
-    DIM c AS INTEGER = 0
+    DIM r AS DOUBLE = 0
+    DIM c AS DOUBLE = 0
     FOR r = -edge TO n - 1 + edge
         IF r > -edge THEN out$ = out$ + CHR$(10)
         DIM row$ = ""
@@ -755,7 +755,7 @@ ENDFUNC
 ' The code as text at half the height of TEXT$: one character per module
 ' and two rows of modules per line, drawn with half blocks, so a version 4
 ' code fits a terminal of 25 lines. Colours as in TEXT$.
-EXPORT FUNC HALF$(m AS ARRAY, quiet AS INTEGER = 2, on_light AS BOOLEAN = FALSE)
+EXPORT FUNC HALF$(m AS ARRAY, quiet AS DOUBLE = 2, on_light AS BOOLEAN = FALSE)
     DIM n AS INTEGER = LEN(m)
     DIM blocks AS ARRAY = ["", "", "", ""]
     blocks[0] = " "
@@ -764,14 +764,14 @@ EXPORT FUNC HALF$(m AS ARRAY, quiet AS INTEGER = 2, on_light AS BOOLEAN = FALSE)
     blocks[3] = CHR$(226) + CHR$(150) + CHR$(136)
     DIM edge AS INTEGER = CLNG(quiet)
     DIM out$ = ""
-    DIM r AS INTEGER = 0
-    DIM c AS INTEGER = 0
+    DIM r AS DOUBLE = 0
+    DIM c AS DOUBLE = 0
     FOR r = -edge TO n - 1 + edge STEP 2
         IF r > -edge THEN out$ = out$ + CHR$(10)
         DIM row$ = ""
         FOR c = -edge TO n - 1 + edge
-            DIM top_lit AS INTEGER = 1
-            DIM low_lit AS INTEGER = 1
+            DIM top_lit AS DOUBLE = 1
+            DIM low_lit AS DOUBLE = 1
             IF c >= 0 ANDALSO c < n THEN
                 IF r >= 0 ANDALSO r < n THEN
                     IF m[r, c] = 1 THEN top_lit = 0
@@ -795,7 +795,7 @@ ENDFUNC
 
 ' The dark modules as SVG path data in module units, one rectangle per run of
 ' dark modules in a row, shifted by quiet modules.
-EXPORT FUNC SVGPATH$(m AS ARRAY, quiet AS INTEGER = 4)
+EXPORT FUNC SVGPATH$(m AS ARRAY, quiet AS DOUBLE = 4)
     DIM n AS INTEGER = LEN(m)
     DIM edge AS INTEGER = CLNG(quiet)
     DIM path_parts AS ARRAY = []
@@ -804,11 +804,11 @@ EXPORT FUNC SVGPATH$(m AS ARRAY, quiet AS INTEGER = 4)
         DIM c AS INTEGER = 0
         DO WHILE c < n
             IF m[r, c] = 1 THEN
-                DIM run_start AS INTEGER = c
+                DIM run_start AS DOUBLE = c
                 DO WHILE c < n ANDALSO m[r, c] = 1
                     c = c + 1
                 LOOP
-                DIM run_len AS INTEGER = c - run_start
+                DIM run_len AS DOUBLE = c - run_start
                 PUSH(path_parts, "M" + STR$(run_start + edge) + " " + STR$(r + edge) + "h" + STR$(run_len) + "v1h-" + STR$(run_len) + "z")
             ELSE
                 c = c + 1
@@ -820,11 +820,11 @@ ENDFUNC
 
 ' A standalone SVG image: module_px pixels per module, quiet modules of white
 ' around the code, the dark modules in one path.
-EXPORT FUNC SVG$(m AS ARRAY, module_px AS INTEGER = 4, quiet AS INTEGER = 4)
+EXPORT FUNC SVG$(m AS ARRAY, module_px AS DOUBLE = 4, quiet AS DOUBLE = 4)
     DIM n AS INTEGER = LEN(m)
     DIM edge AS INTEGER = CLNG(quiet)
-    DIM total AS INTEGER = n + 2 * edge
-    DIM px AS INTEGER = total * CLNG(module_px)
+    DIM total AS DOUBLE = n + 2 * edge
+    DIM px AS DOUBLE = total * CLNG(module_px)
     DIM q$ = CHR$(34)
     DIM head$ = "<svg xmlns=" + q$ + "http://www.w3.org/2000/svg" + q$ + " width=" + q$ + STR$(px) + q$ + " height=" + q$ + STR$(px) + q$
     head$ = head$ + " viewBox=" + q$ + "0 0 " + STR$(total) + " " + STR$(total) + q$ + " shape-rendering=" + q$ + "crispEdges" + q$ + ">"
@@ -838,7 +838,7 @@ ENDFUNC
 ' run becomes a rectangle of one path, so neighbouring modules read as one
 ' area instead of showing a pale seam where two fills meet. The fill colour
 ' is left black.
-EXPORT SUB TOPDF(doc AS MAP, m AS ARRAY, x AS INTEGER, y AS INTEGER, size AS INTEGER, quiet AS INTEGER = 0)
+EXPORT SUB TOPDF(doc AS MAP, m AS ARRAY, x AS DOUBLE, y AS DOUBLE, size AS DOUBLE, quiet AS DOUBLE = 0)
     DIM n AS INTEGER = LEN(m)
     DIM edge AS INTEGER = CLNG(quiet)
     DIM unit AS DOUBLE = CDBL(size) / CDBL(n + 2 * edge)
@@ -848,7 +848,7 @@ EXPORT SUB TOPDF(doc AS MAP, m AS ARRAY, x AS INTEGER, y AS INTEGER, size AS INT
         DIM c AS INTEGER = 0
         DO WHILE c < n
             IF m[r, c] = 1 THEN
-                DIM run_start AS INTEGER = c
+                DIM run_start AS DOUBLE = c
                 DO WHILE c < n ANDALSO m[r, c] = 1
                     c = c + 1
                 LOOP
@@ -864,7 +864,7 @@ ENDSUB
 
 ' ── EPC payment code ───────────────────────────────────────────
 
-FUNC CharCount(text$) AS INTEGER
+FUNC CharCount(text$) AS DOUBLE
     DIM chars AS INTEGER = 0
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(text$) - 1

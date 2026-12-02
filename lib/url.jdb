@@ -52,7 +52,7 @@ EXPORT FUNC PARSE(url$) AS MAP
         IF slash < 0 THEN slash = LEN(rest$)
         DIM authority$ = MID$(rest$, 2, slash - 2)
         rest$ = MID$(rest$, slash)
-        DIM at_sign AS INTEGER = LastIndex(authority$, "@")
+        DIM at_sign AS DOUBLE = LastIndex(authority$, "@")
         IF at_sign >= 0 THEN
             DIM userinfo$ = LEFT$(authority$, at_sign)
             authority$ = MID$(authority$, at_sign + 1)
@@ -65,7 +65,7 @@ EXPORT FUNC PARSE(url$) AS MAP
             ENDIF
         ENDIF
         host$ = authority$
-        DIM port_colon AS INTEGER = LastIndex(authority$, ":")
+        DIM port_colon AS DOUBLE = LastIndex(authority$, ":")
         IF port_colon >= 0 ANDALSO INSTR(port_colon, authority$, "]") < 0 THEN
             host$ = LEFT$(authority$, port_colon)
             port$ = MID$(authority$, port_colon + 1)
@@ -148,8 +148,8 @@ FUNC SchemeOf$(piece$)
     RETURN candidate$
 ENDFUNC
 
-FUNC LastIndex(piece$, mark$) AS INTEGER
-    DIM i AS INTEGER = 0
+FUNC LastIndex(piece$, mark$) AS DOUBLE
+    DIM i AS DOUBLE = 0
     FOR i = LEN(piece$) - 1 TO 0 STEP -1
         IF MID$(piece$, i, 1) = mark$ THEN RETURN i
     NEXT i
@@ -215,7 +215,7 @@ ENDFUNC
 EXPORT FUNC DECODE$(text$)
     IF INSTR(text$, "%") < 0 THEN RETURN text$
     DIM pieces AS ARRAY = []
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     DO WHILE i < LEN(text$)
         DIM pct AS INTEGER = INSTR(i, text$, "%")
         IF pct < 0 THEN
@@ -223,8 +223,8 @@ EXPORT FUNC DECODE$(text$)
             EXITDO
         ENDIF
         IF pct > i THEN PUSH(pieces, MID$(text$, i, pct - i))
-        DIM hi AS INTEGER = HexValue(MID$(text$, pct + 1, 1))
-        DIM lo AS INTEGER = HexValue(MID$(text$, pct + 2, 1))
+        DIM hi AS DOUBLE = HexValue(MID$(text$, pct + 1, 1))
+        DIM lo AS DOUBLE = HexValue(MID$(text$, pct + 2, 1))
         IF hi >= 0 ANDALSO lo >= 0 THEN
             PUSH(pieces, CHR$(hi * 16 + lo))
             i = pct + 3
@@ -245,7 +245,7 @@ EXPORT FUNC FORMDECODE$(text$)
     RETURN DECODE$(REPLACE$(text$, "+", " "))
 ENDFUNC
 
-FUNC Escaped$(code AS INTEGER)
+FUNC Escaped$(code AS DOUBLE)
     RETURN "%" + MID$(gHexDigits$, code \ 16, 1) + MID$(gHexDigits$, code MOD 16, 1)
 ENDFUNC
 
@@ -460,7 +460,7 @@ ENDFUNC
 ' path, RFC 3986 section 5.2.3.
 FUNC Merge$(base_path$, base_has_authority AS BOOLEAN, ref_path$)
     IF base_has_authority ANDALSO base_path$ = "" THEN RETURN "/" + ref_path$
-    DIM last_slash AS INTEGER = LastIndex(base_path$, "/")
+    DIM last_slash AS DOUBLE = LastIndex(base_path$, "/")
     IF last_slash < 0 THEN RETURN ref_path$
     RETURN LEFT$(base_path$, last_slash + 1) + ref_path$
 ENDFUNC
@@ -534,7 +534,7 @@ ENDFUNC
 FUNC TidyEscapes$(text$)
     IF INSTR(text$, "%") < 0 THEN RETURN text$
     DIM pieces AS ARRAY = []
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     DO WHILE i < LEN(text$)
         DIM pct AS INTEGER = INSTR(i, text$, "%")
         IF pct < 0 THEN
@@ -542,8 +542,8 @@ FUNC TidyEscapes$(text$)
             EXITDO
         ENDIF
         IF pct > i THEN PUSH(pieces, MID$(text$, i, pct - i))
-        DIM hi AS INTEGER = HexValue(MID$(text$, pct + 1, 1))
-        DIM lo AS INTEGER = HexValue(MID$(text$, pct + 2, 1))
+        DIM hi AS DOUBLE = HexValue(MID$(text$, pct + 1, 1))
+        DIM lo AS DOUBLE = HexValue(MID$(text$, pct + 2, 1))
         IF hi >= 0 ANDALSO lo >= 0 THEN
             DIM ch$ = CHR$(hi * 16 + lo)
             IF INSTR(gUnreserved$, ch$) >= 0 THEN

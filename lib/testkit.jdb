@@ -33,7 +33,7 @@ CONST ST_OK = 0
 CONST ST_FAIL = 1
 CONST ST_SKIP = 2
 
-DIM gMode AS INTEGER = 0
+DIM gMode AS DOUBLE = 0
 DIM gSuite$ = "default"
 DIM gCases AS INTEGER = 0
 DIM gFails AS INTEGER = 0
@@ -121,7 +121,7 @@ FUNC SameArray(a AS ARRAY, b AS ARRAY) AS BOOLEAN
     RETURN SameCells(fa, fb, n) = 1
 ENDFUNC
 
-SUB Record(status AS INTEGER, message$, detail$)
+SUB Record(status AS DOUBLE, message$, detail$)
     IF gStarted = 0 THEN
         gRunStart = TICK()
         gMark = gRunStart
@@ -146,7 +146,7 @@ SUB Record(status AS INTEGER, message$, detail$)
     ENDIF
 ENDSUB
 
-SUB EmitHuman(status AS INTEGER, message$, detail$, ms AS DOUBLE)
+SUB EmitHuman(status AS DOUBLE, message$, detail$, ms AS DOUBLE)
     DIM head$ = ""
     IF status = ST_OK THEN head$ = Paint$("32", "  ok  ")
     IF status = ST_FAIL THEN head$ = Paint$("31", " FAIL ")
@@ -306,14 +306,14 @@ ENDSUB
 
 ' Prints the summary in the selected format and returns the failure count.
 ' Throws when anything failed so the process exits non-zero.
-EXPORT FUNC REPORT() AS INTEGER
+EXPORT FUNC REPORT() AS DOUBLE
     IF gMode = MODE_JUNIT THEN
         EmitJunit()
     ELSEIF gMode = MODE_TAP THEN
         PRINT "1.." + STR$(gCases)
     ELSE
         DIM total_ms AS DOUBLE = TICK() - gRunStart
-        DIM passed AS INTEGER = gCases - gFails - gSkips
+        DIM passed AS DOUBLE = gCases - gFails - gSkips
         DIM summary$ = STR$(passed) + " passed, " + STR$(gFails) + " failed, " + STR$(gSkips) + " skipped in " + STR$(total_ms) + " ms"
         PRINT ""
         IF gFails > 0 THEN

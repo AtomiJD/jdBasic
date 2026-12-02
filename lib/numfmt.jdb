@@ -73,7 +73,7 @@ ENDFUNC
 ' ── numbers ────────────────────────────────────────────────────
 
 ' Rounds to a number of decimals, a half away from zero.
-EXPORT FUNC ROUNDTO(value AS DOUBLE, decimals AS INTEGER = 2) AS DOUBLE
+EXPORT FUNC ROUNDTO(value AS DOUBLE, decimals AS DOUBLE = 2) AS DOUBLE
     DIM scale AS DOUBLE = 10 ^ decimals
     DIM scaled AS DOUBLE = ABS(CDBL(value)) * scale
     ' a tiny nudge keeps 1.005 from rounding down, as its binary form would
@@ -84,7 +84,7 @@ EXPORT FUNC ROUNDTO(value AS DOUBLE, decimals AS INTEGER = 2) AS DOUBLE
 ENDFUNC
 
 ' The value with grouped thousands and a fixed number of decimals.
-EXPORT FUNC NUMBER$(value AS DOUBLE, decimals AS INTEGER = 2, locale$ = "de-DE")
+EXPORT FUNC NUMBER$(value AS DOUBLE, decimals AS DOUBLE = 2, locale$ = "de-DE")
     DIM key$ = LocaleKey$(locale$)
     DIM body$ = Digits$(ABS(ROUNDTO(value, decimals)), decimals, key$)
     IF ROUNDTO(value, decimals) < 0 THEN RETURN "-" + body$
@@ -92,7 +92,7 @@ EXPORT FUNC NUMBER$(value AS DOUBLE, decimals AS INTEGER = 2, locale$ = "de-DE")
 ENDFUNC
 
 ' The unsigned value rounded already: groups of three and the decimals.
-FUNC Digits$(amount AS DOUBLE, decimals AS INTEGER, key$)
+FUNC Digits$(amount AS DOUBLE, decimals AS DOUBLE, key$)
     DIM whole AS DOUBLE = FLOOR(amount + 1e-9)
     DIM int_part$ = STR$(CLNG(whole))
     DIM grouped$ = Grouped$(int_part$, GroupMark$(key$))
@@ -109,9 +109,9 @@ ENDFUNC
 FUNC Grouped$(digits$, mark$)
     IF LEN(digits$) <= 3 THEN RETURN digits$
     DIM parts AS ARRAY = []
-    DIM head AS INTEGER = LEN(digits$) MOD 3
+    DIM head AS DOUBLE = LEN(digits$) MOD 3
     IF head > 0 THEN PUSH(parts, LEFT$(digits$, head))
-    DIM at AS INTEGER = head
+    DIM at AS DOUBLE = head
     DO WHILE at < LEN(digits$)
         PUSH(parts, MID$(digits$, at, 3))
         at = at + 3
@@ -140,7 +140,7 @@ EXPORT FUNC SYMBOL$(code$, locale$ = "de-DE")
 ENDFUNC
 
 ' A money amount the way the locale writes it, sign and symbol in place.
-EXPORT FUNC CURRENCY$(value AS DOUBLE, code$ = "EUR", locale$ = "de-DE", decimals AS INTEGER = 2)
+EXPORT FUNC CURRENCY$(value AS DOUBLE, code$ = "EUR", locale$ = "de-DE", decimals AS DOUBLE = 2)
     DIM key$ = LocaleKey$(locale$)
     DIM rounded AS DOUBLE = ROUNDTO(value, decimals)
     DIM body$ = Digits$(ABS(rounded), decimals, key$)
@@ -164,7 +164,7 @@ ENDFUNC
 
 ' A fraction as a percentage: 0.256 is 26 %. German and French put a
 ' non-breaking space before the sign.
-EXPORT FUNC PERCENT$(fraction AS DOUBLE, decimals AS INTEGER = 0, locale$ = "de-DE")
+EXPORT FUNC PERCENT$(fraction AS DOUBLE, decimals AS DOUBLE = 0, locale$ = "de-DE")
     DIM key$ = LocaleKey$(locale$)
     DIM text$ = NUMBER$(CDBL(fraction) * 100.0, decimals, key$)
     IF key$ = "DE-DE" ORELSE key$ = "DE-AT" ORELSE key$ = "FR-FR" THEN RETURN text$ + gNBSP$ + "%"
@@ -204,7 +204,7 @@ ENDFUNC
 ' 999,999,999,999,999. German writes a number below a million as one word;
 ' English uses "and" and commas the British way ("two thousand and
 ' twenty-six").
-EXPORT FUNC WORDS$(n AS INTEGER, lang$ = "de")
+EXPORT FUNC WORDS$(n AS DOUBLE, lang$ = "de")
     DIM value AS INTEGER = CLNG(ROUNDTO(n, 0))
     DIM language$ = LCASE$(LEFT$(TRIM$(lang$), 2))
     IF language$ <> "de" ANDALSO language$ <> "en" THEN THROW "NUMFMT: no words for the language " + lang$
@@ -217,13 +217,13 @@ EXPORT FUNC WORDS$(n AS INTEGER, lang$ = "de")
     RETURN English$(value)
 ENDFUNC
 
-FUNC GermanUnit$(d AS INTEGER)
+FUNC GermanUnit$(d AS DOUBLE)
     DIM names AS ARRAY = ["", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf", "zwölf", "dreizehn", "vierzehn", "fünfzehn", "sechzehn", "siebzehn", "achtzehn", "neunzehn"]
     DIM word$ = names[d]
     RETURN word$
 ENDFUNC
 
-FUNC GermanTen$(d AS INTEGER)
+FUNC GermanTen$(d AS DOUBLE)
     DIM names AS ARRAY = ["", "", "zwanzig", "dreißig", "vierzig", "fünfzig", "sechzig", "siebzig", "achtzig", "neunzig"]
     DIM word$ = names[d]
     RETURN word$
@@ -231,10 +231,10 @@ ENDFUNC
 
 ' 1 to 999 as one German word. One takes its short form before the word
 ' for a hundred, before a tens ending and before the word for a thousand.
-FUNC GermanSmall$(n AS INTEGER, final AS BOOLEAN)
+FUNC GermanSmall$(n AS DOUBLE, final AS BOOLEAN)
     DIM out$ = ""
-    DIM hundreds AS INTEGER = n \ 100
-    DIM rest AS INTEGER = n MOD 100
+    DIM hundreds AS DOUBLE = n \ 100
+    DIM rest AS DOUBLE = n MOD 100
     IF hundreds > 0 THEN
         IF hundreds = 1 THEN
             out$ = "einhundert"
@@ -248,24 +248,24 @@ FUNC GermanSmall$(n AS INTEGER, final AS BOOLEAN)
         RETURN out$ + "ein"
     ENDIF
     IF rest < 20 THEN RETURN out$ + GermanUnit$(rest)
-    DIM ones_digit AS INTEGER = rest MOD 10
-    DIM tens AS INTEGER = rest \ 10
+    DIM ones_digit AS DOUBLE = rest MOD 10
+    DIM tens AS DOUBLE = rest \ 10
     IF ones_digit = 0 THEN RETURN out$ + GermanTen$(tens)
     DIM one_word$ = GermanUnit$(ones_digit)
     IF ones_digit = 1 THEN one_word$ = "ein"
     RETURN out$ + one_word$ + "und" + GermanTen$(tens)
 ENDFUNC
 
-FUNC German$(n AS INTEGER)
+FUNC German$(n AS DOUBLE)
     DIM parts AS ARRAY = []
-    DIM rest AS INTEGER = n
+    DIM rest AS DOUBLE = n
     DIM scales AS ARRAY = [1000000000000, 1000000000, 1000000]
     DIM singular AS ARRAY = ["eine Billion", "eine Milliarde", "eine Million"]
     DIM plural AS ARRAY = [" Billionen", " Milliarden", " Millionen"]
     DIM s AS INTEGER = 0
     FOR s = 0 TO 2
-        DIM unit AS INTEGER = scales[s]
-        DIM count_of AS INTEGER = rest \ unit
+        DIM unit AS DOUBLE = scales[s]
+        DIM count_of AS DOUBLE = rest \ unit
         IF count_of > 0 THEN
             IF count_of = 1 THEN
                 DIM one$ = singular[s]
@@ -282,53 +282,53 @@ FUNC German$(n AS INTEGER)
 ENDFUNC
 
 ' 1 to 999999 as one German word.
-FUNC GermanSmallThousands$(n AS INTEGER)
-    DIM thousands AS INTEGER = n \ 1000
-    DIM rest AS INTEGER = n MOD 1000
+FUNC GermanSmallThousands$(n AS DOUBLE)
+    DIM thousands AS DOUBLE = n \ 1000
+    DIM rest AS DOUBLE = n MOD 1000
     DIM out$ = ""
     IF thousands > 0 THEN out$ = GermanSmall$(thousands, FALSE) + "tausend"
     IF rest > 0 THEN out$ = out$ + GermanSmall$(rest, TRUE)
     RETURN out$
 ENDFUNC
 
-FUNC EnglishUnit$(d AS INTEGER)
+FUNC EnglishUnit$(d AS DOUBLE)
     DIM names AS ARRAY = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
     DIM word$ = names[d]
     RETURN word$
 ENDFUNC
 
-FUNC EnglishTen$(d AS INTEGER)
+FUNC EnglishTen$(d AS DOUBLE)
     DIM names AS ARRAY = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
     DIM word$ = names[d]
     RETURN word$
 ENDFUNC
 
 ' 1 to 99.
-FUNC EnglishTens$(n AS INTEGER)
+FUNC EnglishTens$(n AS DOUBLE)
     IF n < 20 THEN RETURN EnglishUnit$(n)
-    DIM ones_digit AS INTEGER = n MOD 10
+    DIM ones_digit AS DOUBLE = n MOD 10
     IF ones_digit = 0 THEN RETURN EnglishTen$(n \ 10)
     RETURN EnglishTen$(n \ 10) + "-" + EnglishUnit$(ones_digit)
 ENDFUNC
 
 ' 1 to 999: "one hundred and twenty-one".
-FUNC EnglishSmall$(n AS INTEGER)
-    DIM hundreds AS INTEGER = n \ 100
-    DIM rest AS INTEGER = n MOD 100
+FUNC EnglishSmall$(n AS DOUBLE)
+    DIM hundreds AS DOUBLE = n \ 100
+    DIM rest AS DOUBLE = n MOD 100
     IF hundreds = 0 THEN RETURN EnglishTens$(rest)
     IF rest = 0 THEN RETURN EnglishUnit$(hundreds) + " hundred"
     RETURN EnglishUnit$(hundreds) + " hundred and " + EnglishTens$(rest)
 ENDFUNC
 
-FUNC English$(n AS INTEGER)
+FUNC English$(n AS DOUBLE)
     DIM parts AS ARRAY = []
-    DIM rest AS INTEGER = n
+    DIM rest AS DOUBLE = n
     DIM scales AS ARRAY = [1000000000000, 1000000000, 1000000, 1000]
     DIM names AS ARRAY = [" trillion", " billion", " million", " thousand"]
     DIM s AS INTEGER = 0
     FOR s = 0 TO 3
-        DIM unit AS INTEGER = scales[s]
-        DIM count_of AS INTEGER = rest \ unit
+        DIM unit AS DOUBLE = scales[s]
+        DIM count_of AS DOUBLE = rest \ unit
         IF count_of > 0 THEN
             DIM scale_name$ = names[s]
             PUSH(parts, EnglishSmall$(count_of) + scale_name$)
@@ -538,7 +538,7 @@ FUNC RegionKey$(name$)
 ENDFUNC
 
 ' The row of a state named by its name or its short code, or -1.
-FUNC TaxRowIndex(region$) AS INTEGER
+FUNC TaxRowIndex(region$) AS DOUBLE
     DIM want$ = RegionKey$(region$)
     DIM rows AS ARRAY = TaxFormats()
     DIM i AS INTEGER = 0
@@ -617,7 +617,7 @@ ENDFUNC
 EXPORT FUNC FEDERALTAXNUMBER$(text$, region$ = "")
     DIM digits$ = OnlyDigits$(text$)
     IF LEN(digits$) = 13 THEN RETURN digits$
-    DIM index AS INTEGER = TaxRowIndex(region$)
+    DIM index AS DOUBLE = TaxRowIndex(region$)
     IF index < 0 THEN THROW "NUMFMT: no German state called " + region$
     DIM rows AS ARRAY = TaxFormats()
     DIM row AS ARRAY = rows[index]
@@ -650,7 +650,7 @@ ENDFUNC
 EXPORT FUNC TAXNUMBER$(text$, region$ = "")
     DIM digits$ = OnlyDigits$(text$)
     DIM rows AS ARRAY = TaxFormats()
-    DIM index AS INTEGER = -1
+    DIM index AS DOUBLE = -1
     DIM groups AS ARRAY = []
     IF LEN(digits$) = 13 THEN
         DIM i AS INTEGER = 0

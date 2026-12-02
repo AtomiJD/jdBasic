@@ -51,8 +51,8 @@ DIM gScopeOf AS MAP
 DIM gIgnoreOf AS MAP
 DIM gActions AS MAP
 DIM gGrammars AS INTEGER = 0
-DIM gEscCode AS INTEGER = 0
-DIM gEscNext AS INTEGER = 0
+DIM gEscCode AS DOUBLE = 0
+DIM gEscNext AS DOUBLE = 0
 
 DIM gSource$ = ""
 DIM gChars AS ARRAY = []
@@ -66,22 +66,22 @@ DIM gNType AS ARRAY = []
 DIM gNStart AS ARRAY = []
 DIM gNEnd AS ARRAY = []
 DIM gNParent AS ARRAY = []
-DIM gNCount AS INTEGER = 0
+DIM gNCount AS DOUBLE = 0
 DIM gKidHead AS ARRAY = []
 DIM gKidNext AS ARRAY = []
 
-DIM gFailAt AS INTEGER = -1
+DIM gFailAt AS DOUBLE = -1
 DIM gExpect AS ARRAY = []
 DIM gExpCount AS INTEGER = 0
 DIM gQuiet AS INTEGER = 0
 DIM gInToken AS INTEGER = 0
-DIM gIgnore AS INTEGER = -1
-DIM gSkipFrom AS INTEGER = -1
-DIM gSkipTo AS INTEGER = -1
+DIM gIgnore AS DOUBLE = -1
+DIM gSkipFrom AS DOUBLE = -1
+DIM gSkipTo AS DOUBLE = -1
 
 DIM gErrMsg$ = ""
-DIM gErrLine AS INTEGER = 0
-DIM gErrCol AS INTEGER = 0
+DIM gErrLine AS DOUBLE = 0
+DIM gErrCol AS DOUBLE = 0
 DIM gErrContext$ = ""
 DIM gErrExpected AS ARRAY = []
 
@@ -95,7 +95,7 @@ DIM gRefs AS ARRAY = []
 
 ' ── characters ─────────────────────────────────────────────────
 
-FUNC CodeOf(c$) AS INTEGER
+FUNC CodeOf(c$) AS DOUBLE
     DIM b0 AS INTEGER = ASC(c$)
     DIM nb AS INTEGER = LEN(c$)
     IF nb <= 1 THEN RETURN b0
@@ -114,7 +114,7 @@ ENDFUNC
 ' Reads one character of a set or string at k of cs, resolving \n \t \r
 ' \xHH and \<char>; leaves the code in gEscCode and the next index in
 ' gEscNext.
-SUB ReadEsc(cs AS ARRAY, k AS INTEGER)
+SUB ReadEsc(cs AS ARRAY, k AS DOUBLE)
     DIM c$ = cs[k]
     gEscNext = k + 1
     gEscCode = CodeOf(c$)
@@ -158,7 +158,7 @@ ENDFUNC
 
 ' ── building parsers ───────────────────────────────────────────
 
-FUNC NewParser(kind AS INTEGER, a AS INTEGER, b AS INTEGER, o1 AS INTEGER, o2 AS INTEGER, desc$) AS INTEGER
+FUNC NewParser(kind AS DOUBLE, a AS DOUBLE, b AS DOUBLE, o1 AS DOUBLE, o2 AS DOUBLE, desc$) AS DOUBLE
     PUSH(gPKind, kind)
     PUSH(gPA, a)
     PUSH(gPB, b)
@@ -169,7 +169,7 @@ FUNC NewParser(kind AS INTEGER, a AS INTEGER, b AS INTEGER, o1 AS INTEGER, o2 AS
     RETURN LEN(gPKind) - 1
 ENDFUNC
 
-FUNC LitParser(lit$, keep AS INTEGER, nocase AS INTEGER) AS INTEGER
+FUNC LitParser(lit$, keep AS DOUBLE, nocase AS DOUBLE) AS DOUBLE
     DIM first_at AS INTEGER = LEN(gLitChars)
     DIM n_chars AS INTEGER = 0
     IF lit$ <> "" THEN
@@ -185,13 +185,13 @@ FUNC LitParser(lit$, keep AS INTEGER, nocase AS INTEGER) AS INTEGER
     RETURN NewParser(K_LIT, first_at, n_chars, keep, nocase, lit$)
 ENDFUNC
 
-FUNC SetParser(spec$, keep AS INTEGER) AS INTEGER
+FUNC SetParser(spec$, keep AS DOUBLE) AS DOUBLE
     DIM first_at AS INTEGER = LEN(gRangeLo)
     DIM negate AS INTEGER = 0
     IF spec$ <> "" THEN
         DIM cs AS ARRAY = -spec$
         DIM n_chars AS INTEGER = LEN(cs)
-        DIM k AS INTEGER = 0
+        DIM k AS DOUBLE = 0
         DIM c0$ = cs[0]
         IF c0$ = "^" ANDALSO n_chars > 1 THEN
             negate = 1
@@ -199,8 +199,8 @@ FUNC SetParser(spec$, keep AS INTEGER) AS INTEGER
         ENDIF
         DO WHILE k < n_chars
             ReadEsc(cs, k)
-            DIM lo AS INTEGER = gEscCode
-            DIM hi AS INTEGER = lo
+            DIM lo AS DOUBLE = gEscCode
+            DIM hi AS DOUBLE = lo
             k = gEscNext
             IF k + 1 < n_chars THEN
                 DIM dash$ = cs[k]
@@ -217,17 +217,17 @@ FUNC SetParser(spec$, keep AS INTEGER) AS INTEGER
     RETURN NewParser(K_SET, first_at, LEN(gRangeLo) - first_at, keep, negate, spec$)
 ENDFUNC
 
-FUNC ListParser(kind AS INTEGER, parsers AS ARRAY) AS INTEGER
+FUNC ListParser(kind AS DOUBLE, parsers AS ARRAY) AS DOUBLE
     DIM first_at AS INTEGER = LEN(gKidList)
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(parsers) - 1
-        DIM one AS INTEGER = parsers[k]
+        DIM one AS DOUBLE = parsers[k]
         PUSH(gKidList, CINT(one))
     NEXT k
     RETURN NewParser(kind, first_at, LEN(parsers), 0, 0, "")
 ENDFUNC
 
-FUNC RuleName$(p AS INTEGER)
+FUNC RuleName$(p AS DOUBLE)
     DIM desc$ = gPText[p]
     DIM cut AS INTEGER = CINT(INSTR(desc$, ":"))
     IF gPKind[p] = K_REF ANDALSO cut >= 0 THEN RETURN MID$(desc$, cut + 1, LEN(desc$))
@@ -235,8 +235,8 @@ FUNC RuleName$(p AS INTEGER)
 ENDFUNC
 
 ' What a parser is called in an error message.
-FUNC LabelOf$(p AS INTEGER)
-    DIM kind AS INTEGER = gPKind[p]
+FUNC LabelOf$(p AS DOUBLE)
+    DIM kind AS DOUBLE = gPKind[p]
     DIM desc$ = gPText[p]
     IF kind = K_LIT THEN RETURN Quoted$(desc$)
     IF kind = K_SET THEN RETURN "[" + desc$ + "]"
@@ -254,97 +254,97 @@ ENDFUNC
 ' ── combinators ────────────────────────────────────────────────
 
 ' Matches the text exactly; with nocase (1) in any case.
-EXPORT FUNC LIT(lit$, nocase AS INTEGER = 0) AS INTEGER
+EXPORT FUNC LIT(lit$, nocase AS DOUBLE = 0) AS DOUBLE
     RETURN LitParser(lit$, 1, CINT(nocase))
 ENDFUNC
 
 ' One character of a set written as between brackets: "a-z0-9_", "^,\n".
-EXPORT FUNC CHARSET(spec$) AS INTEGER
+EXPORT FUNC CHARSET(spec$) AS DOUBLE
     RETURN SetParser(spec$, 1)
 ENDFUNC
 
-EXPORT FUNC ANYCHAR() AS INTEGER
+EXPORT FUNC ANYCHAR() AS DOUBLE
     RETURN NewParser(K_ANY, 0, 0, 1, 0, "")
 ENDFUNC
 
 ' A regular expression matched at the current position.
-EXPORT FUNC PATTERN(re$) AS INTEGER
+EXPORT FUNC PATTERN(re$) AS DOUBLE
     RETURN NewParser(K_PAT, 0, 0, 1, 0, re$)
 ENDFUNC
 
-EXPORT FUNC SEQUENCE(parsers AS ARRAY) AS INTEGER
+EXPORT FUNC SEQUENCE(parsers AS ARRAY) AS DOUBLE
     RETURN ListParser(K_SEQ, parsers)
 ENDFUNC
 
 ' The first of the parsers that matches.
-EXPORT FUNC CHOICE(parsers AS ARRAY) AS INTEGER
+EXPORT FUNC CHOICE(parsers AS ARRAY) AS DOUBLE
     RETURN ListParser(K_ALT, parsers)
 ENDFUNC
 
-EXPORT FUNC MANY(p AS INTEGER) AS INTEGER
+EXPORT FUNC MANY(p AS DOUBLE) AS DOUBLE
     RETURN NewParser(K_STAR, CINT(p), 0, 0, 0, "")
 ENDFUNC
 
-EXPORT FUNC MANY1(p AS INTEGER) AS INTEGER
+EXPORT FUNC MANY1(p AS DOUBLE) AS DOUBLE
     RETURN NewParser(K_PLUS, CINT(p), 0, 0, 0, "")
 ENDFUNC
 
-EXPORT FUNC OPT(p AS INTEGER) AS INTEGER
+EXPORT FUNC OPT(p AS DOUBLE) AS DOUBLE
     RETURN NewParser(K_OPT, CINT(p), 0, 0, 0, "")
 ENDFUNC
 
 ' Zero or more items with a separator between them.
-EXPORT FUNC SEPBY(item AS INTEGER, sep AS INTEGER) AS INTEGER
+EXPORT FUNC SEPBY(item AS DOUBLE, sep AS DOUBLE) AS DOUBLE
     RETURN NewParser(K_SEP, CINT(item), CINT(sep), 0, 0, "")
 ENDFUNC
 
-EXPORT FUNC SEPBY1(item AS INTEGER, sep AS INTEGER) AS INTEGER
+EXPORT FUNC SEPBY1(item AS DOUBLE, sep AS DOUBLE) AS DOUBLE
     RETURN NewParser(K_SEP, CINT(item), CINT(sep), 0, 1, "")
 ENDFUNC
 
 ' Succeeds where p matches, consuming nothing.
-EXPORT FUNC AHEAD(p AS INTEGER) AS INTEGER
+EXPORT FUNC AHEAD(p AS DOUBLE) AS DOUBLE
     RETURN NewParser(K_AND, CINT(p), 0, 0, 0, "")
 ENDFUNC
 
 ' Succeeds where p does not match, consuming nothing.
-EXPORT FUNC NOTAHEAD(p AS INTEGER) AS INTEGER
+EXPORT FUNC NOTAHEAD(p AS DOUBLE) AS DOUBLE
     RETURN NewParser(K_NOT, CINT(p), 0, 0, 0, "")
 ENDFUNC
 
 ' Matches p and leaves no nodes.
-EXPORT FUNC HIDE(p AS INTEGER) AS INTEGER
+EXPORT FUNC HIDE(p AS DOUBLE) AS DOUBLE
     RETURN NewParser(K_HIDE, CINT(p), 0, 0, 0, "")
 ENDFUNC
 
 ' A node of that type with the nodes of p as its children.
-EXPORT FUNC NAMED(type_name$, p AS INTEGER) AS INTEGER
+EXPORT FUNC NAMED(type_name$, p AS DOUBLE) AS DOUBLE
     RETURN NewParser(K_RULE, CINT(p), 0, 0, 0, type_name$)
 ENDFUNC
 
 ' A node of that type holding the text p matched: no children, no skipped
 ' text inside, and the type as the name in error messages.
-EXPORT FUNC TOKEN(type_name$, p AS INTEGER) AS INTEGER
+EXPORT FUNC TOKEN(type_name$, p AS DOUBLE) AS DOUBLE
     RETURN NewParser(K_RULE, CINT(p), 0, 1, 0, type_name$)
 ENDFUNC
 
 ' A parser defined later by DEFINE, for recursion.
-EXPORT FUNC REF(ref_name$) AS INTEGER
+EXPORT FUNC REF(ref_name$) AS DOUBLE
     RETURN NewParser(K_REF, -1, 0, 0, 0, "c:" + ref_name$)
 ENDFUNC
 
-EXPORT FUNC DEFINE(ref_name$, p AS INTEGER) AS INTEGER
+EXPORT FUNC DEFINE(ref_name$, p AS DOUBLE) AS INTEGER
     gNamed{"c:" + ref_name$} = CINT(p)
     RETURN CINT(p)
 ENDFUNC
 
 ' Text p matches is skipped before every literal, set, pattern and token
 ' when parsing with handle.
-EXPORT SUB IGNORE(handle AS INTEGER, p AS INTEGER)
+EXPORT SUB IGNORE(handle AS DOUBLE, p AS DOUBLE)
     gIgnoreOf{STR$(CINT(handle))} = CINT(p)
 ENDSUB
 
-FUNC ScopeOf$(handle AS INTEGER)
+FUNC ScopeOf$(handle AS DOUBLE)
     DIM hk$ = STR$(CINT(handle))
     IF MAP.EXISTS(gScopeOf, hk$) THEN
         DIM scope_name$ = gScopeOf{hk$}
@@ -355,7 +355,7 @@ ENDFUNC
 
 ' fn(node) is called for every node of that type once its children are
 ' built; what it answers becomes the node's "value".
-EXPORT SUB ACTION(handle AS INTEGER, type_name$, fn)
+EXPORT SUB ACTION(handle AS DOUBLE, type_name$, fn)
     gActions{ScopeOf$(handle) + ":" + type_name$} = fn
 ENDSUB
 
@@ -369,7 +369,7 @@ SUB LoadText(src$)
     gLineStarts = []
     PUSH(gLineStarts, 0)
     gN = 0
-    DIM b AS INTEGER = 0
+    DIM b AS DOUBLE = 0
     IF src$ <> "" THEN
         gChars = -src$
         gN = LEN(gChars)
@@ -392,8 +392,8 @@ SUB LoadText(src$)
     gSkipTo = -1
 ENDSUB
 
-FUNC AddNode(type_name$, s AS INTEGER, fin AS INTEGER) AS INTEGER
-    DIM nid AS INTEGER = gNCount
+FUNC AddNode(type_name$, s AS DOUBLE, fin AS DOUBLE) AS DOUBLE
+    DIM nid AS DOUBLE = gNCount
     IF nid < LEN(gNStart) THEN
         gNType[nid] = type_name$
         gNStart[nid] = s
@@ -409,25 +409,25 @@ FUNC AddNode(type_name$, s AS INTEGER, fin AS INTEGER) AS INTEGER
     RETURN nid
 ENDFUNC
 
-SUB Adopt(c0 AS INTEGER, nid AS INTEGER)
-    DIM j AS INTEGER = 0
+SUB Adopt(c0 AS DOUBLE, nid AS DOUBLE)
+    DIM j AS DOUBLE = 0
     FOR j = c0 TO nid - 1
-        DIM up AS INTEGER = gNParent[j]
+        DIM up AS DOUBLE = gNParent[j]
         IF up = -1 THEN gNParent[j] = nid
     NEXT j
 ENDSUB
 
-FUNC CountDirect(c0 AS INTEGER) AS INTEGER
+FUNC CountDirect(c0 AS DOUBLE) AS DOUBLE
     DIM n_direct AS INTEGER = 0
-    DIM j AS INTEGER = 0
+    DIM j AS DOUBLE = 0
     FOR j = c0 TO gNCount - 1
-        DIM up AS INTEGER = gNParent[j]
+        DIM up AS DOUBLE = gNParent[j]
         IF up = -1 THEN n_direct = n_direct + 1
     NEXT j
     RETURN n_direct
 ENDFUNC
 
-SUB Fail(at AS INTEGER, what$)
+SUB Fail(at AS DOUBLE, what$)
     IF gQuiet = 0 THEN
         IF at > gFailAt THEN
             gFailAt = at
@@ -453,16 +453,16 @@ SUB Fail(at AS INTEGER, what$)
 ENDSUB
 
 ' The position after the ignored text at `at`.
-FUNC Skip(at AS INTEGER) AS INTEGER
+FUNC Skip(at AS DOUBLE) AS DOUBLE
     IF gIgnore < 0 ORELSE gInToken > 0 THEN RETURN at
     IF at = gSkipFrom THEN RETURN gSkipTo
-    DIM c0 AS INTEGER = gNCount
+    DIM c0 AS DOUBLE = gNCount
     gInToken = gInToken + 1
     gQuiet = gQuiet + 1
-    DIM cur AS INTEGER = at
+    DIM cur AS DOUBLE = at
     DIM going AS INTEGER = 1
     DO WHILE going = 1
-        DIM nxt AS INTEGER = MatchP(gIgnore, cur)
+        DIM nxt AS DOUBLE = MatchP(gIgnore, cur)
         IF nxt > cur THEN
             cur = nxt
         ELSE
@@ -477,17 +477,17 @@ FUNC Skip(at AS INTEGER) AS INTEGER
     RETURN cur
 ENDFUNC
 
-SUB Leaf(p AS INTEGER, s AS INTEGER, fin AS INTEGER)
+SUB Leaf(p AS DOUBLE, s AS DOUBLE, fin AS DOUBLE)
     IF gPO1[p] = 1 ANDALSO gInToken = 0 THEN
-        DIM leaf_id AS INTEGER = AddNode("", s, fin)
+        DIM leaf_id AS DOUBLE = AddNode("", s, fin)
     ENDIF
 ENDSUB
 
-FUNC MatchLit(p AS INTEGER, at AS INTEGER) AS INTEGER
-    DIM s AS INTEGER = Skip(at)
-    DIM first_at AS INTEGER = gPA[p]
-    DIM n_chars AS INTEGER = gPB[p]
-    DIM nocase AS INTEGER = gPO2[p]
+FUNC MatchLit(p AS DOUBLE, at AS DOUBLE) AS DOUBLE
+    DIM s AS DOUBLE = Skip(at)
+    DIM first_at AS DOUBLE = gPA[p]
+    DIM n_chars AS DOUBLE = gPB[p]
+    DIM nocase AS DOUBLE = gPO2[p]
     IF s + n_chars > gN THEN
         Fail(s, LabelOf$(p))
         RETURN -1
@@ -506,19 +506,19 @@ FUNC MatchLit(p AS INTEGER, at AS INTEGER) AS INTEGER
     RETURN s + n_chars
 ENDFUNC
 
-FUNC MatchSet(p AS INTEGER, at AS INTEGER) AS INTEGER
-    DIM s AS INTEGER = Skip(at)
+FUNC MatchSet(p AS DOUBLE, at AS DOUBLE) AS DOUBLE
+    DIM s AS DOUBLE = Skip(at)
     IF s >= gN THEN
         Fail(s, LabelOf$(p))
         RETURN -1
     ENDIF
-    DIM cp AS INTEGER = gCode[s]
-    DIM inside AS INTEGER = 0
-    DIM first_at AS INTEGER = gPA[p]
-    DIM k AS INTEGER = 0
+    DIM cp AS DOUBLE = gCode[s]
+    DIM inside AS DOUBLE = 0
+    DIM first_at AS DOUBLE = gPA[p]
+    DIM k AS DOUBLE = 0
     FOR k = first_at TO first_at + gPB[p] - 1
-        DIM lo AS INTEGER = gRangeLo[k]
-        DIM hi AS INTEGER = gRangeHi[k]
+        DIM lo AS DOUBLE = gRangeLo[k]
+        DIM hi AS DOUBLE = gRangeHi[k]
         IF cp >= lo ANDALSO cp <= hi THEN inside = 1
     NEXT k
     IF gPO2[p] = 1 THEN inside = 1 - inside
@@ -530,8 +530,8 @@ FUNC MatchSet(p AS INTEGER, at AS INTEGER) AS INTEGER
     RETURN s + 1
 ENDFUNC
 
-FUNC MatchAny(p AS INTEGER, at AS INTEGER) AS INTEGER
-    DIM s AS INTEGER = Skip(at)
+FUNC MatchAny(p AS DOUBLE, at AS DOUBLE) AS DOUBLE
+    DIM s AS DOUBLE = Skip(at)
     IF s >= gN THEN
         Fail(s, LabelOf$(p))
         RETURN -1
@@ -540,11 +540,11 @@ FUNC MatchAny(p AS INTEGER, at AS INTEGER) AS INTEGER
     RETURN s + 1
 ENDFUNC
 
-FUNC MatchPat(p AS INTEGER, at AS INTEGER) AS INTEGER
-    DIM s AS INTEGER = Skip(at)
+FUNC MatchPat(p AS DOUBLE, at AS DOUBLE) AS DOUBLE
+    DIM s AS DOUBLE = Skip(at)
     DIM re$ = gPText[p]
-    DIM b AS INTEGER = gByte[s]
-    DIM rest_len AS INTEGER = gByte[gN] - b
+    DIM b AS DOUBLE = gByte[s]
+    DIM rest_len AS DOUBLE = gByte[gN] - b
     DIM piece$ = MID$(gSource$, b, 2048)
     DIM got AS VARIANT = REGEX.MATCH("(" + re$ + ")[\s\S]*", piece$)
     IF TYPEOF(got) = "ARRAY" ANDALSO rest_len > 2048 THEN
@@ -560,7 +560,7 @@ FUNC MatchPat(p AS INTEGER, at AS INTEGER) AS INTEGER
     ENDIF
     DIM hit$ = got[0]
     DIM blen AS INTEGER = LEN(hit$)
-    DIM fin AS INTEGER = s
+    DIM fin AS DOUBLE = s
     DO WHILE fin < gN ANDALSO gByte[fin] - b < blen
         fin = fin + 1
     LOOP
@@ -571,15 +571,15 @@ ENDFUNC
 ' Matches parser p0 at character `at`; answers the position after the match
 ' or -1. The composite parsers are handled here rather than in helpers, so
 ' each level of nesting in the text costs as few call frames as possible.
-FUNC MatchP(p0 AS INTEGER, at AS INTEGER) AS INTEGER
-    DIM p AS INTEGER = p0
-    DIM kind AS INTEGER = gPKind[p]
+FUNC MatchP(p0 AS DOUBLE, at AS DOUBLE) AS DOUBLE
+    DIM p AS DOUBLE = p0
+    DIM kind AS DOUBLE = gPKind[p]
     DO WHILE kind = K_REF
-        DIM target AS INTEGER = gPA[p]
+        DIM target AS DOUBLE = gPA[p]
         IF target < 0 THEN
             DIM ref_key$ = gPText[p]
             IF NOT MAP.EXISTS(gNamed, ref_key$) THEN THROW "PARSEC: no parser defined as " + RuleName$(p)
-            target = CLNG(gNamed{ref_key$})
+            target = gNamed{ref_key$}
             gPA[p] = target
         ENDIF
         p = target
@@ -589,13 +589,13 @@ FUNC MatchP(p0 AS INTEGER, at AS INTEGER) AS INTEGER
     IF kind = K_SET THEN RETURN MatchSet(p, at)
     IF kind = K_ANY THEN RETURN MatchAny(p, at)
     IF kind = K_PAT THEN RETURN MatchPat(p, at)
-    DIM c0 AS INTEGER = gNCount
-    DIM cur AS INTEGER = at
-    DIM kid AS INTEGER = gPA[p]
-    DIM k AS INTEGER = 0
+    DIM c0 AS DOUBLE = gNCount
+    DIM cur AS DOUBLE = at
+    DIM kid AS DOUBLE = gPA[p]
+    DIM k AS DOUBLE = 0
     IF kind = K_SEQ THEN
         FOR k = kid TO kid + gPB[p] - 1
-            DIM seq_kid AS INTEGER = gKidList[k]
+            DIM seq_kid AS DOUBLE = gKidList[k]
             cur = MatchP(seq_kid, cur)
             IF cur < 0 THEN
                 gNCount = c0
@@ -606,23 +606,23 @@ FUNC MatchP(p0 AS INTEGER, at AS INTEGER) AS INTEGER
     ENDIF
     IF kind = K_ALT THEN
         FOR k = kid TO kid + gPB[p] - 1
-            DIM alt_kid AS INTEGER = gKidList[k]
-            DIM alt_at AS INTEGER = MatchP(alt_kid, at)
+            DIM alt_kid AS DOUBLE = gKidList[k]
+            DIM alt_at AS DOUBLE = MatchP(alt_kid, at)
             IF alt_at >= 0 THEN RETURN alt_at
             gNCount = c0
         NEXT k
         RETURN -1
     ENDIF
     IF kind = K_RULE THEN
-        DIM rule_mode AS INTEGER = gPO1[p]
-        DIM rule_shape AS INTEGER = gPO2[p]
+        DIM rule_mode AS DOUBLE = gPO1[p]
+        DIM rule_shape AS DOUBLE = gPO2[p]
         DIM rule_name$ = gPText[p]
-        DIM s AS INTEGER = at
+        DIM s AS DOUBLE = at
         IF gInToken = 0 THEN s = Skip(at)
-        DIM before AS INTEGER = gPLeft[p]
+        DIM before AS DOUBLE = gPLeft[p]
         IF before = s THEN THROW "PARSEC: " + rule_name$ + " calls itself without consuming input (left recursion)"
         gPLeft[p] = s
-        DIM fin AS INTEGER = -1
+        DIM fin AS DOUBLE = -1
         IF rule_mode = 1 THEN
             gInToken = gInToken + 1
             gQuiet = gQuiet + 1
@@ -633,7 +633,7 @@ FUNC MatchP(p0 AS INTEGER, at AS INTEGER) AS INTEGER
             IF fin < 0 THEN
                 IF gInToken = 0 THEN Fail(s, rule_name$)
             ELSEIF rule_shape <> 1 ANDALSO gInToken = 0 THEN
-                DIM tok_id AS INTEGER = AddNode(rule_name$, s, fin)
+                DIM tok_id AS DOUBLE = AddNode(rule_name$, s, fin)
             ENDIF
         ELSE
             fin = MatchP(kid, s)
@@ -643,11 +643,11 @@ FUNC MatchP(p0 AS INTEGER, at AS INTEGER) AS INTEGER
                 DIM make_node AS INTEGER = 0
                 IF rule_shape = 0 THEN make_node = 1
                 IF rule_shape = 2 THEN
-                    DIM direct AS INTEGER = CountDirect(c0)
+                    DIM direct AS DOUBLE = CountDirect(c0)
                     IF direct <> 1 THEN make_node = 1
                 ENDIF
                 IF make_node = 1 THEN
-                    DIM nid AS INTEGER = AddNode(rule_name$, s, fin)
+                    DIM nid AS DOUBLE = AddNode(rule_name$, s, fin)
                     Adopt(c0, nid)
                 ENDIF
             ENDIF
@@ -659,8 +659,8 @@ FUNC MatchP(p0 AS INTEGER, at AS INTEGER) AS INTEGER
         DIM hits AS INTEGER = 0
         DIM going AS INTEGER = 1
         DO WHILE going = 1
-            DIM c1 AS INTEGER = gNCount
-            DIM nxt AS INTEGER = MatchP(kid, cur)
+            DIM c1 AS DOUBLE = gNCount
+            DIM nxt AS DOUBLE = MatchP(kid, cur)
             IF nxt < 0 THEN
                 gNCount = c1
                 going = 0
@@ -676,29 +676,29 @@ FUNC MatchP(p0 AS INTEGER, at AS INTEGER) AS INTEGER
         RETURN cur
     ENDIF
     IF kind = K_OPT THEN
-        DIM opt_at AS INTEGER = MatchP(kid, at)
+        DIM opt_at AS DOUBLE = MatchP(kid, at)
         IF opt_at >= 0 THEN RETURN opt_at
         gNCount = c0
         RETURN at
     ENDIF
     IF kind = K_HIDE THEN
-        DIM hide_at AS INTEGER = MatchP(kid, at)
+        DIM hide_at AS DOUBLE = MatchP(kid, at)
         gNCount = c0
         RETURN hide_at
     ENDIF
     IF kind = K_AND THEN
-        DIM and_at AS INTEGER = MatchP(kid, at)
+        DIM and_at AS DOUBLE = MatchP(kid, at)
         gNCount = c0
         IF and_at < 0 THEN RETURN -1
         RETURN at
     ENDIF
     IF kind = K_NOT THEN
         gQuiet = gQuiet + 1
-        DIM not_at AS INTEGER = MatchP(kid, at)
+        DIM not_at AS DOUBLE = MatchP(kid, at)
         gQuiet = gQuiet - 1
         gNCount = c0
         IF not_at < 0 THEN RETURN at
-        DIM not_here AS INTEGER = Skip(at)
+        DIM not_here AS DOUBLE = Skip(at)
         IF gPKind[kid] = K_ANY THEN
             Fail(not_here, "end of input")
         ELSE
@@ -707,7 +707,7 @@ FUNC MatchP(p0 AS INTEGER, at AS INTEGER) AS INTEGER
         ENDIF
         RETURN -1
     ENDIF
-    DIM sep_p AS INTEGER = gPB[p]
+    DIM sep_p AS DOUBLE = gPB[p]
     cur = MatchP(kid, at)
     IF cur < 0 THEN
         gNCount = c0
@@ -716,9 +716,9 @@ FUNC MatchP(p0 AS INTEGER, at AS INTEGER) AS INTEGER
     ENDIF
     DIM more AS INTEGER = 1
     DO WHILE more = 1
-        DIM c2 AS INTEGER = gNCount
-        DIM after_sep AS INTEGER = MatchP(sep_p, cur)
-        DIM after_item AS INTEGER = -1
+        DIM c2 AS DOUBLE = gNCount
+        DIM after_sep AS DOUBLE = MatchP(sep_p, cur)
+        DIM after_item AS DOUBLE = -1
         IF after_sep >= 0 THEN after_item = MatchP(kid, after_sep)
         IF after_item < 0 ORELSE after_item = cur THEN
             gNCount = c2
@@ -732,12 +732,12 @@ ENDFUNC
 
 ' ── running a parse ────────────────────────────────────────────
 
-FUNC LineIndex(at AS INTEGER) AS INTEGER
-    DIM lo AS INTEGER = 0
-    DIM hi AS INTEGER = LEN(gLineStarts) - 1
+FUNC LineIndex(at AS DOUBLE) AS DOUBLE
+    DIM lo AS DOUBLE = 0
+    DIM hi AS DOUBLE = LEN(gLineStarts) - 1
     DO WHILE lo < hi
-        DIM mid_i AS INTEGER = (lo + hi + 1) \ 2
-        DIM ls AS INTEGER = gLineStarts[mid_i]
+        DIM mid_i AS DOUBLE = (lo + hi + 1) \ 2
+        DIM ls AS DOUBLE = gLineStarts[mid_i]
         IF ls <= at THEN
             lo = mid_i
         ELSE
@@ -747,9 +747,9 @@ FUNC LineIndex(at AS INTEGER) AS INTEGER
     RETURN lo
 ENDFUNC
 
-FUNC SpanText$(s AS INTEGER, fin AS INTEGER)
-    DIM b0 AS INTEGER = gByte[s]
-    DIM b1 AS INTEGER = gByte[fin]
+FUNC SpanText$(s AS DOUBLE, fin AS DOUBLE)
+    DIM b0 AS DOUBLE = gByte[s]
+    DIM b1 AS DOUBLE = gByte[fin]
     IF b1 <= b0 THEN RETURN ""
     RETURN MID$(gSource$, b0, b1 - b0)
 ENDFUNC
@@ -774,11 +774,11 @@ FUNC JoinExpect$()
 ENDFUNC
 
 SUB MakeError()
-    DIM at AS INTEGER = gFailAt
+    DIM at AS DOUBLE = gFailAt
     IF at < 0 THEN at = 0
     IF at > gN THEN at = gN
-    DIM li AS INTEGER = LineIndex(at)
-    DIM line_at AS INTEGER = gLineStarts[li]
+    DIM li AS DOUBLE = LineIndex(at)
+    DIM line_at AS DOUBLE = gLineStarts[li]
     gErrLine = li + 1
     gErrCol = at - line_at + 1
     DIM found$ = "end of input"
@@ -787,7 +787,7 @@ SUB MakeError()
         found$ = Quoted$(here$)
     ENDIF
     DIM visible AS INTEGER = 0
-    DIM k AS INTEGER = 0
+    DIM k AS DOUBLE = 0
     FOR k = 0 TO gExpCount - 1
         DIM seen$ = gExpect[k]
         IF LEFT$(seen$, 1) <> "_" THEN visible = visible + 1
@@ -798,7 +798,7 @@ SUB MakeError()
         IF visible = 0 ORELSE LEFT$(ex$, 1) <> "_" THEN PUSH(gErrExpected, ex$)
     NEXT k
     gErrMsg$ = "PARSEC: line " + STR$(gErrLine) + ", column " + STR$(gErrCol) + ": expected " + JoinExpect$() + ", found " + found$
-    DIM line_end AS INTEGER = line_at
+    DIM line_end AS DOUBLE = line_at
     DO WHILE line_end < gN ANDALSO gCode[line_end] <> 10 ANDALSO gCode[line_end] <> 13
         line_end = line_end + 1
     LOOP
@@ -813,20 +813,20 @@ SUB MakeError()
     gErrContext$ = SpanText$(line_at, line_end) + CHR$(10) + caret$ + "^"
 ENDSUB
 
-FUNC RunParse(handle AS INTEGER, src$) AS INTEGER
+FUNC RunParse(handle AS DOUBLE, src$) AS INTEGER
     DIM h AS INTEGER = CINT(handle)
     IF h < 0 ORELSE h >= LEN(gPKind) THEN THROW "PARSEC: not a parser: " + STR$(h)
     LoadText(src$)
     DIM hk$ = STR$(h)
     gIgnore = -1
-    IF MAP.EXISTS(gIgnoreOf, hk$) THEN gIgnore = CLNG(gIgnoreOf{hk$})
+    IF MAP.EXISTS(gIgnoreOf, hk$) THEN gIgnore = gIgnoreOf{hk$}
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gPLeft) - 1
         gPLeft[k] = -1
     NEXT k
-    DIM fin AS INTEGER = MatchP(h, 0)
+    DIM fin AS DOUBLE = MatchP(h, 0)
     IF fin >= 0 THEN
-        DIM tail_at AS INTEGER = Skip(fin)
+        DIM tail_at AS DOUBLE = Skip(fin)
         IF tail_at < gN THEN
             Fail(tail_at, "end of input")
             fin = -1
@@ -840,13 +840,13 @@ ENDFUNC
 SUB LinkKids()
     gKidHead = []
     gKidNext = []
-    DIM j AS INTEGER = 0
+    DIM j AS DOUBLE = 0
     FOR j = 0 TO gNCount - 1
         PUSH(gKidHead, -1)
         PUSH(gKidNext, -1)
     NEXT j
     FOR j = gNCount - 1 TO 0 STEP -1
-        DIM up AS INTEGER = gNParent[j]
+        DIM up AS DOUBLE = gNParent[j]
         IF up >= 0 THEN
             gKidNext[j] = gKidHead[up]
             gKidHead[up] = j
@@ -854,13 +854,13 @@ SUB LinkKids()
     NEXT j
 ENDSUB
 
-FUNC TreeOf(scope_name$, nid AS INTEGER) AS MAP
+FUNC TreeOf(scope_name$, nid AS DOUBLE) AS MAP
     DIM tree AS MAP
-    DIM s AS INTEGER = gNStart[nid]
-    DIM fin AS INTEGER = gNEnd[nid]
+    DIM s AS DOUBLE = gNStart[nid]
+    DIM fin AS DOUBLE = gNEnd[nid]
     DIM kind$ = gNType[nid]
-    DIM li AS INTEGER = LineIndex(s)
-    DIM line_at AS INTEGER = gLineStarts[li]
+    DIM li AS DOUBLE = LineIndex(s)
+    DIM line_at AS DOUBLE = gLineStarts[li]
     tree{"type"} = kind$
     tree{"text"} = SpanText$(s, fin)
     tree{"line"} = li + 1
@@ -868,7 +868,7 @@ FUNC TreeOf(scope_name$, nid AS INTEGER) AS MAP
     tree{"start"} = s
     tree{"end"} = fin
     DIM kids AS ARRAY = []
-    DIM kid AS INTEGER = gKidHead[nid]
+    DIM kid AS DOUBLE = gKidHead[nid]
     DO WHILE kid >= 0
         DIM kid_tree AS MAP = TreeOf(scope_name$, kid)
         PUSH(kids, kid_tree)
@@ -884,17 +884,17 @@ FUNC TreeOf(scope_name$, nid AS INTEGER) AS MAP
     RETURN tree
 ENDFUNC
 
-FUNC BuildTree(handle AS INTEGER) AS MAP
+FUNC BuildTree(handle AS DOUBLE) AS MAP
     LinkKids()
     DIM scope_name$ = ScopeOf$(handle)
     DIM roots AS ARRAY = []
     DIM j AS INTEGER = 0
     FOR j = 0 TO gNCount - 1
-        DIM up AS INTEGER = gNParent[j]
+        DIM up AS DOUBLE = gNParent[j]
         IF up < 0 THEN PUSH(roots, j)
     NEXT j
     IF LEN(roots) = 1 THEN
-        DIM only AS INTEGER = roots[0]
+        DIM only AS DOUBLE = roots[0]
         RETURN TreeOf(scope_name$, only)
     ENDIF
     DIM wrapper AS MAP
@@ -919,15 +919,15 @@ ENDFUNC
 ' (from 1, in characters), "start" and "end" (character offsets) and
 ' "children"; "value" when an action ran on it. Throws when the text does
 ' not match, naming the line, the column and what was expected.
-EXPORT FUNC PARSE(handle AS INTEGER, src$) AS MAP
-    DIM ok AS INTEGER = RunParse(handle, src$)
+EXPORT FUNC PARSE(handle AS DOUBLE, src$) AS MAP
+    DIM ok AS DOUBLE = RunParse(handle, src$)
     IF ok = 0 THEN THROW gErrMsg$
     RETURN BuildTree(handle)
 ENDFUNC
 
 ' Whether the whole text matches; ERROR$ and the rest describe a failure.
-EXPORT FUNC MATCHES(handle AS INTEGER, src$) AS BOOLEAN
-    DIM ok AS INTEGER = RunParse(handle, src$)
+EXPORT FUNC MATCHES(handle AS DOUBLE, src$) AS BOOLEAN
+    DIM ok AS DOUBLE = RunParse(handle, src$)
     RETURN ok = 1
 ENDFUNC
 
@@ -935,11 +935,11 @@ EXPORT FUNC ERROR$()
     RETURN gErrMsg$
 ENDFUNC
 
-EXPORT FUNC ERRLINE() AS INTEGER
+EXPORT FUNC ERRLINE() AS DOUBLE
     RETURN gErrLine
 ENDFUNC
 
-EXPORT FUNC ERRCOL() AS INTEGER
+EXPORT FUNC ERRCOL() AS DOUBLE
     RETURN gErrCol
 ENDFUNC
 
@@ -961,14 +961,14 @@ ENDFUNC
 
 ' ── grammars ───────────────────────────────────────────────────
 
-SUB AddTok(kind$, tok$, ln AS INTEGER, tok_flag AS INTEGER)
+SUB AddTok(kind$, tok$, ln AS DOUBLE, tok_flag AS DOUBLE)
     PUSH(gTokKind, kind$)
     PUSH(gTokText, tok$)
     PUSH(gTokLine, ln)
     PUSH(gTokFlag, tok_flag)
 ENDSUB
 
-FUNC IsNameChar(c$, first AS INTEGER) AS BOOLEAN
+FUNC IsNameChar(c$, first AS DOUBLE) AS BOOLEAN
     IF LEN(c$) <> 1 THEN RETURN FALSE
     DIM b AS INTEGER = ASC(c$)
     IF b = 95 THEN RETURN TRUE
@@ -978,7 +978,7 @@ FUNC IsNameChar(c$, first AS INTEGER) AS BOOLEAN
     RETURN FALSE
 ENDFUNC
 
-SUB GrammarFail(ln AS INTEGER, why$)
+SUB GrammarFail(ln AS DOUBLE, why$)
     THROW "PARSEC: grammar line " + STR$(ln) + ": " + why$
 ENDSUB
 
@@ -990,7 +990,7 @@ SUB SplitGrammar(src$)
     DIM cs AS ARRAY = -(src$ + CHR$(10))
     DIM n_chars AS INTEGER = LEN(cs)
     DIM bs$ = CHR$(92)
-    DIM k AS INTEGER = 0
+    DIM k AS DOUBLE = 0
     DIM ln AS INTEGER = 1
     DO WHILE k < n_chars
         DIM c$ = cs[k]
@@ -1129,7 +1129,7 @@ SUB SplitGrammar(src$)
             IF (c$ = "?" ORELSE c$ = "!") ANDALSO IsNameChar(nx$, 1) THEN
                 head_mark = 1
                 IF LEN(gTokLine) > 0 THEN
-                    DIM last_ln AS INTEGER = gTokLine[LEN(gTokLine) - 1]
+                    DIM last_ln AS DOUBLE = gTokLine[LEN(gTokLine) - 1]
                     IF last_ln = ln THEN head_mark = 0
                 ENDIF
             ENDIF
@@ -1139,49 +1139,49 @@ SUB SplitGrammar(src$)
             GrammarFail(ln, "unexpected " + Quoted$(c$))
         ENDIF
     LOOP
-    DIM last_line AS INTEGER = ln
+    DIM last_line AS DOUBLE = ln
     IF last_line > 1 THEN last_line = last_line - 1
     AddTok("end", "", last_line, 0)
 ENDSUB
 
-FUNC CodeChar$(code AS INTEGER)
+FUNC CodeChar$(code AS DOUBLE)
     IF code < 128 THEN RETURN CHR$(code)
     IF code < 2048 THEN RETURN CHR$(192 + code \ 64) + CHR$(128 + code MOD 64)
     IF code < 65536 THEN RETURN CHR$(224 + code \ 4096) + CHR$(128 + (code \ 64) MOD 64) + CHR$(128 + code MOD 64)
     RETURN CHR$(240 + code \ 262144) + CHR$(128 + (code \ 4096) MOD 64) + CHR$(128 + (code \ 64) MOD 64) + CHR$(128 + code MOD 64)
 ENDFUNC
 
-FUNC TokKind$(t AS INTEGER)
+FUNC TokKind$(t AS DOUBLE)
     IF t >= LEN(gTokKind) THEN RETURN "end"
     DIM kind$ = gTokKind[t]
     RETURN kind$
 ENDFUNC
 
-FUNC TokText$(t AS INTEGER)
+FUNC TokText$(t AS DOUBLE)
     DIM tok$ = gTokText[t]
     RETURN tok$
 ENDFUNC
 
-FUNC TokLine(t AS INTEGER) AS INTEGER
+FUNC TokLine(t AS DOUBLE) AS DOUBLE
     IF t >= LEN(gTokLine) THEN t = LEN(gTokLine) - 1
-    DIM ln AS INTEGER = gTokLine[t]
+    DIM ln AS DOUBLE = gTokLine[t]
     RETURN ln
 ENDFUNC
 
 ' Whether a rule definition starts at token t: name <- or, first on its
 ' line, ?name <- or !name <-.
-FUNC RuleHeadAt(t AS INTEGER) AS BOOLEAN
+FUNC RuleHeadAt(t AS DOUBLE) AS BOOLEAN
     DIM k0$ = TokKind$(t)
     DIM k1$ = TokKind$(t + 1)
     IF k0$ = "id" ANDALSO k1$ = "arrow" THEN RETURN TRUE
     IF k0$ = "?" ORELSE k0$ = "!" THEN
-        DIM head_mark AS INTEGER = gTokFlag[t]
+        DIM head_mark AS DOUBLE = gTokFlag[t]
         IF head_mark = 1 ANDALSO k1$ = "id" ANDALSO TokKind$(t + 2) = "arrow" THEN RETURN TRUE
     ENDIF
     RETURN FALSE
 ENDFUNC
 
-FUNC SeqGoesOn(t AS INTEGER) AS BOOLEAN
+FUNC SeqGoesOn(t AS DOUBLE) AS BOOLEAN
     DIM kind$ = TokKind$(t)
     IF RuleHeadAt(t) THEN RETURN FALSE
     IF kind$ = "id" ORELSE kind$ = "str" ORELSE kind$ = "class" ORELSE kind$ = "re" THEN RETURN TRUE
@@ -1189,19 +1189,19 @@ FUNC SeqGoesOn(t AS INTEGER) AS BOOLEAN
     RETURN FALSE
 ENDFUNC
 
-FUNC CompilePrimary(scope_name$) AS INTEGER
+FUNC CompilePrimary(scope_name$) AS DOUBLE
     DIM kind$ = TokKind$(gT)
     DIM tok$ = ""
     IF kind$ <> "end" THEN tok$ = TokText$(gT)
-    DIM ln AS INTEGER = TokLine(gT)
+    DIM ln AS DOUBLE = TokLine(gT)
     IF kind$ = "id" THEN
         gT = gT + 1
-        DIM ref_p AS INTEGER = NewParser(K_REF, -1, ln, 0, 0, scope_name$ + ":" + tok$)
+        DIM ref_p AS DOUBLE = NewParser(K_REF, -1, ln, 0, 0, scope_name$ + ":" + tok$)
         PUSH(gRefs, ref_p)
         RETURN ref_p
     ENDIF
     IF kind$ = "str" THEN
-        DIM nocase AS INTEGER = gTokFlag[gT]
+        DIM nocase AS DOUBLE = gTokFlag[gT]
         gT = gT + 1
         RETURN LitParser(tok$, gCurKeep, nocase)
     ENDIF
@@ -1219,7 +1219,7 @@ FUNC CompilePrimary(scope_name$) AS INTEGER
     ENDIF
     IF kind$ = "(" THEN
         gT = gT + 1
-        DIM inner AS INTEGER = CompileAlt(scope_name$)
+        DIM inner AS DOUBLE = CompileAlt(scope_name$)
         IF TokKind$(gT) <> ")" THEN GrammarFail(TokLine(gT), "expected )")
         gT = gT + 1
         RETURN inner
@@ -1228,8 +1228,8 @@ FUNC CompilePrimary(scope_name$) AS INTEGER
     RETURN -1
 ENDFUNC
 
-FUNC CompileSuffixed(scope_name$) AS INTEGER
-    DIM p AS INTEGER = CompilePrimary(scope_name$)
+FUNC CompileSuffixed(scope_name$) AS DOUBLE
+    DIM p AS DOUBLE = CompilePrimary(scope_name$)
     DIM going AS INTEGER = 1
     DO WHILE going = 1
         DIM kind$ = TokKind$(gT)
@@ -1249,7 +1249,7 @@ FUNC CompileSuffixed(scope_name$) AS INTEGER
     RETURN p
 ENDFUNC
 
-FUNC CompilePrefixed(scope_name$) AS INTEGER
+FUNC CompilePrefixed(scope_name$) AS DOUBLE
     DIM kind$ = TokKind$(gT)
     IF kind$ = "&" THEN
         gT = gT + 1
@@ -1258,37 +1258,37 @@ FUNC CompilePrefixed(scope_name$) AS INTEGER
     ENDIF
     IF kind$ = "!" THEN
         gT = gT + 1
-        DIM not_p AS INTEGER = CompileSuffixed(scope_name$)
+        DIM not_p AS DOUBLE = CompileSuffixed(scope_name$)
         RETURN NewParser(K_NOT, not_p, 0, 0, 0, "")
     ENDIF
     RETURN CompileSuffixed(scope_name$)
 ENDFUNC
 
-FUNC CompileSeq(scope_name$) AS INTEGER
+FUNC CompileSeq(scope_name$) AS DOUBLE
     DIM seq_items AS ARRAY = []
     DO WHILE SeqGoesOn(gT)
-        DIM one AS INTEGER = CompilePrefixed(scope_name$)
+        DIM one AS DOUBLE = CompilePrefixed(scope_name$)
         PUSH(seq_items, one)
     LOOP
     IF LEN(seq_items) = 0 THEN GrammarFail(TokLine(gT), "expected an expression")
     IF LEN(seq_items) = 1 THEN
-        DIM only AS INTEGER = seq_items[0]
+        DIM only AS DOUBLE = seq_items[0]
         RETURN only
     ENDIF
     RETURN ListParser(K_SEQ, seq_items)
 ENDFUNC
 
-FUNC CompileAlt(scope_name$) AS INTEGER
+FUNC CompileAlt(scope_name$) AS DOUBLE
     DIM options AS ARRAY = []
-    DIM first_p AS INTEGER = CompileSeq(scope_name$)
+    DIM first_p AS DOUBLE = CompileSeq(scope_name$)
     PUSH(options, first_p)
     DO WHILE TokKind$(gT) = "alt"
         gT = gT + 1
-        DIM next_p AS INTEGER = CompileSeq(scope_name$)
+        DIM next_p AS DOUBLE = CompileSeq(scope_name$)
         PUSH(options, next_p)
     LOOP
     IF LEN(options) = 1 THEN
-        DIM only AS INTEGER = options[0]
+        DIM only AS DOUBLE = options[0]
         RETURN only
     ENDIF
     RETURN ListParser(K_ALT, options)
@@ -1315,26 +1315,26 @@ ENDFUNC
 ' !rule keeps the literals it matches. %ignore NAME skips that rule's text
 ' between the pieces of every rule that is not a token; %start NAME picks
 ' the rule to parse with, the first rule by default.
-EXPORT FUNC GRAMMAR(grammar_src$) AS INTEGER
+EXPORT FUNC GRAMMAR(grammar_src$) AS DOUBLE
     gGrammars = gGrammars + 1
     DIM scope_name$ = "g" + STR$(gGrammars)
     SplitGrammar(grammar_src$)
     gT = 0
     gRefs = []
-    DIM first_rule AS INTEGER = -1
+    DIM first_rule AS DOUBLE = -1
     DIM start_rule$ = ""
     DIM ignores AS ARRAY = []
     DO WHILE TokKind$(gT) <> "end"
         DIM kind$ = TokKind$(gT)
         IF kind$ = "dir" THEN
             DIM directive$ = TokText$(gT)
-            DIM dir_line AS INTEGER = TokLine(gT)
+            DIM dir_line AS DOUBLE = TokLine(gT)
             gT = gT + 1
             IF directive$ = "ignore" THEN
                 IF TokKind$(gT) <> "id" THEN GrammarFail(dir_line, "%ignore needs a rule name")
                 DO WHILE TokKind$(gT) = "id" ANDALSO NOT RuleHeadAt(gT)
                     DIM ign_name$ = TokText$(gT)
-                    DIM ign_p AS INTEGER = NewParser(K_REF, -1, dir_line, 0, 0, scope_name$ + ":" + ign_name$)
+                    DIM ign_p AS DOUBLE = NewParser(K_REF, -1, dir_line, 0, 0, scope_name$ + ":" + ign_name$)
                     PUSH(gRefs, ign_p)
                     PUSH(ignores, ign_p)
                     gT = gT + 1
@@ -1352,13 +1352,13 @@ EXPORT FUNC GRAMMAR(grammar_src$) AS INTEGER
                 prefix$ = kind$
                 gT = gT + 1
             ENDIF
-            DIM head_line AS INTEGER = TokLine(gT)
+            DIM head_line AS DOUBLE = TokLine(gT)
             IF TokKind$(gT) <> "id" ORELSE TokKind$(gT + 1) <> "arrow" THEN GrammarFail(head_line, "expected a rule: name <- expression")
             DIM rule_name$ = TokText$(gT)
             gT = gT + 2
             gCurKeep = 0
             IF prefix$ = "!" THEN gCurKeep = 1
-            DIM body AS INTEGER = CompileAlt(scope_name$)
+            DIM body AS DOUBLE = CompileAlt(scope_name$)
             DIM after$ = TokKind$(gT)
             IF after$ <> "end" ANDALSO after$ <> "dir" ANDALSO NOT RuleHeadAt(gT) THEN GrammarFail(TokLine(gT), "unexpected " + Quoted$(TokText$(gT)))
             DIM rule_mode AS INTEGER = 0
@@ -1368,7 +1368,7 @@ EXPORT FUNC GRAMMAR(grammar_src$) AS INTEGER
             IF prefix$ = "?" ANDALSO rule_shape = 0 THEN rule_shape = 2
             DIM rule_key$ = scope_name$ + ":" + rule_name$
             IF MAP.EXISTS(gNamed, rule_key$) THEN GrammarFail(head_line, rule_name$ + " is defined twice")
-            DIM rule_p AS INTEGER = NewParser(K_RULE, body, 0, rule_mode, rule_shape, rule_name$)
+            DIM rule_p AS DOUBLE = NewParser(K_RULE, body, 0, rule_mode, rule_shape, rule_name$)
             gNamed{rule_key$} = rule_p
             IF first_rule < 0 THEN first_rule = rule_p
         ENDIF
@@ -1376,18 +1376,18 @@ EXPORT FUNC GRAMMAR(grammar_src$) AS INTEGER
     IF first_rule < 0 THEN GrammarFail(1, "no rules")
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gRefs) - 1
-        DIM ref_p AS INTEGER = gRefs[k]
+        DIM ref_p AS DOUBLE = gRefs[k]
         DIM ref_key$ = gPText[ref_p]
         IF NOT MAP.EXISTS(gNamed, ref_key$) THEN GrammarFail(gPB[ref_p], "no rule called " + RuleName$(ref_p))
-        DIM target AS INTEGER = CLNG(gNamed{ref_key$})
+        DIM target AS DOUBLE = gNamed{ref_key$}
         gPA[ref_p] = target
     NEXT k
-    DIM start_p AS INTEGER = first_rule
+    DIM start_p AS DOUBLE = first_rule
     IF start_rule$ <> "" THEN
         IF NOT MAP.EXISTS(gNamed, scope_name$ + ":" + start_rule$) THEN GrammarFail(1, "%start names no rule: " + start_rule$)
-        start_p = CLNG(gNamed{scope_name$ + ":" + start_rule$})
+        start_p = gNamed{scope_name$ + ":" + start_rule$}
     ENDIF
-    DIM ignore_p AS INTEGER = -1
+    DIM ignore_p AS DOUBLE = -1
     IF LEN(ignores) = 1 THEN
         ignore_p = ignores[0]
     ELSEIF LEN(ignores) > 1 THEN
@@ -1400,16 +1400,16 @@ EXPORT FUNC GRAMMAR(grammar_src$) AS INTEGER
 ENDFUNC
 
 ' A handle that parses with another rule of the grammar.
-EXPORT FUNC RULE(grammar AS INTEGER, rule_name$) AS INTEGER
+EXPORT FUNC RULE(grammar AS DOUBLE, rule_name$) AS DOUBLE
     DIM scope_name$ = ScopeOf$(grammar)
     DIM rule_key$ = scope_name$ + ":" + rule_name$
     IF NOT MAP.EXISTS(gNamed, rule_key$) THEN THROW "PARSEC: no rule called " + rule_name$
-    DIM rule_p AS INTEGER = CLNG(gNamed{rule_key$})
+    DIM rule_p AS DOUBLE = gNamed{rule_key$}
     DIM rule_key_id$ = STR$(CINT(rule_p))
     gScopeOf{rule_key_id$} = scope_name$
     DIM gk$ = STR$(CINT(grammar))
     IF MAP.EXISTS(gIgnoreOf, gk$) THEN
-        DIM ignore_p AS INTEGER = CLNG(gIgnoreOf{gk$})
+        DIM ignore_p AS DOUBLE = gIgnoreOf{gk$}
         gIgnoreOf{rule_key_id$} = CINT(ignore_p)
     ENDIF
     RETURN rule_p
@@ -1417,7 +1417,7 @@ ENDFUNC
 
 ' ── trees ──────────────────────────────────────────────────────
 
-FUNC OutlineOf$(tree AS MAP, depth AS INTEGER)
+FUNC OutlineOf$(tree AS MAP, depth AS DOUBLE)
     DIM kind$ = tree{"type"}
     DIM tree_text$ = tree{"text"}
     DIM kids AS ARRAY = tree{"children"}

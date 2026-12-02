@@ -48,7 +48,7 @@ DIM RULE_TEXT AS STRING = REPEAT$(CHR$(9472), 24)
 
 FUNC SplitLines(md$) AS ARRAY
     DIM out AS ARRAY = []
-    DIM pos AS INTEGER = 0
+    DIM pos AS DOUBLE = 0
     DIM n AS INTEGER = LEN(md$)
     DO WHILE pos < n
         DIM k AS INTEGER = INSTR(pos, md$, NL_CH)
@@ -129,7 +129,7 @@ FUNC IsHtmlStart(bare$) AS BOOLEAN
 ENDFUNC
 
 ' A line that ends a paragraph or an item's lazy continuation.
-FUNC StartsBlock(lines AS ARRAY, i AS INTEGER) AS BOOLEAN
+FUNC StartsBlock(lines AS ARRAY, i AS DOUBLE) AS BOOLEAN
     DIM bare$ = Bare$(lines[i])
     IF LEN(FenceOf(bare$)) > 0 THEN RETURN TRUE
     IF LEN(AtxOf(bare$)) > 0 THEN RETURN TRUE
@@ -146,7 +146,7 @@ ENDFUNC
 
 ' The line that closes YAML front matter opened by the first line ("---"
 ' or "..."), or -1 when none does.
-FUNC FrontEnd(lines AS ARRAY) AS INTEGER
+FUNC FrontEnd(lines AS ARRAY) AS DOUBLE
     DIM k AS INTEGER = 1
     FOR k = 1 TO LEN(lines) - 1
         DIM t$ = TRIM$(Bare$(lines[k]))
@@ -209,7 +209,7 @@ EXPORT FUNC BLOCKS(md$) AS ARRAY
     DIM lead$ = ""
     DIM levels AS ARRAY = []
     DIM starts AS ARRAY = []
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     DO WHILE i < n
         DIM src_line$ = lines[i]
         DIM bare$ = Bare$(src_line$)
@@ -226,7 +226,7 @@ EXPORT FUNC BLOCKS(md$) AS ARRAY
             CONTINUEDO
         ENDIF
         DIM b AS VARIANT = 0
-        DIM j AS INTEGER = i + 1
+        DIM j AS DOUBLE = i + 1
         DIM fence AS ARRAY = FenceOf(bare$)
         DIM atx AS ARRAY = AtxOf(bare$)
         DIM item AS ARRAY = ItemOf(bare$)
@@ -269,7 +269,7 @@ EXPORT FUNC BLOCKS(md$) AS ARRAY
             b{"text"} = htext$
         ELSEIF i = 0 ANDALSO TRIM$(bare$) = "---" ANDALSO FrontEnd(lines) > 0 THEN
             b = NewBlockMap("raw")
-            DIM fm_end AS INTEGER = FrontEnd(lines)
+            DIM fm_end AS DOUBLE = FrontEnd(lines)
             DIM fm_lines AS ARRAY = []
             DIM f AS INTEGER = 0
             FOR f = 0 TO fm_end
@@ -408,7 +408,7 @@ EXPORT FUNC BLOCKS(md$) AS ARRAY
             starts = []
         ENDIF
         DIM body$ = ""
-        DIM k AS INTEGER = 0
+        DIM k AS DOUBLE = 0
         FOR k = i TO j - 1
             body$ = body$ + lines[k]
         NEXT k
@@ -427,7 +427,7 @@ EXPORT FUNC BLOCKS(md$) AS ARRAY
         only{"lead"} = lead$
         blocks = APPEND(blocks, only)
     ENDIF
-    DIM offset AS INTEGER = 0
+    DIM offset AS DOUBLE = 0
     DIM q AS INTEGER = 0
     FOR q = 0 TO LEN(blocks) - 1
         DIM bq AS MAP = blocks[q]
@@ -493,19 +493,19 @@ SUB AddSeg(st AS MAP, text$, fb AS BOOLEAN, fi AS BOOLEAN, fs AS BOOLEAN, fcode 
     st{"segs"} = APPEND(st{"segs"}, Seg(text$, fb, fi, fs, fcode, flink, fmark, fraw))
 ENDSUB
 
-FUNC IsSpaceAt(t$, p AS INTEGER) AS BOOLEAN
+FUNC IsSpaceAt(t$, p AS DOUBLE) AS BOOLEAN
     IF p < 0 ORELSE p >= LEN(t$) THEN RETURN TRUE
     DIM c$ = MID$(t$, p, 1)
     RETURN c$ = " " ORELSE c$ = TAB_CH ORELSE c$ = NL_CH
 ENDFUNC
 
-FUNC IsAlnumAt(t$, p AS INTEGER) AS BOOLEAN
+FUNC IsAlnumAt(t$, p AS DOUBLE) AS BOOLEAN
     IF p < 0 ORELSE p >= LEN(t$) THEN RETURN FALSE
     DIM a AS INTEGER = BYTEAT(t$, p)
     RETURN (a >= 48 ANDALSO a <= 57) ORELSE (a >= 65 ANDALSO a <= 90) ORELSE (a >= 97 ANDALSO a <= 122) ORELSE a >= 128
 ENDFUNC
 
-FUNC RunLen(t$, p AS INTEGER, c$) AS INTEGER
+FUNC RunLen(t$, p AS DOUBLE, c$) AS DOUBLE
     DIM k AS INTEGER = 0
     DO WHILE p + k < LEN(t$) ANDALSO MID$(t$, p + k, 1) = c$
         k = k + 1
@@ -514,9 +514,9 @@ FUNC RunLen(t$, p AS INTEGER, c$) AS INTEGER
 ENDFUNC
 
 ' Position of the bracket closing the one at p, or -1.
-FUNC CloseBracket(t$, p AS INTEGER, open$, close$) AS INTEGER
+FUNC CloseBracket(t$, p AS DOUBLE, open$, close$) AS DOUBLE
     DIM depth AS INTEGER = 0
-    DIM q AS INTEGER = p
+    DIM q AS DOUBLE = p
     DO WHILE q < LEN(t$)
         DIM c$ = MID$(t$, q, 1)
         IF c$ = "\" THEN
@@ -536,8 +536,8 @@ ENDFUNC
 ' The closing delimiter of an emphasis opened at p with marker char c$:
 ' a run of the char that is not preceded by a space. Bold takes the last two
 ' characters of a run of two or more, italic a run of one or three.
-FUNC CloseEmphasis(t$, p AS INTEGER, c$, want AS INTEGER) AS INTEGER
-    DIM q AS INTEGER = p
+FUNC CloseEmphasis(t$, p AS DOUBLE, c$, want AS DOUBLE) AS DOUBLE
+    DIM q AS DOUBLE = p
     DO WHILE q < LEN(t$)
         DIM ch$ = MID$(t$, q, 1)
         IF ch$ = "\" THEN
@@ -553,7 +553,7 @@ FUNC CloseEmphasis(t$, p AS INTEGER, c$, want AS INTEGER) AS INTEGER
             ENDIF
         ENDIF
         IF ch$ = c$ THEN
-            DIM m AS INTEGER = RunLen(t$, q, c$)
+            DIM m AS DOUBLE = RunLen(t$, q, c$)
             IF q > p ANDALSO NOT IsSpaceAt(t$, q - 1) THEN
                 DIM ok AS BOOLEAN = TRUE
                 IF c$ = "_" ANDALSO IsAlnumAt(t$, q + m) THEN ok = FALSE
@@ -570,7 +570,7 @@ ENDFUNC
 
 SUB ParseInline(t$, fb AS BOOLEAN, fi AS BOOLEAN, fs AS BOOLEAN, flink AS BOOLEAN, st AS MAP)
     DIM buf$ = ""
-    DIM p AS INTEGER = 0
+    DIM p AS DOUBLE = 0
     DIM n AS INTEGER = LEN(t$)
     DO WHILE p < n
         DIM c$ = MID$(t$, p, 1)
@@ -580,7 +580,7 @@ SUB ParseInline(t$, fb AS BOOLEAN, fi AS BOOLEAN, fs AS BOOLEAN, flink AS BOOLEA
             CONTINUEDO
         ENDIF
         IF c$ = "`" THEN
-            DIM k AS INTEGER = RunLen(t$, p, "`")
+            DIM k AS DOUBLE = RunLen(t$, p, "`")
             DIM close_at AS INTEGER = INSTR(p + k, t$, REPEAT$("`", k))
             DO WHILE close_at >= 0 ANDALSO RunLen(t$, close_at, "`") <> k
                 close_at = INSTR(close_at + RunLen(t$, close_at, "`"), t$, REPEAT$("`", k))
@@ -599,9 +599,9 @@ SUB ParseInline(t$, fb AS BOOLEAN, fi AS BOOLEAN, fs AS BOOLEAN, flink AS BOOLEA
             CONTINUEDO
         ENDIF
         IF c$ = "!" ANDALSO MID$(t$, p + 1, 1) = "[" THEN
-            DIM ib AS INTEGER = CloseBracket(t$, p + 1, "[", "]")
+            DIM ib AS DOUBLE = CloseBracket(t$, p + 1, "[", "]")
             IF ib > 0 ANDALSO MID$(t$, ib + 1, 1) = "(" THEN
-                DIM ip AS INTEGER = CloseBracket(t$, ib + 1, "(", ")")
+                DIM ip AS DOUBLE = CloseBracket(t$, ib + 1, "(", ")")
                 IF ip > 0 THEN
                     AddSeg(st, buf$, fb, fi, fs, FALSE, flink, FALSE, FALSE)
                     buf$ = ""
@@ -617,9 +617,9 @@ SUB ParseInline(t$, fb AS BOOLEAN, fi AS BOOLEAN, fs AS BOOLEAN, flink AS BOOLEA
             ENDIF
         ENDIF
         IF c$ = "[" ANDALSO NOT flink THEN
-            DIM lb AS INTEGER = CloseBracket(t$, p, "[", "]")
+            DIM lb AS DOUBLE = CloseBracket(t$, p, "[", "]")
             IF lb > 0 ANDALSO MID$(t$, lb + 1, 1) = "(" THEN
-                DIM lp AS INTEGER = CloseBracket(t$, lb + 1, "(", ")")
+                DIM lp AS DOUBLE = CloseBracket(t$, lb + 1, "(", ")")
                 IF lp > 0 THEN
                     AddSeg(st, buf$, fb, fi, fs, FALSE, flink, FALSE, FALSE)
                     buf$ = ""
@@ -638,9 +638,9 @@ SUB ParseInline(t$, fb AS BOOLEAN, fi AS BOOLEAN, fs AS BOOLEAN, flink AS BOOLEA
             IF lb > 0 THEN
                 AddSeg(st, buf$, fb, fi, fs, FALSE, flink, FALSE, FALSE)
                 buf$ = ""
-                DIM ref_end AS INTEGER = lb
+                DIM ref_end AS DOUBLE = lb
                 IF MID$(t$, lb + 1, 1) = "[" THEN
-                    DIM rb AS INTEGER = CloseBracket(t$, lb + 1, "[", "]")
+                    DIM rb AS DOUBLE = CloseBracket(t$, lb + 1, "[", "]")
                     IF rb > 0 THEN ref_end = rb
                 ENDIF
                 IF MID$(t$, p + 1, 1) = "^" ORELSE ref_end > lb THEN
@@ -673,9 +673,9 @@ SUB ParseInline(t$, fb AS BOOLEAN, fi AS BOOLEAN, fs AS BOOLEAN, flink AS BOOLEA
             ENDIF
         ENDIF
         IF (c$ = "*" ORELSE c$ = "_") ANDALSO NOT (c$ = "_" ANDALSO IsAlnumAt(t$, p - 1)) THEN
-            DIM m AS INTEGER = RunLen(t$, p, c$)
+            DIM m AS DOUBLE = RunLen(t$, p, c$)
             IF m >= 2 ANDALSO NOT IsSpaceAt(t$, p + 2) THEN
-                DIM bq AS INTEGER = CloseEmphasis(t$, p + 2, c$, 2)
+                DIM bq AS DOUBLE = CloseEmphasis(t$, p + 2, c$, 2)
                 IF bq > p + 2 THEN
                     AddSeg(st, buf$, fb, fi, fs, FALSE, flink, FALSE, FALSE)
                     buf$ = ""
@@ -686,7 +686,7 @@ SUB ParseInline(t$, fb AS BOOLEAN, fi AS BOOLEAN, fs AS BOOLEAN, flink AS BOOLEA
                 ENDIF
             ENDIF
             IF NOT IsSpaceAt(t$, p + 1) THEN
-                DIM iq AS INTEGER = CloseEmphasis(t$, p + 1, c$, 1)
+                DIM iq AS DOUBLE = CloseEmphasis(t$, p + 1, c$, 1)
                 IF iq > p + 1 THEN
                     AddSeg(st, buf$, fb, fi, fs, FALSE, flink, FALSE, FALSE)
                     buf$ = ""
@@ -706,9 +706,9 @@ SUB ParseInline(t$, fb AS BOOLEAN, fi AS BOOLEAN, fs AS BOOLEAN, flink AS BOOLEA
     AddSeg(st, buf$, fb, fi, fs, FALSE, flink, FALSE, FALSE)
 ENDSUB
 
-FUNC SegsText$(segs AS ARRAY, from AS INTEGER)
+FUNC SegsText$(segs AS ARRAY, from AS DOUBLE)
     DIM out$ = ""
-    DIM k AS INTEGER = 0
+    DIM k AS DOUBLE = 0
     FOR k = from TO LEN(segs) - 1
         out$ = out$ + segs[k]{"text"}
     NEXT k
@@ -717,7 +717,7 @@ ENDFUNC
 
 ' ---------------------------------------------------------------- RTF
 
-FUNC CodePoint(ch$) AS INTEGER
+FUNC CodePoint(ch$) AS DOUBLE
     DIM b0 AS INTEGER = BYTEAT(ch$, 0)
     IF b0 < 128 THEN RETURN b0
     IF b0 < 224 THEN RETURN (b0 MOD 32) * 64 + BYTEAT(ch$, 1) MOD 64
@@ -725,8 +725,8 @@ FUNC CodePoint(ch$) AS INTEGER
     RETURN (b0 MOD 8) * 262144 + (BYTEAT(ch$, 1) MOD 64) * 4096 + (BYTEAT(ch$, 2) MOD 64) * 64 + BYTEAT(ch$, 3) MOD 64
 ENDFUNC
 
-FUNC RtfUnit$(cp AS INTEGER)
-    DIM v AS INTEGER = cp
+FUNC RtfUnit$(cp AS DOUBLE)
+    DIM v AS DOUBLE = cp
     IF v > 32767 THEN v = v - 65536
     RETURN "\u" + STR$(v) + "?"
 ENDFUNC
@@ -746,7 +746,7 @@ FUNC RtfEsc$(t$)
         ELSEIF LEN(ch$) = 1 THEN
             out$ = out$ + ch$
         ELSE
-            DIM cp AS INTEGER = CodePoint(ch$)
+            DIM cp AS DOUBLE = CodePoint(ch$)
             IF cp > 65535 THEN
                 cp = cp - 65536
                 out$ = out$ + RtfUnit$(55296 + INT(cp / 1024)) + RtfUnit$(56320 + cp MOD 1024)
@@ -826,7 +826,7 @@ FUNC HexDump$(bytes$)
     RETURN JOIN(SELECT(LAMBDA h -> RIGHT$("0" + h, 2), HEX$(codes)), "")
 ENDFUNC
 
-FUNC Be16(s$, p AS INTEGER) AS INTEGER
+FUNC Be16(s$, p AS DOUBLE) AS DOUBLE
     RETURN BYTEAT(s$, p) * 256 + BYTEAT(s$, p + 1)
 ENDFUNC
 
@@ -881,15 +881,15 @@ FUNC ReadPictRtf$(path$)
     ENDIF
     IF LEN(data$) > MAX_PICT_BYTES THEN RETURN ""
     DIM kind$ = ""
-    DIM w AS INTEGER = 0
-    DIM h AS INTEGER = 0
+    DIM w AS DOUBLE = 0
+    DIM h AS DOUBLE = 0
     IF LEFT$(data$, 4) = CHR$(137) + "PNG" ANDALSO LEN(data$) > 24 THEN
         kind$ = "\pngblip"
         w = Be16(data$, 18)
         h = Be16(data$, 22)
     ELSEIF LEN(data$) > 4 ANDALSO BYTEAT(data$, 0) = 255 ANDALSO BYTEAT(data$, 1) = 216 THEN
         kind$ = "\jpegblip"
-        DIM p AS INTEGER = 2
+        DIM p AS DOUBLE = 2
         DO WHILE p + 9 < LEN(data$)
             IF BYTEAT(data$, p) <> 255 THEN EXITDO
             DIM mk AS INTEGER = BYTEAT(data$, p + 1)
@@ -902,8 +902,8 @@ FUNC ReadPictRtf$(path$)
         LOOP
     ENDIF
     IF kind$ = "" ORELSE w <= 0 ORELSE h <= 0 THEN RETURN ""
-    DIM gw AS INTEGER = w * 15
-    DIM gh AS INTEGER = h * 15
+    DIM gw AS DOUBLE = w * 15
+    DIM gh AS DOUBLE = h * 15
     IF gw > 9000 THEN
         gh = INT(gh * 9000 / gw)
         gw = 9000
@@ -938,7 +938,7 @@ ENDFUNC
 ' Column widths cut down to a table width: a column narrower than an equal
 ' share of what is left keeps its width, the wider ones share the rest in
 ' proportion to their own width and wrap inside it.
-FUNC FitWidths(widths AS ARRAY, max_w AS INTEGER) AS ARRAY
+FUNC FitWidths(widths AS ARRAY, max_w AS DOUBLE) AS ARRAY
     IF max_w <= 0 ORELSE SUM(widths) <= max_w THEN RETURN widths
     DIM n AS INTEGER = LEN(widths)
     DIM kept AS ARRAY = ZEROS([n])
@@ -975,7 +975,7 @@ ENDFUNC
 ' it; the header row is bold. With max_w > 0 (twips) the columns are cut
 ' down so the table fits that width. Rows end in \row and no paragraph
 ' follows: a \par right after \row makes RichEdit drop the next paragraph.
-FUNC TableRtf$(b AS MAP, max_w AS INTEGER)
+FUNC TableRtf$(b AS MAP, max_w AS DOUBLE)
     DIM rows AS ARRAY = SegLines(b{"segs"})
     DIM cells_of AS ARRAY = []
     DIM ncols AS INTEGER = 1
@@ -1068,7 +1068,7 @@ EXPORT FUNC RTF$(b AS MAP, opts AS VARIANT = 0)
         DIM lv AS DOUBLE = MAX([1, MIN([6, b{"level"}])])
         RETURN "\pard\sb240\sa120\b\fs" + STR$(HEAD_SIZES[lv - 1]) + " " + body$ + "\b0\fs22"
     ELSEIF kind$ = "item" THEN
-        DIM li AS INTEGER = 360 * (b{"level"} + 1)
+        DIM li AS DOUBLE = 360 * (b{"level"} + 1)
         DIM pn$ = ""
         ' A number is drawn as text in its own colour, which RUNS skips:
         ' RichEdit numbering drops itself after a nested bullet list.
@@ -1113,7 +1113,7 @@ EXPORT FUNC DOC$(blocks AS ARRAY, opts AS VARIANT = 0)
 ENDFUNC
 
 ' One block as a stand-alone RTF document, for SELRTF.
-EXPORT FUNC FRAGMENT$(b AS MAP, opts AS INTEGER = 0)
+EXPORT FUNC FRAGMENT$(b AS MAP, opts AS DOUBLE = 0)
     RETURN HEAD$(opts) + RTF$(b, opts) + "}"
 ENDFUNC
 
@@ -1126,7 +1126,7 @@ ENDFUNC
 
 ' What a format means for this kind of block: heading and header-row bold,
 ' and the look of code, raw and rule blocks, say nothing.
-FUNC Norm(kind$, row AS INTEGER, fb AS BOOLEAN, fi AS BOOLEAN, fs AS BOOLEAN, fcode AS BOOLEAN, flink AS BOOLEAN, fmark AS BOOLEAN, fraw AS BOOLEAN, text$) AS MAP
+FUNC Norm(kind$, row AS DOUBLE, fb AS BOOLEAN, fi AS BOOLEAN, fs AS BOOLEAN, fcode AS BOOLEAN, flink AS BOOLEAN, fmark AS BOOLEAN, fraw AS BOOLEAN, text$) AS MAP
     IF kind$ = "code" ORELSE kind$ = "raw" ORELSE kind$ = "rule" ORELSE kind$ = "image" ORELSE kind$ = "blank" THEN RETURN Seg(text$, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE)
     DIM b2 AS BOOLEAN = fb
     IF kind$ = "heading" ORELSE (kind$ = "table" ANDALSO row = 0) THEN b2 = FALSE
@@ -1208,8 +1208,8 @@ FUNC RunSegs(kind$, runs AS ARRAY) AS ARRAY
             t$ = REPLACE$(t$, CR_CH, "")
             IF t$ = "" THEN CONTINUEFOR
         ENDIF
-        DIM col AS INTEGER = -1
-        IF MAP.EXISTS(r, "color") THEN col = CLNG(r{"color"})
+        DIM col AS DOUBLE = -1
+        IF MAP.EXISTS(r, "color") THEN col = r{"color"}
         ' the drawn number of an ordered item runs up to its tab; text typed
         ' behind it takes its colour but is content
         IF col = NUM_RGB THEN
@@ -1265,7 +1265,7 @@ FUNC FormatMask$(segs AS ARRAY)
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(segs) - 1
         DIM s AS MAP = segs[k]
-        DIM code AS INTEGER = IIF(s{"b"}, 1, 0) + IIF(s{"i"}, 2, 0) + IIF(s{"s"}, 4, 0) + IIF(s{"code"}, 8, 0) + IIF(s{"link"}, 16, 0) + IIF(s{"mark"}, 32, 0) + IIF(s{"raw"}, 64, 0)
+        DIM code AS DOUBLE = IIF(s{"b"}, 1, 0) + IIF(s{"i"}, 2, 0) + IIF(s{"s"}, 4, 0) + IIF(s{"code"}, 8, 0) + IIF(s{"link"}, 16, 0) + IIF(s{"mark"}, 32, 0) + IIF(s{"raw"}, 64, 0)
         DIM t$ = s{"text"}
         IF code = 0 ORELSE s{"code"} ORELSE s{"raw"} THEN
             out$ = out$ + REPEAT$(CHR$(65 + code), LEN(t$))
@@ -1366,8 +1366,8 @@ FUNC EscapePlain$(t$, every AS BOOLEAN, in_table AS BOOLEAN)
 ENDFUNC
 
 FUNC CodeSpan$(t$)
-    DIM longest AS INTEGER = 0
-    DIM p AS INTEGER = 0
+    DIM longest AS DOUBLE = 0
+    DIM p AS DOUBLE = 0
     DO WHILE p < LEN(t$)
         IF MID$(t$, p, 1) = "`" THEN
             DIM k AS VARIANT = RunLen(t$, p, "`")
@@ -1398,7 +1398,7 @@ FUNC LeafMd$(s AS MAP, ctx AS MAP)
     RETURN EscapePlain$(t$, ctx{"every"}, ctx{"table"})
 ENDFUNC
 
-FUNC FlagOf(s AS MAP, level AS INTEGER) AS BOOLEAN
+FUNC FlagOf(s AS MAP, level AS DOUBLE) AS BOOLEAN
     IF level = 0 THEN RETURN s{"link"}
     IF level = 1 THEN RETURN s{"s"}
     IF level = 2 THEN RETURN s{"b"}
@@ -1409,8 +1409,8 @@ ENDFUNC
 FUNC Wrap$(inner$, open$, close$)
     DIM core$ = TRIM$(inner$)
     IF core$ = "" THEN RETURN inner$
-    DIM lead_n AS INTEGER = LEN(inner$) - LEN(LTRIM$(inner$))
-    DIM tail_n AS INTEGER = LEN(inner$) - LEN(RTRIM$(inner$))
+    DIM lead_n AS DOUBLE = LEN(inner$) - LEN(LTRIM$(inner$))
+    DIM tail_n AS DOUBLE = LEN(inner$) - LEN(RTRIM$(inner$))
     RETURN LEFT$(inner$, lead_n) + open$ + core$ + close$ + RIGHT$(inner$, tail_n)
 ENDFUNC
 
@@ -1436,20 +1436,20 @@ FUNC LinkDest$(text$, ctx AS MAP)
 ENDFUNC
 
 ' Markdown of segs[a..b) with delimiters nested link > strike > bold > italic.
-FUNC GroupMd$(segs AS ARRAY, a AS INTEGER, b AS INTEGER, level AS INTEGER, ctx AS MAP)
+FUNC GroupMd$(segs AS ARRAY, a AS DOUBLE, b AS DOUBLE, level AS DOUBLE, ctx AS MAP)
     IF level > 3 THEN
         DIM leaf$ = ""
-        DIM k AS INTEGER = 0
+        DIM k AS DOUBLE = 0
         FOR k = a TO b - 1
             leaf$ = leaf$ + LeafMd$(segs[k], ctx)
         NEXT k
         RETURN leaf$
     ENDIF
     DIM out$ = ""
-    DIM p AS INTEGER = a
+    DIM p AS DOUBLE = a
     DO WHILE p < b
         DIM flag_on AS BOOLEAN = FlagOf(segs[p], level)
-        DIM q AS INTEGER = p + 1
+        DIM q AS DOUBLE = p + 1
         DO WHILE q < b ANDALSO FlagOf(segs[q], level) = flag_on
             q = q + 1
         LOOP

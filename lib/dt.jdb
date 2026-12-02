@@ -29,23 +29,23 @@ DIM gDaysDe AS ARRAY = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag
 
 ' ── integer helpers ────────────────────────────────────────────
 
-FUNC FloorDiv(a AS DOUBLE, b AS INTEGER) AS INTEGER
-    DIM q AS INTEGER = a \ b
+FUNC FloorDiv(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
+    DIM q AS DOUBLE = a \ b
     DIM r AS DOUBLE = a - q * b
     IF r <> 0 ANDALSO ((r < 0) <> (b < 0)) THEN q = q - 1
     RETURN q
 ENDFUNC
 
-FUNC FloorMod(a AS INTEGER, b AS INTEGER) AS INTEGER
+FUNC FloorMod(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
     RETURN a - FloorDiv(a, b) * b
 ENDFUNC
 
-FUNC Two$(n AS INTEGER)
+FUNC Two$(n AS DOUBLE)
     RETURN LPAD$(STR$(CINT(n)), 2, "0")
 ENDFUNC
 
 ' Four digits, a minus sign in front for years before 1.
-FUNC Year$(yy AS INTEGER)
+FUNC Year$(yy AS DOUBLE)
     IF yy < 0 THEN RETURN "-" + LPAD$(STR$(-yy), 4, "0")
     RETURN LPAD$(STR$(yy), 4, "0")
 ENDFUNC
@@ -66,7 +66,7 @@ ENDFUNC
 FUNC DaysFromCivil(yy AS DOUBLE, mm AS DOUBLE, dd AS DOUBLE) AS DOUBLE
     DIM y AS DOUBLE = yy
     IF mm <= 2 THEN y = y - 1
-    DIM era AS INTEGER = FloorDiv(y, 400)
+    DIM era AS DOUBLE = FloorDiv(y, 400)
     DIM yoe AS DOUBLE = y - era * 400
     DIM mp AS DOUBLE = mm - 3
     IF mm <= 2 THEN mp = mm + 9
@@ -76,16 +76,16 @@ FUNC DaysFromCivil(yy AS DOUBLE, mm AS DOUBLE, dd AS DOUBLE) AS DOUBLE
 ENDFUNC
 
 ' [year, month, day] for a day count since 1970-01-01.
-FUNC CivilFromDays(days AS INTEGER) AS ARRAY
-    DIM z AS INTEGER = days + 719468
-    DIM era AS INTEGER = FloorDiv(z, 146097)
-    DIM doe AS INTEGER = z - era * 146097
-    DIM yoe AS INTEGER = (doe - doe \ 1460 + doe \ 36524 - doe \ 146096) \ 365
-    DIM y AS INTEGER = yoe + era * 400
-    DIM doy AS INTEGER = doe - (365 * yoe + yoe \ 4 - yoe \ 100)
-    DIM mp AS INTEGER = (5 * doy + 2) \ 153
-    DIM dd AS INTEGER = doy - (153 * mp + 2) \ 5 + 1
-    DIM mm AS INTEGER = mp + 3
+FUNC CivilFromDays(days AS DOUBLE) AS ARRAY
+    DIM z AS DOUBLE = days + 719468
+    DIM era AS DOUBLE = FloorDiv(z, 146097)
+    DIM doe AS DOUBLE = z - era * 146097
+    DIM yoe AS DOUBLE = (doe - doe \ 1460 + doe \ 36524 - doe \ 146096) \ 365
+    DIM y AS DOUBLE = yoe + era * 400
+    DIM doy AS DOUBLE = doe - (365 * yoe + yoe \ 4 - yoe \ 100)
+    DIM mp AS DOUBLE = (5 * doy + 2) \ 153
+    DIM dd AS DOUBLE = doy - (153 * mp + 2) \ 5 + 1
+    DIM mm AS DOUBLE = mp + 3
     IF mp >= 10 THEN mm = mp - 9
     IF mm <= 2 THEN y = y + 1
     RETURN [y, mm, dd]
@@ -116,15 +116,15 @@ ENDFUNC
 ' second (whole), fraction, weekday (0 = Sunday), yday (1 = January 1st).
 EXPORT FUNC PARTS(t AS DOUBLE, offset AS DOUBLE = 0) AS MAP
     DIM local AS DOUBLE = t + offset * 3600
-    DIM days AS INTEGER = INT(local / DAY_SECONDS)
+    DIM days AS DOUBLE = INT(local / DAY_SECONDS)
     IF days * DAY_SECONDS > local THEN days = days - 1
     DIM rest AS DOUBLE = local - days * DAY_SECONDS
     DIM ymd AS ARRAY = CivilFromDays(days)
-    DIM hh AS INTEGER = INT(rest / 3600)
+    DIM hh AS DOUBLE = INT(rest / 3600)
     rest = rest - hh * 3600
-    DIM mi AS INTEGER = INT(rest / 60)
+    DIM mi AS DOUBLE = INT(rest / 60)
     rest = rest - mi * 60
-    DIM ss AS INTEGER = INT(rest)
+    DIM ss AS DOUBLE = INT(rest)
     DIM p AS MAP
     p{"year"} = ymd[0]
     p{"month"} = ymd[1]
@@ -152,8 +152,8 @@ ENDFUNC
 EXPORT FUNC OFFSET_AT(t AS DOUBLE) AS DOUBLE
     DIM here AS MAP = DATE.PARTS(t)
     DIM utc AS MAP = DATE.PARTS(t, 0)
-    DIM a AS INTEGER = MAKE(here{"year"}, here{"month"}, here{"day"}, here{"hour"}, here{"minute"}, 0)
-    DIM b AS INTEGER = MAKE(utc{"year"}, utc{"month"}, utc{"day"}, utc{"hour"}, utc{"minute"}, 0)
+    DIM a AS DOUBLE = MAKE(here{"year"}, here{"month"}, here{"day"}, here{"hour"}, here{"minute"}, 0)
+    DIM b AS DOUBLE = MAKE(utc{"year"}, utc{"month"}, utc{"day"}, utc{"hour"}, utc{"minute"}, 0)
     RETURN (a - b) / 3600
 ENDFUNC
 
@@ -163,7 +163,7 @@ ENDFUNC
 ' Z or an offset), RFC 2822, German day.month.year and a plain epoch
 ' number; NONE for anything else. A time without an offset is read in
 ' the offset given, UTC by default.
-EXPORT FUNC PARSE(text$, offset AS INTEGER = 0) AS VARIANT
+EXPORT FUNC PARSE(text$, offset AS DOUBLE = 0) AS VARIANT
     DIM s$ = TRIM$(text$)
     IF LEN(s$) = 0 THEN RETURN NONE
     DIM iso AS ARRAY = REGEX.FINDALL("^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?)?\s*(Z|z|[+-]\d{2}:?\d{2}|[+-]\d{2})?$", s$)
@@ -186,7 +186,7 @@ EXPORT FUNC PARSE(text$, offset AS INTEGER = 0) AS VARIANT
     DIM rfc AS ARRAY = REGEX.FINDALL("^(?:[A-Za-z]{3},\s*)?(\d{1,2})\s+([A-Za-z]{3,9})\.?\s+(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?\s*(GMT|UTC|Z|[+-]\d{4}|[+-]\d{2}:\d{2})?$", s$)
     IF LEN(rfc) = 1 THEN
         DIM r AS ARRAY = rfc[0]
-        DIM mm AS INTEGER = MonthNumber(r[1])
+        DIM mm AS DOUBLE = MonthNumber(r[1])
         IF mm = 0 THEN RETURN NONE
         DIM off2 AS DOUBLE = offset
         IF LEN(r[6]) > 0 THEN off2 = OffsetOf(r[6])
@@ -211,7 +211,7 @@ FUNC OffsetOf(text$) AS DOUBLE
 ENDFUNC
 
 ' 1..12 for an English or German month name or its first three letters.
-FUNC MonthNumber(name$) AS INTEGER
+FUNC MonthNumber(name$) AS DOUBLE
     DIM key$ = LCASE$(LEFT$(name$, 3))
     DIM extra AS ARRAY = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
     DIM i AS INTEGER = 0
@@ -253,7 +253,7 @@ EXPORT FUNC FMT$(t AS DOUBLE, fmt$, offset AS DOUBLE = 0)
         ELSEIF k$ = "H" THEN
             out$ = out$ + Two$(p{"hour"})
         ELSEIF k$ = "I" THEN
-            DIM h12 AS INTEGER = p{"hour"} MOD 12
+            DIM h12 AS DOUBLE = p{"hour"} MOD 12
             IF h12 = 0 THEN h12 = 12
             out$ = out$ + Two$(h12)
         ELSEIF k$ = "M" THEN
@@ -307,17 +307,17 @@ EXPORT FUNC ISO$(t AS DOUBLE, offset AS DOUBLE = 0)
 ENDFUNC
 
 ' Sat, 12 Sep 2026 15:00:00 +0200
-EXPORT FUNC RFC$(t AS INTEGER, offset AS INTEGER = 0)
+EXPORT FUNC RFC$(t AS DOUBLE, offset AS DOUBLE = 0)
     RETURN FMT$(t, "%a, %d %b %Y %T ", offset) + OffsetText$(offset, FALSE)
 ENDFUNC
 
-EXPORT FUNC WEEKDAY$(t AS INTEGER, lang$ = "en", offset AS INTEGER = 0)
+EXPORT FUNC WEEKDAY$(t AS DOUBLE, lang$ = "en", offset AS DOUBLE = 0)
     DIM p AS MAP = PARTS(t, offset)
     IF lang$ = "de" THEN RETURN gDaysDe[p{"weekday"}]
     RETURN gDaysEn[p{"weekday"}]
 ENDFUNC
 
-EXPORT FUNC MONTHNAME$(t AS INTEGER, lang$ = "en", offset AS INTEGER = 0)
+EXPORT FUNC MONTHNAME$(t AS DOUBLE, lang$ = "en", offset AS DOUBLE = 0)
     DIM p AS MAP = PARTS(t, offset)
     IF lang$ = "de" THEN RETURN gMonthsDe[p{"month"} - 1]
     RETURN gMonthsEn[p{"month"} - 1]
@@ -327,7 +327,7 @@ ENDFUNC
 
 ' Seconds for one unit word: s, sec, second(s), min, minute(s), h, hour(s),
 ' d, day(s), w, week(s); 0 for a calendar unit (month, year).
-FUNC UnitSeconds(unit$) AS INTEGER
+FUNC UnitSeconds(unit$) AS DOUBLE
     DIM u$ = LCASE$(unit$)
     IF u$ = "s" ORELSE u$ = "sec" ORELSE u$ = "secs" ORELSE u$ = "second" ORELSE u$ = "seconds" THEN RETURN 1
     IF u$ = "min" ORELSE u$ = "mins" ORELSE u$ = "minute" ORELSE u$ = "minutes" THEN RETURN 60
@@ -349,19 +349,19 @@ ENDFUNC
 
 ' The instant moved by whole calendar months in the given offset; the
 ' day is clamped to the month it lands in, the time of day is kept.
-FUNC AddMonths(t AS INTEGER, months AS INTEGER, offset AS INTEGER) AS INTEGER
+FUNC AddMonths(t AS DOUBLE, months AS DOUBLE, offset AS DOUBLE) AS DOUBLE
     DIM p AS MAP = PARTS(t, offset)
-    DIM index AS INTEGER = p{"year"} * 12 + (p{"month"} - 1) + months
-    DIM yy AS INTEGER = FloorDiv(index, 12)
-    DIM mm AS INTEGER = FloorMod(index, 12) + 1
-    DIM dd AS INTEGER = CLNG(p{"day"})
+    DIM index AS DOUBLE = p{"year"} * 12 + (p{"month"} - 1) + months
+    DIM yy AS DOUBLE = FloorDiv(index, 12)
+    DIM mm AS DOUBLE = FloorMod(index, 12) + 1
+    DIM dd AS DOUBLE = p{"day"}
     IF dd > DAYS_IN(yy, mm) THEN dd = DAYS_IN(yy, mm)
     RETURN MAKE(yy, mm, dd, p{"hour"}, p{"minute"}, p{"second"} + p{"fraction"}, offset)
 ENDFUNC
 
 ' Moves by a spec such as "+1 month -2 days 3 hours" or "2w". Calendar
 ' units use the offset's wall clock; the rest are exact seconds.
-EXPORT FUNC ADD(t AS DOUBLE, spec$, offset AS INTEGER = 0) AS DOUBLE
+EXPORT FUNC ADD(t AS DOUBLE, spec$, offset AS DOUBLE = 0) AS DOUBLE
     DIM steps AS ARRAY = REGEX.FINDALL("([+-]?\d+(?:\.\d+)?)\s*([A-Za-z]+)", spec$)
     IF LEN(steps) = 0 THEN THROW "DT.ADD: no amount in '" + spec$ + "'"
     DIM out AS DOUBLE = t
@@ -374,7 +374,7 @@ EXPORT FUNC ADD(t AS DOUBLE, spec$, offset AS INTEGER = 0) AS DOUBLE
         ELSEIF IsMonthUnit(unit$) THEN
             out = AddMonths(out, CINT(amount), offset)
         ELSE
-            DIM per AS INTEGER = UnitSeconds(unit$)
+            DIM per AS DOUBLE = UnitSeconds(unit$)
             IF per = 0 THEN THROW "DT.ADD: unknown unit '" + unit$ + "'"
             out = out + amount * per
         ENDIF
@@ -385,19 +385,19 @@ ENDFUNC
 ' From a to b in a unit: seconds, minutes, hours, days and weeks as an
 ' exact number; months and years as whole calendar units, negative when
 ' b lies before a.
-EXPORT FUNC DIFF(a AS INTEGER, b AS INTEGER, unit$, offset AS INTEGER = 0) AS DOUBLE
+EXPORT FUNC DIFF(a AS DOUBLE, b AS DOUBLE, unit$, offset AS DOUBLE = 0) AS DOUBLE
     IF IsMonthUnit(unit$) THEN RETURN WholeMonths(a, b, offset)
     IF IsYearUnit(unit$) THEN RETURN WholeMonths(a, b, offset) \ 12
-    DIM per AS INTEGER = UnitSeconds(unit$)
+    DIM per AS DOUBLE = UnitSeconds(unit$)
     IF per = 0 THEN THROW "DT.DIFF: unknown unit '" + unit$ + "'"
     RETURN (b - a) / per
 ENDFUNC
 
-FUNC WholeMonths(a AS INTEGER, b AS INTEGER, offset AS INTEGER) AS INTEGER
+FUNC WholeMonths(a AS DOUBLE, b AS DOUBLE, offset AS DOUBLE) AS DOUBLE
     IF b < a THEN RETURN -WholeMonths(b, a, offset)
     DIM pa AS MAP = PARTS(a, offset)
     DIM pb AS MAP = PARTS(b, offset)
-    DIM months AS INTEGER = (pb{"year"} - pa{"year"}) * 12 + (pb{"month"} - pa{"month"})
+    DIM months AS DOUBLE = (pb{"year"} - pa{"year"}) * 12 + (pb{"month"} - pa{"month"})
     IF months > 0 ANDALSO AddMonths(a, months, offset) > b THEN months = months - 1
     RETURN months
 ENDFUNC
@@ -406,14 +406,14 @@ ENDFUNC
 
 ' The first instant of the unit (minute, hour, day, week, month,
 ' quarter, year) that contains t; weeks start on Monday.
-EXPORT FUNC STARTOF(t AS INTEGER, unit$, offset AS INTEGER = 0) AS INTEGER
+EXPORT FUNC STARTOF(t AS DOUBLE, unit$, offset AS DOUBLE = 0) AS DOUBLE
     DIM u$ = LCASE$(unit$)
     DIM p AS MAP = PARTS(t, offset)
     IF u$ = "minute" THEN RETURN MAKE(p{"year"}, p{"month"}, p{"day"}, p{"hour"}, p{"minute"}, 0, offset)
     IF u$ = "hour" THEN RETURN MAKE(p{"year"}, p{"month"}, p{"day"}, p{"hour"}, 0, 0, offset)
     IF u$ = "day" THEN RETURN MAKE(p{"year"}, p{"month"}, p{"day"}, 0, 0, 0, offset)
     IF u$ = "week" THEN
-        DIM back AS INTEGER = FloorMod(p{"weekday"} - 1, 7)
+        DIM back AS DOUBLE = FloorMod(p{"weekday"} - 1, 7)
         RETURN MAKE(p{"year"}, p{"month"}, p{"day"}, 0, 0, 0, offset) - back * DAY_SECONDS
     ENDIF
     IF u$ = "month" THEN RETURN MAKE(p{"year"}, p{"month"}, 1, 0, 0, 0, offset)
@@ -423,8 +423,8 @@ EXPORT FUNC STARTOF(t AS INTEGER, unit$, offset AS INTEGER = 0) AS INTEGER
 ENDFUNC
 
 ' The last whole second of the unit that contains t.
-EXPORT FUNC ENDOF(t AS INTEGER, unit$, offset AS INTEGER = 0) AS INTEGER
-    DIM start AS INTEGER = STARTOF(t, unit$, offset)
+EXPORT FUNC ENDOF(t AS DOUBLE, unit$, offset AS DOUBLE = 0) AS DOUBLE
+    DIM start AS DOUBLE = STARTOF(t, unit$, offset)
     DIM u$ = LCASE$(unit$)
     IF u$ = "quarter" THEN RETURN AddMonths(start, 3, offset) - 1
     IF u$ = "month" ORELSE u$ = "year" THEN RETURN ADD(start, "1 " + u$, offset) - 1
@@ -433,13 +433,13 @@ ENDFUNC
 
 ' The ISO week: {"year", "week"}; weeks start on Monday, week 1 holds
 ' January 4th.
-EXPORT FUNC ISOWEEK(t AS INTEGER, offset AS INTEGER = 0) AS MAP
+EXPORT FUNC ISOWEEK(t AS DOUBLE, offset AS DOUBLE = 0) AS MAP
     DIM p AS MAP = PARTS(t, offset)
-    DIM days AS INTEGER = DaysFromCivil(p{"year"}, p{"month"}, p{"day"})
-    DIM wd AS INTEGER = FloorMod(p{"weekday"} + 6, 7)
-    DIM thursday AS INTEGER = days - wd + 3
+    DIM days AS DOUBLE = DaysFromCivil(p{"year"}, p{"month"}, p{"day"})
+    DIM wd AS DOUBLE = FloorMod(p{"weekday"} + 6, 7)
+    DIM thursday AS DOUBLE = days - wd + 3
     DIM ymd AS ARRAY = CivilFromDays(thursday)
-    DIM week AS INTEGER = (thursday - DaysFromCivil(ymd[0], 1, 1)) \ 7 + 1
+    DIM week AS DOUBLE = (thursday - DaysFromCivil(ymd[0], 1, 1)) \ 7 + 1
     RETURN {"year": ymd[0], "week": week}
 ENDFUNC
 
@@ -447,7 +447,7 @@ ENDFUNC
 
 ' Every instant from a to b inclusive, stepping by a spec such as
 ' "1 day", "2 weeks" or "1 month"; counts down when b lies before a.
-EXPORT FUNC RANGE(a AS INTEGER, b AS INTEGER, step$ = "1 day", offset AS INTEGER = 0) AS ARRAY
+EXPORT FUNC RANGE(a AS DOUBLE, b AS DOUBLE, step$ = "1 day", offset AS DOUBLE = 0) AS ARRAY
     DIM out AS ARRAY = []
     DIM spec$ = step$
     IF b < a ANDALSO LEFT$(TRIM$(spec$), 1) <> "-" THEN spec$ = "-" + TRIM$(spec$)
@@ -547,7 +547,7 @@ ENDFUNC
 
 ' The core DateTime for an instant from 1970 on, for builtins that want
 ' one (FORMAT_DATE, DATERANGE, CSV columns declared AS DATE).
-EXPORT FUNC TODATE(t AS INTEGER) AS DATE
+EXPORT FUNC TODATE(t AS DOUBLE) AS DATE
     RETURN CVDATE(FMT$(t, "%F %T", 0), 0)
 ENDFUNC
 

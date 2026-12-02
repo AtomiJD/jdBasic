@@ -57,12 +57,12 @@ DIM fanin_text$ = ""
 
 ' A pool for n_items jobs numbered 0 to n_items - 1. Every job number is
 ' queued and the job channel is closed, so workers end when it runs dry.
-EXPORT FUNC CREATE(n_items AS INTEGER) AS INTEGER
+EXPORT FUNC CREATE(n_items AS DOUBLE) AS DOUBLE
     DIM n AS INTEGER = CLNG(n_items)
     DIM cap AS INTEGER = n
     IF cap < 1 THEN cap = 1
-    DIM jobs AS INTEGER = CHAN.OPEN(cap)
-    DIM results AS INTEGER = CHAN.OPEN(2 * n + 8)
+    DIM jobs AS DOUBLE = CHAN.OPEN(cap)
+    DIM results AS DOUBLE = CHAN.OPEN(2 * n + 8)
     DIM handle AS INTEGER = LEN(pool_size)
     DIM base AS INTEGER = LEN(item_state)
     pool_jobs = APPEND(pool_jobs, jobs)
@@ -82,35 +82,35 @@ EXPORT FUNC CREATE(n_items AS INTEGER) AS INTEGER
 ENDFUNC
 
 ' The channel workers take job numbers from.
-EXPORT FUNC JOBS(p AS INTEGER) AS INTEGER
+EXPORT FUNC JOBS(p AS DOUBLE) AS DOUBLE
     DIM handle AS INTEGER = CLNG(p)
-    DIM ch AS INTEGER = pool_jobs[handle]
+    DIM ch AS DOUBLE = pool_jobs[handle]
     RETURN ch
 ENDFUNC
 
 ' The channel workers report to.
-EXPORT FUNC RESULTS(p AS INTEGER) AS INTEGER
+EXPORT FUNC RESULTS(p AS DOUBLE) AS DOUBLE
     DIM handle AS INTEGER = CLNG(p)
-    DIM ch AS INTEGER = pool_results[handle]
+    DIM ch AS DOUBLE = pool_results[handle]
     RETURN ch
 ENDFUNC
 
 ' Registers a worker task with the pool.
-EXPORT SUB SPAWN(p AS INTEGER, task AS INTEGER)
+EXPORT SUB SPAWN(p AS DOUBLE, task AS DOUBLE)
     task_list = APPEND(task_list, task)
     task_owner = APPEND(task_owner, CLNG(p))
     task_joined = APPEND(task_joined, 0)
 ENDSUB
 
 ' The worker tasks of a pool.
-EXPORT FUNC TASKS(p AS INTEGER) AS ARRAY
+EXPORT FUNC TASKS(p AS DOUBLE) AS ARRAY
     DIM handle AS INTEGER = CLNG(p)
     DIM out AS ARRAY = []
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(task_list) - 1
         DIM owner AS INTEGER = CLNG(task_owner[i])
         IF owner = handle THEN
-            DIM t AS INTEGER = task_list[i]
+            DIM t AS DOUBLE = task_list[i]
             out = APPEND(out, t)
         ENDIF
     NEXT i
@@ -121,7 +121,7 @@ ENDFUNC
 
 ' The next job number, or -1 when there is no work left. Tells the pool
 ' the job has started, which is when its timeout begins.
-EXPORT FUNC TAKE_JOB(jobs AS INTEGER, results AS INTEGER) AS INTEGER
+EXPORT FUNC TAKE_JOB(jobs AS DOUBLE, results AS DOUBLE) AS DOUBLE
     DIM job AS VARIANT = CHAN.RECV(jobs)
     IF CHAN.IS_EOF(job) THEN RETURN -1
     DIM idx AS INTEGER = CLNG(job)
@@ -131,7 +131,7 @@ ENDFUNC
 
 ' The next job number, or -1, like TAKE_JOB, but the timeout does not
 ' start until the worker calls STARTED (after waiting for a token, say).
-EXPORT FUNC CLAIM_JOB(jobs AS INTEGER, results AS INTEGER) AS INTEGER
+EXPORT FUNC CLAIM_JOB(jobs AS DOUBLE, results AS DOUBLE) AS DOUBLE
     DIM job AS VARIANT = CHAN.RECV(jobs)
     IF CHAN.IS_EOF(job) THEN RETURN -1
     DIM idx AS INTEGER = CLNG(job)
@@ -140,41 +140,41 @@ EXPORT FUNC CLAIM_JOB(jobs AS INTEGER, results AS INTEGER) AS INTEGER
 ENDFUNC
 
 ' Starts the timeout of job idx now.
-EXPORT SUB STARTED(results AS INTEGER, idx AS INTEGER)
+EXPORT SUB STARTED(results AS DOUBLE, idx AS DOUBLE)
     CHAN.SEND(results, [idx, 1, 0, ""])
 ENDSUB
 
 ' A numeric result for job idx.
-EXPORT SUB DONE(results AS INTEGER, idx AS INTEGER, value AS INTEGER)
+EXPORT SUB DONE(results AS DOUBLE, idx AS DOUBLE, value AS DOUBLE)
     CHAN.SEND(results, [idx, 2, value, ""])
 ENDSUB
 
 ' A text result for job idx.
-EXPORT SUB DONE_TEXT(results AS INTEGER, idx AS INTEGER, text$)
+EXPORT SUB DONE_TEXT(results AS DOUBLE, idx AS DOUBLE, text$)
     CHAN.SEND(results, [idx, 2, 0, text$])
 ENDSUB
 
 ' Job idx failed with message$.
-EXPORT SUB FAILED(results AS INTEGER, idx AS INTEGER, message$)
+EXPORT SUB FAILED(results AS DOUBLE, idx AS DOUBLE, message$)
     CHAN.SEND(results, [idx, 3, 0, message$])
 ENDSUB
 
 ' ── collecting ────────────────────────────────────────────────
 
-FUNC AllTasksDone(handle AS INTEGER) AS BOOLEAN
+FUNC AllTasksDone(handle AS DOUBLE) AS BOOLEAN
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(task_list) - 1
         DIM owner AS INTEGER = CLNG(task_owner[i])
         IF owner = handle THEN
-            DIM t AS INTEGER = task_list[i]
+            DIM t AS DOUBLE = task_list[i]
             IF NOT THREAD.ISDONE(t) THEN RETURN FALSE
         ENDIF
     NEXT i
     RETURN TRUE
 ENDFUNC
 
-FUNC DrainJobs(handle AS INTEGER) AS INTEGER
-    DIM jobs AS INTEGER = pool_jobs[handle]
+FUNC DrainJobs(handle AS DOUBLE) AS DOUBLE
+    DIM jobs AS DOUBLE = pool_jobs[handle]
     DIM base AS INTEGER = CLNG(pool_base[handle])
     DIM n AS INTEGER = CLNG(pool_size[handle])
     DIM dropped AS INTEGER = 0
@@ -198,7 +198,7 @@ ENDFUNC
 ' Takes every job no worker has started off the queue and marks it
 ' cancelled. Workers stop after the job they hold. Answers how many
 ' jobs were cancelled.
-EXPORT FUNC CANCEL(p AS INTEGER) AS INTEGER
+EXPORT FUNC CANCEL(p AS DOUBLE) AS DOUBLE
     DIM handle AS INTEGER = CLNG(p)
     DIM dropped AS INTEGER = DrainJobs(handle)
     RETURN dropped
@@ -209,9 +209,9 @@ ENDFUNC
 ' marked timeout and its late answer is dropped (0 means no limit).
 ' With fail_fast the first error cancels the jobs not yet started.
 ' Answers the number of jobs that came back ok.
-EXPORT FUNC GATHER(p AS INTEGER, timeout_ms AS INTEGER = 0, fail_fast AS BOOLEAN = FALSE) AS INTEGER
+EXPORT FUNC GATHER(p AS DOUBLE, timeout_ms AS DOUBLE = 0, fail_fast AS BOOLEAN = FALSE) AS DOUBLE
     DIM handle AS INTEGER = CLNG(p)
-    DIM results AS INTEGER = pool_results[handle]
+    DIM results AS DOUBLE = pool_results[handle]
     DIM base AS INTEGER = CLNG(pool_base[handle])
     DIM n AS INTEGER = CLNG(pool_size[handle])
     DIM limit_ms AS DOUBLE = timeout_ms + 0.0
@@ -305,7 +305,7 @@ EXPORT FUNC GATHER(p AS INTEGER, timeout_ms AS INTEGER = 0, fail_fast AS BOOLEAN
                         item_reason[base + idx] = reason$ + ""
                         open_items = open_items - 1
                         IF stop_early THEN
-                            DIM jobs AS INTEGER = pool_jobs[handle]
+                            DIM jobs AS DOUBLE = pool_jobs[handle]
                             DO
                                 DIM queued AS VARIANT = CHAN.TRY_RECV(jobs)
                                 IF CHAN.IS_EOF(queued) THEN EXITDO
@@ -331,7 +331,7 @@ ENDFUNC
 
 ' ── reading the outcome ───────────────────────────────────────
 
-FUNC TotalOf(handle AS INTEGER, wanted AS INTEGER) AS INTEGER
+FUNC TotalOf(handle AS DOUBLE, wanted AS DOUBLE) AS DOUBLE
     DIM base AS INTEGER = CLNG(pool_base[handle])
     DIM n AS INTEGER = CLNG(pool_size[handle])
     DIM hits AS INTEGER = 0
@@ -343,7 +343,7 @@ FUNC TotalOf(handle AS INTEGER, wanted AS INTEGER) AS INTEGER
     RETURN hits
 ENDFUNC
 
-FUNC StateCode(state$) AS INTEGER
+FUNC StateCode(state$) AS DOUBLE
     DIM names AS ARRAY = ["pending", "running", "ok", "error", "timeout", "cancelled"]
     DIM i AS INTEGER = 0
     FOR i = 0 TO 5
@@ -355,7 +355,7 @@ ENDFUNC
 
 ' The number of jobs in one state: pending, running, ok, error, timeout
 ' or cancelled.
-EXPORT FUNC TOTAL(p AS INTEGER, state$) AS INTEGER
+EXPORT FUNC TOTAL(p AS DOUBLE, state$) AS DOUBLE
     DIM handle AS INTEGER = CLNG(p)
     DIM code AS INTEGER = StateCode(state$)
     IF code < 0 THEN RETURN 0
@@ -364,7 +364,7 @@ EXPORT FUNC TOTAL(p AS INTEGER, state$) AS INTEGER
 ENDFUNC
 
 ' The state of job i as a word.
-EXPORT FUNC STATE$(p AS INTEGER, i AS INTEGER)
+EXPORT FUNC STATE$(p AS DOUBLE, i AS DOUBLE)
     DIM handle AS INTEGER = CLNG(p)
     DIM base AS INTEGER = CLNG(pool_base[handle])
     DIM st AS INTEGER = CLNG(item_state[base + CLNG(i)])
@@ -374,7 +374,7 @@ EXPORT FUNC STATE$(p AS INTEGER, i AS INTEGER)
 ENDFUNC
 
 ' The numeric result of job i (0 unless it came back ok).
-EXPORT FUNC VALUE(p AS INTEGER, i AS INTEGER) AS DOUBLE
+EXPORT FUNC VALUE(p AS DOUBLE, i AS DOUBLE) AS DOUBLE
     DIM handle AS INTEGER = CLNG(p)
     DIM base AS INTEGER = CLNG(pool_base[handle])
     DIM number_value AS DOUBLE = item_value[base + CLNG(i)]
@@ -382,7 +382,7 @@ EXPORT FUNC VALUE(p AS INTEGER, i AS INTEGER) AS DOUBLE
 ENDFUNC
 
 ' The text result of job i.
-EXPORT FUNC VALUE_TEXT$(p AS INTEGER, i AS INTEGER)
+EXPORT FUNC VALUE_TEXT$(p AS DOUBLE, i AS DOUBLE)
     DIM handle AS INTEGER = CLNG(p)
     DIM base AS INTEGER = CLNG(pool_base[handle])
     DIM text_value$ = item_text[base + CLNG(i)]
@@ -391,7 +391,7 @@ ENDFUNC
 
 ' Why job i did not come back ok: the error message, the timeout or
 ' "cancelled"; empty for ok and unresolved jobs.
-EXPORT FUNC REASON$(p AS INTEGER, i AS INTEGER)
+EXPORT FUNC REASON$(p AS DOUBLE, i AS DOUBLE)
     DIM handle AS INTEGER = CLNG(p)
     DIM base AS INTEGER = CLNG(pool_base[handle])
     DIM reason$ = item_reason[base + CLNG(i)]
@@ -399,7 +399,7 @@ EXPORT FUNC REASON$(p AS INTEGER, i AS INTEGER)
 ENDFUNC
 
 ' Every numeric result in input order.
-EXPORT FUNC VALUES(p AS INTEGER) AS ARRAY
+EXPORT FUNC VALUES(p AS DOUBLE) AS ARRAY
     DIM handle AS INTEGER = CLNG(p)
     DIM base AS INTEGER = CLNG(pool_base[handle])
     DIM n AS INTEGER = CLNG(pool_size[handle])
@@ -413,7 +413,7 @@ EXPORT FUNC VALUES(p AS INTEGER) AS ARRAY
 ENDFUNC
 
 ' Every state word in input order.
-EXPORT FUNC STATES(p AS INTEGER) AS ARRAY
+EXPORT FUNC STATES(p AS DOUBLE) AS ARRAY
     DIM handle AS INTEGER = CLNG(p)
     DIM base AS INTEGER = CLNG(pool_base[handle])
     DIM n AS INTEGER = CLNG(pool_size[handle])
@@ -430,7 +430,7 @@ ENDFUNC
 
 ' Waits for every worker of the pool, including one still busy with a
 ' timed-out job. Answers how many tasks were joined.
-EXPORT FUNC SHUTDOWN(p AS INTEGER) AS INTEGER
+EXPORT FUNC SHUTDOWN(p AS DOUBLE) AS DOUBLE
     DIM handle AS INTEGER = CLNG(p)
     DIM joined AS INTEGER = 0
     DIM i AS INTEGER = 0
@@ -438,8 +438,8 @@ EXPORT FUNC SHUTDOWN(p AS INTEGER) AS INTEGER
         DIM owner AS INTEGER = CLNG(task_owner[i])
         DIM seen AS INTEGER = CLNG(task_joined[i])
         IF owner = handle ANDALSO seen = 0 THEN
-            DIM t AS INTEGER = task_list[i]
-            DIM ignored AS INTEGER = AWAIT t
+            DIM t AS DOUBLE = task_list[i]
+            DIM ignored AS DOUBLE = AWAIT t
             task_joined[i] = 1
             joined = joined + 1
         ENDIF
@@ -451,7 +451,7 @@ ENDFUNC
 
 ' TRUE once every task in tasks is done; FALSE when timeout_ms passes
 ' first (0 waits as long as it takes).
-EXPORT FUNC WAITALL(tasks AS ARRAY, timeout_ms AS INTEGER = 0) AS BOOLEAN
+EXPORT FUNC WAITALL(tasks AS ARRAY, timeout_ms AS DOUBLE = 0) AS BOOLEAN
     DIM started AS DOUBLE = TICK()
     DIM limit_ms AS DOUBLE = timeout_ms + 0.0
     DIM n AS INTEGER = LEN(tasks)
@@ -459,7 +459,7 @@ EXPORT FUNC WAITALL(tasks AS ARRAY, timeout_ms AS INTEGER = 0) AS BOOLEAN
     DO
         DIM all_done AS BOOLEAN = TRUE
         FOR i = 0 TO n - 1
-            DIM t AS INTEGER = tasks[i]
+            DIM t AS DOUBLE = tasks[i]
             IF NOT THREAD.ISDONE(t) THEN all_done = FALSE
         NEXT i
         IF all_done THEN RETURN TRUE
@@ -471,7 +471,7 @@ ENDFUNC
 
 ' The index of the first task found done, or -1 when timeout_ms passes
 ' first (0 waits as long as it takes).
-EXPORT FUNC WAITANY(tasks AS ARRAY, timeout_ms AS INTEGER = 0) AS INTEGER
+EXPORT FUNC WAITANY(tasks AS ARRAY, timeout_ms AS DOUBLE = 0) AS DOUBLE
     DIM started AS DOUBLE = TICK()
     DIM limit_ms AS DOUBLE = timeout_ms + 0.0
     DIM n AS INTEGER = LEN(tasks)
@@ -479,7 +479,7 @@ EXPORT FUNC WAITANY(tasks AS ARRAY, timeout_ms AS INTEGER = 0) AS INTEGER
     IF n = 0 THEN RETURN -1
     DO
         FOR i = 0 TO n - 1
-            DIM t AS INTEGER = tasks[i]
+            DIM t AS DOUBLE = tasks[i]
             IF THREAD.ISDONE(t) THEN RETURN i
         NEXT i
         IF limit_ms > 0 ANDALSO TICK() - started >= limit_ms THEN RETURN -1
@@ -490,7 +490,7 @@ ENDFUNC
 
 ' ── rate limiting ─────────────────────────────────────────────
 
-ASYNC FUNC Ticker(tokens AS INTEGER, gap_ms AS INTEGER, burst AS INTEGER) AS INTEGER
+ASYNC FUNC Ticker(tokens AS DOUBLE, gap_ms AS DOUBLE, burst AS DOUBLE) AS DOUBLE
     DIM sent AS INTEGER = 0
     DIM alive AS BOOLEAN = TRUE
     DO WHILE alive
@@ -508,13 +508,13 @@ ENDFUNC
 ' A token bucket that refills per_second tokens a second and holds at
 ' most burst of them; it starts full. The bucket is a channel filled by
 ' its own task, so ACQUIRE works in the main program and inside workers.
-EXPORT FUNC LIMITER(per_second AS INTEGER, burst AS INTEGER = 1) AS INTEGER
+EXPORT FUNC LIMITER(per_second AS DOUBLE, burst AS DOUBLE = 1) AS DOUBLE
     DIM depth AS INTEGER = CLNG(burst)
     IF depth < 1 THEN depth = 1
     DIM gap AS INTEGER = CLNG(1000.0 / per_second)
     IF gap < 1 THEN gap = 1
-    DIM tokens AS INTEGER = CHAN.OPEN(depth)
-    DIM task AS INTEGER = Ticker(tokens, gap, depth)
+    DIM tokens AS DOUBLE = CHAN.OPEN(depth)
+    DIM task AS DOUBLE = Ticker(tokens, gap, depth)
     DIM handle AS INTEGER = LEN(lim_open)
     lim_tokens = APPEND(lim_tokens, tokens)
     lim_task = APPEND(lim_task, task)
@@ -523,16 +523,16 @@ EXPORT FUNC LIMITER(per_second AS INTEGER, burst AS INTEGER = 1) AS INTEGER
 ENDFUNC
 
 ' The token channel of a limiter; hand it to workers for ACQUIRE.
-EXPORT FUNC TOKENS(lim AS INTEGER) AS INTEGER
+EXPORT FUNC TOKENS(lim AS DOUBLE) AS DOUBLE
     DIM handle AS INTEGER = CLNG(lim)
-    DIM ch AS INTEGER = lim_tokens[handle]
+    DIM ch AS DOUBLE = lim_tokens[handle]
     RETURN ch
 ENDFUNC
 
 ' Takes one token from a limiter's token channel, waiting for it. FALSE
 ' when timeout_ms passes first (0 waits as long as it takes) or the
 ' limiter was stopped.
-EXPORT FUNC ACQUIRE(tokens AS INTEGER, timeout_ms AS INTEGER = 0) AS BOOLEAN
+EXPORT FUNC ACQUIRE(tokens AS DOUBLE, timeout_ms AS DOUBLE = 0) AS BOOLEAN
     DIM got AS VARIANT = 0
     IF timeout_ms <= 0 THEN
         got = CHAN.RECV(tokens)
@@ -545,22 +545,22 @@ EXPORT FUNC ACQUIRE(tokens AS INTEGER, timeout_ms AS INTEGER = 0) AS BOOLEAN
 ENDFUNC
 
 ' Stops a limiter and joins its task. Answers how many tokens it issued.
-EXPORT FUNC LIMITER_STOP(lim AS INTEGER) AS INTEGER
+EXPORT FUNC LIMITER_STOP(lim AS DOUBLE) AS DOUBLE
     DIM handle AS INTEGER = CLNG(lim)
     DIM live AS INTEGER = CLNG(lim_open[handle])
     IF live = 0 THEN RETURN 0
-    DIM tokens AS INTEGER = lim_tokens[handle]
-    DIM task AS INTEGER = lim_task[handle]
+    DIM tokens AS DOUBLE = lim_tokens[handle]
+    DIM task AS DOUBLE = lim_task[handle]
     CHAN.CLOSE(tokens)
-    DIM issued AS INTEGER = AWAIT task
+    DIM issued AS DOUBLE = AWAIT task
     lim_open[handle] = 0
     RETURN issued
 ENDFUNC
 
 ' The ticker task of a limiter.
-EXPORT FUNC LIMITER_TASK(lim AS INTEGER) AS INTEGER
+EXPORT FUNC LIMITER_TASK(lim AS DOUBLE) AS DOUBLE
     DIM handle AS INTEGER = CLNG(lim)
-    DIM task AS INTEGER = lim_task[handle]
+    DIM task AS DOUBLE = lim_task[handle]
     RETURN task
 ENDFUNC
 
@@ -570,7 +570,7 @@ ENDFUNC
 ' the index of the channel it came from: -1 when timeout_ms passes first,
 ' -2 once every channel is closed and drained (0 waits as long as it
 ' takes). The value itself is read with FANIN_VALUE or FANIN_TEXT$.
-EXPORT FUNC FANIN(sources AS ARRAY, timeout_ms AS INTEGER = 0) AS INTEGER
+EXPORT FUNC FANIN(sources AS ARRAY, timeout_ms AS DOUBLE = 0) AS DOUBLE
     DIM started AS DOUBLE = TICK()
     DIM limit_ms AS DOUBLE = timeout_ms + 0.0
     DIM n AS INTEGER = LEN(sources)
@@ -579,7 +579,7 @@ EXPORT FUNC FANIN(sources AS ARRAY, timeout_ms AS INTEGER = 0) AS INTEGER
         DIM live AS ARRAY = []
         DIM chans AS ARRAY = []
         FOR i = 0 TO n - 1
-            DIM ch AS INTEGER = sources[i]
+            DIM ch AS DOUBLE = sources[i]
             DIM finished AS BOOLEAN = FALSE
             IF CHAN.IS_CLOSED(ch) ANDALSO CHAN.LEN(ch) = 0 THEN finished = TRUE
             IF NOT finished THEN
@@ -595,7 +595,7 @@ EXPORT FUNC FANIN(sources AS ARRAY, timeout_ms AS INTEGER = 0) AS INTEGER
         ENDIF
         DIM which AS INTEGER = CHAN.SELECT(chans, CLNG(left_s))
         IF which < 0 THEN RETURN -1
-        DIM picked AS INTEGER = chans[which]
+        DIM picked AS DOUBLE = chans[which]
         DIM got AS VARIANT = CHAN.TRY_RECV(picked)
         IF NOT CHAN.IS_EOF(got) ANDALSO NOT CHAN.IS_TIMEOUT(got) THEN
             DIM origin AS INTEGER = CLNG(live[which])

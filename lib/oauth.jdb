@@ -198,7 +198,7 @@ FUNC TokenPost(client AS MAP, url$, fields AS MAP) AS MAP
         IF secret$ <> "" THEN fields{"client_secret"} = secret$
     ENDIF
     DIM r AS MAP = REQ.FORM(sess, url$, fields)
-    DIM http_status AS INTEGER = CLNG(r{"status"})
+    DIM http_status AS DOUBLE = r{"status"}
     IF http_status = 0 THEN
         DIM why AS VARIANT = r{"error"}
         THROW "OAUTH: " + AsText$(why)
@@ -250,7 +250,7 @@ ENDFUNC
 FUNC ExpiredNow(client AS MAP) AS BOOLEAN
     DIM at AS DOUBLE = client{"expires_at"}
     IF at <= 0 THEN RETURN FALSE
-    DIM skew AS INTEGER = CLNG(client{"skew"})
+    DIM skew AS DOUBLE = client{"skew"}
     RETURN NOW_EPOCH() + skew >= at
 ENDFUNC
 
@@ -407,7 +407,7 @@ ENDSUB
 SUB OpenBrowser(client AS MAP, address$)
     IF MAP.EXISTS(client, "opener") THEN
         DIM fn = client{"opener"}
-        DIM opened AS INTEGER = fn(address$)
+        DIM opened AS DOUBLE = fn(address$)
     ELSE
         PRINT "Sign in at: " + address$
         DIM os_name$ = OS.GETOS$()
@@ -430,7 +430,7 @@ ENDSUB
 ' at the sign-in address, the code traded for tokens once it comes back;
 ' answers the access token. With start_server 0 the server is already
 ' running with MOUNT done.
-EXPORT FUNC LOGIN(client AS MAP, scope_text$, port AS INTEGER, route$ = "/callback", start_server AS INTEGER = 1) AS STRING
+EXPORT FUNC LOGIN(client AS MAP, scope_text$, port AS DOUBLE, route$ = "/callback", start_server AS DOUBLE = 1) AS STRING
     DIM redirect$ = "http://127.0.0.1:" + STR$(CINT(port)) + route$
     DIM address$ = BuildAuthUrl$(client, scope_text$, redirect$)
     gCallbackHits = 0
@@ -498,7 +498,7 @@ ENDFUNC
 ' Asks the token endpoint until the user has approved the device, waiting
 ' the interval between tries (longer when told to slow down), at most
 ' max_seconds; answers the access token.
-EXPORT FUNC DEVICEPOLL(client AS MAP, max_seconds AS INTEGER = 900) AS STRING
+EXPORT FUNC DEVICEPOLL(client AS MAP, max_seconds AS DOUBLE = 900) AS STRING
     DIM interval AS DOUBLE = client{"device_interval"}
     DIM give_up AS DOUBLE = NOW_EPOCH() + max_seconds
     DIM device_until AS DOUBLE = client{"device_until"}
@@ -511,7 +511,7 @@ EXPORT FUNC DEVICEPOLL(client AS MAP, max_seconds AS INTEGER = 900) AS STRING
         DIM r AS MAP = TokenPost(client, OptText$(client, "token_url"), fields)
         DIM body AS STRING = r{"body"}
         DIM body$ = AsText$(body)
-        DIM http_status AS INTEGER = CLNG(r{"status"})
+        DIM http_status AS DOUBLE = r{"status"}
         IF http_status >= 200 ANDALSO http_status < 300 THEN
             TakeTokens(client, body$, "device")
             RETURN OptText$(client, "access_token")
@@ -543,10 +543,10 @@ EXPORT FUNC SESSION(client AS MAP, base_url$) AS MAP
     RETURN REQ.NEW(base_url$)
 ENDFUNC
 
-FUNC SendAuthed(client AS MAP, sess AS MAP, method$, route$, body$, content_type$, query_map AS INTEGER) AS MAP
+FUNC SendAuthed(client AS MAP, sess AS MAP, method$, route$, body$, content_type$, query_map AS DOUBLE) AS MAP
     REQ.BEARER(sess, TokenNow$(client))
     DIM r AS MAP = REQ.SEND(sess, method$, route$, body$, content_type$, query_map)
-    DIM http_status AS INTEGER = CLNG(r{"status"})
+    DIM http_status AS DOUBLE = r{"status"}
     IF http_status = 401 ANDALSO (OptText$(client, "refresh_token") <> "" ORELSE OptText$(client, "grant") = "client_credentials") THEN
         REQ.BEARER(sess, RefreshNow$(client))
         r = REQ.SEND(sess, method$, route$, body$, content_type$, query_map)
@@ -556,11 +556,11 @@ ENDFUNC
 
 ' A REQ call with a valid token: refreshed before the call when it has run
 ' out, and once more when the API answers 401.
-EXPORT FUNC SEND(client AS VARIANT, sess AS VARIANT, method$, route$, body$ = "", content_type$ = "application/json", query_map AS INTEGER = 0) AS VARIANT
+EXPORT FUNC SEND(client AS VARIANT, sess AS VARIANT, method$, route$, body$ = "", content_type$ = "application/json", query_map AS DOUBLE = 0) AS VARIANT
     RETURN SendAuthed(client, sess, method$, route$, body$, content_type$, query_map)
 ENDFUNC
 
-EXPORT FUNC GET(client AS MAP, sess AS MAP, route$, query_map AS INTEGER = 0) AS MAP
+EXPORT FUNC GET(client AS MAP, sess AS MAP, route$, query_map AS DOUBLE = 0) AS MAP
     RETURN SendAuthed(client, sess, "GET", route$, "", "application/json", query_map)
 ENDFUNC
 

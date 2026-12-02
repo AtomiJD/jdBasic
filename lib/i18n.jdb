@@ -120,7 +120,7 @@ SUB AddChain(chain AS ARRAY, tag$)
             IF have$ = rest$ THEN seen = TRUE
         NEXT k
         IF NOT seen THEN PUSH(chain, rest$)
-        DIM cut AS INTEGER = -1
+        DIM cut AS DOUBLE = -1
         FOR k = 0 TO LEN(rest$) - 1
             IF MID$(rest$, k, 1) = "-" THEN cut = k
         NEXT k
@@ -146,9 +146,9 @@ EXPORT FUNC ADDMAP(locale$, catalog AS VARIANT) AS VARIANT
     RETURN added
 ENDFUNC
 
-FUNC Walk(tag$, prefix$, node AS VARIANT) AS INTEGER
+FUNC Walk(tag$, prefix$, node AS VARIANT) AS DOUBLE
     IF TYPEOF(node) <> "OBJECT" THEN RETURN 0
-    DIM added AS INTEGER = 0
+    DIM added AS DOUBLE = 0
     DIM names AS ARRAY = MAP.KEYS(node)
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
@@ -196,9 +196,9 @@ EXPORT FUNC LOADTEXT(locale$, text$, fmt$) AS INTEGER
 ENDFUNC
 
 ' A catalog file; the format comes from its extension.
-EXPORT FUNC LOADFILE(locale$, path$) AS INTEGER
+EXPORT FUNC LOADFILE(locale$, path$) AS DOUBLE
     IF NOT FILE.EXISTS(path$) THEN THROW "I18N.LOADFILE: no file " + path$
-    DIM dot_at AS INTEGER = -1
+    DIM dot_at AS DOUBLE = -1
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(path$) - 1
         IF MID$(path$, k, 1) = "." THEN dot_at = k
@@ -283,7 +283,7 @@ ENDFUNC
 EXPORT FUNC FILL$(text$, values AS VARIANT = 0)
     DIM has_vars AS BOOLEAN = (TYPEOF(values) = "OBJECT")
     DIM out$ = ""
-    DIM k AS INTEGER = 0
+    DIM k AS DOUBLE = 0
     DIM n AS INTEGER = LEN(text$)
     DO WHILE k < n
         DIM ch$ = MID$(text$, k, 1)
@@ -349,7 +349,7 @@ ENDFUNC
 ' ---- plural rules (CLDR) ----
 
 SUB EnsureRules()
-    DIM loaded AS INTEGER = CLNG(gState{"rules"})
+    DIM loaded AS DOUBLE = gState{"rules"}
     IF loaded = 0 THEN
         gState{"rules"} = 1
         PutRule("en", "one", "i in 1 and v in 0")
@@ -364,7 +364,7 @@ ENDSUB
 
 SUB PutRule(lang$, category$, rule$)
     DIM k AS INTEGER = 0
-    DIM at AS INTEGER = -1
+    DIM at AS DOUBLE = -1
     FOR k = 0 TO LEN(gRuleLangs) - 1
         DIM l$ = gRuleLangs[k]
         DIM c$ = gRuleCats[k]
@@ -481,7 +481,7 @@ ENDFUNC
 FUNC ConditionHolds(cond$, ops AS MAP) AS BOOLEAN
     DIM words AS ARRAY = SPLIT(TRIM$(cond$), " ")
     DIM parts AS ARRAY = []
-    DIM k AS INTEGER = 0
+    DIM k AS DOUBLE = 0
     FOR k = 0 TO LEN(words) - 1
         DIM w$ = words[k]
         IF w$ <> "" THEN PUSH(parts, w$)
@@ -561,8 +561,8 @@ EXPORT FUNC ACCEPT(header$) AS ARRAY
                 IF LEFT$(param$, 2) = "q=" THEN q = VAL(MID$(param$, 2, LEN(param$)))
             NEXT p
             IF tag$ <> "" ANDALSO tag$ <> "*" ANDALSO q > 0 THEN
-                DIM spot AS INTEGER = LEN(tags)
-                DIM s AS INTEGER = 0
+                DIM spot AS DOUBLE = LEN(tags)
+                DIM s AS DOUBLE = 0
                 FOR s = LEN(tags) - 1 TO 0 STEP -1
                     DIM wq AS DOUBLE = weights[s]
                     IF wq < q THEN spot = s
@@ -575,7 +575,7 @@ EXPORT FUNC ACCEPT(header$) AS ARRAY
     RETURN tags
 ENDFUNC
 
-FUNC InsertText(items AS ARRAY, spot AS INTEGER, text$) AS ARRAY
+FUNC InsertText(items AS ARRAY, spot AS DOUBLE, text$) AS ARRAY
     DIM out AS ARRAY = []
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(items) - 1
@@ -587,7 +587,7 @@ FUNC InsertText(items AS ARRAY, spot AS INTEGER, text$) AS ARRAY
     RETURN out
 ENDFUNC
 
-FUNC InsertNumber(items AS ARRAY, spot AS INTEGER, value AS DOUBLE) AS ARRAY
+FUNC InsertNumber(items AS ARRAY, spot AS DOUBLE, value AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = []
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(items) - 1
@@ -685,12 +685,12 @@ EXPORT FUNC DTLANG$(locale$ = "")
 ENDFUNC
 
 ' A number the way the locale writes it, through NUMFMT.
-EXPORT FUNC NUMBER$(value AS DOUBLE, decimals AS INTEGER = 2, locale$ = "")
+EXPORT FUNC NUMBER$(value AS DOUBLE, decimals AS DOUBLE = 2, locale$ = "")
     RETURN NUMFMT.NUMBER$(value, decimals, NUMFMTLOCALE$(locale$))
 ENDFUNC
 
 ' An amount with its currency the way the locale writes it, through NUMFMT.
-EXPORT FUNC CURRENCY$(value AS DOUBLE, code$ = "EUR", locale$ = "", decimals AS INTEGER = 2)
+EXPORT FUNC CURRENCY$(value AS DOUBLE, code$ = "EUR", locale$ = "", decimals AS DOUBLE = 2)
     RETURN NUMFMT.CURRENCY$(value, code$, NUMFMTLOCALE$(locale$), decimals)
 ENDFUNC
 

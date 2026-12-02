@@ -87,8 +87,8 @@ ENDSUB
 EXPORT SUB STYLE(s AS MAP, ref$, opts AS MAP)
     DIM cells AS MAP = s{"cells"}
     DIM bounds AS ARRAY = RefBounds(ref$)
-    DIM r AS INTEGER = 0
-    DIM c AS INTEGER = 0
+    DIM r AS DOUBLE = 0
+    DIM c AS DOUBLE = 0
     FOR r = bounds[0] TO bounds[2]
         FOR c = bounds[1] TO bounds[3]
             DIM key$ = STR$(r) + "," + STR$(c)
@@ -103,7 +103,7 @@ EXPORT SUB STYLE(s AS MAP, ref$, opts AS MAP)
     s{"cells"} = cells
 ENDSUB
 
-EXPORT SUB FREEZE(s AS MAP, rows AS INTEGER, cols AS INTEGER = 0)
+EXPORT SUB FREEZE(s AS MAP, rows AS DOUBLE, cols AS DOUBLE = 0)
     s{"freeze_rows"} = rows
     s{"freeze_cols"} = cols
 ENDSUB
@@ -137,8 +137,8 @@ FUNC CellRef(ref$) AS ARRAY
 ENDFUNC
 
 ' "A" is 1, "Z" 26, "AA" 27.
-EXPORT FUNC COL_INDEX(letters$) AS INTEGER
-    DIM n AS INTEGER = 0
+EXPORT FUNC COL_INDEX(letters$) AS DOUBLE
+    DIM n AS DOUBLE = 0
     DIM i AS INTEGER = 0
     DIM up$ = UCASE$(letters$)
     FOR i = 0 TO LEN(up$) - 1
@@ -149,11 +149,11 @@ EXPORT FUNC COL_INDEX(letters$) AS INTEGER
     RETURN n
 ENDFUNC
 
-EXPORT FUNC COL_LETTERS$(index AS INTEGER)
+EXPORT FUNC COL_LETTERS$(index AS DOUBLE)
     DIM out$ = ""
-    DIM n AS INTEGER = index
+    DIM n AS DOUBLE = index
     DO WHILE n > 0
-        DIM r AS INTEGER = (n - 1) MOD 26
+        DIM r AS DOUBLE = (n - 1) MOD 26
         out$ = CHR$(65 + r) + out$
         n = INT((n - 1) / 26)
     LOOP
@@ -173,14 +173,14 @@ FUNC Attr$(name$, value$)
 ENDFUNC
 
 ' A code point in UTF-8. CHR$ answers a single byte for 128 to 255.
-FUNC CharOf$(code AS INTEGER)
+FUNC CharOf$(code AS DOUBLE)
     IF code < 128 ORELSE code > 255 THEN RETURN CHR$(code)
     RETURN CHR$(192 + INT(code / 64)) + CHR$(128 + code MOD 64)
 ENDFUNC
 
 ' The number of a character reference without its &# and ;, decimal or
 ' x and hex digits; -1 when it is none.
-FUNC RefCode(t$) AS INTEGER
+FUNC RefCode(t$) AS DOUBLE
     DIM digits$ = "0123456789"
     DIM base AS INTEGER = 10
     DIM body$ = t$
@@ -190,7 +190,7 @@ FUNC RefCode(t$) AS INTEGER
         body$ = MID$(t$, 1)
     ENDIF
     IF body$ = "" THEN RETURN -1
-    DIM code AS INTEGER = 0
+    DIM code AS DOUBLE = 0
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(body$) - 1
         DIM d AS INTEGER = INSTR(digits$, LCASE$(MID$(body$, i, 1)))
@@ -211,7 +211,7 @@ FUNC NumRefs$(text$)
     FOR i = 1 TO LEN(parts) - 1
         DIM p$ = parts[i]
         DIM semi AS INTEGER = INSTR(p$, ";")
-        DIM code AS INTEGER = -1
+        DIM code AS DOUBLE = -1
         IF semi > 0 ANDALSO semi <= 8 THEN code = RefCode(LEFT$(p$, semi))
         IF code > 0 THEN
             out$ = out$ + CharOf$(code) + MID$(p$, semi + 1)
@@ -233,7 +233,7 @@ FUNC Unescape$(text$)
 ENDFUNC
 
 ' Writes the workbook; answers the number of archive entries.
-EXPORT FUNC WRITE(path$, wb AS MAP) AS INTEGER
+EXPORT FUNC WRITE(path$, wb AS MAP) AS DOUBLE
     DIM strings AS ARRAY = []
     DIM string_index AS MAP
     DIM formats AS ARRAY = []
@@ -265,7 +265,7 @@ EXPORT FUNC WRITE(path$, wb AS MAP) AS INTEGER
     RETURN ZIP.WRITE(path$, entries)
 ENDFUNC
 
-FUNC ContentTypes$(n AS INTEGER)
+FUNC ContentTypes$(n AS DOUBLE)
     DIM out$ = XML_HEAD + "<Types" + Attr$("xmlns", NS_TYPES) + ">"
     out$ = out$ + "<Default" + Attr$("Extension", "rels") + Attr$("ContentType", CT_RELS) + "/>"
     out$ = out$ + "<Default" + Attr$("Extension", "xml") + Attr$("ContentType", CT_XML) + "/>"
@@ -288,7 +288,7 @@ FUNC WorkbookXml$(sheets AS ARRAY)
     RETURN out$ + "</sheets></workbook>"
 ENDFUNC
 
-FUNC WorkbookRels$(n AS INTEGER)
+FUNC WorkbookRels$(n AS DOUBLE)
     DIM out$ = XML_HEAD + "<Relationships" + Attr$("xmlns", NS_PKG_REL) + ">"
     DIM i AS INTEGER = 0
     FOR i = 1 TO n
@@ -354,15 +354,15 @@ ENDFUNC
 
 ' The cellXfs index of a number format, a font and a fill, adding each
 ' part and the record itself on first use.
-FUNC StyleIndex(formats AS ARRAY, fills AS ARRAY, xfs AS ARRAY, code$, font AS INTEGER, color$) AS INTEGER
-    DIM fmt AS INTEGER = -1
+FUNC StyleIndex(formats AS ARRAY, fills AS ARRAY, xfs AS ARRAY, code$, font AS DOUBLE, color$) AS DOUBLE
+    DIM fmt AS DOUBLE = -1
     IF LEN(code$) > 0 THEN fmt = ListIndex(formats, code$)
-    DIM fill AS INTEGER = -1
+    DIM fill AS DOUBLE = -1
     IF LEN(color$) > 0 THEN fill = ListIndex(fills, color$)
     RETURN ListIndex(xfs, STR$(fmt) + "," + STR$(font) + "," + STR$(fill))
 ENDFUNC
 
-FUNC ListIndex(items AS ARRAY, value$) AS INTEGER
+FUNC ListIndex(items AS ARRAY, value$) AS DOUBLE
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(items) - 1
         IF items[i] = value$ THEN RETURN i
@@ -371,7 +371,7 @@ FUNC ListIndex(items AS ARRAY, value$) AS INTEGER
     RETURN LEN(items) - 1
 ENDFUNC
 
-FUNC StringIndex(strings AS ARRAY, string_index AS MAP, text$) AS INTEGER
+FUNC StringIndex(strings AS ARRAY, string_index AS MAP, text$) AS DOUBLE
     IF MAP.EXISTS(string_index, text$) THEN RETURN string_index{text$}
     PUSH(strings, text$)
     string_index{text$} = LEN(strings) - 1
@@ -427,7 +427,7 @@ FUNC SheetXml$(s AS MAP, strings AS ARRAY, string_index AS MAP, formats AS ARRAY
                 IF MAP.EXISTS(cell_spec, "bold") ANDALSO cell_spec{"bold"} THEN font = 1
                 IF MAP.EXISTS(cell_spec, "format") THEN code$ = cell_spec{"format"}
             ENDIF
-            DIM style AS INTEGER = 0
+            DIM style AS DOUBLE = 0
             IF font > 0 OR LEN(code$) > 0 OR LEN(color$) > 0 THEN style = StyleIndex(formats, fills, xfs, code$, font, color$)
             cells$ = cells$ + Cell$(COL_LETTERS$(c + 1) + STR$(r + 1), row[c], style, strings, string_index)
         NEXT c
@@ -444,7 +444,7 @@ FUNC NumText$(v AS DOUBLE)
     RETURN s$
 ENDFUNC
 
-FUNC Cell$(ref$, v AS VARIANT, style AS INTEGER, strings AS ARRAY, string_index AS MAP)
+FUNC Cell$(ref$, v AS VARIANT, style AS DOUBLE, strings AS ARRAY, string_index AS MAP)
     DIM t$ = TYPEOF(v)
     ' {"text": s} is a text even when s starts with =
     IF ISMAP(v) THEN
@@ -622,7 +622,7 @@ FUNC SheetRows(xml$, strings AS ARRAY, date_styles AS ARRAY) AS ARRAY
         DIM row AS ARRAY = []
         DIM c AS INTEGER = 0
         FOR c = 0 TO LEN(cells) - 1
-            DIM col AS INTEGER = COL_INDEX(cells[c][0])
+            DIM col AS DOUBLE = COL_INDEX(cells[c][0])
             DO WHILE LEN(row) < col - 1
                 PUSH(row, "")
             LOOP
@@ -705,7 +705,7 @@ EXPORT SUB SETCELL(h AS MAP, sheet$, ref$, value AS VARIANT)
     parts{entry$} = PatchCell$(parts{entry$}, UCASE$(TRIM$(ref$)), value)
 ENDSUB
 
-EXPORT FUNC SAVEAS(h AS MAP, path$) AS INTEGER
+EXPORT FUNC SAVEAS(h AS MAP, path$) AS DOUBLE
     RETURN ZIP.WRITE(path$, h{"parts"})
 ENDFUNC
 
@@ -755,9 +755,9 @@ ENDFUNC
 ' which Excel requires.
 FUNC PatchCell$(xml$, ref$, value AS VARIANT)
     DIM letters$ = RefCol$(ref$)
-    DIM row_no AS INTEGER = RefRow(ref$)
+    DIM row_no AS DOUBLE = RefRow(ref$)
     IF letters$ = "" ORELSE row_no <= 0 THEN THROW "XLSX.SETCELL: " + ref$ + " is not a cell reference"
-    DIM col_no AS INTEGER = COL_INDEX(letters$)
+    DIM col_no AS DOUBLE = COL_INDEX(letters$)
 
     ' the row this cell belongs to
     DIM rows AS ARRAY = REGEX.FINDALL("<row\b[^>]*\br=" + CHR$(34) + STR$(row_no) + CHR$(34) + "[^>]*>[\s\S]*?</row>", xml$)
@@ -796,7 +796,7 @@ FUNC CellMatch$(row$, ref$)
 ENDFUNC
 
 ' A cell put in column order inside a row element.
-FUNC InsertCell$(row$, col_no AS INTEGER, cell$)
+FUNC InsertCell$(row$, col_no AS DOUBLE, cell$)
     DIM cells AS ARRAY = REGEX.FINDALL("<c\s+r=" + CHR$(34) + "([A-Z]+)[0-9]+" + CHR$(34) + "[^>]*?(?:/>|>[\s\S]*?</c>)", row$)
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(cells) - 1
@@ -817,7 +817,7 @@ FUNC CellMatch2$(row$, letters$)
 ENDFUNC
 
 ' A row put in row order inside sheetData.
-FUNC InsertRow$(xml$, row_no AS INTEGER, row$)
+FUNC InsertRow$(xml$, row_no AS DOUBLE, row$)
     DIM rows AS ARRAY = REGEX.FINDALL("<row\b[^>]*\br=" + CHR$(34) + "([0-9]+)" + CHR$(34) + "[^>]*>[\s\S]*?</row>", xml$)
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(rows) - 1

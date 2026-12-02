@@ -83,7 +83,7 @@ EXPORT SUB OPT(spec AS MAP, long_name$, short_name$, help_text$, fallback$)
     spec{"opts"} = APPEND(spec{"opts"}, o)
 ENDSUB
 
-EXPORT SUB NUM(spec AS MAP, long_name$, short_name$, help_text$, fallback AS INTEGER)
+EXPORT SUB NUM(spec AS MAP, long_name$, short_name$, help_text$, fallback AS DOUBLE)
     DIM o AS MAP = NewOpt(long_name$, short_name$, help_text$, KIND_NUM)
     o{"default"} = fallback
     spec{"opts"} = APPEND(spec{"opts"}, o)
@@ -118,7 +118,7 @@ ENDFUNC
 ' The lookups answer with a position, not with the entry or an empty stand-in.
 ' A function that returns a map on one path and something else on the other
 ' has no single shape for the native compiler to give it.
-FUNC FindOptAt(spec AS MAP, long_name$, short_name$) AS INTEGER
+FUNC FindOptAt(spec AS MAP, long_name$, short_name$) AS DOUBLE
     DIM opts AS ARRAY = spec{"opts"}
     DIM i AS INTEGER
     FOR i = 0 TO LEN(opts) - 1
@@ -129,7 +129,7 @@ FUNC FindOptAt(spec AS MAP, long_name$, short_name$) AS INTEGER
     RETURN -1
 ENDFUNC
 
-FUNC FindCmdAt(spec AS MAP, name$) AS INTEGER
+FUNC FindCmdAt(spec AS MAP, name$) AS DOUBLE
     DIM cmds AS ARRAY = spec{"cmds"}
     DIM i AS INTEGER
     FOR i = 0 TO LEN(cmds) - 1
@@ -187,7 +187,7 @@ SUB Fail(got AS MAP, message$)
 ENDSUB
 
 ' Reads one option and returns how many argv entries it consumed.
-FUNC TakeValue(o AS MAP, got AS MAP, argv AS ARRAY, at AS INTEGER, inline_value$, has_inline AS BOOLEAN) AS INTEGER
+FUNC TakeValue(o AS MAP, got AS MAP, argv AS ARRAY, at AS DOUBLE, inline_value$, has_inline AS BOOLEAN) AS DOUBLE
     DIM kind$ = o{"kind"}
     DIM key$ = o{"long"}
     IF kind$ = KIND_FLAG THEN
@@ -228,7 +228,7 @@ ENDFUNC
 
 FUNC LooksNumeric(text$) AS BOOLEAN
     IF LEN(text$) = 0 THEN RETURN FALSE
-    DIM digits AS INTEGER = 0
+    DIM digits AS DOUBLE = 0
     DIM dots AS INTEGER = 0
     DIM i AS INTEGER
     FOR i = 0 TO LEN(text$) - 1
@@ -248,8 +248,8 @@ ENDFUNC
 
 ' Parses one spec's options out of argv starting at `from`, stopping at the
 ' first bare word when the spec has subcommands. Returns the result map.
-FUNC ParseInto(spec AS MAP, got AS MAP, argv AS ARRAY, from AS INTEGER, stop_at_word AS INTEGER) AS MAP
-    DIM i AS INTEGER = from
+FUNC ParseInto(spec AS MAP, got AS MAP, argv AS ARRAY, from AS DOUBLE, stop_at_word AS DOUBLE) AS MAP
+    DIM i AS DOUBLE = from
     DIM only_positionals AS INTEGER = 0
     DIM positionals AS ARRAY = []
 
@@ -289,7 +289,7 @@ FUNC ParseInto(spec AS MAP, got AS MAP, argv AS ARRAY, from AS INTEGER, stop_at_
                 i = i + 1
                 CONTINUEDO
             ENDIF
-            DIM at AS INTEGER = FindOptAt(spec, name$, "")
+            DIM at AS DOUBLE = FindOptAt(spec, name$, "")
             IF at < 0 THEN
                 Fail(got, "unknown option --" + name$)
                 i = i + 1
@@ -302,14 +302,14 @@ FUNC ParseInto(spec AS MAP, got AS MAP, argv AS ARRAY, from AS INTEGER, stop_at_
         IF STARTSWITH(token$, "-") AND LEN(token$) > 1 THEN
             DIM letters$ = MID$(token$, 1, LEN(token$) - 1)
             DIM k AS INTEGER
-            DIM consumed AS INTEGER = 1
+            DIM consumed AS DOUBLE = 1
             FOR k = 0 TO LEN(letters$) - 1
                 DIM letter$ = MID$(letters$, k, 1)
                 IF letter$ = "h" THEN
                     got{"help"} = TRUE
                     CONTINUEFOR
                 ENDIF
-                DIM sat AS INTEGER = FindOptAt(spec, "", letter$)
+                DIM sat AS DOUBLE = FindOptAt(spec, "", letter$)
                 IF sat < 0 THEN
                     Fail(got, "unknown option -" + letter$)
                     CONTINUEFOR
@@ -390,7 +390,7 @@ EXPORT FUNC PARSE(spec AS MAP, argv AS ARRAY) AS MAP
     got = ParseInto(spec, got, argv, start, has_cmds)
 
     IF LEN(got{"command"}) > 0 THEN
-        DIM cat AS INTEGER = FindCmdAt(spec, got{"command"})
+        DIM cat AS DOUBLE = FindCmdAt(spec, got{"command"})
         IF cat < 0 THEN
             Fail(got, "unknown command " + got{"command"})
             RETURN got
@@ -455,8 +455,8 @@ FUNC OptLabel$(o AS MAP)
 ENDFUNC
 
 ' Left column width, so options, arguments and commands line up together.
-FUNC ColumnWidth(spec AS MAP) AS INTEGER
-    DIM widest AS INTEGER = 12
+FUNC ColumnWidth(spec AS MAP) AS DOUBLE
+    DIM widest AS DOUBLE = 12
     DIM opts AS ARRAY = spec{"opts"}
     DIM i AS INTEGER
     FOR i = 0 TO LEN(opts) - 1
@@ -465,12 +465,12 @@ FUNC ColumnWidth(spec AS MAP) AS INTEGER
     NEXT i
     DIM cmds AS ARRAY = spec{"cmds"}
     FOR i = 0 TO LEN(cmds) - 1
-        DIM cw AS INTEGER = LEN(cmds[i]{"cmdname"}) + 2
+        DIM cw AS DOUBLE = LEN(cmds[i]{"cmdname"}) + 2
         IF cw > widest THEN widest = cw
     NEXT i
     DIM wanted AS ARRAY = spec{"args"}
     FOR i = 0 TO LEN(wanted) - 1
-        DIM aw AS INTEGER = LEN(wanted[i]{"name"}) + 2
+        DIM aw AS DOUBLE = LEN(wanted[i]{"name"}) + 2
         IF aw > widest THEN widest = aw
     NEXT i
     RETURN widest + 2
@@ -478,7 +478,7 @@ ENDFUNC
 
 EXPORT FUNC HELP$(spec AS MAP)
     DIM nl$ = CHR$(10)
-    DIM width AS INTEGER = ColumnWidth(spec)
+    DIM width AS DOUBLE = ColumnWidth(spec)
     DIM out$ = UsageLine$(spec) + nl$
     IF LEN(spec{"about"}) > 0 THEN out$ = out$ + nl$ + spec{"about"} + nl$
 
@@ -528,7 +528,7 @@ EXPORT FUNC DONE(spec AS MAP, got AS MAP) AS BOOLEAN
     IF got{"help"} THEN
         ' `tool build --help` is a question about build, not about tool.
         IF LEN(got{"command"}) > 0 THEN
-            DIM cat AS INTEGER = FindCmdAt(spec, got{"command"})
+            DIM cat AS DOUBLE = FindCmdAt(spec, got{"command"})
             IF cat >= 0 THEN
                 PRINT HELP$(MergedSpec(spec, spec{"cmds"}[cat]))
                 RETURN TRUE

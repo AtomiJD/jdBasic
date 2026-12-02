@@ -34,7 +34,7 @@ IMPORT XLSX
 EXPORT DIM CONFIG AS MAP = {"max_spill_cells": 100000, "notebook_output_lines": 200, "serve_port": 8100}
 
 ' Sets one of the tuning numbers: CELLS.TUNE("max_spill_cells", 5000)
-EXPORT SUB TUNE(name$, value AS INTEGER)
+EXPORT SUB TUNE(name$, value AS DOUBLE)
     IF NOT MAP.EXISTS(CONFIG, name$) THEN THROW "CELLS.TUNE: no tuning number " + name$
     CONFIG{name$} = value
 ENDSUB
@@ -81,8 +81,8 @@ EXPORT FUNC REF$(text$)
     RETURN t$
 ENDFUNC
 
-FUNC ColOf(ref$) AS INTEGER
-    DIM n AS INTEGER = 0
+FUNC ColOf(ref$) AS DOUBLE
+    DIM n AS DOUBLE = 0
     DIM i AS INTEGER = 0
     DO WHILE i < LEN(ref$) ANDALSO IsLetter(MID$(ref$, i, 1))
         n = n * 26 + ASC(MID$(ref$, i, 1)) - 64
@@ -99,29 +99,29 @@ FUNC RowOf(ref$) AS DOUBLE
     RETURN VAL(MID$(ref$, i))
 ENDFUNC
 
-FUNC Letters$(col AS INTEGER)
+FUNC Letters$(col AS DOUBLE)
     DIM out$ = ""
-    DIM n AS INTEGER = col
+    DIM n AS DOUBLE = col
     DO WHILE n > 0
-        DIM r AS INTEGER = (n - 1) MOD 26
+        DIM r AS DOUBLE = (n - 1) MOD 26
         out$ = CHR$(65 + r) + out$
         n = INT((n - 1) / 26)
     LOOP
     RETURN out$
 ENDFUNC
 
-EXPORT FUNC AT$(col AS INTEGER, row AS DOUBLE)
+EXPORT FUNC AT$(col AS DOUBLE, row AS DOUBLE)
     RETURN Letters$(col) + STR$(row)
 ENDFUNC
 
 ' The cells of a range A1:C3 row by row, and its shape
 FUNC RangeCells(a$, b$) AS MAP
-    DIM c1 AS INTEGER = ColOf(a$)
-    DIM c2 AS INTEGER = ColOf(b$)
+    DIM c1 AS DOUBLE = ColOf(a$)
+    DIM c2 AS DOUBLE = ColOf(b$)
     DIM r1 AS DOUBLE = RowOf(a$)
     DIM r2 AS DOUBLE = RowOf(b$)
     IF c2 < c1 THEN
-        DIM tc AS INTEGER = c1
+        DIM tc AS DOUBLE = c1
         c1 = c2
         c2 = tc
     ENDIF
@@ -131,8 +131,8 @@ FUNC RangeCells(a$, b$) AS MAP
         r2 = tr
     ENDIF
     DIM refs AS ARRAY = []
-    DIM r AS INTEGER = 0
-    DIM c AS INTEGER = 0
+    DIM r AS DOUBLE = 0
+    DIM c AS DOUBLE = 0
     FOR r = r1 TO r2
         FOR c = c1 TO c2
             refs = APPEND(refs, AT$(c, r))
@@ -167,7 +167,7 @@ ENDFUNC
 FUNC RangeLiteral$(sheet AS MAP, a$, b$)
     DIM rg AS MAP = RangeCells(a$, b$)
     DIM refs AS ARRAY = rg{"refs"}
-    DIM cols AS INTEGER = CLNG(rg{"cols"})
+    DIM cols AS DOUBLE = rg{"cols"}
     DIM rows AS DOUBLE = rg{"rows"}
     DIM cells AS ARRAY = []
     DIM i AS INTEGER = 0
@@ -207,12 +207,12 @@ FUNC Translate(sheet AS MAP, formula$, with_values AS BOOLEAN) AS MAP
     DIM unknown AS ARRAY = []
     DIM lambda_vars AS ARRAY = []
     DIM in_params AS BOOLEAN = FALSE
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     DO WHILE i < n
         DIM ch$ = chars[i]
         IF ch$ = CHR$(34) THEN
             ' a text literal, "" inside it is a quote
-            DIM j AS INTEGER = i + 1
+            DIM j AS DOUBLE = i + 1
             DO WHILE j < n
                 IF chars[j] = CHR$(34) THEN
                     IF j + 1 < n ANDALSO chars[j + 1] = CHR$(34) THEN
@@ -227,13 +227,13 @@ FUNC Translate(sheet AS MAP, formula$, with_values AS BOOLEAN) AS MAP
             out$ = out$ + JOIN(TAKE(j - i + 1, DROP(i, chars)), "")
             i = j + 1
         ELSEIF IsLetter(UCASE$(ch$)) ORELSE ch$ = "$" ORELSE ch$ = "_" THEN
-            DIM k AS INTEGER = i
+            DIM k AS DOUBLE = i
             DO WHILE k < n ANDALSO (IsLetter(UCASE$(chars[k])) ORELSE IsDigit(chars[k]) ORELSE chars[k] = "$" ORELSE chars[k] = "_" ORELSE chars[k] = ".")
                 k = k + 1
             LOOP
             DIM tok$ = JOIN(TAKE(k - i, DROP(i, chars)), "")
             ' what follows the word, spaces aside
-            DIM m AS INTEGER = k
+            DIM m AS DOUBLE = k
             DO WHILE m < n ANDALSO chars[m] = " "
                 m = m + 1
             LOOP
@@ -254,11 +254,11 @@ FUNC Translate(sheet AS MAP, formula$, with_values AS BOOLEAN) AS MAP
                 i = k
             ELSEIF m < n ANDALSO chars[m] = ":" THEN
                 ' a range: the reference after the colon
-                DIM p AS INTEGER = m + 1
+                DIM p AS DOUBLE = m + 1
                 DO WHILE p < n ANDALSO chars[p] = " "
                     p = p + 1
                 LOOP
-                DIM q AS INTEGER = p
+                DIM q AS DOUBLE = p
                 DO WHILE q < n ANDALSO (IsLetter(UCASE$(chars[q])) ORELSE IsDigit(chars[q]) ORELSE chars[q] = "$")
                     q = q + 1
                 LOOP
@@ -375,7 +375,7 @@ ENDFUNC
 ' Puts an array answer into the cell and the ones below and to the right;
 ' answers the cells it wrote besides the origin, or "" when it may not.
 FUNC Spill(sheet AS MAP, ref$, v AS ARRAY) AS VARIANT
-    DIM col AS INTEGER = ColOf(ref$)
+    DIM col AS DOUBLE = ColOf(ref$)
     DIM row AS DOUBLE = RowOf(ref$)
     DIM grid AS ARRAY = []
     DIM i AS INTEGER = 0
@@ -386,7 +386,7 @@ FUNC Spill(sheet AS MAP, ref$, v AS ARRAY) AS VARIANT
             grid = APPEND(grid, [[v[i]]])
         NEXT i
     ENDIF
-    DIM total AS INTEGER = 0
+    DIM total AS DOUBLE = 0
     FOR i = 0 TO LEN(grid) - 1
         total = total + LEN(grid[i])
     NEXT i
@@ -478,7 +478,7 @@ FUNC Compute(sheet AS MAP, ref$) AS ARRAY
     ' The answer stays in the formula VM; only single values come out, so
     ' no array has to cross from there into a compiled program.
     DIM v AS VARIANT = 0
-    DIM n_items AS INTEGER = 0
+    DIM n_items AS DOUBLE = 0
     DIM nested AS BOOLEAN = FALSE
     TRY
         EXECUTE("__CELLS_ANSWER = " + text$)
@@ -499,7 +499,7 @@ FUNC Compute(sheet AS MAP, ref$) AS ARRAY
         FOR gi = 0 TO n_items - 1
             DIM cells_row AS ARRAY = []
             IF nested THEN
-                DIM width AS INTEGER = EVAL("LEN(__CELLS_ANSWER[" + STR$(gi) + "])")
+                DIM width AS DOUBLE = EVAL("LEN(__CELLS_ANSWER[" + STR$(gi) + "])")
                 DIM gj AS INTEGER = 0
                 FOR gj = 0 TO width - 1
                     cells_row = APPEND(cells_row, [EVAL("__CELLS_ANSWER[" + STR$(gi) + "][" + STR$(gj) + "]")])
@@ -549,7 +549,7 @@ ENDFUNC
 
 ' Recomputes the cells in an order where every cell comes after the cells
 ' it reads; what is left over sits on a cycle.
-SUB Recalc(sheet AS MAP, start AS ARRAY, depth AS INTEGER)
+SUB Recalc(sheet AS MAP, start AS ARRAY, depth AS DOUBLE)
     DIM todo AS ARRAY = Affected(sheet, start)
     DIM inside AS MAP
     DIM i AS INTEGER = 0
@@ -628,7 +628,7 @@ FUNC CyclePath$(sheet AS MAP, ref$, inside AS MAP)
             IF MAP.EXISTS(inside, d[i]) ANDALSO nxt$ = "" THEN nxt$ = d[i]
         NEXT i
         IF nxt$ = "" THEN RETURN JOIN(path, " -> ")
-        DIM at AS INTEGER = FIND_IN_ARRAY(path, nxt$)
+        DIM at AS DOUBLE = FIND_IN_ARRAY(path, nxt$)
         path = APPEND(path, nxt$)
         IF at >= 0 THEN RETURN JOIN(DROP(at, path), " -> ")
         cur$ = nxt$
@@ -835,7 +835,7 @@ ENDFUNC
 ' and code that does not pass is refused with an error. The cells whose
 ' formulas call one of the FUNCs it defines, or defined before, compute
 ' again.
-EXPORT SUB CODE(sheet AS MAP, code$, trusted AS INTEGER = 0)
+EXPORT SUB CODE(sheet AS MAP, code$, trusted AS DOUBLE = 0)
     IF NOT trusted THEN
         DIM bad$ = Banned$(code$)
         IF bad$ <> "" THEN THROW "CELLS.CODE: " + bad$ + " is not allowed in the code of a sheet that is not trusted"
@@ -911,7 +911,7 @@ ENDSUB
 
 ' A sheet from .jdsheet text. Every cell is set first and computed once at
 ' the end, in the order of what reads what. Code is screened unless trusted.
-EXPORT FUNC READ(text$, trusted AS INTEGER = 0) AS MAP
+EXPORT FUNC READ(text$, trusted AS DOUBLE = 0) AS MAP
     DIM s AS MAP = NEW()
     DIM rows AS ARRAY = SPLIT(REPLACE$(text$, CHR$(13), ""), CHR$(10))
     DIM code_rows AS ARRAY = []
@@ -941,7 +941,7 @@ EXPORT FUNC READ(text$, trusted AS INTEGER = 0) AS MAP
             ENDIF
             DIM colon AS INTEGER = INSTR(t$, ":")
             DIM equal AS INTEGER = INSTR(t$, "=")
-            DIM cut AS INTEGER = colon
+            DIM cut AS DOUBLE = colon
             DIM formula AS BOOLEAN = FALSE
             IF equal >= 0 ANDALSO (colon < 0 ORELSE equal < colon) THEN
                 cut = equal
@@ -981,7 +981,7 @@ EXPORT FUNC READ(text$, trusted AS INTEGER = 0) AS MAP
     RETURN s
 ENDFUNC
 
-EXPORT FUNC LOAD(path$, trusted AS INTEGER = 0) AS MAP
+EXPORT FUNC LOAD(path$, trusted AS DOUBLE = 0) AS MAP
     RETURN READ(TXTREADER$(path$), trusted)
 ENDFUNC
 
@@ -1019,13 +1019,13 @@ ENDFUNC
 ' Sets the values of rows (an array of rows, or one row as a flat array) as
 ' constants with their first one at ref$; an empty value clears its cell.
 ' Answers the number of cells set.
-EXPORT FUNC PUT(sheet AS MAP, ref_text$, rows AS VARIANT) AS INTEGER
+EXPORT FUNC PUT(sheet AS MAP, ref_text$, rows AS VARIANT) AS DOUBLE
     DIM top$ = REF$(ref_text$)
     IF top$ = "" THEN THROW "CELLS.PUT: not a cell: " + ref_text$
     IF NOT ISARR(rows) THEN THROW "CELLS.PUT: rows must be an array"
     DIM grid AS ARRAY = rows
     IF LEN(rows) > 0 ANDALSO NOT ISARR(rows[0]) THEN grid = [rows]
-    DIM c0 AS INTEGER = ColOf(top$)
+    DIM c0 AS DOUBLE = ColOf(top$)
     DIM r0 AS DOUBLE = RowOf(top$)
     DIM n_set AS INTEGER = 0
     DIM r AS INTEGER = 0
@@ -1045,14 +1045,14 @@ ENDFUNC
 EXPORT FUNC USED$(sheet AS MAP)
     DIM refs AS ARRAY = APPEND(MAP.KEYS(sheet{"src"}), MAP.KEYS(sheet{"val"}))
     IF LEN(refs) = 0 THEN RETURN ""
-    DIM c1 AS INTEGER = 0
-    DIM c2 AS INTEGER = 0
+    DIM c1 AS DOUBLE = 0
+    DIM c2 AS DOUBLE = 0
     DIM r1 AS DOUBLE = 0
     DIM r2 AS DOUBLE = 0
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(refs) - 1
         DIM ref$ AS STRING = refs[i]
-        DIM c AS INTEGER = ColOf(ref$)
+        DIM c AS DOUBLE = ColOf(ref$)
         DIM r AS DOUBLE = RowOf(ref$)
         IF i = 0 ORELSE c < c1 THEN c1 = c
         IF i = 0 ORELSE c > c2 THEN c2 = c
@@ -1098,11 +1098,11 @@ ENDFUNC
 ' A CSV file's fields as constants from ref$ on, read as typed: 12 a number,
 ' TRUE a truth value, '007 the text 007; a field starting with = is a text.
 ' Answers the number of cells set.
-EXPORT FUNC IMPORT_CSV(sheet AS MAP, ref_text$, path$, delimiter$ = ",") AS INTEGER
+EXPORT FUNC IMPORT_CSV(sheet AS MAP, ref_text$, path$, delimiter$ = ",") AS DOUBLE
     DIM top$ = REF$(ref_text$)
     IF top$ = "" THEN THROW "CELLS.IMPORT_CSV: not a cell: " + ref_text$
     DIM rows AS ARRAY = CSVREADER(path$, delimiter$, FALSE)
-    DIM c0 AS INTEGER = ColOf(top$)
+    DIM c0 AS DOUBLE = ColOf(top$)
     DIM r0 AS DOUBLE = RowOf(top$)
     DIM n_set AS INTEGER = 0
     DIM r AS INTEGER = 0
@@ -1128,7 +1128,7 @@ ENDFUNC
 ' The values of an xlsx sheet (the first one, or the one named) as
 ' constants from ref$ on; a formula cell brings the value Excel cached,
 ' a date its text. Answers the number of cells set.
-EXPORT FUNC IMPORT_XLSX(sheet AS MAP, ref_text$, path$, sheet_name$ = "") AS INTEGER
+EXPORT FUNC IMPORT_XLSX(sheet AS MAP, ref_text$, path$, sheet_name$ = "") AS DOUBLE
     DIM name$ = sheet_name$
     IF name$ = "" THEN
         DIM names AS ARRAY = XLSX.SHEETS(path$)
@@ -1204,7 +1204,7 @@ EXPORT FUNC EXPORT_XLSX(sheet, path$, range_text$ = "", sheet_name$ = "Sheet1") 
     NEXT r
     DIM wb AS MAP = XLSX.NEW()
     DIM ws AS MAP = XLSX.SHEET(wb, sheet_name$, out, FALSE)
-    DIM parts AS INTEGER = XLSX.WRITE(path$, wb)
+    DIM parts AS DOUBLE = XLSX.WRITE(path$, wb)
     RETURN LEN(out)
 ENDFUNC
 
@@ -1219,7 +1219,7 @@ ENDFUNC
 ' writes, funcs, saved (the packed values of its writes after its run).
 
 ' The run of backticks a fence opens or closes with, or 0
-FUNC FenceLen(row$) AS INTEGER
+FUNC FenceLen(row$) AS DOUBLE
     DIM t$ = TRIM$(row$)
     DIM n AS INTEGER = 0
     DO WHILE n < LEN(t$) ANDALSO MID$(t$, n, 1) = "`"
@@ -1235,8 +1235,8 @@ FUNC FenceInfo$(row$)
 ENDFUNC
 
 ' The row that closes a fence of n backticks, from row i on, or -1
-FUNC FenceEnd(rows AS ARRAY, i AS INTEGER, n AS INTEGER) AS INTEGER
-    DIM j AS INTEGER = i
+FUNC FenceEnd(rows AS ARRAY, i AS DOUBLE, n AS DOUBLE) AS DOUBLE
+    DIM j AS DOUBLE = i
     DO WHILE j < LEN(rows)
         DIM t$ AS STRING = TRIM$(rows[j])
         IF FenceLen(t$) >= n ANDALSO LEN(t$) = FenceLen(t$) THEN RETURN j
@@ -1245,9 +1245,9 @@ FUNC FenceEnd(rows AS ARRAY, i AS INTEGER, n AS INTEGER) AS INTEGER
     RETURN -1
 ENDFUNC
 
-FUNC Lines$(rows AS ARRAY, a AS INTEGER, b AS INTEGER)
+FUNC Lines$(rows AS ARRAY, a AS DOUBLE, b AS DOUBLE)
     DIM out$ = ""
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     FOR i = a TO b - 1
         out$ = out$ + rows[i] + CHR$(10)
     NEXT i
@@ -1263,9 +1263,9 @@ FUNC NbText$(text$)
     LOOP
     IF t$ = "" THEN RETURN ""
     DIM rows AS ARRAY = SPLIT(t$, CHR$(10))
-    DIM keep AS INTEGER = CLNG(CONFIG{"notebook_output_lines"})
+    DIM keep AS DOUBLE = CONFIG{"notebook_output_lines"}
     IF LEN(rows) > keep THEN
-        DIM more AS INTEGER = LEN(rows) - keep
+        DIM more AS DOUBLE = LEN(rows) - keep
         t$ = JOIN(TAKE(keep, rows), CHR$(10)) + CHR$(10) + "... " + STR$(more) + " more lines"
     ENDIF
     RETURN t$ + CHR$(10)
@@ -1297,7 +1297,7 @@ SUB NbNames(nb AS MAP, k$)
 ENDSUB
 
 ' A notebook from Markdown text, not run yet
-EXPORT FUNC NOTEBOOK(text$, trusted AS INTEGER = 0) AS MAP
+EXPORT FUNC NOTEBOOK(text$, trusted AS DOUBLE = 0) AS MAP
     DIM nb AS MAP
     nb{"code"} = {}
     nb{"out"} = {}
@@ -1317,12 +1317,12 @@ EXPORT FUNC NOTEBOOK(text$, trusted AS INTEGER = 0) AS MAP
     DIM rows AS ARRAY = SPLIT(t$, CHR$(10))
     DIM pending$ = ""
     DIM n_blocks AS INTEGER = 0
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     DO WHILE i < LEN(rows)
         DIM row$ AS STRING = rows[i]
-        DIM n AS INTEGER = FenceLen(row$)
+        DIM n AS DOUBLE = FenceLen(row$)
         IF n > 0 ANDALSO FenceInfo$(row$) = "jdb" THEN
-            DIM close_at AS INTEGER = FenceEnd(rows, i + 1, n)
+            DIM close_at AS DOUBLE = FenceEnd(rows, i + 1, n)
             IF close_at < 0 THEN THROW "CELLS.NOTEBOOK: the jdb block at line " + STR$(i + 1) + " is not closed"
             DIM k$ = STR$(n_blocks)
             DIM code$ = Lines$(rows, i + 1, close_at)
@@ -1340,15 +1340,15 @@ EXPORT FUNC NOTEBOOK(text$, trusted AS INTEGER = 0) AS MAP
             n_blocks = n_blocks + 1
             i = close_at + 1
             ' an output block below it, past blank rows, is its stored output
-            DIM j AS INTEGER = i
+            DIM j AS DOUBLE = i
             DO WHILE j < LEN(rows) ANDALSO TRIM$(rows[j]) = ""
                 j = j + 1
             LOOP
             IF j < LEN(rows) THEN
                 DIM jrow$ AS STRING = rows[j]
-                DIM m AS INTEGER = FenceLen(jrow$)
+                DIM m AS DOUBLE = FenceLen(jrow$)
                 IF m > 0 ANDALSO FenceInfo$(jrow$) = "output" THEN
-                    DIM out_end AS INTEGER = FenceEnd(rows, j + 1, m)
+                    DIM out_end AS DOUBLE = FenceEnd(rows, j + 1, m)
                     IF out_end < 0 THEN THROW "CELLS.NOTEBOOK: the output block at line " + STR$(j + 1) + " is not closed"
                     DIM held$ AS STRING = NbText$(Lines$(rows, j + 1, out_end))
                     nb{"stored"}{k$} = held$
@@ -1366,46 +1366,46 @@ EXPORT FUNC NOTEBOOK(text$, trusted AS INTEGER = 0) AS MAP
     RETURN nb
 ENDFUNC
 
-EXPORT FUNC NB_LOAD(path$, trusted AS INTEGER = 0) AS VARIANT
+EXPORT FUNC NB_LOAD(path$, trusted AS DOUBLE = 0) AS VARIANT
     RETURN NOTEBOOK(TXTREADER$(path$), trusted)
 ENDFUNC
 
-EXPORT FUNC NB_COUNT(nb AS MAP) AS INTEGER
+EXPORT FUNC NB_COUNT(nb AS MAP) AS DOUBLE
     RETURN nb{"count"}
 ENDFUNC
 
-FUNC NbKey$(nb AS MAP, i AS INTEGER)
+FUNC NbKey$(nb AS MAP, i AS DOUBLE)
     IF i < 0 ORELSE i >= nb{"count"} THEN THROW "CELLS: no block " + STR$(i) + " in the notebook"
     RETURN STR$(i)
 ENDFUNC
 
-EXPORT FUNC NB_CODE$(nb AS MAP, i AS INTEGER)
+EXPORT FUNC NB_CODE$(nb AS MAP, i AS DOUBLE)
     RETURN nb{"code"}{NbKey$(nb, i)}
 ENDFUNC
 
-EXPORT FUNC NB_OUTPUT$(nb AS MAP, i AS INTEGER)
+EXPORT FUNC NB_OUTPUT$(nb AS MAP, i AS DOUBLE)
     RETURN nb{"out"}{NbKey$(nb, i)}
 ENDFUNC
 
 ' The output the file held for the block, "" when it held none
-EXPORT FUNC NB_STORED$(nb AS MAP, i AS INTEGER)
+EXPORT FUNC NB_STORED$(nb AS MAP, i AS DOUBLE)
     DIM v AS VARIANT = nb{"stored"}{NbKey$(nb, i)}
     IF TYPEOF(v) = "NONE" THEN RETURN ""
     RETURN v
 ENDFUNC
 
-EXPORT FUNC NB_FAILED(nb AS MAP, i AS INTEGER) AS BOOLEAN
+EXPORT FUNC NB_FAILED(nb AS MAP, i AS DOUBLE) AS BOOLEAN
     RETURN nb{"failed"}{NbKey$(nb, i)}
 ENDFUNC
 
 ' The row of the Markdown text the block's fence opens on, from 1
-EXPORT FUNC NB_LINE(nb AS MAP, i AS INTEGER) AS INTEGER
+EXPORT FUNC NB_LINE(nb AS MAP, i AS DOUBLE) AS DOUBLE
     RETURN nb{"line"}{NbKey$(nb, i)}
 ENDFUNC
 
 ' The Markdown text before block i; i = NB_COUNT gives the text after the
 ' last block
-EXPORT FUNC NB_TEXT$(nb AS MAP, i AS INTEGER)
+EXPORT FUNC NB_TEXT$(nb AS MAP, i AS DOUBLE)
     IF i = nb{"count"} THEN RETURN nb{"tail"}
     RETURN nb{"before"}{NbKey$(nb, i)}
 ENDFUNC
@@ -1446,7 +1446,7 @@ ENDFUNC
 ' Runs block k: the names it reads or writes first get the values the last
 ' earlier block that wrote them left, so a block run again sees what it saw
 ' in a run from the top; afterwards the values of its writes are kept.
-SUB NbRun(nb AS MAP, k AS INTEGER)
+SUB NbRun(nb AS MAP, k AS DOUBLE)
     DIM k$ = STR$(k)
     DIM code$ = nb{"code"}{k$}
     nb{"failed"}{k$} = FALSE
@@ -1463,7 +1463,7 @@ SUB NbRun(nb AS MAP, k AS INTEGER)
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(wanted) - 1
         DIM n$ AS STRING = wanted[i]
-        DIM j AS INTEGER = k - 1
+        DIM j AS DOUBLE = k - 1
         DO WHILE j >= 0
             DIM j$ = STR$(j)
             IF MAP.EXISTS(nb{"saved"}{j$}, n$) THEN
@@ -1497,7 +1497,7 @@ SUB NbRun(nb AS MAP, k AS INTEGER)
 ENDSUB
 
 ' Runs every block from the top; answers how many failed
-EXPORT FUNC NB_RUN(nb AS MAP) AS INTEGER
+EXPORT FUNC NB_RUN(nb AS MAP) AS DOUBLE
     DIM bad AS INTEGER = 0
     DIM k AS INTEGER = 0
     FOR k = 0 TO nb{"count"} - 1
@@ -1510,7 +1510,7 @@ ENDFUNC
 ' Replaces the code of block i and runs it again with the later blocks that
 ' read, write or call what it wrote or defined, before or now; answers the
 ' numbers of the blocks run.
-EXPORT FUNC NB_SET(nb AS MAP, i AS INTEGER, code$) AS ARRAY
+EXPORT FUNC NB_SET(nb AS MAP, i AS DOUBLE, code$) AS ARRAY
     DIM i$ = NbKey$(nb, i)
     DIM touched AS ARRAY = APPEND(nb{"writes"}{i$}, nb{"funcs"}{i$})
     nb{"code"}{i$} = code$
@@ -1518,7 +1518,7 @@ EXPORT FUNC NB_SET(nb AS MAP, i AS INTEGER, code$) AS ARRAY
     touched = APPEND(touched, APPEND(nb{"writes"}{i$}, nb{"funcs"}{i$}))
     DIM ran AS ARRAY = [i]
     NbRun(nb, i)
-    DIM k AS INTEGER = 0
+    DIM k AS DOUBLE = 0
     FOR k = i + 1 TO nb{"count"} - 1
         DIM k$ = STR$(k)
         IF Shares(APPEND(nb{"reads"}{k$}, nb{"writes"}{k$}), touched) THEN
@@ -1531,7 +1531,7 @@ EXPORT FUNC NB_SET(nb AS MAP, i AS INTEGER, code$) AS ARRAY
 ENDFUNC
 
 ' Replaces the code of block i without running anything
-EXPORT SUB NB_EDIT(nb AS MAP, i AS INTEGER, code$)
+EXPORT SUB NB_EDIT(nb AS MAP, i AS DOUBLE, code$)
     DIM i$ = NbKey$(nb, i)
     nb{"code"}{i$} = code$
     NbNames(nb, i$)

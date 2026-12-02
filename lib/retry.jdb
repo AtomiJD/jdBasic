@@ -27,7 +27,7 @@ ENDFUNC
 ' The same, as a report that never raises: ok, value, error, attempts,
 ' elapsed in milliseconds, and the waits that were taken.
 EXPORT FUNC ATTEMPT(fn, arg AS VARIANT = 0, opts AS VARIANT = 0) AS MAP
-    DIM attempts AS INTEGER = 3
+    DIM attempts AS DOUBLE = 3
     DIM delay AS DOUBLE = 100.0
     DIM factor AS DOUBLE = 2.0
     DIM jitter AS DOUBLE = 0.0
@@ -37,7 +37,7 @@ EXPORT FUNC ATTEMPT(fn, arg AS VARIANT = 0, opts AS VARIANT = 0) AS MAP
     DIM decider = 0
     DIM notice = 0
     IF TYPEOF(opts) = "OBJECT" THEN
-        IF MAP.EXISTS(opts, "attempts") THEN attempts = CLNG(opts{"attempts"})
+        IF MAP.EXISTS(opts, "attempts") THEN attempts = opts{"attempts"}
         IF MAP.EXISTS(opts, "delay") THEN delay = opts{"delay"}
         IF MAP.EXISTS(opts, "factor") THEN factor = opts{"factor"}
         IF MAP.EXISTS(opts, "jitter") THEN jitter = opts{"jitter"}
@@ -58,7 +58,7 @@ EXPORT FUNC ATTEMPT(fn, arg AS VARIANT = 0, opts AS VARIANT = 0) AS MAP
     DIM reason$ = ""
     DIM value AS VARIANT = NONE
     DIM ok AS BOOLEAN = FALSE
-    DIM tries AS INTEGER = 0
+    DIM tries AS DOUBLE = 0
     DIM wait AS DOUBLE = delay
     DIM i AS INTEGER = 0
     FOR i = 1 TO attempts
@@ -88,7 +88,7 @@ EXPORT FUNC ATTEMPT(fn, arg AS VARIANT = 0, opts AS VARIANT = 0) AS MAP
             news{"attempt"} = i
             news{"delay"} = pause
             news{"error"} = reason$
-            DIM ignored AS INTEGER = notice(news)
+            DIM ignored AS DOUBLE = notice(news)
         ENDIF
         PUSH(waits, pause)
         SLEEP pause
@@ -106,12 +106,12 @@ ENDFUNC
 ' The waits a run would take, without taking them: useful to show a
 ' plan or to check one.
 EXPORT FUNC DELAYS(opts AS VARIANT = 0) AS ARRAY
-    DIM attempts AS INTEGER = 3
+    DIM attempts AS DOUBLE = 3
     DIM delay AS DOUBLE = 100.0
     DIM factor AS DOUBLE = 2.0
     DIM max_ms AS DOUBLE = 0.0
     IF TYPEOF(opts) = "OBJECT" THEN
-        IF MAP.EXISTS(opts, "attempts") THEN attempts = CLNG(opts{"attempts"})
+        IF MAP.EXISTS(opts, "attempts") THEN attempts = opts{"attempts"}
         IF MAP.EXISTS(opts, "delay") THEN delay = opts{"delay"}
         IF MAP.EXISTS(opts, "factor") THEN factor = opts{"factor"}
         IF MAP.EXISTS(opts, "max_ms") THEN max_ms = opts{"max_ms"}

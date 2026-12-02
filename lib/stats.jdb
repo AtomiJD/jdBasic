@@ -22,11 +22,11 @@ CONST FIT_EPS = 3e-16
 ' ── describing one sample ──────────────────────────────────────
 
 ' The variance; ddof 1 is the sample form, 0 the population form.
-EXPORT FUNC VAR(v AS ARRAY, ddof AS INTEGER = 1) AS DOUBLE
+EXPORT FUNC VAR(v AS ARRAY, ddof AS DOUBLE = 1) AS DOUBLE
     RETURN Spread(v, ddof)
 ENDFUNC
 
-EXPORT FUNC SD(v AS ARRAY, ddof AS INTEGER = 1) AS DOUBLE
+EXPORT FUNC SD(v AS ARRAY, ddof AS DOUBLE = 1) AS DOUBLE
     RETURN SQR(Spread(v, ddof))
 ENDFUNC
 
@@ -47,7 +47,7 @@ EXPORT FUNC QUANTILE(v AS ARRAY, share AS DOUBLE) AS DOUBLE
     DIM at AS DOUBLE = (n - 1) * share
     IF at <= 0 THEN RETURN ranked[0]
     IF at >= n - 1 THEN RETURN ranked[n - 1]
-    DIM lower AS INTEGER = INT(at)
+    DIM lower AS DOUBLE = INT(at)
     DIM part AS DOUBLE = at - lower
     RETURN ranked[lower] + part * (ranked[lower + 1] - ranked[lower])
 ENDFUNC
@@ -99,7 +99,7 @@ EXPORT FUNC DESCRIBE(v AS ARRAY) AS MAP
 ENDFUNC
 
 ' Every value as its distance from the mean in standard deviations.
-EXPORT FUNC ZSCORES(v AS ARRAY, ddof AS INTEGER = 0) AS ARRAY
+EXPORT FUNC ZSCORES(v AS ARRAY, ddof AS DOUBLE = 0) AS ARRAY
     DIM spread AS DOUBLE = SQR(Spread(v, ddof))
     DIM m AS DOUBLE = MEAN(v)
     DIM out AS ARRAY = []
@@ -151,18 +151,18 @@ EXPORT FUNC RANKS(v AS ARRAY) AS ARRAY
     DIM order AS ARRAY = GRADE(v)
     DIM n AS INTEGER = LEN(v)
     DIM out AS ARRAY = []
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     FOR i = 0 TO n - 1
         PUSH(out, 0)
     NEXT i
     i = 0
     DO WHILE i < n
-        DIM j AS INTEGER = i
+        DIM j AS DOUBLE = i
         DO WHILE j + 1 < n ANDALSO v[order[j + 1]] = v[order[i]]
             j = j + 1
         LOOP
         DIM spot AS DOUBLE = (i + j + 2) / 2
-        DIM k AS INTEGER = i
+        DIM k AS DOUBLE = i
         FOR k = i TO j
             out[order[k]] = spot
         NEXT k
@@ -174,7 +174,7 @@ ENDFUNC
 ' ── two samples together ───────────────────────────────────────
 
 ' The covariance; ddof 1 is the sample form.
-EXPORT FUNC COV(x AS ARRAY, y AS ARRAY, ddof AS INTEGER = 1) AS DOUBLE
+EXPORT FUNC COV(x AS ARRAY, y AS ARRAY, ddof AS DOUBLE = 1) AS DOUBLE
     DIM n AS INTEGER = LEN(x)
     IF n <> LEN(y) THEN THROW "STATS.COV: " + STR$(n) + " and " + STR$(LEN(y)) + " values"
     IF n - ddof <= 0 THEN RETURN 0
@@ -211,7 +211,7 @@ EXPORT FUNC CORRTEST(x AS ARRAY, y AS ARRAY) AS MAP
         out{"p"} = 0
         RETURN out
     ENDIF
-    DIM df AS INTEGER = n - 2
+    DIM df AS DOUBLE = n - 2
     DIM t AS DOUBLE = r * SQR(df / (1 - r * r))
     out{"t"} = t
     out{"df"} = df
@@ -265,7 +265,7 @@ EXPORT FUNC LINREGRESS(x AS ARRAY, y AS ARRAY) AS MAP
     DIM intercept AS DOUBLE = my - slope * mx
     DIM r AS DOUBLE = 0.0
     IF syy > 0 THEN r = sxy / SQR(sxx * syy)
-    DIM df AS INTEGER = n - 2
+    DIM df AS DOUBLE = n - 2
     DIM resid AS DOUBLE = syy - slope * sxy
     IF resid < 0 THEN resid = 0
     DIM s2 AS DOUBLE = resid / df
@@ -294,7 +294,7 @@ ENDFUNC
 EXPORT FUNC TTEST1(v AS ARRAY, mu AS DOUBLE) AS MAP
     DIM n AS INTEGER = LEN(v)
     DIM out AS MAP
-    DIM df AS INTEGER = n - 1
+    DIM df AS DOUBLE = n - 1
     out{"n"} = n
     out{"df"} = df
     IF n < 2 THEN
@@ -368,7 +368,7 @@ EXPORT FUNC CHISQ(observed AS ARRAY, expected AS VARIANT = 0) AS MAP
         ENDIF
     NEXT i
     DIM out AS MAP
-    DIM df AS INTEGER = k - 1
+    DIM df AS DOUBLE = k - 1
     out{"chi2"} = total
     out{"df"} = df
     out{"p"} = 1 - CHI2CDF(total, df)
@@ -399,7 +399,7 @@ EXPORT FUNC CHISQTABLE(table AS ARRAY, correction AS BOOLEAN = TRUE) AS MAP
         PUSH(row_totals, row_sum)
         total = total + row_sum
     NEXT i
-    DIM df AS INTEGER = (rows - 1) * (cols - 1)
+    DIM df AS DOUBLE = (rows - 1) * (cols - 1)
     DIM yates AS BOOLEAN = FALSE
     IF df = 1 ANDALSO correction THEN yates = TRUE
     DIM expected AS ARRAY = []
@@ -435,7 +435,7 @@ EXPORT FUNC MANNWHITNEY(a AS ARRAY, b AS ARRAY, continuity AS BOOLEAN = TRUE) AS
     DIM na AS INTEGER = LEN(a)
     DIM nb AS INTEGER = LEN(b)
     DIM both AS ARRAY = []
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     FOR i = 0 TO na - 1
         PUSH(both, a[i])
     NEXT i
@@ -448,16 +448,16 @@ EXPORT FUNC MANNWHITNEY(a AS ARRAY, b AS ARRAY, continuity AS BOOLEAN = TRUE) AS
         rank_sum = rank_sum + places[i]
     NEXT i
     DIM u AS DOUBLE = rank_sum - na * (na + 1) / 2
-    DIM n AS INTEGER = na + nb
+    DIM n AS DOUBLE = na + nb
     DIM ties AS DOUBLE = 0.0
     DIM sorted AS ARRAY = SORT(both)
     i = 0
     DO WHILE i < n
-        DIM j AS INTEGER = i
+        DIM j AS DOUBLE = i
         DO WHILE j + 1 < n ANDALSO sorted[j + 1] = sorted[i]
             j = j + 1
         LOOP
-        DIM run AS INTEGER = j - i + 1
+        DIM run AS DOUBLE = j - i + 1
         IF run > 1 THEN ties = ties + run * run * run - run
         i = j + 1
     LOOP
@@ -488,19 +488,19 @@ ENDFUNC
 
 ' ── distributions ──────────────────────────────────────────────
 
-EXPORT FUNC NORMPDF(x AS DOUBLE, mu AS INTEGER = 0, sd AS INTEGER = 1) AS DOUBLE
+EXPORT FUNC NORMPDF(x AS DOUBLE, mu AS DOUBLE = 0, sd AS DOUBLE = 1) AS DOUBLE
     DIM z AS DOUBLE = (x - mu) / sd
     RETURN EXP(-0.5 * z * z) / (sd * SQR(2 * MATH.PI))
 ENDFUNC
 
-EXPORT FUNC NORMCDF(x AS DOUBLE, mu AS INTEGER = 0, sd AS INTEGER = 1) AS DOUBLE
+EXPORT FUNC NORMCDF(x AS DOUBLE, mu AS DOUBLE = 0, sd AS DOUBLE = 1) AS DOUBLE
     DIM z AS DOUBLE = (x - mu) / sd
     DIM half AS DOUBLE = 0.5 * GammaQ(0.5, z * z / 2)
     IF z < 0 THEN RETURN half
     RETURN 1 - half
 ENDFUNC
 
-EXPORT FUNC NORMPPF(p AS DOUBLE, mu AS INTEGER = 0, sd AS INTEGER = 1) AS DOUBLE
+EXPORT FUNC NORMPPF(p AS DOUBLE, mu AS DOUBLE = 0, sd AS DOUBLE = 1) AS DOUBLE
     IF p <= 0 THEN RETURN -1 / 0
     IF p >= 1 THEN RETURN 1 / 0
     DIM lo AS DOUBLE = -40.0
@@ -517,7 +517,7 @@ EXPORT FUNC NORMPPF(p AS DOUBLE, mu AS INTEGER = 0, sd AS INTEGER = 1) AS DOUBLE
     RETURN mu + sd * (lo + hi) / 2
 ENDFUNC
 
-EXPORT FUNC TPDF(x AS DOUBLE, df AS INTEGER) AS DOUBLE
+EXPORT FUNC TPDF(x AS DOUBLE, df AS DOUBLE) AS DOUBLE
     DIM lead AS DOUBLE = LnGamma((df + 1) / 2) - LnGamma(df / 2) - 0.5 * LOG(df * MATH.PI)
     RETURN EXP(lead - (df + 1) / 2 * LOG(1 + x * x / df))
 ENDFUNC
@@ -529,7 +529,7 @@ EXPORT FUNC TCDF(x AS DOUBLE, df AS DOUBLE) AS DOUBLE
     RETURN half
 ENDFUNC
 
-EXPORT FUNC TPPF(p AS DOUBLE, df AS INTEGER) AS DOUBLE
+EXPORT FUNC TPPF(p AS DOUBLE, df AS DOUBLE) AS DOUBLE
     IF p <= 0 THEN RETURN -1 / 0
     IF p >= 1 THEN RETURN 1 / 0
     DIM hi AS DOUBLE = 1.0
@@ -552,18 +552,18 @@ EXPORT FUNC TPPF(p AS DOUBLE, df AS INTEGER) AS DOUBLE
     RETURN (lo + hi) / 2
 ENDFUNC
 
-EXPORT FUNC CHI2PDF(x AS INTEGER, df AS INTEGER) AS DOUBLE
+EXPORT FUNC CHI2PDF(x AS DOUBLE, df AS DOUBLE) AS DOUBLE
     IF x <= 0 THEN RETURN 0
     DIM half AS DOUBLE = df / 2
     RETURN EXP((half - 1) * LOG(x) - x / 2 - half * LOG(2) - LnGamma(half))
 ENDFUNC
 
-EXPORT FUNC CHI2CDF(x AS DOUBLE, df AS INTEGER) AS DOUBLE
+EXPORT FUNC CHI2CDF(x AS DOUBLE, df AS DOUBLE) AS DOUBLE
     IF x <= 0 THEN RETURN 0
     RETURN GammaP(df / 2, x / 2)
 ENDFUNC
 
-EXPORT FUNC CHI2PPF(p AS DOUBLE, df AS INTEGER) AS DOUBLE
+EXPORT FUNC CHI2PPF(p AS DOUBLE, df AS DOUBLE) AS DOUBLE
     IF p <= 0 THEN RETURN 0
     IF p >= 1 THEN RETURN 1 / 0
     DIM hi AS DOUBLE = 1.0
@@ -590,14 +590,14 @@ EXPORT FUNC ERF(x AS DOUBLE) AS DOUBLE
     RETURN GammaP(0.5, x * x)
 ENDFUNC
 
-EXPORT FUNC ERFC(x AS INTEGER) AS DOUBLE
+EXPORT FUNC ERFC(x AS DOUBLE) AS DOUBLE
     IF x < 0 THEN RETURN 1 + GammaP(0.5, x * x)
     RETURN GammaQ(0.5, x * x)
 ENDFUNC
 
 ' ── the arithmetic underneath ──────────────────────────────────
 
-FUNC Spread(v AS ARRAY, ddof AS INTEGER) AS DOUBLE
+FUNC Spread(v AS ARRAY, ddof AS DOUBLE) AS DOUBLE
     DIM n AS INTEGER = LEN(v)
     IF n - ddof <= 0 THEN RETURN 0
     DIM m AS DOUBLE = MEAN(v)
@@ -611,7 +611,7 @@ FUNC Spread(v AS ARRAY, ddof AS INTEGER) AS DOUBLE
 ENDFUNC
 
 ' The average power of the distance from the mean.
-FUNC Moment(v AS ARRAY, power AS INTEGER) AS DOUBLE
+FUNC Moment(v AS ARRAY, power AS DOUBLE) AS DOUBLE
     DIM n AS INTEGER = LEN(v)
     DIM m AS DOUBLE = MEAN(v)
     DIM total AS DOUBLE = 0.0
@@ -729,7 +729,7 @@ FUNC BetaFraction(a AS DOUBLE, b AS DOUBLE, x AS DOUBLE) AS DOUBLE
     DIM h AS DOUBLE = d
     DIM m AS INTEGER = 0
     FOR m = 1 TO 300
-        DIM m2 AS INTEGER = 2 * m
+        DIM m2 AS DOUBLE = 2 * m
         DIM aa AS DOUBLE = m * (b - m) * x / ((qam + m2) * (a + m2))
         d = 1 + aa * d
         IF ABS(d) < TINY_STEP THEN d = TINY_STEP

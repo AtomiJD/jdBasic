@@ -45,14 +45,14 @@ DIM gNamedZones AS MAP
 DIM gUidCount AS INTEGER = 0
 
 ' the fields of the last civil date computed
-DIM gYear AS INTEGER = 1970
-DIM gMonth AS INTEGER = 1
+DIM gYear AS DOUBLE = 1970
+DIM gMonth AS DOUBLE = 1
 DIM gDay AS DOUBLE = 1
 
 ' ── the calendar arithmetic ────────────────────────────────────
 
-FUNC FloorDiv(a AS DOUBLE, b AS INTEGER) AS INTEGER
-    DIM q AS INTEGER = INT(a / b)
+FUNC FloorDiv(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
+    DIM q AS DOUBLE = INT(a / b)
     IF q * b > a THEN q = q - 1
     RETURN q
 ENDFUNC
@@ -60,7 +60,7 @@ ENDFUNC
 FUNC DaysOf(yy AS DOUBLE, mm AS DOUBLE, dd AS DOUBLE) AS DOUBLE
     DIM yr AS DOUBLE = yy
     IF mm <= 2 THEN yr = yr - 1
-    DIM era AS INTEGER = FloorDiv(yr, 400)
+    DIM era AS DOUBLE = FloorDiv(yr, 400)
     DIM yoe AS DOUBLE = yr - era * 400
     DIM mp AS DOUBLE = mm - 3
     IF mm <= 2 THEN mp = mm + 9
@@ -72,12 +72,12 @@ ENDFUNC
 ' Sets gYear, gMonth and gDay for a day count since 1970-01-01.
 SUB CivilOf(days AS DOUBLE)
     DIM z AS DOUBLE = days + 719468
-    DIM era AS INTEGER = FloorDiv(z, 146097)
+    DIM era AS DOUBLE = FloorDiv(z, 146097)
     DIM doe AS DOUBLE = z - era * 146097
-    DIM yoe AS INTEGER = (doe - doe \ 1460 + doe \ 36524 - doe \ 146096) \ 365
-    DIM yr AS INTEGER = yoe + era * 400
+    DIM yoe AS DOUBLE = (doe - doe \ 1460 + doe \ 36524 - doe \ 146096) \ 365
+    DIM yr AS DOUBLE = yoe + era * 400
     DIM doy AS DOUBLE = doe - (365 * yoe + yoe \ 4 - yoe \ 100)
-    DIM mp AS INTEGER = (5 * doy + 2) \ 153
+    DIM mp AS DOUBLE = (5 * doy + 2) \ 153
     gDay = doy - (153 * mp + 2) \ 5 + 1
     gMonth = mp + 3
     IF mp >= 10 THEN gMonth = mp - 9
@@ -86,23 +86,23 @@ SUB CivilOf(days AS DOUBLE)
 ENDSUB
 
 ' 0 is Sunday.
-FUNC WeekdayOf(days AS INTEGER) AS INTEGER
-    DIM w AS INTEGER = (days + 4) MOD 7
+FUNC WeekdayOf(days AS DOUBLE) AS DOUBLE
+    DIM w AS DOUBLE = (days + 4) MOD 7
     IF w < 0 THEN w = w + 7
     RETURN w
 ENDFUNC
 
-FUNC MonthLength(yy AS INTEGER, mm AS DOUBLE) AS INTEGER
+FUNC MonthLength(yy AS DOUBLE, mm AS DOUBLE) AS DOUBLE
     RETURN DaysOf(yy + (mm \ 12), (mm MOD 12) + 1, 1) - DaysOf(yy, mm, 1)
 ENDFUNC
 
-FUNC Pad2$(n AS INTEGER)
+FUNC Pad2$(n AS DOUBLE)
     DIM s$ = STR$(CINT(n))
     IF LEN(s$) < 2 THEN s$ = "0" + s$
     RETURN s$
 ENDFUNC
 
-FUNC Pad4$(n AS INTEGER)
+FUNC Pad4$(n AS DOUBLE)
     DIM s$ = STR$(CINT(n))
     DO WHILE LEN(s$) < 4
         s$ = "0" + s$
@@ -111,14 +111,14 @@ FUNC Pad4$(n AS INTEGER)
 ENDFUNC
 
 ' YYYYMMDD of a day count.
-FUNC DateText$(days AS INTEGER)
+FUNC DateText$(days AS DOUBLE)
     CivilOf(days)
     RETURN Pad4$(gYear) + Pad2$(gMonth) + Pad2$(gDay)
 ENDFUNC
 
 ' YYYYMMDDTHHMMSS of seconds counted like the epoch.
 FUNC StampText$(secs AS DOUBLE)
-    DIM days AS INTEGER = FloorDiv(secs, DAY_SECS)
+    DIM days AS DOUBLE = FloorDiv(secs, DAY_SECS)
     DIM rest AS INTEGER = CINT(secs - days * DAY_SECS)
     RETURN DateText$(days) + "T" + Pad2$(rest \ 3600) + Pad2$((rest \ 60) MOD 60) + Pad2$(rest MOD 60)
 ENDFUNC
@@ -155,29 +155,29 @@ ENDFUNC
 
 ' ── components and properties ──────────────────────────────────
 
-FUNC NewComp(kind$, parent AS INTEGER) AS INTEGER
+FUNC NewComp(kind$, parent AS DOUBLE) AS DOUBLE
     PUSH(gCKind, UCASE$(kind$))
     PUSH(gCParent, parent)
     PUSH(gCFirstProp, -1)
     PUSH(gCLastProp, -1)
-    DIM comp_id AS INTEGER = LEN(gCKind) - 1
+    DIM comp_id AS DOUBLE = LEN(gCKind) - 1
     IF parent < 0 THEN
         PUSH(gCCal, comp_id)
     ELSE
-        DIM owner AS INTEGER = gCCal[parent]
+        DIM owner AS DOUBLE = gCCal[parent]
         PUSH(gCCal, owner)
     ENDIF
     RETURN comp_id
 ENDFUNC
 
-SUB AddPropRow(comp AS INTEGER, prop_name$, params$, value$)
+SUB AddPropRow(comp AS DOUBLE, prop_name$, params$, value$)
     PUSH(gPrComp, comp)
     PUSH(gPrName, UCASE$(prop_name$))
     PUSH(gPrParams, params$)
     PUSH(gPrValue, value$)
     PUSH(gPrNext, -1)
-    DIM row_id AS INTEGER = LEN(gPrComp) - 1
-    DIM last_row AS INTEGER = gCLastProp[comp]
+    DIM row_id AS DOUBLE = LEN(gPrComp) - 1
+    DIM last_row AS DOUBLE = gCLastProp[comp]
     IF last_row < 0 THEN
         gCFirstProp[comp] = row_id
     ELSE
@@ -186,9 +186,9 @@ SUB AddPropRow(comp AS INTEGER, prop_name$, params$, value$)
     gCLastProp[comp] = row_id
 ENDSUB
 
-FUNC FindProp(comp AS INTEGER, prop_name$) AS INTEGER
+FUNC FindProp(comp AS DOUBLE, prop_name$) AS DOUBLE
     DIM want$ = UCASE$(prop_name$)
-    DIM row_id AS INTEGER = gCFirstProp[comp]
+    DIM row_id AS DOUBLE = gCFirstProp[comp]
     DO WHILE row_id >= 0
         DIM have$ = gPrName[row_id]
         IF have$ = want$ THEN RETURN row_id
@@ -203,9 +203,9 @@ FUNC ParamIn$(params$, param_name$)
     DIM rest$ = params$
     DO WHILE rest$ <> ""
         DIM piece$ = ""
-        DIM in_quotes AS INTEGER = 0
+        DIM in_quotes AS DOUBLE = 0
         DIM k AS INTEGER = 0
-        DIM cut AS INTEGER = LEN(rest$)
+        DIM cut AS DOUBLE = LEN(rest$)
         FOR k = 0 TO LEN(rest$) - 1
             DIM ch$ = MID$(rest$, k, 1)
             IF ch$ = CHR$(34) THEN in_quotes = 1 - in_quotes
@@ -233,7 +233,7 @@ FUNC ParamIn$(params$, param_name$)
 ENDFUNC
 
 ' Reads .ics text into components; answers the handle of its first calendar.
-FUNC ParseText(src$) AS INTEGER
+FUNC ParseText(src$) AS DOUBLE
     DIM body$ = src$
     IF LEFT$(body$, 3) = CHR$(239) + CHR$(187) + CHR$(191) THEN body$ = MID$(body$, 3, LEN(body$))
     body$ = REPLACE$(body$, CHR$(13) + CHR$(10), CHR$(10))
@@ -241,16 +241,16 @@ FUNC ParseText(src$) AS INTEGER
     body$ = REPLACE$(body$, CHR$(10) + " ", "")
     body$ = REPLACE$(body$, CHR$(10) + CHR$(9), "")
     DIM rows AS ARRAY = SPLIT(body$, CHR$(10))
-    DIM current AS INTEGER = -1
-    DIM first_cal AS INTEGER = -1
+    DIM current AS DOUBLE = -1
+    DIM first_cal AS DOUBLE = -1
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rows) - 1
         DIM text_row$ = rows[k]
         IF TRIM$(text_row$) <> "" THEN
-            DIM colon AS INTEGER = CINT(INSTR(text_row$, ":"))
+            DIM colon AS DOUBLE = CINT(INSTR(text_row$, ":"))
             DIM quote_at AS INTEGER = CINT(INSTR(text_row$, CHR$(34)))
             IF quote_at >= 0 ANDALSO quote_at < colon THEN
-                DIM in_quotes AS INTEGER = 0
+                DIM in_quotes AS DOUBLE = 0
                 DIM j AS INTEGER = 0
                 colon = -1
                 FOR j = 0 TO LEN(text_row$) - 1
@@ -316,7 +316,7 @@ SUB LoadNamedZones()
     ENDIF
 ENDSUB
 
-SUB AddRule(month_no AS DOUBLE, ord AS DOUBLE, wday AS INTEGER, day_no AS DOUBLE, time_secs AS DOUBLE, from_secs AS DOUBLE, to_secs AS DOUBLE, since_year AS DOUBLE)
+SUB AddRule(month_no AS DOUBLE, ord AS DOUBLE, wday AS DOUBLE, day_no AS DOUBLE, time_secs AS DOUBLE, from_secs AS DOUBLE, to_secs AS DOUBLE, since_year AS DOUBLE)
     PUSH(gRMonth, month_no)
     PUSH(gROrd, ord)
     PUSH(gRWday, wday)
@@ -337,7 +337,7 @@ FUNC OffsetSecs(text_in$) AS DOUBLE
     RETURN sign_mult * secs
 ENDFUNC
 
-FUNC WeekdayNo(code$) AS INTEGER
+FUNC WeekdayNo(code$) AS DOUBLE
     DIM names$ = "SUMOTUWETHFRSA"
     DIM at AS INTEGER = CINT(INSTR(names$, UCASE$(code$)))
     IF at < 0 THEN RETURN -1
@@ -359,7 +359,7 @@ ENDFUNC
 
 ' The rules of a zone as "first,count" in the rule rows, from the calendar's
 ' VTIMEZONE when it has one, else from the named zones; "" when unknown.
-FUNC ZoneKey$(cal AS INTEGER, tzid$)
+FUNC ZoneKey$(cal AS DOUBLE, tzid$)
     DIM zone$ = TRIM$(tzid$)
     IF LEFT$(zone$, 1) = CHR$(34) ANDALSO RIGHT$(zone$, 1) = CHR$(34) ANDALSO LEN(zone$) >= 2 THEN zone$ = MID$(zone$, 1, LEN(zone$) - 2)
     IF zone$ = "" THEN RETURN ""
@@ -373,20 +373,20 @@ FUNC ZoneKey$(cal AS INTEGER, tzid$)
     IF cal >= 0 THEN
         FOR k = 0 TO LEN(gCKind) - 1
             DIM kind$ = gCKind[k]
-            DIM kcal AS INTEGER = gCCal[k]
+            DIM kcal AS DOUBLE = gCCal[k]
             IF kind$ = "VTIMEZONE" ANDALSO kcal = cal THEN
-                DIM tz_row AS INTEGER = FindProp(k, "TZID")
+                DIM tz_row AS DOUBLE = FindProp(k, "TZID")
                 DIM tz_have$ = ""
                 IF tz_row >= 0 THEN tz_have$ = gPrValue[tz_row]
                 IF tz_have$ = zone$ ANDALSO LEN(gRMonth) = first_rule THEN
                     DIM j AS INTEGER = 0
                     FOR j = 0 TO LEN(gCKind) - 1
-                        DIM sub_parent AS INTEGER = gCParent[j]
+                        DIM sub_parent AS DOUBLE = gCParent[j]
                         DIM sub_kind$ = gCKind[j]
                         IF sub_parent = k ANDALSO (sub_kind$ = "STANDARD" ORELSE sub_kind$ = "DAYLIGHT") THEN
-                            DIM start_row AS INTEGER = FindProp(j, "DTSTART")
-                            DIM from_row AS INTEGER = FindProp(j, "TZOFFSETFROM")
-                            DIM to_row AS INTEGER = FindProp(j, "TZOFFSETTO")
+                            DIM start_row AS DOUBLE = FindProp(j, "DTSTART")
+                            DIM from_row AS DOUBLE = FindProp(j, "TZOFFSETFROM")
+                            DIM to_row AS DOUBLE = FindProp(j, "TZOFFSETTO")
                             IF start_row >= 0 ANDALSO to_row >= 0 THEN
                                 DIM dts$ = gPrValue[start_row]
                                 DIM to_secs AS DOUBLE = OffsetSecs(gPrValue[to_row])
@@ -398,8 +398,8 @@ FUNC ZoneKey$(cal AS INTEGER, tzid$)
                                 DIM time_secs AS DOUBLE = 0
                                 IF LEN(dts$) >= 15 THEN time_secs = VAL(MID$(dts$, 9, 2)) * 3600 + VAL(MID$(dts$, 11, 2)) * 60 + VAL(MID$(dts$, 13, 2))
                                 DIM ord AS DOUBLE = 0
-                                DIM wday AS INTEGER = 0
-                                DIM rrule_row AS INTEGER = FindProp(j, "RRULE")
+                                DIM wday AS DOUBLE = 0
+                                DIM rrule_row AS DOUBLE = FindProp(j, "RRULE")
                                 IF rrule_row >= 0 THEN
                                     DIM rr$ = gPrValue[rrule_row]
                                     DIM bymonth$ = RulePart$(rr$, "BYMONTH")
@@ -451,7 +451,7 @@ ENDFUNC
 
 ' The local second (in the offset before the change) a rule changes the
 ' clock in a year, or a very small number when it does not change it then.
-FUNC RuleLocal(r AS DOUBLE, yy AS INTEGER) AS DOUBLE
+FUNC RuleLocal(r AS DOUBLE, yy AS DOUBLE) AS DOUBLE
     DIM since_year AS DOUBLE = gRSince[r]
     IF yy < since_year THEN RETURN -1E+18
     DIM ord AS DOUBLE = gROrd[r]
@@ -462,13 +462,13 @@ FUNC RuleLocal(r AS DOUBLE, yy AS INTEGER) AS DOUBLE
     ELSEIF ord = 9 THEN
         day_no = gRDay[r]
     ELSE
-        DIM wday AS INTEGER = gRWday[r]
-        DIM first_day AS INTEGER = DaysOf(yy, month_no, 1)
+        DIM wday AS DOUBLE = gRWday[r]
+        DIM first_day AS DOUBLE = DaysOf(yy, month_no, 1)
         IF ord > 0 THEN
             day_no = 1 + ((wday - WeekdayOf(first_day) + 7) MOD 7) + (ord - 1) * 7
         ELSE
-            DIM last_no AS INTEGER = MonthLength(yy, month_no)
-            DIM last_day AS INTEGER = first_day + last_no - 1
+            DIM last_no AS DOUBLE = MonthLength(yy, month_no)
+            DIM last_day AS DOUBLE = first_day + last_no - 1
             day_no = last_no - ((WeekdayOf(last_day) - wday + 7) MOD 7) + (ord + 1) * 7
         ENDIF
     ENDIF
@@ -477,19 +477,19 @@ ENDFUNC
 
 ' The offset in seconds of a zone at a UTC instant (local$ = 0) or at a
 ' wall-clock second (from_local = 1).
-FUNC ZoneOffsetAt(zone_key$, secs AS DOUBLE, from_local AS INTEGER) AS DOUBLE
+FUNC ZoneOffsetAt(zone_key$, secs AS DOUBLE, from_local AS DOUBLE) AS DOUBLE
     IF zone_key$ = "" THEN RETURN 0
     DIM comma AS INTEGER = CINT(INSTR(zone_key$, ","))
     DIM first_rule AS DOUBLE = VAL(LEFT$(zone_key$, comma))
     DIM n_rules AS DOUBLE = VAL(MID$(zone_key$, comma + 1, LEN(zone_key$)))
     CivilOf(FloorDiv(secs, DAY_SECS))
-    DIM yy AS INTEGER = gYear
+    DIM yy AS DOUBLE = gYear
     DIM best AS DOUBLE = -1E+19
     DIM best_to AS DOUBLE = 0
     DIM earliest AS DOUBLE = 1E+19
     DIM earliest_from AS DOUBLE = 0
-    DIM yr AS INTEGER = 0
-    DIM r AS INTEGER = 0
+    DIM yr AS DOUBLE = 0
+    DIM r AS DOUBLE = 0
     FOR yr = yy - 1 TO yy
         FOR r = first_rule TO first_rule + n_rules - 1
             DIM at_local AS DOUBLE = RuleLocal(r, yr)
@@ -548,7 +548,7 @@ ENDFUNC
 ' The instant of a value: Z is UTC, a TZID is read in that zone, a floating
 ' time is read locally. A date with no time stays a UTC midnight - all-day
 ' components carry no clock to float.
-FUNC InstantOf(cal AS INTEGER, value$, tzid$) AS DOUBLE
+FUNC InstantOf(cal AS DOUBLE, value$, tzid$) AS DOUBLE
     DIM v$ = TRIM$(value$)
     DIM local AS DOUBLE = LocalSecs(v$)
     IF LEN(v$) < 15 ORELSE RIGHT$(v$, 1) = "Z" THEN RETURN local
@@ -585,20 +585,20 @@ ENDFUNC
 ' ── reading ────────────────────────────────────────────────────
 
 ' Reads .ics text; answers the calendar's handle.
-EXPORT FUNC PARSE(src$) AS INTEGER
+EXPORT FUNC PARSE(src$) AS DOUBLE
     RETURN ParseText(src$)
 ENDFUNC
 
-EXPORT FUNC PARSEFILE(file_path$) AS INTEGER
+EXPORT FUNC PARSEFILE(file_path$) AS DOUBLE
     RETURN ParseText(TXTREADER$(file_path$))
 ENDFUNC
 
-FUNC ChildrenOf(comp AS INTEGER, kind$) AS ARRAY
+FUNC ChildrenOf(comp AS DOUBLE, kind$) AS ARRAY
     DIM out AS ARRAY = []
     DIM want$ = UCASE$(kind$)
-    DIM k AS INTEGER = 0
+    DIM k AS DOUBLE = 0
     FOR k = comp + 1 TO LEN(gCKind) - 1
-        DIM up AS INTEGER = gCParent[k]
+        DIM up AS DOUBLE = gCParent[k]
         IF up = comp THEN
             DIM have$ = gCKind[k]
             IF want$ = "" ORELSE have$ = want$ THEN PUSH(out, k)
@@ -608,57 +608,57 @@ FUNC ChildrenOf(comp AS INTEGER, kind$) AS ARRAY
 ENDFUNC
 
 ' The components right inside the calendar, only those of a kind when given.
-EXPORT FUNC COMPONENTS(cal AS INTEGER, kind$ = "") AS ARRAY
+EXPORT FUNC COMPONENTS(cal AS DOUBLE, kind$ = "") AS ARRAY
     RETURN ChildrenOf(CINT(cal), kind$)
 ENDFUNC
 
-EXPORT FUNC EVENTS(cal AS INTEGER) AS ARRAY
+EXPORT FUNC EVENTS(cal AS DOUBLE) AS ARRAY
     RETURN ChildrenOf(CINT(cal), "VEVENT")
 ENDFUNC
 
-EXPORT FUNC TODOS(cal AS INTEGER) AS ARRAY
+EXPORT FUNC TODOS(cal AS DOUBLE) AS ARRAY
     RETURN ChildrenOf(CINT(cal), "VTODO")
 ENDFUNC
 
 ' The components inside another one: the VALARMs of an event.
-EXPORT FUNC CHILDREN(cal AS INTEGER, comp AS INTEGER, kind$ = "") AS ARRAY
+EXPORT FUNC CHILDREN(cal AS DOUBLE, comp AS DOUBLE, kind$ = "") AS ARRAY
     RETURN ChildrenOf(CINT(comp), kind$)
 ENDFUNC
 
-EXPORT FUNC KIND$(cal AS INTEGER, comp AS INTEGER)
+EXPORT FUNC KIND$(cal AS DOUBLE, comp AS DOUBLE)
     DIM kind$ = gCKind[CINT(comp)]
     RETURN kind$
 ENDFUNC
 
-EXPORT FUNC HAS(cal AS INTEGER, comp AS INTEGER, prop_name$) AS BOOLEAN
+EXPORT FUNC HAS(cal AS DOUBLE, comp AS DOUBLE, prop_name$) AS BOOLEAN
     RETURN FindProp(CINT(comp), prop_name$) >= 0
 ENDFUNC
 
 ' A property's value, text unescaped (\n, \, and \; resolved).
-EXPORT FUNC PROP$(cal AS INTEGER, comp AS INTEGER, prop_name$, fallback$ = "")
-    DIM row_id AS INTEGER = FindProp(CINT(comp), prop_name$)
+EXPORT FUNC PROP$(cal AS DOUBLE, comp AS DOUBLE, prop_name$, fallback$ = "")
+    DIM row_id AS DOUBLE = FindProp(CINT(comp), prop_name$)
     IF row_id < 0 THEN RETURN fallback$
     DIM value$ = gPrValue[row_id]
     IF IsTextProp(UCASE$(prop_name$)) THEN RETURN Unescape$(value$)
     RETURN value$
 ENDFUNC
 
-FUNC RawOf$(comp AS INTEGER, prop_name$)
-    DIM row_id AS INTEGER = FindProp(comp, prop_name$)
+FUNC RawOf$(comp AS DOUBLE, prop_name$)
+    DIM row_id AS DOUBLE = FindProp(comp, prop_name$)
     IF row_id < 0 THEN RETURN ""
     DIM value$ = gPrValue[row_id]
     RETURN value$
 ENDFUNC
 
 ' A property's value as written in the file.
-EXPORT FUNC RAW$(cal AS INTEGER, comp AS INTEGER, prop_name$)
+EXPORT FUNC RAW$(cal AS DOUBLE, comp AS DOUBLE, prop_name$)
     RETURN RawOf$(CINT(comp), prop_name$)
 ENDFUNC
 
 ' One parameter of the first line that carries the property. A property that
 ' repeats has a parameter per line, which PARAMS answers.
-EXPORT FUNC PARAM$(cal AS INTEGER, comp AS INTEGER, prop_name$, param_name$, fallback$ = "")
-    DIM row_id AS INTEGER = FindProp(CINT(comp), prop_name$)
+EXPORT FUNC PARAM$(cal AS DOUBLE, comp AS DOUBLE, prop_name$, param_name$, fallback$ = "")
+    DIM row_id AS DOUBLE = FindProp(CINT(comp), prop_name$)
     IF row_id < 0 THEN RETURN fallback$
     DIM params$ = gPrParams[row_id]
     DIM found$ = ParamIn$(params$, param_name$)
@@ -666,10 +666,10 @@ EXPORT FUNC PARAM$(cal AS INTEGER, comp AS INTEGER, prop_name$, param_name$, fal
     RETURN found$
 ENDFUNC
 
-FUNC ParamsOf(comp AS INTEGER, prop_name$, param_name$) AS ARRAY
+FUNC ParamsOf(comp AS DOUBLE, prop_name$, param_name$) AS ARRAY
     DIM out AS ARRAY = []
     DIM want$ = UCASE$(prop_name$)
-    DIM row_id AS INTEGER = gCFirstProp[comp]
+    DIM row_id AS DOUBLE = gCFirstProp[comp]
     DO WHILE row_id >= 0
         IF gPrName[row_id] = want$ THEN
             DIM params$ = gPrParams[row_id]
@@ -683,15 +683,15 @@ ENDFUNC
 ' One parameter of every line of a repeating property (the CN of each
 ' ATTENDEE), in the order VALUES answers. A line that does not carry the
 ' parameter contributes an empty string, so the two arrays stay aligned.
-EXPORT FUNC PARAMS(cal AS INTEGER, comp AS INTEGER, prop_name$, param_name$) AS ARRAY
+EXPORT FUNC PARAMS(cal AS DOUBLE, comp AS DOUBLE, prop_name$, param_name$) AS ARRAY
     RETURN ParamsOf(CINT(comp), prop_name$, param_name$)
 ENDFUNC
 
-FUNC ValuesOf(comp AS INTEGER, prop_name$) AS ARRAY
+FUNC ValuesOf(comp AS DOUBLE, prop_name$) AS ARRAY
     DIM out AS ARRAY = []
     DIM want$ = UCASE$(prop_name$)
     DIM text_prop AS BOOLEAN = IsTextProp(want$)
-    DIM row_id AS INTEGER = gCFirstProp[comp]
+    DIM row_id AS DOUBLE = gCFirstProp[comp]
     DO WHILE row_id >= 0
         DIM have$ = gPrName[row_id]
         IF have$ = want$ THEN
@@ -705,12 +705,12 @@ FUNC ValuesOf(comp AS INTEGER, prop_name$) AS ARRAY
 ENDFUNC
 
 ' Every value of a property that repeats (ATTENDEE, EXDATE), in order.
-EXPORT FUNC VALUES(cal AS INTEGER, comp AS INTEGER, prop_name$) AS ARRAY
+EXPORT FUNC VALUES(cal AS DOUBLE, comp AS DOUBLE, prop_name$) AS ARRAY
     RETURN ValuesOf(CINT(comp), prop_name$)
 ENDFUNC
 
-FUNC TimeOfProp(comp AS INTEGER, prop_name$) AS DOUBLE
-    DIM row_id AS INTEGER = FindProp(comp, prop_name$)
+FUNC TimeOfProp(comp AS DOUBLE, prop_name$) AS DOUBLE
+    DIM row_id AS DOUBLE = FindProp(comp, prop_name$)
     IF row_id < 0 THEN THROW "ICAL: no " + UCASE$(prop_name$) + " in the " + gCKind[comp]
     DIM params$ = gPrParams[row_id]
     DIM value$ = gPrValue[row_id]
@@ -718,38 +718,38 @@ FUNC TimeOfProp(comp AS INTEGER, prop_name$) AS DOUBLE
 ENDFUNC
 
 ' The instant of a date or date-time property (DTSTAMP, DUE, CREATED...).
-EXPORT FUNC TIMEOF(cal AS INTEGER, comp AS INTEGER, prop_name$) AS DOUBLE
+EXPORT FUNC TIMEOF(cal AS DOUBLE, comp AS DOUBLE, prop_name$) AS DOUBLE
     RETURN TimeOfProp(CINT(comp), prop_name$)
 ENDFUNC
 
-FUNC IsAllDay(comp AS INTEGER) AS BOOLEAN
-    DIM row_id AS INTEGER = FindProp(comp, "DTSTART")
+FUNC IsAllDay(comp AS DOUBLE) AS BOOLEAN
+    DIM row_id AS DOUBLE = FindProp(comp, "DTSTART")
     IF row_id < 0 THEN RETURN FALSE
     DIM value$ = gPrValue[row_id]
     RETURN LEN(TRIM$(value$)) = 8
 ENDFUNC
 
 ' Whether a component starts on a date rather than at a time.
-EXPORT FUNC ALLDAY(cal AS INTEGER, comp AS INTEGER) AS BOOLEAN
+EXPORT FUNC ALLDAY(cal AS DOUBLE, comp AS DOUBLE) AS BOOLEAN
     RETURN IsAllDay(CINT(comp))
 ENDFUNC
 
-EXPORT FUNC STARTAT(cal AS INTEGER, comp AS INTEGER) AS DOUBLE
+EXPORT FUNC STARTAT(cal AS DOUBLE, comp AS DOUBLE) AS DOUBLE
     RETURN TimeOfProp(CINT(comp), "DTSTART")
 ENDFUNC
 
-FUNC EndOf(comp AS INTEGER) AS DOUBLE
+FUNC EndOf(comp AS DOUBLE) AS DOUBLE
     IF FindProp(comp, "DTEND") >= 0 THEN RETURN TimeOfProp(comp, "DTEND")
     IF FindProp(comp, "DUE") >= 0 THEN RETURN TimeOfProp(comp, "DUE")
     DIM begins AS DOUBLE = TimeOfProp(comp, "DTSTART")
-    DIM dur_row AS INTEGER = FindProp(comp, "DURATION")
+    DIM dur_row AS DOUBLE = FindProp(comp, "DURATION")
     IF dur_row >= 0 THEN RETURN begins + DurationSecs(gPrValue[dur_row])
     IF IsAllDay(comp) THEN RETURN begins + DAY_SECS
     RETURN begins
 ENDFUNC
 
 ' DTEND, else DUE, else DTSTART with DURATION; a day after an all-day start.
-EXPORT FUNC ENDAT(cal AS INTEGER, comp AS INTEGER) AS DOUBLE
+EXPORT FUNC ENDAT(cal AS DOUBLE, comp AS DOUBLE) AS DOUBLE
     RETURN EndOf(CINT(comp))
 ENDFUNC
 
@@ -778,10 +778,10 @@ ENDFUNC
 
 ' The days of one month a rule picks: BYMONTHDAY (negative from the end),
 ' BYDAY with or without an ordinal, both together, or the start's day.
-FUNC MonthPicks(yy AS INTEGER, mm AS DOUBLE, bymonthday AS ARRAY, byday_ord AS ARRAY, byday_wday AS ARRAY, start_day AS INTEGER) AS ARRAY
+FUNC MonthPicks(yy AS DOUBLE, mm AS DOUBLE, bymonthday AS ARRAY, byday_ord AS ARRAY, byday_wday AS ARRAY, start_day AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = []
-    DIM first_day AS INTEGER = DaysOf(yy, mm, 1)
-    DIM n_days AS INTEGER = MonthLength(yy, mm)
+    DIM first_day AS DOUBLE = DaysOf(yy, mm, 1)
+    DIM n_days AS DOUBLE = MonthLength(yy, mm)
     DIM d AS INTEGER = 0
     DIM k AS INTEGER = 0
     IF LEN(bymonthday) = 0 ANDALSO LEN(byday_wday) = 0 THEN
@@ -789,16 +789,16 @@ FUNC MonthPicks(yy AS INTEGER, mm AS DOUBLE, bymonthday AS ARRAY, byday_ord AS A
         RETURN out
     ENDIF
     FOR d = 1 TO n_days
-        DIM day_id AS INTEGER = first_day + d - 1
+        DIM day_id AS DOUBLE = first_day + d - 1
         DIM keep AS INTEGER = 1
         IF LEN(bymonthday) > 0 THEN
             IF NOT (InList(bymonthday, d) ORELSE InList(bymonthday, d - n_days - 1)) THEN keep = 0
         ENDIF
         IF keep = 1 ANDALSO LEN(byday_wday) > 0 THEN
-            DIM wd AS INTEGER = WeekdayOf(day_id)
+            DIM wd AS DOUBLE = WeekdayOf(day_id)
             DIM hit AS INTEGER = 0
             FOR k = 0 TO LEN(byday_wday) - 1
-                DIM want_wd AS INTEGER = byday_wday[k]
+                DIM want_wd AS DOUBLE = byday_wday[k]
                 DIM want_ord AS DOUBLE = byday_ord[k]
                 IF want_wd = wd THEN
                     IF want_ord = 0 THEN
@@ -824,7 +824,7 @@ FUNC PickSetPos(picks AS ARRAY, bysetpos AS ARRAY) AS ARRAY
     DIM k AS INTEGER = 0
     FOR k = 0 TO n_picks - 1
         IF InList(bysetpos, k + 1) ORELSE InList(bysetpos, k - n_picks) THEN
-            DIM one AS INTEGER = picks[k]
+            DIM one AS DOUBLE = picks[k]
             PUSH(out, one)
         ENDIF
     NEXT k
@@ -834,7 +834,7 @@ ENDFUNC
 ' The wall-clock starts a rule produces from a wall-clock start, up to
 ' (not including) the wall-clock second stop_local and at most `limit`
 ' of them; DTSTART counts as the first.
-FUNC ExpandLocal(rule$, start_local AS DOUBLE, stop_local AS DOUBLE, until_local AS DOUBLE, limit AS INTEGER) AS ARRAY
+FUNC ExpandLocal(rule$, start_local AS DOUBLE, stop_local AS DOUBLE, until_local AS DOUBLE, limit AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = []
     DIM freq$ = RulePart$(rule$, "FREQ")
     DIM interval AS DOUBLE = 1
@@ -857,15 +857,15 @@ FUNC ExpandLocal(rule$, start_local AS DOUBLE, stop_local AS DOUBLE, until_local
             PUSH(byday_ord, VAL(LEFT$(code$, LEN(code$) - 2)))
         NEXT k
     ENDIF
-    DIM wkst AS INTEGER = 1
+    DIM wkst AS DOUBLE = 1
     IF RulePart$(rule$, "WKST") <> "" THEN wkst = WeekdayNo(RulePart$(rule$, "WKST"))
-    DIM start_days AS INTEGER = FloorDiv(start_local, DAY_SECS)
+    DIM start_days AS DOUBLE = FloorDiv(start_local, DAY_SECS)
     DIM tod AS DOUBLE = start_local - start_days * DAY_SECS
     CivilOf(start_days)
-    DIM y0 AS INTEGER = gYear
-    DIM m0 AS INTEGER = gMonth
-    DIM d0 AS INTEGER = gDay
-    DIM wd0 AS INTEGER = WeekdayOf(start_days)
+    DIM y0 AS DOUBLE = gYear
+    DIM m0 AS DOUBLE = gMonth
+    DIM d0 AS DOUBLE = gDay
+    DIM wd0 AS DOUBLE = WeekdayOf(start_days)
     PUSH(out, start_local)
     DIM produced AS INTEGER = 1
     DIM period AS INTEGER = 0
@@ -891,7 +891,7 @@ FUNC ExpandLocal(rule$, start_local AS DOUBLE, stop_local AS DOUBLE, until_local
             ELSE
                 DIM offs AS ARRAY = []
                 FOR k = 0 TO LEN(byday_wday) - 1
-                    DIM wdk AS INTEGER = byday_wday[k]
+                    DIM wdk AS DOUBLE = byday_wday[k]
                     PUSH(offs, (wdk - wkst + 7) MOD 7)
                 NEXT k
                 DIM o AS INTEGER = 0
@@ -910,11 +910,11 @@ FUNC ExpandLocal(rule$, start_local AS DOUBLE, stop_local AS DOUBLE, until_local
             ENDIF
         ELSEIF freq$ = "MONTHLY" THEN
             DIM month_index AS DOUBLE = (y0 * 12 + m0 - 1) + period * interval
-            DIM per_year AS INTEGER = month_index \ 12
+            DIM per_year AS DOUBLE = month_index \ 12
             DIM pm AS DOUBLE = month_index MOD 12 + 1
             IF LEN(bymonth) = 0 ORELSE InList(bymonth, pm) THEN picks = MonthPicks(per_year, pm, bymonthday, byday_ord, byday_wday, d0)
         ELSE
-            DIM year_no AS INTEGER = y0 + period * interval
+            DIM year_no AS DOUBLE = y0 + period * interval
             DIM months AS ARRAY = bymonth
             IF LEN(months) = 0 THEN
                 months = []
@@ -925,7 +925,7 @@ FUNC ExpandLocal(rule$, start_local AS DOUBLE, stop_local AS DOUBLE, until_local
                 IF InList(months, mi) THEN
                     DIM month_picks AS ARRAY = MonthPicks(year_no, mi, bymonthday, byday_ord, byday_wday, d0)
                     FOR k = 0 TO LEN(month_picks) - 1
-                        DIM mp AS INTEGER = month_picks[k]
+                        DIM mp AS DOUBLE = month_picks[k]
                         PUSH(picks, mp)
                     NEXT k
                 ENDIF
@@ -980,10 +980,10 @@ EXPORT FUNC RRULE(rule$, first_start AS DOUBLE, t_from AS DOUBLE, t_to AS DOUBLE
     RETURN out
 ENDFUNC
 
-FUNC OccurrencesOf(comp AS INTEGER, t_from AS DOUBLE, t_to AS DOUBLE) AS ARRAY
+FUNC OccurrencesOf(comp AS DOUBLE, t_from AS DOUBLE, t_to AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = []
-    DIM cal AS INTEGER = gCCal[comp]
-    DIM start_row AS INTEGER = FindProp(comp, "DTSTART")
+    DIM cal AS DOUBLE = gCCal[comp]
+    DIM start_row AS DOUBLE = FindProp(comp, "DTSTART")
     IF start_row < 0 THEN RETURN out
     DIM start_value$ = TRIM$(gPrValue[start_row])
     DIM start_params$ = gPrParams[start_row]
@@ -997,7 +997,7 @@ FUNC OccurrencesOf(comp AS INTEGER, t_from AS DOUBLE, t_to AS DOUBLE) AS ARRAY
     DIM begins AS DOUBLE = TimeOfProp(comp, "DTSTART")
     DIM length AS DOUBLE = EndOf(comp) - begins
     DIM start_local AS DOUBLE = LocalSecs(start_value$)
-    DIM rrule_row AS INTEGER = FindProp(comp, "RRULE")
+    DIM rrule_row AS DOUBLE = FindProp(comp, "RRULE")
     DIM starts AS ARRAY = []
     DIM k AS INTEGER = 0
     IF rrule_row < 0 THEN
@@ -1026,7 +1026,7 @@ FUNC OccurrencesOf(comp AS INTEGER, t_from AS DOUBLE, t_to AS DOUBLE) AS ARRAY
         NEXT k
     ENDIF
     ' dates added by RDATE
-    DIM row_id AS INTEGER = gCFirstProp[comp]
+    DIM row_id AS DOUBLE = gCFirstProp[comp]
     DO WHILE row_id >= 0
         DIM row_name$ = gPrName[row_id]
         IF row_name$ = "RDATE" THEN
@@ -1062,7 +1062,7 @@ FUNC OccurrencesOf(comp AS INTEGER, t_from AS DOUBLE, t_to AS DOUBLE) AS ARRAY
         DIM uid$ = RawOf$(comp, "UID")
         DIM siblings AS ARRAY = ChildrenOf(gCParent[comp], gCKind[comp])
         FOR k = 0 TO LEN(siblings) - 1
-            DIM sib AS INTEGER = siblings[k]
+            DIM sib AS DOUBLE = siblings[k]
             IF sib <> comp ANDALSO FindProp(sib, "RECURRENCE-ID") >= 0 THEN
                 IF RawOf$(sib, "UID") = uid$ THEN PUSH(gone, TimeOfProp(sib, "RECURRENCE-ID"))
             ENDIF
@@ -1083,14 +1083,14 @@ ENDFUNC
 ' The starts of a component's occurrences that overlap [from, to): its
 ' RRULE and RDATE, less EXDATE and the occurrences moved by a component
 ' with the same UID and a RECURRENCE-ID.
-EXPORT FUNC OCCURRENCES(cal AS INTEGER, comp AS INTEGER, t_from AS DOUBLE, t_to AS DOUBLE) AS ARRAY
+EXPORT FUNC OCCURRENCES(cal AS DOUBLE, comp AS DOUBLE, t_from AS DOUBLE, t_to AS DOUBLE) AS ARRAY
     RETURN OccurrencesOf(CINT(comp), t_from, t_to)
 ENDFUNC
 
 ' Every event occurrence overlapping [from, to) as a DF frame with the
 ' columns start, end, summary, uid and event (the component), in order of
 ' start.
-EXPORT FUNC EXPAND(cal AS INTEGER, t_from AS INTEGER, t_to AS INTEGER) AS MAP
+EXPORT FUNC EXPAND(cal AS DOUBLE, t_from AS DOUBLE, t_to AS DOUBLE) AS MAP
     DIM c AS INTEGER = CINT(cal)
     DIM raw_start AS ARRAY = []
     DIM raw_end AS ARRAY = []
@@ -1102,7 +1102,7 @@ EXPORT FUNC EXPAND(cal AS INTEGER, t_from AS INTEGER, t_to AS INTEGER) AS MAP
     DIM k AS INTEGER = 0
     DIM j AS INTEGER = 0
     FOR k = 0 TO LEN(event_ids) - 1
-        DIM ev AS INTEGER = event_ids[k]
+        DIM ev AS DOUBLE = event_ids[k]
         DIM starts AS ARRAY = OccurrencesOf(ev, t_from, t_to)
         IF LEN(starts) > 0 THEN
             DIM length AS DOUBLE = EndOf(ev) - TimeOfProp(ev, "DTSTART")
@@ -1127,7 +1127,7 @@ EXPORT FUNC EXPAND(cal AS INTEGER, t_from AS INTEGER, t_to AS INTEGER) AS MAP
     DIM col_event AS ARRAY = []
     FOR k = 0 TO LEN(sorted_keys) - 1
         DIM sk$ = sorted_keys[k]
-        DIM bar_at AS INTEGER = LEN(sk$) - 1
+        DIM bar_at AS DOUBLE = LEN(sk$) - 1
         DO WHILE bar_at > 0 ANDALSO MID$(sk$, bar_at, 1) <> "|"
             bar_at = bar_at - 1
         LOOP
@@ -1136,7 +1136,7 @@ EXPORT FUNC EXPAND(cal AS INTEGER, t_from AS INTEGER, t_to AS INTEGER) AS MAP
         DIM v_end AS DOUBLE = raw_end[src]
         DIM v_summary$ = raw_summary[src]
         DIM v_uid$ = raw_uid[src]
-        DIM v_event AS INTEGER = raw_event[src]
+        DIM v_event AS DOUBLE = raw_event[src]
         PUSH(col_start, v_start)
         PUSH(col_end, v_end)
         PUSH(col_summary, v_summary$)
@@ -1157,8 +1157,8 @@ ENDFUNC
 
 ' ── writing ────────────────────────────────────────────────────
 
-FUNC NewCal(prodid$) AS INTEGER
-    DIM cal AS INTEGER = NewComp("VCALENDAR", -1)
+FUNC NewCal(prodid$) AS DOUBLE
+    DIM cal AS DOUBLE = NewComp("VCALENDAR", -1)
     AddPropRow(cal, "VERSION", "", "2.0")
     AddPropRow(cal, "PRODID", "", prodid$)
     AddPropRow(cal, "CALSCALE", "", "GREGORIAN")
@@ -1166,7 +1166,7 @@ FUNC NewCal(prodid$) AS INTEGER
 ENDFUNC
 
 ' A new, empty calendar; answers its handle.
-EXPORT FUNC NEW(prodid$ = "-//jdBasic//ICAL 1.0//EN") AS INTEGER
+EXPORT FUNC NEW(prodid$ = "-//jdBasic//ICAL 1.0//EN") AS DOUBLE
     RETURN NewCal(prodid$)
 ENDFUNC
 
@@ -1181,8 +1181,8 @@ EXPORT FUNC DATETIME$(t AS DOUBLE, zone$ = "")
     RETURN StampText$(t + ZoneOffsetAt(zone_key$, t, 0))
 ENDFUNC
 
-SUB SetPropRow(comp AS INTEGER, prop_name$, value$, params$)
-    DIM row_id AS INTEGER = FindProp(comp, prop_name$)
+SUB SetPropRow(comp AS DOUBLE, prop_name$, value$, params$)
+    DIM row_id AS DOUBLE = FindProp(comp, prop_name$)
     IF row_id < 0 THEN
         AddPropRow(comp, prop_name$, params$, value$)
     ELSE
@@ -1192,33 +1192,33 @@ SUB SetPropRow(comp AS INTEGER, prop_name$, value$, params$)
 ENDSUB
 
 ' Sets a property as written (replacing the first one of that name).
-EXPORT SUB SETPROP(cal AS INTEGER, comp AS INTEGER, prop_name$, value$, params$ = "")
+EXPORT SUB SETPROP(cal AS DOUBLE, comp AS DOUBLE, prop_name$, value$, params$ = "")
     SetPropRow(CINT(comp), prop_name$, value$, params$)
 ENDSUB
 
 ' Adds a property even when one of that name is there (ATTENDEE, EXDATE).
-EXPORT SUB ADDPROP(cal AS INTEGER, comp AS INTEGER, prop_name$, value$, params$ = "")
+EXPORT SUB ADDPROP(cal AS DOUBLE, comp AS DOUBLE, prop_name$, value$, params$ = "")
     AddPropRow(CINT(comp), prop_name$, params$, value$)
 ENDSUB
 
 ' Sets a text property, escaping it.
-EXPORT SUB SETTEXT(cal AS INTEGER, comp AS INTEGER, prop_name$, text_in$)
+EXPORT SUB SETTEXT(cal AS DOUBLE, comp AS DOUBLE, prop_name$, text_in$)
     SetPropRow(CINT(comp), prop_name$, Escape$(text_in$), "")
 ENDSUB
 
 ' Adds the zone's VTIMEZONE to the calendar unless it has it.
-SUB EnsureZone(cal AS INTEGER, zone$)
+SUB EnsureZone(cal AS DOUBLE, zone$)
     DIM zone_comps AS ARRAY = ChildrenOf(cal, "VTIMEZONE")
-    DIM k AS INTEGER = 0
+    DIM k AS DOUBLE = 0
     DIM present AS INTEGER = 0
     FOR k = 0 TO LEN(zone_comps) - 1
-        DIM z AS INTEGER = zone_comps[k]
+        DIM z AS DOUBLE = zone_comps[k]
         IF RawOf$(z, "TZID") = zone$ THEN present = 1
     NEXT k
     IF present = 0 THEN
         DIM zone_key$ = ZoneKey$(-1, zone$)
         IF zone_key$ = "" THEN THROW "ICAL: no zone called " + zone$
-        DIM tz AS INTEGER = NewComp("VTIMEZONE", cal)
+        DIM tz AS DOUBLE = NewComp("VTIMEZONE", cal)
         AddPropRow(tz, "TZID", "", zone$)
         DIM comma AS INTEGER = CINT(INSTR(zone_key$, ","))
         DIM first_rule AS DOUBLE = VAL(LEFT$(zone_key$, comma))
@@ -1228,9 +1228,9 @@ SUB EnsureZone(cal AS INTEGER, zone$)
             DIM to_secs AS DOUBLE = gRTo[k]
             DIM kind$ = "STANDARD"
             IF to_secs > from_secs THEN kind$ = "DAYLIGHT"
-            DIM part AS INTEGER = NewComp(kind$, tz)
-            DIM ord AS INTEGER = gROrd[k]
-            DIM month_no AS INTEGER = gRMonth[k]
+            DIM part AS DOUBLE = NewComp(kind$, tz)
+            DIM ord AS DOUBLE = gROrd[k]
+            DIM month_no AS DOUBLE = gRMonth[k]
             DIM start_local AS DOUBLE = RuleLocal(k, 1970)
             IF start_local < -1E+17 THEN start_local = DaysOf(1970, 1, 1) * DAY_SECS
             AddPropRow(part, "DTSTART", "", StampText$(start_local))
@@ -1256,7 +1256,7 @@ FUNC NewUid$(summary$, first_start AS DOUBLE)
     RETURN LEFT$(CODEC.SHA256$(summary$ + "|" + STR$(first_start) + "|" + STR$(gUidCount)), 24) + "@jdbasic"
 ENDFUNC
 
-SUB SetTimeProp(cal AS INTEGER, comp AS INTEGER, prop_name$, t AS DOUBLE, zone$)
+SUB SetTimeProp(cal AS DOUBLE, comp AS DOUBLE, prop_name$, t AS DOUBLE, zone$)
     IF zone$ = "" THEN
         SetPropRow(comp, prop_name$, UtcStamp$(t), "")
     ELSE
@@ -1268,9 +1268,9 @@ ENDSUB
 
 ' An event from start to finish (instants), with its wall clock in zone$
 ' (a VTIMEZONE for it is added) or in UTC; answers the event.
-EXPORT FUNC ADDEVENT(cal AS INTEGER, summary$, first_start AS DOUBLE, finish AS DOUBLE, zone$ = "") AS INTEGER
+EXPORT FUNC ADDEVENT(cal AS DOUBLE, summary$, first_start AS DOUBLE, finish AS DOUBLE, zone$ = "") AS DOUBLE
     DIM c AS INTEGER = CINT(cal)
-    DIM ev AS INTEGER = NewComp("VEVENT", c)
+    DIM ev AS DOUBLE = NewComp("VEVENT", c)
     AddPropRow(ev, "UID", "", NewUid$(summary$, first_start))
     AddPropRow(ev, "DTSTAMP", "", UtcStamp$(NOW_EPOCH()))
     SetTimeProp(c, ev, "DTSTART", first_start, zone$)
@@ -1281,10 +1281,10 @@ ENDFUNC
 
 ' An all-day event over `days` days from the date of day_start (an instant
 ' whose UTC date is used); answers the event.
-EXPORT FUNC ADDALLDAY(cal AS INTEGER, summary$, day_start AS INTEGER, days AS INTEGER = 1) AS INTEGER
+EXPORT FUNC ADDALLDAY(cal AS DOUBLE, summary$, day_start AS DOUBLE, days AS DOUBLE = 1) AS DOUBLE
     DIM c AS INTEGER = CINT(cal)
-    DIM ev AS INTEGER = NewComp("VEVENT", c)
-    DIM first_day AS INTEGER = FloorDiv(day_start, DAY_SECS)
+    DIM ev AS DOUBLE = NewComp("VEVENT", c)
+    DIM first_day AS DOUBLE = FloorDiv(day_start, DAY_SECS)
     AddPropRow(ev, "UID", "", NewUid$(summary$, day_start))
     AddPropRow(ev, "DTSTAMP", "", UtcStamp$(NOW_EPOCH()))
     AddPropRow(ev, "DTSTART", "VALUE=DATE", DateText$(first_day))
@@ -1295,9 +1295,9 @@ EXPORT FUNC ADDALLDAY(cal AS INTEGER, summary$, day_start AS INTEGER, days AS IN
 ENDFUNC
 
 ' A to-do due at an instant; answers it.
-EXPORT FUNC ADDTODO(cal AS INTEGER, summary$, due AS DOUBLE, zone$ = "") AS INTEGER
+EXPORT FUNC ADDTODO(cal AS DOUBLE, summary$, due AS DOUBLE, zone$ = "") AS DOUBLE
     DIM c AS INTEGER = CINT(cal)
-    DIM todo AS INTEGER = NewComp("VTODO", c)
+    DIM todo AS DOUBLE = NewComp("VTODO", c)
     AddPropRow(todo, "UID", "", NewUid$(summary$, due))
     AddPropRow(todo, "DTSTAMP", "", UtcStamp$(NOW_EPOCH()))
     SetTimeProp(c, todo, "DUE", due, zone$)
@@ -1307,8 +1307,8 @@ EXPORT FUNC ADDTODO(cal AS INTEGER, summary$, due AS DOUBLE, zone$ = "") AS INTE
 ENDFUNC
 
 ' A reminder that shows minutes_before the start; answers the alarm.
-EXPORT FUNC ADDALARM(cal AS INTEGER, comp AS INTEGER, minutes_before AS INTEGER, text_in$ = "Reminder") AS INTEGER
-    DIM alarm AS INTEGER = NewComp("VALARM", CINT(comp))
+EXPORT FUNC ADDALARM(cal AS DOUBLE, comp AS DOUBLE, minutes_before AS DOUBLE, text_in$ = "Reminder") AS DOUBLE
+    DIM alarm AS DOUBLE = NewComp("VALARM", CINT(comp))
     AddPropRow(alarm, "ACTION", "", "DISPLAY")
     AddPropRow(alarm, "TRIGGER", "", "-PT" + STR$(CINT(minutes_before)) + "M")
     AddPropRow(alarm, "DESCRIPTION", "", Escape$(text_in$))
@@ -1320,7 +1320,7 @@ FUNC Folded$(text_row$)
     IF LEN(text_row$) <= 75 THEN RETURN text_row$ + CRLF$
     DIM cs AS ARRAY = -text_row$
     DIM out$ = ""
-    DIM used AS INTEGER = 0
+    DIM used AS DOUBLE = 0
     DIM limit AS INTEGER = 75
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(cs) - 1
@@ -1336,10 +1336,10 @@ FUNC Folded$(text_row$)
     RETURN out$ + CRLF$
 ENDFUNC
 
-FUNC CompText$(comp AS INTEGER)
+FUNC CompText$(comp AS DOUBLE)
     DIM kind$ = gCKind[comp]
     DIM out$ = "BEGIN:" + kind$ + CRLF$
-    DIM row_id AS INTEGER = gCFirstProp[comp]
+    DIM row_id AS DOUBLE = gCFirstProp[comp]
     DO WHILE row_id >= 0
         DIM row_name$ = gPrName[row_id]
         DIM row_params$ = gPrParams[row_id]
@@ -1354,7 +1354,7 @@ FUNC CompText$(comp AS INTEGER)
     DIM pass AS INTEGER = 0
     FOR pass = 0 TO 1
         FOR k = 0 TO LEN(kids) - 1
-            DIM kid AS INTEGER = kids[k]
+            DIM kid AS DOUBLE = kids[k]
             DIM kid_kind$ = gCKind[kid]
             IF (pass = 0 ANDALSO kid_kind$ = "VTIMEZONE") ORELSE (pass = 1 ANDALSO kid_kind$ <> "VTIMEZONE") THEN out$ = out$ + CompText$(kid)
         NEXT k
@@ -1364,7 +1364,7 @@ ENDFUNC
 
 ' The calendar as .ics text: CRLF line ends, lines folded at 75 octets,
 ' VTIMEZONEs first.
-EXPORT FUNC TEXT$(cal AS INTEGER)
+EXPORT FUNC TEXT$(cal AS DOUBLE)
     RETURN CompText$(CINT(cal))
 ENDFUNC
 

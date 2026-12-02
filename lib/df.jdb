@@ -135,7 +135,7 @@ EXPORT FUNC HAS(df AS MAP, name$) AS BOOLEAN
     RETURN name$ IN df{"names"}
 ENDFUNC
 
-FUNC IndexOfName(df AS MAP, name$) AS INTEGER
+FUNC IndexOfName(df AS MAP, name$) AS DOUBLE
     DIM names AS ARRAY = df{"names"}
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(names) - 1
@@ -151,7 +151,7 @@ EXPORT FUNC COL(df AS MAP, name$) AS ARRAY
 ENDFUNC
 
 ' One row as a map.
-EXPORT FUNC ROW(df AS MAP, i AS INTEGER) AS MAP
+EXPORT FUNC ROW(df AS MAP, i AS DOUBLE) AS MAP
     IF i < 0 ORELSE i >= NROWS(df) THEN THROW "DF: row " + STR$(i) + " is out of range"
     DIM names AS ARRAY = df{"names"}
     DIM cols AS ARRAY = df{"cols"}
@@ -167,7 +167,7 @@ ENDFUNC
 ' Every row as a map.
 EXPORT FUNC ROWS(df AS MAP) AS ARRAY
     DIM out AS ARRAY = []
-    DIM n AS INTEGER = NROWS(df)
+    DIM n AS DOUBLE = NROWS(df)
     DIM i AS INTEGER = 0
     FOR i = 0 TO n - 1
         PUSH(out, ROW(df, i))
@@ -179,7 +179,7 @@ ENDFUNC
 EXPORT FUNC MATRIX(df AS MAP) AS ARRAY
     DIM out AS ARRAY = []
     DIM cols AS ARRAY = df{"cols"}
-    DIM n AS INTEGER = NROWS(df)
+    DIM n AS DOUBLE = NROWS(df)
     DIM i AS INTEGER = 0
     FOR i = 0 TO n - 1
         DIM row AS ARRAY = []
@@ -194,29 +194,29 @@ EXPORT FUNC MATRIX(df AS MAP) AS ARRAY
 ENDFUNC
 
 ' Rows from the index, as many as asked; a count of 0 takes to the end.
-EXPORT FUNC SLICE(df AS MAP, start AS INTEGER, n_rows AS INTEGER = 0) AS MAP
+EXPORT FUNC SLICE(df AS MAP, start AS DOUBLE, n_rows AS DOUBLE = 0) AS MAP
     RETURN RowsFrom(df, start, n_rows)
 ENDFUNC
 
-FUNC RowsFrom(df AS MAP, start AS INTEGER, n_rows AS INTEGER) AS MAP
-    DIM n AS INTEGER = NROWS(df)
+FUNC RowsFrom(df AS MAP, start AS DOUBLE, n_rows AS DOUBLE) AS MAP
+    DIM n AS DOUBLE = NROWS(df)
     IF start < 0 THEN start = 0
-    DIM last AS INTEGER = n
+    DIM last AS DOUBLE = n
     IF n_rows > 0 ANDALSO start + n_rows < n THEN last = start + n_rows
     DIM idx AS ARRAY = []
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     FOR i = start TO last - 1
         PUSH(idx, i)
     NEXT i
     RETURN Gather(df, idx)
 ENDFUNC
 
-EXPORT FUNC HEAD(df AS MAP, n_rows AS INTEGER = 5) AS MAP
+EXPORT FUNC HEAD(df AS MAP, n_rows AS DOUBLE = 5) AS MAP
     RETURN RowsFrom(df, 0, n_rows)
 ENDFUNC
 
-EXPORT FUNC TAIL(df AS MAP, n_rows AS INTEGER = 5) AS MAP
-    DIM n AS INTEGER = NROWS(df)
+EXPORT FUNC TAIL(df AS MAP, n_rows AS DOUBLE = 5) AS MAP
+    DIM n AS DOUBLE = NROWS(df)
     IF n_rows > n THEN n_rows = n
     RETURN RowsFrom(df, n - n_rows, n_rows)
 ENDFUNC
@@ -243,7 +243,7 @@ ENDFUNC
 ' The frame with a column added or replaced: source is an array of the
 ' frame's length, or a function of the row map.
 EXPORT FUNC WITH(df AS MAP, name$, source) AS MAP
-    DIM n AS INTEGER = NROWS(df)
+    DIM n AS DOUBLE = NROWS(df)
     DIM col AS ARRAY = []
     IF TYPEOF(source) = "ARRAY" THEN
         IF LEN(source) <> n THEN THROW "DF.WITH: " + STR$(LEN(source)) + " values for " + STR$(n) + " rows"
@@ -320,7 +320,7 @@ ENDFUNC
 ' The rows for which the predicate on the row map is true.
 EXPORT FUNC FILTER(df AS MAP, pred) AS MAP
     DIM idx AS ARRAY = []
-    DIM n AS INTEGER = NROWS(df)
+    DIM n AS DOUBLE = NROWS(df)
     DIM i AS INTEGER = 0
     FOR i = 0 TO n - 1
         IF pred(ROW(df, i)) THEN PUSH(idx, i)
@@ -349,7 +349,7 @@ FUNC KeyStrings(df AS MAP, keys AS ARRAY) AS ARRAY
     FOR k = 0 TO LEN(keys) - 1
         PUSH(cols, COL(df, keys[k]))
     NEXT k
-    DIM n AS INTEGER = NROWS(df)
+    DIM n AS DOUBLE = NROWS(df)
     DIM out AS ARRAY = []
     DIM i AS INTEGER = 0
     FOR i = 0 TO n - 1
@@ -622,12 +622,12 @@ ENDFUNC
 
 ' ── output ─────────────────────────────────────────────────────
 
-EXPORT SUB WRITECSV(df AS MAP, path$, delim$ = ",", digits AS INTEGER = 0)
+EXPORT SUB WRITECSV(df AS MAP, path$, delim$ = ",", digits AS DOUBLE = 0)
     CSVWRITER path$, MATRIX(df), delim$, df{"names"}, digits
 ENDSUB
 
 ' The first rows as a CONSOLE table; n_rows 0 prints every row.
-EXPORT FUNC TEXT$(df AS MAP, n_rows AS INTEGER = 10, opts AS VARIANT = 0)
+EXPORT FUNC TEXT$(df AS MAP, n_rows AS DOUBLE = 10, opts AS VARIANT = 0)
     DIM shown AS MAP = df
     IF n_rows > 0 ANDALSO NROWS(df) > n_rows THEN shown = HEAD(df, n_rows)
     DIM table_opts AS MAP
@@ -644,6 +644,6 @@ EXPORT FUNC TEXT$(df AS MAP, n_rows AS INTEGER = 10, opts AS VARIANT = 0)
     RETURN text$
 ENDFUNC
 
-EXPORT SUB SHOW(df AS VARIANT, n_rows AS INTEGER = 10, opts AS INTEGER = 0)
+EXPORT SUB SHOW(df AS VARIANT, n_rows AS DOUBLE = 10, opts AS DOUBLE = 0)
     PRINT TEXT$(df, n_rows, opts)
 ENDSUB

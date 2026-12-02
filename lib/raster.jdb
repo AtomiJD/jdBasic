@@ -25,8 +25,8 @@ EXPORT MODULE RASTER
 IMPORT XML, IMG, TTF
 
 ' the image being drawn
-DIM gW AS INTEGER = 0
-DIM gH AS INTEGER = 0
+DIM gW AS DOUBLE = 0
+DIM gH AS DOUBLE = 0
 DIM gPix AS ARRAY = []
 
 ' the document being drawn: style rules, gradients and the element stack
@@ -63,7 +63,7 @@ FUNC IsDigit(c$) AS BOOLEAN
 ENDFUNC
 
 ' The number at the front of a text, units ignored; fallback for none.
-FUNC NumOf(s$, fallback AS INTEGER) AS DOUBLE
+FUNC NumOf(s$, fallback AS DOUBLE) AS DOUBLE
     DIM t$ = TRIM$(s$)
     IF t$ = "" THEN RETURN fallback
     DIM c$ = LEFT$(t$, 1)
@@ -165,13 +165,13 @@ SUB NamedColors()
     gNamed{"currentcolor"} = "#000000"
 ENDSUB
 
-FUNC HexVal(c$) AS INTEGER
+FUNC HexVal(c$) AS DOUBLE
     DIM p AS INTEGER = INSTR("0123456789abcdef", LCASE$(c$))
     IF p < 0 THEN RETURN 0
     RETURN p
 ENDFUNC
 
-FUNC HexByte(s$, at AS INTEGER) AS INTEGER
+FUNC HexByte(s$, at AS DOUBLE) AS DOUBLE
     RETURN HexVal(MID$(s$, at, 1)) * 16 + HexVal(MID$(s$, at + 1, 1))
 ENDFUNC
 
@@ -184,9 +184,9 @@ FUNC ParseColor(s$) AS ARRAY
     IF LEFT$(t$, 1) = "#" THEN
         DIM digits$ = MID$(t$, 1)
         IF LEN(digits$) = 3 ORELSE LEN(digits$) = 4 THEN
-            DIM r3 AS INTEGER = HexVal(MID$(digits$, 0, 1)) * 17
-            DIM g3 AS INTEGER = HexVal(MID$(digits$, 1, 1)) * 17
-            DIM b3 AS INTEGER = HexVal(MID$(digits$, 2, 1)) * 17
+            DIM r3 AS DOUBLE = HexVal(MID$(digits$, 0, 1)) * 17
+            DIM g3 AS DOUBLE = HexVal(MID$(digits$, 1, 1)) * 17
+            DIM b3 AS DOUBLE = HexVal(MID$(digits$, 2, 1)) * 17
             DIM a3 AS DOUBLE = 1.0
             IF LEN(digits$) = 4 THEN a3 = HexVal(MID$(digits$, 3, 1)) * 17 / 255
             RETURN [r3, g3, b3, a3]
@@ -298,7 +298,7 @@ ENDFUNC
 ' Adds the signed area and cover of one edge to the accumulation buffer
 ' of a box bw wide, bh high; x already lies in [0, bw], y may be outside.
 ' The row sums of the buffer are the coverage of each pixel.
-SUB AccLine(acc AS ARRAY, bw AS INTEGER, bh AS INTEGER, px0 AS DOUBLE, py0 AS DOUBLE, px1 AS DOUBLE, py1 AS DOUBLE)
+SUB AccLine(acc AS ARRAY, bw AS DOUBLE, bh AS DOUBLE, px0 AS DOUBLE, py0 AS DOUBLE, px1 AS DOUBLE, py1 AS DOUBLE)
     IF ABS(py0 - py1) < 0.000001 THEN RETURN
     DIM wind AS DOUBLE = 1.0
     DIM x0 AS DOUBLE = px0
@@ -314,17 +314,17 @@ SUB AccLine(acc AS ARRAY, bw AS INTEGER, bh AS INTEGER, px0 AS DOUBLE, py0 AS DO
     ENDIF
     DIM dxdy AS DOUBLE = (x1 - x0) / (y1 - y0)
     DIM x AS DOUBLE = x0
-    DIM row0 AS INTEGER = INT(FLOOR(y0))
+    DIM row0 AS DOUBLE = INT(FLOOR(y0))
     IF row0 < 0 THEN
         x = x - y0 * dxdy
         row0 = 0
     ENDIF
-    DIM row_end AS INTEGER = INT(CEIL(y1))
+    DIM row_end AS DOUBLE = INT(CEIL(y1))
     IF row_end > bh THEN row_end = bh
-    DIM stride AS INTEGER = bw + 2
-    DIM yy AS INTEGER = 0
+    DIM stride AS DOUBLE = bw + 2
+    DIM yy AS DOUBLE = 0
     FOR yy = row0 TO row_end - 1
-        DIM base AS INTEGER = yy * stride
+        DIM base AS DOUBLE = yy * stride
         DIM top AS DOUBLE = yy
         IF y0 > top THEN top = y0
         DIM bottom AS DOUBLE = yy + 1
@@ -346,9 +346,9 @@ SUB AccLine(acc AS ARRAY, bw AS INTEGER, bh AS INTEGER, px0 AS DOUBLE, py0 AS DO
             xb = xc
         ENDIF
         DIM xa_floor AS DOUBLE = FLOOR(xa)
-        DIM xai AS INTEGER = INT(xa_floor)
+        DIM xai AS DOUBLE = INT(xa_floor)
         DIM xb_ceil AS DOUBLE = CEIL(xb)
-        DIM xbi AS INTEGER = INT(xb_ceil)
+        DIM xbi AS DOUBLE = INT(xb_ceil)
         IF xai < gRowLo[yy] THEN gRowLo[yy] = xai
         IF xbi + 1 > gRowHi[yy] THEN gRowHi[yy] = xbi + 1
         IF xbi <= xai + 1 THEN
@@ -367,7 +367,7 @@ SUB AccLine(acc AS ARRAY, bw AS INTEGER, bh AS INTEGER, px0 AS DOUBLE, py0 AS DO
             ELSE
                 DIM a1 AS DOUBLE = s * (1.5 - xaf)
                 acc[base + xai + 1] = acc[base + xai + 1] + d * (a1 - a0)
-                DIM xi AS INTEGER = 0
+                DIM xi AS DOUBLE = 0
                 FOR xi = xai + 2 TO xbi - 2
                     acc[base + xi] = acc[base + xi] + d * s
                 NEXT xi
@@ -436,18 +436,18 @@ SUB FillPolys(polys AS ARRAY, rgba AS ARRAY, grad AS VARIANT)
         NEXT i
     NEXT k
     IF maxx <= 0 ORELSE maxy <= 0 ORELSE minx >= gW ORELSE miny >= gH THEN RETURN
-    DIM ox AS INTEGER = INT(FLOOR(minx))
-    DIM oy AS INTEGER = INT(FLOOR(miny))
+    DIM ox AS DOUBLE = INT(FLOOR(minx))
+    DIM oy AS DOUBLE = INT(FLOOR(miny))
     IF ox < 0 THEN ox = 0
     IF oy < 0 THEN oy = 0
-    DIM ex AS INTEGER = INT(CEIL(maxx))
-    DIM ey AS INTEGER = INT(CEIL(maxy))
+    DIM ex AS DOUBLE = INT(CEIL(maxx))
+    DIM ey AS DOUBLE = INT(CEIL(maxy))
     IF ex > gW THEN ex = gW
     IF ey > gH THEN ey = gH
-    DIM bw AS INTEGER = ex - ox
-    DIM bh AS INTEGER = ey - oy
+    DIM bw AS DOUBLE = ex - ox
+    DIM bh AS DOUBLE = ey - oy
     IF bw <= 0 ORELSE bh <= 0 THEN RETURN
-    DIM stride AS INTEGER = bw + 2
+    DIM stride AS DOUBLE = bw + 2
     DIM acc AS ARRAY = ZEROS(stride * bh)
     gRowLo = RESHAPE([bw + 2], [bh])
     gRowHi = RESHAPE([-1], [bh])
@@ -481,24 +481,24 @@ SUB FillPolys(polys AS ARRAY, rgba AS ARRAY, grad AS VARIANT)
     IF shape_w <= 0 THEN shape_w = 1
     IF shape_h <= 0 THEN shape_h = 1
     DIM solid AS BOOLEAN = NOT has_grad ANDALSO sa >= 0.999
-    DIM ir AS INTEGER = INT(sr + 0.5)
-    DIM ig AS INTEGER = INT(sg + 0.5)
-    DIM ib AS INTEGER = INT(sb + 0.5)
+    DIM ir AS DOUBLE = INT(sr + 0.5)
+    DIM ig AS DOUBLE = INT(sg + 0.5)
+    DIM ib AS DOUBLE = INT(sb + 0.5)
     DIM yy AS INTEGER = 0
-    DIM xx AS INTEGER = 0
+    DIM xx AS DOUBLE = 0
     FOR yy = 0 TO bh - 1
-        DIM x_lo AS INTEGER = gRowLo[yy]
-        DIM x_hi AS INTEGER = gRowHi[yy]
+        DIM x_lo AS DOUBLE = gRowLo[yy]
+        DIM x_hi AS DOUBLE = gRowHi[yy]
         IF x_hi > bw - 1 THEN x_hi = bw - 1
         IF x_lo > x_hi THEN CONTINUEFOR
         DIM run AS DOUBLE = 0.0
-        DIM base AS INTEGER = yy * stride
-        DIM row AS INTEGER = (oy + yy) * gW
+        DIM base AS DOUBLE = yy * stride
+        DIM row AS DOUBLE = (oy + yy) * gW
         FOR xx = x_lo TO x_hi
             run = run + acc[base + xx]
             DIM cov AS DOUBLE = ABS(run)
             IF cov > 0.998 ANDALSO solid THEN
-                DIM at AS INTEGER = (row + ox + xx) * 4
+                DIM at AS DOUBLE = (row + ox + xx) * 4
                 gPix[at] = ir
                 gPix[at + 1] = ig
                 gPix[at + 2] = ib
@@ -513,7 +513,7 @@ SUB FillPolys(polys AS ARRAY, rgba AS ARRAY, grad AS VARIANT)
                     sa = gc[3]
                 ENDIF
                 DIM alpha AS DOUBLE = cov * sa
-                DIM idx AS INTEGER = (row + ox + xx) * 4
+                DIM idx AS DOUBLE = (row + ox + xx) * 4
                 DIM da AS DOUBLE = gPix[idx + 3] / 255
                 DIM oa AS DOUBLE = alpha + da * (1 - alpha)
                 IF oa > 0 THEN
@@ -560,8 +560,8 @@ ENDFUNC
 
 ' How many straight pieces an arc of that radius (in device pixels)
 ' through that angle needs to look round.
-FUNC ArcSegments(radius_px AS DOUBLE, sweep AS DOUBLE) AS INTEGER
-    DIM n AS INTEGER = INT(CEIL(ABS(sweep) * (radius_px + 2) / 2.5))
+FUNC ArcSegments(radius_px AS DOUBLE, sweep AS DOUBLE) AS DOUBLE
+    DIM n AS DOUBLE = INT(CEIL(ABS(sweep) * (radius_px + 2) / 2.5))
     IF n < 4 THEN n = 4
     IF n > 180 THEN n = 180
     RETURN n
@@ -570,7 +570,7 @@ ENDFUNC
 ' Appends the points of an elliptical arc about (cx, cy) from angle a0
 ' through sweep, the ellipse rotated by phi; the start point is left out.
 SUB AppendArc(poly AS ARRAY, cx AS DOUBLE, cy AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, phi AS DOUBLE, a0 AS DOUBLE, sweep AS DOUBLE, scale_px AS DOUBLE)
-    DIM n AS INTEGER = ArcSegments(scale_px * (rx + ry) / 2, sweep)
+    DIM n AS DOUBLE = ArcSegments(scale_px * (rx + ry) / 2, sweep)
     DIM cp AS DOUBLE = COS(phi)
     DIM sp AS DOUBLE = SIN(phi)
     DIM k AS INTEGER = 1
@@ -589,7 +589,7 @@ FUNC EllipsePoly(cx AS DOUBLE, cy AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, scale_p
     RETURN poly
 ENDFUNC
 
-FUNC RectPoly(x AS DOUBLE, y AS DOUBLE, w AS DOUBLE, h AS DOUBLE, rx AS DOUBLE, ry AS INTEGER, scale_px AS DOUBLE) AS ARRAY
+FUNC RectPoly(x AS DOUBLE, y AS DOUBLE, w AS DOUBLE, h AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, scale_px AS DOUBLE) AS ARRAY
     IF rx <= 0 ANDALSO ry <= 0 THEN RETURN [x, y, x + w, y, x + w, y + h, x, y + h]
     IF rx <= 0 THEN rx = ry
     IF ry <= 0 THEN ry = rx
@@ -615,7 +615,7 @@ ENDFUNC
 ' Appends a cubic curve, flattened.
 SUB AppendCubic(poly AS ARRAY, x0 AS DOUBLE, y0 AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE, x2 AS DOUBLE, y2 AS DOUBLE, x3 AS DOUBLE, y3 AS DOUBLE, scale_px AS DOUBLE)
     DIM span AS DOUBLE = ABS(x3 - x0) + ABS(y3 - y0) + ABS(x1 - x0) + ABS(y1 - y0) + ABS(x2 - x3) + ABS(y2 - y3)
-    DIM n AS INTEGER = INT(CEIL(span * scale_px / 6))
+    DIM n AS DOUBLE = INT(CEIL(span * scale_px / 6))
     IF n < 4 THEN n = 4
     IF n > 64 THEN n = 64
     DIM k AS INTEGER = 1
@@ -739,7 +739,7 @@ FUNC PathPolys(d$, scale_px AS DOUBLE) AS MAP
     DIM lcy AS DOUBLE = 0.0
     DIM last$ = ""
     DIM n AS INTEGER = LEN(toks)
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     DO WHILE i < n
         DIM tok$ = toks[i]
         DIM lc$ = LCASE$(tok$)
@@ -868,22 +868,22 @@ ENDFUNC
 
 ' The outline of a stroke along a polyline: one strip per piece, a round
 ' joint at every corner, caps as asked (butt, round or square).
-FUNC StrokePolys(pts AS ARRAY, is_closed AS INTEGER, width AS DOUBLE, cap$) AS ARRAY
+FUNC StrokePolys(pts AS ARRAY, is_closed AS DOUBLE, width AS DOUBLE, cap$) AS ARRAY
     DIM out AS ARRAY = []
     DIM hw AS DOUBLE = width / 2
-    DIM n AS INTEGER = LEN(pts) \ 2
+    DIM n AS DOUBLE = LEN(pts) \ 2
     IF n < 1 THEN RETURN out
     IF n = 1 THEN
         IF cap$ = "round" THEN PUSH(out, EllipsePoly(pts[0], pts[1], hw, hw, 1))
         RETURN out
     ENDIF
-    DIM last AS INTEGER = n - 1
+    DIM last AS DOUBLE = n - 1
     IF is_closed THEN last = n
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     FOR i = 0 TO last - 1
         DIM ax AS DOUBLE = pts[2 * i]
         DIM ay AS DOUBLE = pts[2 * i + 1]
-        DIM j AS INTEGER = (i + 1) MOD n
+        DIM j AS DOUBLE = (i + 1) MOD n
         DIM bx AS DOUBLE = pts[2 * j]
         DIM by AS DOUBLE = pts[2 * j + 1]
         DIM dx AS DOUBLE = bx - ax
@@ -914,7 +914,7 @@ FUNC StrokePolys(pts AS ARRAY, is_closed AS INTEGER, width AS DOUBLE, cap$) AS A
     NEXT i
     IF hw > 0.7 THEN
         DIM first_joint AS INTEGER = 1
-        DIM last_joint AS INTEGER = n - 2
+        DIM last_joint AS DOUBLE = n - 2
         IF is_closed THEN
             first_joint = 0
             last_joint = n - 1
@@ -987,7 +987,7 @@ FUNC PlainCss$(css$)
             EXITDO
         ENDIF
         DIM depth AS INTEGER = 0
-        DIM i AS INTEGER = at + open_at
+        DIM i AS DOUBLE = at + open_at
         DIM n AS INTEGER = LEN(t$)
         DO WHILE i < n
             DIM c$ = MID$(t$, i, 1)
@@ -1022,7 +1022,7 @@ SUB ParseCss(css$)
             DIM compounds AS ARRAY = FILTER(LAMBDA w$ -> w$ <> "", SPLIT(sel$, " "))
             DIM tags AS ARRAY = []
             DIM classes AS ARRAY = []
-            DIM spec AS INTEGER = 0
+            DIM spec AS DOUBLE = 0
             DIM c AS INTEGER = 0
             FOR c = 0 TO LEN(compounds) - 1
                 DIM comp$ = LCASE$(compounds[c])
@@ -1048,7 +1048,7 @@ SUB ParseCss(css$)
 ENDSUB
 
 ' Whether the element at depth level of the stack matches one compound.
-FUNC CompoundMatches(level AS INTEGER, tag$, class_list$) AS BOOLEAN
+FUNC CompoundMatches(level AS DOUBLE, tag$, class_list$) AS BOOLEAN
     IF tag$ <> "" ANDALSO gStackTag[level] <> tag$ THEN RETURN FALSE
     IF class_list$ = "" THEN RETURN TRUE
     DIM have$ = " " + gStackCls[level] + " "
@@ -1063,16 +1063,16 @@ ENDFUNC
 
 ' Whether rule r applies to the element on top of the stack: its last
 ' compound is the element, the ones before it ancestors in that order.
-FUNC RuleMatches(r AS INTEGER) AS BOOLEAN
+FUNC RuleMatches(r AS DOUBLE) AS BOOLEAN
     DIM tags AS ARRAY = gRuleTags[r]
     DIM classes AS ARRAY = gRuleClasses[r]
     DIM nc AS INTEGER = LEN(tags)
-    DIM level AS INTEGER = LEN(gStackTag) - 1
+    DIM level AS DOUBLE = LEN(gStackTag) - 1
     IF nc = 0 ORELSE level < 0 THEN RETURN FALSE
     DIM last_tag$ = tags[nc - 1]
     DIM last_cls$ = classes[nc - 1]
     IF NOT CompoundMatches(level, last_tag$, last_cls$) THEN RETURN FALSE
-    DIM c AS INTEGER = nc - 2
+    DIM c AS DOUBLE = nc - 2
     level = level - 1
     DO WHILE c >= 0
         DIM found AS INTEGER = 0
@@ -1095,7 +1095,7 @@ ENDFUNC
 ' The style of the element on top of the stack: what it inherits, then
 ' its presentation attributes, then the style rules that match it in
 ' order of weight, then its style attribute.
-FUNC ElementStyle(tree AS MAP, nid AS INTEGER, inherited) AS MAP
+FUNC ElementStyle(tree AS MAP, nid AS DOUBLE, inherited) AS MAP
     DIM sty AS MAP = Inherited(inherited)
     DIM attrs AS MAP = XML.ATTRS(tree, nid)
     DIM names AS ARRAY = MAP.KEYS(attrs)
@@ -1116,7 +1116,7 @@ FUNC ElementStyle(tree AS MAP, nid AS INTEGER, inherited) AS MAP
         IF LEN(hits) > 0 THEN
             DIM order AS ARRAY = GRADE(SELECT(LAMBDA h -> gRuleSpec[h], hits))
             FOR k = 0 TO LEN(order) - 1
-                DIM hit AS INTEGER = hits[order[k]]
+                DIM hit AS DOUBLE = hits[order[k]]
                 ApplyDecls(sty, gRuleDecls[hit])
             NEXT k
         ENDIF
@@ -1125,7 +1125,7 @@ FUNC ElementStyle(tree AS MAP, nid AS INTEGER, inherited) AS MAP
     RETURN sty
 ENDFUNC
 
-FUNC StyleNum(sty AS MAP, nm$, fallback AS INTEGER) AS DOUBLE
+FUNC StyleNum(sty AS MAP, nm$, fallback AS DOUBLE) AS DOUBLE
     IF NOT MAP.EXISTS(sty, nm$) THEN RETURN fallback
     RETURN NumOf(sty{nm$}, fallback)
 ENDFUNC
@@ -1212,7 +1212,7 @@ SUB DrawShape(polys AS ARRAY, closed AS ARRAY, sty AS MAP, m AS ARRAY, opacity A
     DIM strips AS ARRAY = []
     DIM j AS INTEGER = 0
     FOR j = 0 TO LEN(device) - 1
-        DIM is_closed AS INTEGER = 0
+        DIM is_closed AS DOUBLE = 0
         IF j < LEN(closed) THEN is_closed = closed[j]
         DIM pieces AS ARRAY = StrokePolys(device[j], is_closed, width, cap$)
         DIM p AS INTEGER = 0
@@ -1274,13 +1274,13 @@ ENDSUB
 
 ' The cells of a bitmap character as squares in user space, the pen at
 ' (x, y) on the baseline, cell the size of one dot.
-SUB AppendBitmapGlyph(polys AS ARRAY, code AS INTEGER, x AS DOUBLE, y AS DOUBLE, cell AS DOUBLE)
+SUB AppendBitmapGlyph(polys AS ARRAY, code AS DOUBLE, x AS DOUBLE, y AS DOUBLE, cell AS DOUBLE)
     DIM key$ = STR$(code)
     IF NOT MAP.EXISTS(gBitmap, key$) THEN RETURN
     DIM g$ = gBitmap{key$}
     DIM col AS INTEGER = 0
     FOR col = 0 TO 4
-        DIM bits AS INTEGER = HexByte(g$, 2 * col)
+        DIM bits AS DOUBLE = HexByte(g$, 2 * col)
         DIM row AS INTEGER = 0
         FOR row = 0 TO 6
             IF (bits BAND SHL(1, row)) <> 0 THEN
@@ -1318,7 +1318,7 @@ SUB DrawText(x AS DOUBLE, y AS DOUBLE, content$, sty AS MAP, m AS ARRAY, opacity
         IF anchor$ = "middle" THEN pen = x - total / 2
         IF anchor$ = "end" THEN pen = x - total
         FOR k = 0 TO LEN(glyphs) - 1
-            DIM gid AS INTEGER = glyphs[k]
+            DIM gid AS DOUBLE = glyphs[k]
             DIM contours AS ARRAY = TTF.OUTLINE(font, gid)
             DIM c AS INTEGER = 0
             FOR c = 0 TO LEN(contours) - 1
@@ -1365,12 +1365,12 @@ SUB DrawText(x AS DOUBLE, y AS DOUBLE, content$, sty AS MAP, m AS ARRAY, opacity
 ENDSUB
 
 ' The text of an element with the text of its tspans, in order.
-FUNC TextContent$(tree AS MAP, nid AS INTEGER)
+FUNC TextContent$(tree AS MAP, nid AS DOUBLE)
     DIM out$ = ""
     DIM kids AS ARRAY = XML.CHILDREN(tree, nid)
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(kids) - 1
-        DIM kid AS INTEGER = kids[k]
+        DIM kid AS DOUBLE = kids[k]
         DIM kind$ = XML.KIND$(tree, kid)
         IF kind$ = "text" ORELSE kind$ = "cdata" THEN
             out$ = out$ + XML.TEXT$(tree, kid)
@@ -1383,7 +1383,7 @@ ENDFUNC
 
 ' ── the document ───────────────────────────────────────────────
 
-FUNC AttrNum(tree AS MAP, nid AS INTEGER, nm$, fallback AS INTEGER) AS DOUBLE
+FUNC AttrNum(tree AS MAP, nid AS DOUBLE, nm$, fallback AS DOUBLE) AS DOUBLE
     RETURN NumOf(XML.ATTR$(tree, nid, nm$, ""), fallback)
 ENDFUNC
 
@@ -1397,7 +1397,7 @@ FUNC Fraction(s$, fallback AS DOUBLE) AS DOUBLE
 ENDFUNC
 
 ' Reads a gradient element into gGrads under its id.
-SUB CollectGradient(tree AS MAP, nid AS INTEGER, kind$)
+SUB CollectGradient(tree AS MAP, nid AS DOUBLE, kind$)
     DIM id$ = XML.ATTR$(tree, nid, "id", "")
     IF id$ = "" THEN RETURN
     DIM grad AS MAP
@@ -1415,7 +1415,7 @@ SUB CollectGradient(tree AS MAP, nid AS INTEGER, kind$)
     DIM stops AS ARRAY = XML.ELEMENTS(tree, nid, "stop")
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(stops) - 1
-        DIM st AS INTEGER = stops[k]
+        DIM st AS DOUBLE = stops[k]
         DIM sty AS MAP
         sty{"stop-color"} = XML.ATTR$(tree, st, "stop-color", "#000")
         sty{"stop-opacity"} = XML.ATTR$(tree, st, "stop-opacity", "1")
@@ -1435,11 +1435,11 @@ ENDSUB
 
 ' Style blocks, gradients and markers anywhere in the document, read
 ' before any shape is drawn.
-SUB CollectDefs(tree AS MAP, nid AS INTEGER)
+SUB CollectDefs(tree AS MAP, nid AS DOUBLE)
     DIM kids AS ARRAY = XML.CHILDREN(tree, nid)
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(kids) - 1
-        DIM kid AS INTEGER = kids[k]
+        DIM kid AS DOUBLE = kids[k]
         IF XML.KIND$(tree, kid) <> "element" THEN CONTINUEFOR
         DIM tag$ = LCASE$(XML.LOCAL$(tree, kid))
         IF tag$ = "style" THEN
@@ -1457,7 +1457,7 @@ SUB CollectDefs(tree AS MAP, nid AS INTEGER)
     NEXT k
 ENDSUB
 
-FUNC PointsPoly(tree AS MAP, nid AS INTEGER) AS ARRAY
+FUNC PointsPoly(tree AS MAP, nid AS DOUBLE) AS ARRAY
     RETURN Nums(XML.ATTR$(tree, nid, "points", ""))
 ENDFUNC
 
@@ -1475,7 +1475,7 @@ ENDFUNC
 
 ' The direction from point a to point b of a flat polygon in radians,
 ' -999 when the two points coincide.
-FUNC SegAngle(pts AS ARRAY, a AS INTEGER, b AS INTEGER) AS DOUBLE
+FUNC SegAngle(pts AS ARRAY, a AS DOUBLE, b AS DOUBLE) AS DOUBLE
     DIM dx AS DOUBLE = pts[2 * b] - pts[2 * a]
     DIM dy AS DOUBLE = pts[2 * b + 1] - pts[2 * a + 1]
     IF ABS(dx) + ABS(dy) < 0.0000001 THEN RETURN -999
@@ -1492,14 +1492,14 @@ FUNC MarkerVertices(polys AS ARRAY, closed AS ARRAY, verts AS ARRAY) AS ARRAY
     DIM j AS INTEGER = 0
     FOR j = 0 TO LEN(polys) - 1
         DIM pts AS ARRAY = polys[j]
-        DIM n AS INTEGER = LEN(pts) \ 2
-        DIM is_closed AS INTEGER = 0
+        DIM n AS DOUBLE = LEN(pts) \ 2
+        DIM is_closed AS DOUBLE = 0
         IF j < LEN(closed) THEN is_closed = closed[j]
         DIM idx AS ARRAY = IOTA(n, 0)
         IF j < LEN(verts) THEN idx = verts[j]
         DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(idx) - 1
-            DIM p AS INTEGER = idx[k]
+            DIM p AS DOUBLE = idx[k]
             DIM a_in AS DOUBLE = -999
             DIM a_out AS DOUBLE = -999
             IF p > 0 THEN a_in = SegAngle(pts, p - 1, p)
@@ -1527,7 +1527,7 @@ ENDFUNC
 ' One marker at a vertex: its viewBox fitted into markerWidth by
 ' markerHeight, its refX/refY on the vertex, turned as orient says, and
 ' grown with the stroke width unless markerUnits is userSpaceOnUse.
-SUB DrawMarker(tree AS MAP, marker_nid AS INTEGER, x AS DOUBLE, y AS DOUBLE, angle AS DOUBLE, at_start AS BOOLEAN, stroke_w AS DOUBLE, m AS ARRAY, opacity AS DOUBLE)
+SUB DrawMarker(tree AS MAP, marker_nid AS DOUBLE, x AS DOUBLE, y AS DOUBLE, angle AS DOUBLE, at_start AS BOOLEAN, stroke_w AS DOUBLE, m AS ARRAY, opacity AS DOUBLE)
     DIM mw AS DOUBLE = AttrNum(tree, marker_nid, "markerWidth", 3)
     DIM mh AS DOUBLE = AttrNum(tree, marker_nid, "markerHeight", 3)
     IF mw <= 0 ORELSE mh <= 0 THEN RETURN
@@ -1566,7 +1566,7 @@ SUB DrawMarker(tree AS MAP, marker_nid AS INTEGER, x AS DOUBLE, y AS DOUBLE, ang
     DIM kids AS ARRAY = XML.CHILDREN(tree, marker_nid)
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(kids) - 1
-        DIM kid AS INTEGER = kids[k]
+        DIM kid AS DOUBLE = kids[k]
         IF XML.KIND$(tree, kid) = "element" THEN DrawElement(tree, kid, mm, msty, opacity)
     NEXT k
     gStackTag = saved_tags
@@ -1607,7 +1607,7 @@ SUB DrawMarkers(tree AS MAP, polys AS ARRAY, closed AS ARRAY, verts AS ARRAY, st
 ENDSUB
 
 ' Draws one element and what is inside it.
-SUB DrawElement(tree AS MAP, nid AS INTEGER, parent_m AS ARRAY, inherited AS MAP, parent_opacity AS DOUBLE)
+SUB DrawElement(tree AS MAP, nid AS DOUBLE, parent_m AS ARRAY, inherited AS MAP, parent_opacity AS DOUBLE)
     DIM tag$ = LCASE$(XML.LOCAL$(tree, nid))
     IF tag$ = "defs" ORELSE tag$ = "style" ORELSE tag$ = "title" ORELSE tag$ = "desc" ORELSE tag$ = "metadata" ORELSE tag$ = "lineargradient" ORELSE tag$ = "radialgradient" ORELSE tag$ = "clippath" ORELSE tag$ = "mask" ORELSE tag$ = "pattern" ORELSE tag$ = "marker" ORELSE tag$ = "symbol" THEN RETURN
     PUSH(gStackTag, tag$)
@@ -1621,7 +1621,7 @@ SUB DrawElement(tree AS MAP, nid AS INTEGER, parent_m AS ARRAY, inherited AS MAP
         DIM kids AS ARRAY = XML.CHILDREN(tree, nid)
         DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(kids) - 1
-            DIM kid AS INTEGER = kids[k]
+            DIM kid AS DOUBLE = kids[k]
             IF XML.KIND$(tree, kid) = "element" THEN DrawElement(tree, kid, m, sty, opacity)
         NEXT k
     ELSEIF tag$ = "rect" THEN
@@ -1629,7 +1629,7 @@ SUB DrawElement(tree AS MAP, nid AS INTEGER, parent_m AS ARRAY, inherited AS MAP
         DIM h AS DOUBLE = AttrNum(tree, nid, "height", 0)
         IF w > 0 ANDALSO h > 0 THEN
             DIM rx AS DOUBLE = AttrNum(tree, nid, "rx", 0)
-            DIM ry AS INTEGER = AttrNum(tree, nid, "ry", 0)
+            DIM ry AS DOUBLE = AttrNum(tree, nid, "ry", 0)
             DrawShape([RectPoly(AttrNum(tree, nid, "x", 0), AttrNum(tree, nid, "y", 0), w, h, rx, ry, scale_px)], [1], sty, m, opacity, "#000")
         ENDIF
     ELSEIF tag$ = "circle" THEN
@@ -1676,7 +1676,7 @@ EXPORT SUB FONT(path$)
     gFontPath$ = path$
 ENDSUB
 
-FUNC OptNum(opts AS VARIANT, nm$, fallback AS INTEGER) AS INTEGER
+FUNC OptNum(opts AS VARIANT, nm$, fallback AS DOUBLE) AS DOUBLE
     IF TYPEOF(opts) <> "OBJECT" THEN RETURN fallback
     IF NOT MAP.EXISTS(opts, nm$) THEN RETURN fallback
     RETURN opts{nm$}
@@ -1693,9 +1693,9 @@ ENDFUNC
 ' "none" for a transparent page, "font" a TrueType file for the text.
 EXPORT FUNC RENDER(markup$, opts AS VARIANT = 0) AS MAP
     DIM tree AS MAP = XML.PARSE(markup$)
-    DIM root AS INTEGER = XML.ROOT(tree)
+    DIM root AS DOUBLE = XML.ROOT(tree)
     IF root < 0 ORELSE LCASE$(XML.LOCAL$(tree, root)) <> "svg" THEN THROW "RASTER: the markup has no svg element"
-    DIM scale AS INTEGER = OptNum(opts, "scale", 1)
+    DIM scale AS DOUBLE = OptNum(opts, "scale", 1)
     IF scale <= 0 THEN THROW "RASTER: the scale must be above zero"
     DIM font$ = OptText$(opts, "font", "")
     DIM saved_font$ = gFontPath$

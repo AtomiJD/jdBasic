@@ -24,7 +24,7 @@ DIM gModes$ = "|half-up|half-even|half-down|up|down|ceiling|floor|"
 ' ── checks ─────────────────────────────────────────────────────
 
 FUNC MinorDigits(code$) AS INTEGER
-    DIM found AS INTEGER = VALID.CURRENCYDIGITS(code$)
+    DIM found AS DOUBLE = VALID.CURRENCYDIGITS(code$)
     IF found < 0 THEN THROW "MONEY: " + code$ + " is not an ISO 4217 currency with a minor unit"
     RETURN CINT(found)
 ENDFUNC
@@ -80,9 +80,9 @@ ENDFUNC
 ' The digits in groups of six, the lowest group first.
 FUNC Limbs(s$) AS ARRAY
     DIM out AS ARRAY = []
-    DIM stop_at AS INTEGER = LEN(s$)
+    DIM stop_at AS DOUBLE = LEN(s$)
     DO WHILE stop_at > 0
-        DIM start_at AS INTEGER = stop_at - 6
+        DIM start_at AS DOUBLE = stop_at - 6
         IF start_at < 0 THEN start_at = 0
         DIM piece$ = MID$(s$, start_at, stop_at - start_at)
         PUSH(out, VAL(piece$))
@@ -163,7 +163,7 @@ ENDFUNC
 
 ' The whole part as a number, one unit further from zero when the mode
 ' says so for what was cut off.
-FUNC Settle(whole$, kind AS INTEGER, negative AS BOOLEAN, mode$) AS DOUBLE
+FUNC Settle(whole$, kind AS DOUBLE, negative AS BOOLEAN, mode$) AS DOUBLE
     DIM m$ = LCASE$(mode$)
     DIM bump AS BOOLEAN = FALSE
     IF kind > 0 THEN
@@ -193,12 +193,12 @@ FUNC Settle(whole$, kind AS INTEGER, negative AS BOOLEAN, mode$) AS DOUBLE
 ENDFUNC
 
 ' digits / 10^scale rounded to a whole number.
-FUNC RoundDigits(figures$, scale AS INTEGER, negative AS BOOLEAN, mode$) AS DOUBLE
+FUNC RoundDigits(figures$, scale AS DOUBLE, negative AS BOOLEAN, mode$) AS DOUBLE
     DIM shift_by AS INTEGER = CINT(scale)
     IF shift_by <= 0 THEN RETURN Settle(figures$ + REPEAT$("0", -shift_by), 0, negative, mode$)
     DIM padded$ = figures$
     IF LEN(padded$) <= shift_by THEN padded$ = REPEAT$("0", shift_by - LEN(padded$) + 1) + padded$
-    DIM cut AS INTEGER = LEN(padded$) - shift_by
+    DIM cut AS DOUBLE = LEN(padded$) - shift_by
     DIM whole$ = LEFT$(padded$, cut)
     DIM frac$ = MID$(padded$, cut, shift_by)
     RETURN Settle(whole$, FracKind(frac$), negative, mode$)
@@ -228,12 +228,12 @@ FUNC PlainDecimal$(source$)
     RETURN sign_mark$ + ":" + Trimmed$(whole$ + frac$) + ":" + FORMAT$("{:.0f}", LEN(frac$))
 ENDFUNC
 
-FUNC Occurs(s$, ch$) AS INTEGER
+FUNC Occurs(s$, ch$) AS DOUBLE
     RETURN LEN(s$) - LEN(REPLACE$(s$, ch$, ""))
 ENDFUNC
 
-FUNC LastAt(s$, ch$) AS INTEGER
-    DIM i AS INTEGER = 0
+FUNC LastAt(s$, ch$) AS DOUBLE
+    DIM i AS DOUBLE = 0
     FOR i = LEN(s$) - 1 TO 0 STEP -1
         IF MID$(s$, i, 1) = ch$ THEN RETURN i
     NEXT i
@@ -253,8 +253,8 @@ FUNC AmountDecimal$(source$, locale$)
     s$ = REPLACE$(s$, CHR$(226) + CHR$(128) + CHR$(153), "")
     s$ = REPLACE$(s$, "'", "")
     s$ = REPLACE$(s$, " ", "")
-    DIM first AS INTEGER = -1
-    DIM last AS INTEGER = -1
+    DIM first AS DOUBLE = -1
+    DIM last AS DOUBLE = -1
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(s$) - 1
         DIM ch$ = MID$(s$, i, 1)
@@ -327,7 +327,7 @@ FUNC NumberText$(value AS DOUBLE)
 ENDFUNC
 
 ' A decimal in PlainDecimal$ form turned into minor units of a currency.
-FUNC FromDecimal(canon$, places AS INTEGER, mode$) AS DOUBLE
+FUNC FromDecimal(canon$, places AS DOUBLE, mode$) AS DOUBLE
     DIM c AS ARRAY = SPLIT(canon$, ":")
     DIM sign_part$ = c[0]
     DIM figures$ = c[1]
@@ -345,7 +345,7 @@ EXPORT FUNC DIGITS(code$) AS INTEGER
 ENDFUNC
 
 ' The largest amount in minor units, 9007199254740991.
-EXPORT FUNC MAXMINOR() AS INTEGER
+EXPORT FUNC MAXMINOR() AS DOUBLE
     RETURN gLimit
 ENDFUNC
 
@@ -370,7 +370,7 @@ ENDFUNC
 
 ' ── writing amounts ────────────────────────────────────────────
 
-FUNC Unsigned$(amount AS DOUBLE, places AS INTEGER)
+FUNC Unsigned$(amount AS DOUBLE, places AS DOUBLE)
     DIM shown$ = WholeText$(amount)
     IF places <= 0 THEN RETURN shown$
     IF LEN(shown$) <= places THEN shown$ = REPEAT$("0", places - LEN(shown$) + 1) + shown$
@@ -380,9 +380,9 @@ ENDFUNC
 FUNC GroupedDigits$(figures$, group_mark$)
     IF LEN(figures$) <= 3 THEN RETURN figures$
     DIM pieces AS ARRAY = []
-    DIM head AS INTEGER = LEN(figures$) MOD 3
+    DIM head AS DOUBLE = LEN(figures$) MOD 3
     IF head > 0 THEN PUSH(pieces, LEFT$(figures$, head))
-    DIM at AS INTEGER = head
+    DIM at AS DOUBLE = head
     DO WHILE at < LEN(figures$)
         PUSH(pieces, MID$(figures$, at, 3))
         at = at + 3
@@ -391,7 +391,7 @@ FUNC GroupedDigits$(figures$, group_mark$)
 ENDFUNC
 
 ' The unsigned amount with the locale's group separator and decimal mark.
-FUNC LocaleBody$(amount AS INTEGER, places AS INTEGER, locale$)
+FUNC LocaleBody$(amount AS DOUBLE, places AS DOUBLE, locale$)
     DIM seps AS ARRAY = NUMFMT.SEPARATORS(locale$)
     DIM mark$ = seps[0]
     DIM group_mark$ = seps[1]
@@ -412,7 +412,7 @@ ENDFUNC
 
 ' The amount in major units as a double, for charts and statistics; not
 ' exact beyond 2^53 / 10^digits.
-EXPORT FUNC TOMAJOR(amount AS INTEGER, code$) AS DOUBLE
+EXPORT FUNC TOMAJOR(amount AS DOUBLE, code$) AS DOUBLE
     DIM places AS INTEGER = CINT(MinorDigits(code$))
     CheckMinor(amount)
     RETURN CDBL(amount) / (10 ^ places)
@@ -420,7 +420,7 @@ ENDFUNC
 
 ' The amount with grouped thousands the way a locale writes it, without a
 ' currency sign: "1.234,50".
-EXPORT FUNC NUMBER$(amount AS INTEGER, code$, locale$ = "de-DE")
+EXPORT FUNC NUMBER$(amount AS DOUBLE, code$, locale$ = "de-DE")
     DIM places AS INTEGER = CINT(MinorDigits(code$))
     CheckMinor(amount)
     DIM body$ = LocaleBody$(amount, places, locale$)
@@ -431,7 +431,7 @@ ENDFUNC
 ' The amount with sign and currency where NUMFMT puts them for the locale:
 ' "1.234,50 €", "CHF-1’234.50". The digits are written from the minor
 ' units, so amounts beyond what a double holds stay exact.
-EXPORT FUNC CURRENCY$(amount AS INTEGER, code$, locale$ = "de-DE")
+EXPORT FUNC CURRENCY$(amount AS DOUBLE, code$, locale$ = "de-DE")
     DIM places AS INTEGER = CINT(MinorDigits(code$))
     CheckMinor(amount)
     DIM body$ = LocaleBody$(amount, places, locale$)
@@ -446,7 +446,7 @@ EXPORT FUNC CURRENCY$(amount AS INTEGER, code$, locale$ = "de-DE")
         pattern$ = NUMFMT.CURRENCY$(9, code$, locale$, places)
     ENDIF
     DIM at AS INTEGER = CINT(INSTR(pattern$, probe$))
-    DIM after AS INTEGER = at + LEN(probe$)
+    DIM after AS DOUBLE = at + LEN(probe$)
     RETURN LEFT$(pattern$, at) + body$ + MID$(pattern$, after, LEN(pattern$) - after)
 ENDFUNC
 
@@ -462,10 +462,10 @@ EXPORT FUNC PLUS(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
 ENDFUNC
 
 ' a - b; throws beyond MAXMINOR().
-EXPORT FUNC MINUS(a AS INTEGER, b AS INTEGER) AS INTEGER
+EXPORT FUNC MINUS(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
     CheckMinor(a)
     CheckMinor(b)
-    DIM diff_ab AS INTEGER = a - b
+    DIM diff_ab AS DOUBLE = a - b
     IF ABS(diff_ab) > gLimit THEN THROW gTooBig$
     RETURN diff_ab
 ENDFUNC
@@ -553,7 +553,7 @@ EXPORT FUNC CONVERT(amount AS DOUBLE, from_code$, to_code$, rate AS VARIANT, mod
     DIM negative AS BOOLEAN = (amount < 0)
     IF sign_part$ = "-" THEN negative = NOT negative
     DIM multiplied$ = MulDigits$(WholeText$(amount), figures$)
-    DIM scale AS INTEGER = CINT(VAL(scale_text$)) + source_places - target_places
+    DIM scale AS DOUBLE = CINT(VAL(scale_text$)) + source_places - target_places
     RETURN RoundDigits(multiplied$, scale, negative, mode$)
 ENDFUNC
 
@@ -610,7 +610,7 @@ FUNC Allot(amount AS DOUBLE, ratios AS ARRAY) AS ARRAY
     DIM extra AS DOUBLE = ABS(amount) - handed
     DIM k AS INTEGER = 0
     FOR k = 1 TO extra
-        DIM best AS INTEGER = 0
+        DIM best AS DOUBLE = 0
         DIM best_remain AS DOUBLE = -1.0
         FOR i = 0 TO count_parts - 1
             DIM rv AS DOUBLE = remains[i]

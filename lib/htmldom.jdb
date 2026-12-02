@@ -16,7 +16,7 @@
 EXPORT MODULE HTMLDOM
 
 DIM gSrc$ = ""
-DIM gAt AS INTEGER = 0
+DIM gAt AS DOUBLE = 0
 DIM gKind AS ARRAY = []
 DIM gTag AS ARRAY = []
 DIM gBody AS ARRAY = []
@@ -71,7 +71,7 @@ EXPORT FUNC PARSE(html$) AS MAP
             gAt = gAt + 1
             CONTINUEDO
         ENDIF
-        DIM open AS INTEGER = OpenTag(name$)
+        DIM open AS DOUBLE = OpenTag(name$)
         IF INSTR(RAW_TAGS$, " " + name$ + " ") >= 0 THEN RawText(name$, open)
     LOOP
     DIM doc AS MAP
@@ -98,12 +98,12 @@ SUB Reset(html$)
     gKids = []
     gUp = []
     gStack = []
-    DIM root AS INTEGER = Node(0, "", -1, "")
+    DIM root AS DOUBLE = Node(0, "", -1, "")
     PUSH(gStack, root)
 ENDSUB
 
 ' A new node: kind 0 document, 1 text, 2 comment, 3 element.
-FUNC Node(kind AS INTEGER, tag$, up AS INTEGER, body$) AS INTEGER
+FUNC Node(kind AS DOUBLE, tag$, up AS DOUBLE, body$) AS DOUBLE
     PUSH(gKind, kind)
     PUSH(gTag, tag$)
     PUSH(gBody, body$)
@@ -115,13 +115,13 @@ FUNC Node(kind AS INTEGER, tag$, up AS INTEGER, body$) AS INTEGER
 ENDFUNC
 
 ' A text or comment node under the element that is open.
-SUB Leaf(kind AS INTEGER, body$)
-    DIM up AS INTEGER = Top()
-    DIM id AS INTEGER = Node(kind, "", up, body$)
+SUB Leaf(kind AS DOUBLE, body$)
+    DIM up AS DOUBLE = Top()
+    DIM id AS DOUBLE = Node(kind, "", up, body$)
     Adopt(up, id)
 ENDSUB
 
-SUB Adopt(up AS INTEGER, id AS INTEGER)
+SUB Adopt(up AS DOUBLE, id AS DOUBLE)
     IF up >= 0 THEN
         DIM kids AS ARRAY = gKids[up]
         PUSH(kids, id)
@@ -129,7 +129,7 @@ SUB Adopt(up AS INTEGER, id AS INTEGER)
     ENDIF
 ENDSUB
 
-FUNC Top() AS INTEGER
+FUNC Top() AS DOUBLE
     RETURN gStack[LEN(gStack) - 1]
 ENDFUNC
 
@@ -149,8 +149,8 @@ ENDFUNC
 ' Closes the nearest open element of that name and everything left open
 ' inside it. A close tag for nothing open is dropped.
 SUB Unwind(name$)
-    DIM at AS INTEGER = -1
-    DIM i AS INTEGER = 0
+    DIM at AS DOUBLE = -1
+    DIM i AS DOUBLE = 0
     FOR i = LEN(gStack) - 1 TO 1 STEP -1
         IF gTag[gStack[i]] = name$ THEN
             at = i
@@ -167,7 +167,7 @@ SUB Unwind(name$)
 ENDSUB
 
 ' Reads the tag and its attributes, adds the element and returns it.
-FUNC OpenTag(name$) AS INTEGER
+FUNC OpenTag(name$) AS DOUBLE
     gAt = gAt + 1 + LEN(name$)
     DIM attrs AS MAP
     DIM shut AS BOOLEAN = FALSE
@@ -213,8 +213,8 @@ FUNC OpenTag(name$) AS INTEGER
             Close()
         LOOP
     ENDIF
-    DIM up AS INTEGER = Top()
-    DIM id AS INTEGER = Node(3, name$, up, "")
+    DIM up AS DOUBLE = Top()
+    DIM id AS DOUBLE = Node(3, name$, up, "")
     gAttrs[id] = attrs
     Adopt(up, id)
     IF NOT shut ANDALSO INSTR(VOID_TAGS$, " " + name$ + " ") < 0 THEN PUSH(gStack, id)
@@ -234,12 +234,12 @@ FUNC Implicit$(name$)
 ENDFUNC
 
 ' The content of a script or style element, taken as it stands.
-SUB RawText(name$, id AS INTEGER)
+SUB RawText(name$, id AS DOUBLE)
     DIM raw AS INTEGER = INSTR(gAt, gSrc$, "</" + name$)
     IF raw < 0 THEN raw = LEN(gSrc$)
     DIM raw$ = MID$(gSrc$, gAt, raw - gAt)
     IF LEN(raw$) > 0 THEN
-        DIM leaf AS INTEGER = Node(1, "", id, raw$)
+        DIM leaf AS DOUBLE = Node(1, "", id, raw$)
         Adopt(id, leaf)
     ENDIF
     gAt = raw
@@ -251,9 +251,9 @@ SUB RawText(name$, id AS INTEGER)
     Close()
 ENDSUB
 
-FUNC TagNameAt(at AS INTEGER) AS STRING
+FUNC TagNameAt(at AS DOUBLE) AS STRING
     DIM out$ = ""
-    DIM i AS INTEGER = at
+    DIM i AS DOUBLE = at
     DO WHILE i < LEN(gSrc$)
         DIM ch$ = MID$(gSrc$, i, 1)
         DIM low$ = LCASE$(ch$)
@@ -315,38 +315,38 @@ EXPORT FUNC SIZE(doc AS MAP) AS INTEGER
 ENDFUNC
 
 ' "document", "text", "comment" or "element".
-EXPORT FUNC KIND$(doc AS MAP, id AS INTEGER)
+EXPORT FUNC KIND$(doc AS MAP, id AS DOUBLE)
     DIM kinds AS ARRAY = doc{"kind"}
     IF id < 0 ORELSE id >= LEN(kinds) THEN RETURN ""
-    DIM k AS INTEGER = kinds[id]
+    DIM k AS DOUBLE = kinds[id]
     IF k = 0 THEN RETURN "document"
     IF k = 1 THEN RETURN "text"
     IF k = 2 THEN RETURN "comment"
     RETURN "element"
 ENDFUNC
 
-EXPORT FUNC TAG$(doc AS MAP, id AS INTEGER)
+EXPORT FUNC TAG$(doc AS MAP, id AS DOUBLE)
     DIM tags AS ARRAY = doc{"tag"}
     IF id < 0 ORELSE id >= LEN(tags) THEN RETURN ""
     DIM out$ = tags[id]
     RETURN out$
 ENDFUNC
 
-EXPORT FUNC PARENT(doc AS MAP, id AS INTEGER) AS INTEGER
+EXPORT FUNC PARENT(doc AS MAP, id AS DOUBLE) AS DOUBLE
     DIM ups AS ARRAY = doc{"parent"}
     IF id < 0 ORELSE id >= LEN(ups) THEN RETURN -1
     RETURN ups[id]
 ENDFUNC
 
 ' The child nodes of a node, elements and text alike.
-EXPORT FUNC CHILDREN(doc AS MAP, id AS INTEGER) AS ARRAY
+EXPORT FUNC CHILDREN(doc AS MAP, id AS DOUBLE) AS ARRAY
     DIM kids AS ARRAY = doc{"children"}
     IF id < 0 ORELSE id >= LEN(kids) THEN RETURN []
     RETURN kids[id]
 ENDFUNC
 
 ' The child elements only.
-EXPORT FUNC ELEMENTS(doc AS MAP, id AS INTEGER) AS ARRAY
+EXPORT FUNC ELEMENTS(doc AS MAP, id AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = []
     DIM kids AS ARRAY = CHILDREN(doc, id)
     DIM i AS INTEGER = 0
@@ -357,7 +357,7 @@ EXPORT FUNC ELEMENTS(doc AS MAP, id AS INTEGER) AS ARRAY
 ENDFUNC
 
 ' Every attribute of an element as a map.
-EXPORT FUNC ATTRS(doc AS MAP, id AS INTEGER) AS MAP
+EXPORT FUNC ATTRS(doc AS MAP, id AS DOUBLE) AS MAP
     DIM all_attrs AS ARRAY = doc{"attrs"}
     DIM empty AS MAP
     IF id < 0 ORELSE id >= LEN(all_attrs) THEN RETURN empty
@@ -365,7 +365,7 @@ EXPORT FUNC ATTRS(doc AS MAP, id AS INTEGER) AS MAP
 ENDFUNC
 
 ' One attribute, or the fallback when it is not there.
-EXPORT FUNC ATTR$(doc AS MAP, id AS INTEGER, name$, fallback$ = "")
+EXPORT FUNC ATTR$(doc AS MAP, id AS DOUBLE, name$, fallback$ = "")
     DIM attrs AS MAP = ATTRS(doc, id)
     DIM key$ = LCASE$(name$)
     IF NOT MAP.EXISTS(attrs, key$) THEN RETURN fallback$
@@ -373,12 +373,12 @@ EXPORT FUNC ATTR$(doc AS MAP, id AS INTEGER, name$, fallback$ = "")
     RETURN out$
 ENDFUNC
 
-EXPORT FUNC HAS(doc AS MAP, id AS INTEGER, name$) AS BOOLEAN
+EXPORT FUNC HAS(doc AS MAP, id AS DOUBLE, name$) AS BOOLEAN
     RETURN MAP.EXISTS(ATTRS(doc, id), LCASE$(name$))
 ENDFUNC
 
 ' The text of the subtree, entities already decoded.
-EXPORT FUNC TEXT$(doc AS MAP, id AS INTEGER)
+EXPORT FUNC TEXT$(doc AS MAP, id AS DOUBLE)
     DIM kind$ = KIND$(doc, id)
     IF kind$ = "text" THEN
         DIM bodies AS ARRAY = doc{"body"}
@@ -397,7 +397,7 @@ ENDFUNC
 
 ' The same text with every run of whitespace squeezed to one space and
 ' the ends trimmed, the way a heading or a link reads.
-EXPORT FUNC FLAT$(doc AS MAP, id AS INTEGER)
+EXPORT FUNC FLAT$(doc AS MAP, id AS DOUBLE)
     RETURN Squeeze$(TEXT$(doc, id))
 ENDFUNC
 
@@ -419,7 +419,7 @@ FUNC Squeeze$(raw$)
 ENDFUNC
 
 ' The markup of the subtree.
-EXPORT FUNC HTML$(doc AS MAP, id AS INTEGER)
+EXPORT FUNC HTML$(doc AS MAP, id AS DOUBLE)
     DIM kind$ = KIND$(doc, id)
     DIM bodies AS ARRAY = doc{"body"}
     IF kind$ = "text" THEN
@@ -448,7 +448,7 @@ EXPORT FUNC HTML$(doc AS MAP, id AS INTEGER)
 ENDFUNC
 
 ' The markup inside a node.
-EXPORT FUNC INNER$(doc AS MAP, id AS INTEGER)
+EXPORT FUNC INNER$(doc AS MAP, id AS DOUBLE)
     DIM out$ = ""
     DIM kids AS ARRAY = CHILDREN(doc, id)
     DIM i AS INTEGER = 0
@@ -462,7 +462,7 @@ ENDFUNC
 
 ' Every element under root that matches, in document order. Several
 ' selectors are separated by a comma.
-EXPORT FUNC FINDALL(doc AS MAP, selector$, root AS INTEGER = 0) AS ARRAY
+EXPORT FUNC FINDALL(doc AS MAP, selector$, root AS DOUBLE = 0) AS ARRAY
     DIM groups AS ARRAY = SPLIT(selector$, ",")
     DIM out AS ARRAY = []
     DIM order AS ARRAY = Walk(doc, root)
@@ -472,7 +472,7 @@ EXPORT FUNC FINDALL(doc AS MAP, selector$, root AS INTEGER = 0) AS ARRAY
         IF LEN(steps) > 0 THEN
             DIM i AS INTEGER = 0
             FOR i = 0 TO LEN(order) - 1
-                DIM id AS INTEGER = order[i]
+                DIM id AS DOUBLE = order[i]
                 IF NOT (id IN out) THEN
                     IF MatchFrom(doc, id, steps, LEN(steps) - 1) THEN PUSH(out, id)
                 ENDIF
@@ -484,7 +484,7 @@ EXPORT FUNC FINDALL(doc AS MAP, selector$, root AS INTEGER = 0) AS ARRAY
 ENDFUNC
 
 ' The first match, or -1.
-EXPORT FUNC FIND(doc AS MAP, selector$, root AS INTEGER = 0) AS INTEGER
+EXPORT FUNC FIND(doc AS MAP, selector$, root AS DOUBLE = 0) AS DOUBLE
     DIM hits AS ARRAY = FINDALL(doc, selector$, root)
     IF LEN(hits) = 0 THEN RETURN -1
     RETURN hits[0]
@@ -492,13 +492,13 @@ ENDFUNC
 
 ' The squeezed text of the first match, or the fallback.
 EXPORT FUNC PICK$(doc AS MAP, selector$, fallback$ = "")
-    DIM at AS INTEGER = FIND(doc, selector$)
+    DIM at AS DOUBLE = FIND(doc, selector$)
     IF at < 0 THEN RETURN fallback$
     RETURN FLAT$(doc, at)
 ENDFUNC
 
 ' Whether one node matches a selector.
-EXPORT FUNC MATCHES(doc AS MAP, id AS INTEGER, selector$) AS BOOLEAN
+EXPORT FUNC MATCHES(doc AS MAP, id AS DOUBLE, selector$) AS BOOLEAN
     DIM groups AS ARRAY = SPLIT(selector$, ",")
     DIM g AS INTEGER = 0
     FOR g = 0 TO LEN(groups) - 1
@@ -511,16 +511,16 @@ EXPORT FUNC MATCHES(doc AS MAP, id AS INTEGER, selector$) AS BOOLEAN
 ENDFUNC
 
 ' The elements under a node, in document order, the node included.
-FUNC Walk(doc AS MAP, root AS INTEGER) AS ARRAY
+FUNC Walk(doc AS MAP, root AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = []
     IF KIND$(doc, root) = "element" THEN PUSH(out, root)
     DIM pending AS ARRAY = [root]
     DO WHILE LEN(pending) > 0
-        DIM id AS INTEGER = pending[LEN(pending) - 1]
+        DIM id AS DOUBLE = pending[LEN(pending) - 1]
         pending = Shorter(pending)
         DIM kids AS ARRAY = CHILDREN(doc, id)
         DIM taken AS ARRAY = []
-        DIM i AS INTEGER = 0
+        DIM i AS DOUBLE = 0
         FOR i = 0 TO LEN(kids) - 1
             IF KIND$(doc, kids[i]) = "element" THEN
                 PUSH(out, kids[i])
@@ -539,8 +539,8 @@ FUNC Ordered(ids AS ARRAY) AS ARRAY
     DIM out AS ARRAY = []
     DIM n AS INTEGER = 0
     FOR n = 0 TO LEN(seen) - 1
-        DIM lowest AS INTEGER = -1
-        DIM at AS INTEGER = -1
+        DIM lowest AS DOUBLE = -1
+        DIM at AS DOUBLE = -1
         DIM i AS INTEGER = 0
         FOR i = 0 TO LEN(seen) - 1
             IF seen[i] >= 0 THEN
@@ -602,7 +602,7 @@ FUNC Part(piece$, comb$) AS MAP
     DIM last AS BOOLEAN = FALSE
     DIM mode$ = "tag"
     DIM word$ = ""
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     DO WHILE i <= LEN(piece$)
         DIM ch$ = ""
         IF i < LEN(piece$) THEN ch$ = MID$(piece$, i, 1)
@@ -683,11 +683,11 @@ FUNC AttrTest(text$) AS MAP
 ENDFUNC
 
 ' Does the node match the steps up to and including this one?
-FUNC MatchFrom(doc AS MAP, id AS INTEGER, steps AS ARRAY, at AS INTEGER) AS BOOLEAN
+FUNC MatchFrom(doc AS MAP, id AS DOUBLE, steps AS ARRAY, at AS DOUBLE) AS BOOLEAN
     IF NOT MatchStep(doc, id, steps[at]) THEN RETURN FALSE
     IF at = 0 THEN RETURN TRUE
     DIM here AS MAP = steps[at]
-    DIM up AS INTEGER = PARENT(doc, id)
+    DIM up AS DOUBLE = PARENT(doc, id)
     DIM comb$ = here{"combinator"}
     IF comb$ = ">" THEN
         IF up < 0 THEN RETURN FALSE
@@ -700,7 +700,7 @@ FUNC MatchFrom(doc AS MAP, id AS INTEGER, steps AS ARRAY, at AS INTEGER) AS BOOL
     RETURN FALSE
 ENDFUNC
 
-FUNC MatchStep(doc AS MAP, id AS INTEGER, item AS MAP) AS BOOLEAN
+FUNC MatchStep(doc AS MAP, id AS DOUBLE, item AS MAP) AS BOOLEAN
     IF KIND$(doc, id) <> "element" THEN RETURN FALSE
     DIM want$ = item{"tag"}
     IF want$ <> "" ANDALSO want$ <> "*" THEN
@@ -729,8 +729,8 @@ FUNC MatchStep(doc AS MAP, id AS INTEGER, item AS MAP) AS BOOLEAN
         DIM siblings AS ARRAY = ELEMENTS(doc, PARENT(doc, id))
         DIM spot AS INTEGER = 0
         DIM typed AS INTEGER = 0
-        DIM my_place AS INTEGER = 0
-        DIM my_typed AS INTEGER = 0
+        DIM my_place AS DOUBLE = 0
+        DIM my_typed AS DOUBLE = 0
         FOR i = 0 TO LEN(siblings) - 1
             spot = spot + 1
             IF TAG$(doc, siblings[i]) = TAG$(doc, id) THEN typed = typed + 1
@@ -746,7 +746,7 @@ FUNC MatchStep(doc AS MAP, id AS INTEGER, item AS MAP) AS BOOLEAN
     RETURN TRUE
 ENDFUNC
 
-FUNC MatchAttr(doc AS MAP, id AS INTEGER, test AS MAP) AS BOOLEAN
+FUNC MatchAttr(doc AS MAP, id AS DOUBLE, test AS MAP) AS BOOLEAN
     DIM name$ = test{"name"}
     IF NOT HAS(doc, id, name$) THEN RETURN FALSE
     DIM op$ = test{"op"}
@@ -766,7 +766,7 @@ ENDFUNC
 EXPORT FUNC UNESCAPE$(text$)
     IF INSTR(text$, "&") < 0 THEN RETURN text$
     DIM out$ = ""
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     DO WHILE i < LEN(text$)
         DIM ch$ = MID$(text$, i, 1)
         IF ch$ <> "&" THEN
@@ -813,7 +813,7 @@ FUNC Entity$(name$)
     IF low$ = "ldquo" ORELSE low$ = "rdquo" THEN RETURN CHR$(34)
     IF LEFT$(low$, 2) = "#x" THEN RETURN Utf8$(VAL("0x" + MID$(low$, 2)))
     IF LEFT$(low$, 1) = "#" THEN RETURN Utf8$(VAL(MID$(low$, 1)))
-    DIM code AS INTEGER = Named(low$)
+    DIM code AS DOUBLE = Named(low$)
     IF code > 0 THEN RETURN Utf8$(code)
     RETURN ""
 ENDFUNC

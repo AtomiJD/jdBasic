@@ -19,7 +19,7 @@ CONST ESC$ = CHR$(27)
 CONST CR$ = CHR$(13)
 
 DIM gPlain AS INTEGER = -1
-DIM gWidth AS INTEGER = 0
+DIM gWidth AS DOUBLE = 0
 DIM gSpinFrames AS ARRAY = ["|", "/", "-", CHR$(92)]
 
 ' ── output mode ───────────────────────────────────────────────
@@ -42,11 +42,11 @@ EXPORT FUNC IS_PLAIN() AS BOOLEAN
     RETURN gPlain = 1
 ENDFUNC
 
-EXPORT SUB SET_WIDTH(columns AS INTEGER)
+EXPORT SUB SET_WIDTH(columns AS DOUBLE)
     gWidth = columns
 ENDSUB
 
-EXPORT FUNC WIDTH() AS INTEGER
+EXPORT FUNC WIDTH() AS DOUBLE
     IF gWidth > 0 THEN RETURN gWidth
     DIM env$ = GETENV$("COLUMNS")
     IF LEN(env$) > 0 ANDALSO VAL(env$) > 0 THEN RETURN CINT(VAL(env$))
@@ -63,7 +63,7 @@ EXPORT FUNC STYLE$(text$, spec$)
     DIM words AS ARRAY = SPLIT(LCASE$(spec$), " ")
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(words) - 1
-        DIM code AS INTEGER = StyleCode(words[i])
+        DIM code AS DOUBLE = StyleCode(words[i])
         IF code >= 0 THEN
             IF LEN(codes$) > 0 THEN codes$ = codes$ + ";"
             codes$ = codes$ + STR$(code)
@@ -73,7 +73,7 @@ EXPORT FUNC STYLE$(text$, spec$)
     RETURN ESC$ + "[" + codes$ + "m" + text$ + ESC$ + "[0m"
 ENDFUNC
 
-FUNC StyleCode(word$) AS INTEGER
+FUNC StyleCode(word$) AS DOUBLE
     DIM names AS ARRAY = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
     DIM i AS INTEGER = 0
     FOR i = 0 TO 7
@@ -132,7 +132,7 @@ ENDFUNC
 
 ' The number of visible characters: escapes left out, and a UTF-8
 ' character counted once however many bytes it takes.
-EXPORT FUNC VISIBLE(text$) AS INTEGER
+EXPORT FUNC VISIBLE(text$) AS DOUBLE
     DIM plain$ = STRIP$(text$)
     DIM n AS INTEGER = 0
     DIM i AS INTEGER = 0
@@ -144,7 +144,7 @@ EXPORT FUNC VISIBLE(text$) AS INTEGER
 ENDFUNC
 
 ' The first count characters of a plain text, whole UTF-8 characters only.
-FUNC LeftChars$(text$, n_chars AS INTEGER)
+FUNC LeftChars$(text$, n_chars AS DOUBLE)
     DIM seen AS INTEGER = 0
     DIM i AS INTEGER = 0
     DO WHILE i < LEN(text$)
@@ -159,14 +159,14 @@ FUNC LeftChars$(text$, n_chars AS INTEGER)
 ENDFUNC
 
 ' Pads or cuts to a width, counting visible characters only.
-EXPORT FUNC FIT$(text$, width AS INTEGER, align$ = "l")
-    DIM shown AS INTEGER = VISIBLE(text$)
+EXPORT FUNC FIT$(text$, width AS DOUBLE, align$ = "l")
+    DIM shown AS DOUBLE = VISIBLE(text$)
     IF shown > width THEN
         DIM plain$ = STRIP$(text$)
         IF width <= 1 THEN RETURN LeftChars$(plain$, width)
         RETURN LeftChars$(plain$, width - 1) + "~"
     ENDIF
-    DIM gap AS INTEGER = width - shown
+    DIM gap AS DOUBLE = width - shown
     IF align$ = "r" THEN RETURN SPACE$(gap) + text$
     IF align$ = "c" THEN RETURN SPACE$(gap \ 2) + text$ + SPACE$(gap - gap \ 2)
     RETURN text$ + SPACE$(gap)
@@ -268,7 +268,7 @@ EXPORT FUNC TABLE$(rows AS ARRAY, opts AS VARIANT = 0)
         IF c < LEN(numeric) ANDALSO numeric[c] THEN a$ = "r"
         IF MAP.EXISTS(opts, "align") ANDALSO c < LEN(opts{"align"}) THEN a$ = opts{"align"}[c]
         PUSH(align, a$)
-        DIM w AS INTEGER = 0
+        DIM w AS DOUBLE = 0
         IF c < LEN(headers) THEN w = VISIBLE(headers[c])
         FOR r = 0 TO LEN(body) - 1
             IF c < LEN(body[r]) ANDALSO VISIBLE(body[r][c]) > w THEN w = VISIBLE(body[r][c])
@@ -298,7 +298,7 @@ EXPORT FUNC TABLE$(rows AS ARRAY, opts AS VARIANT = 0)
     RETURN JOIN(lines, CHR$(10))
 ENDFUNC
 
-EXPORT SUB TABLE(rows AS VARIANT, opts AS INTEGER = 0)
+EXPORT SUB TABLE(rows AS VARIANT, opts AS DOUBLE = 0)
     PRINT TABLE$(rows, opts)
 ENDSUB
 
@@ -361,9 +361,9 @@ FUNC Row$(cells AS ARRAY, widths AS ARRAY, align AS ARRAY, border$, is_header AS
 ENDFUNC
 
 ' Takes columns down until the table fits, widest first.
-FUNC Shrink(widths AS ARRAY, max_width AS INTEGER, border$) AS ARRAY
+FUNC Shrink(widths AS ARRAY, max_width AS DOUBLE, border$) AS ARRAY
     DIM out AS ARRAY = widths + 0
-    DIM overhead AS INTEGER = 0
+    DIM overhead AS DOUBLE = 0
     IF border$ = "box" ORELSE border$ = "markdown" THEN
         overhead = 3 * LEN(out) + 1
     ELSE
@@ -372,7 +372,7 @@ FUNC Shrink(widths AS ARRAY, max_width AS INTEGER, border$) AS ARRAY
     DO
         DIM total AS DOUBLE = SUM(out) + overhead
         IF total <= max_width THEN EXITDO
-        DIM widest AS INTEGER = 0
+        DIM widest AS DOUBLE = 0
         DIM c AS INTEGER = 0
         FOR c = 1 TO LEN(out) - 1
             IF out[c] > out[widest] THEN widest = c
@@ -387,12 +387,12 @@ ENDFUNC
 
 ' A horizontal rule across the width, with an optional centred title.
 EXPORT FUNC RULE$(title$ = "", fill$ = "-")
-    DIM w AS INTEGER = WIDTH()
+    DIM w AS DOUBLE = WIDTH()
     IF LEN(title$) = 0 THEN RETURN (fill$ * (w))
     DIM label$ = " " + title$ + " "
-    DIM left_pad AS INTEGER = (w - VISIBLE(label$)) \ 2
+    DIM left_pad AS DOUBLE = (w - VISIBLE(label$)) \ 2
     IF left_pad < 1 THEN left_pad = 1
-    DIM right_pad AS INTEGER = w - left_pad - VISIBLE(label$)
+    DIM right_pad AS DOUBLE = w - left_pad - VISIBLE(label$)
     IF right_pad < 1 THEN right_pad = 1
     RETURN (fill$ * (left_pad)) + BOLD$(label$) + (fill$ * (right_pad))
 ENDFUNC
@@ -405,7 +405,7 @@ ENDSUB
 ' top edge.
 EXPORT FUNC PANEL$(text$, title$ = "", width = 0)
     IF width <= 0 THEN width = WIDTH()
-    DIM inner AS INTEGER = width - 4
+    DIM inner AS DOUBLE = width - 4
     IF inner < 8 THEN inner = 8
     DIM lines AS ARRAY = WrapWords(text$, inner)
     DIM top$ = "+" + ("-" * (inner + 2)) + "+"
@@ -419,13 +419,13 @@ EXPORT FUNC PANEL$(text$, title$ = "", width = 0)
     RETURN JOIN(out, CHR$(10))
 ENDFUNC
 
-EXPORT SUB PANEL(text$, title$ = "", width AS INTEGER = 0)
+EXPORT SUB PANEL(text$, title$ = "", width AS DOUBLE = 0)
     PRINT PANEL$(text$, title$, width)
 ENDSUB
 
 ' Key and value lines, keys padded to the longest; a map or an array
 ' of [key, value] pairs.
-EXPORT FUNC KV$(items AS VARIANT, indent AS INTEGER = 0)
+EXPORT FUNC KV$(items AS VARIANT, indent AS DOUBLE = 0)
     DIM pairs AS ARRAY = []
     IF TYPEOF(items) = "OBJECT" THEN
         DIM keys AS ARRAY = MAP.KEYS(items)
@@ -436,7 +436,7 @@ EXPORT FUNC KV$(items AS VARIANT, indent AS INTEGER = 0)
     ELSE
         pairs = items
     ENDIF
-    DIM w AS INTEGER = 0
+    DIM w AS DOUBLE = 0
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(pairs) - 1
         IF VISIBLE(Cell$(pairs[i][0])) > w THEN w = VISIBLE(Cell$(pairs[i][0]))
@@ -448,17 +448,17 @@ EXPORT FUNC KV$(items AS VARIANT, indent AS INTEGER = 0)
     RETURN JOIN(lines, CHR$(10))
 ENDFUNC
 
-EXPORT SUB KV(items AS VARIANT, indent AS INTEGER = 0)
+EXPORT SUB KV(items AS VARIANT, indent AS DOUBLE = 0)
     PRINT KV$(items, indent)
 ENDSUB
 
 ' Words onto lines no longer than width; a word longer than the width
 ' is cut.
-EXPORT FUNC WRAP(text$, width AS INTEGER) AS ARRAY
+EXPORT FUNC WRAP(text$, width AS DOUBLE) AS ARRAY
     RETURN WrapWords(text$, width)
 ENDFUNC
 
-FUNC WrapWords(text$, width AS INTEGER) AS ARRAY
+FUNC WrapWords(text$, width AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = []
     DIM paragraphs AS ARRAY = SPLIT(REPLACE$(text$, CHR$(13), ""), CHR$(10))
     DIM p AS INTEGER = 0
@@ -496,7 +496,7 @@ ENDFUNC
 
 ' A bar over total steps. Redrawn in place on a terminal; in plain
 ' mode one line per ten percent.
-EXPORT FUNC PROGRESS(total AS INTEGER, label$ = "", width AS INTEGER = 30) AS MAP
+EXPORT FUNC PROGRESS(total AS DOUBLE, label$ = "", width AS DOUBLE = 30) AS MAP
     DIM p AS MAP
     p{"total"} = total
     p{"done"} = 0
@@ -510,7 +510,7 @@ EXPORT FUNC PROGRESS(total AS INTEGER, label$ = "", width AS INTEGER = 30) AS MA
     RETURN p
 ENDFUNC
 
-EXPORT SUB ADVANCE(p AS MAP, steps AS INTEGER = 1)
+EXPORT SUB ADVANCE(p AS MAP, steps AS DOUBLE = 1)
     p{"done"} = p{"done"} + steps
     IF p{"done"} > p{"total"} THEN p{"done"} = p{"total"}
     Draw(p)
@@ -525,8 +525,8 @@ ENDSUB
 
 ' The bar line as text, for a log or a test.
 EXPORT FUNC PROGRESS$(p AS MAP)
-    DIM total AS INTEGER = CLNG(p{"total"})
-    DIM done AS INTEGER = CLNG(p{"done"})
+    DIM total AS DOUBLE = p{"total"}
+    DIM done AS DOUBLE = p{"done"}
     DIM ratio AS DOUBLE = 0.0
     IF total > 0 THEN ratio = done / total
     DIM filled AS INTEGER = CINT(ratio * p{"width"})
@@ -547,7 +547,7 @@ ENDFUNC
 
 SUB Draw(p AS MAP)
     IF IS_PLAIN() THEN
-        DIM tenth AS INTEGER = 0
+        DIM tenth AS DOUBLE = 0
         IF p{"total"} > 0 THEN tenth = (p{"done"} * 10) \ p{"total"}
         DIM final AS BOOLEAN = p{"finished"} ANDALSO NOT p{"final_shown"}
         IF tenth <> p{"last_step"} ORELSE final THEN
@@ -561,7 +561,7 @@ SUB Draw(p AS MAP)
 ENDSUB
 
 ' Seconds as 3s, 2m05s or 1h02m.
-EXPORT FUNC DURATION$(seconds AS INTEGER)
+EXPORT FUNC DURATION$(seconds AS DOUBLE)
     RETURN Span$(seconds)
 ENDFUNC
 

@@ -77,7 +77,7 @@ SUB InitTables()
     ENDIF
 ENDSUB
 
-SUB CheckIndex(h AS INTEGER)
+SUB CheckIndex(h AS DOUBLE)
     IF h < 0 ORELSE h >= LEN(gIxK1) THEN THROW "SEARCH: no index with handle " + STR$(h)
 ENDSUB
 
@@ -138,7 +138,7 @@ ENDFUNC
 ' The words of a text in lower case ASCII: accents folded (German umlauts
 ' to ae, oe, ue for a German index), split at everything but letters and
 ' digits.
-FUNC FoldWords(h AS INTEGER, source$) AS ARRAY
+FUNC FoldWords(h AS DOUBLE, source$) AS ARRAY
     DIM lang$ = gIxLang[h]
     DIM plain$ = source$
     DIM beyond AS ARRAY = REGEX.FINDALL("[^ -~\t\r\n]", source$)
@@ -148,10 +148,10 @@ FUNC FoldWords(h AS INTEGER, source$) AS ARRAY
 ENDFUNC
 
 ' The index term of a folded word, or "" for a stop word.
-FUNC TermOf$(h AS INTEGER, w$)
+FUNC TermOf$(h AS DOUBLE, w$)
     DIM lang$ = gIxLang[h]
-    DIM use_stop AS INTEGER = gIxStop[h]
-    DIM use_stem AS INTEGER = gIxStem[h]
+    DIM use_stop AS DOUBLE = gIxStop[h]
+    DIM use_stem AS DOUBLE = gIxStem[h]
     IF use_stop ANDALSO MAP.EXISTS(gStop, lang$ + ":" + w$) THEN RETURN ""
     IF use_stem THEN RETURN StemWord$(w$, lang$)
     RETURN w$
@@ -301,7 +301,7 @@ FUNC FieldSpec$(fm AS VARIANT)
 ENDFUNC
 
 ' The analysed terms of a text for an index, stop words left out, in order.
-EXPORT FUNC TOKENS(ix AS INTEGER, source$) AS ARRAY
+EXPORT FUNC TOKENS(ix AS DOUBLE, source$) AS ARRAY
     DIM h AS INTEGER = CLNG(ix)
     CheckIndex(h)
     DIM words AS ARRAY = FoldWords(h, source$)
@@ -320,10 +320,10 @@ EXPORT FUNC STEM$(word$, lang$ = "en")
     RETURN StemWord$(LCASE$(word$), LCASE$(lang$))
 ENDFUNC
 
-FUNC TermId(h AS INTEGER, term$, surface$) AS INTEGER
+FUNC TermId(h AS DOUBLE, term$, surface$) AS DOUBLE
     DIM tk$ = STR$(h) + ":" + term$
     IF MAP.EXISTS(gTermMap, tk$) THEN
-        DIM known AS INTEGER = CLNG(gTermMap{tk$})
+        DIM known AS DOUBLE = gTermMap{tk$}
         RETURN CLNG(known)
     ENDIF
     DIM t AS INTEGER = CLNG(LEN(gTermIx))
@@ -348,15 +348,15 @@ FUNC Trigrams(term$) AS ARRAY
     RETURN tris
 ENDFUNC
 
-SUB AddTrigrams(h AS INTEGER, t AS INTEGER, term$)
+SUB AddTrigrams(h AS DOUBLE, t AS DOUBLE, term$)
     DIM tris AS ARRAY = Trigrams(term$)
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(tris) - 1
         DIM tri$ = tris[i]
         DIM tk$ = STR$(h) + ":" + tri$
-        DIM prev_node AS INTEGER = -1
+        DIM prev_node AS DOUBLE = -1
         IF MAP.EXISTS(gTriMap, tk$) THEN
-            DIM headv AS INTEGER = CLNG(gTriMap{tk$})
+            DIM headv AS DOUBLE = gTriMap{tk$}
             prev_node = headv
         ENDIF
         DIM node AS INTEGER = CLNG(LEN(gTriTerm))
@@ -369,7 +369,7 @@ ENDSUB
 ' A document under key$: a text for the default field (body, or the first
 ' field the index names) or a map of field name to text. A key that is
 ' already there is replaced.
-EXPORT SUB ADD(ix AS INTEGER, key$, content AS VARIANT)
+EXPORT SUB ADD(ix AS DOUBLE, key$, content AS VARIANT)
     DIM h AS INTEGER = CLNG(ix)
     CheckIndex(h)
     DIM dk$ = STR$(h) + ":" + key$
@@ -424,7 +424,7 @@ EXPORT SUB ADD(ix AS INTEGER, key$, content AS VARIANT)
     DIM surf AS MAP
     DIM order AS ARRAY = []
     DIM doc_len AS DOUBLE = 0.0
-    DIM pos_base AS INTEGER = 0
+    DIM pos_base AS DOUBLE = 0
     DIM stored$ = ""
     DIM f AS INTEGER = 0
     FOR f = 0 TO LEN(fnames) - 1
@@ -470,7 +470,7 @@ EXPORT SUB ADD(ix AS INTEGER, key$, content AS VARIANT)
         DIM tfv AS DOUBLE = tf{term$}
         DIM pv$ = posmap{term$}
         DIM p AS INTEGER = CLNG(LEN(gPostDoc))
-        DIM old_head AS INTEGER = gTermHead[t]
+        DIM old_head AS DOUBLE = gTermHead[t]
         PUSH(gPostDoc, d)
         PUSH(gPostTf, tfv)
         PUSH(gPostPos, pv$)
@@ -486,9 +486,9 @@ EXPORT SUB ADD(ix AS INTEGER, key$, content AS VARIANT)
     gIxDirty[h] = 1
 ENDSUB
 
-SUB DropDoc(h AS INTEGER, key$)
+SUB DropDoc(h AS DOUBLE, key$)
     DIM dk$ = STR$(h) + ":" + key$
-    DIM dv AS INTEGER = CLNG(gDocMap{dk$})
+    DIM dv AS DOUBLE = gDocMap{dk$}
     DIM d AS INTEGER = CLNG(dv)
     gDocAlive[d] = 0
     DIM ids$ = gDocTerms[d]
@@ -508,7 +508,7 @@ SUB DropDoc(h AS INTEGER, key$)
 ENDSUB
 
 ' The document under key$ taken out; TRUE when there was one.
-EXPORT FUNC REMOVE(ix AS INTEGER, key$) AS BOOLEAN
+EXPORT FUNC REMOVE(ix AS DOUBLE, key$) AS BOOLEAN
     DIM h AS INTEGER = CLNG(ix)
     CheckIndex(h)
     IF NOT MAP.EXISTS(gDocMap, STR$(h) + ":" + key$) THEN RETURN FALSE
@@ -517,22 +517,22 @@ EXPORT FUNC REMOVE(ix AS INTEGER, key$) AS BOOLEAN
 ENDFUNC
 
 ' Whether a document is filed under key$.
-EXPORT FUNC HAS(ix AS INTEGER, key$) AS BOOLEAN
+EXPORT FUNC HAS(ix AS DOUBLE, key$) AS BOOLEAN
     DIM h AS INTEGER = CLNG(ix)
     CheckIndex(h)
     RETURN MAP.EXISTS(gDocMap, STR$(h) + ":" + key$)
 ENDFUNC
 
 ' The number of documents in an index.
-EXPORT FUNC DOCCOUNT(ix AS INTEGER) AS INTEGER
+EXPORT FUNC DOCCOUNT(ix AS DOUBLE) AS INTEGER
     DIM h AS INTEGER = CLNG(ix)
     CheckIndex(h)
-    DIM n AS INTEGER = gIxDocs[h]
+    DIM n AS DOUBLE = gIxDocs[h]
     RETURN CLNG(n)
 ENDFUNC
 
 ' Documents, terms and the average document length of an index.
-EXPORT FUNC STATS(ix AS INTEGER) AS MAP
+EXPORT FUNC STATS(ix AS DOUBLE) AS MAP
     DIM h AS INTEGER = CLNG(ix)
     CheckIndex(h)
     DIM n_terms AS INTEGER = 0
@@ -540,7 +540,7 @@ EXPORT FUNC STATS(ix AS INTEGER) AS MAP
     FOR t = 0 TO LEN(gTermIx) - 1
         IF gTermIx[t] = h ANDALSO gTermDf[t] > 0 THEN n_terms = n_terms + 1
     NEXT t
-    DIM n_docs AS INTEGER = gIxDocs[h]
+    DIM n_docs AS DOUBLE = gIxDocs[h]
     DIM avg AS DOUBLE = 0.0
     IF n_docs > 0 THEN avg = gIxTokens[h] / n_docs
     RETURN {"docs": CLNG(n_docs), "terms": CLNG(n_terms), "avgdl": avg}
@@ -550,16 +550,16 @@ ENDFUNC
 
 ' idf per term as BM25Okapi has it: log(N - n + 0.5) - log(n + 0.5), and a
 ' term in more than half the documents gets epsilon times the average idf.
-SUB RefreshIdf(h AS INTEGER)
+SUB RefreshIdf(h AS DOUBLE)
     IF gIxDirty[h] <> 0 THEN
-        DIM n_docs AS INTEGER = gIxDocs[h]
+        DIM n_docs AS DOUBLE = gIxDocs[h]
         DIM idf_sum AS DOUBLE = 0.0
         DIM n_terms AS INTEGER = 0
         DIM negatives AS ARRAY = []
         DIM t AS INTEGER = 0
         FOR t = 0 TO LEN(gTermIx) - 1
             IF gTermIx[t] = h ANDALSO gTermDf[t] > 0 THEN
-                DIM freq AS INTEGER = gTermDf[t]
+                DIM freq AS DOUBLE = gTermDf[t]
                 DIM idf AS DOUBLE = LOG(n_docs - freq + 0.5) - LOG(freq + 0.5)
                 gTermIdf[t] = idf
                 idf_sum = idf_sum + idf
@@ -571,7 +571,7 @@ SUB RefreshIdf(h AS INTEGER)
             DIM floor_idf AS DOUBLE = gIxEps[h] * (idf_sum / n_terms)
             DIM i AS INTEGER = 0
             FOR i = 0 TO LEN(negatives) - 1
-                DIM nt AS INTEGER = negatives[i]
+                DIM nt AS DOUBLE = negatives[i]
                 gTermIdf[CLNG(nt)] = floor_idf
             NEXT i
         ENDIF
@@ -581,26 +581,26 @@ ENDSUB
 
 ' The term id for a query term, a close indexed term when fuzzy_d allows it,
 ' or -1.
-FUNC LookupTerm(h AS INTEGER, term$, fuzzy_d AS INTEGER) AS INTEGER
+FUNC LookupTerm(h AS DOUBLE, term$, fuzzy_d AS DOUBLE) AS DOUBLE
     DIM tk$ = STR$(h) + ":" + term$
     IF MAP.EXISTS(gTermMap, tk$) THEN
-        DIM known AS INTEGER = CLNG(gTermMap{tk$})
+        DIM known AS DOUBLE = gTermMap{tk$}
         DIM t AS INTEGER = CLNG(known)
         IF gTermDf[t] > 0 THEN RETURN t
     ENDIF
     IF fuzzy_d <= 0 THEN RETURN -1
     DIM cands AS ARRAY = CandidateIds(h, term$, fuzzy_d)
-    DIM best AS INTEGER = -1
-    DIM best_d AS INTEGER = fuzzy_d + 1
-    DIM best_df AS INTEGER = -1
+    DIM best AS DOUBLE = -1
+    DIM best_d AS DOUBLE = fuzzy_d + 1
+    DIM best_df AS DOUBLE = -1
     DIM best$ = ""
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(cands) - 1
-        DIM ct AS INTEGER = cands[i]
+        DIM ct AS DOUBLE = cands[i]
         DIM c AS INTEGER = CLNG(ct)
         DIM cand$ = gTermText[c]
-        DIM dist AS INTEGER = FUZZY.LEVENSHTEIN(term$, cand$)
-        DIM cdf AS INTEGER = gTermDf[c]
+        DIM dist AS DOUBLE = FUZZY.LEVENSHTEIN(term$, cand$)
+        DIM cdf AS DOUBLE = gTermDf[c]
         IF dist < best_d ORELSE (dist = best_d ANDALSO (cdf > best_df ORELSE (cdf = best_df ANDALSO cand$ < best$))) THEN
             best = c
             best_d = dist
@@ -614,7 +614,7 @@ ENDFUNC
 ' The live terms within max_d edits of term$. The trigram lists give the
 ' candidates: an edit changes at most three padded trigrams, so a term needs
 ' LEN(trigrams) - 3 * max_d shared ones before its distance is computed.
-FUNC CandidateIds(h AS INTEGER, term$, max_d AS INTEGER) AS ARRAY
+FUNC CandidateIds(h AS DOUBLE, term$, max_d AS DOUBLE) AS ARRAY
     DIM tris AS ARRAY = Trigrams(term$)
     DIM counts AS MAP
     DIM seen_ids AS ARRAY = []
@@ -623,15 +623,15 @@ FUNC CandidateIds(h AS INTEGER, term$, max_d AS INTEGER) AS ARRAY
         DIM tri$ = tris[i]
         DIM tk$ = STR$(h) + ":" + tri$
         IF MAP.EXISTS(gTriMap, tk$) THEN
-            DIM headv AS INTEGER = CLNG(gTriMap{tk$})
+            DIM headv AS DOUBLE = gTriMap{tk$}
             DIM node AS INTEGER = CLNG(headv)
             DIM hop AS INTEGER = 0
             FOR hop = 0 TO LEN(gTriTerm)
                 IF node < 0 THEN EXITFOR
-                DIM t AS INTEGER = gTriTerm[node]
+                DIM t AS DOUBLE = gTriTerm[node]
                 DIM ck$ = STR$(CLNG(t))
                 IF MAP.EXISTS(counts, ck$) THEN
-                    DIM had AS INTEGER = CLNG(counts{ck$})
+                    DIM had AS DOUBLE = counts{ck$}
                     counts{ck$} = had + 1
                 ELSE
                     counts{ck$} = 1
@@ -641,13 +641,13 @@ FUNC CandidateIds(h AS INTEGER, term$, max_d AS INTEGER) AS ARRAY
             NEXT hop
         ENDIF
     NEXT i
-    DIM need AS INTEGER = LEN(tris) - 3 * max_d
+    DIM need AS DOUBLE = LEN(tris) - 3 * max_d
     IF need < 1 THEN need = 1
     DIM out AS ARRAY = []
     FOR i = 0 TO LEN(seen_ids) - 1
-        DIM sid AS INTEGER = seen_ids[i]
+        DIM sid AS DOUBLE = seen_ids[i]
         DIM c AS INTEGER = CLNG(sid)
-        DIM hits_c AS INTEGER = CLNG(counts{STR$(c)})
+        DIM hits_c AS DOUBLE = counts{STR$(c)}
         IF hits_c >= need ANDALSO gTermDf[c] > 0 THEN
             DIM cand$ = gTermText[c]
             IF ABS(LEN(cand$) - LEN(term$)) <= max_d THEN
@@ -667,21 +667,21 @@ FUNC SortIdx(scores AS ARRAY, keys AS ARRAY) AS ARRAY
     FOR i = 0 TO n - 1
         src[i] = i
     NEXT i
-    DIM width_n AS INTEGER = 1
+    DIM width_n AS DOUBLE = 1
     DIM pass_i AS INTEGER = 0
     FOR pass_i = 0 TO 62
         IF width_n >= n THEN EXITFOR
-        DIM lo AS INTEGER = 0
+        DIM lo AS DOUBLE = 0
         DIM run_i AS INTEGER = 0
         FOR run_i = 0 TO n
             IF lo >= n THEN EXITFOR
-            DIM middle AS INTEGER = lo + width_n
+            DIM middle AS DOUBLE = lo + width_n
             IF middle > n THEN middle = n
-            DIM hi AS INTEGER = lo + 2 * width_n
+            DIM hi AS DOUBLE = lo + 2 * width_n
             IF hi > n THEN hi = n
-            DIM a AS INTEGER = lo
-            DIM bi AS INTEGER = middle
-            DIM o AS INTEGER = 0
+            DIM a AS DOUBLE = lo
+            DIM bi AS DOUBLE = middle
+            DIM o AS DOUBLE = 0
             FOR o = lo TO hi - 1
                 DIM take_left AS BOOLEAN = FALSE
                 IF a < middle ANDALSO bi >= hi THEN
@@ -718,7 +718,7 @@ ENDFUNC
 ' "limit" (10; 0 for all), "all" (1: every query term must be in the
 ' document), "fuzzy" (0; 1 or 2: a query term not in the index is replaced
 ' by the closest indexed term within that many edits).
-EXPORT FUNC QUERY(ix AS INTEGER, query$, opts AS VARIANT = 0) AS ARRAY
+EXPORT FUNC QUERY(ix AS DOUBLE, query$, opts AS VARIANT = 0) AS ARRAY
     DIM h AS INTEGER = CLNG(ix)
     CheckIndex(h)
     DIM limit_n AS INTEGER = 10
@@ -726,15 +726,15 @@ EXPORT FUNC QUERY(ix AS INTEGER, query$, opts AS VARIANT = 0) AS ARRAY
     DIM fuzzy_d AS INTEGER = 0
     IF TYPEOF(opts) = "OBJECT" THEN
         IF MAP.EXISTS(opts, "limit") THEN
-            DIM lv AS INTEGER = CLNG(opts{"limit"})
+            DIM lv AS DOUBLE = opts{"limit"}
             limit_n = CLNG(lv)
         ENDIF
         IF MAP.EXISTS(opts, "all") THEN
-            DIM av AS INTEGER = CLNG(opts{"all"})
+            DIM av AS DOUBLE = opts{"all"}
             IF av THEN need_all = 1
         ENDIF
         IF MAP.EXISTS(opts, "fuzzy") THEN
-            DIM fv AS INTEGER = CLNG(opts{"fuzzy"})
+            DIM fv AS DOUBLE = opts{"fuzzy"}
             fuzzy_d = CLNG(fv)
         ENDIF
     ENDIF
@@ -779,7 +779,7 @@ EXPORT FUNC QUERY(ix AS INTEGER, query$, opts AS VARIANT = 0) AS ARRAY
     DIM avgdl AS DOUBLE = gIxTokens[h] / gIxDocs[h]
     DIM qi AS INTEGER = 0
     FOR qi = 0 TO LEN(qterms) - 1
-        DIM qt AS INTEGER = qterms[qi]
+        DIM qt AS DOUBLE = qterms[qi]
         DIM tq AS INTEGER = CLNG(qt)
         IF tq >= 0 THEN
             DIM first_time AS BOOLEAN = NOT MAP.EXISTS(counted, STR$(tq))
@@ -812,7 +812,7 @@ EXPORT FUNC QUERY(ix AS INTEGER, query$, opts AS VARIANT = 0) AS ARRAY
     DIM scores_s AS ARRAY = []
     DIM j AS INTEGER = 0
     FOR j = 0 TO LEN(touched) - 1
-        DIM td AS INTEGER = touched[j]
+        DIM td AS DOUBLE = touched[j]
         DIM dd AS INTEGER = CLNG(td)
         DIM keep AS BOOLEAN = TRUE
         IF need_all ANDALSO hits[dd] < distinct THEN keep = FALSE
@@ -825,10 +825,10 @@ EXPORT FUNC QUERY(ix AS INTEGER, query$, opts AS VARIANT = 0) AS ARRAY
     NEXT j
     IF LEN(keys_s) = 0 THEN RETURN results
     DIM order AS ARRAY = SortIdx(scores_s, keys_s)
-    DIM n_out AS INTEGER = LEN(order)
+    DIM n_out AS DOUBLE = LEN(order)
     IF limit_n > 0 ANDALSO limit_n < n_out THEN n_out = limit_n
     FOR j = 0 TO n_out - 1
-        DIM oi AS INTEGER = order[j]
+        DIM oi AS DOUBLE = order[j]
         DIM o AS INTEGER = CLNG(oi)
         DIM rk$ = keys_s[o]
         DIM rs AS DOUBLE = scores_s[o]
@@ -838,7 +838,7 @@ EXPORT FUNC QUERY(ix AS INTEGER, query$, opts AS VARIANT = 0) AS ARRAY
 ENDFUNC
 
 ' The positions string of term t in document d, or "".
-FUNC PositionsOf$(t AS INTEGER, d AS INTEGER)
+FUNC PositionsOf$(t AS DOUBLE, d AS DOUBLE)
     IF t < 0 THEN RETURN ""
     DIM p AS INTEGER = CLNG(gTermHead[t])
     DIM hop AS INTEGER = 0
@@ -855,7 +855,7 @@ ENDFUNC
 
 ' Whether document d holds every phrase: "term:offset" pairs whose terms sit
 ' at those offsets from one another.
-FUNC PhrasesMatch(phrases AS ARRAY, d AS INTEGER) AS BOOLEAN
+FUNC PhrasesMatch(phrases AS ARRAY, d AS DOUBLE) AS BOOLEAN
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(phrases) - 1
         DIM phrase$ = phrases[i]
@@ -872,7 +872,7 @@ FUNC PhrasesMatch(phrases AS ARRAY, d AS INTEGER) AS BOOLEAN
         FOR s = 0 TO LEN(starts) - 1
             IF NOT found THEN
                 DIM st$ = starts[s]
-                DIM origin AS INTEGER = CLNG(VAL(st$)) - off0
+                DIM origin AS DOUBLE = CLNG(VAL(st$)) - off0
                 DIM all_there AS BOOLEAN = TRUE
                 DIM j AS INTEGER = 1
                 FOR j = 1 TO LEN(pairs) - 1
@@ -894,7 +894,7 @@ FUNC PhrasesMatch(phrases AS ARRAY, d AS INTEGER) AS BOOLEAN
 ENDFUNC
 
 ' The BM25 score of one document for a query; 0 when it does not match.
-EXPORT FUNC SCORE(ix AS INTEGER, query$, key$) AS DOUBLE
+EXPORT FUNC SCORE(ix AS DOUBLE, query$, key$) AS DOUBLE
     DIM h AS INTEGER = CLNG(ix)
     CheckIndex(h)
     DIM hits AS ARRAY = QUERY(h, query$, {"limit": 0})
@@ -913,7 +913,7 @@ ENDFUNC
 ' Indexed words close to word$, for "did you mean": maps with word (as it
 ' was first seen in a document), distance and docs, closest first, then the
 ' most frequent.
-EXPORT FUNC SUGGEST(ix AS INTEGER, word$, limit_n AS INTEGER = 5, max_d AS INTEGER = 2) AS ARRAY
+EXPORT FUNC SUGGEST(ix AS DOUBLE, word$, limit_n AS DOUBLE = 5, max_d AS DOUBLE = 2) AS ARRAY
     DIM h AS INTEGER = CLNG(ix)
     CheckIndex(h)
     DIM out AS ARRAY = []
@@ -929,25 +929,25 @@ EXPORT FUNC SUGGEST(ix AS INTEGER, word$, limit_n AS INTEGER = 5, max_d AS INTEG
     DIM labels AS ARRAY = []
     DIM i AS INTEGER = 0
     FOR i = 0 TO n - 1
-        DIM ct AS INTEGER = cands[i]
+        DIM ct AS DOUBLE = cands[i]
         DIM c AS INTEGER = CLNG(ct)
         DIM cand$ = gTermText[c]
-        DIM dist AS INTEGER = FUZZY.LEVENSHTEIN(term$, cand$)
+        DIM dist AS DOUBLE = FUZZY.LEVENSHTEIN(term$, cand$)
         ranks[i] = 0.0 - dist * 1000000.0 + gTermDf[c]
         DIM sfc$ = gTermSurface[c]
         PUSH(labels, sfc$)
     NEXT i
     DIM order AS ARRAY = SortIdx(ranks, labels)
-    DIM n_out AS INTEGER = n
+    DIM n_out AS DOUBLE = n
     IF limit_n > 0 ANDALSO limit_n < n_out THEN n_out = limit_n
     FOR i = 0 TO n_out - 1
-        DIM oi AS INTEGER = order[i]
+        DIM oi AS DOUBLE = order[i]
         DIM o AS INTEGER = CLNG(oi)
-        DIM oc AS INTEGER = cands[o]
+        DIM oc AS DOUBLE = cands[o]
         DIM co AS INTEGER = CLNG(oc)
         DIM label$ = gTermSurface[co]
         DIM ctext$ = gTermText[co]
-        DIM odf AS INTEGER = gTermDf[co]
+        DIM odf AS DOUBLE = gTermDf[co]
         PUSH(out, {"word": label$, "distance": CLNG(FUZZY.LEVENSHTEIN(term$, ctext$)), "docs": CLNG(odf)})
     NEXT i
     RETURN out
@@ -959,7 +959,7 @@ ENDFUNC
 ' 1 / (k_const + rank) over the lists it is in, rank counted from 1. A list
 ' holds maps with a key (as QUERY answers) or plain keys. The merged list of
 ' maps with key and score, best first, then by key.
-EXPORT FUNC RRF(lists AS ARRAY, k_const AS INTEGER = 60, limit_n AS INTEGER = 0) AS ARRAY
+EXPORT FUNC RRF(lists AS ARRAY, k_const AS DOUBLE = 60, limit_n AS DOUBLE = 0) AS ARRAY
     DIM fused AS MAP
     DIM keys_s AS ARRAY = []
     DIM li AS INTEGER = 0
@@ -996,10 +996,10 @@ EXPORT FUNC RRF(lists AS ARRAY, k_const AS INTEGER = 60, limit_n AS INTEGER = 0)
         scores_s[i] = sv
     NEXT i
     DIM order AS ARRAY = SortIdx(scores_s, keys_s)
-    DIM n_out AS INTEGER = n
+    DIM n_out AS DOUBLE = n
     IF limit_n > 0 ANDALSO limit_n < n_out THEN n_out = limit_n
     FOR i = 0 TO n_out - 1
-        DIM oi AS INTEGER = order[i]
+        DIM oi AS DOUBLE = order[i]
         DIM o AS INTEGER = CLNG(oi)
         DIM ok$ = keys_s[o]
         DIM os AS DOUBLE = scores_s[o]
@@ -1012,7 +1012,7 @@ ENDFUNC
 
 ' The index written to path$: its settings and every document's fields in
 ' base64, so READFILE builds the same index again.
-EXPORT SUB WRITEFILE(ix AS INTEGER, path$)
+EXPORT SUB WRITEFILE(ix AS DOUBLE, path$)
     DIM h AS INTEGER = CLNG(ix)
     CheckIndex(h)
     DIM tab$ = CHR$(9)
@@ -1039,15 +1039,15 @@ EXPORT SUB WRITEFILE(ix AS INTEGER, path$)
 ENDSUB
 
 ' A new index from a file WRITEFILE made; the handle.
-EXPORT FUNC READFILE(path$) AS INTEGER
+EXPORT FUNC READFILE(path$) AS DOUBLE
     IF NOT FILE.EXISTS(path$) THEN THROW "SEARCH.READFILE: no file " + path$
     DIM body$ = TXTREADER$(path$)
     DIM lines AS ARRAY = SPLIT(REPLACE$(body$, CHR$(13), ""), CHR$(10))
     DIM header$ = lines[0]
     IF header$ <> "SEARCH" + CHR$(9) + "1" THEN THROW "SEARCH.READFILE: not a SEARCH index file"
     DIM opts AS MAP
-    DIM i AS INTEGER = 0
-    DIM doc_start AS INTEGER = LEN(lines)
+    DIM i AS DOUBLE = 0
+    DIM doc_start AS DOUBLE = LEN(lines)
     FOR i = 1 TO LEN(lines) - 1
         DIM ln$ = lines[i]
         IF LEFT$(ln$, 4) = "doc" + CHR$(9) THEN

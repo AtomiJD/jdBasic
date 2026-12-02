@@ -32,7 +32,7 @@ EXPORT FUNC FROMEDGES(edges AS ARRAY, opts AS VARIANT = 0) AS MAP
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(edges) - 1
         DIM row AS ARRAY = edges[i]
-        DIM weight AS INTEGER = 1
+        DIM weight AS DOUBLE = 1
         IF LEN(row) > 2 THEN weight = row[2]
         LINK(g, row[0], row[1], weight)
     NEXT i
@@ -66,7 +66,7 @@ ENDSUB
 
 ' Links two nodes. In a graph that is not directed the link goes both
 ' ways. Linking the same pair again only changes the weight.
-EXPORT SUB LINK(g AS MAP, a$, b$, weight AS INTEGER = 1)
+EXPORT SUB LINK(g AS MAP, a$, b$, weight AS DOUBLE = 1)
     DIM added AS BOOLEAN = Attach(g, a$, b$, weight)
     IF NOT g{"directed"} ANDALSO a$ <> b$ THEN
         DIM mirrored AS BOOLEAN = Attach(g, b$, a$, weight)
@@ -152,7 +152,7 @@ EXPORT FUNC LINKED(g AS MAP, a$, b$) AS BOOLEAN
 ENDFUNC
 
 ' The weight of a link, or zero when there is none.
-EXPORT FUNC WEIGHT(g AS MAP, a$, b$) AS INTEGER
+EXPORT FUNC WEIGHT(g AS MAP, a$, b$) AS DOUBLE
     DIM w AS MAP = g{"w"}
     DIM key$ = a$ + EDGE_SEP$ + b$
     IF NOT MAP.EXISTS(w, key$) THEN RETURN 0
@@ -170,7 +170,7 @@ EXPORT FUNC SOURCES(g AS MAP, name$) AS ARRAY
 ENDFUNC
 
 ' How many links touch the node.
-EXPORT FUNC DEGREE(g AS MAP, name$) AS INTEGER
+EXPORT FUNC DEGREE(g AS MAP, name$) AS DOUBLE
     DIM leaving AS INTEGER = LEN(NEIGHBOURS(g, name$))
     IF NOT g{"directed"} THEN RETURN leaving
     RETURN leaving + LEN(SOURCES(g, name$))
@@ -190,7 +190,7 @@ EXPORT FUNC ORDER(g AS MAP) AS INTEGER
 ENDFUNC
 
 ' How many links there are.
-EXPORT FUNC SIZE(g AS MAP) AS INTEGER
+EXPORT FUNC SIZE(g AS MAP) AS DOUBLE
     RETURN g{"edges"}
 ENDFUNC
 
@@ -273,7 +273,7 @@ EXPORT FUNC DFS(g AS MAP, start$) AS ARRAY
             seen{here$} = TRUE
             PUSH(out, here$)
             DIM links AS ARRAY = NEIGHBOURS(g, here$)
-            DIM i AS INTEGER = 0
+            DIM i AS DOUBLE = 0
             FOR i = LEN(links) - 1 TO 0 STEP -1
                 IF NOT MAP.EXISTS(seen, links[i]) THEN PUSH(pile, links[i])
             NEXT i
@@ -414,7 +414,7 @@ ENDFUNC
 
 ' Every walk from one node to the other that visits no node twice, the
 ' shortest first. A max_hops of zero means no limit.
-EXPORT FUNC ALLPATHS(g AS MAP, a$, b$, max_hops AS INTEGER = 0) AS ARRAY
+EXPORT FUNC ALLPATHS(g AS MAP, a$, b$, max_hops AS DOUBLE = 0) AS ARRAY
     DIM out AS ARRAY = []
     IF NOT HAS(g, a$) ORELSE NOT HAS(g, b$) THEN RETURN out
     DIM seen AS MAP
@@ -501,7 +501,7 @@ SUB Ensure(g AS MAP, name$)
 ENDSUB
 
 ' Adds one direction and says whether it was not there before.
-FUNC Attach(g AS MAP, a$, b$, weight AS INTEGER) AS BOOLEAN
+FUNC Attach(g AS MAP, a$, b$, weight AS DOUBLE) AS BOOLEAN
     Ensure(g, a$)
     Ensure(g, b$)
     DIM w AS MAP = g{"w"}
@@ -619,7 +619,7 @@ FUNC Ring(parent AS MAP, from$, to$) AS ARRAY
         PUSH(backwards, here$)
     LOOP
     DIM out AS ARRAY = []
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     FOR i = LEN(backwards) - 1 TO 0 STEP -1
         PUSH(out, backwards[i])
     NEXT i
@@ -648,7 +648,7 @@ FUNC Routes(g AS MAP, from$, target$, guess, guided AS BOOLEAN) AS MAP
         FOR i = 0 TO LEN(keys) - 1
             DIM k$ = keys[i]
             IF NOT MAP.EXISTS(settled, k$) THEN
-                DIM rank AS INTEGER = CLNG(cost{k$})
+                DIM rank AS DOUBLE = cost{k$}
                 IF guided THEN rank = rank + guess(k$, target$)
                 IF NOT got ORELSE rank < lowest THEN
                     pick$ = k$
@@ -660,12 +660,12 @@ FUNC Routes(g AS MAP, from$, target$, guess, guided AS BOOLEAN) AS MAP
         IF NOT got THEN EXITDO
         settled{pick$} = TRUE
         IF LEN(target$) > 0 ANDALSO pick$ = target$ THEN EXITDO
-        DIM here AS INTEGER = CLNG(cost{pick$})
+        DIM here AS DOUBLE = cost{pick$}
         DIM links AS ARRAY = NEIGHBOURS(g, pick$)
         DIM n AS INTEGER = 0
         FOR n = 0 TO LEN(links) - 1
             DIM to$ = links[n]
-            DIM total AS INTEGER = here + w{pick$ + EDGE_SEP$ + to$}
+            DIM total AS DOUBLE = here + w{pick$ + EDGE_SEP$ + to$}
             IF NOT MAP.EXISTS(cost, to$) THEN
                 cost{to$} = total
                 prev{to$} = pick$
@@ -700,7 +700,7 @@ FUNC Walked(plan AS MAP, a$, b$) AS MAP
         here$ = prev{here$}
     LOOP
     DIM nodes AS ARRAY = []
-    DIM i AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     FOR i = LEN(backwards) - 1 TO 0 STEP -1
         PUSH(nodes, backwards[i])
     NEXT i
@@ -714,7 +714,7 @@ ENDFUNC
 ' Every walk on from here: the names of one walk joined by the node
 ' separator, the walks by the walk separator, so the recursion carries
 ' one string and nothing has to be read back out of an array.
-FUNC Wander$(g AS MAP, here$, target$, max_hops AS INTEGER, seen AS MAP, sofar$)
+FUNC Wander$(g AS MAP, here$, target$, max_hops AS DOUBLE, seen AS MAP, sofar$)
     IF here$ = target$ THEN RETURN sofar$
     IF max_hops > 0 ANDALSO Hops(sofar$) >= max_hops THEN RETURN ""
     DIM out$ = ""
@@ -736,7 +736,7 @@ FUNC Wander$(g AS MAP, here$, target$, max_hops AS INTEGER, seen AS MAP, sofar$)
 ENDFUNC
 
 ' How many links a joined walk has taken.
-FUNC Hops(walk$) AS INTEGER
+FUNC Hops(walk$) AS DOUBLE
     RETURN LEN(SPLIT(walk$, EDGE_SEP$)) - 1
 ENDFUNC
 
@@ -749,12 +749,12 @@ FUNC Shortest$(all$)
     DIM out$ = ""
     DIM placed AS INTEGER = 0
     FOR placed = 0 TO LEN(walks) - 1
-        DIM pick AS INTEGER = -1
-        DIM fewest AS INTEGER = 0
+        DIM pick AS DOUBLE = -1
+        DIM fewest AS DOUBLE = 0
         DIM i AS INTEGER = 0
         FOR i = 0 TO LEN(walks) - 1
             IF NOT MAP.EXISTS(taken, STR$(i)) THEN
-                DIM length AS INTEGER = Hops(walks[i])
+                DIM length AS DOUBLE = Hops(walks[i])
                 IF pick < 0 ORELSE length < fewest THEN
                     pick = i
                     fewest = length

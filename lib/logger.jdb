@@ -39,7 +39,7 @@ EXPORT FUNC NEW(name$) AS MAP
     RETURN lg
 ENDFUNC
 
-FUNC Rank(level$) AS INTEGER
+FUNC Rank(level$) AS DOUBLE
     DIM up$ = UCASE$(level$)
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(LEVEL_NAMES) - 1
@@ -74,12 +74,12 @@ SUB EnsureFolder(path$)
     IF LEN(folder$) > 0 THEN MKDIR folder$
 ENDSUB
 
-EXPORT SUB TO_FILE(lg AS MAP, path$, max_bytes AS INTEGER = 0, keep AS INTEGER = 3)
+EXPORT SUB TO_FILE(lg AS MAP, path$, max_bytes AS DOUBLE = 0, keep AS DOUBLE = 3)
     EnsureFolder(path$)
     AddSink(lg, {"kind": "file", "path": path$, "max": max_bytes, "keep": keep})
 ENDSUB
 
-EXPORT SUB TO_JSONL(lg AS MAP, path$, max_bytes AS INTEGER = 0, keep AS INTEGER = 3)
+EXPORT SUB TO_JSONL(lg AS MAP, path$, max_bytes AS DOUBLE = 0, keep AS DOUBLE = 3)
     EnsureFolder(path$)
     AddSink(lg, {"kind": "jsonl", "path": path$, "max": max_bytes, "keep": keep})
 ENDSUB
@@ -90,11 +90,11 @@ SUB AddSink(lg AS MAP, sink AS MAP)
     lg{"sinks"} = sinks
 ENDSUB
 
-EXPORT SUB DEBUG(lg AS MAP, message$, fields AS INTEGER = 0)
+EXPORT SUB DEBUG(lg AS MAP, message$, fields AS DOUBLE = 0)
     LOG(lg, "DEBUG", message$, fields)
 ENDSUB
 
-EXPORT SUB INFO(lg AS MAP, message$, fields AS INTEGER = 0)
+EXPORT SUB INFO(lg AS MAP, message$, fields AS DOUBLE = 0)
     LOG(lg, "INFO", message$, fields)
 ENDSUB
 
@@ -102,12 +102,12 @@ EXPORT SUB WARN(lg AS MAP, message$, fields AS VARIANT = 0)
     LOG(lg, "WARN", message$, fields)
 ENDSUB
 
-EXPORT SUB ERROR(lg AS MAP, message$, fields AS INTEGER = 0)
+EXPORT SUB ERROR(lg AS MAP, message$, fields AS DOUBLE = 0)
     LOG(lg, "ERROR", message$, fields)
 ENDSUB
 
 EXPORT SUB LOG(lg AS MAP, level$, message$, fields AS VARIANT = 0)
-    DIM rank AS INTEGER = Rank(level$)
+    DIM rank AS DOUBLE = Rank(level$)
     IF rank < lg{"level"} THEN RETURN
     DIM rec AS MAP = RECORD(lg, LEVEL_NAMES[rank], message$, fields)
     DIM sinks AS ARRAY = lg{"sinks"}
@@ -210,19 +210,19 @@ ENDFUNC
 SUB Write(sink AS MAP, text$)
     DIM path$ = sink{"path"}
     IF sink{"max"} > 0 THEN
-        DIM have AS INTEGER = FILE.SIZE(path$)
+        DIM have AS DOUBLE = FILE.SIZE(path$)
         IF have > 0 ANDALSO have + LEN(text$) > sink{"max"} THEN Roll(path$, sink{"keep"})
     ENDIF
     TXTWRITER path$, text$, TRUE
 ENDSUB
 
 ' name.keep is dropped, every name.n moves to name.n+1, name becomes name.1.
-SUB Roll(path$, keep AS INTEGER)
+SUB Roll(path$, keep AS DOUBLE)
     IF keep < 1 THEN
         KILL path$
         RETURN
     ENDIF
-    DIM n AS INTEGER = keep
+    DIM n AS DOUBLE = keep
     IF FILE.EXISTS(path$ + "." + STR$(keep)) THEN KILL path$ + "." + STR$(keep)
     FOR n = keep - 1 TO 1 STEP -1
         DIM older$ = path$ + "." + STR$(n)

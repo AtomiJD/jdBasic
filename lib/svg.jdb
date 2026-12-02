@@ -62,7 +62,7 @@ DIM gNoteY AS ARRAY = []
 DIM gNoteText AS ARRAY = []
 
 ' the last box computed, its outliers in a long array
-DIM gBxN AS INTEGER = 0
+DIM gBxN AS DOUBLE = 0
 DIM gBxQ1 AS DOUBLE = 0.0
 DIM gBxMid AS DOUBLE = 0.0
 DIM gBxQ3 AS DOUBLE = 0.0
@@ -71,7 +71,7 @@ DIM gBxHi AS DOUBLE = 0.0
 DIM gBxAvg AS DOUBLE = 0.0
 DIM gBxOut AS ARRAY = []
 DIM gBxOutFirst AS INTEGER = 0
-DIM gBxOutCount AS INTEGER = 0
+DIM gBxOutCount AS DOUBLE = 0
 
 ' the mapping of the plot being drawn: decades on a log axis
 DIM gPlotPl AS DOUBLE = 0.0
@@ -82,8 +82,8 @@ DIM gPlotXLo AS DOUBLE = 0.0
 DIM gPlotXHi AS DOUBLE = 1.0
 DIM gPlotYLo AS DOUBLE = 0.0
 DIM gPlotYHi AS DOUBLE = 1.0
-DIM gPlotXLog AS INTEGER = 0
-DIM gPlotYLog AS INTEGER = 0
+DIM gPlotXLog AS DOUBLE = 0
+DIM gPlotYLog AS DOUBLE = 0
 DIM gRgSeen AS INTEGER = 0
 DIM gRgLo AS DOUBLE = 0.0
 DIM gRgHi AS DOUBLE = 1.0
@@ -144,40 +144,40 @@ ENDFUNC
 ' ── documents ──────────────────────────────────────────────────
 
 ' A new drawing of that size in pixels; answers its handle.
-FUNC NewDoc(w_px AS INTEGER, h_px AS INTEGER) AS INTEGER
+FUNC NewDoc(w_px AS DOUBLE, h_px AS DOUBLE) AS DOUBLE
     PUSH(gDocW, w_px)
     PUSH(gDocH, h_px)
     PUSH(gDocOpen, 0)
     RETURN LEN(gDocW) - 1
 ENDFUNC
 
-EXPORT FUNC NEW(w_px AS INTEGER, h_px AS INTEGER) AS INTEGER
+EXPORT FUNC NEW(w_px AS DOUBLE, h_px AS DOUBLE) AS DOUBLE
     RETURN NewDoc(w_px, h_px)
 ENDFUNC
 
-SUB AddPart(doc AS INTEGER, markup$)
+SUB AddPart(doc AS DOUBLE, markup$)
     PUSH(gPartDoc, CINT(doc))
     PUSH(gPart, markup$)
 ENDSUB
 
-SUB AddDef(doc AS INTEGER, markup$)
+SUB AddDef(doc AS DOUBLE, markup$)
     PUSH(gDefDoc, CINT(doc))
     PUSH(gDef, markup$)
 ENDSUB
 
-EXPORT SUB ADDRECT(doc AS INTEGER, xv AS DOUBLE, yv AS DOUBLE, w AS DOUBLE, h AS DOUBLE, attrs AS VARIANT = 0)
+EXPORT SUB ADDRECT(doc AS DOUBLE, xv AS DOUBLE, yv AS DOUBLE, w AS DOUBLE, h AS DOUBLE, attrs AS VARIANT = 0)
     AddPart(doc, "<rect" + NumAttr$("x", xv) + NumAttr$("y", yv) + NumAttr$("width", w) + NumAttr$("height", h) + AttrsOf$(attrs) + "/>")
 ENDSUB
 
-EXPORT SUB ADDCIRCLE(doc AS INTEGER, cx AS DOUBLE, cy AS DOUBLE, r AS DOUBLE, attrs AS VARIANT = 0)
+EXPORT SUB ADDCIRCLE(doc AS DOUBLE, cx AS DOUBLE, cy AS DOUBLE, r AS DOUBLE, attrs AS VARIANT = 0)
     AddPart(doc, "<circle" + NumAttr$("cx", cx) + NumAttr$("cy", cy) + NumAttr$("r", r) + AttrsOf$(attrs) + "/>")
 ENDSUB
 
-EXPORT SUB ADDELLIPSE(doc AS INTEGER, cx AS INTEGER, cy AS INTEGER, rx AS INTEGER, ry AS INTEGER, attrs AS INTEGER = 0)
+EXPORT SUB ADDELLIPSE(doc AS DOUBLE, cx AS DOUBLE, cy AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, attrs AS DOUBLE = 0)
     AddPart(doc, "<ellipse" + NumAttr$("cx", cx) + NumAttr$("cy", cy) + NumAttr$("rx", rx) + NumAttr$("ry", ry) + AttrsOf$(attrs) + "/>")
 ENDSUB
 
-EXPORT SUB ADDLINE(doc AS INTEGER, x1 AS DOUBLE, y1 AS DOUBLE, x2 AS DOUBLE, y2 AS DOUBLE, attrs AS VARIANT = 0)
+EXPORT SUB ADDLINE(doc AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE, x2 AS DOUBLE, y2 AS DOUBLE, attrs AS VARIANT = 0)
     AddPart(doc, "<line" + NumAttr$("x1", x1) + NumAttr$("y1", y1) + NumAttr$("x2", x2) + NumAttr$("y2", y2) + AttrsOf$(attrs) + "/>")
 ENDSUB
 
@@ -195,36 +195,36 @@ FUNC PointList$(xs AS ARRAY, ys AS ARRAY)
     RETURN out$
 ENDFUNC
 
-EXPORT SUB ADDPOLYLINE(doc AS INTEGER, xs AS ARRAY, ys AS ARRAY, attrs AS VARIANT = 0)
+EXPORT SUB ADDPOLYLINE(doc AS DOUBLE, xs AS ARRAY, ys AS ARRAY, attrs AS VARIANT = 0)
     AddPart(doc, "<polyline" + Attr$("points", PointList$(xs, ys)) + AttrsOf$(attrs) + "/>")
 ENDSUB
 
-EXPORT SUB ADDPOLYGON(doc AS INTEGER, xs AS ARRAY, ys AS ARRAY, attrs AS VARIANT = 0)
+EXPORT SUB ADDPOLYGON(doc AS DOUBLE, xs AS ARRAY, ys AS ARRAY, attrs AS VARIANT = 0)
     AddPart(doc, "<polygon" + Attr$("points", PointList$(xs, ys)) + AttrsOf$(attrs) + "/>")
 ENDSUB
 
 ' A path from its data: "M 10 10 L 90 10 A 40 40 0 0 1 50 50 Z".
-EXPORT SUB ADDPATH(doc AS INTEGER, d$, attrs AS VARIANT = 0)
+EXPORT SUB ADDPATH(doc AS DOUBLE, d$, attrs AS VARIANT = 0)
     AddPart(doc, "<path" + Attr$("d", d$) + AttrsOf$(attrs) + "/>")
 ENDSUB
 
-EXPORT SUB ADDTEXT(doc AS INTEGER, xv AS INTEGER, yv AS INTEGER, content$, attrs AS VARIANT = 0)
+EXPORT SUB ADDTEXT(doc AS DOUBLE, xv AS DOUBLE, yv AS DOUBLE, content$, attrs AS VARIANT = 0)
     AddPart(doc, "<text" + NumAttr$("x", xv) + NumAttr$("y", yv) + AttrsOf$(attrs) + ">" + Esc$(content$) + "</text>")
 ENDSUB
 
 ' Opens a group; what is added until ENDGROUP goes inside it, so its
 ' attributes (a transform, a fill, an opacity) apply to all of it.
-SUB OpenGroup(doc AS INTEGER, attrs AS VARIANT = 0)
+SUB OpenGroup(doc AS DOUBLE, attrs AS VARIANT = 0)
     AddPart(doc, "<g" + AttrsOf$(attrs) + ">")
     DIM d AS INTEGER = CINT(doc)
     gDocOpen[d] = gDocOpen[d] + 1
 ENDSUB
 
-EXPORT SUB GROUP(doc AS INTEGER, attrs AS VARIANT = 0)
+EXPORT SUB GROUP(doc AS DOUBLE, attrs AS VARIANT = 0)
     OpenGroup(doc, attrs)
 ENDSUB
 
-EXPORT SUB ENDGROUP(doc AS INTEGER)
+EXPORT SUB ENDGROUP(doc AS DOUBLE)
     DIM d AS INTEGER = CINT(doc)
     IF gDocOpen[d] > 0 THEN
         AddPart(doc, "</g>")
@@ -233,16 +233,16 @@ EXPORT SUB ENDGROUP(doc AS INTEGER)
 ENDSUB
 
 ' A title: the tooltip of the group it is in, or of the drawing.
-EXPORT SUB TITLE(doc AS INTEGER, content$)
+EXPORT SUB TITLE(doc AS DOUBLE, content$)
     AddPart(doc, "<title>" + Esc$(content$) + "</title>")
 ENDSUB
 
-EXPORT SUB STYLE(doc AS INTEGER, css$)
+EXPORT SUB STYLE(doc AS DOUBLE, css$)
     AddDef(doc, "<style>" + REPLACE$(css$, "<", "&lt;") + "</style>")
 ENDSUB
 
 ' Markup written as it is.
-EXPORT SUB RAW(doc AS INTEGER, markup$)
+EXPORT SUB RAW(doc AS DOUBLE, markup$)
     AddPart(doc, markup$)
 ENDSUB
 
@@ -262,7 +262,7 @@ ENDFUNC
 ' A linear gradient through the colours, evenly spaced, at an angle in
 ' degrees (0 left to right, 90 top to bottom); answers "url(#id)" for a
 ' fill or a stroke.
-EXPORT FUNC GRADIENT$(doc AS INTEGER, grad_id$, colors AS ARRAY, angle AS INTEGER = 0)
+EXPORT FUNC GRADIENT$(doc AS DOUBLE, grad_id$, colors AS ARRAY, angle AS DOUBLE = 0)
     DIM rad AS DOUBLE = angle * MATH.PI / 180
     DIM dx AS DOUBLE = COS(rad) / 2
     DIM dy AS DOUBLE = SIN(rad) / 2
@@ -272,22 +272,22 @@ EXPORT FUNC GRADIENT$(doc AS INTEGER, grad_id$, colors AS ARRAY, angle AS INTEGE
 ENDFUNC
 
 ' A radial gradient from the centre outwards; answers "url(#id)".
-EXPORT FUNC RADIAL$(doc AS INTEGER, grad_id$, colors AS ARRAY)
+EXPORT FUNC RADIAL$(doc AS DOUBLE, grad_id$, colors AS ARRAY)
     AddDef(doc, "<radialGradient" + Attr$("id", grad_id$) + ">" + Stops$(colors) + "</radialGradient>")
     RETURN "url(#" + grad_id$ + ")"
 ENDFUNC
 
-EXPORT FUNC TRANSLATE$(xv AS INTEGER, yv AS INTEGER)
+EXPORT FUNC TRANSLATE$(xv AS DOUBLE, yv AS DOUBLE)
     RETURN "translate(" + Num$(xv) + " " + Num$(yv) + ")"
 ENDFUNC
 
 ' A rotation in degrees, about the origin or about (cx, cy).
-FUNC RotateBy$(angle_deg AS INTEGER, cx AS INTEGER = 0, cy AS DOUBLE = 0)
+FUNC RotateBy$(angle_deg AS DOUBLE, cx AS DOUBLE = 0, cy AS DOUBLE = 0)
     IF cx = 0 ANDALSO cy = 0 THEN RETURN "rotate(" + Num$(angle_deg) + ")"
     RETURN "rotate(" + Num$(angle_deg) + " " + Num$(cx) + " " + Num$(cy) + ")"
 ENDFUNC
 
-EXPORT FUNC ROTATE$(angle_deg AS INTEGER, cx AS INTEGER = 0, cy AS INTEGER = 0)
+EXPORT FUNC ROTATE$(angle_deg AS DOUBLE, cx AS DOUBLE = 0, cy AS DOUBLE = 0)
     RETURN RotateBy$(angle_deg, cx, cy)
 ENDFUNC
 
@@ -297,16 +297,16 @@ EXPORT FUNC SCALE$(sx AS DOUBLE, sy AS DOUBLE = 0)
 ENDFUNC
 
 ' The drawing as SVG markup; groups left open are closed.
-EXPORT FUNC MARKUP$(doc AS INTEGER)
+EXPORT FUNC MARKUP$(doc AS DOUBLE)
     DIM d AS INTEGER = CINT(doc)
-    DIM w AS INTEGER = gDocW[d]
-    DIM h AS INTEGER = gDocH[d]
+    DIM w AS DOUBLE = gDocW[d]
+    DIM h AS DOUBLE = gDocH[d]
     DIM pieces AS ARRAY = []
     PUSH(pieces, "<svg xmlns=" + CHR$(34) + "http://www.w3.org/2000/svg" + CHR$(34) + NumAttr$("width", w) + NumAttr$("height", h) + Attr$("viewBox", "0 0 " + Num$(w) + " " + Num$(h)) + ">")
     DIM k AS INTEGER = 0
     DIM has_defs AS INTEGER = 0
     FOR k = 0 TO LEN(gDefDoc) - 1
-        DIM def_doc AS INTEGER = gDefDoc[k]
+        DIM def_doc AS DOUBLE = gDefDoc[k]
         IF def_doc = d THEN
             IF has_defs = 0 THEN PUSH(pieces, "<defs>")
             has_defs = 1
@@ -316,13 +316,13 @@ EXPORT FUNC MARKUP$(doc AS INTEGER)
     NEXT k
     IF has_defs = 1 THEN PUSH(pieces, "</defs>")
     FOR k = 0 TO LEN(gPartDoc) - 1
-        DIM part_doc AS INTEGER = gPartDoc[k]
+        DIM part_doc AS DOUBLE = gPartDoc[k]
         IF part_doc = d THEN
             DIM part$ = gPart[k]
             PUSH(pieces, part$)
         ENDIF
     NEXT k
-    DIM still_open AS INTEGER = gDocOpen[d]
+    DIM still_open AS DOUBLE = gDocOpen[d]
     FOR k = 1 TO still_open
         PUSH(pieces, "</g>")
     NEXT k
@@ -330,18 +330,18 @@ EXPORT FUNC MARKUP$(doc AS INTEGER)
     RETURN JOIN(pieces, "")
 ENDFUNC
 
-EXPORT SUB WRITEFILE(doc AS INTEGER, file_path$)
+EXPORT SUB WRITEFILE(doc AS DOUBLE, file_path$)
     TXTWRITER file_path$, MARKUP$(doc)
 ENDSUB
 
 ' The drawing as an IMG image, drawn by RASTER: options "scale",
 ' "background" and "font" as RASTER.RENDER takes them.
-EXPORT FUNC TOIMAGE(doc AS INTEGER, opts AS INTEGER = 0) AS MAP
+EXPORT FUNC TOIMAGE(doc AS DOUBLE, opts AS DOUBLE = 0) AS MAP
     RETURN RASTER.RENDER(MARKUP$(doc), opts)
 ENDFUNC
 
 ' The drawing written as a PNG file.
-EXPORT SUB WRITEPNG(doc AS INTEGER, file_path$, opts AS VARIANT = 0)
+EXPORT SUB WRITEPNG(doc AS DOUBLE, file_path$, opts AS VARIANT = 0)
     RASTER.WRITEPNG(MARKUP$(doc), file_path$, opts)
 ENDSUB
 
@@ -349,7 +349,7 @@ ENDSUB
 
 ' A chart of a kind: line, bar, stackedbar, scatter, pie, area, histogram
 ' or box. Answers its handle; the size is in pixels.
-EXPORT FUNC CHART(kind$, w_px AS INTEGER = 640, h_px AS INTEGER = 400) AS INTEGER
+EXPORT FUNC CHART(kind$, w_px AS DOUBLE = 640, h_px AS DOUBLE = 400) AS DOUBLE
     DIM k$ = LCASE$(kind$)
     IF k$ <> "line" ANDALSO k$ <> "bar" ANDALSO k$ <> "stackedbar" ANDALSO k$ <> "scatter" ANDALSO k$ <> "pie" ANDALSO k$ <> "area" ANDALSO k$ <> "histogram" ANDALSO k$ <> "box" THEN THROW "SVG: no chart kind " + kind$
     PUSH(gChKind, k$)
@@ -368,15 +368,15 @@ ENDFUNC
 ' decades), stacked (1 stacks the series of an area chart), theme (auto
 ' follows the system's dark mode, light and dark are fixed; dark brings a
 ' dark background).
-EXPORT SUB SETOPT(chart AS INTEGER, opt_name$, value AS VARIANT)
+EXPORT SUB SETOPT(chart AS DOUBLE, opt_name$, value AS VARIANT)
     gOpts{STR$(CINT(chart)) + ":" + LCASE$(opt_name$)} = value
 ENDSUB
 
-FUNC HasOpt(chart AS INTEGER, opt_name$) AS BOOLEAN
+FUNC HasOpt(chart AS DOUBLE, opt_name$) AS BOOLEAN
     RETURN MAP.EXISTS(gOpts, STR$(CINT(chart)) + ":" + opt_name$)
 ENDFUNC
 
-FUNC OptStr$(chart AS INTEGER, opt_name$, fallback$)
+FUNC OptStr$(chart AS DOUBLE, opt_name$, fallback$)
     DIM opt_key$ = STR$(CINT(chart)) + ":" + opt_name$
     IF NOT MAP.EXISTS(gOpts, opt_key$) THEN RETURN fallback$
     DIM v AS VARIANT = gOpts{opt_key$}
@@ -387,7 +387,7 @@ FUNC OptStr$(chart AS INTEGER, opt_name$, fallback$)
     RETURN Num$(v)
 ENDFUNC
 
-FUNC OptNum(chart AS INTEGER, opt_name$, fallback AS INTEGER) AS DOUBLE
+FUNC OptNum(chart AS DOUBLE, opt_name$, fallback AS DOUBLE) AS DOUBLE
     DIM opt_key$ = STR$(CINT(chart)) + ":" + opt_name$
     IF NOT MAP.EXISTS(gOpts, opt_key$) THEN RETURN fallback
     DIM v AS VARIANT = gOpts{opt_key$}
@@ -400,7 +400,7 @@ FUNC OptNum(chart AS INTEGER, opt_name$, fallback AS INTEGER) AS DOUBLE
 ENDFUNC
 
 ' The category labels along the x axis, or the slices of a pie.
-EXPORT SUB LABELS(chart AS INTEGER, labels AS ARRAY)
+EXPORT SUB LABELS(chart AS DOUBLE, labels AS ARRAY)
     DIM c AS INTEGER = CINT(chart)
     gChLabelFirst[c] = LEN(gLabels)
     gChLabelCount[c] = LEN(labels)
@@ -417,7 +417,7 @@ EXPORT SUB LABELS(chart AS INTEGER, labels AS ARRAY)
     NEXT k
 ENDSUB
 
-SUB AddSeries(chart AS INTEGER, label_name$, xs AS ARRAY, ys AS ARRAY, has_x AS INTEGER, role$ = "data")
+SUB AddSeries(chart AS DOUBLE, label_name$, xs AS ARRAY, ys AS ARRAY, has_x AS DOUBLE, role$ = "data")
     DIM c AS INTEGER = CINT(chart)
     PUSH(gSeChart, c)
     PUSH(gSeName, label_name$)
@@ -455,20 +455,20 @@ SUB AddSeries(chart AS INTEGER, label_name$, xs AS ARRAY, ys AS ARRAY, has_x AS 
 ENDSUB
 
 ' A series of values, one per label. A cell that is not a number is a gap.
-EXPORT SUB SERIES(chart AS INTEGER, label_name$, vals AS ARRAY)
+EXPORT SUB SERIES(chart AS DOUBLE, label_name$, vals AS ARRAY)
     DIM no_x AS ARRAY = []
     AddSeries(chart, label_name$, no_x, vals, 0)
 ENDSUB
 
 ' A series of points for a scatter, line or area chart with numbers
 ' along x.
-EXPORT SUB POINTS(chart AS INTEGER, label_name$, xs AS ARRAY, ys AS ARRAY)
+EXPORT SUB POINTS(chart AS DOUBLE, label_name$, xs AS ARRAY, ys AS ARRAY)
     AddSeries(chart, label_name$, xs, ys, 1)
 ENDSUB
 
 ' Takes a DF frame: the x column becomes the labels (the x values of a
 ' scatter chart), each column of y_cols (a name or a list) a series.
-EXPORT SUB FROMDF(chart AS INTEGER, df_frame AS MAP, x_col$, y_cols AS VARIANT)
+EXPORT SUB FROMDF(chart AS DOUBLE, df_frame AS MAP, x_col$, y_cols AS VARIANT)
     DIM names AS ARRAY = df_frame{"names"}
     DIM cols AS ARRAY = df_frame{"cols"}
     DIM wanted AS ARRAY = []
@@ -482,7 +482,7 @@ EXPORT SUB FROMDF(chart AS INTEGER, df_frame AS MAP, x_col$, y_cols AS VARIANT)
             PUSH(wanted, one$)
         NEXT k0
     ENDIF
-    DIM xi AS INTEGER = -1
+    DIM xi AS DOUBLE = -1
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM nm$ = names[k]
@@ -496,7 +496,7 @@ EXPORT SUB FROMDF(chart AS INTEGER, df_frame AS MAP, x_col$, y_cols AS VARIANT)
     DIM j AS INTEGER = 0
     FOR j = 0 TO LEN(wanted) - 1
         DIM want$ = wanted[j]
-        DIM yi AS INTEGER = -1
+        DIM yi AS DOUBLE = -1
         FOR k = 0 TO LEN(names) - 1
             DIM nm2$ = names[k]
             IF nm2$ = want$ THEN yi = k
@@ -514,18 +514,18 @@ ENDSUB
 
 ' ── charts: drawing ────────────────────────────────────────────
 
-FUNC SeriesOf(chart AS INTEGER) AS ARRAY
+FUNC SeriesOf(chart AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = []
     DIM c AS INTEGER = CINT(chart)
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gSeChart) - 1
-        DIM owner AS INTEGER = gSeChart[k]
+        DIM owner AS DOUBLE = gSeChart[k]
         IF owner = c THEN PUSH(out, k)
     NEXT k
     RETURN out
 ENDFUNC
 
-FUNC ColorOf$(chart AS INTEGER, index AS INTEGER)
+FUNC ColorOf$(chart AS DOUBLE, index AS DOUBLE)
     DIM custom$ = OptStr$(chart, "colors", "")
     IF custom$ <> "" THEN
         DIM own AS ARRAY = SPLIT(REPLACE$(custom$, " ", ""), ",")
@@ -536,7 +536,7 @@ FUNC ColorOf$(chart AS INTEGER, index AS INTEGER)
     RETURN pick$
 ENDFUNC
 
-FUNC NiceNum(xv AS DOUBLE, rounded AS INTEGER) AS DOUBLE
+FUNC NiceNum(xv AS DOUBLE, rounded AS DOUBLE) AS DOUBLE
     IF xv <= 0 THEN RETURN 1.0
     DIM p AS DOUBLE = 1.0
     DO WHILE p * 10 <= xv
@@ -582,7 +582,7 @@ SUB NiceRange(lo AS DOUBLE, hi AS DOUBLE)
     gTickHi = CEIL(b / gTickStep - 0.000000001) * gTickStep
 ENDSUB
 
-FUNC Decimals(chart AS INTEGER, step_size AS DOUBLE) AS INTEGER
+FUNC Decimals(chart AS DOUBLE, step_size AS DOUBLE) AS DOUBLE
     IF HasOpt(chart, "decimals") THEN RETURN CINT(OptNum(chart, "decimals", 0))
     DIM d AS INTEGER = 0
     DIM s AS DOUBLE = step_size
@@ -593,7 +593,7 @@ FUNC Decimals(chart AS INTEGER, step_size AS DOUBLE) AS INTEGER
     RETURN d
 ENDFUNC
 
-FUNC TickText$(v AS DOUBLE, decimals AS INTEGER)
+FUNC TickText$(v AS DOUBLE, decimals AS DOUBLE)
     DIM shown$ = FORMAT$("{:." + STR$(decimals) + "f}", v)
     IF VAL(shown$) = 0 THEN shown$ = FORMAT$("{:." + STR$(decimals) + "f}", 0.0)
     RETURN shown$
@@ -615,7 +615,7 @@ ENDFUNC
 
 ' Text with an anchor (start, middle or end) and a class; extra$ is more
 ' attribute markup.
-SUB TextAt(doc AS INTEGER, xv AS DOUBLE, yv AS DOUBLE, content$, anchor$, class_name$, extra$)
+SUB TextAt(doc AS DOUBLE, xv AS DOUBLE, yv AS DOUBLE, content$, anchor$, class_name$, extra$)
     DIM more$ = ""
     IF anchor$ <> "" THEN more$ = more$ + Attr$("text-anchor", anchor$)
     IF class_name$ <> "" THEN more$ = more$ + Attr$("class", class_name$)
@@ -624,13 +624,13 @@ ENDSUB
 
 ' Draws the legend entries in rows from (x0, y0) across width; answers the
 ' height it took.
-FUNC Legend(doc AS INTEGER, chart AS INTEGER, entries AS ARRAY, x0 AS INTEGER, y0 AS DOUBLE, width_avail AS INTEGER) AS DOUBLE
-    DIM xv AS INTEGER = x0
+FUNC Legend(doc AS DOUBLE, chart AS DOUBLE, entries AS ARRAY, x0 AS DOUBLE, y0 AS DOUBLE, width_avail AS DOUBLE) AS DOUBLE
+    DIM xv AS DOUBLE = x0
     DIM yv AS DOUBLE = y0
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(entries) - 1
         DIM entry$ = entries[k]
-        DIM item_w AS INTEGER = 22 + LEN(entry$) * 7
+        DIM item_w AS DOUBLE = 22 + LEN(entry$) * 7
         IF xv > x0 ANDALSO xv + item_w > x0 + width_avail THEN
             xv = x0
             yv = yv + 18
@@ -645,7 +645,7 @@ FUNC Legend(doc AS INTEGER, chart AS INTEGER, entries AS ARRAY, x0 AS INTEGER, y
     RETURN yv - y0 + 18
 ENDFUNC
 
-FUNC LabelAt$(chart AS INTEGER, index AS INTEGER)
+FUNC LabelAt$(chart AS DOUBLE, index AS DOUBLE)
     DIM c AS INTEGER = CINT(chart)
     IF index >= gChLabelCount[c] THEN RETURN ""
     DIM lab$ = gLabels[gChLabelFirst[c] + index]
@@ -653,12 +653,12 @@ FUNC LabelAt$(chart AS INTEGER, index AS INTEGER)
 ENDFUNC
 
 ' Draws a chart into a new drawing; answers the drawing's handle.
-EXPORT FUNC RENDER(chart AS INTEGER) AS INTEGER
+EXPORT FUNC RENDER(chart AS DOUBLE) AS DOUBLE
     DIM c AS INTEGER = CINT(chart)
     DIM kind$ = gChKind[c]
-    DIM w AS INTEGER = gChW[c]
-    DIM h AS INTEGER = gChH[c]
-    DIM doc AS INTEGER = NewDoc(w, h)
+    DIM w AS DOUBLE = gChW[c]
+    DIM h AS DOUBLE = gChH[c]
+    DIM doc AS DOUBLE = NewDoc(w, h)
     DIM theme$ = LCASE$(OptStr$(chart, "theme", "auto"))
     STYLE(doc, ChartCss$(theme$))
     DIM root AS MAP
@@ -686,7 +686,7 @@ EXPORT FUNC RENDER(chart AS INTEGER) AS INTEGER
         NEXT k
     ELSE
         FOR k = 0 TO LEN(series) - 1
-            DIM sid AS INTEGER = series[k]
+            DIM sid AS DOUBLE = series[k]
             DIM se_name$ = gSeName[sid]
             PUSH(entries, se_name$)
         NEXT k
@@ -706,16 +706,16 @@ EXPORT FUNC RENDER(chart AS INTEGER) AS INTEGER
     RETURN doc
 ENDFUNC
 
-SUB DrawPie(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, x0 AS INTEGER, y0 AS DOUBLE, avail_w AS INTEGER, avail_h AS DOUBLE)
+SUB DrawPie(doc AS DOUBLE, chart AS DOUBLE, series AS ARRAY, x0 AS DOUBLE, y0 AS DOUBLE, avail_w AS DOUBLE, avail_h AS DOUBLE)
     IF LEN(series) > 0 THEN
-        DIM sid AS INTEGER = series[0]
-        DIM first AS INTEGER = gSeFirst[sid]
-        DIM n_values AS INTEGER = gSeCount[sid]
+        DIM sid AS DOUBLE = series[0]
+        DIM first AS DOUBLE = gSeFirst[sid]
+        DIM n_values AS DOUBLE = gSeCount[sid]
         DIM total AS DOUBLE = 0.0
         DIM k AS INTEGER = 0
         FOR k = 0 TO n_values - 1
-            DIM okv AS INTEGER = gSeOk[first + k]
-            DIM v0 AS INTEGER = gSeY[first + k]
+            DIM okv AS DOUBLE = gSeOk[first + k]
+            DIM v0 AS DOUBLE = gSeY[first + k]
             IF okv = 1 ANDALSO v0 > 0 THEN total = total + v0
         NEXT k
         DIM r AS DOUBLE = avail_w / 2
@@ -727,8 +727,8 @@ SUB DrawPie(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, x0 AS INTEGER, y0
         DIM ir AS DOUBLE = r * hole
         DIM angle AS DOUBLE = -MATH.PI / 2
         FOR k = 0 TO n_values - 1
-            DIM ok AS INTEGER = gSeOk[first + k]
-            DIM v AS INTEGER = gSeY[first + k]
+            DIM ok AS DOUBLE = gSeOk[first + k]
+            DIM v AS DOUBLE = gSeY[first + k]
             IF ok = 1 ANDALSO v > 0 ANDALSO total > 0 THEN
                 DIM sweep AS DOUBLE = v / total * 2 * MATH.PI
                 DIM a1 AS DOUBLE = angle + sweep
@@ -773,11 +773,11 @@ SUB DrawPie(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, x0 AS INTEGER, y0
     ENDIF
 ENDSUB
 
-SUB DrawAxes(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DOUBLE)
+SUB DrawAxes(doc AS DOUBLE, chart AS DOUBLE, series AS ARRAY, kind$, top AS DOUBLE)
     DIM c AS INTEGER = CINT(chart)
-    DIM w AS INTEGER = gChW[c]
-    DIM h AS INTEGER = gChH[c]
-    DIM n_labels AS INTEGER = gChLabelCount[c]
+    DIM w AS DOUBLE = gChW[c]
+    DIM h AS DOUBLE = gChH[c]
+    DIM n_labels AS DOUBLE = gChLabelCount[c]
     DIM k AS INTEGER = 0
     DIM j AS INTEGER = 0
     DIM x_title$ = OptStr$(chart, "x_title", "")
@@ -799,7 +799,7 @@ SUB DrawAxes(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
             DIM up AS DOUBLE = 0.0
             DIM down AS DOUBLE = 0.0
             FOR j = 0 TO LEN(series) - 1
-                DIM sj AS INTEGER = series[j]
+                DIM sj AS DOUBLE = series[j]
                 IF k < gSeCount[sj] THEN
                     DIM sv AS DOUBLE = gSeY[gSeFirst[sj] + k]
                     IF gSeOk[gSeFirst[sj] + k] = 1 THEN
@@ -817,9 +817,9 @@ SUB DrawAxes(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
         seen = 1
     ELSE
         FOR j = 0 TO LEN(series) - 1
-            DIM sid AS INTEGER = series[j]
+            DIM sid AS DOUBLE = series[j]
             FOR k = 0 TO gSeCount[sid] - 1
-                DIM at AS INTEGER = gSeFirst[sid] + k
+                DIM at AS DOUBLE = gSeFirst[sid] + k
                 IF gSeOk[at] = 1 THEN
                     DIM yv AS DOUBLE = gSeY[at]
                     IF seen = 0 THEN
@@ -845,7 +845,7 @@ SUB DrawAxes(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
     DIM ystep AS DOUBLE = gTickStep
     IF HasOpt(chart, "y_min") THEN ylo = OptNum(chart, "y_min", 0)
     IF HasOpt(chart, "y_max") THEN yhi = OptNum(chart, "y_max", 0)
-    DIM ydec AS INTEGER = Decimals(chart, ystep)
+    DIM ydec AS DOUBLE = Decimals(chart, ystep)
     DIM grid AS MAP
     grid{"class"} = "g"
     DIM axis_attrs AS MAP
@@ -866,9 +866,9 @@ SUB DrawAxes(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
     IF kind$ = "scatter" THEN
         DIM xseen AS INTEGER = 0
         FOR j = 0 TO LEN(series) - 1
-            DIM sx AS INTEGER = series[j]
+            DIM sx AS DOUBLE = series[j]
             FOR k = 0 TO gSeCount[sx] - 1
-                DIM xat AS INTEGER = gSeFirst[sx] + k
+                DIM xat AS DOUBLE = gSeFirst[sx] + k
                 IF gSeOk[xat] = 1 THEN
                     DIM xv AS DOUBLE = gSeX[xat]
                     IF xseen = 0 THEN
@@ -885,7 +885,7 @@ SUB DrawAxes(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
         xlo = gTickLo
         xhi = gTickHi
         xstep = gTickStep
-        DIM xdec AS INTEGER = Decimals(chart, xstep)
+        DIM xdec AS DOUBLE = Decimals(chart, xstep)
         DIM xt AS DOUBLE = xlo
         DO WHILE xt <= xhi + xstep * 0.000001
             DIM gx AS DOUBLE = pl + (xt - xlo) / (xhi - xlo) * pw
@@ -930,8 +930,8 @@ SUB DrawAxes(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
         TextAt(doc, 16, pt + ph / 2, y_title$, "middle", "", Attr$("transform", RotateBy$(-90, 16, pt + ph / 2)))
     ENDIF
     ' the marks
-    DIM show_values AS INTEGER = OptNum(chart, "values", 0)
-    DIM dots AS INTEGER = OptNum(chart, "dots", 1)
+    DIM show_values AS DOUBLE = OptNum(chart, "values", 0)
+    DIM dots AS DOUBLE = OptNum(chart, "dots", 1)
     DIM n_series AS INTEGER = LEN(series)
     DIM stack_up AS ARRAY = []
     DIM stack_down AS ARRAY = []
@@ -940,23 +940,23 @@ SUB DrawAxes(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
         PUSH(stack_down, 0.0)
     NEXT k
     FOR j = 0 TO n_series - 1
-        DIM s AS INTEGER = series[j]
+        DIM s AS DOUBLE = series[j]
         DIM series_col$ = ColorOf$(chart, j)
         DIM s_name$ = gSeName[s]
-        DIM s_first AS INTEGER = gSeFirst[s]
-        DIM s_count AS INTEGER = gSeCount[s]
+        DIM s_first AS DOUBLE = gSeFirst[s]
+        DIM s_count AS DOUBLE = gSeCount[s]
         DIM mark AS MAP
         mark{"fill"} = series_col$
         IF kind$ = "line" THEN
             DIM run_x AS ARRAY = []
             DIM run_y AS ARRAY = []
             FOR k = 0 TO s_count
-                DIM run_ok AS INTEGER = 0
+                DIM run_ok AS DOUBLE = 0
                 IF k < s_count ANDALSO k < n_labels THEN run_ok = gSeOk[s_first + k]
                 IF run_ok = 1 THEN
                     DIM px AS DOUBLE = pl + pw / 2
                     IF n_labels > 1 THEN px = pl + pw * k / (n_labels - 1)
-                    DIM lv AS INTEGER = gSeY[s_first + k]
+                    DIM lv AS DOUBLE = gSeY[s_first + k]
                     PUSH(run_x, px)
                     PUSH(run_y, pt + ph - (lv - ylo) / (yhi - ylo) * ph)
                 ELSE
@@ -977,7 +977,7 @@ SUB DrawAxes(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
                     IF k < n_labels ANDALSO gSeOk[s_first + k] = 1 THEN
                         DIM dx AS DOUBLE = pl + pw / 2
                         IF n_labels > 1 THEN dx = pl + pw * k / (n_labels - 1)
-                        DIM dv AS INTEGER = gSeY[s_first + k]
+                        DIM dv AS DOUBLE = gSeY[s_first + k]
                         DIM dot_attrs AS MAP
                         dot_attrs{"fill"} = series_col$
                         dot_attrs{"data_series"} = s_name$
@@ -994,7 +994,7 @@ SUB DrawAxes(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
             FOR k = 0 TO s_count - 1
                 IF gSeOk[s_first + k] = 1 THEN
                     DIM qx AS DOUBLE = gSeX[s_first + k]
-                    DIM qy AS INTEGER = gSeY[s_first + k]
+                    DIM qy AS DOUBLE = gSeY[s_first + k]
                     DIM pnt AS MAP
                     pnt{"fill"} = series_col$
                     pnt{"fill_opacity"} = 0.8
@@ -1058,7 +1058,7 @@ ENDSUB
 
 ' A histogram series from raw values: bins equal-width bins from the
 ' smallest to the largest value, the largest in the last bin.
-EXPORT SUB BINS(chart AS INTEGER, label_name$, vals AS ARRAY, n_bins AS DOUBLE = 10)
+EXPORT SUB BINS(chart AS DOUBLE, label_name$, vals AS ARRAY, n_bins AS DOUBLE = 10)
     DIM counts_in AS ARRAY = HISTOGRAM(vals, n_bins)
     DIM edges_in AS ARRAY = HISTEDGES(vals, n_bins)
     BinSeries(chart, label_name$, counts_in, edges_in)
@@ -1066,11 +1066,11 @@ ENDSUB
 
 ' A histogram series from counts and their edges, one edge more than
 ' counts, as HISTOGRAM and HISTEDGES answer them.
-EXPORT SUB BINCOUNTS(chart AS INTEGER, label_name$, counts_in AS ARRAY, edges_in AS ARRAY)
+EXPORT SUB BINCOUNTS(chart AS DOUBLE, label_name$, counts_in AS ARRAY, edges_in AS ARRAY)
     BinSeries(chart, label_name$, counts_in, edges_in)
 ENDSUB
 
-SUB BinSeries(chart AS INTEGER, label_name$, counts_in AS ARRAY, edges_in AS ARRAY)
+SUB BinSeries(chart AS DOUBLE, label_name$, counts_in AS ARRAY, edges_in AS ARRAY)
     IF LEN(edges_in) <> LEN(counts_in) + 1 THEN THROW "SVG: a histogram needs one edge more than counts"
     PUSH(gSeChart, CINT(chart))
     PUSH(gSeName, label_name$)
@@ -1082,7 +1082,7 @@ SUB BinSeries(chart AS INTEGER, label_name$, counts_in AS ARRAY, edges_in AS ARR
     PUSH(gSeCoefCount, 0)
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(counts_in) - 1
-        DIM cv AS INTEGER = counts_in[k]
+        DIM cv AS DOUBLE = counts_in[k]
         DIM edge_lo AS DOUBLE = edges_in[k]
         DIM edge_hi AS DOUBLE = edges_in[k + 1]
         PUSH(gSeY, cv + 0.0)
@@ -1094,13 +1094,13 @@ ENDSUB
 
 ' A line through points drawn over the chart without dots, such as a
 ' model or a trend; it needs numbers along x.
-EXPORT SUB CURVE(chart AS INTEGER, label_name$, xs AS ARRAY, ys AS ARRAY)
+EXPORT SUB CURVE(chart AS DOUBLE, label_name$, xs AS ARRAY, ys AS ARRAY)
     AddSeries(chart, label_name$, xs, ys, 1, "curve")
 ENDSUB
 
 ' A polynomial drawn across the x range, coefficients highest power
 ' first as FIT.POLYFIT answers them.
-EXPORT SUB FITLINE(chart AS INTEGER, label_name$, coeffs AS ARRAY)
+EXPORT SUB FITLINE(chart AS DOUBLE, label_name$, coeffs AS ARRAY)
     PUSH(gSeChart, CINT(chart))
     PUSH(gSeName, label_name$)
     PUSH(gSeFirst, LEN(gSeY))
@@ -1118,7 +1118,7 @@ ENDSUB
 
 ' A dashed reference line across the plot at a value of the y axis or,
 ' with numbers along x, of the x axis; label$ is written beside it.
-EXPORT SUB REFLINE(chart AS INTEGER, axis$, value AS DOUBLE, label$ = "")
+EXPORT SUB REFLINE(chart AS DOUBLE, axis$, value AS DOUBLE, label$ = "")
     DIM ax$ = LCASE$(axis$)
     IF ax$ <> "x" ANDALSO ax$ <> "y" THEN THROW "SVG: a reference line is on axis x or y"
     PUSH(gRefChart, CINT(chart))
@@ -1129,7 +1129,7 @@ ENDSUB
 
 ' A marked point with a text; on a chart with categories x is the index
 ' of the category.
-EXPORT SUB NOTE(chart AS INTEGER, xv AS INTEGER, yv AS DOUBLE, content$)
+EXPORT SUB NOTE(chart AS DOUBLE, xv AS DOUBLE, yv AS DOUBLE, content$)
     PUSH(gNoteChart, CINT(chart))
     PUSH(gNoteX, xv + 0.0)
     PUSH(gNoteY, yv + 0.0)
@@ -1155,7 +1155,7 @@ ENDFUNC
 ' of matplotlib's boxplot. Leaves the results in gBx*.
 SUB BoxCompute(vals AS ARRAY)
     DIM clean AS ARRAY = []
-    DIM k AS INTEGER = 0
+    DIM k AS DOUBLE = 0
     FOR k = 0 TO LEN(vals) - 1
         DIM v AS DOUBLE = vals[k]
         IF NumCell(v) THEN PUSH(clean, v + 0.0)
@@ -1240,7 +1240,7 @@ FUNC PlotYPix(v AS DOUBLE) AS DOUBLE
     RETURN gPlotPt + gPlotPh - (t - gPlotYLo) / (gPlotYHi - gPlotYLo) * gPlotPh
 ENDFUNC
 
-FUNC PlotCatX(index AS DOUBLE, n_cats AS INTEGER, as_slots AS INTEGER) AS DOUBLE
+FUNC PlotCatX(index AS DOUBLE, n_cats AS DOUBLE, as_slots AS DOUBLE) AS DOUBLE
     IF as_slots = 1 THEN RETURN gPlotPl + gPlotPw * (index + 0.5) / n_cats
     IF n_cats < 2 THEN RETURN gPlotPl + gPlotPw / 2
     RETURN gPlotPl + gPlotPw * index / (n_cats - 1)
@@ -1252,7 +1252,7 @@ SUB RangeStart()
     gRgHi = 1.0
 ENDSUB
 
-SUB RangeTake(v AS DOUBLE, log_scale AS INTEGER)
+SUB RangeTake(v AS DOUBLE, log_scale AS DOUBLE)
     DIM fv AS DOUBLE = v + 0.0
     IF log_scale = 0 ORELSE fv > 0 THEN
         IF gRgSeen = 0 THEN
@@ -1265,13 +1265,13 @@ SUB RangeTake(v AS DOUBLE, log_scale AS INTEGER)
     ENDIF
 ENDSUB
 
-FUNC LogTick$(ex AS INTEGER)
+FUNC LogTick$(ex AS DOUBLE)
     DIM e_int AS INTEGER = CLNG(ex)
     IF e_int >= 0 THEN RETURN FORMAT$("{:.0f}", 10 ^ e_int)
     RETURN FORMAT$("{:." + STR$(-e_int) + "f}", 10 ^ e_int)
 ENDFUNC
 
-FUNC PolyAt(first AS INTEGER, n_coef AS INTEGER, xv AS DOUBLE) AS DOUBLE
+FUNC PolyAt(first AS DOUBLE, n_coef AS DOUBLE, xv AS DOUBLE) AS DOUBLE
     DIM acc AS DOUBLE = 0.0
     DIM k AS INTEGER = 0
     FOR k = 0 TO n_coef - 1
@@ -1282,7 +1282,7 @@ ENDFUNC
 
 ' Whether a chart needs the numeric plot: new kinds, log scales, curves,
 ' fits, x limits, and reference lines or notes on a scatter chart.
-FUNC NeedsPlot(chart AS INTEGER, kind$, series AS ARRAY) AS BOOLEAN
+FUNC NeedsPlot(chart AS DOUBLE, kind$, series AS ARRAY) AS BOOLEAN
     IF kind$ = "histogram" ORELSE kind$ = "area" ORELSE kind$ = "box" THEN RETURN TRUE
     DIM logs AS INTEGER = 0
     IF OptNum(chart, "y_log", 0) = 1 ORELSE OptNum(chart, "x_log", 0) = 1 THEN logs = 1
@@ -1291,7 +1291,7 @@ FUNC NeedsPlot(chart AS INTEGER, kind$, series AS ARRAY) AS BOOLEAN
     DIM c AS INTEGER = CINT(chart)
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(series) - 1
-        DIM sid AS INTEGER = series[k]
+        DIM sid AS DOUBLE = series[k]
         DIM role$ = gSeRole[sid]
         IF role$ <> "data" THEN RETURN TRUE
         IF kind$ = "line" ANDALSO gSeHasX[sid] = 1 THEN RETURN TRUE
@@ -1308,7 +1308,7 @@ FUNC NeedsPlot(chart AS INTEGER, kind$, series AS ARRAY) AS BOOLEAN
     RETURN FALSE
 ENDFUNC
 
-SUB DrawPolyRun(doc AS INTEGER, xs AS ARRAY, ys AS ARRAY, series_col$)
+SUB DrawPolyRun(doc AS DOUBLE, xs AS ARRAY, ys AS ARRAY, series_col$)
     IF LEN(xs) > 1 THEN
         DIM la AS MAP
         la{"fill"} = "none"
@@ -1321,7 +1321,7 @@ ENDSUB
 
 ' Reference lines and notes of a chart over a plot whose mapping is in
 ' gPlot*; cat_mode gives category positions for note x values.
-SUB DrawOverlays(doc AS INTEGER, chart AS INTEGER, cat_mode AS INTEGER, n_cats AS INTEGER, as_slots AS INTEGER)
+SUB DrawOverlays(doc AS DOUBLE, chart AS DOUBLE, cat_mode AS DOUBLE, n_cats AS DOUBLE, as_slots AS DOUBLE)
     DIM c AS INTEGER = CINT(chart)
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gRefChart) - 1
@@ -1371,7 +1371,7 @@ ENDSUB
 
 ' Reference lines and notes over a bar, stacked bar or category line chart
 ' drawn by DrawAxes, on its linear y axis.
-SUB DrawAxesOverlays(doc AS INTEGER, chart AS INTEGER, kind$, pl AS DOUBLE, pt AS DOUBLE, pw AS DOUBLE, ph AS DOUBLE, ylo AS DOUBLE, yhi AS DOUBLE, n_labels AS INTEGER)
+SUB DrawAxesOverlays(doc AS DOUBLE, chart AS DOUBLE, kind$, pl AS DOUBLE, pt AS DOUBLE, pw AS DOUBLE, ph AS DOUBLE, ylo AS DOUBLE, yhi AS DOUBLE, n_labels AS DOUBLE)
     gPlotPl = pl
     gPlotPt = pt
     gPlotPw = pw
@@ -1385,7 +1385,7 @@ SUB DrawAxesOverlays(doc AS INTEGER, chart AS INTEGER, kind$, pl AS DOUBLE, pt A
     DrawOverlays(doc, chart, 1, n_labels, as_slots)
 ENDSUB
 
-FUNC HasOverlays(chart AS INTEGER) AS BOOLEAN
+FUNC HasOverlays(chart AS DOUBLE) AS BOOLEAN
     DIM c AS INTEGER = CINT(chart)
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gRefChart) - 1
@@ -1397,10 +1397,10 @@ FUNC HasOverlays(chart AS INTEGER) AS BOOLEAN
     RETURN FALSE
 ENDFUNC
 
-SUB DrawPlot(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DOUBLE)
+SUB DrawPlot(doc AS DOUBLE, chart AS DOUBLE, series AS ARRAY, kind$, top AS DOUBLE)
     DIM c AS INTEGER = CINT(chart)
-    DIM w AS INTEGER = gChW[c]
-    DIM h AS INTEGER = gChH[c]
+    DIM w AS DOUBLE = gChW[c]
+    DIM h AS DOUBLE = gChH[c]
     DIM k AS INTEGER = 0
     DIM j AS INTEGER = 0
     DIM x_title$ = OptStr$(chart, "x_title", "")
@@ -1431,7 +1431,7 @@ SUB DrawPlot(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
     DIM data_without_x AS INTEGER = 0
     DIM overlays_x AS INTEGER = 0
     FOR j = 0 TO n_series - 1
-        DIM sq AS INTEGER = series[j]
+        DIM sq AS DOUBLE = series[j]
         DIM role_q$ = gSeRole[sq]
         IF role_q$ = "data" THEN
             IF gSeHasX[sq] = 1 THEN
@@ -1449,7 +1449,7 @@ SUB DrawPlot(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
     IF numeric_x = 0 ANDALSO overlays_x > 0 THEN THROW "SVG: a curve needs numbers along x"
     IF x_log = 1 ANDALSO numeric_x = 0 THEN THROW "SVG: x_log needs numbers along x"
     IF stacked = 1 ANDALSO numeric_x = 1 THEN THROW "SVG: stacked areas take SERIES along categories"
-    DIM n_cats AS INTEGER = gChLabelCount[c]
+    DIM n_cats AS DOUBLE = gChLabelCount[c]
     DIM as_slots AS INTEGER = 0
     IF kind$ = "box" THEN
         n_cats = n_series
@@ -1463,10 +1463,10 @@ SUB DrawPlot(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
     IF numeric_x = 1 THEN
         RangeStart()
         FOR j = 0 TO n_series - 1
-            DIM sx AS INTEGER = series[j]
+            DIM sx AS DOUBLE = series[j]
             DIM role_x$ = gSeRole[sx]
             FOR k = 0 TO gSeCount[sx] - 1
-                DIM at_x AS INTEGER = gSeFirst[sx] + k
+                DIM at_x AS DOUBLE = gSeFirst[sx] + k
                 IF gSeOk[at_x] = 1 THEN
                     RangeTake(gSeX[at_x], x_log)
                     IF role_x$ = "bins" THEN RangeTake(gSeX2[at_x], x_log)
@@ -1512,7 +1512,7 @@ SUB DrawPlot(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
             real_hi = 10 ^ gPlotXHi
         ENDIF
         FOR j = 0 TO n_series - 1
-            DIM sf AS INTEGER = series[j]
+            DIM sf AS DOUBLE = series[j]
             DIM role_f$ = gSeRole[sf]
             IF role_f$ = "fit" THEN
                 FOR k = 0 TO 80
@@ -1536,10 +1536,10 @@ SUB DrawPlot(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
     DIM box_out_count AS ARRAY = []
     IF kind$ = "box" THEN
         FOR j = 0 TO n_series - 1
-            DIM sb AS INTEGER = series[j]
+            DIM sb AS DOUBLE = series[j]
             DIM box_raw AS ARRAY = []
             FOR k = 0 TO gSeCount[sb] - 1
-                DIM at_b AS INTEGER = gSeFirst[sb] + k
+                DIM at_b AS DOUBLE = gSeFirst[sb] + k
                 IF gSeOk[at_b] = 1 THEN
                     DIM raw_v AS DOUBLE = gSeY[at_b]
                     PUSH(box_raw, raw_v)
@@ -1566,12 +1566,12 @@ SUB DrawPlot(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
     RangeStart()
     IF (kind$ = "area" ORELSE kind$ = "histogram") ANDALSO y_log = 0 THEN RangeTake(0.0, 0)
     FOR j = 0 TO n_series - 1
-        DIM sy AS INTEGER = series[j]
+        DIM sy AS DOUBLE = series[j]
         DIM role_y$ = gSeRole[sy]
         IF role_y$ = "data" ORELSE role_y$ = "curve" ORELSE role_y$ = "bins" THEN
             IF kind$ <> "box" ORELSE role_y$ <> "data" THEN
                 FOR k = 0 TO gSeCount[sy] - 1
-                    DIM at_y AS INTEGER = gSeFirst[sy] + k
+                    DIM at_y AS DOUBLE = gSeFirst[sy] + k
                     IF gSeOk[at_y] = 1 THEN
                         DIM yv AS DOUBLE = gSeY[at_y]
                         IF stacked = 1 ANDALSO role_y$ = "data" THEN
@@ -1637,7 +1637,7 @@ SUB DrawPlot(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
             TextAt(doc, pl - 6, gy_log + 4, LogTick$(k), "end", "", "")
         NEXT k
     ELSE
-        DIM ydec AS INTEGER = Decimals(chart, ystep)
+        DIM ydec AS DOUBLE = Decimals(chart, ystep)
         DIM y_first AS DOUBLE = CEIL(gPlotYLo / ystep - 0.000001)
         DIM y_last AS DOUBLE = FLOOR(gPlotYHi / ystep + 0.000001)
         FOR k = CLNG(y_first) TO CLNG(y_last)
@@ -1655,7 +1655,7 @@ SUB DrawPlot(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
                 TextAt(doc, gx_log, pt + ph + 18, LogTick$(k), "middle", "", "")
             NEXT k
         ELSE
-            DIM xdec AS INTEGER = Decimals(chart, xstep)
+            DIM xdec AS DOUBLE = Decimals(chart, xstep)
             DIM x_first AS DOUBLE = CEIL(gPlotXLo / xstep - 0.000001)
             DIM x_last AS DOUBLE = FLOOR(gPlotXHi / xstep + 0.000001)
             FOR k = CLNG(x_first) TO CLNG(x_last)
@@ -1666,7 +1666,7 @@ SUB DrawPlot(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
             NEXT k
         ENDIF
     ELSE
-        DIM label_every AS INTEGER = 1
+        DIM label_every AS DOUBLE = 1
         IF n_cats > 0 THEN
             DIM longest AS INTEGER = 1
             FOR k = 0 TO n_cats - 1
@@ -1708,7 +1708,7 @@ SUB DrawPlot(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
     ' the marks
     DIM dots_default AS INTEGER = 1
     IF kind$ = "area" THEN dots_default = 0
-    DIM dots AS INTEGER = OptNum(chart, "dots", dots_default)
+    DIM dots AS DOUBLE = OptNum(chart, "dots", dots_default)
     DIM n_bin_series AS INTEGER = 0
     FOR j = 0 TO n_series - 1
         DIM role_n$ = gSeRole[series[j]]
@@ -1721,11 +1721,11 @@ SUB DrawPlot(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
         NEXT k
     ENDIF
     FOR j = 0 TO n_series - 1
-        DIM s AS INTEGER = series[j]
+        DIM s AS DOUBLE = series[j]
         DIM series_col$ = ColorOf$(chart, j)
         DIM s_name$ = gSeName[s]
-        DIM s_first AS INTEGER = gSeFirst[s]
-        DIM s_count AS INTEGER = gSeCount[s]
+        DIM s_first AS DOUBLE = gSeFirst[s]
+        DIM s_count AS DOUBLE = gSeCount[s]
         DIM s_role$ = gSeRole[s]
         IF s_role$ = "bins" THEN
             FOR k = 0 TO s_count - 1
@@ -1911,7 +1911,7 @@ SUB DrawPlot(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
                 ELSE
                     IF LEN(run_x) > 0 THEN
                         IF kind$ = "area" ANDALSO LEN(run_x) > 1 THEN
-                            DIM m AS INTEGER = 0
+                            DIM m AS DOUBLE = 0
                             FOR m = 0 TO LEN(run_x) - 1
                                 PUSH(poly_x, run_x[m])
                                 PUSH(poly_y, run_y[m])
@@ -1974,15 +1974,15 @@ SUB DrawPlot(doc AS INTEGER, chart AS INTEGER, series AS ARRAY, kind$, top AS DO
 ENDSUB
 
 ' A small line of the values for a table cell or a sentence, as markup.
-EXPORT FUNC SPARKLINE$(vals AS ARRAY, w_px AS INTEGER = 120, h_px AS INTEGER = 24, series_col$ = "#4e79a7")
-    DIM doc AS INTEGER = NewDoc(w_px, h_px)
+EXPORT FUNC SPARKLINE$(vals AS ARRAY, w_px AS DOUBLE = 120, h_px AS DOUBLE = 24, series_col$ = "#4e79a7")
+    DIM doc AS DOUBLE = NewDoc(w_px, h_px)
     DIM n_values AS INTEGER = LEN(vals)
     DIM lo AS DOUBLE = 0.0
     DIM hi AS DOUBLE = 0.0
     DIM seen AS INTEGER = 0
     DIM k AS INTEGER = 0
     FOR k = 0 TO n_values - 1
-        DIM v AS INTEGER = vals[k]
+        DIM v AS DOUBLE = vals[k]
         IF NumCell(v) THEN
             IF seen = 0 THEN
                 lo = v
@@ -2002,7 +2002,7 @@ EXPORT FUNC SPARKLINE$(vals AS ARRAY, w_px AS INTEGER = 120, h_px AS INTEGER = 2
     DIM last_x AS DOUBLE = 0.0
     DIM last_y AS DOUBLE = 0.0
     FOR k = 0 TO n_values - 1
-        DIM cell AS INTEGER = vals[k]
+        DIM cell AS DOUBLE = vals[k]
         IF NumCell(cell) THEN
             DIM px AS DOUBLE = 2.0
             IF n_values > 1 THEN px = 2 + (w_px - 4) * k / (n_values - 1)
