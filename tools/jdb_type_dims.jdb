@@ -345,7 +345,10 @@ FUNC TextSites(path$ AS STRING) AS ARRAY
             scope$ = h[2]
             IF INSTR(scope$, ".") >= 0 THEN scope$ = MID$(scope$, INSTR(scope$, ".") + 1)
             IF h[1] = "FUNC" ANDALSO RIGHT$(h[2], 1) <> "$" ANDALSO NOT Hit("^\s*AS\s.*", h[4]) THEN
-                out = APPEND(out, "func|" + STR$(ri + 1) + "|" + h[2] + "|" + scope$ + "|")
+                ' EXITFUNC answers NONE, which no RETURN puts in the trace.
+                DIM exits$ AS STRING = ""
+                IF BodyHits(rows, ri, ".*\bEXITFUNC\b.*") THEN exits$ = "NONE"
+                out = APPEND(out, "func|" + STR$(ri + 1) + "|" + h[2] + "|" + scope$ + "|" + exits$)
             ENDIF
             DIM plist = SPLIT(h[3], ",")
             DIM pj AS INTEGER = 0
@@ -465,9 +468,12 @@ SUB Plan(rep$ AS STRING)
                     verdict = ["VARIANT", "the code asks for its kind"]
                 ELSEIF MAP.EXISTS(seen, k$) THEN
                     DIM observed AS ARRAY = seen{k$}
-                    ' A parameter's default is a value it can hold.
-                    IF kind$ = "param" ANDALSO hint$ <> "" THEN observed = APPEND(observed, hint$)
+                    ' A parameter's default is a value it can hold, and a FUNC
+                    ' with EXITFUNC can answer NONE.
+                    IF (kind$ = "param" ORELSE kind$ = "func") ANDALSO hint$ <> "" THEN observed = APPEND(observed, hint$)
                     verdict = Decide(observed)
+                ELSEIF hint$ = "NONE" THEN
+                    verdict = ["VARIANT", "answers NONE through EXITFUNC"]
                 ELSEIF hint$ <> "" THEN
                     verdict = [hint$, "literal, not observed"]
                 ELSE
