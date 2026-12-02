@@ -50,7 +50,27 @@ IF NOT OS.FEATURE("INTERPRETER") THEN
     Check(Twice(digits$) = 42, "a text for an AS INTEGER parameter is its number")
     Check(Half("5") = 2.5, "a text for an AS DOUBLE parameter is its number")
     Check(Half("x") = 0, "a text that is no number is 0")
+    Check(Echo("2.5") = 2.5, "an AS DOUBLE FUNC answering a text answers its number")
 ENDIF
+
+' An AS VARIANT parameter holds each caller's value with its kind; a text
+' caller does not make it a text parameter for the callers passing numbers.
+FUNC Amount(cell AS VARIANT) AS DOUBLE
+    DIM kind$ = TYPEOF(cell)
+    IF kind$ = "FLOAT64" ORELSE kind$ = "INT64" THEN RETURN cell
+    RETURN VAL(TRIM$("" + cell))
+ENDFUNC
+
+FUNC Echo(s$) AS DOUBLE
+    RETURN s$
+ENDFUNC
+
+DIM qty AS INTEGER = Amount(10)
+DIM price AS DOUBLE = Amount(4.5)
+Check(qty * price = 45, "numbers through an AS VARIANT parameter")
+Check(Amount(" 3.25 ") = 3.25, "and a text through the same one")
+DIM order_row AS MAP = {"item": "paper", "quantity": qty, "price": price}
+Check(order_row{"quantity"} * order_row{"price"} = 45, "kept as numbers in a map")
 
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

@@ -1389,6 +1389,8 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 case VarType::BOOLEAN:                           t = JD_TAG_BOOL; break;
                 default: break;
             }
+            // AS VARIANT holds whatever each caller hands it, with its tag.
+            if (p.as_variant) t = JD_TAG_RUNTIME;
             if (is_event_handler && pi == 0) t = 3;  // event data: JdbArray*
             if (pi == 0 && p.type == VarType::NONE && !sp &&
                 http_handler_subs.count(stmt->func_name))
@@ -2274,10 +2276,11 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                     // AS ARRAY parameter is an array, and a text for an AS DOUBLE
                     // parameter is converted at that call, not made the kind
                     // every caller passes.
+                    // AS VARIANT keeps its runtime tag the same way.
                     bool declared_kind = it->second.stmt && i < it->second.stmt->params().size() &&
-                                          it->second.stmt->params()[i].type != VarType::NONE &&
-                                          it->second.stmt->params()[i].type != VarType::STRING &&
-                                          !it->second.stmt->params()[i].as_variant;
+                                          (it->second.stmt->params()[i].as_variant ||
+                                           (it->second.stmt->params()[i].type != VarType::NONE &&
+                                            it->second.stmt->params()[i].type != VarType::STRING));
                     // A top-level variable DIMmed AS STRING is a string even
                     // without a $ in its name.
                     bool declared_str_arg = e.args[i] && !in_fn_body &&
@@ -2940,6 +2943,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
     };
     for (auto& [name, decl] : decls) {
         if (decl.return_tag == JD_TAG_F64 && decl.stmt &&
+            decl.stmt->return_type == VarType::NONE &&
             any_return_returns_string(*decl.stmt))
             decl.return_tag = JD_TAG_STR;
     }
@@ -5502,6 +5506,15 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 fdecl.tags[i] = JD_TAG_RUNTIME;
             }
         }
+    }
+
+    // A FUNC declared to answer a fraction answers one: what its RETURNs
+    // hand back is converted there, whatever the passes above inferred.
+    for (auto& [name, decl] : decls) {
+        if (!decl.stmt || decl.return_tag == -1) continue;
+        VarType rt = decl.stmt->return_type;
+        if (rt == VarType::FLOAT16 || rt == VarType::FLOAT32 || rt == VarType::FLOAT64)
+            decl.return_tag = JD_TAG_F64;
     }
 
     // Phase 4: create LLVM functions with inferred types
@@ -9107,6 +9120,15 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                 LLVMBasicBlockRef bbs[] = { bb_num_end, bb_int_end };
                 LLVMAddIncoming(phi, vals, bbs, 2);
                 walks.now(); emit_fn_return(phi);
+                return;
+            }
+        }
+        // A number function answering a text answers the number it reads
+        // as, as the whole-number one above does.
+        if (ret_ty == f64_type && rv.tag == JD_TAG_STR) {
+            if (auto* vfn = get_runtime_func("VAL")) {
+                LLVMValueRef f = LLVMBuildCall2(builder, vfn->fn_type, vfn->fn, &rv.val, 1, "ret_s2f");
+                walks.now(); emit_fn_return(f);
                 return;
             }
         }
