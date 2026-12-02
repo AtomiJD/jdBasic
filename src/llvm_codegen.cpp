@@ -8913,7 +8913,18 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         // whatever the result kind) leaves the frame with the caller; its
         // shadow is cleared so the exit block keeps it.
         std::unordered_set<std::string> handed_back;
-        collect_passthrough_names(*stmt.expr, handed_back);
+        // A text a number FUNC answers is read as a number here, so no text
+        // leaves: an owned local stays with the frame, a fresh one is
+        // dropped once it is read.
+        bool text_to_number = false;
+        {
+            auto uf = user_functions.find(current_fn_name);
+            text_to_number = rv.tag == JD_TAG_STR && uf != user_functions.end() &&
+                ((ret_ty == f64_type && uf->second.return_tag == JD_TAG_F64) ||
+                 (ret_ty == i64_type && uf->second.return_tag == JD_TAG_I64));
+        }
+        bool drop_text = text_to_number && (rv.owned || expr_yields_fresh_string(*stmt.expr));
+        if (!text_to_number) collect_passthrough_names(*stmt.expr, handed_back);
         bool kept_local = false;
         for (const auto& nm : handed_back) {
             if (!owns_local_string(nm) && !owned_rt_locals.count(nm)) continue;
@@ -9089,6 +9100,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                     ? LLVMBuildCall2(builder, vfn->fn_type, vfn->fn, &rv.val, 1, "ret_s2f")
                     : rv.tag == JD_TAG_ARR ? LLVMConstReal(f64_type, 0.0) : coerce_to(rv, f64_type);
                 LLVMValueRef out = LLVMBuildFPToSI(builder, f, i64_type, "ret_f2i");
+                if (drop_text) { auto& sd = runtime_funcs["__str_drop"]; LLVMBuildCall2(builder, sd.fn_type, sd.fn, &rv.val, 1, ""); }
                 walks.now(); emit_fn_return(out);
                 return;
             }
@@ -9128,6 +9140,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         if (ret_ty == f64_type && rv.tag == JD_TAG_STR) {
             if (auto* vfn = get_runtime_func("VAL")) {
                 LLVMValueRef f = LLVMBuildCall2(builder, vfn->fn_type, vfn->fn, &rv.val, 1, "ret_s2f");
+                if (drop_text) { auto& sd = runtime_funcs["__str_drop"]; LLVMBuildCall2(builder, sd.fn_type, sd.fn, &rv.val, 1, ""); }
                 walks.now(); emit_fn_return(f);
                 return;
             }

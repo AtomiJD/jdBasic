@@ -401,6 +401,11 @@ ELSEIF pattern$ = "hofresult" THEN
         glob = FILTER(LAMBDA USE(lim) x -> x > lim, hsrc)
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
+ELSEIF pattern$ = "textasnumber" THEN
+    FOR i = 1 TO passes
+        total = JoinedNumber("2") + FreshNumber("3")
+        IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
+    NEXT i
 ELSEIF pattern$ = "udtlocal" THEN
     FOR i = 1 TO passes
         total = total + ProbeSize(i)
@@ -721,6 +726,17 @@ ENDSUB
 FUNC LedgerLen(n AS INTEGER) AS INTEGER
     DIM ledger AS ARRAY = [n, n + 1]
     RETURN LEN(Render$(ledger))
+ENDFUNC
+
+' A number FUNC answering a text answers its number; the text is freed,
+' an owned local with its frame, a fresh one once it is read.
+FUNC JoinedNumber(a$) AS DOUBLE
+    DIM s$ = a$ + "1"
+    RETURN s$
+ENDFUNC
+
+FUNC FreshNumber(a$) AS INTEGER
+    RETURN a$ + "2"
 ENDFUNC
 
 ' A UDT local only used for its fields: freed with its frame.
