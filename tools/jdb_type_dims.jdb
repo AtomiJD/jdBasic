@@ -394,27 +394,37 @@ FUNC ClngMapReads(lines AS ARRAY) AS INTEGER
             DIM ps = SPLIT(h[0], ",")
             DIM p_i AS INTEGER = 0
             FOR p_i = 0 TO LEN(ps) - 1
-                DIM pm = REGEX.MATCH("^\s*([A-Z_][A-Z0-9_]*)\s+AS\s+INTEGER\b.*$", ps[p_i])
-                IF ISARR(pm) THEN locals{pm[0]} = TRUE
+                DIM pm = REGEX.MATCH("^\s*([A-Z_][A-Z0-9_]*\$?)(.*)$", ps[p_i])
+                IF ISARR(pm) THEN locals{pm[0]} = Hit("^\s+AS\s+INTEGER\b.*", pm[1])
             NEXT p_i
             CONTINUEFOR
         ENDIF
         IF Hit("^(ENDFUNC|ENDSUB|END\s+FUNC|END\s+SUB)\b.*", bare$) THEN
             in_fn = FALSE
+            locals = {}
             CONTINUEFOR
         ENDIF
-        DIM dm = REGEX.MATCH("^(?:EXPORT\s+)?DIM\s+([A-Z_][A-Z0-9_]*)\s+AS\s+INTEGER\b.*$", bare$)
+        ' Every declared name counts, so a local of another type hides a
+        ' global INTEGER of the same name.
+        DIM dm = REGEX.MATCH("^(?:EXPORT\s+)?DIM\s+([A-Z_][A-Z0-9_]*\$?)(.*)$", bare$)
         IF ISARR(dm) THEN
+            DIM is_int AS BOOLEAN = Hit("^\s+AS\s+INTEGER\b.*", dm[1])
             IF in_fn THEN
-                locals{dm[0]} = TRUE
+                locals{dm[0]} = is_int
             ELSE
-                globals{dm[0]} = TRUE
+                globals{dm[0]} = is_int
             ENDIF
         ENDIF
         IF LEFT$(bare$, 1) = "'" THEN CONTINUEFOR
         DIM m = REGEX.MATCH(line_rx$, up$)
         IF NOT ISARR(m) THEN CONTINUEFOR
-        IF NOT (MAP.EXISTS(locals, m[1]) ORELSE MAP.EXISTS(globals, m[1])) THEN CONTINUEFOR
+        DIM is_integer AS BOOLEAN = FALSE
+        IF in_fn ANDALSO MAP.EXISTS(locals, m[1]) THEN
+            is_integer = locals{m[1]}
+        ELSEIF MAP.EXISTS(globals, m[1]) THEN
+            is_integer = globals{m[1]}
+        ENDIF
+        IF NOT is_integer THEN CONTINUEFOR
         ' The upper-cased line has the same byte positions as the line.
         DIM at AS INTEGER = LEN(m[0]) + LEN(m[1]) + LEN(m[2])
         DIM src$ AS STRING = lines[li]
