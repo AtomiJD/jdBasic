@@ -3450,7 +3450,8 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 s.expr && s.expr->kind == ExprKind::CALL) {
                 auto cit = decls.find(s.expr->func_name);
                 // A DIM with a type holds that kind, whatever the call answers.
-                if (s.kind == StmtKind::DIM && s.var_type != VarType::NONE) {
+                if (s.kind == StmtKind::DIM && s.var_type != VarType::NONE &&
+                    s.var_type != VarType::ANY) {
                     if (s.var_type == VarType::ARRAY) kinds[s.var_name] = JD_TAG_ARR;
                     else if (s.var_type == VarType::OBJECT && names_no_type(s))
                         kinds[s.var_name] = JD_TAG_NATIVE_MAP;

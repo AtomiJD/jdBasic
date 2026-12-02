@@ -35,7 +35,17 @@ FUNC Report$(items AS ARRAY, n AS DOUBLE)
     RETURN JOIN(Largest(items, n), ",")
 ENDFUNC
 
+FUNC Letters() AS ARRAY
+    RETURN ["x", "y", "z"]
+ENDFUNC
+
+FUNC Second$(items)
+    RETURN items[1]
+ENDFUNC
+
 DIM cfg AS MAP = {"top": 2, "mail": {"to": "mia@example.com"}}
+DIM open_slot AS DYNAMIC = Letters()
+Check(Second$(open_slot) = "y", "a DYNAMIC slot keeps the array it holds")
 DIM mail AS MAP = Setting(cfg, "mail", {})
 DIM top AS DOUBLE = Setting(cfg, "top", 10)
 DIM most AS DOUBLE = Setting(cfg, "most", 3)
