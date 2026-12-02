@@ -15009,8 +15009,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 // What a call answers is its own kind: the reads among its
                 // arguments are not decoded as the kind the target wants
                 // (CDATE(info{"mtime"}) for a DOUBLE). IIF hands one of them
-                // back as it is.
-                ScopedLeafTag _args(this, upper_name(expr.func_name) == "IIF" ? m_want_leaf_tag : -1);
+                // back as it is; a method call reads only its owner with it.
+                int outer_hint = m_want_leaf_tag;
+                struct RestoreCallHint {
+                    int& slot; int saved;
+                    ~RestoreCallHint() { slot = saved; }
+                } restore_call_hint{ m_call_leaf_tag, m_call_leaf_tag };
+                m_call_leaf_tag = outer_hint;
+                ScopedLeafTag _args(this, upper_name(expr.func_name) == "IIF" ? outer_hint : -1);
                 r = codegen_call(expr);
             }
             m_raise_pending = true;
@@ -19348,7 +19354,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         // Evaluate the object expression
         TypedValue obj;
         {
-            ScopedLeafTag _olt(this, owner_keeps_hint(*member.left) ? m_want_leaf_tag : -1);
+            ScopedLeafTag _olt(this, owner_keeps_hint(*member.left) ? m_call_leaf_tag : -1);
             obj = codegen_expr(*member.left);
         }
         if (expr_udt_type(*member.left).empty() &&

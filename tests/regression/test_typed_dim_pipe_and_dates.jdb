@@ -2,6 +2,28 @@
 ' lambda is the lambda's result, not a function reference, and the
 ' difference of two dates is a number of seconds. Both backends alike.
 
+TYPE Box
+    Label AS STRING
+    FUNC Info() AS MAP
+        RETURN {"label": THIS.Label}
+    ENDFUNC
+    FUNC Size() AS INTEGER
+        RETURN LEN(THIS.Label)
+    ENDFUNC
+    FUNC Tag$(n AS DOUBLE)
+        RETURN THIS.Label + "#" + STR$(n)
+    ENDFUNC
+    FUNC Days(stamp$) AS DOUBLE
+        RETURN DATEDIFF("D", CDATE(stamp$), CDATE("2026-01-04"))
+    ENDFUNC
+ENDTYPE
+
+' A method's arguments are read as what they hold, as a call's are.
+FUNC TagOf$(b AS Box, nums AS ARRAY)
+    DIM s AS STRING = b.Tag$(nums[0])
+    RETURN s
+ENDFUNC
+
 DIM passed AS INTEGER = 0
 DIM failed AS INTEGER = 0
 
@@ -33,6 +55,18 @@ DIM span AS DOUBLE = DATEDIFF("D", CDATE(stamp{"from"}), CDATE("2026-01-04"))
 Check(span = 3, "a date text read from a map, in a call, into an AS DOUBLE DIM")
 DIM name_len AS INTEGER = LEN(stamp{"name"})
 Check(name_len = 6, "a text read from a map, in a call, into an AS INTEGER DIM")
+
+' A method called on an array cell reads the cell as the object it holds.
+DIM first_box AS Box
+first_box.Label = "first"
+DIM boxes = [first_box]
+DIM box_info AS MAP = boxes[0].Info()
+Check(box_info{"label"} = "first", "a method answering a map, on an array cell, into an AS MAP DIM")
+DIM box_size AS INTEGER = boxes[0].Size()
+Check(box_size = 5, "a method answering a number, into an AS INTEGER DIM")
+Check(TagOf$(first_box, [3]) = "first#3", "a number cell as a method's argument, into an AS STRING DIM")
+DIM box_days AS DOUBLE = first_box.Days(stamp{"from"})
+Check(box_days = 3, "a date text read from a map as a method's argument, into an AS DOUBLE DIM")
 
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

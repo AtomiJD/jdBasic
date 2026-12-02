@@ -163,6 +163,9 @@ public:
     //
     // RAII rule: NEVER mutate directly. Use ScopedLeafTag below.
     int m_want_leaf_tag = -1;
+    // The leaf hint the expression around a call had: its arguments are read
+    // without one, a method's owner with this.
+    int m_call_leaf_tag = -1;
 
 private:
     LLVMContextRef ctx;
