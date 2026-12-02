@@ -2269,18 +2269,22 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                             continue;
                         }
                     }
-                    // A parameter declared AS ARRAY keeps its kind whatever the
-                    // argument's name says: UCASE$(rows) and a $ variable that
-                    // holds an array are arrays.
-                    bool declared_array = it->second.stmt && i < it->second.stmt->params().size() &&
-                                          it->second.stmt->params()[i].type == VarType::ARRAY;
+                    // A parameter declared with a type other than STRING keeps
+                    // its kind whatever one caller hands it: UCASE$(rows) for an
+                    // AS ARRAY parameter is an array, and a text for an AS DOUBLE
+                    // parameter is converted at that call, not made the kind
+                    // every caller passes.
+                    bool declared_kind = it->second.stmt && i < it->second.stmt->params().size() &&
+                                          it->second.stmt->params()[i].type != VarType::NONE &&
+                                          it->second.stmt->params()[i].type != VarType::STRING &&
+                                          !it->second.stmt->params()[i].as_variant;
                     // A top-level variable DIMmed AS STRING is a string even
                     // without a $ in its name.
                     bool declared_str_arg = e.args[i] && !in_fn_body &&
                         e.args[i]->kind == ExprKind::VARIABLE &&
                         top_declared_kinds.count(e.args[i]->str_val) &&
                         top_declared_kinds[e.args[i]->str_val] == JD_TAG_STR;
-                    if (!declared_array && it->second.tags[i] != JD_TAG_STR && e.args[i] &&
+                    if (!declared_kind && it->second.tags[i] != JD_TAG_STR && e.args[i] &&
                         (is_str_expr(*e.args[i]) || declared_str_arg))
                         it->second.tags[i] = JD_TAG_STR;
                     // Promote param types from the call-site so the callee's
@@ -2292,7 +2296,8 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                         else if (a.kind == ExprKind::MAP_LITERAL) it->second.tags[i] = JD_TAG_NATIVE_MAP;
                         else if (a.kind == ExprKind::VARIABLE &&
                                  cur_local_kinds.count(a.str_val)) {
-                            it->second.tags[i] = cur_local_kinds[a.str_val];
+                            if (!(declared_kind && cur_local_kinds[a.str_val] == JD_TAG_STR))
+                                it->second.tags[i] = cur_local_kinds[a.str_val];
                         }
                         else if (a.kind == ExprKind::VARIABLE) {
                             VarInfo* v = lookup_var(a.str_val);
@@ -2323,7 +2328,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                         else if (a.kind == ExprKind::CALL) {
                             int rt = infer_expr_tag(a);
                             if (rt == JD_TAG_ARR || rt == JD_TAG_NATIVE_MAP ||
-                                rt == JD_TAG_STR) {
+                                (rt == JD_TAG_STR && !declared_kind)) {
                                 it->second.tags[i] = rt;
                                 if (decls.count(a.func_name))
                                     call_typed_params.push_back({it->first, i, a.func_name});
@@ -10022,6 +10027,15 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
             type_note_key("B\t" + upper_name(current_fn_name) + "\t" +
                           upper_name(stmt.var_name), rhs, stmt.expr.get());
     }
+    // A map slot given the other kind of map (a native map, a VM object)
+    // holds either kind after a branch, so it holds its value with its tag
+    // from here on instead of taking the new kind for every later read.
+    if (vi && rhs.tag != JD_TAG_RUNTIME && !var_udt_type.count(stmt.var_name) &&
+        ((vi->tag == JD_TAG_NATIVE_MAP && rhs.tag == JD_TAG_VM_HANDLE) ||
+         (vi->tag == JD_TAG_VM_HANDLE && rhs.tag == JD_TAG_NATIVE_MAP))) {
+        auto [bits, tag] = to_tagged_bits(rhs);
+        rhs.val = bits; rhs.tag = JD_TAG_RUNTIME; rhs.runtime_tag = tag;
+    }
     // Under JDB_VARIANT a variable that holds its value with its tag keeps
     // doing so whatever is assigned.
     if (variant_mode && vi && vi->tag == JD_TAG_RUNTIME && vi->runtime_tag_alloca &&
@@ -16462,10 +16476,23 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 LLVMValueRef as_ptr = LLVMBuildIntToPtr(builder, as_i64, i8_ptr_type, "elem_h_s");
                 return { as_ptr, JD_TAG_STR };
             }
+            // A map wanted from a cell: the cell may hold a VM object as well
+            // as a native map, so its own tag decides; a cell without one
+            // (a number's bits) is read as the native map the target names.
             if (m_want_leaf_tag == JD_TAG_NATIVE_MAP) {
-                LLVMValueRef as_i64 = pun_f64_to_i64(result);
-                LLVMValueRef as_ptr = LLVMBuildIntToPtr(builder, as_i64, i8_ptr_type, "elem_h_m");
-                return { as_ptr, JD_TAG_NATIVE_MAP };
+                auto& gtg = runtime_funcs["__arr_get_tagged"];
+                LLVMValueRef out_tag = scratch_alloca(i32_type, "leaf_m_tag");
+                LLVMValueRef getargs[] = { arr_ptr, idx, out_tag };
+                LLVMValueRef val = LLVMBuildCall2(builder, gtg.fn_type, gtg.fn,
+                    getargs, 3, "leaf_m");
+                LLVMValueRef tag_v = LLVMBuildLoad2(builder, i32_type, out_tag, "leaf_m_tagv");
+                LLVMValueRef numeric = LLVMBuildOr(builder,
+                    LLVMBuildICmp(builder, LLVMIntEQ, tag_v, LLVMConstInt(i32_type, JD_TAG_F64, 0), "m_f"),
+                    LLVMBuildICmp(builder, LLVMIntEQ, tag_v, LLVMConstInt(i32_type, JD_TAG_I64, 0), "m_i"),
+                    "m_num");
+                tag_v = LLVMBuildSelect(builder, numeric,
+                    LLVMConstInt(i32_type, JD_TAG_NATIVE_MAP, 0), tag_v, "leaf_m_kind");
+                return { pun_f64_to_i64(val), JD_TAG_RUNTIME, tag_v };
             }
             // Element of a nested array (`arr` itself came from an inner
             // INDEX, e.g. `grid[i][j]`). The inner array's element type is

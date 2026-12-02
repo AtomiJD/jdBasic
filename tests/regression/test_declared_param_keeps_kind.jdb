@@ -1,0 +1,43 @@
+' A parameter declared with a number type keeps it whatever one caller
+' hands it: a caller passing a text variable or a text call does not turn
+' the parameter into a text for the callers passing numbers. Both backends
+' alike.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC Num$(xv AS DOUBLE)
+    RETURN STR$(ROUND(xv, 2))
+ENDFUNC
+
+FUNC Twice(n AS INTEGER) AS INTEGER
+    RETURN n * 2
+ENDFUNC
+
+FUNC Rotate$(angle AS INTEGER, cx AS INTEGER = 0)
+    IF cx = 0 THEN RETURN "rotate(" + Num$(angle) + ")"
+    RETURN "rotate(" + Num$(angle) + " " + Num$(cx) + ")"
+ENDFUNC
+
+SUB TextCallers(labels AS ARRAY, show AS BOOLEAN)
+    DIM v AS STRING = labels[0]
+    IF show THEN PRINT Num$(v); Twice(v); Num$(UCASE$(v))
+ENDSUB
+
+TextCallers(["a"], FALSE)
+Check(Rotate$(45) = "rotate(45)", "an integer handed on to an AS DOUBLE parameter")
+Check(Rotate$(90, 10) = "rotate(90 10)", "and two of them")
+Check(Num$(1.256) = "1.26", "a fraction")
+Check(Twice(21) = 42, "an AS INTEGER parameter another caller hands a text")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
