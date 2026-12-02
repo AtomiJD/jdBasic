@@ -934,7 +934,7 @@ JDRT_API const char* jdrt_obj_get_str(JdRT handle, int64_t h, const char* key) {
     return bridge_guard(handle, [&]() -> const char* {
         auto* rt = resolve_rt(handle);
         const Value* v = obj_field(rt, h, key);
-        if (!v) return _strdup("");
+        if (!v) return _strdup("NONE");
         if (v->type == ValueType::STRING) return native_str_from_string(v->as_string()->data);
         return native_str_from_string(v->to_string());
     }, [] { return (const char*)_strdup(""); });

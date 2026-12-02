@@ -1115,6 +1115,8 @@ void LLVMCodegen::declare_runtime_functions() {
     // TYPEOF (compile-time tag)
     reg("jdb_typeof_tag", "__typeof_tag", i8_ptr_type, {i64_type}, JD_TAG_STR);
     reg("jdb_typeof_f64", "__typeof_f64", i8_ptr_type, {f64_type}, JD_TAG_STR);
+    reg("jdb_typeof_str", "__typeof_str", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_str_mark_none", "__str_mark_none", void_type, {i8_ptr_type}, -1);
     reg("jdb_typeof_val", "__typeof_val", i8_ptr_type, {i64_type, i64_type}, JD_TAG_STR);
 
     // FRMV$ (format array)
@@ -9955,6 +9957,17 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         if (can_raise(*stmt.expr)) emit_err_check();
     }
 
+    // A plain assignment of a map read to a text variable keeps an absent
+    // key as NONE, which TYPEOF reports; the declaration's own text stays text.
+    if (stmt.kind != StmtKind::DIM && stmt.expr && stmt.expr->kind == ExprKind::INDEX &&
+        rhs.tag == JD_TAG_STR && rhs.owned) {
+        VarInfo* mv = lookup_var(stmt.var_name);
+        if (mv && mv->tag == JD_TAG_STR) {
+            auto& mark = runtime_funcs["__str_mark_none"];
+            LLVMBuildCall2(builder, mark.fn_type, mark.fn, &rhs.val, 1, "");
+        }
+    }
+
     // The referenced function is an LLVM constant right here; once it has been
     // stored and loaded back it is just a pointer, so capture the name now.
     std::string fr_name = dim_funcref_name(rhs);
@@ -15780,6 +15793,18 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     // into garbage-formatted doubles.
                     if (leaf_hint == 2) {
                         TypedValue s{ coerce_to(r, i8_ptr_type), JD_TAG_STR };
+                        // An absent cell reads as the text NONE, not as the
+                        // number it would format to.
+                        {
+                            LLVMValueRef is_none = LLVMBuildICmp(builder, LLVMIntEQ, r.runtime_tag,
+                                LLVMConstInt(i32_type, JD_TAG_NONE, 0), "rd_isnone");
+                            LLVMValueRef none_txt = LLVMBuildGlobalStringPtr(builder, "NONE", ".none_txt");
+                            LLVMValueRef unused = LLVMBuildSelect(builder, is_none, s.val,
+                                LLVMConstNull(i8_ptr_type), "rd_none_unused");
+                            auto& dropf = runtime_funcs["__str_drop"];
+                            LLVMBuildCall2(builder, dropf.fn_type, dropf.fn, &unused, 1, "");
+                            s.val = LLVMBuildSelect(builder, is_none, none_txt, s.val, "rd_none_sel");
+                        }
                         if (std::getenv("JDB_NO_STROWN")) return s;
                         // A copy in this program's heap; the read goes back.
                         auto& own = runtime_funcs["__str_own"];
@@ -22038,6 +22063,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                                                      args, 2, "tof_vmh");
                 return { result, JD_TAG_STR };
             }
+        }
+        if (av.tag == JD_TAG_STR) {
+            auto& fs = runtime_funcs["__typeof_str"];
+            LLVMValueRef sargs[] = { av.val };
+            return { LLVMBuildCall2(builder, fs.fn_type, fs.fn, sargs, 1, "tof_s"), JD_TAG_STR };
         }
         auto& fn = runtime_funcs["__typeof_tag"];
         // RUNTIME-tagged values carry their real JdTag in av.runtime_tag -
