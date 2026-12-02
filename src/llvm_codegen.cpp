@@ -5713,8 +5713,10 @@ LLVMCodegen::StaticType LLVMCodegen::infer_expr_type(const Expr& e) const {
                     return make(K::BOOLEAN);
                 default: break;
             }
+            // Only + joins texts; any other operator answers a number (two
+            // dates, which -c holds as text, subtract to seconds).
             if (l.kind == K::STRING || r.kind == K::STRING)
-                return make(K::STRING);
+                return make(e.op == TokenType::PLUS ? K::STRING : K::UNKNOWN);
             auto is_num = [](K k) {
                 return k == K::INTEGER || k == K::NUMBER ||
                        k == K::BOOLEAN || k == K::DATE;
@@ -5794,6 +5796,9 @@ LLVMCodegen::StaticType LLVMCodegen::infer_expr_type(const Expr& e) const {
             return make(K::UNKNOWN);
         }
         case ExprKind::PIPE_EXPR: {
+            // A lambda on the right is applied: the pipe answers what it
+            // returns, not a function reference.
+            if (e.right && e.right->kind == ExprKind::LAMBDA_EXPR) return make(K::UNKNOWN);
             if (e.right) return infer_expr_type(*e.right);
             return make(K::UNKNOWN);
         }
