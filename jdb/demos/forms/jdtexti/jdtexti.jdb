@@ -245,6 +245,7 @@ SUB APPLY_COLORS()
         back = DARK_BACK
         fore = DARK_FORE
     ENDIF
+    FORM.SET(frm, "BACKCOLOR", IIF(dark_on, $2B2B2B, $F0F0F0))
     FORM.SET(txt, "BACKCOLOR", back)
     FORM.SET(txt, "FORECOLOR", fore)
     IF split_bar <> 0 THEN FORM.SET(split_bar, "COLOR", IIF(dark_on, $3C3C3C, $D8D8D8))
