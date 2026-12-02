@@ -18706,6 +18706,9 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
     LLVMBasicBlockRef saved_bb = LLVMGetInsertBlock(builder);
 
     current_fn = wrap_fn;
+    // The wrapper is built once and cached, so what it counts does not
+    // depend on the expression whose reference made it.
+    ScopedRcEscape wrapper_counts(this, false);
     LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(ctx, wrap_fn, "entry");
     LLVMPositionBuilderAtEnd(builder, entry);
     // Called by a runtime loop or by compiled code (see the text answers

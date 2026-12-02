@@ -401,6 +401,13 @@ ELSEIF pattern$ = "hofresult" THEN
         glob = FILTER(LAMBDA USE(lim) x -> x > lim, hsrc)
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
+ELSEIF pattern$ = "funcrefvmmap" THEN
+    DIM vm_req = JSON.PARSE("{" + CHR$(34) + "path" + CHR$(34) + ":" + CHR$(34) + "/a" + CHR$(34) + "}")
+    DIM route = LeakKeyCount@
+    FOR i = 1 TO passes
+        total = route(vm_req)
+        IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
+    NEXT i
 ELSEIF pattern$ = "textasnumber" THEN
     FOR i = 1 TO passes
         total = JoinedNumber("2") + FreshNumber("3")
@@ -726,6 +733,12 @@ ENDSUB
 FUNC LedgerLen(n AS INTEGER) AS INTEGER
     DIM ledger AS ARRAY = [n, n + 1]
     RETURN LEN(Render$(ledger))
+ENDFUNC
+
+' Through a function reference, a parsed map for an AS MAP parameter is
+' built into a native map that goes when the call is done.
+FUNC LeakKeyCount(req AS MAP) AS INTEGER
+    RETURN MAP.SIZE(req)
 ENDFUNC
 
 ' A number FUNC answering a text answers its number; the text is freed,
