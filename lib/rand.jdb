@@ -429,10 +429,10 @@ ENDFUNC
 ' ── sampling ───────────────────────────────────────────────────
 
 ' One entry of a list.
-EXPORT FUNC CHOICE(gen, items AS ARRAY) AS STRING
+EXPORT FUNC CHOICE(gen, items AS ARRAY) AS VARIANT
     IF LEN(items) = 0 THEN THROW "RAND.CHOICE: the list is empty"
     DIM at AS INTEGER = CLNG(RNG.INT(Gen(gen), 0, LEN(items) - 1))
-    DIM item AS STRING = items[at]
+    DIM item AS VARIANT = items[at]
     RETURN item
 ENDFUNC
 

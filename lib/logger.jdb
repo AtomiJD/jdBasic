@@ -90,11 +90,11 @@ SUB AddSink(lg AS MAP, sink AS MAP)
     lg{"sinks"} = sinks
 ENDSUB
 
-EXPORT SUB DEBUG(lg AS MAP, message$, fields AS DOUBLE = 0)
+EXPORT SUB DEBUG(lg AS MAP, message$, fields AS VARIANT = 0)
     LOG(lg, "DEBUG", message$, fields)
 ENDSUB
 
-EXPORT SUB INFO(lg AS MAP, message$, fields AS DOUBLE = 0)
+EXPORT SUB INFO(lg AS MAP, message$, fields AS VARIANT = 0)
     LOG(lg, "INFO", message$, fields)
 ENDSUB
 
@@ -102,7 +102,7 @@ EXPORT SUB WARN(lg AS MAP, message$, fields AS VARIANT = 0)
     LOG(lg, "WARN", message$, fields)
 ENDSUB
 
-EXPORT SUB ERROR(lg AS MAP, message$, fields AS DOUBLE = 0)
+EXPORT SUB ERROR(lg AS MAP, message$, fields AS VARIANT = 0)
     LOG(lg, "ERROR", message$, fields)
 ENDSUB
 

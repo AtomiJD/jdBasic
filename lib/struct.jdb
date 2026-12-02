@@ -153,7 +153,7 @@ ENDSUB
 ' A field with a fixed value: a number type with a number, or "str" with a
 ' text whose length is the field's size. READ refuses data where it differs;
 ' WRITE$ always writes it.
-EXPORT SUB MAGIC(layout AS DOUBLE, name$, type$, value AS STRING)
+EXPORT SUB MAGIC(layout AS DOUBLE, name$, type$, value AS VARIANT)
     DIM id AS DOUBLE = CheckLayout(layout, "MAGIC")
     DIM t$ = LCASE$(type$)
     DIM at AS INTEGER = LEN(gFieldName)

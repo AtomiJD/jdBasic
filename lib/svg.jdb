@@ -173,7 +173,7 @@ EXPORT SUB ADDCIRCLE(doc AS DOUBLE, cx AS DOUBLE, cy AS DOUBLE, r AS DOUBLE, att
     AddPart(doc, "<circle" + NumAttr$("cx", cx) + NumAttr$("cy", cy) + NumAttr$("r", r) + AttrsOf$(attrs) + "/>")
 ENDSUB
 
-EXPORT SUB ADDELLIPSE(doc AS DOUBLE, cx AS DOUBLE, cy AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, attrs AS DOUBLE = 0)
+EXPORT SUB ADDELLIPSE(doc AS DOUBLE, cx AS DOUBLE, cy AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, attrs AS VARIANT = 0)
     AddPart(doc, "<ellipse" + NumAttr$("cx", cx) + NumAttr$("cy", cy) + NumAttr$("rx", rx) + NumAttr$("ry", ry) + AttrsOf$(attrs) + "/>")
 ENDSUB
 
@@ -336,7 +336,7 @@ ENDSUB
 
 ' The drawing as an IMG image, drawn by RASTER: options "scale",
 ' "background" and "font" as RASTER.RENDER takes them.
-EXPORT FUNC TOIMAGE(doc AS DOUBLE, opts AS DOUBLE = 0) AS MAP
+EXPORT FUNC TOIMAGE(doc AS DOUBLE, opts AS VARIANT = 0) AS MAP
     RETURN RASTER.RENDER(MARKUP$(doc), opts)
 ENDFUNC
 

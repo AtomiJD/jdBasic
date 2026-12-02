@@ -310,7 +310,7 @@ EXPORT FUNC STARTTIMER() AS DOUBLE
 ENDFUNC
 
 ' Observes the seconds passed since STARTTIMER.
-EXPORT SUB OBSERVE_SINCE(metric AS DOUBLE, started AS DOUBLE, label_values AS DOUBLE = 0)
+EXPORT SUB OBSERVE_SINCE(metric AS DOUBLE, started AS DOUBLE, label_values AS VARIANT = 0)
     OBSERVE(metric, (TICK() - started) / 1000.0, label_values)
 ENDSUB
 

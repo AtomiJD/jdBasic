@@ -120,7 +120,7 @@ ENDFUNC
 
 ' Structured output: the reply parsed against the schema. shape is a SCHEMA
 ' declaration map, a schema from SCHEMA.NEW, or a JSON Schema object.
-EXPORT FUNC JSON(c AS MAP, messages AS STRING, shape AS MAP) AS MAP
+EXPORT FUNC JSON(c AS MAP, messages AS VARIANT, shape AS MAP) AS MAP
     DIM turns AS ARRAY = AsMessages(messages)
     DIM js AS MAP = AsJsonSchema(shape)
     DIM reply AS VARIANT = 0

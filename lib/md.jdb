@@ -27,7 +27,7 @@ EXPORT FUNC RENDER$(text$, opts AS VARIANT = 0)
     RETURN Blocks$(lines, raw)
 ENDFUNC
 
-EXPORT FUNC FILE$(path$, opts AS DOUBLE = 0)
+EXPORT FUNC FILE$(path$, opts AS VARIANT = 0)
     RETURN RENDER$(TXTREADER$(path$), opts)
 ENDFUNC
 

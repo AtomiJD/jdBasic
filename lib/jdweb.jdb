@@ -246,7 +246,7 @@ EXPORT FUNC COOKIE$(name$, value$, opts AS VARIANT = 0)
 ENDFUNC
 
 ' A copy of the response that sets a cookie, built by COOKIE$.
-EXPORT FUNC SET_COOKIE(response AS MAP, name$, value$, opts AS DOUBLE = 0) AS MAP
+EXPORT FUNC SET_COOKIE(response AS MAP, name$, value$, opts AS VARIANT = 0) AS MAP
     RETURN HEADER(response, "Set-Cookie", COOKIE$(name$, value$, opts))
 ENDFUNC
 
@@ -423,7 +423,7 @@ EXPORT FUNC REPLY(body$, status AS DOUBLE = 200, content_type$ = "text/html; cha
 ENDFUNC
 
 ' A value sent as JSON with a status (200).
-EXPORT FUNC REPLY_JSON(value AS MAP, status AS DOUBLE = 200) AS MAP
+EXPORT FUNC REPLY_JSON(value AS VARIANT, status AS DOUBLE = 200) AS MAP
     RETURN REPLY(JSON.STRINGIFY$(value), status, "application/json; charset=utf-8")
 ENDFUNC
 

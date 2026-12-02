@@ -590,7 +590,7 @@ FUNC Value(kind$, at AS DOUBLE) AS VARIANT
 ENDFUNC
 
 ' The two ends of a "low..high" argument, or the fallbacks.
-FUNC Bounds(arg$, low AS STRING, high AS STRING) AS ARRAY
+FUNC Bounds(arg$, low AS VARIANT, high AS VARIANT) AS ARRAY
     DIM out AS ARRAY = [low, high]
     DIM at AS INTEGER = INSTR(arg$, "..")
     IF at < 0 THEN RETURN out

@@ -128,7 +128,7 @@ ENDSUB
 
 ' The same from a file. A declared ISO-8859-1 or windows-1252 file is
 ' decoded to UTF-8; UTF-16 is recognised by its byte order mark.
-EXPORT FUNC PARSEFILE(path$, opts AS DOUBLE = 0) AS MAP
+EXPORT FUNC PARSEFILE(path$, opts AS VARIANT = 0) AS MAP
     IF NOT FILE.EXISTS(path$) THEN THROW "XML: no such file " + path$
     DIM raw$ = TXTREADER$(path$)
     DIM head$ = LCASE$(LEFT$(raw$, 200))

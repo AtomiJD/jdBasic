@@ -1113,7 +1113,7 @@ EXPORT FUNC DOC$(blocks AS ARRAY, opts AS VARIANT = 0)
 ENDFUNC
 
 ' One block as a stand-alone RTF document, for SELRTF.
-EXPORT FUNC FRAGMENT$(b AS MAP, opts AS DOUBLE = 0)
+EXPORT FUNC FRAGMENT$(b AS MAP, opts AS VARIANT = 0)
     RETURN HEAD$(opts) + RTF$(b, opts) + "}"
 ENDFUNC
 

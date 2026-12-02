@@ -24,7 +24,7 @@ DIM gHexDigits$ = "0123456789ABCDEF"
 
 ' A new message. recipients is one address, several separated by commas,
 ' or an array; an address may carry a name: "Ann Example <ann@example.org>".
-EXPORT FUNC MESSAGE(from$, recipients AS STRING, subject$) AS MAP
+EXPORT FUNC MESSAGE(from$, recipients AS VARIANT, subject$) AS MAP
     DIM msg AS MAP
     msg{"from"} = from$
     msg{"to"} = ADDRESSES(recipients)
@@ -53,11 +53,11 @@ EXPORT SUB HTMLBODY(msg AS MAP, html$)
     msg{"html"} = html$
 ENDSUB
 
-EXPORT SUB CC(msg AS MAP, recipients AS STRING)
+EXPORT SUB CC(msg AS MAP, recipients AS VARIANT)
     msg{"cc"} = AppendAll(msg{"cc"}, ADDRESSES(recipients))
 ENDSUB
 
-EXPORT SUB BCC(msg AS MAP, recipients AS STRING)
+EXPORT SUB BCC(msg AS MAP, recipients AS VARIANT)
     msg{"bcc"} = AppendAll(msg{"bcc"}, ADDRESSES(recipients))
 ENDSUB
 

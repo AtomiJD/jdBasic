@@ -282,7 +282,7 @@ EXPORT FUNC GET(s AS MAP, path$, query AS VARIANT = 0) AS MAP
     RETURN SEND(s, "GET", path$, "", "application/json", query)
 ENDFUNC
 
-EXPORT FUNC DEL(s AS VARIANT, path$, query AS DOUBLE = 0) AS VARIANT
+EXPORT FUNC DEL(s AS VARIANT, path$, query AS VARIANT = 0) AS VARIANT
     RETURN SEND(s, "DELETE", path$, "", "application/json", query)
 ENDFUNC
 
@@ -290,11 +290,11 @@ EXPORT FUNC POST(s AS MAP, path$, body AS VARIANT = "", content_type$ = "applica
     RETURN SEND(s, "POST", path$, BodyOf$(body), content_type$)
 ENDFUNC
 
-EXPORT FUNC PUT(s AS VARIANT, path$, body AS STRING = "", content_type$ = "application/json") AS VARIANT
+EXPORT FUNC PUT(s AS VARIANT, path$, body AS VARIANT = "", content_type$ = "application/json") AS VARIANT
     RETURN SEND(s, "PUT", path$, BodyOf$(body), content_type$)
 ENDFUNC
 
-EXPORT FUNC PATCH(s AS VARIANT, path$, body AS STRING = "", content_type$ = "application/json") AS VARIANT
+EXPORT FUNC PATCH(s AS VARIANT, path$, body AS VARIANT = "", content_type$ = "application/json") AS VARIANT
     RETURN SEND(s, "PATCH", path$, BodyOf$(body), content_type$)
 ENDFUNC
 
@@ -362,7 +362,7 @@ FUNC BaseName$(path$)
 ENDFUNC
 
 ' The body parsed as JSON. Raises when the body is not JSON.
-EXPORT FUNC JSON(r AS MAP) AS MAP
+EXPORT FUNC JSON(r AS MAP) AS VARIANT
     DIM parsed AS VARIANT = JSON.PARSE(r{"body"})
     IF TYPEOF(parsed) = "NONE" THEN THROW "REQ.JSON: the body is not JSON: " + LEFT$(r{"body"}, 120)
     RETURN parsed

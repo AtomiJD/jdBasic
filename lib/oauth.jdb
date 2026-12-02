@@ -556,11 +556,11 @@ ENDFUNC
 
 ' A REQ call with a valid token: refreshed before the call when it has run
 ' out, and once more when the API answers 401.
-EXPORT FUNC SEND(client AS VARIANT, sess AS VARIANT, method$, route$, body$ = "", content_type$ = "application/json", query_map AS DOUBLE = 0) AS VARIANT
+EXPORT FUNC SEND(client AS VARIANT, sess AS VARIANT, method$, route$, body$ = "", content_type$ = "application/json", query_map AS VARIANT = 0) AS VARIANT
     RETURN SendAuthed(client, sess, method$, route$, body$, content_type$, query_map)
 ENDFUNC
 
-EXPORT FUNC GET(client AS MAP, sess AS MAP, route$, query_map AS DOUBLE = 0) AS MAP
+EXPORT FUNC GET(client AS MAP, sess AS MAP, route$, query_map AS VARIANT = 0) AS MAP
     RETURN SendAuthed(client, sess, "GET", route$, "", "application/json", query_map)
 ENDFUNC
 

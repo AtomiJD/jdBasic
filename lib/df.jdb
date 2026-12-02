@@ -644,6 +644,6 @@ EXPORT FUNC TEXT$(df AS MAP, n_rows AS DOUBLE = 10, opts AS VARIANT = 0)
     RETURN text$
 ENDFUNC
 
-EXPORT SUB SHOW(df AS VARIANT, n_rows AS DOUBLE = 10, opts AS DOUBLE = 0)
+EXPORT SUB SHOW(df AS VARIANT, n_rows AS DOUBLE = 10, opts AS VARIANT = 0)
     PRINT TEXT$(df, n_rows, opts)
 ENDSUB
