@@ -928,6 +928,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_output_capture_peek",  "OUTPUT.CAPTURE_PEEK$", i8_ptr_type, {}, JD_TAG_STR);
     reg("jdb_udt_set_obj", "__udt_set_obj", void_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, -1);
     reg("jdb_udt_get_obj", "__udt_get_obj", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_udt_obj_for_write", "__udt_obj_for_write", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
     reg("jdb_udt_get_tagged", "__udt_get_tagged", i32_type,
         {i64_type, i32_type, i8_ptr_type, i8_ptr_type, i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_udt_has_member", "__udt_has_member", i32_type,
@@ -14527,6 +14528,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                         const UDTField* leaf_fld = udt_field(holder_type, leaf);
                         LLVMValueRef field_str = LLVMBuildGlobalStringPtr(builder,
                                                     leaf.c_str(), ".fld");
+                        if (leaf_fld && !leaf_fld->udt_type.empty() && leaf_fld->udt_type == holder_type) {
+                            LLVMValueRef ctor = LLVMGetNamedFunction(module, holder_type.c_str());
+                            if (!ctor) ctor = LLVMAddFunction(module, holder_type.c_str(),
+                                                              LLVMFunctionType(i8_ptr_type, nullptr, 0, 0));
+                            auto& make_fn = runtime_funcs["__udt_obj_for_write"];
+                            LLVMValueRef margs[] = { obj_ptr, field_str, ctor };
+                            return { LLVMBuildCall2(builder, make_fn.fn_type, make_fn.fn, margs, 3, "fget"), JD_TAG_ARR };
+                        }
                         if (leaf_fld && !leaf_fld->udt_type.empty()) {
                             auto& get_fn = runtime_funcs["__udt_get_obj"];
                             LLVMValueRef args[] = { obj_ptr, field_str };
@@ -14832,6 +14841,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 const UDTField* fld = owner.empty() ? nullptr : udt_field(owner, field_name);
                 if (fld && !fld->udt_type.empty()) {
                     LLVMValueRef field_str = LLVMBuildGlobalStringPtr(builder, field_name.c_str(), ".fld");
+                    if (fld->udt_type == owner) {
+                        LLVMValueRef ctor = LLVMGetNamedFunction(module, owner.c_str());
+                        if (!ctor) ctor = LLVMAddFunction(module, owner.c_str(),
+                                                          LLVMFunctionType(i8_ptr_type, nullptr, 0, 0));
+                        auto& make_fn = runtime_funcs["__udt_obj_for_write"];
+                        LLVMValueRef margs[] = { obj_ptr, field_str, ctor };
+                        return { LLVMBuildCall2(builder, make_fn.fn_type, make_fn.fn, margs, 3, "fget"), JD_TAG_ARR };
+                    }
                     auto& get_fn = runtime_funcs["__udt_get_obj"];
                     LLVMValueRef args[] = { obj_ptr, field_str };
                     return { LLVMBuildCall2(builder, get_fn.fn_type, get_fn.fn, args, 2, "fget"), JD_TAG_ARR };
@@ -24406,6 +24423,7 @@ LLVMValueRef LLVMCodegen::udt_walk_path(LLVMValueRef root_ptr, const std::string
     LLVMValueRef ptr = root_ptr;
     std::string cur = root_type;
     auto& get_fn = runtime_funcs["__udt_get_obj"];
+    auto& make_fn = runtime_funcs["__udt_obj_for_write"];
     for (size_t i = 0; i + 1 < segs.size(); i++) {
         const UDTField* f = udt_field(cur, segs[i]);
         if (!f || f->udt_type.empty()) {
@@ -24418,8 +24436,16 @@ LLVMValueRef LLVMCodegen::udt_walk_path(LLVMValueRef root_ptr, const std::string
             return ptr;
         }
         LLVMValueRef field_str = LLVMBuildGlobalStringPtr(builder, segs[i].c_str(), ".fld");
-        LLVMValueRef args[] = { ptr, field_str };
-        ptr = LLVMBuildCall2(builder, get_fn.fn_type, get_fn.fn, args, 2, "inner");
+        if (f->udt_type == cur) {
+            LLVMValueRef ctor = LLVMGetNamedFunction(module, cur.c_str());
+            if (!ctor) ctor = LLVMAddFunction(module, cur.c_str(),
+                                              LLVMFunctionType(i8_ptr_type, nullptr, 0, 0));
+            LLVMValueRef margs[] = { ptr, field_str, ctor };
+            ptr = LLVMBuildCall2(builder, make_fn.fn_type, make_fn.fn, margs, 3, "inner");
+        } else {
+            LLVMValueRef args[] = { ptr, field_str };
+            ptr = LLVMBuildCall2(builder, get_fn.fn_type, get_fn.fn, args, 2, "inner");
+        }
         cur = f->udt_type;
     }
     holder_type = cur;

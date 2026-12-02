@@ -1,0 +1,103 @@
+' A write through a TYPE member of the type's own kind (a.nxt.val = 2 with
+' nxt AS Link) is kept and reads back, as with a non-recursive member.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+TYPE Link
+    val AS INTEGER
+    nxt AS Link
+ENDTYPE
+
+TYPE Inner
+    x AS INTEGER
+ENDTYPE
+
+TYPE Box
+    p AS Inner
+ENDTYPE
+
+FUNC InFunc() AS INTEGER
+    DIM f AS Link
+    f.nxt.val = 9
+    f.nxt.val = f.nxt.val + 1
+    f.val = 5
+    RETURN f.nxt.val * 100 + f.val
+ENDFUNC
+
+FUNC Make() AS Link
+    DIM r AS Link
+    r.nxt.val = 12
+    RETURN r
+ENDFUNC
+
+DIM a AS Link
+a.val = 1
+a.nxt.val = 2
+Check(a.nxt.val = 2, "a.nxt.val = 2 reads 2")
+Check(a.val = 1, "a.val stays 1 after writing a.nxt.val")
+
+a.nxt.val = a.nxt.val + 4
+Check(a.nxt.val = 6, "a.nxt.val = a.nxt.val + 4 gives 6")
+Check(a.val = 1, "a.val is still 1 after read-modify-write")
+
+a.val = 7
+Check(a.nxt.val = 6 AND a.val = 7, "writing a.val leaves a.nxt.val at 6")
+
+DIM b AS Link
+b.nxt.nxt.val = 3
+Check(b.nxt.nxt.val = 3, "b.nxt.nxt.val = 3 reads 3")
+b.nxt.val = 4
+Check(b.nxt.nxt.val = 3 AND b.nxt.val = 4, "b.nxt.val and b.nxt.nxt.val are independent")
+
+DIM v AS INTEGER = 21
+DIM c AS Link
+c.nxt.val = v
+Check(c.nxt.val = 21, "write from a variable")
+c.nxt.val = v * 2 + 1
+Check(c.nxt.val = 43, "write from an expression")
+
+DIM arr[3] AS INTEGER
+arr[2] = 33
+c.nxt.val = arr[2]
+Check(c.nxt.val = 33, "write from an array cell")
+
+DIM mp AS MAP
+mp{"k"} = 44
+c.nxt.val = mp{"k"}
+Check(c.nxt.val = 44, "write from a map field")
+
+c.nxt.val = Make().nxt.val
+Check(c.nxt.val = 12, "write from a function call answer")
+
+Check(InFunc() = 1005, "write inside a FUNC: nxt.val 10, val 5")
+
+DIM d AS Link
+d.nxt.val = -5
+Check(d.nxt.val = -5, "negative value")
+d.nxt.val = 0
+Check(d.nxt.val = 0, "writing 0 reads 0")
+
+DIM bx AS Box
+bx.p.x = 3
+Check(bx.p.x = 3, "non-recursive box.p.x = 3 reads 3")
+
+DIM e1 AS Link
+DIM e2 AS Link
+e1.nxt.val = 1
+e2.nxt.val = 2
+Check(e1.nxt.val = 1 AND e2.nxt.val = 2, "two instances keep their own nxt.val")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

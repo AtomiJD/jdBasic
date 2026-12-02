@@ -7918,6 +7918,17 @@ JdbObject* jdb_udt_get_obj(JdbObject* obj, const char* field) {
     return nullptr;
 }
 
+// The instance held in a member of the type's own kind, made by that type's
+// constructor on first use (the constructor leaves that member empty).
+JdbObject* jdb_udt_obj_for_write(JdbObject* obj, const char* field, JdbObject* (*ctor)()) {
+    if (!obj || !field) return nullptr;
+    auto it = obj->obj_fields.find(field);
+    if (it != obj->obj_fields.end() && it->second) return it->second;
+    JdbObject* made = ctor();
+    jdb_guard_void([&] { obj->obj_fields[field] = made; });
+    return made;
+}
+
 const char* jdb_udt_get_str(JdbObject* obj, const char* field) {
     if (obj && field) {
         if (strcmp(field, "__TYPE__") == 0) {
