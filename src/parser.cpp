@@ -3086,6 +3086,12 @@ void Parser::module_rename_expr(Expr& expr,
             break;
         }
         case ExprKind::CALL: {
+            // DIM a[n] AS Type carries the type name as a string argument.
+            if (expr.func_name == "__MAKE_UDT_ARRAY__" && expr.args.size() >= 2 &&
+                expr.args[1] && expr.args[1]->kind == ExprKind::LITERAL_STRING) {
+                auto tit = func_map.find(expr.args[1]->str_val);
+                if (tit != func_map.end()) expr.args[1]->str_val = tit->second;
+            }
             // Rename function calls to module-defined functions
             auto it = func_map.find(expr.func_name);
             if (it != func_map.end()) {
@@ -3152,6 +3158,14 @@ void Parser::module_rename_stmt(Stmt& stmt,
     if (stmt.kind == StmtKind::FUNCTION || stmt.kind == StmtKind::SUB) {
         auto it = func_map.find(stmt.func_name);
         if (it != func_map.end()) stmt.func_name = it->second;
+        for (auto& p : stmt.ext().params) {
+            auto tit = func_map.find(p.type_name);
+            if (!p.type_name.empty() && tit != func_map.end()) p.type_name = tit->second;
+        }
+        if (!stmt.ext().return_udt.empty()) {
+            auto rit = func_map.find(stmt.ext().return_udt);
+            if (rit != func_map.end()) stmt.ext().return_udt = rit->second;
+        }
         // Shadow guard: a SUB/FUNC parameter that has the SAME name as a
         // module-level variable would be silently rewritten to the global's
         // namespaced name by the rename pass below, and the function body's
@@ -3176,6 +3190,10 @@ void Parser::module_rename_stmt(Stmt& stmt,
         auto it = func_map.find(stmt.func_name);
         if (it != func_map.end()) {
             stmt.func_name = it->second;
+        }
+        for (auto& mem : stmt.ext().type_members) {
+            auto tit = func_map.find(mem.type_name);
+            if (!mem.type_name.empty() && tit != func_map.end()) mem.type_name = tit->second;
         }
         // Methods: their func_name is already "OldType.Method", rename via func_map
         for (auto& member : stmt.body) {

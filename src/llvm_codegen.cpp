@@ -19383,6 +19383,42 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         // Fall through to VM bridge if method not found natively
     }
 
+    // var.member.Method(args): the object is the member chain of a typed
+    // variable, and the method is one its TYPE declares.
+    {
+        size_t first_dot = name.find('.');
+        size_t last_dot = name.rfind('.');
+        if (first_dot != std::string::npos && last_dot != first_dot &&
+            var_udt_type.count(name.substr(0, first_dot)) && lookup_var(name.substr(0, first_dot))) {
+            std::string owner_path = name.substr(0, last_dot);
+            std::string owner_type = dotted_udt_type(owner_path);
+            if (!owner_type.empty() && user_functions.count(owner_type + "." + name.substr(last_dot + 1))) {
+                Expr chain;
+                chain.kind = ExprKind::VARIABLE;
+                chain.line = expr.line;
+                chain.str_val = name.substr(0, first_dot);
+                size_t pos = first_dot;
+                while (pos != std::string::npos && pos < last_dot) {
+                    size_t nxt = name.find('.', pos + 1);
+                    auto outer = std::make_unique<Expr>();
+                    outer->kind = ExprKind::MEMBER_ACCESS;
+                    outer->line = expr.line;
+                    outer->str_val = name.substr(pos + 1, (nxt == std::string::npos ? name.size() : nxt) - pos - 1);
+                    outer->left = std::make_unique<Expr>(std::move(chain));
+                    chain = std::move(*outer);
+                    pos = nxt;
+                }
+                TypedValue obj = codegen_expr(chain);
+                LLVMValueRef obj_ptr = obj.val;
+                if (jd_is_f64_tag(obj.tag))
+                    obj_ptr = LLVMBuildIntToPtr(builder, pun_f64_to_i64(obj.val), i8_ptr_type, "itoptr");
+                else if (obj.tag == JD_TAG_I64)
+                    obj_ptr = LLVMBuildIntToPtr(builder, obj.val, i8_ptr_type, "itoptr");
+                return udt_call_instance(obj_ptr, name.substr(last_dot + 1), expr.args);
+            }
+        }
+    }
+
     // Handle dotted calls like PLAYER1.INIT → resolve to T_CHARACTER.INIT
     {
         size_t dot_pos = name.find('.');
