@@ -3,7 +3,8 @@
 ' the interpreter observed: the tests run with JDB_TYPE_TRACE set, which
 ' records the kind of every value stored, passed and returned. A
 ' declaration that saw one kind takes it; INTEGER and DOUBLE together take
-' DOUBLE; anything else takes VARIANT. A DIM no run reached takes the kind
+' DOUBLE; anything else takes VARIANT, and so does a declaration whose FUNC
+' asks for its kind (TYPEOF, ISSTR, ...). A DIM no run reached takes the kind
 ' of its literal initializer, else VARIANT. The kinds -c infers are not
 ' used: they are guesses.
 '
@@ -300,7 +301,16 @@ ENDFUNC
 ' Whether the body of the FUNC or SUB whose header is row `from` calls
 ' name$ as a function: then it holds a function reference.
 FUNC CalledInBody(rows AS ARRAY, from AS INTEGER, name$ AS STRING) AS BOOLEAN
-    DIM rx$ AS STRING = ".*\b" + name$ + "\s*\(.*"
+    RETURN BodyHits(rows, from, ".*\b" + name$ + "\s*\(.*")
+ENDFUNC
+
+' Whether the code after row `from`, up to the end of its FUNC or SUB,
+' asks what kind name$ holds: then it is meant to hold more than one.
+FUNC AsksKind(rows AS ARRAY, from AS INTEGER, name$ AS STRING) AS BOOLEAN
+    RETURN BodyHits(rows, from, ".*\b(TYPEOF|ISSTR|ISNUM|ISMAP|ISARR|ISNONE|ISBOOL)\s*\(\s*" + name$ + "\s*\).*")
+ENDFUNC
+
+FUNC BodyHits(rows AS ARRAY, from AS INTEGER, rx$ AS STRING) AS BOOLEAN
     DIM bi AS INTEGER = 0
     FOR bi = from + 1 TO LEN(rows) - 1
         DIM up$ AS STRING = UCASE$(TRIM$(rows[bi]))
@@ -324,6 +334,7 @@ FUNC TextSites(path$ AS STRING) AS ARRAY
         DIM m = REGEX.MATCH("^(?:EXPORT\s+)?DIM\s+([A-Z_][A-Z0-9_]*)(\s*=.*|\s*'.*|\s*)$", up$)
         IF ISARR(m) ANDALSO INSTR(up$, " AS ") < 0 THEN
             DIM dim_hint$ AS STRING = LiteralKind$(rows[ri])
+            IF scope$ <> "" ANDALSO AsksKind(rows, ri, m[0]) THEN dim_hint$ = "ASKS"
             IF Hit(".*=\s*(LAMBDA\b.*|[A-Z_][A-Z0-9_.]*@\s*('.*)?)", up$) THEN dim_hint$ = "FUNCREF"
             out = APPEND(out, "dim|" + STR$(ri + 1) + "|" + m[0] + "|" + scope$ + "|" + dim_hint$)
         ENDIF
@@ -344,6 +355,7 @@ FUNC TextSites(path$ AS STRING) AS ARRAY
                 IF INSTR(pn$, "=") >= 0 THEN pn$ = TRIM$(LEFT$(pn$, INSTR(pn$, "=")))
                 IF Hit("^[A-Z_][A-Z0-9_]*$", pn$) THEN
                     DIM param_hint$ AS STRING = LiteralKind$(whole$)
+                    IF AsksKind(rows, ri, pn$) THEN param_hint$ = "ASKS"
                     IF CalledInBody(rows, ri, pn$) THEN param_hint$ = "FUNCREF"
                     out = APPEND(out, "param|" + STR$(ri + 1) + "|" + pn$ + "|" + scope$ + "|" + param_hint$)
                 ENDIF
@@ -449,6 +461,8 @@ SUB Plan(rep$ AS STRING)
                 IF hint$ = "FUNCREF" THEN
                     ' No type names a function reference yet: the line stays.
                     verdict = ["FUNCREF", "function reference, left as it is"]
+                ELSEIF hint$ = "ASKS" THEN
+                    verdict = ["VARIANT", "the code asks for its kind"]
                 ELSEIF MAP.EXISTS(seen, k$) THEN
                     DIM observed AS ARRAY = seen{k$}
                     ' A parameter's default is a value it can hold.
