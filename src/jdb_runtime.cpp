@@ -7639,6 +7639,12 @@ char* jdb_typeof_val(int64_t tag, int64_t bits) {
     return jdb_typeof_tag(tag);
 }
 
+// Whether a value with this tag and these bits is a TYPE instance, which
+// ISMAP answers TRUE for and ISARR FALSE.
+int64_t jdb_val_is_udt(int64_t tag, int64_t bits) {
+    return tag == JD_TAG_ARR && bits && udt_is_live((const void*)(intptr_t)bits) ? 1 : 0;
+}
+
 // ── FRMV$ (format array as string) ──────────────────────────
 
 char* jdb_frmv(JdbArray* arr) {

@@ -1118,6 +1118,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_typeof_str", "__typeof_str", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
     reg("jdb_str_mark_none", "__str_mark_none", void_type, {i8_ptr_type}, -1);
     reg("jdb_typeof_val", "__typeof_val", i8_ptr_type, {i64_type, i64_type}, JD_TAG_STR);
+    reg("jdb_val_is_udt", "__val_is_udt", i64_type, {i64_type, i64_type}, JD_TAG_I64);
 
     // FRMV$ (format array)
     reg("jdb_frmv", "__arr_text", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
@@ -22092,14 +22093,41 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 arg.kind == ExprKind::CALL || arg.kind == ExprKind::MEMBER_ACCESS ||
                 arg.kind == ExprKind::PIPE_EXPR || none_lit;
         }
-        if (runtime_var || elem_read || iif_call || computed) {
+        // An array-tagged value may be a TYPE instance, which only its bits
+        // tell: ISARR and ISMAP ask the running program.
+        bool kind_test = upper == "ISARR" || upper == "ISMAP";
+        bool arr_or_udt = false;
+        if (kind_test) {
+            if (arg.kind == ExprKind::VARIABLE) {
+                VarInfo* v = lookup_var(arg.str_val);
+                arr_or_udt = v && v->tag == JD_TAG_ARR;
+            }
+            if (!expr_udt_type(arg).empty()) arr_or_udt = true;
+        }
+        auto udt_bit = [&](const TypedValue& av, LLVMValueRef tag_i64) {
+            auto& fv = runtime_funcs["__val_is_udt"];
+            LLVMValueRef bits = LLVMTypeOf(av.val) == i64_type ? av.val
+                : LLVMGetTypeKind(LLVMTypeOf(av.val)) == LLVMPointerTypeKind
+                    ? LLVMBuildPtrToInt(builder, av.val, i64_type, "isu_p2i")
+                    : coerce_to(av, i64_type);
+            LLVMValueRef a[] = { tag_i64, bits };
+            LLVMValueRef r = LLVMBuildCall2(builder, fv.fn_type, fv.fn, a, 2, "isu");
+            return LLVMBuildICmp(builder, LLVMIntNE, r, LLVMConstInt(i64_type, 0, 0), "isu_b");
+        };
+        if (runtime_var || elem_read || iif_call || computed || arr_or_udt) {
             {
                 TypedValue av;
                 {
                     ScopedLeafTag _lt(this, elem_read ? JD_TAG_RUNTIME : -1);
                     av = codegen_expr(arg);
                 }
-                if ((elem_read || iif_call || computed) && av.tag != JD_TAG_RUNTIME) {
+                if ((elem_read || iif_call || computed || arr_or_udt) && av.tag != JD_TAG_RUNTIME) {
+                    if (kind_test && av.tag == JD_TAG_ARR) {
+                        LLVMValueRef u = udt_bit(av, LLVMConstInt(i64_type, JD_TAG_ARR, 0));
+                        drop_fresh_temp(arg, av);
+                        if (upper == "ISARR") u = LLVMBuildNot(builder, u, "isu_not");
+                        return { LLVMBuildZExt(builder, u, i64_type, "ext"), JD_TAG_BOOL };
+                    }
                     // A FUNC that returned nothing answers the NaN sentinel,
                     // which TYPEOF reports as NONE.
                     if (upper == "ISNUM" && jd_is_f64_tag(av.tag) && arg.kind == ExprKind::CALL &&
@@ -22148,10 +22176,13 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                     LLVMValueRef hit;
                     int want = kValKindNone;
                     if (upper == "ISARR") {
-                        hit = tag_is(JD_TAG_ARR);
+                        LLVMValueRef u = udt_bit(av, LLVMBuildSExt(builder, av.runtime_tag, i64_type, "isu_t"));
+                        hit = LLVMBuildAnd(builder, tag_is(JD_TAG_ARR),
+                                           LLVMBuildNot(builder, u, "isu_not"), "rt_arr");
                         want = kValKindArray;
                     } else if (upper == "ISMAP") {
-                        hit = tag_is(JD_TAG_NATIVE_MAP);
+                        LLVMValueRef u = udt_bit(av, LLVMBuildSExt(builder, av.runtime_tag, i64_type, "isu_t"));
+                        hit = LLVMBuildOr(builder, tag_is(JD_TAG_NATIVE_MAP), u, "rt_map");
                         want = kValKindMap;
                     } else if (upper == "ISSTR") {
                         hit = tag_is(JD_TAG_STR);

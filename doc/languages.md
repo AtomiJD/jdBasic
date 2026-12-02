@@ -2706,8 +2706,8 @@ a `FOR EACH` variable, is a date compiled as well. `FORMAT_DATE$` accepts both a
 * **`TYPEOF(value) -> string$`**: Returns the type name as a string: `"INT64"`, `"FLOAT64"`, `"STRING"`, `"BOOLEAN"`, `"ARRAY"`, `"OBJECT"` (every map), `"DATE"`, `"FUNCREF"` or `"NONE"`. There is no `"NUMBER"`; use `ISNUM(v)` to test for a number. Compiled with `-c`, a number read out of an array is `FLOAT64`, and a function reference held in a variable is `FUNCREF` (the interpreter answers `STRING`).
 * **`ISNUM(v) -> bool`**: `TRUE` if `v` is a number (integer or double). A truth value is not a number: `ISNUM(TRUE)` is `FALSE`, also for `true` and `false` read from JSON.
 * **`ISSTR(v) -> bool`**: `TRUE` if `v` is a string.
-* **`ISARR(v) -> bool`**: `TRUE` if `v` is an array.
-* **`ISMAP(v) -> bool`**: `TRUE` if `v` is a map/object.
+* **`ISARR(v) -> bool`**: `TRUE` if `v` is an array. An instance of a user TYPE is not one: `ISARR` answers `FALSE` for it, on both backends, while a whole array of instances (`DIM ps[2] AS Pt`) is an array.
+* **`ISMAP(v) -> bool`**: `TRUE` if `v` is a map/object, also an instance of a user TYPE (a variable, a parameter, a cell of a typed array, a map value or a member declared AS a TYPE).
 * **`ISBOOL(v) -> bool`**: `TRUE` if `v` is a boolean.
 
   These five answer by the kind of the value `v` has when the program runs, whatever the argument is written as: a calculation (`ISNUM(n + 1)`, `ISARR(a * 2)`), a call (`ISSTR(UCASE$(s))`, `ISMAP(Record())`), a `TYPE` member declared as a number, `STRING` or `BOOLEAN` (`ISNUM(q.x)`) or `??`. Compiled and interpreted answer alike, and the argument runs once. Compiled, the five tests answer `FALSE` for a member declared `AS MAP`, `AS DATE` or as another `TYPE`; a `FUNC` that answers NaN is not a number, as `TYPEOF` calls it `NONE`.

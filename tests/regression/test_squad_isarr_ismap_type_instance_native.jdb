@@ -1,0 +1,236 @@
+' An instance of a user TYPE is an object, not an array: ISARR answers FALSE
+' and ISMAP TRUE for it on both backends, whatever form the instance arrives
+' in. A whole array of instances, a plain array, a map and a number keep their
+' answers, and ISNUM, ISSTR, ISBOOL and ISNONE of an instance stay FALSE.
+
+OPTION "EXPLICIT"
+
+TYPE Pt
+    x AS INTEGER
+    y AS INTEGER
+ENDTYPE
+
+TYPE Holder
+    p AS Pt
+    label AS STRING
+ENDTYPE
+
+DIM passedCount AS INTEGER = 0
+DIM failedCount AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passedCount = passedCount + 1
+    ELSE
+        failedCount = failedCount + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB CheckText(actual AS STRING, wanted AS STRING, label AS STRING)
+    Check(actual = wanted, label + " (wanted '" + wanted + "', got '" + actual + "')")
+ENDSUB
+
+FUNC IsArrUntyped(v) AS BOOLEAN
+    RETURN ISARR(v)
+ENDFUNC
+
+FUNC IsMapUntyped(v) AS BOOLEAN
+    RETURN ISMAP(v)
+ENDFUNC
+
+FUNC IsArrVariant(v AS VARIANT) AS BOOLEAN
+    RETURN ISARR(v)
+ENDFUNC
+
+FUNC IsMapVariant(v AS VARIANT) AS BOOLEAN
+    RETURN ISMAP(v)
+ENDFUNC
+
+FUNC Classify(v) AS STRING
+    IF ISMAP(v) THEN RETURN "record"
+    IF ISARR(v) THEN RETURN "list"
+    RETURN "value"
+ENDFUNC
+
+FUNC ClassifyVariant(v AS VARIANT) AS STRING
+    IF ISMAP(v) THEN RETURN "record"
+    IF ISARR(v) THEN RETURN "list"
+    RETURN "value"
+ENDFUNC
+
+' An untyped parameter handed on to another untyped parameter.
+FUNC ClassifyForwarded(v) AS STRING
+    RETURN Classify(v)
+ENDFUNC
+
+FUNC MakePt(ax AS INTEGER, ay AS INTEGER) AS Pt
+    DIM made AS Pt
+    made.x = ax
+    made.y = ay
+    RETURN made
+ENDFUNC
+
+FUNC LocalInstanceIsArr() AS BOOLEAN
+    DIM inner AS Pt
+    inner.x = 5
+    RETURN ISARR(inner)
+ENDFUNC
+
+FUNC LocalInstanceIsMap() AS BOOLEAN
+    DIM inner AS Pt
+    inner.x = 5
+    RETURN ISMAP(inner)
+ENDFUNC
+
+FUNC LocalInstanceClassified() AS STRING
+    DIM inner AS Pt
+    inner.y = 6
+    RETURN Classify(inner)
+ENDFUNC
+
+DIM p AS Pt
+p.x = 1
+p.y = 2
+
+DIM ps[2] AS Pt
+ps[0].x = 3
+ps[1].x = 4
+
+DIM m AS MAP
+m{"k"} = p
+
+DIM b AS Holder
+b.p.x = 7
+b.label = "box"
+
+DIM fromFunc AS Pt = MakePt(8, 9)
+
+DIM plain AS ARRAY = [1, 2, 3]
+DIM oneItem AS ARRAY = [42]
+DIM dict AS MAP
+dict{"a"} = 1
+DIM emptyMap AS MAP
+DIM amount AS DOUBLE = 3.5
+
+' --- a variable declared AS Pt, directly ---
+Check(NOT ISARR(p), "ISARR of a variable declared AS Pt is FALSE")
+Check(ISMAP(p), "ISMAP of a variable declared AS Pt is TRUE")
+Check(NOT ISARR(fromFunc), "ISARR of a variable AS Pt that took a FUNC's instance is FALSE")
+Check(ISMAP(fromFunc), "ISMAP of a variable AS Pt that took a FUNC's instance is TRUE")
+
+' --- a FUNC's answer, directly ---
+Check(NOT ISARR(MakePt(1, 1)), "ISARR of a FUNC's answer that is an instance is FALSE")
+Check(ISMAP(MakePt(1, 1)), "ISMAP of a FUNC's answer that is an instance is TRUE")
+
+' --- a cell of a typed array, directly: first and last cell ---
+Check(NOT ISARR(ps[0]), "ISARR of the first cell of an array AS Pt is FALSE")
+Check(ISMAP(ps[0]), "ISMAP of the first cell of an array AS Pt is TRUE")
+Check(NOT ISARR(ps[1]), "ISARR of the last cell of an array AS Pt is FALSE")
+Check(ISMAP(ps[1]), "ISMAP of the last cell of an array AS Pt is TRUE")
+
+' --- a map value, directly ---
+Check(NOT ISARR(m{"k"}), "ISARR of a map value that is an instance is FALSE")
+Check(ISMAP(m{"k"}), "ISMAP of a map value that is an instance is TRUE")
+
+' --- a member declared AS another TYPE, directly ---
+Check(NOT ISARR(b.p), "ISARR of a member declared AS another TYPE is FALSE")
+
+' --- inside a FUNC ---
+Check(NOT LocalInstanceIsArr(), "ISARR of an instance declared inside a FUNC is FALSE")
+Check(LocalInstanceIsMap(), "ISMAP of an instance declared inside a FUNC is TRUE")
+CheckText(LocalInstanceClassified(), "record", "an instance declared inside a FUNC, through an untyped parameter, is a record")
+
+' --- an untyped parameter, called with each form ---
+Check(NOT IsArrUntyped(p), "untyped parameter: ISARR of a variable AS Pt is FALSE")
+Check(IsMapUntyped(p), "untyped parameter: ISMAP of a variable AS Pt is TRUE")
+Check(NOT IsArrUntyped(ps[0]), "untyped parameter: ISARR of a cell of an array AS Pt is FALSE")
+Check(IsMapUntyped(ps[0]), "untyped parameter: ISMAP of a cell of an array AS Pt is TRUE")
+Check(NOT IsArrUntyped(ps[1]), "untyped parameter: ISARR of the last cell of an array AS Pt is FALSE")
+Check(IsMapUntyped(ps[1]), "untyped parameter: ISMAP of the last cell of an array AS Pt is TRUE")
+Check(NOT IsArrUntyped(m{"k"}), "untyped parameter: ISARR of a map value that is an instance is FALSE")
+Check(IsMapUntyped(m{"k"}), "untyped parameter: ISMAP of a map value that is an instance is TRUE")
+Check(NOT IsArrUntyped(b.p), "untyped parameter: ISARR of a member AS another TYPE is FALSE")
+Check(IsMapUntyped(b.p), "untyped parameter: ISMAP of a member AS another TYPE is TRUE")
+Check(NOT IsArrUntyped(MakePt(2, 3)), "untyped parameter: ISARR of a FUNC's instance is FALSE")
+Check(IsMapUntyped(MakePt(2, 3)), "untyped parameter: ISMAP of a FUNC's instance is TRUE")
+
+' --- a parameter AS VARIANT, called with each form ---
+Check(NOT IsArrVariant(p), "VARIANT parameter: ISARR of a variable AS Pt is FALSE")
+Check(IsMapVariant(p), "VARIANT parameter: ISMAP of a variable AS Pt is TRUE")
+Check(NOT IsArrVariant(ps[0]), "VARIANT parameter: ISARR of a cell of an array AS Pt is FALSE")
+Check(IsMapVariant(ps[0]), "VARIANT parameter: ISMAP of a cell of an array AS Pt is TRUE")
+Check(NOT IsArrVariant(m{"k"}), "VARIANT parameter: ISARR of a map value that is an instance is FALSE")
+Check(IsMapVariant(m{"k"}), "VARIANT parameter: ISMAP of a map value that is an instance is TRUE")
+Check(NOT IsArrVariant(b.p), "VARIANT parameter: ISARR of a member AS another TYPE is FALSE")
+Check(IsMapVariant(b.p), "VARIANT parameter: ISMAP of a member AS another TYPE is TRUE")
+Check(NOT IsArrVariant(MakePt(2, 3)), "VARIANT parameter: ISARR of a FUNC's instance is FALSE")
+Check(IsMapVariant(MakePt(2, 3)), "VARIANT parameter: ISMAP of a FUNC's instance is TRUE")
+
+' --- a dispatcher on an untyped parameter treats a record as a record ---
+CheckText(Classify(p), "record", "dispatcher: a variable AS Pt is a record")
+CheckText(Classify(ps[0]), "record", "dispatcher: a cell of an array AS Pt is a record")
+CheckText(Classify(m{"k"}), "record", "dispatcher: a map value that is an instance is a record")
+CheckText(Classify(b.p), "record", "dispatcher: a member AS another TYPE is a record")
+CheckText(Classify(MakePt(4, 5)), "record", "dispatcher: a FUNC's instance is a record")
+CheckText(ClassifyVariant(p), "record", "VARIANT dispatcher: a variable AS Pt is a record")
+CheckText(ClassifyVariant(ps[1]), "record", "VARIANT dispatcher: the last cell of an array AS Pt is a record")
+CheckText(ClassifyForwarded(p), "record", "an instance handed on through two untyped parameters is a record")
+CheckText(ClassifyForwarded(b.p), "record", "a member AS another TYPE handed on through two untyped parameters is a record")
+
+' --- a whole array of instances stays an array ---
+Check(ISARR(ps), "ISARR of a whole array AS Pt is TRUE")
+Check(NOT ISMAP(ps), "ISMAP of a whole array AS Pt is FALSE")
+Check(IsArrUntyped(ps), "untyped parameter: ISARR of a whole array AS Pt is TRUE")
+Check(NOT IsMapUntyped(ps), "untyped parameter: ISMAP of a whole array AS Pt is FALSE")
+Check(IsArrVariant(ps), "VARIANT parameter: ISARR of a whole array AS Pt is TRUE")
+Check(NOT IsMapVariant(ps), "VARIANT parameter: ISMAP of a whole array AS Pt is FALSE")
+CheckText(Classify(ps), "list", "dispatcher: a whole array AS Pt is a list")
+
+' --- a plain array stays an array ---
+Check(ISARR(plain), "ISARR of a plain array is TRUE")
+Check(NOT ISMAP(plain), "ISMAP of a plain array is FALSE")
+Check(ISARR([1, 2]), "ISARR of an array literal is TRUE")
+Check(ISARR(plain * 2), "ISARR of an array expression is TRUE")
+Check(IsArrUntyped(plain), "untyped parameter: ISARR of a plain array is TRUE")
+Check(NOT IsMapUntyped(plain), "untyped parameter: ISMAP of a plain array is FALSE")
+Check(IsArrVariant(oneItem), "VARIANT parameter: ISARR of a one-element array is TRUE")
+Check(NOT IsMapVariant(oneItem), "VARIANT parameter: ISMAP of a one-element array is FALSE")
+CheckText(Classify(plain), "list", "dispatcher: a plain array is a list")
+CheckText(Classify(oneItem), "list", "dispatcher: a one-element array is a list")
+
+' --- a map stays a map ---
+Check(NOT ISARR(dict), "ISARR of a map is FALSE")
+Check(ISMAP(dict), "ISMAP of a map is TRUE")
+Check(ISMAP(emptyMap), "ISMAP of an empty map is TRUE")
+Check(NOT IsArrUntyped(dict), "untyped parameter: ISARR of a map is FALSE")
+Check(IsMapUntyped(dict), "untyped parameter: ISMAP of a map is TRUE")
+Check(IsMapVariant(emptyMap), "VARIANT parameter: ISMAP of an empty map is TRUE")
+CheckText(Classify(dict), "record", "dispatcher: a map is a record")
+
+' --- a number is neither ---
+Check(NOT ISARR(amount), "ISARR of a number is FALSE")
+Check(NOT ISMAP(amount), "ISMAP of a number is FALSE")
+Check(NOT ISARR(0), "ISARR of the literal 0 is FALSE")
+Check(NOT ISMAP(amount + 1), "ISMAP of a number expression is FALSE")
+Check(NOT IsArrUntyped(amount), "untyped parameter: ISARR of a number is FALSE")
+Check(NOT IsMapUntyped(amount), "untyped parameter: ISMAP of a number is FALSE")
+CheckText(Classify(amount), "value", "dispatcher: a number is a value")
+CheckText(Classify(0), "value", "dispatcher: zero is a value")
+
+' --- the other tests of an instance stay FALSE ---
+Check(NOT ISNUM(p), "ISNUM of an instance is FALSE")
+Check(NOT ISSTR(p), "ISSTR of an instance is FALSE")
+Check(NOT ISBOOL(p), "ISBOOL of an instance is FALSE")
+Check(NOT ISNONE(p), "ISNONE of an instance is FALSE")
+Check(NOT ISNUM(ps[0]), "ISNUM of a cell of an array AS Pt is FALSE")
+Check(NOT ISSTR(ps[0]), "ISSTR of a cell of an array AS Pt is FALSE")
+Check(NOT ISBOOL(ps[0]), "ISBOOL of a cell of an array AS Pt is FALSE")
+Check(NOT ISNONE(ps[0]), "ISNONE of a cell of an array AS Pt is FALSE")
+
+' --- TYPEOF of an instance is OBJECT ---
+CheckText(TYPEOF(p), "OBJECT", "TYPEOF of a variable AS Pt is OBJECT")
+CheckText(TYPEOF(ps[0]), "OBJECT", "TYPEOF of a cell of an array AS Pt is OBJECT")
+
+PRINT "RESULTS: "; passedCount; " passed, "; failedCount; " failed"
+IF failedCount > 0 THEN END 1
