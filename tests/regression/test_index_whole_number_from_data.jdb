@@ -1,0 +1,37 @@
+' A whole number read from data has no positions: indexing it is an error,
+' whatever its size, and never a read at that address. Both backends alike.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC IndexError$(text$, at AS INTEGER)
+    DIM m AS VARIANT = JSON.PARSE(text$)
+    DIM it AS VARIANT = m{"items"}
+    TRY
+        DIM got AS VARIANT = it[at]
+        RETURN "read " + STR$(got)
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+DIM q$ = CHR$(34)
+DIM e1$ = IndexError$("{" + q$ + "items" + q$ + ": 70000}", 0)
+Check(INSTR(e1$, "Cannot index into") >= 0, "a small number: " + e1$)
+DIM e2$ = IndexError$("{" + q$ + "items" + q$ + ": 140737488355000}", 1)
+Check(INSTR(e2$, "Cannot index into") >= 0, "a number in the pointer range: " + e2$)
+DIM e3$ = IndexError$("{" + q$ + "items" + q$ + ": [10, 20, 30]}", 1)
+Check(e3$ = "read 20", "a real array still reads: " + e3$)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

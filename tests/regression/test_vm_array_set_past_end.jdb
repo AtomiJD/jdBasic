@@ -1,0 +1,36 @@
+' An array read from data does not grow when a position past its end is
+' written: that is an error, as for any other array. Both backends alike.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC WriteAt$(items AS VARIANT, at AS DOUBLE)
+    TRY
+        items[at] = 9
+        RETURN "written"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+DIM data AS VARIANT = JSON.PARSE("[1, 2, 3]")
+Check(WriteAt$(data, 1) = "written", "a position inside")
+Check(data[1] = 9, "holds the value")
+DIM far$ = WriteAt$(data, 2000000000)
+Check(INSTR(far$, "out of bounds") >= 0, "a far position: " + far$)
+DIM next$ = WriteAt$(data, 3)
+Check(INSTR(next$, "out of bounds") >= 0, "the position after the end: " + next$)
+Check(LEN(data) = 3, "the array keeps its length: " + STR$(LEN(data)))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
