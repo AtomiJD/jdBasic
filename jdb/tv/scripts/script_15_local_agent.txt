@@ -1,0 +1,119 @@
+' ──────────────────────────────────────────────────────────────────
+'  Lesson 15 - A local agent in BASIC
+'  Topic: a local GGUF model through AI.LOAD_LLM, answers as JSON with
+'         AI.CHAT_JSON, tools as plain FUNCs in a map, and the agent
+'         loop: prompt, tool call, observation, again.
+'         Built on jdb/demos/ai/local_agent.jdb.
+'  Needs: a build with the LLM flag, the IDE started in the repo root
+'         (models/ and jdb/ relative to it), a GPU for the 7B model.
+'  Target runtime: ~6 minutes
+' ──────────────────────────────────────────────────────────────────
+
+TITLE: 15 | A Local Agent in BASIC | No cloud, no API key
+
+CHAPTER: Welcome - an agent on your own machine
+SAY: Lesson fifteen. Jaydee here. Today we build an agent. Not a chat bot, an agent: a program that gets a task, decides which tool it needs, uses it, looks at the result, and keeps going until the task is done.
+
+SAY: And all of it runs on this machine. A model file on the disk, llama dot c p p inside jdBasic, no cloud and no API key.
+
+CHAPTER: Load a model
+SAY: First the model. "A I dot load L L M" takes a G G U F file and gives back a handle. Here it is Qwen two point five, seven billion parameters, four bit.
+
+TYPE: NEW
+WAIT: 0.3
+CMD: EDIT
+WAIT: 0.2
+
+TYPE: DIM llm AS INTEGER = AI.LOAD_LLM("models/qwen2.5-7b-instruct-q4_k_m.gguf", 4096)
+TYPE: PRINT AI.CHAT$(llm, "In one sentence: what is BASIC?")
+WAIT: 0.8
+
+CMD: CTRL-Q
+TYPE: CLS
+CMD: RUN
+WAIT: 8.0
+
+SAY: One line to load, one line to ask. The answer came from the graphics card in this box.
+
+CHAPTER: Answers a program can read
+SAY: A sentence is nice for us, but a program needs structure. "A I dot chat JSON" forces the model to answer with valid JSON, and hands us the parsed map.
+
+TYPE: NEW
+WAIT: 0.3
+CMD: EDIT
+WAIT: 0.2
+
+TYPE: DIM llm AS INTEGER = AI.LOAD_LLM("models/qwen2.5-7b-instruct-q4_k_m.gguf", 4096)
+TYPE: DIM city AS MAP = AI.CHAT_JSON(llm, "Berlin as JSON with the keys name and country")
+TYPE: PRINT city{"name"}; " is in "; city{"country"}
+WAIT: 0.8
+
+CMD: CTRL-Q
+TYPE: CLS
+CMD: RUN
+WAIT: 8.0
+
+SAY: That is the whole trick behind tool calls. If the model answers with a map, the map can name a tool.
+
+CHAPTER: Tools are just functions
+SAY: A tool is an ordinary "func". We put the tools in a map, name to function reference, and call whichever one the model asks for.
+
+TYPE: NEW
+WAIT: 0.3
+CMD: EDIT
+WAIT: 0.2
+
+TYPE: FUNC Calc(expr$) AS STRING
+TYPE:     RETURN STR$(EVAL(expr$))
+TYPE: ENDFUNC
+TYPE: FUNC Shout(text$) AS STRING
+TYPE:     RETURN UCASE$(text$) + "!"
+TYPE: ENDFUNC
+TYPE: DIM tools AS MAP = {"calc": Calc@, "shout": Shout@}
+TYPE: DIM fn AS VARIANT = tools{"calc"}
+TYPE: PRINT fn("3 * 24.90 + 2 * 149")
+TYPE: fn = tools{"shout"}
+TYPE: PRINT fn("tools are functions")
+WAIT: 0.8
+
+CMD: CTRL-Q
+TYPE: CLS
+CMD: RUN
+WAIT: 2.0
+
+SAY: The at sign makes a reference to a function. Stored in a map, looked up by name, called like any other function. That is our dispatch table.
+
+CHAPTER: The agent loop
+SAY: Now the agent. The demo is in the repository, under demos, A I, local agent. Let us load it and walk through it.
+
+TYPE: LOAD "jdb/demos/ai/local_agent.jdb"
+WAIT: 0.5
+TYPE: CLS
+TYPE: LIST
+WAIT: 4.0
+
+SAY: Three tools. "read file" reads a file from the work folder and nothing outside it. "calc" evaluates arithmetic, and only arithmetic: anything but digits and operators is refused. "lookup" asks a small knowledge base of supplier notes, with embeddings, the R A G from an earlier lesson.
+
+SAY: The system prompt tells the model the rules: answer every turn with one JSON object, the name of a tool and its input, and use "finish" when the answer is known.
+
+SAY: And then the loop. Ask the model. If it says finish, print the answer and stop. Otherwise call the tool, and send what came back to the model as the observation. At most eight turns, so a confused model cannot run forever.
+
+CHAPTER: Watch it work
+SAY: The task: read our order, work out the total with nineteen percent tax, and find the supplier who delivers fastest. Nobody tells it in which order.
+
+TYPE: CLS
+CMD: RUN
+WAIT: 30.0
+
+SAY: Step one, it reads the order file. Step two, it adds up the lines with the calculator, four hundred ten euros twenty. Step three, the tax on top. Step four, it asks the notes who delivers fastest. Step five, finish, two sentences, both numbers right.
+
+SAY: The model never touched the file system or did arithmetic in its head. It only decided. The BASIC functions did the work, and every step is printed, so you can see exactly why it answered what it answered.
+
+CHAPTER: Small models, big models
+SAY: One honest word on model size. With the three billion parameter Qwen the same loop runs, but the model puts the tax on the cables only and asks the notes a vaguer question. Seven billion parameters get it right. Pick the smallest model that passes your own task, and keep the tools strict, so a wrong guess stays harmless.
+
+CHAPTER: Wrap-up
+SAY: That is an agent in BASIC. A model file, "chat JSON" for structured answers, a map of functions as tools, and a loop of a dozen lines. Offline, private, and yours to extend: add a tool, and the agent can do one more thing.
+
+SAY: Next time we take it further. See you then.
+WAIT: 1.0
