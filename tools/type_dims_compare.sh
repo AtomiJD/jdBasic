@@ -60,12 +60,12 @@ run_test() {
 export -f run_test
 
 # plan GLOB: the rewrite of the set into WORKDIR/new; stops unless the
-# codemod reports the files it typed
+# codemod reports at least one file it typed
 plan() {
     local said
     said=$(cd "$root" && "$J" tools/jdb_type_dims.jdb plan "$trace" --set "$1" --write-to "$new" 2>&1 | tail -1)
     echo "${said:0:300}"
-    case "$said" in *": files "*) ;; *) echo "the rewrite failed"; exit 1 ;; esac
+    case "$said" in *": files 0,"*|*": files 0") echo "the rewrite typed no file"; exit 1 ;; *": files "*) ;; *) echo "the rewrite failed"; exit 1 ;; esac
 }
 
 summary() {
