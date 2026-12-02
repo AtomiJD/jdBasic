@@ -18,7 +18,8 @@
 ' writes them in place. Lines it cannot rewrite safely (a continuation, a
 ' header it cannot read) stay as they are and are counted "by hand";
 ' declarations no run reached and without a literal take VARIANT and are
-' counted "not observed".
+' counted "not observed". A rewritten file also gets CLNG(...) around a map
+' read that fills an INTEGER (n = m{"k"}), as -c needs.
 OPTION "EXPLICIT"
 
 DIM tab$ AS STRING = CHR$(9)
@@ -37,6 +38,7 @@ DIM only_set$ AS STRING = ""
 DIM plan_out$ AS STRING = ""
 DIM write_dir$ AS STRING = ""
 DIM write_inplace AS BOOLEAN = FALSE
+DIM n_clng AS INTEGER = 0
 DIM ai AS INTEGER = 0
 FOR ai = 3 TO LEN(cli) - 1
     IF cli[ai] = "--set" ANDALSO ai + 1 < LEN(cli) THEN only_set$ = cli[ai + 1]
@@ -370,6 +372,59 @@ ENDFUNC
 
 ' The file with the rewritten lines of plan_rows, in place or under
 ' write_dir$; a line without a safe rewrite stays as it is.
+' A map holds numbers without a kind -c can see, so an INTEGER filled
+' straight from a map read takes it through CLNG (CINT is 32-bit): n = m{"k"}, also after
+' THEN and as a DIM's initializer. INTEGER names are the FUNC's parameters
+' and DIMs declared AS INTEGER, and the globals. Answers how many lines.
+FUNC ClngMapReads(lines AS ARRAY) AS INTEGER
+    DIM read_rx$ AS STRING = "[A-Z_][A-Z0-9_.]*(?:\{[^{}]*\}|\[[^\[\]]*\])*\{[^{}]*\}"
+    DIM line_rx$ AS STRING = "^(\s*(?:.*\bTHEN\s+)?(?:DIM\s+)?)([A-Z_][A-Z0-9_]*)((?:\s+AS\s+INTEGER)?\s*=\s*)(" + read_rx$ + ")(\s*(?:'.*)?)$"
+    DIM globals AS MAP = {}
+    DIM locals AS MAP = {}
+    DIM in_fn AS BOOLEAN = FALSE
+    DIM n AS INTEGER = 0
+    DIM li AS INTEGER = 0
+    FOR li = 0 TO LEN(lines) - 1
+        DIM up$ AS STRING = UCASE$(lines[li])
+        DIM bare$ AS STRING = TRIM$(up$)
+        DIM h = REGEX.MATCH("^(?:EXPORT\s+)?(?:ASYNC\s+)?(?:FUNC|SUB)\s+[A-Z_][A-Z0-9_.]*\$?\s*\((.*)\).*$", bare$)
+        IF ISARR(h) THEN
+            in_fn = TRUE
+            locals = {}
+            DIM ps = SPLIT(h[0], ",")
+            DIM p_i AS INTEGER = 0
+            FOR p_i = 0 TO LEN(ps) - 1
+                DIM pm = REGEX.MATCH("^\s*([A-Z_][A-Z0-9_]*)\s+AS\s+INTEGER\b.*$", ps[p_i])
+                IF ISARR(pm) THEN locals{pm[0]} = TRUE
+            NEXT p_i
+            CONTINUEFOR
+        ENDIF
+        IF Hit("^(ENDFUNC|ENDSUB|END\s+FUNC|END\s+SUB)\b.*", bare$) THEN
+            in_fn = FALSE
+            CONTINUEFOR
+        ENDIF
+        DIM dm = REGEX.MATCH("^(?:EXPORT\s+)?DIM\s+([A-Z_][A-Z0-9_]*)\s+AS\s+INTEGER\b.*$", bare$)
+        IF ISARR(dm) THEN
+            IF in_fn THEN
+                locals{dm[0]} = TRUE
+            ELSE
+                globals{dm[0]} = TRUE
+            ENDIF
+        ENDIF
+        IF LEFT$(bare$, 1) = "'" THEN CONTINUEFOR
+        DIM m = REGEX.MATCH(line_rx$, up$)
+        IF NOT ISARR(m) THEN CONTINUEFOR
+        IF NOT (MAP.EXISTS(locals, m[1]) ORELSE MAP.EXISTS(globals, m[1])) THEN CONTINUEFOR
+        ' The upper-cased line has the same byte positions as the line.
+        DIM at AS INTEGER = LEN(m[0]) + LEN(m[1]) + LEN(m[2])
+        DIM src$ AS STRING = lines[li]
+        lines[li] = LEFT$(src$, at) + "CLNG(" + MID$(src$, at, LEN(m[3])) + ")" + MID$(src$, at + LEN(m[3]))
+        n = n + 1
+    NEXT li
+    n_clng = n_clng + n
+    RETURN n
+ENDFUNC
+
 SUB WriteFile(path$ AS STRING, src AS ARRAY, plan_rows AS ARRAY)
     DIM lines AS ARRAY = src + ""
     DIM changed AS INTEGER = 0
@@ -383,6 +438,7 @@ SUB WriteFile(path$ AS STRING, src AS ARRAY, plan_rows AS ARRAY)
             changed = changed + 1
         ENDIF
     NEXT wi
+    changed = changed + ClngMapReads(lines)
     DIM target$ AS STRING = path$
     IF write_dir$ <> "" THEN target$ = PATH.JOIN$(write_dir$, path$)
     IF changed = 0 ANDALSO write_dir$ = "" THEN RETURN
@@ -526,7 +582,7 @@ SUB Plan(rep$ AS STRING)
         FOR ki = 0 TO LEN(ck) - 1
             summary$ = summary$ + " " + ck[ki] + "=" + STR$(counts{ck[ki]})
         NEXT ki
-        PRINT glob$; ": files "; LEN(files); ","; summary$; ", by hand "; n_hand; ", not observed "; n_unreached
+        PRINT glob$; ": files "; LEN(files); ","; summary$; ", by hand "; n_hand; ", not observed "; n_unreached; ", CLNG at map reads "; n_clng
     NEXT gi
     IF plan_out$ <> "" THEN
         DIM text$ AS STRING = "set" + tab$ + "file" + tab$ + "line" + tab$ + "kind" + tab$ + "name" + tab$ + "type" + tab$ + "why" + tab$ + "old" + tab$ + "new" + CHR$(10)
