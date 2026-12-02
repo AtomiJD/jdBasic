@@ -674,6 +674,8 @@ You can create your own complex data structures, similar to a `struct` in C or a
 * **`SUB DISPOSE()`**: Optional **destructor**. Always parameter-less. The interpreter runs `DISPOSE` automatically when the object loses its last reference (going out of scope, being re-assigned, last copy released). The native compiler runs `DISPOSE` when a tracked local goes out of scope (function return / end of `main`); it does *not* fire on re-assignment, since native UDTs are not refcounted.
 * **`ENDTYPE`**: Ends the type definition. A `TYPE` declared in a module works inside that module as in a main program: `DIM ps[2] AS Pt`, a member `p AS Pt` of another module `TYPE`, and a parameter `v AS Pt` all name the module's own `Pt`, and `b.p.Twice()` answers on both backends.
 
+`PRINT` of an instance, wherever it is reached (a variable, an array cell, a parameter, a `FUNC` result, or inside an array or a map), shows on both backends `{"__TYPE__": "PT", "X": 1, "Y": 2}`: the type and member names in capitals, the members in declaration order without the methods, a whole number or `DOUBLE` as `PRINT` shows a number, a `BOOLEAN` as `TRUE` or `FALSE`, a `STRING` in double quotes and a `MAP` as `PRINT` shows a map.
+
 ### Instantiation and Usage
 
 You create an instance of your custom type using the `DIM` command. You can then access its members and call its methods using dot notation (`.`).

@@ -928,6 +928,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_output_capture_end",   "OUTPUT.CAPTURE_END$",  i8_ptr_type, {}, JD_TAG_STR);
     reg("jdb_output_capture_peek",  "OUTPUT.CAPTURE_PEEK$", i8_ptr_type, {}, JD_TAG_STR);
     reg("jdb_udt_set_obj", "__udt_set_obj", void_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, -1);
+    reg("jdb_udt_layout", "__udt_layout", void_type, {i8_ptr_type, i8_ptr_type}, -1);
     reg("jdb_udt_get_obj", "__udt_get_obj", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
     reg("jdb_udt_obj_for_write", "__udt_obj_for_write", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
     reg("jdb_udt_get_tagged", "__udt_get_tagged", i32_type,
@@ -14170,6 +14171,21 @@ void LLVMCodegen::codegen_type_decl(const Stmt& stmt) {
     LLVMValueRef type_str = LLVMBuildGlobalStringPtr(builder, stmt.func_name.c_str(), ".type");
     LLVMValueRef new_args[] = { type_str };
     LLVMValueRef obj = LLVMBuildCall2(builder, new_fn.fn_type, new_fn.fn, new_args, 1, "obj");
+
+    // The members in order with their kinds, for the instance's text.
+    {
+        std::string layout;
+        for (auto& mem : stmt.type_members()) {
+            const UDTField* f = udt_field(stmt.func_name, mem.name);
+            char kind = !f ? 'v' : f->is_string ? 's' : !f->udt_type.empty() ? 'o'
+                : f->is_map ? 'm' : f->is_bool ? 'b' : f->is_int ? 'i'
+                : f->is_plain ? 'n' : 'v';
+            layout += mem.name + "=" + kind + ";";
+        }
+        auto& lay_fn = runtime_funcs["__udt_layout"];
+        LLVMValueRef lay_args[] = { obj, LLVMBuildGlobalStringPtr(builder, layout.c_str(), ".layout") };
+        LLVMBuildCall2(builder, lay_fn.fn_type, lay_fn.fn, lay_args, 2, "");
+    }
 
     // Set default values for each field. A member declared AS <user type>
     // starts as a fresh instance of that type; a member of the type's own

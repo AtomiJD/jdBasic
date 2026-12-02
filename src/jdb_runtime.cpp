@@ -1059,6 +1059,8 @@ static bool udt_is_live(const void* p) {
     std::lock_guard<std::mutex> lk(g_udt_live_mu);
     return g_udt_live && g_udt_live->count(p) > 0;
 }
+// The text of a TYPE instance, when p is a live one.
+static bool udt_text(const void* p, std::string& out);
 
 // p is the value of a LAMBDA USE(...), not a plain function pointer.
 static bool closure_is_live(const void* p);
@@ -5355,6 +5357,14 @@ void jdb_print_array_elem(JdbArray* arr, int64_t idx) {
         return;
     }
     double val = arr->data[idx];
+    {
+        union { double d; int64_t i; } u; u.d = val;
+        std::string text;
+        if (u.i && udt_text((const void*)(intptr_t)u.i, text)) {
+            jdb_print_str(text.c_str());
+            return;
+        }
+    }
     bool has_tagged = (arr->flags & 8) != 0 && arr->elem_tags != nullptr;
     bool has_ptr = (arr->flags & 1) != 0;
     bool has_string = (arr->flags & 2) != 0;
@@ -6339,6 +6349,8 @@ static void jdb_value_text(std::string& out, double val, int32_t tag) {
 }
 
 static void jdb_map_text(JdbMap* m, std::string& out) {
+    // A TYPE instance travels where a map does.
+    if (m && udt_text(m, out)) return;
     if (!m || m->count == 0) { out += "{}"; return; }
     out += '{';
     for (int64_t i = 0; i < m->count; i++) {
@@ -7668,6 +7680,11 @@ int64_t jdb_val_is_udt(int64_t tag, int64_t bits) {
 
 char* jdb_frmv(JdbArray* arr) {
     return jdb_guard([&]() -> char* {
+        // A TYPE instance travels where an array does.
+        if (arr) {
+            std::string text;
+            if (udt_text(arr, text)) return text_out(text);
+        }
         if (!arr || arr->length == 0) return _strdup("[]");
         bool has_tagged = (arr->flags & 8) != 0 && arr->elem_tags != nullptr;
         bool is_str = (arr->flags & 2) != 0;
@@ -7900,7 +7917,63 @@ struct JdbObject {
     // objects can share one nested instance.
     std::unordered_map<std::string, JdbObject*> obj_fields;
     char* type_name;
+    // The declared members in order, "NAME=k;..." with the kind letters of
+    // udt_kind_in, or v for a member of no declared kind; a constant the
+    // compiler writes once per TYPE.
+    const char* layout = nullptr;
 };
+
+// An instance as the interpreter prints it: {"__TYPE__": "NAME", "MEMBER":
+// value, ...}, names in capitals, members in declaration order.
+static bool udt_text(const void* p, std::string& out) {
+    if (!p || !udt_is_live(p)) return false;
+    static thread_local int depth = 0;
+    if (depth > 32) { out += "{...}"; return true; }
+    struct Deeper { Deeper() { depth++; } ~Deeper() { depth--; } } deeper;
+    const JdbObject* obj = (const JdbObject*)p;
+    auto upper = [](std::string s) {
+        for (auto& c : s) if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+        return s;
+    };
+    out += "{\"__TYPE__\": \"" + upper(obj->type_name ? obj->type_name : "") + "\"";
+    for (const char* q = obj->layout; q && *q; ) {
+        const char* eq = strchr(q, '=');
+        if (!eq || !eq[1]) break;
+        std::string name(q, (size_t)(eq - q));
+        char kind = eq[1];
+        q = strchr(eq, ';');
+        if (q) q++;
+        out += ", \"" + upper(name) + "\": ";
+        auto n = obj->num_fields.find(name);
+        double d = n != obj->num_fields.end() ? n->second : 0.0;
+        auto s = obj->str_fields.find(name);
+        auto o = obj->obj_fields.find(name);
+        if (kind == 's' || (kind == 'v' && s != obj->str_fields.end())) {
+            out += '"';
+            if (s != obj->str_fields.end() && s->second) out += s->second;
+            out += '"';
+        } else if (kind == 'o' || (kind == 'v' && o != obj->obj_fields.end())) {
+            if (o == obj->obj_fields.end() || !udt_text(o->second, out)) out += "{}";
+        } else if (kind == 'm') {
+            union { double d; int64_t i; } u; u.d = d;
+            jdb_map_text(u.i ? (JdbMap*)(intptr_t)u.i : nullptr, out);
+        } else if (kind == 'b') {
+            out += d != 0.0 ? "TRUE" : "FALSE";
+        } else if (kind == 'i') {
+            auto w = obj->int_fields.find(name);
+            char num[32];
+            snprintf(num, sizeof num, "%lld",
+                     (long long)(w != obj->int_fields.end() ? w->second : (int64_t)d));
+            out += num;
+        } else {
+            char num[512];
+            jdb_format_double(num, sizeof num, d);
+            out += num;
+        }
+    }
+    out += '}';
+    return true;
+}
 
 extern "C" {
 
@@ -7911,6 +7984,10 @@ JdbObject* jdb_udt_new(const char* type_name) {
         udt_live_add(obj);
         return obj;
     }, [] { return nullptr; });
+}
+
+void jdb_udt_layout(JdbObject* obj, const char* layout) {
+    if (obj) obj->layout = layout;
 }
 
 void jdb_udt_set_f64(JdbObject* obj, const char* field, double val) {
