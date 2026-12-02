@@ -14,7 +14,7 @@ DIM pdf$ = "%PDF-1.4" + CHR$(0) + CHR$(200) + "end"
 DIM logo$ = PATH.JOIN$(folder$, "logo.png")
 BINWRITER logo$, "PNGDATA"
 
-DIM a = MAIL.MESSAGE("Anna Miller <anna@miller.example>", _
+DIM a AS MAP = MAIL.MESSAGE("Anna Miller <anna@miller.example>", _
     "jonas@example.com", "Invoice: October/2026 *final*")
 MAIL.PLAIN(a, "Please find the invoice attached.")
 MAIL.HTMLBODY(a, "<p>Please find the invoice attached.</p><img src=" + _
@@ -24,15 +24,15 @@ MAIL.ATTACHDATA(a, "invoice.pdf", pdf$)
 MAIL.INLINE(a, logo$, "logo")
 MAIL.WRITEEML(a, PATH.JOIN$(inbox$, "1.eml"))
 
-DIM b = MAIL.MESSAGE("bob@supplier.example", "jonas@example.com", _
-    "Prices")
+DIM b AS MAP = MAIL.MESSAGE("bob@supplier.example", _
+    "jonas@example.com", "Prices")
 MAIL.PLAIN(b, "Two lists.")
 MAIL.SETDATE(b, "Mon, 26 Oct 2026 12:00:00 +0000")
 MAIL.ATTACHDATA(b, "list.csv", "a;b" + CHR$(10))
 MAIL.ATTACHDATA(b, "list.csv", "c;d" + CHR$(10))
 MAIL.WRITEEML(b, PATH.JOIN$(inbox$, "2.eml"))
 
-DIM c = MAIL.MESSAGE("Anna Miller <anna@miller.example>", _
+DIM c AS MAP = MAIL.MESSAGE("Anna Miller <anna@miller.example>", _
     "jonas@example.com", "")
 MAIL.PLAIN(c, "No attachment here.")
 MAIL.SETDATE(c, "someday")
@@ -53,9 +53,9 @@ TESTKIT.EQ(UNPACKER.FILE_NAME$("Bericht.", "application/pdf"), "Bericht.pdf", _
     "also after a dot at the end")
 TESTKIT.EQ(UNPACKER.FILE_NAME$("notes", "application/x-unknown"), "notes", _
     "an unknown type adds nothing")
-DIM pa = MAIL.PARSEFILE(PATH.JOIN$(inbox$, "1.eml"))
-DIM pb = MAIL.PARSEFILE(PATH.JOIN$(inbox$, "2.eml"))
-DIM pc = MAIL.PARSEFILE(PATH.JOIN$(inbox$, "3.eml"))
+DIM pa AS MAP = MAIL.PARSEFILE(PATH.JOIN$(inbox$, "1.eml"))
+DIM pb AS MAP = MAIL.PARSEFILE(PATH.JOIN$(inbox$, "2.eml"))
+DIM pc AS MAP = MAIL.PARSEFILE(PATH.JOIN$(inbox$, "3.eml"))
 TESTKIT.EQ(UNPACKER.SENDER$(pa), "Anna Miller", "the sender's name")
 TESTKIT.EQ(UNPACKER.SENDER$(pb), "bob@supplier.example", _
     "or the address")
@@ -66,8 +66,8 @@ DIM want$ = PATH.JOIN$(target$, "Anna Miller", _
 TESTKIT.EQ(UNPACKER.FOLDER$(pa, target$, 0), want$, "the folder")
 
 TESTKIT.SUITE("the plan")
-DIM plan = UNPACKER.PLAN(inbox$, target$, FALSE)
-DIM files = plan{"files"}
+DIM plan AS MAP = UNPACKER.PLAN(inbox$, target$, FALSE)
+DIM files AS ARRAY = plan{"files"}
 TESTKIT.EQ(LEN(plan{"mails"}), 3, "every mail looked at")
 TESTKIT.EQ(LEN(files), 3, "the inline picture left out")
 TESTKIT.EQ(PATH.BASENAME$(files[0]{"to"}), "invoice.pdf", "its name")
@@ -75,7 +75,7 @@ TESTKIT.EQ(files[1]{"short"}, PATH.JOIN$("bob@supplier.example", _
     "2026-10-26 Prices", "list.csv"), "the path below the target")
 TESTKIT.EQ(PATH.BASENAME$(files[2]{"to"}), "list (2).csv", _
     "a doubled name gets a number")
-DIM all = UNPACKER.PLAN(inbox$, target$, TRUE)
+DIM all AS MAP = UNPACKER.PLAN(inbox$, target$, TRUE)
 TESTKIT.EQ(LEN(all{"files"}), 4, "keep_inline keeps it")
 
 ' Outlook and Apple Mail give an ordinary attachment a Content-ID too;
@@ -95,7 +95,7 @@ raw$ = raw$ + "Content-ID: <part1.ABCD@weiss.example>" + CRLF$
 raw$ = raw$ + "Content-Transfer-Encoding: base64" + CRLF$ + CRLF$
 raw$ = raw$ + CODEC.BASE64_ENCODE$("%PDF-1.4 signed") + CRLF$ + "--XX--" + CRLF$
 TXTWRITER PATH.JOIN$(inbox2$, "c.eml"), raw$
-DIM signed = UNPACKER.PLAN(inbox2$, target$, FALSE){"files"}
+DIM signed AS ARRAY = UNPACKER.PLAN(inbox2$, target$, FALSE){"files"}
 TESTKIT.EQ(LEN(signed), 1, "an attachment with a Content-ID the text does not show")
 TESTKIT.EQ(PATH.BASENAME$(signed[0]{"to"}), "contract signed.pdf", "is saved")
 KILL PATH.JOIN$(inbox2$, "c.eml")
@@ -105,19 +105,19 @@ TESTKIT.SUITE("a mail forwarded as an attachment")
 DIM inbox3$ = PATH.JOIN$(folder$, "inbox3")
 DIM target3$ = PATH.JOIN$(folder$, "files3")
 MKDIR inbox3$
-DIM order = MAIL.MESSAGE("Frank Kunde <frank@kunde.example>", _
+DIM order AS MAP = MAIL.MESSAGE("Frank Kunde <frank@kunde.example>", _
     "jonas@example.com", "Order 4711")
 MAIL.PLAIN(order, "Our order.")
 MAIL.SETDATE(order, "Wed, 28 Oct 2026 09:00:00 +0000")
 MAIL.ATTACHDATA(order, "order 4711.pdf", pdf$)
-DIM fw = MAIL.MESSAGE("Jonas Example <jonas@example.com>", _
+DIM fw AS MAP = MAIL.MESSAGE("Jonas Example <jonas@example.com>", _
     "jonas@example.com", "FW: Order 4711")
 MAIL.PLAIN(fw, "See the attached mail.")
 MAIL.SETDATE(fw, "Thu, 29 Oct 2026 10:00:00 +0000")
 MAIL.ATTACHDATA(fw, "Order 4711.eml", MAIL.BUILD$(order), "message/rfc822")
 MAIL.WRITEEML(fw, PATH.JOIN$(inbox3$, "fw.eml"))
-DIM fw_plan = UNPACKER.PLAN(inbox3$, target3$, FALSE)
-DIM fw_files = fw_plan{"files"}
+DIM fw_plan AS MAP = UNPACKER.PLAN(inbox3$, target3$, FALSE)
+DIM fw_files AS ARRAY = fw_plan{"files"}
 TESTKIT.EQ(LEN(fw_files), 1, "the attachment of the forwarded mail, not the mail as a file")
 TESTKIT.EQ(fw_files[0]{"short"}, PATH.JOIN$("Frank Kunde", "2026-10-28 Order 4711", _
     "order 4711.pdf"), "filed under its own sender and day")
@@ -142,7 +142,7 @@ TESTKIT.EQ(TXTREADER$(files[2]{"to"}), "c;d" + CHR$(10), _
 TESTKIT.EQ(LEN(FILE.LIST(PATH.JOIN$(inbox$, "*.eml"))), 0, "the inbox empty")
 TESTKIT.EQ(LEN(FILE.LIST(PATH.JOIN$(done$, "*.eml"))), 3, "the mails done")
 
-DIM k = 0
+DIM k AS INTEGER = 0
 FOR k = 0 TO LEN(files) - 1
     KILL files[k]{"to"}
 NEXT k

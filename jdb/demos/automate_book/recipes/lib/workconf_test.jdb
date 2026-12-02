@@ -11,9 +11,9 @@ toml$ = toml$ + "min_age_hours = " + Q$ + "24" + Q$ + LF$
 toml$ = toml$ + "keep = 3" + LF$
 toml$ = toml$ + "share = 0.5" + LF$
 toml$ = toml$ + "source = " + Q$ + "~/Downloads" + Q$ + LF$
-DIM cfg = CONF.TOML_TEXT(toml$)
+DIM cfg AS MAP = CONF.TOML_TEXT(toml$)
 
-FUNC QuotedNumber(x)
+FUNC QuotedNumber(x AS DOUBLE) AS VARIANT
     RETURN WORKCONF.VALUE(cfg, "downloads_butler.min_age_hours", 24)
 ENDFUNC
 
@@ -25,7 +25,8 @@ TESTKIT.EQ(WORKCONF.VALUE(cfg, "downloads_butler.source", ""), "~/Downloads", "t
 TESTKIT.THROWS(QuotedNumber@, 0, "a number in quotes stops")
 DIM msg$ = ""
 TRY
-    DIM v = WORKCONF.VALUE(cfg, "downloads_butler.min_age_hours", 24)
+    DIM v AS VARIANT = _
+        WORKCONF.VALUE(cfg, "downloads_butler.min_age_hours", 24)
 CATCH
     msg$ = ERRMSG$
 ENDTRY
@@ -46,11 +47,11 @@ TXTWRITER ansi$, "name,city" + CHR$(10) + "Müller,Köln" + CHR$(10), FALSE, "cp
 DIM bom$ = PATH.JOIN$(enc_dir$, "bom.csv")
 TXTWRITER bom$, "name,city" + CHR$(10) + "Müller,Köln" + CHR$(10), FALSE, "utf-8-bom"
 DIM temp_csv$ = PATH.JOIN$(PATH.DIRNAME$(MKTEMP$("x")), "csv*.csv")
-DIM copies_before = LEN(FILE.LIST(temp_csv$))
-DIM ansi_rows = WORKCONF.READ_CSV(ansi$, ",", TRUE, ["STRING", "STRING"])
+DIM copies_before AS INTEGER = LEN(FILE.LIST(temp_csv$))
+DIM ansi_rows AS ARRAY = WORKCONF.READ_CSV(ansi$, ",", TRUE, ["STRING", "STRING"])
 TESTKIT.EQ(ansi_rows[0][0], "Müller", "an ANSI CSV keeps its umlauts")
 TESTKIT.EQ(ansi_rows[0][1], "Köln", "in every cell")
-DIM bom_rows = WORKCONF.READ_CSV(bom$, ",", TRUE, ["STRING", "STRING"])
+DIM bom_rows AS ARRAY = WORKCONF.READ_CSV(bom$, ",", TRUE, ["STRING", "STRING"])
 TESTKIT.EQ(bom_rows[0][0], "Müller", "a CSV with a BOM as well")
 TESTKIT.EQ(LEN(FILE.LIST(temp_csv$)), copies_before, "and no copy is left behind")
 KILL ansi$

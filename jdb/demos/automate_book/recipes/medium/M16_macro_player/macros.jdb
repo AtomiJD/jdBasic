@@ -16,7 +16,8 @@ IMPORT INPUTKIT
 EXPORT FUNC PATH$(folder$, name$)
     DIM n$ = TRIM$(name$)
     IF n$ = "" THEN THROW "MACROS: name a macro"
-    DIM sep = INSTR(n$, "/") >= 0 ORELSE INSTR(n$, "\") >= 0
+    DIM sep AS BOOLEAN = _
+        INSTR(n$, "/") >= 0 ORELSE INSTR(n$, "\") >= 0
     IF sep ORELSE INSTR(n$, "..") >= 0 THEN
         THROW "MACROS: a macro name has no folder in it: " + n$
     ENDIF
@@ -25,22 +26,22 @@ EXPORT FUNC PATH$(folder$, name$)
 ENDFUNC
 
 ' The names of the macros in a folder, sorted, without ".txt".
-EXPORT FUNC LIST(folder$)
+EXPORT FUNC LIST(folder$) AS ARRAY
     IF NOT FILE.ISDIR(folder$) THEN RETURN []
-    DIM files = SORT(FILE.LIST(PATH.JOIN$(folder$, "*.txt")))
+    DIM files AS ARRAY = SORT(FILE.LIST(PATH.JOIN$(folder$, "*.txt")))
     RETURN SELECT(LAMBDA f$ -> LEFT$(f$, LEN(f$) - 4), files)
 ENDFUNC
 
 ' A macro file read and checked: {"steps": [...], "errors": [...]}.
-EXPORT FUNC LOAD(path$)
+EXPORT FUNC LOAD(path$) AS MAP
     IF NOT FILE.EXISTS(path$) THEN THROW "MACROS: no file " + path$
     RETURN INPUTKIT.PARSE(TXTREADER$(path$, TXTENCODING$(path$)))
 ENDFUNC
 
 ' The macro named first on the command line: the first argument after
 ' the program that is no option and no option's value.
-EXPORT FUNC NAME_ARG$(argv)
-    DIM k = 1
+EXPORT FUNC NAME_ARG$(argv AS ARRAY)
+    DIM k AS INTEGER = 1
     DO WHILE k < LEN(argv)
         DIM a$ = argv[k]
         IF a$ = "--config" THEN
@@ -55,26 +56,27 @@ EXPORT FUNC NAME_ARG$(argv)
 ENDFUNC
 
 ' One line of the log.
-EXPORT FUNC LOG_LINE$(when$, name$, s, result$)
+EXPORT FUNC LOG_LINE$(when$, name$, s AS MAP, result$)
     DIM what$ = INPUTKIT.PLAN_LINE$(s)
     RETURN when$ + "  " + name$ + "  " + what$ + "  " + result$
 ENDFUNC
 
 ' The mouse position as a line for --where.
-EXPORT FUNC WHERE_LINE$(x, y)
+EXPORT FUNC WHERE_LINE$(x AS DOUBLE, y AS DOUBLE)
     RETURN "mouse at " + STR$(x) + " " + STR$(y)
 ENDFUNC
 
 ' Plays the steps, or with dry_run only prints them, and appends a log
 ' line per step to log_path$. Stops at the first step that fails.
 ' Answers {"done": steps carried out, "failed": "" or why}.
-EXPORT FUNC PLAY(steps, name$, log_path$, dry_run)
-    DIM lines = []
+EXPORT FUNC PLAY(steps AS ARRAY, name$, log_path$, _
+    dry_run AS BOOLEAN) AS MAP
+    DIM lines AS ARRAY = []
     DIM failed$ = ""
-    DIM done = 0
-    DIM k = 0
+    DIM done AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(steps) - 1
-        DIM s = steps[k]
+        DIM s AS MAP = steps[k]
         DIM now$ = FORMAT_DATE$(NOW(), "%Y-%m-%d %H:%M:%S")
         IF dry_run THEN
             PRINT INPUTKIT.DRY_LINE$(s)

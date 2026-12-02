@@ -6,7 +6,7 @@ IMPORT TESTKIT, RECEIPTS, XLSX
 
 DIM folder$ = MKTEMP$("receipts")
 MKDIR folder$
-DIM rules = RECEIPTS.RULES(["Fuel = Travel", "rail=Travel", _
+DIM rules AS ARRAY = RECEIPTS.RULES(["Fuel = Travel", "rail=Travel", _
     "nonsense", "lunch = Meals"])
 
 SUB Touch(path$)
@@ -35,7 +35,7 @@ TESTKIT.NEAR(RECEIPTS.AMOUNT("fuel 45.20.pdf"), 45.2, 0.0001, _
 TESTKIT.NEAR(RECEIPTS.AMOUNT("2026-10-05 rail 89,90.pdf"), 89.9, _
     0.0001, "with a comma, after a date")
 TESTKIT.EQ(RECEIPTS.AMOUNT("fuel 45.pdf"), -1, "none without cents")
-DIM r = RECEIPTS.PARSE("lunch 12.50.jpg", rules, _
+DIM r AS MAP = RECEIPTS.PARSE("lunch 12.50.jpg", rules, _
     "2026-09-30 12:00:00")
 TESTKIT.EQ(r{"month"}, "2026-09", "the file's time without a date")
 TESTKIT.EQ(r{"category"}, "Meals", "and the category")
@@ -64,11 +64,11 @@ DIM month$ = PATH.JOIN$(folder$, "2026-10")
 Touch(PATH.JOIN$(month$, "Travel", "2026-10-03 fuel 45.20.pdf"))
 Touch(PATH.JOIN$(month$, "Travel", "2026-10-05 rail 89,90.pdf"))
 Touch(PATH.JOIN$(month$, "Meals", "2026-10-07 lunch.jpg"))
-DIM rows = RECEIPTS.MONTH_ROWS(month$)
+DIM rows AS ARRAY = RECEIPTS.MONTH_ROWS(month$)
 TESTKIT.EQ(LEN(rows), 4, "the header and three receipts")
 TESTKIT.EQ(rows[1][1], "Meals", "by category")
 TESTKIT.EQ(rows[1][3], "", "an empty cell without an amount")
-DIM sums = RECEIPTS.SUMS(rows)
+DIM sums AS ARRAY = RECEIPTS.SUMS(rows)
 TESTKIT.NEAR(sums[2][1], 135.1, 0.0001, "Travel added up")
 TESTKIT.EQ(sums[3][0], "Total", "the total last")
 TESTKIT.EQ(sums[3][2], 3, "with the number of receipts")
@@ -76,7 +76,7 @@ DIM book$ = PATH.JOIN$(month$, "2026-10 expenses.xlsx")
 RECEIPTS.WRITE_REPORT(book$, rows)
 TESTKIT.EQARRAY(XLSX.SHEETS(book$), ["Sums", "Receipts"], _
     "two sheets")
-DIM back = XLSX.READ(book$)
+DIM back AS MAP = XLSX.READ(book$)
 TESTKIT.NEAR(back{"Sums"}[3][1], 135.1, 0.0001, "the sums read back")
 TESTKIT.EQ(back{"Receipts"}[3][2], "2026-10-05 rail 89,90.pdf", _
     "and the receipts")

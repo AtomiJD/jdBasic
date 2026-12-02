@@ -9,8 +9,8 @@ DIM LF$ = CHR$(10)
 DIM Q$ = CHR$(34)
 DIM folder$ = MKTEMP$("jobtest")
 MKDIR folder$
-DIM offset = 0
-DIM t0 = DT.MAKE(2026, 10, 2, 9, 0, 0, offset)
+DIM offset AS INTEGER = 0
+DIM t0 AS DOUBLE = DT.MAKE(2026, 10, 2, 9, 0, 0, offset)
 
 FUNC Line$(key$, value$)
     RETURN key$ + " = " + CHR$(34) + value$ + CHR$(34) + CHR$(10)
@@ -33,25 +33,25 @@ DIM bad$ = "[[job]]" + LF$ + Line$("name", "x") + Line$("when", "sometimes")
 bad$ = bad$ + "[[job]]" + LF$ + Line$("name", "x") + Line$("when", "daily 08:00")
 TXTWRITER bad_path$, bad$
 
-FUNC LoadBad(path$)
+FUNC LoadBad(path$) AS VARIANT
     RETURN JOBSTATE.JOBS(path$)
 ENDFUNC
 
-FUNC Find(jobs, name$)
-    DIM k = 0
+FUNC Find(jobs AS ARRAY, name$) AS MAP
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(jobs) - 1
-        DIM job = jobs[k]
+        DIM job AS MAP = jobs[k]
         IF job{"name"} = name$ THEN RETURN job
     NEXT k
     RETURN 0
 ENDFUNC
 
 TESTKIT.SUITE("the jobs file")
-DIM jobs = JOBSTATE.JOBS(jobs_path$)
+DIM jobs AS ARRAY = JOBSTATE.JOBS(jobs_path$)
 TESTKIT.EQ(LEN(jobs), 3, "three jobs")
-DIM hello = Find(jobs, "hello")
-DIM broken = Find(jobs, "broken")
-DIM report = Find(jobs, "report")
+DIM hello AS MAP = Find(jobs, "hello")
+DIM broken AS MAP = Find(jobs, "broken")
+DIM report AS MAP = Find(jobs, "report")
 TESTKIT.EQ(hello{"attempts"}, 1, "one attempt unless the file says more")
 TESTKIT.EQ(broken{"attempts"}, 2, "the file says two")
 TESTKIT.ISTRUE(hello{"catch_up"}, "catch_up is on by default")
@@ -60,7 +60,7 @@ TESTKIT.ISTRUE(hello{"enabled"}, "a job is on by default")
 TESTKIT.THROWS(LoadBad@, bad_path$, "a file with mistakes is an error")
 DIM why$ = ""
 TRY
-    DIM none = JOBSTATE.JOBS(bad_path$)
+    DIM no_jobs AS ARRAY = JOBSTATE.JOBS(bad_path$)
 CATCH
     why$ = ERRMSG$
 ENDTRY
@@ -72,18 +72,18 @@ DIM paths AS MAP
 paths{"jdbasic"} = "C:/jd/jdbasic.exe"
 paths{"recipes"} = "C:/Work/recipes"
 paths{"config"} = "C:/Work/config/work.conf"
-DIM cmd = JOBSERVER.COMMAND(report, paths)
+DIM cmd AS MAP = JOBSERVER.COMMAND(report, paths)
 TESTKIT.EQ(cmd{"exe"}, "C:/jd/jdbasic.exe", "a program runs with jdbasic")
-DIM cmd_args = cmd{"args"}
+DIM cmd_args AS ARRAY = cmd{"args"}
 DIM first$ = cmd_args[0]
 DIM last$ = cmd_args[LEN(cmd_args) - 1]
 TESTKIT.EQ(first$, PATH.JOIN$("C:/Work/recipes", "M06/report.jdb"), "from the recipes folder")
 TESTKIT.EQ(last$, "C:/Work/config/work.conf", "with the same settings file")
-DIM direct = JOBSERVER.COMMAND(hello, paths)
+DIM direct AS MAP = JOBSERVER.COMMAND(hello, paths)
 TESTKIT.EQ(direct{"exe"}, "cmd", "a command runs as it is")
 
 TESTKIT.SUITE("when a job is due")
-DIM lg = LOGGER.NEW("jobtest")
+DIM lg AS MAP = LOGGER.NEW("jobtest")
 DIM log_path$ = PATH.JOIN$(folder$, "job_server.log")
 LOGGER.TO_FILE(lg, log_path$)
 DIM ctx AS MAP
@@ -94,47 +94,48 @@ ctx{"dry_run"} = FALSE
 ctx{"audit"} = PATH.JOIN$(folder$, "audit.log")
 ctx{"key"} = "test key"
 DIM state AS MAP
-DIM first_tick = JOBSERVER.TICK(jobs, state, t0, ctx)
+DIM first_tick AS ARRAY = JOBSERVER.TICK(jobs, state, t0, ctx)
 TESTKIT.EQ(LEN(first_tick), 0, "a new job waits for its next run time")
 TESTKIT.ISTRUE(MAP.EXISTS(state, "hello"), "but it is in the state now")
-DIM later = t0 + 20 * 60
+DIM later AS DOUBLE = t0 + 20 * 60
 ctx{"dry_run"} = TRUE
-DIM dry = JOBSERVER.TICK(jobs, state, later, ctx)
+DIM dry AS ARRAY = JOBSERVER.TICK(jobs, state, later, ctx)
 TESTKIT.EQ(LEN(dry), 1, "a dry run names the job that is due")
-DIM dry_item = dry[0]
+DIM dry_item AS MAP = dry[0]
 TESTKIT.EQ(dry_item{"would_run"}, "2026-10-02 09:15", "and its run time")
 TESTKIT.EQ(state{"hello"}{"runs"}, 0, "and runs nothing")
 ctx{"dry_run"} = FALSE
-DIM ran = JOBSERVER.TICK(jobs, state, later, ctx)
+DIM ran AS ARRAY = JOBSERVER.TICK(jobs, state, later, ctx)
 TESTKIT.EQ(LEN(ran), 1, "the job that is due runs")
-DIM hello_run = ran[0]
+DIM hello_run AS MAP = ran[0]
 TESTKIT.ISTRUE(hello_run{"ok"}, "and works")
 TESTKIT.EQ(hello_run{"output"}, "hello", "with what it printed")
-DIM again = JOBSERVER.TICK(jobs, state, later + 30, ctx)
+DIM again AS ARRAY = JOBSERVER.TICK(jobs, state, later + 30, ctx)
 TESTKIT.EQ(LEN(again), 0, "it does not run twice for one run time")
 
 TESTKIT.SUITE("failures and missed runs")
-DIM b_rec = state{"broken"}
+DIM b_rec AS MAP = state{"broken"}
 b_rec{"last_due"} = t0 - 86400
 state{"broken"} = b_rec
-DIM r_rec = state{"report"}
+DIM r_rec AS MAP = state{"report"}
 r_rec{"last_due"} = t0 - 86400
 state{"report"} = r_rec
-DIM next_day = t0 + 3600
+DIM next_day AS DOUBLE = t0 + 3600
 ctx{"dry_run"} = TRUE
-DIM preview = JOBSERVER.TICK(jobs, state, next_day, ctx)
-DIM skips = FILTER(LAMBDA it -> MAP.EXISTS(it, "would_skip"), preview)
+DIM preview AS ARRAY = JOBSERVER.TICK(jobs, state, next_day, ctx)
+DIM skips AS ARRAY = _
+    FILTER(LAMBDA it -> MAP.EXISTS(it, "would_skip"), preview)
 TESTKIT.EQ(LEN(skips), 1, "a dry run says it would skip the missed job without catch_up")
 TESTKIT.EQ(skips[0]{"name"}, "report", "the report job")
 ctx{"dry_run"} = FALSE
-DIM mixed = JOBSERVER.TICK(jobs, state, next_day, ctx)
+DIM mixed AS ARRAY = JOBSERVER.TICK(jobs, state, next_day, ctx)
 TESTKIT.EQ(LEN(mixed), 3, "the next run, the failed job and the missed one")
-DIM fail_run = mixed[1]
+DIM fail_run AS MAP = mixed[1]
 TESTKIT.ISFALSE(fail_run{"ok"}, "an exit code other than 0 is a failure")
 TESTKIT.EQ(fail_run{"exit"}, 3, "with its exit code")
 TESTKIT.EQ(fail_run{"attempts"}, 2, "after two attempts")
 TESTKIT.EQ(state{"broken"}{"fails"}, 1, "the state counts it")
-DIM skip = mixed[2]
+DIM skip AS MAP = mixed[2]
 TESTKIT.ISTRUE(MAP.EXISTS(skip, "skipped"), "a late job without catch_up is skipped")
 TESTKIT.ISTRUE(INSTR(TXTREADER$(log_path$), "job failed") >= 0, "the log has the failure")
 DIM esc$ = CHR$(27)
@@ -146,8 +147,8 @@ hang{"args"} = ["-n", "30", "127.0.0.1"]
 hang{"attempts"} = 1
 hang{"retry_seconds"} = 0
 hang{"timeout_minutes"} = 0.03
-DIM hang_start = TICK()
-DIM hung = JOBSERVER.RUN(hang, paths)
+DIM hang_start AS DOUBLE = TICK()
+DIM hung AS MAP = JOBSERVER.RUN(hang, paths)
 TESTKIT.ISFALSE(hung{"ok"}, "a run past its time limit fails")
 TESTKIT.ISTRUE(INSTR(hung{"error"}, "timeout") >= 0, "as a timeout")
 TESTKIT.ISTRUE(TICK() - hang_start < 15000, "and is ended, not waited for")
@@ -155,9 +156,10 @@ TESTKIT.ISTRUE(TICK() - hang_start < 15000, "and is ended, not waited for")
 TESTKIT.SUITE("state, lock and audit trail")
 DIM state_path$ = PATH.JOIN$(folder$, "job_state.json")
 JOBSTATE.WRITE(state_path$, state)
-DIM back = JOBSTATE.READ(state_path$)
+DIM back AS MAP = JOBSTATE.READ(state_path$)
 TESTKIT.EQ(back{"broken"}{"last_exit"}, 3, "the state file keeps the exit code")
-DIM lines = JOBSERVER.LIST_LINES(jobs, back, next_day, offset)
+DIM lines AS ARRAY = _
+    JOBSERVER.LIST_LINES(jobs, back, next_day, offset)
 TESTKIT.EQ(LEN(lines), 6, "two lines per job")
 DIM broken_line$ = lines[3]
 TESTKIT.ISTRUE(INSTR(broken_line$, "FAILED") >= 0, "the list shows the failure")
@@ -167,9 +169,9 @@ JOBSERVER.TOUCH(lock$, t0)
 TESTKIT.ISFALSE(JOBSERVER.FREE(lock$, t0 + 60, 180), "a fresh lock keeps a second server out")
 TESTKIT.ISTRUE(JOBSERVER.FREE(lock$, t0 + 600, 180), "an old one does not")
 TESTKIT.EQ(JOBSTATE.HEARTBEAT_AGE(lock$, t0 + 42), 42, "the age of the last mark")
-DIM wake = JOBSERVER.NEXT_WAKE(jobs, later, offset)
+DIM wake AS DOUBLE = JOBSERVER.NEXT_WAKE(jobs, later, offset)
 TESTKIT.ISTRUE(wake >= 5 ANDALSO wake <= 60, "the server wakes within a minute")
-DIM check = AUDIT.VERIFY(ctx{"audit"}, "test key")
+DIM check AS MAP = AUDIT.VERIFY(ctx{"audit"}, "test key")
 TESTKIT.ISTRUE(check{"ok"}, "every run is in the audit trail")
 TESTKIT.EQ(check{"entries"}, 3, "one entry per run")
 

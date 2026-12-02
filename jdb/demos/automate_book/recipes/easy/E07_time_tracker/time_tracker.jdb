@@ -11,10 +11,10 @@ IMPORT WORKCONF, TRACKER
 
 ' The words on the command line that are no --switch and no value
 ' of --config.
-FUNC Words()
-    DIM argv = OS.ARGS()
-    DIM out = []
-    DIM k = 1
+FUNC Words() AS ARRAY
+    DIM argv AS ARRAY = OS.ARGS()
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 1
     DO WHILE k < LEN(argv)
         DIM a$ = argv[k]
         IF a$ = "--config" THEN
@@ -27,16 +27,16 @@ FUNC Words()
     RETURN out
 ENDFUNC
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "time_tracker."
 DIM home$ = "~/Documents/AutomateWork/time"
 DIM folder$ = WORKCONF.FOLDER$(cfg, key$ + "folder", home$)
 DIM log_path$ = PATH.JOIN$(folder$, "log.csv")
 DIM now$ = FORMAT_DATE$(NOW(), "%Y-%m-%d %H:%M:%S")
-DIM words = Words()
+DIM words AS ARRAY = Words()
 DIM command$ = "status"
 IF LEN(words) > 0 THEN command$ = LCASE$(words[0])
-DIM work = TRACKER.SESSIONS(TRACKER.EVENTS(log_path$))
+DIM work AS ARRAY = TRACKER.SESSIONS(TRACKER.EVENTS(log_path$))
 DIM running$ = TRACKER.RUNNING$(work)
 
 IF command$ = "start" THEN
@@ -57,16 +57,16 @@ ELSEIF command$ = "status" THEN
         PRINT "Nothing is running."
     ELSE
         DIM since$ = work[LEN(work) - 1]{"start"}
-        DIM mins = TRACKER.MINUTES(since$, now$)
+        DIM mins AS DOUBLE = TRACKER.MINUTES(since$, now$)
         PRINT running$; " runs for "; FLOOR(mins); " minutes."
     ENDIF
 ELSEIF command$ = "week" THEN
     DIM monday$ = TRACKER.MONDAY$(LEFT$(now$, 10))
-    DIM table = TRACKER.WEEK_TABLE(work, monday$, now$)
-    DIM rows = TRACKER.SHEET_ROWS(table, monday$)
-    DIM k = 0
+    DIM table AS MAP = TRACKER.WEEK_TABLE(work, monday$, now$)
+    DIM rows AS ARRAY = TRACKER.SHEET_ROWS(table, monday$)
+    DIM k AS INTEGER = 0
     FOR k = 1 TO LEN(rows) - 1
-        DIM row = rows[k]
+        DIM row AS VARIANT = rows[k]
         DIM hours$ = FORMAT$("{:.2f}", row[LEN(row) - 1])
         PRINT row[0]; ": "; hours$; " h"
     NEXT k

@@ -76,7 +76,7 @@ DIM Q$ = CHR$(34)
 DIM src$ = "[backup]" + L$ + "folders = [" + Q$ + "~/Documents" + Q$
 src$ = src$ + ", " + Q$ + "~/Pictures" + Q$ + "]" + L$
 src$ = src$ + "keep = 10" + L$ + "zip = true" + L$
-DIM cfg = CONF.TOML_TEXT(src$)
+DIM cfg AS MAP = CONF.TOML_TEXT(src$)
 PRINT CONF.GET(cfg, "backup.keep", 5)
 PRINT JOIN(CONF.GET(cfg, "backup.folders", []), " and ")
 PRINT CONF.GET(cfg, "backup.zip", FALSE)
@@ -147,7 +147,7 @@ DIM Q$ = CHR$(34)
 DIM src$ = "[downloads_butler]" + L$ + "min_age_hours = 48" + L$
 src$ = src$ + "source = " + Q$ + "~/Downloads" + Q$ + L$
 TXTWRITER file$, src$
-DIM cfg = WORKCONF.SETTINGS(file$)
+DIM cfg AS MAP = WORKCONF.SETTINGS(file$)
 DIM key$ = "downloads_butler."
 PRINT WORKCONF.VALUE(cfg, key$ + "min_age_hours", 24)
 PRINT WORKCONF.VALUE(cfg, key$ + "target", "(not set)")
@@ -205,13 +205,13 @@ IMPORT LOGGER
 DIM folder$ = MKTEMP$("logdemo")
 MKDIR folder$
 DIM file$ = folder$ + "/jobs.log"
-DIM lg = LOGGER.NEW("backup")
+DIM lg AS MAP = LOGGER.NEW("backup")
 LOGGER.LEVEL(lg, "INFO")
 LOGGER.TO_FILE(lg, file$)
 LOGGER.INFO(lg, "archive written", {"files": 214})
 LOGGER.DEBUG(lg, "this one is below INFO")
 LOGGER.WARN(lg, "disk almost full")
-DIM rows = SPLIT(TRIM$(TXTREADER$(file$)), CHR$(10))
+DIM rows AS ARRAY = SPLIT(TRIM$(TXTREADER$(file$)), CHR$(10))
 PRINT LEN(rows); " lines"
 PRINT MID$(rows[0], 20, LEN(rows[0]))
 PRINT MID$(rows[1], 20, LEN(rows[1]))
@@ -262,11 +262,11 @@ later" or "the start of the week".
 ```basic
 IMPORT DT
 
-DIM t = DT.PARSE("2026-10-30T16:45:00Z")
+DIM t AS DOUBLE = DT.PARSE("2026-10-30T16:45:00Z")
 PRINT DT.FMT$(t, "%A %d %B %Y, %H:%M")
 PRINT DT.FMT$(DT.ADD(t, "+1 month"), "%d.%m.%Y")
-DIM friday = DT.STARTOF(t, "day")
-DIM first = DT.PARSE("2026-10-01")
+DIM friday AS DOUBLE = DT.STARTOF(t, "day")
+DIM first AS DOUBLE = DT.PARSE("2026-10-01")
 PRINT DT.DIFF(first, friday, "days"); " days since the 1st"
 PRINT DT.WEEKDAY$(t, "de")
 PRINT DT.IS_LEAP(2028), DT.DAYS_IN(2026, 2)
@@ -322,17 +322,18 @@ IMPORT DF
 DIM folder$ = MKTEMP$("dfdemo")
 MKDIR folder$
 DIM file$ = folder$ + "/hours.csv"
-DIM rows = [["day", "project", "hours"], ["Mon", "Miller", 3.5], _
-    ["Mon", "Office", 2], ["Tue", "Miller", 5], _
-    ["Wed", "Office", 1.5]]
+DIM rows AS ARRAY = [["day", "project", "hours"], _
+    ["Mon", "Miller", 3.5], ["Mon", "Office", 2], _
+    ["Tue", "Miller", 5], ["Wed", "Office", 1.5]]
 CSVWRITER file$, rows
-DIM hours = DF.READCSV(file$)
+DIM hours AS MAP = DF.READCSV(file$)
 PRINT DF.NROWS(hours); " rows, columns "; JOIN(DF.NAMES(hours), ", ")
-DIM aggs = {"total": ["sum", "hours"]}
-DIM per = DF.SORT(DF.GROUPBY(hours, "project", aggs), "total", TRUE)
-DIM k = 0
+DIM aggs AS MAP = {"total": ["sum", "hours"]}
+DIM per AS MAP = _
+    DF.SORT(DF.GROUPBY(hours, "project", aggs), "total", TRUE)
+DIM k AS INTEGER = 0
 FOR k = 0 TO DF.NROWS(per) - 1
-    DIM r = DF.ROW(per, k)
+    DIM r AS MAP = DF.ROW(per, k)
     PRINT r{"project"}; ": "; r{"total"}; " hours"
 NEXT k
 KILL file$
@@ -356,11 +357,11 @@ such as `1975-11-02` stays text instead of being read as a calculation:
 DIM folder$ = MKTEMP$("csvdemo")
 MKDIR folder$
 DIM file$ = folder$ + "/contacts.csv"
-DIM people = [["Ann Miller", "1980-02-29"], _
+DIM people AS ARRAY = [["Ann Miller", "1980-02-29"], _
     ["Ben Ortiz", "1975-11-02"]]
 CSVWRITER file$, people, ",", ["name", "birthday"]
 PRINT CSVHEADER(file$)
-DIM rows = CSVREADER(file$, ",", TRUE, ["STRING", "STRING"])
+DIM rows AS ARRAY = CSVREADER(file$, ",", TRUE, ["STRING", "STRING"])
 PRINT LEN(rows); " contacts"
 PRINT rows[1][0]; " was born on "; rows[1][1]
 KILL file$
@@ -414,17 +415,17 @@ IMPORT XLSX
 DIM folder$ = MKTEMP$("xlsxdemo")
 MKDIR folder$
 DIM file$ = folder$ + "/week.xlsx"
-DIM wb = XLSX.NEW()
-DIM rows = [["Project", "Hours"], ["Miller", 8.5], ["Office", 3.5], _
-    ["Total", "=SUM(B2:B3)"]]
-DIM sh = XLSX.SHEET(wb, "Week 44", rows)
+DIM wb AS MAP = XLSX.NEW()
+DIM rows AS ARRAY = [["Project", "Hours"], ["Miller", 8.5], _
+    ["Office", 3.5], ["Total", "=SUM(B2:B3)"]]
+DIM sh AS MAP = XLSX.SHEET(wb, "Week 44", rows)
 XLSX.COLUMN(sh, "A", {"width": 20})
 XLSX.COLUMN(sh, "B", {"format": "0.0"})
 XLSX.FREEZE(sh, 1)
 PRINT XLSX.WRITE(file$, wb); " parts written"
 PRINT JOIN(XLSX.SHEETS(file$), ", ")
-DIM back = XLSX.READ(file$)
-DIM sheet = back{"Week 44"}
+DIM back AS MAP = XLSX.READ(file$)
+DIM sheet AS ARRAY = back{"Week 44"}
 PRINT sheet[1][0]; " "; sheet[1][1]
 PRINT LEN(sheet); " rows"
 KILL file$
@@ -476,15 +477,15 @@ IMPORT DOCX
 DIM folder$ = MKTEMP$("docxdemo")
 MKDIR folder$
 DIM file$ = folder$ + "/notes.docx"
-DIM doc = DOCX.NEW()
+DIM doc AS MAP = DOCX.NEW()
 DOCX.LANGUAGE(doc, "en-US")
 DOCX.HEADING(doc, "Project meeting, 30 October")
 DOCX.PARAGRAPH(doc, "Present: **Mia**, Jonas, Priya")
 DOCX.BULLETS(doc, ["Budget", "Next release", "Holidays"])
 DOCX.TABLE(doc, [["Task", "Who"], ["Send the offer", "Mia"]])
 DOCX.WRITE(doc, file$)
-DIM back = DOCX.READ(file$)
-DIM paras = FILTER(LAMBDA p$ -> p$ <> "", back{"paragraphs"})
+DIM back AS MAP = DOCX.READ(file$)
+DIM paras AS ARRAY = FILTER(LAMBDA p$ -> p$ <> "", back{"paragraphs"})
 PRINT LEN(paras); " paragraphs, the first: "; paras[0]
 PRINT back{"tables"}[0][1][0]; " ("; back{"tables"}[0][1][1]; ")"
 KILL file$
@@ -536,7 +537,7 @@ themselves.
 ```basic
 IMPORT PDFGEN
 
-DIM pdf = PDFGEN.DOC({"size": "A5"})
+DIM pdf AS MAP = PDFGEN.DOC({"size": "A5"})
 PDFGEN.SETINFO(pdf, "Week 44", "Mia")
 PDFGEN.ADDPAGE(pdf)
 PDFGEN.USEFONT(pdf, "helvetica", "B", 16)
@@ -545,7 +546,7 @@ PDFGEN.USEFONT(pdf, "helvetica", "", 10)
 PDFGEN.SETXY(pdf, 15, 28)
 DIM todo$ = "Send the offer to Miller. Book the room for Thursday."
 PDFGEN.MULTICELL(pdf, 0, 5, todo$)
-DIM opts = {"headers": ["Day", "Task"]}
+DIM opts AS MAP = {"headers": ["Day", "Task"]}
 PDFGEN.TABLE(pdf, [["Mon", "Offer"], ["Thu", "Room"]], opts)
 DIM bytes$ = PDFGEN.BUILD$(pdf)
 PRINT LEFT$(bytes$, 8)
@@ -596,13 +597,13 @@ IMPORT MAIL
 DIM folder$ = MKTEMP$("maildemo")
 MKDIR folder$
 DIM file$ = folder$ + "/status.eml"
-DIM msg = MAIL.MESSAGE("Mia <mia@example.com>", _
+DIM msg AS MAP = MAIL.MESSAGE("Mia <mia@example.com>", _
     "team@example.com", "Status, week 44")
 DIM body$ = "Done: the Miller offer. Open: the room for Thursday."
 MAIL.PLAIN(msg, body$)
 MAIL.SETDATE(msg, "Fri, 30 Oct 2026 16:00:00 +0100")
 MAIL.WRITEEML(msg, file$)
-DIM back = MAIL.PARSEFILE(file$)
+DIM back AS MAP = MAIL.PARSEFILE(file$)
 PRINT back{"subject"}
 PRINT back{"to"}[0]
 PRINT TRIM$(back{"text"})
@@ -657,14 +658,15 @@ team.
 ```basic
 IMPORT ICAL, DT
 
-DIM cal = ICAL.NEW()
-DIM start = DT.PARSE("2026-10-05T09:00:00Z")
-DIM ev = ICAL.ADDEVENT(cal, "Team meeting", start, start + 1800)
+DIM cal AS INTEGER = ICAL.NEW()
+DIM start AS DOUBLE = DT.PARSE("2026-10-05T09:00:00Z")
+DIM ev AS INTEGER = ICAL.ADDEVENT(cal, "Team meeting", start, _
+    start + 1800)
 ICAL.SETPROP(cal, ev, "RRULE", "FREQ=WEEKLY;BYDAY=MO;COUNT=8")
-DIM from = DT.PARSE("2026-10-19T00:00:00Z")
-DIM upto = DT.PARSE("2026-11-03T00:00:00Z")
-DIM times = ICAL.OCCURRENCES(cal, ev, from, upto)
-DIM k = 0
+DIM from AS DOUBLE = DT.PARSE("2026-10-19T00:00:00Z")
+DIM upto AS DOUBLE = DT.PARSE("2026-11-03T00:00:00Z")
+DIM times AS ARRAY = ICAL.OCCURRENCES(cal, ev, from, upto)
+DIM k AS INTEGER = 0
 FOR k = 0 TO LEN(times) - 1
     PRINT DT.FMT$(times[k], "%a %d %b %H:%M"); "  ";
     PRINT ICAL.PROP$(cal, ev, "SUMMARY")
@@ -712,10 +714,10 @@ retries, locks and a log.
 ```basic
 IMPORT SCHED, DT
 
-DIM t = DT.PARSE("2026-10-30T12:00:00Z")
+DIM t AS DOUBLE = DT.PARSE("2026-10-30T12:00:00Z")
 PRINT DT.ISO$(SCHED.NEXTRUN("daily 18:30", t))
 PRINT DT.ISO$(SCHED.NEXTRUN("weekly mon 08:00", t))
-DIM runs = SCHED.UPCOMING("every 90 minutes", t, 3)
+DIM runs AS ARRAY = SCHED.UPCOMING("every 90 minutes", t, 3)
 PRINT JOIN(SELECT(LAMBDA r -> DT.FMT$(r, "%H:%M"), runs), " ")
 PRINT SCHED.VALID("0 7 * * mon-fri"), SCHED.VALID("tomorrow")
 ```

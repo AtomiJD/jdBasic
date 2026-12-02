@@ -80,7 +80,7 @@ Here is a small program with a mistake. The list has two entries, at the
 positions 0 and 1, and the program asks for position 2:
 
 ```basic
-DIM files = ["a.pdf", "b.pdf"]
+DIM files AS ARRAY = ["a.pdf", "b.pdf"]
 PRINT files[2]
 ```
 

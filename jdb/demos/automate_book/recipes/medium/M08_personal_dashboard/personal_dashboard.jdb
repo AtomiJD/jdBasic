@@ -9,7 +9,7 @@
 
 IMPORT WORKCONF, DASHBOARD, JDWEB
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "dashboard."
 DIM here$ = PATH.DIRNAME$(OS.ARGS()[0])
 DIM time_home$ = "~/Documents/AutomateWork/time"
@@ -17,19 +17,19 @@ DIM log_folder$ = WORKCONF.FOLDER$(cfg, "time_tracker.folder", _
     time_home$)
 DIM todo$ = WORKCONF.FOLDER$(cfg, key$ + "todo_file", "")
 DIM down$ = WORKCONF.FOLDER$(cfg, key$ + "downloads", "~/Downloads")
-DIM port = WORKCONF.VALUE(cfg, key$ + "port", 8765)
+DIM port AS DOUBLE = WORKCONF.VALUE(cfg, key$ + "port", 8765)
 DIM own$ = PATH.JOIN$(here$, "templates", "dashboard.html")
 DIM tpl$ = WORKCONF.FOLDER$(cfg, key$ + "template", own$)
 IF NOT FILE.EXISTS(tpl$) THEN THROW "No page template at " + tpl$
 
 DIM log_file$ = PATH.JOIN$(log_folder$, "log.csv")
-DIM sources = {"log": log_file$, "todo": todo$, _
+DIM sources AS MAP = {"log": log_file$, "todo": todo$, _
     "downloads": down$, "cfg": cfg}
 
 DIM save$ = WORKCONF.ARG$("save")
 IF save$ <> "" THEN
     DIM now$ = FORMAT_DATE$(NOW(), "%Y-%m-%d %H:%M:%S")
-    DIM numbers = DASHBOARD.NUMBERS(sources, now$)
+    DIM numbers AS MAP = DASHBOARD.NUMBERS(sources, now$)
     TXTWRITER save$, DASHBOARD.PAGE$(numbers, tpl$)
     PRINT "wrote "; save$
     END
@@ -37,9 +37,9 @@ ENDIF
 
 IF WORKCONF.FLAG("dry-run") THEN
     DIM stamp$ = FORMAT_DATE$(NOW(), "%Y-%m-%d %H:%M:%S")
-    DIM seen = DASHBOARD.NUMBERS(sources, stamp$)
-    DIM names = SORT(MAP.KEYS(seen))
-    DIM k = 0
+    DIM seen AS MAP = DASHBOARD.NUMBERS(sources, stamp$)
+    DIM names AS ARRAY = SORT(MAP.KEYS(seen))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         PRINT names[k]; ": "; seen{names[k]}
     NEXT k

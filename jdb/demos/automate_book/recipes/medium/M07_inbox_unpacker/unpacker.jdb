@@ -13,13 +13,14 @@ IMPORT MAIL, DT
 ' A text that can be a file or folder name on Windows: the characters
 ' Windows forbids become spaces, runs of spaces one, and it is cut to
 ' max_chars characters.
-EXPORT FUNC SAFE$(text$, max_chars)
-    DIM bad = ["\", "/", ":", "*", "?", CHR$(34), "<", ">", "|"]
+EXPORT FUNC SAFE$(text$, max_chars AS DOUBLE)
+    DIM bad AS ARRAY = _
+        ["\", "/", ":", "*", "?", CHR$(34), "<", ">", "|"]
     DIM t$ = REDUCE(LAMBDA acc$, b$ -> REPLACE$(acc$, b$, " "), bad, _
         text$)
     t$ = REGEX.REPLACE$("[\x00-\x1f]", t$, " ")
     t$ = TRIM$(REGEX.REPLACE$(" +", t$, " "))
-    DIM chars = -t$
+    DIM chars AS ARRAY = -t$
     IF LEN(chars) > max_chars THEN
         t$ = TRIM$(JOIN(TAKE(max_chars, chars), ""))
     ENDIF
@@ -31,7 +32,7 @@ EXPORT FUNC SAFE$(text$, max_chars)
 ENDFUNC
 
 ' The sender's name, or the bare address when the mail has no name.
-EXPORT FUNC SENDER$(parsed)
+EXPORT FUNC SENDER$(parsed AS MAP)
     DIM from$ = parsed{"from"}
     DIM who$ = MAIL.ADDRESSNAME$(from$)
     IF who$ = "" THEN who$ = MAIL.BAREADDRESS$(from$)
@@ -41,8 +42,8 @@ ENDFUNC
 
 ' The sending day of the mail as YYYY-MM-DD in the offset given, or
 ' "undated" for a mail without a readable date.
-EXPORT FUNC DAY$(parsed, offset)
-    DIM t = DT.PARSE(parsed{"date"})
+EXPORT FUNC DAY$(parsed AS MAP, offset AS DOUBLE)
+    DIM t AS VARIANT = DT.PARSE(parsed{"date"})
     IF TYPEOF(t) = "NONE" THEN RETURN "undated"
     RETURN DT.FMT$(t, "%Y-%m-%d", offset)
 ENDFUNC
@@ -50,14 +51,14 @@ ENDFUNC
 ' The offset of this computer on the day the mail was sent, so a mail
 ' from the summer gets its summer day also in winter; 0 without a
 ' readable date.
-EXPORT FUNC OFFSET_OF(parsed)
-    DIM t = DT.PARSE(parsed{"date"})
+EXPORT FUNC OFFSET_OF(parsed AS MAP) AS DOUBLE
+    DIM t AS VARIANT = DT.PARSE(parsed{"date"})
     IF TYPEOF(t) = "NONE" THEN RETURN 0
     RETURN DT.OFFSET_AT(t)
 ENDFUNC
 
 ' The folder for one mail: sender, then day and subject.
-EXPORT FUNC FOLDER$(parsed, target$, offset)
+EXPORT FUNC FOLDER$(parsed AS MAP, target$, offset AS DOUBLE)
     DIM subject$ = parsed{"subject"}
     IF TRIM$(subject$) = "" THEN subject$ = "no subject"
     DIM inner$ = DAY$(parsed, offset) + " " + SAFE$(subject$, 60)
@@ -71,7 +72,8 @@ EXPORT FUNC FILE_NAME$(name$, mime$)
     DIM ext$ = LCASE$(PATH.EXT$(TRIM$(name$)))
     IF NOT REGEX.MATCH("^\.[a-z0-9]{1,8}$", ext$) THEN ext$ = ""
     DIM stem$ = LEFT$(TRIM$(name$), LEN(TRIM$(name$)) - LEN(ext$))
-    DIM endings = {"application/pdf": ".pdf", "image/jpeg": ".jpg", _
+    DIM endings AS MAP = {"application/pdf": ".pdf", _
+        "image/jpeg": ".jpg", _
         "image/png": ".png", "text/plain": ".txt", _
         "text/calendar": ".ics", "application/zip": ".zip", _
         "message/rfc822": ".eml"}
@@ -82,13 +84,14 @@ EXPORT FUNC FILE_NAME$(name$, mime$)
     RETURN SAFE$(stem$, 80) + ext$
 ENDFUNC
 
-FUNC FreeName$(folder$, file$, taken)
+FUNC FreeName$(folder$, file$, taken AS ARRAY)
     DIM candidate$ = PATH.JOIN$(folder$, file$)
-    DIM used = FILE.EXISTS(candidate$) ORELSE candidate$ IN taken
+    DIM used AS BOOLEAN = _
+        FILE.EXISTS(candidate$) ORELSE candidate$ IN taken
     IF NOT used THEN RETURN candidate$
     DIM ext$ = PATH.EXT$(file$)
     DIM stem$ = LEFT$(file$, LEN(file$) - LEN(ext$))
-    DIM n = 2
+    DIM n AS INTEGER = 2
     DO
         DIM alt$ = stem$ + " (" + STR$(n) + ")" + ext$
         candidate$ = PATH.JOIN$(folder$, alt$)
@@ -99,7 +102,7 @@ ENDFUNC
 
 ' TRUE for an attachment that is a mail itself, as Outlook on the web
 ' attaches one when you forward a mail as an attachment.
-FUNC IsMail(parsed, j)
+FUNC IsMail(parsed AS MAP, j AS DOUBLE) AS BOOLEAN
     DIM kind$ = LCASE$(parsed{"att_mimes"}[j])
     DIM ext$ = LCASE$(PATH.EXT$(parsed{"att_names"}[j]))
     RETURN kind$ = "message/rfc822" ORELSE ext$ = ".eml"
@@ -109,17 +112,18 @@ ENDFUNC
 ' text are left out unless keep_inline is TRUE. inner is the position
 ' of the attached mail they come from, -1 for the saved mail itself,
 ' whose attached mails are filed on their own.
-SUB AddFiles(files, taken, parsed, eml$, inner, target$, keep_inline)
+SUB AddFiles(files AS ARRAY, taken AS ARRAY, parsed AS MAP, eml$, _
+    inner AS DOUBLE, target$, keep_inline AS BOOLEAN)
     DIM folder$ = FOLDER$(parsed, target$, OFFSET_OF(parsed))
-    DIM att = parsed{"att_names"}
-    DIM mimes = parsed{"att_mimes"}
-    DIM cids = parsed{"att_cids"}
+    DIM att AS ARRAY = parsed{"att_names"}
+    DIM mimes AS ARRAY = parsed{"att_mimes"}
+    DIM cids AS ARRAY = parsed{"att_cids"}
     DIM html$ = LCASE$(parsed{"html"})
-    DIM j = 0
+    DIM j AS INTEGER = 0
     FOR j = 0 TO LEN(att) - 1
         DIM cid$ = cids[j]
         IF INSTR(html$, "cid:" + LCASE$(cid$)) < 0 THEN cid$ = ""
-        DIM wanted = keep_inline ORELSE cid$ = ""
+        DIM wanted AS BOOLEAN = keep_inline ORELSE cid$ = ""
         IF inner < 0 ANDALSO IsMail(parsed, j) THEN wanted = FALSE
         IF wanted THEN
             DIM file$ = FILE_NAME$(att[j], mimes[j])
@@ -137,19 +141,19 @@ ENDSUB
 ' and "short", the path below the target folder) and "mails" (every
 ' mail looked at). A mail attached to a saved mail is filed like a
 ' saved mail of its own: its sender, its day, its attachments.
-EXPORT FUNC PLAN(inbox$, target$, keep_inline)
-    DIM files = []
-    DIM mails = []
-    DIM taken = []
-    DIM names = SORT(FILE.LIST(PATH.JOIN$(inbox$, "*.eml")))
-    DIM k = 0
-    DIM j = 0
+EXPORT FUNC PLAN(inbox$, target$, keep_inline AS BOOLEAN) AS MAP
+    DIM files AS ARRAY = []
+    DIM mails AS ARRAY = []
+    DIM taken AS ARRAY = []
+    DIM names AS ARRAY = SORT(FILE.LIST(PATH.JOIN$(inbox$, "*.eml")))
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM eml$ = PATH.JOIN$(inbox$, names[k])
-        DIM parsed = MAIL.PARSEFILE(eml$)
+        DIM parsed AS MAP = MAIL.PARSEFILE(eml$)
         PUSH(mails, eml$)
         AddFiles(files, taken, parsed, eml$, -1, target$, keep_inline)
-        DIM n_att = LEN(parsed{"att_names"})
+        DIM n_att AS INTEGER = LEN(parsed{"att_names"})
         FOR j = 0 TO n_att - 1
             IF IsMail(parsed, j) THEN
                 DIM raw$ = MAIL.ATTACHMENTDATA$(parsed, j)
@@ -164,13 +168,14 @@ ENDFUNC
 ' Saves the attachments of the plan and moves every mail it looked at
 ' into done_folder$; with dry_run it only prints. Answers the number
 ' of attachments.
-EXPORT FUNC APPLY(plan, dry_run, done_folder$)
-    DIM files = plan{"files"}
-    DIM k = 0
+EXPORT FUNC APPLY(plan AS MAP, dry_run AS BOOLEAN, _
+    done_folder$) AS INTEGER
+    DIM files AS ARRAY = plan{"files"}
+    DIM k AS INTEGER = 0
     DIM last$ = ""
-    DIM parsed = {}
+    DIM parsed AS MAP = {}
     FOR k = 0 TO LEN(files) - 1
-        DIM f = files[k]
+        DIM f AS MAP = files[k]
         DIM to$ = f{"to"}
         IF dry_run THEN
             PRINT "would save "; f{"short"}
@@ -179,7 +184,7 @@ EXPORT FUNC APPLY(plan, dry_run, done_folder$)
                 parsed = MAIL.PARSEFILE(f{"eml"})
                 last$ = f{"eml"}
             ENDIF
-            DIM source = parsed
+            DIM source AS MAP = parsed
             IF f{"inner"} >= 0 THEN
                 DIM raw$ = MAIL.ATTACHMENTDATA$(parsed, f{"inner"})
                 source = MAIL.PARSE(raw$)
@@ -191,7 +196,7 @@ EXPORT FUNC APPLY(plan, dry_run, done_folder$)
     NEXT k
     IF NOT dry_run THEN
         MKDIR done_folder$
-        DIM mails = plan{"mails"}
+        DIM mails AS ARRAY = plan{"mails"}
         FOR k = 0 TO LEN(mails) - 1
             DIM eml$ = mails[k]
             DIM base$ = PATH.BASENAME$(eml$)

@@ -6,36 +6,37 @@
 IMPORT TESTKIT, SHEETAPP, JDWEB, XLSX
 
 DIM LF$ = CHR$(10)
-DIM FORM = {"Content-Type": "application/x-www-form-urlencoded"}
+DIM FORM AS MAP = _
+    {"Content-Type": "application/x-www-form-urlencoded"}
 
-FUNC FreePort(seed$)
+FUNC FreePort(seed$) AS DOUBLE
     DIM hex$ = CODEC.SHA256$(seed$)
-    DIM port = 0
-    DIM i = 0
+    DIM port AS DOUBLE = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO 3
         port = port * 16 + INSTR("0123456789abcdef", MID$(hex$, i, 1))
     NEXT i
     port = 20000 + port MOD 30000
-    DIM last_port = port + 50
+    DIM last_port AS DOUBLE = port + 50
     DO WHILE NOT JDWEB.LISTEN(port) ANDALSO port < last_port
         port = port + 1
     LOOP
     RETURN port
 ENDFUNC
 
-FUNC Saved(r)
+FUNC Saved(r AS MAP) AS BOOLEAN
     IF r{"status"} = 303 THEN RETURN TRUE
     RETURN r{"status"} = 200 ANDALSO INSTR(r{"body"}, "class=msg>Saved") >= 0
 ENDFUNC
 
 FUNC RowOrder$(html$)
-    DIM out = []
-    DIM ids = ["A-101", "A-102", "A-103", "A-104", "A-105"]
-    DIM pos = []
-    DIM k = 0
+    DIM out AS ARRAY = []
+    DIM ids AS ARRAY = ["A-101", "A-102", "A-103", "A-104", "A-105"]
+    DIM pos AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(ids) - 1
         DIM id$ = ids[k]
-        DIM at = INSTR(html$, "<td>" + id$ + "</td>")
+        DIM at AS INTEGER = INSTR(html$, "<td>" + id$ + "</td>")
         IF at >= 0 THEN PUSH(pos, RIGHT$("000000" + STR$(at), 7) + id$)
     NEXT k
     pos = SORT(pos)
@@ -50,15 +51,16 @@ DIM folder$ = MKTEMP$("sheetapp")
 MKDIR folder$
 DIM book$ = PATH.JOIN$(folder$, "orders.xlsx")
 DIM backups$ = PATH.JOIN$(folder$, "backups")
-DIM orders = [["Id", "Customer", "Status", "Amount", "Due date"]]
+DIM orders AS ARRAY = _
+    [["Id", "Customer", "Status", "Amount", "Due date"]]
 PUSH(orders, ["A-101", "Miller Ltd", "open", 1200.5, 46300])
 PUSH(orders, ["A-102", "Berg GmbH", "done", 80, 46290])
 PUSH(orders, ["A-103", "Miller Ltd", "open", 455, 46310])
 PUSH(orders, ["A-104", "Kraus AG", "waiting", 3100, 46305])
 PUSH(orders, ["A-105", "Ito & Co", "done", 99.9, 46280])
-DIM wb = XLSX.NEW()
-DIM s1 = XLSX.SHEET(wb, "Orders", orders)
-DIM s2 = XLSX.SHEET(wb, "Notes", [["Note"], ["keep me"]])
+DIM wb AS MAP = XLSX.NEW()
+DIM s1 AS MAP = XLSX.SHEET(wb, "Orders", orders)
+DIM s2 AS MAP = XLSX.SHEET(wb, "Notes", [["Note"], ["keep me"]])
 XLSX.WRITE(book$, wb)
 
 TESTKIT.SUITE("what the columns hold")
@@ -79,8 +81,8 @@ TESTKIT.EQ(SHEETAPP.SHOWN$(0, 4), "2026-10-05", "a date shown as a date")
 
 TESTKIT.SUITE("the list")
 SHEETAPP.MOUNT()
-DIM port = FreePort(folder$)
-DIM r = JDWEB.FETCH(port, "GET", "/")
+DIM port AS DOUBLE = FreePort(folder$)
+DIM r AS MAP = JDWEB.FETCH(port, "GET", "/")
 TESTKIT.EQ(r{"status"}, 200, "the list page")
 TESTKIT.ISTRUE(INSTR(r{"body"}, "Ito &amp; Co") >= 0, "with every row, the text escaped")
 r = JDWEB.FETCH(port, "GET", "/?q=miller")
@@ -102,9 +104,9 @@ TESTKIT.ISTRUE(INSTR(r{"body"}, "<option selected>open</option>") >= 0, "a choic
 DIM body$ = "row=2&version=1&c0=X-999&c1=Miller+Ltd&c2=done&c3=470&c4=2026-10-20"
 r = JDWEB.FETCH(port, "POST", "/save", body$, FORM)
 TESTKIT.ISTRUE(Saved(r), "a saved change goes back to the list")
-DIM after = XLSX.READ(book$)
-DIM sheet = after{"Orders"}
-DIM row3 = sheet[3]
+DIM after AS MAP = XLSX.READ(book$)
+DIM sheet AS ARRAY = after{"Orders"}
+DIM row3 AS ARRAY = sheet[3]
 TESTKIT.EQ(row3[2], "done", "the change is in the workbook")
 TESTKIT.EQ(row3[3], 470, "a number stays a number")
 TESTKIT.EQ(row3[4], 46315, "a date goes back as a day number")
@@ -127,19 +129,19 @@ TESTKIT.EQ(r{"status"}, 400, "a date in another form")
 TESTKIT.SUITE("adding a row")
 r = JDWEB.FETCH(port, "POST", "/save", "row=-1&version=0&c0=A-106&c1=New+Client&c2=open&c3=10&c4=2026-11-02", FORM)
 TESTKIT.ISTRUE(Saved(r), "a new row is saved")
-DIM sheet2 = XLSX.READ(book$){"Orders"}
+DIM sheet2 AS ARRAY = XLSX.READ(book$){"Orders"}
 TESTKIT.EQ(LEN(sheet2), 7, "the sheet has one more row")
-DIM last = sheet2[6]
+DIM last AS ARRAY = sheet2[6]
 TESTKIT.EQ(last[1], "New Client", "with its values")
 TESTKIT.EQ(last[0], "A-106", "and its number, read-only only for rows that exist")
-DIM evil = {"Content-Type": "application/x-www-form-urlencoded", "Origin": "https://evil.example"}
+DIM evil AS MAP = {"Content-Type": "application/x-www-form-urlencoded", "Origin": "https://evil.example"}
 r = JDWEB.FETCH(port, "POST", "/save", "row=0&version=1&c5=forged", evil)
 TESTKIT.EQ(r{"status"}, 403, "a save sent from another site is refused")
 TESTKIT.ISFALSE(SHEETAPP.FOREIGN({"headers": {"origin": "http://127.0.0.1:" + STR$(port)}}), "the app's own page is not foreign")
 
 TESTKIT.SUITE("the workbook changed by someone else")
-DIM wb2 = XLSX.NEW()
-DIM s3 = XLSX.SHEET(wb2, "Orders", orders)
+DIM wb2 AS MAP = XLSX.NEW()
+DIM s3 AS MAP = XLSX.SHEET(wb2, "Orders", orders)
 SLEEP 1100
 XLSX.WRITE(book$, wb2)
 r = JDWEB.FETCH(port, "POST", "/save", "row=0&version=1&c2=done", FORM)
@@ -147,7 +149,7 @@ TESTKIT.EQ(r{"status"}, 409, "is not overwritten")
 TESTKIT.ISTRUE(SHEETAPP.SHOWN$(0, 2) <> "done", "and the list keeps the row as the workbook has it")
 DIM app_log$ = TXTREADER$(PATH.JOIN$(folder$, "sheet_app.log"))
 TESTKIT.ISTRUE(INSTR(app_log$, "row 2: Status") < 0, "the log has no change that was not saved")
-DIM tries = SHEETAPP.ROW_COUNT()
+DIM tries AS DOUBLE = SHEETAPP.ROW_COUNT()
 r = JDWEB.FETCH(port, "POST", "/save", "row=-1&version=0&c0=A-107&c1=Late&c2=open&c3=1&c4=2026-11-03", FORM)
 TESTKIT.EQ(SHEETAPP.ROW_COUNT(), tries, "a new row that could not be saved is not kept either")
 HTTP.SERVER.STOP()

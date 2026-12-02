@@ -42,10 +42,10 @@ CONST MAX_BLOB = 2560
 ' ── bytes ─────────────────────────────────────────────────────
 
 ' n as little-endian bytes.
-FUNC Le$(n, width)
+FUNC Le$(n AS DOUBLE, width AS DOUBLE)
     DIM out$ = ""
-    DIM v = n
-    DIM k = 0
+    DIM v AS DOUBLE = n
+    DIM k AS INTEGER = 0
     FOR k = 1 TO width
         out$ = out$ + CHR$(v MOD 256)
         v = INT(v / 256)
@@ -54,11 +54,11 @@ FUNC Le$(n, width)
 ENDFUNC
 
 ' n bytes of memory at p.
-FUNC Peek$(p, n)
+FUNC Peek$(p AS DOUBLE, n AS DOUBLE)
     DIM out$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO n - 1
-        DIM r = GetByte(2, p + k, 1)
+        DIM r AS ARRAY = GetByte(2, p + k, 1)
         DIM b$ = r[1]
         IF LEN(b$) = 0 THEN b$ = CHR$(0)
         out$ = out$ + b$
@@ -67,9 +67,9 @@ FUNC Peek$(p, n)
 ENDFUNC
 
 ' The little-endian number in the bytes of b$.
-FUNC Number(b$)
-    DIM v = 0
-    DIM k = 0
+FUNC Number(b$) AS DOUBLE
+    DIM v AS DOUBLE = 0
+    DIM k AS DOUBLE = 0
     FOR k = LEN(b$) - 1 TO 0 STEP -1
         v = v * 256 + ASC(MID$(b$, k, 1))
     NEXT k
@@ -77,10 +77,10 @@ FUNC Number(b$)
 ENDFUNC
 
 ' A copy of the bytes in memory the caller frees with LocalFree.
-FUNC Block(bytes$)
-    DIM n = LEN(bytes$)
+FUNC Block(bytes$) AS DOUBLE
+    DIM n AS INTEGER = LEN(bytes$)
     IF n = 0 THEN n = 1
-    DIM p = LocalAlloc(64, n)
+    DIM p AS DOUBLE = LocalAlloc(64, n)
     IF p = 0 THEN THROW "VAULT: out of memory"
     IF LEN(bytes$) > 0 THEN PutBytes(p, bytes$, LEN(bytes$))
     RETURN p
@@ -91,12 +91,12 @@ ENDFUNC
 ' The UTF-16LE bytes of a UTF-8 text, ended by a zero character.
 FUNC Wide$(text$)
     DIM out$ = ""
-    DIM i = 0
-    DIM n = LEN(text$)
+    DIM i AS DOUBLE = 0
+    DIM n AS INTEGER = LEN(text$)
     DO WHILE i < n
-        DIM b = ASC(MID$(text$, i, 1))
-        DIM cp = b
-        DIM more = 0
+        DIM b AS INTEGER = ASC(MID$(text$, i, 1))
+        DIM cp AS DOUBLE = b
+        DIM more AS INTEGER = 0
         IF b >= 240 THEN
             cp = b MOD 8
             more = 3
@@ -107,7 +107,7 @@ FUNC Wide$(text$)
             cp = b MOD 32
             more = 1
         ENDIF
-        DIM j = 0
+        DIM j AS INTEGER = 0
         FOR j = 1 TO more
             cp = cp * 64 + ASC(MID$(text$, i + j, 1)) MOD 64
         NEXT j
@@ -124,12 +124,12 @@ FUNC Wide$(text$)
 ENDFUNC
 
 ' One continuation byte of UTF-8: six bits of cp after dividing by d.
-FUNC Tail$(cp, d)
+FUNC Tail$(cp AS DOUBLE, d AS DOUBLE)
     RETURN CHR$(128 + INT(cp / d) MOD 64)
 ENDFUNC
 
 ' One code point as UTF-8.
-FUNC Utf8$(cp)
+FUNC Utf8$(cp AS DOUBLE)
     IF cp < 128 THEN RETURN CHR$(cp)
     IF cp < 2048 THEN RETURN CHR$(192 + INT(cp / 64)) + Tail$(cp, 1)
     IF cp < 65536 THEN
@@ -144,14 +144,14 @@ ENDFUNC
 ' ends it.
 FUNC FromWide$(b$)
     DIM out$ = ""
-    DIM at = 0
+    DIM at AS INTEGER = 0
     DO WHILE at + 1 < LEN(b$)
-        DIM unit = Number(MID$(b$, at, 2))
+        DIM unit AS DOUBLE = Number(MID$(b$, at, 2))
         IF unit = 0 THEN EXITDO
         at = at + 2
-        DIM high = unit >= 55296 ANDALSO unit < 56320
+        DIM high AS BOOLEAN = unit >= 55296 ANDALSO unit < 56320
         IF high ANDALSO at + 1 < LEN(b$) THEN
-            DIM low = Number(MID$(b$, at, 2))
+            DIM low AS DOUBLE = Number(MID$(b$, at, 2))
             at = at + 2
             unit = 65536 + (unit - 55296) * 1024 + (low - 56320)
         ENDIF
@@ -161,10 +161,10 @@ FUNC FromWide$(b$)
 ENDFUNC
 
 ' The zero-ended UTF-16 text at p, as UTF-8.
-FUNC ReadWide$(p)
+FUNC ReadWide$(p AS DOUBLE)
     IF p = 0 THEN RETURN ""
     DIM b$ = ""
-    DIM at = p
+    DIM at AS DOUBLE = p
     DO
         DIM two$ = Peek$(at, 2)
         IF Number(two$) = 0 THEN EXITDO
@@ -175,7 +175,7 @@ FUNC ReadWide$(p)
 ENDFUNC
 
 ' The text of a Windows error.
-FUNC Failed$(what$, target$, err)
+FUNC Failed$(what$, target$, err AS VARIANT)
     RETURN "VAULT: Windows did not " + what$ + " " + target$ + _
         " (error " + STR$(err) + ")"
 ENDFUNC
@@ -191,38 +191,39 @@ EXPORT SUB PUT(target$, user$, secret$)
     IF LEN(blob$) > MAX_BLOB THEN
         THROW "VAULT: a secret may have at most 1280 characters"
     ENDIF
-    DIM p_target = Block(Wide$(target$))
-    DIM p_user = Block(Wide$(user$))
-    DIM p_blob = Block(blob$)
+    DIM p_target AS DOUBLE = Block(Wide$(target$))
+    DIM p_user AS DOUBLE = Block(Wide$(user$))
+    DIM p_blob AS DOUBLE = Block(blob$)
     ' The fields of CREDENTIALW, 80 bytes on 64-bit Windows.
     DIM cred$ = Le$(0, 4) + Le$(CRED_TYPE_GENERIC, 4)
     cred$ = cred$ + Le$(p_target, 8) + Le$(0, 8) + Le$(0, 8)
     cred$ = cred$ + Le$(LEN(blob$), 4) + Le$(0, 4) + Le$(p_blob, 8)
     cred$ = cred$ + Le$(CRED_PERSIST_LOCAL_MACHINE, 4) + Le$(0, 4)
     cred$ = cred$ + Le$(0, 8) + Le$(0, 8) + Le$(p_user, 8)
-    DIM p_cred = Block(cred$)
-    DIM ok = CredWriteW(p_cred, 0)
-    DIM err = GetLastError()
-    DIM f = LocalFree(p_cred) + LocalFree(p_blob)
+    DIM p_cred AS DOUBLE = Block(cred$)
+    DIM ok AS DOUBLE = CredWriteW(p_cred, 0)
+    DIM err AS DOUBLE = GetLastError()
+    DIM f AS DOUBLE = LocalFree(p_cred) + LocalFree(p_blob)
     f = f + LocalFree(p_user) + LocalFree(p_target)
     IF ok = 0 THEN THROW Failed$("store", target$, err)
 ENDSUB
 
 ' The entry under target$ as {"user", "secret"}, or 0 when there is
 ' none.
-FUNC Fetch(target$)
-    DIM p_out = Block(Le$(0, 8))
-    DIM ok = CredReadW(Wide$(target$), CRED_TYPE_GENERIC, 0, p_out)
-    DIM err = GetLastError()
-    DIM p_cred = Number(Peek$(p_out, 8))
-    DIM f = LocalFree(p_out)
+FUNC Fetch(target$) AS VARIANT
+    DIM p_out AS DOUBLE = Block(Le$(0, 8))
+    DIM ok AS DOUBLE = _
+        CredReadW(Wide$(target$), CRED_TYPE_GENERIC, 0, p_out)
+    DIM err AS DOUBLE = GetLastError()
+    DIM p_cred AS DOUBLE = Number(Peek$(p_out, 8))
+    DIM f AS DOUBLE = LocalFree(p_out)
     IF ok = 0 THEN
         IF err = ERROR_NOT_FOUND THEN RETURN 0
         THROW Failed$("read", target$, err)
     ENDIF
-    DIM size = Number(Peek$(p_cred + 32, 4))
-    DIM p_blob = Number(Peek$(p_cred + 40, 8))
-    DIM p_user = Number(Peek$(p_cred + 72, 8))
+    DIM size AS DOUBLE = Number(Peek$(p_cred + 32, 4))
+    DIM p_blob AS DOUBLE = Number(Peek$(p_cred + 40, 8))
+    DIM p_user AS DOUBLE = Number(Peek$(p_cred + 72, 8))
     DIM entry AS MAP
     entry{"secret"} = FromWide$(Peek$(p_blob, size))
     entry{"user"} = ReadWide$(p_user)
@@ -231,29 +232,30 @@ FUNC Fetch(target$)
 ENDFUNC
 
 ' TRUE when an entry of that name exists.
-EXPORT FUNC HAS(target$)
+EXPORT FUNC HAS(target$) AS BOOLEAN
     RETURN TYPEOF(Fetch(target$)) = "OBJECT"
 ENDFUNC
 
 ' The secret under target$, "" when there is none.
 EXPORT FUNC GET$(target$)
-    DIM e = Fetch(target$)
+    DIM e AS VARIANT = Fetch(target$)
     IF TYPEOF(e) <> "OBJECT" THEN RETURN ""
     RETURN e{"secret"}
 ENDFUNC
 
 ' The user name stored with target$, "" when there is none.
 EXPORT FUNC USER$(target$)
-    DIM e = Fetch(target$)
+    DIM e AS VARIANT = Fetch(target$)
     IF TYPEOF(e) <> "OBJECT" THEN RETURN ""
     RETURN e{"user"}
 ENDFUNC
 
 ' Removes the entry; answers FALSE when no entry of that name exists.
-EXPORT FUNC DELETE(target$)
-    DIM ok = CredDeleteW(Wide$(target$), CRED_TYPE_GENERIC, 0)
+EXPORT FUNC DELETE(target$) AS BOOLEAN
+    DIM ok AS DOUBLE = _
+        CredDeleteW(Wide$(target$), CRED_TYPE_GENERIC, 0)
     IF ok <> 0 THEN RETURN TRUE
-    DIM err = GetLastError()
+    DIM err AS DOUBLE = GetLastError()
     IF err = ERROR_NOT_FOUND THEN RETURN FALSE
     THROW Failed$("remove", target$, err)
 ENDFUNC

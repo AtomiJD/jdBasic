@@ -13,7 +13,7 @@
 
 IMPORT WORKCONF, JOBSTATE, JOBSERVER, LOGGER, VAULT, DT
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM jobs_path$ = JOBSTATE.JOBS_PATH$(cfg)
 DIM state_path$ = JOBSTATE.STATE_PATH$(cfg)
 DIM lock$ = JOBSTATE.LOCK_PATH$(cfg)
@@ -21,7 +21,7 @@ DIM folder$ = JOBSTATE.FOLDER$(cfg)
 DIM stop$ = PATH.JOIN$(folder$, "job_server.stop")
 DIM home$ = "~/Documents/AutomateWork"
 DIM work$ = WORKCONF.FOLDER$(cfg, "paths.work", home$)
-DIM offset = DT.LOCAL_OFFSET()
+DIM offset AS DOUBLE = DT.LOCAL_OFFSET()
 
 IF WORKCONF.FLAG("stop") THEN
     MKDIR folder$
@@ -35,12 +35,13 @@ IF NOT FILE.EXISTS(jobs_path$) THEN
     PRINT "Copy jobs.toml of this recipe there and edit it."
     END
 ENDIF
-DIM jobs = JOBSTATE.JOBS(jobs_path$)
-DIM state = JOBSTATE.READ(state_path$)
+DIM jobs AS ARRAY = JOBSTATE.JOBS(jobs_path$)
+DIM state AS MAP = JOBSTATE.READ(state_path$)
 
 IF WORKCONF.FLAG("list") THEN
-    DIM lines = JOBSERVER.LIST_LINES(jobs, state, DT.NOW(), offset)
-    DIM i = 0
+    DIM lines AS ARRAY = _
+        JOBSERVER.LIST_LINES(jobs, state, DT.NOW(), offset)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(lines) - 1
         PRINT lines[i]
     NEXT i
@@ -48,7 +49,7 @@ IF WORKCONF.FLAG("list") THEN
 ENDIF
 
 MKDIR folder$
-DIM lg = LOGGER.NEW("jobs")
+DIM lg AS MAP = LOGGER.NEW("jobs")
 LOGGER.TO_CONSOLE(lg, FALSE)
 ' A dry run shows on the screen and writes nothing.
 IF NOT WORKCONF.FLAG("dry-run") THEN
@@ -68,14 +69,14 @@ ctx{"key"} = VAULT.GET$("AutomateWork/audit-key")
 
 DIM only$ = WORKCONF.ARG$("run")
 IF only$ <> "" THEN
-    DIM found = FALSE
-    DIM j = 0
+    DIM found AS BOOLEAN = FALSE
+    DIM j AS INTEGER = 0
     FOR j = 0 TO LEN(jobs) - 1
-        DIM job = jobs[j]
+        DIM job AS VARIANT = jobs[j]
         IF job{"name"} = only$ THEN
             found = TRUE
-            DIM t = DT.NOW()
-            DIM res = JOBSERVER.RUN_NOW(job, state, t, t, ctx)
+            DIM t AS DOUBLE = DT.NOW()
+            DIM res AS MAP = JOBSERVER.RUN_NOW(job, state, t, t, ctx)
             JOBSTATE.WRITE(state_path$, state)
             IF NOT res{"ok"} THEN PRINT res{"error"}
         ENDIF
@@ -84,7 +85,7 @@ IF only$ <> "" THEN
     END
 ENDIF
 
-DIM once = WORKCONF.FLAG("once") ORELSE ctx{"dry_run"}
+DIM once AS VARIANT = WORKCONF.FLAG("once") ORELSE ctx{"dry_run"}
 IF NOT ctx{"dry_run"} THEN
     IF NOT JOBSERVER.FREE(lock$, DT.NOW(), 180) THEN
         PRINT "A job server is running already."
@@ -96,14 +97,14 @@ ENDIF
 
 DIM stamp$ = FILE.STAT(jobs_path$){"mtime"}
 DO
-    DIM now = DT.NOW()
+    DIM now AS DOUBLE = DT.NOW()
     IF NOT ctx{"dry_run"} THEN JOBSERVER.TOUCH(lock$, now)
-    DIM results = JOBSERVER.TICK(jobs, state, now, ctx)
+    DIM results AS ARRAY = JOBSERVER.TICK(jobs, state, now, ctx)
     IF ctx{"dry_run"} THEN
         IF LEN(results) = 0 THEN PRINT "Nothing is due."
-        DIM r = 0
+        DIM r AS INTEGER = 0
         FOR r = 0 TO LEN(results) - 1
-            DIM item = results[r]
+            DIM item AS VARIANT = results[r]
             IF MAP.EXISTS(item, "would_run") THEN
                 DIM at$ = item{"would_run"}
                 PRINT "would run "; item{"name"}; " for "; at$

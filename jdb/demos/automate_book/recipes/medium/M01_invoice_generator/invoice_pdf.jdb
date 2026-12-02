@@ -12,8 +12,8 @@ IMPORT PDFGEN, INVOICES
 ' and its address, number, date and delivery period, the table and
 ' the totals. company holds "name", "address", "tax_id", "date" and
 ' "period"; an empty tax_id or period is left out.
-EXPORT SUB WRITE(inv, number$, company, path$)
-    DIM pdf = PDFGEN.DOC()
+EXPORT SUB WRITE(inv AS MAP, number$, company AS MAP, path$)
+    DIM pdf AS MAP = PDFGEN.DOC()
     PDFGEN.SETINFO(pdf, "Invoice " + number$, company{"name"})
     PDFGEN.ADDPAGE(pdf)
     PDFGEN.USEFONT(pdf, "helvetica", "B", 14)
@@ -25,9 +25,9 @@ EXPORT SUB WRITE(inv, number$, company, path$)
     ENDIF
     PDFGEN.USEFONT(pdf, "helvetica", "", 11)
     PDFGEN.TEXTAT(pdf, 20, 52, inv{"customer"})
-    DIM lines = inv{"address"}
-    DIM y = 52
-    DIM a = 0
+    DIM lines AS ARRAY = inv{"address"}
+    DIM y AS INTEGER = 52
+    DIM a AS INTEGER = 0
     FOR a = 0 TO LEN(lines) - 1
         y = y + 5
         PDFGEN.TEXTAT(pdf, 20, y, lines[a])
@@ -44,13 +44,13 @@ EXPORT SUB WRITE(inv, number$, company, path$)
             "Delivery period: " + company{"period"})
     ENDIF
     PDFGEN.SETXY(pdf, 20, y + 26)
-    DIM rows = INVOICES.TABLE_ROWS(inv)
-    DIM opts = {"headers": rows[0], "widths": [0, 22, 32, 32], _
-        "align": ["L", "R", "R", "R"]}
+    DIM rows AS ARRAY = INVOICES.TABLE_ROWS(inv)
+    DIM opts AS MAP = {"headers": rows[0], "widths": [0, 22, 32, _
+        32], "align": ["L", "R", "R", "R"]}
     PDFGEN.TABLE(pdf, DROP(1, rows), opts)
     PDFGEN.LN(pdf, 4)
-    DIM totals = INVOICES.TOTAL_LINES(inv)
-    DIM k = 0
+    DIM totals AS ARRAY = INVOICES.TOTAL_LINES(inv)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(totals) - 1
         IF k = 2 THEN PDFGEN.USEFONT(pdf, "helvetica", "B", 10)
         PDFGEN.SETXY(pdf, 118, PDFGEN.POSY(pdf))

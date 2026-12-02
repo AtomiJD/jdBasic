@@ -20,7 +20,7 @@ ENDFUNC
 
 ' TRUE when the event took no time of yours: cancelled, entered as
 ' free time, or declined by the attendee whose address is me$.
-EXPORT FUNC SKIPPED(cal, ev, me$)
+EXPORT FUNC SKIPPED(cal AS DOUBLE, ev AS DOUBLE, me$) AS BOOLEAN
     IF UCASE$(ICAL.PROP$(cal, ev, "STATUS", "")) = "CANCELLED" THEN
         RETURN TRUE
     ENDIF
@@ -28,9 +28,10 @@ EXPORT FUNC SKIPPED(cal, ev, me$)
         RETURN TRUE
     ENDIF
     IF me$ = "" THEN RETURN FALSE
-    DIM who = ICAL.VALUES(cal, ev, "ATTENDEE")
-    DIM answers = ICAL.PARAMS(cal, ev, "ATTENDEE", "PARTSTAT")
-    DIM p = 0
+    DIM who AS ARRAY = ICAL.VALUES(cal, ev, "ATTENDEE")
+    DIM answers AS ARRAY = _
+        ICAL.PARAMS(cal, ev, "ATTENDEE", "PARTSTAT")
+    DIM p AS INTEGER = 0
     FOR p = 0 TO LEN(who) - 1
         DIM addr$ = Address$(who[p])
         DIM said$ = UCASE$(answers[p])
@@ -45,18 +46,20 @@ ENDFUNC
 ' "hours" and "people" (the attendees, at least 1). All-day events are
 ' left out: they block a day, not a meeting room; so are the ones
 ' SKIPPED names, with me$ your own mail address.
-EXPORT FUNC MEETINGS(cal, from, upto, me$)
-    DIM out = []
-    DIM frame = ICAL.EXPAND(cal, from, upto)
-    DIM k = 0
+EXPORT FUNC MEETINGS(cal AS DOUBLE, from AS DOUBLE, upto AS DOUBLE, _
+    me$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM frame AS MAP = ICAL.EXPAND(cal, from, upto)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO DF.NROWS(frame) - 1
-        DIM r = DF.ROW(frame, k)
-        DIM ev = r{"event"}
-        DIM counts = NOT ICAL.ALLDAY(cal, ev)
+        DIM r AS MAP = DF.ROW(frame, k)
+        DIM ev AS DOUBLE = r{"event"}
+        DIM counts AS BOOLEAN = NOT ICAL.ALLDAY(cal, ev)
         IF counts ANDALSO NOT SKIPPED(cal, ev, me$) THEN
-            DIM people = LEN(ICAL.VALUES(cal, ev, "ATTENDEE"))
+            DIM people AS INTEGER = _
+                LEN(ICAL.VALUES(cal, ev, "ATTENDEE"))
             IF people < 1 THEN people = 1
-            DIM hours = (r{"end"} - r{"start"}) / 3600
+            DIM hours AS DOUBLE = (r{"end"} - r{"start"}) / 3600
             PUSH(out, {"summary": r{"summary"}, "start": r{"start"}, _
                 "hours": hours, "people": people})
         ENDIF
@@ -65,12 +68,12 @@ EXPORT FUNC MEETINGS(cal, from, upto, me$)
 ENDFUNC
 
 ' "2026-W41" for the ISO week of an instant.
-EXPORT FUNC WEEK$(t, offset)
-    DIM w = DT.ISOWEEK(t, offset)
+EXPORT FUNC WEEK$(t AS DOUBLE, offset AS DOUBLE)
+    DIM w AS MAP = DT.ISOWEEK(t, offset)
     RETURN STR$(w{"year"}) + "-W" + RIGHT$("0" + STR$(w{"week"}), 2)
 ENDFUNC
 
-SUB AddTo(totals, key$, hours)
+SUB AddTo(totals AS MAP, key$, hours AS DOUBLE)
     IF NOT MAP.EXISTS(totals, key$) THEN totals{key$} = 0
     totals{key$} = totals{key$} + hours
 ENDSUB
@@ -79,17 +82,17 @@ ENDSUB
 ' (hours times the people in the room), "weeks" and "months" (maps of
 ' hours), and "series" (a map per title with "hours", "times" and
 ' "person_hours").
-EXPORT FUNC SUMMARY(meetings, offset)
+EXPORT FUNC SUMMARY(meetings AS ARRAY, offset AS DOUBLE) AS MAP
     DIM weeks AS MAP
     DIM months AS MAP
     DIM series AS MAP
-    DIM hours = 0
-    DIM person_hours = 0
-    DIM k = 0
+    DIM hours AS DOUBLE = 0
+    DIM person_hours AS DOUBLE = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(meetings) - 1
-        DIM m = meetings[k]
-        DIM h = m{"hours"}
-        DIM ph = h * m{"people"}
+        DIM m AS MAP = meetings[k]
+        DIM h AS DOUBLE = m{"hours"}
+        DIM ph AS DOUBLE = h * m{"people"}
         hours = hours + h
         person_hours = person_hours + ph
         AddTo(weeks, WEEK$(m{"start"}, offset), h)
@@ -99,7 +102,7 @@ EXPORT FUNC SUMMARY(meetings, offset)
             series{title$} = {"hours": 0, "times": 0, _
                 "person_hours": 0}
         ENDIF
-        DIM s = series{title$}
+        DIM s AS MAP = series{title$}
         s{"hours"} = s{"hours"} + h
         s{"times"} = s{"times"} + 1
         s{"person_hours"} = s{"person_hours"} + ph
@@ -109,27 +112,28 @@ EXPORT FUNC SUMMARY(meetings, offset)
 ENDFUNC
 
 ' The series titles, the one with the most hours first.
-EXPORT FUNC TOP_SERIES(summary)
-    DIM series = summary{"series"}
-    DIM titles = MAP.KEYS(series)
-    DIM hours = SELECT(LAMBDA USE(series) t$ -> series{t$}{"hours"}, _
-        titles)
+EXPORT FUNC TOP_SERIES(summary AS MAP) AS ARRAY
+    DIM series AS MAP = summary{"series"}
+    DIM titles AS ARRAY = MAP.KEYS(series)
+    DIM hours AS ARRAY = _
+        SELECT(LAMBDA USE(series) t$ -> series{t$}{"hours"}, titles)
     RETURN SELECT(LAMBDA USE(titles) i -> titles[i], GRADE(-hours))
 ENDFUNC
 
-FUNC Hours$(h)
+FUNC Hours$(h AS DOUBLE)
     RETURN FORMAT$("{:>6.1f} h", h)
 ENDFUNC
 
-FUNC Money$(v, currency$)
+FUNC Money$(v AS DOUBLE, currency$)
     RETURN FORMAT$("{:.0f}", v) + " " + currency$
 ENDFUNC
 
 ' The report as text: the totals, the hours per week and month, and
 ' the top_n series with the most hours.
-EXPORT FUNC REPORT$(summary, rate, currency$, top_n)
-    DIM out = []
-    DIM h = summary{"hours"}
+EXPORT FUNC REPORT$(summary AS MAP, rate AS DOUBLE, currency$, _
+    top_n AS DOUBLE)
+    DIM out AS ARRAY = []
+    DIM h AS DOUBLE = summary{"hours"}
     PUSH(out, "Meetings: " + FORMAT$("{:.1f}", h) + " hours, " + _
         Money$(h * rate, currency$) + " of your time")
     PUSH(out, "Everyone in them: " + _
@@ -137,22 +141,22 @@ EXPORT FUNC REPORT$(summary, rate, currency$, top_n)
         Money$(summary{"person_hours"} * rate, currency$))
     PUSH(out, "")
     PUSH(out, "By week")
-    DIM weeks = summary{"weeks"}
+    DIM weeks AS MAP = summary{"weeks"}
     out = APPEND(out, SELECT(LAMBDA USE(weeks) w$ -> _
         "  " + w$ + "  " + Hours$(weeks{w$}), SORT(MAP.KEYS(weeks))))
     PUSH(out, "")
     PUSH(out, "By month")
-    DIM months = summary{"months"}
+    DIM months AS MAP = summary{"months"}
     out = APPEND(out, SELECT(LAMBDA USE(months) m$ -> _
         "  " + m$ + "   " + Hours$(months{m$}), _
         SORT(MAP.KEYS(months))))
     PUSH(out, "")
     PUSH(out, "Largest series")
-    DIM top = TAKE(top_n, TOP_SERIES(summary))
-    DIM k = 0
+    DIM top AS ARRAY = TAKE(top_n, TOP_SERIES(summary))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(top) - 1
         DIM t$ = top[k]
-        DIM s = summary{"series"}{t$}
+        DIM s AS MAP = summary{"series"}{t$}
         DIM times$ = STR$(s{"times"}) + " times"
         IF s{"times"} = 1 THEN times$ = "once"
         PUSH(out, "  " + Hours$(s{"hours"}) + "  " + t$ + _
@@ -162,35 +166,36 @@ EXPORT FUNC REPORT$(summary, rate, currency$, top_n)
 ENDFUNC
 
 ' The summary as a workbook with the sheets Weeks, Months and Series.
-EXPORT FUNC WRITE_XLSX(summary, rate, path$)
-    DIM wb = XLSX.NEW()
-    DIM rows = [["Week", "Hours", "Cost (you)"]]
-    DIM weeks = summary{"weeks"}
-    DIM keys = SORT(MAP.KEYS(weeks))
-    DIM k = 0
+EXPORT FUNC WRITE_XLSX(summary AS MAP, rate AS DOUBLE, _
+    path$) AS DOUBLE
+    DIM wb AS MAP = XLSX.NEW()
+    DIM rows AS ARRAY = [["Week", "Hours", "Cost (you)"]]
+    DIM weeks AS MAP = summary{"weeks"}
+    DIM keys AS ARRAY = SORT(MAP.KEYS(weeks))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(keys) - 1
-        DIM wh = weeks{keys[k]}
+        DIM wh AS DOUBLE = weeks{keys[k]}
         PUSH(rows, [keys[k], wh, wh * rate])
     NEXT k
     XLSX.SHEET(wb, "Weeks", rows)
     rows = [["Month", "Hours", "Cost (you)"]]
-    DIM months = summary{"months"}
+    DIM months AS MAP = summary{"months"}
     keys = SORT(MAP.KEYS(months))
     FOR k = 0 TO LEN(keys) - 1
-        DIM mh = months{keys[k]}
+        DIM mh AS DOUBLE = months{keys[k]}
         PUSH(rows, [keys[k], mh, mh * rate])
     NEXT k
     XLSX.SHEET(wb, "Months", rows)
     rows = [["Series", "Times", "Hours", "Person hours", _
         "Cost (everyone)"]]
-    DIM top = TOP_SERIES(summary)
+    DIM top AS ARRAY = TOP_SERIES(summary)
     FOR k = 0 TO LEN(top) - 1
         DIM t$ = top[k]
-        DIM s = summary{"series"}{t$}
+        DIM s AS MAP = summary{"series"}{t$}
         PUSH(rows, [t$, s{"times"}, s{"hours"}, s{"person_hours"}, _
             s{"person_hours"} * rate])
     NEXT k
-    DIM sheet = XLSX.SHEET(wb, "Series", rows)
+    DIM sheet AS MAP = XLSX.SHEET(wb, "Series", rows)
     XLSX.COLUMN(sheet, "A", {"width": 30})
     RETURN XLSX.WRITE(path$, wb)
 ENDFUNC

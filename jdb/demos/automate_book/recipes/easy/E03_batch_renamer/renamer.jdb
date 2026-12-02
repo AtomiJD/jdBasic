@@ -9,7 +9,7 @@
 EXPORT MODULE RENAMER
 
 ' A file name that starts with a date such as 2026-10-01.
-EXPORT FUNC DATED(file_name$)
+EXPORT FUNC DATED(file_name$) AS BOOLEAN
     RETURN REGEX.MATCH("^\d{4}-\d{2}-\d{2}.*", file_name$)
 ENDFUNC
 
@@ -24,13 +24,14 @@ ENDFUNC
 
 ' A free file name in a folder: the name itself, or "name (2).ext",
 ' "name (3).ext" and so on. Names in taken count as used.
-EXPORT FUNC FREE_NAME$(folder$, file_name$, taken)
+EXPORT FUNC FREE_NAME$(folder$, file_name$, taken AS ARRAY)
     DIM candidate$ = PATH.JOIN$(folder$, file_name$)
-    DIM used = FILE.EXISTS(candidate$) ORELSE candidate$ IN taken
+    DIM used AS BOOLEAN = _
+        FILE.EXISTS(candidate$) ORELSE candidate$ IN taken
     IF NOT used THEN RETURN candidate$
     DIM ext$ = PATH.EXT$(file_name$)
     DIM stem$ = LEFT$(file_name$, LEN(file_name$) - LEN(ext$))
-    DIM n = 2
+    DIM n AS INTEGER = 2
     DO
         DIM numbered$ = stem$ + " (" + STR$(n) + ")" + ext$
         candidate$ = PATH.JOIN$(folder$, numbered$)
@@ -41,7 +42,7 @@ ENDFUNC
 
 ' TRUE when a file's extension is in the list; an empty list takes
 ' every file.
-FUNC Wanted(file_name$, extensions)
+FUNC Wanted(file_name$, extensions AS ARRAY) AS BOOLEAN
     IF LEN(extensions) = 0 THEN RETURN TRUE
     DIM ext$ = LCASE$(PATH.EXT$(file_name$))
     IF ext$ = "" THEN RETURN FALSE
@@ -51,16 +52,16 @@ ENDFUNC
 ' The renames for a folder: a map per file with "from", "to" and
 ' "new". Folders, hidden files, files outside the extensions and
 ' files whose name already starts with a date are left alone.
-EXPORT FUNC PLAN(folder$, pattern$, extensions)
-    DIM plan = []
-    DIM taken = []
-    DIM entries = SORT(FILE.LIST(PATH.JOIN$(folder$, "*")))
-    DIM k = 0
+EXPORT FUNC PLAN(folder$, pattern$, extensions AS ARRAY) AS ARRAY
+    DIM plan AS ARRAY = []
+    DIM taken AS ARRAY = []
+    DIM entries AS ARRAY = SORT(FILE.LIST(PATH.JOIN$(folder$, "*")))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(entries) - 1
         DIM file_name$ = entries[k]
         DIM from$ = PATH.JOIN$(folder$, file_name$)
-        DIM info = FILE.STAT(from$)
-        DIM skip = info{"is_dir"} ORELSE info{"hidden"}
+        DIM info AS MAP = FILE.STAT(from$)
+        DIM skip AS BOOLEAN = info{"is_dir"} ORELSE info{"hidden"}
         IF NOT skip ANDALSO Wanted(file_name$, extensions) THEN
             IF NOT DATED(file_name$) THEN
                 DIM day$ = LEFT$(info{"mtime"}, 10)
@@ -77,10 +78,10 @@ ENDFUNC
 
 ' Renames the files and prints a line for each; with dry_run it only
 ' prints them. Answers the number of files in the plan.
-EXPORT FUNC APPLY(plan, dry_run)
-    DIM k = 0
+EXPORT FUNC APPLY(plan AS ARRAY, dry_run AS BOOLEAN) AS INTEGER
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(plan) - 1
-        DIM r = plan[k]
+        DIM r AS MAP = plan[k]
         DIM old$ = PATH.BASENAME$(r{"from"})
         DIM new$ = r{"new"}
         IF dry_run THEN

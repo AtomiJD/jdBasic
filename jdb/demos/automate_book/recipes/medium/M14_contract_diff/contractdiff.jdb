@@ -14,29 +14,29 @@ IMPORT DOCX, TEXTDIFF
 DIM gLF$ = CHR$(10)
 
 ' The paragraphs of a Word file with text in them, trimmed.
-EXPORT FUNC PARAGRAPHS(path$)
+EXPORT FUNC PARAGRAPHS(path$) AS ARRAY
     IF NOT FILE.EXISTS(path$) THEN THROW "No such document: " + path$
-    DIM all = DOCX.PARAGRAPHS(path$)
-    DIM cleaned = SELECT(LAMBDA p$ -> _
+    DIM all AS ARRAY = DOCX.PARAGRAPHS(path$)
+    DIM cleaned AS ARRAY = SELECT(LAMBDA p$ -> _
         TRIM$(REPLACE$(p$, CHR$(13), "")), all)
     RETURN FILTER(LAMBDA p$ -> p$ <> "", cleaned)
 ENDFUNC
 
 ' How alike two paragraphs are, from 0 to 1, by their words.
-EXPORT FUNC LIKENESS(a$, b$)
+EXPORT FUNC LIKENESS(a$, b$) AS DOUBLE
     RETURN TEXTDIFF.RATIO(TEXTDIFF.TOKENS(a$), TEXTDIFF.TOKENS(b$))
 ENDFUNC
 
 ' The paragraphs outside the runs both versions share: [number, text]
 ' pairs of the old version (gone) and the new one (came), from 1.
-FUNC Unmatched(before, after)
-    DIM gone = []
-    DIM came = []
-    DIM ops = TEXTDIFF.OPCODES(before, after)
-    DIM k = 0
-    DIM i = 0
+FUNC Unmatched(before AS ARRAY, after AS ARRAY) AS ARRAY
+    DIM gone AS ARRAY = []
+    DIM came AS ARRAY = []
+    DIM ops AS ARRAY = TEXTDIFF.OPCODES(before, after)
+    DIM k AS INTEGER = 0
+    DIM i AS DOUBLE = 0
     FOR k = 0 TO LEN(ops) - 1
-        DIM op = ops[k]
+        DIM op AS MAP = ops[k]
         IF op{"tag"} <> "equal" THEN
             FOR i = op{"a1"} TO op{"a2"} - 1
                 DIM was$ = before[i]
@@ -51,7 +51,8 @@ FUNC Unmatched(before, after)
     RETURN [gone, came]
 ENDFUNC
 
-FUNC Change(kind$, old_no, new_no, before$, after$)
+FUNC Change(kind$, old_no AS DOUBLE, new_no AS DOUBLE, before$, _
+    after$) AS MAP
     DIM c AS MAP
     c{"kind"} = kind$
     c{"old_no"} = old_no
@@ -70,24 +71,25 @@ ENDFUNC
 ' "old_no" and "new_no" (0 when there is none), "old", "new" and, for
 ' a changed one, "marked" with [-removed-] and {+added+} words. A pair
 ' at least as alike as similar (0.6) counts as one changed paragraph.
-EXPORT FUNC COMPARE(before, after, similar = 0.6)
-    DIM parts = Unmatched(before, after)
-    DIM gone = parts[0]
-    DIM came = parts[1]
-    DIM used = ZEROS(LEN(came))
-    DIM out = []
-    DIM g = 0
-    DIM c = 0
+EXPORT FUNC COMPARE(before AS ARRAY, after AS ARRAY, _
+    similar AS DOUBLE = 0.6) AS ARRAY
+    DIM parts AS ARRAY = Unmatched(before, after)
+    DIM gone AS ARRAY = parts[0]
+    DIM came AS ARRAY = parts[1]
+    DIM used AS ARRAY = ZEROS(LEN(came))
+    DIM out AS ARRAY = []
+    DIM g AS INTEGER = 0
+    DIM c AS INTEGER = 0
     FOR g = 0 TO LEN(gone) - 1
-        DIM gp = gone[g]
+        DIM gp AS ARRAY = gone[g]
         DIM g_text$ = gp[1]
-        DIM best = -1
-        DIM best_score = 0.0
+        DIM best AS DOUBLE = -1
+        DIM best_score AS DOUBLE = 0.0
         FOR c = 0 TO LEN(came) - 1
             IF used[c] = 0 THEN
-                DIM cp = came[c]
+                DIM cp AS ARRAY = came[c]
                 DIM c_text$ = cp[1]
-                DIM score = LIKENESS(g_text$, c_text$)
+                DIM score AS DOUBLE = LIKENESS(g_text$, c_text$)
                 IF score > best_score THEN
                     best_score = score
                     best = c
@@ -96,11 +98,11 @@ EXPORT FUNC COMPARE(before, after, similar = 0.6)
         NEXT c
         IF best >= 0 ANDALSO best_score >= similar THEN
             used[best] = 1
-            DIM hit = came[best]
+            DIM hit AS ARRAY = came[best]
             DIM hit_text$ = hit[1]
             DIM kind$ = "changed"
             IF hit_text$ = g_text$ THEN kind$ = "moved"
-            DIM pair = Change(kind$, gp[0], hit[0], g_text$, _
+            DIM pair AS MAP = Change(kind$, gp[0], hit[0], g_text$, _
                 hit_text$)
             PUSH(out, pair)
         ELSE
@@ -109,7 +111,7 @@ EXPORT FUNC COMPARE(before, after, similar = 0.6)
     NEXT g
     FOR c = 0 TO LEN(came) - 1
         IF used[c] = 0 THEN
-            DIM left_over = came[c]
+            DIM left_over AS ARRAY = came[c]
             DIM new_text$ = left_over[1]
             PUSH(out, Change("added", 0, left_over[0], "", new_text$))
         ENDIF
@@ -119,20 +121,21 @@ ENDFUNC
 
 ' The place of a change in the new version; a removed paragraph sits
 ' just before the new place of its old number.
-FUNC OrderKey(c)
+FUNC OrderKey(c AS MAP) AS DOUBLE
     IF c{"new_no"} > 0 THEN RETURN c{"new_no"}
     RETURN c{"old_no"} - 0.5
 ENDFUNC
 
-FUNC SortChanges(changes)
-    DIM keys = SELECT(LAMBDA c -> OrderKey(c), changes)
+FUNC SortChanges(changes AS ARRAY) AS ARRAY
+    DIM keys AS ARRAY = SELECT(LAMBDA c -> OrderKey(c), changes)
     RETURN SELECT(LAMBDA USE(changes) i -> changes[i], GRADE(keys))
 ENDFUNC
 
 ' How many changes of each kind there are.
-EXPORT FUNC SUMMARY(changes)
-    DIM s = {"changed": 0, "added": 0, "removed": 0, "moved": 0}
-    DIM k = 0
+EXPORT FUNC SUMMARY(changes AS ARRAY) AS MAP
+    DIM s AS MAP = _
+        {"changed": 0, "added": 0, "removed": 0, "moved": 0}
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(changes) - 1
         DIM kind$ = changes[k]{"kind"}
         s{kind$} = s{kind$} + 1
@@ -141,7 +144,7 @@ EXPORT FUNC SUMMARY(changes)
 ENDFUNC
 
 ' The title line of one change, such as "Paragraph 4 changed".
-EXPORT FUNC TITLE$(c)
+EXPORT FUNC TITLE$(c AS MAP)
     DIM kind$ = c{"kind"}
     DIM was$ = "Paragraph " + STR$(c{"old_no"})
     DIM now_at$ = "Paragraph " + STR$(c{"new_no"})
@@ -153,15 +156,15 @@ EXPORT FUNC TITLE$(c)
 ENDFUNC
 
 ' The report as plain text.
-EXPORT FUNC REPORT$(changes)
-    DIM s = SUMMARY(changes)
-    DIM out = []
+EXPORT FUNC REPORT$(changes AS ARRAY)
+    DIM s AS MAP = SUMMARY(changes)
+    DIM out AS ARRAY = []
     DIM head$ = STR$(s{"changed"}) + " changed, " + STR$(s{"added"})
     head$ = head$ + " added, " + STR$(s{"removed"}) + " removed, "
     PUSH(out, head$ + STR$(s{"moved"}) + " moved")
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(changes) - 1
-        DIM c = changes[k]
+        DIM c AS MAP = changes[k]
         PUSH(out, "")
         PUSH(out, TITLE$(c))
         IF c{"kind"} = "changed" THEN
@@ -179,19 +182,20 @@ ENDFUNC
 ' with the text before and after.
 EXPORT FUNC REPORT_DOCX(changes, old_name$, new_name$, _
     path$)
-    DIM doc = DOCX.NEW()
+    DIM doc AS MAP = DOCX.NEW()
     DOCX.LANGUAGE(doc, "en-US")
     DOCX.TITLE(doc, "Changes " + old_name$ + " to " + new_name$)
     DOCX.HEADING(doc, "What changed")
     DIM from$ = "From *" + old_name$ + "* to *" + new_name$ + "*."
     DOCX.PARAGRAPH(doc, from$)
-    DIM s = SUMMARY(changes)
-    DIM kinds = ["changed", "added", "removed", "moved"]
-    DIM counts = SELECT(LAMBDA USE(s) k$ -> STR$(s{k$}), kinds)
+    DIM s AS MAP = SUMMARY(changes)
+    DIM kinds AS ARRAY = ["changed", "added", "removed", "moved"]
+    DIM counts AS ARRAY = _
+        SELECT(LAMBDA USE(s) k$ -> STR$(s{k$}), kinds)
     DOCX.TABLE(doc, [kinds, counts])
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(changes) - 1
-        DIM c = changes[k]
+        DIM c AS VARIANT = changes[k]
         DOCX.HEADING(doc, TITLE$(c), 2)
         IF c{"old"} <> "" ANDALSO c{"kind"} <> "moved" THEN
             DOCX.PARAGRAPH(doc, "**Before:** " + c{"old"})

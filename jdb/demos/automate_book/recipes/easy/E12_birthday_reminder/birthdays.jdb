@@ -12,17 +12,17 @@ EXPORT MODULE BIRTHDAYS
 
 IMPORT DT, ICAL, WORKCONF
 
-FUNC Part(date$, from, n)
+FUNC Part(date$, from AS DOUBLE, n AS DOUBLE) AS INTEGER
     RETURN CINT(MID$(date$, from, n))
 ENDFUNC
 
 ' TRUE for a date written as YYYY-MM-DD that is on the calendar.
-EXPORT FUNC IS_DATE(date$)
+EXPORT FUNC IS_DATE(date$) AS BOOLEAN
     IF NOT REGEX.MATCH("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", date$) THEN
         RETURN FALSE
     ENDIF
-    DIM mo = Part(date$, 5, 2)
-    DIM dd = Part(date$, 8, 2)
+    DIM mo AS DOUBLE = Part(date$, 5, 2)
+    DIM dd AS DOUBLE = Part(date$, 8, 2)
     IF mo < 1 ORELSE mo > 12 THEN RETURN FALSE
     RETURN dd >= 1 ANDALSO dd <= DT.DAYS_IN(Part(date$, 0, 4), mo)
 ENDFUNC
@@ -31,10 +31,10 @@ ENDFUNC
 ' "31.10.1990 is not a date (write 1990-10-31)".
 EXPORT FUNC NOT_A_DATE$(date$)
     DIM german$ = "^([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{4})$"
-    DIM dotted = REGEX.FINDALL(german$, date$)
+    DIM dotted AS ARRAY = REGEX.FINDALL(german$, date$)
     DIM hint$ = "write it as YYYY-MM-DD"
     IF LEN(dotted) = 1 THEN
-        DIM d = dotted[0]
+        DIM d AS ARRAY = dotted[0]
         DIM mo$ = RIGHT$("0" + d[1], 2)
         DIM dd$ = RIGHT$("0" + d[0], 2)
         hint$ = "write " + d[2] + "-" + mo$ + "-" + dd$
@@ -42,7 +42,7 @@ EXPORT FUNC NOT_A_DATE$(date$)
     RETURN date$ + " is not a date (" + hint$ + ")"
 ENDFUNC
 
-FUNC DateCell$(cell$, who$, problems)
+FUNC DateCell$(cell$, who$, problems AS ARRAY)
     IF cell$ = "" ORELSE IS_DATE(cell$) THEN RETURN cell$
     PUSH(problems, who$ + ": " + NOT_A_DATE$(cell$))
     RETURN ""
@@ -52,13 +52,13 @@ ENDFUNC
 ' anniversary (dates as YYYY-MM-DD, an empty cell for none). A cell
 ' that is not a date is left empty, and what is wrong with it goes
 ' into the list problems.
-EXPORT FUNC CONTACTS(path$, problems)
-    DIM kinds = ["STRING", "STRING", "STRING"]
-    DIM rows = WORKCONF.READ_CSV(path$, ",", TRUE, kinds)
-    DIM out = []
-    DIM k = 0
+EXPORT FUNC CONTACTS(path$, problems AS ARRAY) AS ARRAY
+    DIM kinds AS ARRAY = ["STRING", "STRING", "STRING"]
+    DIM rows AS ARRAY = WORKCONF.READ_CSV(path$, ",", TRUE, kinds)
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rows) - 1
-        DIM r = rows[k]
+        DIM r AS ARRAY = rows[k]
         DIM anniv$ = ""
         IF LEN(r) > 2 THEN anniv$ = TRIM$(r[2])
         DIM who$ = TRIM$(r[0])
@@ -72,29 +72,30 @@ ENDFUNC
 
 ' The day of a yearly date in a given year; 29 February moves to the
 ' 28th in common years.
-FUNC DayIn(yr, date$)
-    DIM mo = Part(date$, 5, 2)
-    DIM dd = Part(date$, 8, 2)
+FUNC DayIn(yr AS DOUBLE, date$) AS DOUBLE
+    DIM mo AS DOUBLE = Part(date$, 5, 2)
+    DIM dd AS DOUBLE = Part(date$, 8, 2)
     IF mo = 2 ANDALSO dd = 29 ANDALSO NOT DT.IS_LEAP(yr) THEN dd = 28
     RETURN DT.MAKE(yr, mo, dd)
 ENDFUNC
 
 ' The next day on or after today$ that a yearly date comes back.
-EXPORT FUNC NEXT_DATE(date$, today$)
-    DIM today = DT.PARSE(today$)
-    DIM yr = Part(today$, 0, 4)
-    DIM on_day = DayIn(yr, date$)
+EXPORT FUNC NEXT_DATE(date$, today$) AS DOUBLE
+    DIM today AS DOUBLE = DT.PARSE(today$)
+    DIM yr AS DOUBLE = Part(today$, 0, 4)
+    DIM on_day AS DOUBLE = DayIn(yr, date$)
     IF on_day < today THEN on_day = DayIn(yr + 1, date$)
     RETURN on_day
 ENDFUNC
 
-SUB AddEvent(out, who$, what$, date$, today$, horizon)
+SUB AddEvent(out AS ARRAY, who$, what$, date$, today$, _
+    horizon AS DOUBLE)
     IF date$ = "" THEN RETURN
-    DIM on_day = NEXT_DATE(date$, today$)
-    DIM n_days = DT.DIFF(DT.PARSE(today$), on_day, "days")
+    DIM on_day AS DOUBLE = NEXT_DATE(date$, today$)
+    DIM n_days AS DOUBLE = DT.DIFF(DT.PARSE(today$), on_day, "days")
     IF n_days > horizon THEN RETURN
     DIM when$ = DT.FMT$(on_day, "%Y-%m-%d")
-    DIM years = Part(when$, 0, 4) - Part(date$, 0, 4)
+    DIM years AS DOUBLE = Part(when$, 0, 4) - Part(date$, 0, 4)
     PUSH(out, {"date": when$, "in_days": n_days, "name": who$, _
         "what": what$, "years": years})
 ENDSUB
@@ -102,27 +103,28 @@ ENDSUB
 ' The birthdays and anniversaries from today$ to horizon days later,
 ' the nearest first: maps with "date", "in_days", "name", "what" and
 ' "years".
-EXPORT FUNC UPCOMING(people, today$, horizon)
-    DIM found = []
-    DIM k = 0
+EXPORT FUNC UPCOMING(people AS ARRAY, today$, _
+    horizon AS DOUBLE) AS ARRAY
+    DIM found AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(people) - 1
-        DIM p = people[k]
+        DIM p AS MAP = people[k]
         AddEvent(found, p{"name"}, "birthday", p{"birthday"}, _
             today$, horizon)
         AddEvent(found, p{"name"}, "anniversary", p{"anniversary"}, _
             today$, horizon)
     NEXT k
     IF LEN(found) = 0 THEN RETURN found
-    DIM waits = SELECT(LAMBDA e -> e{"in_days"}, found)
-    DIM order = GRADE(waits)
+    DIM waits AS ARRAY = SELECT(LAMBDA e -> e{"in_days"}, found)
+    DIM order AS ARRAY = GRADE(waits)
     RETURN SELECT(LAMBDA USE(found) i -> found[i], order)
 ENDFUNC
 
 ' One line for an entry, such as
 ' "Sat 03 Oct  Ann Miller turns 41 (in 2 days)".
-EXPORT FUNC ENTRY$(e)
+EXPORT FUNC ENTRY$(e AS MAP)
     DIM when$ = DT.FMT$(DT.PARSE(e{"date"}), "%a %d %b")
-    DIM n = e{"in_days"}
+    DIM n AS DOUBLE = e{"in_days"}
     DIM soon$ = "today"
     IF n = 1 THEN soon$ = "tomorrow"
     IF n > 1 THEN soon$ = "in " + STR$(n) + " days"
@@ -133,9 +135,10 @@ EXPORT FUNC ENTRY$(e)
     RETURN when$ + "  " + what$ + " (" + soon$ + ")"
 ENDFUNC
 
-FUNC AddYearly(cal, title$, date$, today$)
+FUNC AddYearly(cal AS DOUBLE, title$, date$, today$) AS INTEGER
     IF date$ = "" THEN RETURN 0
-    DIM ev = ICAL.ADDALLDAY(cal, title$, NEXT_DATE(date$, today$))
+    DIM ev AS DOUBLE = _
+        ICAL.ADDALLDAY(cal, title$, NEXT_DATE(date$, today$))
     DIM rule$ = "FREQ=YEARLY"
     IF MID$(date$, 5, 5) = "02-29" THEN
         rule$ = "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1"
@@ -146,12 +149,12 @@ ENDFUNC
 
 ' A calendar file with a yearly all-day event for every birthday and
 ' anniversary, starting from its next date. Answers the event count.
-EXPORT FUNC CALENDAR(people, today$, path$)
-    DIM cal = ICAL.NEW()
-    DIM n = 0
-    DIM k = 0
+EXPORT FUNC CALENDAR(people AS ARRAY, today$, path$) AS DOUBLE
+    DIM cal AS DOUBLE = ICAL.NEW()
+    DIM n AS DOUBLE = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(people) - 1
-        DIM p = people[k]
+        DIM p AS MAP = people[k]
         DIM who$ = p{"name"}
         n = n + AddYearly(cal, "Birthday: " + who$, p{"birthday"}, _
             today$)

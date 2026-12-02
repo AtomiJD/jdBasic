@@ -13,15 +13,16 @@ IMPORT DOCX, MAIL
 
 ' The contacts of a sheet: one map per row from the column names in
 ' lower case to the cell texts. Rows without any text are left out.
-EXPORT FUNC CONTACTS(rows)
-    DIM out = []
+EXPORT FUNC CONTACTS(rows AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
     IF LEN(rows) = 0 THEN RETURN out
-    DIM keys = SELECT(LAMBDA h -> LCASE$(TRIM$("" + h)), rows[0])
-    DIM k = 0
-    DIM c = 0
+    DIM keys AS ARRAY = _
+        SELECT(LAMBDA h -> LCASE$(TRIM$("" + h)), rows[0])
+    DIM k AS INTEGER = 0
+    DIM c AS INTEGER = 0
     FOR k = 1 TO LEN(rows) - 1
         DIM person AS MAP
-        DIM filled = FALSE
+        DIM filled AS BOOLEAN = FALSE
         FOR c = 0 TO LEN(keys) - 1
             DIM cell$ = ""
             IF c < LEN(rows[k]) THEN _
@@ -36,7 +37,7 @@ ENDFUNC
 
 ' A cell as text; whole numbers without a decimal point, a date the
 ' way a letter writes it.
-FUNC CellText$(v)
+FUNC CellText$(v AS VARIANT)
     IF TYPEOF(v) = "STRING" THEN
         DIM iso$ = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         IF NOT REGEX.MATCH(iso$, v) THEN RETURN v
@@ -50,9 +51,9 @@ ENDFUNC
 
 ' The placeholders of the template that no column of the contacts
 ' fills.
-EXPORT FUNC UNFILLED(template$, contacts)
+EXPORT FUNC UNFILLED(template$, contacts AS ARRAY) AS ARRAY
     IF LEN(contacts) = 0 THEN RETURN []
-    DIM first = contacts[0]
+    DIM first AS MAP = contacts[0]
     RETURN FILTER(LAMBDA USE(first) nm$ -> _
         NOT MAP.EXISTS(first, LCASE$(nm$)), _
         DOCX.PLACEHOLDERS(template$))
@@ -60,19 +61,19 @@ ENDFUNC
 
 ' The placeholders of a text as pairs of the placeholder as written,
 ' such as "{{ Name }}", and the column it names in lower case.
-FUNC Marks(text$)
-    DIM found = REGEX.FINDALL("(\{\{([^{}]*)\}\})", text$)
+FUNC Marks(text$) AS ARRAY
+    DIM found AS ARRAY = REGEX.FINDALL("(\{\{([^{}]*)\}\})", text$)
     RETURN SELECT(LAMBDA f -> [f[0], LCASE$(TRIM$(f[1]))], found)
 ENDFUNC
 
 ' A text with its placeholders filled from the contact. As in the
 ' template, {{Name}} and {{ name }} both name the column name.
-EXPORT FUNC FILL$(text$, person)
+EXPORT FUNC FILL$(text$, person AS MAP)
     DIM out$ = text$
-    DIM marks = Marks(text$)
-    DIM k = 0
+    DIM marks AS ARRAY = Marks(text$)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(marks) - 1
-        DIM mark = marks[k]
+        DIM mark AS ARRAY = marks[k]
         DIM key$ = mark[1]
         IF MAP.EXISTS(person, key$) THEN
             out$ = REPLACE$(out$, mark[0], person{key$})
@@ -83,16 +84,16 @@ ENDFUNC
 
 ' The placeholders of a text, such as the subject of the mail, that no
 ' column of the contacts fills.
-EXPORT FUNC UNFILLED_TEXT(text$, contacts)
+EXPORT FUNC UNFILLED_TEXT(text$, contacts AS ARRAY) AS ARRAY
     IF LEN(contacts) = 0 THEN RETURN []
-    DIM first = contacts[0]
-    DIM names = SELECT(LAMBDA mk -> mk[1], Marks(text$))
+    DIM first AS MAP = contacts[0]
+    DIM names AS ARRAY = SELECT(LAMBDA mk -> mk[1], Marks(text$))
     RETURN FILTER(LAMBDA USE(first) nm$ -> _
         NOT MAP.EXISTS(first, nm$), names)
 ENDFUNC
 
 ' A file name from the pattern, without characters Windows forbids.
-EXPORT FUNC FILE_NAME$(pattern$, person)
+EXPORT FUNC FILE_NAME$(pattern$, person AS MAP)
     DIM t$ = TRIM$(FILL$(pattern$, person))
     t$ = REGEX.REPLACE$("[<>:\x22/\\|?*]", t$, "_")
     IF t$ = "" THEN t$ = "letter"
@@ -101,10 +102,10 @@ ENDFUNC
 
 ' Writes the letter of one contact, matching placeholders in any
 ' case; answers the number of placeholders filled.
-EXPORT FUNC WRITE(template$, path$, person)
+EXPORT FUNC WRITE(template$, path$, person AS MAP) AS DOUBLE
     DIM values AS MAP
-    DIM wanted = DOCX.PLACEHOLDERS(template$)
-    DIM k = 0
+    DIM wanted AS ARRAY = DOCX.PLACEHOLDERS(template$)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(wanted) - 1
         DIM key$ = LCASE$(wanted[k])
         IF MAP.EXISTS(person, key$) THEN
@@ -116,8 +117,9 @@ ENDFUNC
 
 ' The mail that goes with a letter; subject and text are filled from
 ' the contact like the template.
-EXPORT FUNC MAIL_FOR(person, sender$, subject$, body$, attachment$)
-    DIM m = MAIL.MESSAGE(sender$, person{"email"}, _
+EXPORT FUNC MAIL_FOR(person AS MAP, sender$, subject$, body$, _
+    attachment$) AS MAP
+    DIM m AS MAP = MAIL.MESSAGE(sender$, person{"email"}, _
         FILL$(subject$, person))
     MAIL.PLAIN(m, FILL$(body$, person))
     MAIL.ATTACH(m, attachment$)
@@ -127,7 +129,7 @@ ENDFUNC
 ' A template to start from, with the placeholders the sample contact
 ' list fills.
 EXPORT SUB SAMPLE_TEMPLATE(path$)
-    DIM doc = DOCX.NEW()
+    DIM doc AS MAP = DOCX.NEW()
     DOCX.LANGUAGE(doc, "en-GB")
     DOCX.PARAGRAPH(doc, "{{name}}")
     DOCX.PARAGRAPH(doc, "{{company}}")

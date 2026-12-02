@@ -19,13 +19,13 @@ EXPORT MODULE OUTBOX
 IMPORT WORKCONF, MAIL, VAULT, OFFICEKIT
 
 ' The outbox folder, [mail] outbox in work.conf.
-EXPORT FUNC FOLDER$(cfg)
+EXPORT FUNC FOLDER$(cfg AS MAP)
     DIM home$ = "~/Documents/AutomateWork/outbox"
     RETURN WORKCONF.FOLDER$(cfg, "mail.outbox", home$)
 ENDFUNC
 
 ' The sender: [mail] from, else the user's name and address.
-EXPORT FUNC FROM$(cfg)
+EXPORT FUNC FROM$(cfg AS MAP)
     DIM from$ = WORKCONF.VALUE(cfg, "mail.from", "")
     IF from$ <> "" THEN RETURN from$
     DIM who$ = WORKCONF.VALUE(cfg, "user.name", "")
@@ -35,7 +35,7 @@ EXPORT FUNC FROM$(cfg)
 ENDFUNC
 
 ' The server map MAIL.SEND and MAIL.COMMAND take.
-EXPORT FUNC SERVER(cfg, password$)
+EXPORT FUNC SERVER(cfg AS MAP, password$) AS MAP
     DIM s AS MAP
     s{"url"} = WORKCONF.VALUE(cfg, "mail.server", "")
     s{"user"} = WORKCONF.VALUE(cfg, "mail.user", "")
@@ -47,7 +47,7 @@ ENDFUNC
 
 ' Writes a message into the outbox under file_name$; answers its path.
 ' A message without a sender address is refused before it is written.
-EXPORT FUNC PUT$(msg, cfg, file_name$)
+EXPORT FUNC PUT$(msg AS MAP, cfg AS MAP, file_name$)
     DIM from$ = ""
     IF MAP.EXISTS(msg, "from") THEN from$ = msg{"from"}
     IF INSTR(from$, "@") < 0 THEN
@@ -61,17 +61,17 @@ EXPORT FUNC PUT$(msg, cfg, file_name$)
 ENDFUNC
 
 ' The messages waiting in the outbox, sorted by name.
-EXPORT FUNC PENDING(cfg)
+EXPORT FUNC PENDING(cfg AS MAP) AS ARRAY
     DIM folder$ = FOLDER$(cfg)
     IF NOT FILE.ISDIR(folder$) THEN RETURN []
-    DIM names = SORT(FILE.LIST(PATH.JOIN$(folder$, "*.eml")))
+    DIM names AS ARRAY = SORT(FILE.LIST(PATH.JOIN$(folder$, "*.eml")))
     RETURN SELECT(LAMBDA USE(folder$) n$ -> _
         PATH.JOIN$(folder$, n$), names)
 ENDFUNC
 
 ' How the outbox is sent: "smtp" (the default, through [mail] server)
 ' or "outlook" (through classic Outlook), from [mail] send_with.
-EXPORT FUNC SENDS_WITH$(cfg)
+EXPORT FUNC SENDS_WITH$(cfg AS MAP)
     RETURN LCASE$(WORKCONF.VALUE(cfg, "mail.send_with", "smtp"))
 ENDFUNC
 
@@ -79,7 +79,7 @@ ENDFUNC
 ' stored it there as AutomateWork/mail, otherwise asked for without
 ' showing what you type. Nothing is written down, and Outlook needs
 ' none.
-EXPORT FUNC ASK$(cfg)
+EXPORT FUNC ASK$(cfg AS MAP)
     IF WORKCONF.FLAG("dry-run") THEN RETURN ""
     IF SENDS_WITH$(cfg) = "outlook" THEN RETURN ""
     IF LEN(PENDING(cfg)) = 0 THEN RETURN ""
@@ -90,9 +90,9 @@ ENDFUNC
 
 ' What a send would do: one line per message in the outbox, nothing
 ' sent. Answers {"sent": 0, "failed": []}, as a send that sent nothing.
-EXPORT FUNC DRY_SEND(cfg)
-    DIM files = PENDING(cfg)
-    DIM k = 0
+EXPORT FUNC DRY_SEND(cfg AS MAP) AS MAP
+    DIM files AS ARRAY = PENDING(cfg)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(files) - 1
         DIM name$ = PATH.BASENAME$(files[k])
         PRINT "would send "; name$; " ("; SENDS_WITH$(cfg); ")"
@@ -102,10 +102,10 @@ EXPORT FUNC DRY_SEND(cfg)
 ENDFUNC
 
 ' The curl arguments that send one .eml file of the outbox.
-EXPORT FUNC SEND_ARGS(path$, server, config_path$)
-    DIM parsed = MAIL.PARSEFILE(path$)
+EXPORT FUNC SEND_ARGS(path$, server AS MAP, config_path$) AS ARRAY
+    DIM parsed AS MAP = MAIL.PARSEFILE(path$)
     DIM msg AS MAP
-    DIM from = parsed{"from"}
+    DIM from AS VARIANT = parsed{"from"}
     IF TYPEOF(from) = "ARRAY" THEN from = from[0]
     msg{"from"} = from
     msg{"to"} = parsed{"to"}
@@ -116,10 +116,10 @@ ENDFUNC
 
 ' Sends every message of the outbox and moves each one that went out
 ' into outbox/sent. Answers {"sent": n, "failed": [lines]}.
-EXPORT FUNC SEND_ALL(cfg, password$)
+EXPORT FUNC SEND_ALL(cfg AS MAP, password$) AS MAP
     IF WORKCONF.FLAG("dry-run") THEN RETURN DRY_SEND(cfg)
     IF SENDS_WITH$(cfg) = "outlook" THEN RETURN SEND_OUTLOOK(cfg)
-    DIM server = SERVER(cfg, password$)
+    DIM server AS MAP = SERVER(cfg, password$)
     DIM sent_dir$ = PATH.JOIN$(FOLDER$(cfg), "sent")
     MKDIR sent_dir$
     DIM config_path$ = MKTEMP$("outbox") + ".txt"
@@ -127,13 +127,13 @@ EXPORT FUNC SEND_ALL(cfg, password$)
     DIM secret$ = server{"user"} + ":" + password$
     secret$ = REPLACE$(REPLACE$(secret$, "\", "\\"), q$, "\" + q$)
     TXTWRITER config_path$, "user = " + q$ + secret$ + q$ + CHR$(10)
-    DIM files = PENDING(cfg)
-    DIM failed = []
-    DIM n = 0
-    DIM k = 0
+    DIM files AS ARRAY = PENDING(cfg)
+    DIM failed AS ARRAY = []
+    DIM n AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(files) - 1
-        DIM args = SEND_ARGS(files[k], server, config_path$)
-        DIM r = OS.EXEC("curl", args)
+        DIM args AS ARRAY = SEND_ARGS(files[k], server, config_path$)
+        DIM r AS MAP = OS.EXEC("curl", args)
         IF r{"exit_code"} = 0 THEN
             FILE.MOVE(files[k], sent_dir$, TRUE)
             n = n + 1
@@ -143,7 +143,7 @@ EXPORT FUNC SEND_ALL(cfg, password$)
             ' curl 67: the server refused the password. Each further try
             ' is one more failed login, and many servers lock the account.
             IF r{"exit_code"} = 67 THEN
-                DIM rest = 0
+                DIM rest AS DOUBLE = 0
                 FOR rest = k + 1 TO LEN(files) - 1
                     PUSH(failed, PATH.BASENAME$(files[rest]) + _
                         ": not tried, the password was refused")
@@ -159,21 +159,21 @@ ENDFUNC
 ' Sends every message of the outbox through classic Outlook, from the
 ' account Outlook uses, and moves each one that went out into
 ' outbox/sent. Answers {"sent": n, "failed": [lines]}.
-EXPORT FUNC SEND_OUTLOOK(cfg)
+EXPORT FUNC SEND_OUTLOOK(cfg AS MAP) AS MAP
     IF WORKCONF.FLAG("dry-run") THEN RETURN DRY_SEND(cfg)
-    DIM files = PENDING(cfg)
-    DIM failed = []
-    DIM n = 0
+    DIM files AS ARRAY = PENDING(cfg)
+    DIM failed AS ARRAY = []
+    DIM n AS INTEGER = 0
     IF LEN(files) = 0 THEN RETURN {"sent": n, "failed": failed}
     DIM sent_dir$ = PATH.JOIN$(FOLDER$(cfg), "sent")
     MKDIR sent_dir$
     DIM temp$ = MKTEMP$("outlook")
-    DIM ol = CREATEOBJECT("Outlook.Application")
-    DIM k = 0
+    DIM ol AS VARIANT = CREATEOBJECT("Outlook.Application")
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(files) - 1
         DIM path$ = files[k]
         TRY
-            DIM parsed = MAIL.PARSEFILE(path$)
+            DIM parsed AS MAP = MAIL.PARSEFILE(path$)
             OFFICEKIT.OUTLOOK_SEND(ol, parsed, temp$)
             FILE.MOVE(path$, sent_dir$, TRUE)
             n = n + 1

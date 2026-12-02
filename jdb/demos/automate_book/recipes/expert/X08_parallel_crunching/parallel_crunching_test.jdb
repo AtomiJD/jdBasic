@@ -7,24 +7,24 @@ IMPORT TESTKIT, CRUNCH
 DIM LF$ = CHR$(10)
 DIM folder$ = MKTEMP$("crunchtest")
 MKDIR folder$
-DIM cats = ["hotel", "meals", "taxi", "train"]
+DIM cats AS ARRAY = ["hotel", "meals", "taxi", "train"]
 DIM want AS MAP
-DIM k = 0
+DIM k AS INTEGER = 0
 FOR k = 0 TO LEN(cats) - 1
     DIM c$ = cats[k]
     want{c$} = 0
 NEXT k
-DIM want_rows = 0
-DIM want_total = 0
-DIM want_bad = 0
-DIM n_files = 400
-DIM f = 0
-DIM j = 0
+DIM want_rows AS INTEGER = 0
+DIM want_total AS DOUBLE = 0
+DIM want_bad AS INTEGER = 0
+DIM n_files AS INTEGER = 400
+DIM f AS INTEGER = 0
+DIM j AS INTEGER = 0
 FOR f = 0 TO n_files - 1
     DIM body$ = "date;category;amount" + LF$
     FOR j = 0 TO 9
         DIM cat$ = cats[(f + j) MOD 4]
-        DIM cents = ((f * 37 + j * 11) MOD 9000) + 100
+        DIM cents AS DOUBLE = ((f * 37 + j * 11) MOD 9000) + 100
         body$ = body$ + "2026-09-" + RIGHT$("0" + STR$(1 + j), 2) + ";"
         body$ = body$ + cat$ + ";" + CRUNCH.MONEY$(cents) + LF$
         want{cat$} = want{cat$} + cents
@@ -40,7 +40,7 @@ FOR f = 0 TO n_files - 1
 NEXT f
 
 
-FUNC Summary(path$)
+FUNC Summary(path$) AS VARIANT
     RETURN CRUNCH.SUMMARY$(path$, ";")
 ENDFUNC
 
@@ -78,20 +78,20 @@ KILL words$
 RMDIR odd_dir$
 
 TESTKIT.SUITE("one core and many")
-DIM files = CRUNCH.FILES(folder$)
+DIM files AS ARRAY = CRUNCH.FILES(folder$)
 TESTKIT.EQ(LEN(files), n_files, "every export is found")
-DIM one_core = CRUNCH.SERIAL(files, ";")
-DIM serial = one_core{"texts"}
-DIM run = CRUNCH.PARALLEL(files, ";", 8, 30000)
-DIM many = run{"texts"}
+DIM one_core AS MAP = CRUNCH.SERIAL(files, ";")
+DIM serial AS ARRAY = one_core{"texts"}
+DIM run AS MAP = CRUNCH.PARALLEL(files, ";", 8, 30000)
+DIM many AS ARRAY = run{"texts"}
 TESTKIT.EQ(LEN(run{"failed"}), 0, "nothing failed")
 TESTKIT.EQ(JOIN(many, LF$), JOIN(serial, LF$), "the same lines")
-DIM totals = CRUNCH.MERGE(many)
+DIM totals AS MAP = CRUNCH.MERGE(many)
 TESTKIT.EQ(totals{"files"}, n_files, "all files added")
 TESTKIT.EQ(totals{"rows"}, want_rows, "all rows")
 TESTKIT.EQ(totals{"bad"}, want_bad, "unreadable lines counted")
 TESTKIT.EQ(totals{"cents"}, want_total, "the total")
-DIM by = totals{"by"}
+DIM by AS MAP = totals{"by"}
 TESTKIT.EQ(by{"hotel"}, want{"hotel"}, "hotel")
 TESTKIT.EQ(by{"train"}, want{"train"}, "train")
 DIM csv$ = CRUNCH.REPORT_CSV$(totals, ";")
@@ -101,15 +101,15 @@ TESTKIT.ISTRUE(INSTR(csv$, "total;" + CRUNCH.MONEY$(want_total)) >= 0, _
 TESTKIT.SUITE("a file that is no export")
 MKDIR PATH.JOIN$(folder$, "a folder.csv")
 TXTWRITER PATH.JOIN$(folder$, "zz notes.csv"), "Notes for Lena" + LF$
-DIM files2 = CRUNCH.FILES(folder$)
-DIM run2 = CRUNCH.PARALLEL(files2, ";", 4, 30000)
+DIM files2 AS ARRAY = CRUNCH.FILES(folder$)
+DIM run2 AS MAP = CRUNCH.PARALLEL(files2, ";", 4, 30000)
 TESTKIT.EQ(LEN(files2), n_files + 1, "a folder is not a file")
 TESTKIT.EQ(LEN(run2{"failed"}), 1, "one file failed")
 TESTKIT.ISTRUE(STARTSWITH(run2{"failed"}[0], "zz notes.csv"), "by name")
-DIM totals2 = CRUNCH.MERGE(run2{"texts"})
+DIM totals2 AS MAP = CRUNCH.MERGE(run2{"texts"})
 TESTKIT.EQ(totals2{"files"}, n_files, "the others are still added")
 TESTKIT.EQ(totals2{"cents"}, want_total, "with the same total")
-DIM one2 = CRUNCH.SERIAL(files2, ";")
+DIM one2 AS MAP = CRUNCH.SERIAL(files2, ";")
 TESTKIT.EQARRAY(one2{"failed"}, run2{"failed"}, "one core reports it the same")
 TESTKIT.EQ(CRUNCH.WORKERS(3), 3, "a worker count is kept")
 TESTKIT.ISTRUE(CRUNCH.WORKERS(0) >= 1, "0 means one per core")

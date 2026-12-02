@@ -9,7 +9,7 @@
 
 IMPORT WORKCONF, TICKETSYNC, LOGGER, VAULT
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "ticket_sync."
 DIM home$ = "~/Documents/AutomateWork"
 DIM tracker$ = WORKCONF.VALUE(cfg, key$ + "tracker", "")
@@ -18,10 +18,10 @@ DIM own$ = home$ + "/todo.txt"
 DIM todo$ = WORKCONF.FOLDER$(cfg, key$ + "todo", own$)
 DIM env$ = "TICKETS_TOKEN"
 DIM token_var$ = WORKCONF.VALUE(cfg, key$ + "token_env", env$)
-DIM dry_run = WORKCONF.FLAG("dry-run")
+DIM dry_run AS BOOLEAN = WORKCONF.FLAG("dry-run")
 DIM work$ = WORKCONF.FOLDER$(cfg, "paths.work", home$)
 MKDIR PATH.JOIN$(work$, "logs")
-DIM lg = LOGGER.NEW("ticket_sync")
+DIM lg AS MAP = LOGGER.NEW("ticket_sync")
 LOGGER.TO_FILE(lg, PATH.JOIN$(work$, "logs", "ticket_sync.log"))
 
 IF tracker$ = "" ORELSE user$ = "" THEN
@@ -36,14 +36,14 @@ IF FILE.EXISTS(todo$) THEN
     DIM enc$ = TXTENCODING$(todo$)
     text$ = TXTREADER$(todo$, enc$)
 ENDIF
-DIM api = TICKETSYNC.SESSION(tracker$, token$)
+DIM api AS MAP = TICKETSYNC.SESSION(tracker$, token$)
 TRY
-    DIM tickets = TICKETSYNC.OPEN_TICKETS(api, user$)
-    DIM items = TICKETSYNC.PARSE(text$)
-    DIM closed = TICKETSYNC.CLOSED(api, items, tickets)
-    DIM plan = TICKETSYNC.PLAN(items, tickets, closed)
-    DIM said = TICKETSYNC.APPLY(plan, api, user$, dry_run)
-    DIM k = 0
+    DIM tickets AS ARRAY = TICKETSYNC.OPEN_TICKETS(api, user$)
+    DIM items AS ARRAY = TICKETSYNC.PARSE(text$)
+    DIM closed AS MAP = TICKETSYNC.CLOSED(api, items, tickets)
+    DIM plan AS MAP = TICKETSYNC.PLAN(items, tickets, closed)
+    DIM said AS ARRAY = TICKETSYNC.APPLY(plan, api, user$, dry_run)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(said) - 1
         PRINT said[k]
         LOGGER.INFO(lg, said[k])

@@ -16,36 +16,36 @@ TXTWRITER PATH.JOIN$(work$, "~$plan.docx"), "lock"
 TXTWRITER PATH.JOIN$(work$, "Offers", "2026", "Müller.txt"), "offer"
 BINWRITER PATH.JOIN$(photos$, "big.bin"), REPEAT$("x", 1200000)
 TXTWRITER PATH.JOIN$(photos$, "small.jpg"), "jpg"
-DIM k = 0
+DIM k AS INTEGER = 0
 FOR k = 1 TO 4
     TXTWRITER PATH.JOIN$(target$, "backup 2026-09-0" + STR$(k) + " 1800.zip"), "old"
 NEXT k
 TXTWRITER PATH.JOIN$(target$, "other.zip"), "not ours"
 
 TESTKIT.SUITE("the files")
-DIM files = BACKUP.FILES(work$)
+DIM files AS ARRAY = BACKUP.FILES(work$)
 TESTKIT.EQ(JOIN(files, "|"), "Offers/2026/Müller.txt|plan.txt", "every depth, the lock file left out")
-DIM picked = BACKUP.ENTRIES([work$, photos$], 1)
-DIM entries = picked{"entries"}
+DIM picked AS MAP = BACKUP.ENTRIES([work$, photos$], 1)
+DIM entries AS MAP = picked{"entries"}
 TESTKIT.EQ(LEN(MAP.KEYS(entries)), 3, "three files from two folders")
 TESTKIT.ISTRUE(MAP.EXISTS(entries, "Work/Offers/2026/Müller.txt"), "named by the folder and the path inside it")
 TESTKIT.EQ(LEN(picked{"skipped"}), 1, "the file over 1 MB is left out")
 TESTKIT.ISTRUE(ENDSWITH(picked{"skipped"}[0], "big.bin"), "and named")
 
 TESTKIT.SUITE("the archive")
-DIM when = CDATE("2026-10-01 18:30:00")
+DIM when AS DATE = CDATE("2026-10-01 18:30:00")
 TESTKIT.EQ(BACKUP.ARCHIVE_NAME$("backup", when), "backup 2026-10-01 1830.zip", "a dated name")
 DIM zip$ = PATH.JOIN$(target$, BACKUP.ARCHIVE_NAME$("backup", when))
 TESTKIT.EQ(BACKUP.WRITE(entries, zip$), 3, "three files written")
 TESTKIT.EQ(BACKUP.FREE_NAME$(target$, "backup", when), "backup 2026-10-01 1830_2.zip", "a second archive in the same minute gets a free name")
-DIM back = ZIP.READ(zip$)
+DIM back AS MAP = ZIP.READ(zip$)
 TESTKIT.EQ(back{"Work/Offers/2026/Müller.txt"}, "offer", "and read back")
 TESTKIT.EQ(back{"Photos/small.jpg"}, "jpg", "from the second folder too")
 
 TESTKIT.SUITE("cleaning up")
-DIM planned = BACKUP.OLD(target$, "backup", 3, 1)
+DIM planned AS ARRAY = BACKUP.OLD(target$, "backup", 3, 1)
 TESTKIT.EQ(LEN(planned), 3, "a dry run counts the archive it would write")
-DIM old = BACKUP.OLD(target$, "backup", 3)
+DIM old AS ARRAY = BACKUP.OLD(target$, "backup", 3)
 TESTKIT.EQ(LEN(old), 2, "five archives, keep three, two to go")
 TESTKIT.ISTRUE(ENDSWITH(old[0], "backup 2026-09-01 1800.zip"), "the oldest first")
 TESTKIT.EQ(BACKUP.PRUNE(old, TRUE), 2, "a dry run counts")
@@ -56,7 +56,7 @@ TESTKIT.ISTRUE(FILE.EXISTS(PATH.JOIN$(target$, "other.zip")), "a file of another
 
 KILL zip$
 KILL PATH.JOIN$(target$, "other.zip")
-DIM rest = FILE.LIST(PATH.JOIN$(target$, "*"))
+DIM rest AS ARRAY = FILE.LIST(PATH.JOIN$(target$, "*"))
 FOR k = 0 TO LEN(rest) - 1
     KILL PATH.JOIN$(target$, rest[k])
 NEXT k

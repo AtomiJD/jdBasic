@@ -6,11 +6,11 @@ IMPORT TESTKIT, MEETCOST, ICAL, DT, XLSX
 
 DIM base$ = "recipes/medium/M12_meeting_cost/"
 IF NOT FILE.EXISTS(base$ + "calendar.ics") THEN base$ = ""
-DIM cal = ICAL.PARSEFILE(base$ + "calendar.ics")
-DIM from = DT.PARSE("2026-10-01T00:00:00Z")
-DIM upto = DT.PARSE("2026-11-01T00:00:00Z")
-DIM list = MEETCOST.MEETINGS(cal, from, upto, "")
-DIM totals = MEETCOST.SUMMARY(list, 0)
+DIM cal AS DOUBLE = ICAL.PARSEFILE(base$ + "calendar.ics")
+DIM from AS DOUBLE = DT.PARSE("2026-10-01T00:00:00Z")
+DIM upto AS DOUBLE = DT.PARSE("2026-11-01T00:00:00Z")
+DIM list AS ARRAY = MEETCOST.MEETINGS(cal, from, upto, "")
+DIM totals AS MAP = MEETCOST.SUMMARY(list, 0)
 
 TESTKIT.SUITE("meetings")
 TESTKIT.EQ(LEN(list), 6, "four calls and two meetings, the offsite left out")
@@ -24,7 +24,7 @@ TESTKIT.EQ(MEETCOST.WEEK$(DT.PARSE("2027-01-01T08:00:00Z"), 0), "2026-W53", "a n
 TESTKIT.NEAR(totals{"weeks"}{"2026-W41"}, 2.5, 0.0001, "a call and the project status")
 TESTKIT.NEAR(totals{"weeks"}{"2026-W43"}, 3, 0.0001, "a call and the budget review")
 TESTKIT.NEAR(totals{"months"}{"2026-10"}, 7.5, 0.0001, "the month")
-DIM top = MEETCOST.TOP_SERIES(totals)
+DIM top AS ARRAY = MEETCOST.TOP_SERIES(totals)
 TESTKIT.EQ(top[0], "Weekly team call", "the series with the most hours")
 TESTKIT.EQ(totals{"series"}{"Weekly team call"}{"times"}, 4, "and how often it met")
 
@@ -38,7 +38,7 @@ DIM tmp$ = MKTEMP$("meetcost")
 MKDIR tmp$
 DIM xlsx$ = PATH.JOIN$(tmp$, "cost.xlsx")
 MEETCOST.WRITE_XLSX(totals, 60, xlsx$)
-DIM book = XLSX.READ(xlsx$)
+DIM book AS MAP = XLSX.READ(xlsx$)
 TESTKIT.EQARRAY(XLSX.SHEETS(xlsx$), ["Weeks", "Months", "Series"], "three sheets")
 TESTKIT.EQ(book{"Series"}[1][0], "Weekly team call", "the series sheet, largest first")
 TESTKIT.EQ(book{"Series"}[1][4], 720, "with its cost for everyone")
@@ -62,8 +62,8 @@ ics$ = ics$ + "DTSTART:20261015T080000Z" + CRLF$ + "DTEND:20261015T090000Z" + CR
 ics$ = ics$ + "END:VCALENDAR" + CRLF$
 DIM ics_path$ = PATH.JOIN$(tmp$, "skip.ics")
 TXTWRITER ics_path$, ics$
-DIM skip_cal = ICAL.PARSEFILE(ics_path$)
-DIM mine = MEETCOST.MEETINGS(skip_cal, from, upto, "jonas@example.com")
+DIM skip_cal AS DOUBLE = ICAL.PARSEFILE(ics_path$)
+DIM mine AS ARRAY = MEETCOST.MEETINGS(skip_cal, from, upto, "jonas@example.com")
 TESTKIT.EQ(LEN(mine), 1, "cancelled, declined and free time are left out")
 TESTKIT.EQ(mine[0]{"summary"}, "Review", "the one that took place")
 TESTKIT.EQ(LEN(MEETCOST.MEETINGS(skip_cal, from, upto, "")), 2, "without your address only the declined one counts again")

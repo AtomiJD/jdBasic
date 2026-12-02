@@ -14,13 +14,13 @@ EXPORT MODULE SHEETAPP
 IMPORT XLSX, JDWEB, LOGGER, URL
 
 DIM gQ$ = CHR$(34)
-DIM gHeaders = []
-DIM gRows = []
-DIM gKinds = []
-DIM gChoices = []
-DIM gSerial = []
-DIM gVersions = []
-DIM gReadOnly = []
+DIM gHeaders AS ARRAY = []
+DIM gRows AS ARRAY = []
+DIM gKinds AS ARRAY = []
+DIM gChoices AS ARRAY = []
+DIM gSerial AS ARRAY = []
+DIM gVersions AS ARRAY = []
+DIM gReadOnly AS ARRAY = []
 DIM gPath$ = ""
 DIM gSheet$ = ""
 DIM gBackups$ = ""
@@ -40,29 +40,29 @@ ENDFUNC
 ' The state of a file on disk, to notice a change by someone else.
 EXPORT FUNC STAMP$(path$)
     IF NOT FILE.EXISTS(path$) THEN RETURN ""
-    DIM info = FILE.STAT(path$)
+    DIM info AS MAP = FILE.STAT(path$)
     RETURN info{"mtime"} + "/" + STR$(info{"size"})
 ENDFUNC
 
 ' An Excel day number as YYYY-MM-DD.
-EXPORT FUNC SERIAL_DATE$(serial)
-    DIM base = CDATE("1899-12-30 12:00:00")
-    DIM on_day = DATEADD("D", INT(serial), base)
+EXPORT FUNC SERIAL_DATE$(serial AS DOUBLE)
+    DIM base AS DATE = CDATE("1899-12-30 12:00:00")
+    DIM on_day AS DATE = DATEADD("D", INT(serial), base)
     RETURN FORMAT_DATE$(on_day, "%Y-%m-%d")
 ENDFUNC
 
 ' A YYYY-MM-DD date as an Excel day number.
-EXPORT FUNC DATE_SERIAL(iso$)
-    DIM base = CDATE("1899-12-30 12:00:00")
+EXPORT FUNC DATE_SERIAL(iso$) AS DOUBLE
+    DIM base AS DATE = CDATE("1899-12-30 12:00:00")
     RETURN ROUND(DATEDIFF("D", base, CDATE(iso$ + " 12:00:00")))
 ENDFUNC
 
-FUNC IsIso(t$)
+FUNC IsIso(t$) AS BOOLEAN
     DIM iso$ = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
     RETURN LEN(REGEX.FINDALL(iso$, t$)) > 0
 ENDFUNC
 
-FUNC IsNumber(v)
+FUNC IsNumber(v AS VARIANT) AS BOOLEAN
     RETURN TYPEOF(v) = "INT64" ORELSE TYPEOF(v) = "FLOAT64"
 ENDFUNC
 
@@ -71,14 +71,14 @@ ENDFUNC
 ' due are dates. A text column whose few values repeat is a choice
 ' when its header names a state or a kind, such as Status or Type; a
 ' column of customers stays text, so a new customer can be typed.
-EXPORT FUNC KIND$(header$, values)
-    DIM n = 0
-    DIM numbers = 0
-    DIM isos = 0
+EXPORT FUNC KIND$(header$, values AS ARRAY)
+    DIM n AS INTEGER = 0
+    DIM numbers AS INTEGER = 0
+    DIM isos AS INTEGER = 0
     DIM seen AS MAP
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(values) - 1
-        DIM v = values[k]
+        DIM v AS VARIANT = values[k]
         IF TYPEOF(v) <> "NONE" THEN
             DIM t$ = TRIM$("" + v)
             IF t$ <> "" THEN
@@ -91,20 +91,21 @@ EXPORT FUNC KIND$(header$, values)
     NEXT k
     IF n = 0 THEN RETURN "text"
     DIM low$ = LCASE$(header$)
-    DIM dated = INSTR(low$, "date") >= 0
+    DIM dated AS BOOLEAN = INSTR(low$, "date") >= 0
     IF INSTR(low$, "due") >= 0 THEN dated = TRUE
     IF isos = n THEN RETURN "date"
     IF numbers = n ANDALSO dated THEN RETURN "date"
     IF numbers = n THEN RETURN "number"
-    DIM distinct = LEN(MAP.KEYS(seen))
+    DIM distinct AS INTEGER = LEN(MAP.KEYS(seen))
     IF n < 4 ORELSE distinct > 6 THEN RETURN "text"
     DIM words$ = " status state stage type kind priority category "
-    DIM named = FALSE
-    DIM parts = SPLIT(REGEX.REPLACE$("[^a-z]+", low$, " "), " ")
-    DIM w = 0
+    DIM named AS BOOLEAN = FALSE
+    DIM parts AS ARRAY = _
+        SPLIT(REGEX.REPLACE$("[^a-z]+", low$, " "), " ")
+    DIM w AS INTEGER = 0
     FOR w = 0 TO LEN(parts) - 1
         DIM part$ = parts[w]
-        DIM spot = INSTR(words$, " " + part$ + " ")
+        DIM spot AS INTEGER = INSTR(words$, " " + part$ + " ")
         IF part$ <> "" ANDALSO spot >= 0 THEN
             named = TRUE
         ENDIF
@@ -115,27 +116,28 @@ EXPORT FUNC KIND$(header$, values)
 ENDFUNC
 
 ' The values of one column of the rows.
-FUNC ColumnValues(c)
+FUNC ColumnValues(c AS DOUBLE) AS ARRAY
     RETURN SELECT(LAMBDA USE(c) row -> row[c], gRows)
 ENDFUNC
 
 ' The different texts of a column, sorted.
-FUNC Distinct(values)
-    DIM given = FILTER(LAMBDA v -> TYPEOF(v) <> "NONE", values)
-    DIM texts = SELECT(LAMBDA v -> TRIM$("" + v), given)
+FUNC Distinct(values AS ARRAY) AS ARRAY
+    DIM given AS ARRAY = _
+        FILTER(LAMBDA v -> TYPEOF(v) <> "NONE", values)
+    DIM texts AS ARRAY = SELECT(LAMBDA v -> TRIM$("" + v), given)
     RETURN SORT(UNIQUE(FILTER(LAMBDA t$ -> t$ <> "", texts)))
 ENDFUNC
 
 ' Reads the sheet (the first one when sheet$ is "") into the app.
 ' read_only names columns the form shows but does not change.
-EXPORT SUB OPEN(path$, sheet$, read_only, backups$)
-    DIM book = XLSX.READ(path$)
+EXPORT SUB OPEN(path$, sheet$, read_only AS ARRAY, backups$)
+    DIM book AS MAP = XLSX.READ(path$)
     DIM name$ = sheet$
     IF name$ = "" THEN name$ = XLSX.SHEETS(path$)[0]
     IF NOT MAP.EXISTS(book, name$) THEN
         THROW "No sheet " + name$ + " in " + path$
     ENDIF
-    DIM table = book{name$}
+    DIM table AS ARRAY = book{name$}
     IF LEN(table) = 0 THEN THROW "The sheet " + name$ + " is empty"
     gPath$ = path$
     gSheet$ = name$
@@ -143,8 +145,8 @@ EXPORT SUB OPEN(path$, sheet$, read_only, backups$)
     gReadOnly = read_only
     gStamp$ = STAMP$(path$)
     gHeaders = []
-    DIM head = table[0]
-    DIM c = 0
+    DIM head AS ARRAY = table[0]
+    DIM c AS INTEGER = 0
     FOR c = 0 TO LEN(head) - 1
         PUSH(gHeaders, TRIM$("" + head[c]))
     NEXT c
@@ -153,15 +155,15 @@ EXPORT SUB OPEN(path$, sheet$, read_only, backups$)
     gChoices = []
     gSerial = []
     FOR c = 0 TO LEN(gHeaders) - 1
-        DIM values = ColumnValues(c)
+        DIM values AS ARRAY = ColumnValues(c)
         DIM kind$ = KIND$(gHeaders[c], values)
         PUSH(gKinds, kind$)
-        DIM numeric = FALSE
+        DIM numeric AS BOOLEAN = FALSE
         IF kind$ = "date" ANDALSO LEN(values) > 0 THEN
             numeric = IsNumber(values[0])
         ENDIF
         PUSH(gSerial, numeric)
-        DIM opts = []
+        DIM opts AS ARRAY = []
         IF kind$ = "choice" THEN opts = Distinct(values)
         PUSH(gChoices, opts)
     NEXT c
@@ -169,23 +171,23 @@ EXPORT SUB OPEN(path$, sheet$, read_only, backups$)
 ENDSUB
 
 ' The sheet's column names, kinds and number of rows.
-EXPORT FUNC HEADERS()
+EXPORT FUNC HEADERS() AS VARIANT
     RETURN gHeaders
 ENDFUNC
 
-EXPORT FUNC KINDS()
+EXPORT FUNC KINDS() AS ARRAY
     RETURN gKinds
 ENDFUNC
 
-EXPORT FUNC ROW_COUNT()
+EXPORT FUNC ROW_COUNT() AS INTEGER
     RETURN LEN(gRows)
 ENDFUNC
 
 ' A cell as the app shows it.
-EXPORT FUNC SHOWN$(r, c)
-    DIM row = gRows[r]
+EXPORT FUNC SHOWN$(r AS DOUBLE, c AS DOUBLE)
+    DIM row AS ARRAY = gRows[r]
     IF c >= LEN(row) THEN RETURN ""
-    DIM v = row[c]
+    DIM v AS VARIANT = row[c]
     IF TYPEOF(v) = "NONE" THEN RETURN ""
     IF gKinds[c] = "date" ANDALSO gSerial[c] ANDALSO IsNumber(v) THEN
         RETURN SERIAL_DATE$(v)
@@ -197,9 +199,9 @@ ENDFUNC
 
 ' Whether a row holds the search text in any cell and passes the
 ' filters, a map of column number to the value it must have.
-FUNC Matches(r, q$, filters)
-    DIM keys = MAP.KEYS(filters)
-    DIM k = 0
+FUNC Matches(r AS DOUBLE, q$, filters AS MAP) AS BOOLEAN
+    DIM keys AS ARRAY = MAP.KEYS(filters)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(keys) - 1
         DIM key$ = keys[k]
         DIM want$ = filters{key$}
@@ -207,7 +209,7 @@ FUNC Matches(r, q$, filters)
         IF want$ <> "" ANDALSO have$ <> want$ THEN RETURN FALSE
     NEXT k
     IF q$ = "" THEN RETURN TRUE
-    DIM c = 0
+    DIM c AS INTEGER = 0
     FOR c = 0 TO LEN(gHeaders) - 1
         DIM cell$ = LCASE$(SHOWN$(r, c))
         IF INSTR(cell$, LCASE$(q$)) >= 0 THEN RETURN TRUE
@@ -217,13 +219,14 @@ ENDFUNC
 
 ' The row numbers to show, in order: search text, filters, and the
 ' column to sort by (-1 for the sheet's order).
-EXPORT FUNC VIEW(q$, filters, sort_col, descending)
-    DIM out = FILTER(LAMBDA USE(q$, filters) r -> _
+EXPORT FUNC VIEW(q$, filters AS MAP, sort_col AS DOUBLE, _
+    descending AS BOOLEAN) AS ARRAY
+    DIM out AS ARRAY = FILTER(LAMBDA USE(q$, filters) r -> _
         Matches(r, q$, filters), IOTA(LEN(gRows)) - 1)
     IF sort_col < 0 THEN RETURN out
-    DIM keys = SELECT(LAMBDA USE(sort_col) r -> _
+    DIM keys AS ARRAY = SELECT(LAMBDA USE(sort_col) r -> _
         SortKey$(r, sort_col), out)
-    DIM sorted = SELECT(LAMBDA s$ -> _
+    DIM sorted AS ARRAY = SELECT(LAMBDA s$ -> _
         CINT(MID$(s$, LEN(s$) - 6)), SORT(keys))
     IF descending THEN sorted = REVERSE(sorted)
     RETURN sorted
@@ -231,7 +234,7 @@ ENDFUNC
 
 ' The sort key of a row: the cell of the column, numbers padded so
 ' they sort as numbers, then the row number.
-FUNC SortKey$(r, sort_col)
+FUNC SortKey$(r AS INTEGER, sort_col AS INTEGER)
     DIM s$ = LCASE$(SHOWN$(r, sort_col))
     IF gKinds[sort_col] = "number" ANDALSO s$ <> "" THEN
         s$ = FORMAT$("{:020.4f}", VAL(s$) + 1000000000)
@@ -274,10 +277,10 @@ FUNC Page$(title$, body$)
 ENDFUNC
 
 ' The filters of a list as the part of a link that keeps them.
-FUNC Kept$(filters)
+FUNC Kept$(filters AS MAP)
     DIM out$ = ""
-    DIM keys = MAP.KEYS(filters)
-    DIM k = 0
+    DIM keys AS ARRAY = MAP.KEYS(filters)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(keys) - 1
         DIM key$ = keys[k]
         DIM v$ = filters{key$}
@@ -290,16 +293,17 @@ ENDFUNC
 
 ' The list page: search box, a filter per choice column, the table
 ' with sortable headers, an edit link per row and a link to add one.
-EXPORT FUNC LIST_HTML$(q$, filters, sort_col, descending, message$)
-    DIM rows = VIEW(q$, filters, sort_col, descending)
+EXPORT FUNC LIST_HTML$(q$, filters AS MAP, sort_col AS DOUBLE, _
+    descending AS BOOLEAN, message$)
+    DIM rows AS ARRAY = VIEW(q$, filters, sort_col, descending)
     DIM b$ = ""
     IF message$ <> "" THEN
         b$ = "<p class=msg>" + ESC$(message$) + "</p>"
     ENDIF
     b$ = b$ + "<form method=get action=/>Search <input"
     b$ = b$ + Attr$("name", "q") + Attr$("value", q$) + ">"
-    DIM c = 0
-    DIM k = 0
+    DIM c AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR c = 0 TO LEN(gHeaders) - 1
         IF gKinds[c] = "choice" THEN
             b$ = b$ + " " + ESC$(gHeaders[c]) + " <select"
@@ -308,7 +312,7 @@ EXPORT FUNC LIST_HTML$(q$, filters, sort_col, descending, message$)
             DIM chosen$ = ""
             DIM fk$ = STR$(c)
             IF MAP.EXISTS(filters, fk$) THEN chosen$ = filters{fk$}
-            DIM opts = gChoices[c]
+            DIM opts AS ARRAY = gChoices[c]
             FOR k = 0 TO LEN(opts) - 1
                 b$ = b$ + Opt$(opts[k], chosen$)
             NEXT k
@@ -329,7 +333,7 @@ EXPORT FUNC LIST_HTML$(q$, filters, sort_col, descending, message$)
     NEXT c
     b$ = b$ + "<th></th></tr>"
     FOR k = 0 TO LEN(rows) - 1
-        DIM r = rows[k]
+        DIM r AS DOUBLE = rows[k]
         b$ = b$ + "<tr>"
         FOR c = 0 TO LEN(gHeaders) - 1
             b$ = b$ + "<td>" + ESC$(SHOWN$(r, c)) + "</td>"
@@ -343,8 +347,8 @@ ENDFUNC
 ' ── the form ──────────────────────────────────────────────────
 
 ' Whether a column is one the form must not change.
-EXPORT FUNC READ_ONLY(c)
-    DIM k = 0
+EXPORT FUNC READ_ONLY(c AS DOUBLE) AS BOOLEAN
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gReadOnly) - 1
         DIM name$ = gReadOnly[k]
         IF LCASE$(name$) = LCASE$(gHeaders[c]) THEN RETURN TRUE
@@ -354,15 +358,15 @@ ENDFUNC
 
 ' The field of column c in the form, holding the text v$. A new row
 ' gets every column, the read-only ones too, such as its number.
-FUNC Field$(c, v$, new_row)
+FUNC Field$(c AS DOUBLE, v$, new_row AS BOOLEAN)
     DIM nm$ = Attr$("name", "c" + STR$(c))
     IF READ_ONLY(c) ANDALSO NOT new_row THEN
         RETURN "<input" + nm$ + Attr$("value", v$) + " readonly>"
     ENDIF
     IF gKinds[c] = "choice" THEN
         DIM f$ = "<select" + nm$ + ">"
-        DIM opts = gChoices[c]
-        DIM k = 0
+        DIM opts AS ARRAY = gChoices[c]
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(opts) - 1
             f$ = f$ + Opt$(opts[k], v$)
         NEXT k
@@ -376,20 +380,20 @@ ENDFUNC
 
 ' The form for row r, or for a new row when r is -1, with the values
 ' given (a map of column number to text) or the row's own.
-EXPORT FUNC FORM_HTML$(r, given, message$)
+EXPORT FUNC FORM_HTML$(r AS DOUBLE, given AS MAP, message$)
     DIM title$ = "New row"
     IF r >= 0 THEN title$ = "Row " + STR$(r + 2)
     DIM b$ = ""
     IF message$ <> "" THEN
         b$ = "<p class=err>" + ESC$(message$) + "</p>"
     ENDIF
-    DIM version = 0
+    DIM version AS DOUBLE = 0
     IF r >= 0 THEN version = gVersions[r]
     b$ = b$ + "<form method=post action=/save>"
     b$ = b$ + "<input type=hidden name=row value=" + STR$(r) + ">"
     b$ = b$ + "<input type=hidden name=version value="
     b$ = b$ + STR$(version) + ">"
-    DIM c = 0
+    DIM c AS INTEGER = 0
     FOR c = 0 TO LEN(gHeaders) - 1
         DIM v$ = ""
         IF MAP.EXISTS(given, STR$(c)) THEN
@@ -405,11 +409,11 @@ EXPORT FUNC FORM_HTML$(r, given, message$)
 ENDFUNC
 
 ' "" when a text fits its column, else what is wrong with it.
-EXPORT FUNC CHECK$(c, t$)
+EXPORT FUNC CHECK$(c AS DOUBLE, t$)
     IF t$ = "" THEN RETURN ""
     DIM kind$ = gKinds[c]
     DIM pattern$ = "^-?[0-9]+([.][0-9]+)?$"
-    DIM fits = LEN(REGEX.FINDALL(pattern$, t$)) > 0
+    DIM fits AS BOOLEAN = LEN(REGEX.FINDALL(pattern$, t$)) > 0
     IF kind$ = "number" ANDALSO NOT fits THEN
         RETURN gHeaders[c] + " needs a number, such as 12.5"
     ENDIF
@@ -420,8 +424,8 @@ EXPORT FUNC CHECK$(c, t$)
         RETURN t$ + " is not a day of the calendar"
     ENDIF
     IF kind$ = "choice" THEN
-        DIM opts = gChoices[c]
-        DIM k = 0
+        DIM opts AS ARRAY = gChoices[c]
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(opts) - 1
             DIM o$ = opts[k]
             IF o$ = t$ THEN RETURN ""
@@ -432,10 +436,10 @@ EXPORT FUNC CHECK$(c, t$)
 ENDFUNC
 
 ' TRUE for a YYYY-MM-DD that is on the calendar, not 2026-02-30.
-FUNC RealDay(t$)
-    DIM ok = TRUE
+FUNC RealDay(t$) AS BOOLEAN
+    DIM ok AS BOOLEAN = TRUE
     TRY
-        DIM d = CDATE(t$)
+        DIM d AS DATE = CDATE(t$)
         ok = FORMAT_DATE$(d, "%Y-%m-%d") = t$
     CATCH
         ok = FALSE
@@ -444,7 +448,7 @@ FUNC RealDay(t$)
 ENDFUNC
 
 ' A text as the cell the workbook stores for its column.
-FUNC CellOf(c, t$)
+FUNC CellOf(c AS DOUBLE, t$) AS VARIANT
     IF t$ = "" THEN RETURN ""
     IF gKinds[c] = "number" THEN RETURN VAL(t$)
     IF gKinds[c] = "date" ANDALSO gSerial[c] THEN
@@ -457,25 +461,25 @@ ENDFUNC
 ' of column number to text. version is the row's version the form
 ' showed. Answers "" on success, else the reason; a row changed in
 ' the meantime is refused.
-EXPORT FUNC APPLY$(r, version, given)
+EXPORT FUNC APPLY$(r AS DOUBLE, version AS DOUBLE, given AS MAP)
     IF r >= LEN(gRows) THEN RETURN "There is no row " + STR$(r + 2)
     IF r >= 0 ANDALSO gVersions[r] <> version THEN
         RETURN "Changed by someone else in the meantime; reopen it"
     ENDIF
-    DIM c = 0
+    DIM c AS INTEGER = 0
     FOR c = 0 TO LEN(gHeaders) - 1
         IF MAP.EXISTS(given, STR$(c)) THEN
             DIM why$ = CHECK$(c, given{STR$(c)})
             IF why$ <> "" THEN RETURN why$
         ENDIF
     NEXT c
-    DIM row = []
-    DIM changes = []
+    DIM row AS ARRAY = []
+    DIM changes AS ARRAY = []
     FOR c = 0 TO LEN(gHeaders) - 1
         DIM old$ = ""
         IF r >= 0 THEN old$ = SHOWN$(r, c)
         DIM new$ = old$
-        DIM fixed = READ_ONLY(c) ANDALSO r >= 0
+        DIM fixed AS BOOLEAN = READ_ONLY(c) ANDALSO r >= 0
         IF MAP.EXISTS(given, STR$(c)) ANDALSO NOT fixed THEN
             new$ = given{STR$(c)}
         ENDIF
@@ -503,7 +507,7 @@ ENDFUNC
 
 SUB Note(text$)
     IF gLog$ = "" THEN RETURN
-    DIM lg = LOGGER.NEW("sheet_app")
+    DIM lg AS MAP = LOGGER.NEW("sheet_app")
     LOGGER.TO_FILE(lg, gLog$)
     LOGGER.INFO(lg, text$)
 ENDSUB
@@ -520,22 +524,22 @@ EXPORT FUNC SAVE$()
     IF STAMP$(gPath$) <> gStamp$ THEN
         RETURN "The workbook changed on disk; restart the app"
     ENDIF
-    DIM book = XLSX.READ(gPath$)
-    DIM names = XLSX.SHEETS(gPath$)
+    DIM book AS MAP = XLSX.READ(gPath$)
+    DIM names AS ARRAY = XLSX.SHEETS(gPath$)
     MKDIR gBackups$
     DIM when$ = FORMAT_DATE$(NOW(), "%Y-%m-%d %H%M%S")
     DIM copy$ = PATH.BASENAME$(gPath$) + " " + when$ + ".xlsx"
     FILE.COPY(gPath$, PATH.JOIN$(gBackups$, copy$), TRUE)
-    DIM wb = XLSX.NEW()
-    DIM k = 0
+    DIM wb AS MAP = XLSX.NEW()
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM name$ = names[k]
         IF name$ = gSheet$ THEN
-            DIM table = [gHeaders]
+            DIM table AS ARRAY = [gHeaders]
             table = APPEND(table, gRows)
-            DIM s = XLSX.SHEET(wb, name$, table)
+            DIM s AS MAP = XLSX.SHEET(wb, name$, table)
         ELSE
-            DIM other = XLSX.SHEET(wb, name$, book{name$})
+            DIM other AS MAP = XLSX.SHEET(wb, name$, book{name$})
         ENDIF
     NEXT k
     XLSX.WRITE(gPath$, wb)
@@ -546,9 +550,9 @@ ENDFUNC
 ' ── the web routes ────────────────────────────────────────────
 
 ' The filters of a request: f0, f1 ... as column number to value.
-FUNC FiltersOf(request)
+FUNC FiltersOf(request AS MAP) AS MAP
     DIM out AS MAP
-    DIM c = 0
+    DIM c AS INTEGER = 0
     FOR c = 0 TO LEN(gHeaders) - 1
         DIM v$ = JDWEB.PARAM$(request, "f" + STR$(c))
         IF v$ <> "" THEN out{STR$(c)} = v$
@@ -556,20 +560,20 @@ FUNC FiltersOf(request)
     RETURN out
 ENDFUNC
 
-FUNC OnList(request)
-    DIM sort_col = -1
+FUNC OnList(request AS MAP) AS MAP
+    DIM sort_col AS INTEGER = -1
     DIM s$ = JDWEB.PARAM$(request, "sort")
     IF s$ <> "" THEN sort_col = CINT(s$)
     IF sort_col >= LEN(gHeaders) THEN sort_col = -1
-    DIM down = (JDWEB.PARAM$(request, "dir") = "desc")
+    DIM down AS BOOLEAN = (JDWEB.PARAM$(request, "dir") = "desc")
     DIM q$ = JDWEB.PARAM$(request, "q")
     DIM msg$ = JDWEB.PARAM$(request, "msg")
-    DIM f = FiltersOf(request)
+    DIM f AS MAP = FiltersOf(request)
     RETURN JDWEB.REPLY(LIST_HTML$(q$, f, sort_col, down, msg$))
 ENDFUNC
 
-FUNC OnEdit(request)
-    DIM r = CINT(VAL(JDWEB.PARAM$(request, "n")))
+FUNC OnEdit(request AS MAP) AS MAP
+    DIM r AS INTEGER = CINT(VAL(JDWEB.PARAM$(request, "n")))
     IF r < 0 ORELSE r >= LEN(gRows) THEN
         RETURN JDWEB.REPLY("No such row", 404, "text/plain")
     ENDIF
@@ -577,7 +581,7 @@ FUNC OnEdit(request)
     RETURN JDWEB.REPLY(FORM_HTML$(r, blank, ""))
 ENDFUNC
 
-FUNC OnNew(request)
+FUNC OnNew(request AS VARIANT) AS VARIANT
     DIM blank AS MAP
     RETURN JDWEB.REPLY(FORM_HTML$(-1, blank, ""))
 ENDFUNC
@@ -587,8 +591,8 @@ ENDFUNC
 ' page elsewhere could otherwise post into the workbook through the
 ' browser on this computer. A request without either, as a script
 ' sends it, is taken as local.
-EXPORT FUNC FOREIGN(request)
-    DIM hs = request{"headers"}
+EXPORT FUNC FOREIGN(request AS MAP) AS BOOLEAN
+    DIM hs AS VARIANT = request{"headers"}
     IF TYPEOF(hs) <> "OBJECT" THEN RETURN FALSE
     DIM from$ = ""
     IF MAP.EXISTS(hs, "referer") THEN from$ = "" + hs{"referer"}
@@ -600,24 +604,25 @@ EXPORT FUNC FOREIGN(request)
     RETURN NOT REGEX.MATCH(local$, from$)
 ENDFUNC
 
-FUNC OnSave(request)
+FUNC OnSave(request AS MAP) AS MAP
     IF FOREIGN(request) THEN
         DIM refused$ = "Saving works only from this app's own page"
         RETURN JDWEB.REPLY(refused$, 403)
     ENDIF
-    DIM r = CINT(VAL(JDWEB.PARAM$(request, "row")))
-    DIM version = CINT(VAL(JDWEB.PARAM$(request, "version")))
+    DIM r AS INTEGER = CINT(VAL(JDWEB.PARAM$(request, "row")))
+    DIM version AS INTEGER = _
+        CINT(VAL(JDWEB.PARAM$(request, "version")))
     DIM given AS MAP
-    DIM c = 0
+    DIM c AS INTEGER = 0
     FOR c = 0 TO LEN(gHeaders) - 1
         DIM v$ = TRIM$(JDWEB.PARAM$(request, "c" + STR$(c)))
         given{STR$(c)} = v$
     NEXT c
     ' What the row was, so a save that fails takes the change back:
     ' the list and the log show only what is in the workbook.
-    DIM rows_before = LEN(gRows)
-    DIM old_row = []
-    DIM old_version = 0
+    DIM rows_before AS INTEGER = LEN(gRows)
+    DIM old_row AS ARRAY = []
+    DIM old_version AS DOUBLE = 0
     IF r >= 0 ANDALSO r < LEN(gRows) THEN
         old_row = gRows[r]
         old_version = gVersions[r]
@@ -643,13 +648,13 @@ FUNC OnSave(request)
         ENDIF
     ENDIF
     IF why$ <> "" THEN
-        DIM status = 400
+        DIM status AS INTEGER = 400
         IF INSTR(why$, "meantime") >= 0 THEN status = 409
         IF INSTR(why$, "on disk") >= 0 THEN status = 409
         IF INSTR(why$, "another program") >= 0 THEN status = 409
         RETURN JDWEB.REPLY(FORM_HTML$(r, given, why$), status)
     ENDIF
-    DIM back = JDWEB.REPLY("", 303)
+    DIM back AS MAP = JDWEB.REPLY("", 303)
     RETURN JDWEB.HEADER(back, "Location", "/?msg=Saved")
 ENDFUNC
 

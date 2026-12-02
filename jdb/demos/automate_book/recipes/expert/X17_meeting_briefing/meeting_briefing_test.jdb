@@ -6,11 +6,11 @@
 IMPORT TESTKIT, BRIEFING, JDWEB, MAIL
 
 DIM LF$ = CHR$(10)
-DIM gCalls = 0
-DIM gBusy = 0
+DIM gCalls AS INTEGER = 0
+DIM gBusy AS INTEGER = 0
 DIM gLastBody$ = ""
 
-FUNC Chat(text$)
+FUNC Chat(text$) AS MAP
     DIM msg AS MAP
     msg{"role"} = "assistant"
     msg{"content"} = text$
@@ -23,7 +23,7 @@ FUNC Chat(text$)
     RETURN out
 ENDFUNC
 
-FUNC FakeChat(request)
+FUNC FakeChat(request AS MAP) AS MAP
     gCalls = gCalls + 1
     gLastBody$ = request{"body"}
     IF INSTR(gLastBody$, "Busy review") >= 0 ANDALSO gBusy < 1 THEN
@@ -36,23 +36,24 @@ FUNC FakeChat(request)
     RETURN JDWEB.REPLY_JSON(Chat("Anna waits for the Q3 figures. Bring the sheet."))
 ENDFUNC
 
-FUNC FreePort(seed$)
+FUNC FreePort(seed$) AS DOUBLE
     DIM hex$ = CODEC.SHA256$(seed$)
-    DIM port = 0
-    DIM i = 0
+    DIM port AS DOUBLE = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO 3
         port = port * 16 + INSTR("0123456789abcdef", MID$(hex$, i, 1))
     NEXT i
     port = 20000 + port MOD 30000
-    DIM last_port = port + 50
+    DIM last_port AS DOUBLE = port + 50
     DO WHILE NOT JDWEB.LISTEN(port) ANDALSO port < last_port
         port = port + 1
     LOOP
     RETURN port
 ENDFUNC
 
-FUNC Saved(folder$, name$, from$, to$, subject$, date$, text$)
-    DIM msg = MAIL.MESSAGE(from$, to$, subject$)
+FUNC Saved(folder$, name$, from$, to$, subject$, date$, _
+    text$) AS STRING
+    DIM msg AS MAP = MAIL.MESSAGE(from$, to$, subject$)
     MAIL.SETDATE(msg, date$)
     MAIL.PLAIN(msg, text$)
     DIM path$ = PATH.JOIN$(folder$, name$ + ".eml")
@@ -60,7 +61,7 @@ FUNC Saved(folder$, name$, from$, to$, subject$, date$, text$)
     RETURN path$
 ENDFUNC
 
-FUNC WrongKey(ai)
+FUNC WrongKey(ai AS MAP) AS VARIANT
     RETURN BRIEFING.SUMMARY$(ai, "Wrong key")
 ENDFUNC
 
@@ -108,26 +109,27 @@ DIM notes$ = PATH.JOIN$(folder$, "todo.txt")
 TXTWRITER notes$, "- [ ] Send Anna the Q3 sheet" + LF$ + "- [x] Ask Tom about prices" + LF$ + "- [ ] Budget review: check travel line" + LF$ + "- [ ] Water the plants" + LF$
 
 TESTKIT.SUITE("the day's meetings")
-DIM names = BRIEFING.NAMES(cal$)
+DIM names AS MAP = BRIEFING.NAMES(cal$)
 TESTKIT.EQ(BRIEFING.NAME$(names{"anna@example.com"}), "Anna Berg", "a name from the CN of an attendee")
 TESTKIT.EQ(names{"tom@example.com"}, "Tom Weber", "also with other parameters and quotes")
-DIM meetings = BRIEFING.MEETINGS(ics$, "2026-10-05")
+DIM meetings AS ARRAY = BRIEFING.MEETINGS(ics$, "2026-10-05")
 TESTKIT.EQ(LEN(meetings), 2, "two meetings; the whole-day block, the cancelled lunch and the next day are left out")
-DIM first = meetings[0]
+DIM first AS MAP = meetings[0]
 TESTKIT.EQ(first{"title"}, "Budget review", "in order of their start")
 TESTKIT.EQ(first{"start"}, "09:00", "the start as the file writes it")
 TESTKIT.EQ(first{"end"}, "10:00", "and the end")
 TESTKIT.EQ(first{"location"}, "Room 3", "the place")
-DIM people = first{"people"}
+DIM people AS ARRAY = first{"people"}
 TESTKIT.EQ(LEN(people), 2, "both people")
-DIM anna = people[0]
+DIM anna AS MAP = people[0]
 TESTKIT.EQ(anna{"name"}, "Anna Berg", "by name")
 TESTKIT.EQ(anna{"mail"}, "anna@example.com", "and address")
-DIM again = BRIEFING.MEETINGS(ics$, "2026-10-05")
-DIM without_anna = BRIEFING.WITHOUT(again, "Anna@Example.com")
+DIM again AS ARRAY = BRIEFING.MEETINGS(ics$, "2026-10-05")
+DIM without_anna AS ARRAY = _
+    BRIEFING.WITHOUT(again, "Anna@Example.com")
 TESTKIT.EQ(LEN(without_anna[0]{"people"}), 1, "your own address is taken out of the people")
 TESTKIT.EQ(without_anna[0]{"people"}[0]{"mail"}, "tom@example.com", "the others stay")
-DIM fresh = BRIEFING.MEETINGS(ics$, "2026-10-05")
+DIM fresh AS ARRAY = BRIEFING.MEETINGS(ics$, "2026-10-05")
 TESTKIT.EQ(LEN(BRIEFING.WITHOUT(fresh, "")[0]{"people"}), 2, "no address of your own changes nothing")
 
 TESTKIT.SUITE("mails and open items")
@@ -135,21 +137,21 @@ TESTKIT.EQ(LEN(BRIEFING.SORTDATE$("Thu, 01 Oct 2026 09:15:00 +0200")), 16, "a ma
 DIM west$ = BRIEFING.SORTDATE$("Wed, 30 Sep 2026 23:30:00 -0700")
 DIM east$ = BRIEFING.SORTDATE$("Thu, 01 Oct 2026 09:05:00 +0200")
 TESTKIT.ISTRUE(west$ < east$, "by the moment it was sent, whatever its zone")
-DIM mails = BRIEFING.MAILS([mail_dir$, PATH.JOIN$(folder$, "missing")], first, 2)
+DIM mails AS ARRAY = BRIEFING.MAILS([mail_dir$, PATH.JOIN$(folder$, "missing")], first, 2)
 TESTKIT.EQ(LEN(mails), 2, "at most two mails, from a missing folder none")
-DIM newest = mails[0]
+DIM newest AS MAP = mails[0]
 TESTKIT.EQ(newest{"subject"}, "Re: Q3 figures", "the newest first, also mails Lena sent")
-DIM second = mails[1]
+DIM second AS MAP = mails[1]
 TESTKIT.EQ(second{"subject"}, "Q3 figures", "then the one before")
-DIM other = BRIEFING.MAILS([mail_dir$], meetings[1], 5)
+DIM other AS ARRAY = BRIEFING.MAILS([mail_dir$], meetings[1], 5)
 TESTKIT.EQ(LEN(other), 0, "no mail with Tom, the newsletter is not his")
-DIM items = BRIEFING.ITEMS(notes$, first)
+DIM items AS ARRAY = BRIEFING.ITEMS(notes$, first)
 TESTKIT.EQ(LEN(items), 2, "open items that name Anna or the meeting; done ones and others not")
 TESTKIT.EQ(items[0], "Send Anna the Q3 sheet", "the text of the item")
 TESTKIT.EQ(BRIEFING.NAME$("Berg, Anna"), "Anna Berg", "a name as Exchange writes it, turned round")
 DIM jan_notes$ = PATH.JOIN$(folder$, "jan.txt")
 TXTWRITER jan_notes$, "- [ ] Report for January close" + LF$ + "- [ ] Ask Jan about the plan" + LF$ + "- [ ] Tomaten kaufen" + LF$
-DIM standup = {"title": "Weekly standup", "people": [{"name": "Jan Kowalski", "mail": "jan@example.com"}, {"name": "Tom Miller", "mail": "tom@example.com"}]}
+DIM standup AS MAP = {"title": "Weekly standup", "people": [{"name": "Jan Kowalski", "mail": "jan@example.com"}, {"name": "Tom Miller", "mail": "tom@example.com"}]}
 TESTKIT.EQARRAY(BRIEFING.ITEMS(jan_notes$, standup), ["Ask Jan about the plan"], "names count as whole words, not in January or Tomaten")
 DIM prompt$ = BRIEFING.PROMPT$(first, mails, items)
 TESTKIT.ISTRUE(INSTR(prompt$, "Budget review") >= 0, "the prompt names the meeting")
@@ -158,21 +160,22 @@ TESTKIT.ISTRUE(INSTR(BRIEFING.PLAN_LINE$(first, 2, 2), "2 mails, 2 open items") 
 
 TESTKIT.SUITE("the summary")
 JDWEB.POST("/v1/chat/completions", FakeChat@)
-DIM port = FreePort(folder$)
+DIM port AS DOUBLE = FreePort(folder$)
 DIM base$ = "http://127.0.0.1:" + STR$(port) + "/v1"
-DIM ai = BRIEFING.CLIENT("openai", "test-model", base$, "sk-test")
+DIM ai AS MAP = _
+    BRIEFING.CLIENT("openai", "test-model", base$, "sk-test")
 DIM s$ = BRIEFING.SUMMARY$(ai, prompt$)
 TESTKIT.EQ(s$, "Anna waits for the Q3 figures. Bring the sheet.", "the model's answer")
 TESTKIT.ISTRUE(INSTR(gLastBody$, "do not invent") >= 0, "the rules go along")
-DIM before = gCalls
+DIM before AS DOUBLE = gCalls
 DIM busy$ = BRIEFING.SUMMARY$(ai, "Busy review")
 TESTKIT.EQ(gCalls - before, 2, "a busy server is asked again")
 TESTKIT.THROWS(WrongKey@, ai, "a refused key stops at once")
 HTTP.SERVER.STOP()
 
 TESTKIT.SUITE("the PDF")
-DIM pages = []
-DIM k = 0
+DIM pages AS ARRAY = []
+DIM k AS INTEGER = 0
 FOR k = 0 TO LEN(meetings) - 1
     DIM pg AS MAP
     pg{"meeting"} = meetings[k]

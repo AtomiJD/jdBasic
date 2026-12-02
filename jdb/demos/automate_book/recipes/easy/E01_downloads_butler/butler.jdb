@@ -10,7 +10,7 @@
 EXPORT MODULE BUTLER
 
 ' The kinds of files and their extensions.
-EXPORT FUNC DEFAULT_RULES()
+EXPORT FUNC DEFAULT_RULES() AS MAP
     DIM rules AS MAP
     rules{"Documents"} = ["pdf", "doc", "docx", "odt", "rtf", _
         "txt", "md", "xls", "xlsx", "ods", "csv", "ppt", "pptx", _
@@ -27,13 +27,13 @@ ENDFUNC
 
 ' The kind a file belongs to by its extension, "Other" when no rule
 ' names the extension.
-EXPORT FUNC KIND$(file_name$, rules)
+EXPORT FUNC KIND$(file_name$, rules AS MAP)
     DIM ext$ = LCASE$(PATH.EXT$(file_name$))
     IF ext$ = "" THEN RETURN "Other"
     ' MID$ counts from 0, so from 1 it leaves out the dot.
     ext$ = MID$(ext$, 1, LEN(ext$))
-    DIM kinds = MAP.KEYS(rules)
-    DIM k = 0
+    DIM kinds AS ARRAY = MAP.KEYS(rules)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(kinds) - 1
         DIM kind$ = kinds[k]
         IF ext$ IN rules{kind$} THEN RETURN kind$
@@ -42,22 +42,23 @@ EXPORT FUNC KIND$(file_name$, rules)
 ENDFUNC
 
 ' TRUE for a partial download (a browser's temporary file).
-FUNC Unfinished(file_name$)
+FUNC Unfinished(file_name$) AS BOOLEAN
     DIM ext$ = LCASE$(PATH.EXT$(file_name$))
-    DIM partial = [".crdownload", ".part", ".partial", ".download", _
-        ".tmp"]
+    DIM partial AS ARRAY = [".crdownload", ".part", ".partial", _
+        ".download", ".tmp"]
     RETURN ext$ IN partial
 ENDFUNC
 
 ' A free file name in a folder: the name itself, or "name (2).ext",
 ' "name (3).ext" and so on. Names in taken count as used.
-EXPORT FUNC FREE_NAME$(folder$, file_name$, taken)
+EXPORT FUNC FREE_NAME$(folder$, file_name$, taken AS ARRAY)
     DIM candidate$ = PATH.JOIN$(folder$, file_name$)
-    DIM used = FILE.EXISTS(candidate$) ORELSE candidate$ IN taken
+    DIM used AS BOOLEAN = _
+        FILE.EXISTS(candidate$) ORELSE candidate$ IN taken
     IF NOT used THEN RETURN candidate$
     DIM ext$ = PATH.EXT$(file_name$)
     DIM stem$ = LEFT$(file_name$, LEN(file_name$) - LEN(ext$))
-    DIM n = 2
+    DIM n AS INTEGER = 2
     DO
         DIM numbered$ = stem$ + " (" + STR$(n) + ")" + ext$
         candidate$ = PATH.JOIN$(folder$, numbered$)
@@ -68,7 +69,7 @@ ENDFUNC
 
 ' TRUE for an entry the butler leaves alone: a folder, a hidden file
 ' or a partial download.
-FUNC LeaveAlone(file_name$, info)
+FUNC LeaveAlone(file_name$, info AS MAP) AS BOOLEAN
     IF info{"is_dir"} ORELSE info{"hidden"} THEN RETURN TRUE
     RETURN Unfinished(file_name$)
 ENDFUNC
@@ -76,18 +77,20 @@ ENDFUNC
 ' The moves that sort the source folder: a map per file with "from",
 ' "to" and "short" ("to" inside the target). Files younger than
 ' min_age_hours stay.
-EXPORT FUNC PLAN(source$, target$, rules, min_age_hours, at_time)
-    DIM moves = []
-    DIM taken = []
-    DIM entries = FILE.LIST(PATH.JOIN$(source$, "*"))
-    DIM k = 0
+EXPORT FUNC PLAN(source$, target$, rules AS MAP, _
+    min_age_hours AS DOUBLE, at_time AS DATE) AS ARRAY
+    DIM moves AS ARRAY = []
+    DIM taken AS ARRAY = []
+    DIM entries AS ARRAY = FILE.LIST(PATH.JOIN$(source$, "*"))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(entries) - 1
         DIM file_name$ = entries[k]
         DIM from$ = PATH.JOIN$(source$, file_name$)
-        DIM info = FILE.STAT(from$)
+        DIM info AS MAP = FILE.STAT(from$)
         IF NOT LeaveAlone(file_name$, info) THEN
             DIM changed$ = info{"mtime"}
-            DIM age = DATEDIFF("H", CDATE(changed$), at_time)
+            DIM age AS DOUBLE = _
+                DATEDIFF("H", CDATE(changed$), at_time)
             IF age >= min_age_hours THEN
                 DIM kind$ = KIND$(file_name$, rules)
                 DIM month$ = LEFT$(changed$, 7)
@@ -106,10 +109,10 @@ ENDFUNC
 
 ' Carries out the moves and prints a line for each; with dry_run it
 ' only prints them. Answers the number of files moved, or that would.
-EXPORT FUNC APPLY(moves, dry_run)
-    DIM k = 0
+EXPORT FUNC APPLY(moves AS ARRAY, dry_run AS BOOLEAN) AS INTEGER
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(moves) - 1
-        DIM m = moves[k]
+        DIM m AS MAP = moves[k]
         DIM from$ = m{"from"}
         DIM to$ = m{"to"}
         DIM file$ = PATH.BASENAME$(from$)

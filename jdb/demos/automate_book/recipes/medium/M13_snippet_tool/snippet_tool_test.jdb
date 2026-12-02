@@ -7,21 +7,21 @@ IMPORT TESTKIT, SNIPPETS
 DIM LF$ = CHR$(10)
 DIM folder$ = MKTEMP$("snippets")
 
-FUNC SaveTwice(x)
+FUNC SaveTwice(x AS DOUBLE) AS VARIANT
     SNIPPETS.WRITE(folder$, "thanks", "again", FALSE)
     RETURN 0
 ENDFUNC
 
-FUNC BadName(x)
+FUNC BadName(x AS DOUBLE) AS VARIANT
     SNIPPETS.WRITE(folder$, "../evil", "x", TRUE)
     RETURN 0
 ENDFUNC
 
-FUNC BadPair(x)
+FUNC BadPair(x AS DOUBLE) AS VARIANT
     RETURN SNIPPETS.VALUES(["name Ann"])
 ENDFUNC
 
-FUNC Unknown(x)
+FUNC Unknown(x AS DOUBLE) AS VARIANT
     RETURN SNIPPETS.READ$(folder$, "nope")
 ENDFUNC
 
@@ -55,20 +55,21 @@ KILL PATH.JOIN$(folder$, "grüße.txt")
 TESTKIT.SUITE("placeholders")
 TESTKIT.EQARRAY(SNIPPETS.PLACEHOLDERS(thanks$), ["name", "what", "me"], "each once, in small letters")
 TESTKIT.EQARRAY(SNIPPETS.PLACEHOLDERS("{{a}} {{A}} {{ a }}"), ["a"], "the same name in any form counts once")
-DIM given = SNIPPETS.VALUES(["name=Ann", "What=the offer = draft"])
+DIM given AS MAP = _
+    SNIPPETS.VALUES(["name=Ann", "What=the offer = draft"])
 TESTKIT.EQ(given{"name"}, "Ann", "a value from the command line")
 TESTKIT.EQ(given{"what"}, "the offer = draft", "a value may hold =")
 TESTKIT.THROWS(BadPair@, 0, "a value without = is refused")
 
 TESTKIT.SUITE("filling in")
-DIM merged = SNIPPETS.MERGE({"Me": "Jonas", "name": "team"}, "5 October 2026", given)
+DIM merged AS MAP = SNIPPETS.MERGE({"Me": "Jonas", "name": "team"}, "5 October 2026", given)
 TESTKIT.EQ(merged{"me"}, "Jonas", "standing values from the settings")
 TESTKIT.EQ(merged{"name"}, "Ann", "the command line wins over them")
 TESTKIT.EQ(merged{"today"}, "5 October 2026", "and today is always there")
-DIM filled = SNIPPETS.FILL(thanks$, merged)
+DIM filled AS MAP = SNIPPETS.FILL(thanks$, merged)
 TESTKIT.EQ(filled{"text"}, "Dear Ann," + LF$ + "thank you for the offer = draft." + LF$ + "Jonas", "every placeholder filled")
 TESTKIT.EQ(LEN(filled{"missing"}), 0, "and nothing open")
-DIM part = SNIPPETS.FILL("Hi {{name}}, $1 for {{price}} and {{ price }}", {"name": "Bo"})
+DIM part AS MAP = SNIPPETS.FILL("Hi {{name}}, $1 for {{price}} and {{ price }}", {"name": "Bo"})
 TESTKIT.EQ(part{"text"}, "Hi Bo, $1 for {{price}} and {{ price }}", "an open place stays as written")
 TESTKIT.EQARRAY(part{"missing"}, ["price"], "and is reported once")
 TESTKIT.EQ(SNIPPETS.FILL("a {{ b", {"b": "x"}){"text"}, "a {{ b", "an unclosed brace is text")

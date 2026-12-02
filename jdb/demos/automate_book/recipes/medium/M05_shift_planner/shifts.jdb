@@ -17,18 +17,19 @@ IMPORT DT, ICAL
 ' A day as YYYY-MM-DD from a cell: an Excel date number (day 1 is
 ' 1899-12-31), or text written 2026-10-19 or 19.10.2026.
 ' Answers "" for a cell that holds no date.
-EXPORT FUNC DAY$(cell)
+EXPORT FUNC DAY$(cell AS VARIANT)
     IF TYPEOF(cell) <> "STRING" THEN
         IF cell < 1 THEN RETURN ""
-        DIM base = DT.PARSE("1899-12-30")
+        DIM base AS DOUBLE = DT.PARSE("1899-12-30")
         RETURN DT.FMT$(base + FLOOR(cell) * 86400, "%Y-%m-%d", 0)
     ENDIF
     DIM t$ = TRIM$(cell)
-    DIM iso = REGEX.FINDALL("^\d{4}-\d{2}-\d{2}$", t$)
+    DIM iso AS ARRAY = REGEX.FINDALL("^\d{4}-\d{2}-\d{2}$", t$)
     IF LEN(iso) > 0 THEN RETURN t$
-    DIM german = REGEX.FINDALL("^\d{1,2}\.\d{1,2}\.\d{4}$", t$)
+    DIM german AS ARRAY = _
+        REGEX.FINDALL("^\d{1,2}\.\d{1,2}\.\d{4}$", t$)
     IF LEN(german) > 0 THEN
-        DIM p = SPLIT(t$, ".")
+        DIM p AS ARRAY = SPLIT(t$, ".")
         DIM dd$ = RIGHT$("0" + p[0], 2)
         DIM mm$ = RIGHT$("0" + p[1], 2)
         RETURN p[2] + "-" + mm$ + "-" + dd$
@@ -36,7 +37,7 @@ EXPORT FUNC DAY$(cell)
     RETURN ""
 ENDFUNC
 
-FUNC Cell$(row, i)
+FUNC Cell$(row AS ARRAY, i AS DOUBLE)
     IF i >= LEN(row) THEN RETURN ""
     RETURN TRIM$("" + row[i])
 ENDFUNC
@@ -47,11 +48,11 @@ ENDFUNC
 ' row without an end lasts one day. A row with a name whose start or
 ' end is not a date, or that ends before it starts, is left out too,
 ' and what is wrong with it goes into the list problems.
-EXPORT FUNC ENTRIES(rows, problems)
-    DIM out = []
-    DIM k = 0
+EXPORT FUNC ENTRIES(rows AS ARRAY, problems AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 1 TO LEN(rows) - 1
-        DIM r = rows[k]
+        DIM r AS ARRAY = rows[k]
         DIM who$ = Cell$(r, 0)
         DIM where$ = "row " + STR$(k + 1) + " (" + who$ + "): "
         DIM start$ = Cell$(r, 2)
@@ -81,30 +82,31 @@ EXPORT FUNC ENTRIES(rows, problems)
 ENDFUNC
 
 ' The number of days from the first to the last day, both counted.
-EXPORT FUNC DAYS(ent)
-    DIM a = DT.PARSE(ent{"from"})
-    DIM b = DT.PARSE(ent{"to"})
+EXPORT FUNC DAYS(ent AS MAP) AS DOUBLE
+    DIM a AS DOUBLE = DT.PARSE(ent{"from"})
+    DIM b AS DOUBLE = DT.PARSE(ent{"to"})
     RETURN DT.DIFF(a, b, "days") + 1
 ENDFUNC
 
 ' A UID that stays the same for the same entry on every build, so a
 ' subscribed calendar updates instead of doubling its events.
-FUNC Uid$(ent)
+FUNC Uid$(ent AS MAP)
     DIM key$ = ent{"name"} + "|" + ent{"kind"} + "|" + ent{"from"}
     RETURN LEFT$(CODEC.SHA256$(key$), 20) + "@team-plan"
 ENDFUNC
 
 ' The calendar of all entries: one all-day event each, titled
 ' "Name: Kind".
-EXPORT FUNC CALENDAR(entries, title$)
-    DIM cal = ICAL.NEW()
+EXPORT FUNC CALENDAR(entries AS ARRAY, title$) AS DOUBLE
+    DIM cal AS DOUBLE = ICAL.NEW()
     ICAL.SETPROP(cal, cal, "X-WR-CALNAME", title$)
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(entries) - 1
-        DIM ent = entries[k]
+        DIM ent AS MAP = entries[k]
         DIM summary$ = ent{"name"} + ": " + ent{"kind"}
-        DIM first = DT.PARSE(ent{"from"})
-        DIM ev = ICAL.ADDALLDAY(cal, summary$, first, DAYS(ent))
+        DIM first AS DOUBLE = DT.PARSE(ent{"from"})
+        DIM ev AS DOUBLE = _
+            ICAL.ADDALLDAY(cal, summary$, first, DAYS(ent))
         ICAL.SETPROP(cal, ev, "UID", Uid$(ent))
         IF ent{"note"} <> "" THEN
             ICAL.SETTEXT(cal, ev, "DESCRIPTION", ent{"note"})
@@ -117,22 +119,23 @@ ENDFUNC
 ' one of the kinds in away_kinds meaning away: maps with "day" and
 ' "names", sorted by day. Only the weekdays in work_days count, 1 for
 ' Monday to 7 for Sunday, so a vacation over a weekend is no clash.
-EXPORT FUNC CLASHES(entries, away_kinds, max_away, work_days)
+EXPORT FUNC CLASHES(entries AS ARRAY, away_kinds AS ARRAY, _
+    max_away AS DOUBLE, work_days AS ARRAY) AS ARRAY
     DIM away AS MAP
-    DIM low = SELECT(LAMBDA a$ -> LCASE$(a$), away_kinds)
-    DIM gone = FILTER(LAMBDA USE(low) ent -> _
+    DIM low AS ARRAY = SELECT(LAMBDA a$ -> LCASE$(a$), away_kinds)
+    DIM gone AS ARRAY = FILTER(LAMBDA USE(low) ent -> _
         LCASE$(ent{"kind"}) IN low, entries)
-    DIM k = 0
-    DIM j = 0
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR k = 0 TO LEN(gone) - 1
-        DIM ent = gone[k]
-        DIM t = DT.PARSE(ent{"from"})
+        DIM ent AS MAP = gone[k]
+        DIM t AS DOUBLE = DT.PARSE(ent{"from"})
         FOR j = 1 TO DAYS(ent)
             DIM stamp$ = DT.FMT$(t, "%Y-%m-%d", 0)
-            DIM day_of_week = DT.PARTS(t){"weekday"}
+            DIM day_of_week AS DOUBLE = DT.PARTS(t){"weekday"}
             IF day_of_week = 0 THEN day_of_week = 7
             IF day_of_week IN work_days THEN
-                DIM who = []
+                DIM who AS ARRAY = []
                 IF MAP.EXISTS(away, stamp$) THEN who = away{stamp$}
                 IF NOT (ent{"name"} IN who) THEN
                     PUSH(who, ent{"name"})
@@ -142,7 +145,7 @@ EXPORT FUNC CLASHES(entries, away_kinds, max_away, work_days)
             t = t + 86400
         NEXT j
     NEXT k
-    DIM busy = FILTER(LAMBDA USE(away, max_away) d$ -> _
+    DIM busy AS ARRAY = FILTER(LAMBDA USE(away, max_away) d$ -> _
         LEN(away{d$}) > max_away, SORT(MAP.KEYS(away)))
     RETURN SELECT(LAMBDA USE(away) d$ -> _
         {"day": d$, "names": away{d$}}, busy)

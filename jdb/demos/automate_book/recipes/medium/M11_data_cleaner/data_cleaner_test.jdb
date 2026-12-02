@@ -31,14 +31,14 @@ TESTKIT.EQ(TYPEOF(CLEANER.NUMBER("12abc", "auto")), "NONE", "a text that is no n
 TESTKIT.EQ(CLEANER.NUMBER(7, "auto"), 7, "a number stays a number")
 TESTKIT.ISTRUE(CLEANER.AMBIGUOUS("1.234"), "1.234 reads two ways")
 TESTKIT.ISTRUE(NOT CLEANER.AMBIGUOUS("1.23"), "1.23 does not")
-DIM de = [["Datum", "Betrag"], ["05.10.2026", "1.234"], ["06.10.2026", "2.500"], ["07.10.2026", "12,30"]]
-DIM de_spec = {"Datum": "date", "Betrag": "number"}
-DIM de_clean = CLEANER.CLEAN(de, de_spec, {"day_first": TRUE, "decimal": "auto"})
+DIM de AS ARRAY = [["Datum", "Betrag"], ["05.10.2026", "1.234"], ["06.10.2026", "2.500"], ["07.10.2026", "12,30"]]
+DIM de_spec AS MAP = {"Datum": "date", "Betrag": "number"}
+DIM de_clean AS MAP = CLEANER.CLEAN(de, de_spec, {"day_first": TRUE, "decimal": "auto"})
 TESTKIT.EQ(de_clean{"rows"}[1][1], 1234, "a comma elsewhere in the column makes 1.234 a thousand")
 TESTKIT.EQ(de_clean{"rows"}[2][1], 2500, "and 2.500 two thousand five hundred")
 TESTKIT.EQ(de_clean{"rows"}[3][1], 12.3, "the comma is the decimal sign")
-DIM only = [["Betrag"], ["1.234"], ["2.500"]]
-DIM only_clean = CLEANER.CLEAN(only, {"Betrag": "number"}, {"day_first": TRUE, "decimal": "auto"})
+DIM only AS ARRAY = [["Betrag"], ["1.234"], ["2.500"]]
+DIM only_clean AS MAP = CLEANER.CLEAN(only, {"Betrag": "number"}, {"day_first": TRUE, "decimal": "auto"})
 TESTKIT.EQ(LEN(only_clean{"problems"}), 2, "a column that reads two ways is a problem, not a guess")
 TESTKIT.ISTRUE(INSTR(only_clean{"problems"}[0][3], "set decimal") >= 0, "that says what to set")
 
@@ -51,31 +51,31 @@ TESTKIT.EQ(CLEANER.CELL("weber@example", "mail", {}){"problem"}, "not a mail add
 TESTKIT.EQARRAY(CLEANER.CSV_FIELDS("a;" + Q$ + "b; c" + Q$ + ";" + Q$ + "say " + Q$ + Q$ + "hi" + Q$ + Q$ + Q$, ";"), ["a", "b; c", "say " + Q$ + "hi" + Q$], "quoted fields with the separator and quotes")
 
 TESTKIT.SUITE("the fixture export")
-DIM rows = CLEANER.READ_TABLE(base$ + "orders.csv", ";")
+DIM rows AS ARRAY = CLEANER.READ_TABLE(base$ + "orders.csv", ";")
 TESTKIT.EQ(LEN(rows), 6, "a header and five rows")
 TESTKIT.EQ(rows[3][1], "Weber; Sohn & Co", "a quoted name keeps its separator")
-DIM spec = {"Date": "date", "Customer": "text", "Amount": "number", "IBAN": "iban", "Mail": "mail"}
-DIM result = CLEANER.CLEAN(rows, spec, {"day_first": TRUE, "decimal": "auto"})
-DIM clean = result{"rows"}
+DIM spec AS MAP = {"Date": "date", "Customer": "text", "Amount": "number", "IBAN": "iban", "Mail": "mail"}
+DIM result AS MAP = CLEANER.CLEAN(rows, spec, {"day_first": TRUE, "decimal": "auto"})
+DIM clean AS ARRAY = result{"rows"}
 TESTKIT.EQ(result{"duplicates"}, 1, "the repeated row is dropped")
 TESTKIT.EQ(LEN(clean), 5, "four rows are left")
 TESTKIT.EQ(clean[2][0], "2026-10-06", "dates in ISO")
 TESTKIT.EQ(clean[2][1], "Mueller GmbH", "names tidied")
 TESTKIT.EQ(clean[1][2], 1234.5, "amounts as numbers")
 TESTKIT.EQ(clean[3][2], -12, "negative amounts")
-DIM problems = result{"problems"}
+DIM problems AS ARRAY = result{"problems"}
 TESTKIT.EQ(LEN(problems), 3, "a wrong IBAN, a short mail address, a date that does not exist")
 TESTKIT.EQARRAY(problems[2], [6, "Date", "31.02.2026", "not a date"], "each with its row, column, value and reason")
-DIM similar = CLEANER.SIMILAR(clean, "Customer", 85)
+DIM similar AS ARRAY = CLEANER.SIMILAR(clean, "Customer", 85)
 TESTKIT.EQ(LEN(similar), 1, "one pair of names looks alike")
 TESTKIT.EQ(similar[0][0] + " / " + similar[0][1], "Müller GmbH / Mueller GmbH", "Müller and Mueller")
 
-DIM guess = CLEANER.GUESS_KINDS(rows[0])
+DIM guess AS MAP = CLEANER.GUESS_KINDS(rows[0])
 TESTKIT.EQ(guess{"Date"} + " " + guess{"Amount"} + " " + guess{"Mail"}, "date number mail", "kinds guessed from the column names")
 TESTKIT.EQ(guess{"Customer"}, "text", "the rest is text")
 
 TESTKIT.SUITE("names that only look like a kind")
-DIM lookalike = CLEANER.GUESS_KINDS(["Datum", "Mandat", "Consumer", "Summe", "Mailing", "E-Mail", "Update"])
+DIM lookalike AS MAP = CLEANER.GUESS_KINDS(["Datum", "Mandat", "Consumer", "Summe", "Mailing", "E-Mail", "Update"])
 TESTKIT.EQ(lookalike{"Datum"}, "date", "Datum is a date")
 TESTKIT.EQ(lookalike{"Mandat"}, "text", "Mandat holds no date")
 TESTKIT.EQ(lookalike{"Consumer"}, "text", "Consumer holds no sum")
@@ -83,16 +83,17 @@ TESTKIT.EQ(lookalike{"Summe"}, "number", "Summe is a number")
 TESTKIT.EQ(lookalike{"Mailing"}, "text", "Mailing is no mail address")
 TESTKIT.EQ(lookalike{"E-Mail"}, "mail", "E-Mail is")
 TESTKIT.EQ(lookalike{"Update"}, "text", "Update holds no date")
-DIM odd_rows = [["Date of note", "Total"], ["call back", "12,50"], ["urgent", "3"], ["2026-10-05", "x"]]
-DIM checked = CLEANER.CHECK_KINDS(odd_rows, CLEANER.GUESS_KINDS(odd_rows[0]), {"day_first": TRUE, "decimal": "auto"})
+DIM odd_rows AS ARRAY = [["Date of note", "Total"], ["call back", "12,50"], ["urgent", "3"], ["2026-10-05", "x"]]
+DIM checked AS MAP = CLEANER.CHECK_KINDS(odd_rows, CLEANER.GUESS_KINDS(odd_rows[0]), {"day_first": TRUE, "decimal": "auto"})
 TESTKIT.EQ(checked{"Date of note"}, "text", "a date column whose cells are mostly text is text")
 TESTKIT.EQ(checked{"Total"}, "number", "a number column with one odd cell stays a number")
 TESTKIT.EQ(CLEANER.ISO_DATE$("6. Okt. 2026", TRUE), "2026-10-06", "a German month name")
 TESTKIT.EQ(CLEANER.ISO_DATE$("3. März 2026", TRUE), "2026-03-03", "also with an umlaut")
-DIM thousands = [["Betrag"], ["1.234"], ["2.500"], ["3,75"]]
-DIM by_col = CLEANER.CHECK_KINDS(thousands, CLEANER.GUESS_KINDS(thousands[0]), {"day_first": TRUE, "decimal": "auto"})
+DIM thousands AS ARRAY = [["Betrag"], ["1.234"], ["2.500"], ["3,75"]]
+DIM by_col AS MAP = CLEANER.CHECK_KINDS(thousands, CLEANER.GUESS_KINDS(thousands[0]), {"day_first": TRUE, "decimal": "auto"})
 TESTKIT.EQ(by_col{"Betrag"}, "number", "the column's own decimal mark decides, as in CLEAN")
-DIM bad_dates = {"rows": [["Date"], ["2026-10-05"], ["2026-02-30"]]}
+DIM bad_dates AS MAP = _
+    {"rows": [["Date"], ["2026-10-05"], ["2026-02-30"]]}
 DIM bad_out$ = PATH.JOIN$(MKTEMP$("cleaner"), "bad.xlsx")
 MKDIR PATH.DIRNAME$(bad_out$)
 CLEANER.WRITE_XLSX({"rows": bad_dates{"rows"}, "problems": []}, [], bad_out$)
@@ -106,17 +107,17 @@ MKDIR tmp$
 DIM out$ = PATH.JOIN$(tmp$, "clean.xlsx")
 CLEANER.WRITE_XLSX(result, similar, out$)
 TESTKIT.EQARRAY(XLSX.SHEETS(out$), ["Clean", "Problems", "Similar names"], "three sheets")
-DIM back = CLEANER.READ_TABLE(out$, ";")
+DIM back AS ARRAY = CLEANER.READ_TABLE(out$, ";")
 TESTKIT.EQ(back[1][2], 1234.5, "the clean sheet first, numbers as numbers")
-DIM date_cols = CLEANER.DATE_COLUMNS(clean)
+DIM date_cols AS ARRAY = CLEANER.DATE_COLUMNS(clean)
 TESTKIT.EQ(LEN(date_cols), 1, "one column of dates")
-DIM dc = date_cols[0]
-DIM as_text = XLSX.READ(out$, TRUE){"Clean"}
+DIM dc AS DOUBLE = date_cols[0]
+DIM as_text AS ARRAY = XLSX.READ(out$, TRUE){"Clean"}
 TESTKIT.EQ(as_text[1][dc], clean[1][dc], "written as an Excel date that reads back as the day")
 TESTKIT.ISTRUE(TYPEOF(XLSX.READ(out$){"Clean"}[1][dc]) <> "STRING", "and is a number in the cell")
-DIM book = XLSX.READ(out$)
-DIM sheet = book{"Problems"}
-DIM first = sheet[1]
+DIM book AS MAP = XLSX.READ(out$)
+DIM sheet AS ARRAY = book{"Problems"}
+DIM first AS ARRAY = sheet[1]
 TESTKIT.EQ(first[3], "not a valid IBAN", "the problems")
 KILL out$
 RMDIR tmp$

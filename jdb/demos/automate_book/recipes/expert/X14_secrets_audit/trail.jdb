@@ -21,9 +21,9 @@ EXPORT FUNC TARGET$(name$)
 ENDFUNC
 
 ' The secrets of the book's recipes and the extra names given.
-EXPORT FUNC KNOWN(extra)
-    DIM out = ["mail", "audit-key"]
-    DIM k = 0
+EXPORT FUNC KNOWN(extra AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = ["mail", "audit-key"]
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(extra) - 1
         DIM name$ = extra[k]
         IF NOT (name$ IN out) THEN PUSH(out, name$)
@@ -47,13 +47,13 @@ EXPORT FUNC MASK$(txt$)
     DIM names$ = "(?:" + words$ + "|token|api_?key)"
     DIM bare$ = "([^\s;#" + q$ + "'(),*]+)"
     DIM pat$ = names$ + "[a-z_$]*\s*[=:]\s*" + bare$
-    DIM found = REGEX.FINDALL(pat$, LCASE$(out$))
+    DIM found AS ARRAY = REGEX.FINDALL(pat$, LCASE$(out$))
     DIM user_pat$ = "/user:\S+\s+([^\s/]+)"
     found = APPEND(found, REGEX.FINDALL(user_pat$, LCASE$(out$)))
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(found) - 1
         DIM v$ = found[k][0]
-        DIM at = INSTR(LCASE$(out$), v$)
+        DIM at AS INTEGER = INSTR(LCASE$(out$), v$)
         IF at >= 0 THEN
             out$ = LEFT$(out$, at) + "****" + MID$(out$, at + LEN(v$))
         ENDIF
@@ -65,7 +65,7 @@ ENDFUNC
 ' in quotes or not, as a JSON key, in a connection string (Pwd=...)
 ' or after /user: of net use. In a jdBasic program (code TRUE) a bare
 ' name after = is a variable, not a password.
-EXPORT FUNC LEAKY(txt$, code = FALSE)
+EXPORT FUNC LEAKY(txt$, code AS BOOLEAN = FALSE) AS BOOLEAN
     DIM q$ = CHR$(34)
     DIM low$ = LCASE$(txt$)
     DIM words$ = "password|passwd|passwort|kennwort|pwd|pass|secret"
@@ -76,12 +76,13 @@ EXPORT FUNC LEAKY(txt$, code = FALSE)
     IF LEN(REGEX.FINDALL(key$ + "(?:" + quoted$ + ")", low$)) > 0 THEN
         RETURN TRUE
     ENDIF
-    DIM loose = REGEX.FINDALL(key$ + "(" + bare$ + ")", low$)
-    DIM k = 0
+    DIM loose AS ARRAY = REGEX.FINDALL(key$ + "(" + bare$ + ")", low$)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(loose) - 1
         DIM v$ = loose[k][0]
-        DIM a_name = REGEX.MATCH("^[a-z_][a-z0-9_.]*\$?$", v$)
-        DIM worded = REGEX.MATCH(".*[a-z].*", v$)
+        DIM a_name AS BOOLEAN = _
+            REGEX.MATCH("^[a-z_][a-z0-9_.]*\$?$", v$)
+        DIM worded AS BOOLEAN = REGEX.MATCH(".*[a-z].*", v$)
         IF worded ANDALSO NOT (code ANDALSO a_name) THEN RETURN TRUE
     NEXT k
     IF code THEN RETURN FALSE
@@ -90,11 +91,12 @@ ENDFUNC
 
 ' The lines of a text that look like a written down secret, as maps
 ' with "file", "line" and the masked "text".
-EXPORT FUNC LEAKS(text$, file$)
-    DIM out = []
-    DIM lines = SPLIT(REPLACE$(text$, CHR$(13), ""), CHR$(10))
-    DIM code = LCASE$(PATH.EXT$(file$)) = ".jdb"
-    DIM k = 0
+EXPORT FUNC LEAKS(text$, file$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM lines AS ARRAY = _
+        SPLIT(REPLACE$(text$, CHR$(13), ""), CHR$(10))
+    DIM code AS BOOLEAN = LCASE$(PATH.EXT$(file$)) = ".jdb"
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(lines) - 1
         DIM txt$ = lines[k]
         IF LEAKY(txt$, code) THEN
@@ -109,26 +111,27 @@ EXPORT FUNC LEAKS(text$, file$)
 ENDFUNC
 
 ' TRUE for the kinds of files where people write passwords down.
-FUNC Readable(name$)
+FUNC Readable(name$) AS BOOLEAN
     DIM ext$ = LCASE$(PATH.EXT$(name$))
-    DIM kinds = [".jdb", ".toml", ".conf", ".ini", ".json", ".txt"]
+    DIM kinds AS ARRAY = _
+        [".jdb", ".toml", ".conf", ".ini", ".json", ".txt"]
     kinds = APPEND(kinds, [".bat", ".cmd", ".ps1"])
     RETURN ext$ IN kinds
 ENDFUNC
 
-FUNC Walk(folder$, out)
-    DIM names = FILE.LIST(PATH.JOIN$(folder$, "*"))
-    DIM k = 0
+FUNC Walk(folder$, out AS ARRAY) AS INTEGER
+    DIM names AS ARRAY = FILE.LIST(PATH.JOIN$(folder$, "*"))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM name$ = names[k]
         DIM full$ = PATH.JOIN$(folder$, name$)
-        DIM info = FILE.STAT(full$)
+        DIM info AS MAP = FILE.STAT(full$)
         IF NOT info{"hidden"} THEN
             IF info{"is_dir"} THEN
                 Walk(full$, out)
             ELSEIF Readable(name$) ANDALSO info{"size"} < 1000000 THEN
-                DIM hits = LEAKS(TXTREADER$(full$), full$)
-                DIM h = 0
+                DIM hits AS ARRAY = LEAKS(TXTREADER$(full$), full$)
+                DIM h AS INTEGER = 0
                 FOR h = 0 TO LEN(hits) - 1
                     PUSH(out, hits[h])
                 NEXT h
@@ -140,19 +143,19 @@ ENDFUNC
 
 ' The written down secrets in every script and settings file under
 ' folder$.
-EXPORT FUNC SCAN(folder$)
-    DIM out = []
+EXPORT FUNC SCAN(folder$) AS ARRAY
+    DIM out AS ARRAY = []
     IF FILE.ISDIR(folder$) THEN Walk(folder$, out)
     RETURN out
 ENDFUNC
 
 ' Per job, the runs and failures of the audit entries from from$ on (a
 ' date or time text): a map of job name to {"runs", "fails", "last"}.
-EXPORT FUNC SUMMARY(entries, from$)
+EXPORT FUNC SUMMARY(entries AS ARRAY, from$) AS MAP
     DIM out AS MAP
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(entries) - 1
-        DIM ent = entries[k]
+        DIM ent AS MAP = entries[k]
         DIM at$ = ent{"at"}
         IF at$ >= from$ ANDALSO MAP.EXISTS(ent, "job") THEN
             DIM name$ = ent{"job"}
@@ -170,21 +173,21 @@ EXPORT FUNC SUMMARY(entries, from$)
 ENDFUNC
 
 ' The verdict of AUDIT.VERIFY and a summary as lines for the console.
-EXPORT FUNC REPORT_LINES(check, summary)
-    DIM out = []
+EXPORT FUNC REPORT_LINES(check AS MAP, summary AS MAP) AS ARRAY
+    DIM out AS ARRAY = []
     IF check{"ok"} THEN
         DIM n$ = STR$(check{"entries"})
         PUSH(out, "The audit trail is whole: " + n$ + " entries.")
     ELSE
         PUSH(out, "The audit trail was changed:")
-        DIM problems = check{"problems"}
+        DIM problems AS ARRAY = check{"problems"}
         out = APPEND(out, SELECT(LAMBDA s$ -> "  " + s$, problems))
     ENDIF
-    DIM names = SORT(MAP.KEYS(summary))
-    DIM j = 0
+    DIM names AS ARRAY = SORT(MAP.KEYS(summary))
+    DIM j AS INTEGER = 0
     FOR j = 0 TO LEN(names) - 1
         DIM name$ = names[j]
-        DIM row = summary{name$}
+        DIM row AS MAP = summary{name$}
         DIM txt$ = "  " + name$ + ": " + STR$(row{"runs"}) + " runs"
         DIM f$ = STR$(row{"fails"})
         IF row{"fails"} > 0 THEN txt$ = txt$ + ", " + f$ + " failed"

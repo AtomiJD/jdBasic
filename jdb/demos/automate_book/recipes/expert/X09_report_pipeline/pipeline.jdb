@@ -16,17 +16,17 @@ IMPORT DB, DF, SVG, DOCX, PDFGEN, MAIL, RETRY
 ' The Monday to Sunday before the week of day$ (YYYY-MM-DD), as a map
 ' with "from", "to" and "label". The days are counted from noon, so
 ' the hour that daylight saving time adds or takes keeps the date.
-EXPORT FUNC LAST_WEEK(day$)
-    DIM d = CDATE(day$ + " 12:00:00")
-    DIM back = (VAL(FORMAT_DATE$(d, "%w")) + 6) MOD 7
-    DIM monday = DATEADD("D", -back - 7, d)
+EXPORT FUNC LAST_WEEK(day$) AS MAP
+    DIM d AS DATE = CDATE(day$ + " 12:00:00")
+    DIM back AS DOUBLE = (VAL(FORMAT_DATE$(d, "%w")) + 6) MOD 7
+    DIM monday AS DATE = DATEADD("D", -back - 7, d)
     DIM from$ = FORMAT_DATE$(monday, "%Y-%m-%d")
     DIM to$ = FORMAT_DATE$(DATEADD("D", 6, monday), "%Y-%m-%d")
     DIM label$ = "Week of " + FORMAT_DATE$(monday, "%d %B %Y")
     RETURN {"from": from$, "to": to$, "label": label$}
 ENDFUNC
 
-FUNC OpenDb(path$)
+FUNC OpenDb(path$) AS DOUBLE
     IF NOT FILE.EXISTS(path$) THEN THROW "No database at " + path$
     RETURN DB.OPEN(path$)
 ENDFUNC
@@ -34,26 +34,26 @@ ENDFUNC
 ' The bookings of the week as rows with "day", "cost_center" and
 ' "amount". Opening the database is tried up to four times, with a
 ' growing wait between the attempts.
-EXPORT FUNC BOOKINGS(db_path$, week)
-    DIM opts = {"attempts": 4, "delay": 250}
-    DIM h = RETRY.RUN(OpenDb@, db_path$, opts)
-    DIM q = DB.FROM("bookings")
+EXPORT FUNC BOOKINGS(db_path$, week AS MAP) AS ARRAY
+    DIM opts AS MAP = {"attempts": 4, "delay": 250}
+    DIM h AS DOUBLE = RETRY.RUN(OpenDb@, db_path$, opts)
+    DIM q AS MAP = DB.FROM("bookings")
     DB.WHERE(q, "day >= ? AND day <= ?", [week{"from"}, week{"to"}])
     DB.ORDERBY(q, "day")
-    DIM rows = DB.ROWS(h, q)
+    DIM rows AS ARRAY = DB.ROWS(h, q)
     DB.CLOSE(h)
     RETURN rows
 ENDFUNC
 
 ' The budget per cost center for one week, from the budgets table.
-EXPORT FUNC BUDGETS(db_path$)
-    DIM h = OpenDb(db_path$)
-    DIM rows = DB.ROWS(h, DB.FROM("budgets"))
+EXPORT FUNC BUDGETS(db_path$) AS MAP
+    DIM h AS DOUBLE = OpenDb(db_path$)
+    DIM rows AS ARRAY = DB.ROWS(h, DB.FROM("budgets"))
     DB.CLOSE(h)
     DIM out AS MAP
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rows) - 1
-        DIM r = rows[k]
+        DIM r AS MAP = rows[k]
         out{r{"cost_center"}} = r{"week_budget"}
     NEXT k
     RETURN out
@@ -62,29 +62,30 @@ ENDFUNC
 ' Spent, budget and the share used per cost center, largest first: a
 ' frame with cost_center, spent, budget and percent. A cost center
 ' with a budget and no bookings shows 0.
-EXPORT FUNC REPORT(bookings, budgets)
+EXPORT FUNC REPORT(bookings AS ARRAY, budgets AS MAP) AS MAP
     DIM spent AS MAP
     IF LEN(bookings) > 0 THEN
-        DIM f = DF.FROMROWS(bookings)
-        DIM how = {"spent": ["sum", "amount"]}
-        DIM sums = DF.GROUPBY(f, "cost_center", how)
-        DIM names = DF.COL(sums, "cost_center")
-        DIM totals = DF.COL(sums, "spent")
-        DIM k = 0
+        DIM f AS MAP = DF.FROMROWS(bookings)
+        DIM how AS MAP = {"spent": ["sum", "amount"]}
+        DIM sums AS MAP = DF.GROUPBY(f, "cost_center", how)
+        DIM names AS ARRAY = DF.COL(sums, "cost_center")
+        DIM totals AS ARRAY = DF.COL(sums, "spent")
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(names) - 1
             spent{names[k]} = totals[k]
         NEXT k
     ENDIF
-    DIM all_names = UNIQUE(APPEND(MAP.KEYS(spent), MAP.KEYS(budgets)))
-    DIM rows = []
-    DIM i = 0
+    DIM all_names AS ARRAY = _
+        UNIQUE(APPEND(MAP.KEYS(spent), MAP.KEYS(budgets)))
+    DIM rows AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(all_names) - 1
         DIM cc$ = all_names[i]
-        DIM s = 0.0
-        DIM b = 0.0
+        DIM s AS DOUBLE = 0.0
+        DIM b AS DOUBLE = 0.0
         IF MAP.EXISTS(spent, cc$) THEN s = spent{cc$}
         IF MAP.EXISTS(budgets, cc$) THEN b = budgets{cc$}
-        DIM pct = 0.0
+        DIM pct AS DOUBLE = 0.0
         IF b > 0 THEN pct = ROUND(s / b * 1000) / 10
         PUSH(rows, {"cost_center": cc$, "spent": s, "budget": b, _
             "percent": pct})
@@ -93,9 +94,9 @@ EXPORT FUNC REPORT(bookings, budgets)
 ENDFUNC
 
 ' An amount as text with two decimals and a thousands separator.
-EXPORT FUNC MONEY$(v)
+EXPORT FUNC MONEY$(v AS DOUBLE)
     DIM whole$ = STR$(INT(ABS(v)))
-    DIM cents = ROUND((ABS(v) - INT(ABS(v))) * 100)
+    DIM cents AS DOUBLE = ROUND((ABS(v) - INT(ABS(v))) * 100)
     IF cents = 100 THEN
         whole$ = STR$(INT(ABS(v)) + 1)
         cents = 0
@@ -111,13 +112,13 @@ EXPORT FUNC MONEY$(v)
 ENDFUNC
 
 ' The report as table rows of text, the header first and a total last.
-EXPORT FUNC TABLE_ROWS(report)
-    DIM rows = [["Cost center", "Spent", "Budget", "Used"]]
-    DIM names = DF.COL(report, "cost_center")
-    DIM spent = DF.COL(report, "spent")
-    DIM budget = DF.COL(report, "budget")
-    DIM pct = DF.COL(report, "percent")
-    DIM k = 0
+EXPORT FUNC TABLE_ROWS(report AS MAP) AS ARRAY
+    DIM rows AS ARRAY = [["Cost center", "Spent", "Budget", "Used"]]
+    DIM names AS ARRAY = DF.COL(report, "cost_center")
+    DIM spent AS ARRAY = DF.COL(report, "spent")
+    DIM budget AS ARRAY = DF.COL(report, "budget")
+    DIM pct AS ARRAY = DF.COL(report, "percent")
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM used$ = "-"
         IF budget[k] > 0 THEN used$ = STR$(pct[k]) + " %"
@@ -129,23 +130,23 @@ EXPORT FUNC TABLE_ROWS(report)
 ENDFUNC
 
 ' The cost centers over budget, as text lines.
-EXPORT FUNC OVER_BUDGET(report)
-    DIM names = DF.COL(report, "cost_center")
-    DIM pct = DF.COL(report, "percent")
-    DIM over = FILTER(LAMBDA USE(pct) k -> pct[k] > 100, _
+EXPORT FUNC OVER_BUDGET(report AS MAP) AS ARRAY
+    DIM names AS ARRAY = DF.COL(report, "cost_center")
+    DIM pct AS ARRAY = DF.COL(report, "percent")
+    DIM over AS ARRAY = FILTER(LAMBDA USE(pct) k -> pct[k] > 100, _
         IOTA(LEN(names)) - 1)
     RETURN SELECT(LAMBDA USE(names, pct) k -> _
         OverLine$(names[k], pct[k]), over)
 ENDFUNC
 
 ' The line for a cost center over its budget.
-FUNC OverLine$(cc$, pct)
+FUNC OverLine$(cc$, pct AS VARIANT)
     RETURN cc$ + " at " + STR$(pct) + " % of budget"
 ENDFUNC
 
 ' Spent and budget per cost center as a bar chart, SVG markup.
-EXPORT FUNC CHART$(report, week)
-    DIM c = SVG.CHART("bar", 640, 360)
+EXPORT FUNC CHART$(report AS VARIANT, week AS VARIANT)
+    DIM c AS DOUBLE = SVG.CHART("bar", 640, 360)
     SVG.SETOPT(c, "theme", "light")
     SVG.SETOPT(c, "title", week{"label"})
     SVG.SETOPT(c, "y_title", "EUR")
@@ -155,30 +156,30 @@ EXPORT FUNC CHART$(report, week)
     RETURN SVG.MARKUP$(SVG.RENDER(c))
 ENDFUNC
 
-FUNC Span$(week)
+FUNC Span$(week AS VARIANT)
     RETURN week{"label"} + ", " + week{"from"} + " to " + week{"to"}
 ENDFUNC
 
 ' The report as a Word file: a heading, the over budget lines and the
 ' table, for anyone who wants to add comments.
-EXPORT SUB WRITE_DOCX(report, week, path$)
-    DIM doc = DOCX.NEW()
+EXPORT SUB WRITE_DOCX(report AS VARIANT, week AS VARIANT, path$)
+    DIM doc AS MAP = DOCX.NEW()
     DOCX.TITLE(doc, "Team costs")
     DOCX.PARAGRAPH(doc, Span$(week))
-    DIM over = OVER_BUDGET(report)
+    DIM over AS ARRAY = OVER_BUDGET(report)
     IF LEN(over) > 0 THEN
         DOCX.HEADING(doc, "Over budget", 2)
         DOCX.BULLETS(doc, over)
     ENDIF
     DOCX.HEADING(doc, "Per cost center", 2)
     DOCX.TABLE(doc, TABLE_ROWS(report), TRUE)
-    DIM done = DOCX.WRITE(doc, path$)
+    DIM done AS DOUBLE = DOCX.WRITE(doc, path$)
 ENDSUB
 
 ' The report as a PDF page: the table and a bar per cost center that
 ' shows the share of its budget, red when it is over.
-EXPORT SUB WRITE_PDF(report, week, path$)
-    DIM pdf = PDFGEN.DOC()
+EXPORT SUB WRITE_PDF(report AS VARIANT, week AS VARIANT, path$)
+    DIM pdf AS MAP = PDFGEN.DOC()
     PDFGEN.SETINFO(pdf, "Team costs " + week{"from"}, "Report")
     PDFGEN.ADDPAGE(pdf)
     PDFGEN.USEFONT(pdf, "helvetica", "B", 16)
@@ -186,22 +187,22 @@ EXPORT SUB WRITE_PDF(report, week, path$)
     PDFGEN.USEFONT(pdf, "helvetica", "", 10)
     PDFGEN.TEXTAT(pdf, 20, 32, Span$(week))
     PDFGEN.SETXY(pdf, 20, 40)
-    DIM rows = TABLE_ROWS(report)
-    DIM opts = {"headers": rows[0], "widths": [0, 32, 32, 22], _
-        "align": ["L", "R", "R", "R"]}
+    DIM rows AS ARRAY = TABLE_ROWS(report)
+    DIM opts AS VARIANT = {"headers": rows[0], "widths": [0, 32, 32, _
+        22], "align": ["L", "R", "R", "R"]}
     PDFGEN.TABLE(pdf, DROP(1, rows), opts)
-    DIM y = PDFGEN.POSY(pdf) + 12
+    DIM y AS VARIANT = PDFGEN.POSY(pdf) + 12
     PDFGEN.USEFONT(pdf, "helvetica", "B", 11)
     PDFGEN.TEXTAT(pdf, 20, y, "Share of the budget used")
     PDFGEN.USEFONT(pdf, "helvetica", "", 9)
-    DIM names = DF.COL(report, "cost_center")
-    DIM pct = DF.COL(report, "percent")
-    DIM top = y + 7
-    DIM k = 0
+    DIM names AS ARRAY = DF.COL(report, "cost_center")
+    DIM pct AS ARRAY = DF.COL(report, "percent")
+    DIM top AS VARIANT = y + 7
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         y = y + 9
         PDFGEN.TEXTAT(pdf, 20, y + 4, names[k])
-        DIM w = MIN([pct[k], 150]) * 0.8
+        DIM w AS VARIANT = MIN([pct[k], 150]) * 0.8
         IF pct[k] > 100 THEN
             PDFGEN.SETFILL(pdf, 200, 70, 60)
         ELSE
@@ -217,17 +218,18 @@ EXPORT SUB WRITE_PDF(report, week, path$)
 ENDSUB
 
 ' The mail that carries the PDF and the Word file.
-EXPORT FUNC MESSAGE(from$, to$, report, week, pdf$, docx$)
+EXPORT FUNC MESSAGE(from$, to$, report AS VARIANT, week AS VARIANT, _
+    pdf$, docx$) AS VARIANT
     DIM subject$ = "Team costs, " + week{"label"}
-    DIM msg = MAIL.MESSAGE(from$, to$, subject$)
-    DIM rows = TABLE_ROWS(report)
-    DIM total = rows[LEN(rows) - 1]
+    DIM msg AS MAP = MAIL.MESSAGE(from$, to$, subject$)
+    DIM rows AS ARRAY = TABLE_ROWS(report)
+    DIM total AS VARIANT = rows[LEN(rows) - 1]
     DIM LF$ = CHR$(10)
     DIM body$ = "Hello," + LF$ + LF$
     body$ = body$ + "the team costs of the " + LCASE$(week{"label"})
     body$ = body$ + ": " + total[1] + " EUR of "
     body$ = body$ + total[2] + " EUR budget." + LF$
-    DIM over = SELECT(LAMBDA USE(LF$) s$ -> _
+    DIM over AS VARIANT = SELECT(LAMBDA USE(LF$) s$ -> _
         "Over budget: " + s$ + LF$, OVER_BUDGET(report))
     body$ = body$ + JOIN(over, "")
     body$ = body$ + LF$ + "The report is attached as PDF and Word."
@@ -240,36 +242,38 @@ ENDFUNC
 ' A database with eight weeks of sample bookings on working days up to
 ' last_day$, and a weekly budget per cost center.
 EXPORT SUB SAMPLE(db_path$, last_day$)
-    DIM h = DB.OPEN(db_path$)
-    DIM booking_cols = {"day": "TEXT", "cost_center": "TEXT", _
-        "amount": "REAL"}
+    DIM h AS DOUBLE = DB.OPEN(db_path$)
+    DIM booking_cols AS VARIANT = {"day": "TEXT", _
+        "cost_center": "TEXT", "amount": "REAL"}
     DB.CREATE(h, "bookings", booking_cols)
-    DIM budget_cols = {"cost_center": "TEXT", "week_budget": "REAL"}
+    DIM budget_cols AS MAP = _
+        {"cost_center": "TEXT", "week_budget": "REAL"}
     DB.CREATE(h, "budgets", budget_cols)
-    DIM centers = ["Sales", "Marketing", "IT", "Travel"]
-    DIM weekly = [4000, 2500, 3000, 1200]
-    DIM plan = []
-    DIM c = 0
+    DIM centers AS ARRAY = ["Sales", "Marketing", "IT", "Travel"]
+    DIM weekly AS ARRAY = [4000, 2500, 3000, 1200]
+    DIM plan AS ARRAY = []
+    DIM c AS INTEGER = 0
     FOR c = 0 TO 3
         PUSH(plan, [centers[c], weekly[c]])
     NEXT c
-    DIM plan_cols = ["cost_center", "week_budget"]
-    DIM b = DB.INSERTMANY(h, "budgets", plan_cols, plan)
-    DIM data = []
-    DIM d = 0
+    DIM plan_cols AS ARRAY = ["cost_center", "week_budget"]
+    DIM b AS DOUBLE = DB.INSERTMANY(h, "budgets", plan_cols, plan)
+    DIM data AS ARRAY = []
+    DIM d AS INTEGER = 0
     FOR d = 0 TO 55
-        DIM when = DATEADD("D", -d, CDATE(last_day$ + " 12:00:00"))
-        DIM wd = VAL(FORMAT_DATE$(when, "%w"))
+        DIM when AS DATE = _
+            DATEADD("D", -d, CDATE(last_day$ + " 12:00:00"))
+        DIM wd AS DOUBLE = VAL(FORMAT_DATE$(when, "%w"))
         DIM day$ = FORMAT_DATE$(when, "%Y-%m-%d")
         FOR c = 0 TO 3
-            DIM wobble = 0.5 + ((d * 7 + c * 3) MOD 9) / 20
-            DIM amount = ROUND(weekly[c] / 5 * wobble)
+            DIM wobble AS VARIANT = 0.5 + ((d * 7 + c * 3) MOD 9) / 20
+            DIM amount AS DOUBLE = ROUND(weekly[c] / 5 * wobble)
             IF wd >= 1 ANDALSO wd <= 5 THEN
                 PUSH(data, [day$, centers[c], amount])
             ENDIF
         NEXT c
     NEXT d
-    DIM cols = ["day", "cost_center", "amount"]
-    DIM n = DB.INSERTMANY(h, "bookings", cols, data)
+    DIM cols AS ARRAY = ["day", "cost_center", "amount"]
+    DIM n AS DOUBLE = DB.INSERTMANY(h, "bookings", cols, data)
     DB.CLOSE(h)
 ENDSUB

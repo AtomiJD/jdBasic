@@ -7,12 +7,13 @@
 
 IMPORT WORKCONF, RITUAL
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "shutdown_ritual."
 DIM fallback$ = "~/Documents/AutomateWork/journal/journal.md"
 DIM journal$ = WORKCONF.FOLDER$(cfg, key$ + "journal", fallback$)
-DIM summary_day = WORKCONF.VALUE(cfg, key$ + "summary_weekday", 5)
-DIM dry_run = WORKCONF.FLAG("dry-run")
+DIM summary_day AS DOUBLE = _
+    WORKCONF.VALUE(cfg, key$ + "summary_weekday", 5)
+DIM dry_run AS BOOLEAN = WORKCONF.FLAG("dry-run")
 DIM today$ = FORMAT_DATE$(NOW(), "%Y-%m-%d")
 
 DIM done$ = ""
@@ -21,7 +22,7 @@ DIM mood$ = ""
 PRINT "Time to close the day."
 INPUT "What did you get done today? "; done$
 INPUT "What is the first thing for tomorrow? "; tomorrow$
-DIM mood = 0
+DIM mood AS DOUBLE = 0
 DO WHILE mood = 0
     INPUT "How was the day, from 1 (hard) to 5 (good)? "; mood$
     mood = CINT(RITUAL.MOOD(mood$))
@@ -39,7 +40,7 @@ ENDIF
 IF RITUAL.WEEKDAY_OF(today$) = summary_day THEN
     DIM so_far$ = RITUAL.TEXT_OF$(journal$)
     IF dry_run THEN so_far$ = so_far$ + entry$
-    DIM entries = RITUAL.PARSE(so_far$)
+    DIM entries AS ARRAY = RITUAL.PARSE(so_far$)
     PRINT
     PRINT RITUAL.SUMMARY$(RITUAL.WEEK(entries, today$))
 ENDIF

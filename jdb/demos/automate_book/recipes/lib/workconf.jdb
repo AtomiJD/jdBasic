@@ -31,8 +31,8 @@ ENDFUNC
 
 ' The value after --name on the command line, "" when it is not given.
 EXPORT FUNC ARG$(name$)
-    DIM argv = OS.ARGS()
-    DIM k = 1
+    DIM argv AS ARRAY = OS.ARGS()
+    DIM k AS INTEGER = 1
     FOR k = 1 TO LEN(argv) - 2
         IF argv[k] = "--" + name$ THEN RETURN argv[k + 1]
     NEXT k
@@ -40,7 +40,7 @@ EXPORT FUNC ARG$(name$)
 ENDFUNC
 
 ' TRUE when --name is on the command line.
-EXPORT FUNC FLAG(name$)
+EXPORT FUNC FLAG(name$) AS BOOLEAN
     RETURN ("--" + name$) IN DROP(1, OS.ARGS())
 ENDFUNC
 
@@ -54,7 +54,7 @@ EXPORT FUNC CONFIG_PATH$()
 ENDFUNC
 
 ' The settings in work.conf; a missing file is an error that says what to do.
-EXPORT FUNC SETTINGS(path$)
+EXPORT FUNC SETTINGS(path$) AS MAP
     IF NOT FILE.EXISTS(path$) THEN THROW "No settings found at " + path$ + ". Run the setup wizard first, or name the file with --config."
     RETURN CONF.TOML(path$)
 ENDFUNC
@@ -62,8 +62,8 @@ ENDFUNC
 ' A value by its dotted key, such as "downloads_butler.min_age_hours".
 ' Where the fallback is a number, text is an error: "24" in quotes would
 ' compare as text and turn the setting around.
-EXPORT FUNC VALUE(cfg, key$, fallback)
-    DIM v = CONF.GET(cfg, key$, fallback)
+EXPORT FUNC VALUE(cfg AS MAP, key$, fallback AS VARIANT) AS VARIANT
+    DIM v AS VARIANT = CONF.GET(cfg, key$, fallback)
     DIM want$ = TYPEOF(fallback)
     IF (want$ = "INT64" ORELSE want$ = "FLOAT64") ANDALSO TYPEOF(v) = "STRING" THEN
         THROW key$ + " is not a number: " + CHR$(34) + v + CHR$(34) + ". Write it without quotes in work.conf."
@@ -73,14 +73,14 @@ ENDFUNC
 
 ' A count with its noun: "1 file", "3 files"; many$ for a plural that
 ' is not the noun with an s.
-EXPORT FUNC PLURAL$(n, one$, many$ = "")
+EXPORT FUNC PLURAL$(n AS DOUBLE, one$, many$ = "")
     IF n = 1 THEN RETURN "1 " + one$
     IF many$ = "" THEN many$ = one$ + "s"
     RETURN STR$(n) + " " + many$
 ENDFUNC
 
 ' A folder setting with ~ expanded.
-EXPORT FUNC FOLDER$(cfg, key$, fallback$)
+EXPORT FUNC FOLDER$(cfg AS MAP, key$, fallback$)
     DIM v$ = CONF.GET(cfg, key$, fallback$)
     RETURN EXPAND$(v$)
 ENDFUNC
@@ -89,14 +89,15 @@ ENDFUNC
 ' reads them, in the file's own encoding: UTF-8 with or without a byte
 ' order mark, UTF-16, or ANSI (Windows-1252) as Excel's "CSV" and older
 ' programs save it. An ANSI or UTF-16 file is read through a UTF-8 copy.
-EXPORT FUNC READ_CSV(path$, sep$, has_header, kinds)
+EXPORT FUNC READ_CSV(path$, sep$, has_header AS BOOLEAN, _
+    kinds AS ARRAY) AS ARRAY
     DIM enc$ = TXTENCODING$(path$)
     IF enc$ = "utf-8" ORELSE enc$ = "utf-8-bom" THEN
         RETURN CSVREADER(path$, sep$, has_header, kinds)
     ENDIF
     DIM copy$ = MKTEMP$("csv") + ".csv"
     TXTWRITER copy$, TXTREADER$(path$, enc$)
-    DIM rows = []
+    DIM rows AS ARRAY = []
     TRY
         rows = CSVREADER(copy$, sep$, has_header, kinds)
     CATCH

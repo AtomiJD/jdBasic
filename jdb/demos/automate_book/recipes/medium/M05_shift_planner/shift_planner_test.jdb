@@ -8,7 +8,7 @@ IMPORT TESTKIT, SHIFTS, XLSX, ICAL, DT
 DIM folder$ = MKTEMP$("shifts")
 MKDIR folder$
 DIM plan$ = PATH.JOIN$(folder$, "plan.xlsx")
-DIM rows = [["Name", "Kind", "From", "To", "Note"]]
+DIM rows AS ARRAY = [["Name", "Kind", "From", "To", "Note"]]
 PUSH(rows, ["Ann", "Vacation", "2026-10-19", "2026-10-23", "Lisbon"])
 PUSH(rows, ["Ben", "Vacation", 46315, 46316, ""])
 PUSH(rows, ["Cem", "Sick", "21.10.2026", "", ""])
@@ -16,8 +16,8 @@ PUSH(rows, ["Dora", "Early shift", "2026-10-21", "2026-10-21", ""])
 PUSH(rows, ["", "Vacation", "2026-10-01", "", "no name"])
 PUSH(rows, ["Eve", "Vacation", "soon", "", "no date"])
 PUSH(rows, ["Kai", "Vacation", "2026-10-30", "2026-10-28", "turned"])
-DIM wb = XLSX.NEW()
-DIM s = XLSX.SHEET(wb, "Plan", rows)
+DIM wb AS MAP = XLSX.NEW()
+DIM s AS MAP = XLSX.SHEET(wb, "Plan", rows)
 XLSX.WRITE(plan$, wb)
 
 TESTKIT.SUITE("dates")
@@ -27,8 +27,9 @@ TESTKIT.EQ(SHIFTS.DAY$(46315), "2026-10-20", "an Excel date number")
 TESTKIT.EQ(SHIFTS.DAY$("next week"), "", "text that is no date")
 
 TESTKIT.SUITE("entries")
-DIM problems = []
-DIM entries = SHIFTS.ENTRIES(XLSX.READ(plan$){"Plan"}, problems)
+DIM problems AS ARRAY = []
+DIM entries AS ARRAY = _
+    SHIFTS.ENTRIES(XLSX.READ(plan$){"Plan"}, problems)
 TESTKIT.EQ(LEN(entries), 4, "rows without a name or a date are left out")
 TESTKIT.EQ(entries[1]{"from"}, "2026-10-20", "Ben's start from a number")
 TESTKIT.EQ(entries[2]{"to"}, "2026-10-21", "a row without an end lasts a day")
@@ -39,38 +40,39 @@ TESTKIT.EQ(problems[0], "row 7 (Eve): 'soon' is not a date, left out", "with the
 TESTKIT.EQ(problems[1], "row 8 (Kai): ends 2026-10-28 before it starts 2026-10-30, left out", "and what is wrong")
 
 TESTKIT.SUITE("the calendar")
-DIM cal = SHIFTS.CALENDAR(entries, "Team")
+DIM cal AS DOUBLE = SHIFTS.CALENDAR(entries, "Team")
 DIM ics$ = PATH.JOIN$(folder$, "team.ics")
 ICAL.WRITEFILE(cal, ics$)
-DIM back = ICAL.PARSEFILE(ics$)
-DIM evs = ICAL.EVENTS(back)
+DIM back AS DOUBLE = ICAL.PARSEFILE(ics$)
+DIM evs AS ARRAY = ICAL.EVENTS(back)
 TESTKIT.EQ(LEN(evs), 4, "one event per entry")
 TESTKIT.EQ(ICAL.PROP$(back, back, "X-WR-CALNAME"), "Team", "the name")
 TESTKIT.EQ(ICAL.PROP$(back, evs[0], "SUMMARY"), "Ann: Vacation", "title")
 TESTKIT.ISTRUE(ICAL.ALLDAY(back, evs[0]), "an all-day event")
-DIM last = ICAL.ENDAT(back, evs[0])
+DIM last AS DOUBLE = ICAL.ENDAT(back, evs[0])
 TESTKIT.EQ(DT.FMT$(last, "%Y-%m-%d", 0), "2026-10-24", "ends after day 5")
 TESTKIT.EQ(ICAL.PROP$(back, evs[0], "DESCRIPTION"), "Lisbon", "the note")
-DIM again = SHIFTS.CALENDAR(entries, "Team")
+DIM again AS DOUBLE = SHIFTS.CALENDAR(entries, "Team")
 DIM uid1$ = ICAL.PROP$(cal, ICAL.EVENTS(cal)[1], "UID")
 DIM uid2$ = ICAL.PROP$(again, ICAL.EVENTS(again)[1], "UID")
 TESTKIT.EQ(uid1$, uid2$, "the same entry keeps its UID")
 
 TESTKIT.SUITE("too many away")
-DIM kinds = ["Vacation", "Sick"]
-DIM week = [1, 2, 3, 4, 5]
-DIM clash = SHIFTS.CLASHES(entries, kinds, 2, week)
+DIM kinds AS ARRAY = ["Vacation", "Sick"]
+DIM week AS ARRAY = [1, 2, 3, 4, 5]
+DIM clash AS ARRAY = SHIFTS.CLASHES(entries, kinds, 2, week)
 TESTKIT.EQ(LEN(clash), 1, "one day with three away")
 TESTKIT.EQ(clash[0]{"day"}, "2026-10-21", "the Wednesday")
 TESTKIT.EQARRAY(clash[0]{"names"}, ["Ann", "Ben", "Cem"], "who")
 TESTKIT.EQ(LEN(SHIFTS.CLASHES(entries, kinds, 3, week)), 0, "three is allowed")
-DIM shifts_only = SHIFTS.CLASHES(entries, ["early shift"], 0, week)
+DIM shifts_only AS ARRAY = _
+    SHIFTS.CLASHES(entries, ["early shift"], 0, week)
 TESTKIT.EQ(LEN(shifts_only), 1, "kinds match in any case")
-DIM weekend = [{"name": "Finn", "kind": "Vacation", "from": "2026-10-23", "to": "2026-10-27"}, _
+DIM weekend AS ARRAY = [{"name": "Finn", "kind": "Vacation", "from": "2026-10-23", "to": "2026-10-27"}, _
     {"name": "Gina", "kind": "Vacation", "from": "2026-10-24", "to": "2026-10-26"}, _
     {"name": "Lea", "kind": "Vacation", "from": "2026-10-24", "to": "2026-10-25"}]
 TESTKIT.EQ(LEN(SHIFTS.CLASHES(weekend, kinds, 2, week)), 0, "Saturday and Sunday are no clash in a Monday to Friday week")
-DIM all_week = SHIFTS.CLASHES(weekend, kinds, 2, [1, 2, 3, 4, 5, 6, 7])
+DIM all_week AS ARRAY = SHIFTS.CLASHES(weekend, kinds, 2, [1, 2, 3, 4, 5, 6, 7])
 TESTKIT.EQ(LEN(all_week), 2, "they are when the team works every day")
 TESTKIT.EQ(all_week[0]{"day"}, "2026-10-24", "the Saturday first")
 

@@ -6,50 +6,50 @@ IMPORT TESTKIT, INVOICES, INVOICE_PDF, MAIL
 
 DIM folder$ = MKTEMP$("invoices")
 MKDIR folder$
-DIM sheet_rows = [["Customer", "EMAIL", "Item", "Quantity", "Price"], _
+DIM sheet_rows AS ARRAY = [["Customer", "EMAIL", "Item", "Quantity", "Price"], _
     ["Miller Ltd", "buy@miller.example", "Copy paper", 10, 4.5], _
     ["Stone & Co", "office@stone.example", "Toner", 2, 61.9], _
     ["Miller Ltd", "", "Delivery", 1, 12], _
     ["", "", "", "", ""]]
-DIM company = {"name": "Example Supplies", _
+DIM company AS MAP = {"name": "Example Supplies", _
     "address": "1 Main Street, Exampletown", "date": "2026-10-05"}
 
-FUNC NoColumn(r)
+FUNC NoColumn(r AS DOUBLE) AS VARIANT
     RETURN INVOICES.COLUMNS(["Customer", "Item"])
 ENDFUNC
 
 TESTKIT.SUITE("grouping and totals")
-DIM list = INVOICES.GROUP(sheet_rows)
+DIM list AS ARRAY = INVOICES.GROUP(sheet_rows)
 TESTKIT.EQ(LEN(list), 2, "one invoice per customer, empty rows left out")
 TESTKIT.EQ(list[0]{"customer"}, "Miller Ltd", "in the order they appear")
 TESTKIT.EQ(LEN(list[0]{"lines"}), 2, "with a line for each of its rows")
 TESTKIT.EQ(list[0]{"email"}, "buy@miller.example", "the first address")
 TESTKIT.THROWS(NoColumn@, 0, "a missing column is named")
-DIM inv = INVOICES.TOTALS(list[0], 19)
+DIM inv AS MAP = INVOICES.TOTALS(list[0], 19)
 TESTKIT.NEAR(inv{"net"}, 57, 0.001, "net: 10 x 4.50 + 12")
 TESTKIT.NEAR(inv{"vat"}, 10.83, 0.001, "19 percent VAT in cents")
 TESTKIT.NEAR(inv{"gross"}, 67.83, 0.001, "and the total")
 TESTKIT.EQ(INVOICES.MONEY$(67.83), "67.83 EUR", "money with two digits")
-DIM trows = INVOICES.TABLE_ROWS(inv)
+DIM trows AS ARRAY = INVOICES.TABLE_ROWS(inv)
 TESTKIT.EQ(LEN(trows), 3, "a table row per line under the header")
 TESTKIT.EQ(trows[1][3], "45.00 EUR", "with the amount of the line")
 
-FUNC CommaPrice(r)
+FUNC CommaPrice(r AS DOUBLE) AS VARIANT
     RETURN INVOICES.AMOUNT("4,50", "price", 9)
 ENDFUNC
 
-FUNC EmptyPrice(r)
+FUNC EmptyPrice(r AS DOUBLE) AS VARIANT
     RETURN INVOICES.AMOUNT("", "price", 9)
 ENDFUNC
 
-FUNC WordQuantity(r)
+FUNC WordQuantity(r AS DOUBLE) AS VARIANT
     RETURN INVOICES.AMOUNT("two", "quantity", 3)
 ENDFUNC
 
 FUNC CommaMessage$()
     DIM said$ = ""
     TRY
-        DIM ignored = INVOICES.AMOUNT("4,50", "price", 9)
+        DIM ignored AS DOUBLE = INVOICES.AMOUNT("4,50", "price", 9)
     CATCH
         said$ = ERRMSG$
     ENDTRY
@@ -65,11 +65,11 @@ TESTKIT.THROWS(EmptyPrice@, 0, "an empty price stops the run")
 TESTKIT.THROWS(WordQuantity@, 0, "and so does a word")
 
 TESTKIT.SUITE("the address column")
-DIM with_address = [["Customer", "Email", "Item", "Quantity", "Price", "Address"], _
+DIM with_address AS ARRAY = [["Customer", "Email", "Item", "Quantity", "Price", "Address"], _
     ["Miller Ltd", "", "Toner", 1, 10, "Miller Ltd, 4 Mill Lane, 12345 Millton"], _
     ["Stone & Co", "", "Toner", 1, 10, "2 Rock Road" + CHR$(10) + "54321 Stoneham"], _
     ["Miller Ltd", "", "Paper", 1, 5, ""]]
-DIM addressed = INVOICES.GROUP(with_address)
+DIM addressed AS ARRAY = INVOICES.GROUP(with_address)
 TESTKIT.EQARRAY(addressed[0]{"address"}, ["Miller Ltd", "4 Mill Lane", "12345 Millton"], "a one-line address is split at its commas")
 TESTKIT.EQARRAY(addressed[1]{"address"}, ["2 Rock Road", "54321 Stoneham"], "a cell with lines keeps its lines")
 TESTKIT.EQ(LEN(list[0]{"address"}), 0, "a sheet without the column has no address")
@@ -104,10 +104,10 @@ TESTKIT.ISTRUE(INSTR(bytes$, "(Invoice RE-2026-0042) Tj") >= 0, _
 TESTKIT.ISTRUE(INSTR(bytes$, "(67.83 EUR) Tj") >= 0, "and its total")
 TESTKIT.ISTRUE(INSTR(bytes$, "(Item) Tj") >= 0, "the table has its header row")
 
-DIM legal = {"name": "Example Supplies", "address": "1 Main Street, Exampletown", _
+DIM legal AS MAP = {"name": "Example Supplies", "address": "1 Main Street, Exampletown", _
     "date": "2026-11-02", "tax_id": "DE123456789", "period": "October 2026"}
 DIM legal_pdf$ = PATH.JOIN$(folder$, "RE-2026-0043.pdf")
-DIM addressed_inv = INVOICES.TOTALS(addressed[0], 19)
+DIM addressed_inv AS MAP = INVOICES.TOTALS(addressed[0], 19)
 INVOICE_PDF.WRITE(addressed_inv, "RE-2026-0043", legal, legal_pdf$)
 DIM legal_bytes$ = BINREADER$(legal_pdf$)
 TESTKIT.ISTRUE(INSTR(legal_bytes$, "(Tax number: DE123456789) Tj") >= 0, "the tax number")
@@ -116,11 +116,11 @@ TESTKIT.ISTRUE(INSTR(legal_bytes$, "(Delivery period: October 2026) Tj") >= 0, "
 TESTKIT.ISTRUE(INSTR(bytes$, "Tax number") < 0, "a company without a tax_id shows none")
 
 TESTKIT.SUITE("the mail")
-DIM m = INVOICES.MAIL_FOR(inv, "RE-2026-0042", _
+DIM m AS MAP = INVOICES.MAIL_FOR(inv, "RE-2026-0042", _
     "Jonas Example <jonas@example.com>", pdf$)
 DIM eml$ = PATH.JOIN$(folder$, "RE-2026-0042.eml")
 MAIL.WRITEEML(m, eml$)
-DIM p = MAIL.PARSEFILE(eml$)
+DIM p AS MAP = MAIL.PARSEFILE(eml$)
 TESTKIT.EQ(p{"subject"}, "Invoice RE-2026-0042", "the subject")
 TESTKIT.EQARRAY(p{"to"}, ["buy@miller.example"], "the customer")
 TESTKIT.ISTRUE(INSTR(p{"text"}, "total 67.83 EUR") >= 0, "the total")

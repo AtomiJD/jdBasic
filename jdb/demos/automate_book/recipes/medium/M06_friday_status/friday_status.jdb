@@ -9,11 +9,11 @@
 
 IMPORT WORKCONF, STATUS, OUTBOX, MAIL
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 IF WORKCONF.FLAG("send") THEN
-    DIM result = OUTBOX.SEND_ALL(cfg, OUTBOX.ASK$(cfg))
+    DIM result AS MAP = OUTBOX.SEND_ALL(cfg, OUTBOX.ASK$(cfg))
     PRINT result{"sent"}; " sent"
-    DIM f = 0
+    DIM f AS INTEGER = 0
     FOR f = 0 TO LEN(result{"failed"}) - 1
         PRINT "  not sent: "; result{"failed"}[f]
     NEXT f
@@ -23,20 +23,21 @@ ENDIF
 DIM key$ = "friday_status."
 DIM here$ = PATH.DIRNAME$(OS.ARGS()[0])
 DIM notes$ = WORKCONF.FOLDER$(cfg, key$ + "notes_folder", "")
-DIM team = WORKCONF.VALUE(cfg, key$ + "to", [])
+DIM team AS ARRAY = WORKCONF.VALUE(cfg, key$ + "to", [])
 DIM subject$ = WORKCONF.VALUE(cfg, key$ + "subject", "Status {week}")
 DIM own$ = PATH.JOIN$(here$, "templates", "status.html")
 DIM tpl$ = WORKCONF.FOLDER$(cfg, key$ + "template", own$)
-DIM clear_done = WORKCONF.VALUE(cfg, key$ + "clear_done", FALSE)
-DIM dry_run = WORKCONF.FLAG("dry-run")
+DIM clear_done AS BOOLEAN = _
+    WORKCONF.VALUE(cfg, key$ + "clear_done", FALSE)
+DIM dry_run AS BOOLEAN = WORKCONF.FLAG("dry-run")
 IF notes$ = "" THEN THROW "Set notes_folder in [friday_status]."
 IF LEN(team) = 0 THEN THROW "Set to in [friday_status]."
 IF NOT FILE.EXISTS(tpl$) THEN THROW "No mail template at " + tpl$
 
 DIM week$ = STATUS.WEEK$(NOW())
-DIM people = STATUS.NOTES(notes$, week$)
+DIM people AS ARRAY = STATUS.NOTES(notes$, week$)
 DIM title$ = REPLACE$(subject$, "{week}", week$)
-DIM msg = MAIL.MESSAGE(OUTBOX.FROM$(cfg), team, title$)
+DIM msg AS MAP = MAIL.MESSAGE(OUTBOX.FROM$(cfg), team, title$)
 MAIL.PLAIN(msg, STATUS.PLAIN$(people, week$))
 MAIL.HTMLBODY(msg, STATUS.HTML$(people, week$, tpl$))
 
@@ -52,7 +53,7 @@ ELSE
     IF clear_done THEN
         DIM kept$ = STATUS.DONE_FOLDER$(notes$, week$)
         MKDIR kept$
-        DIM k = 0
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(people) - 1
             DIM who$ = people[k]{"person"} + ".txt"
             DIM file$ = PATH.JOIN$(notes$, who$)

@@ -19,13 +19,14 @@ TXTWRITER PATH.JOIN$(folder$, "empty.txt"), ""
 TXTWRITER PATH.JOIN$(old$, "empty.txt"), ""
 
 TESTKIT.SUITE("walking")
-DIM paths = DUPES.FILES([folder$, PATH.JOIN$(folder$, "missing")])
+DIM paths AS ARRAY = _
+    DUPES.FILES([folder$, PATH.JOIN$(folder$, "missing")])
 TESTKIT.EQ(LEN(paths), 8, "every file in the tree, a missing folder adds none")
 
 TESTKIT.SUITE("groups")
-DIM groups = DUPES.GROUPS(paths, 1)
+DIM groups AS ARRAY = DUPES.GROUPS(paths, 1)
 TESTKIT.EQ(LEN(groups), 2, "the budget copies and the photo copies")
-DIM budget = groups[0]
+DIM budget AS MAP = groups[0]
 IF groups[1]{"size"} > groups[0]{"size"} THEN budget = groups[1]
 TESTKIT.EQ(LEN(budget{"files"}), 3, "three budget files with equal content")
 TESTKIT.EQ(budget{"size"}, LEN(big$), "with their size")
@@ -37,20 +38,20 @@ TESTKIT.EQ(LEN(DUPES.GROUPS([], 1)), 0, "no files, no groups")
 TESTKIT.SUITE("the report")
 DIM report$ = PATH.JOIN$(folder$, "dupes.xlsx")
 TESTKIT.EQ(DUPES.REPORT(groups, report$), 5, "five file rows")
-DIM book = XLSX.READ(report$)
-DIM rows = book{"Duplicates"}
+DIM book AS MAP = XLSX.READ(report$)
+DIM rows AS ARRAY = book{"Duplicates"}
 TESTKIT.EQARRAY(rows[0], ["Group", "Size (KB)", "File", "Folder", "Changed"], "the header")
 TESTKIT.EQ(rows[1][0], 1, "the largest waste first")
 TESTKIT.ISTRUE(STARTSWITH(rows[1][2], "Budget"), "is the budget")
 TESTKIT.EQ(rows[5][0], 2, "the photos second")
-DIM summary = book{"Summary"}
+DIM summary AS ARRAY = book{"Summary"}
 TESTKIT.EQ(summary[1][1], 2, "the summary counts the groups")
 TESTKIT.EQ(summary[2][1], 5, "and the files")
 TESTKIT.ISTRUE(FILE.EXISTS(PATH.JOIN$(old$, "photo.jpg")), "nothing was deleted")
 
 KILL report$
-DIM all = DUPES.FILES([folder$])
-DIM k = 0
+DIM all AS ARRAY = DUPES.FILES([folder$])
+DIM k AS INTEGER = 0
 FOR k = 0 TO LEN(all) - 1
     KILL all[k]
 NEXT k

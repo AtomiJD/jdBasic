@@ -25,9 +25,9 @@ Three rules hold everywhere:
 |---|---|
 | `IMPORT CONF, DT` | Loads modules; their functions are called as `CONF.GET(...)` |
 | `EXPORT MODULE NAME` | First line of a module file such as `name.jdb` |
-| `EXPORT FUNC NAME(a, b)` | A function other programs may call |
-| `FUNC Name(a, b = 0)` ... `ENDFUNC` | A function; `b` has a default value |
-| `SUB Name(a)` ... `ENDSUB` | A procedure that answers nothing |
+| `EXPORT FUNC NAME(a AS MAP, b$) AS ARRAY` | A function other programs may call; `AS` names the kind of each parameter and of the answer |
+| `FUNC Name(a AS DOUBLE, b AS INTEGER = 0) AS DOUBLE` ... `ENDFUNC` | A function; `b` has a default value |
+| `SUB Name(a AS ARRAY)` ... `ENDSUB` | A procedure that answers nothing |
 | `RETURN value` | Leaves a function with its answer |
 | `END` | Ends the program at once |
 | `CONST LIMIT = 3` | A name whose value cannot change |
@@ -46,11 +46,15 @@ modules of the book into such a folder for you.
 
 | Form | Meaning |
 |---|---|
-| `DIM n = 0` | A variable with its first value |
+| `DIM n AS INTEGER = 0` | A whole number with its first value |
+| `DIM hours AS DOUBLE = 7.5` | A number that may have a fractional part |
+| `DIM done AS BOOLEAN = FALSE` | A truth value |
+| `DIM day AS DATE = NOW()` | A point in time |
 | `DIM name$ = ""` | A text variable |
-| `DIM items = []` | An empty array |
+| `DIM items AS ARRAY = []` | An empty array |
 | `DIM m AS MAP` | An empty map |
-| `DIM m = {"a": 1, "b": "two"}` | A map with keys and values |
+| `DIM m AS MAP = {"a": 1, "b": "two"}` | A map with keys and values |
+| `DIM v AS VARIANT` | Any kind, known only when the program runs |
 | `TRUE`, `FALSE` | Truth values |
 | `NONE` | No value; what a missing map key answers |
 | `TYPEOF(x)` | `"INT64"`, `"FLOAT64"`, `"STRING"`, `"ARRAY"`, `"OBJECT"`, `"DATE"`, `"BOOLEAN"` or `"NONE"` |
@@ -196,7 +200,7 @@ two numbers.
 changes the array in place and needs no assignment.
 
 ```basic
-DIM a = [30, 10, 20]
+DIM a AS ARRAY = [30, 10, 20]
 PUSH(a, 5)
 PRINT SORT(a)
 PRINT TAKE(2, a)
@@ -243,7 +247,7 @@ of day. The DT library of Appendix B does the same with seconds you
 can count with, and knows time zones.
 
 ```basic
-DIM d = CDATE("2026-10-05 08:30:00")
+DIM d AS DATE = CDATE("2026-10-05 08:30:00")
 PRINT FORMAT_DATE(d, "%A, %d %B %Y")
 PRINT FORMAT_DATE(DATEADD("D", 3, d), "%Y-%m-%d")
 PRINT DATEDIFF("H", CDATE("2026-10-05"), d)
@@ -334,7 +338,7 @@ JDWEB libraries of Appendix B are the comfortable way to the web.
 
 ```
 TRY
-    DIM data = XLSX.READ(path$)
+    DIM data AS MAP = XLSX.READ(path$)
 CATCH
     PRINT "Could not read "; path$; ": "; ERRMSG$
 ENDTRY

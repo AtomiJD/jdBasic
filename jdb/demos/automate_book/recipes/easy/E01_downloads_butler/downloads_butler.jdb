@@ -7,23 +7,25 @@
 
 IMPORT WORKCONF, BUTLER
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "downloads_butler."
 DIM source$ = WORKCONF.FOLDER$(cfg, key$ + "source", "~/Downloads")
 DIM sorted$ = PATH.JOIN$(source$, "Sorted")
 DIM target$ = WORKCONF.FOLDER$(cfg, key$ + "target", sorted$)
-DIM min_age = WORKCONF.VALUE(cfg, key$ + "min_age_hours", 24)
-DIM defaults = BUTLER.DEFAULT_RULES()
-DIM rules = WORKCONF.VALUE(cfg, key$ + "rules", defaults)
-DIM dry_run = WORKCONF.FLAG("dry-run")
+DIM min_age AS DOUBLE = _
+    WORKCONF.VALUE(cfg, key$ + "min_age_hours", 24)
+DIM defaults AS MAP = BUTLER.DEFAULT_RULES()
+DIM rules AS MAP = WORKCONF.VALUE(cfg, key$ + "rules", defaults)
+DIM dry_run AS BOOLEAN = WORKCONF.FLAG("dry-run")
 IF NOT FILE.ISDIR(source$) THEN
     PRINT "Folder not found: "; source$
     PRINT "Check source in [downloads_butler] of work.conf."
     END 1
 ENDIF
 
-DIM moves = BUTLER.PLAN(source$, target$, rules, min_age, NOW())
-DIM n_sorted = BUTLER.APPLY(moves, dry_run)
+DIM moves AS ARRAY = _
+    BUTLER.PLAN(source$, target$, rules, min_age, NOW())
+DIM n_sorted AS DOUBLE = BUTLER.APPLY(moves, dry_run)
 DIM files$ = WORKCONF.PLURAL$(n_sorted, "file")
 IF n_sorted = 0 THEN
     PRINT "Nothing to sort in "; source$

@@ -10,7 +10,7 @@
 
 IMPORT WORKCONF, XLSX, INVOICES, INVOICE_PDF, INVOICE_WORD, OUTBOX
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "invoice_generator."
 DIM work$ = "~/Documents/AutomateWork/"
 DIM sheet$ = WORKCONF.FOLDER$(cfg, key$ + "sheet", _
@@ -20,7 +20,7 @@ DIM folder$ = WORKCONF.FOLDER$(cfg, key$ + "folder", _
     work$ + "invoices")
 DIM prefix$ = WORKCONF.VALUE(cfg, key$ + "prefix", "RE-")
 DIM kind$ = LCASE$(WORKCONF.VALUE(cfg, key$ + "format", "pdf"))
-DIM vat = WORKCONF.VALUE(cfg, key$ + "vat_percent", 19)
+DIM vat AS DOUBLE = WORKCONF.VALUE(cfg, key$ + "vat_percent", 19)
 DIM sender$ = OUTBOX.FROM$(cfg)
 DIM company AS MAP
 company{"name"} = WORKCONF.VALUE(cfg, key$ + "company", "")
@@ -29,12 +29,12 @@ company{"tax_id"} = WORKCONF.VALUE(cfg, key$ + "tax_id", "")
 company{"date"} = FORMAT_DATE$(NOW(), "%Y-%m-%d")
 
 IF WORKCONF.FLAG("send") THEN
-    DIM waiting = OUTBOX.PENDING(cfg)
+    DIM waiting AS ARRAY = OUTBOX.PENDING(cfg)
     PRINT LEN(waiting); " mails wait in "; OUTBOX.FOLDER$(cfg)
     IF LEN(waiting) > 0 THEN
-        DIM result = OUTBOX.SEND_ALL(cfg, OUTBOX.ASK$(cfg))
+        DIM result AS MAP = OUTBOX.SEND_ALL(cfg, OUTBOX.ASK$(cfg))
         PRINT result{"sent"}; " sent."
-        DIM p = 0
+        DIM p AS INTEGER = 0
         FOR p = 0 TO LEN(result{"failed"}) - 1
             PRINT "  not sent: "; result{"failed"}[p]
         NEXT p
@@ -42,34 +42,34 @@ IF WORKCONF.FLAG("send") THEN
     END
 ENDIF
 
-DIM book = XLSX.READ(sheet$)
+DIM book AS MAP = XLSX.READ(sheet$)
 IF tab$ = "" THEN tab$ = XLSX.SHEETS(sheet$)[0]
 IF NOT MAP.EXISTS(book, tab$) THEN THROW "No sheet " + tab$
 ' The delivery period on every invoice; the tab name by default.
 company{"period"} = WORKCONF.VALUE(cfg, key$ + "period", tab$)
 DIM done$ = INVOICES.INVOICED$(folder$, tab$)
 IF done$ <> "" ANDALSO NOT WORKCONF.FLAG("again") THEN
-    DIM was = SPLIT(done$, CHR$(9))
+    DIM was AS ARRAY = SPLIT(done$, CHR$(9))
     PRINT tab$; " was invoiced on "; was[1]; " as "; was[2]; _
         " to "; was[3]; "."
     PRINT "Use --again to invoice it once more."
     END
 ENDIF
-DIM list = INVOICES.GROUP(book{tab$})
+DIM list AS ARRAY = INVOICES.GROUP(book{tab$})
 DIM year$ = FORMAT_DATE$(NOW(), "%Y")
 DIM counter$ = PATH.JOIN$(folder$, "last_number.txt")
-DIM last_no = INVOICES.LAST_NUMBER(counter$)
-DIM numbers = INVOICES.NEXT_NUMBERS(counter$, prefix$, year$, _
-    LEN(list))
-DIM dry_run = WORKCONF.FLAG("dry-run")
+DIM last_no AS DOUBLE = INVOICES.LAST_NUMBER(counter$)
+DIM numbers AS ARRAY = INVOICES.NEXT_NUMBERS(counter$, prefix$, _
+    year$, LEN(list))
+DIM dry_run AS BOOLEAN = WORKCONF.FLAG("dry-run")
 IF NOT dry_run THEN MKDIR folder$
 IF company{"tax_id"} = "" THEN
     PRINT "No tax_id in work.conf: the invoices show no tax number."
 ENDIF
 
-DIM files = SELECT(LAMBDA USE(folder$, kind$) n$ -> _
+DIM files AS ARRAY = SELECT(LAMBDA USE(folder$, kind$) n$ -> _
     PATH.JOIN$(folder$, n$ + "." + kind$), numbers)
-DIM there = FILTER(LAMBDA f$ -> FILE.EXISTS(f$), files)
+DIM there AS ARRAY = FILTER(LAMBDA f$ -> FILE.EXISTS(f$), files)
 IF LEN(there) > 0 THEN
     PRINT PATH.NORMALIZE$(there[0]); " is already there."
     PRINT "Check the number in "; PATH.NORMALIZE$(counter$)
@@ -77,9 +77,9 @@ IF LEN(there) > 0 THEN
     END 1
 ENDIF
 
-DIM k = 0
+DIM k AS INTEGER = 0
 FOR k = 0 TO LEN(list) - 1
-    DIM inv = INVOICES.TOTALS(list[k], vat)
+    DIM inv AS MAP = INVOICES.TOTALS(list[k], vat)
     DIM number$ = numbers[k]
     DIM total$ = INVOICES.MONEY$(inv{"gross"})
     DIM shown$ = number$ + "  " + inv{"customer"} + "  " + total$
@@ -93,7 +93,8 @@ FOR k = 0 TO LEN(list) - 1
             INVOICE_PDF.WRITE(inv, number$, company, file$)
         ENDIF
         IF inv{"email"} <> "" THEN
-            DIM m = INVOICES.MAIL_FOR(inv, number$, sender$, file$)
+            DIM m AS MAP = _
+                INVOICES.MAIL_FOR(inv, number$, sender$, file$)
             OUTBOX.PUT$(m, cfg, number$ + ".eml")
         ENDIF
         PRINT "wrote "; shown$

@@ -11,17 +11,18 @@ EXPORT MODULE MINE
 
 ' The files of a folder older than days, as maps with "from", "name"
 ' and "age" in days. Folders inside the folder are left out.
-EXPORT FUNC PLAN(folder$, days, now)
-    DIM out = []
-    DIM names = FILE.LIST(PATH.JOIN$(folder$, "*"))
-    DIM k = 0
+EXPORT FUNC PLAN(folder$, days AS DOUBLE, now AS DATE) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM names AS ARRAY = FILE.LIST(PATH.JOIN$(folder$, "*"))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM path$ = PATH.JOIN$(folder$, names[k])
-        DIM info = FILE.STAT(path$)
+        DIM info AS MAP = FILE.STAT(path$)
         IF NOT info{"is_dir"} THEN
-            DIM age = DATEDIFF("D", CDATE(info{"mtime"}), now)
+            DIM age AS DOUBLE = _
+                DATEDIFF("D", CDATE(info{"mtime"}), now)
             IF age >= days THEN
-                DIM entry = {"from": path$, "name": names[k]}
+                DIM entry AS MAP = {"from": path$, "name": names[k]}
                 entry{"age"} = age
                 PUSH(out, entry)
             ENDIF
@@ -32,10 +33,11 @@ ENDFUNC
 
 ' Moves the planned files into archive$, or with dry_run only prints
 ' them. Answers the number of files.
-EXPORT FUNC APPLY(moves, archive$, dry_run)
-    DIM k = 0
+EXPORT FUNC APPLY(moves AS ARRAY, archive$, _
+    dry_run AS BOOLEAN) AS INTEGER
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(moves) - 1
-        DIM m = moves[k]
+        DIM m AS MAP = moves[k]
         DIM age$ = STR$(INT(m{"age"}))
         IF dry_run THEN
             PRINT "would archive "; m{"name"}; " ("; age$; " days)"

@@ -7,18 +7,18 @@
 
 IMPORT WORKCONF, MEETNOTES, ICAL, DT
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "meeting_notes."
 DIM cal_default$ = "~/Documents/AutomateWork/calendar.ics"
 DIM cal$ = WORKCONF.FOLDER$(cfg, key$ + "calendar", cal_default$)
 DIM notes_default$ = "~/Documents/Meeting notes"
 DIM folder$ = WORKCONF.FOLDER$(cfg, key$ + "folder", notes_default$)
-DIM days = WORKCONF.VALUE(cfg, key$ + "lookahead_days", 7)
-DIM here = DT.LOCAL_OFFSET()
-DIM offset = WORKCONF.VALUE(cfg, key$ + "utc_offset", here)
+DIM days AS DOUBLE = WORKCONF.VALUE(cfg, key$ + "lookahead_days", 7)
+DIM here AS DOUBLE = DT.LOCAL_OFFSET()
+DIM offset AS DOUBLE = WORKCONF.VALUE(cfg, key$ + "utc_offset", here)
 
-DIM cal = ICAL.PARSEFILE(cal$)
-DIM m = MEETNOTES.NEXT_MEETING(cal, DT.NOW(), days)
+DIM cal AS DOUBLE = ICAL.PARSEFILE(cal$)
+DIM m AS MAP = MEETNOTES.NEXT_MEETING(cal, DT.NOW(), days)
 IF LEN(MAP.KEYS(m)) = 0 THEN
     PRINT "No meeting in the next "; days; " days."
 ELSE

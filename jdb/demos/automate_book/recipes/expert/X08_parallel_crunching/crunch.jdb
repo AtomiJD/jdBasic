@@ -13,11 +13,11 @@ EXPORT MODULE CRUNCH
 IMPORT POOL
 
 ' The CSV files of a folder, sorted, as full paths.
-EXPORT FUNC FILES(folder$)
-    DIM out = []
+EXPORT FUNC FILES(folder$) AS ARRAY
+    DIM out AS ARRAY = []
     IF NOT FILE.ISDIR(folder$) THEN RETURN out
-    DIM names = SORT(FILE.LIST(PATH.JOIN$(folder$, "*.csv")))
-    DIM paths = SELECT(LAMBDA USE(folder$) n$ -> _
+    DIM names AS ARRAY = SORT(FILE.LIST(PATH.JOIN$(folder$, "*.csv")))
+    DIM paths AS ARRAY = SELECT(LAMBDA USE(folder$) n$ -> _
         PATH.JOIN$(folder$, n$), names)
     RETURN FILTER(LAMBDA p$ -> NOT FILE.ISDIR(p$), paths)
 ENDFUNC
@@ -37,8 +37,8 @@ EXPORT FUNC AMOUNT$(text$)
     RETURN ""
 ENDFUNC
 
-FUNC ColumnOf(names, want$)
-    DIM k = 0
+FUNC ColumnOf(names AS ARRAY, want$) AS DOUBLE
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         IF names[k] = want$ THEN RETURN k
     NEXT k
@@ -53,28 +53,28 @@ ENDFUNC
 EXPORT FUNC SUMMARY$(path$, sep$)
     DIM enc$ = TXTENCODING$(path$)
     DIM text$ = REPLACE$(TXTREADER$(path$, enc$), CHR$(13), "")
-    DIM lines = SPLIT(text$, CHR$(10))
-    DIM names = SELECT(LAMBDA h$ -> LCASE$(TRIM$(h$)), _
+    DIM lines AS ARRAY = SPLIT(text$, CHR$(10))
+    DIM names AS ARRAY = SELECT(LAMBDA h$ -> LCASE$(TRIM$(h$)), _
         SPLIT(lines[0], sep$))
-    DIM at_cat = ColumnOf(names, "category")
-    DIM at_amount = ColumnOf(names, "amount")
-    DIM at_date = ColumnOf(names, "date")
+    DIM at_cat AS DOUBLE = ColumnOf(names, "category")
+    DIM at_amount AS DOUBLE = ColumnOf(names, "amount")
+    DIM at_date AS DOUBLE = ColumnOf(names, "date")
     DIM by AS MAP
-    DIM rows = 0
-    DIM cents = 0
-    DIM bad = 0
-    DIM k = 0
+    DIM rows AS INTEGER = 0
+    DIM cents AS DOUBLE = 0
+    DIM bad AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR k = 1 TO LEN(lines) - 1
         DIM row$ = TRIM$(lines[k])
         IF row$ <> "" THEN
-            DIM parts = SPLIT(row$, sep$)
+            DIM parts AS ARRAY = SPLIT(row$, sep$)
             DIM amount$ = ""
             IF LEN(parts) = LEN(names) THEN
                 amount$ = AMOUNT$(parts[at_amount])
             ENDIF
             IF amount$ <> "" THEN
                 DIM cat$ = LCASE$(TRIM$(parts[at_cat]))
-                DIM c = CINT(ROUND(VAL(amount$) * 100))
+                DIM c AS INTEGER = CINT(ROUND(VAL(amount$) * 100))
                 rows = rows + 1
                 cents = cents + c
                 IF MAP.EXISTS(by, cat$) THEN
@@ -91,8 +91,8 @@ EXPORT FUNC SUMMARY$(path$, sep$)
         THROW STR$(bad) + " of " + STR$(rows + bad) + _
             " lines could not be read"
     ENDIF
-    DIM cats = SORT(MAP.KEYS(by))
-    DIM pairs = []
+    DIM cats AS ARRAY = SORT(MAP.KEYS(by))
+    DIM pairs AS ARRAY = []
     FOR k = 0 TO LEN(cats) - 1
         DIM name$ = cats[k]
         PUSH(pairs, name$ + "=" + STR$(by{name$}))
@@ -102,11 +102,11 @@ EXPORT FUNC SUMMARY$(path$, sep$)
 ENDFUNC
 
 ' Every file on this core. Answers the same map as PARALLEL.
-EXPORT FUNC SERIAL(files, sep$)
-    DIM started = TICK()
-    DIM texts = []
-    DIM failed = []
-    DIM k = 0
+EXPORT FUNC SERIAL(files AS ARRAY, sep$) AS MAP
+    DIM started AS DOUBLE = TICK()
+    DIM texts AS ARRAY = []
+    DIM failed AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(files) - 1
         DIM p$ = files[k]
         TRY
@@ -123,9 +123,10 @@ EXPORT FUNC SERIAL(files, sep$)
     RETURN out
 ENDFUNC
 
-ASYNC FUNC Worker(jobs, results, files, sep$)
+ASYNC FUNC Worker(jobs AS DOUBLE, results AS DOUBLE, files AS ARRAY, _
+    sep$) AS INTEGER
     DO
-        DIM idx = POOL.TAKE_JOB(jobs, results)
+        DIM idx AS DOUBLE = POOL.TAKE_JOB(jobs, results)
         IF idx < 0 THEN EXITDO
         TRY
             DIM p$ = files[idx]
@@ -140,8 +141,9 @@ ENDFUNC
 ' Every file on several workers. Answers "texts" in input order
 ' ("" for a file that failed), "failed" as lines "name: reason",
 ' and "ms".
-EXPORT FUNC PARALLEL(files, sep$, workers, timeout_ms)
-    DIM started = TICK()
+EXPORT FUNC PARALLEL(files AS ARRAY, sep$, workers AS DOUBLE, _
+    timeout_ms AS DOUBLE) AS MAP
+    DIM started AS DOUBLE = TICK()
     DIM out AS MAP
     out{"texts"} = []
     out{"failed"} = []
@@ -149,16 +151,17 @@ EXPORT FUNC PARALLEL(files, sep$, workers, timeout_ms)
         out{"ms"} = 0
         RETURN out
     ENDIF
-    DIM p = POOL.CREATE(LEN(files))
-    DIM w = 0
+    DIM p AS DOUBLE = POOL.CREATE(LEN(files))
+    DIM w AS INTEGER = 0
     FOR w = 1 TO MAX([1, workers])
-        DIM task = Worker(POOL.JOBS(p), POOL.RESULTS(p), files, sep$)
+        DIM task AS DOUBLE = _
+            Worker(POOL.JOBS(p), POOL.RESULTS(p), files, sep$)
         POOL.SPAWN(p, task)
     NEXT w
-    DIM good = POOL.GATHER(p, timeout_ms, FALSE)
-    DIM texts = []
-    DIM failed = []
-    DIM k = 0
+    DIM good AS DOUBLE = POOL.GATHER(p, timeout_ms, FALSE)
+    DIM texts AS ARRAY = []
+    DIM failed AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(files) - 1
         IF POOL.STATE$(p, k) = "ok" THEN
             PUSH(texts, POOL.VALUE_TEXT$(p, k))
@@ -178,28 +181,28 @@ ENDFUNC
 
 ' The texts added up: "files", "rows", "cents", "bad" and "by", the
 ' cents per category. A text that is "" counts as a file left out.
-EXPORT FUNC MERGE(texts)
+EXPORT FUNC MERGE(texts AS ARRAY) AS MAP
     DIM by AS MAP
-    DIM files = 0
-    DIM rows = 0
-    DIM cents = 0
-    DIM bad = 0
-    DIM k = 0
-    DIM j = 0
+    DIM files AS INTEGER = 0
+    DIM rows AS DOUBLE = 0
+    DIM cents AS DOUBLE = 0
+    DIM bad AS DOUBLE = 0
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR k = 0 TO LEN(texts) - 1
         DIM t$ = texts[k]
         IF t$ <> "" THEN
-            DIM parts = SPLIT(t$, ";")
+            DIM parts AS ARRAY = SPLIT(t$, ";")
             files = files + 1
             rows = rows + CINT(VAL(parts[0]))
             cents = cents + CINT(VAL(parts[1]))
             bad = bad + CINT(VAL(parts[2]))
             IF parts[3] <> "" THEN
-                DIM pairs = SPLIT(parts[3], ",")
+                DIM pairs AS ARRAY = SPLIT(parts[3], ",")
                 FOR j = 0 TO LEN(pairs) - 1
-                    DIM pair = SPLIT(pairs[j], "=")
+                    DIM pair AS ARRAY = SPLIT(pairs[j], "=")
                     DIM cat$ = pair[0]
-                    DIM c = CINT(VAL(pair[1]))
+                    DIM c AS INTEGER = CINT(VAL(pair[1]))
                     IF MAP.EXISTS(by, cat$) THEN
                         by{cat$} = by{cat$} + c
                     ELSE
@@ -219,35 +222,35 @@ EXPORT FUNC MERGE(texts)
 ENDFUNC
 
 ' An amount in cents as text with two decimals.
-EXPORT FUNC MONEY$(cents)
+EXPORT FUNC MONEY$(cents AS DOUBLE)
     DIM sign$ = ""
-    DIM c = cents
+    DIM c AS DOUBLE = cents
     IF c < 0 THEN
         sign$ = "-"
         c = -c
     ENDIF
-    DIM whole = INT(c / 100)
-    DIM rest = c - whole * 100
+    DIM whole AS DOUBLE = INT(c / 100)
+    DIM rest AS DOUBLE = c - whole * 100
     DIM rest$ = STR$(rest)
     IF rest < 10 THEN rest$ = "0" + rest$
     RETURN sign$ + STR$(whole) + "." + rest$
 ENDFUNC
 
 ' The report as CSV: one line per category and a total.
-EXPORT FUNC REPORT_CSV$(totals, sep$)
-    DIM by = totals{"by"}
-    DIM cats = SORT(MAP.KEYS(by))
-    DIM rows = SELECT(LAMBDA USE(by, sep$) n$ -> _
+EXPORT FUNC REPORT_CSV$(totals AS MAP, sep$)
+    DIM by AS MAP = totals{"by"}
+    DIM cats AS ARRAY = SORT(MAP.KEYS(by))
+    DIM rows AS ARRAY = SELECT(LAMBDA USE(by, sep$) n$ -> _
         n$ + sep$ + MONEY$(by{n$}), cats)
-    DIM lines = APPEND(["category" + sep$ + "amount"], rows)
+    DIM lines AS ARRAY = APPEND(["category" + sep$ + "amount"], rows)
     PUSH(lines, "total" + sep$ + MONEY$(totals{"cents"}))
     RETURN JOIN(lines, CHR$(10)) + CHR$(10)
 ENDFUNC
 
 ' The number of workers for a setting: 0 means one per core.
-EXPORT FUNC WORKERS(setting)
+EXPORT FUNC WORKERS(setting AS DOUBLE) AS DOUBLE
     IF setting > 0 THEN RETURN setting
-    DIM n = CINT(VAL(GETENV$("NUMBER_OF_PROCESSORS")))
+    DIM n AS INTEGER = CINT(VAL(GETENV$("NUMBER_OF_PROCESSORS")))
     IF n < 1 THEN n = 4
     RETURN n
 ENDFUNC

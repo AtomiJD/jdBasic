@@ -6,11 +6,11 @@
 IMPORT TESTKIT, WATCHER
 
 DIM gPrice$ = "19.99"
-DIM gPort = 18731
+DIM gPort AS INTEGER = 18731
 DIM base$ = "http://127.0.0.1:" + STR$(gPort)
 DIM store$ = MKTEMP$("watch")
 
-FUNC Shop$(request)
+FUNC Shop$(request AS MAP)
     DIM page$ = "<html><head><style>b {color: red}</style></head><body>"
     page$ = page$ + "<h1>Desk lamp</h1><p>Price: <span id=price>"
     RETURN page$ + gPrice$ + " EUR</span></p></body></html>"
@@ -27,30 +27,30 @@ TESTKIT.EQ(WATCHER.SLUG$("Desk lamp (Müller GmbH)"), "desk_lamp_m_ller_gmbh_", 
 TESTKIT.SUITE("a page over three looks")
 HTTP.SERVER.ON_GET("/shop", SHOP$@)
 TESTKIT.ISTRUE(HTTP.SERVER.START(gPort), "a local server for the test")
-DIM page = {"name": "Desk lamp", "url": base$ + "/shop", "start": "id=price>", "end": "</span>"}
-DIM first = WATCHER.CHECK(page, store$, FALSE)
+DIM page AS MAP = {"name": "Desk lamp", "url": base$ + "/shop", "start": "id=price>", "end": "</span>"}
+DIM first AS MAP = WATCHER.CHECK(page, store$, FALSE)
 TESTKIT.EQ(first{"status"}, "new", "the first look stores the text")
 TESTKIT.EQ(TXTREADER$(PATH.JOIN$(store$, "desk_lamp.txt")), "19.99 EUR", "only the watched part")
 TESTKIT.EQ(WATCHER.CHECK(page, store$, FALSE){"status"}, "same", "the same text again")
 gPrice$ = "17.49"
-DIM dry = WATCHER.CHECK(page, store$, TRUE)
+DIM dry AS MAP = WATCHER.CHECK(page, store$, TRUE)
 TESTKIT.EQ(dry{"status"}, "changed", "a dry run sees the change")
 TESTKIT.EQ(TXTREADER$(PATH.JOIN$(store$, "desk_lamp.txt")), "19.99 EUR", "and keeps the old copy")
-DIM changed = WATCHER.CHECK(page, store$, FALSE)
+DIM changed AS MAP = WATCHER.CHECK(page, store$, FALSE)
 TESTKIT.EQ(changed{"status"}, "changed", "the change")
 TESTKIT.EQ(changed{"diff"}, "[-19.99-]{+17.49+} EUR", "marked word by word")
 TESTKIT.EQ(WATCHER.CHECK(page, store$, FALSE){"status"}, "same", "and remembered")
 
 TESTKIT.SUITE("problems")
-DIM moved = {"name": "Moved", "url": base$ + "/shop", "start": "id=cost>", "end": ""}
+DIM moved AS MAP = {"name": "Moved", "url": base$ + "/shop", "start": "id=cost>", "end": ""}
 TESTKIT.EQ(WATCHER.CHECK(moved, store$, FALSE){"status"}, "missing", "a marker the page lost")
-DIM gone = {"name": "Gone", "url": base$ + "/nothing", "start": "", "end": ""}
-DIM gone_r = WATCHER.CHECK(gone, store$, FALSE)
+DIM gone AS MAP = {"name": "Gone", "url": base$ + "/nothing", "start": "", "end": ""}
+DIM gone_r AS MAP = WATCHER.CHECK(gone, store$, FALSE)
 TESTKIT.EQ(gone_r{"status"}, "error", "a page the server does not have")
 TESTKIT.EQ(gone_r{"diff"}, "the server answered 404", "with its status")
 HTTP.SERVER.STOP()
 HTTP.SETTIMEOUT(3)
-DIM down = {"name": "Down", "url": base$ + "/shop", "start": "", "end": ""}
+DIM down AS MAP = {"name": "Down", "url": base$ + "/shop", "start": "", "end": ""}
 TESTKIT.EQ(WATCHER.CHECK(down, store$, FALSE){"status"}, "error", "a server that is not running")
 
 KILL PATH.JOIN$(store$, "desk_lamp.txt")

@@ -8,45 +8,46 @@
 
 IMPORT WORKCONF, SHIFTS, XLSX, ICAL
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "shift_planner."
 DIM plan$ = WORKCONF.FOLDER$(cfg, key$ + "plan_file", "")
 DIM sheet$ = WORKCONF.VALUE(cfg, key$ + "sheet", "Plan")
 DIM ics$ = WORKCONF.FOLDER$(cfg, key$ + "calendar_file", "")
 DIM title$ = WORKCONF.VALUE(cfg, key$ + "title", "Team plan")
-DIM away_kinds = WORKCONF.VALUE(cfg, key$ + "away_kinds", _
+DIM away_kinds AS ARRAY = WORKCONF.VALUE(cfg, key$ + "away_kinds", _
     ["Vacation", "Sick", "Training"])
-DIM max_away = WORKCONF.VALUE(cfg, key$ + "max_away", 2)
-DIM work_days = WORKCONF.VALUE(cfg, key$ + "work_days", _
+DIM max_away AS DOUBLE = WORKCONF.VALUE(cfg, key$ + "max_away", 2)
+DIM work_days AS ARRAY = WORKCONF.VALUE(cfg, key$ + "work_days", _
     [1, 2, 3, 4, 5])
-DIM dry_run = WORKCONF.FLAG("dry-run")
+DIM dry_run AS BOOLEAN = WORKCONF.FLAG("dry-run")
 IF plan$ = "" ORELSE ics$ = "" THEN
     THROW "Set plan_file and calendar_file in [shift_planner]."
 ENDIF
 
-DIM book = XLSX.READ(plan$)
+DIM book AS MAP = XLSX.READ(plan$)
 IF NOT MAP.EXISTS(book, sheet$) THEN
     THROW "The plan has no sheet called " + sheet$
 ENDIF
-DIM problems = []
-DIM entries = SHIFTS.ENTRIES(book{sheet$}, problems)
-DIM cal = SHIFTS.CALENDAR(entries, title$)
+DIM problems AS ARRAY = []
+DIM entries AS ARRAY = SHIFTS.ENTRIES(book{sheet$}, problems)
+DIM cal AS DOUBLE = SHIFTS.CALENDAR(entries, title$)
 PRINT LEN(entries); " entries in "; PATH.BASENAME$(plan$)
-DIM k = 0
+DIM k AS INTEGER = 0
 FOR k = 0 TO LEN(problems) - 1
     PRINT problems[k]
 NEXT k
 
-DIM clashes = SHIFTS.CLASHES(entries, away_kinds, max_away, work_days)
+DIM clashes AS ARRAY = _
+    SHIFTS.CLASHES(entries, away_kinds, max_away, work_days)
 FOR k = 0 TO LEN(clashes) - 1
-    DIM c = clashes[k]
+    DIM c AS VARIANT = clashes[k]
     DIM names$ = JOIN(c{"names"}, ", ")
     PRINT "too many away on "; c{"day"}; ": "; names$
 NEXT k
 
 IF dry_run THEN
     FOR k = 0 TO LEN(entries) - 1
-        DIM ent = entries[k]
+        DIM ent AS MAP = entries[k]
         PRINT "  "; ent{"from"}; " to "; ent{"to"}; "  "; ent{"name"};
         PRINT ": "; ent{"kind"}
     NEXT k

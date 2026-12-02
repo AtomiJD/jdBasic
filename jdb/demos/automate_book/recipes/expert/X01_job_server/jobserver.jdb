@@ -20,12 +20,12 @@ IMPORT SCHED, RETRY, LOGGER, AUDIT, DT, WORKCONF
 CONST LATE_SECONDS = 300
 
 ' A moment as local time text, "2026-10-02 18:30".
-EXPORT FUNC CLOCK$(t, offset)
+EXPORT FUNC CLOCK$(t AS DOUBLE, offset AS DOUBLE)
     RETURN LEFT$(REPLACE$(DT.ISO$(t, offset), "T", " "), 16)
 ENDFUNC
 
 ' TRUE for a path that starts at a drive or the root.
-FUNC Absolute(path$)
+FUNC Absolute(path$) AS BOOLEAN
     IF STARTSWITH(path$, "/") THEN RETURN TRUE
     IF STARTSWITH(path$, "\") THEN RETURN TRUE
     RETURN MID$(path$, 1, 1) = ":"
@@ -33,7 +33,7 @@ ENDFUNC
 
 ' The program and arguments that run a job: a command as it is, a
 ' program with jdbasic and the settings file of the caller.
-EXPORT FUNC COMMAND(job, paths)
+EXPORT FUNC COMMAND(job AS MAP, paths AS MAP) AS MAP
     DIM out AS MAP
     out{"minutes"} = 60
     IF MAP.EXISTS(job, "timeout_minutes") THEN
@@ -48,7 +48,7 @@ EXPORT FUNC COMMAND(job, paths)
     IF NOT Absolute(program$) THEN
         program$ = PATH.JOIN$(paths{"recipes"}, program$)
     ENDIF
-    DIM args = APPEND([program$], job{"args"})
+    DIM args AS ARRAY = APPEND([program$], job{"args"})
     IF MAP.EXISTS(paths, "config") THEN
         DIM conf$ = paths{"config"}
         IF conf$ <> "" THEN args = APPEND(args, ["--config", conf$])
@@ -61,7 +61,7 @@ ENDFUNC
 ' The last line a program printed.
 FUNC LastLine$(output$)
     DIM text$ = TRIM$(REPLACE$(output$, CHR$(13), ""))
-    DIM lines = SPLIT(text$, CHR$(10))
+    DIM lines AS ARRAY = SPLIT(text$, CHR$(10))
     IF LEN(lines) = 0 THEN RETURN ""
     DIM last$ = lines[LEN(lines) - 1]
     RETURN TRIM$(last$)
@@ -71,16 +71,16 @@ ENDFUNC
 ' A run that takes longer than its minutes is ended, so one job that
 ' hangs (a server that never answers, a password prompt) does not hold
 ' up the others.
-FUNC Execute$(cmd)
-    DIM args = cmd{"args"}
+FUNC Execute$(cmd AS MAP)
+    DIM args AS VARIANT = cmd{"args"}
     IF TYPEOF(args) = "STRING" THEN args = SPLIT(args, " ")
     DIM log$ = MKTEMP$("job") + ".txt"
-    DIM opts = {"output": log$, "hidden": TRUE}
-    DIM pid = OS.SPAWN(cmd{"exe"}, args, opts)
-    DIM code = OS.WAIT(pid, cmd{"minutes"} * 60000)
+    DIM opts AS MAP = {"output": log$, "hidden": TRUE}
+    DIM pid AS DOUBLE = OS.SPAWN(cmd{"exe"}, args, opts)
+    DIM code AS VARIANT = OS.WAIT(pid, cmd{"minutes"} * 60000)
     IF TYPEOF(code) = "NONE" THEN
-        DIM ended = OS.KILL(pid)
-        DIM gone = OS.WAIT(pid, 5000)
+        DIM ended AS BOOLEAN = OS.KILL(pid)
+        DIM gone AS DOUBLE = OS.WAIT(pid, 5000)
         IF FILE.EXISTS(log$) THEN KILL log$
         THROW "timeout after " + STR$(cmd{"minutes"}) + " minutes"
     ENDIF
@@ -96,9 +96,9 @@ FUNC Execute$(cmd)
 ENDFUNC
 
 ' The exit code inside an error text of Execute$, -1 for other errors.
-FUNC ExitOf(error$)
+FUNC ExitOf(error$) AS DOUBLE
     IF NOT STARTSWITH(error$, "exit ") THEN RETURN -1
-    DIM colon = INSTR(error$, ":")
+    DIM colon AS INTEGER = INSTR(error$, ":")
     IF colon < 0 THEN RETURN VAL(MID$(error$, 5, LEN(error$)))
     RETURN VAL(MID$(error$, 5, colon - 5))
 ENDFUNC
@@ -111,12 +111,13 @@ ENDFUNC
 
 ' Runs a job with its retries and answers {"name", "ok", "exit",
 ' "error", "attempts", "output"}.
-EXPORT FUNC RUN(job, paths)
+EXPORT FUNC RUN(job AS MAP, paths AS MAP) AS MAP
     DIM opts AS MAP
     opts{"attempts"} = job{"attempts"}
     opts{"delay"} = job{"retry_seconds"} * 1000
     opts{"factor"} = 2
-    DIM rep = RETRY.ATTEMPT(Execute$@, COMMAND(job, paths), opts)
+    DIM rep AS MAP = _
+        RETRY.ATTEMPT(Execute$@, COMMAND(job, paths), opts)
     DIM out AS MAP
     out{"name"} = job{"name"}
     out{"ok"} = rep{"ok"}
@@ -135,7 +136,7 @@ EXPORT FUNC RUN(job, paths)
 ENDFUNC
 
 ' The state entry of a job, new when the job has none.
-FUNC Entry(state, name$)
+FUNC Entry(state AS MAP, name$) AS MAP
     IF MAP.EXISTS(state, name$) THEN RETURN state{name$}
     DIM rec AS MAP
     rec{"runs"} = 0
@@ -146,13 +147,14 @@ ENDFUNC
 
 ' Runs a job now, records the result in its state entry, logs it and
 ' adds it to the audit trail. Answers the result.
-EXPORT FUNC RUN_NOW(job, state, now, due_at, ctx)
+EXPORT FUNC RUN_NOW(job AS MAP, state AS MAP, now, due_at AS DOUBLE, _
+    ctx AS MAP) AS MAP
     DIM name$ = job{"name"}
-    DIM offset = ctx{"offset"}
-    DIM rec = Entry(state, name$)
+    DIM offset AS DOUBLE = ctx{"offset"}
+    DIM rec AS MAP = Entry(state, name$)
     rec{"last_start"} = CLOCK$(DT.NOW(), offset)
-    DIM res = RUN(job, ctx{"paths"})
-    DIM finished = DT.NOW()
+    DIM res AS MAP = RUN(job, ctx{"paths"})
+    DIM finished AS DOUBLE = DT.NOW()
     rec{"last_end"} = CLOCK$(finished, offset)
     rec{"last_due"} = due_at
     rec{"last_ok"} = res{"ok"}
@@ -179,25 +181,27 @@ EXPORT FUNC RUN_NOW(job, state, now, due_at, ctx)
         entry{"exit"} = res{"exit"}
         entry{"attempts"} = res{"attempts"}
         entry{"due"} = CLOCK$(due_at, offset)
-        DIM seq = AUDIT.APPEND(ctx{"audit"}, ctx{"key"}, entry)
+        DIM seq AS DOUBLE = _
+            AUDIT.APPEND(ctx{"audit"}, ctx{"key"}, entry)
     ENDIF
     RETURN res
 ENDFUNC
 
 ' What one job does at now: a result when it ran, was skipped or would
 ' run, an empty map otherwise.
-FUNC TickOne(job, state, now, ctx)
-    DIM offset = ctx{"offset"}
+FUNC TickOne(job AS MAP, state AS MAP, now AS DOUBLE, _
+    ctx AS MAP) AS MAP
+    DIM offset AS DOUBLE = ctx{"offset"}
     DIM name$ = job{"name"}
-    DIM due_at = SCHED.PREVRUN(job{"when"}, now + 1, offset)
-    DIM rec = Entry(state, name$)
+    DIM due_at AS DOUBLE = SCHED.PREVRUN(job{"when"}, now + 1, offset)
+    DIM rec AS MAP = Entry(state, name$)
     DIM item AS MAP
-    DIM nothing AS MAP
+    DIM no_run AS MAP
     item{"name"} = name$
-    DIM seen = MAP.EXISTS(rec, "last_due")
+    DIM seen AS BOOLEAN = MAP.EXISTS(rec, "last_due")
     IF seen THEN
-        IF due_at <= rec{"last_due"} THEN RETURN nothing
-        DIM late = now - due_at > LATE_SECONDS
+        IF due_at <= rec{"last_due"} THEN RETURN no_run
+        DIM late AS BOOLEAN = now - due_at > LATE_SECONDS
         IF ctx{"dry_run"} THEN
             IF late ANDALSO NOT job{"catch_up"} THEN
                 item{"would_skip"} = CLOCK$(due_at, offset)
@@ -218,18 +222,19 @@ FUNC TickOne(job, state, now, ctx)
     rec{"next"} = SCHED.NEXTRUN(job{"when"}, now, offset)
     state{name$} = rec
     IF seen THEN RETURN item
-    RETURN nothing
+    RETURN no_run
 ENDFUNC
 
 ' Runs every enabled job that is due at now and answers one result per
 ' job it ran, skipped or, on a dry run, would run.
-EXPORT FUNC TICK(jobs, state, now, ctx)
-    DIM results = []
-    DIM k = 0
+EXPORT FUNC TICK(jobs AS ARRAY, state AS MAP, now AS DOUBLE, _
+    ctx AS MAP) AS ARRAY
+    DIM results AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(jobs) - 1
-        DIM job = jobs[k]
+        DIM job AS MAP = jobs[k]
         IF job{"enabled"} THEN
-            DIM res = TickOne(job, state, now, ctx)
+            DIM res AS MAP = TickOne(job, state, now, ctx)
             IF MAP.EXISTS(res, "name") THEN PUSH(results, res)
         ENDIF
     NEXT k
@@ -238,44 +243,47 @@ ENDFUNC
 
 ' Seconds until the next job is due, at least 5 and at most 60, so the
 ' server marks the lock at least once a minute.
-EXPORT FUNC NEXT_WAKE(jobs, now, offset)
-    DIM active = FILTER(LAMBDA job -> job{"enabled"}, jobs)
-    DIM gaps = SELECT(LAMBDA USE(now, offset) job -> _
+EXPORT FUNC NEXT_WAKE(jobs AS ARRAY, now AS DOUBLE, _
+    offset AS DOUBLE) AS DOUBLE
+    DIM active AS ARRAY = FILTER(LAMBDA job -> job{"enabled"}, jobs)
+    DIM gaps AS ARRAY = SELECT(LAMBDA USE(now, offset) job -> _
         SCHED.NEXTRUN(job{"when"}, now, offset) - now, active)
-    DIM wait = MIN(APPEND([60], gaps))
+    DIM wait AS DOUBLE = MIN(APPEND([60], gaps))
     IF wait < 5 THEN wait = 5
     RETURN wait
 ENDFUNC
 
 ' TRUE when no other server holds the lock: no lock file, or one older
 ' than ttl seconds.
-EXPORT FUNC FREE(lock_path$, now, ttl)
+EXPORT FUNC FREE(lock_path$, now AS DOUBLE, ttl AS DOUBLE) AS BOOLEAN
     IF NOT FILE.EXISTS(lock_path$) THEN RETURN TRUE
-    DIM t = VAL(TRIM$(TXTREADER$(lock_path$)))
+    DIM t AS DOUBLE = VAL(TRIM$(TXTREADER$(lock_path$)))
     RETURN now - t > ttl
 ENDFUNC
 
 ' Marks the lock file with now.
-EXPORT SUB TOUCH(lock_path$, now)
+EXPORT SUB TOUCH(lock_path$, now AS DOUBLE)
     MKDIR PATH.DIRNAME$(lock_path$)
     TXTWRITER lock_path$, STR$(INT(now))
 ENDSUB
 
 ' Two lines per job for --list: the name with its schedule, then the
 ' next run and the last result.
-EXPORT FUNC LIST_LINES(jobs, state, now, offset)
-    DIM out = []
-    DIM k = 0
+EXPORT FUNC LIST_LINES(jobs AS ARRAY, state AS MAP, now AS DOUBLE, _
+    offset AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(jobs) - 1
-        DIM job = jobs[k]
+        DIM job AS MAP = jobs[k]
         DIM name$ = job{"name"}
         PUSH(out, name$ + " (" + job{"when"} + ")")
         DIM info$ = "  switched off"
         IF job{"enabled"} THEN
-            DIM next_t = SCHED.NEXTRUN(job{"when"}, now, offset)
+            DIM next_t AS DOUBLE = _
+                SCHED.NEXTRUN(job{"when"}, now, offset)
             info$ = "  next " + CLOCK$(next_t, offset)
             IF MAP.EXISTS(state, name$) THEN
-                DIM rec = state{name$}
+                DIM rec AS MAP = state{name$}
                 IF MAP.EXISTS(rec, "last_ok") THEN
                     DIM result$ = "ok"
                     IF NOT rec{"last_ok"} THEN result$ = "FAILED"

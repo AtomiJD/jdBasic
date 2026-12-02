@@ -8,14 +8,14 @@
 
 IMPORT WORKCONF, SHEETAPP, JDWEB
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "sheet_app."
 DIM home$ = "~/Documents/AutomateWork"
 DIM book_home$ = home$ + "/orders.xlsx"
 DIM book$ = WORKCONF.FOLDER$(cfg, key$ + "workbook", book_home$)
 DIM sheet$ = WORKCONF.VALUE(cfg, key$ + "sheet", "")
-DIM port = WORKCONF.VALUE(cfg, key$ + "port", 8770)
-DIM fixed = WORKCONF.VALUE(cfg, key$ + "read_only", [])
+DIM port AS DOUBLE = WORKCONF.VALUE(cfg, key$ + "port", 8770)
+DIM fixed AS ARRAY = WORKCONF.VALUE(cfg, key$ + "read_only", [])
 DIM save_home$ = home$ + "/backups"
 DIM backups$ = WORKCONF.FOLDER$(cfg, key$ + "backups", save_home$)
 DIM work$ = WORKCONF.FOLDER$(cfg, "paths.work", home$)
@@ -25,9 +25,9 @@ IF NOT FILE.EXISTS(book$) THEN
     END
 ENDIF
 SHEETAPP.OPEN(book$, sheet$, fixed, backups$)
-DIM names = SHEETAPP.HEADERS()
-DIM kinds = SHEETAPP.KINDS()
-DIM c = 0
+DIM names AS VARIANT = SHEETAPP.HEADERS()
+DIM kinds AS ARRAY = SHEETAPP.KINDS()
+DIM c AS INTEGER = 0
 FOR c = 0 TO LEN(names) - 1
     DIM name$ = names[c]
     DIM kind$ = kinds[c]

@@ -10,7 +10,7 @@
 
 IMPORT WORKCONF, CRUNCH
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "parallel_crunching."
 DIM home$ = "~/Documents/AutomateWork/exports"
 DIM folder$ = WORKCONF.FOLDER$(cfg, key$ + "folder", home$)
@@ -19,11 +19,12 @@ IF given$ <> "" THEN folder$ = WORKCONF.EXPAND$(given$)
 DIM reports_home$ = "~/Documents/AutomateWork/reports"
 DIM out$ = WORKCONF.FOLDER$(cfg, key$ + "reports", reports_home$)
 DIM sep$ = WORKCONF.VALUE(cfg, key$ + "separator", ";")
-DIM wanted = WORKCONF.VALUE(cfg, key$ + "workers", 0)
-DIM limit = WORKCONF.VALUE(cfg, key$ + "timeout_seconds", 30)
-DIM workers = CRUNCH.WORKERS(CINT(wanted))
+DIM wanted AS DOUBLE = WORKCONF.VALUE(cfg, key$ + "workers", 0)
+DIM limit AS DOUBLE = _
+    WORKCONF.VALUE(cfg, key$ + "timeout_seconds", 30)
+DIM workers AS DOUBLE = CRUNCH.WORKERS(CINT(wanted))
 
-DIM files = CRUNCH.FILES(folder$)
+DIM files AS ARRAY = CRUNCH.FILES(folder$)
 IF LEN(files) = 0 THEN
     PRINT "No CSV files in "; folder$
     END
@@ -41,22 +42,22 @@ IF WORKCONF.FLAG("serial") THEN
 ELSE
     run = CRUNCH.PARALLEL(files, sep$, workers, limit * 1000)
 ENDIF
-DIM texts = run{"texts"}
-DIM failed = run{"failed"}
-DIM ms = run{"ms"}
-DIM totals = CRUNCH.MERGE(texts)
+DIM texts AS VARIANT = run{"texts"}
+DIM failed AS VARIANT = run{"failed"}
+DIM ms AS VARIANT = run{"ms"}
+DIM totals AS MAP = CRUNCH.MERGE(texts)
 
 MKDIR out$
 DIM base$ = "expenses " + PATH.BASENAME$(folder$)
 DIM report$ = PATH.JOIN$(out$, base$ + ".csv")
-DIM n = 2
+DIM n AS INTEGER = 2
 DO WHILE FILE.EXISTS(report$)
     report$ = PATH.JOIN$(out$, base$ + " " + STR$(n) + ".csv")
     n = n + 1
 LOOP
 TXTWRITER report$, CRUNCH.REPORT_CSV$(totals, sep$)
 
-DIM lines = []
+DIM lines AS ARRAY = []
 PUSH(lines, FORMAT_DATE$(NOW(), "%Y-%m-%d %H:%M") + " " + folder$)
 PUSH(lines, "  " + STR$(totals{"files"}) + " files, " + _
     STR$(totals{"rows"}) + " rows, " + STR$(totals{"bad"}) + _
@@ -64,7 +65,8 @@ PUSH(lines, "  " + STR$(totals{"files"}) + " files, " + _
     STR$(INT(ms)) + " ms")
 DIM total$ = CRUNCH.MONEY$(totals{"cents"})
 PUSH(lines, "  total " + total$ + ", report " + report$)
-DIM not_read = SELECT(LAMBDA s$ -> "  not read: " + s$, failed)
+DIM not_read AS ARRAY = _
+    SELECT(LAMBDA s$ -> "  not read: " + s$, failed)
 lines = APPEND(lines, not_read)
 DIM text$ = JOIN(lines, CHR$(10)) + CHR$(10)
 PRINT text$;

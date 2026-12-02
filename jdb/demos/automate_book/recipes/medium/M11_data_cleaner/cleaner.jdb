@@ -12,12 +12,12 @@ EXPORT MODULE CLEANER
 
 IMPORT DT, FUZZY, VALID, XLSX
 
-DIM gMonths = ["jan", "feb", "mar", "apr", "may", "jun", "jul", _
-    "aug", "sep", "oct", "nov", "dec"]
+DIM gMonths AS ARRAY = ["jan", "feb", "mar", "apr", "may", "jun", _
+    "jul", "aug", "sep", "oct", "nov", "dec"]
 ' The German names where they differ: Mai, Okt, Dez (Maerz is read
 ' as mar once its umlaut is gone).
-DIM gMonthsDe = ["", "", "", "", "mai", "", "", "", "", "okt", _
-    "", "dez"]
+DIM gMonthsDe AS ARRAY = ["", "", "", "", "mai", "", "", "", "", _
+    "okt", "", "dez"]
 
 DIM gIso$ = "^([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})"
 DIM gDmy$ = "^([0-9]{1,2})([./-])([0-9]{1,2})[./-]([0-9]{2,4})$"
@@ -25,21 +25,21 @@ DIM gDayName$ = "^([0-9]{1,2})\.? ([a-z]{3})[a-z]*\.? ([0-9]{4})$"
 DIM gNameDay$ = "^([a-z]{3})[a-z]*\.? ([0-9]{1,2}),? ([0-9]{4})$"
 
 ' 1 to 12 for the first three letters of a month name, 0 for others.
-FUNC MonthNo(s$)
-    DIM k = 0
+FUNC MonthNo(s$) AS DOUBLE
+    DIM k AS INTEGER = 0
     FOR k = 0 TO 11
         IF gMonths[k] = s$ ORELSE gMonthsDe[k] = s$ THEN RETURN k + 1
     NEXT k
     RETURN 0
 ENDFUNC
 
-FUNC Two$(n)
+FUNC Two$(n AS DOUBLE)
     RETURN RIGHT$("0" + STR$(n), 2)
 ENDFUNC
 
 ' "YYYY-MM-DD" for parts that make a real date, else "".
-FUNC Ymd$(y, m, d)
-    DIM full_y = y
+FUNC Ymd$(y AS DOUBLE, m AS DOUBLE, d AS DOUBLE)
+    DIM full_y AS DOUBLE = y
     IF full_y < 100 THEN full_y = full_y + 2000
     IF m < 1 ORELSE m > 12 ORELSE d < 1 THEN RETURN ""
     IF d > DT.DAYS_IN(full_y, m) THEN RETURN ""
@@ -51,34 +51,34 @@ ENDFUNC
 ' Oct 5, 2026, also with German month names (6. Okt. 2026). day_first
 ' reads 05/10 as the 5th of October. Answers "" for a text that is no
 ' date.
-EXPORT FUNC ISO_DATE$(raw, day_first)
+EXPORT FUNC ISO_DATE$(raw AS VARIANT, day_first AS BOOLEAN)
     IF TYPEOF(raw) <> "STRING" THEN
-        DIM serial = FLOOR(raw)
+        DIM serial AS DOUBLE = FLOOR(raw)
         IF serial < 1 ORELSE serial > 2958465 THEN RETURN ""
-        DIM t = DT.MAKE(1899, 12, 30) + serial * 86400
+        DIM t AS DOUBLE = DT.MAKE(1899, 12, 30) + serial * 86400
         RETURN DT.FMT$(t, "%Y-%m-%d", 0)
     ENDIF
     DIM s$ = REPLACE$(LCASE$(TRIM$(raw)), CHR$(195) + CHR$(164), "a")
-    DIM g = REGEX.FINDALL(gIso$, s$)
+    DIM g AS ARRAY = REGEX.FINDALL(gIso$, s$)
     IF LEN(g) > 0 THEN
         RETURN Ymd$(VAL(g[0][0]), VAL(g[0][1]), VAL(g[0][2]))
     ENDIF
     g = REGEX.FINDALL(gDmy$, s$)
     IF LEN(g) > 0 THEN
-        DIM a = VAL(g[0][0])
-        DIM b = VAL(g[0][2])
-        DIM y = VAL(g[0][3])
+        DIM a AS DOUBLE = VAL(g[0][0])
+        DIM b AS DOUBLE = VAL(g[0][2])
+        DIM y AS DOUBLE = VAL(g[0][3])
         IF g[0][1] = "." ORELSE day_first THEN RETURN Ymd$(y, b, a)
         RETURN Ymd$(y, a, b)
     ENDIF
     g = REGEX.FINDALL(gDayName$, s$)
     IF LEN(g) > 0 THEN
-        DIM mo = MonthNo(g[0][1])
+        DIM mo AS DOUBLE = MonthNo(g[0][1])
         RETURN Ymd$(VAL(g[0][2]), mo, VAL(g[0][0]))
     ENDIF
     g = REGEX.FINDALL(gNameDay$, s$)
     IF LEN(g) > 0 THEN
-        DIM mn = MonthNo(g[0][0])
+        DIM mn AS DOUBLE = MonthNo(g[0][0])
         RETURN Ymd$(VAL(g[0][2]), mn, VAL(g[0][1]))
     ENDIF
     RETURN ""
@@ -89,11 +89,11 @@ ENDFUNC
 ' writes it) or brackets around. decimal$ is ",", "." or "auto", which
 ' takes the last separator as the decimal one, and a lone one too.
 ' Answers NONE for a text that is no number.
-EXPORT FUNC NUMBER(raw, decimal$)
+EXPORT FUNC NUMBER(raw AS VARIANT, decimal$) AS VARIANT
     IF TYPEOF(raw) <> "STRING" THEN RETURN raw
     DIM s$ = REPLACE$(TRIM$(raw), CHR$(194) + CHR$(160), "")
     s$ = REGEX.REPLACE$("\s|€|\$|£|EUR|USD|CHF", s$, "")
-    DIM minus = FALSE
+    DIM minus AS BOOLEAN = FALSE
     IF STARTSWITH(s$, "(") ANDALSO ENDSWITH(s$, ")") THEN
         minus = TRUE
         s$ = MID$(s$, 1, LEN(s$) - 2)
@@ -102,14 +102,14 @@ EXPORT FUNC NUMBER(raw, decimal$)
         minus = TRUE
         s$ = LEFT$(s$, LEN(s$) - 1)
     ENDIF
-    DIM shape = REGEX.FINDALL("^[+-]?[0-9][0-9.,]*$", s$)
+    DIM shape AS ARRAY = REGEX.FINDALL("^[+-]?[0-9][0-9.,]*$", s$)
     IF LEN(shape) = 0 THEN RETURN NONE
     DIM dec$ = decimal$
     IF dec$ = "auto" THEN
         dec$ = "."
-        DIM comma = CINT(INSTR(s$, ","))
-        DIM point = CINT(INSTR(s$, "."))
-        DIM last_comma = comma >= 0 ANDALSO comma > point
+        DIM comma AS INTEGER = CINT(INSTR(s$, ","))
+        DIM point AS INTEGER = CINT(INSTR(s$, "."))
+        DIM last_comma AS BOOLEAN = comma >= 0 ANDALSO comma > point
         IF last_comma THEN dec$ = ","
     ENDIF
     DIM thousands$ = ","
@@ -117,30 +117,30 @@ EXPORT FUNC NUMBER(raw, decimal$)
     s$ = REPLACE$(REPLACE$(s$, thousands$, ""), dec$, ".")
     shape = REGEX.FINDALL("^[+-]?[0-9]+(\.[0-9]+)?$", s$)
     IF LEN(shape) = 0 THEN RETURN NONE
-    DIM v = VAL(s$)
+    DIM v AS DOUBLE = VAL(s$)
     IF minus THEN v = -v
     RETURN v
 ENDFUNC
 
 ' A text with its spaces tidied: none at the ends, one between words.
-EXPORT FUNC TIDY$(raw)
+EXPORT FUNC TIDY$(raw AS VARIANT)
     DIM s$ = "" + raw
     RETURN TRIM$(REGEX.REPLACE$("\s+", s$, " "))
 ENDFUNC
 
-EXPORT FUNC IS_MAIL(s$)
+EXPORT FUNC IS_MAIL(s$) AS BOOLEAN
     DIM p$ = "^[^@\s]+@[^@\s]+\.[a-zA-Z]{2,}$"
     RETURN LEN(REGEX.FINDALL(p$, s$)) > 0
 ENDFUNC
 
-FUNC Answer(v, why$)
+FUNC Answer(v AS VARIANT, why$) AS MAP
     RETURN {"value": v, "problem": why$}
 ENDFUNC
 
 ' Whether a number reads two ways: one point, no comma, three digits
 ' after it, such as 1.234 (a thousand and more in Germany, one and a
 ' bit in England).
-EXPORT FUNC AMBIGUOUS(raw)
+EXPORT FUNC AMBIGUOUS(raw AS VARIANT) AS BOOLEAN
     IF TYPEOF(raw) <> "STRING" THEN RETURN FALSE
     DIM s$ = REGEX.REPLACE$("\s|€|\$|£|EUR|USD|CHF", TRIM$(raw), "")
     RETURN REGEX.MATCH("^[+-]?[0-9]{1,3}\.[0-9]{3}-?$", s$)
@@ -149,16 +149,16 @@ ENDFUNC
 ' The decimal sign of a number column read from its cells: a comma
 ' after the last point anywhere means comma, a point that cannot be a
 ' thousands point means point; "auto" when every cell reads two ways.
-EXPORT FUNC COLUMN_DECIMAL$(rows, c)
-    DIM r = 0
-    DIM seen_point = FALSE
+EXPORT FUNC COLUMN_DECIMAL$(rows AS ARRAY, c AS DOUBLE)
+    DIM r AS INTEGER = 0
+    DIM seen_point AS BOOLEAN = FALSE
     FOR r = 1 TO LEN(rows) - 1
         IF c < LEN(rows[r]) THEN
-            DIM cell = rows[r][c]
-            DIM plain = TYPEOF(cell) = "STRING"
+            DIM cell AS VARIANT = rows[r][c]
+            DIM plain AS BOOLEAN = TYPEOF(cell) = "STRING"
             IF plain ANDALSO NOT AMBIGUOUS(cell) THEN
-                DIM comma = INSTR(cell, ",")
-                DIM point = INSTR(cell, ".")
+                DIM comma AS INTEGER = INSTR(cell, ",")
+                DIM point AS INTEGER = INSTR(cell, ".")
                 IF comma >= 0 ANDALSO comma > point THEN RETURN ","
                 IF point >= 0 THEN seen_point = TRUE
             ENDIF
@@ -171,7 +171,7 @@ ENDFUNC
 ' One cell cleaned for its kind: a map with "value" and "problem", ""
 ' when the cell is fine. Empty cells stay empty, and the kind "keep"
 ' leaves the cell as it is.
-EXPORT FUNC CELL(raw, kind$, opts)
+EXPORT FUNC CELL(raw AS VARIANT, kind$, opts AS MAP) AS MAP
     IF kind$ = "keep" THEN RETURN Answer(raw, "")
     IF TYPEOF(raw) = "NONE" THEN RETURN Answer("", "")
     IF TIDY$(raw) = "" THEN RETURN Answer("", "")
@@ -184,7 +184,7 @@ EXPORT FUNC CELL(raw, kind$, opts)
         IF opts{"decimal"} = "auto" ANDALSO AMBIGUOUS(raw) THEN
             RETURN Answer(raw, "thousands or decimals? set decimal")
         ENDIF
-        DIM v = NUMBER(raw, opts{"decimal"})
+        DIM v AS VARIANT = NUMBER(raw, opts{"decimal"})
         IF TYPEOF(v) = "NONE" THEN RETURN Answer(raw, "not a number")
         RETURN Answer(v, "")
     ENDIF
@@ -207,9 +207,9 @@ ENDFUNC
 ' A kind for each column guessed from its name: "date" when the name
 ' holds dat (Date, Datum), "number" for amount, betrag, price, preis,
 ' sum or total, "iban", "mail", and "text" for the rest.
-EXPORT FUNC GUESS_KINDS(header)
+EXPORT FUNC GUESS_KINDS(header AS ARRAY) AS MAP
     DIM spec AS MAP
-    DIM c = 0
+    DIM c AS INTEGER = 0
     FOR c = 0 TO LEN(header) - 1
         DIM col$ = "" + header[c]
         ' The words of the name, so "Mandat" holds no "dat" and
@@ -218,9 +218,9 @@ EXPORT FUNC GUESS_KINDS(header)
         DIM words$ = " " + REGEX.REPLACE$("[^a-z0-9]+", low$, " ")
         DIM kind$ = "text"
         IF INSTR(words$, " dat") >= 0 THEN kind$ = "date"
-        DIM money = [" amount", " betrag", " price", _
+        DIM money AS ARRAY = [" amount", " betrag", " price", _
             " preis", " sum", " total"]
-        DIM hits = FILTER(LAMBDA USE(words$) m$ -> _
+        DIM hits AS ARRAY = FILTER(LAMBDA USE(words$) m$ -> _
             INSTR(words$, m$) >= 0, money)
         IF LEN(hits) > 0 THEN kind$ = "number"
         IF INSTR(words$, " iban") >= 0 THEN kind$ = "iban"
@@ -236,11 +236,12 @@ ENDFUNC
 ' like a date, a number, an IBAN or a mail address keeps that kind
 ' only when most of its filled cells are one; otherwise it is text, so
 ' a name that only looks right fills the problem list with nothing.
-EXPORT FUNC CHECK_KINDS(rows, spec, opts)
+EXPORT FUNC CHECK_KINDS(rows AS ARRAY, spec AS MAP, _
+    opts AS MAP) AS MAP
     DIM out AS MAP
-    DIM header = rows[0]
-    DIM c = 0
-    DIM r = 0
+    DIM header AS ARRAY = rows[0]
+    DIM c AS INTEGER = 0
+    DIM r AS INTEGER = 0
     FOR c = 0 TO LEN(header) - 1
         DIM col$ = "" + header[c]
         DIM kind$ = "text"
@@ -253,14 +254,14 @@ EXPORT FUNC CHECK_KINDS(rows, spec, opts)
             IF opts{"decimal"} = "auto" THEN
                 one{"decimal"} = COLUMN_DECIMAL$(rows, c)
             ENDIF
-            DIM filled = 0
-            DIM fits = 0
+            DIM filled AS INTEGER = 0
+            DIM fits AS INTEGER = 0
             FOR r = 1 TO LEN(rows) - 1
                 IF c < LEN(rows[r]) THEN
-                    DIM raw = rows[r][c]
+                    DIM raw AS STRING = rows[r][c]
                     IF TRIM$("" + raw) <> "" THEN
                         filled = filled + 1
-                        DIM res = CELL(raw, kind$, one)
+                        DIM res AS MAP = CELL(raw, kind$, one)
                         IF res{"problem"} = "" THEN fits = fits + 1
                     ENDIF
                 ENDIF
@@ -279,17 +280,17 @@ ENDFUNC
 ' Answers "rows" (the clean table), "problems" (rows of row, column,
 ' value, reason), "changed" (cells that changed) and "duplicates"
 ' (rows dropped as equal to a row before them).
-EXPORT FUNC CLEAN(rows, spec, opts)
-    DIM header = rows[0]
-    DIM out = [header]
-    DIM problems = []
+EXPORT FUNC CLEAN(rows AS ARRAY, spec AS MAP, opts AS MAP) AS MAP
+    DIM header AS ARRAY = rows[0]
+    DIM out AS ARRAY = [header]
+    DIM problems AS ARRAY = []
     DIM seen AS MAP
-    DIM changed = 0
-    DIM dups = 0
-    DIM r = 0
-    DIM c = 0
+    DIM changed AS INTEGER = 0
+    DIM dups AS INTEGER = 0
+    DIM r AS INTEGER = 0
+    DIM c AS INTEGER = 0
     ' With decimal = "auto" each number column finds its sign once.
-    DIM col_opts = []
+    DIM col_opts AS ARRAY = []
     FOR c = 0 TO LEN(header) - 1
         DIM one AS MAP
         one{"day_first"} = opts{"day_first"}
@@ -300,17 +301,17 @@ EXPORT FUNC CLEAN(rows, spec, opts)
         PUSH(col_opts, one)
     NEXT c
     FOR r = 1 TO LEN(rows) - 1
-        DIM src = rows[r]
+        DIM src AS ARRAY = rows[r]
         DO WHILE LEN(src) < LEN(header)
             PUSH(src, "")
         LOOP
-        DIM clean_row = []
+        DIM clean_row AS ARRAY = []
         DIM key$ = ""
         FOR c = 0 TO LEN(header) - 1
             DIM col$ = header[c]
             DIM kind$ = "keep"
             IF MAP.EXISTS(spec, col$) THEN kind$ = spec{col$}
-            DIM res = CELL(src[c], kind$, col_opts[c])
+            DIM res AS MAP = CELL(src[c], kind$, col_opts[c])
             DIM was$ = "" + src[c]
             DIM now$ = "" + res{"value"}
             IF res{"problem"} <> "" THEN
@@ -333,25 +334,25 @@ ENDFUNC
 
 ' Pairs of different names in a column that score at least cutoff
 ' (0 to 100) as the same text: rows of [name, other, score].
-EXPORT FUNC SIMILAR(rows, column$, cutoff)
-    DIM header = rows[0]
-    DIM col = -1
-    DIM r = 0
+EXPORT FUNC SIMILAR(rows AS ARRAY, column$, cutoff AS DOUBLE) AS ARRAY
+    DIM header AS ARRAY = rows[0]
+    DIM col AS DOUBLE = -1
+    DIM r AS INTEGER = 0
     FOR r = 0 TO LEN(header) - 1
         IF header[r] = column$ THEN col = r
     NEXT r
-    DIM out = []
+    DIM out AS ARRAY = []
     IF col < 0 THEN RETURN out
-    DIM cells = SELECT(LAMBDA USE(col) row -> "" + row[col], _
-        DROP(1, rows))
-    DIM names = UNIQUE(FILTER(LAMBDA v$ -> v$ <> "", cells))
-    DIM i = 0
-    DIM j = 0
+    DIM cells AS ARRAY = _
+        SELECT(LAMBDA USE(col) row -> "" + row[col], DROP(1, rows))
+    DIM names AS ARRAY = UNIQUE(FILTER(LAMBDA v$ -> v$ <> "", cells))
+    DIM i AS INTEGER = 0
+    DIM j AS DOUBLE = 0
     FOR i = 0 TO LEN(names) - 1
         FOR j = i + 1 TO LEN(names) - 1
             DIM a$ = names[i]
             DIM b$ = names[j]
-            DIM score = FUZZY.SCORE(a$, b$, "token_sort", 1)
+            DIM score AS DOUBLE = FUZZY.SCORE(a$, b$, "token_sort", 1)
             IF score >= cutoff THEN PUSH(out, [a$, b$, ROUND(score)])
         NEXT j
     NEXT i
@@ -360,13 +361,13 @@ ENDFUNC
 
 ' The fields of one CSV line, with quoted fields that hold the
 ' separator or doubled quotes.
-EXPORT FUNC CSV_FIELDS(line$, sep$)
-    DIM out = []
+EXPORT FUNC CSV_FIELDS(line$, sep$) AS ARRAY
+    DIM out AS ARRAY = []
     DIM cur$ = ""
-    DIM quoted = FALSE
+    DIM quoted AS BOOLEAN = FALSE
     DIM q$ = CHR$(34)
-    DIM chars = -line$
-    DIM k = 0
+    DIM chars AS ARRAY = -line$
+    DIM k AS INTEGER = 0
     DO WHILE k < LEN(chars)
         DIM ch$ = chars[k]
         IF quoted THEN
@@ -395,17 +396,17 @@ EXPORT FUNC CSV_FIELDS(line$, sep$)
 ENDFUNC
 
 ' The rows of a CSV file or of the first sheet of a workbook.
-EXPORT FUNC READ_TABLE(path$, sep$)
+EXPORT FUNC READ_TABLE(path$, sep$) AS ARRAY
     IF LCASE$(PATH.EXT$(path$)) = ".xlsx" THEN
-        DIM sheets = XLSX.SHEETS(path$)
-        DIM book = XLSX.READ(path$)
+        DIM sheets AS ARRAY = XLSX.SHEETS(path$)
+        DIM book AS MAP = XLSX.READ(path$)
         RETURN book{sheets[0]}
     ENDIF
     DIM enc$ = TXTENCODING$(path$)
     DIM text$ = REPLACE$(TXTREADER$(path$, enc$), CHR$(13), "")
-    DIM lines = SPLIT(text$, CHR$(10))
-    DIM rows = []
-    DIM k = 0
+    DIM lines AS ARRAY = SPLIT(text$, CHR$(10))
+    DIM rows AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(lines) - 1
         DIM one$ = lines[k]
         IF TRIM$(one$) <> "" THEN PUSH(rows, CSV_FIELDS(one$, sep$))
@@ -414,11 +415,11 @@ EXPORT FUNC READ_TABLE(path$, sep$)
 ENDFUNC
 
 ' A header row followed by the rows of a list.
-FUNC WithHeader(head, rows)
-    DIM out = [head]
-    DIM k = 0
+FUNC WithHeader(head AS ARRAY, rows AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = [head]
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rows) - 1
-        DIM one = rows[k]
+        DIM one AS ARRAY = rows[k]
         PUSH(out, one)
     NEXT k
     RETURN out
@@ -426,15 +427,15 @@ ENDFUNC
 
 ' The columns of a table whose filled cells are mostly dates written
 ' YYYY-MM-DD, by their position.
-EXPORT FUNC DATE_COLUMNS(rows)
-    DIM out = []
+EXPORT FUNC DATE_COLUMNS(rows AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
     IF LEN(rows) < 2 THEN RETURN out
     DIM iso$ = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-    DIM c = 0
-    DIM r = 0
+    DIM c AS INTEGER = 0
+    DIM r AS INTEGER = 0
     FOR c = 0 TO LEN(rows[0]) - 1
-        DIM dates = 0
-        DIM others = 0
+        DIM dates AS INTEGER = 0
+        DIM others AS INTEGER = 0
         FOR r = 1 TO LEN(rows) - 1
             DIM cell$ = ""
             IF c < LEN(rows[r]) THEN cell$ = "" + rows[r][c]
@@ -452,17 +453,17 @@ ENDFUNC
 ' The table with the cells of its date columns as Excel day numbers,
 ' which a column format shows as dates that sort, filter and count;
 ' a cell that is no date stays as it is.
-FUNC AsExcelDates(rows, cols)
-    DIM out = [rows[0]]
-    DIM day0 = DT.MAKE(1899, 12, 30)
+FUNC AsExcelDates(rows AS ARRAY, cols AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = [rows[0]]
+    DIM day0 AS DOUBLE = DT.MAKE(1899, 12, 30)
     DIM iso$ = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-    DIM r = 0
-    DIM c = 0
+    DIM r AS INTEGER = 0
+    DIM c AS INTEGER = 0
     FOR r = 1 TO LEN(rows) - 1
-        DIM row = []
+        DIM row AS ARRAY = []
         FOR c = 0 TO LEN(rows[r]) - 1
-            DIM cell = rows[r][c]
-            DIM t = NONE
+            DIM cell AS VARIANT = rows[r][c]
+            DIM t AS VARIANT = NONE
             IF c IN cols ANDALSO REGEX.MATCH(iso$, "" + cell) THEN
                 t = DT.PARSE("" + cell)
             ENDIF
@@ -479,21 +480,24 @@ ENDFUNC
 
 ' The result as a workbook: Clean, Problems and Similar names. Date
 ' columns hold real Excel dates.
-EXPORT FUNC WRITE_XLSX(result, similar, path$)
-    DIM wb = XLSX.NEW()
-    DIM rows = result{"rows"}
-    DIM cols = DATE_COLUMNS(rows)
-    DIM clean = XLSX.SHEET(wb, "Clean", AsExcelDates(rows, cols))
-    DIM k = 0
+EXPORT FUNC WRITE_XLSX(result AS MAP, similar AS ARRAY, _
+    path$) AS DOUBLE
+    DIM wb AS MAP = XLSX.NEW()
+    DIM rows AS ARRAY = result{"rows"}
+    DIM cols AS ARRAY = DATE_COLUMNS(rows)
+    DIM clean AS MAP = _
+        XLSX.SHEET(wb, "Clean", AsExcelDates(rows, cols))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(cols) - 1
         XLSX.COLUMN(clean, cols[k] + 1, {"format": "yyyy-mm-dd", _
             "width": 12})
     NEXT k
     XLSX.FREEZE(clean, 1)
-    DIM head = ["Row", "Column", "Value", "Problem"]
-    DIM prob = WithHeader(head, result{"problems"})
+    DIM head AS ARRAY = ["Row", "Column", "Value", "Problem"]
+    DIM prob AS ARRAY = WithHeader(head, result{"problems"})
     XLSX.SHEET(wb, "Problems", prob)
-    DIM sim = WithHeader(["Name", "Looks like", "Score"], similar)
+    DIM sim AS ARRAY = _
+        WithHeader(["Name", "Looks like", "Score"], similar)
     XLSX.SHEET(wb, "Similar names", sim)
     RETURN XLSX.WRITE(path$, wb)
 ENDFUNC

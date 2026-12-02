@@ -7,13 +7,13 @@
 
 IMPORT WORKCONF, WIFICARD, QR
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "guest_wifi."
 DIM ssid$ = WORKCONF.VALUE(cfg, key$ + "ssid", "")
 DIM password$ = WORKCONF.VALUE(cfg, key$ + "password", "")
 DIM security$ = WORKCONF.VALUE(cfg, key$ + "security", "WPA")
-DIM hidden = WORKCONF.VALUE(cfg, key$ + "hidden", FALSE)
-DIM n_cards = WORKCONF.VALUE(cfg, key$ + "cards", 8)
+DIM hidden AS BOOLEAN = WORKCONF.VALUE(cfg, key$ + "hidden", FALSE)
+DIM n_cards AS DOUBLE = WORKCONF.VALUE(cfg, key$ + "cards", 8)
 DIM home$ = "~/Documents/AutomateWork/print/guest_wifi.pdf"
 DIM out$ = WORKCONF.FOLDER$(cfg, key$ + "out_file", home$)
 IF ssid$ = "" THEN THROW "Set guest_wifi.ssid in work.conf first."
@@ -24,7 +24,8 @@ IF WORKCONF.FLAG("dry-run") THEN
     PRINT QR.HALF$(QR.MATRIX(payload$, {"ecc": "M"}))
 ELSE
     MKDIR PATH.DIRNAME$(out$)
-    DIM r = WIFICARD.SHEET(ssid$, password$, payload$, out$, n_cards)
+    DIM r AS MAP = _
+        WIFICARD.SHEET(ssid$, password$, payload$, out$, n_cards)
     PRINT "Wrote "; WORKCONF.PLURAL$(r{"cards"}, "card"); " to"
     PRINT "    "; out$
 ENDIF

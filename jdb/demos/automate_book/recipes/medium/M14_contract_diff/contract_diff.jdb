@@ -7,27 +7,29 @@
 
 IMPORT WORKCONF, CONTRACTDIFF, CLI
 
-DIM spec = CLI.NEW("contract_diff", "what changed in a Word document")
+DIM spec AS MAP = _
+    CLI.NEW("contract_diff", "what changed in a Word document")
 CLI.ARG(spec, "before", "the older version", TRUE)
 CLI.ARG(spec, "after", "the newer version", TRUE)
 CLI.FLAG(spec, "dry-run", "", "print the report, write no file")
 CLI.OPT(spec, "config", "", "the settings file", "")
-DIM argv = APPEND(["contract_diff.exe"], DROP(1, OS.ARGS()))
-DIM got = CLI.PARSE(spec, argv)
+DIM argv AS ARRAY = APPEND(["contract_diff.exe"], DROP(1, OS.ARGS()))
+DIM got AS MAP = CLI.PARSE(spec, argv)
 IF CLI.DONE(spec, got) THEN END CLI.STATUS(got)
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "contract_diff."
 DIM home$ = "~/Documents/AutomateWork/reports"
 DIM folder$ = WORKCONF.FOLDER$(cfg, key$ + "reports", home$)
 DIM like$ = "" + WORKCONF.VALUE(cfg, key$ + "similar_percent", "60")
-DIM percent = VAL(like$)
+DIM percent AS DOUBLE = VAL(like$)
 
 DIM v1$ = got{"args"}[0]
 DIM v2$ = got{"args"}[1]
-DIM older = CONTRACTDIFF.PARAGRAPHS(v1$)
-DIM newer = CONTRACTDIFF.PARAGRAPHS(v2$)
-DIM changes = CONTRACTDIFF.COMPARE(older, newer, percent / 100)
+DIM older AS ARRAY = CONTRACTDIFF.PARAGRAPHS(v1$)
+DIM newer AS ARRAY = CONTRACTDIFF.PARAGRAPHS(v2$)
+DIM changes AS ARRAY = _
+    CONTRACTDIFF.COMPARE(older, newer, percent / 100)
 PRINT CONTRACTDIFF.REPORT$(changes)
 
 IF LEN(changes) > 0 ANDALSO NOT got{"dry-run"} THEN

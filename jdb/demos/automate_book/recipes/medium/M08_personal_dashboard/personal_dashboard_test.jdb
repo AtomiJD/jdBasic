@@ -13,7 +13,8 @@ MKDIR down$
 TXTWRITER PATH.JOIN$(down$, "a.zip"), "12345"
 TXTWRITER PATH.JOIN$(down$, "b.pdf"), "123"
 DIM log_file$ = PATH.JOIN$(folder$, "log.csv")
-DIM rows = ["time,event,project", "2026-10-16 09:00:00,start,Old", _
+DIM rows AS ARRAY = ["time,event,project", _
+    "2026-10-16 09:00:00,start,Old", _
     "2026-10-16 10:00:00,stop,", "2026-10-19 08:00:00,start,Miller", _
     "2026-10-19 10:30:00,start,Budget", "2026-10-19 12:00:00,stop,", _
     "2026-10-23 14:00:00,start,Miller"]
@@ -31,31 +32,32 @@ DIM box$ = REPLACE$(PATH.JOIN$(folder$, "outbox"), "\", "/")
 DIM toml$ = "[user]" + LF$ + "email = " + Q$ + "jonas@example.com"
 toml$ = toml$ + Q$ + LF$ + "[mail]" + LF$
 toml$ = toml$ + "outbox = " + Q$ + box$ + Q$ + LF$
-DIM cfg = CONF.TOML_TEXT(toml$)
-DIM msg = MAIL.MESSAGE(OUTBOX.FROM$(cfg), ["ann@example.com"], "Hi")
+DIM cfg AS MAP = CONF.TOML_TEXT(toml$)
+DIM msg AS MAP = _
+    MAIL.MESSAGE(OUTBOX.FROM$(cfg), ["ann@example.com"], "Hi")
 MAIL.PLAIN(msg, "Hello")
 DIM put$ = OUTBOX.PUT$(msg, cfg, "hi.eml")
-DIM sources = {"log": log_file$, "todo": todo$, "downloads": down$, _
-    "cfg": cfg}
+DIM sources AS MAP = {"log": log_file$, "todo": todo$, _
+    "downloads": down$, "cfg": cfg}
 DIM now$ = "2026-10-23 16:00:00"
 
 TESTKIT.SUITE("the numbers")
 TESTKIT.EQ(DASHBOARD.MONDAY$("2026-10-23"), "2026-10-19", "Monday")
 TESTKIT.EQ(DASHBOARD.MONDAY$("2026-10-19"), "2026-10-19", _
     "a Monday is its own")
-DIM hours = DASHBOARD.HOURS(log_file$, "2026-10-19", now$)
+DIM hours AS ARRAY = DASHBOARD.HOURS(log_file$, "2026-10-19", now$)
 TESTKIT.EQ(LEN(hours), 2, "only this week's projects")
-DIM top = hours[0]
+DIM top AS MAP = hours[0]
 TESTKIT.EQ(top{"project"}, "Miller", "the most hours first")
 TESTKIT.EQ(top{"hours"}, 4.5, "a running block counts until now")
-DIM items = DASHBOARD.TODO(todo$)
+DIM items AS ARRAY = DASHBOARD.TODO(todo$)
 TESTKIT.EQARRAY(items, ["Call <Ben>", "Budget review"], "open items")
-DIM down = DASHBOARD.FOLDER(down$)
+DIM down AS MAP = DASHBOARD.FOLDER(down$)
 TESTKIT.EQ(down{"files"}, 2, "files in the folder")
 TESTKIT.EQ(down{"bytes"}, 8, "and their size")
 TESTKIT.EQ(DASHBOARD.HUMAN$(5300000), "5.1 MB", "a readable size")
 TESTKIT.EQ(DASHBOARD.HUMAN$(512), "512 bytes", "small sizes")
-DIM n = DASHBOARD.NUMBERS(sources, now$)
+DIM n AS MAP = DASHBOARD.NUMBERS(sources, now$)
 TESTKIT.EQ(n{"total_hours"}, 6, "hours of the week")
 TESTKIT.EQ(n{"outbox"}, 1, "one mail waits in the outbox")
 DIM svg$ = DASHBOARD.CHART$(n)
@@ -69,21 +71,21 @@ TESTKIT.ISTRUE(INSTR(page$, "Call &lt;Ben&gt;") >= 0, _
     "items written safely")
 DASHBOARD.MOUNT(sources, tpl$)
 DIM hex$ = CODEC.SHA256$(folder$)
-DIM port = 0
-DIM i = 0
+DIM port AS DOUBLE = 0
+DIM i AS INTEGER = 0
 FOR i = 0 TO 3
     port = port * 16 + INSTR("0123456789abcdef", MID$(hex$, i, 1))
 NEXT i
 port = 20000 + port MOD 30000
-DIM last_port = port + 50
+DIM last_port AS DOUBLE = port + 50
 DO WHILE NOT JDWEB.LISTEN(port) ANDALSO port < last_port
     port = port + 1
 LOOP
-DIM r = JDWEB.FETCH(port, "GET", "/")
+DIM r AS MAP = JDWEB.FETCH(port, "GET", "/")
 TESTKIT.EQ(r{"status"}, 200, "the page is served")
 TESTKIT.ISTRUE(INSTR(r{"body"}, "My week from") >= 0, "it is the page")
 r = JDWEB.FETCH(port, "GET", "/data.json")
-DIM data = JSON.PARSE(r{"body"})
+DIM data AS MAP = JSON.PARSE(r{"body"})
 TESTKIT.ISTRUE(MAP.EXISTS(data, "total_hours"), "the numbers as JSON")
 TESTKIT.EQ(data{"outbox"}, 1, "with the outbox")
 r = JDWEB.FETCH(port, "GET", "/chart.svg")

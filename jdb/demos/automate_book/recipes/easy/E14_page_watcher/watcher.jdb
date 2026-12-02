@@ -31,12 +31,12 @@ ENDFUNC
 EXPORT FUNC PART$(html$, start$, end$)
     DIM part$ = html$
     IF start$ <> "" THEN
-        DIM at = CINT(INSTR(part$, start$))
+        DIM at AS INTEGER = CINT(INSTR(part$, start$))
         IF at < 0 THEN RETURN ""
         part$ = MID$(part$, at + LEN(start$), LEN(part$))
     ENDIF
     IF end$ <> "" THEN
-        DIM stop_at = CINT(INSTR(part$, end$))
+        DIM stop_at AS INTEGER = CINT(INSTR(part$, end$))
         IF stop_at >= 0 THEN part$ = LEFT$(part$, stop_at)
     ENDIF
     RETURN PLAINTEXT$(part$)
@@ -51,14 +51,14 @@ EXPORT FUNC SLUG$(name$)
 ENDFUNC
 
 ' The page at a URL: "ok", "body" and, when it failed, "error".
-EXPORT FUNC FETCH(url$)
+EXPORT FUNC FETCH(url$) AS MAP
     DIM result AS MAP
     result{"ok"} = FALSE
     result{"body"} = ""
     result{"error"} = ""
     TRY
         DIM body$ = HTTP.GET$(url$)
-        DIM code = HTTP.STATUSCODE()
+        DIM code AS DOUBLE = HTTP.STATUSCODE()
         IF code >= 200 ANDALSO code < 300 THEN
             result{"ok"} = TRUE
             result{"body"} = body$
@@ -74,7 +74,7 @@ ENDFUNC
 ' The watched text compared with the copy in store$: "status" is
 ' "new", "same" or "changed", "diff" marks the changed words as
 ' [-old-]{+new+}. The new text is kept unless dry_run is set.
-EXPORT FUNC COMPARE(name$, text$, store$, dry_run)
+EXPORT FUNC COMPARE(name$, text$, store$, dry_run AS BOOLEAN) AS MAP
     DIM file$ = PATH.JOIN$(store$, SLUG$(name$) + ".txt")
     DIM out AS MAP
     out{"diff"} = ""
@@ -100,8 +100,8 @@ ENDFUNC
 
 ' One page from fetching to comparing; "status" is also "error" when
 ' the page cannot be read or "missing" when its start marker is gone.
-EXPORT FUNC CHECK(page, store$, dry_run)
-    DIM got = FETCH(page{"url"})
+EXPORT FUNC CHECK(page AS MAP, store$, dry_run AS BOOLEAN) AS MAP
+    DIM got AS MAP = FETCH(page{"url"})
     IF NOT got{"ok"} THEN
         RETURN {"status": "error", "diff": got{"error"}}
     ENDIF

@@ -5,11 +5,11 @@
 IMPORT TESTKIT, INBOXAI, JDWEB, MAIL, OUTBOX, CONF
 
 DIM LF$ = CHR$(10)
-DIM gCalls = 0
-DIM gBusy = 0
+DIM gCalls AS INTEGER = 0
+DIM gBusy AS INTEGER = 0
 DIM gLastBody$ = ""
 
-FUNC Answer(summary$, needs, reply$)
+FUNC Answer(summary$, needs AS BOOLEAN, reply$) AS MAP
     DIM content AS MAP
     content{"summary"} = summary$
     content{"needs_reply"} = needs
@@ -26,7 +26,7 @@ FUNC Answer(summary$, needs, reply$)
     RETURN out
 ENDFUNC
 
-FUNC FakeChat(request)
+FUNC FakeChat(request AS MAP) AS MAP
     gCalls = gCalls + 1
     gLastBody$ = request{"body"}
     IF INSTR(gLastBody$, "Busy server") >= 0 ANDALSO gBusy < 1 THEN
@@ -44,23 +44,23 @@ FUNC FakeChat(request)
     RETURN JDWEB.REPLY_JSON(Answer("Anna asks for figures.", TRUE, reply$))
 ENDFUNC
 
-FUNC FreePort(seed$)
+FUNC FreePort(seed$) AS DOUBLE
     DIM hex$ = CODEC.SHA256$(seed$)
-    DIM port = 0
-    DIM i = 0
+    DIM port AS DOUBLE = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO 3
         port = port * 16 + INSTR("0123456789abcdef", MID$(hex$, i, 1))
     NEXT i
     port = 20000 + port MOD 30000
-    DIM last_port = port + 50
+    DIM last_port AS DOUBLE = port + 50
     DO WHILE NOT JDWEB.LISTEN(port) ANDALSO port < last_port
         port = port + 1
     LOOP
     RETURN port
 ENDFUNC
 
-FUNC SavedMail(folder$, name$, from$, subject$, text$)
-    DIM msg = MAIL.MESSAGE(from$, "lena@example.com", subject$)
+FUNC SavedMail(folder$, name$, from$, subject$, text$) AS STRING
+    DIM msg AS MAP = MAIL.MESSAGE(from$, "lena@example.com", subject$)
     MAIL.SETID(msg, "<" + name$ + "@example.com>")
     MAIL.PLAIN(msg, text$)
     DIM path$ = PATH.JOIN$(folder$, name$ + ".eml")
@@ -79,18 +79,18 @@ DIM news$ = SavedMail(inbox$, "a2", "news@example.com", _
     "Newsletter", "Ten tips for spreadsheets.")
 
 JDWEB.POST("/v1/chat/completions", FakeChat@)
-DIM port = FreePort(folder$)
+DIM port AS DOUBLE = FreePort(folder$)
 DIM base$ = "http://127.0.0.1:" + STR$(port) + "/v1"
 DIM toml$ = "[inbox_assistant]" + LF$
 toml$ = toml$ + "base_url = " + CHR$(34) + base$ + CHR$(34) + LF$
 toml$ = toml$ + "model = " + CHR$(34) + "test-model" + CHR$(34) + LF$
-DIM cfg = CONF.TOML_TEXT(toml$)
-DIM ai = INBOXAI.CLIENT(cfg, "sk-test")
+DIM cfg AS MAP = CONF.TOML_TEXT(toml$)
+DIM ai AS MAP = INBOXAI.CLIENT(cfg, "sk-test")
 
 TESTKIT.SUITE("the mails")
-DIM pending = INBOXAI.PENDING(inbox$, INBOXAI.SEEN(drafts$))
+DIM pending AS ARRAY = INBOXAI.PENDING(inbox$, INBOXAI.SEEN(drafts$))
 TESTKIT.EQ(LEN(pending), 2, "two saved mails wait")
-DIM parsed = MAIL.PARSEFILE(anna$)
+DIM parsed AS MAP = MAIL.PARSEFILE(anna$)
 DIM prompt$ = INBOXAI.PROMPT$(parsed, 6000)
 TESTKIT.ISTRUE(INSTR(prompt$, "Subject: Budget figures") >= 0, _
     "the prompt names the subject")
@@ -100,26 +100,28 @@ TESTKIT.ISTRUE(INSTR(INBOXAI.RULES$("Lena"), "[CHECK]") >= 0, _
     "the rules ask for [CHECK] instead of promises")
 
 TESTKIT.SUITE("the model")
-DIM d = INBOXAI.DRAFT(ai, parsed, "Lena")
+DIM d AS MAP = INBOXAI.DRAFT(ai, parsed, "Lena")
 TESTKIT.EQ(d{"summary"}, "Anna asks for figures.", "a summary")
 TESTKIT.ISTRUE(d{"needs_reply"}, "a reply is needed")
 TESTKIT.ISTRUE(INSTR(gLastBody$, "test-model") >= 0, "the model asked")
 TESTKIT.ISTRUE(INSTR(gLastBody$, "You help Lena") >= 0, _
     "with the rules as system prompt")
-DIM n = INBOXAI.DRAFT(ai, MAIL.PARSEFILE(news$), "Lena")
+DIM n AS MAP = INBOXAI.DRAFT(ai, MAIL.PARSEFILE(news$), "Lena")
 TESTKIT.ISFALSE(n{"needs_reply"}, "a newsletter needs no reply")
-DIM busy = MAIL.PARSE(MAIL.BUILD$(MAIL.MESSAGE("a@example.com", _
+DIM busy AS MAP = _
+    MAIL.PARSE(MAIL.BUILD$(MAIL.MESSAGE("a@example.com", _
     "lena@example.com", "Busy server")))
-DIM before = gCalls
-DIM b = INBOXAI.DRAFT(ai, busy, "Lena")
+DIM before AS DOUBLE = gCalls
+DIM b AS MAP = INBOXAI.DRAFT(ai, busy, "Lena")
 TESTKIT.EQ(gCalls - before, 2, "a busy server is asked again")
 TESTKIT.EQ(b{"summary"}, "Anna asks for figures.", "and answers")
-DIM wrong = MAIL.PARSE(MAIL.BUILD$(MAIL.MESSAGE("a@example.com", _
+DIM wrong AS MAP = _
+    MAIL.PARSE(MAIL.BUILD$(MAIL.MESSAGE("a@example.com", _
     "lena@example.com", "Wrong key")))
 DIM failed$ = ""
 before = gCalls
 TRY
-    DIM w = INBOXAI.DRAFT(ai, wrong, "Lena")
+    DIM w AS MAP = INBOXAI.DRAFT(ai, wrong, "Lena")
 CATCH
     failed$ = ERRMSG$
 ENDTRY
@@ -143,31 +145,31 @@ TESTKIT.EQARRAY(INBOXAI.WAITING(drafts$), _
     [PATH.BASENAME$(draft$) + " waits: it still holds [CHECK]"], _
     "and is named with the reason")
 TXTWRITER draft$, text$
-DIM back = INBOXAI.READ_DRAFT(draft$)
+DIM back AS MAP = INBOXAI.READ_DRAFT(draft$)
 TESTKIT.EQ(back{"subject"}, "Re: Budget figures", "the subject")
 TESTKIT.EQ(back{"in_reply_to"}, "<a1@example.com>", "the thread")
 TESTKIT.ISTRUE(STARTSWITH(back{"body"}, "Dear Anna,"), "the reply")
 DIM edited$ = REPLACE$(text$, "Approve: no", "Approve: yes")
 edited$ = REPLACE$(edited$, "[CHECK]", "Thursday")
 TXTWRITER draft$, edited$
-DIM ok = INBOXAI.APPROVED(drafts$)
+DIM ok AS ARRAY = INBOXAI.APPROVED(drafts$)
 TESTKIT.EQ(LEN(ok), 1, "the approved draft")
 DIM bom$ = CHR$(239) + CHR$(187) + CHR$(191)
 BINWRITER draft$, bom$ + edited$
 TESTKIT.EQ(LEN(INBOXAI.APPROVED(drafts$)), 1, _
     "also when an editor saved it with a byte order mark")
 TXTWRITER draft$, edited$
-DIM final = INBOXAI.READ_DRAFT(draft$)
+DIM final AS MAP = INBOXAI.READ_DRAFT(draft$)
 TESTKIT.ISTRUE(INSTR(final{"body"}, "Thursday") >= 0, _
     "with the person's change")
 
 TESTKIT.SUITE("the outbox")
 DIM box$ = REPLACE$(PATH.JOIN$(folder$, "outbox"), "\", "/")
-DIM mail_cfg = CONF.TOML_TEXT("[mail]" + LF$ + "outbox = " + _
+DIM mail_cfg AS MAP = CONF.TOML_TEXT("[mail]" + LF$ + "outbox = " + _
     CHR$(34) + box$ + CHR$(34) + LF$)
-DIM msg = INBOXAI.TO_MESSAGE(final, "Lena <lena@example.com>")
+DIM msg AS MAP = INBOXAI.TO_MESSAGE(final, "Lena <lena@example.com>")
 DIM eml$ = OUTBOX.PUT$(msg, mail_cfg, "a1.eml")
-DIM sent = MAIL.PARSEFILE(eml$)
+DIM sent AS MAP = MAIL.PARSEFILE(eml$)
 TESTKIT.EQ(sent{"subject"}, "Re: Budget figures", "the mail waits")
 TESTKIT.EQ(MAIL.HEADERVALUE$(sent, "In-Reply-To"), "<a1@example.com>", _
     "as an answer in the thread")

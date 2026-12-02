@@ -10,7 +10,7 @@
 
 IMPORT WORKCONF, AITOOLS
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM home$ = "~/Documents/AutomateWork"
 DIM work$ = WORKCONF.FOLDER$(cfg, "paths.work", home$)
 DIM jdbasic$ = WORKCONF.VALUE(cfg, "paths.jdbasic", "jdbasic")
@@ -21,7 +21,7 @@ DIM module$ = WORKCONF.FOLDER$(cfg, "ai_drive.module", mine$)
 DIM q$ = CHR$(34)
 
 IF WORKCONF.FLAG("check") THEN
-    DIM offered = AITOOLS.CHECK(jdbasic$, tools$, work$)
+    DIM offered AS VARIANT = AITOOLS.CHECK(jdbasic$, tools$, work$)
     IF LEN(offered) = 0 THEN
         PRINT "The server did not answer. Is "; jdbasic$; " right?"
         END 1
@@ -34,12 +34,12 @@ IF NOT FILE.EXISTS(module$) THEN
     PRINT "No tool module at "; module$
     END 1
 ENDIF
-DIM dry_run = WORKCONF.FLAG("dry-run")
+DIM dry_run AS BOOLEAN = WORKCONF.FLAG("dry-run")
 IF NOT dry_run THEN MKDIR tools$
-DIM manifests = AITOOLS.MANIFESTS(module$)
-DIM k = 0
+DIM manifests AS ARRAY = AITOOLS.MANIFESTS(module$)
+DIM k AS INTEGER = 0
 FOR k = 0 TO LEN(manifests) - 1
-    DIM m = manifests[k]
+    DIM m AS MAP = manifests[k]
     DIM file$ = PATH.JOIN$(tools$, m{"name"} + ".json")
     IF dry_run THEN
         PRINT "would write "; file$
@@ -49,7 +49,7 @@ FOR k = 0 TO LEN(manifests) - 1
     ENDIF
 NEXT k
 
-DIM allowed = WORKCONF.VALUE(cfg, "ai_drive.allow", [])
+DIM allowed AS ARRAY = WORKCONF.VALUE(cfg, "ai_drive.allow", [])
 PRINT "Real runs allowed for: "; LEN(allowed); " recipe(s)"
 PRINT "Tell Claude Code about the server once, in a command prompt:"
 DIM line1$ = "claude mcp add automate-work -e AUTOMATEWORK_CONF="

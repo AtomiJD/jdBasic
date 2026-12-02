@@ -17,21 +17,22 @@ IMPORT XLSX
 ' (the file name without .xlsx) and "rows" (the sheet tab$, or the
 ' first sheet when tab$ is ""). A workbook whose sheet has no rows is
 ' left out, and its file name goes into the list empty.
-EXPORT FUNC REPORTS(folder$, tab$, empty)
-    DIM out = []
-    DIM names = SORT(FILE.LIST(PATH.JOIN$(folder$, "*.xlsx")))
-    DIM k = 0
+EXPORT FUNC REPORTS(folder$, tab$, empty AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM names AS ARRAY = _
+        SORT(FILE.LIST(PATH.JOIN$(folder$, "*.xlsx")))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM file$ = names[k]
         IF LEFT$(file$, 2) <> "~$" THEN
             DIM path$ = PATH.JOIN$(folder$, file$)
-            DIM book = XLSX.READ(path$)
+            DIM book AS MAP = XLSX.READ(path$)
             DIM sheet$ = tab$
             IF sheet$ = "" THEN sheet$ = XLSX.SHEETS(path$)[0]
             IF NOT MAP.EXISTS(book, sheet$) THEN
                 THROW file$ + " has no sheet " + sheet$
             ENDIF
-            DIM rows = book{sheet$}
+            DIM rows AS ARRAY = book{sheet$}
             IF LEN(rows) = 0 THEN
                 PUSH(empty, file$)
             ELSE
@@ -44,42 +45,43 @@ EXPORT FUNC REPORTS(folder$, tab$, empty)
 ENDFUNC
 
 ' The names of the team that have no report in the folder.
-EXPORT FUNC MISSING(reports, team)
-    DIM have = SELECT(LAMBDA r -> LCASE$(r{"person"}), reports)
+EXPORT FUNC MISSING(reports AS ARRAY, team AS ARRAY) AS ARRAY
+    DIM have AS ARRAY = _
+        SELECT(LAMBDA r -> LCASE$(r{"person"}), reports)
     RETURN FILTER(LAMBDA USE(have) w$ -> NOT (LCASE$(w$) IN have), _
         team)
 ENDFUNC
 
 ' The column names of a header row, trimmed and in lower case.
-FUNC Names(header)
+FUNC Names(header AS ARRAY) AS ARRAY
     RETURN SELECT(LAMBDA h -> LCASE$(TRIM$("" + h)), header)
 ENDFUNC
 
 ' The column names of a report in one text, in any order.
-FUNC ColumnSet$(report)
+FUNC ColumnSet$(report AS MAP)
     RETURN JOIN(SORT(Names(report{"rows"}[0])), "|")
 ENDFUNC
 
 ' The reports that have other columns than the first one: a column
 ' more or less, whatever the order.
-EXPORT FUNC ODD_HEADERS(reports)
+EXPORT FUNC ODD_HEADERS(reports AS ARRAY) AS ARRAY
     IF LEN(reports) = 0 THEN RETURN []
     DIM first$ = ColumnSet$(reports[0])
-    DIM odd = FILTER(LAMBDA USE(first$) r -> _
+    DIM odd AS ARRAY = FILTER(LAMBDA USE(first$) r -> _
         ColumnSet$(r) <> first$, DROP(1, reports))
     RETURN SELECT(LAMBDA r -> r{"person"}, odd)
 ENDFUNC
 
 ' Where each column of the first report stands in another report's
 ' header, found by its name; -1 where that report has no such column.
-FUNC Positions(header, other)
-    DIM want = Names(header)
-    DIM have = Names(other)
-    DIM out = []
-    DIM c = 0
-    DIM j = 0
+FUNC Positions(header AS ARRAY, other AS ARRAY) AS ARRAY
+    DIM want AS ARRAY = Names(header)
+    DIM have AS ARRAY = Names(other)
+    DIM out AS ARRAY = []
+    DIM c AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR c = 0 TO LEN(want) - 1
-        DIM at = -1
+        DIM at AS DOUBLE = -1
         FOR j = 0 TO LEN(have) - 1
             IF have[j] = want[c] ANDALSO at < 0 THEN at = j
         NEXT j
@@ -93,20 +95,20 @@ ENDFUNC
 ' matched by their names, so another order adds up all the same; a
 ' column the first report does not have is left out. Number cells are
 ' added up, any other cell keeps the first value seen.
-EXPORT FUNC TOTALS(reports)
+EXPORT FUNC TOTALS(reports AS ARRAY) AS ARRAY
     IF LEN(reports) = 0 THEN RETURN []
-    DIM header = reports[0]{"rows"}[0]
-    DIM n_cols = LEN(header)
-    DIM out = [header]
+    DIM header AS ARRAY = reports[0]{"rows"}[0]
+    DIM n_cols AS INTEGER = LEN(header)
+    DIM out AS ARRAY = [header]
     DIM where AS MAP
-    DIM k = 0
-    DIM r = 0
-    DIM c = 0
+    DIM k AS INTEGER = 0
+    DIM r AS INTEGER = 0
+    DIM c AS INTEGER = 0
     FOR k = 0 TO LEN(reports) - 1
-        DIM rows = reports[k]{"rows"}
-        DIM pos = Positions(header, rows[0])
+        DIM rows AS ARRAY = reports[k]{"rows"}
+        DIM pos AS ARRAY = Positions(header, rows[0])
         FOR r = 1 TO LEN(rows) - 1
-            DIM row = rows[r]
+            DIM row AS ARRAY = rows[r]
             DIM key$ = ""
             IF pos[0] >= 0 ANDALSO pos[0] < LEN(row) THEN
                 key$ = TRIM$("" + row[pos[0]])
@@ -114,18 +116,18 @@ EXPORT FUNC TOTALS(reports)
             IF key$ <> "" THEN
                 IF NOT MAP.EXISTS(where, key$) THEN
                     where{key$} = LEN(out)
-                    DIM fresh = [key$]
+                    DIM fresh AS ARRAY = [key$]
                     FOR c = 1 TO n_cols - 1
                         PUSH(fresh, "")
                     NEXT c
                     PUSH(out, fresh)
                 ENDIF
-                DIM target = out[where{key$}]
+                DIM target AS ARRAY = out[where{key$}]
                 FOR c = 1 TO n_cols - 1
-                    DIM at = pos[c]
+                    DIM at AS DOUBLE = pos[c]
                     IF at >= 0 ANDALSO at < LEN(row) THEN
-                        DIM cell = row[at]
-                        DIM have = target[c]
+                        DIM cell AS VARIANT = row[at]
+                        DIM have AS VARIANT = target[c]
                         IF TYPEOF(cell) <> "STRING" THEN
                             IF TYPEOF(have) = "STRING" THEN have = 0
                             target[c] = have + cell
@@ -152,10 +154,10 @@ ENDFUNC
 ' A sheet name that no sheet in used has yet, in any case: the name,
 ' or the name with " (2)", " (3)" ... shortened to fit 31 characters.
 ' The name is added to used.
-EXPORT FUNC UNIQUE_NAME$(name$, used)
+EXPORT FUNC UNIQUE_NAME$(name$, used AS MAP)
     DIM base$ = SHEET_NAME$(name$)
     DIM out$ = base$
-    DIM n = 1
+    DIM n AS INTEGER = 1
     DO WHILE MAP.EXISTS(used, LCASE$(out$))
         n = n + 1
         DIM tail$ = " (" + STR$(n) + ")"
@@ -167,17 +169,17 @@ ENDFUNC
 
 ' Writes the workbook: "Total" first, then one sheet per report, each
 ' with a name of its own. Answers the number of sheets.
-EXPORT FUNC WRITE(path$, reports, totals)
-    DIM wb = XLSX.NEW()
+EXPORT FUNC WRITE(path$, reports AS ARRAY, totals AS ARRAY) AS DOUBLE
+    DIM wb AS MAP = XLSX.NEW()
     DIM used AS MAP
-    DIM s = XLSX.SHEET(wb, UNIQUE_NAME$("Total", used), totals)
+    DIM s AS MAP = XLSX.SHEET(wb, UNIQUE_NAME$("Total", used), totals)
     XLSX.COLUMN(s, "A", {"width": 24})
     XLSX.FREEZE(s, 1)
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(reports) - 1
-        DIM rep = reports[k]
+        DIM rep AS MAP = reports[k]
         DIM tab$ = UNIQUE_NAME$(rep{"person"}, used)
-        DIM ps = XLSX.SHEET(wb, tab$, rep{"rows"})
+        DIM ps AS MAP = XLSX.SHEET(wb, tab$, rep{"rows"})
         XLSX.COLUMN(ps, "A", {"width": 24})
     NEXT k
     XLSX.WRITE(path$, wb)

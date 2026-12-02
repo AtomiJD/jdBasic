@@ -9,12 +9,12 @@
 
 IMPORT WORKCONF, REFRESH, OUTBOX
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 
 IF WORKCONF.FLAG("send") THEN
-    DIM result = OUTBOX.SEND_ALL(cfg, OUTBOX.ASK$(cfg))
+    DIM result AS MAP = OUTBOX.SEND_ALL(cfg, OUTBOX.ASK$(cfg))
     PRINT result{"sent"}; " sent"
-    DIM f = 0
+    DIM f AS INTEGER = 0
     FOR f = 0 TO LEN(result{"failed"}) - 1
         PRINT "  not sent: "; result{"failed"}[f]
     NEXT f
@@ -23,7 +23,7 @@ ENDIF
 
 DIM key$ = "excel_refresh."
 DIM book$ = WORKCONF.FOLDER$(cfg, key$ + "workbook", "")
-DIM listed = WORKCONF.VALUE(cfg, key$ + "sheets", [])
+DIM listed AS VARIANT = WORKCONF.VALUE(cfg, key$ + "sheets", [])
 DIM pdf_home$ = "~/Documents/AutomateWork/reports"
 DIM pdf_dir$ = WORKCONF.FOLDER$(cfg, key$ + "pdf_folder", pdf_home$)
 DIM mail_to$ = WORKCONF.VALUE(cfg, key$ + "mail_to", "")
@@ -51,7 +51,7 @@ IF NOT OS.FEATURE("COM") THEN
     PRINT "Install the release of Chapter 2, the one with Forms."
     END 1
 ENDIF
-DIM done = {"pdfs": [], "unknown": []}
+DIM done AS MAP = {"pdfs": [], "unknown": []}
 TRY
     done = REFRESH.RUN(book$, listed, pdf_dir$, stamp$)
 CATCH
@@ -59,9 +59,9 @@ CATCH
     END 1
 ENDTRY
 
-DIM pdfs = done{"pdfs"}
-DIM unknown = done{"unknown"}
-DIM k = 0
+DIM pdfs AS VARIANT = done{"pdfs"}
+DIM unknown AS VARIANT = done{"unknown"}
+DIM k AS INTEGER = 0
 FOR k = 0 TO LEN(unknown) - 1
     PRINT "no sheet named "; unknown[k]
 NEXT k
@@ -71,7 +71,8 @@ FOR k = 0 TO LEN(pdfs) - 1
 NEXT k
 IF mail_to$ <> "" ANDALSO LEN(pdfs) > 0 THEN
     DIM from$ = OUTBOX.FROM$(cfg)
-    DIM msg = REFRESH.MESSAGE(from$, mail_to$, book$, stamp$, pdfs)
+    DIM msg AS MAP = _
+        REFRESH.MESSAGE(from$, mail_to$, book$, stamp$, pdfs)
     DIM eml$ = PATH.BASENAME$(book$) + " " + stamp$ + ".eml"
     PRINT "In the outbox: "; OUTBOX.PUT$(msg, cfg, eml$)
 ENDIF

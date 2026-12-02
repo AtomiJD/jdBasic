@@ -14,14 +14,14 @@ October to December. A few lines of jdBasic give the share of each
 recipe in the total:
 
 ```basic
-DIM recipes = ["E01", "E03", "E07", "E08", "E13"]
-DIM minutes = [390, 160, 420, 300, 25]
-DIM total = SUM(minutes)
+DIM recipes AS ARRAY = ["E01", "E03", "E07", "E08", "E13"]
+DIM minutes AS ARRAY = [390, 160, 420, 300, 25]
+DIM total AS INTEGER = SUM(minutes)
 PRINT "Minutes in thirteen weeks: "; total
 PRINT "Hours: "; ROUND(total / 60, 1)
-DIM k = 0
+DIM k AS INTEGER = 0
 FOR k = 0 TO LEN(recipes) - 1
-    DIM share = ROUND(100 * minutes[k] / total)
+    DIM share AS INTEGER = ROUND(100 * minutes[k] / total)
     PRINT recipes[k]; ": "; minutes[k]; " minutes, "; share; "%"
 NEXT k
 ```

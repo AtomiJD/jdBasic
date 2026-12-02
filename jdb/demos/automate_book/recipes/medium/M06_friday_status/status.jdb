@@ -14,10 +14,10 @@ DIM gLF$ = CHR$(10)
 
 ' The notes of one file: a map with "done", "todo" and "blocked",
 ' each a list of texts in the order of the file.
-EXPORT FUNC READ_NOTES(text$)
-    DIM out = {"done": [], "todo": [], "blocked": []}
-    DIM rows = SPLIT(REPLACE$(text$, CHR$(13), ""), gLF$)
-    DIM k = 0
+EXPORT FUNC READ_NOTES(text$) AS MAP
+    DIM out AS MAP = {"done": [], "todo": [], "blocked": []}
+    DIM rows AS ARRAY = SPLIT(REPLACE$(text$, CHR$(13), ""), gLF$)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rows) - 1
         DIM t$ = TRIM$(rows[k])
         DIM box$ = LCASE$(LEFT$(t$, 5))
@@ -27,7 +27,7 @@ EXPORT FUNC READ_NOTES(text$)
         IF box$ = "- [ ]" THEN kind$ = "todo"
         IF box$ = "- [!]" THEN kind$ = "blocked"
         IF kind$ <> "" ANDALSO what$ <> "" THEN
-            DIM items = out{kind$}
+            DIM items AS ARRAY = out{kind$}
             PUSH(items, what$)
         ENDIF
     NEXT k
@@ -44,10 +44,10 @@ ENDFUNC
 ' Every person of the notes folder, one per .txt file and named after
 ' it, sorted by name: maps with "person", "done", "todo", "blocked".
 ' With a week, the done notes cleared earlier that week count too.
-EXPORT FUNC NOTES(folder$, week$ = "")
-    DIM out = []
-    DIM files = SORT(FILE.LIST(PATH.JOIN$(folder$, "*.txt")))
-    DIM k = 0
+EXPORT FUNC NOTES(folder$, week$ = "") AS ARRAY
+    DIM out AS ARRAY = []
+    DIM files AS ARRAY = SORT(FILE.LIST(PATH.JOIN$(folder$, "*.txt")))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(files) - 1
         DIM file$ = files[k]
         DIM text$ = READ$(PATH.JOIN$(folder$, file$))
@@ -55,7 +55,7 @@ EXPORT FUNC NOTES(folder$, week$ = "")
         IF week$ <> "" ANDALSO FILE.EXISTS(kept$) THEN
             text$ = text$ + gLF$ + READ$(kept$)
         ENDIF
-        DIM n = READ_NOTES(text$)
+        DIM n AS MAP = READ_NOTES(text$)
         DIM ext$ = PATH.EXT$(file$)
         n{"person"} = LEFT$(file$, LEN(file$) - LEN(ext$))
         PUSH(out, n)
@@ -64,20 +64,20 @@ EXPORT FUNC NOTES(folder$, week$ = "")
 ENDFUNC
 
 ' The ISO week of a day, such as 2026-W43.
-EXPORT FUNC WEEK$(t)
-    DIM w = DT.ISOWEEK(t)
+EXPORT FUNC WEEK$(t AS VARIANT)
+    DIM w AS MAP = DT.ISOWEEK(t)
     RETURN STR$(w{"year"}) + "-W" + RIGHT$("0" + STR$(w{"week"}), 2)
 ENDFUNC
 
 ' How many notes of a kind all people have together.
-EXPORT FUNC TOTAL(people, kind$)
+EXPORT FUNC TOTAL(people AS ARRAY, kind$) AS DOUBLE
     RETURN SUM(SELECT(LAMBDA USE(kind$) p -> LEN(p{kind$}), people))
 ENDFUNC
 
-SUB AddList(out, title$, items)
+SUB AddList(out AS ARRAY, title$, items AS ARRAY)
     IF LEN(items) = 0 THEN RETURN
     PUSH(out, "  " + title$)
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(items) - 1
         PUSH(out, "    - " + items[k])
     NEXT k
@@ -85,14 +85,14 @@ ENDSUB
 
 ' The mail as plain text: a summary line, then each person with the
 ' blocked notes first, the open ones next and the done ones last.
-EXPORT FUNC PLAIN$(people, week$)
-    DIM out = ["Status " + week$, ""]
+EXPORT FUNC PLAIN$(people AS ARRAY, week$)
+    DIM out AS ARRAY = ["Status " + week$, ""]
     DIM info$ = STR$(TOTAL(people, "done")) + " done, "
     info$ = info$ + STR$(TOTAL(people, "todo")) + " open, "
     PUSH(out, info$ + STR$(TOTAL(people, "blocked")) + " blocked.")
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(people) - 1
-        DIM p = people[k]
+        DIM p AS MAP = people[k]
         PUSH(out, "")
         PUSH(out, p{"person"})
         AddList(out, "Blocked:", p{"blocked"})
@@ -104,7 +104,7 @@ ENDFUNC
 
 ' The mail as HTML from a TMPL template that sees "week", "people"
 ' and the totals "done", "todo" and "blocked".
-EXPORT FUNC HTML$(people, week$, template$)
+EXPORT FUNC HTML$(people AS ARRAY, week$, template$)
     DIM m AS MAP
     m{"week"} = week$
     m{"people"} = people
@@ -121,16 +121,16 @@ ENDFUNC
 
 ' Only the done lines of the notes.
 EXPORT FUNC ONLY_DONE$(text$)
-    DIM rows = SPLIT(REPLACE$(text$, CHR$(13), ""), gLF$)
-    DIM done = FILTER(LAMBDA r$ -> _
+    DIM rows AS ARRAY = SPLIT(REPLACE$(text$, CHR$(13), ""), gLF$)
+    DIM done AS ARRAY = FILTER(LAMBDA r$ -> _
         LCASE$(LEFT$(TRIM$(r$), 5)) = "- [x]", rows)
     RETURN JOIN(done, gLF$)
 ENDFUNC
 
 ' The notes with the done ones taken out, for the next week.
 EXPORT FUNC WITHOUT_DONE$(text$)
-    DIM rows = SPLIT(REPLACE$(text$, CHR$(13), ""), gLF$)
-    DIM kept = FILTER(LAMBDA r$ -> _
+    DIM rows AS ARRAY = SPLIT(REPLACE$(text$, CHR$(13), ""), gLF$)
+    DIM kept AS ARRAY = FILTER(LAMBDA r$ -> _
         LCASE$(LEFT$(TRIM$(r$), 5)) <> "- [x]", rows)
     RETURN JOIN(kept, gLF$)
 ENDFUNC

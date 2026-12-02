@@ -71,9 +71,9 @@ DIM gLF$ = CHR$(10)
 ' ── keys ──────────────────────────────────────────────────────
 
 ' The table of key names to Windows key codes.
-FUNC Keys()
+FUNC Keys() AS MAP
     DIM t AS MAP
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO 25
         t{CHR$(97 + k)} = 65 + k
     NEXT k
@@ -107,8 +107,8 @@ ENDFUNC
 
 ' The Windows key code of a key name such as "tab" or "f5", -1 for a
 ' name it does not know.
-EXPORT FUNC KEYCODE(name$)
-    DIM t = Keys()
+EXPORT FUNC KEYCODE(name$) AS DOUBLE
+    DIM t AS MAP = Keys()
     DIM low$ = LCASE$(TRIM$(name$))
     IF MAP.EXISTS(t, low$) THEN RETURN t{low$}
     RETURN -1
@@ -116,7 +116,7 @@ ENDFUNC
 
 ' A combination such as "ctrl+shift+s" as {"mods": codes, "key": code,
 ' "error": text}; the error is "" when the combination is fine.
-EXPORT FUNC COMBO(spec$, allow_close)
+EXPORT FUNC COMBO(spec$, allow_close AS BOOLEAN) AS MAP
     DIM out AS MAP
     out{"mods"} = []
     out{"key"} = -1
@@ -126,20 +126,20 @@ EXPORT FUNC COMBO(spec$, allow_close)
         out{"error"} = "no key given"
         RETURN out
     ENDIF
-    DIM refused = INSTR(gRefused$, "|" + low$ + "|") >= 0
+    DIM refused AS BOOLEAN = INSTR(gRefused$, "|" + low$ + "|") >= 0
     ' F4 with Alt or Ctrl in any combination closes a window or a tab;
     ' Del with Ctrl and Alt is Ctrl+Alt+Delete.
-    DIM has_ctrl = INSTR("+" + low$ + "+", "+ctrl+") >= 0
-    DIM has_alt = INSTR("+" + low$ + "+", "+alt+") >= 0
+    DIM has_ctrl AS BOOLEAN = INSTR("+" + low$ + "+", "+ctrl+") >= 0
+    DIM has_alt AS BOOLEAN = INSTR("+" + low$ + "+", "+alt+") >= 0
     IF ENDSWITH(low$, "+f4") ANDALSO (has_ctrl ORELSE has_alt) THEN refused = TRUE
     IF ENDSWITH(low$, "+del") ANDALSO has_ctrl ANDALSO has_alt THEN refused = TRUE
     IF NOT allow_close ANDALSO refused THEN
         out{"error"} = low$ + " is not allowed; it closes or locks"
         RETURN out
     ENDIF
-    DIM parts = SPLIT(low$, "+")
-    DIM mods = []
-    DIM k = 0
+    DIM parts AS ARRAY = SPLIT(low$, "+")
+    DIM mods AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(parts) - 2
         DIM m$ = parts[k]
         IF INSTR(gModifiers$, "|" + m$ + "|") < 0 THEN
@@ -150,7 +150,7 @@ EXPORT FUNC COMBO(spec$, allow_close)
         PUSH(mods, KEYCODE(m$))
     NEXT k
     DIM last$ = parts[LEN(parts) - 1]
-    DIM code = KEYCODE(last$)
+    DIM code AS DOUBLE = KEYCODE(last$)
     IF code < 0 THEN
         out{"error"} = "unknown key '" + last$ + "'"
         RETURN out
@@ -163,15 +163,15 @@ ENDFUNC
 ' ── the emergency stop ────────────────────────────────────────
 
 ' Whether a GetAsyncKeyState answer says the key is down now.
-EXPORT FUNC KEYDOWN(state)
-    DIM v = state MOD 65536
+EXPORT FUNC KEYDOWN(state AS DOUBLE) AS BOOLEAN
+    DIM v AS DOUBLE = state MOD 65536
     IF v < 0 THEN v = v + 65536
     RETURN v >= 32768
 ENDFUNC
 
 ' Why a run has to stop, "" when it may go on: Esc held, or the mouse
 ' in the top-left corner of the screen.
-EXPORT FUNC SAFE$(esc_down, x, y)
+EXPORT FUNC SAFE$(esc_down AS BOOLEAN, x AS DOUBLE, y AS DOUBLE)
     IF esc_down THEN RETURN "Esc is held: stopped."
     IF x <= CORNER_PX ANDALSO y <= CORNER_PX THEN
         RETURN "The mouse is in the top-left corner: stopped."
@@ -182,14 +182,14 @@ ENDFUNC
 ' ── text as key strokes ───────────────────────────────────────
 
 ' The UTF-16 code units of a UTF-8 text.
-EXPORT FUNC UNITS(text$)
-    DIM out = []
-    DIM i = 0
-    DIM n = LEN(text$)
+EXPORT FUNC UNITS(text$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM i AS DOUBLE = 0
+    DIM n AS INTEGER = LEN(text$)
     DO WHILE i < n
-        DIM b = ASC(MID$(text$, i, 1))
-        DIM cp = b
-        DIM more = 0
+        DIM b AS INTEGER = ASC(MID$(text$, i, 1))
+        DIM cp AS DOUBLE = b
+        DIM more AS INTEGER = 0
         IF b >= 240 THEN
             cp = b MOD 8
             more = 3
@@ -200,7 +200,7 @@ EXPORT FUNC UNITS(text$)
             cp = b MOD 32
             more = 1
         ENDIF
-        DIM j = 0
+        DIM j AS INTEGER = 0
         FOR j = 1 TO more
             cp = cp * 64 + ASC(MID$(text$, i + j, 1)) MOD 64
         NEXT j
@@ -217,10 +217,10 @@ EXPORT FUNC UNITS(text$)
 ENDFUNC
 
 ' n as little-endian bytes.
-FUNC Le$(n, width)
+FUNC Le$(n AS DOUBLE, width AS DOUBLE)
     DIM out$ = ""
-    DIM v = n
-    DIM k = 0
+    DIM v AS DOUBLE = n
+    DIM k AS INTEGER = 0
     FOR k = 1 TO width
         out$ = out$ + CHR$(v MOD 256)
         v = INT(v / 256)
@@ -231,11 +231,11 @@ ENDFUNC
 ' The INPUT records that type a text: a key down and a key up per code
 ' unit, 40 bytes each, as SendInput reads them on 64-bit Windows.
 EXPORT FUNC KEY_INPUTS$(text$)
-    DIM units = UNITS(text$)
+    DIM units AS ARRAY = UNITS(text$)
     DIM out$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(units) - 1
-        DIM u = units[k]
+        DIM u AS DOUBLE = units[k]
         DIM down$ = Le$(1, 4) + Le$(0, 4) + Le$(0, 2) + Le$(u, 2)
         out$ = out$ + down$ + Le$(KEY_UNICODE, 4) + Le$(0, 24)
         out$ = out$ + down$ + Le$(KEY_UNICODE + KEYUP, 4) + Le$(0, 24)
@@ -244,7 +244,7 @@ EXPORT FUNC KEY_INPUTS$(text$)
 ENDFUNC
 
 ' A 32-bit value read as a signed number.
-EXPORT FUNC SIGNED32(n)
+EXPORT FUNC SIGNED32(n AS DOUBLE) AS DOUBLE
     IF n >= 2147483648 THEN RETURN n - 4294967296
     RETURN n
 ENDFUNC
@@ -252,7 +252,7 @@ ENDFUNC
 ' ── the macro language ────────────────────────────────────────
 
 ' A step: the line it came from, the command and its argument.
-FUNC MakeStep(line_no, op$, arg$)
+FUNC MakeStep(line_no AS DOUBLE, op$, arg$) AS MAP
     DIM s AS MAP
     s{"line"} = line_no
     s{"op"} = op$
@@ -263,29 +263,29 @@ FUNC MakeStep(line_no, op$, arg$)
 ENDFUNC
 
 ' Whether a text is a whole number of at most six digits.
-FUNC IsNumber(t$)
+FUNC IsNumber(t$) AS BOOLEAN
     RETURN REGEX.MATCH("^[0-9]{1,6}$", t$)
 ENDFUNC
 
 ' A screen coordinate: a screen left of or above the main one has
 ' negative ones, such as -1500.
-FUNC IsPoint(t$)
+FUNC IsPoint(t$) AS BOOLEAN
     RETURN REGEX.MATCH("^-?[0-9]{1,6}$", t$)
 ENDFUNC
 
 ' A macro as {"steps": [...], "errors": [...]}; each error names its
 ' line. A step is a map of "line", "op", "arg", "x" and "y".
-EXPORT FUNC PARSE(text$)
-    DIM steps = []
-    DIM errors = []
-    DIM src = SPLIT(REPLACE$(text$, CHR$(13), ""), gLF$)
-    DIM k = 0
+EXPORT FUNC PARSE(text$) AS MAP
+    DIM steps AS ARRAY = []
+    DIM errors AS ARRAY = []
+    DIM src AS ARRAY = SPLIT(REPLACE$(text$, CHR$(13), ""), gLF$)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(src) - 1
-        DIM line_no = k + 1
+        DIM line_no AS DOUBLE = k + 1
         DIM raw$ = src[k]
         DIM t$ = TRIM$(raw$)
         IF t$ <> "" ANDALSO NOT STARTSWITH(t$, "#") THEN
-            DIM cut = INSTR(t$, " ")
+            DIM cut AS INTEGER = INSTR(t$, " ")
             DIM op$ = LCASE$(t$)
             DIM arg$ = ""
             IF cut >= 0 THEN
@@ -307,7 +307,7 @@ EXPORT FUNC PARSE(text$)
                     PUSH(steps, MakeStep(line_no, op$, TRIM$(arg$)))
                 ENDIF
             ELSEIF op$ = "key" THEN
-                DIM c = COMBO(arg$, FALSE)
+                DIM c AS MAP = COMBO(arg$, FALSE)
                 IF c{"error"} <> "" THEN
                     PUSH(errors, where$ + c{"error"})
                 ELSE
@@ -324,15 +324,15 @@ EXPORT FUNC PARSE(text$)
                 ENDIF
             ELSEIF INSTR(gPointer$, "|" + op$ + "|") >= 0 THEN
                 DIM one$ = TRIM$(REGEX.REPLACE$(" +", arg$, " "))
-                DIM xy = SPLIT(one$, " ")
-                DIM ok = LEN(xy) = 2
+                DIM xy AS ARRAY = SPLIT(one$, " ")
+                DIM ok AS BOOLEAN = LEN(xy) = 2
                 IF ok THEN ok = IsPoint(xy[0])
                 IF ok THEN ok = IsPoint(xy[1])
                 IF NOT ok THEN
                     DIM two$ = " needs two numbers, x and y"
                     PUSH(errors, where$ + op$ + two$)
                 ELSE
-                    DIM s = MakeStep(line_no, op$, "")
+                    DIM s AS MAP = MakeStep(line_no, op$, "")
                     s{"x"} = VAL(xy[0])
                     s{"y"} = VAL(xy[1])
                     PUSH(steps, s)
@@ -346,7 +346,7 @@ EXPORT FUNC PARSE(text$)
 ENDFUNC
 
 ' One step as a line of a plan.
-EXPORT FUNC PLAN_LINE$(s)
+EXPORT FUNC PLAN_LINE$(s AS MAP)
     DIM op$ = s{"op"}
     DIM head$ = "line " + STR$(s{"line"}) + ": "
     DIM quoted$ = "'" + s{"arg"} + "'"
@@ -354,7 +354,7 @@ EXPORT FUNC PLAN_LINE$(s)
         RETURN head$ + "bring " + quoted$ + " to the front"
     ENDIF
     IF op$ = "type" THEN
-        DIM n = LEN(UNITS(s{"arg"}))
+        DIM n AS INTEGER = LEN(UNITS(s{"arg"}))
         DIM chars$ = " (" + STR$(n) + " characters)"
         RETURN head$ + "type " + quoted$ + chars$
     ENDIF
@@ -366,25 +366,25 @@ EXPORT FUNC PLAN_LINE$(s)
 ENDFUNC
 
 ' A step as a dry run prints it: "line 3: would press ctrl+n".
-EXPORT FUNC DRY_LINE$(s)
+EXPORT FUNC DRY_LINE$(s AS MAP)
     DIM plan$ = PLAN_LINE$(s)
-    DIM colon = INSTR(plan$, ": ")
+    DIM colon AS INTEGER = INSTR(plan$, ": ")
     RETURN LEFT$(plan$, colon + 2) + "would " + MID$(plan$, colon + 2)
 ENDFUNC
 
 ' Every step as a line of a plan, for a dry run.
-EXPORT FUNC PLAN_LINES(steps)
+EXPORT FUNC PLAN_LINES(steps AS ARRAY) AS ARRAY
     RETURN SELECT(LAMBDA s -> PLAN_LINE$(s), steps)
 ENDFUNC
 
 ' ── Windows ───────────────────────────────────────────────────
 
 ' n bytes of memory at p.
-FUNC Peek$(p, n)
+FUNC Peek$(p AS VARIANT, n AS VARIANT)
     DIM out$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO n - 1
-        DIM r = GetByte(2, p + k, 1)
+        DIM r AS VARIANT = GetByte(2, p + k, 1)
         DIM b$ = r[1]
         IF LEN(b$) = 0 THEN b$ = CHR$(0)
         out$ = out$ + b$
@@ -393,9 +393,9 @@ FUNC Peek$(p, n)
 ENDFUNC
 
 ' The little-endian number in the bytes of b$.
-FUNC Number(b$)
-    DIM v = 0
-    DIM k = 0
+FUNC Number(b$) AS VARIANT
+    DIM v AS DOUBLE = 0
+    DIM k AS DOUBLE = 0
     FOR k = LEN(b$) - 1 TO 0 STEP -1
         v = v * 256 + ASC(MID$(b$, k, 1))
     NEXT k
@@ -403,31 +403,31 @@ FUNC Number(b$)
 ENDFUNC
 
 ' The screen position of the mouse as [x, y].
-EXPORT FUNC CURSOR_AT()
-    DIM p = LocalAlloc(64, 8)
+EXPORT FUNC CURSOR_AT() AS VARIANT
+    DIM p AS VARIANT = LocalAlloc(64, 8)
     IF p = 0 THEN THROW "INPUTKIT: out of memory"
-    DIM ok = GetCursorPos(p)
+    DIM ok AS VARIANT = GetCursorPos(p)
     DIM b$ = Peek$(p, 8)
-    DIM f = LocalFree(p)
+    DIM f AS VARIANT = LocalFree(p)
     IF ok = 0 THEN THROW "INPUTKIT: no mouse position from Windows"
-    DIM x = SIGNED32(Number(LEFT$(b$, 4)))
-    DIM y = SIGNED32(Number(MID$(b$, 4, 4)))
+    DIM x AS DOUBLE = SIGNED32(Number(LEFT$(b$, 4)))
+    DIM y AS DOUBLE = SIGNED32(Number(MID$(b$, 4, 4)))
     RETURN [x, y]
 ENDFUNC
 
 ' Ends the run with a clear message when the emergency stop is pulled.
 EXPORT SUB GUARD()
-    DIM esc = KEYDOWN(GetAsyncKeyState(VK_ESCAPE))
-    DIM at = CURSOR_AT()
+    DIM esc AS BOOLEAN = KEYDOWN(GetAsyncKeyState(VK_ESCAPE))
+    DIM at AS VARIANT = CURSOR_AT()
     DIM why$ = SAFE$(esc, at[0], at[1])
     IF why$ <> "" THEN THROW "INPUTKIT: " + why$
 ENDSUB
 
 ' Counts down so many seconds, checking the emergency stop each time.
-EXPORT SUB COUNTDOWN(seconds)
+EXPORT SUB COUNTDOWN(seconds AS VARIANT)
     PRINT "Starting in "; seconds; " seconds. To stop at any time,"
     PRINT "hold Esc or push the mouse into the top-left corner."
-    DIM k = 0
+    DIM k AS DOUBLE = 0
     FOR k = seconds TO 1 STEP -1
         PRINT "  "; k
         GUARD()
@@ -437,16 +437,16 @@ EXPORT SUB COUNTDOWN(seconds)
 ENDSUB
 
 ' The window with exactly this title, 0 when there is none.
-EXPORT FUNC FINDWINDOW(title$)
+EXPORT FUNC FINDWINDOW(title$) AS VARIANT
     RETURN FindWindowA(0, title$)
 ENDFUNC
 
 ' Waits up to timeout_ms for a window with this title; answers it,
 ' or 0 when it did not come.
-EXPORT FUNC WAITWINDOW(title$, timeout_ms)
-    DIM t0 = TICK()
+EXPORT FUNC WAITWINDOW(title$, timeout_ms AS VARIANT) AS VARIANT
+    DIM t0 AS DOUBLE = TICK()
     DO
-        DIM hwnd = FindWindowA(0, title$)
+        DIM hwnd AS VARIANT = FindWindowA(0, title$)
         IF hwnd <> 0 THEN RETURN hwnd
         IF TICK() - t0 >= timeout_ms THEN RETURN 0
         SLEEP 200
@@ -455,26 +455,26 @@ ENDFUNC
 
 ' Brings the window with this title to the front; FALSE when there is
 ' no such window or Windows kept another one in front.
-EXPORT FUNC ACTIVATE(title$)
+EXPORT FUNC ACTIVATE(title$) AS VARIANT
     GUARD()
-    DIM hwnd = FindWindowA(0, title$)
+    DIM hwnd AS VARIANT = FindWindowA(0, title$)
     IF hwnd = 0 THEN RETURN FALSE
-    DIM shown = ShowWindow(hwnd, 9)
-    DIM front = SetForegroundWindow(hwnd)
+    DIM shown AS VARIANT = ShowWindow(hwnd, 9)
+    DIM front AS VARIANT = SetForegroundWindow(hwnd)
     SLEEP 150
     RETURN GetForegroundWindow() = hwnd
 ENDFUNC
 
 ' The screen position of the top-left corner of a window's inside.
-EXPORT FUNC CLIENT_ORIGIN(hwnd)
-    DIM p = LocalAlloc(64, 8)
+EXPORT FUNC CLIENT_ORIGIN(hwnd AS VARIANT) AS VARIANT
+    DIM p AS VARIANT = LocalAlloc(64, 8)
     IF p = 0 THEN THROW "INPUTKIT: out of memory"
-    DIM ok = ClientToScreen(hwnd, p)
+    DIM ok AS VARIANT = ClientToScreen(hwnd, p)
     DIM b$ = Peek$(p, 8)
-    DIM f = LocalFree(p)
+    DIM f AS VARIANT = LocalFree(p)
     IF ok = 0 THEN THROW "INPUTKIT: no window position from Windows"
-    DIM x = SIGNED32(Number(LEFT$(b$, 4)))
-    DIM y = SIGNED32(Number(MID$(b$, 4, 4)))
+    DIM x AS DOUBLE = SIGNED32(Number(LEFT$(b$, 4)))
+    DIM y AS DOUBLE = SIGNED32(Number(MID$(b$, 4, 4)))
     RETURN [x, y]
 ENDFUNC
 
@@ -483,19 +483,19 @@ ENDFUNC
 EXPORT SUB TYPETEXT(text$)
     GUARD()
     DIM records$ = KEY_INPUTS$(text$)
-    DIM n = LEN(records$) / INPUT_SIZE
+    DIM n AS VARIANT = LEN(records$) / INPUT_SIZE
     IF n = 0 THEN RETURN
-    DIM p = LocalAlloc(64, LEN(records$))
+    DIM p AS VARIANT = LocalAlloc(64, LEN(records$))
     IF p = 0 THEN THROW "INPUTKIT: out of memory"
     PutBytes(p, records$, LEN(records$))
-    DIM sent = 0
-    DIM k = 0
+    DIM sent AS DOUBLE = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO n - 1 STEP 2
         IF k > 0 THEN GUARD()
         sent = sent + SendInput(2, p + k * INPUT_SIZE, INPUT_SIZE)
         SLEEP gTypeDelayMs
     NEXT k
-    DIM f = LocalFree(p)
+    DIM f AS VARIANT = LocalFree(p)
     IF sent <> n THEN
         DIM took$ = STR$(sent) + " of " + STR$(n)
         THROW "INPUTKIT: Windows took " + took$ + " key strokes"
@@ -503,13 +503,13 @@ EXPORT SUB TYPETEXT(text$)
 ENDSUB
 
 ' Presses a key or a combination such as "ctrl+s".
-EXPORT SUB PRESS(spec$, allow_close)
+EXPORT SUB PRESS(spec$, allow_close AS VARIANT)
     GUARD()
-    DIM c = COMBO(spec$, allow_close)
+    DIM c AS MAP = COMBO(spec$, allow_close)
     IF c{"error"} <> "" THEN THROW "INPUTKIT: " + c{"error"}
-    DIM mods = c{"mods"}
-    DIM k = 0
-    DIM r = 0
+    DIM mods AS VARIANT = c{"mods"}
+    DIM k AS DOUBLE = 0
+    DIM r AS DOUBLE = 0
     FOR k = 0 TO LEN(mods) - 1
         r = keybd_event(mods[k], 0, 0, 0)
     NEXT k
@@ -521,24 +521,25 @@ EXPORT SUB PRESS(spec$, allow_close)
 ENDSUB
 
 ' Moves the mouse to a point of the screen.
-EXPORT SUB MOVETO(x, y)
+EXPORT SUB MOVETO(x AS VARIANT, y AS VARIANT)
     GUARD()
-    DIM ok = SetCursorPos(x, y)
+    DIM ok AS VARIANT = SetCursorPos(x, y)
     IF ok = 0 THEN THROW "INPUTKIT: Windows did not move the mouse"
 ENDSUB
 
 ' Clicks at a point of the screen: button$ "left" or "right", clicks 1
 ' or 2.
-EXPORT SUB CLICK(x, y, button$, clicks)
+EXPORT SUB CLICK(x AS VARIANT, y AS VARIANT, button$, _
+    clicks AS VARIANT)
     MOVETO(x, y)
-    DIM down = 2
-    DIM up = 4
+    DIM down AS INTEGER = 2
+    DIM up AS INTEGER = 4
     IF button$ = "right" THEN
         down = 8
         up = 16
     ENDIF
-    DIM k = 0
-    DIM r = 0
+    DIM k AS INTEGER = 0
+    DIM r AS DOUBLE = 0
     FOR k = 1 TO clicks
         GUARD()
         r = mouse_event(down, 0, 0, 0, 0)
@@ -548,7 +549,7 @@ EXPORT SUB CLICK(x, y, button$, clicks)
 ENDSUB
 
 ' Carries out one step of a macro.
-EXPORT SUB RUN_STEP(s)
+EXPORT SUB RUN_STEP(s AS VARIANT)
     DIM op$ = s{"op"}
     IF op$ = "window" THEN
         DIM title$ = s{"arg"}
@@ -560,10 +561,10 @@ EXPORT SUB RUN_STEP(s)
     ELSEIF op$ = "key" THEN
         PRESS(s{"arg"}, FALSE)
     ELSEIF op$ = "wait" THEN
-        DIM left_ms = VAL(s{"arg"})
+        DIM left_ms AS DOUBLE = VAL(s{"arg"})
         DO WHILE left_ms > 0
             GUARD()
-            DIM nap = left_ms
+            DIM nap AS VARIANT = left_ms
             IF nap > 100 THEN nap = 100
             SLEEP nap
             left_ms = left_ms - nap
@@ -581,8 +582,8 @@ ENDSUB
 
 ' Carries out the steps one after the other, or with dry_run only
 ' prints them. Answers the number of steps.
-EXPORT FUNC RUN_STEPS(steps, dry_run)
-    DIM k = 0
+EXPORT FUNC RUN_STEPS(steps AS ARRAY, dry_run AS BOOLEAN) AS INTEGER
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(steps) - 1
         IF dry_run THEN
             PRINT DRY_LINE$(steps[k])

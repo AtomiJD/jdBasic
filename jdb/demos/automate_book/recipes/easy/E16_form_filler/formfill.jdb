@@ -13,11 +13,11 @@ IMPORT INPUTKIT
 ' The macro that types the values: a window line first when a title is
 ' given, a Tab after every value but the last, Enter at the end when
 ' submit is TRUE. An empty value leaves its field as it is.
-EXPORT FUNC MACRO$(window$, values, submit)
-    DIM lines = []
+EXPORT FUNC MACRO$(window$, values AS ARRAY, submit AS BOOLEAN)
+    DIM lines AS ARRAY = []
     DIM title$ = TRIM$(window$)
     IF title$ <> "" THEN PUSH(lines, "window " + title$)
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(values) - 1
         DIM v$ = values[k]
         IF v$ <> "" THEN PUSH(lines, "type " + v$)
@@ -28,6 +28,6 @@ EXPORT FUNC MACRO$(window$, values, submit)
 ENDFUNC
 
 ' The fill as INPUTKIT steps: {"steps": [...], "errors": [...]}.
-EXPORT FUNC JOB(window$, values, submit)
+EXPORT FUNC JOB(window$, values AS ARRAY, submit AS BOOLEAN) AS MAP
     RETURN INPUTKIT.PARSE(MACRO$(window$, values, submit))
 ENDFUNC

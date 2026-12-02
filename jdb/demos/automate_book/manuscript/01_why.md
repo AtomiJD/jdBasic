@@ -681,9 +681,9 @@ will understand every line of it after Chapter 2; for now, it shows how
 little a program needs to be useful.
 
 ```basic
-DIM weeks = ["10-05", "10-12", "10-19", "10-26"]
-DIM minutes = [50, 85, 110, 125]
-DIM total = SUM(minutes)
+DIM weeks AS ARRAY = ["10-05", "10-12", "10-19", "10-26"]
+DIM minutes AS ARRAY = [50, 85, 110, 125]
+DIM total AS INTEGER = SUM(minutes)
 PRINT "Minutes saved in four weeks: "; total
 PRINT "That is "; ROUND(total / 60, 1); " hours"
 PRINT "Average per week: "; total / LEN(weeks); " minutes"

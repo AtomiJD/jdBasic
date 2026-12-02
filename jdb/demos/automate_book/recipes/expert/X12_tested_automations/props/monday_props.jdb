@@ -5,83 +5,86 @@
 
 IMPORT TESTKIT, PROPTEST, PIPELINE, TIMESHEET, DF
 
-DIM gStart = CDATE("2026-01-01 12:00:00")
-DIM gCenters = ["Sales", "Marketing", "IT", "Travel"]
-DIM gSeed = {"seed": 20261005, "runs": 200}
+DIM gStart AS DATE = CDATE("2026-01-01 12:00:00")
+DIM gCenters AS ARRAY = ["Sales", "Marketing", "IT", "Travel"]
+DIM gSeed AS MAP = {"seed": 20261005, "runs": 200}
 
-FUNC Day$(offset)
+FUNC Day$(offset AS VARIANT)
     RETURN FORMAT_DATE$(DATEADD("D", offset, gStart), "%Y-%m-%d")
 ENDFUNC
 
-FUNC Noon(day$)
+FUNC Noon(day$) AS VARIANT
     RETURN CDATE(day$ + " 12:00:00")
 ENDFUNC
 
-FUNC DayOfWeek(day$)
+FUNC DayOfWeek(day$) AS VARIANT
     RETURN VAL(FORMAT_DATE$(Noon(day$), "%w"))
 ENDFUNC
 
-FUNC WeekIsBefore(offset)
+FUNC WeekIsBefore(offset AS VARIANT) AS VARIANT
     DIM day$ = Day$(offset)
-    DIM week = PIPELINE.LAST_WEEK(day$)
+    DIM week AS MAP = PIPELINE.LAST_WEEK(day$)
     IF DayOfWeek(week{"from"}) <> 1 THEN RETURN FALSE
-    DIM span = DATEDIFF("D", Noon(week{"from"}), Noon(week{"to"}))
-    DIM gap = DATEDIFF("D", Noon(week{"to"}), Noon(day$))
+    DIM span AS DOUBLE = _
+        DATEDIFF("D", Noon(week{"from"}), Noon(week{"to"}))
+    DIM gap AS DOUBLE = DATEDIFF("D", Noon(week{"to"}), Noon(day$))
     RETURN span = 6 ANDALSO gap >= 1 ANDALSO gap <= 7
 ENDFUNC
 
-FUNC RecipesAgree(offset)
+FUNC RecipesAgree(offset AS VARIANT) AS VARIANT
     DIM day$ = Day$(offset)
-    DIM week = PIPELINE.LAST_WEEK(day$)
-    DIM next_monday = DATEADD("D", 7, Noon(week{"from"}))
+    DIM week AS MAP = PIPELINE.LAST_WEEK(day$)
+    DIM next_monday AS DATE = DATEADD("D", 7, Noon(week{"from"}))
     DIM m15$ = TIMESHEET.MONDAY$(day$)
     RETURN FORMAT_DATE$(next_monday, "%Y-%m-%d") = m15$
 ENDFUNC
 
-FUNC MoneyReadsBack(cents)
+FUNC MoneyReadsBack(cents AS VARIANT) AS VARIANT
     DIM text$ = PIPELINE.MONEY$(cents / 100)
-    DIM back = VAL(REPLACE$(text$, ",", ""))
+    DIM back AS DOUBLE = VAL(REPLACE$(text$, ",", ""))
     RETURN ABS(back - cents / 100) < 0.001
 ENDFUNC
 
-FUNC NothingLost(amounts)
-    DIM rows = []
-    DIM k = 0
+FUNC NothingLost(amounts AS VARIANT) AS VARIANT
+    DIM rows AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(amounts) - 1
         DIM cc$ = gCenters[k MOD 4]
         PUSH(rows, {"day": "2026-10-01", "cost_center": cc$, _
             "amount": amounts[k]})
     NEXT k
-    DIM budgets = {"Sales": 4000, "IT": 3000}
-    DIM report = PIPELINE.REPORT(rows, budgets)
+    DIM budgets AS MAP = {"Sales": 4000, "IT": 3000}
+    DIM report AS MAP = PIPELINE.REPORT(rows, budgets)
     RETURN SUM(DF.COL(report, "spent")) = SUM(amounts)
 ENDFUNC
 
-FUNC MonthAddsUp(quarters)
-    DIM sessions = []
-    DIM k = 0
+FUNC MonthAddsUp(quarters AS VARIANT) AS VARIANT
+    DIM sessions AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(quarters) - 1
-        DIM start = DATEADD("D", k, CDATE("2026-09-25 09:00:00"))
-        DIM finish = DATEADD("N", 15 * quarters[k], start)
+        DIM start AS DATE = _
+            DATEADD("D", k, CDATE("2026-09-25 09:00:00"))
+        DIM finish AS DATE = DATEADD("N", 15 * quarters[k], start)
         DIM s$ = FORMAT_DATE$(start, "%Y-%m-%d %H:%M:%S")
         DIM e$ = FORMAT_DATE$(finish, "%Y-%m-%d %H:%M:%S")
         PUSH(sessions, {"project": gCenters[k MOD 4], "start": s$, _
             "stop": e$})
     NEXT k
     DIM now$ = "2026-11-02 08:00:00"
-    DIM totals = TIMESHEET.MONTH_TOTALS(sessions, "2026-10", now$)
-    DIM month_sum = 0.0
-    DIM names = MAP.KEYS(totals)
+    DIM totals AS MAP = _
+        TIMESHEET.MONTH_TOTALS(sessions, "2026-10", now$)
+    DIM month_sum AS DOUBLE = 0.0
+    DIM names AS ARRAY = MAP.KEYS(totals)
     FOR k = 0 TO LEN(names) - 1
         month_sum = month_sum + totals{names[k]}
     NEXT k
-    DIM week_sum = 0.0
-    DIM mondays = TIMESHEET.WEEKS("2026-10")
-    DIM w = 0
+    DIM week_sum AS DOUBLE = 0.0
+    DIM mondays AS ARRAY = TIMESHEET.WEEKS("2026-10")
+    DIM w AS INTEGER = 0
     FOR w = 0 TO LEN(mondays) - 1
-        DIM table = TIMESHEET.WEEK_HOURS(sessions, mondays[w], _
-            "2026-10", now$)
-        DIM projects = MAP.KEYS(table)
+        DIM table AS VARIANT = TIMESHEET.WEEK_HOURS(sessions, _
+            mondays[w], "2026-10", now$)
+        DIM projects AS ARRAY = MAP.KEYS(table)
         FOR k = 0 TO LEN(projects) - 1
             week_sum = week_sum + SUM(table{projects[k]})
         NEXT k

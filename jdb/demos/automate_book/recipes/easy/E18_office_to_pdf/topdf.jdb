@@ -15,20 +15,20 @@ IMPORT OFFICEKIT
 ' when it is up to date. Only the kinds in programs count; Office's
 ' own lock files (~$name) are left out. out_dir$ "" means the folder
 ' itself.
-EXPORT FUNC PLAN(folder$, out_dir$, programs)
-    DIM out = []
+EXPORT FUNC PLAN(folder$, out_dir$, programs AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
     IF NOT FILE.ISDIR(folder$) THEN RETURN out
     DIM target$ = out_dir$
     IF target$ = "" THEN target$ = folder$
-    DIM names = SORT(FILE.LIST(PATH.JOIN$(folder$, "*")))
-    DIM k = 0
+    DIM names AS ARRAY = SORT(FILE.LIST(PATH.JOIN$(folder$, "*")))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM file_name$ = names[k]
         DIM src$ = PATH.JOIN$(folder$, file_name$)
         DIM kind$ = OFFICEKIT.KIND$(file_name$)
-        DIM wanted = Listed(programs, kind$)
-        DIM is_lock = STARTSWITH(file_name$, "~$")
-        DIM is_dir = FILE.ISDIR(src$)
+        DIM wanted AS BOOLEAN = Listed(programs, kind$)
+        DIM is_lock AS BOOLEAN = STARTSWITH(file_name$, "~$")
+        DIM is_dir AS BOOLEAN = FILE.ISDIR(src$)
         IF wanted ANDALSO NOT is_lock ANDALSO NOT is_dir THEN
             DIM pdf$ = OFFICEKIT.PDF_PATH$(src$, target$)
             DIM item AS MAP
@@ -46,13 +46,13 @@ EXPORT FUNC PLAN(folder$, out_dir$, programs)
 ENDFUNC
 
 ' Whether a kind is one of the programs.
-FUNC Listed(programs, kind$)
+FUNC Listed(programs AS ARRAY, kind$) AS BOOLEAN
     IF kind$ = "" THEN RETURN FALSE
     RETURN kind$ IN SELECT(LAMBDA p$ -> LCASE$(p$), programs)
 ENDFUNC
 
 ' How many documents of a plan need a PDF.
-EXPORT FUNC TO_MAKE(plan)
+EXPORT FUNC TO_MAKE(plan AS ARRAY) AS INTEGER
     RETURN LEN(FILTER(LAMBDA i -> i{"action"} = "convert", plan))
 ENDFUNC
 
@@ -60,26 +60,26 @@ ENDFUNC
 ' Office program is started once and quit at the end. Answers
 ' {"made": n, "failed": [lines]}; a document Office cannot open is
 ' named and left out.
-EXPORT FUNC APPLY(plan, dry_run)
-    DIM made = 0
-    DIM failed = []
-    DIM kinds = ["word", "powerpoint", "excel"]
-    DIM j = 0
-    DIM k = 0
+EXPORT FUNC APPLY(plan AS ARRAY, dry_run AS BOOLEAN) AS MAP
+    DIM made AS DOUBLE = 0
+    DIM failed AS ARRAY = []
+    DIM kinds AS ARRAY = ["word", "powerpoint", "excel"]
+    DIM j AS INTEGER = 0
+    DIM k AS INTEGER = 0
     FOR j = 0 TO LEN(kinds) - 1
         DIM kind$ = kinds[j]
-        DIM todo = FILTER(LAMBDA USE(kind$) i -> _
+        DIM todo AS ARRAY = FILTER(LAMBDA USE(kind$) i -> _
             i{"kind"} = kind$ ANDALSO i{"action"} = "convert", plan)
         IF LEN(todo) > 0 THEN
             IF dry_run THEN
                 FOR k = 0 TO LEN(todo) - 1
-                    DIM one = todo[k]
+                    DIM one AS MAP = todo[k]
                     PRINT "would make "; PATH.BASENAME$(one{"pdf"})
                 NEXT k
             ELSE
-                DIM r = Convert(kind$, todo)
+                DIM r AS VARIANT = Convert(kind$, todo)
                 made = made + r{"made"}
-                DIM lost = r{"failed"}
+                DIM lost AS VARIANT = r{"failed"}
                 FOR k = 0 TO LEN(lost) - 1
                     DIM why$ = lost[k]
                     PUSH(failed, why$)
@@ -91,15 +91,15 @@ EXPORT FUNC APPLY(plan, dry_run)
 ENDFUNC
 
 ' The PDFs of one Office program, with the program started once.
-FUNC Convert(kind$, todo)
-    DIM made = 0
-    DIM failed = []
+FUNC Convert(kind$, todo AS ARRAY) AS VARIANT
+    DIM made AS INTEGER = 0
+    DIM failed AS ARRAY = []
     DIM prog$ = OFFICEKIT.PROG_ID$(kind$)
-    DIM app = CREATEOBJECT(prog$)
+    DIM app AS VARIANT = CREATEOBJECT(prog$)
     OFFICEKIT.PREPARE(app, prog$)
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(todo) - 1
-        DIM item = todo[k]
+        DIM item AS VARIANT = todo[k]
         DIM src$ = item{"src"}
         DIM pdf$ = item{"pdf"}
         TRY

@@ -12,21 +12,21 @@
 
 IMPORT WORKCONF, COCKPIT
 
-DIM gSelfTest = "--selftest" IN OS.ARGS()
+DIM gSelfTest AS VARIANT = "--selftest" IN OS.ARGS()
 DIM gShots$ = WORKCONF.ARG$("shots")
 DIM gTitle$ = "Work Cockpit"
 DIM LF$ = CHR$(10)
 DIM gJdbasic$ = WORKCONF.ARG$("jdbasic")
 DIM gWork$ = ""
 DIM gConf$ = ""
-DIM gTries = 1
+DIM gTries AS DOUBLE = 1
 IF gSelfTest THEN
     IF gJdbasic$ = "" THEN THROW "The self test needs --jdbasic."
     gWork$ = COCKPIT.SAMPLE_WORK$(gJdbasic$, WORKCONF.ARG$("work"))
     gConf$ = PATH.JOIN$(gWork$, "config", "work.conf")
 ELSE
     gConf$ = WORKCONF.CONFIG_PATH$()
-    DIM cfg = WORKCONF.SETTINGS(gConf$)
+    DIM cfg AS MAP = WORKCONF.SETTINGS(gConf$)
     DIM home$ = "~/Documents/AutomateWork"
     gWork$ = WORKCONF.FOLDER$(cfg, "paths.work", home$)
     IF gJdbasic$ = "" THEN
@@ -35,62 +35,65 @@ ELSE
     gTries = WORKCONF.VALUE(cfg, "work_cockpit.tries", 1)
 ENDIF
 DIM gLog$ = PATH.JOIN$(gWork$, "logs", "cockpit.log")
-DIM gList = COCKPIT.INSTALLED(gWork$, "X06")
-DIM gShown = MIN([LEN(gList), 12])
+DIM gList AS ARRAY = COCKPIT.INSTALLED(gWork$, "X06")
+DIM gShown AS VARIANT = MIN([LEN(gList), 12])
 
 ' ── the window ────────────────────────────────────────────────
 
-DIM top = 40 + gShown * 36
-DIM frm = FORM.CREATE(gTitle$, 680, top + 250, "CKP")
+DIM top AS VARIANT = 40 + gShown * 36
+DIM frm AS VARIANT = FORM.CREATE(gTitle$, 680, top + 250, "CKP")
 DIM head$ = "Automations in " + gWork$
-DIM lblHead = FORM.LABEL(frm, "lblHead", head$, 20, 12, 640, 22)
-DIM run_buttons = []
-DIM state_labels = []
-DIM k = 0
+DIM lblHead AS VARIANT = _
+    FORM.LABEL(frm, "lblHead", head$, 20, 12, 640, 22)
+DIM run_buttons AS ARRAY = []
+DIM state_labels AS ARRAY = []
+DIM k AS INTEGER = 0
 FOR k = 0 TO gShown - 1
-    DIM entry = gList[k]
-    DIM y = 44 + k * 36
+    DIM entry AS VARIANT = gList[k]
+    DIM y AS VARIANT = 44 + k * 36
     DIM caption$ = entry{"id"} + " " + entry{"name"}
     DIM b_name$ = "btnRun" + STR$(k)
     DIM l_name$ = "lblState" + STR$(k)
-    DIM b = FORM.BUTTON(frm, b_name$, caption$, 20, y, 240, 28)
-    DIM l = FORM.LABEL(frm, l_name$, "", 275, y + 5, 385, 22)
+    DIM b AS VARIANT = _
+        FORM.BUTTON(frm, b_name$, caption$, 20, y, 240, 28)
+    DIM l AS VARIANT = _
+        FORM.LABEL(frm, l_name$, "", 275, y + 5, 385, 22)
     PUSH(run_buttons, b)
     PUSH(state_labels, l)
 NEXT k
-DIM chkDry = FORM.CHECKBOX(frm, "chkDry", "Dry run only", _
+DIM chkDry AS VARIANT = FORM.CHECKBOX(frm, "chkDry", "Dry run only", _
     20, top + 8, 200, 24)
 ' A colleague's first click only shows what would happen.
 FORM.SET(chkDry, "CHECKED", TRUE)
-DIM btnRefresh = FORM.BUTTON(frm, "btnRefresh", "Refresh", _
-    470, top + 4, 90, 30)
-DIM btnClose = FORM.BUTTON(frm, "btnClose", "Close", _
+DIM btnRefresh AS VARIANT = FORM.BUTTON(frm, "btnRefresh", _
+    "Refresh", 470, top + 4, 90, 30)
+DIM btnClose AS VARIANT = FORM.BUTTON(frm, "btnClose", "Close", _
     570, top + 4, 90, 30)
-DIM txtOut = FORM.TEXTBOX(frm, "txtOut", "", _
+DIM txtOut AS VARIANT = FORM.TEXTBOX(frm, "txtOut", "", _
     20, top + 46, 640, 190, TRUE)
-DIM tmrSelf = FORM.TIMER(frm, "tmrSelf", 0)
-DIM gTicks = 0
-DIM gFails = 0
+DIM tmrSelf AS VARIANT = FORM.TIMER(frm, "tmrSelf", 0)
+DIM gTicks AS INTEGER = 0
+DIM gFails AS INTEGER = 0
 
 SUB ShowStates()
-    DIM rows = COCKPIT.READ_LOG(gLog$)
-    DIM i = 0
+    DIM rows AS ARRAY = COCKPIT.READ_LOG(gLog$)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO gShown - 1
-        DIM entry = gList[i]
-        DIM last = COCKPIT.LAST(rows, entry{"id"})
+        DIM entry AS VARIANT = gList[i]
+        DIM last AS MAP = COCKPIT.LAST(rows, entry{"id"})
         FORM.SET(state_labels[i], "TEXT", COCKPIT.STATUS$(last))
     NEXT i
 ENDSUB
 
-SUB RunSlot(slot)
-    DIM entry = gList[slot]
-    DIM dry = FORM.GET(chkDry, "CHECKED")
+SUB RunSlot(slot AS VARIANT)
+    DIM entry AS VARIANT = gList[slot]
+    DIM dry AS VARIANT = FORM.GET(chkDry, "CHECKED")
     IF NOT dry ANDALSO NOT gSelfTest THEN
         DIM ask$ = "Run " + entry{"name"} + " for real?"
         IF MSGBOX(ask$, 4 + 32, gTitle$) <> 6 THEN RETURN
     ENDIF
     FORM.SET(txtOut, "TEXT", "Running " + entry{"name"})
-    DIM r = COCKPIT.RUN(gJdbasic$, entry, gConf$, dry, gTries)
+    DIM r AS MAP = COCKPIT.RUN(gJdbasic$, entry, gConf$, dry, gTries)
     COCKPIT.APPEND_LOG(gLog$, COCKPIT.LOG_LINE$(NOW(), entry, dry, r))
     DIM top$ = entry{"name"} + ": exit " + STR$(r{"exit"})
     IF r{"tries"} > 1 THEN
@@ -103,8 +106,8 @@ ENDSUB
 
 ' ── events ────────────────────────────────────────────────────
 
-SUB RunClick(args)
-    DIM ev = args[0]
+SUB RunClick(args AS VARIANT)
+    DIM ev AS VARIANT = args[0]
     DIM name$ = ev{"name"}
     RunSlot(CINT(VAL(MID$(name$, 6, LEN(name$)))))
 ENDSUB
@@ -113,30 +116,30 @@ FOR k = 0 TO gShown - 1
     ON handler$ CALL RunClick@
 NEXT k
 
-SUB CKP_LOAD(args)
+SUB CKP_LOAD(args AS VARIANT)
     ShowStates()
     IF gShown = 0 THEN FORM.SET(txtOut, "TEXT", "Nothing installed.")
     IF gSelfTest THEN FORM.SET(tmrSelf, "INTERVAL", 200)
 ENDSUB
 
-SUB BTNREFRESH_CLICK(args)
+SUB BTNREFRESH_CLICK(args AS VARIANT)
     ShowStates()
 ENDSUB
 
-SUB BTNCLOSE_CLICK(args)
+SUB BTNCLOSE_CLICK(args AS VARIANT)
     FORM.CLOSE(frm)
 ENDSUB
 
 ' ── the self test ─────────────────────────────────────────────
 
-SUB Expect(ok, what$)
+SUB Expect(ok AS VARIANT, what$)
     IF NOT ok THEN
         gFails = gFails + 1
         PRINT "FAIL: "; what$
     ENDIF
 ENDSUB
 
-SUB TMRSELF_TICK(args)
+SUB TMRSELF_TICK(args AS VARIANT)
     gTicks = gTicks + 1
     IF gTicks = 1 THEN
         Expect(gShown = 2, "two automations, the cockpit left out")
@@ -153,12 +156,13 @@ SUB TMRSELF_TICK(args)
     ELSEIF gTicks = 3 THEN
         DIM bad$ = FORM.GET(state_labels[1], "TEXT")
         Expect(INSTR(bad$, "failed") >= 0, "a failure is shown")
-        DIM n = LEN(COCKPIT.READ_LOG(gLog$))
+        DIM n AS INTEGER = LEN(COCKPIT.READ_LOG(gLog$))
         Expect(n = 2, "both starts are logged")
         IF gShots$ <> "" THEN
             MKDIR gShots$
             DIM shot$ = PATH.JOIN$(gShots$, "x06_cockpit.png")
-            DIM got = OS.SCREENSHOT(shot$, "client", gTitle$)
+            DIM got AS VARIANT = _
+                OS.SCREENSHOT(shot$, "client", gTitle$)
         ENDIF
         FORM.CLOSE(frm)
     ENDIF

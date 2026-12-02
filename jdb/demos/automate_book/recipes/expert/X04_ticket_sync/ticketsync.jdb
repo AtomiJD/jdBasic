@@ -19,8 +19,8 @@ DIM gLF$ = CHR$(10)
 
 ' A REST session for the tracker: the token as bearer, three tries
 ' with a growing wait on a busy server.
-EXPORT FUNC SESSION(base$, token$)
-    DIM api = REQ.NEW(base$)
+EXPORT FUNC SESSION(base$, token$) AS MAP
+    DIM api AS MAP = REQ.NEW(base$)
     REQ.BEARER(api, token$)
     REQ.TIMEOUT(api, 30)
     REQ.RETRIES(api, 3, 500)
@@ -30,23 +30,24 @@ ENDFUNC
 ' The open tickets of a person as maps with id (text) and title.
 ' A tracker answers in pages (GitLab 20, Jira 50 at a time); the pages
 ' are read until one is short or brings nothing new.
-EXPORT FUNC OPEN_TICKETS(api, user$, per_page = 100)
+EXPORT FUNC OPEN_TICKETS(api AS MAP, user$, _
+    per_page AS DOUBLE = 100) AS ARRAY
     DIM query AS MAP
     query{"assignee"} = user$
     query{"state"} = "open"
     query{"per_page"} = per_page
-    DIM out = []
+    DIM out AS ARRAY = []
     DIM seen AS MAP
-    DIM page = 1
+    DIM page AS INTEGER = 1
     DO
         query{"page"} = page
-        DIM r = REQ.GET(api, "/api/tickets", query)
+        DIM r AS MAP = REQ.GET(api, "/api/tickets", query)
         REQ.RAISE_FOR_STATUS(r)
-        DIM rows = REQ.JSON(r)
-        DIM fresh = 0
-        DIM k = 0
+        DIM rows AS ARRAY = REQ.JSON(r)
+        DIM fresh AS INTEGER = 0
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(rows) - 1
-            DIM t = rows[k]
+            DIM t AS MAP = rows[k]
             DIM id$ = IdText$(t{"id"})
             IF NOT MAP.EXISTS(seen, id$) THEN
                 seen{id$} = TRUE
@@ -66,22 +67,23 @@ ENDFUNC
 ' The tasks of the file whose ticket is not in the open list, asked
 ' one by one: a map of the ids that are really closed. A ticket handed
 ' to someone else is still open and its task stays as it is.
-EXPORT FUNC CLOSED(api, items, tickets)
+EXPORT FUNC CLOSED(api AS MAP, items AS ARRAY, _
+    tickets AS ARRAY) AS MAP
     DIM open AS MAP
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(tickets) - 1
         open{tickets[k]{"id"}} = TRUE
     NEXT k
     DIM out AS MAP
     FOR k = 0 TO LEN(items) - 1
-        DIM item = items[k]
+        DIM item AS MAP = items[k]
         DIM id$ = ""
         IF item{"kind"} = "task" THEN id$ = item{"id"}
-        DIM ask = id$ <> "" ANDALSO id$ <> "new"
+        DIM ask AS BOOLEAN = id$ <> "" ANDALSO id$ <> "new"
         IF ask THEN ask = NOT item{"done"}
         IF ask THEN ask = NOT MAP.EXISTS(open, id$)
         IF ask THEN
-            DIM r = REQ.GET(api, "/api/tickets/" + id$)
+            DIM r AS MAP = REQ.GET(api, "/api/tickets/" + id$)
             IF r{"status"} = 200 THEN
                 DIM state$ = LCASE$("" + REQ.JSON(r){"state"})
                 IF state$ = "closed" THEN out{id$} = TRUE
@@ -91,7 +93,7 @@ EXPORT FUNC CLOSED(api, items, tickets)
     RETURN out
 ENDFUNC
 
-FUNC IdText$(id)
+FUNC IdText$(id AS VARIANT)
     IF TYPEOF(id) = "STRING" THEN RETURN id
     RETURN STR$(INT(id))
 ENDFUNC
@@ -99,15 +101,15 @@ ENDFUNC
 ' Every line of the to-do file as a map: kind is "task" or "text";
 ' a task has done, title and id ("" without a ticket, "new" for one
 ' still to be created).
-EXPORT FUNC PARSE(text$)
-    DIM rows = SPLIT(REPLACE$(text$, CHR$(13), ""), gLF$)
+EXPORT FUNC PARSE(text$) AS ARRAY
+    DIM rows AS ARRAY = SPLIT(REPLACE$(text$, CHR$(13), ""), gLF$)
     IF LEN(rows) > 0 ANDALSO rows[LEN(rows) - 1] = "" THEN
         rows = DROP(-1, rows)
     ENDIF
     RETURN SELECT(LAMBDA row$ -> ParseLine(row$), rows)
 ENDFUNC
 
-FUNC ParseLine(row$)
+FUNC ParseLine(row$) AS MAP
     DIM item AS MAP
     item{"kind"} = "text"
     item{"line"} = row$
@@ -118,7 +120,7 @@ FUNC ParseLine(row$)
     item{"done"} = (head$ = "- [x] ")
     DIM title$ = TRIM$(MID$(s$, 6))
     item{"id"} = ""
-    DIM at = INSTR(title$, "(#")
+    DIM at AS INTEGER = INSTR(title$, "(#")
     IF at >= 0 ANDALSO ENDSWITH(title$, ")") THEN
         item{"id"} = MID$(title$, at + 2, LEN(title$) - at - 3)
         title$ = TRIM$(LEFT$(title$, at))
@@ -128,7 +130,7 @@ FUNC ParseLine(row$)
 ENDFUNC
 
 ' The line of a task as it goes back into the file.
-EXPORT FUNC TASK_LINE$(item)
+EXPORT FUNC TASK_LINE$(item AS MAP)
     IF item{"kind"} <> "task" THEN RETURN item{"line"}
     DIM box$ = "- [ ] "
     IF item{"done"} THEN box$ = "- [x] "
@@ -138,7 +140,7 @@ EXPORT FUNC TASK_LINE$(item)
 ENDFUNC
 
 ' The whole to-do file from its items.
-EXPORT FUNC RENDER$(items)
+EXPORT FUNC RENDER$(items AS ARRAY)
     RETURN JOIN(SELECT(LAMBDA it -> TASK_LINE$(it) + gLF$, items), "")
 ENDFUNC
 
@@ -146,28 +148,29 @@ ENDFUNC
 ' with "remote" (close and create calls for the tracker) and "items"
 ' (the file after the local changes) and "ticked" (tasks ticked
 ' because CLOSED found their ticket closed). Nothing is changed yet.
-EXPORT FUNC PLAN(items, tickets, closed)
-    DIM remote = []
-    DIM ticked = []
-    DIM out = []
+EXPORT FUNC PLAN(items AS ARRAY, tickets AS ARRAY, _
+    closed AS MAP) AS MAP
+    DIM remote AS ARRAY = []
+    DIM ticked AS ARRAY = []
+    DIM out AS ARRAY = []
     DIM known AS MAP
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(tickets) - 1
-        DIM t = tickets[k]
+        DIM t AS MAP = tickets[k]
         DIM tid$ = t{"id"}
         known{tid$} = t{"title"}
     NEXT k
     DIM listed AS MAP
     FOR k = 0 TO LEN(items) - 1
-        DIM item = items[k]
+        DIM item AS MAP = items[k]
         IF item{"kind"} = "task" ANDALSO item{"id"} = "new" THEN
             DIM title$ = item{"title"}
             PUSH(remote, Change("create", "", title$, LEN(out)))
         ELSEIF item{"kind"} = "task" ANDALSO item{"id"} <> "" THEN
             DIM id$ = item{"id"}
             listed{id$} = TRUE
-            DIM is_open = MAP.EXISTS(known, id$)
-            DIM is_closed = MAP.EXISTS(closed, id$)
+            DIM is_open AS BOOLEAN = MAP.EXISTS(known, id$)
+            DIM is_closed AS BOOLEAN = MAP.EXISTS(closed, id$)
             IF item{"done"} ANDALSO is_open THEN
                 DIM done$ = item{"title"}
                 PUSH(remote, Change("close", id$, done$, LEN(out)))
@@ -181,7 +184,7 @@ EXPORT FUNC PLAN(items, tickets, closed)
         PUSH(out, item)
     NEXT k
     FOR k = 0 TO LEN(tickets) - 1
-        DIM fresh = tickets[k]
+        DIM fresh AS MAP = tickets[k]
         DIM fid$ = fresh{"id"}
         IF NOT MAP.EXISTS(listed, fid$) THEN
             DIM task AS MAP
@@ -200,7 +203,7 @@ EXPORT FUNC PLAN(items, tickets, closed)
     RETURN plan
 ENDFUNC
 
-FUNC Change(what$, id$, title$, index)
+FUNC Change(what$, id$, title$, index AS DOUBLE) AS MAP
     DIM c AS MAP
     c{"do"} = what$
     c{"id"} = id$
@@ -211,13 +214,14 @@ ENDFUNC
 
 ' The plan's tracker calls; a created ticket's id goes into its task.
 ' With dry_run nothing is sent. Answers the lines it printed.
-EXPORT FUNC APPLY(plan, api, user$, dry_run)
-    DIM said = []
-    DIM items = plan{"items"}
-    DIM remote = plan{"remote"}
-    DIM k = 0
+EXPORT FUNC APPLY(plan AS MAP, api AS MAP, user$, _
+    dry_run AS BOOLEAN) AS ARRAY
+    DIM said AS ARRAY = []
+    DIM items AS ARRAY = plan{"items"}
+    DIM remote AS ARRAY = plan{"remote"}
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(remote) - 1
-        DIM c = remote[k]
+        DIM c AS MAP = remote[k]
         DIM what$ = c{"do"}
         DIM note$ = what$ + " #" + c{"id"} + " " + c{"title"}
         IF what$ = "create" THEN note$ = "create " + c{"title"}
@@ -233,15 +237,15 @@ EXPORT FUNC APPLY(plan, api, user$, dry_run)
             DIM fields AS MAP
             fields{"title"} = c{"title"}
             fields{"assignee"} = user$
-            DIM r = REQ.POST(api, "/api/tickets", fields)
+            DIM r AS MAP = REQ.POST(api, "/api/tickets", fields)
             REQ.RAISE_FOR_STATUS(r)
-            DIM made = REQ.JSON(r)
-            DIM task = items[c{"index"}]
+            DIM made AS MAP = REQ.JSON(r)
+            DIM task AS MAP = items[c{"index"}]
             task{"id"} = IdText$(made{"id"})
             PUSH(said, note$ + " as #" + task{"id"})
         ENDIF
     NEXT k
-    DIM ticked = plan{"ticked"}
+    DIM ticked AS ARRAY = plan{"ticked"}
     FOR k = 0 TO LEN(ticked) - 1
         DIM mark$ = "tick #" + ticked[k] + ": closed in the tracker"
         IF dry_run THEN mark$ = "would " + mark$

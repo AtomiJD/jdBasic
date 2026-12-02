@@ -18,54 +18,55 @@ DIM gRules AS MAP
 DIM gTemplate$ = ""
 
 ' The ISO week of an instant as "2026-W41".
-EXPORT FUNC WEEK$(t, offset)
-    DIM w = DT.ISOWEEK(t, offset)
+EXPORT FUNC WEEK$(t AS DOUBLE, offset AS DOUBLE)
+    DIM w AS MAP = DT.ISOWEEK(t, offset)
     RETURN STR$(w{"year"}) + "-W" + RIGHT$("0" + STR$(w{"week"}), 2)
 ENDFUNC
 
 ' The minutes after midnight of a time of day such as "17:30".
-EXPORT FUNC MINUTES(hh_mm$)
-    DIM parts = SPLIT(hh_mm$, ":")
+EXPORT FUNC MINUTES(hh_mm$) AS DOUBLE
+    DIM parts AS ARRAY = SPLIT(hh_mm$, ":")
     RETURN VAL(parts[0]) * 60 + VAL(parts[1])
 ENDFUNC
 
 ' TRUE for an instant on a weekend or outside the working hours of
 ' rules ("day_start" and "day_end" in minutes, "offset" in hours).
-EXPORT FUNC OUTSIDE(t, rules)
-    DIM p = DT.PARTS(t, rules{"offset"})
+EXPORT FUNC OUTSIDE(t AS DOUBLE, rules AS MAP) AS BOOLEAN
+    DIM p AS MAP = DT.PARTS(t, rules{"offset"})
     IF p{"weekday"} = 0 ORELSE p{"weekday"} = 6 THEN RETURN TRUE
-    DIM m = p{"hour"} * 60 + p{"minute"}
+    DIM m AS DOUBLE = p{"hour"} * 60 + p{"minute"}
     RETURN m < rules{"day_start"} ORELSE m >= rules{"day_end"}
 ENDFUNC
 
-SUB Add(totals, key$, name$, v)
+SUB Add(totals AS MAP, key$, name$, v AS DOUBLE)
     DIM slot$ = key$ + "|" + name$
-    DIM had = 0.0
+    DIM had AS DOUBLE = 0.0
     IF MAP.EXISTS(totals, slot$) THEN had = totals{slot$}
     totals{slot$} = had + v
 ENDSUB
 
 ' The numbers of one week from the totals, as a map with "week",
 ' "hours", "late_hours", "meeting_hours", "mails" and "late_mails".
-EXPORT FUNC WEEK_OF(totals, key$)
+EXPORT FUNC WEEK_OF(totals AS MAP, key$) AS MAP
     DIM w AS MAP
     w{"week"} = key$
-    DIM names = ["hours", "late_hours", "meeting_hours", "mails", _
-        "late_mails"]
-    DIM k = 0
+    DIM names AS ARRAY = ["hours", "late_hours", "meeting_hours", _
+        "mails", "late_mails"]
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM name$ = names[k]
         DIM slot$ = key$ + "|" + name$
-        DIM v = 0.0
+        DIM v AS DOUBLE = 0.0
         IF MAP.EXISTS(totals, slot$) THEN v = totals{slot$}
         w{name$} = v
     NEXT k
     RETURN w
 ENDFUNC
 
-SUB AddWork(totals, t_from, t_to, rules)
-    DIM quarter = 900
-    DIM t = t_from
+SUB AddWork(totals AS MAP, t_from AS DOUBLE, t_to AS DOUBLE, _
+    rules AS MAP)
+    DIM quarter AS INTEGER = 900
+    DIM t AS DOUBLE = t_from
     DO WHILE t < t_to
         DIM key$ = WEEK$(t, rules{"offset"})
         Add(totals, key$, "hours", 0.25)
@@ -79,18 +80,19 @@ ENDSUB
 ' Adds the work of a time log (time,event,project) to totals, a map of
 ' numbers per week, counted in quarter hours. A block still open runs
 ' until now.
-EXPORT SUB ADD_LOG(totals, log_path$, rules, now)
+EXPORT SUB ADD_LOG(totals AS MAP, log_path$, rules AS MAP, _
+    now AS DOUBLE)
     IF NOT FILE.EXISTS(log_path$) THEN RETURN
-    DIM kinds = ["STRING", "STRING", "STRING"]
-    DIM rows = WORKCONF.READ_CSV(log_path$, ",", TRUE, kinds)
-    DIM offset = rules{"offset"}
-    DIM open = -1.0
-    DIM k = 0
+    DIM kinds AS ARRAY = ["STRING", "STRING", "STRING"]
+    DIM rows AS ARRAY = WORKCONF.READ_CSV(log_path$, ",", TRUE, kinds)
+    DIM offset AS DOUBLE = rules{"offset"}
+    DIM open AS DOUBLE = -1.0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rows) - 1
-        DIM r = rows[k]
+        DIM r AS ARRAY = rows[k]
         DIM when$ = r[0]
         DIM what$ = r[1]
-        DIM t = DT.PARSE(when$, offset)
+        DIM t AS DOUBLE = DT.PARSE(when$, offset)
         IF open >= 0 THEN AddWork(totals, open, t, rules)
         open = -1.0
         IF what$ = "start" THEN open = t
@@ -100,16 +102,17 @@ ENDSUB
 
 ' Adds the hours of the calendar's meetings between two instants; days
 ' blocked whole are left out.
-EXPORT SUB ADD_MEETINGS(totals, ics_path$, rules, t_from, t_to)
+EXPORT SUB ADD_MEETINGS(totals AS MAP, ics_path$, rules AS MAP, _
+    t_from AS DOUBLE, t_to AS DOUBLE)
     IF NOT FILE.EXISTS(ics_path$) THEN RETURN
-    DIM cal = ICAL.PARSEFILE(ics_path$)
-    DIM frame = ICAL.EXPAND(cal, t_from, t_to)
-    DIM k = 0
+    DIM cal AS DOUBLE = ICAL.PARSEFILE(ics_path$)
+    DIM frame AS MAP = ICAL.EXPAND(cal, t_from, t_to)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO DF.NROWS(frame) - 1
-        DIM r = DF.ROW(frame, k)
+        DIM r AS MAP = DF.ROW(frame, k)
         IF NOT ICAL.ALLDAY(cal, r{"event"}) THEN
             DIM key$ = WEEK$(r{"start"}, rules{"offset"})
-            DIM h = (r{"end"} - r{"start"}) / 3600
+            DIM h AS DOUBLE = (r{"end"} - r{"start"}) / 3600
             Add(totals, key$, "meeting_hours", h)
         ENDIF
     NEXT k
@@ -119,19 +122,19 @@ ENDSUB
 ' time in its Date line, or of its file when it has none. A mail a
 ' recipe sent on its own, marked X-AutomateWork: alert, is left out:
 ' an alert at three in the morning is no late work of yours.
-EXPORT SUB ADD_MAILS(totals, folder$, rules)
+EXPORT SUB ADD_MAILS(totals AS MAP, folder$, rules AS MAP)
     IF NOT FILE.ISDIR(folder$) THEN RETURN
-    DIM names = FILE.LIST(PATH.JOIN$(folder$, "*.eml"))
-    DIM k = 0
+    DIM names AS ARRAY = FILE.LIST(PATH.JOIN$(folder$, "*.eml"))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM path$ = PATH.JOIN$(folder$, names[k])
-        DIM mail = MAIL.PARSEFILE(path$)
+        DIM mail AS MAP = MAIL.PARSEFILE(path$)
         IF MAIL.HEADERVALUE$(mail, "X-AutomateWork") = "alert" THEN
             CONTINUEFOR
         ENDIF
-        DIM t = DT.PARSE(mail{"date"})
+        DIM t AS VARIANT = DT.PARSE(mail{"date"})
         IF TYPEOF(t) = "NONE" THEN
-            DIM info = FILE.STAT(path$)
+            DIM info AS MAP = FILE.STAT(path$)
             t = DT.PARSE(info{"mtime"}, rules{"offset"})
         ENDIF
         DIM key$ = WEEK$(t, rules{"offset"})
@@ -142,54 +145,55 @@ ENDSUB
 
 ' The score of one week and its parts: a map with "score" (0 to 100)
 ' and "parts", one [reason, points lost] per rule that cost points.
-EXPORT FUNC SCORE(w, rules)
-    DIM parts = []
-    DIM over = w{"hours"} - rules{"target_hours"}
+EXPORT FUNC SCORE(w AS MAP, rules AS MAP) AS MAP
+    DIM parts AS ARRAY = []
+    DIM over AS DOUBLE = w{"hours"} - rules{"target_hours"}
     IF over > 0 THEN
         PUSH(parts, ["overtime", over * rules{"weight_overtime"}])
     ENDIF
     IF w{"hours"} > 0 THEN
-        DIM share = w{"meeting_hours"} / w{"hours"} * 100
-        DIM above = share - rules{"meeting_share"}
+        DIM share AS DOUBLE = w{"meeting_hours"} / w{"hours"} * 100
+        DIM above AS DOUBLE = share - rules{"meeting_share"}
         IF above > 0 THEN
-            DIM busy = above * rules{"weight_meetings"}
+            DIM busy AS DOUBLE = above * rules{"weight_meetings"}
             PUSH(parts, ["meetings", busy])
         ENDIF
     ENDIF
     IF w{"late_hours"} > 0 THEN
-        DIM late = w{"late_hours"} * rules{"weight_late"}
+        DIM late AS DOUBLE = w{"late_hours"} * rules{"weight_late"}
         PUSH(parts, ["outside working hours", late])
     ENDIF
     IF w{"late_mails"} > 0 THEN
-        DIM mails = w{"late_mails"} * rules{"weight_mail"}
+        DIM mails AS DOUBLE = w{"late_mails"} * rules{"weight_mail"}
         PUSH(parts, ["late mails", mails])
     ENDIF
-    DIM lost = SUM(SELECT(LAMBDA p -> p[1], parts))
-    DIM score = ROUND(100 - lost)
+    DIM lost AS DOUBLE = SUM(SELECT(LAMBDA p -> p[1], parts))
+    DIM score AS DOUBLE = ROUND(100 - lost)
     IF score < 0 THEN score = 0
     RETURN {"score": score, "parts": parts}
 ENDFUNC
 
 ' The last n weeks up to the week of now, oldest first, each with the
 ' numbers of the sources ("log", "calendar", "outbox") and its score.
-EXPORT FUNC WEEKS(sources, rules, now, n)
-    DIM offset = rules{"offset"}
-    DIM this_week = DT.STARTOF(now, "week", offset)
-    DIM first = DT.ADD(this_week, "-" + STR$((n - 1) * 7) + " days", _
-        offset)
+EXPORT FUNC WEEKS(sources AS MAP, rules AS MAP, now AS DOUBLE, _
+    n AS DOUBLE) AS ARRAY
+    DIM offset AS DOUBLE = rules{"offset"}
+    DIM this_week AS DOUBLE = DT.STARTOF(now, "week", offset)
+    DIM first AS DOUBLE = DT.ADD(this_week, _
+        "-" + STR$((n - 1) * 7) + " days", offset)
     DIM totals AS MAP
     ADD_LOG(totals, sources{"log"}, rules, now)
     ADD_MEETINGS(totals, sources{"calendar"}, rules, first, now)
     DIM box$ = sources{"outbox"}
     ADD_MAILS(totals, box$, rules)
     ADD_MAILS(totals, PATH.JOIN$(box$, "sent"), rules)
-    DIM out = []
-    DIM k = 0
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO n - 1
-        DIM t = DT.ADD(first, STR$(k * 7) + " days", offset)
+        DIM t AS DOUBLE = DT.ADD(first, STR$(k * 7) + " days", offset)
         DIM key$ = WEEK$(t, offset)
-        DIM w = WEEK_OF(totals, key$)
-        DIM s = SCORE(w, rules)
+        DIM w AS MAP = WEEK_OF(totals, key$)
+        DIM s AS MAP = SCORE(w, rules)
         w{"score"} = s{"score"}
         w{"parts"} = s{"parts"}
         w{"monday"} = DT.FMT$(t, "%Y-%m-%d", offset)
@@ -199,10 +203,11 @@ EXPORT FUNC WEEKS(sources, rules, now, n)
 ENDFUNC
 
 ' The scores of the weeks as a line chart, SVG markup.
-EXPORT FUNC CHART$(weeks)
-    DIM labels = SELECT(LAMBDA w -> MID$(w{"week"}, 5, 4), weeks)
-    DIM values = SELECT(LAMBDA w -> w{"score"}, weeks)
-    DIM c = SVG.CHART("line", 560, 260)
+EXPORT FUNC CHART$(weeks AS ARRAY)
+    DIM labels AS ARRAY = _
+        SELECT(LAMBDA w -> MID$(w{"week"}, 5, 4), weeks)
+    DIM values AS ARRAY = SELECT(LAMBDA w -> w{"score"}, weeks)
+    DIM c AS DOUBLE = SVG.CHART("line", 560, 260)
     SVG.SETOPT(c, "theme", "light")
     SVG.SETOPT(c, "legend", "none")
     SVG.SETOPT(c, "values", 1)
@@ -214,21 +219,22 @@ EXPORT FUNC CHART$(weeks)
 ENDFUNC
 
 ' Minutes after midnight as a time of day such as "08:30".
-EXPORT FUNC CLOCK$(minutes)
+EXPORT FUNC CLOCK$(minutes AS DOUBLE)
     DIM h$ = RIGHT$("0" + STR$(INT(minutes / 60)), 2)
     RETURN h$ + ":" + RIGHT$("0" + STR$(minutes MOD 60), 2)
 ENDFUNC
 
-FUNC One$(v)
+FUNC One$(v AS DOUBLE)
     RETURN STR$(ROUND(v * 10) / 10)
 ENDFUNC
 
 ' The page: this week's score and its parts, the trend and the rules.
-EXPORT FUNC PAGE$(weeks, rules, template$)
-    DIM now_w = weeks[LEN(weeks) - 1]
-    DIM lost = SELECT(LAMBDA p -> _
+EXPORT FUNC PAGE$(weeks AS ARRAY, rules AS MAP, template$)
+    DIM now_w AS MAP = weeks[LEN(weeks) - 1]
+    DIM lost AS ARRAY = SELECT(LAMBDA p -> _
         {"why": p[0], "points": One$(p[1])}, now_w{"parts"})
-    DIM model = {"week": now_w{"week"}, "score": now_w{"score"}}
+    DIM model AS MAP = _
+        {"week": now_w{"week"}, "score": now_w{"score"}}
     model{"hours"} = One$(now_w{"hours"})
     model{"meeting_hours"} = One$(now_w{"meeting_hours"})
     model{"late_hours"} = One$(now_w{"late_hours"})
@@ -241,18 +247,19 @@ EXPORT FUNC PAGE$(weeks, rules, template$)
     RETURN TMPL.RENDER$(template$, model)
 ENDFUNC
 
-FUNC ShowPage(request)
-    DIM weeks = WEEKS(gSources, gRules, DT.NOW(), gRules{"weeks"})
+FUNC ShowPage(request AS MAP) AS STRING
+    DIM weeks AS ARRAY = _
+        WEEKS(gSources, gRules, DT.NOW(), gRules{"weeks"})
     RETURN PAGE$(weeks, gRules, gTemplate$)
 ENDFUNC
 
-FUNC ShowData(request)
-    DIM n = gRules{"weeks"}
+FUNC ShowData(request AS MAP) AS MAP
+    DIM n AS DOUBLE = gRules{"weeks"}
     RETURN {"weeks": WEEKS(gSources, gRules, DT.NOW(), n)}
 ENDFUNC
 
 ' Registers the page at / and the numbers at /data.json.
-EXPORT SUB MOUNT(sources, rules, template$)
+EXPORT SUB MOUNT(sources AS MAP, rules AS MAP, template$)
     gSources = sources
     gRules = rules
     gTemplate$ = template$

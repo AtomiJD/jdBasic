@@ -16,11 +16,11 @@ EXPORT MODULE HEALTH
 IMPORT SCHED, METRICS, MAIL, RETRY, DT
 
 ' Local time text of a moment.
-FUNC Clock$(t, offset)
+FUNC Clock$(t AS DOUBLE, offset AS DOUBLE)
     RETURN LEFT$(REPLACE$(DT.ISO$(t, offset), "T", " "), 16)
 ENDFUNC
 
-SUB Add(out, key$, kind$, text$)
+SUB Add(out AS ARRAY, key$, kind$, text$)
     DIM p AS MAP
     p{"key"} = key$
     p{"kind"} = kind$
@@ -29,7 +29,7 @@ SUB Add(out, key$, kind$, text$)
 ENDSUB
 
 ' A server that never marked its lock (beat -1) or not for too long.
-SUB ServerProblems(out, beat, minutes)
+SUB ServerProblems(out AS ARRAY, beat AS DOUBLE, minutes AS DOUBLE)
     IF beat < 0 THEN
         Add(out, "server", "server", "The job server is not running.")
     ELSEIF beat > minutes * 60 THEN
@@ -41,7 +41,8 @@ ENDSUB
 
 ' A job whose last run failed, or that missed a run time by more than
 ' late_s seconds.
-SUB JobProblems(out, job, rec, now, offset, late_s)
+SUB JobProblems(out AS ARRAY, job AS MAP, rec AS MAP, now AS DOUBLE, _
+    offset AS DOUBLE, late_s AS DOUBLE)
     DIM name$ = job{"name"}
     IF MAP.EXISTS(rec, "last_ok") THEN
         IF NOT rec{"last_ok"} THEN
@@ -53,7 +54,8 @@ SUB JobProblems(out, job, rec, now, offset, late_s)
             Add(out, "failed:" + name$, "failed", t$)
         ENDIF
     ENDIF
-    DIM expected = SCHED.PREVRUN(job{"when"}, now - late_s, offset)
+    DIM expected AS DOUBLE = _
+        SCHED.PREVRUN(job{"when"}, now - late_s, offset)
     IF rec{"last_due"} < expected THEN
         DIM at$ = Clock$(expected, offset)
         DIM late$ = name$ + " was due at " + at$ + " and has not run."
@@ -65,24 +67,25 @@ ENDSUB
 ' "heartbeat" (the age of the server's lock mark in seconds, -1 for
 ' none), "server_minutes", "late_minutes", "outbox" (a list of maps
 ' with "name" and "hours") and "outbox_hours".
-EXPORT FUNC CHECK(jobs, state, now, offset, facts)
-    DIM out = []
+EXPORT FUNC CHECK(jobs AS ARRAY, state AS MAP, now AS DOUBLE, _
+    offset AS DOUBLE, facts AS MAP) AS ARRAY
+    DIM out AS ARRAY = []
     IF LEN(jobs) > 0 THEN
-        DIM beat = facts{"heartbeat"}
+        DIM beat AS DOUBLE = facts{"heartbeat"}
         ServerProblems(out, beat, facts{"server_minutes"})
     ENDIF
-    DIM late_s = facts{"late_minutes"} * 60
-    DIM k = 0
+    DIM late_s AS DOUBLE = facts{"late_minutes"} * 60
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(jobs) - 1
-        DIM job = jobs[k]
+        DIM job AS MAP = jobs[k]
         DIM name$ = job{"name"}
         IF job{"enabled"} ANDALSO MAP.EXISTS(state, name$) THEN
             JobProblems(out, job, state{name$}, now, offset, late_s)
         ENDIF
     NEXT k
-    DIM box = facts{"outbox"}
+    DIM box AS ARRAY = facts{"outbox"}
     FOR k = 0 TO LEN(box) - 1
-        DIM item = box[k]
+        DIM item AS MAP = box[k]
         IF item{"hours"} > facts{"outbox_hours"} THEN
             DIM file$ = item{"name"}
             DIM h$ = STR$(INT(item{"hours"}))
@@ -97,12 +100,13 @@ ENDFUNC
 ' key to the time the alert was first seen and its text: "new"
 ' problems, "resolved" ones as maps with key and text, and "open",
 ' the alerts to keep for the next run.
-EXPORT FUNC DIFF(alerts, problems, now)
+EXPORT FUNC DIFF(alerts AS MAP, problems AS ARRAY, _
+    now AS DOUBLE) AS MAP
     DIM open AS MAP
-    DIM fresh = []
-    DIM k = 0
+    DIM fresh AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(problems) - 1
-        DIM p = problems[k]
+        DIM p AS MAP = problems[k]
         DIM key$ = p{"key"}
         DIM entry AS MAP
         entry{"text"} = p{"text"}
@@ -114,9 +118,9 @@ EXPORT FUNC DIFF(alerts, problems, now)
         ENDIF
         open{key$} = entry
     NEXT k
-    DIM over = FILTER(LAMBDA USE(open) k$ -> _
+    DIM over AS ARRAY = FILTER(LAMBDA USE(open) k$ -> _
         NOT MAP.EXISTS(open, k$), MAP.KEYS(alerts))
-    DIM gone = SELECT(LAMBDA USE(alerts) k$ -> _
+    DIM gone AS ARRAY = SELECT(LAMBDA USE(alerts) k$ -> _
         {"key": k$, "text": alerts{k$}{"text"}}, over)
     DIM out AS MAP
     out{"new"} = fresh
@@ -127,16 +131,16 @@ ENDFUNC
 
 ' The alert as text: new problems, the ones that are over, and every
 ' one that is still open.
-EXPORT FUNC TEXT$(change)
-    DIM lines = []
-    DIM fresh = change{"new"}
-    DIM gone = change{"resolved"}
+EXPORT FUNC TEXT$(change AS MAP)
+    DIM lines AS ARRAY = []
+    DIM fresh AS ARRAY = change{"new"}
+    DIM gone AS ARRAY = change{"resolved"}
     IF LEN(fresh) > 0 THEN PUSH(lines, "New problems:")
     lines = APPEND(lines, SELECT(LAMBDA p -> "  " + p{"text"}, fresh))
     IF LEN(gone) > 0 THEN PUSH(lines, "Over now:")
     lines = APPEND(lines, SELECT(LAMBDA g -> "  " + g{"text"}, gone))
-    DIM open = change{"open"}
-    DIM keys = SORT(MAP.KEYS(open))
+    DIM open AS MAP = change{"open"}
+    DIM keys AS ARRAY = SORT(MAP.KEYS(open))
     PUSH(lines, "Still open: " + STR$(LEN(keys)))
     lines = APPEND(lines, SELECT(LAMBDA USE(open) k$ -> _
         "  " + open{k$}{"text"}, keys))
@@ -146,10 +150,10 @@ ENDFUNC
 ' The subject of the alert mail: the new problems first; without new
 ' ones, what is over and what is still open; "all clear" only when
 ' nothing is open any more.
-EXPORT FUNC SUBJECT$(change)
-    DIM n = LEN(change{"new"})
-    DIM still = LEN(MAP.KEYS(change{"open"}))
-    DIM over = LEN(change{"resolved"})
+EXPORT FUNC SUBJECT$(change AS MAP)
+    DIM n AS INTEGER = LEN(change{"new"})
+    DIM still AS INTEGER = LEN(MAP.KEYS(change{"open"}))
+    DIM over AS INTEGER = LEN(change{"resolved"})
     DIM head$ = "AutomateWork: "
     IF n = 1 THEN RETURN head$ + "1 new problem"
     IF n > 1 THEN RETURN head$ + STR$(n) + " new problems"
@@ -159,15 +163,15 @@ EXPORT FUNC SUBJECT$(change)
 ENDFUNC
 
 ' The alert mail.
-EXPORT FUNC MESSAGE(from$, to$, change)
+EXPORT FUNC MESSAGE(from$, to$, change AS MAP) AS MAP
     DIM subject$ = SUBJECT$(change)
-    DIM msg = MAIL.MESSAGE(from$, to$, subject$)
+    DIM msg AS MAP = MAIL.MESSAGE(from$, to$, subject$)
     MAIL.HEADER(msg, "X-AutomateWork", "alert")
     MAIL.PLAIN(msg, TEXT$(change))
     RETURN msg
 ENDFUNC
 
-FUNC Gauge(name$, doc$, by_job)
+FUNC Gauge(name$, doc$, by_job AS BOOLEAN) AS DOUBLE
     DIM full$ = "automatework_" + name$
     IF by_job THEN RETURN METRICS.NEWGAUGE(full$, doc$, ["job"])
     RETURN METRICS.NEWGAUGE(full$, doc$)
@@ -175,23 +179,27 @@ ENDFUNC
 
 ' The state of the jobs in the text format of Prometheus, for a
 ' monitoring system that reads files.
-EXPORT FUNC METRICS_TEXT$(jobs, state, problems, heartbeat)
+EXPORT FUNC METRICS_TEXT$(jobs AS ARRAY, state AS MAP, _
+    problems AS ARRAY, heartbeat AS DOUBLE)
     METRICS.RESET()
-    DIM ok_g = Gauge("job_ok", "1 when the last run worked.", TRUE)
-    DIM runs_g = Gauge("job_runs", "Runs of the job.", TRUE)
-    DIM fails_g = Gauge("job_fails", "Failed runs of the job.", TRUE)
+    DIM ok_g AS DOUBLE = _
+        Gauge("job_ok", "1 when the last run worked.", TRUE)
+    DIM runs_g AS DOUBLE = Gauge("job_runs", "Runs of the job.", TRUE)
+    DIM fails_g AS DOUBLE = _
+        Gauge("job_fails", "Failed runs of the job.", TRUE)
     DIM won$ = "job_last_success_seconds"
-    DIM won_g = Gauge(won$, "Last run that worked.", TRUE)
+    DIM won_g AS DOUBLE = Gauge(won$, "Last run that worked.", TRUE)
     DIM beat$ = "server_heartbeat_age_seconds"
-    DIM beat_g = Gauge(beat$, "Age of the lock mark.", FALSE)
-    DIM prob_g = Gauge("problems", "Problems found.", FALSE)
-    DIM k = 0
+    DIM beat_g AS DOUBLE = _
+        Gauge(beat$, "Age of the lock mark.", FALSE)
+    DIM prob_g AS DOUBLE = Gauge("problems", "Problems found.", FALSE)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(jobs) - 1
-        DIM job = jobs[k]
+        DIM job AS MAP = jobs[k]
         DIM name$ = job{"name"}
         IF MAP.EXISTS(state, name$) THEN
-            DIM rec = state{name$}
-            DIM ok = 1
+            DIM rec AS MAP = state{name$}
+            DIM ok AS INTEGER = 1
             IF MAP.EXISTS(rec, "last_ok") THEN
                 IF NOT rec{"last_ok"} THEN ok = 0
             ENDIF
@@ -207,8 +215,8 @@ EXPORT FUNC METRICS_TEXT$(jobs, state, problems, heartbeat)
 ENDFUNC
 
 ' Sends one mail; a failed delivery is an error.
-FUNC SendOnce(job)
-    DIM r = MAIL.SEND(job{"msg"}, job{"server"})
+FUNC SendOnce(job AS MAP) AS VARIANT
+    DIM r AS MAP = MAIL.SEND(job{"msg"}, job{"server"})
     DIM said$ = TRIM$(r{"output"})
     DIM code$ = STR$(r{"exit_code"})
     IF NOT r{"ok"} THEN THROW "curl " + code$ + ": " + said$
@@ -216,7 +224,8 @@ FUNC SendOnce(job)
 ENDFUNC
 
 ' Sends the alert with retries; answers the report of RETRY.ATTEMPT.
-EXPORT FUNC SEND(msg, server, attempts, delay_ms)
+EXPORT FUNC SEND(msg AS MAP, server AS MAP, attempts AS DOUBLE, _
+    delay_ms AS DOUBLE) AS MAP
     DIM job AS MAP
     job{"msg"} = msg
     job{"server"} = server

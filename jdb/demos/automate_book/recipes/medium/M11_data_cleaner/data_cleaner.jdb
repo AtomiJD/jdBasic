@@ -8,13 +8,13 @@
 
 IMPORT WORKCONF, CLEANER
 
-DIM cfg = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
+DIM cfg AS MAP = WORKCONF.SETTINGS(WORKCONF.CONFIG_PATH$())
 DIM key$ = "data_cleaner."
 DIM input$ = WORKCONF.FOLDER$(cfg, key$ + "input", "")
 DIM output$ = WORKCONF.FOLDER$(cfg, key$ + "output", "")
 DIM sep$ = WORKCONF.VALUE(cfg, key$ + "separator", ";")
 DIM name_col$ = WORKCONF.VALUE(cfg, key$ + "name_column", "")
-DIM cutoff = WORKCONF.VALUE(cfg, key$ + "similar", 85)
+DIM cutoff AS DOUBLE = WORKCONF.VALUE(cfg, key$ + "similar", 85)
 DIM opts AS MAP
 opts{"day_first"} = WORKCONF.VALUE(cfg, key$ + "day_first", TRUE)
 opts{"decimal"} = WORKCONF.VALUE(cfg, key$ + "decimal", "auto")
@@ -24,18 +24,18 @@ IF output$ = "" THEN
     output$ = LEFT$(input$, LEN(input$) - LEN(ext$)) + "_clean.xlsx"
 ENDIF
 
-DIM rows = CLEANER.READ_TABLE(input$, sep$)
-DIM guessed = CLEANER.GUESS_KINDS(rows[0])
-DIM spec = CLEANER.CHECK_KINDS(rows, guessed, opts)
-DIM given = WORKCONF.VALUE(cfg, key$ + "columns", spec)
-DIM cols = MAP.KEYS(given)
-DIM k = 0
+DIM rows AS ARRAY = CLEANER.READ_TABLE(input$, sep$)
+DIM guessed AS MAP = CLEANER.GUESS_KINDS(rows[0])
+DIM spec AS MAP = CLEANER.CHECK_KINDS(rows, guessed, opts)
+DIM given AS MAP = WORKCONF.VALUE(cfg, key$ + "columns", spec)
+DIM cols AS ARRAY = MAP.KEYS(given)
+DIM k AS INTEGER = 0
 FOR k = 0 TO LEN(cols) - 1
     DIM col$ = cols[k]
     spec{col$} = given{col$}
 NEXT k
-DIM result = CLEANER.CLEAN(rows, spec, opts)
-DIM similar = []
+DIM result AS MAP = CLEANER.CLEAN(rows, spec, opts)
+DIM similar AS ARRAY = []
 IF name_col$ <> "" THEN
     similar = CLEANER.SIMILAR(result{"rows"}, name_col$, cutoff)
 ENDIF
@@ -43,15 +43,15 @@ ENDIF
 PRINT "Rows read: "; LEN(rows) - 1
 PRINT "Cells changed: "; result{"changed"}
 PRINT "Repeated rows dropped: "; result{"duplicates"}
-DIM problems = result{"problems"}
+DIM problems AS ARRAY = result{"problems"}
 PRINT "Problems: "; LEN(problems)
 FOR k = 0 TO LEN(problems) - 1
-    DIM p = problems[k]
+    DIM p AS ARRAY = problems[k]
     PRINT "  row "; p[0]; ", "; p[1]; ": "; p[3]; " ("; p[2]; ")"
 NEXT k
 PRINT "Names that look alike: "; LEN(similar)
 FOR k = 0 TO LEN(similar) - 1
-    DIM s = similar[k]
+    DIM s AS ARRAY = similar[k]
     PRINT "  "; s[0]; " / "; s[1]; " ("; s[2]; ")"
 NEXT k
 IF NOT WORKCONF.FLAG("dry-run") THEN

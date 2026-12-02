@@ -19,30 +19,30 @@ EXPORT MODULE JOBSTATE
 IMPORT WORKCONF, CONF, SCHED
 
 ' The folder of the state file, the log and the lock.
-EXPORT FUNC FOLDER$(cfg)
+EXPORT FUNC FOLDER$(cfg AS MAP)
     DIM home$ = "~/Documents/AutomateWork/logs"
     RETURN WORKCONF.FOLDER$(cfg, "job_server.folder", home$)
 ENDFUNC
 
-EXPORT FUNC JOBS_PATH$(cfg)
+EXPORT FUNC JOBS_PATH$(cfg AS MAP)
     DIM home$ = "~/Documents/AutomateWork/config/jobs.toml"
     RETURN WORKCONF.FOLDER$(cfg, "job_server.jobs", home$)
 ENDFUNC
 
-EXPORT FUNC STATE_PATH$(cfg)
+EXPORT FUNC STATE_PATH$(cfg AS MAP)
     RETURN PATH.JOIN$(FOLDER$(cfg), "job_state.json")
 ENDFUNC
 
-EXPORT FUNC LOG_PATH$(cfg)
+EXPORT FUNC LOG_PATH$(cfg AS VARIANT)
     RETURN PATH.JOIN$(FOLDER$(cfg), "job_server.log")
 ENDFUNC
 
-EXPORT FUNC LOCK_PATH$(cfg)
+EXPORT FUNC LOCK_PATH$(cfg AS MAP)
     RETURN PATH.JOIN$(FOLDER$(cfg), "job_server.lock")
 ENDFUNC
 
 ' A setting of a job, or the default.
-FUNC Field(job, name$, fallback)
+FUNC Field(job AS MAP, name$, fallback AS VARIANT) AS VARIANT
     IF MAP.EXISTS(job, name$) THEN RETURN job{name$}
     RETURN fallback
 ENDFUNC
@@ -51,17 +51,17 @@ ENDFUNC
 ' when, program or command, args, attempts, retry_seconds, catch_up
 ' and enabled.
 ' A file with mistakes is an error that lists all of them.
-EXPORT FUNC JOBS(path$)
+EXPORT FUNC JOBS(path$) AS ARRAY
     IF NOT FILE.EXISTS(path$) THEN THROW "No jobs file at " + path$
-    DIM raw = CONF.TOML(path$)
-    DIM list = []
+    DIM raw AS MAP = CONF.TOML(path$)
+    DIM list AS ARRAY = []
     IF MAP.EXISTS(raw, "job") THEN list = raw{"job"}
-    DIM out = []
-    DIM problems = []
+    DIM out AS ARRAY = []
+    DIM problems AS ARRAY = []
     DIM seen AS MAP
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(list) - 1
-        DIM j = list[k]
+        DIM j AS MAP = list[k]
         DIM job AS MAP
         DIM name$ = Field(j, "name", "")
         DIM when$ = Field(j, "when", "")
@@ -101,7 +101,7 @@ EXPORT FUNC JOBS(path$)
 ENDFUNC
 
 ' The state of all jobs; an empty map when there is no state file yet.
-EXPORT FUNC READ(path$)
+EXPORT FUNC READ(path$) AS MAP
     DIM empty AS MAP
     IF NOT FILE.EXISTS(path$) THEN RETURN empty
     DIM text$ = TXTREADER$(path$)
@@ -111,7 +111,7 @@ ENDFUNC
 
 ' Writes the state through a temporary file, so a reader never sees
 ' half of it.
-EXPORT SUB WRITE(path$, state)
+EXPORT SUB WRITE(path$, state AS MAP)
     MKDIR PATH.DIRNAME$(path$)
     DIM tmp$ = path$ + ".tmp"
     TXTWRITER tmp$, JSON.STRINGIFY$(state)
@@ -120,8 +120,8 @@ ENDSUB
 
 ' The age in seconds of the server's last mark in the lock file at
 ' now, or -1 when there is no lock file.
-EXPORT FUNC HEARTBEAT_AGE(lock_path$, now)
+EXPORT FUNC HEARTBEAT_AGE(lock_path$, now AS DOUBLE) AS DOUBLE
     IF NOT FILE.EXISTS(lock_path$) THEN RETURN -1
-    DIM t = VAL(TRIM$(TXTREADER$(lock_path$)))
+    DIM t AS DOUBLE = VAL(TRIM$(TXTREADER$(lock_path$)))
     RETURN now - t
 ENDFUNC

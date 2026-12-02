@@ -28,10 +28,10 @@ DIM gMarks2$ = LEFT$(CHR$(8256), 2)
 ' internal Exchange one (/o=exchangelabs/...): from the user, else
 ' from the group or list, else from its SMTP property; "" when
 ' none of them has one, so no internal address reaches a mail.
-FUNC SmtpOf$(entry)
+FUNC SmtpOf$(entry AS VARIANT)
     DIM addr$ = ""
     TRY
-        DIM user = entry.GetExchangeUser()
+        DIM user AS VARIANT = entry.GetExchangeUser()
         IF TYPEOF(user) <> "NONE" THEN
             addr$ = "" + user.PrimarySmtpAddress
             RELEASEOBJECT(user)
@@ -41,7 +41,7 @@ FUNC SmtpOf$(entry)
     ENDTRY
     IF INSTR(addr$, "@") > 0 THEN RETURN addr$
     TRY
-        DIM group = entry.GetExchangeDistributionList()
+        DIM group AS VARIANT = entry.GetExchangeDistributionList()
         IF TYPEOF(group) <> "NONE" THEN
             addr$ = "" + group.PrimarySmtpAddress
             RELEASEOBJECT(group)
@@ -51,7 +51,7 @@ FUNC SmtpOf$(entry)
     ENDTRY
     IF INSTR(addr$, "@") > 0 THEN RETURN addr$
     TRY
-        DIM props = entry.PropertyAccessor
+        DIM props AS VARIANT = entry.PropertyAccessor
         addr$ = "" + props.GetProperty(gSmtp$)
         RELEASEOBJECT(props)
     CATCH
@@ -63,10 +63,10 @@ ENDFUNC
 
 ' The SMTP address of a recipient, or of a mail's sender when
 ' sender is TRUE; "" when Outlook cannot give its address entry.
-FUNC EntrySmtp$(holder, sender)
+FUNC EntrySmtp$(holder AS VARIANT, sender AS VARIANT)
     DIM addr$ = ""
     TRY
-        DIM entry = NONE
+        DIM entry AS VARIANT = NONE
         IF sender THEN
             entry = holder.Sender
         ELSE
@@ -86,20 +86,21 @@ ENDFUNC
 ' from t_from to t_to, repeating ones included, in order of start:
 ' maps with title, start, end, location, all_day and people (maps
 ' with name and mail). Outlook is only read.
-EXPORT FUNC EVENTS(ol, t_from, t_to)
+EXPORT FUNC EVENTS(ol AS VARIANT, t_from AS VARIANT, _
+    t_to AS VARIANT) AS VARIANT
     DIM pattern$ = OFFICEKIT.SHORT_DATE$()
     DIM q$ = "[Start] < '" + OFFICEKIT.LOCAL_DATE$(t_to, pattern$)
     q$ = q$ + "' AND [End] > '"
     q$ = q$ + OFFICEKIT.LOCAL_DATE$(t_from, pattern$) + "'"
-    DIM ns = ol.GetNamespace("MAPI")
-    DIM folder = ns.GetDefaultFolder(OL_CALENDAR)
-    DIM items = folder.Items
+    DIM ns AS VARIANT = ol.GetNamespace("MAPI")
+    DIM folder AS VARIANT = ns.GetDefaultFolder(OL_CALENDAR)
+    DIM items AS VARIANT = folder.Items
     items.Sort("[Start]")
     items.IncludeRecurrences = TRUE
-    DIM found = items.Restrict(q$)
-    DIM out = []
-    DIM it = found.GetFirst()
-    DIM n = 0
+    DIM found AS VARIANT = items.Restrict(q$)
+    DIM out AS ARRAY = []
+    DIM it AS VARIANT = found.GetFirst()
+    DIM n AS INTEGER = 0
     FOR n = 1 TO MOST_ITEMS
         IF TYPEOF(it) = "NONE" THEN EXITFOR
         DIM ev AS MAP
@@ -108,17 +109,17 @@ EXPORT FUNC EVENTS(ol, t_from, t_to)
         ev{"end"} = OFFICEKIT.PARSE_DATE(it.End, pattern$)
         ev{"location"} = "" + it.Location
         ev{"all_day"} = it.AllDayEvent
-        DIM people = []
-        DIM rcpts = it.Recipients
-        DIM k = 0
+        DIM people AS ARRAY = []
+        DIM rcpts AS VARIANT = it.Recipients
+        DIM k AS INTEGER = 0
         FOR k = 1 TO rcpts.Count
-            DIM r = rcpts.Item(k)
+            DIM r AS VARIANT = rcpts.Item(k)
             DIM addr$ = "" + r.Address
             IF INSTR(addr$, "@") < 0 THEN
                 addr$ = EntrySmtp$(r, FALSE)
             ENDIF
             DIM who$ = "" + r.Name
-            DIM kind = r.Type
+            DIM kind AS VARIANT = r.Type
             IF kind <> OL_RESOURCE ANDALSO INSTR(addr$, "@") > 0 THEN
                 PUSH(people, {"name": who$, "mail": LCASE$(addr$)})
             ENDIF
@@ -142,15 +143,15 @@ ENDFUNC
 ' The newest mails of the inbox, at most most of them: maps with
 ' from, to, cc (lists of addresses), subject, text and received.
 ' Outlook is only read; meeting requests and reports are left out.
-EXPORT FUNC MAILS(ol, most)
+EXPORT FUNC MAILS(ol AS VARIANT, most AS VARIANT) AS VARIANT
     DIM pattern$ = OFFICEKIT.SHORT_DATE$()
-    DIM ns = ol.GetNamespace("MAPI")
-    DIM folder = ns.GetDefaultFolder(OL_INBOX)
-    DIM items = folder.Items
+    DIM ns AS VARIANT = ol.GetNamespace("MAPI")
+    DIM folder AS VARIANT = ns.GetDefaultFolder(OL_INBOX)
+    DIM items AS VARIANT = folder.Items
     items.Sort("[ReceivedTime]", TRUE)
-    DIM out = []
-    DIM it = items.GetFirst()
-    DIM n = 0
+    DIM out AS ARRAY = []
+    DIM it AS VARIANT = items.GetFirst()
+    DIM n AS INTEGER = 0
     FOR n = 1 TO items.Count
         IF TYPEOF(it) = "NONE" ORELSE LEN(out) >= most THEN EXITFOR
         IF it.Class = OL_MAIL THEN
@@ -160,12 +161,12 @@ EXPORT FUNC MAILS(ol, most)
                 from$ = EntrySmtp$(it, TRUE)
             ENDIF
             m{"from"} = PERSON$("" + it.SenderName, from$)
-            DIM to_list = []
-            DIM cc_list = []
-            DIM rcpts = it.Recipients
-            DIM k = 0
+            DIM to_list AS ARRAY = []
+            DIM cc_list AS ARRAY = []
+            DIM rcpts AS VARIANT = it.Recipients
+            DIM k AS INTEGER = 0
             FOR k = 1 TO rcpts.Count
-                DIM r = rcpts.Item(k)
+                DIM r AS VARIANT = rcpts.Item(k)
                 DIM addr$ = "" + r.Address
                 IF INSTR(addr$, "@") < 0 THEN
                     addr$ = EntrySmtp$(r, FALSE)
@@ -209,18 +210,19 @@ ENDFUNC
 
 ' Events from EVENTS as the text of an .ics file. Each person becomes
 ' an ATTENDEE line with the name in CN, as calendars write it.
-EXPORT FUNC ICS$(events)
-    DIM cal = ICAL.NEW("-//AutomateWork//Outlook Bridge//EN")
-    DIM k = 0
-    DIM j = 0
+EXPORT FUNC ICS$(events AS ARRAY)
+    DIM cal AS DOUBLE = _
+        ICAL.NEW("-//AutomateWork//Outlook Bridge//EN")
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR k = 0 TO LEN(events) - 1
-        DIM meeting = events[k]
-        DIM t0 = CDBL(meeting{"start"})
-        DIM t1 = CDBL(meeting{"end"})
-        DIM ev = 0
+        DIM meeting AS MAP = events[k]
+        DIM t0 AS DOUBLE = CDBL(meeting{"start"})
+        DIM t1 AS DOUBLE = CDBL(meeting{"end"})
+        DIM ev AS DOUBLE = 0
         DIM title$ = meeting{"title"}
         IF meeting{"all_day"} THEN
-            DIM days = MAX([1, ROUND((t1 - t0) / 86400)])
+            DIM days AS DOUBLE = MAX([1, ROUND((t1 - t0) / 86400)])
             ev = ICAL.ADDALLDAY(cal, title$, t0 + 43200, days)
         ELSE
             ev = ICAL.ADDEVENT(cal, title$, t0, t1)
@@ -228,9 +230,9 @@ EXPORT FUNC ICS$(events)
         IF meeting{"location"} <> "" THEN
             ICAL.SETTEXT(cal, ev, "LOCATION", meeting{"location"})
         ENDIF
-        DIM people = meeting{"people"}
+        DIM people AS ARRAY = meeting{"people"}
         FOR j = 0 TO LEN(people) - 1
-            DIM p = people[j]
+            DIM p AS MAP = people[j]
             DIM cn$ = CHR$(34) + Plain$(p{"name"}) + CHR$(34)
             DIM to$ = "mailto:" + p{"mail"}
             ICAL.ADDPROP(cal, ev, "ATTENDEE", to$, "CN=" + cn$)
@@ -242,8 +244,8 @@ ENDFUNC
 ' A name without the characters that end a parameter in an .ics line.
 FUNC Plain$(name$)
     DIM out$ = name$
-    DIM bad = [CHR$(34), ";", ":", ",", CHR$(13), CHR$(10)]
-    DIM k = 0
+    DIM bad AS ARRAY = [CHR$(34), ";", ":", ",", CHR$(13), CHR$(10)]
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(bad) - 1
         DIM c$ = bad[k]
         out$ = REPLACE$(out$, c$, " ")
@@ -256,22 +258,23 @@ ENDFUNC
 
 ' A time as the Date line of a mail, in local time with the offset
 ' from UTC, such as "Mon, 05 Oct 2026 09:30:00 +0200".
-EXPORT FUNC DATE_LINE$(t)
-    DIM p = DATE.PARTS(t)
-    DIM y = CLNG(p{"year"})
-    DIM mo = CLNG(p{"month"})
-    DIM d = CLNG(p{"day"})
-    DIM h = CLNG(p{"hour"})
-    DIM mi = CLNG(p{"minute"})
-    DIM s = CLNG(p{"second"})
-    DIM wall = DATE.UTC(y, mo, d, h, mi, s)
-    DIM offset = CLNG(ROUND((wall - t) / 60))
+EXPORT FUNC DATE_LINE$(t AS DOUBLE)
+    DIM p AS MAP = DATE.PARTS(t)
+    DIM y AS INTEGER = CLNG(p{"year"})
+    DIM mo AS INTEGER = CLNG(p{"month"})
+    DIM d AS INTEGER = CLNG(p{"day"})
+    DIM h AS INTEGER = CLNG(p{"hour"})
+    DIM mi AS INTEGER = CLNG(p{"minute"})
+    DIM s AS INTEGER = CLNG(p{"second"})
+    DIM wall AS DATE = DATE.UTC(y, mo, d, h, mi, s)
+    DIM offset AS INTEGER = CLNG(ROUND((wall - t) / 60))
     RETURN MAIL.DATETEXT$(y, mo, d, h, mi, s, offset)
 ENDFUNC
 
 ' A mail from MAILS as the text of an .eml file.
-EXPORT FUNC EML$(mail)
-    DIM msg = MAIL.MESSAGE(mail{"from"}, mail{"to"}, mail{"subject"})
+EXPORT FUNC EML$(mail AS MAP)
+    DIM msg AS MAP = _
+        MAIL.MESSAGE(mail{"from"}, mail{"to"}, mail{"subject"})
     IF LEN(mail{"cc"}) > 0 THEN MAIL.CC(msg, mail{"cc"})
     MAIL.PLAIN(msg, mail{"text"})
     MAIL.SETDATE(msg, DATE_LINE$(CDBL(mail{"received"})))
@@ -283,16 +286,17 @@ ENDFUNC
 ' kept, and a short fingerprint of sender, subject and text, so two
 ' mails with the same subject in the same minute keep two files:
 ' "2026-10-05 093012 Budget 2027 3fa2.eml".
-EXPORT FUNC FILE_NAME$(mail)
-    DIM t = CDBL(mail{"received"})
+EXPORT FUNC FILE_NAME$(mail AS MAP)
+    DIM t AS DOUBLE = CDBL(mail{"received"})
     DIM stamp$ = FORMAT_DATE$(t, "%Y-%m-%d %H%M%S")
     DIM subject$ = mail{"subject"}
-    DIM chars = -subject$
+    DIM chars AS ARRAY = -subject$
     DIM keep$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(chars) - 1
         DIM c$ = chars[k]
-        DIM ok = (c$ >= "a" ANDALSO c$ <= "z") ORELSE c$ = " "
+        DIM ok AS BOOLEAN = _
+            (c$ >= "a" ANDALSO c$ <= "z") ORELSE c$ = " "
         IF c$ >= "A" ANDALSO c$ <= "Z" THEN ok = TRUE
         IF c$ >= "0" ANDALSO c$ <= "9" THEN ok = TRUE
         IF c$ = "." ORELSE c$ = "-" THEN ok = TRUE

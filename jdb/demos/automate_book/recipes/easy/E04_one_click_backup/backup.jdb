@@ -9,22 +9,22 @@
 EXPORT MODULE BACKUP
 
 ' TRUE for an office lock file such as "~$report.docx".
-FUNC LockFile(file_name$)
+FUNC LockFile(file_name$) AS BOOLEAN
     RETURN STARTSWITH(file_name$, "~$")
 ENDFUNC
 
 ' The files under a folder, at any depth, as paths relative to it
 ' with forward slashes.
-EXPORT FUNC FILES(root$)
-    DIM out = []
-    DIM entries = SORT(FILE.LIST(PATH.JOIN$(root$, "*")))
-    DIM k = 0
-    DIM j = 0
+EXPORT FUNC FILES(root$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM entries AS ARRAY = SORT(FILE.LIST(PATH.JOIN$(root$, "*")))
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR k = 0 TO LEN(entries) - 1
         DIM file_name$ = entries[k]
         DIM full$ = PATH.JOIN$(root$, file_name$)
         IF FILE.ISDIR(full$) THEN
-            DIM inner = FILES(full$)
+            DIM inner AS ARRAY = FILES(full$)
             FOR j = 0 TO LEN(inner) - 1
                 DIM sub_path$ = inner[j]
                 PUSH(out, file_name$ + "/" + sub_path$)
@@ -39,17 +39,17 @@ ENDFUNC
 ' What goes into the archive: "entries" maps each name in the archive
 ' (the folder's own name, then the path inside it) to the file, and
 ' "skipped" lists files larger than max_mb.
-EXPORT FUNC ENTRIES(folders, max_mb)
+EXPORT FUNC ENTRIES(folders AS ARRAY, max_mb AS DOUBLE) AS MAP
     DIM entries AS MAP
-    DIM skipped = []
-    DIM limit = max_mb * 1048576
-    DIM k = 0
-    DIM j = 0
+    DIM skipped AS ARRAY = []
+    DIM limit AS DOUBLE = max_mb * 1048576
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
     FOR k = 0 TO LEN(folders) - 1
         DIM root$ = folders[k]
         IF NOT FILE.ISDIR(root$) THEN THROW "No such folder: " + root$
         DIM top$ = PATH.BASENAME$(root$)
-        DIM rel = FILES(root$)
+        DIM rel AS ARRAY = FILES(root$)
         FOR j = 0 TO LEN(rel) - 1
             DIM inside$ = rel[j]
             DIM full$ = PATH.JOIN$(root$, inside$)
@@ -65,7 +65,7 @@ ENDFUNC
 
 ' The archive's file name for a moment, such as
 ' "backup 2026-10-01 1830.zip".
-EXPORT FUNC ARCHIVE_NAME$(prefix$, when)
+EXPORT FUNC ARCHIVE_NAME$(prefix$, when AS DATE)
     DIM stamp$ = FORMAT_DATE$(when, "%Y-%m-%d %H%M")
     RETURN prefix$ + " " + stamp$ + ".zip"
 ENDFUNC
@@ -73,10 +73,10 @@ ENDFUNC
 ' The name of a new archive in the target folder: a second backup in
 ' the same minute gets _2, _3 ... so it replaces nothing, and sorts
 ' after the first one.
-EXPORT FUNC FREE_NAME$(target$, prefix$, when)
+EXPORT FUNC FREE_NAME$(target$, prefix$, when AS DATE)
     DIM name$ = ARCHIVE_NAME$(prefix$, when)
     DIM base$ = LEFT$(name$, LEN(name$) - 4)
-    DIM n = 2
+    DIM n AS INTEGER = 2
     DO WHILE FILE.EXISTS(PATH.JOIN$(target$, name$))
         name$ = base$ + "_" + STR$(n) + ".zip"
         n = n + 1
@@ -85,10 +85,10 @@ EXPORT FUNC FREE_NAME$(target$, prefix$, when)
 ENDFUNC
 
 ' Writes the archive; answers the number of files in it.
-EXPORT FUNC WRITE(entries, zip_path$)
+EXPORT FUNC WRITE(entries AS MAP, zip_path$) AS DOUBLE
     DIM content AS MAP
-    DIM names = MAP.KEYS(entries)
-    DIM k = 0
+    DIM names AS ARRAY = MAP.KEYS(entries)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(names) - 1
         DIM entry$ = names[k]
         content{entry$} = BINREADER$(entries{entry$})
@@ -100,18 +100,19 @@ ENDFUNC
 ' The archives of a prefix in the target folder beyond the newest
 ' keep ones, oldest first. coming counts archives about to be written
 ' that are not on disk yet: a dry run passes 1 for the one it plans.
-EXPORT FUNC OLD(target$, prefix$, keep, coming = 0)
-    DIM ours = []
-    DIM entries = SORT(FILE.LIST(PATH.JOIN$(target$, "*")))
-    DIM k = 0
+EXPORT FUNC OLD(target$, prefix$, keep AS DOUBLE, _
+    coming AS DOUBLE = 0) AS ARRAY
+    DIM ours AS ARRAY = []
+    DIM entries AS ARRAY = SORT(FILE.LIST(PATH.JOIN$(target$, "*")))
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(entries) - 1
         DIM file_name$ = entries[k]
-        DIM mine = STARTSWITH(file_name$, prefix$ + " ")
+        DIM mine AS BOOLEAN = STARTSWITH(file_name$, prefix$ + " ")
         IF mine ANDALSO ENDSWITH(LCASE$(file_name$), ".zip") THEN
             PUSH(ours, PATH.JOIN$(target$, file_name$))
         ENDIF
     NEXT k
-    DIM room = keep - coming
+    DIM room AS DOUBLE = keep - coming
     IF room < 0 THEN room = 0
     IF LEN(ours) <= room THEN RETURN []
     RETURN TAKE(LEN(ours) - room, ours)
@@ -119,8 +120,8 @@ ENDFUNC
 
 ' Deletes the archives and prints a line for each; with dry_run it
 ' only prints them. Answers the number of archives in the list.
-EXPORT FUNC PRUNE(old, dry_run)
-    DIM k = 0
+EXPORT FUNC PRUNE(old AS ARRAY, dry_run AS BOOLEAN) AS INTEGER
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(old) - 1
         DIM path$ = old[k]
         IF dry_run THEN

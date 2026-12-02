@@ -32,19 +32,20 @@ ENDFUNC
 
 ' An OAuth client for the authority's endpoints. A client registered
 ' as a public app needs no secret; pass "" then.
-EXPORT FUNC CLIENT(client_id$, secret$, authority$)
+EXPORT FUNC CLIENT(client_id$, secret$, authority$) AS MAP
     DIM auth$ = authority$ + "/authorize"
     DIM token$ = authority$ + "/token"
     DIM device$ = authority$ + "/devicecode"
-    DIM app = OAUTH.NEW(client_id$, secret$, auth$, token$, device$)
+    DIM app AS MAP = _
+        OAUTH.NEW(client_id$, secret$, auth$, token$, device$)
     OAUTH.SETOPT(app, "scope", gScope$)
     RETURN app
 ENDFUNC
 
 ' Keeps the client's tokens in token_file$: tokens already there are
 ' taken now, and SAVE writes the newest ones back.
-EXPORT SUB KEEP(app, token_file$)
-    DIM store = 0
+EXPORT SUB KEEP(app AS MAP, token_file$)
+    DIM store AS VARIANT = 0
     IF FILE.EXISTS(token_file$) THEN
         store = CACHE.LOAD(token_file$)
     ELSE
@@ -55,22 +56,22 @@ EXPORT SUB KEEP(app, token_file$)
 ENDSUB
 
 ' Writes the client's tokens to its token file.
-EXPORT SUB SAVE(app)
+EXPORT SUB SAVE(app AS MAP)
     DIM path$ = app{"token_file"}
     MKDIR PATH.DIRNAME$(path$)
     CACHE.SAVE(OAUTH.CACHEOF(app), path$)
 ENDSUB
 
 ' Whether the client has a refresh token, so it can run unattended.
-EXPORT FUNC SIGNED_IN(app)
+EXPORT FUNC SIGNED_IN(app AS MAP) AS BOOLEAN
     DIM refresh$ = app{"refresh_token"}
     RETURN refresh$ <> ""
 ENDFUNC
 
 ' Signs in with a code shown here and typed into a browser on any
 ' device, waits at most max_seconds, and saves the tokens.
-EXPORT FUNC LOGIN(app, max_seconds)
-    DIM shown = OAUTH.DEVICESTART(app, gScope$)
+EXPORT FUNC LOGIN(app AS MAP, max_seconds AS DOUBLE) AS BOOLEAN
+    DIM shown AS MAP = OAUTH.DEVICESTART(app, gScope$)
     DIM msg$ = shown{"message"}
     IF msg$ = "" THEN
         msg$ = "Open " + shown{"verification_uri"}
@@ -84,15 +85,15 @@ ENDFUNC
 
 ' ── reading the calendar ───────────────────────────────────────
 
-FUNC Transient(message$)
+FUNC Transient(message$) AS BOOLEAN
     RETURN STARTSWITH(message$, "transient")
 ENDFUNC
 
 ' One page of the calendar API. A busy or unreachable server raises a
 ' "transient" error, which RETRY tries again; anything else is final.
-FUNC GetPage(url$)
-    DIM r = OAUTH.GET(gApp, gSess, url$)
-    DIM status = r{"status"}
+FUNC GetPage(url$) AS MAP
+    DIM r AS MAP = OAUTH.GET(gApp, gSess, url$)
+    DIM status AS DOUBLE = r{"status"}
     DIM body$ = r{"body"}
     IF status = 0 ORELSE status = 429 ORELSE status >= 500 THEN
         THROW "transient: the calendar answered " + STR$(status)
@@ -104,28 +105,28 @@ FUNC GetPage(url$)
     RETURN JSON.PARSE(body$)
 ENDFUNC
 
-FUNC Text$(row, name$)
+FUNC Text$(row AS MAP, name$)
     IF NOT MAP.EXISTS(row, name$) THEN RETURN ""
-    DIM v = row{name$}
+    DIM v AS VARIANT = row{name$}
     IF TYPEOF(v) <> "STRING" THEN RETURN ""
     RETURN v
 ENDFUNC
 
-FUNC Flag(row, name$)
+FUNC Flag(row AS MAP, name$) AS BOOLEAN
     IF NOT MAP.EXISTS(row, name$) THEN RETURN FALSE
-    DIM v = row{name$}
+    DIM v AS VARIANT = row{name$}
     IF TYPEOF(v) <> "BOOLEAN" THEN RETURN FALSE
     RETURN v
 ENDFUNC
 
 ' An event of the API as a map: id, subject, start and end as DT
 ' instants, all_day, cancelled, show_as and private.
-FUNC Event(row)
+FUNC Event(row AS MAP) AS MAP
     DIM ev AS MAP
     ev{"id"} = Text$(row, "id")
     ev{"subject"} = Text$(row, "subject")
-    DIM st = row{"start"}
-    DIM en = row{"end"}
+    DIM st AS MAP = row{"start"}
+    DIM en AS MAP = row{"end"}
     DIM st$ = st{"dateTime"}
     DIM en$ = en{"dateTime"}
     ev{"start"} = DT.PARSE(st$ + "Z")
@@ -141,7 +142,8 @@ ENDFUNC
 ' The events between two instants, following the API's pages. Each
 ' page is tried up to four times, waiting delay_ms and then twice as
 ' long each time.
-EXPORT FUNC FETCH(app, api$, t_from, t_to, delay_ms)
+EXPORT FUNC FETCH(app AS MAP, api$, t_from AS DOUBLE, _
+    t_to AS DOUBLE, delay_ms AS DOUBLE) AS ARRAY
     gApp = app
     gSess = OAUTH.SESSION(app, api$)
     DIM utc$ = "outlook.timezone=" + CHR$(34) + "UTC" + CHR$(34)
@@ -151,19 +153,19 @@ EXPORT FUNC FETCH(app, api$, t_from, t_to, delay_ms)
     q{"endDateTime"} = DT.ISO$(t_to)
     q{"$top"} = 100
     DIM url$ = api$ + "/me/calendarView?" + REQ.QUERY$(q)
-    DIM opts = {"attempts": 4, "delay": delay_ms}
+    DIM opts AS MAP = {"attempts": 4, "delay": delay_ms}
     opts{"retry_if"} = Transient@
-    DIM events = []
-    DIM pages = 0
+    DIM events AS ARRAY = []
+    DIM pages AS INTEGER = 0
     DO WHILE url$ <> "" ANDALSO pages < 50
-        DIM report = RETRY.ATTEMPT(GetPage@, url$, opts)
+        DIM report AS MAP = RETRY.ATTEMPT(GetPage@, url$, opts)
         IF NOT report{"ok"} THEN
             DIM why$ = report{"error"}
             THROW why$
         ENDIF
-        DIM page = report{"value"}
-        DIM rows = page{"value"}
-        DIM k = 0
+        DIM page AS MAP = report{"value"}
+        DIM rows AS ARRAY = page{"value"}
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(rows) - 1
             PUSH(events, Event(rows[k]))
         NEXT k
@@ -179,20 +181,21 @@ ENDFUNC
 ' end and all_day. Cancelled and free events are left out. The summary
 ' is label$, or the subject when show_titles is on and the meeting is
 ' not private; a tentative meeting says so.
-EXPORT FUNC BLOCKS(events, label$, show_titles)
-    DIM busy = FILTER(LAMBDA ev -> Busy(ev), events)
+EXPORT FUNC BLOCKS(events AS ARRAY, label$, _
+    show_titles AS BOOLEAN) AS ARRAY
+    DIM busy AS ARRAY = FILTER(LAMBDA ev -> Busy(ev), events)
     RETURN SELECT(LAMBDA USE(label$, show_titles) ev -> _
         Block(ev, label$, show_titles), busy)
 ENDFUNC
 
 ' Whether an event makes you busy.
-FUNC Busy(ev)
+FUNC Busy(ev AS MAP) AS BOOLEAN
     DIM show$ = ev{"show_as"}
     RETURN NOT ev{"cancelled"} ANDALSO show$ <> "free"
 ENDFUNC
 
 ' One event as a block.
-FUNC Block(ev, label$, show_titles)
+FUNC Block(ev AS MAP, label$, show_titles AS BOOLEAN) AS MAP
     DIM b AS MAP
     DIM id$ = ev{"id"}
     DIM hash$ = LEFT$(CODEC.SHA256$(id$), 24)
@@ -212,14 +215,16 @@ FUNC Block(ev, label$, show_titles)
 ENDFUNC
 
 ' The blocks as the text of an .ics calendar.
-EXPORT FUNC ICS$(blocks)
-    DIM cal = ICAL.NEW("-//AutomateWork//Calendar Bridge//EN")
-    DIM k = 0
+EXPORT FUNC ICS$(blocks AS ARRAY)
+    DIM cal AS DOUBLE = _
+        ICAL.NEW("-//AutomateWork//Calendar Bridge//EN")
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(blocks) - 1
-        DIM b = blocks[k]
-        DIM ev = 0
+        DIM b AS MAP = blocks[k]
+        DIM ev AS DOUBLE = 0
         IF b{"all_day"} THEN
-            DIM days = ROUND((b{"end"} - b{"start"}) / 86400)
+            DIM days AS DOUBLE = _
+                ROUND((b{"end"} - b{"start"}) / 86400)
             IF days < 1 THEN days = 1
             ev = ICAL.ADDALLDAY(cal, b{"summary"}, b{"start"}, days)
             ICAL.SETPROP(cal, ev, "TRANSP", "OPAQUE")
@@ -232,33 +237,33 @@ EXPORT FUNC ICS$(blocks)
     RETURN ICAL.TEXT$(cal)
 ENDFUNC
 
-FUNC Signature$(start, finish, summary$)
+FUNC Signature$(start AS DOUBLE, finish AS DOUBLE, summary$)
     RETURN STR$(start) + "|" + STR$(finish) + "|" + summary$
 ENDFUNC
 
 ' How the blocks differ from the calendar file at path$: the numbers
 ' "added", "changed" and "removed".
-EXPORT FUNC CHANGES(path$, blocks)
+EXPORT FUNC CHANGES(path$, blocks AS ARRAY) AS MAP
     DIM before AS MAP
     IF FILE.EXISTS(path$) THEN
-        DIM cal = ICAL.PARSEFILE(path$)
-        DIM evs = ICAL.EVENTS(cal)
-        DIM k = 0
+        DIM cal AS DOUBLE = ICAL.PARSEFILE(path$)
+        DIM evs AS ARRAY = ICAL.EVENTS(cal)
+        DIM k AS INTEGER = 0
         FOR k = 0 TO LEN(evs) - 1
-            DIM e = evs[k]
+            DIM e AS DOUBLE = evs[k]
             DIM uid$ = ICAL.PROP$(cal, e, "UID")
             DIM sum$ = ICAL.PROP$(cal, e, "SUMMARY")
-            DIM t_a = ICAL.STARTAT(cal, e)
-            DIM t_b = ICAL.ENDAT(cal, e)
+            DIM t_a AS DOUBLE = ICAL.STARTAT(cal, e)
+            DIM t_b AS DOUBLE = ICAL.ENDAT(cal, e)
             before{uid$} = Signature$(t_a, t_b, sum$)
         NEXT k
     ENDIF
-    DIM added = 0
-    DIM changed = 0
+    DIM added AS INTEGER = 0
+    DIM changed AS INTEGER = 0
     DIM seen AS MAP
-    DIM j = 0
+    DIM j AS INTEGER = 0
     FOR j = 0 TO LEN(blocks) - 1
-        DIM b = blocks[j]
+        DIM b AS MAP = blocks[j]
         DIM id$ = b{"uid"}
         seen{id$} = TRUE
         DIM now$ = Signature$(b{"start"}, b{"end"}, b{"summary"})
@@ -268,8 +273,8 @@ EXPORT FUNC CHANGES(path$, blocks)
             changed = changed + 1
         ENDIF
     NEXT j
-    DIM gone = FILTER(LAMBDA USE(seen) id$ -> _
+    DIM gone AS ARRAY = FILTER(LAMBDA USE(seen) id$ -> _
         NOT MAP.EXISTS(seen, id$), MAP.KEYS(before))
-    DIM removed = LEN(gone)
+    DIM removed AS INTEGER = LEN(gone)
     RETURN {"added": added, "changed": changed, "removed": removed}
 ENDFUNC

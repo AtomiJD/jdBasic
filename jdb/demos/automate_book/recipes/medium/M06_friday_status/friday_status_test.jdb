@@ -22,22 +22,23 @@ IF NOT FILE.EXISTS(tpl$) THEN
 ENDIF
 
 TESTKIT.SUITE("notes")
-DIM one = STATUS.READ_NOTES(ann$)
+DIM one AS MAP = STATUS.READ_NOTES(ann$)
 TESTKIT.EQARRAY(one{"done"}, ["Offer for Miller & Co", "Report sent"], _
     "done, the box in any case")
 TESTKIT.EQARRAY(one{"todo"}, ["Call the printer"], "still to do")
 TESTKIT.EQARRAY(one{"blocked"}, ["Waiting for legal"], "blocked")
-DIM people = STATUS.NOTES(notes$)
+DIM people AS ARRAY = STATUS.NOTES(notes$)
 TESTKIT.EQ(LEN(people), 2, "one person per file")
 TESTKIT.EQ(people[0]{"person"}, "Ann", "named after the file")
 TESTKIT.EQ(STATUS.TOTAL(people, "todo"), 2, "open notes of everyone")
 
 TESTKIT.SUITE("the mail")
-DIM d = DT.PARSE("2026-10-23")
+DIM d AS DOUBLE = DT.PARSE("2026-10-23")
 TESTKIT.EQ(STATUS.WEEK$(d), "2026-W43", "the ISO week")
 TESTKIT.EQ(STATUS.WEEK$(DT.PARSE("2027-01-01")), "2026-W53", _
     "the first of January can belong to the last week")
-DIM want = ["Status 2026-W43", "", "2 done, 2 open, 1 blocked.", "", _
+DIM want AS ARRAY = ["Status 2026-W43", "", _
+    "2 done, 2 open, 1 blocked.", "", _
     "Ann", "  Blocked:", "    - Waiting for legal", "  Open:", _
     "    - Call the printer", "  Done:", "    - Offer for Miller & Co", _
     "    - Report sent", "", "Ben", "  Open:", "    - Budget 2027", ""]
@@ -59,7 +60,7 @@ TESTKIT.EQ(LEN(STATUS.READ_NOTES(only$){"done"}), 2, "the done lines are kept ap
 DIM kept$ = STATUS.DONE_FOLDER$(notes$, "2026-W44")
 MKDIR kept$
 TXTWRITER PATH.JOIN$(kept$, "Ben.txt"), "- [x] Server moved" + LF$
-DIM same_week = STATUS.NOTES(notes$, "2026-W44")
+DIM same_week AS ARRAY = STATUS.NOTES(notes$, "2026-W44")
 TESTKIT.EQ(STATUS.TOTAL(same_week, "done"), 3, "a second run that week counts them again")
 TESTKIT.EQ(STATUS.TOTAL(STATUS.NOTES(notes$, "2026-W45"), "done"), 2, "the next week does not")
 
@@ -68,14 +69,15 @@ DIM box$ = REPLACE$(PATH.JOIN$(folder$, "outbox"), "\", "/")
 DIM toml$ = "[user]" + LF$ + "name = " + Q$ + "Jonas" + Q$ + LF$
 toml$ = toml$ + "email = " + Q$ + "jonas@example.com" + Q$ + LF$
 toml$ = toml$ + "[mail]" + LF$ + "outbox = " + Q$ + box$ + Q$ + LF$
-DIM cfg = CONF.TOML_TEXT(toml$)
-DIM team = ["ann@example.com", "ben@example.com"]
-DIM msg = MAIL.MESSAGE(OUTBOX.FROM$(cfg), team, "Status 2026-W43")
+DIM cfg AS MAP = CONF.TOML_TEXT(toml$)
+DIM team AS ARRAY = ["ann@example.com", "ben@example.com"]
+DIM msg AS MAP = _
+    MAIL.MESSAGE(OUTBOX.FROM$(cfg), team, "Status 2026-W43")
 MAIL.PLAIN(msg, STATUS.PLAIN$(people, "2026-W43"))
 MAIL.HTMLBODY(msg, html$)
 DIM path$ = OUTBOX.PUT$(msg, cfg, "status-2026-W43.eml")
 TESTKIT.EQ(LEN(OUTBOX.PENDING(cfg)), 1, "one message waits")
-DIM back = MAIL.PARSEFILE(path$)
+DIM back AS MAP = MAIL.PARSEFILE(path$)
 TESTKIT.EQ(back{"subject"}, "Status 2026-W43", "its subject")
 TESTKIT.EQARRAY(back{"to"}, team, "to the team")
 TESTKIT.ISTRUE(INSTR(back{"from"}, "jonas@example.com") >= 0, _
@@ -93,7 +95,7 @@ MKDIR odd_dir$
 DIM bom$ = CHR$(239) + CHR$(187) + CHR$(191)
 BINWRITER PATH.JOIN$(odd_dir$, "Cem.txt"), bom$ + "- [!] Key is missing" + CHR$(10) + "- [x] Backup tested" + CHR$(10)
 BINWRITER PATH.JOIN$(odd_dir$, "Dora.txt"), "- [ ] Gr" + CHR$(252) + CHR$(223) + "e an M" + CHR$(252) + "ller" + CHR$(10)
-DIM odd_notes = STATUS.NOTES(odd_dir$)
+DIM odd_notes AS ARRAY = STATUS.NOTES(odd_dir$)
 TESTKIT.EQARRAY(odd_notes[0]{"blocked"}, ["Key is missing"], "the first line after a byte order mark counts")
 TESTKIT.EQARRAY(odd_notes[1]{"todo"}, ["Grüße an Müller"], "an ANSI file is read as ANSI")
 KILL PATH.JOIN$(odd_dir$, "Cem.txt")

@@ -261,7 +261,7 @@ Error #20: Undeclared variable 'TOTAL' (OPTION "EXPLICIT") at line 2
 ```
 
 With `OPTION "EXPLICIT"` at the top, every variable needs a `DIM`
-before its first use. Add `DIM total = 0` before the line, or check
+before its first use. Add `DIM total AS DOUBLE = 0` before the line, or check
 the name for a typing mistake: `totl` is a new variable, not a
 misspelt `total`.
 
