@@ -4,9 +4,9 @@ IMPORT MODWRAP
 
 ' Test pattern fill (no file I/O) first to isolate BINREADER$/BYTEAT.
 MODWRAP.FILL_PATTERN($F800, 2048)
-DIM last_pat = -1
-DIM zc_pat = 0
-DIM a
+DIM last_pat AS DOUBLE = -1
+DIM zc_pat AS INTEGER = 0
+DIM a AS DOUBLE
 FOR a = $F800 TO $FFFF
     IF MODGLOB.PEEK(a) <> 0 THEN last_pat = a ELSE zc_pat = zc_pat + 1
 NEXT a
@@ -15,9 +15,9 @@ PRINT
 
 MODWRAP.BOOTLIKE()
 PRINT "After BOOTLIKE — sweep $F800..$FFFF for last non-zero byte:"
-DIM last_nonzero = -1
-DIM zero_count = 0
-DIM addr
+DIM last_nonzero AS DOUBLE = -1
+DIM zero_count AS INTEGER = 0
+DIM addr AS DOUBLE
 FOR addr = $F800 TO $FFFF
     IF MODGLOB.PEEK(addr) <> 0 THEN
         last_nonzero = addr

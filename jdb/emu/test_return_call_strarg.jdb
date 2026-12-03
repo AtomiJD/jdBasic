@@ -4,7 +4,7 @@
 ' a RETURN crashed because the FUNC was ptr-returning but ASC gives
 ' i64. Fix: expr_involves_strings no longer recurses into CALL args.
 
-FUNC f(kc)
+FUNC f(kc AS DOUBLE) AS DOUBLE
     SWITCH kc
         CASE ASC("1") : RETURN ASC("!")
         CASE ASC("2") : RETURN ASC("@")
@@ -13,10 +13,10 @@ FUNC f(kc)
     RETURN kc
 ENDFUNC
 
-DIM passes = 0
-DIM fails = 0
+DIM passes AS INTEGER = 0
+DIM fails AS INTEGER = 0
 
-SUB CHK(label$, got, want)
+SUB CHK(label$, got AS DOUBLE, want AS DOUBLE)
     IF got = want THEN
         passes = passes + 1
     ELSE

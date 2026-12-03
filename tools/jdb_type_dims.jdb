@@ -158,6 +158,12 @@ FUNC TraceEntries(tracked AS ARRAY) AS ARRAY
     IF only_set$ = "" ORELSE only_set$ = "jdb/demos/automate_book/recipes/**/*.jdb" THEN
         entries = APPEND(entries, FilesOf("jdb/demos/automate_book/recipes/**/*_test.jdb", tracked))
     ENDIF
+    IF only_set$ = "" ORELSE only_set$ = "jdb/emu/*.jdb" THEN
+        ' emu_run boots the machine and never ends: it is stopped after
+        ' 240 s, and what it stored until then is in its trace.
+        entries = APPEND(entries, FilesOf("jdb/emu/test_*.jdb", tracked))
+        entries = APPEND(entries, FilesOf("jdb/emu/emu_run.jdb", tracked))
+    ENDIF
     RETURN entries
 ENDFUNC
 
@@ -178,11 +184,11 @@ SUB Trace(out$ AS STRING)
         ENDIF
         DIM opts AS MAP = {"cwd": PATH.ABS$(PATH.DIRNAME$(src$)), "env": env, "output": one$ + ".log", "hidden": TRUE}
         DIM pid AS INTEGER = OS.SPAWN(OS.SELF$(), [PATH.BASENAME$(src$)], opts)
-        DIM code AS INTEGER = OS.WAIT(pid, 120000)
+        DIM code AS INTEGER = OS.WAIT(pid, 240000)
         IF OS.ALIVE(pid) THEN
             DIM gone AS BOOLEAN = OS.KILL(pid)
             n_late = n_late + 1
-            PRINT "stopped after 120 s: "; src$
+            PRINT "stopped after 240 s: "; src$
         ENDIF
         IF FILE.EXISTS(one$) THEN
             ' The main program's statements carry no file name.

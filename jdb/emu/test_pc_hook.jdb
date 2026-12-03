@@ -4,11 +4,11 @@
 IMPORT CPU6502
 CPU6502.INIT()
 
-DIM prog = [ $20, $00, $40, $4C, $03, $03 ]
+DIM prog AS ARRAY = [ $20, $00, $40, $4C, $03, $03 ]
 CPU6502.LOAD($0300, prog)
 CPU6502.SET_PC($0300)
 
-DIM fired = 0
+DIM fired AS INTEGER = 0
 SUB my_hook()
     fired = fired + 1
     PRINT "[hook fired at PC=$"; HEX$(CPU6502.GET_PC()); "] count="; fired

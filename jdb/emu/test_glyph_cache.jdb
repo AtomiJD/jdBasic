@@ -9,11 +9,11 @@ PRINT "ROM bytes = "; LEN(rom$)
 APPLE2.INIT_GLYPH_CACHE(rom$)
 
 ' Spot-check a few glyphs by counting lit pixels (non-zero entries).
-SUB count_lit(ch)
-    DIM g = APPLE2.GLYPH_FOR(ch)
-    DIM lit = 0
-    DIM r
-    DIM c
+SUB count_lit(ch AS DOUBLE)
+    DIM g AS ARRAY = APPLE2.GLYPH_FOR(ch)
+    DIM lit AS INTEGER = 0
+    DIM r AS INTEGER
+    DIM c AS INTEGER
     FOR r = 0 TO 7
         FOR c = 0 TO 6
             IF g[r][c] <> 0 THEN lit = lit + 1
@@ -34,6 +34,6 @@ count_lit($40)   ' flashing '@'
 count_lit($60)   ' flashing space
 
 ' Confirm shape.
-DIM sample = APPLE2.GLYPH_FOR($C1)
+DIM sample AS ARRAY = APPLE2.GLYPH_FOR($C1)
 PRINT "rows = "; LEN(sample)
 PRINT "cols = "; LEN(sample[0])
