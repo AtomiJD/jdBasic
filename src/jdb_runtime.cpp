@@ -3914,6 +3914,8 @@ char* jdb_map_get_str(JdbMap* m, const char* key) {
     // A truth value reads back as TRUE/FALSE, matching how it prints.
     if (m->tags[idx] == JD_TAG_BOOL)
         return _strdup(m->values[idx] != 0.0 ? "TRUE" : "FALSE");
+    // A date reads back as its local ISO timestamp, matching how it prints.
+    if (m->tags[idx] == JD_TAG_DATE) return jdb_cvdate_num(m->values[idx]);
     char buf[400];
     jdb_format_double(buf, (int)sizeof(buf), m->values[idx]);
     return _strdup(buf);

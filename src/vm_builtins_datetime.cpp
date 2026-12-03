@@ -250,22 +250,22 @@ void VM::register_datetime_builtins() {
     // ── The parts of a date's local wall clock ───────────────
 
     register_native("YEAR", [](const std::vector<Value>& args) -> Value {
-        return Value::make_i64(jdb_cal::civil_local(args[0].to_double()).y);
+        return Value::make_i64(jdb_cal::civil_local(value_to_epoch(args[0])).y);
     });
     register_native("MONTH", [](const std::vector<Value>& args) -> Value {
-        return Value::make_i64(jdb_cal::civil_local(args[0].to_double()).mo);
+        return Value::make_i64(jdb_cal::civil_local(value_to_epoch(args[0])).mo);
     });
     register_native("DAY", [](const std::vector<Value>& args) -> Value {
-        return Value::make_i64(jdb_cal::civil_local(args[0].to_double()).d);
+        return Value::make_i64(jdb_cal::civil_local(value_to_epoch(args[0])).d);
     });
     register_native("HOUR", [](const std::vector<Value>& args) -> Value {
-        return Value::make_i64(jdb_cal::civil_local(args[0].to_double()).h);
+        return Value::make_i64(jdb_cal::civil_local(value_to_epoch(args[0])).h);
     });
     register_native("MINUTE", [](const std::vector<Value>& args) -> Value {
-        return Value::make_i64(jdb_cal::civil_local(args[0].to_double()).mi);
+        return Value::make_i64(jdb_cal::civil_local(value_to_epoch(args[0])).mi);
     });
     register_native("SECOND", [](const std::vector<Value>& args) -> Value {
-        return Value::make_i64(jdb_cal::civil_local(args[0].to_double()).se);
+        return Value::make_i64(jdb_cal::civil_local(value_to_epoch(args[0])).se);
     });
     register_native("WEEKDAY", [](const std::vector<Value>& args) -> Value {
         return Value::make_i64(jdb_cal::civil_local(args[0].to_double()).wd);
