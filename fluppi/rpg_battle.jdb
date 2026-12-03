@@ -13,9 +13,9 @@ IMPORT RPG_COMBAT
 IMPORT RPG_PARTY
 IMPORT RPG_MUSIC
 
-EXPORT DIM battle_bg = -1
-EXPORT DIM encounter_steps = 0
-EXPORT DIM encounter_rate = 30
+EXPORT DIM battle_bg AS INTEGER = -1
+EXPORT DIM encounter_steps AS INTEGER = 0
+EXPORT DIM encounter_rate AS INTEGER = 30
 
 ' ══════════════════════════════════════════════════════════════
 ' ══ MAIN BATTLE ══════════════════════════════════════════════

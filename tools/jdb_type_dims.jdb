@@ -164,6 +164,11 @@ FUNC TraceEntries(tracked AS ARRAY) AS ARRAY
         entries = APPEND(entries, FilesOf("jdb/emu/test_*.jdb", tracked))
         entries = APPEND(entries, FilesOf("jdb/emu/emu_run.jdb", tracked))
     ENDIF
+    IF only_set$ = "" ORELSE STARTSWITH(only_set$, "fluppi/") THEN
+        ' rpg_demo waits for keys and is stopped like emu_run.
+        entries = APPEND(entries, FilesOf("fluppi/rpg_demo.jdb", tracked))
+        entries = APPEND(entries, FilesOf("fluppi/test_quest2.jdb", tracked))
+    ENDIF
     RETURN entries
 ENDFUNC
 
@@ -187,6 +192,8 @@ SUB Trace(out$ AS STRING)
         DIM code AS INTEGER = OS.WAIT(pid, 240000)
         IF OS.ALIVE(pid) THEN
             DIM gone AS BOOLEAN = OS.KILL(pid)
+            ' The killed process holds its trace open until it has exited.
+            code = OS.WAIT(pid, 10000)
             n_late = n_late + 1
             PRINT "stopped after 240 s: "; src$
         ENDIF
@@ -201,9 +208,17 @@ SUB Trace(out$ AS STRING)
                 IF LEN(cols) >= 5 ANDALSO cols[1] = "" THEN cols[1] = main$
                 all$ = all$ + JOIN(cols, tab$) + CHR$(10)
             NEXT ri
-            KILL one$
+            TRY
+                KILL one$
+            CATCH
+                PRINT "left in place: "; one$
+            ENDTRY
         ENDIF
-        IF FILE.EXISTS(one$ + ".log") THEN KILL one$ + ".log"
+        TRY
+            IF FILE.EXISTS(one$ + ".log") THEN KILL one$ + ".log"
+        CATCH
+            PRINT "left in place: "; one$ + ".log"
+        ENDTRY
     NEXT ei
     TXTWRITER out$, all$
     PRINT "ran "; LEN(entries); " entries ("; n_late; " stopped), trace in "; out$

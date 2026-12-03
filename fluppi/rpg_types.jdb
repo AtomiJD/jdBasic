@@ -20,7 +20,7 @@ EXPORT TYPE T_NPC
     is_shop AS BOOLEAN
     shop_items$
 
-    SUB INIT(data, asset_path$)
+    SUB INIT(data AS MAP, asset_path$)
         THIS.name$ = data{"name"}
         THIS.dialog$ = ""
         IF MAP.EXISTS(data, "dialog") THEN THIS.dialog$ = data{"dialog"}
@@ -71,7 +71,7 @@ EXPORT TYPE T_NPC
         SPRITE.GROUP THIS.sprite_id, "npc"
     ENDSUB
 
-    SUB INTERACT(player_name$, is_recruited)
+    SUB INTERACT(player_name$, is_recruited AS BOOLEAN)
         LET dlg$ = THIS.dialog$
         IF is_recruited AND THIS.dialog_joined$ <> "" THEN
             dlg$ = THIS.dialog_joined$
@@ -82,7 +82,7 @@ EXPORT TYPE T_NPC
         IF dlg$ <> "" THEN RPG_DIALOG.SAY THIS.name$, dlg$
     ENDSUB
 
-    SUB SET_VISIBLE(v)
+    SUB SET_VISIBLE(v AS BOOLEAN)
         THIS.visible = v
         SPRITE.VISIBLE THIS.sprite_id, v
     ENDSUB
