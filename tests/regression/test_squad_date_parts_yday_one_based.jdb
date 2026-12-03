@@ -1,0 +1,184 @@
+' DATE.PARTS(date [, tz_hours]){"yday"} is the ordinal day of the year of the
+' wall-clock date described by the map's own year/month/day, counted from 1:
+' January 1st is 1, December 31st of a leap year is 366, 0 never occurs.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC MakeUtcNoon(y AS INTEGER, mo AS INTEGER, dd AS INTEGER) AS DATE
+    RETURN DATE.UTC(y, mo, dd, 12, 0, 0)
+ENDFUNC
+
+FUNC YdayOfParam(d AS DATE) AS INTEGER
+    RETURN DATE.PARTS(d, 0){"yday"}
+ENDFUNC
+
+FUNC YdayOfParamAt(d AS DATE, tz AS DOUBLE) AS INTEGER
+    DIM parts AS MAP = DATE.PARTS(d, tz)
+    RETURN parts{"yday"}
+ENDFUNC
+
+FUNC YdayInsideFunc() AS INTEGER
+    DIM ownDate AS DATE = DATE.UTC(2024, 12, 31, 12, 0, 0)
+    RETURN DATE.PARTS(ownDate, 0){"yday"}
+ENDFUNC
+
+' ---- 1. plain dates, literal call argument ----
+Check "January 1st (2024) is yday 1", DATE.PARTS(DATE.UTC(2024, 1, 1, 12, 0, 0), 0){"yday"} = 1
+Check "January 1st (2023) is yday 1", DATE.PARTS(DATE.UTC(2023, 1, 1), 0){"yday"} = 1
+Check "January 31st is yday 31", DATE.PARTS(DATE.UTC(2024, 1, 31, 12, 0, 0), 0){"yday"} = 31
+Check "February 1st is yday 32", DATE.PARTS(DATE.UTC(2024, 2, 1, 12, 0, 0), 0){"yday"} = 32
+Check "March 1st in a common year (2023) is yday 60", DATE.PARTS(DATE.UTC(2023, 3, 1, 12, 0, 0), 0){"yday"} = 60
+Check "March 1st in a leap year (2024) is yday 61", DATE.PARTS(DATE.UTC(2024, 3, 1, 12, 0, 0), 0){"yday"} = 61
+Check "December 31st in a common year (2023) is yday 365", DATE.PARTS(DATE.UTC(2023, 12, 31, 12, 0, 0), 0){"yday"} = 365
+Check "December 31st in a leap year (2024) is yday 366", DATE.PARTS(DATE.UTC(2024, 12, 31, 12, 0, 0), 0){"yday"} = 366
+Check "December 31st of leap year 2000 is yday 366", DATE.PARTS(DATE.UTC(2000, 12, 31, 12, 0, 0), 0){"yday"} = 366
+Check "March 1st of common year 2100 is yday 60", DATE.PARTS(DATE.UTC(2100, 3, 1, 12, 0, 0), 0){"yday"} = 60
+Check "January 1st at 00:00:00 is yday 1", DATE.PARTS(DATE.UTC(2024, 1, 1, 0, 0, 0), 0){"yday"} = 1
+Check "December 31st at 23:59:59 of a leap year is yday 366", DATE.PARTS(DATE.UTC(2024, 12, 31, 23, 59, 59), 0){"yday"} = 366
+
+' ---- 2. dates before 1970 ----
+Check "1969-07-20 is yday 201", DATE.PARTS(DATE.UTC(1969, 7, 20, 12, 0, 0), 0){"yday"} = 201
+Check "1969-01-01 is yday 1", DATE.PARTS(DATE.UTC(1969, 1, 1, 12, 0, 0), 0){"yday"} = 1
+Check "1969-12-31 (common year) is yday 365", DATE.PARTS(DATE.UTC(1969, 12, 31, 12, 0, 0), 0){"yday"} = 365
+Check "1968-12-31 (leap year) is yday 366", DATE.PARTS(DATE.UTC(1968, 12, 31, 12, 0, 0), 0){"yday"} = 366
+
+' ---- 3. CVDATE literal, local zone on both sides ----
+Check "CVDATE 2024-01-01 noon without tz_hours is yday 1", DATE.PARTS(CVDATE("2024-01-01 12:00:00")){"yday"} = 1
+Check "CVDATE 2024-12-31 noon without tz_hours is yday 366", DATE.PARTS(CVDATE("2024-12-31 12:00:00")){"yday"} = 366
+Check "CVDATE 31.12.2023 noon without tz_hours is yday 365", DATE.PARTS(CVDATE("31.12.2023 12:00")){"yday"} = 365
+Check "CVDATE 2024-03-01 at tz 0 read at tz 0 is yday 61", DATE.PARTS(CVDATE("2024-03-01 12:00:00", 0), 0){"yday"} = 61
+Check "CVDATE 1969-07-20 at tz 0 read at tz 0 is yday 201", DATE.PARTS(CVDATE("1969-07-20 12:00:00", 0), 0){"yday"} = 201
+
+' ---- 4. every form of the date argument ----
+DIM leapEnd AS DATE = DATE.UTC(2024, 12, 31, 12, 0, 0)
+DIM dayBefore AS DATE = DATE.UTC(2024, 12, 30, 12, 0, 0)
+DIM cells AS ARRAY = [DATE.UTC(2024, 1, 1, 12, 0, 0), DATE.UTC(2024, 12, 31, 12, 0, 0)]
+DIM fields AS MAP
+fields{"end"} = leapEnd
+DIM partsOfVar AS MAP = DATE.PARTS(leapEnd, 0)
+DIM tzZero AS DOUBLE = 0
+
+Check "a DATE variable holding December 31st 2024 gives yday 366", partsOfVar{"yday"} = 366
+Check "inline DATE.PARTS(d, 0){""yday""} of a DATE variable gives 366", DATE.PARTS(leapEnd, 0){"yday"} = 366
+Check "a DATE variable with tz_hours from a variable gives 366", DATE.PARTS(leapEnd, tzZero){"yday"} = 366
+Check "an expression (DATEADD one day after Dec 30th 2024) gives 366", DATE.PARTS(DATEADD("H", 24, dayBefore), 0){"yday"} = 366
+Check "the answer of a FUNC returning December 31st 2024 gives 366", DATE.PARTS(MakeUtcNoon(2024, 12, 31), 0){"yday"} = 366
+Check "the answer of a FUNC returning January 1st gives 1", DATE.PARTS(MakeUtcNoon(2024, 1, 1), 0){"yday"} = 1
+Check "an array cell holding January 1st 2024 gives yday 1", DATE.PARTS(cells[0], 0){"yday"} = 1
+Check "the last array cell holding December 31st 2024 gives yday 366", DATE.PARTS(cells[1], 0){"yday"} = 366
+Check "a map field holding December 31st 2024 gives yday 366", DATE.PARTS(fields{"end"}, 0){"yday"} = 366
+Check "a DATE parameter inside a FUNC gives 366", YdayOfParam(leapEnd) = 366
+Check "a DATE parameter from an array cell inside a FUNC gives 1", YdayOfParam(cells[0]) = 1
+Check "a DATE parameter from a FUNC answer inside a FUNC gives 61", YdayOfParam(MakeUtcNoon(2024, 3, 1)) = 61
+Check "DATE.PARTS evaluated inside a FUNC on its own DATE gives 366", YdayInsideFunc() = 366
+Check "yday read from a map built inside a FUNC with tz 0 gives 32", YdayOfParamAt(MakeUtcNoon(2024, 2, 1), 0) = 32
+
+' ---- 5. yday follows the wall clock of tz_hours ----
+DIM lateJan1 AS DATE = DATE.UTC(2024, 1, 1, 23, 0, 0)
+DIM partsLate AS MAP = DATE.PARTS(lateJan1, 2)
+Check "2024-01-01 23:00 UTC at tz 2 gives day 2", partsLate{"day"} = 2
+Check "2024-01-01 23:00 UTC at tz 2 gives yday 2", partsLate{"yday"} = 2
+Check "2024-01-01 23:00 UTC at tz 0 gives yday 1", DATE.PARTS(lateJan1, 0){"yday"} = 1
+
+DIM lateNewYearsEve AS DATE = DATE.UTC(2023, 12, 31, 23, 0, 0)
+DIM partsNewYear AS MAP = DATE.PARTS(lateNewYearsEve, 2)
+Check "2023-12-31 23:00 UTC at tz 2 gives year 2024", partsNewYear{"year"} = 2024
+Check "2023-12-31 23:00 UTC at tz 2 gives month 1", partsNewYear{"month"} = 1
+Check "2023-12-31 23:00 UTC at tz 2 gives day 1", partsNewYear{"day"} = 1
+Check "2023-12-31 23:00 UTC at tz 2 restarts at yday 1", partsNewYear{"yday"} = 1
+Check "2023-12-31 23:00 UTC at tz 0 gives yday 365", DATE.PARTS(lateNewYearsEve, 0){"yday"} = 365
+
+' 20:00 UTC + 5:30 = 01:30 the next day
+DIM partsFrac AS MAP = DATE.PARTS(DATE.UTC(2024, 1, 1, 20, 0, 0), 5.5)
+Check "2024-01-01 20:00 UTC at tz 5.5 gives day 2", partsFrac{"day"} = 2
+Check "2024-01-01 20:00 UTC at tz 5.5 gives yday 2", partsFrac{"yday"} = 2
+Check "2024-01-01 20:00 UTC at tz 5.5 gives hour 1, minute 30", partsFrac{"hour"} = 1 AND partsFrac{"minute"} = 30
+' 18:00 UTC + 5:30 = 23:30 the same day
+Check "2024-01-01 18:00 UTC at tz 5.5 stays yday 1", DATE.PARTS(DATE.UTC(2024, 1, 1, 18, 0, 0), 5.5){"yday"} = 1
+
+' 02:00 UTC - 5 = 21:00 the previous day, in the previous year
+DIM partsWest AS MAP = DATE.PARTS(DATE.UTC(2024, 1, 1, 2, 0, 0), -5)
+Check "2024-01-01 02:00 UTC at tz -5 gives year 2023", partsWest{"year"} = 2023
+Check "2024-01-01 02:00 UTC at tz -5 gives day 31", partsWest{"day"} = 31
+Check "2024-01-01 02:00 UTC at tz -5 gives yday 365", partsWest{"yday"} = 365
+Check "2025-01-01 01:00 UTC at tz -5 is December 31st 2024, yday 366", DATE.PARTS(DATE.UTC(2025, 1, 1, 1, 0, 0), -5){"yday"} = 366
+Check "2024-12-31 23:00 UTC at tz 2 is January 1st 2025, yday 1", DATE.PARTS(DATE.UTC(2024, 12, 31, 23, 0, 0), 2){"yday"} = 1
+Check "a DATE parameter inside a FUNC at tz 2 across midnight gives yday 2", YdayOfParamAt(lateJan1, 2) = 2
+Check "a DATE parameter inside a FUNC at tz 2 across New Year gives yday 1", YdayOfParamAt(lateNewYearsEve, 2) = 1
+
+' ---- 6. agrees with FORMAT_DATE$ "%j" and with the map's own day ----
+DIM yearStart AS DATE = DATE.UTC(2024, 1, 1, 12, 0, 0)
+DIM k AS INTEGER
+DIM probe AS DATE
+DIM row AS MAP
+DIM sameAsFormat AS INTEGER = 0
+DIM sameAsCount AS INTEGER = 0
+DIM zeroSeen AS INTEGER = 0
+DIM top366Seen AS INTEGER = 0
+DIM top366OnDec31 AS BOOLEAN = FALSE
+FOR k = 0 TO 365
+    probe = DATEADD("H", 24 * k, yearStart)
+    row = DATE.PARTS(probe, 0)
+    IF row{"yday"} = VAL(FORMAT_DATE$(probe, "%j", 0)) THEN sameAsFormat = sameAsFormat + 1
+    IF row{"yday"} = k + 1 THEN sameAsCount = sameAsCount + 1
+    IF row{"yday"} = 0 THEN zeroSeen = zeroSeen + 1
+    IF row{"yday"} = 366 THEN
+        top366Seen = top366Seen + 1
+        IF row{"month"} = 12 AND row{"day"} = 31 THEN top366OnDec31 = TRUE
+    ENDIF
+NEXT
+Check "every day of 2024 at tz 0: yday equals VAL(FORMAT_DATE$(d, ""%j"", 0))", sameAsFormat = 366
+Check "every day of 2024 at tz 0: yday counts 1..366 in order", sameAsCount = 366
+Check "yday is never 0 over all of 2024", zeroSeen = 0
+Check "yday 366 occurs exactly once in 2024", top366Seen = 1
+Check "yday 366 occurs on December 31st", top366OnDec31
+
+DIM commonStart AS DATE = DATE.UTC(2023, 1, 1, 12, 0, 0)
+DIM commonMax AS INTEGER = 0
+DIM commonMin AS INTEGER = 1000
+DIM commonAgree AS INTEGER = 0
+FOR k = 0 TO 364
+    probe = DATEADD("H", 24 * k, commonStart)
+    row = DATE.PARTS(probe, 0)
+    IF row{"yday"} > commonMax THEN commonMax = row{"yday"}
+    IF row{"yday"} < commonMin THEN commonMin = row{"yday"}
+    IF row{"yday"} = VAL(FORMAT_DATE$(probe, "%j", 0)) THEN commonAgree = commonAgree + 1
+NEXT
+Check "in common year 2023 the largest yday is 365", commonMax = 365
+Check "in common year 2023 the smallest yday is 1", commonMin = 1
+Check "every day of 2023 at tz 0: yday equals VAL(FORMAT_DATE$(d, ""%j"", 0))", commonAgree = 365
+
+Check "yday equals %j at tz 2 across midnight", DATE.PARTS(lateJan1, 2){"yday"} = VAL(FORMAT_DATE$(lateJan1, "%j", 2))
+Check "yday equals %j at tz 2 across New Year", DATE.PARTS(lateNewYearsEve, 2){"yday"} = VAL(FORMAT_DATE$(lateNewYearsEve, "%j", 2))
+Check "yday equals %j at tz 5.5", DATE.PARTS(DATE.UTC(2024, 1, 1, 20, 0, 0), 5.5){"yday"} = VAL(FORMAT_DATE$(DATE.UTC(2024, 1, 1, 20, 0, 0), "%j", 5.5))
+Check "yday without tz_hours equals %j without tz_hours", DATE.PARTS(leapEnd){"yday"} = VAL(FORMAT_DATE$(leapEnd, "%j"))
+Check "FORMAT_DATE$ %j of January 31st is 031", FORMAT_DATE$(DATE.UTC(2024, 1, 31, 12, 0, 0), "%j", 0) = "031"
+
+' ---- 7. the other keys stay as they are ----
+DIM partsFull AS MAP = DATE.PARTS(DATE.UTC(2024, 3, 1, 13, 45, 30), 0)
+Check "2024-03-01 13:45:30 UTC keeps year 2024", partsFull{"year"} = 2024
+Check "2024-03-01 13:45:30 UTC keeps month 3", partsFull{"month"} = 3
+Check "2024-03-01 13:45:30 UTC keeps day 1", partsFull{"day"} = 1
+Check "2024-03-01 13:45:30 UTC keeps hour 13", partsFull{"hour"} = 13
+Check "2024-03-01 13:45:30 UTC keeps minute 45", partsFull{"minute"} = 45
+Check "2024-03-01 13:45:30 UTC keeps second 30", partsFull{"second"} = 30
+Check "2024-03-01 is a Friday, weekday 5", partsFull{"weekday"} = 5
+Check "2024-03-01 13:45:30 UTC has yday 61", partsFull{"yday"} = 61
+DIM partsMoon AS MAP = DATE.PARTS(DATE.UTC(1969, 7, 20, 12, 0, 0), 0)
+Check "1969-07-20 keeps year 1969, month 7, day 20", partsMoon{"year"} = 1969 AND partsMoon{"month"} = 7 AND partsMoon{"day"} = 20
+Check "1969-07-20 is a Sunday, weekday 0", partsMoon{"weekday"} = 0
+Check "2024-01-01 is a Monday, weekday 1", DATE.PARTS(DATE.UTC(2024, 1, 1, 12, 0, 0), 0){"weekday"} = 1
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

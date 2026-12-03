@@ -296,9 +296,9 @@ inline double utc_to_epoch(const Civil& c) {
     return utc_to_epoch(c.y, c.mo, c.d, c.h, c.mi, c.se);
 }
 
-// The day of the year, 0 for January 1st.
+// The day of the year, 1 for January 1st.
 inline int year_day(const Civil& c) {
-    return (int)(days_from_civil(c.y, c.mo, c.d) - days_from_civil(c.y, 1, 1));
+    return (int)(days_from_civil(c.y, c.mo, c.d) - days_from_civil(c.y, 1, 1)) + 1;
 }
 
 // Whether the text starts the way an ISO timestamp does: four digits and
