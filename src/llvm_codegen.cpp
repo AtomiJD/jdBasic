@@ -22690,6 +22690,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         for (size_t i = 0; i < expr.args.size(); i++) {
             int hint = (i < pc_h && (pts_h[i] == f64_type || pts_h[i] == i64_type)) ? JD_TAG_F64 : -1;
             if (keeps_kind && expr.args[i] && expr.args[i]->kind == ExprKind::INDEX) hint = JD_TAG_RUNTIME;
+            // YEAR .. SECOND read a cell or a map field as text or as a date.
+            static const std::unordered_set<std::string> date_parts = {
+                "YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND"};
+            if (date_parts.count(upper) && expr.args.size() == 1 &&
+                expr.args[i] && expr.args[i]->kind == ExprKind::INDEX) hint = JD_TAG_RUNTIME;
             // A cell read by position in a text argument keeps its kind: a
             // cell the compiler sees as a number may hold a text. A read by
             // a text key keeps its own path, which hands an array value on
@@ -23162,6 +23167,35 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                     sit->second.fn, args, 1, "dt");
                 return { result, JD_TAG_I64 };
             }
+        }
+        // A runtime-typed value (a map field): text goes to the _str
+        // variant, anything else to the f64 variant.
+        auto sit = runtime_funcs.find(dit->second);
+        auto* nfn = get_runtime_func(upper);
+        if (av.tag == JD_TAG_RUNTIME && av.runtime_tag && sit != runtime_funcs.end() && nfn) {
+            LLVMValueRef is_str = LLVMBuildICmp(builder, LLVMIntEQ, av.runtime_tag,
+                LLVMConstInt(i32_type, JD_TAG_STR, 0), "dt_isstr");
+            LLVMBasicBlockRef bb_s = LLVMAppendBasicBlock(current_fn, "dt.str");
+            LLVMBasicBlockRef bb_n = LLVMAppendBasicBlock(current_fn, "dt.num");
+            LLVMBasicBlockRef bb_m = LLVMAppendBasicBlock(current_fn, "dt.merge");
+            LLVMBuildCondBr(builder, is_str, bb_s, bb_n);
+            LLVMPositionBuilderAtEnd(builder, bb_s);
+            LLVMValueRef sptr = LLVMBuildIntToPtr(builder, av.val, i8_ptr_type, "dt_sptr");
+            LLVMValueRef rs = LLVMBuildCall2(builder, sit->second.fn_type, sit->second.fn, &sptr, 1, "dt_s");
+            LLVMBuildBr(builder, bb_m);
+            LLVMBasicBlockRef bb_s_end = LLVMGetInsertBlock(builder);
+            LLVMPositionBuilderAtEnd(builder, bb_n);
+            LLVMValueRef fv = coerce_to(av, f64_type);
+            LLVMValueRef rn = LLVMBuildCall2(builder, nfn->fn_type, nfn->fn, &fv, 1, "dt_n");
+            LLVMBuildBr(builder, bb_m);
+            LLVMBasicBlockRef bb_n_end = LLVMGetInsertBlock(builder);
+            LLVMPositionBuilderAtEnd(builder, bb_m);
+            LLVMValueRef phi = LLVMBuildPhi(builder, i64_type, "dt");
+            LLVMValueRef vals[] = { rs, rn };
+            LLVMBasicBlockRef bbs[] = { bb_s_end, bb_n_end };
+            LLVMAddIncoming(phi, vals, bbs, 2);
+            drop_read_temp(av);
+            return { phi, JD_TAG_I64 };
         }
         // Fall through to f64 variant via generic runtime lookup below
     }

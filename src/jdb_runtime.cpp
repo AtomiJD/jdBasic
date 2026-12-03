@@ -7041,10 +7041,11 @@ int64_t jdb_minute(double epoch)  { return jdb_cal::civil_local(epoch).mi; }
 int64_t jdb_second(double epoch)  { return jdb_cal::civil_local(epoch).se; }
 int64_t jdb_weekday(double epoch) { return jdb_cal::civil_local(epoch).wd; }
 
-// The parts of an ISO timestamp as written; all 0 for text that is none.
+// The parts of date text in a form CVDATE takes, as written; all 0 for text
+// that is none.
 static jdb_cal::Civil iso_parts(const char* s) {
     jdb_cal::Civil c;
-    if (!jdb_cal::parse_iso(s, c)) c = jdb_cal::Civil{0, 0, 0, 0, 0, 0, 0};
+    if (!jdb_cal::parse_iso(s, c) && !jdb_cal::parse_text(s, c)) c = jdb_cal::Civil{0, 0, 0, 0, 0, 0, 0};
     return c;
 }
 int64_t jdb_year_str(const char* s)   { return iso_parts(s).y; }
