@@ -10296,11 +10296,20 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         auto [bits, tag] = to_tagged_bits(rhs);
         rhs.val = bits; rhs.tag = JD_TAG_RUNTIME; rhs.runtime_tag = tag;
     }
+    // A date into a runtime-tagged text variable is its date and time text,
+    // as STR$ gives it: the main program may read the slot as text.
+    bool date_text = false;
+    if (vi && vi->tag == JD_TAG_RUNTIME && vi->runtime_tag_alloca &&
+        rhs.tag == JD_TAG_DATE && stmt.var_name.back() == '$') {
+        rhs = { coerce_to(rhs, i8_ptr_type), JD_TAG_STR };
+        rhs.owned = true;
+        date_text = true;
+    }
     // Under JDB_VARIANT a variable that holds its value with its tag keeps
     // doing so whatever is assigned.
     if (variant_mode && vi && vi->tag == JD_TAG_RUNTIME && vi->runtime_tag_alloca &&
         rhs.tag != JD_TAG_RUNTIME && variant_boxable(rhs.tag)) {
-        bool fresh_text = variant_fresh_text(rhs, stmt.expr.get());
+        bool fresh_text = date_text || variant_fresh_text(rhs, stmt.expr.get());
         auto [bits, tag] = to_tagged_bits(rhs);
         rhs.val = bits; rhs.tag = JD_TAG_RUNTIME; rhs.runtime_tag = tag;
         if (fresh_text) rhs.fresh_native = LLVMConstInt(LLVMInt1TypeInContext(ctx), 1, 0);
@@ -10311,6 +10320,37 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
     // Subsequent INDEX and coerce_to dispatch based on the runtime tag.
     if (rhs.tag == JD_TAG_RUNTIME && rhs.runtime_tag) {
         if (vi && vi->tag == JD_TAG_RUNTIME && vi->runtime_tag_alloca) {
+            // A date read with its tag into a text variable is its date and
+            // time text, which the slot owns.
+            if (stmt.var_name.back() == '$') {
+                LLVMValueRef is_date = LLVMBuildICmp(builder, LLVMIntEQ, rhs.runtime_tag,
+                    LLVMConstInt(i32_type, JD_TAG_DATE, 0), "rt_isdate");
+                LLVMBasicBlockRef bb_from = LLVMGetInsertBlock(builder);
+                LLVMBasicBlockRef bb_d = LLVMAppendBasicBlock(current_fn, "rt.date_text");
+                LLVMBasicBlockRef bb_j = LLVMAppendBasicBlock(current_fn, "rt.date_join");
+                LLVMBuildCondBr(builder, is_date, bb_d, bb_j);
+                LLVMPositionBuilderAtEnd(builder, bb_d);
+                LLVMValueRef text = coerce_to({ pun_i64_to_f64(rhs.val), JD_TAG_DATE }, i8_ptr_type);
+                LLVMValueRef text_bits = LLVMBuildPtrToInt(builder, text, i64_type, "rt_date_bits");
+                LLVMBasicBlockRef bb_d_end = LLVMGetInsertBlock(builder);
+                LLVMBuildBr(builder, bb_j);
+                LLVMPositionBuilderAtEnd(builder, bb_j);
+                LLVMTypeRef i1 = LLVMInt1TypeInContext(ctx);
+                LLVMBasicBlockRef bbs[] = { bb_d_end, bb_from };
+                auto join = [&](LLVMTypeRef t, LLVMValueRef on_date, LLVMValueRef other, const char* nm) {
+                    LLVMValueRef phi = LLVMBuildPhi(builder, t, nm);
+                    LLVMValueRef vals[] = { on_date, other };
+                    LLVMAddIncoming(phi, vals, bbs, 2);
+                    return phi;
+                };
+                rhs.val = join(i64_type, text_bits, rhs.val, "rt_val");
+                rhs.runtime_tag = join(i32_type, LLVMConstInt(i32_type, JD_TAG_STR, 0),
+                                       rhs.runtime_tag, "rt_tag");
+                rhs.fresh_native = join(i1, LLVMConstInt(i1, 1, 0),
+                    rhs.fresh_native ? rhs.fresh_native : LLVMConstInt(i1, 0, 0), "rt_fresh");
+                if (rhs.fresh_ptr)
+                    rhs.fresh_ptr = join(i1, LLVMConstInt(i1, 0, 0), rhs.fresh_ptr, "rt_bridge");
+            }
             if (owns_text_slot(stmt.var_name, vi)) adopt_runtime_text(stmt.var_name, rhs);
             rc_slot_store(vi->alloca_val, rhs.val, JD_TAG_RUNTIME, JD_TAG_RUNTIME);
             LLVMBuildStore(builder, rhs.runtime_tag, vi->runtime_tag_alloca);
@@ -10512,7 +10552,8 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         if (vi->tag == JD_TAG_RUNTIME && vi->runtime_tag_alloca &&
             rhs.tag != JD_TAG_RUNTIME) {
             if (rhs.tag == JD_TAG_STR && owns_text_slot(stmt.var_name, vi)) {
-                rhs.val = own_runtime_str(stmt.var_name, rhs, stmt.expr.get());
+                rhs.val = date_text ? take_string_ownership(stmt.var_name, rhs, true)
+                                    : own_runtime_str(stmt.var_name, rhs, stmt.expr.get());
             }
             LLVMValueRef bits = nullptr, tag = nullptr;
             to_bits_tag(rhs, bits, tag);
@@ -11763,7 +11804,11 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         }
         // A number global a later assignment adds tagged cells to stays
         // runtime-typed: that assignment, in a loop below, stores either kind.
-        bool keep_rt = scopes.size() <= 1 && arith_runtime_globals.count(stmt.var_name) &&
+        // A text global that starts as a VM value stays runtime-typed too: a
+        // SUB stores text into it with its tag.
+        bool keep_rt = scopes.size() <= 1 &&
+                       (arith_runtime_globals.count(stmt.var_name) ||
+                        (rhs.tag == JD_TAG_VM_HANDLE && stmt.var_name.back() == '$')) &&
                        &scopes[0].vars[stmt.var_name] == vi;
         if (!keep_rt) vi->tag = rhs.tag;
         return;
