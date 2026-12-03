@@ -20524,6 +20524,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             LLVMBasicBlockRef bb_ok = LLVMAppendBasicBlockInContext(ctx, current_fn, "rtfn.ok");
             LLVMBuildCondBr(builder, is_fn, bb_ok, bb_bad);
             LLVMPositionBuilderAtEnd(builder, bb_bad);
+            drop_read_temp(v, true);
             auto& es = runtime_funcs["__err_set"];
             LLVMValueRef eargs[] = {
                 LLVMBuildGlobalStringPtr(builder, "Invalid function reference", ".rtfn_msg"),
