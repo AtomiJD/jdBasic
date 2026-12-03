@@ -7,7 +7,7 @@ DIM failed AS INTEGER = 0
 DIM q$ AS STRING = CHR$(34)
 DIM bs$ AS STRING = CHR$(92)
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1

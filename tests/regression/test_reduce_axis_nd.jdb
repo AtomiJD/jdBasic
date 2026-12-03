@@ -3,7 +3,7 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -34,7 +34,7 @@ Check(Rows$(ALL(t > 0, 0)) = "TRUE,TRUE;TRUE,TRUE;", "ALL over axis 0")
 Check(JOIN(SUM(m, 0), ",") = "5,7,9" ANDALSO JOIN(SUM(m, 1), ",") = "6,15", "a matrix as before")
 Check(SUM(t) = 36 ANDALSO MAX(t) = 8, "the whole array as before")
 
-FUNC RowSums(a AS ARRAY)
+FUNC RowSums(a AS ARRAY) AS ARRAY
     RETURN SUM(a, 1)
 ENDFUNC
 

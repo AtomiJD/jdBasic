@@ -1,13 +1,13 @@
 ' PLACE was registered without an arity, so a short call reached a body that
 ' reads args[2] as an array and faulted instead of saying what was missing.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
-DIM dest = RESHAPE([0, 0, 0, 0, 0, 0], [2, 3])
-DIM src = [[9, 9]]
+DIM dest AS ARRAY = RESHAPE([0, 0, 0, 0, 0, 0], [2, 3])
+DIM src AS ARRAY = [[9, 9]]
 
 DIM told$ = "nothing"
 TRY
-    DIM one = PLACE(dest)
+    DIM one AS VARIANT = PLACE(dest)
     told$ = "accepted one argument"
 CATCH
     told$ = ERRMSG$
@@ -19,7 +19,7 @@ ENDIF
 
 told$ = "nothing"
 TRY
-    DIM two = PLACE(dest, src)
+    DIM two AS VARIANT = PLACE(dest, src)
     told$ = "accepted two arguments"
 CATCH
     told$ = ERRMSG$
@@ -30,7 +30,7 @@ IF INSTR(told$, "3 argument") < 0 THEN
 ENDIF
 
 ' The documented form still answers.
-DIM got = PLACE(dest, src, [0, 0])
+DIM got AS ARRAY = PLACE(dest, src, [0, 0])
 IF got[0][0] <> 9 OR got[0][1] <> 9 OR got[0][2] <> 0 OR got[1][0] <> 0 THEN
     bad = bad + 1
     PRINT "PLACE(dest, src, [0,0]) answered: "; got

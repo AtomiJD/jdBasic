@@ -17,7 +17,7 @@ PRINT IOTA(5) |> REVERSE(?)
 ' ═══ Lambda Closures with USE ═════════════════════
 PRINT ""
 PRINT "=== Closures ==="
-FUNC MakeAdder(base_value)
+FUNC MakeAdder(base_value AS DOUBLE) AS VARIANT
     RETURN LAMBDA USE(base_value) x -> x + base_value
 ENDFUNC
 
@@ -29,7 +29,7 @@ PRINT "100 + 10 = "; Add100(10)
 ' ═══ Function-as-Operator ═════════════════════════
 PRINT ""
 PRINT "=== Function-as-Operator ==="
-FUNC JD(x, y)
+FUNC JD(x AS VARIANT, y AS DOUBLE) AS VARIANT
     IF y = 0 THEN
         RETURN "Infinity"
     ELSE

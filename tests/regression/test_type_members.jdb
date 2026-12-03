@@ -3,7 +3,7 @@
 ' type, which read NONE). A member may be written with or without DIM. An
 ' instance of a user type, a member declared AS one and a FUNC's answer are
 ' OBJECT to TYPEOF on both backends.
-DIM bad = 0.0
+DIM bad AS DOUBLE = 0.0
 
 TYPE Inner
     Score AS INTEGER
@@ -13,7 +13,7 @@ TYPE Holder
     DIM Label AS STRING
 ENDTYPE
 
-FUNC MakeHolder()
+FUNC MakeHolder() AS HOLDER
     DIM h AS Holder
     h.Core.Score = 6
     h.Label = "made"
@@ -22,7 +22,7 @@ ENDFUNC
 
 DIM held AS Holder
 held.Core.Score = 9
-DIM made = MakeHolder()
+DIM made AS HOLDER = MakeHolder()
 DIM slots[2] AS Holder
 
 DIM kinds$ = TYPEOF(held) + " " + TYPEOF(held.Core) + " " + TYPEOF(made) + " " + TYPEOF(made.Core) + " " + TYPEOF(slots[0]) + " " + TYPEOF(slots[0].Core)
@@ -37,11 +37,11 @@ ENDIF
 
 ' A parameter or a local that shares the name of a global object is not one.
 DIM shadow AS Holder
-FUNC ParamKind$(shadow)
+FUNC ParamKind$(shadow AS VARIANT)
     RETURN TYPEOF(shadow)
 ENDFUNC
 FUNC LocalKind$()
-    DIM shadow = 5
+    DIM shadow AS VARIANT = 5
     RETURN TYPEOF(shadow)
 ENDFUNC
 FUNC TypedLocalKind$()
@@ -61,7 +61,7 @@ IF FILE.EXISTS(exe$) THEN
     MKDIR work$
     DIM one$ = work$ + "/one.jdb"
     DIM told$ = ""
-    DIM child = 0
+    DIM child AS VARIANT = 0
 
     TXTWRITER one$, "TYPE T" + CHR$(10) + "    In AS INTEGER" + CHR$(10) + "ENDTYPE" + CHR$(10)
     child = OS.EXEC(exe$, ["--lint", one$])
@@ -95,7 +95,7 @@ IF FILE.EXISTS(exe$) THEN
         PRINT "members with and without DIM were refused: ["; told$; "]"
     ENDIF
 
-    DIM version = OS.EXEC(exe$, ["--version"])
+    DIM version AS MAP = OS.EXEC(exe$, ["--version"])
     DIM native$ = work$ + "/one.exe"
     IF INSTR(version{"output"}, "NativeC") >= 0 THEN
         TXTWRITER one$, "TYPE T" + CHR$(10) + "    a" + CHR$(10) + "    b$" + CHR$(10) + "    c AS INTEGER" + CHR$(10) + "ENDTYPE" + CHR$(10) + "DIM t AS T" + CHR$(10) + "t.c = 1" + CHR$(10)

@@ -2,7 +2,7 @@
 ' as a call, the comma inside the brackets used to end the parse at "expected
 ' ')'", which says nothing about the form that works. The message names it now,
 ' while a single bracketed argument stays a grouped expression and parses.
-DIM bad = 0.0
+DIM bad AS DOUBLE = 0.0
 
 DIM exe$ = "build\jdBasic.exe"
 IF NOT FILE.EXISTS(exe$) THEN exe$ = "..\..\build\jdBasic.exe"
@@ -19,7 +19,7 @@ MKDIR work$
 FUNC LintOf$(src$)
     DIM one$ = work$ + "/one.jdb"
     TXTWRITER one$, src$
-    DIM child = OS.EXEC(exe$, ["--lint", one$])
+    DIM child AS MAP = OS.EXEC(exe$, ["--lint", one$])
     RETURN child{"output"}
 ENDFUNC
 

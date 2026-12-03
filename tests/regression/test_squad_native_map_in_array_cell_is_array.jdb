@@ -23,7 +23,7 @@ FUNC MakeItem(id AS INTEGER) AS MAP
 ENDFUNC
 
 FUNC IdOf(item AS MAP) AS INTEGER
-    DIM found AS INTEGER = item{"id"}
+    DIM found AS INTEGER = CLNG(item{"id"})
     RETURN found
 ENDFUNC
 
@@ -60,7 +60,7 @@ DIM list[4]
 list[0] = {"a": 1}
 list[3] = 7
 Check(list[3] + 1 = 8, "number cell beside a map literal: list[3] + 1 is 8")
-DIM literalField AS INTEGER = list[0]{"a"}
+DIM literalField AS INTEGER = CLNG(list[0]{"a"})
 Check(literalField = 1, "map literal cell: list[0]{""a""} is 1")
 
 DIM plainMap AS MAP = {"a": 1}
@@ -85,13 +85,13 @@ Check(literalKeys[0] = "a", "map literal cell: MAP.KEYS answers the key a")
 
 DIM declared AS MAP = list[0]
 Check(MAP.SIZE(declared) = 1, "DIM m AS MAP = list[0]: MAP.SIZE is 1")
-DIM declaredField AS INTEGER = declared{"a"}
+DIM declaredField AS INTEGER = CLNG(declared{"a"})
 Check(declaredField = 1, "DIM m AS MAP = list[0]: m{""a""} is 1")
 
 DIM assigned AS MAP
 assigned = list[0]
 Check(MAP.EXISTS(assigned, "a"), "m = list[0]: MAP.EXISTS finds the key")
-DIM assignedField AS INTEGER = assigned{"a"}
+DIM assignedField AS INTEGER = CLNG(assigned{"a"})
 Check(assignedField = 1, "m = list[0]: m{""a""} is 1")
 
 Check(SizeOf(list[0]) = 1, "list[0] passed to a parameter AS MAP: size is 1")
@@ -146,7 +146,7 @@ FOR pos = 0 TO 7
     DIM loopKeys AS ARRAY = MAP.KEYS(items[pos])
     Check(LEN(loopKeys) = 1 ANDALSO loopKeys[0] = "id", "computed index: MAP.KEYS of cell " + STR$(pos) + " is id")
     DIM loopMap AS MAP = items[pos]
-    DIM loopId AS INTEGER = loopMap{"id"}
+    DIM loopId AS INTEGER = CLNG(loopMap{"id"})
     Check(loopId = pos + 2, "computed index: DIM m AS MAP = list[i] reads id of cell " + STR$(pos))
 NEXT pos
 
@@ -155,7 +155,7 @@ DIM lastKeys AS ARRAY = SORT(MAP.KEYS(items[4 * 2]))
 Check(LEN(lastKeys) = 2 ANDALSO lastKeys[0] = "id" ANDALSO lastKeys[1] = "name", "last cell: MAP.KEYS has id and name")
 DIM lastName$ = items[8]{"name"}
 Check(lastName$ = "last", "last cell: list[8]{""name""} is last")
-DIM lastId AS INTEGER = items[8]{"id"}
+DIM lastId AS INTEGER = CLNG(items[8]{"id"})
 Check(lastId = 10, "last cell: list[8]{""id""} is 10")
 
 DIM reused AS MAP

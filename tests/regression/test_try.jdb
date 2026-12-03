@@ -39,7 +39,7 @@ PRINT "Y ="; Y
 ' ── THROW ─────────────────────────────────────────
 PRINT ""
 PRINT "=== Test 4: THROW ==="
-SUB SetAge(age)
+SUB SetAge(age AS DOUBLE)
     IF age < 0 THEN
         THROW "Age cannot be negative"
     END IF

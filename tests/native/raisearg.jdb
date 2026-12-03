@@ -2,13 +2,13 @@
 ' count how often their bodies run.
 EXPORT MODULE RAISEARG
 
-DIM gRuns = 0
+DIM gRuns AS INTEGER = 0
 
 EXPORT SUB NOTE(a$)
     gRuns = gRuns + 1
 ENDSUB
 
-EXPORT FUNC TWICE(x) AS INTEGER
+EXPORT FUNC TWICE(x AS DOUBLE) AS INTEGER
     gRuns = gRuns + 1
     RETURN x * 2
 ENDFUNC

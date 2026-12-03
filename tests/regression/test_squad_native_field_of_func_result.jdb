@@ -17,7 +17,7 @@ SUB Check(ok AS BOOLEAN, label$)
 ENDSUB
 
 ' NONE = v is TRUE for any v, so a bare comparison would let a NONE pass.
-FUNC Same(got, want) AS BOOLEAN
+FUNC Same(got AS VARIANT, want AS VARIANT) AS BOOLEAN
     RETURN TYPEOF(got) <> "NONE" ANDALSO got = want
 ENDFUNC
 
@@ -63,7 +63,7 @@ FUNC GlobalPt() AS Pt
 ENDFUNC
 
 ' Form 4: no return type, returns a local instance.
-FUNC LoosePt(n AS INTEGER, t AS STRING)
+FUNC LoosePt(n AS INTEGER, t AS STRING) AS PT
     DIM p AS Pt
     p.x = n
     p.y = 0.5

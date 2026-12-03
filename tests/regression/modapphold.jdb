@@ -4,18 +4,18 @@
 ' holder.
 EXPORT MODULE MODAPPHOLD
 
-DIM gOwner = []
+DIM gOwner AS ARRAY = []
 
-FUNC NewEntry(parent)
+FUNC NewEntry(parent AS DOUBLE) AS DOUBLE
     PUSH(gOwner, parent)
     RETURN LEN(gOwner) - 1
 ENDFUNC
 
-EXPORT FUNC OWNER(comp)
-    DIM cal = gOwner[comp]
+EXPORT FUNC OWNER(comp AS DOUBLE) AS DOUBLE
+    DIM cal AS DOUBLE = gOwner[comp]
     RETURN cal
 ENDFUNC
 
-EXPORT FUNC MAKE(cal)
+EXPORT FUNC MAKE(cal AS DOUBLE) AS DOUBLE
     RETURN NewEntry(cal)
 ENDFUNC

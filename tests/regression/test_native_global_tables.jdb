@@ -13,7 +13,7 @@ SUB Check(ok AS BOOLEAN, what AS STRING)
     ENDIF
 ENDSUB
 
-DIM board = RESHAPE(IOTA(36) * 0, [6, 6])
+DIM board AS ARRAY = RESHAPE(IOTA(36) * 0, [6, 6])
 
 SUB ShiftDown(fromRow AS INTEGER)
     FOR sk = fromRow TO 1 STEP -1
@@ -23,7 +23,7 @@ SUB ShiftDown(fromRow AS INTEGER)
 ENDSUB
 
 FUNC PlaceBar(rowNo AS INTEGER, firstCol AS INTEGER, span AS INTEGER, id AS INTEGER) AS INTEGER
-    DIM rowCells = board[rowNo] + 0
+    DIM rowCells AS ARRAY = board[rowNo] + 0
     FOR pk = firstCol TO firstCol + span - 1
         rowCells[pk] = id
     NEXT
@@ -48,22 +48,22 @@ Check(NOT RowIsFull(5) ANDALSO LEN(board[5]) = 6, "a full row cleared by a shift
 board[2] = 7
 Check(SUM(board[2]) = 42, "a number fills a row at the top level")
 
-DIM grid = [[1, 2, 3], [4, 5, 6]]
+DIM grid AS ARRAY = [[1, 2, 3], [4, 5, 6]]
 FUNC RowSum(r AS INTEGER) AS INTEGER
     RETURN SUM(grid[r])
 ENDFUNC
-FUNC SwapRows()
-    DIM keep = grid[0] + 0
+FUNC SwapRows() AS INTEGER
+    DIM keep AS ARRAY = grid[0] + 0
     grid[0] = grid[1] + 0
     grid[1] = keep
     RETURN 0
 ENDFUNC
 Check(RowSum(1) = 15, "a row of a literal table read in a FUNC")
-DIM swapped = SwapRows()
+DIM swapped AS DOUBLE = SwapRows()
 Check(RowSum(0) = 15 ANDALSO RowSum(1) = 6, "rows of a literal table swapped in a FUNC")
 Check(grid[0][2] = 6, "a cell of a swapped row")
 
-DIM tally = AGG(["a", "b", "a"], [1, 2, 3], SUM@)
+DIM tally AS ARRAY = AGG(["a", "b", "a"], [1, 2, 3], SUM@)
 FUNC KeyOf$(r AS INTEGER)
     RETURN tally[r][0]
 ENDFUNC
@@ -73,10 +73,10 @@ ENDFUNC
 Check(KeyOf$(1) = "b" ANDALSO TotalOf(0) = 4, "the rows of an AGG table read in a FUNC")
 
 FUNC OwnBoard() AS INTEGER
-    DIM board = [5, 6, 7]
+    DIM board AS ARRAY = [5, 6, 7]
     RETURN SUM(board) + board[2] - 7
 ENDFUNC
-FUNC ParamBoard(board) AS INTEGER
+FUNC ParamBoard(board AS ARRAY) AS INTEGER
     RETURN board[1] * 10
 ENDFUNC
 Check(OwnBoard() = 18, "a FUNC local that shares the name of a global table")
@@ -95,7 +95,7 @@ SUB Issue(c AS INTEGER, prefix$)
     tickets[c] = NextTicket$(prefix$)
 ENDSUB
 FUNC Called$() AS STRING
-    DIM who = -1
+    DIM who AS DOUBLE = -1
     who = PickFirst()
     RETURN "calls " + tickets[who]
 ENDFUNC
@@ -112,7 +112,7 @@ Check(Called$() = "calls N001", "a cell of a text global read by a computed inde
 Check(Arrived$(1) = "arrives P001", "a cell of a text global read by a parameter index")
 Check(FORMAT$("{}|{}", tickets[0], tickets[1]) = "N001|P001", "the text global at the top level")
 FUNC OwnTickets() AS INTEGER
-    DIM tickets = [4, 5]
+    DIM tickets AS ARRAY = [4, 5]
     RETURN tickets[0] + tickets[1]
 ENDFUNC
 Check(OwnTickets() = 9, "a FUNC local that shares the name of a text global")
@@ -121,7 +121,7 @@ Check(OwnTickets() = 9, "a FUNC local that shares the name of a text global")
 DIM labels AS ARRAY = []
 labels = APPEND(labels, "a")
 labels = APPEND(labels, "b")
-SUB PutNumber(arr)
+SUB PutNumber(arr AS ARRAY)
     arr[1] = 5
 ENDSUB
 FUNC SecondLabel$() AS STRING
@@ -134,8 +134,8 @@ Check(SecondLabel$() = "5", "a global handed to a SUB that writes a number")
 ' pipe, rules the global out too.
 DIM aliased AS ARRAY = []
 aliased = APPEND(aliased, "a")
-SUB ThroughAlias(p)
-    DIM q = p
+SUB ThroughAlias(p AS ARRAY)
+    DIM q AS ARRAY = p
     q[0] = 7
 ENDSUB
 FUNC AliasedFirst$() AS STRING
@@ -145,12 +145,12 @@ ThroughAlias(aliased)
 Check(AliasedFirst$() = "8", "a global written through another name in a SUB")
 DIM piped AS ARRAY = []
 piped = APPEND(piped, "a")
-FUNC PutSeven(p)
+FUNC PutSeven(p AS ARRAY) AS INTEGER
     p[0] = 7
     RETURN 0
 ENDFUNC
-SUB PipeOn(p)
-    DIM done = p |> PutSeven(?)
+SUB PipeOn(p AS ARRAY)
+    DIM done AS DOUBLE = p |> PutSeven(?)
 ENDSUB
 FUNC PipedFirst$() AS STRING
     RETURN STR$(piped[0] + 1)
@@ -163,7 +163,7 @@ Check(PipedFirst$() = "8", "a global written through a pipe in a SUB")
 DIM branched AS ARRAY = []
 branched = APPEND(branched, "a")
 DIM other_side AS ARRAY = [0]
-DIM picked = IIF(1, branched, other_side)
+DIM picked AS ARRAY = IIF(1, branched, other_side)
 picked[0] = 7
 FUNC BranchedFirst$() AS STRING
     RETURN STR$(branched[0] + 1)
@@ -171,7 +171,7 @@ ENDFUNC
 Check(BranchedFirst$() = "8", "a global written through the answer of IIF")
 
 ' A number PUSHed into it, or a map whose keys look like cells, is not one either.
-DIM pushed = []
+DIM pushed AS ARRAY = []
 PUSH pushed, "a"
 PUSH pushed, 1
 pushed[0] = "x"

@@ -5,25 +5,25 @@
 
 OPTION "EXPLICIT"
 
-FUNC SumViaMatmul(xs)
+FUNC SumViaMatmul(xs AS ARRAY) AS DOUBLE
     DIM nn AS INTEGER = LEN(xs)
-    DIM col_xs = RESHAPE(xs, [nn, 1])
-    DIM ones_row = RESHAPE(ONES(nn), [1, nn])
-    DIM total = MATMUL(ones_row, col_xs)
+    DIM col_xs AS ARRAY = RESHAPE(xs, [nn, 1])
+    DIM ones_row AS ARRAY = RESHAPE(ONES(nn), [1, nn])
+    DIM total AS ARRAY = MATMUL(ones_row, col_xs)
     RETURN FLATTEN(total)[0]
 ENDFUNC
 
-FUNC ApplyShift(xs, n)
+FUNC ApplyShift(xs AS ARRAY, n AS DOUBLE) AS ARRAY
     RETURN SHIFT(xs, n)
 ENDFUNC
 
-FUNC SumPaired(a, b)
-    DIM col_a = RESHAPE(a, [LEN(a), 1])
+FUNC SumPaired(a AS ARRAY, b AS ARRAY) AS DOUBLE
+    DIM col_a AS ARRAY = RESHAPE(a, [LEN(a), 1])
     RETURN FLATTEN(MATMUL(RESHAPE(b, [1, LEN(b)]), col_a))[0]
 ENDFUNC
 
-DIM nums = [3, 4, 5, 6, 7]
-DIM weights = [1, 2, 3, 4, 5]
+DIM nums AS ARRAY = [3, 4, 5, 6, 7]
+DIM weights AS ARRAY = [1, 2, 3, 4, 5]
 
 PRINT "── FUNC-param pipelines ──"
 PRINT "SumViaMatmul = "; SumViaMatmul(nums)              ' 3+4+5+6+7 = 25
@@ -32,14 +32,14 @@ PRINT "SumPaired    = "; SumPaired(nums, weights)        ' 1*3+2*4+3*5+4*6+5*7 =
 
 PRINT
 PRINT "── APL Subset-Sum brute force inside FUNC ──"
-FUNC HasSubsetSumApl(xs, t)
+FUNC HasSubsetSumApl(xs AS ARRAY, t AS DOUBLE) AS BOOLEAN
     DIM nn AS INTEGER = LEN(xs)
-    DIM Bits = OUTER(IOTA(2 ^ nn, 0), IOTA(nn, 0), "SHR") BAND 1
-    DIM Sums = FLATTEN(MATMUL(Bits, RESHAPE(xs, [nn, 1])))
+    DIM Bits AS ARRAY = OUTER(IOTA(2 ^ nn, 0), IOTA(nn, 0), "SHR") BAND 1
+    DIM Sums AS ARRAY = FLATTEN(MATMUL(Bits, RESHAPE(xs, [nn, 1])))
     RETURN ANY(Sums = t)
 ENDFUNC
 
-DIM demo = [3, 34, 4, 12, 5, 2]
+DIM demo AS ARRAY = [3, 34, 4, 12, 5, 2]
 ' Compare numerically (1/0) so interp's TRUE/FALSE and native's 1/0
 ' format identically.
 PRINT "target=9  → "; INT(HasSubsetSumApl(demo, 9))      ' 1

@@ -2,7 +2,7 @@
 ' short call with defaults. A builtin whose body reads args[1] or higher
 ' without asking args.size() then answers from a value the caller never
 ' passed, so a forgotten argument looks like a plausible result.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
 SUB REFUSES(what$, got$)
     IF INSTR(got$, "expected at least") < 0 THEN
@@ -52,7 +52,7 @@ ENDIF
 
 ' COUNT documents an optional second argument: without it, the answer is the
 ' array's length, and both backends have to say the same number.
-DIM nums = [4, 7, 7, 9]
+DIM nums AS ARRAY = [4, 7, 7, 9]
 IF COUNT(nums) <> 4 THEN
     bad = bad + 1
     PRINT "FAIL COUNT without a value answered "; COUNT(nums)

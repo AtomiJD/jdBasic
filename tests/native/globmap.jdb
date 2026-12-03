@@ -1,20 +1,20 @@
 ' Helper module for test_native_global_map_return.jdb.
 EXPORT MODULE GLOBMAP
 
-DIM gLast = {}
+DIM gLast AS MAP = {}
 
-FUNC Make()
+FUNC Make() AS MAP
     DIM m AS MAP
     m{"a"} = [1, 2]
     RETURN {"index": m, "n": 1}
 ENDFUNC
 
-EXPORT FUNC RUN()
-    DIM r = Make()
+EXPORT FUNC RUN() AS INTEGER
+    DIM r AS MAP = Make()
     gLast = r{"index"}
     RETURN 1
 ENDFUNC
 
-EXPORT FUNC LAST()
+EXPORT FUNC LAST() AS MAP
     RETURN gLast
 ENDFUNC

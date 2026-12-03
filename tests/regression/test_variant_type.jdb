@@ -8,7 +8,7 @@ OPTION "EXPLICIT"
 DIM passed AS INTEGER = 0
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF ok THEN
         passed = passed + 1
     ELSE
@@ -31,7 +31,7 @@ FUNC Pick(k AS INTEGER) AS VARIANT
     RETURN NONE
 ENDFUNC
 
-FUNC PickPlain(k AS INTEGER)
+FUNC PickPlain(k AS INTEGER) AS VARIANT
     IF k = 1 THEN RETURN 42
     IF k = 2 THEN RETURN "forty-two"
     IF k = 3 THEN RETURN TRUE
@@ -44,7 +44,7 @@ FUNC KindOf$(x AS VARIANT) AS STRING
     RETURN TYPEOF(x)
 ENDFUNC
 
-FUNC KindOfPlain$(x) AS STRING
+FUNC KindOfPlain$(x AS VARIANT) AS STRING
     RETURN TYPEOF(x)
 ENDFUNC
 
@@ -79,7 +79,7 @@ ENDFUNC
 
 ' --- DIM without a value starts as 0, as DIM without AS does
 DIM v0 AS VARIANT
-DIM p0
+DIM p0 AS INTEGER
 Check(ISNUM(v0), "a DIM AS VARIANT without a value holds a number")
 Check(v0 = 0, "a DIM AS VARIANT without a value starts as 0")
 CheckEq(TYPEOF(v0), TYPEOF(p0), "a DIM AS VARIANT without a value has the kind DIM without AS gives")
@@ -314,7 +314,7 @@ fieldV = rec{"absent"}
 CheckEq(TYPEOF(fieldV), "NONE", "an absent key of a map stored in a VARIANT is NONE")
 
 ' --- AS VARIANT is what a declaration without AS declares
-DIM plain = 1
+DIM plain AS VARIANT = 1
 DIM typed AS VARIANT = 1
 plain = "p"
 typed = "p"

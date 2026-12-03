@@ -5,7 +5,7 @@
 DIM tp AS INTEGER = 0
 DIM tf AS INTEGER = 0
 
-FUNC CHK(desc$, actual$, expected$)
+FUNC CHK(desc$, actual$, expected$) AS INTEGER
     IF actual$ = expected$ THEN RETURN 1
     PRINT "FAIL: "; desc$; " got '"; actual$; "' expected '"; expected$; "'"
     RETURN 0
@@ -55,13 +55,13 @@ msg$ = "Hello " + g{"name"} + "!"
 IF CHK("str concat",     msg$,           "Hello test!") THEN tp = tp + 1 ELSE tf = tf + 1
 
 ' ── 9. Function receiving map param ──────────────────────────
-FUNC GET_VAL(data, key$)
+FUNC GET_VAL(data AS MAP, key$) AS DOUBLE
     RETURN data{key$}
 ENDFUNC
 IF CHK("func map param", STR$(GET_VAL(m,"a")), "5") THEN tp = tp + 1 ELSE tf = tf + 1
 
 ' ── 10. Function receiving JSON field as param ───────────────
-FUNC SUM_ARR(arr_data)
+FUNC SUM_ARR(arr_data AS ARRAY) AS DOUBLE
     s = 0
     FOR i = 0 TO LEN(arr_data) - 1
         s = s + arr_data[i]

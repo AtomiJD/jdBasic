@@ -38,6 +38,12 @@ fluppi/rpg_engine.jdb
 # The gate: the suites run on both backends.
 tests/gate/*.jdb
 
+# Tests that guard the compiled backend: parity compiles them. A file named
+# *_bad.jdb or *_invalid.jdb is a negative test that -c must refuse.
+tests/regression/*.jdb
+tests/native/*.jdb
+tests/strict/*.jdb
+
 # The VB6 pack's README shows "jdBasic.exe -c demos\tasklist.jdb".
 jdb/demos/forms/tasklist.jdb
 

@@ -4,7 +4,7 @@
 ' that also set a value (DIM d AS DATE = CVDate(..)) stored the epoch where
 ' a pointer belonged and crashed. The test carried no assert, so the parity
 ' sweep - which compares exit codes, not output - read it as green.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
 DIM deadline AS DATE
 DIM proj AS STRING
@@ -52,7 +52,7 @@ IF INSTR(shown2$, "[]") < 0 THEN
 ENDIF
 
 ' An undeclared binding from a date builtin was already a date
-DIM plain = CVDate("2025-07-01")
+DIM plain AS DATE = CVDate("2025-07-01")
 IF TYPEOF(plain) <> "DATE" ORELSE DATEDIFF("D", plain, started) <> 0 THEN
     bad = bad + 1
     PRINT "undeclared: "; TYPEOF(plain)
@@ -60,7 +60,7 @@ ENDIF
 
 
 ' A DATE declared inside a function, and one that outlives its calls
-FUNC Span(d)
+FUNC Span(d AS DATE) AS DOUBLE
     DIM later AS DATE = DATEADD("D", 7, d)
     RETURN DATEDIFF("D", d, later)
 ENDFUNC
@@ -71,15 +71,15 @@ ENDIF
 
 ' A DATE that outlives its calls. SUB writes are local, so the check comes
 ' back as the answer.
-FUNC Remember()
+FUNC Remember() AS INTEGER
     STATIC DIM seen AS DATE
     IF TYPEOF(seen) <> "DATE" THEN RETURN 1
     seen = CVDate("2025-01-01")
     IF FORMAT_DATE$(seen, "%Y-%m-%d") <> "2025-01-01" THEN RETURN 2
     RETURN 0
 ENDFUNC
-DIM first_call = Remember()
-DIM second_call = Remember()
+DIM first_call AS DOUBLE = Remember()
+DIM second_call AS DOUBLE = Remember()
 IF first_call <> 0 ORELSE second_call <> 0 THEN
     bad = bad + 1
     PRINT "static date: "; first_call; " "; second_call

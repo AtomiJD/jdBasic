@@ -2,7 +2,7 @@
 ' its own kind at runtime - tag 4 and a JdbArray-style pointer - but an
 ' i64-returning function means "store handle", so the caller used to read the
 ' pointer bits as one: TYPEOF said NONE and every field came back 0.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
 DIM weeks AS MAP
 DIM inner AS MAP
@@ -10,11 +10,11 @@ inner{"hours"} = 1.0
 inner{"note"} = "first"
 weeks{"w1"} = inner
 
-FUNC Pick(src, k$) AS MAP
+FUNC Pick(src AS MAP, k$) AS MAP
     RETURN src{k$}
 ENDFUNC
 
-DIM w = Pick(weeks, "w1")
+DIM w AS MAP = Pick(weeks, "w1")
 IF TYPEOF(w) <> "OBJECT" THEN
     bad = bad + 1
     PRINT "typeof: "; TYPEOF(w)
@@ -41,20 +41,20 @@ IF w2{"hours"} <> 1.25 THEN
 ENDIF
 
 ' A map the FUNC builds itself still travels
-FUNC Fresh()
+FUNC Fresh() AS MAP
     DIM m AS MAP
     m{"k"} = 7
     RETURN m
 ENDFUNC
-DIM f = Fresh()
+DIM f AS MAP = Fresh()
 IF f{"k"} <> 7 THEN
     bad = bad + 1
     PRINT "locally built: "; f{"k"}
 ENDIF
 
 ' A FUNC that answers a number out of a map field is still a number
-FUNC Hours(src, k$)
-    DIM one = src{k$}
+FUNC Hours(src AS MAP, k$) AS DOUBLE
+    DIM one AS MAP = src{k$}
     RETURN one{"hours"}
 ENDFUNC
 IF Hours(weeks, "w1") <> 1.25 THEN

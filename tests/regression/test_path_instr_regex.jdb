@@ -7,9 +7,9 @@
 ' ECMAScript and has no inline flags - the search then found nothing, in
 ' silence. The regex builtins exist twice, once for each backend, so both
 ' copies read it.
-DIM bad = 0.0
+DIM bad AS DOUBLE = 0.0
 
-FUNC SameText(label$, got$, want$)
+FUNC SameText(label$, got$, want$) AS INTEGER
     IF got$ = want$ THEN RETURN 0
     PRINT label$; " answered ["; got$; "], not ["; want$; "]"
     RETURN 1
@@ -40,7 +40,7 @@ ENDIF
 ' INSTR says what the order is instead of answering 0
 DIM told$ = "nothing"
 TRY
-    DIM wrong = INSTR("abcabc", "c", 3)
+    DIM wrong AS INTEGER = INSTR("abcabc", "c", 3)
     told$ = "answered " + STR$(wrong)
 CATCH
     told$ = "complained"
@@ -57,7 +57,7 @@ IF NOT REGEX.MATCH("(?i)ab.*", "ABCdef") THEN
     bad = bad + 1
     PRINT "(?i) in REGEX.MATCH did not match"
 ENDIF
-DIM found = REGEX.FINDALL("(?i)[a-c]+", "xABCy")
+DIM found AS ARRAY = REGEX.FINDALL("(?i)[a-c]+", "xABCy")
 IF LEN(found) <> 1 ORELSE found[0] <> "ABC" THEN
     bad = bad + 1
     PRINT "(?i) in REGEX.FINDALL: "; found

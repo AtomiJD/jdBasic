@@ -2,22 +2,22 @@
 ' test_native_lambda_kinds.jdb inside an EXPORT FUNC.
 EXPORT MODULE LAMBDAKINDS
 
-DIM gLim = 3
+DIM gLim AS INTEGER = 3
 DIM gSuffix$ = "#"
 
-FUNC Longer(words, n)
+FUNC Longer(words AS ARRAY, n AS DOUBLE) AS ARRAY
     RETURN FILTER(LAMBDA USE(n) w -> LEN(w) > n, words)
 ENDFUNC
 
-FUNC Names(rows)
+FUNC Names(rows AS ARRAY) AS ARRAY
     RETURN SELECT(LAMBDA r -> r{"n"}, rows)
 ENDFUNC
 
 EXPORT FUNC RUN$()
-    DIM nums = [3, 1, 4, 1, 5]
-    DIM words = ["pdf", "docx", "xlsx", "eml"]
-    DIM rows = [{"n": "a", "h": 2}, {"n": "b", "h": 5}]
-    DIM values = [" x", "y ", " x "]
+    DIM nums AS ARRAY = [3, 1, 4, 1, 5]
+    DIM words AS ARRAY = ["pdf", "docx", "xlsx", "eml"]
+    DIM rows AS ARRAY = [{"n": "a", "h": 2}, {"n": "b", "h": 5}]
+    DIM values AS ARRAY = [" x", "y ", " x "]
     DIM out$ = ""
     out$ = out$ + JSON.STRINGIFY$(SELECT(LAMBDA x -> x * 10, nums)) + CHR$(10)
     out$ = out$ + JSON.STRINGIFY$(FILTER(LAMBDA x -> x > 2, nums)) + CHR$(10)
@@ -33,22 +33,22 @@ EXPORT FUNC RUN$()
     out$ = out$ + STR$(REDUCE(LAMBDA a, r -> a + r{"h"}, rows, 0)) + CHR$(10)
     out$ = out$ + REDUCE(LAMBDA acc$, w$ -> acc$ + w$ + ";", words, "") + CHR$(10)
     out$ = out$ + REDUCE(LAMBDA acc$, r -> acc$ + r{"n"}, rows, ">") + CHR$(10)
-    DIM groups = [["a", "bb"], ["ccc"], ["dd", "e", "f"]]
+    DIM groups AS ARRAY = [["a", "bb"], ["ccc"], ["dd", "e", "f"]]
     out$ = out$ + JSON.STRINGIFY$(FILTER(LAMBDA g -> LEN(FILTER(LAMBDA s$ -> LEN(s$) = 1, g)) > 0, groups)) + CHR$(10)
     out$ = out$ + JSON.STRINGIFY$(SORT(UNIQUE(SELECT(LAMBDA v -> TRIM$("" + v), values)))) + CHR$(10)
     DIM path$ = MKTEMP$("lk")
     TXTWRITER path$, "name;size" + CHR$(10) + "a.pdf;12" + CHR$(10) + "b.eml;3" + CHR$(10) + "c.pdf;40" + CHR$(10)
-    DIM table = CSVREADER(path$, ";", TRUE)
+    DIM table AS ARRAY = CSVREADER(path$, ";", TRUE)
     out$ = out$ + JSON.STRINGIFY$(SELECT(LAMBDA t -> t[0], table)) + CHR$(10)
     out$ = out$ + JSON.STRINGIFY$(FILTER(LAMBDA t -> t[1] > 10, table)) + CHR$(10)
     out$ = out$ + STR$(REDUCE(LAMBDA a, t -> a + t[1], table, 0)) + CHR$(10)
     KILL path$
-    DIM doc = JSON.PARSE("[{" + CHR$(34) + "k" + CHR$(34) + ": 1}, {" + CHR$(34) + "k" + CHR$(34) + ": 7}]")
+    DIM doc AS ARRAY = JSON.PARSE("[{" + CHR$(34) + "k" + CHR$(34) + ": 1}, {" + CHR$(34) + "k" + CHR$(34) + ": 7}]")
     out$ = out$ + JSON.STRINGIFY$(SELECT(LAMBDA d -> d{"k"} * 2, doc)) + CHR$(10)
     out$ = out$ + JSON.STRINGIFY$(FILTER(LAMBDA d -> d{"k"} > 5, doc)) + CHR$(10)
     out$ = out$ + JSON.STRINGIFY$(FILTER(LAMBDA x -> x > gLim, nums)) + CHR$(10)
     out$ = out$ + JSON.STRINGIFY$(SELECT(LAMBDA w$ -> w$ + gSuffix$, words)) + CHR$(10)
-    DIM lim = 2
+    DIM lim AS INTEGER = 2
     DIM sep$ = "-"
     out$ = out$ + JSON.STRINGIFY$(FILTER(LAMBDA USE(lim) x -> x > lim, nums)) + CHR$(10)
     out$ = out$ + JSON.STRINGIFY$(SELECT(LAMBDA USE(sep$) w$ -> sep$ + w$, words)) + CHR$(10)

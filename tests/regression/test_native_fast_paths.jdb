@@ -6,7 +6,7 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -38,7 +38,7 @@ Check(LEN(df) = 2 ANDALSO df[0] = 1 ANDALSO df[1] = 3, "DIFF by value")
 DIM dfs AS ARRAY = DIFF(["x", "y", "z"], ["y"])
 Check(LEN(dfs) = 2 ANDALSO dfs[1] = "z", "DIFF of texts")
 
-DIM m = {}
+DIM m AS MAP = {}
 DIM k AS INTEGER
 FOR k = 1 TO 200
     m{"key" + STR$(k)} = k

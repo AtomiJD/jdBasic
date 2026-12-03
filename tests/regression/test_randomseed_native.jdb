@@ -1,11 +1,11 @@
 ' The same seed gives the same sequence. RND accepts and ignores an
 ' argument, so RND(1) draws from the generator RANDOMSEED seeds instead of a
 ' second one with its own state.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
 RANDOMSEED(11)
-DIM first = RND(1)
-DIM second = RND(1)
+DIM first AS DOUBLE = RND(1)
+DIM second AS DOUBLE = RND(1)
 RANDOMSEED(11)
 IF RND(1) <> first THEN
     bad = bad + 1
@@ -17,7 +17,7 @@ IF first = second THEN
 ENDIF
 
 RANDOMSEED(3)
-DIM bare = RND()
+DIM bare AS DOUBLE = RND()
 RANDOMSEED(3)
 IF RND() <> bare THEN
     bad = bad + 1

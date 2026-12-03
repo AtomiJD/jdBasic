@@ -1,11 +1,11 @@
 ' Helper module for test_native_shadow_rows.jdb.
 EXPORT MODULE SHADOWROWS
 
-SUB AddBlock(per, monday$, start$, stop$, project$)
-    DIM col = DATEDIFF("D", CDATE(monday$), CDATE(start$))
+SUB AddBlock(per AS MAP, monday$, start$, stop$, project$)
+    DIM col AS DOUBLE = DATEDIFF("D", CDATE(monday$), CDATE(start$))
     IF col < 0 ORELSE col > 6 THEN RETURN
-    DIM minutes = DATEDIFF("N", CDATE(start$), CDATE(stop$))
-    DIM had = 0
+    DIM minutes AS DOUBLE = DATEDIFF("N", CDATE(start$), CDATE(stop$))
+    DIM had AS DOUBLE = 0
     IF MAP.EXISTS(per, project$) THEN had = per{project$}
     per{project$} = had + minutes / 60
 ENDSUB
@@ -14,16 +14,16 @@ ENDSUB
 ' from monday$, as "project=hours;" text sorted by project.
 EXPORT FUNC HOURS$(log_path$, monday$, now$)
     DIM per AS MAP
-    DIM rows = []
+    DIM rows AS ARRAY = []
     IF FILE.EXISTS(log_path$) THEN
-        DIM kinds = ["STRING", "STRING", "STRING"]
+        DIM kinds AS ARRAY = ["STRING", "STRING", "STRING"]
         rows = CSVREADER(log_path$, ",", TRUE, kinds)
     ENDIF
     DIM start$ = ""
     DIM project$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(rows) - 1
-        DIM r = rows[k]
+        DIM r AS ARRAY = rows[k]
         DIM when$ = r[0]
         DIM what$ = r[1]
         IF start$ <> "" THEN AddBlock(per, monday$, start$, when$, project$)
@@ -35,7 +35,7 @@ EXPORT FUNC HOURS$(log_path$, monday$, now$)
         ENDIF
     NEXT k
     IF start$ <> "" THEN AddBlock(per, monday$, start$, now$, project$)
-    DIM names = SORT(MAP.KEYS(per))
+    DIM names AS ARRAY = SORT(MAP.KEYS(per))
     DIM out$ = ""
     FOR k = 0 TO LEN(names) - 1
         DIM p$ = names[k]

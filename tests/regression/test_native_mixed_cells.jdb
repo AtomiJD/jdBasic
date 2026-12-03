@@ -7,7 +7,7 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -91,7 +91,7 @@ DIM pq AS ARRAY = POP(pm)
 pm = [[0]]
 Check(pr[1] = 6 ANDALSO pq[0] = 3, "popped rows outlive their array")
 DIM pmm AS ARRAY = [{"a": 1}, {"b": 2}]
-DIM px = POP(pmm)
+DIM px AS MAP = POP(pmm)
 pmm = []
 Check(px{"b"} = 2, "a popped map outlives its array")
 

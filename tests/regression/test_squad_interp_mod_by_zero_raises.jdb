@@ -30,7 +30,7 @@ FUNC ZeroDouble() AS DOUBLE
     RETURN 0.0
 ENDFUNC
 
-FUNC ZeroPlain()
+FUNC ZeroPlain() AS INTEGER
     RETURN 0
 ENDFUNC
 
@@ -46,7 +46,7 @@ FUNC TypedRestDouble(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
     RETURN a MOD b
 ENDFUNC
 
-FUNC UntypedRest(a, b)
+FUNC UntypedRest(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
     RETURN a MOD b
 ENDFUNC
 
@@ -125,7 +125,7 @@ SUB SubLocals()
     Raised(msg$, a = 7, reached, "x = x MOD k with k 0 in a SUB")
 ENDSUB
 
-SUB SubParams(a AS INTEGER, b AS INTEGER, c, d)
+SUB SubParams(a AS INTEGER, b AS INTEGER, c AS INTEGER, d AS INTEGER)
     DIM r AS INTEGER = 99
     DIM msg$ AS STRING = ""
     DIM reached AS BOOLEAN = FALSE

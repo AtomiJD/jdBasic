@@ -1,11 +1,11 @@
 ' A server handler named in mixed case is found; the request log stays
 ' off by default.
-FUNC Hello(req)
+FUNC Hello(req AS MAP) AS STRING
     RETURN "hi"
 ENDFUNC
 
 HTTP.SERVER.ON_GET "/hello", Hello@
-DIM up = HTTP.SERVER.START(18767)
+DIM up AS BOOLEAN = HTTP.SERVER.START(18767)
 DIM got$ = HTTP.GET$("http://127.0.0.1:18767/hello")
 HTTP.SERVER.STOP
 IF got$ = "hi" THEN

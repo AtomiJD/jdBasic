@@ -3,7 +3,7 @@ PRINT "=== OS ==="
 PRINT "OS: "; OS.GETOS$()
 
 ' ── OS.ARGS ───────────────────────────────────────
-DIM cmdargs = OS.ARGS()
+DIM cmdargs AS ARRAY = OS.ARGS()
 PRINT "Args ("; LEN(cmdargs); "): "; cmdargs
 
 ' ── OS.HOSTNAME$ ──────────────────────────────────
@@ -12,13 +12,13 @@ PRINT "Hostname: "; OS.HOSTNAME$()
 ' ── OS.EXEC ───────────────────────────────────────
 PRINT ""
 PRINT "=== OS.EXEC ==="
-DIM result = OS.EXEC("echo Hello from shell")
+DIM result AS MAP = OS.EXEC("echo Hello from shell")
 PRINT "Exit code: "; result{"exit_code"}
 PRINT "Output: "; TRIM$(result{"output"})
 
 ' Dir listing (first 3 lines)
-DIM dir_result = OS.EXEC("dir /b *.jdb")
-DIM lines = SPLIT(TRIM$(dir_result{"output"}), "\n")
+DIM dir_result AS MAP = OS.EXEC("dir /b *.jdb")
+DIM lines AS ARRAY = SPLIT(TRIM$(dir_result{"output"}), "\n")
 PRINT "JDB files found: "; LEN(lines)
 
 PRINT ""

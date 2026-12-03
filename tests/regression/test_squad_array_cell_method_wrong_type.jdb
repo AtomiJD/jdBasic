@@ -11,7 +11,7 @@ TYPE Tile
         RETURN "tile " + THIS.w
     ENDFUNC
 
-    FUNC Area()
+    FUNC Area() AS DOUBLE
         RETURN THIS.w * THIS.h
     ENDFUNC
 
@@ -20,7 +20,7 @@ TYPE Tile
         THIS.h = THIS.h + times
     ENDSUB
 
-    FUNC Corners()
+    FUNC Corners() AS INTEGER
         RETURN 4
     ENDFUNC
 ENDTYPE
@@ -32,7 +32,7 @@ TYPE Disc
         RETURN "disc " + THIS.r
     ENDFUNC
 
-    FUNC Area()
+    FUNC Area() AS DOUBLE
         RETURN 3 * THIS.r * THIS.r
     ENDFUNC
 
@@ -40,7 +40,7 @@ TYPE Disc
         THIS.r = THIS.r + amount * times
     ENDSUB
 
-    FUNC Diameter()
+    FUNC Diameter() AS DOUBLE
         RETURN 2 * THIS.r
     ENDFUNC
 ENDTYPE
@@ -49,7 +49,7 @@ ENDTYPE
 TYPE Box
     side AS INTEGER
 
-    FUNC Volume()
+    FUNC Volume() AS DOUBLE
         RETURN THIS.side * THIS.side * THIS.side
     ENDFUNC
 ENDTYPE

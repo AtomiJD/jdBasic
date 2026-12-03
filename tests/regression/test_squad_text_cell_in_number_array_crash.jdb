@@ -58,7 +58,7 @@ Check(ISNUM(da[1]), "a (DIM AS ARRAY = [1, 2, 3])" + ": a number stored back int
 Check(da[0] + da[2] = 4, "a (DIM AS ARRAY = [1, 2, 3])" + ": after the number came back the other cells still sum")
 
 ' a (DIM = [1, 2, 3])
-DIM du = [1, 2, 3]
+DIM du AS ARRAY = [1, 2, 3]
 du[1] = "two"
 Check(du[1] + "!" = "two!", "a (DIM = [1, 2, 3])" + ": the text cell plus ! reads two!")
 Check(LEN(du[1]) = 3, "a (DIM = [1, 2, 3])" + ": LEN of the text cell is 3")
@@ -916,7 +916,7 @@ bounded = [1, 2, 3]
 bounded[1] = "two"
 DIM raised AS BOOLEAN = FALSE
 DIM message$ = ""
-DIM probe = 0
+DIM probe AS DOUBLE = 0
 TRY
     probe = bounded[3]
 CATCH

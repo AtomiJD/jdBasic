@@ -28,7 +28,7 @@ TYPE Tag
     N AS INTEGER
 ENDTYPE
 
-FUNC Keep(k AS INTEGER)
+FUNC Keep(k AS INTEGER) AS TAG
     DIM t AS Tag
     t.Name = "kept" + STR$(k)
     t.N = k * 2
@@ -42,16 +42,16 @@ FUNC KeepTyped(k AS INTEGER) AS Tag
     RETURN t
 ENDFUNC
 
-FUNC Again(k AS INTEGER)
+FUNC Again(k AS INTEGER) AS TAG
     RETURN Keep(k + 1)
 ENDFUNC
 
-FUNC Bump(x AS Tag)
+FUNC Bump(x AS Tag) AS TAG
     x.N = x.N + 1
     RETURN x
 ENDFUNC
 
-FUNC Pick(k AS INTEGER)
+FUNC Pick(k AS INTEGER) AS TAG
     DIM a AS Tag
     DIM b AS Tag
     a.Name = "a"
@@ -60,21 +60,21 @@ FUNC Pick(k AS INTEGER)
     RETURN b
 ENDFUNC
 
-FUNC ViaLocal(k AS INTEGER)
-    DIM got = Keep(k)
+FUNC ViaLocal(k AS INTEGER) AS TAG
+    DIM got AS TAG = Keep(k)
     got.N = got.N + 1000
     RETURN got
 ENDFUNC
 
 DIM shadow AS Tag
 
-FUNC ShadowMap()
+FUNC ShadowMap() AS MAP
     DIM shadow AS MAP
     shadow{"k"} = 1
     RETURN shadow
 ENDFUNC
 
-FUNC Several()
+FUNC Several() AS ARRAY
     DIM several[2] AS Tag
     several[0].Name = "x"
     several[1].Name = "y"
@@ -82,15 +82,15 @@ FUNC Several()
 ENDFUNC
 
 FUNC InsideName$()
-    DIM inner = Keep(3)
+    DIM inner AS TAG = Keep(3)
     RETURN inner.Name + "/" + STR$(inner.N)
 ENDFUNC
 
-DIM held = Keep(7)
+DIM held AS TAG = Keep(7)
 CHECK_STR("untyped FUNC, string field", "kept7", held.Name)
 CHECK_STR("untyped FUNC, number field", "14", STR$(held.N))
 
-DIM typed = KeepTyped(5)
+DIM typed AS TAG = KeepTyped(5)
 CHECK_STR("typed FUNC", "typed5", typed.Name)
 
 DIM total AS DOUBLE = 0
@@ -102,25 +102,25 @@ NEXT i
 CHECK_STR("reassigned in a loop", "2550", STR$(total))
 CHECK_STR("last of the loop", "kept50", held.Name)
 
-DIM chained = Again(4)
+DIM chained AS TAG = Again(4)
 CHECK_STR("FUNC answering another FUNC", "kept5", chained.Name)
 
-DIM bumped = Bump(Keep(9))
+DIM bumped AS TAG = Bump(Keep(9))
 CHECK_STR("parameter handed back", "19", STR$(bumped.N))
 
-DIM p = Pick(0)
+DIM p AS TAG = Pick(0)
 CHECK_STR("one of two locals", "b", p.Name)
 CHECK_STR("field read off the call", "a", Pick(1).Name)
 
 CHECK_STR("receiver inside a FUNC", "kept3/6", InsideName$())
 CHECK_STR("fields in an expression", "200", STR$(bumped.N * 5 + chained.N + held.N - 5))
 
-DIM viaLocal = ViaLocal(2)
+DIM viaLocal AS TAG = ViaLocal(2)
 CHECK_STR("local copy of a FUNC answer", "1004", STR$(viaLocal.N))
-DIM m = ShadowMap()
+DIM m AS MAP = ShadowMap()
 CHECK_STR("a local map shadows a global object", "{" + CHR$(34) + "k" + CHR$(34) + ":1}", JSON.STRINGIFY$(m))
 
-DIM listed = Several()
+DIM listed AS ARRAY = Several()
 CHECK_STR("an array of objects stays an array", "2", STR$(LEN(listed)))
 
 PRINT "RESULTS: "; PASS_COUNT; " passed, "; FAIL_COUNT; " failed"

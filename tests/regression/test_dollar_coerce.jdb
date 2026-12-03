@@ -4,10 +4,10 @@
 ' numeric. Both behaviours converge once the value passes through a
 ' string concat (`"x"+v$`), so we test through that lens.
 
-DIM PASS = 0
-DIM FAIL = 0
+DIM PASS AS INTEGER = 0
+DIM FAIL AS INTEGER = 0
 
-SUB Assert(label$, cond)
+SUB Assert(label$, cond AS BOOLEAN)
     IF cond THEN
         PASS = PASS + 1
     ELSE
@@ -31,7 +31,7 @@ e$ = 2 ^ 10
 Assert("pow via concat",      "v=" + e$ = "v=1024")
 
 ' ── FUNC return ──────────────────────────────────────────────
-FUNC TIMES_TWO(x)
+FUNC TIMES_TWO(x AS DOUBLE) AS DOUBLE
     RETURN x * 2
 ENDFUNC
 
@@ -39,7 +39,7 @@ f$ = TIMES_TWO(21)
 Assert("FUNC ret via concat", "v=" + f$ = "v=42")
 
 ' ── REDUCE with $-suffix LHS - the Apple-II repro ────────────
-FUNC PLUS_ONE(x)
+FUNC PLUS_ONE(x AS DOUBLE) AS DOUBLE
     RETURN x + 1
 ENDFUNC
 

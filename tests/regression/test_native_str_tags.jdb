@@ -42,7 +42,7 @@ PRINT "--- STR$ of an indexed read passed straight to a routine"
 ' The wanted string type of the parameter used to reach through STR$ into
 ' its argument, so a numeric cell was decoded as a char* and strlen ran
 ' over the f64 bit pattern.
-DIM nums = [11, 22, 33]
+DIM nums AS ARRAY = [11, 22, 33]
 DIM words$ = ["ay", "bee", "cee"]
 
 CHECK("numeric element", STR$(nums[0]), "11")
@@ -54,12 +54,12 @@ PRINT "--- TYPEOF reports what a bridge handle really holds"
 
 ' A VM handle used to report OBJECT whatever it carried, which made the
 ' documented NONE guard unreachable in compiled code.
-DIM good = JSON.PARSE("{" + CHR$(34) + "rate" + CHR$(34) + ": 44100}")
+DIM good AS VARIANT = JSON.PARSE("{" + CHR$(34) + "rate" + CHR$(34) + ": 44100}")
 CHECK("a parsed map is an OBJECT", TYPEOF(good), "OBJECT")
 CHECK("  its field survives", STR$(good{"rate"}), "44100")
 
 ' Input the parser cannot even start on yields NONE rather than throwing.
-DIM bad = JSON.PARSE("not json at all")
+DIM bad AS VARIANT = JSON.PARSE("not json at all")
 CHECK("a failed parse is NONE", TYPEOF(bad), "NONE")
 
 DIM guard AS INTEGER = 0

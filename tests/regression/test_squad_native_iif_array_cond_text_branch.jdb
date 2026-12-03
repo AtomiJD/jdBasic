@@ -17,7 +17,7 @@ ENDSUB
 
 ' kinds$ has one letter per cell: T for a text cell, N for a number cell.
 ' A number cell is compared by its STR$ form against the text in expected.
-FUNC CellsMatch(actual, expected, kinds$) AS BOOLEAN
+FUNC CellsMatch(actual AS VARIANT, expected AS ARRAY, kinds$) AS BOOLEAN
     IF NOT ISARR(actual) THEN RETURN FALSE
     IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
     DIM i AS INTEGER
@@ -38,28 +38,28 @@ FUNC Pos$()
     RETURN "pos"
 ENDFUNC
 
-FUNC SizeFlags(amounts)
+FUNC SizeFlags(amounts AS ARRAY) AS ARRAY
     RETURN amounts > 10
 ENDFUNC
 
-FUNC Label(flags)
+FUNC Label(flags AS ARRAY) AS ARRAY
     RETURN IIF(flags, "hi", "lo")
 ENDFUNC
 
-FUNC LabelVar(flags)
+FUNC LabelVar(flags AS ARRAY) AS ARRAY
     DIM yes$ = "pos"
     DIM no$ = "neg"
     RETURN IIF(flags, yes$, no$)
 ENDFUNC
 
-FUNC LabelFromCellsInside()
-    DIM signs = [TRUE, FALSE, TRUE, FALSE, TRUE]
+FUNC LabelFromCellsInside() AS ARRAY
+    DIM signs AS ARRAY = [TRUE, FALSE, TRUE, FALSE, TRUE]
     RETURN IIF(signs, "pos", "neg")
 ENDFUNC
 
-DIM signs = [TRUE, FALSE, TRUE, FALSE, TRUE]
-DIM vals = [3, -1, 2, -5, 4]
-DIM alternating = ["pos", "neg", "pos", "neg", "pos"]
+DIM signs AS ARRAY = [TRUE, FALSE, TRUE, FALSE, TRUE]
+DIM vals AS ARRAY = [3, -1, 2, -5, 4]
+DIM alternating AS ARRAY = ["pos", "neg", "pos", "neg", "pos"]
 DIM kindsText$ = "TTTTT"
 
 ' --- 1. scalar condition ---
@@ -70,7 +70,7 @@ Check(IIF(0, "yes", "no") = "no", "a zero number condition answers the false tex
 DIM flagOn AS BOOLEAN = TRUE
 Check(IIF(flagOn, 10, 20) = 10, "a scalar condition with number branches answers the true number")
 Check(IIF(NOT flagOn, 10, 20) = 20, "a scalar condition with number branches answers the false number")
-DIM wholeArm = IIF(TRUE, [1, 2], [3])
+DIM wholeArm AS ARRAY = IIF(TRUE, [1, 2], [3])
 Check(CellsMatch(wholeArm, ["1", "2"], "NN"), "a true scalar condition answers the whole array branch")
 Check(ISSTR(IIF(TRUE, "yes", 0)), "a scalar condition answers a text branch as a text")
 
@@ -85,18 +85,18 @@ DIM no$ = "neg"
 Check(CellsMatch(IIF(signs, yes$, no$), alternating, kindsText$), "text branches from $ variables give one text per cell")
 Check(CellsMatch(IIF(signs, "p" + "os", "n" + "eg"), alternating, kindsText$), "text branches from expressions give one text per cell")
 Check(CellsMatch(IIF(signs, Pos$(), no$), alternating, kindsText$), "a text branch from a function call gives one text per cell")
-DIM words = ["pos", "neg"]
+DIM words AS ARRAY = ["pos", "neg"]
 Check(CellsMatch(IIF(signs, words[0], words[1]), alternating, kindsText$), "text branches from array cells give one text per cell")
-DIM names = {"yes": "pos", "no": "neg"}
+DIM names AS MAP = {"yes": "pos", "no": "neg"}
 Check(CellsMatch(IIF(signs, names{"yes"}, names{"no"}), alternating, kindsText$), "text branches from map fields give one text per cell")
 Check(CellsMatch(IIF(signs, 7, "neg"), ["7", "neg", "7", "neg", "7"], "NTNTN"), "a number true branch and a text false branch keep their kinds per cell")
 Check(CellsMatch(IIF(signs, "pos", 0), ["pos", "0", "pos", "0", "pos"], "TNTNT"), "a text true branch and a number false branch keep their kinds per cell")
 Check(CellsMatch(IIF(signs, "", "neg"), ["", "neg", "", "neg", ""], kindsText$), "an empty text branch gives empty texts in the true cells")
 Check(CellsMatch(IIF(signs, "pos", ""), ["pos", "", "pos", "", "pos"], kindsText$), "an empty text branch gives empty texts in the false cells")
 
-DIM cfg = {"flags": [TRUE, FALSE, TRUE, FALSE, TRUE]}
+DIM cfg AS MAP = {"flags": [TRUE, FALSE, TRUE, FALSE, TRUE]}
 Check(CellsMatch(IIF(cfg{"flags"}, "pos", "neg"), alternating, kindsText$), "a condition from a map field gives one text per cell")
-DIM conds = [[TRUE, FALSE, TRUE], [FALSE, FALSE, TRUE]]
+DIM conds AS ARRAY = [[TRUE, FALSE, TRUE], [FALSE, FALSE, TRUE]]
 Check(CellsMatch(IIF(conds[1], "pos", "neg"), ["neg", "neg", "pos"], "TTT"), "a condition from an array cell gives one text per cell")
 Check(CellsMatch(IIF(SizeFlags([4, 8, 12, 20]), "big", "small"), ["small", "small", "big", "big"], "TTTT"), "a condition from a FUNC result gives one text per cell")
 Check(CellsMatch(Label(signs), ["hi", "lo", "hi", "lo", "hi"], kindsText$), "an untyped FUNC parameter as condition gives one text per cell")
@@ -105,8 +105,8 @@ Check(CellsMatch(LabelVar(vals > 0), alternating, kindsText$), "text variables i
 Check(CellsMatch(LabelFromCellsInside(), alternating, kindsText$), "an array condition local to a FUNC gives one text per cell")
 
 ' --- 3. array branches of the condition's length ---
-DIM firstArm = ["a", "b", "c", "d", "e"]
-DIM secondArm = ["v", "w", "x", "y", "z"]
+DIM firstArm AS ARRAY = ["a", "b", "c", "d", "e"]
+DIM secondArm AS ARRAY = ["v", "w", "x", "y", "z"]
 Check(CellsMatch(IIF(signs, firstArm, secondArm), ["a", "w", "c", "y", "e"], kindsText$), "two text array branches give each its own cell")
 Check(CellsMatch(IIF(signs, ["a", "b", "c", "d", "e"], ["v", "w", "x", "y", "z"]), ["a", "w", "c", "y", "e"], kindsText$), "two text array literal branches give each its own cell")
 Check(CellsMatch(IIF(vals > 0, vals, 0), ["3", "0", "2", "0", "4"], "NNNNN"), "a number array branch against a number gives its own cell")
@@ -116,27 +116,27 @@ Check(CellsMatch(IIF(signs, firstArm, 0), ["a", "0", "c", "0", "e"], "TNTNT"), "
 Check(CellsMatch(IIF(vals > 0, vals, "neg"), ["3", "neg", "2", "neg", "4"], "NTNTN"), "a number array branch against a text keeps both kinds")
 
 ' --- 4. no true cell, no false cell, empty, one cell ---
-DIM allFalse = [FALSE, FALSE, FALSE, FALSE, FALSE]
+DIM allFalse AS ARRAY = [FALSE, FALSE, FALSE, FALSE, FALSE]
 Check(CellsMatch(IIF(allFalse, "pos", "neg"), ["neg", "neg", "neg", "neg", "neg"], kindsText$), "a condition with no true cell still gives one text per cell")
 Check(CellsMatch(IIF(vals > 100, "pos", "neg"), ["neg", "neg", "neg", "neg", "neg"], kindsText$), "a comparison with no true cell still gives one text per cell")
 Check(CellsMatch(IIF(vals > -100, "pos", "neg"), ["pos", "pos", "pos", "pos", "pos"], kindsText$), "a condition with no false cell still gives one text per cell")
 Check(CellsMatch(IIF([TRUE], "pos", "neg"), ["pos"], "T"), "a one-cell condition gives a one-cell array")
 Check(CellsMatch(IIF([0], "pos", "neg"), ["neg"], "T"), "a one-cell false condition gives a one-cell array")
-DIM emptyCond = []
-DIM emptyAnswer = IIF(emptyCond, "pos", "neg")
+DIM emptyCond AS ARRAY = []
+DIM emptyAnswer AS ARRAY = IIF(emptyCond, "pos", "neg")
 Check(ISARR(emptyAnswer), "an empty array condition answers an array")
 Check(LEN(emptyAnswer) = 0, "an empty array condition answers an array of length 0")
 Check(LEN(IIF([], "pos", "neg")) = 0, "an empty array literal condition answers an array of length 0")
 
 ' --- 5. nested condition ---
-DIM grid = [[1, 0], [0, 1]]
-DIM gridNumbers = IIF(grid, 1, 0)
+DIM grid AS ARRAY = [[1, 0], [0, 1]]
+DIM gridNumbers AS ARRAY = IIF(grid, 1, 0)
 Check(ISARR(gridNumbers) ANDALSO LEN(gridNumbers) = 2, "a nested condition with number branches answers its two rows")
 IF ISARR(gridNumbers) ANDALSO LEN(gridNumbers) = 2 THEN
     Check(CellsMatch(gridNumbers[0], ["1", "0"], "NN"), "the first row of a nested number answer")
     Check(CellsMatch(gridNumbers[1], ["0", "1"], "NN"), "the last row of a nested number answer")
 ENDIF
-DIM gridTexts = IIF(grid, "on", "off")
+DIM gridTexts AS ARRAY = IIF(grid, "on", "off")
 Check(ISARR(gridTexts) ANDALSO LEN(gridTexts) = 2, "a nested condition with text branches answers its two rows")
 IF ISARR(gridTexts) ANDALSO LEN(gridTexts) = 2 THEN
     Check(CellsMatch(gridTexts[0], ["on", "off"], "TT"), "the first row of a nested text answer is on, off")
@@ -144,7 +144,7 @@ IF ISARR(gridTexts) ANDALSO LEN(gridTexts) = 2 THEN
 ENDIF
 
 ' --- 6. the result is a real array ---
-DIM picked = IIF(signs, "pos", "neg")
+DIM picked AS ARRAY = IIF(signs, "pos", "neg")
 Check(TYPEOF(picked) = "ARRAY", "TYPEOF of the answer is ARRAY")
 Check(ISARR(picked) ANDALSO LEN(picked) = 5, "LEN of the answer is the length of the condition")
 IF ISARR(picked) ANDALSO LEN(picked) = 5 THEN
@@ -155,7 +155,7 @@ ELSE
     Check(FALSE, "a cell read of the answer gives the cell")
     Check(FALSE, "a read of the last cell of the answer gives the cell")
 ENDIF
-DIM mixedPicked = IIF(signs, 7, "neg")
+DIM mixedPicked AS ARRAY = IIF(signs, 7, "neg")
 Check(TYPEOF(mixedPicked) = "ARRAY", "TYPEOF of a mixed-kind answer is ARRAY")
 
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"

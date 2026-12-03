@@ -20,7 +20,7 @@ SUB Check(label$, actual$, expected$)
     ENDIF
 ENDSUB
 
-SUB Ok(label$, cond)
+SUB Ok(label$, cond AS BOOLEAN)
     IF cond THEN
         passed = passed + 1
     ELSE
@@ -149,7 +149,7 @@ FUNC FileDims$(path$)
 ENDFUNC
 
 ' A 24-bit bottom-up BMP, every row padded to four bytes
-FUNC MakeBmp$(w, h)
+FUNC MakeBmp$(w AS DOUBLE, h AS DOUBLE)
     DIM rowBytes AS INTEGER = INT((w * 3 + 3) / 4) * 4
     DIM pixSize AS INTEGER = rowBytes * h
     DIM out$ AS STRING = PACK$("<2a6i2s6i", "BM", 54 + pixSize, 0, 54, 40, w, h, 1, 24, 0, pixSize, 2835, 2835, 0, 0)
@@ -168,7 +168,7 @@ FUNC MakeBmp$(w, h)
 ENDFUNC
 
 ' A 1-bit BMP of w x h pixels, all of colour 0
-FUNC MakeBigBmp$(w, h)
+FUNC MakeBigBmp$(w AS DOUBLE, h AS DOUBLE)
     DIM rowBytes AS INTEGER = INT((w + 31) / 32) * 4
     DIM pixSize AS INTEGER = rowBytes * h
     DIM out$ AS STRING = PACK$("<2a6i2s6i", "BM", 62 + pixSize, 0, 62, 40, w, h, 1, 1, 0, pixSize, 2835, 2835, 2, 0)
@@ -211,14 +211,14 @@ FUNC BmpFirstPixel$(d$)
     RETURN STR$(BYTEAT(d$, off + 2)) + "," + STR$(BYTEAT(d$, off + 1)) + "," + STR$(BYTEAT(d$, off))
 ENDFUNC
 
-FUNC PngHasAlpha(d$)
+FUNC PngHasAlpha(d$) AS BOOLEAN
     IF Kind$(d$) <> "PNG" THEN RETURN FALSE
     DIM ct AS INTEGER = BYTEAT(d$, 25)
     IF ct = 6 ORELSE ct = 4 THEN RETURN TRUE
     RETURN INSTR(d$, "tRNS") >= 0
 ENDFUNC
 
-FUNC ConvertInFunc(a$, b$)
+FUNC ConvertInFunc(a$, b$) AS DOUBLE
     DIM rc AS INTEGER = IMAGE.CONVERT(a$, b$)
     RETURN rc
 ENDFUNC

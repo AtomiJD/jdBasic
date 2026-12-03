@@ -2,7 +2,7 @@
 ' compared without case: the two backends would each call another one.
 ' The same method name in two TYPEs, and a module's own FUNC that shares a
 ' name with one of the program, are not duplicates.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 DIM NL$ = CHR$(10)
 
 DIM exe$ = "build\jdBasic.exe"
@@ -12,7 +12,7 @@ IF FILE.EXISTS(exe$) THEN
     MKDIR work$
     DIM one$ = work$ + "/one.jdb"
     DIM told$ = ""
-    DIM child = 0
+    DIM child AS VARIANT = 0
 
     TXTWRITER one$, "FUNC IsWordChar(c$)" + NL$ + "    RETURN 1" + NL$ + "ENDFUNC" + NL$ + NL$ + "FUNC ISWORDCHAR(c$)" + NL$ + "    RETURN 2" + NL$ + "ENDFUNC" + NL$
     child = OS.EXEC(exe$, ["--lint", one$])

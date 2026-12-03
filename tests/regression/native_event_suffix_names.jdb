@@ -21,7 +21,7 @@ DIM FAIL_COUNT AS INTEGER = 0
 DIM seen AS DOUBLE
 DIM seenText AS STRING
 
-SUB CHECK_EQ(name$, expected, actual)
+SUB CHECK_EQ(name$, expected AS DOUBLE, actual AS DOUBLE)
     IF expected = actual THEN
         PASS_COUNT = PASS_COUNT + 1
     ELSE
@@ -42,31 +42,31 @@ ENDSUB
 ' One SUB per suffix, each taking an untyped parameter, which is the shape
 ' that used to crash.
 
-SUB CFG_LOAD(n)
+SUB CFG_LOAD(n AS DOUBLE)
     seen = n
 ENDSUB
 
-SUB CFG_UNLOAD(n)
+SUB CFG_UNLOAD(n AS DOUBLE)
     seen = n
 ENDSUB
 
-SUB CFG_CLICK(n)
+SUB CFG_CLICK(n AS DOUBLE)
     seen = n
 ENDSUB
 
-SUB CFG_DBLCLICK(n)
+SUB CFG_DBLCLICK(n AS DOUBLE)
     seen = n
 ENDSUB
 
-SUB CFG_CHANGE(n)
+SUB CFG_CHANGE(n AS DOUBLE)
     seen = n
 ENDSUB
 
-SUB CFG_TICK(n)
+SUB CFG_TICK(n AS DOUBLE)
     seen = n
 ENDSUB
 
-SUB CFG_RESIZE(n)
+SUB CFG_RESIZE(n AS DOUBLE)
     seen = n
 ENDSUB
 

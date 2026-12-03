@@ -64,71 +64,71 @@ SUB Fill(p AS Part, big AS LONG, small AS INTEGER, ratio AS DOUBLE, tag AS STRIN
 ENDSUB
 
 ' ---- reads through an untyped parameter ----
-SUB ShowBig(q)
+SUB ShowBig(q AS VARIANT)
     PRINT q.big
 ENDSUB
 
-SUB ShowSmall(q)
+SUB ShowSmall(q AS PART)
     PRINT q.small
 ENDSUB
 
-SUB ShowRatio(q)
+SUB ShowRatio(q AS PART)
     PRINT q.ratio
 ENDSUB
 
-SUB ShowTag(q)
+SUB ShowTag(q AS PART)
     PRINT q.tag
 ENDSUB
 
-SUB ShowFlag(q)
+SUB ShowFlag(q AS PART)
     PRINT q.flag
 ENDSUB
 
-SUB ShowCode(q)
+SUB ShowCode(q AS VARIANT)
     PRINT q.code
 ENDSUB
 
-SUB ShowBigAfterText(q)
+SUB ShowBigAfterText(q AS PART)
     PRINT "big: "; q.big
 ENDSUB
 
-SUB ShowRatioAfterText(q)
+SUB ShowRatioAfterText(q AS PART)
     PRINT "ratio: "; q.ratio
 ENDSUB
 
-SUB ShowTagAfterText(q)
+SUB ShowTagAfterText(q AS PART)
     PRINT "tag: "; q.tag
 ENDSUB
 
-SUB ShowFlagAfterText(q)
+SUB ShowFlagAfterText(q AS PART)
     PRINT "flag: "; q.flag
 ENDSUB
 
-FUNC BigPlusOne(q)
+FUNC BigPlusOne(q AS VARIANT) AS DOUBLE
     RETURN q.big + 1
 ENDFUNC
 
-FUNC BigOf(q) AS LONG
+FUNC BigOf(q AS PART) AS LONG
     DIM x AS LONG = q.big
     RETURN x
 ENDFUNC
 
-FUNC SmallOf(q) AS LONG
+FUNC SmallOf(q AS PART) AS LONG
     DIM x AS LONG = q.small
     RETURN x
 ENDFUNC
 
-FUNC RatioOf(q) AS DOUBLE
+FUNC RatioOf(q AS VARIANT) AS DOUBLE
     DIM d AS DOUBLE = q.ratio
     RETURN d
 ENDFUNC
 
-FUNC TagOf(q) AS STRING
+FUNC TagOf(q AS VARIANT) AS STRING
     DIM s AS STRING = q.tag
     RETURN s
 ENDFUNC
 
-FUNC FlagOf(q) AS BOOLEAN
+FUNC FlagOf(q AS VARIANT) AS BOOLEAN
     IF q.flag THEN
         RETURN TRUE
     ELSE
@@ -136,25 +136,25 @@ FUNC FlagOf(q) AS BOOLEAN
     ENDIF
 ENDFUNC
 
-FUNC BigOver(q, limit AS LONG) AS BOOLEAN
+FUNC BigOver(q AS PART, limit AS LONG) AS BOOLEAN
     IF q.big > limit THEN RETURN TRUE
     RETURN FALSE
 ENDFUNC
 
-FUNC TagIs(q, want AS STRING) AS BOOLEAN
+FUNC TagIs(q AS PART, want AS STRING) AS BOOLEAN
     IF q.tag = want THEN RETURN TRUE
     RETURN FALSE
 ENDFUNC
 
-FUNC Mixed(q) AS DOUBLE
+FUNC Mixed(q AS PART) AS DOUBLE
     RETURN q.big * 10 + q.small + q.ratio * 2
 ENDFUNC
 
-FUNC SecondParamBig(offset AS LONG, q) AS LONG
+FUNC SecondParamBig(offset AS LONG, q AS PART) AS LONG
     RETURN offset + q.big
 ENDFUNC
 
-FUNC TwoParts(q, r) AS LONG
+FUNC TwoParts(q AS PART, r AS PART) AS LONG
     RETURN q.big * 100 + r.big
 ENDFUNC
 
@@ -273,43 +273,43 @@ CATCH
 ENDTRY
 
 ' ---- writes, seen by the caller ----
-SUB PutBig(q, v AS LONG)
+SUB PutBig(q AS PART, v AS LONG)
     q.big = v
 ENDSUB
 
-SUB PutSmall(q, v AS INTEGER)
+SUB PutSmall(q AS PART, v AS INTEGER)
     q.small = v
 ENDSUB
 
-SUB PutRatio(q, v AS DOUBLE)
+SUB PutRatio(q AS VARIANT, v AS DOUBLE)
     q.ratio = v
 ENDSUB
 
-SUB PutTag(q, v AS STRING)
+SUB PutTag(q AS VARIANT, v AS STRING)
     q.tag = v
 ENDSUB
 
-SUB PutFlag(q, v AS BOOLEAN)
+SUB PutFlag(q AS PART, v AS BOOLEAN)
     q.flag = v
 ENDSUB
 
-SUB Bump(q)
+SUB Bump(q AS VARIANT)
     q.big = q.big + 1
 ENDSUB
 
-SUB Extend(q)
+SUB Extend(q AS PART)
     q.tag = q.tag + "!"
 ENDSUB
 
-SUB Toggle(q)
+SUB Toggle(q AS PART)
     q.flag = NOT q.flag
 ENDSUB
 
-SUB Halve(q)
+SUB Halve(q AS PART)
     q.ratio = q.ratio / 2
 ENDSUB
 
-SUB WriteLiterals(q)
+SUB WriteLiterals(q AS PART)
     q.big = 41
     q.small = -8
     q.ratio = 6.25
@@ -317,7 +317,7 @@ SUB WriteLiterals(q)
     q.flag = TRUE
 ENDSUB
 
-SUB WriteZeroes(q)
+SUB WriteZeroes(q AS PART)
     q.big = 0
     q.small = 0
     q.ratio = 0.0
@@ -333,26 +333,26 @@ FUNC GiveText() AS STRING
     RETURN "answer"
 ENDFUNC
 
-SUB WriteFromVariables(q)
+SUB WriteFromVariables(q AS PART)
     DIM n AS LONG = 11
     DIM s AS STRING = "variable"
     q.big = n
     q.tag = s
 ENDSUB
 
-SUB WriteFromExpressions(q)
+SUB WriteFromExpressions(q AS PART)
     DIM n AS LONG = 11
     DIM s AS STRING = "expr"
     q.big = n * 3 + 1
     q.tag = s + "ession"
 ENDSUB
 
-SUB WriteFromCalls(q)
+SUB WriteFromCalls(q AS PART)
     q.big = GiveNum()
     q.tag = GiveText()
 ENDSUB
 
-SUB WriteFromCells(q)
+SUB WriteFromCells(q AS PART)
     DIM nums[2] AS LONG
     DIM texts[2] AS STRING
     nums[1] = 73
@@ -361,7 +361,7 @@ SUB WriteFromCells(q)
     q.tag = texts[1]
 ENDSUB
 
-SUB WriteFromMapFields(q)
+SUB WriteFromMapFields(q AS PART)
     DIM m AS MAP
     m{"n"} = 85
     m{"s"} = "field"
@@ -369,7 +369,7 @@ SUB WriteFromMapFields(q)
     q.tag = m{"s"}
 ENDSUB
 
-FUNC WriteThenRead(q) AS LONG
+FUNC WriteThenRead(q AS PART) AS LONG
     q.big = 21
     RETURN q.big * 2
 ENDFUNC
@@ -495,28 +495,28 @@ CATCH
 ENDTRY
 
 ' ---- the parameter of an outer SUB handed on to an inner one ----
-SUB OuterShow(q)
+SUB OuterShow(q AS PART)
     ShowTagAfterText(q)
 ENDSUB
 
-FUNC InnerBig(r) AS LONG
+FUNC InnerBig(r AS PART) AS LONG
     RETURN r.big
 ENDFUNC
 
-FUNC OuterBig(q) AS LONG
+FUNC OuterBig(q AS PART) AS LONG
     RETURN InnerBig(q) + 1
 ENDFUNC
 
-FUNC OutermostBig(q) AS LONG
+FUNC OutermostBig(q AS PART) AS LONG
     RETURN OuterBig(q) + 1
 ENDFUNC
 
-SUB OuterBump(q)
+SUB OuterBump(q AS PART)
     Bump(q)
     q.tag = q.tag + "+outer"
 ENDSUB
 
-SUB OutermostBump(q)
+SUB OutermostBump(q AS PART)
     OuterBump(q)
 ENDSUB
 

@@ -6,7 +6,7 @@ IMPORT ASYNC_GLOBALS_MOD
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -15,23 +15,23 @@ ENDSUB
 
 DIM base AS INTEGER = 100
 
-ASYNC FUNC W1(x)
+ASYNC FUNC W1(x AS DOUBLE) AS DOUBLE
     RETURN ASYNC_GLOBALS_MOD.WITH_CONST(x)
 ENDFUNC
 
-ASYNC FUNC W2(x)
+ASYNC FUNC W2(x AS DOUBLE) AS DOUBLE
     RETURN ASYNC_GLOBALS_MOD.WITH_GLOBAL(x)
 ENDFUNC
 
-ASYNC FUNC W3(x)
+ASYNC FUNC W3(x AS DOUBLE) AS DOUBLE
     RETURN x + base
 ENDFUNC
 
 Check(ASYNC_GLOBALS_MOD.WITH_CONST(10) = 2, "module constant in the main program")
 Check(ASYNC_GLOBALS_MOD.WITH_GLOBAL(10) = 2, "module variable in the main program")
-DIM a = W1(10)
-DIM b = W2(10)
-DIM c = W3(1)
+DIM a AS DOUBLE = W1(10)
+DIM b AS DOUBLE = W2(10)
+DIM c AS DOUBLE = W3(1)
 Check(AWAIT a = 2, "module constant in an ASYNC FUNC")
 Check(AWAIT b = 2, "module variable in an ASYNC FUNC")
 Check(AWAIT c = 101, "a global of the main program in an ASYNC FUNC")

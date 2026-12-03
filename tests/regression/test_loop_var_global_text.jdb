@@ -3,10 +3,10 @@
 ' walk frees, a number, an array, a map. Compiled, this takes JDB_VARIANT;
 ' without it -c refuses a loop in a FUNC that writes such a global (#1213).
 
-DIM passed = 0
-DIM failed = 0
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF ok THEN
         passed = passed + 1
     ELSE
@@ -15,36 +15,36 @@ SUB Check(ok, what$)
     ENDIF
 ENDSUB
 
-DIM word = 0
-DIM kept = 0
-DIM label = "start"
+DIM word AS VARIANT = 0
+DIM kept AS VARIANT = 0
+DIM label AS STRING = "start"
 
 SUB WalkTexts()
     FOR EACH word IN SPLIT("alpha,beta,gamma", ",")
     NEXT
 ENDSUB
 
-SUB WalkMixed(k)
+SUB WalkMixed(k AS DOUBLE)
     FOR EACH kept IN [1, "two", 3.5, [4, 5, k]]
     NEXT
 ENDSUB
 
-SUB WalkMap(k)
+SUB WalkMap(k AS DOUBLE)
     FOR EACH kept IN [[k], {"a": k}]
     NEXT
 ENDSUB
 
-FUNC WordNow()
+FUNC WordNow() AS STRING
     RETURN word
 ENDFUNC
 
-FUNC Relabel()
+FUNC Relabel() AS STRING
     FOR EACH label IN ["x" + STR$(1), "y" + STR$(2)]
     NEXT
     RETURN label + "!"
 ENDFUNC
 
-DIM i = 0
+DIM i AS INTEGER = 0
 FOR i = 1 TO 200
     WalkTexts()
 NEXT i

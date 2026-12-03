@@ -3,10 +3,10 @@
 ' example did not compile - "undeclared variable 'ERL'". The line comes from
 ' the first check to see the error, so the checks it passes on its way out
 ' do not claim it as theirs.
-DIM bad = 0.0
+DIM bad AS DOUBLE = 0.0
 
-DIM thrown_code = 0
-DIM thrown_line = 0
+DIM thrown_code AS DOUBLE = 0
+DIM thrown_line AS DOUBLE = 0
 DIM thrown_msg$ = ""
 DIM thrown_stack$ = ""
 TRY
@@ -36,10 +36,10 @@ IF thrown_stack$ <> "line 13" THEN
 ENDIF
 
 ' A runtime error, not a THROW: the same four answer
-DIM div_line = 0
+DIM div_line AS DOUBLE = 0
 DIM div_stack$ = ""
 TRY
-    DIM gone = 1 / 0
+    DIM gone AS VARIANT = 1 / 0
 CATCH
     div_line = ERL
     div_stack$ = STACK$

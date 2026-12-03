@@ -1,15 +1,15 @@
 OPTION "EXPLICIT"
 OPTION "STRICT"
 ' A funcref bound by DIM is callable through the variable.
-FUNC Twice(x)
+FUNC Twice(x AS DOUBLE) AS DOUBLE
     RETURN x * 2
 ENDFUNC
 FUNC Hello$(n$)
     RETURN "hi " + n$
 ENDFUNC
-DIM f = Twice@
+DIM f AS VARIANT = Twice@
 PRINT f(3)
-DIM g = Hello$@
+DIM g AS VARIANT = Hello$@
 PRINT g("bob")
-DIM h = SQR@
+DIM h AS VARIANT = SQR@
 PRINT h(16)

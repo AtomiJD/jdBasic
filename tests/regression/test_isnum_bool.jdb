@@ -10,7 +10,7 @@ OPTION "EXPLICIT"
 DIM pass AS INTEGER = 0
 DIM fail AS INTEGER = 0
 
-SUB Check(what$, got, want)
+SUB Check(what$, got AS BOOLEAN, want AS BOOLEAN)
     IF got = want THEN
         pass = pass + 1
     ELSE
@@ -28,21 +28,21 @@ SUB CheckText(what$, got$, want$)
     ENDIF
 ENDSUB
 
-FUNC KindOf$(v)
+FUNC KindOf$(v AS VARIANT)
     IF ISNUM(v) THEN RETURN "NUMBER"
     RETURN TYPEOF(v)
 ENDFUNC
 
 DIM flag AS BOOLEAN = FALSE
-DIM seen = 3 > 2
-DIM doc = JSON.PARSE("{""paid"": false, ""total"": 312.4, ""qty"": 4, ""tags"": [true, 7]}")
-DIM rec = {"on": TRUE, "n": 5}
-DIM cells = [TRUE, 2]
+DIM seen AS BOOLEAN = 3 > 2
+DIM doc AS MAP = JSON.PARSE("{""paid"": false, ""total"": 312.4, ""qty"": 4, ""tags"": [true, 7]}")
+DIM rec AS MAP = {"on": TRUE, "n": 5}
+DIM cells AS ARRAY = [TRUE, 2]
 
 Check("ISNUM of TRUE", ISNUM(TRUE), FALSE)
 Check("ISNUM of a BOOLEAN variable", ISNUM(flag), FALSE)
 Check("ISBOOL of a BOOLEAN variable", ISBOOL(flag), TRUE)
-DIM tags = doc{"tags"}
+DIM tags AS ARRAY = doc{"tags"}
 Check("ISBOOL of a JSON true read through a variable", ISBOOL(tags[0]), TRUE)
 CheckText("TYPEOF of a JSON true in an array", TYPEOF(doc{"tags"}[0]), "BOOLEAN")
 CheckText("a JSON number next to a truth value still adds", STR$(tags[1] + 1), "8")

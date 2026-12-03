@@ -1,6 +1,6 @@
 ' CDATE reads YYYY-MM-DD and DD.MM.YYYY, each with an optional time,
 ' and stops with an error that names the text for anything else.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
 SUB Check(got$, want$, what$)
     IF got$ = want$ THEN

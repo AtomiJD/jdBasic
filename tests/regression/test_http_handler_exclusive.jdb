@@ -7,7 +7,7 @@ DIM hits AS INTEGER = 0
 DIM busy AS INTEGER = 0
 DIM overlaps AS INTEGER = 0
 
-FUNC Bump(request)
+FUNC Bump(request AS MAP) AS STRING
     IF busy <> 0 THEN overlaps = overlaps + 1
     busy = 1
     DIM before AS INTEGER = hits
@@ -22,7 +22,7 @@ FUNC Bump(request)
 ENDFUNC
 
 HTTP.SERVER.ON_GET "/bump", Bump@
-DIM up = HTTP.SERVER.START(18791)
+DIM up AS BOOLEAN = HTTP.SERVER.START(18791)
 
 DIM requests AS INTEGER = 24
 DIM tasks AS ARRAY = []

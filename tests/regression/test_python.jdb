@@ -6,9 +6,9 @@ IF NOT OS.FEATURE("PYTHON") THEN
     END
 ENDIF
 
-DIM pass = 0
-DIM fail = 0
-SUB Check(cond, msg)
+DIM pass AS INTEGER = 0
+DIM fail AS INTEGER = 0
+SUB Check(cond AS VARIANT, msg AS VARIANT)
     IF cond THEN
         pass = pass + 1
     ELSE
@@ -41,54 +41,54 @@ Check(PY.GET("vs") = "hello", "get string")
 Check(PY.SET("vb", TRUE), "set boolean")
 Check(PY.GET("vb") = TRUE, "get boolean")
 Check(PY.SET("va", [10, 20, 30]), "set array")
-DIM gota = PY.GET("va")
+DIM gota AS VARIANT = PY.GET("va")
 Check(ISARR(gota) ANDALSO gota[1] = 20, "get array element")
 
 ' ── Arrays <-> lists ─────────────────────────────────────────
-DIM srt = PY.EVAL("sorted([3, 1, 2])")
+DIM srt AS VARIANT = PY.EVAL("sorted([3, 1, 2])")
 Check(srt[0] = 1 ANDALSO srt[2] = 3, "list sorted -> array")
-DIM empty = PY.EVAL("[]")
+DIM empty AS VARIANT = PY.EVAL("[]")
 Check(ISARR(empty) ANDALSO LEN(empty) = 0, "empty list -> empty array")
-DIM nested = PY.EVAL("[[1, 2], [3, 4]]")
+DIM nested AS VARIANT = PY.EVAL("[[1, 2], [3, 4]]")
 Check(nested[1][0] = 3, "nested list -> nested array")
-DIM mixed = PY.EVAL("[1, 'two', 3.5, True]")
+DIM mixed AS VARIANT = PY.EVAL("[1, 'two', 3.5, True]")
 Check(mixed[0] = 1 ANDALSO mixed[1] = "two" ANDALSO mixed[3] = TRUE, "mixed-type list")
-DIM tup = PY.EVAL("(7, 8, 9)")
+DIM tup AS VARIANT = PY.EVAL("(7, 8, 9)")
 Check(ISARR(tup) ANDALSO tup[2] = 9, "tuple -> array")
 
 ' ── Dicts <-> maps/objects ───────────────────────────────────
-DIM d = PY.EVAL("{'k': 7, 'v': [1, 2]}")
+DIM d AS VARIANT = PY.EVAL("{'k': 7, 'v': [1, 2]}")
 Check(d{"k"} = 7, "dict scalar member")
 Check(d{"v"}[1] = 2, "dict nested-list member")
-DIM nd = PY.EVAL("{'outer': {'inner': 42}}")
+DIM nd AS VARIANT = PY.EVAL("{'outer': {'inner': 42}}")
 Check(nd{"outer"}{"inner"} = 42, "nested dict")
-DIM ed = PY.EVAL("{}")
+DIM ed AS VARIANT = PY.EVAL("{}")
 Check(ISMAP(ed) ANDALSO LEN(ed) = 0, "empty dict -> empty map")
 ' jdBasic map -> python dict -> back, value-preserving
 Check(PY.SET("m", {"name": "ada", "score": 9}), "set map")
 Check(PY.EVAL("m['name'] + str(m['score'])") = "ada9", "map seen as dict in python")
 
 ' ── numpy / array.array -> native array (no Tensor type) ─────
-DIM ig = PYTHON$("import numpy as np")
-DIM nv = PY.EVAL("np.array([1.0, 2.0, 3.0, 4.0])")
+DIM ig AS VARIANT = PYTHON$("import numpy as np")
+DIM nv AS VARIANT = PY.EVAL("np.array([1.0, 2.0, 3.0, 4.0])")
 Check(ISARR(nv), "numpy 1D -> array")
 Check(SUM(nv) = 10, "numpy array is usable (SUM)")
-DIM nm = PY.EVAL("np.arange(6).reshape(2, 3).tolist()")
+DIM nm AS VARIANT = PY.EVAL("np.arange(6).reshape(2, 3).tolist()")
 Check(nm[1][2] = 5, "numpy 2D -> nested array")
-DIM nd2 = PY.EVAL("np.arange(6, dtype='float64').reshape(2, 3)")
+DIM nd2 AS VARIANT = PY.EVAL("np.arange(6, dtype='float64').reshape(2, 3)")
 Check(ISARR(nd2) ANDALSO nd2[0][1] = 1, "numpy 2D ndarray -> nested array")
-DIM ni = PY.EVAL("np.array([5, 6, 7])")
+DIM ni AS VARIANT = PY.EVAL("np.array([5, 6, 7])")
 Check(SUM(ni) = 18, "numpy int dtype -> usable array")
-DIM ag = PYTHON$("import array" + CHR$(10) + "buf = array.array('d', [1.5, 2.5])")
-DIM gb = PY.GET("buf")
+DIM ag AS VARIANT = PYTHON$("import array" + CHR$(10) + "buf = array.array('d', [1.5, 2.5])")
+DIM gb AS VARIANT = PY.GET("buf")
 Check(ISARR(gb) ANDALSO gb[1] = 2.5, "array.array -> array")
 
 ' ── State persistence across separate calls ──────────────────
-DIM s1 = PYTHON$("counter = 0" + CHR$(10) + "def bump():" + CHR$(10) + "    global counter" + CHR$(10) + "    counter += 1" + CHR$(10) + "    return counter")
+DIM s1 AS VARIANT = PYTHON$("counter = 0" + CHR$(10) + "def bump():" + CHR$(10) + "    global counter" + CHR$(10) + "    counter += 1" + CHR$(10) + "    return counter")
 Check(PY.EVAL("bump()") = 1, "function defined earlier, called later (1)")
 Check(PY.EVAL("bump()") = 2, "state mutates across calls (2)")
 Check(PY.GET("counter") = 2, "counter persists")
-DIM s2 = PYTHON$("import math as _m")
+DIM s2 AS VARIANT = PYTHON$("import math as _m")
 Check(PY.EVAL("round(_m.pi, 2)") = 3.14, "import persists across calls")
 Check(PY.SET("base", 100), "set base for cross-call use")
 Check(PYTHON$("print(base + bump())") = "103", "PY.SET value visible in later PYTHON$")
@@ -101,45 +101,45 @@ Check(PYTHON$("y = 5") = "", "no output -> empty string")
 
 ' ── Introspection helpers ────────────────────────────────────
 Check(INSTR(PY.DIR$(), "counter") >= 0, "DIR lists namespace names")
-DIM im = PYTHON$("import math")
+DIM im AS VARIANT = PYTHON$("import math")
 Check(INSTR(PY.DIR$("math"), "sqrt") >= 0, "DIR lists module members")
 Check(LEN(PY.HELP$("len")) > 0, "HELP returns a docstring")
 
 ' ── Standard library reach ───────────────────────────────────
 Check(PY.EVAL("__import__('math').sqrt(144)") = 12, "stdlib math.sqrt")
-DIM js = PYTHON$("import json")
+DIM js AS VARIANT = PYTHON$("import json")
 Check(PY.EVAL("json.loads(json.dumps({'a': 1}))['a']") = 1, "json round-trip")
-DIM st = PYTHON$("import statistics")
+DIM st AS VARIANT = PYTHON$("import statistics")
 Check(PY.EVAL("statistics.median([1, 3, 5, 7])") = 4, "statistics.median")
 
 ' ── Errors surface as catchable jdBasic errors ───────────────
-DIM e1 = FALSE
+DIM e1 AS BOOLEAN = FALSE
 TRY
-    DIM b1 = PY.EVAL("1 / 0")
+    DIM b1 AS VARIANT = PY.EVAL("1 / 0")
 CATCH
     e1 = TRUE
 ENDTRY
 Check(e1, "runtime error (div by zero) throws")
 
-DIM e2 = FALSE
+DIM e2 AS BOOLEAN = FALSE
 TRY
-    DIM b2 = PY.EVAL("undefined_name_xyz")
+    DIM b2 AS VARIANT = PY.EVAL("undefined_name_xyz")
 CATCH
     e2 = TRUE
 ENDTRY
 Check(e2, "name error throws")
 
-DIM e3 = FALSE
+DIM e3 AS BOOLEAN = FALSE
 TRY
-    DIM b3 = PYTHON$("def broken(:")
+    DIM b3 AS VARIANT = PYTHON$("def broken(:")
 CATCH
     e3 = TRUE
 ENDTRY
 Check(e3, "syntax error in PYTHON$ throws")
 
-DIM e4 = FALSE
+DIM e4 AS BOOLEAN = FALSE
 TRY
-    DIM b4 = PY.GET("never_defined_var")
+    DIM b4 AS VARIANT = PY.GET("never_defined_var")
 CATCH
     e4 = TRUE
 ENDTRY

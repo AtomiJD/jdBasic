@@ -53,7 +53,7 @@ DIM again AS DATE = mVar{"v"}
 Check "DIM back AS DATE = m{v} equals the original date", again = d
 Check "DIM back AS DATE = m{v} is zero seconds from the original", DATEDIFF("S", d, again) = 0
 
-DIM k = DATEADD("D", 1, d)
+DIM k AS DATE = DATEADD("D", 1, d)
 DIM mUntyped AS MAP = {"v": k}
 CheckDateKey "untyped DIM k = DATEADD(...) in a map literal", mUntyped, "v", nextDay$
 
@@ -75,7 +75,7 @@ CheckDateKey "d + 86400 in a map literal", mPlus, "v", nextDay$
 DIM mMinus AS MAP = {"v": d - 86400}
 CheckDateKey "d - 86400 in a map literal", mMinus, "v", prevDay$
 
-DIM arr = [d, DATEADD("D", 1, d), d2]
+DIM arr AS ARRAY = [d, DATEADD("D", 1, d), d2]
 DIM mCell0 AS MAP = {"v": arr[0]}
 CheckDateKey "first cell of a date array in a map literal", mCell0, "v", text0$
 DIM mCell1 AS MAP = {"v": arr[1]}
@@ -83,7 +83,7 @@ CheckDateKey "cell arr[1] of a date array in a map literal", mCell1, "v", nextDa
 DIM mCell2 AS MAP = {"v": arr[2]}
 CheckDateKey "last cell of a date array in a map literal", mCell2, "v", lastText$
 
-DIM one = [d]
+DIM one AS ARRAY = [d]
 DIM mSingle AS MAP = {"v": one[0]}
 CheckDateKey "cell of a one-element date array in a map literal", mSingle, "v", text0$
 
@@ -96,7 +96,7 @@ CheckDateKey "IIF of dates, false branch, in a map literal", mIifB, "v", lastTex
 DIM mField AS MAP = {"v": ref{"v"}}
 CheckDateKey "date field of a map in a map literal", mField, "v", text0$
 
-DIM mixed = [7, d]
+DIM mixed AS ARRAY = [7, d]
 DIM mMixed AS MAP = {"v": mixed[1]}
 CheckDateKey "date cell of a mixed array in a map literal", mMixed, "v", text0$
 
@@ -107,7 +107,7 @@ DIM innerMap AS MAP = mNest{"in"}
 CheckDateKey "nested map literal", innerMap, "v", text0$
 Check "nested map literal: JSON.STRINGIFY$ shows the date as text", JSON.STRINGIFY$(mNest) = nestedJson$
 
-DIM inList = [{"v": d}]
+DIM inList AS ARRAY = [{"v": d}]
 DIM listItem AS MAP = inList[0]
 CheckDateKey "map literal inside an array literal", listItem, "v", text0$
 
@@ -118,7 +118,7 @@ ENDSUB
 
 TakeMap({"v": d})
 
-DIM grown = []
+DIM grown AS ARRAY = []
 grown = APPEND(grown, {"v": d})
 grown = APPEND(grown, {"v": d2})
 DIM firstItem AS MAP = grown[0]
@@ -126,7 +126,7 @@ CheckDateKey "map literal as argument of APPEND, empty array", firstItem, "v", t
 DIM lastItem AS MAP = grown[1]
 CheckDateKey "map literal as argument of APPEND, last element", lastItem, "v", lastText$
 
-FUNC Wrap()
+FUNC Wrap() AS MAP
     RETURN {"v": d}
 ENDFUNC
 
@@ -136,10 +136,10 @@ Check "RETURN from a FUNC: PRINT m shows the date", STR$(wrapped) = shownText$
 
 ' ---- built inside a FUNC from its own locals ----
 
-FUNC InsideFunc()
+FUNC InsideFunc() AS INTEGER
     DIM here AS DATE = CVDATE("2026-03-01 00:00:00")
-    DIM later = DATEADD("D", 1, here)
-    DIM cells = [here, later]
+    DIM later AS DATE = DATEADD("D", 1, here)
+    DIM cells AS ARRAY = [here, later]
     DIM src AS MAP
     src{"v"} = here
 
@@ -160,7 +160,7 @@ FUNC InsideFunc()
     RETURN 0
 ENDFUNC
 
-DIM ignored = InsideFunc()
+DIM ignored AS DOUBLE = InsideFunc()
 
 ' ---- what must stay as it is ----
 
@@ -171,7 +171,7 @@ Check "DATEDIFF in a map literal is not a date", TYPEOF(spans{"diff"}) <> "DATE"
 Check "DATEDIFF in days is 2", spans{"diff"} = 2
 Check "date - itself is the number 0", TYPEOF(spans{"zero"}) = "FLOAT64" ANDALSO spans{"zero"} = 0
 
-DIM list3 = [1, 2, 3]
+DIM list3 AS ARRAY = [1, 2, 3]
 DIM sub1 AS MAP
 sub1{"x"} = 5
 DIM all AS MAP = {"s": "text", "e": "", "n": 42, "z": 0, "yes": TRUE, "no": FALSE, "a": list3, "m": sub1, "when": d}
@@ -182,7 +182,7 @@ Check "zero in the same literal is unchanged", ISNUM(all{"z"}) ANDALSO all{"z"} 
 Check "TRUE in the same literal is unchanged", TYPEOF(all{"yes"}) = "BOOLEAN" ANDALSO all{"yes"} = TRUE
 Check "FALSE in the same literal is unchanged", TYPEOF(all{"no"}) = "BOOLEAN" ANDALSO all{"no"} = FALSE
 Check "an array in the same literal is still an array", TYPEOF(all{"a"}) = "ARRAY"
-DIM gotList = all{"a"}
+DIM gotList AS ARRAY = all{"a"}
 Check "an array in the same literal keeps its cells", LEN(gotList) = 3 ANDALSO gotList[0] = 1 ANDALSO gotList[2] = 3
 Check "a map in the same literal is still a map", TYPEOF(all{"m"}) = "OBJECT"
 DIM gotMap AS MAP = all{"m"}

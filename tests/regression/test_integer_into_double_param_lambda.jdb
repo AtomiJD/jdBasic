@@ -54,7 +54,7 @@ FUNC OnRequest(request AS MAP) AS MAP
     RETURN {"body": ListOf$(sort_col)}
 ENDFUNC
 
-FUNC CallHandler(handler, request AS MAP) AS MAP
+FUNC CallHandler(handler AS VARIANT, request AS MAP) AS MAP
     DIM answer AS VARIANT = handler(request)
     RETURN answer
 ENDFUNC

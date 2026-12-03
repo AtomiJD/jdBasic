@@ -19,29 +19,29 @@ SUB Expect(want$, label$)
     ENDIF
 ENDSUB
 
-FUNC Label(flags)
+FUNC Label(flags AS VARIANT) AS VARIANT
     RETURN IIF(flags, "hi", "lo")
 ENDFUNC
 
-FUNC FirstCell(arr)
+FUNC FirstCell(arr AS ARRAY) AS STRING
     RETURN arr[0]
 ENDFUNC
 
-SUB Poke(arr)
+SUB Poke(arr AS ARRAY)
     arr[2] = "poked"
 ENDSUB
 
-FUNC PokeRow(row AS ARRAY)
+FUNC PokeRow(row AS ARRAY) AS INTEGER
     row[0] = keep$
     RETURN 0
 ENDFUNC
 
-FUNC FirstOf(row AS ARRAY)
+FUNC FirstOf(row AS ARRAY) AS STRING
     RETURN row[0]
 ENDFUNC
 
-DIM signs = [1, 0, 1]
-DIM grid = [[1, 0], [0, 1]]
+DIM signs AS ARRAY = [1, 0, 1]
+DIM grid AS ARRAY = [[1, 0], [0, 1]]
 DIM keep$ = "keep" + STR$(7)
 DIM names AS MAP
 names{"yes"} = "y" + STR$(1)
@@ -51,7 +51,7 @@ cfg{"flags"} = signs
 DIM i AS INTEGER
 
 FOR i = 1 TO 3
-    DIM yb = IIF(signs, "a", "b")
+    DIM yb AS ARRAY = IIF(signs, "a", "b")
     yb[0] = keep$
     OUTPUT.CAPTURE_BEGIN
     PRINT yb;
@@ -61,15 +61,15 @@ OUTPUT.CAPTURE_BEGIN
 PRINT keep$;
 Expect("keep7", "the written text after the answers went")
 FOR i = 1 TO 3
-    DIM y = IIF(signs, "a", "b")
+    DIM y AS ARRAY = IIF(signs, "a", "b")
     y[0] = keep$
     Poke(y)
     OUTPUT.CAPTURE_BEGIN
     PRINT y;
     Expect("[keep7, b, poked]", "an answer written into by a SUB")
 NEXT i
-DIM w = IIF(signs, "p", "q")
-DIM w2 = w
+DIM w AS VARIANT = IIF(signs, "p", "q")
+DIM w2 AS VARIANT = w
 w2[1] = keep$
 w = 0
 OUTPUT.CAPTURE_BEGIN
@@ -77,7 +77,7 @@ PRINT w2;
 Expect("[p, keep7, p]", "an alias written into after the answer let go")
 w2 = 0
 PUSH(signs, 1)
-DIM pu = IIF(signs, "x", "z")
+DIM pu AS VARIANT = IIF(signs, "x", "z")
 PUSH(pu, keep$)
 OUTPUT.CAPTURE_BEGIN
 PRINT pu;
@@ -85,23 +85,23 @@ Expect("[x, z, x, x, keep7]", "a text pushed onto an answer")
 pu = 0
 signs = [1, 0, 1]
 
-DIM r = IIF(signs, "a" + STR$(i), "b")
-DIM t = r[0]
+DIM r AS VARIANT = IIF(signs, "a" + STR$(i), "b")
+DIM t AS STRING = r[0]
 DIM t$ = r[1]
-DIM u = FirstCell(r)
+DIM u AS STRING = FirstCell(r)
 r = 0
 OUTPUT.CAPTURE_BEGIN
 PRINT t; " "; t$; " "; u;
 Expect("a4 b a4", "cells read out of an answer that went")
-DIM ans = IIF(signs, "pos" + STR$(i), "neg")
-DIM s = IIF(1, ans[0], 5)
+DIM ans AS ARRAY = IIF(signs, "pos" + STR$(i), "neg")
+DIM s AS STRING = IIF(1, ans[0], 5)
 ans = IIF(signs, "x", "z")
 OUTPUT.CAPTURE_BEGIN
 PRINT s;
 Expect("pos4", "a cell picked by a scalar IIF after its answer was replaced")
 
-DIM g = IIF(grid, "on" + STR$(i), "off")
-DIM row = g[1]
+DIM g AS VARIANT = IIF(grid, "on" + STR$(i), "off")
+DIM row AS VARIANT = g[1]
 g = 0
 OUTPUT.CAPTURE_BEGIN
 PRINT row;
@@ -111,27 +111,27 @@ OUTPUT.CAPTURE_BEGIN
 PRINT row;
 Expect("[keep7, on4]", "a row written into after its answer went")
 row = 0
-DIM g2 = IIF(grid, "on", "off")
+DIM g2 AS VARIANT = IIF(grid, "on", "off")
 g2[0][1] = keep$
 OUTPUT.CAPTURE_BEGIN
 PRINT g2;
 Expect("[[on, keep7], [off, on]]", "a text written into a row of a nested answer")
 g2 = 0
 
-DIM mat = [["a", "b"], ["c", "d"]]
-DIM gm = IIF([1, 0], mat, "x")
+DIM mat AS ARRAY = [["a", "b"], ["c", "d"]]
+DIM gm AS VARIANT = IIF([1, 0], mat, "x")
 gm = 0
 OUTPUT.CAPTURE_BEGIN
 PRINT mat;
 Expect("[[a, b], [c, d]]", "a matrix arm after the answer went")
-DIM x = []
+DIM x AS ARRAY = []
 FOR i = 1 TO 50
     x = IIF([1, 0], [{"a": 1}, {"b": 2}], 0)
 NEXT i
 OUTPUT.CAPTURE_BEGIN
 PRINT x[0]{"a"};
 Expect("1", "maps in an array arm")
-DIM maps = [{"a": 1}, {"b": 2}]
+DIM maps AS ARRAY = [{"a": 1}, {"b": 2}]
 x = IIF([1, 0], maps, 0)
 maps = []
 OUTPUT.CAPTURE_BEGIN
@@ -146,7 +146,7 @@ PRINT Label(signs); " "; Label(TRUE); " "; Label(0);
 Expect("[hi, lo, hi] hi lo", "an IIF answer returned from a FUNC")
 DIM caught AS INTEGER = 0
 TRY
-    DIM ob = IIF(grid, "on", "off")
+    DIM ob AS ARRAY = IIF(grid, "on", "off")
     ob[0][9] = keep$
 CATCH
     caught = 1
@@ -155,10 +155,10 @@ OUTPUT.CAPTURE_BEGIN
 PRINT caught;
 Expect("1", "a write past a row of the answer is caught")
 
-DIM c0 = ""
-DIM so = []
-DIM fc = ""
-DIM fe = ""
+DIM c0 AS STRING = ""
+DIM so AS ARRAY = []
+DIM fc AS STRING = ""
+DIM fe AS STRING = ""
 DIM n AS INTEGER = 0
 FOR i = 1 TO 3
     c0 = IIF(signs, "c" + STR$(i), "d")[0]
@@ -171,7 +171,7 @@ FOR i = 1 TO 3
     OUTPUT.CAPTURE_BEGIN
     PRINT IIF(grid, names{"yes"}, keep$);
     Expect("[[y1, keep7], [keep7, y1]]", "a printed answer with a text variable as arm")
-    DIM lb = Label(signs)
+    DIM lb AS ARRAY = Label(signs)
     lb[0] = keep$
     OUTPUT.CAPTURE_BEGIN
     PRINT lb; " "; Label(signs)[1]; " "; LEN(Label(signs));
@@ -184,11 +184,11 @@ OUTPUT.CAPTURE_BEGIN
 PRINT names{"yes"}; " "; names{"no"}; " "; keep$;
 Expect("y1 n2 keep7", "the texts the arms came from")
 
-DIM mask = [[1, 0], [0, 1]]
-DIM back = ""
+DIM mask AS ARRAY = [[1, 0], [0, 1]]
+DIM back AS STRING = ""
 DIM poked AS INTEGER = 0
 FOR i = 1 TO 3
-    DIM xr = IIF(mask, "yes" + STR$(i), "no")
+    DIM xr AS VARIANT = IIF(mask, "yes" + STR$(i), "no")
     poked = PokeRow(xr[0])
     back = FirstOf(xr[1])
     xr = 0

@@ -52,16 +52,16 @@ ENDFUNC
 DIM jsonSource$ = "{""u"": {""v"": {""seed"": 0}, ""seed"": 0}, ""rows"": [1, 2, 3]}"
 
 ' ---- key from a cell of an untyped array parameter, untyped map parameter
-SUB CellUntypedTwo(m, keys)
+SUB CellUntypedTwo(m AS MAP, keys AS ARRAY)
     m{"u"}{keys[0]} = 1
 ENDSUB
-SUB CellUntypedThree(m, keys)
+SUB CellUntypedThree(m AS MAP, keys AS ARRAY)
     m{"u"}{"v"}{keys[1]} = 2
 ENDSUB
-SUB CellUntypedMiddle(m, keys)
+SUB CellUntypedMiddle(m AS MAP, keys AS ARRAY)
     m{"u"}{keys[2]}{"leaf"} = 3
 ENDSUB
-SUB CellUntypedFirst(m, keys)
+SUB CellUntypedFirst(m AS MAP, keys AS ARRAY)
     m{keys[3]}{"top"} = 4
 ENDSUB
 
@@ -196,7 +196,7 @@ CATCH
 ENDTRY
 
 ' ---- key from a field of a map
-SUB FieldKeys(m, names)
+SUB FieldKeys(m AS MAP, names AS MAP)
     m{"u"}{names{"first"}} = 31
     m{"u"}{"v"}{names{"second"}} = 32
     m{"u"}{names{"inner"}}{"leaf"} = 33
@@ -238,7 +238,7 @@ CATCH
 ENDTRY
 
 ' ---- key from a FOR EACH variable over an array of texts
-SUB EachKeys(m, keys)
+SUB EachKeys(m AS MAP, keys AS ARRAY)
     FOR EACH k IN keys
         m{"u"}{k} = "two " + k
         m{"u"}{"v"}{k} = "three " + k
@@ -324,7 +324,7 @@ CATCH
 ENDTRY
 
 ' ---- value forms: number, text, array
-SUB NumberValues(m, keys)
+SUB NumberValues(m AS MAP, keys AS ARRAY)
     DIM n AS DOUBLE = 62
     DIM cells AS ARRAY = [65]
     DIM fields AS MAP = {"n": 66}
@@ -335,7 +335,7 @@ SUB NumberValues(m, keys)
     m{"u"}{keys[4]} = cells[0]
     m{"u"}{keys[5]} = fields{"n"}
 ENDSUB
-SUB TextValues(m, keys)
+SUB TextValues(m AS MAP, keys AS ARRAY)
     DIM s$ = "var"
     DIM cells AS ARRAY = ["from cell"]
     DIM fields AS MAP = {"s": "from field"}
@@ -346,7 +346,7 @@ SUB TextValues(m, keys)
     m{"u"}{keys[4]} = cells[0]
     m{"u"}{keys[5]} = fields{"s"}
 ENDSUB
-SUB ArrayValues(m, keys)
+SUB ArrayValues(m AS MAP, keys AS ARRAY)
     DIM arr AS ARRAY = [3, 4]
     DIM cells AS ARRAY = [[9, 10]]
     DIM fields AS MAP = {"a": [11, 12]}
@@ -416,7 +416,7 @@ CATCH
 ENDTRY
 
 DIM shared AS MAP = MakeBase()
-FUNC WriteShared(keys) AS INTEGER
+FUNC WriteShared(keys AS ARRAY) AS INTEGER
     shared{"u"}{keys[0]} = 71
     shared{keys[1]}{"top"} = 72
     RETURN 1
@@ -480,13 +480,13 @@ CATCH
     Raised("JSON map, array and text values", ERRMSG$)
 ENDTRY
 ' ---- an [index] step with a number stays an array position
-SUB IndexFromCell(m, pos)
+SUB IndexFromCell(m AS MAP, pos AS ARRAY)
     m{"rows"}[pos[0]] = 9
 ENDSUB
 SUB IndexFromField(m AS MAP, where AS MAP)
     m{"rows"}[where{"at"}] = 8
 ENDSUB
-SUB IndexFromEach(m, positions)
+SUB IndexFromEach(m AS MAP, positions AS ARRAY)
     FOR EACH p IN positions
         m{"rows"}[p] = 7
     NEXT
@@ -542,7 +542,7 @@ CATCH
 ENDTRY
 
 ' ---- array first, then key
-SUB ListThenKey(list, keys)
+SUB ListThenKey(list AS ARRAY, keys AS ARRAY)
     list[1]{keys[0]} = 6
 ENDSUB
 SUB ListThenKeyTyped(list AS ARRAY, keys AS ARRAY)
@@ -580,10 +580,10 @@ CATCH
 ENDTRY
 
 ' ---- one-level writes and chain reads
-SUB OneLevel(m, keys, v)
+SUB OneLevel(m AS MAP, keys AS ARRAY, v AS VARIANT)
     m{keys[0]} = v
 ENDSUB
-FUNC ChainRead$(m, keys)
+FUNC ChainRead$(m AS MAP, keys AS ARRAY)
     RETURN STR$(m{"u"}{keys[0]})
 ENDFUNC
 

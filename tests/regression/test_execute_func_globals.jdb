@@ -9,7 +9,7 @@ DIM passed AS INTEGER = 0
 DIM failed AS INTEGER = 0
 DIM nl$ AS STRING = CHR$(10)
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF ok THEN
         passed = passed + 1
     ELSE

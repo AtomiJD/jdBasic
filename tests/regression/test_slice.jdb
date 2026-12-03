@@ -1,4 +1,4 @@
-DIM A = RESHAPE(IOTA(8), [2,2,2])
+DIM A AS ARRAY = RESHAPE(IOTA(8), [2,2,2])
 PRINT "A = "; A
 
 ' 1. Deep Slicing
@@ -25,13 +25,13 @@ PRINT "After A[1] = [42, 84]:  A = "; A
 ' 4. Deep assignment
 PRINT ""
 PRINT "--- Deep Assignment ---"
-DIM B = RESHAPE(IOTA(12), [3,4])
+DIM B AS ARRAY = RESHAPE(IOTA(12), [3,4])
 PRINT "B = "; B
 B[1][2] = 999
 PRINT "After B[1][2] = 999:  B = "; B
 
 ' 5. Broadcast into a 2D slice
-DIM C = RESHAPE(IOTA(12), [3,2,2])
+DIM C AS ARRAY = RESHAPE(IOTA(12), [3,2,2])
 PRINT ""
 PRINT "C = "; C
 C[2] = 0

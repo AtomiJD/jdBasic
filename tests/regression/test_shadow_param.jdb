@@ -2,7 +2,7 @@
 ' DIM v silently aliases parameter V (BASIC is case-insensitive),
 ' so v = 42 overwrites the parameter. No warning, silent corruption.
 
-FUNC F(V)
+FUNC F(V AS VARIANT) AS VARIANT
     PRINT "Got V="; V
     DIM v AS INTEGER = 42
     PRINT "After DIM: V="; V

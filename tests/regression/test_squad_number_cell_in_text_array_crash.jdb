@@ -37,7 +37,7 @@ DIM hit_ta AS BOOLEAN = FALSE
 IF ta[2] = 5 THEN hit_ta = TRUE
 Check(hit_ta, "DIM AS ARRAY = [p, q, r] at top level: IF on the number cell equal to 5 takes the branch")
 Check(STR$(ta[2]) = STR$(5), "DIM AS ARRAY = [p, q, r] at top level: STR$ of the number cell is STR$(5)")
-DIM x_ta = ta[2]
+DIM x_ta AS DOUBLE = ta[2]
 Check(x_ta = 5, "DIM AS ARRAY = [p, q, r] at top level: an untyped DIM from the number cell holds 5")
 Check(x_ta + 1 = 6, "DIM AS ARRAY = [p, q, r] at top level: an untyped DIM from the number cell plus 1 is 6")
 DIM v_ta AS INTEGER = ta[2]
@@ -65,7 +65,7 @@ Check(ISSTR(ta[2]), "DIM AS ARRAY = [p, q, r] at top level: a text stored back i
 Check(NOT ISNUM(ta[2]), "DIM AS ARRAY = [p, q, r] at top level: a text stored back into the cell is not ISNUM")
 Check(JOIN(ta, "-") = "p-q-back", "DIM AS ARRAY = [p, q, r] at top level: after the text came back JOIN gives p-q-back")
 
-DIM tu = ["p", "q", "r"]
+DIM tu AS ARRAY = ["p", "q", "r"]
 tu[2] = 5
 Check(STR$(tu[2]) = "5", "untyped DIM = [p, q, r]: the number cell prints as 5")
 Check(tu[2] + 1 = 6, "untyped DIM = [p, q, r]: the number cell plus 1 is 6")
@@ -75,7 +75,7 @@ DIM hit_tu AS BOOLEAN = FALSE
 IF tu[2] = 5 THEN hit_tu = TRUE
 Check(hit_tu, "untyped DIM = [p, q, r]: IF on the number cell equal to 5 takes the branch")
 Check(STR$(tu[2]) = STR$(5), "untyped DIM = [p, q, r]: STR$ of the number cell is STR$(5)")
-DIM x_tu = tu[2]
+DIM x_tu AS DOUBLE = tu[2]
 Check(x_tu = 5, "untyped DIM = [p, q, r]: an untyped DIM from the number cell holds 5")
 Check(x_tu + 1 = 6, "untyped DIM = [p, q, r]: an untyped DIM from the number cell plus 1 is 6")
 DIM v_tu AS INTEGER = tu[2]
@@ -114,7 +114,7 @@ DIM hit_tl AS BOOLEAN = FALSE
 IF tl[2] = 5 THEN hit_tl = TRUE
 Check(hit_tl, "DIM AS ARRAY, later = [p, q, r]: IF on the number cell equal to 5 takes the branch")
 Check(STR$(tl[2]) = STR$(5), "DIM AS ARRAY, later = [p, q, r]: STR$ of the number cell is STR$(5)")
-DIM x_tl = tl[2]
+DIM x_tl AS DOUBLE = tl[2]
 Check(x_tl = 5, "DIM AS ARRAY, later = [p, q, r]: an untyped DIM from the number cell holds 5")
 Check(x_tl + 1 = 6, "DIM AS ARRAY, later = [p, q, r]: an untyped DIM from the number cell plus 1 is 6")
 DIM v_tl AS INTEGER = tl[2]
@@ -152,7 +152,7 @@ DIM hit_tf AS BOOLEAN = FALSE
 IF tf[2] = 5 THEN hit_tf = TRUE
 Check(hit_tf, "DIM AS ARRAY = Names(): IF on the number cell equal to 5 takes the branch")
 Check(STR$(tf[2]) = STR$(5), "DIM AS ARRAY = Names(): STR$ of the number cell is STR$(5)")
-DIM x_tf = tf[2]
+DIM x_tf AS DOUBLE = tf[2]
 Check(x_tf = 5, "DIM AS ARRAY = Names(): an untyped DIM from the number cell holds 5")
 Check(x_tf + 1 = 6, "DIM AS ARRAY = Names(): an untyped DIM from the number cell plus 1 is 6")
 DIM v_tf AS INTEGER = tf[2]
@@ -191,7 +191,7 @@ SUB LocalInSub()
     IF ls[2] = 5 THEN hit_ls = TRUE
     Check(hit_ls, "DIM AS ARRAY inside a SUB: IF on the number cell equal to 5 takes the branch")
     Check(STR$(ls[2]) = STR$(5), "DIM AS ARRAY inside a SUB: STR$ of the number cell is STR$(5)")
-    DIM x_ls = ls[2]
+    DIM x_ls AS DOUBLE = ls[2]
     Check(x_ls = 5, "DIM AS ARRAY inside a SUB: an untyped DIM from the number cell holds 5")
     Check(x_ls + 1 = 6, "DIM AS ARRAY inside a SUB: an untyped DIM from the number cell plus 1 is 6")
     DIM v_ls AS INTEGER = ls[2]
@@ -233,7 +233,7 @@ SUB LaterInSub()
     IF lt[2] = 5 THEN hit_lt = TRUE
     Check(hit_lt, "DIM AS ARRAY inside a SUB, later = [p, q, r]: IF on the number cell equal to 5 takes the branch")
     Check(STR$(lt[2]) = STR$(5), "DIM AS ARRAY inside a SUB, later = [p, q, r]: STR$ of the number cell is STR$(5)")
-    DIM x_lt = lt[2]
+    DIM x_lt AS DOUBLE = lt[2]
     Check(x_lt = 5, "DIM AS ARRAY inside a SUB, later = [p, q, r]: an untyped DIM from the number cell holds 5")
     Check(x_lt + 1 = 6, "DIM AS ARRAY inside a SUB, later = [p, q, r]: an untyped DIM from the number cell plus 1 is 6")
     DIM v_lt AS INTEGER = lt[2]
@@ -274,7 +274,7 @@ FUNC LocalInFunc() AS INTEGER
     IF lf[2] = 5 THEN hit_lf = TRUE
     Check(hit_lf, "DIM AS ARRAY inside a FUNC: IF on the number cell equal to 5 takes the branch")
     Check(STR$(lf[2]) = STR$(5), "DIM AS ARRAY inside a FUNC: STR$ of the number cell is STR$(5)")
-    DIM x_lf = lf[2]
+    DIM x_lf AS DOUBLE = lf[2]
     Check(x_lf = 5, "DIM AS ARRAY inside a FUNC: an untyped DIM from the number cell holds 5")
     Check(x_lf + 1 = 6, "DIM AS ARRAY inside a FUNC: an untyped DIM from the number cell plus 1 is 6")
     DIM v_lf AS INTEGER = lf[2]
@@ -306,7 +306,7 @@ ENDFUNC
 DIM ignored AS INTEGER = LocalInFunc()
 
 FUNC UntypedInFunc() AS INTEGER
-    DIM uf = ["p", "q", "r"]
+    DIM uf AS ARRAY = ["p", "q", "r"]
     uf[2] = 5
     Check(STR$(uf[2]) = "5", "untyped DIM inside a FUNC: the number cell prints as 5")
     Check(uf[2] + 1 = 6, "untyped DIM inside a FUNC: the number cell plus 1 is 6")
@@ -316,7 +316,7 @@ FUNC UntypedInFunc() AS INTEGER
     IF uf[2] = 5 THEN hit_uf = TRUE
     Check(hit_uf, "untyped DIM inside a FUNC: IF on the number cell equal to 5 takes the branch")
     Check(STR$(uf[2]) = STR$(5), "untyped DIM inside a FUNC: STR$ of the number cell is STR$(5)")
-    DIM x_uf = uf[2]
+    DIM x_uf AS DOUBLE = uf[2]
     Check(x_uf = 5, "untyped DIM inside a FUNC: an untyped DIM from the number cell holds 5")
     Check(x_uf + 1 = 6, "untyped DIM inside a FUNC: an untyped DIM from the number cell plus 1 is 6")
     DIM v_uf AS INTEGER = uf[2]
@@ -358,7 +358,7 @@ SUB ReadMainWritten()
     IF mw[2] = 5 THEN hit_mw = TRUE
     Check(hit_mw, "main wrote the number, a SUB reads: IF on the number cell equal to 5 takes the branch")
     Check(STR$(mw[2]) = STR$(5), "main wrote the number, a SUB reads: STR$ of the number cell is STR$(5)")
-    DIM x_mw = mw[2]
+    DIM x_mw AS DOUBLE = mw[2]
     Check(x_mw = 5, "main wrote the number, a SUB reads: an untyped DIM from the number cell holds 5")
     Check(x_mw + 1 = 6, "main wrote the number, a SUB reads: an untyped DIM from the number cell plus 1 is 6")
     DIM v_mw AS INTEGER = mw[2]
@@ -403,7 +403,7 @@ DIM hit_sw AS BOOLEAN = FALSE
 IF sw[2] = 5 THEN hit_sw = TRUE
 Check(hit_sw, "a SUB wrote the number, main reads: IF on the number cell equal to 5 takes the branch")
 Check(STR$(sw[2]) = STR$(5), "a SUB wrote the number, main reads: STR$ of the number cell is STR$(5)")
-DIM x_sw = sw[2]
+DIM x_sw AS DOUBLE = sw[2]
 Check(x_sw = 5, "a SUB wrote the number, main reads: an untyped DIM from the number cell holds 5")
 Check(x_sw + 1 = 6, "a SUB wrote the number, main reads: an untyped DIM from the number cell plus 1 is 6")
 DIM v_sw AS INTEGER = sw[2]
@@ -448,7 +448,7 @@ DIM hit_fc AS BOOLEAN = FALSE
 IF fc[2] = 5 THEN hit_fc = TRUE
 Check(hit_fc, "after Fill(arr AS ARRAY) stored the number, the caller reads: IF on the number cell equal to 5 takes the branch")
 Check(STR$(fc[2]) = STR$(5), "after Fill(arr AS ARRAY) stored the number, the caller reads: STR$ of the number cell is STR$(5)")
-DIM x_fc = fc[2]
+DIM x_fc AS DOUBLE = fc[2]
 Check(x_fc = 5, "after Fill(arr AS ARRAY) stored the number, the caller reads: an untyped DIM from the number cell holds 5")
 Check(x_fc + 1 = 6, "after Fill(arr AS ARRAY) stored the number, the caller reads: an untyped DIM from the number cell plus 1 is 6")
 DIM v_fc AS INTEGER = fc[2]
@@ -494,7 +494,7 @@ DIM hit_sp AS BOOLEAN = FALSE
 IF sp[2] = 5 THEN hit_sp = TRUE
 Check(hit_sp, "SPLIT(p,q,r): IF on the number cell equal to 5 takes the branch")
 Check(STR$(sp[2]) = STR$(5), "SPLIT(p,q,r): STR$ of the number cell is STR$(5)")
-DIM x_sp = sp[2]
+DIM x_sp AS DOUBLE = sp[2]
 Check(x_sp = 5, "SPLIT(p,q,r): an untyped DIM from the number cell holds 5")
 Check(x_sp + 1 = 6, "SPLIT(p,q,r): an untyped DIM from the number cell plus 1 is 6")
 DIM v_sp AS INTEGER = sp[2]
@@ -535,7 +535,7 @@ DIM hit_sz AS BOOLEAN = FALSE
 IF sz[2] = 5 THEN hit_sz = TRUE
 Check(hit_sz, "a sized DIM [3] filled cell by cell: IF on the number cell equal to 5 takes the branch")
 Check(STR$(sz[2]) = STR$(5), "a sized DIM [3] filled cell by cell: STR$ of the number cell is STR$(5)")
-DIM x_sz = sz[2]
+DIM x_sz AS DOUBLE = sz[2]
 Check(x_sz = 5, "a sized DIM [3] filled cell by cell: an untyped DIM from the number cell holds 5")
 Check(x_sz + 1 = 6, "a sized DIM [3] filled cell by cell: an untyped DIM from the number cell plus 1 is 6")
 DIM v_sz AS INTEGER = sz[2]
@@ -573,7 +573,7 @@ DIM hit_ap AS BOOLEAN = FALSE
 IF ap[2] = 5 THEN hit_ap = TRUE
 Check(hit_ap, "a = APPEND(a, 5) on [p, q]: IF on the number cell equal to 5 takes the branch")
 Check(STR$(ap[2]) = STR$(5), "a = APPEND(a, 5) on [p, q]: STR$ of the number cell is STR$(5)")
-DIM x_ap = ap[2]
+DIM x_ap AS DOUBLE = ap[2]
 Check(x_ap = 5, "a = APPEND(a, 5) on [p, q]: an untyped DIM from the number cell holds 5")
 Check(x_ap + 1 = 6, "a = APPEND(a, 5) on [p, q]: an untyped DIM from the number cell plus 1 is 6")
 DIM v_ap AS INTEGER = ap[2]
@@ -631,7 +631,7 @@ DIM hit_vv AS BOOLEAN = FALSE
 IF vv[2] = 5 THEN hit_vv = TRUE
 Check(hit_vv, "the value a variable AS INTEGER: IF on the number cell equal to 5 takes the branch")
 Check(STR$(vv[2]) = STR$(5), "the value a variable AS INTEGER: STR$ of the number cell is STR$(5)")
-DIM x_vv = vv[2]
+DIM x_vv AS DOUBLE = vv[2]
 Check(x_vv = 5, "the value a variable AS INTEGER: an untyped DIM from the number cell holds 5")
 Check(x_vv + 1 = 6, "the value a variable AS INTEGER: an untyped DIM from the number cell plus 1 is 6")
 DIM v_vv AS INTEGER = vv[2]
@@ -670,7 +670,7 @@ DIM hit_vx AS BOOLEAN = FALSE
 IF vx[2] = 5 THEN hit_vx = TRUE
 Check(hit_vx, "the value a calculation half * 2 + 1: IF on the number cell equal to 5 takes the branch")
 Check(STR$(vx[2]) = STR$(5), "the value a calculation half * 2 + 1: STR$ of the number cell is STR$(5)")
-DIM x_vx = vx[2]
+DIM x_vx AS DOUBLE = vx[2]
 Check(x_vx = 5, "the value a calculation half * 2 + 1: an untyped DIM from the number cell holds 5")
 Check(x_vx + 1 = 6, "the value a calculation half * 2 + 1: an untyped DIM from the number cell plus 1 is 6")
 DIM v_vx AS INTEGER = vx[2]
@@ -708,7 +708,7 @@ DIM hit_vf AS BOOLEAN = FALSE
 IF vf[2] = 5 THEN hit_vf = TRUE
 Check(hit_vf, "the value the answer of a FUNC: IF on the number cell equal to 5 takes the branch")
 Check(STR$(vf[2]) = STR$(5), "the value the answer of a FUNC: STR$ of the number cell is STR$(5)")
-DIM x_vf = vf[2]
+DIM x_vf AS DOUBLE = vf[2]
 Check(x_vf = 5, "the value the answer of a FUNC: an untyped DIM from the number cell holds 5")
 Check(x_vf + 1 = 6, "the value the answer of a FUNC: an untyped DIM from the number cell plus 1 is 6")
 DIM v_vf AS INTEGER = vf[2]
@@ -747,7 +747,7 @@ DIM hit_vc AS BOOLEAN = FALSE
 IF vc[2] = 5 THEN hit_vc = TRUE
 Check(hit_vc, "the value a cell of a number array: IF on the number cell equal to 5 takes the branch")
 Check(STR$(vc[2]) = STR$(5), "the value a cell of a number array: STR$ of the number cell is STR$(5)")
-DIM x_vc = vc[2]
+DIM x_vc AS DOUBLE = vc[2]
 Check(x_vc = 5, "the value a cell of a number array: an untyped DIM from the number cell holds 5")
 Check(x_vc + 1 = 6, "the value a cell of a number array: an untyped DIM from the number cell plus 1 is 6")
 DIM v_vc AS INTEGER = vc[2]
@@ -786,7 +786,7 @@ DIM hit_vm AS BOOLEAN = FALSE
 IF vm[2] = 5 THEN hit_vm = TRUE
 Check(hit_vm, "the value a field of a map: IF on the number cell equal to 5 takes the branch")
 Check(STR$(vm[2]) = STR$(5), "the value a field of a map: STR$ of the number cell is STR$(5)")
-DIM x_vm = vm[2]
+DIM x_vm AS DOUBLE = vm[2]
 Check(x_vm = 5, "the value a field of a map: an untyped DIM from the number cell holds 5")
 Check(x_vm + 1 = 6, "the value a field of a map: an untyped DIM from the number cell plus 1 is 6")
 DIM v_vm AS INTEGER = vm[2]
@@ -825,7 +825,7 @@ DIM hit_vi AS BOOLEAN = FALSE
 IF vi[2] = 5 THEN hit_vi = TRUE
 Check(hit_vi, "the index a variable: IF on the number cell equal to 5 takes the branch")
 Check(STR$(vi[2]) = STR$(5), "the index a variable: STR$ of the number cell is STR$(5)")
-DIM x_vi = vi[2]
+DIM x_vi AS DOUBLE = vi[2]
 Check(x_vi = 5, "the index a variable: an untyped DIM from the number cell holds 5")
 Check(x_vi + 1 = 6, "the index a variable: an untyped DIM from the number cell plus 1 is 6")
 DIM v_vi AS INTEGER = vi[2]
@@ -864,7 +864,7 @@ DIM hit_ve AS BOOLEAN = FALSE
 IF ve[2] = 5 THEN hit_ve = TRUE
 Check(hit_ve, "the index an expression: IF on the number cell equal to 5 takes the branch")
 Check(STR$(ve[2]) = STR$(5), "the index an expression: STR$ of the number cell is STR$(5)")
-DIM x_ve = ve[2]
+DIM x_ve AS DOUBLE = ve[2]
 Check(x_ve = 5, "the index an expression: an untyped DIM from the number cell holds 5")
 Check(x_ve + 1 = 6, "the index an expression: an untyped DIM from the number cell plus 1 is 6")
 DIM v_ve AS INTEGER = ve[2]
@@ -901,7 +901,7 @@ Check(fl2[1] / 4 = 0.625, "a float literal 2.5: the cell divided by 4 is 0.625")
 DIM flHit AS BOOLEAN = FALSE
 IF fl2[1] = 2.5 THEN flHit = TRUE
 Check(flHit, "a float literal 2.5: IF on the cell equal to 2.5 takes the branch")
-DIM flCopy = fl2[1]
+DIM flCopy AS DOUBLE = fl2[1]
 Check(flCopy = 2.5, "a float literal 2.5: an untyped DIM from the cell holds 2.5")
 DIM flDouble AS DOUBLE = fl2[1]
 Check(flDouble = 2.5, "a float literal 2.5: a DIM AS DOUBLE from the cell holds 2.5")

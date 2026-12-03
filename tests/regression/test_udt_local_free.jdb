@@ -6,7 +6,7 @@ OPTION "EXPLICIT"
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -26,7 +26,7 @@ TYPE Box
     FUNC Shout$()
         RETURN UCASE$(THIS.Label)
     ENDFUNC
-    FUNC Self()
+    FUNC Self() AS BOX
         RETURN THIS
     ENDFUNC
 ENDTYPE
@@ -55,7 +55,7 @@ ENDSUB
 FUNC Through$()
     DIM b AS Box
     b.Label = "box"
-    DIM again = b.Self()
+    DIM again AS BOX = b.Self()
     RETURN b.Shout$()
 ENDFUNC
 

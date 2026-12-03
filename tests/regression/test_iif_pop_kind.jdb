@@ -2,25 +2,25 @@
 ' cell it removed with the cell's kind. Both used to force one kind on every
 ' answer: IIF made both arms a string as soon as one was, and POP handed back
 ' whatever it found as a char*, which the first reader dereferenced.
-DIM bad = 0.0
+DIM bad AS DOUBLE = 0.0
 
-FUNC SameKind(label$, kind$, want$)
+FUNC SameKind(label$, kind$, want$) AS INTEGER
     IF kind$ = want$ THEN RETURN 0
     PRINT label$; " answered "; kind$; ", not "; want$
     RETURN 1
 ENDFUNC
 
-DIM yes = 1
-DIM no = 0
+DIM yes AS INTEGER = 1
+DIM no AS INTEGER = 0
 
 ' One arm a number, the other a string: the chosen arm decides
-DIM num_arm = IIF(yes, 9, "text")
+DIM num_arm AS VARIANT = IIF(yes, 9, "text")
 bad = bad + SameKind("IIF number arm", TYPEOF(num_arm), "INT64")
 IF num_arm <> 9 THEN
     bad = bad + 1
     PRINT "IIF number arm gave "; num_arm
 ENDIF
-DIM str_arm = IIF(no, 9, "text")
+DIM str_arm AS VARIANT = IIF(no, 9, "text")
 bad = bad + SameKind("IIF string arm", TYPEOF(str_arm), "STRING")
 IF str_arm <> "text" THEN
     bad = bad + 1
@@ -41,14 +41,14 @@ IF IIF(yes, "a", "b") <> "a" ORELSE IIF(no, "a", "b") <> "b" THEN
 ENDIF
 
 ' POP answers the cell's kind and shortens the array
-DIM nums = [1, 2, 3]
-DIM taken = POP(nums)
+DIM nums AS ARRAY = [1, 2, 3]
+DIM taken AS DOUBLE = POP(nums)
 IF taken <> 3 ORELSE LEN(nums) <> 2 THEN
     bad = bad + 1
     PRINT "POP of a number gave "; taken; " leaving "; LEN(nums)
 ENDIF
 
-DIM words = ["ab", "cde"]
+DIM words AS ARRAY = ["ab", "cde"]
 DIM word$ = POP(words)
 bad = bad + SameKind("POP string", TYPEOF(word$), "STRING")
 IF word$ <> "cde" ORELSE LEN(words) <> 1 THEN
@@ -56,15 +56,15 @@ IF word$ <> "cde" ORELSE LEN(words) <> 1 THEN
     PRINT "POP of a string gave "; word$; " leaving "; LEN(words)
 ENDIF
 
-DIM rows = [[1, 2], [3, 4]]
-DIM row = POP(rows)
+DIM rows AS ARRAY = [[1, 2], [3, 4]]
+DIM row AS ARRAY = POP(rows)
 bad = bad + SameKind("POP nested", TYPEOF(row), "ARRAY")
 IF LEN(row) <> 2 ORELSE row[1] <> 4 ORELSE LEN(rows) <> 1 THEN
     bad = bad + 1
     PRINT "POP of a nested cell gave "; row; " leaving "; LEN(rows)
 ENDIF
 
-DIM nothing = []
+DIM nothing AS ARRAY = []
 bad = bad + SameKind("POP empty", TYPEOF(POP(nothing)), "NONE")
 
 IF bad = 0 THEN PRINT "RESULTS: 1 passed, 0 failed" ELSE PRINT "RESULTS: 0 passed, 1 failed"

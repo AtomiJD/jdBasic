@@ -2,39 +2,39 @@
 OPTION "EXPLICIT"
 OPTION "STRICT"
 
-DIM W = 800
-DIM H = 600
-DIM GW = 12
-DIM GH = 8
+DIM W AS INTEGER = 800
+DIM H AS INTEGER = 600
+DIM GW AS INTEGER = 12
+DIM GH AS INTEGER = 8
 
 SCREEN W, H, "wire pipeline native"
 SETFONT "C:/Windows/Fonts/consola.ttf", 16
 
-DIM XS   = (IOTA(GW) - GW/2) * (4*MATH.PI / GW)
-DIM YS   = (IOTA(GH) - GH/2) * (4*MATH.PI / GH)
-DIM GX   = OUTER(YS*0, XS, "+")
-DIM GY   = OUTER(YS, XS*0, "+")
-DIM DIST = SQR(GX^2 + GY^2)
+DIM XS AS ARRAY   = (IOTA(GW) - GW/2) * (4*MATH.PI / GW)
+DIM YS AS ARRAY   = (IOTA(GH) - GH/2) * (4*MATH.PI / GH)
+DIM GX AS ARRAY   = OUTER(YS*0, XS, "+")
+DIM GY AS ARRAY   = OUTER(YS, XS*0, "+")
+DIM DIST AS ARRAY = SQR(GX^2 + GY^2)
 
-DIM CX      = W / 2
-DIM CY      = H * 0.55
-DIM SCALE_X = 30
-DIM SCALE_Y = 28
-DIM SCALE_Z = 60
+DIM CX AS DOUBLE      = W / 2
+DIM CY AS DOUBLE      = H * 0.55
+DIM SCALE_X AS INTEGER = 30
+DIM SCALE_Y AS INTEGER = 28
+DIM SCALE_Z AS INTEGER = 60
 
-DIM NH = GH * (GW - 1)
-DIM NV = (GH - 1) * GW
+DIM NH AS DOUBLE = GH * (GW - 1)
+DIM NV AS DOUBLE = (GH - 1) * GW
 
 DIM Z0, SX, SY, TSX, TSY, HX1, HX2, HY1, HY2, VX1, VX2, VY1, VY2, H_LINES, V_LINES
-DIM phase = 0.0
-DIM frames = 0
-DIM running = TRUE
+DIM phase AS DOUBLE = 0.0
+DIM frames AS INTEGER = 0
+DIM running AS BOOLEAN = TRUE
 
-SUB OnQuit(d)
+SUB OnQuit(d AS VARIANT)
     running = FALSE
 ENDSUB
-SUB OnKey(d)
-    DIM kc = d[0]{"keycode"}
+SUB OnKey(d AS VARIANT)
+    DIM kc AS VARIANT = d[0]{"keycode"}
     IF kc = 27 THEN running = FALSE
 ENDSUB
 ON "QUIT"    CALL OnQuit@

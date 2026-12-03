@@ -8,7 +8,7 @@ DIM fail AS DOUBLE
 pass = 0
 fail = 0
 
-SUB Check(ok, msg$)
+SUB Check(ok AS BOOLEAN, msg$)
     IF ok THEN
         pass = pass + 1
     ELSE
@@ -24,7 +24,7 @@ FUNC settings() AS MAP
     RETURN m
 ENDFUNC
 
-DIM cfg = settings()
+DIM cfg AS MAP = settings()
 Check(cfg{"host"} = "local", "string entry survives the return")
 Check(cfg{"port"} = 8080, "number entry survives the return")
 Check(TYPEOF(cfg) = "OBJECT", "the answer knows it is an object")

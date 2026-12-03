@@ -3,7 +3,7 @@
 ' Later arr[i] reads return f64-punned pointers instead of tag=2 strings,
 ' which then get passed to bridge functions as garbage doubles.
 
-DIM ground = []
+DIM ground AS ARRAY = []
 DIM layers$ = ["ground_base", "ground_path", "entities", "ground_foo"]
 
 FOR i = 0 TO LEN(layers$) - 1

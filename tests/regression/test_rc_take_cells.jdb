@@ -8,15 +8,15 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
     ENDIF
 ENDSUB
 
-DIM glob = []
-DIM src = ["apple", "kiwi", "banana", "fig"]
+DIM glob AS ARRAY = []
+DIM src AS ARRAY = ["apple", "kiwi", "banana", "fig"]
 DIM pass AS INTEGER
 
 ' Fresh texts, then cells of another array, into the same name.
@@ -32,7 +32,7 @@ src = ["x", "y"]
 Check(glob[0] = "apple" ANDALSO glob[1] = "kiwi" ANDALSO glob[2] = "banana", "filtered texts after the source was replaced")
 
 ' TAKE, DROP and SORT of a text array, the source overwritten cell by cell.
-DIM words = ["delta", "alpha", "charlie", "bravo"]
+DIM words AS ARRAY = ["delta", "alpha", "charlie", "bravo"]
 glob = SORT(words)
 words[0] = "zulu"
 words[1] = "yankee"
@@ -49,8 +49,8 @@ glob[0] = "uno"
 Check(glob[0] = "uno" ANDALSO glob[1] = "two", "a cell written over after the copy")
 
 ' Inside a FUNC, the same name pattern on a local.
-FUNC Shortest$(items) AS STRING
-    DIM pick = []
+FUNC Shortest$(items AS ARRAY) AS STRING
+    DIM pick AS ARRAY = []
     pick = STR$([1, 22, 333])
     pick = SORT(FILTER(LAMBDA s -> LEN(s) > 0, items))
     RETURN pick[0]

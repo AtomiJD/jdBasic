@@ -7,7 +7,7 @@ PRINT "2*PI*X:", 2 * MATH.PI * X
 PRINT "SIN(2*PI*X/23):", SIN(2 * MATH.PI * X / 23)
 
 ' Now with a big offset
-DIM D = 20550
+DIM D AS INTEGER = 20550
 Y = D - 4 + IOTA(8)
 PRINT "Y:", Y
 PRINT "SIN(2*PI*Y/23):", SIN(2 * MATH.PI * Y / 23)

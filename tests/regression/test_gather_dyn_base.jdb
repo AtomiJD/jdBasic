@@ -3,23 +3,23 @@
 ' claimed the statement takes one position, so the index array's pointer
 ' went in as if it were one: the answer was 0 and the next read raised a
 ' phantom out-of-bounds with a pointer-sized index.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
 DIM box AS MAP
 box{"pairs"} = [10, 20, 30]
-DIM top = box{"pairs"}
+DIM top AS ARRAY = box{"pairs"}
 
-DIM sorted = top[GRADE([3, 1, 2])]
+DIM sorted AS ARRAY = top[GRADE([3, 1, 2])]
 IF LEN(sorted) <> 3 ORELSE sorted[0] <> 20 ORELSE sorted[2] <> 10 THEN
     bad = bad + 1
     PRINT "gather at top level: "; sorted
 ENDIF
 
-FUNC Pick(m)
-    DIM pairs = m{"pairs"}
+FUNC Pick(m AS MAP) AS ARRAY
+    DIM pairs AS ARRAY = m{"pairs"}
     RETURN pairs[GRADE([3, 1, 2])]
 ENDFUNC
-DIM inside = Pick(box)
+DIM inside AS ARRAY = Pick(box)
 IF LEN(inside) <> 3 ORELSE inside[0] <> 20 THEN
     bad = bad + 1
     PRINT "gather in a function: "; inside
@@ -32,8 +32,8 @@ IF top[1] <> 20 THEN
 ENDIF
 
 ' and a base that is plainly an array is unaffected
-DIM plain = [10, 20, 30]
-DIM pgathered = plain[GRADE([3, 1, 2])]
+DIM plain AS ARRAY = [10, 20, 30]
+DIM pgathered AS ARRAY = plain[GRADE([3, 1, 2])]
 IF pgathered[0] <> 20 ORELSE pgathered[2] <> 10 THEN
     bad = bad + 1
     PRINT "plain base: "; pgathered

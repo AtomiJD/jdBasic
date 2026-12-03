@@ -7,7 +7,7 @@
 
 PRINT "── OS.EXEC native marshalling ──"
 
-DIM r = OS.EXEC("echo hello-from-shell")
+DIM r AS MAP = OS.EXEC("echo hello-from-shell")
 PRINT "1) exit_code = " + STR$(r{"exit_code"})
 PRINT "2) output    = " + TRIM$(r{"output"})
 PRINT "3) output len > 0 ?  " + STR$(LEN(r{"output"}) > 0)

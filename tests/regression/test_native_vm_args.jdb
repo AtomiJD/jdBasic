@@ -7,49 +7,49 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
     ENDIF
 ENDSUB
 
-FUNC UserOf$(rec)
+FUNC UserOf$(rec AS MAP)
     RETURN rec{"user"}
 ENDFUNC
 
-FUNC Record(rec, acc)
+FUNC Record(rec AS MAP, acc AS MAP) AS INTEGER
     acc{rec{"user"}} = rec{"score"}
     RETURN LEN(MAP.KEYS(acc))
 ENDFUNC
 
-FUNC PutAt(rec, arr)
+FUNC PutAt(rec AS MAP, arr AS ARRAY) AS INTEGER
     arr[rec{"i"}] = 7
     RETURN 0
 ENDFUNC
 
-FUNC Group(rec, acc)
+FUNC Group(rec AS MAP, acc AS MAP) AS INTEGER
     acc{rec{"user"}} = [rec{"score"}, 1]
     RETURN 0
 ENDFUNC
 
 Check(UserOf$(JSON.PARSE("{""user"": ""ada""}")) = "ada", "a parsed map handed straight to a FUNC")
 Check(UserOf$({"user": "bob"}) = "bob", "a native map at another call site of the same FUNC")
-DIM parsed = JSON.PARSE("{""user"": ""cy""}")
+DIM parsed AS MAP = JSON.PARSE("{""user"": ""cy""}")
 Check(UserOf$(parsed) = "cy", "a parsed map through a variable")
 
-DIM accepted = {}
+DIM accepted AS MAP = {}
 DIM n AS INTEGER = Record(JSON.PARSE("{""user"": ""ada"", ""score"": 90}"), accepted)
 n = Record(JSON.PARSE("{""user"": ""margaret"", ""score"": 89.5}"), accepted)
 Check(n = 2, "two keys written by a parsed field")
 Check(JOIN(MAP.KEYS(accepted), ", ") = "ada, margaret", "the keys are the names, not numbers")
 Check(accepted{"margaret"} = 89.5, "the value under a parsed key")
 
-DIM cells = [1, 2, 3]
-DIM r = PutAt(JSON.PARSE("{""i"": 1}"), cells)
+DIM cells AS ARRAY = [1, 2, 3]
+DIM r AS DOUBLE = PutAt(JSON.PARSE("{""i"": 1}"), cells)
 Check(cells[1] = 7 ANDALSO cells[0] = 1, "a number field is a position")
 
-DIM groups = {}
+DIM groups AS MAP = {}
 r = Group(JSON.PARSE("{""user"": ""ada"", ""score"": 3}"), groups)
 Check(groups{"ada"}[0] = 3 ANDALSO LEN(groups{"ada"}) = 2, "an array written under a parsed key")
 
@@ -57,22 +57,22 @@ Check(groups{"ada"}[0] = 3 ANDALSO LEN(groups{"ada"}) = 2, "an array written und
 ' read out for one lookup goes back afterwards: both must still read right
 ' after the bridge's buffers are gone (JDB_RC_POISON=1 turns a freed text
 ' into rubbish), also over many calls.
-FUNC KeepName$(rec)
-    DIM name = rec{"user"}
-    DIM again = rec{"user"}
+FUNC KeepName$(rec AS MAP)
+    DIM name AS VARIANT = rec{"user"}
+    DIM again AS STRING = rec{"user"}
     name = rec{"score"}
     name = rec{"user"}
     RETURN name + "/" + again
 ENDFUNC
-FUNC CountUnder(rec, acc) AS INTEGER
+FUNC CountUnder(rec AS MAP, acc AS MAP) AS INTEGER
     acc{rec{"user"}} = [rec{"score"}, 1]
     RETURN LEN(acc{rec{"user"}})
 ENDFUNC
-DIM probe = JSON.PARSE("{""user"": ""ada"", ""score"": 3}")
+DIM probe AS MAP = JSON.PARSE("{""user"": ""ada"", ""score"": 3}")
 DIM kept$ = ""
 DIM counted AS INTEGER = 0
 DIM round AS INTEGER
-DIM store = {}
+DIM store AS MAP = {}
 FOR round = 1 TO 200
     kept$ = KeepName$(probe)
     counted = counted + CountUnder(probe, store)
@@ -82,8 +82,8 @@ Check(counted = 400 ANDALSO store{"ada"}[1] = 1, "a key read out for each lookup
 
 ' A VM map read with a key out of FOR EACH ... MAP.KEYS of it: the key is a
 ' text, so it is a key and not a position (the copy came out all null).
-FUNC WithDefaults(overrides, base)
-    DIM merged = {}
+FUNC WithDefaults(overrides AS MAP, base AS MAP) AS MAP
+    DIM merged AS MAP = {}
     FOR EACH k IN MAP.KEYS(base)
         merged{k} = base{k}
     NEXT
@@ -92,22 +92,22 @@ FUNC WithDefaults(overrides, base)
     NEXT
     RETURN merged
 ENDFUNC
-DIM user = JSON.PARSE("{""size"": 14, ""font"": ""mono"", ""tags"": [1, 2]}")
-DIM merged = WithDefaults(user, {"theme": "dark", "size": 12})
+DIM user AS MAP = JSON.PARSE("{""size"": 14, ""font"": ""mono"", ""tags"": [1, 2]}")
+DIM merged AS MAP = WithDefaults(user, {"theme": "dark", "size": 12})
 Check(JSON.STRINGIFY$(merged) = "{""theme"":""dark"",""size"":14,""font"":""mono"",""tags"":[1,2]}", "a VM map merged key by key")
-DIM copied = {}
+DIM copied AS MAP = {}
 FOR EACH key IN MAP.KEYS(user)
     copied{key} = user{key}
 NEXT
 Check(copied{"font"} = "mono" ANDALSO copied{"size"} = 14, "a VM map copied at the top level")
-DIM nums = JSON.PARSE("[10, 20, 30]")
-DIM at = nums[0] - 9
+DIM nums AS ARRAY = JSON.PARSE("[10, 20, 30]")
+DIM at AS DOUBLE = nums[0] - 9
 Check(nums[at] = 20, "a VM array read by a position of run-time kind")
 
 ' An element of a VM array looked up with IN in a native array: a text is
 ' found by its content and a number by its value.
-DIM allowed = ["admin", "dev", 3]
-DIM roles = []
+DIM allowed AS ARRAY = ["admin", "dev", 3]
+DIM roles AS ARRAY = []
 roles = JSON.PARSE("{""roles"": [""admin"", ""root"", 3]}"){"roles"}
 DIM hits$ = ""
 FOR EACH role IN roles
@@ -115,7 +115,7 @@ FOR EACH role IN roles
 NEXT
 Check(hits$ = "+-+", "VM array elements found with IN in a native array")
 Check(roles[0] IN allowed ANDALSO NOT (roles[1] IN allowed), "a VM array element read by position, with IN")
-DIM first = roles[0]
+DIM first AS STRING = roles[0]
 Check(first IN allowed, "a VM array element kept in a variable, with IN")
 Check(roles[0] IN "the admin role", "a VM text found inside a text")
 Check(roles[0] IN {"admin": 1}, "a VM text as a map key with IN")

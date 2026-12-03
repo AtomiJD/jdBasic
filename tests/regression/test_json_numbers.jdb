@@ -2,8 +2,8 @@
 ' the same double, a dot whatever the locale, an exponent without leading
 ' zeros, 0 for -0 and null for a value JSON has no number for.
 
-DIM passed = 0
-DIM failed = 0
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
 
 SUB CheckEq(got$, want$, what$)
     IF got$ = want$ THEN
@@ -23,10 +23,10 @@ CheckEq(JSON.STRINGIFY$([1e20, 1e-10]), "[1e20,1e-10]", "exponents without leadi
 CheckEq(JSON.STRINGIFY$([-0.0]), "[0]", "-0 is 0")
 CheckEq(JSON.STRINGIFY$({"a": 1.5, "b": [0.000001]}), "{""a"":1.5,""b"":[1e-6]}", "numbers inside maps and arrays")
 
-DIM values = [1 / 3, -2.5e-7, 0.1 + 0.2, 123456789.25, 1e20, 1e-10, 6.02214076e23]
-DIM back = JSON.PARSE(JSON.STRINGIFY$(values))
-DIM i = 0
-DIM same = 0
+DIM values AS ARRAY = [1 / 3, -2.5e-7, 0.1 + 0.2, 123456789.25, 1e20, 1e-10, 6.02214076e23]
+DIM back AS ARRAY = JSON.PARSE(JSON.STRINGIFY$(values))
+DIM i AS INTEGER = 0
+DIM same AS INTEGER = 0
 FOR i = 0 TO LEN(values) - 1
     IF back[i] = values[i] THEN same = same + 1
 NEXT i

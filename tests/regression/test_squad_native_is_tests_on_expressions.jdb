@@ -55,11 +55,11 @@ FUNC Record() AS MAP
     RETURN {"id": 1}
 ENDFUNC
 
-FUNC Pair()
+FUNC Pair() AS ARRAY
     RETURN [1, 2]
 ENDFUNC
 
-FUNC Loose(v)
+FUNC Loose(v AS VARIANT) AS VARIANT
     RETURN v
 ENDFUNC
 
@@ -76,7 +76,7 @@ FUNC Noisy$()
 ENDFUNC
 
 ' --- 0. forms that work today and must keep working ---
-DIM u = 7
+DIM u AS INTEGER = 7
 Check(ISNUM(42), "ISNUM(42) is TRUE")
 Check(ISSTR("hi"), "ISSTR(""hi"") is TRUE")
 Check(ISARR([1, 2]), "ISARR([1, 2]) is TRUE")
@@ -210,7 +210,7 @@ Check(NOT ISSTR(m{"nope"} ?? 5), "ISSTR(m{""nope""} ?? 5) is FALSE")
 Check(NOT ISNUM(m{"nope"} ?? "d"), "ISNUM(m{""nope""} ?? ""d"") is FALSE")
 
 ' --- 7. inside a FUNC or SUB ---
-FUNC Inspect(n AS INTEGER, s AS STRING, a AS ARRAY, m AS MAP, u) AS INTEGER
+FUNC Inspect(n AS INTEGER, s AS STRING, a AS ARRAY, m AS MAP, u AS DOUBLE) AS INTEGER
     DIM misses AS INTEGER = 0
     DIM local AS INTEGER = n + 1
     IF NOT ISNUM(n * 2) THEN misses = misses + 1
@@ -230,7 +230,7 @@ FUNC Inspect(n AS INTEGER, s AS STRING, a AS ARRAY, m AS MAP, u) AS INTEGER
 ENDFUNC
 
 DIM subMisses AS INTEGER = -1
-SUB InspectSub(n AS INTEGER, s AS STRING, a AS ARRAY, m AS MAP, u)
+SUB InspectSub(n AS INTEGER, s AS STRING, a AS ARRAY, m AS MAP, u AS DOUBLE)
     subMisses = 0
     IF NOT ISNUM(n * 2) THEN subMisses = subMisses + 1
     IF NOT ISSTR(s + "!") THEN subMisses = subMisses + 1

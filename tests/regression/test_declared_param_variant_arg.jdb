@@ -39,7 +39,7 @@ FUNC Letters() AS ARRAY
     RETURN ["x", "y", "z"]
 ENDFUNC
 
-FUNC Second$(items)
+FUNC Second$(items AS ARRAY)
     RETURN items[1]
 ENDFUNC
 

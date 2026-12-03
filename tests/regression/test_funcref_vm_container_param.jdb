@@ -23,19 +23,19 @@ FUNC ItemCount(items AS ARRAY) AS INTEGER
     RETURN LEN(items)
 ENDFUNC
 
-FUNC Route$(handler, req AS VARIANT)
+FUNC Route$(handler AS VARIANT, req AS VARIANT)
     RETURN handler(req)
 ENDFUNC
 
 DIM q$ = CHR$(34)
-DIM parsed_req = JSON.PARSE("{" + q$ + "path" + q$ + ":" + q$ + "/api" + q$ + "}")
-DIM parsed_list = JSON.PARSE("[1,2,3]")
+DIM parsed_req AS MAP = JSON.PARSE("{" + q$ + "path" + q$ + ":" + q$ + "/api" + q$ + "}")
+DIM parsed_list AS ARRAY = JSON.PARSE("[1,2,3]")
 
-DIM handler = PathOf$@
+DIM handler AS VARIANT = PathOf$@
 Check(handler(parsed_req) = "/api", "a parsed map through a reference")
 Check(Route$(PathOf$@, parsed_req) = "/api", "handed on by a router")
 Check(handler({"path": "/n"}) = "/n", "a native map still")
-DIM counter = ItemCount@
+DIM counter AS VARIANT = ItemCount@
 Check(counter(parsed_list) = 3, "a parsed array through a reference")
 Check(counter([1, 2]) = 2, "a native array still")
 DIM paths AS ARRAY = SELECT(PathOf$@, JSON.PARSE("[{" + q$ + "path" + q$ + ":" + q$ + "/a" + q$ + "}]"))

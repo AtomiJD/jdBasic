@@ -4,7 +4,7 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -23,17 +23,17 @@ Check(TYPEOF(mp{"k"}) = "NONE", "NONE in a map cell keeps its kind")
 Check("" + STR$(NONE) = "NONE", "STR$ of NONE")
 
 DIM q$ AS STRING = CHR$(34)
-DIM m = JSON.PARSE("{" + q$ + "b" + q$ + ": null}")
+DIM m AS MAP = JSON.PARSE("{" + q$ + "b" + q$ + ": null}")
 Check(TYPEOF(m{"b"}) = "NONE", "JSON null in a parsed map")
-DIM am = JSON.PARSE("[{" + q$ + "b" + q$ + ": null}]")
+DIM am AS ARRAY = JSON.PARSE("[{" + q$ + "b" + q$ + ": null}]")
 Check(TYPEOF(am[0]{"b"}) = "NONE", "JSON null in a map inside an array")
-DIM a = JSON.PARSE("[1, null]")
+DIM a AS ARRAY = JSON.PARSE("[1, null]")
 Check(TYPEOF(a[1]) = "NONE", "JSON null in a parsed array")
 
 OUTPUT.CAPTURE_BEGIN
 PRINT NONE
 PRINT mp{"k"}
-DIM r = RANDOMSEED(3)
+DIM r AS VARIANT = RANDOMSEED(3)
 PRINT r
 DIM shown$ AS STRING = OUTPUT.CAPTURE_END$()
 Check(INSTR(shown$, "0") < 0, "nothing prints as 0: " + REPLACE$(shown$, CHR$(10), "|"))

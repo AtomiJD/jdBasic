@@ -2,9 +2,9 @@
 ' like the cells of a nested one, so the pointer flag alone cannot say
 ' whether there is another dimension to walk - a string array read as nested
 ' hands back the text as a length.
-DIM bad = 0.0
+DIM bad AS DOUBLE = 0.0
 
-FUNC SameShape(label$, got, want$)
+FUNC SameShape(label$, got AS ARRAY, want$) AS INTEGER
     IF FRMV$(got) = want$ THEN RETURN 0
     PRINT label$; " answered "; FRMV$(got); ", not "; want$
     RETURN 1
@@ -16,8 +16,8 @@ bad = bad + SameShape("mixed", LENV(["ab", 7]), FRMV$([2]))
 bad = bad + SameShape("nested", LENV([[1, 2, 3], [4, 5, 6]]), FRMV$([2, 3]))
 bad = bad + SameShape("deep", LENV([[[1, 2]], [[3, 4]]]), FRMV$([2, 1, 2]))
 
-DIM words = ["ab", "cde"]
-DIM shape = LENV(words)
+DIM words AS ARRAY = ["ab", "cde"]
+DIM shape AS ARRAY = LENV(words)
 IF LEN(shape) <> 1 ORELSE shape[0] <> 2 THEN
     bad = bad + 1
     PRINT "a string array in a slot: len "; LEN(shape); " cell0 "; shape[0]

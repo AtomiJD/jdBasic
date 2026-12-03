@@ -27,7 +27,7 @@ SUB Expect(expected$, label$)
 ENDSUB
 
 ' NONE = v is TRUE for any v, so a bare comparison would let a NONE pass.
-FUNC Same(got, want) AS BOOLEAN
+FUNC Same(got AS VARIANT, want AS VARIANT) AS BOOLEAN
     RETURN TYPEOF(got) <> "NONE" ANDALSO got = want
 ENDFUNC
 
@@ -82,20 +82,20 @@ Check(Same(top[2] * 2, 6), "top level: x[2] * 2 is 6 for [1, 2, 3]")
 top = MakeRow()
 CheckMixed(top, "top level, FUNC result")
 
-DIM sourceRow = ["a", 2, 3.5]
+DIM sourceRow AS ARRAY = ["a", 2, 3.5]
 top = sourceRow
 CheckMixed(top, "top level, from a variable")
 
-DIM numbers = [1, 2, 3]
+DIM numbers AS ARRAY = [1, 2, 3]
 top = numbers * 1
 Check(Same(SUM(top), 6), "top level: an expression [1, 2, 3] * 1 assigned, SUM is 6")
 Check(Same(top[2] * 2, 6), "top level: an expression assigned, x[2] * 2 is 6")
 
-DIM nested = [["a", 2, 3.5], [9]]
+DIM nested AS ARRAY = [["a", 2, 3.5], [9]]
 top = nested[0]
 CheckMixed(top, "top level, from an array cell")
 
-DIM holder = {}
+DIM holder AS MAP = {}
 holder{"row"} = ["a", 2, 3.5]
 top = holder{"row"}
 CheckMixed(top, "top level, from a map field")

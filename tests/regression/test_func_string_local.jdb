@@ -3,24 +3,24 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
     ENDIF
 ENDSUB
 
-FUNC Label(n)
+FUNC Label(n AS DOUBLE) AS STRING
     DIM caption AS STRING = "item " + STR$(n)
     RETURN caption
 ENDFUNC
 
-FUNC Fixed(n)
+FUNC Fixed(n AS DOUBLE) AS STRING
     DIM caption AS STRING = "same"
     RETURN caption
 ENDFUNC
 
-FUNC Evaluated(expression)
+FUNC Evaluated(expression AS STRING) AS STRING
     DIM r AS STRING = EVAL(expression)
     RETURN r
 ENDFUNC
@@ -30,7 +30,7 @@ Check(Fixed(1) = "same", "local holding a constant")
 Check(Evaluated("6 * 7") = "42", "number from EVAL into a string local")
 Check("<" + Fixed(1) + ">" = "<same>", "answer used in a concatenation")
 Check(LEN(Label(10)) = 7, "length of the answer")
-DIM held = Label(9)
+DIM held AS STRING = Label(9)
 Check(held = "item 9", "answer kept in a variable")
 
 DIM word AS STRING = "abc"

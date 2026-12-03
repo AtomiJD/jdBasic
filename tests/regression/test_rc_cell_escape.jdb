@@ -4,10 +4,10 @@
 ' reads the map after the holder it came from let go of it; compiled under
 ' JDB_RC_POISON=1 a freed map reads NONE.
 
-DIM passed = 0
-DIM failed = 0
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF ok THEN
         passed = passed + 1
     ELSE
@@ -20,13 +20,13 @@ DIM k AS INTEGER
 DIM i AS INTEGER
 
 ' 1. shape builtins copy map cells of an array that adopted them
-DIM rows = []
+DIM rows AS ARRAY = []
 FOR i = 1 TO 3
     PUSH rows, {"n": i}
 NEXT i
-DIM rev = REVERSE(rows)
-DIM firsts = TAKE(2, rows)
-DIM lasts = DROP(1, rows)
+DIM rev AS ARRAY = REVERSE(rows)
+DIM firsts AS ARRAY = TAKE(2, rows)
+DIM lasts AS ARRAY = DROP(1, rows)
 FOR k = 1 TO 1
     rows = []
 NEXT k
@@ -35,16 +35,16 @@ Check(firsts[1]{"n"} = 2, "TAKE keeps the maps it copied")
 Check(lasts[1]{"n"} = 3, "DROP keeps the maps it copied")
 
 ' 2. a read through an alias into another container
-DIM x = []
+DIM x AS ARRAY = []
 PUSH x, {"name": "alpha"}
-DIM y = x
-DIM w = []
+DIM y AS ARRAY = x
+DIM w AS ARRAY = []
 PUSH w, y[0]
-DIM into_cell = [0]
+DIM into_cell AS ARRAY = [0]
 into_cell[0] = y[0]
 DIM into_map AS MAP
 into_map{"held"} = y[0]
-DIM into_lit = [y[0]]
+DIM into_lit AS ARRAY = [y[0]]
 FOR k = 1 TO 1
     x[0] = {"name": "beta"}
 NEXT k
@@ -55,8 +55,8 @@ Check(into_lit[0]{"name"} = "alpha", "an array literal of a cell read through an
 Check(x[0]{"name"} = "beta", "the source holds its new map")
 
 ' 3. a literal that adopts its children
-DIM nested = [[{"a": 1}]]
-DIM w3 = []
+DIM nested AS ARRAY = [[{"a": 1}]]
+DIM w3 AS ARRAY = []
 PUSH w3, nested[0][0]
 FOR k = 1 TO 1
     nested[0] = 0
@@ -64,8 +64,8 @@ NEXT k
 Check(w3[0]{"a"} = 1, "PUSH of a cell of a nested literal")
 
 ' 4. a global FOR EACH variable keeps a map of a temporary array
-DIM rec = {"k": 1}
-DIM r = 0
+DIM rec AS MAP = {"k": 1}
+DIM r AS INTEGER = 0
 FOR r = 1 TO 200
     FOR EACH rec IN [{"k": r}, {"k": 2}]
     NEXT
@@ -81,26 +81,26 @@ Check(rec{"k"} = 9, "the global takes a new map afterwards")
 
 ' 5. the copy x = APPEND(x, v) makes shares the maps and rows of the array
 ' another variable still holds
-DIM ax = []
+DIM ax AS ARRAY = []
 ax = APPEND(ax, {"a": 1})
-DIM ay = ax
+DIM ay AS ARRAY = ax
 ax = APPEND(ax, {"b": 2})
 FOR k = 1 TO 1
     ay[0] = 0
 NEXT k
 Check(ax[0]{"a"} = 1, "a map the APPEND copy shares outlives the alias writing over its cell")
-DIM mx = [[1, 2]]
-DIM mz = APPEND(mx, {"b": 2})
+DIM mx AS ARRAY = [[1, 2]]
+DIM mz AS ARRAY = APPEND(mx, {"b": 2})
 FOR k = 1 TO 1
     mx = []
 NEXT k
 Check(mz[0][1] = 2, "a row the APPEND copy shares outlives its matrix")
 
 ' 6. a copy that escapes into a holder that counts nothing
-DIM ex = []
+DIM ex AS ARRAY = []
 ex = APPEND(ex, {"a": 1})
-DIM ey = ex
-DIM ez = []
+DIM ey AS ARRAY = ex
+DIM ez AS ARRAY = []
 PUSH ez, APPEND(ey, {"b": 2})
 FOR k = 1 TO 1
     ex[0] = 0
@@ -109,13 +109,13 @@ Check(ez[0][0]{"a"} = 1, "an escaping copy keeps the maps it shares")
 
 ' 7. a variable inside a literal, read through the literal into another
 ' container, while the variable's own array writes over its cell
-DIM lx = []
+DIM lx AS ARRAY = []
 PUSH lx, {"name": "alpha"}
-DIM ly = [lx]
-DIM lw = []
+DIM ly AS ARRAY = [lx]
+DIM lw AS ARRAY = []
 PUSH lw, ly[0][0]
-DIM lm = {"inner": lx}
-DIM lv = []
+DIM lm AS MAP = {"inner": lx}
+DIM lv AS ARRAY = []
 PUSH lv, lm{"inner"}[0]
 FOR k = 1 TO 1
     lx[0] = {"name": "beta"}
@@ -126,15 +126,15 @@ Check(ly[0][0]{"name"} = "beta", "the literal sees the variable's new map")
 
 ' 8. a FOR EACH variable inside a SUB keeps the map it walks to, while the
 ' body writes over the cell the map came from
-DIM fx = []
+DIM fx AS ARRAY = []
 PUSH fx, {"name": "alpha"}
-DIM fy = [fx]
-DIM fa = fx
+DIM fy AS ARRAY = [fx]
+DIM fa AS ARRAY = fx
 DIM seen_lit$ = ""
 DIM seen_alias$ = ""
 SUB WalkLiteral()
     FOR EACH m IN fy[0]
-        DIM j = 0
+        DIM j AS INTEGER = 0
         FOR j = 1 TO 1
             fx[0] = {"name": "beta"}
         NEXT j
@@ -143,7 +143,7 @@ SUB WalkLiteral()
 ENDSUB
 SUB WalkAlias()
     FOR EACH m IN fa
-        DIM j = 0
+        DIM j AS INTEGER = 0
         FOR j = 1 TO 1
             fx[0] = {"name": "gamma"}
         NEXT j

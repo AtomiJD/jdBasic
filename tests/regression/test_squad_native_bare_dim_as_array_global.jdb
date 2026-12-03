@@ -26,7 +26,7 @@ SUB Expect(expected$, label$)
 ENDSUB
 
 ' NONE = v is TRUE for any v, so a bare comparison would let a NONE pass.
-FUNC Same(got, want) AS BOOLEAN
+FUNC Same(got AS VARIANT, want AS VARIANT) AS BOOLEAN
     RETURN TYPEOF(got) <> "NONE" ANDALSO got = want
 ENDFUNC
 

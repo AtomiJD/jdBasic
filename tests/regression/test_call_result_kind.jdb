@@ -4,9 +4,9 @@
 ' answered "0 at". A map in a function-local assigned from a call, and a
 ' call written in place as an argument, reached the callee punned into a
 ' double: TYPEOF read FLOAT64 and a library guard refused the value.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
-FUNC Words()
+FUNC Words() AS ARRAY
     RETURN ["alpha", "beta"]
 ENDFUNC
 
@@ -20,14 +20,14 @@ IF LEN(Words()[1]) <> 4 THEN
     PRINT "inline len: "; LEN(Words()[1])
 ENDIF
 ' and the same through a variable, which always worked
-DIM w = Words()
+DIM w AS ARRAY = Words()
 IF w[0] + " at" <> "alpha at" THEN
     bad = bad + 1
     PRINT "via a variable: "; w[0] + " at"
 ENDIF
 
 ' An array handed straight from a call to a parameter
-FUNC Has(items, what$)
+FUNC Has(items AS ARRAY, what$) AS BOOLEAN
     RETURN what$ IN items
 ENDFUNC
 IF Has(Words(), "beta") <> TRUE THEN
@@ -36,30 +36,30 @@ IF Has(Words(), "beta") <> TRUE THEN
 ENDIF
 
 ' A map in a function-local assigned from a call, passed on
-FUNC Pack(n, items)
+FUNC Pack(n AS DOUBLE, items AS ARRAY) AS MAP
     RETURN {"n": n, "items": items}
 ENDFUNC
-FUNC Narrow(box, n)
-    DIM c = box{"n"}
+FUNC Narrow(box AS MAP, n AS DOUBLE) AS MAP
+    DIM c AS DOUBLE = box{"n"}
     RETURN Pack(n, ZEROS(n))
 ENDFUNC
-FUNC Items(box)
+FUNC Items(box AS VARIANT) AS INTEGER
     IF TYPEOF(box) <> "OBJECT" THEN RETURN -1
     RETURN LEN(box{"items"})
 ENDFUNC
-FUNC Shrink(box)
-    DIM q = Narrow(box, 2)
+FUNC Shrink(box AS MAP) AS DOUBLE
+    DIM q AS MAP = Narrow(box, 2)
     RETURN Items(q)
 ENDFUNC
-DIM start = Pack(4, ZEROS(4))
+DIM start AS MAP = Pack(4, ZEROS(4))
 IF Shrink(start) <> 2 THEN
     bad = bad + 1
     PRINT "map in a local: "; Shrink(start)
 ENDIF
 
 ' A call written in place as an argument
-FUNC HowMany(box)
-    DIM q = Narrow(box, 3)
+FUNC HowMany(box AS MAP) AS DOUBLE
+    DIM q AS MAP = Narrow(box, 3)
     RETURN Items(q)
 ENDFUNC
 IF HowMany(Pack(4, ZEROS(4))) <> 3 THEN
@@ -72,7 +72,7 @@ IF Items(Pack(5, ZEROS(5))) <> 5 THEN
 ENDIF
 
 ' A map argument among others, written in place
-FUNC Blend(a, b, x)
+FUNC Blend(a AS VARIANT, b AS VARIANT, x AS DOUBLE) AS DOUBLE
     IF TYPEOF(a) <> "OBJECT" ORELSE TYPEOF(b) <> "OBJECT" THEN RETURN -1
     RETURN LEN(a{"items"}) + LEN(b{"items"}) + x
 ENDFUNC
@@ -84,7 +84,7 @@ ENDIF
 
 ' A cell of an array a call answers, when nothing says what the cells hold:
 ' the cell carries its own kind, so a map cell survives JSON.STRINGIFY$
-FUNC Entries()
+FUNC Entries() AS ARRAY
     DIM a AS MAP
     a{"k"} = 1
     RETURN [a]
@@ -96,8 +96,8 @@ ENDIF
 
 ' A SELECT whose lambda answers a string marks the result, so a cell of it
 ' reaches APPEND as a string rather than as its pointer bits
-DIM made = SELECT(LAMBDA n -> "w" + STR$(n), [1, 2])
-DIM collected = []
+DIM made AS ARRAY = SELECT(LAMBDA n -> "w" + STR$(n), [1, 2])
+DIM collected AS ARRAY = []
 collected = APPEND(collected, made[0])
 IF collected[0] <> "w1" THEN
     bad = bad + 1
@@ -106,7 +106,7 @@ ENDIF
 DIM boxed AS MAP
 boxed{"items"} = []
 boxed{"items"} = APPEND(boxed{"items"}, made[1])
-DIM back = boxed{"items"}
+DIM back AS ARRAY = boxed{"items"}
 IF back[0] <> "w2" THEN
     bad = bad + 1
     PRINT "SELECT cell into a map: "; back
@@ -114,8 +114,8 @@ ENDIF
 
 ' INDEXOF over a string array matches by content, whatever the needle came
 ' from - the numeric search compared the cells' pointer bits
-DIM names = ["x", "7", "y"]
-DIM parts = SPLIT("a,7", ",")
+DIM names AS ARRAY = ["x", "7", "y"]
+DIM parts AS ARRAY = SPLIT("a,7", ",")
 IF INDEXOF(names, "7") <> 1 THEN
     bad = bad + 1
     PRINT "INDEXOF literal: "; INDEXOF(names, "7")
@@ -132,7 +132,7 @@ IF INDEXOF(names, "zz") <> -1 THEN
     bad = bad + 1
     PRINT "INDEXOF missing: "; INDEXOF(names, "zz")
 ENDIF
-DIM counts = [10, 20, 30]
+DIM counts AS ARRAY = [10, 20, 30]
 IF INDEXOF(counts, 20) <> 1 THEN
     bad = bad + 1
     PRINT "INDEXOF numeric: "; INDEXOF(counts, 20)

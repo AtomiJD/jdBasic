@@ -20,7 +20,7 @@ OPTION "STRICT"
 DIM PASS_COUNT AS INTEGER = 0
 DIM FAIL_COUNT AS INTEGER = 0
 
-SUB CHECK_EQ(name$, expected, actual)
+SUB CHECK_EQ(name$, expected AS DOUBLE, actual AS DOUBLE)
     IF expected = actual THEN
         PASS_COUNT = PASS_COUNT + 1
     ELSE

@@ -1,7 +1,7 @@
 ' FINALLY. Compiled the block was never emitted at all, so it simply did not
 ' run - with or without a throw. Both exit paths of a TRY meet in the same
 ' place, which is where it belongs.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
 DIM quiet$ = ""
 TRY
@@ -33,7 +33,7 @@ ENDIF
 ' A FINALLY with no CATCH still runs. That it also swallows the error is the
 ' same on both backends, so it is the language's answer, not a difference.
 DIM lone$ = ""
-DIM reached_outer = 0
+DIM reached_outer AS INTEGER = 0
 TRY
     TRY
         lone$ = lone$ + "t"
@@ -66,7 +66,7 @@ ENDIF
 
 ' A RETURN from inside the TRY does not pass through it - the same on both
 ' backends, so it is recorded here rather than asserted as a wish
-FUNC Early()
+FUNC Early() AS STRING
     DIM seen$ = ""
     TRY
         seen$ = seen$ + "t"

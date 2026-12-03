@@ -19,7 +19,7 @@ SUB Check(ok AS BOOLEAN, label$)
 ENDSUB
 
 ' NONE = v is TRUE for any v, so a bare comparison would let a NONE pass.
-FUNC Same(got, want) AS BOOLEAN
+FUNC Same(got AS VARIANT, want AS VARIANT) AS BOOLEAN
     RETURN TYPEOF(got) <> "NONE" ANDALSO got = want
 ENDFUNC
 
@@ -110,7 +110,7 @@ TYPE Item
         RETURN "item"
     ENDFUNC
 
-    FUNC Untyped()
+    FUNC Untyped() AS INTEGER
         RETURN 3
     ENDFUNC
 ENDTYPE
@@ -287,10 +287,10 @@ Check(TYPEOF(one.CutInt64()) = "INT64", "TYPEOF of a method AS INT64 is INT64")
 Check(TYPEOF(one.Twice() + 1) = "INT64", "TYPEOF(one.Twice() + 1) is INT64")
 Check(one.KindViaThis() = "INT64", "TYPEOF(THIS.Twice()) inside a method is INT64")
 Check(ParamKind(one) = "INT64", "TYPEOF(p.Twice()) inside a FUNC is INT64")
-DIM u = one.Twice()
+DIM u AS INTEGER = one.Twice()
 Check(Same(u, 8), "DIM u = one.Twice() holds 8")
 Check(TYPEOF(u) = "INT64", "DIM u = one.Twice(): TYPEOF(u) is INT64")
-DIM uc = one.Cut()
+DIM uc AS INTEGER = one.Cut()
 Check(Same(uc, 2), "DIM uc = one.Cut() holds 2")
 Check(TYPEOF(uc) = "INT64", "DIM uc = one.Cut(): TYPEOF(uc) is INT64")
 
@@ -311,7 +311,7 @@ Check(TYPEOF(box.Twice()) = "FLOAT64", "TYPEOF(box.Twice()) for a Crate is FLOAT
 y = one.Twice()
 Check(Same(y, 8), "y = one.Twice() for an Item (AS INTEGER) still gives 8 beside Crate.Twice")
 Check(TYPEOF(one.Twice()) = "INT64", "TYPEOF(one.Twice()) for an Item is INT64 beside Crate.Twice")
-DIM uBox = box.Twice()
+DIM uBox AS DOUBLE = box.Twice()
 Check(Same(uBox, 7.5), "DIM uBox = box.Twice() holds 7.5")
 Check(TYPEOF(uBox) = "FLOAT64", "DIM uBox = box.Twice(): TYPEOF is FLOAT64")
 

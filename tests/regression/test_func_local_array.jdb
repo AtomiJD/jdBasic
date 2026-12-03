@@ -1,8 +1,8 @@
 ' Repro: does DIM x AS ARRAY inside a FUNC create a fresh array each call,
 ' or does it leak state between calls?
 
-FUNC MAKE_LIST(label$)
-    DIM xs = []
+FUNC MAKE_LIST(label$) AS ARRAY
+    DIM xs AS ARRAY = []
     PUSH xs, label$
     RETURN xs
 ENDFUNC

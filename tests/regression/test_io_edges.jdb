@@ -4,7 +4,7 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -26,7 +26,7 @@ SETLOCALE "C"
 ' The regex engine running out of stack is an error, not "no match".
 DIM caught AS INTEGER = 0
 TRY
-    DIM hit = REGEX.MATCH("( |x)*$", SPACE$(20000))
+    DIM hit AS VARIANT = REGEX.MATCH("( |x)*$", SPACE$(20000))
 CATCH
     caught = 1
 ENDTRY
@@ -37,14 +37,14 @@ Check(REGEX.MATCH("ab+c", "abbbc"), "an ordinary regex still matches")
 DIM files AS MAP = {"a.txt": "abc"}
 DIM good$ AS STRING = dir$ + "/good.zip"
 DIM bad$ AS STRING = dir$ + "/bad.zip"
-DIM written = ZIP.WRITE(good$, files)
+DIM written AS DOUBLE = ZIP.WRITE(good$, files)
 DIM raw$ AS STRING = BINREADER$(good$)
 BINWRITER bad$, LEFT$(raw$, 35) + "X" + MID$(raw$, 36)
 DIM back AS MAP = ZIP.READ(good$)
 Check(back{"a.txt"} = "abc", "an intact ZIP reads back")
 caught = 0
 TRY
-    DIM broken = ZIP.READ(bad$)
+    DIM broken AS VARIANT = ZIP.READ(bad$)
 CATCH
     caught = 1
 ENDTRY
@@ -53,7 +53,7 @@ Check(caught = 1, "a damaged ZIP entry raises an error")
 ' The documented loop, DO WHILE NOT AT_EOF, sees a last line without newline.
 DIM txt$ AS STRING = dir$ + "/three.txt"
 TXTWRITER txt$, "one" + CHR$(10) + "two" + CHR$(10) + "three"
-DIM h = FILE.OPEN_LINES(txt$)
+DIM h AS DOUBLE = FILE.OPEN_LINES(txt$)
 DIM seen AS INTEGER = 0
 DIM last$ AS STRING = ""
 DO WHILE NOT FILE.AT_EOF(h)

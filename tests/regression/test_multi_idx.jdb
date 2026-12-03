@@ -1,4 +1,4 @@
-DIM C = RESHAPE([" "], [3, 4])
+DIM C AS ARRAY = RESHAPE([" "], [3, 4])
 ' Read with multi-dim index
 PRINT C[1, 2]
 ' Write with multi-dim index

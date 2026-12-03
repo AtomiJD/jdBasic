@@ -32,36 +32,36 @@ FUNC SourceText$()
     RETURN "[4, 5]"
 ENDFUNC
 
-SUB Probe1(p)
+SUB Probe1(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe2(p)
+SUB Probe2(p AS ARRAY)
     PRINT LEN(p)
 ENDSUB
 
-SUB Probe3(p)
+SUB Probe3(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe4(p)
+SUB Probe4(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-SUB Probe5(p)
+SUB Probe5(p AS ARRAY)
     PRINT p[0]
 ENDSUB
 
-SUB Probe6(p)
+SUB Probe6(p AS ARRAY)
     PRINT p[1]
 ENDSUB
 
-SUB Probe7(p)
+SUB Probe7(p AS ARRAY)
     PRINT p[0] + 1
 ENDSUB
 
-SUB Probe8(p)
-    DIM t = 0
+SUB Probe8(p AS ARRAY)
+    DIM t AS DOUBLE = 0
     DIM i AS INTEGER
     FOR i = 0 TO LEN(p) - 1
         t = t + p[i]
@@ -69,66 +69,66 @@ SUB Probe8(p)
     PRINT t
 ENDSUB
 
-SUB Probe9(p)
+SUB Probe9(p AS ARRAY)
     PRINT ISARR(p[0])
 ENDSUB
 
-SUB Probe10(p)
+SUB Probe10(p AS ARRAY)
     DIM copyArr AS ARRAY = p
     PRINT copyArr
 ENDSUB
 
-SUB Probe11(p)
+SUB Probe11(p AS VARIANT)
     PRINT TYPEOF(p)
 ENDSUB
 
-SUB Probe12(p)
+SUB Probe12(p AS ARRAY)
     FOR EACH x IN p
         PRINT x; ";";
     NEXT
 ENDSUB
 
-SUB Probe13(p)
+SUB Probe13(p AS VARIANT)
     PRINT ISARR(p)
 ENDSUB
 
-FUNC Probe14(p)
+FUNC Probe14(p AS ARRAY) AS INTEGER
     PRINT p
     RETURN 1
 ENDFUNC
 
-FUNC Probe15(p)
+FUNC Probe15(p AS ARRAY) AS INTEGER
     PRINT LEN(p)
     RETURN 1
 ENDFUNC
 
-FUNC Probe16(p)
+FUNC Probe16(p AS ARRAY) AS INTEGER
     PRINT SUM(p)
     RETURN 1
 ENDFUNC
 
-FUNC Probe17(p)
+FUNC Probe17(p AS ARRAY) AS INTEGER
     PRINT p + 1
     RETURN 1
 ENDFUNC
 
-FUNC Probe18(p)
+FUNC Probe18(p AS ARRAY) AS INTEGER
     PRINT p[0]
     RETURN 1
 ENDFUNC
 
-FUNC Probe19(p)
+FUNC Probe19(p AS ARRAY) AS INTEGER
     PRINT p[1]
     RETURN 1
 ENDFUNC
 
-FUNC Probe20(p)
+FUNC Probe20(p AS ARRAY) AS INTEGER
     PRINT p[0] + 1
     RETURN 1
 ENDFUNC
 
-FUNC Probe21(p)
-    DIM t = 0
+FUNC Probe21(p AS ARRAY) AS INTEGER
+    DIM t AS DOUBLE = 0
     DIM i AS INTEGER
     FOR i = 0 TO LEN(p) - 1
         t = t + p[i]
@@ -137,117 +137,117 @@ FUNC Probe21(p)
     RETURN 1
 ENDFUNC
 
-FUNC Probe22(p)
+FUNC Probe22(p AS ARRAY) AS INTEGER
     PRINT ISARR(p[0])
     RETURN 1
 ENDFUNC
 
-FUNC Probe23(p)
+FUNC Probe23(p AS ARRAY) AS INTEGER
     DIM copyArr AS ARRAY = p
     PRINT copyArr
     RETURN 1
 ENDFUNC
 
-FUNC Probe24(p)
+FUNC Probe24(p AS VARIANT) AS INTEGER
     PRINT TYPEOF(p)
     RETURN 1
 ENDFUNC
 
-FUNC Probe25(p)
+FUNC Probe25(p AS ARRAY) AS INTEGER
     FOR EACH x IN p
         PRINT x; ";";
     NEXT
     RETURN 1
 ENDFUNC
 
-FUNC Probe26(p)
+FUNC Probe26(p AS VARIANT) AS INTEGER
     PRINT ISARR(p)
     RETURN 1
 ENDFUNC
 
-SUB Probe27(p)
+SUB Probe27(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe28(p)
+SUB Probe28(p AS ARRAY)
     PRINT LEN(p)
 ENDSUB
 
-SUB Probe29(p)
+SUB Probe29(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe30(p)
+SUB Probe30(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-SUB Probe31(p)
+SUB Probe31(p AS ARRAY)
     PRINT ISARR(p[0])
 ENDSUB
 
-SUB Probe32(p)
+SUB Probe32(p AS ARRAY)
     PRINT LEN(p[0])
 ENDSUB
 
-SUB Probe33(p)
-    DIM row = p[1]
+SUB Probe33(p AS ARRAY)
+    DIM row AS ARRAY = p[1]
     PRINT row
 ENDSUB
 
-SUB Probe34(p)
+SUB Probe34(p AS ARRAY)
     PRINT p[1][1]
 ENDSUB
 
-SUB Probe35(p)
+SUB Probe35(p AS ARRAY)
     DIM copyArr AS ARRAY = p
     PRINT copyArr
 ENDSUB
 
-SUB Probe36(p)
+SUB Probe36(p AS VARIANT)
     PRINT TYPEOF(p)
 ENDSUB
 
-SUB Probe37(p)
+SUB Probe37(p AS ARRAY)
     FOR EACH x IN p
         PRINT x; ";";
     NEXT
 ENDSUB
 
-FUNC Probe38(p)
+FUNC Probe38(p AS ARRAY) AS INTEGER
     PRINT p
     RETURN 1
 ENDFUNC
 
-FUNC Probe39(p)
-    DIM row = p[1]
+FUNC Probe39(p AS ARRAY) AS INTEGER
+    DIM row AS ARRAY = p[1]
     PRINT row
     RETURN 1
 ENDFUNC
 
-FUNC Probe40(p)
+FUNC Probe40(p AS ARRAY) AS INTEGER
     PRINT p[1][1]
     RETURN 1
 ENDFUNC
 
-FUNC Probe41(p)
+FUNC Probe41(p AS ARRAY) AS INTEGER
     PRINT SUM(p)
     RETURN 1
 ENDFUNC
 
-SUB Probe42(p)
+SUB Probe42(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe43(p)
+SUB Probe43(p AS ARRAY)
     PRINT LEN(p)
 ENDSUB
 
-SUB Probe44(p)
+SUB Probe44(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe45(p)
-    DIM t = 0
+SUB Probe45(p AS ARRAY)
+    DIM t AS DOUBLE = 0
     DIM i AS INTEGER
     FOR i = 0 TO LEN(p) - 1
         t = t + p[i]
@@ -255,43 +255,43 @@ SUB Probe45(p)
     PRINT t
 ENDSUB
 
-SUB Probe46(p)
+SUB Probe46(p AS ARRAY)
     FOR EACH x IN p
         PRINT x; ";";
     NEXT
 ENDSUB
 
-SUB Probe47(p)
+SUB Probe47(p AS ARRAY)
     DIM copyArr AS ARRAY = p
     PRINT copyArr
 ENDSUB
 
-SUB Probe48(p)
+SUB Probe48(p AS VARIANT)
     PRINT TYPEOF(p)
 ENDSUB
 
-SUB Probe49(p)
+SUB Probe49(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe50(p)
+SUB Probe50(p AS ARRAY)
     PRINT LEN(p)
 ENDSUB
 
-SUB Probe51(p)
+SUB Probe51(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe52(p)
+SUB Probe52(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-SUB Probe53(p)
+SUB Probe53(p AS ARRAY)
     PRINT p[0]
 ENDSUB
 
-SUB Probe54(p)
-    DIM t = 0
+SUB Probe54(p AS ARRAY)
+    DIM t AS DOUBLE = 0
     DIM i AS INTEGER
     FOR i = 0 TO LEN(p) - 1
         t = t + p[i]
@@ -299,287 +299,287 @@ SUB Probe54(p)
     PRINT t
 ENDSUB
 
-SUB Probe55(p)
+SUB Probe55(p AS ARRAY)
     FOR EACH x IN p
         PRINT x; ";";
     NEXT
 ENDSUB
 
-SUB Probe56(p)
+SUB Probe56(p AS MAP)
     PRINT p{"a"}
 ENDSUB
 
-SUB Probe57(p)
+SUB Probe57(p AS MAP)
     PRINT p{"a"} + 1
 ENDSUB
 
-SUB Probe58(p)
+SUB Probe58(p AS MAP)
     PRINT TYPEOF(p{"zz"})
 ENDSUB
 
-SUB Probe59(p)
+SUB Probe59(p AS VARIANT)
     PRINT TYPEOF(p)
 ENDSUB
 
-SUB Probe60(p)
+SUB Probe60(p AS MAP)
     FOR EACH x IN p
         PRINT x; ";";
     NEXT
 ENDSUB
 
-SUB Probe61(p)
+SUB Probe61(p AS VARIANT)
     PRINT ISARR(p)
 ENDSUB
 
-FUNC Probe62(p)
+FUNC Probe62(p AS MAP) AS INTEGER
     PRINT p{"a"}
     RETURN 1
 ENDFUNC
 
-FUNC Probe63(p)
+FUNC Probe63(p AS MAP) AS INTEGER
     PRINT p{"a"} + 1
     RETURN 1
 ENDFUNC
 
-FUNC Probe64(p)
+FUNC Probe64(p AS MAP) AS INTEGER
     PRINT TYPEOF(p{"zz"})
     RETURN 1
 ENDFUNC
 
-SUB Probe65(p)
+SUB Probe65(p AS STRING)
     PRINT p
 ENDSUB
 
-SUB Probe66(p)
+SUB Probe66(p AS STRING)
     PRINT LEN(p)
 ENDSUB
 
-SUB Probe67(p)
+SUB Probe67(p AS VARIANT)
     PRINT TYPEOF(p)
 ENDSUB
 
-SUB Probe68(p)
+SUB Probe68(p AS STRING)
     FOR EACH x IN p
         PRINT x; ";";
     NEXT
 ENDSUB
 
-SUB Probe69(p)
+SUB Probe69(p AS VARIANT)
     PRINT ISARR(p)
 ENDSUB
 
-SUB Probe70(p)
+SUB Probe70(p AS STRING)
     PRINT p
 ENDSUB
 
-SUB Probe71(p)
+SUB Probe71(p AS STRING)
     PRINT LEN(p)
 ENDSUB
 
-SUB Probe72(p)
+SUB Probe72(p AS VARIANT)
     PRINT TYPEOF(p)
 ENDSUB
 
-SUB Probe73(p)
+SUB Probe73(p AS STRING)
     FOR EACH x IN p
         PRINT x; ";";
     NEXT
 ENDSUB
 
-SUB Probe74(p)
+SUB Probe74(p AS DOUBLE)
     PRINT p
 ENDSUB
 
-SUB Probe75(p)
+SUB Probe75(p AS DOUBLE)
     PRINT p + 1
 ENDSUB
 
-SUB Probe76(p)
+SUB Probe76(p AS VARIANT)
     PRINT TYPEOF(p)
 ENDSUB
 
-SUB Probe77(p)
+SUB Probe77(p AS VARIANT)
     PRINT ISARR(p)
 ENDSUB
 
-FUNC Probe78(p)
+FUNC Probe78(p AS DOUBLE) AS INTEGER
     PRINT p
     RETURN 1
 ENDFUNC
 
-FUNC Probe79(p)
+FUNC Probe79(p AS DOUBLE) AS INTEGER
     PRINT p + 1
     RETURN 1
 ENDFUNC
 
-SUB Probe80(p)
+SUB Probe80(p AS DOUBLE)
     PRINT p
 ENDSUB
 
-SUB Probe81(p)
+SUB Probe81(p AS DOUBLE)
     PRINT p + 1
 ENDSUB
 
-SUB Probe82(p)
+SUB Probe82(p AS BOOLEAN)
     PRINT p
 ENDSUB
 
-SUB Probe83(p)
+SUB Probe83(p AS VARIANT)
     PRINT TYPEOF(p)
 ENDSUB
 
-SUB Probe84(p)
+SUB Probe84(p AS VARIANT)
     PRINT ISARR(p)
 ENDSUB
 
-SUB Probe85(p)
+SUB Probe85(p AS DOUBLE)
     FOR EACH x IN p
         PRINT x
     NEXT
 ENDSUB
 
-SUB Probe86(p)
+SUB Probe86(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe87(p)
+SUB Probe87(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe88(p)
+SUB Probe88(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-SUB Probe89(p)
+SUB Probe89(p AS ARRAY)
     PRINT p[1]
 ENDSUB
 
-SUB Probe90(p)
+SUB Probe90(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe91(p)
+SUB Probe91(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe92(p)
+SUB Probe92(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-SUB Probe93(p)
+SUB Probe93(p AS ARRAY)
     PRINT p[1]
 ENDSUB
 
-SUB Probe94(p)
+SUB Probe94(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe95(p)
+SUB Probe95(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe96(p)
+SUB Probe96(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-SUB Probe97(p)
+SUB Probe97(p AS ARRAY)
     PRINT p[1]
 ENDSUB
 
-SUB Probe98(p)
+SUB Probe98(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe99(p)
+SUB Probe99(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe100(p)
+SUB Probe100(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-SUB Probe101(p)
+SUB Probe101(p AS ARRAY)
     PRINT p[1]
 ENDSUB
 
-SUB Probe102(p)
+SUB Probe102(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe103(p)
+SUB Probe103(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe104(p)
+SUB Probe104(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-SUB Probe105(p)
+SUB Probe105(p AS ARRAY)
     PRINT p[1]
 ENDSUB
 
-SUB Probe106(p)
+SUB Probe106(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe107(p)
+SUB Probe107(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe108(p)
+SUB Probe108(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-SUB Probe109(p)
+SUB Probe109(p AS ARRAY)
     PRINT p[1]
 ENDSUB
 
-SUB Probe110(p)
+SUB Probe110(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe111(p)
+SUB Probe111(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe112(p)
+SUB Probe112(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-SUB Probe113(p)
+SUB Probe113(p AS ARRAY)
     PRINT p[1]
 ENDSUB
 
-SUB Probe114(p)
+SUB Probe114(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe115(p)
+SUB Probe115(p AS ARRAY)
     PRINT LEN(p)
 ENDSUB
 
-SUB Probe116(p)
+SUB Probe116(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe117(p)
+SUB Probe117(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-SUB Probe118(p)
+SUB Probe118(p AS ARRAY)
     PRINT p[0]
 ENDSUB
 
-SUB Probe119(p)
+SUB Probe119(p AS ARRAY)
     PRINT p[1]
 ENDSUB
 
-SUB Probe120(p)
+SUB Probe120(p AS ARRAY)
     PRINT p[0] + 1
 ENDSUB
 
-SUB Probe121(p)
-    DIM t = 0
+SUB Probe121(p AS ARRAY)
+    DIM t AS DOUBLE = 0
     DIM i AS INTEGER
     FOR i = 0 TO LEN(p) - 1
         t = t + p[i]
@@ -587,59 +587,59 @@ SUB Probe121(p)
     PRINT t
 ENDSUB
 
-SUB Probe122(p)
+SUB Probe122(p AS ARRAY)
     PRINT ISARR(p[0])
 ENDSUB
 
-SUB Probe123(p)
+SUB Probe123(p AS ARRAY)
     DIM copyArr AS ARRAY = p
     PRINT copyArr
 ENDSUB
 
-SUB Probe124(p)
+SUB Probe124(p AS VARIANT)
     PRINT TYPEOF(p)
 ENDSUB
 
-SUB Probe125(p)
+SUB Probe125(p AS ARRAY)
     FOR EACH x IN p
         PRINT x; ";";
     NEXT
 ENDSUB
 
-SUB Probe126(p)
+SUB Probe126(p AS VARIANT)
     PRINT ISARR(p)
 ENDSUB
 
-SUB Probe127(p)
+SUB Probe127(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe128(p)
+SUB Probe128(p AS ARRAY)
     PRINT LEN(p)
 ENDSUB
 
-SUB Probe129(p)
+SUB Probe129(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe130(p)
+SUB Probe130(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-SUB Probe131(p)
+SUB Probe131(p AS ARRAY)
     PRINT p[0]
 ENDSUB
 
-SUB Probe132(p)
+SUB Probe132(p AS ARRAY)
     PRINT p[1]
 ENDSUB
 
-SUB Probe133(p)
+SUB Probe133(p AS ARRAY)
     PRINT p[0] + 1
 ENDSUB
 
-SUB Probe134(p)
-    DIM t = 0
+SUB Probe134(p AS ARRAY)
+    DIM t AS DOUBLE = 0
     DIM i AS INTEGER
     FOR i = 0 TO LEN(p) - 1
         t = t + p[i]
@@ -647,78 +647,78 @@ SUB Probe134(p)
     PRINT t
 ENDSUB
 
-SUB Probe135(p)
+SUB Probe135(p AS ARRAY)
     PRINT ISARR(p[0])
 ENDSUB
 
-SUB Probe136(p)
+SUB Probe136(p AS ARRAY)
     DIM copyArr AS ARRAY = p
     PRINT copyArr
 ENDSUB
 
-SUB Probe137(p)
+SUB Probe137(p AS VARIANT)
     PRINT TYPEOF(p)
 ENDSUB
 
-SUB Probe138(p)
+SUB Probe138(p AS ARRAY)
     FOR EACH x IN p
         PRINT x; ";";
     NEXT
 ENDSUB
 
-SUB Probe139(p)
+SUB Probe139(p AS VARIANT)
     PRINT ISARR(p)
 ENDSUB
 
-SUB Probe140(p)
+SUB Probe140(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe141(p)
-    DIM row = p[1]
+SUB Probe141(p AS ARRAY)
+    DIM row AS ARRAY = p[1]
     PRINT row
 ENDSUB
 
-SUB Probe142(p)
+SUB Probe142(p AS ARRAY)
     PRINT p[1][1]
 ENDSUB
 
-SUB Probe143(p)
+SUB Probe143(p AS ARRAY)
     PRINT LEN(p[0])
 ENDSUB
 
-SUB Probe144(p)
+SUB Probe144(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe145(p)
+SUB Probe145(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe146(p)
+SUB Probe146(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-FUNC Probe147(p)
+FUNC Probe147(p AS ARRAY) AS INTEGER
     PRINT p
     RETURN 1
 ENDFUNC
 
-FUNC Probe148(p)
+FUNC Probe148(p AS ARRAY) AS INTEGER
     PRINT SUM(p)
     RETURN 1
 ENDFUNC
 
-FUNC Probe149(p)
+FUNC Probe149(p AS ARRAY) AS INTEGER
     PRINT p[1]
     RETURN 1
 ENDFUNC
 
-FUNC RunLocalFunc()
+FUNC RunLocalFunc() AS INTEGER
     DIM answer AS DOUBLE
-    DIM localArr = EVAL("[4, 5]")
-    DIM localNest = EVAL("[[1, 2], [3, 4]]")
-    DIM localLater = EVAL("0")
+    DIM localArr AS ARRAY = EVAL("[4, 5]")
+    DIM localNest AS ARRAY = EVAL("[[1, 2], [3, 4]]")
+    DIM localLater AS VARIANT = EVAL("0")
     localLater = EVAL("[4, 5]")
     OUTPUT.CAPTURE_BEGIN
     TRY
@@ -884,36 +884,36 @@ FUNC RunLocalFunc()
     RETURN 1
 ENDFUNC
 
-SUB Probe150(p)
+SUB Probe150(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe151(p)
+SUB Probe151(p AS ARRAY)
     PRINT LEN(p)
 ENDSUB
 
-SUB Probe152(p)
+SUB Probe152(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe153(p)
+SUB Probe153(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-SUB Probe154(p)
+SUB Probe154(p AS ARRAY)
     PRINT p[0]
 ENDSUB
 
-SUB Probe155(p)
+SUB Probe155(p AS ARRAY)
     PRINT p[1]
 ENDSUB
 
-SUB Probe156(p)
+SUB Probe156(p AS ARRAY)
     PRINT p[0] + 1
 ENDSUB
 
-SUB Probe157(p)
-    DIM t = 0
+SUB Probe157(p AS ARRAY)
+    DIM t AS DOUBLE = 0
     DIM i AS INTEGER
     FOR i = 0 TO LEN(p) - 1
         t = t + p[i]
@@ -921,78 +921,78 @@ SUB Probe157(p)
     PRINT t
 ENDSUB
 
-SUB Probe158(p)
+SUB Probe158(p AS ARRAY)
     PRINT ISARR(p[0])
 ENDSUB
 
-SUB Probe159(p)
+SUB Probe159(p AS ARRAY)
     DIM copyArr AS ARRAY = p
     PRINT copyArr
 ENDSUB
 
-SUB Probe160(p)
+SUB Probe160(p AS VARIANT)
     PRINT TYPEOF(p)
 ENDSUB
 
-SUB Probe161(p)
+SUB Probe161(p AS ARRAY)
     FOR EACH x IN p
         PRINT x; ";";
     NEXT
 ENDSUB
 
-SUB Probe162(p)
+SUB Probe162(p AS VARIANT)
     PRINT ISARR(p)
 ENDSUB
 
-SUB Probe163(p)
+SUB Probe163(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe164(p)
-    DIM row = p[1]
+SUB Probe164(p AS ARRAY)
+    DIM row AS ARRAY = p[1]
     PRINT row
 ENDSUB
 
-SUB Probe165(p)
+SUB Probe165(p AS ARRAY)
     PRINT p[1][1]
 ENDSUB
 
-SUB Probe166(p)
+SUB Probe166(p AS ARRAY)
     PRINT LEN(p[0])
 ENDSUB
 
-SUB Probe167(p)
+SUB Probe167(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe168(p)
+SUB Probe168(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe169(p)
+SUB Probe169(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-FUNC Probe170(p)
+FUNC Probe170(p AS ARRAY) AS INTEGER
     PRINT p
     RETURN 1
 ENDFUNC
 
-FUNC Probe171(p)
+FUNC Probe171(p AS ARRAY) AS INTEGER
     PRINT SUM(p)
     RETURN 1
 ENDFUNC
 
-FUNC Probe172(p)
+FUNC Probe172(p AS ARRAY) AS INTEGER
     PRINT p[1]
     RETURN 1
 ENDFUNC
 
 SUB RunLocalSub()
     DIM answer AS DOUBLE
-    DIM localArr = EVAL("[4, 5]")
-    DIM localNest = EVAL("[[1, 2], [3, 4]]")
-    DIM localLater = EVAL("0")
+    DIM localArr AS ARRAY = EVAL("[4, 5]")
+    DIM localNest AS ARRAY = EVAL("[[1, 2], [3, 4]]")
+    DIM localLater AS VARIANT = EVAL("0")
     localLater = EVAL("[4, 5]")
     OUTPUT.CAPTURE_BEGIN
     TRY
@@ -1157,124 +1157,124 @@ SUB RunLocalSub()
     Verify("local EVAL in a SUB, call in an expression: v[1] is the second cell", "5")
 ENDSUB
 
-SUB Probe173(p)
+SUB Probe173(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe174(p)
+SUB Probe174(p AS ARRAY)
     PRINT LEN(p)
 ENDSUB
 
-SUB Probe175(p)
+SUB Probe175(p AS ARRAY)
     PRINT p[0]
 ENDSUB
 
-SUB Probe176(p)
+SUB Probe176(p AS ARRAY)
     PRINT p[1]
 ENDSUB
 
-SUB Probe177(p)
+SUB Probe177(p AS ARRAY)
     PRINT ISARR(p[0])
 ENDSUB
 
-SUB Probe178(p)
+SUB Probe178(p AS ARRAY)
     PRINT LEN(p[0])
 ENDSUB
 
-SUB Probe179(p)
-    DIM row = p[1]
+SUB Probe179(p AS ARRAY)
+    DIM row AS STRING = p[1]
     PRINT row
 ENDSUB
 
-SUB Probe180(p)
+SUB Probe180(p AS ARRAY)
     DIM copyArr AS ARRAY = p
     PRINT copyArr
 ENDSUB
 
-SUB Probe181(p)
+SUB Probe181(p AS VARIANT)
     PRINT TYPEOF(p)
 ENDSUB
 
-SUB Probe182(p)
+SUB Probe182(p AS ARRAY)
     FOR EACH x IN p
         PRINT x; ";";
     NEXT
 ENDSUB
 
-FUNC Probe183(p)
+FUNC Probe183(p AS ARRAY) AS INTEGER
     PRINT p
     RETURN 1
 ENDFUNC
 
-FUNC Probe184(p)
+FUNC Probe184(p AS ARRAY) AS INTEGER
     PRINT LEN(p)
     RETURN 1
 ENDFUNC
 
-FUNC Probe185(p)
+FUNC Probe185(p AS ARRAY) AS INTEGER
     PRINT p[0]
     RETURN 1
 ENDFUNC
 
-FUNC Probe186(p)
+FUNC Probe186(p AS ARRAY) AS INTEGER
     PRINT p[1]
     RETURN 1
 ENDFUNC
 
-SUB Probe187(p)
+SUB Probe187(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe188(p)
+SUB Probe188(p AS ARRAY)
     PRINT LEN(p)
 ENDSUB
 
-SUB Probe189(p)
+SUB Probe189(p AS ARRAY)
     PRINT p[0]
 ENDSUB
 
-SUB Probe190(p)
+SUB Probe190(p AS BOOLEAN)
     PRINT p
 ENDSUB
 
-SUB Probe191(p)
+SUB Probe191(p AS VARIANT)
     PRINT TYPEOF(p)
 ENDSUB
 
-SUB Probe192(p)
+SUB Probe192(p AS VARIANT)
     PRINT ISARR(p)
 ENDSUB
 
-SUB Probe193(p)
+SUB Probe193(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe194(p)
+SUB Probe194(p AS ARRAY)
     PRINT LEN(p)
 ENDSUB
 
-SUB Probe195(p)
+SUB Probe195(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe196(p)
+SUB Probe196(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-SUB Probe197(p)
+SUB Probe197(p AS ARRAY)
     PRINT p[0]
 ENDSUB
 
-SUB Probe198(p)
+SUB Probe198(p AS ARRAY)
     PRINT p[1]
 ENDSUB
 
-SUB Probe199(p)
+SUB Probe199(p AS ARRAY)
     PRINT p[0] + 1
 ENDSUB
 
-SUB Probe200(p)
-    DIM t = 0
+SUB Probe200(p AS ARRAY)
+    DIM t AS DOUBLE = 0
     DIM i AS INTEGER
     FOR i = 0 TO LEN(p) - 1
         t = t + p[i]
@@ -1282,55 +1282,55 @@ SUB Probe200(p)
     PRINT t
 ENDSUB
 
-SUB Probe201(p)
+SUB Probe201(p AS ARRAY)
     PRINT ISARR(p[0])
 ENDSUB
 
-SUB Probe202(p)
+SUB Probe202(p AS ARRAY)
     DIM copyArr AS ARRAY = p
     PRINT copyArr
 ENDSUB
 
-SUB Probe203(p)
+SUB Probe203(p AS VARIANT)
     PRINT TYPEOF(p)
 ENDSUB
 
-SUB Probe204(p)
+SUB Probe204(p AS ARRAY)
     FOR EACH x IN p
         PRINT x; ";";
     NEXT
 ENDSUB
 
-SUB Probe205(p)
+SUB Probe205(p AS VARIANT)
     PRINT ISARR(p)
 ENDSUB
 
-SUB Probe206(p)
+SUB Probe206(p AS VARIANT)
     PRINT TYPEOF(p)
 ENDSUB
 
-SUB Probe207(p)
+SUB Probe207(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe208(p)
+SUB Probe208(p AS ARRAY)
     PRINT LEN(p)
 ENDSUB
 
-SUB Probe209(p)
+SUB Probe209(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe210(p)
+SUB Probe210(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-SUB Probe211(p)
+SUB Probe211(p AS ARRAY)
     PRINT p[1]
 ENDSUB
 
-SUB Probe212(p)
-    DIM t = 0
+SUB Probe212(p AS ARRAY)
+    DIM t AS DOUBLE = 0
     DIM i AS INTEGER
     FOR i = 0 TO LEN(p) - 1
         t = t + p[i]
@@ -1338,89 +1338,89 @@ SUB Probe212(p)
     PRINT t
 ENDSUB
 
-SUB Probe213(p)
+SUB Probe213(p AS ARRAY)
     DIM copyArr AS ARRAY = p
     PRINT copyArr
 ENDSUB
 
-SUB Probe214(p)
+SUB Probe214(p AS ARRAY)
     FOR EACH x IN p
         PRINT x; ";";
     NEXT
 ENDSUB
 
-SUB Probe215(p)
+SUB Probe215(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe216(p)
+SUB Probe216(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe217(p)
+SUB Probe217(p AS VARIANT)
     PRINT p
 ENDSUB
 
-SUB Probe218(p)
+SUB Probe218(p AS VARIANT)
     PRINT p + 1
 ENDSUB
 
-SUB Probe219(p)
+SUB Probe219(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe220(p)
+SUB Probe220(p AS ARRAY)
     PRINT p[1]
 ENDSUB
 
-SUB Probe221(p)
+SUB Probe221(p AS VARIANT)
     PRINT TYPEOF(p)
 ENDSUB
 
-FUNC Probe222(p)
+FUNC Probe222(p AS VARIANT) AS INTEGER
     PRINT p + 1
     RETURN 1
 ENDFUNC
 
-FUNC Probe223(p)
+FUNC Probe223(p AS VARIANT) AS INTEGER
     PRINT p + 1
     RETURN 1
 ENDFUNC
 
-SUB Probe224(p)
+SUB Probe224(p AS ARRAY)
     PRINT p
 ENDSUB
 
-SUB Probe225(p)
+SUB Probe225(p AS ARRAY)
     Probe224 p
 ENDSUB
 
-SUB Probe226(p)
+SUB Probe226(p AS ARRAY)
     PRINT SUM(p)
 ENDSUB
 
-SUB Probe227(p)
+SUB Probe227(p AS ARRAY)
     Probe226 p
 ENDSUB
 
-SUB Probe228(p)
+SUB Probe228(p AS ARRAY)
     PRINT p + 1
 ENDSUB
 
-SUB Probe229(p)
+SUB Probe229(p AS ARRAY)
     Probe228 p
 ENDSUB
 
-SUB Probe230(p)
+SUB Probe230(p AS ARRAY)
     PRINT p[1]
 ENDSUB
 
-SUB Probe231(p)
+SUB Probe231(p AS ARRAY)
     Probe230 p
 ENDSUB
 
-SUB Probe232(p)
-    DIM t = 0
+SUB Probe232(p AS ARRAY)
+    DIM t AS DOUBLE = 0
     DIM i AS INTEGER
     FOR i = 0 TO LEN(p) - 1
         t = t + p[i]
@@ -1428,46 +1428,46 @@ SUB Probe232(p)
     PRINT t
 ENDSUB
 
-SUB Probe233(p)
+SUB Probe233(p AS ARRAY)
     Probe232 p
 ENDSUB
 
-SUB Probe234(p)
+SUB Probe234(p AS ARRAY)
     DIM copyArr AS ARRAY = p
     PRINT copyArr
 ENDSUB
 
-SUB Probe235(p)
+SUB Probe235(p AS ARRAY)
     Probe234 p
 ENDSUB
 
-SUB Probe236(p)
-    DIM row = p[1]
+SUB Probe236(p AS ARRAY)
+    DIM row AS ARRAY = p[1]
     PRINT row
 ENDSUB
 
-SUB Probe237(p)
+SUB Probe237(p AS ARRAY)
     Probe236 p
 ENDSUB
 
-SUB Probe238(p)
+SUB Probe238(p AS ARRAY)
     Probe237 p
 ENDSUB
 
-SUB Probe239(p)
+SUB Probe239(p AS ARRAY)
     PRINT p[1][1]
 ENDSUB
 
-SUB Probe240(p)
+SUB Probe240(p AS ARRAY)
     Probe239 p
 ENDSUB
 
-SUB Probe241(p)
+SUB Probe241(p AS ARRAY)
     Probe240 p
 ENDSUB
 
 ' array held in a main-level variable
-DIM vArr = EVAL("[4, 5]")
+DIM vArr AS ARRAY = EVAL("[4, 5]")
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe1 vArr
@@ -1652,7 +1652,7 @@ ENDTRY
 Verify("main-level EVAL array, call in an expression: ISARR(v) tells whether it is an array", "TRUE")
 
 ' nested array
-DIM vNest = EVAL("[[1, 2], [3, 4]]")
+DIM vNest AS ARRAY = EVAL("[[1, 2], [3, 4]]")
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe27 vNest
@@ -1760,7 +1760,7 @@ ENDTRY
 Verify("EVAL nested array, call in an expression: SUM(v) adds the cells", "10")
 
 ' empty and one-element arrays
-DIM vEmpty = EVAL("[]")
+DIM vEmpty AS ARRAY = EVAL("[]")
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe42 vEmpty
@@ -1810,7 +1810,7 @@ CATCH
     PRINT "raised: "; ERRMSG$
 ENDTRY
 Verify("EVAL empty array, statement call: TYPEOF(v) names the kind", "ARRAY")
-DIM vOne = EVAL("[9]")
+DIM vOne AS ARRAY = EVAL("[9]")
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe49 vOne
@@ -1862,7 +1862,7 @@ ENDTRY
 Verify("EVAL one-element array, statement call: FOR EACH walks it", "9;")
 
 ' map
-DIM vMap = EVAL("{" + quoteMark + "a" + quoteMark + ": 7, " + quoteMark + "b" + quoteMark + ": 3}")
+DIM vMap AS MAP = EVAL("{" + quoteMark + "a" + quoteMark + ": 7, " + quoteMark + "b" + quoteMark + ": 3}")
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe56 vMap
@@ -1928,7 +1928,7 @@ ENDTRY
 Verify("EVAL map, call in an expression: an absent key is NONE", "NONE")
 
 ' text, number, boolean
-DIM vText = EVAL(quoteMark + "abc" + quoteMark)
+DIM vText AS STRING = EVAL(quoteMark + "abc" + quoteMark)
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe65 vText
@@ -1964,7 +1964,7 @@ CATCH
     PRINT "raised: "; ERRMSG$
 ENDTRY
 Verify("EVAL text, statement call: ISARR(v) tells whether it is an array", "FALSE")
-DIM vBlank = EVAL(quoteMark + quoteMark)
+DIM vBlank AS STRING = EVAL(quoteMark + quoteMark)
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe70 vBlank
@@ -1993,7 +1993,7 @@ CATCH
     PRINT "raised: "; ERRMSG$
 ENDTRY
 Verify("EVAL empty text, statement call: FOR EACH walks it", "")
-DIM vNum = EVAL("2.5")
+DIM vNum AS DOUBLE = EVAL("2.5")
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe74 vNum
@@ -2036,7 +2036,7 @@ CATCH
     PRINT "raised: "; ERRMSG$
 ENDTRY
 Verify("EVAL number, call in an expression: v + 1 adds one", "3.5")
-DIM vZero = EVAL("0")
+DIM vZero AS DOUBLE = EVAL("0")
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe80 vZero
@@ -2051,7 +2051,7 @@ CATCH
     PRINT "raised: "; ERRMSG$
 ENDTRY
 Verify("EVAL zero, statement call: v + 1 adds one", "1")
-DIM vBool = EVAL("1 = 1")
+DIM vBool AS BOOLEAN = EVAL("1 = 1")
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe82 vBool
@@ -2085,7 +2085,7 @@ Expect("FOR EACH over a number held in a parameter raises an error", raisedFlag)
 DIM srcVar AS STRING = "[4, 5]"
 DIM srcCells AS ARRAY = ["[4, 5]"]
 DIM srcMap AS MAP = {"src": "[4, 5]"}
-DIM vForm0 = EVAL(srcVar)
+DIM vForm0 AS ARRAY = EVAL(srcVar)
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe86 vForm0
@@ -2114,7 +2114,7 @@ CATCH
     PRINT "raised: "; ERRMSG$
 ENDTRY
 Verify("EVAL of a variable, statement call: v[1] is the second cell", "5")
-DIM vForm1 = EVAL("[4," + " 5]")
+DIM vForm1 AS ARRAY = EVAL("[4," + " 5]")
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe90 vForm1
@@ -2143,7 +2143,7 @@ CATCH
     PRINT "raised: "; ERRMSG$
 ENDTRY
 Verify("EVAL of an expression, statement call: v[1] is the second cell", "5")
-DIM vForm2 = EVAL(SourceText$())
+DIM vForm2 AS ARRAY = EVAL(SourceText$())
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe94 vForm2
@@ -2172,7 +2172,7 @@ CATCH
     PRINT "raised: "; ERRMSG$
 ENDTRY
 Verify("EVAL of a function answer, statement call: v[1] is the second cell", "5")
-DIM vForm3 = EVAL(srcCells[0])
+DIM vForm3 AS ARRAY = EVAL(srcCells[0])
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe98 vForm3
@@ -2201,7 +2201,7 @@ CATCH
     PRINT "raised: "; ERRMSG$
 ENDTRY
 Verify("EVAL of an array cell, statement call: v[1] is the second cell", "5")
-DIM vForm4 = EVAL(srcMap{"src"})
+DIM vForm4 AS ARRAY = EVAL(srcMap{"src"})
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe102 vForm4
@@ -2294,7 +2294,7 @@ ENDTRY
 Verify("EVAL array in a map field, statement call: v[1] is the second cell", "5")
 
 ' assigned to an existing variable
-DIM later = EVAL("0")
+DIM later AS VARIANT = EVAL("0")
 later = EVAL("[4, 5]")
 OUTPUT.CAPTURE_BEGIN
 TRY
@@ -2393,7 +2393,7 @@ answer = RunLocalFunc()
 RunLocalSub
 
 ' REGEX.MATCH with groups
-DIM groups = REGEX.MATCH("^([0-9]+)-([0-9]+)$", "12-345")
+DIM groups AS ARRAY = REGEX.MATCH("^([0-9]+)-([0-9]+)$", "12-345")
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe173 groups
@@ -2492,7 +2492,7 @@ CATCH
     PRINT "raised: "; ERRMSG$
 ENDTRY
 Verify("REGEX.MATCH groups, call in an expression: v[1] is the second cell", "345")
-DIM oneGroup = REGEX.MATCH("^(a+)$", "aaa")
+DIM oneGroup AS ARRAY = REGEX.MATCH("^(a+)$", "aaa")
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe187 oneGroup
@@ -2514,7 +2514,7 @@ CATCH
     PRINT "raised: "; ERRMSG$
 ENDTRY
 Verify("REGEX.MATCH with one group, statement call: v[0] is the first cell", "aaa")
-DIM noHit = REGEX.MATCH("^(a)$", "zz")
+DIM noHit AS BOOLEAN = REGEX.MATCH("^(a)$", "zz")
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe190 noHit
@@ -2539,7 +2539,7 @@ Verify("REGEX.MATCH without a match, statement call: ISARR(v) tells whether it i
 
 ' JDB.GLOBAL_GET
 JDB.GLOBAL_SET("shelfArr", [4, 5])
-DIM fetched = JDB.GLOBAL_GET("shelfArr")
+DIM fetched AS ARRAY = JDB.GLOBAL_GET("shelfArr")
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe193 fetched
@@ -2631,7 +2631,7 @@ CATCH
     PRINT "raised: "; ERRMSG$
 ENDTRY
 Verify("JDB.GLOBAL_GET array, statement call: ISARR(v) tells whether it is an array", "TRUE")
-DIM unknown = JDB.GLOBAL_GET("neverStored")
+DIM unknown AS VARIANT = JDB.GLOBAL_GET("neverStored")
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe206 unknown
@@ -2713,7 +2713,7 @@ ENDTRY
 Verify("direct S EVAL of one element, statement call: SUM(v) adds the cells", "1")
 
 ' one SUB with several call sites
-DIM mixed = EVAL("[4, 5]")
+DIM mixed AS ARRAY = EVAL("[4, 5]")
 OUTPUT.CAPTURE_BEGIN
 TRY
     Probe217 mixed

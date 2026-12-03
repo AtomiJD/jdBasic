@@ -5,13 +5,13 @@
 
 OPTION "EXPLICIT"
 
-DIM kept = []
+DIM kept AS ARRAY = []
 
-SUB KEEP(s)
+SUB KEEP(s AS STRING)
     kept = APPEND(kept, s)
 ENDSUB
 
-FUNC KEYLIST$(v) AS STRING
+FUNC KEYLIST$(v AS MAP) AS STRING
     DIM out$ AS STRING = ""
     DIM k AS STRING
     FOR EACH k IN v
@@ -21,16 +21,16 @@ FUNC KEYLIST$(v) AS STRING
 ENDFUNC
 
 DIM failed AS INTEGER = 0
-DIM box = CHAN.OPEN(2)
+DIM box AS DOUBLE = CHAN.OPEN(2)
 CHAN.SEND box, {"ALPHA": 1, "BETA": 2, "GAMMA": 3}
-DIM m = CHAN.RECV(box, 100)
+DIM m AS MAP = CHAN.RECV(box, 100)
 
 DIM i AS INTEGER
 FOR i = 1 TO 50
     IF KEYLIST$(m) <> "ALPHA;BETA;GAMMA;" THEN failed = failed + 1
 NEXT i
 
-DIM names = []
+DIM names AS ARRAY = []
 DIM key AS STRING = ""
 FOR EACH key IN m
     names = APPEND(names, key)

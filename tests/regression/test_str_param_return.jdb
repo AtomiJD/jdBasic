@@ -6,7 +6,7 @@ OPTION "EXPLICIT"
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -17,7 +17,7 @@ FUNC Echo$(s$)
     RETURN s$
 ENDFUNC
 
-FUNC Pick$(a$, b$, first)
+FUNC Pick$(a$, b$, first AS BOOLEAN)
     IF first THEN RETURN a$
     RETURN b$ + "!"
 ENDFUNC
@@ -52,14 +52,14 @@ Check(Pick$("x", "y" + STR$(2), FALSE) = "y2!", "concatenation answered from the
 Check(Rewrite$("a" + STR$(3)) = "a3+", "parameter written over and answered")
 Check(Twice$("t" + STR$(4)) = "t4", "nested answers")
 
-DIM rows = []
+DIM rows AS ARRAY = []
 FOR i = 1 TO 50
     PUSH(rows, Echo$("cell " + STR$(i)))
 NEXT i
 DIM c7$ = rows[6]
 Check(c7$ = "cell 7", "answer pushed into an array")
 
-DIM m = {}
+DIM m AS MAP = {}
 m{"k"} = Echo$("val " + STR$(5))
 Check(m{"k"} = "val 5", "answer stored in a map")
 

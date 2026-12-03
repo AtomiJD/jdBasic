@@ -2,7 +2,7 @@
 ' the caller, also when the map came out of a field of another map.
 IMPORT GLOBMAP
 
-DIM n = GLOBMAP.RUN()
-DIM ix = GLOBMAP.LAST()
+DIM n AS DOUBLE = GLOBMAP.RUN()
+DIM ix AS MAP = GLOBMAP.LAST()
 PRINT LEN(MAP.KEYS(ix))
 PRINT ix{"a"}[1]

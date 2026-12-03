@@ -169,6 +169,13 @@ FUNC TraceEntries(tracked AS ARRAY) AS ARRAY
         entries = APPEND(entries, FilesOf("fluppi/rpg_demo.jdb", tracked))
         entries = APPEND(entries, FilesOf("fluppi/test_quest2.jdb", tracked))
     ENDIF
+    DIM test_dirs AS ARRAY = ["tests/regression/*.jdb", "tests/native/*.jdb", "tests/strict/*.jdb"]
+    DIM td AS INTEGER = 0
+    FOR td = 0 TO LEN(test_dirs) - 1
+        IF only_set$ = "" ORELSE only_set$ = test_dirs[td] THEN
+            entries = APPEND(entries, FilesOf(test_dirs[td], tracked))
+        ENDIF
+    NEXT td
     RETURN entries
 ENDFUNC
 
@@ -372,7 +379,7 @@ FUNC Decide(kinds AS ARRAY) AS ARRAY
     ' NONE counts: a slot of a number or text type cannot hold it.
     DIM uniq AS ARRAY = UNIQUE(FILTER(LAMBDA x -> x <> "" ANDALSO x <> "VOID", kinds))
     IF LEN(uniq) = 0 THEN RETURN ["VARIANT", "no kind seen"]
-    IF INDEXOF(uniq, "FUNCREF") >= 0 THEN RETURN ["FUNCREF", "function reference, left as it is"]
+    IF INDEXOF(uniq, "FUNCREF") >= 0 THEN RETURN ["FUNCREF", "function reference, held AS VARIANT"]
     IF LEN(uniq) = 1 THEN
         IF uniq[0] = "VARIANT" ORELSE uniq[0] = "NONE" THEN RETURN ["VARIANT", uniq[0]]
         RETURN [uniq[0], ""]
@@ -860,8 +867,7 @@ SUB Plan(rep$ AS STRING)
                 IF LEN(sp) > 4 THEN hint$ = sp[4]
                 DIM verdict AS ARRAY = ["VARIANT", "not observed"]
                 IF hint$ = "FUNCREF" THEN
-                    ' No type names a function reference yet: the line stays.
-                    verdict = ["FUNCREF", "function reference, left as it is"]
+                    verdict = ["FUNCREF", "function reference, held AS VARIANT"]
                 ELSEIF hint$ = "ASKS" THEN
                     verdict = ["VARIANT", "the code asks for its kind"]
                 ELSEIF MAP.EXISTS(seen, k$) THEN
@@ -890,10 +896,8 @@ SUB Plan(rep$ AS STRING)
                 ENDIF
                 DIM chosen$ AS STRING = verdict[0]
                 counts{chosen$} = (counts{chosen$} ?? 0) + 1
-                IF chosen$ = "FUNCREF" THEN
-                    PUSH plan_rows, [glob$, path$, lno$, kind$, nm$, chosen$, verdict[1], old$, ""]
-                    CONTINUEFOR
-                ENDIF
+                ' No type names a function reference: it is held AS VARIANT.
+                IF chosen$ = "FUNCREF" THEN chosen$ = "VARIANT"
                 IF kind$ = "dim" THEN
                     DIM cut AS INTEGER = DimNameEnd(old$, nm$)
                     DIM new$ AS STRING = ""

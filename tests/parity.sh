@@ -49,7 +49,13 @@
 #                  LOOSE (loose source: -c refused it as STRICT or EXPLICIT and
 #                  the named variable really has no declaration) | UNSUPPORTED
 #                  (the compiler, the runtime or the test itself said
-#                  "interpreter-only") | BOTH_RED | NATIVE_ONLY | XFAIL
+#                  "interpreter-only") | BOTH_RED | NATIVE_ONLY | XFAIL |
+#                  INTERP_ONLY / INTERP_RED (not in tools/native_sources.txt:
+#                  only the interpreter runs it, green or red)
+#
+# Only the files that tools/native_sources.txt lists are compiled: they follow
+# the rules of -c (every DIM, parameter and FUNC answer typed). Every other
+# test is interpreter-only and runs on the interpreter alone.
 
 set -u
 
@@ -239,6 +245,12 @@ run_one() {
     irc=$?
     istat=$(classify "$irc" "$ilog")
 
+    if ! native_listed "$rel"; then
+        if green "$istat"; then verdict="INTERP_ONLY"; else verdict="INTERP_RED"; fi
+        printf '%s\t%s\t%s\t%s\n' "$rel" "$istat" "-" "$verdict"
+        return
+    fi
+
     timeout -k 2 90 "$JDB" -c -o "$exe" "$abs" >"$clog" 2>&1 </dev/null
     crc=$?
     if [ "$crc" -ne 0 ] || [ ! -f "$exe" ]; then
@@ -283,8 +295,21 @@ run_one() {
     printf '%s\t%s\t%s\t%s\n' "$rel" "$istat" "$nstat" "$verdict"
 }
 
-export -f run_one run_capped classify green same_output design_verdict
-export REPO JDB WORK TIMEOUT COM_TIMEOUT
+# The globs of tools/native_sources.txt, one per line.
+NATIVE_GLOBS=$(grep -vE '^[[:space:]]*(#|$)' "$REPO/tools/native_sources.txt" | tr -d '\r')
+native_listed() {
+    local g slashes="${1//[^\/]/}"
+    while IFS= read -r g; do
+        # In [[ == ]] a * also matches '/'; a glob without ** stays in its
+        # own folder, so the path must have as many '/' as the glob.
+        if [[ "$g" != *"**"* ]] && [ "${g//[^\/]/}" != "$slashes" ]; then continue; fi
+        [[ "$1" == $g ]] && return 0
+    done <<< "$NATIVE_GLOBS"
+    return 1
+}
+
+export -f run_one run_capped classify green same_output design_verdict native_listed
+export REPO JDB WORK TIMEOUT COM_TIMEOUT NATIVE_GLOBS
 
 cd "$REPO" || exit 1
 # tests/_scratch holds retired files that run in neither backend (see the
@@ -389,7 +414,7 @@ case "$(uname -s)" in
     Darwin) BASELINE="$REPO/tests/parity_baseline.macos.tsv" ;;
     *)      BASELINE="$REPO/tests/parity_baseline.tsv" ;;
 esac
-rank() { case "$1" in OK|XFAIL|NONDET) echo 0 ;; LOOSE|UNSUPPORTED) echo 1 ;; NATIVE_ONLY) echo 2 ;; GAP|DIVERGE) echo 3 ;; *) echo 4 ;; esac; }
+rank() { case "$1" in OK|XFAIL|NONDET|INTERP_ONLY) echo 0 ;; LOOSE|UNSUPPORTED) echo 1 ;; NATIVE_ONLY) echo 2 ;; GAP|DIVERGE) echo 3 ;; *) echo 4 ;; esac; }
 
 if [ "$UPDATE_BASELINE" -eq 1 ]; then
     # The rows of the tests this run left out (network or not) stay as recorded.
@@ -410,7 +435,7 @@ elif [ -f "$BASELINE" ] && [ -z "$PATTERN" ] && [ "$ALL" -eq 0 ]; then
         old=$(awk -F'\t' -v r="$rel" '$1==r {print $4}' "$BASELINE")
         if [ -z "$old" ]; then
             added=$((added+1))
-            [ "$verdict" != "OK" ] && [ "$verdict" != "XFAIL" ] && \
+            [ "$(rank "$verdict")" -gt 0 ] && \
                 printf '  NEW+RED   %-46s %s\n' "$rel" "$verdict"
         elif [ "$(rank "$verdict")" -gt "$(rank "$old")" ]; then
             worse=$((worse+1)); printf '  REGRESSED %-46s %s -> %s\n' "$rel" "$old" "$verdict"

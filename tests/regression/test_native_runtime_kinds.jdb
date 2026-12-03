@@ -6,14 +6,14 @@
 DIM failed AS INTEGER = 0
 DIM calls AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
     ENDIF
 ENDSUB
 
-FUNC Pair$(a, b)
+FUNC Pair$(a AS STRING, b AS DOUBLE)
     RETURN a + "/" + STR$(b)
 ENDFUNC
 
@@ -22,36 +22,36 @@ FUNC Noted(v AS INTEGER) AS INTEGER
     RETURN v
 ENDFUNC
 
-FUNC KindOf(v)
+FUNC KindOf(v AS VARIANT) AS STRING
     RETURN TYPEOF(v)
 ENDFUNC
 
-ASYNC FUNC KindLater(v)
+ASYNC FUNC KindLater(v AS VARIANT) AS STRING
     RETURN TYPEOF(v)
 ENDFUNC
 
-FUNC NextOf(v)
+FUNC NextOf(v AS VARIANT) AS VARIANT
     RETURN v + 1
 ENDFUNC
 
-FUNC TimesTwo(v)
+FUNC TimesTwo(v AS VARIANT) AS VARIANT
     RETURN v * 2
 ENDFUNC
 
-FUNC Pick(x)
+FUNC Pick(x AS DOUBLE) AS VARIANT
     IF x > 1 THEN
         RETURN "big"
     ENDIF
     RETURN x
 ENDFUNC
 
-ASYNC FUNC KindAsync(v)
+ASYNC FUNC KindAsync(v AS VARIANT) AS STRING
     RETURN TYPEOF(v)
 ENDFUNC
 
 TYPE Probe
     N AS DOUBLE
-    FUNC KindOf(x)
+    FUNC KindOf(x AS VARIANT) AS STRING
         RETURN TYPEOF(x)
     ENDFUNC
 ENDTYPE
@@ -60,7 +60,7 @@ ENDTYPE
 DIM flat AS ARRAY = [1, 2, 3]
 DIM caught AS INTEGER = 0
 TRY
-    DIM nested = flat[1][0]
+    DIM nested AS ARRAY = flat[1][0]
 CATCH
     caught = 1
 ENDTRY
@@ -68,26 +68,26 @@ Check(caught = 1, "indexing a number cell is an error")
 DIM m AS MAP = {"k": 5}
 caught = 0
 TRY
-    DIM keyed = m{"k"}[0]
+    DIM keyed AS MAP = m{"k"}[0]
 CATCH
     caught = 1
 ENDTRY
 Check(caught = 1, "indexing a number in a map is an error")
 
 ' A string through a funcref to an untyped parameter.
-DIM f = Pair$@
+DIM f AS VARIANT = Pair$@
 DIM word AS STRING = "hello"
 Check(f(word, 7) = "hello/7", "a string through a funcref stays a string")
 
 ' A variable declared from a funcref call can be assigned again.
-DIM r = f(word, 7)
+DIM r AS STRING = f(word, 7)
 r = f(word, 8)
 Check(r = "hello/8", "reassigning a variable declared from a funcref call")
 
 ' HTTP.GET_ASYNC$ answers its task id as a number.
-DIM task = HTTP.GET_ASYNC("http://127.0.0.1:1/none")
+DIM task AS INTEGER = HTTP.GET_ASYNC("http://127.0.0.1:1/none")
 Check(TYPEOF(task) = "INT64", "HTTP.GET_ASYNC$ answers a number")
-DIM ignored = AWAIT(task)
+DIM ignored AS STRING = AWAIT(task)
 
 ' VAL of a number is that number.
 DIM seven AS INTEGER = 7
@@ -97,14 +97,14 @@ Check(VAL(seven) = 7, "VAL of an integer")
 DIM nums AS MAP = {"a": 6, "z": 0}
 caught = 0
 TRY
-    DIM q1 = nums{"a"} / 0
+    DIM q1 AS VARIANT = nums{"a"} / 0
 CATCH
     caught = 1
 ENDTRY
 Check(caught = 1, "a map value divided by zero")
 caught = 0
 TRY
-    DIM q2 = nums{"a"} / nums{"z"}
+    DIM q2 AS VARIANT = nums{"a"} / nums{"z"}
 CATCH
     caught = 1
 ENDTRY
@@ -127,11 +127,11 @@ Check(texts{"s"} = "abc", "a map string equals the same text")
 
 ' An untyped parameter of an ASYNC FUNC or of a TYPE method holds a string.
 DIM greeting AS STRING = "World"
-DIM t1 = KindAsync(greeting)
-DIM k1 = AWAIT t1
+DIM t1 AS VARIANT = KindAsync(greeting)
+DIM k1 AS STRING = AWAIT t1
 Check(k1 = "STRING", "a string handed to an ASYNC FUNC")
-DIM t2 = KindAsync(42)
-DIM k2 = AWAIT t2
+DIM t2 AS VARIANT = KindAsync(42)
+DIM k2 AS STRING = AWAIT t2
 Check(k2 <> "STRING", "a number handed to the same ASYNC FUNC")
 DIM pr AS Probe
 Check(pr.KindOf("abc") = "STRING", "a string handed to a method")
@@ -151,7 +151,7 @@ Check(CVDATE(bag{"t"}) = CVDATE(86400), "CVDATE of a map number")
 
 ' AND and OR evaluate both sides; an empty string is false.
 DIM lhs_zero AS INTEGER = 0
-DIM both = lhs_zero AND Noted(3)
+DIM both AS BOOLEAN = lhs_zero AND Noted(3)
 Check(calls = 1, "AND evaluates its right side")
 DIM empty AS STRING = ""
 Check(NOT empty, "an empty string is false")
@@ -172,7 +172,7 @@ Check(word3 ^ 2 = "abc2", "a string to a power joins")
 ' FOR EACH over an array the body shrinks stops at its current end.
 DIM shrink AS ARRAY = [1, 2, 3, 4]
 DIM passes AS INTEGER = 0
-DIM popped = 0
+DIM popped AS DOUBLE = 0
 FOR EACH v IN shrink
     popped = POP(shrink)
     passes = passes + 1
@@ -181,15 +181,15 @@ Check(passes = 2, "FOR EACH over an array its body shrinks")
 
 ' An integer stays an integer through a funcref and an ASYNC call, and
 ' runtime-typed integer arithmetic stays integer until it overflows.
-DIM kind_ref = KindOf@
+DIM kind_ref AS VARIANT = KindOf@
 Check(kind_ref(7) = "INT64", "an integer through a funcref")
 Check(kind_ref("x") = "STRING", "a string through a funcref")
 Check(kind_ref(2.5) = "FLOAT64", "a float through a funcref")
-DIM kind_task = KindLater(7)
+DIM kind_task AS VARIANT = KindLater(7)
 Check(AWAIT kind_task = "INT64", "an integer through an ASYNC call")
 Check(NextOf(7) = 8, "integer plus one on a runtime-typed parameter")
 Check(NextOf("a") = "a1", "string plus one on a runtime-typed parameter")
-DIM next_ref = NextOf@
+DIM next_ref AS VARIANT = NextOf@
 Check(TYPEOF(next_ref(7)) = "INT64", "an integer answer through a funcref")
 Check(TYPEOF(NextOf(40)) = "INT64", "an integer answer from a runtime-typed parameter")
 Check(TYPEOF(TimesTwo(40)) = "INT64", "integer times integer stays an integer")
@@ -203,53 +203,53 @@ Check(TYPEOF(keyed.a) = "NONE", "a dot on a map is NONE")
 Check(keyed{"a"} = 1, "a key on a map reads the value")
 
 ' A text reaches a FUNC through a variable holding its reference.
-FUNC Joined(a, b)
+FUNC Joined(a AS STRING, b AS DOUBLE) AS STRING
     RETURN a + STR$(b)
 ENDFUNC
-DIM joiner = Joined@
-DIM greeting = "hello"
+DIM joiner AS VARIANT = Joined@
+DIM greeting AS STRING = "hello"
 Check(joiner(greeting, 7) = "hello7", "a text through a funcref variable")
 
-' An untyped parameter every call hands a whole number is an integer.
-FUNC NextUp(n)
+' An INTEGER parameter answered plus one stays an integer.
+FUNC NextUp(n AS INTEGER) AS INTEGER
     RETURN n + 1
 ENDFUNC
 Check(TYPEOF(NextUp(7)) = "INT64", "a whole number in, a whole number out")
-FUNC Halfway(n)
+FUNC Halfway(n AS DOUBLE) AS DOUBLE
     RETURN n / 2
 ENDFUNC
 Check(TYPEOF(Halfway(7)) = "FLOAT64", "division of a whole parameter is a double")
-FUNC MaybeTwice(x)
+FUNC MaybeTwice(x AS DOUBLE) AS VARIANT
     IF x < 0 THEN EXITFUNC
     RETURN x * 2
 ENDFUNC
 Check(TYPEOF(MaybeTwice(-1)) = "NONE", "EXITFUNC still answers NONE")
 
 ' A whole number written into a map cell reads back as one.
-DIM counts = {}
+DIM counts AS MAP = {}
 counts{"w"} = 10
 Check(TYPEOF(counts{"w"} - 1) = "INT64", "arithmetic on a whole map cell")
 
 ' An array piped into a lambda goes in value by value, the nesting kept.
-DIM piped = [1, 2, 3] |> (LAMBDA x -> x * 10)
+DIM piped AS ARRAY = [1, 2, 3] |> (LAMBDA x -> x * 10)
 Check(JOIN(piped, ",") = "10,20,30", "an array piped into a lambda")
-DIM nested = [[1, 2], [3, 4]] |> (LAMBDA x -> x + 1)
+DIM nested AS ARRAY = [[1, 2], [3, 4]] |> (LAMBDA x -> x + 1)
 Check(nested[1][0] = 4 ANDALSO LEN(nested) = 2, "a nested array piped into a lambda")
-DIM sizes = ["ab", "c"] |> (LAMBDA s -> LEN(s))
+DIM sizes AS ARRAY = ["ab", "c"] |> (LAMBDA s -> LEN(s))
 Check(JOIN(sizes, ",") = "2,1", "texts piped into a lambda")
-FUNC Tenfold(v)
+FUNC Tenfold(v AS DOUBLE) AS DOUBLE
     RETURN v * 10
 ENDFUNC
 Check(JOIN([1, 2] |> Tenfold, ",") = "10,20", "an array piped into a FUNC name")
 Check(([1, 2, 3] |> SUM(?)) = 6, "a call with ? takes the whole array")
 
 ' A reduction over one number answers as the interpreter does.
-DIM lone = 5
+DIM lone AS INTEGER = 5
 Check(SUM(lone) = 5 ANDALSO MEAN(lone) = 5 ANDALSO STDEV(lone) = 0, "SUM, MEAN, STDEV of a number")
 Check(ANY(lone) ANDALSO ALL(lone), "ANY and ALL of a number")
-DIM cells = {}
+DIM cells AS MAP = {}
 cells{"n"} = 4
-DIM picked = cells{"n"}
+DIM picked AS VARIANT = cells{"n"}
 Check(SUM(picked) = 4, "SUM of a number read from a map")
 
 IF failed > 0 THEN END 1

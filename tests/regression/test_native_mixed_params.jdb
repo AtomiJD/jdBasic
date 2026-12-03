@@ -12,7 +12,7 @@ OPTION "EXPLICIT"
 DIM pass AS INTEGER = 0
 DIM fail AS INTEGER = 0
 
-SUB Check(what$, got, want)
+SUB Check(what$, got AS VARIANT, want AS VARIANT)
     IF got = want THEN
         pass = pass + 1
     ELSE
@@ -21,13 +21,13 @@ SUB Check(what$, got, want)
     ENDIF
 ENDSUB
 
-FUNC Describe(v)
+FUNC Describe(v AS VARIANT) AS STRING
     IF ISSTR(v) THEN RETURN "text:" + v
     IF ISBOOL(v) THEN RETURN "truth:" + STR$(v)
     RETURN "number:" + STR$(v)
 ENDFUNC
 
-DIM doc = JSON.PARSE("{""paid"": true, ""name"": ""x""}")
+DIM doc AS MAP = JSON.PARSE("{""paid"": true, ""name"": ""x""}")
 
 Check("a truth value from ISNUM", ISNUM(1), TRUE)
 Check("a text after it", "BOOLEAN", "BOOLEAN")
@@ -36,7 +36,7 @@ Check("a number from LEN", LEN("abc"), 3)
 Check("a text read from a map", doc{"name"}, "x")
 Check("a truth value from ISSTR", ISSTR("a"), TRUE)
 
-FUNC Same(a, b)
+FUNC Same(a AS VARIANT, b AS VARIANT) AS BOOLEAN
     RETURN a = b
 ENDFUNC
 DIM same$ = STR$(Same(ISBOOL(TRUE), TRUE)) + " " + STR$(Same(STR$(5), "5")) + " " + STR$(Same(TYPEOF(1 = 1), "BOOLEAN"))
@@ -52,31 +52,31 @@ TYPE Rule
     SUB INIT(f$ AS STRING)
         THIS.Field = f$
     ENDSUB
-    FUNC KindIn(rec) AS STRING
+    FUNC KindIn(rec AS MAP) AS STRING
         RETURN TYPEOF(rec{THIS.Field})
     ENDFUNC
 ENDTYPE
 DIM rules[2] AS Rule(["id", "name"])
-FUNC Kinds$(rec)
+FUNC Kinds$(rec AS VARIANT)
     IF NOT ISMAP(rec) THEN RETURN "not an object"
     RETURN rules[0].KindIn(rec) + " " + rules[1].KindIn(rec)
 ENDFUNC
-DIM records = JSON.PARSE("[{""id"": 1, ""name"": ""Ada""}, 42]")
+DIM records AS ARRAY = JSON.PARSE("[{""id"": 1, ""name"": ""Ada""}, 42]")
 Check("a method handed a FUNC's parameter", Kinds$(records[0]) + "|" + Kinds$(records[1]), "INT64 STRING|not an object")
 
 ' A field of a JSON record handed on with a fallback.
-FUNC PickFrom(entry, fallback) AS INTEGER
-    DIM seq = entry{"rolls"} ?? fallback
+FUNC PickFrom(entry AS MAP, fallback AS ARRAY) AS INTEGER
+    DIM seq AS ARRAY = entry{"rolls"} ?? fallback
     RETURN LEN(seq)
 ENDFUNC
-DIM cfg = JSON.PARSE("{""p"": [{""name"": ""Bo""}, {""rolls"": [3, 6]}], ""dice"": [4, 2, 6]}")
-DIM dice = cfg{"dice"} ?? [1, 2]
+DIM cfg AS MAP = JSON.PARSE("{""p"": [{""name"": ""Bo""}, {""rolls"": [3, 6]}], ""dice"": [4, 2, 6]}")
+DIM dice AS ARRAY = cfg{"dice"} ?? [1, 2]
 Check("a fallback read from a JSON record", STR$(PickFrom(cfg{"p"}[1], dice)) + " " + STR$(PickFrom(cfg{"p"}[0], dice)), "2 3")
 
 ' A global declared AS DATE read by a FUNC.
 CONST START_ON$ = "2026-01-05"
 DIM startDate AS DATE = CVDATE(START_ON$)
-FUNC WeekOf$(w)
+FUNC WeekOf$(w AS DOUBLE)
     RETURN FORMAT_DATE$(DATEADD("D", 7 * w, startDate), "%Y-%m-%d")
 ENDFUNC
 Check("a FUNC reading a global AS DATE", WeekOf$(0) + " " + WeekOf$(7), "2026-01-05 2026-02-23")
@@ -88,7 +88,7 @@ played{"a"} = 2
 played{"b"} = 3
 scoredBy{"a"} = 5
 scoredBy{"b"} = 7
-DIM totalScored = 0
+DIM totalScored AS DOUBLE = 0
 FOR EACH club$, games IN played
     totalScored = totalScored + scoredBy{club$}
 NEXT

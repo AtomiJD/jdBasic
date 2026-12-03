@@ -2,9 +2,9 @@
 ' something it may write, and the free space of the volume it writes to. The
 ' time is what a rule about the age of a file is tested against, and both
 ' answers have to come out the same in either backend.
-DIM bad = 0.0
+DIM bad AS DOUBLE = 0.0
 
-FUNC SameText(label$, got$, want$)
+FUNC SameText(label$, got$, want$) AS INTEGER
     IF got$ = want$ THEN RETURN 0
     PRINT label$; " answered ["; got$; "], not ["; want$; "]"
     RETURN 1
@@ -45,7 +45,7 @@ KILL probe$
 RMDIR folder$
 
 ' The volume of the working directory has a size, and some of it is free.
-DIM free_bytes = SYS.FREEDISK()
+DIM free_bytes AS DOUBLE = SYS.FREEDISK()
 IF free_bytes <= 0 THEN
     bad = bad + 1
     PRINT "SYS.FREEDISK answered "; free_bytes

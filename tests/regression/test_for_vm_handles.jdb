@@ -5,7 +5,7 @@
 
 OPTION "EXPLICIT"
 
-SUB KEEPAT(store, at, value)
+SUB KEEPAT(store AS ARRAY, at AS DOUBLE, value AS MAP)
     store[at] = value
 ENDSUB
 
@@ -18,15 +18,15 @@ FOR i = 0 TO 199
     src$ = src$ + "{" + q$ + "id" + q$ + ":" + STR$(i) + "," + q$ + "inner" + q$ + ":{" + q$ + "n" + q$ + ":" + STR$(i * 3) + "}}"
 NEXT i
 src$ = src$ + "]"
-DIM rows = JSON.PARSE(src$)
+DIM rows AS ARRAY = JSON.PARSE(src$)
 
-DIM last = 0
-DIM cells = []
-DIM pushed = []
-DIM bykey = {}
-DIM viasub = []
+DIM last AS VARIANT = 0
+DIM cells AS ARRAY = []
+DIM pushed AS ARRAY = []
+DIM bykey AS MAP = {}
+DIM viasub AS ARRAY = []
 FOR i = 0 TO LEN(rows) - 1
-    DIM row = rows[i]
+    DIM row AS MAP = rows[i]
     last = row{"inner"}
     PUSH(cells, NONE)
     cells[i] = row{"inner"}
@@ -36,7 +36,7 @@ FOR i = 0 TO LEN(rows) - 1
     KEEPAT(viasub, i, row{"inner"})
 NEXT i
 
-DIM probe = 0
+DIM probe AS VARIANT = 0
 probe = last
 IF probe{"n"} <> 597 THEN
     PRINT "FAIL the variable: "; JSON.STRINGIFY$(probe)
