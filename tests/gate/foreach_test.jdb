@@ -18,7 +18,7 @@ SUB Check(label$, actual$, expected$)
     ENDIF
 ENDSUB
 
-SUB Ok(label$, cond)
+SUB Ok(label$, cond AS BOOLEAN)
     IF cond THEN
         passed = passed + 1
     ELSE
@@ -27,7 +27,7 @@ SUB Ok(label$, cond)
     ENDIF
 ENDSUB
 
-FUNC JoinEach$(items)
+FUNC JoinEach$(items AS ARRAY)
     DIM out$ = ""
     FOR EACH w IN items
         out$ = out$ + w + "|"
@@ -35,8 +35,8 @@ FUNC JoinEach$(items)
     RETURN out$
 ENDFUNC
 
-FUNC SumEach(items)
-    DIM total = 0
+FUNC SumEach(items AS ARRAY) AS DOUBLE
+    DIM total AS DOUBLE = 0
     FOR EACH n IN items
         total = total + n
     NEXT
@@ -64,7 +64,7 @@ FOR EACH k IN MAP.KEYS(m)
 NEXT
 Check("MAP.KEYS straight in the loop", joined$, "x|y|")
 
-DIM names = SPLIT("ann,bob", ",")
+DIM names AS ARRAY = SPLIT("ann,bob", ",")
 Check("a string array parameter", JoinEach$(names), "ann|bob|")
 Check("a string array in a module FUNC", FOREACH_MOD.JOINED$(names), "ann|bob|")
 
@@ -80,22 +80,22 @@ FOR EACH item IN [1, "two", 3.5, TRUE]
 NEXT
 Check("a mixed array keeps each kind", joined$, "1|two|3.5|TRUE|")
 
-DIM total = 0
+DIM total AS DOUBLE = 0
 FOR EACH n IN [1, 2, 3, 4]
     total = total + n
 NEXT
 Check("an integer sum", STR$(total), "10")
 Check("a numeric array parameter", STR$(SumEach(IOTA(10))), "55")
 
-DIM big = IOTA(100000)
+DIM big AS ARRAY = IOTA(100000)
 DIM big_sum AS DOUBLE = 0.0
 FOR EACH v IN big
     big_sum = big_sum + v
 NEXT
 Check("a large numeric array", STR$(big_sum), "5000050000")
 
-DIM pairs = 0
-DIM outer = [1, 2, 3]
+DIM pairs AS INTEGER = 0
+DIM outer AS ARRAY = [1, 2, 3]
 FOR EACH a IN outer
     FOR EACH b IN outer
         IF b > a THEN CONTINUEFOR
@@ -105,7 +105,7 @@ FOR EACH a IN outer
 NEXT
 Check("nested loops with CONTINUEFOR and EXITFOR", STR$(pairs), "3")
 
-DIM chars = 0
+DIM chars AS INTEGER = 0
 FOR EACH c$ IN "a" + CHR$(195) + CHR$(169) + "b"
     chars = chars + 1
 NEXT
@@ -123,7 +123,7 @@ FOR EACH k, val IN m
 NEXT
 Check("key and value over a map", joined$, "x=1|y=2|")
 
-FUNC Pairs$(mm)
+FUNC Pairs$(mm AS MAP)
     DIM out$ = ""
     FOR EACH pk, pv IN mm
         out$ = out$ + pk + "=" + pv + "|"
@@ -138,7 +138,7 @@ FOR EACH i, w IN ["p", "q", "r"]
 NEXT
 Check("index and element over an array", joined$, "0:p|1:q|2:r|")
 
-DIM weighted = 0
+DIM weighted AS DOUBLE = 0
 FOR EACH j, num IN IOTA(4)
     weighted = weighted + j * num
 NEXT
@@ -150,8 +150,8 @@ FOR EACH ci, ch$ IN "h" + CHR$(195) + CHR$(169)
 NEXT
 Check("index and character over a string", joined$, "0h1" + CHR$(195) + CHR$(169))
 
-DIM grow = [1, 2, 3]
-DIM passes = 0
+DIM grow AS ARRAY = [1, 2, 3]
+DIM passes AS INTEGER = 0
 FOR EACH g IN grow
     passes = passes + 1
     PUSH(grow, g)
@@ -159,14 +159,14 @@ NEXT
 Check("the length is read when the loop starts", STR$(passes), "3")
 
 DIM nothing_in AS MAP
-DIM empty_passes = 0
+DIM empty_passes AS INTEGER = 0
 FOR EACH ek, ev IN nothing_in
     empty_passes = empty_passes + 1
 NEXT
 Check("an empty map walks nothing", STR$(empty_passes), "0")
 
 DIM number_error$ = ""
-DIM plain = 42
+DIM plain AS INTEGER = 42
 TRY
     FOR EACH digit IN plain
         joined$ = joined$ + digit

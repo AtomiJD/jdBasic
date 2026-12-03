@@ -3,15 +3,15 @@
 ' Compiled, the captures used to be read from the enclosing function's own
 ' frame, which is not valid IR: the documented MakeAdder could not be built
 ' at all, and a loop lambda's captures lived in one shared slot.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
-FUNC MakeAdder(base_value)
+FUNC MakeAdder(base_value AS DOUBLE) AS VARIANT
     RETURN LAMBDA USE(base_value) x -> x + base_value
 ENDFUNC
 
 ' Two instances alive at once, each with its own capture
-DIM add5 = MakeAdder(5)
-DIM add100 = MakeAdder(100)
+DIM add5 AS VARIANT = MakeAdder(5)
+DIM add100 AS VARIANT = MakeAdder(100)
 IF add5(10) <> 15 THEN
     bad = bad + 1
     PRINT "add5(10): "; add5(10)
@@ -27,9 +27,9 @@ IF add5(1) <> 6 ORELSE add100(1) <> 101 ORELSE add5(2) <> 7 THEN
 ENDIF
 
 ' One closure per iteration
-DIM made = ZEROS(3)
+DIM made AS ARRAY = ZEROS(3)
 FOR i = 0 TO 2
-    DIM fi = MakeAdder(i * 100)
+    DIM fi AS VARIANT = MakeAdder(i * 100)
     made[i] = fi(1)
 NEXT i
 IF made[0] <> 1 ORELSE made[1] <> 101 ORELSE made[2] <> 201 THEN
@@ -38,29 +38,29 @@ IF made[0] <> 1 ORELSE made[1] <> 101 ORELSE made[2] <> 201 THEN
 ENDIF
 
 ' An array and a map ride along as captures
-FUNC MakeLooker(items)
+FUNC MakeLooker(items AS ARRAY) AS VARIANT
     RETURN LAMBDA USE(items) i -> items[i]
 ENDFUNC
-DIM look = MakeLooker([10, 20, 30])
+DIM look AS VARIANT = MakeLooker([10, 20, 30])
 IF look(1) <> 20 THEN
     bad = bad + 1
     PRINT "array capture: "; look(1)
 ENDIF
 
-FUNC MakeOffset(conf)
+FUNC MakeOffset(conf AS MAP) AS VARIANT
     RETURN LAMBDA USE(conf) k -> conf{"n"} + k
 ENDFUNC
 DIM cfg AS MAP
 cfg{"n"} = 5
-DIM off = MakeOffset(cfg)
+DIM off AS VARIANT = MakeOffset(cfg)
 IF off(2) <> 7 THEN
     bad = bad + 1
     PRINT "map capture: "; off(2)
 ENDIF
 
 ' A closure called inside the function that built it
-FUNC Nested(a)
-    DIM inner = LAMBDA USE(a) b -> a * b
+FUNC Nested(a AS DOUBLE) AS DOUBLE
+    DIM inner AS VARIANT = LAMBDA USE(a) b -> a * b
     RETURN inner(3)
 ENDFUNC
 IF Nested(4) <> 12 THEN
@@ -69,25 +69,25 @@ IF Nested(4) <> 12 THEN
 ENDIF
 
 ' The same capture driving a higher-order call from inside a function
-FUNC ScaleAll(factor, items)
+FUNC ScaleAll(factor AS DOUBLE, items AS ARRAY) AS ARRAY
     RETURN SELECT(LAMBDA USE(factor) x -> x * factor, items)
 ENDFUNC
-DIM scaled = ScaleAll(3, [1, 2, 3])
+DIM scaled AS ARRAY = ScaleAll(3, [1, 2, 3])
 IF scaled[0] <> 3 ORELSE scaled[2] <> 9 THEN
     bad = bad + 1
     PRINT "SELECT capture: "; scaled
 ENDIF
 
-FUNC KeepOver(lim, items)
+FUNC KeepOver(lim AS DOUBLE, items AS ARRAY) AS ARRAY
     RETURN FILTER(LAMBDA USE(lim) x -> x > lim, items)
 ENDFUNC
-DIM kept = KeepOver(2, [1, 2, 3, 4])
+DIM kept AS ARRAY = KeepOver(2, [1, 2, 3, 4])
 IF LEN(kept) <> 2 ORELSE kept[0] <> 3 THEN
     bad = bad + 1
     PRINT "FILTER capture: "; kept
 ENDIF
 
-FUNC SumWith(bonus, items)
+FUNC SumWith(bonus AS DOUBLE, items AS ARRAY) AS DOUBLE
     RETURN REDUCE(LAMBDA USE(bonus) a, x -> a + x + bonus, items, 0)
 ENDFUNC
 IF SumWith(10, [1, 2, 3]) <> 36 THEN
@@ -96,26 +96,26 @@ IF SumWith(10, [1, 2, 3]) <> 36 THEN
 ENDIF
 
 ' Two scaling runs in a row keep their own factor
-DIM s1 = ScaleAll(2, [1, 2])
-DIM s2 = ScaleAll(10, [1, 2])
+DIM s1 AS ARRAY = ScaleAll(2, [1, 2])
+DIM s2 AS ARRAY = ScaleAll(10, [1, 2])
 IF s1[1] <> 4 ORELSE s2[1] <> 20 THEN
     bad = bad + 1
     PRINT "two runs: "; s1; " "; s2
 ENDIF
 
 ' A capture at top level still reads the global directly
-DIM bump_by = 7
-DIM bump = LAMBDA USE(bump_by) x -> x + bump_by
+DIM bump_by AS INTEGER = 7
+DIM bump AS VARIANT = LAMBDA USE(bump_by) x -> x + bump_by
 IF bump(1) <> 8 THEN
     bad = bad + 1
     PRINT "global capture: "; bump(1)
 ENDIF
 
 ' A lambda without captures is unaffected
-FUNC MkDouble()
+FUNC MkDouble() AS VARIANT
     RETURN LAMBDA x -> x * 2
 ENDFUNC
-DIM dbl = MkDouble()
+DIM dbl AS VARIANT = MkDouble()
 IF dbl(21) <> 42 THEN
     bad = bad + 1
     PRINT "no capture: "; dbl(21)
@@ -123,11 +123,11 @@ ENDIF
 
 
 ' A string capture survives the same way
-FUNC MakeMatcher(needle$)
+FUNC MakeMatcher(needle$) AS VARIANT
     RETURN LAMBDA USE(needle$) s$ -> LEN(needle$) + LEN(s$)
 ENDFUNC
-DIM m1 = MakeMatcher("ab")
-DIM m2 = MakeMatcher("abcd")
+DIM m1 AS VARIANT = MakeMatcher("ab")
+DIM m2 AS VARIANT = MakeMatcher("abcd")
 IF m1("xyz") <> 5 ORELSE m2("xyz") <> 7 THEN
     bad = bad + 1
     PRINT "string capture: "; m1("xyz"); " "; m2("xyz")

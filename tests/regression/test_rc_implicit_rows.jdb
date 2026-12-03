@@ -7,14 +7,14 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
     ENDIF
 ENDSUB
 
-FUNC RowSum(row)
+FUNC RowSum(row AS ARRAY) AS DOUBLE
     RETURN SUM(row)
 ENDFUNC
 

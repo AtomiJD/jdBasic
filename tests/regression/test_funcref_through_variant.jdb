@@ -1,0 +1,94 @@
+' A function reference held AS VARIANT and handed to a FUNC that calls
+' FILTER, SELECT or REDUCE with it works in both backends: a closure over a
+' number, over a text, a named FUNC, a capture-free LAMBDA. A value that is
+' no function there is an error the program can catch.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC Above(limit AS DOUBLE) AS VARIANT
+    RETURN LAMBDA USE(limit) x -> x > limit
+ENDFUNC
+
+FUNC Contains(term$) AS VARIANT
+    RETURN LAMBDA USE(term$) r$ -> INSTR(r$, term$) >= 0
+ENDFUNC
+
+FUNC Even(n AS DOUBLE) AS BOOLEAN
+    RETURN n MOD 2 = 0
+ENDFUNC
+
+FUNC CountWhere(pred AS VARIANT, items AS ARRAY) AS INTEGER
+    RETURN LEN(FILTER(pred, items))
+ENDFUNC
+
+FUNC MapAll(fn AS VARIANT, items AS ARRAY) AS ARRAY
+    RETURN SELECT(fn, items)
+ENDFUNC
+
+FUNC Fold(fn AS VARIANT, items AS ARRAY) AS DOUBLE
+    RETURN REDUCE(fn, items, 0)
+ENDFUNC
+
+DIM big AS VARIANT = Above(5)
+Check(CountWhere(big, [3, 6, 9]) = 2, "a closure over a number")
+DIM has AS VARIANT = Contains("ab")
+Check(CountWhere(has, ["abc", "x", "zab"]) = 2, "a closure over a text")
+DIM even AS VARIANT = Even@
+Check(CountWhere(even, [1, 2, 4]) = 2, "a named FUNC")
+DIM twice AS VARIANT = LAMBDA x -> x * 2
+Check(JOIN(MapAll(twice, [1, 2]), ",") = "2,4", "a LAMBDA in SELECT")
+DIM plus AS VARIANT = LAMBDA a, b -> a + b
+Check(Fold(plus, [1, 2, 3]) = 6, "a LAMBDA in REDUCE")
+' A DYNAMIC global a SUB fills: a function works, a number from data raises.
+DIM pick AS DYNAMIC = []
+SUB SetPick(v AS VARIANT)
+    pick = v
+ENDSUB
+FUNC CountPicked(items AS ARRAY) AS INTEGER
+    RETURN LEN(FILTER(pick, items))
+ENDFUNC
+SetPick(Even@)
+Check(CountPicked([1, 2, 4]) = 2, "a DYNAMIC global holding a FUNC")
+FUNC Times(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
+    RETURN a * b
+ENDFUNC
+DIM op AS DYNAMIC = []
+SUB SetOp(v AS VARIANT)
+    op = v
+ENDSUB
+FUNC Table() AS ARRAY
+    RETURN OUTER([1, 2], [3, 4], op)
+ENDFUNC
+SetOp(Times@)
+Check(JSON.STRINGIFY$(Table()) = "[[3,4],[6,8]]", "OUTER with a DYNAMIC global holding a FUNC: " + JSON.STRINGIFY$(Table()))
+DIM q$ = CHR$(34)
+DIM cfg AS MAP = JSON.PARSE("{" + q$ + "filter" + q$ + ": 4198400}")
+SetPick(cfg{"filter"})
+DIM msg$ = ""
+TRY
+    DIM picked AS INTEGER = CountPicked([1, 2])
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(msg$ <> "", "a DYNAMIC global holding a number from data raises: " + msg$)
+
+msg$ = ""
+TRY
+    DIM n AS INTEGER = CountWhere(42, [1, 2])
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(msg$ <> "", "a number is no function: " + msg$)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

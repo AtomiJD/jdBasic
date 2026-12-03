@@ -8,7 +8,7 @@ DIM fail AS DOUBLE
 pass = 0
 fail = 0
 
-SUB Check(ok, msg$)
+SUB Check(ok AS BOOLEAN, msg$)
     IF ok THEN
         pass = pass + 1
     ELSE
@@ -31,7 +31,7 @@ touched = 1
 PAST:
 Check(touched = 0, "forward jump skips")
 
-FUNC countdown(n)
+FUNC countdown(n AS DOUBLE) AS DOUBLE
     DIM v AS DOUBLE
     v = n
 TICKDOWN:
@@ -41,7 +41,7 @@ TICKDOWN:
 ENDFUNC
 Check(countdown(5) = 0, "jump inside a routine")
 
-FUNC pick_path(flag)
+FUNC pick_path(flag AS BOOLEAN) AS INTEGER
     IF flag THEN GOTO TAKEN
     RETURN 1
 TAKEN:

@@ -17,12 +17,12 @@ IMPORT RPG_INVENTORY
 ' Player stats are stored as a MAP (player{"hp"}, player{"atk"}, etc.)
 ' These helper functions operate on the global player MAP.
 
-EXPORT SUB HEAL_PLAYER(amount)
+EXPORT SUB HEAL_PLAYER(amount AS DOUBLE)
     player{"hp"} = player{"hp"} + INT(amount)
     IF player{"hp"} > player{"max_hp"} THEN player{"hp"} = player{"max_hp"}
 ENDSUB
 
-EXPORT SUB ADD_XP(amount)
+EXPORT SUB ADD_XP(amount AS DOUBLE)
     player{"xp"} = player{"xp"} + INT(amount)
     IF player{"xp"} >= player{"xp_next"} THEN
         player{"level"} = player{"level"} + 1
@@ -35,7 +35,7 @@ EXPORT SUB ADD_XP(amount)
     ENDIF
 ENDSUB
 
-EXPORT FUNC TOTAL_ATK()
+EXPORT FUNC TOTAL_ATK() AS DOUBLE
     LET total = player{"atk"}
     LET inv = RPG_INVENTORY.GET_ALL_ITEMS()
     FOR i = 0 TO LEN(inv) - 1
@@ -48,7 +48,7 @@ EXPORT FUNC TOTAL_ATK()
     RETURN total
 ENDFUNC
 
-EXPORT FUNC TOTAL_DEF()
+EXPORT FUNC TOTAL_DEF() AS DOUBLE
     LET total = player{"def"}
     LET inv = RPG_INVENTORY.GET_ALL_ITEMS()
     FOR i = 0 TO LEN(inv) - 1
@@ -83,7 +83,7 @@ EXPORT TYPE T_ENEMY
     drop_chance AS DOUBLE
     sprite_id AS INTEGER
 
-    SUB INIT_FROM_MAP(data, apath$)
+    SUB INIT_FROM_MAP(data AS MAP, apath$)
         THIS.id$ = data{"id"}
         THIS.name$ = data{"name"}
         THIS.frame_w = INT(data{"frame_w"})
@@ -106,7 +106,7 @@ EXPORT TYPE T_ENEMY
     ENDSUB
 
     ' Load sprite for battle display
-    FUNC LOAD_BATTLE_SPRITE()
+    FUNC LOAD_BATTLE_SPRITE() AS INTEGER
         IF THIS.sprite_file$ = "" THEN RETURN -1
         TRY
             LET sid = SPRITE.LOAD(THIS.sprite_file$, THIS.frame_w, THIS.frame_h)
@@ -119,14 +119,14 @@ EXPORT TYPE T_ENEMY
         ENDTRY
     ENDFUNC
 
-    SUB TAKE_DAMAGE(amount)
+    SUB TAKE_DAMAGE(amount AS DOUBLE)
         LET dmg = INT(amount) - THIS.def
         IF dmg < 1 THEN dmg = 1
         THIS.hp = THIS.hp - dmg
         IF THIS.hp < 0 THEN THIS.hp = 0
     ENDSUB
 
-    FUNC IS_ALIVE()
+    FUNC IS_ALIVE() AS BOOLEAN
         RETURN THIS.hp > 0
     ENDFUNC
 ENDTYPE
@@ -135,8 +135,8 @@ ENDTYPE
 ' ══ ENEMY REGISTRY ═══════════════════════════════════════════
 ' ══════════════════════════════════════════════════════════════
 
-EXPORT DIM enemy_templates = []
-EXPORT DIM template_count = 0
+EXPORT DIM enemy_templates AS ARRAY = []
+EXPORT DIM template_count AS INTEGER = 0
 EXPORT DIM asset_path$ = ""
 
 EXPORT SUB LOAD_ENEMIES(json_file$, apath$)
@@ -152,7 +152,7 @@ EXPORT SUB LOAD_ENEMIES(json_file$, apath$)
 ENDSUB
 
 ' Create a fresh enemy MAP by ID (for battle)
-EXPORT FUNC SPAWN_ENEMY(id$)
+EXPORT FUNC SPAWN_ENEMY(id$) AS VARIANT
     LET tc = LEN(enemy_templates)
     FOR i = 0 TO tc - 1
         LET t = enemy_templates[i]
@@ -192,9 +192,9 @@ ENDFUNC
 ' ══ PLAYER STATS INSTANCE ════════════════════════════════════
 ' ══════════════════════════════════════════════════════════════
 
-EXPORT DIM player = {}
+EXPORT DIM player AS MAP = {}
 
-EXPORT SUB INIT_PLAYER(stats_data)
+EXPORT SUB INIT_PLAYER(stats_data AS MAP)
     player{"hp"} = INT(stats_data{"hp"})
     player{"max_hp"} = INT(stats_data{"max_hp"})
     player{"atk"} = INT(stats_data{"atk"})
@@ -225,16 +225,16 @@ EXPORT SUB USE_ITEM(item_name$)
 ENDSUB
 
 ' ── Save/Load ────────────────────────────────────────────────
-EXPORT FUNC GET_SAVE_DATA()
+EXPORT FUNC GET_SAVE_DATA() AS MAP
     RETURN player
 ENDFUNC
 
-EXPORT SUB LOAD_SAVE_DATA(data)
+EXPORT SUB LOAD_SAVE_DATA(data AS MAP)
     INIT_PLAYER data
 ENDSUB
 
 ' ── Draw HP bar (for HUD) ────────────────────────────────────
-EXPORT SUB DRAW_HP_BAR(x, y, w, h)
+EXPORT SUB DRAW_HP_BAR(x AS DOUBLE, y AS DOUBLE, w AS DOUBLE, h AS DOUBLE)
     RECT x, y, w, h, 60, 30, 30, TRUE
     IF player{"max_hp"} > 0 THEN
         LET fill = INT((player{"hp"} / player{"max_hp"}) * w)

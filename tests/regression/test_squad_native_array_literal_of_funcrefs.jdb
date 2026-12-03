@@ -44,7 +44,7 @@ FUNC Negate(n AS INTEGER) AS INTEGER
     RETURN 0 - n
 ENDFUNC
 
-FUNC MakeAdder(base_value AS INTEGER)
+FUNC MakeAdder(base_value AS INTEGER) AS VARIANT
     RETURN LAMBDA USE(base_value) x -> x + base_value
 ENDFUNC
 
@@ -257,7 +257,7 @@ CATCH
 ENDTRY
 
 ' ---- 11. parameter without AS that received a function reference ------------
-SUB Reg(cb, arg AS INTEGER, want AS INTEGER, form$)
+SUB Reg(cb AS VARIANT, arg AS INTEGER, want AS INTEGER, form$)
     DIM held AS ARRAY = [cb]
     CheckLen(held, 1, form$ + ": [cb] has one element")
     CheckCall(held, 0, arg, want, form$ + ": the cell from the parameter calls the function")
@@ -272,7 +272,7 @@ Reg(MakeAdder(70), 1, 71, "parameter given the answer of a FUNC")
 Reg(source_cells[1], 2, 52, "parameter given an array cell")
 Reg(shelf{"closed"}, 2, 62, "parameter given a map field")
 
-SUB RegTwice(cb)
+SUB RegTwice(cb AS VARIANT)
     DIM doubled AS ARRAY = [cb, Negate@, cb]
     CheckLen(doubled, 3, "a parameter written twice beside Name@ gives three elements")
     CheckCall(doubled, 0, 2, 9, "the first use of the parameter is callable")

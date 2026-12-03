@@ -22,7 +22,7 @@ TYPE Point
     x AS INTEGER
 ENDTYPE
 
-FUNC Twice(n)
+FUNC Twice(n AS INTEGER) AS INTEGER
     RETURN n * 2
 ENDFUNC
 
@@ -30,91 +30,91 @@ FUNC Greeting$(who$)
     RETURN "hi " + who$
 ENDFUNC
 
-FUNC FreshList(n)
+FUNC FreshList(n AS DOUBLE) AS ARRAY
     RETURN [n, n + 1]
 ENDFUNC
 
-FUNC Apply(fn, v)
+FUNC Apply(fn AS VARIANT, v AS DOUBLE) AS DOUBLE
     RETURN fn(v)
 ENDFUNC
 
-FUNC MakeAdder(base_value)
+FUNC MakeAdder(base_value AS DOUBLE) AS VARIANT
     RETURN LAMBDA USE(base_value) x -> x + base_value
 ENDFUNC
 
 ' ---- INTEGER, from each form of value ----
 
 DIM intLit AS INTEGER = 5
-DIM fLit = LAMBDA USE(intLit) x -> intLit + x
+DIM fLit AS VARIANT = LAMBDA USE(intLit) x -> intLit + x
 intLit = 50
 Check("INTEGER: the lambda keeps the old value (literal)", STR$(fLit(1)), "6")
 Check("INTEGER: the variable itself has the new value", STR$(intLit), "50")
 
 DIM seedInt AS INTEGER = 11
 DIM intVar AS INTEGER = seedInt
-DIM fVar = LAMBDA USE(intVar) x -> intVar + x
+DIM fVar AS VARIANT = LAMBDA USE(intVar) x -> intVar + x
 intVar = seedInt + 100
 Check("INTEGER: the lambda keeps the old value (from a variable)", STR$(fVar(0)), "11")
 
 DIM intExpr AS INTEGER = seedInt * 3 + 1
-DIM fExpr = LAMBDA USE(intExpr) x -> intExpr + x
+DIM fExpr AS VARIANT = LAMBDA USE(intExpr) x -> intExpr + x
 intExpr = intExpr + 1
 Check("INTEGER: the lambda keeps the old value (expression, then self-increment)", STR$(fExpr(0)), "34")
 
 DIM intCall AS INTEGER = Twice(8)
-DIM fCall = LAMBDA USE(intCall) x -> intCall + x
+DIM fCall AS VARIANT = LAMBDA USE(intCall) x -> intCall + x
 intCall = Twice(100)
 Check("INTEGER: the lambda keeps the old value (function call)", STR$(fCall(0)), "16")
 
-DIM nums = [21, 22, 23]
+DIM nums AS ARRAY = [21, 22, 23]
 DIM intCell AS INTEGER = CINT(nums[2])
-DIM fCell = LAMBDA USE(intCell) x -> intCell + x
+DIM fCell AS VARIANT = LAMBDA USE(intCell) x -> intCell + x
 intCell = CINT(nums[0])
 Check("INTEGER: the lambda keeps the old value (array cell)", STR$(fCell(0)), "23")
 
-DIM conf = {"a": 31, "b": 32}
+DIM conf AS MAP = {"a": 31, "b": 32}
 DIM intField AS INTEGER = CINT(conf{"a"})
-DIM fField = LAMBDA USE(intField) x -> intField + x
+DIM fField AS VARIANT = LAMBDA USE(intField) x -> intField + x
 intField = CINT(conf{"b"})
 Check("INTEGER: the lambda keeps the old value (map field)", STR$(fField(0)), "31")
 
 DIM intZero AS INTEGER = 0
-DIM fZero = LAMBDA USE(intZero) x -> intZero + x
+DIM fZero AS VARIANT = LAMBDA USE(intZero) x -> intZero + x
 intZero = 9
 Check("INTEGER: a captured zero stays zero", STR$(fZero(0)), "0")
 
 ' ---- DOUBLE, untyped, DYNAMIC, BOOLEAN, DATE ----
 
 DIM dbl AS DOUBLE = 2.5
-DIM fDbl = LAMBDA USE(dbl) x -> dbl + x
+DIM fDbl AS VARIANT = LAMBDA USE(dbl) x -> dbl + x
 dbl = 9.75
 Check("DOUBLE: the lambda keeps the old value", STR$(fDbl(1)), "3.5")
 
-DIM d = 5
-DIM fUntyped = LAMBDA USE(d) x -> d + x
+DIM d AS INTEGER = 5
+DIM fUntyped AS VARIANT = LAMBDA USE(d) x -> d + x
 d = 70
 Check("untyped DIM d = 5: the lambda keeps the old value", STR$(fUntyped(0)), "5")
 
 DIM dyn AS DYNAMIC = [10, "ten"]
-DIM fDyn = LAMBDA USE(dyn) i -> LEN(dyn)
-DIM fDynCell = LAMBDA USE(dyn) i -> dyn[i]
+DIM fDyn AS VARIANT = LAMBDA USE(dyn) i -> LEN(dyn)
+DIM fDynCell AS VARIANT = LAMBDA USE(dyn) i -> dyn[i]
 dyn = [20, "twenty", 30]
 Check("DYNAMIC: the lambda keeps the old value (length)", STR$(fDyn(0)), "2")
 Check("DYNAMIC: the lambda keeps the old value (first cell)", STR$(fDynCell(0)), "10")
 
 DIM flag AS BOOLEAN = TRUE
-DIM fFlag = LAMBDA USE(flag) x -> IIF(flag, 1, 2)
+DIM fFlag AS VARIANT = LAMBDA USE(flag) x -> IIF(flag, 1, 2)
 flag = FALSE
 Check("BOOLEAN: the lambda keeps the old value", STR$(fFlag(0)), "1")
 
 DIM flagOff AS BOOLEAN = 1 > 2
-DIM fFlagOff = LAMBDA USE(flagOff) x -> IIF(flagOff, 1, 2)
+DIM fFlagOff AS VARIANT = LAMBDA USE(flagOff) x -> IIF(flagOff, 1, 2)
 flagOff = TRUE
 Check("BOOLEAN: a captured FALSE stays FALSE", STR$(fFlagOff(0)), "2")
 
 DIM day1 AS DATE
 day1 = CVDATE("2024-01-15 12:00:00")
-DIM fDay = LAMBDA USE(day1) x -> FORMAT_DATE$(day1, "%Y-%m-%d")
+DIM fDay AS VARIANT = LAMBDA USE(day1) x -> FORMAT_DATE$(day1, "%Y-%m-%d")
 day1 = CVDATE("2025-06-20 12:00:00")
 Check("DATE: the lambda keeps the old value", fDay(0), "2024-01-15")
 Check("DATE: the variable itself has the new value", FORMAT_DATE$(day1, "%Y-%m-%d"), "2025-06-20")
@@ -124,7 +124,7 @@ Check("DATE: the variable itself has the new value", FORMAT_DATE$(day1, "%Y-%m-%
 DIM capA AS INTEGER = 1
 DIM capB AS DOUBLE = 0.5
 DIM capC$ = "c"
-DIM fMany = LAMBDA USE(capA, capB, capC$) x -> capC$ + ":" + STR$(capA + capB + x)
+DIM fMany AS VARIANT = LAMBDA USE(capA, capB, capC$) x -> capC$ + ":" + STR$(capA + capB + x)
 capA = 100
 capB = 200.5
 capC$ = "z"
@@ -133,70 +133,70 @@ Check("several captures in one USE list: each keeps its own old value", fMany(0)
 ' ---- STRING ----
 
 DIM word$ = "old"
-DIM fWord = LAMBDA USE(word$) z$ -> word$ + z$
+DIM fWord AS VARIANT = LAMBDA USE(word$) z$ -> word$ + z$
 word$ = "new"
 Check("STRING: the lambda keeps the old text (literal)", fWord("!"), "old!")
 
 DIM phrase AS STRING = Greeting$("ann")
-DIM fPhrase = LAMBDA USE(phrase) z$ -> phrase + z$
+DIM fPhrase AS VARIANT = LAMBDA USE(phrase) z$ -> phrase + z$
 phrase = Greeting$("bob")
 Check("STRING: the lambda keeps the old text (function call, AS STRING)", fPhrase("."), "hi ann.")
 
-DIM names = ["first", "last"]
+DIM names AS ARRAY = ["first", "last"]
 DIM fromCell$ = names[1]
-DIM fFromCell = LAMBDA USE(fromCell$) z$ -> fromCell$ + z$
+DIM fFromCell AS VARIANT = LAMBDA USE(fromCell$) z$ -> fromCell$ + z$
 fromCell$ = names[0] + "er"
 Check("STRING: the lambda keeps the old text (last array cell)", fFromCell("?"), "last?")
 
-DIM textMap = {"t": "mapped"}
+DIM textMap AS MAP = {"t": "mapped"}
 DIM fromField$ = textMap{"t"}
-DIM fFromField = LAMBDA USE(fromField$) z$ -> fromField$ + z$
+DIM fFromField AS VARIANT = LAMBDA USE(fromField$) z$ -> fromField$ + z$
 fromField$ = fromField$ + " more"
 Check("STRING: the lambda keeps the old text (map field, then appended to)", fFromField(""), "mapped")
 
 DIM blank$ = ""
-DIM fBlank = LAMBDA USE(blank$) z$ -> "[" + blank$ + z$ + "]"
+DIM fBlank AS VARIANT = LAMBDA USE(blank$) z$ -> "[" + blank$ + z$ + "]"
 blank$ = "full"
 Check("STRING: a captured empty text stays empty", fBlank(""), "[]")
 
 ' ---- MAP ----
 
-DIM m = {"k": 7}
-DIM fMap = LAMBDA USE(m) x -> m{"k"} + x
+DIM m AS MAP = {"k": 7}
+DIM fMap AS VARIANT = LAMBDA USE(m) x -> m{"k"} + x
 m = {"k": 70}
 Check("MAP reassigned: the lambda keeps the old map", STR$(fMap(0)), "7")
 Check("MAP reassigned: the variable has the new map", STR$(m{"k"}), "70")
 
 DIM emptyMap AS MAP
 emptyMap = {}
-DIM fEmptyMap = LAMBDA USE(emptyMap) x -> LEN(MAP.KEYS(emptyMap))
+DIM fEmptyMap AS VARIANT = LAMBDA USE(emptyMap) x -> LEN(MAP.KEYS(emptyMap))
 emptyMap = {"a": 1}
 Check("MAP reassigned: a captured empty map stays the empty one", STR$(fEmptyMap(0)), "0")
 
 ' ---- ARRAY ----
 
-DIM r = [1, 2]
-DIM fArrLen = LAMBDA USE(r) x -> LEN(r)
-DIM fArrLast = LAMBDA USE(r) x -> r[LEN(r) - 1]
+DIM r AS ARRAY = [1, 2]
+DIM fArrLen AS VARIANT = LAMBDA USE(r) x -> LEN(r)
+DIM fArrLast AS VARIANT = LAMBDA USE(r) x -> r[LEN(r) - 1]
 r = [7, 8, 9]
 Check("ARRAY r = [7, 8, 9]: the lambda keeps the old array with its old length", STR$(fArrLen(0)), "2")
 Check("ARRAY r = [7, 8, 9]: the lambda keeps the old last element", STR$(fArrLast(0)), "2")
 Check("ARRAY r = [7, 8, 9]: r itself has the new one", STR$(LEN(r)) + " " + STR$(r[2]), "3 9")
 
-DIM grow = [4, 5]
-DIM fGrow = LAMBDA USE(grow) x -> LEN(grow) * 100 + grow[x]
+DIM grow AS ARRAY = [4, 5]
+DIM fGrow AS VARIANT = LAMBDA USE(grow) x -> LEN(grow) * 100 + grow[x]
 grow = APPEND(grow, 6)
 Check("ARRAY r = APPEND(r, x): the lambda keeps the old length and cells", STR$(fGrow(1)), "205")
 Check("ARRAY r = APPEND(r, x): r itself has the new one", STR$(LEN(grow)) + " " + STR$(grow[2]), "3 6")
 
-DIM none1 = []
-DIM fNone = LAMBDA USE(none1) x -> LEN(none1)
+DIM none1 AS ARRAY = []
+DIM fNone AS VARIANT = LAMBDA USE(none1) x -> LEN(none1)
 none1 = APPEND(none1, 1)
 Check("ARRAY: a captured empty array keeps length 0 after APPEND", STR$(fNone(0)), "0")
 Check("ARRAY: the appended variable has one element", STR$(LEN(none1)), "1")
 
-DIM oneItem = [42]
-DIM fSingle = LAMBDA USE(oneItem) x -> oneItem[0] + LEN(oneItem)
+DIM oneItem AS ARRAY = [42]
+DIM fSingle AS VARIANT = LAMBDA USE(oneItem) x -> oneItem[0] + LEN(oneItem)
 oneItem = []
 DIM seenOne$ = ""
 TRY
@@ -206,19 +206,19 @@ CATCH
 ENDTRY
 Check("ARRAY: a captured one element array survives reassignment to []", seenOne$, "43")
 
-DIM made = FreshList(3)
-DIM fMade = LAMBDA USE(made) x -> made[0] + made[1]
+DIM made AS ARRAY = FreshList(3)
+DIM fMade AS VARIANT = LAMBDA USE(made) x -> made[0] + made[1]
 made = FreshList(50)
 Check("ARRAY from a function call: the lambda keeps the old array", STR$(fMade(0)), "7")
 
-DIM other = [100, 200, 300]
-DIM aliasArr = nums
-DIM fAlias = LAMBDA USE(aliasArr) x -> aliasArr[0]
+DIM other AS ARRAY = [100, 200, 300]
+DIM aliasArr AS ARRAY = nums
+DIM fAlias AS VARIANT = LAMBDA USE(aliasArr) x -> aliasArr[0]
 aliasArr = other
 Check("ARRAY from another variable: the lambda keeps the old array", STR$(fAlias(0)), "21")
 
-DIM strArr = ["p", "q"]
-DIM fStrArr = LAMBDA USE(strArr) z$ -> strArr[0] + strArr[1] + z$
+DIM strArr AS ARRAY = ["p", "q"]
+DIM fStrArr AS VARIANT = LAMBDA USE(strArr) z$ -> strArr[0] + strArr[1] + z$
 strArr = ["s", "t", "u"]
 Check("ARRAY of texts reassigned: the lambda keeps the old texts", fStrArr("."), "pq.")
 
@@ -228,44 +228,44 @@ DIM p AS Point
 DIM p2 AS Point
 p.x = 1
 p2.x = 2
-DIM fPoint = LAMBDA USE(p) k -> p.x + k
+DIM fPoint AS VARIANT = LAMBDA USE(p) k -> p.x + k
 p = p2
 Check("TYPE instance assigned another instance: the lambda keeps the old instance", STR$(fPoint(0)), "1")
 Check("TYPE instance: the variable has the new instance", STR$(p.x), "2")
 
 ' ---- Same object written after the capture ----
 
-DIM cells = [1, 2, 3]
-DIM fCells = LAMBDA USE(cells) i -> cells[i]
+DIM cells AS ARRAY = [1, 2, 3]
+DIM fCells AS VARIANT = LAMBDA USE(cells) i -> cells[i]
 cells[0] = 9
 cells[2] = 8
 Check("a write into the same array after the capture is seen (first)", STR$(fCells(0)), "9")
 Check("a write into the same array after the capture is seen (last)", STR$(fCells(2)), "8")
 
-DIM sm = {"k": 1}
-DIM fSame = LAMBDA USE(sm) x -> sm{"k"}
+DIM sm AS MAP = {"k": 1}
+DIM fSame AS VARIANT = LAMBDA USE(sm) x -> sm{"k"}
 sm{"k"} = 5
 Check("a write into the same map after the capture is seen", STR$(fSame(0)), "5")
 
 DIM sp AS Point
 sp.x = 3
-DIM fSamePoint = LAMBDA USE(sp) k -> sp.x + k
+DIM fSamePoint AS VARIANT = LAMBDA USE(sp) k -> sp.x + k
 sp.x = 4
 Check("a write into the same instance after the capture is seen", STR$(fSamePoint(0)), "4")
 
 ' ---- Two lambdas, different times ----
 
 DIM stepVal AS INTEGER = 3
-DIM firstOne = LAMBDA USE(stepVal) x -> stepVal + x
+DIM firstOne AS VARIANT = LAMBDA USE(stepVal) x -> stepVal + x
 stepVal = 4
-DIM secondOne = LAMBDA USE(stepVal) x -> stepVal + x
+DIM secondOne AS VARIANT = LAMBDA USE(stepVal) x -> stepVal + x
 stepVal = 5
 Check("two lambdas from the same variable at different times keep different values", STR$(firstOne(0)) + " " + STR$(secondOne(0)), "3 4")
 
 DIM tx$ = "one"
-DIM firstText = LAMBDA USE(tx$) z$ -> tx$ + z$
+DIM firstText AS VARIANT = LAMBDA USE(tx$) z$ -> tx$ + z$
 tx$ = "two"
-DIM secondText = LAMBDA USE(tx$) z$ -> tx$ + z$
+DIM secondText AS VARIANT = LAMBDA USE(tx$) z$ -> tx$ + z$
 tx$ = "three"
 Check("two text lambdas keep different values", firstText("") + " " + secondText(""), "one two")
 
@@ -273,7 +273,7 @@ Check("two text lambdas keep different values", firstText("") + " " + secondText
 
 DIM inIf AS INTEGER = 12
 IF inIf > 0 THEN
-    DIM fInIf = LAMBDA USE(inIf) x -> inIf + x
+    DIM fInIf AS VARIANT = LAMBDA USE(inIf) x -> inIf + x
     inIf = 99
     Check("LAMBDA inside a top-level IF keeps the old value", STR$(fInIf(0)), "12")
 ENDIF
@@ -282,7 +282,7 @@ DIM inFor AS INTEGER = 0
 DIM k AS INTEGER
 FOR k = 1 TO 3
     inFor = k * 10
-    DIM fInFor = LAMBDA USE(inFor) x -> inFor + x
+    DIM fInFor AS VARIANT = LAMBDA USE(inFor) x -> inFor + x
     inFor = -1
     Check("LAMBDA inside a top-level FOR keeps the value of its pass " + STR$(k), STR$(fInFor(0)), STR$(k * 10))
 NEXT k
@@ -290,20 +290,20 @@ NEXT k
 DIM inDo AS INTEGER = 0
 DO
     inDo = inDo + 1
-    DIM fInDo = LAMBDA USE(inDo) x -> inDo + x
+    DIM fInDo AS VARIANT = LAMBDA USE(inDo) x -> inDo + x
     inDo = inDo + 1
     Check("LAMBDA inside a top-level DO keeps the old value", STR$(fInDo(0)), STR$(inDo - 1))
 LOOP WHILE inDo < 6
 
 DIM j AS INTEGER
-DIM fAtThree = LAMBDA x -> x
+DIM fAtThree AS VARIANT = LAMBDA x -> x
 FOR j = 1 TO 5
     IF j = 3 THEN fAtThree = LAMBDA USE(j) x -> j + x
 NEXT j
 Check("a FOR variable captured at iteration i keeps i after the loop ran on", STR$(fAtThree(0)), "3")
 
 DIM n2 AS INTEGER
-DIM fAtLast = LAMBDA x -> x
+DIM fAtLast AS VARIANT = LAMBDA x -> x
 FOR n2 = 1 TO 4
     IF n2 = 4 THEN fAtLast = LAMBDA USE(n2) x -> n2 + x
 NEXT n2
@@ -312,36 +312,36 @@ Check("a FOR variable captured at the last iteration keeps it", STR$(fAtLast(0))
 ' ---- Global named inside a FUNC / SUB ----
 
 DIM gk AS INTEGER = 100
-FUNC MakeFromGlobal()
+FUNC MakeFromGlobal() AS VARIANT
     RETURN LAMBDA USE(gk) x -> gk + x
 ENDFUNC
-DIM fFromFunc = MakeFromGlobal()
+DIM fFromFunc AS VARIANT = MakeFromGlobal()
 gk = 200
 Check("a FUNC that names the global: the lambda keeps the old value", STR$(fFromFunc(0)), "100")
 
 DIM gText$ = "before"
-FUNC MakeFromGlobalText()
+FUNC MakeFromGlobalText() AS VARIANT
     RETURN LAMBDA USE(gText$) z$ -> gText$ + z$
 ENDFUNC
-DIM fTextFromFunc = MakeFromGlobalText()
+DIM fTextFromFunc AS VARIANT = MakeFromGlobalText()
 gText$ = "after"
 Check("a FUNC that names a global text: the lambda keeps the old text", fTextFromFunc(""), "before")
 
-DIM gList = [1, 2]
-FUNC MakeFromGlobalList()
+DIM gList AS ARRAY = [1, 2]
+FUNC MakeFromGlobalList() AS VARIANT
     RETURN LAMBDA USE(gList) x -> LEN(gList)
 ENDFUNC
-DIM fListFromFunc = MakeFromGlobalList()
+DIM fListFromFunc AS VARIANT = MakeFromGlobalList()
 gList = APPEND(gList, 3)
 Check("a FUNC that names a global array: the lambda keeps the old length", STR$(fListFromFunc(0)), "2")
 
-DIM gm = {"k": 1}
+DIM gm AS MAP = {"k": 1}
 DIM gd AS DOUBLE = 1.5
 DIM gb AS BOOLEAN = TRUE
 SUB CaptureInSub()
-    DIM fm = LAMBDA USE(gm) x -> gm{"k"}
-    DIM fd = LAMBDA USE(gd) x -> gd + x
-    DIM fb = LAMBDA USE(gb) x -> IIF(gb, 1, 2)
+    DIM fm AS VARIANT = LAMBDA USE(gm) x -> gm{"k"}
+    DIM fd AS VARIANT = LAMBDA USE(gd) x -> gd + x
+    DIM fb AS VARIANT = LAMBDA USE(gb) x -> IIF(gb, 1, 2)
     gm = {"k": 2}
     gd = 8.5
     gb = FALSE
@@ -356,17 +356,17 @@ CaptureInSub()
 SUB LocalCaptures()
     DIM n AS INTEGER = 5
     DIM s$ = "loc"
-    DIM a = [1, 2]
-    DIM mp = {"k": 3}
+    DIM a AS ARRAY = [1, 2]
+    DIM mp AS MAP = {"k": 3}
     DIM pt AS Point
     DIM pt2 AS Point
     pt.x = 6
     pt2.x = 60
-    DIM fn = LAMBDA USE(n) x -> n + x
-    DIM fs = LAMBDA USE(s$) z$ -> s$ + z$
-    DIM fa = LAMBDA USE(a) x -> LEN(a)
-    DIM fm = LAMBDA USE(mp) x -> mp{"k"}
-    DIM fp = LAMBDA USE(pt) x -> pt.x
+    DIM fn AS VARIANT = LAMBDA USE(n) x -> n + x
+    DIM fs AS VARIANT = LAMBDA USE(s$) z$ -> s$ + z$
+    DIM fa AS VARIANT = LAMBDA USE(a) x -> LEN(a)
+    DIM fm AS VARIANT = LAMBDA USE(mp) x -> mp{"k"}
+    DIM fp AS VARIANT = LAMBDA USE(pt) x -> pt.x
     n = 50
     s$ = "changed"
     a = APPEND(a, 3)
@@ -380,16 +380,16 @@ SUB LocalCaptures()
 ENDSUB
 LocalCaptures()
 
-DIM add5 = MakeAdder(5)
-DIM add100 = MakeAdder(100)
+DIM add5 AS VARIANT = MakeAdder(5)
+DIM add100 AS VARIANT = MakeAdder(100)
 Check("MakeAdder-style closures keep working", STR$(add5(10)) + " " + STR$(add100(10)), "15 110")
 
 ' ---- Ways of calling ----
 
 DIM off AS INTEGER = 10
-DIM addOff = LAMBDA USE(off) x -> x + off
-DIM overOff = LAMBDA USE(off) x -> x > off
-DIM sumOff = LAMBDA USE(off) acc, x -> acc + x + off
+DIM addOff AS VARIANT = LAMBDA USE(off) x -> x + off
+DIM overOff AS VARIANT = LAMBDA USE(off) x -> x > off
+DIM sumOff AS VARIANT = LAMBDA USE(off) acc, x -> acc + x + off
 off = 1000
 Check("called directly", STR$(addOff(1)), "11")
 Check("handed to a FUNC that calls it", STR$(Apply(addOff, 2)), "12")
@@ -398,9 +398,9 @@ Check("FILTER(f, a)", JOIN(FILTER(overOff, [5, 11, 2000]), ","), "11,2000")
 Check("REDUCE(f, a, start) through a variable", STR$(REDUCE(sumOff, [1, 2], 0)), "23")
 Check("SELECT(f, a) over an empty array", STR$(LEN(SELECT(addOff, []))), "0")
 
-DIM words = ["a", "b"]
+DIM words AS ARRAY = ["a", "b"]
 DIM pre$ = "x-"
-DIM prefixer = LAMBDA USE(pre$) w$ -> pre$ + w$
+DIM prefixer AS VARIANT = LAMBDA USE(pre$) w$ -> pre$ + w$
 pre$ = "y-"
 Check("stored text closure in SELECT keeps its value", JOIN(SELECT(prefixer, words), ","), "x-a,x-b")
 Check("written in place: the value at that statement is used", JOIN(SELECT(LAMBDA USE(pre$) w$ -> pre$ + w$, words), ","), "y-a,y-b")
@@ -423,33 +423,33 @@ Check("written in place inside a FUNC that names the global", InPlaceFromFunc$()
 ' ---- Without USE ----
 
 DIM live AS INTEGER = 1
-DIM fLive = LAMBDA x -> live + x
+DIM fLive AS VARIANT = LAMBDA x -> live + x
 live = 8
 Check("a lambda without USE that reads a global still reads it live", STR$(fLive(0)), "8")
 
 DIM liveText$ = "u"
-DIM fLiveText = LAMBDA z$ -> liveText$ + z$
+DIM fLiveText AS VARIANT = LAMBDA z$ -> liveText$ + z$
 liveText$ = "v"
 Check("a lambda without USE reads a global text live", fLiveText(""), "v")
 
 DIM both AS INTEGER = 1
-DIM usedBoth = LAMBDA USE(both) x -> both + x
-DIM freeBoth = LAMBDA x -> both + x
+DIM usedBoth AS VARIANT = LAMBDA USE(both) x -> both + x
+DIM freeBoth AS VARIANT = LAMBDA x -> both + x
 both = 2
 Check("with USE keeps, without USE reads live, same global", STR$(usedBoth(0)) + " " + STR$(freeBoth(0)), "1 2")
 
 ' ---- Captured containers stay alive over many reassignments ----
 
-DIM keepArr = [1, 2, 3]
-DIM keepMap = {"k": "kept"}
+DIM keepArr AS ARRAY = [1, 2, 3]
+DIM keepMap AS MAP = {"k": "kept"}
 DIM keepText$ = "text" + STR$(1)
-DIM keepStrs = ["s" + STR$(1), "s" + STR$(2)]
-DIM holdArr = LAMBDA USE(keepArr) x -> keepArr[0] * 100 + keepArr[2] * 10 + LEN(keepArr)
-DIM holdMap = LAMBDA USE(keepMap) z$ -> keepMap{"k"} + z$
-DIM holdText = LAMBDA USE(keepText$) z$ -> keepText$ + z$
-DIM holdStrs = LAMBDA USE(keepStrs) z$ -> keepStrs[0] + keepStrs[1] + z$
+DIM keepStrs AS ARRAY = ["s" + STR$(1), "s" + STR$(2)]
+DIM holdArr AS VARIANT = LAMBDA USE(keepArr) x -> keepArr[0] * 100 + keepArr[2] * 10 + LEN(keepArr)
+DIM holdMap AS VARIANT = LAMBDA USE(keepMap) z$ -> keepMap{"k"} + z$
+DIM holdText AS VARIANT = LAMBDA USE(keepText$) z$ -> keepText$ + z$
+DIM holdStrs AS VARIANT = LAMBDA USE(keepStrs) z$ -> keepStrs[0] + keepStrs[1] + z$
 
-DIM filler = []
+DIM filler AS ARRAY = []
 DIM n3 AS INTEGER
 FOR n3 = 1 TO 500
     keepArr = [n3, n3 + 1, n3 + 2]
@@ -465,8 +465,8 @@ Check("captured text stays alive after many reassignments in a loop", holdText("
 Check("captured text array stays alive after many reassignments in a loop", holdStrs(""), "s1s2")
 Check("the reassigned variables hold the latest values", STR$(keepArr[0]) + " " + keepMap{"k"} + " " + keepText$, "500 v500 t500")
 
-DIM growing = [0]
-DIM holdGrowing = LAMBDA USE(growing) x -> LEN(growing)
+DIM growing AS ARRAY = [0]
+DIM holdGrowing AS VARIANT = LAMBDA USE(growing) x -> LEN(growing)
 FOR n3 = 1 TO 200
     growing = APPEND(growing, n3)
 NEXT n3

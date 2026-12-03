@@ -6,7 +6,7 @@ OPTION "EXPLICIT"
 DIM passed AS INTEGER = 0
 DIM failed AS INTEGER = 0
 
-SUB Ok(label$, cond)
+SUB Ok(label$, cond AS BOOLEAN)
     IF cond THEN
         passed = passed + 1
     ELSE
@@ -15,56 +15,56 @@ SUB Ok(label$, cond)
     ENDIF
 ENDSUB
 
-ASYNC FUNC late_send(handle, wait_ms, value)
+ASYNC FUNC late_send(handle AS DOUBLE, wait_ms AS DOUBLE, value AS DOUBLE) AS INTEGER
     SLEEP wait_ms
     CHAN.SEND handle, value
     RETURN 1
 ENDFUNC
 
-DIM ch = CHAN.OPEN(4)
-DIM t0 = TICK()
-DIM got = CHAN.RECV(ch, 60)
-DIM waited = TICK() - t0
+DIM ch AS DOUBLE = CHAN.OPEN(4)
+DIM t0 AS DOUBLE = TICK()
+DIM got AS MAP = CHAN.RECV(ch, 60)
+DIM waited AS DOUBLE = TICK() - t0
 Ok("an empty channel times out", CHAN.IS_TIMEOUT(got))
 Ok("after about the timeout", waited >= 45)
 Ok("the timeout marker is no EOF", NOT CHAN.IS_EOF(got))
-DIM empty_try = CHAN.TRY_RECV(ch)
+DIM empty_try AS MAP = CHAN.TRY_RECV(ch)
 Ok("TRY_RECV on an empty channel", CHAN.IS_TIMEOUT(empty_try))
 
 CHAN.SEND ch, 42
-DIM tried = CHAN.TRY_RECV(ch)
+DIM tried AS DOUBLE = CHAN.TRY_RECV(ch)
 Ok("TRY_RECV takes a waiting value", NOT CHAN.IS_TIMEOUT(tried))
 Ok("the value itself", tried = 42)
 CHAN.SEND ch, 7
-DIM quick = CHAN.RECV(ch, 1000)
+DIM quick AS DOUBLE = CHAN.RECV(ch, 1000)
 Ok("RECV with a timeout returns a waiting value", quick = 7)
 Ok("an ordinary value is no timeout", NOT CHAN.IS_TIMEOUT(quick))
 
-DIM other = CHAN.OPEN(4)
-DIM pair = [ch, other]
+DIM other AS DOUBLE = CHAN.OPEN(4)
+DIM pair AS ARRAY = [ch, other]
 Ok("SELECT on two empty channels times out", CHAN.SELECT(pair, 30) = -1)
 CHAN.SEND other, 5
 Ok("SELECT names the channel with a value", CHAN.SELECT(pair, 30) = 1)
-DIM picked = CHAN.TRY_RECV(other)
+DIM picked AS DOUBLE = CHAN.TRY_RECV(other)
 Ok("which TRY_RECV then takes", picked = 5)
 
-DIM task = late_send(ch, 150, 99)
-DIM early = CHAN.RECV(ch, 20)
+DIM task AS DOUBLE = late_send(ch, 150, 99)
+DIM early AS MAP = CHAN.RECV(ch, 20)
 Ok("a late value is not there after 20 ms", CHAN.IS_TIMEOUT(early))
-DIM late = CHAN.RECV(ch, 3000)
+DIM late AS DOUBLE = CHAN.RECV(ch, 3000)
 Ok("but arrives within the longer timeout", late = 99)
-DIM done_task = AWAIT task
+DIM done_task AS DOUBLE = AWAIT task
 
 CHAN.CLOSE other
-DIM closed_one = [other]
+DIM closed_one AS ARRAY = [other]
 Ok("SELECT reports a closed channel as ready", CHAN.SELECT(closed_one, 10) = 0)
-DIM after = CHAN.RECV(other, 10)
+DIM after AS MAP = CHAN.RECV(other, 10)
 Ok("RECV on a closed, drained channel is EOF", CHAN.IS_EOF(after))
 Ok("not a timeout", NOT CHAN.IS_TIMEOUT(after))
 
 ' A received map assigned again inside loops keeps what it holds after a
 ' pass of the loop ends, and a loop that keeps reassigning ends.
-DIM maps = CHAN.OPEN(8)
+DIM maps AS DOUBLE = CHAN.OPEN(8)
 CHAN.SEND maps, {"TOPIC": "a"}
 CHAN.SEND maps, {"TOPIC": "b"}
 CHAN.SEND maps, {"TOPIC": "c"}
@@ -73,7 +73,7 @@ DIM rounds AS INTEGER = 0
 DIM steps AS INTEGER = 0
 DO WHILE rounds < 2
     rounds = rounds + 1
-    DIM msg = CHAN.RECV(maps, 50)
+    DIM msg AS MAP = CHAN.RECV(maps, 50)
     DO WHILE NOT CHAN.IS_TIMEOUT(msg) ANDALSO steps < 10
         steps = steps + 1
         DIM topic$ AS STRING = msg{"TOPIC"}

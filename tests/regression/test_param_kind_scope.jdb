@@ -24,7 +24,7 @@ FUNC NEWROOM(name AS STRING) AS MAP
     RETURN out
 ENDFUNC
 
-FUNC PICK(label AS STRING, slot) AS INTEGER
+FUNC PICK(label AS STRING, slot AS DOUBLE) AS INTEGER
     RETURN gRows[slot]
 ENDFUNC
 
@@ -35,7 +35,7 @@ FUNC NAMED(key AS STRING) AS STRING
 ENDFUNC
 
 ' And this one gives it to an array index.
-FUNC ROW(slot) AS INTEGER
+FUNC ROW(slot AS DOUBLE) AS INTEGER
     RETURN PICK("row", slot)
 ENDFUNC
 

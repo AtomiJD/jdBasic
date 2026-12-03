@@ -10,13 +10,13 @@ EXPORT MODULE RPG_INVENTORY
 IMPORT RPG_DIALOG
 
 ' ── Inventory ────────────────────────────────────────────────
-EXPORT DIM items = []
-EXPORT DIM item_count = 0
-EXPORT DIM gold = 0
+EXPORT DIM items AS ARRAY = []
+EXPORT DIM item_count AS INTEGER = 0
+EXPORT DIM gold AS DOUBLE = 0
 EXPORT DIM asset_path$ = "generated_sprites/"
 
 ' ── Item Database (loaded from items.json) ───────────────────
-EXPORT DIM item_db = {}
+EXPORT DIM item_db AS MAP = {}
 
 EXPORT SUB SET_ASSET_PATH(path$)
     asset_path$ = path$
@@ -28,13 +28,13 @@ EXPORT SUB LOAD_ITEM_DB(json_file$)
 ENDSUB
 
 ' Look up item data by ID
-EXPORT FUNC GET_ITEM_DATA(item_id$)
+EXPORT FUNC GET_ITEM_DATA(item_id$) AS VARIANT
     IF MAP.EXISTS(item_db, item_id$) THEN RETURN item_db{item_id$}
     RETURN {}
 ENDFUNC
 
 ' Resolve shop item IDs to full item data array
-EXPORT FUNC RESOLVE_SHOP_ITEMS(id_list)
+EXPORT FUNC RESOLVE_SHOP_ITEMS(id_list AS ARRAY) AS ARRAY
     LET result = []
     FOR i = 0 TO LEN(id_list) - 1
         LET id$ = id_list[i]
@@ -47,7 +47,7 @@ EXPORT FUNC RESOLVE_SHOP_ITEMS(id_list)
 ENDFUNC
 
 ' Get item effects by name (for combat)
-EXPORT FUNC GET_EFFECTS(item_name$)
+EXPORT FUNC GET_EFFECTS(item_name$) AS VARIANT
     LET keys = MAP.KEYS(item_db)
     FOR i = 0 TO LEN(keys) - 1
         LET itm = item_db{keys[i]}
@@ -69,7 +69,7 @@ EXPORT FUNC GET_TYPE$(item_name$)
 ENDFUNC
 
 ' Get item sell price by name (50% of buy price)
-EXPORT FUNC GET_SELL_PRICE(item_name$)
+EXPORT FUNC GET_SELL_PRICE(item_name$) AS DOUBLE
     LET keys = MAP.KEYS(item_db)
     FOR i = 0 TO LEN(keys) - 1
         LET itm = item_db{keys[i]}
@@ -81,7 +81,7 @@ EXPORT FUNC GET_SELL_PRICE(item_name$)
 ENDFUNC
 
 ' ── Add item to inventory ────────────────────────────────────
-EXPORT SUB ADD_ITEM(name$, desc$, qty)
+EXPORT SUB ADD_ITEM(name$, desc$, qty AS DOUBLE)
     ' Check if item already exists — update via copy-back
     FOR i = 0 TO item_count - 1
         LET itm = items[i]
@@ -101,7 +101,7 @@ EXPORT SUB ADD_ITEM(name$, desc$, qty)
 ENDSUB
 
 ' ── Remove item (returns TRUE if successful) ─────────────────
-EXPORT FUNC REMOVE_ITEM(name$, qty)
+EXPORT FUNC REMOVE_ITEM(name$, qty AS DOUBLE) AS BOOLEAN
     FOR i = 0 TO item_count - 1
         LET itm = items[i]
         IF itm{"name"} = name$ THEN
@@ -118,7 +118,7 @@ EXPORT FUNC REMOVE_ITEM(name$, qty)
 ENDFUNC
 
 ' ── Check if player has item ─────────────────────────────────
-EXPORT FUNC HAS_ITEM(name$)
+EXPORT FUNC HAS_ITEM(name$) AS BOOLEAN
     FOR i = 0 TO item_count - 1
         IF items[i]{"name"} = name$ AND items[i]{"qty"} > 0 THEN RETURN TRUE
     NEXT i
@@ -126,7 +126,7 @@ EXPORT FUNC HAS_ITEM(name$)
 ENDFUNC
 
 ' ── Get item count ───────────────────────────────────────────
-EXPORT FUNC GET_QTY(name$)
+EXPORT FUNC GET_QTY(name$) AS DOUBLE
     FOR i = 0 TO item_count - 1
         IF items[i]{"name"} = name$ THEN RETURN items[i]{"qty"}
     NEXT i
@@ -134,20 +134,20 @@ EXPORT FUNC GET_QTY(name$)
 ENDFUNC
 
 ' ── Get all items (for equipment scanning) ───────────────────
-EXPORT FUNC GET_ALL_ITEMS()
+EXPORT FUNC GET_ALL_ITEMS() AS ARRAY
     RETURN items
 ENDFUNC
 
 ' ── Gold management ──────────────────────────────────────────
-EXPORT SUB ADD_GOLD(amount)
+EXPORT SUB ADD_GOLD(amount AS DOUBLE)
     gold = gold + INT(amount)
 ENDSUB
 
-EXPORT FUNC GET_GOLD()
+EXPORT FUNC GET_GOLD() AS DOUBLE
     RETURN gold
 ENDFUNC
 
-EXPORT FUNC SPEND_GOLD(amount)
+EXPORT FUNC SPEND_GOLD(amount AS DOUBLE) AS BOOLEAN
     IF gold >= amount THEN
         gold = gold - amount
         RETURN TRUE
@@ -239,9 +239,9 @@ ENDSUB
 ' ══════════════════════════════════════════════════════════════
 ' ══ SHOP DIALOG (Buy & Sell) ═════════════════════════════════
 ' ══════════════════════════════════════════════════════════════
-EXPORT DIM shop_purchases = 0
+EXPORT DIM shop_purchases AS INTEGER = 0
 
-EXPORT FUNC OPEN_SHOP(shop_name$, shop_items)
+EXPORT FUNC OPEN_SHOP(shop_name$, shop_items AS ARRAY) AS DOUBLE
     LET shop_bg = GFX.CAPTURE()
     LET sw = SCREENWIDTH()
     LET sh = SCREENHEIGHT()
@@ -428,14 +428,14 @@ EXPORT FUNC OPEN_SHOP(shop_name$, shop_items)
 ENDFUNC
 
 ' ── Save/Load helpers ────────────────────────────────────────
-EXPORT FUNC GET_SAVE_DATA()
+EXPORT FUNC GET_SAVE_DATA() AS MAP
     LET sg = {}
     sg{"gold"} = gold
     sg{"items"} = items
     RETURN sg
 ENDFUNC
 
-EXPORT SUB LOAD_SAVE_DATA(sg)
+EXPORT SUB LOAD_SAVE_DATA(sg AS MAP)
     IF MAP.EXISTS(sg, "gold") THEN gold = sg{"gold"}
     IF MAP.EXISTS(sg, "items") THEN
         items = sg{"items"}

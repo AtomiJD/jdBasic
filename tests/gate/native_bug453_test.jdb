@@ -21,12 +21,12 @@ ENDSUB
 DIM gStore AS MAP
 
 SUB Keep(id$, text$)
-    DIM parsed = JSON.PARSE(text$)
+    DIM parsed AS MAP = JSON.PARSE(text$)
     gStore{id$} = parsed
 ENDSUB
 
-FUNC Fetch(id$)
-    DIM got = gStore{id$}
+FUNC Fetch(id$) AS MAP
+    DIM got AS MAP = gStore{id$}
     RETURN got
 ENDFUNC
 
@@ -36,38 +36,38 @@ DIM doc$ = "{" + q$ + "count" + q$ + ":2}"
 ' The shape the session store used: parsed, kept in a map, read back
 ' through a FUNC, then written.
 Keep("a", doc$)
-DIM m = Fetch("a")
+DIM m AS MAP = Fetch("a")
 Check("a parsed map read back keeps its kind", TYPEOF(m), "OBJECT")
 Check("and reads its value", STR$(m{"count"}), "2")
-DIM n = m{"count"}
+DIM n AS DOUBLE = m{"count"}
 n = n + 1
 m{"count"} = n
 Check("a key written into it takes", STR$(m{"count"}), "3")
 
 ' The same without the FUNC in between.
-DIM direct = gStore{"a"}
+DIM direct AS MAP = gStore{"a"}
 direct{"count"} = 7
 Check("written through a second read of the same entry", STR$(direct{"count"}), "7")
 
 ' A parsed array through a map, written by position.
 DIM gArr AS MAP
-DIM parsed_arr = JSON.PARSE("[1, 2, 3]")
+DIM parsed_arr AS ARRAY = JSON.PARSE("[1, 2, 3]")
 gArr{"list"} = parsed_arr
-DIM lst = gArr{"list"}
+DIM lst AS ARRAY = gArr{"list"}
 Check("a parsed array read back keeps its kind", TYPEOF(lst), "ARRAY")
 lst[0] = 9
 Check("a cell written into it takes", STR$(lst[0]), "9")
 Check("and leaves its neighbours alone", STR$(lst[2]), "3")
 
 ' Controls: the shapes that always worked stay correct.
-DIM plain = JSON.PARSE(doc$)
+DIM plain AS MAP = JSON.PARSE(doc$)
 plain{"count"} = 5
 Check("a parsed map written without a detour", STR$(plain{"count"}), "5")
 
 DIM nativeMap AS MAP
 nativeMap{"count"} = 1
 gStore{"n"} = nativeMap
-DIM back = gStore{"n"}
+DIM back AS MAP = gStore{"n"}
 back{"count"} = 4
 Check("a native map through a map", STR$(back{"count"}), "4")
 

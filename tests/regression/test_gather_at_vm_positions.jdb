@@ -1,0 +1,36 @@
+' A native array gathered at positions that come from the VM (a JSON answer
+' held AS ARRAY) gives the elements at those positions, printed or stored,
+' in both backends.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC Pick(rows AS ARRAY, at AS ARRAY) AS ARRAY
+    RETURN rows[at]
+ENDFUNC
+
+DIM rows AS ARRAY = [10, 20, 30, 40]
+DIM at AS ARRAY = JSON.PARSE("[3, 0]")
+DIM got AS ARRAY = rows[at]
+Check(JSON.STRINGIFY$(got) = "[40,10]", "stored: " + JSON.STRINGIFY$(got))
+Check(SUM(rows[at]) = 50, "in an expression: " + STR$(SUM(rows[at])))
+Check(JSON.STRINGIFY$(Pick(rows, at)) = "[40,10]", "inside a FUNC: " + JSON.STRINGIFY$(Pick(rows, at)))
+OUTPUT.CAPTURE_BEGIN
+PRINT rows[at]
+DIM shown$ = TRIM$(OUTPUT.CAPTURE_END$())
+Check(INSTR(shown$, "40") >= 0 ANDALSO INSTR(shown$, "10") >= 0 ANDALSO INSTR(shown$, "20") < 0, "printed: " + shown$)
+DIM names AS ARRAY = ["a", "b", "c"]
+DIM at2 AS ARRAY = JSON.PARSE("[2, 2, 1]")
+Check(JOIN(names[at2], "") = "ccb", "text cells: " + JOIN(names[at2], ""))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

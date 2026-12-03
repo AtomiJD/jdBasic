@@ -1978,7 +1978,12 @@ StmtPtr Parser::parse_ident_stmt() {
                     std::string first_part = dotted.substr(0, dotted.find('.'));
                     // If it's a short name (< 4 chars) and doesn't look like a module,
                     // it's likely a variable
-                    bool looks_like_module = (first_part.length() >= 3);
+                    static const char* short_namespaces[] = {
+                        "AI", "GL", "OS", "FX", "PY", "FS", "SD", "IR"};
+                    bool short_namespace = false;
+                    for (const char* ns : short_namespaces)
+                        if (first_part == ns) short_namespace = true;
+                    bool looks_like_module = (first_part.length() >= 3) || short_namespace;
                     // Check if it matches known module-style prefixes
                     if (looks_like_module) {
                         // Known modules/namespaces are typically UPPERCASE

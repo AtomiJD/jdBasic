@@ -1,4 +1,4 @@
-DIM M = RESHAPE(IOTA(6), [2,3])
+DIM M AS ARRAY = RESHAPE(IOTA(6), [2,3])
 
 ' Without format: right-aligned columns
 PRINT "=== No format ==="

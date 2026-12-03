@@ -4,7 +4,7 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -21,8 +21,8 @@ ENDIF
 MKDIR "tmp"
 DIM out$ = "tmp/spawn_output_append_" + STR$(OS.PID()) + ".txt"
 TXTWRITER out$, "kept" + CHR$(10)
-DIM pid = OS.SPAWN(sh$, ["-c", "echo one; echo two >&2"], {"OUTPUT": out$, "HIDDEN": TRUE})
-DIM code = OS.WAIT(pid, 20000)
+DIM pid AS DOUBLE = OS.SPAWN(sh$, ["-c", "echo one; echo two >&2"], {"OUTPUT": out$, "HIDDEN": TRUE})
+DIM code AS DOUBLE = OS.WAIT(pid, 20000)
 Check(code = 0, "the shell ran to the end")
 DIM got$ = REPLACE$(TXTREADER$(out$), CHR$(13), "")
 Check(STARTSWITH(got$, "kept" + CHR$(10)), "what the file held stays in front")

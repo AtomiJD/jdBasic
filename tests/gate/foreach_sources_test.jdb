@@ -19,8 +19,8 @@ SUB Check(label$, actual$, expected$)
     ENDIF
 ENDSUB
 
-ASYNC FUNC CountWords(text$)
-    DIM n = 0
+ASYNC FUNC CountWords(text$) AS DOUBLE
+    DIM n AS INTEGER = 0
     FOR EACH word IN SPLIT(text$, " ")
         IF LEN(word) > 0 THEN n = n + 1
     NEXT
@@ -29,27 +29,27 @@ ENDFUNC
 
 DIM joined$ = ""
 
-DIM parsed = JSON.PARSE("[" + CHR$(34) + "a" + CHR$(34) + ", 2, true]")
+DIM parsed AS ARRAY = JSON.PARSE("[" + CHR$(34) + "a" + CHR$(34) + ", 2, true]")
 FOR EACH item IN parsed
     joined$ = joined$ + item + "|"
 NEXT
 Check("a JSON array", joined$, "a|2|TRUE|")
 
-DIM doc = JSON.PARSE("{" + CHR$(34) + "name" + CHR$(34) + ": " + CHR$(34) + "ann" + CHR$(34) + ", " + CHR$(34) + "age" + CHR$(34) + ": 41}")
+DIM doc AS MAP = JSON.PARSE("{" + CHR$(34) + "name" + CHR$(34) + ": " + CHR$(34) + "ann" + CHR$(34) + ", " + CHR$(34) + "age" + CHR$(34) + ": 41}")
 joined$ = ""
 FOR EACH k, v IN doc
     joined$ = joined$ + k + "=" + v + "|"
 NEXT
 Check("key and value over a JSON object", joined$, "name=ann|age=41|")
 
-DIM grid = [[1, 2], [3, 4], [5, 6]]
+DIM grid AS ARRAY = [[1, 2], [3, 4], [5, 6]]
 DIM row_sums$ = ""
 FOR EACH row IN grid
     row_sums$ = row_sums$ + STR$(row[0] + row[1]) + "|"
 NEXT
 Check("a matrix walks its rows", row_sums$, "3|7|11|")
 
-DIM people = [{"name": "ann", "age": 41}, {"name": "bob", "age": 35}]
+DIM people AS ARRAY = [{"name": "ann", "age": 41}, {"name": "bob", "age": 35}]
 joined$ = ""
 FOR EACH person IN people
     joined$ = joined$ + person{"name"} + "|"
@@ -80,7 +80,7 @@ FOR EACH f IN [1.5, 2.25, 0.25]
 NEXT
 Check("a literal of fractions", STR$(floats_sum), "4")
 
-DIM signed = 0
+DIM signed AS DOUBLE = 0
 FOR EACH s IN [-1, 2, -3]
     signed = signed + s
 NEXT
@@ -95,7 +95,7 @@ Check("an array of truth values", truth$, "TRUE|FALSE|")
 DIM stock AS MAP
 stock{"nuts"} = 3
 stock{"bolts"} = 5
-DIM seen = 0
+DIM seen AS INTEGER = 0
 FOR EACH part, amount IN stock
     seen = seen + 1
     stock{"extra" + part} = amount
@@ -110,7 +110,7 @@ FOR EACH part, amount IN stock
 NEXT
 Check("CONTINUEFOR over a map", skipped$, "bolts|extrabolts|")
 
-DIM last_i = 0
+DIM last_i AS DOUBLE = 0
 DIM last_name$ = ""
 FOR EACH idx, nm$ IN SPLIT("x,y,z", ",")
     last_i = idx
@@ -118,15 +118,15 @@ FOR EACH idx, nm$ IN SPLIT("x,y,z", ",")
 NEXT
 Check("the variables hold the last pass", STR$(last_i) + last_name$, "2z")
 
-DIM nothing = NONE
-DIM none_passes = 0
+DIM nothing AS VARIANT = NONE
+DIM none_passes AS INTEGER = 0
 FOR EACH ghost IN nothing
     none_passes = none_passes + 1
 NEXT
 Check("NONE walks nothing", STR$(none_passes), "0")
 
-DIM task = CountWords("one two  three")
-DIM counted = AWAIT task
+DIM task AS DOUBLE = CountWords("one two  three")
+DIM counted AS DOUBLE = AWAIT task
 Check("FOR EACH inside an ASYNC FUNC", STR$(counted), "3")
 
 Check("a module FUNC over a parsed JSON array", FOREACH_MOD.JOINED$(JSON.PARSE("[" + CHR$(34) + "u" + CHR$(34) + ", " + CHR$(34) + "v" + CHR$(34) + "]")), "u|v|")

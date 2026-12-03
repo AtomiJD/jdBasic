@@ -9,7 +9,7 @@ OPTION "EXPLICIT"
 DIM passed AS INTEGER = 0
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF ok THEN
         passed = passed + 1
     ELSE
@@ -28,11 +28,11 @@ SUB CheckNum(got AS DOUBLE, want AS DOUBLE, what$ AS STRING)
     IF got <> want THEN PRINT "      expected [" + STR$(want) + "], got [" + STR$(got) + "]"
 ENDSUB
 
-FUNC NoAnswer()
+FUNC NoAnswer() AS VARIANT
     DIM unused AS INTEGER = 1
 ENDFUNC
 
-FUNC NoneF()
+FUNC NoneF() AS VARIANT
     RETURN NONE
 ENDFUNC
 
@@ -79,7 +79,7 @@ FUNC FreshLocalIsNone() AS BOOLEAN
 ENDFUNC
 
 FUNC NoneInFuncEqualsNone() AS BOOLEAN
-    DIM inner = NONE
+    DIM inner AS VARIANT = NONE
     RETURN inner = NONE
 ENDFUNC
 
@@ -138,7 +138,7 @@ Check(someMap <> NONE, "a map with a key <> NONE is TRUE")
 Check(NONE <> someMap, "NONE <> a map with a key is TRUE")
 
 ' --- through variables
-DIM nv = NONE
+DIM nv AS VARIANT = NONE
 DIM zv AS INTEGER = 0
 DIM zd AS DOUBLE = 0.0
 DIM ev$ AS STRING = ""

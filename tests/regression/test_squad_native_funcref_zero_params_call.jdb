@@ -21,7 +21,7 @@ SUB Check(ok AS BOOLEAN, label$)
     ENDIF
 ENDSUB
 
-FUNC Zero()
+FUNC Zero() AS INTEGER
     RETURN 42
 ENDFUNC
 
@@ -33,54 +33,54 @@ SUB Bump()
     bumpCount = bumpCount + 1
 ENDSUB
 
-FUNC One(n)
+FUNC One(n AS DOUBLE) AS DOUBLE
     RETURN n + 1
 ENDFUNC
 
-FUNC ViaDim(f)
-    DIM r = f()
+FUNC ViaDim(f AS VARIANT) AS DOUBLE
+    DIM r AS DOUBLE = f()
     RETURN r
 ENDFUNC
 
-FUNC ViaReturn(f)
+FUNC ViaReturn(f AS VARIANT) AS DOUBLE
     RETURN f()
 ENDFUNC
 
-FUNC ViaExpr(f)
+FUNC ViaExpr(f AS VARIANT) AS DOUBLE
     RETURN f() * 2 + 1
 ENDFUNC
 
-SUB ViaPrint(f)
+SUB ViaPrint(f AS VARIANT)
     PRINT "print: "; f()
     printed$ = "print: " + STR$(f())
 ENDSUB
 
-FUNC ViaCopy(f)
-    DIM h = f
+FUNC ViaCopy(f AS VARIANT) AS DOUBLE
+    DIM h AS VARIANT = f
     RETURN h()
 ENDFUNC
 
-FUNC ViaRelay(f)
+FUNC ViaRelay(f AS VARIANT) AS DOUBLE
     RETURN ViaReturn(f)
 ENDFUNC
 
-FUNC ViaText$(f)
+FUNC ViaText$(f AS VARIANT)
     RETURN f()
 ENDFUNC
 
-SUB CallTwice(f)
+SUB CallTwice(f AS VARIANT)
     f()
     f()
 ENDSUB
 
-FUNC CallOne(f, v)
+FUNC CallOne(f AS VARIANT, v AS DOUBLE) AS DOUBLE
     RETURN f(v)
 ENDFUNC
 
 Check(Zero() = 42, "the direct call Zero() answers 42")
 Check(CallOne(One@, 1) = 2, "a reference to a FUNC with parameters called through a parameter answers 2 (before)")
 
-DIM g = Zero@
+DIM g AS VARIANT = Zero@
 Check(g() = 42, "a reference to a FUNC without parameters in a top-level variable, g() answers 42")
 
 Check(ViaDim(Zero@) = 42, "DIM r = f() then RETURN r answers 42")
@@ -97,10 +97,10 @@ Check(bumpCount = 2, "a reference to a SUB without parameters called as the stat
 
 Check(ViaReturn(Zero@) + ViaReturn(Zero@) = 84, "the same callee called twice in one expression answers 84")
 
-DIM direct = Zero()
+DIM direct AS DOUBLE = Zero()
 Check(ViaReturn(Zero@) = direct, "the call through the parameter answers what the direct call answers")
 
-FUNC FromInside()
+FUNC FromInside() AS DOUBLE
     RETURN ViaReturn(Zero@) + ViaExpr(Zero@)
 ENDFUNC
 Check(FromInside() = 127, "references handed over from inside a FUNC answer 42 + 85 = 127")

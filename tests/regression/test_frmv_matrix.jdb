@@ -2,7 +2,7 @@
 ' line, a 2-D array a right-aligned column matrix. Compiled it answered the
 ' bracketed one-line form PRINT uses for an array - the same helper under
 ' the FRMV$ name - so every shape read differently from the interpreter.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 DIM nl$ = CHR$(10)
 
 IF FRMV$([1, 2, 3]) <> "1" + nl$ + "2" + nl$ + "3" + nl$ THEN
@@ -25,7 +25,7 @@ IF FRMV$([[1, 200], [30, 4]]) <> " 1 200" + nl$ + "30   4" + nl$ THEN
 ENDIF
 
 ' A map cell renders its entries
-DIM rows = [{"n": "a"}, {"n": "b"}]
+DIM rows AS ARRAY = [{"n": "a"}, {"n": "b"}]
 DIM shown$ = FRMV$(rows)
 IF INSTR(shown$, CHR$(34) + "n" + CHR$(34) + ": " + CHR$(34) + "a" + CHR$(34)) < 0 THEN
     bad = bad + 1

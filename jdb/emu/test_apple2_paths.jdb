@@ -1,0 +1,129 @@
+' Drives the Apple II paths emu_run does not reach in its text-mode
+' start: BOOT with the original ROM set, Integer BASIC through the paste
+' buffer, SAVE and LOAD through the tape hooks, the glyph rows, and the
+' lo-res, hi-res and mixed renderers. Needs the ROM dumps in
+' ../thingsforyou and opens a small window for the renderers.
+
+IMPORT APPLE2
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC IO_READ(addr AS INTEGER) AS INTEGER
+    RETURN APPLE2.IO_READ_DISPATCH(addr)
+ENDFUNC
+
+SUB IO_WRITE(addr AS INTEGER, val AS INTEGER)
+    APPLE2.IO_WRITE_DISPATCH(addr, val)
+ENDSUB
+
+' The 40 characters of a text row, high bits stripped.
+FUNC RowText$(row AS INTEGER)
+    DIM s$ = ""
+    DIM c AS INTEGER = 0
+    FOR c = 0 TO 39
+        s$ = s$ + CHR$(APPLE2.TEXT_READ(c, row) BAND $7F)
+    NEXT c
+    RETURN s$
+ENDFUNC
+
+FUNC ScreenText$()
+    DIM s$ = ""
+    DIM r AS INTEGER = 0
+    FOR r = 0 TO 23
+        s$ = s$ + RowText$(r) + CHR$(10)
+    NEXT r
+    RETURN s$
+ENDFUNC
+
+SUB RunWhilePasting(extra_frames AS INTEGER)
+    DIM guard AS INTEGER = 0
+    DO WHILE APPLE2.PASTE_PENDING() = 1 ANDALSO guard < 20000
+        CPU6502.RUN(5000)
+        guard = guard + 1
+    LOOP
+    DIM f AS INTEGER = 0
+    FOR f = 1 TO extra_frames
+        CPU6502.RUN(5000)
+    NEXT f
+ENDSUB
+
+DIM rom_dir$ = PATH.NORMALIZE$(PATH.JOIN$(PATH.DIRNAME$(PATH.ABS$(OS.ARGS()[0])), "..", "thingsforyou"))
+IF NOT FILE.EXISTS(PATH.JOIN$(rom_dir$, "Apple II Character ROM - 341-0036.bin")) THEN
+    PRINT "SKIP: no ROM dumps in "; rom_dir$
+    PRINT "RESULTS: 0 passed, 0 failed"
+    END 0
+ENDIF
+
+DIM rom_bytes AS INTEGER = APPLE2.BOOT(rom_dir$)
+Check(rom_bytes >= 8192, "BOOT loads the original ROM set: " + STR$(rom_bytes))
+DIM char_rom$ = APPLE2.LOAD_CHAR_ROM$(PATH.JOIN$(rom_dir$, "Apple II Character ROM - 341-0036.bin"))
+Check(LEN(char_rom$) = 2048, "character ROM: " + STR$(LEN(char_rom$)))
+Check(APPLE2.CHAR_GLYPH_ROW(char_rom$, $C1, 0) <> APPLE2.CHAR_GLYPH_ROW(char_rom$, $C1, 3), "glyph rows of A differ")
+Check(APPLE2.LOAD_APPLESOFT(PATH.JOIN$(rom_dir$, "no such file.bin")) = -1, "a missing Applesoft image")
+
+DIM tape$ = MKTEMP$("apple2tape") + ".bin"
+APPLE2.SET_TAPE_PATH(tape$)
+APPLE2.INSTALL_TAPE_HOOKS()
+RunWhilePasting(4)
+DIM cr$ = CHR$(13)
+APPLE2.ARM_PASTE("E000G" + cr$ + "10 PRINT 5" + cr$)
+RunWhilePasting(4)
+' The tape hooks are installed in the interpreter only (INSTALL_TAPE_HOOKS).
+IF NOT OS.FEATURE("NATIVEC") THEN
+    APPLE2.ARM_PASTE("SAVE" + cr$)
+    RunWhilePasting(8)
+    Check(FILE.EXISTS(tape$), "SAVE writes the tape file")
+    APPLE2.ARM_PASTE("NEW" + cr$ + "LOAD" + cr$)
+    RunWhilePasting(8)
+ENDIF
+APPLE2.ARM_PASTE("LIST" + cr$)
+RunWhilePasting(8)
+DIM listed AS BOOLEAN = FALSE
+DIM row AS INTEGER = 0
+FOR row = 0 TO 23
+    IF TRIM$(RowText$(row)) = "10 PRINT 5" THEN listed = TRUE
+NEXT row
+Check(listed, "LIST shows the program: " + CHR$(10) + ScreenText$())
+APPLE2.ARM_PASTE("run" + cr$)
+RunWhilePasting(4)
+Check(APPLE2.PASTE_PENDING() = 0, "the paste buffer drains")
+Check(APPLE2.IO_READ_DISPATCH($C030) = 0, "a speaker toggle reads 0")
+
+SCREEN APPLE2.WINDOW_W, APPLE2.WINDOW_H, "apple2 paths", 1
+APPLE2.INIT_GLYPH_CACHE(char_rom$)
+DIM a AS INTEGER = 0
+FOR a = $2000 TO $3FFF STEP 3
+    CPU6502.WRITE(a, (a * 7) BAND $FF)
+NEXT a
+APPLE2.IO_WRITE_DISPATCH($C050, 0)
+APPLE2.IO_WRITE_DISPATCH($C056, 0)
+APPLE2.IO_WRITE_DISPATCH($C052, 0)
+APPLE2.RENDER_FRAME(char_rom$)
+SCREENFLIP
+APPLE2.IO_WRITE_DISPATCH($C053, 0)
+APPLE2.RENDER_FRAME(char_rom$)
+SCREENFLIP
+APPLE2.IO_WRITE_DISPATCH($C057, 0)
+APPLE2.RENDER_FRAME(char_rom$)
+SCREENFLIP
+APPLE2.IO_WRITE_DISPATCH($C052, 0)
+APPLE2.RENDER_FRAME(char_rom$)
+SCREENFLIP
+Check(APPLE2.IO_READ_DISPATCH($C051) = 0, "back to text")
+APPLE2.RENDER_FRAME(char_rom$)
+SCREENFLIP
+GFX.CLOSE
+IF FILE.EXISTS(tape$) THEN KILL tape$
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

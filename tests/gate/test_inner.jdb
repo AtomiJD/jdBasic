@@ -1,56 +1,56 @@
 EXPORT MODULE TEST_INNER
 
-DIM private_val = 42
-EXPORT DIM public_val = 99
+DIM private_val AS DOUBLE = 42
+EXPORT DIM public_val AS INTEGER = 99
 
 EXPORT TYPE T_Thing
     x
     label$
-    SUB INIT(v, l$)
+    SUB INIT(v AS VARIANT, l$)
         THIS.x = v
         THIS.label$ = l$
     ENDSUB
-    FUNC GET_X()
+    FUNC GET_X() AS VARIANT
         RETURN THIS.x
     ENDFUNC
 ENDTYPE
 
-EXPORT DIM things = []
-EXPORT DIM thing_count = 0
+EXPORT DIM things AS ARRAY = []
+EXPORT DIM thing_count AS INTEGER = 0
 
-EXPORT SUB ADD_THING(v, l$)
+EXPORT SUB ADD_THING(v AS DOUBLE, l$)
     DIM t AS TEST_INNER.T_Thing
     t.INIT v, l$
     PUSH things, t
     thing_count = thing_count + 1
 ENDSUB
 
-EXPORT FUNC GET_THING_COUNT()
+EXPORT FUNC GET_THING_COUNT() AS DOUBLE
     RETURN thing_count
 ENDFUNC
 
-EXPORT FUNC GET_PRIVATE()
+EXPORT FUNC GET_PRIVATE() AS DOUBLE
     RETURN private_val
 ENDFUNC
 
-EXPORT SUB SET_PRIVATE(v)
+EXPORT SUB SET_PRIVATE(v AS DOUBLE)
     private_val = v
 ENDSUB
 
-EXPORT FUNC GET_THING_X(idx)
+EXPORT FUNC GET_THING_X(idx AS DOUBLE) AS DOUBLE
     IF idx < 0 OR idx >= thing_count THEN RETURN -1
-    DIM t = things[idx]
+    DIM t AS TEST_INNER.T_THING = things[idx]
     RETURN t.x
 ENDFUNC
 
-EXPORT FUNC GET_THING_LABEL$(idx)
+EXPORT FUNC GET_THING_LABEL$(idx AS DOUBLE)
     IF idx < 0 OR idx >= thing_count THEN RETURN ""
-    DIM t = things[idx]
+    DIM t AS TEST_INNER.T_THING = things[idx]
     RETURN t.label$
 ENDFUNC
 
-EXPORT SUB MODIFY_THING(idx, new_val)
+EXPORT SUB MODIFY_THING(idx AS VARIANT, new_val AS VARIANT)
     IF idx < 0 OR idx >= thing_count THEN RETURN
-    DIM t = things[idx]
+    DIM t AS VARIANT = things[idx]
     t.x = new_val
 ENDSUB

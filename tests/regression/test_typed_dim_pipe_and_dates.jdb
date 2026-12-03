@@ -59,7 +59,7 @@ Check(name_len = 6, "a text read from a map, in a call, into an AS INTEGER DIM")
 ' A method called on an array cell reads the cell as the object it holds.
 DIM first_box AS Box
 first_box.Label = "first"
-DIM boxes = [first_box]
+DIM boxes AS ARRAY = [first_box]
 DIM box_info AS MAP = boxes[0].Info()
 Check(box_info{"label"} = "first", "a method answering a map, on an array cell, into an AS MAP DIM")
 DIM box_size AS INTEGER = boxes[0].Size()

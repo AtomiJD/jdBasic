@@ -20,22 +20,22 @@ SUB Check(label$, actual$, expected$)
     ENDIF
 ENDSUB
 
-FUNC Work(x)
+FUNC Work(x AS DOUBLE) AS DOUBLE
     IF x > 1 THEN THROW "too big"
     RETURN x
 ENDFUNC
 
-SUB Record(v)
+SUB Record(v AS DOUBLE)
     calls = calls + 1
     recorded = CLNG(v)
 ENDSUB
 
-FUNC Twice(v)
+FUNC Twice(v AS DOUBLE) AS DOUBLE
     calls = calls + 1
     RETURN v * 2
 ENDFUNC
 
-FUNC Chain(x)
+FUNC Chain(x AS DOUBLE) AS DOUBLE
     RETURN Twice(Work(x))
 ENDFUNC
 

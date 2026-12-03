@@ -1,0 +1,63 @@
+' A position written on a value that has none - a text, a number (also one
+' from data), a truth value - is the error "Cannot index-assign into this
+' type", in both backends; never a write through the number as an address.
+' An array handed in through a parameter is still written.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+DIM msg$ = ""
+DIM ss AS STRING = "abc"
+TRY
+    ss[0] = 1
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(INSTR(msg$, "index-assign") >= 0 ANDALSO ss = "abc", "a text: " + msg$)
+
+DIM nm AS MAP = {"n": 5000}
+DIM nv AS DOUBLE = nm{"n"}
+msg$ = ""
+TRY
+    nv[0] = 1
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(INSTR(msg$, "index-assign") >= 0, "a number from data: " + msg$)
+
+DIM big AS DOUBLE = 140737488355000
+msg$ = ""
+TRY
+    big[1] = [1, 2]
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(INSTR(msg$, "index-assign") >= 0, "a number that looks like an address, an array written: " + msg$)
+
+DIM flag AS BOOLEAN = TRUE
+msg$ = ""
+TRY
+    flag[0] = 1
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(INSTR(msg$, "index-assign") >= 0, "a truth value: " + msg$)
+
+SUB PutFirst(cells AS ARRAY, value AS DOUBLE)
+    cells[0] = value
+ENDSUB
+DIM cells AS ARRAY = [0, 0]
+PutFirst(cells, 9)
+Check(cells[0] = 9, "an array through a parameter is still written")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

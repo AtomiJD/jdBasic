@@ -1,14 +1,14 @@
 ' LEN of a map is its number of keys, for a map in a variable, a map
 ' a function returns, a map stored inside another map and an empty map.
 
-FUNC Pair()
+FUNC Pair() AS MAP
     DIM m AS MAP
     m{"a"} = 1
     m{"b"} = "two"
     RETURN m
 ENDFUNC
 
-FUNC Wrapped()
+FUNC Wrapped() AS MAP
     DIM inner AS MAP
     inner{"x.txt"} = 10
     inner{"y.txt"} = 20
@@ -19,8 +19,8 @@ FUNC Wrapped()
     RETURN outer
 ENDFUNC
 
-DIM fails = 0
-SUB Check(got, want, what$)
+DIM fails AS INTEGER = 0
+SUB Check(got AS DOUBLE, want AS DOUBLE, what$)
     IF got = want THEN
         PRINT "PASS "; what$
     ELSE
@@ -34,11 +34,11 @@ m{"one"} = 1
 m{"two"} = 2
 Check LEN(m), 2, "a map in a variable"
 Check LEN(m), LEN(MAP.KEYS(m)), "the same as its keys"
-DIM gone = MAP.DELETE(m, "one")
+DIM gone AS VARIANT = MAP.DELETE(m, "one")
 Check LEN(m), 1, "after a delete"
 Check LEN(Pair()), 2, "a map a function returns"
-DIM w = Wrapped()
-DIM entries = w{"entries"}
+DIM w AS MAP = Wrapped()
+DIM entries AS MAP = w{"entries"}
 Check LEN(entries), 3, "a map inside a map"
 Check LEN(w), 2, "the outer map"
 DIM empty AS MAP

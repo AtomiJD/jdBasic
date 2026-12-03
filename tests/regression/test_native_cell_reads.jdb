@@ -22,25 +22,25 @@ SUB Check(what$, got$, want$)
 ENDSUB
 
 ' Texts read out of SLICE and FILTER results.
-DIM levelCounts = TALLY(["INFO", "WARN", "INFO"])
-DIM levelNames = SLICE(levelCounts, 1, 0)
+DIM levelCounts AS ARRAY = TALLY(["INFO", "WARN", "INFO"])
+DIM levelNames AS ARRAY = SLICE(levelCounts, 1, 0)
 Check("a text cell of SLICE in FORMAT$", FORMAT$("{}|{}", levelNames[0], levelNames[1]), "INFO|WARN")
-DIM longWords = FILTER(LAMBDA wd -> LEN(wd) > 3, ["lens", "ok", "beam"])
+DIM longWords AS ARRAY = FILTER(LAMBDA wd -> LEN(wd) > 3, ["lens", "ok", "beam"])
 Check("a text cell of FILTER in FORMAT$", FORMAT$("{} {}", longWords[0], longWords[1]), "lens beam")
 
 ' A global filled by APPEND, read in a FUNC.
-DIM skus = []
+DIM skus AS ARRAY = []
 FOR EACH part$ IN SPLIT("BR-204|GS-110", "|")
     skus = APPEND(skus, part$)
 NEXT
-FUNC SkuLine$(r)
+FUNC SkuLine$(r AS DOUBLE)
     RETURN FORMAT$("{:<8}|", skus[r])
 ENDFUNC
 Check("a global APPENDed with texts, read in a FUNC", SkuLine$(0) + SkuLine$(1), "BR-204  |GS-110  |")
 
 ' Destructuring a row of TALLY.
 DIM who$ = ""
-DIM hits = 0
+DIM hits AS INTEGER = 0
 DIM shown$ = ""
 FOR EACH pair IN TALLY(["db", "disk", "db"])
     [who$, hits] = pair
@@ -49,68 +49,68 @@ NEXT
 Check("a TALLY row destructured", shown$, "db=2 disk=1 ")
 
 ' A numeric builtin or arithmetic over an array answers an array.
-FUNC CashLeft(qty, px, startCash AS DOUBLE) AS DOUBLE
+FUNC CashLeft(qty AS ARRAY, px AS ARRAY, startCash AS DOUBLE) AS DOUBLE
     RETURN startCash - SUM(qty * px)
 ENDFUNC
-DIM rawTrades = [1.5, 2.5]
-DIM byFloor = FLOOR(rawTrades)
+DIM rawTrades AS ARRAY = [1.5, 2.5]
+DIM byFloor AS ARRAY = FLOOR(rawTrades)
 Check("FLOOR of an array handed to a FUNC", STR$(CashLeft(byFloor, [2.0, 3.0], 10.0)), "2")
-FUNC WholePart(x)
+FUNC WholePart(x AS ARRAY) AS ARRAY
     RETURN TRUNC(x)
 ENDFUNC
-DIM whole = WholePart([-3.75, 2.25])
+DIM whole AS ARRAY = WholePart([-3.75, 2.25])
 Check("a FUNC answering TRUNC of its array parameter", FORMAT$("{} {} {}", LEN(whole), whole[0], whole[1]), "2 -3 2")
 
 ' AWAIT results in an array literal.
-ASYNC FUNC CountJobs(jobs)
-    DIM handled = 0
+ASYNC FUNC CountJobs(jobs AS DOUBLE) AS DOUBLE
+    DIM handled AS INTEGER = 0
     DO
-        DIM job = CHAN.RECV(jobs)
+        DIM job AS VARIANT = CHAN.RECV(jobs)
         IF CHAN.IS_EOF(job) THEN EXITDO
         handled = handled + 1
     LOOP
     RETURN handled
 ENDFUNC
-DIM queueA = CHAN.OPEN(4)
-DIM queueB = CHAN.OPEN(4)
-DIM taskA = CountJobs(queueA)
-DIM taskB = CountJobs(queueB)
+DIM queueA AS DOUBLE = CHAN.OPEN(4)
+DIM queueB AS DOUBLE = CHAN.OPEN(4)
+DIM taskA AS DOUBLE = CountJobs(queueA)
+DIM taskB AS DOUBLE = CountJobs(queueB)
 CHAN.SEND queueA, 1
 CHAN.SEND queueA, 2
 CHAN.SEND queueB, 3
 CHAN.CLOSE queueA
 CHAN.CLOSE queueB
-DIM doneA = AWAIT taskA
-DIM doneB = AWAIT taskB
-DIM handledCounts = [doneA, doneB]
+DIM doneA AS DOUBLE = AWAIT taskA
+DIM doneB AS DOUBLE = AWAIT taskB
+DIM handledCounts AS ARRAY = [doneA, doneB]
 Check("AWAIT results in an array literal", FORMAT$("{} {}", handledCounts[0], handledCounts[1]), "2 1")
 
 ' Texts a channel hands over sort by their content.
-DIM results = CHAN.OPEN(8)
+DIM results AS DOUBLE = CHAN.OPEN(8)
 CHAN.SEND results, "b x"
 CHAN.SEND results, "a y"
 CHAN.SEND results, "c z"
 CHAN.CLOSE results
-DIM received = []
+DIM received AS ARRAY = []
 DO
-    DIM item = CHAN.RECV(results)
+    DIM item AS VARIANT = CHAN.RECV(results)
     IF CHAN.IS_EOF(item) THEN EXITDO
     received = APPEND(received, item)
 LOOP
 Check("SORT of texts from a channel", JOIN(SORT(received), ","), "a y,b x,c z")
 
 ' AGG groups by the texts a JSON document holds.
-DIM cfg = JSON.PARSE("{""names"": [""fast"", ""slow""]}")
-DIM labels = []
+DIM cfg AS MAP = JSON.PARSE("{""names"": [""fast"", ""slow""]}")
+DIM labels AS ARRAY = []
 FOR EACH bucket IN [0, 1, 0, 1]
     labels = APPEND(labels, cfg{"names"}[bucket])
 NEXT
-DIM means = AGG(labels, [10, 60, 20, 80], LAMBDA g -> MEAN(g))
+DIM means AS ARRAY = AGG(labels, [10, 60, 20, 80], LAMBDA g -> MEAN(g))
 Check("AGG keyed by JSON texts", STR$(LEN(means)) + " " + STR$(means[0][1]) + " " + STR$(means[1][1]), "2 15 70")
 
 ' A number global that takes a FOR EACH cell.
-DIM best = 0
-DIM bestAt = 0
+DIM best AS DOUBLE = 0
+DIM bestAt AS DOUBLE = 0
 FOR EACH at, reading IN [3, 9, 4]
     IF reading > best THEN
         best = reading
@@ -120,14 +120,14 @@ NEXT
 Check("the largest cell found in a FOR EACH", STR$(bestAt) + " " + STR$(best), "1 9")
 
 ' ISNONE on a map read by a key a FUNC answers, and on a nested map.
-DIM board = {}
-FUNC CellKey$(r, c)
+DIM board AS MAP = {}
+FUNC CellKey$(r AS DOUBLE, c AS DOUBLE)
     RETURN STR$(r) + "," + STR$(c)
 ENDFUNC
 board{CellKey$(0, 1)} = "*"
 Check("ISNONE of a map miss by a FUNC key", STR$(ISNONE(board{CellKey$(2, 2)})) + " " + STR$(ISNONE(board{CellKey$(0, 1)})), STR$(TRUE) + " " + STR$(FALSE))
-DIM transitions = {"IDLE": {"press": "WAIT"}}
-DIM events = ["close", "press"]
+DIM transitions AS MAP = {"IDLE": {"press": "WAIT"}}
+DIM events AS ARRAY = ["close", "press"]
 DIM allowed$ = ""
 FOR i = 0 TO 1
     IF ISNONE(transitions{"IDLE"}{events[i]}) THEN allowed$ = allowed$ + "-" ELSE allowed$ = allowed$ + "+"
@@ -140,7 +140,7 @@ Check("characters equal to a text", STR$(SUM((-marks$) = "*")), "4")
 
 ' The characters of a text, written by a SUB.
 DIM sand$ = "o..."
-DIM cells = -sand$
+DIM cells AS ARRAY = -sand$
 SUB DropGrain()
     IF cells[0] = "o" THEN
         cells[2] = "o"
@@ -151,8 +151,8 @@ DropGrain()
 Check("a SUB writing the characters of a text", JOIN(cells, ""), "..o.")
 
 ' A LAMBDA in a SUB capturing a global.
-DIM car = 0
-DIM pending = [5, 2, 7]
+DIM car AS INTEGER = 0
+DIM pending AS ARRAY = [5, 2, 7]
 SUB Arrive()
     pending = FILTER(LAMBDA USE(car) f -> f <> car, pending)
 ENDSUB
@@ -163,7 +163,7 @@ Arrive()
 Check("a LAMBDA in a SUB capturing a global", FORMAT$("{} {}", LEN(pending), pending[0]), "1 7")
 
 ' A truth value answered by a FUNC and held in a field.
-FUNC HasPort(conf)
+FUNC HasPort(conf AS MAP) AS BOOLEAN
     RETURN ("port" IN conf) ANDALSO conf{"port"} >= 1
 ENDFUNC
 TYPE Crossing
@@ -177,8 +177,8 @@ DIM idle AS Crossing
 Check("a BOOLEAN field never set", STR$(idle.Waiting), STR$(FALSE))
 
 ' A destructure whose source is one of its own targets reads the source first.
-DIM pair = [[1, 2], 9]
-DIM tail_n = 0
+DIM pair AS ARRAY = [[1, 2], 9]
+DIM tail_n AS INTEGER = 0
 [pair, tail_n] = pair
 Check("a destructure into its own source", FORMAT$("{} {}", LEN(pair), tail_n), "2 9")
 

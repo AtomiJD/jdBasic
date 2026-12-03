@@ -4,17 +4,17 @@
 ' string. The number and the truth value were copies, so only a string
 ' argument corrupted the heap, and only once something else in the same
 ' expression made the result worth dropping.
-DIM bad = 0.0
+DIM bad AS DOUBLE = 0.0
 
-FUNC Describe$(v)
+FUNC Describe$(v AS VARIANT)
     RETURN TYPEOF(v) + ":" + STR$(v)
 ENDFUNC
 
-FUNC Plain$(v)
+FUNC Plain$(v AS VARIANT)
     RETURN STR$(v)
 ENDFUNC
 
-FUNC Joined$(v)
+FUNC Joined$(v AS VARIANT)
     RETURN STR$(v) + "!"
 ENDFUNC
 

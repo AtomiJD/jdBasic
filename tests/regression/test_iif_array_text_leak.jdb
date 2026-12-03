@@ -21,7 +21,7 @@ SUB Check(ok AS BOOLEAN, label$)
     ENDIF
 ENDSUB
 
-FUNC TextsMatch(actual, expected) AS BOOLEAN
+FUNC TextsMatch(actual AS VARIANT, expected AS ARRAY) AS BOOLEAN
     IF NOT ISARR(actual) THEN RETURN FALSE
     IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
     DIM i AS INTEGER
@@ -32,21 +32,21 @@ FUNC TextsMatch(actual, expected) AS BOOLEAN
     RETURN TRUE
 ENDFUNC
 
-FUNC GridMatches(actual, firstRow, lastRow) AS BOOLEAN
+FUNC GridMatches(actual AS VARIANT, firstRow AS ARRAY, lastRow AS ARRAY) AS BOOLEAN
     IF NOT ISARR(actual) THEN RETURN FALSE
     IF LEN(actual) <> 2 THEN RETURN FALSE
     IF NOT TextsMatch(actual[0], firstRow) THEN RETURN FALSE
     RETURN TextsMatch(actual[1], lastRow)
 ENDFUNC
 
-DIM signs = [1, 0, 1]
-DIM vals = [3, -2, 5]
-DIM grid = [[1, 0], [0, 1]]
-DIM names = {"yes": "y", "no": "n"}
-DIM words = ["w0", "w1", "w2"]
-DIM armCells = ["on", "off"]
-DIM cfg = {"grid": [[1, 0], [0, 1]], "signs": [1, 0, 1]}
-DIM gridCells = [[[1, 0], [0, 1]]]
+DIM signs AS ARRAY = [1, 0, 1]
+DIM vals AS ARRAY = [3, -2, 5]
+DIM grid AS ARRAY = [[1, 0], [0, 1]]
+DIM names AS MAP = {"yes": "y", "no": "n"}
+DIM words AS ARRAY = ["w0", "w1", "w2"]
+DIM armCells AS ARRAY = ["on", "off"]
+DIM cfg AS MAP = {"grid": [[1, 0], [0, 1]], "signs": [1, 0, 1]}
+DIM gridCells AS ARRAY = [[[1, 0], [0, 1]]]
 DIM onWord$ = "on"
 DIM offWord$ = "off"
 DIM pos$ = "pos"
@@ -60,46 +60,46 @@ FUNC OffText$()
     RETURN "off"
 ENDFUNC
 
-FUNC FlatLabels(flags)
+FUNC FlatLabels(flags AS ARRAY) AS ARRAY
     RETURN IIF(flags, "pos", "neg")
 ENDFUNC
 
-FUNC GridLabels(cells)
+FUNC GridLabels(cells AS ARRAY) AS ARRAY
     RETURN IIF(cells, "on", "off")
 ENDFUNC
 
-FUNC FlatFromMap(flags, table)
+FUNC FlatFromMap(flags AS ARRAY, table AS MAP) AS ARRAY
     RETURN IIF(flags, table{"yes"}, table{"no"})
 ENDFUNC
 
-FUNC FlatFromLocalMap()
-    DIM localFlags = [1, 0, 1]
-    DIM localNames = {"yes": "y", "no": "n"}
+FUNC FlatFromLocalMap() AS ARRAY
+    DIM localFlags AS ARRAY = [1, 0, 1]
+    DIM localNames AS MAP = {"yes": "y", "no": "n"}
     RETURN IIF(localFlags, localNames{"yes"}, localNames{"no"})
 ENDFUNC
 
-FUNC FlatWithWords(flags, texts)
+FUNC FlatWithWords(flags AS ARRAY, texts AS ARRAY) AS ARRAY
     RETURN IIF(flags, texts, "neg")
 ENDFUNC
 
-FUNC GridFromMap(cells, table)
+FUNC GridFromMap(cells AS ARRAY, table AS MAP) AS ARRAY
     RETURN IIF(cells, table{"yes"}, table{"no"})
 ENDFUNC
 
-FUNC GridLocal()
-    DIM localGrid = [[1, 0], [0, 1]]
+FUNC GridLocal() AS ARRAY
+    DIM localGrid AS ARRAY = [[1, 0], [0, 1]]
     RETURN IIF(localGrid, "on", "off")
 ENDFUNC
 
-FUNC GridFromLocalMap()
-    DIM localGrid = [[1, 0], [0, 1]]
-    DIM localNames = {"yes": "y", "no": "n"}
+FUNC GridFromLocalMap() AS ARRAY
+    DIM localGrid AS ARRAY = [[1, 0], [0, 1]]
+    DIM localNames AS MAP = {"yes": "y", "no": "n"}
     RETURN IIF(localGrid, localNames{"yes"}, localNames{"no"})
 ENDFUNC
 
 SUB RunForm(form AS INTEGER, calls AS INTEGER)
     DIM i AS INTEGER
-    DIM answer = []
+    DIM answer AS ARRAY = []
     DIM total AS INTEGER = 0
     SWITCH form
         ' 1. flat condition, text arms

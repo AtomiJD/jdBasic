@@ -9,13 +9,13 @@ PRINT "IOTA(5) * 3 = "; IOTA(5) * 3
 PRINT "IOTA(5) ^ 2 = "; IOTA(5) ^ 2
 
 ' RESHAPE
-DIM A = RESHAPE(IOTA(8), [2,2,2])
+DIM A AS ARRAY = RESHAPE(IOTA(8), [2,2,2])
 PRINT "RESHAPE(IOTA(8), [2,2,2]) = "; A
 
-DIM B = RESHAPE(IOTA(6), [2,3])
+DIM B AS ARRAY = RESHAPE(IOTA(6), [2,3])
 PRINT "RESHAPE(IOTA(6), [2,3]) = "; B
 
-DIM C = RESHAPE(IOTA(12), [3,4])
+DIM C AS ARRAY = RESHAPE(IOTA(12), [3,4])
 PRINT "RESHAPE(IOTA(12), [3,4]) = "; C
 
 ' Reshape with cycling (source smaller than target)

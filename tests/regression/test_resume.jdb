@@ -1,6 +1,6 @@
 PRINT "Resume Tester"
 
-FUNC Lall(i)
+FUNC Lall(i AS DOUBLE) AS VARIANT
      DIM A As INTEGER = 5
      PRINT A
      STOP

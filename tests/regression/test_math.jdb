@@ -47,8 +47,8 @@ PRINT "IIF(TRUE, 'yes', 'no') = "; IIF(TRUE, "yes", "no")
 PRINT "IIF(FALSE, 'yes', 'no') = "; IIF(FALSE, "yes", "no")
 
 ' Vectorized IIF
-DIM vals = [1, -2, 3, -4, 5]
-DIM signs = vals > 0
+DIM vals AS ARRAY = [1, -2, 3, -4, 5]
+DIM signs AS ARRAY = vals > 0
 PRINT "vals = "; vals
 PRINT "signs (>0) = "; signs
 PRINT "IIF(signs, 'pos', 'neg') = "; IIF(signs, "pos", "neg")

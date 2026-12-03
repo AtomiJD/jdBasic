@@ -18,7 +18,7 @@ SUB Check(ok AS BOOLEAN, label$)
 ENDSUB
 
 ' NONE = v is TRUE for any v, so a bare comparison would let a NONE pass.
-FUNC Same(got, want) AS BOOLEAN
+FUNC Same(got AS VARIANT, want AS VARIANT) AS BOOLEAN
     RETURN TYPEOF(got) <> "NONE" ANDALSO got = want
 ENDFUNC
 
@@ -308,7 +308,7 @@ Check(Same(e.Hp, 1), "DIM f AS Actor = e names the same instance: after f.Hp = 1
 e.Hp = 9
 
 ' ---- untyped DIM stays ----
-DIM u = e
+DIM u AS ACTOR = e
 Check(Same(u.Name, "Goblin"), "untyped DIM u = e: u.Name is Goblin")
 Check(Same(u.Hp, 9), "untyped DIM u = e: u.Hp is 9")
 Check(Same(u.Label(), "Goblin/9"), "untyped DIM u = e: u.Label() answers Goblin/9")

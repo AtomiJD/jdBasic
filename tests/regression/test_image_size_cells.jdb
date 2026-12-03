@@ -29,7 +29,7 @@ DIM png$ = PATH.JOIN$(dir$, "p.png")
 DIM sig$ = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
 BINWRITER png$, sig$ + Chunk$("IHDR", PACK$(">IIBBBBB", 3024, 4032, 8, 2, 0, 0, 0)) + Chunk$("IEND", "")
 
-DIM wh = IMAGE.SIZE(png$)
+DIM wh AS ARRAY = IMAGE.SIZE(png$)
 Check(wh[0] = 3024 ANDALSO wh[1] = 4032, "IMAGE.SIZE reads 3024 x 4032 from the header")
 Check(Area(wh[0], wh[1]) = 12192768, "the cells reach an AS INTEGER parameter as numbers")
 DIM w AS INTEGER = wh[0]

@@ -3,18 +3,18 @@
 ' to a function, and Excel when it is installed (it stays invisible).
 OPTION "EXPLICIT"
 
-FUNC Size(dict)
+FUNC Size(dict AS VARIANT) AS VARIANT
     RETURN dict.Count
 ENDFUNC
 
-SUB AddAll(dict, keys)
-    DIM k = 0
+SUB AddAll(dict AS VARIANT, keys AS VARIANT)
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(keys) - 1
         dict.Add(keys[k], k * 10)
     NEXT k
 ENDSUB
 
-DIM d = CREATEOBJECT("Scripting.Dictionary")
+DIM d AS VARIANT = CREATEOBJECT("Scripting.Dictionary")
 d.CompareMode = 1
 PRINT "mode "; d.CompareMode
 d.Add("one", 1)
@@ -26,13 +26,13 @@ AddAll(d, ["a", "b", "c"])
 PRINT "size "; Size(d)
 d.Remove("a")
 PRINT "after remove "; d.Count
-DIM keys = d.Keys()
+DIM keys AS VARIANT = d.Keys()
 PRINT "keys "; LEN(keys)
 d.RemoveAll()
 PRINT "empty "; d.Count
 
 TRY
-    DIM bogus = d.NoSuchMethod()
+    DIM bogus AS VARIANT = d.NoSuchMethod()
     PRINT "no error"
 CATCH
     PRINT "unknown member caught"
@@ -40,14 +40,14 @@ ENDTRY
 
 DIM excel_state$ = "excel: not installed"
 TRY
-    DIM xl = CREATEOBJECT("Excel.Application")
+    DIM xl AS VARIANT = CREATEOBJECT("Excel.Application")
     xl.Visible = FALSE
     xl.DisplayAlerts = FALSE
-    DIM wb = xl.Workbooks.Add()
-    DIM sh = wb.Worksheets(1)
-    DIM a1 = sh.Cells(1, 1)
+    DIM wb AS VARIANT = xl.Workbooks.Add()
+    DIM sh AS VARIANT = wb.Worksheets(1)
+    DIM a1 AS VARIANT = sh.Cells(1, 1)
     a1.Value = 19
-    DIM a2 = sh.Cells(2, 1)
+    DIM a2 AS VARIANT = sh.Cells(2, 1)
     a2.Formula = "=A1*2+4"
     excel_state$ = "excel: " + STR$(a2.Value) + " in sheet " + wb.Worksheets(1).Name
     wb.Close(FALSE)

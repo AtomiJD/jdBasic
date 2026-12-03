@@ -23,7 +23,7 @@ FUNC DATED(file_name AS STRING) AS BOOLEAN
 ENDFUNC
 
 ' An untyped parameter, the shape a test helper has.
-SUB ISTRUE(what AS STRING, cond)
+SUB ISTRUE(what AS STRING, cond AS BOOLEAN)
     IF cond THEN
         gPass = gPass + 1
     ELSE
@@ -32,7 +32,7 @@ SUB ISTRUE(what AS STRING, cond)
     ENDIF
 ENDSUB
 
-SUB ISFALSE(what AS STRING, cond)
+SUB ISFALSE(what AS STRING, cond AS BOOLEAN)
     IF cond THEN
         gFail = gFail + 1
         PRINT "FAIL "; what; "  expected a false value"

@@ -17,21 +17,21 @@ SUB Check(label$, actual$, expected$)
     ENDIF
 ENDSUB
 
-ASYNC FUNC Worker(jobs, results)
-    DIM job = CHAN.RECV(jobs)
-    DIM a = job[0]
-    DIM b = job[1]
-    DIM label = job[2]
+ASYNC FUNC Worker(jobs AS DOUBLE, results AS DOUBLE) AS INTEGER
+    DIM job AS ARRAY = CHAN.RECV(jobs)
+    DIM a AS DOUBLE = job[0]
+    DIM b AS DOUBLE = job[1]
+    DIM label AS STRING = job[2]
     CHAN.SEND(results, [a, b * b, label])
     RETURN 0
 ENDFUNC
 
-DIM jobs = CHAN.OPEN(4)
-DIM results = CHAN.OPEN(4)
-DIM task = Worker(jobs, results)
+DIM jobs AS DOUBLE = CHAN.OPEN(4)
+DIM results AS DOUBLE = CHAN.OPEN(4)
+DIM task AS DOUBLE = Worker(jobs, results)
 CHAN.SEND(jobs, [7, 3, "seven"])
-DIM msg = CHAN.RECV(results)
-DIM finished = AWAIT task
+DIM msg AS ARRAY = CHAN.RECV(results)
+DIM finished AS DOUBLE = AWAIT task
 DIM first AS DOUBLE = msg[0]
 DIM second AS DOUBLE = msg[1]
 DIM third$ = msg[2]
@@ -40,9 +40,9 @@ Check("a computed cell", STR$(second), "9")
 Check("a text cell", third$, "seven")
 Check("three cells", STR$(LEN(msg)), "3")
 
-DIM direct = [7, 3]
-DIM c = direct[0]
-DIM pair = [c, 1]
+DIM direct AS ARRAY = [7, 3]
+DIM c AS DOUBLE = direct[0]
+DIM pair AS ARRAY = [c, 1]
 DIM pair_first AS DOUBLE = pair[0]
 Check("the same literal outside ASYNC", STR$(pair_first), "7")
 

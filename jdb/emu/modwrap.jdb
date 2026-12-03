@@ -6,15 +6,15 @@ IMPORT MODGLOB
 ' apple2.LOAD_APPLE2_ROMS calls LOAD_ROM which loops calling
 ' CPU6502.WRITE($D000+i, byte). Mirror that pattern.
 
-EXPORT FUNC LOAD_BYTES(filename$, start_addr)
+EXPORT FUNC LOAD_BYTES(filename$, start_addr AS DOUBLE) AS DOUBLE
     DIM data$
     TRY
         data$ = BINREADER$(filename$)
     CATCH
         RETURN -1
     ENDTRY
-    DIM n = LEN(data$)
-    DIM i
+    DIM n AS INTEGER = LEN(data$)
+    DIM i AS INTEGER
     FOR i = 0 TO n - 1
         MODGLOB.SET_ELEM(start_addr + i, BYTEAT(data$, i))
     NEXT i
@@ -29,8 +29,8 @@ ENDSUB
 ' Same shape as LOAD_BYTES but no file I/O — pure FOR-loop with
 ' cross-module write. Isolates whether the bug is in BINREADER$/BYTEAT
 ' or the loop+SET_ELEM combination.
-EXPORT SUB FILL_PATTERN(start_addr, n)
-    DIM i
+EXPORT SUB FILL_PATTERN(start_addr AS DOUBLE, n AS DOUBLE)
+    DIM i AS INTEGER
     FOR i = 0 TO n - 1
         MODGLOB.SET_ELEM(start_addr + i, (i BAND $FF))
     NEXT i

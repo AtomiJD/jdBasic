@@ -2,7 +2,7 @@
 ' string holds both when the parameter has a default value.
 IMPORT MIXEDFB
 
-DIM m = {"a": 1}
+DIM m AS MAP = {"a": 1}
 PRINT MIXEDFB.NUM(m, "z", 60)
 PRINT MIXEDFB.TXT$(m, "z", "t")
 PRINT MIXEDFB.NUM(m, "a", 60)

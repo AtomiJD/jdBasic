@@ -22,7 +22,7 @@ ENDSUB
 
 PRINT "--- DEBUG.PRINT accepts the documented shapes"
 
-DIM arr = [1, 2, 3]
+DIM arr AS ARRAY = [1, 2, 3]
 DIM n AS INTEGER = 7
 
 DEBUG.PRINT "single argument"

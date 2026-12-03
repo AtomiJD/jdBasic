@@ -22,7 +22,7 @@
 
 PRINT "── direct INDEX on mixed array ──"
 
-DIM mix = [1, "Alice", 90]
+DIM mix AS ARRAY = [1, "Alice", 90]
 PRINT "1) len     = " + STR$(LEN(mix))
 PRINT "2) mix[0]  = " + STR$(mix[0])
 PRINT "3) mix[1]  = " + mix[1]
@@ -31,14 +31,14 @@ PRINT "4) mix[2]  = " + STR$(mix[2])
 PRINT ""
 PRINT "── CSVWRITER round-trip (mixed types) ──"
 
-DIM raw = [1, "Alice", 90, 2, "Bob", 85]
-DIM data = RESHAPE(raw, [2, 3])
+DIM raw AS ARRAY = [1, "Alice", 90, 2, "Bob", 85]
+DIM data AS ARRAY = RESHAPE(raw, [2, 3])
 PRINT "5) reshape(6 mixed, [2,3]) ok"
 
 CSVWRITER("/tmp/jdb_mixed_test.csv", data, ",")
 PRINT "6) CSVWRITER ok"
 
-DIM loaded = CSVREADER("/tmp/jdb_mixed_test.csv", ",", FALSE)
+DIM loaded AS ARRAY = CSVREADER("/tmp/jdb_mixed_test.csv", ",", FALSE)
 PRINT "7) CSVREADER rows = " + STR$(LEN(loaded))
 
 PRINT "── done ──"

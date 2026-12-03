@@ -138,7 +138,7 @@ ENDFUNC
 
 DIM nums AS ARRAY = [10, 20, 30]
 DIM words AS ARRAY = ["a", "b", "c"]
-DIM loose = [1, 2, 3]
+DIM loose AS ARRAY = [1, 2, 3]
 DIM holder AS MAP = {"list": [1, 2, 3]}
 DIM idxCells AS ARRAY = [5]
 DIM idxMap AS MAP = {"i": 5}

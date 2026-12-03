@@ -4,7 +4,7 @@
 ' the call does not disturb the console it leaves behind. Reading a real
 ' keystroke with the echo off needs a TTY, which no harness has - that half
 ' is in the readme and was confirmed by hand.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
 ' Standard input is /dev/null here, so every read ends at once.
 DIM first$ = INPUT_HIDDEN$()
@@ -28,7 +28,7 @@ ENDIF
 PRINT "console alive"
 
 ' An over-long argument list is an error, not a silent extra read
-DIM threw = 0
+DIM threw AS INTEGER = 0
 TRY
     DIM third$ = INPUT_HIDDEN$("a", "b")
 CATCH

@@ -1,8 +1,8 @@
 ' ── BASE64 ─────────────────────────────────────────
 PRINT "=== Base64 ==="
-DIM encoded = CODEC.BASE64_ENCODE$("Hello, jdBasic!")
+DIM encoded AS STRING = CODEC.BASE64_ENCODE$("Hello, jdBasic!")
 PRINT "Encoded: "; encoded
-DIM decoded = CODEC.BASE64_DECODE$(encoded)
+DIM decoded AS STRING = CODEC.BASE64_DECODE$(encoded)
 PRINT "Decoded: "; decoded
 PRINT "Roundtrip OK: "; decoded = "Hello, jdBasic!"
 
@@ -28,8 +28,8 @@ PRINT "Match abc: "; CODEC.SHA256$("abc") = "ba7816bf8f01cfea414140de5dae2223b00
 ' ── UUID ───────────────────────────────────────────
 PRINT ""
 PRINT "=== UUID ==="
-DIM id1 = CODEC.UUID$()
-DIM id2 = CODEC.UUID$()
+DIM id1 AS STRING = CODEC.UUID$()
+DIM id2 AS STRING = CODEC.UUID$()
 PRINT "UUID 1: "; id1
 PRINT "UUID 2: "; id2
 PRINT "Length: "; LEN(id1)

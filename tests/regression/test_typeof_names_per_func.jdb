@@ -27,12 +27,12 @@ FUNC FlagKind$(m AS MAP)
 ENDFUNC
 
 FUNC Stamp() AS DOUBLE
-    DIM when = CVDATE("2026-12-01")
+    DIM when AS DATE = CVDATE("2026-12-01")
     RETURN YEAR(when)
 ENDFUNC
 
 FUNC StampKind$()
-    DIM when = CVDATE("2026-12-01")
+    DIM when AS VARIANT = CVDATE("2026-12-01")
     RETURN TYPEOF(when)
 ENDFUNC
 

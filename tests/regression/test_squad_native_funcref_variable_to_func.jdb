@@ -25,15 +25,15 @@ SUB Raised(label$)
     PRINT "FAIL: "; label$; " (raised: "; ERRMSG$; ")"
 ENDSUB
 
-FUNC One(x)
+FUNC One(x AS DOUBLE) AS DOUBLE
     RETURN x + 1
 ENDFUNC
 
-FUNC Two(x)
+FUNC Two(x AS DOUBLE) AS DOUBLE
     RETURN x + 2
 ENDFUNC
 
-FUNC Add(a, b)
+FUNC Add(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
     RETURN a + b
 ENDFUNC
 
@@ -46,64 +46,64 @@ SUB Hello(n$)
     greeted$ = "hello " + n$
 ENDSUB
 
-FUNC CallOne(f, v)
+FUNC CallOne(f AS VARIANT, v AS DOUBLE) AS DOUBLE
     RETURN f(v) * 2
 ENDFUNC
 
-FUNC CallOther(f, v)
+FUNC CallOther(f AS VARIANT, v AS DOUBLE) AS DOUBLE
     RETURN f(v) * 3
 ENDFUNC
 
-FUNC CallTwo(f, a, b)
+FUNC CallTwo(f AS VARIANT, a AS DOUBLE, b AS DOUBLE) AS DOUBLE
     RETURN f(a, b) * 2
 ENDFUNC
 
-FUNC CallText$(f, s$)
+FUNC CallText$(f AS VARIANT, s$)
     RETURN f(s$) + "!"
 ENDFUNC
 
-SUB RunWith(f, n$)
+SUB RunWith(f AS VARIANT, n$)
     f(n$)
 ENDSUB
 
-FUNC CallInner(f, v)
+FUNC CallInner(f AS VARIANT, v AS DOUBLE) AS DOUBLE
     RETURN f(v) * 2
 ENDFUNC
 
-FUNC Relay(f, v)
+FUNC Relay(f AS VARIANT, v AS DOUBLE) AS DOUBLE
     RETURN CallInner(f, v)
 ENDFUNC
 
-FUNC CallLit(f, v)
+FUNC CallLit(f AS VARIANT, v AS DOUBLE) AS DOUBLE
     RETURN f(v) * 2
 ENDFUNC
 
-FUNC CallLocal(f, v)
+FUNC CallLocal(f AS VARIANT, v AS DOUBLE) AS DOUBLE
     RETURN f(v) * 2
 ENDFUNC
 
-FUNC FromLocal(v)
-    DIM k = One@
+FUNC FromLocal(v AS DOUBLE) AS DOUBLE
+    DIM k AS VARIANT = One@
     RETURN CallLocal(k, v)
 ENDFUNC
 
-FUNC CallMixed(f, v)
+FUNC CallMixed(f AS VARIANT, v AS DOUBLE) AS DOUBLE
     RETURN f(v) * 2
 ENDFUNC
 
-FUNC CallLam(f, v)
+FUNC CallLam(f AS VARIANT, v AS DOUBLE) AS DOUBLE
     RETURN f(v) * 2
 ENDFUNC
 
-FUNC Three()
+FUNC Three() AS INTEGER
     RETURN 3
 ENDFUNC
 
-DIM g = One@
-DIM h = Add@
-DIM t = Greet$@
-DIM u = Hello@
-DIM lam = LAMBDA x -> x * 10
+DIM g AS VARIANT = One@
+DIM h AS VARIANT = Add@
+DIM t AS VARIANT = Greet$@
+DIM u AS VARIANT = Hello@
+DIM lam AS VARIANT = LAMBDA x -> x * 10
 
 DIM start AS INTEGER = 1
 DIM cells AS ARRAY = [1, 5, 9]
@@ -169,7 +169,7 @@ CATCH
     Raised("CallOne(g, box{""v""}) with the field 5 answers 12")
 ENDTRY
 
-FUNC UseGlobal(v)
+FUNC UseGlobal(v AS DOUBLE) AS DOUBLE
     RETURN CallOne(g, v)
 ENDFUNC
 TRY

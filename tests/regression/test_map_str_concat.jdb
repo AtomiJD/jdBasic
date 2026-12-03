@@ -1,7 +1,7 @@
 ' Repro: NPC sprite path - asset_path$ + data{"sprite"}
 ' Native must concat the dynamic-tagged string correctly.
 
-DIM data = {}
+DIM data AS MAP = {}
 data{"sprite"} = "moehrchen.png"
 data{"name"} = "Möhrchen"
 data{"x"} = 100

@@ -60,7 +60,7 @@ SUB CheckTable(grid AS ARRAY, rows AS INTEGER, cols AS INTEGER, fill AS INTEGER,
     ENDIF
 ENDSUB
 
-FUNC Pick(idx AS INTEGER)
+FUNC Pick(idx AS INTEGER) AS DOUBLE
     DIM pool AS ARRAY = [3, 5, 2]
     RETURN pool[idx]
 ENDFUNC
@@ -88,18 +88,18 @@ lit_cells[2].hp = 12
 lit_cells[2].title = "last"
 Check(lit_cells[2].hp = 12 AND lit_cells[2].title = "last", "literal size, DIM cells[3] AS Tile: fields of the last cell are writable and readable")
 
-DIM once = sizes[1]
+DIM once AS DOUBLE = sizes[1]
 DIM once_z[once]
 CheckVector(once_z, 5, "DIM k = sizes[1] assigned once, DIM z[k]")
 CheckFilled(ZEROS([once]), 5, 0, "DIM k = sizes[1] assigned once, ZEROS([k])")
 
-DIM relit = sizes[1]
+DIM relit AS DOUBLE = sizes[1]
 relit = 4
 DIM relit_z[relit]
 CheckVector(relit_z, 4, "k = 4 after a first value from a cell, DIM z[k]")
 CheckFilled(ONES([relit]), 4, 1, "k = 4 after a first value from a cell, ONES([k])")
 
-DIM relen = sizes[1]
+DIM relen AS DOUBLE = sizes[1]
 relen = LEN(three)
 DIM relen_z[relen]
 CheckVector(relen_z, 3, "k = LEN(a) after a first value from a cell, DIM z[k]")
@@ -108,7 +108,7 @@ CheckGrid(relen_g, 2, 3, "k = LEN(a) after a first value from a cell, DIM g[2, k
 CheckFilled(ZEROS([relen]), 3, 0, "k = LEN(a) after a first value from a cell, ZEROS([k])")
 CheckTable(ONES([2, relen]), 2, 3, 1, "k = LEN(a) after a first value from a cell, ONES([2, k])")
 
-SUB UntypedSize(n)
+SUB UntypedSize(n AS DOUBLE)
     DIM d[n]
     CheckVector(d, 3, "untyped parameter as size, DIM d[n]")
     CheckFilled(ZEROS([n]), 3, 0, "untyped parameter as size, ZEROS([n])")
@@ -135,7 +135,7 @@ DIM cell_z[sizes[0]]
 CheckVector(cell_z, 3, "array cell as size, DIM z[sizes[0]]")
 CheckFilled(ONES([sizes[0]]), 3, 1, "array cell as size, ONES([sizes[0]])")
 
-DIM other = sizes[1]
+DIM other AS DOUBLE = sizes[1]
 other = sizes[0]
 CheckFilled(IOTA(other, 0), 3, 1, "IOTA(k, 0) of 3 holds 0, 1, 2")
 Check(LEN(SPACE$(other)) = 3, "SPACE$(k) gives k blanks")
@@ -145,7 +145,7 @@ Check(three[other - 1] = 30, "x[k - 1] reads the last element")
 
 ' ---------------- k = sizes[1] followed by k = sizes[0] ----------------
 
-DIM k = sizes[1]
+DIM k AS DOUBLE = sizes[1]
 k = sizes[0]
 Check(k = 3, "k assigned from sizes[0] is 3")
 
@@ -238,7 +238,7 @@ ENDTRY
 ' ---------------- one element ----------------
 
 DIM single_sizes AS ARRAY = [1]
-DIM u = sizes[1]
+DIM u AS DOUBLE = sizes[1]
 u = single_sizes[0]
 
 TRY
@@ -255,7 +255,7 @@ ENDTRY
 ' ---------------- c = sizes[i] inside a FOR loop ----------------
 
 DIM steps AS ARRAY = [3, 1, 2]
-DIM c = 0
+DIM c AS DOUBLE = 0
 DIM i AS INTEGER
 
 FOR i = 0 TO LEN(steps) - 1
@@ -275,7 +275,7 @@ NEXT i
 
 ' ---------------- FOR EACH ----------------
 
-DIM n = 0
+DIM n AS INTEGER = 0
 DIM seen AS INTEGER = 0
 
 FOR EACH n IN steps
@@ -295,7 +295,7 @@ Check(seen = 3, "FOR EACH walks all three sizes")
 
 ' ---------------- other sources of a runtime-kind number ----------------
 
-DIM m = sizes[1]
+DIM m AS DOUBLE = sizes[1]
 m = cfg{"n"}
 TRY
     DIM m_z[m]
@@ -305,7 +305,7 @@ CATCH
     Check(FALSE, "k assigned from a map field as size raises no error")
 ENDTRY
 
-DIM r = sizes[1]
+DIM r AS DOUBLE = sizes[1]
 r = Pick(0)
 TRY
     DIM r_z[r]
@@ -318,7 +318,7 @@ ENDTRY
 ' ---------------- local inside a SUB with an AS ARRAY parameter ----------------
 
 SUB LocalFromCells(dims AS ARRAY)
-    DIM loc = dims[1]
+    DIM loc AS DOUBLE = dims[1]
     loc = dims[0]
     TRY
         DIM s_z[loc]
@@ -339,7 +339,7 @@ SUB LocalFromCells(dims AS ARRAY)
         Check(FALSE, "local in a SUB assigned from a cell: as size raises no error")
     ENDTRY
 
-    DIM cnt = 0
+    DIM cnt AS DOUBLE = 0
     DIM j AS INTEGER
     FOR j = 0 TO LEN(dims) - 1
         cnt = dims[j]
@@ -352,7 +352,7 @@ SUB LocalFromCells(dims AS ARRAY)
         ENDTRY
     NEXT j
 
-    DIM each_n = 0
+    DIM each_n AS INTEGER = 0
     DIM at AS INTEGER = 0
     FOR EACH each_n IN dims
         TRY
@@ -368,7 +368,7 @@ ENDSUB
 LocalFromCells(sizes)
 
 FUNC BuiltInFunc(dims AS ARRAY) AS INTEGER
-    DIM w = dims[1]
+    DIM w AS DOUBLE = dims[1]
     w = dims[0]
     DIM fn_z[w]
     DIM fn_o AS ARRAY = ONES([w, 2])
@@ -385,7 +385,7 @@ ENDTRY
 ' ---------------- a fraction is truncated ----------------
 
 DIM fractions AS ARRAY = [3.7, 2.9]
-DIM q = fractions[0]
+DIM q AS DOUBLE = fractions[0]
 q = fractions[1]
 
 TRY
@@ -410,7 +410,7 @@ ENDTRY
 
 ' ---------------- integer kind and double kind in one runtime variable ----------------
 
-DIM both = sizes[1]
+DIM both AS DOUBLE = sizes[1]
 both = CountOf(three)
 
 TRY
@@ -438,7 +438,7 @@ SUB CheckTiles(tiles AS ARRAY, want AS INTEGER, label$)
     Check(LEN(tiles) = want, label$ + ": has " + STR$(want) + " cells")
 ENDSUB
 
-DIM ik = sizes[1]
+DIM ik AS DOUBLE = sizes[1]
 ik = CountOf(three)
 TRY
     DIM i_cells[ik] AS Tile
@@ -449,7 +449,7 @@ CATCH
     Check(FALSE, "integer-kind runtime value, DIM cells[k] AS Tile raises no error")
 ENDTRY
 
-DIM tk = sizes[1]
+DIM tk AS DOUBLE = sizes[1]
 tk = sizes[0]
 TRY
     DIM t_cells[tk] AS Tile
@@ -471,7 +471,7 @@ CATCH
 ENDTRY
 
 SUB LocalTiles(dims AS ARRAY)
-    DIM loc = dims[1]
+    DIM loc AS DOUBLE = dims[1]
     loc = dims[0]
     TRY
         DIM st_cells[loc] AS Tile

@@ -5,10 +5,10 @@
 
 IMPORT CPU6502
 
-DIM tests_pass = 0
-DIM tests_fail = 0
+DIM tests_pass AS INTEGER = 0
+DIM tests_fail AS INTEGER = 0
 
-SUB ASSERT(cond, label$)
+SUB ASSERT(cond AS BOOLEAN, label$)
     IF cond THEN
         tests_pass = tests_pass + 1
         PRINT "  PASS  " + label$
@@ -18,7 +18,7 @@ SUB ASSERT(cond, label$)
     ENDIF
 ENDSUB
 
-SUB SETUP(prog_bytes, start_addr)
+SUB SETUP(prog_bytes AS ARRAY, start_addr AS DOUBLE)
     CPU6502.INIT()
     CPU6502.LOAD(start_addr, prog_bytes)
     CPU6502.SET_PC(start_addr)
@@ -29,10 +29,10 @@ CPU6502.INIT()
 ' ─── 1. LDA / STA / JMP ────────────────────────────────────────
 PRINT
 PRINT "── LDA / STA ──"
-DIM p1 = [ $A9, $42, $85, $10, $4C, $04, $02 ]
+DIM p1 AS ARRAY = [ $A9, $42, $85, $10, $4C, $04, $02 ]
 '           LDA #$42  STA $10  JMP $0204 (loop)
 SETUP(p1, $0200)
-DIM steps = CPU6502.RUN_UNTIL($0204, 100)
+DIM steps AS DOUBLE = CPU6502.RUN_UNTIL($0204, 100)
 ASSERT(CPU6502.GET_A() = $42, "A = $42 after LDA #$42")
 ASSERT(CPU6502.READ($10) = $42, "mem[$10] = $42 after STA $10")
 ASSERT(CPU6502.GET_PC() = $0204, "PC at JMP-self after 2 instructions")
@@ -46,7 +46,7 @@ PRINT "── INX / CPX / BNE loop ──"
 '   BNE :loop      D0 FB    (-5: back to INX)
 '   STX $20        86 20
 '   JMP self       4C 09 02
-DIM p2 = [ $A2, $00, $E8, $E0, $05, $D0, $FB, $86, $20, $4C, $09, $02 ]
+DIM p2 AS ARRAY = [ $A2, $00, $E8, $E0, $05, $D0, $FB, $86, $20, $4C, $09, $02 ]
 SETUP(p2, $0200)
 CPU6502.RUN_UNTIL($0209, 1000)
 ASSERT(CPU6502.GET_X() = 5, "X = 5 after looping")
@@ -61,8 +61,8 @@ PRINT "── JSR / RTS ──"
 '   $0205: JMP self      4C 05 02
 '   $0210: LDA #$AB      A9 AB
 '   $0212: RTS           60
-DIM p3 = [ $20, $10, $02, $85, $30, $4C, $05, $02 ]
-DIM sub3 = [ $A9, $AB, $60 ]
+DIM p3 AS ARRAY = [ $20, $10, $02, $85, $30, $4C, $05, $02 ]
+DIM sub3 AS ARRAY = [ $A9, $AB, $60 ]
 CPU6502.INIT()
 CPU6502.LOAD($0200, p3)
 CPU6502.LOAD($0210, sub3)
@@ -78,7 +78,7 @@ PRINT "── ADC (binary mode) ──"
 '   LDA #$F0     A9 F0
 '   ADC #$20     69 20         -> A = $10, C = 1, V = 0
 '   JMP self     4C 06 02
-DIM p4 = [ $18, $A9, $F0, $69, $20, $4C, $06, $02 ]
+DIM p4 AS ARRAY = [ $18, $A9, $F0, $69, $20, $4C, $06, $02 ]
 SETUP(p4, $0200)
 CPU6502.RUN_UNTIL($0206, 100)
 ASSERT(CPU6502.GET_A() = $10,                   "A = $10 ($F0 + $20)")
@@ -92,7 +92,7 @@ PRINT "── SBC (binary mode) ──"
 '   LDA #$50     A9 50
 '   SBC #$20     E9 20         -> A = $30, C = 1
 '   JMP self     4C 06 02
-DIM p5 = [ $38, $A9, $50, $E9, $20, $4C, $06, $02 ]
+DIM p5 AS ARRAY = [ $38, $A9, $50, $E9, $20, $4C, $06, $02 ]
 SETUP(p5, $0200)
 CPU6502.RUN_UNTIL($0206, 100)
 ASSERT(CPU6502.GET_A() = $30, "A = $30 ($50 - $20)")
@@ -111,7 +111,7 @@ PRINT "── PHA / PLA ──"
 '   PLA         68            -> A = $11
 '   STA $41     85 41
 '   JMP self    4C 0E 02
-DIM p6 = [ $A9, $11, $48, $A9, $22, $48, $A9, $00, $68, $85, $40, $68, $85, $41, $4C, $0E, $02 ]
+DIM p6 AS ARRAY = [ $A9, $11, $48, $A9, $22, $48, $A9, $00, $68, $85, $40, $68, $85, $41, $4C, $0E, $02 ]
 SETUP(p6, $0200)
 CPU6502.RUN_UNTIL($020E, 200)
 ASSERT(CPU6502.READ($40) = $22, "mem[$40] = $22 (stack LIFO)")
@@ -124,7 +124,7 @@ PRINT "── ASL / LSR ──"
 '   ASL A       0A      -> A = $02, C = 1
 '   LSR A       4A      -> A = $01, C = 0
 '   JMP self    4C 06 02
-DIM p7 = [ $A9, $81, $0A, $4A, $4C, $06, $02 ]
+DIM p7 AS ARRAY = [ $A9, $81, $0A, $4A, $4C, $06, $02 ]
 SETUP(p7, $0200)
 CPU6502.RUN_UNTIL($0206, 100)
 ASSERT(CPU6502.GET_A() = 1, "A = 1 after ASL/LSR round trip")
@@ -158,7 +158,7 @@ PRINT "── CMP / BEQ ──"
 '   $0208: EA           NOP
 '   $0209: 85 50        STA $50
 '   $020B: 4C 0B 02     JMP self
-DIM p8 = [ $A9, $42, $C9, $42, $F0, $03, $A9, $00, $EA, $85, $50, $4C, $0B, $02 ]
+DIM p8 AS ARRAY = [ $A9, $42, $C9, $42, $F0, $03, $A9, $00, $EA, $85, $50, $4C, $0B, $02 ]
 SETUP(p8, $0200)
 CPU6502.RUN_UNTIL($020B, 100)
 ASSERT(CPU6502.READ($50) = $42, "BEQ taken kept A=$42 in mem[$50]")
@@ -174,7 +174,7 @@ CPU6502.WRITE($32, $33)
 '   LDA $30,X   B5 30        -> A = $33
 '   STA $60     85 60
 '   JMP self    4C 06 02
-DIM p9 = [ $A2, $02, $B5, $30, $85, $60, $4C, $06, $02 ]
+DIM p9 AS ARRAY = [ $A2, $02, $B5, $30, $85, $60, $4C, $06, $02 ]
 CPU6502.LOAD($0200, p9)
 CPU6502.SET_PC($0200)
 CPU6502.RUN_UNTIL($0206, 100)
@@ -190,7 +190,7 @@ PRINT "── ADC decimal mode ──"
 '   ADC #$01    69 01      -> A = $10 (BCD)
 '   CLD         D8
 '   JMP self    4C 08 02
-DIM p10 = [ $F8, $18, $A9, $09, $69, $01, $D8, $4C, $08, $02 ]
+DIM p10 AS ARRAY = [ $F8, $18, $A9, $09, $69, $01, $D8, $4C, $08, $02 ]
 SETUP(p10, $0200)
 CPU6502.RUN_UNTIL($0208, 100)
 ASSERT(CPU6502.GET_A() = $10, "BCD: 09 + 01 = 10 (decimal)")

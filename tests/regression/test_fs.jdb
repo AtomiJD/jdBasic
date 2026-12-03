@@ -1,13 +1,13 @@
 ' ── DIR$ (simple) ──────────────────────────────────
 PRINT "=== DIR$ ==="
-DIM files = FILE.LIST("*.jdb")
+DIM files AS ARRAY = FILE.LIST("*.jdb")
 PRINT "JDB files: "; LEN(files)
 PRINT "First 3: "; TAKE(3, files)
 
 ' ── DIR$ (extended) ───────────────────────────────
 PRINT ""
 PRINT "=== DIR$ extended ==="
-DIM info = FILE.LIST("*.jdb", TRUE)
+DIM info AS ARRAY = FILE.LIST("*.jdb", TRUE)
 PRINT "Columns: name, size, type, date, attr"
 FOR I = 0 TO 2
     PRINT info[I]
@@ -33,7 +33,7 @@ CD ".."
 PRINT "Back: "; PWD()
 
 ' Clean up test dir
-DIM r = OS.EXEC("rmdir __test_dir__")
+DIM r AS MAP = OS.EXEC("rmdir __test_dir__")
 
 ' ── PATH functions ────────────────────────────────
 PRINT ""

@@ -1,14 +1,14 @@
 ' Test reactive cache: no re-evaluation when value unchanged
-DIM COUNTER = 0
+DIM COUNTER AS INTEGER = 0
 
-FUNC Spy(x)
+FUNC Spy(x AS DOUBLE) AS DOUBLE
     COUNTER = COUNTER + 1
     PRINT "  Spy called (#"; COUNTER; "), x="; x
     RETURN x * 10
 ENDFUNC
 
-DIM A = 0
-DIM B = 0
+DIM A AS INTEGER = 0
+DIM B AS INTEGER = 0
 B -> Spy(A)
 
 PRINT "Set A = 5:"

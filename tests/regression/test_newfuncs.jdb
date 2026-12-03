@@ -32,7 +32,7 @@ PRINT "REGEX_REPLACE$: "; REGEX_REPLACE$("Hello World", "[aeiou]", "*")
 ' ══ 3. Statistics ═════════════════════════════════
 PRINT ""
 PRINT "=== Statistics ==="
-DIM data = [2, 4, 4, 4, 5, 5, 7, 9]
+DIM data AS ARRAY = [2, 4, 4, 4, 5, 5, 7, 9]
 PRINT "data = "; data
 PRINT "MEAN = "; MEAN(data)
 PRINT "MEDIAN = "; MEDIAN(data)
@@ -70,7 +70,7 @@ PRINT "ISNONE(0) = "; ISNONE(0)
 ' ══ 8. DateTime ══════════════════════════════════
 PRINT ""
 PRINT "=== DateTime ==="
-DIM N = NOW()
+DIM N AS DATE = NOW()
 PRINT "YEAR = "; YEAR(N)
 PRINT "MONTH = "; MONTH(N)
 PRINT "DAY = "; DAY(N)

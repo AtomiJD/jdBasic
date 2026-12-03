@@ -5,30 +5,30 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
     ENDIF
 ENDSUB
 
-FUNC Dbl(m AS ARRAY)
+FUNC Dbl(m AS ARRAY) AS ARRAY
     RETURN m * 2
 ENDFUNC
 
-FUNC Clipped(m AS ARRAY)
+FUNC Clipped(m AS ARRAY) AS ARRAY
     RETURN CLAMP(m, -1, 1)
 ENDFUNC
 
-FUNC Neg(m AS ARRAY)
+FUNC Neg(m AS ARRAY) AS ARRAY
     RETURN -m
 ENDFUNC
 
-FUNC Holds(m AS ARRAY, x)
+FUNC Holds(m AS ARRAY, x AS DOUBLE) AS BOOLEAN
     RETURN x IN m
 ENDFUNC
 
-FUNC Both(m AS ARRAY, x)
+FUNC Both(m AS ARRAY, x AS DOUBLE) AS BOOLEAN
     RETURN LEN(m) > 0 ANDALSO x IN m
 ENDFUNC
 

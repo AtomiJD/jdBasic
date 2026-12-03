@@ -155,6 +155,8 @@ public:
     std::unordered_set<LLVMValueRef> global_closures;
     // The INDEX expression whose escaping answer codegen_expr is pinning.
     const Expr* m_index_pinning = nullptr;
+    // The read of an AS DATE parameter being turned into its date.
+    const Expr* m_date_param_read = nullptr;
 
     // Transient: when set to 0/1/2, an INDEX leaf on a Map (native tag=4 or
     // VM handle tag=6) picks the matching get_* runtime function so the
@@ -992,6 +994,9 @@ private:
     // The container an f64- or i64-carried value names when it is indexed:
     // pointer bits as the pointer, a number as the interpreter's error.
     LLVMValueRef index_base_ptr(const TypedValue& tv);
+    // A native array gathered at positions that are a VM array (a JSON
+    // answer held AS ARRAY): the positions become a native array first.
+    LLVMValueRef gather_at_vm_positions(LLVMValueRef arr_ptr, LLVMValueRef idx_handle);
 
     // Turn a runtime-tagged value into a string pointer, so a slot declared
     // AS STRING keeps its type instead of being retagged by the assignment.

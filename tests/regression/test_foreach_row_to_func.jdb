@@ -4,7 +4,7 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -12,13 +12,13 @@ SUB Check(ok, what$)
 ENDSUB
 
 DIM Q$ = CHR$(34)
-DIM holder = NONE
+DIM holder AS VARIANT = NONE
 
-FUNC Head$(row)
+FUNC Head$(row AS ARRAY)
     RETURN "" + row[0]
 ENDFUNC
 
-FUNC Width(row)
+FUNC Width(row AS ARRAY) AS INTEGER
     RETURN LEN(row)
 ENDFUNC
 
@@ -30,15 +30,15 @@ FUNC Heads$(k$)
     RETURN out$
 ENDFUNC
 
-FUNC RowCount(k$)
+FUNC RowCount(k$) AS INTEGER
     IF TYPEOF(holder) = "OBJECT" ANDALSO MAP.EXISTS(holder, k$) THEN
-        DIM rows = holder{k$}
+        DIM rows AS ARRAY = holder{k$}
         RETURN LEN(rows)
     ENDIF
     RETURN -1
 ENDFUNC
 
-DIM cards = JSON.PARSE("[[" + Q$ + "DISC" + Q$ + ", 3], [" + Q$ + "BAR" + Q$ + ", 4, 5]]")
+DIM cards AS ARRAY = JSON.PARSE("[[" + Q$ + "DISC" + Q$ + ", 3], [" + Q$ + "BAR" + Q$ + ", 4, 5]]")
 DIM seen$ = ""
 DIM widths AS DOUBLE = 0
 FOR EACH row IN cards

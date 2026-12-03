@@ -39,88 +39,88 @@ EXPORT CONST FLAG_V = $40
 EXPORT CONST FLAG_N = $80
 
 ' ─── Address modes ─────────────────────────────────────────────
-DIM AM_IMP = 1
-DIM AM_ACC = 2
-DIM AM_IMM = 3
-DIM AM_ZP  = 4
-DIM AM_ZPX = 5
-DIM AM_ZPY = 6
-DIM AM_ABS = 7
-DIM AM_ABX = 8
-DIM AM_ABY = 9
-DIM AM_IND = 10
-DIM AM_INX = 11
-DIM AM_INY = 12
-DIM AM_REL = 13
+DIM AM_IMP AS INTEGER = 1
+DIM AM_ACC AS INTEGER = 2
+DIM AM_IMM AS INTEGER = 3
+DIM AM_ZP AS INTEGER  = 4
+DIM AM_ZPX AS INTEGER = 5
+DIM AM_ZPY AS INTEGER = 6
+DIM AM_ABS AS INTEGER = 7
+DIM AM_ABX AS INTEGER = 8
+DIM AM_ABY AS INTEGER = 9
+DIM AM_IND AS INTEGER = 10
+DIM AM_INX AS INTEGER = 11
+DIM AM_INY AS INTEGER = 12
+DIM AM_REL AS INTEGER = 13
 
 ' ─── Operation codes ───────────────────────────────────────────
 ' One per mnemonic. The SWITCH in execute() dispatches on these.
-DIM OP_NIL = 0
-DIM OP_LDA = 1
-DIM OP_LDX = 2
-DIM OP_LDY = 3
-DIM OP_STA = 4
-DIM OP_STX = 5
-DIM OP_STY = 6
-DIM OP_TAX = 7
-DIM OP_TAY = 8
-DIM OP_TXA = 9
-DIM OP_TYA = 10
-DIM OP_TSX = 11
-DIM OP_TXS = 12
-DIM OP_PHA = 13
-DIM OP_PLA = 14
-DIM OP_PHP = 15
-DIM OP_PLP = 16
-DIM OP_AND = 17
-DIM OP_ORA = 18
-DIM OP_EOR = 19
-DIM OP_ADC = 20
-DIM OP_SBC = 21
-DIM OP_CMP = 22
-DIM OP_CPX = 23
-DIM OP_CPY = 24
-DIM OP_INC = 25
-DIM OP_DEC = 26
-DIM OP_INX = 27
-DIM OP_DEX = 28
-DIM OP_INY = 29
-DIM OP_DEY = 30
-DIM OP_ASL = 31
-DIM OP_LSR = 32
-DIM OP_ROL = 33
-DIM OP_ROR = 34
-DIM OP_JMP = 35
-DIM OP_JSR = 36
-DIM OP_RTS = 37
-DIM OP_BCC = 38
-DIM OP_BCS = 39
-DIM OP_BEQ = 40
-DIM OP_BNE = 41
-DIM OP_BMI = 42
-DIM OP_BPL = 43
-DIM OP_BVC = 44
-DIM OP_BVS = 45
-DIM OP_CLC = 46
-DIM OP_SEC = 47
-DIM OP_CLI = 48
-DIM OP_SEI = 49
-DIM OP_CLD = 50
-DIM OP_SED = 51
-DIM OP_CLV = 52
-DIM OP_NOP = 53
-DIM OP_BRK = 54
-DIM OP_RTI = 55
-DIM OP_BIT = 56
+DIM OP_NIL AS INTEGER = 0
+DIM OP_LDA AS INTEGER = 1
+DIM OP_LDX AS INTEGER = 2
+DIM OP_LDY AS INTEGER = 3
+DIM OP_STA AS INTEGER = 4
+DIM OP_STX AS INTEGER = 5
+DIM OP_STY AS INTEGER = 6
+DIM OP_TAX AS INTEGER = 7
+DIM OP_TAY AS INTEGER = 8
+DIM OP_TXA AS INTEGER = 9
+DIM OP_TYA AS INTEGER = 10
+DIM OP_TSX AS INTEGER = 11
+DIM OP_TXS AS INTEGER = 12
+DIM OP_PHA AS INTEGER = 13
+DIM OP_PLA AS INTEGER = 14
+DIM OP_PHP AS INTEGER = 15
+DIM OP_PLP AS INTEGER = 16
+DIM OP_AND AS INTEGER = 17
+DIM OP_ORA AS INTEGER = 18
+DIM OP_EOR AS INTEGER = 19
+DIM OP_ADC AS INTEGER = 20
+DIM OP_SBC AS INTEGER = 21
+DIM OP_CMP AS INTEGER = 22
+DIM OP_CPX AS INTEGER = 23
+DIM OP_CPY AS INTEGER = 24
+DIM OP_INC AS INTEGER = 25
+DIM OP_DEC AS INTEGER = 26
+DIM OP_INX AS INTEGER = 27
+DIM OP_DEX AS INTEGER = 28
+DIM OP_INY AS INTEGER = 29
+DIM OP_DEY AS INTEGER = 30
+DIM OP_ASL AS INTEGER = 31
+DIM OP_LSR AS INTEGER = 32
+DIM OP_ROL AS INTEGER = 33
+DIM OP_ROR AS INTEGER = 34
+DIM OP_JMP AS INTEGER = 35
+DIM OP_JSR AS INTEGER = 36
+DIM OP_RTS AS INTEGER = 37
+DIM OP_BCC AS INTEGER = 38
+DIM OP_BCS AS INTEGER = 39
+DIM OP_BEQ AS INTEGER = 40
+DIM OP_BNE AS INTEGER = 41
+DIM OP_BMI AS INTEGER = 42
+DIM OP_BPL AS INTEGER = 43
+DIM OP_BVC AS INTEGER = 44
+DIM OP_BVS AS INTEGER = 45
+DIM OP_CLC AS INTEGER = 46
+DIM OP_SEC AS INTEGER = 47
+DIM OP_CLI AS INTEGER = 48
+DIM OP_SEI AS INTEGER = 49
+DIM OP_CLD AS INTEGER = 50
+DIM OP_SED AS INTEGER = 51
+DIM OP_CLV AS INTEGER = 52
+DIM OP_NOP AS INTEGER = 53
+DIM OP_BRK AS INTEGER = 54
+DIM OP_RTI AS INTEGER = 55
+DIM OP_BIT AS INTEGER = 56
 
 ' ─── State ─────────────────────────────────────────────────────
-DIM cpu_a = 0
-DIM cpu_x = 0
-DIM cpu_y = 0
-DIM cpu_sp = $FD
-DIM cpu_pc = 0
-DIM cpu_p = $24
-DIM cpu_cycles = 0
+DIM cpu_a AS INTEGER = 0
+DIM cpu_x AS INTEGER = 0
+DIM cpu_y AS INTEGER = 0
+DIM cpu_sp AS INTEGER = $FD
+DIM cpu_pc AS INTEGER = 0
+DIM cpu_p AS INTEGER = $24
+DIM cpu_cycles AS INTEGER = 0
 
 ' Memory + dispatch tables. Sized at module load — the FORs in INIT()
 ' just zero-fill them so they can be re-INITed without losing the type.
@@ -128,7 +128,7 @@ DIM mem[65536]
 DIM op_tbl[256]
 DIM am_tbl[256]
 DIM cyc_tbl[256]
-DIM tables_ready = 0
+DIM tables_ready AS INTEGER = 0
 
 ' I/O hook system. The CPU only knows an address range; when a read
 ' or write inside that range happens, it calls a host-provided FUNC
@@ -144,9 +144,9 @@ DIM tables_ready = 0
 ' the linker as an undefined function and the EXE crashes the moment
 ' the CPU touches a soft switch. Name-based dispatch goes through
 ' the VM/runtime's call-by-name path and works in both modes.
-DIM io_handlers_set = 0
-DIM io_min = 0
-DIM io_max = -1
+DIM io_handlers_set AS INTEGER = 0
+DIM io_min AS INTEGER = 0
+DIM io_max AS INTEGER = -1
 
 ' PC-hook system. SET_PC_HOOK installs a funcref that fires *instead
 ' of* the instruction at `addr` — used to short-circuit slow ROM
@@ -167,7 +167,7 @@ EXPORT SUB INIT()
     ' Don't re-DIM the module-level arrays — under native codegen that
     ' creates locals that shadow the module state, leaving WRITE/RESET
     ' touching a fresh empty array. Just zero-fill in place.
-    DIM i
+    DIM i AS INTEGER
     FOR i = 0 TO 65535
         mem[i] = 0
     NEXT i
@@ -197,7 +197,7 @@ EXPORT SUB RESET()
     cpu_cycles = 0
 ENDSUB
 
-EXPORT FUNC READ(addr)
+EXPORT FUNC READ(addr AS INTEGER) AS INTEGER
     addr = addr BAND $FFFF
     IF io_handlers_set = 1 AND addr >= io_min AND addr <= io_max THEN
         RETURN IO_READ(addr)
@@ -205,7 +205,7 @@ EXPORT FUNC READ(addr)
     RETURN mem[addr]
 ENDFUNC
 
-EXPORT SUB WRITE(addr, val)
+EXPORT SUB WRITE(addr AS INTEGER, val AS INTEGER)
     addr = addr BAND $FFFF
     val = val BAND $FF
     IF io_handlers_set = 1 AND addr >= io_min AND addr <= io_max THEN
@@ -219,7 +219,7 @@ ENDSUB
 ' IO_READ / IO_WRITE callbacks. The host (or its platform module)
 ' must define those two as ordinary global FUNCs/SUBs before any
 ' RUN/STEP_ONE that touches the configured range.
-EXPORT SUB ENABLE_IO_HOOKS(min_addr, max_addr)
+EXPORT SUB ENABLE_IO_HOOKS(min_addr AS INTEGER, max_addr AS INTEGER)
     io_min = min_addr BAND $FFFF
     io_max = max_addr BAND $FFFF
     io_handlers_set = 1
@@ -233,17 +233,17 @@ ENDSUB
 ' at `addr`. The CPU emulates RTS after the hook returns, so the
 ' caller of the hooked routine resumes normally. Use cases: ROM
 ' patches for fast Cassette I/O, slow boot-time waits, etc.
-EXPORT SUB SET_PC_HOOK(addr, hook_fn)
+EXPORT SUB SET_PC_HOOK(addr AS INTEGER, hook_fn AS VARIANT)
     pc_hook_table[addr BAND $FFFF] = hook_fn
 ENDSUB
 
-EXPORT SUB CLEAR_PC_HOOK(addr)
+EXPORT SUB CLEAR_PC_HOOK(addr AS INTEGER)
     pc_hook_table[addr BAND $FFFF] = 0
 ENDSUB
 
 ' Diagnostic: returns the stored funcref for `addr` (0 if none).
-EXPORT FUNC GET_PC_HOOK(addr)
-    DIM v = pc_hook_table[addr BAND $FFFF]
+EXPORT FUNC GET_PC_HOOK(addr AS INTEGER) AS VARIANT
+    DIM v AS VARIANT = pc_hook_table[addr BAND $FFFF]
     IF TYPEOF(v) = "STRING" THEN RETURN v
     RETURN 0
 ENDFUNC
@@ -251,7 +251,7 @@ ENDFUNC
 ' Internal bus helpers — the operation execute() body uses these so
 ' that LDA/STA/etc. honour the platform hooks. Address-mode decoding
 ' (resolve_addr) reads code bytes and stays on plain mem[].
-FUNC bus_read(addr)
+FUNC bus_read(addr AS INTEGER) AS INTEGER
     addr = addr BAND $FFFF
     IF io_handlers_set = 1 AND addr >= io_min AND addr <= io_max THEN
         RETURN IO_READ(addr)
@@ -259,7 +259,7 @@ FUNC bus_read(addr)
     RETURN mem[addr]
 ENDFUNC
 
-SUB bus_write(addr, val)
+SUB bus_write(addr AS INTEGER, val AS INTEGER)
     addr = addr BAND $FFFF
     val = val BAND $FF
     IF io_handlers_set = 1 AND addr >= io_min AND addr <= io_max THEN
@@ -269,48 +269,48 @@ SUB bus_write(addr, val)
     ENDIF
 ENDSUB
 
-EXPORT SUB LOAD(start_addr, bytes_arr)
-    DIM i
+EXPORT SUB LOAD(start_addr AS INTEGER, bytes_arr AS ARRAY)
+    DIM i AS INTEGER
     FOR i = 0 TO LEN(bytes_arr) - 1
         mem[(start_addr + i) BAND $FFFF] = bytes_arr[i] BAND $FF
     NEXT i
 ENDSUB
 
-EXPORT SUB SET_PC(addr)
+EXPORT SUB SET_PC(addr AS INTEGER)
     cpu_pc = addr BAND $FFFF
 ENDSUB
 
-EXPORT FUNC GET_A()  : RETURN cpu_a  : ENDFUNC
-EXPORT FUNC GET_X()  : RETURN cpu_x  : ENDFUNC
-EXPORT FUNC GET_Y()  : RETURN cpu_y  : ENDFUNC
-EXPORT FUNC GET_SP() : RETURN cpu_sp : ENDFUNC
-EXPORT FUNC GET_PC() : RETURN cpu_pc : ENDFUNC
-EXPORT FUNC GET_P()  : RETURN cpu_p  : ENDFUNC
-EXPORT FUNC GET_CYCLES() : RETURN cpu_cycles : ENDFUNC
+EXPORT FUNC GET_A() AS INTEGER  : RETURN cpu_a  : ENDFUNC
+EXPORT FUNC GET_X() AS INTEGER  : RETURN cpu_x  : ENDFUNC
+EXPORT FUNC GET_Y() AS INTEGER  : RETURN cpu_y  : ENDFUNC
+EXPORT FUNC GET_SP() AS INTEGER : RETURN cpu_sp : ENDFUNC
+EXPORT FUNC GET_PC() AS INTEGER : RETURN cpu_pc : ENDFUNC
+EXPORT FUNC GET_P() AS INTEGER  : RETURN cpu_p  : ENDFUNC
+EXPORT FUNC GET_CYCLES() AS INTEGER : RETURN cpu_cycles : ENDFUNC
 
-EXPORT FUNC GET_FLAG(flag)
+EXPORT FUNC GET_FLAG(flag AS INTEGER) AS INTEGER
     IF (cpu_p BAND flag) <> 0 THEN RETURN 1
     RETURN 0
 ENDFUNC
 
 ' Step one instruction. Returns cycles consumed.
 ' (Named TICK because STEP is a reserved keyword in jdBasic FOR loops.)
-EXPORT FUNC STEP_ONE()
-    DIM op = mem[cpu_pc]
-    DIM opcode = op_tbl[op]
-    DIM amode = am_tbl[op]
-    DIM ncyc = cyc_tbl[op]
+EXPORT FUNC STEP_ONE() AS INTEGER
+    DIM op AS INTEGER = mem[cpu_pc]
+    DIM opcode AS INTEGER = op_tbl[op]
+    DIM amode AS INTEGER = am_tbl[op]
+    DIM ncyc AS INTEGER = cyc_tbl[op]
     cpu_pc = (cpu_pc + 1) BAND $FFFF
-    DIM addr = resolve_addr(amode)
+    DIM addr AS INTEGER = resolve_addr(amode)
     execute(opcode, amode, addr)
     cpu_cycles = cpu_cycles + ncyc
     RETURN ncyc
 ENDFUNC
 
 ' Run until cumulative cycles >= budget. Returns total cycles consumed.
-EXPORT FUNC RUN(max_cycles)
-    DIM start = cpu_cycles
-    DIM hk
+EXPORT FUNC RUN(max_cycles AS INTEGER) AS INTEGER
+    DIM start AS INTEGER = cpu_cycles
+    DIM hk AS VARIANT
     DO WHILE (cpu_cycles - start) < max_cycles
         hk = pc_hook_table[cpu_pc]
         ' Type-check the slot: empty slots stay NONE (or 0 after a
@@ -330,8 +330,8 @@ ENDFUNC
 
 ' Run until PC reaches a target address (e.g. test scaffolding can BRK
 ' or JMP-to-self at the end of a program).
-EXPORT FUNC RUN_UNTIL(target_pc, max_steps)
-    DIM steps = 0
+EXPORT FUNC RUN_UNTIL(target_pc AS INTEGER, max_steps AS INTEGER) AS INTEGER
+    DIM steps AS INTEGER = 0
     DO WHILE cpu_pc <> target_pc AND steps < max_steps
         STEP_ONE()
         steps = steps + 1
@@ -341,14 +341,14 @@ ENDFUNC
 
 ' ─── Internal: address-mode resolution ─────────────────────────
 
-FUNC resolve_addr(am)
-    DIM addr
-    DIM lo
-    DIM hi
-    DIM zp
-    DIM ptr
-    DIM ptr_hi
-    DIM offset
+FUNC resolve_addr(am AS INTEGER) AS INTEGER
+    DIM addr AS INTEGER
+    DIM lo AS INTEGER
+    DIM hi AS INTEGER
+    DIM zp AS INTEGER
+    DIM ptr AS INTEGER
+    DIM ptr_hi AS INTEGER
+    DIM offset AS INTEGER
 
     SWITCH am
         CASE AM_IMP, AM_ACC
@@ -418,7 +418,7 @@ ENDFUNC
 
 ' ─── Internal: flag helpers ────────────────────────────────────
 
-SUB set_flag(flag, set_it)
+SUB set_flag(flag AS INTEGER, set_it AS INTEGER)
     IF set_it THEN
         cpu_p = (cpu_p BOR flag) BAND $FF
     ELSE
@@ -426,7 +426,7 @@ SUB set_flag(flag, set_it)
     ENDIF
 ENDSUB
 
-SUB set_nz(val)
+SUB set_nz(val AS INTEGER)
     val = val BAND $FF
     IF val = 0 THEN
         cpu_p = (cpu_p BOR FLAG_Z) BAND $FF
@@ -441,30 +441,30 @@ SUB set_nz(val)
 ENDSUB
 
 ' Push/pop on the page-1 stack ($0100 + SP).
-SUB push8(val)
+SUB push8(val AS INTEGER)
     mem[$0100 + cpu_sp] = val BAND $FF
     cpu_sp = (cpu_sp - 1) BAND $FF
 ENDSUB
 
-FUNC pop8()
+FUNC pop8() AS INTEGER
     cpu_sp = (cpu_sp + 1) BAND $FF
     RETURN mem[$0100 + cpu_sp]
 ENDFUNC
 
-SUB push16(val)
+SUB push16(val AS INTEGER)
     push8((val SHR 8) BAND $FF)
     push8(val BAND $FF)
 ENDSUB
 
-FUNC pop16()
-    DIM lo = pop8()
-    DIM hi = pop8()
+FUNC pop16() AS INTEGER
+    DIM lo AS INTEGER = pop8()
+    DIM hi AS INTEGER = pop8()
     RETURN lo BOR (hi SHL 8)
 ENDFUNC
 
 ' Compare helper used by CMP / CPX / CPY.
-SUB cmp_set_flags(reg, val)
-    DIM r = (reg - val) BAND $1FF
+SUB cmp_set_flags(reg AS INTEGER, val AS INTEGER)
+    DIM r AS INTEGER = (reg - val) BAND $1FF
     IF reg >= val THEN
         cpu_p = (cpu_p BOR FLAG_C) BAND $FF
     ELSE
@@ -475,7 +475,7 @@ ENDSUB
 
 ' ─── Opcode table init ─────────────────────────────────────────
 
-SUB def_op(op, opcode, am, cycles)
+SUB def_op(op AS INTEGER, opcode AS INTEGER, am AS INTEGER, cycles AS INTEGER)
     op_tbl[op] = opcode
     am_tbl[op] = am
     cyc_tbl[op] = cycles
@@ -671,12 +671,12 @@ ENDSUB
 
 ' ─── Internal: dispatch ────────────────────────────────────────
 
-SUB execute(opcode, amode, addr)
-    DIM val
-    DIM r
-    DIM s
-    DIM c
-    DIM old_c
+SUB execute(opcode AS INTEGER, amode AS INTEGER, addr AS INTEGER)
+    DIM val AS INTEGER
+    DIM r AS INTEGER
+    DIM s AS INTEGER
+    DIM c AS INTEGER
+    DIM old_c AS INTEGER
 
     SWITCH opcode
         CASE OP_LDA

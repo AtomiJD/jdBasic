@@ -5,7 +5,7 @@
 ' lives inside a map answered nothing for the same family of reasons, and a
 ' chained write into an entry that does not exist was dropped in silence
 ' where the interpreter says so.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
 DIM h AS MAP
 DIM inner AS MAP
@@ -14,7 +14,7 @@ h{"parts"} = inner
 
 ' A write through an intermediate variable always worked; maps are
 ' references, so it shows up in h
-DIM p = h{"parts"}
+DIM p AS MAP = h{"parts"}
 p{"a"} = "neu"
 IF h{"parts"}{"a"} <> "neu" THEN
     bad = bad + 1
@@ -66,14 +66,14 @@ ENDIF
 DIM box AS MAP
 box{"rows"} = [10, 20, 30]
 box{"rows"}[1] = 99
-DIM rows = box{"rows"}
+DIM rows AS ARRAY = box{"rows"}
 IF rows[1] <> 99 ORELSE rows[0] <> 10 THEN
     bad = bad + 1
     PRINT "map of array: "; rows
 ENDIF
 
 ' An array of maps, written by key
-DIM cells = [{"k": 1}, {"k": 2}]
+DIM cells AS ARRAY = [{"k": 1}, {"k": 2}]
 cells[0]{"k"} = 7
 IF cells[0]{"k"} <> 7 ORELSE cells[1]{"k"} <> 2 THEN
     bad = bad + 1
@@ -81,7 +81,7 @@ IF cells[0]{"k"} <> 7 ORELSE cells[1]{"k"} <> 2 THEN
 ENDIF
 
 ' A plain two-level array is unaffected
-DIM grid = [[1, 2], [3, 4]]
+DIM grid AS ARRAY = [[1, 2], [3, 4]]
 grid[1][0] = 8
 IF grid[1][0] <> 8 ORELSE grid[0][1] <> 2 THEN
     bad = bad + 1
@@ -90,7 +90,7 @@ ENDIF
 
 ' A chained write into an entry that does not exist is an error, not a
 ' dropped write
-DIM caught = 0
+DIM caught AS INTEGER = 0
 TRY
     h{"nothing_here"}{"b"} = "x"
 CATCH

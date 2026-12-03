@@ -1,2 +1,2 @@
-DIM items = []
+DIM items AS ARRAY = []
 PRINT "len="; LEN(items)

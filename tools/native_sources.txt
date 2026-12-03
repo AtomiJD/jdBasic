@@ -24,9 +24,25 @@ jdb/demos/forms/jdpix/*.jdb
 # The two real programs the gate compiles and starts (Step 3).
 fluppi/rpg_demo.jdb
 jdb/emu/*.jdb
+# The modules rpg_demo imports.
+fluppi/rpg_types.jdb
+fluppi/rpg_dialog.jdb
+fluppi/rpg_music.jdb
+fluppi/rpg_inventory.jdb
+fluppi/rpg_quest.jdb
+fluppi/rpg_battle.jdb
+fluppi/rpg_party.jdb
+fluppi/rpg_combat.jdb
+fluppi/rpg_engine.jdb
 
 # The gate: the suites run on both backends.
 tests/gate/*.jdb
+
+# Tests that guard the compiled backend: parity compiles them. A file named
+# *_bad.jdb or *_invalid.jdb is a negative test that -c must refuse.
+tests/regression/*.jdb
+tests/native/*.jdb
+tests/strict/*.jdb
 
 # The VB6 pack's README shows "jdBasic.exe -c demos\tasklist.jdb".
 jdb/demos/forms/tasklist.jdb

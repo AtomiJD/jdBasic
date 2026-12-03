@@ -3,10 +3,10 @@
 ' name that is global only because a top-level loop or assignment made it
 ' stays the FUNC's own. Both backends alike.
 
-DIM passed = 0
-DIM failed = 0
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF ok THEN
         passed = passed + 1
     ELSE
@@ -15,12 +15,12 @@ SUB Check(ok, what$)
     ENDIF
 ENDSUB
 
-DIM item = "main"
-DIM n = 100
-DIM num_item = 0
+DIM item AS STRING = "main"
+DIM n AS INTEGER = 100
+DIM num_item AS INTEGER = 0
 DIM count_to AS INTEGER = 0
-DIM pos = 0
-DIM val_at = 0
+DIM pos AS INTEGER = 0
+DIM val_at AS INTEGER = 0
 DIM nl$ = CHR$(10)
 
 SUB EachNum()
@@ -43,26 +43,26 @@ SUB EachPair()
     NEXT
 ENDSUB
 
-FUNC OwnItem()
-    DIM item = "own"
+FUNC OwnItem() AS STRING
+    DIM item AS STRING = "own"
     FOR EACH item IN ["p", "q"]
     NEXT
     RETURN item
 ENDFUNC
 
-FUNC ParamItem(item)
+FUNC ParamItem(item AS STRING) AS STRING
     FOR EACH item IN ["r", "s"]
     NEXT
     RETURN item
 ENDFUNC
 
 ' What the global holds while the loop runs, as a FUNC called from the body
-FUNC SeenNum()
+FUNC SeenNum() AS DOUBLE
     RETURN num_item
 ENDFUNC
 
-FUNC SeenDuring()
-    DIM seen = 0.0
+FUNC SeenDuring() AS DOUBLE
+    DIM seen AS DOUBLE = 0.0
     FOR EACH num_item IN [5, 6]
         seen = seen * 10 + SeenNum()
     NEXT
@@ -92,8 +92,8 @@ Check(EVAL("lv_label$") = "z", "a typed text global")
 
 ' A counter of a top-level loop without DIM is no declared global: a FUNC
 ' called from inside that loop counts with its own.
-FUNC InnerSum(k)
-    DIM total = 0
+FUNC InnerSum(k AS DOUBLE) AS DOUBLE
+    DIM total AS DOUBLE = 0
     FOR i = 1 TO k
         total = total + i
     NEXT i
@@ -108,8 +108,8 @@ FUNC InnerEach$()
     RETURN s$
 ENDFUNC
 
-DIM outer_runs = 0
-DIM sums = ""
+DIM outer_runs AS INTEGER = 0
+DIM sums AS STRING = ""
 FOR i = 1 TO 3
     outer_runs = outer_runs + 1
     sums = sums + STR$(InnerSum(4)) + " "
@@ -117,7 +117,7 @@ NEXT i
 Check(outer_runs = 3, "a FUNC with FOR i does not touch the counter of the top-level loop")
 Check(sums = "10 10 10 ", "and counts on its own")
 
-DIM eaches = ""
+DIM eaches AS STRING = ""
 FOR EACH w IN ["a", "b"]
     eaches = eaches + w + InnerEach$()
 NEXT

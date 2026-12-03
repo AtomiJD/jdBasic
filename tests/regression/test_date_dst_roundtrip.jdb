@@ -1,8 +1,8 @@
 ' Every day of a year at four clock times reads back as written, and a
 ' day added to a midnight is the next midnight, in any time zone.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 DIM day$ = "2026-01-01"
-DIM k = 0
+DIM k AS INTEGER = 0
 FOR k = 1 TO 365
     DIM t$ = ""
     FOR EACH clock$ IN [" 00:00:00", " 01:30:00", " 12:00:00", " 23:30:00"]

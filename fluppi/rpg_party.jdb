@@ -10,10 +10,10 @@ EXPORT MODULE RPG_PARTY
 IMPORT RPG_DIALOG
 
 ' ── Party State ──────────────────────────────────────────────
-EXPORT DIM members = []       ' array of character MAPs
-EXPORT DIM member_count = 0
-EXPORT DIM char_db = {}       ' character definitions from JSON
-EXPORT DIM skill_db = {}      ' skill tree definitions from JSON
+EXPORT DIM members AS ARRAY = []       ' array of character MAPs
+EXPORT DIM member_count AS INTEGER = 0
+EXPORT DIM char_db AS MAP = {}       ' character definitions from JSON
+EXPORT DIM skill_db AS MAP = {}      ' skill tree definitions from JSON
 EXPORT DIM asset_path$ = ""
 
 ' ══════════════════════════════════════════════════════════════
@@ -33,7 +33,7 @@ ENDSUB
 ' ══════════════════════════════════════════════════════════════
 
 ' Add a character to the party by ID (e.g. "vally", "hasi")
-EXPORT FUNC ADD_MEMBER(char_id$)
+EXPORT FUNC ADD_MEMBER(char_id$) AS BOOLEAN
     IF NOT MAP.EXISTS(char_db, char_id$) THEN RETURN FALSE
     ' Check if already in party
     FOR i = 0 TO member_count - 1
@@ -74,13 +74,13 @@ EXPORT FUNC ADD_MEMBER(char_id$)
 ENDFUNC
 
 ' Get member by index
-EXPORT FUNC GET_MEMBER(idx)
+EXPORT FUNC GET_MEMBER(idx AS INTEGER) AS MAP
     IF idx < 0 OR idx >= member_count THEN RETURN {}
     RETURN members[idx]
 ENDFUNC
 
 ' Get member by ID
-EXPORT FUNC GET_BY_ID(char_id$)
+EXPORT FUNC GET_BY_ID(char_id$) AS VARIANT
     FOR i = 0 TO member_count - 1
         IF members[i]{"id"} = char_id$ THEN RETURN members[i]
     NEXT i
@@ -88,7 +88,7 @@ EXPORT FUNC GET_BY_ID(char_id$)
 ENDFUNC
 
 ' Update member back into array (after modification)
-EXPORT SUB UPDATE_MEMBER(idx, m)
+EXPORT SUB UPDATE_MEMBER(idx AS INTEGER, m AS MAP)
     IF idx >= 0 AND idx < member_count THEN members[idx] = m
 ENDSUB
 
@@ -96,7 +96,7 @@ ENDSUB
 ' ══ LEVEL UP ═════════════════════════════════════════════════
 ' ══════════════════════════════════════════════════════════════
 
-EXPORT SUB ADD_XP_TO(idx, amount)
+EXPORT SUB ADD_XP_TO(idx AS INTEGER, amount AS DOUBLE)
     IF idx < 0 OR idx >= member_count THEN RETURN
     LET m = members[idx]
     m{"xp"} = m{"xp"} + INT(amount)
@@ -125,7 +125,7 @@ EXPORT SUB ADD_XP_TO(idx, amount)
 ENDSUB
 
 ' Add XP to all party members
-EXPORT SUB ADD_XP_ALL(amount)
+EXPORT SUB ADD_XP_ALL(amount AS DOUBLE)
     FOR i = 0 TO member_count - 1
         ADD_XP_TO i, amount
     NEXT i
@@ -135,7 +135,7 @@ ENDSUB
 ' ══ HEALING ══════════════════════════════════════════════════
 ' ══════════════════════════════════════════════════════════════
 
-EXPORT SUB HEAL_MEMBER(idx, amount)
+EXPORT SUB HEAL_MEMBER(idx AS INTEGER, amount AS DOUBLE)
     IF idx < 0 OR idx >= member_count THEN RETURN
     LET m = members[idx]
     m{"hp"} = m{"hp"} + INT(amount)
@@ -143,7 +143,7 @@ EXPORT SUB HEAL_MEMBER(idx, amount)
     members[idx] = m
 ENDSUB
 
-EXPORT SUB HEAL_ALL(amount)
+EXPORT SUB HEAL_ALL(amount AS DOUBLE)
     FOR i = 0 TO member_count - 1
         HEAL_MEMBER i, amount
     NEXT i
@@ -163,7 +163,7 @@ ENDSUB
 ' ══════════════════════════════════════════════════════════════
 
 ' Check if a character has learned a skill
-EXPORT FUNC HAS_SKILL(char_idx, skill_id$)
+EXPORT FUNC HAS_SKILL(char_idx AS INTEGER, skill_id$) AS BOOLEAN
     IF char_idx < 0 OR char_idx >= member_count THEN RETURN FALSE
     LET learned = members[char_idx]{"learned_skills"}
     FOR i = 0 TO LEN(learned) - 1
@@ -175,7 +175,7 @@ ENDFUNC
 ' Learn a skill (costs 1 skill point)
 EXPORT DIM learn_fail_reason$ = ""
 
-EXPORT FUNC LEARN_SKILL(char_idx, skill_id$)
+EXPORT FUNC LEARN_SKILL(char_idx AS INTEGER, skill_id$) AS BOOLEAN
     learn_fail_reason$ = ""
     IF char_idx < 0 OR char_idx >= member_count THEN RETURN FALSE
     LET m = members[char_idx]
@@ -228,7 +228,7 @@ EXPORT FUNC LEARN_SKILL(char_idx, skill_id$)
 ENDFUNC
 
 ' Get skill data by ID from any tree
-EXPORT FUNC GET_SKILL(skill_id$)
+EXPORT FUNC GET_SKILL(skill_id$) AS VARIANT
     LET keys = MAP.KEYS(skill_db)
     FOR ki = 0 TO LEN(keys) - 1
         LET tree = skill_db{keys[ki]}
@@ -244,7 +244,7 @@ EXPORT FUNC GET_SKILL(skill_id$)
 ENDFUNC
 
 ' Get all learned skills for a character (as skill data array)
-EXPORT FUNC GET_LEARNED_SKILLS(char_idx)
+EXPORT FUNC GET_LEARNED_SKILLS(char_idx AS INTEGER) AS ARRAY
     IF char_idx < 0 OR char_idx >= member_count THEN RETURN []
     LET learned = members[char_idx]{"learned_skills"}
     LET result = []
@@ -259,7 +259,7 @@ ENDFUNC
 ' ══ SKILL TREE DISPLAY (S key) ═══════════════════════════════
 ' ══════════════════════════════════════════════════════════════
 
-EXPORT SUB SHOW_SKILL_TREE(char_idx)
+EXPORT SUB SHOW_SKILL_TREE(char_idx AS INTEGER)
     IF char_idx < 0 OR char_idx >= member_count THEN RETURN
     LET m = members[char_idx]
     LET tree_id$ = m{"skill_tree_id"}
@@ -464,7 +464,7 @@ ENDSUB
 ' ══ SAVE / LOAD ══════════════════════════════════════════════
 ' ══════════════════════════════════════════════════════════════
 
-EXPORT FUNC GET_SAVE_DATA()
+EXPORT FUNC GET_SAVE_DATA() AS ARRAY
     LET save = []
     FOR i = 0 TO member_count - 1
         LET m = members[i]
@@ -481,7 +481,7 @@ EXPORT FUNC GET_SAVE_DATA()
     RETURN save
 ENDFUNC
 
-EXPORT SUB LOAD_SAVE_DATA(data)
+EXPORT SUB LOAD_SAVE_DATA(data AS ARRAY)
     FOR i = 0 TO LEN(data) - 1
         LET sd = data[i]
         FOR j = 0 TO member_count - 1

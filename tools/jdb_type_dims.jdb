@@ -143,6 +143,19 @@ FUNC IsModule(path$ AS STRING) AS BOOLEAN
     RETURN FALSE
 ENDFUNC
 
+' A test that may run while someone works at the machine: no COM object, no
+' server or socket, no child process.
+FUNC Unattended(path$ AS STRING) AS BOOLEAN
+    DIM up$ AS STRING = UCASE$(TXTREADER$(path$))
+    DIM marks AS ARRAY = ["CREATEOBJECT", "GETOBJECT", "HTTP.SERVER", "JDWEB.LISTEN", _
+        "NET.", "NODE.", "OS.SPAWN", "OS.EXEC", "SHELL"]
+    DIM mi AS INTEGER = 0
+    FOR mi = 0 TO LEN(marks) - 1
+        IF INSTR(up$, marks[mi]) >= 0 THEN RETURN FALSE
+    NEXT mi
+    RETURN TRUE
+ENDFUNC
+
 ' ---------------------------------------------------------------- trace
 ' The programs run to observe kinds: tests only, never a program that acts
 ' on files or windows. lib/ runs through its self tests, the book through
@@ -158,6 +171,26 @@ FUNC TraceEntries(tracked AS ARRAY) AS ARRAY
     IF only_set$ = "" ORELSE only_set$ = "jdb/demos/automate_book/recipes/**/*.jdb" THEN
         entries = APPEND(entries, FilesOf("jdb/demos/automate_book/recipes/**/*_test.jdb", tracked))
     ENDIF
+    IF only_set$ = "" ORELSE only_set$ = "jdb/emu/*.jdb" THEN
+        ' emu_run boots the machine and never ends: it is stopped after
+        ' 240 s, and what it stored until then is in its trace.
+        entries = APPEND(entries, FilesOf("jdb/emu/test_*.jdb", tracked))
+        entries = APPEND(entries, FilesOf("jdb/emu/emu_run.jdb", tracked))
+    ENDIF
+    IF only_set$ = "" ORELSE STARTSWITH(only_set$, "fluppi/") THEN
+        ' rpg_demo waits for keys and is stopped like emu_run.
+        entries = APPEND(entries, FilesOf("fluppi/rpg_demo.jdb", tracked))
+        entries = APPEND(entries, FilesOf("fluppi/test_quest2.jdb", tracked))
+    ENDIF
+    ' Of the test folders, only the tests that start no Office application,
+    ' open no port and start no other process: a trace runs unattended.
+    DIM test_dirs AS ARRAY = ["tests/regression/*.jdb", "tests/native/*.jdb", "tests/strict/*.jdb"]
+    DIM td AS INTEGER = 0
+    FOR td = 0 TO LEN(test_dirs) - 1
+        IF only_set$ = "" ORELSE only_set$ = test_dirs[td] THEN
+            entries = APPEND(entries, FILTER(LAMBDA p$ -> Unattended(p$), FilesOf(test_dirs[td], tracked)))
+        ENDIF
+    NEXT td
     RETURN entries
 ENDFUNC
 
@@ -178,11 +211,13 @@ SUB Trace(out$ AS STRING)
         ENDIF
         DIM opts AS MAP = {"cwd": PATH.ABS$(PATH.DIRNAME$(src$)), "env": env, "output": one$ + ".log", "hidden": TRUE}
         DIM pid AS INTEGER = OS.SPAWN(OS.SELF$(), [PATH.BASENAME$(src$)], opts)
-        DIM code AS INTEGER = OS.WAIT(pid, 120000)
+        DIM code AS INTEGER = OS.WAIT(pid, 240000)
         IF OS.ALIVE(pid) THEN
             DIM gone AS BOOLEAN = OS.KILL(pid)
+            ' The killed process holds its trace open until it has exited.
+            code = OS.WAIT(pid, 10000)
             n_late = n_late + 1
-            PRINT "stopped after 120 s: "; src$
+            PRINT "stopped after 240 s: "; src$
         ENDIF
         IF FILE.EXISTS(one$) THEN
             ' The main program's statements carry no file name.
@@ -195,9 +230,17 @@ SUB Trace(out$ AS STRING)
                 IF LEN(cols) >= 5 ANDALSO cols[1] = "" THEN cols[1] = main$
                 all$ = all$ + JOIN(cols, tab$) + CHR$(10)
             NEXT ri
-            KILL one$
+            TRY
+                KILL one$
+            CATCH
+                PRINT "left in place: "; one$
+            ENDTRY
         ENDIF
-        IF FILE.EXISTS(one$ + ".log") THEN KILL one$ + ".log"
+        TRY
+            IF FILE.EXISTS(one$ + ".log") THEN KILL one$ + ".log"
+        CATCH
+            PRINT "left in place: "; one$ + ".log"
+        ENDTRY
     NEXT ei
     TXTWRITER out$, all$
     PRINT "ran "; LEN(entries); " entries ("; n_late; " stopped), trace in "; out$
@@ -351,7 +394,7 @@ FUNC Decide(kinds AS ARRAY) AS ARRAY
     ' NONE counts: a slot of a number or text type cannot hold it.
     DIM uniq AS ARRAY = UNIQUE(FILTER(LAMBDA x -> x <> "" ANDALSO x <> "VOID", kinds))
     IF LEN(uniq) = 0 THEN RETURN ["VARIANT", "no kind seen"]
-    IF INDEXOF(uniq, "FUNCREF") >= 0 THEN RETURN ["FUNCREF", "function reference, left as it is"]
+    IF INDEXOF(uniq, "FUNCREF") >= 0 THEN RETURN ["FUNCREF", "function reference, held AS VARIANT"]
     IF LEN(uniq) = 1 THEN
         IF uniq[0] = "VARIANT" ORELSE uniq[0] = "NONE" THEN RETURN ["VARIANT", uniq[0]]
         RETURN [uniq[0], ""]
@@ -839,8 +882,7 @@ SUB Plan(rep$ AS STRING)
                 IF LEN(sp) > 4 THEN hint$ = sp[4]
                 DIM verdict AS ARRAY = ["VARIANT", "not observed"]
                 IF hint$ = "FUNCREF" THEN
-                    ' No type names a function reference yet: the line stays.
-                    verdict = ["FUNCREF", "function reference, left as it is"]
+                    verdict = ["FUNCREF", "function reference, held AS VARIANT"]
                 ELSEIF hint$ = "ASKS" THEN
                     verdict = ["VARIANT", "the code asks for its kind"]
                 ELSEIF MAP.EXISTS(seen, k$) THEN
@@ -869,10 +911,8 @@ SUB Plan(rep$ AS STRING)
                 ENDIF
                 DIM chosen$ AS STRING = verdict[0]
                 counts{chosen$} = (counts{chosen$} ?? 0) + 1
-                IF chosen$ = "FUNCREF" THEN
-                    PUSH plan_rows, [glob$, path$, lno$, kind$, nm$, chosen$, verdict[1], old$, ""]
-                    CONTINUEFOR
-                ENDIF
+                ' No type names a function reference: it is held AS VARIANT.
+                IF chosen$ = "FUNCREF" THEN chosen$ = "VARIANT"
                 IF kind$ = "dim" THEN
                     DIM cut AS INTEGER = DimNameEnd(old$, nm$)
                     DIM new$ AS STRING = ""

@@ -19,96 +19,96 @@ SUB Check(what$, got$, want$)
     ENDIF
 ENDSUB
 
-FUNC Above(limit)
+FUNC Above(limit AS DOUBLE) AS VARIANT
     RETURN LAMBDA USE(limit) x -> x > limit
 ENDFUNC
 
-FUNC Adder(k)
+FUNC Adder(k AS DOUBLE) AS VARIANT
     RETURN LAMBDA USE(k) x -> x + k
 ENDFUNC
 
-FUNC MakeTag(n)
+FUNC MakeTag(n AS DOUBLE) AS VARIANT
     DIM tag$ = "T" + STR$(n)
     RETURN LAMBDA USE(tag$) r$ -> "[" + tag$ + "] " + r$
 ENDFUNC
 
-FUNC MakeContains(term$)
+FUNC MakeContains(term$) AS VARIANT
     RETURN LAMBDA USE(term$) r$ -> INSTR(r$, term$) >= 0
 ENDFUNC
 
-FUNC MakePick(base)
-    DIM names = ["alpha" + STR$(base), "beta" + STR$(base)]
+FUNC MakePick(base AS DOUBLE) AS VARIANT
+    DIM names AS ARRAY = ["alpha" + STR$(base), "beta" + STR$(base)]
     RETURN LAMBDA USE(names) i -> names[i]
 ENDFUNC
 
-FUNC CountWhere(pred, items)
+FUNC CountWhere(pred AS VARIANT, items AS ARRAY) AS INTEGER
     RETURN LEN(FILTER(pred, items))
 ENDFUNC
 
-FUNC Apply(fn, v)
+FUNC Apply(fn AS VARIANT, v AS STRING) AS BOOLEAN
     RETURN fn(v)
 ENDFUNC
 
-FUNC IsEven(n)
+FUNC IsEven(n AS DOUBLE) AS BOOLEAN
     RETURN n MOD 2 = 0
 ENDFUNC
 
-DIM big = Above(5)
+DIM big AS VARIANT = Above(5)
 Check("a closure called directly", STR$(big(7)), STR$(TRUE))
 Check("a closure handed to FILTER", JOIN(FILTER(big, [3, 6, 9]), ","), "6,9")
 Check("a closure handed to SELECT answers truth values", JOIN(SELECT(big, [3, 6]), ","), STR$(FALSE) + "," + STR$(TRUE))
 
-DIM add3 = Adder(3)
-DIM add10 = Adder(10)
+DIM add3 AS VARIANT = Adder(3)
+DIM add10 AS VARIANT = Adder(10)
 Check("two closures of one factory keep their own values", STR$(add3(1)) + " " + STR$(add10(1)), "4 11")
 Check("a numeric closure in SELECT", JOIN(SELECT(add10, [1, 2]), ","), "11,12")
 Check("a numeric closure in SELECT and REDUCE", STR$(REDUCE(LAMBDA a, b -> a + b, SELECT(add3, [1, 2, 3]), 0)), "15")
 
-DIM tag = MakeTag(7)
+DIM tag AS VARIANT = MakeTag(7)
 Check("a closure over a local text", tag("x"), "[T7] x")
 Check("a text closure in SELECT", JOIN(SELECT(tag, ["a", "b"]), "|"), "[T7] a|[T7] b")
 
-DIM words = ["battery ok", "screen", "battery low"]
-DIM hasBattery = MakeContains("battery")
+DIM words AS ARRAY = ["battery ok", "screen", "battery low"]
+DIM hasBattery AS VARIANT = MakeContains("battery")
 Check("a closure global passed to a FUNC that filters", STR$(CountWhere(hasBattery, words)), "2")
 Check("a closure answer passed back through a FUNC", STR$(Apply(hasBattery, "my battery")), STR$(TRUE))
 
-DIM pick = MakePick(4)
-DIM filler = []
+DIM pick AS VARIANT = MakePick(4)
+DIM filler AS ARRAY = []
 DIM i AS INTEGER
 FOR i = 1 TO 500
     filler = APPEND(filler, [i, i + 1])
 NEXT i
 Check("a closure over a local array after the FUNC returned", pick(0) + " " + pick(1), "alpha4 beta4")
 
-DIM even = IsEven@
+DIM even AS VARIANT = IsEven@
 Check("a named FUNC answering a truth value through a variable", STR$(even(4)) + " " + STR$(even(3)), STR$(TRUE) + " " + STR$(FALSE))
 Check("SELECT of a named FUNC answering truth values", JOIN(SELECT(IsEven@, [1, 2]), ","), STR$(FALSE) + "," + STR$(TRUE))
 
 ' A closure or a funcref called inside a SELECT lambda that answers a number
 ' leaves the number cells numbers.
-DIM lens = SELECT(LAMBDA s$ -> LEN(tag(s$)), ["x", "yy"])
+DIM lens AS ARRAY = SELECT(LAMBDA s$ -> LEN(tag(s$)), ["x", "yy"])
 Check("SELECT of lengths of what a text closure answers", JOIN(lens, ",") + " " + STR$(SUM(lens)), "6,7 13")
-DIM picks = SELECT(LAMBDA x -> IIF(even(x), 10, 20), [1, 2])
+DIM picks AS ARRAY = SELECT(LAMBDA x -> IIF(even(x), 10, 20), [1, 2])
 Check("SELECT of numbers picked by a truth-value funcref", JOIN(picks, ",") + " " + STR$(SUM(picks)), "20,10 30")
 
 ' A local of a FUNC named like a closure global stays a number.
-FUNC Square(n)
+FUNC Square(n AS DOUBLE) AS DOUBLE
     RETURN n * n
 ENDFUNC
-FUNC LocalSquare()
-    DIM big = 3
+FUNC LocalSquare() AS DOUBLE
+    DIM big AS INTEGER = 3
     RETURN Square(big)
 ENDFUNC
 Check("a FUNC local named like a closure global", STR$(LocalSquare()) + " " + STR$(Square(4)), "9 16")
 
 ' A closure captured by another closure stays alive when the variable that
 ' held it takes a new one.
-FUNC Compose(fn)
+FUNC Compose(fn AS VARIANT) AS VARIANT
     RETURN LAMBDA USE(fn) x -> fn(x) * 2
 ENDFUNC
-DIM inner = Adder(1)
-DIM twiceInner = Compose(inner)
+DIM inner AS VARIANT = Adder(1)
+DIM twiceInner AS VARIANT = Compose(inner)
 inner = Adder(100)
 FOR i = 1 TO 300
     filler = APPEND(filler, [i])
@@ -117,18 +117,18 @@ Check("a closure inside a closure after its variable moved on", STR$(twiceInner(
 
 ' A closure answering its captured text into SELECT, directly and through
 ' another lambda: the cells keep the text after the closure has gone.
-FUNC MakeSay(said$)
+FUNC MakeSay(said$) AS VARIANT
     RETURN LAMBDA USE(said$) v -> said$
 ENDFUNC
-FUNC SayAll(arr)
-    DIM say = MakeSay("in")
+FUNC SayAll(arr AS ARRAY) AS ARRAY
+    DIM say AS VARIANT = MakeSay("in")
     RETURN SELECT(say, arr)
 ENDFUNC
-DIM say = MakeSay("a")
-DIM viaLambda = SELECT(LAMBDA x -> say(x), [1, 2])
-DIM direct = SELECT(say, [1, 2])
+DIM say AS VARIANT = MakeSay("a")
+DIM viaLambda AS ARRAY = SELECT(LAMBDA x -> say(x), [1, 2])
+DIM direct AS ARRAY = SELECT(say, [1, 2])
 say = MakeSay("zz")
-DIM inFunc = SayAll([1, 2])
+DIM inFunc AS ARRAY = SayAll([1, 2])
 FOR i = 1 TO 300
     filler = APPEND(filler, ["f" + STR$(i)])
 NEXT i
@@ -139,11 +139,11 @@ Check("SELECT cells of a captured text outlive the closure", seen$, "a,a a,a in,
 FUNC Same$(a$)
     RETURN a$
 ENDFUNC
-FUNC MakeVia(word$)
+FUNC MakeVia(word$) AS VARIANT
     RETURN LAMBDA USE(word$) x -> Same$(word$)
 ENDFUNC
-DIM via = MakeVia("cap")
-DIM viaCells = SELECT(via, [1, 2])
+DIM via AS VARIANT = MakeVia("cap")
+DIM viaCells AS ARRAY = SELECT(via, [1, 2])
 via = MakeVia("new")
 FOR i = 1 TO 300
     filler = APPEND(filler, ["v" + STR$(i)])

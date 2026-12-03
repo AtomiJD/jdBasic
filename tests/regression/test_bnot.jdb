@@ -1,9 +1,9 @@
 ' Bitwise NOT operator regression test.
 
-DIM PASS = 0
-DIM FAIL = 0
+DIM PASS AS INTEGER = 0
+DIM FAIL AS INTEGER = 0
 
-SUB Assert(label$, cond)
+SUB Assert(label$, cond AS BOOLEAN)
     IF cond THEN
         PASS = PASS + 1
     ELSE

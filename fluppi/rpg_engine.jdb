@@ -16,71 +16,71 @@ IMPORT RPG_BATTLE
 IMPORT RPG_PARTY
 
 ' ── Global State ─────────────────────────────────────────────
-EXPORT DIM quit_flag = FALSE
-EXPORT DIM has_save_data = FALSE    ' TRUE once a game is properly initialized
-EXPORT DIM load_slot = -1           ' slot chosen on title screen (-1 = none)
+EXPORT DIM quit_flag AS BOOLEAN = FALSE
+EXPORT DIM has_save_data AS BOOLEAN = FALSE    ' TRUE once a game is properly initialized
+EXPORT DIM load_slot AS INTEGER = -1           ' slot chosen on title screen (-1 = none)
 EXPORT DIM player_name$ = ""
-EXPORT DIM hero = -1
-EXPORT DIM has_sheet = FALSE
+EXPORT DIM hero AS INTEGER = -1
+EXPORT DIM has_sheet AS BOOLEAN = FALSE
 EXPORT DIM direction$ = "down"
-EXPORT DIM moving = FALSE
-EXPORT DIM speed = 3
+EXPORT DIM moving AS BOOLEAN = FALSE
+EXPORT DIM speed AS INTEGER = 3
 EXPORT DIM msg$ = ""
-EXPORT DIM msg_timer = 0
+EXPORT DIM msg_timer AS INTEGER = 0
 EXPORT DIM hint$ = ""
 
 ' Map state
 EXPORT DIM current_map$ = ""
 EXPORT DIM current_map_file$ = ""
-EXPORT DIM map_w = 0
-EXPORT DIM map_h = 0
+EXPORT DIM map_w AS DOUBLE = 0
+EXPORT DIM map_h AS DOUBLE = 0
 
 ' Config
-EXPORT DIM T = 32
-EXPORT DIM SW = 1280
-EXPORT DIM SH = 720
+EXPORT DIM T AS INTEGER = 32
+EXPORT DIM SW AS DOUBLE = 1280
+EXPORT DIM SH AS INTEGER = 720
 EXPORT DIM base_dir$ = ""           ' root directory (from config file location)
 EXPORT DIM sprite_path$ = ""        ' base_dir + paths.sprites
 EXPORT DIM item_path$ = ""          ' base_dir + paths.items (icons)
 EXPORT DIM data_dir$ = ""           ' base_dir + paths.data
 EXPORT DIM save_file$ = ""          ' base_dir + paths.save_file
 EXPORT DIM default_battle_bg$ = ""  ' base_dir + paths.battle_bg
-EXPORT DIM sprite_scale = 1.0
-EXPORT DIM sprite_frame_w = 64
-EXPORT DIM sprite_frame_h = 64
-EXPORT DIM game = {}
+EXPORT DIM sprite_scale AS DOUBLE = 1.0
+EXPORT DIM sprite_frame_w AS DOUBLE = 64
+EXPORT DIM sprite_frame_h AS DOUBLE = 64
+EXPORT DIM game AS MAP = {}
 
 ' Ground layers (auto-detected from map)
-EXPORT DIM ground_layers = []
-EXPORT DIM cam_off_x = 0
-EXPORT DIM cam_off_y = 0
+EXPORT DIM ground_layers AS ARRAY = []
+EXPORT DIM cam_off_x AS INTEGER = 0
+EXPORT DIM cam_off_y AS INTEGER = 0
 
 ' Entities on current map
-EXPORT DIM npcs = []
-EXPORT DIM npc_count = 0
-EXPORT DIM monsters = []
-EXPORT DIM monster_count = 0
-EXPORT DIM portals = []
-EXPORT DIM portal_count = 0
-EXPORT DIM chests = []
-EXPORT DIM chest_count = 0
+EXPORT DIM npcs AS ARRAY = []
+EXPORT DIM npc_count AS INTEGER = 0
+EXPORT DIM monsters AS ARRAY = []
+EXPORT DIM monster_count AS INTEGER = 0
+EXPORT DIM portals AS ARRAY = []
+EXPORT DIM portal_count AS INTEGER = 0
+EXPORT DIM chests AS ARRAY = []
+EXPORT DIM chest_count AS INTEGER = 0
 
 ' Party following
-EXPORT DIM recruit_data = {}
-EXPORT DIM follow_sprites = []
-EXPORT DIM follow_count = 0
-EXPORT DIM path_trail = []
-EXPORT DIM last_trail_x = -999
-EXPORT DIM last_trail_y = -999
-EXPORT DIM follow_dirs = []        ' last committed direction per follower ("h" or "v")
+EXPORT DIM recruit_data AS MAP = {}
+EXPORT DIM follow_sprites AS ARRAY = []
+EXPORT DIM follow_count AS INTEGER = 0
+EXPORT DIM path_trail AS ARRAY = []
+EXPORT DIM last_trail_x AS DOUBLE = -999
+EXPORT DIM last_trail_y AS INTEGER = -999
+EXPORT DIM follow_dirs AS ARRAY = []        ' last committed direction per follower ("h" or "v")
 
 ' Per-map saved state: map_states{map_id} = {chests_opened:[], monsters_defeated:[]}
-EXPORT DIM map_states = {}
+EXPORT DIM map_states AS MAP = {}
 
 ' ══════════════════════════════════════════════════════════════
 ' ══ TITLE SCREEN ═════════════════════════════════════════════
 ' ══════════════════════════════════════════════════════════════
-EXPORT FUNC SHOW_TITLE(config_file$)
+EXPORT FUNC SHOW_TITLE(config_file$) AS INTEGER
     game = JSON.PARSE(TXTREADER$(config_file$))
     SW = game{"screen_w"} : SH = game{"screen_h"}
     SCREEN SW, SH, game{"title"}
@@ -640,7 +640,7 @@ ENDSUB
 ' ══════════════════════════════════════════════════════════════
 ' ══ COLLISION ════════════════════════════════════════════════
 ' ══════════════════════════════════════════════════════════════
-FUNC IS_WALKABLE(px, py)
+FUNC IS_WALKABLE(px AS DOUBLE, py AS DOUBLE) AS BOOLEAN
     ' Map bounds check
     IF px < 0 OR py < 0 OR px >= map_w OR py >= map_h THEN RETURN FALSE
     ' Ground check
@@ -656,7 +656,7 @@ FUNC IS_WALKABLE(px, py)
     RETURN FALSE
 ENDFUNC
 
-FUNC CAN_MOVE_TO(x, y, w, h)
+FUNC CAN_MOVE_TO(x AS DOUBLE, y AS DOUBLE, w AS DOUBLE, h AS DOUBLE) AS BOOLEAN
     LET inset = 4
     IF NOT IS_WALKABLE(x + inset, y + inset) THEN RETURN FALSE
     IF NOT IS_WALKABLE(x + w - inset - 1, y + inset) THEN RETURN FALSE
@@ -668,7 +668,7 @@ ENDFUNC
 ' ══════════════════════════════════════════════════════════════
 ' ══ FACING / INTERACTION HELPERS ═════════════════════════════
 ' ══════════════════════════════════════════════════════════════
-FUNC FACING_SPRITE_CHECK(dir$, group$)
+FUNC FACING_SPRITE_CHECK(dir$, group$) AS INTEGER
     LET cx = SPRITE.GET_X(hero) : LET cy = SPRITE.GET_Y(hero)
     IF dir$ = "up"    THEN cy = cy - T
     IF dir$ = "down"  THEN cy = cy + T
@@ -1227,12 +1227,12 @@ ENDSUB
 ' ══════════════════════════════════════════════════════════════
 CONST SLOT_COUNT = 3
 
-FUNC GET_SLOT_FILE$(slot)
+FUNC GET_SLOT_FILE$(slot AS INTEGER)
     RETURN base_dir$ + "rpg_data/save_slot" + STR$(slot + 1) + ".json"
 ENDFUNC
 
 ' Read slot preview info (name, level, map) without loading
-FUNC GET_SLOT_INFO$(slot)
+FUNC GET_SLOT_INFO$(slot AS INTEGER)
     TRY
         LET sf$ = GET_SLOT_FILE$(slot)
         LET sg = JSON.PARSE(TXTREADER$(sf$))
@@ -1253,7 +1253,7 @@ FUNC GET_SLOT_INFO$(slot)
     ENDTRY
 ENDFUNC
 
-FUNC SHOW_SLOT_PICKER(mode$)
+FUNC SHOW_SLOT_PICKER(mode$) AS INTEGER
     LET slot_bg = GFX.CAPTURE()
     sw = SCREENWIDTH() : sh = SCREENHEIGHT()
     LET fs = RPG_DIALOG.FS
@@ -1343,7 +1343,7 @@ ENDFUNC
 ' ══ SAVE / LOAD ══════════════════════════════════════════════
 ' ══════════════════════════════════════════════════════════════
 
-FUNC BUILD_SAVE_DATA()
+FUNC BUILD_SAVE_DATA() AS MAP
     SAVE_MAP_STATE
     LET sg = {}
     sg{"player_name"} = player_name$
@@ -1370,7 +1370,7 @@ FUNC BUILD_SAVE_DATA()
     RETURN sg
 ENDFUNC
 
-SUB SAVE_TO_SLOT(slot)
+SUB SAVE_TO_SLOT(slot AS INTEGER)
     LET sg = BUILD_SAVE_DATA()
     LET sf$ = GET_SLOT_FILE$(slot)
     TXTWRITER sf$, JSON.STRINGIFY$(sg)
@@ -1378,7 +1378,7 @@ SUB SAVE_TO_SLOT(slot)
     msg$ = "Slot " + STR$(slot + 1) + " gespeichert" : msg_timer = 90
 ENDSUB
 
-SUB APPLY_SAVE_DATA(sg)
+SUB APPLY_SAVE_DATA(sg AS MAP)
     IF MAP.EXISTS(sg, "player_name") THEN player_name$ = sg{"player_name"}
     IF MAP.EXISTS(sg, "direction") THEN direction$ = sg{"direction"}
     IF MAP.EXISTS(sg, "map_states") THEN map_states = sg{"map_states"}
@@ -1421,7 +1421,7 @@ SUB APPLY_SAVE_DATA(sg)
     has_save_data = TRUE
 ENDSUB
 
-SUB LOAD_FROM_SLOT(slot)
+SUB LOAD_FROM_SLOT(slot AS INTEGER)
     TRY
         LET sf$ = GET_SLOT_FILE$(slot)
         LET sg = JSON.PARSE(TXTREADER$(sf$))
@@ -1435,7 +1435,7 @@ EXPORT SUB SAVE_GAME()
     SAVE_TO_SLOT 0
 ENDSUB
 
-EXPORT FUNC LOAD_GAME()
+EXPORT FUNC LOAD_GAME() AS BOOLEAN
     ' If a slot was chosen on title screen, load that
     IF load_slot >= 0 THEN
         TRY

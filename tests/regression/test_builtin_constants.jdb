@@ -27,7 +27,7 @@ SAY("NONE is absent", TYPEOF(NONE), "NONE")
 SAY("NULL is absent", TYPEOF(NULL), "NONE")
 SAY("NOTHING is absent", TYPEOF(NOTHING), "NONE")
 
-DIM empty = NULL
+DIM empty AS VARIANT = NULL
 SAY("NULL into a slot", TYPEOF(empty), "NONE")
 
 FUNC TAB_IN_BODY$() AS STRING

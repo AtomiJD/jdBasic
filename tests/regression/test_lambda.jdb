@@ -1,10 +1,10 @@
 ' Simpler
 PRINT "1:"
-DIM a = IOTA(5)
+DIM a AS ARRAY = IOTA(5)
 PRINT a
 
 PRINT "2: lambda"
-DIM l = LAMBDA i -> i + 1
+DIM l AS VARIANT = LAMBDA i -> i + 1
 PRINT l
 
 PRINT "3: SELECT"

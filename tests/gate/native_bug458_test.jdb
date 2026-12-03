@@ -8,7 +8,7 @@ OPTION "EXPLICIT"
 DIM passed AS INTEGER = 0
 DIM failed AS INTEGER = 0
 
-SUB Ok(label$, cond)
+SUB Ok(label$, cond AS BOOLEAN)
     IF cond THEN
         passed = passed + 1
     ELSE
@@ -17,19 +17,19 @@ SUB Ok(label$, cond)
     ENDIF
 ENDSUB
 
-FUNC Spin(n)
-    DIM k = 0
+FUNC Spin(n AS DOUBLE) AS DOUBLE
+    DIM k AS INTEGER = 0
     DO WHILE k < n
         k = k + 1
     LOOP
     RETURN k
 ENDFUNC
 
-FUNC KeysInLoop(m, rounds)
-    DIM seen = 0
-    DIM r = 0
+FUNC KeysInLoop(m AS MAP, rounds AS DOUBLE) AS DOUBLE
+    DIM seen AS DOUBLE = 0
+    DIM r AS INTEGER = 0
     DO WHILE r < rounds
-        DIM names = MAP.KEYS(m)
+        DIM names AS ARRAY = MAP.KEYS(m)
         seen = seen + LEN(names)
         IF REGEX.MATCH("^[a-z]+$", "abc") THEN seen = seen + 1
         r = r + 1
@@ -41,27 +41,27 @@ DIM m AS MAP
 m{"one"} = 1
 m{"two"} = 2
 m{"three"} = 3
-DIM kept = MAP.KEYS(m)
+DIM kept AS ARRAY = MAP.KEYS(m)
 
-DIM t0 = TICK()
-DIM spun_before = Spin(100000)
-DIM t1 = TICK()
+DIM t0 AS DOUBLE = TICK()
+DIM spun_before AS DOUBLE = Spin(100000)
+DIM t1 AS DOUBLE = TICK()
 
 DIM hits AS INTEGER = 0
 DIM listed AS INTEGER = 0
 DIM i AS INTEGER = 0
 FOR i = 1 TO 5000
     IF REGEX.MATCH("[a-z]+", "abc") THEN hits = hits + 1
-    DIM names = MAP.KEYS(m)
+    DIM names AS ARRAY = MAP.KEYS(m)
     listed = listed + LEN(names)
 NEXT i
 
-DIM t2 = TICK()
-DIM spun_after = Spin(100000)
-DIM t3 = TICK()
+DIM t2 AS DOUBLE = TICK()
+DIM spun_after AS DOUBLE = Spin(100000)
+DIM t3 AS DOUBLE = TICK()
 
-DIM before_ms = t1 - t0
-DIM after_ms = t3 - t2
+DIM before_ms AS DOUBLE = t1 - t0
+DIM after_ms AS DOUBLE = t3 - t2
 Ok("both loops count to the end", spun_before = 100000 ANDALSO spun_after = 100000)
 Ok("the calls outside the loop all answered", hits = 5000 ANDALSO listed = 15000)
 Ok("a DO loop after 10000 bridge results is not slower (" + STR$(INT(before_ms)) + " ms, then " + STR$(INT(after_ms)) + " ms)", after_ms <= 20 * before_ms + 50)

@@ -1212,23 +1212,57 @@ double jdb_array_get(JdbArray* arr, int64_t idx) {
 // elements of arr at the positions given by indices (each position
 // is interpreted as an int64). Preserves arr's flag bits so nested-
 // pointer arrays stay flagged on the gathered result.
-JdbArray* jdb_array_gather(JdbArray* arr, JdbArray* idx) {
-    return jdb_guard([&]() -> JdbArray* {
-        if (!arr || !idx) return jdb_array_new(0);
-        auto* r = jdb_array_new(idx->length);
-        bool tagged = arr_tagged(arr);
-        r->flags = arr->flags & (1 | 2 | 4 | 16);
-        for (int64_t i = 0; i < idx->length; i++) {
+// Rows of positions nested deeper than this are refused: positions may come
+// from parsed data, and each level is a native stack frame.
+static const int kGatherMaxDepth = 256;
+
+static JdbArray* gather_at(JdbArray* arr, JdbArray* idx, int depth) {
+    if (!arr || !idx) return jdb_array_new(0);
+    auto* r = jdb_array_new(idx->length);
+    bool tagged = arr_tagged(arr);
+    r->flags = arr->flags & (1 | 2 | 4 | 16);
+    for (int64_t i = 0; i < idx->length; i++) {
+        int pk = cell_kind(idx, i);
+        // A row of positions gathers a row, so the answer keeps the
+        // shape of the positions, as in the interpreter.
+        if (pk == JD_TAG_ARR) {
+            if (depth >= kGatherMaxDepth) {
+                jdb_err_set("Positions nested too deep", 99);
+                return r;
+            }
+            union { double d; intptr_t p; } u;
+            u.d = idx->data[i];
+            JdbArray* row = gather_at(arr, (JdbArray*)u.p, depth + 1);
+            union { double d; intptr_t p; } w;
+            w.p = (intptr_t)row;
+            put_kind(r, i, w.d, JD_TAG_ARR);
+            // An error below ends the whole gather, so rows that lead back to
+            // themselves stop at the depth limit instead of fanning out.
+            if (jdb_err_code() != 0) return r;
+            continue;
+        }
+        {
             // Indices arrive as plain f64s (IOTA, INT(...), arithmetic
             // results); double to int64 conversion is the right read here.
-            int64_t k = (int64_t)idx->data[i];
+            // A text, a map or a VM value counts as 0, as the interpreter
+            // reads it, and its bits are never taken for a number.
+            int64_t k = kind_is_num(pk) ? (int64_t)idx->data[i] : 0;
             bool in = k >= 0 && k < arr->length;
+            // A position outside the array is the interpreter's error; the
+            // cell stays 0 so the answer is still a whole array.
+            if (!in) jdb_index_out_of_bounds(k);
             double v = in ? arr->data[k] : 0.0;
             if (tagged) put_kind(r, i, v, in ? arr->elem_tags[k] : JD_TAG_F64);
+            else if (arr_tagged(r)) put_kind(r, i, v, in ? cell_kind(arr, k) : JD_TAG_F64);
             else r->data[i] = v;
         }
-        return r;
-    }, [] { return jdb_array_new(0); });
+    }
+    return r;
+}
+
+JdbArray* jdb_array_gather(JdbArray* arr, JdbArray* idx) {
+    return jdb_guard([&]() -> JdbArray* { return gather_at(arr, idx, 0); },
+                     [] { return jdb_array_new(0); });
 }
 
 // The gather of a base whose kind only the running program knows: an array,

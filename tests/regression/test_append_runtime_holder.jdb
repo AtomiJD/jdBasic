@@ -5,14 +5,14 @@ IMPORT MODAPPHOLD
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
     ENDIF
 ENDSUB
 
-DIM cal = ["BEGIN", "VERSION"]
+DIM cal AS ARRAY = ["BEGIN", "VERSION"]
 cal = APPEND(cal, ["EVENT", "UID"])
 Check(LEN(cal) = 4, "two elements appended")
 Check(JOIN(cal, ",") = "BEGIN,VERSION,EVENT,UID", "elements in order")

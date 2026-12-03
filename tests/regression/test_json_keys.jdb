@@ -3,13 +3,13 @@
 ' STRINGIFY and PARSE. The key reader used to copy bytes up to the next
 ' quote, so every escape stayed in the key and a key holding a quote ended
 ' in the middle.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
 SUB CheckKey(label$, key$)
     DIM m AS MAP
     m{key$} = 1
-    DIM back = JSON.PARSE(JSON.STRINGIFY$(m))
-    DIM ks = MAP.KEYS(back)
+    DIM back AS MAP = JSON.PARSE(JSON.STRINGIFY$(m))
+    DIM ks AS ARRAY = MAP.KEYS(back)
     IF LEN(ks) <> 1 THEN
         bad = bad + 1
         PRINT label$; ": "; LEN(ks); " keys"
@@ -34,15 +34,15 @@ CheckKey("plain", "ordinary")
 ' A value keeps working the same way
 DIM v AS MAP
 v{"p"} = "C:\x\y"
-DIM vback = JSON.PARSE(JSON.STRINGIFY$(v))
+DIM vback AS MAP = JSON.PARSE(JSON.STRINGIFY$(v))
 IF vback{"p"} <> "C:\x\y" THEN
     bad = bad + 1
     PRINT "value: got "; vback{"p"}
 ENDIF
 
 ' Escapes a reader hands over directly, not only ones STRINGIFY wrote
-DIM lit = JSON.PARSE("{" + CHR$(34) + "a\\b" + CHR$(34) + ": " + CHR$(34) + "v\\w" + CHR$(34) + "}")
-DIM lk = MAP.KEYS(lit)
+DIM lit AS MAP = JSON.PARSE("{" + CHR$(34) + "a\\b" + CHR$(34) + ": " + CHR$(34) + "v\\w" + CHR$(34) + "}")
+DIM lk AS ARRAY = MAP.KEYS(lit)
 IF lk[0] <> "a\b" THEN
     bad = bad + 1
     PRINT "literal key: got "; lk[0]
@@ -53,8 +53,8 @@ IF lit{"a\b"} <> "v\w" THEN
 ENDIF
 
 ' \uXXXX in a key
-DIM uni = JSON.PARSE("{" + CHR$(34) + "e\u20ac" + CHR$(34) + ": 7}")
-DIM uk = MAP.KEYS(uni)
+DIM uni AS MAP = JSON.PARSE("{" + CHR$(34) + "e\u20ac" + CHR$(34) + ": 7}")
+DIM uk AS ARRAY = MAP.KEYS(uni)
 IF uk[0] <> "e" + CHR$(8364) THEN
     bad = bad + 1
     PRINT "unicode key: got "; uk[0]

@@ -10,7 +10,7 @@ ENDTRY
 
 ' Index out of bounds
 TRY
-    DIM A = [1, 2, 3]
+    DIM A AS ARRAY = [1, 2, 3]
     PRINT A[99]
 CATCH
     PRINT "Caught: "; ERRMSG$

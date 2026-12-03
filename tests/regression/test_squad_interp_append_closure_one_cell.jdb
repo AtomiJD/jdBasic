@@ -52,7 +52,7 @@ SUB CheckTextCall(list AS ARRAY, idx AS INTEGER, arg$, want$, label$)
     ENDTRY
 ENDSUB
 
-FUNC MakeAdder(base_value AS INTEGER)
+FUNC MakeAdder(base_value AS INTEGER) AS VARIANT
     RETURN LAMBDA USE(base_value) x -> x + base_value
 ENDFUNC
 

@@ -6,10 +6,10 @@
 ' Expected output:  OK 3 args
 ' Bug (pre 2026-05-01): each args[i] decoded as 0 / float garbage.
 
-DIM PASS = 0
-DIM FAIL = 0
+DIM PASS AS INTEGER = 0
+DIM FAIL AS INTEGER = 0
 
-SUB Assert(N, cond)
+SUB Assert(N AS VARIANT, cond AS VARIANT)
     IF cond THEN
         PASS = PASS + 1
     ELSE
@@ -19,7 +19,7 @@ SUB Assert(N, cond)
 ENDSUB
 
 ' OS.ARGS slot 0 = invocation (script.jdb / EXE path), user args at [1..].
-DIM args = OS.ARGS()
+DIM args AS ARRAY = OS.ARGS()
 DIM n AS INTEGER = LEN(args)
 
 IF n < 4 THEN

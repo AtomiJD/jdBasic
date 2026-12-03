@@ -10,7 +10,7 @@ OPTION "EXPLICIT"
 DIM passed AS INTEGER = 0
 DIM failed AS INTEGER = 0
 
-SUB Assert(cond, label$)
+SUB Assert(cond AS BOOLEAN, label$)
     IF cond THEN
         passed = passed + 1
     ELSE
@@ -31,7 +31,7 @@ Assert(written = 3, "ZIP.WRITE reports three entries")
 Assert(FILE.EXISTS(archive$), "the archive file exists")
 Assert(FILE.SIZE(archive$) > 100, "the archive is not empty")
 
-DIM names = ZIP.LIST(archive$)
+DIM names AS ARRAY = ZIP.LIST(archive$)
 Assert(LEN(names) = 3, "ZIP.LIST returns three names")
 
 DIM found AS INTEGER = 0
@@ -41,7 +41,7 @@ FOR i = 0 TO LEN(names) - 1
 NEXT i
 Assert(found = 1, "a name with a directory component survives")
 
-DIM back = ZIP.READ(archive$)
+DIM back AS MAP = ZIP.READ(archive$)
 Assert(back{"hello.txt"} = "Hello from jdBasic", "text entry round trips")
 Assert(back{"data/nested.csv"} = "a,b,c" + CHR$(10) + "1,2,3", "nested entry round trips")
 Assert(LEN(back{"binary.bin"}) = 9, "an embedded NUL is stored, not treated as a terminator")

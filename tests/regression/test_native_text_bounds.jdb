@@ -9,14 +9,14 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
     ENDIF
 ENDSUB
 
-DIM m = {}
+DIM m AS MAP = {}
 m{"k"} = SPACE$(9000) + "one"
 m{"j"} = SPACE$(9000) + "two"
 DIM holder AS ARRAY = [m]
@@ -30,7 +30,7 @@ Check(CODEC.BASE64_ENCODE$("ABCDEF") = "QUJDREVG", "base64 encode")
 Check(CODEC.BASE64_DECODE$(CODEC.BASE64_ENCODE$("x")) = "x", "base64 round trip with padding")
 
 DIM a AS ARRAY = [1, 2, 3, 4, 5]
-DIM p = POP(a)
+DIM p AS DOUBLE = POP(a)
 a[0] = "q"
 PUSH a, 7
 Check(LEN(a) = 5 ANDALSO a[0] = "q" ANDALSO a[4] = 7, "PUSH after POP keeps every cell's kind")
@@ -40,9 +40,9 @@ Check(VAL("2.5") + 1 = 3.5, "VAL of a string")
 DIM vx AS DOUBLE = 3.5
 Check(VAL(vx) = 3.5, "VAL of a number is that number")
 
-DIM mm = {"s": "abc", "a": "x", "b": 2}
+DIM mm AS MAP = {"s": "abc", "a": "x", "b": 2}
 Check(mm{"a"} + mm{"b"} = "x2", "string + number out of a map")
-DIM ss = mm{"s"}
+DIM ss AS STRING = mm{"s"}
 DIM caught AS INTEGER = 0
 TRY
     ss[0] = 1
@@ -50,8 +50,8 @@ CATCH
     caught = 1
 ENDTRY
 Check(caught = 1, "a position written on a string is an error")
-DIM nm = {"n": 5000}
-DIM nv = nm{"n"}
+DIM nm AS MAP = {"n": 5000}
+DIM nv AS DOUBLE = nm{"n"}
 caught = 0
 TRY
     nv[0] = 1
@@ -60,28 +60,28 @@ CATCH
 ENDTRY
 Check(caught = 1, "a position written on an integer is an error")
 
-SUB PutFirst(holder, key$, value)
-    DIM cells = holder{key$}
+SUB PutFirst(holder AS MAP, key$, value AS STRING)
+    DIM cells AS ARRAY = holder{key$}
     cells[0] = value
 ENDSUB
-DIM box = {"cells": [0, 0]}
+DIM box AS MAP = {"cells": [0, 0]}
 PutFirst(box, "cells", "set")
-DIM bc = box{"cells"}
+DIM bc AS ARRAY = box{"cells"}
 Check(bc[0] = "set", "a position written through an untyped parameter")
 
-SUB WriteBack(deck)
-    DIM slides = deck{"slides"}
-    DIM s = slides[LEN(slides) - 1]
+SUB WriteBack(deck AS MAP)
+    DIM slides AS ARRAY = deck{"slides"}
+    DIM s AS MAP = slides[LEN(slides) - 1]
     s{"notes"} = "kept"
     slides[LEN(slides) - 1] = s
 ENDSUB
-DIM deck = {"slides": []}
-DIM first = {"notes": ""}
-DIM ds = deck{"slides"}
+DIM deck AS MAP = {"slides": []}
+DIM first AS MAP = {"notes": ""}
+DIM ds AS ARRAY = deck{"slides"}
 PUSH ds, first
 WriteBack(deck)
-DIM dsl = deck{"slides"}
-DIM last = dsl[0]
+DIM dsl AS ARRAY = deck{"slides"}
+DIM last AS MAP = dsl[0]
 Check(last{"notes"} = "kept", "a map written back into the cell it came from")
 
 IF failed > 0 THEN END 1

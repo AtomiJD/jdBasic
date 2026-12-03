@@ -95,7 +95,7 @@ ENDFUNC
 FUNC LocalCopyText() AS STRING
     DIM a AS Actor
     a.Position = {"k": 1}
-    DIM held = a.Position
+    DIM held AS MAP = a.Position
     RETURN STR$(held)
 ENDFUNC
 
@@ -137,7 +137,7 @@ Check(STR$((e.Position)) = full$, "in parentheses: STR$((e.Position)) is the map
 Check(TYPEOF((e.Position)) = "OBJECT", "in parentheses: TYPEOF((e.Position)) is OBJECT")
 PRINT (e.Position)
 
-DIM q = e.Position
+DIM q AS MAP = e.Position
 PRINT q
 Check(STR$(q) = full$, "DIM q = e.Position makes q hold the map: STR$(q) is its text")
 Check(TYPEOF(q) = "OBJECT", "DIM q = e.Position: TYPEOF(q) is OBJECT")

@@ -3,7 +3,7 @@
 ' CSVWRITER writes reads back the same.
 DIM Q$ = CHR$(34)
 DIM NL$ = CHR$(10)
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
 SUB Check(got$, want$, what$)
     IF got$ = want$ THEN
@@ -22,12 +22,12 @@ text$ = text$ + "Cleo," + Q$ + "two" + NL$ + "lines" + Q$ + ",3" + NL$
 text$ = text$ + "Dan,,4" + NL$
 TXTWRITER path$, CHR$(239) + CHR$(187) + CHR$(191) + text$
 
-DIM head = CSVHEADER(path$)
+DIM head AS ARRAY = CSVHEADER(path$)
 Check STR$(LEN(head)), "3", "the header has three fields"
 Check head[0], "name", "a byte order mark is skipped"
 Check head[1], "note, short", "a quoted header field keeps its comma"
 
-DIM rows = CSVREADER(path$, ",", TRUE)
+DIM rows AS ARRAY = CSVREADER(path$, ",", TRUE)
 Check STR$(LEN(rows)), "4", "four records, one of them over two lines"
 Check rows[0][1], "Miller, project", "a comma inside quotes"
 Check STR$(rows[0][2]), "2.5", "the column after it stays in place"
@@ -38,7 +38,7 @@ Check rows[3][1], "", "an empty field"
 
 DIM back$ = MKTEMP$("csvq") + ".csv"
 CSVWRITER back$, rows, ",", head
-DIM again = CSVREADER(back$, ",", TRUE)
+DIM again AS ARRAY = CSVREADER(back$, ",", TRUE)
 Check CSVHEADER(back$)[1], "note, short", "the written header reads back"
 Check again[1][1], rows[1][1], "a written quote reads back"
 Check again[2][1], rows[2][1], "a written line break reads back"

@@ -4,10 +4,10 @@
 ' as an integer: 4613937818241073152 is 0x4008000000000000, the bits of 3.0.
 ' A cell reached through two index steps has no kind the source names, which
 ' is what the pre-pass has to see.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
-DIM folders = [["a", 3], ["b", 4], ["c", 5]]
-DIM total = 0
+DIM folders AS ARRAY = [["a", 3], ["b", 4], ["c", 5]]
+DIM total AS DOUBLE = 0
 FOR k = 0 TO 2
     total = total + folders[k][1]
 NEXT k
@@ -17,7 +17,7 @@ IF total <> 12 THEN
 ENDIF
 
 ' The same outside a loop, and with a literal position
-DIM once = 0
+DIM once AS DOUBLE = 0
 once = once + folders[0][1]
 once = once + folders[1][1]
 IF once <> 7 THEN
@@ -26,7 +26,7 @@ IF once <> 7 THEN
 ENDIF
 
 ' A running accumulator over the same shape
-DIM running = 1
+DIM running AS DOUBLE = 1
 FOR k = 0 TO 2
     running = running * folders[k][1]
 NEXT k
@@ -36,8 +36,8 @@ IF running <> 60 THEN
 ENDIF
 
 ' A single index step is unaffected
-DIM flat = [3, 4, 5]
-DIM plain = 0.0
+DIM flat AS ARRAY = [3, 4, 5]
+DIM plain AS DOUBLE = 0.0
 FOR k = 0 TO 2
     plain = plain + flat[k]
 NEXT k

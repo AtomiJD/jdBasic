@@ -3,12 +3,12 @@
 OPTION "EXPLICIT"
 OPTION "STRICT"
 
-FUNC Twice$(c)
+FUNC Twice$(c AS DOUBLE)
     IF c < 0 THEN THROW "negative"
     RETURN STR$(c * 2)
 ENDFUNC
 
-FUNC Joined$(codes)
+FUNC Joined$(codes AS ARRAY)
     RETURN JOIN(SELECT(LAMBDA c -> Twice$(c), codes), ",")
 ENDFUNC
 

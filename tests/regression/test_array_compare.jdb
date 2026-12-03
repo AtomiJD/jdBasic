@@ -5,34 +5,34 @@
 ' as FLOAT64; NOT had no element-wise form at all; and PRINT of an array
 ' indexed by a mask handed the mask where a position belongs, which the IR
 ' verifier rejected.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
-DIM vals = [10, 20, 30]
+DIM vals AS ARRAY = [10, 20, 30]
 DIM cfg AS MAP
 cfg{"n"} = 15
 
 ' A map value on the right is a scalar the running program names
-DIM over = vals > cfg{"n"}
+DIM over AS ARRAY = vals > cfg{"n"}
 IF LEN(over) <> 3 ORELSE over[0] <> FALSE ORELSE over[1] <> TRUE THEN
     bad = bad + 1
     PRINT "array vs map value: "; over
 ENDIF
-DIM under = vals < cfg{"n"}
+DIM under AS ARRAY = vals < cfg{"n"}
 IF LEN(under) <> 3 ORELSE under[0] <> TRUE ORELSE under[2] <> FALSE THEN
     bad = bad + 1
     PRINT "less than: "; under
 ENDIF
 
 ' The same through a variable that holds the map value
-DIM lim = cfg{"n"}
-DIM over2 = vals > lim
+DIM lim AS DOUBLE = cfg{"n"}
+DIM over2 AS ARRAY = vals > lim
 IF LEN(over2) <> 3 ORELSE over2[1] <> TRUE THEN
     bad = bad + 1
     PRINT "via a variable: "; over2
 ENDIF
 
 ' The result carries truth values, not 0 and 1
-DIM mask = vals > 15
+DIM mask AS ARRAY = vals > 15
 IF TYPEOF(mask[0]) <> "BOOLEAN" THEN
     bad = bad + 1
     PRINT "cell kind: "; TYPEOF(mask[0])
@@ -50,54 +50,54 @@ IF SUM(mask) <> 2 THEN
     bad = bad + 1
     PRINT "sum of mask: "; SUM(mask)
 ENDIF
-DIM kept = vals * mask
+DIM kept AS ARRAY = vals * mask
 IF kept[0] <> 0 ORELSE kept[2] <> 30 THEN
     bad = bad + 1
     PRINT "masked product: "; kept
 ENDIF
 
 ' Two arrays, strings, and a nested array
-DIM a = [1, 2, 3]
-DIM b = [3, 2, 1]
-DIM ab = a > b
+DIM a AS ARRAY = [1, 2, 3]
+DIM b AS ARRAY = [3, 2, 1]
+DIM ab AS ARRAY = a > b
 IF ab[0] <> FALSE ORELSE ab[2] <> TRUE THEN
     bad = bad + 1
     PRINT "array vs array: "; ab
 ENDIF
-DIM words = ["ab", "cd"]
-DIM hit = words = "ab"
+DIM words AS ARRAY = ["ab", "cd"]
+DIM hit AS ARRAY = words = "ab"
 IF hit[0] <> TRUE ORELSE hit[1] <> FALSE THEN
     bad = bad + 1
     PRINT "string compare: "; hit
 ENDIF
-DIM grid = [[1, 2], [3, 4]]
-DIM gmask = grid > 2
+DIM grid AS ARRAY = [[1, 2], [3, 4]]
+DIM gmask AS ARRAY = grid > 2
 IF gmask[0][0] <> FALSE ORELSE gmask[1][1] <> TRUE THEN
     bad = bad + 1
     PRINT "nested: "; gmask
 ENDIF
 
 ' AND / OR stay element-wise
-DIM both = (a > 1) AND (a < 3)
+DIM both AS ARRAY = (a > 1) AND (a < 3)
 IF both[0] <> FALSE ORELSE both[1] <> TRUE ORELSE both[2] <> FALSE THEN
     bad = bad + 1
     PRINT "AND: "; both
 ENDIF
 
 ' NOT negates each cell
-DIM flipped = NOT (a > 1)
+DIM flipped AS ARRAY = NOT (a > 1)
 IF flipped[0] <> TRUE ORELSE flipped[1] <> FALSE THEN
     bad = bad + 1
     PRINT "NOT of a mask: "; flipped
 ENDIF
-DIM flipped2 = NOT [1, 0, 5]
+DIM flipped2 AS ARRAY = NOT [1, 0, 5]
 IF flipped2[0] <> FALSE ORELSE flipped2[1] <> TRUE THEN
     bad = bad + 1
     PRINT "NOT of numbers: "; flipped2
 ENDIF
 
 ' A mask gathers, printed inline as well as through a variable
-DIM picked = a[a > 1]
+DIM picked AS ARRAY = a[a > 1]
 IF LEN(picked) <> 3 ORELSE picked[0] <> 1 ORELSE picked[2] <> 2 THEN
     bad = bad + 1
     PRINT "gathered: "; picked

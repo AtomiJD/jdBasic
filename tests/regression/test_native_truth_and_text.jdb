@@ -3,8 +3,8 @@
 ' with a text local that answers a number, FORMAT$ of a whole number past
 ' 2^53, a PRINT whose call raised, and a running maximum of ABS over cells.
 
-DIM pass = 0
-DIM fail = 0
+DIM pass AS INTEGER = 0
+DIM fail AS INTEGER = 0
 
 SUB Check(what$, got$, want$)
     IF got$ = want$ THEN
@@ -16,14 +16,14 @@ SUB Check(what$, got$, want$)
 ENDSUB
 
 ' --- parameters handed only truth values ---
-FUNC InRange(n)
+FUNC InRange(n AS DOUBLE) AS BOOLEAN
     RETURN n >= 0 ANDALSO n <= 9
 ENDFUNC
-FUNC Shown$(label$, got, want)
+FUNC Shown$(label$, got AS BOOLEAN, want AS BOOLEAN)
     IF got = want THEN RETURN label$ + " ok " + STR$(got)
     RETURN label$ + " off " + STR$(got)
 ENDFUNC
-DIM agree = TRUE
+DIM agree AS BOOLEAN = TRUE
 agree = agree AND InRange(4)
 Check("a truth answer handed to an untyped parameter", Shown$("a", InRange(3), TRUE), "a ok " + STR$(TRUE))
 Check("a false truth answer", Shown$("b", InRange(12), FALSE), "b ok " + STR$(FALSE))
@@ -32,18 +32,18 @@ SUB Flagged(flag AS BOOLEAN)
     Check("a parameter declared AS BOOLEAN", STR$(flag) + " " + STR$(NOT flag), STR$(TRUE) + " " + STR$(FALSE))
 ENDSUB
 Flagged(2 > 1)
-FUNC Picked(mask, at)
+FUNC Picked(mask AS ARRAY, at AS DOUBLE) AS BOOLEAN
     RETURN mask[at]
 ENDFUNC
 Check("a comparison of arrays handed to a parameter that indexes it", STR$(Picked([1, 5, 9] > 4, 1) = TRUE), STR$(TRUE))
-FUNC IsOdd(n)
+FUNC IsOdd(n AS DOUBLE) AS BOOLEAN
     RETURN n MOD 2 = 1
 ENDFUNC
-DIM odd = IsOdd@
+DIM odd AS VARIANT = IsOdd@
 Check("a truth-valued FUNC through a variable", STR$(odd(3)) + " " + STR$(odd(4)), STR$(TRUE) + " " + STR$(FALSE))
 
 ' --- a FUNC name used as text ---
-FUNC Solved()
+FUNC Solved() AS INTEGER
     RETURN 1
 ENDFUNC
 DIM state$ = "PLAYING"
@@ -55,12 +55,12 @@ Check("a STRING variable given the name of a FUNC", mode, "Solved")
 ' --- a method with a text local answers a number ---
 TYPE Note
     Body AS STRING
-    FUNC Marks(extra)
+    FUNC Marks(extra AS DOUBLE) AS DOUBLE
         DIM lowered$ = LCASE$(THIS.Body)
-        DIM bangs = LEN(lowered$) - LEN(REPLACE$(lowered$, "!", ""))
+        DIM bangs AS DOUBLE = LEN(lowered$) - LEN(REPLACE$(lowered$, "!", ""))
         RETURN bangs + extra
     ENDFUNC
-    FUNC Title(extra)
+    FUNC Title(extra AS DOUBLE) AS STRING
         DIM sep$ = ": "
         RETURN THIS.Body
     ENDFUNC
@@ -87,12 +87,12 @@ DIM printed$ = OUTPUT.CAPTURE_END$()
 Check("a PRINT whose call raised", TRIM$(printed$), "rejected")
 
 ' --- a running maximum of ABS over cells ---
-DIM wanted = {}
+DIM wanted AS MAP = {}
 wanted{"sky"} = [135, 206, 235]
-DIM got_back = [132, 207, 239]
-DIM orig = []
-DIM worst = 0
-DIM delta = 0
+DIM got_back AS ARRAY = [132, 207, 239]
+DIM orig AS ARRAY = []
+DIM worst AS DOUBLE = 0
+DIM delta AS DOUBLE = 0
 orig = wanted{"sky"}
 FOR k = 0 TO 2
     delta = ABS(orig[k] - got_back[k])
@@ -109,7 +109,7 @@ TYPE LogRow
         THIS.Body = MID$(raw, 4)
     ENDSUB
 ENDTYPE
-DIM origins = []
+DIM origins AS ARRAY = []
 DIM widest$ = ""
 SUB Absorb(raw$)
     DIM ln AS LogRow(raw$)
@@ -119,7 +119,7 @@ ENDSUB
 Absorb("api the first line")
 Absorb("db  second")
 Absorb("aux a much longer third line here")
-DIM churn = []
+DIM churn AS ARRAY = []
 FOR q = 1 TO 200
     churn = APPEND(churn, REPEAT$("x", q MOD 40) + STR$(q))
 NEXT
@@ -127,9 +127,9 @@ Check("text fields appended after the instance is gone", JOIN(origins, ","), "ap
 Check("a text field kept in a global after the instance is gone", widest$, "a much longer third line here")
 
 ' --- a destructure inside a SUB writes the globals it names ---
-DIM spotRow = 2
-DIM spotCol = 2
-SUB MoveSpot(toRow, toCol)
+DIM spotRow AS INTEGER = 2
+DIM spotCol AS INTEGER = 2
+SUB MoveSpot(toRow AS DOUBLE, toCol AS DOUBLE)
     [spotRow, spotCol] = [toRow, toCol]
 ENDSUB
 MoveSpot(1, 0)
@@ -137,15 +137,15 @@ Check("a destructure into globals inside a SUB", STR$(spotRow) + "," + STR$(spot
 
 ' --- IN over a parameter handed a cell of a table ---
 DIM LIMIT AS INTEGER = 6
-FUNC Usable$(skipped)
+FUNC Usable$(skipped AS ARRAY)
     DIM s$ = ""
     FOR spot = 0 TO LIMIT - 1
         IF NOT (spot IN skipped) THEN s$ = s$ + STR$(spot)
     NEXT
     RETURN s$
 ENDFUNC
-DIM skipSets = [[], [1, 3, 4]]
-DIM which = 1
+DIM skipSets AS ARRAY = [[], [1, 3, 4]]
+DIM which AS INTEGER = 1
 Check("IN over a parameter handed a cell of a table", Usable$(skipSets[which]), "025")
 
 ' --- a text field copied out, then written again; a BOOLEAN method ---
@@ -170,19 +170,19 @@ panel.Toggle(4)
 Check("a text field copied out survives the field being written", saved$, "#..#.")
 Check("a method declared AS BOOLEAN", STR$(panel.IsLit(0)) + " " + STR$(panel.IsLit(1)), STR$(TRUE) + " " + STR$(FALSE))
 
-' --- an untyped FUNC answering a whole number answers INT64 ---
-FUNC Halved(n AS INTEGER)
-    DIM lo = 0
+' --- a FUNC answering a whole number answers INT64 ---
+FUNC Halved(n AS INTEGER) AS INTEGER
+    DIM lo AS INTEGER = 0
     lo = n \ 2
     RETURN lo
 ENDFUNC
 DIM huge AS INTEGER = 999999999999999998
-DIM half = Halved(huge)
+DIM half AS INTEGER = Halved(huge)
 Check("an untyped FUNC answering a whole local", TYPEOF(half) + " " + STR$(half), "INT64 499999999999999999")
 Check("integer division of its answer past 2^53", STR$(huge \ (half + 1)), "1")
 
 ' --- a FOR counter inside a SUB counts with a global the top level DIMs ---
-DIM step_no = 0
+DIM step_no AS INTEGER = 0
 SUB CountUp()
     FOR step_no = 1 TO 3
     NEXT
@@ -191,15 +191,15 @@ CountUp()
 Check("a FOR counter inside a SUB counts with the global the top level DIMs", STR$(step_no), "4")
 
 ' --- a text key on something that is not a map reads as absent ---
-DIM parsed = JSON.PARSE("[{""id"": 5}, ""tags"", [1, 2]]")
-FUNC HasEmail(rec)
+DIM parsed AS ARRAY = JSON.PARSE("[{""id"": 5}, ""tags"", [1, 2]]")
+FUNC HasEmail(rec AS STRING) AS BOOLEAN
     RETURN ISSTR(rec{"email"})
 ENDFUNC
 Check("a text key on a parsed string", TYPEOF(parsed[1]{"email"}), "NONE")
 Check("a text key on a parsed array", TYPEOF(parsed[2]{"email"}), "NONE")
 Check("a text key on a string handed to a FUNC", STR$(HasEmail(parsed[1])), STR$(FALSE))
 DIM word$ = "tags"
-DIM nums = [10, 20]
+DIM nums AS ARRAY = [10, 20]
 Check("a text key on a text variable", TYPEOF(word${"email"}), "NONE")
 Check("a text key on an array variable", TYPEOF(nums{"x"}), "NONE")
 

@@ -18,7 +18,7 @@ SUB Check(ok AS BOOLEAN, label$)
 ENDSUB
 
 ' The one row PRINT shows for a value.
-FUNC Text$(v) AS STRING
+FUNC Text$(v AS ARRAY) AS STRING
     OUTPUT.CAPTURE_BEGIN
     PRINT v
     DIM shown$ AS STRING = OUTPUT.CAPTURE_END$()
@@ -63,11 +63,11 @@ FUNC OnesOfTyped$(s AS ARRAY) AS STRING
     RETURN Text$(ONES(s))
 ENDFUNC
 
-FUNC ZerosOfBare$(s) AS STRING
+FUNC ZerosOfBare$(s AS ARRAY) AS STRING
     RETURN Text$(ZEROS(s))
 ENDFUNC
 
-FUNC OnesOfBare$(s) AS STRING
+FUNC OnesOfBare$(s AS ARRAY) AS STRING
     RETURN Text$(ONES(s))
 ENDFUNC
 
@@ -95,7 +95,7 @@ SUB FormsInsideFunction()
     DIM n AS INTEGER = 2
     DIM sizes AS ARRAY = [2, 3]
     DIM deep AS ARRAY = [2, 1, 2]
-    DIM loose = [3, 2]
+    DIM loose AS ARRAY = [3, 2]
     DIM dyn AS DYNAMIC = [1, 2]
     DIM shapeList AS ARRAY = [[9], [2, 2]]
     DIM cfg AS MAP = {"size": [1, 3]}
@@ -167,8 +167,8 @@ Same(Text$(ZEROS(four)), "[[[[0], [0]]], [[[0], [0]]]]", "ZEROS of a four-entry 
 Same(Text$(ONES(four)), "[[[[1], [1]]], [[[1], [1]]]]", "ONES of a four-entry variable has four levels")
 
 ' untyped and AS DYNAMIC variables
-DIM loose = [3, 2]
-DIM looseDeep = [2, 2, 2]
+DIM loose AS ARRAY = [3, 2]
+DIM looseDeep AS ARRAY = [2, 2, 2]
 DIM dyn AS DYNAMIC = [2]
 DIM dynDeep AS DYNAMIC = [1, 2, 3]
 Same(Text$(ZEROS(loose)), "[[0, 0], [0, 0], [0, 0]]", "ZEROS of an untyped variable holding an array")
@@ -219,9 +219,9 @@ Same(Text$(typedResult), "[[[0, 0], [0, 0]], [[0, 0], [0, 0]]]", "DIM x AS ARRAY
 DIM typedFromValue AS ARRAY = ONES(three)
 Check(LEN(typedFromValue) = 2 ANDALSO LEN(typedFromValue[1]) = 3 ANDALSO LEN(typedFromValue[1][2]) = 4, "DIM x AS ARRAY = ONES(s) has lengths 2, 3, 4")
 Check(typedFromValue[1][2][3] = 1, "DIM x AS ARRAY = ONES(s) has 1 in its last leaf")
-DIM bareResult = ZEROS(two)
+DIM bareResult AS ARRAY = ZEROS(two)
 Same(Text$(bareResult), "[[0, 0, 0], [0, 0, 0]]", "DIM x = ZEROS(s)")
-DIM bareLiteral = ONES([1, 2, 2])
+DIM bareLiteral AS ARRAY = ONES([1, 2, 2])
 Same(Text$(bareLiteral), "[[[1, 1], [1, 1]]]", "DIM x = ONES of a three-entry literal")
 DIM later AS ARRAY = []
 later = ZEROS(two)

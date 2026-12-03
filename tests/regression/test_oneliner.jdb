@@ -11,7 +11,7 @@ IF X > 10 THEN PRINT "big" ELSE PRINT "small"
 IF X = 5 THEN PRINT "five!" ELSE PRINT "not five"
 
 ' With RETURN in function
-FUNC Check(val)
+FUNC Check(val AS DOUBLE) AS STRING
     IF val = 0 THEN RETURN "zero"
     IF val > 0 THEN RETURN "positive" ELSE RETURN "negative"
 ENDFUNC

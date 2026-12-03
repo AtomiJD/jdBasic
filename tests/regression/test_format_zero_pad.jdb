@@ -1,6 +1,6 @@
 ' FORMAT$ with a 0 before the width pads a number with zeros after its
 ' sign and after a 0x prefix; with an alignment the 0 is the fill.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
 SUB Check(got$, want$, what$)
     IF got$ = want$ THEN

@@ -8,14 +8,14 @@ OPTION "STRICT"
 EXPORT MODULE RPG_MUSIC
 
 EXPORT DIM current_theme$ = ""
-EXPORT DIM themes = {}
+EXPORT DIM themes AS MAP = {}
 EXPORT DIM music_path$ = "rpg_data/music.json"
 
 EXPORT SUB SETUP()
     SOUND.INIT
     ' Load music data
     TRY
-        DIM data = JSON.PARSE(TXTREADER$(music_path$))
+        DIM data AS MAP = JSON.PARSE(TXTREADER$(music_path$))
         themes = data{"themes"}
     CATCH
     ENDTRY

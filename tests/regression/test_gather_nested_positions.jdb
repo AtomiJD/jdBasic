@@ -1,0 +1,93 @@
+' An array gathered at nested positions answers rows of the same shape, in
+' both backends: numbers, texts, rows of maps a FUNC answers from data.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC Rows() AS ARRAY
+    DIM t$ = CHR$(34)
+    RETURN JSON.PARSE("[{" + t$ + "n" + t$ + ":10},{" + t$ + "n" + t$ + ":20},{" + t$ + "n" + t$ + ":30}]")
+ENDFUNC
+
+DIM nums AS ARRAY = [10, 20, 30, 40]
+DIM nest AS ARRAY = nums[[[0, 1], [2, 3]]]
+Check(JSON.STRINGIFY$(nest) = "[[10,20],[30,40]]", "numbers: " + JSON.STRINGIFY$(nest))
+Check(TYPEOF(nest[1]) = "ARRAY", "a gathered row is an array: " + TYPEOF(nest[1]))
+DIM mixed AS ARRAY = nums[[3, [0, 2]]]
+Check(JSON.STRINGIFY$(mixed) = "[40,[10,30]]", "a position and a row: " + JSON.STRINGIFY$(mixed))
+DIM words AS ARRAY = ["a", "b", "c"]
+DIM wnest AS ARRAY = words[[[2, 0], [1]]]
+Check(JSON.STRINGIFY$(wnest) = "[[" + CHR$(34) + "c" + CHR$(34) + "," + CHR$(34) + "a" + CHR$(34) + "],[" + CHR$(34) + "b" + CHR$(34) + "]]", "texts: " + JSON.STRINGIFY$(wnest))
+DIM rows AS ARRAY = Rows()
+DIM rnest AS ARRAY = rows[[[0, 2], [1]]]
+Check(LEN(rnest) = 2 ANDALSO rnest[0][1]{"n"} = 30, "rows of maps from data")
+
+DIM msg$ = ""
+TRY
+    DIM far AS ARRAY = nums[[0, 9]]
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(INSTR(msg$, "out of bounds") >= 0, "a position past the end raises: " + msg$)
+msg$ = ""
+TRY
+    DIM far_row AS ARRAY = rows[[[0], [7]]]
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(INSTR(msg$, "out of bounds") >= 0, "a nested position past the end raises: " + msg$)
+
+msg$ = ""
+TRY
+    DIM by_text AS ARRAY = nums[["x"]]
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(msg$ = "" ANDALSO JSON.STRINGIFY$(nums[["x", 1]]) = "[10,20]", "a text position reads as 0, as the interpreter does: " + msg$)
+
+' Positions from data nested very deep are refused or answered, never a crash.
+FUNC Deep() AS ARRAY
+    RETURN JSON.PARSE(REPEAT$("[", 2000) + "0" + REPEAT$("]", 2000))
+ENDFUNC
+msg$ = ""
+DIM survived AS BOOLEAN = FALSE
+TRY
+    DIM deep_at AS ARRAY = Deep()
+    DIM deep_got AS ARRAY = nums[deep_at]
+    survived = TRUE
+CATCH
+    msg$ = ERRMSG$
+    survived = TRUE
+ENDTRY
+Check(survived, "positions nested 2000 deep: " + msg$)
+
+' Rows of positions that share their rows, 300 levels deep: compiled, the
+' gather stops at its depth limit instead of walking every path. The
+' interpreter walks them all (trakr #1350), so it skips this check.
+IF NOT OS.FEATURE("INTERPRETER") THEN
+    DIM shared AS ARRAY = [0]
+    DIM lvl AS INTEGER = 0
+    FOR lvl = 1 TO 300
+        shared = [shared, shared]
+    NEXT lvl
+    DIM t0 AS DOUBLE = TICK()
+    msg$ = ""
+    TRY
+        DIM fanned AS ARRAY = nums[shared]
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Check(TICK() - t0 < 5000, "shared rows 300 deep end quickly: " + msg$)
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

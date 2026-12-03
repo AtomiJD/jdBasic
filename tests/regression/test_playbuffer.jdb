@@ -3,17 +3,17 @@
 
 SOUND.INIT
 
-DIM rate = 22050
-DIM secs = 0.5
-DIM n = INT(rate * secs)
+DIM rate AS INTEGER = 22050
+DIM secs AS DOUBLE = 0.5
+DIM n AS DOUBLE = INT(rate * secs)
 
 ' 440Hz square wave: period = rate / 440 samples; flip every half-period.
-DIM period = rate / 440
-DIM half = period / 2
+DIM period AS DOUBLE = rate / 440
+DIM half AS DOUBLE = period / 2
 
-DIM amp = 0.2
-DIM phase = IOTA(n) MOD period
-DIM buf = amp - 2 * amp * (phase >= half)
+DIM amp AS DOUBLE = 0.2
+DIM phase AS ARRAY = IOTA(n) MOD period
+DIM buf AS ARRAY = amp - 2 * amp * (phase >= half)
 
 PRINT "buf type = "; TYPEOF(buf); ", len = "; LEN(buf)
 
@@ -23,7 +23,7 @@ PRINT "queued after:  "; SOUND.QUEUED()
 
 ' Wait long enough for it to finish (avoid hanging on QUEUED loop in
 ' case the stream byte-count never quite hits zero).
-DIM ms = 0
+DIM ms AS INTEGER = 0
 DO WHILE ms < 800 AND SOUND.QUEUED() > 0
     GFX.DELAY 50
     ms = ms + 50

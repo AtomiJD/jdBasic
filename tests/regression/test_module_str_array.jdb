@@ -11,7 +11,7 @@ IF MODSTRARR.COUNT_OF() <> 3 ORELSE MODSTRARR.NAME_AT$(2) <> "c" THEN
     PRINT "FAIL after APPEND"
     failed = failed + 1
 ENDIF
-DIM snap = {"NAMES": ["x", "y"]}
+DIM snap AS MAP = {"NAMES": ["x", "y"]}
 MODSTRARR.TAKE snap
 IF MODSTRARR.COUNT_OF() <> 2 ORELSE MODSTRARR.NAME_AT$(1) <> "y" THEN
     PRINT "FAIL after TAKE"

@@ -3,8 +3,8 @@
 
 EXPORT MODULE NATIVE_BOOK_EXE_MOD
 
-EXPORT FUNC DEFAULT_RULES(folder$, name$)
-    DIM rules = []
+EXPORT FUNC DEFAULT_RULES(folder$, name$) AS ARRAY
+    DIM rules AS ARRAY = []
     DIM one AS MAP
     one{"match"} = "*.csv"
     one{"to"} = folder$ + "/" + name$
@@ -16,20 +16,20 @@ EXPORT FUNC DEFAULT_RULES(folder$, name$)
     RETURN rules
 ENDFUNC
 
-EXPORT FUNC VALUE(cfg, key$, fallback)
+EXPORT FUNC VALUE(cfg AS MAP, key$, fallback AS ARRAY) AS ARRAY
     IF MAP.EXISTS(cfg, key$) THEN RETURN cfg{key$}
     RETURN fallback
 ENDFUNC
 
-FUNC Pushed(n)
-    DIM out = []
-    DIM k = 0
+FUNC Pushed(n AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
     FOR k = 1 TO n
         PUSH(out, "w" + STR$(k))
     NEXT k
     RETURN out
 ENDFUNC
 
-EXPORT FUNC WORDS(n)
+EXPORT FUNC WORDS(n AS DOUBLE) AS ARRAY
     RETURN Pushed(CINT(n))
 ENDFUNC

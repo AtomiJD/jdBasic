@@ -2,13 +2,13 @@
 ' changes are covered. A calendar day stays a day in any time zone; an hour
 ' stays 3600 seconds. The two answers differ on exactly the two days the
 ' clocks move, and that is the design.
-DIM bad = 0
-DIM k = 0
-DIM cur = CDATE("2026-01-01 12:00:00")
-DIM moved = 0
+DIM bad AS INTEGER = 0
+DIM k AS INTEGER = 0
+DIM cur AS DATE = CDATE("2026-01-01 12:00:00")
+DIM moved AS INTEGER = 0
 
 FOR k = 1 TO 364
-    DIM nxt = DATEADD("D", 1, cur)
+    DIM nxt AS DATE = DATEADD("D", 1, cur)
 
     ' A calendar day keeps the time of day, so DATEDIFF("D") is a whole 1
     IF DATEDIFF("D", cur, nxt) <> 1 THEN
@@ -22,7 +22,7 @@ FOR k = 1 TO 364
 
     ' Elapsed hours are 24 except on the two days the clocks move, where
     ' they are 23 or 25, and subtracting the two dates says the same.
-    DIM hrs = DATEDIFF("H", cur, nxt)
+    DIM hrs AS DOUBLE = DATEDIFF("H", cur, nxt)
     IF hrs <> 24 THEN moved = moved + 1
     IF hrs <> 23 ANDALSO hrs <> 24 ANDALSO hrs <> 25 THEN
         bad = bad + 1
@@ -65,7 +65,7 @@ IF moved <> 0 ANDALSO moved <> 2 THEN
 ENDIF
 
 ' The difference of two dates is a duration, not a date
-DIM span = CDATE("2026-03-30 12:00:00") - CDATE("2026-03-28 12:00:00")
+DIM span AS DOUBLE = CDATE("2026-03-30 12:00:00") - CDATE("2026-03-28 12:00:00")
 IF TYPEOF(span) <> "FLOAT64" THEN
     bad = bad + 1
     PRINT "span type "; TYPEOF(span)

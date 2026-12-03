@@ -13,28 +13,28 @@ SUB Check(ok AS BOOLEAN, what AS STRING)
     ENDIF
 ENDSUB
 
-FUNC Held(x)
+FUNC Held(x AS DOUBLE) AS DOUBLE
     DIM y AS INTEGER = x
     RETURN y
 ENDFUNC
 
-FUNC Parsed(doc)
+FUNC Parsed(doc AS MAP) AS STRING
     DIM n AS INTEGER = JSON.PARSE(doc{"json"})
     DIM a AS INTEGER = 5
     DIM b AS INTEGER = 3
     RETURN STR$(Held(n)) + "," + STR$(Held(a + b)) + "," + STR$(Held(n + 1))
 ENDFUNC
 
-FUNC Untyped(doc)
-    DIM n = JSON.PARSE(doc{"json"})
+FUNC Untyped(doc AS MAP) AS STRING
+    DIM n AS DOUBLE = JSON.PARSE(doc{"json"})
     DIM a AS INTEGER = 5
     DIM b AS INTEGER = 3
     RETURN STR$(Held(n)) + "," + STR$(Held(a + b))
 ENDFUNC
 
-FUNC Groups(pattern AS STRING, subject AS STRING)
-    DIM out = []
-    DIM g = REGEX.MATCH(pattern, subject)
+FUNC Groups(pattern AS STRING, subject AS STRING) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM g AS VARIANT = REGEX.MATCH(pattern, subject)
     IF ISARR(g) THEN out = g
     RETURN out
 ENDFUNC
@@ -43,20 +43,20 @@ FUNC FirstWord$(csv AS STRING)
     RETURN SPLIT(csv, ",")[0]
 ENDFUNC
 
-FUNC Rows()
+FUNC Rows() AS ARRAY
     DIM m AS MAP
     m{"k"} = "v"
-    DIM arr = [m]
+    DIM arr AS ARRAY = [m]
     RETURN arr
 ENDFUNC
 
-FUNC FirstRow()
+FUNC FirstRow() AS MAP
     RETURN Rows()[0]
 ENDFUNC
 
-FUNC Quoted$(b, lines)
+FUNC Quoted$(b AS MAP, lines AS ARRAY)
     DIM q$ = ""
-    DIM k = 0
+    DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(lines) - 1
         q$ = q$ + IIF(lines[k] = "", RTRIM$(b{"prefix"}), b{"prefix"} + lines[k]) + "|"
     NEXT k
@@ -76,15 +76,15 @@ Check(Parsed(doc) = "9,8,10", "the same inside a FUNC")
 Check(Untyped(doc) = "9,8", "an untyped VM value and arithmetic at two call sites")
 
 ' arrays of groups
-DIM grp = Groups("^(a)(b)$", "ab")
+DIM grp AS ARRAY = Groups("^(a)(b)$", "ab")
 Check(LEN(grp) = 2, "an array from REGEX.MATCH handed on and returned")
 Check(grp[1] = "b", "and its cells")
-DIM none = Groups("^(a)(b)$", "zz")
+DIM none AS ARRAY = Groups("^(a)(b)$", "zz")
 Check(LEN(none) = 0, "no match is an empty array")
 
 ' a cell of what a call answers, returned
 Check(FirstWord$("x,y") = "x", "RETURN SPLIT(...)[0]")
-DIM row = FirstRow()
+DIM row AS MAP = FirstRow()
 Check(row{"k"} = "v", "RETURN Rows()[0] is the map")
 
 ' IIF over cells of a map and an array

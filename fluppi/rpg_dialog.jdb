@@ -12,7 +12,7 @@ OPTION "STRICT"
 EXPORT MODULE RPG_DIALOG
 
 ' --- Font metric (set by engine after SETFONT) ---
-EXPORT DIM FS = 16             ' font size — all layout derives from this
+EXPORT DIM FS AS INTEGER = 16             ' font size — all layout derives from this
 
 ' --- Shared paths (set by engine from game.json) ---
 EXPORT DIM SPRITE_PATH$ = ""   ' path to sprite assets
@@ -21,37 +21,37 @@ EXPORT DIM BATTLE_BG$ = ""     ' default battle background path
 EXPORT DIM MAP_BATTLE_BG$ = "" ' per-map battle background (set by engine on map change)
 
 ' --- Shared sprite config (set by engine from game.json) ---
-EXPORT DIM FRAME_W = 64        ' sprite sheet frame width
-EXPORT DIM FRAME_H = 64        ' sprite sheet frame height
+EXPORT DIM FRAME_W AS DOUBLE = 64        ' sprite sheet frame width
+EXPORT DIM FRAME_H AS DOUBLE = 64        ' sprite sheet frame height
 
 ' --- Color palette (set by engine from game.json colors) ---
-EXPORT DIM C_BOX_BG    = [20, 20, 55]
-EXPORT DIM C_BOX_BD    = [100, 120, 180]
-EXPORT DIM C_TEXT      = [230, 230, 240]
-EXPORT DIM C_TEXT_DIM  = [140, 140, 160]
-EXPORT DIM C_TEXT_BR   = [255, 255, 255]
-EXPORT DIM C_TITLE     = [255, 220, 80]
-EXPORT DIM C_GOLD      = [255, 215, 0]
-EXPORT DIM C_MENU_SEL  = [60, 60, 120]
-EXPORT DIM C_MENU_TXT  = [140, 140, 180]
-EXPORT DIM C_HP_BAR    = [80, 200, 80]
-EXPORT DIM C_HP_BG     = [60, 30, 30]
-EXPORT DIM C_ENEMY_HP  = [200, 60, 60]
-EXPORT DIM C_HINT      = [200, 255, 200]
-EXPORT DIM C_MSG       = [255, 255, 100]
+EXPORT DIM C_BOX_BG AS ARRAY    = [20, 20, 55]
+EXPORT DIM C_BOX_BD AS ARRAY    = [100, 120, 180]
+EXPORT DIM C_TEXT AS ARRAY      = [230, 230, 240]
+EXPORT DIM C_TEXT_DIM AS ARRAY  = [140, 140, 160]
+EXPORT DIM C_TEXT_BR AS ARRAY   = [255, 255, 255]
+EXPORT DIM C_TITLE AS ARRAY     = [255, 220, 80]
+EXPORT DIM C_GOLD AS ARRAY      = [255, 215, 0]
+EXPORT DIM C_MENU_SEL AS ARRAY  = [60, 60, 120]
+EXPORT DIM C_MENU_TXT AS ARRAY  = [140, 140, 180]
+EXPORT DIM C_HP_BAR AS ARRAY    = [80, 200, 80]
+EXPORT DIM C_HP_BG AS ARRAY     = [60, 30, 30]
+EXPORT DIM C_ENEMY_HP AS ARRAY  = [200, 60, 60]
+EXPORT DIM C_HINT AS ARRAY      = [200, 255, 200]
+EXPORT DIM C_MSG AS ARRAY       = [255, 255, 100]
 
 ' --- Configuration (can be changed before calling SAY) ---
-EXPORT DIM DLG_SPEED = 2          ' characters per frame
+EXPORT DIM DLG_SPEED AS INTEGER = 2          ' characters per frame
 ' Legacy aliases (kept for backward compat, derived from C_BOX_*)
-EXPORT DIM DLG_COLOR_R = 20
-EXPORT DIM DLG_COLOR_G = 20
-EXPORT DIM DLG_COLOR_B = 60
-EXPORT DIM DLG_BORDER_R = 120
-EXPORT DIM DLG_BORDER_G = 140
-EXPORT DIM DLG_BORDER_B = 200
+EXPORT DIM DLG_COLOR_R AS INTEGER = 20
+EXPORT DIM DLG_COLOR_G AS INTEGER = 20
+EXPORT DIM DLG_COLOR_B AS INTEGER = 60
+EXPORT DIM DLG_BORDER_R AS INTEGER = 120
+EXPORT DIM DLG_BORDER_G AS INTEGER = 140
+EXPORT DIM DLG_BORDER_B AS INTEGER = 200
 
 ' --- Internal state ---
-EXPORT DIM dlg_active = FALSE
+EXPORT DIM dlg_active AS BOOLEAN = FALSE
 
 ' --- Shared input state (event-driven via top-level ON "KEYDOWN"/"QUIT") ---
 ' rpg_demo.jdb registers handlers that call SET_KEY/SET_QUIT here;
@@ -59,7 +59,7 @@ EXPORT DIM dlg_active = FALSE
 ' Lives in RPG_DIALOG because every other RPG module already imports it
 ' (avoids circular IMPORTs back to RPG_ENGINE).
 EXPORT DIM last_key$ = ""
-EXPORT DIM quit_event = FALSE
+EXPORT DIM quit_event AS BOOLEAN = FALSE
 
 EXPORT SUB SET_KEY(k$)
     last_key$ = k$
@@ -196,7 +196,7 @@ ENDSUB
 ' CHOICE(options$) — Show choices separated by |, returns 0-based index
 ' Example: idx = RPG_DIALOG.CHOICE("Yes|No|Cancel")
 ' ===================================================================
-EXPORT FUNC CHOICE(options$)
+EXPORT FUNC CHOICE(options$) AS INTEGER
     LET items = SPLIT(options$, "|")
     LET num_items = LEN(items)
     LET selected = 0
@@ -352,6 +352,6 @@ ENDFUNC
 ' ===================================================================
 ' IS_ACTIVE() — Returns TRUE if a dialog is currently showing
 ' ===================================================================
-EXPORT FUNC IS_ACTIVE()
+EXPORT FUNC IS_ACTIVE() AS BOOLEAN
     RETURN dlg_active
 ENDFUNC

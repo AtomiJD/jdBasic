@@ -1,12 +1,12 @@
 ' ── FOR EACH ───────────────────────────────────────
 PRINT "=== FOR EACH ==="
-DIM fruits = ["Apple", "Banana", "Cherry"]
+DIM fruits AS ARRAY = ["Apple", "Banana", "Cherry"]
 FOR EACH f IN fruits
     PRINT "  "; f
 NEXT
 
 ' FOR EACH with Map items
-DIM m = {"a": 1, "b": 2, "c": 3}
+DIM m AS MAP = {"a": 1, "b": 2, "c": 3}
 FOR EACH item IN MAP.ITEMS(m)
     PRINT "  "; item[0]; " = "; item[1]
 NEXT

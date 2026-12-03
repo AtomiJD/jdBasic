@@ -1,6 +1,6 @@
 EXPORT MODULE FOREACH_MOD
 
-EXPORT FUNC JOINED$(items)
+EXPORT FUNC JOINED$(items AS ARRAY)
     DIM out$ = ""
     FOR EACH w IN items
         out$ = out$ + w + "|"

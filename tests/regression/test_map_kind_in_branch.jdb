@@ -65,8 +65,8 @@ Check(MAP.SIZE(global_map) = 1, "a global parsed map survives a branch that did 
 DIM got AS ARRAY = Calls(one$)
 Check(got[0]{"arguments"}{"x"} = 1, "a parsed map kept inside a pushed map literal")
 
-DIM parsed_rows = JSON.PARSE("[" + one$ + "," + one$ + "]")
-DIM native_rows = [{"x": 1}, {"x": 2}]
+DIM parsed_rows AS ARRAY = JSON.PARSE("[" + one$ + "," + one$ + "]")
+DIM native_rows AS ARRAY = [{"x": 1}, {"x": 2}]
 Check(Total(parsed_rows) = 2, "maps read from a parsed array handed in AS ARRAY")
 Check(Total(native_rows) = 3, "maps read from a native array handed in AS ARRAY")
 

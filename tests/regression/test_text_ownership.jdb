@@ -6,7 +6,7 @@ OPTION "EXPLICIT"
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -39,7 +39,7 @@ Check(JOIN(tidy, ",") = "AB,CD", "an inner string array frees its texts, the ans
 DIM bag AS MAP = {}
 bag{"s"} = "abc"
 bag{"n"} = 7
-DIM v = bag{"s"}
+DIM v AS VARIANT = bag{"s"}
 DIM seen$ AS STRING = ""
 FOR k = 1 TO 50
     v = "v" + STR$(k)
@@ -71,10 +71,10 @@ Check(top$ = "z1", "a popped text survives")
 
 ' A FUNC named with $ may answer a map; the variable keeps it as it is.
 FUNC Reply$(code AS INTEGER)
-    DIM label = "c" + STR$(code)
+    DIM label AS STRING = "c" + STR$(code)
     RETURN { "status": code, "label": label }
 ENDFUNC
-DIM reply = Reply$(1)
+DIM reply AS MAP = Reply$(1)
 FOR k = 1 TO 30
     reply = Reply$(k)
 NEXT k

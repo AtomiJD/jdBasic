@@ -2,7 +2,7 @@
 ' what CATCH has to work with. Natively the error was checked after the whole
 ' statement, so the store had already written whatever the failed call
 ' answered - an empty string, or a zero.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
 DIM s$ = "keep me"
 TRY
@@ -14,7 +14,7 @@ IF s$ <> "keep me" THEN
     PRINT "string: ["; s$; "]"
 ENDIF
 
-DIM n = 42.0
+DIM n AS DOUBLE = 42.0
 TRY
     n = VAL(HTTP.GET$("http://127.0.0.1:1/nope"))
 CATCH
@@ -36,7 +36,7 @@ IF ok$ <> "AFTER" THEN
 ENDIF
 
 ' The CATCH branch still runs, and the message is there
-DIM caught = 0
+DIM caught AS INTEGER = 0
 DIM msg$ = ""
 TRY
     s$ = HTTP.GET$("http://127.0.0.1:1/nope")

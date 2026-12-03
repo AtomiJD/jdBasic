@@ -635,7 +635,7 @@ SUB MENU_STATE()
     NEXT
 ENDSUB
 
-FUNC RECENT_ITEMS()
+FUNC RECENT_ITEMS() AS ARRAY
     DIM items AS ARRAY = []
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(recent) - 1
@@ -710,13 +710,13 @@ ENDSUB
 
 ' ── events: window ─────────────────────────────────────────────
 
-SUB MAIN_RESIZE(e)
+SUB MAIN_RESIZE(e AS ARRAY)
     client_w = CINT(e[0]{"width"})
     client_h = CINT(e[0]{"height"})
     LAYOUT()
 ENDSUB
 
-SUB MAIN_UNLOAD(e)
+SUB MAIN_UNLOAD(e AS ARRAY)
     IF NOT CONFIRM_DISCARD() THEN
         e[0]{"cancel"} = TRUE
         RETURN
@@ -725,17 +725,17 @@ SUB MAIN_UNLOAD(e)
     SAVE_SETTINGS()
 ENDSUB
 
-SUB MAIN_DROPFILES(e)
+SUB MAIN_DROPFILES(e AS ARRAY)
     IF CONFIRM_DISCARD() THEN OPEN_FILE(e[0]{"files"}[0])
 ENDSUB
 
-SUB pic_DROPFILES(e)
+SUB pic_DROPFILES(e AS ARRAY)
     IF CONFIRM_DISCARD() THEN OPEN_FILE(e[0]{"files"}[0])
 ENDSUB
 
 ' ── events: the picture ────────────────────────────────────────
 
-SUB pic_MOUSEDOWN(e)
+SUB pic_MOUSEDOWN(e AS ARRAY)
     IF NOT has_pic THEN RETURN
     DIM ix AS DOUBLE = e[0]{"imagex"}
     DIM iy AS DOUBLE = e[0]{"imagey"}
@@ -762,7 +762,7 @@ SUB pic_MOUSEDOWN(e)
     start_y = iy
 ENDSUB
 
-SUB pic_MOUSEMOVE(e)
+SUB pic_MOUSEMOVE(e AS ARRAY)
     IF NOT has_pic THEN RETURN
     DIM ix AS DOUBLE = e[0]{"imagex"}
     DIM iy AS DOUBLE = e[0]{"imagey"}
@@ -790,7 +790,7 @@ SUB pic_MOUSEMOVE(e)
     ENDIF
 ENDSUB
 
-SUB pic_MOUSEUP(e)
+SUB pic_MOUSEUP(e AS ARRAY)
     IF pan_on THEN
         pan_on = 0
         FORM.SET(pic, "CURSOR", IIF(tool = "text", "IBEAM", "CROSS"))
@@ -810,14 +810,14 @@ SUB pic_MOUSEUP(e)
     ENDIF
 ENDSUB
 
-SUB pic_MOUSEWHEEL(e)
+SUB pic_MOUSEWHEEL(e AS ARRAY)
     IF NOT has_pic THEN RETURN
     DIM f AS DOUBLE = ZOOM_STEP
     IF e[0]{"delta"} < 0 THEN f = 1 / ZOOM_STEP
     ZOOM_AT(FORM.GET(pic, "SCALE") * f, e[0]{"imagex"}, e[0]{"imagey"})
 ENDSUB
 
-SUB pic_KEYDOWN(e)
+SUB pic_KEYDOWN(e AS ARRAY)
     IF e[0]{"ctrl"} ORELSE e[0]{"alt"} THEN RETURN
     DIM k AS INTEGER = CINT(e[0]{"key"})
     IF k = 27 THEN
@@ -834,86 +834,86 @@ ENDSUB
 
 ' ── events: the panel ──────────────────────────────────────────
 
-SUB optpen_CLICK(e)
+SUB optpen_CLICK(e AS ARRAY)
     SELECT_TOOL("pen")
 ENDSUB
-SUB optmarker_CLICK(e)
+SUB optmarker_CLICK(e AS ARRAY)
     SELECT_TOOL("marker")
 ENDSUB
-SUB optline_CLICK(e)
+SUB optline_CLICK(e AS ARRAY)
     SELECT_TOOL("line")
 ENDSUB
-SUB optarrow_CLICK(e)
+SUB optarrow_CLICK(e AS ARRAY)
     SELECT_TOOL("arrow")
 ENDSUB
-SUB optrect_CLICK(e)
+SUB optrect_CLICK(e AS ARRAY)
     SELECT_TOOL("rect")
 ENDSUB
-SUB optellipse_CLICK(e)
+SUB optellipse_CLICK(e AS ARRAY)
     SELECT_TOOL("ellipse")
 ENDSUB
-SUB opttext_CLICK(e)
+SUB opttext_CLICK(e AS ARRAY)
     SELECT_TOOL("text")
 ENDSUB
-SUB optpixelate_CLICK(e)
+SUB optpixelate_CLICK(e AS ARRAY)
     SELECT_TOOL("pixelate")
 ENDSUB
-SUB optblur_CLICK(e)
+SUB optblur_CLICK(e AS ARRAY)
     SELECT_TOOL("blur")
 ENDSUB
-SUB optcrop_CLICK(e)
+SUB optcrop_CLICK(e AS ARRAY)
     SELECT_TOOL("crop")
 ENDSUB
 
-SUB sw0_MOUSEDOWN(e)
+SUB sw0_MOUSEDOWN(e AS ARRAY)
     PICK_SWATCH(0)
 ENDSUB
-SUB sw1_MOUSEDOWN(e)
+SUB sw1_MOUSEDOWN(e AS ARRAY)
     PICK_SWATCH(1)
 ENDSUB
-SUB sw2_MOUSEDOWN(e)
+SUB sw2_MOUSEDOWN(e AS ARRAY)
     PICK_SWATCH(2)
 ENDSUB
-SUB sw3_MOUSEDOWN(e)
+SUB sw3_MOUSEDOWN(e AS ARRAY)
     PICK_SWATCH(3)
 ENDSUB
-SUB sw4_MOUSEDOWN(e)
+SUB sw4_MOUSEDOWN(e AS ARRAY)
     PICK_SWATCH(4)
 ENDSUB
-SUB sw5_MOUSEDOWN(e)
+SUB sw5_MOUSEDOWN(e AS ARRAY)
     PICK_SWATCH(5)
 ENDSUB
-SUB sw6_MOUSEDOWN(e)
+SUB sw6_MOUSEDOWN(e AS ARRAY)
     PICK_SWATCH(6)
 ENDSUB
-SUB sw7_MOUSEDOWN(e)
+SUB sw7_MOUSEDOWN(e AS ARRAY)
     PICK_SWATCH(7)
 ENDSUB
-SUB sw8_MOUSEDOWN(e)
+SUB sw8_MOUSEDOWN(e AS ARRAY)
     PICK_SWATCH(8)
 ENDSUB
-SUB sw9_MOUSEDOWN(e)
+SUB sw9_MOUSEDOWN(e AS ARRAY)
     PICK_SWATCH(9)
 ENDSUB
-SUB sw10_MOUSEDOWN(e)
+SUB sw10_MOUSEDOWN(e AS ARRAY)
     PICK_SWATCH(10)
 ENDSUB
-SUB sw11_MOUSEDOWN(e)
+SUB sw11_MOUSEDOWN(e AS ARRAY)
     PICK_SWATCH(11)
 ENDSUB
-SUB swCur_MOUSEDOWN(e)
+SUB swCur_MOUSEDOWN(e AS ARRAY)
     MORE_COLORS()
 ENDSUB
-SUB btnMore_CLICK(e)
+SUB btnMore_CLICK(e AS ARRAY)
     MORE_COLORS()
 ENDSUB
 
-SUB updWidth_CHANGE(e)
+SUB updWidth_CHANGE(e AS ARRAY)
     DIM v AS INTEGER = CINT(FORM.GET(upd_width, "VALUE"))
     IF v >= 1 ANDALSO v <= 60 THEN pen_w = v
 ENDSUB
 
-SUB chkFill_CLICK(e)
+SUB chkFill_CLICK(e AS ARRAY)
     fill_on = CINT(IIF(FORM.GET(chk_fill, "CHECKED"), 1, 0))
 ENDSUB
 
@@ -933,128 +933,128 @@ SUB REDO_STEP()
     ENDIF
 ENDSUB
 
-SUB tbNew_CLICK(e)
+SUB tbNew_CLICK(e AS ARRAY)
     NEW_BLANK()
 ENDSUB
-SUB tbOpen_CLICK(e)
+SUB tbOpen_CLICK(e AS ARRAY)
     OPEN_DIALOG()
 ENDSUB
-SUB tbSave_CLICK(e)
+SUB tbSave_CLICK(e AS ARRAY)
     DIM ok AS BOOLEAN = SAVE_DOC()
 ENDSUB
-SUB tbCopy_CLICK(e)
+SUB tbCopy_CLICK(e AS ARRAY)
     COPY_PICTURE()
 ENDSUB
-SUB tbPaste_CLICK(e)
+SUB tbPaste_CLICK(e AS ARRAY)
     NEW_FROM_CLIPBOARD()
 ENDSUB
-SUB tbUndo_CLICK(e)
+SUB tbUndo_CLICK(e AS ARRAY)
     UNDO_STEP()
 ENDSUB
-SUB tbRedo_CLICK(e)
+SUB tbRedo_CLICK(e AS ARRAY)
     REDO_STEP()
 ENDSUB
-SUB tbPrint_CLICK(e)
+SUB tbPrint_CLICK(e AS ARRAY)
     PRINT_PICTURE()
 ENDSUB
 
-SUB mnuNew_CLICK(e)
+SUB mnuNew_CLICK(e AS ARRAY)
     NEW_BLANK()
 ENDSUB
-SUB mnuShot_CLICK(e)
+SUB mnuShot_CLICK(e AS ARRAY)
     NEW_SCREENSHOT()
 ENDSUB
-SUB mnuFromClip_CLICK(e)
+SUB mnuFromClip_CLICK(e AS ARRAY)
     NEW_FROM_CLIPBOARD()
 ENDSUB
-SUB mnuOpen_CLICK(e)
+SUB mnuOpen_CLICK(e AS ARRAY)
     OPEN_DIALOG()
 ENDSUB
-SUB mnuRecent1_CLICK(e)
+SUB mnuRecent1_CLICK(e AS ARRAY)
     OPEN_RECENT(1)
 ENDSUB
-SUB mnuRecent2_CLICK(e)
+SUB mnuRecent2_CLICK(e AS ARRAY)
     OPEN_RECENT(2)
 ENDSUB
-SUB mnuRecent3_CLICK(e)
+SUB mnuRecent3_CLICK(e AS ARRAY)
     OPEN_RECENT(3)
 ENDSUB
-SUB mnuRecent4_CLICK(e)
+SUB mnuRecent4_CLICK(e AS ARRAY)
     OPEN_RECENT(4)
 ENDSUB
-SUB mnuRecent5_CLICK(e)
+SUB mnuRecent5_CLICK(e AS ARRAY)
     OPEN_RECENT(5)
 ENDSUB
-SUB mnuRecent6_CLICK(e)
+SUB mnuRecent6_CLICK(e AS ARRAY)
     OPEN_RECENT(6)
 ENDSUB
-SUB mnuRecent7_CLICK(e)
+SUB mnuRecent7_CLICK(e AS ARRAY)
     OPEN_RECENT(7)
 ENDSUB
-SUB mnuRecent8_CLICK(e)
+SUB mnuRecent8_CLICK(e AS ARRAY)
     OPEN_RECENT(8)
 ENDSUB
-SUB mnuRecentClear_CLICK(e)
+SUB mnuRecentClear_CLICK(e AS ARRAY)
     recent = []
     SAVE_RECENT()
     BUILD_MENU()
 ENDSUB
-SUB mnuSave_CLICK(e)
+SUB mnuSave_CLICK(e AS ARRAY)
     DIM ok AS BOOLEAN = SAVE_DOC()
 ENDSUB
-SUB mnuSaveAs_CLICK(e)
+SUB mnuSaveAs_CLICK(e AS ARRAY)
     DIM ok AS BOOLEAN = SAVE_AS()
 ENDSUB
-SUB mnuPageSetup_CLICK(e)
+SUB mnuPageSetup_CLICK(e AS ARRAY)
     DIM ok AS BOOLEAN = FORM.PAGESETUP()
 ENDSUB
-SUB mnuPrint_CLICK(e)
+SUB mnuPrint_CLICK(e AS ARRAY)
     PRINT_PICTURE()
 ENDSUB
-SUB mnuExit_CLICK(e)
+SUB mnuExit_CLICK(e AS ARRAY)
     FORM.CLOSE(frm)
 ENDSUB
-SUB mnuUndo_CLICK(e)
+SUB mnuUndo_CLICK(e AS ARRAY)
     UNDO_STEP()
 ENDSUB
-SUB mnuRedo_CLICK(e)
+SUB mnuRedo_CLICK(e AS ARRAY)
     REDO_STEP()
 ENDSUB
-SUB mnuCopy_CLICK(e)
+SUB mnuCopy_CLICK(e AS ARRAY)
     COPY_PICTURE()
 ENDSUB
-SUB mnuResize_CLICK(e)
+SUB mnuResize_CLICK(e AS ARRAY)
     RESIZE_DIALOG()
 ENDSUB
-SUB mnuTurnRight_CLICK(e)
+SUB mnuTurnRight_CLICK(e AS ARRAY)
     IF has_pic THEN THROUGH_FILE("turn", 90, 0, 0, 0)
 ENDSUB
-SUB mnuTurnLeft_CLICK(e)
+SUB mnuTurnLeft_CLICK(e AS ARRAY)
     IF has_pic THEN THROUGH_FILE("turn", -90, 0, 0, 0)
 ENDSUB
-SUB mnuFit_CLICK(e)
+SUB mnuFit_CLICK(e AS ARRAY)
     FIT()
 ENDSUB
-SUB mnuActual_CLICK(e)
+SUB mnuActual_CLICK(e AS ARRAY)
     IF has_pic THEN ZOOM_AT(1, FORM.GET(pic, "CENTERX"), FORM.GET(pic, "CENTERY"))
 ENDSUB
-SUB mnuZoomIn_CLICK(e)
+SUB mnuZoomIn_CLICK(e AS ARRAY)
     ZOOM_BY(ZOOM_STEP)
 ENDSUB
-SUB mnuZoomOut_CLICK(e)
+SUB mnuZoomOut_CLICK(e AS ARRAY)
     ZOOM_BY(1 / ZOOM_STEP)
 ENDSUB
-SUB mnuStatus_CLICK(e)
+SUB mnuStatus_CLICK(e AS ARRAY)
     status_on = 1 - status_on
     MENU_STATE()
     LAYOUT()
 ENDSUB
-SUB mnuDark_CLICK(e)
+SUB mnuDark_CLICK(e AS ARRAY)
     dark_on = 1 - dark_on
     MENU_STATE()
     APPLY_COLORS()
 ENDSUB
-SUB mnuAbout_CLICK(e)
+SUB mnuAbout_CLICK(e AS ARRAY)
     MSGBOX(APP_NAME + " - paint and screenshot annotation written in jdBasic." + LF + LF + _
         "No account, no cloud, no AI, no ads. Saved pictures carry no metadata.", 64, APP_NAME)
 ENDSUB
@@ -1065,7 +1065,7 @@ FUNC REGISTER_APP() AS INTEGER
     RETURN APPREG.REGISTER(APP_NAME, PROG_ID, "Paint and screenshot annotation written in jdBasic.", APP_NAME + " Picture", PIC_EXTS)
 ENDFUNC
 
-SUB mnuRegister_CLICK(e)
+SUB mnuRegister_CLICK(e AS ARRAY)
     IF REGISTER_APP() <> 0 THEN
         MSGBOX("Windows did not take every entry of the registration.", 48, APP_NAME)
         RETURN
@@ -1075,7 +1075,7 @@ SUB mnuRegister_CLICK(e)
         "pick " + APP_NAME + " there for each type of picture.", 64, APP_NAME)
     APPREG.OPEN_SETTINGS(APP_NAME)
 ENDSUB
-SUB mnuUnregister_CLICK(e)
+SUB mnuUnregister_CLICK(e AS ARRAY)
     DIM rc AS INTEGER = APPREG.UNREGISTER(APP_NAME, PROG_ID, PIC_EXTS)
     MSGBOX(APP_NAME + " is no longer offered under Open with and in Default apps.", 64, APP_NAME)
 ENDSUB

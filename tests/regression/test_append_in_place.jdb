@@ -6,7 +6,7 @@ OPTION "EXPLICIT"
 DIM passed AS INTEGER = 0
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF ok THEN
         passed = passed + 1
     ELSE
@@ -67,11 +67,11 @@ k = APPEND(k, FALSE)
 Check(TYPEOF(k[1]) = "BOOLEAN", "a truth value stays one")
 
 DIM g AS ARRAY = [1, 2, 3]
-FUNC Op(x, y)
+FUNC Op(x AS DOUBLE, y AS DOUBLE) AS DOUBLE
     g = APPEND(g, 0)
     RETURN x * y
 ENDFUNC
-DIM t = OUTER(g, [1, 2], Op@)
+DIM t AS ARRAY = OUTER(g, [1, 2], Op@)
 Check(LEN(t) = 3 ANDALSO LEN(g) = 9, "OUTER walks the array it was given while the operator appends")
 
 DIM gl AS ARRAY = [1, 2, 3]
@@ -79,7 +79,7 @@ FUNC GrowGlobal() AS INTEGER
     gl = APPEND(gl, 4)
     RETURN 0
 ENDFUNC
-FUNC LenOf(x, n) AS INTEGER
+FUNC LenOf(x AS ARRAY, n AS DOUBLE) AS INTEGER
     RETURN LEN(x)
 ENDFUNC
 Check(LenOf(gl, GrowGlobal()) = 3 ANDALSO LEN(gl) = 4, "an argument read before a FUNC appends to the same global")
@@ -105,7 +105,7 @@ DIM keep AS ARRAY = recs
 recs = APPEND(recs, {"id": 31})
 Check(LEN(keep) = 30 ANDALSO LEN(recs) = 31, "a copy of an array of maps keeps its length")
 
-FUNC Labels(n) AS ARRAY
+FUNC Labels(n AS DOUBLE) AS ARRAY
     DIM out AS ARRAY = []
     DIM j AS INTEGER
     FOR j = 1 TO n
@@ -126,8 +126,8 @@ DIM outer AS ARRAY = [inner, inner]
 inner = APPEND(inner, "y")
 Check(LEN(inner) = 2 ANDALSO LEN(outer[0]) = 1 ANDALSO LEN(outer[1]) = 1, "an array twice in an array literal keeps its length")
 
-FUNC Wrapped$(n)
-    DIM rows = []
+FUNC Wrapped$(n AS DOUBLE)
+    DIM rows AS ARRAY = []
     DIM j AS INTEGER
     FOR j = 1 TO n
         rows = APPEND(rows, {"id": j, "name": "n" + STR$(j)})
@@ -138,7 +138,7 @@ DIM js$ AS STRING = ""
 FOR i = 1 TO 20
     js$ = Wrapped$(3)
 NEXT i
-DIM back = JSON.PARSE(js$)
+DIM back AS MAP = JSON.PARSE(js$)
 Check(back{"count"} = 3 ANDALSO back{"rows"}[2]{"name"} = "n3", "maps appended in a FUNC and returned in a literal as JSON")
 
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"

@@ -1,5 +1,5 @@
-DIM A = [1, 2, 3]
-DIM S = STR$(A)
+DIM A AS ARRAY = [1, 2, 3]
+DIM S AS ARRAY = STR$(A)
 PRINT "STR$(A):", S
 PRINT "TYPEOF(S):", TYPEOF(S)
 PRINT "LENV(S):", LENV(S)

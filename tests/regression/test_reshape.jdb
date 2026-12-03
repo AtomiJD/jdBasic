@@ -1,4 +1,4 @@
-DIM C = RESHAPE([" "], [3, 5])
+DIM C AS ARRAY = RESHAPE([" "], [3, 5])
 PRINT "Before:"
 PRINT FRMV$(C)
 C[0, 0] = "X"

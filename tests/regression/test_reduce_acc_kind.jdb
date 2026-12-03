@@ -3,16 +3,16 @@
 ' FLOAT64; a variable as the start value was read the same way. The answer
 ' was also lost on the way into a DIM whose slot the pre-pass had guessed
 ' numeric - the pointer went into a numeric slot and read back as 0.
-DIM bad = 0
-DIM rows = [1, 2, 3]
+DIM bad AS INTEGER = 0
+DIM rows AS ARRAY = [1, 2, 3]
 
 ' A map literal, empty and filled
-DIM empty_acc = REDUCE(LAMBDA a, x -> a, rows, {})
+DIM empty_acc AS MAP = REDUCE(LAMBDA a, x -> a, rows, {})
 IF TYPEOF(empty_acc) <> "OBJECT" THEN
     bad = bad + 1
     PRINT "empty map start: "; TYPEOF(empty_acc)
 ENDIF
-DIM filled = REDUCE(LAMBDA a, x -> a, rows, {"k": 1})
+DIM filled AS MAP = REDUCE(LAMBDA a, x -> a, rows, {"k": 1})
 IF TYPEOF(filled) <> "OBJECT" ORELSE filled{"k"} <> 1 THEN
     bad = bad + 1
     PRINT "filled map start: "; TYPEOF(filled)
@@ -21,14 +21,14 @@ ENDIF
 ' A variable as the start value carries its own kind
 DIM seed AS MAP
 seed{"n"} = 7
-DIM from_var = REDUCE(LAMBDA a, x -> a, rows, seed)
+DIM from_var AS MAP = REDUCE(LAMBDA a, x -> a, rows, seed)
 IF TYPEOF(from_var) <> "OBJECT" ORELSE from_var{"n"} <> 7 THEN
     bad = bad + 1
     PRINT "map variable start: "; TYPEOF(from_var)
 ENDIF
 
 ' A string start value reaches an untyped destination as a string
-DIM joined = REDUCE(LAMBDA a$, x -> a$ + STR$(x), rows, "")
+DIM joined AS STRING = REDUCE(LAMBDA a$, x -> a$ + STR$(x), rows, "")
 IF TYPEOF(joined) <> "STRING" ORELSE joined <> "123" THEN
     bad = bad + 1
     PRINT "string start: "; TYPEOF(joined); " ["; joined; "]"
@@ -40,12 +40,12 @@ IF joined2$ <> "123" THEN
 ENDIF
 
 ' An array start value and a number still answer what they always did
-DIM gathered = REDUCE(LAMBDA a, x -> APPEND(a, x), rows, [])
+DIM gathered AS ARRAY = REDUCE(LAMBDA a, x -> APPEND(a, x), rows, [])
 IF TYPEOF(gathered) <> "ARRAY" ORELSE LEN(gathered) <> 3 ORELSE gathered[2] <> 3 THEN
     bad = bad + 1
     PRINT "array start: "; TYPEOF(gathered); " "; gathered
 ENDIF
-DIM total = REDUCE(LAMBDA a, x -> a + x, rows, 0)
+DIM total AS DOUBLE = REDUCE(LAMBDA a, x -> a + x, rows, 0)
 IF total <> 6 THEN
     bad = bad + 1
     PRINT "number start: "; total

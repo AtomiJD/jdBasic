@@ -5,7 +5,7 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -31,7 +31,7 @@ FUNC Twice(n AS INTEGER) AS INTEGER
     RETURN n * 2
 ENDFUNC
 
-FUNC CellLen(x)
+FUNC CellLen(x AS DOUBLE) AS INTEGER
     RETURN LEN(x)
 ENDFUNC
 
@@ -63,7 +63,7 @@ DIM doubled AS INTEGER = 5 |> Twice
 Check(doubled = 10, "a pipe into an INTEGER parameter")
 
 ' A function reference to a STRING parameter, handed a number.
-DIM h = TextLen@
+DIM h AS VARIANT = TextLen@
 Check(h("abc") = 3, "a funcref with a string")
 Check(h(5) = 0, "a funcref with a number for a STRING parameter")
 

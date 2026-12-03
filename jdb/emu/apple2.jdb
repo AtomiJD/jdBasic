@@ -46,35 +46,35 @@ EXPORT CONST WINDOW_H = 384   ' TEXT_ROWS * CHAR_H
 ' i.e. lines 0..7 step by $80 within $400..$780, then lines 8..15
 ' interleave in the gaps starting at $428, etc.
 
-EXPORT FUNC TEXT_ROW_ADDR(row)
-    DIM block = row SHR 3       ' 0..2  (which 8-row group)
-    DIM in_blk = row BAND 7     ' 0..7  (within the group)
+EXPORT FUNC TEXT_ROW_ADDR(row AS DOUBLE) AS DOUBLE
+    DIM block AS DOUBLE = row SHR 3       ' 0..2  (which 8-row group)
+    DIM in_blk AS DOUBLE = row BAND 7     ' 0..7  (within the group)
     RETURN TEXT1_BASE + in_blk * $80 + block * $28
 ENDFUNC
 
 ' Read the character at (col, row) — returns ASCII (bit-7 stripped).
 ' Use TEXT_READ_RAW for the unmasked byte that's needed to distinguish
 ' inverse / flashing / normal modes (e.g. $A0 blank vs $20 cursor).
-EXPORT FUNC TEXT_READ(col, row)
-    DIM addr = TEXT_ROW_ADDR(row) + col
+EXPORT FUNC TEXT_READ(col AS DOUBLE, row AS DOUBLE) AS DOUBLE
+    DIM addr AS DOUBLE = TEXT_ROW_ADDR(row) + col
     RETURN CPU6502.READ(addr) BAND $7F
 ENDFUNC
 
-EXPORT FUNC TEXT_READ_RAW(col, row)
-    DIM addr = TEXT_ROW_ADDR(row) + col
+EXPORT FUNC TEXT_READ_RAW(col AS DOUBLE, row AS DOUBLE) AS DOUBLE
+    DIM addr AS DOUBLE = TEXT_ROW_ADDR(row) + col
     RETURN CPU6502.READ(addr) BAND $FF
 ENDFUNC
 
-EXPORT SUB TEXT_WRITE(col, row, ch)
-    DIM addr = TEXT_ROW_ADDR(row) + col
+EXPORT SUB TEXT_WRITE(col AS DOUBLE, row AS DOUBLE, ch AS DOUBLE)
+    DIM addr AS DOUBLE = TEXT_ROW_ADDR(row) + col
     CPU6502.WRITE(addr, (ch BAND $7F) BOR $80)
 ENDSUB
 
 ' Fill the text page with a value. Use $A0 for the standard Apple II
 ' blank (normal space — RENDER_TEXT_GLYPH skips it).
-EXPORT SUB TEXT_CLEAR(ch)
-    DIM r
-    DIM c
+EXPORT SUB TEXT_CLEAR(ch AS DOUBLE)
+    DIM r AS INTEGER
+    DIM c AS INTEGER
     FOR r = 0 TO TEXT_ROWS - 1
         FOR c = 0 TO TEXT_COLS - 1
             TEXT_WRITE(c, r, ch)
@@ -87,15 +87,15 @@ ENDSUB
 ' Load a binary file into the CPU's memory at the given start address.
 ' Returns the number of bytes copied, or -1 if the file couldn't be read.
 
-EXPORT FUNC LOAD_ROM(filename$, start_addr)
+EXPORT FUNC LOAD_ROM(filename$, start_addr AS DOUBLE) AS DOUBLE
     DIM data$
     TRY
         data$ = BINREADER$(filename$)
     CATCH
         RETURN -1
     ENDTRY
-    DIM n = LEN(data$)
-    DIM i
+    DIM n AS INTEGER = LEN(data$)
+    DIM i AS INTEGER
     FOR i = 0 TO n - 1
         CPU6502.WRITE(start_addr + i, BYTEAT(data$, i))
     NEXT i
@@ -111,9 +111,9 @@ ENDFUNC
 '   $F000-$F7FF  3410015F0.bin   Applesoft (5/5)
 '   $F800-$FFFF  3410020F8.bin   AutoStart Monitor — its reset vector
 '                                 cold-starts Applesoft directly.
-EXPORT FUNC LOAD_APPLE2P_ROMS(rom_dir$)
-    DIM total = 0
-    DIM r
+EXPORT FUNC LOAD_APPLE2P_ROMS(rom_dir$) AS DOUBLE
+    DIM total AS DOUBLE = 0
+    DIM r AS DOUBLE
     DIM sep$ = "/"
     IF RIGHT$(rom_dir$, 1) <> "/" AND RIGHT$(rom_dir$, 1) <> "\" THEN
         rom_dir$ = rom_dir$ + sep$
@@ -134,13 +134,13 @@ EXPORT FUNC LOAD_APPLE2P_ROMS(rom_dir$)
 ENDFUNC
 
 ' Load the canonical Apple II original ROM set from a directory. The
-' filenames match the dumps Atomi placed in thingsforyou/ (verbatim,
+' filenames match the dumps in thingsforyou/ (verbatim,
 ' minus the leading directory).
 '
 ' Returns total bytes loaded, or a negative count of failures.
-EXPORT FUNC LOAD_APPLE2_ROMS(rom_dir$)
-    DIM total = 0
-    DIM r
+EXPORT FUNC LOAD_APPLE2_ROMS(rom_dir$) AS DOUBLE
+    DIM total AS DOUBLE = 0
+    DIM r AS DOUBLE
     DIM sep$ = "/"
     IF RIGHT$(rom_dir$, 1) <> "/" AND RIGHT$(rom_dir$, 1) <> "\" THEN
         rom_dir$ = rom_dir$ + sep$
@@ -170,8 +170,8 @@ ENDFUNC
 ' Returns the number of bytes loaded, or -1 on failure. After loading
 ' the user can either type "800G" in the Monitor or call
 ' CPU6502.SET_PC($0800) to start it.
-EXPORT FUNC LOAD_APPLESOFT(filepath$)
-    DIM n = LOAD_ROM(filepath$, $0800)
+EXPORT FUNC LOAD_APPLESOFT(filepath$) AS DOUBLE
+    DIM n AS DOUBLE = LOAD_ROM(filepath$, $0800)
     IF n <= 0 THEN
         PRINT "Applesoft load failed: " + filepath$
         RETURN -1
@@ -200,9 +200,9 @@ ENDFUNC
 ' Look up one of the 8 row bitmasks for character `ch` (0..255) in
 ' a previously-loaded char-ROM blob. Returns 0 if the blob is empty
 ' or the index is out of range.
-EXPORT FUNC CHAR_GLYPH_ROW(rom$, ch, row)
+EXPORT FUNC CHAR_GLYPH_ROW(rom$, ch AS DOUBLE, row AS DOUBLE) AS INTEGER
     IF rom$ = "" THEN RETURN 0
-    DIM idx = (ch BAND $FF) * 8 + (row BAND 7)
+    DIM idx AS DOUBLE = (ch BAND $FF) * 8 + (row BAND 7)
     IF idx >= LEN(rom$) THEN RETURN 0
     RETURN BYTEAT(rom$, idx)
 ENDFUNC
@@ -220,7 +220,7 @@ ENDFUNC
 
 ' Pending keyboard byte. Bit 7 high = key available; ROMs poll $C000
 ' until they see bit 7 set, then read $C010 to acknowledge.
-DIM kbd_byte = 0
+DIM kbd_byte AS DOUBLE = 0
 
 ' ─── Display mode soft-switches ────────────────────────────────
 '
@@ -233,10 +233,10 @@ DIM kbd_byte = 0
 '   $C056 / $C057   LORES        / HIRES
 '
 ' RESET in Apple II's ROM puts the machine back into text/page1/full.
-DIM gfx_graphics = 0
-DIM gfx_mixed = 0
-DIM gfx_page = 1
-DIM gfx_hires = 0
+DIM gfx_graphics AS INTEGER = 0
+DIM gfx_mixed AS INTEGER = 0
+DIM gfx_page AS INTEGER = 1
+DIM gfx_hires AS INTEGER = 0
 
 ' ─── Speaker (── $C030) ──────────────────────────────────────
 '
@@ -249,11 +249,11 @@ DIM gfx_hires = 0
 ' cyc/sec) the mapping comes out about 20 % low, which is close
 ' enough that BEEP and the Programmer's Aid music ROMs sound right.
 EXPORT CONST AUDIO_RATE = 22050
-DIM speaker_state = 0.25                  ' current membrane amplitude
-DIM speaker_toggles = ZEROS([2048])       ' fixed-size ring; never reallocated
-DIM speaker_toggle_count = 0
-DIM speaker_frame_start = 0
-DIM speaker_armed = 0                     ' 1 after ARM_AUDIO ran
+DIM speaker_state AS DOUBLE = 0.25                  ' current membrane amplitude
+DIM speaker_toggles AS ARRAY = ZEROS([2048])       ' fixed-size ring; never reallocated
+DIM speaker_toggle_count AS INTEGER = 0
+DIM speaker_frame_start AS DOUBLE = 0
+DIM speaker_armed AS INTEGER = 0                     ' 1 after ARM_AUDIO ran
 
 EXPORT SUB ARM_AUDIO()
     IF speaker_armed = 1 THEN RETURN
@@ -275,19 +275,19 @@ EXPORT SUB AUDIO_FRAME_END()
     ' the BELL routine leaves the membrane displaced).
     IF speaker_toggle_count = 0 THEN RETURN
 
-    DIM frame_end = CPU6502.GET_CYCLES()
-    DIM cycles_this_frame = frame_end - speaker_frame_start
+    DIM frame_end AS DOUBLE = CPU6502.GET_CYCLES()
+    DIM cycles_this_frame AS DOUBLE = frame_end - speaker_frame_start
     IF cycles_this_frame <= 0 THEN RETURN
 
-    DIM target_samples = INT(cycles_this_frame * AUDIO_RATE / 1000000)
+    DIM target_samples AS DOUBLE = INT(cycles_this_frame * AUDIO_RATE / 1000000)
     IF target_samples < 1 THEN target_samples = 1
 
     ' Build a histogram of toggle positions in sample-space. Iterating
     ' only over the actual toggles (typically a few hundred per frame)
     ' keeps this O(t); the per-sample work is then a single CUMSUM.
-    DIM flips = ZEROS([target_samples])
-    DIM j
-    DIM pos
+    DIM flips AS ARRAY = ZEROS([target_samples])
+    DIM j AS INTEGER
+    DIM pos AS DOUBLE
     FOR j = 0 TO speaker_toggle_count - 1
         pos = INT((speaker_toggles[j] - speaker_frame_start) * target_samples / cycles_this_frame)
         IF pos < 0 THEN pos = 0
@@ -295,8 +295,8 @@ EXPORT SUB AUDIO_FRAME_END()
         flips[pos] = flips[pos] + 1
     NEXT j
     ' Cumulative parity flips the membrane sign at each toggle.
-    DIM signs = 1 - 2 * (CUMSUM(flips) MOD 2)
-    DIM buf = signs * speaker_state
+    DIM signs AS ARRAY = 1 - 2 * (CUMSUM(flips) MOD 2)
+    DIM buf AS ARRAY = signs * speaker_state
     IF (speaker_toggle_count MOD 2) <> 0 THEN speaker_state = -speaker_state
     SOUND.PLAYBUFFER buf, AUDIO_RATE, 1
 ENDSUB
@@ -312,7 +312,7 @@ ENDSUB
 ' Public: external SCREEN loop pushes the next typed char in here.
 ' Apple II ROMs expect uppercase ASCII with bit 7 set; the strobe bit
 ' is bit 7 of the byte at $C000.
-EXPORT SUB PUSH_KEY(ascii)
+EXPORT SUB PUSH_KEY(ascii AS INTEGER)
     kbd_byte = (ascii BAND $7F) BOR $80
 ENDSUB
 
@@ -325,11 +325,11 @@ ENDSUB
 ' lowercase is folded to uppercase since the Apple II is uppercase-
 ' only; tabs become spaces.
 DIM paste_queue$ = ""
-DIM paste_pos = 0
+DIM paste_pos AS INTEGER = 0
 
 SUB feed_paste()
-    DIM ch
-    DIM done = 0
+    DIM ch AS INTEGER
+    DIM done AS INTEGER = 0
     DO WHILE paste_pos < LEN(paste_queue$) AND done = 0
         ch = BYTEAT(paste_queue$, paste_pos)
         paste_pos = paste_pos + 1
@@ -350,7 +350,7 @@ EXPORT SUB ARM_PASTE(text$)
     feed_paste()
 ENDSUB
 
-EXPORT FUNC PASTE_PENDING()
+EXPORT FUNC PASTE_PENDING() AS INTEGER
     IF paste_pos < LEN(paste_queue$) THEN RETURN 1
     RETURN 0
 ENDFUNC
@@ -358,7 +358,7 @@ ENDFUNC
 ' Soft-switch read implementation. The host script's IO_READ wrapper
 ' calls this for every read in $C000-$C0FF; we return whatever the
 ' Apple II would put on the bus.
-EXPORT FUNC IO_READ_DISPATCH(addr)
+EXPORT FUNC IO_READ_DISPATCH(addr AS DOUBLE) AS DOUBLE
     SWITCH addr
         CASE $C000
             RETURN kbd_byte
@@ -389,7 +389,7 @@ ENDFUNC
 
 ' Soft-switch write implementation. Apple II treats reads and writes
 ' on most $C0xx addresses the same way (bus toggle).
-EXPORT SUB IO_WRITE_DISPATCH(addr, val)
+EXPORT SUB IO_WRITE_DISPATCH(addr AS DOUBLE, val AS DOUBLE)
     SWITCH addr
         CASE $C010
             kbd_byte = kbd_byte BAND $7F
@@ -424,9 +424,9 @@ ENDSUB
 ' resets the CPU (which pulls PC from $FFFC/$FFFD = the Monitor reset
 ' vector), and returns the bytes loaded. Caller's loop should then
 ' RUN()/RENDER_TEXT() until interrupted.
-EXPORT FUNC BOOT(rom_dir$)
+EXPORT FUNC BOOT(rom_dir$) AS DOUBLE
     INIT()
-    DIM n = LOAD_APPLE2_ROMS(rom_dir$)
+    DIM n AS DOUBLE = LOAD_APPLE2_ROMS(rom_dir$)
     IF n <= 0 THEN RETURN n
     CPU6502.RESET()
     RETURN n
@@ -466,7 +466,7 @@ ENDFUNC
 '   $4C/$4D  HIMEM
 '   $CA/$CB  PV  (program bottom — programs grow downward from HIMEM)
 '   $CE/$CF  scratch holding the 2-byte length header
-FUNC is_basic_tape_pattern(a1, a2)
+FUNC is_basic_tape_pattern(a1 AS DOUBLE, a2 AS DOUBLE) AS INTEGER
     IF a1 = $CE AND a2 = $CF THEN RETURN 1
     RETURN 0
 ENDFUNC
@@ -476,19 +476,19 @@ ENDFUNC
 ' We flag this mode in the LOAD path so the next plain hook fire reads
 ' from the right offset instead of the file start (which would feed
 ' BASIC the header bytes as program data → garbage on LIST/RUN).
-DIM tape_basic_load_armed = 0
+DIM tape_basic_load_armed AS INTEGER = 0
 
 SUB hook_tape_write()
-    DIM a1 = CPU6502.READ($3C) BOR (CPU6502.READ($3D) SHL 8)
-    DIM a2 = CPU6502.READ($3E) BOR (CPU6502.READ($3F) SHL 8)
+    DIM a1 AS DOUBLE = CPU6502.READ($3C) BOR (CPU6502.READ($3D) SHL 8)
+    DIM a2 AS DOUBLE = CPU6502.READ($3E) BOR (CPU6502.READ($3F) SHL 8)
 
     IF is_basic_tape_pattern(a1, a2) = 1 THEN
-        DIM pv = CPU6502.READ($CA) BOR (CPU6502.READ($CB) SHL 8)
-        DIM himem = CPU6502.READ($4C) BOR (CPU6502.READ($4D) SHL 8)
-        DIM prog_len = himem - pv
+        DIM pv AS DOUBLE = CPU6502.READ($CA) BOR (CPU6502.READ($CB) SHL 8)
+        DIM himem AS DOUBLE = CPU6502.READ($4C) BOR (CPU6502.READ($4D) SHL 8)
+        DIM prog_len AS DOUBLE = himem - pv
         IF prog_len > 0 AND prog_len < 32768 THEN
             DIM data$ = CHR$(CPU6502.READ($CE)) + CHR$(CPU6502.READ($CF))
-            DIM i
+            DIM i AS INTEGER
             FOR i = 0 TO prog_len - 1
                 data$ = data$ + CHR$(CPU6502.READ((pv + i) BAND $FFFF))
             NEXT i
@@ -498,13 +498,13 @@ SUB hook_tape_write()
         ENDIF
     ENDIF
 
-    DIM n = a2 - a1 + 1
+    DIM n AS DOUBLE = a2 - a1 + 1
     IF n <= 0 OR n > $FFFF THEN
         PRINT "[Cassette WRITE] bad range $"; HEX$(a1); ".$"; HEX$(a2)
         RETURN
     ENDIF
     DIM data$ = ""
-    DIM i
+    DIM i AS INTEGER
     FOR i = 0 TO n - 1
         data$ = data$ + CHR$(CPU6502.READ((a1 + i) BAND $FFFF))
     NEXT i
@@ -513,8 +513,8 @@ SUB hook_tape_write()
 ENDSUB
 
 SUB hook_tape_read()
-    DIM a1 = CPU6502.READ($3C) BOR (CPU6502.READ($3D) SHL 8)
-    DIM a2 = CPU6502.READ($3E) BOR (CPU6502.READ($3F) SHL 8)
+    DIM a1 AS DOUBLE = CPU6502.READ($3C) BOR (CPU6502.READ($3D) SHL 8)
+    DIM a2 AS DOUBLE = CPU6502.READ($3E) BOR (CPU6502.READ($3F) SHL 8)
     DIM data$ = ""
     TRY
         data$ = BINREADER$(tape_path$)
@@ -522,7 +522,7 @@ SUB hook_tape_read()
         PRINT "[Cassette READ] cannot open "; tape_path$
         RETURN
     ENDTRY
-    DIM avail = LEN(data$)
+    DIM avail AS INTEGER = LEN(data$)
 
     IF is_basic_tape_pattern(a1, a2) = 1 AND avail >= 2 THEN
         ' Restore header bytes at $CE/$CF.
@@ -531,13 +531,13 @@ SUB hook_tape_read()
         ' Compute target range from HIMEM and the saved length so we put
         ' the program back where Integer BASIC expects it. The next time
         ' BASIC runs / lists, it walks PV..HIMEM-1 — we mirror that.
-        DIM prog_len = avail - 2
-        DIM himem = CPU6502.READ($4C) BOR (CPU6502.READ($4D) SHL 8)
-        DIM pv = (himem - prog_len) BAND $FFFF
+        DIM prog_len AS DOUBLE = avail - 2
+        DIM himem AS DOUBLE = CPU6502.READ($4C) BOR (CPU6502.READ($4D) SHL 8)
+        DIM pv AS DOUBLE = (himem - prog_len) BAND $FFFF
         ' Write back PV pointer so BASIC's LST/RUN can find the program.
         CPU6502.WRITE($CA, pv BAND $FF)
         CPU6502.WRITE($CB, (pv SHR 8) BAND $FF)
-        DIM i
+        DIM i AS INTEGER
         FOR i = 0 TO prog_len - 1
             CPU6502.WRITE((pv + i) BAND $FFFF, BYTEAT(data$, 2 + i))
         NEXT i
@@ -550,17 +550,17 @@ SUB hook_tape_read()
 
     ' Body / Monitor read. If we just served a BASIC header, skip past
     ' the 2-byte header in the file so the body bytes line up.
-    DIM offset = 0
+    DIM offset AS INTEGER = 0
     IF tape_basic_load_armed = 1 AND avail >= 2 THEN
         offset = 2
         tape_basic_load_armed = 0
     ENDIF
-    DIM want = a2 - a1 + 1
+    DIM want AS DOUBLE = a2 - a1 + 1
     IF want < 0 THEN want = 0
-    DIM n = avail - offset
+    DIM n AS DOUBLE = avail - offset
     IF n < 0 THEN n = 0
     IF n > want THEN n = want
-    DIM i
+    DIM i AS INTEGER
     FOR i = 0 TO n - 1
         CPU6502.WRITE((a1 + i) BAND $FFFF, BYTEAT(data$, offset + i))
     NEXT i
@@ -587,10 +587,10 @@ ENDSUB
 ' bitmap-accurate rendering of the Apple II character ROM.
 
 EXPORT SUB RENDER_TEXT()
-    DIM r
-    DIM c
-    DIM ch
-    DIM ch_str
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    DIM ch AS DOUBLE
+    DIM ch_str AS STRING
     FOR r = 0 TO TEXT_ROWS - 1
         FOR c = 0 TO TEXT_COLS - 1
             ch = TEXT_READ(c, r)
@@ -625,7 +625,7 @@ EXPORT CONST GLYPH_DARK = 0               ' transparent (skip in PLOTRAW)
 ' the heap by tens of MB / second because every frame produced two
 ' fresh thousand-element arrays just to hand them to GFX.PLOT_POINTS.
 DIM glyph_cache[256]
-DIM glyph_cache_ready = 0
+DIM glyph_cache_ready AS INTEGER = 0
 
 ' Hardware-flash emulation. Real Apple II inverts $40-$7F characters
 ' at ~2 Hz via the video chip; we toggle a phase bit every
@@ -633,27 +633,27 @@ DIM glyph_cache_ready = 0
 ' rate so the blink stays at 2 Hz when the interpreter speeds up or
 ' the user switches to native compile).
 EXPORT CONST FLASH_PERIOD_MS = 500
-DIM flash_phase = 0
-DIM flash_last_tick = -1
+DIM flash_phase AS DOUBLE = 0
+DIM flash_last_tick AS DOUBLE = -1
 
-' Test/inspection hook — returns the cached 8×7 matrix for ch, or 0
-' if the cache is empty. Mostly useful for unit tests; renderers
-' should call RENDER_TEXT_GLYPH directly.
-EXPORT FUNC GLYPH_FOR(ch)
-    IF glyph_cache_ready = 0 THEN RETURN 0
+' Test/inspection hook - returns the cached 8x7 matrix for ch, or an
+' empty array if the cache is empty. Mostly useful for unit tests;
+' renderers should call RENDER_TEXT_GLYPH directly.
+EXPORT FUNC GLYPH_FOR(ch AS DOUBLE) AS ARRAY
+    IF glyph_cache_ready = 0 THEN RETURN []
     RETURN glyph_cache[ch BAND $FF]
 ENDFUNC
 
 EXPORT SUB INIT_GLYPH_CACHE(rom$)
     glyph_cache_ready = 0
     IF rom$ = "" THEN RETURN
-    DIM ch
-    DIM grow
-    DIM gcol
-    DIM rom_b
-    DIM glyph
-    DIM bit_set
-    DIM inverse
+    DIM ch AS INTEGER
+    DIM grow AS INTEGER
+    DIM gcol AS INTEGER
+    DIM rom_b AS INTEGER
+    DIM glyph AS ARRAY
+    DIM bit_set AS DOUBLE
+    DIM inverse AS INTEGER
     FOR ch = 0 TO 255
         glyph = ZEROS([8, 7])
         ' Apple II char-ROM holds one bitmap per glyph shape — but the
@@ -691,19 +691,19 @@ EXPORT SUB RENDER_TEXT_GLYPH(rom$)
     render_text_rows(rom$, 0, TEXT_ROWS - 1)
 ENDSUB
 
-SUB render_text_rows(rom$, start_row, end_row)
+SUB render_text_rows(rom$, start_row AS DOUBLE, end_row AS DOUBLE)
     IF glyph_cache_ready = 0 THEN INIT_GLYPH_CACHE(rom$)
     IF glyph_cache_ready = 0 THEN RETURN
-    DIM now_ticks = GFX.TICKS
+    DIM now_ticks AS DOUBLE = GFX.TICKS
     IF flash_last_tick < 0 THEN flash_last_tick = now_ticks
     IF now_ticks - flash_last_tick >= FLASH_PERIOD_MS / 2 THEN
         flash_last_tick = now_ticks
         flash_phase = 1 - flash_phase
     ENDIF
-    DIM r
-    DIM c
-    DIM ch
-    DIM render_ch
+    DIM r AS DOUBLE
+    DIM c AS INTEGER
+    DIM ch AS DOUBLE
+    DIM render_ch AS DOUBLE
     FOR r = start_row TO end_row
         FOR c = 0 TO TEXT_COLS - 1
             ch = TEXT_READ_RAW(c, r)
@@ -741,14 +741,14 @@ EXPORT CONST LORES_PALETTE = [ _
     $00CF00, $FFFF00, $40FFC0, $FFFFFF ]
 
 DIM lores_cell[16]
-DIM lores_cache_ready = 0
+DIM lores_cache_ready AS INTEGER = 0
 
 SUB init_lores_cache()
     IF lores_cache_ready = 1 THEN RETURN
-    DIM ci
-    DIM bitmap
-    DIM rr
-    DIM cc
+    DIM ci AS INTEGER
+    DIM bitmap AS ARRAY
+    DIM rr AS INTEGER
+    DIM cc AS INTEGER
     FOR ci = 0 TO 15
         bitmap = ZEROS([4, 7])
         FOR rr = 0 TO 3
@@ -761,13 +761,13 @@ SUB init_lores_cache()
     lores_cache_ready = 1
 ENDSUB
 
-SUB render_lores(start_row, end_row)
+SUB render_lores(start_row AS DOUBLE, end_row AS DOUBLE)
     init_lores_cache()
-    DIM r
-    DIM c
-    DIM b
-    DIM upper
-    DIM lower
+    DIM r AS DOUBLE
+    DIM c AS INTEGER
+    DIM b AS DOUBLE
+    DIM upper AS DOUBLE
+    DIM lower AS DOUBLE
     FOR r = start_row TO end_row
         FOR c = 0 TO TEXT_COLS - 1
             b = TEXT_READ_RAW(c, r)
@@ -797,12 +797,12 @@ ENDSUB
 ' phase bit; two adjacent lit pixels collapse to white. We approximate
 ' that with a two-pass per row: first build a 280-bit mono pattern,
 ' then walk it with prev/next neighbour lookup.
-FUNC hires_row_addr(row)
-    DIM base = $2000
+FUNC hires_row_addr(row AS DOUBLE) AS DOUBLE
+    DIM base AS DOUBLE = $2000
     IF gfx_page = 2 THEN base = $4000
-    DIM ones = row BAND 7
-    DIM eight = (row SHR 3) BAND 7
-    DIM third = row SHR 6
+    DIM ones AS DOUBLE = row BAND 7
+    DIM eight AS DOUBLE = (row SHR 3) BAND 7
+    DIM third AS DOUBLE = row SHR 6
     RETURN base + ones * $400 + eight * $80 + third * $28
 ENDFUNC
 
@@ -824,18 +824,19 @@ EXPORT CONST HIRES_WHITE  = $FFFFFF
 ' value is non-zero) preserve cross-byte extensions: a previous
 ' byte's bit-6 carry into position 7 isn't wiped by the next byte's
 ' inactive bit 0.
-DIM hires_lookup_even = ZEROS([256, 8])
-DIM hires_lookup_odd  = ZEROS([256, 8])
-DIM hires_lookup_ready = 0
+DIM hires_lookup_even AS ARRAY = ZEROS([256, 8])
+DIM hires_lookup_odd AS ARRAY  = ZEROS([256, 8])
+DIM hires_lookup_ready AS INTEGER = 0
 
 SUB init_hires_lookup()
     IF hires_lookup_ready = 1 THEN RETURN
-    DIM bv
-    DIM hi
-    DIM ec, oc
-    DIM bit_idx
-    DIM clr
-    DIM row
+    DIM bv AS INTEGER
+    DIM hi AS DOUBLE
+    DIM ec AS INTEGER = 0
+    DIM oc AS INTEGER = 0
+    DIM bit_idx AS INTEGER
+    DIM clr AS DOUBLE
+    DIM row AS ARRAY
     FOR bv = 0 TO 255
         hi = (bv SHR 7) BAND 1
         IF hi = 1 THEN
@@ -885,16 +886,16 @@ SUB init_hires_lookup()
     hires_lookup_ready = 1
 ENDSUB
 
-SUB render_hires(end_row)
+SUB render_hires(end_row AS DOUBLE)
     init_hires_lookup()
-    DIM frame = ZEROS([192, 280])
-    DIM hr_row
-    DIM hr_col
-    DIM hr_b
-    DIM addr
-    DIM xbase
-    DIM bp
-    DIM clr
+    DIM frame AS ARRAY = ZEROS([192, 280])
+    DIM hr_row AS INTEGER
+    DIM hr_col AS INTEGER
+    DIM hr_b AS DOUBLE
+    DIM addr AS DOUBLE
+    DIM xbase AS DOUBLE
+    DIM bp AS INTEGER
+    DIM clr AS DOUBLE
     FOR hr_row = 0 TO end_row
         addr = hires_row_addr(hr_row)
         FOR hr_col = 0 TO 39
@@ -932,10 +933,10 @@ EXPORT SUB RENDER_FRAME(rom$)
         render_text_rows(rom$, 0, TEXT_ROWS - 1)
         RETURN
     ENDIF
-    DIM gfx_text_split = TEXT_ROWS
+    DIM gfx_text_split AS DOUBLE = TEXT_ROWS
     IF gfx_mixed = 1 THEN gfx_text_split = 20
     IF gfx_hires = 1 THEN
-        DIM hi_end = 191
+        DIM hi_end AS INTEGER = 191
         IF gfx_mixed = 1 THEN hi_end = 159
         render_hires(hi_end)
     ELSE
@@ -946,7 +947,7 @@ ENDSUB
 
 ' One emulator frame: tick the CPU for a budget of cycles (very rough
 ' 1 MHz at 60 fps = ~17000 cycles), then redraw the screen.
-EXPORT SUB FRAME(cycle_budget)
+EXPORT SUB FRAME(cycle_budget AS INTEGER)
     CPU6502.RUN(cycle_budget)
     RENDER_TEXT()
 ENDSUB

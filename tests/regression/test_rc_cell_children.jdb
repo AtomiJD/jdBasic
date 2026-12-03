@@ -8,7 +8,7 @@ OPTION "EXPLICIT"
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -19,7 +19,7 @@ DIM i AS INTEGER
 DIM k AS INTEGER
 
 ' Rows pushed into a fresh list each pass, read in place.
-DIM batch = []
+DIM batch AS ARRAY = []
 DIM rowsum AS DOUBLE = 0
 FOR i = 1 TO 200
     batch = []
@@ -32,7 +32,7 @@ Check(batch[1][1] = 202, "last list read after the loop")
 Check(LEN(batch[0]) = 2, "row length after the loop")
 
 ' Cells written over, the rows read in place.
-DIM grid = [[0, 0], [0, 0], [0, 0]]
+DIM grid AS ARRAY = [[0, 0], [0, 0], [0, 0]]
 FOR i = 1 TO 300
     grid[i MOD 3] = [i, i * 2]
 NEXT i
@@ -41,7 +41,7 @@ Check(grid[1][1] = 596, "cell 1 written last in pass 298")
 Check(grid[2][0] = 299, "cell 2 written last in pass 299")
 
 ' A row written into further in place.
-DIM board = [[0, 0, 0], [0, 0, 0]]
+DIM board AS ARRAY = [[0, 0, 0], [0, 0, 0]]
 FOR i = 1 TO 50
     board[i MOD 2] = [0, 0, 0]
     board[i MOD 2][1] = i
@@ -50,7 +50,7 @@ Check(board[0][1] = 50, "row written into after it was placed")
 Check(board[1][1] = 49, "other row written into")
 
 ' Maps pushed as rows.
-DIM recs = []
+DIM recs AS ARRAY = []
 FOR i = 1 TO 120
     recs = []
     PUSH(recs, {"N": i, "TAG": "r" + STR$(i)})
@@ -59,8 +59,8 @@ Check(recs[0]{"N"} = 120, "map row read in place")
 Check(recs[0]{"TAG"} = "r120", "string field of a map row")
 
 ' A row copied out of the list: the list keeps its rows.
-DIM keep_list = []
-DIM taken = []
+DIM keep_list AS ARRAY = []
+DIM taken AS ARRAY = []
 FOR i = 1 TO 100
     keep_list = []
     PUSH(keep_list, [i, i])
@@ -69,7 +69,7 @@ NEXT i
 Check(taken[0] = 33, "row copied out of a list")
 
 ' A list walked by FOR EACH.
-DIM walked = []
+DIM walked AS ARRAY = []
 DIM seen AS DOUBLE = 0
 FOR i = 1 TO 80
     walked = []
@@ -81,10 +81,10 @@ NEXT i
 Check(seen = 80, "list walked by FOR EACH")
 
 ' A list handed to a FUNC.
-FUNC FirstOfFirst(lst)
+FUNC FirstOfFirst(lst AS ARRAY) AS DOUBLE
     RETURN lst[0][0]
 ENDFUNC
-DIM handed = []
+DIM handed AS ARRAY = []
 DIM got AS DOUBLE = 0
 FOR i = 1 TO 90
     handed = []
@@ -94,8 +94,8 @@ NEXT i
 Check(got = 90, "list handed to a FUNC")
 
 ' A list aliased by another name.
-DIM orig = []
-DIM other = []
+DIM orig AS ARRAY = []
+DIM other AS ARRAY = []
 FOR i = 1 TO 60
     orig = []
     PUSH(orig, [i])
@@ -104,8 +104,8 @@ NEXT i
 Check(other[0][0] = 7, "alias keeps its rows")
 
 ' Rows inside a FUNC's own list.
-FUNC Build(n)
-    DIM acc = []
+FUNC Build(n AS DOUBLE) AS DOUBLE
+    DIM acc AS ARRAY = []
     DIM j AS INTEGER
     FOR j = 1 TO n
         PUSH(acc, [j, j * j])

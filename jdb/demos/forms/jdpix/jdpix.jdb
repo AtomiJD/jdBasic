@@ -345,17 +345,17 @@ SUB HIDE_ARROWS()
     PLACE_ARROWS()
 ENDSUB
 
-SUB tmrArrows_TICK(e)
+SUB tmrArrows_TICK(e AS ARRAY)
     HIDE_ARROWS()
 ENDSUB
 
-SUB btnPrev_CLICK(e)
+SUB btnPrev_CLICK(e AS ARRAY)
     STEP_BY(-1)
     SHOW_ARROWS()
     FORM.SET(pic, "FOCUS", TRUE)
 ENDSUB
 
-SUB btnNext_CLICK(e)
+SUB btnNext_CLICK(e AS ARRAY)
     STEP_BY(1)
     SHOW_ARROWS()
     FORM.SET(pic, "FOCUS", TRUE)
@@ -390,7 +390,7 @@ SUB SLIDE_STOP()
     LAYOUT()
 ENDSUB
 
-SUB tmrSlide_TICK(e)
+SUB tmrSlide_TICK(e AS ARRAY)
     IF cur < 0 THEN RETURN
     DIM nxt AS INTEGER = cur + 1
     IF nxt >= LEN(names) THEN nxt = 0
@@ -536,7 +536,7 @@ SUB MENU_CHECKS()
     CHECK_ITEM("mnuDark", dark_on)
 ENDSUB
 
-FUNC RECENT_ITEMS()
+FUNC RECENT_ITEMS() AS ARRAY
     DIM items AS ARRAY = []
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(recent) - 1
@@ -616,13 +616,13 @@ ENDSUB
 
 ' ── events ─────────────────────────────────────────────────────
 
-SUB MAIN_RESIZE(e)
+SUB MAIN_RESIZE(e AS ARRAY)
     client_w = CINT(e[0]{"width"})
     client_h = CINT(e[0]{"height"})
     LAYOUT()
 ENDSUB
 
-SUB MAIN_UNLOAD(e)
+SUB MAIN_UNLOAD(e AS ARRAY)
     IF slide_on THEN
         IF slide_place <> "" THEN REG_PUT("Window", slide_place)
     ELSE
@@ -631,15 +631,15 @@ SUB MAIN_UNLOAD(e)
     SAVE_SETTINGS()
 ENDSUB
 
-SUB MAIN_DROPFILES(e)
+SUB MAIN_DROPFILES(e AS ARRAY)
     OPEN_PATH(e[0]{"files"}[0])
 ENDSUB
 
-SUB pic_DROPFILES(e)
+SUB pic_DROPFILES(e AS ARRAY)
     OPEN_PATH(e[0]{"files"}[0])
 ENDSUB
 
-SUB pic_KEYDOWN(e)
+SUB pic_KEYDOWN(e AS ARRAY)
     DIM k AS INTEGER = CINT(e[0]{"key"})
     IF slide_on THEN
         SLIDE_STOP()
@@ -664,14 +664,14 @@ SUB pic_KEYDOWN(e)
     ENDSWITCH
 ENDSUB
 
-SUB pic_MOUSEWHEEL(e)
+SUB pic_MOUSEWHEEL(e AS ARRAY)
     IF cur < 0 ORELSE slide_on THEN RETURN
     DIM f AS DOUBLE = ZOOM_STEP
     IF e[0]{"delta"} < 0 THEN f = 1 / ZOOM_STEP
     ZOOM_AT(FORM.GET(pic, "SCALE") * f, e[0]{"imagex"}, e[0]{"imagey"})
 ENDSUB
 
-SUB pic_MOUSEDOWN(e)
+SUB pic_MOUSEDOWN(e AS ARRAY)
     IF slide_on THEN
         SLIDE_STOP()
         RETURN
@@ -684,7 +684,7 @@ SUB pic_MOUSEDOWN(e)
     FORM.SET(pic, "CURSOR", "SIZEALL")
 ENDSUB
 
-SUB pic_MOUSEMOVE(e)
+SUB pic_MOUSEMOVE(e AS ARRAY)
     IF NOT dragging THEN
         SHOW_ARROWS()
         RETURN
@@ -693,14 +693,14 @@ SUB pic_MOUSEMOVE(e)
     FORM.SET(pic, "SCROLLY", FORM.GET(pic, "SCROLLY") + grab_y - e[0]{"imagey"})
 ENDSUB
 
-SUB pic_MOUSEUP(e)
+SUB pic_MOUSEUP(e AS ARRAY)
     IF NOT dragging THEN RETURN
     dragging = 0
     FORM.SET(pic, "CURSOR", "DEFAULT")
 ENDSUB
 
 ' A double click switches between the whole picture and 100% at the pointer.
-SUB pic_DBLCLICK(e)
+SUB pic_DBLCLICK(e AS ARRAY)
     IF cur < 0 ORELSE slide_on THEN RETURN
     IF FORM.GET(pic, "SCALEMODE") = "fit" THEN
         ZOOM_AT(1, e[0]{"imagex"}, e[0]{"imagey"})
@@ -709,100 +709,100 @@ SUB pic_DBLCLICK(e)
     ENDIF
 ENDSUB
 
-SUB mnuOpen_CLICK(e)
+SUB mnuOpen_CLICK(e AS ARRAY)
     OPEN_DIALOG()
 ENDSUB
-SUB mnuRecent1_CLICK(e)
+SUB mnuRecent1_CLICK(e AS ARRAY)
     OPEN_RECENT(1)
 ENDSUB
-SUB mnuRecent2_CLICK(e)
+SUB mnuRecent2_CLICK(e AS ARRAY)
     OPEN_RECENT(2)
 ENDSUB
-SUB mnuRecent3_CLICK(e)
+SUB mnuRecent3_CLICK(e AS ARRAY)
     OPEN_RECENT(3)
 ENDSUB
-SUB mnuRecent4_CLICK(e)
+SUB mnuRecent4_CLICK(e AS ARRAY)
     OPEN_RECENT(4)
 ENDSUB
-SUB mnuRecent5_CLICK(e)
+SUB mnuRecent5_CLICK(e AS ARRAY)
     OPEN_RECENT(5)
 ENDSUB
-SUB mnuRecent6_CLICK(e)
+SUB mnuRecent6_CLICK(e AS ARRAY)
     OPEN_RECENT(6)
 ENDSUB
-SUB mnuRecent7_CLICK(e)
+SUB mnuRecent7_CLICK(e AS ARRAY)
     OPEN_RECENT(7)
 ENDSUB
-SUB mnuRecent8_CLICK(e)
+SUB mnuRecent8_CLICK(e AS ARRAY)
     OPEN_RECENT(8)
 ENDSUB
-SUB mnuRecentClear_CLICK(e)
+SUB mnuRecentClear_CLICK(e AS ARRAY)
     recent = []
     SAVE_RECENT()
     BUILD_MENU()
 ENDSUB
-SUB mnuSaveClean_CLICK(e)
+SUB mnuSaveClean_CLICK(e AS ARRAY)
     SAVE_CLEAN()
 ENDSUB
-SUB mnuPageSetup_CLICK(e)
+SUB mnuPageSetup_CLICK(e AS ARRAY)
     DIM ok AS BOOLEAN = FORM.PAGESETUP()
 ENDSUB
-SUB mnuPrint_CLICK(e)
+SUB mnuPrint_CLICK(e AS ARRAY)
     PRINT_PICTURE()
 ENDSUB
-SUB mnuExit_CLICK(e)
+SUB mnuExit_CLICK(e AS ARRAY)
     FORM.CLOSE(frm)
 ENDSUB
-SUB mnuCopy_CLICK(e)
+SUB mnuCopy_CLICK(e AS ARRAY)
     COPY_PICTURE()
 ENDSUB
-SUB mnuDelete_CLICK(e)
+SUB mnuDelete_CLICK(e AS ARRAY)
     DELETE_CURRENT()
 ENDSUB
-SUB mnuRotRight_CLICK(e)
+SUB mnuRotRight_CLICK(e AS ARRAY)
     TURN_PICTURE(90)
 ENDSUB
-SUB mnuRotLeft_CLICK(e)
+SUB mnuRotLeft_CLICK(e AS ARRAY)
     TURN_PICTURE(-90)
 ENDSUB
-SUB mnuPrev_CLICK(e)
+SUB mnuPrev_CLICK(e AS ARRAY)
     STEP_BY(-1)
 ENDSUB
-SUB mnuNext_CLICK(e)
+SUB mnuNext_CLICK(e AS ARRAY)
     STEP_BY(1)
 ENDSUB
-SUB mnuSlide_CLICK(e)
+SUB mnuSlide_CLICK(e AS ARRAY)
     SLIDE_START()
 ENDSUB
-SUB mnuFit_CLICK(e)
+SUB mnuFit_CLICK(e AS ARRAY)
     FIT()
 ENDSUB
-SUB mnuActual_CLICK(e)
+SUB mnuActual_CLICK(e AS ARRAY)
     ACTUAL_SIZE()
 ENDSUB
-SUB mnuZoomIn_CLICK(e)
+SUB mnuZoomIn_CLICK(e AS ARRAY)
     ZOOM_BY(ZOOM_STEP)
 ENDSUB
-SUB mnuZoomOut_CLICK(e)
+SUB mnuZoomOut_CLICK(e AS ARRAY)
     ZOOM_BY(1 / ZOOM_STEP)
 ENDSUB
-SUB mnuInfo_CLICK(e)
+SUB mnuInfo_CLICK(e AS ARRAY)
     info_on = 1 - info_on
     MENU_CHECKS()
     LAYOUT()
     UPDATE_INFO()
 ENDSUB
-SUB mnuStatus_CLICK(e)
+SUB mnuStatus_CLICK(e AS ARRAY)
     status_on = 1 - status_on
     MENU_CHECKS()
     LAYOUT()
 ENDSUB
-SUB mnuDark_CLICK(e)
+SUB mnuDark_CLICK(e AS ARRAY)
     dark_on = 1 - dark_on
     MENU_CHECKS()
     APPLY_COLORS()
 ENDSUB
-SUB mnuAbout_CLICK(e)
+SUB mnuAbout_CLICK(e AS ARRAY)
     MSGBOX(APP_NAME + " - a picture viewer written in jdBasic." + CHR$(10) + CHR$(10) + _
         "No library, no account, no cloud, no ads.", 64, APP_NAME)
 ENDSUB
@@ -813,7 +813,7 @@ FUNC REGISTER_APP() AS INTEGER
     RETURN APPREG.REGISTER(APP_NAME, PROG_ID, "A picture viewer written in jdBasic.", APP_NAME + " Picture", PIC_EXTS)
 ENDFUNC
 
-SUB mnuRegister_CLICK(e)
+SUB mnuRegister_CLICK(e AS ARRAY)
     IF REGISTER_APP() <> 0 THEN
         MSGBOX("Windows did not take every entry of the registration.", 48, APP_NAME)
         RETURN
@@ -823,7 +823,7 @@ SUB mnuRegister_CLICK(e)
         "pick " + APP_NAME + " there for each type of picture.", 64, APP_NAME)
     APPREG.OPEN_SETTINGS(APP_NAME)
 ENDSUB
-SUB mnuUnregister_CLICK(e)
+SUB mnuUnregister_CLICK(e AS ARRAY)
     DIM rc AS INTEGER = APPREG.UNREGISTER(APP_NAME, PROG_ID, PIC_EXTS)
     MSGBOX(APP_NAME + " is no longer offered under Open with and in Default apps.", 64, APP_NAME)
 ENDSUB

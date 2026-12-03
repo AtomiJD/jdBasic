@@ -1,8 +1,8 @@
 DIM data$ = BINREADER$("thingsforyou/Apple II ROM Pages F8-FF - 341-0004 - Original Monitor.bin")
 PRINT "LEN(data$) = "; LEN(data$); "  (expected 2048)"
 
-DIM i
-DIM nonzero = 0
+DIM i AS INTEGER
+DIM nonzero AS INTEGER = 0
 FOR i = 0 TO 2047
     IF BYTEAT(data$, i) <> 0 THEN nonzero = nonzero + 1
 NEXT i

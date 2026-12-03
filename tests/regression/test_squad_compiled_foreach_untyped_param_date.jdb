@@ -38,7 +38,7 @@ DIM nVars AS INTEGER = 0
 FOR EACH a IN fromVars
     CheckDate "FOR EACH over an array of date variables, cell " + STR$(nVars), TYPEOF(a), STR$(a), wants[nVars]
     PRINT "loop: "; TYPEOF(a); " "; a
-    DIM keptA = a
+    DIM keptA AS DATE = a
     CheckDate "DIM kept = loop variable is a date, cell " + STR$(nVars), TYPEOF(keptA), STR$(keptA), wants[nVars]
     Check "loop variable: YEAR answers 2026, cell " + STR$(nVars), YEAR(a) = 2026
     nVars = nVars + 1
@@ -74,7 +74,7 @@ Check "an empty array is visited no time", nEmpty = 0
 DIM nLit AS INTEGER = 0
 FOR EACH e1 IN [d1]
     CheckDate "FOR EACH y IN [d]", TYPEOF(e1), STR$(e1), text1$
-    DIM keptLit = e1
+    DIM keptLit AS DATE = e1
     CheckDate "DIM kept = loop variable of FOR EACH IN [d]", TYPEOF(keptLit), STR$(keptLit), text1$
     nLit = nLit + 1
 NEXT
@@ -101,7 +101,7 @@ FOR EACH idx, elem IN fromVars
     CheckDate "FOR EACH i, e: e is the date, cell " + STR$(nTwo), TYPEOF(elem), STR$(elem), wants[nTwo]
     Check "FOR EACH i, e: i stays the index " + STR$(nTwo), idx = nTwo
     Check "FOR EACH i, e: i is not a date " + STR$(nTwo), ISNUM(idx) ANDALSO TYPEOF(idx) <> "DATE"
-    DIM keptElem = elem
+    DIM keptElem AS DATE = elem
     CheckDate "DIM kept = e of the two-variable form, cell " + STR$(nTwo), TYPEOF(keptElem), STR$(keptElem), wants[nTwo]
     nTwo = nTwo + 1
 NEXT
@@ -121,7 +121,7 @@ SUB WalkParam(items AS ARRAY)
     DIM n AS INTEGER = 0
     FOR EACH p IN items
         CheckDate "in a SUB over an array parameter, cell " + STR$(n), TYPEOF(p), STR$(p), wants[n]
-        DIM keptP = p
+        DIM keptP AS VARIANT = p
         CheckDate "in a SUB, DIM kept from the loop variable over a parameter, cell " + STR$(n), TYPEOF(keptP), STR$(keptP), wants[n]
         n = n + 1
     NEXT
@@ -133,7 +133,7 @@ SUB WalkGlobal()
     DIM n AS INTEGER = 0
     FOR EACH g IN fromVars
         CheckDate "in a SUB over a main-program array, cell " + STR$(n), TYPEOF(g), STR$(g), wants[n]
-        DIM keptG = g
+        DIM keptG AS VARIANT = g
         CheckDate "in a SUB, DIM kept from the loop variable over a main-program array, cell " + STR$(n), TYPEOF(keptG), STR$(keptG), wants[n]
         n = n + 1
     NEXT
@@ -181,24 +181,24 @@ WalkLocalLiteral
 ' ---- 2. parameter without AS ----
 ' One callee per argument form, so that no call site helps another.
 
-SUB ShowVar(q)
+SUB ShowVar(q AS VARIANT)
     CheckDate "parameter receives an AS DATE variable, Show(d)", TYPEOF(q), STR$(q), text1$
     PRINT "param: "; TYPEOF(q); " "; q
-    DIM c = q
+    DIM c AS VARIANT = q
     CheckDate "DIM c = q inside the callee is a date", TYPEOF(c), STR$(c), text1$
     Check "YEAR(q) keeps working", YEAR(q) = 2026
     Check "MONTH(q) and DAY(q) answer 3 and 1", MONTH(q) = 3 ANDALSO DAY(q) = 1
 ENDSUB
 ShowVar(d1)
 
-SUB ShowBare(q)
+SUB ShowBare(q AS VARIANT)
     CheckDate "parameter receives an AS DATE variable, Show d", TYPEOF(q), STR$(q), text2$
 ENDSUB
 ShowBare d2
 
-SUB ShowCall(q)
+SUB ShowCall(q AS VARIANT)
     CheckDate "parameter receives a CVDATE call", TYPEOF(q), STR$(q), text2$
-    DIM c = q
+    DIM c AS VARIANT = q
     CheckDate "DIM c = q from a CVDATE argument", TYPEOF(c), STR$(c), text2$
     Check "YEAR(q) of a CVDATE argument is 2026", YEAR(q) = 2026
 ENDSUB
@@ -206,9 +206,9 @@ ShowCall(CVDATE("2026-03-02 12:34:56"))
 
 DIM due AS ARRAY = [d1, d2, d3]
 
-SUB ShowCell(q, want$)
+SUB ShowCell(q AS VARIANT, want$)
     CheckDate "parameter receives a cell of a date array, " + want$, TYPEOF(q), STR$(q), want$
-    DIM c = q
+    DIM c AS VARIANT = q
     CheckDate "DIM c = q from a cell argument, " + want$, TYPEOF(c), STR$(c), want$
     Check "YEAR(q) of a cell argument is 2026, " + want$, YEAR(q) = 2026
 ENDSUB
@@ -219,12 +219,12 @@ DIM pos1 AS INTEGER = 1
 ShowCell(due[pos1], text2$)
 ShowCell(due[pos1 + 1], text3$)
 
-SUB ShowExpr(q)
+SUB ShowExpr(q AS VARIANT)
     CheckDate "parameter receives d + 86400", TYPEOF(q), STR$(q), "2026-03-02 00:00:00"
 ENDSUB
 ShowExpr(d1 + 86400)
 
-SUB ShowAdded(q)
+SUB ShowAdded(q AS VARIANT)
     CheckDate "parameter receives a DATEADD call", TYPEOF(q), STR$(q), "2026-03-02 00:00:00"
 ENDSUB
 ShowAdded(DATEADD("D", 1, d1))
@@ -232,60 +232,60 @@ ShowAdded(DATEADD("D", 1, d1))
 DIM holder AS MAP
 holder{"when"} = d2
 
-SUB ShowField(q)
+SUB ShowField(q AS VARIANT)
     CheckDate "parameter receives a date field of a map", TYPEOF(q), STR$(q), text2$
 ENDSUB
 ShowField(holder{"when"})
 
-SUB ShowTwo(q, r)
+SUB ShowTwo(q AS VARIANT, r AS VARIANT)
     CheckDate "first of two parameters without AS", TYPEOF(q), STR$(q), text1$
     CheckDate "second of two parameters without AS", TYPEOF(r), STR$(r), text3$
 ENDSUB
 ShowTwo d1, d3
 
-SUB ShowBeside(q, n)
+SUB ShowBeside(q AS VARIANT, n AS VARIANT)
     CheckDate "date parameter beside a number parameter", TYPEOF(q), STR$(q), text1$
     Check "number parameter beside a date stays a number", ISNUM(n) ANDALSO TYPEOF(n) <> "DATE" ANDALSO n = 0
 ENDSUB
 ShowBeside d1, 0
 
-SUB Inner(r)
+SUB Inner(r AS VARIANT)
     CheckDate "q passed on to another parameter without AS keeps the date", TYPEOF(r), STR$(r), text2$
-    DIM c = r
+    DIM c AS VARIANT = r
     CheckDate "DIM c of a passed-on date is a date", TYPEOF(c), STR$(c), text2$
     Check "YEAR of a passed-on date is 2026", YEAR(r) = 2026
 ENDSUB
-SUB Relay(q)
+SUB Relay(q AS DATE)
     Inner(q)
     Inner q
 ENDSUB
 Relay(d2)
 
-FUNC Describe$(v)
+FUNC Describe$(v AS VARIANT)
     RETURN TYPEOF(v) + " " + STR$(v)
 ENDFUNC
 Check "FUNC: TYPEOF(v) and STR$(v) of an AS DATE variable", Describe$(d1) = "DATE " + text1$
 Check "FUNC: TYPEOF(v) and STR$(v) of a CVDATE call", Describe$(CVDATE("2026-03-02 12:34:56")) = "DATE " + text2$
 Check "FUNC: TYPEOF(v) and STR$(v) of a date array cell", Describe$(due[2]) = "DATE " + text3$
 
-FUNC Forward$(v)
+FUNC Forward$(v AS DATE)
     RETURN Describe$(v)
 ENDFUNC
 Check "FUNC passing v on to another FUNC keeps the date", Forward$(d2) = "DATE " + text2$
 
-FUNC KeepInFunc$(v)
-    DIM c = v
+FUNC KeepInFunc$(v AS DATE)
+    DIM c AS VARIANT = v
     RETURN TYPEOF(c) + " " + STR$(c) + " " + STR$(YEAR(v))
 ENDFUNC
 Check "FUNC: DIM c = v is a date and YEAR(v) works", KeepInFunc$(d1) = "DATE " + text1$ + " 2026"
 
-SUB FromLocalVar(q)
+SUB FromLocalVar(q AS VARIANT)
     CheckDate "inside a SUB, a local AS DATE variable as argument", TYPEOF(q), STR$(q), text1$
 ENDSUB
-SUB FromLocalCall(q)
+SUB FromLocalCall(q AS VARIANT)
     CheckDate "inside a SUB, a CVDATE call as argument", TYPEOF(q), STR$(q), text2$
 ENDSUB
-SUB FromLocalCell(q)
+SUB FromLocalCell(q AS VARIANT)
     CheckDate "inside a SUB, a cell of a local date array as argument", TYPEOF(q), STR$(q), text3$
 ENDSUB
 SUB CallFromInside()
@@ -305,31 +305,31 @@ Check "inside a FUNC, a local date passed to a parameter without AS", AskFromIns
 
 ' ---- 3. one parameter, a date at one call and another kind at another ----
 
-FUNC DateOrNum$(v)
+FUNC DateOrNum$(v AS VARIANT)
     RETURN TYPEOF(v) + " " + STR$(v)
 ENDFUNC
 Check "date first, number later: the date call answers DATE", DateOrNum$(d1) = "DATE " + text1$
 Check "date first, number later: the number call answers INT64 5", DateOrNum$(5) = "INT64 5"
 
-FUNC NumOrDate$(v)
+FUNC NumOrDate$(v AS VARIANT)
     RETURN TYPEOF(v) + " " + STR$(v)
 ENDFUNC
 Check "number first, date later: the number call answers INT64 5", NumOrDate$(5) = "INT64 5"
 Check "number first, date later: the date call answers DATE", NumOrDate$(d1) = "DATE " + text1$
 
-FUNC DateOrText$(v)
+FUNC DateOrText$(v AS VARIANT)
     RETURN TYPEOF(v) + " " + STR$(v)
 ENDFUNC
 Check "date or text: the date call answers DATE", DateOrText$(d2) = "DATE " + text2$
 Check "date or text: the text call answers STRING x", DateOrText$("x") = "STRING x"
 
-FUNC DateOrBool$(v)
+FUNC DateOrBool$(v AS VARIANT)
     RETURN TYPEOF(v) + " " + STR$(v)
 ENDFUNC
 Check "date or boolean: the date call answers DATE", DateOrBool$(d3) = "DATE " + text3$
 Check "date or boolean: the boolean call answers BOOLEAN TRUE", DateOrBool$(TRUE) = "BOOLEAN TRUE"
 
-SUB AnyKind(v, want$)
+SUB AnyKind(v AS VARIANT, want$)
     Check "a parameter called with several kinds answers " + want$, TYPEOF(v) + " " + STR$(v) = want$
 ENDSUB
 AnyKind 5, "INT64 5"
@@ -341,9 +341,9 @@ AnyKind due[2], "DATE " + text3$
 
 ' ---- 3. numbers stay numbers ----
 
-SUB OnlyNumbers(n, want AS DOUBLE)
+SUB OnlyNumbers(n AS VARIANT, want AS DOUBLE)
     Check "a parameter that only receives numbers stays a number, " + STR$(want), ISNUM(n) ANDALSO TYPEOF(n) <> "DATE" ANDALSO n = want
-    DIM c = n
+    DIM c AS VARIANT = n
     Check "DIM c of a number parameter stays a number, " + STR$(want), TYPEOF(c) <> "DATE" ANDALSO STR$(c) = STR$(want)
 ENDSUB
 DIM seven AS INTEGER = 7
@@ -402,7 +402,7 @@ FOR EACH cmp IN [d1, d3]
 NEXT
 Check "one loop date is later than the first", later = 1
 
-SUB Compare(q)
+SUB Compare(q AS DATE)
     Check "parameter date minus a date is 172800 seconds", q - d1 = 172800
     Check "parameter date compares equal to its source", q = d3
     Check "parameter date compares later than an earlier date", q > d1 ANDALSO NOT (q < d2)

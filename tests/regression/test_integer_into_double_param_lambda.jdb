@@ -1,0 +1,93 @@
+' A whole number handed to a FUNC parameter declared AS DOUBLE is that number
+' in the FUNC, also when it travels on: into another DOUBLE parameter, into a
+' LAMBDA's USE list, and from there with the row numbers of IOTA into a third
+' FUNC that indexes arrays with both; also when a JDWEB handler, served in
+' this process, starts the chain. Both backends alike.
+
+IMPORT JDWEB
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+DIM gRows AS ARRAY = [["b", "20"], ["c", "3"], ["a", "100"]]
+DIM gKinds AS ARRAY = ["text", "number"]
+
+FUNC Cell$(r AS DOUBLE, c AS DOUBLE)
+    RETURN gRows[r][c]
+ENDFUNC
+
+FUNC SortKey$(r AS DOUBLE, sort_col AS DOUBLE)
+    DIM s$ = Cell$(r, sort_col)
+    IF gKinds[sort_col] = "number" THEN s$ = FORMAT$("{:010.2f}", VAL(s$))
+    RETURN s$ + "|" + STR$(r)
+ENDFUNC
+
+FUNC View(sort_col AS DOUBLE) AS ARRAY
+    DIM rows AS ARRAY = IOTA(LEN(gRows)) - 1
+    DIM keys AS ARRAY = SELECT(LAMBDA USE(sort_col) r -> SortKey$(r, sort_col), rows)
+    RETURN SELECT(LAMBDA k$ -> CINT(MID$(k$, INSTR(k$, "|") + 1)), SORT(keys))
+ENDFUNC
+
+FUNC ListOf$(sort_col AS DOUBLE)
+    RETURN JSON.STRINGIFY$(View(sort_col))
+ENDFUNC
+
+FUNC OnList$(text$)
+    DIM sort_col AS INTEGER = -1
+    IF text$ <> "" THEN sort_col = CINT(text$)
+    RETURN ListOf$(sort_col)
+ENDFUNC
+
+FUNC OnRequest(request AS MAP) AS MAP
+    DIM sort_col AS INTEGER = -1
+    DIM s$ = "" + request{"sort"}
+    IF s$ <> "" THEN sort_col = CINT(s$)
+    RETURN {"body": ListOf$(sort_col)}
+ENDFUNC
+
+FUNC CallHandler(handler AS VARIANT, request AS MAP) AS MAP
+    DIM answer AS VARIANT = handler(request)
+    RETURN answer
+ENDFUNC
+
+DIM routes AS MAP = {"/": OnRequest@}
+DIM reply AS MAP = CallHandler(routes{"/"}, {"sort": "1"})
+Check(reply{"body"} = "[1,0,2]", "through a handler reference: " + reply{"body"})
+
+FUNC OnWeb(request AS MAP) AS MAP
+    DIM sort_col AS INTEGER = -1
+    DIM s$ = JDWEB.PARAM$(request, "sort")
+    IF s$ <> "" THEN sort_col = CINT(s$)
+    RETURN JDWEB.REPLY(ListOf$(sort_col))
+ENDFUNC
+
+JDWEB.GET("/", OnWeb@)
+DIM port AS DOUBLE = 20000 + (OS.PID() MOD 20000)
+DIM last_port AS DOUBLE = port + 50
+DO WHILE NOT JDWEB.LISTEN(port) ANDALSO port < last_port
+    port = port + 1
+LOOP
+DIM web AS MAP = JDWEB.FETCH(port, "GET", "/?sort=1")
+Check(web{"status"} = 200 ANDALSO web{"body"} = "[1,0,2]", _
+    "through a JDWEB handler: " + STR$(web{"status"}) + " " + web{"body"})
+
+DIM by_number$ = OnList$("1")
+Check(by_number$ = "[1,0,2]", "sorted by the number column: " + by_number$)
+DIM by_text$ = OnList$("0")
+Check(by_text$ = "[2,0,1]", "sorted by the text column: " + by_text$)
+DIM direct$ = ListOf$(1)
+Check(direct$ = "[1,0,2]", "a literal column: " + direct$)
+DIM col AS INTEGER = 1
+Check(SortKey$(2, col) = "0000100.00|2", "an INTEGER variable into AS DOUBLE: " + SortKey$(2, col))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

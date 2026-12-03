@@ -18,7 +18,7 @@ SUB Check(label$, actual$, expected$)
     ENDIF
 ENDSUB
 
-SUB Ok(label$, cond)
+SUB Ok(label$, cond AS BOOLEAN)
     IF cond THEN
         passed = passed + 1
     ELSE
@@ -34,14 +34,14 @@ ENDFUNC
 DIM nul$ = CHR$(0)
 DIM packed$ = PACK$("<8a", "ab" + nul$ + "cd")
 Check("PACK$ pads a fixed text", STR$(LEN(packed$)), "8")
-DIM fields = UNPACK("<8a", packed$)
+DIM fields AS ARRAY = UNPACK("<8a", packed$)
 DIM plain$ = fields[0]
 Check("an UNPACK cell read into a text slot", STR$(LEN(plain$)), "8")
 Check("an UNPACK cell concatenated", STR$(LEN("" + fields[0])), "8")
 Check("two UNPACK cells concatenated", STR$(LEN(fields[0] + fields[0])), "16")
 Ok("the NUL sits where it was written", BYTEAT("" + fields[0], 2) = 0)
 
-DIM mixed = UNPACK("<i2a", PACK$("<i2a", 7, "hi"))
+DIM mixed AS ARRAY = UNPACK("<i2a", PACK$("<i2a", 7, "hi"))
 Check("a number cell beside a text cell", STR$(mixed[0]) + "" + mixed[1], "7hi")
 
 Check("SORT over a literal of strings", "" + SORT(["b", "a"])[0], "a")
@@ -51,16 +51,16 @@ Check("UNIQUE over a literal of strings", "" + UNIQUE(["b", "a", "b"])[0], "b")
 DIM prices AS MAP
 prices{"tea"} = "cheap"
 prices{"cake"} = 3
-DIM vals = MAP.VALUES(prices)
+DIM vals AS ARRAY = MAP.VALUES(prices)
 Check("a MAP.VALUES cell", "" + vals[0], "cheap")
-DIM keys = MAP.KEYS(prices)
+DIM keys AS ARRAY = MAP.KEYS(prices)
 Check("a MAP.KEYS cell", "" + keys[0], "tea")
 Check("a SPLIT cell", "" + SPLIT("a,b", ",")[1], "b")
 
 DIM pack_error$ = ""
 TRY
     DIM short$ = PackShort$()
-    DIM bad = UNPACK("<8a", LEFT$(short$, 3))
+    DIM bad AS ARRAY = UNPACK("<8a", LEFT$(short$, 3))
 CATCH
     pack_error$ = ERRMSG$
 ENDTRY

@@ -54,7 +54,7 @@ q.x = 7
 q.label = "seven"
 
 DIM a1 AS ARRAY = []
-DIM res1 = APPEND(a1, q)
+DIM res1 AS ARRAY = APPEND(a1, q)
 Check(LEN(res1) = 1, "global variable: LEN of APPEND([] AS ARRAY, q) is 1")
 IF LEN(res1) = 1 THEN
     Check(TYPEOF(res1[0]) = "OBJECT", "global variable: TYPEOF of the cell is OBJECT")
@@ -72,7 +72,7 @@ Check(q.label = "seven", "global variable: the appended instance keeps label sev
 DIM q2 AS Pt
 q2.x = 8
 q2.label = "eight"
-DIM res2 = APPEND(res1, q2)
+DIM res2 AS ARRAY = APPEND(res1, q2)
 Check(LEN(res2) = 2, "two variables: LEN after appending a second instance is 2")
 IF LEN(res2) = 2 THEN
     Check(TYPEOF(res2[0]) = "OBJECT" AND TYPEOF(res2[1]) = "OBJECT", "two variables: both cells are OBJECT")
@@ -103,12 +103,12 @@ a3 = APPEND(a3, q2)
 CheckOne(a3, 1, 8, "eight", "assignment a = APPEND(a, q2) a second time")
 
 ' ---- targets --------------------------------------------------------------
-DIM untyped = []
-DIM resU = APPEND(untyped, q)
+DIM untyped AS ARRAY = []
+DIM resU AS ARRAY = APPEND(untyped, q)
 CheckOne(resU, 0, 7, "seven", "untyped target DIM a = []")
 
 DIM nums AS ARRAY = [1, 2]
-DIM resN = APPEND(nums, q)
+DIM resN AS ARRAY = APPEND(nums, q)
 CheckOne(resN, 2, 7, "seven", "target [1, 2]")
 IF LEN(resN) >= 2 THEN
     Check(resN[0] = 1, "target [1, 2]: cell 0 still reads 1")
@@ -118,7 +118,7 @@ ENDIF
 Check(LEN(nums) = 2, "target [1, 2]: the target array keeps its 2 cells")
 
 DIM objs AS ARRAY = [q2]
-DIM resO = APPEND(objs, q)
+DIM resO AS ARRAY = APPEND(objs, q)
 CheckOne(resO, 1, 7, "seven", "target that already holds an instance")
 IF LEN(resO) = 2 THEN
     Check(TYPEOF(resO[0]) = "OBJECT", "target that already holds an instance: cell 0 is still an OBJECT")
@@ -135,7 +135,7 @@ FUNC LocalAppend() AS ARRAY
     p.x = 11
     p.label = "eleven"
     DIM target AS ARRAY = []
-    DIM res = APPEND(target, p)
+    DIM res AS ARRAY = APPEND(target, p)
     RETURN res
 ENDFUNC
 
@@ -144,7 +144,7 @@ FUNC LocalInsideCount() AS INTEGER
     p.x = 11
     p.label = "eleven"
     DIM target AS ARRAY = [1, 2]
-    DIM res = APPEND(target, p)
+    DIM res AS ARRAY = APPEND(target, p)
     RETURN LEN(res)
 ENDFUNC
 
@@ -152,7 +152,7 @@ FUNC LocalInsideKind() AS STRING
     DIM p AS Pt
     p.x = 11
     p.label = "eleven"
-    DIM target = []
+    DIM target AS ARRAY = []
     target = APPEND(target, p)
     RETURN TYPEOF(target[0])
 ENDFUNC
@@ -162,7 +162,7 @@ FUNC LocalUnchanged() AS STRING
     p.x = 11
     p.label = "eleven"
     DIM target AS ARRAY = []
-    DIM res = APPEND(target, p)
+    DIM res AS ARRAY = APPEND(target, p)
     RETURN STR$(p.x) + p.label
 ENDFUNC
 
@@ -172,7 +172,7 @@ SUB LocalInSub()
     p.x = 12
     p.label = "twelve"
     DIM target AS ARRAY = []
-    DIM res = APPEND(target, p)
+    DIM res AS ARRAY = APPEND(target, p)
     Check(LEN(res) = 1, "local of a SUB: LEN of the result is 1")
     IF LEN(res) = 1 THEN
         Check(TYPEOF(res[0]) = "OBJECT", "local of a SUB: the cell is an OBJECT")
@@ -201,7 +201,7 @@ DIM resM AS ARRAY = []
 resM = APPEND(resM, b.corner)
 CheckOne(resM, 0, 21, "corner", "member AS Pt (b.corner)")
 Check(b.corner.x = 21 AND b.corner.label = "corner", "member AS Pt: b.corner is unchanged afterwards")
-DIM resMN = APPEND(nums, b.corner)
+DIM resMN AS ARRAY = APPEND(nums, b.corner)
 CheckOne(resMN, 2, 21, "corner", "member AS Pt appended to [1, 2]")
 
 ' ---- 4. a cell of a typed array -------------------------------------------
@@ -224,7 +224,7 @@ IF LEN(resC) = 2 THEN
 ENDIF
 Check(ps[1].x = 31 AND ps[1].label = "one", "cell of a typed array: ps[1] is unchanged afterwards")
 DIM idx AS INTEGER = 1
-DIM resCI = APPEND(untyped, ps[idx - 1])
+DIM resCI AS ARRAY = APPEND(untyped, ps[idx - 1])
 CheckOne(resCI, 0, 30, "zero", "cell of a typed array with a computed index (ps[idx - 1])")
 
 ' ---- 5. a variable assigned from another instance -------------------------
@@ -233,7 +233,7 @@ r = q
 DIM resR AS ARRAY = []
 resR = APPEND(resR, r)
 CheckOne(resR, 0, 7, "seven", "copy (r = q)")
-DIM resRN = APPEND(nums, r)
+DIM resRN AS ARRAY = APPEND(nums, r)
 CheckOne(resRN, 2, 7, "seven", "copy (r = q) appended to [1, 2]")
 Check(r.x = 7 AND r.label = "seven", "copy (r = q): r is unchanged afterwards")
 
@@ -244,7 +244,7 @@ ENDFUNC
 
 FUNC ParamCount(v AS Pt) AS INTEGER
     DIM target AS ARRAY = [1, 2]
-    DIM res = APPEND(target, v)
+    DIM res AS ARRAY = APPEND(target, v)
     RETURN LEN(res)
 ENDFUNC
 
@@ -260,19 +260,19 @@ resF = APPEND(resF, MkPt(5, "five"))
 CheckOne(resF, 0, 5, "five", "FUNC result (MkPt(5, five))")
 resF = APPEND(resF, MkPt(2 + 4, "si" + "x"))
 CheckOne(resF, 1, 6, "six", "FUNC result with expression arguments, second append")
-DIM resFN = APPEND(nums, MkPt(5, "five"))
+DIM resFN AS ARRAY = APPEND(nums, MkPt(5, "five"))
 CheckOne(resFN, 2, 5, "five", "FUNC result appended to [1, 2]")
 
 ' ---- unchanged behaviour --------------------------------------------------
-DIM flat = APPEND([1, 2], [3, 4, 5])
+DIM flat AS ARRAY = APPEND([1, 2], [3, 4, 5])
 Check(LEN(flat) = 5, "APPEND of a real array still appends all its elements")
 IF LEN(flat) = 5 THEN
     Check(flat[2] = 3 AND flat[4] = 5, "APPEND of a real array keeps the element order")
 ENDIF
 
-DIM lit = [q]
+DIM lit AS ARRAY = [q]
 Check(LEN(lit) = 1 AND TYPEOF(lit[0]) = "OBJECT", "array literal [q] holds one OBJECT cell")
-DIM slot = [0]
+DIM slot AS ARRAY = [0]
 slot[0] = q
 Check(TYPEOF(slot[0]) = "OBJECT", "a[0] = q stores an OBJECT cell")
 DIM holder AS MAP = {}

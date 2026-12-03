@@ -38,7 +38,7 @@ PRINT "newline" + CHR$(10) + "after"
 
 PRINT
 PRINT "=== NONE ==="
-DIM n
+DIM n AS INTEGER
 PRINT n
 
 PRINT

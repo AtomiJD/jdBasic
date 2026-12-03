@@ -3,11 +3,11 @@ PRINT "=== Classic BASIC style ==="
 
 ' File I/O without parens
 TXTWRITER "test_np.txt", "Hello from classic BASIC!\nLine 2"
-DIM content = TXTREADER$("test_np.txt")
+DIM content AS STRING = TXTREADER$("test_np.txt")
 PRINT content
 
 ' CSVWRITER without parens
-DIM data = [[1, "A"], [2, "B"]]
+DIM data AS ARRAY = [[1, "A"], [2, "B"]]
 CSVWRITER "test_np.csv", data
 
 ' BINWRITER without parens

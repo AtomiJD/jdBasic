@@ -8,25 +8,25 @@ OPTION "EXPLICIT"
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
     ENDIF
 ENDSUB
 
-DIM kept_names = []
+DIM kept_names AS ARRAY = []
 
 SUB Keep(s$)
     PUSH(kept_names, s$)
 ENDSUB
 
-FUNC Width(s$)
+FUNC Width(s$) AS INTEGER
     RETURN LEN(s$)
 ENDFUNC
 
 FUNC FirstOf$(line$)
-    DIM cols = SPLIT(line$, ";")
+    DIM cols AS ARRAY = SPLIT(line$, ";")
     DIM head$ = cols[0]
     RETURN head$
 ENDFUNC
@@ -34,7 +34,7 @@ ENDFUNC
 DIM i AS INTEGER
 
 ' Only read and copied: the array owns its strings.
-DIM parts = SPLIT("a,b", ",")
+DIM parts AS ARRAY = SPLIT("a,b", ",")
 DIM first$ = ""
 DIM width_sum AS DOUBLE = 0
 FOR i = 1 TO 200
@@ -47,8 +47,8 @@ Check(parts[1] = "m200", "last answer read after the loop")
 Check(width_sum > 0, "cells read by a FUNC")
 
 ' A cell pushed into another array.
-DIM pieces = SPLIT("x", ",")
-DIM pile = []
+DIM pieces AS ARRAY = SPLIT("x", ",")
+DIM pile AS ARRAY = []
 FOR i = 1 TO 100
     pieces = SPLIT("p" + STR$(i) + ",q", ",")
     PUSH(pile, pieces[0])
@@ -57,7 +57,7 @@ DIM p7$ = pile[6]
 Check(p7$ = "p7", "cell pushed into another array")
 
 ' A FOR EACH over the answer.
-DIM words = SPLIT("u", ",")
+DIM words AS ARRAY = SPLIT("u", ",")
 DIM seen$ = ""
 FOR i = 1 TO 60
     words = SPLIT("w" + STR$(i) + ",v", ",")
@@ -68,7 +68,7 @@ NEXT i
 Check(seen$ = "w60v", "FOR EACH over the answer")
 
 ' A cell handed to a SUB that keeps it.
-DIM names = SPLIT("z", ",")
+DIM names AS ARRAY = SPLIT("z", ",")
 FOR i = 1 TO 80
     names = SPLIT("k" + STR$(i) + ",j", ",")
     IF i MOD 10 = 0 THEN Keep(names[0])
@@ -77,8 +77,8 @@ DIM k3$ = kept_names[2]
 Check(k3$ = "k30", "cell kept by a SUB")
 
 ' An alias of the array.
-DIM row = SPLIT("r", ",")
-DIM alias = row
+DIM row AS ARRAY = SPLIT("r", ",")
+DIM alias AS ARRAY = row
 FOR i = 1 TO 70
     row = SPLIT("r" + STR$(i) + ",s", ",")
     IF i = 5 THEN alias = row
@@ -94,7 +94,7 @@ Check(heads$ = "h90", "cell of a local answer handed back")
 
 ' Literals of strings: a constant, a variable and a new string in the cells.
 DIM label$ = "lbl"
-DIM labels = ["", "", ""]
+DIM labels AS ARRAY = ["", "", ""]
 DIM pick$ = ""
 FOR i = 1 TO 150
     labels = ["row " + STR$(i), "fixed", label$]
@@ -108,8 +108,8 @@ Check(labels[2] = "lbl", "variable cell keeps the value it was given")
 Check(label$ = "changed", "variable written over after the literal")
 
 ' A literal whose cells go elsewhere keeps them.
-DIM tags = ["", ""]
-DIM bag = []
+DIM tags AS ARRAY = ["", ""]
+DIM bag AS ARRAY = []
 FOR i = 1 TO 70
     tags = ["t" + STR$(i), "u"]
     PUSH(bag, tags[0])

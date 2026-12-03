@@ -2,38 +2,38 @@
 OPTION "EXPLICIT"
 OPTION "STRICT"
 
-DIM W = 800
-DIM H = 600
+DIM W AS INTEGER = 800
+DIM H AS INTEGER = 600
 
 SCREEN W, H, "test"
 SETFONT "C:/Windows/Fonts/consola.ttf", 16
 
 ' Build a small ten-segment fan from STACK + RESHAPE so we can watch
 ' the same pipeline as the wireframe demo.
-DIM N = 10
-DIM xs = IOTA(N) * 60.0           ' x positions  60..600
-DIM ys = IOTA(N) * 0.0 + 300.0    ' y constant
-DIM x2 = IOTA(N) * 0.0 + 400.0    ' converge to 400, 100
-DIM y2 = IOTA(N) * 0.0 + 100.0
-DIM lines_m = STACK(1, xs, ys, x2, y2)
+DIM N AS INTEGER = 10
+DIM xs AS ARRAY = IOTA(N) * 60.0           ' x positions  60..600
+DIM ys AS ARRAY = IOTA(N) * 0.0 + 300.0    ' y constant
+DIM x2 AS ARRAY = IOTA(N) * 0.0 + 400.0    ' converge to 400, 100
+DIM y2 AS ARRAY = IOTA(N) * 0.0 + 100.0
+DIM lines_m AS ARRAY = STACK(1, xs, ys, x2, y2)
 
 ' Smaller path through a 2D matrix flattened via RESHAPE - the
 ' wireframe demo does this.
-DIM gx = OUTER([1.0, 2.0, 3.0], [10.0, 20.0, 30.0, 40.0], "+")
-DIM flat = RESHAPE(gx, [12])
+DIM gx AS ARRAY = OUTER([1.0, 2.0, 3.0], [10.0, 20.0, 30.0, 40.0], "+")
+DIM flat AS ARRAY = RESHAPE(gx, [12])
 
-DIM running = TRUE
-SUB OnQuit(d)
+DIM running AS BOOLEAN = TRUE
+SUB OnQuit(d AS VARIANT)
     running = FALSE
 ENDSUB
-SUB OnKey(d)
-    DIM kc = d[0]{"keycode"}
+SUB OnKey(d AS VARIANT)
+    DIM kc AS VARIANT = d[0]{"keycode"}
     IF kc = 27 THEN running = FALSE
 ENDSUB
 ON "QUIT"    CALL OnQuit@
 ON "KEYDOWN" CALL OnKey@
 
-DIM frames = 0
+DIM frames AS INTEGER = 0
 DO
     CLS 0, 0, 0
     DRAWCOLOR 0, 255, 90

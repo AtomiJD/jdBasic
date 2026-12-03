@@ -1,0 +1,92 @@
+' A local agent in BASIC: prompt -> LLM -> tool call -> observation -> loop.
+' Runs offline on a GGUF model through llama.cpp (build flag LLM), no API key.
+'
+'   jdBasic jdb/demos/ai/local_agent.jdb [model.gguf] [embeddings.gguf]
+'
+' The model answers every turn with one JSON object:
+'   {"tool": "read_file" | "calc" | "lookup" | "finish", "input": "..."}
+
+DIM args AS ARRAY = OS.ARGS()
+DIM work$ = "jdb/demos/ai/local_agent"
+IF LEN(args) > 0 ANDALSO ENDSWITH(LCASE$(args[0]), ".jdb") THEN
+    work$ = PATH.JOIN$(PATH.DIRNAME$(PATH.ABS$(args[0])), "local_agent")
+ENDIF
+DIM model$ = "models/qwen2.5-7b-instruct-q4_k_m.gguf"
+DIM embed_model$ = "models/nomic-embed-text-v1.5.Q4_K_M.gguf"
+IF LEN(args) > 1 THEN model$ = args[1]
+IF LEN(args) > 2 THEN embed_model$ = args[2]
+
+DIM max_steps AS INTEGER = 8
+DIM q$ = CHR$(34)
+
+' ---- Tools ----------------------------------------------------------
+
+DIM rag AS INTEGER = 0
+
+FUNC ReadFile(name$) AS STRING
+    IF INSTR(name$, "..") >= 0 ORELSE PATH.ISABS(name$) THEN RETURN "error: only files inside the work folder"
+    DIM path$ = PATH.JOIN$(work$, name$)
+    IF NOT FILE.EXISTS(path$) THEN RETURN "error: no file " + name$
+    RETURN TXTREADER$(path$)
+ENDFUNC
+
+FUNC Calc(expr$) AS STRING
+    IF NOT REGEX.MATCH("^[0-9+*/(). -]+$", expr$) THEN RETURN "error: only numbers and + - * / ( )"
+    RETURN STR$(ROUND(EVAL(expr$), 2))
+ENDFUNC
+
+FUNC Lookup(question$) AS STRING
+    DIM hits AS ARRAY = AI.RAG_SEARCH(rag, question$, 2)
+    DIM texts AS ARRAY = SELECT(LAMBDA h -> TRIM$(h{"text"}), hits)
+    RETURN JOIN(texts, " | ")
+ENDFUNC
+
+DIM tools AS MAP = {"read_file": ReadFile@, "calc": Calc@, "lookup": Lookup@}
+
+' ---- Models -----------------------------------------------------------
+
+PRINT "Loading "; model$
+DIM llm AS INTEGER = AI.LOAD_LLM(model$, 4096)
+DIM emb AS INTEGER = AI.LOAD_EMBEDDINGS(embed_model$, 2048)
+rag = AI.RAG_CREATE(llm, 300, 0, emb)
+AI.RAG_ADD_DIR rag, PATH.JOIN$(work$, "suppliers"), "*.txt", 0
+
+AI.SET llm, "temperature", 0
+AI.SET llm, "max_tokens", 200
+AI.SET llm, "system", "You are an agent that solves a task step by step with tools. " + _
+    "Answer every turn with ONE JSON object: {" + q$ + "tool" + q$ + ": name, " + q$ + "input" + q$ + ": text}. " + _
+    "Tools: read_file (input: a file name, e.g. order.txt), " + _
+    "calc (input: an arithmetic expression with numbers only), " + _
+    "lookup (input: a question about the supplier notes). " + _
+    "When you know the answer, use tool finish with the answer as input. One tool per turn."
+
+' ---- The loop ---------------------------------------------------------
+
+DIM task$ = "The file order.txt holds our order. Work out its total price including 19% VAT, " + _
+    "and find the supplier who delivers fastest. Answer in two sentences."
+DIM message$ = "Task: " + task$
+PRINT : PRINT "TASK  "; task$
+
+FOR turn = 1 TO max_steps
+    DIM step_obj AS MAP = AI.CHAT_JSON(llm, message$)
+    DIM tool$ = "" + (step_obj{"tool"} ?? "")
+    DIM input$ = "" + (step_obj{"input"} ?? "")
+    PRINT : PRINT "STEP "; turn; "  "; tool$; "("; input$; ")"
+
+    IF tool$ = "finish" THEN
+        PRINT : PRINT "ANSWER  "; input$
+        EXITFOR
+    ENDIF
+
+    DIM observation$ = "error: unknown tool " + tool$
+    IF MAP.EXISTS(tools, tool$) THEN
+        DIM fn AS VARIANT = tools{tool$}
+        observation$ = fn(input$)
+    ENDIF
+    PRINT "  -> "; REPLACE$(TRIM$(observation$), CHR$(10), CHR$(10) + "     ")
+    message$ = "Observation: " + observation$
+NEXT turn
+
+AI.RAG_FREE rag
+AI.FREE_LLM emb
+AI.FREE_LLM llm

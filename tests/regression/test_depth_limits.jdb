@@ -4,7 +4,7 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -14,13 +14,13 @@ ENDSUB
 DIM caught AS INTEGER = 0
 DIM doc$ AS STRING = REPEAT$("[", 2000000) + REPEAT$("]", 2000000)
 TRY
-    DIM deep = JSON.PARSE(doc$)
+    DIM deep AS VARIANT = JSON.PARSE(doc$)
 CATCH
     caught = 1
 ENDTRY
 Check(caught = 1, "JSON nested two million deep is caught")
 
-DIM shallow = JSON.PARSE(REPEAT$("[", 500) + "7" + REPEAT$("]", 500))
+DIM shallow AS ARRAY = JSON.PARSE(REPEAT$("[", 500) + "7" + REPEAT$("]", 500))
 Check(TYPEOF(shallow) = "ARRAY", "JSON nested 500 deep still parses")
 
 caught = 0

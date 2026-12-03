@@ -14,7 +14,7 @@ EXPORT SUB ADD(s$)
     n = n + 1
 ENDSUB
 
-EXPORT SUB TAKE(mp)
+EXPORT SUB TAKE(mp AS MAP)
     names$ = mp{"NAMES"}
     n = LEN(names$)
 ENDSUB

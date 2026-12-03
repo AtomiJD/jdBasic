@@ -1,0 +1,43 @@
+' A builtin of a two-letter namespace (AI, OS, GL, FX, PY, ...) called as a
+' statement without parentheses, its first argument a variable, is a builtin
+' call; a short variable with a method called the same way stays a method call.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+TYPE Counter
+    n AS INTEGER
+    SUB INIT()
+        THIS.n = 0
+    ENDSUB
+    SUB BUMP(by AS INTEGER)
+        THIS.n = THIS.n + by
+    ENDSUB
+ENDTYPE
+
+DIM feature$ = "HTTP"
+DIM msg$ = ""
+TRY
+    OS.FEATURE feature$
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(msg$ = "", "OS.FEATURE feature$ as a statement: " + msg$)
+
+DIM by AS INTEGER = 4
+DIM q AS Counter
+q.BUMP by
+q.BUMP 3
+Check(q.n = 7, "method call on a short variable: " + STR$(q.n))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

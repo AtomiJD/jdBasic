@@ -6,7 +6,7 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -40,7 +40,7 @@ FUNC Fallback$() AS STRING
     RETURN t$ ?? "x"
 ENDFUNC
 
-FUNC Either(n AS INTEGER)
+FUNC Either(n AS INTEGER) AS STRING
     DIM t$ AS STRING = SPACE$(300000) + "A"
     IF n > 0 THEN RETURN t$
     RETURN 5
@@ -120,7 +120,7 @@ Check(kept[1] = "qrstuvwxD", "a value piped into a SUB that keeps it stays")
 ' Values handed back from a FUNC.
 DIM back$ AS STRING = Fallback$()
 Check(LEN(back$) = 400001, "RETURN t$ ?? x hands back a live buffer")
-DIM either = Either(1)
+DIM either AS STRING = Either(1)
 Check(LEN(either) = 300001, "a runtime-typed FUNC hands back its owned local")
 WriteFirst()
 Check(LEN(held$) = 300001, "a global written before a local of its name is kept")

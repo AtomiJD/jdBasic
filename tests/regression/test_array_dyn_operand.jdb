@@ -3,53 +3,53 @@
 ' the cell's pointer bits to a function expecting a double, which is invalid
 ' IR: ZEROS(3) + m{"v"} could not be compiled at all, and an intermediate
 ' variable did not help.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
-DIM zr = ZEROS(3)
+DIM zr AS ARRAY = ZEROS(3)
 DIM mm AS MAP
 mm{"v"} = [1, 2, 3]
 mm{"n"} = 5
 
 ' element-wise, both ways round
-DIM sum1 = zr + mm{"v"}
+DIM sum1 AS ARRAY = zr + mm{"v"}
 IF LEN(sum1) <> 3 ORELSE sum1[0] <> 1 ORELSE sum1[2] <> 3 THEN
     bad = bad + 1
     PRINT "array + map array: "; sum1
 ENDIF
-DIM sum2 = mm{"v"} + zr
+DIM sum2 AS ARRAY = mm{"v"} + zr
 IF LEN(sum2) <> 3 ORELSE sum2[2] <> 3 THEN
     bad = bad + 1
     PRINT "map array + array: "; sum2
 ENDIF
 
 ' the same shape, but the cell holds a number: array with a scalar
-DIM vals = [10, 20, 30]
-DIM sum3 = vals + mm{"n"}
+DIM vals AS ARRAY = [10, 20, 30]
+DIM sum3 AS ARRAY = vals + mm{"n"}
 IF LEN(sum3) <> 3 ORELSE sum3[0] <> 15 ORELSE sum3[2] <> 35 THEN
     bad = bad + 1
     PRINT "array + map number: "; sum3
 ENDIF
-DIM sum4 = mm{"n"} + vals
+DIM sum4 AS ARRAY = mm{"n"} + vals
 IF LEN(sum4) <> 3 ORELSE sum4[0] <> 15 THEN
     bad = bad + 1
     PRINT "map number + array: "; sum4
 ENDIF
 
 ' subtraction keeps the operand order
-DIM delta = vals - mm{"n"}
+DIM delta AS ARRAY = vals - mm{"n"}
 IF delta[0] <> 5 THEN
     bad = bad + 1
     PRINT "array - map number: "; delta
 ENDIF
-DIM rdiff = mm{"n"} - vals
+DIM rdiff AS ARRAY = mm{"n"} - vals
 IF rdiff[0] <> -5 THEN
     bad = bad + 1
     PRINT "map number - array: "; rdiff
 ENDIF
 
 ' an intermediate variable reaches the same answers
-DIM mv = mm{"v"}
-DIM sum5 = zr + mv
+DIM mv AS ARRAY = mm{"v"}
+DIM sum5 AS ARRAY = zr + mv
 IF LEN(sum5) <> 3 ORELSE sum5[1] <> 2 THEN
     bad = bad + 1
     PRINT "via a variable: "; sum5

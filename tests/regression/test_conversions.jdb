@@ -5,7 +5,7 @@ OPTION "STRICT"
 LET pass = 0
 LET fail = 0
 
-SUB CHECK(name$, got, want)
+SUB CHECK(name$, got AS VARIANT, want AS DOUBLE)
     IF got = want THEN
         pass = pass + 1
     ELSE

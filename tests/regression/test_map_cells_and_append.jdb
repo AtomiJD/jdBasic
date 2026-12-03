@@ -3,10 +3,10 @@
 ' formatter had no branch for it, APPEND stored a map untagged so readers
 ' classified it as a nested array, and a map value that turned out to be an
 ' array was appended as one cell instead of its elements.
-DIM bad = 0
+DIM bad AS INTEGER = 0
 
 ' An array literal of map literals prints its maps
-DIM rows = [{"n": "a", "h": 2}, {"n": "b", "h": 5}]
+DIM rows AS ARRAY = [{"n": "a", "h": 2}, {"n": "b", "h": 5}]
 OUTPUT.CAPTURE_BEGIN
 PRINT rows
 DIM shown$ = OUTPUT.CAPTURE_END$()
@@ -21,7 +21,7 @@ IF TYPEOF(rows[0]) <> "OBJECT" ORELSE rows[1]{"n"} <> "b" THEN
 ENDIF
 
 ' A map appended to an array keeps its kind
-DIM built = []
+DIM built AS ARRAY = []
 DIM one AS MAP
 one{"k"} = 1
 built = APPEND(built, one)
@@ -40,7 +40,7 @@ ENDIF
 ' A map value that holds an array flattens, like a plain array argument
 DIM src AS MAP
 src{"problems"} = ["x", "y"]
-DIM listed = APPEND([["a", "b"]], src{"problems"})
+DIM listed AS ARRAY = APPEND([["a", "b"]], src{"problems"})
 IF LEN(listed) <> 3 ORELSE listed[1] <> "x" ORELSE listed[2] <> "y" THEN
     bad = bad + 1
     PRINT "flattened: "; LEN(listed); " "; listed
@@ -49,7 +49,7 @@ ENDIF
 ' A map value that holds a scalar stays one cell
 DIM src2 AS MAP
 src2{"n"} = 7
-DIM withnum = APPEND([1, 2], src2{"n"})
+DIM withnum AS ARRAY = APPEND([1, 2], src2{"n"})
 IF LEN(withnum) <> 3 ORELSE withnum[2] <> 7 THEN
     bad = bad + 1
     PRINT "scalar cell: "; LEN(withnum); " "; withnum
@@ -58,14 +58,14 @@ ENDIF
 ' A map value that holds a string stays one cell
 DIM src3 AS MAP
 src3{"s"} = "z"
-DIM withstr = APPEND(["a"], src3{"s"})
+DIM withstr AS ARRAY = APPEND(["a"], src3{"s"})
 IF LEN(withstr) <> 2 ORELSE withstr[1] <> "z" THEN
     bad = bad + 1
     PRINT "string cell: "; LEN(withstr); " "; withstr
 ENDIF
 
 ' A plain array argument still flattens
-DIM plain = APPEND([["a", "b"]], ["x", "y"])
+DIM plain AS ARRAY = APPEND([["a", "b"]], ["x", "y"])
 IF LEN(plain) <> 3 THEN
     bad = bad + 1
     PRINT "plain flatten: "; LEN(plain)

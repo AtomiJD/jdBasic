@@ -18,18 +18,18 @@ IMPORT APPLE2
 ' an access falls in the configured soft-switch range — we forward to
 ' the platform module. Funcref-via-module-state would be more elegant
 ' but the native compiler can't lower indirect calls today.
-FUNC IO_READ(addr)
+FUNC IO_READ(addr AS DOUBLE) AS DOUBLE
     RETURN APPLE2.IO_READ_DISPATCH(addr)
 ENDFUNC
 
-SUB IO_WRITE(addr, val)
+SUB IO_WRITE(addr AS DOUBLE, val AS DOUBLE)
     APPLE2.IO_WRITE_DISPATCH(addr, val)
 ENDSUB
 
 ' ─── Portable monospace font ───────────────────────────────────
 ' SETFONT wants a real file. Return the first candidate that exists,
 ' or "" so the caller can drop to the bundled default.
-FUNC FIRST_FONT$(cand)
+FUNC FIRST_FONT$(cand AS ARRAY)
     FOR i = 0 TO LEN(cand) - 1
         IF FILE.EXISTS(cand[i]) THEN RETURN cand[i]
     NEXT i
@@ -56,7 +56,7 @@ DIM MODE$ = "applesoft"      ' "demo" | "boot" | "applesoft"
 ' Frame budget. The interpreter manages ~760 cyc/sec on this machine,
 ' so 1500 cyc/frame would block the UI for >2 sec; native does >100M
 ' cyc/sec, so we can afford a much fatter slice and still hit 60 fps.
-DIM CYCLES_PER_FRAME = 1500
+DIM CYCLES_PER_FRAME AS INTEGER = 1500
 IF OS.FEATURE("NATIVEC") THEN CYCLES_PER_FRAME = 50000
 OPTION "NOPAUSE"        ' Skip the per-iteration ESC/Space break check.
 
@@ -75,8 +75,8 @@ IF MODE$ = "demo" THEN
     PRINT "Mode: demo (HELLO splash)"
     ' Tiny 6502 program at $0300 that writes "HELLO  WORLD" to the
     ' top-left corner of the text page, then loops on itself.
-    DIM msg = [ $C8, $C5, $CC, $CC, $CF, $A0, $A0, $D7, $CF, $D2, $CC, $C4 ]
-    DIM prog = [ $A2, $00, $BD, $40, $03, $9D, $00, $04, $E8, $E0, $0C, $D0, $F5, $4C, $0D, $03 ]
+    DIM msg AS ARRAY = [ $C8, $C5, $CC, $CC, $CF, $A0, $A0, $D7, $CF, $D2, $CC, $C4 ]
+    DIM prog AS ARRAY = [ $A2, $00, $BD, $40, $03, $9D, $00, $04, $E8, $E0, $0C, $D0, $F5, $4C, $0D, $03 ]
     '   $0300: LDX #$00          A2 00
     '   $0302: LDA $0340,X       BD 40 03
     '   $0305: STA $0400,X       9D 00 04
@@ -89,7 +89,7 @@ IF MODE$ = "demo" THEN
     CPU6502.SET_PC($0300)
 ELSEIF MODE$ = "applesoft" THEN
     PRINT "Mode: applesoft (Apple II+ ROM set — Applesoft + AutoStart)"
-    DIM rom_n = APPLE2.LOAD_APPLE2P_ROMS(ROM_DIR$)
+    DIM rom_n AS DOUBLE = APPLE2.LOAD_APPLE2P_ROMS(ROM_DIR$)
     IF rom_n <= 0 THEN
         PRINT "ROM load failed — make sure the Apple II+ ROMs (341-001x, 341-0020) are in thingsforyou/."
         END
@@ -102,7 +102,7 @@ ELSEIF MODE$ = "applesoft" THEN
     PRINT "Cassette LOAD/SAVE goes through: " + APPLE2.GET_TAPE_PATH$()
 ELSE
     PRINT "Mode: boot (loading Apple II ROMs from thingsforyou/)"
-    DIM rom_n = APPLE2.LOAD_APPLE2_ROMS(ROM_DIR$)
+    DIM rom_n AS DOUBLE = APPLE2.LOAD_APPLE2_ROMS(ROM_DIR$)
     IF rom_n <= 0 THEN
         PRINT "ROM load failed — make sure thingsforyou/ contains the dumps."
         END
@@ -115,8 +115,8 @@ ELSE
     PRINT "Cassette LOAD/SAVE goes through: " + APPLE2.GET_TAPE_PATH$()
 ENDIF
 
-DIM running = 1
-DIM frame_count = 0
+DIM running AS INTEGER = 1
+DIM frame_count AS INTEGER = 0
 
 ' ─── Keyboard via ON handler (same as gui_sql.jdb) ─────────────
 '
@@ -129,7 +129,7 @@ DIM frame_count = 0
 ' byte the Apple II expects. Honours the German QWERTZ layout: SDL
 ' returns the *unshifted* symbol on the key cap, so we have to shift
 ' it manually for things like  Shift-1 → "!"  or  Shift-eszett → "?".
-FUNC german_to_appleii(kc, shift)
+FUNC german_to_appleii(kc AS INTEGER, shift AS BOOLEAN) AS INTEGER
     ' Shifted variants on a German QWERTZ keyboard — most of the
     ' punctuation the Apple II actually cares about lives here.
     ' SDL returns the *unshifted* keycap symbol; we shift it manually.
@@ -162,15 +162,15 @@ FUNC german_to_appleii(kc, shift)
 ENDFUNC
 
 ' SDL3 keycodes for the four arrow keys (SDLK_xxx = scancode | $40000000).
-DIM SDLK_RIGHT = $4000004F
-DIM SDLK_LEFT  = $40000050
-DIM SDLK_DOWN  = $40000051
-DIM SDLK_UP    = $40000052
+DIM SDLK_RIGHT AS DOUBLE = $4000004F
+DIM SDLK_LEFT AS DOUBLE  = $40000050
+DIM SDLK_DOWN AS DOUBLE  = $40000051
+DIM SDLK_UP AS DOUBLE    = $40000052
 
-SUB HandleKey(KeyData)
-    DIM kc = KeyData[0]{"keycode"}
-    DIM shift = GFX.KEYSTATE("Left Shift") OR GFX.KEYSTATE("Right Shift")
-    DIM ctrl = GFX.KEYSTATE("Left Ctrl") OR GFX.KEYSTATE("Right Ctrl")
+SUB HandleKey(KeyData AS ARRAY)
+    DIM kc AS INTEGER = CLNG(KeyData[0]{"keycode"})
+    DIM shift AS BOOLEAN = GFX.KEYSTATE("Left Shift") OR GFX.KEYSTATE("Right Shift")
+    DIM ctrl AS BOOLEAN = GFX.KEYSTATE("Left Ctrl") OR GFX.KEYSTATE("Right Ctrl")
     IF ctrl AND kc = ASC("v") THEN
         APPLE2.ARM_PASTE(CLIPBOARD.GET$())
     ELSEIF ctrl AND kc >= ASC("a") AND kc <= ASC("z") THEN
@@ -192,14 +192,14 @@ SUB HandleKey(KeyData)
     ELSEIF kc = 8 THEN
         APPLE2.PUSH_KEY($08)
     ELSE
-        DIM out = german_to_appleii(kc, shift)
+        DIM out AS INTEGER = german_to_appleii(kc, shift)
         IF out >= 32 AND out < 128 THEN
             APPLE2.PUSH_KEY(out)
         ENDIF
     ENDIF
 ENDSUB
 
-SUB HandleQuit(QuitData)
+SUB HandleQuit(QuitData AS VARIANT)
     running = 0
 ENDSUB
 

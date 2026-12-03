@@ -11,8 +11,8 @@ IMPORT RPG_DIALOG
 IMPORT RPG_INVENTORY
 
 ' ── Quest Registry ───────────────────────────────────────────
-EXPORT DIM quests = []
-EXPORT DIM quest_count = 0
+EXPORT DIM quests AS ARRAY = []
+EXPORT DIM quest_count AS INTEGER = 0
 
 ' ── Load all quests from JSON ────────────────────────────────
 EXPORT SUB LOAD_QUESTS(json_file$)
@@ -58,7 +58,7 @@ EXPORT FUNC GET_STATE$(id$)
 ENDFUNC
 
 ' ── Report progress on a goal type ───────────────────────────
-EXPORT SUB PROGRESS(goal$, amount)
+EXPORT SUB PROGRESS(goal$, amount AS DOUBLE)
     FOR i = 0 TO quest_count - 1
         LET q = quests[i]
         IF q{"state"} = "active" AND q{"goal"} = goal$ THEN
@@ -76,7 +76,7 @@ EXPORT SUB PROGRESS(goal$, amount)
 ENDSUB
 
 ' ── Check if quest is available ──────────────────────────────
-FUNC IS_AVAILABLE(q)
+FUNC IS_AVAILABLE(q AS MAP) AS BOOLEAN
     IF q{"state"} <> "inactive" THEN RETURN FALSE
     IF q{"prereq_quest"} <> "" THEN
         IF GET_STATE$(q{"prereq_quest"}) <> "rewarded" THEN RETURN FALSE
@@ -88,7 +88,7 @@ FUNC IS_AVAILABLE(q)
 ENDFUNC
 
 ' ── NPC interaction: handle all quests for this NPC ──────────
-EXPORT FUNC HANDLE_NPC(npc_name$, player_name$)
+EXPORT FUNC HANDLE_NPC(npc_name$, player_name$) AS BOOLEAN
     ' Priority 1: Turn in completed quests
     FOR i = 0 TO quest_count - 1
         LET q = quests[i]
@@ -150,7 +150,7 @@ EXPORT FUNC HANDLE_NPC(npc_name$, player_name$)
 ENDFUNC
 
 ' ── Count active/complete quests ─────────────────────────────
-EXPORT FUNC ACTIVE_COUNT()
+EXPORT FUNC ACTIVE_COUNT() AS INTEGER
     LET c = 0
     FOR i = 0 TO quest_count - 1
         LET q = quests[i]
@@ -226,7 +226,7 @@ EXPORT SUB SHOW_LOG()
 ENDSUB
 
 ' ── Save/Load ────────────────────────────────────────────────
-EXPORT FUNC GET_SAVE_DATA()
+EXPORT FUNC GET_SAVE_DATA() AS ARRAY
     LET save = []
     FOR i = 0 TO quest_count - 1
         LET q = quests[i]
@@ -236,7 +236,7 @@ EXPORT FUNC GET_SAVE_DATA()
     RETURN save
 ENDFUNC
 
-EXPORT SUB LOAD_SAVE_DATA(data)
+EXPORT SUB LOAD_SAVE_DATA(data AS ARRAY)
     FOR i = 0 TO LEN(data) - 1
         LET sd = data[i]
         FOR j = 0 TO quest_count - 1

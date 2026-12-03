@@ -3,7 +3,7 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -18,7 +18,7 @@ DIM six$ AS STRING = TXTREADER$(path$)
 Check(INSTR(six$, "0.123457,3") >= 0, "six significant digits by default")
 
 CSVWRITER path$, rows, ",", ["a", "b"], 17
-DIM back = CSVREADER(path$, ",", TRUE)
+DIM back AS ARRAY = CSVREADER(path$, ",", TRUE)
 Check(back[0][0] = 0.123456789012345, "17 digits read back the same double")
 Check(back[1][0] = 1.5, "a short number stays short")
 Check(back[0][1] = 3, "an integer stays an integer")

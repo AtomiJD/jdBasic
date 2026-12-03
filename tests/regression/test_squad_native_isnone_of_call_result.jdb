@@ -22,11 +22,11 @@ TYPE Pt
     tag AS STRING
 ENDTYPE
 
-FUNC Loose(v)
+FUNC Loose(v AS VARIANT) AS VARIANT
     RETURN v
 ENDFUNC
 
-FUNC Find(src AS MAP, k AS STRING)
+FUNC Find(src AS MAP, k AS STRING) AS VARIANT
     RETURN src{k}
 ENDFUNC
 
@@ -43,7 +43,7 @@ FUNC LabelAs(v AS INTEGER) AS STRING
 ENDFUNC
 
 DIM calls AS INTEGER = 0
-FUNC Counted(v)
+FUNC Counted(v AS VARIANT) AS VARIANT
     calls = calls + 1
     RETURN v
 ENDFUNC
@@ -72,7 +72,7 @@ FUNC CoalesceInside(src AS MAP) AS BOOLEAN
     RETURN ISNONE(src{"nope"} ?? NONE)
 ENDFUNC
 
-FUNC ParamIsNone(p) AS BOOLEAN
+FUNC ParamIsNone(p AS VARIANT) AS BOOLEAN
     IF ISNONE(p) THEN
         RETURN TRUE
     ENDIF
@@ -132,7 +132,7 @@ Check(ISNONE(NONE), "ISNONE(NONE) is TRUE")
 Check(ISNONE((NONE)), "ISNONE((NONE)) in parentheses is TRUE")
 
 ' --- 6. forms that already work and must stay ---
-DIM got = Loose(m{"nope"})
+DIM got AS VARIANT = Loose(m{"nope"})
 Check(ISNONE(got), "ISNONE(got) of a variable holding NONE is TRUE")
 Check(ISNONE(m{"nope"}), "ISNONE(m{""nope""}) of a missing key is TRUE")
 Check(ISNONE(m{missingKey}), "ISNONE(m{missingKey}) of a missing key in a variable is TRUE")

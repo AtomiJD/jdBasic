@@ -12,13 +12,13 @@ SUB Expect(cond AS BOOLEAN, label AS STRING)
 ENDSUB
 
 FUNC GroupCount(pattern AS STRING, subject AS STRING) AS INTEGER
-    DIM g = REGEX.MATCH(pattern, subject)
+    DIM g AS VARIANT = REGEX.MATCH(pattern, subject)
     IF ISARR(g) THEN RETURN LEN(g)
     RETURN -1
 ENDFUNC
 
-DIM hit = REGEX.MATCH("^(a)(b)$", "ab")
-DIM miss = REGEX.MATCH("^(a)(b)$", "zz")
+DIM hit AS ARRAY = REGEX.MATCH("^(a)(b)$", "ab")
+DIM miss AS BOOLEAN = REGEX.MATCH("^(a)(b)$", "zz")
 Expect(ISARR(hit), "a match with groups is an array")
 Expect(NOT ISARR(miss), "no match is not an array")
 Expect(NOT ISSTR(hit), "the array is not a string")

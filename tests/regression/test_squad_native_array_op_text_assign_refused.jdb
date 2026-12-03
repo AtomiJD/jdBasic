@@ -17,7 +17,7 @@ SUB Check(ok AS BOOLEAN, label$)
     ENDIF
 ENDSUB
 
-FUNC TextsAre(actual, expected) AS BOOLEAN
+FUNC TextsAre(actual AS VARIANT, expected AS ARRAY) AS BOOLEAN
     IF NOT ISARR(actual) THEN RETURN FALSE
     IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
     DIM i AS INTEGER
@@ -28,7 +28,7 @@ FUNC TextsAre(actual, expected) AS BOOLEAN
     RETURN TRUE
 ENDFUNC
 
-FUNC NumbersAre(actual, expected) AS BOOLEAN
+FUNC NumbersAre(actual AS VARIANT, expected AS ARRAY) AS BOOLEAN
     IF NOT ISARR(actual) THEN RETURN FALSE
     IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
     DIM i AS INTEGER
@@ -40,7 +40,7 @@ FUNC NumbersAre(actual, expected) AS BOOLEAN
 ENDFUNC
 
 ' A mask cell counts by its truth, so XOR's 0 / 1 cells match FALSE / TRUE.
-FUNC MaskIs(actual, expected) AS BOOLEAN
+FUNC MaskIs(actual AS VARIANT, expected AS ARRAY) AS BOOLEAN
     IF NOT ISARR(actual) THEN RETURN FALSE
     IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
     DIM i AS INTEGER
@@ -56,7 +56,7 @@ FUNC Letters() AS ARRAY
     RETURN ["p", "q", "r"]
 ENDFUNC
 
-FUNC Same(x)
+FUNC Same(x AS ARRAY) AS ARRAY
     RETURN x
 ENDFUNC
 

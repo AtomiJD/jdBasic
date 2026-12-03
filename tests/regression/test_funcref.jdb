@@ -1,15 +1,15 @@
 print "Using higher order functions"
 print ""
 
-func inc(ab)
+func inc(ab AS DOUBLE) AS DOUBLE
     return ab+1
 endfunc
 
-func dec(ac)
+func dec(ac AS DOUBLE) AS DOUBLE
     return ac-1
 endfunc
 
-func apply(fa, cc)
+func apply(fa AS VARIANT, cc AS DOUBLE) AS DOUBLE
     return fa(cc)
 endfunc
 
@@ -17,7 +17,7 @@ print "apply(inc@, 10) = "; apply(inc@, 10)
 print "apply(dec@, 12) = "; apply(dec@, 12)
 
 ' Also test with ENDSUB and ENDIF
-sub greet(name)
+sub greet(name AS STRING)
     if name = "WORLD" then
         print "Hello, "; name; "!"
     endif
