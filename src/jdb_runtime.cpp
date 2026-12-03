@@ -1728,12 +1728,13 @@ static int rc_kind_of(uintptr_t k);
 static bool rc_owns_texts(uintptr_t k);
 
 void jdb_map_set_tagged(JdbMap* m, const char* key, double val, int32_t tag);
+void jdb_map_set_bits(JdbMap* m, const char* key, int64_t bits, int32_t tag);
 
 // A key written on a value whose kind only the running program knows, other
 // than a VM value: a native map takes it, and so does a map an untyped
 // parameter carries as a number; anything else has no keys, as in the
 // interpreter.
-void jdb_tagged_key_set(int64_t base, int32_t base_tag, const char* key, double val, int32_t tag) {
+void jdb_tagged_key_set(int64_t base, int32_t base_tag, const char* key, int64_t bits, int32_t tag) {
     // Not every map is in the counts, so pointer bits are taken for a map
     // unless the counts know them as an array.
     if (base_tag == JD_TAG_F64 &&
@@ -1744,7 +1745,7 @@ void jdb_tagged_key_set(int64_t base, int32_t base_tag, const char* key, double 
         jdb_err_set("Cannot index-assign into this type", 99);
         return;
     }
-    jdb_map_set_tagged((JdbMap*)(intptr_t)base, key, val, tag);
+    jdb_map_set_bits((JdbMap*)(intptr_t)base, key, bits, tag);
 }
 
 int64_t jdb_array_len(JdbArray* arr);
@@ -1903,10 +1904,7 @@ void jdb_tagged_any_set(int64_t base, int32_t base_tag, int64_t key_bits, int32_
         if (adopt && container) jdb_rc_pin(bits);
         return;
     }
-    double d;
-    if (tag == JD_TAG_I64 || tag == JD_TAG_BOOL) d = (double)bits;
-    else memcpy(&d, &bits, sizeof d);
-    jdb_tagged_key_set(base, base_tag, key.c_str(), d, tag);
+    jdb_tagged_key_set(base, base_tag, key.c_str(), bits, tag);
     if (adopt && container && !jdb_err_code()) jdb_rc_adopt(base, bits);
 }
 
@@ -3892,6 +3890,35 @@ void jdb_map_set_str(JdbMap* m, const char* key, const char* val) {
     map_let_go(m, old_tag, old_bits);
 }
 
+static void map_put_cell(JdbMap* m, const char* key, double val, int32_t tag);
+
+// A whole number is held as its 64 bits, every other number as the double.
+static inline double map_cell_int(int64_t v) { double d; memcpy(&d, &v, sizeof d); return d; }
+static inline int64_t map_cell_bits(double cell) { int64_t i; memcpy(&i, &cell, sizeof i); return i; }
+static inline double map_cell_num(double cell, int32_t tag) {
+    return tag == JD_TAG_I64 ? (double)map_cell_bits(cell) : cell;
+}
+
+// `val` is the number itself for INT64 and BOOL, the value's bits otherwise.
+void jdb_map_set_tagged(JdbMap* m, const char* key, double val, int32_t tag) {
+    if (tag == JD_TAG_I64) val = map_cell_int((int64_t)val);
+    map_put_cell(m, key, val, tag);
+}
+
+void jdb_map_set_int(JdbMap* m, const char* key, int64_t val) {
+    map_put_cell(m, key, map_cell_int(val), JD_TAG_I64);
+}
+
+// A value whose kind only the running program knows: `bits` is the number
+// itself for INT64 and BOOL, the value's bits otherwise.
+void jdb_map_set_bits(JdbMap* m, const char* key, int64_t bits, int32_t tag) {
+    if (tag == JD_TAG_I64) { jdb_map_set_int(m, key, bits); return; }
+    double d;
+    if (tag == JD_TAG_BOOL) d = (double)bits;
+    else memcpy(&d, &bits, sizeof d);
+    jdb_map_set_tagged(m, key, d, tag);
+}
+
 // Store an already-punned f64 value with an explicit tag. Used when the
 // setter knows the value is actually a map/array ptr punned as f64 - the
 // default f64 setter would stomp the tag back to F64 and lose the
@@ -3899,7 +3926,7 @@ void jdb_map_set_str(JdbMap* m, const char* key, const char* val) {
 //
 // For tag=STR, `val` holds a punned char* (pointer bits). We strdup the
 // referenced string so the map owns its copy (matches jdb_map_set_str).
-void jdb_map_set_tagged(JdbMap* m, const char* key, double val, int32_t tag) {
+static void map_put_cell(JdbMap* m, const char* key, double val, int32_t tag) {
     if (!m || !key) return;
     int64_t idx = map_find(m, key);
     int32_t old_tag = JD_TAG_NONE;
@@ -3932,7 +3959,7 @@ double jdb_map_get_f64(JdbMap* m, const char* key) {
     if (m->tags[idx] == JD_TAG_STR) {
         return 0;
     }
-    return m->values[idx];
+    return map_cell_num(m->values[idx], m->tags[idx]);
 }
 
 char* jdb_map_get_str(JdbMap* m, const char* key) {
@@ -3950,6 +3977,7 @@ char* jdb_map_get_str(JdbMap* m, const char* key) {
         return _strdup(m->values[idx] != 0.0 ? "TRUE" : "FALSE");
     // A date reads back as its local ISO timestamp, matching how it prints.
     if (m->tags[idx] == JD_TAG_DATE) return jdb_cvdate_num(m->values[idx]);
+    if (m->tags[idx] == JD_TAG_I64) return jdb_int_to_str(map_cell_bits(m->values[idx]));
     char buf[400];
     jdb_format_double(buf, (int)sizeof(buf), m->values[idx]);
     return _strdup(buf);
@@ -4076,7 +4104,7 @@ static void map_copy_cells(JdbMap* dst, const JdbMap* src) {
         if (at >= 0 && tag != JD_TAG_STR && dst->tags[at] == tag &&
             memcmp(&dst->values[at], &val, sizeof val) == 0)
             continue;
-        jdb_map_set_tagged(dst, key, val, tag);
+        map_put_cell(dst, key, val, tag);
         if (container) {
             union { double d; int64_t i; } u; u.d = val;
             jdb_rc_adopt((int64_t)(intptr_t)dst, u.i);
@@ -5161,7 +5189,7 @@ void* jdb_map_get_obj(JdbMap* m, const char* key) {
         snprintf(msg, sizeof msg, "Cannot index into %s", u.d != 0.0 ? "TRUE" : "FALSE");
     } else {
         char num[512];
-        jdb_format_double(num, sizeof num, u.d);
+        jdb_format_double(num, sizeof num, map_cell_num(u.d, t));
         snprintf(msg, sizeof msg, "Cannot index into %s", num);
     }
     jdb_err_set(msg, 99);
@@ -5210,10 +5238,12 @@ int32_t jdb_map_get_tagged(JdbMap* m, const char* key, int64_t* out_val) {
     }
     // Convention: out_val carries the natural i64 representation for the
     // tag. STR/ARR/MAP/VMH = ptr-or-handle bits. F64 = f64-bit-pun. I64/
-    // BOOL = real int (FPToSI from the stored f64). Without the I64 leg,
-    // a `vstate{"id"} = INT` round-trip lost the int because storage is
-    // f64 - codegen-side now expects val to be a real int when tag=I64.
-    if (t == JD_TAG_I64 || t == JD_TAG_BOOL) {
+    // BOOL = real int. Codegen expects val to be a real int when tag=I64.
+    if (t == JD_TAG_I64) {
+        *out_val = u.i;
+        return t;
+    }
+    if (t == JD_TAG_BOOL) {
         *out_val = (int64_t)u.d;  // stored as f64; convert back to int
         return t;
     }
@@ -6370,8 +6400,8 @@ static void jdb_value_text(std::string& out, double val, int32_t tag) {
     char num[512];
     switch (tag) {
         case JD_TAG_I64:
-            // Map cells hold every number as f64; the tag says how it reads.
-            snprintf(num, sizeof num, "%lld", (long long)val);
+            // A whole number in a map cell is held as its 64 bits.
+            snprintf(num, sizeof num, "%lld", (long long)u.i);
             out += num;
             return;
         case JD_TAG_STR: {
@@ -6502,6 +6532,9 @@ int64_t jdb_dyn_cmp(int64_t a, int32_t ta, int64_t b, int32_t tb) {
     }
     if (ta == JD_TAG_STR && tb == JD_TAG_STR)
         return jdb_str_cmp((const char*)(intptr_t)a, (const char*)(intptr_t)b);
+    // Two whole numbers compare with all their 64 bits.
+    if ((ta == JD_TAG_I64 || ta == JD_TAG_BOOL) && (tb == JD_TAG_I64 || tb == JD_TAG_BOOL))
+        return a < b ? -1 : (a > b ? 1 : 0);
     auto as_num = [](int64_t v, int32_t t) -> double {
         if (t == JD_TAG_I64 || t == JD_TAG_BOOL) return (double)v;
         if (t == JD_TAG_STR) return 0.0;
@@ -8284,7 +8317,7 @@ void jdb_udt_set_tagged(int64_t bits, int32_t tag, const char* field,
     if (tag == JD_TAG_NATIVE_MAP && bits && udt_is_live((const void*)(intptr_t)bits))
         tag = JD_TAG_ARR;
     if (tag == JD_TAG_NATIVE_MAP && bits) {
-        jdb_map_set_tagged((JdbMap*)(intptr_t)bits, field, num, vtag);
+        jdb_map_set_bits((JdbMap*)(intptr_t)bits, field, vbits, vtag);
         return;
     }
     JdbObject* obj = (JdbObject*)(intptr_t)bits;

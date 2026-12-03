@@ -1206,12 +1206,10 @@ static Value jdbmap_to_value(JdbMapFwd* m) {
         Value cell;
         switch (static_cast<JdTag>(t)) {
             case JdTag::I64: {
-                // The storage convention is jdb_map_get_tagged's: an I64 cell
-                // holds the value as a real double, not the integer's bit
-                // pattern. Reading it as a pun turned a 7 that reached a map
-                // through the RUNTIME path into 4619567317775286272 the
-                // moment it crossed the bridge.
-                cell = Value::make_i64((int64_t)d);
+                // An I64 cell holds the integer's 64 bits.
+                int64_t bits;
+                memcpy(&bits, &d, sizeof bits);
+                cell = Value::make_i64(bits);
                 break;
             }
             case JdTag::BOOL: {
@@ -1341,7 +1339,8 @@ static JdbMapFwd* value_to_jdbmap(const Value& v) {
                 break;
             case ValueType::INT64: case ValueType::INT32: case ValueType::INT16:
             case ValueType::BYTE:
-                put_jdbmap(m, entry.first, (double)cell.to_int(), jd_tag(JdTag::I64));
+                u.i = cell.to_int();
+                put_jdbmap(m, entry.first, u.d, jd_tag(JdTag::I64));
                 break;
             case ValueType::ARRAY:
                 u.i = (int64_t)(intptr_t)value_to_jdbarray(cell);
@@ -1970,9 +1969,14 @@ JDRT_API int32_t jdrt_tagged_get(JdRT handle, int64_t val_bits, int32_t val_tag,
                 s ? std::string(s, (size_t)n) : std::string());
             return jd_tag(JdTag::STR);
         }
-        // An integer or a boolean is stored as a double and travels as the
-        // real integer with its own tag, the way jdb_map_get_tagged answers.
-        if (t == jd_tag(JdTag::I64) || t == jd_tag(JdTag::BOOL)) {
+        // An integer is held as its bits and a boolean as a double; both
+        // travel as the real integer with their own tag, the way
+        // jdb_map_get_tagged answers.
+        if (t == jd_tag(JdTag::I64)) {
+            *out_val = u.i;
+            return t;
+        }
+        if (t == jd_tag(JdTag::BOOL)) {
             *out_val = (int64_t)u.d;
             return t;
         }
@@ -2087,9 +2091,10 @@ JDRT_API void jdrt_tagged_arr_set(JdRT handle, int64_t val_bits, int32_t val_tag
         if (tag == jd_tag(JdTag::VM_HANDLE) && val_tag != jd_tag(JdTag::VM_HANDLE))
             bits = jdrt_promote_handle(handle, bits);
         if (val_tag == jd_tag(JdTag::NATIVE_MAP)) {
-            // The native map stores a number as itself and a pointer as its bits.
+            // The native map stores a whole number and a pointer as their
+            // bits, any other number as itself.
             double d;
-            if (tag == jd_tag(JdTag::I64) || tag == jd_tag(JdTag::BOOL)) d = (double)bits;
+            if (tag == jd_tag(JdTag::BOOL)) d = (double)bits;
             else memcpy(&d, &bits, 8);
             // The map keeps a copy of a string, as every other setter does, and
             // releases it when the key is written over.

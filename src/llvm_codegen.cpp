@@ -663,11 +663,13 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_map_set_f64","__map_set_f64",void_type,   {i8_ptr_type, i8_ptr_type, f64_type}, -1);
     reg("jdb_map_set_str","__map_set_str",void_type,   {i8_ptr_type, i8_ptr_type, i8_ptr_type}, -1);
     reg("jdb_map_set_tagged","__map_set_tagged",void_type, {i8_ptr_type, i8_ptr_type, f64_type, i32_type}, -1);
+    reg("jdb_map_set_int","__map_set_int",void_type, {i8_ptr_type, i8_ptr_type, i64_type}, -1);
+    reg("jdb_map_set_bits","__map_set_bits",void_type, {i8_ptr_type, i8_ptr_type, i64_type, i32_type}, -1);
     reg("jdb_slot_map_for_write", "__slot_map_for_write", i8_ptr_type, {f64_type}, JD_TAG_NATIVE_MAP);
     reg("jdb_len_bits", "__len_bits", i64_type, {f64_type}, JD_TAG_I64);
     reg("jdb_index_base", "__index_base", i8_ptr_type, {i64_type, f64_type}, JD_TAG_ARR);
     reg("jdb_tagged_key_set", "__tagged_key_set", void_type,
-        {i64_type, i32_type, i8_ptr_type, f64_type, i32_type}, -1);
+        {i64_type, i32_type, i8_ptr_type, i64_type, i32_type}, -1);
     reg("jdb_map_get_f64","__map_get_f64",f64_type,    {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
     reg("jdb_map_get_str","__map_get_str",i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
     reg("jdb_map_has",    "__map_has",    i64_type,    {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
@@ -12376,19 +12378,10 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
 
         LLVMPositionBuilderAtEnd(builder, bb_n);
         {
-            // The native map stores a number as itself and a pointer as bits.
-            LLVMValueRef is_int = LLVMBuildICmp(builder, LLVMIntEQ, tag,
-                LLVMConstInt(i32_type, JD_TAG_I64, 0), "kset_isint");
-            LLVMValueRef is_bool = LLVMBuildICmp(builder, LLVMIntEQ, tag,
-                LLVMConstInt(i32_type, JD_TAG_BOOL, 0), "kset_isbool");
-            LLVMValueRef intish = LLVMBuildOr(builder, is_int, is_bool, "kset_intish");
-            LLVMValueRef as_real = LLVMBuildSIToFP(builder, bits, f64_type, "kset_i2f");
-            LLVMValueRef fval = LLVMBuildSelect(builder, intish, as_real,
-                                                pun_i64_to_f64(bits), "kset_f");
-            // Only a map takes a key; the runtime raises the interpreter's
-            // error for any other kind.
+            // The runtime stores the bits as the tag says. Only a map takes
+            // a key; it raises the interpreter's error for any other kind.
             auto& set_fn = runtime_funcs["__tagged_key_set"];
-            LLVMValueRef args[] = { base_bits, base_tag, key_ptr, fval, tag };
+            LLVMValueRef args[] = { base_bits, base_tag, key_ptr, bits, tag };
             LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 5, "");
             if (adopt) rc_adopt(base_bits, v);
         }
@@ -12480,26 +12473,10 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             } else if (val_tv.tag == JD_TAG_RUNTIME && val_tv.runtime_tag) {
                 // Runtime-tagged: pass the live runtime tag through so
                 // the stored entry carries its real type identity. The
-                // i64 bits' meaning depends on the tag - STR/ARR/VMH bits
-                // are ptrs/handles (pun-as-f64); F64 bits are an f64
-                // bit-pun (also pun back); I64/BOOL bits are a real int
-                // and need SIToFP so the f64 storage cell holds 42.0
-                // not the denormal pun of i64=42. Without the I64-aware
-                // leg, `vstate{"id"} = row{"id"}` (where row is a JSON
-                // object with int field) round-tripped to denormal junk
-                // and PRINT formatted it as 9.88e-324.
-                LLVMValueRef is_int_v = LLVMBuildICmp(builder, LLVMIntEQ,
-                    val_tv.runtime_tag,
-                    LLVMConstInt(i32_type, JD_TAG_I64, 0), "obj_isint");
-                LLVMValueRef is_bool_v = LLVMBuildICmp(builder, LLVMIntEQ,
-                    val_tv.runtime_tag,
-                    LLVMConstInt(i32_type, JD_TAG_BOOL, 0), "obj_isbool");
-                LLVMValueRef is_intish = LLVMBuildOr(builder, is_int_v, is_bool_v, "obj_isi");
-                LLVMValueRef as_f_pun  = pun_i64_to_f64(val_tv.val);
-                LLVMValueRef as_f_real = LLVMBuildSIToFP(builder, val_tv.val, f64_type, "obj_i2f");
-                LLVMValueRef fval      = LLVMBuildSelect(builder, is_intish, as_f_real, as_f_pun, "obj_f");
-                auto& set_fn = runtime_funcs["__map_set_tagged"];
-                LLVMValueRef args[] = { obj_ptr, field_str, fval, val_tv.runtime_tag };
+                // runtime reads the bits as the tag says: a real int for
+                // I64/BOOL, a pointer, handle or f64 pun otherwise.
+                auto& set_fn = runtime_funcs["__map_set_bits"];
+                LLVMValueRef args[] = { obj_ptr, field_str, val_tv.val, val_tv.runtime_tag };
                 LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 4, "");
                 if (adopt) rc_adopt(obj_ptr, val_tv);
                 // The map copies a string and keeps an array as it is.
@@ -12513,10 +12490,9 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
                     LLVMConstInt(i32_type, JD_TAG_BOOL, 0) };
                 LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 4, "");
             } else if (val_tv.tag == JD_TAG_I64) {
-                auto& set_fn = runtime_funcs["__map_set_tagged"];
-                LLVMValueRef args[] = { obj_ptr, field_str, coerce_to(val_tv, f64_type),
-                    LLVMConstInt(i32_type, JD_TAG_I64, 0) };
-                LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 4, "");
+                auto& set_fn = runtime_funcs["__map_set_int"];
+                LLVMValueRef args[] = { obj_ptr, field_str, coerce_to(val_tv, i64_type) };
+                LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 3, "");
             } else {
                 LLVMValueRef fval = coerce_to(val_tv, f64_type);
                 auto& set_fn = runtime_funcs["__map_set_f64"];
@@ -12698,37 +12674,18 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             if (adopt) rc_adopt(arr_ptr, val_tv);
         } else if (val_tv.tag == JD_TAG_RUNTIME && val_tv.runtime_tag) {
             // RUNTIME val carries i64 bits whose meaning depends on rtag:
-            //   STR / ARR / VMH / NATIVE_MAP - pun ptr-as-i64 → f64 cell
-            //   F64 - already f64 bits (pun back)
-            //   I64 / BOOL - real int → SIToFP so map storage is a true f64
-            //                 (read-back via coerce_to does FPToSI / SIToFP
-            //                 symmetric round-trip).
-            // Without the I64-aware leg, `vstate{"id"} = row{"id"}` where
-            // row{"id"} is an INT64 from JSON stored the int's bit pattern
-            // as a denormal double; PRINT then formatted it as 9.88e-324.
-            auto& fn = runtime_funcs["__map_set_tagged"];
-            LLVMValueRef is_int_v = LLVMBuildICmp(builder, LLVMIntEQ,
-                val_tv.runtime_tag,
-                LLVMConstInt(i32_type, JD_TAG_I64, 0), "msv_isint");
-            LLVMValueRef is_bool_v = LLVMBuildICmp(builder, LLVMIntEQ,
-                val_tv.runtime_tag,
-                LLVMConstInt(i32_type, JD_TAG_BOOL, 0), "msv_isbool");
-            LLVMValueRef is_intish_v = LLVMBuildOr(builder, is_int_v, is_bool_v, "msv_isi");
-            LLVMValueRef as_f_pun  = pun_i64_to_f64(val_tv.val);
-            LLVMValueRef as_f_real = LLVMBuildSIToFP(builder, val_tv.val, f64_type, "msv_i2f");
-            LLVMValueRef store_f   = LLVMBuildSelect(builder, is_intish_v, as_f_real, as_f_pun, "msv_f");
-            LLVMValueRef args[] = { arr_ptr, idx_tv.val,
-                store_f, val_tv.runtime_tag };
+            // a real int for I64 / BOOL, a pointer, handle or f64 pun
+            // otherwise. The runtime stores each as its tag says.
+            auto& fn = runtime_funcs["__map_set_bits"];
+            LLVMValueRef args[] = { arr_ptr, idx_tv.val, val_tv.val, val_tv.runtime_tag };
             LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 4, "");
             if (adopt) rc_adopt(arr_ptr, val_tv);
             drop_read_temp(val_tv, false);
         } else if (val_tv.tag == JD_TAG_I64) {
-            // A whole number keeps saying so: the cell holds the double, the
-            // tag reads it back as INT64.
-            auto& fn = runtime_funcs["__map_set_tagged"];
-            LLVMValueRef args[] = { arr_ptr, idx_tv.val, coerce_to(val_tv, f64_type),
-                                    LLVMConstInt(i32_type, JD_TAG_I64, 0) };
-            LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 4, "");
+            // A whole number keeps saying so, with all its 64 bits.
+            auto& fn = runtime_funcs["__map_set_int"];
+            LLVMValueRef args[] = { arr_ptr, idx_tv.val, coerce_to(val_tv, i64_type) };
+            LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "");
         } else {
             auto& fn = runtime_funcs["__map_set_f64"];
             LLVMValueRef args[] = { arr_ptr, idx_tv.val, coerce_to(val_tv, f64_type) };
@@ -14840,17 +14797,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                         LLVMConstInt(i32_type, v.tag, 0) };
                     LLVMBuildCall2(builder, set_tg.fn_type, set_tg.fn, args, 4, "");
                 } else if (v.tag == JD_TAG_RUNTIME && v.runtime_tag) {
-                    LLVMValueRef is_int = LLVMBuildICmp(builder, LLVMIntEQ, v.runtime_tag,
-                        LLVMConstInt(i32_type, JD_TAG_I64, 0), "ml_isint");
-                    LLVMValueRef is_bool = LLVMBuildICmp(builder, LLVMIntEQ, v.runtime_tag,
-                        LLVMConstInt(i32_type, JD_TAG_BOOL, 0), "ml_isbool");
-                    LLVMValueRef intish = LLVMBuildOr(builder, is_int, is_bool, "ml_intish");
-                    LLVMValueRef as_real = LLVMBuildSIToFP(builder, v.val, f64_type, "ml_i2f");
-                    LLVMValueRef fv = LLVMBuildSelect(builder, intish, as_real,
-                                                      pun_i64_to_f64(v.val), "ml_f");
-                    auto& set_tg = runtime_funcs["__map_set_tagged"];
-                    LLVMValueRef args[] = { m, key, fv, v.runtime_tag };
-                    LLVMBuildCall2(builder, set_tg.fn_type, set_tg.fn, args, 4, "");
+                    auto& set_bits = runtime_funcs["__map_set_bits"];
+                    LLVMValueRef args[] = { m, key, v.val, v.runtime_tag };
+                    LLVMBuildCall2(builder, set_bits.fn_type, set_bits.fn, args, 4, "");
                     drop_read_temp(v, false);
                 } else if (v.tag == JD_TAG_BOOL) {
                     // Preserve the bool tag so jdb_map_str renders TRUE/FALSE
@@ -14870,13 +14819,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     // Keep the integer identity. Untagged, the cell is just a
                     // number and TYPEOF reports FLOAT64 - which is how
                     // {"score": 9} reached Python as 9.0 and str() rendered
-                    // it that way. The cell still holds a real double; the
-                    // tag is what says to read it back as an int.
-                    LLVMValueRef fv = coerce_to(v, f64_type);
-                    auto& set_tg = runtime_funcs["__map_set_tagged"];
-                    LLVMValueRef args[] = { m, key, fv,
-                        LLVMConstInt(i32_type, JD_TAG_I64, 0) };
-                    LLVMBuildCall2(builder, set_tg.fn_type, set_tg.fn, args, 4, "");
+                    // it that way. The cell keeps all 64 bits.
+                    auto& set_int = runtime_funcs["__map_set_int"];
+                    LLVMValueRef args[] = { m, key, coerce_to(v, i64_type) };
+                    LLVMBuildCall2(builder, set_int.fn_type, set_int.fn, args, 3, "");
                 } else if (variant_mode && v.tag == JD_TAG_DATE) {
                     // Under JDB_VARIANT a date in a map stays a date.
                     auto& set_tg = runtime_funcs["__map_set_tagged"];
@@ -18505,9 +18451,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_unary(const Expr& expr) {
         LLVMBasicBlockRef a_end = LLVMGetInsertBlock(builder);
         LLVMBuildBr(builder, bb_j);
 
+        // A whole number negates as a whole number, all 64 bits kept and
+        // no negative zero; any other number negates as a double.
         LLVMPositionBuilderAtEnd(builder, bb_n);
         LLVMValueRef fneg = LLVMBuildFNeg(builder, coerce_to(operand, f64_type), "fneg");
-        LLVMValueRef n_bits = pun_f64_to_i64(fneg);
+        LLVMValueRef is_int = LLVMBuildICmp(builder, LLVMIntEQ, rtag,
+            LLVMConstInt(i32_type, JD_TAG_I64, 0), "um_isint");
+        LLVMValueRef ineg = LLVMBuildSub(builder, LLVMConstInt(i64_type, 0, 0), operand.val, "um_ineg");
+        LLVMValueRef n_bits = LLVMBuildSelect(builder, is_int, ineg, pun_f64_to_i64(fneg), "um_nbits");
+        LLVMValueRef n_tag = LLVMBuildSelect(builder, is_int,
+            LLVMConstInt(i32_type, JD_TAG_I64, 0), LLVMConstInt(i32_type, JD_TAG_F64, 0), "um_ntag");
         LLVMBasicBlockRef n_end = LLVMGetInsertBlock(builder);
         LLVMBuildBr(builder, bb_j);
 
@@ -18517,7 +18470,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_unary(const Expr& expr) {
         LLVMValueRef vals[] = { s_bits, a_bits, n_bits };
         LLVMValueRef tags[] = { LLVMConstInt(i32_type, JD_TAG_ARR, 0),
                                 LLVMConstInt(i32_type, JD_TAG_ARR, 0),
-                                LLVMConstInt(i32_type, JD_TAG_F64, 0) };
+                                n_tag };
         LLVMBasicBlockRef bbs[] = { s_end, a_end, n_end };
         LLVMAddIncoming(pv, vals, bbs, 3);
         LLVMAddIncoming(pt, tags, bbs, 3);
@@ -27476,6 +27429,13 @@ LLVMValueRef LLVMCodegen::coerce_to(TypedValue tv, LLVMTypeRef target) {
             // Every arm below is formatted and allocated, and a select keeps
             // one; the arm not kept is released.
             auto& drop = runtime_funcs["__str_drop"];
+            // A whole number keeps every digit, which the double loses above 2^53.
+            if (auto* i2s = get_runtime_func("__int_to_str")) {
+                LLVMValueRef istr = LLVMBuildCall2(builder, i2s->fn_type, i2s->fn, &tv.val, 1, "i2s");
+                LLVMValueRef unused = LLVMBuildSelect(builder, is_int_s, fstr, istr, "str_int_unused");
+                fstr = LLVMBuildSelect(builder, is_int_s, istr, fstr, "str_int");
+                LLVMBuildCall2(builder, drop.fn_type, drop.fn, &unused, 1, "");
+            }
             if (auto* b2s = get_runtime_func("__str_bool")) {
                 LLVMValueRef bstr = LLVMBuildCall2(builder, b2s->fn_type, b2s->fn, &tv.val, 1, "b2s");
                 LLVMValueRef unused = LLVMBuildSelect(builder, is_bool_s, fstr, bstr, "str_oth_unused");
