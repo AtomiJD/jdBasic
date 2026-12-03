@@ -59,6 +59,18 @@ FUNC CountPicked(items AS ARRAY) AS INTEGER
 ENDFUNC
 SetPick(Even@)
 Check(CountPicked([1, 2, 4]) = 2, "a DYNAMIC global holding a FUNC")
+FUNC Times(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
+    RETURN a * b
+ENDFUNC
+DIM op AS DYNAMIC = []
+SUB SetOp(v AS VARIANT)
+    op = v
+ENDSUB
+FUNC Table() AS ARRAY
+    RETURN OUTER([1, 2], [3, 4], op)
+ENDFUNC
+SetOp(Times@)
+Check(JSON.STRINGIFY$(Table()) = "[[3,4],[6,8]]", "OUTER with a DYNAMIC global holding a FUNC: " + JSON.STRINGIFY$(Table()))
 DIM q$ = CHR$(34)
 DIM cfg AS MAP = JSON.PARSE("{" + q$ + "filter" + q$ + ": 4198400}")
 SetPick(cfg{"filter"})

@@ -20512,9 +20512,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         // A slot of any kind (AS VARIANT, a tagged DYNAMIC global) that holds
         // a function reference is called as one; whatever else it holds is an
         // error, and its bits are never taken for a function. OUTER also
-        // takes an operator as text, which the VM reads, so it keeps its own
-        // path.
-        if (v.tag == JD_TAG_RUNTIME && v.runtime_tag && upper != "OUTER") {
+        // takes an operator as text, which the VM reads, so an AS VARIANT
+        // slot there keeps its own path; a tagged DYNAMIC global is always a
+        // function reference.
+        bool dyn_fn = e.kind == ExprKind::VARIABLE && tagged_dynamic_dims.count(e.str_val);
+        if (v.tag == JD_TAG_RUNTIME && v.runtime_tag && (upper != "OUTER" || dyn_fn)) {
             LLVMValueRef is_fn = LLVMBuildICmp(builder, LLVMIntEQ, v.runtime_tag,
                 LLVMConstInt(i32_type, JD_TAG_FUNCREF, 0), "rt_isfn");
             LLVMBasicBlockRef bb_bad = LLVMAppendBasicBlockInContext(ctx, current_fn, "rtfn.bad");
