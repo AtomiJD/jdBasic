@@ -992,6 +992,9 @@ private:
     // The container an f64- or i64-carried value names when it is indexed:
     // pointer bits as the pointer, a number as the interpreter's error.
     LLVMValueRef index_base_ptr(const TypedValue& tv);
+    // A native array gathered at positions that are a VM array (a JSON
+    // answer held AS ARRAY): the positions become a native array first.
+    LLVMValueRef gather_at_vm_positions(LLVMValueRef arr_ptr, LLVMValueRef idx_handle);
 
     // Turn a runtime-tagged value into a string pointer, so a slot declared
     // AS STRING keeps its type instead of being retagged by the assignment.

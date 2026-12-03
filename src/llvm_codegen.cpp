@@ -12625,12 +12625,17 @@ void LLVMCodegen::codegen_print(const Stmt& stmt) {
                 // path does; handing it to the element printer passed a
                 // pointer where a position belongs and the IR verifier
                 // rejected the whole compile.
-                if (idx.tag == JD_TAG_ARR) {
-                    auto& gather = runtime_funcs["__array_gather"];
-                    LLVMValueRef gargs[] = { arr.val, idx.val };
-                    LLVMValueRef gres = LLVMBuildCall2(builder, gather.fn_type,
-                                                       gather.fn, gargs, 2, "pgather");
-                    gres = rc_born(gres, JD_TAG_ARR, true);
+                if (idx.tag == JD_TAG_ARR || idx.tag == JD_TAG_VM_HANDLE) {
+                    LLVMValueRef gres;
+                    if (idx.tag == JD_TAG_VM_HANDLE) {
+                        gres = gather_at_vm_positions(arr.val, idx.val);
+                    } else {
+                        auto& gather = runtime_funcs["__array_gather"];
+                        LLVMValueRef gargs[] = { arr.val, idx.val };
+                        gres = LLVMBuildCall2(builder, gather.fn_type,
+                                              gather.fn, gargs, 2, "pgather");
+                        gres = rc_born(gres, JD_TAG_ARR, true);
+                    }
                     auto* frmv = get_runtime_func("__arr_text");
                     if (frmv) {
                         LLVMValueRef fargs[] = { gres };
@@ -16311,6 +16316,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 gres = rc_born(gres, JD_TAG_ARR, true);
                 return { gres, JD_TAG_ARR };
             }
+            if (idx_tv.tag == JD_TAG_VM_HANDLE && arr_tv.tag == JD_TAG_ARR)
+                return { gather_at_vm_positions(arr_ptr, idx_tv.val), JD_TAG_ARR };
 
             // A declared map read with a key this path could not type ends up
             // here, and turning the key into a number reads the map as an
@@ -24453,6 +24460,21 @@ LLVMValueRef LLVMCodegen::pun_f64_to_i64(LLVMValueRef f64_val) {
     LLVMPositionBuilderAtEnd(builder, cur);
     LLVMBuildStore(builder, f64_val, alloca);
     return LLVMBuildLoad2(builder, i64_type, alloca, "pi");
+}
+
+LLVMValueRef LLVMCodegen::gather_at_vm_positions(LLVMValueRef arr_ptr, LLVMValueRef idx_handle) {
+    LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type,
+                                     LLVMGetNamedGlobal(module, "__jdrt_handle"), "rt");
+    auto& to_arr = runtime_funcs["__jdrt_handle_to_hof_array"];
+    LLVMValueRef cargs[] = { rt, idx_handle };
+    LLVMValueRef positions = LLVMBuildCall2(builder, to_arr.fn_type, to_arr.fn, cargs, 2, "vmpos");
+    auto& gather = runtime_funcs["__array_gather"];
+    LLVMValueRef gargs[] = { arr_ptr, positions };
+    LLVMValueRef gres = LLVMBuildCall2(builder, gather.fn_type, gather.fn, gargs, 2, "vmpgather");
+    auto& afree = runtime_funcs["__jdrt_free_hof_array"];
+    LLVMValueRef fargs[] = { rt, positions };
+    LLVMBuildCall2(builder, afree.fn_type, afree.fn, fargs, 2, "");
+    return rc_born(gres, JD_TAG_ARR, true);
 }
 
 LLVMValueRef LLVMCodegen::index_base_ptr(const TypedValue& tv) {
