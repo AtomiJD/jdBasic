@@ -6619,9 +6619,11 @@ int64_t jdb_dyn_arith(int64_t a, int32_t ta, int64_t b, int32_t tb,
             case 6: return a ^ b;
             case 7: return jdb_num::shift_left(a, b);
             case 8: return jdb_num::shift_right(a, b);
-            case 9: return b != 0 ? jdb_num::int_mod(a, b) : 0;
+            case 9:
+                if (b == 0) { jdb_err_set("Division by zero", 1); return 0; }
+                return jdb_num::int_mod(a, b);
             default:
-                if (b == 0) { jdb_err_set("Division by zero", 12); return 0; }
+                if (b == 0) { jdb_err_set("Division by zero", 1); return 0; }
                 return jdb_num::int_div(a, b);
         }
     }
@@ -6641,11 +6643,16 @@ int64_t jdb_dyn_arith(int64_t a, int32_t ta, int64_t b, int32_t tb,
             else r = x / y;
             break;
         case 10: r = std::pow(x, y); break;
+        case 9:
+            // MOD on numbers that are not both whole keeps the fraction.
+            if (y == 0.0) { jdb_err_set("Division by zero", 1); r = 0.0; }
+            else r = std::fmod(x, y);
+            break;
         default:
             // Bitwise, shifts, MOD and integer division answer a whole number.
             if (op >= 4 && op <= 11) {
                 if (op == 11 && y == 0.0) {
-                    jdb_err_set("Division by zero", 12);
+                    jdb_err_set("Division by zero", 1);
                     if (out_tag) *out_tag = JD_TAG_I64;
                     return 0;
                 }

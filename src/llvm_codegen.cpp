@@ -16990,12 +16990,22 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
     }
     // Under JDB_VARIANT arithmetic with a value of any kind runs where the
     // kinds are known, as two tagged operands do (jdb_dyn_arith).
-    if (variant_mode &&
+    // MOD, \, ^ and the bitwise operators have no mixed path of their own,
+    // so a runtime-tagged side (an array read from a map field) boxes its
+    // partner in every mode and both meet in jdb_dyn_arith.
+    bool whole_or_pow_op =
+        expr.op == TokenType::CARET || expr.op == TokenType::MOD ||
+        expr.op == TokenType::BACKSLASH || expr.op == TokenType::BAND ||
+        expr.op == TokenType::BOR || expr.op == TokenType::BXOR ||
+        expr.op == TokenType::XOR ||
+        expr.op == TokenType::SHL || expr.op == TokenType::SHR;
+    if ((variant_mode || whole_or_pow_op) &&
         (expr.op == TokenType::PLUS || expr.op == TokenType::MINUS ||
          expr.op == TokenType::STAR || expr.op == TokenType::SLASH ||
          expr.op == TokenType::CARET || expr.op == TokenType::MOD ||
          expr.op == TokenType::BACKSLASH || expr.op == TokenType::BAND ||
          expr.op == TokenType::BOR || expr.op == TokenType::BXOR ||
+         expr.op == TokenType::XOR ||
          expr.op == TokenType::SHL || expr.op == TokenType::SHR)) {
         bool lt_ = lhs.tag == JD_TAG_RUNTIME && lhs.runtime_tag;
         bool rt_ = rhs.tag == JD_TAG_RUNTIME && rhs.runtime_tag;
@@ -17533,7 +17543,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
 
     // Power operator (^)
     if (expr.op == TokenType::CARET &&
-        !(variant_mode && (lhs.tag == JD_TAG_RUNTIME || rhs.tag == JD_TAG_RUNTIME))) {
+        !(variant_mode && (lhs.tag == JD_TAG_RUNTIME || rhs.tag == JD_TAG_RUNTIME)) &&
+        !(lhs.tag == JD_TAG_RUNTIME && lhs.runtime_tag &&
+          rhs.tag == JD_TAG_RUNTIME && rhs.runtime_tag)) {
         if (lhs.tag == JD_TAG_ARR || rhs.tag == JD_TAG_ARR) {
             const int32_t POW_OP = 10;
             if (lhs.tag == JD_TAG_ARR && rhs.tag == JD_TAG_ARR) {
@@ -17802,14 +17814,15 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
             case TokenType::MINUS: dyn_op = 1; break;
             case TokenType::STAR:  dyn_op = 2; break;
             case TokenType::SLASH: dyn_op = 3; break;
-            case TokenType::CARET:     if (variant_mode) dyn_op = 10; break;
-            case TokenType::MOD:       if (variant_mode) dyn_op = 9; break;
-            case TokenType::BACKSLASH: if (variant_mode) dyn_op = 11; break;
-            case TokenType::BAND:      if (variant_mode) dyn_op = 4; break;
-            case TokenType::BOR:       if (variant_mode) dyn_op = 5; break;
-            case TokenType::BXOR:      if (variant_mode) dyn_op = 6; break;
-            case TokenType::SHL:       if (variant_mode) dyn_op = 7; break;
-            case TokenType::SHR:       if (variant_mode) dyn_op = 8; break;
+            case TokenType::CARET:     dyn_op = 10; break;
+            case TokenType::MOD:       dyn_op = 9; break;
+            case TokenType::BACKSLASH: dyn_op = 11; break;
+            case TokenType::BAND:      dyn_op = 4; break;
+            case TokenType::BOR:       dyn_op = 5; break;
+            case TokenType::XOR:
+            case TokenType::BXOR:      dyn_op = 6; break;
+            case TokenType::SHL:       dyn_op = 7; break;
+            case TokenType::SHR:       dyn_op = 8; break;
             default: break;
         }
         if (dyn_op >= 0) {
@@ -17821,7 +17834,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
             LLVMValueRef args[] = { lb, lt, rb, rt,
                 LLVMConstInt(i32_type, (unsigned)dyn_op, 0), out_tag };
             LLVMValueRef bits = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 6, "dyna");
-            if (dyn_op == 3) emit_err_check();
+            if (dyn_op == 3 || dyn_op == 9 || dyn_op == 11) emit_err_check();
             LLVMValueRef tag_v = LLVMBuildLoad2(builder, i32_type, out_tag, "dyna_tagv");
             rc_born_if_array(bits, tag_v);
             return { bits, JD_TAG_RUNTIME, tag_v };
