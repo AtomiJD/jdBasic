@@ -12116,6 +12116,22 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         }
     }
 
+    // A text, a whole number, a truth value or a date has no positions to
+    // write: the interpreter's error, where the line used to write nothing.
+    if (vi && (vi->tag == JD_TAG_STR || vi->tag == JD_TAG_I64 || vi->tag == JD_TAG_BOOL ||
+               vi->tag == JD_TAG_DATE) &&
+        !punned_map_slot && !punned_arr_slot) {
+        auto& es = runtime_funcs["__err_set"];
+        LLVMValueRef eargs[] = {
+            LLVMBuildGlobalStringPtr(builder, "Cannot index-assign into this type", ".ia_msg"),
+            LLVMConstInt(i64_type, 99, 0) };
+        LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+        emit_err_line(stmt.line);
+        emit_raise_exit();
+        LLVMBasicBlockRef dead = LLVMAppendBasicBlock(current_fn, "post_ia_throw");
+        LLVMPositionBuilderAtEnd(builder, dead);
+        return;
+    }
     if (!vi || (vi->tag != JD_TAG_ARR && vi->tag != JD_TAG_NATIVE_MAP &&
                 vi->tag != JD_TAG_RUNTIME && !punned_map_slot && !punned_arr_slot)) return;
 
@@ -12380,9 +12396,12 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
                 ? LLVMBuildLoad2(builder, i32_type, vi->runtime_tag_alloca, "aset_tag")
                 : LLVMConstInt(i32_type, JD_TAG_ARR, 0);
         } else {
+            // The slot may hold a number rather than an array's bits: the
+            // runtime tells them apart by the F64 tag, and a number raises
+            // instead of being written through as an address.
             LLVMValueRef d = LLVMBuildLoad2(builder, f64_type, vi->alloca_val, "aset_f64");
             base_bits = pun_f64_to_i64(d);
-            base_tag = LLVMConstInt(i32_type, JD_TAG_ARR, 0);
+            base_tag = LLVMConstInt(i32_type, JD_TAG_F64, 0);
         }
         TypedValue idx_tv = codegen_expr(*stmt.index_chain[0]);
         // A key whose kind only the running program knows (a field of a VM
@@ -12416,13 +12435,15 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             auto& set_fn = runtime_funcs["__tagged_arr_set"];
             LLVMValueRef args[] = { base_bits, base_tag, idx, bits, tag };
             LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 5, "");
+            // A base the setter refused is no array: leave before the
+            // literal's cleanup reads it as one.
+            emit_err_code_branch();
             if (v.tag == JD_TAG_ARR && stmt.expr->kind == ExprKind::ARRAY_LITERAL) {
                 auto& drop = runtime_funcs["__array_drop_unstored"];
                 LLVMValueRef dargs[] = { LLVMBuildIntToPtr(builder, base_bits, i8_ptr_type, "drop_base"),
                                          idx, v.val };
                 LLVMBuildCall2(builder, drop.fn_type, drop.fn, dargs, 3, "");
             }
-            emit_err_code_branch();
             if (adopt) rc_adopt(base_bits, v, idx);
         }
         if (v.tag == JD_TAG_ARR && !stmt.var_name.empty())

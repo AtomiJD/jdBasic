@@ -28,7 +28,7 @@ SUB Expect(expected$, label$)
     Check(shown$ = expected$, label$)
 ENDSUB
 
-FUNC PrintedOf$(x) AS STRING
+FUNC PrintedOf$(x AS VARIANT) AS STRING
     OUTPUT.CAPTURE_BEGIN
     PRINT x
     DIM shown$ = OUTPUT.CAPTURE_END$()
@@ -36,7 +36,7 @@ FUNC PrintedOf$(x) AS STRING
     RETURN REPLACE$(shown$, CHR$(10), "")
 ENDFUNC
 
-FUNC PrintedStrOf$(x) AS STRING
+FUNC PrintedStrOf$(x AS VARIANT) AS STRING
     OUTPUT.CAPTURE_BEGIN
     PRINT STR$(x)
     DIM shown$ = OUTPUT.CAPTURE_END$()
@@ -70,7 +70,7 @@ FUNC CellText$(g AS ARRAY, i AS INTEGER) AS STRING
     RETURN REPLACE$(shown$, CHR$(10), "")
 ENDFUNC
 
-FUNC JoinedCell(g AS ARRAY, i AS INTEGER)
+FUNC JoinedCell(g AS ARRAY, i AS INTEGER) AS STRING
     RETURN "" + STR$(g[i])
 ENDFUNC
 
