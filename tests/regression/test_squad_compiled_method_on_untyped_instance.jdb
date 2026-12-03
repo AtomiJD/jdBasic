@@ -8,7 +8,7 @@ TYPE Item
     big AS LONG
     tag AS STRING
 
-    FUNC Twice()
+    FUNC Twice() AS DOUBLE
         RETURN THIS.big * 2
     ENDFUNC
 
@@ -25,7 +25,7 @@ TYPE Item
     ENDFUNC
 
     ' Box has no Solo.
-    FUNC Solo()
+    FUNC Solo() AS DOUBLE
         RETURN THIS.big + 100
     ENDFUNC
 
@@ -39,7 +39,7 @@ TYPE Box
     tag AS STRING
     side AS LONG
 
-    FUNC Twice()
+    FUNC Twice() AS INTEGER
         RETURN 7
     ENDFUNC
 
@@ -108,7 +108,7 @@ FUNC Make() AS Item
     RETURN made
 ENDFUNC
 
-FUNC Pass(p)
+FUNC Pass(p AS VARIANT) AS VARIANT
     RETURN p
 ENDFUNC
 
@@ -117,82 +117,82 @@ FUNC Three() AS LONG
 ENDFUNC
 
 ' ---- receivers: parameters without AS ----
-FUNC D(q)
+FUNC D(q AS VARIANT) AS INTEGER
     RETURN q.Twice()
 ENDFUNC
 
-FUNC DLabel$(q)
+FUNC DLabel$(q AS VARIANT)
     RETURN q.Label()
 ENDFUNC
 
-FUNC DPlus(q, a, b)
+FUNC DPlus(q AS VARIANT, a AS DOUBLE, b AS DOUBLE) AS DOUBLE
     RETURN q.Plus(a, b)
 ENDFUNC
 
-FUNC DWrap$(q, head$, tail$)
+FUNC DWrap$(q AS VARIANT, head$, tail$)
     RETURN q.Wrap(head$, tail$)
 ENDFUNC
 
-FUNC DSolo(q)
+FUNC DSolo(q AS ITEM) AS DOUBLE
     RETURN q.Solo()
 ENDFUNC
 
-FUNC Relay(q)
+FUNC Relay(q AS VARIANT) AS DOUBLE
     RETURN D(q)
 ENDFUNC
 
-FUNC RelayTwiceOver(q)
+FUNC RelayTwiceOver(q AS ITEM) AS DOUBLE
     RETURN Relay(q)
 ENDFUNC
 
 DIM seenNum AS DOUBLE = 0
 DIM seenText AS STRING = ""
 
-SUB STwice(q)
+SUB STwice(q AS VARIANT)
     seenNum = q.Twice()
 ENDSUB
 
-SUB SLabel(q)
+SUB SLabel(q AS ITEM)
     seenText = q.Label()
 ENDSUB
 
-SUB SPlus(q)
+SUB SPlus(q AS ITEM)
     seenNum = q.Plus(2, 3)
 ENDSUB
 
-SUB SWrap(q)
+SUB SWrap(q AS ITEM)
     seenText = q.Wrap("<", ">")
 ENDSUB
 
-SUB SRelay(q)
+SUB SRelay(q AS ITEM)
     STwice(q)
 ENDSUB
 
-SUB GrowParen(q)
+SUB GrowParen(q AS VARIANT)
     q.Grow(2)
 ENDSUB
 
-SUB GrowBare(q)
+SUB GrowBare(q AS VARIANT)
     q.Grow 3
 ENDSUB
 
-SUB GrowBy(q, amount)
+SUB GrowBy(q AS VARIANT, amount AS DOUBLE)
     q.Grow amount
     q.Grow(amount + 1)
 ENDSUB
 
-SUB GrowRelay(q)
+SUB GrowRelay(q AS VARIANT)
     GrowParen(q)
     GrowBare(q)
 ENDSUB
 
-FUNC GrowInFunc(q)
+FUNC GrowInFunc(q AS ITEM) AS DOUBLE
     q.Grow(2)
     q.Grow 3
     RETURN q.Twice()
 ENDFUNC
 
-FUNC MissingCall$(q)
+FUNC MissingCall$(q AS VARIANT)
     DIM message AS STRING = "no error was raised"
     TRY
         q.Nope()
@@ -202,11 +202,11 @@ FUNC MissingCall$(q)
     RETURN message
 ENDFUNC
 
-SUB CallNopeInExpression(q)
+SUB CallNopeInExpression(q AS ITEM)
     PRINT q.Nope(1, 2) + 1
 ENDSUB
 
-FUNC MissingSolo$(q)
+FUNC MissingSolo$(q AS BOX)
     DIM message AS STRING = "no error was raised"
     TRY
         PRINT q.Solo()
@@ -278,7 +278,7 @@ TRY
 CATCH
     Raised("a main-program DIM AS DYNAMIC variable assigned an instance runs its method", ERRMSG$)
 ENDTRY
-DIM v = arr[0]
+DIM v AS ITEM = arr[0]
 TRY
     CheckNum(v.Twice(), 22, "a main-program variable that took an array cell runs its method")
 CATCH
@@ -758,7 +758,7 @@ CATCH
     Raised("q.Plus takes map fields handed through untyped parameters", ERRMSG$)
 ENDTRY
 
-FUNC PlusInside(q, form AS INTEGER)
+FUNC PlusInside(q AS VARIANT, form AS INTEGER) AS DOUBLE
     DIM a AS LONG = 2
     DIM b AS LONG = 3
     DIM cells[2] AS LONG
@@ -844,7 +844,7 @@ CATCH
     Raised("q.Plus on a Box written in the body takes map fields", ERRMSG$)
 ENDTRY
 
-FUNC WrapInside$(q)
+FUNC WrapInside$(q AS ITEM)
     DIM heads[1] AS STRING
     heads[0] = "<"
     DIM fields AS MAP = {"tail": ">"}
@@ -858,7 +858,7 @@ CATCH
 ENDTRY
 
 ' ---- called from inside a FUNC ----
-FUNC FromFunc(which AS INTEGER)
+FUNC FromFunc(which AS INTEGER) AS DOUBLE
     DIM own AS Item
     own.big = 41
     DIM cells[1] AS Item
@@ -896,8 +896,8 @@ CATCH
 ENDTRY
 
 ' ---- DIM z = q in a SUB ----
-SUB LocalPlain(q, twice AS LONG, label$, plus AS LONG, who AS STRING)
-    DIM z = q
+SUB LocalPlain(q AS VARIANT, twice AS LONG, label$, plus AS LONG, who AS STRING)
+    DIM z AS VARIANT = q
     TRY
         CheckNum(z.Twice(), twice, "DIM z = q, " + who + ": z.Twice() runs")
     CATCH
@@ -915,14 +915,14 @@ SUB LocalPlain(q, twice AS LONG, label$, plus AS LONG, who AS STRING)
     ENDTRY
 ENDSUB
 
-SUB LocalPlainGrow(q)
-    DIM z = q
+SUB LocalPlainGrow(q AS ITEM)
+    DIM z AS ITEM = q
     z.Grow(2)
     z.Grow 3
 ENDSUB
 
-FUNC LocalPlainMissing$(q)
-    DIM z = q
+FUNC LocalPlainMissing$(q AS ITEM)
+    DIM z AS ITEM = q
     DIM message AS STRING = "no error was raised"
     TRY
         z.Nope()
@@ -959,7 +959,7 @@ CATCH
 ENDTRY
 
 ' ---- DIM z AS DYNAMIC = q in a SUB ----
-SUB LocalDynamic(q, twice AS LONG, label$, plus AS LONG, who AS STRING)
+SUB LocalDynamic(q AS VARIANT, twice AS LONG, label$, plus AS LONG, who AS STRING)
     DIM z AS DYNAMIC = q
     TRY
         CheckNum(z.Twice(), twice, "DIM z AS DYNAMIC = q, " + who + ": z.Twice() runs")
@@ -978,13 +978,13 @@ SUB LocalDynamic(q, twice AS LONG, label$, plus AS LONG, who AS STRING)
     ENDTRY
 ENDSUB
 
-SUB LocalDynamicGrow(q)
+SUB LocalDynamicGrow(q AS ITEM)
     DIM z AS DYNAMIC = q
     z.Grow(2)
     z.Grow 3
 ENDSUB
 
-FUNC LocalDynamicMissing$(q)
+FUNC LocalDynamicMissing$(q AS ITEM)
     DIM z AS DYNAMIC = q
     DIM message AS STRING = "no error was raised"
     TRY
@@ -1022,10 +1022,10 @@ CATCH
 ENDTRY
 
 ' ---- main-program variables that took a map value or an untyped FUNC's answer ----
-DIM x = m{"a"}
-DIM xb = m{"b"}
-DIM r = Pass(one)
-DIM rb = Pass(crate)
+DIM x AS ITEM = m{"a"}
+DIM xb AS BOX = m{"b"}
+DIM r AS ITEM = Pass(one)
+DIM rb AS BOX = Pass(crate)
 
 TRY
     CheckNum(x.Twice(), 42, "DIM x = m{k}: Twice() runs")

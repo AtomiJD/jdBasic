@@ -23749,7 +23749,17 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         LLVMValueRef handle_global = LLVMGetNamedGlobal(module, "__jdrt_handle");
         if (handle_global) {
             LLVMValueRef handle = LLVMBuildLoad2(builder, i8_ptr_type, handle_global, "rt");
-            LLVMValueRef name_str = LLVMBuildGlobalStringPtr(builder, upper.c_str(), ".fn");
+            // A method the type of the receiver lacks reaches here as
+            // VAR.METHOD; the type's name goes in place of the variable's, so
+            // the error names it as the interpreter does (ITEM.NOPE).
+            std::string call_name = upper;
+            size_t dot = upper.find('.');
+            if (dot != std::string::npos && dot > 0) {
+                auto ut = var_udt_type.find(upper.substr(0, dot));
+                if (ut != var_udt_type.end() && !ut->second.empty())
+                    call_name = upper_name(ut->second) + upper.substr(dot);
+            }
+            LLVMValueRef name_str = LLVMBuildGlobalStringPtr(builder, call_name.c_str(), ".fn");
 
             int nargs = (int)expr.args.size();
             LLVMValueRef args_ptr, tags_ptr;
