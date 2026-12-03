@@ -1,10 +1,10 @@
 ' A member declared AS MAP written through an untyped parameter from parsed
 ' JSON: an object arrives as a map, anything else does not end the program.
 
-DIM passed = 0
-DIM failed = 0
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF ok THEN
         passed = passed + 1
     ELSE
@@ -17,22 +17,22 @@ TYPE Box
     meta AS MAP
 ENDTYPE
 
-SUB Fill(p, d)
+SUB Fill(p AS BOX, d AS MAP)
     p.meta = d{"meta"}
 ENDSUB
 
 DIM q$ = CHR$(34)
 DIM b AS Box
-DIM obj = JSON.PARSE("{" + q$ + "meta" + q$ + ": {" + q$ + "k" + q$ + ": 1}}")
+DIM obj AS MAP = JSON.PARSE("{" + q$ + "meta" + q$ + ": {" + q$ + "k" + q$ + ": 1}}")
 Fill(b, obj)
 Check(TYPEOF(b.meta) = "OBJECT", "a JSON object lands as a map")
 Check(b.meta{"k"} = 1, "its key reads back")
 
-DIM num = JSON.PARSE("{" + q$ + "meta" + q$ + ": 42}")
-DIM survived = FALSE
+DIM num AS MAP = JSON.PARSE("{" + q$ + "meta" + q$ + ": 42}")
+DIM survived AS BOOLEAN = FALSE
 TRY
     Fill(b, num)
-    DIM n_len = LEN(b.meta)
+    DIM n_len AS INTEGER = LEN(b.meta)
     survived = TRUE
 CATCH
     survived = TRUE

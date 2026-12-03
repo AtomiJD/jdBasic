@@ -1,0 +1,82 @@
+' A FUNC that walks a list of texts with FOR EACH and answers the loop
+' variable hands back the last text, also after the walked list is gone:
+' a parameter of the loop's name, a local, a list from a variable.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+DIM item AS STRING = "main"
+
+FUNC ParamItem(item AS STRING) AS STRING
+    FOR EACH item IN ["r", "s"]
+    NEXT
+    RETURN item
+ENDFUNC
+
+FUNC FromList(item AS STRING) AS STRING
+    DIM words AS ARRAY = ["a", "b", "c"]
+    FOR EACH item IN words
+    NEXT
+    RETURN item
+ENDFUNC
+
+FUNC Joined(item AS STRING) AS STRING
+    FOR EACH item IN ["x", "y"]
+    NEXT
+    RETURN item + "!"
+ENDFUNC
+
+FUNC ListOf(m AS MAP) AS ARRAY
+    RETURN m{"list"}
+ENDFUNC
+
+FUNC InnerOf(m AS MAP) AS MAP
+    RETURN m{"inner"}
+ENDFUNC
+
+DIM q$ = CHR$(34)
+DIM data AS MAP = JSON.PARSE("{" + q$ + "list" + q$ + ": [1, 2, 3], " + q$ + "inner" + q$ + ": {" + q$ + "k" + q$ + ": 7}}")
+DIM got AS ARRAY = ListOf(data)
+Check(LEN(got) = 3 ANDALSO got[2] = 3, "an ARRAY FUNC answering a list from data: " + STR$(LEN(got)))
+DIM inner AS MAP = InnerOf(data)
+Check(inner{"k"} = 7, "a MAP FUNC answering a map from data")
+
+TYPE Pet
+    name AS STRING
+ENDTYPE
+
+FUNC NameOf(x AS VARIANT) AS STRING
+    RETURN x.name
+ENDFUNC
+
+DIM rex AS Pet
+rex.name = "Rex"
+DIM pet_name$ = ""
+DIM k0 AS INTEGER = 0
+FOR k0 = 1 TO 50
+    pet_name$ = NameOf(rex)
+NEXT k0
+Check(pet_name$ = "Rex", "a text member read through a VARIANT parameter: " + pet_name$)
+
+Check(ParamItem("x") = "s", "a parameter of the loop's name: " + ParamItem("x"))
+Check(item = "main", "the global of that name stays: " + item)
+Check(FromList("q") = "c", "a list from a variable: " + FromList("q"))
+Check(Joined("q") = "y!", "the loop variable in an expression: " + Joined("q"))
+DIM many$ = ""
+DIM k AS INTEGER = 0
+FOR k = 1 TO 200
+    many$ = ParamItem("z")
+NEXT k
+Check(many$ = "s", "called many times: " + many$)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

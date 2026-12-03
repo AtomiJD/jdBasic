@@ -1,0 +1,49 @@
+' A member declared AS MAP filled through typed parameters from parsed JSON
+' takes a map; a number or a text there is an error the program can catch or
+' a value it keeps, never a number read as a map.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+TYPE Box
+    meta AS MAP
+ENDTYPE
+
+SUB Fill(p AS Box, d AS MAP)
+    p.meta = d{"meta"}
+ENDSUB
+
+FUNC Filled$(text$)
+    DIM b AS Box
+    DIM d AS MAP = JSON.PARSE(text$)
+    TRY
+        Fill(b, d)
+        DIM seen AS STRING = "" + (b.meta{"k"} ?? "")
+        RETURN "size " + STR$(LEN(b.meta))
+    CATCH
+        RETURN "error " + ERRMSG$
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+DIM q$ = CHR$(34)
+DIM a$ = Filled$("{" + q$ + "meta" + q$ + ": {" + q$ + "k" + q$ + ": 1}}")
+Check(a$ = "size 1", "a JSON object: " + a$)
+DIM n$ = Filled$("{" + q$ + "meta" + q$ + ": 42}")
+Check(STARTSWITH(n$, "error") ORELSE STARTSWITH(n$, "size"), "a number: " + n$)
+DIM t$ = Filled$("{" + q$ + "meta" + q$ + ": " + q$ + "word" + q$ + "}")
+Check(STARTSWITH(t$, "error") ORELSE STARTSWITH(t$, "size"), "a text: " + t$)
+DIM m$ = Filled$("{" + q$ + "other" + q$ + ": 1}")
+Check(STARTSWITH(m$, "error") ORELSE STARTSWITH(m$, "size"), "a missing key: " + m$)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

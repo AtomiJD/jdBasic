@@ -8984,6 +8984,41 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
             { LLVMValueRef ret_out = pack_dyn_ret(rv); walks.now(); emit_fn_return(ret_out); }
             return;
         }
+        // A text a runtime-tagged slot holds may belong to something the
+        // frame lets go of on the way out (the cell of a walked literal for a
+        // FOR EACH variable): a STRING function hands back a copy of its own.
+        // The other kinds already convert to a new text.
+        bool str_fn = false;
+        {
+            auto uf = user_functions.find(current_fn_name);
+            str_fn = uf != user_functions.end() && uf->second.return_tag == JD_TAG_STR;
+        }
+        // Only a read of a variable lends its text; a call or an expression
+        // hands over a text of its own.
+        bool reads_slot = stmt.expr->kind == ExprKind::VARIABLE;
+        if (!kept_local && str_fn && reads_slot && ret_ty == i8_ptr_type &&
+            rv.tag == JD_TAG_RUNTIME && rv.runtime_tag) {
+            LLVMValueRef s = coerce_to(rv, i8_ptr_type);
+            LLVMValueRef is_str = LLVMBuildICmp(builder, LLVMIntEQ, rv.runtime_tag,
+                LLVMConstInt(i32_type, JD_TAG_STR, 0), "ret_rt_isstr");
+            LLVMBasicBlockRef from_bb = LLVMGetInsertBlock(builder);
+            LLVMBasicBlockRef own_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.rt_own");
+            LLVMBasicBlockRef join_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.rt_join");
+            LLVMBuildCondBr(builder, is_str, own_bb, join_bb);
+            LLVMPositionBuilderAtEnd(builder, own_bb);
+            auto& own = runtime_funcs["__str_own"];
+            LLVMValueRef copied = LLVMBuildCall2(builder, own.fn_type, own.fn, &s, 1, "ret_rt_own");
+            LLVMBuildBr(builder, join_bb);
+            LLVMPositionBuilderAtEnd(builder, join_bb);
+            LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "ret_rt_s");
+            LLVMValueRef vals[] = { s, copied };
+            LLVMBasicBlockRef bbs[] = { from_bb, own_bb };
+            LLVMAddIncoming(phi, vals, bbs, 2);
+            // A text the read had copied for this use goes back once the
+            // copy is made, the way runtime_into_str_slot does it.
+            drop_read_temp(rv);
+            rv = { phi, JD_TAG_STR };
+        }
         // A number returned from a STRING function becomes its text, as in
         // the interpreter; the caller owns that new buffer. An f64 holding a
         // string's pointer bits stays that string.
@@ -9528,10 +9563,66 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
                     LLVMValueRef fval = coerce_to(val, f64_type);
                     // A map read with its kind at runtime (a map field, a mixed
                     // cell) goes into a member AS MAP as the map's pointer.
+                    // A VM map becomes a native one and NONE leaves the member
+                    // empty; any other kind has no map to give, and storing its
+                    // bits would let a later read take a number for a pointer,
+                    // so it is an error the program can catch.
                     if (leaf_fld && leaf_fld->is_map && val.tag == JD_TAG_RUNTIME && val.runtime_tag) {
-                        LLVMValueRef rt_map = LLVMBuildICmp(builder, LLVMIntEQ, val.runtime_tag,
-                            LLVMConstInt(i32_type, JD_TAG_NATIVE_MAP, 0), "fset_ismap");
-                        fval = LLVMBuildSelect(builder, rt_map, pun_i64_to_f64(val.val), fval, "fset_map");
+                        LLVMValueRef tag = val.runtime_tag;
+                        auto is_tag = [&](int t, const char* nm) {
+                            return LLVMBuildICmp(builder, LLVMIntEQ, tag, LLVMConstInt(i32_type, t, 0), nm);
+                        };
+                        LLVMBasicBlockRef bb_map = LLVMAppendBasicBlock(current_fn, "fset.map");
+                        LLVMBasicBlockRef bb_chk_vmh = LLVMAppendBasicBlock(current_fn, "fset.chk_vmh");
+                        LLVMBasicBlockRef bb_vmh = LLVMAppendBasicBlock(current_fn, "fset.vmh");
+                        LLVMBasicBlockRef bb_chk_none = LLVMAppendBasicBlock(current_fn, "fset.chk_none");
+                        LLVMBasicBlockRef bb_none = LLVMAppendBasicBlock(current_fn, "fset.none");
+                        LLVMBasicBlockRef bb_bad = LLVMAppendBasicBlock(current_fn, "fset.bad");
+                        LLVMBasicBlockRef bb_join = LLVMAppendBasicBlock(current_fn, "fset.join");
+                        LLVMBuildCondBr(builder, is_tag(JD_TAG_NATIVE_MAP, "fset_ismap"), bb_map, bb_chk_vmh);
+                        LLVMPositionBuilderAtEnd(builder, bb_map);
+                        LLVMValueRef v_map = pun_i64_to_f64(val.val);
+                        LLVMBasicBlockRef bb_map_end = LLVMGetInsertBlock(builder);
+                        LLVMBuildBr(builder, bb_join);
+                        LLVMPositionBuilderAtEnd(builder, bb_chk_vmh);
+                        LLVMBuildCondBr(builder, is_tag(JD_TAG_VM_HANDLE, "fset_isvmh"), bb_vmh, bb_chk_none);
+                        LLVMPositionBuilderAtEnd(builder, bb_vmh);
+                        LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type,
+                            LLVMGetNamedGlobal(module, "__jdrt_handle"), "rt");
+                        auto& h2m = runtime_funcs["__jdrt_handle_to_map"];
+                        LLVMValueRef hargs[] = { rt, val.val };
+                        // The member owns the new map, as it owns a map the
+                        // right-hand side built (the escape above).
+                        LLVMValueRef m;
+                        {
+                            ScopedRcEscape _own(this, true);
+                            m = rc_born(LLVMBuildCall2(builder, h2m.fn_type, h2m.fn, hargs, 2, "fset_h2m"),
+                                        JD_TAG_NATIVE_MAP);
+                        }
+                        LLVMValueRef v_vmh = pun_i64_to_f64(LLVMBuildPtrToInt(builder, m, i64_type, "fset_mbits"));
+                        LLVMBasicBlockRef bb_vmh_end = LLVMGetInsertBlock(builder);
+                        LLVMBuildBr(builder, bb_join);
+                        LLVMPositionBuilderAtEnd(builder, bb_chk_none);
+                        LLVMBuildCondBr(builder, is_tag(JD_TAG_NONE, "fset_isnone"), bb_none, bb_bad);
+                        LLVMPositionBuilderAtEnd(builder, bb_none);
+                        LLVMBuildBr(builder, bb_join);
+                        LLVMPositionBuilderAtEnd(builder, bb_bad);
+                        {
+                            drop_read_temp(val);
+                            std::string msg = "Type mismatch: member " + leaf + " AS MAP cannot hold this value";
+                            auto& es = runtime_funcs["__err_set"];
+                            LLVMValueRef eargs[] = { LLVMBuildGlobalStringPtr(builder, msg.c_str(), ".fset_msg"),
+                                                     LLVMConstInt(i64_type, 99, 0) };
+                            LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+                            emit_err_line(stmt.line);
+                            emit_raise_exit();
+                        }
+                        LLVMPositionBuilderAtEnd(builder, bb_join);
+                        fval = LLVMBuildPhi(builder, f64_type, "fset_map");
+                        LLVMValueRef zero = LLVMConstReal(f64_type, 0.0);
+                        LLVMValueRef vals[] = { v_map, v_vmh, zero };
+                        LLVMBasicBlockRef bbs[] = { bb_map_end, bb_vmh_end, bb_none };
+                        LLVMAddIncoming(fval, vals, bbs, 3);
                     }
                     auto& set_fn = runtime_funcs["__udt_set_f64"];
                     LLVMValueRef args[] = { obj_ptr, field_str, fval };
