@@ -15434,6 +15434,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             LLVMValueRef saved_retval_alloca = current_retval_alloca;
             auto saved_try_stack = std::move(try_stack);
             bool saved_in_lambda = in_lambda;
+            // The lambda's parameters are its own: an AS DATE parameter of the
+            // FUNC it is written in does not make a namesake a date.
+            auto saved_date_params = std::move(current_date_params);
+            current_date_params.clear();
             current_exit_bb = nullptr;
             current_retval_alloca = nullptr;
             try_stack.clear();
@@ -15758,6 +15762,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             current_retval_alloca = saved_retval_alloca;
             try_stack = std::move(saved_try_stack);
             in_lambda = saved_in_lambda;
+            current_date_params = std::move(saved_date_params);
             LLVMPositionBuilderAtEnd(builder, saved_bb);
 
             if (captured.empty())
