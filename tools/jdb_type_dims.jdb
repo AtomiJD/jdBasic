@@ -143,6 +143,19 @@ FUNC IsModule(path$ AS STRING) AS BOOLEAN
     RETURN FALSE
 ENDFUNC
 
+' A test that may run while someone works at the machine: no COM object, no
+' server or socket, no child process.
+FUNC Unattended(path$ AS STRING) AS BOOLEAN
+    DIM up$ AS STRING = UCASE$(TXTREADER$(path$))
+    DIM marks AS ARRAY = ["CREATEOBJECT", "GETOBJECT", "HTTP.SERVER", "JDWEB.LISTEN", _
+        "NET.", "NODE.", "OS.SPAWN", "OS.EXEC", "SHELL"]
+    DIM mi AS INTEGER = 0
+    FOR mi = 0 TO LEN(marks) - 1
+        IF INSTR(up$, marks[mi]) >= 0 THEN RETURN FALSE
+    NEXT mi
+    RETURN TRUE
+ENDFUNC
+
 ' ---------------------------------------------------------------- trace
 ' The programs run to observe kinds: tests only, never a program that acts
 ' on files or windows. lib/ runs through its self tests, the book through
@@ -169,11 +182,13 @@ FUNC TraceEntries(tracked AS ARRAY) AS ARRAY
         entries = APPEND(entries, FilesOf("fluppi/rpg_demo.jdb", tracked))
         entries = APPEND(entries, FilesOf("fluppi/test_quest2.jdb", tracked))
     ENDIF
+    ' Of the test folders, only the tests that start no Office application,
+    ' open no port and start no other process: a trace runs unattended.
     DIM test_dirs AS ARRAY = ["tests/regression/*.jdb", "tests/native/*.jdb", "tests/strict/*.jdb"]
     DIM td AS INTEGER = 0
     FOR td = 0 TO LEN(test_dirs) - 1
         IF only_set$ = "" ORELSE only_set$ = test_dirs[td] THEN
-            entries = APPEND(entries, FilesOf(test_dirs[td], tracked))
+            entries = APPEND(entries, FILTER(LAMBDA p$ -> Unattended(p$), FilesOf(test_dirs[td], tracked)))
         ENDIF
     NEXT td
     RETURN entries
