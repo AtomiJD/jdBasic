@@ -20513,6 +20513,27 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         if (e.kind == ExprKind::VARIABLE && v.tag == JD_TAG_RUNTIME &&
             tagged_dynamic_dims.count(e.str_val))
             return { LLVMBuildIntToPtr(builder, v.val, i8_ptr_type, "dyn_fn"), JD_TAG_FUNCREF };
+        // A slot of any kind (AS VARIANT) that holds a function reference is
+        // called as one; whatever else it holds is an error, and its bits are
+        // never taken for a function. OUTER also takes an operator as text,
+        // which the VM reads, so it keeps its own path.
+        if (v.tag == JD_TAG_RUNTIME && v.runtime_tag && upper != "OUTER") {
+            LLVMValueRef is_fn = LLVMBuildICmp(builder, LLVMIntEQ, v.runtime_tag,
+                LLVMConstInt(i32_type, JD_TAG_FUNCREF, 0), "rt_isfn");
+            LLVMBasicBlockRef bb_bad = LLVMAppendBasicBlockInContext(ctx, current_fn, "rtfn.bad");
+            LLVMBasicBlockRef bb_ok = LLVMAppendBasicBlockInContext(ctx, current_fn, "rtfn.ok");
+            LLVMBuildCondBr(builder, is_fn, bb_ok, bb_bad);
+            LLVMPositionBuilderAtEnd(builder, bb_bad);
+            auto& es = runtime_funcs["__err_set"];
+            LLVMValueRef eargs[] = {
+                LLVMBuildGlobalStringPtr(builder, "Invalid function reference", ".rtfn_msg"),
+                LLVMConstInt(i64_type, 99, 0) };
+            LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+            emit_err_line(e.line);
+            emit_raise_exit();
+            LLVMPositionBuilderAtEnd(builder, bb_ok);
+            return { LLVMBuildIntToPtr(builder, v.val, i8_ptr_type, "rt_fn"), JD_TAG_FUNCREF };
+        }
         return v;
     };
 
