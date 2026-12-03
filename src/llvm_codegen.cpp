@@ -22682,9 +22682,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         static const std::unordered_set<std::string> cellwise_math = {
             "SIN", "COS", "TAN", "ASIN", "ACOS", "ATAN", "SINH", "COSH", "TANH",
             "EXP", "LOG", "LOG10", "SQR", "ABS", "FLOOR", "CEIL", "ROUND", "TRUNC",
-            "RADIANS", "DEGREES",
+            "RADIANS", "DEGREES", "INT", "SGN", "SIGN",
         };
         bool keeps_kind = cellwise_math.count(upper) > 0 && expr.args.size() == 1;
+        // CLAMP maps its first argument cell by cell; the bounds are numbers.
+        bool clamp_kind = upper == "CLAMP" && expr.args.size() == 3;
         // These builtins take a number, truth value or date in a text
         // argument as the text STR$ gives it, as the interpreter does. The
         // value is how many leading arguments are texts.
@@ -22702,7 +22704,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                             expr.args.size() >= 3 ? 1 : 0;
         for (size_t i = 0; i < expr.args.size(); i++) {
             int hint = (i < pc_h && (pts_h[i] == f64_type || pts_h[i] == i64_type)) ? JD_TAG_F64 : -1;
-            if (keeps_kind && expr.args[i] && expr.args[i]->kind == ExprKind::INDEX) hint = JD_TAG_RUNTIME;
+            if ((keeps_kind || (clamp_kind && i == 0)) &&
+                expr.args[i] && expr.args[i]->kind == ExprKind::INDEX) hint = JD_TAG_RUNTIME;
             // YEAR .. SECOND read a cell or a map field as text or as a date.
             static const std::unordered_set<std::string> date_parts = {
                 "YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND"};
@@ -22906,11 +22909,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
     // An element-wise builtin over an argument that names its kind only when
     // the program runs (a map value, a variable that took one) maps an array
     // cell by cell and takes anything else the scalar way.
-    if ((native_vec.count(upper) || upper == "CHR$") && !arg_cache.empty() &&
+    // CLAMP's bounds may name their kind only then too; they go along tagged.
+    bool cellwise_int = upper == "INT" || upper == "SGN" || upper == "CLAMP";
+    if ((native_vec.count(upper) || upper == "CHR$" || cellwise_int) && !arg_cache.empty() &&
         arg_cache[0].tag == JD_TAG_RUNTIME && arg_cache[0].runtime_tag) {
         bool rest_scalar = true;
         for (size_t i = 1; i < arg_cache.size(); i++)
-            if (arg_cache[i].tag == JD_TAG_ARR || arg_cache[i].tag == JD_TAG_RUNTIME)
+            if (arg_cache[i].tag == JD_TAG_ARR ||
+                (arg_cache[i].tag == JD_TAG_RUNTIME && !(upper == "CLAMP" && arg_cache[i].runtime_tag)))
                 rest_scalar = false;
         auto sit = runtime_funcs.find(upper);
         if (rest_scalar && sit != runtime_funcs.end() && sit->second.return_tag >= 0 &&
@@ -22930,15 +22936,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             LLVMValueRef tags_p = scratch_alloca(LLVMArrayType(i32_type, nargs), "ew_tags");
             for (int i = 0; i < nargs; i++) {
                 const TypedValue& a = arg_cache[i];
-                LLVMValueRef enc; int32_t tg;
+                LLVMValueRef enc; int32_t tg; LLVMValueRef tgv = nullptr;
                 if (i == 0) { enc = av.val; tg = JD_TAG_ARR; }
+                else if (a.tag == JD_TAG_RUNTIME) { enc = a.val; tg = JD_TAG_NONE; tgv = a.runtime_tag; }
                 else if (a.tag == JD_TAG_STR) { enc = LLVMBuildPtrToInt(builder, a.val, i64_type, "ew_p"); tg = JD_TAG_STR; }
                 else if (jd_is_f64_tag(a.tag)) { enc = pun_f64_to_i64(a.val); tg = JD_TAG_F64; }
                 else { enc = coerce_to(a, i64_type); tg = JD_TAG_I64; }
                 LLVMValueRef ai[] = { LLVMConstInt(i32_type, 0, 0), LLVMConstInt(i32_type, i, 0) };
                 LLVMBuildStore(builder, enc,
                     LLVMBuildGEP2(builder, LLVMArrayType(i64_type, nargs), args_p, ai, 2, "ew_a"));
-                LLVMBuildStore(builder, LLVMConstInt(i32_type, tg, 0),
+                LLVMBuildStore(builder, tgv ? tgv : LLVMConstInt(i32_type, tg, 0),
                     LLVMBuildGEP2(builder, LLVMArrayType(i32_type, nargs), tags_p, ai, 2, "ew_t"));
             }
             LLVMValueRef handle = LLVMBuildLoad2(builder, i8_ptr_type,
@@ -24113,7 +24120,25 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             LLVMValueRef call_args[] = { handle, name_str, args_ptr, tags_ptr,
                 LLVMConstInt(i32_type, nargs, 0) };
 
-            if (variant_via_vm) {
+            // LERP over a value that names its kind only now (a map field)
+            // answers an array when that value is one, so the kind comes back.
+            bool lerp_runtime = false;
+            if (upper == "LERP")
+                for (int i = 0; i < nargs; i++)
+                    if (arg_cache[i].tag == JD_TAG_RUNTIME && arg_cache[i].runtime_tag)
+                        lerp_runtime = true;
+
+            if (lerp_runtime && !variant_via_vm) {
+                auto& fn = runtime_funcs["__jdrt_call_typed_tagged"];
+                LLVMValueRef tag_slot = scratch_alloca(i32_type, "vmlerp_tag");
+                LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_NONE, 0), tag_slot);
+                LLVMValueRef targs[] = { call_args[0], call_args[1], call_args[2],
+                                         call_args[3], call_args[4], tag_slot };
+                LLVMValueRef result = bridge_call(fn, targs, 6, "vmlerp");
+                LLVMValueRef tag_v = LLVMBuildLoad2(builder, i32_type, tag_slot, "vmlerp_t");
+                rc_born_if_array(result, tag_v);
+                return { result, JD_TAG_RUNTIME, tag_v };
+            } else if (variant_via_vm) {
                 auto& fn = runtime_funcs["__jdrt_call_typed_native"];
                 LLVMValueRef tag_slot = scratch_alloca(i32_type, "vmvar_tag");
                 LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_NONE, 0), tag_slot);

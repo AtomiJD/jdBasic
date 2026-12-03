@@ -2357,7 +2357,7 @@ DIM frame$ = PACK$(">bbss<s", 17, 3, 107, 3, 34678)
 
 ### Math/Arithmetic/Round Functions
 
-All numeric functions are vectorized: they also accept arrays and apply element-wise.
+All numeric functions are vectorized: they also accept arrays and apply element-wise. An array read from a map field, or a variable that took one, is met element-wise compiled as well by `INT`, `SGN`/`SIGN`, `CLAMP` (its first argument) and `LERP` (any of its three), as in `INT(m{"f"})`, `CLAMP(p{"v"}, 0, 1)` on an `AS MAP` parameter or `LERP(0, j{"b"}, 0.5)` on a `JSON.PARSE` map; a map field holding a number answers a number.
 
 #### Trigonometry
 
