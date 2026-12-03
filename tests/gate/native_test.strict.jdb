@@ -6,11 +6,11 @@ OPTION "STRICT"
 '  Tests the features supported by the LLVM native compiler
 ' ══════════════════════════════════════════════════════════════════
 
-DIM PASS = 0
-DIM FAIL = 0
+DIM PASS AS INTEGER = 0
+DIM FAIL AS INTEGER = 0
 
-DIM test_num = 0
-SUB Assert(N,cond)
+DIM test_num AS INTEGER = 0
+SUB Assert(N AS DOUBLE,cond AS VARIANT)
     test_num = test_num + 1
     IF cond THEN
         PASS = PASS + 1
@@ -48,16 +48,16 @@ Assert(18,NOT (1 AND 0))
 
 ' ── 4. VARIABLES ─────────────────────────────────────────────
 PRINT "── Variables ──"
-DIM x = 42
+DIM x AS INTEGER = 42
 Assert(19,x = 42)
 x = x + 1
 Assert(20,x = 43)
-DIM y = 3.14
+DIM y AS DOUBLE = 3.14
 Assert(21,y > 3)
 
 ' ── 5. IF/ELSEIF/ELSE ────────────────────────────────────────
 PRINT "── IF/ELSE ──"
-DIM a = 10
+DIM a AS INTEGER = 10
 IF a > 5 THEN
     Assert(22,1)
 ELSE
@@ -74,13 +74,13 @@ ENDIF
 
 ' ── 6. FOR LOOP ──────────────────────────────────────────────
 PRINT "── FOR Loop ──"
-DIM s = 0
+DIM s AS DOUBLE = 0
 FOR i = 1 TO 10
     s = s + i
 NEXT i
 Assert(27,s = 55)
 
-DIM s2 = 0
+DIM s2 AS DOUBLE = 0
 FOR i = 0 TO 10 STEP 2
     s2 = s2 + i
 NEXT i
@@ -88,20 +88,20 @@ Assert(28,s2 = 30)
 
 ' ── 7. DO LOOP ───────────────────────────────────────────────
 PRINT "── DO Loop ──"
-DIM c = 0
+DIM c AS INTEGER = 0
 DO WHILE c < 5
     c = c + 1
 LOOP
 Assert(29,c = 5)
 
-DIM d = 10
+DIM d AS INTEGER = 10
 DO
     d = d - 1
 LOOP UNTIL d = 5
 Assert(30,d = 5)
 
-DIM ww = 0
-DIM ww_sum = 0
+DIM ww AS INTEGER = 0
+DIM ww_sum AS DOUBLE = 0
 WHILE ww < 6
     ww = ww + 1
     IF ww = 2 THEN CONTINUEDO
@@ -110,7 +110,7 @@ WHILE ww < 6
 WEND
 Assert(2905,ww = 5)
 Assert(2906,ww_sum = 8)
-DIM ww_never = 0
+DIM ww_never AS INTEGER = 0
 WHILE ww_never > 0
     ww_never = 99
 WEND
@@ -119,11 +119,11 @@ Assert(2907,ww_never = 0)
 ' ── 8. FUNC/SUB ──────────────────────────────────────────────
 PRINT "── FUNC/SUB ──"
 
-FUNC Add(a, b)
+FUNC Add(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
     RETURN a + b
 ENDFUNC
 
-FUNC Factorial(n)
+FUNC Factorial(n AS DOUBLE) AS DOUBLE
     IF n <= 1 THEN RETURN 1
     RETURN n * Factorial(n - 1)
 ENDFUNC
@@ -134,7 +134,7 @@ Assert(33,Factorial(10) = 3628800)
 
 ' ── 9. GLOBAL VARS IN FUNC ──────────────────────────────────
 PRINT "── Globals in FUNC ──"
-DIM counter = 0
+DIM counter AS INTEGER = 0
 SUB Increment()
     counter = counter + 1
 ENDSUB
@@ -153,7 +153,7 @@ Assert(35,arr[0] = 10)
 Assert(36,arr[4] = 50)
 Assert(37,LEN(arr) = 5)
 
-DIM b = IOTA(5)
+DIM b AS ARRAY = IOTA(5)
 Assert(38,b[0] = 1)
 Assert(39,b[4] = 5)
 Assert(40,SUM(b) = 15)
@@ -188,19 +188,19 @@ Assert(59,"x=" + "42" = "x=42")
 
 ' ── 14. DATE/TIME ────────────────────────────────────────────
 PRINT "── Date/Time ──"
-DIM n = NOW()
+DIM n AS VARIANT = NOW()
 Assert(60,YEAR(n) >= 2025)
 Assert(61,MONTH(n) >= 1 AND MONTH(n) <= 12)
 
 ' ── 15. ARRAY OPS ────────────────────────────────────────────
 PRINT "── Array Ops ──"
-DIM v = IOTA(5)
+DIM v AS ARRAY = IOTA(5)
 Assert(62,MIN(v) = 1)
 Assert(63,MAX(v) = 5)
 Assert(64,MEAN(v) = 3)
 Assert(65,PRODUCT(v) = 120)
 
-DIM rv = REVERSE(v)
+DIM rv AS ARRAY = REVERSE(v)
 Assert(66,rv[0] = 5)
 Assert(67,rv[4] = 1)
 
@@ -213,7 +213,7 @@ Assert(69,dec$ = "Hello")
 
 ' ── 17. EXITDO ───────────────────────────────────────────────
 PRINT "── EXITDO ──"
-DIM z = 0
+DIM z AS INTEGER = 0
 DO
     z = z + 1
     IF z = 5 THEN EXITDO
@@ -228,7 +228,7 @@ Assert(73,TYPEOF("hi") = "STRING")
 
 ' ── 19. NEGATIVE STEP FOR ─────────────────────────────────────
 PRINT "── Negative Step FOR ──"
-DIM ns = 0
+DIM ns AS DOUBLE = 0
 FOR i = 10 TO 1 STEP -1
     ns = ns + i
 NEXT i
@@ -236,7 +236,7 @@ Assert(74,ns = 55)
 
 ' ── 20. EXITFOR ──────────────────────────────────────────────
 PRINT "── EXITFOR ──"
-DIM ef = 0
+DIM ef AS DOUBLE = 0
 FOR i = 1 TO 100
     IF i = 6 THEN EXITFOR
     ef = ef + i
@@ -245,7 +245,7 @@ Assert(75,ef = 15)
 
 ' ── 21. CONTINUEFOR ──────────────────────────────────────────
 PRINT "── CONTINUEFOR ──"
-DIM cf = 0
+DIM cf AS DOUBLE = 0
 FOR i = 1 TO 5
     IF i = 3 THEN CONTINUEFOR
     cf = cf + i
@@ -254,7 +254,7 @@ Assert(76,cf = 12)
 
 ' ── 22. DO UNTIL (top) ───────────────────────────────────────
 PRINT "── DO UNTIL top ──"
-DIM du = 0
+DIM du AS INTEGER = 0
 DO UNTIL du = 7
     du = du + 1
 LOOP
@@ -262,7 +262,7 @@ Assert(77,du = 7)
 
 ' ── 23. DO LOOP WHILE ────────────────────────────────────────
 PRINT "── DO LOOP WHILE ──"
-DIM dlw = 0
+DIM dlw AS INTEGER = 0
 DO
     dlw = dlw + 1
 LOOP WHILE dlw < 5
@@ -270,8 +270,8 @@ Assert(78,dlw = 5)
 
 ' ── 24. CONTINUEDO ───────────────────────────────────────────
 PRINT "── CONTINUEDO ──"
-DIM cd = 0
-DIM cd_sum = 0
+DIM cd AS INTEGER = 0
+DIM cd_sum AS DOUBLE = 0
 DO WHILE cd < 5
     cd = cd + 1
     IF cd = 3 THEN CONTINUEDO
@@ -281,7 +281,7 @@ Assert(79,cd_sum = 12)
 
 ' ── 25. NESTED LOOPS ─────────────────────────────────────────
 PRINT "── Nested Loops ──"
-DIM nested = 0
+DIM nested AS INTEGER = 0
 FOR i = 1 TO 3
     FOR j = 1 TO 3
         nested = nested + 1
@@ -292,19 +292,19 @@ Assert(80,nested = 9)
 ' ── 26. FUNCTIONS ADVANCED ───────────────────────────────────
 PRINT "── Functions Advanced ──"
 
-FUNC Square(x)
+FUNC Square(x AS DOUBLE) AS DOUBLE
     RETURN x * x
 ENDFUNC
 
-FUNC SumOfSquares(a, b)
+FUNC SumOfSquares(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
     RETURN Square(a) + Square(b)
 ENDFUNC
 
 Assert(81,SumOfSquares(3, 4) = 25)
 
 ' SUB modifying globals
-DIM sub_counter = 0
-SUB CountUp(n)
+DIM sub_counter AS INTEGER = 0
+SUB CountUp(n AS DOUBLE)
     FOR ci = 1 TO n
         sub_counter = sub_counter + 1
     NEXT ci
@@ -354,17 +354,17 @@ Assert(107,NOT FILE.EXISTS("native_test_tmp.txt"))
 
 ' ── 31. DATE/TIME ────────────────────────────────────────────
 PRINT "── Date/Time ──"
-DIM now_val = NOW()
+DIM now_val AS DATE = NOW()
 Assert(108,YEAR(now_val) >= 2025)
 Assert(109,MONTH(now_val) >= 1 AND MONTH(now_val) <= 12)
 Assert(110,DAY(now_val) >= 1 AND DAY(now_val) <= 31)
-DIM tomorrow = DATEADD("D", 1, now_val)
+DIM tomorrow AS DATE = DATEADD("D", 1, now_val)
 Assert(111,DATEDIFF("D", now_val, tomorrow) = 1)
 
 ' A date array is epoch numbers where a single date is an ISO string, so
 ' every date builtin has to take a cell of one.
-DIM span = DATERANGE(CDATE("2026-09-01"), CDATE("2026-09-05"), "D")
-DIM day_gaps = DATEDIFF("D", CDATE("2026-09-01"), span)
+DIM span AS ARRAY = DATERANGE(CDATE("2026-09-01"), CDATE("2026-09-05"), "D")
+DIM day_gaps AS ARRAY = DATEDIFF("D", CDATE("2026-09-01"), span)
 Assert(2860,LEN(span) = 5)
 Assert(2861,DATEDIFF("D", span[0], span[4]) = 4)
 Assert(2862,DATEDIFF("S", CDATE("2026-09-01"), span[0]) = 0)
@@ -382,7 +382,7 @@ Assert(115,LEN(CODEC.SHA256$("test")) = 64)
 
 ' ── 33. ARRAY ADVANCED ───────────────────────────────────────
 PRINT "── Array Advanced ──"
-DIM va = IOTA(10)
+DIM va AS ARRAY = IOTA(10)
 Assert(116,SUM(va) = 55)
 Assert(117,PRODUCT(IOTA(5)) = 120)
 Assert(118,MEAN(IOTA(5)) = 3)
@@ -394,11 +394,11 @@ Assert(123,COUNT(va, 5) = 1)
 Assert(124,ANY(va))
 Assert(125,ALL(va))
 
-DIM sorted = SORT(REVERSE(IOTA(5)))
+DIM sorted AS ARRAY = SORT(REVERSE(IOTA(5)))
 Assert(126,sorted[0] = 1)
 Assert(127,sorted[4] = 5)
 
-DIM cs = CUMSUM(IOTA(4))
+DIM cs AS ARRAY = CUMSUM(IOTA(4))
 Assert(128,cs[0] = 1)
 Assert(129,cs[3] = 10)
 
@@ -428,8 +428,8 @@ Assert(141,IIF(0, 42, 99) = 99)
 
 ' ── 37. SWITCH ────────────────────────────────────────────────
 PRINT "── SWITCH ──"
-DIM sw_val = 2
-DIM sw_result = 0
+DIM sw_val AS INTEGER = 2
+DIM sw_result AS INTEGER = 0
 SWITCH sw_val
 CASE 1
     sw_result = 10
@@ -479,8 +479,8 @@ Assert(154,NOT (0 ORELSE 0))
 
 ' ── 41. FOR EACH ─────────────────────────────────────────────
 PRINT "── FOR EACH ──"
-DIM nums = IOTA(5)
-DIM each_sum = 0.0
+DIM nums AS ARRAY = IOTA(5)
+DIM each_sum AS DOUBLE = 0.0
 FOR EACH n IN nums
     each_sum = each_sum + n
 NEXT n
@@ -494,7 +494,7 @@ Assert(158,$80000 = 524288)
 
 ' ── 43. NESTED IF/SWITCH ─────────────────────────────────────
 PRINT "── Nested IF/SWITCH ──"
-DIM grade = 85
+DIM grade AS INTEGER = 85
 DIM result$ = ""
 IF grade >= 90 THEN
     result$ = "A"
@@ -509,55 +509,55 @@ Assert(159,result$ = "B")
 
 ' ── 44. LAMBDA + SELECT ───────────────────────────────────────
 PRINT "── Lambda + SELECT ──"
-DIM la_doubled = SELECT(lambda x -> x * 2, IOTA(5))
+DIM la_doubled AS ARRAY = SELECT(lambda x -> x * 2, IOTA(5))
 Assert(160,la_doubled[0] = 2)
 Assert(161,la_doubled[4] = 10)
 Assert(162,SUM(la_doubled) = 30)
 
 ' ── 45. LAMBDA + FILTER ──────────────────────────────────────
 PRINT "── Lambda + FILTER ──"
-DIM la_evens = FILTER(lambda x -> (x MOD 2) = 0, IOTA(10))
+DIM la_evens AS ARRAY = FILTER(lambda x -> (x MOD 2) = 0, IOTA(10))
 Assert(163,la_evens[0] = 2)
 Assert(164,la_evens[4] = 10)
 Assert(165,LEN(la_evens) = 5)
 
 ' ── 46. LAMBDA + REDUCE ──────────────────────────────────────
 PRINT "── Lambda + REDUCE ──"
-DIM la_sum = REDUCE(lambda acc, x -> acc + x, IOTA(10), 0)
+DIM la_sum AS DOUBLE = REDUCE(lambda acc, x -> acc + x, IOTA(10), 0)
 Assert(166,la_sum = 55)
-DIM la_prod = REDUCE(lambda acc, x -> acc * x, IOTA(5), 1)
+DIM la_prod AS DOUBLE = REDUCE(lambda acc, x -> acc * x, IOTA(5), 1)
 Assert(167,la_prod = 120)
 
 ' ── 47. LAMBDA CAPTURES (globals) ────────────────────────────
 PRINT "── Lambda Captures ──"
-DIM la_offset = 1000
-DIM la_result = SELECT(lambda x -> x + la_offset, IOTA(3))
+DIM la_offset AS INTEGER = 1000
+DIM la_result AS ARRAY = SELECT(lambda x -> x + la_offset, IOTA(3))
 Assert(168,la_result[0] = 1001)
 Assert(169,la_result[2] = 1003)
 
-DIM la_min_val = 5
-DIM la_filtered = FILTER(lambda x -> x >= la_min_val, IOTA(10))
+DIM la_min_val AS INTEGER = 5
+DIM la_filtered AS ARRAY = FILTER(lambda x -> x >= la_min_val, IOTA(10))
 Assert(170,LEN(la_filtered) = 6)
 Assert(171,la_filtered[0] = 5)
 
 ' ── 48. PIPE OPERATOR ────────────────────────────────────────
 PRINT "── PIPE ──"
-DIM pipe_r1 = 21 |> lambda x -> x * 2
+DIM pipe_r1 AS DOUBLE = 21 |> lambda x -> x * 2
 Assert(172,pipe_r1 = 42)
 
-FUNC PipeDouble(x)
+FUNC PipeDouble(x AS DOUBLE) AS DOUBLE
     RETURN x * 2
 ENDFUNC
-DIM pipe_r2 = 25 |> PipeDouble
+DIM pipe_r2 AS DOUBLE = 25 |> PipeDouble
 Assert(173,pipe_r2 = 50)
 
-DIM pipe_r3 = IOTA(5) |> FILTER(lambda x -> x > 3, ?)
+DIM pipe_r3 AS ARRAY = IOTA(5) |> FILTER(lambda x -> x > 3, ?)
 Assert(174,LEN(pipe_r3) = 2)
 Assert(175,pipe_r3[0] = 4)
 
 ' ── 49. LAMBDA SQUARES + CHAIN ───────────────────────────────
 PRINT "── Lambda Chain ──"
-DIM la_chain = FILTER(lambda x -> x > 10, SELECT(lambda x -> x ^ 2, IOTA(5)))
+DIM la_chain AS ARRAY = FILTER(lambda x -> x > 10, SELECT(lambda x -> x ^ 2, IOTA(5)))
 Assert(176,la_chain[0] = 16)
 Assert(177,la_chain[1] = 25)
 Assert(178,LEN(la_chain) = 2)
@@ -570,12 +570,12 @@ Assert(178,LEN(la_chain) = 2)
 PRINT "── String-Array Element Extraction ──"
 
 ' Literal: already tracked, sanity guard.
-DIM sa_lits = ["alpha", "beta", "gamma"]
+DIM sa_lits AS ARRAY = ["alpha", "beta", "gamma"]
 Assert(179, sa_lits[0] = "alpha")
 Assert(180, sa_lits[2] = "gamma")
 
 ' SPLIT: already tracked, sanity guard.
-DIM sa_parts = SPLIT("a,b,c,d", ",")
+DIM sa_parts AS ARRAY = SPLIT("a,b,c,d", ",")
 Assert(181, sa_parts[0] = "a")
 Assert(182, sa_parts[3] = "d")
 
@@ -584,26 +584,26 @@ MKDIR "_sa_tmp"
 TXTWRITER "_sa_tmp/alpha.txt", "a"
 TXTWRITER "_sa_tmp/bravo.txt", "b"
 TXTWRITER "_sa_tmp/charlie.txt", "c"
-DIM sa_names = FILE.LIST("_sa_tmp/*", FALSE)
+DIM sa_names AS ARRAY = FILE.LIST("_sa_tmp/*", FALSE)
 Assert(183, LEN(sa_names) = 3)
 Assert(184, LEN(sa_names[0]) > 0)
-DIM sa_saw = 0
-DIM sa_i = 0
+DIM sa_saw AS INTEGER = 0
+DIM sa_i AS INTEGER = 0
 FOR sa_i = 0 TO LEN(sa_names) - 1
     IF sa_names[sa_i] = "alpha.txt" THEN sa_saw = 1
 NEXT sa_i
 Assert(185, sa_saw = 1)
 
 ' FOR EACH over string array - iter-var was 0 in native.
-DIM sa_concat = ""
-DIM sa_s = ""
+DIM sa_concat AS STRING = ""
+DIM sa_s AS STRING = ""
 FOR EACH sa_s IN sa_parts
     sa_concat = sa_concat + sa_s
 NEXT
 Assert(186, sa_concat = "abcd")
 
-DIM sa_seen = 0
-DIM sa_nm = ""
+DIM sa_seen AS INTEGER = 0
+DIM sa_nm AS STRING = ""
 FOR EACH sa_nm IN sa_names
     IF LEN(sa_nm) > 0 THEN sa_seen = sa_seen + 1
 NEXT
@@ -618,16 +618,16 @@ RMDIR "_sa_tmp"
 ' as `jdBasic.exe -c native_test.jdb` (no extra args), OS.ARGS is
 ' empty; the dedicated tests/test_native_os_args.jdb is the runner
 ' that asserts non-empty OS.ARGS()[0] is a real string.
-DIM sa_args = OS.ARGS()
+DIM sa_args AS ARRAY = OS.ARGS()
 Assert(188, LEN(sa_args) >= 0)
 
 ' APPEND(string_arr_a, string_arr_b) - result must keep its strings.
-DIM sa_x = ["aa", "bb"]
-DIM sa_y = ["cc", "dd"]
-DIM sa_xy = APPEND(sa_x, sa_y)
+DIM sa_x AS ARRAY = ["aa", "bb"]
+DIM sa_y AS ARRAY = ["cc", "dd"]
+DIM sa_xy AS ARRAY = APPEND(sa_x, sa_y)
 Assert(189, LEN(sa_xy) = 4)
-DIM sa_xy0 = ""
-DIM sa_xy3 = ""
+DIM sa_xy0 AS STRING = ""
+DIM sa_xy3 AS STRING = ""
 sa_xy0 = sa_xy[0]
 sa_xy3 = sa_xy[3]
 Assert(190, sa_xy0 = "aa")
@@ -641,8 +641,8 @@ Assert(191, sa_xy3 = "dd")
 '   wedge.
 PRINT "── DIM Shadowing ──"
 
-EXPORT DIM shd_calls = 0   ' written from the recursive FUNC: EXPORT so the module global is shared
-FUNC shd_walk(depth AS INTEGER)
+EXPORT DIM shd_calls AS INTEGER = 0   ' written from the recursive FUNC: EXPORT so the module global is shared
+FUNC shd_walk(depth AS INTEGER) AS DOUBLE
     shd_calls = shd_calls + 1
     IF depth = 0 THEN RETURN 0
     DIM i AS INTEGER
@@ -654,7 +654,7 @@ FUNC shd_walk(depth AS INTEGER)
 ENDFUNC
 
 DIM i AS INTEGER
-DIM shd_outer = 0
+DIM shd_outer AS INTEGER = 0
 FOR i = 0 TO 1
     shd_outer = shd_outer + 1
     shd_walk(2)
@@ -662,7 +662,7 @@ NEXT i
 Assert(192, shd_outer = 2)
 Assert(193, shd_calls = 26)
 
-DIM shd_x = 5
+DIM shd_x AS INTEGER = 5
 SUB shd_local_only()
     DIM shd_x AS INTEGER
     shd_x = 99
@@ -670,8 +670,8 @@ ENDSUB
 shd_local_only
 Assert(194, shd_x = 5)
 
-DIM shd_v = 7
-FUNC shd_get_v(shd_v AS INTEGER)
+DIM shd_v AS INTEGER = 7
+FUNC shd_get_v(shd_v AS INTEGER) AS DOUBLE
     RETURN shd_v + 1
 ENDFUNC
 Assert(195, shd_get_v(40) = 41)
@@ -683,23 +683,23 @@ Assert(196, shd_v = 7)
 '   separate allocations slipped through.
 PRINT "── Vector String Equality ──"
 
-DIM vse_xs = SPLIT("aa,bb,aa,cc,aa", ",")
-DIM vse_h = "aa"
-DIM vse_mask = (vse_xs = vse_h)
+DIM vse_xs AS ARRAY = SPLIT("aa,bb,aa,cc,aa", ",")
+DIM vse_h AS STRING = "aa"
+DIM vse_mask AS ARRAY = (vse_xs = vse_h)
 Assert(197, SUM(vse_mask) = 3)
 Assert(198, LEN(vse_mask) = 5)
-DIM vse_neq = (vse_xs <> vse_h)
+DIM vse_neq AS ARRAY = (vse_xs <> vse_h)
 Assert(199, SUM(vse_neq) = 2)
 
-DIM vse_a = SPLIT("alpha,beta,alpha,gamma,beta", ",")
-DIM vse_u = UNIQUE(vse_a)
+DIM vse_a AS ARRAY = SPLIT("alpha,beta,alpha,gamma,beta", ",")
+DIM vse_u AS ARRAY = UNIQUE(vse_a)
 Assert(200, LEN(vse_u) = 3)
 
-DIM vse_sa = CODEC.SHA256$("hello")
-DIM vse_sb = CODEC.SHA256$("hello")
-DIM vse_sc = CODEC.SHA256$("world")
-DIM vse_hashes = [vse_sa, vse_sb, vse_sc]
-DIM vse_huniq = UNIQUE(vse_hashes)
+DIM vse_sa AS STRING = CODEC.SHA256$("hello")
+DIM vse_sb AS STRING = CODEC.SHA256$("hello")
+DIM vse_sc AS STRING = CODEC.SHA256$("world")
+DIM vse_hashes AS ARRAY = [vse_sa, vse_sb, vse_sc]
+DIM vse_huniq AS ARRAY = UNIQUE(vse_hashes)
 Assert(201, LEN(vse_huniq) = 2)
 
 ' ── 53. ARRAY-TRANSFORMER FLAG PROPAGATION ───────────────────
@@ -709,48 +709,48 @@ Assert(201, LEN(vse_huniq) = 2)
 '   PRINT path's flag-driven dispatch keeps rendering strings.
 PRINT "── String-array flag propagation ──"
 
-DIM tfp_xs = SPLIT("alpha,beta,gamma", ",")
-DIM tfp_x0 = ""
+DIM tfp_xs AS ARRAY = SPLIT("alpha,beta,gamma", ",")
+DIM tfp_x0 AS STRING = ""
 tfp_x0 = tfp_xs[0]
 Assert(202, tfp_x0 = "alpha")
-DIM tfp_x2 = ""
+DIM tfp_x2 AS STRING = ""
 tfp_x2 = tfp_xs[2]
 Assert(203, tfp_x2 = "gamma")
 
-DIM tfp_rev = REVERSE(tfp_xs)
-DIM tfp_r0 = ""
+DIM tfp_rev AS ARRAY = REVERSE(tfp_xs)
+DIM tfp_r0 AS STRING = ""
 tfp_r0 = tfp_rev[0]
 Assert(204, tfp_r0 = "gamma")
 
-DIM tfp_tk = TAKE(2, tfp_xs)
-DIM tfp_tk0 = ""
+DIM tfp_tk AS ARRAY = TAKE(2, tfp_xs)
+DIM tfp_tk0 AS STRING = ""
 tfp_tk0 = tfp_tk[0]
 Assert(205, tfp_tk0 = "alpha")
 
-DIM tfp_dr = DROP(1, tfp_xs)
-DIM tfp_dr0 = ""
+DIM tfp_dr AS ARRAY = DROP(1, tfp_xs)
+DIM tfp_dr0 AS STRING = ""
 tfp_dr0 = tfp_dr[0]
 Assert(206, tfp_dr0 = "beta")
 
-DIM tfp_ext = APPEND(tfp_xs, ["delta"])
+DIM tfp_ext AS ARRAY = APPEND(tfp_xs, ["delta"])
 Assert(207, LEN(tfp_ext) = 4)
-DIM tfp_e3 = ""
+DIM tfp_e3 AS STRING = ""
 tfp_e3 = tfp_ext[3]
 Assert(208, tfp_e3 = "delta")
 
-DIM tfp_chain = UNIQUE(APPEND(REVERSE(tfp_xs), ["alpha"]))
+DIM tfp_chain AS ARRAY = UNIQUE(APPEND(REVERSE(tfp_xs), ["alpha"]))
 Assert(209, LEN(tfp_chain) = 3)
-DIM tfp_c0 = ""
-DIM tfp_c2 = ""
+DIM tfp_c0 AS STRING = ""
+DIM tfp_c2 AS STRING = ""
 tfp_c0 = tfp_chain[0]
 tfp_c2 = tfp_chain[2]
 Assert(210, tfp_c0 = "gamma")
 Assert(211, tfp_c2 = "alpha")
 
-DIM tfp_nums = [10, 20, 30]
-DIM tfp_strs = STR$(tfp_nums)
+DIM tfp_nums AS ARRAY = [10, 20, 30]
+DIM tfp_strs AS ARRAY = STR$(tfp_nums)
 Assert(212, LEN(tfp_strs) = 3)
-DIM tfp_s0 = ""
+DIM tfp_s0 AS STRING = ""
 tfp_s0 = tfp_strs[0]
 Assert(213, tfp_s0 = "10")
 
@@ -788,7 +788,7 @@ Assert(216, ftSW$ = "deep_W")
 FUNC ft_arr() AS ARRAY
     RETURN [1, 2, 3, 4]
 ENDFUNC
-DIM ftA = ft_arr()
+DIM ftA AS ARRAY = ft_arr()
 Assert(217, LEN(ftA) = 4)
 Assert(218, ftA[0] = 1)
 Assert(219, ftA[3] = 4)
@@ -797,7 +797,7 @@ Assert(219, ftA[3] = 4)
 FUNC ft_arr_wrap() AS ARRAY
     RETURN ft_arr()
 ENDFUNC
-DIM ftAW = ft_arr_wrap()
+DIM ftAW AS ARRAY = ft_arr_wrap()
 Assert(220, LEN(ftAW) = 4)
 Assert(221, ftAW[2] = 3)
 
@@ -805,7 +805,7 @@ Assert(221, ftAW[2] = 3)
 FUNC ft_obj(s$) AS OBJECT
     RETURN JSON.PARSE(s$)
 ENDFUNC
-DIM ftO = ft_obj("[100,200,300]")
+DIM ftO AS ARRAY = ft_obj("[100,200,300]")
 Assert(222, LEN(ftO) = 3)
 ' VM_HANDLE-element equality: stringify then compare so the test
 ' doesn't depend on the (separately-tracked) runtime-tagged-equals
@@ -817,7 +817,7 @@ Assert(223, STR$(ftO[1]) = "200")
 FUNC ft_obj_outer(s$) AS OBJECT
     RETURN ft_obj(s$)
 ENDFUNC
-DIM ftOO = ft_obj_outer("[1,2,3,4,5]")
+DIM ftOO AS ARRAY = ft_obj_outer("[1,2,3,4,5]")
 Assert(224, LEN(ftOO) = 5)
 Assert(225, STR$(ftOO[4]) = "5")
 
@@ -825,7 +825,7 @@ Assert(225, STR$(ftOO[4]) = "5")
 FUNC ft_dbl(x AS DOUBLE) AS DOUBLE
     RETURN x * 1.5
 ENDFUNC
-DIM ftD = ft_dbl(4.0)
+DIM ftD AS DOUBLE = ft_dbl(4.0)
 Assert(226, ftD = 6.0)
 
 ' Cross-module STRING
@@ -833,22 +833,22 @@ DIM mxS$ = NATIVE_TEST_MODX.mx_str$("hello")
 Assert(227, mxS$ = "hello_X")
 
 ' Cross-module ARRAY
-DIM mxA = NATIVE_TEST_MODX.mx_arr()
+DIM mxA AS ARRAY = NATIVE_TEST_MODX.mx_arr()
 Assert(228, LEN(mxA) = 3)
 Assert(229, mxA[1] = 20)
 
 ' Cross-module OBJECT
-DIM mxO = NATIVE_TEST_MODX.mx_obj("[7,8,9]")
+DIM mxO AS ARRAY = NATIVE_TEST_MODX.mx_obj("[7,8,9]")
 Assert(230, LEN(mxO) = 3)
 Assert(231, STR$(mxO[2]) = "9")
 
 ' Cross-module + nested OBJECT (the SQLITE.QUERY → DB.QROWS pattern)
-DIM mxOW = NATIVE_TEST_MODX.mx_obj_wrap("[42]")
+DIM mxOW AS ARRAY = NATIVE_TEST_MODX.mx_obj_wrap("[42]")
 Assert(232, LEN(mxOW) = 1)
 Assert(233, STR$(mxOW[0]) = "42")
 
 ' Cross-module DOUBLE
-DIM mxD = NATIVE_TEST_MODX.mx_dbl(4.0)
+DIM mxD AS DOUBLE = NATIVE_TEST_MODX.mx_dbl(4.0)
 Assert(234, mxD = 10.0)
 
 ' OBJECT handle stored into a MAP slot (the vstate{"list"} = QROWS()
@@ -857,7 +857,7 @@ Assert(234, mxD = 10.0)
 ' the raw key bits).
 DIM ftMap AS MAP
 ftMap{"data"} = ft_obj("[10,20,30,40]")
-DIM ftMapData = ftMap{"data"}
+DIM ftMapData AS ARRAY = ftMap{"data"}
 Assert(235, LEN(ftMapData) = 4)
 Assert(236, STR$(ftMapData[2]) = "30")
 
@@ -869,7 +869,7 @@ FUNC ft_maybe_obj(empty AS INTEGER) AS OBJECT
     ENDIF
     RETURN JSON.PARSE("[1,2,3]")
 ENDFUNC
-DIM ftMaybe = ft_maybe_obj(0)
+DIM ftMaybe AS ARRAY = ft_maybe_obj(0)
 Assert(237, LEN(ftMaybe) = 3)
 
 ' ══════════════════════════════════════════════════════════════════
@@ -886,16 +886,16 @@ mxMap{"score"} = 99.5
 
 ' Simple: ARRAY_LITERAL with single map-lookup element. Pre-fix segfaulted
 ' on PRINT and arr[0] returned the empty-array repr "[]".
-DIM mxArr1 = [mxMap{"name"}]
+DIM mxArr1 AS ARRAY = [mxMap{"name"}]
 Assert(238, mxArr1[0] = "Anna")
 
 ' All-string map values
-DIM mxArr2 = [mxMap{"name"}, mxMap{"email"}]
+DIM mxArr2 AS ARRAY = [mxMap{"name"}, mxMap{"email"}]
 Assert(239, mxArr2[0] = "Anna")
 Assert(240, mxArr2[1] = "anna@example.com")
 
 ' Mixed string + number map values - per-cell tags must distinguish
-DIM mxArr3 = [mxMap{"name"}, mxMap{"age"}, mxMap{"score"}, mxMap{"email"}]
+DIM mxArr3 AS ARRAY = [mxMap{"name"}, mxMap{"age"}, mxMap{"score"}, mxMap{"email"}]
 Assert(241, mxArr3[0] = "Anna")
 Assert(242, STR$(mxArr3[1]) = "42")
 Assert(243, STR$(mxArr3[2]) = "99.5")
@@ -911,7 +911,7 @@ Assert(246, STR$(mxState{"items"}[1]) = "42")
 ' Tag-aware FUNC ABI: a FUNC param used with TYPEOF becomes RUNTIME-typed
 ' (i64 val + i32 tag pair). Calling such a FUNC across a boundary must
 ' preserve the per-cell tag through the ABI.
-FUNC mxQuoteForSql$(v)
+FUNC mxQuoteForSql$(v AS VARIANT)
     DIM t$ = TYPEOF(v)
     IF t$ = "STRING" THEN
         RETURN "'" + v + "'"
@@ -960,13 +960,13 @@ Assert(254, mxSql$ = "INSERT t(name,age,email) VALUES ('Anna',42,'anna@example.c
 ' tag. Without this, `DIM x = ("a" <> "b")` mis-inferred x's slot as STR
 ' (taking the tag of the left operand) and the codegen STR-pun'd a 1/0
 ' boolean into a bogus pointer.
-DIM mxBool1 = ("a" <> "b")
+DIM mxBool1 AS BOOLEAN = ("a" <> "b")
 Assert(255, mxBool1 = TRUE)
-DIM mxBool2 = ("a" = "b")
+DIM mxBool2 AS BOOLEAN = ("a" = "b")
 Assert(256, mxBool2 = FALSE)
-DIM mxBool3 = (1 < 2)
+DIM mxBool3 AS BOOLEAN = (1 < 2)
 Assert(257, mxBool3 = TRUE)
-DIM mxBool4 = (3.14 >= 3.0)
+DIM mxBool4 AS BOOLEAN = (3.14 >= 3.0)
 Assert(258, mxBool4 = TRUE)
 
 ' Comparison binding to BOOLEAN slot - the BOOL tag must thread through
@@ -1018,7 +1018,7 @@ Assert(264, mxSink{"stash"} = "Anna")
 SUB mxRead(arr AS DYNAMIC)
     DIM ri AS INTEGER
     FOR ri = 0 TO LEN(arr) - 1
-        DIM tmp = arr[ri]
+        DIM tmp AS VARIANT = arr[ri]
     NEXT ri
 ENDSUB
 mxRead([mxMap{"name"}, mxMap{"age"}, mxMap{"email"}])
@@ -1230,7 +1230,7 @@ Assert(309, fv1[4] = 42)
 
 ' FILLV function form returns same array handle
 DIM fv2[4] AS INTEGER
-DIM fv2_ref = FILLV(fv2, 7)
+DIM fv2_ref AS ARRAY = FILLV(fv2, 7)
 Assert(310, fv2[0] = 7)
 Assert(311, fv2_ref[3] = 7)
 fv2_ref[0] = 99
@@ -1321,18 +1321,18 @@ Assert(334, INSTR(j73s3$, j73q$+"b"+j73q$+":2") >= 0)
 ' both `DIM m AS MAP` and `DIM m = {}` element forms, and mixed arrays.
 DIM k93a AS MAP
 k93a{"role"} = "system"
-DIM k93b = {}
+DIM k93b AS MAP = {}
 k93b{"role"} = "user"
-DIM k93arr = [k93a, k93b]
-DIM k93x = k93arr[0]
+DIM k93arr AS ARRAY = [k93a, k93b]
+DIM k93x AS MAP = k93arr[0]
 Assert(335, TYPEOF(k93x) = "OBJECT")
 Assert(336, k93x{"role"} = "system")
 Assert(337, JSON.STRINGIFY$(k93x) = "{" + j73q$+"role"+j73q$ + ":" + j73q$+"system"+j73q$ + "}")
-DIM k93y = k93arr[1]
+DIM k93y AS MAP = k93arr[1]
 Assert(338, k93y{"role"} = "user")
-DIM k93m = {}
+DIM k93m AS MAP = {}
 k93m{"n"} = "Ann"
-DIM k93mix = [k93m, "hi", 7]
+DIM k93mix AS ARRAY = [k93m, "hi", 7]
 Assert(339, TYPEOF(k93mix[0]) = "OBJECT")
 Assert(340, STR$(k93mix[2]) = "7")
 
@@ -1347,7 +1347,7 @@ ENDTYPE
 DIM urpa[1] AS UdtRegPt
 urpa[0].ux = 7
 urpa[0].uy = 9
-DIM urq = urpa[0]
+DIM urq AS UDTREGPT = urpa[0]
 Assert(341, urq.ux = 7)
 Assert(342, urq.uy = 9)
 urq.ux = 99
@@ -1355,8 +1355,8 @@ Assert(343, urq.ux = 99)
 Assert(344, urpa[0].ux = 99)
 DIM urp AS UdtRegPt
 urp.ux = 3
-DIM urarr = [urp]
-DIM urq2 = urarr[0]
+DIM urarr AS ARRAY = [urp]
+DIM urq2 AS UDTREGPT = urarr[0]
 Assert(345, urq2.ux = 3)
 
 ' User types are references on both backends: a SUB writes through its
@@ -1397,23 +1397,23 @@ Assert(350, rfb.rp.rx = 11)
 ' Untyped parameters carry a punned pointer: an element read through one
 ' keeps its type, a map entry written from it keeps that type, and a DIM
 ' inside a FUNC never reaches a global of the same name.
-FUNC ref_first$(items)
+FUNC ref_first$(items AS ARRAY)
     DIM head$ = items[0]
     RETURN head$
 ENDFUNC
-FUNC ref_stash(bag, items)
+FUNC ref_stash(bag AS MAP, items AS ARRAY) AS MAP
     bag{"first"} = items[0]
     RETURN bag
 ENDFUNC
-FUNC ref_kind$(items)
+FUNC ref_kind$(items AS ARRAY)
     RETURN TYPEOF(items[1])
 ENDFUNC
-FUNC ref_local_dim()
+FUNC ref_local_dim() AS DOUBLE
     DIM rfshadow AS MAP
     rfshadow{"k"} = 2
     RETURN rfshadow{"k"}
 ENDFUNC
-DIM rfwords = ["alpha", "beta"]
+DIM rfwords AS ARRAY = ["alpha", "beta"]
 Assert(351, ref_first$(rfwords) = "alpha")
 DIM rfbag AS MAP
 rfbag = ref_stash(rfbag, rfwords)
@@ -1430,14 +1430,14 @@ Assert(356, INSTR(rfcap$, "captured line") >= 0)
 
 ' A FUNC releases its string locals when it returns; one handed back by
 ' RETURN reaches the caller, one stored elsewhere stays alive.
-FUNC own_build$(n)
+FUNC own_build$(n AS DOUBLE)
     DIM body$ = "row " + STR$(n)
     DIM framed$ = "[" + body$ + "]"
     RETURN framed$
 ENDFUNC
-FUNC own_collect(n)
-    DIM parts = []
-    DIM i = 0
+FUNC own_collect(n AS DOUBLE) AS ARRAY
+    DIM parts AS ARRAY = []
+    DIM i AS INTEGER = 0
     FOR i = 1 TO n
         DIM piece$ = "p" + STR$(i)
         parts = APPEND(parts, piece$)
@@ -1445,29 +1445,29 @@ FUNC own_collect(n)
     RETURN parts
 ENDFUNC
 DIM own_s$ = ""
-DIM own_i = 0
+DIM own_i AS INTEGER = 0
 FOR own_i = 1 TO 3
     own_s$ = own_build$(own_i)
 NEXT own_i
 Assert(357, own_s$ = "[row 3]")
-DIM own_parts = own_collect(3)
+DIM own_parts AS ARRAY = own_collect(3)
 Assert(358, own_parts[2] = "p3")
 Assert(359, LEN(own_build$(7)) = 7)
 
 ' Elements of two untyped array parameters compare by content.
-FUNC cmp_same(actual, expected)
+FUNC cmp_same(actual AS ARRAY, expected AS ARRAY) AS BOOLEAN
     IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
-    DIM i = 0
+    DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(actual) - 1
         IF actual[i] <> expected[i] THEN RETURN FALSE
     NEXT i
     RETURN TRUE
 ENDFUNC
-FUNC cmp_less(items, i, j)
+FUNC cmp_less(items AS ARRAY, i AS DOUBLE, j AS DOUBLE) AS BOOLEAN
     RETURN items[i] < items[j]
 ENDFUNC
-DIM cmp_words = ["a", "b"]
-DIM cmp_nums = [3, 7]
+DIM cmp_words AS ARRAY = ["a", "b"]
+DIM cmp_nums AS ARRAY = [3, 7]
 Assert(360, cmp_same(cmp_words, ["a", "b"]))
 Assert(361, NOT cmp_same(cmp_words, ["a", "c"]))
 Assert(362, cmp_same(cmp_nums, [3, 7]))
@@ -1480,16 +1480,16 @@ Assert(364, cmp_less(cmp_nums, 0, 1))
 PRINT "── Native defects #408-#419 ──"
 
 ' #408: POP through an untyped SUB parameter shrinks the caller's array.
-DIM d408_rows = []
+DIM d408_rows AS ARRAY = []
 PUSH(d408_rows, [])
-SUB D408Drain(target)
-    DIM guard = 0
+SUB D408Drain(target AS ARRAY)
+    DIM guard AS INTEGER = 0
     DO WHILE LEN(target) > 0 ANDALSO guard < 10
-        DIM dropped = POP(target)
+        DIM dropped AS DOUBLE = POP(target)
         guard = guard + 1
     LOOP
 ENDSUB
-DIM d408_slot = d408_rows[0]
+DIM d408_slot AS ARRAY = d408_rows[0]
 PUSH(d408_slot, 7)
 PUSH(d408_slot, 8)
 D408Drain(d408_slot)
@@ -1497,7 +1497,7 @@ Assert(365, LEN(d408_slot) = 0)
 
 ' #410: key writes into a map a builtin handed out.
 DIM d410_q$ = CHR$(34)
-DIM d410_m = JSON.PARSE("{" + d410_q$ + "a" + d410_q$ + ":" + d410_q$ + "x" + d410_q$ + "}")
+DIM d410_m AS MAP = JSON.PARSE("{" + d410_q$ + "a" + d410_q$ + ":" + d410_q$ + "x" + d410_q$ + "}")
 d410_m{"a"} = "y"
 d410_m{"b"} = "z"
 DIM d410_a$ = d410_m{"a"}
@@ -1506,15 +1506,15 @@ Assert(366, d410_a$ = "y")
 Assert(367, d410_b$ = "z")
 
 ' #411: RETURN JSON.PARSE$(...) answers the map, not a string.
-FUNC D411Parsed(text$)
+FUNC D411Parsed(text$) AS MAP
     RETURN JSON.PARSE(text$)
 ENDFUNC
 DIM d411_src$ = "{" + d410_q$ + "name" + d410_q$ + ":" + d410_q$ + "Ann" + d410_q$ + "}"
 Assert(368, TYPEOF(D411Parsed(d411_src$)) = "OBJECT")
 
 ' #413: a parameter named like a builtin leaves the builtin call alone.
-FUNC D413List(dir$)
-    DIM found = FILE.LIST(dir$)
+FUNC D413List(dir$) AS INTEGER
+    DIM found AS ARRAY = FILE.LIST(dir$)
     RETURN LEN(found)
 ENDFUNC
 DIM d413_file$ = MKTEMP$("d413") + ".txt"
@@ -1523,21 +1523,21 @@ Assert(369, D413List(d413_file$) = 1)
 KILL d413_file$
 
 ' #414: a map taken out of a parsed map reaches a FUNC's MAP.KEYS.
-FUNC D414Keys(requires)
-    DIM names = MAP.KEYS(requires)
+FUNC D414Keys(requires AS MAP) AS INTEGER
+    DIM names AS ARRAY = MAP.KEYS(requires)
     RETURN LEN(names)
 ENDFUNC
-DIM d414_idx = JSON.PARSE("{" + d410_q$ + "web" + d410_q$ + ":{" + d410_q$ + "req" + d410_q$ + ":1," + d410_q$ + "url" + d410_q$ + ":2}}")
-DIM d414_web = d414_idx{"web"}
+DIM d414_idx AS MAP = JSON.PARSE("{" + d410_q$ + "web" + d410_q$ + ":{" + d410_q$ + "req" + d410_q$ + ":1," + d410_q$ + "url" + d410_q$ + ":2}}")
+DIM d414_web AS MAP = d414_idx{"web"}
 Assert(370, D414Keys(d414_web) = 2)
 
 ' #412: a map handed to an untyped parameter keeps its keys for MAP.KEYS.
-FUNC D412Reply()
+FUNC D412Reply() AS MAP
     DIM hs AS MAP
     RETURN {"status": 200, "body": "hi", "headers": hs}
 ENDFUNC
-FUNC D412CountKeys(response)
-    DIM names = MAP.KEYS(response)
+FUNC D412CountKeys(response AS MAP) AS INTEGER
+    DIM names AS ARRAY = MAP.KEYS(response)
     RETURN LEN(names)
 ENDFUNC
 Assert(371, D412CountKeys(D412Reply()) = 3)
@@ -1545,35 +1545,35 @@ Assert(371, D412CountKeys(D412Reply()) = 3)
 ' A map read out of a map by a computed key and returned from a FUNC stays
 ' the same map, so writes through it persist.
 DIM d412_sessions AS MAP
-FUNC D412Session(sid$)
+FUNC D412Session(sid$) AS MAP
     IF MAP.EXISTS(d412_sessions, sid$) THEN
-        DIM have = d412_sessions{sid$}
+        DIM have AS MAP = d412_sessions{sid$}
         RETURN have
     ENDIF
     DIM fresh AS MAP
     d412_sessions{sid$} = fresh
-    DIM stored = d412_sessions{sid$}
+    DIM stored AS MAP = d412_sessions{sid$}
     RETURN stored
 ENDFUNC
-FUNC D412Bump(sid$)
-    DIM sess = D412Session(sid$)
-    DIM n = 0
+FUNC D412Bump(sid$) AS DOUBLE
+    DIM sess AS MAP = D412Session(sid$)
+    DIM n AS DOUBLE = 0
     IF MAP.EXISTS(sess, "count") THEN n = sess{"count"}
     n = n + 1
     sess{"count"} = n
     RETURN n
 ENDFUNC
-DIM d412_first = D412Bump("x")
-DIM d412_second = D412Bump("x")
+DIM d412_first AS DOUBLE = D412Bump("x")
+DIM d412_second AS DOUBLE = D412Bump("x")
 Assert(372, d412_second = 2)
 
 ' #418: a text cell returned from a FUNC stays text; NULL stays NONE.
-FUNC D418Cell(t)
+FUNC D418Cell(t AS ARRAY) AS STRING
     RETURN t[0, 0]
 ENDFUNC
 IF OS.FEATURE("SQLITE") THEN
-    DIM d418_h = SQL.OPEN(":memory:")
-    DIM d418_t = SQL.TABLE(d418_h, "SELECT 'Bob', 7, NULL")
+    DIM d418_h AS DOUBLE = SQL.OPEN(":memory:")
+    DIM d418_t AS ARRAY = SQL.TABLE(d418_h, "SELECT 'Bob', 7, NULL")
     DIM d418_s$ = D418Cell(d418_t)
     Assert(373, d418_s$ = "Bob")
     Assert(374, TYPEOF(d418_t[0, 2]) = "NONE")
@@ -1585,7 +1585,7 @@ ENDIF
 
 ' #419: a $-named global array read inside a FUNC is an array.
 DIM d419_names$ = []
-FUNC D419Count()
+FUNC D419Count() AS INTEGER
     RETURN LEN(d419_names$)
 ENDFUNC
 Assert(375, D419Count() = 0)
@@ -1594,17 +1594,17 @@ Assert(376, D419Count() = 1)
 
 ' #435: HISTEDGES gives the edges HISTOGRAM counts between; CONVOLVE takes a
 ' vector and a vector kernel.
-DIM h435_counts = HISTOGRAM([1, 2, 2, 3, 3, 3, 4], 4)
-DIM h435_edges = HISTEDGES([1, 2, 2, 3, 3, 3, 4], 4)
+DIM h435_counts AS ARRAY = HISTOGRAM([1, 2, 2, 3, 3, 3, 4], 4)
+DIM h435_edges AS ARRAY = HISTEDGES([1, 2, 2, 3, 3, 3, 4], 4)
 Assert(377, h435_counts[2] = 3)
 Assert(378, LEN(h435_edges) = 5)
 Assert(379, h435_edges[4] = 4)
 Assert(380, h435_edges[1] = 1.75)
-DIM c435 = CONVOLVE([1, 2, 3, 4], [1, 1, 1])
+DIM c435 AS ARRAY = CONVOLVE([1, 2, 3, 4], [1, 1, 1])
 Assert(381, c435[0] = 3)
 Assert(382, c435[1] = 6)
 Assert(383, c435[3] = 7)
-DIM cw435 = CONVOLVE([1, 2, 3, 4], [1, 0, 0], 1)
+DIM cw435 AS ARRAY = CONVOLVE([1, 2, 3, 4], [1, 0, 0], 1)
 Assert(384, cw435[0] = 4)
 Assert(385, cw435[2] = 2)
 
@@ -1614,21 +1614,21 @@ Assert(385, cw435[2] = 2)
 ' it back, so the caller can reshape it, read its cells and write them.
 PRINT "── Array out of a FUNC ──"
 
-FUNC afz_grid(n)
-    DIM out = ZEROS(n * n)
-    DIM i = 0
+FUNC afz_grid(n AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = ZEROS(n * n)
+    DIM i AS INTEGER = 0
     FOR i = 0 TO n * n - 1
         out[i] = i
     NEXT i
     RETURN out
 ENDFUNC
 
-DIM afz_flat = afz_grid(5)
+DIM afz_flat AS ARRAY = afz_grid(5)
 Assert(2870,TYPEOF(afz_flat) = "ARRAY")
 Assert(2871,LEN(afz_flat) = 25)
 afz_flat[7] = 99
 Assert(2872,afz_flat[7] = 99)
-DIM afz_m = RESHAPE(afz_flat, [5, 5])
+DIM afz_m AS ARRAY = RESHAPE(afz_flat, [5, 5])
 Assert(2873,afz_m[0, 1] = 1)
 Assert(2874,afz_m[2, 3] = 13)
 Assert(2875,afz_m[1, 2] = 99)
@@ -1641,16 +1641,16 @@ Assert(2876,LEN(afz_m) = 5 AND LEN(afz_m[0]) = 5)
 ' rendering and for the vectorised date builtins.
 PRINT "── Dates out of an array ──"
 
-DIM dar_span = DATERANGE(CDATE("2026-09-01"), CDATE("2026-09-03"), "D")
-DIM dar_fmt = FORMAT_DATE$(dar_span, "%Y-%m-%d")
+DIM dar_span AS ARRAY = DATERANGE(CDATE("2026-09-01"), CDATE("2026-09-03"), "D")
+DIM dar_fmt AS ARRAY = FORMAT_DATE$(dar_span, "%Y-%m-%d")
 Assert(2880,dar_fmt[0] = "2026-09-01")
 Assert(2881,dar_fmt[2] = "2026-09-03")
-DIM dar_next = DATEADD("D", 1, dar_span)
+DIM dar_next AS ARRAY = DATEADD("D", 1, dar_span)
 Assert(2882,FORMAT_DATE$(dar_next[0], "%Y-%m-%d") = "2026-09-02")
 Assert(2883,FORMAT_DATE$(dar_next[2], "%Y-%m-%d") = "2026-09-04")
 Assert(2884,INSTR(FRMV$(dar_span), "2026-09-01") >= 0)
-DIM dar_strs = [CDATE("2026-01-30"), CDATE("2026-02-28")]
-DIM dar_sfmt = FORMAT_DATE$(dar_strs, "%Y-%m-%d")
+DIM dar_strs AS ARRAY = [CDATE("2026-01-30"), CDATE("2026-02-28")]
+DIM dar_sfmt AS ARRAY = FORMAT_DATE$(dar_strs, "%Y-%m-%d")
 Assert(2885,dar_sfmt[1] = "2026-02-28")
 Assert(2886,TYPEOF(DATE.UTC(2026, 9, 1)) = "DATE")
 Assert(2887,TYPEOF(EOMONTH(CDATE("2026-09-01"))) = "DATE")
@@ -1662,16 +1662,16 @@ Assert(2887,TYPEOF(EOMONTH(CDATE("2026-09-01"))) = "DATE")
 ' the two shapes the backends still read differently.
 PRINT "── Dates at the edges ──"
 
-FUNC dte_next(d)
+FUNC dte_next(d AS DATE) AS DATE
     RETURN DATEADD("D", 1, d)
 ENDFUNC
 
 ' A day is a calendar day: the clock change must not shorten one.
-DIM dte_a = CDATE("2026-03-28 12:00:00")
-DIM dte_b = CDATE("2026-03-30 12:00:00")
+DIM dte_a AS DATE = CDATE("2026-03-28 12:00:00")
+DIM dte_b AS DATE = CDATE("2026-03-30 12:00:00")
 Assert(2890,DATEDIFF("D", dte_a, dte_b) = 2)
 Assert(2891,FORMAT_DATE$(DATEADD("D", 2, dte_a), "%Y-%m-%d %H:%M") = "2026-03-30 12:00")
-DIM dte_span = DATERANGE(CDATE("2026-03-28"), CDATE("2026-03-31"), "D")
+DIM dte_span AS ARRAY = DATERANGE(CDATE("2026-03-28"), CDATE("2026-03-31"), "D")
 Assert(2892,LEN(dte_span) = 4)
 ' Calendar days between two midnights are whole, across any clock change.
 Assert(2908,DATEDIFF("D", CDATE("2026-01-01"), CDATE("2026-10-01")) = 273)
@@ -1693,16 +1693,16 @@ Assert(2911,RetInt2908(2.7) = 2)
 Assert(2912,TYPEOF(RetInt2908(2.7)) = "INT64")
 Assert(2913,TYPEOF(RetBool2908(3)) = "BOOLEAN")
 ' A map value added up in a loop keeps its kind across iterations.
-DIM acc_m2914 = {"a": 0.5}
-DIM acc_t2914 = 0
+DIM acc_m2914 AS MAP = {"a": 0.5}
+DIM acc_t2914 AS DOUBLE = 0
 DIM acc_i2914 AS INTEGER
 FOR acc_i2914 = 1 TO 2
     acc_t2914 = acc_t2914 + acc_m2914{"a"}
 NEXT
 Assert(2914,acc_t2914 = 1)
 SUB AccSub2914()
-    DIM m = {"a": 0.25}
-    DIM t = 0
+    DIM m AS MAP = {"a": 0.25}
+    DIM t AS DOUBLE = 0
     DIM i AS INTEGER
     FOR i = 1 TO 4
         t = t + m{"a"}
@@ -1724,7 +1724,7 @@ DIM mm2914 AS MAP = MakeMap2914(3)
 Assert(2916,mm2914{"n"} = 3)
 Assert(2917,Twice2914(mm2914) = 6)
 ' A global set from a builtin of unknown kind is visible inside a SUB.
-DIM gcd2914 = GCD(12, 18)
+DIM gcd2914 AS DOUBLE = GCD(12, 18)
 SUB GcdSub2914()
     Assert(2918,gcd2914 = 6)
 ENDSUB
@@ -1732,11 +1732,11 @@ GcdSub2914()
 ' CINT and CDBL read a number from text, and turn each element of an array.
 Assert(2919,CINT("7") + 1 = 8)
 Assert(2920,CDBL(" 2.5 ") = 2.5)
-DIM conv_m2919 = {"n": "41"}
+DIM conv_m2919 AS MAP = {"n": "41"}
 Assert(2921,CINT(conv_m2919{"n"}) = 41)
-DIM conv_a2919 = CINT([1.5, 2.7, -3.2])
+DIM conv_a2919 AS ARRAY = CINT([1.5, 2.7, -3.2])
 Assert(2922,conv_a2919[1] = 2)
-DIM conv_err2919 = ""
+DIM conv_err2919 AS STRING = ""
 TRY
     conv_err2919 = STR$(CINT("abc"))
 CATCH
@@ -1744,24 +1744,24 @@ CATCH
 ENDTRY
 Assert(2923,conv_err2919 = "caught")
 ' SORT with a direction.
-DIM sort_d2919 = SORT([3, 1, 2], TRUE)
+DIM sort_d2919 AS ARRAY = SORT([3, 1, 2], TRUE)
 Assert(2924,sort_d2919[0] = 3)
 Assert(2925,sort_d2919[2] = 1)
 ' FILE.EXISTS answers a truth value; date units are read in either case and
 ' an unknown unit or format spec is an error.
 Assert(2926,TYPEOF(FILE.EXISTS("no_such_file_2926.txt")) = "BOOLEAN")
 Assert(2927,FILE.EXISTS("no_such_file_2926.txt") = FALSE)
-DIM unit_a2926 = CDATE("2026-01-01")
-DIM unit_b2926 = CDATE("2026-10-01")
+DIM unit_a2926 AS DATE = CDATE("2026-01-01")
+DIM unit_b2926 AS DATE = CDATE("2026-10-01")
 Assert(2928,DATEDIFF("d", unit_a2926, unit_b2926) = 273)
-DIM unit_err2926 = ""
+DIM unit_err2926 AS STRING = ""
 TRY
     unit_err2926 = STR$(DATEDIFF("days", unit_a2926, unit_b2926))
 CATCH
     unit_err2926 = "caught"
 ENDTRY
 Assert(2929,unit_err2926 = "caught")
-DIM fmt_err2926 = ""
+DIM fmt_err2926 AS STRING = ""
 TRY
     fmt_err2926 = FORMAT$("{:,.2f}", 1234.5)
 CATCH
@@ -1779,15 +1779,15 @@ DIM in_b2936 AS BOOLEAN = "st" IN "haystack"
 Assert(2936,in_b2936)
 
 ' FILE.COPY and FILE.MOVE with UTF-8 file names.
-DIM mv_dir2937 = MKTEMP$("mv")
+DIM mv_dir2937 AS STRING = MKTEMP$("mv")
 MKDIR mv_dir2937
-DIM mv_src2937 = mv_dir2937 + "/Grüße.txt"
+DIM mv_src2937 AS STRING = mv_dir2937 + "/Grüße.txt"
 TXTWRITER mv_src2937, "abc"
 Assert(2937,FILE.COPY(mv_src2937, mv_dir2937 + "/Kopie.txt"))
 Assert(2938,FILE.MOVE(mv_src2937, mv_dir2937 + "/Größe Ü.txt"))
 Assert(2939,FILE.EXISTS(mv_dir2937 + "/Größe Ü.txt") AND NOT FILE.EXISTS(mv_src2937))
 Assert(2940,TXTREADER$(mv_dir2937 + "/Kopie.txt") = "abc")
-DIM mv_err2941 = ""
+DIM mv_err2941 AS STRING = ""
 TRY
     FILE.COPY(mv_dir2937 + "/Kopie.txt", mv_dir2937 + "/Größe Ü.txt")
 CATCH
@@ -1801,32 +1801,32 @@ RMDIR mv_dir2937
 
 ' OS.EXEC with an argument array: the exit code comes back and an operator
 ' inside an argument starts no second command.
-DIM ex_dir2943 = MKTEMP$("ex")
+DIM ex_dir2943 AS STRING = MKTEMP$("ex")
 MKDIR ex_dir2943
-DIM ex_flag2943 = ex_dir2943 + "/hit.txt"
+DIM ex_flag2943 AS STRING = ex_dir2943 + "/hit.txt"
 IF OS.GETOS$() = "WINDOWS" THEN
-    DIM ex_r2943 = OS.EXEC("cmd", ["/c", "exit", "4"])
+    DIM ex_r2943 AS MAP = OS.EXEC("cmd", ["/c", "exit", "4"])
     Assert(2943,ex_r2943{"exit_code"} = 4)
-    DIM ex_r2944 = OS.EXEC("where", ["x & echo hit > " + ex_flag2943])
+    DIM ex_r2944 AS MAP = OS.EXEC("where", ["x & echo hit > " + ex_flag2943])
     Assert(2944,NOT FILE.EXISTS(ex_flag2943))
 ELSE
-    DIM ex_r2943 = OS.EXEC("sh", ["-c", "exit 4"])
+    DIM ex_r2943 AS MAP = OS.EXEC("sh", ["-c", "exit 4"])
     Assert(2943,ex_r2943{"exit_code"} <> 0)
-    DIM ex_r2944 = OS.EXEC("echo", ["x; echo hit > " + ex_flag2943])
+    DIM ex_r2944 AS MAP = OS.EXEC("echo", ["x; echo hit > " + ex_flag2943])
     Assert(2944,NOT FILE.EXISTS(ex_flag2943))
 ENDIF
 RMDIR ex_dir2943
 Assert(2893,FORMAT_DATE$(dte_span[3], "%Y-%m-%d") = "2026-03-31")
 
 ' A negative epoch.
-DIM dte_old = CDATE("1966-07-30 15:00:00")
+DIM dte_old AS DATE = CDATE("1966-07-30 15:00:00")
 Assert(2894,YEAR(dte_old) = 1966 AND MONTH(dte_old) = 7 AND DAY(dte_old) = 30)
 Assert(2895,DATEDIFF("D", dte_old, CDATE("1966-08-06 15:00:00")) = 7)
 
 ' CVDATE over an array: one date per cell, each readable on its own and the
 ' same date CVDATE gives for that epoch alone. An epoch is an instant, so its
 ' calendar day depends on the local zone.
-DIM dte_cv = CVDATE([0, 86400, 172800])
+DIM dte_cv AS ARRAY = CVDATE([0, 86400, 172800])
 Assert(2896,LEN(dte_cv) = 3)
 Assert(2897,FORMAT_DATE$(dte_cv[1], "%Y-%m-%d %H:%M") = FORMAT_DATE$(CVDATE(86400), "%Y-%m-%d %H:%M"))
 Assert(2898,FORMAT_DATE$(dte_cv[2], "%Y-%m-%d %H:%M") = FORMAT_DATE$(CVDATE(172800), "%Y-%m-%d %H:%M"))
@@ -1840,9 +1840,9 @@ Assert(2899,FORMAT_DATE$(dte_next(dte_a), "%Y-%m-%d") = "2026-03-29")
 ' duration.
 DIM dte_map AS MAP
 dte_map{"when"} = dte_a
-DIM dte_lit = [dte_a, dte_b]
-DIM dte_cell = dte_lit[0]
-DIM dte_diff = dte_b - dte_a
+DIM dte_lit AS ARRAY = [dte_a, dte_b]
+DIM dte_cell AS DATE = dte_lit[0]
+DIM dte_diff AS DOUBLE = dte_b - dte_a
 Assert(2900,TYPEOF(dte_map{"when"}) = "DATE")
 Assert(2901,TYPEOF(dte_cell) = "DATE")
 Assert(2902,TYPEOF(dte_span[0]) = "DATE")

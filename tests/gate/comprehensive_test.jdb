@@ -6,19 +6,19 @@
 OPTION "EXPLICIT"
 OPTION "STRICT"
 
-DIM PASS = 0
-DIM FAIL = 0
-DIM SECTION = ""
-DIM TOTAL_SECTIONS = 0
+DIM PASS AS INTEGER = 0
+DIM FAIL AS INTEGER = 0
+DIM SECTION AS STRING = ""
+DIM TOTAL_SECTIONS AS INTEGER = 0
 
-SUB Header(title)
+SUB Header(title AS STRING)
   SECTION = title
   TOTAL_SECTIONS = TOTAL_SECTIONS + 1
   PRINT ""
   PRINT "── "; title; " ──"
 ENDSUB
 
-SUB Assert(cond, msg)
+SUB Assert(cond AS VARIANT, msg AS STRING)
   IF cond THEN
     PASS = PASS + 1
   ELSE
@@ -61,21 +61,21 @@ bx[2, 2] = 1
 DIM by[3, 3]
 by[0, 0] = 1
 by[1, 1] = 1
-DIM bsum = bx + by
+DIM bsum AS ARRAY = bx + by
 Assert(bsum[0,0] = 2, "2-D arr+arr keeps shape [0,0]")
 Assert(bsum[2,2] = 1, "2-D arr+arr keeps shape [2,2]")
 
 ' (board = 0) and (board = 1) must each be 2-D bool matrices
-DIM bcmp = (bx = 1)
+DIM bcmp AS ARRAY = (bx = 1)
 Assert(bcmp[0,0] = TRUE,  "2-D arr=scalar keeps shape [0,0]")
 Assert(bcmp[0,1] = FALSE, "2-D arr=scalar keeps shape [0,1]")
 
 ' AND of two 2-D bool matrices stays 2-D
-DIM bcmp2 = (by = 1)
-DIM b_and = bcmp AND bcmp2
+DIM bcmp2 AS ARRAY = (by = 1)
+DIM b_and AS ARRAY = bcmp AND bcmp2
 Assert(b_and[0,0] = TRUE,  "2-D AND keeps shape [0,0]")
 Assert(b_and[2,2] = FALSE, "2-D AND keeps shape [2,2]")
-DIM b_or = bcmp OR bcmp2
+DIM b_or AS ARRAY = bcmp OR bcmp2
 Assert(b_or[2,2] = TRUE, "2-D OR keeps shape [2,2]")
 
 ' Hex literals
@@ -102,8 +102,8 @@ Assert(NOT FALSE, "not f")
 Assert(NOT NOT TRUE, "not not t")
 
 ' Short-circuit
-DIM sc_called = FALSE
-FUNC ScSideEffect()
+DIM sc_called AS BOOLEAN = FALSE
+FUNC ScSideEffect() AS VARIANT
   sc_called = TRUE
   RETURN TRUE
 ENDFUNC
@@ -239,7 +239,7 @@ Assert(LENV(br_b)[1] = 4, "DIM M[3,4] inner dim")
 DIM br_c[5] AS INTEGER
 Assert(LEN(br_c) = 5, "DIM A[5] AS INTEGER len")
 
-DIM br_n = 7
+DIM br_n AS INTEGER = 7
 DIM br_d[br_n]
 Assert(LEN(br_d) = 7, "DIM A[var] runtime size")
 
@@ -276,7 +276,7 @@ mv_y = "hello"
 Assert(mv_x = 42, "DIM a AS INT, b AS STR: int")
 Assert(mv_y = "hello", "DIM a AS INT, b AS STR: str")
 
-DIM mv_p = 10, mv_q = 20, mv_r = 30
+DIM mv_p AS DOUBLE = 10, mv_q = 20, mv_r = 30
 Assert(mv_p + mv_q + mv_r = 60, "DIM with inits")
 
 DIM mv_m AS INTEGER = 5, mv_n AS DOUBLE = 3.5
@@ -351,20 +351,20 @@ Assert(dc = 300, "destruct c")
 ' Destructuring into INDEXED / MAP / MIXED targets (not just plain vars).
 ' The whole RHS is evaluated before any store, so in-place swaps are safe.
 ' Plain variable swap (fast path)
-DIM dsw1 = 1
-DIM dsw2 = 2
+DIM dsw1 AS INTEGER = 1
+DIM dsw2 AS INTEGER = 2
 [dsw1, dsw2] = [dsw2, dsw1]
 Assert(dsw1 = 2, "destruct plain swap a")
 Assert(dsw2 = 1, "destruct plain swap b")
 
 ' Numeric array element swap in place
-DIM dna = [10, 20, 30]
+DIM dna AS ARRAY = [10, 20, 30]
 [dna[0], dna[2]] = [dna[2], dna[0]]
 Assert(dna[0] = 30, "destruct num-array idx swap [0]")
 Assert(dna[2] = 10, "destruct num-array idx swap [2]")
 
 ' String array element swap in place
-DIM dsa = ["x", "y", "z"]
+DIM dsa AS ARRAY = ["x", "y", "z"]
 [dsa[0], dsa[2]] = [dsa[2], dsa[0]]
 DIM dsa0 AS STRING = dsa[0]
 DIM dsa2 AS STRING = dsa[2]
@@ -380,8 +380,8 @@ Assert(dmap{"a"} = 22, "destruct map swap a")
 Assert(dmap{"b"} = 11, "destruct map swap b")
 
 ' Mixed targets (variable + array element + map key), numeric values
-DIM dmx_v = 0
-DIM dmx_a = [100, 200]
+DIM dmx_v AS INTEGER = 0
+DIM dmx_a AS ARRAY = [100, 200]
 DIM dmx_m AS MAP
 [dmx_v, dmx_a[0], dmx_m{"lall"}] = [dmx_a[1], 55, 3]
 Assert(dmx_v = 200, "destruct mixed: var <- array elem")
@@ -389,18 +389,18 @@ Assert(dmx_a[0] = 55, "destruct mixed: array-idx target")
 Assert(dmx_m{"lall"} = 3, "destruct mixed: map-key target")
 
 ' Mixed value types in one statement (string into a map value, number into var)
-DIM dmt_b = [7, 8]
+DIM dmt_b AS ARRAY = [7, 8]
 DIM dmt_d AS MAP
-DIM dmt_a = 0
+DIM dmt_a AS INTEGER = 0
 [dmt_a, dmt_d{"lall"}] = [dmt_b[1], "Bert"]
 Assert(dmt_a = 8, "destruct mixed-type: numeric var")
 Assert(dmt_d{"lall"} = "Bert", "destruct mixed-type: string into map")
 
 ' Non-literal RHS (a FUNC returning an array) into indexed targets
-FUNC dg_triple()
+FUNC dg_triple() AS ARRAY
     RETURN [10, 20, 30]
 ENDFUNC
-DIM dgrid = [0, 0, 0]
+DIM dgrid AS ARRAY = [0, 0, 0]
 [dgrid[0], dgrid[2]] = dg_triple()
 Assert(dgrid[0] = 10, "destruct from FUNC return [0] <- rhs[0]")
 Assert(dgrid[2] = 20, "destruct from FUNC return [2] <- rhs[1]")
@@ -481,10 +481,10 @@ Header("User-Defined Types")
 TYPE Vector2D
   X AS FLOAT64
   Y AS FLOAT64
-  FUNC Length()
+  FUNC Length() AS DOUBLE
     RETURN SQR(THIS.X * THIS.X + THIS.Y * THIS.Y)
   ENDFUNC
-  SUB Scale(factor)
+  SUB Scale(factor AS DOUBLE)
     THIS.X = THIS.X * factor
     THIS.Y = THIS.Y * factor
   ENDSUB
@@ -508,7 +508,7 @@ PRINT "  udt brace-field via PRINT: "; v{"X"}
 ' and the VM's fallback only looked at GLOBALS for the receiver. Inside a
 ' SUB, `lv` is a local, so the fallback used to throw "Undefined function:
 ' LV.LENGTH" - even though the same call worked at the top level.
-DIM SUB_LEN_OK = FALSE
+DIM SUB_LEN_OK AS BOOLEAN = FALSE
 DIM SUB_SCALE_X AS DOUBLE = 0.0
 SUB UseLocalVec()
     DIM lv AS Vector2D
@@ -527,8 +527,8 @@ Assert(SUB_SCALE_X = 3.0, "udt mutating method on local in SUB")
 ' "LO.X" and emits LOAD_GLOBAL. The fallback that walks the chain only
 ' looked at globals - inside a SUB the receiver was missed and the value
 ' came back NONE, even though `lo{"X"}` worked fine.
-DIM SUB_X = 0.0
-DIM SUB_Y = 0.0
+DIM SUB_X AS DOUBLE = 0.0
+DIM SUB_Y AS DOUBLE = 0.0
 SUB ReadLocalDots()
     DIM lo AS Vector2D
     lo{"X"} = 1.5
@@ -546,8 +546,8 @@ Assert(SUB_Y = 2.5, "dotted load on local in SUB (Y)")
 Header("Control Flow")
 
 ' Multi-branch IF
-DIM grade = 85
-DIM letter = ""
+DIM grade AS INTEGER = 85
+DIM letter AS STRING = ""
 IF grade >= 90 THEN
   letter = "A"
 ELSEIF grade >= 80 THEN
@@ -565,49 +565,49 @@ IF TRUE THEN ol = 99
 Assert(ol = 99, "one-line if")
 
 ' One-liner IF with multiple statements (colon-separated)
-DIM ol_a = 0 : DIM ol_b = 0
+DIM ol_a AS DOUBLE = 0 : DIM ol_b = 0
 IF TRUE THEN ol_a = 1 : ol_b = 2
 Assert(ol_a = 1, "one-liner multi-stmt THEN a")
 Assert(ol_b = 2, "one-liner multi-stmt THEN b")
 
 ' One-liner: false branch should NOT execute any colon-separated stmt
-DIM ol_c = 0 : DIM ol_d = 0
+DIM ol_c AS DOUBLE = 0 : DIM ol_d = 0
 IF FALSE THEN ol_c = 1 : ol_d = 2
 Assert(ol_c = 0, "one-liner false: skip a")
 Assert(ol_d = 0, "one-liner false: skip b")
 
 ' One-liner IF with ELSE
-DIM ol_e = 0
+DIM ol_e AS DOUBLE = 0
 IF FALSE THEN ol_e = 1 ELSE ol_e = 2
 Assert(ol_e = 2, "one-liner IF ELSE")
 
 ' One-liner IF ELSE with multi-stmt in THEN
-DIM ol_f = 0 : DIM ol_g = 0
+DIM ol_f AS DOUBLE = 0 : DIM ol_g = 0
 IF TRUE THEN ol_f = 10 : ol_g = 20 ELSE ol_f = 30 : ol_g = 40
 Assert(ol_f = 10, "one-liner true: THEN a")
 Assert(ol_g = 20, "one-liner true: THEN b")
 
 ' One-liner IF ELSE with multi-stmt in ELSE
-DIM ol_h = 0 : DIM ol_i = 0
+DIM ol_h AS DOUBLE = 0 : DIM ol_i = 0
 IF FALSE THEN ol_h = 10 : ol_i = 20 ELSE ol_h = 30 : ol_i = 40
 Assert(ol_h = 30, "one-liner false: ELSE a")
 Assert(ol_i = 40, "one-liner false: ELSE b")
 
 ' One-liner IF with END (should not execute END when false)
-DIM ol_survived = FALSE
+DIM ol_survived AS BOOLEAN = FALSE
 IF FALSE THEN ol_survived = TRUE : PRINT "BUG"
 ol_survived = TRUE
 Assert(ol_survived = TRUE, "one-liner false: no side effects")
 
 ' Nested one-liner inside multi-line IF
-DIM ol_nest = 0
+DIM ol_nest AS INTEGER = 0
 IF TRUE THEN
     IF TRUE THEN ol_nest = 42
 ENDIF
 Assert(ol_nest = 42, "nested one-liner in block IF")
 
 ' One-liner should not steal outer ELSE
-DIM ol_outer = 0
+DIM ol_outer AS INTEGER = 0
 IF TRUE THEN
     IF FALSE THEN ol_outer = 1
 ELSE
@@ -616,8 +616,8 @@ ENDIF
 Assert(ol_outer = 0, "one-liner doesn't steal outer ELSE")
 
 ' SWITCH
-DIM day_no = 3
-DIM day_name = ""
+DIM day_no AS INTEGER = 3
+DIM day_name AS STRING = ""
 SWITCH day_no
   CASE 1
     day_name = "Monday"
@@ -636,64 +636,64 @@ Assert(day_name = "Wednesday", "switch case 3")
 Header("Loops - All Variations")
 
 ' FOR / NEXT basic
-DIM for_sum = 0
+DIM for_sum AS DOUBLE = 0
 FOR i = 1 TO 10
   for_sum = for_sum + i
 NEXT
 Assert(for_sum = 55, "for 1 to 10")
 
 ' FOR with STEP
-DIM step_sum = 0
+DIM step_sum AS DOUBLE = 0
 FOR i = 0 TO 20 STEP 5
   step_sum = step_sum + i
 NEXT
 Assert(step_sum = 50, "for step 5")
 
 ' FOR negative STEP
-DIM neg_sum = 0
+DIM neg_sum AS DOUBLE = 0
 FOR i = 10 TO 1 STEP -1
   neg_sum = neg_sum + i
 NEXT
 Assert(neg_sum = 55, "for step -1")
 
 ' FOR EACH
-DIM each_result = ""
-DIM fruits = ["apple", "banana", "cherry"]
+DIM each_result AS STRING = ""
+DIM fruits AS ARRAY = ["apple", "banana", "cherry"]
 FOR EACH f IN fruits
   each_result = each_result + LEFT$(f, 1)
 NEXT
 Assert(each_result = "abc", "for each")
 
 ' DO WHILE ... LOOP
-DIM dw = 0
+DIM dw AS INTEGER = 0
 DO WHILE dw < 5
   dw = dw + 1
 LOOP
 Assert(dw = 5, "do while top")
 
 ' DO ... LOOP WHILE
-DIM dlw = 0
+DIM dlw AS INTEGER = 0
 DO
   dlw = dlw + 1
 LOOP WHILE dlw < 5
 Assert(dlw = 5, "do loop while")
 
 ' DO UNTIL ... LOOP
-DIM du = 0
+DIM du AS INTEGER = 0
 DO UNTIL du = 7
   du = du + 1
 LOOP
 Assert(du = 7, "do until top")
 
 ' DO ... LOOP UNTIL
-DIM dlu = 0
+DIM dlu AS INTEGER = 0
 DO
   dlu = dlu + 1
 LOOP UNTIL dlu = 7
 Assert(dlu = 7, "do loop until")
 
 ' EXITFOR
-DIM ef = 0
+DIM ef AS DOUBLE = 0
 FOR i = 1 TO 100
   IF i = 6 THEN EXITFOR
   ef = ef + i
@@ -701,7 +701,7 @@ NEXT
 Assert(ef = 15, "exitfor at 6")
 
 ' CONTINUEFOR
-DIM cf = 0
+DIM cf AS DOUBLE = 0
 FOR i = 1 TO 5
   IF i = 3 THEN CONTINUEFOR
   cf = cf + i
@@ -709,7 +709,7 @@ NEXT
 Assert(cf = 12, "continuefor skip 3")
 
 ' EXITDO
-DIM ed = 0
+DIM ed AS INTEGER = 0
 DO
   ed = ed + 1
   IF ed = 4 THEN EXITDO
@@ -717,8 +717,8 @@ LOOP
 Assert(ed = 4, "exitdo")
 
 ' CONTINUEDO
-DIM cd = 0
-DIM cd_sum = 0
+DIM cd AS INTEGER = 0
+DIM cd_sum AS DOUBLE = 0
 DO WHILE cd < 5
   cd = cd + 1
   IF cd = 3 THEN CONTINUEDO
@@ -727,7 +727,7 @@ LOOP
 Assert(cd_sum = 12, "continuedo skip 3")
 
 ' Nested loops
-DIM nested = 0
+DIM nested AS INTEGER = 0
 FOR i = 1 TO 3
   FOR j = 1 TO 3
     nested = nested + 1
@@ -738,7 +738,7 @@ Assert(nested = 9, "nested for 3x3")
 ' Deeply nested with mixed types
 DIM deep AS DOUBLE = 0.0
 FOR i = 1 TO 2
-  DIM k = 0
+  DIM k AS INTEGER = 0
   DO WHILE k < 2
     k = k + 1
     FOR EACH x IN [10, 20]
@@ -754,13 +754,13 @@ Assert(deep = 120, "deep nested for+do+each")
 Header("Functions & Subs")
 
 ' Basic function
-FUNC Add(a, b)
+FUNC Add(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
   RETURN a + b
 ENDFUNC
 Assert(Add(3, 4) = 7, "func add")
 
 ' Recursive function
-FUNC Factorial(n)
+FUNC Factorial(n AS DOUBLE) AS DOUBLE
   IF n <= 1 THEN RETURN 1
   RETURN n * Factorial(n - 1)
 ENDFUNC
@@ -768,17 +768,17 @@ Assert(Factorial(6) = 720, "factorial 6")
 Assert(Factorial(0) = 1, "factorial 0")
 
 ' Function with local variables (shadowing global)
-DIM shadow_test = "global"
-FUNC TestShadow()
-  DIM shadow_test = "local"
+DIM shadow_test AS STRING = "global"
+FUNC TestShadow() AS STRING
+  DIM shadow_test AS STRING = "local"
   RETURN shadow_test
 ENDFUNC
 Assert(TestShadow() = "local", "shadow local")
 Assert(shadow_test = "global", "shadow preserved")
 
 ' SUB modifying globals
-DIM sub_counter = 0
-SUB CountUp(n)
+DIM sub_counter AS INTEGER = 0
+SUB CountUp(n AS DOUBLE)
   FOR ci = 1 TO n
     sub_counter = sub_counter + 1
   NEXT
@@ -787,16 +787,16 @@ CountUp(5)
 Assert(sub_counter = 5, "sub global modify")
 
 ' Nested function calls
-FUNC Square(x)
+FUNC Square(x AS DOUBLE) AS DOUBLE
   RETURN x * x
 ENDFUNC
-FUNC SumOfSquares(a, b)
+FUNC SumOfSquares(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
   RETURN Square(a) + Square(b)
 ENDFUNC
 Assert(SumOfSquares(3, 4) = 25, "nested func calls")
 
 ' EXITFUNC
-FUNC EarlyReturn(x)
+FUNC EarlyReturn(x AS DOUBLE) AS VARIANT
   IF x < 0 THEN EXITFUNC
   RETURN x * 2
 ENDFUNC
@@ -813,20 +813,20 @@ LET dbl_fn = LAMBDA x -> x * 2
 Assert(dbl_fn(5) = 10, "lambda basic")
 
 ' Lambda with USE (captures)
-DIM multiplier = 10
+DIM multiplier AS INTEGER = 10
 LET scale = LAMBDA USE(multiplier) x -> x * multiplier
 Assert(scale(5) = 50, "lambda use capture")
 
 ' Higher-order: function taking funcref
-FUNC Apply(fn, val)
+FUNC Apply(fn AS VARIANT, val AS DOUBLE) AS DOUBLE
   RETURN fn(val)
 ENDFUNC
 Assert(Apply(LAMBDA x -> x + 100, 5) = 105, "higher-order apply")
 
 ' Higher-order functions with inline test
 ' (REDUCE/FILTER/SELECT use call_funcref internally)
-FUNC MyReduce(arr, fn, init)
-  DIM acc = init
+FUNC MyReduce(arr AS ARRAY, fn AS VARIANT, init AS DOUBLE) AS DOUBLE
+  DIM acc AS DOUBLE = init
   FOR EACH item IN arr
     acc = fn(acc, item)
   NEXT
@@ -840,7 +840,7 @@ Assert(total_r = 15, "custom reduce sum")
 ' Assert(pipe_result = 15, "pipe basic")
 
 ' Function reference with @
-FUNC Triple(x)
+FUNC Triple(x AS DOUBLE) AS DOUBLE
   RETURN x * 3
 ENDFUNC
 LET fn_ref = Triple@
@@ -851,8 +851,8 @@ Assert(fn_ref(7) = 21, "funcref @")
 ' ══════════════════════════════════════════════════════════════════
 Header("Error Handling")
 
-DIM caught = FALSE
-DIM err_msg = ""
+DIM caught AS BOOLEAN = FALSE
+DIM err_msg AS STRING = ""
 TRY
   THROW "custom error 42"
 CATCH
@@ -863,7 +863,7 @@ Assert(caught, "try catch")
 Assert(err_msg = "custom error 42", "errmsg")
 
 ' Nested try
-DIM inner_caught = FALSE
+DIM inner_caught AS BOOLEAN = FALSE
 TRY
   TRY
     THROW "inner"
@@ -878,7 +878,7 @@ ENDTRY
 Assert(inner_caught, "nested try")
 
 ' Division by zero
-DIM div_caught = FALSE
+DIM div_caught AS BOOLEAN = FALSE
 TRY
   LET bad = 1 / 0
 CATCH
@@ -911,13 +911,13 @@ Assert(ABS(COS(0) - 1) < 0.001, "cos 0")
 ' RND/RANDOM: RND() is [0,1] inclusive and takes no arguments (interp ignores
 ' extras); RANDOM supports 0/1/2 args in both backends.
 RANDOMSEED 42
-DIM rnd_s = RND()
+DIM rnd_s AS DOUBLE = RND()
 Assert(rnd_s >= 0 AND rnd_s <= 1, "rnd in [0,1]")
-DIM rndm0 = RANDOM()
+DIM rndm0 AS DOUBLE = RANDOM()
 Assert(rndm0 >= 0 AND rndm0 <= 1, "random() in [0,1]")
-DIM rndm1 = RANDOM(5)
+DIM rndm1 AS DOUBLE = RANDOM(5)
 Assert(rndm1 >= 0 AND rndm1 <= 5, "random(hi) in [0,hi]")
-DIM rndm2 = RANDOM(2, 3)
+DIM rndm2 AS DOUBLE = RANDOM(2, 3)
 Assert(rndm2 >= 2 AND rndm2 <= 3, "random(lo,hi) in [lo,hi]")
 IF OS.FEATURE("INTERPRETER") THEN
   Assert(RND(365) >= 0 AND RND(365) <= 1, "rnd arg ignored, still [0,1]")
@@ -965,8 +965,8 @@ Assert(TONUM("abc") = 0, "tonum bad")
 Assert(VAL("2.718") = 2.718, "val float")
 
 ' ── CDATE / CVDATE: string → DateTime ──
-DIM dt_a = CDATE("2025-01-15")
-DIM dt_b = CVDATE("2025-01-15")
+DIM dt_a AS DATE = CDATE("2025-01-15")
+DIM dt_b AS DATE = CVDATE("2025-01-15")
 Assert(dt_a = dt_b, "cdate equals cvdate")
 Assert(YEAR(dt_a) = 2025, "cdate year")
 Assert(MONTH(dt_a) = 1, "cdate month")
@@ -1018,9 +1018,9 @@ Assert(matches[0] = "123", "regex first match")
 IF NOT OS.FEATURE("NATIVEC") THEN
     Header("Reactive Variables")
 
-    DIM base_price = 100
-    DIM tax_rate = 0.19
-    DIM total_price = 0
+    DIM base_price AS INTEGER = 100
+    DIM tax_rate AS DOUBLE = 0.19
+    DIM total_price AS INTEGER = 0
     total_price -> base_price * (1 + tax_rate)
     Assert(ABS(total_price - 119) < 0.01, "react initial")
 
@@ -1036,9 +1036,9 @@ ENDIF
 ' ══════════════════════════════════════════════════════════════════
 Header("Event System")
 
-DIM evt_log = ""
+DIM evt_log AS STRING = ""
 ON "TEST_EVENT" CALL OnTestEvent@
-SUB OnTestEvent(data)
+SUB OnTestEvent(data AS ARRAY)
   evt_log = evt_log + data[0] + ";"
 ENDSUB
 RAISEEVENT "TEST_EVENT", "A"
@@ -1082,17 +1082,17 @@ Assert(TYPEOF({}) = "OBJECT", "typeof empty obj")
 
 ' Multiple assignment styles
 LET ma = 1
-DIM mb = 2
+DIM mb AS INTEGER = 2
 LET mc = 3
 Assert(ma + mb + mc = 6, "multi assign styles")
 
 ' String as array index
-DIM lookup = {"DE": "Germany", "US": "USA", "JP": "Japan"}
+DIM lookup AS MAP = {"DE": "Germany", "US": "USA", "JP": "Japan"}
 Assert(lookup{"DE"} = "Germany", "map string key")
 Assert(lookup{"US"} = "USA", "map string key 2")
 
 ' Nested map
-DIM config = {"db": {"host": "localhost", "port": 5432}, "debug": TRUE}
+DIM config AS MAP = {"db": {"host": "localhost", "port": 5432}, "debug": TRUE}
 Assert(config{"db"}{"host"} = "localhost", "nested map get")
 Assert(config{"db"}{"port"} = 5432, "nested map port")
 Assert(config{"debug"} = TRUE, "nested map bool")
@@ -1162,7 +1162,7 @@ Assert((fcf <= 3.14) = TRUE, "fused float cmp le")
 ' --- Comparison fusion with array vs scalar (regression for `IF y = 0`
 '     inside a SUB returning the wrong type - the fused CMP slow path
 '     used to call compare() directly which doesn't know arrays).
-DIM fca_in_sub_ok = FALSE
+DIM fca_in_sub_ok AS BOOLEAN = FALSE
 SUB FusedArrCmpInSub()
     LET yarr = [1, 2, 4]
     LET cmp = (yarr = 0)
@@ -1173,14 +1173,14 @@ Assert(fca_in_sub_ok, "fused arr=scalar cmp in SUB returns array")
 
 ' --- to_bool() on an array follows ALL semantics ---
 Assert(([1,2,3] = 0) = [FALSE,FALSE,FALSE],   "arr cmp produces vector of bools")
-DIM if_arr_ok = "?"
+DIM if_arr_ok AS STRING = "?"
 IF [FALSE, FALSE, FALSE] THEN
     if_arr_ok = "then"
 ELSE
     if_arr_ok = "else"
 ENDIF
 Assert(if_arr_ok = "else", "IF [F,F,F] takes ELSE (ALL semantics)")
-DIM if_arr_ok2 = "?"
+DIM if_arr_ok2 AS STRING = "?"
 IF [TRUE, TRUE, TRUE] THEN
     if_arr_ok2 = "then"
 ELSE
@@ -1203,8 +1203,8 @@ IF NOT OS.FEATURE("NATIVEC") THEN
     Header("IMPORT in EXECUTE/EVAL")
 
     ' EXECUTE: should be able to IMPORT a module and use its functions
-    DIM IMP_OK = FALSE
-    DIM IMP_VAL = 0
+    DIM IMP_OK AS BOOLEAN = FALSE
+    DIM IMP_VAL AS INTEGER = 0
     EXECUTE "IMPORT test_imp_mod" + CHR$(10) + "IMP_VAL = test_imp_mod.ADD(40, 2)" + CHR$(10) + "IMP_OK = TRUE"
     Assert(IMP_OK, "EXECUTE block ran")
     Assert(IMP_VAL = 42, "EXECUTE could IMPORT and call module func")
@@ -1221,25 +1221,25 @@ ENDIF
 ' ══════════════════════════════════════════════════════════════════
 Header("Date values & vectorized diff")
 
-DIM dt_a = CVDATE("2025-07-25")
+DIM dt_a AS DATE = CVDATE("2025-07-25")
 Assert(TYPEOF(dt_a) = "DATE", "CVDATE returns DATE-tagged value")
 Assert(LEFT$(dt_a, 10) = "2025-07-25", "DATE prints as ISO YYYY-MM-DD")
 
-DIM dt_b = DATEADD("D", 7, dt_a)
+DIM dt_b AS DATE = DATEADD("D", 7, dt_a)
 Assert(TYPEOF(dt_b) = "DATE", "DATEADD preserves DATE tag")
 Assert(LEFT$(dt_b, 10) = "2025-08-01", "DATEADD +7 days arithmetic")
 
 ' Vectorized DATEDIFF: scalar start, array of deadlines.
-DIM dt_deadlines = [CVDATE("2025-08-01"), CVDATE("2025-08-15"), CVDATE("2025-09-05")]
-DIM dt_days = DATEDIFF("D", dt_a, dt_deadlines)
+DIM dt_deadlines AS ARRAY = [CVDATE("2025-08-01"), CVDATE("2025-08-15"), CVDATE("2025-09-05")]
+DIM dt_days AS ARRAY = DATEDIFF("D", dt_a, dt_deadlines)
 Assert(LEN(dt_days) = 3, "DATEDIFF auto-vectorized over date2")
 Assert(dt_days[0] = 7,  "DATEDIFF vec [0]")
 Assert(dt_days[1] = 21, "DATEDIFF vec [1]")
 Assert(dt_days[2] = 42, "DATEDIFF vec [2]")
 
 ' NOW_EPOCH: plain seconds since 1970 UTC, present in both runtimes.
-DIM ne_a = NOW_EPOCH()
-DIM ne_b = NOW_EPOCH()
+DIM ne_a AS DOUBLE = NOW_EPOCH()
+DIM ne_b AS DOUBLE = NOW_EPOCH()
 Assert(ne_a > 1750000000, "NOW_EPOCH is a post-2025 epoch")
 Assert(ne_a < 4102444800, "NOW_EPOCH is a pre-2100 epoch")
 Assert(ne_b >= ne_a,      "NOW_EPOCH is monotonic")
@@ -1294,7 +1294,7 @@ Assert(unpacked[4] > 123.4 AND unpacked[4] < 123.5, "UNPACK round-trip double")
 Header("VM-managed globals in SUB")
 
 DIM CAPTURED_MSG$ = ""
-DIM CAPTURED_ERR  = 0
+DIM CAPTURED_ERR AS DOUBLE  = 0
 
 SUB ProvokeError()
     TRY
@@ -1319,11 +1319,11 @@ TYPE T_TestObj
     val AS INTEGER
     name$
 
-    SUB SET_VAL(v)
+    SUB SET_VAL(v AS DOUBLE)
         THIS.val = v
     ENDSUB
 
-    FUNC GET_VAL()
+    FUNC GET_VAL() AS DOUBLE
         RETURN THIS.val
     ENDFUNC
 
@@ -1335,7 +1335,7 @@ TYPE T_TestObj
         RETURN THIS.name$
     ENDFUNC
 
-    SUB SET_BOTH(v, n$)
+    SUB SET_BOTH(v AS DOUBLE, n$)
         THIS.val = v
         THIS.name$ = n$
     ENDSUB
@@ -1406,7 +1406,7 @@ ENDSUB
 TestTypeInSub
 
 ' TYPE method call inside FUNC
-FUNC TestTypeInFunc()
+FUNC TestTypeInFunc() AS DOUBLE
     DIM local_obj AS T_TestObj
     local_obj.SET_VAL 77
     RETURN local_obj.GET_VAL()
@@ -1475,7 +1475,7 @@ Assert(MATH.E = MATH.E(), "E constant equals E() function")
 Assert(TYPEOF(MATH.E) = "FLOAT64", "E is FLOAT64")
 
 ' --- PI cannot be overwritten ---
-DIM pi_before = MATH.PI
+DIM pi_before AS DOUBLE = MATH.PI
 TRY
     MATH.PI = 42
     Assert(FALSE, "PI assignment should throw error")
@@ -1485,7 +1485,7 @@ ENDTRY
 Assert(MATH.PI = pi_before, "PI unchanged after failed assignment")
 
 ' --- E cannot be overwritten ---
-DIM e_before = MATH.E
+DIM e_before AS DOUBLE = MATH.E
 TRY
     MATH.E = 99
     Assert(FALSE, "E assignment should throw error")
@@ -1495,9 +1495,9 @@ ENDTRY
 Assert(MATH.E = e_before, "E unchanged after failed assignment")
 
 ' --- PI/E in math expressions ---
-DIM circumference = 2 * MATH.PI * 10
+DIM circumference AS DOUBLE = 2 * MATH.PI * 10
 Assert(circumference > 62.8 AND circumference < 62.9, "2*PI*10 = ~62.83")
-DIM exp1 = MATH.E ^ 2
+DIM exp1 AS DOUBLE = MATH.E ^ 2
 Assert(exp1 > 7.38 AND exp1 < 7.39, "E^2 = ~7.389")
 
 ' --- Case insensitive protection ---
@@ -1549,7 +1549,7 @@ Assert(B_CONST = 20, "Second CONST still intact")
 
 ' --- CONST in loops (loop var doesn't overwrite) ---
 CONST LOOP_LIMIT = 5
-DIM loop_sum = 0
+DIM loop_sum AS DOUBLE = 0
 FOR idx = 1 TO LOOP_LIMIT
     loop_sum = loop_sum + idx
 NEXT idx
@@ -1615,13 +1615,13 @@ Header("FUNC returns map/array + UDT in FUNC")
 TYPE T_X_COMP
     n$
     v AS INTEGER
-    SUB INIT(a$, b)
+    SUB INIT(a$, b AS DOUBLE)
         THIS.n$ = a$
         THIS.v = b
     ENDSUB
 ENDTYPE
 
-DIM xlist = []
+DIM xlist AS ARRAY = []
 DIM tx AS T_X_COMP
 tx.INIT "alpha", 7
 PUSH xlist, tx
@@ -1629,7 +1629,7 @@ DIM tx2 AS T_X_COMP
 tx2.INIT "beta", 42
 PUSH xlist, tx2
 
-FUNC LOOKUP_REC(id$)
+FUNC LOOKUP_REC(id$) AS MAP
     FOR i = 0 TO LEN(xlist) - 1
         LET tmp = xlist[i]
         IF tmp.n$ = id$ THEN
@@ -1642,7 +1642,7 @@ FUNC LOOKUP_REC(id$)
     RETURN {}
 ENDFUNC
 
-FUNC LIST_ALL()
+FUNC LIST_ALL() AS ARRAY
     LET out = []
     FOR i = 0 TO LEN(xlist) - 1
         LET tmp = xlist[i]
@@ -1674,7 +1674,7 @@ Assert(itm1{"name"} = "beta", "FUNC returning array of maps: [1].name")
 
 ' UDT field access on array element inside FUNC (needs UDT type propagation
 ' pre-pass so FUNC body's `t = list[i]` resolves t.n$ and t.v).
-FUNC SUM_VALS()
+FUNC SUM_VALS() AS DOUBLE
     LET total = 0
     FOR i = 0 TO LEN(xlist) - 1
         LET t = xlist[i]
@@ -1764,7 +1764,7 @@ Assert(GETENV$("JDB_COMP_A") = "hello", "SETENV+GETENV$ round-trip")
 SETENV "JDB_COMP_A", ""
 Assert(GETENV$("JDB_COMP_A") = "", "SETENV empty removes var")
 
-DIM tmp_a = MKTEMP$("jdbc")
+DIM tmp_a AS STRING = MKTEMP$("jdbc")
 Assert(LEN(tmp_a) > 0, "MKTEMP$ returns non-empty path")
 Assert(FILE.EXISTS(tmp_a) = 0, "MKTEMP$ path does not pre-exist")
 TXTWRITER tmp_a, "payload"
@@ -1782,9 +1782,9 @@ Assert(FILE.EXISTS("jdb_comp_rmdir") = 1, "MKDIR created scratch dir")
 ' directory is empty" rather than "you meant something else".
 TXTWRITER("jdb_comp_rmdir/one.txt", "a")
 TXTWRITER("jdb_comp_rmdir/two.txt", "b")
-DIM d_bare = FILE.LIST("jdb_comp_rmdir")
-DIM d_slash = FILE.LIST("jdb_comp_rmdir/")
-DIM d_glob = FILE.LIST("jdb_comp_rmdir/*")
+DIM d_bare AS ARRAY = FILE.LIST("jdb_comp_rmdir")
+DIM d_slash AS ARRAY = FILE.LIST("jdb_comp_rmdir/")
+DIM d_glob AS ARRAY = FILE.LIST("jdb_comp_rmdir/*")
 Assert(LEN(d_bare) = 2, "DIR$ of a directory name lists it")
 Assert(LEN(d_bare) = LEN(d_slash), "DIR$ bare name agrees with trailing slash")
 Assert(LEN(d_bare) = LEN(d_glob), "DIR$ bare name agrees with the glob")
@@ -1801,7 +1801,7 @@ Assert(FILE.EXISTS("jdb_comp_rmdir") = 0, "RMDIR removes empty dir")
 ' ══════════════════════════════════════════════════════════════════
 Header("Group B: FILE.EXISTS/SIZE/ISDIR/STAT")
 
-DIM f_b = MKTEMP$("jdbB")
+DIM f_b AS STRING = MKTEMP$("jdbB")
 TXTWRITER f_b, "12345"
 
 Assert(FILE.EXISTS(f_b) = 1, "FILE.EXISTS on written file")
@@ -1811,7 +1811,7 @@ Assert(FILE.SIZE("no_such_file_xyz") = -1, "FILE.SIZE missing returns -1")
 Assert(FILE.ISDIR(f_b) = 0, "FILE.ISDIR on file is 0")
 Assert(FILE.ISDIR(".") = 1, "FILE.ISDIR on current dir is 1")
 
-DIM st = FILE.STAT(f_b)
+DIM st AS MAP = FILE.STAT(f_b)
 Assert(st{"exists"} = TRUE, "FILE.STAT exists=TRUE")
 Assert(st{"size"} = 5, "FILE.STAT size=5")
 Assert(st{"is_dir"} = FALSE, "FILE.STAT is_dir=FALSE")
@@ -1822,7 +1822,7 @@ KILL f_b
 Header("Group B: PATH.NORMALIZE$/PATH.DIRNAME$")
 
 ' PATH.NORMALIZE$ converts separators and resolves . / ..
-DIM p1 = PATH.NORMALIZE$("a/b/../c")
+DIM p1 AS STRING = PATH.NORMALIZE$("a/b/../c")
 Assert("c" IN p1, "PATH.NORMALIZE$ keeps resolved tail")
 Assert(NOT (".." IN p1), "PATH.NORMALIZE$ resolves ..")
 
@@ -1831,24 +1831,24 @@ Assert(PATH.DIRNAME$("only_file.txt") = "", "PATH.DIRNAME$ of bare file is empty
 
 Header("Group B: TXTWRITER append / DIR$ detailed")
 
-DIM f_b2 = MKTEMP$("jdbAp")
+DIM f_b2 AS STRING = MKTEMP$("jdbAp")
 TXTWRITER f_b2, "line-1"
 TXTWRITER f_b2, CHR$(10) + "line-2", TRUE
-DIM content = TXTREADER$(f_b2)
+DIM content AS STRING = TXTREADER$(f_b2)
 Assert("line-1" IN content, "append kept original content")
 Assert("line-2" IN content, "append added new content")
 KILL f_b2
 
 ' DIR$(path, TRUE) returns Nx5 matrix: name, size, type, date, attrs
 MKDIR "jdb_dir_probe"
-DIM f_probe = "jdb_dir_probe/probe.txt"
+DIM f_probe AS STRING = "jdb_dir_probe/probe.txt"
 TXTWRITER f_probe, "abc"
-DIM listing = FILE.LIST("jdb_dir_probe/*", TRUE)
+DIM listing AS ARRAY = FILE.LIST("jdb_dir_probe/*", TRUE)
 Assert(LEN(listing) >= 1, "DIR$ detailed returns >= 1 entry")
 ' Native's 2D mixed-matrix access can't decode string columns back to str,
 ' so the probe.txt name/type lookup is interp-only.
 IF OS.FEATURE("INTERPRETER") THEN
-    DIM found_probe = FALSE
+    DIM found_probe AS BOOLEAN = FALSE
     FOR dir_i = 0 TO LEN(listing) - 1
         IF "probe.txt" IN listing[dir_i, 0] THEN
             found_probe = TRUE
@@ -1862,13 +1862,13 @@ KILL f_probe
 RMDIR "jdb_dir_probe"
 
 ' CSV: per-cell type inference, UTF-8 BOM strip, forced column types, header
-DIM csv_p = MKTEMP$("jdbCsv")
+DIM csv_p AS STRING = MKTEMP$("jdbCsv")
 TXTWRITER csv_p, CHR$(239) + CHR$(187) + CHR$(191) + "id;name;score;born;flag" + CHR$(10) + "01;ada;9.5;1815-12-10;1" + CHR$(10) + "2;bob;7;15.03.1990;0"
-DIM csv_h = CSVHEADER(csv_p, ";")
+DIM csv_h AS ARRAY = CSVHEADER(csv_p, ";")
 Assert(LEN(csv_h) = 5 AND csv_h[0] = "id" AND csv_h[4] = "flag", "CSVHEADER names, BOM stripped")
-DIM csv_m = CSVREADER(csv_p, ";", TRUE)
+DIM csv_m AS ARRAY = CSVREADER(csv_p, ";", TRUE)
 Assert(csv_m[0][0] = 1 AND csv_m[0][1] = "ada" AND csv_m[0][2] = 9.5, "CSVREADER mixed inference")
-DIM csv_t = CSVREADER(csv_p, ";", TRUE, ["STRING", "STRING", "INTEGER", "DATE", "BOOLEAN"])
+DIM csv_t AS ARRAY = CSVREADER(csv_p, ";", TRUE, ["STRING", "STRING", "INTEGER", "DATE", "BOOLEAN"])
 Assert(csv_t[0][0] = "01", "types STRING keeps leading zero")
 Assert(csv_t[0][2] = 9 AND csv_t[1][2] = 7, "types INTEGER truncates")
 Assert(YEAR(csv_t[0][3]) = 1815 AND YEAR(csv_t[1][3]) = 1990, "types DATE iso + dd.mm.yyyy, pre-1970")
@@ -1879,13 +1879,13 @@ KILL csv_p
 ' SQL.QUERY is compile-rejected under -c, so it lives in
 ' tests/regression/test_sql.jdb instead of this dual-backend suite.
 IF OS.FEATURE("SQLITE") THEN
-    DIM sq_db = SQL.OPEN("tmp_sql_gate.db")
+    DIM sq_db AS DOUBLE = SQL.OPEN("tmp_sql_gate.db")
     Assert(sq_db > 0, "SQL.OPEN returns handle")
     Assert(SQL.EXEC(sq_db, "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT, score REAL)") = 0, "SQL.EXEC create")
     Assert(SQL.EXEC(sq_db, "INSERT INTO t(name, score) VALUES ('ada', 9.5), ('bob', 7)") = 2, "SQL.EXEC insert count")
-    DIM sq_t = SQL.TABLE(sq_db, "SELECT id, name, score FROM t ORDER BY name")
+    DIM sq_t AS ARRAY = SQL.TABLE(sq_db, "SELECT id, name, score FROM t ORDER BY name")
     Assert(LEN(sq_t) = 2 AND sq_t[0][1] = "ada" AND sq_t[0][2] = 9.5, "SQL.TABLE typed cells")
-    DIM sq_c = SQL.COLUMNS(sq_db, "SELECT id, name FROM t")
+    DIM sq_c AS ARRAY = SQL.COLUMNS(sq_db, "SELECT id, name FROM t")
     Assert(LEN(sq_c) = 2 AND sq_c[1] = "name", "SQL.COLUMNS names")
     Assert(SQL.EXEC(sq_db, "BOGUS") = -1, "SQL.EXEC error returns -1")
     Assert(LEN(SQL.ERRMSG$(sq_db)) > 0, "SQL.ERRMSG$ has message")
@@ -1899,34 +1899,34 @@ ENDIF
 Header("Group C: Timezone-aware CVDATE/FORMAT_DATE")
 
 ' CVDATE with tz: wall-clock 14:00 @ UTC+2 == 12:00 UTC.
-DIM d_at2 = CVDATE("2024-01-15 14:00:00", 2)
-DIM d_ut0 = CVDATE("2024-01-15 12:00:00", 0)
+DIM d_at2 AS DATE = CVDATE("2024-01-15 14:00:00", 2)
+DIM d_ut0 AS DATE = CVDATE("2024-01-15 12:00:00", 0)
 ' Same instant → DATEDIFF is 0 seconds.
 Assert(DATEDIFF("S", d_at2, d_ut0) = 0, "CVDATE(tz=2) matches CVDATE(tz=0) shifted")
 
 ' FORMAT_DATE(date, fmt, tz) renders in requested zone.
-DIM d_utc_fmt = FORMAT_DATE$(d_at2, "%H:%M", 0)
+DIM d_utc_fmt AS STRING = FORMAT_DATE$(d_at2, "%H:%M", 0)
 Assert(d_utc_fmt = "12:00", "FORMAT_DATE tz=0 shows UTC wall-clock")
-DIM d_p3_fmt = FORMAT_DATE$(d_at2, "%H:%M", 3)
+DIM d_p3_fmt AS STRING = FORMAT_DATE$(d_at2, "%H:%M", 3)
 Assert(d_p3_fmt = "15:00", "FORMAT_DATE tz=3 shows UTC+3 wall-clock")
 
 ' DATEADD tz-arg accepted (no effect on arithmetic - symmetry).
-DIM d_plus = DATEADD("D", 1, d_at2, 2)
+DIM d_plus AS DATE = DATEADD("D", 1, d_at2, 2)
 Assert(DATEDIFF("D", d_at2, d_plus) = 1, "DATEADD with tz returns +1 day")
 
 Header("Group C: DATE.UTC / DATE.PARTS")
 
 ' DATE.UTC builds an instant from UTC components.
-DIM d_nye = DATE.UTC(2025, 1, 1, 0, 0, 0)
+DIM d_nye AS DATE = DATE.UTC(2025, 1, 1, 0, 0, 0)
 Assert(FORMAT_DATE$(d_nye, "%Y-%m-%d %H:%M", 0) = "2025-01-01 00:00", _
        "DATE.UTC 3-arg returns UTC midnight")
 
-DIM d_noon = DATE.UTC(2025, 6, 15, 12, 30, 45)
+DIM d_noon AS DATE = DATE.UTC(2025, 6, 15, 12, 30, 45)
 Assert(FORMAT_DATE$(d_noon, "%Y-%m-%d %H:%M:%S", 0) = "2025-06-15 12:30:45", _
        "DATE.UTC 6-arg full components")
 
 ' DATE.PARTS(date, tz) returns a map of components.
-DIM dp = DATE.PARTS(d_noon, 0)
+DIM dp AS MAP = DATE.PARTS(d_noon, 0)
 Assert(dp{"year"}   = 2025, "DATE.PARTS year")
 Assert(dp{"month"}  = 6,    "DATE.PARTS month")
 Assert(dp{"day"}    = 15,   "DATE.PARTS day")
@@ -2071,11 +2071,11 @@ Header("UDT INIT / DISPOSE")
 TYPE T_LifecyclePoint
     X AS INTEGER
     Y AS INTEGER
-    SUB INIT(x, y)
+    SUB INIT(x AS DOUBLE, y AS DOUBLE)
         THIS.X = x
         THIS.Y = y
     ENDSUB
-    FUNC SUM()
+    FUNC SUM() AS DOUBLE
         RETURN THIS.X + THIS.Y
     ENDFUNC
 ENDTYPE
@@ -2090,10 +2090,10 @@ LET lc_p0 = lc_pts[0] : Assert(lc_p0.SUM() = 11, "vec INIT slot 0 (10+1)")
 LET lc_p2 = lc_pts[2] : Assert(lc_p2.SUM() = 33, "vec INIT slot 2 (30+3)")
 
 ' DISPOSE on scope exit increments a global counter - proves it ran.
-DIM lc_disp_count = 0
+DIM lc_disp_count AS INTEGER = 0
 TYPE T_LifecycleResource
     Tag AS INTEGER
-    SUB INIT(t)
+    SUB INIT(t AS DOUBLE)
         THIS.Tag = t
     ENDSUB
     SUB DISPOSE()
@@ -2114,17 +2114,17 @@ Assert(lc_disp_count = 2, "DISPOSE fires for both locals on SUB return")
 ' ══════════════════════════════════════════════════════════════════
 Header("FUNC array param tag inference")
 
-FUNC fap_sum_via_matmul(xs)
+FUNC fap_sum_via_matmul(xs AS ARRAY) AS DOUBLE
     LET col = RESHAPE(xs, [LEN(xs), 1])
     LET ones_row = RESHAPE(ONES(LEN(xs)), [1, LEN(xs)])
     RETURN FLATTEN(MATMUL(ones_row, col))[0]
 ENDFUNC
 
-FUNC fap_apply_shift(xs, n)
+FUNC fap_apply_shift(xs AS ARRAY, n AS DOUBLE) AS ARRAY
     RETURN SHIFT(xs, n)
 ENDFUNC
 
-DIM fap_nums = [3, 4, 5, 6, 7]
+DIM fap_nums AS ARRAY = [3, 4, 5, 6, 7]
 Assert(fap_sum_via_matmul(fap_nums) = 25, "FUNC param: MATMUL+RESHAPE")
 
 LET fap_shifted = fap_apply_shift(fap_nums, 2)
@@ -2134,54 +2134,54 @@ Assert(fap_shifted[3] = 4,          "FUNC returning SHIFT slid value")
 
 ' Subset-Sum APL pipeline - full circle: OUTER + BAND + MATMUL + ANY,
 ' all inside a FUNC, on an array parameter.
-FUNC fap_subset_sum(xs, t)
+FUNC fap_subset_sum(xs AS ARRAY, t AS DOUBLE) AS BOOLEAN
     LET nn = LEN(xs)
     LET Bits = OUTER(IOTA(2 ^ nn, 0), IOTA(nn, 0), "SHR") BAND 1
     LET Sums = FLATTEN(MATMUL(Bits, RESHAPE(xs, [nn, 1])))
     RETURN ANY(Sums = t)
 ENDFUNC
-DIM fap_demo = [3, 34, 4, 12, 5, 2]
+DIM fap_demo AS ARRAY = [3, 34, 4, 12, 5, 2]
 Assert(fap_subset_sum(fap_demo, 9) = TRUE,   "APL subset-sum target=9 (4+5)")
 Assert(fap_subset_sum(fap_demo, 11) = TRUE,  "APL subset-sum target=11 (4+5+2)")
 Assert(fap_subset_sum(fap_demo, 13) = FALSE, "APL subset-sum target=13 (none)")
 
 ' ── MVINS - insert a row/column into a matrix (begin / middle / end) ──
-DIM mvi = [[1, 2, 3], [4, 5, 6]]                ' 2 rows x 3 cols
+DIM mvi AS ARRAY = [[1, 2, 3], [4, 5, 6]]                ' 2 rows x 3 cols
 
 ' COLUMN (dim 1) - append (idx = col count) with a computed vector
-DIM mvi_ce = MVINS(mvi, 1, 3, [7, 8])
+DIM mvi_ce AS ARRAY = MVINS(mvi, 1, 3, [7, 8])
 Assert(LEN(mvi_ce[0]) = 4, "MVINS col append: width grew to 4")
 Assert(mvi_ce[0][3] = 7, "MVINS col append: row0 new cell")
 Assert(mvi_ce[1][3] = 8, "MVINS col append: row1 new cell")
 Assert(mvi_ce[0][2] = 3, "MVINS col append: old cells intact")
 ' COLUMN at the beginning (idx 0) - scalar broadcast
-DIM mvi_cb = MVINS(mvi, 1, 0, 0)
+DIM mvi_cb AS ARRAY = MVINS(mvi, 1, 0, 0)
 Assert(mvi_cb[0][0] = 0, "MVINS col@0 scalar: row0 leading 0")
 Assert(mvi_cb[1][0] = 0, "MVINS col@0 scalar: row1 leading 0")
 Assert(mvi_cb[0][1] = 1, "MVINS col@0: original shifted right")
 ' COLUMN in the middle (idx 1) - computed vector
-DIM mvi_cm = MVINS(mvi, 1, 1, [9, 99])
+DIM mvi_cm AS ARRAY = MVINS(mvi, 1, 1, [9, 99])
 Assert(mvi_cm[0][1] = 9, "MVINS col@1 middle: row0")
 Assert(mvi_cm[1][1] = 99, "MVINS col@1 middle: row1")
 Assert(mvi_cm[0][2] = 2, "MVINS col@1: element after insert")
 
 ' ROW (dim 0) - append, beginning, middle
-DIM mvi_re = MVINS(mvi, 0, 2, [7, 8, 9])
+DIM mvi_re AS ARRAY = MVINS(mvi, 0, 2, [7, 8, 9])
 Assert(LEN(mvi_re) = 3, "MVINS row append: 3 rows")
 Assert(mvi_re[2][0] = 7, "MVINS row append: new row [0]")
 Assert(mvi_re[2][2] = 9, "MVINS row append: new row [2]")
-DIM mvi_rb = MVINS(mvi, 0, 0, -1)              ' scalar broadcast row at top
+DIM mvi_rb AS ARRAY = MVINS(mvi, 0, 0, -1)              ' scalar broadcast row at top
 Assert(LEN(mvi_rb) = 3, "MVINS row@0: 3 rows")
 Assert(mvi_rb[0][0] = -1, "MVINS row@0 scalar: [0][0]")
 Assert(mvi_rb[0][2] = -1, "MVINS row@0 scalar: [0][2]")
 Assert(mvi_rb[1][0] = 1, "MVINS row@0: original shifted down")
-DIM mvi_rm = MVINS(mvi, 0, 1, [10, 11, 12])
+DIM mvi_rm AS ARRAY = MVINS(mvi, 0, 1, [10, 11, 12])
 Assert(mvi_rm[1][0] = 10, "MVINS row@1 middle: [1][0]")
 Assert(mvi_rm[1][2] = 12, "MVINS row@1 middle: [1][2]")
 Assert(mvi_rm[2][0] = 4, "MVINS row@1: original row pushed down")
 
 ' index past the end clamps to an append
-DIM mvi_clamp = MVINS(mvi, 1, 99, 5)
+DIM mvi_clamp AS ARRAY = MVINS(mvi, 1, 99, 5)
 Assert(LEN(mvi_clamp[0]) = 4, "MVINS col idx>count clamps: width 4")
 Assert(mvi_clamp[0][3] = 5, "MVINS col idx>count clamps: appended value")
 
@@ -2193,13 +2193,13 @@ Assert(mvi[0][0] = 1, "MVINS non-mutating: source values intact")
 ' string-cell matrices (interp only - the native VM bridge marshals nested
 ' string cells back as 0; numeric matrices above cover the native path)
 IF NOT OS.FEATURE("NATIVEC") THEN
-    DIM mvs = [["a", "b"], ["c", "d"]]
-    DIM mvs2 = MVINS(mvs, 1, 2, ["x", "y"])     ' append string column
+    DIM mvs AS ARRAY = [["a", "b"], ["c", "d"]]
+    DIM mvs2 AS ARRAY = MVINS(mvs, 1, 2, ["x", "y"])     ' append string column
     DIM mvs2_a AS STRING = mvs2[0][2]
     DIM mvs2_c AS STRING = mvs2[0][0]
     Assert(mvs2_a = "x", "MVINS string col append: new cell")
     Assert(mvs2_c = "a", "MVINS string col: original intact")
-    DIM mvs3 = MVINS(mvs, 1, 0, "Z")            ' scalar-string broadcast @0
+    DIM mvs3 AS ARRAY = MVINS(mvs, 1, 0, "Z")            ' scalar-string broadcast @0
     DIM mvs3_0 AS STRING = mvs3[1][0]
     Assert(mvs3_0 = "Z", "MVINS scalar-string broadcast")
 ENDIF
@@ -2236,15 +2236,15 @@ Assert(tly[2][1] = 3, "TALLY count 2")
 ' A typed scalar receiving a numeric array element must coerce, not bit-pun.
 ' (A bare untyped `DIM bd_x` is now a STRICT compile error under -c; the typed
 ' slot exercises the FPToSI coercion that the bit-pun bug used to skip.)
-DIM bd_arr = [10, 20, 30]
+DIM bd_arr AS ARRAY = [10, 20, 30]
 DIM bd_x AS DOUBLE
 bd_x = bd_arr[1]
 Assert(bd_x = 20, "typed scalar <- array element coerces (no bit-pun)")
 
 ' A side-effecting arg inside a scalar builtin must be evaluated exactly once.
 ' (Native used to codegen the arg twice - CINT(f()) ran f twice.)
-EXPORT DIM ce_calls = 0
-FUNC ce_bump(ce_n AS INTEGER)
+EXPORT DIM ce_calls AS INTEGER = 0
+FUNC ce_bump(ce_n AS INTEGER) AS DOUBLE
     ce_calls = ce_calls + 1
     RETURN ce_n * 2
 ENDFUNC
@@ -2261,7 +2261,7 @@ Assert(ce_calls = 2, "MAX over distinct calls evaluates each once")
 ' Broader single-eval coverage across the builtin dispatch paths (audit
 ' 2026-06-10): array-consuming, vectorized (native_vec), string, and a HOF
 ' array arg must each evaluate a side-effecting argument exactly once.
-FUNC ce_arr()
+FUNC ce_arr() AS ARRAY
     ce_calls = ce_calls + 1
     RETURN [3.0, 1.0, 2.0]
 ENDFUNC
@@ -2269,7 +2269,7 @@ FUNC ce_str$()
     ce_calls = ce_calls + 1
     RETURN "hello"
 ENDFUNC
-FUNC ce_dbl(ce_x AS DOUBLE)
+FUNC ce_dbl(ce_x AS DOUBLE) AS DOUBLE
     RETURN ce_x * 2.0
 ENDFUNC
 ce_calls = 0
@@ -2336,13 +2336,13 @@ Assert(scn_m[3] = 24, "SCAN product prefix [3]")
 ' missing from every DIM-inference list, so `DIM x = NORMALIZE(a)` typed the
 ' slot scalar and the array collapsed natively. The four inference paths now
 ' union the bridge set, so a bridge array returner is array-typed everywhere.
-DIM nrm = NORMALIZE([2.0, 0.0, 4.0])
+DIM nrm AS ARRAY = NORMALIZE([2.0, 0.0, 4.0])
 Assert(LEN(nrm) = 3, "NORMALIZE bare-DIM length")
 Assert(nrm[0] = 0.5, "NORMALIZE bare-DIM [0]")
 Assert(nrm[1] = 0, "NORMALIZE bare-DIM [1]")
 Assert(nrm[2] = 1, "NORMALIZE bare-DIM [2]")
 ' Bare-DIM SCAN exercises the inference path (the asserts above use AS ARRAY).
-DIM scn_b = SCAN("+", [1.0, 2.0, 3.0, 4.0])
+DIM scn_b AS ARRAY = SCAN("+", [1.0, 2.0, 3.0, 4.0])
 Assert(LEN(scn_b) = 4, "SCAN bare-DIM length")
 Assert(scn_b[3] = 10, "SCAN bare-DIM [3]")
 
@@ -2355,7 +2355,7 @@ Header("Audit fixes: nested-cell ops / string ordering / mixed arrays")
 
 ' C3: a nested-index cell is RUNTIME-tagged; power (^) and unary minus must
 ' materialise it to f64 first (were yielding 0 / a negated bit pattern).
-DIM gnest = [[2.0, 3.0], [4.0, 5.0]]
+DIM gnest AS ARRAY = [[2.0, 3.0], [4.0, 5.0]]
 Assert(gnest[0][1] ^ 2 = 9, "power on nested-index cell")
 Assert(-gnest[0][1] = -3, "unary minus on nested-index cell")
 Assert(gnest[1][0] ^ 2 = 16, "power on nested-index cell [1][0]")
@@ -2369,42 +2369,42 @@ Assert(("zebra" > "apple") = TRUE, "string > greater")
 
 ' C6a: string-array element-wise compare/concat must not segfault (string
 ' arrays carry the nested-ptr flag bit) and must match the interpreter.
-DIM sne = ["a", "b", "c"] <> ["a", "x", "c"]
+DIM sne AS ARRAY = ["a", "b", "c"] <> ["a", "x", "c"]
 Assert(sne[0] = 0, "string-array <> [0]")
 Assert(sne[1] = 1, "string-array <> [1]")
 Assert(sne[2] = 0, "string-array <> [2]")
-DIM sgt = ["b", "b"] > ["a", "c"]
+DIM sgt AS ARRAY = ["b", "b"] > ["a", "c"]
 Assert(sgt[0] = 1, "string-array > [0]")
 Assert(sgt[1] = 0, "string-array > [1]")
-DIM scat = ["a", "b"] + ["c", "d"]
+DIM scat AS ARRAY = ["a", "b"] + ["c", "d"]
 Assert(LEN(scat) = 2, "string-array concat length")
 Assert(scat[0] = "ac", "string-array concat [0]")
 Assert(scat[1] = "bd", "string-array concat [1]")
 
 ' C6c: jdb_frmv must not overflow its fixed buffer on a large array.
-DIM bigstr = FRMV$(IOTA(3000))
+DIM bigstr AS STRING = FRMV$(IOTA(3000))
 Assert(LEN(bigstr) > 100, "FRMV$ large array no-overflow")
 
 ' C5a: a string-returning LAMBDA must not abort native compilation (the body
 ' is a pointer; it is punned into the f64 funcref-return slot). SELECT flags
 ' the result as a string array so the cells read back as strings.
-DIM selstr = SELECT(LAMBDA x -> STR$(x), [1.0, 2.0, 3.0])
+DIM selstr AS ARRAY = SELECT(LAMBDA x -> STR$(x), [1.0, 2.0, 3.0])
 Assert(LEN(selstr) = 3, "SELECT lambda->string length")
 Assert(selstr[0] = "1", "SELECT lambda->string [0]")
 Assert(selstr[2] = "3", "SELECT lambda->string [2]")
 
 ' C5b: REDUCE with an explicit numeric accumulator (3-arg form). The init is
 ' evaluated once and coerced; non-numeric inits no longer abort the compile.
-DIM redsum = REDUCE(LAMBDA a, b -> a + b, [1.0, 2.0, 3.0], 100.0)
+DIM redsum AS DOUBLE = REDUCE(LAMBDA a, b -> a + b, [1.0, 2.0, 3.0], 100.0)
 Assert(redsum = 106, "REDUCE with numeric init")
 
 ' C9c: a funcref-literal passed to an inferred-FUNCREF user param builds a
 ' wrapper matching the target's REAL arity (was hardcoded to 1, so a 2-arg
 ' target was miscalled).
-FUNC c9_add(c9x, c9y)
+FUNC c9_add(c9x AS DOUBLE, c9y AS DOUBLE) AS DOUBLE
   RETURN c9x + c9y
 ENDFUNC
-FUNC c9_apply2(c9fn, c9p, c9q)
+FUNC c9_apply2(c9fn AS VARIANT, c9p AS DOUBLE, c9q AS DOUBLE) AS DOUBLE
   RETURN c9fn(c9p, c9q)
 ENDFUNC
 Assert(c9_apply2(c9_add@, 3.0, 4.0) = 7, "funcref-literal 2-arg wrapper arity")
@@ -2427,20 +2427,20 @@ Assert(c9m{"zzz"} + 5 = 5, "map miss still coerces to 0 in arithmetic")
 ' dereferencing the array pointer as a map). The value differs from the
 ' interpreter (which coerces the key to index 0), so only no-crash is checked.
 ' UDT brace-field access (v{"X"}) above is unaffected by the guard.
-DIM c8arr = [10.0, 20.0, 30.0]
-DIM c8dummy = c8arr{"zz"}
+DIM c8arr AS ARRAY = [10.0, 20.0, 30.0]
+DIM c8dummy AS VARIANT = c8arr{"zz"}
 Assert(LEN(c8arr) = 3, "string-key on genuine array compiled+ran (no crash)")
 
 ' C6b: a statically-mixed array literal and APPEND(strArr, numeric) both yield
 ' a mixed array that reads back PER-CELL (string head, numeric tail). Was a
 ' crash: the result was tagged a pure string array and the numeric cell read
 ' as a pointer. Now stored tagged / marked mixed so arr[i] dispatches per cell.
-DIM c6lit = [1.0, "two", 3.0]
+DIM c6lit AS ARRAY = [1.0, "two", 3.0]
 DIM c6ls AS STRING = c6lit[1]
 Assert(c6ls = "two", "mixed literal string cell")
 DIM c6ld AS DOUBLE = c6lit[2]
 Assert(c6ld = 3, "mixed literal numeric cell")
-DIM c6mix = APPEND(["a", "b"], 9.0)
+DIM c6mix AS ARRAY = APPEND(["a", "b"], 9.0)
 Assert(LEN(c6mix) = 3, "mixed APPEND length")
 DIM c6s AS STRING = c6mix[0]
 Assert(c6s = "a", "mixed APPEND string head")
@@ -2450,9 +2450,9 @@ Assert(c6d = 9, "mixed APPEND numeric tail")
 ' C5c: AGG with a string-producing reducer (JOIN) tags the reduced row cell STR,
 ' not F64, so r[group][1] reads back as the joined string. Numeric reducers
 ' (SUM/MEAN/...) are unchanged - the reducer's return type is passed to jdb_agg_fn.
-DIM c5ck = ["a", "a", "b"]
-DIM c5cv = ["x", "y", "z"]
-DIM c5cr = AGG(c5ck, c5cv, LAMBDA g -> JOIN(g, ","))
+DIM c5ck AS ARRAY = ["a", "a", "b"]
+DIM c5cv AS ARRAY = ["x", "y", "z"]
+DIM c5cr AS ARRAY = AGG(c5ck, c5cv, LAMBDA g -> JOIN(g, ","))
 DIM c5cs AS STRING = c5cr[0][1]
 Assert(c5cs = "x,y", "AGG string reducer (JOIN) concatenates per group")
 
@@ -2460,7 +2460,7 @@ Assert(c5cs = "x,y", "AGG string reducer (JOIN) concatenates per group")
 ' JSON-RPC dispatch pattern) generated an i64 icmp against the string CASE
 ' constant -> invalid IR. The switch value is now coerced to a char* for
 ' string CASE labels. (Found compiling mcp/server.jdb native.)
-FUNC sw_pick(sw_m)
+FUNC sw_pick(sw_m AS MAP) AS INTEGER
   DIM sw_k AS STRING = sw_m{"k"}
   SWITCH sw_k
     CASE "alpha"
@@ -2478,7 +2478,7 @@ Assert(sw_pick(sw_map) = 2, "SWITCH on a map-read (RUNTIME) string value")
 ' `intvar = intparam` tripped the STRICT DOUBLE->INTEGER check and forced CINT()
 ' everywhere). Found making space_shooter.jdb native. Pass integer args - native
 ' truncates a fractional arg to an INTEGER param (strict), interp stays loose.
-FUNC pi_add(pa AS INTEGER, pb AS INTEGER)
+FUNC pi_add(pa AS INTEGER, pb AS INTEGER) AS DOUBLE
   RETURN pa + pb
 ENDFUNC
 DIM pi_g AS INTEGER = 0
@@ -2516,8 +2516,8 @@ Assert(dw_r[0] = 5,   "DROP_WHILE native remainder")
 ' Regression for param-shadowing-globals: a top-level DIM with the same
 ' name as a SUB parameter must NOT poison the parameter's tag.
 ' (Was breaking TEST_INNER.ADD_THING via TEST_OUTER.ADD_VIA_OUTER.)
-DIM fap_shadow_v = [1, 2, 3, 4, 5]   ' top-level v is an array
-SUB fap_shadow_set(v, target)
+DIM fap_shadow_v AS ARRAY = [1, 2, 3, 4, 5]   ' top-level v is an array
+SUB fap_shadow_set(v AS DOUBLE, target AS DOUBLE)
     ' here `v` is a scalar param, NOT the global array
     fap_nums[0] = v + target
 ENDSUB
@@ -2547,7 +2547,7 @@ Assert(nsa_lits[0] = "alpha", "literal string array subscript [0]")
 Assert(nsa_lits[2] = "gamma", "literal string array subscript [2]")
 
 ' Already-tracked: SPLIT.
-DIM nsa_parts = SPLIT("a,b,c,d", ",")
+DIM nsa_parts AS ARRAY = SPLIT("a,b,c,d", ",")
 Assert(nsa_parts[0] = "a", "SPLIT result subscript [0]")
 Assert(nsa_parts[3] = "d", "SPLIT result subscript [3]")
 
@@ -2556,7 +2556,7 @@ MKDIR "_nsa_tmp"
 TXTWRITER "_nsa_tmp/alpha.txt", "a"
 TXTWRITER "_nsa_tmp/bravo.txt", "b"
 TXTWRITER "_nsa_tmp/charlie.txt", "c"
-DIM nsa_names = FILE.LIST("_nsa_tmp/*", FALSE)
+DIM nsa_names AS ARRAY = FILE.LIST("_nsa_tmp/*", FALSE)
 Assert(LEN(nsa_names) = 3, "DIR$(FALSE) row count")
 DIM nsa_nm0 AS STRING = nsa_names[0]
 Assert(LEN(nsa_nm0) > 0, "DIR$(FALSE) [0] returns non-empty string")
@@ -2592,16 +2592,16 @@ RMDIR "_nsa_tmp"
 ' so we only smoke-test that it returns a value-shaped array. The real
 ' element-subscript test lives in tests/test_native_os_args.jdb which
 ' the build invokes with `-c` plus a known argv.
-DIM nsa_args = OS.ARGS()
+DIM nsa_args AS ARRAY = OS.ARGS()
 Assert(LEN(nsa_args) >= 0, "OS.ARGS callable, returns array")
 
 ' APPEND(string_arr_a, string_arr_b) - result var must be tagged as
 ' a string array so subscript reads decode the punned-f64 cells.
 ' Use DIM = subscript form (forces the INDEX path); PRINT'ing the
 ' whole array goes through a different stringifier today.
-DIM nsa_x = ["aa", "bb"]
-DIM nsa_y = ["cc", "dd"]
-DIM nsa_xy = APPEND(nsa_x, nsa_y)
+DIM nsa_x AS ARRAY = ["aa", "bb"]
+DIM nsa_y AS ARRAY = ["cc", "dd"]
+DIM nsa_xy AS ARRAY = APPEND(nsa_x, nsa_y)
 Assert(LEN(nsa_xy) = 4, "APPEND string-arr+string-arr length")
 DIM nsa_xy0 AS STRING = nsa_xy[0]
 DIM nsa_xy3 AS STRING = nsa_xy[3]
@@ -2610,14 +2610,14 @@ Assert(nsa_xy3 = "dd", "APPEND result [3] decodes as string")
 
 ' User FUNC returning a string-array - caller must see the strings.
 ' Without Phase 1 returns_string_array tracking this came back as f64.
-FUNC nsa_make_list()
+FUNC nsa_make_list() AS ARRAY
   DIM out AS ARRAY = []
   out = APPEND(out, ["alpha"])
   out = APPEND(out, ["bravo"])
   out = APPEND(out, ["charlie"])
   RETURN out
 ENDFUNC
-DIM nsa_made = nsa_make_list()
+DIM nsa_made AS ARRAY = nsa_make_list()
 Assert(LEN(nsa_made) = 3, "user-FUNC string-array return length")
 DIM nsa_m0 AS STRING = nsa_made[0]
 DIM nsa_m2 AS STRING = nsa_made[2]
@@ -2629,7 +2629,7 @@ Assert(nsa_m2 = "charlie", "user-FUNC result [2] decodes as string")
 ' array; before the 2026-06-07 codegen fix the appended string was punned
 ' to f64 and read back as ~6.95e-310. The scalar-string second arg must
 ' tag the result as a string array. Mixed scalar-var + literal too.
-DIM nsa_sv = []
+DIM nsa_sv AS ARRAY = []
 DIM nsa_one$ = "uno"
 nsa_sv = APPEND(nsa_sv, nsa_one$)
 nsa_sv = APPEND(nsa_sv, "dos")
@@ -2641,7 +2641,7 @@ Assert(nsa_sv1 = "dos", "APPEND scalar-strvar [1] decodes as string")
 
 ' jdtriage shape: a GLOBAL string array built inside a SUB by APPENDing a
 ' scalar string variable, then indexed at top level AND inside a FUNC.
-DIM nsa_glob = []
+DIM nsa_glob AS ARRAY = []
 SUB nsa_fill()
   DIM s$ = "first"
   nsa_glob = APPEND(nsa_glob, s$)
@@ -2675,7 +2675,7 @@ Header("DIM shadowing inside FUNC/SUB")
 ' --- 1. Recursive FUNC's loop var must not clobber the caller's. ---
 DIM shd_calls AS INTEGER = 0
 
-FUNC shd_walk(depth AS INTEGER)
+FUNC shd_walk(depth AS INTEGER) AS DOUBLE
   shd_calls = shd_calls + 1
   IF depth = 0 THEN RETURN 0
   DIM i AS INTEGER
@@ -2708,7 +2708,7 @@ Assert(shd_x = 5, "SUB-local DIM doesn't write to outer scope of same name")
 
 ' --- 3. FUNC param shadows outer var. ---
 DIM shd_v AS INTEGER = 7
-FUNC shd_get_v(shd_v AS INTEGER)
+FUNC shd_get_v(shd_v AS INTEGER) AS DOUBLE
   RETURN shd_v + 1
 ENDFUNC
 Assert(shd_get_v(40) = 41, "param uses caller's argument, not outer")
@@ -2717,7 +2717,7 @@ Assert(shd_v = 7, "outer untouched after FUNC call")
 ' --- 4. DIM AS STRING shadow + recursion (string-typed counterpart). ---
 DIM shd_msg AS STRING = "outer"
 
-FUNC shd_recurse_str(n AS INTEGER)
+FUNC shd_recurse_str(n AS INTEGER) AS INTEGER
   DIM shd_msg AS STRING
   shd_msg = "level-" + STR$(n)
   IF n > 0 THEN shd_recurse_str(n - 1)
@@ -2758,20 +2758,20 @@ Assert(shd_chain = 100, "top-level DIM survives both nested SUB DIMs")
 ' ══════════════════════════════════════════════════════════════════
 Header("Vector string equality + UNIQUE")
 
-DIM vse_xs = SPLIT("aa,bb,aa,cc,aa", ",")
+DIM vse_xs AS ARRAY = SPLIT("aa,bb,aa,cc,aa", ",")
 DIM vse_h AS STRING = "aa"
-DIM vse_mask = (vse_xs = vse_h)
+DIM vse_mask AS ARRAY = (vse_xs = vse_h)
 Assert(SUM(vse_mask) = 3, "(string_arr = scalar_str) counts text matches")
 Assert(LEN(vse_mask) = 5, "compare result has same length as input")
 
-DIM vse_neq = (vse_xs <> vse_h)
+DIM vse_neq AS ARRAY = (vse_xs <> vse_h)
 Assert(SUM(vse_neq) = 2, "(string_arr <> scalar_str) counts non-matches")
 
 ' UNIQUE must dedupe by content, not pointer identity. We force
 ' separate allocations via SPLIT pairs so identity-based dedupe
 ' would leave duplicates behind.
-DIM vse_a = SPLIT("alpha,beta,alpha,gamma,beta", ",")
-DIM vse_u = UNIQUE(vse_a)
+DIM vse_a AS ARRAY = SPLIT("alpha,beta,alpha,gamma,beta", ",")
+DIM vse_u AS ARRAY = UNIQUE(vse_a)
 Assert(LEN(vse_u) = 3, "UNIQUE on string-array dedupes by content")
 
 ' SHA256$ is the dupfinder pattern: each call allocates a fresh
@@ -2779,8 +2779,8 @@ Assert(LEN(vse_u) = 3, "UNIQUE on string-array dedupes by content")
 DIM vse_sa AS STRING = CODEC.SHA256$("hello")
 DIM vse_sb AS STRING = CODEC.SHA256$("hello")
 DIM vse_sc AS STRING = CODEC.SHA256$("world")
-DIM vse_hashes = [vse_sa, vse_sb, vse_sc]
-DIM vse_huniq = UNIQUE(vse_hashes)
+DIM vse_hashes AS ARRAY = [vse_sa, vse_sb, vse_sc]
+DIM vse_huniq AS ARRAY = UNIQUE(vse_hashes)
 Assert(LEN(vse_huniq) = 2, "UNIQUE on SHA256$ results dedupes by hash text")
 
 ' HMAC-SHA256 against RFC 4231. Case 2 is the ASCII pair, case 1 the
@@ -2805,7 +2805,7 @@ Header("String-array flag propagation through transformers")
 
 ' Producer: SPLIT. We've covered subscript via DIM = arr[i] earlier;
 ' here we focus on the "PRINT renders strings, not f64" angle.
-DIM tfp_xs = SPLIT("alpha,beta,gamma", ",")
+DIM tfp_xs AS ARRAY = SPLIT("alpha,beta,gamma", ",")
 DIM tfp_x0 AS STRING = tfp_xs[0]
 DIM tfp_x2 AS STRING = tfp_xs[2]
 Assert(tfp_x0 = "alpha", "SPLIT [0] decodes as string")
@@ -2814,21 +2814,21 @@ Assert(tfp_x2 = "gamma", "SPLIT [2] decodes as string")
 ' REVERSE preserves string elements. Also verifies the runtime flag
 ' rather than just the codegen tracking - we read tfp_rev[0] back as
 ' a STRING and check the literal value.
-DIM tfp_rev = REVERSE(tfp_xs)
+DIM tfp_rev AS ARRAY = REVERSE(tfp_xs)
 DIM tfp_r0 AS STRING = tfp_rev[0]
 Assert(tfp_r0 = "gamma", "REVERSE preserves string elements")
 
 ' TAKE / DROP preserve string elements.
-DIM tfp_tk = TAKE(2, tfp_xs)
+DIM tfp_tk AS ARRAY = TAKE(2, tfp_xs)
 DIM tfp_tk0 AS STRING = tfp_tk[0]
 Assert(tfp_tk0 = "alpha", "TAKE preserves string elements")
-DIM tfp_dr = DROP(1, tfp_xs)
+DIM tfp_dr AS ARRAY = DROP(1, tfp_xs)
 DIM tfp_dr0 AS STRING = tfp_dr[0]
 Assert(tfp_dr0 = "beta", "DROP preserves string elements")
 
 ' APPEND(string_arr, [scalar_string]) - single-value path. Must keep
 ' the existing string-array tag on the LHS.
-DIM tfp_ext = APPEND(tfp_xs, ["delta"])
+DIM tfp_ext AS ARRAY = APPEND(tfp_xs, ["delta"])
 Assert(LEN(tfp_ext) = 4, "APPEND single string to string-array length")
 DIM tfp_e3 AS STRING = tfp_ext[3]
 Assert(tfp_e3 = "delta", "APPEND single string [last] decodes correctly")
@@ -2837,7 +2837,7 @@ Assert(tfp_e0 = "alpha", "APPEND single string preserves head")
 
 ' Cross-transformer: REVERSE then APPEND then UNIQUE - the result
 ' must still decode as strings end-to-end.
-DIM tfp_chain = UNIQUE(APPEND(REVERSE(tfp_xs), ["alpha"]))
+DIM tfp_chain AS ARRAY = UNIQUE(APPEND(REVERSE(tfp_xs), ["alpha"]))
 Assert(LEN(tfp_chain) = 3, "REVERSE + APPEND + UNIQUE chain dedupes correctly")
 DIM tfp_c0 AS STRING = tfp_chain[0]
 DIM tfp_c2 AS STRING = tfp_chain[2]
@@ -2846,8 +2846,8 @@ Assert(tfp_c2 = "alpha", "transform chain preserves last element")
 
 ' STR$(numeric_arr) produces a string-array - read elements back and
 ' verify they're strings, not the f64 cells.
-DIM tfp_nums = [10, 20, 30]
-DIM tfp_strs = STR$(tfp_nums)
+DIM tfp_nums AS ARRAY = [10, 20, 30]
+DIM tfp_strs AS ARRAY = STR$(tfp_nums)
 Assert(LEN(tfp_strs) = 3, "STR$(arr) length")
 DIM tfp_s0 AS STRING = tfp_strs[0]
 Assert(LEN(tfp_s0) > 0, "STR$(arr) [0] is a non-empty string")
@@ -2886,7 +2886,7 @@ Assert(FORMAT$("{:.2f} {}", fmt_p{"f"}, fmt_p{"s"}) = "12.50 hi", _
        "FORMAT$ multi-arg mixed VM_HANDLE numeric+string")
 
 ' --- Array-element extraction (numeric tag, indexed) ----------------
-DIM fmt_arr = [1, 2.5, 3]
+DIM fmt_arr AS ARRAY = [1, 2.5, 3]
 Assert(FORMAT$("{:.2f}", fmt_arr[1]) = "2.50", "FORMAT$ on arr[i] f64")
 Assert(FORMAT$("{:.2f}", fmt_arr[0]) = "1.00", "FORMAT$ on arr[i] i64-in-f64-arr")
 
@@ -2896,7 +2896,7 @@ Assert(FORMAT$("{} {} {}", 1, 2.5, "x")  = "1 2.5 x",  "FORMAT$ multi-arg i64 + 
 Assert(FORMAT$("{:.2f} x {:.2f}", fmt_p{"f"}, fmt_p{"i"}) = "12.50 x 7.00", _
        "FORMAT$ multi-arg both VM_HANDLE")
 
-DIM fmt_b = TRUE
+DIM fmt_b AS BOOLEAN = TRUE
 DIM fmt_arr AS ARRAY = [1, 2, 3]
 DIM fmt_m AS MAP = { "k": 1 }
 Assert(FORMAT$("{}", fmt_b)   = "TRUE",       "FORMAT$ BOOL via {}")
@@ -2937,7 +2937,7 @@ Assert(st_counter() = 2, "STATIC int: second call returns 2")
 Assert(st_counter() = 3, "STATIC int: third call returns 3")
 
 ' --- Init runs exactly once - observable via global side-effect ----
-DIM st_init_runs = 0
+DIM st_init_runs AS INTEGER = 0
 
 FUNC st_bump_init() AS INTEGER
     st_init_runs = st_init_runs + 1
@@ -2949,11 +2949,11 @@ FUNC st_counted_init() AS INTEGER
     RETURN dummy
 ENDFUNC
 
-DIM st_d1 = st_counted_init()
-DIM st_d2 = st_counted_init()
-DIM st_d3 = st_counted_init()
-DIM st_d4 = st_counted_init()
-DIM st_d5 = st_counted_init()
+DIM st_d1 AS DOUBLE = st_counted_init()
+DIM st_d2 AS DOUBLE = st_counted_init()
+DIM st_d3 AS DOUBLE = st_counted_init()
+DIM st_d4 AS DOUBLE = st_counted_init()
+DIM st_d5 AS DOUBLE = st_counted_init()
 Assert(st_init_runs = 1, "STATIC initializer evaluated exactly once across N calls")
 Assert(st_d1 = 0 AND st_d5 = 0, "STATIC initializer return value is the slot value")
 
@@ -2966,9 +2966,9 @@ FUNC st_running_avg(x AS DOUBLE) AS DOUBLE
     RETURN total / count
 ENDFUNC
 
-DIM st_avg1 = st_running_avg(10.0)
-DIM st_avg2 = st_running_avg(20.0)
-DIM st_avg3 = st_running_avg(30.0)
+DIM st_avg1 AS DOUBLE = st_running_avg(10.0)
+DIM st_avg2 AS DOUBLE = st_running_avg(20.0)
+DIM st_avg3 AS DOUBLE = st_running_avg(30.0)
 Assert(st_avg1 = 10.0, "STATIC double: avg of [10] = 10")
 Assert(st_avg2 = 15.0, "STATIC double: avg of [10,20] = 15")
 Assert(st_avg3 = 20.0, "STATIC double: avg of [10,20,30] = 20")
@@ -3011,7 +3011,7 @@ Assert(st_log("b") = 2, "STATIC array: second event")
 Assert(st_log("c") = 3, "STATIC array: third event")
 
 ' --- SUB with STATIC (no return) -----------------------------------
-DIM st_visible_bumps = 0
+DIM st_visible_bumps AS DOUBLE = 0
 
 SUB st_bump_observed()
     STATIC DIM bumps AS INTEGER = 0
@@ -3030,7 +3030,7 @@ FUNC st_rec(depth AS INTEGER) AS INTEGER
     STATIC DIM hits AS INTEGER = 0
     hits = hits + 1
     IF depth > 0 THEN
-        DIM unused = st_rec(depth - 1)
+        DIM unused AS DOUBLE = st_rec(depth - 1)
     ENDIF
     RETURN hits
 ENDFUNC
@@ -3038,9 +3038,9 @@ ENDFUNC
 ' First call with depth 4 -> 5 invocations total (4,3,2,1,0); the
 ' returned value is the value AFTER the deepest tail bumps it, then
 ' unwinds back to the top frame's RETURN - i.e. the final hit count.
-DIM st_rec_first = st_rec(4)
+DIM st_rec_first AS DOUBLE = st_rec(4)
 Assert(st_rec_first = 5, "STATIC + recursion: 5 invocations bump shared slot")
-DIM st_rec_second = st_rec(0)
+DIM st_rec_second AS DOUBLE = st_rec(0)
 Assert(st_rec_second = 6, "STATIC + recursion: subsequent shallow call still sees state")
 
 ' --- Multiple STATICs in same function -----------------------------
@@ -3117,8 +3117,8 @@ STATIC_TEST_MOD.mod_bump
 Assert(STATIC_TEST_MOD.mod_bumps_via_recall() = 1, "Cross-module STATIC SUB+FUNC compile clean")
 
 ' Cross-module recursion with STATIC
-DIM mod_rec_first = STATIC_TEST_MOD.mod_rec(2)
-DIM mod_rec_second = STATIC_TEST_MOD.mod_rec(0)
+DIM mod_rec_first AS DOUBLE = STATIC_TEST_MOD.mod_rec(2)
+DIM mod_rec_second AS DOUBLE = STATIC_TEST_MOD.mod_rec(0)
 Assert(mod_rec_first = 3, "Cross-module STATIC + recursion: depth 2 = 3 hits")
 Assert(mod_rec_second = 4, "Cross-module STATIC + recursion: shallow call sees state")
 
@@ -3154,7 +3154,7 @@ Assert(dyn_arr[2] = "anna@example.com", "AS DYNAMIC: string element[2] survives"
 FUNC dyn_first$(arr AS DYNAMIC)
     RETURN arr[0]
 ENDFUNC
-FUNC dyn_second(arr AS DYNAMIC)
+FUNC dyn_second(arr AS DYNAMIC) AS DOUBLE
     RETURN arr[1]
 ENDFUNC
 Assert(dyn_first$([dyn_meta{"name"}, dyn_meta{"age"}]) = "Anna", _
@@ -3163,7 +3163,7 @@ Assert(dyn_second([dyn_meta{"name"}, dyn_meta{"age"}]) = 42, _
     "AS DYNAMIC param: read int from cross-FUNC tagged array")
 
 ' --- 3. mxFmt$ pattern: SQL-format with mixed array of map-fields ---
-FUNC dyn_q$(v)
+FUNC dyn_q$(v AS VARIANT)
     IF TYPEOF(v) = "STRING" THEN RETURN "'" + v + "'"
     RETURN STR$(v)
 ENDFUNC
@@ -3198,8 +3198,8 @@ Header("DIM AS MAP/ARRAY fresh instance")
 DIM dim_state AS MAP
 dim_state{"items"} = []
 
-SUB dim_add(num)
-    DIM arr = dim_state{"items"}
+SUB dim_add(num AS DOUBLE)
+    DIM arr AS ARRAY = dim_state{"items"}
     DIM p AS MAP
     p{"pos"}  = num
     p{"name"} = "item " + STR$(num)
@@ -3209,7 +3209,7 @@ ENDSUB
 
 dim_add(10)
 dim_add(20)
-DIM dim_items = dim_state{"items"}
+DIM dim_items AS ARRAY = dim_state{"items"}
 Assert(LEN(dim_items) = 2, "DIM AS MAP fresh: array has 2 distinct entries")
 Assert(dim_items[0]{"pos"} = 10, "DIM AS MAP fresh: entry[0].pos = 10 (not aliased to 20)")
 Assert(dim_items[1]{"pos"} = 20, "DIM AS MAP fresh: entry[1].pos = 20")
@@ -3219,8 +3219,8 @@ Assert(dim_items[1]{"name"} = "item 20", "DIM AS MAP fresh: entry[1].name preser
 ' --- DIM AS ARRAY also gets a fresh instance per call ---
 DIM dim_outer AS MAP
 dim_outer{"rows"} = []
-SUB dim_add_row(n)
-    DIM o = dim_outer{"rows"}
+SUB dim_add_row(n AS DOUBLE)
+    DIM o AS ARRAY = dim_outer{"rows"}
     DIM r AS ARRAY = [n, n+1, n+2]
     PUSH o, r
     dim_outer{"rows"} = o
@@ -3244,7 +3244,7 @@ rt_state{"items"} = []
 
 ' Seed the map's array via a SUB-local round-trip.
 SUB rt_seed()
-    DIM rt_inner = rt_state{"items"}
+    DIM rt_inner AS ARRAY = rt_state{"items"}
     DIM rt_p_init AS MAP
     rt_p_init{"pos"}  = 1
     rt_p_init{"name"} = "x"
@@ -3255,8 +3255,8 @@ ENDSUB
 rt_seed()
 
 ' Round-trip: read p from RUNTIME array, mutate, write back.
-DIM rt_arr = rt_state{"items"}
-DIM p = rt_arr[0]
+DIM rt_arr AS ARRAY = rt_state{"items"}
+DIM p AS MAP = rt_arr[0]
 p{"pos"}  = 99            ' int assign on RUNTIME-tagged var
 p{"name"} = "edited"      ' string assign
 p{"prc"}  = 12.5          ' double assign
@@ -3264,7 +3264,7 @@ rt_arr[0] = p
 rt_state{"items"} = rt_arr
 
 ' Re-read and verify each field actually got persisted
-DIM rt_check = rt_state{"items"}[0]
+DIM rt_check AS MAP = rt_state{"items"}[0]
 Assert(rt_check{"pos"}  = 99,       "RUNTIME map-set: int field persists")
 Assert(rt_check{"name"} = "edited", "RUNTIME map-set: string field persists")
 Assert(rt_check{"prc"}  = 12.5,     "RUNTIME map-set: double field persists")
@@ -3274,7 +3274,7 @@ DIM rt_call_count AS INTEGER = 0
 SUB rt_inc_count()
     rt_call_count = rt_call_count + 1
 ENDSUB
-DIM rt_p2 = rt_state{"items"}[0]
+DIM rt_p2 AS MAP = rt_state{"items"}[0]
 rt_inc_count()
 rt_p2{"name"} = "after-call"
 Assert(rt_call_count = 1, "RUNTIME map-set: code around p{} = ... runs (statement not elided)")
@@ -3326,11 +3326,11 @@ Assert(FORMAT$("{:#x}",  255)       = "0xff",     "FORMAT$ hex with hash flag")
 ' ══════════════════════════════════════════════════════════════════
 Header("Nested strings + string ops + AS ARRAY/MAP")
 
-DIM grid = [["a", "b"], ["c", "d"]]
+DIM grid AS ARRAY = [["a", "b"], ["c", "d"]]
 Assert(grid[0][1] = "b", "nested string cell read grid[0][1]")
 Assert(grid[1][0] = "c", "nested string cell read grid[1][0]")
 
-DIM mixrow = [[1, "two"], [3, "four"]]
+DIM mixrow AS ARRAY = [[1, "two"], [3, "four"]]
 Assert(mixrow[1][1] = "four", "nested mixed-row string cell")
 Assert(mixrow[0][0] = 1,      "nested mixed-row numeric cell")
 
@@ -3356,27 +3356,27 @@ Assert(dyn_m{"k"} = 42, "DIM AS MAP then assign map")
 FUNC hsel_up$(s$)
   RETURN UCASE$(s$)
 ENDFUNC
-FUNC hsel_len(s$)
+FUNC hsel_len(s$) AS INTEGER
   RETURN LEN(s$)
 ENDFUNC
-FUNC hflt_long(s$)
+FUNC hflt_long(s$) AS BOOLEAN
   RETURN LEN(s$) > 1
 ENDFUNC
 
 Header("HOFs over string arrays")
 
-DIM hof_words = ["aa", "b", "ccc"]
-DIM hof_up = SELECT(hsel_up$@, hof_words)
+DIM hof_words AS ARRAY = ["aa", "b", "ccc"]
+DIM hof_up AS ARRAY = SELECT(hsel_up$@, hof_words)
 Assert(hof_up[0] = "AA",  "SELECT string param+return [0]")
 Assert(hof_up[2] = "CCC", "SELECT string param+return [2]")
-DIM hof_ln = SELECT(hsel_len@, hof_words)
+DIM hof_ln AS ARRAY = SELECT(hsel_len@, hof_words)
 Assert(hof_ln[0] = 2, "SELECT string param numeric return [0]")
 Assert(hof_ln[1] = 1, "SELECT string param numeric return [1]")
-DIM hof_kept = FILTER(hflt_long@, hof_words)
+DIM hof_kept AS ARRAY = FILTER(hflt_long@, hof_words)
 Assert(LEN(hof_kept) = 2,   "FILTER over string array count")
 Assert(hof_kept[0] = "aa",  "FILTER string element [0]")
 Assert(hof_kept[1] = "ccc", "FILTER string element [1]")
-DIM hof_nums = [10, 20, 30]
+DIM hof_nums AS ARRAY = [10, 20, 30]
 Assert(REDUCE(LAMBDA a, b -> a + b, hof_nums) = 60, "REDUCE numeric sum")
 
 ' ══════════════════════════════════════════════════════════════════
@@ -3384,9 +3384,9 @@ Assert(REDUCE(LAMBDA a, b -> a + b, hof_nums) = 60, "REDUCE numeric sum")
 '  A bare SUB call in an inline IF branch must run even before a colon or
 '  before ELSE; earlier such a call became a label or a dropped expression.
 ' ══════════════════════════════════════════════════════════════════
-DIM OICALLS = 0
-DIM OIQ = 0
-DIM OIFR = 0.0
+DIM OICALLS AS DOUBLE = 0
+DIM OIQ AS DOUBLE = 0
+DIM OIFR AS DOUBLE = 0.0
 
 SUB OIBump()
   OICALLS = OICALLS + 1
@@ -3453,7 +3453,7 @@ Assert(OPGreet$("world") = "Hello, world.", "both defaults used")
 Assert(OPGreet$("world", "Moin") = "Moin, world.", "one given")
 Assert(OPGreet$("world", "Moin", "!") = "Moin, world!", "all given")
 
-FUNC OPKinds$(a = 7, b = 1.5, c$ = "x", d = TRUE)
+FUNC OPKinds$(a AS DOUBLE = 7, b AS DOUBLE = 1.5, c$ = "x", d AS BOOLEAN = TRUE)
   DIM out$ = STR$(a) + "|" + STR$(b) + "|" + c$ + "|"
   IF d THEN out$ = out$ + "T" ELSE out$ = out$ + "F"
   RETURN out$
@@ -3465,7 +3465,7 @@ Assert(OPKinds$(9, 2.5, "y", FALSE) = "9|2.5|y|F", "all four given")
 
 DIM OPLOG$ = ""
 
-SUB OPNote(msg$, level = 1)
+SUB OPNote(msg$, level AS DOUBLE = 1)
   OPLOG$ = OPLOG$ + STR$(level) + ":" + msg$ + " "
 ENDSUB
 
@@ -3473,7 +3473,7 @@ OPNote "plain"
 OPNote "urgent", 3
 Assert(OPLOG$ = "1:plain 3:urgent ", "a SUB takes defaults too")
 
-FUNC OPCountdown(n, acc = 0)
+FUNC OPCountdown(n AS DOUBLE, acc AS DOUBLE = 0) AS DOUBLE
   IF n <= 0 THEN RETURN acc
   RETURN OPCountdown(n - 1, acc + n)
 ENDFUNC
@@ -3499,9 +3499,9 @@ Assert((NCM{"no"} ?? TRUE) = FALSE, "FALSE is present")
 Assert((NCM{"x"} ?? NCM{"empty"} ?? "last") = "", "chains stop at the first present")
 Assert((NCM{"x"} ?? NCM{"y"} ?? "last") = "last", "and fall through when all are absent")
 
-DIM NCTOUCHED = 0
+DIM NCTOUCHED AS INTEGER = 0
 
-FUNC NCMark(v)
+FUNC NCMark(v AS DOUBLE) AS DOUBLE
   NCTOUCHED = NCTOUCHED + 1
   RETURN v
 ENDFUNC
@@ -3589,9 +3589,9 @@ Assert(OCN?.Label = "here", "a guarded field of a user type")
 Header("String Interpolation")
 
 DIM SIN$ = "world"
-DIM SIN_N = 3
-DIM SIN_F = 1.5
-DIM SIN_B = TRUE
+DIM SIN_N AS INTEGER = 3
+DIM SIN_F AS DOUBLE = 1.5
+DIM SIN_B AS BOOLEAN = TRUE
 DIM SIN_ARR AS ARRAY = [1, 2, 3]
 DIM SIN_M AS MAP
 SIN_M = { "key": "value", "n": 7 }

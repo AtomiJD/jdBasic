@@ -1,6 +1,6 @@
 EXPORT MODULE NATIVE_BUG560_MOD
 
-DIM squares = [0, 0, 0, 0]
+DIM squares AS ARRAY = [0, 0, 0, 0]
 DIM k AS INTEGER
 FOR k = 0 TO 3
     squares[k] = k * k

@@ -17,7 +17,7 @@ SUB Check(label$, actual$, expected$)
     ENDIF
 ENDSUB
 
-SUB Ok(label$, cond)
+SUB Ok(label$, cond AS BOOLEAN)
     IF cond THEN
         passed = passed + 1
     ELSE
@@ -33,11 +33,11 @@ DIM pairs$ = REPEAT$("a" + nul$ + "b", 3)
 Check("REPEAT$ of a text holding a NUL", STR$(LEN(pairs$)), "9")
 Ok("REPEAT$ keeps the byte order", BYTEAT(pairs$, 3) = 97 ANDALSO BYTEAT(pairs$, 4) = 0)
 
-DIM parts = [nul$ + "a", "b" + nul$]
+DIM parts AS ARRAY = [nul$ + "a", "b" + nul$]
 DIM joined$ = JOIN(parts, "")
 Check("JOIN keeps NUL bytes", STR$(LEN(joined$)), "4")
 Ok("JOIN keeps the byte order", BYTEAT(joined$, 0) = 0 ANDALSO BYTEAT(joined$, 1) = 97 ANDALSO BYTEAT(joined$, 3) = 0)
-DIM letters = ["x", "y", "z"]
+DIM letters AS ARRAY = ["x", "y", "z"]
 Check("JOIN with a NUL delimiter", STR$(LEN(JOIN(letters, nul$))), "5")
 
 DIM base$ = MKTEMP$("jdbdir")

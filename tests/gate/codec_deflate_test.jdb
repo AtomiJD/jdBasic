@@ -20,7 +20,7 @@ SUB Check(label$, actual$, expected$)
     ENDIF
 ENDSUB
 
-SUB Ok(label$, cond)
+SUB Ok(label$, cond AS BOOLEAN)
     IF cond THEN
         passed = passed + 1
     ELSE
@@ -41,18 +41,18 @@ ENDFUNC
 ' mix a photograph has once it is already packed. A Lehmer generator drives
 ' it, whose modulus and products stay inside what a double holds exactly, so
 ' the bytes are the same on every machine.
-FUNC Noise$(sd, size, run_every, run_len)
-    DIM s = sd MOD 65537
+FUNC Noise$(sd AS DOUBLE, size AS DOUBLE, run_every AS DOUBLE, run_len AS DOUBLE)
+    DIM s AS DOUBLE = sd MOD 65537
     IF s = 0 THEN s = 1
     DIM out$ = ""
     DO WHILE LEN(out$) < size
         s = (s * 75 + 74) MOD 65537
         IF (s MOD run_every) = 0 ANDALSO LEN(out$) > 300 THEN
             s = (s * 75 + 74) MOD 65537
-            DIM at = s MOD (LEN(out$) - 260)
+            DIM at AS DOUBLE = s MOD (LEN(out$) - 260)
             s = (s * 75 + 74) MOD 65537
-            DIM n = 3 + (s MOD run_len)
-            DIM i = 0
+            DIM n AS DOUBLE = 3 + (s MOD run_len)
+            DIM i AS INTEGER = 0
             FOR i = 0 TO n - 1
                 IF LEN(out$) >= size THEN EXITFOR
                 out$ = out$ + MID$(out$, at + i, 1)
@@ -90,15 +90,15 @@ DIM from_gzip$ = CODEC.BASE64_DECODE$("H4sIAAAAAAAC/0uvyixQyE3NTUotUijPLMlQSFTIS
 Check("gzip written by Python", CODEC.INFLATE$(from_gzip$, "gzip"), "gzip member with a name-free header")
 Check("gzip recognised by its magic", CODEC.INFLATE$(from_gzip$), "gzip member with a name-free header")
 
-DIM formats = ["zlib", "gzip", "raw"]
-DIM levels = [0, 1, 6, 9]
+DIM formats AS ARRAY = ["zlib", "gzip", "raw"]
+DIM levels AS ARRAY = [0, 1, 6, 9]
 DIM trips AS INTEGER = 0
 DIM f AS INTEGER = 0
 DIM l AS INTEGER = 0
 FOR f = 0 TO 2
     DIM fmt$ = formats[f]
     FOR l = 0 TO 3
-        DIM level = levels[l]
+        DIM level AS DOUBLE = levels[l]
         DIM packed$ = CODEC.DEFLATE$(text$, level, fmt$)
         IF CODEC.INFLATE$(packed$, fmt$) = text$ THEN trips = trips + 1
     NEXT l
@@ -178,9 +178,9 @@ Check("CRC32 as a number", STR$(CLNG(CODEC.CRC32("123456789"))), "3421780262")
 Check("CRC32 over two pieces", STR$(CLNG(CODEC.CRC32("6789", CODEC.CRC32("12345")))), "3421780262")
 
 DIM zip_path$ = MKTEMP$("jdbzip") + ".zip"
-DIM entries = {"text.txt": text$, "noise.bin": noise$, "rough.bin": rough_a$}
-DIM written = ZIP.WRITE(zip_path$, entries)
-DIM back = ZIP.READ(zip_path$)
+DIM entries AS MAP = {"text.txt": text$, "noise.bin": noise$, "rough.bin": rough_a$}
+DIM written AS DOUBLE = ZIP.WRITE(zip_path$, entries)
+DIM back AS MAP = ZIP.READ(zip_path$)
 DIM back_text$ = back{"text.txt"}
 DIM back_noise$ = back{"noise.bin"}
 DIM back_rough$ = back{"rough.bin"}

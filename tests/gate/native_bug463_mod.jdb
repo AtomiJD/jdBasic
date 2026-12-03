@@ -1,25 +1,25 @@
 EXPORT MODULE NATIVE_BUG463_MOD
 
-FUNC TextLen(values, name$)
+FUNC TextLen(values AS MAP, name$) AS INTEGER
     DIM s$ = values{name$}
     RETURN LEN(s$)
 ENDFUNC
 
-FUNC TextOf$(values, name$)
+FUNC TextOf$(values AS MAP, name$)
     DIM s$ = values{name$}
     RETURN s$
 ENDFUNC
 
-EXPORT FUNC CHECKEDLEN(values)
+EXPORT FUNC CHECKEDLEN(values AS VARIANT) AS DOUBLE
     IF TYPEOF(values) = "OBJECT" THEN RETURN TextLen(values, "text")
     RETURN -1
 ENDFUNC
 
-EXPORT FUNC PLAINLEN(values)
+EXPORT FUNC PLAINLEN(values AS MAP) AS DOUBLE
     RETURN TextLen(values, "text")
 ENDFUNC
 
-EXPORT FUNC CHECKEDTEXT$(values)
+EXPORT FUNC CHECKEDTEXT$(values AS VARIANT)
     IF TYPEOF(values) <> "OBJECT" THEN RETURN ""
     RETURN TextOf$(values, "text")
 ENDFUNC

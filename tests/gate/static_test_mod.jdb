@@ -65,7 +65,7 @@ EXPORT FUNC mod_rec(depth AS INTEGER) AS INTEGER
     STATIC DIM hits AS INTEGER = 0
     hits = hits + 1
     IF depth > 0 THEN
-        DIM unused = mod_rec(depth - 1)
+        DIM unused AS DOUBLE = mod_rec(depth - 1)
     ENDIF
     RETURN hits
 ENDFUNC
