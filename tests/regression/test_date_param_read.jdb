@@ -35,7 +35,12 @@ FUNC LongNames(s AS DATE) AS INTEGER
     RETURN LEN(FILTER(LAMBDA s -> LEN(s) > 3, ["abcd", "ab", "abcde"]))
 ENDFUNC
 
+FUNC YearsThrough(q AS DATE) AS ARRAY
+    RETURN SELECT(LAMBDA USE(q) k -> YEAR(q) + k, [0, 1])
+ENDFUNC
+
 DIM d AS DATE = CVDATE("2026-03-02 12:34:56")
+Check(JOIN(YearsThrough(d), ",") = "2026,2027", "a date parameter captured with USE: " + JOIN(YearsThrough(d), ","))
 Check(Relay$(d) = "DATE", "handed on to AS VARIANT: " + Relay$(d))
 Check(YearOf(d) = 2026, "YEAR of the parameter: " + STR$(YearOf(d)))
 Check(DaysTo(d, DATEADD("D", 2, d)) = 2, "arithmetic on two date parameters: " + STR$(DaysTo(d, DATEADD("D", 2, d))))

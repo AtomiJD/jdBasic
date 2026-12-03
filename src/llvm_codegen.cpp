@@ -15435,9 +15435,15 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             auto saved_try_stack = std::move(try_stack);
             bool saved_in_lambda = in_lambda;
             // The lambda's parameters are its own: an AS DATE parameter of the
-            // FUNC it is written in does not make a namesake a date.
+            // FUNC it is written in does not make a namesake a date. One it
+            // captures with USE is a copy of that text and stays a date.
             auto saved_date_params = std::move(current_date_params);
             current_date_params.clear();
+            for (const auto& cap : expr.lambda_captures) {
+                bool shadowed = std::find(expr.lambda_params.begin(), expr.lambda_params.end(), cap) !=
+                                expr.lambda_params.end();
+                if (!shadowed && saved_date_params.count(cap)) current_date_params.insert(cap);
+            }
             current_exit_bb = nullptr;
             current_retval_alloca = nullptr;
             try_stack.clear();
