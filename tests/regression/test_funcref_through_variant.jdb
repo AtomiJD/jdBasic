@@ -49,7 +49,28 @@ DIM twice AS VARIANT = LAMBDA x -> x * 2
 Check(JOIN(MapAll(twice, [1, 2]), ",") = "2,4", "a LAMBDA in SELECT")
 DIM plus AS VARIANT = LAMBDA a, b -> a + b
 Check(Fold(plus, [1, 2, 3]) = 6, "a LAMBDA in REDUCE")
+' A DYNAMIC global a SUB fills: a function works, a number from data raises.
+DIM pick AS DYNAMIC = []
+SUB SetPick(v AS VARIANT)
+    pick = v
+ENDSUB
+FUNC CountPicked(items AS ARRAY) AS INTEGER
+    RETURN LEN(FILTER(pick, items))
+ENDFUNC
+SetPick(Even@)
+Check(CountPicked([1, 2, 4]) = 2, "a DYNAMIC global holding a FUNC")
+DIM q$ = CHR$(34)
+DIM cfg AS MAP = JSON.PARSE("{" + q$ + "filter" + q$ + ": 4198400}")
+SetPick(cfg{"filter"})
 DIM msg$ = ""
+TRY
+    DIM picked AS INTEGER = CountPicked([1, 2])
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(msg$ <> "", "a DYNAMIC global holding a number from data raises: " + msg$)
+
+msg$ = ""
 TRY
     DIM n AS INTEGER = CountWhere(42, [1, 2])
 CATCH

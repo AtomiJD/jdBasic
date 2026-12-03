@@ -20509,14 +20509,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         // Every caller frees a LAMBDA written here once its call returns.
         if (e.kind == ExprKind::LAMBDA_EXPR) m_freed_lambda = &e;
         TypedValue v = codegen_expr(e);
-        // A tagged DYNAMIC global in this place holds a function reference.
-        if (e.kind == ExprKind::VARIABLE && v.tag == JD_TAG_RUNTIME &&
-            tagged_dynamic_dims.count(e.str_val))
-            return { LLVMBuildIntToPtr(builder, v.val, i8_ptr_type, "dyn_fn"), JD_TAG_FUNCREF };
-        // A slot of any kind (AS VARIANT) that holds a function reference is
-        // called as one; whatever else it holds is an error, and its bits are
-        // never taken for a function. OUTER also takes an operator as text,
-        // which the VM reads, so it keeps its own path.
+        // A slot of any kind (AS VARIANT, a tagged DYNAMIC global) that holds
+        // a function reference is called as one; whatever else it holds is an
+        // error, and its bits are never taken for a function. OUTER also
+        // takes an operator as text, which the VM reads, so it keeps its own
+        // path.
         if (v.tag == JD_TAG_RUNTIME && v.runtime_tag && upper != "OUTER") {
             LLVMValueRef is_fn = LLVMBuildICmp(builder, LLVMIntEQ, v.runtime_tag,
                 LLVMConstInt(i32_type, JD_TAG_FUNCREF, 0), "rt_isfn");
