@@ -16869,9 +16869,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
                 return { LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "acmp"), JD_TAG_ARR };
             }
         }
-        // Under JDB_VARIANT a side of any kind decides at run time whether
-        // the operation goes cell by cell.
-        if (plain_logic && variant_mode &&
+        // A side of any kind (a map field, or any value under JDB_VARIANT)
+        // decides at run time whether the operation goes cell by cell.
+        if (plain_logic &&
             ((lhs_check.tag == JD_TAG_RUNTIME && lhs_check.runtime_tag) ||
              (rhs_early.tag == JD_TAG_RUNTIME && rhs_early.runtime_tag))) {
             LLVMValueRef lb_, lt_, rb_, rt_;
@@ -16882,7 +16882,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
             LLVMValueRef a[] = { lb_, lt_, rb_, rt_,
                 LLVMConstInt(i32_type, expr.op == TokenType::AND ? 2 : 3, 0), out_tag };
             LLVMValueRef bits = LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 6, "dlog");
-            return { bits, JD_TAG_RUNTIME, LLVMBuildLoad2(builder, i32_type, out_tag, "dlog_t") };
+            drop_read_temp(lhs_check);
+            drop_read_temp(rhs_early);
+            LLVMValueRef tag_v = LLVMBuildLoad2(builder, i32_type, out_tag, "dlog_t");
+            rc_born_if_array(bits, tag_v);
+            return { bits, JD_TAG_RUNTIME, tag_v };
         }
         if (plain_logic) {
             LLVMValueRef lb = to_i1(lhs_check);
@@ -18327,6 +18331,63 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_unary(const Expr& expr) {
         LLVMAddIncoming(pt, tags, bbs, 3);
         TypedValue out{ pv, JD_TAG_RUNTIME, pt };
         return out;
+    }
+    // BNOT and NOT on a value whose kind only the running program knows: an
+    // array goes cell by cell; BNOT of anything else flips the bits of its
+    // number, NOT of anything else negates its truth.
+    if ((expr.op == TokenType::BNOT || expr.op == TokenType::NOT) &&
+        operand.tag == JD_TAG_RUNTIME && operand.runtime_tag) {
+        bool is_bnot = expr.op == TokenType::BNOT;
+        LLVMValueRef is_arr = LLVMBuildICmp(builder, LLVMIntEQ, operand.runtime_tag,
+            LLVMConstInt(i32_type, JD_TAG_ARR, 0), "un_isarr");
+        LLVMBasicBlockRef bb_a = LLVMAppendBasicBlockInContext(ctx, current_fn, "un.arr");
+        LLVMBasicBlockRef bb_n = LLVMAppendBasicBlockInContext(ctx, current_fn, "un.num");
+        LLVMBasicBlockRef bb_j = LLVMAppendBasicBlockInContext(ctx, current_fn, "un.join");
+        LLVMBuildCondBr(builder, is_arr, bb_a, bb_n);
+
+        LLVMPositionBuilderAtEnd(builder, bb_a);
+        LLVMValueRef ap = LLVMBuildIntToPtr(builder, operand.val, i8_ptr_type, "un_ap");
+        LLVMValueRef res;
+        if (is_bnot) {
+            // arr BXOR -1 (scalar_op code 6).
+            auto& fn = runtime_funcs["__arr_scalar_op"];
+            LLVMValueRef args[] = { ap, LLVMConstReal(f64_type, -1.0),
+                                    LLVMConstInt(i32_type, 6, 0), LLVMConstInt(i32_type, 0, 0) };
+            res = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 4, "bnot_arr");
+        } else {
+            // A cell is negated by asking whether it is zero.
+            auto& fn = runtime_funcs["__arr_cmp_scalar"];
+            LLVMValueRef args[] = { ap, LLVMConstReal(f64_type, 0.0),
+                                    LLVMConstInt(i32_type, 0, 0) };
+            res = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "not_arr");
+        }
+        res = rc_born(res, JD_TAG_ARR, true);
+        LLVMValueRef a_bits = LLVMBuildPtrToInt(builder, res, i64_type, "un_abits");
+        LLVMBasicBlockRef a_end = LLVMGetInsertBlock(builder);
+        LLVMBuildBr(builder, bb_j);
+
+        LLVMPositionBuilderAtEnd(builder, bb_n);
+        LLVMValueRef n_bits;
+        if (is_bnot) {
+            LLVMValueRef f = coerce_to(operand, f64_type);
+            n_bits = LLVMBuildNot(builder, LLVMBuildFPToSI(builder, f, i64_type, "ftoi"), "bnot");
+        } else {
+            n_bits = LLVMBuildZExt(builder, LLVMBuildNot(builder, to_i1(operand), "not"),
+                                   i64_type, "ext");
+        }
+        LLVMBasicBlockRef n_end = LLVMGetInsertBlock(builder);
+        LLVMBuildBr(builder, bb_j);
+
+        LLVMPositionBuilderAtEnd(builder, bb_j);
+        LLVMValueRef pv = LLVMBuildPhi(builder, i64_type, "un_v");
+        LLVMValueRef pt = LLVMBuildPhi(builder, i32_type, "un_t");
+        LLVMValueRef vals[] = { a_bits, n_bits };
+        LLVMValueRef tags[] = { LLVMConstInt(i32_type, JD_TAG_ARR, 0),
+                                LLVMConstInt(i32_type, is_bnot ? JD_TAG_I64 : JD_TAG_BOOL, 0) };
+        LLVMBasicBlockRef bbs[] = { a_end, n_end };
+        LLVMAddIncoming(pv, vals, bbs, 2);
+        LLVMAddIncoming(pt, tags, bbs, 2);
+        return { pv, JD_TAG_RUNTIME, pt };
     }
     // A nested-index cell arrives RUNTIME-tagged carrying the f64 bit pattern;
     // materialise it to a real f64 before MINUS/BNOT (otherwise they operate
@@ -21795,6 +21856,27 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 return out;
             }
         }
+        // A value whose kind only the running program knows: an array answers
+        // its shape, anything else falls through to the scalar answer below.
+        LLVMBasicBlockRef rt_arr_end = nullptr, rt_join = nullptr;
+        LLVMValueRef rt_shape = nullptr;
+        auto* rt_shape_fn = get_runtime_func("__arr_len_shape");
+        if (av.tag == JD_TAG_RUNTIME && av.runtime_tag && rt_shape_fn &&
+            get_runtime_func("__array_new") && get_runtime_func("__array_set")) {
+            LLVMValueRef is_arr = LLVMBuildICmp(builder, LLVMIntEQ, av.runtime_tag,
+                LLVMConstInt(i32_type, JD_TAG_ARR, 0), "lenv_isarr");
+            LLVMBasicBlockRef bb_a = LLVMAppendBasicBlockInContext(ctx, current_fn, "lenv.arr");
+            LLVMBasicBlockRef bb_s = LLVMAppendBasicBlockInContext(ctx, current_fn, "lenv.scalar");
+            rt_join = LLVMAppendBasicBlockInContext(ctx, current_fn, "lenv.join");
+            LLVMBuildCondBr(builder, is_arr, bb_a, bb_s);
+            LLVMPositionBuilderAtEnd(builder, bb_a);
+            LLVMValueRef args[] = { LLVMBuildIntToPtr(builder, av.val, i8_ptr_type, "lenv_ap") };
+            rt_shape = LLVMBuildCall2(builder, rt_shape_fn->fn_type, rt_shape_fn->fn,
+                                      args, 1, "lenv_rt");
+            rt_arr_end = LLVMGetInsertBlock(builder);
+            LLVMBuildBr(builder, rt_join);
+            LLVMPositionBuilderAtEnd(builder, bb_s);
+        }
         // Non-array: wrap the scalar length in a 1-element array.
         LLVMValueRef len_i64;
         if (av.tag == JD_TAG_STR) {
@@ -21813,6 +21895,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             LLVMValueRef as_d = LLVMBuildSIToFP(builder, len_i64, f64_type, "lenv_d");
             LLVMValueRef s_args[] = { arr, LLVMConstInt(i64_type, 0, 0), as_d };
             LLVMBuildCall2(builder, set_fn->fn_type, set_fn->fn, s_args, 3, "");
+            if (rt_join) {
+                LLVMBasicBlockRef s_end = LLVMGetInsertBlock(builder);
+                LLVMBuildBr(builder, rt_join);
+                LLVMPositionBuilderAtEnd(builder, rt_join);
+                LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "lenv_v");
+                LLVMValueRef vals[] = { rt_shape, arr };
+                LLVMBasicBlockRef bbs[] = { rt_arr_end, s_end };
+                LLVMAddIncoming(phi, vals, bbs, 2);
+                return { phi, JD_TAG_ARR };
+            }
             return { arr, JD_TAG_ARR };
         }
         return { LLVMConstPointerNull(i8_ptr_type), JD_TAG_ARR };
