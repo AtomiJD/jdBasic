@@ -70,5 +70,24 @@ CATCH
 ENDTRY
 Check(survived, "positions nested 2000 deep: " + msg$)
 
+' Rows of positions that share their rows, 300 levels deep: compiled, the
+' gather stops at its depth limit instead of walking every path. The
+' interpreter walks them all (trakr #1350), so it skips this check.
+IF NOT OS.FEATURE("INTERPRETER") THEN
+    DIM shared AS ARRAY = [0]
+    DIM lvl AS INTEGER = 0
+    FOR lvl = 1 TO 300
+        shared = [shared, shared]
+    NEXT lvl
+    DIM t0 AS DOUBLE = TICK()
+    msg$ = ""
+    TRY
+        DIM fanned AS ARRAY = nums[shared]
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Check(TICK() - t0 < 5000, "shared rows 300 deep end quickly: " + msg$)
+ENDIF
+
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

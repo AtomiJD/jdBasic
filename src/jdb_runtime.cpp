@@ -1219,6 +1219,9 @@ static JdbArray* gather_at(JdbArray* arr, JdbArray* idx, int depth) {
             union { double d; intptr_t p; } w;
             w.p = (intptr_t)row;
             put_kind(r, i, w.d, JD_TAG_ARR);
+            // An error below ends the whole gather, so rows that lead back to
+            // themselves stop at the depth limit instead of fanning out.
+            if (jdb_err_code() != 0) return r;
             continue;
         }
         {
