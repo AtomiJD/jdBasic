@@ -12435,15 +12435,15 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             auto& set_fn = runtime_funcs["__tagged_arr_set"];
             LLVMValueRef args[] = { base_bits, base_tag, idx, bits, tag };
             LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 5, "");
-            // A base the setter refused is no array: leave before the
-            // literal's cleanup reads it as one.
-            emit_err_code_branch();
+            // The literal's cleanup reads the base only when the counts know
+            // it as an array, so it runs for a refused base too.
             if (v.tag == JD_TAG_ARR && stmt.expr->kind == ExprKind::ARRAY_LITERAL) {
                 auto& drop = runtime_funcs["__array_drop_unstored"];
                 LLVMValueRef dargs[] = { LLVMBuildIntToPtr(builder, base_bits, i8_ptr_type, "drop_base"),
                                          idx, v.val };
                 LLVMBuildCall2(builder, drop.fn_type, drop.fn, dargs, 3, "");
             }
+            emit_err_code_branch();
             if (adopt) rc_adopt(base_bits, v, idx);
         }
         if (v.tag == JD_TAG_ARR && !stmt.var_name.empty())
