@@ -1,0 +1,110 @@
+' Unary minus on an array of whole numbers is 0 - cell for every cell, in
+' every form the array arrives in: a 0 cell answers 0 (shown as 0, never -0),
+' any other cell answers its negation, and the shape is kept.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' The cells of a vector as PRINT shows each one, as "[a, b, ...]".
+FUNC Shown$(cells AS ARRAY) AS STRING
+    DIM text$ = "["
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(cells) - 1
+        IF i > 0 THEN text$ = text$ + ", "
+        text$ = text$ + STR$(cells[i])
+    NEXT i
+    RETURN text$ + "]"
+ENDFUNC
+
+FUNC MakeZeroFive() AS ARRAY
+    RETURN [0, 5]
+ENDFUNC
+
+FUNC NegateTyped(x AS ARRAY) AS ARRAY
+    RETURN -x
+ENDFUNC
+
+FUNC NegateUntyped(x)
+    RETURN -x
+ENDFUNC
+
+FUNC NegatedLocalText$(start AS INTEGER) AS STRING
+    DIM local AS ARRAY = [start, 5]
+    RETURN Shown$(-local)
+ENDFUNC
+
+DIM b AS ARRAY = [0, 5]
+DIM mixed AS ARRAY = [0, 5, -2]
+DIM tail AS ARRAY = [5, 0]
+DIM oneCell AS ARRAY = [0]
+DIM g AS ARRAY = [[0, 1], [2, 0]]
+DIM m AS MAP
+m{"v"} = [0, 5]
+m{"n"} = 0
+
+' ---- 1. a 0 cell answers 0, every other cell its negation ----
+
+Check "-[0, 5], a literal, shows [0, -5]", Shown$(-[0, 5]) = "[0, -5]"
+Check "-b with b AS ARRAY = [0, 5] shows [0, -5]", Shown$(-b) = "[0, -5]"
+Check "-(b + 0), an expression, shows [0, -5]", Shown$(-(b + 0)) = "[0, -5]"
+Check "-m{v}, an array from a map field, shows [0, -5]", Shown$(-m{"v"}) = "[0, -5]"
+Check "-MakeZeroFive(), a FUNC result, shows [0, -5]", Shown$(-MakeZeroFive()) = "[0, -5]"
+Check "RETURN -x with x AS ARRAY = [0, 5] shows [0, -5]", Shown$(NegateTyped(b)) = "[0, -5]"
+Check "RETURN -x with x AS ARRAY from a literal shows [0, -5]", Shown$(NegateTyped([0, 5])) = "[0, -5]"
+Check "RETURN -x with x AS ARRAY from a map field shows [0, -5]", Shown$(NegateTyped(m{"v"})) = "[0, -5]"
+Check "RETURN -x with x without AS = [0, 5] shows [0, -5]", Shown$(NegateUntyped(b)) = "[0, -5]"
+Check "RETURN -x with x without AS from a map field shows [0, -5]", Shown$(NegateUntyped(m{"v"})) = "[0, -5]"
+Check "-local inside a FUNC with local AS ARRAY = [0, 5] shows [0, -5]", NegatedLocalText$(0) = "[0, -5]"
+Check "-[0, 5, -2] shows [0, -5, 2]", Shown$(-mixed) = "[0, -5, 2]"
+Check "-[5, 0], 0 in the last cell, shows [-5, 0]", Shown$(-tail) = "[-5, 0]"
+Check "-[0], one element, shows [0]", Shown$(-oneCell) = "[0]"
+Check "-[0] keeps one element", LEN(-oneCell) = 1
+
+' ---- 2. a matrix and a row of a matrix ----
+
+Check "-[[0, 1], [2, 0]], a literal matrix, has cells 0, -1, -2, 0", Shown$(FLATTEN(-[[0, 1], [2, 0]])) = "[0, -1, -2, 0]"
+Check "-g with g = [[0, 1], [2, 0]] has cells 0, -1, -2, 0", Shown$(FLATTEN(-g)) = "[0, -1, -2, 0]"
+Check "-g keeps all 4 cells", LEN(FLATTEN(-g)) = 4
+Check "-g[0], a row of a matrix, shows [0, -1]", Shown$(-g[0]) = "[0, -1]"
+Check "-g[1], the last row, shows [-2, 0]", Shown$(-g[1]) = "[-2, 0]"
+DIM rg AS ARRAY = -g
+Check "rg = -g: the first row shows [0, -1]", Shown$(rg[0]) = "[0, -1]"
+Check "rg = -g: the last row shows [-2, 0]", Shown$(rg[1]) = "[-2, 0]"
+
+' ---- 3. the result stored and a cell read back ----
+
+DIM r AS ARRAY = -b
+Check "r = -b: r[0] shows 0", STR$(r[0]) = "0"
+Check "r = -b: r[0] equals 0", r[0] = 0
+Check "r = -b: r[1] shows -5", STR$(r[1]) = "-5"
+Check "r = -b: r[1] equals -5", r[1] = -5
+Check "r = -b has 2 cells", LEN(r) = 2
+DIM rm AS ARRAY = -m{"v"}
+Check "rm = -m{v}: rm[0] shows 0", STR$(rm[0]) = "0"
+DIM rt AS ARRAY = -tail
+Check "rt = -[5, 0]: the last cell shows 0", STR$(rt[1]) = "0"
+Check "-b joined into text shows [0, -5]", "r=" + Shown$(-b) = "r=[0, -5]"
+
+' ---- 4. forms that must not change ----
+
+Check "0 - b shows [0, -5]", Shown$(0 - b) = "[0, -5]"
+Check "0 - [0, 5] shows [0, -5]", Shown$(0 - [0, 5]) = "[0, -5]"
+DIM n AS INTEGER = 0
+Check "-n with n AS INTEGER = 0 shows 0", STR$(-n) = "0"
+Check "-m{n} with n = 0 shows 0", STR$(-m{"n"}) = "0"
+Check "-[0, 1.5] negates the fractional cell as a double: [0, -1.5]", Shown$(-[0, 1.5]) = "[0, -1.5]"
+DIM frac AS ARRAY = [0, 1.5]
+Check "-frac with frac = [0, 1.5] shows [0, -1.5]", Shown$(-frac) = "[0, -1.5]"
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

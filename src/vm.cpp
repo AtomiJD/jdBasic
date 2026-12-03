@@ -1520,9 +1520,10 @@ void VM::run() {
                             outv->elements.push_back(neg_rec(e));
                         return r;
                     }
+                    // A cell answers 0 - cell, so a zero cell stays 0.
                     if (is_integer_type(v.type))
                         return Value::make_i64(-v.to_int());
-                    return Value::make_f64(-v.to_double());
+                    return Value::make_f64(0.0 - v.to_double());
                 };
                 push(neg_rec(a));
             } else if (a.type == ValueType::STRING) {

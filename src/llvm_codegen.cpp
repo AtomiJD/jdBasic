@@ -18442,9 +18442,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_unary(const Expr& expr) {
 
         LLVMPositionBuilderAtEnd(builder, bb_a);
         auto& afn = runtime_funcs["__arr_scalar_op"];
+        // 0 - cell for every cell (scalar_op code 1 = SUB, scalar on the left).
         LLVMValueRef aargs[] = { LLVMBuildIntToPtr(builder, operand.val, i8_ptr_type, "um_ap"),
-                                 LLVMConstReal(f64_type, -1.0),
-                                 LLVMConstInt(i32_type, 2, 0), LLVMConstInt(i32_type, 0, 0) };
+                                 LLVMConstReal(f64_type, 0.0),
+                                 LLVMConstInt(i32_type, 1, 0), LLVMConstInt(i32_type, 1, 0) };
         LLVMValueRef neg = LLVMBuildCall2(builder, afn.fn_type, afn.fn, aargs, 4, "neg_arr");
         neg = rc_born(neg, JD_TAG_ARR, true);
         LLVMValueRef a_bits = LLVMBuildPtrToInt(builder, neg, i64_type, "um_abits");
@@ -18554,12 +18555,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_unary(const Expr& expr) {
                      JD_TAG_ARR };
         }
         if (operand.tag == JD_TAG_ARR) {
-            // Element-wise negate via arr * -1.0 (scalar_op code 2 = MUL).
+            // Element-wise 0 - cell (scalar_op code 1 = SUB, scalar on the left).
             auto& fn = runtime_funcs["__arr_scalar_op"];
-            LLVMValueRef m1 = LLVMConstReal(f64_type, -1.0);
-            LLVMValueRef args[] = { operand.val, m1,
-                                    LLVMConstInt(i32_type, 2, 0),
-                                    LLVMConstInt(i32_type, 0, 0) };
+            LLVMValueRef zero = LLVMConstReal(f64_type, 0.0);
+            LLVMValueRef args[] = { operand.val, zero,
+                                    LLVMConstInt(i32_type, 1, 0),
+                                    LLVMConstInt(i32_type, 1, 0) };
             return { LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 4, "neg_arr"),
                      JD_TAG_ARR };
         }
