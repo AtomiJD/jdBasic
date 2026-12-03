@@ -1,0 +1,43 @@
+' A cell read as a map (DIM m AS MAP = cells[k]) takes a map, also from
+' parsed JSON; a number in the data there is an error or no map, never a
+' number read as a map. Both backends alike.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC Cells() AS ARRAY
+    DIM t$ = CHR$(34)
+    RETURN JSON.PARSE("[{" + t$ + "n" + t$ + ":1}, 7, 1.5, 140737488355000]")
+ENDFUNC
+
+DIM cells AS ARRAY = Cells()
+DIM first AS MAP = cells[0]
+Check(first{"n"} = 1, "a map cell reads as a map")
+DIM k AS INTEGER = 0
+FOR k = 1 TO 3
+    DIM msg$ = ""
+    TRY
+        DIM m AS MAP = cells[k]
+        DIM got AS VARIANT = m{"n"}
+        msg$ = "read " + TYPEOF(got)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Check(msg$ <> "read INT64" ANDALSO msg$ <> "read STRING", "a number in the data is no map (cell " + STR$(k) + "): " + msg$)
+NEXT k
+
+DIM local AS ARRAY = [{"n": 5}, {"n": 6}]
+DIM second AS MAP = local[1]
+Check(second{"n"} = 6, "a cell of a literal list of maps")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

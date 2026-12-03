@@ -12727,6 +12727,7 @@ void LLVMCodegen::codegen_print(const Stmt& stmt) {
                                               gather.fn, gargs, 2, "pgather");
                         gres = rc_born(gres, JD_TAG_ARR, true);
                     }
+                    emit_err_check();
                     auto* frmv = get_runtime_func("__arr_text");
                     if (frmv) {
                         LLVMValueRef fargs[] = { gres };
@@ -16405,10 +16406,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 LLVMValueRef gargs[] = { arr_ptr, idx_tv.val };
                 LLVMValueRef gres = LLVMBuildCall2(builder, gather.fn_type, gather.fn, gargs, 2, "gather");
                 gres = rc_born(gres, JD_TAG_ARR, true);
+                emit_err_check();
                 return { gres, JD_TAG_ARR };
             }
-            if (idx_tv.tag == JD_TAG_VM_HANDLE && arr_tv.tag == JD_TAG_ARR)
-                return { gather_at_vm_positions(arr_ptr, idx_tv.val), JD_TAG_ARR };
+            if (idx_tv.tag == JD_TAG_VM_HANDLE && arr_tv.tag == JD_TAG_ARR) {
+                LLVMValueRef gres = gather_at_vm_positions(arr_ptr, idx_tv.val);
+                emit_err_check();
+                return { gres, JD_TAG_ARR };
+            }
 
             // A declared map read with a key this path could not type ends up
             // here, and turning the key into a number reads the map as an
