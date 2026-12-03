@@ -3213,7 +3213,14 @@ Value VM::scalar_binop(const Value& a, const Value& b, OpCode op) {
             return Value::make_string(s);
         }
     }
-    return arithmetic(a, b, op);
+    Value r = arithmetic(a, b, op);
+    // A cell product of two whole factors is a whole number: a zero is 0, not -0.
+    if (op == OpCode::MUL && r.type == ValueType::FLOAT64 && r.f64 == 0.0 &&
+        is_numeric(a.type) && is_numeric(b.type)) {
+        double da = a.to_double(), db = b.to_double();
+        if (da == std::trunc(da) && db == std::trunc(db)) r.f64 = 0.0;
+    }
+    return r;
 }
 
 Value VM::array_arithmetic(const Value& a, const Value& b, OpCode op) {

@@ -2812,11 +2812,18 @@ static inline bool frac_divisor(double b) {
     return std::isfinite(b) && b != std::trunc(b);
 }
 
+// A cell product; two whole factors give a whole number, so a zero is 0, not -0.
+static inline double cell_mul(double a, double b) {
+    double p = a * b;
+    if (p == 0.0 && a == std::trunc(a) && b == std::trunc(b)) return 0.0;
+    return p;
+}
+
 static inline double scalar_op(double a, double b, int op) {
     switch (op) {
         case 0: return a + b;
         case 1: return a - b;
-        case 2: return a * b;
+        case 2: return cell_mul(a, b);
         case 3: return b != 0 ? a / b : 0;
         // Bitwise / shift - coerce both sides through int64. Native arrays
         // store doubles, so for elementwise BAND/SHL we round-trip via
@@ -2956,7 +2963,7 @@ static void ew_kernel(const double* x, int64_t xs, const double* y, int64_t ys,
     switch (op) {
         case 0: for (int64_t i = 0; i < n; i++) out[i] = x[i * xs] + y[i * ys]; return;
         case 1: for (int64_t i = 0; i < n; i++) out[i] = x[i * xs] - y[i * ys]; return;
-        case 2: for (int64_t i = 0; i < n; i++) out[i] = x[i * xs] * y[i * ys]; return;
+        case 2: for (int64_t i = 0; i < n; i++) out[i] = cell_mul(x[i * xs], y[i * ys]); return;
         default: for (int64_t i = 0; i < n; i++) out[i] = scalar_op(x[i * xs], y[i * ys], op); return;
     }
 }
