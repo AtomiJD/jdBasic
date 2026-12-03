@@ -1492,5 +1492,15 @@ CATCH
     Raised("untyped parameter handed a FUNC declared AS the TYPE: a method Item lacks raises Undefined function: ITEM.NOPE", ERRMSG$)
 ENDTRY
 
+' A variable of a user type named like a builtin namespace leaves that
+' namespace's builtins alone.
+TYPE Conn
+    id AS INTEGER
+ENDTYPE
+DIM chan AS Conn
+DIM pipe AS VARIANT = CHAN.OPEN(4)
+CHAN.SEND(pipe, 7)
+Check(CHAN.RECV(pipe, 100) = 7, "CHAN.SEND beside a variable named chan")
+
 PRINT "RESULTS: "; passedCount; " passed, "; failedCount; " failed"
 IF failedCount > 0 THEN END 1

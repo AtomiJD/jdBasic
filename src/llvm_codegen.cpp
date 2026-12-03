@@ -23752,11 +23752,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             // A method the type of the receiver lacks reaches here as
             // VAR.METHOD; the type's name goes in place of the variable's, so
             // the error names it as the interpreter does (ITEM.NOPE).
+            // Only a variable in scope counts, and never for a builtin of a
+            // namespace the variable happens to be named like (CHAN.SEND).
             std::string call_name = upper;
             size_t dot = upper.find('.');
-            if (dot != std::string::npos && dot > 0) {
-                auto ut = var_udt_type.find(upper.substr(0, dot));
-                if (ut != var_udt_type.end() && !ut->second.empty())
+            if (dot != std::string::npos && dot > 0 && !builtin_sig(upper)) {
+                std::string recv = upper.substr(0, dot);
+                auto ut = var_udt_type.find(recv);
+                if (ut != var_udt_type.end() && !ut->second.empty() && lookup_var(recv))
                     call_name = upper_name(ut->second) + upper.substr(dot);
             }
             LLVMValueRef name_str = LLVMBuildGlobalStringPtr(builder, call_name.c_str(), ".fn");
