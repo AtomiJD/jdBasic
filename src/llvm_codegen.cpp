@@ -8664,6 +8664,7 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     auto saved_mixed_array = mixed_array_vars;
     auto saved_map_array = map_array_vars;
     auto saved_vm_array = vm_array_vars;
+    auto saved_date_array = date_array_vars;
     {
         // A parameter or DIM of this function is a slot of its own: a
         // top-level array literal of the same name says nothing about it.
@@ -8673,6 +8674,7 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
                 mixed_array_vars.erase(n);
             }
             if (text_globals.count(n)) string_array_vars.erase(n);
+            date_array_vars.erase(n);
         };
         for (auto& pn : stmt.params()) forget(pn.name);
         std::function<void(const Stmt&)> forget_dims = [&](const Stmt& s) {
@@ -8981,6 +8983,7 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     mixed_array_vars = std::move(saved_mixed_array);
     map_array_vars = std::move(saved_map_array);
     vm_array_vars = std::move(saved_vm_array);
+    date_array_vars = std::move(saved_date_array);
     owned_local_shadow = std::move(saved_owned_shadow);
 
     // Position builder back at the end of the saved function's last block
@@ -9713,6 +9716,13 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         if (stmt.expr && stmt.expr->kind == ExprKind::MAP_LITERAL)
             map_scalar_vars.insert(stmt.var_name);
     }
+    // Only an array literal of dates, or another date array, keeps the name
+    // reading its cells as dates.
+    if (stmt.expr && stmt.expr->kind == ExprKind::VARIABLE &&
+        date_array_vars.count(stmt.expr->str_val))
+        date_array_vars.insert(stmt.var_name);
+    else if (stmt.expr && stmt.expr->kind != ExprKind::ARRAY_LITERAL)
+        date_array_vars.erase(stmt.var_name);
     if (stmt.expr && stmt.expr->kind == ExprKind::ARRAY_LITERAL) {
         auto el_is_string = [&](const Expr* e) -> bool {
             if (!e) return false;
@@ -9787,6 +9797,8 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         else if (has_str && has_non_str) mixed_array_vars.insert(stmt.var_name);
         else if (has_date && has_non_date) mixed_array_vars.insert(stmt.var_name);
         else if (has_str)                string_array_vars.insert(stmt.var_name);
+        else if (has_date)               date_array_vars.insert(stmt.var_name);
+        if (has_non_date || !has_date)   date_array_vars.erase(stmt.var_name);
     }
     // -"string" / -word$ (unary MINUS on a string) compiles to a char-split
     // array (see codegen_unary). Track the destination as a string array so
@@ -10293,6 +10305,13 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
                 v.val = LLVMBuildCall2(builder, vts->fn_type, vts->fn, args, 2, "vmh2s");
                 v.tag = JD_TAG_STR;
             }
+            return;
+        }
+        // A date becomes its date and time text, as STR$ gives it.
+        if (v.tag == JD_TAG_DATE) {
+            v.val = coerce_to(v, i8_ptr_type);
+            v.tag = JD_TAG_STR;
+            v.owned = true;
             return;
         }
         if (jd_is_f64_tag(v.tag)) {
@@ -11047,6 +11066,8 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         else if (has_str && has_non_str) mixed_array_vars.insert(stmt.var_name);
         else if (has_date && has_non_date) mixed_array_vars.insert(stmt.var_name);
         else if (has_str)                string_array_vars.insert(stmt.var_name);
+        else if (has_date)               date_array_vars.insert(stmt.var_name);
+        if (has_non_date || !has_date)   date_array_vars.erase(stmt.var_name);
     }
     // -"string" / -word$ char-split → track destination as a string array.
     if (stmt.expr && stmt.expr->kind == ExprKind::UNARY &&
@@ -11466,6 +11487,11 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     }
     if (stmt.expr) copy_field_text(*stmt.expr, rhs);
     adopt_if_vm_handle(stmt.var_name, rhs, scopes.size() > 1);
+    // A date into a text variable is its date and time text, as STR$ gives it.
+    if (rhs.tag == JD_TAG_DATE && dim_leaf_hint == JD_TAG_STR) {
+        rhs = { coerce_to(rhs, i8_ptr_type), JD_TAG_STR };
+        rhs.owned = true;
+    }
     // A local that a later assignment feeds from an index read holds its
     // value with a tag from the start, so a read placed before that
     // assignment in the source, inside a loop, sees the current kind.
@@ -12433,6 +12459,8 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         }
         if (v.tag == JD_TAG_ARR && !stmt.var_name.empty())
             array_array_vars.insert(stmt.var_name);
+        if (v.tag != JD_TAG_DATE && date_array_vars.erase(stmt.var_name))
+            mixed_array_vars.insert(stmt.var_name);
         if (v.tag == JD_TAG_STR && !stmt.var_name.empty() && !mixed_array_vars.count(stmt.var_name)) {
             if (string_array_vars.count(stmt.var_name) || !holds_non_strings(stmt.var_name))
                 string_array_vars.insert(stmt.var_name);
@@ -12662,6 +12690,9 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
     // entry, later `names$[i]` reads returned the raw f64 (= integer 0 in
     // PRINT) instead of the original char*. The runtime flag matters too -
     // map/array-iteration paths consult it to know cells hold pointers.
+    // A date array given another value reads per cell from then on.
+    if (val_tv.tag != JD_TAG_DATE && date_array_vars.erase(stmt.var_name))
+        mixed_array_vars.insert(stmt.var_name);
     // An array the compiler knows to hold something else keeps its other
     // cells: it reads per cell from then on, its cells carrying their tags.
     if (val_tv.tag == JD_TAG_STR && stmt.var_name.size() &&
@@ -21210,6 +21241,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 string_array_vars.count(expr.args[1]->str_val) &&
                 val_tv.tag != JD_TAG_ARR)
                 pushing_str = true;
+            if (val_tv.tag != JD_TAG_DATE && date_array_vars.erase(expr.args[0]->str_val))
+                mixed_array_vars.insert(expr.args[0]->str_val);
             if (pushing_str)
                 string_array_vars.insert(expr.args[0]->str_val);
             else if (val_tv.tag == JD_TAG_ARR && expr.args[0]->kind == ExprKind::VARIABLE)

@@ -1,0 +1,267 @@
+' A date stored into a string variable becomes the text STR$ gives that date,
+' YYYY-MM-DD HH:MM:SS, both by a DIM with an initializer (AS STRING and $) and
+' by a later assignment, at top level and inside a FUNC or SUB, whatever the
+' date comes from. An AS DATE declared without a value stores the empty string.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Due() AS DATE
+    RETURN CVDATE("2024-03-10")
+ENDFUNC
+
+DIM due AS DATE = CVDATE("2024-01-15")
+DIM tm AS DATE = CVDATE("2024-01-15 13:45:00")
+DIM empty AS DATE
+DIM cells AS ARRAY = [due, tm]
+DIM m AS MAP = {"d": due}
+
+DIM wantDue AS STRING = "2024-01-15 00:00:00"
+DIM wantTm AS STRING = "2024-01-15 13:45:00"
+DIM wantNext AS STRING = "2024-01-16 00:00:00"
+DIM wantFeb AS STRING = "2024-02-02 00:00:00"
+DIM wantFunc AS STRING = "2024-03-10 00:00:00"
+DIM wantTwo AS STRING = "2024-01-17 00:00:00"
+
+' ---- control: STR$ of the same dates ----
+
+Check "STR$ of a date variable is 2024-01-15 00:00:00", STR$(due) = wantDue
+Check "STR$ of a date with a time of day is 2024-01-15 13:45:00", STR$(tm) = wantTm
+
+' ---- DIM s AS STRING = <date> ----
+
+DIM asVar AS STRING = due
+PRINT "DIM AS STRING = variable: "; asVar
+Check "DIM AS STRING = a date variable holds 2024-01-15 00:00:00", asVar = wantDue
+Check "DIM AS STRING = a date variable has LEN 19", LEN(asVar) = 19
+
+DIM asTime AS STRING = tm
+Check "DIM AS STRING = a date with a time of day holds 2024-01-15 13:45:00", asTime = wantTm
+
+DIM asCell AS STRING = cells[0]
+Check "DIM AS STRING = an array cell holding a date holds 2024-01-15 00:00:00", asCell = wantDue
+
+DIM asLastCell AS STRING = cells[1]
+Check "DIM AS STRING = the last array cell holds 2024-01-15 13:45:00", asLastCell = wantTm
+
+DIM asAdd AS STRING = DATEADD("d", 1, due)
+Check "DIM AS STRING = DATEADD(d, 1, due) holds 2024-01-16 00:00:00", asAdd = wantNext
+
+DIM asNested AS STRING = DATEADD("d", 1, DATEADD("d", 1, due))
+Check "DIM AS STRING = a nested DATEADD expression holds 2024-01-17 00:00:00", asNested = wantTwo
+
+DIM asLiteral AS STRING = CVDATE("2024-02-02")
+Check "DIM AS STRING = CVDATE(2024-02-02) holds 2024-02-02 00:00:00", asLiteral = wantFeb
+
+DIM asFunc AS STRING = Due()
+Check "DIM AS STRING = a FUNC AS DATE result holds 2024-03-10 00:00:00", asFunc = wantFunc
+
+DIM asMap AS STRING = m{"d"}
+Check "DIM AS STRING = a map field holding a date holds 2024-01-15 00:00:00", asMap = wantDue
+
+DIM asEmpty AS STRING = empty
+Check "DIM AS STRING = an unset AS DATE holds the empty string", asEmpty = ""
+Check "DIM AS STRING = an unset AS DATE has LEN 0", LEN(asEmpty) = 0
+
+' ---- DIM s$ = <date> ----
+
+DIM dolVar$ = due
+PRINT "DIM $ = variable: "; dolVar$
+Check "DIM s$ = a date variable holds 2024-01-15 00:00:00", dolVar$ = wantDue
+Check "DIM s$ = a date variable has LEN 19", LEN(dolVar$) = 19
+
+DIM dolTime$ = tm
+Check "DIM s$ = a date with a time of day holds 2024-01-15 13:45:00", dolTime$ = wantTm
+
+DIM dolCell$ = cells[0]
+Check "DIM s$ = an array cell holding a date holds 2024-01-15 00:00:00", dolCell$ = wantDue
+
+DIM dolAdd$ = DATEADD("d", 1, due)
+Check "DIM s$ = DATEADD(d, 1, due) holds 2024-01-16 00:00:00", dolAdd$ = wantNext
+
+DIM dolLiteral$ = CVDATE("2024-02-02")
+Check "DIM s$ = CVDATE(2024-02-02) holds 2024-02-02 00:00:00", dolLiteral$ = wantFeb
+
+DIM dolFunc$ = Due()
+Check "DIM s$ = a FUNC AS DATE result holds 2024-03-10 00:00:00", dolFunc$ = wantFunc
+
+DIM dolMap$ = m{"d"}
+Check "DIM s$ = a map field holding a date holds 2024-01-15 00:00:00", dolMap$ = wantDue
+
+DIM dolEmpty$ = empty
+Check "DIM s$ = an unset AS DATE holds the empty string", dolEmpty$ = ""
+
+' ---- s = <date> at top level ----
+
+DIM target AS STRING = "x"
+target = due
+PRINT "s = variable: "; target
+Check "s = a date variable stores 2024-01-15 00:00:00", target = wantDue
+Check "s = a date variable has LEN 19", LEN(target) = 19
+
+target = tm
+Check "s = a date with a time of day stores 2024-01-15 13:45:00", target = wantTm
+
+target = cells[0]
+Check "s = an array cell holding a date stores 2024-01-15 00:00:00", target = wantDue
+
+target = cells[1]
+Check "s = the last array cell stores 2024-01-15 13:45:00", target = wantTm
+
+target = DATEADD("d", 1, due)
+Check "s = DATEADD(d, 1, due) stores 2024-01-16 00:00:00", target = wantNext
+
+target = DATEADD("d", 1, DATEADD("d", 1, due))
+Check "s = a nested DATEADD expression stores 2024-01-17 00:00:00", target = wantTwo
+
+target = CVDATE("2024-02-02")
+Check "s = CVDATE(2024-02-02) stores 2024-02-02 00:00:00", target = wantFeb
+
+target = Due()
+Check "s = a FUNC AS DATE result stores 2024-03-10 00:00:00", target = wantFunc
+
+target = m{"d"}
+Check "s = a map field holding a date stores 2024-01-15 00:00:00", target = wantDue
+
+target = empty
+Check "s = an unset AS DATE stores the empty string", target = ""
+
+' ---- s$ = <date> at top level ----
+
+DIM dolTarget$ = "x"
+dolTarget$ = due
+Check "s$ = a date variable stores 2024-01-15 00:00:00", dolTarget$ = wantDue
+
+dolTarget$ = tm
+Check "s$ = a date with a time of day stores 2024-01-15 13:45:00", dolTarget$ = wantTm
+
+dolTarget$ = cells[0]
+Check "s$ = an array cell holding a date stores 2024-01-15 00:00:00", dolTarget$ = wantDue
+
+dolTarget$ = DATEADD("d", 1, due)
+Check "s$ = DATEADD(d, 1, due) stores 2024-01-16 00:00:00", dolTarget$ = wantNext
+
+dolTarget$ = CVDATE("2024-02-02")
+Check "s$ = CVDATE(2024-02-02) stores 2024-02-02 00:00:00", dolTarget$ = wantFeb
+
+dolTarget$ = Due()
+Check "s$ = a FUNC AS DATE result stores 2024-03-10 00:00:00", dolTarget$ = wantFunc
+
+dolTarget$ = m{"d"}
+Check "s$ = a map field holding a date stores 2024-01-15 00:00:00", dolTarget$ = wantDue
+
+dolTarget$ = empty
+Check "s$ = an unset AS DATE stores the empty string", dolTarget$ = ""
+
+' ---- inside a FUNC: an AS DATE parameter and the other sources ----
+
+FUNC FromParam(d AS DATE, want AS STRING, label AS STRING)
+    DIM t AS STRING = d
+    Check "inside a FUNC, DIM AS STRING = an AS DATE parameter holds " + label, t = want
+    Check "inside a FUNC, DIM AS STRING = an AS DATE parameter has LEN 19", LEN(t) = 19
+    DIM t$ = d
+    Check "inside a FUNC, DIM s$ = an AS DATE parameter holds " + label, t$ = want
+    DIM u AS STRING = "x"
+    u = d
+    Check "inside a FUNC, s = an AS DATE parameter stores " + label, u = want
+    DIM u$ = "x"
+    u$ = d
+    Check "inside a FUNC, s$ = an AS DATE parameter stores " + label, u$ = want
+    RETURN 0
+ENDFUNC
+
+DIM ignored AS INTEGER = 0
+ignored = FromParam(due, wantDue, wantDue)
+ignored = FromParam(tm, wantTm, wantTm)
+ignored = FromParam(cells[0], wantDue, wantDue)
+ignored = FromParam(DATEADD("d", 1, due), wantNext, wantNext)
+ignored = FromParam(Due(), wantFunc, wantFunc)
+
+FUNC Locals()
+    DIM here AS DATE = CVDATE("2024-01-15")
+    DIM timed AS DATE = CVDATE("2024-01-15 13:45:00")
+    DIM noDate AS DATE
+    DIM rowCells AS ARRAY = [here]
+    DIM record AS MAP = {"d": here}
+
+    DIM a AS STRING = here
+    Check "inside a FUNC, DIM AS STRING = a local date holds 2024-01-15 00:00:00", a = "2024-01-15 00:00:00"
+    DIM b$ = here
+    Check "inside a FUNC, DIM s$ = a local date holds 2024-01-15 00:00:00", b$ = "2024-01-15 00:00:00"
+    DIM c AS STRING = timed
+    Check "inside a FUNC, DIM AS STRING = a date with a time of day holds 2024-01-15 13:45:00", c = "2024-01-15 13:45:00"
+    DIM fromCell AS STRING = rowCells[0]
+    Check "inside a FUNC, DIM AS STRING = an array cell holds 2024-01-15 00:00:00", fromCell = "2024-01-15 00:00:00"
+    DIM f AS STRING = DATEADD("d", 1, here)
+    Check "inside a FUNC, DIM AS STRING = DATEADD(d, 1, date) holds 2024-01-16 00:00:00", f = "2024-01-16 00:00:00"
+    DIM g$ = Due()
+    Check "inside a FUNC, DIM s$ = a FUNC AS DATE result holds 2024-03-10 00:00:00", g$ = "2024-03-10 00:00:00"
+    DIM h AS STRING = record{"d"}
+    Check "inside a FUNC, DIM AS STRING = a map field holds 2024-01-15 00:00:00", h = "2024-01-15 00:00:00"
+    DIM k AS STRING = noDate
+    Check "inside a FUNC, DIM AS STRING = an unset AS DATE holds the empty string", k = ""
+
+    DIM v AS STRING = "x"
+    v = here
+    Check "inside a FUNC, s = a local date stores 2024-01-15 00:00:00", v = "2024-01-15 00:00:00"
+    v = timed
+    Check "inside a FUNC, s = a date with a time of day stores 2024-01-15 13:45:00", v = "2024-01-15 13:45:00"
+    v = rowCells[0]
+    Check "inside a FUNC, s = an array cell stores 2024-01-15 00:00:00", v = "2024-01-15 00:00:00"
+    v = DATEADD("d", 1, here)
+    Check "inside a FUNC, s = DATEADD(d, 1, date) stores 2024-01-16 00:00:00", v = "2024-01-16 00:00:00"
+    v = CVDATE("2024-02-02")
+    Check "inside a FUNC, s = CVDATE(2024-02-02) stores 2024-02-02 00:00:00", v = "2024-02-02 00:00:00"
+    v = Due()
+    Check "inside a FUNC, s = a FUNC AS DATE result stores 2024-03-10 00:00:00", v = "2024-03-10 00:00:00"
+    v = record{"d"}
+    Check "inside a FUNC, s = a map field stores 2024-01-15 00:00:00", v = "2024-01-15 00:00:00"
+    v = noDate
+    Check "inside a FUNC, s = an unset AS DATE stores the empty string", v = ""
+
+    DIM w$ = "x"
+    w$ = here
+    Check "inside a FUNC, s$ = a local date stores 2024-01-15 00:00:00", w$ = "2024-01-15 00:00:00"
+    w$ = DATEADD("d", 1, here)
+    Check "inside a FUNC, s$ = DATEADD(d, 1, date) stores 2024-01-16 00:00:00", w$ = "2024-01-16 00:00:00"
+    RETURN 0
+ENDFUNC
+
+ignored = Locals()
+
+' ---- inside a SUB: assignment to a global string variable ----
+
+SUB StoreInto(d AS DATE)
+    target = d
+    dolTarget$ = d
+ENDSUB
+
+target = "x"
+dolTarget$ = "x"
+StoreInto due
+Check "inside a SUB, s = an AS DATE parameter stores 2024-01-15 00:00:00 in a global", target = wantDue
+Check "inside a SUB, s$ = an AS DATE parameter stores 2024-01-15 00:00:00 in a global", dolTarget$ = wantDue
+StoreInto tm
+Check "inside a SUB, s = a date with a time of day stores 2024-01-15 13:45:00 in a global", target = wantTm
+
+SUB StoreLocal(d AS DATE)
+    DIM held AS STRING = d
+    target = held
+ENDSUB
+
+target = "x"
+StoreLocal DATEADD("d", 1, due)
+Check "inside a SUB, DIM AS STRING = an AS DATE parameter holds 2024-01-16 00:00:00", target = wantNext
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

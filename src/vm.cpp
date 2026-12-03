@@ -2664,6 +2664,10 @@ void VM::run() {
                 target &= static_cast<uint8_t>(~CAST_SCALAR_ONLY);
                 if (!is_numeric(v.type)) { push(v); break; }
             }
+            if (target & CAST_DATE_ONLY) {
+                target &= static_cast<uint8_t>(~CAST_DATE_ONLY);
+                if (!(v.type == ValueType::FLOAT64 && v.subtype == ValueSubtype::DATE)) { push(v); break; }
+            }
             push(cast_value(v, static_cast<ValueType>(target)));
             break;
         }
