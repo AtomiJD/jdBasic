@@ -838,6 +838,8 @@ These operators perform bit-level calculations on numeric values, which are trea
 * `-8 SHR 1` -> -4
 * `SHR(value, n)`: the function form also accepts arrays
 
+The function form answers what the infix form answers for every count, cell by cell for arrays: `SHL(2, 64)` is 0 like `2 SHL 64`, and `SHR(-256, 64)` is -1 like `-256 SHR 64`.
+
 Shift precedence is **looser than addition**, **tighter than comparison and BAND/BOR/BXOR**. So `1 SHL 2 + 1` parses as `1 SHL (2 + 1)` = 8, and `5 BAND 3 SHL 1` is `5 BAND (3 SHL 1)` = 4. Use parentheses if in doubt.
 
 ### Logical Operators

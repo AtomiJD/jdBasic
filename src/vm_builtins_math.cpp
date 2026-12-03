@@ -132,10 +132,10 @@ void VM::register_math_builtins() {
     });
 
     register_native("SHL", 2, 2, [](const std::vector<Value>& args) -> Value {
-        return Value::make_i64(args[0].to_int() << args[1].to_int());
+        return Value::make_i64(jdb_num::shift_left(args[0].to_int(), args[1].to_int()));
     });
     register_native("SHR", 2, 2, [](const std::vector<Value>& args) -> Value {
-        return Value::make_i64(args[0].to_int() >> args[1].to_int());
+        return Value::make_i64(jdb_num::shift_right(args[0].to_int(), args[1].to_int()));
     });
 
     // ── 1. Additional Math ─────────────────────────────────────
