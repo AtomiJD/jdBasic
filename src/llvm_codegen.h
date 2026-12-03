@@ -155,6 +155,8 @@ public:
     std::unordered_set<LLVMValueRef> global_closures;
     // The INDEX expression whose escaping answer codegen_expr is pinning.
     const Expr* m_index_pinning = nullptr;
+    // The read of an AS DATE parameter being turned into its date.
+    const Expr* m_date_param_read = nullptr;
 
     // Transient: when set to 0/1/2, an INDEX leaf on a Map (native tag=4 or
     // VM handle tag=6) picks the matching get_* runtime function so the

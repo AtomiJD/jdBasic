@@ -14349,6 +14349,18 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
         }
         return r;
     }
+    // An AS DATE parameter holds its date as text; read in an expression it
+    // is the date, so TYPEOF, YEAR, arithmetic and a hand-on to a parameter
+    // of any kind see a DATE, as in the interpreter.
+    if (expr.kind == ExprKind::VARIABLE && m_date_param_read != &expr &&
+        current_date_params.count(expr.str_val)) {
+        const Expr* outer = m_date_param_read;
+        m_date_param_read = &expr;
+        TypedValue r = codegen_expr(expr);
+        m_date_param_read = outer;
+        if (r.tag == JD_TAG_STR) return { text_into_date(r.val), JD_TAG_DATE };
+        return r;
+    }
     switch (expr.kind) {
         case ExprKind::LITERAL_INT:
             return { LLVMConstInt(i64_type, (uint64_t)expr.int_val, 1), JD_TAG_I64 };
