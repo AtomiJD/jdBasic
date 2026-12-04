@@ -48,6 +48,7 @@ extern uint64_t gl_context_generation();
 #endif
 #ifndef GL_TEXTURE0
 #define GL_TEXTURE0 0x84C0
+#define GL_ACTIVE_TEXTURE 0x84E0
 #endif
 #ifndef GL_TIME_ELAPSED
 #define GL_TIME_ELAPSED 0x88BF
@@ -463,6 +464,16 @@ void warn(const std::string& text) {
     if (g_stats.warnings.size() < kMostWarnings) g_stats.warnings.push_back(text);
 }
 
+// Fills the bound texture from rows without padding and leaves the unpack
+// alignment as the program had it.
+void upload_rgba(int w, int h, const unsigned char* texels) {
+    GLint alignment_before = 4;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment_before);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment_before);
+}
+
 // 8 x 8 fields of magenta and black, what a picture that is missing looks like.
 GLuint checker_texture() {
     if (g_context.checker) return g_context.checker;
@@ -475,8 +486,7 @@ GLuint checker_texture() {
         }
     glGenTextures(1, &g_context.checker);
     glBindTexture(GL_TEXTURE_2D, g_context.checker);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels);
+    upload_rgba(8, 8, texels);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
@@ -523,8 +533,7 @@ GpuTexture& gpu_texture(const std::string& path) {
 
     glGenTextures(1, &t.id);
     glBindTexture(GL_TEXTURE_2D, t.id);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels.data());
+    upload_rgba(w, h, texels.data());
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
@@ -687,7 +696,10 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
         glBlendFunc(GL_ONE, GL_ONE);
     }
     gl.UseProgram(g_context.program);
+    GLint unit_before = GL_TEXTURE0, texture_before = 0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &unit_before);
     gl.ActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture_before);
 
     std::vector<Visit> pending;
     {
@@ -719,7 +731,8 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
     if (blend_before) glEnable(GL_BLEND); else glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
-    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)texture_before);
+    gl.ActiveTexture((GLenum)unit_before);
     gl.BindVertexArray(0);
     gl.UseProgram(0);
 }
