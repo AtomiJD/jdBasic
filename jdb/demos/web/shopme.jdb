@@ -123,10 +123,14 @@ FUNC IsList(key$) AS BOOLEAN
     RETURN FALSE
 ENDFUNC
 
-' The admin and the names under "users" in the config exist as users, so a
-' first sign-in finds its name; nobody else can sign in.
+' The admin always exists as a user. The names under "users" in the config
+' are created on the first start only, so a user the admin removed later
+' stays removed. Nobody else can sign in.
 SUB SeedUsers()
+    DIM counted AS ARRAY = SQL.QUERY(gDb, "SELECT COUNT(*) AS n FROM users")
+    DIM first_start AS BOOLEAN = (INT(counted[0]{"n"}) = 0)
     SQL.EXEC(gDb, "INSERT OR IGNORE INTO users (name) VALUES ('" + ESC$(gAdmin$) + "')")
+    IF NOT first_start THEN EXITSUB
     DIM listed AS VARIANT = gCfg{"users"}
     IF TYPEOF(listed) <> "ARRAY" THEN EXITSUB
     DIM i AS INTEGER = 0

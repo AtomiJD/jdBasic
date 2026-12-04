@@ -29,7 +29,7 @@
 <div id='items'></div>
 <div id='doneBox'></div>
 <script>
-let state={list:localStorage.getItem('shopme_list')||'',lists:[],items:[],known:[]},dragId=0,busy=false;
+let state={list:localStorage.getItem('shopme_list')||'',lists:[],items:[],known:[]},dragId=0,pending=0,chain=Promise.resolve();
 async function api(path,data){
   const opt=data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{};
   const r=await fetch(path,opt);if(r.status===401){location='/login';return {};}return r.json();}
@@ -48,7 +48,7 @@ function renderKnown(){const dl=document.getElementById('knownNames');dl.innerHT
 
 function row(it,idx,count){const r=el('div','item'+(it.done?' done':''));
   const cb=document.createElement('input');cb.type='checkbox';cb.checked=!!it.done;cb.title=it.done?'wieder auf den Zettel':'erledigt';
-  cb.addEventListener('change',()=>act('/api/items/check',{id:it.id,done:cb.checked}));r.appendChild(cb);
+  cb.addEventListener('change',()=>{it.done=cb.checked?1:0;render();act('/api/items/check',{id:it.id,done:cb.checked});});r.appendChild(cb);
   r.appendChild(el('span','name',it.name));
   if(it.added_by)r.appendChild(el('span','by',it.added_by));
   if(!it.done){
@@ -77,7 +77,9 @@ function render(){renderTabs();renderKnown();
 
 async function load(){const res=await api('/api/state?list='+encodeURIComponent(state.list));if(!res.lists)return;
   state.list=res.list;state.lists=res.lists;state.items=res.items||[];state.known=res.known||[];render();}
-async function act(path,data){if(busy)return;busy=true;fail('');try{const r=await api(path,data);if(r.error)fail(r.error);await load();}finally{busy=false;}}
+function act(path,data){pending++;fail('');
+  chain=chain.then(()=>api(path,data)).then(r=>{if(r&&r.error)fail(r.error);},()=>fail('Keine Verbindung.')).then(()=>{pending--;if(pending===0)return load();});
+  return chain;}
 function step(id,dir){const ids=openItems().map(i=>i.id);const i=ids.indexOf(id);const j=i+dir;if(i<0||j<0||j>=ids.length)return;
   ids[i]=ids[j];ids[j]=id;act('/api/items/order',{list:state.list,ids:ids});}
 function dropOn(moved,target,after){const ids=openItems().map(i=>i.id).filter(x=>x!==moved);let at=ids.indexOf(target);if(at<0)return;
@@ -86,6 +88,6 @@ function dropOn(moved,target,after){const ids=openItems().map(i=>i.id).filter(x=
 document.getElementById('addForm').addEventListener('submit',async ev=>{ev.preventDefault();const f=ev.target;const name=f.item.value.trim();if(!name)return;
   f.item.value='';await act('/api/items/add',{list:state.list,name:name});f.item.focus();});
 load();
-setInterval(()=>{if(!dragId&&!busy&&!document.hidden&&document.activeElement!==document.getElementById('addForm').item)load();},15000);
+setInterval(()=>{if(!dragId&&pending===0&&!document.hidden&&document.activeElement!==document.getElementById('addForm').item)load();},15000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load();});
 </script>
