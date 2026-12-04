@@ -94,6 +94,9 @@ struct GlFunctions {
     GLint  (APIENTRY *GetUniformLocation)(GLuint, const ShaderChar*);
     void   (APIENTRY *Uniform1i)(GLint, GLint);
     void   (APIENTRY *Uniform3f)(GLint, GLfloat, GLfloat, GLfloat);
+    void   (APIENTRY *Uniform4f)(GLint, GLfloat, GLfloat, GLfloat, GLfloat);
+    void   (APIENTRY *Uniform2fv)(GLint, GLsizei, const GLfloat*);
+    void   (APIENTRY *Uniform3fv)(GLint, GLsizei, const GLfloat*);
     void   (APIENTRY *UniformMatrix3fv)(GLint, GLsizei, GLboolean, const GLfloat*);
     void   (APIENTRY *UniformMatrix4fv)(GLint, GLsizei, GLboolean, const GLfloat*);
     void   (APIENTRY *GenFramebuffers)(GLsizei, GLuint*);
@@ -129,6 +132,16 @@ struct GpuTexture {
     uint64_t last_frame = 0;
 };
 
+// A program for a lit material and where its uniforms are.
+struct LitProgram {
+    GLuint id = 0;
+    uint64_t lights_serial = 0;  // the drawing whose lights it holds
+    GLint u_mvp = -1, u_world = -1, u_world_normal_matrix = -1, u_color = -1, u_emissive = -1, u_specular = -1;
+    GLint u_params = -1, u_camera = -1, u_map = -1, u_ambient = -1, u_hemi_sky = -1, u_hemi_ground = -1;
+    GLint u_dir_to_light = -1, u_dir_color = -1, u_point_place = -1, u_point_color = -1, u_point_range = -1;
+    GLint u_spot_place = -1, u_spot_along = -1, u_spot_color = -1, u_spot_range = -1, u_spot_cone = -1;
+};
+
 // What lives in one GL context. It is rebuilt when another context is current.
 struct Context {
     SDL_GLContext owner = nullptr;
@@ -136,6 +149,7 @@ struct Context {
     GLuint program = 0;
     GLint u_mvp = -1, u_normal_matrix = -1, u_world_normal_matrix = -1, u_mode = -1, u_color = -1;
     GLint u_map = -1, u_has_map = -1;
+    std::unordered_map<uint32_t, LitProgram> lit;
     std::unordered_map<int64_t, GpuGeometry> geometries;
     std::unordered_map<std::string, GpuTexture> textures;
     GLuint checker = 0;
@@ -228,6 +242,7 @@ void load_functions(const char* fn) {
     LOAD(GenVertexArrays) LOAD(DeleteVertexArrays) LOAD(BindVertexArray)
     LOAD(VertexAttribPointer) LOAD(EnableVertexAttribArray) LOAD(GetUniformLocation)
     LOAD(Uniform1i) LOAD(Uniform3f) LOAD(UniformMatrix3fv) LOAD(UniformMatrix4fv)
+    LOAD(Uniform4f) LOAD(Uniform2fv) LOAD(Uniform3fv)
     LOAD(GenFramebuffers) LOAD(DeleteFramebuffers) LOAD(BindFramebuffer)
     LOAD(GenRenderbuffers) LOAD(DeleteRenderbuffers) LOAD(BindRenderbuffer)
     LOAD(RenderbufferStorage) LOAD(FramebufferRenderbuffer) LOAD(CheckFramebufferStatus)
@@ -282,11 +297,11 @@ GLuint compile_shader(GLenum type, const char* body, const char* fn) {
     return shader;
 }
 
-void build_program(const char* fn) {
-    GLuint vs = compile_shader(GL_VERTEX_SHADER, kVertexShader, fn);
+GLuint link_program(const std::string& vertex, const std::string& fragment, const char* fn) {
+    GLuint vs = compile_shader(GL_VERTEX_SHADER, vertex.c_str(), fn);
     GLuint fs = 0;
     try {
-        fs = compile_shader(GL_FRAGMENT_SHADER, kFragmentShader, fn);
+        fs = compile_shader(GL_FRAGMENT_SHADER, fragment.c_str(), fn);
     } catch (...) {
         gl.DeleteShader(vs);
         throw;
@@ -307,6 +322,11 @@ void build_program(const char* fn) {
         gl.DeleteProgram(program);
         fail(fn, std::string("shader link failed: ") + log.data());
     }
+    return program;
+}
+
+void build_program(const char* fn) {
+    GLuint program = link_program(kVertexShader, kFragmentShader, fn);
     g_context.program = program;
     g_context.u_mvp = gl.GetUniformLocation(program, "uMvp");
     g_context.u_normal_matrix = gl.GetUniformLocation(program, "uNormalMatrix");
@@ -580,6 +600,223 @@ double current_aspect() {
     return (double)w / (double)h;
 }
 
+// ── lit materials ────────────────────────────────────────────────────
+
+const int kMostDirectional = 8, kMostPoint = 8, kMostSpot = 8, kMostHemisphere = 4;
+
+// The lights of one drawing, in the world, colours times intensity.
+struct Lights {
+    GLfloat ambient[3] = {0, 0, 0};
+    std::vector<GLfloat> hemi_sky, hemi_ground;
+    std::vector<GLfloat> dir_to_light, dir_color;
+    std::vector<GLfloat> point_place, point_color, point_range;                        // range: distance, decay
+    std::vector<GLfloat> spot_place, spot_along, spot_color, spot_range, spot_cone;    // cone: cos outer, cos inner
+    uint64_t serial = 0;
+};
+
+Lights g_lights;
+uint64_t g_light_serial = 0;
+// The camera's place in the world and 1, or the direction towards an
+// orthographic camera and 0.
+GLfloat g_camera[4] = {0, 0, 0, 1};
+GLuint g_program_in_use = 0;
+
+void use_program(GLuint program) {
+    if (program == g_program_in_use) return;
+    gl.UseProgram(program);
+    g_program_in_use = program;
+}
+
+const char* kLitVertexShader =
+    "layout(location = 0) in vec3 aPosition;\n"
+    "layout(location = 1) in vec3 aNormal;\n"
+    "layout(location = 2) in vec2 aUv;\n"
+    "uniform mat4 uMvp;\n"
+    "uniform mat4 uWorld;\n"
+    "uniform mat3 uWorldNormalMatrix;\n"
+    "out vec3 vWorldNormal;\n"
+    "out vec3 vWorldPlace;\n"
+    "out vec2 vUv;\n"
+    "void main() {\n"
+    "    vWorldNormal = uWorldNormalMatrix * aNormal;\n"
+    "    vWorldPlace = (uWorld * vec4(aPosition, 1.0)).xyz;\n"
+    "    vUv = aUv;\n"
+    "    gl_Position = uMvp * vec4(aPosition, 1.0);\n"
+    "}\n";
+
+// MATERIAL 1: matt. 2: matt with a Blinn-Phong highlight. 3: metal and
+// roughness (GGX). uParams: shininess, metalness, roughness. The light
+// colours stand for what a matt white surface shows when it faces the light,
+// so the mirrored part carries the factor pi that the matt part leaves out.
+const char* kLitFragmentShader =
+    "in vec3 vWorldNormal;\n"
+    "in vec3 vWorldPlace;\n"
+    "in vec2 vUv;\n"
+    "uniform vec3 uColor;\n"
+    "uniform vec3 uEmissive;\n"
+    "uniform vec3 uSpecular;\n"
+    "uniform vec3 uParams;\n"
+    "uniform vec4 uCamera;\n"
+    "uniform vec3 uAmbient;\n"
+    "#if HAS_MAP\n"
+    "uniform sampler2D uMap;\n"
+    "#endif\n"
+    "#if N_HEMI > 0\n"
+    "uniform vec3 uHemiSky[N_HEMI];\n"
+    "uniform vec3 uHemiGround[N_HEMI];\n"
+    "#endif\n"
+    "#if N_DIR > 0\n"
+    "uniform vec3 uDirToLight[N_DIR];\n"
+    "uniform vec3 uDirColor[N_DIR];\n"
+    "#endif\n"
+    "#if N_POINT > 0\n"
+    "uniform vec3 uPointPlace[N_POINT];\n"
+    "uniform vec3 uPointColor[N_POINT];\n"
+    "uniform vec2 uPointRange[N_POINT];\n"
+    "#endif\n"
+    "#if N_SPOT > 0\n"
+    "uniform vec3 uSpotPlace[N_SPOT];\n"
+    "uniform vec3 uSpotAlong[N_SPOT];\n"
+    "uniform vec3 uSpotColor[N_SPOT];\n"
+    "uniform vec2 uSpotRange[N_SPOT];\n"
+    "uniform vec2 uSpotCone[N_SPOT];\n"
+    "#endif\n"
+    "out vec4 fragColor;\n"
+    "vec3 gNormal;\n"
+    "vec3 gToCamera;\n"
+    "vec3 gMirror0;\n"
+    "vec3 gMatt;\n"
+    "vec3 gMirrored;\n"
+    "float gAlpha;\n"
+    "void shade(vec3 toLight, vec3 light) {\n"
+    "    float ndl = max(dot(gNormal, toLight), 0.0);\n"
+    "    gMatt += light * ndl;\n"
+    "#if MATERIAL > 1\n"
+    "    if (ndl <= 0.0) return;\n"
+    "    vec3 halfway = toLight + gToCamera;\n"
+    "    if (dot(halfway, halfway) < 1e-12) return;\n"
+    "    halfway = normalize(halfway);\n"
+    "    float ndh = max(dot(gNormal, halfway), 0.0);\n"
+    "#endif\n"
+    "#if MATERIAL == 2\n"
+    "    gMirrored += light * uSpecular * pow(max(ndh, 1e-4), uParams.x);\n"
+    "#endif\n"
+    "#if MATERIAL == 3\n"
+    "    float ndv = max(dot(gNormal, gToCamera), 1e-4);\n"
+    "    float vdh = max(dot(gToCamera, halfway), 0.0);\n"
+    "    float a2 = gAlpha * gAlpha;\n"
+    "    float d = ndh * ndh * (a2 - 1.0) + 1.0;\n"
+    "    float spread = a2 / (3.14159265 * d * d);\n"
+    "    float seen = 0.5 / (ndl * sqrt(ndv * ndv * (1.0 - a2) + a2) + ndv * sqrt(ndl * ndl * (1.0 - a2) + a2));\n"
+    "    vec3 fresnel = gMirror0 + (1.0 - gMirror0) * pow(1.0 - vdh, 5.0);\n"
+    "    gMirrored += light * (ndl * 3.14159265 * spread * seen) * fresnel;\n"
+    "#endif\n"
+    "}\n"
+    "float reach(float far, vec2 range) {\n"
+    "    float fade = pow(far, -range.y);\n"
+    "    if (range.x > 0.0) {\n"
+    "        float part = far / range.x;\n"
+    "        float window = 1.0 - part * part * part * part;\n"
+    "        fade *= part >= 1.0 ? 0.0 : window * window;\n"
+    "    }\n"
+    "    return fade;\n"
+    "}\n"
+    "void main() {\n"
+    "    vec3 base = uColor;\n"
+    "#if HAS_MAP\n"
+    "    base *= texture(uMap, vUv).rgb;\n"
+    "#endif\n"
+    "    gNormal = normalize(vWorldNormal);\n"
+    "    gToCamera = uCamera.w > 0.5 ? normalize(uCamera.xyz - vWorldPlace) : normalize(uCamera.xyz);\n"
+    "    gMatt = uAmbient;\n"
+    "    gMirrored = vec3(0.0);\n"
+    "    gAlpha = max(uParams.z * uParams.z, 0.002);\n"
+    "    gMirror0 = mix(vec3(0.04), base, uParams.y);\n"
+    "#if N_HEMI > 0\n"
+    "    for (int i = 0; i < N_HEMI; i++) gMatt += mix(uHemiGround[i], uHemiSky[i], gNormal.y * 0.5 + 0.5);\n"
+    "#endif\n"
+    "#if N_DIR > 0\n"
+    "    for (int i = 0; i < N_DIR; i++) shade(uDirToLight[i], uDirColor[i]);\n"
+    "#endif\n"
+    "#if N_POINT > 0\n"
+    "    for (int i = 0; i < N_POINT; i++) {\n"
+    "        vec3 way = uPointPlace[i] - vWorldPlace;\n"
+    "        float far = length(way);\n"
+    "        if (far < 1e-6) continue;\n"
+    "        shade(way / far, uPointColor[i] * reach(max(far, 0.01), uPointRange[i]));\n"
+    "    }\n"
+    "#endif\n"
+    "#if N_SPOT > 0\n"
+    "    for (int i = 0; i < N_SPOT; i++) {\n"
+    "        vec3 way = uSpotPlace[i] - vWorldPlace;\n"
+    "        float far = length(way);\n"
+    "        if (far < 1e-6) continue;\n"
+    "        float off = dot(-way / far, uSpotAlong[i]);\n"
+    "        float cone = uSpotCone[i].y > uSpotCone[i].x ? smoothstep(uSpotCone[i].x, uSpotCone[i].y, off)\n"
+    "                                                     : step(uSpotCone[i].x, off);\n"
+    "        shade(way / far, uSpotColor[i] * (cone * reach(max(far, 0.01), uSpotRange[i])));\n"
+    "    }\n"
+    "#endif\n"
+    "#if MATERIAL == 3\n"
+    "    base *= 1.0 - uParams.y;\n"
+    "#endif\n"
+    "    fragColor = vec4(base * gMatt + gMirrored + uEmissive, 1.0);\n"
+    "}\n";
+
+// The program for one material kind, a map or none, and the numbers of lights.
+LitProgram& lit_program(Kind material, bool has_map, const char* fn) {
+    const int n_hemi = (int)g_lights.hemi_sky.size() / 3, n_dir = (int)g_lights.dir_color.size() / 3;
+    const int n_point = (int)g_lights.point_color.size() / 3, n_spot = (int)g_lights.spot_color.size() / 3;
+    const int kind = material == Kind::Lambert ? 1 : material == Kind::Phong ? 2 : 3;
+    const uint32_t key = (uint32_t)kind | (has_map ? 4u : 0u) | (uint32_t)n_dir << 3 | (uint32_t)n_point << 7 |
+                         (uint32_t)n_spot << 11 | (uint32_t)n_hemi << 15;
+    LitProgram& p = g_context.lit[key];
+    if (p.id != 0) return p;
+    const std::string defines =
+        "#define MATERIAL " + std::to_string(kind) + "\n#define HAS_MAP " + (has_map ? "1" : "0") +
+        "\n#define N_HEMI " + std::to_string(n_hemi) + "\n#define N_DIR " + std::to_string(n_dir) +
+        "\n#define N_POINT " + std::to_string(n_point) + "\n#define N_SPOT " + std::to_string(n_spot) + "\n";
+    GLuint id = 0;
+    try {
+        id = link_program(kLitVertexShader, defines + kLitFragmentShader, fn);
+    } catch (...) {
+        g_context.lit.erase(key);
+        throw;
+    }
+    p.id = id;
+    #define AT(field, name) p.field = gl.GetUniformLocation(id, name);
+    AT(u_mvp, "uMvp") AT(u_world, "uWorld") AT(u_world_normal_matrix, "uWorldNormalMatrix")
+    AT(u_color, "uColor") AT(u_emissive, "uEmissive") AT(u_specular, "uSpecular") AT(u_params, "uParams")
+    AT(u_camera, "uCamera") AT(u_map, "uMap") AT(u_ambient, "uAmbient")
+    AT(u_hemi_sky, "uHemiSky") AT(u_hemi_ground, "uHemiGround")
+    AT(u_dir_to_light, "uDirToLight") AT(u_dir_color, "uDirColor")
+    AT(u_point_place, "uPointPlace") AT(u_point_color, "uPointColor") AT(u_point_range, "uPointRange")
+    AT(u_spot_place, "uSpotPlace") AT(u_spot_along, "uSpotAlong") AT(u_spot_color, "uSpotColor")
+    AT(u_spot_range, "uSpotRange") AT(u_spot_cone, "uSpotCone")
+    #undef AT
+    return p;
+}
+
+// Hands the lights and the camera of this drawing to a program, once.
+void light_program(LitProgram& p) {
+    if (p.lights_serial == g_lights.serial) return;
+    p.lights_serial = g_lights.serial;
+    const Lights& l = g_lights;
+    gl.Uniform4f(p.u_camera, g_camera[0], g_camera[1], g_camera[2], g_camera[3]);
+    gl.Uniform3f(p.u_ambient, l.ambient[0], l.ambient[1], l.ambient[2]);
+    auto threes = [](GLint at, const std::vector<GLfloat>& v) {
+        if (!v.empty()) gl.Uniform3fv(at, (GLsizei)(v.size() / 3), v.data());
+    };
+    auto twos = [](GLint at, const std::vector<GLfloat>& v) {
+        if (!v.empty()) gl.Uniform2fv(at, (GLsizei)(v.size() / 2), v.data());
+    };
+    threes(p.u_hemi_sky, l.hemi_sky); threes(p.u_hemi_ground, l.hemi_ground);
+    threes(p.u_dir_to_light, l.dir_to_light); threes(p.u_dir_color, l.dir_color);
+    threes(p.u_point_place, l.point_place); threes(p.u_point_color, l.point_color); twos(p.u_point_range, l.point_range);
+    threes(p.u_spot_place, l.spot_place); threes(p.u_spot_along, l.spot_along); threes(p.u_spot_color, l.spot_color);
+    twos(p.u_spot_range, l.spot_range); twos(p.u_spot_cone, l.spot_cone);
+}
+
 void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const double view[16],
                const double projection[16], View mode) {
     const Object* geometry = find(mesh.geometry);
@@ -622,13 +859,30 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
         case View::Wireframe: shader_mode = 3; break;
         case View::Overdraw:  shader_mode = 4; break;
     }
-    gl.UniformMatrix4fv(g_context.u_mvp, 1, GL_FALSE, mvp_f);
-    gl.UniformMatrix3fv(g_context.u_normal_matrix, 1, GL_FALSE, normal_f);
-    gl.UniformMatrix3fv(g_context.u_world_normal_matrix, 1, GL_FALSE, world_normal_f);
-    gl.Uniform1i(g_context.u_mode, shader_mode);
     GLfloat color[3] = {(GLfloat)(material->color[0] / 255.0), (GLfloat)(material->color[1] / 255.0),
                         (GLfloat)(material->color[2] / 255.0)};
     bool has_map = shader_mode == 0 && !material->map.empty();
+    LitProgram* lit = shader_mode == 0 && is_lit(material->kind) ? &lit_program(material->kind, has_map, "SCENE") : nullptr;
+    use_program(lit ? lit->id : g_context.program);
+    if (lit) {
+        light_program(*lit);
+        GLfloat world_f[16];
+        for (int i = 0; i < 16; i++) world_f[i] = (GLfloat)world[i];
+        gl.UniformMatrix4fv(lit->u_mvp, 1, GL_FALSE, mvp_f);
+        gl.UniformMatrix4fv(lit->u_world, 1, GL_FALSE, world_f);
+        gl.UniformMatrix3fv(lit->u_world_normal_matrix, 1, GL_FALSE, world_normal_f);
+        gl.Uniform3f(lit->u_emissive, (GLfloat)(material->emissive[0] / 255.0), (GLfloat)(material->emissive[1] / 255.0),
+                     (GLfloat)(material->emissive[2] / 255.0));
+        gl.Uniform3f(lit->u_specular, (GLfloat)(material->specular[0] / 255.0), (GLfloat)(material->specular[1] / 255.0),
+                     (GLfloat)(material->specular[2] / 255.0));
+        gl.Uniform3f(lit->u_params, (GLfloat)material->shininess, (GLfloat)material->metalness,
+                     (GLfloat)material->roughness);
+    } else {
+        gl.UniformMatrix4fv(g_context.u_mvp, 1, GL_FALSE, mvp_f);
+        gl.UniformMatrix3fv(g_context.u_normal_matrix, 1, GL_FALSE, normal_f);
+        gl.UniformMatrix3fv(g_context.u_world_normal_matrix, 1, GL_FALSE, world_normal_f);
+        gl.Uniform1i(g_context.u_mode, shader_mode);
+    }
     if (has_map) {
         GpuTexture& texture = gpu_texture(material->map);
         texture.last_frame = g_frame;
@@ -640,10 +894,10 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
             warn(label_of(mesh.material) + ": cannot load the map " + material->map + " (" + texture.why_not +
                  "), drawn as a checker");
         }
-        gl.Uniform1i(g_context.u_map, 0);
+        gl.Uniform1i(lit ? lit->u_map : g_context.u_map, 0);
     }
-    gl.Uniform1i(g_context.u_has_map, has_map ? 1 : 0);
-    gl.Uniform3f(g_context.u_color, color[0], color[1], color[2]);
+    if (!lit) gl.Uniform1i(g_context.u_has_map, has_map ? 1 : 0);
+    gl.Uniform3f(lit ? lit->u_color : g_context.u_color, color[0], color[1], color[2]);
 
     GpuGeometry& g = gpu_geometry(mesh.geometry, *geometry);
     if (g.vertex_count == 0) return;
@@ -657,6 +911,124 @@ struct Visit {
     int64_t handle;
     double world[16];
 };
+
+void push3(std::vector<GLfloat>& into, const double v[3], double times = 1) {
+    for (int i = 0; i < 3; i++) into.push_back((GLfloat)(v[i] * times));
+}
+
+// from - to with length 1, or `otherwise` when the two are the same place.
+void unit_between(const double from[3], const double to[3], const double otherwise[3], double out[3]) {
+    for (int i = 0; i < 3; i++) out[i] = from[i] - to[i];
+    const double len = std::sqrt(out[0]*out[0] + out[1]*out[1] + out[2]*out[2]);
+    for (int i = 0; i < 3; i++) out[i] = len > 0 && std::isfinite(len) ? out[i] / len : otherwise[i];
+}
+
+void take_light(int64_t handle, const Object& o, const double world[16]) {
+    for (int i = 0; i < 16; i++) {
+        if (std::isfinite(world[i])) continue;
+        if (g_stats.warnings.size() >= kMostWarnings) { g_stats.warning_count++; return; }
+        warn(label_of(handle) + ": the transform is not finite, the light is left out");
+        return;
+    }
+    Lights& l = g_lights;
+    const double* place = &world[12];
+    const double shine = o.intensity / 255.0;
+    const double up[3] = {0, 1, 0}, down[3] = {0, -1, 0};
+    auto full = [&](const std::vector<GLfloat>& colors, int most, const char* what) {
+        if ((int)colors.size() / 3 < most) return false;
+        if (g_stats.warnings.size() >= kMostWarnings) { g_stats.warning_count++; return true; }
+        warn(label_of(handle) + ": more than " + std::to_string(most) + " " + what + " lights, left out");
+        return true;
+    };
+    const double range[2] = {o.distance, o.decay};
+    switch (o.kind) {
+        case Kind::Ambient:
+            for (int i = 0; i < 3; i++) l.ambient[i] += (GLfloat)(o.color[i] * shine);
+            break;
+        case Kind::Hemisphere:
+            if (full(l.hemi_sky, kMostHemisphere, "hemisphere")) return;
+            push3(l.hemi_sky, o.color, shine);
+            push3(l.hemi_ground, o.groundcolor, shine);
+            break;
+        case Kind::Directional: {
+            if (full(l.dir_color, kMostDirectional, "directional")) return;
+            double to_light[3];
+            unit_between(place, o.target, up, to_light);
+            push3(l.dir_to_light, to_light);
+            push3(l.dir_color, o.color, shine);
+            break;
+        }
+        case Kind::Point:
+            if (full(l.point_color, kMostPoint, "point")) return;
+            push3(l.point_place, place);
+            push3(l.point_color, o.color, shine);
+            for (double r : range) l.point_range.push_back((GLfloat)r);
+            break;
+        case Kind::Spot: {
+            if (full(l.spot_color, kMostSpot, "spot")) return;
+            double along[3];
+            unit_between(o.target, place, down, along);
+            push3(l.spot_place, place);
+            push3(l.spot_along, along);
+            push3(l.spot_color, o.color, shine);
+            for (double r : range) l.spot_range.push_back((GLfloat)r);
+            const double degree = 3.14159265358979323846 / 180.0;
+            l.spot_cone.push_back((GLfloat)std::cos(o.angle * degree));
+            l.spot_cone.push_back((GLfloat)std::cos(o.angle * (1 - o.penumbra) * degree));
+            break;
+        }
+        default:
+            return;
+    }
+    g_stats.lights++;
+}
+
+// The visible lights of the tree `root` hangs in, in the order of the tree,
+// and where the camera is.
+void collect_lights(int64_t root, const double view[16], const double projection[16]) {
+    g_lights = Lights();
+    g_lights.serial = ++g_light_serial;
+    g_stats.lights = 0;
+
+    double eye[16];
+    if (mat4_invert(eye, view)) {
+        const bool flat = projection[15] == 1.0 && projection[11] == 0.0;
+        for (int i = 0; i < 3; i++) g_camera[i] = (GLfloat)eye[(flat ? 8 : 12) + i];
+        g_camera[3] = flat ? 0.0f : 1.0f;
+    }
+
+    int64_t top = root;
+    for (int level = 0; level < 100000; level++) {
+        const Object* o = find(top);
+        if (!o || o->parent == 0 || !find(o->parent)) break;
+        top = o->parent;
+    }
+    if (!find(top)) return;
+    std::vector<Visit> pending;
+    {
+        Visit first;
+        first.handle = top;
+        world_matrix(top, first.world);
+        pending.push_back(first);
+    }
+    while (!pending.empty()) {
+        Visit at = pending.back();
+        pending.pop_back();
+        const Object* node = find(at.handle);
+        if (!node || !node->visible) continue;
+        if (is_light(node->kind)) take_light(at.handle, *node, at.world);
+        for (size_t i = node->children.size(); i-- > 0;) {
+            const Object* child = find(node->children[i]);
+            if (!child) continue;
+            Visit next;
+            next.handle = node->children[i];
+            double local[16];
+            local_matrix(*child, local);
+            mat4_multiply(next.world, at.world, local);
+            pending.push_back(next);
+        }
+    }
+}
 
 void clear_to(const double background[3], View mode) {
     if (mode == View::Overdraw) glClearColor(0, 0, 0, 1);
@@ -679,7 +1051,9 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE);
     }
-    gl.UseProgram(g_context.program);
+    g_program_in_use = 0;
+    use_program(g_context.program);
+    collect_lights(root, view, projection);
     GLint unit_before = GL_TEXTURE0, texture_before = 0;
     glGetIntegerv(GL_ACTIVE_TEXTURE, &unit_before);
     gl.ActiveTexture(GL_TEXTURE0);
@@ -719,6 +1093,7 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
     gl.ActiveTexture((GLenum)unit_before);
     gl.BindVertexArray(0);
     gl.UseProgram(0);
+    g_stats.programs = 1 + (int64_t)g_context.lit.size();
 }
 
 // A picture of its own to draw into. While it lives it is the bound

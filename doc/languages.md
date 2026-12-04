@@ -3212,6 +3212,11 @@ Kinds:
 | :--- | :--- | :--- |
 | `"scene"` | Node, the root of a tree | `"background"` (`[0, 0, 0]`), `"view"` (`""`): the debug view `SCENE.RENDER` draws |
 | `"group"` | Node without a shape of its own | |
+| `"ambient"` | Node, light that reaches every surface alike | `"color"` (`[255, 255, 255]`), `"intensity"` (`1`, 0 or more) |
+| `"hemisphere"` | Node, light from above and below | `"color"` (`[255, 255, 255]`): from above (+y of the world), `"groundcolor"` (`[255, 255, 255]`): from below, `"intensity"` (`1`) |
+| `"directional"` | Node, parallel light as from the sun | `"color"`, `"intensity"` (`1`), `"target"` (`[0, 0, 0]`): the place in the world it shines towards |
+| `"point"` | Node, light from one place into all directions | `"color"`, `"intensity"` (`1`), `"distance"` (`0`, 0 or more): how far it reaches, 0 for no end, `"decay"` (`2`, 0 or more) |
+| `"spot"` | Node, a cone of light | `"color"`, `"intensity"` (`1`), `"distance"` (`0`), `"decay"` (`2`), `"target"` (`[0, 0, 0]`), `"angle"` (`60`, above 0 to 90): degrees from the middle of the cone to its edge, `"penumbra"` (`0`, 0 to 1): the share of the angle over which the edge fades |
 | `"mesh"` | Node that draws a geometry with a material | `"geometry"` (`0`), `"material"` (`0`): handles; a mesh with either at `0` draws nothing, and writing `0` lets go of the geometry or material |
 | `"perspective"` | Node, a camera with perspective | `"fov"` (`50`, vertical), `"aspect"` (`0`), `"near"` (`0.1`), `"far"` (`1000`) |
 | `"orthographic"` | Node, a camera without perspective | `"left"` (`-1`), `"right"` (`1`), `"bottom"` (`-1`), `"top"` (`1`), `"near"` (`0.1`), `"far"` (`1000`) |
@@ -3222,6 +3227,9 @@ Kinds:
 | `"torus"` | Geometry, a ring in the x-y plane around its origin | `"radius"` (`1`): from the centre to the middle of the tube, `"tube"` (`0.4`): the radius of the tube, `"radialsegments"` (`12`, 3 to 512): the fields around the tube, `"tubularsegments"` (`48`, 3 to 2048): the fields along the ring |
 | `"geometry"` | Geometry made of the program's own triangles | `"positions"`, `"normals"`, `"uvs"`, `"indices"` (each `[]`), see below |
 | `"basic"` | Material, one colour, not affected by light | `"color"` (`[255, 255, 255]`), `"map"` (`""`): a picture file |
+| `"lambert"` | Material, matt: lit by the lights of the scene, no highlight | `"color"` (`[255, 255, 255]`), `"map"` (`""`), `"emissive"` (`[0, 0, 0]`): a colour the surface shows by itself, added to the light |
+| `"phong"` | Material, as `"lambert"` with a highlight | `"color"`, `"map"`, `"emissive"`, `"specular"` (`[17, 17, 17]`): the colour of the highlight, `"shininess"` (`30`, 0 or more): the larger, the smaller and sharper the highlight |
+| `"standard"` | Material, metal and roughness | `"color"`, `"map"`, `"emissive"`, `"metalness"` (`0`, 0 to 1), `"roughness"` (`1`, 0 to 1) |
 | `"normal"` | Material, colours each face by the direction it faces as the camera sees it (x to red, y to green, z to blue, each from -1..1 to 0..255), so a face that looks straight at the camera is `[127, 127, 255]` | |
 
 An `"aspect"` of `0` means the width divided by the height of the GL window at the moment it is needed; reading `"projection"` of such a camera without a GL window is an error.
@@ -3296,6 +3304,28 @@ Debug views. `view$`, and the `"view"` of a scene, name what is drawn in place o
 
 `SCENE.SNAPSHOT` without `view$` draws the scene's `"view"`; with `""` it draws the materials whatever the scene says. Every view but `"overdraw"` keeps the background. `SCENE.RENDER` always does. Another name is an error. A `"box"` has texture coordinates from 0 to 1 on each face, u to the right and v up when the face is seen from outside with +y up (for the top face with -z up, for the bottom face with +z up).
 
+Light. The materials `"lambert"`, `"phong"` and `"standard"` show what the lights give them; `"basic"` and `"normal"` take no notice of lights. A light is a node: it lights every mesh of the scene it hangs in, wherever in the tree it is, and a light that is not `"visible"` (or below a node that is not) is off. Its place is its world position; a light has no shape and is not drawn. Every light has a `"color"` (`[255, 255, 255]`) and an `"intensity"` (`1`, 0 or more), and `"distance"` and `"decay"` of a spot light are those of a point light, with the same limits. A light that is off or left out does not count in `"lights"` of `SCENE.STATS`. The colour of a pixel is the sum over the lights, for red, green and blue alike:
+
+* `"ambient"` gives every surface `color / 255 * intensity`.
+* `"hemisphere"` gives a surface that faces +y of the world its `"color"`, one that faces -y its `"groundcolor"`, and in between the mix by `(ny + 1) / 2`, with `ny` the y part of the direction the surface faces; times `"intensity"`.
+* `"directional"` shines along the line from its world position to `"target"`, the same everywhere. A surface gets `color / 255 * intensity * c`, with `c` the cosine of the angle between the direction the surface faces and the direction to the light; a surface that faces away gets nothing.
+* `"point"` gives the same as a directional light whose direction is the line from the surface to the light, times `1 / d ^ decay` with `d` the distance in world units (never taken as less than 0.01). With a `"distance"` above 0 this is further multiplied by `(1 - (d / distance) ^ 4) ^ 2`, and at `distance` and beyond the light gives nothing.
+* `"spot"` gives the same as a point light, inside a cone around the line from its world position to `"target"`: a surface whose direction from the light is more than `"angle"` degrees off that line gets nothing, one that is less than `angle * (1 - penumbra)` off gets all of it, and in between it fades smoothly.
+
+What a matt surface shows is its own colour (`"color"`, times the picture of `"map"`) times that sum, plus `"emissive"`; a part above 255 is 255. So a `"lambert"` mesh without any light is black, with one ambient light of intensity 1 it has exactly its `"color"`, and a face that looks straight at a directional light of intensity 1 has its `"color"` too. `"phong"` adds a highlight in the colour `"specular"` where the surface mirrors a directional, point or spot light towards the camera. `"standard"` shows `color * (1 - metalness)` as its matt part and mirrors the lights with a highlight that is small and bright for a low `"roughness"` and wide and dim for a high one; a metal (`"metalness"` 1) tints the highlight with its `"color"`. A highlight never makes a pixel darker than the matt part and `"emissive"` alone. Colours are used as they are written: there is no gamma step and no tone mapping.
+
+A drawing takes the first 8 directional, 8 point, 8 spot and 4 hemisphere lights in the order of the tree (ambient lights are added up, any number of them); a further one is left out and named in the warnings of `SCENE.STATS`. A light whose world transform is not finite is left out with a warning as well. A light with a `"target"` at its own world position shines along -y. The debug views take no notice of lights.
+
+```basic
+DIM world AS INTEGER = SCENE.CREATE("scene")
+DIM sun AS INTEGER = SCENE.CREATE("directional", {"position": [5, 10, 7], "intensity": 0.8})
+SCENE.ADD(world, sun)
+SCENE.ADD(world, SCENE.CREATE("ambient", {"intensity": 0.2}))
+DIM ball AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere"), _
+    "material": SCENE.CREATE("standard", {"color": [200, 40, 40], "roughness": 0.4})})
+SCENE.ADD(world, ball)
+```
+
 Time. `SCENE.TIME()` answers seconds. Until it is first written it runs with the real clock, starting at 0 with the program's first call of `SCENE.TIME`. `SCENE.TIME(seconds)` sets it, and from then on it stands still between writes: a program that steps it itself (`SCENE.TIME(SCENE.TIME() + 1 / 60)`) computes the same frames on every run and on every machine. A value that is not a finite number is an error. For random numbers that repeat, use `RNG.NEW(seed)` or `RANDOMSEED`.
 
 Looking inside. Every node has a `"path"`: the names from the top of its tree down to itself, joined with `/`, without the top node itself (the path of a top node is `""`). A node without a name stands in a path as `#` and its handle (`player/#7`). A `"name"` cannot contain `/` and cannot start with `#`.
@@ -3318,7 +3348,7 @@ PRINT tree{"children"}[0]{"children"}[0]{"worldposition"}[1]    ' 2
 
 The map of `SCENE.DUMP` has these keys for every node: `"handle"`, `"kind"`, `"name"`, `"path"`, `"visible"`, `"position"`, `"rotation"`, `"scale"`, `"worldposition"` (the place of the node's origin in the world, three numbers), `"bounds"` and `"children"` (an array of such maps, in the order of the children). `"bounds"` is the box around the visible meshes of the node and below, in world coordinates, as `[minx, miny, minz, maxx, maxy, maxz]`, or an empty array when there is no visible mesh. The properties of the node's own kind follow under their names (`"fov"`, `"background"`, `"view"`, ...; a camera's `"projection"` is not among them). A mesh has `"geometry"` and `"material"`: each a map with `"handle"`, `"kind"` and the properties of that kind (for a geometry also `"vertices"`, `"triangles"` and `"bounds"`, and for a `"geometry"` none of its four arrays), or the number `0` when the mesh has none. The `"path"` values are those `SCENE.GET` answers, so they start at the top of the tree, not at `node`. A tree of more than 200 levels below `node` is an error.
 
-The map of `SCENE.STATS` has `"draw_calls"` (meshes drawn; the eight views of a sheet add up), `"triangles"`, `"skipped"` (meshes not drawn because their transform is not finite), `"cpu_ms"` (the time the drawing took in the program, without writing a file), `"gpu_ms"` (the time the graphics card needed; reading it waits for the card, and it is `-1` where the GL context cannot measure it), `"texture_bytes"` (the memory of all pictures the GL context holds as `"map"`, each file once), `"warnings"` (an array of strings, at most 32) and `"warning_count"` (how many there were). Before the first drawing all numbers are `0` and `"gpu_ms"` is `-1`.
+The map of `SCENE.STATS` has `"draw_calls"` (meshes drawn; the eight views of a sheet add up), `"triangles"`, `"skipped"` (meshes not drawn because their transform is not finite), `"lights"` (the lights the drawing used, ambient ones included), `"programs"` (the shader programs the GL context holds: one that `"basic"`, `"normal"` and the debug views share and that is there from the first drawing, and for `"lambert"`, `"phong"` and `"standard"` one for each combination of the kind, a map or none, and the numbers of hemisphere, directional, point and spot lights that was drawn so far; the same scene drawn again adds none), `"cpu_ms"` (the time the drawing took in the program, without writing a file), `"gpu_ms"` (the time the graphics card needed; reading it waits for the card, and it is `-1` where the GL context cannot measure it), `"texture_bytes"` (the memory of all pictures the GL context holds as `"map"`, each file once), `"warnings"` (an array of strings, at most 32) and `"warning_count"` (how many there were). Before the first drawing all numbers are `0` and `"gpu_ms"` is `-1`.
 
 A drawing does not stop for one bad object; it draws the rest and says so in `"warnings"`:
 

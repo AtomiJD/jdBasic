@@ -51,6 +51,31 @@ Access access_of(Kind k, const std::string& p) {
     }
     if (is_geometry(k) && one_of(p, {"vertices", "triangles", "bounds", "boundingsphere"})) return Access::ReadOnly;
     switch (k) {
+        case Kind::Ambient:
+            if (one_of(p, {"color", "intensity"})) return Access::ReadWrite;
+            break;
+        case Kind::Hemisphere:
+            if (one_of(p, {"color", "groundcolor", "intensity"})) return Access::ReadWrite;
+            break;
+        case Kind::Directional:
+            if (one_of(p, {"color", "intensity", "target"})) return Access::ReadWrite;
+            break;
+        case Kind::Point:
+            if (one_of(p, {"color", "intensity", "distance", "decay"})) return Access::ReadWrite;
+            break;
+        case Kind::Spot:
+            if (one_of(p, {"color", "intensity", "distance", "decay", "target", "angle", "penumbra"}))
+                return Access::ReadWrite;
+            break;
+        case Kind::Lambert:
+            if (one_of(p, {"color", "map", "emissive"})) return Access::ReadWrite;
+            break;
+        case Kind::Phong:
+            if (one_of(p, {"color", "map", "emissive", "specular", "shininess"})) return Access::ReadWrite;
+            break;
+        case Kind::Standard:
+            if (one_of(p, {"color", "map", "emissive", "metalness", "roughness"})) return Access::ReadWrite;
+            break;
         case Kind::Sphere:
             if (one_of(p, {"radius", "widthsegments", "heightsegments"})) return Access::ReadWrite;
             break;
@@ -282,14 +307,19 @@ void detach(int64_t handle, Object& o) {
 }  // namespace
 
 bool is_node(Kind k) {
-    return k == Kind::Scene || k == Kind::Group || k == Kind::Mesh || is_camera(k);
+    return k == Kind::Scene || k == Kind::Group || k == Kind::Mesh || is_camera(k) || is_light(k);
 }
 bool is_camera(Kind k) { return k == Kind::Perspective || k == Kind::Orthographic; }
 bool is_geometry(Kind k) {
     return k == Kind::Box || k == Kind::Sphere || k == Kind::Plane || k == Kind::Cylinder ||
            k == Kind::Torus || k == Kind::Geometry;
 }
-bool is_material(Kind k) { return k == Kind::Basic || k == Kind::Normal; }
+bool is_light(Kind k) {
+    return k == Kind::Ambient || k == Kind::Hemisphere || k == Kind::Directional || k == Kind::Point ||
+           k == Kind::Spot;
+}
+bool is_lit(Kind k) { return k == Kind::Lambert || k == Kind::Phong || k == Kind::Standard; }
+bool is_material(Kind k) { return k == Kind::Basic || k == Kind::Normal || is_lit(k); }
 
 const char* kind_name(Kind k) {
     switch (k) {
@@ -304,6 +334,14 @@ const char* kind_name(Kind k) {
         case Kind::Cylinder:     return "cylinder";
         case Kind::Torus:        return "torus";
         case Kind::Geometry:     return "geometry";
+        case Kind::Ambient:      return "ambient";
+        case Kind::Hemisphere:   return "hemisphere";
+        case Kind::Directional:  return "directional";
+        case Kind::Point:        return "point";
+        case Kind::Spot:         return "spot";
+        case Kind::Lambert:      return "lambert";
+        case Kind::Phong:        return "phong";
+        case Kind::Standard:     return "standard";
         case Kind::Basic:        return "basic";
         case Kind::Normal:       return "normal";
     }
@@ -324,7 +362,9 @@ Object& object_at(int64_t handle, const char* fn) {
 int64_t create(const std::string& kind, const char* fn) {
     static const Kind kinds[] = {Kind::Scene, Kind::Group, Kind::Mesh, Kind::Perspective,
                                  Kind::Orthographic, Kind::Box, Kind::Sphere, Kind::Plane, Kind::Cylinder,
-                                 Kind::Torus, Kind::Geometry, Kind::Basic, Kind::Normal};
+                                 Kind::Torus, Kind::Geometry, Kind::Basic, Kind::Normal, Kind::Ambient,
+                                 Kind::Hemisphere, Kind::Directional, Kind::Point, Kind::Spot, Kind::Lambert,
+                                 Kind::Phong, Kind::Standard};
     for (Kind k : kinds) {
         if (kind == kind_name(k)) {
             auto o = std::make_unique<Object>();
@@ -454,6 +494,51 @@ Prop get_geometry(Object& o, const std::string& p) {
     return vector_out(shape.sphere, 4);
 }
 
+// A number property of a light or a lit material and the values it takes:
+// from `least` (or above it) up to `most`.
+struct Ranged { double Object::*field; double least, most; bool above_least; };
+
+bool ranged_of(const std::string& p, Ranged& out) {
+    const double none = HUGE_VAL;
+    if (p == "intensity") { out = {&Object::intensity, 0, none, false}; return true; }
+    if (p == "distance")  { out = {&Object::distance, 0, none, false}; return true; }
+    if (p == "decay")     { out = {&Object::decay, 0, none, false}; return true; }
+    if (p == "angle")     { out = {&Object::angle, 0, 90, true}; return true; }
+    if (p == "penumbra")  { out = {&Object::penumbra, 0, 1, false}; return true; }
+    if (p == "shininess") { out = {&Object::shininess, 0, none, false}; return true; }
+    if (p == "metalness") { out = {&Object::metalness, 0, 1, false}; return true; }
+    if (p == "roughness") { out = {&Object::roughness, 0, 1, false}; return true; }
+    return false;
+}
+
+// The colour or place a property of a light or a lit material names, or nullptr.
+double* triple_of(Object& o, const std::string& p) {
+    if (p == "target")      return o.target;
+    if (p == "groundcolor") return o.groundcolor;
+    if (p == "emissive")    return o.emissive;
+    if (p == "specular")    return o.specular;
+    return nullptr;
+}
+
+std::string plain_number(double d) {
+    std::string s = std::to_string(d);
+    while (s.size() > 1 && s.back() == '0') s.pop_back();
+    if (!s.empty() && s.back() == '.') s.pop_back();
+    return s;
+}
+
+void set_ranged(Object& o, const Ranged& r, const std::string& p, const Prop& v, const char* fn) {
+    const double n = number_in(v, p, fn);
+    const bool low = r.above_least ? n > r.least : n >= r.least;
+    if (std::isnan(n) || !low || n > r.most || (r.most == HUGE_VAL && !std::isfinite(n))) {
+        std::string need = std::string(r.above_least ? "above " : "from ") + plain_number(r.least);
+        if (r.most != HUGE_VAL) need += std::string(r.above_least ? " up to " : " to ") + plain_number(r.most);
+        else need = plain_number(r.least) + " or more";
+        fail(fn, quoted(p) + " needs a number " + (r.most != HUGE_VAL ? need : "of " + need));
+    }
+    o.*r.field = n;
+}
+
 void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     Object& o = object_at(handle, fn);
     About about(handle);
@@ -517,6 +602,9 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     if (p == "material")   { use(o.material, handle_in(v, p, is_material, "material", fn)); return; }
 
     if (is_geometry(o.kind)) { set_geometry(o, p, v, fn); return; }
+    if (double* triple = triple_of(o, p)) { vector_in(v, 3, triple, p, fn); return; }
+    Ranged ranged;
+    if (ranged_of(p, ranged)) { set_ranged(o, ranged, p, v, fn); return; }
 
     double n = number_in(v, p, fn);
     if      (p == "fov")    o.fov = n;
@@ -557,6 +645,9 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "map")  { Prop r; r.type = Prop::Text; r.text = o.map; return r; }
     if (p == "path") { Prop r; r.type = Prop::Text; r.text = path_of(handle); return r; }
     if (is_geometry(o.kind)) return get_geometry(o, p);
+    if (double* triple = triple_of(o, p)) return vector_out(triple, 3);
+    Ranged ranged;
+    if (ranged_of(p, ranged)) return number_out(o.*ranged.field);
     if (p == "geometry")   return handle_out(o.geometry);
     if (p == "material")   return handle_out(o.material);
     if (p == "fov")    return number_out(o.fov);
@@ -865,6 +956,14 @@ std::vector<std::string> own_properties(Kind k) {
                                          "vertices", "triangles", "bounds"};
         case Kind::Torus:        return {"radius", "tube", "radialsegments", "tubularsegments", "vertices", "triangles", "bounds"};
         case Kind::Geometry:     return {"vertices", "triangles", "bounds"};
+        case Kind::Ambient:      return {"color", "intensity"};
+        case Kind::Hemisphere:   return {"color", "groundcolor", "intensity"};
+        case Kind::Directional:  return {"color", "intensity", "target"};
+        case Kind::Point:        return {"color", "intensity", "distance", "decay"};
+        case Kind::Spot:         return {"color", "intensity", "distance", "decay", "target", "angle", "penumbra"};
+        case Kind::Lambert:      return {"color", "map", "emissive"};
+        case Kind::Phong:        return {"color", "map", "emissive", "specular", "shininess"};
+        case Kind::Standard:     return {"color", "map", "emissive", "metalness", "roughness"};
         case Kind::Basic:        return {"color", "map"};
         default:                 return {};
     }

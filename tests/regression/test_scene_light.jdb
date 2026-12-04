@@ -1,0 +1,1293 @@
+' The lights of SCENE.* ("ambient", "hemisphere", "directional", "point",
+' "spot") and the lit materials ("lambert", "phong", "standard"): their
+' properties and limits, and the colour of single pixels of small snapshots,
+' worked out from the formulas of the reference. The pictures are read back
+' from their PNG bytes (BINREADER$, CODEC.INFLATE$, BYTEAT).
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM tmpDir$ AS STRING = ""
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+' The mesh and the material MakeStage and MakeBoxStage made last.
+DIM stMesh AS INTEGER = 0
+DIM stPaint AS INTEGER = 0
+
+DIM bgTint AS ARRAY = [10, 20, 30]
+DIM matTint AS ARRAY = [200, 100, 50]
+DIM halfTint AS ARRAY = [100, 50, 25]
+DIM quarterTint AS ARRAY = [50, 25, 13]
+DIM dimTint AS ARRAY = [100, 50, 25]
+DIM pureWhite AS ARRAY = [255, 255, 255]
+DIM pureBlack AS ARRAY = [0, 0, 0]
+DIM skyTint AS ARRAY = [60, 120, 240]
+DIM soilTint AS ARRAY = [240, 60, 0]
+DIM root3 AS DOUBLE = 1.7320508075688772
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Near(a AS DOUBLE, b AS DOUBLE) AS BOOLEAN
+    RETURN ABS(a - b) < 0.0001
+ENDFUNC
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF NOT Near(got, want) THEN PRINT "  got: "; got; " want: "; want
+    Check(Near(got, want), label$)
+ENDSUB
+
+SUB IntCheck(got AS INTEGER, want AS INTEGER, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB TextCheck(got$, want$, label$)
+    IF got$ <> want$ THEN
+        PRINT "  got: "; got$
+        PRINT "  want: "; want$
+    ENDIF
+    Check(got$ = want$, label$)
+ENDSUB
+
+FUNC SameNumbers(got AS ARRAY, want AS ARRAY) AS BOOLEAN
+    IF LEN(got) <> LEN(want) THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM same AS BOOLEAN = TRUE
+    FOR i = 0 TO LEN(want) - 1
+        IF NOT Near(CDBL(got[i]), CDBL(want[i])) THEN same = FALSE
+    NEXT i
+    RETURN same
+ENDFUNC
+
+SUB ArrCheck(got AS ARRAY, want AS ARRAY, label$)
+    DIM ok AS BOOLEAN = SameNumbers(got, want)
+    IF NOT ok THEN
+        PRINT "  got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' The call raised and its message starts with the name of the builtin.
+SUB Raises(msg$, prefix$, label$)
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, prefix$)
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = tmpDir$ + "/" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        IF FILE.EXISTS(onePath$) THEN KILL onePath$
+    NEXT i
+    IF tmpDir$ <> "" ANDALSO FILE.EXISTS(tmpDir$) THEN RMDIR tmpDir$
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) THEN RETURN FALSE
+    IF NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM bytesA$ AS STRING = BINREADER$(pathA$)
+    DIM bytesB$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(bytesA$) > 0 ANDALSO bytesA$ = bytesB$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+' Undoes the row filters of an 8-bit picture with n bytes per pixel.
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    IF BYTEAT(png$, 0) <> 137 ORELSE BYTEAT(png$, 1) <> 80 ORELSE BYTEAT(png$, 2) <> 78 ORELSE BYTEAT(png$, 3) <> 71 THEN
+        picWhy$ = "no PNG signature"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry; row 0 is the top row.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+FUNC NearRgb(got AS ARRAY, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+ENDFUNC
+
+' A pixel of the picture read last, give or take 2 per channel.
+SUB PixAgain(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, label$)
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = NearRgb(got, want, 2)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' ---- typed reads ----
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    DIM got AS DOUBLE = CDBL(SCENE.GET(h, prop$))
+    RETURN got
+ENDFUNC
+
+FUNC GetInt(h AS INTEGER, prop$) AS INTEGER
+    DIM got AS INTEGER = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM got AS STRING = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetFlag(h AS INTEGER, prop$) AS BOOLEAN
+    DIM got AS BOOLEAN = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC TypeOfGet$(h AS INTEGER, prop$) AS STRING
+    DIM got AS VARIANT = SCENE.GET(h, prop$)
+    RETURN TYPEOF(got)
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    DIM v AS DOUBLE = st{keyName$}
+    RETURN v
+ENDFUNC
+
+' Every warning of the last drawing, one per row.
+FUNC WarningText$() AS STRING
+    DIM st AS MAP = SCENE.STATS()
+    DIM listed AS ARRAY = st{"warnings"}
+    DIM joined$ AS STRING = ""
+    DIM one$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(listed) - 1
+        one$ = listed[i]
+        joined$ = joined$ + one$ + CHR$(10)
+    NEXT i
+    RETURN joined$
+ENDFUNC
+
+' ---- the message a call raises, or "(no error)" ----
+
+FUNC GetError$(h AS INTEGER, prop$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        got = SCENE.GET(h, prop$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC CreateWithError$(kindName$, props AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM h AS INTEGER = 0
+    TRY
+        h = SCENE.CREATE(kindName$, props)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC AddError$(parentNode AS INTEGER, child AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.ADD(parentNode, child)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$, w AS INTEGER, h AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, w, h)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' ---- building blocks ----
+
+' An orthographic camera on the z axis, moved by half a pixel of a 32 x 32
+' picture: pixel (cx, ry) shows the world point x = (cx - 16) / 16,
+' y = (16 - ry) / 16, so pixel (16, 16) shows the origin.
+FUNC AxisEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [-0.03125, 0.03125, 5])
+    RETURN viewer
+ENDFUNC
+
+' An orthographic camera above the origin that looks down along -y.
+FUNC TopEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 5, 0])
+    SCENE.SET(viewer, "rotation", [-90, 0, 0])
+    RETURN viewer
+ENDFUNC
+
+' An orthographic camera below the origin that looks up along +y.
+FUNC BottomEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, -5, 0])
+    SCENE.SET(viewer, "rotation", [90, 0, 0])
+    RETURN viewer
+ENDFUNC
+
+' A scene with one square plane of the given size at the origin that faces +z.
+FUNC MakeStage(matKind$, tint AS ARRAY, size AS DOUBLE) AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    SCENE.SET(world, "background", bgTint)
+    DIM shape AS INTEGER = SCENE.CREATE("plane")
+    SCENE.SET(shape, "width", size)
+    SCENE.SET(shape, "height", size)
+    stPaint = SCENE.CREATE(matKind$)
+    IF matKind$ <> "normal" THEN SCENE.SET(stPaint, "color", tint)
+    stMesh = SCENE.CREATE("mesh")
+    SCENE.SET(stMesh, "geometry", shape)
+    SCENE.SET(stMesh, "material", stPaint)
+    SCENE.ADD(world, stMesh)
+    RETURN world
+ENDFUNC
+
+' A scene with one unit box at the origin.
+FUNC MakeBoxStage(matKind$, tint AS ARRAY) AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    SCENE.SET(world, "background", bgTint)
+    stPaint = SCENE.CREATE(matKind$)
+    SCENE.SET(stPaint, "color", tint)
+    stMesh = SCENE.CREATE("mesh")
+    SCENE.SET(stMesh, "geometry", SCENE.CREATE("box"))
+    SCENE.SET(stMesh, "material", stPaint)
+    SCENE.ADD(world, stMesh)
+    RETURN world
+ENDFUNC
+
+FUNC AddLight(parentNode AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM lamp AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(parentNode, lamp)
+    RETURN lamp
+ENDFUNC
+
+' Draws 32 x 32 into a new file and reads it back.
+FUNC Snap(world AS INTEGER, viewer AS INTEGER) AS BOOLEAN
+    DIM path$ AS STRING = NextShot$()
+    SCENE.SNAPSHOT(world, viewer, path$, 32, 32)
+    RETURN LoadPicture(path$)
+ENDFUNC
+
+' One pixel of a new 32 x 32 snapshot, give or take 2 per channel.
+SUB PixCheck(world AS INTEGER, viewer AS INTEGER, cx AS INTEGER, ry AS INTEGER, want AS ARRAY, label$)
+    IF Snap(world, viewer) THEN
+        PixAgain(cx, ry, want, label$)
+    ELSE
+        Check(FALSE, label$)
+    ENDIF
+ENDSUB
+
+SUB Centre(world AS INTEGER, viewer AS INTEGER, want AS ARRAY, label$)
+    PixCheck(world, viewer, 16, 16, want, label$)
+ENDSUB
+
+' The centre pixel of a new snapshot, [-1, -1, -1] when it cannot be read.
+FUNC CentreOf(world AS INTEGER, viewer AS INTEGER) AS ARRAY
+    IF Snap(world, viewer) THEN RETURN PixAt(16, 16)
+    RETURN [-1, -1, -1]
+ENDFUNC
+
+FUNC SnapTo$(world AS INTEGER, viewer AS INTEGER, viewName$) AS STRING
+    DIM path$ AS STRING = NextShot$()
+    SCENE.SNAPSHOT(world, viewer, path$, 32, 32, viewName$)
+    RETURN path$
+ENDFUNC
+
+' No channel of got is more than 2 below want.
+FUNC NotDarker(got AS ARRAY, want AS ARRAY) AS BOOLEAN
+    DIM ok AS BOOLEAN = CINT(got[0]) >= CINT(want[0]) - 2
+    ok = ok ANDALSO CINT(got[1]) >= CINT(want[1]) - 2
+    RETURN ok ANDALSO CINT(got[2]) >= CINT(want[2]) - 2
+ENDFUNC
+
+FUNC LightSum(got AS ARRAY) AS INTEGER
+    RETURN CINT(got[0]) + CINT(got[1]) + CINT(got[2])
+ENDFUNC
+
+' ---- values in several forms ----
+
+FUNC SoilColour() AS ARRAY
+    RETURN [240, 60, 0]
+ENDFUNC
+
+FUNC ReachOfFour() AS DOUBLE
+    RETURN 4
+ENDFUNC
+
+FUNC GlossColour() AS ARRAY
+    RETURN [40, 50, 60]
+ENDFUNC
+
+SUB AimInside(h AS INTEGER)
+    SCENE.SET(h, "target", [1, 2, 3])
+ENDSUB
+
+' ---- defaults of the lights ----
+
+SUB LightDefaults()
+    DIM amb AS INTEGER = SCENE.CREATE("ambient")
+    DIM hemi AS INTEGER = SCENE.CREATE("hemisphere")
+    DIM sunLamp AS INTEGER = SCENE.CREATE("directional")
+    DIM bulb AS INTEGER = SCENE.CREATE("point")
+    DIM cone AS INTEGER = SCENE.CREATE("spot")
+    DIM kindsOk AS BOOLEAN = GetText$(amb, "kind") = "ambient" ANDALSO GetText$(hemi, "kind") = "hemisphere"
+    kindsOk = kindsOk ANDALSO GetText$(sunLamp, "kind") = "directional" ANDALSO GetText$(bulb, "kind") = "point" ANDALSO GetText$(cone, "kind") = "spot"
+    Check(kindsOk, "the five kinds of light can be created and read their kind back")
+
+    ArrCheck(GetArr(amb, "color"), pureWhite, "the default color of an ambient light is [255, 255, 255]")
+    NumCheck(GetNum(amb, "intensity"), 1, "the default intensity of an ambient light is 1")
+    TextCheck(TypeOfGet$(amb, "intensity"), "FLOAT64", "the number SCENE.GET answers for intensity is a DOUBLE")
+
+    ArrCheck(GetArr(hemi, "color"), pureWhite, "the default color of a hemisphere light is [255, 255, 255]")
+    ArrCheck(GetArr(hemi, "groundcolor"), pureWhite, "the default groundcolor of a hemisphere light is [255, 255, 255]")
+    NumCheck(GetNum(hemi, "intensity"), 1, "the default intensity of a hemisphere light is 1")
+
+    ArrCheck(GetArr(sunLamp, "color"), pureWhite, "the default color of a directional light is [255, 255, 255]")
+    NumCheck(GetNum(sunLamp, "intensity"), 1, "the default intensity of a directional light is 1")
+    ArrCheck(GetArr(sunLamp, "target"), [0, 0, 0], "the default target of a directional light is [0, 0, 0]")
+
+    ArrCheck(GetArr(bulb, "color"), pureWhite, "the default color of a point light is [255, 255, 255]")
+    NumCheck(GetNum(bulb, "intensity"), 1, "the default intensity of a point light is 1")
+    NumCheck(GetNum(bulb, "distance"), 0, "the default distance of a point light is 0")
+    NumCheck(GetNum(bulb, "decay"), 2, "the default decay of a point light is 2")
+
+    ArrCheck(GetArr(cone, "color"), pureWhite, "the default color of a spot light is [255, 255, 255]")
+    NumCheck(GetNum(cone, "intensity"), 1, "the default intensity of a spot light is 1")
+    NumCheck(GetNum(cone, "distance"), 0, "the default distance of a spot light is 0")
+    NumCheck(GetNum(cone, "decay"), 2, "the default decay of a spot light is 2")
+    ArrCheck(GetArr(cone, "target"), [0, 0, 0], "the default target of a spot light is [0, 0, 0]")
+    NumCheck(GetNum(cone, "angle"), 60, "the default angle of a spot light is 60")
+    NumCheck(GetNum(cone, "penumbra"), 0, "the default penumbra of a spot light is 0")
+ENDSUB
+
+' ---- every property of the lights written and read back ----
+
+SUB LightWrites()
+    DIM cells AS ARRAY = [0.25, 7, 1.5]
+    DIM fields AS MAP = {"power": 2.5, "tint": [1, 2, 3]}
+    DIM asVar AS DOUBLE = 0.75
+    DIM tintVar AS ARRAY = [12, 34, 56]
+
+    DIM amb AS INTEGER = SCENE.CREATE("ambient")
+    SCENE.SET(amb, "color", [200, 100, 50])
+    ArrCheck(GetArr(amb, "color"), [200, 100, 50], "the color of an ambient light reads back a literal")
+    SCENE.SET(amb, "intensity", asVar)
+    NumCheck(GetNum(amb, "intensity"), 0.75, "the intensity of an ambient light reads back a variable")
+    SCENE.SET(amb, "intensity", 0)
+    NumCheck(GetNum(amb, "intensity"), 0, "an intensity of 0 is allowed (0 or more)")
+
+    DIM hemi AS INTEGER = SCENE.CREATE("hemisphere")
+    SCENE.SET(hemi, "color", tintVar)
+    ArrCheck(GetArr(hemi, "color"), [12, 34, 56], "the color of a hemisphere light reads back a variable")
+    SCENE.SET(hemi, "groundcolor", SoilColour())
+    ArrCheck(GetArr(hemi, "groundcolor"), [240, 60, 0], "the groundcolor of a hemisphere light reads back the answer of a function")
+    SCENE.SET(hemi, "intensity", asVar * 2 + 0.5)
+    NumCheck(GetNum(hemi, "intensity"), 2, "the intensity of a hemisphere light reads back an expression")
+
+    DIM sunLamp AS INTEGER = SCENE.CREATE("directional")
+    SCENE.SET(sunLamp, "color", fields{"tint"})
+    ArrCheck(GetArr(sunLamp, "color"), [1, 2, 3], "the color of a directional light reads back a field of a map")
+    SCENE.SET(sunLamp, "intensity", fields{"power"})
+    NumCheck(GetNum(sunLamp, "intensity"), 2.5, "the intensity of a directional light reads back a field of a map")
+    AimInside(sunLamp)
+    ArrCheck(GetArr(sunLamp, "target"), [1, 2, 3], "the target of a directional light reads back what a SUB wrote")
+
+    DIM bulb AS INTEGER = SCENE.CREATE("point")
+    SCENE.SET(bulb, "color", [0, 128, 255])
+    ArrCheck(GetArr(bulb, "color"), [0, 128, 255], "the color of a point light reads back")
+    SCENE.SET(bulb, "intensity", cells[0])
+    NumCheck(GetNum(bulb, "intensity"), 0.25, "the intensity of a point light reads back the first cell of an array")
+    SCENE.SET(bulb, "distance", ReachOfFour())
+    NumCheck(GetNum(bulb, "distance"), 4, "the distance of a point light reads back the answer of a function")
+    SCENE.SET(bulb, "decay", cells[2])
+    NumCheck(GetNum(bulb, "decay"), 1.5, "the decay of a point light reads back the last cell of an array")
+
+    DIM cone AS INTEGER = SCENE.CREATE("spot")
+    SCENE.SET(cone, "color", [9, 8, 7])
+    ArrCheck(GetArr(cone, "color"), [9, 8, 7], "the color of a spot light reads back")
+    SCENE.SET(cone, "intensity", 3)
+    NumCheck(GetNum(cone, "intensity"), 3, "the intensity of a spot light reads back")
+    SCENE.SET(cone, "distance", 12.5)
+    NumCheck(GetNum(cone, "distance"), 12.5, "the distance of a spot light reads back")
+    SCENE.SET(cone, "decay", 0)
+    NumCheck(GetNum(cone, "decay"), 0, "a decay of 0 is allowed and reads back (0 or more)")
+    SCENE.SET(cone, "target", [-1, 0.5, 4])
+    ArrCheck(GetArr(cone, "target"), [-1, 0.5, 4], "the target of a spot light reads back")
+    SCENE.SET(cone, "angle", 22.5)
+    NumCheck(GetNum(cone, "angle"), 22.5, "the angle of a spot light reads back")
+    SCENE.SET(cone, "penumbra", 0.4)
+    NumCheck(GetNum(cone, "penumbra"), 0.4, "the penumbra of a spot light reads back")
+    NoError(SetError$(cone, "angle", 90), "an angle of 90 is allowed (above 0 to 90)")
+    NoError(SetError$(cone, "penumbra", 1), "a penumbra of 1 is allowed (0 to 1)")
+
+    DIM made AS INTEGER = SCENE.CREATE("spot", {"angle": 15, "penumbra": 0.5, "target": [0, -1, 0], "position": [0, 3, 0]})
+    DIM madeOk AS BOOLEAN = Near(GetNum(made, "angle"), 15) ANDALSO Near(GetNum(made, "penumbra"), 0.5)
+    madeOk = madeOk ANDALSO SameNumbers(GetArr(made, "target"), [0, -1, 0]) ANDALSO SameNumbers(GetArr(made, "position"), [0, 3, 0])
+    Check(madeOk, "SCENE.CREATE applies the properties of a spot light from its map")
+
+    DIM copy AS ARRAY = GetArr(made, "target")
+    copy[1] = 99
+    ArrCheck(GetArr(made, "target"), [0, -1, 0], "the answer of SCENE.GET is a new array: changing it does not change the light")
+ENDSUB
+
+' ---- the limits of the lights ----
+
+SUB LightLimits()
+    DIM amb AS INTEGER = SCENE.CREATE("ambient")
+    Raises(SetError$(amb, "intensity", -0.1), "SCENE.SET", "an ambient intensity below 0 raises")
+    Raises(SetError$(amb, "intensity", "bright"), "SCENE.SET", "a string for the intensity of an ambient light raises")
+    Raises(SetError$(amb, "color", [255, 255]), "SCENE.SET", "2 numbers for the color of an ambient light raise")
+    Check(Near(GetNum(amb, "intensity"), 1) ANDALSO SameNumbers(GetArr(amb, "color"), pureWhite), "a call that raises changes nothing: intensity and color of the ambient light are as before")
+    Raises(GetError$(amb, "target"), "SCENE.GET", "an ambient light has no target: reading it raises")
+
+    DIM hemi AS INTEGER = SCENE.CREATE("hemisphere")
+    Raises(SetError$(hemi, "groundcolor", [1, 2]), "SCENE.SET", "2 numbers for the groundcolor of a hemisphere light raise")
+    Raises(SetError$(hemi, "intensity", -1), "SCENE.SET", "a hemisphere intensity below 0 raises")
+
+    DIM sunLamp AS INTEGER = SCENE.CREATE("directional")
+    Raises(SetError$(sunLamp, "intensity", -1), "SCENE.SET", "a directional intensity below 0 raises")
+    Raises(SetError$(sunLamp, "target", [1, 2]), "SCENE.SET", "2 numbers for the target of a directional light raise")
+    Raises(SetError$(sunLamp, "color", [1, 2]), "SCENE.SET", "2 numbers for the color of a directional light raise")
+
+    DIM bulb AS INTEGER = SCENE.CREATE("point")
+    Raises(SetError$(bulb, "distance", -1), "SCENE.SET", "a distance below 0 raises (0 or more)")
+    Raises(SetError$(bulb, "decay", -1), "SCENE.SET", "a decay below 0 raises (0 or more)")
+    Raises(SetError$(bulb, "distance", "far"), "SCENE.SET", "a string for the distance of a point light raises")
+    Raises(SetError$(bulb, "intensity", -1), "SCENE.SET", "a point intensity below 0 raises")
+
+    DIM cone AS INTEGER = SCENE.CREATE("spot")
+    Raises(SetError$(cone, "angle", 0), "SCENE.SET", "an angle of 0 raises (above 0 to 90)")
+    Raises(SetError$(cone, "angle", 90.5), "SCENE.SET", "an angle above 90 raises")
+    Raises(SetError$(cone, "angle", "wide"), "SCENE.SET", "a string for the angle raises")
+    Raises(SetError$(cone, "penumbra", -0.1), "SCENE.SET", "a penumbra below 0 raises (0 to 1)")
+    Raises(SetError$(cone, "penumbra", 1.1), "SCENE.SET", "a penumbra above 1 raises (0 to 1)")
+    Raises(SetError$(cone, "intensity", -1), "SCENE.SET", "a spot intensity below 0 raises")
+    Raises(SetError$(cone, "target", [1, 2]), "SCENE.SET", "2 numbers for the target of a spot light raise")
+    Check(Near(GetNum(cone, "angle"), 60) ANDALSO Near(GetNum(cone, "penumbra"), 0), "a call that raises changes nothing: angle and penumbra of the spot light are as before")
+
+    Raises(CreateWithError$("spot", {"angle": 0}), "SCENE.CREATE", "SCENE.CREATE refuses a spot light with angle 0 and the error names SCENE.CREATE")
+ENDSUB
+
+' ---- lights are nodes ----
+
+SUB LightNodes()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM rig AS INTEGER = SCENE.CREATE("group", {"name": "rig", "position": [1, 2, 3]})
+    DIM sunLamp AS INTEGER = SCENE.CREATE("directional", {"name": "sun", "position": [0, 0, 5]})
+    SCENE.ADD(world, rig)
+    SCENE.ADD(rig, sunLamp)
+    IntCheck(GetInt(sunLamp, "parent"), rig, "a light is a node: SCENE.ADD makes it a child and parent reads the group")
+    ArrCheck(GetArr(sunLamp, "position"), [0, 0, 5], "a light has a position")
+    TextCheck(GetText$(sunLamp, "path"), "rig/sun", "a light has a name and a path")
+    DIM found AS INTEGER = SCENE.FIND(world, "rig/sun")
+    IntCheck(found, sunLamp, "SCENE.FIND answers a light by its path")
+    DIM wm AS ARRAY = GetArr(sunLamp, "worldmatrix")
+    Check(LEN(wm) = 16 ANDALSO Near(CDBL(wm[12]), 1) ANDALSO Near(CDBL(wm[13]), 2) ANDALSO Near(CDBL(wm[14]), 8), "the worldmatrix of a light below a moved group holds its world position [1, 2, 8]")
+    DIM wasOn AS BOOLEAN = GetFlag(sunLamp, "visible")
+    SCENE.SET(sunLamp, "visible", FALSE)
+    Check(wasOn ANDALSO NOT GetFlag(sunLamp, "visible"), "a light is visible by default and visible can be written")
+
+    DIM hall AS INTEGER = SCENE.CREATE("scene")
+    DIM l1 AS INTEGER = AddLight(hall, "ambient", {})
+    DIM l2 AS INTEGER = AddLight(hall, "hemisphere", {})
+    DIM l3 AS INTEGER = AddLight(hall, "directional", {})
+    DIM l4 AS INTEGER = AddLight(hall, "point", {})
+    DIM l5 AS INTEGER = AddLight(hall, "spot", {})
+    ArrCheck(GetArr(hall, "children"), [l1, l2, l3, l4, l5], "every kind of light can be added to a scene: children lists the five in order")
+    DIM below AS INTEGER = SCENE.CREATE("group")
+    SCENE.ADD(l4, below)
+    IntCheck(GetInt(below, "parent"), l4, "a light is a node: a group can be added below it")
+
+    DIM body AS INTEGER = SCENE.CREATE("mesh")
+    Raises(SetError$(body, "geometry", l3), "SCENE.SET", "a light is refused as the geometry of a mesh")
+    Raises(SetError$(body, "material", l1), "SCENE.SET", "a light is refused as the material of a mesh")
+    Check(GetInt(body, "geometry") = 0 ANDALSO GetInt(body, "material") = 0, "a call that raises changes nothing: the mesh still has geometry 0 and material 0")
+
+    DIM tree AS MAP = SCENE.DUMP(l5)
+    DIM dumpKind$ AS STRING = tree{"kind"}
+    Check(dumpKind$ = "spot" ANDALSO MAP.EXISTS(tree, "angle") ANDALSO MAP.EXISTS(tree, "intensity"), "SCENE.DUMP of a light has its kind and the properties of the kind under their names")
+ENDSUB
+
+' ---- the lit materials without a drawing ----
+
+SUB MaterialProps()
+    DIM cells AS ARRAY = [0.5, 0.125, 0.75]
+    DIM fields AS MAP = {"metal": 0.25}
+    DIM glow AS ARRAY = [5, 6, 7]
+
+    DIM matt AS INTEGER = SCENE.CREATE("lambert")
+    ArrCheck(GetArr(matt, "color"), pureWhite, "the default color of a lambert material is [255, 255, 255]")
+    TextCheck(GetText$(matt, "map"), "", "the default map of a lambert material is empty")
+    ArrCheck(GetArr(matt, "emissive"), pureBlack, "the default emissive of a lambert material is [0, 0, 0]")
+    SCENE.SET(matt, "color", [200, 100, 50])
+    ArrCheck(GetArr(matt, "color"), [200, 100, 50], "the color of a lambert material reads back")
+    SCENE.SET(matt, "emissive", glow)
+    ArrCheck(GetArr(matt, "emissive"), [5, 6, 7], "the emissive of a lambert material reads back a variable")
+    SCENE.SET(matt, "map", "dir" + "/" + "wall.png")
+    TextCheck(GetText$(matt, "map"), "dir/wall.png", "the map of a lambert material reads back an expression")
+    Raises(SetError$(matt, "emissive", [1, 2]), "SCENE.SET", "2 numbers for emissive raise")
+    Raises(SetError$(matt, "emissive", "red"), "SCENE.SET", "a string for emissive raises")
+    Raises(GetError$(matt, "specular"), "SCENE.GET", "a lambert material has no specular: reading it raises")
+
+    DIM gloss AS INTEGER = SCENE.CREATE("phong")
+    DIM commonOk AS BOOLEAN = SameNumbers(GetArr(gloss, "color"), pureWhite) ANDALSO GetText$(gloss, "map") = "" ANDALSO SameNumbers(GetArr(gloss, "emissive"), pureBlack)
+    Check(commonOk, "a phong material has color, map and emissive with the defaults of lambert")
+    ArrCheck(GetArr(gloss, "specular"), [17, 17, 17], "the default specular of a phong material is [17, 17, 17]")
+    NumCheck(GetNum(gloss, "shininess"), 30, "the default shininess of a phong material is 30")
+    SCENE.SET(gloss, "specular", GlossColour())
+    ArrCheck(GetArr(gloss, "specular"), [40, 50, 60], "the specular of a phong material reads back the answer of a function")
+    SCENE.SET(gloss, "shininess", cells[0] * 100 + 5)
+    NumCheck(GetNum(gloss, "shininess"), 55, "the shininess of a phong material reads back an expression")
+    NoError(SetError$(gloss, "shininess", 0), "a shininess of 0 is allowed (0 or more)")
+    Raises(SetError$(gloss, "shininess", -1), "SCENE.SET", "a shininess below 0 raises")
+    Raises(SetError$(gloss, "shininess", "glossy"), "SCENE.SET", "a string for shininess raises")
+    Raises(SetError$(gloss, "specular", [1, 2]), "SCENE.SET", "2 numbers for specular raise")
+
+    DIM metal AS INTEGER = SCENE.CREATE("standard")
+    commonOk = SameNumbers(GetArr(metal, "color"), pureWhite) ANDALSO GetText$(metal, "map") = "" ANDALSO SameNumbers(GetArr(metal, "emissive"), pureBlack)
+    Check(commonOk, "a standard material has color, map and emissive with the defaults of lambert")
+    NumCheck(GetNum(metal, "metalness"), 0, "the default metalness of a standard material is 0")
+    NumCheck(GetNum(metal, "roughness"), 1, "the default roughness of a standard material is 1")
+    Raises(SetError$(metal, "metalness", -0.1), "SCENE.SET", "a metalness below 0 raises (0 to 1)")
+    Raises(SetError$(metal, "metalness", 1.1), "SCENE.SET", "a metalness above 1 raises (0 to 1)")
+    Raises(SetError$(metal, "roughness", -0.1), "SCENE.SET", "a roughness below 0 raises (0 to 1)")
+    Raises(SetError$(metal, "roughness", 1.1), "SCENE.SET", "a roughness above 1 raises (0 to 1)")
+    Raises(SetError$(metal, "roughness", "rough"), "SCENE.SET", "a string for roughness raises")
+    Check(Near(GetNum(metal, "metalness"), 0) ANDALSO Near(GetNum(metal, "roughness"), 1), "a call that raises changes nothing: metalness and roughness are as before")
+    SCENE.SET(metal, "metalness", fields{"metal"})
+    NumCheck(GetNum(metal, "metalness"), 0.25, "the metalness of a standard material reads back a field of a map")
+    SCENE.SET(metal, "roughness", cells[1])
+    NumCheck(GetNum(metal, "roughness"), 0.125, "the roughness of a standard material reads back a cell of an array")
+    DIM endsOk AS BOOLEAN = SetError$(metal, "metalness", 1) = "(no error)" ANDALSO SetError$(metal, "roughness", 0) = "(no error)"
+    Check(endsOk ANDALSO Near(GetNum(metal, "metalness"), 1) ANDALSO Near(GetNum(metal, "roughness"), 0), "a metalness of 1 and a roughness of 0 are allowed and read back")
+
+    DIM kindsOk AS BOOLEAN = GetText$(matt, "kind") = "lambert" ANDALSO GetText$(gloss, "kind") = "phong" ANDALSO GetText$(metal, "kind") = "standard"
+    Check(kindsOk, "the three lit materials read their kind back")
+    DIM body AS INTEGER = SCENE.CREATE("mesh")
+    SCENE.SET(body, "material", matt)
+    IntCheck(GetInt(body, "material"), matt, "a mesh accepts a lambert material")
+    SCENE.SET(body, "material", gloss)
+    IntCheck(GetInt(body, "material"), gloss, "a mesh accepts a phong material")
+    SCENE.SET(body, "material", metal)
+    IntCheck(GetInt(body, "material"), metal, "a mesh accepts a standard material")
+    Raises(SetError$(body, "geometry", matt), "SCENE.SET", "a lambert material is refused as the geometry of a mesh")
+    Raises(CreateWithError$("standard", {"roughness": 2}), "SCENE.CREATE", "SCENE.CREATE refuses a standard material with roughness 2 and the error names SCENE.CREATE")
+ENDSUB
+
+' ---- the first picture ----
+
+' TRUE when the machine can draw; FALSE when the first snapshot says "no GL context".
+FUNC CanDraw() AS BOOLEAN
+    DIM world AS INTEGER = MakeBoxStage("basic", matTint)
+    DIM viewer AS INTEGER = AxisEye()
+    DIM msg$ AS STRING = SnapError$(world, viewer, NewPath$("probe.png"), 32, 32)
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "SCENE.SNAPSHOT needs no window: the first snapshot raises nothing")
+    RETURN TRUE
+ENDFUNC
+
+' ---- ambient light and emissive ----
+
+SUB AmbientPictures()
+    DIM viewer AS INTEGER = AxisEye()
+    DIM world AS INTEGER = MakeStage("lambert", matTint, 1)
+    Centre(world, viewer, pureBlack, "a lambert mesh without any light is black")
+    PixAgain(1, 1, bgTint, "beside the unlit mesh the background shows")
+
+    DIM amb AS INTEGER = AddLight(world, "ambient", {})
+    Centre(world, viewer, matTint, "with one ambient light of intensity 1 a lambert mesh has exactly its color")
+    SCENE.SET(amb, "intensity", 0.5)
+    Centre(world, viewer, halfTint, "an ambient light of intensity 0.5 gives half the color: [100, 50, 25]")
+    SCENE.SET(amb, "intensity", 1)
+    SCENE.SET(amb, "color", [128, 255, 0])
+    Centre(world, viewer, [100, 100, 0], "an ambient light gives color / 255 * intensity: [128, 255, 0] on [200, 100, 50] shows [100, 100, 0]")
+
+    SCENE.SET(amb, "color", pureWhite)
+    SCENE.SET(amb, "intensity", 0.5)
+    DIM amb2 AS INTEGER = AddLight(world, "ambient", {"intensity": 0.25})
+    Centre(world, viewer, [150, 75, 38], "two ambient lights add up: 0.5 and 0.25 show three quarters of the color")
+    SCENE.SET(amb2, "intensity", 2.5)
+    Centre(world, viewer, [255, 255, 150], "a part above 255 is 255: three times [200, 100, 50] shows [255, 255, 150]")
+
+    DIM glowWorld AS INTEGER = MakeStage("lambert", matTint, 1)
+    SCENE.SET(stPaint, "emissive", [30, 40, 50])
+    Centre(glowWorld, viewer, [30, 40, 50], "without a light a lambert mesh shows its emissive alone")
+    DIM glowAmb AS INTEGER = AddLight(glowWorld, "ambient", {"intensity": 0.5})
+    Centre(glowWorld, viewer, [130, 90, 75], "emissive is added to the light: half of [200, 100, 50] plus [30, 40, 50]")
+ENDSUB
+
+' ---- directional light ----
+
+SUB DirectionalPictures()
+    DIM viewer AS INTEGER = AxisEye()
+    DIM world AS INTEGER = MakeStage("lambert", matTint, 1)
+    DIM sunLamp AS INTEGER = AddLight(world, "directional", {"position": [0, 0, 5]})
+    Centre(world, viewer, matTint, "a face that looks straight at a directional light of intensity 1 has its color")
+    PixAgain(10, 21, matTint, "a directional light is the same everywhere: another place on the face has the same colour")
+
+    SCENE.SET(sunLamp, "position", [0, root3, 1])
+    Centre(world, viewer, halfTint, "a directional light 60 degrees off the direction the face looks gives half (the cosine)")
+    SCENE.SET(sunLamp, "position", [0, 0, -5])
+    Centre(world, viewer, pureBlack, "a surface that faces away from a directional light gets nothing")
+
+    SCENE.SET(sunLamp, "position", [0, 0, 5])
+    SCENE.SET(sunLamp, "color", [255, 0, 0])
+    SCENE.SET(sunLamp, "intensity", 0.5)
+    Centre(world, viewer, [100, 0, 0], "a directional light gives color / 255 * intensity * c: red at 0.5 shows [100, 0, 0]")
+
+    SCENE.SET(sunLamp, "color", pureWhite)
+    SCENE.SET(sunLamp, "intensity", 1)
+    SCENE.SET(sunLamp, "position", [0, 0, 1])
+    SCENE.SET(sunLamp, "target", [0, 0 - root3, 0])
+    Centre(world, viewer, halfTint, "a directional light shines along the line from its position to target: a target 60 degrees aside gives half")
+    SCENE.SET(sunLamp, "position", [5, 5, 5])
+    SCENE.SET(sunLamp, "target", [5, 5, 0])
+    Centre(world, viewer, matTint, "a directional light at [5, 5, 5] with the target [5, 5, 0] meets the face squarely")
+    SCENE.SET(sunLamp, "target", [0, 0, 0])
+    Centre(world, viewer, [115, 58, 29], "the same light with the target [0, 0, 0] gives the cosine 1 / sqrt(3)")
+
+    SCENE.SET(sunLamp, "position", [0, root3, 1])
+    DIM amb AS INTEGER = AddLight(world, "ambient", {"intensity": 0.25})
+    Centre(world, viewer, [150, 75, 38], "the colour is the sum over the lights: half from a directional and a quarter from an ambient light")
+
+    DIM boxWorld AS INTEGER = MakeBoxStage("lambert", matTint)
+    DIM downLamp AS INTEGER = AddLight(boxWorld, "directional", {"position": [3, 0, 0], "target": [3, 0, 0]})
+    DIM above AS INTEGER = TopEye()
+    Centre(boxWorld, above, matTint, "a light with a target at its own world position shines along -y: the top face has its color")
+    Centre(boxWorld, viewer, pureBlack, "a light that shines along -y gives a face that looks along +z nothing")
+ENDSUB
+
+' ---- point light ----
+
+SUB PointPictures()
+    DIM viewer AS INTEGER = AxisEye()
+    DIM world AS INTEGER = MakeStage("lambert", matTint, 1)
+    DIM bulb AS INTEGER = AddLight(world, "point", {"position": [0, 0, 1]})
+    Centre(world, viewer, matTint, "a point light at distance 1 straight in front gives the color (1 / 1 ^ 2)")
+    SCENE.SET(bulb, "position", [0, 0, 2])
+    Centre(world, viewer, quarterTint, "a point light at distance 2 with decay 2 gives a quarter")
+    SCENE.SET(bulb, "decay", 1)
+    Centre(world, viewer, halfTint, "a point light at distance 2 with decay 1 gives half")
+    SCENE.SET(bulb, "decay", 0)
+    Centre(world, viewer, matTint, "a point light at distance 2 with decay 0 gives all")
+
+    SCENE.SET(bulb, "decay", 2)
+    SCENE.SET(bulb, "position", [0, 0, 1])
+    SCENE.SET(bulb, "distance", 2)
+    Centre(world, viewer, [176, 88, 44], "with distance 2 a point light at 1 is multiplied by (1 - 0.5 ^ 4) ^ 2 = 0.8789")
+    SCENE.SET(bulb, "decay", 0)
+    SCENE.SET(bulb, "position", [0, 0, 2])
+    Centre(world, viewer, pureBlack, "at its distance a point light gives nothing")
+    SCENE.SET(bulb, "distance", 1.5)
+    Centre(world, viewer, pureBlack, "beyond its distance a point light gives nothing")
+    SCENE.SET(bulb, "distance", 4)
+    Centre(world, viewer, [176, 88, 44], "a point light at 2 with distance 4 and decay 0 gives 0.8789 of the color")
+
+    SCENE.SET(bulb, "distance", 0)
+    SCENE.SET(bulb, "position", [0, root3, 1])
+    Centre(world, viewer, halfTint, "a point light 60 degrees off the direction the face looks gives the cosine: half with decay 0")
+    SCENE.SET(bulb, "position", [0, 0, -1])
+    Centre(world, viewer, pureBlack, "a point light behind the face gives nothing")
+ENDSUB
+
+' ---- spot light ----
+
+SUB SpotPictures()
+    DIM viewer AS INTEGER = AxisEye()
+    DIM world AS INTEGER = MakeStage("lambert", matTint, 3)
+    DIM cone AS INTEGER = AddLight(world, "spot", {"position": [0, 0, 1], "decay": 0, "angle": 20})
+    Centre(world, viewer, matTint, "in the middle of its cone a spot light gives the same as a point light")
+    PixAgain(20, 16, [194, 97, 49], "14 degrees off the middle of a 20 degree cone the surface gets all of it")
+    PixAgain(21, 16, [191, 95, 48], "penumbra 0 gives a hard edge: 17.4 degrees off the middle is still fully lit")
+    PixAgain(22, 16, pureBlack, "penumbra 0 gives a hard edge: 20.6 degrees off the middle gets nothing")
+    PixAgain(28, 16, pureBlack, "a surface more than angle degrees off the line gets nothing: 36.9 degrees")
+
+    SCENE.SET(cone, "angle", 40)
+    SCENE.SET(cone, "penumbra", 0.5)
+    DIM faded AS BOOLEAN = Snap(world, viewer)
+    IF faded THEN
+        PixAgain(20, 16, [194, 97, 49], "with angle 40 and penumbra 0.5 a surface less than 20 degrees off gets all of it")
+        DIM between AS INTEGER = CINT(PixAt(25, 16)[0])
+        IF between <= 2 ORELSE between >= 172 THEN PRINT "  red at 25,16: "; between
+        Check(between > 2 ANDALSO between < 172, "between angle * (1 - penumbra) and angle the light fades: at 29.4 degrees red lies between 0 and the full 174")
+        PixAgain(31, 16, pureBlack, "with angle 40 a surface 43.2 degrees off gets nothing")
+    ELSE
+        Check(FALSE, "with angle 40 and penumbra 0.5 a surface less than 20 degrees off gets all of it")
+        Check(FALSE, "between angle * (1 - penumbra) and angle the light fades: at 29.4 degrees red lies between 0 and the full 174")
+        Check(FALSE, "with angle 40 a surface 43.2 degrees off gets nothing")
+    ENDIF
+
+    SCENE.SET(cone, "angle", 20)
+    SCENE.SET(cone, "penumbra", 0)
+    SCENE.SET(cone, "target", [1, 0, 0])
+    Centre(world, viewer, pureBlack, "the cone is around the line from the position to target: with the target [1, 0, 0] the origin is 45 degrees off and dark")
+    PixAgain(31, 16, [146, 73, 36], "with the target [1, 0, 0] the surface at x 0.9375 is inside the cone")
+
+    SCENE.SET(cone, "target", [0, 0, 0])
+    SCENE.SET(cone, "position", [0, 0, 2])
+    SCENE.SET(cone, "decay", 2)
+    Centre(world, viewer, quarterTint, "a spot light at distance 2 with decay 2 gives a quarter, as a point light")
+ENDSUB
+
+' ---- hemisphere light ----
+
+SUB HemispherePictures()
+    DIM world AS INTEGER = MakeBoxStage("lambert", pureWhite)
+    DIM hemi AS INTEGER = AddLight(world, "hemisphere", {"color": skyTint, "groundcolor": soilTint})
+    DIM above AS INTEGER = TopEye()
+    DIM under AS INTEGER = BottomEye()
+    DIM viewer AS INTEGER = AxisEye()
+    Centre(world, above, skyTint, "a hemisphere light gives a surface that faces +y its color")
+    Centre(world, under, soilTint, "a hemisphere light gives a surface that faces -y its groundcolor")
+    Centre(world, viewer, [150, 90, 120], "a surface that faces sideways gets the mix by (0 + 1) / 2: half of each")
+    SCENE.SET(hemi, "intensity", 0.5)
+    Centre(world, viewer, [75, 45, 60], "the mix is taken times intensity: 0.5 halves it")
+
+    DIM tilted AS INTEGER = MakeStage("lambert", pureWhite, 1)
+    SCENE.SET(stMesh, "rotation", [-45, 0, 0])
+    DIM hemi2 AS INTEGER = AddLight(tilted, "hemisphere", {"color": skyTint, "groundcolor": soilTint})
+    Centre(tilted, viewer, [86, 111, 205], "a face tilted 45 degrees upwards gets the mix by (0.7071 + 1) / 2 = 0.8536")
+ENDSUB
+
+' ---- lights that are off, moved, or elsewhere ----
+
+SUB LightsInTheTree()
+    DIM viewer AS INTEGER = AxisEye()
+    DIM world AS INTEGER = MakeStage("lambert", matTint, 1)
+    DIM amb AS INTEGER = AddLight(world, "ambient", {})
+    SCENE.SET(amb, "visible", FALSE)
+    Centre(world, viewer, pureBlack, "a light that is not visible is off")
+    SCENE.SET(amb, "visible", TRUE)
+    Centre(world, viewer, matTint, "a light that is made visible again is on")
+    DIM shed AS INTEGER = SCENE.CREATE("group")
+    SCENE.ADD(world, shed)
+    SCENE.ADD(shed, amb)
+    SCENE.SET(shed, "visible", FALSE)
+    Centre(world, viewer, pureBlack, "a light below a node that is not visible is off")
+
+    DIM moved AS INTEGER = MakeStage("lambert", matTint, 1)
+    DIM arm AS INTEGER = SCENE.CREATE("group", {"position": [0, 0, 1]})
+    SCENE.ADD(moved, arm)
+    DIM bulb AS INTEGER = AddLight(arm, "point", {"position": [0, 0, 1]})
+    Centre(moved, viewer, quarterTint, "the place of a light is its world position: a point light at [0, 0, 1] below a group at [0, 0, 1] is 2 away")
+
+    DIM turned AS INTEGER = MakeStage("lambert", matTint, 1)
+    DIM pivot AS INTEGER = SCENE.CREATE("group", {"rotation": [-60, 0, 0]})
+    SCENE.ADD(turned, pivot)
+    DIM sunLamp AS INTEGER = AddLight(pivot, "directional", {"position": [0, 0, 5]})
+    Centre(turned, viewer, halfTint, "a directional light at [0, 0, 5] below a group turned 60 degrees about x shines from 60 degrees aside")
+
+    DIM mine AS INTEGER = MakeStage("lambert", matTint, 1)
+    DIM other AS INTEGER = SCENE.CREATE("scene")
+    DIM otherAmb AS INTEGER = AddLight(other, "ambient", {})
+    Centre(mine, viewer, pureBlack, "a light lights the meshes of the scene it hangs in: one in another scene does not count")
+    DIM loose AS INTEGER = SCENE.CREATE("ambient")
+    Centre(mine, viewer, pureBlack, "a light that hangs in no scene does not count")
+
+    DIM huge AS DOUBLE = 1e308
+    DIM endless AS DOUBLE = huge * 10
+    DIM notNumber AS DOUBLE = endless - endless
+    DIM broken AS INTEGER = MakeStage("lambert", matTint, 1)
+    DIM halfAmb AS INTEGER = AddLight(broken, "ambient", {"intensity": 0.5})
+    DIM badSun AS INTEGER = AddLight(broken, "directional", {"name": "nan_sun"})
+    SCENE.SET(badSun, "position", [notNumber, 0, 5])
+    Centre(broken, viewer, halfTint, "a light whose world transform is not finite is left out: the ambient half remains")
+    DIM warned AS BOOLEAN = StatNum("warning_count") >= 1 ANDALSO INSTR(WarningText$(), "nan_sun") >= 0
+    IF NOT warned THEN PRINT "  warnings: "; WarningText$()
+    Check(warned, "a light whose world transform is not finite is named in the warnings")
+ENDSUB
+
+' ---- materials that take no notice of lights, and "map" ----
+
+SUB UnlitAndMap()
+    DIM viewer AS INTEGER = AxisEye()
+    DIM plain AS INTEGER = MakeStage("basic", matTint, 1)
+    DIM darkShot$ AS STRING = SnapTo$(plain, viewer, "")
+    DIM amb AS INTEGER = AddLight(plain, "ambient", {"color": [255, 0, 0], "intensity": 0.5})
+    DIM sunLamp AS INTEGER = AddLight(plain, "directional", {"position": [0, 3, 1]})
+    Centre(plain, viewer, matTint, "a basic material takes no notice of lights: it shows its color")
+    DIM litShot$ AS STRING = SnapTo$(plain, viewer, "")
+    Check(SameBytes(darkShot$, litShot$), "a basic mesh gives the same picture with and without lights")
+
+    DIM facing AS INTEGER = MakeStage("normal", pureWhite, 1)
+    darkShot$ = SnapTo$(facing, viewer, "")
+    DIM amb2 AS INTEGER = AddLight(facing, "ambient", {"color": [255, 0, 0], "intensity": 0.5})
+    DIM bulb AS INTEGER = AddLight(facing, "point", {"position": [0, 1, 1]})
+    Centre(facing, viewer, [127, 127, 255], "a normal material takes no notice of lights: a face that looks at the camera is [127, 127, 255]")
+    litShot$ = SnapTo$(facing, viewer, "")
+    Check(SameBytes(darkShot$, litShot$), "a normal mesh gives the same picture with and without lights")
+
+    ' the picture for "map": 8 x 4 pixels of one colour
+    DIM texFile$ AS STRING = NewPath$("light_tex.png")
+    DIM flatWorld AS INTEGER = SCENE.CREATE("scene", {"background": matTint})
+    SCENE.SNAPSHOT(flatWorld, viewer, texFile$, 8, 4)
+    DIM texOk AS BOOLEAN = LoadPicture(texFile$) ANDALSO picW = 8 ANDALSO picH = 4 ANDALSO NearRgb(PixAt(3, 2), matTint, 0)
+    Check(texOk, "the picture the test writes for map is 8 x 4 pixels of [200, 100, 50]")
+
+    DIM papered AS INTEGER = MakeStage("lambert", pureWhite, 1)
+    SCENE.SET(stPaint, "map", texFile$)
+    DIM amb3 AS INTEGER = AddLight(papered, "ambient", {"intensity": 0.5})
+    Centre(papered, viewer, halfTint, "a matt surface shows the picture of map times the light: [200, 100, 50] under an ambient 0.5")
+    SCENE.SET(stPaint, "color", [255, 0, 255])
+    SCENE.SET(amb3, "intensity", 1)
+    Centre(papered, viewer, [200, 0, 50], "the own colour is color times the picture of map: [255, 0, 255] times [200, 100, 50]")
+ENDSUB
+
+' ---- phong and standard ----
+
+SUB Highlights()
+    DIM viewer AS INTEGER = AxisEye()
+    DIM got AS ARRAY = []
+
+    DIM world AS INTEGER = MakeStage("phong", matTint, 1)
+    DIM amb AS INTEGER = AddLight(world, "ambient", {"intensity": 0.5})
+    Centre(world, viewer, halfTint, "with ambient light only a phong mesh shows the matt part exactly")
+
+    DIM alloy AS INTEGER = MakeStage("standard", matTint, 1)
+    DIM amb2 AS INTEGER = AddLight(alloy, "ambient", {})
+    Centre(alloy, viewer, matTint, "with ambient light only a standard mesh of metalness 0 shows its color")
+    SCENE.SET(stPaint, "metalness", 0.5)
+    Centre(alloy, viewer, halfTint, "a standard mesh shows color * (1 - metalness) as its matt part: half at metalness 0.5")
+
+    ' a directional light on the z axis is mirrored straight back to the camera
+    DIM shiny AS INTEGER = MakeStage("phong", dimTint, 1)
+    DIM gloss AS INTEGER = stPaint
+    DIM sunLamp AS INTEGER = AddLight(shiny, "directional", {"position": [0, 0, 5]})
+    SCENE.SET(gloss, "specular", pureBlack)
+    Centre(shiny, viewer, dimTint, "a phong mesh with a black specular shows the matt part alone")
+    SCENE.SET(gloss, "specular", [200, 200, 200])
+    got = CentreOf(shiny, viewer)
+    IF LightSum(got) <= 181 THEN PRINT "  got: "; got
+    Check(LightSum(got) > 181 ANDALSO NotDarker(got, dimTint), "where a phong surface mirrors a directional light to the camera the highlight makes the pixel brighter than the matt part")
+    SCENE.SET(gloss, "specular", [255, 0, 0])
+    got = CentreOf(shiny, viewer)
+    DIM redOnly AS BOOLEAN = CINT(got[0]) > 103 ANDALSO ABS(CINT(got[1]) - 50) <= 2 ANDALSO ABS(CINT(got[2]) - 25) <= 2
+    IF NOT redOnly THEN PRINT "  got: "; got
+    Check(redOnly, "the highlight has the colour specular: a red specular raises red and leaves green and blue at the matt part")
+    SCENE.SET(gloss, "specular", [200, 200, 200])
+    SCENE.SET(sunLamp, "position", [0, root3, 1])
+    got = CentreOf(shiny, viewer)
+    IF NOT NotDarker(got, [50, 25, 12]) THEN PRINT "  got: "; got
+    Check(NotDarker(got, [50, 25, 12]), "a highlight never makes a pixel darker than the matt part: a phong face lit from 60 degrees aside")
+
+    DIM polished AS INTEGER = MakeStage("standard", dimTint, 1)
+    DIM pbr AS INTEGER = stPaint
+    DIM sun2 AS INTEGER = AddLight(polished, "directional", {"position": [0, 0, 5]})
+    SCENE.SET(pbr, "roughness", 0.2)
+    got = CentreOf(polished, viewer)
+    IF LightSum(got) <= 181 THEN PRINT "  got: "; got
+    Check(LightSum(got) > 181 ANDALSO NotDarker(got, dimTint), "where a standard surface of roughness 0.2 mirrors a directional light to the camera the pixel is brighter than the matt part")
+    SCENE.SET(pbr, "roughness", 1)
+    got = CentreOf(polished, viewer)
+    IF NOT NotDarker(got, dimTint) THEN PRINT "  got: "; got
+    Check(NotDarker(got, dimTint), "a highlight never makes a pixel darker than the matt part: a standard face of roughness 1")
+    SCENE.SET(pbr, "roughness", 0.2)
+    SCENE.SET(pbr, "metalness", 1)
+    SCENE.SET(pbr, "color", [255, 0, 0])
+    got = CentreOf(polished, viewer)
+    DIM tinted AS BOOLEAN = CINT(got[0]) > 10 ANDALSO CINT(got[1]) <= 2 ANDALSO CINT(got[2]) <= 2
+    IF NOT tinted THEN PRINT "  got: "; got
+    Check(tinted, "a metal tints the highlight with its color: a red metal mirrors a white light as red only")
+ENDSUB
+
+' ---- more lights than a drawing takes, and SCENE.STATS ----
+
+SUB LimitsAndStats()
+    DIM viewer AS INTEGER = AxisEye()
+    DIM i AS INTEGER
+    DIM lamp AS INTEGER = 0
+
+    DIM world AS INTEGER = MakeStage("lambert", matTint, 1)
+    FOR i = 1 TO 8
+        lamp = AddLight(world, "directional", {"position": [0, 0, 5], "intensity": 0.1})
+    NEXT i
+    DIM eightShot$ AS STRING = SnapTo$(world, viewer, "")
+    DIM eightWarnings AS DOUBLE = StatNum("warning_count")
+    DIM eightLights AS DOUBLE = StatNum("lights")
+    IF LoadPicture(eightShot$) THEN
+        PixAgain(16, 16, [160, 80, 40], "eight directional lights of intensity 0.1 add up to 0.8 of the color")
+    ELSE
+        Check(FALSE, "eight directional lights of intensity 0.1 add up to 0.8 of the color")
+    ENDIF
+    NumCheck(eightWarnings, 0, "eight directional lights give no warning")
+    NumCheck(eightLights, 8, "lights of SCENE.STATS is 8 for a drawing with eight directional lights")
+    DIM ninth AS INTEGER = AddLight(world, "directional", {"name": "ninth", "position": [0, 0, 5], "color": [255, 0, 0]})
+    DIM nineShot$ AS STRING = SnapTo$(world, viewer, "")
+    DIM nineWarnings AS DOUBLE = StatNum("warning_count")
+    DIM nineText$ AS STRING = WarningText$()
+    Check(SameBytes(eightShot$, nineShot$), "a ninth directional light is left out: the picture equals the one with eight")
+    NumCheck(nineWarnings, 1, "a ninth directional light gives one warning")
+    IF INSTR(nineText$, "ninth") < 0 THEN PRINT "  warnings: "; nineText$
+    Check(INSTR(nineText$, "ninth") >= 0, "the directional light that is left out is named in the warnings of SCENE.STATS")
+
+    DIM dome AS INTEGER = MakeStage("lambert", matTint, 1)
+    FOR i = 1 TO 4
+        lamp = AddLight(dome, "hemisphere", {"intensity": 0.2})
+    NEXT i
+    DIM fourShot$ AS STRING = SnapTo$(dome, viewer, "")
+    IF LoadPicture(fourShot$) THEN
+        PixAgain(16, 16, [160, 80, 40], "four white hemisphere lights of intensity 0.2 add up to 0.8 of the color")
+    ELSE
+        Check(FALSE, "four white hemisphere lights of intensity 0.2 add up to 0.8 of the color")
+    ENDIF
+    DIM fifth AS INTEGER = AddLight(dome, "hemisphere", {"name": "fifth", "color": [255, 0, 0], "groundcolor": [255, 0, 0]})
+    DIM fiveShot$ AS STRING = SnapTo$(dome, viewer, "")
+    DIM fiveText$ AS STRING = WarningText$()
+    Check(SameBytes(fourShot$, fiveShot$), "a fifth hemisphere light is left out: the picture equals the one with four")
+    IF INSTR(fiveText$, "fifth") < 0 THEN PRINT "  warnings: "; fiveText$
+    Check(INSTR(fiveText$, "fifth") >= 0, "the hemisphere light that is left out is named in the warnings of SCENE.STATS")
+
+    DIM mixed AS INTEGER = MakeStage("lambert", matTint, 1)
+    DIM shot$ AS STRING = SnapTo$(mixed, viewer, "")
+    NumCheck(StatNum("lights"), 0, "lights of SCENE.STATS is 0 for a drawing of a scene without a light")
+    DIM a1 AS INTEGER = AddLight(mixed, "ambient", {"intensity": 0.1})
+    DIM a2 AS INTEGER = AddLight(mixed, "ambient", {"intensity": 0.1})
+    DIM h1 AS INTEGER = AddLight(mixed, "hemisphere", {"intensity": 0.1})
+    DIM d1 AS INTEGER = AddLight(mixed, "directional", {"position": [0, 0, 5], "intensity": 0.1})
+    DIM p1 AS INTEGER = AddLight(mixed, "point", {"position": [0, 0, 1], "intensity": 0.1})
+    DIM s1 AS INTEGER = AddLight(mixed, "spot", {"position": [0, 0, 1], "intensity": 0.1})
+    shot$ = SnapTo$(mixed, viewer, "")
+    NumCheck(StatNum("lights"), 6, "lights of SCENE.STATS counts the lights the drawing used, ambient ones included: 2 + 1 + 1 + 1 + 1 = 6")
+    SCENE.SET(p1, "visible", FALSE)
+    shot$ = SnapTo$(mixed, viewer, "")
+    NumCheck(StatNum("lights"), 5, "a light that is off is not among the lights the drawing used: 5")
+
+    ' five and six directional lights are drawn nowhere else in this file
+    DIM fresh AS INTEGER = MakeStage("lambert", matTint, 1)
+    FOR i = 1 TO 5
+        lamp = AddLight(fresh, "directional", {"position": [0, 0, 5], "intensity": 0.1})
+    NEXT i
+    shot$ = SnapTo$(fresh, viewer, "")
+    DIM progFirst AS DOUBLE = StatNum("programs")
+    shot$ = SnapTo$(fresh, viewer, "")
+    DIM progAgain AS DOUBLE = StatNum("programs")
+    lamp = AddLight(fresh, "directional", {"position": [0, 0, 5], "intensity": 0.1})
+    shot$ = SnapTo$(fresh, viewer, "")
+    DIM progMore AS DOUBLE = StatNum("programs")
+    shot$ = SnapTo$(fresh, viewer, "")
+    DIM progLast AS DOUBLE = StatNum("programs")
+    IF progFirst < 1 ORELSE progAgain <> progFirst THEN PRINT "  programs: "; progFirst; " then "; progAgain
+    Check(progFirst >= 1 ANDALSO progAgain = progFirst, "programs of SCENE.STATS does not grow when the same scene is drawn again")
+    IF progMore <= progAgain THEN PRINT "  programs: "; progAgain; " then "; progMore
+    Check(progMore > progAgain, "programs of SCENE.STATS grows when a new combination of numbers of lights is drawn")
+    Check(progMore = progAgain + 1, "a lambert mesh adds one program for one new combination of numbers of lights")
+    Check(progLast = progMore,"programs of SCENE.STATS stays when the new combination is drawn a second time")
+ENDSUB
+
+' ---- the debug views ----
+
+SUB DebugViews()
+    DIM viewer AS INTEGER = AxisEye()
+    DIM world AS INTEGER = MakeStage("lambert", matTint, 1)
+    DIM uvDark$ AS STRING = SnapTo$(world, viewer, "uv")
+    DIM normalsDark$ AS STRING = SnapTo$(world, viewer, "normals")
+    DIM amb AS INTEGER = AddLight(world, "ambient", {"color": [255, 0, 0]})
+    DIM sunLamp AS INTEGER = AddLight(world, "directional", {"position": [0, 3, 1]})
+    DIM uvLit$ AS STRING = SnapTo$(world, viewer, "uv")
+    DIM normalsLit$ AS STRING = SnapTo$(world, viewer, "normals")
+    Check(SameBytes(uvDark$, uvLit$), "the debug views take no notice of lights: a uv snapshot is the same with and without a light")
+    Check(SameBytes(normalsDark$, normalsLit$), "the debug views take no notice of lights: a normals snapshot is the same with and without a light")
+    IF LoadPicture(normalsLit$) THEN
+        PixAgain(16, 16, [127, 127, 255], "the normals view of a lit lambert face that looks along +z is [127, 127, 255]")
+    ELSE
+        Check(FALSE, "the normals view of a lit lambert face that looks along +z is [127, 127, 255]")
+    ENDIF
+ENDSUB
+
+' ---- running ----
+
+SUB RunPictures()
+    TRY
+        AmbientPictures()
+    CATCH
+        Broke("AmbientPictures", ERRMSG$)
+    ENDTRY
+    TRY
+        DirectionalPictures()
+    CATCH
+        Broke("DirectionalPictures", ERRMSG$)
+    ENDTRY
+    TRY
+        PointPictures()
+    CATCH
+        Broke("PointPictures", ERRMSG$)
+    ENDTRY
+    TRY
+        SpotPictures()
+    CATCH
+        Broke("SpotPictures", ERRMSG$)
+    ENDTRY
+    TRY
+        HemispherePictures()
+    CATCH
+        Broke("HemispherePictures", ERRMSG$)
+    ENDTRY
+    TRY
+        LightsInTheTree()
+    CATCH
+        Broke("LightsInTheTree", ERRMSG$)
+    ENDTRY
+    TRY
+        UnlitAndMap()
+    CATCH
+        Broke("UnlitAndMap", ERRMSG$)
+    ENDTRY
+    TRY
+        Highlights()
+    CATCH
+        Broke("Highlights", ERRMSG$)
+    ENDTRY
+    TRY
+        LimitsAndStats()
+    CATCH
+        Broke("LimitsAndStats", ERRMSG$)
+    ENDTRY
+    TRY
+        DebugViews()
+    CATCH
+        Broke("DebugViews", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunAll()
+    TRY
+        LightDefaults()
+    CATCH
+        Broke("LightDefaults", ERRMSG$)
+    ENDTRY
+    TRY
+        LightWrites()
+    CATCH
+        Broke("LightWrites", ERRMSG$)
+    ENDTRY
+    TRY
+        LightLimits()
+    CATCH
+        Broke("LightLimits", ERRMSG$)
+    ENDTRY
+    TRY
+        LightNodes()
+    CATCH
+        Broke("LightNodes", ERRMSG$)
+    ENDTRY
+    TRY
+        MaterialProps()
+    CATCH
+        Broke("MaterialProps", ERRMSG$)
+    ENDTRY
+
+    tmpDir$ = MKTEMP$("scn")
+    MKDIR tmpDir$
+    DIM drawing AS BOOLEAN = FALSE
+    TRY
+        drawing = CanDraw()
+    CATCH
+        Broke("CanDraw", ERRMSG$)
+    ENDTRY
+    IF drawing THEN RunPictures()
+    TRY
+        RemoveFiles()
+    CATCH
+        PRINT "the pictures could not be removed: "; ERRMSG$
+    ENDTRY
+    IF FILE.EXISTS(tmpDir$) THEN PRINT "the directory of the pictures is still there"
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    RunAll()
+ELSE
+    PRINT "SCENE.* needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

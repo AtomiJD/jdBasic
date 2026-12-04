@@ -3213,7 +3213,7 @@ Description: Makes child the last child of parent in the 3D scene graph. A child
 
 [SCENE.CREATE]
 Syntax: SCENE.CREATE(kind$, [properties]) -> handle
-Description: Makes a 3D scene object and answers its integer handle. Kinds: "scene", "group", "mesh", "perspective", "orthographic" (nodes), "box", "sphere", "plane", "cylinder", "torus", "geometry" (geometries; "geometry" takes its triangles from the arrays "positions", "indices", "normals", "uvs"), "basic", "normal" (materials). properties is a map applied entry by entry as SCENE.SET would.
+Description: Makes a 3D scene object and answers its integer handle. Kinds: "scene", "group", "mesh", "perspective", "orthographic" (nodes), "ambient", "hemisphere", "directional", "point", "spot" (lights, nodes too),"box", "sphere", "plane", "cylinder", "torus", "geometry" (geometries; "geometry" takes its triangles from the arrays "positions", "indices", "normals", "uvs"), "basic", "normal" (materials without light), "lambert", "phong", "standard" (materials lit by the lights). properties is a map applied entry by entry as SCENE.SET would.
 
 [SCENE.DUMP]
 Syntax: SCENE.DUMP(node) -> map
