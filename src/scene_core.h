@@ -95,6 +95,8 @@ struct Object {
     double normalscale = 1, opacity = 1;
     bool transparent = false;
     bool frustumculled = true;
+    bool castshadow = false, receiveshadow = false;
+    double shadowsize = 1024, shadowbias = 0.002, shadowsoft = 1, shadowbox = 10, shadowfar = 50;
 
     int fog = 0;  // 0 none, 1 linear, 2 exp2
     double fogcolor[3] = {255, 255, 255};
@@ -176,7 +178,7 @@ std::vector<std::string> own_properties(Kind k);
 struct Stats {
     int64_t draw_calls = 0, triangles = 0, skipped = 0, culled = 0, lights = 0, programs = 0;
     double cpu_ms = 0, gpu_ms = -1;
-    int64_t texture_bytes = 0;
+    int64_t texture_bytes = 0, shadow_maps = 0, shadow_calls = 0;
     std::vector<std::string> warnings;
     int64_t warning_count = 0;
 };

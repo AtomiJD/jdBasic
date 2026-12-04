@@ -64,6 +64,11 @@ extern uint64_t gl_context_generation();
 #define GL_BLEND_SRC_ALPHA 0x80CB
 #define GL_BLEND_DST_ALPHA 0x80CA
 #endif
+#ifndef GL_TEXTURE_COMPARE_MODE
+#define GL_TEXTURE_COMPARE_MODE 0x884C
+#define GL_TEXTURE_COMPARE_FUNC 0x884D
+#define GL_COMPARE_REF_TO_TEXTURE 0x884E
+#endif
 #define GL_ACTIVE_TEXTURE 0x84E0
 #endif
 #ifndef GL_CLAMP_TO_EDGE
@@ -136,6 +141,8 @@ struct GlFunctions {
     void   (APIENTRY *BindSampler)(GLuint, GLuint);
     void   (APIENTRY *SamplerParameteri)(GLuint, GLenum, GLint);
     void   (APIENTRY *BlendFuncSeparate)(GLenum, GLenum, GLenum, GLenum);
+    void   (APIENTRY *Uniform1fv)(GLint, GLsizei, const GLfloat*);
+    void   (APIENTRY *FramebufferTexture2D)(GLenum, GLenum, GLenum, GLuint, GLint);
     // The timer query is not in every context; these four may be null.
     void   (APIENTRY *GenQueries)(GLsizei, GLuint*);
     void   (APIENTRY *BeginQuery)(GLenum, GLuint);
@@ -150,6 +157,8 @@ struct GpuGeometry {
     GLsizei vertex_count = 0;
     uint64_t revision = 0;
 };
+
+const int kMostShadows = 4;
 
 // A picture file as a texture. One that could not be loaded keeps the reason.
 struct GpuTexture {
@@ -172,6 +181,14 @@ struct LitProgram {
     uint64_t last_frame = 0;  // the drawing that last used it
     GLint u_dir_to_light = -1, u_dir_color = -1, u_point_place = -1, u_point_color = -1, u_point_range = -1;
     GLint u_spot_place = -1, u_spot_along = -1, u_spot_color = -1, u_spot_range = -1, u_spot_cone = -1;
+    GLint u_dir_shadow = -1, u_spot_shadow = -1, u_shadow_matrix = -1, u_shadow_params = -1, u_receive = -1;
+    GLint u_shadow_map[kMostShadows] = {-1, -1, -1, -1};
+};
+
+// The picture of depths one casting light draws into.
+struct ShadowTarget {
+    GLuint framebuffer = 0, texture = 0;
+    int size = 0;
 };
 
 // What lives in one GL context. It is rebuilt when another context is current.
@@ -185,6 +202,7 @@ struct Context {
     std::unordered_map<int64_t, GpuGeometry> geometries;
     std::unordered_map<std::string, GpuTexture> textures;
     std::unordered_map<int, GLuint> samplers;
+    ShadowTarget shadow[kMostShadows];
     GLuint checker = 0;
     GLuint timer = 0;
     bool timer_waits = false;
@@ -245,7 +263,62 @@ const char* kFragmentShader =
     "uniform vec4 uFog;\n"
     "uniform vec3 uFogColor;\n"
     "in float vDepth;\n"
+    "#if N_SHADOW > 0\n"
+    "#ifdef GL_ES\n"
+    "precision highp sampler2DShadow;\n"
+    "#endif\n"
+    "uniform sampler2DShadow uShadowMap0;\n"
+    "#if N_SHADOW > 1\n"
+    "uniform sampler2DShadow uShadowMap1;\n"
+    "#endif\n"
+    "#if N_SHADOW > 2\n"
+    "uniform sampler2DShadow uShadowMap2;\n"
+    "#endif\n"
+    "#if N_SHADOW > 3\n"
+    "uniform sampler2DShadow uShadowMap3;\n"
+    "#endif\n"
+    "uniform mat4 uShadowMatrix[N_SHADOW];\n"
+    "uniform vec3 uShadowParams[N_SHADOW];\n"
+    "uniform float uReceive;\n"
+    "#if N_DIR > 0\n"
+    "uniform float uDirShadow[N_DIR];\n"
+    "#endif\n"
+    "#if N_SPOT > 0\n"
+    "uniform float uSpotShadow[N_SPOT];\n"
+    "#endif\n"
+    "#endif\n"
     "out vec4 fragColor;\n"
+    "#if N_SHADOW > 0\n"
+    "float shadowTap(int which, vec3 at) {\n"
+    "#if N_SHADOW > 1\n"
+    "    if (which == 1) return texture(uShadowMap1, at);\n"
+    "#endif\n"
+    "#if N_SHADOW > 2\n"
+    "    if (which == 2) return texture(uShadowMap2, at);\n"
+    "#endif\n"
+    "#if N_SHADOW > 3\n"
+    "    if (which == 3) return texture(uShadowMap3, at);\n"
+    "#endif\n"
+    "    return texture(uShadowMap0, at);\n"
+    "}\n"
+    "float arrives(float which) {\n"
+    "    if (which < 0.0 || uReceive < 0.5) return 1.0;\n"
+    "    int i = int(which + 0.5);\n"
+    "    vec4 seen = uShadowMatrix[i] * vec4(vWorldPlace, 1.0);\n"
+    "    if (seen.w <= 0.0) return 1.0;\n"
+    "    vec3 at = seen.xyz / seen.w * 0.5 + 0.5;\n"
+    "    if (at.x < 0.0 || at.x > 1.0 || at.y < 0.0 || at.y > 1.0 || at.z < 0.0 || at.z > 1.0) return 1.0;\n"
+    "    float nearer = uShadowParams[i].x;\n"
+    "    if (uShadowParams[i].z > 0.0) nearer *= uShadowParams[i].z / (seen.w * seen.w);\n"
+    "    at.z -= nearer;\n"
+    "    float wide = uShadowParams[i].y;\n"
+    "    if (wide <= 0.0) return shadowTap(i, at);\n"
+    "    float sum = 0.0;\n"
+    "    for (int x = -1; x <= 1; x++)\n"
+    "        for (int y = -1; y <= 1; y++) sum += shadowTap(i, at + vec3(float(x) * wide, float(y) * wide, 0.0));\n"
+    "    return sum / 9.0;\n"
+    "}\n"
+    "#endif\n"
     "float fogShare(float d) {\n"
     "    if (uFog.x < 0.5) return 0.0;\n"
     "    if (uFog.x < 1.5) return clamp((d - uFog.y) / (uFog.z - uFog.y), 0.0, 1.0);\n"
@@ -299,6 +372,7 @@ void load_functions(const char* fn) {
     LOAD(GenRenderbuffers) LOAD(DeleteRenderbuffers) LOAD(BindRenderbuffer)
     LOAD(RenderbufferStorage) LOAD(FramebufferRenderbuffer) LOAD(CheckFramebufferStatus)
     LOAD(ActiveTexture) LOAD(GenSamplers) LOAD(BindSampler) LOAD(SamplerParameteri) LOAD(BlendFuncSeparate)
+    LOAD(Uniform1fv) LOAD(FramebufferTexture2D)
     #undef LOAD
     #define LOAD_IF_THERE(name) gl.name = (decltype(gl.name))SDL_GL_GetProcAddress("gl" #name);
     LOAD_IF_THERE(GenQueries) LOAD_IF_THERE(BeginQuery) LOAD_IF_THERE(EndQuery) LOAD_IF_THERE(GetQueryObjectui64v)
@@ -394,6 +468,8 @@ void build_program(const char* fn) {
     g_context.u_depth_row = gl.GetUniformLocation(program, "uDepthRow");
 }
 
+bool g_keep_video = false;
+
 void drop_hidden_context() {
     bool video = SDL_WasInit(SDL_INIT_VIDEO) != 0;
     if (!video) { g_hidden_context = nullptr; g_hidden_window = nullptr; }
@@ -402,7 +478,7 @@ void drop_hidden_context() {
     if (g_hidden_window) SDL_DestroyWindow(g_hidden_window);
     g_hidden_context = nullptr;
     g_hidden_window = nullptr;
-    if (video && g_hidden_holds_video) SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
+    if (video && g_hidden_holds_video && !g_keep_video) SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
     g_hidden_holds_video = false;
 }
 
@@ -446,7 +522,10 @@ void sync_context(const char* fn) {
     SDL_GLContext current = SDL_GL_GetCurrentContext();
     if (g_hidden_context && current != g_hidden_context) {
         SDL_Window* window = SDL_GL_GetCurrentWindow();
+        // The window that took over lives on the video the hidden one started.
+        g_keep_video = true;
         drop_hidden_context();
+        g_keep_video = false;
         SDL_GL_MakeCurrent(window, current);
     }
     uint64_t generation = gl_context_generation();
@@ -815,8 +894,31 @@ struct Lights {
     std::vector<GLfloat> dir_to_light, dir_color;
     std::vector<GLfloat> point_place, point_color, point_range;                        // range: distance, decay
     std::vector<GLfloat> spot_place, spot_along, spot_color, spot_range, spot_cone;    // cone: cos outer, cos inner
+    std::vector<GLfloat> dir_shadow, spot_shadow;  // the depth picture of each light, -1 for none
     uint64_t serial = 0;
 };
+
+// What a casting light asked for in this drawing.
+struct ShadowAsk {
+    double eye[3], to_light[3];
+    bool spot = false;
+    double angle = 60, far_plane = 50, box = 10, bias = 0.002, soft = 1;
+    int size = 1024;
+};
+
+// The depth pictures of one drawing: world to the light's view, and bias,
+// the soft edge in parts of the picture, and a spare.
+struct Shadows {
+    int count = 0;
+    GLfloat matrix[kMostShadows * 16];
+    GLfloat params[kMostShadows * 3];
+    uint64_t frame = 0;
+    int64_t top = 0;
+};
+
+std::vector<ShadowAsk> g_asks;
+Shadows g_shadows;
+bool g_shadows_wanted = true;
 
 Lights g_lights;
 uint64_t g_light_serial = 0;
@@ -910,7 +1012,62 @@ const char* kLitFragmentShader =
     "uniform vec2 uSpotRange[N_SPOT];\n"
     "uniform vec2 uSpotCone[N_SPOT];\n"
     "#endif\n"
+    "#if N_SHADOW > 0\n"
+    "#ifdef GL_ES\n"
+    "precision highp sampler2DShadow;\n"
+    "#endif\n"
+    "uniform sampler2DShadow uShadowMap0;\n"
+    "#if N_SHADOW > 1\n"
+    "uniform sampler2DShadow uShadowMap1;\n"
+    "#endif\n"
+    "#if N_SHADOW > 2\n"
+    "uniform sampler2DShadow uShadowMap2;\n"
+    "#endif\n"
+    "#if N_SHADOW > 3\n"
+    "uniform sampler2DShadow uShadowMap3;\n"
+    "#endif\n"
+    "uniform mat4 uShadowMatrix[N_SHADOW];\n"
+    "uniform vec3 uShadowParams[N_SHADOW];\n"
+    "uniform float uReceive;\n"
+    "#if N_DIR > 0\n"
+    "uniform float uDirShadow[N_DIR];\n"
+    "#endif\n"
+    "#if N_SPOT > 0\n"
+    "uniform float uSpotShadow[N_SPOT];\n"
+    "#endif\n"
+    "#endif\n"
     "out vec4 fragColor;\n"
+    "#if N_SHADOW > 0\n"
+    "float shadowTap(int which, vec3 at) {\n"
+    "#if N_SHADOW > 1\n"
+    "    if (which == 1) return texture(uShadowMap1, at);\n"
+    "#endif\n"
+    "#if N_SHADOW > 2\n"
+    "    if (which == 2) return texture(uShadowMap2, at);\n"
+    "#endif\n"
+    "#if N_SHADOW > 3\n"
+    "    if (which == 3) return texture(uShadowMap3, at);\n"
+    "#endif\n"
+    "    return texture(uShadowMap0, at);\n"
+    "}\n"
+    "float arrives(float which) {\n"
+    "    if (which < 0.0 || uReceive < 0.5) return 1.0;\n"
+    "    int i = int(which + 0.5);\n"
+    "    vec4 seen = uShadowMatrix[i] * vec4(vWorldPlace, 1.0);\n"
+    "    if (seen.w <= 0.0) return 1.0;\n"
+    "    vec3 at = seen.xyz / seen.w * 0.5 + 0.5;\n"
+    "    if (at.x < 0.0 || at.x > 1.0 || at.y < 0.0 || at.y > 1.0 || at.z < 0.0 || at.z > 1.0) return 1.0;\n"
+    "    float nearer = uShadowParams[i].x;\n"
+    "    if (uShadowParams[i].z > 0.0) nearer *= uShadowParams[i].z / (seen.w * seen.w);\n"
+    "    at.z -= nearer;\n"
+    "    float wide = uShadowParams[i].y;\n"
+    "    if (wide <= 0.0) return shadowTap(i, at);\n"
+    "    float sum = 0.0;\n"
+    "    for (int x = -1; x <= 1; x++)\n"
+    "        for (int y = -1; y <= 1; y++) sum += shadowTap(i, at + vec3(float(x) * wide, float(y) * wide, 0.0));\n"
+    "    return sum / 9.0;\n"
+    "}\n"
+    "#endif\n"
     "float fogShare(float d) {\n"
     "    if (uFog.x < 0.5) return 0.0;\n"
     "    if (uFog.x < 1.5) return clamp((d - uFog.y) / (uFog.z - uFog.y), 0.0, 1.0);\n"
@@ -998,7 +1155,13 @@ const char* kLitFragmentShader =
     "    for (int i = 0; i < N_HEMI; i++) gMatt += mix(uHemiGround[i], uHemiSky[i], gNormal.y * 0.5 + 0.5);\n"
     "#endif\n"
     "#if N_DIR > 0\n"
-    "    for (int i = 0; i < N_DIR; i++) shade(uDirToLight[i], uDirColor[i]);\n"
+    "    for (int i = 0; i < N_DIR; i++) {\n"
+    "#if N_SHADOW > 0\n"
+    "        shade(uDirToLight[i], uDirColor[i] * arrives(uDirShadow[i]));\n"
+    "#else\n"
+    "        shade(uDirToLight[i], uDirColor[i]);\n"
+    "#endif\n"
+    "    }\n"
     "#endif\n"
     "#if N_POINT > 0\n"
     "    for (int i = 0; i < N_POINT; i++) {\n"
@@ -1016,6 +1179,9 @@ const char* kLitFragmentShader =
     "        float off = dot(-way / far, uSpotAlong[i]);\n"
     "        float cone = uSpotCone[i].y > uSpotCone[i].x ? smoothstep(uSpotCone[i].x, uSpotCone[i].y, off)\n"
     "                                                     : step(uSpotCone[i].x, off);\n"
+    "#if N_SHADOW > 0\n"
+    "        cone *= arrives(uSpotShadow[i]);\n"
+    "#endif\n"
     "        shade(way / far, uSpotColor[i] * (cone * reach(max(far, 0.01), uSpotRange[i])));\n"
     "    }\n"
     "#endif\n"
@@ -1037,7 +1203,7 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
     const int n_point = (int)g_lights.point_color.size() / 3, n_spot = (int)g_lights.spot_color.size() / 3;
     const int kind = material == Kind::Lambert ? 1 : material == Kind::Phong ? 2 : 3;
     uint32_t key = (uint32_t)kind | (uint32_t)n_dir << 7 | (uint32_t)n_point << 11 | (uint32_t)n_spot << 15 |
-                   (uint32_t)n_hemi << 19;
+                   (uint32_t)n_hemi << 19 | (uint32_t)g_asks.size() << 23;
     for (int slot = 0; slot < kMapSlots; slot++) if (bound[slot]) key |= 4u << slot;
     LitProgram& p = g_context.lit[key];
     if (p.id != 0) return p;
@@ -1048,7 +1214,8 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
         "\n#define HAS_ROUGH_MAP " + (bound[RoughnessMap] ? "1" : "0") +
         "\n#define HAS_METAL_MAP " + (bound[MetalnessMap] ? "1" : "0") +
         "\n#define N_HEMI " + std::to_string(n_hemi) + "\n#define N_DIR " + std::to_string(n_dir) +
-        "\n#define N_POINT " + std::to_string(n_point) + "\n#define N_SPOT " + std::to_string(n_spot) + "\n";
+        "\n#define N_POINT " + std::to_string(n_point) + "\n#define N_SPOT " + std::to_string(n_spot) +
+        "\n#define N_SHADOW " + std::to_string(g_asks.size()) + "\n";
     GLuint id = 0;
     try {
         id = link_program(kLitVertexShader, defines + kLitFragmentShader, fn);
@@ -1072,6 +1239,10 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
     AT(u_point_place, "uPointPlace") AT(u_point_color, "uPointColor") AT(u_point_range, "uPointRange")
     AT(u_spot_place, "uSpotPlace") AT(u_spot_along, "uSpotAlong") AT(u_spot_color, "uSpotColor")
     AT(u_spot_range, "uSpotRange") AT(u_spot_cone, "uSpotCone")
+    AT(u_dir_shadow, "uDirShadow") AT(u_spot_shadow, "uSpotShadow") AT(u_receive, "uReceive")
+    AT(u_shadow_matrix, "uShadowMatrix") AT(u_shadow_params, "uShadowParams")
+    AT(u_shadow_map[0], "uShadowMap0") AT(u_shadow_map[1], "uShadowMap1")
+    AT(u_shadow_map[2], "uShadowMap2") AT(u_shadow_map[3], "uShadowMap3")
     #undef AT
     return p;
 }
@@ -1094,6 +1265,13 @@ void light_program(LitProgram& p) {
     threes(p.u_point_place, l.point_place); threes(p.u_point_color, l.point_color); twos(p.u_point_range, l.point_range);
     threes(p.u_spot_place, l.spot_place); threes(p.u_spot_along, l.spot_along); threes(p.u_spot_color, l.spot_color);
     twos(p.u_spot_range, l.spot_range); twos(p.u_spot_cone, l.spot_cone);
+    if (g_shadows.count > 0) {
+        if (!l.dir_shadow.empty()) gl.Uniform1fv(p.u_dir_shadow, (GLsizei)l.dir_shadow.size(), l.dir_shadow.data());
+        if (!l.spot_shadow.empty()) gl.Uniform1fv(p.u_spot_shadow, (GLsizei)l.spot_shadow.size(), l.spot_shadow.data());
+        gl.UniformMatrix4fv(p.u_shadow_matrix, g_shadows.count, GL_FALSE, g_shadows.matrix);
+        gl.Uniform3fv(p.u_shadow_params, g_shadows.count, g_shadows.params);
+        for (int i = 0; i < g_shadows.count; i++) gl.Uniform1i(p.u_shadow_map[i], kMapSlots + i);
+    }
 }
 
 // The fog of the scene that is being drawn.
@@ -1206,6 +1384,8 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
         gl.Uniform3f(lit->u_params, (GLfloat)material->shininess, (GLfloat)material->metalness,
                      (GLfloat)material->roughness);
         gl.Uniform4f(lit->u_normal_scale, (GLfloat)material->normalscale, 0, 0, 0);
+        const GLfloat receives = mesh.receiveshadow ? 1.0f : 0.0f;
+        gl.Uniform1fv(lit->u_receive, 1, &receives);
         for (int slot = 1; slot < kMapSlots; slot++) {
             if (!bound[slot]) continue;
             gl.Uniform1i(lit->u_sampler[slot], slot);
@@ -1255,6 +1435,27 @@ void unit_between(const double from[3], const double to[3], const double otherwi
     for (int i = 0; i < 3; i++) out[i] = len > 0 && std::isfinite(len) ? out[i] / len : otherwise[i];
 }
 
+// The number of the depth picture a light gets in this drawing, or -1.
+GLfloat ask_shadow(int64_t handle, const Object& o, const double place[3], const double to_light[3], bool spot) {
+    if (!o.castshadow || !g_shadows_wanted) return -1.0f;
+    if ((int)g_asks.size() >= kMostShadows) {
+        if (g_stats.warnings.size() >= kMostWarnings) g_stats.warning_count++;
+        else warn(label_of(handle) + ": more than " + std::to_string(kMostShadows) + " lights cast shadows, this one shines without");
+        return -1.0f;
+    }
+    ShadowAsk ask;
+    for (int i = 0; i < 3; i++) { ask.eye[i] = place[i]; ask.to_light[i] = to_light[i]; }
+    ask.spot = spot;
+    ask.angle = o.angle;
+    ask.far_plane = spot && o.distance > 0 ? o.distance : o.shadowfar;
+    ask.box = o.shadowbox;
+    ask.bias = o.shadowbias;
+    ask.soft = o.shadowsoft;
+    ask.size = (int)o.shadowsize;
+    g_asks.push_back(ask);
+    return (GLfloat)(g_asks.size() - 1);
+}
+
 void take_light(int64_t handle, const Object& o, const double world[16]) {
     for (int i = 0; i < 16; i++) {
         if (std::isfinite(world[i])) continue;
@@ -1288,6 +1489,7 @@ void take_light(int64_t handle, const Object& o, const double world[16]) {
             unit_between(place, o.target, up, to_light);
             push3(l.dir_to_light, to_light);
             push3(l.dir_color, o.color, shine);
+            l.dir_shadow.push_back(ask_shadow(handle, o, place, to_light, false));
             break;
         }
         case Kind::Point:
@@ -1303,6 +1505,10 @@ void take_light(int64_t handle, const Object& o, const double world[16]) {
             push3(l.spot_place, place);
             push3(l.spot_along, along);
             push3(l.spot_color, o.color, shine);
+            {
+                const double to_light[3] = {-along[0], -along[1], -along[2]};
+                l.spot_shadow.push_back(ask_shadow(handle, o, place, to_light, true));
+            }
             for (double r : range) l.spot_range.push_back((GLfloat)r);
             const double degree = 3.14159265358979323846 / 180.0;
             l.spot_cone.push_back((GLfloat)std::cos(o.angle * degree));
@@ -1319,6 +1525,7 @@ void take_light(int64_t handle, const Object& o, const double world[16]) {
 // and where the camera is.
 void collect_lights(int64_t root, const double view[16], const double projection[16]) {
     g_lights = Lights();
+    g_asks.clear();
     g_fog = Fog();
     g_lights.serial = ++g_light_serial;
     g_stats.lights = 0;
@@ -1427,12 +1634,175 @@ bool outside_view(const Object& mesh, const double world[16], const double plane
     return false;
 }
 
+void look_from(double view[16], const double eye[3], const double from[3], const double up[3]);
+
+// The depth picture number `at` in the size asked for, bound as the framebuffer.
+void bind_shadow_target(int at, int size) {
+    ShadowTarget& t = g_context.shadow[at];
+    if (t.size != size) {
+        if (t.texture) glDeleteTextures(1, &t.texture);
+        if (t.framebuffer) gl.DeleteFramebuffers(1, &t.framebuffer);
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kMapSlots + at));
+        glGenTextures(1, &t.texture);
+        glBindTexture(GL_TEXTURE_2D, t.texture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, size, size, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+        gl.GenFramebuffers(1, &t.framebuffer);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, t.framebuffer);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, t.texture, 0);
+#ifndef __EMSCRIPTEN__
+        glDrawBuffer(GL_NONE);
+        glReadBuffer(GL_NONE);
+#endif
+        t.size = size;
+        gl.ActiveTexture(GL_TEXTURE0);
+    }
+    gl.BindFramebuffer(GL_FRAMEBUFFER, t.framebuffer);
+}
+
+// Draws what each casting light sees into its depth picture, once for a
+// drawing and tree, and binds the pictures behind the slots of the maps.
+void make_shadows(int64_t root) {
+    const int count = (int)g_asks.size();
+    if (count == 0) {
+        g_shadows.count = 0;
+        return;
+    }
+    int64_t top = root;
+    for (int level = 0; level < 100000; level++) {
+        const Object* o = find(top);
+        if (!o || o->parent == 0 || !find(o->parent)) break;
+        top = o->parent;
+    }
+    if (g_shadows.frame != g_frame || g_shadows.top != top || g_shadows.count != count) {
+        struct Caster { const Object* geometry; int64_t handle; const Object* mesh; double world[16]; };
+        std::vector<Caster> casters;
+        std::vector<Visit> pending;
+        if (find(top)) {
+            Visit first;
+            first.handle = top;
+            world_matrix(top, first.world);
+            pending.push_back(first);
+        }
+        while (!pending.empty()) {
+            Visit at = pending.back();
+            pending.pop_back();
+            const Object* node = find(at.handle);
+            if (!node || !node->visible) continue;
+            if (node->kind == Kind::Mesh && node->castshadow && find(node->geometry) && find(node->material)) {
+                bool finite = true;
+                for (double v : at.world) finite = finite && std::isfinite(v);
+                if (finite) {
+                    Caster c;
+                    c.geometry = find(node->geometry);
+                    c.handle = node->geometry;
+                    c.mesh = node;
+                    std::memcpy(c.world, at.world, sizeof(c.world));
+                    casters.push_back(c);
+                }
+            }
+            for (size_t i = node->children.size(); i-- > 0;) {
+                const Object* child = find(node->children[i]);
+                if (!child) continue;
+                Visit next;
+                next.handle = node->children[i];
+                double local[16];
+                local_matrix(*child, local);
+                mat4_multiply(next.world, at.world, local);
+                pending.push_back(next);
+            }
+        }
+
+        GLint framebuffer_before = 0, viewport_before[4] = {0, 0, 0, 0};
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &framebuffer_before);
+        glGetIntegerv(GL_VIEWPORT, viewport_before);
+        glDisable(GL_BLEND);
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(1.5f, 4.0f);
+        gl.UseProgram(g_context.program);
+        g_program_in_use = 0;
+        gl.Uniform1i(g_context.u_mode, 0);
+        gl.Uniform1i(g_context.u_has_map, 0);
+        for (int at = 0; at < count; at++) {
+            const ShadowAsk& ask = g_asks[at];
+            const double up_y[3] = {0, 1, 0}, up_z[3] = {0, 0, 1};
+            double view[16], projection[16] = {0}, both[16];
+            look_from(view, ask.eye, ask.to_light, std::fabs(ask.to_light[1]) > 0.99 ? up_z : up_y);
+            if (ask.spot) {
+                const double degree = 3.14159265358979323846 / 180.0;
+                const double reach = 1.0 / std::tan(std::min(ask.angle, 85.0) * degree);
+                const double near_plane = ask.far_plane / 1000.0;
+                projection[0] = reach;
+                projection[5] = reach;
+                projection[10] = -(ask.far_plane + near_plane) / (ask.far_plane - near_plane);
+                projection[11] = -1.0;
+                projection[14] = -2.0 * ask.far_plane * near_plane / (ask.far_plane - near_plane);
+            } else {
+                projection[0] = 1.0 / ask.box;
+                projection[5] = 1.0 / ask.box;
+                projection[10] = -2.0 / ask.far_plane;
+                projection[14] = -1.0;
+                projection[15] = 1.0;
+            }
+            mat4_multiply(both, projection, view);
+            double planes[6][4];
+            view_planes(view, projection, planes);
+            bind_shadow_target(at, ask.size);
+            glViewport(0, 0, ask.size, ask.size);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            for (const Caster& c : casters) {
+                if (outside_view(*c.mesh, c.world, planes)) continue;
+                GpuGeometry& g = gpu_geometry(c.handle, *c.geometry);
+                if (g.vertex_count == 0) continue;
+                double mvp[16];
+                mat4_multiply(mvp, both, c.world);
+                GLfloat mvp_f[16];
+                for (int i = 0; i < 16; i++) mvp_f[i] = (GLfloat)mvp[i];
+                gl.UniformMatrix4fv(g_context.u_mvp, 1, GL_FALSE, mvp_f);
+                gl.BindVertexArray(g.vao);
+                glDrawArrays(GL_TRIANGLES, 0, g.vertex_count);
+                g_stats.shadow_calls++;
+            }
+            for (int i = 0; i < 16; i++) g_shadows.matrix[at * 16 + i] = (GLfloat)both[i];
+            g_shadows.params[at * 3] = (GLfloat)ask.bias;
+            g_shadows.params[at * 3 + 1] = (GLfloat)(ask.soft / ask.size);
+            // A cone keeps its depths unevenly: the bias, a part of the reach, is
+            // turned into a depth at the distance of the place that asks.
+            g_shadows.params[at * 3 + 2] =
+                ask.spot ? (GLfloat)(-0.5 * projection[14] * ask.far_plane) : 0.0f;
+            g_stats.shadow_maps++;
+        }
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)framebuffer_before);
+        glViewport(viewport_before[0], viewport_before[1], viewport_before[2], viewport_before[3]);
+        g_shadows.count = count;
+        g_shadows.frame = g_frame;
+        g_shadows.top = top;
+    }
+    for (int at = 0; at < count; at++) {
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kMapSlots + at));
+        glBindTexture(GL_TEXTURE_2D, g_context.shadow[at].texture);
+        gl.BindSampler((GLuint)(kMapSlots + at), 0);
+    }
+    gl.ActiveTexture(GL_TEXTURE0);
+}
+
 // Draws the visible meshes of `root` and below into the viewport that is set:
 // first the ones that cover what is behind them, the nearest first, then the
 // see-through ones, the farthest first.
 void draw_tree(int64_t root, const double root_world[16], const double view[16],
                const double projection[16], View mode) {
+    g_shadows_wanted = mode == View::Materials;
     collect_lights(root, view, projection);
+    make_shadows(root);
 
     GLboolean blend_before = glIsEnabled(GL_BLEND);
     GLint unit_before = GL_TEXTURE0, textures_before[kMapSlots] = {0, 0, 0, 0, 0};
@@ -1543,8 +1913,9 @@ struct KeptState {
     GLint front_face = 0, cull_mode = 0, src_rgb = 0, dst_rgb = 0, src_alpha = 0, dst_alpha = 0;
     GLint viewport[4] = {0, 0, 0, 0}, program = 0, vao = 0, array_buffer = 0;
     GLint draw_framebuffer = 0, read_framebuffer = 0, renderbuffer = 0, pack = 4, unit = GL_TEXTURE0;
-    GLint textures[kMapSlots], samplers[kMapSlots];
-    GLfloat clear_color[4] = {0, 0, 0, 0};
+    GLint textures[kMapSlots + kMostShadows], samplers[kMapSlots + kMostShadows];
+    GLfloat clear_color[4] = {0, 0, 0, 0}, offset_factor = 0, offset_units = 0;
+    GLboolean offset_fill = GL_FALSE;
 
     KeptState() {
         depth_test = glIsEnabled(GL_DEPTH_TEST);
@@ -1566,8 +1937,11 @@ struct KeptState {
         glGetIntegerv(GL_RENDERBUFFER_BINDING, &renderbuffer);
         glGetIntegerv(GL_PACK_ALIGNMENT, &pack);
         glGetFloatv(GL_COLOR_CLEAR_VALUE, clear_color);
+        offset_fill = glIsEnabled(GL_POLYGON_OFFSET_FILL);
+        glGetFloatv(GL_POLYGON_OFFSET_FACTOR, &offset_factor);
+        glGetFloatv(GL_POLYGON_OFFSET_UNITS, &offset_units);
         glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
-        for (int slot = 0; slot < kMapSlots; slot++) {
+        for (int slot = 0; slot < kMapSlots + kMostShadows; slot++) {
             textures[slot] = samplers[slot] = 0;
             gl.ActiveTexture((GLenum)(GL_TEXTURE0 + slot));
             glGetIntegerv(GL_TEXTURE_BINDING_2D, &textures[slot]);
@@ -1592,7 +1966,9 @@ struct KeptState {
         gl.BindRenderbuffer(GL_RENDERBUFFER, (GLuint)renderbuffer);
         glPixelStorei(GL_PACK_ALIGNMENT, pack);
         glClearColor(clear_color[0], clear_color[1], clear_color[2], clear_color[3]);
-        for (int slot = 0; slot < kMapSlots; slot++) {
+        if (offset_fill) glEnable(GL_POLYGON_OFFSET_FILL); else glDisable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(offset_factor, offset_units);
+        for (int slot = 0; slot < kMapSlots + kMostShadows; slot++) {
             gl.ActiveTexture((GLenum)(GL_TEXTURE0 + slot));
             glBindTexture(GL_TEXTURE_2D, glIsTexture((GLuint)textures[slot]) ? (GLuint)textures[slot] : 0);
             gl.BindSampler((GLuint)slot, (GLuint)samplers[slot]);

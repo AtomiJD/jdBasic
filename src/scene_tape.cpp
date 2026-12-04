@@ -397,7 +397,7 @@ void register_tape_builtins(VM& vm) {
     });
 
     vm.register_native("TAPE.FRAME", 0, 0, [self](const std::vector<Value>&) -> Value {
-        std::lock_guard<std::recursive_mutex> hold(g_lock);
+        std::unique_lock<std::recursive_mutex> hold(g_lock);
         const char* fn = "TAPE.FRAME";
         if (g_tape.mode == Mode::Off) fail(fn, "no tape is on");
         if (g_in_frame) fail(fn, "a handler cannot begin a frame");
@@ -440,6 +440,7 @@ void register_tape_builtins(VM& vm) {
                 given++;
             }
         }
+        hold.unlock();
         self->event_poll();
         return Value::make_bool(true);
     });

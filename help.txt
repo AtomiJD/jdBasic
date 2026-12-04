@@ -3333,7 +3333,7 @@ Description: Draws the scene as SCENE.RENDER does into a picture of width x heig
 
 [SCENE.STATS]
 Syntax: SCENE.STATS() -> map
-Description: Numbers and warnings of the last SCENE.RENDER, SCENE.SNAPSHOT or SCENE.SHEET: draw_calls, triangles, skipped, cpu_ms, gpu_ms (-1 where it cannot be measured), texture_bytes, warnings (an array of strings) and warning_count.
+Description: Numbers and warnings of the last SCENE.RENDER, SCENE.SNAPSHOT or SCENE.SHEET: draw_calls, triangles, skipped, cpu_ms, gpu_ms (-1 where it cannot be measured), texture_bytes, shadow_maps, shadow_calls, warnings (an array of strings) and warning_count.
 
 [SCENE.TIME]
 Syntax: SCENE.TIME([seconds]) -> seconds

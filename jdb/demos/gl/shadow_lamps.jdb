@@ -1,0 +1,87 @@
+' Shadow demo - a sun and two coloured spot lights throw shadows of turning
+' shapes onto a floor and onto each other.
+' S switches the shadows, 1 and 2 switch the spots, ESC ends it.
+' Needs a build with GFX OPENGL.
+
+GL.WINDOW(1100, 700, "SCENE - shadows")
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [18, 22, 34]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 45, "position": [0, 8, 16]})
+SCENE.SET(eye, "lookat", [0, 1.5, 0])
+
+DIM sun AS INTEGER = SCENE.CREATE("directional", {"position": [6, 12, 5], "intensity": 0.8, "color": [255, 244, 225]})
+SCENE.SET(sun, "castshadow", TRUE)
+SCENE.SET(sun, "shadowsize", 2048)
+SCENE.SET(sun, "shadowbox", 12)
+SCENE.SET(sun, "shadowfar", 40)
+SCENE.ADD(world, sun)
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [150, 170, 220], "groundcolor": [60, 50, 40], "intensity": 0.35}))
+
+DIM spots AS ARRAY = []
+DIM spot_colors AS ARRAY = [[255, 90, 160], [80, 200, 255]]
+DIM k AS INTEGER = 0
+FOR k = 0 TO 1
+    DIM lamp AS INTEGER = SCENE.CREATE("spot", {"color": spot_colors[k], "intensity": 22, "angle": 28, "penumbra": 0.4})
+    SCENE.SET(lamp, "position", [IIF(k = 0, -7, 7), 7, 3])
+    SCENE.SET(lamp, "target", [IIF(k = 0, -1, 1), 0, 0])
+    SCENE.SET(lamp, "distance", 30)
+    SCENE.SET(lamp, "castshadow", TRUE)
+    SCENE.SET(lamp, "shadowsoft", 2)
+    SCENE.ADD(world, lamp)
+    spots = APPEND(spots, lamp)
+NEXT k
+
+DIM stone AS INTEGER = SCENE.CREATE("standard", {"color": [205, 205, 210], "roughness": 0.9})
+DIM ground AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 26, "height": 0.4, "depth": 26}), "material": stone})
+SCENE.SET(ground, "position", [0, -0.2, 0])
+SCENE.SET(ground, "receiveshadow", TRUE)
+SCENE.ADD(world, ground)
+
+DIM shapes AS ARRAY = []
+DIM kinds AS ARRAY = ["box", "sphere", "torus", "cylinder", "box"]
+DIM tints AS ARRAY = [[235, 120, 70], [120, 200, 120], [240, 200, 80], [150, 130, 230], [230, 230, 230]]
+FOR k = 0 TO 4
+    DIM paint AS INTEGER = SCENE.CREATE("standard", {"color": tints[k], "roughness": 0.45})
+    DIM part AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE(kinds[k]), "material": paint})
+    SCENE.SET(part, "castshadow", TRUE)
+    SCENE.SET(part, "receiveshadow", TRUE)
+    SCENE.ADD(world, part)
+    shapes = APPEND(shapes, part)
+NEXT k
+
+DIM running AS BOOLEAN = TRUE
+DIM shadows_on AS BOOLEAN = TRUE
+
+SUB OnKey(ev)
+    DIM name$ AS STRING = UCASE$(ev{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "S" THEN
+        shadows_on = NOT shadows_on
+        SCENE.SET(sun, "castshadow", shadows_on)
+        SCENE.SET(spots[0], "castshadow", shadows_on)
+        SCENE.SET(spots[1], "castshadow", shadows_on)
+    ENDIF
+    IF name$ = "1" THEN SCENE.SET(spots[0], "visible", NOT SCENE.GET(spots[0], "visible"))
+    IF name$ = "2" THEN SCENE.SET(spots[1], "visible", NOT SCENE.GET(spots[1], "visible"))
+ENDSUB
+
+SUB OnQuit(ev)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL OnKey@
+ON "QUIT" CALL OnQuit@
+
+DO
+    DIM now_s AS DOUBLE = SCENE.TIME()
+    FOR k = 0 TO 4
+        DIM turn AS DOUBLE = now_s * 0.5 + k * 1.2566
+        SCENE.SET(shapes[k], "position", [4.5 * COS(turn), 1.4 + 0.8 * SIN(now_s * 1.3 + k), 4.5 * SIN(turn)])
+        SCENE.SET(shapes[k], "rotation", [now_s * 40 + k * 30, now_s * 55, 0])
+    NEXT k
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 8
+LOOP WHILE running
+
+GL.CLOSE()

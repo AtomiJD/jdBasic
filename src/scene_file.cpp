@@ -351,7 +351,11 @@ std::vector<std::string> saved_properties(Kind k) {
     if (k == Kind::Geometry) return {"positions", "normals", "uvs", "indices"};
     for (const std::string& p : own_properties(k))
         if (p != "vertices" && p != "triangles" && p != "bounds") out.push_back(p);
-    if (k == Kind::Mesh) out.push_back("frustumculled");
+    if (k == Kind::Mesh) {
+        out.push_back("frustumculled");
+        out.push_back("castshadow");
+        out.push_back("receiveshadow");
+    }
     return out;
 }
 

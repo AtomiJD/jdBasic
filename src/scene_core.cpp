@@ -67,13 +67,15 @@ Access access_of(Kind k, const std::string& p) {
             if (one_of(p, {"color", "groundcolor", "intensity"})) return Access::ReadWrite;
             break;
         case Kind::Directional:
-            if (one_of(p, {"color", "intensity", "target"})) return Access::ReadWrite;
+            if (one_of(p, {"color", "intensity", "target", "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowbox", "shadowfar"}))
+                return Access::ReadWrite;
             break;
         case Kind::Point:
             if (one_of(p, {"color", "intensity", "distance", "decay"})) return Access::ReadWrite;
             break;
         case Kind::Spot:
-            if (one_of(p, {"color", "intensity", "distance", "decay", "target", "angle", "penumbra"}))
+            if (one_of(p, {"color", "intensity", "distance", "decay", "target", "angle", "penumbra",
+                           "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar"}))
                 return Access::ReadWrite;
             break;
         case Kind::Lambert:
@@ -110,7 +112,8 @@ Access access_of(Kind k, const std::string& p) {
                 return Access::ReadWrite;
             break;
         case Kind::Mesh:
-            if (one_of(p, {"geometry", "material", "frustumculled"})) return Access::ReadWrite;
+            if (one_of(p, {"geometry", "material", "frustumculled", "castshadow", "receiveshadow"}))
+                return Access::ReadWrite;
             break;
         case Kind::Perspective:
             if (one_of(p, {"fov", "aspect", "near", "far"})) return Access::ReadWrite;
@@ -527,6 +530,10 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "roughness") { out = {&Object::roughness, 0, 1, false}; return true; }
     if (p == "opacity")   { out = {&Object::opacity, 0, 1, false}; return true; }
     if (p == "fogdensity") { out = {&Object::fogdensity, 0, none, false}; return true; }
+    if (p == "shadowbias") { out = {&Object::shadowbias, 0, 1, false}; return true; }
+    if (p == "shadowsoft") { out = {&Object::shadowsoft, 0, 8, false}; return true; }
+    if (p == "shadowbox")  { out = {&Object::shadowbox, 0, none, true}; return true; }
+    if (p == "shadowfar")  { out = {&Object::shadowfar, 0, none, true}; return true; }
     return false;
 }
 
@@ -681,6 +688,14 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     if (o.kind == Kind::Texture) { set_texture(o, p, v, fn); return; }
     if (p == "transparent")   { o.transparent = bool_in(v, p, fn); return; }
     if (p == "frustumculled") { o.frustumculled = bool_in(v, p, fn); return; }
+    if (p == "castshadow")    { o.castshadow = bool_in(v, p, fn); return; }
+    if (p == "receiveshadow") { o.receiveshadow = bool_in(v, p, fn); return; }
+    if (p == "shadowsize") {
+        const double n = number_in(v, p, fn);
+        if (!(n >= 64 && n <= 4096) || n != std::floor(n)) fail(fn, quoted(p) + " needs a whole number from 64 to 4096");
+        o.shadowsize = n;
+        return;
+    }
     if (p == "fog") {
         if (v.type != Prop::Text || (v.text != "" && v.text != "linear" && v.text != "exp2"))
             fail(fn, quoted(p) + " needs \"\", \"linear\" or \"exp2\"");
@@ -741,6 +756,9 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (o.kind == Kind::Texture) return get_texture(o, p);
     if (p == "transparent")   return bool_out(o.transparent);
     if (p == "frustumculled") return bool_out(o.frustumculled);
+    if (p == "castshadow")    return bool_out(o.castshadow);
+    if (p == "receiveshadow") return bool_out(o.receiveshadow);
+    if (p == "shadowsize")    return number_out(o.shadowsize);
     if (p == "fog") return text_out(o.fog == 1 ? "linear" : o.fog == 2 ? "exp2" : "");
     if (p == "normalscale") return number_out(o.normalscale);
     if (p == "fognear") return number_out(o.fognear);
@@ -1110,9 +1128,11 @@ std::vector<std::string> own_properties(Kind k) {
         case Kind::Geometry:     return {"vertices", "triangles", "bounds"};
         case Kind::Ambient:      return {"color", "intensity"};
         case Kind::Hemisphere:   return {"color", "groundcolor", "intensity"};
-        case Kind::Directional:  return {"color", "intensity", "target"};
+        case Kind::Directional:  return {"color", "intensity", "target", "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowbox",
+                                         "shadowfar"};
         case Kind::Point:        return {"color", "intensity", "distance", "decay"};
-        case Kind::Spot:         return {"color", "intensity", "distance", "decay", "target", "angle", "penumbra"};
+        case Kind::Spot:         return {"color", "intensity", "distance", "decay", "target", "angle", "penumbra",
+                                         "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar"};
         case Kind::Lambert:      return {"color", "map", "emissive", "emissivemap", "normalmap", "normalscale", "opacity", "transparent"};
         case Kind::Phong:        return {"color", "map", "emissive", "specular", "shininess", "emissivemap", "normalmap", "normalscale",
                                          "opacity", "transparent"};

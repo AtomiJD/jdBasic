@@ -374,6 +374,8 @@ void register_scene_builtins(VM& vm) {
         fields->set("cpu_ms", Value::make_f64(s.cpu_ms));
         fields->set("gpu_ms", Value::make_f64(s.gpu_ms));
         fields->set("texture_bytes", Value::make_i64(s.texture_bytes));
+        fields->set("shadow_maps", Value::make_i64(s.shadow_maps));
+        fields->set("shadow_calls", Value::make_i64(s.shadow_calls));
         Value warnings = Value::make_array();
         for (const std::string& w : s.warnings) warnings.as_array()->elements.push_back(Value::make_string(w));
         fields->set("warnings", warnings);
