@@ -113,6 +113,10 @@ private:
     // at end of input is always reported on the last line, which says nothing;
     // the line the block opened on is what the reader needs.
     Token expect(TokenType type, const std::string& msg, int opened_line = 0);
+    // An identifier the program declares (a variable, parameter, constant,
+    // loop variable, FUNC or SUB). NONE, NULL, NOTHING and the built-in
+    // constants are refused the way a keyword is.
+    Token expect_decl_name(const std::string& msg);
     void skip_newlines();
     void expect_newline();
     // TRUE when a statement's argument list was written as a call, as in

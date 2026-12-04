@@ -338,8 +338,8 @@ EXPORT FUNC CYCLE(g AS MAP) AS ARRAY
             IF LEN(hit) > 0 THEN RETURN hit
         ENDIF
     NEXT i
-    DIM none AS ARRAY = []
-    RETURN none
+    DIM no_loop AS ARRAY = []
+    RETURN no_loop
 ENDFUNC
 
 ' Whether the graph is directed and has no cycle.
@@ -603,8 +603,8 @@ FUNC Loops(g AS MAP, here$, came$, colour AS MAP, parent AS MAP) AS ARRAY
         ENDIF
     NEXT i
     colour{here$} = 2
-    DIM none AS ARRAY = []
-    RETURN none
+    DIM no_ring AS ARRAY = []
+    RETURN no_ring
 ENDFUNC
 
 ' The nodes from the one the cycle closes on down to the one that found

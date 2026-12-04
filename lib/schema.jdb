@@ -325,8 +325,8 @@ FUNC FieldSchema(d AS MAP) AS MAP
             out{"type"} = "object"
         ENDIF
     ELSEIF type$ = "any" THEN
-        DIM none AS MAP
-        out = none
+        DIM any_schema AS MAP
+        out = any_schema
     ELSE
         out{"type"} = type$
         IF type$ = "array" ANDALSO MAP.EXISTS(d, "items") THEN out{"items"} = FieldSchema(d{"items"})

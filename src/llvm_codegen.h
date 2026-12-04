@@ -206,6 +206,9 @@ private:
     std::vector<Scope> scopes;  // scopes[0] = global, scopes.back() = current
 
     VarInfo* lookup_var(const std::string& name);
+    // A bare name that reads as the absent value: NONE and NULL always, since
+    // no variable takes those names; NOTHING when no variable in scope has it.
+    bool is_none_literal(const std::string& name);
     VarInfo& create_var(const std::string& name, int tag);
     LLVMValueRef scratch_alloca(LLVMTypeRef ty, const char* name);
     // A VM handle about to be stored in variable `name`: a persistent copy

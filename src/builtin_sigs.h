@@ -1148,6 +1148,22 @@ inline const char* builtin_const_text(std::string_view name) {
     return s->const_text;
 }
 
+// NONE, NULL and NOTHING, in any case: the three spellings of the absent
+// value. They are no builtin call, so they are not in the table above.
+inline bool builtin_is_none_name(std::string_view name) {
+    return builtin_name_cmp(name, "NONE") == 0 || builtin_name_cmp(name, "NULL") == 0 ||
+           builtin_name_cmp(name, "NOTHING") == 0;
+}
+
+// A name no program may declare or assign as its own variable, parameter,
+// constant, loop variable or FUNC: NONE, NULL or a built-in constant.
+// NOTHING may still name a variable, which then hides the absent value in
+// the scope that declares it.
+inline bool builtin_is_reserved_constant(std::string_view name) {
+    return builtin_name_cmp(name, "NONE") == 0 || builtin_name_cmp(name, "NULL") == 0 ||
+           builtin_has(name, BF_CONST);
+}
+
 inline bool builtin_returns_date(std::string_view name) {
     const BuiltinSig* s = builtin_sig(name);
     return s && (s->flags & BF_DATE);

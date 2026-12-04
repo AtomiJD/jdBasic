@@ -178,6 +178,9 @@ These are special keywords that hold predefined, constant values.
 * **`VBNEWLINE`**: A string representing the carriage return and line feed characters (`CHR$(13) + CHR$(10)`), commonly used for creating multi-line strings for Windows systems.
 * **`VBCRLF`**: The VB6-style spelling of `VBNEWLINE`, the same CRLF string.
 * **`VBTAB`**: The tab character, `CHR$(9)`.
+* **`NONE`**, **`NULL`**, **`NOTHING`**: The absent value, in three spellings.
+
+None of these names can be declared by a program: `DIM none`, `CONST NULL = 0`, a parameter, a loop variable, a `FUNC` or `SUB` named `VBTAB`, and an assignment `none = 1` are refused when the program is parsed (in the interpreter, under `-c` and by `--lint`), the way a keyword is. A `$` name such as `none$` is a different name and stays free. `NOTHING` may still name a variable, which then hides the absent value in its scope.
 
 ```basic
 PRINT "The value of Pi is: " + MATH.PI

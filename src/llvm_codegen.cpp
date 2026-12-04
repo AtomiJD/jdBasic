@@ -65,6 +65,11 @@ LLVMCodegen::VarInfo* LLVMCodegen::lookup_var(const std::string& name) {
     return nullptr;
 }
 
+bool LLVMCodegen::is_none_literal(const std::string& name) {
+    return builtin_is_none_name(name) &&
+           (builtin_is_reserved_constant(name) || !lookup_var(name));
+}
+
 const LLVMCodegen::StaticType* LLVMCodegen::global_type(const std::string& name) const {
     for (size_t i = scopes.size(); i-- > 1;)
         if (scopes[i].vars.count(name)) return nullptr;
@@ -4814,14 +4819,14 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 case ExprKind::LITERAL_INT: case ExprKind::LITERAL_FLOAT:
                 case ExprKind::LITERAL_BOOL:   return JD_TAG_F64;
                 case ExprKind::VARIABLE: {
-                    auto it = local_kind.find(e.str_val);
-                    if (it != local_kind.end()) return it->second;
-                    if (!e.str_val.empty() && e.str_val.back() == '$') return JD_TAG_STR;
                     // The absent value is its own kind, so a FUNC answering
                     // NONE on one path and a map on another is runtime-typed.
-                    std::string u = e.str_val;
-                    std::transform(u.begin(), u.end(), u.begin(), ::toupper);
-                    if (u == "NONE") return JD_TAG_NONE;
+                    if (builtin_is_none_name(e.str_val) && builtin_is_reserved_constant(e.str_val))
+                        return JD_TAG_NONE;
+                    auto it = local_kind.find(e.str_val);
+                    if (it != local_kind.end()) return it->second;
+                    if (builtin_is_none_name(e.str_val)) return JD_TAG_NONE;
+                    if (!e.str_val.empty() && e.str_val.back() == '$') return JD_TAG_STR;
                     return 0;
                 }
                 case ExprKind::INDEX: {
@@ -6788,6 +6793,8 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                         return -1;
                     }
                     if (e->kind == ExprKind::VARIABLE) {
+                        // NONE is the absent value wherever it is written.
+                        if (is_none_literal(e->str_val)) return JD_TAG_RUNTIME;
                         VarInfo* v = lookup_var(e->str_val);
                         if (v) return v->tag;
                         {
@@ -6797,8 +6804,6 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                         // A bare built-in constant answers without a call.
                         std::string up = e->str_val;
                         std::transform(up.begin(), up.end(), up.begin(), ::toupper);
-                        if (up == "NONE" || up == "NULL" || up == "NOTHING")
-                            return JD_TAG_RUNTIME;
                         if (builtin_const_text(up)) return JD_TAG_STR;
                         auto rrit = runtime_funcs.find(up);
                         if (rrit != runtime_funcs.end() &&
@@ -14751,6 +14756,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
         }
 
         case ExprKind::VARIABLE: {
+            // NONE is the absent value: a runtime-typed zero with the NONE
+            // tag, so a slot, a map cell or TYPEOF sees the absence. NULL and
+            // NOTHING are the other two spellings of it.
+            if (is_none_literal(expr.str_val)) {
+                TypedValue none;
+                none.val = LLVMConstInt(i64_type, 0, 0);
+                none.tag = JD_TAG_RUNTIME;
+                none.runtime_tag = LLVMConstInt(i32_type, JD_TAG_NONE, 0);
+                return none;
+            }
             VarInfo* vi = lookup_var(expr.str_val);
             if (!vi) {
                 // Check if this is a dotted UDT field access (e.g. PLAYER1.NAME)
@@ -14810,16 +14825,6 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 // A bare built-in constant answers without a call.
                 std::string upper = expr.str_val;
                 std::transform(upper.begin(), upper.end(), upper.begin(), ::toupper);
-                // NONE is the absent value: a runtime-typed zero with the
-                // NONE tag, so a slot, a map cell or TYPEOF sees the absence.
-                // NULL and NOTHING are the other two spellings of it.
-                if (upper == "NONE" || upper == "NULL" || upper == "NOTHING") {
-                    TypedValue none;
-                    none.val = LLVMConstInt(i64_type, 0, 0);
-                    none.tag = JD_TAG_RUNTIME;
-                    none.runtime_tag = LLVMConstInt(i32_type, JD_TAG_NONE, 0);
-                    return none;
-                }
                 // The characters come from builtin_sigs.h, the same place the
                 // VM registration reads them.
                 if (const char* ctext = builtin_const_text(upper)) {
@@ -14902,10 +14907,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             if ((expr.op == TokenType::EQ || expr.op == TokenType::ASSIGN || expr.op == TokenType::NE) &&
                 expr.left && expr.right) {
                 auto is_none = [&](const Expr& e) {
-                    if (e.kind != ExprKind::VARIABLE) return false;
-                    std::string u = e.str_val;
-                    std::transform(u.begin(), u.end(), u.begin(), ::toupper);
-                    return (u == "NONE" || u == "NULL" || u == "NOTHING") && !lookup_var(e.str_val);
+                    return e.kind == ExprKind::VARIABLE && is_none_literal(e.str_val);
                 };
                 const Expr* other = is_none(*expr.right) ? expr.left.get()
                                   : is_none(*expr.left) ? expr.right.get() : nullptr;
@@ -22180,9 +22182,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         // decides even where it would mislead the other tests; the literal
         // NONE answers a runtime-tagged value too.
         if (none_test) {
-            std::string u = arg.kind == ExprKind::VARIABLE ? arg.str_val : std::string();
-            std::transform(u.begin(), u.end(), u.begin(), ::toupper);
-            bool none_lit = (u == "NONE" || u == "NULL" || u == "NOTHING") && !lookup_var(arg.str_val);
+            bool none_lit = arg.kind == ExprKind::VARIABLE && is_none_literal(arg.str_val);
             computed = arg.kind == ExprKind::BINARY || arg.kind == ExprKind::UNARY ||
                 arg.kind == ExprKind::CALL || arg.kind == ExprKind::MEMBER_ACCESS ||
                 arg.kind == ExprKind::PIPE_EXPR || none_lit;

@@ -238,7 +238,7 @@ TESTKIT.EQ(JOIN(CELLS.REFS("$D$7")[0], ","), "D7", "one cell is one row of one")
 TESTKIT.EQ(JOIN(CELLS.REFS("C3:B2")[0], ","), "B2,C2", "a range written backwards is the same range")
 DIM bad_range$ = ""
 TRY
-    DIM nothing = CELLS.REFS("Q")
+    DIM no_refs = CELLS.REFS("Q")
 CATCH
     bad_range$ = ERRMSG$
 ENDTRY

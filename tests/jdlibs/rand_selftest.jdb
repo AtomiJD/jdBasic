@@ -377,8 +377,8 @@ FUNC TooMany(x)
     RETURN LEN(few)
 ENDFUNC
 FUNC EmptyChoice(x)
-    DIM nothing = []
-    RETURN RAND.CHOICE(0, nothing)
+    DIM no_items = []
+    RETURN RAND.CHOICE(0, no_items)
 ENDFUNC
 FUNC NoTable(x)
     RETURN RAND.ALIASDRAW(0, 999)

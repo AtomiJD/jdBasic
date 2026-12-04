@@ -89,8 +89,8 @@ FUNC CorpusCells(corpus, key$)
             IF ckey$ = key$ THEN RETURN cells
         ENDIF
     NEXT i
-    DIM none = []
-    RETURN none
+    DIM no_hits = []
+    RETURN no_hits
 ENDFUNC
 
 ' Whether an index answers a query the way the reference rows say: the same

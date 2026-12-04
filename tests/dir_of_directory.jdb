@@ -27,8 +27,8 @@ CHK "explicit glob agrees", LEN(here) = LEN(glob), TRUE
 DIM one = FILE.LIST("tests/dir_of_directory.jdb")
 CHK "a file names itself", LEN(one) = 1, TRUE
 
-DIM none = FILE.LIST("tests/no_such_thing_here")
-CHK "a name that is nothing lists nothing", LEN(none) = 0, TRUE
+DIM missing = FILE.LIST("tests/no_such_thing_here")
+CHK "a name that is nothing lists nothing", LEN(missing) = 0, TRUE
 
 IF fails = 0 THEN
     PRINT "ALL TESTS PASSED!"

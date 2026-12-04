@@ -732,7 +732,7 @@ EXPORT SUB ASSETS(prefix$, tpl_dir$)
 ENDSUB
 
 FUNC StaticFile(path$) AS MAP
-    DIM none AS MAP
+    DIM empty_map AS MAP
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gStaticPrefixes) - 1
         DIM pre$ = gStaticPrefixes[k]
@@ -756,7 +756,7 @@ FUNC StaticFile(path$) AS MAP
             IF FILE.EXISTS(file$) THEN RETURN REPLY(BINREADER$(file$), 200, MimeOf$(rel$))
         ENDIF
     NEXT k
-    RETURN none
+    RETURN empty_map
 ENDFUNC
 
 ' ---- sessions ----

@@ -79,8 +79,8 @@ Check(Untyped(doc) = "9,8", "an untyped VM value and arithmetic at two call site
 DIM grp AS ARRAY = Groups("^(a)(b)$", "ab")
 Check(LEN(grp) = 2, "an array from REGEX.MATCH handed on and returned")
 Check(grp[1] = "b", "and its cells")
-DIM none AS ARRAY = Groups("^(a)(b)$", "zz")
-Check(LEN(none) = 0, "no match is an empty array")
+DIM no_match AS ARRAY = Groups("^(a)(b)$", "zz")
+Check(LEN(no_match) = 0, "no match is an empty array")
 
 ' a cell of what a call answers, returned
 Check(FirstWord$("x,y") = "x", "RETURN SPLIT(...)[0]")

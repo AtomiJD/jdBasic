@@ -7,7 +7,7 @@ DIM failed AS INTEGER = 0
 DIM port AS INTEGER = 9973
 
 FUNC BOOM(request)
-    DIM nothing = NODE.UNPACK("not a packed value")
+    DIM unpacked = NODE.UNPACK("not a packed value")
     RETURN "unreachable"
 ENDFUNC
 

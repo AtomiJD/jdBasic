@@ -124,8 +124,8 @@ FOR i = 0 TO LEN(ex_rows) - 1
 NEXT i
 TESTKIT.EQ(checked, 20, "five scorers, with and without PREP$, two limits")
 TESTKIT.EQ(LEN(FUZZY.EXTRACT(query$, choices, 0)), LEN(choices), "limit 0 gives every choice")
-DIM nothing = []
-DIM none_hit = FUZZY.EXTRACTONE("Müller", nothing)
+DIM no_choices = []
+DIM none_hit = FUZZY.EXTRACTONE("Müller", no_choices)
 DIM none_i = none_hit{"index"}
 TESTKIT.EQ(CINT(none_i), -1, "an empty list has no best match")
 DIM too_high = FUZZY.EXTRACTONE(query$, choices, "ratio", 99.5)

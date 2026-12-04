@@ -1451,8 +1451,8 @@ EXPORT FUNC BOOK(cfg, chapters, base$, out_path$, out_mode$)
     IF terms_rel$ <> "" THEN terms_path$ = PATH.JOIN$(base$, terms_rel$)
     IF INSTR(terms_rel$, ":") = 1 ORELSE STARTSWITH(terms_rel$, "/") THEN terms_path$ = terms_rel$
     DIM terms = IndexTerms(terms_path$)
-    DIM none AS MAP
-    DIM first = Typeset(cfg, chapters, base$, out_mode$, ScanHeadings(chapters), terms, none, none)
+    DIM empty_map AS MAP
+    DIM first = Typeset(cfg, chapters, base$, out_mode$, ScanHeadings(chapters), terms, empty_map, empty_map)
     gLoose = 0
     gWidows = 0
     DIM second = Typeset(cfg, chapters, base$, out_mode$, first{"found"}, terms, first{"index"}, first{"main"})
