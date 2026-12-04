@@ -25,8 +25,15 @@ out and name it in your last message.
 
 ## What you write
 
-- `OPTION "EXPLICIT"`, every variable declared with a type, so the file
-  compiles under `-c`.
+- `OPTION "EXPLICIT"`, and an `AS <type>` on every DIM, every SUB and FUNC
+  parameter and every FUNC answer: `-c` refuses the whole file when one is
+  missing ("parameter X of F has no type"), and then none of its checks
+  runs compiled. Take the concrete type where one fits every call. Use
+  `AS VARIANT` only where a value really takes more than one kind: a single
+  `AS VARIANT` anywhere switches the whole compiled program into another
+  mode for untyped values, which can hide the defect the test is for.
+- The file compiles with `-c` before you hand it over; a compile error
+  there is yours to fix like a syntax error.
 - A check helper that counts, prints `FAIL: <label>` for a miss, and as the
   last row `RESULTS: <n> passed, <m> failed`; `END 1` when a check failed.
 - Each label says what should be true in the words of the specification.
