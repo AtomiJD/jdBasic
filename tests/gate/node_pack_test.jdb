@@ -45,8 +45,8 @@ DIM hdr$ AS STRING = NODE.PACK$(NONE)
 Ok("magic JDV and version 1", LEFT$(hdr$, 3) = "JDV" ANDALSO ASC(MID$(hdr$, 3, 1)) = 1)
 Ok("NONE is five bytes", LEN(hdr$) = 5)
 Ok("NONE comes back", TYPEOF(NODE.UNPACK(hdr$)) = "NONE")
-DIM nothing AS VARIANT = NONE
-Ok("a NONE variable packs as NONE", LEN(NODE.PACK$(nothing)) = 5)
+DIM none_value AS VARIANT = NONE
+Ok("a NONE variable packs as NONE", LEN(NODE.PACK$(none_value)) = 5)
 ' Compiled, dates and integers reach the VM as FLOAT64, so those kinds are
 ' checked on the interpreter.
 DIM interp AS INTEGER = OS.FEATURE("INTERPRETER")

@@ -1,4 +1,4 @@
-' NONE and NULL are the absent value and the VB constants are fixed text, so
+' NONE, NULL and NOTHING are the absent value and the VB constants are fixed text, so
 ' no program may declare them as its own names: the parser refuses them the
 ' way it refuses a keyword, in the interpreter, under -c and in --lint. A
 ' $ name is a different name and stays free.
@@ -35,6 +35,9 @@ Refused("SUB Null()" + CHR$(10) + "ENDSUB", "a SUB named Null")
 Refused("FOR none = 1 TO 2" + CHR$(10) + "NEXT", "a FOR variable")
 Refused("FOR EACH null IN [1, 2]" + CHR$(10) + "NEXT", "a FOR EACH variable")
 Refused("DIM f1321 AS VARIANT = LAMBDA none -> 1", "a lambda parameter")
+Refused("DIM nothing AS VARIANT = NONE", "DIM nothing")
+Refused("Nothing = 1", "an assignment to Nothing")
+Refused("FOR EACH nothing IN [1, 2]" + CHR$(10) + "NEXT", "a FOR EACH variable named nothing")
 
 ' The literal is untouched wherever it is read.
 DIM m AS MAP = {"summary": "kept"}

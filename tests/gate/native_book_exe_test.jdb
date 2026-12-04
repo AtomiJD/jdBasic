@@ -216,7 +216,7 @@ Check("REGEX.MATCH with a group in IF, a hit and a miss", matched$, "yes no")
 ' A builtin that fails is named in the error text.
 DIM csv_error$ = ""
 TRY
-    DIM nothing AS VARIANT = CSVREADER("does_not_exist_book_test.csv", ",", TRUE)
+    DIM missing_csv AS VARIANT = CSVREADER("does_not_exist_book_test.csv", ",", TRUE)
 CATCH
     csv_error$ = ERRMSG$
 ENDTRY

@@ -1156,12 +1156,9 @@ inline bool builtin_is_none_name(std::string_view name) {
 }
 
 // A name no program may declare or assign as its own variable, parameter,
-// constant, loop variable or FUNC: NONE, NULL or a built-in constant.
-// NOTHING may still name a variable, which then hides the absent value in
-// the scope that declares it.
+// constant, loop variable or FUNC: NONE, NULL, NOTHING or a built-in constant.
 inline bool builtin_is_reserved_constant(std::string_view name) {
-    return builtin_name_cmp(name, "NONE") == 0 || builtin_name_cmp(name, "NULL") == 0 ||
-           builtin_has(name, BF_CONST);
+    return builtin_is_none_name(name) || builtin_has(name, BF_CONST);
 }
 
 inline bool builtin_returns_date(std::string_view name) {

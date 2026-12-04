@@ -118,9 +118,9 @@ FOR EACH idx, nm$ IN SPLIT("x,y,z", ",")
 NEXT
 Check("the variables hold the last pass", STR$(last_i) + last_name$, "2z")
 
-DIM nothing AS VARIANT = NONE
+DIM none_value AS VARIANT = NONE
 DIM none_passes AS INTEGER = 0
-FOR EACH ghost IN nothing
+FOR EACH ghost IN none_value
     none_passes = none_passes + 1
 NEXT
 Check("NONE walks nothing", STR$(none_passes), "0")
