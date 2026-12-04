@@ -165,6 +165,9 @@ public:
     //
     // RAII rule: NEVER mutate directly. Use ScopedLeafTag below.
     int m_want_leaf_tag = -1;
+    // The initializer of a DIM declared AS INTEGER, LONG or INT64 while it is
+    // compiled: a map field read there keeps a whole number's 64 bits.
+    const Expr* m_whole_dim_expr = nullptr;
     // The leaf hint the expression around a call had: its arguments are read
     // without one, a method's owner with this.
     int m_call_leaf_tag = -1;

@@ -160,7 +160,7 @@ The native compiler emits a `[warn]` diagnostic when a mixed-element array liter
 
 jdBasic has two scalar numeric types:
 
-* **INTEGER**: signed 64-bit, `-9,223,372,036,854,775,808 … 9,223,372,036,854,775,807`
+* **INTEGER**: signed 64-bit, `-9,223,372,036,854,775,808 … 9,223,372,036,854,775,807`. `DIM x AS INTEGER = value` (or `AS LONG`, `AS INT64`) keeps all 64 bits of a whole number that arrives at run time, from a map field (`m{"id"}`), `CHAN.RECV` or `AWAIT`, on both backends; a DOUBLE drops its fraction (`2.5` gives `2`), `TRUE` gives `1` and a text `0`.
 * **DOUBLE**: IEEE-754 64-bit floating point
 
 ### Literals
@@ -2426,7 +2426,7 @@ an array element by element.
 * **`CSNG(x)`**: Roundtrip through 32-bit float, to force single-precision loss on doubles.
 * **`CDBL(x)`**: Cast to double-precision float.
 * **`CBOOL(x)`**: Returns `0` for zero, `1` for any non-zero value.
-* **`STR$(x) -> string$`**: Converts any value to its string form. `PRINT STR$(x)` shows what `PRINT x` shows, also when `x` is an array that sits in a cell (a row of a matrix, a cell of an `AS ARRAY` parameter, a map field): `[10, 100]`, `[a, b]`, `[TRUE, FALSE]`. The array is not changed by the call.
+* **`STR$(x) -> string$`**: Converts any value to its string form. `PRINT STR$(x)` shows what `PRINT x` shows, also when `x` is an array that sits in a cell (a row of a matrix, a cell of an `AS ARRAY` parameter, a map field): `[10, 100]`, `[a, b]`, `[TRUE, FALSE]`. The array is not changed by the call. A VARIANT that took a whole number from `AWAIT` (`DIM v AS VARIANT = AWAIT t`) renders with all its digits on both backends.
 * **`CDATE(str$)`** / **`CVDATE(str$)`**: Parses `"YYYY-MM-DD"` or `"DD.MM.YYYY"`, each optionally with a time, into a `DateTime`. Any other text, such as `"10/05/2026"`, is an error that names it.
 * **`TONUM(str$) -> number`** / **`VAL(str$) -> number`**: Parses a string as a number.
 

@@ -3969,6 +3969,16 @@ double jdb_map_get_f64(JdbMap* m, const char* key) {
     return map_cell_num(m->values[idx], m->tags[idx]);
 }
 
+// A field holding a whole number with all its 64 bits: answers 1 and writes
+// it to out, or answers 0 for any other kind.
+int32_t jdb_map_get_whole(JdbMap* m, const char* key, int64_t* out) {
+    int64_t idx = map_find(m, key);
+    if (idx < 0 || m->tags[idx] != JD_TAG_I64) return 0;
+    union { double d; int64_t i; } u; u.d = m->values[idx];
+    *out = u.i;
+    return 1;
+}
+
 char* jdb_map_get_str(JdbMap* m, const char* key) {
     int64_t idx = map_find(m, key);
     // An absent key reads as NONE, which prints as its name.

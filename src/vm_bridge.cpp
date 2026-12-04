@@ -930,6 +930,18 @@ JDRT_API double jdrt_obj_get_f64(JdRT handle, int64_t h, const char* key) {
     }, [] { return 0.0; });
 }
 
+// A field holding a whole number with all its 64 bits: answers 1 and writes
+// it to out, or answers 0 for any other kind.
+JDRT_API int32_t jdrt_obj_get_whole(JdRT handle, int64_t h, const char* key, int64_t* out) {
+    return bridge_guard(handle, [&]() -> int32_t {
+        auto* rt = resolve_rt(handle);
+        const Value* v = obj_field(rt, h, key);
+        if (!v || v->type != ValueType::INT64) return 0;
+        *out = v->i64;
+        return 1;
+    }, [] { return (int32_t)0; });
+}
+
 JDRT_API const char* jdrt_obj_get_str(JdRT handle, int64_t h, const char* key) {
     return bridge_guard(handle, [&]() -> const char* {
         auto* rt = resolve_rt(handle);

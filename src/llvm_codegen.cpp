@@ -671,6 +671,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_tagged_key_set", "__tagged_key_set", void_type,
         {i64_type, i32_type, i8_ptr_type, i64_type, i32_type}, -1);
     reg("jdb_map_get_f64","__map_get_f64",f64_type,    {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
+    reg("jdb_map_get_whole","__map_get_whole",i32_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_map_get_str","__map_get_str",i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
     reg("jdb_map_has",    "__map_has",    i64_type,    {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_map_is_none", "__map_is_none", i64_type,  {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
@@ -1004,6 +1005,8 @@ void LLVMCodegen::declare_runtime_functions() {
     // Field access on VM Value handles (objects from JSON.PARSE$, MAP.* etc.)
     reg("jdrt_obj_get_f64", "__jdrt_obj_get_f64", f64_type,
         {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_F64);
+    reg("jdrt_obj_get_whole", "__jdrt_obj_get_whole", i32_type,
+        {i8_ptr_type, i64_type, i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdrt_obj_get_str", "__jdrt_obj_get_str", i8_ptr_type,
         {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_STR);
     reg("jdrt_obj_get_obj", "__jdrt_obj_get_obj", i64_type,
@@ -11637,7 +11640,12 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                 if (bw) { rhs = { bw, JD_TAG_FUNCREF }; bound = true; }
             }
         }
-        if (!bound) rhs = codegen_expr(*stmt.expr);
+        if (!bound) {
+            const Expr* saved_whole = m_whole_dim_expr;
+            m_whole_dim_expr = stmt.var_type == VarType::INT64 ? stmt.expr.get() : nullptr;
+            rhs = codegen_expr(*stmt.expr);
+            m_whole_dim_expr = saved_whole;
+        }
     }
     if (stmt.expr) copy_field_text(*stmt.expr, rhs);
     adopt_if_vm_handle(stmt.var_name, rhs, scopes.size() > 1);
@@ -11718,7 +11726,19 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                        stmt.var_type == VarType::FLOAT64) {
                 rhs = { d, JD_TAG_F64 };
             } else {
-                rhs = { LLVMBuildFPToSI(builder, d, i64_type, "vmh2i"), JD_TAG_I64 };
+                LLVMValueRef iv = LLVMBuildFPToSI(builder, d, i64_type, "vmh2i");
+                // AS INTEGER takes a stored whole number with all its 64 bits.
+                auto* wh = get_runtime_func("__jdrt_val_whole");
+                if (stmt.var_type == VarType::INT64 && wh) {
+                    LLVMValueRef out = scratch_alloca(i64_type, "vmh_whole");
+                    LLVMValueRef wa[] = { rt, rhs.val, out };
+                    LLVMValueRef ok = LLVMBuildICmp(builder, LLVMIntNE,
+                        LLVMBuildCall2(builder, wh->fn_type, wh->fn, wa, 3, "vmh_isw"),
+                        LLVMConstInt(i32_type, 0, 0), "vmh_isw_b");
+                    iv = LLVMBuildSelect(builder, ok,
+                        LLVMBuildLoad2(builder, i64_type, out, "vmh_w"), iv, "vmh2i_w");
+                }
+                rhs = { iv, JD_TAG_I64 };
             }
         }
     }
@@ -16108,6 +16128,24 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 // clear so nested runtime helper calls below don't see it.
                 int leaf_hint = m_want_leaf_tag;
                 ScopedLeafTag _lt(this, -1);
+                // The initializer of `DIM x AS INTEGER` takes a field holding
+                // a whole number with all its 64 bits, and the number d of any
+                // other kind.
+                bool whole_read = leaf_hint == 0 && &expr == m_whole_dim_expr;
+                auto whole_or_num = [&](const char* whole_fn, std::vector<LLVMValueRef> wargs,
+                                        LLVMValueRef d) -> TypedValue {
+                    LLVMValueRef num = LLVMBuildFPToSI(builder, d, i64_type, "whole_ftoi");
+                    auto* wf = get_runtime_func(whole_fn);
+                    if (!wf) return { num, JD_TAG_I64 };
+                    LLVMValueRef out = scratch_alloca(i64_type, "whole_out");
+                    wargs.push_back(out);
+                    LLVMValueRef ok = LLVMBuildICmp(builder, LLVMIntNE,
+                        LLVMBuildCall2(builder, wf->fn_type, wf->fn, wargs.data(),
+                                       (unsigned)wargs.size(), "whole_ok"),
+                        LLVMConstInt(i32_type, 0, 0), "whole_ok_b");
+                    return { LLVMBuildSelect(builder, ok,
+                        LLVMBuildLoad2(builder, i64_type, out, "whole_w"), num, "whole_int"), JD_TAG_I64 };
+                };
                 // A string key on a GENUINE array variable is map syntax on an
                 // array (a user error). The map/UDT getters below would deref
                 // the JdbArray* as a map and segfault. Guard ONLY the case we
@@ -16184,7 +16222,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     if (leaf_hint == 0) {
                         LLVMValueRef d = coerce_to(r, f64_type);
                         drop_read_temp(r);
-                        return { LLVMBuildFPToSI(builder, d, i64_type, "7toi"), JD_TAG_I64 };
+                        LLVMValueRef num = LLVMBuildFPToSI(builder, d, i64_type, "7toi");
+                        if (!whole_read) return { num, JD_TAG_I64 };
+                        LLVMValueRef is_int = LLVMBuildICmp(builder, LLVMIntEQ, r.runtime_tag,
+                            LLVMConstInt(i32_type, JD_TAG_I64, 0), "7isint");
+                        return { LLVMBuildSelect(builder, is_int, r.val, num, "7int"), JD_TAG_I64 };
                     }
                     return r;
                 }
@@ -16205,7 +16247,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     if (leaf_hint == 0 || leaf_hint == 1) {
                         auto& gf = runtime_funcs["__map_get_f64"];
                         LLVMValueRef args[] = { arr_tv.val, idx_tv.val };
-                        return { LLVMBuildCall2(builder, gf.fn_type, gf.fn, args, 2, "mgetf"), JD_TAG_F64 };
+                        LLVMValueRef d = LLVMBuildCall2(builder, gf.fn_type, gf.fn, args, 2, "mgetf");
+                        if (whole_read)
+                            return whole_or_num("__map_get_whole", { arr_tv.val, idx_tv.val }, d);
+                        return { d, JD_TAG_F64 };
                     }
                     if (leaf_hint == 2) {
                         auto& gs = runtime_funcs["__map_get_str"];
@@ -16235,7 +16280,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     if (leaf_hint == 0 || leaf_hint == 1) {
                         auto& gf = runtime_funcs["__jdrt_obj_get_f64"];
                         LLVMValueRef args[] = { rt, arr_tv.val, idx_tv.val };
-                        return { LLVMBuildCall2(builder, gf.fn_type, gf.fn, args, 3, "ogetf"), JD_TAG_F64 };
+                        LLVMValueRef d = LLVMBuildCall2(builder, gf.fn_type, gf.fn, args, 3, "ogetf");
+                        if (whole_read)
+                            return whole_or_num("__jdrt_obj_get_whole", { rt, arr_tv.val, idx_tv.val }, d);
+                        return { d, JD_TAG_F64 };
                     }
                     if (leaf_hint == 2) {
                         auto& gs = runtime_funcs["__jdrt_obj_get_str"];
@@ -16294,7 +16342,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     if (leaf_hint == 0 || leaf_hint == 1) {
                         auto& gf = runtime_funcs["__map_get_f64"];
                         LLVMValueRef args[] = { obj_ptr, idx_tv.val };
-                        return { LLVMBuildCall2(builder, gf.fn_type, gf.fn, args, 2, "mgetf"), JD_TAG_F64 };
+                        LLVMValueRef d = LLVMBuildCall2(builder, gf.fn_type, gf.fn, args, 2, "mgetf");
+                        if (whole_read)
+                            return whole_or_num("__map_get_whole", { obj_ptr, idx_tv.val }, d);
+                        return { d, JD_TAG_F64 };
                     }
                     // No hint → TAGGED getter preserves type info so
                     // PRINT and implicit string/number uses work without
@@ -20544,6 +20595,27 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         // let the RUNTIME branch below dispatch.
         ScopedLeafTag _str_lt(this, JD_TAG_RUNTIME);
         TypedValue av = codegen_expr(*expr.args[0]);
+        // A VM value holding a whole number renders with all its digits;
+        // any other kind renders as its number.
+        auto* str_wh = get_runtime_func("__jdrt_val_whole");
+        auto* str_vtf = get_runtime_func("__jdrt_val_to_f64");
+        if (av.tag == JD_TAG_VM_HANDLE && str_wh && str_vtf &&
+            !(expr.args[0]->kind == ExprKind::CALL && expr.args[0]->func_name == "AWAIT")) {
+            LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
+            LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
+            LLVMValueRef fa[] = { rt, av.val };
+            LLVMValueRef d = LLVMBuildCall2(builder, str_vtf->fn_type, str_vtf->fn, fa, 2, "svm_f");
+            LLVMValueRef out = scratch_alloca(i64_type, "svm_whole");
+            LLVMValueRef wa[] = { rt, av.val, out };
+            LLVMValueRef ok = LLVMBuildICmp(builder, LLVMIntNE,
+                LLVMBuildCall2(builder, str_wh->fn_type, str_wh->fn, wa, 3, "svm_isw"),
+                LLVMConstInt(i32_type, 0, 0), "svm_isw_b");
+            av.val = LLVMBuildSelect(builder, ok, LLVMBuildLoad2(builder, i64_type, out, "svm_w"),
+                                     pun_f64_to_i64(d), "svm_bits");
+            av.runtime_tag = LLVMBuildSelect(builder, ok, LLVMConstInt(i32_type, JD_TAG_I64, 0),
+                                             LLVMConstInt(i32_type, JD_TAG_F64, 0), "svm_tag");
+            av.tag = JD_TAG_RUNTIME;
+        }
         // A cell read out of a MAP carries its type at runtime; branch on it
         // so a stored truth value stringifies as TRUE/FALSE, not 1/0.
         if (av.tag == JD_TAG_RUNTIME && av.runtime_tag) {
