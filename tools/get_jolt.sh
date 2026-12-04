@@ -5,10 +5,14 @@
 set -euo pipefail
 
 TAG=v5.7.0
+COMMIT=cf16769bb0ede9c45d57d06068ff0689e9702f5c
 DIR=libs/jolt
 
 if [ ! -d "$DIR/Jolt" ]; then
     git clone --depth 1 --branch "$TAG" https://github.com/jrouwe/JoltPhysics.git "$DIR"
+fi
+if [ "$(git -C "$DIR" rev-parse HEAD)" != "$COMMIT" ]; then
+    echo "ERROR: $DIR is not Jolt $TAG ($COMMIT); remove it and run again"; exit 1
 fi
 
 # The switches below fix what build.bat, build_rt.bat and build.sh pass as

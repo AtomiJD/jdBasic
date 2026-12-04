@@ -3021,7 +3021,7 @@ Description: A constant holding the value of Pi, approx. 3.141592653589793. MATH
 
 [PHYSICS.BODY]
 Syntax: PHYSICS.BODY(node, [options]) -> body
-Description: Gives a mesh or a group of a scene a rigid body and answers its handle. Needs a build with OPENGL and JOLT (OS.FEATURE("JOLT")). Options: shape ("box", "sphere", "capsule", "cylinder"), size, radius, height (default: the box around the node's geometry times its scale), motion ("dynamic", "static", "kinematic"), mass, friction, bounce, velocity, spin, damping, gravity. A dynamic body leads its node, a static or kinematic body follows it. Metres, kilograms, seconds, degrees.
+Description: Gives a mesh or a group of a scene a rigid body and answers its handle. Needs a build with OPENGL and JOLT (OS.FEATURE("JOLT")). Options: shape ("box", "sphere", "capsule", "cylinder", or from the geometry "hull" and "mesh"; a mesh shape is static or kinematic), size, radius, height (default: the box around the node's geometry times its scale), motion ("dynamic", "static", "kinematic"), mass, friction, bounce, velocity, spin, damping, gravity, sensor (a zone, see PHYSICS.TOUCHING). A dynamic body leads its node, a static or kinematic body follows it. Metres, kilograms, seconds, degrees.
 
 [PHYSICS.CLEAR]
 Syntax: PHYSICS.CLEAR()
@@ -3043,6 +3043,10 @@ Description: The body of a node, or 0 when it has none.
 Syntax: PHYSICS.PUSH(body, impulse, [point])
 Description: Changes the velocity of a dynamic body at once by impulse / mass ([x, y, z] in kilogram metres per second). With a point in the world the push is given there and turns the body as well.
 
+[PHYSICS.RAY]
+Syntax: PHYSICS.RAY(from, to, [skip]) -> map
+Description: The first body on the straight line between two places in the world: a map with hit (TRUE), body, node, point, normal, distance and fraction, or only hit as FALSE. skip is a body the line passes through unseen.
+
 [PHYSICS.SET]
 Syntax: PHYSICS.SET(body, property$, value)
 Description: Writes a property of a body: velocity, spin, mass, friction, bounce, damping, gravity, active. To move a dynamic body, write its node and call PHYSICS.SYNC.
@@ -3054,6 +3058,10 @@ Description: Moves the physics world on and puts every node of a dynamic body wh
 [PHYSICS.SYNC]
 Syntax: PHYSICS.SYNC(body)
 Description: Puts a body where its node is now and keeps its velocity.
+
+[PHYSICS.TOUCHING]
+Syntax: PHYSICS.TOUCHING(zone) -> array
+Description: The handles of the bodies inside a zone, a body made with "sensor": TRUE, in rising order. A zone stops nothing; bodies that come and go raise the events "PHYSICS.ENTER" and "PHYSICS.LEAVE" (ON ... CALL handler@), whose map holds sensor, other, sensornode, othernode and step.
 
 [PHYSICS.WORLD]
 Syntax: PHYSICS.WORLD([options]) -> map

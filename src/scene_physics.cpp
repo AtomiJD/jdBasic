@@ -5,7 +5,14 @@
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
+#include <Jolt/Physics/Body/BodyFilter.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -23,6 +30,7 @@
 #include <cmath>
 #include <memory>
 #include <string>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -75,7 +83,7 @@ public:
 };
 
 enum class Motion { Dynamic, Static, Kinematic };
-enum class Form { Box, Sphere, Capsule, Cylinder };
+enum class Form { Box, Sphere, Capsule, Cylinder, Hull, Mesh };
 
 const char* motion_name(Motion m) {
     return m == Motion::Dynamic ? "dynamic" : (m == Motion::Static ? "static" : "kinematic");
@@ -85,6 +93,8 @@ const char* form_name(Form f) {
         case Form::Box: return "box";
         case Form::Sphere: return "sphere";
         case Form::Capsule: return "capsule";
+        case Form::Hull: return "hull";
+        case Form::Mesh: return "mesh";
         default: return "cylinder";
     }
 }
@@ -95,6 +105,65 @@ struct BodyRecord {
     Motion motion = Motion::Dynamic;
     Form form = Form::Box;
     bool alive = false;
+    bool sensor = false;
+};
+
+// What a sensor notices: the bodies that came into it and left it.
+struct Touch {
+    bool enter = true;
+    int64_t sensor = 0, other = 0;
+    int64_t sensor_node = 0, other_node = 0;
+    int64_t step = 0;
+};
+
+class Touches final : public JPH::ContactListener {
+public:
+    struct Inside {
+        int64_t sensor = 0, other = 0;
+        int count = 0;
+    };
+    std::unordered_map<uint64_t, Inside> inside;
+    std::vector<Touch> fresh;
+
+    static uint64_t key_of(const JPH::BodyID& a, const JPH::BodyID& b) {
+        return ((uint64_t)a.GetIndexAndSequenceNumber() << 32) | (uint64_t)b.GetIndexAndSequenceNumber();
+    }
+
+    void OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold&, JPH::ContactSettings&) override {
+        if (a.IsSensor() == b.IsSensor()) return;
+        const JPH::Body& sensor = a.IsSensor() ? a : b;
+        const JPH::Body& other = a.IsSensor() ? b : a;
+        if (other.IsStatic()) return;
+        Inside& pair = inside[key_of(a.GetID(), b.GetID())];
+        if (pair.count++ == 0) {
+            pair.sensor = (int64_t)sensor.GetUserData();
+            pair.other = (int64_t)other.GetUserData();
+            Touch t;
+            t.sensor = pair.sensor;
+            t.other = pair.other;
+            fresh.push_back(t);
+        }
+    }
+
+    void OnContactRemoved(const JPH::SubShapeIDPair& pair) override {
+        auto found = inside.find(key_of(pair.GetBody1ID(), pair.GetBody2ID()));
+        if (found == inside.end()) return;
+        if (--found->second.count > 0) return;
+        Touch t;
+        t.enter = false;
+        t.sensor = found->second.sensor;
+        t.other = found->second.other;
+        fresh.push_back(t);
+        inside.erase(found);
+    }
+};
+
+// A ray sees through sensors and through the one body it is told to skip.
+class RayFilter final : public JPH::BodyFilter {
+public:
+    JPH::BodyID skipped;
+    bool ShouldCollide(const JPH::BodyID& id) const override { return id != skipped; }
+    bool ShouldCollideLocked(const JPH::Body& body) const override { return !body.IsSensor(); }
 };
 
 struct World {
@@ -104,6 +173,8 @@ struct World {
     ObjectVsBroad object_vs_broad;
     ObjectVsObject object_vs_object;
     JPH::PhysicsSystem system;
+    Touches touches;
+    std::vector<Touch> told;
     std::unordered_map<int64_t, int64_t> of_node;
     double gravity[3] = {0, -9.81, 0};
     double step = 1.0 / 60.0;
@@ -114,13 +185,17 @@ struct World {
     World() {
         system.Init((JPH::uint)kMostBodies, 0, 65536, 32768, broad_layers, object_vs_broad, object_vs_object);
         system.SetGravity(JPH::Vec3(0, -9.81f, 0));
+        system.SetContactListener(&touches);
         time = scene::clock_now();
     }
 };
 
-// Handles count on over PHYSICS.CLEAR, so the records outlive the world.
-std::vector<BodyRecord> g_bodies;
+// The bodies by their handles. Handles count on over PHYSICS.CLEAR.
+std::map<int64_t, BodyRecord> g_bodies;
+int64_t g_last_handle = 0;
 std::unique_ptr<World> g_world;
+VM* g_vm = nullptr;
+bool g_telling = false;
 
 void trace_nothing(const char*, ...) {}
 
@@ -329,9 +404,9 @@ JPH::Quat quat_of(const double q[4]) {
 
 BodyRecord& body_at(const Value& v, const char* fn) {
     const int64_t handle = whole_in(v, "a body handle", fn);
-    if (handle < 1 || handle > (int64_t)g_bodies.size() || !g_bodies[(size_t)handle - 1].alive)
-        fail(fn, std::to_string(handle) + " is not a body");
-    return g_bodies[(size_t)handle - 1];
+    auto found = g_bodies.find(handle);
+    if (found == g_bodies.end()) fail(fn, std::to_string(handle) + " is not a body");
+    return found->second;
 }
 
 void drop_body(World& w, BodyRecord& b) {
@@ -350,6 +425,7 @@ struct BodyOptions {
     double radius = 0.5, height = 1, mass = 0;
     Form form = Form::Box;
     Motion motion = Motion::Dynamic;
+    bool sensor = false, has_motion = false;
     double friction = 0.5, bounce = 0, damping = 0, gravity = 1;
     double velocity[3] = {0, 0, 0}, spin[3] = {0, 0, 0};
 };
@@ -394,13 +470,17 @@ BodyOptions options_in(const Value* map, const char* fn) {
             else if (s == "sphere") o.form = Form::Sphere;
             else if (s == "capsule") o.form = Form::Capsule;
             else if (s == "cylinder") o.form = Form::Cylinder;
-            else fail(fn, "there is no shape " + in_quotes(s) + "; there are box, sphere, capsule and cylinder");
+            else if (s == "hull") o.form = Form::Hull;
+            else if (s == "mesh") o.form = Form::Mesh;
+            else fail(fn, "there is no shape " + in_quotes(s) + "; there are box, sphere, capsule, cylinder, hull and mesh");
         } else if (name == "motion") {
             const std::string s = text_in(v, name, fn);
             if (s == "dynamic") o.motion = Motion::Dynamic;
             else if (s == "static") o.motion = Motion::Static;
             else if (s == "kinematic") o.motion = Motion::Kinematic;
-            else fail(fn, "there is no motion " + in_quotes(s) + "; there are dynamic, static and kinematic");
+            o.has_motion = true;
+            if (s != "dynamic" && s != "static" && s != "kinematic")
+                fail(fn, "there is no motion " + in_quotes(s) + "; there are dynamic, static and kinematic");
         } else if (name == "size") {
             vector_in(v, o.size, name, fn);
             for (double d : o.size)
@@ -423,6 +503,9 @@ BodyOptions options_in(const Value* map, const char* fn) {
             o.damping = share_in(v, name, fn);
         } else if (name == "gravity") {
             o.gravity = factor_in(v, fn);
+        } else if (name == "sensor") {
+            if (v.type != ValueType::BOOLEAN) fail(fn, in_quotes(name) + " must be TRUE or FALSE");
+            o.sensor = v.to_bool();
         } else if (name == "velocity") {
             vector_in(v, o.velocity, name, fn);
         } else if (name == "spin") {
@@ -434,7 +517,58 @@ BodyOptions options_in(const Value* map, const char* fn) {
     if (o.form == Form::Box && (o.has_radius || o.has_height)) fail(fn, "a box has \"size\", not \"radius\" or \"height\"");
     if (o.form != Form::Box && o.has_size) fail(fn, std::string("a ") + form_name(o.form) + " has no \"size\"");
     if (o.form == Form::Sphere && o.has_height) fail(fn, "a sphere has no \"height\"");
+    if ((o.form == Form::Hull || o.form == Form::Mesh) && (o.has_radius || o.has_height))
+        fail(fn, std::string("a ") + form_name(o.form) + " takes its size from the geometry");
+    if (o.sensor && !o.has_motion) o.motion = Motion::Static;
+    if (o.sensor && o.motion == Motion::Dynamic) fail(fn, "a sensor is static or kinematic");
+    if (o.form == Form::Mesh && o.motion == Motion::Dynamic)
+        fail(fn, "a mesh shape is static or kinematic; a dynamic body takes a hull");
     return o;
+}
+
+const size_t kMostHullVertices = 1000000;
+const size_t kMostMeshTriangles = 1000000;
+
+// The vertices of a geometry as a convex hull, or its triangles as they are,
+// in the scale the node has in its world.
+JPH::ShapeSettings::ShapeResult geometry_shape(const scene::Object& node, Form form, const Pose& pose, const char* fn) {
+    const scene::Object* g = node.kind == scene::Kind::Mesh ? scene::find(node.geometry) : nullptr;
+    if (!g) fail(fn, std::string("a ") + form_name(form) + " needs a mesh with a geometry");
+    const scene::Shape& shape = scene::shape_of(*g);
+    const size_t n_vertices = shape.positions.size() / 3;
+    if (n_vertices < 3 || shape.indices.size() < 3) fail(fn, "the geometry has no triangle");
+    auto place = [&](size_t i) {
+        double p[3];
+        for (int k = 0; k < 3; k++) {
+            p[k] = shape.positions[3 * i + k] * pose.scale[k];
+            if (!std::isfinite(p[k]) || std::fabs(p[k]) > kLargestSize) fail(fn, "the node is too large for a body");
+        }
+        return JPH::Vec3((float)p[0], (float)p[1], (float)p[2]);
+    };
+    if (form == Form::Hull) {
+        if (n_vertices > kMostHullVertices)
+            fail(fn, "a hull takes a geometry of at most " + std::to_string(kMostHullVertices) + " vertices");
+        JPH::Array<JPH::Vec3> points;
+        points.reserve(n_vertices);
+        for (size_t i = 0; i < n_vertices; i++) points.push_back(place(i));
+        return JPH::ConvexHullShapeSettings(points).Create();
+    }
+    if (shape.indices.size() / 3 > kMostMeshTriangles)
+        fail(fn, "a mesh shape takes a geometry of at most " + std::to_string(kMostMeshTriangles) + " triangles");
+    JPH::VertexList vertices;
+    vertices.reserve(n_vertices);
+    for (size_t i = 0; i < n_vertices; i++) {
+        const JPH::Vec3 p = place(i);
+        vertices.push_back(JPH::Float3(p.GetX(), p.GetY(), p.GetZ()));
+    }
+    JPH::IndexedTriangleList triangles;
+    triangles.reserve(shape.indices.size() / 3);
+    for (size_t t = 0; t + 2 < shape.indices.size(); t += 3) {
+        const uint32_t a = shape.indices[t], b = shape.indices[t + 1], c = shape.indices[t + 2];
+        if (a >= n_vertices || b >= n_vertices || c >= n_vertices) fail(fn, "the geometry names a vertex it does not have");
+        triangles.push_back(JPH::IndexedTriangle(a, b, c, 0));
+    }
+    return JPH::MeshShapeSettings(std::move(vertices), std::move(triangles)).Create();
 }
 
 int64_t make_body(const Value& node_value, const Value* map, const char* fn) {
@@ -449,7 +583,8 @@ int64_t make_body(const Value& node_value, const Value* map, const char* fn) {
 
     const Pose pose = world_pose(node);
     double offset[3] = {0, 0, 0};
-    const bool given = opt.form == Form::Box ? opt.has_size
+    const bool from_geometry = opt.form == Form::Hull || opt.form == Form::Mesh;
+    const bool given = from_geometry ? true : opt.form == Form::Box ? opt.has_size
                      : (opt.form == Form::Sphere ? opt.has_radius : (opt.has_radius && opt.has_height));
     if (!given) {
         const scene::Object* g = o->kind == scene::Kind::Mesh ? scene::find(o->geometry) : nullptr;
@@ -479,7 +614,9 @@ int64_t make_body(const Value& node_value, const Value* map, const char* fn) {
     }
 
     JPH::ShapeSettings::ShapeResult made;
-    if (opt.form == Form::Box) {
+    if (from_geometry) {
+        made = geometry_shape(*o, opt.form, pose, fn);
+    } else if (opt.form == Form::Box) {
         const JPH::Vec3 half((float)(opt.size[0] / 2), (float)(opt.size[1] / 2), (float)(opt.size[2] / 2));
         const float least = std::min({half.GetX(), half.GetY(), half.GetZ()});
         made = JPH::BoxShapeSettings(half, std::min(JPH::cDefaultConvexRadius, least * 0.5f)).Create();
@@ -501,10 +638,21 @@ int64_t make_body(const Value& node_value, const Value* map, const char* fn) {
         shape = made.Get();
     }
 
-    const JPH::EMotionType type = opt.motion == Motion::Dynamic ? JPH::EMotionType::Dynamic
+    if (opt.motion == Motion::Dynamic && !opt.sensor && !(shape->GetMassProperties().mMass > 0))
+        fail(fn, "the shape has no volume, so it cannot be a dynamic body");
+
+    // A sensor is kinematic and awake inside Jolt whatever its motion, so that
+    // it also notices bodies that sleep.
+    const JPH::EMotionType type = opt.sensor ? JPH::EMotionType::Kinematic
+                                : opt.motion == Motion::Dynamic ? JPH::EMotionType::Dynamic
                                 : (opt.motion == Motion::Static ? JPH::EMotionType::Static : JPH::EMotionType::Kinematic);
     JPH::BodyCreationSettings settings(shape, rvec3_of(pose.position), quat_of(pose.q), type,
-                                       opt.motion == Motion::Static ? Layers::kStill : Layers::kMoving);
+                                       opt.motion == Motion::Static && !opt.sensor ? Layers::kStill : Layers::kMoving);
+    if (opt.sensor) {
+        settings.mIsSensor = true;
+        settings.mCollideKinematicVsNonDynamic = true;
+        settings.mAllowSleeping = false;
+    }
     settings.mFriction = (float)opt.friction;
     settings.mRestitution = (float)opt.bounce;
     settings.mLinearDamping = (float)opt.damping;
@@ -519,7 +667,7 @@ int64_t make_body(const Value& node_value, const Value* map, const char* fn) {
         settings.mMassPropertiesOverride.mMass = (float)opt.mass;
     }
     JPH::BodyInterface& bodies = w.system.GetBodyInterface();
-    const JPH::BodyID id = bodies.CreateAndAddBody(settings, opt.motion == Motion::Static ? JPH::EActivation::DontActivate
+    const JPH::BodyID id = bodies.CreateAndAddBody(settings, opt.motion == Motion::Static && !opt.sensor ? JPH::EActivation::DontActivate
                                                                                        : JPH::EActivation::Activate);
     if (id.IsInvalid()) fail(fn, "the world has no room for another body");
 
@@ -529,8 +677,10 @@ int64_t make_body(const Value& node_value, const Value* map, const char* fn) {
     record.motion = opt.motion;
     record.form = opt.form;
     record.alive = true;
-    g_bodies.push_back(record);
-    const int64_t handle = (int64_t)g_bodies.size();
+    record.sensor = opt.sensor;
+    const int64_t handle = ++g_last_handle;
+    bodies.SetUserData(id, (JPH::uint64)handle);
+    g_bodies[handle] = record;
     w.of_node[node] = handle;
     w.alive++;
     return handle;
@@ -538,15 +688,17 @@ int64_t make_body(const Value& node_value, const Value* map, const char* fn) {
 
 int64_t advance(World& w, int64_t n, const char* fn) {
     JPH::BodyInterface& bodies = w.system.GetBodyInterface();
-    for (BodyRecord& b : g_bodies) {
-        if (!b.alive) continue;
+    for (auto entry = g_bodies.begin(); entry != g_bodies.end();) {
+        BodyRecord& b = entry->second;
         if (!scene::find(b.node)) {
             drop_body(w, b);
+            entry = g_bodies.erase(entry);
             continue;
         }
+        ++entry;
         if (n == 0 || b.motion == Motion::Dynamic) continue;
         const Pose pose = world_pose(b.node);
-        if (b.motion == Motion::Static)
+        if (b.motion == Motion::Static || b.sensor)
             bodies.SetPositionAndRotationWhenChanged(b.id, rvec3_of(pose.position), quat_of(pose.q), JPH::EActivation::DontActivate);
         else
             bodies.MoveKinematic(b.id, rvec3_of(pose.position), quat_of(pose.q), (float)(w.step * (double)n));
@@ -555,10 +707,26 @@ int64_t advance(World& w, int64_t n, const char* fn) {
         const JPH::EPhysicsUpdateError error = w.system.Update((float)w.step, 1, &w.temp, &w.jobs);
         w.steps++;
         if (error != JPH::EPhysicsUpdateError::None) fail(fn, "too many bodies touch each other at once");
+        std::vector<Touch>& fresh = w.touches.fresh;
+        std::sort(fresh.begin(), fresh.end(), [](const Touch& a, const Touch& b) {
+            if (a.sensor != b.sensor) return a.sensor < b.sensor;
+            if (a.other != b.other) return a.other < b.other;
+            return !a.enter && b.enter;
+        });
+        for (Touch& t : fresh) {
+            auto sensor = g_bodies.find(t.sensor);
+            auto other = g_bodies.find(t.other);
+            t.sensor_node = sensor == g_bodies.end() ? 0 : sensor->second.node;
+            t.other_node = other == g_bodies.end() ? 0 : other->second.node;
+            t.step = w.steps;
+            w.told.push_back(t);
+        }
+        fresh.clear();
     }
     if (n == 0) return 0;
-    for (BodyRecord& b : g_bodies) {
-        if (!b.alive || b.motion != Motion::Dynamic) continue;
+    for (auto& entry : g_bodies) {
+        const BodyRecord& b = entry.second;
+        if (b.motion != Motion::Dynamic) continue;
         JPH::RVec3 p;
         JPH::Quat q;
         bodies.GetPositionAndRotation(b.id, p, q);
@@ -588,6 +756,7 @@ Value read(World& w, const BodyRecord& b, const std::string& name, const char* f
     if (name == "motion") return Value::make_string(motion_name(b.motion));
     if (name == "shape") return Value::make_string(form_name(b.form));
     if (name == "node") return Value::make_i64(b.node);
+    if (name == "sensor") return Value::make_bool(b.sensor);
     const JPH::Body* body = jolt_body(w, b);
     const JPH::MotionProperties* moving = body && b.motion != Motion::Static ? body->GetMotionPropertiesUnchecked() : nullptr;
     if (name == "mass") {
@@ -602,7 +771,7 @@ Value read(World& w, const BodyRecord& b, const std::string& name, const char* f
 
 void write(World& w, BodyRecord& b, const std::string& name, const Value& v, const char* fn) {
     JPH::BodyInterface& bodies = w.system.GetBodyInterface();
-    if (name == "position" || name == "motion" || name == "shape" || name == "node")
+    if (name == "position" || name == "motion" || name == "shape" || name == "node" || name == "sensor")
         fail(fn, in_quotes(name) + " cannot be written");
     const bool moves = b.motion != Motion::Static;
     JPH::Body* body = jolt_body(w, b);
@@ -644,6 +813,7 @@ void write(World& w, BodyRecord& b, const std::string& name, const Value& v, con
 }  // namespace
 
 void register_physics_builtins(VM& vm) {
+    g_vm = &vm;
     vm.register_native("PHYSICS.WORLD", 0, 1, [](const std::vector<Value>& args) -> Value {
         const char* fn = "PHYSICS.WORLD";
         World& w = world();
@@ -685,28 +855,62 @@ void register_physics_builtins(VM& vm) {
 
     vm.register_native("PHYSICS.STEP", 0, 1, [](const std::vector<Value>& args) -> Value {
         const char* fn = "PHYSICS.STEP";
+        if (g_telling) fail(fn, "a handler of a zone cannot step the world");
         World& w = world();
+        int64_t made = 0;
         if (!args.empty()) {
             const int64_t n = whole_in(args[0], "the number of steps", fn);
             if (n < 0 || n > 100000) fail(fn, "the number of steps is between 0 and 100000");
-            const int64_t made = advance(w, n, fn);
+            made = advance(w, n, fn);
             w.time += w.step * (double)made;
-            return Value::make_i64(made);
+        } else {
+            const double now = scene::clock_now();
+            const double due = std::floor((now - w.time) / w.step + 1e-9);
+            if (!(due > 0)) {
+                if (now < w.time) w.time = now;
+                made = advance(w, 0, fn);
+            } else if (due > 240) {
+                made = advance(w, 240, fn);
+                w.time = now;
+            } else {
+                made = advance(w, (int64_t)due, fn);
+                w.time += w.step * (double)made;
+            }
         }
-        const double now = scene::clock_now();
-        const double due = std::floor((now - w.time) / w.step + 1e-9);
-        if (!(due > 0)) {
-            if (now < w.time) w.time = now;
-            return Value::make_i64(advance(w, 0, fn));
+        // The handlers run after the steps, so they may make and free bodies.
+        std::vector<Touch> told;
+        told.swap(w.told);
+        struct Telling {
+            Telling() { g_telling = true; }
+            ~Telling() { g_telling = false; }
+        } telling;
+        for (const Touch& t : told) {
+            Value m = Value::make_object();
+            m.as_object()->lower_keys = true;
+            ObjectObj* fields = m.as_object();
+            fields->set("sensor", Value::make_i64(t.sensor));
+            fields->set("other", Value::make_i64(t.other));
+            fields->set("sensornode", Value::make_i64(t.sensor_node));
+            fields->set("othernode", Value::make_i64(t.other_node));
+            fields->set("step", Value::make_i64(t.step));
+            if (g_vm) g_vm->event_raise(t.enter ? "PHYSICS.ENTER" : "PHYSICS.LEAVE", {m});
         }
-        if (due > 240) {
-            const int64_t made = advance(w, 240, fn);
-            w.time = now;
-            return Value::make_i64(made);
-        }
-        const int64_t made = advance(w, (int64_t)due, fn);
-        w.time += w.step * (double)made;
         return Value::make_i64(made);
+    });
+
+    vm.register_native("PHYSICS.TOUCHING", 1, 1, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "PHYSICS.TOUCHING";
+        World& w = world();
+        const BodyRecord& b = body_at(args[0], fn);
+        if (!b.sensor) fail(fn, "only a sensor knows what is inside it");
+        const int64_t handle = whole_in(args[0], "a body handle", fn);
+        std::vector<int64_t> others;
+        for (auto& entry : w.touches.inside)
+            if (entry.second.sensor == handle && g_bodies.count(entry.second.other)) others.push_back(entry.second.other);
+        std::sort(others.begin(), others.end());
+        Value arr = Value::make_array();
+        for (int64_t other : others) arr.as_array()->elements.push_back(Value::make_i64(other));
+        return arr;
     });
 
     vm.register_native("PHYSICS.GET", 2, 2, [](const std::vector<Value>& args) -> Value {
@@ -764,12 +968,55 @@ void register_physics_builtins(VM& vm) {
         const char* fn = "PHYSICS.FREE";
         World& w = world();
         drop_body(w, body_at(args[0], fn));
+        g_bodies.erase(whole_in(args[0], "a body handle", fn));
         return Value::make_none();
     });
 
+    vm.register_native("PHYSICS.RAY", 2, 3, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "PHYSICS.RAY";
+        World& w = world();
+        double from[3], to[3];
+        vector_in(args[0], from, "the start", fn);
+        vector_in(args[1], to, "the end", fn);
+        JPH::BodyID skipped;
+        if (args.size() >= 3) {
+            const int64_t skip = whole_in(args[2], "a body handle", fn);
+            if (skip != 0) skipped = body_at(args[2], fn).id;
+        }
+        const double along[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+        const double length = std::sqrt(along[0] * along[0] + along[1] * along[1] + along[2] * along[2]);
+        if (!(length > 0)) fail(fn, "the start and the end are the same place");
+        Value m = Value::make_object();
+        m.as_object()->lower_keys = true;
+        ObjectObj* fields = m.as_object();
+        const JPH::RRayCast ray(rvec3_of(from), vec3_of(along));
+        JPH::RayCastResult hit;
+        RayFilter filter;
+        filter.skipped = skipped;
+        const bool found = w.system.GetNarrowPhaseQuery().CastRay(ray, hit, {}, {}, filter);
+        const JPH::Body* body = found ? w.system.GetBodyLockInterfaceNoLock().TryGetBody(hit.mBodyID) : nullptr;
+        auto record = body ? g_bodies.find((int64_t)body->GetUserData()) : g_bodies.end();
+        if (record == g_bodies.end()) {
+            fields->set("hit", Value::make_bool(false));
+            return m;
+        }
+        const JPH::RVec3 point = ray.GetPointOnRay(hit.mFraction);
+        const JPH::Vec3 normal = body->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, point);
+        const double p[3] = {(double)point.GetX(), (double)point.GetY(), (double)point.GetZ()};
+        fields->set("hit", Value::make_bool(true));
+        fields->set("body", Value::make_i64(record->first));
+        fields->set("node", Value::make_i64(record->second.node));
+        fields->set("point", numbers(p, 3));
+        fields->set("normal", numbers(normal));
+        fields->set("distance", Value::make_f64(length * (double)hit.mFraction));
+        fields->set("fraction", Value::make_f64((double)hit.mFraction));
+        return m;
+    });
+
     vm.register_native("PHYSICS.CLEAR", 0, 0, [](const std::vector<Value>&) -> Value {
+        if (g_telling) fail("PHYSICS.CLEAR", "a handler of a zone cannot clear the world");
         world();
-        for (BodyRecord& b : g_bodies) b.alive = false;
+        g_bodies.clear();
         g_world.reset();
         world();
         return Value::make_none();

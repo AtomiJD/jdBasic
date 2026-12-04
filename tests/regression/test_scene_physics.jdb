@@ -1013,7 +1013,906 @@ SUB RunMany()
     NEXT i
 ENDSUB
 
+' ---- the shapes "hull" and "mesh" ----
+
+' got is within share of want (0.001 = one part in a thousand).
+SUB ShareCheck(got AS DOUBLE, want AS DOUBLE, share AS DOUBLE, label$)
+    DIM ok AS BOOLEAN = ABS(got - want) <= share * ABS(want)
+    IF NOT ok THEN PRINT "  got: "; got; " want: "; want
+    Check(ok, label$)
+ENDSUB
+
+' A pyramid of height 3 over a square of 2 x 2 that lies in y = 0 around the origin.
+FUNC PyramidGeo() AS INTEGER
+    RETURN SCENE.CREATE("geometry", {"positions": [-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1, 0, 3, 0], "indices": [0, 1, 2, 0, 2, 3, 1, 0, 4, 2, 1, 4, 3, 2, 4, 0, 3, 4]})
+ENDFUNC
+
+' A block of 3 x 2 x 2 from (0, 0, 0) with a notch of 1 x 1 cut into its top
+' from x = 1 to 2, all along z.
+FUNC NotchGeo() AS INTEGER
+    RETURN SCENE.MODEL("extrude", {"shape": [0, 0, 3, 0, 3, 2, 2, 2, 2, 1, 1, 1, 1, 2, 0, 2], "depth": 2})
+ENDFUNC
+
+' A sheet of 20 x 20 at the height 0 around x = cx, turned about x by turnX:
+' -90 lets it face up, 90 down.
+FUNC SheetNode(cx AS DOUBLE, turnX AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 20, "height": 20}), "position": [cx, 0, 0], "rotation": [turnX, 0, 0]})
+ENDFUNC
+
+' A kinematic unit box of the shape kindName$ is moved 1.2 along x in 60
+' steps toward a box that stands free at 0; answers where that box ends.
+FUNC PushedTo(kindName$) AS DOUBLE
+    Fresh()
+    PHYSICS.WORLD({"gravity": [0, 0, 0]})
+    DIM ramNode AS INTEGER = BoxNode(1, 1, 1, -1.5, 0, 0)
+    DIM ram AS INTEGER = PHYSICS.BODY(ramNode, {"motion": "kinematic", "shape": kindName$})
+    DIM pawnNode AS INTEGER = BoxNode(1, 1, 1, 0, 0, 0)
+    DIM pawn AS INTEGER = PHYSICS.BODY(pawnNode)
+    DIM i AS INTEGER
+    FOR i = 1 TO 60
+        SCENE.SET(ramNode, "position", [-1.5 + 0.02 * i, 0, 0])
+        PHYSICS.STEP(1)
+    NEXT i
+    IF BNum(ram, "mass") <> 0 ORELSE BText$(ram, "motion") <> "kinematic" ORELSE BText$(ram, "shape") <> kindName$ THEN RETURN -1000
+    RETURN NAt(pawnNode, 0)
+ENDFUNC
+
+SUB RunHull()
+    Fresh()
+    DIM ground AS INTEGER = Ground(40, 0.5, 0)
+    DIM node AS INTEGER = 0
+    DIM body AS INTEGER = 0
+    DIM mass AS DOUBLE = 0
+    DIM trueBall AS DOUBLE = 4 / 3 * MATH.PI * 1000
+
+    ' a box as a hull
+    DIM crate AS INTEGER = BoxNode(1, 2, 1, 0, 1.05, 0)
+    body = PHYSICS.BODY(crate, {"shape": "hull"})
+    TextCheck(BText$(body, "shape"), "hull", "the shape reads hull")
+    TextCheck(BText$(body, "motion"), "dynamic", "a hull can be dynamic: it is by default")
+    ShareCheck(BNum(body, "mass"), 2000, 0.001, "the mass of a hull defaults to its volume times 1000: the hull of a box of 1 x 2 x 1 has 2000")
+
+    ' a pyramid, in the scale of its node
+    DIM tent AS INTEGER = SCENE.CREATE("mesh", {"geometry": PyramidGeo(), "position": [6, 0.05, 0], "scale": [1, 1, 0.5]})
+    body = PHYSICS.BODY(tent, {"shape": "hull"})
+    ShareCheck(BNum(body, "mass"), 2000, 0.001, "a hull takes its form in the scale the mesh has in its world: a pyramid of 2 x 2 and height 3 scaled by 0.5 along z has the volume 2")
+
+    ' a ball of 48 x 24 fields keeps 256 corners
+    node = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 48, "heightsegments": 24}), "position": [12, 1.05, 0]})
+    body = PHYSICS.BODY(node, {"shape": "hull"})
+    mass = BNum(body, "mass")
+    IF NOT (mass < trueBall ANDALSO mass > 0.95 * trueBall) THEN PRINT "  mass: "; mass; ", the true ball: "; trueBall
+    Check(mass < trueBall ANDALSO mass > 0.95 * trueBall, "of a rounder geometry a hull keeps 256 corners, so it is a little smaller: a ball of 48 x 24 fields weighs less than the true one, within 5 percent")
+    IF NOT (mass > 0.97 * trueBall ANDALSO mass < 0.98 * trueBall) THEN PRINT "  mass: "; mass; ", the true ball: "; trueBall
+    Check(mass > 0.97 * trueBall ANDALSO mass < 0.98 * trueBall, "a ball of 48 x 24 fields weighs 2.5 percent less than the true one: between 2 and 3 percent")
+    DIM ballNode AS INTEGER = node
+
+    ' the hull of an L fills its notch
+    node = SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("extrude", {"shape": [0, 0, 2, 0, 2, 1, 1, 1, 1, 2, 0, 2], "depth": 1}), "position": [18, 0.05, 0]})
+    body = PHYSICS.BODY(node, {"shape": "hull"})
+    ShareCheck(BNum(body, "mass"), 3500, 0.001, "a hull is what a sheet stretched around the vertices would enclose: the hull of an L of area 3 has the area 3.5, the mass 3500 with depth 1")
+    DIM bendNode AS INTEGER = node
+
+    ' a mass that is given
+    node = BoxNode(1, 1, 1, 24, 0.55, 0)
+    body = PHYSICS.BODY(node, {"shape": "hull", "mass": 7})
+    CloseCheck(BNum(body, "mass"), 7, "a hull takes a mass that is given")
+
+    PHYSICS.STEP(120)
+    AbsCheck(NAt(crate, 1), 1, 0.026, "the hull of a box of 1 x 2 x 1 rests like the box: its middle 1 above the floor")
+    AbsCheck(NAt(tent, 1), 0, 0.026, "the hull of the pyramid rests on its base: the origin of the node on the floor")
+    AbsCheck(NAt(ballNode, 1), 1, 0.03, "the hull of the ball rests with its middle about 1 above the floor")
+    AbsCheck(NAt(bendNode, 1), 0, 0.026, "the hull of the L rests on its long side: the origin of the node on the floor")
+    Check(ABS(NAt(crate, 0)) < 0.001 ANDALSO ABS(NAt(tent, 0) - 6) < 0.001, "hulls that fall straight onto a floor keep their x")
+
+    ' a static hull as a floor, and a hull on a floor of triangles
+    Fresh()
+    DIM blockNode AS INTEGER = BoxNode(4, 1, 4, 0, -0.5, 0)
+    DIM block AS INTEGER = PHYSICS.BODY(blockNode, {"shape": "hull", "motion": "static"})
+    DIM onBlock AS INTEGER = BoxNode(1, 1, 1, 0, 0.55, 0)
+    PHYSICS.BODY(onBlock)
+    DIM sheetBody AS INTEGER = PHYSICS.BODY(SheetNode(100, -90), {"shape": "mesh", "motion": "static"})
+    DIM onSheet AS INTEGER = SCENE.CREATE("mesh", {"geometry": PyramidGeo(), "position": [100, 0.05, 0]})
+    DIM hullOnSheet AS INTEGER = PHYSICS.BODY(onSheet, {"shape": "hull"})
+    DIM ballOnSheet AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.5, "widthsegments": 16, "heightsegments": 8}), "position": [104, 0.55, 0]})
+    DIM roller AS INTEGER = PHYSICS.BODY(ballOnSheet, {"shape": "hull", "velocity": [1, 0, 0]})
+    PHYSICS.STEP(120)
+    Check(BNum(block, "mass") = 0 ANDALSO BText$(block, "motion") = "static" ANDALSO BText$(block, "shape") = "hull", "a static hull reads the mass 0, the motion static and the shape hull")
+    AbsCheck(NAt(onBlock, 1), 0.5, 0.026, "a box comes to rest on a static hull: its middle 0.5 above the top of the hull")
+    AbsCheck(NAt(onSheet, 1), 0, 0.026, "a hull comes to rest on a floor of triangles: the base of the pyramid on the sheet")
+    IF NOT (NAt(ballOnSheet, 0) > 104.15 ANDALSO ABS(NAt(ballOnSheet, 1) - 0.5) < 0.05) THEN PRINT "  the rolling hull is at: "; NArr(ballOnSheet, "position")
+    Check(NAt(ballOnSheet, 0) > 104.15 ANDALSO ABS(NAt(ballOnSheet, 1) - 0.5) < 0.05, "a round hull that is set moving along a floor of triangles gets on along x and stays on the floor")
+
+    ' a kinematic hull
+    DIM reached AS DOUBLE = PushedTo("hull")
+    IF NOT (reached > 0.15) THEN PRINT "  x of the pushed box: "; reached
+    Check(reached > 0.15, "a kinematic hull reads the mass 0 and its motion and shape, and pushes the box that is in its way")
+
+    ' errors
+    Fresh()
+    DIM plain AS INTEGER = BoxNode(1, 1, 1, 0, 0, 0)
+    DIM flatNode AS INTEGER = SheetNode(10, 0)
+    Raises(BodyError$(flatNode, {"shape": "hull"}), "BODY", "a geometry whose vertices lie in one plane cannot be a dynamic hull")
+    Raises(BodyError$(SCENE.CREATE("group"), {"shape": "hull"}), "BODY", "a hull needs a mesh: a group is an error")
+    Raises(BodyError$(SCENE.CREATE("mesh"), {"shape": "hull"}), "BODY", "a hull needs a mesh with a geometry: a mesh without one is an error")
+    Raises(BodyError$(plain, {"shape": "hull", "size": [1, 1, 1]}), "BODY", "a hull has no sizes to give: a size is an error")
+    Raises(BodyError$(plain, {"shape": "hull", "radius": 1}), "BODY", "a hull has no sizes to give: a radius is an error")
+    Raises(BodyError$(plain, {"shape": "hull", "height": 1}), "BODY", "a hull has no sizes to give: a height is an error")
+    IntCheck(PHYSICS.OF(plain), 0, "the hulls that failed left the node without a body")
+ENDSUB
+
+SUB RunMeshShape()
+    Fresh()
+    DIM sheet AS INTEGER = PHYSICS.BODY(SheetNode(0, -90), {"shape": "mesh", "motion": "static"})
+    DIM under AS INTEGER = PHYSICS.BODY(SheetNode(100, 90), {"shape": "mesh", "motion": "static"})
+    DIM onSheet AS INTEGER = BoxNode(1, 1, 1, 0, 0.55, 0)
+    DIM onUnder AS INTEGER = BoxNode(1, 1, 1, 100, 0.55, 0)
+    PHYSICS.BODY(onSheet)
+    PHYSICS.BODY(onUnder)
+
+    ' the hollow of a block with a notch: open as a mesh, closed as a hull
+    DIM notchNode AS INTEGER = SCENE.CREATE("mesh", {"geometry": NotchGeo(), "position": [200, 0, 0]})
+    DIM notch AS INTEGER = PHYSICS.BODY(notchNode, {"shape": "mesh", "motion": "static"})
+    DIM inNotch AS INTEGER = BoxNode(1, 1, 1, 201.5, 2.6, 1)
+    PHYSICS.BODY(inNotch, {"shape": "sphere", "radius": 0.25})
+    DIM closedNode AS INTEGER = SCENE.CREATE("mesh", {"geometry": NotchGeo(), "position": [300, 0, 0]})
+    PHYSICS.BODY(closedNode, {"shape": "hull", "motion": "static"})
+    DIM onClosed AS INTEGER = BoxNode(1, 1, 1, 301.5, 2.6, 1)
+    PHYSICS.BODY(onClosed, {"shape": "sphere", "radius": 0.25})
+    DIM tallNode AS INTEGER = SCENE.CREATE("mesh", {"geometry": NotchGeo(), "position": [400, 0, 0], "scale": [1, 3, 1]})
+    PHYSICS.BODY(tallNode, {"shape": "mesh", "motion": "static"})
+    DIM inTall AS INTEGER = BoxNode(1, 1, 1, 401.5, 3.6, 1)
+    PHYSICS.BODY(inTall, {"shape": "sphere", "radius": 0.25})
+
+    TextCheck(BText$(sheet, "shape"), "mesh", "the shape reads mesh")
+    Check(BNum(sheet, "mass") = 0 ANDALSO BText$(sheet, "motion") = "static", "a static mesh shape reads the mass 0 and the motion static")
+    PHYSICS.STEP(150)
+    AbsCheck(NAt(onSheet, 1), 0.5, 0.026, "a box comes to rest on a sheet turned flat that is a mesh shape: its middle 0.5 above it")
+    IF NOT (NAt(onUnder, 1) < -1) THEN PRINT "  got: "; NAt(onUnder, 1)
+    Check(NAt(onUnder, 1) < -1, "the triangles of a mesh shape let a body through that comes from behind, so a floor must face up: a box falls through a sheet that faces down")
+    AbsCheck(NAt(inNotch, 1), 1.25, 0.026, "a mesh shape is the triangles as they are, hollows and all: a ball of radius 0.25 comes to rest on the bottom of the notch, at 1.25")
+    AbsCheck(NAt(inNotch, 0), 201.5, 0.01, "the ball in the notch stays between its walls")
+    AbsCheck(NAt(onClosed, 1), 2.25, 0.026, "a hull closes the notch: the same ball rests on top of it, at 2.25")
+    AbsCheck(NAt(inTall, 1), 3.25, 0.026, "a mesh shape takes its form in the scale the mesh has in its world: scaled by 3 along y the bottom of the notch is at 3")
+
+    ' a kinematic mesh shape
+    DIM reached AS DOUBLE = PushedTo("mesh")
+    IF NOT (reached > 0.15) THEN PRINT "  x of the pushed box: "; reached
+    Check(reached > 0.15, "a kinematic mesh shape reads the mass 0 and its motion and shape, and pushes the box that is in its way")
+
+    ' errors
+    Fresh()
+    DIM plain AS INTEGER = BoxNode(1, 1, 1, 0, 0, 0)
+    Raises(BodyError$(plain, {"shape": "mesh"}), "BODY", "a mesh shape is static or kinematic: with the default motion, dynamic, it is an error")
+    Raises(BodyError$(plain, {"shape": "mesh", "motion": "dynamic"}), "BODY", "a dynamic mesh shape is an error")
+    Raises(BodyError$(SCENE.CREATE("group"), {"shape": "mesh", "motion": "static"}), "BODY", "a mesh shape needs a mesh: a group is an error")
+    Raises(BodyError$(SCENE.CREATE("mesh"), {"shape": "mesh", "motion": "static"}), "BODY", "a mesh shape needs a mesh with a geometry: a mesh without one is an error")
+    Raises(BodyError$(plain, {"shape": "mesh", "motion": "static", "size": [1, 1, 1]}), "BODY", "a mesh shape has no sizes to give: a size is an error")
+    Raises(BodyError$(plain, {"shape": "mesh", "motion": "static", "radius": 1}), "BODY", "a mesh shape has no sizes to give: a radius is an error")
+    Raises(BodyError$(plain, {"shape": "mesh", "motion": "static", "height": 1}), "BODY", "a mesh shape has no sizes to give: a height is an error")
+    DIM made AS INTEGER = PHYSICS.BODY(plain, {"shape": "mesh", "motion": "static"})
+    Check(made > 0 ANDALSO PHYSICS.OF(plain) = made, "after the errors the same node takes a static mesh shape")
+ENDSUB
+
+' ---- PHYSICS.RAY ----
+
+DIM ray AS MAP = {}
+
+SUB Cast(startAt AS ARRAY, endAt AS ARRAY, skip AS INTEGER)
+    ray = PHYSICS.RAY(startAt, endAt, skip)
+ENDSUB
+
+FUNC RayHit() AS BOOLEAN
+    DIM got AS BOOLEAN = ray{"hit"}
+    RETURN got
+ENDFUNC
+
+FUNC RayNum(keyName$) AS DOUBLE
+    IF NOT MAP.EXISTS(ray, keyName$) THEN RETURN -987654
+    RETURN CDBL(ray{keyName$})
+ENDFUNC
+
+FUNC RayArr(keyName$) AS ARRAY
+    DIM got AS ARRAY = []
+    IF MAP.EXISTS(ray, keyName$) THEN got = ray{keyName$}
+    RETURN got
+ENDFUNC
+
+' The ray cast last hit body at the distance far, at the place where and
+' with the normal facing; one check.
+SUB HitCheck(body AS INTEGER, where AS ARRAY, facing AS ARRAY, far AS DOUBLE, whole AS DOUBLE, label$)
+    DIM ok AS BOOLEAN = RayHit() ANDALSO CINT(RayNum("body")) = body
+    ok = ok ANDALSO SameVec(RayArr("point"), where, 0.001) ANDALSO SameVec(RayArr("normal"), facing, 0.001)
+    ok = ok ANDALSO ABS(RayNum("distance") - far) < 0.001 ANDALSO ABS(RayNum("fraction") - far / whole) < 0.0005
+    IF NOT ok THEN PRINT "  got: "; ray
+    Check(ok, label$)
+ENDSUB
+
+FUNC RayError$(startAt AS VARIANT, endAt AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS MAP = {}
+    TRY
+        got = PHYSICS.RAY(startAt, endAt)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC RaySkipError$(skip AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS MAP = {}
+    TRY
+        got = PHYSICS.RAY([0, 5, 0], [0, -5, 0], skip)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+SUB RunRay()
+    Fresh()
+    PHYSICS.WORLD({"gravity": [0, 0, 0]})
+    DIM boxNode AS INTEGER = BoxNode(1, 1, 1, 0, 0, 0)
+    DIM box AS INTEGER = PHYSICS.BODY(boxNode, {"motion": "static"})
+    DIM ballNode AS INTEGER = BoxNode(1, 1, 1, 10, 0, 0)
+    DIM ball AS INTEGER = PHYSICS.BODY(ballNode, {"motion": "static", "shape": "sphere", "radius": 1})
+    DIM nearNode AS INTEGER = BoxNode(1, 1, 1, 20, 0, 0)
+    DIM nearBody AS INTEGER = PHYSICS.BODY(nearNode, {"motion": "static"})
+    DIM farNode AS INTEGER = BoxNode(1, 1, 1, 23, 0, 0)
+    DIM farBody AS INTEGER = PHYSICS.BODY(farNode, {"motion": "static"})
+    DIM freeNode AS INTEGER = BoxNode(1, 1, 1, 50, 0, 0)
+    DIM freeBody AS INTEGER = PHYSICS.BODY(freeNode)
+    DIM sheetNode AS INTEGER = SheetNode(100, -90)
+    DIM sheet AS INTEGER = PHYSICS.BODY(sheetNode, {"shape": "mesh", "motion": "static"})
+    DIM got AS MAP = {}
+
+    ' a box from above, the third argument left out
+    ray = PHYSICS.RAY([0, 5, 0], [0, -5, 0])
+    Check(RayHit(), "a body on the line: hit is TRUE")
+    IntCheck(CINT(RayNum("body")), box, "body is the first body on the line")
+    IntCheck(CINT(RayNum("node")), boxNode, "node is the node of that body")
+    VecCheck(RayArr("point"), [0, 0.5, 0], 0.0001, "point is where the line meets the body: the top of the unit box")
+    VecCheck(RayArr("normal"), [0, 1, 0], 0.0001, "normal is the direction the surface faces there, of length 1: up on the top of a box")
+    AbsCheck(RayNum("distance"), 4.5, 0.0001, "distance is measured from the start: 4.5 from y = 5 to the top at 0.5")
+    AbsCheck(RayNum("fraction"), 0.45, 0.0001, "fraction is the distance as a share of the whole line: 4.5 of 10")
+    IntCheck(LEN(MAP.KEYS(ray)), 7, "the map of a hit holds hit, body, node, point, normal, distance and fraction")
+
+    ' a sphere at a slant
+    Cast([13, 4, 0], [7, -4, 0], 0)
+    HitCheck(ball, [10.6, 0.8, 0], [0.6, 0.8, 0], 4, 10, "a line through the middle of a sphere of radius 1 meets it one unit before the middle, and the normal there is the direction from the middle: [0.6, 0.8, 0]")
+    Cast([10.6, 5, 0], [10.6, -5, 0], 0)
+    HitCheck(ball, [10.6, 0.8, 0], [0.6, 0.8, 0], 4.2, 10, "a line straight down beside the middle of the sphere meets it at the same place with the same normal, the direction from the middle")
+
+    ' the nearest of two, and skip
+    Cast([15, 0, 0], [30, 0, 0], 0)
+    HitCheck(nearBody, [19.5, 0, 0], [-1, 0, 0], 4.5, 15, "of two bodies on the line the answer is about the first: the nearer box, with skip 0 for none")
+    ray = PHYSICS.RAY([15, 0, 0], [30, 0, 0])
+    HitCheck(nearBody, [19.5, 0, 0], [-1, 0, 0], 4.5, 15, "without skip the answer is the same as with skip 0")
+    Cast([15, 0, 0], [30, 0, 0], nearBody)
+    HitCheck(farBody, [22.5, 0, 0], [-1, 0, 0], 7.5, 15, "skip is a body the line passes through unseen: with the nearer box skipped the answer is about the farther one")
+    IntCheck(CINT(RayNum("node")), farNode, "with skip the node is that of the farther box")
+    Cast([30, 0, 0], [15, 0, 0], 0)
+    HitCheck(farBody, [23.5, 0, 0], [1, 0, 0], 6.5, 15, "from the other end the first body is the other box, its side facing +x")
+
+    ' a miss
+    Cast([0, 5, 5], [0, -5, 5], 0)
+    Check(NOT RayHit() ANDALSO LEN(MAP.KEYS(ray)) = 1, "without a body on the line the map holds only hit as FALSE")
+    Cast([0, 5, 0], [0, 0.6, 0], 0)
+    Check(NOT RayHit(), "a line that ends just short of the body does not hit it")
+    Cast([0, 5, 0], [0, 0.4, 0], 0)
+    HitCheck(box, [0, 0.5, 0], [0, 1, 0], 4.5, 4.6, "a line that just reaches into the body hits it: fraction 4.5 of 4.6")
+    Cast([0, 5, 0], [0, -5, 0], box)
+    Check(NOT RayHit(), "with the only body on the line skipped there is no hit")
+
+    ' a start inside
+    Cast([0, 0, 0], [0, 5, 0], 0)
+    Check(RayHit() ANDALSO CINT(RayNum("body")) = box ANDALSO RayNum("distance") = 0 ANDALSO RayNum("fraction") = 0, "a line that starts inside a box hits it at once, with distance 0")
+    VecCheck(RayArr("point"), [0, 0, 0], 0.0001, "the line that starts inside meets the body where it starts")
+    Cast([10, 0.2, 0], [10, 5, 0], 0)
+    Check(RayHit() ANDALSO CINT(RayNum("body")) = ball ANDALSO RayNum("distance") = 0, "a line that starts inside a sphere hits it at once, with distance 0")
+    Cast([0, 0, 0], [0, 5, 0], box)
+    Check(NOT RayHit(), "a ray that starts inside the body that sends it passes through it unseen when that body is skipped")
+    Cast([20, 0, 0], [30, 0, 0], nearBody)
+    HitCheck(farBody, [22.5, 0, 0], [-1, 0, 0], 2.5, 10, "a ray from inside a skipped body sees the next one")
+
+    ' a mesh shape is only its surface
+    Cast([103, 3, 1], [103, -3, 1], 0)
+    HitCheck(sheet, [103, 0, 1], [0, 1, 0], 3, 6, "a mesh floor that faces up is hit from above with the normal up, by a line beside the edges of its triangles")
+    Cast([103, -3, 1], [103, 3, 1], 0)
+    HitCheck(sheet, [103, 0, 1], [0, 1, 0], 3, 6, "a mesh shape is hit from either side with the normal of the triangle's front: from below the normal is up as well")
+    IntCheck(CINT(RayNum("node")), sheetNode, "the node of a hit on a mesh shape is its node")
+
+    ' the world is looked at as it is
+    SCENE.SET(boxNode, "position", [0, 10, 0])
+    Cast([0, 5, 0], [0, -5, 0], 0)
+    HitCheck(box, [0, 0.5, 0], [0, 1, 0], 4.5, 10, "a static node that was moved does not show to a ray yet: the box is hit where it was")
+    PHYSICS.STEP(1)
+    Cast([0, 5, 0], [0, -5, 0], 0)
+    Check(NOT RayHit(), "after the next PHYSICS.STEP the box is not where it was")
+    Cast([0, 15, 0], [0, 5, 0], 0)
+    HitCheck(box, [0, 10.5, 0], [0, 1, 0], 4.5, 10, "after the next PHYSICS.STEP the moved node shows to a ray at its new place")
+
+    SCENE.SET(freeNode, "position", [50, 10, 0])
+    Cast([50, 5, 0], [50, -5, 0], 0)
+    HitCheck(freeBody, [50, 0.5, 0], [0, 1, 0], 4.5, 10, "a dynamic body whose node was moved is hit where the body is")
+    PHYSICS.SYNC(freeBody)
+    Cast([50, 5, 0], [50, -5, 0], 0)
+    Check(NOT RayHit(), "after PHYSICS.SYNC the body is not where it was")
+    Cast([50, 15, 0], [50, 5, 0], 0)
+    HitCheck(freeBody, [50, 10.5, 0], [0, 1, 0], 4.5, 10, "after PHYSICS.SYNC the moved node shows to a ray at its new place")
+
+    ' a freed body
+    PHYSICS.FREE(farBody)
+    Cast([15, 0, 0], [30, 0, 0], nearBody)
+    Check(NOT RayHit(), "a body that was freed is not hit any more")
+    Raises(RaySkipError$(farBody), "RAY", "a skip that is a freed body is an error")
+
+    ' errors
+    Raises(RayError$([1, 2, 3], [1, 2, 3]), "RAY", "the same place as start and end is an error")
+    Raises(RayError$([1, 2], [1, 2, 3]), "RAY", "a start of two numbers is an error")
+    Raises(RayError$([1, 2, 3], [1, 2]), "RAY", "an end of two numbers is an error")
+    Raises(RayError$("here", [1, 2, 3]), "RAY", "a start as text is an error")
+    Raises(RayError$([1, 2, 3], "there"), "RAY", "an end as text is an error")
+    Raises(RayError$([0, SQR(-1), 0], [1, 2, 3]), "RAY", "a start with a number that is not finite is an error")
+    Raises(RaySkipError$(999999), "RAY", "a skip that is not a body is an error")
+    Cast([15, 0, 0], [30, 0, 0], 0)
+    HitCheck(nearBody, [19.5, 0, 0], [-1, 0, 0], 4.5, 15, "after the errors a ray hits as before")
+ENDSUB
+
+' ---- zones ----
+
+' What the handlers of PHYSICS.ENTER and PHYSICS.LEAVE were told, in the order
+' of their calls, and the count of steps of the world at the time of the call.
+DIM evKind AS ARRAY = []
+DIM evZone AS ARRAY = []
+DIM evOther AS ARRAY = []
+DIM evZoneNode AS ARRAY = []
+DIM evOtherNode AS ARRAY = []
+DIM evStep AS ARRAY = []
+DIM evKeys AS ARRAY = []
+DIM evWorldSteps AS ARRAY = []
+DIM freeOnEnter AS BOOLEAN = FALSE
+
+' What the enter handler tries when it is called ("step", "clear" or nothing),
+' the message it caught and the world's count of steps after the try.
+DIM tryOnEnter$ AS STRING = ""
+DIM triedMsg$ AS STRING = "(not called)"
+DIM triedSteps AS INTEGER = -1
+
+' The node of the body ZoneAt, BallAt or CrateAt made last.
+DIM lastNode AS INTEGER = 0
+
+SUB Note(kindName$, told AS MAP)
+    evKind = APPEND(evKind, kindName$)
+    evZone = APPEND(evZone, CINT(told{"sensor"}))
+    evOther = APPEND(evOther, CINT(told{"other"}))
+    evZoneNode = APPEND(evZoneNode, CINT(told{"sensornode"}))
+    evOtherNode = APPEND(evOtherNode, CINT(told{"othernode"}))
+    evStep = APPEND(evStep, CINT(told{"step"}))
+    evKeys = APPEND(evKeys, LEN(MAP.KEYS(told)))
+    evWorldSteps = APPEND(evWorldSteps, CINT(WNum("steps")))
+ENDSUB
+
+SUB OnEnter(info AS VARIANT)
+    DIM told AS MAP = info[0]
+    Note("enter", told)
+    IF freeOnEnter THEN PHYSICS.FREE(CINT(told{"other"}))
+    IF tryOnEnter$ <> "" THEN
+        DIM made AS INTEGER = 0
+        triedMsg$ = "(no error)"
+        TRY
+            IF tryOnEnter$ = "step" THEN
+                made = PHYSICS.STEP(3)
+            ELSE
+                PHYSICS.CLEAR()
+            ENDIF
+        CATCH
+            triedMsg$ = ERRMSG$
+        ENDTRY
+        triedSteps = CINT(WNum("steps"))
+    ENDIF
+ENDSUB
+
+SUB OnLeave(info AS VARIANT)
+    DIM told AS MAP = info[0]
+    Note("leave", told)
+ENDSUB
+
+SUB ForgetEvents()
+    evKind = []
+    evZone = []
+    evOther = []
+    evZoneNode = []
+    evOtherNode = []
+    evStep = []
+    evKeys = []
+    evWorldSteps = []
+ENDSUB
+
+FUNC Ev$(kindName$, zone AS INTEGER, other AS INTEGER) AS STRING
+    RETURN kindName$ + " " + STR$(zone) + "/" + STR$(other)
+ENDFUNC
+
+' The events so far as one text: kind, zone and body of each, in their order.
+FUNC Events$() AS STRING
+    DIM s$ AS STRING = ""
+    DIM i AS INTEGER
+    DIM kindName$ AS STRING
+    FOR i = 0 TO LEN(evKind) - 1
+        IF i > 0 THEN s$ = s$ + "; "
+        kindName$ = evKind[i]
+        s$ = s$ + Ev$(kindName$, CINT(evZone[i]), CINT(evOther[i]))
+    NEXT i
+    RETURN s$
+ENDFUNC
+
+SUB EventsCheck(want$, label$)
+    DIM got$ AS STRING = Events$()
+    IF got$ <> want$ THEN
+        PRINT "  got: "; got$
+        PRINT "  want: "; want$
+    ENDIF
+    Check(got$ = want$, label$)
+ENDSUB
+
+FUNC Touching$(zone AS INTEGER) AS STRING
+    DIM inside AS ARRAY = PHYSICS.TOUCHING(zone)
+    DIM s$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(inside) - 1
+        IF i > 0 THEN s$ = s$ + ","
+        s$ = s$ + STR$(CINT(inside[i]))
+    NEXT i
+    RETURN s$
+ENDFUNC
+
+FUNC TouchError$(zone AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS ARRAY = []
+    TRY
+        got = PHYSICS.TOUCHING(zone)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' A zone that is a box of w x t x d around (x, y, z).
+FUNC ZoneAt(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, w AS DOUBLE, t AS DOUBLE, d AS DOUBLE) AS INTEGER
+    lastNode = SCENE.CREATE("group", {"position": [x, y, z]})
+    RETURN PHYSICS.BODY(lastNode, {"size": [w, t, d], "sensor": TRUE})
+ENDFUNC
+
+' A dynamic ball of radius 0.25 at (x, y, z).
+FUNC BallAt(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE) AS INTEGER
+    lastNode = SCENE.CREATE("group", {"position": [x, y, z]})
+    RETURN PHYSICS.BODY(lastNode, {"shape": "sphere", "radius": 0.25})
+ENDFUNC
+
+' A unit box of the motion motionName$ at (x, y, z).
+FUNC CrateAt(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, motionName$) AS INTEGER
+    lastNode = SCENE.CREATE("group", {"position": [x, y, z]})
+    RETURN PHYSICS.BODY(lastNode, {"size": [1, 1, 1], "motion": motionName$})
+ENDFUNC
+
+' Before any handler is set: a zone works and nothing is told to anyone.
+SUB RunZoneQuiet()
+    Fresh()
+    ForgetEvents()
+    DIM ground AS INTEGER = Ground(0, 0.5, 0)
+    DIM zone AS INTEGER = ZoneAt(0, 3, 0, 2, 1, 2)
+    DIM ball AS INTEGER = BallAt(0, 5, 0)
+    DIM ballNode AS INTEGER = lastNode
+    PHYSICS.STEP(35)
+    TextCheck(Touching$(zone), STR$(ball), "with no handler set a zone still notices the ball that is inside it")
+    PHYSICS.STEP(115)
+    Check(LEN(evKind) = 0 ANDALSO Touching$(zone) = "", "with no handler set nothing is called and nothing breaks: the ball has left the zone again")
+    AbsCheck(NAt(ballNode, 1), 0.25, 0.026, "a zone stops nothing: the ball falls through it and lands on the floor below, with no handler set")
+ENDSUB
+
+SUB RunZoneBasics()
+    Fresh()
+    ForgetEvents()
+    DIM ground AS INTEGER = Ground(0, 0.5, 0)
+    DIM zone AS INTEGER = ZoneAt(0, 3, 0, 2, 1, 2)
+    DIM zoneNode AS INTEGER = lastNode
+    DIM ball AS INTEGER = BallAt(0, 5, 0)
+    DIM ballNode AS INTEGER = lastNode
+
+    TextCheck(BText$(zone, "motion"), "static", "the motion of a zone is static by default")
+    Check(BFlag(zone, "sensor"), "sensor reads TRUE on a zone")
+    Check(NOT BFlag(ball, "sensor") ANDALSO NOT BFlag(ground, "sensor"), "sensor reads FALSE on ordinary bodies, the default")
+    TextCheck(BText$(zone, "shape"), "box", "a zone takes a shape as other bodies do: a box by default")
+
+    PHYSICS.STEP(25)
+    Check(LEN(evKind) = 0 ANDALSO Touching$(zone) = "", "while the ball is above the zone there is no event and PHYSICS.TOUCHING answers an empty array")
+    PHYSICS.STEP(10)
+    EventsCheck(Ev$("enter", zone, ball), "the ball that falls into the zone gives the enter event once, with sensor the zone and other the body")
+    IF LEN(evKind) = 1 THEN
+        Check(CINT(evZoneNode[0]) = zoneNode ANDALSO CINT(evOtherNode[0]) = ballNode, "sensornode and othernode are the nodes of the zone and of the body")
+        IntCheck(CINT(evKeys[0]), 5, "the map of an event holds sensor, other, sensornode, othernode and step")
+        IF NOT (CINT(evStep[0]) >= 30 ANDALSO CINT(evStep[0]) <= 31) THEN PRINT "  step: "; evStep[0]
+        Check(CINT(evStep[0]) >= 30 ANDALSO CINT(evStep[0]) <= 31, "step is the count of steps of the world at which it happened: the ball of radius 0.25 that falls from 5 reaches the top of the zone at 3.5 with step 30")
+        IntCheck(CINT(evWorldSteps[0]), 35, "the handlers are called by PHYSICS.STEP after its steps: the world had made all 35")
+    ELSE
+        Check(FALSE, "sensornode and othernode are the nodes of the zone and of the body")
+        Check(FALSE, "the map of an event holds sensor, other, sensornode, othernode and step")
+        Check(FALSE, "step is the count of steps of the world at which it happened")
+        Check(FALSE, "the handlers are called by PHYSICS.STEP after its steps")
+    ENDIF
+    TextCheck(Touching$(zone), STR$(ball), "PHYSICS.TOUCHING answers the handle of the body that is inside now")
+
+    PHYSICS.STEP(15)
+    EventsCheck(Ev$("enter", zone, ball) + "; " + Ev$("leave", zone, ball), "the ball that falls out of the zone gives the leave event")
+    IF LEN(evKind) = 2 THEN
+        IF NOT (CINT(evStep[1]) >= 45 ANDALSO CINT(evStep[1]) <= 46) THEN PRINT "  step: "; evStep[1]
+        Check(CINT(evStep[1]) >= 45 ANDALSO CINT(evStep[1]) <= 46 ANDALSO CINT(evOtherNode[1]) = ballNode ANDALSO CINT(evZoneNode[1]) = zoneNode, "the leave event names the same zone, body and nodes, and its step is the one in which the ball is below the zone, 45")
+    ELSE
+        Check(FALSE, "the leave event names the same zone, body and nodes")
+    ENDIF
+    TextCheck(Touching$(zone), "", "after the ball has left PHYSICS.TOUCHING answers an empty array")
+
+    PHYSICS.STEP(100)
+    AbsCheck(NAt(ballNode, 1), 0.25, 0.026, "a zone stops nothing: the ball falls through it and lands on the floor below")
+    IntCheck(LEN(evKind), 2, "a ball that lies on the floor below the zone gives no more events")
+    VecCheck(NArr(zoneNode, "position"), [0, 3, 0], 0, "nothing pushes a zone: its node is where it was")
+
+    ' all steps of one call are reported after it, in the order of the steps
+    Fresh()
+    ForgetEvents()
+    zone = ZoneAt(0, 3, 0, 2, 1, 2)
+    ball = BallAt(0, 5, 0)
+    Check(LEN(evKind) = 0, "making a zone and a body calls no handler")
+    PHYSICS.STEP(60)
+    EventsCheck(Ev$("enter", zone, ball) + "; " + Ev$("leave", zone, ball), "one PHYSICS.STEP(60) in which the ball falls through the zone reports both events, the enter before the leave")
+    IF LEN(evKind) = 2 THEN
+        Check(CINT(evStep[0]) < CINT(evStep[1]) ANDALSO CINT(evStep[1]) < 60, "the events of one call come in the order of the steps: the step of the enter is below that of the leave, both below 60")
+        Check(CINT(evWorldSteps[0]) = 60 ANDALSO CINT(evWorldSteps[1]) = 60, "the handlers are called after the steps of the call: both saw a world of 60 steps")
+    ELSE
+        Check(FALSE, "the events of one call come in the order of the steps")
+        Check(FALSE, "the handlers are called after the steps of the call")
+    ENDIF
+
+    ' the example of the text
+    Fresh()
+    ForgetEvents()
+    DIM gate AS INTEGER = PHYSICS.BODY(SCENE.CREATE("group", {"position": [0, 1, 0]}), {"size": [2, 2, 2], "sensor": TRUE})
+    DIM faller AS INTEGER = PHYSICS.BODY(SCENE.CREATE("group", {"position": [0, 5, 0]}), {"shape": "sphere", "radius": 0.25})
+    PHYSICS.STEP(60)
+    EventsCheck(Ev$("enter", gate, faller), "the example: within 60 steps the handler is called once, when the ball falls into the zone")
+ENDSUB
+
+SUB RunZoneRest()
+    ' a body that comes to rest and falls asleep inside stays inside
+    Fresh()
+    ForgetEvents()
+    DIM ground AS INTEGER = Ground(0, 0.5, 0)
+    DIM zone AS INTEGER = ZoneAt(0, 0.75, 0, 4, 2.5, 4)
+    DIM other AS INTEGER = ZoneAt(0, 0.5, 0, 3, 1, 3)
+    DIM crate AS INTEGER = CrateAt(0, 0.55, 0, "dynamic")
+    Check(LEN(evKind) = 0, "a body that is inside when it is made gives no event before a step")
+    PHYSICS.STEP(1)
+    EventsCheck(Ev$("enter", zone, crate) + "; " + Ev$("enter", other, crate), "a body that is inside when it is made enters with the first step, and two zones around it tell it in the order of the zones")
+    IF LEN(evStep) = 2 THEN
+        Check(CINT(evStep[0]) = 1 ANDALSO CINT(evStep[1]) = 1, "the step of both events is 1, the first step")
+    ELSE
+        Check(FALSE, "the step of both events is 1, the first step")
+    ENDIF
+    PHYSICS.STEP(200)
+    Check(NOT BFlag(crate, "active"), "the box has come to rest inside the zone and sleeps")
+    IntCheck(LEN(evKind), 2, "a body that comes to rest and falls asleep inside stays inside: no leave event")
+    TextCheck(Touching$(zone), STR$(crate), "a zone notices sleeping bodies too, and static bodies and other zones it does not notice: only the box is inside, not the floor and not the second zone")
+    TextCheck(Touching$(other), STR$(crate), "the second zone holds the box as well, and not the first zone")
+
+    ' two bodies in one zone and two zones, in one step
+    Fresh()
+    ForgetEvents()
+    DIM lone AS INTEGER = BallAt(10, 5, 0)
+    DIM zoneA AS INTEGER = ZoneAt(0, 3, 0, 4, 1, 4)
+    DIM zoneB AS INTEGER = ZoneAt(10, 3, 0, 4, 1, 4)
+    DIM first AS INTEGER = BallAt(-1, 5, 0)
+    DIM later AS INTEGER = BallAt(1, 5, 0)
+    PHYSICS.STEP(35)
+    EventsCheck(Ev$("enter", zoneA, first) + "; " + Ev$("enter", zoneA, later) + "; " + Ev$("enter", zoneB, lone), "within one step the handlers are called by zone, then by body: the two balls of the first zone before the ball of the second, though that ball has the lowest handle")
+    IF LEN(evStep) = 3 THEN
+        Check(CINT(evStep[0]) = CINT(evStep[1]) ANDALSO CINT(evStep[1]) = CINT(evStep[2]), "three balls that fall from the same height enter in the same step")
+    ELSE
+        Check(FALSE, "three balls that fall from the same height enter in the same step")
+    ENDIF
+    TextCheck(Touching$(zoneA), STR$(first) + "," + STR$(later), "PHYSICS.TOUCHING answers the handles in rising order")
+    PHYSICS.STEP(15)
+    IntCheck(LEN(evKind), 6, "the three balls give three leave events as well")
+    IF LEN(evKind) = 6 THEN
+        Check(Ev$("leave", zoneA, first) = Ev$(evKind[3], CINT(evZone[3]), CINT(evOther[3])) ANDALSO CINT(evOther[4]) = later ANDALSO CINT(evZone[5]) = zoneB, "the leave events of one step come by zone, then by body, too")
+    ELSE
+        Check(FALSE, "the leave events of one step come by zone, then by body, too")
+    ENDIF
+ENDSUB
+
+SUB RunZoneMoves()
+    ' a kinematic body moved in and out by its node
+    Fresh()
+    ForgetEvents()
+    PHYSICS.WORLD({"gravity": [0, 0, 0]})
+    DIM zone AS INTEGER = ZoneAt(0, 0, 0, 2, 2, 2)
+    DIM zoneNode AS INTEGER = lastNode
+    DIM mover AS INTEGER = CrateAt(5, 0, 0, "kinematic")
+    DIM moverNode AS INTEGER = lastNode
+    DIM wall AS INTEGER = CrateAt(0, 0, 0, "static")
+    PHYSICS.STEP(2)
+    Check(LEN(evKind) = 0 ANDALSO Touching$(zone) = "", "a static body inside a zone is not noticed, and a kinematic body beside it gives no event")
+    SCENE.SET(moverNode, "position", [0.5, 0, 0])
+    Check(LEN(evKind) = 0, "moving a node calls no handler: events arrive only in PHYSICS.STEP")
+    PHYSICS.STEP(2)
+    EventsCheck("", "a kinematic body that follows its node arrives with the last step of the PHYSICS.STEP call that moves it: that call gives no enter event yet")
+    TextCheck(Touching$(zone), "", "a step looks at where the bodies are when it begins: as of the last step of the call that moved it in, the kinematic body is not inside")
+    VecCheck(BArr(mover, "position"), [0.5, 0, 0], 0.000001, "the kinematic body has followed its node into the zone")
+    SCENE.SET(moverNode, "position", [5, 0, 0])
+    PHYSICS.STEP(2)
+    EventsCheck(Ev$("enter", zone, mover) + "; " + Ev$("leave", zone, mover), "a body moved away by its node gives the leave event with the next step")
+    IF LEN(evStep) = 2 THEN
+        IntCheck(CINT(evStep[1]), 6, "a kinematic body travels to where its node is in equal parts over the steps of the call: moved from 0.5 to 5 over two steps it is at 2.75, outside the zone, when step 6 begins, so the step of the leave event is 6")
+    ELSE
+        Check(FALSE, "the step of the leave event of the kinematic body moved out over two steps is 6")
+    ENDIF
+    IF LEN(evStep) = 2 THEN
+        IF CINT(evStep[0]) <> 5 THEN PRINT "  step of the enter: "; evStep[0]; ", of the leave: "; evStep[1]
+        Check(CINT(evStep[0]) = 5, "the kinematic body moved in during steps 3 and 4 is noticed by the first step of the next call: the step of the enter event is 5")
+    ELSE
+        Check(FALSE, "the kinematic body moved in during steps 3 and 4 is noticed by the first step of the next call: the step of the enter event is 5")
+    ENDIF
+
+    ' the same with nothing else in the world
+    Fresh()
+    ForgetEvents()
+    PHYSICS.WORLD({"gravity": [0, 0, 0]})
+    zone = ZoneAt(0, 0, 0, 2, 2, 2)
+    mover = CrateAt(5, 0, 0, "kinematic")
+    moverNode = lastNode
+    PHYSICS.STEP(2)
+    SCENE.SET(moverNode, "position", [0.5, 0, 0])
+    PHYSICS.STEP(2)
+    PHYSICS.STEP(1)
+    TextCheck(Touching$(zone), STR$(mover), "a kinematic body moved into a zone by its node is noticed by the first step of the next PHYSICS.STEP call, with no other body in the world")
+
+    ' a zone moved over a sleeping body by its node and away again
+    Fresh()
+    ForgetEvents()
+    PHYSICS.WORLD({"gravity": [0, 0, 0]})
+    zone = ZoneAt(10, 0, 0, 2, 2, 2)
+    zoneNode = lastNode
+    DIM crate AS INTEGER = CrateAt(0, 0, 0, "dynamic")
+    DIM crateNode AS INTEGER = lastNode
+    PHYSICS.SET(crate, "active", FALSE)
+    PHYSICS.STEP(2)
+    Check(LEN(evKind) = 0, "a zone that stands beside a body gives no event")
+    SCENE.SET(zoneNode, "position", [0, 0, 0])
+    PHYSICS.STEP(2)
+    EventsCheck(Ev$("enter", zone, crate), "a zone follows its node: moved over a sleeping body it gives the enter event")
+    IF LEN(evStep) = 1 THEN
+        IntCheck(CINT(evStep[0]), 3, "a zone is where its node is from the first step of a PHYSICS.STEP call: a static zone moved over a resting body after two steps gives the enter with step 3")
+    ELSE
+        Check(FALSE, "a static zone moved over a resting body gives the enter with the first step of the call after the move")
+    ENDIF
+    VecCheck(BArr(zone, "position"), [0, 0, 0], 0.000001, "the position of the zone is where its node was put")
+    VecCheck(NArr(crateNode, "position"), [0, 0, 0], 0.000001, "a zone stops nothing: the body it was moved over stays where it is")
+    SCENE.SET(zoneNode, "position", [10, 0, 0])
+    PHYSICS.STEP(2)
+    EventsCheck(Ev$("enter", zone, crate) + "; " + Ev$("leave", zone, crate), "a zone moved away by its node gives the leave event with the next step")
+
+    ' a kinematic zone moved over a sleeping body
+    Fresh()
+    ForgetEvents()
+    PHYSICS.WORLD({"gravity": [0, 0, 0]})
+    zoneNode = SCENE.CREATE("group", {"position": [10, 0, 0]})
+    zone = PHYSICS.BODY(zoneNode, {"size": [2, 2, 2], "sensor": TRUE, "motion": "kinematic"})
+    crate = CrateAt(0, 0, 0, "dynamic")
+    PHYSICS.SET(crate, "active", FALSE)
+    PHYSICS.STEP(2)
+    SCENE.SET(zoneNode, "position", [0, 0, 0])
+    PHYSICS.STEP(2)
+    EventsCheck(Ev$("enter", zone, crate), "a kinematic zone moved over a resting body by its node gives the enter event")
+    IF LEN(evStep) = 1 THEN
+        IntCheck(CINT(evStep[0]), 3, "a zone is where its node is from the first step of a PHYSICS.STEP call: a kinematic zone moved over a resting body after two steps gives the enter with step 3")
+    ELSE
+        Check(FALSE, "a kinematic zone moved over a resting body gives the enter with the first step of the call after the move")
+    ENDIF
+
+    ' PHYSICS.STEP and PHYSICS.CLEAR inside a handler
+    DIM attempt AS INTEGER
+    DIM made AS INTEGER
+    DIM what$ AS STRING
+    FOR attempt = 0 TO 1
+        what$ = IIF(attempt = 0, "step", "clear")
+        Fresh()
+        ForgetEvents()
+        PHYSICS.WORLD({"gravity": [0, 0, 0]})
+        zone = ZoneAt(0, 0, 0, 2, 2, 2)
+        crate = CrateAt(0, 0, 0, "dynamic")
+        triedMsg$ = "(not called)"
+        triedSteps = -1
+        tryOnEnter$ = what$
+        made = PHYSICS.STEP(4)
+        tryOnEnter$ = ""
+        IF attempt = 0 THEN
+            Raises(triedMsg$, "STEP", "PHYSICS.STEP inside a handler is an error")
+        ELSE
+            Raises(triedMsg$, "CLEAR", "PHYSICS.CLEAR inside a handler is an error")
+        ENDIF
+        Check(triedSteps = 4 ANDALSO CINT(WNum("steps")) = 4, "the count of steps of the world is unchanged by the refused PHYSICS." + UCASE$(what$) + " of the handler: 4")
+        IntCheck(made, 4, "the PHYSICS.STEP(4) whose handler tried PHYSICS." + UCASE$(what$) + " still answers 4")
+        Check(CINT(WNum("bodies")) = 2 ANDALSO Touching$(zone) = STR$(crate), "after the refused PHYSICS." + UCASE$(what$) + " both bodies are in the world and the box is inside the zone")
+    NEXT attempt
+
+    ' PHYSICS.SYNC out of the zone and into it
+    Fresh()
+    ForgetEvents()
+    PHYSICS.WORLD({"gravity": [0, 0, 0]})
+    zone = ZoneAt(0, 0, 0, 2, 2, 2)
+    crate = CrateAt(0, 0, 0, "dynamic")
+    crateNode = lastNode
+    PHYSICS.STEP(1)
+    SCENE.SET(crateNode, "position", [20, 0, 0])
+    PHYSICS.SYNC(crate)
+    Check(LEN(evKind) = 1, "PHYSICS.SYNC calls no handler by itself")
+    PHYSICS.STEP(1)
+    EventsCheck(Ev$("enter", zone, crate) + "; " + Ev$("leave", zone, crate), "a body moved away with PHYSICS.SYNC gives the leave event with the next step")
+    SCENE.SET(crateNode, "position", [0.25, 0, 0])
+    PHYSICS.SYNC(crate)
+    PHYSICS.STEP(1)
+    IntCheck(LEN(evKind), 3, "a body put back into the zone with PHYSICS.SYNC enters again with the next step")
+ENDSUB
+
+SUB RunZoneGone()
+    ' PHYSICS.FREE of the body inside
+    Fresh()
+    ForgetEvents()
+    PHYSICS.WORLD({"gravity": [0, 0, 0]})
+    DIM zone AS INTEGER = ZoneAt(0, 0, 0, 2, 2, 2)
+    DIM zoneNode AS INTEGER = lastNode
+    DIM crate AS INTEGER = CrateAt(0, 0, 0, "dynamic")
+    DIM crateNode AS INTEGER = lastNode
+    PHYSICS.STEP(1)
+    PHYSICS.FREE(crate)
+    IntCheck(LEN(evKind), 1, "PHYSICS.FREE calls no handler by itself")
+    PHYSICS.STEP(1)
+    EventsCheck(Ev$("enter", zone, crate) + "; " + Ev$("leave", zone, crate), "a body taken out of the world while inside gives the leave event with the next step, under its old handle")
+    IF LEN(evKind) = 2 THEN
+        Check(CINT(evOtherNode[1]) = 0 ANDALSO CINT(evZoneNode[1]) = zoneNode, "othernode is 0 when the body is gone, sensornode still the node of the zone")
+    ELSE
+        Check(FALSE, "othernode is 0 when the body is gone")
+    ENDIF
+    TextCheck(Touching$(zone), "", "the freed body is not inside the zone any more")
+
+    ' PHYSICS.FREE of the zone
+    Fresh()
+    ForgetEvents()
+    PHYSICS.WORLD({"gravity": [0, 0, 0]})
+    zone = ZoneAt(0, 0, 0, 2, 2, 2)
+    crate = CrateAt(0, 0, 0, "dynamic")
+    crateNode = lastNode
+    PHYSICS.STEP(1)
+    PHYSICS.FREE(zone)
+    PHYSICS.STEP(1)
+    EventsCheck(Ev$("enter", zone, crate) + "; " + Ev$("leave", zone, crate), "a zone taken out with a body inside gives the leave event with the next step")
+    IF LEN(evKind) = 2 THEN
+        IntCheck(CINT(evOtherNode[1]), crateNode, "the leave event of a freed zone names the node of the body that was inside")
+        IntCheck(CINT(evZoneNode[1]), 0, "sensornode is 0 when the zone is gone")
+    ELSE
+        Check(FALSE, "sensornode is 0 when the zone is gone")
+        Check(FALSE, "the leave event of a freed zone names the node of the body that was inside")
+    ENDIF
+    Raises(TouchError$(zone), "TOUCHING", "PHYSICS.TOUCHING of a freed zone is an error")
+
+    ' a handler that frees the body it is told about
+    Fresh()
+    ForgetEvents()
+    zone = ZoneAt(0, 3, 0, 2, 1, 2)
+    DIM ball AS INTEGER = BallAt(0, 5, 0)
+    DIM ballNode AS INTEGER = lastNode
+    freeOnEnter = TRUE
+    PHYSICS.STEP(35)
+    freeOnEnter = FALSE
+    EventsCheck(Ev$("enter", zone, ball), "a handler may free bodies: it is told once about the ball that came in")
+    Check(PHYSICS.OF(ballNode) = 0 ANDALSO CINT(WNum("bodies")) = 1, "the ball that the handler freed is out of the world, its node without a body")
+    Raises(GetError$(ball, "mass"), "GET", "the handle of the body the handler freed is an error")
+    PHYSICS.STEP(1)
+    EventsCheck(Ev$("enter", zone, ball) + "; " + Ev$("leave", zone, ball), "the body the handler freed while inside gives the leave event with the next step")
+
+    ' PHYSICS.CLEAR gives no events
+    Fresh()
+    ForgetEvents()
+    PHYSICS.WORLD({"gravity": [0, 0, 0]})
+    zone = ZoneAt(0, 0, 0, 2, 2, 2)
+    crate = CrateAt(0, 0, 0, "dynamic")
+    PHYSICS.STEP(1)
+    PHYSICS.CLEAR()
+    PHYSICS.STEP(2)
+    EventsCheck(Ev$("enter", zone, crate), "PHYSICS.CLEAR gives no events: no leave for the body that was inside, also not with the next steps")
+ENDSUB
+
+SUB RunZoneOther()
+    ' a ray goes through a zone
+    Fresh()
+    ForgetEvents()
+    PHYSICS.WORLD({"gravity": [0, 0, 0]})
+    DIM zone AS INTEGER = ZoneAt(0, 0, 0, 2, 2, 2)
+    DIM behind AS INTEGER = CrateAt(0, -4, 0, "static")
+    Cast([0, 5, 0], [0, -8, 0], 0)
+    HitCheck(behind, [0, -3.5, 0], [0, 1, 0], 8.5, 13, "a ray goes through a zone to the body behind it")
+    Cast([0, 5, 0], [0, -2, 0], 0)
+    Check(NOT RayHit(), "a ray that meets only a zone hits nothing")
+
+    ' other shapes and a kinematic zone
+    DIM roundNode AS INTEGER = SCENE.CREATE("group", {"position": [20, 0, 0]})
+    DIM roundZone AS INTEGER = PHYSICS.BODY(roundNode, {"shape": "sphere", "radius": 1, "sensor": TRUE, "motion": "kinematic"})
+    Check(BFlag(roundZone, "sensor") ANDALSO BText$(roundZone, "motion") = "kinematic" ANDALSO BText$(roundZone, "shape") = "sphere", "a zone takes any shape and may be kinematic: sensor, motion and shape are read back")
+    DIM crate AS INTEGER = CrateAt(21.4, 0, 0, "dynamic")
+    DIM corner AS INTEGER = CrateAt(21.4, 1.4, 1.4, "dynamic")
+    PHYSICS.STEP(1)
+    TextCheck(Touching$(roundZone), STR$(crate), "inside means that the shapes overlap: a box that reaches into a round zone is inside, one that only reaches into the box around it is not")
+    SCENE.SET(roundNode, "position", [40, 0, 0])
+    PHYSICS.STEP(2)
+    TextCheck(Touching$(roundZone), "", "a kinematic zone follows its node as a static one does: moved away it holds nothing")
+    DIM plainZone AS INTEGER = PHYSICS.BODY(SCENE.CREATE("group", {"position": [60, 0, 0]}), {"size": [1, 1, 1], "sensor": FALSE})
+    Check(NOT BFlag(plainZone, "sensor") ANDALSO BText$(plainZone, "motion") = "dynamic", "sensor FALSE written out gives an ordinary body: dynamic by default")
+
+    ' errors
+    DIM spare AS INTEGER = SCENE.CREATE("group", {"position": [80, 0, 0]})
+    Raises(BodyError$(spare, {"size": [1, 1, 1], "sensor": "yes"}), "BODY", "sensor as text is an error: TRUE or FALSE")
+    Raises(BodyError$(spare, {"size": [1, 1, 1], "sensor": 1}), "BODY", "sensor must be a boolean: the number 1 is an error")
+    Raises(BodyError$(spare, {"size": [1, 1, 1], "sensor": TRUE, "motion": "dynamic"}), "BODY", "a dynamic zone is an error")
+    Raises(TouchError$(crate), "TOUCHING", "PHYSICS.TOUCHING of a body that is not a zone is an error")
+    Raises(TouchError$(behind), "TOUCHING", "PHYSICS.TOUCHING of a static body that is not a zone is an error")
+    Raises(TouchError$(999999), "TOUCHING", "PHYSICS.TOUCHING of a handle that is not a body is an error")
+    Raises(TouchError$(0), "TOUCHING", "PHYSICS.TOUCHING of the handle 0 is an error")
+    Raises(SetError$(zone, "sensor", FALSE), "SET", "sensor cannot be written on a zone")
+    Raises(SetError$(crate, "sensor", TRUE), "SET", "sensor cannot be written on an ordinary body")
+    Raises(PushError$(zone, [1, 0, 0]), "PUSH", "a zone is static: a push on it is an error")
+    Check(BNum(zone, "mass") = 0, "a zone, static by default, reads the mass 0")
+ENDSUB
+
+SUB RunZones()
+    TRY
+        RunZoneBasics()
+    CATCH
+        Broke("The part on a ball that falls through a zone", ERRMSG$)
+    ENDTRY
+    TRY
+        RunZoneRest()
+    CATCH
+        Broke("The part on bodies at rest in zones and the order of events", ERRMSG$)
+    ENDTRY
+    TRY
+        RunZoneMoves()
+    CATCH
+        Broke("The part on zones and bodies that are moved", ERRMSG$)
+    ENDTRY
+    TRY
+        RunZoneGone()
+    CATCH
+        Broke("The part on zones and bodies that are freed", ERRMSG$)
+    ENDTRY
+    TRY
+        RunZoneOther()
+    CATCH
+        Broke("The part on rays, shapes and errors of zones", ERRMSG$)
+    ENDTRY
+    freeOnEnter = FALSE
+    TRY
+        PHYSICS.CLEAR()
+    CATCH
+        PRINT "the world could not be cleared: "; ERRMSG$
+    ENDTRY
+ENDSUB
+
 SUB RunAll()
+    TRY
+        RunZoneQuiet()
+    CATCH
+        Broke("The part on a zone without handlers", ERRMSG$)
+    ENDTRY
     TRY
         RunWorld()
     CATCH
@@ -1070,6 +1969,21 @@ SUB RunAll()
         Broke("The part on equal runs", ERRMSG$)
     ENDTRY
     TRY
+        RunHull()
+    CATCH
+        Broke("The part on hulls", ERRMSG$)
+    ENDTRY
+    TRY
+        RunMeshShape()
+    CATCH
+        Broke("The part on mesh shapes", ERRMSG$)
+    ENDTRY
+    TRY
+        RunRay()
+    CATCH
+        Broke("The part on PHYSICS.RAY", ERRMSG$)
+    ENDTRY
+    TRY
         RunMany()
     CATCH
         Broke("The part on the limit of bodies", ERRMSG$)
@@ -1083,6 +1997,9 @@ ENDSUB
 
 IF OS.FEATURE("JOLT") THEN
     RunAll()
+    ON "PHYSICS.ENTER" CALL OnEnter@
+    ON "PHYSICS.LEAVE" CALL OnLeave@
+    RunZones()
 ELSE
     PRINT "PHYSICS.* needs the JOLT build flag, nothing to check"
 ENDIF
