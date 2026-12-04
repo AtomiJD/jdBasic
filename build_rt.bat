@@ -91,7 +91,7 @@ for %%A in (%*) do (
             echo [skip] OPENGL ignored in HEADLESS build
         ) else (
             set DEFS=!DEFS! /DOPENGL
-            set EXTRA_SRC=!EXTRA_SRC! src\opengl.cpp src\scene.cpp src\scene_core.cpp src\scene_shapes.cpp src\scene_file.cpp src\scene_gltf.cpp src\scene_gl.cpp
+            set EXTRA_SRC=!EXTRA_SRC! src\opengl.cpp src\scene.cpp src\scene_core.cpp src\scene_shapes.cpp src\scene_file.cpp src\scene_gltf.cpp src\scene_model.cpp src\scene_gl.cpp
             set EXTRA_LIB=!EXTRA_LIB! opengl32.lib
             echo [+] OpenGL 3.3 Core
         )

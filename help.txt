@@ -3255,6 +3255,10 @@ Description: Writes a node and everything below it into a file, with the geometr
 Syntax: SCENE.LOAD(path$) -> node
 Description: Makes the tree a file holds (.json prefab, .gltf or .glb, written by SCENE.SAVE or by another program) and answers its top node, which has no parent. Geometries, materials and textures are made new with each load; SCENE.CLONE makes further copies that share them.
 
+[SCENE.MODEL]
+Syntax: SCENE.MODEL(operation$, options) -> geometry
+Description: Builds a shape from a few numbers and answers it as a new "geometry". "lathe" turns a profile around the y axis (points, segments, angle, smooth); "extrude" gives a 2D outline a thickness along z (shape, holes, depth); "sweep" moves a circle or an outline along a path (path, radius or shape, radialsegments, closed, caps, smooth). The front of every triangle faces outward.
+
 [SCENE.COMPARE]
 Syntax: SCENE.COMPARE(path_a$, path_b$, [tolerance]) -> map
 Description: Compares two picture files (PNG, JPG) pixel by pixel; needs no window. Two pixels differ when one of their red, green, blue or alpha parts is more than tolerance apart (0 to 255, default 0). The map has same, width, height, differing, share (0 to 1), largest (0 to 255) and sizes_differ. Pictures of different sizes are not compared: same is FALSE and sizes_differ TRUE.

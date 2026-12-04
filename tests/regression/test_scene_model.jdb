@@ -1,0 +1,1319 @@
+' SCENE.MODEL: "lathe", "extrude" and "sweep" build a "geometry" from a few
+' numbers. Every result is read back through its arrays and measured: counts,
+' volume from the triangles, edges after welding, normals, uvs, bounds.
+' Nothing is drawn.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM tmpDir$ AS STRING = ""
+DIM madeFiles AS ARRAY = []
+
+DIM prefix$ AS STRING = "SCENE.MODEL: "
+
+' The message of the last Build, or "(no error)".
+DIM lastMsg$ AS STRING = "(no error)"
+
+' The geometry Grab read last.
+DIM gKind$ AS STRING = ""
+DIM gPos AS ARRAY = []
+DIM gNrm AS ARRAY = []
+DIM gUv AS ARRAY = []
+DIM gIdx AS ARRAY = []
+DIM gV AS INTEGER = 0
+DIM gT AS INTEGER = 0
+DIM geoSound AS BOOLEAN = FALSE
+
+' The cross product of two sides of the triangle FaceOf looked at last.
+DIM faceX AS DOUBLE = 0
+DIM faceY AS DOUBLE = 0
+DIM faceZ AS DOUBLE = 0
+
+' What TallyEdges counted last.
+DIM edgeOnce AS INTEGER = 0
+DIM edgeWrong AS INTEGER = 0
+
+' Results built outside every FUNC and SUB.
+DIM topVase AS INTEGER = 0
+DIM topPlate AS INTEGER = 0
+DIM topPipe AS INTEGER = 0
+DIM topMsg$ AS STRING = "(no error)"
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Near(a AS DOUBLE, b AS DOUBLE) AS BOOLEAN
+    RETURN ABS(a - b) < 0.0001
+ENDFUNC
+
+FUNC SameNums(a AS ARRAY, b AS ARRAY) AS BOOLEAN
+    IF LEN(a) <> LEN(b) THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM same AS BOOLEAN = TRUE
+    FOR i = 0 TO LEN(a) - 1
+        IF NOT Near(CDBL(a[i]), CDBL(b[i])) THEN same = FALSE
+    NEXT i
+    RETURN same
+ENDFUNC
+
+SUB IntCheck(got AS INTEGER, want AS INTEGER, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+' A volume summed from single-precision corners: three digits behind the point.
+SUB VolCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    DIM ok AS BOOLEAN = ABS(got - want) < 0.001
+    IF NOT ok THEN PRINT "  got: "; got; " want: "; want
+    Check(ok, label$)
+ENDSUB
+
+SUB Raises(msg$, label$)
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, prefix$)
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = tmpDir$ + "/" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM oneFile$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        oneFile$ = madeFiles[i]
+        IF FILE.EXISTS(oneFile$) THEN KILL oneFile$
+    NEXT i
+    IF tmpDir$ <> "" ANDALSO FILE.EXISTS(tmpDir$) THEN RMDIR tmpDir$
+ENDSUB
+
+' ---- typed reads ----
+
+FUNC GetWhole(h AS INTEGER, prop$) AS INTEGER
+    DIM got AS INTEGER = CINT(SCENE.GET(h, prop$))
+    RETURN got
+ENDFUNC
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM got AS STRING = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+' ---- building ----
+
+' The handle SCENE.MODEL answers, or 0 with the message in lastMsg$.
+FUNC Build(op$, opts AS MAP) AS INTEGER
+    DIM h AS INTEGER = 0
+    lastMsg$ = "(no error)"
+    TRY
+        h = SCENE.MODEL(op$, opts)
+    CATCH
+        lastMsg$ = ERRMSG$
+        h = 0
+    ENDTRY
+    RETURN h
+ENDFUNC
+
+SUB FreeGeo(h AS INTEGER)
+    IF h > 0 THEN
+        TRY
+            SCENE.FREE(h)
+        CATCH
+            PRINT "  a result could not be freed: "; ERRMSG$
+        ENDTRY
+    ENDIF
+ENDSUB
+
+SUB Refused(op$, opts AS MAP, label$)
+    DIM h AS INTEGER = Build(op$, opts)
+    DIM msg$ AS STRING = lastMsg$
+    FreeGeo(h)
+    Raises(msg$, label$)
+ENDSUB
+
+' ---- the arrays of a result ----
+
+FUNC PosAt(i AS INTEGER, k AS INTEGER) AS DOUBLE
+    RETURN CDBL(gPos[3 * i + k])
+ENDFUNC
+
+FUNC NrmAt(i AS INTEGER, k AS INTEGER) AS DOUBLE
+    RETURN CDBL(gNrm[3 * i + k])
+ENDFUNC
+
+FUNC UvAt(i AS INTEGER, k AS INTEGER) AS DOUBLE
+    RETURN CDBL(gUv[2 * i + k])
+ENDFUNC
+
+FUNC CornerOf(t AS INTEGER, k AS INTEGER) AS INTEGER
+    RETURN CINT(gIdx[3 * t + k])
+ENDFUNC
+
+FUNC ArraysFilled() AS BOOLEAN
+    IF gV <= 0 ORELSE gT <= 0 THEN RETURN FALSE
+    IF LEN(gPos) <> 3 * gV ORELSE LEN(gNrm) <> 3 * gV THEN RETURN FALSE
+    RETURN LEN(gUv) = 2 * gV ANDALSO LEN(gIdx) = 3 * gT
+ENDFUNC
+
+FUNC IndicesInside() AS BOOLEAN
+    IF LEN(gIdx) = 0 THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM one AS DOUBLE
+    DIM ok AS BOOLEAN = TRUE
+    FOR i = 0 TO LEN(gIdx) - 1
+        one = CDBL(gIdx[i])
+        IF one <> INT(one) ORELSE one < 0 ORELSE one > gV - 1 THEN ok = FALSE
+    NEXT i
+    RETURN ok
+ENDFUNC
+
+FUNC Grab(h AS INTEGER) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    gKind$ = ""
+    gPos = []
+    gNrm = []
+    gUv = []
+    gIdx = []
+    gV = 0
+    gT = 0
+    geoSound = FALSE
+    IF h > 0 THEN
+        TRY
+            gKind$ = GetText$(h, "kind")
+            gPos = GetArr(h, "positions")
+            gNrm = GetArr(h, "normals")
+            gUv = GetArr(h, "uvs")
+            gIdx = GetArr(h, "indices")
+            gV = GetWhole(h, "vertices")
+            gT = GetWhole(h, "triangles")
+            ok = TRUE
+        CATCH
+            PRINT "  reading the result raised: "; ERRMSG$
+        ENDTRY
+    ELSE
+        PRINT "  not built: "; lastMsg$
+    ENDIF
+    IF ok THEN geoSound = ArraysFilled() ANDALSO IndicesInside()
+    RETURN ok
+ENDFUNC
+
+FUNC UvsInside() AS BOOLEAN
+    IF LEN(gUv) = 0 THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM one AS DOUBLE
+    DIM ok AS BOOLEAN = TRUE
+    FOR i = 0 TO LEN(gUv) - 1
+        one = CDBL(gUv[i])
+        IF one < -0.000001 ORELSE one > 1.000001 THEN ok = FALSE
+    NEXT i
+    RETURN ok
+ENDFUNC
+
+' Of the vertices that a triangle uses.
+FUNC NormalsUnit() AS BOOLEAN
+    IF NOT geoSound THEN RETURN FALSE
+    DIM at AS INTEGER
+    DIM i AS INTEGER
+    DIM mag AS DOUBLE
+    DIM ok AS BOOLEAN = TRUE
+    FOR at = 0 TO LEN(gIdx) - 1
+        i = CINT(gIdx[at])
+        mag = SQR(NrmAt(i, 0) * NrmAt(i, 0) + NrmAt(i, 1) * NrmAt(i, 1) + NrmAt(i, 2) * NrmAt(i, 2))
+        IF ABS(mag - 1) > 0.001 THEN ok = FALSE
+    NEXT at
+    RETURN ok
+ENDFUNC
+
+SUB FaceOf(t AS INTEGER)
+    DIM a AS INTEGER = CornerOf(t, 0)
+    DIM b AS INTEGER = CornerOf(t, 1)
+    DIM c AS INTEGER = CornerOf(t, 2)
+    DIM ux AS DOUBLE = PosAt(b, 0) - PosAt(a, 0)
+    DIM uy AS DOUBLE = PosAt(b, 1) - PosAt(a, 1)
+    DIM uz AS DOUBLE = PosAt(b, 2) - PosAt(a, 2)
+    DIM vx AS DOUBLE = PosAt(c, 0) - PosAt(a, 0)
+    DIM vy AS DOUBLE = PosAt(c, 1) - PosAt(a, 1)
+    DIM vz AS DOUBLE = PosAt(c, 2) - PosAt(a, 2)
+    faceX = uy * vz - uz * vy
+    faceY = uz * vx - ux * vz
+    faceZ = ux * vy - uy * vx
+ENDSUB
+
+' Every normal looks to the side its triangles show their front to.
+FUNC NormalsFront() AS BOOLEAN
+    IF NOT geoSound THEN RETURN FALSE
+    DIM t AS INTEGER
+    DIM k AS INTEGER
+    DIM v AS INTEGER
+    DIM ok AS BOOLEAN = TRUE
+    FOR t = 0 TO gT - 1
+        FaceOf(t)
+        FOR k = 0 TO 2
+            v = CornerOf(t, k)
+            IF faceX * NrmAt(v, 0) + faceY * NrmAt(v, 1) + faceZ * NrmAt(v, 2) <= 0 THEN ok = FALSE
+        NEXT k
+    NEXT t
+    RETURN ok
+ENDFUNC
+
+' Every normal is the direction of each triangle its vertex belongs to.
+FUNC NormalsFlat() AS BOOLEAN
+    IF NOT geoSound THEN RETURN FALSE
+    DIM t AS INTEGER
+    DIM k AS INTEGER
+    DIM v AS INTEGER
+    DIM mag AS DOUBLE
+    DIM ok AS BOOLEAN = TRUE
+    FOR t = 0 TO gT - 1
+        FaceOf(t)
+        mag = SQR(faceX * faceX + faceY * faceY + faceZ * faceZ)
+        IF mag <= 0 THEN
+            ok = FALSE
+        ELSE
+            FOR k = 0 TO 2
+                v = CornerOf(t, k)
+                IF ABS(NrmAt(v, 0) - faceX / mag) > 0.002 THEN ok = FALSE
+                IF ABS(NrmAt(v, 1) - faceY / mag) > 0.002 THEN ok = FALSE
+                IF ABS(NrmAt(v, 2) - faceZ / mag) > 0.002 THEN ok = FALSE
+            NEXT k
+        ENDIF
+    NEXT t
+    RETURN ok
+ENDFUNC
+
+' The volume the triangles enclose, positive when their fronts face outward.
+FUNC SignedVolume() AS DOUBLE
+    IF NOT geoSound THEN RETURN 0
+    DIM t AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    DIM six AS DOUBLE = 0
+    DIM cx AS DOUBLE
+    DIM cy AS DOUBLE
+    DIM cz AS DOUBLE
+    FOR t = 0 TO gT - 1
+        a = CornerOf(t, 0)
+        b = CornerOf(t, 1)
+        c = CornerOf(t, 2)
+        cx = PosAt(b, 1) * PosAt(c, 2) - PosAt(b, 2) * PosAt(c, 1)
+        cy = PosAt(b, 2) * PosAt(c, 0) - PosAt(b, 0) * PosAt(c, 2)
+        cz = PosAt(b, 0) * PosAt(c, 1) - PosAt(b, 1) * PosAt(c, 0)
+        six = six + PosAt(a, 0) * cx + PosAt(a, 1) * cy + PosAt(a, 2) * cz
+    NEXT t
+    RETURN six / 6
+ENDFUNC
+
+' Takes vertices at the same place as one and counts for every edge of every
+' triangle how many triangles it belongs to. TRUE when that is two everywhere;
+' edgeOnce holds the edges of one triangle only.
+FUNC TallyEdges() AS BOOLEAN
+    edgeOnce = 0
+    edgeWrong = 1
+    IF NOT geoSound THEN RETURN FALSE
+    edgeWrong = 0
+    DIM first AS ARRAY = RESHAPE([0], [gV])
+    DIM i AS INTEGER
+    DIM j AS INTEGER
+    DIM found AS INTEGER
+    DIM px AS DOUBLE
+    DIM py AS DOUBLE
+    DIM pz AS DOUBLE
+    FOR i = 0 TO gV - 1
+        px = CDBL(gPos[3 * i])
+        py = CDBL(gPos[3 * i + 1])
+        pz = CDBL(gPos[3 * i + 2])
+        found = i
+        j = 0
+        DO WHILE j < i ANDALSO found = i
+            IF ABS(CDBL(gPos[3 * j]) - px) < 0.00001 ANDALSO ABS(CDBL(gPos[3 * j + 1]) - py) < 0.00001 ANDALSO ABS(CDBL(gPos[3 * j + 2]) - pz) < 0.00001 THEN found = CINT(first[j])
+            j = j + 1
+        LOOP
+        first[i] = found
+    NEXT i
+    DIM uses AS ARRAY = RESHAPE([0], [gV * gV])
+    DIM t AS INTEGER
+    DIM k AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM lo AS INTEGER
+    DIM hi AS INTEGER
+    FOR t = 0 TO gT - 1
+        FOR k = 0 TO 2
+            a = CINT(first[CornerOf(t, k)])
+            b = CINT(first[CornerOf(t, (k + 1) MOD 3)])
+            lo = a
+            hi = b
+            IF b < a THEN
+                lo = b
+                hi = a
+            ENDIF
+            uses[lo * gV + hi] = CINT(uses[lo * gV + hi]) + 1
+        NEXT k
+    NEXT t
+    DIM n AS INTEGER
+    FOR t = 0 TO gT - 1
+        FOR k = 0 TO 2
+            a = CINT(first[CornerOf(t, k)])
+            b = CINT(first[CornerOf(t, (k + 1) MOD 3)])
+            lo = a
+            hi = b
+            IF b < a THEN
+                lo = b
+                hi = a
+            ENDIF
+            n = CINT(uses[lo * gV + hi])
+            IF n = 1 THEN edgeOnce = edgeOnce + 1
+            IF n <> 2 ORELSE lo = hi THEN edgeWrong = edgeWrong + 1
+        NEXT k
+    NEXT t
+    RETURN edgeWrong = 0
+ENDFUNC
+
+' ---- the general rules, applied to one result ----
+
+' wantV or wantT of -1: the text gives no count for this result.
+SUB Rules(h AS INTEGER, wantV AS INTEGER, wantT AS INTEGER, isClosed AS BOOLEAN, name$)
+    DIM built AS BOOLEAN = Grab(h)
+    DIM ok AS BOOLEAN = built ANDALSO gKind$ = "geometry" ANDALSO ArraysFilled()
+    IF wantV >= 0 ANDALSO gV <> wantV THEN ok = FALSE
+    IF wantT >= 0 ANDALSO gT <> wantT THEN ok = FALSE
+    IF NOT ok THEN
+        PRINT "  kind: "; gKind$; ", vertices: "; gV; " (want "; wantV; "), triangles: "; gT; " (want "; wantT; ")"
+        PRINT "  numbers in positions, normals, uvs, indices: "; LEN(gPos); ", "; LEN(gNrm); ", "; LEN(gUv); ", "; LEN(gIdx)
+    ENDIF
+    DIM inside AS BOOLEAN = built ANDALSO IndicesInside()
+    DIM uvsOk AS BOOLEAN = built ANDALSO UvsInside()
+    IF NOT (inside ANDALSO uvsOk) THEN PRINT "  indices within the vertices: "; inside; ", uvs between 0 and 1: "; uvsOk
+    DIM unit AS BOOLEAN = built ANDALSO NormalsUnit()
+    DIM front AS BOOLEAN = built ANDALSO NormalsFront()
+    IF NOT (unit ANDALSO front) THEN PRINT "  normals of length 1: "; unit; ", on the front side of their triangles: "; front
+    Check(ok ANDALSO inside ANDALSO uvsOk ANDALSO unit ANDALSO front, name$ + ": a geometry with its four arrays filled in and these counts, every index a vertex, all uvs between 0 and 1, every normal of length 1 on the side its triangles face")
+
+    IF isClosed THEN
+        DIM vol AS DOUBLE = SignedVolume()
+        DIM twoEach AS BOOLEAN = built ANDALSO TallyEdges()
+        IF NOT (vol > 0 ANDALSO twoEach) THEN PRINT "  volume: "; vol; ", edge uses that are not two: "; edgeWrong; ", of them in one triangle only: "; edgeOnce
+        Check(vol > 0 ANDALSO twoEach, name$ + ": a closed result, its volume counted from the triangles is positive and every edge belongs to exactly two triangles")
+    ENDIF
+ENDSUB
+
+SUB BoundsCheck(h AS INTEGER, want AS ARRAY, label$)
+    DIM got AS ARRAY = []
+    IF h > 0 THEN got = GetArr(h, "bounds")
+    DIM ok AS BOOLEAN = SameNums(got, want)
+    IF NOT ok THEN
+        PRINT "  got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+SUB CountsCheck(h AS INTEGER, wantV AS INTEGER, wantT AS INTEGER, label$)
+    DIM v AS INTEGER = -1
+    DIM t AS INTEGER = -1
+    IF h > 0 THEN
+        v = GetWhole(h, "vertices")
+        t = GetWhole(h, "triangles")
+    ELSE
+        PRINT "  not built: "; lastMsg$
+    ENDIF
+    IF v <> wantV ORELSE t <> wantT THEN PRINT "  got: "; v; " vertices, "; t; " triangles; want: "; wantV; ", "; wantT
+    Check(v = wantV ANDALSO t = wantT, label$)
+ENDSUB
+
+' ---- questions to the result Grab read last ----
+
+' The area of the regular polygon with n corners on a circle of radius 1.
+FUNC PolyArea(n AS INTEGER) AS DOUBLE
+    RETURN n * SIN(2 * MATH.PI / n) / 2
+ENDFUNC
+
+FUNC CountVertex(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, u AS DOUBLE, v AS DOUBLE) AS INTEGER
+    IF NOT geoSound THEN RETURN 0
+    DIM i AS INTEGER
+    DIM hits AS INTEGER = 0
+    FOR i = 0 TO gV - 1
+        IF Near(PosAt(i, 0), x) ANDALSO Near(PosAt(i, 1), y) ANDALSO Near(PosAt(i, 2), z) ANDALSO Near(UvAt(i, 0), u) ANDALSO Near(UvAt(i, 1), v) THEN hits = hits + 1
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+FUNC CountPlaceNormal(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, nx AS DOUBLE, ny AS DOUBLE, nz AS DOUBLE) AS INTEGER
+    IF NOT geoSound THEN RETURN 0
+    DIM i AS INTEGER
+    DIM hits AS INTEGER = 0
+    FOR i = 0 TO gV - 1
+        IF Near(PosAt(i, 0), x) ANDALSO Near(PosAt(i, 1), y) ANDALSO Near(PosAt(i, 2), z) ANDALSO ABS(NrmAt(i, 0) - nx) < 0.002 ANDALSO ABS(NrmAt(i, 1) - ny) < 0.002 ANDALSO ABS(NrmAt(i, 2) - nz) < 0.002 THEN hits = hits + 1
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+FUNC CountNormal(nx AS DOUBLE, ny AS DOUBLE, nz AS DOUBLE) AS INTEGER
+    IF NOT geoSound THEN RETURN 0
+    DIM i AS INTEGER
+    DIM hits AS INTEGER = 0
+    FOR i = 0 TO gV - 1
+        IF ABS(NrmAt(i, 0) - nx) < 0.002 ANDALSO ABS(NrmAt(i, 1) - ny) < 0.002 ANDALSO ABS(NrmAt(i, 2) - nz) < 0.002 THEN hits = hits + 1
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+' How many of the vertices the text places for a smooth lathe are there once:
+' point [x, y] of the profile in row k at (x cos a, y, -x sin a), a = k steps
+' of the angle, with u = k / segments and v = the length of the profile up to
+' the point divided by its whole length.
+FUNC LatheHits(pts AS ARRAY, segs AS INTEGER, turnDeg AS DOUBLE) AS INTEGER
+    DIM n AS INTEGER = CINT(LEN(pts) / 2)
+    DIM along AS ARRAY = [0.0]
+    DIM runLen AS DOUBLE = 0
+    DIM j AS INTEGER
+    DIM dx AS DOUBLE
+    DIM dy AS DOUBLE
+    FOR j = 1 TO n - 1
+        dx = CDBL(pts[2 * j]) - CDBL(pts[2 * j - 2])
+        dy = CDBL(pts[2 * j + 1]) - CDBL(pts[2 * j - 1])
+        runLen = runLen + SQR(dx * dx + dy * dy)
+        along = APPEND(along, runLen)
+    NEXT j
+    DIM hits AS INTEGER = 0
+    DIM k AS INTEGER
+    DIM a AS DOUBLE
+    DIM x AS DOUBLE
+    DIM y AS DOUBLE
+    FOR j = 0 TO n - 1
+        x = CDBL(pts[2 * j])
+        y = CDBL(pts[2 * j + 1])
+        FOR k = 0 TO segs
+            a = RADIANS(turnDeg) * k / segs
+            IF CountVertex(x * COS(a), y, 0 - x * SIN(a), k / segs, CDBL(along[j]) / runLen) = 1 THEN hits = hits + 1
+        NEXT k
+    NEXT j
+    RETURN hits
+ENDFUNC
+
+' 1 when the front of every triangle looks away from the y axis, -1 when the
+' front of every triangle looks toward it, 0 otherwise.
+FUNC RadialSide() AS INTEGER
+    IF NOT geoSound THEN RETURN 0
+    DIM t AS INTEGER
+    DIM away AS INTEGER = 0
+    DIM toward AS INTEGER = 0
+    DIM mx AS DOUBLE
+    DIM mz AS DOUBLE
+    DIM d AS DOUBLE
+    FOR t = 0 TO gT - 1
+        FaceOf(t)
+        mx = PosAt(CornerOf(t, 0), 0) + PosAt(CornerOf(t, 1), 0) + PosAt(CornerOf(t, 2), 0)
+        mz = PosAt(CornerOf(t, 0), 2) + PosAt(CornerOf(t, 1), 2) + PosAt(CornerOf(t, 2), 2)
+        d = faceX * mx + faceZ * mz
+        IF d > 0 THEN away = away + 1
+        IF d < 0 THEN toward = toward + 1
+    NEXT t
+    IF away = gT THEN RETURN 1
+    IF toward = gT THEN RETURN -1
+    RETURN 0
+ENDFUNC
+
+' Every normal is the direction from the y axis to its vertex, times side.
+FUNC NormalsRadialY(side AS DOUBLE) AS BOOLEAN
+    IF NOT geoSound THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM r AS DOUBLE
+    DIM ok AS BOOLEAN = TRUE
+    FOR i = 0 TO gV - 1
+        r = SQR(PosAt(i, 0) * PosAt(i, 0) + PosAt(i, 2) * PosAt(i, 2))
+        IF r <= 0 THEN
+            ok = FALSE
+        ELSE
+            IF ABS(NrmAt(i, 0) - side * PosAt(i, 0) / r) > 0.002 ORELSE ABS(NrmAt(i, 1)) > 0.002 ORELSE ABS(NrmAt(i, 2) - side * PosAt(i, 2) / r) > 0.002 THEN ok = FALSE
+        ENDIF
+    NEXT i
+    RETURN ok
+ENDFUNC
+
+' Vertices of an extrusion on a face: normal (0, 0, nzWant) at z = zWant.
+FUNC FaceCount(nzWant AS DOUBLE, zWant AS DOUBLE) AS INTEGER
+    IF NOT geoSound THEN RETURN 0
+    DIM i AS INTEGER
+    DIM hits AS INTEGER = 0
+    FOR i = 0 TO gV - 1
+        IF ABS(NrmAt(i, 0)) < 0.002 ANDALSO ABS(NrmAt(i, 1)) < 0.002 ANDALSO ABS(NrmAt(i, 2) - nzWant) < 0.002 ANDALSO Near(PosAt(i, 2), zWant) THEN hits = hits + 1
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+' On the faces of an extrusion u and v are x and y across the box x0..x1, y0..y1.
+FUNC FaceUvsOk(x0 AS DOUBLE, y0 AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE) AS BOOLEAN
+    IF NOT geoSound THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM seen AS INTEGER = 0
+    DIM ok AS BOOLEAN = TRUE
+    FOR i = 0 TO gV - 1
+        IF ABS(NrmAt(i, 2)) > 0.5 THEN
+            seen = seen + 1
+            IF NOT Near(UvAt(i, 0), (PosAt(i, 0) - x0) / (x1 - x0)) THEN ok = FALSE
+            IF NOT Near(UvAt(i, 1), (PosAt(i, 1) - y0) / (y1 - y0)) THEN ok = FALSE
+        ENDIF
+    NEXT i
+    RETURN ok ANDALSO seen > 0
+ENDFUNC
+
+' Wall vertices of an extrusion with u = uWant and v = vWant at z = vWant x depth.
+FUNC WallCombo(uWant AS DOUBLE, vWant AS DOUBLE, depth AS DOUBLE) AS INTEGER
+    IF NOT geoSound THEN RETURN 0
+    DIM i AS INTEGER
+    DIM hits AS INTEGER = 0
+    FOR i = 0 TO gV - 1
+        IF ABS(NrmAt(i, 2)) < 0.002 ANDALSO Near(UvAt(i, 0), uWant) ANDALSO Near(UvAt(i, 1), vWant) ANDALSO Near(PosAt(i, 2), vWant * depth) THEN hits = hits + 1
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+' Each of the four pairs (u, v) of a wall is there once for every corner.
+FUNC WallsOk(corners AS INTEGER, depth AS DOUBLE) AS BOOLEAN
+    DIM ok AS BOOLEAN = WallCombo(0, 0, depth) = corners ANDALSO WallCombo(1, 0, depth) = corners
+    RETURN ok ANDALSO WallCombo(0, 1, depth) = corners ANDALSO WallCombo(1, 1, depth) = corners
+ENDFUNC
+
+' Every vertex lies at the distance r from axis k (0 = x, 1 = y, 2 = z).
+FUNC AllAtRadius(k AS INTEGER, r AS DOUBLE) AS BOOLEAN
+    IF NOT geoSound THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM a AS DOUBLE
+    DIM b AS DOUBLE
+    DIM ok AS BOOLEAN = TRUE
+    FOR i = 0 TO gV - 1
+        a = PosAt(i, (k + 1) MOD 3)
+        b = PosAt(i, (k + 2) MOD 3)
+        IF NOT Near(SQR(a * a + b * b), r) THEN ok = FALSE
+    NEXT i
+    RETURN ok
+ENDFUNC
+
+' Vertices whose normal is the direction from axis k to them.
+FUNC CountRadialNormals(k AS INTEGER) AS INTEGER
+    IF NOT geoSound THEN RETURN 0
+    DIM i AS INTEGER
+    DIM k1 AS INTEGER = (k + 1) MOD 3
+    DIM k2 AS INTEGER = (k + 2) MOD 3
+    DIM a AS DOUBLE
+    DIM b AS DOUBLE
+    DIM r AS DOUBLE
+    DIM hits AS INTEGER = 0
+    FOR i = 0 TO gV - 1
+        a = PosAt(i, k1)
+        b = PosAt(i, k2)
+        r = SQR(a * a + b * b)
+        IF r > 0 ANDALSO ABS(NrmAt(i, k)) < 0.002 ANDALSO ABS(NrmAt(i, k1) - a / r) < 0.002 ANDALSO ABS(NrmAt(i, k2) - b / r) < 0.002 THEN hits = hits + 1
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+' v of every vertex is its place on axis k divided by the length of the path.
+FUNC VFollows(k AS INTEGER, pathLen AS DOUBLE) AS BOOLEAN
+    IF NOT geoSound THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM ok AS BOOLEAN = TRUE
+    FOR i = 0 TO gV - 1
+        IF NOT Near(UvAt(i, 1), PosAt(i, k) / pathLen) THEN ok = FALSE
+    NEXT i
+    RETURN ok
+ENDFUNC
+
+' Every u is a whole number of steps of 1 / n, and both 0 and 1 are there.
+FUNC USteps(n AS INTEGER) AS BOOLEAN
+    IF NOT geoSound THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM scaled AS DOUBLE
+    DIM atZero AS INTEGER = 0
+    DIM atOne AS INTEGER = 0
+    DIM ok AS BOOLEAN = TRUE
+    FOR i = 0 TO gV - 1
+        scaled = UvAt(i, 0) * n
+        IF ABS(scaled - INT(scaled + 0.5)) > 0.001 THEN ok = FALSE
+        IF Near(UvAt(i, 0), 0) THEN atZero = atZero + 1
+        IF Near(UvAt(i, 0), 1) THEN atOne = atOne + 1
+    NEXT i
+    RETURN ok ANDALSO atZero > 0 ANDALSO atOne > 0
+ENDFUNC
+
+' ---- "lathe" ----
+
+SUB RunLathe()
+    DIM can AS ARRAY = [0, 0, 1, 0, 1, 2, 0, 2]
+    DIM h AS INTEGER = 0
+    DIM vol AS DOUBLE = 0
+    DIM side AS INTEGER = 0
+    DIM notClosed AS BOOLEAN = FALSE
+
+    ' the cylinder of the text, four steps around
+    h = Build("lathe", {"points": [0, 0, 1, 0, 1, 2, 0, 2], "segments": 4})
+    Rules(h, 20, 16, TRUE, "lathe of [0, 0, 1, 0, 1, 2, 0, 2] with 4 segments (P x (S + 1) = 20 vertices, S + 2 x S + S = 16 triangles)")
+    VolCheck(SignedVolume(), 4, "the volume of that lathe is that of the prism over the regular polygon with S corners: 4 x sin(90) / 2 x 2 = 4")
+    BoundsCheck(h, [-1, 0, -1, 1, 2, 1], "bounds of the cylinder lathe with 4 segments: -1 to 1 in x and z, 0 to 2 in y")
+    IntCheck(LatheHits(can, 4, 360), 20, "a point [x, y] is in row k at (x cos a, y, -x sin a), the turn going from +x toward -z, with u = k / S and v by the length of the profile (0, 0.25, 0.75, 1): all 20 vertices")
+    IntCheck(CountVertex(1, 2, 0, 0, 0.75) + CountVertex(1, 0, 0, 0, 0.25), 2, "a point [x, y] of the profile is at (x, y, 0) in the first row, where u is 0")
+    IntCheck(CountVertex(1, 2, 0, 1, 0.75), 1, "u is 1 at the end angle: after 360 degrees the last row lies on the first")
+    FreeGeo(h)
+
+    h = Build("lathe", {"points": can, "segments": 6})
+    Rules(h, 28, 24, TRUE, "lathe of the cylinder profile from a variable with 6 segments (28 vertices, 24 triangles)")
+    VolCheck(SignedVolume(), PolyArea(6) * 2, "its volume is S x sin(360 / S) / 2 x 2 with S = 6")
+    BoundsCheck(h, [-1, 0, -SIN(RADIANS(60)), 1, 2, SIN(RADIANS(60))], "bounds with 6 segments: z reaches sin(60) on both sides")
+    Check(CountVertex(1, 0, 0, 0, 0.25) = 1 ANDALSO CountPlaceNormal(1, 0, 0, 0, -1, 0) + CountPlaceNormal(1, 0, 0, 1, 0, 0) = 0, "smooth TRUE: the normals run smoothly along the profile, so the corner at (1, 0, 0) has neither the normal of the bottom nor that of the side")
+    FreeGeo(h)
+
+    h = Build("lathe", {"points": can, "segments": 3})
+    Rules(h, 16, 12, TRUE, "lathe with 3 segments, the fewest (16 vertices, 12 triangles)")
+    VolCheck(SignedVolume(), PolyArea(3) * 2, "its volume is S x sin(360 / S) / 2 x 2 with S = 3")
+    FreeGeo(h)
+
+    ' defaults: 24 segments, 360 degrees, smooth
+    h = Build("lathe", {"points": can})
+    Rules(h, 100, 96, TRUE, "lathe without segments, angle and smooth: 24 segments, 360 degrees, smooth (4 x 25 = 100 vertices, 96 triangles)")
+    vol = SignedVolume()
+    VolCheck(vol, PolyArea(24) * 2, "with the default of 24 segments the volume is 24 x sin(15) / 2 x 2")
+    Check(vol > PolyArea(6) * 2 ANDALSO vol < MATH.PI * 2, "the volume approaches that of the solid of revolution as the segments grow: above that of 6 segments, below pi x 2")
+    BoundsCheck(h, [-1, 0, -1, 1, 2, 1], "bounds with the default segments and angle: a whole turn, -1 to 1 in x and z")
+    FreeGeo(h)
+
+    h = Build("lathe", {"points": can, "segments": 6, "angle": 360, "smooth": TRUE})
+    CountsCheck(h, 28, 24, "angle 360 and smooth TRUE written out give what the defaults give: 28 vertices, 24 triangles")
+    FreeGeo(h)
+
+    h = Build("lathe", {"points": [1, 0, 1, 1], "segments": 1024})
+    CountsCheck(h, 2050, 2048, "1024 segments, the most: 2 x 1025 vertices and 2 x 1024 triangles for one stretch")
+    FreeGeo(h)
+
+    ' the front of a profile that runs upward and of one that runs downward
+    h = Build("lathe", {"points": [1, 0, 1, 2], "segments": 8})
+    Rules(h, 18, 16, FALSE, "lathe of [1, 0, 1, 2], a profile that runs upward (18 vertices, 16 triangles)")
+    side = RadialSide()
+    IntCheck(side, 1, "a profile that runs upward has its front away from the axis")
+    Check(NormalsRadialY(1), "smooth normals of a straight profile that runs upward point straight away from the axis")
+    notClosed = NOT TallyEdges()
+    Check(notClosed ANDALSO edgeOnce > 0, "a profile that does not start and end on the axis gives no closed result: some edges belong to one triangle")
+    FreeGeo(h)
+
+    h = Build("lathe", {"points": [1, 2, 1, 0], "segments": 8})
+    Rules(h, 18, 16, FALSE, "lathe of [1, 2, 1, 0], a profile that runs downward (18 vertices, 16 triangles)")
+    side = RadialSide()
+    IntCheck(side, -1, "a profile that runs downward has its front toward the axis")
+    Check(NormalsRadialY(-1), "smooth normals of a straight profile that runs downward point straight at the axis")
+    IntCheck(CountVertex(1, 2, 0, 0, 0) + CountVertex(1, 0, 0, 0, 1), 2, "v runs from the first point (0) to the last (1), also when the profile runs downward")
+    FreeGeo(h)
+
+    h = Build("lathe", {"points": [0, 2, 1, 2, 1, 0, 0, 0], "segments": 6})
+    Rules(h, 28, 24, FALSE, "lathe of the cylinder profile given from the top down (28 vertices, 24 triangles)")
+    vol = SignedVolume()
+    VolCheck(ABS(vol), PolyArea(6) * 2, "the cylinder profile given from the top down encloses the same amount of volume, whatever its sign")
+    Check(TallyEdges(), "a profile that starts and ends on the axis and is turned by 360 gives a closed result, also from the top down: every edge in two triangles")
+    IF vol >= 0 THEN PRINT "  volume: "; vol
+    Check(vol < 0, "a profile that runs downward has its front toward the axis: the volume of the cylinder given from the top down counts negative")
+    FreeGeo(h)
+
+    ' points on the axis
+    h = Build("lathe", {"points": [0, 0, 0, 1, 1, 1, 0, 2], "segments": 6})
+    Rules(h, 28, 12, TRUE, "lathe of [0, 0, 0, 1, 1, 1, 0, 2]: no triangles for the stretch with both ends on the axis, S for each with one end there (28 vertices, 12 triangles)")
+    VolCheck(SignedVolume(), PolyArea(6) / 3, "its volume is that of the pyramid over the polygon with 6 corners and height 1")
+    FreeGeo(h)
+
+    h = Build("lathe", {"points": [0, 0, 1, 1, 0, 2], "segments": 8})
+    Rules(h, 27, 16, TRUE, "lathe of [0, 0, 1, 1, 0, 2], two stretches with one end on the axis each (27 vertices, 2 x S = 16 triangles)")
+    VolCheck(SignedVolume(), PolyArea(8) * 2 / 3, "its volume is that of two pyramids of height 1 over the polygon with 8 corners")
+    FreeGeo(h)
+
+    ' a partial turn
+    h = Build("lathe", {"points": [1, 0, 1, 1], "segments": 3, "angle": 90})
+    Rules(h, 8, 6, FALSE, "lathe of [1, 0, 1, 1] turned by 90 degrees in 3 segments (8 vertices, 6 triangles)")
+    IntCheck(LatheHits([1, 0, 1, 1], 3, 90), 8, "angle 90: the rows stand at 0, 30, 60 and 90 degrees from +x toward -z with u = 0, 1 / 3, 2 / 3 and 1")
+    BoundsCheck(h, [0, 0, -1, 1, 1, 0], "bounds of a quarter turn: x from 0 to 1, z from -1 to 0")
+    IntCheck(CountVertex(0, 1, -1, 1, 1), 1, "u is 1 at the end angle and v is 1 at the last point: the vertex at (0, 1, -1)")
+    notClosed = NOT TallyEdges()
+    Check(notClosed ANDALSO edgeOnce > 0, "a lathe that is not turned by 360 is not closed: some edges belong to one triangle")
+    FreeGeo(h)
+
+    h = Build("lathe", {"points": can, "segments": 4, "angle": 180})
+    Rules(h, 20, 16, FALSE, "the cylinder profile turned by 180 degrees (20 vertices, 16 triangles)")
+    BoundsCheck(h, [-1, 0, -1, 1, 2, 0], "bounds of a half turn: the turn goes toward -z, so z runs from -1 to 0")
+    FreeGeo(h)
+
+    ' smooth FALSE
+    h = Build("lathe", {"points": can, "segments": 6, "smooth": FALSE})
+    Rules(h, 42, 24, TRUE, "lathe of the cylinder profile with smooth FALSE (2 x (P - 1) x (S + 1) = 42 vertices, 24 triangles)")
+    VolCheck(SignedVolume(), PolyArea(6) * 2, "smooth FALSE leaves the volume as it is")
+    Check(CountPlaceNormal(1, 0, 0, 0, -1, 0) >= 1 ANDALSO CountPlaceNormal(1, 0, 0, 1, 0, 0) >= 1, "smooth FALSE gives each stretch its own flat ring of normals: at (1, 0, 0) one normal of the bottom, straight down, and one of the side, straight out")
+    Check(CountPlaceNormal(1, 2, 0, 0, 1, 0) >= 1 ANDALSO CountPlaceNormal(1, 2, 0, 1, 0, 0) >= 1, "smooth FALSE: at (1, 2, 0) one normal of the top, straight up, and one of the side")
+    FreeGeo(h)
+
+    ' the vase of the example
+    h = Build("lathe", {"points": [0, 0, 0.5, 0, 0.7, 0.6, 0.35, 1.3, 0.45, 1.6], "segments": 48})
+    CountsCheck(h, 245, 336, "the vase of the example: 5 x 49 vertices, 48 triangles for the stretch from the axis and 96 for each of the three others")
+    FreeGeo(h)
+ENDSUB
+
+' ---- "extrude" ----
+
+SUB RunExtrude()
+    DIM h AS INTEGER = 0
+    DIM box AS ARRAY = [1, 1, 3, 1, 3, 2, 1, 2]
+    DIM boxBack AS ARRAY = [1, 1, 1, 2, 3, 2, 3, 1]
+    DIM gap AS ARRAY = [1.5, 1.25, 2, 1.25, 2, 1.75, 1.5, 1.75]
+    DIM gapBack AS ARRAY = [1.5, 1.25, 1.5, 1.75, 2, 1.75, 2, 1.25]
+    DIM sixNormals AS BOOLEAN = FALSE
+
+    h = Build("extrude", {"shape": box, "depth": 0.5})
+    Rules(h, 24, 12, TRUE, "extrude of a rectangle of 2 x 1 by 0.5 (6 x N = 24 vertices, 2 x (N - 2) + 2 x N = 12 triangles)")
+    VolCheck(SignedVolume(), 1, "its volume is the area of the shape times the depth: 2 x 0.5")
+    BoundsCheck(h, [1, 1, 0, 3, 2, 0.5], "the result lies between z = 0 and z = depth, in x and y where the shape lies")
+    IntCheck(FaceCount(-1, 0), 4, "a back face at z = 0 that faces -z: N vertices with the normal (0, 0, -1)")
+    IntCheck(FaceCount(1, 0.5), 4, "a front face at z = depth that faces +z: N vertices with the normal (0, 0, 1)")
+    Check(NormalsFlat(), "a wall for every edge with its own flat normal: every normal is the direction of its triangles")
+    Check(FaceUvsOk(1, 1, 3, 2), "on the faces u and v are x and y measured across the box around the shape, 0 at its smallest and 1 at its largest")
+    Check(WallsOk(4, 0.5), "on a wall u runs along the edge from 0 to 1 and v from 0 at the back to 1 at the front: each pair of them once for every edge")
+    FreeGeo(h)
+
+    h = Build("extrude", {"shape": boxBack, "depth": 0.5})
+    Rules(h, 24, 12, TRUE, "extrude of the same rectangle given in the other direction (24 vertices, 12 triangles)")
+    VolCheck(SignedVolume(), 1, "an outline given in the other direction gives the same volume, counted positive")
+    IntCheck(FaceCount(-1, 0) + FaceCount(1, 0.5), 8, "in the other direction too the back face faces -z at z = 0 and the front face +z at z = depth")
+    FreeGeo(h)
+
+    h = Build("extrude", {"shape": [0, 0, 2, 0, 2, 1, 0, 1]})
+    Rules(h, 24, 12, TRUE, "extrude without depth (24 vertices, 12 triangles)")
+    VolCheck(SignedVolume(), 2, "depth is 1 when left out: the volume is the area of the shape")
+    BoundsCheck(h, [0, 0, 0, 2, 1, 1], "depth is 1 when left out: z from 0 to 1")
+    sixNormals = CountNormal(1, 0, 0) = 4 ANDALSO CountNormal(-1, 0, 0) = 4 ANDALSO CountNormal(0, 1, 0) = 4 ANDALSO CountNormal(0, -1, 0) = 4
+    Check(sixNormals ANDALSO CountNormal(0, 0, 1) = 4 ANDALSO CountNormal(0, 0, -1) = 4, "N vertices for each face and 4 for each wall: four normals for each of the six directions of a rectangle")
+    Check(CountPlaceNormal(2, 0, 0, 1, 0, 0) = 1 ANDALSO CountPlaceNormal(0, 1, 1, -1, 0, 0) = 1, "the walls face outward: the wall at x = 2 has the normal +x, the wall at x = 0 the normal -x")
+    FreeGeo(h)
+
+    h = Build("extrude", {"shape": [0, 0, 2, 0, 2, 1, 0, 1], "holes": []})
+    CountsCheck(h, 24, 12, "an empty array of holes is no hole: 24 vertices, 12 triangles")
+    FreeGeo(h)
+
+    ' holes
+    h = Build("extrude", {"shape": box, "holes": [gap], "depth": 0.2})
+    Rules(h, 48, 32, TRUE, "extrude of a rectangle with one hole, N = 8 and H = 1 (6 x N = 48 vertices, 2 x (N - 2 + 2 x H) + 2 x N = 32 triangles)")
+    VolCheck(SignedVolume(), 0.35, "its volume is the area of the shape less the holes, times the depth: (2 - 0.25) x 0.2")
+    Check(FaceUvsOk(1, 1, 3, 2), "the corners of a hole too have u and v measured across the box around the shape")
+    IntCheck(FaceCount(-1, 0) + FaceCount(1, 0.2), 16, "N vertices for each face, the corners of the hole counted in N")
+    Check(NormalsFlat() ANDALSO WallsOk(8, 0.2), "a wall for every edge of the shape and of the holes with its own flat normal, u from 0 to 1 and v from back to front")
+    BoundsCheck(h, [1, 1, 0, 3, 2, 0.2], "bounds of the rectangle with a hole: the shape and the depth")
+    FreeGeo(h)
+
+    h = Build("extrude", {"shape": boxBack, "holes": [gapBack], "depth": 0.2})
+    Rules(h, 48, 32, TRUE, "shape and hole both given in the other direction (48 vertices, 32 triangles)")
+    VolCheck(SignedVolume(), 0.35, "the direction of shape and hole does not change the volume")
+    FreeGeo(h)
+
+    h = Build("extrude", {"shape": boxBack, "holes": [gap], "depth": 0.2})
+    Rules(h, 48, 32, TRUE, "the shape given in the other direction, the hole as at first (48 vertices, 32 triangles)")
+    VolCheck(SignedVolume(), 0.35, "the direction of the shape does not change the volume with a hole")
+    FreeGeo(h)
+
+    h = Build("extrude", {"shape": box, "holes": [gapBack], "depth": 0.2})
+    Rules(h, 48, 32, TRUE, "the hole given in the other direction (48 vertices, 32 triangles)")
+    VolCheck(SignedVolume(), 0.35, "the direction of a hole does not change the volume")
+    FreeGeo(h)
+
+    h = Build("extrude", {"shape": [0, 0, 6, 0, 6, 2, 0, 2], "holes": [[1, 0.5, 2, 0.5, 2, 1.5, 1, 1.5], [4, 0.5, 4, 1.5, 5, 1.5, 5, 0.5]], "depth": 1})
+    Rules(h, 72, 52, TRUE, "extrude with two holes, N = 12 and H = 2 (72 vertices, 2 x (12 - 2 + 4) + 24 = 52 triangles)")
+    VolCheck(SignedVolume(), 10, "the volume with two holes: (12 - 1 - 1) x 1")
+    FreeGeo(h)
+
+    ' outlines that are not rectangles
+    h = Build("extrude", {"shape": [0, 0, 4, 0, 0, 3], "depth": 2})
+    Rules(h, 18, 8, TRUE, "extrude of three corners, the fewest (18 vertices, 2 x 1 + 6 = 8 triangles)")
+    VolCheck(SignedVolume(), 12, "the volume of the triangle with the sides 4 and 3, times 2")
+    FreeGeo(h)
+
+    h = Build("extrude", {"shape": [0, 0, 2, 0, 2, 1, 1, 1, 1, 2, 0, 2], "depth": 0.5})
+    Rules(h, 36, 20, TRUE, "extrude of an L with six corners, one of them turning inward (36 vertices, 2 x 4 + 12 = 20 triangles)")
+    VolCheck(SignedVolume(), 1.5, "the volume of the L: area 3 times depth 0.5")
+    Check(NormalsFlat() ANDALSO FaceUvsOk(0, 0, 2, 2), "the L has flat normals, and u and v across the box around it")
+    FreeGeo(h)
+
+    h = Build("extrude", {"shape": [0, 0, 0, 2, 1, 2, 1, 1, 2, 1, 2, 0], "depth": 0.5})
+    Rules(h, 36, 20, TRUE, "the L given in the other direction (36 vertices, 20 triangles)")
+    VolCheck(SignedVolume(), 1.5, "the L in the other direction has the same volume")
+    FreeGeo(h)
+ENDSUB
+
+' ---- "sweep" ----
+
+SUB RunSweep()
+    DIM h AS INTEGER = 0
+    DIM b AS ARRAY = []
+    DIM vol AS DOUBLE = 0
+    DIM tile AS ARRAY = [-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5]
+    DIM tileBack AS ARRAY = [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5, 0.5, -0.5]
+    DIM small AS ARRAY = [-0.25, -0.25, 0.25, -0.25, 0.25, 0.25, -0.25, 0.25]
+    DIM notClosed AS BOOLEAN = FALSE
+    DIM ok AS BOOLEAN = FALSE
+
+    ' a circle along a straight path
+    h = Build("sweep", {"path": [0, 0, 0, 0, 0, 2], "radius": 0.5, "radialsegments": 6})
+    Rules(h, 26, 20, TRUE, "sweep of a circle with 6 segments along two points ((R + 1) x M + 2 x R = 26 vertices, 2 x R x (M - 1) + 2 x (R - 2) = 20 triangles)")
+    VolCheck(SignedVolume(), PolyArea(6) * 0.25 * 2, "along a straight path the volume is R x sin(360 / R) / 2 x radius x radius times the length of the path")
+    Check(AllAtRadius(2, 0.5), "the cross-section stands at right angles to the path: every vertex lies at the radius from the line of the path")
+    Check(CountRadialNormals(2) >= 14, "a circle has smooth normals around it: the (R + 1) x M vertices of the wall look straight away from the path")
+    ok = FALSE
+    IF h > 0 THEN
+        b = GetArr(h, "bounds")
+        IF LEN(b) = 6 THEN ok = Near(CDBL(b[2]), 0) ANDALSO Near(CDBL(b[5]), 2) ANDALSO CDBL(b[0]) >= -0.5001 ANDALSO CDBL(b[1]) >= -0.5001 ANDALSO CDBL(b[3]) <= 0.5001 ANDALSO CDBL(b[4]) <= 0.5001
+        IF NOT ok THEN PRINT "  got: "; b
+    ENDIF
+    Check(ok, "bounds of a sweep along z from 0 to 2: z from 0 to 2, x and y within the radius")
+    FreeGeo(h)
+
+    h = Build("sweep", {"path": [0, 0, 0, 0, 0, 2], "radius": 0.5, "radialsegments": 6, "caps": FALSE})
+    Rules(h, 14, 12, FALSE, "the same sweep with caps FALSE ((R + 1) x M = 14 vertices, 2 x R x (M - 1) = 12 triangles)")
+    Check(VFollows(2, 2), "v runs along the path by its length from 0 to 1")
+    Check(USteps(6), "u runs around the cross-section: from 0 to 1 in steps of 1 / R over the R + 1 vertices of a ring")
+    IntCheck(CountRadialNormals(2), 14, "without caps every vertex is one of the wall and looks straight away from the path")
+    notClosed = NOT TallyEdges()
+    Check(notClosed ANDALSO edgeOnce > 0, "an open sweep without caps is not closed: some edges belong to one triangle")
+    FreeGeo(h)
+
+    h = Build("sweep", {"path": [0, 0, 0, 3, 0, 0], "radius": 0.5, "radialsegments": 6, "caps": TRUE, "closed": FALSE, "smooth": 0})
+    Rules(h, 26, 20, TRUE, "caps TRUE, closed FALSE and smooth 0 written out give what the defaults give (26 vertices, 20 triangles)")
+    VolCheck(SignedVolume(), PolyArea(6) * 0.25 * 3, "the volume along a straight path of length 3 along x")
+    FreeGeo(h)
+
+    ' defaults
+    h = Build("sweep", {"path": [0, 0, 0, 0, 5, 0]})
+    Rules(h, 34, 28, TRUE, "sweep with a path only: radius 0.1, 8 segments, open, caps (9 x 2 + 2 x 8 = 34 vertices, 16 + 2 x 6 = 28 triangles)")
+    VolCheck(SignedVolume(), PolyArea(8) * 0.01 * 5, "the default radius is 0.1 and the default radialsegments 8: volume 8 x sin(45) / 2 x 0.01 x 5")
+    Check(AllAtRadius(1, 0.1), "with the default radius every vertex lies 0.1 from the line of the path")
+    FreeGeo(h)
+
+    h = Build("sweep", {"path": [0, 0, 0, 0, 1, 0], "radius": 0.25, "radialsegments": 3})
+    Rules(h, 14, 8, TRUE, "sweep of a circle with 3 segments, the fewest (4 x 2 + 2 x 3 = 14 vertices, 6 + 2 = 8 triangles)")
+    VolCheck(SignedVolume(), PolyArea(3) * 0.0625, "the volume of a circle with 3 segments is that of a prism over a triangle")
+    FreeGeo(h)
+
+    h = Build("sweep", {"path": [0, 0, 0, 0, 1, 0], "radius": 0.25, "radialsegments": 256, "caps": FALSE})
+    CountsCheck(h, 514, 512, "256 radialsegments, the most: 257 x 2 vertices and 2 x 256 triangles for the wall")
+    FreeGeo(h)
+
+    ' an outline along a straight path
+    h = Build("sweep", {"path": [0, 0, 0, 0, 1, 0, 0, 3, 0], "shape": tile})
+    Rules(h, 32, 20, TRUE, "sweep of an outline with 4 corners along three points (2 x E x M + 2 x E = 32 vertices, 2 x E x (M - 1) + 2 x (E - 2) = 20 triangles)")
+    VolCheck(SignedVolume(), 3, "along a straight path the volume is the area of the cross-section times the length of the path: 1 x 3")
+    FreeGeo(h)
+
+    h = Build("sweep", {"path": [0, 0, 0, 0, 1, 0, 0, 3, 0], "shape": tileBack})
+    Rules(h, 32, 20, TRUE, "sweep of the outline given in the other direction (32 vertices, 20 triangles)")
+    VolCheck(SignedVolume(), 3, "an outline given in the other direction sweeps the same volume, counted positive")
+    FreeGeo(h)
+
+    h = Build("sweep", {"path": [0, 0, 0, 0, 1, 0, 0, 3, 0], "shape": tile, "caps": FALSE})
+    Rules(h, 24, 16, FALSE, "sweep of the outline with caps FALSE (2 x E x M = 24 vertices, 2 x E x (M - 1) = 16 triangles)")
+    Check(NormalsFlat(), "an outline has a flat normal for each of its edges")
+    Check(VFollows(1, 3), "v runs along the path by its length: 0, 1 / 3 and 1 for points at 0, 1 and 3")
+    b = []
+    ok = FALSE
+    IF h > 0 THEN
+        b = GetArr(h, "bounds")
+        IF LEN(b) = 6 THEN ok = Near(CDBL(b[1]), 0) ANDALSO Near(CDBL(b[4]), 3)
+        IF NOT ok THEN PRINT "  got: "; b
+    ENDIF
+    Check(ok, "bounds of a sweep along y from 0 to 3: y from 0 to 3")
+    FreeGeo(h)
+
+    h = Build("sweep", {"path": [0, 0, 0, 2, 0, 0], "shape": [0, 0, 1, 0, 0, 1]})
+    Rules(h, 18, 8, TRUE, "sweep of an outline with three corners (2 x 3 x 2 + 2 x 3 = 18 vertices, 6 + 2 = 8 triangles)")
+    VolCheck(SignedVolume(), 1, "the volume of a triangle of area 0.5 along a path of length 2")
+    FreeGeo(h)
+
+    ' a path with a corner
+    h = Build("sweep", {"path": [0, 0, 0, 2, 0, 0, 2, 2, 0], "radius": 0.5, "radialsegments": 6})
+    Rules(h, 33, 32, TRUE, "sweep of a circle along three points with a corner (7 x 3 + 12 = 33 vertices, 24 + 8 = 32 triangles)")
+    vol = SignedVolume()
+    IF NOT (vol > 0 ANDALSO vol < PolyArea(6) * 0.25 * 4) THEN PRINT "  volume: "; vol; ", cross-section times length: "; PolyArea(6) * 0.25 * 4
+    Check(vol > 0 ANDALSO vol < PolyArea(6) * 0.25 * 4, "around a corner the tube is thinner than its cross-section: the volume stays below the area of the cross-section times the length of the path")
+    FreeGeo(h)
+
+    ' closed sweeps
+    h = Build("sweep", {"path": [0, 0, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0], "radius": 0.5, "radialsegments": 6, "closed": TRUE})
+    Rules(h, 35, 48, TRUE, "closed sweep of a circle along four points: one more ring and M in place of M - 1, no caps ((R + 1) x (M + 1) = 35 vertices, 2 x R x M = 48 triangles)")
+    VolCheck(SignedVolume(), PolyArea(6) * 0.25 * 16 * COS(RADIANS(45)), "around a square, with the cross-section at each corner at right angles to the mean of the two directions, each side is a prism whose section across the path is the cross-section narrowed by cos(45): area x cos(45) x 16")
+    FreeGeo(h)
+
+    h = Build("sweep", {"path": [0, 0, 0, 6, 0, 0, 3, 5, 0], "shape": small, "closed": TRUE})
+    Rules(h, 32, 24, TRUE, "closed sweep of an outline along three points, the fewest (2 x E x (M + 1) = 32 vertices, 2 x E x M = 24 triangles)")
+    FreeGeo(h)
+
+    h = Build("sweep", {"path": [0, 0, 0, 6, 0, 0, 3, 5, 0], "shape": small, "closed": TRUE, "caps": FALSE})
+    CountsCheck(h, 32, 24, "caps close an open sweep; a closed sweep has the same vertices and triangles with caps FALSE")
+    FreeGeo(h)
+
+    ' "smooth" puts points between the points of the path
+    h = Build("sweep", {"path": [0, 0, 0, 1, 0, 0, 1, 1, 0], "radius": 0.1, "radialsegments": 4, "smooth": 2})
+    Rules(h, 43, 52, TRUE, "sweep along three points with smooth 2: M = 3 + 2 x 2 = 7 (5 x 7 + 8 = 43 vertices, 2 x 4 x 6 + 4 = 52 triangles)")
+    FreeGeo(h)
+
+    h = Build("sweep", {"path": [0, 0, 0, 0, 0, 1, 0, 0, 2], "radius": 0.5, "radialsegments": 6, "smooth": 3})
+    Rules(h, 75, 104, TRUE, "sweep along three points in a line with smooth 3: M = 3 + 2 x 3 = 9 (7 x 9 + 12 = 75 vertices, 96 + 8 = 104 triangles)")
+    VolCheck(SignedVolume(), PolyArea(6) * 0.25 * 2, "a curve through points in a line is that line: the volume stays the area of the cross-section times the length")
+    Check(AllAtRadius(2, 0.5), "a curve through points in a line is that line: every vertex lies at the radius from it")
+    FreeGeo(h)
+
+    h = Build("sweep", {"path": [0, 0, 0, 0, 0, 1], "radius": 0.1, "radialsegments": 3, "smooth": 64})
+    CountsCheck(h, 270, 392, "smooth 64, the most: M = 2 + 64 = 66 (4 x 66 + 6 = 270 vertices, 6 x 65 + 2 = 392 triangles)")
+    FreeGeo(h)
+
+    h = Build("sweep", {"path": [0, 0, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0], "radius": 0.3, "radialsegments": 4, "closed": TRUE, "smooth": 2})
+    Rules(h, 65, 96, TRUE, "closed sweep along four points with smooth 2, which a closed path gets between its last point and its first as well: M = 4 + 2 x 4 = 12 (5 x 13 = 65 vertices, 2 x 4 x 12 = 96 triangles)")
+    FreeGeo(h)
+ENDSUB
+
+' ---- the builtin in a FUNC, in a SUB, with options in every form ----
+
+FUNC TubeOf(r AS DOUBLE, sides AS INTEGER, tall AS DOUBLE) AS INTEGER
+    RETURN SCENE.MODEL("sweep", {"path": [0, 0, 0, 0, tall, 0], "radius": r, "radialsegments": sides})
+ENDFUNC
+
+FUNC ProfileOf(r AS DOUBLE, tall AS DOUBLE) AS ARRAY
+    RETURN [0, 0, r, 0, r, tall, 0, tall]
+ENDFUNC
+
+FUNC OpName$(which AS INTEGER) AS STRING
+    DIM names AS ARRAY = ["lathe", "extrude", "sweep"]
+    RETURN names[which]
+ENDFUNC
+
+SUB RunTopLevel()
+    IF topMsg$ <> "(no error)" THEN PRINT "  outside every FUNC and SUB: "; topMsg$
+    lastMsg$ = topMsg$
+    Rules(topVase, 245, 336, FALSE, "the vase of the example, built outside every FUNC and SUB from literals (245 vertices, 336 triangles)")
+    Rules(topPlate, 48, 32, TRUE, "the plate of the example, built outside every FUNC and SUB (48 vertices, 32 triangles)")
+    VolCheck(SignedVolume(), 0.35, "the plate of the example has the volume (2 - 0.25) x 0.2")
+    Rules(topPipe, 268, 444, TRUE, "the pipe of the example: 4 points with smooth 8 are M = 28 (9 x 28 + 16 = 268 vertices, 16 x 27 + 12 = 444 triangles)")
+    Check(topVase > 0 ANDALSO topPlate > 0 ANDALSO topPipe > 0 ANDALSO topVase <> topPlate ANDALSO topPlate <> topPipe ANDALSO topVase <> topPipe, "each call answers a new geometry: three calls, three handles")
+ENDSUB
+
+SUB RunForms()
+    DIM h AS INTEGER = 0
+    DIM other AS INTEGER = 0
+    DIM msg$ AS STRING = "(no error)"
+
+    ' inside a FUNC, the numbers from its parameters
+    TRY
+        h = TubeOf(0.5, 12, 4)
+    CATCH
+        lastMsg$ = ERRMSG$
+        h = 0
+    ENDTRY
+    Rules(h, 50, 44, TRUE, "sweep called inside a FUNC with the numbers of its parameters (13 x 2 + 24 = 50 vertices, 24 + 20 = 44 triangles)")
+    VolCheck(SignedVolume(), 3 * 0.25 * 4, "the volume of a circle with 12 segments, 12 x sin(30) / 2 = 3 times the radius squared, along 4")
+    FreeGeo(h)
+
+    ' a map filled member by member: an answer of a FUNC and a cell of an array
+    DIM stepChoices AS ARRAY = [3, 6, 9]
+    DIM opts AS MAP = {}
+    opts{"points"} = ProfileOf(2, 3)
+    opts{"segments"} = stepChoices[1]
+    h = Build("lathe", opts)
+    Rules(h, 28, 24, TRUE, "lathe with options from a map variable, the points from a FUNC and the segments from a cell of an array (28 vertices, 24 triangles)")
+    VolCheck(SignedVolume(), PolyArea(6) * 4 * 3, "the volume of that cylinder of radius 2 and height 3 as a prism with 6 corners")
+    FreeGeo(h)
+
+    ' fields of a map and expressions
+    DIM cfg AS MAP = {"sides": 4, "turn": 180, "deep": 0.25}
+    DIM half AS DOUBLE = 0.5
+    h = Build("lathe", {"points": [1, 0, 1, 1], "segments": cfg{"sides"}, "angle": cfg{"turn"}})
+    CountsCheck(h, 10, 8, "segments and angle from the fields of a map: 2 x 5 vertices, 8 triangles")
+    BoundsCheck(h, [-1, 0, -1, 1, 1, 0], "an angle of 180 from the field of a map: z from -1 to 0")
+    FreeGeo(h)
+
+    h = Build("ex" + "trude", {"shape": [0, 0, 1 + 1, 0, 2, half * 2, 0, 1], "depth": cfg{"deep"} * 2})
+    Rules(h, 24, 12, TRUE, "extrude with the operation, corners and depth as expressions (24 vertices, 12 triangles)")
+    VolCheck(SignedVolume(), 1, "the volume with the depth from an expression: 2 x 1 x 0.5")
+    FreeGeo(h)
+
+    DIM op$ AS STRING = OpName$(2)
+    DIM steps AS INTEGER = 2 + 4
+    DIM wide AS DOUBLE = 0.5
+    h = Build(op$, {"path": [0, 0, 0, 0, 0, 2], "radius": wide, "radialsegments": steps})
+    Rules(h, 26, 20, TRUE, "sweep with the operation from a FUNC and the numbers from variables (26 vertices, 20 triangles)")
+    FreeGeo(h)
+
+    ' the answer used at once inside an expression
+    DIM seen AS INTEGER = -1
+    TRY
+        seen = CINT(SCENE.GET(SCENE.MODEL("extrude", {"shape": [0, 0, 4, 0, 0, 3]}), "vertices")) + CINT(SCENE.GET(SCENE.MODEL(OpName$(0), {"points": [1, 0, 1, 1], "segments": 3}), "triangles"))
+    CATCH
+        PRINT "  got: "; ERRMSG$
+    ENDTRY
+    IntCheck(seen, 24, "the answer of SCENE.MODEL used at once as an argument: 18 vertices of a triangle extruded and 6 triangles of a lathe")
+
+    ' the result is a geometry like one made from arrays
+    DIM mesh AS INTEGER = 0
+    DIM twin AS INTEGER = 0
+    DIM back AS INTEGER = 0
+    DIM backGeo AS INTEGER = 0
+    DIM filePath$ AS STRING = ""
+    DIM firstPos AS ARRAY = []
+    h = Build("extrude", {"shape": [0, 0, 2, 0, 2, 1, 0, 1], "depth": 0.5})
+    other = Build("extrude", {"shape": [0, 0, 2, 0, 2, 1, 0, 1], "depth": 0.5})
+    Check(h > 0 ANDALSO other > 0 ANDALSO h <> other, "the same operation with the same options twice answers two geometries")
+    msg$ = "(no error)"
+    TRY
+        firstPos = GetArr(h, "positions")
+        mesh = SCENE.CREATE("mesh", {"geometry": h, "name": "part"})
+        twin = SCENE.CLONE(mesh)
+        filePath$ = NewPath$("model.json")
+        SCENE.SAVE(mesh, filePath$)
+        back = SCENE.LOAD(filePath$)
+        backGeo = GetWhole(back, "geometry")
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)" ANDALSO mesh > 0 ANDALSO GetWhole(mesh, "geometry") = h ANDALSO twin > 0 ANDALSO GetWhole(twin, "geometry") = h, "it is a geometry like one made from arrays: a mesh takes it, and a clone of the mesh uses the same geometry")
+    Check(backGeo > 0 ANDALSO backGeo <> h ANDALSO GetText$(backGeo, "kind") = "geometry" ANDALSO GetWhole(backGeo, "vertices") = 24 ANDALSO GetWhole(backGeo, "triangles") = 12 ANDALSO SameNums(GetArr(backGeo, "positions"), firstPos), "it is saved and loaded as any other: the file holds its triangles, 24 vertices and 12 triangles at the same places")
+    FreeGeo(other)
+ENDSUB
+
+' ---- errors ----
+
+SUB RunErrors()
+    DIM notNum AS DOUBLE = SQR(-1)
+    DIM huge AS DOUBLE = 1e308
+    DIM endless AS DOUBLE = huge * 10
+    DIM line2 AS ARRAY = [1, 0, 1, 1]
+    DIM tile AS ARRAY = [0, 0, 1, 0, 1, 1, 0, 1]
+    DIM way AS ARRAY = [0, 0, 0, 0, 0, 1]
+    DIM mixed AS ARRAY = [1, 0, "up", 1]
+    DIM badName$ AS STRING = "twist"
+    DIM opts AS MAP = {}
+
+    ' the operation
+    Refused(badName$, {"points": line2}, "an operation that is not lathe, extrude or sweep is an error that begins with SCENE.MODEL: ")
+    Refused("", {"points": line2}, "an empty operation is an error that begins with SCENE.MODEL: ")
+
+    ' lathe
+    Refused("lathe", {}, "lathe without points, which are required, is an error")
+    Refused("lathe", {"segments": 8}, "lathe with segments but without points is an error")
+    Refused("lathe", {"points": [1, 0]}, "lathe with one point is an error: at least two points")
+    Refused("lathe", {"points": []}, "lathe with no point is an error: at least two points")
+    Refused("lathe", {"points": [-0.1, 0, 1, 1]}, "lathe with an x below 0 in its first point is an error")
+    Refused("lathe", {"points": [1, 0, 1, 1, -2, 2]}, "lathe with an x below 0 in its last point is an error")
+    Refused("lathe", {"points": line2, "segments": 2}, "lathe with 2 segments is an error: 3 to 1024")
+    Refused("lathe", {"points": line2, "segments": 1025}, "lathe with 1025 segments is an error: 3 to 1024")
+    Refused("lathe", {"points": line2, "angle": 0}, "lathe with angle 0 is an error: above 0 up to 360")
+    Refused("lathe", {"points": line2, "angle": 361}, "lathe with angle 361 is an error: above 0 up to 360")
+    Refused("lathe", {"points": line2, "bogus": 1}, "an option no operation has is an error")
+    Refused("lathe", {"points": line2, "depth": 1}, "depth belongs to extrude: an option the operation does not have is an error for lathe")
+    Refused("lathe", {"points": "round"}, "points as text is a wrong kind of value")
+    Refused("lathe", {"points": mixed}, "a text among the numbers of points is a wrong kind of value")
+    Refused("lathe", {"points": line2, "segments": "six"}, "segments as text is a wrong kind of value")
+    Refused("lathe", {"points": line2, "angle": "full"}, "angle as text is a wrong kind of value")
+    Refused("lathe", {"points": line2, "smooth": "yes"}, "smooth of a lathe as text is a wrong kind of value")
+    Refused("lathe", {"points": [1, 0, notNum, 1]}, "a point of a lathe that is not a number (NaN) is not finite: an error")
+    Refused("lathe", {"points": line2, "angle": endless}, "an infinite angle is not finite: an error")
+    opts = {"points": line2}
+    opts{"angle"} = notNum
+    Refused("lathe", opts, "an angle that is not a number, given through a map variable, is an error")
+
+    ' extrude
+    Refused("extrude", {}, "extrude without a shape, which is required, is an error")
+    Refused("extrude", {"shape": [0, 0, 1, 0]}, "an outline of two corners is an error: at least three corners")
+    Refused("extrude", {"shape": [0, 0, 1, 0, 2, 0]}, "an outline whose corners lie in a line has no area: an error")
+    Refused("extrude", {"shape": [1, 1, 1, 1, 1, 1]}, "an outline whose corners are all at one place has no area: an error")
+    Refused("extrude", {"shape": tile, "depth": 0}, "depth 0 is an error: above 0")
+    Refused("extrude", {"shape": tile, "depth": -1}, "a depth below 0 is an error: above 0")
+    Refused("extrude", {"shape": tile, "depth": "deep"}, "depth as text is a wrong kind of value")
+    Refused("extrude", {"shape": tile, "depth": notNum}, "a depth that is not a number is not finite: an error")
+    Refused("extrude", {"shape": tile, "depth": endless}, "an infinite depth is not finite: an error")
+    Refused("extrude", {"shape": 7}, "shape as a single number is a wrong kind of value")
+    Refused("extrude", {"shape": [0, 0, 1, 0, 1, endless, 0, 1]}, "an infinite corner of a shape is not finite: an error")
+    Refused("extrude", {"shape": tile, "holes": 5}, "holes as a number is a wrong kind of value")
+    Refused("extrude", {"shape": [0, 0, 4, 0, 4, 4, 0, 4], "holes": [[1, 1, 2, 1]]}, "a hole of two corners is an error: an outline has at least three corners")
+    Refused("extrude", {"shape": [0, 0, 4, 0, 4, 4, 0, 4], "holes": [[1, 1, 2, 1, 3, 1]]}, "a hole without area is an error")
+    Refused("extrude", {"shape": tile, "segments": 8}, "segments belongs to lathe: an option the operation does not have is an error for extrude")
+    Refused("extrude", {"shape": tile, "points": line2}, "points belongs to lathe: an error for extrude")
+
+    ' sweep
+    Refused("sweep", {}, "sweep without a path, which is required, is an error")
+    Refused("sweep", {"radius": 0.2}, "sweep with a radius but without a path is an error")
+    Refused("sweep", {"path": [0, 0, 0]}, "a path of one point is an error: at least two points")
+    Refused("sweep", {"path": [0, 0, 0, 0, 0, 0, 1, 0, 0]}, "the first two points of a path at the same place are an error")
+    Refused("sweep", {"path": [0, 0, 0, 1, 0, 0, 1, 0, 0]}, "the last two points of a path at the same place are an error")
+    Refused("sweep", {"path": [0, 0, 0, 1, 0, 0], "closed": TRUE}, "closed TRUE needs three points: two are an error")
+    Refused("sweep", {"path": way, "shape": tile, "radius": 0.2}, "shape and radius together are an error")
+    Refused("sweep", {"path": way, "shape": [0, 0, 1, 0]}, "a cross-section of two corners is an error")
+    Refused("sweep", {"path": way, "shape": [0, 0, 1, 1, 2, 2]}, "a cross-section without area is an error")
+    Refused("sweep", {"path": way, "segments": 8}, "segments belongs to lathe: an option the operation does not have is an error for sweep")
+    Refused("sweep", {"path": way, "radialsegments": 2}, "2 radialsegments are an error: 3 to 256")
+    Refused("sweep", {"path": way, "radialsegments": 257}, "257 radialsegments are an error: 3 to 256")
+    Refused("sweep", {"path": way, "smooth": -1}, "smooth -1 on a sweep is an error: 0 to 64")
+    Refused("sweep", {"path": way, "smooth": 65}, "smooth 65 on a sweep is an error: 0 to 64")
+    Refused("sweep", {"path": [0, 0, 0, 0, notNum, 1]}, "a point of a path that is not a number is not finite: an error")
+    Refused("sweep", {"path": way, "radius": endless}, "an infinite radius is not finite: an error")
+    Refused("sweep", {"path": way, "radius": "wide"}, "radius as text is a wrong kind of value")
+    Refused("sweep", {"path": "along"}, "path as text is a wrong kind of value")
+    Refused("sweep", {"path": [0, 0, 0, 1, 0, 0, 1, 1, 0], "closed": "yes"}, "closed as text is a wrong kind of value")
+
+    ' a number with a fraction where a count is asked for
+    Refused("lathe", {"points": line2, "segments": 6.5}, "6.5 segments are an error: a number with a fraction where a count is asked for")
+    Refused("sweep", {"path": way, "radialsegments": 4.5}, "4.5 radialsegments are an error: a number with a fraction where a count is asked for")
+    Refused("sweep", {"path": way, "smooth": 1.5}, "smooth 1.5 on a sweep is an error: a number with a fraction where a count is asked for")
+
+    ' after the errors the builtin still works
+    DIM h AS INTEGER = Build("lathe", {"points": line2, "segments": 3})
+    CountsCheck(h, 8, 6, "after the errors a lathe is built as before: 2 x 4 vertices, 6 triangles")
+    FreeGeo(h)
+ENDSUB
+
+' ---- the size limit ----
+
+' n points of a profile that goes up in a zigzag between x = 1 and x = 2.
+FUNC ZigZag(n AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = RESHAPE([1.5], [2 * n])
+    DIM i AS INTEGER
+    FOR i = 0 TO n - 1
+        out[2 * i] = 1 + (i MOD 2)
+        out[2 * i + 1] = i * 0.01
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' n points of a path along x, one unit apart.
+FUNC LongWay(n AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = RESHAPE([0.5], [3 * n])
+    DIM i AS INTEGER
+    FOR i = 0 TO n - 1
+        out[3 * i] = i
+        out[3 * i + 1] = 0
+        out[3 * i + 2] = 0
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' n points of a profile that climbs the axis; the last one lies at x = 1.
+FUNC AxisThenOut(n AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = RESHAPE([0.5], [2 * n])
+    DIM i AS INTEGER
+    FOR i = 0 TO n - 1
+        out[2 * i] = 0
+        out[2 * i + 1] = i * 0.01
+    NEXT i
+    out[2 * n - 2] = 1
+    RETURN out
+ENDFUNC
+
+' An outline of n corners on a circle of radius r around (0, 0).
+FUNC Ring(n AS INTEGER, r AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = RESHAPE([0.5], [2 * n])
+    DIM i AS INTEGER
+    FOR i = 0 TO n - 1
+        out[2 * i] = r * COS(2 * MATH.PI * i / n)
+        out[2 * i + 1] = r * SIN(2 * MATH.PI * i / n)
+    NEXT i
+    RETURN out
+ENDFUNC
+
+SUB RunLimit()
+    ' 2700 points x 1025 rows = 2767500 vertices, within the limit;
+    ' 2699 stretches x 2 x 1024 = 5527552 triangles, above it.
+    Refused("lathe", {"points": ZigZag(2700), "segments": 1024}, "a lathe of 2700 points and 1024 segments would have 2767500 vertices but more than 4000000 triangles: an error")
+    ' M = 1000 + 64 x 999 = 64936 points, 257 x 64936 = 16688552 vertices.
+    Refused("sweep", {"path": LongWay(1000), "radialsegments": 256, "smooth": 64}, "a sweep of 1000 points with smooth 64 and 256 radialsegments would have more than 4000000 vertices and more than 4000000 triangles: an error")
+    ' 4000 points x 1025 rows = 4100000 vertices; the one stretch that
+    ' leaves the axis makes 1024 triangles.
+    Refused("lathe", {"points": AxisThenOut(4000), "segments": 1024}, "a lathe of 4000 points, all but the last on the axis, and 1024 segments would have more than 4000000 vertices with 1024 triangles: an error")
+    Refused("extrude", {"shape": Ring(10001, 100)}, "an outline of 10001 corners is an error: at most 10000")
+    Refused("extrude", {"shape": Ring(6000, 100), "holes": [Ring(4001, 10)]}, "a shape of 6000 corners with a hole of 4001 is an error: at most 10000 corners, the holes included")
+    ' 100001 points x 4 rows = 400004 vertices and 600000 triangles, both within the limit.
+    Refused("lathe", {"points": ZigZag(100001), "segments": 3}, "a profile of 100001 points is an error: at most 100000")
+    Refused("sweep", {"path": LongWay(100001), "radialsegments": 3}, "a path of 100001 points is an error: at most 100000")
+ENDSUB
+
+SUB RunAll()
+    tmpDir$ = MKTEMP$("scm")
+    MKDIR tmpDir$
+    TRY
+        RunTopLevel()
+    CATCH
+        Broke("The part on the results built outside every FUNC", ERRMSG$)
+    ENDTRY
+    TRY
+        RunLathe()
+    CATCH
+        Broke("The part on lathe", ERRMSG$)
+    ENDTRY
+    TRY
+        RunExtrude()
+    CATCH
+        Broke("The part on extrude", ERRMSG$)
+    ENDTRY
+    TRY
+        RunSweep()
+    CATCH
+        Broke("The part on sweep", ERRMSG$)
+    ENDTRY
+    TRY
+        RunForms()
+    CATCH
+        Broke("The part on the forms of a call", ERRMSG$)
+    ENDTRY
+    TRY
+        RunErrors()
+    CATCH
+        Broke("The part on errors", ERRMSG$)
+    ENDTRY
+    TRY
+        RunLimit()
+    CATCH
+        Broke("The part on the size limit", ERRMSG$)
+    ENDTRY
+    TRY
+        RemoveFiles()
+    CATCH
+        PRINT "the files could not be removed: "; ERRMSG$
+    ENDTRY
+    IF FILE.EXISTS(tmpDir$) THEN PRINT "the directory of the files is still there"
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        topVase = SCENE.MODEL("lathe", {"points": [0, 0, 0.5, 0, 0.7, 0.6, 0.35, 1.3, 0.45, 1.6], "segments": 48})
+        topPlate = SCENE.MODEL("extrude", {"shape": [0, 0, 2, 0, 2, 1, 0, 1], "holes": [[0.5, 0.25, 1, 0.25, 1, 0.75, 0.5, 0.75]], "depth": 0.2})
+        topPipe = SCENE.MODEL("sweep", {"path": [0, 0, 0, 0, 1, 0, 1, 2, 0, 2, 2, 1], "radius": 0.1, "smooth": 8})
+    CATCH
+        topMsg$ = ERRMSG$
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "SCENE.* needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

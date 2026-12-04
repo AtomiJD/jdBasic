@@ -754,6 +754,7 @@ inline constexpr BuiltinSig kBuiltinSigs[] = {
     {"SCENE.FREE", BuiltinRet::None, BF_NO_VEC},
     {"SCENE.GET", BuiltinRet::Any, BF_NO_VEC},
     {"SCENE.LOAD", BuiltinRet::I64, BF_NO_VEC},
+    {"SCENE.MODEL", BuiltinRet::I64, BF_NO_VEC},
     {"SCENE.REMOVE", BuiltinRet::None, BF_NO_VEC},
     {"SCENE.RENDER", BuiltinRet::None, BF_NO_VEC},
     {"SCENE.SAVE", BuiltinRet::None, BF_NO_VEC},

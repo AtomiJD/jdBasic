@@ -152,7 +152,7 @@ for %%A in (%*) do (
         REM Requires GFX - shares SDL3 init and event loop. We don't auto-imply
         REM GFX here, caller must pass GFX explicitly so they see the cost.
         set DEFS=!DEFS! /DOPENGL
-        set EXTRA_SRC=!EXTRA_SRC! src\opengl.cpp src\scene.cpp src\scene_core.cpp src\scene_shapes.cpp src\scene_file.cpp src\scene_gltf.cpp src\scene_gl.cpp
+        set EXTRA_SRC=!EXTRA_SRC! src\opengl.cpp src\scene.cpp src\scene_core.cpp src\scene_shapes.cpp src\scene_file.cpp src\scene_gltf.cpp src\scene_model.cpp src\scene_gl.cpp
         set EXTRA_LIB=!EXTRA_LIB! opengl32.lib
         set WANT_OPENGL=1
         echo [+] OpenGL 3.3 Core - separate GL.WINDOW context

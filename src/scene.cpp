@@ -4,6 +4,7 @@
 #include "scene.h"
 #include "scene_core.h"
 #include "scene_file.h"
+#include "scene_model.h"
 #include "scene_gl.h"
 
 #include <cmath>
@@ -308,6 +309,32 @@ void register_scene_builtins(VM& vm) {
     vm.register_native("SCENE.LOAD", 1, 1, [](const std::vector<Value>& args) -> Value {
         const char* fn = "SCENE.LOAD";
         return Value::make_i64(scene::load(text_arg(args[0], fn, "the path"), fn));
+    });
+
+    vm.register_native("SCENE.MODEL", 2, 2, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.MODEL";
+        bool is_map = args[1].type == ValueType::OBJECT;
+#ifdef COM
+        if (is_map && args[1].is_com()) is_map = false;
+#endif
+        if (!is_map) throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": the options must be a map");
+        scene::ModelOptions options;
+        for (auto& field : args[1].as_object()->fields) {
+            const Value& v = field.second;
+            // An array of arrays of numbers is a list of outlines.
+            bool nested = v.type == ValueType::ARRAY && v.as_array() && !v.as_array()->elements.empty();
+            std::vector<std::vector<double>> lists;
+            if (nested) {
+                for (auto& e : v.as_array()->elements) {
+                    const scene::Prop inner = prop_of(e);
+                    if (inner.type != scene::Prop::Vector) { nested = false; break; }
+                    lists.push_back(inner.vector);
+                }
+            }
+            if (nested) options.lists.emplace_back(field.first, std::move(lists));
+            else options.values.emplace_back(field.first, prop_of(v));
+        }
+        return Value::make_i64(scene::model(text_arg(args[0], fn, "the operation"), options, fn));
     });
 
     vm.register_native("SCENE.FIND", 2, 2, [](const std::vector<Value>& args) -> Value {
