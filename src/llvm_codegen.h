@@ -773,6 +773,7 @@ private:
     void rc_adopt(LLVMValueRef parent, const TypedValue& child, LLVMValueRef cell_idx = nullptr);
     void scan_cell_owners(const std::vector<StmtPtr>& program);
     bool hands_on_cells(const Expr& e);
+    bool reverse_of_cells(const Expr& e);
     bool param_escapes_at(const std::string& fn, size_t i) const;
 
     std::string dim_funcref_name(const TypedValue& tv);

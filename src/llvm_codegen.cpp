@@ -1586,6 +1586,12 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
             return JD_TAG_F64;
         }
         if (e.kind == ExprKind::CALL) {
+            // REVERSE$ answers the kind of its argument.
+            if (upper_name(e.func_name) == "REVERSE$" && e.args.size() == 1 && e.args[0]) {
+                int at = infer_expr_tag(*e.args[0]);
+                if (at == JD_TAG_STR) return JD_TAG_STR;
+                return arr_operand(*e.args[0], infer_expr_tag) ? JD_TAG_ARR : JD_TAG_RUNTIME;
+            }
             if (!e.func_name.empty() && e.func_name.back() == '$') return JD_TAG_STR;
             if (on_object(e.func_name)) return JD_TAG_RUNTIME;
             // A numeric builtin applied to an array answers one number per cell.
@@ -1721,7 +1727,8 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 !decls.count(s.expr->func_name)) {
                 std::string u = s.expr->func_name;
                 for (auto& c : u) c = (char)toupper((unsigned char)c);
-                if (builtin_has(u, BF_TAGGED_CELLS)) mixed_array_vars.insert(s.var_name);
+                if (builtin_has(u, BF_TAGGED_CELLS) || reverse_of_cells(*s.expr))
+                    mixed_array_vars.insert(s.var_name);
             }
             for (auto& b : s.body) if (b) find_tagged_fills(*b);
             for (auto& br : s.branches) for (auto& b : br.body) if (b) find_tagged_fills(*b);
@@ -3639,6 +3646,9 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 return local_str_var.count(e.str_val) != 0;
             }
             if (e.kind == ExprKind::CALL) {
+                // REVERSE$ answers the kind of its argument.
+                if (upper_name(e.func_name) == "REVERSE$" && e.args.size() == 1 && e.args[0])
+                    return is_string_scalar(*e.args[0]);
                 if (!e.func_name.empty() && e.func_name.back() == '$') return true;
             }
             if (e.kind == ExprKind::BINARY && e.op == TokenType::PLUS) {
@@ -3694,7 +3704,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 // A subset or reordering of a string array is one too.
                 if (u == "FILTER" && e.args.size() == 2 && e.args[1])
                     return is_str_arr_expr(*e.args[1]);
-                if ((u == "UNIQUE" || u == "REVERSE" || u == "SORT") &&
+                if ((u == "UNIQUE" || u == "REVERSE" || u == "REVERSE$" || u == "SORT") &&
                     e.args.size() == 1 && e.args[0])
                     return is_str_arr_expr(*e.args[0]);
                 auto cit = decls.find(e.func_name);
@@ -5956,6 +5966,11 @@ LLVMCodegen::StaticType LLVMCodegen::infer_expr_type(const Expr& e) const {
                     case JD_TAG_FUNCREF:    return make(K::FUNCREF);
                     default:                break;
                 }
+            }
+            // REVERSE$ answers the kind of its argument.
+            if (upper_name(e.func_name) == "REVERSE$" && e.args.size() == 1 && e.args[0]) {
+                K ak = infer_expr_type(*e.args[0]).kind;
+                return make(ak == K::ARRAY || ak == K::STRING ? ak : K::UNKNOWN);
             }
             // $-suffixed builtins return strings (SPLIT$, LCASE$, etc).
             if (!e.func_name.empty() && e.func_name.back() == '$')
@@ -10099,7 +10114,7 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         // A builtin whose cells differ in kind: a slot holding that array has
         // to read it per cell, the same way the array reads when the call is
         // indexed where it stands.
-        if (builtin_has(u, BF_TAGGED_CELLS))
+        if (builtin_has(u, BF_TAGGED_CELLS) || reverse_of_cells(*stmt.expr))
             mixed_array_vars.insert(stmt.var_name);
         // A DECLAREd function answers its result beside the buffers.
         if (ffi_array_returners.count(u))
@@ -10185,7 +10200,7 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
                 }
                 return false;
             };
-            if ((u == "UNIQUE" || u == "REVERSE" || u == "SORT" || u == "TAKE" ||
+            if ((u == "UNIQUE" || u == "REVERSE" || u == "REVERSE$" || u == "SORT" || u == "TAKE" ||
                  u == "DROP" || u == "SLICE" || u == "ROTATE" || u == "SHIFT") && !stmt.expr->args.empty()) {
                 for (auto& a : stmt.expr->args)
                     if (yields_strings(a.get())) {
@@ -10197,7 +10212,7 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         }
         // Cells of mixed kind stay mixed through the functions that hand
         // them on whole: a read of the result asks the cell.
-        if (u == "UNIQUE" || u == "REVERSE" || u == "SORT" || u == "TAKE" ||
+        if (u == "UNIQUE" || u == "REVERSE" || u == "REVERSE$" || u == "SORT" || u == "TAKE" ||
             u == "DROP" || u == "APPEND" || u == "SLICE" || u == "ROTATE" || u == "SHIFT") {
             for (auto& a : stmt.expr->args) {
                 if (!a) continue;
@@ -11489,7 +11504,8 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         // function answers its result beside the buffers.
         if (u == "REGEX.FINDALL" || u == "REGEX.MATCH" || u == "REGEX_FINDALL" ||
             u == "REGEX_MATCH" || u == "MAP.VALUES" || u == "MAP.ITEMS" ||
-            u == "UNPACK" || ffi_array_returners.count(u) || builtin_has(u, BF_TAGGED_CELLS))
+            u == "UNPACK" || ffi_array_returners.count(u) || builtin_has(u, BF_TAGGED_CELLS) ||
+            reverse_of_cells(*stmt.expr))
             mixed_array_vars.insert(stmt.var_name);
         // Builtins that answer a table: rows taken out of the result read
         // their cells per kind.
@@ -11546,7 +11562,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                 }
                 return false;
             };
-            if ((u == "UNIQUE" || u == "REVERSE" || u == "SORT" || u == "TAKE" ||
+            if ((u == "UNIQUE" || u == "REVERSE" || u == "REVERSE$" || u == "SORT" || u == "TAKE" ||
                  u == "DROP" || u == "SLICE" || u == "ROTATE" || u == "SHIFT") && !stmt.expr->args.empty()) {
                 for (auto& a : stmt.expr->args)
                     if (yields_strings(a.get())) {
@@ -11558,7 +11574,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         }
         // Cells of mixed kind stay mixed through the functions that hand
         // them on whole: a read of the result asks the cell.
-        if (u == "UNIQUE" || u == "REVERSE" || u == "SORT" || u == "TAKE" ||
+        if (u == "UNIQUE" || u == "REVERSE" || u == "REVERSE$" || u == "SORT" || u == "TAKE" ||
             u == "DROP" || u == "APPEND" || u == "SLICE" || u == "ROTATE" || u == "SHIFT") {
             for (auto& a : stmt.expr->args) {
                 if (!a) continue;
@@ -13408,7 +13424,7 @@ void LLVMCodegen::runtime_type_loop_vars(const Stmt& loop) {
             s.expr && s.index_chain.empty() && s.expr->kind == ExprKind::CALL) {
             std::string u = s.expr->func_name;
             std::transform(u.begin(), u.end(), u.begin(), ::toupper);
-            if (builtin_has(u, BF_TAGGED_CELLS)) mixed_in_body.insert(s.var_name);
+            if (builtin_has(u, BF_TAGGED_CELLS) || reverse_of_cells(*s.expr)) mixed_in_body.insert(s.var_name);
         }
         for (auto& b : s.body) if (b) collect(*b);
         for (auto& br : s.branches)
@@ -17087,7 +17103,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             if (expr.left && expr.left->kind == ExprKind::CALL) {
                 std::string bu = expr.left->func_name;
                 std::transform(bu.begin(), bu.end(), bu.begin(), ::toupper);
-                if (builtin_has(bu, BF_TAGGED_CELLS) || ffi_array_returners.count(bu)) {
+                // REVERSE$ of an array hands on cells of any kind.
+                if (builtin_has(bu, BF_TAGGED_CELLS) || ffi_array_returners.count(bu) ||
+                    reverse_of_cells(*expr.left)) {
                     auto& gtg = runtime_funcs["__arr_get_tagged"];
                     LLVMValueRef out_tag = scratch_alloca(i32_type, "call_gt_tag");
                     LLVMValueRef getargs[] = { arr_ptr, idx, out_tag };
@@ -22471,6 +22489,20 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         else drop_read_temp(target);
     }
 
+    // REVERSE$ of an array answers a new array with its cells in the opposite
+    // order, as REVERSE does; a text answers a text. A value whose kind only
+    // the running program knows goes to the bridge, whose answer brings it.
+    if (upper == "REVERSE$" && expr.args.size() == 1 && expr.args[0]) {
+        TypedValue src;
+        {
+            // A cell read keeps the cell's own kind.
+            ScopedLeafTag _lt(this, expr.args[0]->kind == ExprKind::INDEX ? JD_TAG_RUNTIME : -1);
+            src = codegen_expr(*expr.args[0]);
+        }
+        if (src.tag == JD_TAG_ARR) upper = "REVERSE";
+        call_arg_preset[expr.args[0].get()] = src;
+    }
+
     // RESHAPE of a native array runs in the runtime; a shape given as one
     // number becomes a shape of one dimension. A VM array goes to the bridge.
     if (upper == "RESHAPE" && expr.args.size() == 2) {
@@ -25134,6 +25166,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 for (int i = 0; i < nargs; i++)
                     if (arg_cache[i].tag == JD_TAG_RUNTIME && arg_cache[i].runtime_tag)
                         lerp_runtime = true;
+            // REVERSE$ answers an array for an array, a text for a text.
+            if (upper == "REVERSE$" && nargs == 1 && arg_cache[0].tag != JD_TAG_STR)
+                lerp_runtime = true;
 
             if (lerp_runtime && !variant_via_vm) {
                 auto& fn = runtime_funcs["__jdrt_call_typed_tagged"];
@@ -25144,7 +25179,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 LLVMValueRef result = bridge_call(fn, targs, 6, "vmlerp");
                 LLVMValueRef tag_v = LLVMBuildLoad2(builder, i32_type, tag_slot, "vmlerp_t");
                 rc_born_if_array(result, tag_v);
-                return { result, JD_TAG_RUNTIME, tag_v };
+                TypedValue out{ result, JD_TAG_RUNTIME, tag_v };
+                // A text answer is a new string the consumer gives back.
+                out.fresh_ptr = LLVMBuildICmp(builder, LLVMIntEQ, tag_v,
+                    LLVMConstInt(i32_type, JD_TAG_STR, 0), "vmlerp_fresh_str");
+                return out;
             } else if (variant_via_vm) {
                 auto& fn = runtime_funcs["__jdrt_call_typed_native"];
                 LLVMValueRef tag_slot = scratch_alloca(i32_type, "vmvar_tag");
@@ -27080,6 +27119,13 @@ static bool builtin_answers_new(const std::string& up) {
     return str && builtin_fresh_string(up);
 }
 
+// REVERSE$ of anything but a text: its answer holds the argument's cells.
+bool LLVMCodegen::reverse_of_cells(const Expr& e) {
+    return e.kind == ExprKind::CALL && upper_name(e.func_name) == "REVERSE$" &&
+           !(e.args.size() == 1 && e.args[0] &&
+             infer_expr_type(*e.args[0]).kind == StaticType::Kind::STRING);
+}
+
 // A builtin call that hands on cells of an argument (TAKE, DROP, SORT,
 // FILTER...): its answer holds texts another array still holds.
 bool LLVMCodegen::hands_on_cells(const Expr& e) {
@@ -27091,7 +27137,7 @@ bool LLVMCodegen::hands_on_cells(const Expr& e) {
     static const std::unordered_set<std::string> fresh_texts = {
         "SPLIT", "LINES", "WORDS", "CHARS", "MAP.KEYS", "OS.ARGS", "ZIP.LIST",
         "STR$", "DIR$", "FILE.LIST", "IIF" };
-    if (builtin_answers_new(up) || fresh_texts.count(up)) return false;
+    if ((builtin_answers_new(up) && !reverse_of_cells(e)) || fresh_texts.count(up)) return false;
     for (auto& a : e.args)
         if (a && a->kind != ExprKind::LITERAL_INT && a->kind != ExprKind::LITERAL_FLOAT &&
             a->kind != ExprKind::LITERAL_STRING && a->kind != ExprKind::LITERAL_BOOL &&
@@ -27150,7 +27196,8 @@ void LLVMCodegen::scan_cell_owners(const std::vector<StmtPtr>& program) {
                 if (e.args[1]) scan(*e.args[1], true);
                 return;
             }
-            bool reads = (builtin_reads_args(up) || builtin_reads_arrays(up)) && answers_new(up);
+            bool reads = (builtin_reads_args(up) || builtin_reads_arrays(up)) && answers_new(up) &&
+                         !reverse_of_cells(e);
             for (auto& a : e.args) {
                 if (!a) continue;
                 if (reads && is_var(a.get())) continue;
@@ -27418,7 +27465,8 @@ void LLVMCodegen::scan_child_owners(const std::vector<StmtPtr>& program) {
                 if (e.args[1]) scan(*e.args[1], true);
                 return;
             }
-            bool reads = !user && ((builtin_reads_args(up) && answers_new(up)) || builtin_reads_arrays(up));
+            bool reads = !user && ((builtin_reads_args(up) && answers_new(up) && !reverse_of_cells(e)) ||
+                                   builtin_reads_arrays(up));
             for (auto& a : e.args) {
                 if (!a) continue;
                 if (reads && is_var(a.get())) continue;

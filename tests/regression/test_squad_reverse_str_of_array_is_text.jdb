@@ -1,0 +1,176 @@
+' REVERSE$(x): a text answers a text with its characters in the opposite
+' order. An array of texts answers a new array with the same cells in the
+' opposite order, each cell's text unchanged; the argument stays as it was.
+' The answer is an array in both backends: LEN counts its cells, FOR EACH
+' walks its cells, a cell read gives the cell's text, and it goes into an
+' AS ARRAY variable, an AS ARRAY parameter and the RETURN of a FUNC AS ARRAY.
+'
+'   jdbasic tests/regression/test_squad_reverse_str_of_array_is_text.jdb
+'   jdbasic -c tests/regression/test_squad_reverse_str_of_array_is_text.jdb
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckText(got$, want$, label$)
+    IF got$ = want$ THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$; " (got '"; got$; "', want '"; want$; "')"
+    ENDIF
+ENDSUB
+
+SUB CheckNum(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got = want THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$; " (got "; got; ", want "; want; ")"
+    ENDIF
+ENDSUB
+
+FUNC Word$()
+    RETURN "abc"
+ENDFUNC
+
+FUNC Names() AS ARRAY
+    RETURN ["ab", "cd", "ef"]
+ENDFUNC
+
+FUNC CellCount(xs AS ARRAY) AS INTEGER
+    RETURN LEN(xs)
+ENDFUNC
+
+FUNC FirstCell$(xs AS ARRAY)
+    RETURN xs[0]
+ENDFUNC
+
+FUNC Joined$(xs AS ARRAY)
+    RETURN JOIN(xs, ",")
+ENDFUNC
+
+FUNC Backwards(xs AS ARRAY) AS ARRAY
+    RETURN REVERSE$(xs)
+ENDFUNC
+
+FUNC InnerLen(xs AS ARRAY) AS INTEGER
+    DIM r AS ARRAY = REVERSE$(xs)
+    RETURN LEN(r)
+ENDFUNC
+
+FUNC InnerFirst$(xs AS ARRAY)
+    DIM r AS ARRAY = REVERSE$(xs)
+    RETURN r[0]
+ENDFUNC
+
+FUNC InnerText$(s$)
+    RETURN REVERSE$(s$)
+ENDFUNC
+
+DIM names AS ARRAY = ["ab", "cd", "ef"]
+DIM oneCell AS ARRAY = ["solo"]
+DIM empty AS ARRAY = []
+DIM box AS MAP = {"names": ["ab", "cd", "ef"]}
+DIM grid AS ARRAY = [["ab", "cd", "ef"], ["gh"]]
+DIM word$ = "abc"
+
+' --- 1. a text answers a text with its characters reversed
+CheckText(REVERSE$("abc"), "cba", "REVERSE$ of the literal abc is cba")
+CheckText(REVERSE$(word$), "cba", "REVERSE$ of a text variable is its characters reversed")
+CheckText(REVERSE$("ab" + "c"), "cba", "REVERSE$ of a text expression is its characters reversed")
+CheckText(REVERSE$(Word$()), "cba", "REVERSE$ of a FUNC's text answer is its characters reversed")
+CheckText(REVERSE$(names[0]), "ba", "REVERSE$ of an array cell holding text reverses that text")
+CheckText(InnerText$("abc"), "cba", "inside a FUNC, REVERSE$ of a text parameter is its characters reversed")
+CheckText(REVERSE$(""), "", "REVERSE$ of the empty text is the empty text")
+CheckText(REVERSE$("x"), "x", "REVERSE$ of a one-character text is that text")
+
+' --- 2. LEN of the answer is the number of cells
+CheckNum(LEN(REVERSE$(names)), 3, "LEN of REVERSE$ of a 3-cell array variable is 3 cells")
+CheckNum(LEN(REVERSE$(["ab", "cd", "ef"])), 3, "LEN of REVERSE$ of a 3-cell array literal is 3 cells")
+CheckNum(LEN(REVERSE$(Names())), 3, "LEN of REVERSE$ of a FUNC's array answer is 3 cells")
+CheckNum(LEN(REVERSE$(box{"names"})), 3, "LEN of REVERSE$ of a map field holding an array is 3 cells")
+CheckNum(LEN(REVERSE$(grid[0])), 3, "LEN of REVERSE$ of an array cell holding an array is 3 cells")
+CheckNum(LEN(REVERSE$(SPLIT("x y z", " "))), 3, "LEN of REVERSE$ of a SPLIT result is 3 cells")
+CheckNum(InnerLen(names), 3, "inside a FUNC, LEN of REVERSE$ of an AS ARRAY parameter is 3 cells")
+
+' --- 2. FOR EACH walks the cells in reversed order
+DIM walked$ = ""
+DIM steps AS INTEGER = 0
+FOR EACH s IN REVERSE$(names)
+    walked$ = walked$ + s + "|"
+    steps = steps + 1
+NEXT
+CheckNum(steps, 3, "FOR EACH over REVERSE$ of names takes 3 steps, one per cell")
+CheckText(walked$, "ef|cd|ab|", "FOR EACH over REVERSE$ of names walks ef, cd, ab")
+
+walked$ = ""
+FOR EACH s IN REVERSE$(SPLIT("x y z", " "))
+    walked$ = walked$ + s + "|"
+NEXT
+CheckText(walked$, "z|y|x|", "FOR EACH over REVERSE$ of a SPLIT result walks z, y, x")
+
+' --- 2. the argument stays unchanged
+DIM ignored AS ARRAY = REVERSE$(names)
+CheckText(JOIN(names, ","), "ab,cd,ef", "the argument names still holds ab, cd, ef after REVERSE$")
+CheckNum(LEN(names), 3, "the argument names still has 3 cells after REVERSE$")
+
+' --- 2. held in an AS ARRAY variable, as the first value and by assignment
+DIM w AS ARRAY = REVERSE$(names)
+CheckNum(LEN(w), 3, "DIM w AS ARRAY = REVERSE$(names) holds 3 cells")
+CheckText(JOIN(w, ","), "ef,cd,ab", "DIM w AS ARRAY = REVERSE$(names) holds ef, cd, ab")
+
+DIM later AS ARRAY = []
+later = REVERSE$(names)
+CheckNum(LEN(later), 3, "an AS ARRAY variable assigned REVERSE$(names) holds 3 cells")
+CheckText(JOIN(later, ","), "ef,cd,ab", "an AS ARRAY variable assigned REVERSE$(names) holds ef, cd, ab")
+
+DIM fromSplit AS ARRAY = REVERSE$(SPLIT("x y z", " "))
+CheckNum(LEN(fromSplit), 3, "REVERSE$ of a SPLIT result held AS ARRAY has 3 cells")
+
+' --- 2. passed to an AS ARRAY parameter
+CheckNum(CellCount(REVERSE$(names)), 3, "REVERSE$(names) passed to an AS ARRAY parameter has 3 cells")
+CheckText(Joined$(REVERSE$(names)), "ef,cd,ab", "REVERSE$(names) passed to an AS ARRAY parameter holds ef, cd, ab")
+
+' --- 2. returned from a FUNC AS ARRAY
+DIM back AS ARRAY = Backwards(names)
+CheckNum(LEN(back), 3, "a FUNC AS ARRAY returning REVERSE$ of its parameter answers 3 cells")
+CheckText(JOIN(back, ","), "ef,cd,ab", "a FUNC AS ARRAY returning REVERSE$ of its parameter answers ef, cd, ab")
+CheckNum(LEN(Backwards(["p", "q"])), 2, "a FUNC AS ARRAY returning REVERSE$ of a literal answers 2 cells")
+
+' --- 4. edges
+DIM fromEmpty AS ARRAY = REVERSE$(empty)
+CheckNum(LEN(fromEmpty), 0, "REVERSE$ of an empty array answers an array of LEN 0")
+CheckNum(LEN(REVERSE$(empty)), 0, "LEN of REVERSE$ of an empty array is 0")
+DIM one AS ARRAY = REVERSE$(oneCell)
+CheckNum(LEN(one), 1, "REVERSE$ of a one-cell array answers an array of one cell")
+CheckNum(LEN(REVERSE$(["solo"])), 1, "REVERSE$ of a one-cell literal answers one cell")
+
+' --- 2. cell reads give the text of the cell, not reversed
+CheckText(w[0], "ef", "w[0] of REVERSE$(names) is ef")
+CheckText(w[1], "cd", "w[1] of REVERSE$(names) is cd")
+CheckText(w[2], "ab", "the last cell w[2] of REVERSE$(names) is ab")
+CheckText(later[0], "ef", "cell 0 of an AS ARRAY variable assigned REVERSE$(names) is ef")
+CheckText(REVERSE$(names)[0], "ef", "REVERSE$(names)[0] read in place is ef")
+CheckText(REVERSE$(["ab", "cd", "ef"])[2], "ab", "the last cell of REVERSE$ of a literal read in place is ab")
+CheckText(fromSplit[0], "z", "cell 0 of REVERSE$ of a SPLIT result is z")
+CheckText(fromSplit[2], "x", "the last cell of REVERSE$ of a SPLIT result is x")
+CheckText(back[0], "ef", "cell 0 of a FUNC AS ARRAY's REVERSE$ answer is ef")
+CheckText(FirstCell$(REVERSE$(names)), "ef", "cell 0 read through an AS ARRAY parameter is ef")
+CheckText(InnerFirst$(names), "ef", "inside a FUNC, cell 0 of REVERSE$ of a parameter is ef")
+CheckText(one[0], "solo", "the one cell of REVERSE$ of a one-cell array is solo")
+CheckText(REVERSE$(box{"names"})[0], "ef", "cell 0 of REVERSE$ of a map field holding an array is ef")
+CheckText(REVERSE$(Names())[1], "cd", "cell 1 of REVERSE$ of a FUNC's array answer is cd")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
