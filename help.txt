@@ -3257,7 +3257,7 @@ Description: Makes the tree a file holds (.json prefab, .gltf or .glb, written b
 
 [SCENE.MODEL]
 Syntax: SCENE.MODEL(operation$, options) -> geometry
-Description: Builds a shape from a few numbers and answers it as a new "geometry". "lathe" turns a profile around the y axis (points, segments, angle, smooth); "extrude" gives a 2D outline a thickness along z (shape, holes, depth); "sweep" moves a circle or an outline along a path (path, radius or shape, radialsegments, closed, caps, smooth). "subdivide" rounds a geometry by Catmull-Clark subdivision (geometry, levels); "bevel" rounds the edges and corners of a convex solid (geometry, width, segments). The front of every triangle faces outward.
+Description: Builds a shape from a few numbers and answers it as a new "geometry". "lathe" turns a profile around the y axis (points, segments, angle, smooth); "extrude" gives a 2D outline a thickness along z (shape, holes, depth); "sweep" moves a circle or an outline along a path (path, radius or shape, radialsegments, closed, caps, smooth). "subdivide" rounds a geometry by Catmull-Clark subdivision (geometry, levels); "bevel" rounds the edges and corners of a convex solid (geometry, width, segments). "voxels" wraps the filled cells of a grid in rectangles (size, cells, scale); "field" draws the surface where a grid of numbers crosses a level, as for a distance field (size, values, level, spacing, origin). "union", "subtract" and "intersect" put two closed solids together (a, b: geometries, or meshes taken where they are in the world). The front of every triangle faces outward.
 
 [SCENE.COMPARE]
 Syntax: SCENE.COMPARE(path_a$, path_b$, [tolerance]) -> map

@@ -13,6 +13,7 @@ namespace {
 
 const double kTwoPi = 6.283185307179586476925286766559;
 const size_t kMostCorners = 10000;
+const size_t kMostHoles = 1000;
 const size_t kMostPathPoints = 100000;
 
 [[noreturn]] void fail(const char* fn, const std::string& what) {
@@ -389,6 +390,7 @@ Rings rings_of(Options& o, const char* fn) {
     if (flat && (flat->type != Prop::Vector || !flat->vector.empty()))
         fail(fn, "\"holes\" must be an array of outlines");
     if (const auto* holes = o.lists("holes")) {
+        if (holes->size() > kMostHoles) fail(fn, "an outline has at most " + std::to_string(kMostHoles) + " holes");
         for (const auto& h : *holes) {
             const std::vector<P2> hole = outline_of(h, "holes", false, fn);
             r.starts.push_back(r.pts.size());
@@ -1080,6 +1082,523 @@ int64_t bevel(Options& o, const char* fn) {
     return finish(b, fn);
 }
 
+// ── grids ───────────────────────────────────────────────
+
+const double kMostGridNumbers = 16000000;
+
+struct Grid {
+    int n[3] = {0, 0, 0};
+    const std::vector<double>* numbers = nullptr;
+    double at(int x, int y, int z) const { return (*numbers)[(size_t)x + (size_t)n[0] * ((size_t)y + (size_t)n[1] * (size_t)z)]; }
+};
+
+Grid grid_of(Options& o, const char* array_name, int fewest, const char* fn) {
+    Grid g;
+    const std::vector<double>* size = o.points("size", 1, 1, "number");
+    g.numbers = o.points(array_name, 1, 1, "number");
+    if (!size) fail(fn, quoted(o.operation) + " needs \"size\"");
+    if (size->size() != 3) fail(fn, "\"size\" must be three whole numbers");
+    double all = 1;
+    for (int k = 0; k < 3; k++) {
+        const double d = (*size)[k];
+        if (d != std::floor(d) || d < fewest || d > kMostGridNumbers)
+            fail(fn, "\"size\" must be three whole numbers of at least " + std::to_string(fewest));
+        g.n[k] = (int)d;
+        all *= d;
+    }
+    if (all > kMostGridNumbers) fail(fn, "a grid has at most 16000000 numbers");
+    if (!g.numbers) fail(fn, quoted(o.operation) + " needs " + quoted(array_name));
+    if ((double)g.numbers->size() != all)
+        fail(fn, quoted(array_name) + " must hold " + std::to_string((long long)all) + " numbers for this \"size\", not " +
+                     std::to_string(g.numbers->size()));
+    return g;
+}
+
+void room_for(const Built& b, const char* fn) {
+    if (b.positions.size() / 3 > kMostVertices || b.indices.size() / 3 > kMostVertices)
+        fail(fn, "the result would have more than " + std::to_string(kMostVertices) + " vertices or triangles");
+}
+
+// Two of the three coordinates of a place, measured across a box: the two
+// its normal leans on least.
+void box_uv(Vec p, Vec dir, Vec lo, Vec hi, double& u, double& w) {
+    const double ax = std::fabs(dir.x), ay = std::fabs(dir.y), az = std::fabs(dir.z);
+    const Vec span{std::max(hi.x - lo.x, 1e-300), std::max(hi.y - lo.y, 1e-300), std::max(hi.z - lo.z, 1e-300)};
+    const Vec rel{(p.x - lo.x) / span.x, (p.y - lo.y) / span.y, (p.z - lo.z) / span.z};
+    u = rel.x;
+    w = rel.y;
+    if (ax >= ay && ax >= az) { u = rel.z; w = rel.y; }
+    else if (ay >= az) { u = rel.x; w = rel.z; }
+    u = std::max(0.0, std::min(1.0, u));
+    w = std::max(0.0, std::min(1.0, w));
+}
+
+int64_t voxels(Options& o, const char* fn) {
+    const Grid g = grid_of(o, "cells", 1, fn);
+    const double scale = o.number("scale", 1);
+    o.done();
+    if (!(scale > 0)) fail(fn, "\"scale\" must be above 0");
+    bool any = false;
+    for (double d : *g.numbers)
+        if (d != 0) { any = true; break; }
+    if (!any) fail(fn, "\"cells\" has no filled cell");
+
+    Built b;
+    for (int d = 0; d < 3; d++) {
+        const int u = (d + 1) % 3, v = (d + 2) % 3;
+        const int nu = g.n[u], nv = g.n[v];
+        // What shows in one plane across d: the number of the cell whose
+        // side it is, and which way the side faces.
+        std::vector<double> kind((size_t)nu * nv);
+        std::vector<signed char> facing((size_t)nu * nv);
+        for (int q = 0; q <= g.n[d]; q++) {
+            for (int j = 0; j < nv; j++)
+                for (int i = 0; i < nu; i++) {
+                    int c[3];
+                    c[u] = i;
+                    c[v] = j;
+                    c[d] = q - 1;
+                    const double below = q > 0 ? g.at(c[0], c[1], c[2]) : 0.0;
+                    c[d] = q;
+                    const double above = q < g.n[d] ? g.at(c[0], c[1], c[2]) : 0.0;
+                    const size_t at = (size_t)i + (size_t)nu * j;
+                    facing[at] = 0;
+                    if ((below != 0) == (above != 0)) continue;
+                    facing[at] = below != 0 ? 1 : -1;
+                    kind[at] = below != 0 ? below : above;
+                }
+            for (int j = 0; j < nv; j++)
+                for (int i = 0; i < nu; i++) {
+                    const size_t at = (size_t)i + (size_t)nu * j;
+                    if (!facing[at]) continue;
+                    const signed char way = facing[at];
+                    const double what = kind[at];
+                    auto same = [&](int ii, int jj) {
+                        const size_t k = (size_t)ii + (size_t)nu * jj;
+                        return facing[k] == way && kind[k] == what;
+                    };
+                    int w = 1, h = 1;
+                    while (i + w < nu && same(i + w, j)) w++;
+                    bool grows = true;
+                    while (j + h < nv && grows) {
+                        for (int k = 0; k < w && grows; k++) grows = same(i + k, j + h);
+                        if (grows) h++;
+                    }
+                    for (int jj = 0; jj < h; jj++)
+                        for (int ii = 0; ii < w; ii++) facing[(size_t)(i + ii) + (size_t)nu * (j + jj)] = 0;
+                    auto corner = [&](int ii, int jj, double tu, double tv) {
+                        double p[3];
+                        p[u] = ii * scale;
+                        p[v] = jj * scale;
+                        p[d] = q * scale;
+                        double n[3] = {0, 0, 0};
+                        n[d] = way;
+                        return b.vertex({p[0], p[1], p[2]}, {n[0], n[1], n[2]}, tu, tv);
+                    };
+                    const uint32_t a = corner(i, j, 0, 0), c1 = corner(i + w, j, 1, 0), c2 = corner(i + w, j + h, 1, 1),
+                                   c3 = corner(i, j + h, 0, 1);
+                    if (way > 0) {
+                        b.triangle(a, c1, c2);
+                        b.triangle(a, c2, c3);
+                    } else {
+                        b.triangle(a, c2, c1);
+                        b.triangle(a, c3, c2);
+                    }
+                }
+            room_for(b, fn);
+        }
+    }
+    return finish(b, fn);
+}
+
+int64_t field(Options& o, const char* fn) {
+    const Grid g = grid_of(o, "values", 2, fn);
+    const double level = o.number("level", 0);
+    const double spacing = o.number("spacing", 1);
+    const std::vector<double>* origin = o.points("origin", 1, 1, "number");
+    o.done();
+    if (!(spacing > 0)) fail(fn, "\"spacing\" must be above 0");
+    if (origin && origin->size() != 3) fail(fn, "\"origin\" must be three numbers");
+    const Vec base = origin ? Vec{(*origin)[0], (*origin)[1], (*origin)[2]} : Vec{};
+    bool inside_any = false, outside_any = false;
+    for (double d : *g.numbers) {
+        if (d < level) inside_any = true;
+        else outside_any = true;
+    }
+    if (!inside_any) fail(fn, "no point of \"values\" is below the level, so there is no surface");
+    if (!outside_any) fail(fn, "every point of \"values\" is below the level, so there is no surface");
+
+    auto slope = [&](int x, int y, int z) {
+        auto along = [&](int axis) {
+            int c[3] = {x, y, z};
+            const int here = c[axis];
+            c[axis] = std::min(here + 1, g.n[axis] - 1);
+            const int up = c[axis];
+            const double after = g.at(c[0], c[1], c[2]);
+            c[axis] = std::max(here - 1, 0);
+            const double before = g.at(c[0], c[1], c[2]);
+            return (after - before) / (double)(up - c[axis]);
+        };
+        return Vec{along(0), along(1), along(2)};
+    };
+
+    Built b;
+    std::map<uint64_t, uint32_t> on_edge;
+    const uint64_t points_all = (uint64_t)g.n[0] * g.n[1] * g.n[2];
+    auto number_of = [&](const int c[3]) { return (uint64_t)c[0] + (uint64_t)g.n[0] * ((uint64_t)c[1] + (uint64_t)g.n[1] * (uint64_t)c[2]); };
+    // The vertex on the grid edge from an inside point to an outside one.
+    auto crossing = [&](const int in[3], const int out[3]) {
+        const uint64_t a = number_of(in), c = number_of(out);
+        const uint64_t key = a < c ? a * points_all + c : c * points_all + a;
+        auto found = on_edge.find(key);
+        if (found != on_edge.end()) return found->second;
+        const double va = g.at(in[0], in[1], in[2]), vc = g.at(out[0], out[1], out[2]);
+        const double t = (level - va) / (vc - va);
+        const Vec p = base + Vec{(in[0] + (out[0] - in[0]) * t) * spacing, (in[1] + (out[1] - in[1]) * t) * spacing,
+                                 (in[2] + (out[2] - in[2]) * t) * spacing};
+        Vec n = unit(slope(in[0], in[1], in[2]) * (1 - t) + slope(out[0], out[1], out[2]) * t);
+        if (!(length(n) > 0)) n = unit(Vec{(double)(out[0] - in[0]), (double)(out[1] - in[1]), (double)(out[2] - in[2])});
+        return on_edge[key] = b.vertex(p, n, 0, 0);
+    };
+    auto place = [&](uint32_t i) { return Vec{b.positions[3 * i], b.positions[3 * i + 1], b.positions[3 * i + 2]}; };
+    // A triangle whose front faces from the inside point to the outside one.
+    auto emit = [&](uint32_t a, uint32_t c, uint32_t d, const int in[3], const int out[3]) {
+        const Vec pa = place(a), pc = place(c), pd = place(d);
+        const Vec n = cross(pc - pa, pd - pa);
+        if (!(length(n) > 0)) return;
+        const Vec away{(double)(out[0] - in[0]), (double)(out[1] - in[1]), (double)(out[2] - in[2])};
+        if (dot(n, away) >= 0) b.triangle(a, c, d);
+        else b.triangle(a, d, c);
+    };
+    static const int kTets[6][4] = {{0, 1, 3, 7}, {0, 3, 2, 7}, {0, 2, 6, 7}, {0, 6, 4, 7}, {0, 4, 5, 7}, {0, 5, 1, 7}};
+    for (int z = 0; z + 1 < g.n[2]; z++) {
+        for (int y = 0; y + 1 < g.n[1]; y++)
+            for (int x = 0; x + 1 < g.n[0]; x++) {
+                int corner[8][3];
+                bool in[8];
+                int n_in = 0;
+                for (int k = 0; k < 8; k++) {
+                    corner[k][0] = x + (k & 1);
+                    corner[k][1] = y + ((k >> 1) & 1);
+                    corner[k][2] = z + ((k >> 2) & 1);
+                    in[k] = g.at(corner[k][0], corner[k][1], corner[k][2]) < level;
+                    n_in += in[k];
+                }
+                if (n_in == 0 || n_in == 8) continue;
+                for (const auto& tet : kTets) {
+                    int inside[4], outside[4], ni = 0, no = 0;
+                    for (int k = 0; k < 4; k++) {
+                        if (in[tet[k]]) inside[ni++] = tet[k];
+                        else outside[no++] = tet[k];
+                    }
+                    if (ni == 0 || ni == 4) continue;
+                    if (ni == 1) {
+                        emit(crossing(corner[inside[0]], corner[outside[0]]), crossing(corner[inside[0]], corner[outside[1]]),
+                             crossing(corner[inside[0]], corner[outside[2]]), corner[inside[0]], corner[outside[0]]);
+                    } else if (ni == 3) {
+                        emit(crossing(corner[inside[0]], corner[outside[0]]), crossing(corner[inside[1]], corner[outside[0]]),
+                             crossing(corner[inside[2]], corner[outside[0]]), corner[inside[0]], corner[outside[0]]);
+                    } else {
+                        const uint32_t p00 = crossing(corner[inside[0]], corner[outside[0]]);
+                        const uint32_t p01 = crossing(corner[inside[0]], corner[outside[1]]);
+                        const uint32_t p10 = crossing(corner[inside[1]], corner[outside[0]]);
+                        const uint32_t p11 = crossing(corner[inside[1]], corner[outside[1]]);
+                        emit(p00, p01, p11, corner[inside[0]], corner[outside[0]]);
+                        emit(p00, p11, p10, corner[inside[0]], corner[outside[0]]);
+                    }
+                }
+            }
+        room_for(b, fn);
+    }
+    if (b.indices.empty()) fail(fn, "the field gives no surface");
+    Vec lo = place(0), hi = lo;
+    const uint32_t n_vertices = (uint32_t)(b.positions.size() / 3);
+    for (uint32_t i = 1; i < n_vertices; i++) {
+        const Vec p = place(i);
+        lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+        hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+    }
+    for (uint32_t i = 0; i < n_vertices; i++)
+        box_uv(place(i), Vec{b.normals[3 * i], b.normals[3 * i + 1], b.normals[3 * i + 2]}, lo, hi, b.uvs[2 * i], b.uvs[2 * i + 1]);
+    return finish(b, fn);
+}
+
+// ── two solids together ─────────────────────────────────
+
+const size_t kMostCutTriangles = 20000;
+
+struct Cut {
+    struct Point {
+        Vec p, n;
+        double u = 0, v = 0;
+    };
+    struct Plane {
+        Vec normal;
+        double w = 0;
+    };
+    struct Piece {
+        std::vector<Point> points;
+        Plane plane;
+    };
+    struct Node {
+        Plane plane;
+        bool has_plane = false;
+        int front = -1, back = -1;
+        std::vector<Piece> pieces;
+    };
+    // A tree of planes; node 0 is its top.
+    struct Tree {
+        std::vector<Node> nodes;
+    };
+
+    double grain = 1e-9;
+
+    static void flip(Piece& piece) {
+        std::reverse(piece.points.begin(), piece.points.end());
+        for (Point& p : piece.points) p.n = p.n * -1.0;
+        piece.plane.normal = piece.plane.normal * -1.0;
+        piece.plane.w = -piece.plane.w;
+    }
+
+    // Sorts a piece by a plane: whole in front or behind, in the plane
+    // (then by the way it faces), or cut into a front and a back part.
+    void split(const Plane& plane, const Piece& piece, std::vector<Piece>& same_front, std::vector<Piece>& same_back,
+               std::vector<Piece>& front, std::vector<Piece>& back) const {
+        enum { kIn = 0, kFront = 1, kBack = 2, kBoth = 3 };
+        int kind = 0;
+        std::vector<int> kinds;
+        kinds.reserve(piece.points.size());
+        for (const Point& p : piece.points) {
+            const double t = dot(plane.normal, p.p) - plane.w;
+            const int k = t < -grain ? kBack : (t > grain ? kFront : kIn);
+            kind |= k;
+            kinds.push_back(k);
+        }
+        if (kind == kIn) {
+            (dot(plane.normal, piece.plane.normal) > 0 ? same_front : same_back).push_back(piece);
+        } else if (kind == kFront) {
+            front.push_back(piece);
+        } else if (kind == kBack) {
+            back.push_back(piece);
+        } else {
+            Piece f, b;
+            f.plane = b.plane = piece.plane;
+            const size_t n = piece.points.size();
+            for (size_t i = 0; i < n; i++) {
+                const size_t j = (i + 1) % n;
+                const Point& pi = piece.points[i];
+                const Point& pj = piece.points[j];
+                if (kinds[i] != kBack) f.points.push_back(pi);
+                if (kinds[i] != kFront) b.points.push_back(pi);
+                if ((kinds[i] | kinds[j]) == kBoth) {
+                    const double t = (plane.w - dot(plane.normal, pi.p)) / dot(plane.normal, pj.p - pi.p);
+                    Point mid;
+                    mid.p = pi.p + (pj.p - pi.p) * t;
+                    mid.n = pi.n + (pj.n - pi.n) * t;
+                    mid.u = pi.u + (pj.u - pi.u) * t;
+                    mid.v = pi.v + (pj.v - pi.v) * t;
+                    f.points.push_back(mid);
+                    b.points.push_back(mid);
+                }
+            }
+            if (f.points.size() >= 3) front.push_back(std::move(f));
+            if (b.points.size() >= 3) back.push_back(std::move(b));
+        }
+    }
+
+    void build(Tree& tree, std::vector<Piece> pieces, const char* fn) const {
+        if (tree.nodes.empty()) tree.nodes.emplace_back();
+        std::vector<std::pair<int, std::vector<Piece>>> todo;
+        todo.emplace_back(0, std::move(pieces));
+        while (!todo.empty()) {
+            const int at = todo.back().first;
+            std::vector<Piece> mine = std::move(todo.back().second);
+            todo.pop_back();
+            if (mine.empty()) continue;
+            if (!tree.nodes[at].has_plane) {
+                tree.nodes[at].plane = mine[0].plane;
+                tree.nodes[at].has_plane = true;
+            }
+            std::vector<Piece> front, back;
+            const Plane plane = tree.nodes[at].plane;
+            for (const Piece& piece : mine) split(plane, piece, tree.nodes[at].pieces, tree.nodes[at].pieces, front, back);
+            if (tree.nodes.size() > 4 * kMostVertices) fail(fn, "the two solids cut each other into too many pieces");
+            if (!front.empty()) {
+                if (tree.nodes[at].front < 0) {
+                    tree.nodes[at].front = (int)tree.nodes.size();
+                    tree.nodes.emplace_back();
+                }
+                todo.emplace_back(tree.nodes[at].front, std::move(front));
+            }
+            if (!back.empty()) {
+                if (tree.nodes[at].back < 0) {
+                    tree.nodes[at].back = (int)tree.nodes.size();
+                    tree.nodes.emplace_back();
+                }
+                todo.emplace_back(tree.nodes[at].back, std::move(back));
+            }
+        }
+    }
+
+    static void invert(Tree& tree) {
+        for (Node& node : tree.nodes) {
+            for (Piece& piece : node.pieces) flip(piece);
+            node.plane.normal = node.plane.normal * -1.0;
+            node.plane.w = -node.plane.w;
+            std::swap(node.front, node.back);
+        }
+    }
+
+    // The parts of the pieces that are not inside the solid of the tree.
+    std::vector<Piece> clipped(const Tree& tree, std::vector<Piece> pieces) const {
+        if (tree.nodes.empty() || !tree.nodes[0].has_plane) return pieces;
+        std::vector<Piece> kept;
+        std::vector<std::pair<int, std::vector<Piece>>> todo;
+        todo.emplace_back(0, std::move(pieces));
+        while (!todo.empty()) {
+            const int at = todo.back().first;
+            const std::vector<Piece> mine = std::move(todo.back().second);
+            todo.pop_back();
+            const Node& node = tree.nodes[at];
+            if (!node.has_plane) {
+                kept.insert(kept.end(), mine.begin(), mine.end());
+                continue;
+            }
+            std::vector<Piece> front, back;
+            for (const Piece& piece : mine) split(node.plane, piece, front, back, front, back);
+            if (node.front >= 0) todo.emplace_back(node.front, std::move(front));
+            else kept.insert(kept.end(), front.begin(), front.end());
+            if (node.back >= 0) todo.emplace_back(node.back, std::move(back));
+        }
+        return kept;
+    }
+
+    void clip_to(Tree& tree, const Tree& other) const {
+        for (Node& node : tree.nodes) node.pieces = clipped(other, std::move(node.pieces));
+    }
+
+    static std::vector<Piece> all(const Tree& tree) {
+        std::vector<Piece> out;
+        for (const Node& node : tree.nodes) out.insert(out.end(), node.pieces.begin(), node.pieces.end());
+        return out;
+    }
+};
+
+// The triangles of a geometry, or of a mesh in its world, as pieces.
+std::vector<Cut::Piece> pieces_of(Options& o, const char* name, const char* fn) {
+    const Prop* p = o.value(name);
+    if (!p) fail(fn, quoted(o.operation) + " needs " + quoted(name));
+    if (p->type != Prop::Number || !std::isfinite(p->number) || p->number != std::floor(p->number) || std::fabs(p->number) > 9e15)
+        fail(fn, quoted(name) + " must be the handle of a geometry or of a mesh");
+    const int64_t handle = (int64_t)p->number;
+    const Object* given = find(handle);
+    double m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const Object* geometry = given;
+    if (given && given->kind == Kind::Mesh) {
+        geometry = find(given->geometry);
+        if (!geometry) fail(fn, "the mesh of " + quoted(name) + " has no geometry");
+        world_matrix(handle, m);
+    }
+    if (!geometry || !is_geometry(geometry->kind)) fail(fn, quoted(name) + " must be the handle of a geometry or of a mesh");
+    const Shape& shape = shape_of(*geometry);
+    // Normals go with the cofactors of the matrix; a mirror turns the triangles over.
+    const double c[9] = {m[5] * m[10] - m[9] * m[6], m[9] * m[2] - m[1] * m[10], m[1] * m[6] - m[5] * m[2],
+                         m[8] * m[6] - m[4] * m[10], m[0] * m[10] - m[8] * m[2], m[4] * m[2] - m[0] * m[6],
+                         m[4] * m[9] - m[8] * m[5], m[8] * m[1] - m[0] * m[9], m[0] * m[5] - m[4] * m[1]};
+    const double det = m[0] * c[0] + m[4] * c[1] + m[8] * c[2];
+    if (!std::isfinite(det) || det == 0) fail(fn, "the mesh of " + quoted(name) + " is scaled to nothing");
+    std::vector<Cut::Piece> out;
+    for (size_t t = 0; t + 2 < shape.indices.size(); t += 3) {
+        Cut::Piece piece;
+        for (int k = 0; k < 3; k++) {
+            const uint32_t i = shape.indices[t + (det < 0 ? 2 - k : k)];
+            const double x = shape.positions[3 * i], y = shape.positions[3 * i + 1], z = shape.positions[3 * i + 2];
+            Cut::Point point;
+            point.p = {m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13],
+                       m[2] * x + m[6] * y + m[10] * z + m[14]};
+            if (3 * (size_t)i + 2 < shape.normals.size()) {
+                const double nx = shape.normals[3 * i], ny = shape.normals[3 * i + 1], nz = shape.normals[3 * i + 2];
+                point.n = unit(Vec{c[0] * nx + c[3] * ny + c[6] * nz, c[1] * nx + c[4] * ny + c[7] * nz,
+                                   c[2] * nx + c[5] * ny + c[8] * nz} * (det < 0 ? -1.0 : 1.0));
+            }
+            if (2 * (size_t)i + 1 < shape.uvs.size()) {
+                point.u = shape.uvs[2 * i];
+                point.v = shape.uvs[2 * i + 1];
+            }
+            if (!std::isfinite(point.p.x) || !std::isfinite(point.p.y) || !std::isfinite(point.p.z))
+                fail(fn, "a vertex of " + quoted(name) + " is not at a finite place");
+            piece.points.push_back(point);
+        }
+        const Vec n = cross(piece.points[1].p - piece.points[0].p, piece.points[2].p - piece.points[0].p);
+        if (!(length(n) > 0)) continue;
+        piece.plane.normal = unit(n);
+        piece.plane.w = dot(piece.plane.normal, piece.points[0].p);
+        out.push_back(std::move(piece));
+    }
+    if (out.empty()) fail(fn, quoted(name) + " has no triangle");
+    return out;
+}
+
+int64_t combine(Options& o, int how, const char* fn) {
+    std::vector<Cut::Piece> first = pieces_of(o, "a", fn);
+    std::vector<Cut::Piece> second = pieces_of(o, "b", fn);
+    o.done();
+    if (first.size() + second.size() > kMostCutTriangles)
+        fail(fn, "the two solids together have more than " + std::to_string(kMostCutTriangles) + " triangles");
+    Cut cut;
+    double reach = 0;
+    for (const auto* list : {&first, &second})
+        for (const Cut::Piece& piece : *list)
+            for (const Cut::Point& p : piece.points) reach = std::max({reach, std::fabs(p.p.x), std::fabs(p.p.y), std::fabs(p.p.z)});
+    cut.grain = std::max(reach, 1e-300) * 1e-9;
+
+    Cut::Tree a, b;
+    cut.build(a, std::move(first), fn);
+    cut.build(b, std::move(second), fn);
+    if (how == 0) {
+        cut.clip_to(a, b);
+        cut.clip_to(b, a);
+        Cut::invert(b);
+        cut.clip_to(b, a);
+        Cut::invert(b);
+        cut.build(a, Cut::all(b), fn);
+    } else if (how == 1) {
+        Cut::invert(a);
+        cut.clip_to(a, b);
+        cut.clip_to(b, a);
+        Cut::invert(b);
+        cut.clip_to(b, a);
+        Cut::invert(b);
+        cut.build(a, Cut::all(b), fn);
+        Cut::invert(a);
+    } else {
+        Cut::invert(a);
+        cut.clip_to(b, a);
+        Cut::invert(b);
+        cut.clip_to(a, b);
+        cut.clip_to(b, a);
+        cut.build(a, Cut::all(b), fn);
+        Cut::invert(a);
+    }
+
+    Built out;
+    for (const Cut::Piece& piece : Cut::all(a)) {
+        const uint32_t first_vertex = (uint32_t)(out.positions.size() / 3);
+        for (const Cut::Point& p : piece.points) {
+            Vec n = unit(p.n);
+            if (!(length(n) > 0)) n = piece.plane.normal;
+            out.vertex(p.p, n, std::max(0.0, std::min(1.0, p.u)), std::max(0.0, std::min(1.0, p.v)));
+        }
+        for (size_t i = 1; i + 1 < piece.points.size(); i++) {
+            const Vec area = cross(piece.points[i].p - piece.points[0].p, piece.points[i + 1].p - piece.points[0].p);
+            if (length(area) > 0) out.triangle(first_vertex, first_vertex + (uint32_t)i, first_vertex + (uint32_t)i + 1);
+        }
+        room_for(out, fn);
+    }
+    if (out.indices.empty()) fail(fn, "nothing is left of the two solids");
+    return finish(out, fn);
+}
+
 }  // namespace
 
 int64_t model(const std::string& operation, const ModelOptions& options, const char* fn) {
@@ -1089,7 +1608,12 @@ int64_t model(const std::string& operation, const ModelOptions& options, const c
     if (operation == "sweep") return sweep(o, fn);
     if (operation == "subdivide") return subdivide(o, fn);
     if (operation == "bevel") return bevel(o, fn);
-    fail(fn, "there is no operation " + quoted(operation) + "; there are lathe, extrude, sweep, subdivide and bevel");
+    if (operation == "voxels") return voxels(o, fn);
+    if (operation == "field") return field(o, fn);
+    if (operation == "union") return combine(o, 0, fn);
+    if (operation == "subtract") return combine(o, 1, fn);
+    if (operation == "intersect") return combine(o, 2, fn);
+    fail(fn, "there is no operation " + quoted(operation) + "; there are lathe, extrude, sweep, subdivide, bevel, voxels, field, union, subtract and intersect");
 }
 
 }  // namespace scene

@@ -1827,6 +1827,697 @@ SUB RunBevel()
     FreeGeo(src)
 ENDSUB
 
+' ---- "voxels" and "field": helpers ----
+
+' The area of all triangles of the result Grab read last.
+FUNC SurfaceArea() AS DOUBLE
+    IF NOT geoSound THEN RETURN 0
+    DIM t AS INTEGER
+    DIM twice AS DOUBLE = 0
+    FOR t = 0 TO gT - 1
+        FaceOf(t)
+        twice = twice + SQR(faceX * faceX + faceY * faceY + faceZ * faceZ)
+    NEXT t
+    RETURN twice / 2
+ENDFUNC
+
+FUNC CountUv(u AS DOUBLE, v AS DOUBLE) AS INTEGER
+    IF NOT geoSound THEN RETURN 0
+    DIM i AS INTEGER
+    DIM hits AS INTEGER = 0
+    FOR i = 0 TO gV - 1
+        IF Near(UvAt(i, 0), u) ANDALSO Near(UvAt(i, 1), v) THEN hits = hits + 1
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+' The rules of "voxels" on result h: rects rectangles with four vertices of
+' their own, cellCount filled cells and openSides open sides of the edge s.
+SUB VoxCheck(h AS INTEGER, rects AS INTEGER, cellCount AS INTEGER, openSides AS INTEGER, s AS DOUBLE, name$)
+    DIM built AS BOOLEAN = Grab(h)
+    DIM ok AS BOOLEAN = built ANDALSO gKind$ = "geometry" ANDALSO ArraysFilled() ANDALSO IndicesInside()
+    DIM sized AS BOOLEAN = gV = 4 * rects ANDALSO gT = 2 * rects
+    DIM fourUvs AS BOOLEAN = CountUv(0, 0) = rects ANDALSO CountUv(1, 0) = rects ANDALSO CountUv(1, 1) = rects ANDALSO CountUv(0, 1) = rects
+    DIM flat AS BOOLEAN = built ANDALSO NormalsUnit() ANDALSO NormalsFlat()
+    IF NOT (ok ANDALSO sized ANDALSO fourUvs ANDALSO flat) THEN
+        PRINT "  kind: "; gKind$; ", vertices: "; gV; " (want "; 4 * rects; "), triangles: "; gT; " (want "; 2 * rects; ")"
+        PRINT "  the four texture coordinates once for each rectangle: "; fourUvs; ", flat normals of length 1: "; flat
+    ENDIF
+    Check(ok ANDALSO sized ANDALSO fourUvs ANDALSO flat, name$ + ": a geometry of " + STR$(rects) + " rectangles, each with its own four vertices, a flat normal and the texture coordinates (0, 0), (1, 0), (1, 1), (0, 1)")
+    VolCheck(SignedVolume(), cellCount * s * s * s, name$ + ": the volume the triangles enclose is the number of filled cells times scale x scale x scale, counted positive")
+    VolCheck(SurfaceArea(), openSides * s * s, name$ + ": the area of the triangles is the number of open sides times scale x scale")
+ENDSUB
+
+' n numbers, all v.
+FUNC Filled(n AS INTEGER, v AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = RESHAPE([v], [n])
+    RETURN out
+ENDFUNC
+
+' A grid of nx x ny x nz numbers, all outVal but the one at (px, py, pz).
+FUNC PointGrid(nx AS INTEGER, ny AS INTEGER, nz AS INTEGER, px AS INTEGER, py AS INTEGER, pz AS INTEGER, inVal AS DOUBLE, outVal AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = RESHAPE([outVal], [nx * ny * nz])
+    out[px + nx * (py + ny * pz)] = inVal
+    RETURN out
+ENDFUNC
+
+' The distance to (cx, cy, cz) less r at every point of a grid, x fastest.
+FUNC BallGrid(nx AS INTEGER, ny AS INTEGER, nz AS INTEGER, cx AS DOUBLE, cy AS DOUBLE, cz AS DOUBLE, r AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = RESHAPE([0.5], [nx * ny * nz])
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM z AS INTEGER
+    FOR z = 0 TO nz - 1
+        FOR y = 0 TO ny - 1
+            FOR x = 0 TO nx - 1
+                out[x + nx * (y + ny * z)] = SQR((x - cx) * (x - cx) + (y - cy) * (y - cy) + (z - cz) * (z - cz)) - r
+            NEXT x
+        NEXT y
+    NEXT z
+    RETURN out
+ENDFUNC
+
+' The smaller of the distances to two middles on the line y = z = 5.5, less r.
+FUNC TwoBallGrid(nx AS INTEGER, ny AS INTEGER, nz AS INTEGER, ax AS DOUBLE, bx AS DOUBLE, r AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = RESHAPE([0.5], [nx * ny * nz])
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM z AS INTEGER
+    DIM da AS DOUBLE
+    DIM db AS DOUBLE
+    FOR z = 0 TO nz - 1
+        FOR y = 0 TO ny - 1
+            FOR x = 0 TO nx - 1
+                da = SQR((x - ax) * (x - ax) + (y - 5.5) * (y - 5.5) + (z - 5.5) * (z - 5.5))
+                db = SQR((x - bx) * (x - bx) + (y - 5.5) * (y - 5.5) + (z - 5.5) * (z - 5.5))
+                IF db < da THEN da = db
+                out[x + nx * (y + ny * z)] = da - r
+            NEXT x
+        NEXT y
+    NEXT z
+    RETURN out
+ENDFUNC
+
+' The largest of |x - cx| - hx, |y - cy| - hy, |z - cz| - hz: negative inside a box.
+FUNC BoxGrid(nx AS INTEGER, ny AS INTEGER, nz AS INTEGER, cx AS DOUBLE, cy AS DOUBLE, cz AS DOUBLE, hx AS DOUBLE, hy AS DOUBLE, hz AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = RESHAPE([0.5], [nx * ny * nz])
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM z AS INTEGER
+    DIM far AS DOUBLE
+    FOR z = 0 TO nz - 1
+        FOR y = 0 TO ny - 1
+            FOR x = 0 TO nx - 1
+                far = ABS(x - cx) - hx
+                IF ABS(y - cy) - hy > far THEN far = ABS(y - cy) - hy
+                IF ABS(z - cz) - hz > far THEN far = ABS(z - cz) - hz
+                out[x + nx * (y + ny * z)] = far
+            NEXT x
+        NEXT y
+    NEXT z
+    RETURN out
+ENDFUNC
+
+' Counts, by the numbers of the vertices as the indices give them, how many
+' triangles each edge belongs to. TRUE when that is two everywhere; edgeOnce
+' holds the edges of one triangle only.
+FUNC SharedEdges() AS BOOLEAN
+    edgeOnce = 0
+    edgeWrong = 1
+    IF NOT geoSound THEN RETURN FALSE
+    edgeWrong = 0
+    DIM codes AS ARRAY = RESHAPE([0], [3 * gT])
+    DIM t AS INTEGER
+    DIM k AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    FOR t = 0 TO gT - 1
+        FOR k = 0 TO 2
+            a = CornerOf(t, k)
+            b = CornerOf(t, (k + 1) MOD 3)
+            IF a = b THEN edgeWrong = edgeWrong + 1
+            IF b < a THEN
+                codes[3 * t + k] = b * gV + a
+            ELSE
+                codes[3 * t + k] = a * gV + b
+            ENDIF
+        NEXT k
+    NEXT t
+    DIM ordered AS ARRAY = SORT(codes)
+    DIM i AS INTEGER
+    DIM runLen AS INTEGER = 1
+    FOR i = 1 TO LEN(ordered)
+        IF i < LEN(ordered) ANDALSO CDBL(ordered[i]) = CDBL(ordered[i - 1]) THEN
+            runLen = runLen + 1
+        ELSE
+            IF runLen = 1 THEN edgeOnce = edgeOnce + 1
+            IF runLen <> 2 THEN edgeWrong = edgeWrong + 1
+            runLen = 1
+        ENDIF
+    NEXT i
+    RETURN edgeWrong = 0
+ENDFUNC
+
+' The distance of vertex i to the point (cx, cy, cz).
+FUNC FarFrom(i AS INTEGER, cx AS DOUBLE, cy AS DOUBLE, cz AS DOUBLE) AS DOUBLE
+    DIM dx AS DOUBLE = PosAt(i, 0) - cx
+    DIM dy AS DOUBLE = PosAt(i, 1) - cy
+    DIM dz AS DOUBLE = PosAt(i, 2) - cz
+    RETURN SQR(dx * dx + dy * dy + dz * dz)
+ENDFUNC
+
+' Every vertex is at most slack away from the sphere of radius r around (cx, cy, cz).
+FUNC NearSphere(cx AS DOUBLE, cy AS DOUBLE, cz AS DOUBLE, r AS DOUBLE, slack AS DOUBLE) AS BOOLEAN
+    IF NOT geoSound THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM worst AS DOUBLE = 0
+    FOR i = 0 TO gV - 1
+        IF ABS(FarFrom(i, cx, cy, cz) - r) > worst THEN worst = ABS(FarFrom(i, cx, cy, cz) - r)
+    NEXT i
+    IF worst > slack THEN PRINT "  farthest vertex from the sphere: "; worst; ", allowed: "; slack
+    RETURN worst <= slack
+ENDFUNC
+
+' Every normal points away from (cx, cy, cz): along the line from there to
+' its vertex, to within about 25 degrees.
+FUNC NormalsAway(cx AS DOUBLE, cy AS DOUBLE, cz AS DOUBLE) AS BOOLEAN
+    IF NOT geoSound THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM d AS DOUBLE
+    DIM along AS DOUBLE
+    DIM ok AS BOOLEAN = TRUE
+    FOR i = 0 TO gV - 1
+        d = FarFrom(i, cx, cy, cz)
+        IF d <= 0 THEN
+            ok = FALSE
+        ELSE
+            along = (NrmAt(i, 0) * (PosAt(i, 0) - cx) + NrmAt(i, 1) * (PosAt(i, 1) - cy) + NrmAt(i, 2) * (PosAt(i, 2) - cz)) / d
+            IF along < 0.9 THEN ok = FALSE
+        ENDIF
+    NEXT i
+    RETURN ok
+ENDFUNC
+
+' got is within share (0.05 = 5 percent) of want.
+SUB ShareCheck(got AS DOUBLE, want AS DOUBLE, share AS DOUBLE, label$)
+    DIM ok AS BOOLEAN = ABS(got - want) <= share * want
+    IF NOT ok THEN PRINT "  got: "; got; " want: "; want; " within "; share * 100; " percent"
+    Check(ok, label$)
+ENDSUB
+
+FUNC BallVolume(r AS DOUBLE) AS DOUBLE
+    RETURN 4 / 3 * MATH.PI * r * r * r
+ENDFUNC
+
+' ---- "voxels" ----
+
+SUB RunVoxels()
+    DIM h AS INTEGER = 0
+    DIM six AS BOOLEAN = FALSE
+
+    ' one cell
+    h = Build("voxels", {"size": [1, 1, 1], "cells": [1]})
+    VoxCheck(h, 6, 1, 6, 1, "voxels of one cell")
+    BoundsCheck(h, [0, 0, 0, 1, 1, 1], "the cell (0, 0, 0) fills the cube from (0, 0, 0) to (1, 1, 1) with the default scale of 1")
+    six = CountNormal(1, 0, 0) = 4 ANDALSO CountNormal(-1, 0, 0) = 4 ANDALSO CountNormal(0, 1, 0) = 4 ANDALSO CountNormal(0, -1, 0) = 4
+    Check(six ANDALSO CountNormal(0, 0, 1) = 4 ANDALSO CountNormal(0, 0, -1) = 4, "one cell is 6 rectangles: four vertices with the normal of each of the six directions")
+    Check(CountPlaceNormal(1, 1, 1, 1, 0, 0) = 1 ANDALSO CountPlaceNormal(0, 0, 0, -1, 0, 0) = 1 ANDALSO CountPlaceNormal(1, 1, 1, 0, 0, 1) = 1 ANDALSO CountPlaceNormal(0, 0, 0, 0, -1, 0) = 1, "the normals face outward: +x at the side x = 1, -x at x = 0, +z at z = 1, -y at y = 0")
+    FreeGeo(h)
+
+    ' a block of equal cells
+    h = Build("voxels", {"size": [3, 2, 4], "cells": Filled(24, 7)})
+    VoxCheck(h, 6, 24, 52, 1, "voxels of a block of 3 x 2 x 4 equal cells (24 vertices and 12 triangles, as one cell is)")
+    BoundsCheck(h, [0, 0, 0, 3, 2, 4], "a block of 3 x 2 x 4 cells reaches from (0, 0, 0) to (3, 2, 4)")
+    FreeGeo(h)
+
+    ' scale
+    h = Build("voxels", {"size": [1, 1, 1], "cells": [1], "scale": 2})
+    VoxCheck(h, 6, 1, 6, 2, "voxels of one cell with scale 2")
+    BoundsCheck(h, [0, 0, 0, 2, 2, 2], "scale is the edge of a cell: one cell with scale 2 reaches to (2, 2, 2)")
+    FreeGeo(h)
+
+    h = Build("voxels", {"size": [2, 1, 1], "cells": [0, 1], "scale": 0.5})
+    BoundsCheck(h, [0.5, 0, 0, 1, 0.5, 0.5], "the cell (1, 0, 0) with scale 0.5 fills the cube from (0.5, 0, 0) to (1, 0.5, 0.5)")
+    FreeGeo(h)
+
+    ' the order of the array: x runs fastest, then y, then z
+    h = Build("voxels", {"size": [1, 2, 1], "cells": [0, 1]})
+    BoundsCheck(h, [0, 1, 0, 1, 2, 1], "with the size [1, 2, 1] the second number is the cell (0, 1, 0)")
+    FreeGeo(h)
+    h = Build("voxels", {"size": [1, 1, 2], "cells": [0, 1]})
+    BoundsCheck(h, [0, 0, 1, 1, 1, 2], "with the size [1, 1, 2] the second number is the cell (0, 0, 1)")
+    FreeGeo(h)
+    h = Build("voxels", {"size": [2, 3, 4], "cells": PointGrid(2, 3, 4, 1, 2, 3, 1, 0)})
+    VoxCheck(h, 6, 1, 6, 1, "voxels of the one cell (1, 2, 3) in a grid of 2 x 3 x 4")
+    BoundsCheck(h, [1, 2, 3, 2, 3, 4], "the number of the place (x, y, z) is at x + nx x (y + ny x z): number 23 of 2 x 3 x 4 is the cell (1, 2, 3)")
+    FreeGeo(h)
+
+    ' a cell is filled when its number is not 0
+    h = Build("voxels", {"size": [2, 1, 1], "cells": [-1, 0]})
+    CountsCheck(h, 24, 12, "a cell with the number -1 is filled: its number is not 0")
+    FreeGeo(h)
+    h = Build("voxels", {"size": [2, 1, 1], "cells": [0, 0.5]})
+    CountsCheck(h, 24, 12, "a cell with the number 0.5 is filled: its number is not 0")
+    FreeGeo(h)
+
+    ' two numbers side by side
+    h = Build("voxels", {"size": [2, 1, 1], "cells": [3, 3]})
+    VoxCheck(h, 6, 2, 10, 1, "voxels of two cells with the same number side by side, joined")
+    FreeGeo(h)
+    h = Build("voxels", {"size": [2, 1, 1], "cells": [1, 2]})
+    VoxCheck(h, 10, 2, 10, 1, "voxels of two cells with different numbers side by side, never joined: five rectangles each")
+    BoundsCheck(h, [0, 0, 0, 2, 1, 1], "two cells side by side reach from (0, 0, 0) to (2, 1, 1)")
+    FreeGeo(h)
+
+    ' the L of the example
+    h = Build("voxels", {"size": [2, 2, 1], "cells": [1, 1, 1, 0], "scale": 0.5})
+    VoxCheck(h, 10, 3, 14, 0.5, "voxels of the example, an L of three cells with scale 0.5: two rectangles above, two below, six around")
+    BoundsCheck(h, [0, 0, 0, 1, 1, 0.5], "the L of three cells with scale 0.5 reaches from (0, 0, 0) to (1, 1, 0.5)")
+    Check(CountPlaceNormal(0.5, 0.5, 0, 1, 0, 0) = 1 ANDALSO CountPlaceNormal(0.5, 0.5, 0, 0, 1, 0) = 1, "a side with no filled cell behind it is part of the surface: the two sides in the inner corner of the L face +x and +y")
+    FreeGeo(h)
+
+    ' a hollow block and a ring
+    DIM shell AS ARRAY = Filled(27, 1)
+    shell[13] = 0
+    h = Build("voxels", {"size": [3, 3, 3], "cells": shell})
+    VoxCheck(h, 12, 26, 60, 1, "voxels of a block of 3 x 3 x 3 with the cell in the middle empty: 6 rectangles outside, 6 inside")
+    BoundsCheck(h, [0, 0, 0, 3, 3, 3], "the hollow block reaches from (0, 0, 0) to (3, 3, 3)")
+    Check(CountPlaceNormal(1, 1, 1, 1, 0, 0) = 1 ANDALSO CountPlaceNormal(2, 2, 2, -1, 0, 0) = 1, "the sides around the empty cell face into it: +x at x = 1, -x at x = 2")
+    FreeGeo(h)
+
+    h = Build("voxels", {"size": [3, 3, 1], "cells": [1, 1, 1, 1, 0, 1, 1, 1, 1]})
+    VoxCheck(h, 16, 8, 32, 1, "voxels of a ring of 8 cells with a hole through it: 4 rectangles above, 4 below, 4 around, 4 in the hole")
+    FreeGeo(h)
+
+    ' separate cells
+    h = Build("voxels", {"size": [3, 1, 1], "cells": [1, 0, 1]})
+    VoxCheck(h, 12, 2, 12, 1, "voxels of two cells with an empty cell between them: 6 rectangles each")
+    BoundsCheck(h, [0, 0, 0, 3, 1, 1], "two separate cells reach from (0, 0, 0) to (3, 1, 1)")
+    FreeGeo(h)
+
+    ' errors
+    DIM notNum AS DOUBLE = SQR(-1)
+    DIM oneText AS ARRAY = ["full"]
+    Refused("voxels", {"cells": [1]}, "voxels without size, which is required, is an error")
+    Refused("voxels", {"size": [1, 1, 1]}, "voxels without cells, which are required, is an error")
+    Refused("voxels", {"size": [2, 2, 2], "cells": [1, 1, 1, 1, 1, 1, 1]}, "7 cells for a size of 2 x 2 x 2 are an error: an array of another length")
+    Refused("voxels", {"size": [1, 1, 1], "cells": [1, 1]}, "2 cells for a size of 1 x 1 x 1 are an error: an array of another length")
+    Refused("voxels", {"size": [0, 1, 1], "cells": []}, "a size with a 0 is an error: whole numbers of at least 1")
+    Refused("voxels", {"size": [1.5, 1, 1], "cells": [1]}, "a size with a fraction is an error: whole numbers")
+    Refused("voxels", {"size": [2, 2], "cells": [1, 1, 1, 1]}, "a size of two numbers is an error: [nx, ny, nz]")
+    Refused("voxels", {"size": "big", "cells": [1]}, "size as text is a wrong kind of value")
+    Refused("voxels", {"size": [1, 1, 1], "cells": [1], "scale": 0}, "scale 0 is an error: above 0")
+    Refused("voxels", {"size": [1, 1, 1], "cells": [1], "scale": -1}, "a scale below 0 is an error: above 0")
+    Refused("voxels", {"size": [1, 1, 1], "cells": [1], "scale": notNum}, "a scale that is not a number is not finite: an error")
+    Refused("voxels", {"size": [2, 2, 1], "cells": [0, 0, 0, 0]}, "a grid without a filled cell is an error")
+    Refused("voxels", {"size": [1, 1, 1], "cells": [1], "values": [1]}, "values belongs to field: an option the operation does not have is an error for voxels")
+    Refused("voxels", {"size": [1, 1, 1], "cells": oneText}, "a text among the cells is a wrong kind of value")
+    Refused("voxels", {"size": [1, 1, 1], "cells": [notNum]}, "a cell that is not a number is not finite: an error")
+    Refused("voxels", {"size": [1000, 1000, 17], "cells": [1]}, "a size of 1000 x 1000 x 17 is 17000000 numbers, more than a grid may have: an error")
+ENDSUB
+
+' ---- "field" ----
+
+SUB RunField()
+    DIM h AS INTEGER = 0
+    DIM ball8 AS ARRAY = BallGrid(20, 20, 20, 9.5, 9.5, 9.5, 8)
+    DIM ball12 AS ARRAY = BallGrid(28, 28, 28, 13.5, 13.5, 13.5, 12)
+    DIM vol AS DOUBLE = 0
+    DIM vol8 AS DOUBLE = 0
+    DIM vol12 AS DOUBLE = 0
+    DIM verts8 AS INTEGER = 0
+    DIM tris8 AS INTEGER = 0
+    DIM box8 AS ARRAY = []
+    DIM b AS ARRAY = []
+    DIM closedAll AS BOOLEAN = FALSE
+    DIM ok AS BOOLEAN = FALSE
+    DIM k AS INTEGER
+
+    ' a ball of radius 8 sampled with a spacing of r / 8
+    h = Build("field", {"size": [20, 20, 20], "values": ball8})
+    Rules(h, -1, -1, FALSE, "field of the distance to a point less 8, in a grid of 20 points a side")
+    verts8 = gV
+    tris8 = gT
+    vol8 = SignedVolume()
+    closedAll = SharedEdges()
+    IF NOT (closedAll ANDALSO vol8 > 0) THEN PRINT "  volume: "; vol8; ", edges that are not in two triangles: "; edgeWrong; ", in one only: "; edgeOnce
+    Check(closedAll ANDALSO vol8 > 0, "where no inside point lies on the outer layer of the grid the result is closed, with every edge in exactly two triangles, and its volume is positive (ball of radius 8)")
+    ShareCheck(vol8, BallVolume(8), 0.05, "sampled with a spacing of r / 8 the enclosed volume is within 5 percent of 4/3 x pi x r x r x r (r = 8)")
+    Check(NearSphere(9.5, 9.5, 9.5, 8, 1), "every vertex is within a spacing of the sphere (r = 8, spacing 1)")
+    Check(NormalsAway(9.5, 9.5, 9.5), "the normals follow the slope of the field and point toward its rising side: away from the middle of the ball")
+    IF NOT (gV > 0 ANDALSO gV < 3 * gT ANDALSO 2 * gV = gT + 4) THEN PRINT "  vertices: "; gV; ", triangles: "; gT
+    Check(gV > 0 ANDALSO gV < 3 * gT ANDALSO 2 * gV = gT + 4, "vertices are shared between the triangles that meet in them: fewer than three for each triangle, and for one closed ball two more than half the triangles")
+    Check(BevelUvsOk(h), "the texture coordinates are laid on as by bevel: two of the three coordinates across the box around the shape, the two the normal leans on least")
+    IF h > 0 THEN box8 = GetArr(h, "bounds")
+    FreeGeo(h)
+
+    ' the same ball, finer
+    h = Build("field", {"size": [28, 28, 28], "values": ball12})
+    Rules(h, -1, -1, FALSE, "field of the distance to a point less 12, in a grid of 28 points a side")
+    vol12 = SignedVolume()
+    closedAll = SharedEdges()
+    Check(closedAll ANDALSO vol12 > 0, "the finer ball is closed, with every edge in exactly two triangles")
+    ShareCheck(vol12, BallVolume(12), 0.05, "sampled with a spacing of r / 12 the enclosed volume is within 5 percent of that of the ball")
+    Check(NearSphere(13.5, 13.5, 13.5, 12, 1), "every vertex is within a spacing of the sphere (r = 12, spacing 1)")
+    IF NOT (vol8 > 0 ANDALSO vol12 > 0 ANDALSO ABS(vol12 - BallVolume(12)) / BallVolume(12) < ABS(vol8 - BallVolume(8)) / BallVolume(8)) THEN PRINT "  share missing at r / 8: "; ABS(vol8 - BallVolume(8)) / BallVolume(8); ", at r / 12: "; ABS(vol12 - BallVolume(12)) / BallVolume(12)
+    Check(vol8 > 0 ANDALSO vol12 > 0 ANDALSO ABS(vol12 - BallVolume(12)) / BallVolume(12) < ABS(vol8 - BallVolume(8)) / BallVolume(8), "the result approaches the true surface as the grid gets finer: the volume is nearer that of the ball at r / 12 than at r / 8")
+    FreeGeo(h)
+
+    ' a level other than 0
+    DIM cut AS DOUBLE = 1
+    h = Build("field", {"size": [20, 20, 20], "values": ball8, "level": cut})
+    Rules(h, -1, -1, FALSE, "field of the same numbers with level 1")
+    vol = SignedVolume()
+    closedAll = SharedEdges()
+    Check(closedAll ANDALSO NearSphere(9.5, 9.5, 9.5, 9, 1), "a grid point is inside where its number is below the level: with level 1 the surface is the sphere of radius 9, closed")
+    ShareCheck(vol, BallVolume(9), 0.05, "with level 1 the enclosed volume is within 5 percent of that of a ball of radius 9")
+    FreeGeo(h)
+
+    h = Build("field", {"size": [28, 28, 28], "values": ball12, "level": -4})
+    vol = VolumeOf(h)
+    Check(NearSphere(13.5, 13.5, 13.5, 8, 1), "with level -4 the numbers of the ball of radius 12 give the sphere of radius 8")
+    ShareCheck(vol, BallVolume(8), 0.05, "with level -4 the enclosed volume is within 5 percent of that of a ball of radius 8, sampled at r / 8")
+    FreeGeo(h)
+
+    ' spacing and origin
+    h = Build("field", {"size": [20, 20, 20], "values": ball8, "spacing": 0.25, "origin": [10, 20, 30]})
+    Rules(h, verts8, tris8, FALSE, "field of the same numbers with spacing 0.25 and origin [10, 20, 30]: as many vertices and triangles as without")
+    VolCheck(SignedVolume(), vol8 / 64, "spacing is the distance between two grid points: with 0.25 the volume is a 64th")
+    ok = h > 0 ANDALSO LEN(box8) = 6
+    IF ok THEN
+        b = GetArr(h, "bounds")
+        FOR k = 0 TO 5
+            IF ABS(CDBL(b[k]) - (10 * (1 + (k MOD 3)) + 0.25 * CDBL(box8[k]))) > 0.0002 THEN ok = FALSE
+        NEXT k
+        IF NOT ok THEN
+            PRINT "  got: "; b
+            PRINT "  with spacing 1 and no origin: "; box8
+        ENDIF
+    ENDIF
+    Check(ok, "origin is the place of the grid point (0, 0, 0): every bound is the origin plus 0.25 times the bound with the defaults")
+    Check(NearSphere(10 + 9.5 * 0.25, 20 + 9.5 * 0.25, 30 + 9.5 * 0.25, 2, 0.25), "moved and scaled, every vertex is within a spacing of the sphere of radius 2 around the moved middle")
+    FreeGeo(h)
+
+    ' the inside reaches the outer layer
+    h = Build("field", {"size": [20, 20, 10], "values": BallGrid(20, 20, 10, 9.5, 9.5, 9.5, 8)})
+    Rules(h, -1, -1, FALSE, "field of a ball whose inside reaches the last layer in z")
+    closedAll = SharedEdges()
+    Check(NOT closedAll ANDALSO edgeOnce > 0, "where the inside reaches the outer layer the surface ends there with an open rim: some edges belong to one triangle")
+    ok = FALSE
+    IF h > 0 THEN
+        b = GetArr(h, "bounds")
+        IF LEN(b) = 6 THEN ok = CDBL(b[0]) >= 0 ANDALSO CDBL(b[1]) >= 0 ANDALSO CDBL(b[2]) >= 0 ANDALSO CDBL(b[3]) <= 19 ANDALSO CDBL(b[4]) <= 19 ANDALSO Near(CDBL(b[5]), 9)
+        IF NOT ok THEN PRINT "  got: "; b
+    ENDIF
+    Check(ok, "the open result stays inside the grid and ends on its outer layer: z reaches 9, the last layer, and no further")
+    FreeGeo(h)
+
+    h = Build("field", {"size": [2, 2, 2], "values": [-1, 1, 1, 1, 1, 1, 1, 1]})
+    Rules(h, -1, -1, FALSE, "field of the smallest grid, 2 x 2 x 2, with the point (0, 0, 0) inside")
+    BoundsCheck(h, [0, 0, 0, 0.5, 0.5, 0.5], "a vertex lies on a grid edge where the field, taken as a straight line, crosses the level: halfway between -1 and 1")
+    closedAll = SharedEdges()
+    Check(NOT closedAll ANDALSO edgeOnce > 0, "with the inside point on the outer layer the smallest grid gives an open result")
+    FreeGeo(h)
+
+    ' one point inside: the order of the array and the place of the crossing
+    h = Build("field", {"size": [4, 3, 3], "values": PointGrid(4, 3, 3, 2, 1, 1, -1, 3)})
+    Rules(h, -1, -1, FALSE, "field of 4 x 3 x 3 numbers with the one point (2, 1, 1) inside")
+    Check(SharedEdges() ANDALSO SignedVolume() > 0, "one inside point away from the outer layer gives a closed result with a positive volume")
+    BoundsCheck(h, [1.75, 0.75, 0.75, 2.25, 1.25, 1.25], "x runs fastest (number 18 of 4 x 3 x 3 is the point (2, 1, 1)), and between -1 inside and 3 outside the level 0 is crossed a quarter of the way out")
+    FreeGeo(h)
+
+    h = Build("field", {"size": [4, 3, 3], "values": PointGrid(4, 3, 3, 2, 1, 1, -1, 3), "spacing": 2, "origin": [10, 0, -5]})
+    BoundsCheck(h, [13.5, 1.5, -3.5, 14.5, 2.5, -2.5], "with spacing 2 and origin [10, 0, -5] the same result lies at the origin plus twice its places")
+    FreeGeo(h)
+
+    ' two separate balls
+    h = Build("field", {"size": [24, 12, 12], "values": TwoBallGrid(24, 12, 12, 5.5, 17.5, 4)})
+    Rules(h, -1, -1, FALSE, "field of two balls of radius 4 that do not touch")
+    closedAll = SharedEdges()
+    IF NOT (closedAll ANDALSO 2 * gV = gT + 8) THEN PRINT "  vertices: "; gV; ", triangles: "; gT; ", edges not in two triangles: "; edgeWrong
+    Check(closedAll ANDALSO 2 * gV = gT + 8, "two separate balls are closed, two surfaces: the vertices are four more than half the triangles")
+    ok = geoSound
+    FOR k = 0 TO gV - 1
+        IF ABS(FarFrom(k, 5.5, 5.5, 5.5) - 4) > 1 ANDALSO ABS(FarFrom(k, 17.5, 5.5, 5.5) - 4) > 1 THEN ok = FALSE
+    NEXT k
+    Check(ok, "every vertex of the two balls is within a spacing of one of the two spheres")
+    DIM reach AS ARRAY = [1.5, 1.5, 1.5, 21.5, 9.5, 9.5]
+    ok = FALSE
+    IF h > 0 THEN
+        b = GetArr(h, "bounds")
+        ok = LEN(b) = 6
+        IF ok THEN
+            FOR k = 0 TO 5
+                IF ABS(CDBL(b[k]) - CDBL(reach[k])) > 1 THEN ok = FALSE
+            NEXT k
+        ENDIF
+        IF NOT ok THEN PRINT "  got: "; b
+    ENDIF
+    Check(ok, "the box around the two balls is within a spacing of the box around the two spheres: 1.5 to 21.5 in x, 1.5 to 9.5 in y and z")
+    FreeGeo(h)
+
+    ' a box-shaped field
+    h = Build("field", {"size": [12, 10, 9], "values": BoxGrid(12, 10, 9, 5.5, 4.5, 4, 3.75, 2.75, 2.25)})
+    Rules(h, -1, -1, FALSE, "field of a box of 7.5 x 5.5 x 4.5 in a grid of 12 x 10 x 9")
+    vol = SignedVolume()
+    Check(SharedEdges() ANDALSO vol > 0, "the box-shaped field gives a closed result with a positive volume")
+    BoundsCheck(h, [1.75, 1.75, 1.75, 9.25, 7.25, 6.25], "the sides of the box lie where the field crosses the level on the grid edges: from 1.75 to 9.25, 7.25 and 6.25")
+    IF NOT (vol <= 185.626 ANDALSO vol > 0.7 * 185.625) THEN PRINT "  volume: "; vol; ", the box: "; 185.625
+    Check(vol <= 185.626 ANDALSO vol > 0.7 * 185.625, "the result of the box-shaped field holds no more than the box of 7.5 x 5.5 x 4.5 and most of it")
+    Check(CountNormal(1, 0, 0) > 0 ANDALSO CountNormal(-1, 0, 0) > 0 ANDALSO CountNormal(0, 1, 0) > 0 ANDALSO CountNormal(0, -1, 0) > 0 ANDALSO CountNormal(0, 0, 1) > 0 ANDALSO CountNormal(0, 0, -1) > 0, "the normals follow the slope of the field: on each of the six sides of the box some point straight along its axis")
+    FreeGeo(h)
+
+    ' the ball of the example
+    h = Build("field", {"size": [16, 16, 16], "values": BallGrid(16, 16, 16, 7.5, 7.5, 7.5, 6)})
+    Rules(h, -1, -1, FALSE, "field of the example, a ball of radius 6 in a grid of 16 x 16 x 16 points")
+    Check(SharedEdges() ANDALSO SignedVolume() > 0 ANDALSO NearSphere(7.5, 7.5, 7.5, 6, 1), "the ball of the example is closed, and every vertex is within a spacing of its sphere")
+    FreeGeo(h)
+
+    ' errors
+    DIM notNum AS DOUBLE = SQR(-1)
+    DIM huge AS DOUBLE = 1e308
+    DIM endless AS DOUBLE = huge * 10
+    DIM speck AS ARRAY = PointGrid(3, 3, 3, 1, 1, 1, -1, 1)
+    DIM holed AS ARRAY = PointGrid(3, 3, 3, 0, 0, 0, notNum, 1)
+    DIM lost AS ARRAY = PointGrid(3, 3, 3, 0, 0, 0, endless, 1)
+    holed[13] = -1
+    lost[13] = -1
+    Refused("field", {"values": speck}, "field without size, which is required, is an error")
+    Refused("field", {"size": [3, 3, 3]}, "field without values, which are required, is an error")
+    Refused("field", {"size": [1, 3, 3], "values": Filled(9, 1)}, "a size with a 1 is an error for field: at least 2")
+    Refused("field", {"size": [3, 3], "values": Filled(9, 1)}, "a size of two numbers is an error for field: [nx, ny, nz]")
+    Refused("field", {"size": [2.5, 2, 2], "values": Filled(10, 1)}, "a size with a fraction is an error for field: whole numbers")
+    Refused("field", {"size": [3, 3, 3], "values": Filled(26, -1)}, "26 values for a size of 3 x 3 x 3 are an error: an array of another length")
+    Refused("field", {"size": [3, 3, 3], "values": Filled(27, 1)}, "a field with no point inside is an error")
+    Refused("field", {"size": [3, 3, 3], "values": Filled(27, -1)}, "a field with no point outside is an error")
+    Refused("field", {"size": [3, 3, 3], "values": speck, "level": -2}, "a level below every number leaves no point inside: an error")
+    Refused("field", {"size": [3, 3, 3], "values": speck, "spacing": 0}, "spacing 0 is an error: above 0")
+    Refused("field", {"size": [3, 3, 3], "values": speck, "spacing": -1}, "a spacing below 0 is an error: above 0")
+    Refused("field", {"size": [3, 3, 3], "values": holed}, "a value that is not a number is not finite: an error")
+    Refused("field", {"size": [3, 3, 3], "values": lost}, "an infinite value is not finite: an error")
+    Refused("field", {"size": [3, 3, 3], "values": speck, "level": notNum}, "a level that is not a number is not finite: an error")
+    Refused("field", {"size": [3, 3, 3], "values": speck, "origin": [1, 2]}, "an origin of two numbers is an error: three numbers")
+    Refused("field", {"size": [3, 3, 3], "values": speck, "origin": "here"}, "origin as text is a wrong kind of value")
+    Refused("field", {"size": [3, 3, 3], "values": speck, "origin": [0, notNum, 0]}, "an origin with a number that is not finite is an error")
+    Refused("field", {"size": [3, 3, 3], "values": speck, "scale": 2}, "scale belongs to voxels: an option the operation does not have is an error for field")
+    Refused("field", {"size": [300, 300, 300], "values": [1, -1]}, "a size of 300 x 300 x 300 is 27000000 numbers, more than a grid may have: an error")
+    h = Build("field", {"size": [3, 3, 3], "values": speck})
+    Check(Grab(h) ANDALSO SharedEdges() ANDALSO gT > 0, "after the errors a field is built as before: one inside point, a closed result")
+    FreeGeo(h)
+ENDSUB
+
+' ---- "union", "subtract", "intersect" ----
+
+' The rules of the three operations on result h: a geometry with sound
+' arrays, the volume wantVol to within share of it, the box wantBox.
+SUB SolidCheck(h AS INTEGER, wantVol AS DOUBLE, share AS DOUBLE, wantBox AS ARRAY, name$)
+    DIM built AS BOOLEAN = Grab(h)
+    DIM ok AS BOOLEAN = built ANDALSO gKind$ = "geometry" ANDALSO ArraysFilled() ANDALSO IndicesInside()
+    DIM uvsOk AS BOOLEAN = built ANDALSO UvsInside()
+    DIM unit AS BOOLEAN = built ANDALSO NormalsUnit()
+    IF NOT (ok ANDALSO uvsOk ANDALSO unit) THEN
+        PRINT "  kind: "; gKind$; ", vertices: "; gV; ", triangles: "; gT
+        PRINT "  uvs between 0 and 1: "; uvsOk; ", normals of length 1: "; unit
+    ENDIF
+    Check(ok ANDALSO uvsOk ANDALSO unit, name$ + ": a geometry with its four arrays filled in, every index a vertex, all uvs between 0 and 1, every normal of length 1")
+    ShareCheck(SignedVolume(), wantVol, share, name$ + ": the volume the result encloses is that of the set it stands for, counted positive")
+    BoundsCheck(h, wantBox, name$ + ": the box around the result is the box around that set")
+ENDSUB
+
+FUNC BoxMesh(w AS DOUBLE, t AS DOUBLE, d AS DOUBLE, spot AS ARRAY) AS INTEGER
+    RETURN Made("mesh", {"geometry": Made("box", {"width": w, "height": t, "depth": d}), "position": spot})
+ENDFUNC
+
+SUB RunSolids()
+    DIM h AS INTEGER = 0
+    DIM again AS INTEGER = 0
+    DIM exact AS DOUBLE = 0.000001
+    DIM vol AS DOUBLE = 0
+    DIM cutVol AS DOUBLE = 0
+    DIM b AS ARRAY = []
+    DIM ok AS BOOLEAN = FALSE
+
+    ' two unit boxes as meshes that overlap in a box of 0.5 a side
+    DIM geoA AS INTEGER = Made("box", {})
+    DIM geoB AS INTEGER = Made("box", {})
+    DIM meshA AS INTEGER = Made("mesh", {"geometry": geoA})
+    DIM meshB AS INTEGER = Made("mesh", {"geometry": geoB, "position": [0.5, 0.5, 0.5]})
+    DIM before$ AS STRING = Stamp$(geoA) + Stamp$(geoB)
+    h = Build("union", {"a": meshA, "b": meshB})
+    SolidCheck(h, 1.875, exact, [-0.5, -0.5, -0.5, 1, 1, 1], "union of two unit boxes that overlap in a box (1 + 1 - 0.125)")
+    Check(geoSound ANDALSO CountNormal(1, 0, 0) + CountNormal(-1, 0, 0) + CountNormal(0, 1, 0) + CountNormal(0, -1, 0) + CountNormal(0, 0, 1) + CountNormal(0, 0, -1) = gV, "normals of a piece are those of the triangle it was cut from: every normal of the union of two boxes points along an axis")
+    DIM joined AS INTEGER = h
+    h = Build("subtract", {"a": meshA, "b": meshB})
+    SolidCheck(h, 0.875, exact, [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5], "subtract of two unit boxes that overlap in a box, the first less the overlap (1 - 0.125)")
+    FreeGeo(h)
+    h = Build("subtract", {"a": meshB, "b": meshA})
+    SolidCheck(h, 0.875, exact, [0, 0, 0, 1, 1, 1], "subtract in the other order: what is in the moved box but not in the other")
+    FreeGeo(h)
+    h = Build("intersect", {"a": meshA, "b": meshB})
+    SolidCheck(h, 0.125, exact, [0, 0, 0, 0.5, 0.5, 0.5], "intersect of two unit boxes that overlap in a box: the overlap")
+    FreeGeo(h)
+    Check(Stamp$(geoA) + Stamp$(geoB) = before$ ANDALSO SameNums(GetArr(meshB, "position"), [0.5, 0.5, 0.5]) ANDALSO GetWhole(meshA, "geometry") = geoA ANDALSO GetWhole(meshB, "geometry") = geoB, "neither is changed: both boxes and both meshes are as before the four operations")
+
+    ' the result used again as "a"
+    DIM meshC AS INTEGER = BoxMesh(1, 1, 1, [-0.75, -0.75, -0.75])
+    again = Build("subtract", {"a": joined, "b": meshC})
+    SolidCheck(again, 1.859375, exact, [-0.5, -0.5, -0.5, 1, 1, 1], "subtract of a third box from the union, the result given as a geometry (1.875 less a corner of 0.25 a side)")
+    Check(joined > 0 ANDALSO again > 0 ANDALSO again <> joined ANDALSO GetText$(joined, "kind") = "geometry" ANDALSO GetWhole(joined, "triangles") > 0, "the result is a new geometry, and the one given as a is still there")
+    FreeGeo(again)
+    FreeGeo(joined)
+
+    ' geometries given directly are taken as they are
+    DIM longBox AS INTEGER = Made("box", {"width": 2})
+    DIM tallBox AS INTEGER = Made("box", {"height": 2, "depth": 2})
+    h = Build("union", {"a": longBox, "b": tallBox})
+    SolidCheck(h, 5, exact, [-1, -1, -1, 1, 1, 1], "union of two geometries given directly, 2 x 1 x 1 and 1 x 2 x 2 around one middle (2 + 4 - 1)")
+    FreeGeo(h)
+    h = Build("subtract", {"a": longBox, "b": tallBox})
+    SolidCheck(h, 1, exact, [-1, -0.5, -0.5, 1, 0.5, 0.5], "subtract of the two geometries: the two ends of the long box (2 - 1)")
+    FreeGeo(h)
+    h = Build("intersect", {"a": longBox, "b": tallBox})
+    SolidCheck(h, 1, exact, [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5], "intersect of the two geometries: the unit box in the middle")
+    FreeGeo(h)
+
+    ' two boxes with sides in one plane
+    DIM flatBox AS INTEGER = Made("box", {"height": 2})
+    h = Build("union", {"a": longBox, "b": flatBox})
+    SolidCheck(h, 3, exact, [-1, -1, -0.5, 1, 1, 0.5], "union of 2 x 1 x 1 and 1 x 2 x 1, two boxes that overlap in a box and share the planes of two sides (2 + 2 - 1)")
+    FreeGeo(h)
+
+    ' a mesh that is turned: a quarter turn makes 2 x 1 x 1 stand as 1 x 2 x 1
+    DIM turned AS INTEGER = Made("mesh", {"geometry": longBox, "rotation": [0, 0, 90]})
+    DIM slab AS INTEGER = Made("box", {"width": 3, "depth": 3})
+    h = Build("intersect", {"a": turned, "b": slab})
+    SolidCheck(h, 1, 0.00001, [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5], "intersect of a mesh turned by a quarter about z with a geometry of 3 x 1 x 3: a mesh stands for its geometry turned as the mesh is")
+    FreeGeo(h)
+    h = Build("union", {"a": slab, "b": turned})
+    SolidCheck(h, 10, 0.00001, [-1.5, -1, -1.5, 1.5, 1, 1.5], "union of the geometry of 3 x 1 x 3 with the turned mesh (9 + 2 - 1)")
+    FreeGeo(h)
+
+    ' meshes that are scaled
+    DIM wideMesh AS INTEGER = Made("mesh", {"geometry": geoA, "scale": [2, 1, 1], "position": [1, 0, 0]})
+    DIM bigMesh AS INTEGER = Made("mesh", {"geometry": geoB, "scale": [1, 2, 3]})
+    h = Build("union", {"a": wideMesh, "b": bigMesh})
+    SolidCheck(h, 7.5, exact, [-0.5, -1, -1.5, 2, 1, 1.5], "union of two meshes of a unit box scaled to 2 x 1 x 1 and 1 x 2 x 3 (2 + 6 - 0.5)")
+    FreeGeo(h)
+    h = Build("subtract", {"a": wideMesh, "b": bigMesh})
+    SolidCheck(h, 1.5, exact, [0.5, -0.5, -0.5, 2, 0.5, 0.5], "subtract of the two scaled meshes (2 - 0.5)")
+    FreeGeo(h)
+
+    ' a mesh below a group that is moved: the place in its world counts
+    DIM cart AS INTEGER = Made("group", {"position": [10, 0, 0]})
+    DIM rider AS INTEGER = BoxMesh(1, 1, 1, [0.5, 0.5, 0.5])
+    DIM post AS INTEGER = BoxMesh(1, 1, 1, [10, 0, 0])
+    SCENE.ADD(cart, rider)
+    h = Build("intersect", {"a": rider, "b": post})
+    SolidCheck(h, 0.125, exact, [10, 0, 0, 10.5, 0.5, 0.5], "intersect of a mesh below a group at [10, 0, 0] with a mesh at [10, 0, 0]: the result is in world coordinates")
+    FreeGeo(h)
+
+    ' the example: a block with a cylinder drilled through
+    DIM block AS INTEGER = 0
+    DIM drill AS INTEGER = 0
+    DIM holed AS INTEGER = 0
+    lastMsg$ = "(no error)"
+    TRY
+        block = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 2, "height": 1, "depth": 1})})
+        drill = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.3, "radiusbottom": 0.3, "height": 2}), "position": [0.4, 0, 0]})
+        holed = SCENE.MODEL("subtract", {"a": block, "b": drill})
+    CATCH
+        lastMsg$ = ERRMSG$
+    ENDTRY
+    DIM plug AS INTEGER = Build("intersect", {"a": block, "b": drill})
+    cutVol = VolumeOf(plug)
+    IF NOT (cutVol < MATH.PI * 0.09 ANDALSO cutVol > 0.99 * MATH.PI * 0.09) THEN PRINT "  volume: "; cutVol; ", the round cylinder inside the box: "; MATH.PI * 0.09
+    Check(cutVol < MATH.PI * 0.09 ANDALSO cutVol > 0.99 * MATH.PI * 0.09, "intersect of the block and the drill of the example: the part of the cylinder of 32 sides inside the box, a little less than pi x 0.3 x 0.3 x 1")
+    Check(Grab(plug) ANDALSO UvsInside() ANDALSO NormalsUnit(), "the piece of the cylinder inside the box has uvs between 0 and 1 and normals of length 1")
+    SolidCheck(holed, 2 - cutVol, 0.0001, [-1, -0.5, -0.5, 1, 0.5, 0.5], "subtract of the example, a block with a cylinder drilled through: the block less the part of the cylinder measured inside it")
+    FreeGeo(plug)
+    FreeGeo(holed)
+
+    ' a box and a sphere
+    DIM ball AS INTEGER = Made("sphere", {"radius": 0.6, "widthsegments": 16, "heightsegments": 8})
+    DIM capped AS DOUBLE = BallVolume(0.6) - 6 * MATH.PI * 0.01 * 1.7 / 3
+    h = Build("intersect", {"a": geoA, "b": ball})
+    SolidCheck(h, capped, 0.08, [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5], "intersect of a unit box and a sphere of radius 0.6: near the ball less its six caps, in the box of the unit box")
+    vol = SignedVolume()
+    IF NOT (vol > 0 ANDALSO vol < 1 ANDALSO vol < BallVolume(0.6)) THEN PRINT "  volume: "; vol
+    Check(vol > 0 ANDALSO vol < 1 ANDALSO vol < BallVolume(0.6), "what is in both holds less than the box and less than the ball")
+    FreeGeo(h)
+
+    ' a box wholly inside another
+    DIM bigBox AS INTEGER = Made("box", {"width": 2, "height": 2, "depth": 2})
+    h = Build("union", {"a": bigBox, "b": geoA})
+    SolidCheck(h, 8, exact, [-1, -1, -1, 1, 1, 1], "union of a box with a box wholly inside it: the outer box")
+    FreeGeo(h)
+    h = Build("intersect", {"a": bigBox, "b": geoA})
+    SolidCheck(h, 1, exact, [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5], "intersect of a box with a box wholly inside it: the inner box")
+    FreeGeo(h)
+    h = Build("subtract", {"a": bigBox, "b": geoA})
+    SolidCheck(h, 7, exact, [-1, -1, -1, 1, 1, 1], "subtract of a box wholly inside another: the outer box with a hollow, 8 - 1")
+    Check(geoSound ANDALSO gT >= 24, "the hollow has its own sides, turned to face the other way: at least the 12 triangles of each box")
+    FreeGeo(h)
+
+    ' two solids that do not touch
+    DIM farMesh AS INTEGER = BoxMesh(1, 1, 1, [3, 0, 0])
+    h = Build("union", {"a": geoA, "b": farMesh})
+    SolidCheck(h, 2, exact, [-0.5, -0.5, -0.5, 3.5, 0.5, 0.5], "union of two solids that do not touch: both of them")
+    FreeGeo(h)
+    h = Build("subtract", {"a": geoA, "b": farMesh})
+    SolidCheck(h, 1, exact, [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5], "subtract of two solids that do not touch: the first")
+    FreeGeo(h)
+    h = Build("subtract", {"a": farMesh, "b": geoA})
+    SolidCheck(h, 1, exact, [2.5, -0.5, -0.5, 3.5, 0.5, 0.5], "subtract of two solids that do not touch, the mesh first: the box at its place in the world")
+    FreeGeo(h)
+
+    ' errors
+    DIM paint AS INTEGER = Made("standard", {})
+    DIM bare AS INTEGER = Made("mesh", {})
+    DIM fineA AS INTEGER = Made("sphere", {"widthsegments": 128, "heightsegments": 64})
+    DIM fineB AS INTEGER = Made("sphere", {"radius": 0.8, "widthsegments": 128, "heightsegments": 64})
+    Refused("intersect", {"a": geoA, "b": farMesh}, "intersect of two solids that do not touch is an error: nothing is left")
+    Refused("subtract", {"a": geoA, "b": geoA}, "subtract of a box from itself is an error: nothing is left")
+    Refused("subtract", {"a": geoA, "b": bigBox}, "subtract of a box from one wholly inside it is an error: nothing is left")
+    Refused("union", {}, "union without a and b, which are required, is an error")
+    Refused("union", {"b": geoA}, "union without a is an error")
+    Refused("subtract", {"a": geoA}, "subtract without b is an error")
+    Refused("intersect", {"a": meshA}, "intersect without b is an error")
+    Refused("union", {"a": paint, "b": geoA}, "a material as a is an error: the handle of a geometry or of a mesh")
+    Refused("union", {"a": geoA, "b": cart}, "a group as b is an error: the handle of a geometry or of a mesh")
+    Refused("union", {"a": bare, "b": geoA}, "a mesh without a geometry as a is an error")
+    Refused("subtract", {"a": geoA, "b": "box"}, "a text as b is a wrong kind of value")
+    Refused("intersect", {"a": 0, "b": geoA}, "the handle 0 as a is an error")
+    Refused("union", {"a": geoA, "b": meshB, "width": 0.1}, "width belongs to bevel: an option the operation does not have is an error for union")
+    Refused("subtract", {"a": geoA, "b": meshB, "geometry": geoA}, "geometry belongs to subdivide and bevel: an error for subtract")
+    Refused("intersect", {"a": geoA, "b": meshB, "levels": 1}, "levels belongs to subdivide: an error for intersect")
+    Check(fineA > 0 ANDALSO fineB > 0 ANDALSO GetWhole(fineA, "triangles") + GetWhole(fineB, "triangles") > 20000 ANDALSO GetWhole(fineA, "triangles") <= 20000, "two spheres of 128 x 64 fields have more than 20000 triangles together, each one fewer")
+    Refused("union", {"a": fineA, "b": fineB}, "union of two solids with more than 20000 triangles together is an error")
+    Refused("subtract", {"a": fineA, "b": fineB}, "subtract of two solids with more than 20000 triangles together is an error")
+    h = Build("intersect", {"a": meshA, "b": meshB})
+    SolidCheck(h, 0.125, exact, [0, 0, 0, 0.5, 0.5, 0.5], "after the errors intersect gives the overlap as before")
+    FreeGeo(h)
+ENDSUB
+
 SUB RunAll()
     tmpDir$ = MKTEMP$("scm")
     MKDIR tmpDir$
@@ -1869,6 +2560,21 @@ SUB RunAll()
         RunBevel()
     CATCH
         Broke("The part on bevel", ERRMSG$)
+    ENDTRY
+    TRY
+        RunVoxels()
+    CATCH
+        Broke("The part on voxels", ERRMSG$)
+    ENDTRY
+    TRY
+        RunField()
+    CATCH
+        Broke("The part on field", ERRMSG$)
+    ENDTRY
+    TRY
+        RunSolids()
+    CATCH
+        Broke("The part on union, subtract and intersect", ERRMSG$)
     ENDTRY
     TRY
         RunLimit()
