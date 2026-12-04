@@ -1,0 +1,209 @@
+' printme driven over HTTP: the app is started as its own process on a
+' fresh database, then users sign in, file requests, and the rights of the
+' admin are checked against those of everyone else.
+'
+' Interpreted only: the test starts the app with the running jdBasic.
+'   JDBASIC_PATH=lib jdBasic jdb/demos/web/printme_test.jdb
+IMPORT TESTKIT, JDWEB
+
+DIM PORT AS INTEGER = 18482
+DIM gArgs AS ARRAY = OS.ARGS()
+DIM gScript$ = gArgs[0]
+DIM gDir$ = PATH.DIRNAME$(gScript$)
+DIM gTok AS MAP
+DIM gPid AS DOUBLE = 0
+
+FUNC Ask(who$, method$, path$, body AS VARIANT = 0) AS MAP
+    DIM headers AS MAP
+    IF who$ <> "" THEN headers{"Cookie"} = "jdwsession=" + gTok{who$}
+    DIM text$ = ""
+    IF TYPEOF(body) = "OBJECT" THEN text$ = JSON.STRINGIFY$(body)
+    RETURN JDWEB.FETCH(PORT, method$, path$, text$, headers)
+ENDFUNC
+
+FUNC Parsed(response AS MAP) AS MAP
+    DIM text$ = response{"body"}
+    RETURN JSON.PARSE(text$)
+ENDFUNC
+
+SUB SignIn(who$)
+    DIM r AS MAP = Ask("", "POST", "/api/login", {"name": who$, "password": "pw-" + who$})
+    gTok{who$} = JDWEB.COOKIE_OF$(r, "jdwsession")
+ENDSUB
+
+FUNC Titles$()
+    DIM rows AS ARRAY = Parsed(Ask("boss", "GET", "/api/requests")){"requests"}
+    DIM out$ = ""
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(rows) - 1
+        DIM t$ = rows[i]{"title"}
+        out$ = out$ + t$
+    NEXT i
+    RETURN out$
+ENDFUNC
+
+FUNC RowOf(id AS DOUBLE) AS MAP
+    DIM rows AS ARRAY = Parsed(Ask("boss", "GET", "/api/requests")){"requests"}
+    DIM blank AS MAP
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(rows) - 1
+        DIM row AS MAP = rows[i]
+        IF row{"id"} = id THEN RETURN row
+    NEXT i
+    RETURN blank
+ENDFUNC
+
+FUNC ServerUp() AS BOOLEAN
+    DIM tries AS INTEGER = 0
+    FOR tries = 1 TO 100
+        DIM up AS BOOLEAN = FALSE
+        TRY
+            DIM r AS MAP = JDWEB.FETCH(PORT, "GET", "/login")
+            up = (r{"status"} = 200)
+        CATCH
+            up = FALSE
+        ENDTRY
+        IF up THEN RETURN TRUE
+        SLEEP 100
+    NEXT tries
+    RETURN FALSE
+ENDFUNC
+
+SUB Checks()
+    TESTKIT.SUITE("sign-in")
+    DIM anon AS MAP = Ask("", "GET", "/api/requests")
+    TESTKIT.EQ(anon{"status"}, 401, "requests need a sign-in")
+    DIM page AS MAP = Ask("", "GET", "/")
+    TESTKIT.ISTRUE(INSTR("" + page{"body"}, "loginForm") >= 0, "a visitor is sent to the login page")
+    DIM stranger AS MAP = Parsed(Ask("", "POST", "/api/login", {"name": "mallory", "password": "x"}))
+    TESTKIT.EQ(stranger{"error"}, "unknown user", "a name outside the config cannot sign in")
+    SignIn("boss")
+    SignIn("ann")
+    SignIn("bob")
+    TESTKIT.ISTRUE(LEN("" + gTok{"boss"}) > 20 ANDALSO LEN("" + gTok{"ann"}) > 20, "seeded users get a session")
+    DIM me_boss AS MAP = Parsed(Ask("boss", "GET", "/api/me"))
+    DIM me_ann AS MAP = Parsed(Ask("ann", "GET", "/api/me"))
+    TESTKIT.ISTRUE(me_boss{"admin"} = TRUE, "the configured admin is admin")
+    TESTKIT.ISTRUE(me_ann{"admin"} = FALSE, "another user is not")
+    DIM wrong AS MAP = Parsed(Ask("", "POST", "/api/login", {"name": "boss", "password": "guess"}))
+    TESTKIT.EQ(wrong{"error"}, "wrong password", "a claimed name needs its password")
+    DIM html AS MAP = Ask("ann", "GET", "/")
+    TESTKIT.ISTRUE(html{"status"} = 200 ANDALSO INSTR("" + html{"body"}, "reqForm") >= 0, "the signed-in page carries the request form")
+
+    TESTKIT.SUITE("requests")
+    DIM a AS MAP = Parsed(Ask("ann", "POST", "/api/requests/create", {"title": "A", "link": "https://example.com/model/1", "note": "red"}))
+    DIM b AS MAP = Parsed(Ask("bob", "POST", "/api/requests/create", {"title": "B", "link": ""}))
+    DIM c AS MAP = Parsed(Ask("ann", "POST", "/api/requests/create", {"title": "C"}))
+    DIM id_a AS DOUBLE = a{"id"}
+    DIM id_b AS DOUBLE = b{"id"}
+    DIM id_c AS DOUBLE = c{"id"}
+    TESTKIT.EQ(Titles$(), "ABC", "new requests go to the end")
+    DIM first AS MAP = RowOf(id_a)
+    TESTKIT.EQ(first{"status"}, "submitted", "a new request is submitted")
+    TESTKIT.EQ(first{"requester"}, "ann", "it carries who filed it")
+    DIM bad_link AS MAP = Ask("ann", "POST", "/api/requests/create", {"title": "X", "link": "javascript:alert(1)"})
+    TESTKIT.EQ(bad_link{"status"}, 400, "a link that is not http(s) is refused")
+    DIM no_title AS MAP = Ask("ann", "POST", "/api/requests/create", {"title": "  "})
+    TESTKIT.EQ(no_title{"status"}, 400, "a request needs a title")
+    DIM quoted AS MAP = Parsed(Ask("ann", "POST", "/api/requests/create", {"title": "it's <b>", "note": "x'); DROP TABLE requests;--"}))
+    DIM id_q AS DOUBLE = quoted{"id"}
+    DIM q_row AS MAP = RowOf(id_q)
+    TESTKIT.EQ(q_row{"title"}, "it's <b>", "quotes in a title are stored as text")
+    DIM gone AS MAP = Parsed(Ask("ann", "POST", "/api/requests/delete", {"id": id_q}))
+    TESTKIT.ISTRUE(gone{"ok"} = TRUE, "the requester removes an own undecided request")
+
+    TESTKIT.SUITE("deciding")
+    DIM refused AS MAP = Ask("ann", "POST", "/api/requests/decide", {"id": id_a, "status": "approved", "comment": "mine"})
+    TESTKIT.EQ(refused{"status"}, 403, "a user cannot change a state")
+    DIM still AS MAP = RowOf(id_a)
+    TESTKIT.EQ(still{"status"}, "submitted", "and the state stays")
+    TESTKIT.EQ(still{"admin_comment"}, "", "and no comment is written")
+    DIM done AS MAP = Parsed(Ask("boss", "POST", "/api/requests/decide", {"id": id_a, "status": "approved", "comment": "next week"}))
+    TESTKIT.ISTRUE(done{"ok"} = TRUE, "the admin changes a state")
+    DIM decided AS MAP = RowOf(id_a)
+    TESTKIT.EQ(decided{"status"}, "approved", "the state is stored")
+    TESTKIT.EQ(decided{"admin_comment"}, "next week", "with the admin's comment")
+    DIM bad_state AS MAP = Ask("boss", "POST", "/api/requests/decide", {"id": id_b, "status": "printed"})
+    TESTKIT.EQ(bad_state{"status"}, 400, "only the three states exist")
+    DIM rej AS MAP = Ask("boss", "POST", "/api/requests/decide", {"id": id_b, "status": "rejected", "comment": "too big"})
+    DIM rejected AS MAP = RowOf(id_b)
+    TESTKIT.EQ(rejected{"status"}, "rejected", "a request can be rejected")
+    DIM late AS MAP = Ask("ann", "POST", "/api/requests/update", {"id": id_a, "title": "A2"})
+    TESTKIT.EQ(late{"status"}, 403, "a decided request is closed to its requester")
+    DIM foreign AS MAP = Ask("bob", "POST", "/api/requests/update", {"id": id_c, "title": "C2"})
+    TESTKIT.EQ(foreign{"status"}, 403, "a user cannot change another user's request")
+    DIM own AS MAP = Parsed(Ask("ann", "POST", "/api/requests/update", {"id": id_c, "title": "C", "note": "blue"}))
+    TESTKIT.ISTRUE(own{"ok"} = TRUE, "the requester changes an own undecided request")
+    DIM back AS MAP = Ask("boss", "POST", "/api/requests/decide", {"id": id_b, "status": "submitted", "comment": ""})
+    DIM reopened AS MAP = RowOf(id_b)
+    TESTKIT.EQ(reopened{"status"}, "submitted", "the admin can set a request back")
+
+    TESTKIT.SUITE("order")
+    DIM o1 AS MAP = Ask("bob", "POST", "/api/requests/order", {"ids": [id_c, id_a, id_b]})
+    TESTKIT.EQ(Titles$(), "CAB", "a user changes the order")
+    DIM o2 AS MAP = Ask("ann", "POST", "/api/requests/order", {"ids": [id_b, id_c]})
+    TESTKIT.EQ(Titles$(), "BAC", "a part of the list is reordered among its own places")
+    DIM o3 AS MAP = Ask("ann", "POST", "/api/requests/order", {"ids": [id_a, 99999]})
+    TESTKIT.EQ(o3{"status"}, 400, "an unknown id is refused")
+    TESTKIT.EQ(Titles$(), "BAC", "and nothing moves")
+    DIM d AS MAP = Parsed(Ask("bob", "POST", "/api/requests/create", {"title": "D"}))
+    TESTKIT.EQ(Titles$(), "BACD", "a later request still goes to the end")
+
+    TESTKIT.SUITE("users")
+    DIM add_refused AS MAP = Ask("ann", "POST", "/api/users/create", {"name": "eve"})
+    TESTKIT.EQ(add_refused{"status"}, 403, "a user cannot add users")
+    DIM users AS ARRAY = Parsed(Ask("ann", "GET", "/api/users")){"users"}
+    DIM boss_id AS DOUBLE = 0
+    DIM bob_id AS DOUBLE = 0
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(users) - 1
+        DIM u AS MAP = users[i]
+        IF u{"name"} = "boss" THEN boss_id = u{"id"}
+        IF u{"name"} = "bob" THEN bob_id = u{"id"}
+    NEXT i
+    DIM del_refused AS MAP = Ask("ann", "POST", "/api/users/delete", {"id": boss_id})
+    TESTKIT.EQ(del_refused{"status"}, 403, "a user cannot remove users")
+    DIM del_admin AS MAP = Ask("boss", "POST", "/api/users/delete", {"id": boss_id})
+    TESTKIT.EQ(del_admin{"status"}, 400, "the admin cannot be removed")
+    DIM twin AS MAP = Ask("boss", "POST", "/api/users/create", {"name": "BOSS"})
+    TESTKIT.EQ(twin{"status"}, 400, "a name that differs only in case is refused")
+    DIM added AS MAP = Parsed(Ask("boss", "POST", "/api/users/create", {"name": "eve"}))
+    TESTKIT.ISTRUE(added{"ok"} = TRUE, "the admin adds a user")
+    SignIn("eve")
+    TESTKIT.ISTRUE(LEN("" + gTok{"eve"}) > 20, "who then signs in")
+    DIM reset AS MAP = Parsed(Ask("boss", "POST", "/api/users/reset", {"id": bob_id}))
+    DIM bob_out AS MAP = Ask("bob", "GET", "/api/requests")
+    TESTKIT.EQ(bob_out{"status"}, 401, "a password reset ends the user's sign-ins")
+    DIM removed AS MAP = Parsed(Ask("boss", "POST", "/api/users/delete", {"id": bob_id}))
+    DIM bob_again AS MAP = Parsed(Ask("", "POST", "/api/login", {"name": "bob", "password": "new"}))
+    TESTKIT.EQ(bob_again{"error"}, "unknown user", "a removed user cannot sign in")
+ENDSUB
+
+IF NOT OS.FEATURE("INTERPRETER") THEN
+    PRINT "printme_test: interpreted only"
+    END 0
+ENDIF
+
+DIM gWork$ = MKTEMP$("printme_test") + ".d"
+MKDIR gWork$
+DIM gConfig$ = PATH.JOIN$(gWork$, "printme.json")
+DIM gConf AS MAP = {"app": "printme", "sub": "test", "db": PATH.JOIN$(gWork$, "printme.db"), _
+    "host": "127.0.0.1", "port": PORT, "admin": "boss", "users": ["ann", "bob"], "nav": []}
+TXTWRITER gConfig$, JSON.STRINGIFY$(gConf)
+gPid = OS.SPAWN(OS.SELF$(), [PATH.JOIN$(gDir$, "printme.jdb"), gConfig$], {"output": PATH.JOIN$(gWork$, "app.log"), "hidden": TRUE})
+
+DIM gFailed AS DOUBLE = 1
+TRY
+    IF ServerUp() THEN
+        Checks()
+    ELSE
+        TESTKIT.ISTRUE(FALSE, "the app starts: " + TXTREADER$(PATH.JOIN$(gWork$, "app.log")))
+    ENDIF
+    gFailed = TESTKIT.REPORT()
+CATCH
+    PRINT "printme_test stopped: " + ERRMSG$
+    PRINT STACK$
+FINALLY
+    IF OS.ALIVE(gPid) THEN OS.KILL(gPid)
+ENDTRY
+END IIF(gFailed = 0, 0, 1)

@@ -1,0 +1,79 @@
+# Deploying printme and shopme
+
+Two small apps on the JDWEB framework, each with its own user, folder, port,
+database and nginx site, next to jdTrakr on the same box. The jdBasic build is
+the one DEPLOY.md describes (HTTP + SQLite, headless).
+
+| app | port | folder | database |
+|---|---|---|---|
+| printme | 8082 | /opt/printme | printme.db |
+| shopme | 8083 | /opt/shopme | shopme.db |
+
+Take another port in the app's JSON and its nginx file when one is in use
+(`ss -ltnp`).
+
+## Files of one app
+
+Shown for printme; shopme is the same with its name.
+
+```bash
+scp jdb/demos/web/printme.jdb jdb/demos/web/printme.json lib/jdweb.jdb lib/tmpl.jdb lib/secret.jdb you@your-vps:/tmp/printme/
+scp -r jdb/demos/web/jdweb_tpl jdb/demos/web/printme_tpl you@your-vps:/tmp/printme/
+
+sudo useradd --system --home /opt/printme --shell /usr/sbin/nologin printme
+sudo mkdir -p /opt/printme
+sudo cp -r /tmp/printme/. /opt/printme/
+sudo cp /path/to/jdBasic /opt/printme/
+sudo chown -R printme:printme /opt/printme
+```
+
+## Config
+
+Edit `/opt/<app>/<app>.json` on the box; the copy in the repository carries
+placeholders only.
+
+- `"secure": true`, since the site is served over HTTPS.
+- `"admin"`: the one name that manages users, and in printme decides requests.
+- `"users"`: the names that may sign in besides the admin. They are created
+  when the app starts; later ones are added on the Users page by the admin.
+- printme, `"order_admin_only": true`: only the admin changes the order.
+- shopme, `"lists"`: the lists, each with a `key` (letters and digits) and a
+  `name`. Renaming a list keeps its items as long as the key stays.
+
+## Service, nginx, certificate
+
+```bash
+sudo cp printme.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now printme
+sudo cp nginx-printme.conf /etc/nginx/sites-available/printme   # set server_name
+sudo ln -s /etc/nginx/sites-available/printme /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d printme.example.com
+```
+
+The pages carry inline scripts, so the policy needs their hashes; after every
+change of a template:
+
+```bash
+CONF=/etc/nginx/sites-available/printme TPLDIRS="/opt/printme/printme_tpl /opt/printme/jdweb_tpl" ./update_csp.sh
+```
+
+## First sign-in
+
+A name has no password until its first sign-in, which sets it. Until then
+anyone who knows the name can claim it, so the admin signs in right after the
+service starts, and every user soon after. The admin clears a user's password
+on the Users page ("Passwort zurücksetzen"); the admin's own is cleared in the
+database: `UPDATE users SET salt = NULL, pass_hash = NULL WHERE name = '...'`
+and `DELETE FROM sessions WHERE username = '...'`.
+
+## Check
+
+```bash
+systemctl is-active printme
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8082/login   # 200
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8082/zzz     # 404
+```
+
+Then open the site in a browser: a page that stays empty with no server error
+is the policy blocking a script whose hash is missing.

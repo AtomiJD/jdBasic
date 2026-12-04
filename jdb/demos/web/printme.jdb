@@ -1,0 +1,379 @@
+' printme - a request board for the next 3D print jobs. A thin app on the
+' JDWEB framework: signed-in users file requests (title, link, note), the
+' admin named in the config approves or rejects them with a comment, and
+' everyone can change the order.
+'
+' Run from this folder (jdweb.jdb, tmpl.jdb and secret.jdb from lib/ either
+' alongside or on the module path); the config is printme.json beside this
+' script unless a path is given as the first argument:
+'   JDBASIC_PATH=../../../lib jdBasic printme.jdb [config.json]
+IMPORT JDWEB
+
+DIM gArgs AS ARRAY = OS.ARGS()
+DIM gScript$ = gArgs[0]
+DIM gAppDir$ = PATH.DIRNAME$(gScript$)
+DIM gCfgPath$ = PATH.JOIN$(gAppDir$, "printme.json")
+IF LEN(gArgs) > 1 THEN gCfgPath$ = gArgs[1]
+DIM gCfg AS MAP = JSON.PARSE(TXTREADER$(gCfgPath$))
+DIM gApp$ = CfgText$("app", "printme")
+DIM gAdmin$ = CfgText$("admin", "")
+DIM gTpl$ = PATH.JOIN$(gAppDir$, "printme_tpl")
+DIM gSecure AS BOOLEAN = CfgFlag("secure")
+DIM gOrderAdminOnly AS BOOLEAN = CfgFlag("order_admin_only")
+
+DIM gDbPath$ = CfgText$("db", "printme.db")
+DIM gDb AS DOUBLE = SQL.OPEN(gDbPath$)
+IF gDb = 0 THEN
+    PRINT "Cannot open database: " + SQL.ERRMSG$(0)
+    END 1
+ENDIF
+IF LEN(gAdmin$) = 0 THEN
+    PRINT "The config names no admin."
+    END 1
+ENDIF
+
+JDWEB.AUTH_INIT(gDb)
+SQL.EXEC(gDb, "CREATE TABLE IF NOT EXISTS requests (" + _
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, " + _
+    "title TEXT NOT NULL, " + _
+    "link TEXT NOT NULL DEFAULT '', " + _
+    "note TEXT NOT NULL DEFAULT '', " + _
+    "requester TEXT NOT NULL, " + _
+    "status TEXT NOT NULL DEFAULT 'submitted', " + _
+    "admin_comment TEXT NOT NULL DEFAULT '', " + _
+    "pos INTEGER NOT NULL DEFAULT 0, " + _
+    "created_at TEXT DEFAULT CURRENT_TIMESTAMP, " + _
+    "decided_at TEXT)")
+SeedUsers()
+
+' ---- helpers ----
+
+FUNC CfgText$(key$, fallback$)
+    DIM v AS VARIANT = gCfg{key$}
+    IF TYPEOF(v) = "NONE" THEN RETURN fallback$
+    RETURN TRIM$("" + v)
+ENDFUNC
+
+FUNC CfgFlag(key$) AS BOOLEAN
+    DIM v AS VARIANT = gCfg{key$}
+    IF TYPEOF(v) = "NONE" THEN RETURN FALSE
+    RETURN v = TRUE
+ENDFUNC
+
+FUNC ESC$(s$)
+    RETURN REPLACE$(s$, "'", "''")
+ENDFUNC
+
+FUNC FIELD$(obj AS MAP, key$)
+    DIM v AS VARIANT = obj{key$}
+    IF TYPEOF(v) = "NONE" THEN RETURN ""
+    RETURN TRIM$("" + v)
+ENDFUNC
+
+FUNC BodyOf(request AS MAP) AS MAP
+    DIM empty AS MAP
+    DIM raw AS VARIANT = request{"body"}
+    IF TYPEOF(raw) <> "STRING" THEN RETURN empty
+    DIM text$ = raw
+    IF LEN(TRIM$(text$)) = 0 THEN RETURN empty
+    DIM parsed AS VARIANT = JSON.PARSE(text$)
+    IF TYPEOF(parsed) <> "OBJECT" THEN RETURN empty
+    RETURN parsed
+ENDFUNC
+
+FUNC IdOf(obj AS MAP, key$) AS INTEGER
+    RETURN INT(VAL(FIELD$(obj, key$)))
+ENDFUNC
+
+FUNC Fail(message$, status AS DOUBLE = 400) AS MAP
+    RETURN JDWEB.REPLY_JSON({ "error": message$ }, status)
+ENDFUNC
+
+FUNC Forbidden() AS MAP
+    RETURN Fail("only the admin may do this", 403)
+ENDFUNC
+
+FUNC IsAdmin(user$) AS BOOLEAN
+    RETURN LEN(user$) > 0 ANDALSO user$ = gAdmin$
+ENDFUNC
+
+' The admin and the names under "users" in the config exist as users, so a
+' first sign-in finds its name; nobody else can sign in.
+SUB SeedUsers()
+    SQL.EXEC(gDb, "INSERT OR IGNORE INTO users (name) VALUES ('" + ESC$(gAdmin$) + "')")
+    DIM listed AS VARIANT = gCfg{"users"}
+    IF TYPEOF(listed) <> "ARRAY" THEN EXITSUB
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(listed) - 1
+        DIM name$ = TRIM$("" + listed[i])
+        IF LEN(name$) > 0 THEN SQL.EXEC(gDb, "INSERT OR IGNORE INTO users (name) VALUES ('" + ESC$(name$) + "')")
+    NEXT i
+ENDSUB
+
+FUNC ValidStatus(st$) AS BOOLEAN
+    RETURN st$ = "submitted" ORELSE st$ = "approved" ORELSE st$ = "rejected"
+ENDFUNC
+
+' A link is empty or an http(s) address without characters that could leave
+' an attribute.
+FUNC ValidLink(link$) AS BOOLEAN
+    IF LEN(link$) = 0 THEN RETURN TRUE
+    IF LEN(link$) > 2000 THEN RETURN FALSE
+    DIM low$ = LCASE$(link$)
+    IF LEFT$(low$, 7) <> "http://" ANDALSO LEFT$(low$, 8) <> "https://" THEN RETURN FALSE
+    IF INSTR(link$, " ") >= 0 ORELSE INSTR(link$, CHR$(34)) >= 0 ORELSE INSTR(link$, "'") >= 0 THEN RETURN FALSE
+    IF INSTR(link$, "<") >= 0 ORELSE INSTR(link$, ">") >= 0 THEN RETURN FALSE
+    RETURN TRUE
+ENDFUNC
+
+FUNC RequestRow(id AS INTEGER) AS ARRAY
+    RETURN SQL.QUERY(gDb, "SELECT * FROM requests WHERE id = " + STR$(id))
+ENDFUNC
+
+' ---- auth ----
+
+FUNC HandleLogin(request AS MAP) AS VARIANT
+    RETURN JDWEB.AUTH_LOGIN(gDb, request, gSecure)
+ENDFUNC
+
+FUNC HandleLogout(request AS MAP) AS VARIANT
+    RETURN JDWEB.AUTH_LOGOUT(gDb, request)
+ENDFUNC
+
+FUNC HandleMe(request AS MAP) AS VARIANT
+    DIM u$ = JDWEB.AUTH_USER$(gDb, request)
+    IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
+    RETURN { "name": u$, "admin": IsAdmin(u$), "order_admin_only": gOrderAdminOnly }
+ENDFUNC
+
+' ---- requests ----
+
+FUNC HandleRequests(request AS MAP) AS VARIANT
+    IF LEN(JDWEB.AUTH_USER$(gDb, request)) = 0 THEN RETURN JDWEB.UNAUTH()
+    DIM rows AS ARRAY = SQL.QUERY(gDb, "SELECT id, title, link, note, requester, status, admin_comment, " + _
+        "pos, created_at, decided_at FROM requests ORDER BY pos, id")
+    RETURN { "requests": rows }
+ENDFUNC
+
+FUNC HandleCreate(request AS MAP) AS VARIANT
+    DIM u$ = JDWEB.AUTH_USER$(gDb, request)
+    IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
+    DIM body AS MAP = BodyOf(request)
+    DIM title$ = FIELD$(body, "title")
+    DIM link$ = FIELD$(body, "link")
+    DIM note$ = FIELD$(body, "note")
+    IF LEN(title$) = 0 THEN RETURN Fail("title required")
+    IF LEN(title$) > 200 ORELSE LEN(note$) > 4000 THEN RETURN Fail("text too long")
+    IF NOT ValidLink(link$) THEN RETURN Fail("the link must start with http:// or https://")
+    DIM sql$ = "INSERT INTO requests (title, link, note, requester, pos) VALUES ('" + ESC$(title$) + "', '" + _
+        ESC$(link$) + "', '" + ESC$(note$) + "', '" + ESC$(u$) + "', (SELECT COALESCE(MAX(pos), 0) + 1 FROM requests))"
+    IF SQL.EXEC(gDb, sql$) < 0 THEN RETURN Fail(SQL.ERRMSG$(gDb), 500)
+    DIM made AS ARRAY = SQL.QUERY(gDb, "SELECT last_insert_rowid() AS nid")
+    RETURN { "ok": TRUE, "id": INT(made[0]{"nid"}) }
+ENDFUNC
+
+' The requester edits an own request while it is undecided; the admin edits
+' any.
+FUNC MayEdit(user$, row AS MAP) AS BOOLEAN
+    IF IsAdmin(user$) THEN RETURN TRUE
+    DIM owner$ = row{"requester"}
+    DIM st$ = row{"status"}
+    RETURN owner$ = user$ ANDALSO st$ = "submitted"
+ENDFUNC
+
+FUNC HandleUpdate(request AS MAP) AS VARIANT
+    DIM u$ = JDWEB.AUTH_USER$(gDb, request)
+    IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
+    DIM body AS MAP = BodyOf(request)
+    DIM id AS INTEGER = IdOf(body, "id")
+    DIM rows AS ARRAY = RequestRow(id)
+    IF LEN(rows) = 0 THEN RETURN Fail("not found", 404)
+    DIM row AS MAP = rows[0]
+    IF NOT MayEdit(u$, row) THEN RETURN Fail("only your own undecided requests can be changed", 403)
+    DIM title$ = FIELD$(body, "title")
+    DIM link$ = FIELD$(body, "link")
+    DIM note$ = FIELD$(body, "note")
+    IF LEN(title$) = 0 THEN RETURN Fail("title required")
+    IF LEN(title$) > 200 ORELSE LEN(note$) > 4000 THEN RETURN Fail("text too long")
+    IF NOT ValidLink(link$) THEN RETURN Fail("the link must start with http:// or https://")
+    IF SQL.EXEC(gDb, "UPDATE requests SET title = '" + ESC$(title$) + "', link = '" + ESC$(link$) + _
+        "', note = '" + ESC$(note$) + "' WHERE id = " + STR$(id)) < 0 THEN RETURN Fail(SQL.ERRMSG$(gDb), 500)
+    RETURN { "ok": TRUE }
+ENDFUNC
+
+FUNC HandleDelete(request AS MAP) AS VARIANT
+    DIM u$ = JDWEB.AUTH_USER$(gDb, request)
+    IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
+    DIM body AS MAP = BodyOf(request)
+    DIM id AS INTEGER = IdOf(body, "id")
+    DIM rows AS ARRAY = RequestRow(id)
+    IF LEN(rows) = 0 THEN RETURN Fail("not found", 404)
+    DIM row AS MAP = rows[0]
+    IF NOT MayEdit(u$, row) THEN RETURN Fail("only your own undecided requests can be removed", 403)
+    SQL.EXEC(gDb, "DELETE FROM requests WHERE id = " + STR$(id))
+    RETURN { "ok": TRUE }
+ENDFUNC
+
+' The state and the comment on it, by the admin only.
+FUNC HandleDecide(request AS MAP) AS VARIANT
+    DIM u$ = JDWEB.AUTH_USER$(gDb, request)
+    IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
+    IF NOT IsAdmin(u$) THEN RETURN Forbidden()
+    DIM body AS MAP = BodyOf(request)
+    DIM id AS INTEGER = IdOf(body, "id")
+    DIM st$ = FIELD$(body, "status")
+    DIM comment$ = FIELD$(body, "comment")
+    IF NOT ValidStatus(st$) THEN RETURN Fail("bad status")
+    IF LEN(comment$) > 4000 THEN RETURN Fail("text too long")
+    IF LEN(RequestRow(id)) = 0 THEN RETURN Fail("not found", 404)
+    DIM stamp$ = "CURRENT_TIMESTAMP"
+    IF st$ = "submitted" THEN stamp$ = "NULL"
+    IF SQL.EXEC(gDb, "UPDATE requests SET status = '" + st$ + "', admin_comment = '" + ESC$(comment$) + _
+        "', decided_at = " + stamp$ + " WHERE id = " + STR$(id)) < 0 THEN RETURN Fail(SQL.ERRMSG$(gDb), 500)
+    RETURN { "ok": TRUE }
+ENDFUNC
+
+' The requests named in "ids" take, in the order given, the places those
+' same requests held before; a request that is not named keeps its place, so
+' a filtered view can be reordered too.
+FUNC HandleOrder(request AS MAP) AS VARIANT
+    DIM u$ = JDWEB.AUTH_USER$(gDb, request)
+    IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
+    IF gOrderAdminOnly ANDALSO NOT IsAdmin(u$) THEN RETURN Forbidden()
+    DIM body AS MAP = BodyOf(request)
+    DIM sent AS VARIANT = body{"ids"}
+    IF TYPEOF(sent) <> "ARRAY" THEN RETURN Fail("ids required")
+    DIM ids AS ARRAY = []
+    DIM seen AS MAP
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(sent) - 1
+        DIM id$ = STR$(INT(VAL("" + sent[i])))
+        IF NOT MAP.EXISTS(seen, id$) THEN
+            seen{id$} = 1
+            PUSH(ids, id$)
+        ENDIF
+    NEXT i
+    IF LEN(ids) = 0 THEN RETURN { "ok": TRUE }
+    DIM held AS ARRAY = SQL.QUERY(gDb, "SELECT id, pos FROM requests WHERE id IN (" + JOIN(ids, ",") + ") ORDER BY pos, id")
+    IF LEN(held) <> LEN(ids) THEN RETURN Fail("unknown request in ids")
+    SQL.EXEC(gDb, "BEGIN")
+    FOR i = 0 TO LEN(ids) - 1
+        DIM slot AS MAP = held[i]
+        SQL.EXEC(gDb, "UPDATE requests SET pos = " + STR$(INT(slot{"pos"})) + " WHERE id = " + ids[i])
+    NEXT i
+    SQL.EXEC(gDb, "COMMIT")
+    RETURN { "ok": TRUE }
+ENDFUNC
+
+' ---- users ----
+
+FUNC HandleUsers(request AS MAP) AS VARIANT
+    IF LEN(JDWEB.AUTH_USER$(gDb, request)) = 0 THEN RETURN JDWEB.UNAUTH()
+    DIM rows AS ARRAY = SQL.QUERY(gDb, "SELECT id, name, pass_hash IS NOT NULL AS claimed FROM users ORDER BY name")
+    RETURN { "users": rows, "admin": gAdmin$ }
+ENDFUNC
+
+FUNC HandleUserCreate(request AS MAP) AS VARIANT
+    DIM u$ = JDWEB.AUTH_USER$(gDb, request)
+    IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
+    IF NOT IsAdmin(u$) THEN RETURN Forbidden()
+    DIM body AS MAP = BodyOf(request)
+    DIM name$ = FIELD$(body, "name")
+    IF LEN(name$) = 0 ORELSE LEN(name$) > 40 THEN RETURN Fail("name required")
+    DIM same AS ARRAY = SQL.QUERY(gDb, "SELECT id FROM users WHERE LOWER(name) = LOWER('" + ESC$(name$) + "')")
+    IF LEN(same) > 0 THEN RETURN Fail("user already exists")
+    IF SQL.EXEC(gDb, "INSERT INTO users (name) VALUES ('" + ESC$(name$) + "')") < 0 THEN RETURN Fail("user already exists")
+    RETURN { "ok": TRUE }
+ENDFUNC
+
+' Removing a user ends that user's sign-ins; the admin stays.
+FUNC HandleUserDelete(request AS MAP) AS VARIANT
+    DIM u$ = JDWEB.AUTH_USER$(gDb, request)
+    IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
+    IF NOT IsAdmin(u$) THEN RETURN Forbidden()
+    DIM body AS MAP = BodyOf(request)
+    DIM id AS INTEGER = IdOf(body, "id")
+    DIM rows AS ARRAY = SQL.QUERY(gDb, "SELECT name FROM users WHERE id = " + STR$(id))
+    IF LEN(rows) = 0 THEN RETURN Fail("not found", 404)
+    DIM name$ = rows[0]{"name"}
+    IF name$ = gAdmin$ THEN RETURN Fail("the admin cannot be removed")
+    SQL.EXEC(gDb, "DELETE FROM sessions WHERE username = '" + ESC$(name$) + "'")
+    SQL.EXEC(gDb, "DELETE FROM users WHERE id = " + STR$(id))
+    RETURN { "ok": TRUE }
+ENDFUNC
+
+' The password of a user cleared and the sign-ins ended, so the next sign-in
+' sets a new one.
+FUNC HandleUserReset(request AS MAP) AS VARIANT
+    DIM u$ = JDWEB.AUTH_USER$(gDb, request)
+    IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
+    IF NOT IsAdmin(u$) THEN RETURN Forbidden()
+    DIM body AS MAP = BodyOf(request)
+    DIM id AS INTEGER = IdOf(body, "id")
+    DIM rows AS ARRAY = SQL.QUERY(gDb, "SELECT name FROM users WHERE id = " + STR$(id))
+    IF LEN(rows) = 0 THEN RETURN Fail("not found", 404)
+    DIM name$ = rows[0]{"name"}
+    IF name$ = gAdmin$ THEN RETURN Fail("the admin's password is not reset here")
+    SQL.EXEC(gDb, "DELETE FROM sessions WHERE username = '" + ESC$(name$) + "'")
+    SQL.EXEC(gDb, "UPDATE users SET salt = NULL, pass_hash = NULL WHERE id = " + STR$(id))
+    RETURN { "ok": TRUE }
+ENDFUNC
+
+' ---- pages ----
+
+FUNC Page(request AS MAP, title$, path$, file$) AS VARIANT
+    IF LEN(JDWEB.AUTH_USER$(gDb, request)) = 0 THEN RETURN JDWEB.REDIRECT_TO("/login")
+    RETURN JDWEB.PAGE$(gCfg, title$, JDWEB.NAV_HTML$(gCfg, path$), TXTREADER$(PATH.JOIN$(gTpl$, file$)))
+ENDFUNC
+
+FUNC HandleRoot(request AS MAP) AS VARIANT
+    RETURN Page(request, gApp$, "/", "requests.html")
+ENDFUNC
+
+FUNC HandleUsersPage(request AS MAP) AS VARIANT
+    RETURN Page(request, gApp$ + " - Users", "/users", "users.html")
+ENDFUNC
+
+FUNC HandleLoginPage(request AS MAP) AS VARIANT
+    RETURN JDWEB.LOGIN_PAGE$(gCfg)
+ENDFUNC
+
+FUNC Handle404(request AS MAP) AS VARIANT
+    RETURN JDWEB.NOT_FOUND$(gCfg)
+ENDFUNC
+
+' ---- routes + server ----
+
+HTTP.SERVER.ON_GET "/", HANDLEROOT@
+HTTP.SERVER.ON_GET "/users", HANDLEUSERSPAGE@
+HTTP.SERVER.ON_GET "/login", HANDLELOGINPAGE@
+HTTP.SERVER.ON_POST "/api/login", HANDLELOGIN@
+HTTP.SERVER.ON_POST "/api/logout", HANDLELOGOUT@
+HTTP.SERVER.ON_GET "/api/me", HANDLEME@
+HTTP.SERVER.ON_GET "/api/requests", HANDLEREQUESTS@
+HTTP.SERVER.ON_POST "/api/requests/create", HANDLECREATE@
+HTTP.SERVER.ON_POST "/api/requests/update", HANDLEUPDATE@
+HTTP.SERVER.ON_POST "/api/requests/delete", HANDLEDELETE@
+HTTP.SERVER.ON_POST "/api/requests/decide", HANDLEDECIDE@
+HTTP.SERVER.ON_POST "/api/requests/order", HANDLEORDER@
+HTTP.SERVER.ON_GET "/api/users", HANDLEUSERS@
+HTTP.SERVER.ON_POST "/api/users/create", HANDLEUSERCREATE@
+HTTP.SERVER.ON_POST "/api/users/delete", HANDLEUSERDELETE@
+HTTP.SERVER.ON_POST "/api/users/reset", HANDLEUSERRESET@
+HTTP.SERVER.ON_NOTFOUND HANDLE404@
+
+DIM gPort AS INTEGER = INT(VAL(CfgText$("port", "8082")))
+DIM gHost$ = CfgText$("host", "127.0.0.1")
+
+IF HTTP.SERVER.START(gPort, gHost$) THEN
+    PRINT gApp$ + " running on " + gHost$ + ":" + STR$(gPort)
+    PRINT "DB: " + gDbPath$
+    ' The main thread parks inside the server; a loop here would run VM code
+    ' beside the handlers.
+    HTTP.SERVER.WAIT
+ELSE
+    PRINT "Could not start server on port " + STR$(gPort) + ": " + ERRMSG$
+ENDIF
+
+HTTP.SERVER.STOP
+SQL.CLOSE(gDb)

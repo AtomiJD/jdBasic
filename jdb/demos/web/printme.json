@@ -1,0 +1,16 @@
+{
+  "app": "printme",
+  "sub": "requests for the next print jobs",
+  "db": "printme.db",
+  "host": "127.0.0.1",
+  "port": 8082,
+  "secure": false,
+  "cookies": true,
+  "admin": "Admin",
+  "users": ["Admin"],
+  "order_admin_only": false,
+  "nav": [
+    { "path": "/", "label": "Requests" },
+    { "path": "/users", "label": "Users" }
+  ]
+}
