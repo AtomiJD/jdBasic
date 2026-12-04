@@ -810,20 +810,24 @@ static const char* const g_guess_names[GS_COUNT] = {
     "cell_kind: untagged row-or-number cell", "cell_kind: rows bit on a number cell", "classify_elem: bits looked like a pointer", "classify_elem: rows bit on a number cell", "classify_elem: pointer bits without the rows bit",
     "classify_elem: cell found by equal bits", "index_base: bit range",
     "len_bits: bit range", "val_ptr: memory probe" };
-static long long g_guess_counts[GS_COUNT];
+static std::atomic<long long> g_guess_counts[GS_COUNT];
 static void guess_report(void) {
-    for (int i = 0; i < GS_COUNT; i++)
-        if (g_guess_counts[i]) fprintf(stderr, "GUESS %lld %s\n", g_guess_counts[i], g_guess_names[i]);
+    for (int i = 0; i < GS_COUNT; i++) {
+        long long c = g_guess_counts[i].load();
+        if (c) fprintf(stderr, "GUESS %lld %s\n", c, g_guess_names[i]);
+    }
 }
 static bool guess_on(void) {
-    static int on = -1;
-    if (on < 0) {
-        on = getenv("JDB_GUESS_REPORT") ? 1 : 0;
-        if (on) atexit(guess_report);
-    }
-    return on == 1;
+    static const bool on = [] {
+        bool v = getenv("JDB_GUESS_REPORT") != nullptr;
+        if (v) atexit(guess_report);
+        return v;
+    }();
+    return on;
 }
-static inline void guess_note(GuessSite s) { if (guess_on()) g_guess_counts[s]++; }
+static inline void guess_note(GuessSite s) {
+    if (guess_on()) g_guess_counts[s].fetch_add(1, std::memory_order_relaxed);
+}
 
 static inline bool arr_tagged(const JdbArray* a) { return (a->flags & 8) && a->elem_tags; }
 static inline bool bits_look_ptr(double d) {
@@ -1541,7 +1545,14 @@ struct RtShape {
     }
     static void put_row(JdbArray* a, int64_t i, JdbArray* r) {
         a->data[i] = encode_inner(r);
-        if (arr_tagged(a)) a->elem_tags[i] = JD_TAG_ARR; else a->flags |= 1;
+        if (arr_tagged(a)) tag_cell(a, i, JD_TAG_ARR); else a->flags |= 1;
+    }
+    // A tagged array keeps bit 0 when some cell is a pointer and bit 1 when
+    // some cell is a text, as put_kind does.
+    static void tag_cell(JdbArray* a, int64_t i, int kind) {
+        a->elem_tags[i] = (int8_t)kind;
+        if (kind == JD_TAG_STR || kind == JD_TAG_ARR || kind == JD_TAG_NATIVE_MAP) a->flags |= 1;
+        if (kind == JD_TAG_STR) a->flags |= 2;
     }
     // A number written where a cell moved away: in an array of strings the
     // cells become tagged one by one so the number reads as a number.
@@ -1564,10 +1575,12 @@ struct RtShape {
     }
     // A cell with the tag it carries, when the source keeps tags per cell; a
     // row cell is a clone of the row, so the answer outlives its source.
+    // A number of an untagged array whose bits say truth values is one.
     static void copy_cell(JdbArray* out, int64_t k, JdbArray* a, int64_t i) {
         int kind = cell_kind(a, i);
+        if (kind == JD_TAG_F64 && !arr_tagged(a) && (a->flags & 4)) kind = JD_TAG_BOOL;
         out->data[k] = kind == JD_TAG_ARR ? encode_inner(clone(decode_inner(a->data[i]))) : a->data[i];
-        if (arr_tagged(out)) out->elem_tags[k] = (int8_t)kind;
+        if (arr_tagged(out)) tag_cell(out, k, kind);
     }
     // What the source says about all its cells: strings, rows, truth values,
     // dates, and room for per-cell tags when it keeps them. An answer that
@@ -2520,8 +2533,8 @@ JdbArray* jdb_array_rotate(JdbArray* arr, JdbArray* shifts) {
         if (!arr) return jdb_array_new(0);
         std::vector<int64_t> k;
         if (!rt_shift_vector("ROTATE", arr, shifts, k)) return jdb_array_new(0);
-        JdbArray* r = settle_shape(jdb_shape::move_axes<RtShape>(arr, k, 0, true, 0.0));
-        return r == arr ? RtShape::clone(arr) : r;
+        JdbArray* r = jdb_shape::move_axes<RtShape>(arr, k, 0, true, 0.0);
+        return r == arr ? RtShape::clone(arr) : settle_shape(r);
     }, [] { return jdb_array_new(0); });
 }
 
@@ -2530,8 +2543,8 @@ JdbArray* jdb_array_shift(JdbArray* arr, JdbArray* shifts, double fill) {
         if (!arr) return jdb_array_new(0);
         std::vector<int64_t> k;
         if (!rt_shift_vector("SHIFT", arr, shifts, k)) return jdb_array_new(0);
-        JdbArray* r = settle_shape(jdb_shape::move_axes<RtShape>(arr, k, 0, false, fill));
-        return r == arr ? RtShape::clone(arr) : r;
+        JdbArray* r = jdb_shape::move_axes<RtShape>(arr, k, 0, false, fill);
+        return r == arr ? RtShape::clone(arr) : settle_shape(r);
     }, [] { return jdb_array_new(0); });
 }
 

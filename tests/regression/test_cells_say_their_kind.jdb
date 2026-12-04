@@ -1,9 +1,10 @@
 ' An answer whose cells are of different kinds says so per cell, so every
 ' reader takes a row for a row and a number for a number: CUMSUM, ROTATE,
-' SHIFT, TAKE and an operator over a ragged array, a number written over a
-' TYPE instance in an array, IIF picking rows beside numbers and texts, and
-' the texts of FORMAT_DATE$ over an array. Run with JDB_GUESS_REPORT=1 the
-' compiled program reports no cell whose array-wide bits name another kind.
+' SHIFT, TAKE and an operator over a ragged array, TAKE and REVERSE of truth
+' values, a number written over a TYPE instance in an array, IIF picking rows
+' beside numbers and texts, and the texts of FORMAT_DATE$ over an array. Run
+' with JDB_GUESS_REPORT=1 the compiled program reports no cell whose
+' array-wide bits name another kind.
 OPTION "EXPLICIT"
 
 DIM passed AS INTEGER = 0
@@ -38,6 +39,14 @@ Check(tk[0] = 1 AND ISARR(tk[1]), "TAKE of a ragged array")
 DIM pl AS ARRAY = a + 10
 Check(pl[0] = 11 AND pl[1][0] = 14 AND pl[2] = 13, "ragged + number")
 Check(Shown(cs) = "[1, [4, 9], 4]", "the CUMSUM answer prints cell by cell")
+DIM tm AS ARRAY = TAKE(2, a)
+Check(SUM(tm) = 10, "SUM over a TAKE of a number beside a row")
+DIM keep AS ARRAY = [[1, 2], [3, 4]]
+DIM same AS ARRAY = ROTATE(keep, [])
+Check(Shown(same) = "[[1, 2], [3, 4]]" AND Shown(keep) = "[[1, 2], [3, 4]]", "ROTATE by no shift leaves its source as it was")
+DIM truth AS ARRAY = [1, 2, 3] > 1
+Check(Shown(TAKE(2, truth)) = "[FALSE, TRUE]", "TAKE of truth values keeps them truth values")
+Check(Shown(REVERSE(truth)) = "[TRUE, TRUE, FALSE]", "REVERSE of truth values keeps them truth values")
 
 TYPE Pt
     px AS DOUBLE
