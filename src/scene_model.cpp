@@ -1204,6 +1204,7 @@ int64_t voxels(Options& o, const char* fn) {
                         b.triangle(a, c2, c1);
                         b.triangle(a, c3, c2);
                     }
+                    room_for(b, fn);
                 }
             room_for(b, fn);
         }
@@ -1269,6 +1270,7 @@ int64_t field(Options& o, const char* fn) {
         const Vec away{(double)(out[0] - in[0]), (double)(out[1] - in[1]), (double)(out[2] - in[2])};
         if (dot(n, away) >= 0) b.triangle(a, c, d);
         else b.triangle(a, d, c);
+        room_for(b, fn);
     };
     static const int kTets[6][4] = {{0, 1, 3, 7}, {0, 3, 2, 7}, {0, 2, 6, 7}, {0, 6, 4, 7}, {0, 4, 5, 7}, {0, 5, 1, 7}};
     for (int z = 0; z + 1 < g.n[2]; z++) {
@@ -1326,6 +1328,7 @@ int64_t field(Options& o, const char* fn) {
 // ── two solids together ─────────────────────────────────
 
 const size_t kMostCutTriangles = 20000;
+const size_t kMostCuts = 1000000;
 
 struct Cut {
     struct Point {
@@ -1352,6 +1355,8 @@ struct Cut {
     };
 
     double grain = 1e-9;
+    const char* fn = "";
+    mutable size_t cuts = 0;
 
     static void flip(Piece& piece) {
         std::reverse(piece.points.begin(), piece.points.end());
@@ -1381,6 +1386,7 @@ struct Cut {
         } else if (kind == kBack) {
             back.push_back(piece);
         } else {
+            if (++cuts > kMostCuts) fail(fn, "the two solids cut each other into too many pieces");
             Piece f, b;
             f.plane = b.plane = piece.plane;
             const size_t n = piece.points.size();
@@ -1422,7 +1428,6 @@ struct Cut {
             std::vector<Piece> front, back;
             const Plane plane = tree.nodes[at].plane;
             for (const Piece& piece : mine) split(plane, piece, tree.nodes[at].pieces, tree.nodes[at].pieces, front, back);
-            if (tree.nodes.size() > 4 * kMostVertices) fail(fn, "the two solids cut each other into too many pieces");
             if (!front.empty()) {
                 if (tree.nodes[at].front < 0) {
                     tree.nodes[at].front = (int)tree.nodes.size();
@@ -1501,6 +1506,8 @@ std::vector<Cut::Piece> pieces_of(Options& o, const char* name, const char* fn) 
     }
     if (!geometry || !is_geometry(geometry->kind)) fail(fn, quoted(name) + " must be the handle of a geometry or of a mesh");
     const Shape& shape = shape_of(*geometry);
+    if (shape.indices.size() / 3 > kMostCutTriangles)
+        fail(fn, "the two solids together have more than " + std::to_string(kMostCutTriangles) + " triangles");
     // Normals go with the cofactors of the matrix; a mirror turns the triangles over.
     const double c[9] = {m[5] * m[10] - m[9] * m[6], m[9] * m[2] - m[1] * m[10], m[1] * m[6] - m[5] * m[2],
                          m[8] * m[6] - m[4] * m[10], m[0] * m[10] - m[8] * m[2], m[4] * m[2] - m[0] * m[6],
@@ -1546,6 +1553,7 @@ int64_t combine(Options& o, int how, const char* fn) {
     if (first.size() + second.size() > kMostCutTriangles)
         fail(fn, "the two solids together have more than " + std::to_string(kMostCutTriangles) + " triangles");
     Cut cut;
+    cut.fn = fn;
     double reach = 0;
     for (const auto* list : {&first, &second})
         for (const Cut::Piece& piece : *list)

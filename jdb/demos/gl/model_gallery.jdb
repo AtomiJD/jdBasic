@@ -1,0 +1,96 @@
+' SCENE.MODEL demo - one shape from every operation, turning on the spot.
+' Needs a build with GFX OPENGL. N switches between lit and normals view,
+' ESC or the close button ends it.
+
+GL.WINDOW(1280, 640, "SCENE.MODEL - gallery")
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [18, 22, 34]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 40, "position": [0, 3.2, 9.5]})
+SCENE.SET(eye, "lookat", [0, 0.1, 0])
+SCENE.ADD(world, SCENE.CREATE("directional", {"position": [4, 8, 6], "intensity": 1.0}))
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [200, 220, 255], "groundcolor": [70, 60, 50], "intensity": 0.45}))
+
+DIM clay AS INTEGER = SCENE.CREATE("standard", {"color": [225, 170, 110], "roughness": 0.55})
+DIM shown AS INTEGER = SCENE.CREATE("normal")
+DIM parts AS ARRAY = []
+DIM shapes AS ARRAY = []
+
+SUB PutPart(geo AS INTEGER, col AS INTEGER, row AS INTEGER, size AS DOUBLE)
+    ' The shape is turned around the middle of its own box.
+    DIM box AS ARRAY = SCENE.GET(geo, "bounds")
+    DIM shape AS INTEGER = SCENE.CREATE("mesh", {"geometry": geo, "material": clay, "position": [-(box[0] + box[3]) / 2, -(box[1] + box[4]) / 2, -(box[2] + box[5]) / 2]})
+    DIM part AS INTEGER = SCENE.CREATE("group", {"scale": [size, size, size]})
+    SCENE.ADD(part, shape)
+    shapes = APPEND(shapes, shape)
+    DIM holder AS INTEGER = SCENE.CREATE("group", {"position": [(col - 2) * 2.3, 1.1 - row * 2.3, 0]})
+    SCENE.ADD(holder, part)
+    SCENE.ADD(world, holder)
+    parts = APPEND(parts, part)
+ENDSUB
+
+' A ball with a second, smaller one on its side, as a field of distances.
+FUNC Blob(n AS INTEGER) AS ARRAY
+    DIM k AS ARRAY = IOTA(n * n * n, 0)
+    DIM x AS ARRAY = k - n * FLOOR(k / n)
+    DIM y AS ARRAY = FLOOR(k / n) - n * FLOOR(k / (n * n))
+    DIM z AS ARRAY = FLOOR(k / (n * n))
+    DIM centre AS DOUBLE = (n - 1) / 2
+    DIM d1 AS ARRAY = (x - centre) ^ 2 + (y - centre) ^ 2 + (z - centre) ^ 2 + 0.001
+    DIM d2 AS ARRAY = (x - centre - n * 0.22) ^ 2 + (y - centre - n * 0.18) ^ 2 + (z - centre) ^ 2 + 0.001
+    RETURN 1 - (n * 0.24) ^ 2 / d1 - (n * 0.15) ^ 2 / d2
+ENDFUNC
+
+DIM cube AS INTEGER = SCENE.CREATE("box")
+
+' Top row: lathe, extrude, sweep, subdivide, bevel.
+PutPart(SCENE.MODEL("lathe", {"points": [0, -0.8, 0.45, -0.8, 0.6, -0.3, 0.25, 0.3, 0.4, 0.8, 0.32, 0.8, 0.18, 0.3, 0.5, -0.3, 0.38, -0.72, 0, -0.72], "segments": 48}), 0, 0, 1)
+PutPart(SCENE.MODEL("extrude", {"shape": [0, 0.9, 0.25, 0.3, 0.9, 0.3, 0.4, -0.1, 0.6, -0.8, 0, -0.4, -0.6, -0.8, -0.4, -0.1, -0.9, 0.3, -0.25, 0.3], "holes": [[0, 0.25, -0.2, -0.1, 0.2, -0.1]], "depth": 0.35}), 1, 0, 0.9)
+PutPart(SCENE.MODEL("sweep", {"path": [-0.7, -0.6, 0, 0.7, -0.6, 0.4, 0.7, 0.6, -0.4, -0.7, 0.6, 0, -0.2, 0, 0.6], "radius": 0.14, "radialsegments": 16, "smooth": 12}), 2, 0, 1)
+PutPart(SCENE.MODEL("subdivide", {"geometry": SCENE.MODEL("extrude", {"shape": [-0.8, -0.8, 0.8, -0.8, 0.8, -0.2, -0.2, -0.2, -0.2, 0.8, -0.8, 0.8], "depth": 0.6}), "levels": 3}), 3, 0, 1.1)
+PutPart(SCENE.MODEL("bevel", {"geometry": SCENE.CREATE("box", {"width": 1.4, "height": 1.0, "depth": 1.0}), "width": 0.14, "segments": 6}), 4, 0, 1)
+
+' Bottom row: voxels, field, union, subtract, intersect.
+DIM cells AS ARRAY = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1, 2, 2, 1, 1, 2, 2, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 3, 3, 0, 0, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+PutPart(SCENE.MODEL("voxels", {"size": [4, 4, 4], "cells": cells, "scale": 0.4}), 0, 1, 1)
+PutPart(SCENE.MODEL("field", {"size": [28, 28, 28], "values": Blob(28), "spacing": 0.07, "origin": [-0.95, -0.95, -0.95]}), 1, 1, 1)
+DIM ball AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.65})})
+DIM block AS INTEGER = SCENE.CREATE("mesh", {"geometry": cube})
+PutPart(SCENE.MODEL("union", {"a": block, "b": ball}), 2, 1, 1)
+PutPart(SCENE.MODEL("subtract", {"a": block, "b": ball}), 3, 1, 1)
+PutPart(SCENE.MODEL("intersect", {"a": block, "b": ball}), 4, 1, 1)
+
+DIM running AS BOOLEAN = TRUE
+DIM lit AS BOOLEAN = TRUE
+
+SUB HandleKey(key_data AS VARIANT)
+    DIM key_name$ AS STRING = key_data[0]{"key"}
+    IF key_name$ = "Escape" THEN running = FALSE
+    IF UCASE$(key_name$) = "N" THEN
+        lit = NOT lit
+        DIM part AS INTEGER = 0
+        FOR EACH part IN shapes
+            SCENE.SET(part, "material", IIF(lit, clay, shown))
+        NEXT
+    ENDIF
+ENDSUB
+
+SUB HandleQuit(quit_data AS VARIANT)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL HandleKey@
+ON "QUIT" CALL HandleQuit@
+
+DIM t0 AS INTEGER = TICK()
+DO
+    DIM deg AS DOUBLE = (TICK() - t0) / 25
+    DIM part AS INTEGER = 0
+    FOR EACH part IN parts
+        SCENE.SET(part, "rotation", [20, deg, 0])
+    NEXT
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 16
+LOOP WHILE running
+
+GL.CLOSE()

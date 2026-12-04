@@ -1,0 +1,55 @@
+' SCENE.MODEL demo - three balls that melt into each other: a field of
+' numbers is filled anew in every frame and "field" draws its surface.
+' Needs a build with GFX OPENGL. ESC or the close button ends it.
+
+GL.WINDOW(900, 640, "SCENE.MODEL - field, live")
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [18, 22, 34]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 45, "position": [0, 0.6, 4.2]})
+SCENE.SET(eye, "lookat", [0, 0, 0])
+
+DIM n AS INTEGER = 26
+DIM k AS ARRAY = IOTA(n * n * n, 0)
+DIM gx AS ARRAY = (k - n * FLOOR(k / n)) / (n - 1) * 3 - 1.5
+DIM gy AS ARRAY = (FLOOR(k / n) - n * FLOOR(k / (n * n))) / (n - 1) * 3 - 1.5
+DIM gz AS ARRAY = FLOOR(k / (n * n)) / (n - 1) * 3 - 1.5
+
+DIM shown AS INTEGER = SCENE.CREATE("normal")
+DIM blob_geo AS INTEGER = SCENE.CREATE("box")
+DIM blob AS INTEGER = SCENE.CREATE("mesh", {"geometry": blob_geo, "material": shown})
+SCENE.ADD(world, blob)
+
+DIM running AS BOOLEAN = TRUE
+
+SUB HandleKey(key_data AS VARIANT)
+    DIM key_name$ AS STRING = key_data[0]{"key"}
+    IF key_name$ = "Escape" THEN running = FALSE
+ENDSUB
+
+SUB HandleQuit(quit_data AS VARIANT)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL HandleKey@
+ON "QUIT" CALL HandleQuit@
+
+' The pull of a ball of radius r around (cx, cy, cz) at every grid point.
+FUNC Pull(cx AS DOUBLE, cy AS DOUBLE, cz AS DOUBLE, r AS DOUBLE) AS ARRAY
+    RETURN r * r / ((gx - cx) ^ 2 + (gy - cy) ^ 2 + (gz - cz) ^ 2 + 0.0001)
+ENDFUNC
+
+DIM t0 AS INTEGER = TICK()
+DO
+    DIM secs AS DOUBLE = (TICK() - t0) / 1000
+    DIM values AS ARRAY = 1 - Pull(0.7 * SIN(secs), 0.5 * COS(secs * 1.3), 0, 0.42) - Pull(-0.7 * SIN(secs * 0.8), 0, 0.5 * SIN(secs * 1.1), 0.36) - Pull(0, 0.7 * SIN(secs * 0.6), -0.4 * COS(secs), 0.3)
+    DIM fresh AS INTEGER = SCENE.MODEL("field", {"size": [n, n, n], "values": values, "spacing": 3 / (n - 1), "origin": [-1.5, -1.5, -1.5]})
+    SCENE.SET(blob, "geometry", fresh)
+    SCENE.FREE(blob_geo)
+    blob_geo = fresh
+    SCENE.SET(blob, "rotation", [0, secs * 15, 0])
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 10
+LOOP WHILE running
+
+GL.CLOSE()
