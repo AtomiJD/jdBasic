@@ -137,7 +137,18 @@ enum class OpCode : uint8_t {
     // The value of a LAMBDA USE(...): the lambda's name and its captures,
     // gathered into an array marked as a closure.
     MAKE_CLOSURE,                // u16 count
+
+    // The value on the stack top goes into a typed place (a variable, a
+    // parameter, a FUNC answer). It is left as the place's kind or raises
+    // "Type mismatch"; NONE becomes the kind's empty value.
+    CHECK_KIND,                  // u8 PlaceKind, u16 const_idx of the place's name
+    // The array on the stack top holds only values of one kind from now on:
+    // its cells are set to the kind's empty value and every write is checked.
+    SET_ARRAY_KIND,              // u8 PlaceKind
 };
+
+// The kinds of typed places (doc/languages.md, "Typed places hold their kind").
+enum class PlaceKind : uint8_t { NONE = 0, TEXT = 1, WHOLE = 2, FLOAT = 3, TRUTH = 4 };
 
 // Flag in the CAST operand: cast numbers and booleans, pass any other value through.
 constexpr uint8_t CAST_SCALAR_ONLY = 0x80;
@@ -421,10 +432,12 @@ inline int opcode_width(OpCode op) {
         case OpCode::CALL:
         case OpCode::CALL_NATIVE:
         case OpCode::CALL_METHOD:
+        case OpCode::CHECK_KIND:            // u8 PlaceKind + u16 name
             return 4;
 
         // u8 operand
         case OpCode::CAST:                  // u8 target ValueType
+        case OpCode::SET_ARRAY_KIND:        // u8 PlaceKind
         case OpCode::MULTI_INDEX_SET:       // u8 count - was missing → peephole
                                             // walked into the count byte and
                                             // corrupted the rest of the chunk

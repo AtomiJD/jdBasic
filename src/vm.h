@@ -418,6 +418,8 @@ private:
     Value scalar_binop(const Value& a, const Value& b, OpCode op);
     Value compare(const Value& a, const Value& b, OpCode op);
     Value cast_value(const Value& v, ValueType target);
+    // A value written into a typed place: kept as its kind, or "Type mismatch".
+    void place_check(Value& v, PlaceKind k, const std::string& place);
 
     // Global variable management
     uint16_t ensure_global(uint16_t name_idx);

@@ -8,6 +8,7 @@ This document describes the syntax, commands, and functions for the jdBasic inte
 ## Contents
 
 - [Data Types](#data-types)
+  - [Typed places hold their kind](#typed-places-hold-their-kind)
 - [Numeric Semantics](#numeric-semantics)
   - [Literals](#literals)
   - [Built-in Constants](#built-in-constants)
@@ -136,7 +137,7 @@ jdBasic supports a variety of data types. While variables are variants and can h
 * **Number**: 64-bit double-precision floating-point numbers.
 * **String**: Text of variable length. String variable names traditionally end with a `$` suffix (e.g., `A$`).
 * **DateTime**: A type for storing date and time values, created with `NOW()` or `CVDATE()`.
-* **Array**: A multi-dimensional array of other Basic values. An array not declared `AS STRING` takes a value of any kind in any cell: after `DIM a = ["p", "q", "r"] : a[2] = 5` (or `a = APPEND(a, 5)`), `a[2]` reads as the number 5 and `a[0]` still as the text `p`. This holds interpreted and compiled, also when the store happens in a `SUB` the array was handed to, in a `FUNC` that returns the array, and in an array that `SORT`, `REVERSE`, `TAKE` and the like make from it. A map in a cell is a map: after `DIM list[2] : list[0] = {"id": 2}`, `MAP.SIZE(list[0])` is 1, and `list[0]` can be assigned to an `AS MAP` variable or passed to an `AS MAP` parameter, and an untyped `FUNC` can `RETURN list[i]`, whatever that cell holds. An instance of a `TYPE` stored in a cell beside a map still takes its method calls.
+* **Array**: A multi-dimensional array of other Basic values. An array declared with a kind (`AS STRING`, a number, `AS BOOLEAN`) holds only values of that kind, see [Typed places hold their kind](#typed-places-hold-their-kind). Any other array takes a value of any kind in any cell: after `DIM a = ["p", "q", "r"] : a[2] = 5` (or `a = APPEND(a, 5)`), `a[2]` reads as the number 5 and `a[0]` still as the text `p`. This holds interpreted and compiled, also when the store happens in a `SUB` the array was handed to, in a `FUNC` that returns the array, and in an array that `SORT`, `REVERSE`, `TAKE` and the like make from it. A map in a cell is a map: after `DIM list[2] : list[0] = {"id": 2}`, `MAP.SIZE(list[0])` is 1, and `list[0]` can be assigned to an `AS MAP` variable or passed to an `AS MAP` parameter, and an untyped `FUNC` can `RETURN list[i]`, whatever that cell holds. An instance of a `TYPE` stored in a cell beside a map still takes its method calls.
 * **Map**: A key-value dictionary where keys are strings and values can be any Basic value. Used for creating complex data structures.
 * **Tensor**: A multi-dimensional floating-point value used by the AI functions, built with `AI.TENSOR(data, [shape])` from nested arrays. `TYPEOF` reports it as `ARRAY`. The autodiff and layer-training operations this type once carried are no longer part of the runtime; see the note on neural networks near the end of this document.
 * **Sized numeric types**: `DIM` also accepts explicit widths: `INT16`, `INT32`, `INT64` for signed integers and `FLOAT16`, `FLOAT32`, `FLOAT64` for floating point, plus `CHAR` for a single character and `BYTE`. The classic-BASIC spellings are aliases of these: `INTEGER` and `LONG` are `INT64`, `SHORT` is `INT16`, `DOUBLE` is `FLOAT64`, `SINGLE` is `FLOAT32`, `BOOL` is `BOOLEAN`.
@@ -155,6 +156,35 @@ mxFmt$("INSERT t(name,age,email) VALUES (?,?,?)", _
 ```
 
 The native compiler emits a `[warn]` diagnostic when a mixed-element array literal is passed to a non-`DYNAMIC` parameter. Numeric arrays (e.g. `mem[]`, lookup tables) MUST stay un-annotated; `AS DYNAMIC` on a plain numeric array forces the tagged-storage path and slows reads with no benefit. `DIM x AS DYNAMIC` without a value declares an empty array, the same as `DIM x AS DYNAMIC = []`, at top level, inside a block, a FUNC or a SUB; each pass through the `DIM` gives an empty array again. The interpreter treats `DYNAMIC` like `ARRAY`.
+
+### Typed places hold their kind
+
+A variable, a parameter, a FUNC answer and a cell of an array declared `AS STRING`, as a whole number (`INTEGER`, `LONG`, `INT16`, `INT32`, `INT64`, `SHORT`, `BYTE`), as a floating-point number (`DOUBLE`, `SINGLE`, `FLOAT32`, `FLOAT64`) or `AS BOOLEAN` is a typed place: it holds a value of its kind and nothing else, in both backends. A name ending in `$` is not a typed place and is left out of this rule: it holds a text, and it may hold an array or a number as it did before.
+
+| Place | Takes | Refuses |
+|---|---|---|
+| `AS STRING` | a text | a number, a truth value, a date, an array, a map |
+| whole number | a whole number; a floating-point number without a fractional part (`4.0`), stored as the whole number; a truth value, `TRUE` as `1` and `FALSE` as `0` | a number with a fractional part (`2.5`), a text, a date, an array, a map |
+| floating-point number | any number, a whole number stored as the floating-point number; a truth value, as `1.0` or `0.0` | a text, a date, an array, a map |
+| `AS BOOLEAN` | `TRUE`, `FALSE`, the result of a comparison or of `AND`, `OR`, `NOT` on truth values | a number, a text, a date, an array, a map |
+
+- **Nothing is converted silently.** `DIM s AS STRING : s = 5` and `DIM i AS INTEGER : i = n / 2` with `n = 5` are errors, not `"5"` and `2`; the program says what it means with `STR$`, `CINT`, `INT`, `FLOOR`, `ROUND` or a comparison (`b = (x <> 0)`).
+- **`NONE` gives the empty value** of the place: `""`, `0`, `0.0` or `FALSE`, the value a `DIM` without a value starts with. `DIM s AS STRING = m{"missing"}` is `""`.
+- **Every write is checked**: the value of a `DIM`, a later assignment, an argument handed to a typed parameter, a `RETURN` of a typed FUNC, and a write into a cell (`ss[2] = v`, also inside a `SUB` the array was handed to). A typed array starts with the empty value in every cell: after `DIM ss[3] AS STRING`, `ss[0]` is `""`.
+- **When the kind is known at compile time**, `-c` refuses the program: `cannot assign INTEGER to a cell of STRING array 'SS'; wrap with STR$()`. When it is known only at run time (a cell of `JSON.PARSE`, a map read, an `AS VARIANT` value), both backends raise `Type mismatch: S is AS STRING, got INT64` (for a cell: `a cell is AS STRING`), which `TRY` catches; the place keeps the value it had.
+- `AS VARIANT`, `AS ARRAY`, `AS DYNAMIC`, `AS MAP`, a date and a `TYPE` are not typed places in this sense: an array `AS ARRAY` or `AS DYNAMIC` stays mixed, and a place `AS MAP`, `AS ARRAY`, `AS DATE` or of a `TYPE` keeps today's behaviour until its own rule is written.
+
+```basic
+DIM ss[3] AS STRING
+DIM row AS VARIANT = JSON.PARSE("[5, ""five""]")
+ss[1] = row[1]          ' "five"
+TRY
+    ss[2] = row[0]      ' a number into a text cell
+CATCH
+    PRINT ERRMSG$       ' Type mismatch: a cell is AS STRING, got INT64
+ENDTRY
+PRINT "["; ss[2]; "]"   ' [] - the cell kept its empty value
+```
 
 ## Numeric Semantics
 
@@ -2632,7 +2662,7 @@ SQL.CLOSE(db)
 * **`SETENV name$, value$`**: Sets an environment variable for the current process. Passing an empty `value$` (or omitting it) removes the variable.
 * **`MKTEMP$([prefix$])`**: A file path in the OS temp directory that nothing else is using; two calls never answer the same path, however quickly they follow each other. The file itself does **not** exist when you get the path - write to it to create it. On Windows only the first three characters of the prefix are used, so `MKTEMP$("probe")` gives a name beginning `"pro"`. Default prefix is `"jdb"`.
 * **`SETLOCALE("locale_string")`**: Sets the locale for number formatting (e.g., "en-US" or "de-DE").
-* **`TICK()`**: Returns the number of milliseconds since the program started.
+* **`TICK()`**: Returns the number of whole milliseconds since the program started, so it fits an `AS INTEGER` variable.
 * **`DATE$()` / `TIME$()`**: Returns the current system date/time as a string.
 * **`NOW()`**: Returns a `DateTime` object for the current moment.
 * **`NOW_EPOCH()`**: Returns the current wallclock time as plain seconds since 1970-01-01 UTC. Unlike `TICK()` it is comparable across program runs; unlike `NOW()` it is an untagged number, safe to store in databases or JSON.
@@ -5633,7 +5663,7 @@ Every documented builtin, linked to the section that describes it.
 
 **M** · [MAT4.IDENTITY](#graphics-and-multimedia-functions) · [MAT4.LOOKAT](#graphics-and-multimedia-functions) · [MAT4.MUL](#graphics-and-multimedia-functions) · [MAT4.PERSPECTIVE](#graphics-and-multimedia-functions) · [MAT4.ROTATE](#graphics-and-multimedia-functions) · [MAT4.ROTATE_RAD](#graphics-and-multimedia-functions) · [MAT4.SCALE](#graphics-and-multimedia-functions) · [MAT4.TRANSLATE](#graphics-and-multimedia-functions) · [MATH.E](#built-in-constants) · [MATH.PI](#built-in-constants) · [MATMUL](#array--matrix-functions) · [MATMUL_T](#array--matrix-functions) · [MEAN](#array--matrix-functions) · [MKDIR](#filesystem) · [MKTEMP$](#system-and-time-functions) · [MOUSEB](#mouse--joystick--gamepad-input) · [MOUSEX](#mouse--joystick--gamepad-input) · [MOUSEY](#mouse--joystick--gamepad-input) · [MSGBOX](#native-windows-forms-form) · [MUSIC.PLAY](#imgui-functions) · [MUSIC.STOP](#imgui-functions) · [MVINS](#array--matrix-functions) · [MVLET](#array--matrix-functions)
 
-**N** · [NET.ACCEPT](#tcp-and-udp-sockets-net) · [NET.ALIVE](#tcp-and-udp-sockets-net) · [NET.CLOSE](#tcp-and-udp-sockets-net) · [NET.CONNECT](#tcp-and-udp-sockets-net) · [NET.ERROR$](#tcp-and-udp-sockets-net) · [NET.LISTEN](#tcp-and-udp-sockets-net) · [NET.PEER$](#tcp-and-udp-sockets-net) · [NET.PORT](#tcp-and-udp-sockets-net) · [NET.RECV$](#tcp-and-udp-sockets-net) · [NET.RECVFROM](#tcp-and-udp-sockets-net) · [NET.RECVLINE$](#tcp-and-udp-sockets-net) · [NET.SEND](#tcp-and-udp-sockets-net) · [NET.SENDTO](#tcp-and-udp-sockets-net) · [NET.UDP](#tcp-and-udp-sockets-net) · [NEW](#development--debugging) · [NODE.CALL](#calls) · [NODE.CALL_ASYNC](#calls) · [NODE.ERROR$](#nodes-and-messages) · [NODE.EVENTS](#nodes-and-messages) · [NODE.FIND](#nodes-and-messages) · [NODE.INBOX](#nodes-and-messages) · [NODE.IS_CALL](#calls) · [NODE.IS_FAIL](#calls) · [NODE.JOIN](#nodes-and-messages) · [NODE.LEAVE](#nodes-and-messages) · [NODE.NAME$](#nodes-and-messages) · [NODE.OPEN](#nodes-and-messages) · [NODE.PACK$](#encoding--hashing-codec) · [NODE.PEERS](#nodes-and-messages) · [NODE.POLL](#calls) · [NODE.REPLY](#calls) · [NODE.SEND](#nodes-and-messages) · [NODE.SERVE](#calls) · [NODE.TIME](#nodes-and-messages) · [NODE.TIME_OF](#nodes-and-messages) · [NODE.TRACE](#nodes-and-messages) · [NODE.UNPACK](#encoding--hashing-codec) · [NORMALIZE](#array--matrix-functions) · [NOW](#system-and-time-functions) · [NOW_EPOCH](#system-and-time-functions)
+**N** · [NET.ACCEPT](#tcp-and-udp-sockets-net) · [NET.ALIVE](#tcp-and-udp-sockets-net) · [NET.CLOSE](#tcp-and-udp-sockets-net) · [NET.CONNECT](#tcp-and-udp-sockets-net) · [NET.ERROR$](#tcp-and-udp-sockets-net) · [NET.LISTEN](#tcp-and-udp-sockets-net) · [NET.PEER$](#tcp-and-udp-sockets-net) · [NET.PORT](#tcp-and-udp-sockets-net) · [NET.RECV$](#tcp-and-udp-sockets-net) · [NET.RECVFROM](#tcp-and-udp-sockets-net) · [NET.RECVLINE$](#tcp-and-udp-sockets-net) · [NET.SEND](#tcp-and-udp-sockets-net) · [NET.SENDTO](#tcp-and-udp-sockets-net) · [NET.UDP](#tcp-and-udp-sockets-net) · [NEW](#development--debugging) · [NODE.CALL](#calls) · [NODE.CALL_ASYNC](#calls) · [NODE.ERROR$](#nodes-and-messages) · [NODE.EVENTS](#nodes-and-messages) · [NODE.FIND](#nodes-and-messages) · [NODE.INBOX](#nodes-and-messages) · [NODE.IS_CALL](#calls) · [NODE.IS_FAIL](#calls) · [NODE.JOIN](#nodes-and-messages) · [NODE.LEAVE](#nodes-and-messages) · [NODE.NAME$](#nodes-and-messages) · [NODE.OPEN](#nodes-and-messages) · [NODE.PACK$](#encoding--hashing-codec) · [NODE.PEERS](#nodes-and-messages) · [NODE.POLL](#calls) · [NODE.REPLY](#calls) · [NODE.SEND](#nodes-and-messages) · [NODE.SERVE](#calls) · [NODE.TIME](#nodes-and-messages) · [NODE.TIME_OF](#nodes-and-messages) · [NODE.TRACE](#nodes-and-messages) · [NODE.UNPACK](#encoding--hashing-codec) · [NONE](#built-in-constants) · [NORMALIZE](#array--matrix-functions) · [NOW](#system-and-time-functions) · [NOW_EPOCH](#system-and-time-functions)
 
 **O** · [ON](#system--flow-control) · [ONES](#array--matrix-functions) · [OPTION](#system--flow-control) · [OS.ALIVE](#os-functions) · [OS.ARGS](#os-functions) · [OS.EXEC](#os-functions) · [OS.FEATURE](#os-functions) · [OS.GETOS$](#os-functions) · [OS.HOSTNAME$](#os-functions) · [OS.IP$](#os-functions) · [OS.KILL](#os-functions) · [OS.LOAD](#os-functions) · [OS.PID](#os-functions) · [OS.SCREENSHOT](#os-functions) · [OS.SELF$](#os-functions) · [OS.SPAWN](#os-functions) · [OS.WAIT](#os-functions) · [OUTER](#array--matrix-functions) · [OUTPUT.CAPTURE_BEGIN](#output-capture) · [OUTPUT.CAPTURE_END$](#output-capture) · [OUTPUT.CAPTURE_PEEK$](#output-capture)
 

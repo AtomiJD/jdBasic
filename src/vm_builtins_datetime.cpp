@@ -69,7 +69,7 @@ void VM::register_datetime_builtins() {
         (void)args;
         auto now = std::chrono::steady_clock::now();
         double ms = std::chrono::duration<double, std::milli>(now - g_program_start).count();
-        return Value::make_f64(ms);
+        return Value::make_f64(std::floor(ms));
     });
 
     // ── Date / Time ──────────────────────────────────────────

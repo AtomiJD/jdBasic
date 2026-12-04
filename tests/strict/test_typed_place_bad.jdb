@@ -1,0 +1,17 @@
+' -c must refuse this program: each write puts a value whose kind is known at
+' compile time into a typed place of another kind.
+OPTION "EXPLICIT"
+
+' (1) a whole-number literal into a cell of a STRING array
+DIM ss[3] AS STRING
+ss[2] = 5
+
+' (2) a text literal into a cell of an INTEGER array
+DIM ii[2] AS INTEGER
+ii[0] = "seven"
+
+' (3) a whole-number literal into a BOOLEAN variable
+DIM flag AS BOOLEAN = FALSE
+flag = 1
+
+PRINT "should not reach"

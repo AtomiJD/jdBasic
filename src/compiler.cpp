@@ -167,6 +167,37 @@ void Compiler::emit_type_trace(const std::string& kind, const std::string& scope
     current_chunk().emit(OpCode::POP, line);
 }
 
+static PlaceKind place_kind_of(VarType t) {
+    switch (t) {
+        case VarType::STRING:  return PlaceKind::TEXT;
+        case VarType::BYTE: case VarType::INT16:
+        case VarType::INT32: case VarType::INT64:
+                               return PlaceKind::WHOLE;
+        case VarType::FLOAT16: case VarType::FLOAT32:
+        case VarType::FLOAT64: return PlaceKind::FLOAT;
+        case VarType::BOOLEAN: return PlaceKind::TRUTH;
+        default:               return PlaceKind::NONE;
+    }
+}
+
+PlaceKind Compiler::typed_kind(const std::string& name) {
+    if (!name.empty() && name.back() == '$') return PlaceKind::NONE;
+    if (scopes.size() > 1 && scopes.back().locals.count(name)) {
+        auto it = scopes.back().typed.find(name);
+        return it == scopes.back().typed.end() ? PlaceKind::NONE : it->second;
+    }
+    auto it = scopes[0].typed.find(name);
+    return it == scopes[0].typed.end() ? PlaceKind::NONE : it->second;
+}
+
+void Compiler::emit_check_kind(PlaceKind k, const std::string& place, int line) {
+    if (k == PlaceKind::NONE) return;
+    uint16_t ni = current_chunk().add_constant(Value::make_string(place));
+    current_chunk().emit(OpCode::CHECK_KIND, line);
+    current_chunk().emit_u8((uint8_t)k, line);
+    current_chunk().emit_u16(ni, line);
+}
+
 void Compiler::emit_var_store(const std::string& name, int line, bool prefer_local) {
     if (type_trace && !is_static_name(name)) {
         bool global = !prefer_local && should_use_global(name);
@@ -1071,6 +1102,15 @@ void Compiler::compile_dim(const Stmt& stmt) {
                 break;
         }
     }
+    PlaceKind dim_kind = date_typed ? PlaceKind::NONE :
+        (!stmt.var_name.empty() && stmt.var_name.back() == '$')
+            ? PlaceKind::NONE : place_kind_of(stmt.var_type);
+    if (stmt.expr) emit_check_kind(dim_kind, stmt.var_name, stmt.line);
+    (scopes.size() > 1 ? current_scope() : scopes[0]).typed[stmt.var_name] = dim_kind;
+    if (stmt.var_type == VarType::ARRAY && place_kind_of(stmt.elem_type) != PlaceKind::NONE) {
+        current_chunk().emit(OpCode::SET_ARRAY_KIND, stmt.line);
+        current_chunk().emit_u8((uint8_t)place_kind_of(stmt.elem_type), stmt.line);
+    }
     if (!date_typed && stmt.var_type != VarType::NONE && stmt.var_type != VarType::ARRAY &&
         stmt.var_type != VarType::ANY && stmt.var_type != VarType::OBJECT) {
         current_chunk().emit(OpCode::CAST, stmt.line);
@@ -1104,6 +1144,7 @@ void Compiler::compile_dim(const Stmt& stmt) {
 
 void Compiler::compile_assign(const Stmt& stmt) {
     compile_expr(*stmt.expr);
+    emit_check_kind(typed_kind(stmt.var_name), stmt.var_name, stmt.line);
     emit_var_store(stmt.var_name, stmt.line, /*prefer_local=*/false);
 }
 
@@ -1379,6 +1420,7 @@ void Compiler::emit_leave_switches(size_t to_depth, int line) {
 void Compiler::compile_return(const Stmt& stmt) {
     if (stmt.expr) {
         compile_expr(*stmt.expr);
+        emit_check_kind(current_scope().return_kind, "the answer", stmt.line);
         if (type_trace && !trace_scope.empty()) {
             current_chunk().emit(OpCode::DUP, stmt.line);
             emit_type_trace("return", trace_scope, trace_scope, stmt.line);
@@ -1504,6 +1546,10 @@ void Compiler::compile_function(const Stmt& stmt) {
     scopes.push_back(CompilerScope{});
     current_scope().is_function = true;
     current_scope().return_type = stmt.return_type;
+    if (stmt.kind == StmtKind::FUNCTION && !stmt.returns_date && !stmt.declares_variant)
+        current_scope().return_kind =
+            (!stmt.func_name.empty() && stmt.func_name.back() == '$')
+                ? PlaceKind::NONE : place_kind_of(stmt.return_type);
     // Propagate source file for debugger (module file, or inherit from main chunk)
     current_chunk().source_file = !stmt.source_file().empty()
         ? stmt.source_file() : scopes[0].chunk.source_file;
@@ -1515,6 +1561,20 @@ void Compiler::compile_function(const Stmt& stmt) {
     }
     // A module FUNC's undeclared assignments are its own locals.
     for (auto& n : stmt.implicit_locals()) resolve_local(n);
+    // A typed parameter holds its kind from the call on.
+    for (auto& p : stmt.params()) {
+        PlaceKind k = (p.as_date || p.as_variant) ? PlaceKind::NONE :
+            (!p.name.empty() && p.name.back() == '$')
+                ? PlaceKind::NONE : place_kind_of(p.type);
+        current_scope().typed[p.name] = k;
+        if (k == PlaceKind::NONE) continue;
+        uint16_t slot = resolve_local(p.name);
+        current_chunk().emit(OpCode::LOAD_VAR, stmt.line);
+        current_chunk().emit_u16(slot, stmt.line);
+        emit_check_kind(k, p.name, stmt.line);
+        current_chunk().emit(OpCode::STORE_VAR, stmt.line);
+        current_chunk().emit_u16(slot, stmt.line);
+    }
 
     std::string saved_trace_scope = trace_scope;
     if (type_trace) {

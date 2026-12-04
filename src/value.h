@@ -138,6 +138,7 @@ struct ArrayObj : HeapObject {
     std::vector<Value> elements;
     ValueType elem_type = ValueType::NONE;
     bool is_closure = false;   // [name, capture...] of a LAMBDA USE(...)
+    uint8_t place_kind = 0;    // PlaceKind of an array declared AS STRING / a number / AS BOOLEAN
 };
 
 struct TensorObj : HeapObject {

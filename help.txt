@@ -3824,7 +3824,7 @@ Description: Manually raises a user-defined error that can be caught by a TRY...
 
 [TICK]
 Syntax: TICK()
-Description: Returns the number of milliseconds elapsed since the program started.
+Description: Returns the number of whole milliseconds elapsed since the program started.
 
 [TILED.COLLIDES]
 Syntax: TILED.COLLIDES(sprite_id, name$, layer$) -> boolean

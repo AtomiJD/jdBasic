@@ -20,6 +20,9 @@ struct CompilerScope {
     std::unordered_map<std::string, uint16_t> statics;
     bool is_function = false;
     VarType return_type = VarType::NONE;
+    // Names of typed places declared in this scope (DIM, parameters).
+    std::unordered_map<std::string, PlaceKind> typed;
+    PlaceKind return_kind = PlaceKind::NONE;
 };
 
 class Compiler {
@@ -98,6 +101,9 @@ private:
     bool loop_var_is_global(const std::string& name) const;
     // Names declared AS STRING without the sigil, so INPUT keeps text in them.
     std::unordered_set<std::string> string_typed_vars;
+    // The kind a variable named here holds, by its declaration or its $; NONE when untyped.
+    PlaceKind typed_kind(const std::string& name);
+    void emit_check_kind(PlaceKind k, const std::string& place, int line);
 
     // JDB_TYPE_TRACE=<file>: every store, parameter and RETURN also hands
     // its value to __TYPETRACE, which writes the kind it holds

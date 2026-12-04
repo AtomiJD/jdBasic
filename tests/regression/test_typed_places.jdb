@@ -1,0 +1,999 @@
+' A place declared AS STRING, as a whole number, as a floating-point number or
+' AS BOOLEAN holds a value of its kind and nothing else: a DIM, a later
+' assignment, a typed parameter, the RETURN of a typed FUNC and a cell of a
+' typed array (also written inside a SUB the array was handed to). A value of
+' another kind known only at run time raises "Type mismatch", TRY catches it
+' and the place keeps its value. NONE gives the empty value. AS ARRAY and
+' AS DYNAMIC stay mixed.
+
+OPTION "EXPLICIT"
+
+DIM passedCount AS INTEGER = 0
+DIM failedCount AS INTEGER = 0
+DIM caught AS BOOLEAN = FALSE
+DIM msg$ = ""
+
+' Every value whose kind only the running program knows comes from here.
+DIM row AS VARIANT = JSON.PARSE("[5, ""five"", 2.5, 4.0, true, 7, [1, 2], {""a"": 1}, 3]")
+DIM cfg AS MAP = JSON.PARSE("{""n"": 5, ""t"": ""five"", ""f"": 2.5, ""w"": 4.0, ""b"": true, ""d"": 1.5}")
+DIM vn AS VARIANT = Pick(0)
+DIM vt AS VARIANT = Pick(1)
+DIM vf AS VARIANT = Pick(2)
+DIM vw AS VARIANT = Pick(3)
+DIM vb AS VARIANT = Pick(4)
+DIM va AS VARIANT = Pick(6)
+DIM vm AS VARIANT = Pick(7)
+DIM vd AS VARIANT = NOW()
+
+FUNC Pick(k AS INTEGER) AS VARIANT
+    RETURN row[k]
+ENDFUNC
+
+FUNC MapGet(k$) AS VARIANT
+    RETURN cfg{k$}
+ENDFUNC
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passedCount = passedCount + 1
+    ELSE
+        failedCount = failedCount + 1
+        PRINT "FAIL: "; what$
+    ENDIF
+ENDSUB
+
+SUB CheckText(actual$, wanted$, what$)
+    Check(actual$ = wanted$, what$ + " (wanted '" + wanted$ + "', got '" + actual$ + "')")
+ENDSUB
+
+SUB CheckNum(actual AS DOUBLE, wanted AS DOUBLE, what$)
+    Check(actual = wanted, what$ + " (wanted " + wanted + ", got " + actual + ")")
+ENDSUB
+
+SUB Arm()
+    caught = FALSE
+    msg$ = ""
+ENDSUB
+
+' The write raised, and the message starts with "Type mismatch".
+SUB Refused(what$)
+    Check(caught, what$ + ": raised")
+    Check(LEFT$(msg$, 13) = "Type mismatch", what$ + ": message starts with 'Type mismatch' (got '" + msg$ + "')")
+ENDSUB
+
+FUNC Echo$(s$)
+    RETURN s$
+ENDFUNC
+
+FUNC FourV() AS VARIANT
+    RETURN 4.0
+ENDFUNC
+
+FUNC Three() AS INTEGER
+    RETURN 3
+ENDFUNC
+
+FUNC TakeStr(s AS STRING) AS STRING
+    RETURN "<" + s + ">"
+ENDFUNC
+
+FUNC IntKind(x AS INTEGER) AS STRING
+    RETURN TYPEOF(x)
+ENDFUNC
+
+FUNC IntTwice(x AS INTEGER) AS INTEGER
+    RETURN x * 2
+ENDFUNC
+
+FUNC DblKind(x AS DOUBLE) AS STRING
+    RETURN TYPEOF(x)
+ENDFUNC
+
+FUNC DblHalf(x AS DOUBLE) AS DOUBLE
+    RETURN x / 2
+ENDFUNC
+
+FUNC BoolKind(b AS BOOLEAN) AS STRING
+    RETURN TYPEOF(b)
+ENDFUNC
+
+FUNC BoolNot(b AS BOOLEAN) AS BOOLEAN
+    RETURN NOT b
+ENDFUNC
+
+FUNC RetStr(v AS VARIANT) AS STRING
+    RETURN v
+ENDFUNC
+
+FUNC RetInt(v AS VARIANT) AS INTEGER
+    RETURN v
+ENDFUNC
+
+FUNC RetDbl(v AS VARIANT) AS DOUBLE
+    RETURN v
+ENDFUNC
+
+FUNC RetBool(v AS VARIANT) AS BOOLEAN
+    RETURN v
+ENDFUNC
+
+FUNC RetLitInt() AS INTEGER
+    RETURN 4.0
+ENDFUNC
+
+FUNC RetLitDbl() AS DOUBLE
+    RETURN 3
+ENDFUNC
+
+FUNC RetCmp(x AS INTEGER) AS BOOLEAN
+    RETURN x > 1
+ENDFUNC
+
+SUB PutCell(arr AS ARRAY, idx AS INTEGER, v AS VARIANT)
+    arr[idx] = v
+ENDSUB
+
+' A local typed place inside a FUNC: answers what it held after the write
+' and whether the write raised.
+FUNC LocalStr(v AS VARIANT) AS STRING
+    DIM s AS STRING = "keep"
+    DIM how$ = "taken"
+    TRY
+        s = v
+    CATCH
+        how$ = "caught " + LEFT$(ERRMSG$, 13)
+    ENDTRY
+    RETURN s + "|" + how$
+ENDFUNC
+
+FUNC LocalInt(v AS VARIANT) AS STRING
+    DIM i AS INTEGER = 9
+    DIM how$ = "taken"
+    TRY
+        i = v
+    CATCH
+        how$ = "caught " + LEFT$(ERRMSG$, 13)
+    ENDTRY
+    RETURN STR$(i) + "|" + how$
+ENDFUNC
+
+' ---------------------------------------------------------------- STRING
+
+DIM t$ = "tee"
+DIM s AS STRING = "lit"
+CheckText(s, "lit", "STRING DIM takes a text literal")
+DIM s2 AS STRING = t$
+CheckText(s2, "tee", "STRING DIM takes a text variable")
+DIM s3 AS STRING = t$ + "!"
+CheckText(s3, "tee!", "STRING DIM takes a text expression")
+DIM s4 AS STRING = Echo$("fn")
+CheckText(s4, "fn", "STRING DIM takes a FUNC answer")
+DIM s5 AS STRING = row[1]
+CheckText(s5, "five", "STRING DIM takes a text JSON cell")
+DIM s6 AS STRING = cfg{"t"}
+CheckText(s6, "five", "STRING DIM takes a text map field")
+DIM s7 AS STRING = vt
+CheckText(s7, "five", "STRING DIM takes a text AS VARIANT")
+DIM s8 AS STRING
+CheckText(s8, "", "STRING DIM without a value is empty")
+DIM s9 AS STRING = cfg{"missing"}
+CheckText(s9, "", "STRING DIM of NONE (missing key) is empty")
+Check(TYPEOF(s9) = "STRING", "STRING DIM of NONE is a STRING (TYPEOF)")
+
+s = "again"
+CheckText(s, "again", "STRING assignment takes a literal")
+s = vt
+CheckText(s, "five", "STRING assignment takes a text AS VARIANT")
+s = cfg{"t"} + "?"
+CheckText(s, "five?", "STRING assignment takes a map-field expression")
+s = cfg{"missing"}
+CheckText(s, "", "STRING assignment of NONE (missing key) gives empty")
+
+s = "old"
+s = "old"
+Arm()
+TRY
+    s = vn
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("STRING var refuses a number from AS VARIANT")
+CheckText(s, "old", "STRING var keeps its value after refusing a number")
+
+s = "old"
+Arm()
+TRY
+    s = row[0]
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("STRING var refuses a number JSON cell")
+CheckText(s, "old", "STRING var keeps its value after refusing a JSON number")
+
+s = "old"
+Arm()
+TRY
+    s = cfg{"n"}
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("STRING var refuses a number map field")
+CheckText(s, "old", "STRING var keeps its value after refusing a map number")
+
+s = "old"
+Arm()
+TRY
+    s = vb
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("STRING var refuses a truth value")
+CheckText(s, "old", "STRING var keeps its value after refusing a truth value")
+
+s = "old"
+Arm()
+TRY
+    s = va
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("STRING var refuses an array")
+CheckText(s, "old", "STRING var keeps its value after refusing an array")
+
+s = "old"
+Arm()
+TRY
+    s = vm
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("STRING var refuses a map")
+CheckText(s, "old", "STRING var keeps its value after refusing a map")
+
+s = "old"
+Arm()
+TRY
+    s = vd
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("STRING var refuses a date")
+CheckText(s, "old", "STRING var keeps its value after refusing a date")
+
+' A $ name is not a typed place and is left out of this rule.
+DIM q$ = "dollar"
+Arm()
+TRY
+    q$ = MapGet("n")
+    q$ = va
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Check(NOT caught, "writing a number or an array into a $ name does not raise")
+
+' typed parameter
+CheckText(TakeStr("lit"), "<lit>", "STRING parameter takes a literal")
+CheckText(TakeStr(t$), "<tee>", "STRING parameter takes a variable")
+CheckText(TakeStr(t$ + "2"), "<tee2>", "STRING parameter takes an expression")
+CheckText(TakeStr(Echo$("e")), "<e>", "STRING parameter takes a FUNC answer")
+CheckText(TakeStr(row[1]), "<five>", "STRING parameter takes a text JSON cell")
+CheckText(TakeStr(cfg{"t"}), "<five>", "STRING parameter takes a text map field")
+CheckText(TakeStr(cfg{"missing"}), "<>", "STRING parameter of NONE (missing key) is empty")
+s = "old"
+s = "old"
+Arm()
+TRY
+    s = TakeStr(vn)
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("STRING parameter refuses a number from AS VARIANT")
+CheckText(s, "old", "caller's STRING keeps its value after a refused STRING argument")
+s = "old"
+Arm()
+TRY
+    s = TakeStr(cfg{"n"})
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("STRING parameter refuses a number map field")
+
+' RETURN of a typed FUNC
+CheckText(RetStr(vt), "five", "STRING FUNC returns a text")
+CheckText(RetStr(cfg{"missing"}), "", "STRING FUNC returning NONE answers empty")
+s = "old"
+s = "old"
+Arm()
+TRY
+    s = RetStr(vn)
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("STRING FUNC refuses to RETURN a number")
+CheckText(s, "old", "STRING var keeps its value after a refused STRING RETURN")
+s = "old"
+Arm()
+TRY
+    s = RetStr(vb)
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("STRING FUNC refuses to RETURN a truth value")
+
+' cells of a STRING array
+DIM ss[3] AS STRING
+CheckText(ss[0], "", "STRING array cell 0 starts empty")
+CheckText(ss[2], "", "STRING array last cell starts empty")
+ss[0] = "a"
+CheckText(ss[0], "a", "STRING cell takes a literal")
+ss[1] = row[1]
+CheckText(ss[1], "five", "STRING cell takes a text JSON cell")
+ss[2] = cfg{"t"} + "!"
+CheckText(ss[2], "five!", "STRING cell takes a map-field expression")
+ss[2] = Echo$("x")
+CheckText(ss[2], "x", "STRING last cell takes a FUNC answer")
+ss[2] = cfg{"missing"}
+CheckText(ss[2], "", "STRING cell of NONE (missing key) gives empty")
+Arm()
+TRY
+    ss[2] = row[0]
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("STRING cell refuses a number JSON cell")
+CheckText(ss[2], "", "STRING cell keeps its empty value after refusing a number")
+Arm()
+TRY
+    ss[0] = vb
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("STRING cell refuses a truth value")
+CheckText(ss[0], "a", "STRING cell keeps 'a' after refusing a truth value")
+ss[0] = "a"
+Arm()
+TRY
+    ss[0] = cfg{"n"}
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("STRING cell refuses a number map field")
+CheckText(ss[0], "a", "STRING cell keeps 'a' after refusing a map number")
+
+' cell written inside a SUB the array was handed to
+PutCell(ss, 1, vt + "?")
+CheckText(ss[1], "five?", "STRING cell written in a SUB takes a text")
+ss[1] = "five?"
+Arm()
+TRY
+    PutCell(ss, 1, vn)
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("STRING cell written in a SUB refuses a number")
+CheckText(ss[1], "five?", "STRING cell keeps its value after a refused write in a SUB")
+
+' local typed place inside a FUNC
+CheckText(LocalStr(vt), "five|taken", "local STRING in a FUNC takes a text")
+CheckText(LocalStr(vn), "keep|caught Type mismatch", "local STRING in a FUNC refuses a number and keeps its value")
+
+' ---------------------------------------------------------------- whole number
+
+DIM n AS INTEGER = 5
+DIM i AS INTEGER = 7
+CheckNum(i, 7, "INTEGER DIM takes a literal")
+DIM i2 AS INTEGER = n
+CheckNum(i2, 5, "INTEGER DIM takes a variable")
+DIM i3 AS INTEGER = n * 2 + 1
+CheckNum(i3, 11, "INTEGER DIM takes an expression")
+DIM i4 AS INTEGER = Three()
+CheckNum(i4, 3, "INTEGER DIM takes a FUNC answer")
+DIM i5 AS INTEGER = row[0]
+CheckNum(i5, 5, "INTEGER DIM takes a whole JSON cell")
+DIM i6 AS INTEGER = cfg{"n"}
+CheckNum(i6, 5, "INTEGER DIM takes a whole map field")
+DIM i7 AS INTEGER = 4.0
+CheckNum(i7, 4, "INTEGER DIM takes 4.0")
+Check(TYPEOF(i7) = "INT64", "INTEGER DIM of 4.0 stores a whole number (TYPEOF INT64)")
+DIM i8 AS INTEGER
+CheckNum(i8, 0, "INTEGER DIM without a value is 0")
+DIM i9 AS INTEGER = cfg{"missing"}
+CheckNum(i9, 0, "INTEGER DIM of NONE (missing key) is 0")
+Check(TYPEOF(i9) = "INT64", "INTEGER DIM of NONE is an INT64 (TYPEOF)")
+DIM lg AS LONG = cfg{"w"}
+CheckNum(lg, 4, "LONG DIM takes 4.0 from a map field")
+Check(TYPEOF(lg) = "INT64", "LONG of 4.0 stores a whole number (TYPEOF INT64)")
+
+i = vw
+CheckNum(i, 4, "INTEGER assignment takes 4.0 from AS VARIANT")
+Check(TYPEOF(i) = "INT64", "INTEGER assignment of 4.0 stores a whole number")
+i = FourV()
+CheckNum(i, 4, "INTEGER assignment takes 4.0 from a FUNC answer")
+i = vw * 1
+CheckNum(i, 4, "INTEGER assignment takes the expression vw * 1 (4.0)")
+i = Pick(5)
+CheckNum(i, 7, "INTEGER assignment takes a whole JSON cell")
+i = MapGet("missing")
+CheckNum(i, 0, "INTEGER assignment of NONE (missing key) gives 0")
+
+i = 42
+i = 42
+Arm()
+TRY
+    i = vf
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("INTEGER var refuses 2.5 from AS VARIANT")
+CheckNum(i, 42, "INTEGER var keeps its value after refusing 2.5")
+i = 42
+Arm()
+TRY
+    i = MapGet("f")
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("INTEGER var refuses 2.5 from a map field")
+CheckNum(i, 42, "INTEGER var keeps its value after refusing a map 2.5")
+i = 42
+Arm()
+TRY
+    i = Pick(1)
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("INTEGER var refuses a text JSON cell")
+CheckNum(i, 42, "INTEGER var keeps its value after refusing a text")
+i = 42
+Arm()
+TRY
+    i = vb
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Check(NOT caught, "INTEGER var takes a truth value without an error")
+CheckNum(i, 1, "INTEGER var takes TRUE from AS VARIANT as 1")
+Check(TYPEOF(i) = "INT64", "INTEGER var given TRUE holds a whole number (TYPEOF INT64)")
+i = 42
+i = FALSE
+CheckNum(i, 0, "INTEGER var takes the literal FALSE as 0")
+i = 42
+i = (n > 3)
+CheckNum(i, 1, "INTEGER var takes a true comparison as 1")
+i = MapGet("b")
+CheckNum(i, 1, "INTEGER var takes TRUE from a map field as 1")
+DIM tk AS INTEGER = TICK()
+Check(tk > 0, "INTEGER DIM takes TICK() (whole milliseconds)")
+Check(TYPEOF(tk) = "INT64", "INTEGER DIM of TICK() holds a whole number (TYPEOF INT64)")
+i = 42
+Arm()
+TRY
+    i = va
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("INTEGER var refuses an array")
+CheckNum(i, 42, "INTEGER var keeps its value after refusing an array")
+i = 42
+Arm()
+TRY
+    i = vm
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("INTEGER var refuses a map")
+i = 42
+Arm()
+TRY
+    i = vd
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("INTEGER var refuses a date")
+CheckNum(i, 42, "INTEGER var keeps its value after refusing a date")
+DIM lg2 AS LONG = 8
+Arm()
+TRY
+    lg2 = Pick(2) - 1
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("LONG var refuses 1.5")
+CheckNum(lg2, 8, "LONG var keeps its value after refusing 1.5")
+
+' typed parameter
+Check(IntKind(4.0) = "INT64", "INTEGER parameter takes 4.0 as a whole number")
+CheckNum(IntTwice(n), 10, "INTEGER parameter takes a variable")
+CheckNum(IntTwice(n + 1), 12, "INTEGER parameter takes an expression")
+CheckNum(IntTwice(Three()), 6, "INTEGER parameter takes a FUNC answer")
+CheckNum(IntTwice(row[0]), 10, "INTEGER parameter takes a whole JSON cell")
+CheckNum(IntTwice(cfg{"w"}), 8, "INTEGER parameter takes 4.0 from a map field")
+CheckNum(IntTwice(cfg{"missing"}), 0, "INTEGER parameter of NONE (missing key) is 0")
+i = 42
+i = 42
+Arm()
+TRY
+    i = IntTwice(vf)
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("INTEGER parameter refuses 2.5")
+CheckNum(i, 42, "caller's INTEGER keeps its value after a refused INTEGER argument")
+i = 42
+Arm()
+TRY
+    i = IntTwice(cfg{"t"})
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("INTEGER parameter refuses a text map field")
+
+' RETURN of a typed FUNC
+CheckNum(RetInt(vw), 4, "INTEGER FUNC returns 4.0 as 4")
+Check(TYPEOF(RetInt(vw)) = "INT64", "INTEGER FUNC returning 4.0 answers a whole number")
+CheckNum(RetLitInt(), 4, "INTEGER FUNC returns the literal 4.0 as 4")
+CheckNum(RetInt(cfg{"missing"}), 0, "INTEGER FUNC returning NONE answers 0")
+i = 42
+i = 42
+Arm()
+TRY
+    i = RetInt(vf)
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("INTEGER FUNC refuses to RETURN 2.5")
+CheckNum(i, 42, "INTEGER var keeps its value after a refused INTEGER RETURN")
+i = 42
+Arm()
+TRY
+    i = RetInt(vt)
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("INTEGER FUNC refuses to RETURN a text")
+
+' cells of an INTEGER array
+DIM ii[3] AS INTEGER
+CheckNum(ii[0], 0, "INTEGER array cell 0 starts 0")
+CheckNum(ii[2], 0, "INTEGER array last cell starts 0")
+ii[0] = 4.0
+CheckNum(ii[0], 4, "INTEGER cell takes the literal 4.0")
+ii[1] = row[5]
+CheckNum(ii[1], 7, "INTEGER cell takes a whole JSON cell")
+ii[2] = n * 3
+CheckNum(ii[2], 15, "INTEGER last cell takes an expression")
+ii[2] = cfg{"missing"}
+CheckNum(ii[2], 0, "INTEGER cell of NONE (missing key) gives 0")
+ii[2] = 9
+Arm()
+TRY
+    ii[2] = vf
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("INTEGER cell refuses 2.5")
+CheckNum(ii[2], 9, "INTEGER cell keeps 9 after refusing 2.5")
+ii[0] = 4
+Arm()
+TRY
+    ii[0] = cfg{"t"}
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("INTEGER cell refuses a text map field")
+CheckNum(ii[0], 4, "INTEGER cell keeps 4 after refusing a text")
+PutCell(ii, 1, vw)
+CheckNum(ii[1], 4, "INTEGER cell written in a SUB takes 4.0")
+Arm()
+TRY
+    PutCell(ii, 1, vf)
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("INTEGER cell written in a SUB refuses 2.5")
+CheckNum(ii[1], 4, "INTEGER cell keeps its value after a refused write in a SUB")
+DIM i32s[2] AS INT32
+CheckNum(i32s[1], 0, "INT32 array last cell starts 0")
+Arm()
+TRY
+    i32s[1] = row[1]
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("INT32 cell refuses a text")
+CheckNum(i32s[1], 0, "INT32 cell keeps 0 after refusing a text")
+i32s[0] = vb
+CheckNum(i32s[0], 1, "INT32 cell takes TRUE as 1")
+PutCell(ii, 2, vb)
+CheckNum(ii[2], 1, "INTEGER cell written in a SUB takes TRUE as 1")
+
+CheckText(LocalInt(vw), STR$(4) + "|taken", "local INTEGER in a FUNC takes 4.0")
+CheckText(LocalInt(vf), STR$(9) + "|caught Type mismatch", "local INTEGER in a FUNC refuses 2.5 and keeps its value")
+
+' ---------------------------------------------------------------- floating point
+
+DIM d AS DOUBLE = 3
+CheckNum(d, 3, "DOUBLE DIM takes a whole literal")
+Check(TYPEOF(d) = "FLOAT64", "DOUBLE DIM of a whole number stores a floating-point number")
+DIM d2 AS DOUBLE = n
+Check(TYPEOF(d2) = "FLOAT64", "DOUBLE DIM of an INTEGER variable stores a floating-point number")
+CheckNum(d2, 5, "DOUBLE DIM takes an INTEGER variable")
+DIM d3 AS DOUBLE = n / 2
+CheckNum(d3, 2.5, "DOUBLE DIM takes an expression")
+DIM d4 AS DOUBLE = Three()
+Check(TYPEOF(d4) = "FLOAT64", "DOUBLE DIM of a whole FUNC answer stores a floating-point number")
+DIM d5 AS DOUBLE = row[2]
+CheckNum(d5, 2.5, "DOUBLE DIM takes a JSON cell")
+DIM d6 AS DOUBLE = cfg{"n"}
+CheckNum(d6, 5, "DOUBLE DIM takes a whole map field")
+Check(TYPEOF(d6) = "FLOAT64", "DOUBLE DIM of a whole map field stores a floating-point number")
+DIM d7 AS DOUBLE
+CheckNum(d7, 0, "DOUBLE DIM without a value is 0.0")
+DIM d8 AS DOUBLE = cfg{"missing"}
+CheckNum(d8, 0, "DOUBLE DIM of NONE (missing key) is 0.0")
+Check(TYPEOF(d8) = "FLOAT64", "DOUBLE DIM of NONE is a FLOAT64 (TYPEOF)")
+DIM sg AS SINGLE = vn
+CheckNum(sg, 5, "SINGLE DIM takes a whole AS VARIANT")
+
+d = vn
+CheckNum(d, 5, "DOUBLE assignment takes a whole AS VARIANT")
+Check(TYPEOF(d) = "FLOAT64", "DOUBLE assignment of a whole number stores a floating-point number")
+d = cfg{"missing"}
+CheckNum(d, 0, "DOUBLE assignment of NONE (missing key) gives 0.0")
+
+d = 1.25
+d = 1.25
+Arm()
+TRY
+    d = vt
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("DOUBLE var refuses a text")
+CheckNum(d, 1.25, "DOUBLE var keeps its value after refusing a text")
+d = 1.25
+Arm()
+TRY
+    d = cfg{"b"}
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Check(NOT caught, "DOUBLE var takes a truth value from a map field without an error")
+CheckNum(d, 1, "DOUBLE var takes TRUE from a map field as 1.0")
+Check(TYPEOF(d) = "FLOAT64", "DOUBLE var given TRUE holds a floating-point number (TYPEOF FLOAT64)")
+d = 1.25
+d = FALSE
+CheckNum(d, 0, "DOUBLE var takes the literal FALSE as 0.0")
+d = vb
+CheckNum(d, 1, "DOUBLE var takes TRUE from AS VARIANT as 1.0")
+d = 1.25
+Arm()
+TRY
+    d = va
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("DOUBLE var refuses an array")
+d = 1.25
+Arm()
+TRY
+    d = vm
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("DOUBLE var refuses a map")
+d = 1.25
+Arm()
+TRY
+    d = vd
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("DOUBLE var refuses a date")
+CheckNum(d, 1.25, "DOUBLE var keeps its value after refusing a date")
+
+Check(DblKind(3) = "FLOAT64", "DOUBLE parameter takes a whole literal as a floating-point number")
+CheckNum(DblHalf(n), 2.5, "DOUBLE parameter takes an INTEGER variable")
+CheckNum(DblHalf(row[0]), 2.5, "DOUBLE parameter takes a whole JSON cell")
+CheckNum(DblHalf(cfg{"missing"}), 0, "DOUBLE parameter of NONE (missing key) is 0.0")
+d = 1.25
+d = 1.25
+Arm()
+TRY
+    d = DblHalf(vt)
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("DOUBLE parameter refuses a text")
+CheckNum(d, 1.25, "caller's DOUBLE keeps its value after a refused DOUBLE argument")
+
+Check(TYPEOF(RetDbl(vn)) = "FLOAT64", "DOUBLE FUNC returning a whole number answers a floating-point number")
+Check(TYPEOF(RetLitDbl()) = "FLOAT64", "DOUBLE FUNC returning the literal 3 answers a floating-point number")
+CheckNum(RetDbl(cfg{"missing"}), 0, "DOUBLE FUNC returning NONE answers 0.0")
+d = 1.25
+Arm()
+TRY
+    d = RetDbl(vt)
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("DOUBLE FUNC refuses to RETURN a text")
+CheckNum(d, 1.25, "DOUBLE var keeps its value after a refused DOUBLE RETURN")
+
+DIM dd[3] AS DOUBLE
+CheckNum(dd[0], 0, "DOUBLE array cell 0 starts 0.0")
+CheckNum(dd[2], 0, "DOUBLE array last cell starts 0.0")
+dd[0] = 3
+CheckNum(dd[0], 3, "DOUBLE cell takes a whole literal")
+dd[1] = row[2]
+CheckNum(dd[1], 2.5, "DOUBLE cell takes a JSON cell")
+dd[2] = cfg{"d"} * 2
+CheckNum(dd[2], 3, "DOUBLE last cell takes a map-field expression")
+dd[2] = cfg{"missing"}
+CheckNum(dd[2], 0, "DOUBLE cell of NONE (missing key) gives 0.0")
+dd[2] = 6.5
+Arm()
+TRY
+    dd[2] = row[1]
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("DOUBLE cell refuses a text JSON cell")
+CheckNum(dd[2], 6.5, "DOUBLE cell keeps 6.5 after refusing a text")
+PutCell(dd, 0, vf)
+CheckNum(dd[0], 2.5, "DOUBLE cell written in a SUB takes 2.5")
+Arm()
+TRY
+    PutCell(dd, 0, vt)
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("DOUBLE cell written in a SUB refuses a text")
+CheckNum(dd[0], 2.5, "DOUBLE cell keeps its value after a refused write in a SUB")
+PutCell(dd, 1, vb)
+CheckNum(dd[1], 1, "DOUBLE cell written in a SUB takes TRUE as 1.0")
+
+' ---------------------------------------------------------------- BOOLEAN
+
+DIM b AS BOOLEAN = TRUE
+Check(b, "BOOLEAN DIM takes TRUE")
+DIM b2 AS BOOLEAN = (n > 3)
+Check(b2, "BOOLEAN DIM takes a comparison")
+Check(TYPEOF(b2) = "BOOLEAN", "BOOLEAN DIM of a comparison is a BOOLEAN")
+DIM b3 AS BOOLEAN = (n > 3) AND (n < 4)
+Check(NOT b3, "BOOLEAN DIM takes AND on truth values")
+DIM b4 AS BOOLEAN = NOT b2
+Check(NOT b4, "BOOLEAN DIM takes NOT on a truth value")
+DIM b5 AS BOOLEAN = RetCmp(n)
+Check(b5, "BOOLEAN DIM takes a FUNC answer")
+DIM b6 AS BOOLEAN = row[4]
+Check(b6, "BOOLEAN DIM takes a truth JSON cell")
+DIM b7 AS BOOLEAN = cfg{"b"}
+Check(b7, "BOOLEAN DIM takes a truth map field")
+DIM b8 AS BOOLEAN
+Check(NOT b8, "BOOLEAN DIM without a value is FALSE")
+Check(TYPEOF(b8) = "BOOLEAN", "BOOLEAN DIM without a value is a BOOLEAN")
+DIM b9 AS BOOLEAN = cfg{"missing"}
+Check(NOT b9, "BOOLEAN DIM of NONE (missing key) is FALSE")
+Check(TYPEOF(b9) = "BOOLEAN", "BOOLEAN DIM of NONE is a BOOLEAN (TYPEOF)")
+
+b = (vn <> 0)
+Check(b, "BOOLEAN assignment takes a comparison on AS VARIANT")
+b = FALSE OR b2
+Check(b, "BOOLEAN assignment takes OR on truth values")
+b = cfg{"missing"}
+Check(NOT b, "BOOLEAN assignment of NONE (missing key) gives FALSE")
+
+b = TRUE
+b = TRUE
+Arm()
+TRY
+    b = vn
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("BOOLEAN var refuses a number")
+Check(b, "BOOLEAN var keeps TRUE after refusing a number")
+b = TRUE
+Arm()
+TRY
+    b = cfg{"t"}
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("BOOLEAN var refuses a text map field")
+Check(b, "BOOLEAN var keeps TRUE after refusing a text")
+b = TRUE
+Arm()
+TRY
+    b = row[8]
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("BOOLEAN var refuses a number JSON cell")
+b = TRUE
+Arm()
+TRY
+    b = va
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("BOOLEAN var refuses an array")
+b = TRUE
+Arm()
+TRY
+    b = vm
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("BOOLEAN var refuses a map")
+b = TRUE
+Arm()
+TRY
+    b = vd
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("BOOLEAN var refuses a date")
+Check(b, "BOOLEAN var keeps TRUE after refusing a date")
+
+Check(BoolKind(n > 1) = "BOOLEAN", "BOOLEAN parameter takes a comparison")
+Check(BoolNot(row[4]) = FALSE, "BOOLEAN parameter takes a truth JSON cell")
+Check(BoolNot(cfg{"missing"}), "BOOLEAN parameter of NONE (missing key) is FALSE")
+b = TRUE
+b = TRUE
+Arm()
+TRY
+    b = BoolNot(vn)
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("BOOLEAN parameter refuses a number")
+Check(b, "caller's BOOLEAN keeps TRUE after a refused BOOLEAN argument")
+
+Check(RetBool(vb), "BOOLEAN FUNC returns a truth value")
+Check(RetCmp(n), "BOOLEAN FUNC returns a comparison")
+Check(NOT RetBool(cfg{"missing"}), "BOOLEAN FUNC returning NONE answers FALSE")
+b = TRUE
+Arm()
+TRY
+    b = RetBool(vn)
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("BOOLEAN FUNC refuses to RETURN a number")
+Check(b, "BOOLEAN var keeps TRUE after a refused BOOLEAN RETURN")
+b = TRUE
+Arm()
+TRY
+    b = RetBool(vt)
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("BOOLEAN FUNC refuses to RETURN a text")
+
+DIM bb[3] AS BOOLEAN
+Check(NOT bb[0], "BOOLEAN array cell 0 starts FALSE")
+Check(NOT bb[2], "BOOLEAN array last cell starts FALSE")
+bb[0] = (n = 5)
+Check(bb[0], "BOOLEAN cell takes a comparison")
+bb[2] = row[4]
+Check(bb[2], "BOOLEAN last cell takes a truth JSON cell")
+bb[2] = cfg{"missing"}
+Check(NOT bb[2], "BOOLEAN cell of NONE (missing key) gives FALSE")
+Arm()
+TRY
+    bb[0] = cfg{"n"}
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("BOOLEAN cell refuses a number map field")
+Check(bb[0], "BOOLEAN cell keeps TRUE after refusing a number")
+PutCell(bb, 1, vb)
+Check(bb[1], "BOOLEAN cell written in a SUB takes a truth value")
+Arm()
+TRY
+    PutCell(bb, 1, vt)
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Refused("BOOLEAN cell written in a SUB refuses a text")
+Check(bb[1], "BOOLEAN cell keeps TRUE after a refused write in a SUB")
+
+' ---------------------------------------------------------------- AS ARRAY stays mixed
+
+DIM mixed AS ARRAY = ["p", "q", "r"]
+Arm()
+TRY
+    mixed[2] = 5
+    mixed[1] = vb
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Check(NOT caught, "AS ARRAY cell takes a number and a truth value beside texts")
+CheckNum(mixed[2], 5, "AS ARRAY cell reads as the number 5")
+CheckText(mixed[0], "p", "AS ARRAY cell 0 still reads as the text p")
+Arm()
+TRY
+    PutCell(mixed, 0, vn)
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Check(NOT caught, "AS ARRAY cell written in a SUB takes a number")
+CheckNum(mixed[0], 5, "AS ARRAY cell written in a SUB reads as the number")
+
+DIM dyn AS DYNAMIC = []
+dyn = APPEND(dyn, "x")
+dyn = APPEND(dyn, 3)
+Arm()
+TRY
+    dyn[0] = vn
+    dyn[1] = vt
+CATCH
+    caught = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Check(NOT caught, "AS DYNAMIC cells take a number and a text")
+CheckText(dyn[1], "five", "AS DYNAMIC cell reads as the text")
+
+IF failedCount = 0 THEN
+    PRINT "ALL TESTS PASSED!"
+ENDIF
+PRINT "RESULTS: "; passedCount; " passed, "; failedCount; " failed"
+IF failedCount > 0 THEN
+    END 1
+ENDIF

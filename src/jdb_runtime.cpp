@@ -721,7 +721,7 @@ double jdb_e()  { return 2.71828182845904523536; }
 
 double jdb_tick() {
     auto now = std::chrono::steady_clock::now();
-    return std::chrono::duration<double, std::milli>(now - g_start_time).count();
+    return std::floor(std::chrono::duration<double, std::milli>(now - g_start_time).count());
 }
 
 #ifdef _WIN32

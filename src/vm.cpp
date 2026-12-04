@@ -79,6 +79,11 @@ void install_seh_translator_for_this_thread() {}
 #include "jdb_shape.h"
 #include "jdb_text.h"
 #include "jdb_stack.h"
+
+static bool place_rule_on();
+static const char* place_log_file();
+static void place_mark_array(ArrayObj* a, PlaceKind k, bool fill);
+
 // The text operators: + joins, text - text removes every occurrence,
 // text * n repeats, text / n and n / text slice; anything else joins.
 static Value string_binop(const Value& a, const Value& b, OpCode op) {
@@ -2497,6 +2502,9 @@ void VM::run() {
             Value idx = pop();
             Value container = pop();
             if (container.type == ValueType::ARRAY) {
+                if (PlaceKind pk = (PlaceKind)container.as_array()->place_kind;
+                    pk != PlaceKind::NONE && val.type != ValueType::ARRAY)
+                    place_check(val, pk, "a cell");
                 // ── Vectorised scatter: idx is an ARRAY of indices ──
                 // arr[i_arr] = val_arr  →  for each k: arr[i_arr[k]] = val_arr[k]
                 // arr[i_arr] = scalar   →  for each k: arr[i_arr[k]] = scalar
@@ -2668,6 +2676,22 @@ void VM::run() {
             break;
         }
 
+        case OpCode::CHECK_KIND: {
+            PlaceKind k = static_cast<PlaceKind>(read_byte());
+            uint16_t name_idx = read_u16();
+            if (place_rule_on())
+                place_check(peek(0), k, frame().chunk->constants[name_idx].to_string());
+            break;
+        }
+
+        case OpCode::SET_ARRAY_KIND: {
+            PlaceKind k = static_cast<PlaceKind>(read_byte());
+            Value& top = peek(0);
+            if (place_rule_on() && top.type == ValueType::ARRAY)
+                place_mark_array(top.as_array(), k, !place_log_file());
+            break;
+        }
+
         case OpCode::STR_CONCAT: {
             Value b = pop();
             Value a = pop();
@@ -2758,6 +2782,11 @@ void VM::run() {
             std::vector<Value> idxs(count);
             for (int i = count - 1; i >= 0; i--) idxs[i] = std::move(stack[--sp]);
             Value container = std::move(stack[--sp]);
+            if (container.type == ValueType::ARRAY) {
+                if (PlaceKind pk = (PlaceKind)container.as_array()->place_kind;
+                    pk != PlaceKind::NONE && val.type != ValueType::ARRAY)
+                    place_check(val, pk, "a cell");
+            }
 
             // Detect vectorized path: any index is an array?
             int vec_len = -1;
@@ -3284,6 +3313,136 @@ Value VM::compare(const Value& a, const Value& b, OpCode op) {
         default: result = false;
     }
     return Value::make_bool(result);
+}
+
+// ── Typed places ─────────────────────────────────────────────
+
+static const char* place_kind_word(PlaceKind k) {
+    switch (k) {
+        case PlaceKind::TEXT:  return "STRING";
+        case PlaceKind::WHOLE: return "INTEGER";
+        case PlaceKind::FLOAT: return "DOUBLE";
+        case PlaceKind::TRUTH: return "BOOLEAN";
+        default:               return "VARIANT";
+    }
+}
+
+static const char* place_got_word(const Value& v) {
+    switch (v.type) {
+        case ValueType::NONE:    return "NONE";
+        case ValueType::BOOLEAN: return "BOOLEAN";
+        case ValueType::BYTE:    return "BYTE";
+        case ValueType::INT16:   return "INT16";
+        case ValueType::INT32:   return "INT32";
+        case ValueType::INT64:   return "INT64";
+        case ValueType::FLOAT16: return "FLOAT16";
+        case ValueType::FLOAT32: return "FLOAT32";
+        case ValueType::FLOAT64: return v.subtype == ValueSubtype::DATE ? "DATE" : "FLOAT64";
+        case ValueType::STRING:  return "STRING";
+        case ValueType::ARRAY:   return "ARRAY";
+        case ValueType::TENSOR:  return "TENSOR";
+        case ValueType::OBJECT:  return "MAP";
+        default:                 return "OBJECT";
+    }
+}
+
+static Value place_empty(PlaceKind k) {
+    switch (k) {
+        case PlaceKind::TEXT:  return Value::make_string("");
+        case PlaceKind::WHOLE: return Value::make_i64(0);
+        case PlaceKind::FLOAT: return Value::make_f64(0.0);
+        case PlaceKind::TRUTH: return Value::make_bool(false);
+        default:               return Value::make_none();
+    }
+}
+
+// Leaves v as a value of the place's kind and answers true, or answers
+// false when the place cannot take it.
+static bool place_take(Value& v, PlaceKind k) {
+    if (k == PlaceKind::NONE) return true;
+    if (v.type == ValueType::NONE) { v = place_empty(k); return true; }
+    bool date = v.type == ValueType::FLOAT64 && v.subtype == ValueSubtype::DATE;
+    switch (k) {
+        case PlaceKind::TEXT:
+            return v.type == ValueType::STRING;
+        case PlaceKind::TRUTH:
+            return v.type == ValueType::BOOLEAN;
+        case PlaceKind::WHOLE:
+            if (v.type == ValueType::BOOLEAN) { v = Value::make_i64(v.boolean ? 1 : 0); return true; }
+            if (is_integer_type(v.type)) return true;
+            if (is_float_type(v.type) && !date) {
+                double d = v.to_double();
+                if (!std::isfinite(d) || d != std::floor(d) ||
+                    d < -9223372036854775808.0 || d >= 9223372036854775808.0) return false;
+                v = Value::make_i64((int64_t)d);
+                return true;
+            }
+            return false;
+        case PlaceKind::FLOAT:
+            if (v.type == ValueType::BOOLEAN) { v = Value::make_f64(v.boolean ? 1.0 : 0.0); return true; }
+            if (date) return false;
+            if (is_integer_type(v.type)) { v = Value::make_f64(v.to_double()); return true; }
+            return is_float_type(v.type);
+        default:
+            return true;
+    }
+}
+
+// JDB_KIND_LOG=<file>: a value a typed place refuses is appended to the file
+// and stored as before, to measure what the rule would refuse.
+static const char* place_log_file() {
+    static const char* path = nullptr;
+    static bool read = false;
+    if (!read) { const char* e = std::getenv("JDB_KIND_LOG"); path = (e && *e) ? e : nullptr; read = true; }
+    return path;
+}
+
+// Until the rule is switched on for good, JDB_KIND=1 enforces it and
+// JDB_KIND_LOG measures it; without either a typed place takes any value.
+static bool place_rule_on() {
+    static int on = -1;
+    if (on < 0) {
+        const char* e = std::getenv("JDB_KIND");
+        on = ((e && *e == '1') || place_log_file()) ? 1 : 0;
+    }
+    return on == 1;
+}
+
+void VM::place_check(Value& v, PlaceKind k, const std::string& place) {
+    if (!place_rule_on()) return;
+    const char* log = place_log_file();
+    Value t = v;
+    bool took = place_take(t, k);
+    std::string msg;
+    if (!took)
+        msg = std::string("Type mismatch: ") + place + " is AS " +
+              place_kind_word(k) + ", got " + place_got_word(v);
+    else if (log && (t.type != v.type))
+        msg = std::string("Converts: ") + place + " is AS " +
+              place_kind_word(k) + ", got " + place_got_word(v);
+    if (log) {
+        if (!msg.empty()) {
+            size_t at = frame().ip > 0 ? frame().ip - 1 : 0;
+            if (FILE* f = fopen(log, "a")) {
+                fprintf(f, "%s:%d\t%s\n", frame().chunk->file_at(at).c_str(),
+                        frame().chunk->line_at(at), msg.c_str());
+                fclose(f);
+            }
+        }
+        return;
+    }
+    if (!took) throw jdError(ErrCode::TYPE_MISMATCH, msg);
+    v = std::move(t);
+}
+
+// The kind kept on an array and on each row in it; with fill, every cell
+// becomes the place's empty value.
+static void place_mark_array(ArrayObj* a, PlaceKind k, bool fill) {
+    a->place_kind = (uint8_t)k;
+    for (auto& e : a->elements) {
+        if (e.type == ValueType::ARRAY) place_mark_array(e.as_array(), k, fill);
+        else if (fill) e = place_empty(k);
+    }
 }
 
 // ── Type cast ────────────────────────────────────────────────
