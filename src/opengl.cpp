@@ -505,6 +505,48 @@ void register_opengl_builtins(VM& vm) {
         return Value::make_none();
     });
 
+    vm.register_native("GL.STATE", 0, 0, [](const std::vector<Value>&) -> Value {
+        require_window("GL.STATE");
+        Value m = Value::make_object();
+        ObjectObj* fields = m.as_object();
+        fields->lower_keys = true;
+        auto whole = [](GLenum what) { GLint v = 0; glGetIntegerv(what, &v); return Value::make_i64(v); };
+        fields->set("depth_test", Value::make_bool(glIsEnabled(GL_DEPTH_TEST) == GL_TRUE));
+        fields->set("cull_face", Value::make_bool(glIsEnabled(GL_CULL_FACE) == GL_TRUE));
+        fields->set("blend", Value::make_bool(glIsEnabled(GL_BLEND) == GL_TRUE));
+        GLboolean mask = GL_TRUE;
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &mask);
+        fields->set("depth_mask", Value::make_bool(mask == GL_TRUE));
+        GLint v = 0;
+        glGetIntegerv(GL_FRONT_FACE, &v);
+        fields->set("front_face", Value::make_string(v == GL_CW ? "cw" : "ccw"));
+        glGetIntegerv(GL_CULL_FACE_MODE, &v);
+        fields->set("cull_mode", Value::make_string(v == GL_FRONT ? "front" : v == GL_BACK ? "back" : "both"));
+        fields->set("blend_src", whole(0x80C9 /*GL_BLEND_SRC_RGB*/));
+        fields->set("blend_dst", whole(0x80C8 /*GL_BLEND_DST_RGB*/));
+        GLfloat clear[4] = {0, 0, 0, 0};
+        glGetFloatv(GL_COLOR_CLEAR_VALUE, clear);
+        Value color = Value::make_array();
+        for (GLfloat c : clear) color.as_array()->elements.push_back(Value::make_i64((int64_t)std::lround(c * 255.0f)));
+        fields->set("clear_color", color);
+        GLint box[4] = {0, 0, 0, 0};
+        glGetIntegerv(GL_VIEWPORT, box);
+        Value viewport = Value::make_array();
+        for (GLint b : box) viewport.as_array()->elements.push_back(Value::make_i64(b));
+        fields->set("viewport", viewport);
+        fields->set("program", whole(0x8B8D /*GL_CURRENT_PROGRAM*/));
+        fields->set("vao", whole(0x85B5 /*GL_VERTEX_ARRAY_BINDING*/));
+        fields->set("array_buffer", whole(0x8894 /*GL_ARRAY_BUFFER_BINDING*/));
+        fields->set("framebuffer", whole(0x8CA6 /*GL_DRAW_FRAMEBUFFER_BINDING*/));
+        fields->set("renderbuffer", whole(0x8CA7 /*GL_RENDERBUFFER_BINDING*/));
+        glGetIntegerv(0x84E0 /*GL_ACTIVE_TEXTURE*/, &v);
+        fields->set("active_texture", Value::make_i64(v - 0x84C0));
+        fields->set("texture", whole(GL_TEXTURE_BINDING_2D));
+        fields->set("pack_alignment", whole(GL_PACK_ALIGNMENT));
+        fields->set("unpack_alignment", whole(GL_UNPACK_ALIGNMENT));
+        return m;
+    });
+
     vm.register_native("GL.DISABLE", 1, 1, [](const std::vector<Value>& args) -> Value {
         require_window("GL.DISABLE");
         glDisable(lookup_flag("GL.DISABLE", args[0].as_string()->data));

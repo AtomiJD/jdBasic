@@ -79,6 +79,9 @@ void install_seh_translator_for_this_thread() {}
 #include "jdb_shape.h"
 #include "jdb_text.h"
 #include "jdb_stack.h"
+#if defined(OPENGL)
+#include "scene_tape.h"
+#endif
 // The text operators: + joins, text - text removes every occurrence,
 // text * n repeats, text / n and n / text slice; anything else joins.
 static Value string_binop(const Value& a, const Value& b, OpCode op) {
@@ -442,6 +445,9 @@ void VM::reset() {
     frames.clear();
     sp = 0;
     is_stopped = false;
+#if defined(OPENGL)
+    tape_reset(this);
+#endif
     event_handlers.clear();
     known_types.clear();
     dim_globals.clear();

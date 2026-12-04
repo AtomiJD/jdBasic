@@ -1,0 +1,1021 @@
+' GL.STATE, what a drawing of SCENE leaves of the GL state, SCENE.LIMIT and
+' the pictures a GL context holds: each file once, together at most the
+' bytes of the limit "texture_bytes". Opens a small GL window; the picture
+' files are written into tmp/ as PNG bytes and removed at the end.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+DIM startLimit AS DOUBLE = 1073741824
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+DIM bgTint AS ARRAY = [10, 20, 30]
+DIM pureWhite AS ARRAY = [255, 255, 255]
+DIM leftTint AS ARRAY = [200, 40, 40]
+DIM rightTint AS ARRAY = [40, 200, 40]
+DIM redTint AS ARRAY = [200, 40, 40]
+DIM greenTint AS ARRAY = [40, 200, 40]
+DIM blueTint AS ARRAY = [40, 40, 200]
+DIM sandTint AS ARRAY = [200, 200, 40]
+
+' The picture files of the test.
+DIM wideFile$ AS STRING = ""
+DIM blockFile$ AS STRING = ""
+DIM pairFile$ AS STRING = ""
+DIM bigRed$ AS STRING = ""
+DIM bigGreen$ AS STRING = ""
+DIM bigBlue$ AS STRING = ""
+DIM smallSand$ AS STRING = ""
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB TextCheck(got$, want$, label$)
+    IF got$ <> want$ THEN
+        PRINT "  got: "; got$
+        PRINT "  want: "; want$
+    ENDIF
+    Check(got$ = want$, label$)
+ENDSUB
+
+SUB Raises(msg$, label$)
+    Check(msg$ <> "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/cache_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC PngPart$(tag$, body$) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + tag$ + body$ + PACK$(">i", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+FUNC PngOf$(w AS INTEGER, h AS INTEGER, raw$) AS STRING
+    DIM sig$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    DIM head$ AS STRING = PACK$(">iibbbbb", w, h, 8, 2, 0, 0, 0)
+    RETURN sig$ + PngPart$("IHDR", head$) + PngPart$("IDAT", CODEC.DEFLATE$(raw$, 6, "zlib")) + PngPart$("IEND", "")
+ENDFUNC
+
+FUNC Pixel$(tint AS ARRAY) AS STRING
+    RETURN CHR$(CINT(tint[0])) + CHR$(CINT(tint[1])) + CHR$(CINT(tint[2]))
+ENDFUNC
+
+' Writes an RGB picture of w x h pixels of one colour.
+FUNC WriteFlat$(fileName$, w AS INTEGER, h AS INTEGER, tint AS ARRAY) AS STRING
+    DIM full$ AS STRING = NewPath$(fileName$)
+    BINWRITER full$, PngOf$(w, h, REPEAT$(CHR$(0) + REPEAT$(Pixel$(tint), w), h))
+    RETURN full$
+ENDFUNC
+
+' Writes an RGB picture of 2 x 1 pixels.
+FUNC WritePair$(fileName$, tintA AS ARRAY, tintB AS ARRAY) AS STRING
+    DIM full$ AS STRING = NewPath$(fileName$)
+    BINWRITER full$, PngOf$(2, 1, CHR$(0) + Pixel$(tintA) + Pixel$(tintB))
+    RETURN full$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+FUNC NearRgb(got AS ARRAY, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+ENDFUNC
+
+SUB Pix(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER, label$)
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = NearRgb(got, want, slack)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' What the column around cx of the picture read last shows in the rows 6, 16
+' and 26: "picture" when all three are tint, "checker" when all three are
+' magenta or black, else "other".
+FUNC StripShows$(cx AS INTEGER, tint AS ARRAY) AS STRING
+    DIM rows AS ARRAY = [6, 16, 26]
+    DIM asPicture AS INTEGER = 0
+    DIM asChecker AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM got AS ARRAY
+    FOR i = 0 TO 2
+        got = PixAt(cx, CINT(rows[i]))
+        IF NearRgb(got, tint, 3) THEN asPicture = asPicture + 1
+        IF NearRgb(got, [255, 0, 255], 3) ORELSE NearRgb(got, [0, 0, 0], 3) THEN asChecker = asChecker + 1
+    NEXT i
+    IF asPicture = 3 THEN RETURN "picture"
+    IF asChecker = 3 THEN RETURN "checker"
+    RETURN "other"
+ENDFUNC
+
+' ---- SCENE.STATS and SCENE.LIMIT ----
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    DIM v AS DOUBLE = CDBL(st{keyName$})
+    RETURN v
+ENDFUNC
+
+' The warnings of the last drawing joined with " | ".
+FUNC Warnings$() AS STRING
+    DIM st AS MAP = SCENE.STATS()
+    DIM texts AS ARRAY = st{"warnings"}
+    RETURN JOIN(texts, " | ")
+ENDFUNC
+
+FUNC Held() AS DOUBLE
+    RETURN StatNum("texture_bytes")
+ENDFUNC
+
+FUNC CapNow() AS DOUBLE
+    RETURN CDBL(SCENE.LIMIT("texture_bytes"))
+ENDFUNC
+
+FUNC CapError$(limitName$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS DOUBLE = 0
+    TRY
+        got = CDBL(SCENE.LIMIT(limitName$, given))
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC CapReadError$(limitName$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS DOUBLE = 0
+    TRY
+        got = CDBL(SCENE.LIMIT(limitName$))
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' ---- GL.STATE ----
+
+FUNC StateJson$() AS STRING
+    DIM st AS MAP = GL.STATE()
+    RETURN JSON.STRINGIFY$(st)
+ENDFUNC
+
+FUNC StFlag(keyName$) AS BOOLEAN
+    DIM st AS MAP = GL.STATE()
+    DIM v AS BOOLEAN = CBOOL(st{keyName$})
+    RETURN v
+ENDFUNC
+
+FUNC StNum(keyName$) AS DOUBLE
+    DIM st AS MAP = GL.STATE()
+    RETURN CDBL(st{keyName$})
+ENDFUNC
+
+FUNC StText$(keyName$) AS STRING
+    DIM st AS MAP = GL.STATE()
+    DIM v$ AS STRING = st{keyName$}
+    RETURN v$
+ENDFUNC
+
+' The array under keyName$ holds exactly these numbers.
+FUNC StArrIs(keyName$, want AS ARRAY) AS BOOLEAN
+    DIM st AS MAP = GL.STATE()
+    DIM got AS ARRAY = st{keyName$}
+    IF LEN(got) <> LEN(want) THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM ok AS BOOLEAN = TRUE
+    FOR i = 0 TO LEN(want) - 1
+        IF CDBL(got[i]) <> CDBL(want[i]) THEN ok = FALSE
+    NEXT i
+    IF NOT ok THEN PRINT "  "; keyName$; ": "; got
+    RETURN ok
+ENDFUNC
+
+FUNC StateError$() AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM st AS MAP = {}
+    TRY
+        st = GL.STATE()
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' ---- scenes ----
+
+' An orthographic camera at [0, 0, 5] that looks along -z: a 32 x 32 picture
+' shows x and y from -1 to 1, pixel (cx, ry) the point x = (cx + 0.5) / 16 - 1.
+FUNC FlatEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 0, 5])
+    RETURN viewer
+ENDFUNC
+
+FUNC NewWorld() AS INTEGER
+    RETURN SCENE.CREATE("scene", {"background": bgTint})
+ENDFUNC
+
+' Adds a white basic plane of w x 2 around x that carries the picture (a
+' path or a texture) as its map; answers the material.
+FUNC AddStrip(world AS INTEGER, x AS DOUBLE, w AS DOUBLE, picture AS VARIANT) AS INTEGER
+    DIM paint AS INTEGER = SCENE.CREATE("basic", {"color": pureWhite})
+    SCENE.SET(paint, "map", picture)
+    DIM body AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": w, "height": 2}), "material": paint, "position": [x, 0, 0]})
+    SCENE.ADD(world, body)
+    RETURN paint
+ENDFUNC
+
+' A scene whose picture is filled by one plane with that picture.
+FUNC OneStrip(picture AS VARIANT) AS INTEGER
+    DIM world AS INTEGER = NewWorld()
+    DIM paint AS INTEGER = AddStrip(world, 0, 2, picture)
+    RETURN world
+ENDFUNC
+
+' Draws 32 x 32 into a new file and reads it back for Pix.
+SUB Shot(world AS INTEGER, viewer AS INTEGER)
+    DIM path$ AS STRING = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, path$, 32, 32)
+    DIM ok AS BOOLEAN = LoadPicture(path$)
+ENDSUB
+
+' ---- the picture files ----
+
+SUB WriteFixtures()
+    wideFile$ = WriteFlat$("wide.png", 8, 4, sandTint)
+    blockFile$ = WriteFlat$("block.png", 16, 16, blueTint)
+    pairFile$ = WritePair$("pair.png", leftTint, rightTint)
+    bigRed$ = WriteFlat$("big_red.png", 128, 128, redTint)
+    bigGreen$ = WriteFlat$("big_green.png", 128, 128, greenTint)
+    bigBlue$ = WriteFlat$("big_blue.png", 128, 128, blueTint)
+    smallSand$ = WriteFlat$("small_sand.png", 64, 64, sandTint)
+    DIM ok AS BOOLEAN = LoadPicture(bigRed$) ANDALSO picW = 128 ANDALSO picH = 128 ANDALSO NearRgb(PixAt(127, 127), redTint, 0)
+    Check(ok, "the 128 x 128 picture the test writes reads back as 128 x 128 pixels of its colour")
+    ok = LoadPicture(pairFile$) ANDALSO picW = 2 ANDALSO picH = 1 ANDALSO NearRgb(PixAt(0, 0), leftTint, 0) ANDALSO NearRgb(PixAt(1, 0), rightTint, 0)
+    Check(ok, "the 2 x 1 picture the test writes reads back with its two colours")
+ENDSUB
+
+' ---- GL.STATE in a new window and after the GL calls ----
+
+DIM progA AS INTEGER = 0
+DIM progB AS INTEGER = 0
+DIM vaoA AS INTEGER = 0
+DIM vaoB AS INTEGER = 0
+DIM vboA AS INTEGER = 0
+DIM vboB AS INTEGER = 0
+DIM glTex AS ARRAY = []
+
+SUB StateOfWindow()
+    DIM st AS MAP = GL.STATE()
+    DIM names AS ARRAY = ["depth_test", "cull_face", "blend", "depth_mask", "front_face", "cull_mode", "blend_src", "blend_dst", "clear_color", "viewport", "program", "vao", "array_buffer", "framebuffer", "renderbuffer", "active_texture", "texture", "pack_alignment", "unpack_alignment"]
+    DIM there AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM oneName$ AS STRING
+    FOR i = 0 TO LEN(names) - 1
+        oneName$ = names[i]
+        IF MAP.EXISTS(st, oneName$) THEN
+            there = there + 1
+        ELSE
+            PRINT "  no key "; oneName$
+        ENDIF
+    NEXT i
+    Check(there = 19, "GL.STATE answers all the keys the text names")
+    Check(ISBOOL(st{"depth_test"}) ANDALSO ISBOOL(st{"cull_face"}) ANDALSO ISBOOL(st{"blend"}) ANDALSO ISBOOL(st{"depth_mask"}), "depth_test, cull_face, blend and depth_mask are TRUE or FALSE")
+    DIM face$ AS STRING = StText$("front_face")
+    DIM culled$ AS STRING = StText$("cull_mode")
+    Check(face$ = "ccw" ORELSE face$ = "cw", "front_face is ccw or cw")
+    Check(culled$ = "back" ORELSE culled$ = "front" ORELSE culled$ = "both", "cull_mode is back, front or both")
+    Check(StNum("blend_src") = 1 ANDALSO StNum("blend_dst") = 0, "blend_src and blend_dst are 1 and 0 in a new window")
+    DIM tint AS ARRAY = st{"clear_color"}
+    DIM whole AS BOOLEAN = LEN(tint) = 4
+    IF whole THEN
+        FOR i = 0 TO 3
+            IF CDBL(tint[i]) <> INT(CDBL(tint[i])) ORELSE CDBL(tint[i]) < 0 ORELSE CDBL(tint[i]) > 255 THEN whole = FALSE
+        NEXT i
+    ENDIF
+    Check(whole, "clear_color is four whole numbers from 0 to 255")
+    DIM port AS ARRAY = st{"viewport"}
+    Check(LEN(port) = 4, "viewport is four numbers")
+    DIM bound AS ARRAY = ["program", "vao", "array_buffer", "framebuffer", "renderbuffer", "active_texture", "texture"]
+    DIM asNumbers AS INTEGER = 0
+    FOR i = 0 TO 6
+        oneName$ = bound[i]
+        IF ISNUM(st{oneName$}) ANDALSO CDBL(st{oneName$}) >= 0 ANDALSO CDBL(st{oneName$}) = INT(CDBL(st{oneName$})) THEN asNumbers = asNumbers + 1
+    NEXT i
+    NumCheck(asNumbers, 7, "program, vao, array_buffer, framebuffer, renderbuffer, active_texture and texture are whole numbers, 0 or above")
+    DIM packed AS DOUBLE = StNum("pack_alignment")
+    DIM unpacked AS DOUBLE = StNum("unpack_alignment")
+    Check((packed = 1 ORELSE packed = 2 ORELSE packed = 4 ORELSE packed = 8) ANDALSO (unpacked = 1 ORELSE unpacked = 2 ORELSE unpacked = 4 ORELSE unpacked = 8), "pack_alignment and unpack_alignment are 1, 2, 4 or 8")
+    TextCheck(StateJson$(), StateJson$(), "two maps read one after the other without a GL call between them are equal")
+    TextCheck(StateJson$(), JSON.STRINGIFY$(st), "a third read is equal to the first as well")
+ENDSUB
+
+SUB StateAfterCalls()
+    DIM nl$ AS STRING = CHR$(10)
+    GL.ENABLE("DEPTH_TEST")
+    Check(StFlag("depth_test"), "after GL.ENABLE(DEPTH_TEST) depth_test is TRUE")
+    GL.DISABLE("DEPTH_TEST")
+    Check(NOT StFlag("depth_test"), "after GL.DISABLE(DEPTH_TEST) depth_test is FALSE")
+    GL.ENABLE("BLEND")
+    Check(StFlag("blend") ANDALSO NOT StFlag("depth_test"), "after GL.ENABLE(BLEND) blend is TRUE and depth_test still FALSE")
+    GL.DISABLE("BLEND")
+    Check(NOT StFlag("blend"), "after GL.DISABLE(BLEND) blend is FALSE")
+    GL.ENABLE("CULL_FACE")
+    Check(StFlag("cull_face"), "after GL.ENABLE(CULL_FACE) cull_face is TRUE")
+    GL.DISABLE("CULL_FACE")
+    Check(NOT StFlag("cull_face"), "after GL.DISABLE(CULL_FACE) cull_face is FALSE")
+
+    GL.CLEAR(10, 20, 30)
+    Check(StArrIs("clear_color", [10, 20, 30, 255]), "clear_color is as GL.CLEAR takes it: [10, 20, 30, 255] after GL.CLEAR(10, 20, 30)")
+    DIM parts AS ARRAY = [200, 100, 50, 7]
+    GL.CLEAR(parts[0], CINT(parts[1]), 25 * 2, LEN(parts) + 3)
+    Check(StArrIs("clear_color", [200, 100, 50, 7]), "after GL.CLEAR(200, 100, 50, 7) clear_color is [200, 100, 50, 7]")
+    GL.VIEWPORT(5, 6, 40, 30)
+    Check(StArrIs("viewport", [5, 6, 40, 30]), "viewport is [x, y, width, height] as GL.VIEWPORT set it")
+    GL.VIEWPORT(0, 0, 64, 48)
+    Check(StArrIs("viewport", [0, 0, 64, 48]), "a second GL.VIEWPORT is read back as well")
+
+    DIM body$ AS STRING = "layout(location = 0) in vec3 p;" + nl$ + "void main() { gl_Position = vec4(p, 1.0); }" + nl$
+    DIM paint$ AS STRING = "out vec4 c;" + nl$ + "void main() { c = vec4(1.0, 0.5, 0.25, 1.0); }" + nl$
+    DIM top$ AS STRING = "#version 330 core" + nl$
+    TRY
+        progA = GL.SHADER(top$ + body$, top$ + paint$)
+    CATCH
+        top$ = "#version 300 es" + nl$ + "precision mediump float;" + nl$
+        progA = GL.SHADER(top$ + body$, top$ + paint$)
+    ENDTRY
+    progB = GL.SHADER(top$ + body$, top$ + paint$)
+    GL.USE(progA)
+    NumCheck(StNum("program"), progA, "program is the number GL.SHADER answered for the program GL.USE made current")
+    GL.USE(progB)
+    Check(StNum("program") = progB ANDALSO progB <> progA, "after GL.USE of a second program, program is that one")
+
+    vaoA = GL.VAO()
+    vaoB = GL.VAO()
+    GL.VAO.BIND(vaoA)
+    NumCheck(StNum("vao"), vaoA, "vao is the number GL.VAO answered for the array GL.VAO.BIND bound")
+    GL.VAO.BIND(vaoB)
+    Check(StNum("vao") = vaoB ANDALSO vaoB <> vaoA, "after GL.VAO.BIND of a second array, vao is that one")
+
+    vboA = GL.VBO([0, 0, 0, 1, 0, 0, 0, 1, 0])
+    NumCheck(StNum("array_buffer"), vboA, "GL.VBO leaves its buffer bound: array_buffer is the number it answered")
+    vboB = GL.VBO([0, 0, 0, 1, 1, 0, 0, 1, 0])
+    NumCheck(StNum("array_buffer"), vboB, "a second GL.VBO leaves that one bound")
+    GL.VBO.BIND(vboA)
+    NumCheck(StNum("array_buffer"), vboA, "after GL.VBO.BIND array_buffer is the buffer that was bound")
+
+    DIM full$ AS STRING = PATH.ABS$(wideFile$)
+    DIM s AS INTEGER
+    glTex = []
+    FOR s = 0 TO 4
+        glTex = APPEND(glTex, GL.TEX.LOAD(full$))
+    NEXT s
+    GL.TEX.BIND(CINT(glTex[0]), 0)
+    Check(StNum("active_texture") = 0 ANDALSO StNum("texture") = CDBL(glTex[0]), "after GL.TEX.BIND(tex, 0) slot 0 is active and texture is that texture")
+    GL.TEX.BIND(CINT(glTex[3]), 3)
+    Check(StNum("active_texture") = 3 ANDALSO StNum("texture") = CDBL(glTex[3]), "after GL.TEX.BIND(tex, 3) active_texture is 3 and texture the one bound in it")
+    Check(StNum("program") = progB ANDALSO StNum("vao") = vaoB ANDALSO StNum("array_buffer") = vboA, "binding textures leaves program, vao and array_buffer as they were")
+    TextCheck(StateJson$(), StateJson$(), "two reads in a row are equal with everything bound")
+ENDSUB
+
+' ---- the state around a drawing ----
+
+DIM showWorld AS INTEGER = 0
+DIM showEye AS INTEGER = 0
+
+' A scene that uses what a drawing has: lit materials with maps, a
+' see-through mesh and a mirrored mesh.
+SUB BuildShow()
+    showWorld = SCENE.CREATE("scene", {"background": bgTint})
+    showEye = SCENE.CREATE("perspective", {"position": [0, 1, 6]})
+    SCENE.SET(showEye, "lookat", [0, 0, 0])
+    SCENE.ADD(showWorld, SCENE.CREATE("ambient", {"intensity": 0.3}))
+    SCENE.ADD(showWorld, SCENE.CREATE("directional", {"position": [3, 5, 4], "intensity": 0.8}))
+    SCENE.ADD(showWorld, SCENE.CREATE("point", {"position": [-2, 2, 2]}))
+    DIM cube AS INTEGER = SCENE.CREATE("box")
+    DIM ball AS INTEGER = SCENE.CREATE("sphere")
+    DIM rich AS INTEGER = SCENE.CREATE("standard", {"map": wideFile$, "normalmap": blockFile$, "roughnessmap": pairFile$, "metalnessmap": pairFile$, "emissivemap": blockFile$, "emissive": [20, 20, 20]})
+    SCENE.ADD(showWorld, SCENE.CREATE("mesh", {"geometry": cube, "material": rich, "position": [-1.5, 0, 0]}))
+    SCENE.ADD(showWorld, SCENE.CREATE("mesh", {"geometry": ball, "material": SCENE.CREATE("phong", {"map": blockFile$}), "position": [0, 0, 0]}))
+    SCENE.ADD(showWorld, SCENE.CREATE("mesh", {"geometry": cube, "material": SCENE.CREATE("lambert", {"color": [200, 100, 50]}), "position": [1.5, 0, 0]}))
+    SCENE.ADD(showWorld, SCENE.CREATE("mesh", {"geometry": cube, "material": SCENE.CREATE("basic", {"map": pairFile$, "transparent": TRUE, "opacity": 0.5}), "position": [0, 0, 2]}))
+    SCENE.ADD(showWorld, SCENE.CREATE("mesh", {"geometry": cube, "material": SCENE.CREATE("standard", {"map": wideFile$}), "position": [0, 1.5, 0], "scale": [-1, 1, 1]}))
+ENDSUB
+
+' The three drawings; what$ picks one, viewName$ a debug view ("": the materials).
+SUB DrawOnce(what$, viewName$)
+    IF what$ = "render" THEN
+        SCENE.SET(showWorld, "view", viewName$)
+        SCENE.RENDER(showWorld, showEye)
+        SCENE.SET(showWorld, "view", "")
+    ENDIF
+    IF what$ = "snapshot" THEN SCENE.SNAPSHOT(showWorld, showEye, NextShot$(), 32, 32, viewName$)
+    IF what$ = "sheet" THEN SCENE.SHEET(showWorld, NextShot$(), 16, viewName$)
+ENDSUB
+
+' GL.STATE is after the drawing as it was before it.
+SUB Unchanged(what$, viewName$, label$)
+    DIM before$ AS STRING = StateJson$()
+    DrawOnce(what$, viewName$)
+    DIM after$ AS STRING = StateJson$()
+    IF after$ <> before$ THEN
+        PRINT "  before: "; before$
+        PRINT "  after:  "; after$
+    ENDIF
+    Check(after$ = before$, label$)
+ENDSUB
+
+SUB BindAll(activeSlot AS INTEGER)
+    DIM s AS INTEGER
+    FOR s = 0 TO 4
+        IF s <> activeSlot THEN GL.TEX.BIND(CINT(glTex[s]), s)
+    NEXT s
+    GL.TEX.BIND(CINT(glTex[activeSlot]), activeSlot)
+ENDSUB
+
+SUB StateAroundDrawings()
+    DIM kinds AS ARRAY = ["render", "snapshot", "sheet"]
+    DIM names AS ARRAY = ["SCENE.RENDER", "SCENE.SNAPSHOT", "SCENE.SHEET"]
+    DIM k AS INTEGER
+    DIM what$ AS STRING
+    DIM name$ AS STRING
+    BuildShow()
+
+    ' depth test off, blend on, cull face on, a clear colour, a small viewport
+    GL.DISABLE("DEPTH_TEST")
+    GL.ENABLE("BLEND")
+    GL.ENABLE("CULL_FACE")
+    GL.CLEAR(7, 8, 9, 10)
+    GL.VIEWPORT(3, 4, 50, 40)
+    GL.USE(progA)
+    GL.VAO.BIND(vaoA)
+    GL.VBO.BIND(vboB)
+    BindAll(2)
+    Check(NOT StFlag("depth_test") ANDALSO StFlag("blend") ANDALSO StFlag("cull_face") ANDALSO StArrIs("clear_color", [7, 8, 9, 10]) ANDALSO StArrIs("viewport", [3, 4, 50, 40]), "the first starting state reads as it was set: depth test off, blend and cull face on, the clear colour and the small viewport")
+    FOR k = 0 TO 2
+        what$ = kinds[k]
+        name$ = names[k]
+        Unchanged(what$, "", name$ + " leaves GL.STATE as it was: depth test off, blend on, cull face on, a clear colour, a small viewport, a program, a VAO, a VBO and a texture bound")
+    NEXT k
+    SCENE.RENDER(showWorld, showEye)
+    Check(StatNum("draw_calls") + StatNum("culled") = 5 ANDALSO StatNum("draw_calls") >= 1 ANDALSO StatNum("warning_count") = 0, "the scene of these checks really draws: its 5 meshes are drawn or culled, without a warning")
+    DIM shot$ AS STRING = NextShot$()
+    GL.SAVE_SCREENSHOT(PATH.ABS$(shot$))
+    DIM ok AS BOOLEAN = LoadPicture(shot$)
+    Check(picW >= 64 ANDALSO picH >= 48 ANDALSO NearRgb(PixAt(1, 1), bgTint, 2) ANDALSO NearRgb(PixAt(picW - 2, picH - 2), bgTint, 2), "SCENE.RENDER draws into the whole window though the viewport was small: both far corners show the background")
+    Check(picW >= 64 ANDALSO NOT NearRgb(PixAt(INT(picW / 2), INT(picH / 2)), bgTint, 2), "and the middle of the window shows a mesh, not the background")
+
+    ' depth test on, blend off, cull face off, the whole window
+    GL.ENABLE("DEPTH_TEST")
+    GL.DISABLE("BLEND")
+    GL.DISABLE("CULL_FACE")
+    GL.CLEAR(200, 100, 50)
+    GL.VIEWPORT(0, 0, 64, 48)
+    GL.USE(progB)
+    GL.VAO.BIND(vaoB)
+    GL.VBO.BIND(vboA)
+    BindAll(0)
+    FOR k = 0 TO 2
+        what$ = kinds[k]
+        name$ = names[k]
+        Unchanged(what$, "", name$ + " leaves GL.STATE as it was: depth test on, blend off, cull face off, another clear colour, program, VAO and VBO")
+    NEXT k
+
+    ' one switch at a time
+    GL.DISABLE("DEPTH_TEST")
+    Unchanged("render", "", "SCENE.RENDER draws with the depth test on and leaves it off when it was off")
+    Check(NOT StFlag("depth_test"), "depth_test reads FALSE after that drawing")
+    GL.ENABLE("BLEND")
+    Unchanged("render", "", "SCENE.RENDER with a see-through mesh leaves blend on when it was on")
+    GL.DISABLE("BLEND")
+    DIM srcWas AS DOUBLE = StNum("blend_src")
+    DIM dstWas AS DOUBLE = StNum("blend_dst")
+    DIM maskWas AS BOOLEAN = StFlag("depth_mask")
+    Unchanged("render", "", "SCENE.RENDER with a see-through mesh leaves blend off when it was off")
+    Check(NOT StFlag("blend") ANDALSO StNum("blend_src") = srcWas ANDALSO StNum("blend_dst") = dstWas, "blend reads FALSE and the two factors as before after a drawing with a see-through mesh")
+    DIM face$ AS STRING = StText$("front_face")
+    DIM culled$ AS STRING = StText$("cull_mode")
+    Unchanged("render", "", "SCENE.RENDER with a mirrored mesh leaves front_face and cull_mode as they were")
+    Check(StText$("front_face") = face$ ANDALSO StText$("cull_mode") = culled$ ANDALSO NOT StFlag("cull_face"), "front_face and cull_mode read as before and cull_face is still FALSE, though the drawing culls back faces")
+    Check(StFlag("depth_mask") = maskWas, "depth_mask reads after a drawing with a see-through mesh as before it")
+
+    ' the textures bound in the slots 0 to 4
+    DIM s AS INTEGER
+    DIM before$ AS STRING = ""
+    DIM same AS BOOLEAN = FALSE
+    FOR s = 0 TO 4
+        BindAll(s)
+        before$ = StateJson$()
+        DrawOnce("render", "")
+        DrawOnce("snapshot", "")
+        DrawOnce("sheet", "")
+        same = StateJson$() = before$ ANDALSO StNum("active_texture") = s ANDALSO StNum("texture") = CDBL(glTex[s])
+        IF NOT same THEN
+            PRINT "  before: "; before$
+            PRINT "  after:  "; StateJson$()
+        ENDIF
+        Check(same, "the texture bound in slot " + TRIM$(STR$(s)) + " is after the three drawings as it was before them, and that slot is still the active one")
+    NEXT s
+
+    ' the debug views
+    DIM views AS ARRAY = ["normals", "uv", "wireframe", "overdraw"]
+    DIM v AS INTEGER
+    DIM viewName$ AS STRING
+    FOR v = 0 TO 3
+        viewName$ = views[v]
+        Unchanged("render", viewName$, "SCENE.RENDER of the view " + viewName$ + " leaves GL.STATE as it was")
+        Unchanged("snapshot", viewName$, "SCENE.SNAPSHOT of the view " + viewName$ + " leaves GL.STATE as it was")
+    NEXT v
+    Unchanged("sheet", "wireframe", "SCENE.SHEET of the view wireframe leaves GL.STATE as it was")
+    Unchanged("sheet", "overdraw", "SCENE.SHEET of the view overdraw leaves GL.STATE as it was")
+
+    ' a drawing that warns
+    DIM world AS INTEGER = OneStrip("tmp/cache_never_written.png")
+    DIM viewer AS INTEGER = FlatEye()
+    DIM before2$ AS STRING = StateJson$()
+    SCENE.RENDER(world, viewer)
+    Check(StateJson$() = before2$ ANDALSO StatNum("warning_count") = 1, "a drawing with a picture that cannot be loaded warns and leaves GL.STATE as it was")
+ENDSUB
+
+' ---- each file once ----
+
+SUB FilesOnce()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = NewWorld()
+    DIM st AS MAP = SCENE.STATS()
+    Check(CDBL(st{"texture_bytes"}) = 0 ANDALSO CDBL(st{"draw_calls"}) = 0, "before the first drawing texture_bytes and draw_calls are 0")
+    Shot(world, viewer)
+    NumCheck(Held(), 0, "after a drawing without a picture texture_bytes is 0")
+
+    world = OneStrip(wideFile$)
+    Shot(world, viewer)
+    NumCheck(Held(), 128, "texture_bytes is 4 bytes for each pixel of one 8 x 4 picture: 128")
+    Pix(16, 16, sandTint, 2, "the 8 x 4 picture shows on the plane in its colour")
+
+    ' the same file through textures that lay it on differently
+    world = NewWorld()
+    DIM hard AS INTEGER = SCENE.CREATE("texture", {"file": wideFile$, "filter": "nearest"})
+    DIM pinned AS INTEGER = SCENE.CREATE("texture", {"file": wideFile$, "wraps": "clamp", "wrapt": "mirror"})
+    DIM bare AS INTEGER = SCENE.CREATE("texture", {"file": wideFile$, "mipmaps": FALSE})
+    DIM twice AS INTEGER = SCENE.CREATE("texture", {"file": wideFile$, "repeat": [2, 2], "filter": "nearest", "mipmaps": FALSE})
+    DIM paint AS INTEGER = AddStrip(world, -0.75, 0.5, hard)
+    paint = AddStrip(world, -0.25, 0.5, pinned)
+    paint = AddStrip(world, 0.25, 0.5, bare)
+    paint = AddStrip(world, 0.75, 0.5, twice)
+    Shot(world, viewer)
+    NumCheck(Held(), 128, "the GL context holds each picture file once, however many textures name it and however they lay it on: four textures with other filter, wrapping and mipmaps, still 128")
+    Check(StatNum("draw_calls") = 4 ANDALSO StatNum("warning_count") = 0, "the four planes are drawn without a warning")
+    Check(NearRgb(PixAt(4, 16), sandTint, 2) ANDALSO NearRgb(PixAt(12, 16), sandTint, 2) ANDALSO NearRgb(PixAt(20, 16), sandTint, 2) ANDALSO NearRgb(PixAt(28, 16), sandTint, 2), "all four planes show the picture")
+    paint = AddStrip(world, 0, 0.25, wideFile$)
+    Shot(world, viewer)
+    NumCheck(Held(), 128, "a fifth material that names the file by its path adds nothing: 128")
+
+    world = OneStrip(blockFile$)
+    Shot(world, viewer)
+    NumCheck(Held(), 128 + 1024, "a second file of 16 x 16 pixels adds 4 x 256 bytes: 1152")
+    Shot(world, viewer)
+    NumCheck(Held(), 1152, "the same scene drawn again adds nothing")
+    DIM lit AS INTEGER = SCENE.CREATE("lambert", {"map": blockFile$, "emissivemap": blockFile$, "emissive": [50, 50, 50]})
+    SCENE.ADD(world, SCENE.CREATE("ambient", {}))
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane"), "material": lit, "position": [0, 0, 1]}))
+    Shot(world, viewer)
+    Check(Held() = 1152 ANDALSO StatNum("warning_count") = 0, "a material that names the file as its map and as its emissivemap, beside another material with it, still has it held once: 1152")
+
+    ' the settings belong to the use: nearest beside linear, from one file
+    world = NewWorld()
+    DIM sharp AS INTEGER = SCENE.CREATE("texture", {"file": pairFile$, "filter": "nearest"})
+    DIM soft AS INTEGER = SCENE.CREATE("texture", {"file": pairFile$, "filter": "linear"})
+    paint = AddStrip(world, -0.5, 1, sharp)
+    paint = AddStrip(world, 0.5, 1, soft)
+    Shot(world, viewer)
+    NumCheck(Held(), 1152 + 8, "the 2 x 1 picture used with nearest and with linear in one drawing counts once: 8 bytes more")
+    Pix(7, 16, leftTint, 2, "with filter nearest the plane shows the left pixel of the tiny picture at u 0.47, unmixed")
+    ' tolerance 6: the linear filter mixes the two texels by weights the card rounds
+    Pix(23, 16, [130, 110, 40], 6, "with filter linear the other plane mixes left and right at u 0.47 by 0.5625 and 0.4375, from the same file in the same drawing")
+    Pix(1, 16, leftTint, 2, "nearest: the left edge of its plane is the left pixel")
+    Pix(14, 16, rightTint, 2, "nearest: the right edge of its plane is the right pixel")
+
+    ' repeat beside clamp, both with repeat [2, 1]
+    world = NewWorld()
+    DIM again AS INTEGER = SCENE.CREATE("texture", {"file": pairFile$, "filter": "nearest", "repeat": [2, 1], "wraps": "repeat"})
+    DIM edge AS INTEGER = SCENE.CREATE("texture", {"file": pairFile$, "filter": "nearest", "repeat": [2, 1], "wraps": "clamp"})
+    paint = AddStrip(world, -0.5, 1, again)
+    paint = AddStrip(world, 0.5, 1, edge)
+    Shot(world, viewer)
+    Pix(10, 16, leftTint, 2, "wraps repeat with repeat 2: at 1.31 along u the picture starts again with its left pixel")
+    Pix(26, 16, rightTint, 2, "wraps clamp with repeat 2, from the same file in the same drawing: at 1.31 along u the right pixel goes on")
+    Pix(2, 16, leftTint, 2, "inside 0..1 both are alike: the left pixel at 0.31, with repeat")
+    Pix(18, 16, leftTint, 2, "and with clamp")
+    NumCheck(Held(), 1160, "four textures on one 2 x 1 file leave texture_bytes at 1160")
+    NumCheck(StatNum("warning_count"), 0, "pictures that can be loaded give no warning")
+ENDSUB
+
+' ---- SCENE.LIMIT ----
+
+SUB LimitRules()
+    NumCheck(CapNow(), 1073741824, "the limit texture_bytes is 1073741824 at the start")
+    NumCheck(CDBL(SCENE.LIMIT("texture_bytes", 65536)), 65536, "SCENE.LIMIT with a value sets the limit and answers the new value: 65536, the smallest")
+    NumCheck(CapNow(), 65536, "the limit that was set is read back")
+    DIM opts AS MAP = {"cap": 17179869184, "name": "texture_bytes"}
+    NumCheck(CDBL(SCENE.LIMIT(opts{"name"}, opts{"cap"})), 17179869184, "the largest limit, 17179869184, is taken, name and value from the fields of a map")
+    NumCheck(CDBL(SCENE.LIMIT("texture" + "_bytes", 1024 * 1024)), 1048576, "a limit given as an expression is taken: 1048576")
+    Raises(CapError$("texture_bytes", 65535), "a limit of 65535, below 65536, is an error")
+    Raises(CapError$("texture_bytes", 17179869185), "a limit above 17179869184 is an error")
+    Raises(CapError$("texture_bytes", 0), "a limit of 0 is an error")
+    Raises(CapError$("texture_bytes", -65536), "a limit below 0 is an error")
+    Raises(CapError$("texture_bytes", 70000.5), "a limit that is not a whole number is an error")
+    NumCheck(CapNow(), 1048576, "a refused value leaves the limit as it was")
+    DIM msg$ AS STRING = CapReadError$("triangles")
+    Raises(msg$, "reading another name is an error")
+    Check(INSTR(msg$, "texture_bytes") >= 0, "the error for another name lists the names: texture_bytes is in it")
+    msg$ = CapError$("pictures", 100000)
+    Check(msg$ <> "(no error)" ANDALSO INSTR(msg$, "texture_bytes") >= 0, "setting another name is an error that lists the names")
+    Raises(CapReadError$(""), "an empty name is another name: an error")
+    NumCheck(CDBL(SCENE.LIMIT("texture_bytes", startLimit)), 1073741824, "the limit is set back to 1073741824")
+ENDSUB
+
+' ---- more pictures than the limit ----
+
+' Shot of a scene with three planes: the two 128 x 128 pictures and the
+' 64 x 64 one.
+DIM tightWorld AS INTEGER = 0
+
+SUB DrawTight(viewer AS INTEGER)
+    IF tightWorld = 0 THEN
+        tightWorld = NewWorld()
+        DIM paint AS INTEGER = AddStrip(tightWorld, -0.75, 0.5, bigRed$)
+        paint = AddStrip(tightWorld, 0, 0.5, bigGreen$)
+        paint = AddStrip(tightWorld, 0.75, 0.5, smallSand$)
+    ENDIF
+    Shot(tightWorld, viewer)
+ENDSUB
+
+SUB OverTheLimit()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM cap AS DOUBLE
+    DIM bigBytes AS DOUBLE = 128 * 128 * 4
+    DIM smallBytes AS DOUBLE = 64 * 64 * 4
+
+    ' the limit holds one large picture and the small one
+    cap = CDBL(SCENE.LIMIT("texture_bytes", bigBytes + smallBytes))
+    DrawTight(viewer)
+    DIM redShows$ AS STRING = StripShows$(4, redTint)
+    DIM greenShows$ AS STRING = StripShows$(16, greenTint)
+    DIM sandShows$ AS STRING = StripShows$(28, sandTint)
+    DIM warned$ AS STRING = Warnings$()
+    IF NOT ((redShows$ = "picture" ANDALSO greenShows$ = "checker") ORELSE (redShows$ = "checker" ANDALSO greenShows$ = "picture")) THEN PRINT "  red: "; redShows$; " green: "; greenShows$
+    Check((redShows$ = "picture" ANDALSO greenShows$ = "checker") ORELSE (redShows$ = "checker" ANDALSO greenShows$ = "picture"), "with a limit of 81920 one of two pictures of 65536 bytes fits and is drawn, the other is the checker of magenta and black")
+    TextCheck(sandShows$, "picture", "the picture of 16384 bytes that fits beside the large one is drawn")
+    NumCheck(StatNum("warning_count"), 1, "the picture that does not fit gives one warning")
+    IF NOT (INSTR(warned$, "texture_bytes") >= 0) THEN PRINT "  warning: "; warned$
+    Check(INSTR(warned$, "texture_bytes") >= 0, "the warning names the limit: texture_bytes")
+    DIM lostFile$ AS STRING = IIF(redShows$ = "checker", "cache_big_red.png", "cache_big_green.png")
+    DIM keptFile$ AS STRING = IIF(redShows$ = "checker", "cache_big_green.png", "cache_big_red.png")
+    IF NOT (INSTR(warned$, lostFile$) >= 0) THEN PRINT "  warning: "; warned$
+    Check(INSTR(warned$, lostFile$) >= 0 ANDALSO INSTR(warned$, keptFile$) < 0, "the warning names the path of the picture that does not fit and not the one that fits")
+    NumCheck(StatNum("draw_calls"), 3, "all three meshes are drawn, the one without its picture too")
+    NumCheck(Held(), bigBytes + smallBytes, "the pictures of earlier drawings gave way: texture_bytes is the two pictures that fit, 81920")
+    DrawTight(viewer)
+    Check(Held() <= cap ANDALSO StatNum("warning_count") = 1, "the same scene drawn again under the same limit warns again and stays within it")
+
+    ' raising the limit
+    cap = CDBL(SCENE.LIMIT("texture_bytes", startLimit))
+    DrawTight(viewer)
+    Check(StripShows$(4, redTint) = "picture" ANDALSO StripShows$(16, greenTint) = "picture" ANDALSO StripShows$(28, sandTint) = "picture", "the picture that did not fit is tried again in a later drawing: with the limit raised all three are drawn")
+    NumCheck(StatNum("warning_count"), 0, "and the drawing gives no warning")
+    NumCheck(Held(), 2 * bigBytes + smallBytes, "the context holds the three pictures: 147456")
+
+    ' a smaller limit takes effect in the next drawing that needs the place
+    cap = CDBL(SCENE.LIMIT("texture_bytes", 65536))
+    DIM plain AS INTEGER = NewWorld()
+    Shot(plain, viewer)
+    NumCheck(Held(), 2 * bigBytes + smallBytes, "a smaller limit lets the pictures the context holds stay until a drawing needs their place: a drawing without pictures leaves 147456")
+    DIM world AS INTEGER = OneStrip(bigBlue$)
+    Shot(world, viewer)
+    Check(StripShows$(16, blueTint) = "picture" ANDALSO StatNum("warning_count") = 0, "a picture of exactly 65536 bytes fits a limit of 65536 and is drawn without a warning")
+    NumCheck(Held(), 65536, "it took the place of the pictures the drawing does not use: texture_bytes is 65536")
+
+    ' drawings that each fit, one after the other
+    DIM files AS ARRAY = [bigRed$, bigGreen$, bigBlue$, bigRed$, smallSand$, bigGreen$]
+    DIM tints AS ARRAY = [redTint, greenTint, blueTint, redTint, sandTint, greenTint]
+    DIM i AS INTEGER
+    DIM fits AS INTEGER = 0
+    DIM within AS INTEGER = 0
+    DIM oneFile$ AS STRING
+    DIM oneTint AS ARRAY
+    FOR i = 0 TO 5
+        oneFile$ = files[i]
+        oneTint = tints[i]
+        world = OneStrip(oneFile$)
+        Shot(world, viewer)
+        IF StripShows$(16, oneTint) = "picture" ANDALSO StatNum("warning_count") = 0 THEN
+            fits = fits + 1
+        ELSE
+            PRINT "  drawing "; i; ": "; StripShows$(16, oneTint); " "; Warnings$()
+        ENDIF
+        IF Held() <= 65536 THEN
+            within = within + 1
+        ELSE
+            PRINT "  drawing "; i; ": texture_bytes "; Held()
+        ENDIF
+    NEXT i
+    NumCheck(fits, 6, "six drawings that each fit the limit of 65536 all show their picture without a warning: pictures of an earlier drawing give way to those of the next")
+    NumCheck(within, 6, "texture_bytes is at or below the limit after each of them")
+
+    ' two that do not fit together, under the smallest limit
+    world = NewWorld()
+    DIM paint AS INTEGER = AddStrip(world, -0.5, 1, bigRed$)
+    paint = AddStrip(world, 0.5, 1, bigBlue$)
+    Shot(world, viewer)
+    redShows$ = StripShows$(8, redTint)
+    DIM blueShows$ AS STRING = StripShows$(24, blueTint)
+    Check((redShows$ = "picture" ANDALSO blueShows$ = "checker") ORELSE (redShows$ = "checker" ANDALSO blueShows$ = "picture"), "under a limit of 65536 a drawing with two pictures of 65536 bytes draws one and the checker for the other")
+    Check(StatNum("warning_count") = 1 ANDALSO Held() <= 65536, "with one warning and texture_bytes within the limit")
+
+    cap = CDBL(SCENE.LIMIT("texture_bytes", startLimit))
+    Shot(world, viewer)
+    Check(StripShows$(8, redTint) = "picture" ANDALSO StripShows$(24, blueTint) = "picture" ANDALSO StatNum("warning_count") = 0, "with the limit back at 1073741824 both are drawn")
+ENDSUB
+
+' ---- more than 64 pictures ----
+
+SUB ManyPictures()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = NewWorld()
+    DIM i AS INTEGER
+    DIM paint AS INTEGER
+    DIM oneFile$ AS STRING
+    FOR i = 0 TO 65
+        oneFile$ = WriteFlat$("dot_" + TRIM$(STR$(i)) + ".png", 1, 1, [i * 3, 100, 200])
+        paint = SCENE.CREATE("basic", {"map": oneFile$})
+        SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane"), "material": paint, "position": [0, 0, 0 - i * 0.01]}))
+    NEXT i
+    Shot(world, viewer)
+    Check(StatNum("draw_calls") = 66 ANDALSO StatNum("warning_count") = 0, "66 planes with a picture of 1 x 1 pixel each are drawn without a warning")
+    NumCheck(Held(), 264, "after a drawing, pictures it did not use are let go once the context holds more than 64: what is left is the 66 pictures the drawing used, 264 bytes")
+    Shot(world, viewer)
+    NumCheck(Held(), 264, "pictures a drawing used stay, also when they are more than 64: 264 after the same drawing again")
+    DIM plain AS INTEGER = NewWorld()
+    Shot(plain, viewer)
+    Check(Held() < 264, "a drawing without pictures lets pictures go while the context holds more than 64: texture_bytes is below 264")
+    world = OneStrip(wideFile$)
+    Shot(world, viewer)
+    Check(StripShows$(16, sandTint) = "picture" ANDALSO StatNum("warning_count") = 0, "a picture is drawn as before after the others were let go")
+ENDSUB
+
+' ---- the run ----
+
+SUB RunAll()
+    TRY
+        WriteFixtures()
+    CATCH
+        Broke("Writing the picture files", ERRMSG$)
+    ENDTRY
+    Raises(StateError$(), "GL.STATE needs a GL window: without one it is an error")
+    DIM opened AS BOOLEAN = TRUE
+    TRY
+        GL.WINDOW(320, 240, "scene cache test")
+    CATCH
+        opened = FALSE
+        PRINT "this machine gives no GL window: "; ERRMSG$
+    ENDTRY
+    IF opened THEN
+        TRY
+            StateOfWindow()
+        CATCH
+            Broke("The part on GL.STATE in a new window", ERRMSG$)
+        ENDTRY
+        TRY
+            FilesOnce()
+        CATCH
+            Broke("The part on each file once", ERRMSG$)
+        ENDTRY
+        TRY
+            LimitRules()
+        CATCH
+            Broke("The part on SCENE.LIMIT", ERRMSG$)
+        ENDTRY
+        TRY
+            OverTheLimit()
+        CATCH
+            Broke("The part on more pictures than the limit", ERRMSG$)
+        ENDTRY
+        TRY
+            ManyPictures()
+        CATCH
+            Broke("The part on more than 64 pictures", ERRMSG$)
+        ENDTRY
+        TRY
+            StateAfterCalls()
+        CATCH
+            Broke("The part on GL.STATE after the GL calls", ERRMSG$)
+        ENDTRY
+        TRY
+            StateAroundDrawings()
+        CATCH
+            Broke("The part on the state around a drawing", ERRMSG$)
+        ENDTRY
+        TRY
+            DIM back AS DOUBLE = CDBL(SCENE.LIMIT("texture_bytes", startLimit))
+            GL.CLOSE()
+        CATCH
+            PRINT "the window could not be closed: "; ERRMSG$
+        ENDTRY
+        Raises(StateError$(), "after GL.CLOSE GL.STATE is an error again")
+    ENDIF
+    RemoveFiles()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "GL.STATE and SCENE.LIMIT need the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

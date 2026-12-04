@@ -347,6 +347,20 @@ void register_scene_builtins(VM& vm) {
         return dump_tree(handle_arg(args[0], fn), fn);
     });
 
+    vm.register_native("SCENE.LIMIT", 1, 2, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.LIMIT";
+        if (text_arg(args[0], fn, "the name") != "texture_bytes")
+            throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": the limits are \"texture_bytes\"");
+        if (args.size() > 1) {
+            const double v = is_number(args[1]) ? args[1].to_double() : -1;
+            if (!(v >= 65536.0 && v <= 17179869184.0) || v != std::floor(v))
+                throw jdError(ErrCode::RUNTIME_ERROR,
+                              std::string(fn) + ": texture_bytes is a whole number from 65536 to 17179869184");
+            scene::set_texture_limit((int64_t)v);
+        }
+        return Value::make_i64(scene::texture_limit());
+    });
+
     vm.register_native("SCENE.STATS", 0, 0, [](const std::vector<Value>&) -> Value {
         const scene::Stats& s = scene::stats();
         Value m = new_map();

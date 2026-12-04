@@ -49,6 +49,21 @@ extern uint64_t gl_context_generation();
 #endif
 #ifndef GL_TEXTURE0
 #define GL_TEXTURE0 0x84C0
+#ifndef GL_SAMPLER_BINDING
+#define GL_SAMPLER_BINDING 0x8919
+#define GL_CURRENT_PROGRAM 0x8B8D
+#define GL_VERTEX_ARRAY_BINDING 0x85B5
+#define GL_ARRAY_BUFFER_BINDING 0x8894
+#define GL_DRAW_FRAMEBUFFER 0x8CA9
+#define GL_READ_FRAMEBUFFER 0x8CA8
+#define GL_DRAW_FRAMEBUFFER_BINDING 0x8CA6
+#define GL_READ_FRAMEBUFFER_BINDING 0x8CAA
+#define GL_RENDERBUFFER_BINDING 0x8CA7
+#define GL_BLEND_SRC_RGB 0x80C9
+#define GL_BLEND_DST_RGB 0x80C8
+#define GL_BLEND_SRC_ALPHA 0x80CB
+#define GL_BLEND_DST_ALPHA 0x80CA
+#endif
 #define GL_ACTIVE_TEXTURE 0x84E0
 #endif
 #ifndef GL_CLAMP_TO_EDGE
@@ -117,6 +132,10 @@ struct GlFunctions {
     void   (APIENTRY *FramebufferRenderbuffer)(GLenum, GLenum, GLenum, GLuint);
     GLenum (APIENTRY *CheckFramebufferStatus)(GLenum);
     void   (APIENTRY *ActiveTexture)(GLenum);
+    void   (APIENTRY *GenSamplers)(GLsizei, GLuint*);
+    void   (APIENTRY *BindSampler)(GLuint, GLuint);
+    void   (APIENTRY *SamplerParameteri)(GLuint, GLenum, GLint);
+    void   (APIENTRY *BlendFuncSeparate)(GLenum, GLenum, GLenum, GLenum);
     // The timer query is not in every context; these four may be null.
     void   (APIENTRY *GenQueries)(GLsizei, GLuint*);
     void   (APIENTRY *BeginQuery)(GLenum, GLuint);
@@ -138,6 +157,8 @@ struct GpuTexture {
     int64_t bytes = 0;
     std::string why_not;
     uint64_t last_frame = 0;
+    bool mips = false;
+    bool no_room = false;  // refused for the limit; tried again in a later drawing
 };
 
 // A program for a lit material and where its uniforms are.
@@ -163,6 +184,7 @@ struct Context {
     std::unordered_map<uint32_t, LitProgram> lit;
     std::unordered_map<int64_t, GpuGeometry> geometries;
     std::unordered_map<std::string, GpuTexture> textures;
+    std::unordered_map<int, GLuint> samplers;
     GLuint checker = 0;
     GLuint timer = 0;
     bool timer_waits = false;
@@ -276,7 +298,7 @@ void load_functions(const char* fn) {
     LOAD(GenFramebuffers) LOAD(DeleteFramebuffers) LOAD(BindFramebuffer)
     LOAD(GenRenderbuffers) LOAD(DeleteRenderbuffers) LOAD(BindRenderbuffer)
     LOAD(RenderbufferStorage) LOAD(FramebufferRenderbuffer) LOAD(CheckFramebufferStatus)
-    LOAD(ActiveTexture)
+    LOAD(ActiveTexture) LOAD(GenSamplers) LOAD(BindSampler) LOAD(SamplerParameteri) LOAD(BlendFuncSeparate)
     #undef LOAD
     #define LOAD_IF_THERE(name) gl.name = (decltype(gl.name))SDL_GL_GetProcAddress("gl" #name);
     LOAD_IF_THERE(GenQueries) LOAD_IF_THERE(BeginQuery) LOAD_IF_THERE(EndQuery) LOAD_IF_THERE(GetQueryObjectui64v)
@@ -578,7 +600,7 @@ bool header_size(SDL_IOStream* io, int64_t& w, int64_t& h) {
 
 // A PNG or JPG file as RGBA rows, or nullptr with the reason in `why`. The
 // size is read from the header and checked before the picture is decoded.
-SDL_Surface* load_picture(const std::string& path, std::string& why) {
+SDL_Surface* load_picture(const std::string& path, std::string& why, bool (*has_room)(int64_t) = nullptr) {
     SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
     if (!io) { why = SDL_GetError(); return nullptr; }
     int64_t w = 0, h = 0;
@@ -591,6 +613,11 @@ SDL_Surface* load_picture(const std::string& path, std::string& why) {
         SDL_CloseIO(io);
         why = "the picture is " + std::to_string(w) + " x " + std::to_string(h) + ", a picture has up to " +
               std::to_string(kMostSide) + " pixels on a side and " + std::to_string(kMostPixels) + " in all";
+        return nullptr;
+    }
+    if (has_room && !has_room(w * h * 4)) {
+        SDL_CloseIO(io);
+        why.clear();
         return nullptr;
     }
     if (SDL_SeekIO(io, 0, SDL_IO_SEEK_SET) < 0) {
@@ -607,18 +634,53 @@ SDL_Surface* load_picture(const std::string& path, std::string& why) {
     return rgba;
 }
 
+int64_t g_texture_limit = 1073741824;
+bool g_no_room = false;
+
+// Makes room for a picture of `bytes`: lets go of pictures this drawing has
+// not used, the longest unused first. FALSE when that is not enough.
+bool room_for_picture(int64_t bytes) {
+    int64_t held = 0;
+    for (const auto& entry : g_context.textures) held += entry.second.bytes;
+    while (held + bytes > g_texture_limit) {
+        auto oldest = g_context.textures.end();
+        for (auto it = g_context.textures.begin(); it != g_context.textures.end(); ++it)
+            if (it->second.id && it->second.last_frame != g_frame &&
+                (oldest == g_context.textures.end() || it->second.last_frame < oldest->second.last_frame))
+                oldest = it;
+        if (oldest == g_context.textures.end()) {
+            g_no_room = true;
+            return false;
+        }
+        held -= oldest->second.bytes;
+        glDeleteTextures(1, &oldest->second.id);
+        g_context.textures.erase(oldest);
+    }
+    return true;
+}
+
 // Loads the file once per context. The first row of the texture is the
 // bottom row of the picture, so v grows upwards.
 GpuTexture& gpu_texture(const Lookup& look) {
     const std::string& path = look.file;
-    const std::string key = path + '\n' + std::to_string(look.wraps) + std::to_string(look.wrapt) +
-                            (look.nearest ? 'n' : 'l') + (look.mipmaps ? 'm' : '-');
-    auto found = g_context.textures.find(key);
-    if (found != g_context.textures.end()) return found->second;
-    GpuTexture& t = g_context.textures[key];
-
-    SDL_Surface* rgba = load_picture(path, t.why_not);
-    if (!rgba) return t;
+    auto found = g_context.textures.find(path);
+    if (found != g_context.textures.end()) {
+        if (!found->second.no_room || found->second.last_frame == g_frame) return found->second;
+        g_context.textures.erase(found);
+    }
+    // The reference is taken after room_for_picture, which erases entries.
+    std::string why;
+    g_no_room = false;
+    SDL_Surface* rgba = load_picture(path, why, room_for_picture);
+    GpuTexture& t = g_context.textures[path];
+    t.last_frame = g_frame;
+    if (!rgba) {
+        t.no_room = g_no_room;
+        t.why_not = t.no_room ? "the pictures of this drawing need more than the " + std::to_string(g_texture_limit) +
+                                " bytes of SCENE.LIMIT(\"texture_bytes\")"
+                              : why;
+        return t;
+    }
     GLint limit = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limit);
     const int w = rgba->w, h = rgba->h;
@@ -644,17 +706,32 @@ GpuTexture& gpu_texture(const Lookup& look) {
     glGenTextures(1, &t.id);
     glBindTexture(GL_TEXTURE_2D, t.id);
     upload_rgba(w, h, texels.data());
-    static const GLint wraps[3] = {GL_REPEAT, GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT};
-    const bool mips = look.mipmaps && gl.GenerateMipmap != nullptr;
-    if (mips) gl.GenerateMipmap(GL_TEXTURE_2D);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
-                    look.nearest ? (mips ? GL_NEAREST_MIPMAP_NEAREST : GL_NEAREST)
-                                 : (mips ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR));
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, look.nearest ? GL_NEAREST : GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wraps[look.wraps]);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wraps[look.wrapt]);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     t.bytes = (int64_t)w * (int64_t)h * 4;
     return t;
+}
+
+// The sampler for one way of laying a picture on; it makes the mipmaps of
+// the bound texture when this is the first use that asks for them.
+GLuint sampler_of(const Lookup& look, GpuTexture& t) {
+    const bool mips = look.mipmaps && gl.GenerateMipmap != nullptr;
+    if (mips && !t.mips) {
+        gl.GenerateMipmap(GL_TEXTURE_2D);
+        t.mips = true;
+    }
+    const int key = look.wraps * 100 + look.wrapt * 10 + (look.nearest ? 2 : 0) + (mips ? 1 : 0);
+    GLuint& sampler = g_context.samplers[key];
+    if (sampler) return sampler;
+    static const GLint wraps[3] = {GL_REPEAT, GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT};
+    gl.GenSamplers(1, &sampler);
+    gl.SamplerParameteri(sampler, GL_TEXTURE_MIN_FILTER,
+                         look.nearest ? (mips ? GL_NEAREST_MIPMAP_NEAREST : GL_NEAREST)
+                                      : (mips ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR));
+    gl.SamplerParameteri(sampler, GL_TEXTURE_MAG_FILTER, look.nearest ? GL_NEAREST : GL_LINEAR);
+    gl.SamplerParameteri(sampler, GL_TEXTURE_WRAP_S, wraps[look.wraps]);
+    gl.SamplerParameteri(sampler, GL_TEXTURE_WRAP_T, wraps[look.wrapt]);
+    return sampler;
 }
 
 // Keeps the textures of this drawing and, past 64 files, lets go of the rest.
@@ -1097,6 +1174,7 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
                  texture.why_not + "), left out");
         }
         if (bound[slot]) glBindTexture(GL_TEXTURE_2D, bound[slot]);
+        gl.BindSampler((GLuint)slot, texture.id ? sampler_of(look, texture) : 0);
         uv[slot][0] = (GLfloat)look.repeat[0]; uv[slot][1] = (GLfloat)look.repeat[1];
         uv[slot][2] = (GLfloat)look.offset[0]; uv[slot][3] = (GLfloat)look.offset[1];
     }
@@ -1458,6 +1536,73 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
     put_back();
 }
 
+// The GL state a drawing touches, taken when it is made and put back when
+// it goes.
+struct KeptState {
+    GLboolean depth_test, cull_face, blend, depth_mask = GL_TRUE;
+    GLint front_face = 0, cull_mode = 0, src_rgb = 0, dst_rgb = 0, src_alpha = 0, dst_alpha = 0;
+    GLint viewport[4] = {0, 0, 0, 0}, program = 0, vao = 0, array_buffer = 0;
+    GLint draw_framebuffer = 0, read_framebuffer = 0, renderbuffer = 0, pack = 4, unit = GL_TEXTURE0;
+    GLint textures[kMapSlots], samplers[kMapSlots];
+    GLfloat clear_color[4] = {0, 0, 0, 0};
+
+    KeptState() {
+        depth_test = glIsEnabled(GL_DEPTH_TEST);
+        cull_face = glIsEnabled(GL_CULL_FACE);
+        blend = glIsEnabled(GL_BLEND);
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask);
+        glGetIntegerv(GL_FRONT_FACE, &front_face);
+        glGetIntegerv(GL_CULL_FACE_MODE, &cull_mode);
+        glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb);
+        glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb);
+        glGetIntegerv(GL_BLEND_SRC_ALPHA, &src_alpha);
+        glGetIntegerv(GL_BLEND_DST_ALPHA, &dst_alpha);
+        glGetIntegerv(GL_VIEWPORT, viewport);
+        glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &array_buffer);
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_framebuffer);
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_framebuffer);
+        glGetIntegerv(GL_RENDERBUFFER_BINDING, &renderbuffer);
+        glGetIntegerv(GL_PACK_ALIGNMENT, &pack);
+        glGetFloatv(GL_COLOR_CLEAR_VALUE, clear_color);
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
+        for (int slot = 0; slot < kMapSlots; slot++) {
+            textures[slot] = samplers[slot] = 0;
+            gl.ActiveTexture((GLenum)(GL_TEXTURE0 + slot));
+            glGetIntegerv(GL_TEXTURE_BINDING_2D, &textures[slot]);
+            glGetIntegerv(GL_SAMPLER_BINDING, &samplers[slot]);
+        }
+        gl.ActiveTexture((GLenum)unit);
+    }
+    ~KeptState() {
+        if (depth_test) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+        if (cull_face) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+        if (blend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+        glDepthMask(depth_mask);
+        glFrontFace((GLenum)front_face);
+        glCullFace((GLenum)cull_mode);
+        gl.BlendFuncSeparate((GLenum)src_rgb, (GLenum)dst_rgb, (GLenum)src_alpha, (GLenum)dst_alpha);
+        glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        gl.UseProgram((GLuint)program);
+        gl.BindVertexArray((GLuint)vao);
+        gl.BindBuffer(GL_ARRAY_BUFFER, (GLuint)array_buffer);
+        gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)draw_framebuffer);
+        gl.BindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)read_framebuffer);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, (GLuint)renderbuffer);
+        glPixelStorei(GL_PACK_ALIGNMENT, pack);
+        glClearColor(clear_color[0], clear_color[1], clear_color[2], clear_color[3]);
+        for (int slot = 0; slot < kMapSlots; slot++) {
+            gl.ActiveTexture((GLenum)(GL_TEXTURE0 + slot));
+            glBindTexture(GL_TEXTURE_2D, glIsTexture((GLuint)textures[slot]) ? (GLuint)textures[slot] : 0);
+            gl.BindSampler((GLuint)slot, (GLuint)samplers[slot]);
+        }
+        gl.ActiveTexture((GLenum)unit);
+    }
+    KeptState(const KeptState&) = delete;
+    KeptState& operator=(const KeptState&) = delete;
+};
+
 // A picture of its own to draw into. While it lives it is the bound
 // framebuffer; when it goes, the window's framebuffer and the GL state that a
 // drawing changes are as they were.
@@ -1596,6 +1741,9 @@ const Stats& stats() {
     return g_stats;
 }
 
+int64_t texture_limit() { return g_texture_limit; }
+void set_texture_limit(int64_t bytes) { g_texture_limit = bytes; }
+
 void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
     const Object& root = checked_scene(scene_handle, fn);
     const Object& camera = checked_camera(camera_handle, fn);
@@ -1603,6 +1751,7 @@ void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
     if (!window) fail(fn, "no GL window (call GL.WINDOW first)");
 
     sync_context(fn);
+    KeptState kept;
 
     int width = 0, height = 0;
     SDL_GetWindowSizeInPixels(window, &width, &height);
@@ -1632,6 +1781,7 @@ void snapshot(int64_t scene_handle, int64_t camera_handle, const std::string& pa
 
     picture_context(fn);
     {
+        KeptState kept;
         Picture picture(width, height, fn);
         glViewport(0, 0, width, height);
         {
@@ -1685,6 +1835,7 @@ void sheet(int64_t node_handle, const std::string& path, int cell, View mode, co
 
     picture_context(fn);
     {
+        KeptState kept;
         Picture picture(cell * 4, cell * 2, fn);
         glViewport(0, 0, cell * 4, cell * 2);
         {

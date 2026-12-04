@@ -908,13 +908,13 @@ SUB TextureBytes()
     body = AddPlane(world, "basic", pureWhite, 1, -2)
     SCENE.SET(stPaint, "map", hard)
     Shot(world, viewer)
-    NumCheck(StatNum("texture_bytes"), 384, "a second 8 x 4 file used through two textures with different filter counts once for each way it is laid on: 128 + 2 * 128")
+    NumCheck(StatNum("texture_bytes"), 256, "a second 8 x 4 file used through two textures with different filter counts once, each file once however it is laid on: 128 + 128")
 
     DIM hardTwin AS INTEGER = SCENE.CREATE("texture", {"file": wide2File$, "filter": "nearest"})
     body = AddPlane(world, "basic", pureWhite, 1, -3)
     SCENE.SET(stPaint, "map", hardTwin)
     Shot(world, viewer)
-    NumCheck(StatNum("texture_bytes"), 384, "a further texture that lays the same file on in the same way adds nothing: still 384")
+    NumCheck(StatNum("texture_bytes"), 256, "a further texture that lays the same file on in the same way adds nothing: still 256")
     NumCheck(StatNum("warning_count"), 0, "pictures that can be loaded give no warning")
 ENDSUB
 

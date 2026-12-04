@@ -13,6 +13,10 @@ void install_backend();
 // What the last drawing did. Reading it waits for the graphics card's time.
 const Stats& stats();
 
+// The bytes the pictures of one GL context may take together.
+int64_t texture_limit();
+void set_texture_limit(int64_t bytes);
+
 // Draws the tree below `scene_handle` as seen from `camera_handle` into the
 // current GL window.
 void render(int64_t scene_handle, int64_t camera_handle, const char* fn);

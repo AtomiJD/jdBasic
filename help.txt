@@ -1418,6 +1418,10 @@ Description: Compiles and links a shader program from GLSL source strings; retur
 Syntax: GL.SHADER.DELETE(program)
 Description: Deletes a shader program (glDeleteProgram).
 
+[GL.STATE]
+Syntax: GL.STATE() -> map
+Description: What the GL context of the window is set to: depth_test, cull_face, blend, depth_mask, front_face, cull_mode, blend_src, blend_dst, clear_color, viewport, program, vao, array_buffer, framebuffer, renderbuffer, active_texture, texture, pack_alignment and unpack_alignment.
+
 [GL.TEX.BIND]
 Syntax: GL.TEX.BIND(tex, slot)
 Description: Binds a texture to GL_TEXTURE0 + slot (slot is 0..N).
@@ -3302,6 +3306,10 @@ Description: Makes a copy of a node and of every node below it and answers the c
 [SCENE.SAVE]
 Syntax: SCENE.SAVE(node, path$)
 Description: Writes a node and everything below it into a file, with the geometries, materials and textures its meshes use. The ending picks the format: .json is a prefab, readable JSON text; .gltf and .glb are glTF 2.0, which Blender and three.js read.
+
+[SCENE.LIMIT]
+Syntax: SCENE.LIMIT(name$, [value]) -> number
+Description: Reads or sets a limit of the engine. "texture_bytes" is the memory the pictures of one GL context may take together, 1 GB at the start, from 65536 to 17179869184.
 
 [SCENE.LOAD]
 Syntax: SCENE.LOAD(path$) -> node

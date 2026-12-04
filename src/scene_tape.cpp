@@ -14,6 +14,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -56,6 +57,9 @@ struct Tape {
 
 Tape g_tape;
 bool g_in_frame = false;
+// The VM whose program started the mode; its reset ends it.
+VM* g_owner = nullptr;
+std::recursive_mutex g_lock;
 
 [[noreturn]] void fail(const char* fn, const std::string& what) {
     throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": " + what);
@@ -100,10 +104,11 @@ double step_in(const std::vector<Value>& args, size_t index, const char* fn) {
     return step;
 }
 
-void begin(Mode mode, const char* fn) {
+void begin(Mode mode, VM* owner, const char* fn) {
     if (g_tape.mode != Mode::Off) fail(fn, std::string("a tape is on already (") + mode_name(g_tape.mode) + ")");
     g_tape = Tape();
     g_tape.mode = mode;
+    g_owner = owner;
     gfx_tape_switch(true);
     scene::clock_set(0);
 }
@@ -337,21 +342,32 @@ void feed(const Entry& e, const char* fn) {
 
 }  // namespace
 
+void tape_reset(VM* who) {
+    std::lock_guard<std::recursive_mutex> hold(g_lock);
+    if (g_tape.mode == Mode::Off || who != g_owner) return;
+    g_tape = Tape();
+    g_in_frame = false;
+    g_owner = nullptr;
+    gfx_tape_switch(false);
+}
+
 void register_tape_builtins(VM& vm) {
     VM* self = &vm;
 
-    vm.register_native("TAPE.RECORD", 1, 2, [](const std::vector<Value>& args) -> Value {
+    vm.register_native("TAPE.RECORD", 1, 2, [self](const std::vector<Value>& args) -> Value {
+        std::lock_guard<std::recursive_mutex> hold(g_lock);
         const char* fn = "TAPE.RECORD";
         const std::string path = text_in(args[0], "the path", fn);
         if (path.empty()) fail(fn, "the path is empty");
         const double step = step_in(args, 1, fn);
-        begin(Mode::Record, fn);
+        begin(Mode::Record, self, fn);
         g_tape.path = path;
         g_tape.step = step;
         return Value::make_none();
     });
 
-    vm.register_native("TAPE.REPLAY", 1, 1, [](const std::vector<Value>& args) -> Value {
+    vm.register_native("TAPE.REPLAY", 1, 1, [self](const std::vector<Value>& args) -> Value {
+        std::lock_guard<std::recursive_mutex> hold(g_lock);
         const char* fn = "TAPE.REPLAY";
         const std::string path = text_in(args[0], "the path", fn);
         if (g_tape.mode != Mode::Off) fail(fn, std::string("a tape is on already (") + mode_name(g_tape.mode) + ")");
@@ -365,20 +381,23 @@ void register_tape_builtins(VM& vm) {
         }
         g_tape.mode = Mode::Replay;
         g_tape.path = path;
+        g_owner = self;
         gfx_tape_switch(true);
         scene::clock_set(0);
         return Value::make_none();
     });
 
-    vm.register_native("TAPE.BOT", 0, 1, [](const std::vector<Value>& args) -> Value {
+    vm.register_native("TAPE.BOT", 0, 1, [self](const std::vector<Value>& args) -> Value {
+        std::lock_guard<std::recursive_mutex> hold(g_lock);
         const char* fn = "TAPE.BOT";
         const double step = step_in(args, 0, fn);
-        begin(Mode::Bot, fn);
+        begin(Mode::Bot, self, fn);
         g_tape.step = step;
         return Value::make_none();
     });
 
     vm.register_native("TAPE.FRAME", 0, 0, [self](const std::vector<Value>&) -> Value {
+        std::lock_guard<std::recursive_mutex> hold(g_lock);
         const char* fn = "TAPE.FRAME";
         if (g_tape.mode == Mode::Off) fail(fn, "no tape is on");
         if (g_in_frame) fail(fn, "a handler cannot begin a frame");
@@ -426,6 +445,7 @@ void register_tape_builtins(VM& vm) {
     });
 
     vm.register_native("TAPE.KEY", 2, 2, [](const std::vector<Value>& args) -> Value {
+        std::lock_guard<std::recursive_mutex> hold(g_lock);
         const char* fn = "TAPE.KEY";
         const std::string name = text_in(args[0], "the key", fn);
         const bool down = flag_in(args[1], fn);
@@ -440,6 +460,7 @@ void register_tape_builtins(VM& vm) {
     });
 
     vm.register_native("TAPE.MOUSE", 2, 2, [](const std::vector<Value>& args) -> Value {
+        std::lock_guard<std::recursive_mutex> hold(g_lock);
         const char* fn = "TAPE.MOUSE";
         const double x = number_in(args[0], "x", fn);
         const double y = number_in(args[1], "y", fn);
@@ -453,6 +474,7 @@ void register_tape_builtins(VM& vm) {
     });
 
     vm.register_native("TAPE.BUTTON", 2, 2, [](const std::vector<Value>& args) -> Value {
+        std::lock_guard<std::recursive_mutex> hold(g_lock);
         const char* fn = "TAPE.BUTTON";
         const double button = number_in(args[0], "the button", fn);
         const bool down = flag_in(args[1], fn);
@@ -472,6 +494,7 @@ void register_tape_builtins(VM& vm) {
     });
 
     vm.register_native("TAPE.STOP", 0, 0, [](const std::vector<Value>&) -> Value {
+        std::lock_guard<std::recursive_mutex> hold(g_lock);
         const char* fn = "TAPE.STOP";
         if (g_tape.mode == Mode::Off) return Value::make_i64(0);
         const int64_t frames = g_tape.frame;
@@ -488,6 +511,7 @@ void register_tape_builtins(VM& vm) {
     });
 
     vm.register_native("TAPE.INFO", 0, 0, [](const std::vector<Value>&) -> Value {
+        std::lock_guard<std::recursive_mutex> hold(g_lock);
         Value m = Value::make_object();
         m.as_object()->lower_keys = true;
         ObjectObj* fields = m.as_object();
