@@ -20715,6 +20715,17 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                            JD_TAG_F64 };
                 }
             }
+            // A whole number, a truth value or a date is no container; an f64
+            // may still carry one on its bits, so it is left to run time.
+            if ((expected_tag == JD_TAG_ARR || expected_tag == JD_TAG_NATIVE_MAP) &&
+                (av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL || av.tag == JD_TAG_DATE) &&
+                i < fi.declared_types.size() && fi.declared_types[i] != VarType::NONE) {
+                const char* got = av.tag == JD_TAG_I64 ? "INTEGER" : av.tag == JD_TAG_BOOL ? "BOOLEAN" : "DATE";
+                report_error(m_current_stmt_file, expr.line,
+                    std::string("cannot pass ") + got + " to parameter " + std::to_string(i + 1) +
+                    " of " + name + ", which is declared " +
+                    (expected_tag == JD_TAG_NATIVE_MAP ? "AS MAP" : "AS ARRAY"));
+            }
             LLVMTypeRef pt = (expected_tag == JD_TAG_STR || expected_tag == JD_TAG_ARR ||
                               expected_tag == JD_TAG_NATIVE_MAP || expected_tag == JD_TAG_FUNCREF) ? i8_ptr_type :
                              (expected_tag == JD_TAG_I64 || expected_tag == JD_TAG_VM_HANDLE ||
@@ -20734,7 +20745,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 args.push_back(runtime_to_untyped_param(av));
             else if ((expected_tag == JD_TAG_NATIVE_MAP || expected_tag == JD_TAG_ARR) &&
                      ((av.tag == JD_TAG_RUNTIME && av.runtime_tag) || av.tag == JD_TAG_VM_HANDLE))
-                args.push_back(vm_container_param(av, expected_tag));
+                args.push_back(vm_container_param(av, expected_tag, true));
             else if (pt == i8_ptr_type && expected_tag != JD_TAG_STR &&
                      av.tag == JD_TAG_RUNTIME && av.runtime_tag)
                 // An array or a map rides on the pointer in the bits. Only a
@@ -28204,7 +28215,8 @@ LLVMValueRef LLVMCodegen::coerce_to(TypedValue tv, LLVMTypeRef target) {
 // A map or array parameter of a user function handed a VM value: the value
 // is rebuilt as a native container and entered into the counts, so it goes
 // when nothing holds it. Any other value rides on its bits.
-LLVMValueRef LLVMCodegen::vm_container_param(const TypedValue& av, int expected_tag) {
+LLVMValueRef LLVMCodegen::vm_container_param(const TypedValue& av, int expected_tag,
+                                             bool refuse_scalars) {
     bool is_map = expected_tag == JD_TAG_NATIVE_MAP;
     auto* conv = get_runtime_func(is_map ? "__jdrt_handle_to_map" : "__jdrt_handle_to_hof_array");
     LLVMValueRef bits = av.val;
@@ -28235,16 +28247,50 @@ LLVMValueRef LLVMCodegen::vm_container_param(const TypedValue& av, int expected_
     LLVMBasicBlockRef bb_vm_end = LLVMGetInsertBlock(builder);
     LLVMBuildBr(builder, bb_join);
 
+    // At a call of a user function, a run-time value that is certainly no
+    // container (a whole number, a truth value, a text or a date from a map
+    // field) is never taken for a pointer: the call is left with a Type
+    // mismatch before the body runs. A number tagged F64 may carry a
+    // container on its bits and passes; NONE passes as empty.
     LLVMPositionBuilderAtEnd(builder, bb_nat);
     LLVMValueRef as_ptr = LLVMBuildIntToPtr(builder, bits, i8_ptr_type, "vcp_ptr");
-    LLVMBasicBlockRef bb_nat_end = LLVMGetInsertBlock(builder);
-    LLVMBuildBr(builder, bb_join);
+    LLVMBasicBlockRef bb_nat_end = bb_nat;
+    LLVMBasicBlockRef bb_bad_end = nullptr;
+    LLVMValueRef null_ptr = LLVMConstNull(i8_ptr_type);
+    if (refuse_scalars && av.tag == JD_TAG_RUNTIME && av.runtime_tag) {
+        auto is_tag = [&](int t) {
+            return LLVMBuildICmp(builder, LLVMIntEQ, av.runtime_tag, LLVMConstInt(i32_type, t, 0), "vcp_t");
+        };
+        LLVMValueRef bad = LLVMBuildOr(builder,
+            LLVMBuildOr(builder, is_tag(JD_TAG_I64), is_tag(JD_TAG_BOOL), "vcp_b1"),
+            LLVMBuildOr(builder, is_tag(JD_TAG_STR), is_tag(JD_TAG_DATE), "vcp_b2"), "vcp_bad");
+        LLVMValueRef is_none = is_tag(JD_TAG_NONE);
+        LLVMBasicBlockRef bb_ok = LLVMAppendBasicBlockInContext(ctx, current_fn, "vcp.ok");
+        LLVMBasicBlockRef bb_bad = LLVMAppendBasicBlockInContext(ctx, current_fn, "vcp.bad");
+        LLVMBuildCondBr(builder, bad, bb_bad, bb_ok);
+        LLVMPositionBuilderAtEnd(builder, bb_ok);
+        as_ptr = LLVMBuildSelect(builder, is_none, null_ptr, as_ptr, "vcp_nptr");
+        bb_nat_end = bb_ok;
+        LLVMBuildBr(builder, bb_join);
+        LLVMPositionBuilderAtEnd(builder, bb_bad);
+        std::string msg = std::string("Type mismatch: the parameter is AS ") +
+                          (is_map ? "MAP" : "ARRAY") + ", the argument is not one";
+        auto& es = runtime_funcs["__err_set"];
+        LLVMValueRef eargs[] = { LLVMBuildGlobalStringPtr(builder, msg.c_str(), ".vcp_msg"),
+                                 LLVMConstInt(i64_type, 99, 0) };
+        LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+        m_raise_pending = true;
+        bb_bad_end = LLVMGetInsertBlock(builder);
+        LLVMBuildBr(builder, bb_join);
+    } else {
+        LLVMBuildBr(builder, bb_join);
+    }
 
     LLVMPositionBuilderAtEnd(builder, bb_join);
     LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "vcp");
-    LLVMValueRef vals[] = { built, as_ptr };
-    LLVMBasicBlockRef bbs[] = { bb_vm_end, bb_nat_end };
-    LLVMAddIncoming(phi, vals, bbs, 2);
+    LLVMValueRef vals[] = { built, as_ptr, null_ptr };
+    LLVMBasicBlockRef bbs[] = { bb_vm_end, bb_nat_end, bb_bad_end };
+    LLVMAddIncoming(phi, vals, bbs, bb_bad_end ? 3 : 2);
     return phi;
 }
 

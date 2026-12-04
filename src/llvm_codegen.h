@@ -888,7 +888,8 @@ private:
     // A run-time typed argument for a pointer parameter; fresh_arr and
     // fresh_str receive the array or text made from a VM value (null on the
     // other paths), for the caller to free after the call.
-    LLVMValueRef vm_container_param(const TypedValue& av, int expected_tag);
+    LLVMValueRef vm_container_param(const TypedValue& av, int expected_tag,
+                                    bool refuse_scalars = false);
     LLVMValueRef runtime_ptr_arg(TypedValue tv, LLVMValueRef* fresh_arr = nullptr,
                                  LLVMValueRef* fresh_str = nullptr);
     // A VM value read where only a scalar fits becomes the native value it
