@@ -1,0 +1,473 @@
+' Voxel world on SCENE - the world of voxel_world.jdb, drawn by the scene
+' graph instead of own shaders and buffers.
+' 16x8x16 chunk, one mesh for each block type, dig and place by raycast.
+'
+' Controls:
+'   W/A/S/D      move horizontally relative to yaw
+'   Space        up
+'   Left Shift   down
+'   Left/Right   yaw
+'   Up/Down      pitch
+'   1 / 2 / 3    select grass / dirt / stone for placement
+'   LMB          dig (remove the block the crosshair looks at)
+'   RMB          place the selected block on the face the crosshair hits
+'   F5           third person
+'   ESC          quit
+'
+' Arguments:
+'   out.png      write one picture of the start view and end
+'   bench        draw 300 frames without showing them, print the time per frame
+
+OPTION "EXPLICIT"
+
+CONST WIN_W = 1024
+CONST WIN_H = 720
+CONST NX = 16
+CONST NY = 8
+CONST NZ = 16
+CONST BT_AIR   = 0
+CONST BT_GRASS = 1
+CONST BT_DIRT  = 2
+CONST BT_STONE = 3
+CONST REACH = 32.0
+
+' --------------------------- world ---------------------------
+
+DIM world AS ARRAY = ZEROS([NX * NY * NZ])
+DIM x AS INTEGER, y AS INTEGER, z AS INTEGER, h AS INTEGER, btype AS INTEGER
+FOR z = 0 TO NZ - 1
+    FOR x = 0 TO NX - 1
+        h = CINT(FLOOR(3.0 + 2.0 * SIN(x * 0.35) * COS(z * 0.3) + 1.2 * SIN(x * 0.18 + z * 0.25) + 2.5))
+        IF h < 0 THEN h = 0
+        IF h >= NY THEN h = NY - 1
+        FOR y = 0 TO h
+            IF y = h THEN
+                btype = BT_GRASS
+            ELSEIF y >= h - 2 THEN
+                btype = BT_DIRT
+            ELSE
+                btype = BT_STONE
+            ENDIF
+            world[x + z * NX + y * NX * NZ] = btype
+        NEXT y
+    NEXT x
+NEXT z
+
+FUNC in_bounds(x_ AS INTEGER, y_ AS INTEGER, z_ AS INTEGER) AS INTEGER
+    IF x_ < 0 ORELSE x_ >= NX THEN RETURN 0
+    IF y_ < 0 ORELSE y_ >= NY THEN RETURN 0
+    IF z_ < 0 ORELSE z_ >= NZ THEN RETURN 0
+    RETURN 1
+ENDFUNC
+
+FUNC cell_at(x_ AS INTEGER, y_ AS INTEGER, z_ AS INTEGER) AS INTEGER
+    IF in_bounds(x_, y_, z_) = 0 THEN RETURN BT_AIR
+    RETURN world[x_ + z_ * NX + y_ * NX * NZ]
+ENDFUNC
+
+' --------------------------- scene ---------------------------
+
+DIM sky AS ARRAY = [135, 180, 220]
+DIM scene_root AS INTEGER = SCENE.CREATE("scene", {"background": sky})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 65, "near": 0.1, "far": 200})
+SCENE.ADD(scene_root, eye)
+SCENE.ADD(scene_root, SCENE.CREATE("hemisphere", {"color": [255, 255, 255], "groundcolor": [120, 110, 100], "intensity": 0.55}))
+SCENE.ADD(scene_root, SCENE.CREATE("directional", {"position": [30, 50, 20], "target": [8, 0, 8], "intensity": 0.6}))
+
+' Materials by block type; 4 skin, 5 dress, 6 hair belong to the figure.
+DIM paints AS ARRAY = [0, _
+    SCENE.CREATE("lambert", {"color": [95, 159, 53]}), _
+    SCENE.CREATE("lambert", {"color": [134, 96, 67]}), _
+    SCENE.CREATE("lambert", {"color": [125, 125, 125]}), _
+    SCENE.CREATE("lambert", {"color": [240, 200, 170]}), _
+    SCENE.CREATE("lambert", {"color": [240, 120, 170]}), _
+    SCENE.CREATE("lambert", {"color": [90, 55, 30]})]
+
+' One geometry and one mesh for each block type.
+DIM chunk_shapes AS ARRAY = [0, SCENE.CREATE("geometry"), SCENE.CREATE("geometry"), SCENE.CREATE("geometry")]
+DIM bt AS INTEGER
+FOR bt = BT_GRASS TO BT_STONE
+    SCENE.ADD(scene_root, SCENE.CREATE("mesh", {"geometry": chunk_shapes[bt], "material": paints[bt]}))
+NEXT bt
+
+' Faces run counter-clockwise seen from outside.
+DIM face_corners AS ARRAY = [ _
+    1,0,1,  1,0,0,  1,1,0,  1,1,1, _
+    0,0,0,  0,0,1,  0,1,1,  0,1,0, _
+    0,1,1,  1,1,1,  1,1,0,  0,1,0, _
+    0,0,0,  1,0,0,  1,0,1,  0,0,1, _
+    0,0,1,  1,0,1,  1,1,1,  0,1,1, _
+    0,0,0,  0,1,0,  1,1,0,  1,0,0 ]
+DIM face_dirs AS ARRAY = [ 1,0,0,  -1,0,0,  0,1,0,  0,-1,0,  0,0,1,  0,0,-1 ]
+DIM face_count AS INTEGER = 0
+
+' The faces of one block type that border on air, handed to its geometry.
+SUB build_type(wanted AS INTEGER)
+    DIM mx AS INTEGER, my AS INTEGER, mz AS INTEGER, mf AS INTEGER, mc AS INTEGER
+    DIM places AS ARRAY = []
+    DIM facing AS ARRAY = []
+    DIM corners AS ARRAY = []
+    DIM n_faces AS INTEGER = 0
+    FOR my = 0 TO NY - 1
+        FOR mz = 0 TO NZ - 1
+            FOR mx = 0 TO NX - 1
+                IF world[mx + mz * NX + my * NX * NZ] = wanted THEN
+                    FOR mf = 0 TO 5
+                        IF cell_at(mx + face_dirs[mf * 3], my + face_dirs[mf * 3 + 1], mz + face_dirs[mf * 3 + 2]) = BT_AIR THEN
+                            FOR mc = 0 TO 3
+                                PUSH places, mx + face_corners[mf * 12 + mc * 3]
+                                PUSH places, my + face_corners[mf * 12 + mc * 3 + 1]
+                                PUSH places, mz + face_corners[mf * 12 + mc * 3 + 2]
+                                PUSH facing, face_dirs[mf * 3]
+                                PUSH facing, face_dirs[mf * 3 + 1]
+                                PUSH facing, face_dirs[mf * 3 + 2]
+                            NEXT mc
+                            PUSH corners, n_faces * 4
+                            PUSH corners, n_faces * 4 + 1
+                            PUSH corners, n_faces * 4 + 2
+                            PUSH corners, n_faces * 4
+                            PUSH corners, n_faces * 4 + 2
+                            PUSH corners, n_faces * 4 + 3
+                            n_faces = n_faces + 1
+                        ENDIF
+                    NEXT mf
+                ENDIF
+            NEXT mx
+        NEXT mz
+    NEXT my
+    SCENE.SET(chunk_shapes[wanted], "positions", places)
+    SCENE.SET(chunk_shapes[wanted], "normals", facing)
+    SCENE.SET(chunk_shapes[wanted], "indices", corners)
+    face_count = face_count + n_faces
+ENDSUB
+
+SUB build_mesh()
+    DIM t AS INTEGER
+    face_count = 0
+    FOR t = BT_GRASS TO BT_STONE
+        build_type(t)
+    NEXT t
+ENDSUB
+
+build_mesh()
+PRINT "world generated: "; NX; "x"; NY; "x"; NZ; ", "; face_count; " faces"
+
+' --------------------------- raycast ---------------------------
+' Amanatides-Woo voxel traversal. Writes results to globals.
+'   ray_hit = 1 on hit, 0 on miss
+'   ray_x/y/z    = hit cell coords
+'   ray_fx/fy/fz = normal of the face that was entered (= opposite step dir)
+
+DIM ray_hit AS INTEGER = 0
+DIM ray_x AS INTEGER = 0, ray_y AS INTEGER = 0, ray_z AS INTEGER = 0
+DIM ray_fx AS INTEGER = 0, ray_fy AS INTEGER = 0, ray_fz AS INTEGER = 0
+
+SUB cast_ray(ox AS DOUBLE, oy AS DOUBLE, oz AS DOUBLE, dx AS DOUBLE, dy AS DOUBLE, dz AS DOUBLE, max_t AS DOUBLE)
+    ray_hit = 0
+    DIM ix AS INTEGER = FLOOR(ox)
+    DIM iy AS INTEGER = FLOOR(oy)
+    DIM iz AS INTEGER = FLOOR(oz)
+    DIM sx AS INTEGER = 0, sy AS INTEGER = 0, sz AS INTEGER = 0
+    IF dx > 0 THEN sx = 1
+    IF dx < 0 THEN sx = -1
+    IF dy > 0 THEN sy = 1
+    IF dy < 0 THEN sy = -1
+    IF dz > 0 THEN sz = 1
+    IF dz < 0 THEN sz = -1
+
+    DIM HUGE AS DOUBLE = 1.0E30
+    DIM tmx AS DOUBLE = HUGE, tmy AS DOUBLE = HUGE, tmz AS DOUBLE = HUGE
+    DIM tdx AS DOUBLE = HUGE, tdy AS DOUBLE = HUGE, tdz AS DOUBLE = HUGE
+    IF sx = 1 THEN
+        tmx = (ix + 1.0 - ox) / dx
+        tdx = 1.0 / dx
+    ELSEIF sx = -1 THEN
+        tmx = (ix - ox) / dx
+        tdx = -1.0 / dx
+    ENDIF
+    IF sy = 1 THEN
+        tmy = (iy + 1.0 - oy) / dy
+        tdy = 1.0 / dy
+    ELSEIF sy = -1 THEN
+        tmy = (iy - oy) / dy
+        tdy = -1.0 / dy
+    ENDIF
+    IF sz = 1 THEN
+        tmz = (iz + 1.0 - oz) / dz
+        tdz = 1.0 / dz
+    ELSEIF sz = -1 THEN
+        tmz = (iz - oz) / dz
+        tdz = -1.0 / dz
+    ENDIF
+
+    DIM entry_axis AS INTEGER = -1
+    DIM entry_sign AS INTEGER = 0
+    DIM safety AS INTEGER = 0
+    DIM here AS INTEGER
+    DO
+        IF in_bounds(ix, iy, iz) = 1 THEN
+            here = cell_at(ix, iy, iz)
+            IF here <> BT_AIR THEN
+                ray_hit = 1
+                ray_x = ix
+                ray_y = iy
+                ray_z = iz
+                ray_fx = 0
+                ray_fy = 0
+                ray_fz = 0
+                IF entry_axis = 0 THEN ray_fx = -entry_sign
+                IF entry_axis = 1 THEN ray_fy = -entry_sign
+                IF entry_axis = 2 THEN ray_fz = -entry_sign
+                RETURN
+            ENDIF
+        ENDIF
+
+        IF tmx < tmy ANDALSO tmx < tmz THEN
+            IF tmx > max_t THEN RETURN
+            ix = ix + sx
+            tmx = tmx + tdx
+            entry_axis = 0
+            entry_sign = sx
+        ELSEIF tmy < tmz THEN
+            IF tmy > max_t THEN RETURN
+            iy = iy + sy
+            tmy = tmy + tdy
+            entry_axis = 1
+            entry_sign = sy
+        ELSE
+            IF tmz > max_t THEN RETURN
+            iz = iz + sz
+            tmz = tmz + tdz
+            entry_axis = 2
+            entry_sign = sz
+        ENDIF
+
+        safety = safety + 1
+        IF safety > 128 THEN RETURN
+    LOOP
+ENDSUB
+
+' --------------------------- camera + input state ---------------------------
+
+DIM cam_x AS DOUBLE = NX + 4.0
+DIM cam_y AS DOUBLE = NY + 4.0
+DIM cam_z AS DOUBLE = NZ + 4.0
+DIM yaw   AS DOUBLE = -MATH.PI * 0.25
+DIM pitch AS DOUBLE = -0.5
+DIM sel_type AS INTEGER = BT_GRASS
+DIM tpv AS INTEGER = 0
+CONST TPV_DIST = 4.0
+CONST EYE_OFFSET = 1.6
+
+DIM keys AS MAP = {}
+DIM running AS INTEGER = 1
+
+FUNC view_dir_x() AS DOUBLE
+    RETURN SIN(yaw) * COS(pitch)
+ENDFUNC
+FUNC view_dir_y() AS DOUBLE
+    RETURN SIN(pitch)
+ENDFUNC
+FUNC view_dir_z() AS DOUBLE
+    RETURN -COS(yaw) * COS(pitch)
+ENDFUNC
+
+' --------------------------- figure, hand and crosshair ---------------------------
+
+DIM cube AS INTEGER = SCENE.CREATE("box")
+
+FUNC Part(parent AS INTEGER, paint AS INTEGER, px AS DOUBLE, py AS DOUBLE, pz AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE("mesh", {"geometry": cube, "material": paint, "position": [px, py, pz], "scale": [sx, sy, sz]})
+    SCENE.ADD(parent, made)
+    RETURN made
+ENDFUNC
+
+' The figure stands with her feet at the origin of her group and faces -z.
+DIM figure AS INTEGER = SCENE.CREATE("group", {"visible": FALSE})
+SCENE.ADD(scene_root, figure)
+DIM skin AS INTEGER = paints[4]
+DIM dress AS INTEGER = paints[5]
+DIM hair AS INTEGER = paints[6]
+DIM head AS INTEGER = Part(figure, skin, 0.0, 1.55, 0.0, 0.50, 0.50, 0.50)
+DIM cap AS INTEGER = Part(figure, hair, 0.0, 1.88, 0.0, 0.56, 0.18, 0.56)
+DIM flap_l AS INTEGER = Part(figure, hair, -0.30, 1.60, 0.0, 0.08, 0.38, 0.58)
+DIM flap_r AS INTEGER = Part(figure, hair, 0.30, 1.60, 0.0, 0.08, 0.38, 0.58)
+DIM top AS INTEGER = Part(figure, dress, 0.0, 1.00, 0.0, 0.58, 0.55, 0.34)
+DIM skirt AS INTEGER = Part(figure, dress, 0.0, 0.58, 0.0, 0.92, 0.26, 0.68)
+DIM arm_l AS INTEGER = Part(figure, skin, -0.42, 1.00, 0.0, 0.20, 0.55, 0.20)
+DIM arm_r AS INTEGER = Part(figure, skin, 0.42, 1.00, 0.0, 0.20, 0.55, 0.20)
+DIM leg_l AS INTEGER = Part(figure, skin, -0.17, 0.22, 0.0, 0.25, 0.40, 0.25)
+DIM leg_r AS INTEGER = Part(figure, skin, 0.17, 0.22, 0.0, 0.25, 0.40, 0.25)
+DIM carried AS INTEGER = Part(figure, paints[sel_type], 0.42, 0.68, -0.18, 0.26, 0.26, 0.26)
+
+' What the first person sees of herself hangs on the camera.
+DIM hand AS INTEGER = SCENE.CREATE("group")
+SCENE.ADD(eye, hand)
+DIM arm AS INTEGER = Part(hand, skin, 0.48, -0.78, -0.70, 0.14, 0.55, 0.14)
+SCENE.SET(arm, "rotation", [-55, 0, -15])
+DIM held_turn AS INTEGER = SCENE.CREATE("group", {"position": [0.55, -0.42, -1.0], "rotation": [0, 30, 0]})
+SCENE.ADD(hand, held_turn)
+DIM held AS INTEGER = Part(held_turn, paints[sel_type], 0.0, 0.0, 0.0, 0.28, 0.28, 0.28)
+SCENE.SET(held, "rotation", [-20, 0, 0])
+
+DIM white AS INTEGER = SCENE.CREATE("basic")
+DIM cross_h AS INTEGER = Part(eye, white, 0.0, 0.0, -1.0, 0.04, 0.004, 0.001)
+DIM cross_v AS INTEGER = Part(eye, white, 0.0, 0.0, -1.0, 0.004, 0.04, 0.001)
+
+SUB ShowSelected()
+    SCENE.SET(held, "material", paints[sel_type])
+    SCENE.SET(carried, "material", paints[sel_type])
+ENDSUB
+
+FUNC is_down(k$ AS STRING) AS INTEGER
+    IF NOT MAP.EXISTS(keys, k$) THEN RETURN 0
+    IF keys{k$} = 1 THEN RETURN 1
+    RETURN 0
+ENDFUNC
+
+SUB OnKeyDown(info AS VARIANT)
+    DIM k$ AS STRING = info[0]{"key"}
+    keys{k$} = 1
+    IF k$ = "Escape" THEN running = 0
+    IF k$ = "1" THEN sel_type = BT_GRASS
+    IF k$ = "2" THEN sel_type = BT_DIRT
+    IF k$ = "3" THEN sel_type = BT_STONE
+    IF k$ = "F5" THEN tpv = 1 - tpv
+    ShowSelected()
+ENDSUB
+
+SUB OnKeyUp(info AS VARIANT)
+    DIM k$ AS STRING = info[0]{"key"}
+    keys{k$} = 0
+ENDSUB
+
+SUB OnMouseDown(info AS VARIANT)
+    DIM btn AS INTEGER = info[0]{"button"}
+    cast_ray(cam_x, cam_y, cam_z, view_dir_x(), view_dir_y(), view_dir_z(), REACH)
+    IF ray_hit = 0 THEN RETURN
+    IF btn = 1 THEN
+        world[ray_x + ray_z * NX + ray_y * NX * NZ] = BT_AIR
+        build_mesh()
+    ELSEIF btn = 3 THEN
+        DIM px AS INTEGER = ray_x + ray_fx
+        DIM py AS INTEGER = ray_y + ray_fy
+        DIM pz AS INTEGER = ray_z + ray_fz
+        IF in_bounds(px, py, pz) = 1 ANDALSO cell_at(px, py, pz) = BT_AIR THEN
+            world[px + pz * NX + py * NX * NZ] = sel_type
+            build_mesh()
+        ENDIF
+    ENDIF
+ENDSUB
+
+SUB OnQuit(info AS VARIANT)
+    running = 0
+ENDSUB
+
+' Puts camera, figure and hand where the state says.
+SUB Pose(moving AS INTEGER, bob_phase AS DOUBLE)
+    DIM back AS DOUBLE = 0.0
+    DIM lift AS DOUBLE = 0.0
+    IF tpv = 1 THEN
+        back = TPV_DIST
+        lift = 0.4
+    ENDIF
+    SCENE.SET(eye, "position", [cam_x - view_dir_x() * back, cam_y - view_dir_y() * back + lift, cam_z - view_dir_z() * back])
+    SCENE.SET(eye, "lookat", [cam_x + view_dir_x(), cam_y + view_dir_y(), cam_z + view_dir_z()])
+
+    SCENE.SET(figure, "visible", tpv = 1)
+    SCENE.SET(hand, "visible", tpv = 0)
+    IF tpv = 1 THEN
+        DIM swing AS DOUBLE = 0.0
+        IF moving = 1 THEN swing = SIN(bob_phase) * 0.25
+        SCENE.SET(figure, "position", [cam_x, cam_y - EYE_OFFSET, cam_z])
+        SCENE.SET(figure, "rotation", [0, DEGREES(-yaw), 0])
+        SCENE.SET(arm_l, "position", [-0.42, 1.00 + swing * 0.08, swing * 0.20])
+        SCENE.SET(arm_r, "position", [0.42, 1.00 - swing * 0.08, -swing * 0.20])
+        SCENE.SET(leg_l, "position", [-0.17, 0.22, -swing * 0.20])
+        SCENE.SET(leg_r, "position", [0.17, 0.22, swing * 0.20])
+    ELSE
+        DIM bx AS DOUBLE = 0.0
+        DIM by AS DOUBLE = 0.0
+        IF moving = 1 THEN
+            by = SIN(bob_phase) * 0.025
+            bx = COS(bob_phase * 0.5) * 0.02
+        ENDIF
+        SCENE.SET(hand, "position", [bx, by, 0])
+    ENDIF
+ENDSUB
+
+' --------------------------- pictures and timing ---------------------------
+
+' Element 0 of OS.ARGS is the program itself.
+DIM args AS ARRAY = OS.ARGS()
+DIM wish$ AS STRING = ""
+IF LEN(args) >= 2 THEN wish$ = args[1]
+
+IF ENDSWITH(LCASE$(wish$), ".png") THEN
+    Pose(0, 0.0)
+    SCENE.SNAPSHOT(scene_root, eye, wish$, WIN_W, WIN_H)
+    END
+ENDIF
+
+GL.WINDOW(WIN_W, WIN_H, "jdBasic Voxel World on SCENE")
+
+IF wish$ = "bench" THEN
+    DIM n_frames AS INTEGER = 300
+    DIM f AS INTEGER
+    DIM bench_t0 AS DOUBLE = TICK()
+    FOR f = 1 TO n_frames
+        yaw = -MATH.PI * 0.25 + f * 0.002
+        Pose(1, f * 0.13)
+        SCENE.RENDER(scene_root, eye)
+    NEXT f
+    GL.FLIP()
+    PRINT "bench: "; ROUND((TICK() - bench_t0) / n_frames, 3); " ms per frame over "; n_frames; " frames, not shown"
+    GL.CLOSE()
+    END
+ENDIF
+
+ON "KEYDOWN"   CALL OnKeyDown@
+ON "KEYUP"     CALL OnKeyUp@
+ON "MOUSEDOWN" CALL OnMouseDown@
+ON "QUIT"      CALL OnQuit@
+
+' --------------------------- main loop ---------------------------
+
+DIM last_t AS DOUBLE = TICK()
+DIM move_speed AS DOUBLE = 7.0
+DIM look_speed AS DOUBLE = 1.6
+DIM bob AS DOUBLE = 0.0
+
+PRINT "world ready. WASD + Space/Shift, arrows to look, LMB dig, RMB place, 1/2/3 select, F5 3rd-person, ESC quit."
+
+DO
+    DIM tnow AS DOUBLE = TICK()
+    DIM dt AS DOUBLE = (tnow - last_t) / 1000.0
+    IF dt > 0.1 THEN dt = 0.1
+    last_t = tnow
+
+    IF is_down("Left")  THEN yaw   = yaw   - look_speed * dt
+    IF is_down("Right") THEN yaw   = yaw   + look_speed * dt
+    IF is_down("Up")    THEN pitch = pitch + look_speed * dt
+    IF is_down("Down")  THEN pitch = pitch - look_speed * dt
+    pitch = CLAMP(pitch, -1.4, 1.4)
+
+    DIM mv AS DOUBLE = move_speed * dt
+    DIM ahead AS DOUBLE = is_down("W") - is_down("S")
+    DIM aside AS DOUBLE = is_down("D") - is_down("A")
+    cam_x = cam_x + (SIN(yaw) * ahead + COS(yaw) * aside) * mv
+    cam_z = cam_z + (-COS(yaw) * ahead + SIN(yaw) * aside) * mv
+    IF is_down("Space") THEN cam_y = cam_y + mv
+    IF is_down("Left Shift") ORELSE is_down("LShift") THEN cam_y = cam_y - mv
+
+    DIM moving AS INTEGER = 0
+    IF ahead <> 0 ORELSE aside <> 0 THEN moving = 1
+    IF moving = 1 THEN bob = bob + dt * 8.0
+
+    Pose(moving, bob)
+    SCENE.RENDER(scene_root, eye)
+    GL.FLIP()
+    SLEEP 16
+LOOP WHILE running = 1
+
+GL.CLOSE()

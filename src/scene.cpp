@@ -275,6 +275,24 @@ void register_scene_builtins(VM& vm) {
         return Value::make_none();
     });
 
+    vm.register_native("SCENE.COMPARE", 2, 3, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.COMPARE";
+        std::string path_a = text_arg(args[0], fn, "the first path");
+        std::string path_b = text_arg(args[1], fn, "the second path");
+        int tolerance = args.size() >= 3 ? size_arg(args[2], 0, 255, fn, "the tolerance") : 0;
+        const scene::Compared c = scene::compare_pictures(path_a, path_b, tolerance, fn);
+        Value m = new_map();
+        ObjectObj* fields = m.as_object();
+        fields->set("same", Value::make_bool(!c.sizes_differ && c.differing == 0));
+        fields->set("width", Value::make_i64(c.width));
+        fields->set("height", Value::make_i64(c.height));
+        fields->set("differing", Value::make_i64(c.differing));
+        fields->set("share", Value::make_f64(c.share));
+        fields->set("largest", Value::make_i64(c.largest));
+        fields->set("sizes_differ", Value::make_bool(c.sizes_differ));
+        return m;
+    });
+
     vm.register_native("SCENE.FIND", 2, 2, [](const std::vector<Value>& args) -> Value {
         const char* fn = "SCENE.FIND";
         return Value::make_i64(scene::find_path(handle_arg(args[0], fn), text_arg(args[1], fn, "the path"), fn));

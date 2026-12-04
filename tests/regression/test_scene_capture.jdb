@@ -1,0 +1,178 @@
+' Draws one fixed scene for each part of SCENE (graph, geometry, light,
+' surface) and compares the picture with the one kept in scene_refs/ next to
+' this file. A picture passes when at most 0.5 % of its pixels are more than
+' 8 apart in one of their parts.
+'
+'   test_scene_capture.jdb update    writes the kept pictures anew
+
+OPTION "EXPLICIT"
+
+CONST PIC_W = 320
+CONST PIC_H = 200
+CONST SLACK = 8
+CONST MOST_SHARE = 0.005
+
+DIM n_passed AS INTEGER = 0
+DIM n_failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        n_passed = n_passed + 1
+    ELSE
+        n_failed = n_failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Mesh(root AS INTEGER, shape AS INTEGER, paint AS INTEGER, place AS ARRAY) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE("mesh", {"geometry": shape, "material": paint, "position": place})
+    SCENE.ADD(root, made)
+    RETURN made
+ENDFUNC
+
+FUNC Camera(root AS INTEGER, place AS ARRAY, aim AS ARRAY) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE("perspective", {"position": place})
+    SCENE.ADD(root, made)
+    SCENE.SET(made, "lookat", aim)
+    RETURN made
+ENDFUNC
+
+' A parent that is turned and scaled, with children that follow it.
+SUB DrawGraph(path$ AS STRING)
+    DIM root AS INTEGER = SCENE.CREATE("scene", {"background": [20, 24, 40]})
+    DIM cam AS INTEGER = Camera(root, [3, 3, 6], [0, 0, 0])
+    DIM cube AS INTEGER = SCENE.CREATE("box")
+    DIM arm AS INTEGER = SCENE.CREATE("group", {"rotation": [0, 30, 20], "scale": [1.5, 1, 1]})
+    SCENE.ADD(root, arm)
+    DIM hub AS INTEGER = Mesh(arm, cube, SCENE.CREATE("normal"), [0, 0, 0])
+    DIM tip AS INTEGER = Mesh(hub, cube, SCENE.CREATE("basic", {"color": [240, 180, 40]}), [1.2, 0.6, 0])
+    SCENE.SET(tip, "scale", 0.5)
+    DIM far_tip AS INTEGER = Mesh(tip, cube, SCENE.CREATE("basic", {"color": [60, 200, 220]}), [0, 1.5, 0])
+    SCENE.SET(far_tip, "rotation", [45, 0, 45])
+    DIM hidden AS INTEGER = Mesh(root, cube, SCENE.CREATE("basic", {"color": [255, 0, 0]}), [-2, 0, 0])
+    SCENE.SET(hidden, "visible", FALSE)
+    SCENE.SNAPSHOT(root, cam, path$, PIC_W, PIC_H)
+ENDSUB
+
+' Every kind of geometry in a row, coloured by the direction it faces.
+SUB DrawGeometry(path$ AS STRING)
+    DIM root AS INTEGER = SCENE.CREATE("scene", {"background": [30, 30, 30]})
+    DIM cam AS INTEGER = Camera(root, [0, 2.5, 9], [0, 0, 0])
+    DIM paint AS INTEGER = SCENE.CREATE("normal")
+    DIM gone AS INTEGER = Mesh(root, SCENE.CREATE("sphere", {"radius": 0.8}), paint, [-4, 0, 0])
+    gone = Mesh(root, SCENE.CREATE("cylinder", {"radiustop": 0.3, "radiusbottom": 0.8, "height": 1.6}), paint, [-2, 0, 0])
+    DIM ring AS INTEGER = Mesh(root, SCENE.CREATE("torus", {"radius": 0.7, "tube": 0.25}), paint, [0, 0, 0])
+    SCENE.SET(ring, "rotation", [-50, 0, 0])
+    DIM sheet AS INTEGER = Mesh(root, SCENE.CREATE("plane", {"width": 1.6, "height": 1.6}), paint, [2, 0, 0])
+    SCENE.SET(sheet, "rotation", [-30, 25, 0])
+    DIM roof AS INTEGER = SCENE.CREATE("geometry", {"positions": [-0.8, -0.8, 0.8, 0.8, -0.8, 0.8, 0.8, -0.8, -0.8, -0.8, -0.8, -0.8, 0, 0.9, 0], _
+        "indices": [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4]})
+    gone = Mesh(root, roof, paint, [4, 0, 0])
+    SCENE.SNAPSHOT(root, cam, path$, PIC_W, PIC_H)
+ENDSUB
+
+' The three lit materials under every kind of light.
+SUB DrawLight(path$ AS STRING)
+    DIM root AS INTEGER = SCENE.CREATE("scene", {"background": [8, 8, 12]})
+    DIM cam AS INTEGER = Camera(root, [0, 3, 8], [0, 0, 0])
+    SCENE.ADD(root, SCENE.CREATE("ambient", {"intensity": 0.08}))
+    SCENE.ADD(root, SCENE.CREATE("hemisphere", {"color": [120, 150, 255], "groundcolor": [60, 40, 20], "intensity": 0.25}))
+    SCENE.ADD(root, SCENE.CREATE("directional", {"position": [5, 6, 4], "intensity": 0.6}))
+    SCENE.ADD(root, SCENE.CREATE("point", {"position": [-2.5, 1.5, 2], "color": [255, 80, 60], "distance": 8}))
+    SCENE.ADD(root, SCENE.CREATE("spot", {"position": [2, 5, 1], "target": [2, -1, 0], "angle": 25, "penumbra": 0.4, "color": [90, 255, 120]}))
+    DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.9})
+    DIM gone AS INTEGER = Mesh(root, ball, SCENE.CREATE("lambert", {"color": [220, 220, 220]}), [-2.4, 0, 0])
+    gone = Mesh(root, ball, SCENE.CREATE("phong", {"color": [200, 60, 60], "specular": [255, 255, 255], "shininess": 60}), [0, 0, 0])
+    gone = Mesh(root, ball, SCENE.CREATE("standard", {"color": [230, 190, 90], "metalness": 0.8, "roughness": 0.35}), [2.4, 0, 0])
+    DIM ground AS INTEGER = Mesh(root, SCENE.CREATE("plane", {"width": 12, "height": 8}), SCENE.CREATE("lambert"), [0, -0.9, 0])
+    SCENE.SET(ground, "rotation", [-90, 0, 0])
+    SCENE.SNAPSHOT(root, cam, path$, PIC_W, PIC_H)
+ENDSUB
+
+' A picture on a surface, fog, and a see-through pane in front.
+SUB DrawSurface(path$ AS STRING, work$ AS STRING)
+    DIM tile$ AS STRING = PATH.JOIN$(work$, "tile.png")
+    DIM tile_root AS INTEGER = SCENE.CREATE("scene", {"background": [250, 250, 250]})
+    DIM tile_cam AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.ADD(tile_root, tile_cam)
+    SCENE.SET(tile_cam, "position", [0, 0, 5])
+    DIM dot AS INTEGER = Mesh(tile_root, SCENE.CREATE("box"), SCENE.CREATE("basic", {"color": [200, 40, 40]}), [-0.5, -0.5, 0])
+    dot = Mesh(tile_root, SCENE.CREATE("box", {"width": 0.5, "height": 0.5}), SCENE.CREATE("basic", {"color": [40, 60, 200]}), [0.5, 0.5, 0])
+    SCENE.SNAPSHOT(tile_root, tile_cam, tile$, 32, 32)
+
+    DIM root AS INTEGER = SCENE.CREATE("scene", {"background": [150, 170, 190], "fog": "linear", "fogcolor": [150, 170, 190], "fognear": 4, "fogfar": 16})
+    DIM cam AS INTEGER = Camera(root, [0, 2, 6], [0, 0, -2])
+    SCENE.ADD(root, SCENE.CREATE("hemisphere", {"groundcolor": [90, 90, 90], "intensity": 0.6}))
+    SCENE.ADD(root, SCENE.CREATE("directional", {"position": [3, 6, 4], "intensity": 0.5}))
+    DIM tiles AS INTEGER = SCENE.CREATE("texture", {"file": tile$, "repeat": [6, 12], "filter": "nearest"})
+    DIM ground AS INTEGER = Mesh(root, SCENE.CREATE("plane", {"width": 12, "height": 24}), SCENE.CREATE("lambert", {"map": tiles}), [0, -1, -6])
+    SCENE.SET(ground, "rotation", [-90, 0, 0])
+    DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.8})
+    DIM paint AS INTEGER = SCENE.CREATE("phong", {"color": [240, 130, 40]})
+    DIM row AS INTEGER
+    FOR row = 0 TO 4
+        DIM gone AS INTEGER = Mesh(root, ball, paint, [-2 + row, 0, -row * 3])
+    NEXT row
+    DIM pane AS INTEGER = Mesh(root, SCENE.CREATE("plane", {"width": 2, "height": 1.5}), _
+        SCENE.CREATE("basic", {"color": [80, 220, 255], "opacity": 0.4, "transparent": TRUE}), [0.8, 0.6, 3])
+    SCENE.SNAPSHOT(root, cam, path$, PIC_W, PIC_H)
+ENDSUB
+
+SUB Draw(shot$ AS STRING, path$ AS STRING, work$ AS STRING)
+    IF shot$ = "graph" THEN DrawGraph(path$)
+    IF shot$ = "geometry" THEN DrawGeometry(path$)
+    IF shot$ = "light" THEN DrawLight(path$)
+    IF shot$ = "surface" THEN DrawSurface(path$, work$)
+ENDSUB
+
+SUB RunAll()
+    ' Element 0 of OS.ARGS is this program, as script or as compiled file.
+    DIM args AS ARRAY = OS.ARGS()
+    DIM kept$ AS STRING = PATH.JOIN$(PATH.DIRNAME$(PATH.ABS$(args[0])), "scene_refs")
+    DIM renew AS BOOLEAN = LEN(args) >= 2 ANDALSO args[1] = "update"
+    DIM work$ AS STRING = MKTEMP$("scene_capture")
+    MKDIR work$
+    DIM shots AS ARRAY = ["graph", "geometry", "light", "surface"]
+    DIM can_draw AS BOOLEAN = TRUE
+    DIM shot$ AS STRING
+    FOR EACH shot$ IN shots
+        DIM got$ AS STRING = PATH.JOIN$(work$, shot$ + ".png")
+        DIM want$ AS STRING = PATH.JOIN$(kept$, shot$ + ".png")
+        DIM msg$ AS STRING = ""
+        IF can_draw THEN
+            TRY
+                Draw(shot$, got$, work$)
+            CATCH
+                msg$ = ERRMSG$
+            ENDTRY
+            IF INSTR(msg$, "no GL context") >= 0 THEN
+                PRINT "this machine gives no GL context, the pictures are not compared"
+                can_draw = FALSE
+            ELSEIF msg$ <> "" THEN
+                Check(FALSE, shot$ + " draws: " + msg$)
+            ELSEIF renew THEN
+                IF NOT FILE.EXISTS(kept$) THEN MKDIR kept$
+                FILE.COPY(got$, want$, TRUE)
+                PRINT "kept "; want$
+            ELSEIF NOT FILE.EXISTS(want$) THEN
+                Check(FALSE, shot$ + " has a kept picture in scene_refs")
+            ELSE
+                DIM c AS MAP = SCENE.COMPARE(got$, want$, SLACK)
+                Check(NOT c{"sizes_differ"}, shot$ + " has the size of the kept picture")
+                Check(c{"share"} <= MOST_SHARE, shot$ + " matches the kept picture (share " + STR$(c{"share"}) + ", largest " + STR$(c{"largest"}) + ")")
+            ENDIF
+        ENDIF
+        IF FILE.EXISTS(got$) THEN KILL got$
+    NEXT shot$
+    DIM tile$ AS STRING = PATH.JOIN$(work$, "tile.png")
+    IF FILE.EXISTS(tile$) THEN KILL tile$
+    RMDIR work$
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    RunAll()
+ELSE
+    PRINT "built without OPENGL, nothing to compare"
+ENDIF
+PRINT "RESULTS: "; n_passed; " passed, "; n_failed; " failed"
+IF n_failed > 0 THEN END 1

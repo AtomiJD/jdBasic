@@ -746,6 +746,7 @@ inline constexpr BuiltinSig kBuiltinSigs[] = {
     {"SAVE", BuiltinRet::None, BF_NO_VEC},
     {"SCAN", BuiltinRet::Arr, BF_NO_VEC | BF_READS_ARRS},
     {"SCENE.ADD", BuiltinRet::None, BF_NO_VEC},
+    {"SCENE.COMPARE", BuiltinRet::Handle, BF_NO_VEC},
     {"SCENE.CREATE", BuiltinRet::I64, BF_NO_VEC},
     {"SCENE.DUMP", BuiltinRet::Handle, BF_NO_VEC},
     {"SCENE.FIND", BuiltinRet::I64, BF_NO_VEC},

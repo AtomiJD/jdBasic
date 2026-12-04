@@ -1,0 +1,528 @@
+' SCENE.COMPARE: two picture files compared pixel by pixel. The pictures are
+' small PNG files the test writes byte by byte (PACK$, CODEC.*), so every
+' expected number follows from the bytes written here.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM tmpDir$ AS STRING = ""
+DIM madeFiles AS ARRAY = []
+
+' The picture files of the test.
+DIM plainFile$ AS STRING = ""
+DIM twinFile$ AS STRING = ""
+DIM shiftFile$ AS STRING = ""
+DIM manyFile$ AS STRING = ""
+DIM veilAFile$ AS STRING = ""
+DIM veilBFile$ AS STRING = ""
+DIM solidFile$ AS STRING = ""
+DIM thinFile$ AS STRING = ""
+DIM wideFile$ AS STRING = ""
+DIM tallFile$ AS STRING = ""
+DIM dotDarkFile$ AS STRING = ""
+DIM dotRedFile$ AS STRING = ""
+DIM junkFile$ AS STRING = ""
+
+' The distance of the one changed part in shiftFile$.
+DIM gap AS INTEGER = 10
+
+DIM topMap AS MAP = {}
+DIM ready AS BOOLEAN = FALSE
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Near(a AS DOUBLE, b AS DOUBLE) AS BOOLEAN
+    RETURN ABS(a - b) < 0.0001
+ENDFUNC
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- reading the answer ----
+
+FUNC IsNumberKind(kind$) AS BOOLEAN
+    RETURN kind$ = "INT64" ORELSE kind$ = "FLOAT64"
+ENDFUNC
+
+FUNC NumIs(m AS MAP, keyName$, want AS DOUBLE) AS BOOLEAN
+    IF NOT MAP.EXISTS(m, keyName$) THEN RETURN FALSE
+    DIM v AS VARIANT = m{keyName$}
+    IF NOT IsNumberKind(TYPEOF(v)) THEN RETURN FALSE
+    DIM asNumber AS DOUBLE = m{keyName$}
+    RETURN Near(asNumber, want)
+ENDFUNC
+
+FUNC FlagIs(m AS MAP, keyName$, want AS BOOLEAN) AS BOOLEAN
+    IF NOT MAP.EXISTS(m, keyName$) THEN RETURN FALSE
+    DIM v AS VARIANT = m{keyName$}
+    IF TYPEOF(v) <> "BOOLEAN" THEN RETURN FALSE
+    DIM asFlag AS BOOLEAN = m{keyName$}
+    RETURN asFlag = want
+ENDFUNC
+
+SUB Num(m AS MAP, keyName$, want AS DOUBLE, label$)
+    DIM ok AS BOOLEAN = NumIs(m, keyName$, want)
+    IF NOT ok THEN PRINT "  got: "; m; " want "; keyName$; ": "; want
+    Check(ok, label$)
+ENDSUB
+
+SUB Flag(m AS MAP, keyName$, want AS BOOLEAN, label$)
+    DIM ok AS BOOLEAN = FlagIs(m, keyName$, want)
+    IF NOT ok THEN PRINT "  got: "; m; " want "; keyName$; ": "; want
+    Check(ok, label$)
+ENDSUB
+
+FUNC Agrees(m AS MAP, wantSame AS BOOLEAN, wantDiffering AS DOUBLE, wantShare AS DOUBLE, wantLargest AS DOUBLE, wantSizes AS BOOLEAN) AS BOOLEAN
+    DIM ok AS BOOLEAN = FlagIs(m, "same", wantSame)
+    IF NOT NumIs(m, "differing", wantDiffering) THEN ok = FALSE
+    IF NOT NumIs(m, "share", wantShare) THEN ok = FALSE
+    IF NOT NumIs(m, "largest", wantLargest) THEN ok = FALSE
+    IF NOT FlagIs(m, "sizes_differ", wantSizes) THEN ok = FALSE
+    RETURN ok
+ENDFUNC
+
+FUNC SizeIs(m AS MAP, w AS DOUBLE, h AS DOUBLE) AS BOOLEAN
+    RETURN NumIs(m, "width", w) ANDALSO NumIs(m, "height", h)
+ENDFUNC
+
+' One check for same, differing, share, largest and sizes_differ together.
+SUB Expect(m AS MAP, wantSame AS BOOLEAN, wantDiffering AS DOUBLE, wantShare AS DOUBLE, wantLargest AS DOUBLE, wantSizes AS BOOLEAN, label$)
+    DIM ok AS BOOLEAN = Agrees(m, wantSame, wantDiffering, wantShare, wantLargest, wantSizes)
+    IF NOT ok THEN
+        PRINT "  got: "; m
+        PRINT "  want: same "; wantSame; ", differing "; wantDiffering; ", share "; wantShare; ", largest "; wantLargest; ", sizes_differ "; wantSizes
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = tmpDir$ + "/" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC PathOf$(fileName$) AS STRING
+    RETURN tmpDir$ + "/" + fileName$
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        IF FILE.EXISTS(onePath$) THEN KILL onePath$
+    NEXT i
+    IF tmpDir$ <> "" ANDALSO FILE.EXISTS(tmpDir$) THEN RMDIR tmpDir$
+ENDSUB
+
+' ---- writing a PNG ----
+
+FUNC PngPart$(tag$, body$) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + tag$ + body$ + PACK$(">i", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+' An 8-bit PNG of w x h pixels with n bytes per pixel (3: RGB, 4: RGBA); px
+' holds the bytes row by row from the top row down.
+FUNC PngBytes$(w AS INTEGER, h AS INTEGER, n AS INTEGER, px AS ARRAY) AS STRING
+    DIM raw$ AS STRING = ""
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        raw$ = raw$ + CHR$(0)
+        FOR i = 0 TO w * n - 1
+            raw$ = raw$ + CHR$(CINT(px[rowNo * w * n + i]))
+        NEXT i
+    NEXT rowNo
+    DIM colourKind AS INTEGER = 2
+    IF n = 4 THEN colourKind = 6
+    DIM sig$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    DIM head$ AS STRING = PACK$(">iibbbbb", w, h, 8, colourKind, 0, 0, 0)
+    RETURN sig$ + PngPart$("IHDR", head$) + PngPart$("IDAT", CODEC.DEFLATE$(raw$, 6, "zlib")) + PngPart$("IEND", "")
+ENDFUNC
+
+FUNC WritePicture$(fileName$, w AS INTEGER, h AS INTEGER, n AS INTEGER, px AS ARRAY) AS STRING
+    DIM full$ AS STRING = NewPath$(fileName$)
+    BINWRITER full$, PngBytes$(w, h, n, px)
+    RETURN full$
+ENDFUNC
+
+' The bytes of one pixel, pixelCount times.
+FUNC Flood(pixelCount AS INTEGER, tint AS ARRAY) AS ARRAY
+    DIM px AS ARRAY = []
+    DIM i AS INTEGER
+    DIM k AS INTEGER
+    FOR i = 1 TO pixelCount
+        FOR k = 0 TO LEN(tint) - 1
+            px = APPEND(px, CINT(tint[k]))
+        NEXT k
+    NEXT i
+    RETURN px
+ENDFUNC
+
+' A copy of px with the byte at index pos replaced.
+FUNC Changed(px AS ARRAY, pos AS INTEGER, newByte AS INTEGER) AS ARRAY
+    DIM outPx AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(px) - 1
+        IF i = pos THEN
+            outPx = APPEND(outPx, newByte)
+        ELSE
+            outPx = APPEND(outPx, CINT(px[i]))
+        ENDIF
+    NEXT i
+    RETURN outPx
+ENDFUNC
+
+' RGB bytes turned into RGBA bytes with one alpha for every pixel.
+FUNC WithAlpha(px AS ARRAY, alpha AS INTEGER) AS ARRAY
+    DIM outPx AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(px) - 1
+        outPx = APPEND(outPx, CINT(px[i]))
+        IF i MOD 3 = 2 THEN outPx = APPEND(outPx, alpha)
+    NEXT i
+    RETURN outPx
+ENDFUNC
+
+SUB WriteFixtures()
+    ' 3 x 2 pixels, RGB; pixel 4 is [130, 100, 150], pixel 5 the last one.
+    DIM plainPx AS ARRAY = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 100, 150, 160, 170, 180]
+    plainFile$ = WritePicture$("plain.png", 3, 2, 3, plainPx)
+    twinFile$ = WritePicture$("twin.png", 3, 2, 3, plainPx)
+
+    ' Green of pixel 4: 100 -> 110.
+    shiftFile$ = WritePicture$("shift.png", 3, 2, 3, Changed(plainPx, 13, 100 + gap))
+
+    ' Pixel 0 red +3, pixel 2 red +20 and blue -40, pixel 5 green +5.
+    DIM manyPx AS ARRAY = Changed(plainPx, 0, 13)
+    manyPx = Changed(manyPx, 6, 90)
+    manyPx = Changed(manyPx, 8, 50)
+    manyPx = Changed(manyPx, 16, 175)
+    manyFile$ = WritePicture$("many.png", 3, 2, 3, manyPx)
+
+    ' 2 x 2 pixels, RGBA; alpha of pixel 3: 200 -> 188.
+    DIM veilPx AS ARRAY = Flood(4, [50, 60, 70, 200])
+    veilAFile$ = WritePicture$("veil_a.png", 2, 2, 4, veilPx)
+    veilBFile$ = WritePicture$("veil_b.png", 2, 2, 4, Changed(veilPx, 15, 188))
+
+    solidFile$ = WritePicture$("solid.png", 3, 2, 4, WithAlpha(plainPx, 255))
+    thinFile$ = WritePicture$("thin.png", 3, 2, 4, WithAlpha(plainPx, 250))
+
+    wideFile$ = WritePicture$("wide.png", 4, 2, 3, Flood(8, [10, 20, 30]))
+    tallFile$ = WritePicture$("tall.png", 2, 3, 3, plainPx)
+
+    dotDarkFile$ = WritePicture$("dot_dark.png", 1, 1, 3, [0, 0, 0])
+    dotRedFile$ = WritePicture$("dot_red.png", 1, 1, 3, [255, 0, 0])
+
+    junkFile$ = NewPath$("not_a_picture.png")
+    BINWRITER junkFile$, "these bytes are no picture"
+ENDSUB
+
+' ---- the calls ----
+
+FUNC Cmp(pathA$, pathB$) AS MAP
+    DIM m AS MAP = SCENE.COMPARE(pathA$, pathB$)
+    RETURN m
+ENDFUNC
+
+FUNC CmpTol(pathA$, pathB$, tol AS INTEGER) AS MAP
+    DIM m AS MAP = SCENE.COMPARE(pathA$, pathB$, tol)
+    RETURN m
+ENDFUNC
+
+FUNC GapOf() AS INTEGER
+    RETURN gap
+ENDFUNC
+
+' The message a call raises, or "(no error)".
+FUNC PairError$(pathA AS VARIANT, pathB AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM m AS MAP = {}
+    TRY
+        m = SCENE.COMPARE(pathA, pathB)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC TolError$(pathA$, pathB$, tol AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM m AS MAP = {}
+    TRY
+        m = SCENE.COMPARE(pathA$, pathB$, tol)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC Raised(msg$) AS BOOLEAN
+    RETURN msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, "SCENE.COMPARE")
+ENDFUNC
+
+SUB Raises(msg$, label$)
+    IF NOT Raised(msg$) THEN PRINT "  got: "; msg$
+    Check(Raised(msg$), label$)
+ENDSUB
+
+SUB RaisesNaming(msg$, fileName$, label$)
+    DIM ok AS BOOLEAN = Raised(msg$) ANDALSO INSTR(msg$, fileName$) >= 0
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$)
+ENDSUB
+
+' ---- the sections ----
+
+SUB KeysAndTypes()
+    DIM m AS MAP = Cmp(plainFile$, shiftFile$)
+    Check(TYPEOF(m) = "OBJECT", "SCENE.COMPARE answers a map")
+    DIM allKeys AS ARRAY = ["same", "width", "height", "differing", "share", "largest", "sizes_differ"]
+    DIM i AS INTEGER
+    DIM keyName$ AS STRING
+    FOR i = 0 TO LEN(allKeys) - 1
+        keyName$ = allKeys[i]
+        Check(MAP.EXISTS(m, keyName$), "the map has the key " + keyName$)
+    NEXT i
+    DIM v AS VARIANT = m{"same"}
+    Check(TYPEOF(v) = "BOOLEAN", "same is a boolean")
+    v = m{"sizes_differ"}
+    Check(TYPEOF(v) = "BOOLEAN", "sizes_differ is a boolean")
+    DIM numberKeys AS ARRAY = ["width", "height", "differing", "share", "largest"]
+    FOR i = 0 TO LEN(numberKeys) - 1
+        keyName$ = numberKeys[i]
+        v = m{keyName$}
+        Check(IsNumberKind(TYPEOF(v)), keyName$ + " is a number")
+    NEXT i
+ENDSUB
+
+SUB FileWithItself()
+    DIM m AS MAP = Cmp(plainFile$, plainFile$)
+    Flag(m, "same", TRUE, "a file compared with itself: same is TRUE")
+    Num(m, "width", 3, "a file compared with itself: width is the width of the picture (3)")
+    Num(m, "height", 2, "a file compared with itself: height is the height of the picture (2)")
+    Num(m, "differing", 0, "a file compared with itself: differing is 0")
+    Num(m, "share", 0, "a file compared with itself: share is 0")
+    Num(m, "largest", 0, "a file compared with itself: largest is 0")
+    Flag(m, "sizes_differ", FALSE, "a file compared with itself: sizes_differ is FALSE")
+    DIM onePix AS MAP = Cmp(dotDarkFile$, dotDarkFile$)
+    Check(Agrees(onePix, TRUE, 0, 0, 0, FALSE) ANDALSO SizeIs(onePix, 1, 1), "a picture of one pixel compared with itself is the same, width 1 and height 1")
+ENDSUB
+
+SUB SamePixels()
+    DIM pair AS ARRAY = [plainFile$, twinFile$]
+    DIM m AS MAP = SCENE.COMPARE(pair[0], pair[1])
+    Expect(m, TRUE, 0, 0, 0, FALSE, "two files with the same pixels (paths from the cells of an array): same TRUE, differing 0, share 0, largest 0")
+    DIM back AS MAP = SCENE.COMPARE(pair[1], pair[0])
+    Expect(back, TRUE, 0, 0, 0, FALSE, "two files with the same pixels in the other order: same TRUE, differing 0, share 0, largest 0")
+ENDSUB
+
+SUB OnePixel()
+    DIM files AS MAP = {"first": plainFile$, "second": shiftFile$}
+    DIM m AS MAP = SCENE.COMPARE(files{"first"}, files{"second"})
+    Flag(m, "same", FALSE, "one pixel differs by 10 in green: same is FALSE")
+    Num(m, "differing", 1, "one pixel differs by 10 in green: differing is 1")
+    Num(m, "largest", 10, "one pixel differs by 10 in green: largest is 10")
+    Num(m, "share", 1 / 6, "one pixel of six differs: share is differing divided by the number of pixels (1 / 6)")
+    Flag(m, "sizes_differ", FALSE, "one pixel differs in pictures of the same size: sizes_differ is FALSE")
+    DIM back AS MAP = Cmp(shiftFile$, plainFile$)
+    Check(Agrees(back, FALSE, 1, 1 / 6, 10, FALSE) ANDALSO SizeIs(back, 3, 2), "the same two files in the other order: differing 1, share 1 / 6, largest 10, width 3, height 2")
+ENDSUB
+
+SUB ToleranceEdges()
+    DIM atGap AS MAP = SCENE.COMPARE(plainFile$, shiftFile$, 10)
+    Num(atGap, "differing", 0, "tolerance exactly the distance (literal 10): the pixel is not more than tolerance apart, differing is 0")
+    Flag(atGap, "same", TRUE, "tolerance exactly the distance: same is TRUE")
+
+    DIM below AS MAP = SCENE.COMPARE(plainFile$, shiftFile$, gap - 1)
+    Num(below, "differing", 1, "tolerance one below the distance (an expression, 9): differing is 1")
+    Flag(below, "same", FALSE, "tolerance one below the distance: same is FALSE")
+
+    DIM over AS INTEGER = 11
+    DIM above AS MAP = SCENE.COMPARE(plainFile$, shiftFile$, over)
+    Expect(above, TRUE, 0, 0, 10, FALSE, "tolerance one above the distance (a variable, 11): same TRUE, differing 0, share 0")
+
+    Expect(CmpTol(plainFile$, shiftFile$, 0), FALSE, 1, 1 / 6, 10, FALSE, "tolerance 0 answers what the call without a tolerance answers: differing 1, share 1 / 6")
+    Flag(CmpTol(plainFile$, shiftFile$, 255), "same", TRUE, "tolerance 255 is taken and no pixel differs: same is TRUE")
+
+    DIM fromFunc AS MAP = SCENE.COMPARE(PathOf$("plain.png"), tmpDir$ + "/" + "shift.png", GapOf())
+    Expect(fromFunc, TRUE, 0, 0, 10, FALSE, "tolerance as the answer of a function (10), paths as a function answer and an expression: same TRUE, differing 0")
+
+    DIM steps AS ARRAY = [9, 10, 11]
+    DIM fromCell AS MAP = SCENE.COMPARE(plainFile$, shiftFile$, steps[0])
+    Num(fromCell, "differing", 1, "tolerance from the cell of an array (9): differing is 1")
+
+    DIM opts AS MAP = {"tolerance": 10}
+    DIM fromField AS MAP = SCENE.COMPARE(plainFile$, shiftFile$, opts{"tolerance"})
+    Num(fromField, "differing", 0, "tolerance from the field of a map (10): differing is 0")
+
+    DIM tried AS ARRAY = [0, 9, 10, 11, 255]
+    DIM i AS INTEGER
+    DIM steady AS BOOLEAN = TRUE
+    FOR i = 0 TO LEN(tried) - 1
+        IF NOT NumIs(CmpTol(plainFile$, shiftFile$, CINT(tried[i])), "largest", 10) THEN
+            steady = FALSE
+            PRINT "  largest is not 10 at tolerance "; tried[i]
+        ENDIF
+    NEXT i
+    Check(steady, "largest is 10 whatever the tolerance (0, 9, 10, 11, 255)")
+ENDSUB
+
+SUB AlphaOnly()
+    DIM m AS MAP = Cmp(veilAFile$, veilBFile$)
+    Num(m, "differing", 1, "one pixel differs by 12 in alpha only: differing is 1")
+    Num(m, "largest", 12, "one pixel differs by 12 in alpha only: largest is 12")
+    Num(m, "share", 0.25, "one pixel of four differs in alpha: share is 0.25")
+    Flag(CmpTol(veilAFile$, veilBFile$, 12), "same", TRUE, "alpha 12 apart with tolerance 12: same is TRUE")
+    DIM direct AS DOUBLE = SCENE.COMPARE(veilAFile$, veilBFile$, 11){"differing"}
+    Check(Near(direct, 1), "alpha 12 apart with tolerance 11 (key read straight from the call): differing is 1")
+ENDSUB
+
+SUB SeveralPixels()
+    DIM m AS MAP = Cmp(plainFile$, manyFile$)
+    Num(m, "differing", 3, "three pixels differ, one of them in two parts: differing is 3")
+    Num(m, "share", 0.5, "three pixels of six differ: share is 0.5")
+    Num(m, "largest", 40, "parts 3, 20, 40 and 5 apart: largest is 40")
+    Num(CmpTol(plainFile$, manyFile$, 3), "differing", 2, "tolerance 3 leaves out the pixel 3 apart: differing is 2")
+    Num(CmpTol(plainFile$, manyFile$, 5), "differing", 1, "tolerance 5 leaves out the pixels 3 and 5 apart: differing is 1")
+    Num(CmpTol(plainFile$, manyFile$, 39), "differing", 1, "tolerance 39: the pixel with parts 20 and 40 apart still differs, differing is 1")
+    Expect(CmpTol(plainFile$, manyFile$, 40), TRUE, 0, 0, 40, FALSE, "tolerance 40: no pixel differs, same TRUE, largest stays 40")
+ENDSUB
+
+SUB OpaquePictures()
+    DIM m AS MAP = Cmp(plainFile$, solidFile$)
+    Flag(m, "same", TRUE, "a picture without alpha against the same picture with alpha 255: same is TRUE")
+    Expect(Cmp(solidFile$, plainFile$), TRUE, 0, 0, 0, FALSE, "the picture with alpha 255 against the one without alpha: differing 0, largest 0, sizes_differ FALSE")
+    Expect(Cmp(plainFile$, thinFile$), FALSE, 6, 1, 5, FALSE, "a picture without alpha counts as alpha 255: against alpha 250 all six pixels differ, share 1, largest 5, sizes_differ FALSE")
+    Expect(CmpTol(plainFile$, thinFile$, 5), TRUE, 0, 0, 5, FALSE, "without alpha against alpha 250 with tolerance 5: same TRUE, largest 5")
+ENDSUB
+
+SUB DifferentSizes()
+    DIM m AS MAP = Cmp(plainFile$, wideFile$)
+    Flag(m, "same", FALSE, "3 x 2 against 4 x 2: same is FALSE")
+    Flag(m, "sizes_differ", TRUE, "3 x 2 against 4 x 2: sizes_differ is TRUE")
+    Num(m, "differing", 6, "3 x 2 against 4 x 2: differing is the number of pixels of the first picture (6)")
+    Num(m, "share", 1, "3 x 2 against 4 x 2: share is 1")
+    Num(m, "largest", 255, "3 x 2 against 4 x 2: largest is 255")
+    Check(SizeIs(m, 3, 2), "3 x 2 against 4 x 2: width and height are those of the first picture (3, 2)")
+
+    DIM back AS MAP = Cmp(wideFile$, plainFile$)
+    Check(Agrees(back, FALSE, 8, 1, 255, TRUE) ANDALSO SizeIs(back, 4, 2), "4 x 2 against 3 x 2: differing 8, share 1, largest 255, width 4, height 2")
+
+    DIM turned AS MAP = Cmp(plainFile$, tallFile$)
+    Check(Agrees(turned, FALSE, 6, 1, 255, TRUE) ANDALSO SizeIs(turned, 3, 2), "3 x 2 against 2 x 3 (as many pixels, another size): sizes_differ TRUE, differing 6, share 1, largest 255")
+
+    Expect(CmpTol(plainFile$, wideFile$, 255), FALSE, 6, 1, 255, TRUE, "different sizes with tolerance 255: still same FALSE, sizes_differ TRUE, differing 6, share 1")
+
+    Expect(Cmp(dotDarkFile$, dotRedFile$), FALSE, 1, 1, 255, FALSE, "two pictures of one pixel, red 0 against 255: differing 1, share 1, largest 255, sizes_differ FALSE")
+    Expect(CmpTol(dotDarkFile$, dotRedFile$, 255), TRUE, 0, 0, 255, FALSE, "red 0 against 255 with tolerance 255: same TRUE, differing 0, largest 255")
+ENDSUB
+
+SUB WrongArguments()
+    DIM lost$ AS STRING = tmpDir$ + "/never_written_a.png"
+    RaisesNaming(PairError$(lost$, plainFile$), "never_written_a.png", "a first file that does not exist raises, the message starts with SCENE.COMPARE and names the file")
+    RaisesNaming(PairError$(plainFile$, "scene_compare_no_such_dir/never_written_b.png"), "never_written_b.png", "a second file that does not exist (a literal path) raises, the message starts with SCENE.COMPARE and names the file")
+    RaisesNaming(PairError$(junkFile$, plainFile$), "not_a_picture.png", "a file that is no picture cannot be read: raises, the message starts with SCENE.COMPARE and names the file")
+    Raises(PairError$(42, plainFile$), "a number for a path raises, the message starts with SCENE.COMPARE")
+    Raises(TolError$(plainFile$, shiftFile$, -1), "tolerance -1 raises, the message starts with SCENE.COMPARE")
+    Raises(TolError$(plainFile$, shiftFile$, 256), "tolerance 256 raises, the message starts with SCENE.COMPARE")
+    Raises(TolError$(plainFile$, shiftFile$, 1.5), "tolerance 1.5 (no whole number) raises, the message starts with SCENE.COMPARE")
+    Raises(TolError$(plainFile$, shiftFile$, "3"), "a string for the tolerance raises, the message starts with SCENE.COMPARE")
+ENDSUB
+
+SUB RunAll()
+    TRY
+        KeysAndTypes()
+    CATCH
+        Broke("KeysAndTypes", ERRMSG$)
+    ENDTRY
+    TRY
+        FileWithItself()
+    CATCH
+        Broke("FileWithItself", ERRMSG$)
+    ENDTRY
+    TRY
+        SamePixels()
+    CATCH
+        Broke("SamePixels", ERRMSG$)
+    ENDTRY
+    TRY
+        OnePixel()
+    CATCH
+        Broke("OnePixel", ERRMSG$)
+    ENDTRY
+    TRY
+        ToleranceEdges()
+    CATCH
+        Broke("ToleranceEdges", ERRMSG$)
+    ENDTRY
+    TRY
+        AlphaOnly()
+    CATCH
+        Broke("AlphaOnly", ERRMSG$)
+    ENDTRY
+    TRY
+        SeveralPixels()
+    CATCH
+        Broke("SeveralPixels", ERRMSG$)
+    ENDTRY
+    TRY
+        OpaquePictures()
+    CATCH
+        Broke("OpaquePictures", ERRMSG$)
+    ENDTRY
+    TRY
+        DifferentSizes()
+    CATCH
+        Broke("DifferentSizes", ERRMSG$)
+    ENDTRY
+    TRY
+        WrongArguments()
+    CATCH
+        Broke("WrongArguments", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    tmpDir$ = MKTEMP$("scc")
+    MKDIR tmpDir$
+    TRY
+        WriteFixtures()
+        ready = TRUE
+    CATCH
+        Broke("WriteFixtures", ERRMSG$)
+    ENDTRY
+    IF ready THEN
+        RunAll()
+        TRY
+            topMap = SCENE.COMPARE(plainFile$, manyFile$, 2 + 2)
+            Expect(topMap, FALSE, 2, 2 / 6, 40, FALSE, "a call outside every FUNC with tolerance 2 + 2: differing 2, share 2 / 6, largest 40")
+        CATCH
+            Broke("the call outside every FUNC", ERRMSG$)
+        ENDTRY
+    ENDIF
+    TRY
+        RemoveFiles()
+    CATCH
+        PRINT "the pictures could not be removed: "; ERRMSG$
+    ENDTRY
+    IF FILE.EXISTS(tmpDir$) THEN PRINT "the directory of the pictures is still there"
+ELSE
+    PRINT "SCENE.COMPARE needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

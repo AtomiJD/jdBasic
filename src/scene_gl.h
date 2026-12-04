@@ -26,4 +26,16 @@ void snapshot(int64_t scene_handle, int64_t camera_handle, const std::string& pa
 // Writes eight views of a node and what is below it as one PNG of 4 x 2 cells.
 void sheet(int64_t node_handle, const std::string& path, int cell, View mode, const char* fn);
 
+// How two picture files differ, pixel by pixel.
+struct Compared {
+    int width = 0, height = 0;
+    int64_t differing = 0;
+    double share = 0;
+    int largest = 0;
+    bool sizes_differ = false;
+};
+// A pixel differs when one of its four parts is more than `tolerance` apart.
+// Needs no GL.
+Compared compare_pictures(const std::string& path_a, const std::string& path_b, int tolerance, const char* fn);
+
 }  // namespace scene

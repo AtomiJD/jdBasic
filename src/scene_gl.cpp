@@ -1632,5 +1632,58 @@ void sheet(int64_t node_handle, const std::string& path, int cell, View mode, co
     drop_freed_geometries();
 }
 
+namespace {
+
+// A picture file as RGBA rows; raises with the file's name when it cannot be read.
+SDL_Surface* load_rgba_file(const std::string& path, const char* fn) {
+    SDL_Surface* loaded = IMG_Load(path.c_str());
+    if (!loaded) fail(fn, "cannot read the picture \"" + path + "\": " + SDL_GetError());
+    if (loaded->format == SDL_PIXELFORMAT_RGBA32) return loaded;
+    SDL_Surface* rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(loaded);
+    if (!rgba) fail(fn, "cannot read the picture \"" + path + "\": " + SDL_GetError());
+    return rgba;
+}
+
+}  // namespace
+
+Compared compare_pictures(const std::string& path_a, const std::string& path_b, int tolerance, const char* fn) {
+    SDL_Surface* a = load_rgba_file(path_a, fn);
+    SDL_Surface* b = nullptr;
+    try {
+        b = load_rgba_file(path_b, fn);
+    } catch (...) {
+        SDL_DestroySurface(a);
+        throw;
+    }
+    Compared out;
+    out.width = a->w;
+    out.height = a->h;
+    const int64_t pixels = (int64_t)a->w * (int64_t)a->h;
+    if (a->w != b->w || a->h != b->h) {
+        out.sizes_differ = true;
+        out.differing = pixels;
+        out.largest = 255;
+    } else {
+        for (int y = 0; y < a->h; y++) {
+            const unsigned char* ra = (const unsigned char*)a->pixels + (size_t)y * (size_t)a->pitch;
+            const unsigned char* rb = (const unsigned char*)b->pixels + (size_t)y * (size_t)b->pitch;
+            for (int x = 0; x < a->w; x++) {
+                int far_apart = 0;
+                for (int c = 0; c < 4; c++) {
+                    const int d = std::abs((int)ra[x * 4 + c] - (int)rb[x * 4 + c]);
+                    if (d > far_apart) far_apart = d;
+                }
+                if (far_apart > tolerance) out.differing++;
+                if (far_apart > out.largest) out.largest = far_apart;
+            }
+        }
+    }
+    out.share = pixels > 0 ? (double)out.differing / (double)pixels : (out.sizes_differ ? 1.0 : 0.0);
+    SDL_DestroySurface(a);
+    SDL_DestroySurface(b);
+    return out;
+}
+
 }  // namespace scene
 #endif

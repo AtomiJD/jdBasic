@@ -3243,6 +3243,10 @@ Description: Clears the GL.WINDOW to the scene's "background" and draws every vi
 Syntax: SCENE.SET(handle, property$, value)
 Description: Writes one property of a scene object: "position", "rotation" (Euler degrees), "quaternion", "scale", "lookat", "visible", "name", and the properties of its kind ("fov", "color", "geometry", ...).
 
+[SCENE.COMPARE]
+Syntax: SCENE.COMPARE(path_a$, path_b$, [tolerance]) -> map
+Description: Compares two picture files (PNG, JPG) pixel by pixel; needs no window. Two pixels differ when one of their red, green, blue or alpha parts is more than tolerance apart (0 to 255, default 0). The map has same, width, height, differing, share (0 to 1), largest (0 to 255) and sizes_differ. Pictures of different sizes are not compared: same is FALSE and sizes_differ TRUE.
+
 [SCENE.SHEET]
 Syntax: SCENE.SHEET(node, path$, [cell], [view$])
 Description: Writes a contact sheet of a node and everything below it as one PNG: eight views (front, right, back, left, top, bottom, two three-quarter views), each cell x cell pixels (default 256). view$ picks a debug view: "normals", "uv", "wireframe", "overdraw". Needs no window.
