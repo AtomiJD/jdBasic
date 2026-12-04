@@ -83,8 +83,13 @@ cgltf   (build flag: OPENGL)
 
 The following are not part of the standard core / mcp-native / vibe-game-pack
 bundles. They are compiled in only when jdBasic is built with the matching
-feature flag (LLM, ONNX, SQLITE, FTXUI). Their licenses are listed here for
+feature flag (LLM, ONNX, SQLITE, FTXUI, JOLT). Their licenses are listed here for
 completeness and to cover source builds and any specialised distributions.
+
+Jolt Physics   (build flag: JOLT)
+  License:   MIT License
+  Copyright: (c) 2021 Jorrit Rouwe
+  Upstream:  https://github.com/jrouwe/JoltPhysics (v5.7.0, fetched by tools/get_jolt.sh)
 
 llama.cpp / ggml   (build flag: LLM)
   License:   MIT License
@@ -169,7 +174,7 @@ Apache License 2.0   (applies to: OpenSSL, LLVM [with LLVM-exception])
    LLVM-exception (applies to LLVM only): see https://llvm.org/LICENSE.txt
 
 ---------------------------------------------------------------------------
-MIT License   (applies to: Dear ImGui, llama.cpp/ggml, ONNX Runtime, FTXUI, cgltf)
+MIT License   (applies to: Dear ImGui, llama.cpp/ggml, ONNX Runtime, FTXUI, cgltf, Jolt Physics)
 ---------------------------------------------------------------------------
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

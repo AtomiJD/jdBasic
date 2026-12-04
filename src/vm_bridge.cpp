@@ -82,6 +82,9 @@ extern void register_graphics_builtins(VM& vm);
 #ifdef OPENGL
 extern void register_opengl_builtins(VM& vm);
 extern void register_scene_builtins(VM& vm);
+#ifdef JOLT
+extern void register_physics_builtins(VM& vm);
+#endif
 #endif
 #ifdef IMGUI
 extern void register_gui_builtins(VM& vm);
@@ -161,6 +164,9 @@ static void setup_all_builtins(VM& vm) {
 #ifdef OPENGL
     register_opengl_builtins(vm);
     register_scene_builtins(vm);
+#ifdef JOLT
+    register_physics_builtins(vm);
+#endif
 #endif
 #ifdef IMGUI
     register_gui_builtins(vm);

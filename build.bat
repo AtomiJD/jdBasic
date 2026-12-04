@@ -157,6 +157,17 @@ for %%A in (%*) do (
         set WANT_OPENGL=1
         echo [+] OpenGL 3.3 Core - separate GL.WINDOW context
     )
+    if /I "%%A"=="JOLT" (
+        REM Needs OPENGL for the scene graph, and libs\jolt built by
+        REM tools\get_jolt.sh. The JPH_ defines are those Jolt.lib was built with.
+        set DEFS=!DEFS! /DJOLT /DJPH_CROSS_PLATFORM_DETERMINISTIC /DJPH_OBJECT_LAYER_BITS=16 /DJPH_USE_SSE4_1 /DJPH_USE_SSE4_2
+        set EXTRA_INC=!EXTRA_INC! /Ilibs\jolt
+        set EXTRA_LIBPATH=!EXTRA_LIBPATH! /LIBPATH:libs\jolt\out\Distribution
+        set EXTRA_LIB=!EXTRA_LIB! Jolt.lib
+        set EXTRA_SRC=!EXTRA_SRC! src\scene_physics.cpp
+        set WANT_JOLT=1
+        echo [+] Jolt Physics - PHYSICS.* rigid bodies
+    )
     if /I "%%A"=="FTXUI" (
         REM /D UNICODE/_UNICODE matches the libs\ftxui\build\ftxui.lib ABI;
         REM mismatched runtime would surface as link errors on string types.
@@ -194,6 +205,18 @@ set BDATE=!BDATE: =0!
 set DEFS=!DEFS! /DJDBASIC_BUILD_NUM=\"!BNUM!\" /DJDBASIC_BUILD_DATE=\"!BDATE!\"
 echo [+] RELEASE Build !BNUM! - !BDATE!
 :after_release
+
+REM JOLT moves the nodes of SCENE, which comes with OPENGL.
+if defined WANT_JOLT (
+    if not defined WANT_OPENGL (
+        echo [!] JOLT needs OPENGL - aborting. Pass GFX OPENGL JOLT together.
+        exit /b 1
+    )
+    if not exist libs\jolt\out\Distribution\Jolt.lib (
+        echo [!] libs\jolt\out\Distribution\Jolt.lib is missing - run tools/get_jolt.sh first.
+        exit /b 1
+    )
+)
 
 REM OPENGL requires GFX (SDL_Window + SDL init come from there).
 if defined WANT_OPENGL (

@@ -3209,6 +3209,16 @@ GL.CLOSE()
 * **`SCENE.MODEL(operation$, options) -> geometry`**: Builds a shape and answers it as a new `"geometry"`: `"lathe"` turns a profile around the y axis, `"extrude"` gives a 2D outline with holes a thickness, `"sweep"` moves a cross-section along a path, `"subdivide"` and `"bevel"` round a geometry that is there already, `"voxels"` and `"field"` make a shape from a grid of numbers, `"union"`, `"subtract"` and `"intersect"` put two solids together. See *Modelling* below.
 * **`SCENE.SHEET(node, path$, [cell], [view$])`**: Writes a contact sheet of `node` and everything below it: eight views in one PNG, each `cell` x `cell` pixels (default 256).
 * **`SCENE.TIME([seconds]) -> seconds`**: The scene clock as a DOUBLE. With an argument it sets the clock and answers the new value.
+* **`PHYSICS.WORLD([options]) -> map`**: Reads and, with a map, sets the gravity and the step of the physics world. Needs a build with `JOLT`. See *Physics* below.
+* **`PHYSICS.BODY(node, [options]) -> body`**: Gives a node of a scene a rigid body and answers its handle.
+* **`PHYSICS.STEP([steps]) -> steps`**: Moves the world on, by the scene clock or by a number of steps, and puts every node where its body is.
+* **`PHYSICS.GET(body, property$) -> value`**: Reads a property of a body.
+* **`PHYSICS.SET(body, property$, value)`**: Writes a property of a body.
+* **`PHYSICS.PUSH(body, impulse, [point])`**: Gives a body a push.
+* **`PHYSICS.SYNC(body)`**: Puts a body where its node is now.
+* **`PHYSICS.OF(node) -> body`**: The body of a node, or `0`.
+* **`PHYSICS.FREE(body)`**: Takes a body out of the world.
+* **`PHYSICS.CLEAR()`**: Takes every body out of the world and sets the world back.
 
 Kind and property names are lower case. Angles are degrees, colours are `[r, g, b]` with components `0..255`.
 
@@ -3433,6 +3443,62 @@ DIM holed AS INTEGER = SCENE.MODEL("subtract", {"a": block, "b": drill})
 Outside the picture. A mesh that cannot show in the picture is not drawn: one whose sphere (the `"boundingsphere"` of its geometry, carried to the world) lies wholly outside what the camera sees, to a side or nearer than `"near"` or beyond `"far"`. `SCENE.STATS` counts these in `"culled"`, and they are in neither `"draw_calls"` nor `"triangles"`. The mesh property `"frustumculled"` (`TRUE`) switches the check off for a mesh when `FALSE`.
 
 Time. `SCENE.TIME()` answers seconds. Until it is first written it runs with the real clock, starting at 0 with the program's first call of `SCENE.TIME`. `SCENE.TIME(seconds)` sets it, and from then on it stands still between writes: a program that steps it itself (`SCENE.TIME(SCENE.TIME() + 1 / 60)`) computes the same frames on every run and on every machine. A value that is not a finite number is an error. For random numbers that repeat, use `RNG.NEW(seed)` or `RANDOMSEED`.
+
+Physics. `PHYSICS.*` lets rigid bodies fall, collide and come to rest, and moves the nodes of a scene with them. It is built on Jolt Physics and is there in a build with the flags `OPENGL` and `JOLT`; `OS.FEATURE("JOLT")` tells. Lengths are metres, masses kilograms, times seconds, angles degrees. There is one world. It needs no window.
+
+`PHYSICS.BODY(node, [options])` gives a node (a `"mesh"` or a `"group"`; a scene, a camera and a light are errors) a body and answers the body's handle, a whole number from 1 on that is not given a second time. A node has at most one body. The options:
+
+| option | meaning |
+|---|---|
+| `"shape"` | `"box"` (default), `"sphere"`, `"capsule"` or `"cylinder"`; capsule and cylinder stand along y |
+| `"size"` | box: `[width, height, depth]` |
+| `"radius"` | sphere, capsule, cylinder |
+| `"height"` | cylinder: its height; capsule: its whole height, the two round ends included, at least twice the radius (less is an error) |
+| `"motion"` | `"dynamic"` (default: moved by forces), `"static"` (never moves), `"kinematic"` (moved by the program, pushes dynamic bodies and is not pushed) |
+| `"mass"` | of a dynamic body, above 0; default: its volume times 1000 |
+| `"friction"` | 0 or more, default 0.5; two bodies in contact rub with the square root of the product of theirs |
+| `"bounce"` | 0 to 1, default 0; two bodies in contact bounce with the larger of theirs |
+| `"velocity"` | `[x, y, z]` in metres per second, default `[0, 0, 0]` |
+| `"spin"` | `[x, y, z]`: degrees per second around the world axes, default `[0, 0, 0]` |
+| `"damping"` | 0 to 1, default 0: the share of its velocity and spin a body loses per second |
+| `"gravity"` | how much of the world's gravity the body feels, default 1 |
+
+A size that is not given is taken from the node: the box around the geometry of a mesh, times the scale the mesh has in its world. A box takes that box; a sphere half its longest side as radius; a cylinder and a capsule half the longer of its sides along x and z as radius and its side along y as height (a capsule at least twice the radius). The shape sits where that box is, so a geometry that is not centred on its origin gets its body where it shows. With sizes given the shape is centred on the node's origin. A group, or a mesh without a geometry, needs its sizes given. The scale is taken when the body is made; a later change of the node's scale does not change the body. Sizes, the mass and the numbers of a vector must be finite, sizes above 0. An option the shape does not have (a `"radius"` for a box), an unknown option and a value of the wrong kind are errors, as are a handle that is not a node, a node that has a body and more than 16384 bodies.
+
+The body starts at the place and turned as the node is in its world. From then on a `"dynamic"` body leads its node: every `PHYSICS.STEP` writes `"position"` and `"quaternion"` of the node so that it shows where the body is, also below a parent that is moved or turned (the node's own scale stays). A `"static"` and a `"kinematic"` body follow their node: what the program writes to the node (or to a parent) is taken at the start of the next `PHYSICS.STEP`; a kinematic body moves there during the step and pushes what is in its way, a static body is simply there. `PHYSICS.SYNC(body)` puts a dynamic body where its node is now and keeps its velocity; that is how a dynamic body is set to another place.
+
+`PHYSICS.STEP()` moves the world on to the scene clock. The world has a fixed step (default 1/60 second) and a time of its own that starts at the value of `SCENE.TIME()` at the first `PHYSICS` call; the call makes as many whole steps as fit between the world's time and `SCENE.TIME()`, at most 240 (what is beyond that is dropped: the world's time is set to the scene clock), and answers their number. A scene clock that was set back behind the world's time takes the world's time with it and makes no step. A program that steps the scene clock itself by 1/60 gets one step per call. `PHYSICS.STEP(n)` makes exactly n steps (0 to 100000) and does not look at the clock. The same program gives the same numbers on every run of the same build: nothing in a step depends on the real clock or on the order of threads.
+
+In one step a body that touches nothing gains the gravity times the step as velocity, loses the share its damping takes (its velocity and spin are multiplied by 1 - damping x step), and moves by its new velocity times the step. With the default gravity `[0, -9.81, 0]`, no damping and a step of 1/60, a body let go at rest has after n steps the velocity -9.81 x n / 60 and has fallen 9.81 x n x (n + 1) / 7200. Jolt reckons in single precision, so such numbers hold to about one part in 100000. A body that lies still is put to sleep after about half a second and costs nothing until something touches it; a body that rests on another sinks into it by about 0.02 (never more than 0.025).
+
+`PHYSICS.GET(body, property$)` reads, `PHYSICS.SET(body, property$, value)` writes:
+
+| property | value |
+|---|---|
+| `"position"` | where the node's origin is in the world, `[x, y, z]`; read only (write the node and call `PHYSICS.SYNC`) |
+| `"velocity"`, `"spin"` | as in the options; writing wakes the body |
+| `"mass"`, `"friction"`, `"bounce"`, `"damping"`, `"gravity"` | as in the options; the mass of a static or kinematic body reads 0 and cannot be written, `"damping"` and `"gravity"` of a static body read 0 and cannot be written |
+| `"active"` | `FALSE` while the body sleeps; writing `TRUE` wakes it, `FALSE` puts it to sleep. A static body reads `FALSE` and cannot be written |
+| `"motion"`, `"shape"`, `"node"` | read only |
+
+`PHYSICS.PUSH(body, impulse, [point])` changes the velocity of a dynamic body at once by `impulse` (`[x, y, z]` in kilogram metres per second) divided by its mass. With a `point` in the world the push is given there and turns the body as well. A push wakes a body that sleeps. A push on a static or kinematic body is an error.
+
+`PHYSICS.WORLD()` answers a map: `"gravity"`, `"step"`, `"time"` (the world's time), `"steps"` (made so far), `"bodies"` and `"active"` (bodies that do not sleep). `PHYSICS.WORLD(options)` first sets `"gravity"` (`[x, y, z]`) and `"step"` (1/1000 to 1/10 second) where given; the other keys cannot be written. `PHYSICS.OF(node)` answers the body of a node or `0`; a handle that is not a node is an error. `PHYSICS.FREE(body)` takes a body out of the world; the node stays where it is. A body whose node was freed leaves the world with the next `PHYSICS.STEP` and counts until then. `PHYSICS.CLEAR()` takes all bodies out and sets gravity, step and the count of steps back and the world's time to the scene clock of that moment; body handles keep counting on. A handle that is not a body is an error everywhere.
+
+```basic
+' A box falls on a floor. No window is needed.
+SCENE.TIME(0)
+DIM floor_node AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 10, "height": 1, "depth": 10}), "position": [0, -0.5, 0]})
+DIM crate AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "position": [0, 3, 0]})
+PHYSICS.BODY(floor_node, {"motion": "static"})
+DIM body AS INTEGER = PHYSICS.BODY(crate)
+DIM frame AS INTEGER
+FOR frame = 1 TO 120
+    SCENE.TIME(frame / 60)
+    PHYSICS.STEP()
+NEXT frame
+PRINT SCENE.GET(crate, "position")   ' about [0, 0.48, 0]
+```
 
 Looking inside. Every node has a `"path"`: the names from the top of its tree down to itself, joined with `/`, without the top node itself (the path of a top node is `""`). A node without a name stands in a path as `#` and its handle (`player/#7`). A `"name"` cannot contain `/` and cannot start with `#`.
 
@@ -5919,7 +5985,7 @@ Every documented builtin, linked to the section that describes it.
 
 **O** · [ON](#system--flow-control) · [ONES](#array--matrix-functions) · [OPTION](#system--flow-control) · [OS.ALIVE](#os-functions) · [OS.ARGS](#os-functions) · [OS.EXEC](#os-functions) · [OS.FEATURE](#os-functions) · [OS.GETOS$](#os-functions) · [OS.HOSTNAME$](#os-functions) · [OS.IP$](#os-functions) · [OS.KILL](#os-functions) · [OS.LOAD](#os-functions) · [OS.PID](#os-functions) · [OS.SCREENSHOT](#os-functions) · [OS.SELF$](#os-functions) · [OS.SPAWN](#os-functions) · [OS.WAIT](#os-functions) · [OUTER](#array--matrix-functions) · [OUTPUT.CAPTURE_BEGIN](#output-capture) · [OUTPUT.CAPTURE_END$](#output-capture) · [OUTPUT.CAPTURE_PEEK$](#output-capture)
 
-**P** · [PACK$](#string-functions) · [PACKSIZE](#string-functions) · [PARTICLE.CLEAR](#graphics-and-multimedia-functions) · [PARTICLE.COUNT](#graphics-and-multimedia-functions) · [PARTICLE.DRAW](#graphics-and-multimedia-functions) · [PARTICLE.EMIT](#graphics-and-multimedia-functions) · [PATH.ABS$](#filesystem) · [PATH.BASENAME$](#filesystem) · [PATH.DIRNAME$](#filesystem) · [PATH.EXT$](#filesystem) · [PATH.ISABS](#filesystem) · [PATH.JOIN$](#filesystem) · [PATH.NORMALIZE$](#filesystem) · [PDF.TEXT$](#file-io-functions) · [PLACE](#array--matrix-functions) · [PLOTRAW](#graphics-and-multimedia-functions) · [POP](#array--matrix-functions) · [POW](#matharithmeticround-functions) · [PRETTY](#development--debugging) · [PRINT](#console-io-functions) · [PSET](#graphics-and-multimedia-functions) · [PWD](#filesystem) · [PY.DIR$](#python-integration-build-flag-python) · [PY.EVAL](#python-integration-build-flag-python) · [PY.GET](#python-integration-build-flag-python) · [PY.HELP$](#python-integration-build-flag-python) · [PY.SET](#python-integration-build-flag-python) · [PYTHON$](#python-integration-build-flag-python)
+**P** · [PACK$](#string-functions) · [PACKSIZE](#string-functions) · [PARTICLE.CLEAR](#graphics-and-multimedia-functions) · [PARTICLE.COUNT](#graphics-and-multimedia-functions) · [PARTICLE.DRAW](#graphics-and-multimedia-functions) · [PARTICLE.EMIT](#graphics-and-multimedia-functions) · [PATH.ABS$](#filesystem) · [PATH.BASENAME$](#filesystem) · [PATH.DIRNAME$](#filesystem) · [PATH.EXT$](#filesystem) · [PATH.ISABS](#filesystem) · [PATH.JOIN$](#filesystem) · [PATH.NORMALIZE$](#filesystem) · [PDF.TEXT$](#file-io-functions) · [PHYSICS.BODY](#graphics-and-multimedia-functions) · [PHYSICS.CLEAR](#graphics-and-multimedia-functions) · [PHYSICS.FREE](#graphics-and-multimedia-functions) · [PHYSICS.GET](#graphics-and-multimedia-functions) · [PHYSICS.OF](#graphics-and-multimedia-functions) · [PHYSICS.PUSH](#graphics-and-multimedia-functions) · [PHYSICS.SET](#graphics-and-multimedia-functions) · [PHYSICS.STEP](#graphics-and-multimedia-functions) · [PHYSICS.SYNC](#graphics-and-multimedia-functions) · [PHYSICS.WORLD](#graphics-and-multimedia-functions) · [PLACE](#array--matrix-functions) · [PLOTRAW](#graphics-and-multimedia-functions) · [POP](#array--matrix-functions) · [POW](#matharithmeticround-functions) · [PRETTY](#development--debugging) · [PRINT](#console-io-functions) · [PSET](#graphics-and-multimedia-functions) · [PWD](#filesystem) · [PY.DIR$](#python-integration-build-flag-python) · [PY.EVAL](#python-integration-build-flag-python) · [PY.GET](#python-integration-build-flag-python) · [PY.HELP$](#python-integration-build-flag-python) · [PY.SET](#python-integration-build-flag-python) · [PYTHON$](#python-integration-build-flag-python)
 
 **Q** · [QR](#array--matrix-functions)
 

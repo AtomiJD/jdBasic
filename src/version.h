@@ -53,6 +53,10 @@ inline std::string jdbasic_features() {
     if (!f.empty()) f += ", ";
     f += "GL3.3";
 #endif
+#if defined(OPENGL) && defined(JOLT)
+    if (!f.empty()) f += ", ";
+    f += "Jolt";
+#endif
 #ifdef SOUND_DSP
     if (!f.empty()) f += ", ";
     f += "Sound";

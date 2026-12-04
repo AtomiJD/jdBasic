@@ -3019,6 +3019,46 @@ Description: A constant holding Euler's number, approx. 2.718281828459045. MATH.
 Syntax: MATH.PI
 Description: A constant holding the value of Pi, approx. 3.141592653589793. MATH.PI() reads it too.
 
+[PHYSICS.BODY]
+Syntax: PHYSICS.BODY(node, [options]) -> body
+Description: Gives a mesh or a group of a scene a rigid body and answers its handle. Needs a build with OPENGL and JOLT (OS.FEATURE("JOLT")). Options: shape ("box", "sphere", "capsule", "cylinder"), size, radius, height (default: the box around the node's geometry times its scale), motion ("dynamic", "static", "kinematic"), mass, friction, bounce, velocity, spin, damping, gravity. A dynamic body leads its node, a static or kinematic body follows it. Metres, kilograms, seconds, degrees.
+
+[PHYSICS.CLEAR]
+Syntax: PHYSICS.CLEAR()
+Description: Takes every body out of the physics world and sets gravity, step and the count of steps back; the world's time becomes the scene clock. Body handles keep counting on.
+
+[PHYSICS.FREE]
+Syntax: PHYSICS.FREE(body)
+Description: Takes a body out of the physics world. Its node stays where it is.
+
+[PHYSICS.GET]
+Syntax: PHYSICS.GET(body, property$) -> value
+Description: Reads a property of a body: position, velocity, spin, mass, friction, bounce, damping, gravity, active, motion, shape, node.
+
+[PHYSICS.OF]
+Syntax: PHYSICS.OF(node) -> body
+Description: The body of a node, or 0 when it has none.
+
+[PHYSICS.PUSH]
+Syntax: PHYSICS.PUSH(body, impulse, [point])
+Description: Changes the velocity of a dynamic body at once by impulse / mass ([x, y, z] in kilogram metres per second). With a point in the world the push is given there and turns the body as well.
+
+[PHYSICS.SET]
+Syntax: PHYSICS.SET(body, property$, value)
+Description: Writes a property of a body: velocity, spin, mass, friction, bounce, damping, gravity, active. To move a dynamic body, write its node and call PHYSICS.SYNC.
+
+[PHYSICS.STEP]
+Syntax: PHYSICS.STEP([steps]) -> steps
+Description: Moves the physics world on and puts every node of a dynamic body where its body is. Without an argument it makes as many fixed steps (default 1/60 second) as fit between the world's time and SCENE.TIME(), at most 240; with a number it makes exactly that many. Answers the number of steps made. The same program gives the same numbers on every run.
+
+[PHYSICS.SYNC]
+Syntax: PHYSICS.SYNC(body)
+Description: Puts a body where its node is now and keeps its velocity.
+
+[PHYSICS.WORLD]
+Syntax: PHYSICS.WORLD([options]) -> map
+Description: Answers gravity, step, time, steps, bodies and active of the physics world; with a map it first sets "gravity" ([x, y, z], default [0, -9.81, 0]) and "step" (1/1000 to 1/10 second, default 1/60).
+
 [PLACE]
 Syntax: PLACE(destination_array, source_array, coordinates)
 Description: Places a source array into a destination array at a given location.

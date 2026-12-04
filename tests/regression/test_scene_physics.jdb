@@ -1,0 +1,1091 @@
+' PHYSICS.*: rigid bodies that fall, collide and come to rest and move the
+' nodes of a scene with them. Every case sets the scene clock itself and
+' clears the world first, so nothing depends on the real clock.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM grav AS DOUBLE = 9.81
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' Jolt reckons in single precision: such numbers hold to about one part in 100000.
+FUNC Close(got AS DOUBLE, want AS DOUBLE) AS BOOLEAN
+    RETURN ABS(got - want) <= 0.00005 * ABS(want) + 0.000001
+ENDFUNC
+
+SUB CloseCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF NOT Close(got, want) THEN PRINT "  got: "; got; " want: "; want
+    Check(Close(got, want), label$)
+ENDSUB
+
+SUB AbsCheck(got AS DOUBLE, want AS DOUBLE, slack AS DOUBLE, label$)
+    DIM ok AS BOOLEAN = ABS(got - want) <= slack
+    IF NOT ok THEN PRINT "  got: "; got; " want: "; want; " within "; slack
+    Check(ok, label$)
+ENDSUB
+
+SUB IntCheck(got AS INTEGER, want AS INTEGER, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB TextCheck(got$, want$, label$)
+    IF got$ <> want$ THEN PRINT "  got: "; got$; " want: "; want$
+    Check(got$ = want$, label$)
+ENDSUB
+
+FUNC SameVec(got AS ARRAY, want AS ARRAY, slack AS DOUBLE) AS BOOLEAN
+    IF LEN(got) <> LEN(want) THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM same AS BOOLEAN = TRUE
+    FOR i = 0 TO LEN(got) - 1
+        IF ABS(CDBL(got[i]) - CDBL(want[i])) > slack THEN same = FALSE
+    NEXT i
+    RETURN same
+ENDFUNC
+
+SUB VecCheck(got AS ARRAY, want AS ARRAY, slack AS DOUBLE, label$)
+    DIM ok AS BOOLEAN = SameVec(got, want, slack)
+    IF NOT ok THEN
+        PRINT "  got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' The call raised and its message starts with PHYSICS.<fn>: .
+SUB Raises(msg$, fn$, label$)
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, "PHYSICS." + fn$ + ": ")
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- typed reads ----
+
+FUNC BNum(body AS INTEGER, prop$) AS DOUBLE
+    DIM got AS DOUBLE = CDBL(PHYSICS.GET(body, prop$))
+    RETURN got
+ENDFUNC
+
+FUNC BArr(body AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = PHYSICS.GET(body, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC BText$(body AS INTEGER, prop$) AS STRING
+    DIM got AS STRING = PHYSICS.GET(body, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC BFlag(body AS INTEGER, prop$) AS BOOLEAN
+    DIM got AS BOOLEAN = PHYSICS.GET(body, prop$)
+    RETURN got
+ENDFUNC
+
+' Coordinate k of where the body is.
+FUNC BAt(body AS INTEGER, k AS INTEGER) AS DOUBLE
+    DIM got AS ARRAY = PHYSICS.GET(body, "position")
+    RETURN CDBL(got[k])
+ENDFUNC
+
+FUNC BVel(body AS INTEGER, k AS INTEGER) AS DOUBLE
+    DIM got AS ARRAY = PHYSICS.GET(body, "velocity")
+    RETURN CDBL(got[k])
+ENDFUNC
+
+FUNC NArr(node AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = SCENE.GET(node, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC NAt(node AS INTEGER, k AS INTEGER) AS DOUBLE
+    DIM got AS ARRAY = SCENE.GET(node, "position")
+    RETURN CDBL(got[k])
+ENDFUNC
+
+FUNC WNum(keyName$) AS DOUBLE
+    DIM w AS MAP = PHYSICS.WORLD()
+    DIM v AS DOUBLE = CDBL(w{keyName$})
+    RETURN v
+ENDFUNC
+
+FUNC WArr(keyName$) AS ARRAY
+    DIM w AS MAP = PHYSICS.WORLD()
+    DIM v AS ARRAY = w{keyName$}
+    RETURN v
+ENDFUNC
+
+' ---- the message a call raises, or "(no error)" ----
+
+FUNC BodyError$(node AS INTEGER, opts AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM made AS INTEGER = 0
+    TRY
+        made = PHYSICS.BODY(node, opts)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    IF made > 0 THEN PHYSICS.FREE(made)
+    RETURN msg$
+ENDFUNC
+
+FUNC SetError$(body AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        PHYSICS.SET(body, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC GetError$(body AS INTEGER, prop$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        got = PHYSICS.GET(body, prop$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC WorldError$(opts AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS MAP = {}
+    TRY
+        got = PHYSICS.WORLD(opts)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC StepError$(n AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM made AS INTEGER = 0
+    TRY
+        made = PHYSICS.STEP(n)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC PushError$(body AS INTEGER, impulse AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        PHYSICS.PUSH(body, impulse)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC PushAtError$(body AS INTEGER, impulse AS VARIANT, where AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        PHYSICS.PUSH(body, impulse, where)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SyncError$(body AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        PHYSICS.SYNC(body)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FreeError$(body AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        PHYSICS.FREE(body)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC OfError$(node AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS INTEGER = 0
+    TRY
+        got = PHYSICS.OF(node)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' ---- making things ----
+
+' An empty world with its defaults; the scene clock and the world's time at 0.
+SUB Fresh()
+    SCENE.TIME(0)
+    PHYSICS.CLEAR()
+ENDSUB
+
+FUNC BoxNode(w AS DOUBLE, t AS DOUBLE, d AS DOUBLE, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": w, "height": t, "depth": d}), "position": [x, y, z]})
+ENDFUNC
+
+' A static slab of 200 x 1 x 200 whose top is at y = 0, around x = cx.
+FUNC Ground(cx AS DOUBLE, rub AS DOUBLE, spring AS DOUBLE) AS INTEGER
+    DIM node AS INTEGER = SCENE.CREATE("group", {"position": [cx, -0.5, 0]})
+    RETURN PHYSICS.BODY(node, {"motion": "static", "size": [200, 1, 200], "friction": rub, "bounce": spring})
+ENDFUNC
+
+FUNC FallOf(n AS INTEGER, dt AS DOUBLE, g AS DOUBLE) AS DOUBLE
+    RETURN g * dt * dt * n * (n + 1) / 2
+ENDFUNC
+
+' ---- the world ----
+
+SUB RunWorld()
+    Fresh()
+    DIM w AS MAP = PHYSICS.WORLD()
+    DIM g AS ARRAY = w{"gravity"}
+    VecCheck(g, [0, -9.81, 0], 0.000001, "the default gravity is [0, -9.81, 0]")
+    CloseCheck(CDBL(w{"step"}), 1 / 60, "the world has a fixed step, default 1/60 second")
+    Check(CDBL(w{"time"}) = 0 ANDALSO CINT(w{"steps"}) = 0 ANDALSO CINT(w{"bodies"}) = 0 ANDALSO CINT(w{"active"}) = 0, "PHYSICS.WORLD() answers time, steps, bodies and active: all 0 in a cleared world with the scene clock at 0")
+
+    w = PHYSICS.WORLD({"gravity": [1, -1.62, 2], "step": 0.01})
+    g = w{"gravity"}
+    VecCheck(g, [1, -1.62, 2], 0.000001, "PHYSICS.WORLD(options) first sets gravity: the answer holds the new one")
+    CloseCheck(CDBL(w{"step"}), 0.01, "PHYSICS.WORLD(options) first sets step: the answer holds the new one")
+    VecCheck(WArr("gravity"), [1, -1.62, 2], 0.000001, "the gravity that was set is read again by PHYSICS.WORLD()")
+    w = PHYSICS.WORLD({"step": 0.001})
+    CloseCheck(WNum("step"), 0.001, "a step of 1/1000 second, the shortest, is taken")
+    w = PHYSICS.WORLD({"step": 0.1})
+    CloseCheck(WNum("step"), 0.1, "a step of 1/10 second, the longest, is taken")
+    VecCheck(WArr("gravity"), [1, -1.62, 2], 0.000001, "setting the step alone leaves the gravity")
+
+    Raises(WorldError$({"step": 0.0005}), "WORLD", "a step below 1/1000 is an error")
+    Raises(WorldError$({"step": 0.2}), "WORLD", "a step above 1/10 is an error")
+    Raises(WorldError$({"step": "fast"}), "WORLD", "a step as text is an error")
+    Raises(WorldError$({"gravity": [1, 2]}), "WORLD", "a gravity of two numbers is an error")
+    Raises(WorldError$({"gravity": [0, SQR(-1), 0]}), "WORLD", "a gravity with a number that is not finite is an error")
+    Raises(WorldError$({"time": 5}), "WORLD", "the other keys cannot be written: time")
+    Raises(WorldError$({"bodies": 0}), "WORLD", "the other keys cannot be written: bodies")
+    Raises(WorldError$({"steps": 0}), "WORLD", "the other keys cannot be written: steps")
+
+    PHYSICS.CLEAR()
+    VecCheck(WArr("gravity"), [0, -9.81, 0], 0.000001, "PHYSICS.CLEAR() sets the gravity back")
+    CloseCheck(WNum("step"), 1 / 60, "PHYSICS.CLEAR() sets the step back")
+
+    PHYSICS.STEP(3)
+    SCENE.TIME(7.5)
+    PHYSICS.CLEAR()
+    Check(WNum("time") = 7.5 ANDALSO CINT(WNum("steps")) = 0, "PHYSICS.CLEAR() sets the world's time to the scene clock of that moment and the count of steps to 0")
+    IntCheck(PHYSICS.STEP(), 0, "after PHYSICS.CLEAR() the world's time is the scene clock: PHYSICS.STEP() makes no step")
+    Fresh()
+ENDSUB
+
+' ---- free fall ----
+
+SUB RunFall()
+    DIM node AS INTEGER = 0
+    DIM body AS INTEGER = 0
+    DIM counts AS ARRAY = [1, 10, 60, 120]
+    DIM i AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM done AS INTEGER = 0
+    DIM made AS INTEGER = 0
+
+    Fresh()
+    node = BoxNode(1, 1, 1, 0, 0, 0)
+    body = PHYSICS.BODY(node)
+    FOR i = 0 TO 3
+        n = CINT(counts[i])
+        made = PHYSICS.STEP(n - done)
+        done = n
+        CloseCheck(BVel(body, 1), 0 - grav * n / 60, "a body let go at rest has after n steps the velocity -9.81 x n / 60 (n = " + STR$(n) + ")")
+        CloseCheck(BAt(body, 1), 0 - grav * n * (n + 1) / 7200, "a body let go at rest has after n steps fallen 9.81 x n x (n + 1) / 7200 (n = " + STR$(n) + ")")
+    NEXT i
+    IntCheck(made, 60, "PHYSICS.STEP(n) makes exactly n steps and answers their number")
+    VecCheck(NArr(node, "position"), BArr(body, "position"), 0.000001, "every PHYSICS.STEP writes the position of the node so that it shows where the body is")
+    Check(BAt(body, 0) = 0 ANDALSO BAt(body, 2) = 0 ANDALSO BVel(body, 0) = 0 ANDALSO BVel(body, 2) = 0, "gravity along y leaves x and z of place and velocity at 0")
+    IntCheck(CINT(WNum("steps")), 120, "the world counts the steps made so far: 120")
+    AbsCheck(WNum("time"), 2, 0.000001, "the world's time has moved on by the 120 steps of 1/60")
+    Check(CINT(WNum("bodies")) = 1 ANDALSO CINT(WNum("active")) = 1, "the world holds one body, and it does not sleep while it falls")
+
+    ' another step
+    Fresh()
+    PHYSICS.WORLD({"step": 0.01})
+    node = BoxNode(1, 1, 1, 0, 0, 0)
+    body = PHYSICS.BODY(node)
+    PHYSICS.STEP(50)
+    CloseCheck(BVel(body, 1), 0 - grav * 50 * 0.01, "with a step of 1/100 the velocity after 50 steps is the gravity times 0.5")
+    CloseCheck(BAt(body, 1), 0 - FallOf(50, 0.01, grav), "with a step of 1/100 the body moves by its new velocity times the step in each: 9.81 x 0.0001 x 50 x 51 / 2")
+
+    ' another gravity
+    Fresh()
+    PHYSICS.WORLD({"gravity": [2, -1.62, 0]})
+    node = BoxNode(1, 1, 1, 0, 0, 0)
+    body = PHYSICS.BODY(node)
+    PHYSICS.STEP(30)
+    Check(Close(BVel(body, 0), 1) ANDALSO Close(BVel(body, 1), -0.81) ANDALSO BVel(body, 2) = 0, "with the gravity [2, -1.62, 0] the velocity after 30 steps is [1, -0.81, 0]")
+    Check(Close(BAt(body, 0), FallOf(30, 1 / 60, 2)) ANDALSO Close(BAt(body, 1), 0 - FallOf(30, 1 / 60, 1.62)), "with the gravity [2, -1.62, 0] the body has moved 2 x 930 / 7200 along x and fallen 1.62 x 930 / 7200")
+
+    ' how much of the gravity a body feels
+    Fresh()
+    DIM halfBody AS INTEGER = PHYSICS.BODY(BoxNode(1, 1, 1, 0, 0, 0), {"gravity": 0.5})
+    DIM noneBody AS INTEGER = PHYSICS.BODY(BoxNode(1, 1, 1, 10, 0, 0), {"gravity": 0})
+    DIM upBody AS INTEGER = PHYSICS.BODY(BoxNode(1, 1, 1, 20, 0, 0), {"gravity": -1})
+    PHYSICS.STEP(60)
+    Check(Close(BVel(halfBody, 1), 0 - grav / 2) ANDALSO Close(BAt(halfBody, 1), 0 - FallOf(60, 1 / 60, grav / 2)), "a body with gravity 0.5 feels half of the world's gravity: half the velocity, half the fall")
+    Check(BVel(noneBody, 1) = 0 ANDALSO BAt(noneBody, 1) = 0, "a body with gravity 0 stays where it is")
+    Check(Close(BVel(upBody, 1), grav) ANDALSO Close(BAt(upBody, 1), FallOf(60, 1 / 60, grav)), "a body with gravity -1 rises as fast as others fall")
+
+    ' velocity, spin and damping
+    Fresh()
+    DIM flyNode AS INTEGER = BoxNode(1, 1, 1, 0, 0, 0)
+    DIM fly AS INTEGER = PHYSICS.BODY(flyNode, {"gravity": 0, "velocity": [1, 2, 3]})
+    DIM turnNode AS INTEGER = BoxNode(1, 1, 1, 10, 0, 0)
+    DIM turner AS INTEGER = PHYSICS.BODY(turnNode, {"gravity": 0, "spin": [0, 45, 0]})
+    DIM slow AS INTEGER = PHYSICS.BODY(BoxNode(1, 1, 1, 20, 0, 0), {"gravity": 0, "velocity": [6, 0, 0], "spin": [0, 90, 0], "damping": 0.5})
+    PHYSICS.STEP(60)
+    VecCheck(BArr(fly, "position"), [1, 2, 3], 0.0001, "a body with the velocity [1, 2, 3] and no gravity is at [1, 2, 3] after 60 steps of 1/60")
+    VecCheck(BArr(fly, "velocity"), [1, 2, 3], 0.000001, "with no damping and no gravity the velocity stays as it was given")
+    VecCheck(NArr(turnNode, "rotation"), [0, 45, 0], 0.5, "a spin of 45 degrees per second around y has turned the node by 45 degrees after 60 steps: the step writes its quaternion")
+    VecCheck(BArr(turner, "spin"), [0, 45, 0], 0.001, "with no damping the spin stays as it was given, in degrees per second")
+    DIM keeps AS DOUBLE = (1 - 0.5 / 60) ^ 60
+    CloseCheck(BVel(slow, 0), 6 * keeps, "damping multiplies the velocity by 1 - damping x step in each step: with 0.5 the velocity 6 is 6 x (1 - 0.5 / 60) to the 60th after 60 steps")
+    DIM spinLeft AS DOUBLE = CDBL(BArr(slow, "spin")[1])
+    CloseCheck(spinLeft, 90 * keeps, "damping multiplies the spin by 1 - damping x step in each step: 90 x (1 - 0.5 / 60) to the 60th after 60 steps")
+    Check(BAt(slow, 0) - 20 > 3 ANDALSO BAt(slow, 0) - 20 < 6, "a damped body gets less far than its first velocity would carry it, and further than half of that")
+
+    Fresh()
+    DIM dragged AS INTEGER = PHYSICS.BODY(BoxNode(1, 1, 1, 0, 0, 0), {"damping": 0.5})
+    PHYSICS.STEP(1)
+    DIM oneStep AS DOUBLE = (0 - grav / 60) * (1 - 0.5 / 60)
+    CloseCheck(BVel(dragged, 1), oneStep, "in one step a body gains the gravity times the step, then loses the share its damping takes: -9.81 / 60 x (1 - 0.5 / 60)")
+    CloseCheck(BAt(dragged, 1), oneStep / 60, "and moves by its new velocity times the step")
+ENDSUB
+
+' ---- PHYSICS.STEP() and the scene clock ----
+
+SUB RunClock()
+    DIM body AS INTEGER = 0
+    DIM frame AS INTEGER
+    DIM made AS INTEGER = 0
+    DIM singles AS INTEGER = 0
+    DIM total AS INTEGER = 0
+    DIM clock AS DOUBLE = 0
+
+    Fresh()
+    body = PHYSICS.BODY(BoxNode(1, 1, 1, 0, 0, 0))
+    made = PHYSICS.STEP()
+    IntCheck(made, 0, "PHYSICS.STEP() makes no step while the scene clock stands where the world's time is")
+    FOR frame = 1 TO 10
+        SCENE.TIME(frame / 60)
+        made = PHYSICS.STEP()
+        total = total + made
+        IF made = 1 THEN singles = singles + 1
+    NEXT frame
+    Check(singles = 10 ANDALSO total = 10, "a program that steps the scene clock itself by 1/60 gets one step per call: ten calls, ten steps")
+    CloseCheck(BVel(body, 1), 0 - grav * 10 / 60, "after ten steps by the clock the body has the velocity of ten steps")
+    made = PHYSICS.STEP()
+    IntCheck(made, 0, "a second PHYSICS.STEP() without moving the clock makes no step")
+    AbsCheck(WNum("time"), 10 / 60, 0.000001, "the world's time has followed the scene clock to 10/60")
+
+    clock = 10 / 60 + 0.504
+    SCENE.TIME(clock)
+    made = PHYSICS.STEP()
+    IntCheck(made, 30, "the call makes as many whole steps as fit between the world's time and the scene clock: 30 for 0.504 second")
+    AbsCheck(WNum("time"), 40 / 60, 0.000001, "the world's time moves by whole steps only: 40/60 after 40 steps")
+    IntCheck(CINT(WNum("steps")), 40, "the world has made 40 steps so far")
+    made = PHYSICS.STEP()
+    IntCheck(made, 0, "what is left of the jump is less than a step: the next call makes none")
+
+    clock = clock + 10
+    SCENE.TIME(clock)
+    made = PHYSICS.STEP()
+    IntCheck(made, 240, "a call makes at most 240 steps, also when 600 would fit")
+    AbsCheck(WNum("time"), clock, 0.000001, "what is beyond 240 steps is dropped: the world's time is set to the scene clock")
+    IntCheck(CINT(WNum("steps")), 280, "the dropped steps are not counted: 280 so far")
+    CloseCheck(BVel(body, 1), 0 - grav * 280 / 60, "the body has fallen for 280 steps, not for the time that was dropped")
+    made = PHYSICS.STEP()
+    IntCheck(made, 0, "after the drop the world's time is the scene clock: the next call makes no step")
+
+    ' PHYSICS.STEP(n) does not look at the clock
+    made = PHYSICS.STEP(0)
+    Check(made = 0 ANDALSO CINT(WNum("steps")) = 280, "PHYSICS.STEP(0) makes no step")
+    made = PHYSICS.STEP(5)
+    Check(made = 5 ANDALSO CINT(WNum("steps")) = 285, "PHYSICS.STEP(5) makes exactly 5 steps though the clock has not moved")
+    CloseCheck(BVel(body, 1), 0 - grav * 285 / 60, "the five steps moved the body on")
+
+    ' the scene clock set back
+    SCENE.TIME(1)
+    made = PHYSICS.STEP()
+    IntCheck(made, 0, "a scene clock set back behind the world's time makes no step")
+    AbsCheck(WNum("time"), 1, 0.000001, "a scene clock set back takes the world's time with it")
+    SCENE.TIME(1 + 2 / 60 + 0.004)
+    made = PHYSICS.STEP()
+    IntCheck(made, 2, "from the clock that was set back the world steps on: two steps for a little more than 2/60")
+    Raises(StepError$(-1), "STEP", "PHYSICS.STEP(-1) is an error: 0 to 100000")
+    Raises(StepError$(100001), "STEP", "PHYSICS.STEP(100001) is an error: 0 to 100000")
+ENDSUB
+
+' ---- a box comes to rest on a floor ----
+
+SUB RunRest()
+    DIM frame AS INTEGER
+    Fresh()
+    DIM floorNode AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 10, "height": 1, "depth": 10}), "position": [0, -0.5, 0]})
+    DIM crate AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "position": [0, 3, 0]})
+    DIM floorBody AS INTEGER = PHYSICS.BODY(floorNode, {"motion": "static"})
+    DIM body AS INTEGER = PHYSICS.BODY(crate)
+    Check(BFlag(body, "active"), "a dynamic body that is let go does not sleep: active reads TRUE")
+    FOR frame = 1 TO 120
+        SCENE.TIME(frame / 60)
+        PHYSICS.STEP()
+    NEXT frame
+    IF NOT (NAt(crate, 1) >= 0.475 ANDALSO NAt(crate, 1) <= 0.5) THEN PRINT "  got: "; NAt(crate, 1)
+    Check(NAt(crate, 1) >= 0.475 ANDALSO NAt(crate, 1) <= 0.5, "the box of the example lies on the floor after 120 frames: its node at about [0, 0.48, 0], sunk in by about 0.02 and never more than 0.025")
+    Check(ABS(NAt(crate, 0)) < 0.0001 ANDALSO ABS(NAt(crate, 2)) < 0.0001, "a box that falls straight onto a floor keeps its x and z")
+    VecCheck(BArr(body, "position"), NArr(crate, "position"), 0.000001, "the position of the body is where the node's origin is in the world")
+    Check(ABS(BVel(body, 0)) < 0.01 ANDALSO ABS(BVel(body, 1)) < 0.01 ANDALSO ABS(BVel(body, 2)) < 0.01, "the box has come to rest: its velocity is near 0")
+    VecCheck(NArr(floorNode, "position"), [0, -0.5, 0], 0, "a static body never moves: the node of the floor is where it was")
+    PHYSICS.STEP(60)
+    Check(NOT BFlag(body, "active"), "a body that lies still is put to sleep after about half a second: active reads FALSE a second later")
+    IntCheck(CINT(WNum("active")), 0, "the world counts no body that does not sleep")
+    IntCheck(CINT(WNum("bodies")), 2, "the world holds the two bodies")
+    Check(NOT BFlag(floorBody, "active"), "a static body reads active FALSE")
+    Check(BNum(floorBody, "mass") = 0, "the mass of a static body reads 0")
+    CloseCheck(BNum(body, "mass"), 1000, "the default mass of a dynamic body is its volume times 1000: a unit box has 1000")
+
+    PHYSICS.SET(body, "active", TRUE)
+    Check(BFlag(body, "active"), "writing active TRUE wakes the body")
+    PHYSICS.SET(body, "active", FALSE)
+    Check(NOT BFlag(body, "active"), "writing active FALSE puts the body to sleep")
+    PHYSICS.SET(body, "velocity", [0, 0, 0])
+    Check(BFlag(body, "active"), "writing the velocity wakes the body")
+    PHYSICS.SET(body, "active", FALSE)
+    PHYSICS.SET(body, "spin", [0, 0, 0])
+    Check(BFlag(body, "active"), "writing the spin wakes the body")
+ENDSUB
+
+' ---- sizes from the node and sizes that are given ----
+
+SUB RunShapes()
+    Fresh()
+    DIM ground AS INTEGER = Ground(40, 0.5, 0)
+    DIM nodes AS ARRAY = []
+    DIM rests AS ARRAY = []
+    DIM labels AS ARRAY = []
+    DIM node AS INTEGER = 0
+    DIM body AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM ballVol AS DOUBLE = 0
+
+    ' a box: the box around the geometry times the scale of the mesh
+    node = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 1, "height": 2, "depth": 1}), "position": [0, 0.55, 0], "scale": [1, 0.5, 1]})
+    body = PHYSICS.BODY(node)
+    TextCheck(BText$(body, "shape"), "box", "the shape is a box when none is given")
+    CloseCheck(BNum(body, "mass"), 1000, "a box takes the box around the geometry times the scale: 1 x 2 x 1 scaled by [1, 0.5, 1] has the mass of 1 x 1 x 1")
+    nodes = APPEND(nodes, node)
+    rests = APPEND(rests, 0.5)
+    labels = APPEND(labels, "a box of 1 x 2 x 1 scaled by 0.5 along y rests with its middle 0.5 above the floor")
+
+    ' a sphere: half the longest side as radius
+    node = BoxNode(3, 1, 1, 6, 1.55, 0)
+    body = PHYSICS.BODY(node, {"shape": "sphere"})
+    ballVol = 4 / 3 * MATH.PI * 1.5 * 1.5 * 1.5
+    CloseCheck(BNum(body, "mass"), ballVol * 1000, "a sphere takes half its longest side as radius: 1.5 for a box of 3 x 1 x 1")
+    nodes = APPEND(nodes, node)
+    rests = APPEND(rests, 1.5)
+    labels = APPEND(labels, "a sphere from a box of 3 x 1 x 1 rests with its middle 1.5 above the floor")
+
+    ' a cylinder: half the longer of x and z as radius, y as height
+    node = BoxNode(2, 3, 1, 12, 1.55, 0)
+    body = PHYSICS.BODY(node, {"shape": "cylinder"})
+    CloseCheck(BNum(body, "mass"), MATH.PI * 1 * 1 * 3 * 1000, "a cylinder takes half the longer of its sides along x and z as radius and its side along y as height: radius 1, height 3")
+    nodes = APPEND(nodes, node)
+    rests = APPEND(rests, 1.5)
+    labels = APPEND(labels, "a cylinder from a box of 2 x 3 x 1 stands along y and rests with its middle 1.5 above the floor")
+
+    ' a capsule: the same, its whole height the side along y
+    node = BoxNode(1, 4, 1, 18, 2.05, 0)
+    body = PHYSICS.BODY(node, {"shape": "capsule"})
+    CloseCheck(BNum(body, "mass"), (MATH.PI * 0.25 * 3 + 4 / 3 * MATH.PI * 0.125) * 1000, "a capsule takes radius 0.5 and the whole height 4 from a box of 1 x 4 x 1: a cylinder of 3 and two round ends")
+    nodes = APPEND(nodes, node)
+    rests = APPEND(rests, 2)
+    labels = APPEND(labels, "a capsule from a box of 1 x 4 x 1 rests with its middle 2 above the floor")
+
+    node = BoxNode(2, 1, 2, 24, 1.05, 0)
+    body = PHYSICS.BODY(node, {"shape": "capsule"})
+    CloseCheck(BNum(body, "mass"), 4 / 3 * MATH.PI * 1000, "a capsule is at least twice the radius high: a box of 2 x 1 x 2 gives radius 1 and height 2, a ball")
+    nodes = APPEND(nodes, node)
+    rests = APPEND(rests, 1)
+    labels = APPEND(labels, "a capsule from a box of 2 x 1 x 2 rests with its middle 1 above the floor, not 0.5")
+
+    ' a geometry that is not centred on its origin
+    node = SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("extrude", {"shape": [0, 0, 1, 0, 1, 1, 0, 1], "depth": 1}), "position": [30, 0.05, 0]})
+    body = PHYSICS.BODY(node)
+    CloseCheck(BNum(body, "mass"), 1000, "a geometry from (0, 0, 0) to (1, 1, 1) gives a unit box")
+    VecCheck(BArr(body, "position"), [30, 0.05, 0], 0.000001, "the position of a body is where the node's origin is, also when the shape sits beside it")
+    nodes = APPEND(nodes, node)
+    rests = APPEND(rests, 0)
+    labels = APPEND(labels, "the shape sits where the box around the geometry is: a geometry that starts at its origin rests with the origin on the floor")
+
+    ' sizes that are given: the shape is centred on the node's origin
+    node = BoxNode(1, 1, 1, 36, 1.55, 0)
+    body = PHYSICS.BODY(node, {"size": [1, 3, 1]})
+    CloseCheck(BNum(body, "mass"), 3000, "a box with the size [1, 3, 1] given has the mass 3000, whatever its geometry")
+    nodes = APPEND(nodes, node)
+    rests = APPEND(rests, 1.5)
+    labels = APPEND(labels, "a box with the size [1, 3, 1] given rests with its middle 1.5 above the floor")
+
+    node = BoxNode(1, 1, 1, 42, 0.3, 0)
+    body = PHYSICS.BODY(node, {"shape": "sphere", "radius": 0.25})
+    TextCheck(BText$(body, "shape"), "sphere", "the shape reads sphere")
+    CloseCheck(BNum(body, "mass"), 4 / 3 * MATH.PI * 0.015625 * 1000, "a sphere with the radius 0.25 given has the mass of that ball")
+    nodes = APPEND(nodes, node)
+    rests = APPEND(rests, 0.25)
+    labels = APPEND(labels, "a sphere with the radius 0.25 given rests with its middle 0.25 above the floor")
+
+    node = BoxNode(1, 1, 1, 48, 1.05, 0)
+    body = PHYSICS.BODY(node, {"shape": "cylinder", "radius": 0.5, "height": 2})
+    TextCheck(BText$(body, "shape"), "cylinder", "the shape reads cylinder")
+    CloseCheck(BNum(body, "mass"), MATH.PI * 0.25 * 2 * 1000, "a cylinder with radius 0.5 and height 2 given has the mass of that cylinder")
+    nodes = APPEND(nodes, node)
+    rests = APPEND(rests, 1)
+    labels = APPEND(labels, "a cylinder with the height 2 given rests with its middle 1 above the floor")
+
+    node = BoxNode(1, 1, 1, 54, 0.55, 0)
+    body = PHYSICS.BODY(node, {"shape": "capsule", "radius": 0.25, "height": 1})
+    TextCheck(BText$(body, "shape"), "capsule", "the shape reads capsule")
+    CloseCheck(BNum(body, "mass"), (MATH.PI * 0.0625 * 0.5 + 4 / 3 * MATH.PI * 0.015625) * 1000, "the height of a capsule is its whole height, the two round ends included: radius 0.25 and height 1")
+    nodes = APPEND(nodes, node)
+    rests = APPEND(rests, 0.5)
+    labels = APPEND(labels, "a capsule with the whole height 1 given rests with its middle 0.5 above the floor")
+
+    ' a group with sizes
+    node = SCENE.CREATE("group", {"position": [60, 0.55, 0]})
+    body = PHYSICS.BODY(node, {"size": [2, 1, 2]})
+    CloseCheck(BNum(body, "mass"), 4000, "a group with the size [2, 1, 2] given gets a box of that size")
+    nodes = APPEND(nodes, node)
+    rests = APPEND(rests, 0.5)
+    labels = APPEND(labels, "a group with a box of 2 x 1 x 2 rests with its origin 0.5 above the floor")
+
+    ' the scale is taken when the body is made
+    DIM grown AS INTEGER = BoxNode(1, 1, 1, 66, 0.55, 0)
+    body = PHYSICS.BODY(grown)
+    SCENE.SET(grown, "scale", [3, 3, 3])
+    nodes = APPEND(nodes, grown)
+    rests = APPEND(rests, 0.5)
+    labels = APPEND(labels, "a later change of the node's scale does not change the body: a unit box scaled by 3 afterwards still rests 0.5 above the floor")
+
+    PHYSICS.STEP(120)
+    FOR i = 0 TO LEN(nodes) - 1
+        AbsCheck(NAt(CINT(nodes[i]), 1), CDBL(rests[i]), 0.025, labels[i])
+    NEXT i
+    CloseCheck(BNum(body, "mass"), 1000, "a later change of the node's scale does not change the mass of the body")
+    VecCheck(NArr(grown, "scale"), [3, 3, 3], 0, "the node's own scale stays when the step writes its place")
+
+    Raises(BodyError$(SCENE.CREATE("group"), {}), "BODY", "a group needs its sizes given: without them an error")
+    Raises(BodyError$(SCENE.CREATE("mesh"), {"shape": "sphere"}), "BODY", "a mesh without a geometry needs its sizes given: without them an error")
+ENDSUB
+
+' ---- a dynamic body below a parent, a static and a kinematic body ----
+
+SUB RunNodes()
+    Fresh()
+    DIM cart AS INTEGER = SCENE.CREATE("group", {"position": [5, 0, 0], "rotation": [0, 90, 0]})
+    DIM rider AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "position": [1, 2, 0], "scale": [2, 2, 2]})
+    SCENE.ADD(cart, rider)
+    DIM body AS INTEGER = PHYSICS.BODY(rider)
+    VecCheck(BArr(body, "position"), [5, 2, -1], 0.00001, "the body starts at the place the node has in its world: [1, 2, 0] below a parent at [5, 0, 0] turned by 90 about y is [5, 2, -1]")
+    CloseCheck(BNum(body, "mass"), 8000, "the size is taken times the scale the mesh has in its world: a unit box scaled by 2 has the mass 8000")
+    PHYSICS.STEP(30)
+    DIM fell AS DOUBLE = FallOf(30, 1 / 60, grav)
+    VecCheck(BArr(body, "position"), [5, 2 - fell, -1], 0.0001, "below a turned parent the body falls along the world's y")
+    VecCheck(NArr(rider, "position"), [1, 2 - fell, 0], 0.0001, "the step writes the node so that it shows where the body is, below a parent that is moved and turned: its own position is [1, 2 - fall, 0]")
+    VecCheck(NArr(rider, "scale"), [2, 2, 2], 0, "the node's own scale stays")
+    SCENE.SET(cart, "position", [0, 0, 0])
+    PHYSICS.STEP(1)
+    fell = FallOf(31, 1 / 60, grav)
+    VecCheck(NArr(rider, "position"), [1, 2 - fell, 5], 0.0001, "a dynamic body leads its node: after the parent is moved away the node is written back to where the body is in the world")
+
+    ' a static body follows its node
+    Fresh()
+    DIM slabNode AS INTEGER = SCENE.CREATE("group", {"position": [0, -0.5, 0]})
+    DIM slab AS INTEGER = PHYSICS.BODY(slabNode, {"motion": "static", "size": [10, 1, 10]})
+    SCENE.SET(slabNode, "position", [0, 1.5, 0])
+    DIM crate AS INTEGER = BoxNode(1, 1, 1, 0, 2.6, 0)
+    DIM crateBody AS INTEGER = PHYSICS.BODY(crate)
+    PHYSICS.STEP(120)
+    VecCheck(BArr(slab, "position"), [0, 1.5, 0], 0.000001, "a static body follows its node: what the program writes to the node is taken with the next step")
+    AbsCheck(NAt(crate, 1), 2.5, 0.025, "a static body is simply there: a box comes to rest on the floor where it was moved to")
+    TextCheck(BText$(slab, "motion"), "static", "the motion reads static")
+
+    ' a kinematic body pushes a dynamic one and is not pushed
+    Fresh()
+    PHYSICS.WORLD({"gravity": [0, 0, 0]})
+    DIM ramNode AS INTEGER = BoxNode(1, 1, 1, -1.5, 0, 0)
+    DIM ram AS INTEGER = PHYSICS.BODY(ramNode, {"motion": "kinematic"})
+    DIM pawnNode AS INTEGER = BoxNode(1, 1, 1, 0, 0, 0)
+    DIM pawn AS INTEGER = PHYSICS.BODY(pawnNode)
+    DIM i AS INTEGER
+    FOR i = 1 TO 60
+        SCENE.SET(ramNode, "position", [-1.5 + 0.02 * i, 0, 0])
+        PHYSICS.STEP(1)
+    NEXT i
+    VecCheck(BArr(ram, "position"), [-0.3, 0, 0], 0.0001, "a kinematic body follows its node and is not pushed: it is where the program put it")
+    IF NOT (NAt(pawnNode, 0) > 0.15) THEN PRINT "  x of the pushed box: "; NAt(pawnNode, 0)
+    Check(NAt(pawnNode, 0) > 0.15, "a kinematic body pushes what is in its way: the box that stood at 0 was moved beyond 0.15")
+    Check(ABS(NAt(pawnNode, 1)) < 0.05 ANDALSO ABS(NAt(pawnNode, 2)) < 0.05, "the box is pushed along x, the way the kinematic body moves")
+    Check(BNum(ram, "mass") = 0 ANDALSO BText$(ram, "motion") = "kinematic", "the mass of a kinematic body reads 0 and its motion kinematic")
+ENDSUB
+
+' ---- bounce and friction ----
+
+' How far ball body comes back up after its lowest place, within n steps.
+FUNC ReboundOf(bodies AS ARRAY, n AS INTEGER) AS ARRAY
+    DIM howMany AS INTEGER = LEN(bodies)
+    DIM lowest AS ARRAY = RESHAPE([1000.5], [howMany])
+    DIM highest AS ARRAY = RESHAPE([1000.5], [howMany])
+    DIM i AS INTEGER
+    DIM k AS INTEGER
+    DIM y AS DOUBLE
+    ' The lowest place is where the body first moves upward; from there on
+    ' only the highest place is followed.
+    FOR i = 1 TO n
+        PHYSICS.STEP(1)
+        FOR k = 0 TO howMany - 1
+            y = BAt(CINT(bodies[k]), 1)
+            IF CDBL(lowest[k]) > 1000 THEN
+                IF BVel(CINT(bodies[k]), 1) > 0.01 THEN
+                    lowest[k] = y
+                    highest[k] = y
+                ENDIF
+            ELSE
+                IF y > CDBL(highest[k]) THEN highest[k] = y
+            ENDIF
+        NEXT k
+    NEXT i
+    DIM out AS ARRAY = RESHAPE([0.5], [howMany])
+    FOR k = 0 TO howMany - 1
+        out[k] = CDBL(highest[k]) - CDBL(lowest[k])
+    NEXT k
+    RETURN out
+ENDFUNC
+
+SUB RunContact()
+    Fresh()
+    DIM dull AS INTEGER = Ground(0, 0.5, 0)
+    DIM lively AS INTEGER = Ground(1000, 0.5, 0.8)
+    DIM balls AS ARRAY = []
+    balls = APPEND(balls, PHYSICS.BODY(BoxNode(1, 1, 1, 0, 2.25, 0), {"shape": "sphere", "radius": 0.25, "bounce": 0.8}))
+    balls = APPEND(balls, PHYSICS.BODY(BoxNode(1, 1, 1, 5, 2.25, 0), {"shape": "sphere", "radius": 0.25, "bounce": 0}))
+    balls = APPEND(balls, PHYSICS.BODY(BoxNode(1, 1, 1, 1000, 2.25, 0), {"shape": "sphere", "radius": 0.25, "bounce": 0}))
+    DIM back AS ARRAY = ReboundOf(balls, 100)
+    IF NOT (CDBL(back[0]) > 0.5) THEN PRINT "  came back up by: "; back[0]
+    Check(CDBL(back[0]) > 0.5, "a ball with bounce 0.8 that falls 2 metres onto a floor with bounce 0 comes back up clearly, by more than 0.5")
+    IF NOT (CDBL(back[1]) < 0.05) THEN PRINT "  came back up by: "; back[1]
+    Check(CDBL(back[1]) < 0.05, "a ball with bounce 0 on a floor with bounce 0 does not come back up")
+    IF NOT (CDBL(back[2]) > 0.5) THEN PRINT "  came back up by: "; back[2]
+    Check(CDBL(back[2]) > 0.5, "two bodies in contact bounce with the larger of theirs: a ball with 0 on a floor with 0.8 comes back up")
+
+    ' friction on a floor tilted by 20 degrees: it holds where it is above tan(20) = 0.364
+    Fresh()
+    DIM tilt AS DOUBLE = RADIANS(20)
+    DIM upX AS DOUBLE = 0 - SIN(tilt)
+    DIM upY AS DOUBLE = COS(tilt)
+    DIM roughNode AS INTEGER = SCENE.CREATE("group", {"position": [0, 0, 0], "rotation": [0, 0, 20]})
+    DIM rough AS INTEGER = PHYSICS.BODY(roughNode, {"motion": "static", "size": [30, 1, 30], "friction": 1})
+    DIM slickNode AS INTEGER = SCENE.CREATE("group", {"position": [1000, 0, 0], "rotation": [0, 0, 20]})
+    DIM slick AS INTEGER = PHYSICS.BODY(slickNode, {"motion": "static", "size": [30, 1, 30], "friction": 0.04})
+    DIM icy AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "position": [upX, upY, -6], "rotation": [0, 0, 20]})
+    DIM sticky AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "position": [upX, upY, 0], "rotation": [0, 0, 20]})
+    DIM quarter AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "position": [upX, upY, 6], "rotation": [0, 0, 20]})
+    DIM onSlick AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "position": [1000 + upX, upY, 0], "rotation": [0, 0, 20]})
+    PHYSICS.BODY(icy, {"friction": 0})
+    PHYSICS.BODY(sticky, {"friction": 1})
+    PHYSICS.BODY(quarter, {"friction": 0.25})
+    PHYSICS.BODY(onSlick, {"friction": 1})
+    PHYSICS.STEP(90)
+    IF NOT (upX - NAt(icy, 0) > 0.5) THEN PRINT "  moved down the slope along x by: "; upX - NAt(icy, 0)
+    Check(upX - NAt(icy, 0) > 0.5, "a box with friction 0 slides down a floor tilted by 20 degrees")
+    IF NOT (ABS(NAt(sticky, 0) - upX) < 0.05) THEN PRINT "  moved along x by: "; NAt(sticky, 0) - upX
+    Check(ABS(NAt(sticky, 0) - upX) < 0.05 ANDALSO ABS(NAt(sticky, 2)) < 0.05, "a box with friction 1 on a floor with friction 1 stays on the tilted floor")
+    IF NOT (ABS(NAt(quarter, 0) - upX) < 0.05) THEN PRINT "  moved along x by: "; NAt(quarter, 0) - upX
+    Check(ABS(NAt(quarter, 0) - upX) < 0.05, "two bodies rub with the square root of the product of theirs: 0.25 on 1 is 0.5 and holds on 20 degrees")
+    IF NOT (1000 + upX - NAt(onSlick, 0) > 0.5) THEN PRINT "  moved down the slope along x by: "; 1000 + upX - NAt(onSlick, 0)
+    Check(1000 + upX - NAt(onSlick, 0) > 0.5, "two bodies rub with the square root of the product of theirs: 1 on 0.04 is 0.2 and slides on 20 degrees")
+ENDSUB
+
+' ---- PHYSICS.PUSH and PHYSICS.SYNC ----
+
+SUB RunPush()
+    Fresh()
+    PHYSICS.WORLD({"gravity": [0, 0, 0]})
+    DIM light AS INTEGER = PHYSICS.BODY(BoxNode(1, 1, 1, 0, 0, 0), {"mass": 2})
+    DIM heavy AS INTEGER = PHYSICS.BODY(BoxNode(1, 1, 1, 10, 0, 0))
+    DIM spun AS INTEGER = PHYSICS.BODY(BoxNode(1, 1, 1, 20, 0, 0), {"mass": 2})
+    DIM wall AS INTEGER = PHYSICS.BODY(BoxNode(1, 1, 1, 30, 0, 0), {"motion": "static"})
+    DIM lift AS INTEGER = PHYSICS.BODY(BoxNode(1, 1, 1, 40, 0, 0), {"motion": "kinematic"})
+    CloseCheck(BNum(light, "mass"), 2, "a mass that is given is read again")
+    PHYSICS.PUSH(light, [4, 0, -2])
+    VecCheck(BArr(light, "velocity"), [2, 0, -1], 0.00001, "a push changes the velocity at once by the impulse divided by the mass: [4, 0, -2] on 2 kilograms")
+    VecCheck(BArr(light, "spin"), [0, 0, 0], 0.00001, "a push without a point does not turn the body")
+    PHYSICS.PUSH(light, [0, 6, 0])
+    VecCheck(BArr(light, "velocity"), [2, 3, -1], 0.00001, "a second push adds to the velocity")
+    PHYSICS.PUSH(heavy, [500, 0, 0])
+    VecCheck(BArr(heavy, "velocity"), [0.5, 0, 0], 0.00001, "a push of 500 on the default mass of a unit box, 1000, gives 0.5")
+    PHYSICS.PUSH(spun, [0, 0, 4], [20.5, 0, 0])
+    VecCheck(BArr(spun, "velocity"), [0, 0, 2], 0.00001, "with a point the velocity changes by the impulse divided by the mass as well")
+    DIM turn AS ARRAY = BArr(spun, "spin")
+    IF NOT (CDBL(turn[1]) < -1 ANDALSO ABS(CDBL(turn[0])) < 0.01 ANDALSO ABS(CDBL(turn[2])) < 0.01) THEN PRINT "  spin: "; turn
+    Check(CDBL(turn[1]) < -1 ANDALSO ABS(CDBL(turn[0])) < 0.01 ANDALSO ABS(CDBL(turn[2])) < 0.01, "with a point in the world the push turns the body as well: toward +z at the +x side turns it backward around y")
+    AbsCheck(CDBL(turn[1]), 0 - DEGREES(6), 3.5, "a unit box of 2 kilograms pushed by 4 half a metre from its middle spins with 6 radians per second, 343.8 degrees")
+    PHYSICS.STEP(60)
+    VecCheck(BArr(light, "position"), [2, 3, -1], 0.0001, "after a second without gravity the pushed body has moved by its velocity")
+
+    PHYSICS.SET(heavy, "active", FALSE)
+    DIM slept AS BOOLEAN = NOT BFlag(heavy, "active")
+    PHYSICS.PUSH(heavy, [1000, 0, 0])
+    Check(slept ANDALSO BFlag(heavy, "active"), "a push wakes a body that sleeps")
+
+    Raises(PushError$(wall, [1, 0, 0]), "PUSH", "a push on a static body is an error")
+    Raises(PushError$(lift, [1, 0, 0]), "PUSH", "a push on a kinematic body is an error")
+    Raises(PushError$(light, [1, 0]), "PUSH", "an impulse of two numbers is an error")
+    Raises(PushError$(light, [1, SQR(-1), 0]), "PUSH", "an impulse with a number that is not finite is an error")
+    Raises(PushError$(light, "hard"), "PUSH", "an impulse as text is an error")
+    Raises(PushAtError$(light, [1, 0, 0], [0, 0]), "PUSH", "a point of two numbers is an error")
+    Raises(PushError$(999999, [1, 0, 0]), "PUSH", "a push on a handle that is not a body is an error")
+
+    ' PHYSICS.SYNC
+    Fresh()
+    DIM node AS INTEGER = BoxNode(1, 1, 1, 0, 0, 0)
+    DIM body AS INTEGER = PHYSICS.BODY(node)
+    PHYSICS.STEP(30)
+    SCENE.SET(node, "position", [7, 8, 9])
+    PHYSICS.SYNC(body)
+    VecCheck(BArr(body, "position"), [7, 8, 9], 0.00001, "PHYSICS.SYNC puts a dynamic body where its node is now")
+    CloseCheck(BVel(body, 1), 0 - grav * 30 / 60, "PHYSICS.SYNC keeps the velocity of the body")
+    PHYSICS.STEP(1)
+    VecCheck(NArr(node, "position"), [7, 8 - grav * 31 / 3600, 9], 0.0001, "after PHYSICS.SYNC the body goes on from the new place with its velocity")
+    SCENE.SET(node, "position", [50, 50, 50])
+    PHYSICS.STEP(1)
+    AbsCheck(NAt(node, 0), 7, 0.0001, "without PHYSICS.SYNC a dynamic body leads its node: the next step writes the node back to where the body is")
+    Raises(SyncError$(999999), "SYNC", "PHYSICS.SYNC of a handle that is not a body is an error")
+ENDSUB
+
+' ---- properties ----
+
+SUB RunProps()
+    Fresh()
+    DIM node AS INTEGER = BoxNode(1, 1, 1, 1, 2, 3)
+    DIM body AS INTEGER = PHYSICS.BODY(node, {"gravity": 0})
+    DIM fixed AS INTEGER = PHYSICS.BODY(BoxNode(1, 1, 1, 10, 0, 0), {"motion": "static"})
+
+    TextCheck(BText$(body, "motion"), "dynamic", "the motion is dynamic when none is given")
+    IntCheck(CINT(BNum(body, "node")), node, "node reads the handle of the node the body belongs to")
+    VecCheck(BArr(body, "position"), [1, 2, 3], 0.000001, "position reads where the node's origin is in the world")
+    Check(BNum(body, "friction") = 0.5 ANDALSO BNum(body, "bounce") = 0 ANDALSO BNum(body, "damping") = 0, "the defaults: friction 0.5, bounce 0, damping 0")
+    VecCheck(BArr(body, "velocity"), [0, 0, 0], 0, "the default velocity is [0, 0, 0]")
+    VecCheck(BArr(body, "spin"), [0, 0, 0], 0, "the default spin is [0, 0, 0]")
+    Check(BNum(body, "gravity") = 0, "a gravity that is given is read again")
+    DIM usual AS INTEGER = PHYSICS.BODY(BoxNode(1, 1, 1, 30, 0, 0))
+    Check(BNum(usual, "gravity") = 1, "the default of gravity is 1")
+    Check(BNum(fixed, "gravity") = 0 ANDALSO BNum(fixed, "damping") = 0, "damping and gravity of a static body read 0")
+    Raises(SetError$(fixed, "gravity", 1), "SET", "the gravity of a static body cannot be written")
+    Raises(SetError$(fixed, "damping", 0.5), "SET", "the damping of a static body cannot be written")
+    Raises(SetError$(fixed, "active", TRUE), "SET", "active of a static body cannot be written")
+
+    PHYSICS.SET(body, "velocity", [1, -2, 3])
+    VecCheck(BArr(body, "velocity"), [1, -2, 3], 0.00001, "velocity is written and read again")
+    PHYSICS.SET(body, "spin", [10, 20, 30])
+    VecCheck(BArr(body, "spin"), [10, 20, 30], 0.001, "spin is written and read again, in degrees per second")
+    PHYSICS.SET(body, "mass", 12.5)
+    CloseCheck(BNum(body, "mass"), 12.5, "mass is written and read again")
+    PHYSICS.SET(body, "friction", 0.75)
+    CloseCheck(BNum(body, "friction"), 0.75, "friction is written and read again")
+    PHYSICS.SET(body, "friction", 3)
+    CloseCheck(BNum(body, "friction"), 3, "friction may be above 1: 0 or more")
+    PHYSICS.SET(body, "bounce", 1)
+    CloseCheck(BNum(body, "bounce"), 1, "bounce 1, the most, is written and read again")
+    PHYSICS.SET(body, "damping", 0.25)
+    CloseCheck(BNum(body, "damping"), 0.25, "damping is written and read again")
+    PHYSICS.SET(body, "gravity", -2)
+    CloseCheck(BNum(body, "gravity"), -2, "gravity is written and read again")
+    PHYSICS.SET(body, "velocity", [0, 0, 0])
+    PHYSICS.SET(body, "mass", 4)
+    PHYSICS.PUSH(body, [4, 0, 0])
+    VecCheck(BArr(body, "velocity"), [1, 0, 0], 0.00001, "a mass that was written is the mass a push is divided by")
+
+    Raises(SetError$(body, "position", [0, 0, 0]), "SET", "position is read only: writing it is an error")
+    Raises(SetError$(body, "motion", "static"), "SET", "motion is read only: writing it is an error")
+    Raises(SetError$(body, "shape", "sphere"), "SET", "shape is read only: writing it is an error")
+    Raises(SetError$(body, "node", node), "SET", "node is read only: writing it is an error")
+    Raises(SetError$(fixed, "mass", 5), "SET", "the mass of a static body cannot be written")
+    Raises(SetError$(body, "colour", 1), "SET", "writing a property a body does not have is an error")
+    Raises(GetError$(body, "colour"), "GET", "reading a property a body does not have is an error")
+    Raises(SetError$(body, "mass", 0), "SET", "a mass of 0 is an error: above 0")
+    Raises(SetError$(body, "mass", -1), "SET", "a mass below 0 is an error: above 0")
+    Raises(SetError$(body, "friction", -0.1), "SET", "a friction below 0 is an error: 0 or more")
+    Raises(SetError$(body, "bounce", 1.5), "SET", "a bounce above 1 is an error: 0 to 1")
+    Raises(SetError$(body, "bounce", -0.1), "SET", "a bounce below 0 is an error: 0 to 1")
+    Raises(SetError$(body, "damping", 2), "SET", "a damping above 1 is an error: 0 to 1")
+    Raises(SetError$(body, "velocity", [1, 2]), "SET", "a velocity of two numbers is an error")
+    Raises(SetError$(body, "velocity", [1, SQR(-1), 0]), "SET", "a velocity with a number that is not finite is an error")
+    Raises(SetError$(body, "spin", "fast"), "SET", "a spin as text is an error")
+    Raises(SetError$(body, "friction", "rough"), "SET", "a friction as text is an error")
+    Raises(SetError$(999999, "friction", 1), "SET", "PHYSICS.SET on a handle that is not a body is an error")
+    Raises(GetError$(999999, "mass"), "GET", "PHYSICS.GET on a handle that is not a body is an error")
+    Raises(GetError$(0, "mass"), "GET", "PHYSICS.GET on the handle 0 is an error")
+
+    ' the options of PHYSICS.BODY
+    DIM plain AS INTEGER = BoxNode(1, 1, 1, 20, 0, 0)
+    DIM huge AS DOUBLE = 1e308
+    DIM endless AS DOUBLE = huge * 10
+    Raises(BodyError$(plain, {"radius": 1}), "BODY", "an option the shape does not have is an error: a radius for a box")
+    Raises(BodyError$(plain, {"shape": "sphere", "size": [1, 1, 1]}), "BODY", "an option the shape does not have is an error: a size for a sphere")
+    Raises(BodyError$(plain, {"shape": "sphere", "radius": 1, "height": 2}), "BODY", "an option the shape does not have is an error: a height for a sphere")
+    Raises(BodyError$(plain, {"colour": 1}), "BODY", "an unknown option is an error")
+    Raises(BodyError$(plain, {"shape": "cone"}), "BODY", "a shape that is none of the four is an error")
+    Raises(BodyError$(plain, {"motion": "ghost"}), "BODY", "a motion that is none of the three is an error")
+    Raises(BodyError$(plain, {"shape": 3}), "BODY", "a shape as a number is a value of the wrong kind")
+    Raises(BodyError$(plain, {"mass": 0}), "BODY", "a mass of 0 is an error: above 0")
+    Raises(BodyError$(plain, {"mass": endless}), "BODY", "a mass that is not finite is an error")
+    Raises(BodyError$(plain, {"size": [1, 0, 1]}), "BODY", "a size with a 0 is an error: sizes above 0")
+    Raises(BodyError$(plain, {"size": [1, 1]}), "BODY", "a size of two numbers is an error")
+    Raises(BodyError$(plain, {"size": [1, SQR(-1), 1]}), "BODY", "a size that is not finite is an error")
+    Raises(BodyError$(plain, {"shape": "sphere", "radius": -1}), "BODY", "a radius below 0 is an error: sizes above 0")
+    Raises(BodyError$(plain, {"shape": "cylinder", "radius": 1, "height": 0}), "BODY", "a height of 0 is an error: sizes above 0")
+    Raises(BodyError$(plain, {"shape": "capsule", "radius": 1, "height": 1.5}), "BODY", "a capsule with a height below twice its radius is an error")
+    Raises(BodyError$(SCENE.CREATE("scene"), {"size": [1, 1, 1]}), "BODY", "a scene given to PHYSICS.BODY is an error")
+    Raises(BodyError$(SCENE.CREATE("perspective"), {"size": [1, 1, 1]}), "BODY", "a camera given to PHYSICS.BODY is an error")
+    Raises(BodyError$(SCENE.CREATE("point"), {"size": [1, 1, 1]}), "BODY", "a light given to PHYSICS.BODY is an error")
+    Raises(BodyError$(plain, {"friction": -1}), "BODY", "a friction below 0 is an error: 0 or more")
+    Raises(BodyError$(plain, {"bounce": 2}), "BODY", "a bounce above 1 is an error: 0 to 1")
+    Raises(BodyError$(plain, {"damping": -0.5}), "BODY", "a damping below 0 is an error: 0 to 1")
+    Raises(BodyError$(plain, {"velocity": [1, 2]}), "BODY", "a velocity of two numbers is an error")
+    Raises(BodyError$(plain, {"spin": [0, endless, 0]}), "BODY", "a spin with a number that is not finite is an error")
+    Raises(BodyError$(plain, {"velocity": "fast"}), "BODY", "a velocity as text is a value of the wrong kind")
+    Raises(BodyError$(SCENE.CREATE("box"), {}), "BODY", "a geometry is a handle that is not a node: an error")
+    Raises(BodyError$(999999, {}), "BODY", "a handle that is nothing is not a node: an error")
+    Raises(BodyError$(node, {}), "BODY", "a node has at most one body: a second one is an error")
+    IntCheck(PHYSICS.OF(plain), 0, "the calls that failed left the node without a body")
+ENDSUB
+
+' ---- PHYSICS.OF, PHYSICS.FREE, a freed node, PHYSICS.CLEAR ----
+
+SUB RunLife()
+    Fresh()
+    DIM nodeA AS INTEGER = BoxNode(1, 1, 1, 0, 0, 0)
+    DIM nodeB AS INTEGER = BoxNode(1, 1, 1, 10, 0, 0)
+    DIM bare AS INTEGER = BoxNode(1, 1, 1, 20, 0, 0)
+    DIM bodyA AS INTEGER = PHYSICS.BODY(nodeA)
+    DIM bodyB AS INTEGER = PHYSICS.BODY(nodeB)
+    Check(bodyA >= 1 ANDALSO bodyB > bodyA, "a body's handle is a whole number from 1 on, and the next body gets a larger one")
+    Check(PHYSICS.OF(nodeA) = bodyA ANDALSO PHYSICS.OF(nodeB) = bodyB, "PHYSICS.OF answers the body of a node")
+    IntCheck(PHYSICS.OF(bare), 0, "PHYSICS.OF answers 0 for a node without a body")
+    Raises(OfError$(999999), "OF", "PHYSICS.OF with a handle that is nothing is an error")
+    Raises(OfError$(SCENE.CREATE("box")), "OF", "PHYSICS.OF with a geometry, a handle that is not a node, is an error")
+
+    PHYSICS.STEP(10)
+    DIM placeA AS ARRAY = NArr(nodeA, "position")
+    PHYSICS.FREE(bodyA)
+    IntCheck(CINT(WNum("bodies")), 1, "PHYSICS.FREE takes a body out of the world: one is left")
+    IntCheck(PHYSICS.OF(nodeA), 0, "a node whose body was freed has none")
+    PHYSICS.STEP(10)
+    VecCheck(NArr(nodeA, "position"), placeA, 0, "the node of a freed body stays where it is while the world goes on")
+    Raises(GetError$(bodyA, "mass"), "GET", "the handle of a freed body is an error for PHYSICS.GET")
+    Raises(FreeError$(bodyA), "FREE", "the handle of a freed body is an error for PHYSICS.FREE")
+    Raises(SyncError$(bodyA), "SYNC", "the handle of a freed body is an error for PHYSICS.SYNC")
+    DIM bodyC AS INTEGER = PHYSICS.BODY(nodeA)
+    Check(bodyC > bodyB, "a handle is not given a second time: the new body of the same node gets a larger one")
+
+    ' a node that is freed
+    SCENE.FREE(nodeB)
+    IntCheck(CINT(WNum("bodies")), 2, "a body whose node was freed counts in bodies until the next PHYSICS.STEP")
+    PHYSICS.STEP(1)
+    IntCheck(CINT(WNum("bodies")), 1, "a body whose node was freed leaves the world with the next step")
+    Raises(GetError$(bodyB, "mass"), "GET", "the handle of a body whose node was freed is an error after the next step")
+
+    ' PHYSICS.CLEAR
+    PHYSICS.WORLD({"gravity": [0, -1, 0], "step": 0.01})
+    placeA = NArr(nodeA, "position")
+    PHYSICS.CLEAR()
+    Check(CINT(WNum("bodies")) = 0 ANDALSO CINT(WNum("steps")) = 0 ANDALSO WNum("time") = 0, "PHYSICS.CLEAR takes all bodies out and sets the time and the count of steps back")
+    VecCheck(WArr("gravity"), [0, -9.81, 0], 0.000001, "PHYSICS.CLEAR sets the gravity back to its default")
+    Raises(GetError$(bodyC, "mass"), "GET", "the handle of a body is an error after PHYSICS.CLEAR")
+    IntCheck(PHYSICS.OF(nodeA), 0, "after PHYSICS.CLEAR a node has no body")
+    VecCheck(NArr(nodeA, "position"), placeA, 0, "PHYSICS.CLEAR leaves the nodes where they are")
+    DIM bodyD AS INTEGER = PHYSICS.BODY(nodeA)
+    Check(bodyD > bodyC, "body handles keep counting on after PHYSICS.CLEAR")
+ENDSUB
+
+' ---- the same program gives the same numbers ----
+
+' Five unit boxes on a floor, one above the other; their places after 180 steps.
+FUNC StackRun() AS ARRAY
+    Fresh()
+    DIM ground AS INTEGER = Ground(0, 0.5, 0)
+    DIM nodes AS ARRAY = []
+    DIM i AS INTEGER
+    DIM node AS INTEGER
+    FOR i = 0 TO 4
+        node = BoxNode(1, 1, 1, 0.01 * i, 0.55 + 1.05 * i, 0)
+        PHYSICS.BODY(node)
+        nodes = APPEND(nodes, node)
+    NEXT i
+    PHYSICS.STEP(180)
+    DIM out AS ARRAY = []
+    DIM spot AS ARRAY = []
+    FOR i = 0 TO 4
+        spot = NArr(CINT(nodes[i]), "position")
+        out = APPEND(out, CDBL(spot[0]))
+        out = APPEND(out, CDBL(spot[1]))
+        out = APPEND(out, CDBL(spot[2]))
+    NEXT i
+    RETURN out
+ENDFUNC
+
+SUB RunSame()
+    DIM first AS ARRAY = StackRun()
+    DIM again AS ARRAY = StackRun()
+    DIM i AS INTEGER
+    DIM same AS BOOLEAN = LEN(first) = 15 ANDALSO LEN(again) = 15
+    DIM stands AS BOOLEAN = same
+    IF same THEN
+        FOR i = 0 TO 14
+            IF CDBL(first[i]) <> CDBL(again[i]) THEN same = FALSE
+        NEXT i
+        FOR i = 0 TO 4
+            IF ABS(CDBL(first[3 * i + 1]) - (0.5 + i)) > 0.1 THEN stands = FALSE
+        NEXT i
+    ENDIF
+    IF NOT same THEN
+        PRINT "  first: "; first
+        PRINT "  second: "; again
+    ENDIF
+    Check(same, "the same program gives the same numbers: a stack of five boxes built twice has every coordinate exactly equal after 180 steps")
+    IF NOT stands THEN PRINT "  places: "; first
+    Check(stands, "the five boxes rest one on the other: their middles near 0.5, 1.5, 2.5, 3.5 and 4.5")
+ENDSUB
+
+' ---- more than 16384 bodies ----
+
+SUB RunMany()
+    Fresh()
+    DIM nodes AS ARRAY = RESHAPE([0], [16385])
+    DIM i AS INTEGER
+    DIM node AS INTEGER
+    DIM msg$ AS STRING = "(no error)"
+    FOR i = 0 TO 16383
+        node = SCENE.CREATE("group", {"position": [3 * (i MOD 128), 0, 3 * INT(i / 128)]})
+        nodes[i] = node
+        PHYSICS.BODY(node, {"motion": "static", "size": [1, 1, 1]})
+    NEXT i
+    IntCheck(CINT(WNum("bodies")), 16384, "the world holds 16384 bodies")
+    node = SCENE.CREATE("group")
+    nodes[16384] = node
+    Raises(BodyError$(node, {"motion": "static", "size": [1, 1, 1]}), "BODY", "more than 16384 bodies are an error")
+    PHYSICS.CLEAR()
+    IntCheck(CINT(WNum("bodies")), 0, "PHYSICS.CLEAR takes all 16384 bodies out")
+    FOR i = 0 TO 16384
+        SCENE.FREE(CINT(nodes[i]))
+    NEXT i
+ENDSUB
+
+SUB RunAll()
+    TRY
+        RunWorld()
+    CATCH
+        Broke("The part on the world", ERRMSG$)
+    ENDTRY
+    TRY
+        RunFall()
+    CATCH
+        Broke("The part on free fall", ERRMSG$)
+    ENDTRY
+    TRY
+        RunClock()
+    CATCH
+        Broke("The part on the scene clock", ERRMSG$)
+    ENDTRY
+    TRY
+        RunRest()
+    CATCH
+        Broke("The part on a box at rest", ERRMSG$)
+    ENDTRY
+    TRY
+        RunShapes()
+    CATCH
+        Broke("The part on shapes and sizes", ERRMSG$)
+    ENDTRY
+    TRY
+        RunNodes()
+    CATCH
+        Broke("The part on parents, static and kinematic bodies", ERRMSG$)
+    ENDTRY
+    TRY
+        RunContact()
+    CATCH
+        Broke("The part on bounce and friction", ERRMSG$)
+    ENDTRY
+    TRY
+        RunPush()
+    CATCH
+        Broke("The part on PUSH and SYNC", ERRMSG$)
+    ENDTRY
+    TRY
+        RunProps()
+    CATCH
+        Broke("The part on properties", ERRMSG$)
+    ENDTRY
+    TRY
+        RunLife()
+    CATCH
+        Broke("The part on OF, FREE and CLEAR", ERRMSG$)
+    ENDTRY
+    TRY
+        RunSame()
+    CATCH
+        Broke("The part on equal runs", ERRMSG$)
+    ENDTRY
+    TRY
+        RunMany()
+    CATCH
+        Broke("The part on the limit of bodies", ERRMSG$)
+    ENDTRY
+    TRY
+        PHYSICS.CLEAR()
+    CATCH
+        PRINT "the world could not be cleared: "; ERRMSG$
+    ENDTRY
+ENDSUB
+
+IF OS.FEATURE("JOLT") THEN
+    RunAll()
+ELSE
+    PRINT "PHYSICS.* needs the JOLT build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
