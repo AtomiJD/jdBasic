@@ -1,0 +1,31 @@
+OPTION STRICT
+OPTION EXPLICIT
+DIM n AS INTEGER = 20000
+DIM parts AS ARRAY = []
+DIM i AS INTEGER
+FOR i = 0 TO n - 1
+    parts = APPEND(parts, "{" + CHR$(34) + "id" + CHR$(34) + ":" + STR$(i) + "," + CHR$(34) + "v" + CHR$(34) + ":" + STR$(i * 0.5) + "," + CHR$(34) + "tags" + CHR$(34) + ":[1,2,3]}")
+NEXT i
+DIM rows AS ARRAY = JSON.PARSE("[" + JOIN(parts, ",") + "]")
+DIM t0 AS DOUBLE = TICK()
+DIM acc AS DOUBLE = 0
+DIM r AS INTEGER
+
+FOR r = 1 TO 20
+    FOR i = 0 TO n - 1
+        acc = acc + rows[i]{"v"} + rows[i]{"id"} + LEN(rows[i]{"tags"})
+    NEXT i
+NEXT r
+PRINT "nested-read ms "; TICK() - t0; " acc "; acc
+t0 = TICK()
+DIM grid AS ARRAY = []
+FOR i = 0 TO n - 1
+    grid = APPEND(grid, [i, i * 2, i * 3])
+NEXT i
+acc = 0
+FOR r = 1 TO 20
+    FOR i = 0 TO n - 1
+        acc = acc + grid[i][1]
+    NEXT i
+NEXT r
+PRINT "array-of-array ms "; TICK() - t0; " acc "; acc

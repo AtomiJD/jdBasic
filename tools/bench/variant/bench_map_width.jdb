@@ -1,0 +1,45 @@
+' Reading one key of a map with 3, 20 and 100 keys, 1,000,000 times:
+' a map JSON.PARSE made (held by the VM) against one built in the program.
+OPTION STRICT
+OPTION EXPLICIT
+
+FUNC JsonMap$(width AS INTEGER) AS STRING
+    DIM parts AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO width - 1
+        parts = APPEND(parts, CHR$(34) + "k" + STR$(k) + CHR$(34) + ":" + STR$(k))
+    NEXT k
+    RETURN "{" + JOIN(parts, ",") + "}"
+ENDFUNC
+
+FUNC NativeMap(width AS INTEGER) AS MAP
+    DIM m AS MAP = {}
+    DIM k AS INTEGER
+    FOR k = 0 TO width - 1
+        m{"k" + STR$(k)} = k
+    NEXT k
+    RETURN m
+ENDFUNC
+
+SUB Measure(width AS INTEGER)
+    DIM key$ = "k" + STR$(width - 1)
+    DIM jm AS MAP = JSON.PARSE(JsonMap$(width))
+    DIM nm AS MAP = NativeMap(width)
+    DIM i AS INTEGER
+    DIM acc AS DOUBLE = 0
+    DIM t0 AS DOUBLE = TICK()
+    FOR i = 1 TO 1000000
+        acc = acc + jm{key$}
+    NEXT i
+    DIM tj AS DOUBLE = TICK() - t0
+    t0 = TICK()
+    FOR i = 1 TO 1000000
+        acc = acc + nm{key$}
+    NEXT i
+    DIM tn AS DOUBLE = TICK() - t0
+    PRINT "width "; width; ": json map ms "; tj; ", native map ms "; tn; " (acc "; acc; ")"
+ENDSUB
+
+Measure(3)
+Measure(20)
+Measure(100)
