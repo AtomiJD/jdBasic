@@ -18,6 +18,7 @@ DIM gCfg AS MAP = JSON.PARSE(TXTREADER$(gCfgPath$))
 DIM gApp$ = CfgText$("app", "shopme")
 DIM gAdmin$ = CfgText$("admin", "")
 DIM gTpl$ = PATH.JOIN$(gAppDir$, "shopme_tpl")
+DIM gStatic$ = PATH.JOIN$(gAppDir$, "shopme_static")
 DIM gSecure AS BOOLEAN = CfgFlag("secure")
 DIM gLists AS ARRAY = ListsOfConfig()
 
@@ -361,6 +362,30 @@ FUNC HandleLoginPage(request AS MAP) AS VARIANT
     RETURN JDWEB.LOGIN_PAGE$(gCfg)
 ENDFUNC
 
+' The home-screen files, open without a sign-in: a phone reads them before
+' it has the cookie.
+FUNC StaticReply(file$, content_type$) AS VARIANT
+    DIM full$ = PATH.JOIN$(gStatic$, file$)
+    IF NOT FILE.EXISTS(full$) THEN RETURN JDWEB.NOT_FOUND$(gCfg)
+    RETURN JDWEB.REPLY(BINREADER$(full$), 200, content_type$)
+ENDFUNC
+
+FUNC HandleManifest(request AS MAP) AS VARIANT
+    RETURN StaticReply("manifest.json", "application/manifest+json")
+ENDFUNC
+
+FUNC HandleIcon180(request AS MAP) AS VARIANT
+    RETURN StaticReply("icon-180.png", "image/png")
+ENDFUNC
+
+FUNC HandleIcon192(request AS MAP) AS VARIANT
+    RETURN StaticReply("icon-192.png", "image/png")
+ENDFUNC
+
+FUNC HandleIcon512(request AS MAP) AS VARIANT
+    RETURN StaticReply("icon-512.png", "image/png")
+ENDFUNC
+
 FUNC Handle404(request AS MAP) AS VARIANT
     RETURN JDWEB.NOT_FOUND$(gCfg)
 ENDFUNC
@@ -371,6 +396,11 @@ HTTP.SERVER.ON_GET "/", HANDLEROOT@
 HTTP.SERVER.ON_GET "/names", HANDLEKNOWNPAGE@
 HTTP.SERVER.ON_GET "/users", HANDLEUSERSPAGE@
 HTTP.SERVER.ON_GET "/login", HANDLELOGINPAGE@
+HTTP.SERVER.ON_GET "/manifest.json", HANDLEMANIFEST@
+HTTP.SERVER.ON_GET "/icon-180.png", HANDLEICON180@
+HTTP.SERVER.ON_GET "/apple-touch-icon.png", HANDLEICON180@
+HTTP.SERVER.ON_GET "/icon-192.png", HANDLEICON192@
+HTTP.SERVER.ON_GET "/icon-512.png", HANDLEICON512@
 HTTP.SERVER.ON_POST "/api/login", HANDLELOGIN@
 HTTP.SERVER.ON_POST "/api/logout", HANDLELOGOUT@
 HTTP.SERVER.ON_GET "/api/me", HANDLEME@

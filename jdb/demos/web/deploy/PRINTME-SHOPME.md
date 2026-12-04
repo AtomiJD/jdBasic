@@ -18,7 +18,7 @@ Shown for printme; shopme is the same with its name.
 
 ```bash
 scp jdb/demos/web/printme.jdb jdb/demos/web/printme.json lib/jdweb.jdb lib/tmpl.jdb lib/secret.jdb you@your-vps:/tmp/printme/
-scp -r jdb/demos/web/jdweb_tpl jdb/demos/web/printme_tpl you@your-vps:/tmp/printme/
+scp -r jdb/demos/web/jdweb_tpl jdb/demos/web/printme_tpl jdb/demos/web/printme_static you@your-vps:/tmp/printme/
 
 sudo useradd --system --home /opt/printme --shell /usr/sbin/nologin printme
 sudo mkdir -p /opt/printme
@@ -110,3 +110,10 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8082/zzz     # 404
 
 Then open the site in a browser: a page that stays empty with no server error
 is the policy blocking a script whose hash is missing.
+
+## Home screen
+
+With `"icons": true` in the config the pages link `/manifest.json` and the
+icons in `<app>_static/`, so "Add to Home Screen" on a phone gives the app
+its own icon and opens it without the browser bars. The icons are drawn by
+`webapp_icons.jdb`; run it again after changing the drawing.

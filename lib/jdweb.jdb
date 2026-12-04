@@ -131,7 +131,8 @@ EXPORT FUNC NAV_HTML$(cfg AS MAP, active$)
 ENDFUNC
 
 ' Full HTML document. navHtml$ may be "" (e.g. the login page). The EU cookie
-' banner is appended only when the app config has "cookies": true.
+' banner is appended only when the app config has "cookies": true, the links
+' to /manifest.json and the home-screen icons only with "icons": true.
 EXPORT FUNC PAGE$(cfg AS MAP, title$, navHtml$, content$)
     DIM bar$ = ""
     DIM ck AS VARIANT = cfg{"cookies"}
@@ -146,6 +147,8 @@ EXPORT FUNC PAGE$(cfg AS MAP, title$, navHtml$, content$)
     IF TYPEOF(desc) <> "NONE" THEN model{"meta_desc"} = "" + desc
     DIM app AS STRING = cfg{"app"}
     model{"site_name"} = "" + app
+    DIM icons AS VARIANT = cfg{"icons"}
+    IF TYPEOF(icons) <> "NONE" ANDALSO icons = TRUE THEN model{"app_icons"} = TRUE
     RETURN TMPL.RENDER$(PATH.JOIN$(TplDir$(), "layout.html"), model)
 ENDFUNC
 

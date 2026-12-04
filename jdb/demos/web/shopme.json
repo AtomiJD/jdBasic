@@ -6,6 +6,7 @@
   "port": 8083,
   "secure": false,
   "cookies": true,
+  "icons": true,
   "admin": "Admin",
   "users": ["Admin"],
   "lists": [

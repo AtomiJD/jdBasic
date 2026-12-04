@@ -74,6 +74,16 @@ SUB StartApp()
 ENDSUB
 
 SUB Checks()
+    TESTKIT.SUITE("home screen")
+    DIM manifest AS MAP = Ask("", "GET", "/manifest.json")
+    TESTKIT.ISTRUE(manifest{"status"} = 200 ANDALSO Parsed(manifest){"display"} = "standalone", "the manifest is served without a sign-in")
+    DIM icon AS MAP = Ask("", "GET", "/icon-192.png")
+    TESTKIT.ISTRUE(icon{"status"} = 200 ANDALSO MID$("" + icon{"body"}, 1, 3) = "PNG", "so is an icon, as a PNG")
+    DIM touch AS MAP = Ask("", "GET", "/apple-touch-icon.png")
+    TESTKIT.EQ(touch{"status"}, 200, "and the icon an iPhone asks for by name")
+    DIM head AS MAP = Ask("", "GET", "/login")
+    TESTKIT.ISTRUE(INSTR("" + head{"body"}, "rel='manifest'") >= 0 ANDALSO INSTR("" + head{"body"}, "apple-touch-icon") >= 0, "the pages link the manifest and the icon")
+
     TESTKIT.SUITE("sign-in")
     DIM anon AS MAP = Ask("", "GET", "/api/state")
     TESTKIT.EQ(anon{"status"}, 401, "the lists need a sign-in")
@@ -188,7 +198,7 @@ DIM gWork$ = MKTEMP$("shopme_test") + ".d"
 MKDIR gWork$
 DIM gConfig$ = PATH.JOIN$(gWork$, "shopme.json")
 DIM gConf AS MAP = {"app": "shopme", "sub": "test", "db": PATH.JOIN$(gWork$, "shopme.db"), _
-    "host": "127.0.0.1", "port": PORT, "admin": "boss", "users": ["ann", "bob"], "nav": [], _
+    "host": "127.0.0.1", "port": PORT, "admin": "boss", "users": ["ann", "bob"], "icons": TRUE, "nav": [], _
     "lists": [{"key": "one", "name": "One"}, {"key": "two", "name": "Two"}, {"key": "three", "name": "Three"}]}
 TXTWRITER gConfig$, JSON.STRINGIFY$(gConf)
 StartApp()
