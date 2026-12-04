@@ -1,0 +1,27 @@
+OPTION STRICT
+OPTION EXPLICIT
+DIM n AS INTEGER = 20000
+DIM parts AS ARRAY = []
+DIM i AS INTEGER
+FOR i = 0 TO n - 1
+    parts = APPEND(parts, "[" + STR$(i) + "," + STR$(i * 2) + "," + STR$(i * 3) + "]")
+NEXT i
+DIM grid AS ARRAY = JSON.PARSE("[" + JOIN(parts, ",") + "]")
+DIM flat AS ARRAY = IOTA(n, 0) * 2
+DIM t0 AS DOUBLE = TICK()
+DIM acc AS DOUBLE = 0
+DIM r AS INTEGER
+FOR r = 1 TO 20
+    FOR i = 0 TO n - 1
+        acc = acc + grid[i][1]
+    NEXT i
+NEXT r
+PRINT "array-of-array ms "; TICK() - t0; " acc "; acc
+t0 = TICK()
+acc = 0
+FOR r = 1 TO 20
+    FOR i = 0 TO n - 1
+        acc = acc + flat[i]
+    NEXT i
+NEXT r
+PRINT "flat number array ms "; TICK() - t0; " acc "; acc

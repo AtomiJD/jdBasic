@@ -802,6 +802,33 @@ static void rc_disown_cell(const void* holder, double old);
 // What one cell holds. An array with per-cell tags (bit 3) says so per cell;
 // otherwise the array-wide bits describe every cell: bit 1 strings, bit 0
 // rows, and only a value that looks like a pointer can be a row.
+// JDB_GUESS_REPORT: each place that decides a kind without a tag counts how
+// often it did, and the counts go to stderr when the program ends.
+enum GuessSite { GS_CELL_KIND_ROW, GS_CELL_KIND_NUM, GS_CLASSIFY_PTR, GS_CLASSIFY_NUM, GS_CLASSIFY_NOFLAG, GS_CLASSIFY_SCAN, GS_INDEX_BASE,
+                 GS_LEN_BITS, GS_VAL_PTR, GS_COUNT };
+static const char* const g_guess_names[GS_COUNT] = {
+    "cell_kind: untagged row-or-number cell", "cell_kind: rows bit on a number cell", "classify_elem: bits looked like a pointer", "classify_elem: rows bit on a number cell", "classify_elem: pointer bits without the rows bit",
+    "classify_elem: cell found by equal bits", "index_base: bit range",
+    "len_bits: bit range", "val_ptr: memory probe" };
+static std::atomic<long long> g_guess_counts[GS_COUNT];
+static void guess_report(void) {
+    for (int i = 0; i < GS_COUNT; i++) {
+        long long c = g_guess_counts[i].load();
+        if (c) fprintf(stderr, "GUESS %lld %s\n", c, g_guess_names[i]);
+    }
+}
+static bool guess_on(void) {
+    static const bool on = [] {
+        bool v = getenv("JDB_GUESS_REPORT") != nullptr;
+        if (v) atexit(guess_report);
+        return v;
+    }();
+    return on;
+}
+static inline void guess_note(GuessSite s) {
+    if (guess_on()) g_guess_counts[s].fetch_add(1, std::memory_order_relaxed);
+}
+
 static inline bool arr_tagged(const JdbArray* a) { return (a->flags & 8) && a->elem_tags; }
 static inline bool bits_look_ptr(double d) {
     union { double d; uint64_t u; } u; u.d = d;
@@ -810,7 +837,11 @@ static inline bool bits_look_ptr(double d) {
 static inline int cell_kind(const JdbArray* a, int64_t i) {
     if (arr_tagged(a)) return a->elem_tags[i];
     if (a->flags & 2) return JD_TAG_STR;
-    if ((a->flags & 1) && bits_look_ptr(a->data[i])) return JD_TAG_ARR;
+    if (a->flags & 1) {
+        guess_note(GS_CELL_KIND_ROW);
+        if (bits_look_ptr(a->data[i])) return JD_TAG_ARR;
+        guess_note(GS_CELL_KIND_NUM);
+    }
     return JD_TAG_F64;
 }
 static inline bool kind_is_num(int k) {
@@ -1170,9 +1201,10 @@ void jdb_array_set(JdbArray* arr, int64_t idx, double val) {
         rc_drop_cell_text(arr, idx);
         if (rc_holds_rows(arr)) rc_implicit_overwrite(arr, idx);
         if (arr->flags & JDB_ARR_OWNS_CHILDREN) rc_disown_cell(arr, arr->data[idx]);
-        // A number in a cell of a text array: the cell says so, or a reader
-        // that goes by the array's text bit takes it for a pointer.
-        if (arr_tagged(arr) || (arr->flags & 2)) put_kind(arr, idx, val, JD_TAG_F64);
+        // A number in a cell of a text array or an array of rows: the cell says
+        // so, or a reader that goes by the array-wide bits takes it for a
+        // pointer.
+        if (arr_tagged(arr) || (arr->flags & 3)) put_kind(arr, idx, val, JD_TAG_F64);
         else arr->data[idx] = val;
         return;
     }
@@ -1468,6 +1500,25 @@ double jdb_array_sum(JdbArray* arr) { return fold_array(arr, 0, 0.0); }
 //   5 median  6 variance  7 stdev  8 any  9 all
 static void shape_error(int64_t n, int64_t m);
 
+// The answer of a shape algorithm, rows included, with its uniform arrays
+// back on their array-wide bits; every row of the answer is its own.
+static JdbArray* settle_shape(JdbArray* r) {
+    if (!r) return r;
+    if (arr_tagged(r)) {
+        for (int64_t i = 0; i < r->length; i++)
+            if (r->elem_tags[i] == JD_TAG_ARR) settle_shape(decode_inner(r->data[i]));
+        if (r->length == 0) {
+            free(r->elem_tags);
+            r->elem_tags = nullptr;
+            r->flags &= ~8;
+            return r;
+        }
+    } else if (arr_all_rows(r)) {
+        for (int64_t i = 0; i < r->length; i++) settle_shape(decode_inner(r->data[i]));
+    }
+    return settle_kinds(r);
+}
+
 // The native array model for the shape algorithms of jdb_shape.h: a cell is
 // a double, a row an array pointer punned into one.
 struct RtShape {
@@ -1478,11 +1529,31 @@ struct RtShape {
     static JdbArray* row(JdbArray* a, int64_t i) { return decode_inner(a->data[i]); }
     static double num(JdbArray* a, int64_t i) { return ::cell_is_num(a, i) ? a->data[i] : 0.0; }
     static double cell(JdbArray* a, int64_t i) { return a->data[i]; }
-    static JdbArray* make(int64_t n) { return jdb_array_new(n); }
-    static void put_num(JdbArray* a, int64_t i, double d) { a->data[i] = d; }
-    static void put_bool(JdbArray* a, int64_t i, bool b) { a->data[i] = b ? 1.0 : 0.0; a->flags |= 4; }
-    static void put_row(JdbArray* a, int64_t i, JdbArray* r) { a->data[i] = encode_inner(r); a->flags |= 1; }
-    static void put(JdbArray* a, int64_t i, double d) { a->data[i] = d; }
+    // A fresh answer keeps a tag per cell and every writer sets it, so a row
+    // beside numbers is told by its tag; settle_shape gives a uniform answer
+    // its array-wide bits back. Without memory for the tags the writers set
+    // the array-wide bits.
+    static JdbArray* make(int64_t n) { JdbArray* r = jdb_array_new(n); ensure_tags(r); return r; }
+    static void put(JdbArray* a, int64_t i, double d) {
+        a->data[i] = d;
+        if (arr_tagged(a)) a->elem_tags[i] = JD_TAG_F64;
+    }
+    static void put_num(JdbArray* a, int64_t i, double d) { put(a, i, d); }
+    static void put_bool(JdbArray* a, int64_t i, bool b) {
+        a->data[i] = b ? 1.0 : 0.0;
+        if (arr_tagged(a)) a->elem_tags[i] = JD_TAG_BOOL; else a->flags |= 4;
+    }
+    static void put_row(JdbArray* a, int64_t i, JdbArray* r) {
+        a->data[i] = encode_inner(r);
+        if (arr_tagged(a)) tag_cell(a, i, JD_TAG_ARR); else a->flags |= 1;
+    }
+    // A tagged array keeps bit 0 when some cell is a pointer and bit 1 when
+    // some cell is a text, as put_kind does.
+    static void tag_cell(JdbArray* a, int64_t i, int kind) {
+        a->elem_tags[i] = (int8_t)kind;
+        if (kind == JD_TAG_STR || kind == JD_TAG_ARR || kind == JD_TAG_NATIVE_MAP) a->flags |= 1;
+        if (kind == JD_TAG_STR) a->flags |= 2;
+    }
     // A number written where a cell moved away: in an array of strings the
     // cells become tagged one by one so the number reads as a number.
     static void put_fill(JdbArray* a, int64_t i, double d) {
@@ -1500,17 +1571,22 @@ struct RtShape {
     // its own strings.
     static bool same(JdbArray* a, JdbArray* b) { return a == b; }
     static JdbArray* clone(JdbArray* a) {
-        return jdb_shape::take<RtShape>(a, jdb_shape::span_indices(len(a), 0, len(a)));
+        return settle_shape(jdb_shape::take<RtShape>(a, jdb_shape::span_indices(len(a), 0, len(a))));
     }
     // A cell with the tag it carries, when the source keeps tags per cell; a
     // row cell is a clone of the row, so the answer outlives its source.
+    // A number of an untagged array whose bits say truth values is one.
     static void copy_cell(JdbArray* out, int64_t k, JdbArray* a, int64_t i) {
-        out->data[k] = cell_is_row(a, i) ? encode_inner(clone(decode_inner(a->data[i]))) : a->data[i];
-        if (out->elem_tags && a->elem_tags) out->elem_tags[k] = a->elem_tags[i];
+        int kind = cell_kind(a, i);
+        if (kind == JD_TAG_F64 && !arr_tagged(a) && (a->flags & 4)) kind = JD_TAG_BOOL;
+        out->data[k] = kind == JD_TAG_ARR ? encode_inner(clone(decode_inner(a->data[i]))) : a->data[i];
+        if (arr_tagged(out)) tag_cell(out, k, kind);
     }
     // What the source says about all its cells: strings, rows, truth values,
-    // dates, and room for per-cell tags when it keeps them.
+    // dates, and room for per-cell tags when it keeps them. An answer that
+    // keeps tags of its own takes only the date bit; its cells say the rest.
     static void carry_flags(JdbArray* out, JdbArray* a) {
+        if (arr_tagged(out)) { out->flags = 8 | (a->flags & 16); return; }
         out->flags = a->flags;
         if ((a->flags & 8) && a->elem_tags) {
             out->elem_tags = (int8_t*)malloc((size_t)(out->length > 0 ? out->length : 1));
@@ -1560,7 +1636,7 @@ JdbArray* jdb_array_reduce_axis(JdbArray* arr, int64_t dim, int32_t op) {
             double var = ss / (double)v.size();
             return (op == 7) ? sqrt(var) : var;
         };
-        return jdb_shape::reduce_axis<RtShape>(arr, (int)dim, reduce_lane, op == 8 || op == 9).a;
+        return settle_shape(jdb_shape::reduce_axis<RtShape>(arr, (int)dim, reduce_lane, op == 8 || op == 9).a);
     }, [] { return jdb_array_new(0); });
 }
 
@@ -1754,6 +1830,7 @@ int64_t jdb_map_count(JdbMap* m);
 // The container a value read without its kind names: pointer bits are one,
 // a number is not, and indexing it raises the interpreter's error.
 void* jdb_index_base(int64_t bits, double shown) {
+    guess_note(GS_INDEX_BASE);
     if ((uint64_t)bits >= 4096 && (uint64_t)bits < (1ULL << 47))
         return (void*)(intptr_t)bits;
     char text[64];
@@ -1776,6 +1853,7 @@ int32_t jdb_array_cell_is_vm(JdbArray* arr, int64_t idx) {
 // array); a number has length 0, as in the interpreter.
 int64_t jdb_len_bits(double slot) {
     union { double d; uint64_t u; } c; c.d = slot;
+    guess_note(GS_LEN_BITS);
     if (c.u < 4096 || c.u >= (1ULL << 47)) return 0;
     if (rc_kind_of((uintptr_t)c.u) == JD_TAG_NATIVE_MAP)
         return jdb_map_count((JdbMap*)(intptr_t)c.u);
@@ -2379,7 +2457,7 @@ JdbArray* jdb_array_unique(JdbArray* arr) {
         std::string key;
         for (int64_t i = 0; i < arr->length; i++)
             if (!cell_equality_key(arr, i, key) || seen.insert(key).second) kept.push_back(i);
-        return jdb_shape::take<RtShape>(arr, kept);
+        return settle_shape(jdb_shape::take<RtShape>(arr, kept));
     }, [] { return jdb_array_new(0); });
 }
 
@@ -2393,14 +2471,14 @@ JdbArray* jdb_array_unique_str(JdbArray* arr) {
 JdbArray* jdb_array_cumsum(JdbArray* arr) {
     return jdb_guard([&]() -> JdbArray* {
         if (!arr) return jdb_array_new(0);
-        return jdb_shape::cumulate<RtShape>(arr, 0.0, [](const double& acc, const double& x) { return acc + x; });
+        return settle_shape(jdb_shape::cumulate<RtShape>(arr, 0.0, [](const double& acc, const double& x) { return acc + x; }));
     }, [] { return jdb_array_new(0); });
 }
 
 JdbArray* jdb_array_cumprod(JdbArray* arr) {
     return jdb_guard([&]() -> JdbArray* {
         if (!arr) return jdb_array_new(0);
-        return jdb_shape::cumulate<RtShape>(arr, 1.0, [](const double& acc, const double& x) { return acc * x; });
+        return settle_shape(jdb_shape::cumulate<RtShape>(arr, 1.0, [](const double& acc, const double& x) { return acc * x; }));
     }, [] { return jdb_array_new(0); });
 }
 
@@ -2409,7 +2487,7 @@ JdbArray* jdb_array_cumprod(JdbArray* arr) {
 JdbArray* jdb_array_take(JdbArray* arr, int64_t n) {
     return jdb_guard([&]() -> JdbArray* {
         if (!arr) return jdb_array_new(0);
-        return jdb_shape::take<RtShape>(arr, jdb_shape::take_count(arr->length, n));
+        return settle_shape(jdb_shape::take<RtShape>(arr, jdb_shape::take_count(arr->length, n)));
     }, [] { return jdb_array_new(0); });
 }
 
@@ -2423,7 +2501,7 @@ JdbArray* jdb_take_n(int64_t n, JdbArray* arr) {
 JdbArray* jdb_array_drop(JdbArray* arr, int64_t n) {
     return jdb_guard([&]() -> JdbArray* {
         if (!arr) return jdb_array_new(0);
-        return jdb_shape::take<RtShape>(arr, jdb_shape::drop_count(arr->length, n));
+        return settle_shape(jdb_shape::take<RtShape>(arr, jdb_shape::drop_count(arr->length, n)));
     }, [] { return jdb_array_new(0); });
 }
 
@@ -2456,7 +2534,7 @@ JdbArray* jdb_array_rotate(JdbArray* arr, JdbArray* shifts) {
         std::vector<int64_t> k;
         if (!rt_shift_vector("ROTATE", arr, shifts, k)) return jdb_array_new(0);
         JdbArray* r = jdb_shape::move_axes<RtShape>(arr, k, 0, true, 0.0);
-        return r == arr ? RtShape::clone(arr) : r;
+        return r == arr ? RtShape::clone(arr) : settle_shape(r);
     }, [] { return jdb_array_new(0); });
 }
 
@@ -2466,7 +2544,7 @@ JdbArray* jdb_array_shift(JdbArray* arr, JdbArray* shifts, double fill) {
         std::vector<int64_t> k;
         if (!rt_shift_vector("SHIFT", arr, shifts, k)) return jdb_array_new(0);
         JdbArray* r = jdb_shape::move_axes<RtShape>(arr, k, 0, false, fill);
-        return r == arr ? RtShape::clone(arr) : r;
+        return r == arr ? RtShape::clone(arr) : settle_shape(r);
     }, [] { return jdb_array_new(0); });
 }
 
@@ -2502,7 +2580,7 @@ JdbArray* jdb_array_slice(JdbArray* arr, int64_t dim, int64_t idx) {
                 return jdb_array_new(0);
             }
         }
-        return jdb_shape::column<RtShape>(arr, idx);
+        return settle_shape(jdb_shape::column<RtShape>(arr, idx));
     }, [] { return jdb_array_new(0); });
 }
 
@@ -2511,7 +2589,7 @@ JdbArray* jdb_array_slice(JdbArray* arr, int64_t dim, int64_t idx) {
 JdbArray* jdb_array_slice_band(JdbArray* arr, int64_t dim, int64_t start, int64_t count) {
     return jdb_guard([&]() -> JdbArray* {
         if (!arr) return jdb_array_new(0);
-        if (dim == 0) return jdb_shape::take<RtShape>(arr, jdb_shape::span_indices(arr->length, start, count));
+        if (dim == 0) return settle_shape(jdb_shape::take<RtShape>(arr, jdb_shape::span_indices(arr->length, start, count)));
         if (dim != 1) {
             char msg[96];
             snprintf(msg, sizeof msg, "SLICE: the axis is 0 for rows or 1 for columns, got %lld", (long long)dim);
@@ -2527,7 +2605,7 @@ JdbArray* jdb_array_slice_band(JdbArray* arr, int64_t dim, int64_t start, int64_
         JdbArray* out = jdb_array_new(arr->length);
         for (int64_t i = 0; i < arr->length; i++) {
             JdbArray* row = RtShape::row(arr, i);
-            RtShape::put_row(out, i, jdb_shape::take<RtShape>(row, jdb_shape::span_indices(row->length, start, count)));
+            RtShape::put_row(out, i, settle_shape(jdb_shape::take<RtShape>(row, jdb_shape::span_indices(row->length, start, count))));
         }
         return out;
     }, [] { return jdb_array_new(0); });
@@ -2565,7 +2643,7 @@ JdbArray* jdb_array_diff(JdbArray* a, JdbArray* b) {
         std::vector<int64_t> kept = jdb_shape::select_indices(a->length, [&](int64_t i) {
             return !cell_equality_key(a, i, key) || !in_b.count(key);
         });
-        return jdb_shape::take<RtShape>(a, kept);
+        return settle_shape(jdb_shape::take<RtShape>(a, kept));
     }, [] { return jdb_array_new(0); });
 }
 
@@ -2768,7 +2846,7 @@ JdbArray* jdb_array_sort(JdbArray* arr) {
         if (!arr) return jdb_array_new(0);
         std::vector<int64_t> idx;
         jdb_order_indices(arr, idx);
-        return jdb_shape::take<RtShape>(arr, idx);
+        return settle_shape(jdb_shape::take<RtShape>(arr, idx));
     }, [] { return jdb_array_new(0); });
 }
 
@@ -2779,7 +2857,7 @@ JdbArray* jdb_array_sort_dir(JdbArray* arr, double descending) {
         std::vector<int64_t> idx;
         jdb_order_indices(arr, idx);
         if (descending != 0.0) std::reverse(idx.begin(), idx.end());
-        return jdb_shape::take<RtShape>(arr, idx);
+        return settle_shape(jdb_shape::take<RtShape>(arr, idx));
     }, [] { return jdb_array_new(0); });
 }
 
@@ -2789,7 +2867,7 @@ JdbArray* jdb_array_reverse(JdbArray* arr) {
         if (!arr) return jdb_array_new(0);
         std::vector<int64_t> idx((size_t)arr->length);
         for (int64_t i = 0; i < arr->length; i++) idx[(size_t)i] = arr->length - 1 - i;
-        return jdb_shape::take<RtShape>(arr, idx);
+        return settle_shape(jdb_shape::take<RtShape>(arr, idx));
     }, [] { return jdb_array_new(0); });
 }
 
@@ -3373,7 +3451,7 @@ static JdbArray* arr_pair(JdbArray* a, JdbArray* b, int op, bool cmp) {
     jdb_shape::Op<RtShape> fn = cmp
         ? jdb_shape::Op<RtShape>([op](const double& x, const double& y) { return scalar_cmp(x, y, op); })
         : jdb_shape::Op<RtShape>([op](const double& x, const double& y) { return scalar_op(x, y, op); });
-    JdbArray* r = jdb_shape::pair<RtShape>(a, b, fn);
+    JdbArray* r = settle_shape(jdb_shape::pair<RtShape>(a, b, fn));
     if (cmp) mark_bool_leaves(r);
     return r;
 }
@@ -3512,6 +3590,7 @@ int32_t jdb_array_classify_elem(JdbArray* arr, double d) {
         // Find this cell's index by pointer arithmetic - d here is a copy
         // of arr->data[idx], but the caller doesn't pass idx. Fall through
         // to the heuristic if we can't map it.
+        guess_note(GS_CLASSIFY_SCAN);
         for (int64_t i = 0; i < arr->length; i++) {
             if (arr->data[i] == d) return (int32_t)arr->elem_tags[i];
         }
@@ -3522,7 +3601,10 @@ int32_t jdb_array_classify_elem(JdbArray* arr, double d) {
     if ((arr->flags & 4) != 0) return JD_TAG_BOOL;
     union { double d; uint64_t u; } u; u.d = d;
     bool looks_ptr = (u.u != 0 && u.u < (1ULL << 47));
+    if ((arr->flags & 1) && !looks_ptr) guess_note(GS_CLASSIFY_NUM);
+    if (!(arr->flags & 1) && looks_ptr) guess_note(GS_CLASSIFY_NOFLAG);
     if (!looks_ptr) return 1;  // F64
+    guess_note(GS_CLASSIFY_PTR);
     bool has_string = (arr->flags & 2) != 0;
     return has_string ? 2 : 3;  // STR or ARR
 }
@@ -3623,7 +3705,7 @@ void jdb_event_raise_str(const char* name, const char* arg) {
         auto it = g_event_handlers.find(name);
         if (it == g_event_handlers.end() || !it->second) return;
         auto* arr = jdb_array_new(1);
-        arr->flags |= 2;  // string-flag
+        arr->flags |= 3;  // string-flag
         union { double d; int64_t i; } u;
         u.i = (int64_t)(intptr_t)_strdup(arg ? arg : "");
         arr->data[0] = u.d;
@@ -5694,7 +5776,7 @@ JdbArray* jdb_reshape(JdbArray* src, JdbArray* shape) {
         if (flat.empty()) { jdb_err_set("RESHAPE: the array has no cells", 11); return jdb_array_new(0); }
         if (dims.empty()) return jdb_array_new(0);
         size_t idx = 0;
-        JdbArray* out = jdb_shape::build<RtShape>(dims, 0, flat, idx);
+        JdbArray* out = settle_shape(jdb_shape::build<RtShape>(dims, 0, flat, idx));
         bool all_num = true;
         for (int8_t k : kinds) all_num = all_num && kind_is_num(k);
         if (!all_num) {
@@ -6147,6 +6229,7 @@ static size_t copy_readable(const void* p, char* out, size_t n) {
 // Bits that look like an address the process cannot read are a number too
 // small to matter, and VAL answers 0 for them.
 double jdb_val_ptr(double encoded_ptr) {
+    guess_note(GS_VAL_PTR);
     if (!bits_look_ptr(encoded_ptr)) return encoded_ptr;
     intptr_t p;
     memcpy(&p, &encoded_ptr, sizeof(p));
@@ -7367,13 +7450,34 @@ struct RtPick {
         g_iif_built.insert(a);
         return a;
     }
+    // The cells are written in order: the array-wide bits speak for all of
+    // them while every cell so far is of one kind, a cell of another kind
+    // gives the array a tag per cell. The cells before i take the kind the
+    // bits name; the ones after it are not written yet.
+    static void tag_so_far(JdbArray* a, int64_t i) {
+        if (arr_tagged(a)) return;
+        int8_t k = (a->flags & 2) ? JD_TAG_STR : (a->flags & 1) ? JD_TAG_ARR : JD_TAG_F64;
+        int64_t cap = a->capacity > a->length ? a->capacity : a->length;
+        int8_t* tags = (int8_t*)malloc((size_t)(cap > 0 ? cap : 1));
+        if (!tags) return;
+        memset(tags, JD_TAG_F64, (size_t)(cap > 0 ? cap : 1));
+        memset(tags, k, (size_t)i);
+        free(a->elem_tags);
+        a->elem_tags = tags;
+        a->flags |= 8;
+    }
     static void put_row(JdbArray* a, int64_t i, JdbArray* r) {
-        if (arr_tagged(a) || (a->flags & 2)) put_kind(a, i, encode_inner(r), JD_TAG_ARR);
-        else { a->data[i] = encode_inner(r); a->flags |= 1; }
+        if (!arr_tagged(a) && !(a->flags & 2) && (i == 0 || (a->flags & 1))) {
+            a->data[i] = encode_inner(r);
+            a->flags |= 1;
+        } else {
+            tag_so_far(a, i);
+            put_kind(a, i, encode_inner(r), JD_TAG_ARR);
+        }
     }
     static void put(JdbArray* a, int64_t i, const RtCell& c) {
         bool plain = !arr_tagged(a);
-        if (c.kind == JD_TAG_F64 && plain && !(a->flags & 2)) { a->data[i] = c.v; return; }
+        if (c.kind == JD_TAG_F64 && plain && !(a->flags & 3)) { a->data[i] = c.v; return; }
         double v = c.v;
         if (c.kind == JD_TAG_STR) {
             char* s = jdb_str_dup_binary(decode_str(c.v));
@@ -7384,6 +7488,7 @@ struct RtPick {
                 return;
             }
         }
+        tag_so_far(a, i);
         put_kind(a, i, keep_vm_handle(v, c.kind), c.kind);
     }
 };
@@ -7539,7 +7644,7 @@ char* jdb_cvdate_num(double epoch_secs) {
 JdbArray* jdb_cvdate_arr(JdbArray* in) {
     if (!in) return jdb_array_new(0);
     auto* out = jdb_array_new(in->length);
-    out->flags |= 2;  // marks element storage as string ptrs
+    out->flags |= 3;  // marks element storage as string ptrs
     for (int64_t i = 0; i < in->length; i++) {
         char* s;
         if (cell_is_text(in, i)) {
@@ -7580,7 +7685,7 @@ JdbArray* jdb_format_date_vec(JdbArray* dates, const char* fmt, double tz_hours)
     bool tagged = (dates->flags & 8) && dates->elem_tags;
     bool all_str = (dates->flags & 2) != 0;
     auto* r = jdb_array_new(dates->length);
-    r->flags |= 2;
+    r->flags |= 3;
     for (int64_t i = 0; i < dates->length; i++) {
         char* out;
         if (tagged ? (dates->elem_tags[i] == JD_TAG_STR) : all_str) {
