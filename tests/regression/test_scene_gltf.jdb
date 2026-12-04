@@ -13,6 +13,7 @@ DIM groupOk AS BOOLEAN = TRUE
 DIM tmpDir$ AS STRING = ""
 DIM subDir$ AS STRING = ""
 DIM madeFiles AS ARRAY = []
+DIM madeDirs AS ARRAY = []
 DIM q$ AS STRING = CHR$(34)
 DIM zeroByte$ AS STRING = CHR$(0)
 DIM lastLoadMsg$ AS STRING = ""
@@ -180,6 +181,10 @@ SUB RemoveFiles()
     FOR i = 0 TO LEN(madeFiles) - 1
         onePath$ = madeFiles[i]
         IF FILE.EXISTS(onePath$) THEN KILL onePath$
+    NEXT i
+    FOR i = 0 TO LEN(madeDirs) - 1
+        onePath$ = madeDirs[i]
+        IF FILE.EXISTS(onePath$) THEN RMDIR onePath$
     NEXT i
     IF subDir$ <> "" ANDALSO FILE.EXISTS(subDir$) THEN RMDIR subDir$
     IF tmpDir$ <> "" ANDALSO FILE.EXISTS(tmpDir$) THEN RMDIR tmpDir$
@@ -1790,7 +1795,217 @@ SUB CallForms()
     Check(ReadBytes$(capsFile$) <> "" ANDALSO LEFT$(ReadBytes$(capsFile$), 4) = "glTF" ANDALSO ChildNames$(LoadTop(capsFile$)) = "cube", "the file with the ending .GLB is a .glb and loads")
 ENDSUB
 
+' ---- a written file moved together with its pictures ----
+
+FUNC InFolder$(folder$, fileName$) AS STRING
+    DIM full$ AS STRING = folder$ + "/" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+SUB CopyBytes(fromPath$, toPath$)
+    IF FILE.EXISTS(fromPath$) THEN BINWRITER toPath$, BINREADER$(fromPath$)
+ENDSUB
+
+SUB MovedTogether()
+    DIM dirA$ AS STRING = tmpDir$ + "/moveA"
+    DIM dirB$ AS STRING = tmpDir$ + "/moveB"
+    MKDIR dirA$
+    MKDIR dirB$
+    madeDirs = APPEND(madeDirs, dirA$)
+    madeDirs = APPEND(madeDirs, dirB$)
+    DIM tex AS INTEGER = SCENE.CREATE("texture", {"file": dirA$ + "/pics/wall.png", "repeat": [2, 2]})
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "movable"})
+    SCENE.ADD(top, SCENE.CREATE("mesh", {"name": "a", "geometry": shape, "material": SCENE.CREATE("basic", {"map": tex})}))
+    SCENE.ADD(top, SCENE.CREATE("mesh", {"name": "b", "geometry": shape, "material": SCENE.CREATE("lambert", {"map": dirA$ + "/direct.png"})}))
+    SCENE.ADD(top, SCENE.CREATE("mesh", {"name": "c", "geometry": shape, "material": SCENE.CREATE("standard", {"map": tmpDir$ + "/elsewhere/far.png"})}))
+    DIM textA$ AS STRING = InFolder$(dirA$, "m.gltf")
+    DIM binA$ AS STRING = InFolder$(dirA$, "m.bin")
+    DIM glbA$ AS STRING = InFolder$(dirA$, "m.glb")
+    DIM msg$ AS STRING = SaveError$(top, textA$)
+    IF msg$ = "(no error)" THEN msg$ = SaveError$(top, glbA$)
+    NoError(msg$, "a tree with pictures below and outside the folder of the file is saved as .gltf and as .glb")
+
+    DIM inPlace AS INTEGER = LoadTop(textA$)
+    Check(PictureHandle(MatOf(inPlace, "a"), "map") > 0 ANDALSO Slashed$(PictureFile$(MatOf(inPlace, "a"), "map")) = dirA$ + "/pics/wall.png", "loaded where it was saved, the file of a texture below the glTF file reads as the folder of the glTF file followed by the place below it")
+    TextCheck(Slashed$(PictureFile$(MatOf(inPlace, "b"), "map")), dirA$ + "/direct.png", "loaded where it was saved, a map given as a path beside the glTF file reads as the folder of the glTF file followed by its name")
+    TextCheck(PictureFile$(MatOf(inPlace, "c"), "map"), "", "a picture named by an absolute path that lies neither beside nor below the glTF file comes back from glTF without it")
+
+    DIM textB$ AS STRING = InFolder$(dirB$, "m.gltf")
+    DIM binB$ AS STRING = InFolder$(dirB$, "m.bin")
+    DIM glbB$ AS STRING = InFolder$(dirB$, "m.glb")
+    CopyBytes(textA$, textB$)
+    CopyBytes(binA$, binB$)
+    CopyBytes(glbA$, glbB$)
+    DIM moved AS INTEGER = LoadTop(textB$)
+    NoError(lastLoadMsg$, "the .gltf and its .bin copied into another folder load there")
+    TextCheck(Slashed$(PictureFile$(MatOf(moved, "a"), "map")), dirB$ + "/pics/wall.png", "a glTF file can be moved together with its pictures: the file of the texture reads as the new folder followed by the place below it")
+    TextCheck(Slashed$(PictureFile$(MatOf(moved, "b"), "map")), dirB$ + "/direct.png", "after the move a map given as a path reads as the new folder followed by its name")
+    Check(PictureHandle(MatOf(moved, "a"), "map") > 0 ANDALSO SameExact(GetArr(PictureHandle(MatOf(moved, "a"), "map"), "repeat"), [2, 2]) ANDALSO PictureFile$(MatOf(moved, "c"), "map") = "", "after the move the texture keeps its repeat, and the picture outside the folder is still left out")
+    DIM movedGlb AS INTEGER = LoadTop(glbB$)
+    Check(Slashed$(PictureFile$(MatOf(movedGlb, "a"), "map")) = dirB$ + "/pics/wall.png" ANDALSO Slashed$(PictureFile$(MatOf(movedGlb, "b"), "map")) = dirB$ + "/direct.png", "a moved .glb names its pictures below the new folder as well")
+    DIM detour AS INTEGER = LoadTop(tmpDir$ + "/sub/../moveB/m.gltf")
+    NoError(lastLoadMsg$, "the moved file loads by a path given with a detour through another folder")
+    TextCheck(Slashed$(PictureFile$(MatOf(detour, "a"), "map")), tmpDir$ + "/sub/../moveB/pics/wall.png", "the file of a texture reads as the folder of the glTF file as it was given to SCENE.LOAD, followed by the place below it")
+ENDSUB
+
+' ---- pictures and geometries named in hand-written extras ----
+
+FUNC ExtraMapDoc$(mapValue$) AS STRING
+    RETURN Swap$(TriDoc$(), "'emissiveFactor'", "'extras': {'scene': {'kind': 'basic', 'map': " + mapValue$ + "}}, 'emissiveFactor'")
+ENDFUNC
+
+SUB ExtrasByHand()
+    DIM kept AS INTEGER = LoadDoc("x_below.gltf", ExtraMapDoc$("'" + tmpDir$ + "/pics/in.png'"))
+    Check(lastLoadMsg$ = "(no error)" ANDALSO GetText$(GetInt(kept, "material"), "kind") = "basic", "a hand-written file whose material has extras loads, and the extras are taken first: the material is basic")
+    DIM keptFile$ AS STRING = Slashed$(PictureFile$(GetInt(kept, "material"), "map"))
+    IF NOT ENDSWITH(keptFile$, "/pics/in.png") THEN PRINT "  got: "; keptFile$
+    Check(ENDSWITH(keptFile$, "/pics/in.png"), "a picture the extras name by an absolute path is kept when it lies below the glTF file")
+    DIM rooted AS INTEGER = LoadDoc("x_rooted.gltf", ExtraMapDoc$("'/nowhere/abs.png'"))
+    Check(lastLoadMsg$ = "(no error)" ANDALSO PictureFile$(GetInt(rooted, "material"), "map") = "", "a picture the extras name by an absolute path outside the folder of the glTF file is left out: the file loads and the map reads the empty text")
+    DIM upward AS INTEGER = LoadDoc("x_upward.gltf", ExtraMapDoc$("'../up.png'"))
+    Check(lastLoadMsg$ = "(no error)" ANDALSO PictureFile$(GetInt(upward, "material"), "map") = "", "a picture the extras name by a path with .. that leads out of the folder is left out: the file loads and the map reads the empty text")
+    RefusedDoc("x_network.gltf", ExtraMapDoc$("'//server/share/x.png'"), "a picture named in the extras by a path that begins with two slashes")
+    RefusedDoc("x_number.gltf", ExtraMapDoc$("5"), "a picture named in the extras by a number")
+
+    ' the extras of a node
+    DIM hidden AS INTEGER = LoadDoc("x_hidden.gltf", Swap$(TriDoc$(), "'translation': [1, 2, 3]}", "'translation': [1, 2, 3], 'extras': {'scene': {'kind': 'mesh', 'visible': false}}}"))
+    Check(lastLoadMsg$ = "(no error)" ANDALSO GetFlag$(hidden, "visible") = "FALSE" ANDALSO GetNum(GetInt(hidden, "geometry"), "triangles") = 1, "the extras of a node may leave properties out: a mesh with visible false there loads invisible, with the triangle of its glTF mesh")
+    DIM earlier AS INTEGER = SCENE.CREATE("box")
+    DIM named AS INTEGER = LoadDoc("x_geometry.gltf", Swap$(TriDoc$(), "'translation': [1, 2, 3]}", "'translation': [1, 2, 3], 'extras': {'scene': {'kind': 'mesh', 'geometry': " + STR$(earlier) + "}}}"))
+    DIM namedGeo AS INTEGER = GetInt(named, "geometry")
+    Check(lastLoadMsg$ = "(no error)" ANDALSO namedGeo > 0 ANDALSO namedGeo <> earlier ANDALSO GetText$(namedGeo, "kind") = "geometry" ANDALSO GetNum(namedGeo, "triangles") = 1 ANDALSO SameExact(GetArr(namedGeo, "positions"), triPositions), "a geometry in the extras of a node is not looked at: the node loads, its geometry is the triangle its glTF mesh gives, not the object the program made before the load whose handle the extras name")
+    DIM after AS INTEGER = LoadDoc("x_after.gltf", TriDoc$())
+    Check(lastLoadMsg$ = "(no error)" ANDALSO GetNum(GetInt(after, "geometry"), "triangles") = 1, "after the refused extras the plain triangle file loads")
+ENDSUB
+
+' ---- the limits of one load, and numbers that do not fit ----
+
+FUNC ManyNodesDoc$(nodeCount AS INTEGER) AS STRING
+    DIM prims$ AS STRING = REPEAT$("{'attributes': {'POSITION': 0}}, ", 999) + "{'attributes': {'POSITION': 0}}"
+    DIM kids$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 1 TO nodeCount
+        IF i > 1 THEN kids$ = kids$ + ", "
+        kids$ = kids$ + STR$(i)
+    NEXT i
+    DIM nodes$ AS STRING = "{'name': 'root', 'children': [" + kids$ + "]}" + REPEAT$(", {'mesh': 0}", nodeCount)
+    DIM doc$ AS STRING = Swap$(TriDoc$(), "[{'name': 'tri', 'mesh': 0, 'translation': [1, 2, 3]}]", "[" + nodes$ + "]")
+    RETURN Swap$(doc$, "[{'attributes': {'POSITION': 0}, 'indices': 1, 'material': 0}]", "[" + prims$ + "]")
+ENDFUNC
+
+SUB LoadLimits()
+    ' 1001 nodes that each use a mesh of 1000 primitives would be more than 1000000 meshes
+    RefusedDoc("l_objects.gltf", ManyNodesDoc$(1001), "a file whose load would make more than 1000000 objects")
+    DIM few AS INTEGER = LoadDoc("l_objects_few.gltf", ManyNodesDoc$(2))
+    DIM fewKids AS ARRAY = GetArr(few, "children")
+    DIM firstKid AS INTEGER = 0
+    IF LEN(fewKids) = 2 THEN firstKid = CINT(fewKids[0])
+    Check(lastLoadMsg$ = "(no error)" ANDALSO LEN(fewKids) = 2 ANDALSO GetText$(firstKid, "kind") = "group" ANDALSO LEN(GetArr(firstKid, "children")) = 1000, "the same file with two such nodes, 2000 meshes, loads: each node is a group of 1000 meshes")
+
+    ' two primitives of 3999999 and 3999998 triangles: each inside the limit of a geometry, 23999991 indices together
+    DIM bigBin$ AS STRING = InFolder$(tmpDir$, "l_big.bin")
+    BINWRITER bigBin$, Floats$(triPositions) + REPEAT$(zeroByte$, 12000000)
+    DIM bigDoc$ AS STRING = Swap$(triBase$, "@BUF@", FileBuf$(12000036, "l_big.bin"))
+    bigDoc$ = Swap$(bigDoc$, "[{'attributes': {'POSITION': 0}, 'indices': 1, 'material': 0}]", "[{'attributes': {'POSITION': 0}, 'indices': 1}, {'attributes': {'POSITION': 0}, 'indices': 2}]")
+    bigDoc$ = Swap$(bigDoc$, "{'bufferView': 1, 'componentType': 5123, 'count': 3, 'type': 'SCALAR'}", "{'bufferView': 1, 'componentType': 5121, 'count': 11999997, 'type': 'SCALAR'}, {'bufferView': 1, 'componentType': 5121, 'count': 11999994, 'type': 'SCALAR'}")
+    bigDoc$ = Swap$(bigDoc$, "'byteOffset': 36, 'byteLength': 6", "'byteOffset': 36, 'byteLength': 12000000")
+    RefusedDoc("l_indices.gltf", bigDoc$, "a file whose geometries have more than 16000000 vertices and indices together")
+
+    ' numbers that are not there
+    RefusedDoc("l_no_view.gltf", Swap$(TriDoc$(), "{'bufferView': 0, 'componentType': 5126, 'count': 3, 'type': 'VEC3'", "{'componentType': 5126, 'count': 3, 'type': 'VEC3'"), "a POSITION accessor that names no buffer view")
+    RefusedDoc("l_short_data.gltf", Swap$(triBase$, "@BUF@", Swap$(DataBuf$(triBin$), "'byteLength': 44", "'byteLength': 80")), "a data: buffer that is shorter than its stated length (44 bytes for 80)")
+    DIM noneBin$ AS STRING = Floats$(triPositions) + Shorts$([0, 1, 65535]) + zeroByte$ + zeroByte$
+    RefusedDoc("l_no_vertex.gltf", Swap$(triBase$, "@BUF@", DataBuf$(noneBin$)), "an index that names no vertex (65535 with three vertices)")
+
+    ' normals and texture coordinates that are not one for each vertex
+    DIM plain AS INTEGER = LoadDoc("l_plain.gltf", TriDoc$())
+    DIM plainGeo AS INTEGER = GetInt(plain, "geometry")
+    DIM twoNormBin$ AS STRING = Floats$(triPositions) + Floats$([1, 0, 0, 1, 0, 0]) + Shorts$([0, 1, 2]) + zeroByte$ + zeroByte$
+    DIM normDoc$ AS STRING = Swap$(triBase$, "@BUF@", DataBuf$(twoNormBin$))
+    normDoc$ = Swap$(normDoc$, "{'POSITION': 0}", "{'POSITION': 0, 'NORMAL': 2}")
+    normDoc$ = Swap$(normDoc$, "'count': 3, 'type': 'SCALAR'}]", "'count': 3, 'type': 'SCALAR'}, {'bufferView': 2, 'componentType': 5126, 'count': 2, 'type': 'VEC3'}]")
+    normDoc$ = Swap$(normDoc$, "{'buffer': 0, 'byteOffset': 36, 'byteLength': 6}]", "{'buffer': 0, 'byteOffset': 60, 'byteLength': 6}, {'buffer': 0, 'byteOffset': 36, 'byteLength': 24}]")
+    DIM fewNorm AS INTEGER = LoadDoc("l_two_normals.gltf", normDoc$)
+    Check(lastLoadMsg$ = "(no error)" ANDALSO GetNum(GetInt(fewNorm, "geometry"), "triangles") = 1, "a mesh whose normals are not one for each vertex (2 for 3 vertices) loads with its triangle")
+    Check(plainGeo > 0 ANDALSO SameExact(GetArr(GetInt(fewNorm, "geometry"), "normals"), GetArr(plainGeo, "normals")), "it is made without them: its normals read as those of the same file without normals")
+    DIM twoUvBin$ AS STRING = Floats$(triPositions) + Floats$([0.5, 0.5, 0.25, 0.25]) + Shorts$([0, 1, 2]) + zeroByte$ + zeroByte$
+    DIM uvDoc$ AS STRING = Swap$(triBase$, "@BUF@", DataBuf$(twoUvBin$))
+    uvDoc$ = Swap$(uvDoc$, "{'POSITION': 0}", "{'POSITION': 0, 'TEXCOORD_0': 2}")
+    uvDoc$ = Swap$(uvDoc$, "'count': 3, 'type': 'SCALAR'}]", "'count': 3, 'type': 'SCALAR'}, {'bufferView': 2, 'componentType': 5126, 'count': 2, 'type': 'VEC2'}]")
+    uvDoc$ = Swap$(uvDoc$, "{'buffer': 0, 'byteOffset': 36, 'byteLength': 6}]", "{'buffer': 0, 'byteOffset': 52, 'byteLength': 6}, {'buffer': 0, 'byteOffset': 36, 'byteLength': 16}]")
+    DIM fewUv AS INTEGER = LoadDoc("l_two_uvs.gltf", uvDoc$)
+    Check(lastLoadMsg$ = "(no error)" ANDALSO GetNum(GetInt(fewUv, "geometry"), "triangles") = 1, "a mesh whose texture coordinates are not one for each vertex (2 for 3 vertices) loads with its triangle")
+    Check(plainGeo > 0 ANDALSO SameExact(GetArr(GetInt(fewUv, "geometry"), "uvs"), GetArr(plainGeo, "uvs")), "it is made without them: its uvs read as those of the same file without texture coordinates")
+
+    ' indices beyond the last whole triangle
+    DIM fiveBin$ AS STRING = Floats$(triPositions) + Shorts$([0, 1, 2, 0, 1]) + zeroByte$ + zeroByte$
+    DIM fiveDoc$ AS STRING = Swap$(Swap$(Swap$(triBase$, "@BUF@", DataBuf$(fiveBin$)), "'count': 3, 'type': 'SCALAR'", "'count': 5, 'type': 'SCALAR'"), "'byteOffset': 36, 'byteLength': 6", "'byteOffset': 36, 'byteLength': 10")
+    DIM five AS INTEGER = LoadDoc("l_five.gltf", fiveDoc$)
+    Check(lastLoadMsg$ = "(no error)" ANDALSO GetNum(GetInt(five, "geometry"), "triangles") = 1, "a mesh of five indices loads with one triangle")
+    ExactCheck(GetArr(GetInt(five, "geometry"), "indices"), [0, 1, 2], "indices beyond the last whole triangle are left out: of 0, 1, 2, 0, 1 the indices 0, 1, 2 stay")
+
+    ' what no drawn mesh uses
+    DIM sparseDoc$ AS STRING = Swap$(TriDoc$(), "'count': 3, 'type': 'SCALAR'}]", "'count': 3, 'type': 'SCALAR'}, {'componentType': 5126, 'count': 3, 'type': 'VEC3', 'sparse': {'count': 1, 'indices': {'bufferView': 1, 'componentType': 5123}, 'values': {'bufferView': 0}}}]")
+    DIM sparse AS INTEGER = LoadDoc("l_sparse.gltf", sparseDoc$)
+    Check(lastLoadMsg$ = "(no error)" ANDALSO GetNum(GetInt(sparse, "geometry"), "triangles") = 1, "a sparse accessor that no mesh uses does not stop the load: the triangle is there")
+    DIM spareBin$ AS STRING = Floats$(triPositions) + Shorts$([0, 1, 2]) + zeroByte$ + zeroByte$ + Shorts$([0, 1, 3]) + zeroByte$ + zeroByte$
+    DIM spareDoc$ AS STRING = Swap$(triBase$, "@BUF@", DataBuf$(spareBin$))
+    spareDoc$ = Swap$(spareDoc$, "'material': 0}]}]", "'material': 0}]}, {'primitives': [{'attributes': {'POSITION': 0}, 'indices': 2}]}]")
+    spareDoc$ = Swap$(spareDoc$, "'count': 3, 'type': 'SCALAR'}]", "'count': 3, 'type': 'SCALAR'}, {'bufferView': 2, 'componentType': 5123, 'count': 3, 'type': 'SCALAR'}]")
+    spareDoc$ = Swap$(spareDoc$, "{'buffer': 0, 'byteOffset': 36, 'byteLength': 6}]", "{'buffer': 0, 'byteOffset': 36, 'byteLength': 6}, {'buffer': 0, 'byteOffset': 44, 'byteLength': 6}]")
+    DIM spare AS INTEGER = LoadDoc("l_spare_mesh.gltf", spareDoc$)
+    Check(lastLoadMsg$ = "(no error)" ANDALSO GetNum(GetInt(spare, "geometry"), "triangles") = 1, "the numbers of a mesh that is not drawn are not looked at: a mesh no node uses, with an index beyond its vertices, does not stop the load")
+ENDSUB
+
+' ---- a geometry without uvs or without indices ----
+
+SUB BareGeometry()
+    DIM sixPositions AS ARRAY = [0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]
+    DIM sixUvs AS ARRAY = [0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1]
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "bare"})
+    SCENE.ADD(top, SCENE.CREATE("mesh", {"name": "neither", "geometry": SCENE.CREATE("geometry", {"positions": [0, 0, 0, 1, 0, 0, 0, 1, 0]})}))
+    SCENE.ADD(top, SCENE.CREATE("mesh", {"name": "uvsOnly", "geometry": SCENE.CREATE("geometry", {"positions": sixPositions, "uvs": sixUvs})}))
+    SCENE.ADD(top, SCENE.CREATE("mesh", {"name": "indexOnly", "geometry": SCENE.CREATE("geometry", {"positions": [0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0], "indices": [0, 1, 2, 2, 1, 3]})}))
+    DIM textFile$ AS STRING = NewGltf$("bare")
+    DIM binaryFile$ AS STRING = NewPath$("bare.glb")
+    DIM msg$ AS STRING = SaveError$(top, textFile$)
+    IF msg$ = "(no error)" THEN msg$ = SaveError$(top, binaryFile$)
+    NoError(msg$, "geometries without uvs or without indices are saved as .gltf and as .glb")
+    DIM loaded AS INTEGER = LoadTop(binaryFile$)
+    SameTree(top, loaded, 0, "SCENE.DUMP of the tree with such geometries loaded from .glb is that of the saved one except for the handles")
+    SameTree(top, LoadTop(textFile$), 0, "SCENE.DUMP of the tree with such geometries loaded from .gltf is that of the saved one except for the handles")
+    ExactCheck(GetArr(GeoOf(loaded, "neither"), "indices"), [0, 1, 2], "a geometry that had no indices comes back with the indices 0, 1, 2")
+    ExactCheck(GetArr(GeoOf(loaded, "uvsOnly"), "indices"), [0, 1, 2, 3, 4, 5], "a geometry of six vertices that had no indices comes back with the indices 0, 1, 2 and so on to 5")
+    ExactCheck(GetArr(GeoOf(loaded, "uvsOnly"), "uvs"), sixUvs, "the uvs of a geometry without indices come back as they were written")
+    ExactCheck(GetArr(GeoOf(loaded, "indexOnly"), "indices"), [0, 1, 2, 2, 1, 3], "the indices of a geometry without uvs come back as they were written")
+    Check(GeoOf(loaded, "neither") > 0 ANDALSO LEN(GetArr(GeoOf(loaded, "neither"), "uvs")) = 0 ANDALSO LEN(GetArr(GeoOf(loaded, "indexOnly"), "uvs")) = 0, "a geometry that had no uvs comes back without uvs: the difference the text names is in positions, normals and indices only")
+    DIM doc AS MAP = ParseFile(textFile$)
+    Check(AttrOf(doc, "uvsOnly", "TEXCOORD_0") >= 0 ANDALSO AttrOf(doc, "neither", "POSITION") >= 0 ANDALSO AttrOf(doc, "neither", "TEXCOORD_0") = -1 ANDALSO AttrOf(doc, "indexOnly", "TEXCOORD_0") = -1, "texture coordinates are written where the geometry has them: TEXCOORD_0 for the geometry with uvs, none for the two without")
+ENDSUB
+
 SUB RunAll()
+    TRY
+        MovedTogether()
+    CATCH
+        Broke("MovedTogether", ERRMSG$)
+    ENDTRY
+    TRY
+        ExtrasByHand()
+    CATCH
+        Broke("ExtrasByHand", ERRMSG$)
+    ENDTRY
+    TRY
+        LoadLimits()
+    CATCH
+        Broke("LoadLimits", ERRMSG$)
+    ENDTRY
+    TRY
+        BareGeometry()
+    CATCH
+        Broke("BareGeometry", ERRMSG$)
+    ENDTRY
     TRY
         RoundTrip("glb")
     CATCH

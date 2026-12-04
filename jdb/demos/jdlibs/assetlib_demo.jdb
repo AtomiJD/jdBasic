@@ -1,0 +1,57 @@
+' Three models stored in a library folder, searched by name and by tag,
+' and one of them loaded again. Needs a build with OPENGL.
+'
+'   jdBasic jdb/demos/jdlibs/assetlib_demo.jdb [folder]
+'
+' Without an argument the library is made in a temp folder.
+
+IMPORT ASSETLIB
+
+DIM args = OS.ARGS()
+DIM folder$ = ""
+IF LEN(args) > 0 THEN folder$ = args[LEN(args) - 1]
+IF folder$ = "" ORELSE ENDSWITH(LCASE$(folder$), ".jdb") THEN
+    folder$ = MKTEMP$("jdbassets")
+ENDIF
+
+IF NOT OS.FEATURE("OPENGL") THEN
+    PRINT "This demo needs a build with OPENGL."
+    END
+ENDIF
+
+DIM wood = SCENE.CREATE("standard", {"color": [150, 100, 60], "roughness": 0.8})
+DIM steel = SCENE.CREATE("standard", {"color": [170, 175, 185], "metalness": 0.9, "roughness": 0.3})
+
+DIM crate = SCENE.CREATE("mesh", {"name": "crate", "geometry": SCENE.CREATE("box"), "material": wood})
+
+DIM barrel = SCENE.CREATE("mesh", {"name": "barrel", "geometry": SCENE.CREATE("cylinder", {"height": 1.4}), "material": wood})
+
+DIM lamp = SCENE.CREATE("group", {"name": "lamp"})
+SCENE.ADD(lamp, SCENE.CREATE("mesh", {"name": "pole", "geometry": SCENE.CREATE("cylinder", {"radiustop": 0.05, "radiusbottom": 0.05, "height": 2}), "material": steel, "position": [0, 1, 0]}))
+SCENE.ADD(lamp, SCENE.CREATE("mesh", {"name": "head", "geometry": SCENE.CREATE("sphere", {"radius": 0.2}), "material": steel, "position": [0, 2.1, 0]}))
+
+DIM stored = ASSETLIB.STORE(folder$, "crate", crate, {"tags": ["prop", "wood"], "licence": "CC0-1.0"})
+stored = ASSETLIB.STORE(folder$, "barrel", barrel, {"tags": ["prop", "wood"], "licence": "CC0-1.0"})
+stored = ASSETLIB.STORE(folder$, "street-lamp", lamp, {"tags": ["prop", "metal", "street"], "licence": "CC0-1.0"})
+
+PRINT "library: "; folder$
+PRINT "tags:    "; ASSETLIB.TAGS(folder$)
+PRINT
+
+SUB Show(title$, hits)
+    PRINT title$
+    DIM k = 0
+    FOR k = 0 TO LEN(hits) - 1
+        DIM hit = hits[k]
+        PRINT "  "; RPAD$(hit{"name"}, 14); JOIN(hit{"tags"}, " "); "   "; hit{"preview"}
+    NEXT k
+ENDSUB
+
+Show("everything of wood:", ASSETLIB.SEARCH(folder$, "", ["wood"]))
+Show("the word 'lamp':", ASSETLIB.SEARCH(folder$, "lamp"))
+Show("'street prop':", ASSETLIB.SEARCH(folder$, "street prop"))
+
+DIM again = ASSETLIB.LOAD(folder$, "street-lamp")
+PRINT
+DIM seen = SCENE.DUMP(again)
+PRINT "loaded again: "; seen{"name"}; " with "; LEN(seen{"children"}); " parts, bounds "; seen{"bounds"}

@@ -510,7 +510,9 @@ void keep_pictures_below(Json& extras, const std::string& folder) {
         const std::string path = slashed(m.second.text);
         const bool beside = !home.empty() && path.size() > home.size() && path.compare(0, home.size(), home) == 0 &&
                             stays_below(path.substr(home.size()));
-        if (!beside && !stays_below(path)) m.second.text.clear();
+        // A path into the network stays, for the error it gets when it is applied.
+        const bool network = path.size() >= 2 && path[0] == '/' && path[1] == '/';
+        if (!beside && !network && !stays_below(path)) m.second.text.clear();
     }
 }
 
@@ -618,6 +620,27 @@ struct Reader {
         return out;
     }
 
+    // The place of a picture the extras name, after the glTF file moved: when
+    // the saved path ends in the place the file itself gives for the picture,
+    // it is that place below the folder the file is in now.
+    std::string moved(const std::string& saved, const cgltf_texture* t) const {
+        if (!t || !t->image || !t->image->uri || std::strncmp(t->image->uri, "data:", 5) == 0) return saved;
+        const std::string uri = decoded(t->image->uri);
+        if (!stays_below(uri)) return saved;
+        std::string path = saved;
+        for (char& c : path)
+            if (c == '\\') c = '/';
+        const bool ends = path == uri || (path.size() > uri.size() && path[path.size() - uri.size() - 1] == '/' &&
+                                          path.compare(path.size() - uri.size(), uri.size(), uri) == 0);
+        return ends ? folder + uri : saved;
+    }
+
+    void move_picture(Json& extras, const char* name, const cgltf_texture* t) const {
+        for (auto& m : extras.members)
+            if (m.first == name && m.second.type == Json::Text && !m.second.text.empty())
+                m.second.text = moved(m.second.text, t);
+    }
+
     // The texture object for a use of a glTF texture, or 0 when its picture
     // is not a file beside or below the glTF file.
     int64_t texture(const cgltf_texture* t, const cgltf_texture_transform* transform) {
@@ -641,6 +664,7 @@ struct Reader {
         int64_t h = 0;
         if (own) {
             h = make("texture", made.textures);
+            move_picture(extras, "file", t);
             keep_pictures_below(extras, folder);
             apply_entry(h, extras, [](const Json&) { return (int64_t)0; }, {}, fn);
         } else if (t->image && t->image->uri && std::strncmp(t->image->uri, "data:", 5) != 0) {
@@ -683,6 +707,12 @@ struct Reader {
             if (!kind || kind->type != Json::Text) fail(fn, "the extras of a material have no \"kind\"");
             h = make(kind->text, made.materials);
             if (!is_material(find(h)->kind)) fail(fn, "\"" + kind->text + "\" in the extras of a material is not a material");
+            const cgltf_pbr_metallic_roughness& look = m->pbr_metallic_roughness;
+            move_picture(extras, "map", m->has_pbr_metallic_roughness ? look.base_color_texture.texture : nullptr);
+            move_picture(extras, "roughnessmap", m->has_pbr_metallic_roughness ? look.metallic_roughness_texture.texture : nullptr);
+            move_picture(extras, "metalnessmap", m->has_pbr_metallic_roughness ? look.metallic_roughness_texture.texture : nullptr);
+            move_picture(extras, "emissivemap", m->emissive_texture.texture);
+            move_picture(extras, "normalmap", m->normal_texture.texture);
             keep_pictures_below(extras, folder);
             apply_entry(h, extras, [&](const Json& n) -> int64_t {
                 if (n.type != Json::Number || !std::isfinite(n.number) || n.number != std::floor(n.number) ||

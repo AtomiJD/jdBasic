@@ -1,0 +1,489 @@
+' ASSETLIB: the entry and its defaults, the list in the order of the names,
+' the search with its points, the tags, the bytes of assets.json, a file
+' written by hand, every error with the start of its text, and with OPENGL
+' the model file, the contact sheet and the loaded node.
+
+IMPORT TESTKIT, ASSETLIB
+
+DIM work$ = MKTEMP$("jdbassetlib")
+MKDIR work$
+DIM nl$ = CHR$(10)
+
+' Text with ' in place of the double quote.
+FUNC Q$(t$)
+    RETURN REPLACE$(t$, "'", CHR$(34))
+ENDFUNC
+
+FUNC Names$(entries)
+    DIM joined$ = ""
+    DIM i = 0
+    FOR i = 0 TO LEN(entries) - 1
+        IF i > 0 THEN joined$ = joined$ + ","
+        joined$ = joined$ + entries[i]{"name"}
+    NEXT i
+    RETURN joined$
+ENDFUNC
+
+FUNC IsDay(d$)
+    IF LEN(d$) <> 10 THEN RETURN FALSE
+    DIM i = 0
+    FOR i = 0 TO 9
+        DIM code = ASC(MID$(d$, i, 1))
+        IF i = 4 ORELSE i = 7 THEN
+            IF code <> 45 THEN RETURN FALSE
+        ELSE
+            IF code < 48 ORELSE code > 57 THEN RETURN FALSE
+        ENDIF
+    NEXT i
+    RETURN TRUE
+ENDFUNC
+
+FUNC PutErr$(folder$, info)
+    DIM msg$ = ""
+    TRY
+        DIM written = ASSETLIB.PUT(folder$, info)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC ListErr$(folder$)
+    DIM msg$ = ""
+    TRY
+        DIM got = ASSETLIB.LIST(folder$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FindErr$(folder$, asset$)
+    DIM msg$ = ""
+    TRY
+        DIM got = ASSETLIB.FIND(folder$, asset$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC HasErr$(folder$, asset$)
+    DIM msg$ = ""
+    TRY
+        DIM got = ASSETLIB.HAS(folder$, asset$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC DropErr$(folder$, asset$)
+    DIM msg$ = ""
+    TRY
+        DIM got = ASSETLIB.DROP(folder$, asset$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SearchErr$(folder$, query$)
+    DIM msg$ = ""
+    TRY
+        DIM got = ASSETLIB.SEARCH(folder$, query$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC TagsErr$(folder$)
+    DIM msg$ = ""
+    TRY
+        DIM got = ASSETLIB.TAGS(folder$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC PathErr$(folder$, asset$)
+    DIM msg$ = ""
+    TRY
+        DIM got$ = ASSETLIB.PATH$(folder$, asset$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC StoreErr$(folder$, asset$, node, info)
+    DIM msg$ = ""
+    TRY
+        DIM got = ASSETLIB.STORE(folder$, asset$, node, info)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC LoadErr$(folder$, asset$)
+    DIM msg$ = ""
+    TRY
+        DIM got = ASSETLIB.LOAD(folder$, asset$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+SUB ExpectStart(msg$, prefix$, label$)
+    TESTKIT.EQ(LEFT$(msg$, LEN(prefix$)), prefix$, label$)
+ENDSUB
+
+' One check for both: the start of the text and that it names the file.
+SUB ExpectFileError(msg$, prefix$, label$)
+    DIM named$ = "does not name assets.json"
+    IF INSTR(msg$, "assets.json") >= 0 THEN named$ = "names assets.json"
+    TESTKIT.EQ(LEFT$(msg$, LEN(prefix$)) + named$, prefix$ + "names assets.json", label$ + " whose text names the file")
+ENDSUB
+
+FUNC SearchNames$(folder$, query$)
+    RETURN Names$(ASSETLIB.SEARCH(folder$, query$))
+ENDFUNC
+
+TESTKIT.SUITE("a folder without a list")
+DIM absent$ = work$ + "/not_there"
+TESTKIT.EQ(LEN(ASSETLIB.LIST(absent$)), 0, "LIST of a folder that is not there is []")
+TESTKIT.EQ(TYPEOF(ASSETLIB.FIND(absent$, "crate")), "NONE", "FIND in a folder that is not there is NONE")
+TESTKIT.ISFALSE(ASSETLIB.HAS(absent$, "crate"), "HAS in a folder that is not there is FALSE")
+DIM bare_folder$ = work$ + "/bare_folder"
+MKDIR bare_folder$
+TESTKIT.EQ(LEN(ASSETLIB.LIST(bare_folder$)), 0, "LIST of a folder without assets.json is []")
+
+TESTKIT.SUITE("the entry and its defaults")
+DIM basics$ = work$ + "/basics"
+DIM plain = ASSETLIB.PUT(basics$, {"name": "bare"})
+TESTKIT.ISTRUE(FILE.ISDIR(basics$) ANDALSO FILE.EXISTS(basics$ + "/assets.json"), "PUT makes the folder and assets.json when they are not there")
+TESTKIT.EQ(MAP.SIZE(plain), 10, "an entry has ten keys")
+DIM key_names = ["name", "file", "tags", "bounds", "preview", "origin", "prompt", "source", "licence", "added"]
+DIM keys_there = 0
+DIM k = 0
+FOR k = 0 TO LEN(key_names) - 1
+    IF MAP.EXISTS(plain, key_names[k]) THEN keys_there = keys_there + 1
+NEXT k
+TESTKIT.EQ(keys_there, 10, "always all of them: name, file, tags, bounds, preview, origin, prompt, source, licence, added")
+TESTKIT.EQ(plain{"name"}, "bare", "the name that was given")
+TESTKIT.EQ(plain{"file"}, "bare.glb", "the default of file is <name>.glb")
+TESTKIT.EQ(LEN(plain{"tags"}), 0, "the default of tags is an empty array")
+TESTKIT.EQ(LEN(plain{"bounds"}), 0, "bounds is [] when it is not known")
+TESTKIT.EQ(plain{"preview"} + "|" + plain{"prompt"} + "|" + plain{"source"}, "||", "the defaults of preview, prompt and source are empty texts")
+TESTKIT.EQ(plain{"origin"}, "code", "the default of origin is code")
+TESTKIT.EQ(plain{"licence"}, "unknown", "the default of licence is unknown")
+TESTKIT.ISTRUE(IsDay(plain{"added"}), "added is a day as YYYY-MM-DD")
+
+DIM full_info = {"name": "robot", "file": "models/robot.glb", "tags": ["metal", "figure"], _
+    "bounds": [-0.5, 0.25, -1.5, 0.5, 2.25, 1.5], "preview": "models/robot.png", "origin": "generated", _
+    "prompt": "a small robot", "source": "studio", "licence": "CC-BY-4.0", "added": "2024-02-29"}
+DIM full = ASSETLIB.PUT(basics$, full_info)
+TESTKIT.EQ(full{"file"}, "models/robot.glb", "PUT answers the file that was given")
+DIM found = ASSETLIB.FIND(basics$, "robot")
+TESTKIT.EQ(found{"name"}, "robot", "FIND answers the entry with that name")
+TESTKIT.EQ(found{"preview"} + "|" + found{"origin"} + "|" + found{"prompt"}, "models/robot.png|generated|a small robot", "the entry read back has its preview, origin and prompt")
+TESTKIT.EQ(found{"source"} + "|" + found{"licence"} + "|" + found{"added"}, "studio|CC-BY-4.0|2024-02-29", "the entry read back has its source, licence and added")
+TESTKIT.EQ(JSON.STRINGIFY$(found{"tags"}), JSON.STRINGIFY$(["figure", "metal"]), "the entry read back has its tags in the order of the alphabet")
+TESTKIT.EQ(JSON.STRINGIFY$(found{"bounds"}), JSON.STRINGIFY$([-0.5, 0.25, -1.5, 0.5, 2.25, 1.5]), "the entry read back has its bounds")
+TESTKIT.EQ(TYPEOF(ASSETLIB.FIND(basics$, "nobody")), "NONE", "FIND of a name the list does not have is NONE")
+TESTKIT.ISTRUE(ASSETLIB.HAS(basics$, "robot"), "HAS is TRUE when there is such an entry")
+TESTKIT.ISFALSE(ASSETLIB.HAS(basics$, "nobody"), "HAS is FALSE when there is none")
+TESTKIT.EQ(ASSETLIB.LIST(basics$)[1]{"licence"}, "CC-BY-4.0", "an entry of LIST carries its keys")
+TESTKIT.EQ(ASSETLIB.PATH$(basics$, "bare"), basics$ + "/bare.glb", "PATH$ is the folder, a / and the default file")
+DIM holder = {"folder": basics$, "names": ["bare", "robot"]}
+TESTKIT.EQ(ASSETLIB.PATH$(holder{"folder"}, holder{"names"}[1]), basics$ + "/models/robot.glb", "PATH$ is the folder, a / and the file that was given")
+
+TESTKIT.SUITE("how PUT normalises tags")
+DIM tagged = ASSETLIB.PUT(basics$, {"name": "bench", "tags": ["Wood", "prop", "wood", "PROP", "garden"]})
+TESTKIT.EQ(JSON.STRINGIFY$(tagged{"tags"}), JSON.STRINGIFY$(["garden", "prop", "wood"]), "tags are lower case, each once, in the order of the alphabet")
+TESTKIT.EQ(JSON.STRINGIFY$(ASSETLIB.FIND(basics$, "bench"){"tags"}), JSON.STRINGIFY$(["garden", "prop", "wood"]), "and they are written that way")
+DIM padded$ = PutErr$(basics$, {"name": "stool", "tags": [" prop ", "wood"]})
+TESTKIT.EQ(padded$, "", "a tag with spaces around it is taken")
+IF padded$ = "" THEN
+    TESTKIT.EQ(JSON.STRINGIFY$(ASSETLIB.FIND(basics$, "stool"){"tags"}), JSON.STRINGIFY$(["prop", "wood"]), "tags are without spaces around them")
+ENDIF
+
+TESTKIT.SUITE("replacing an entry")
+DIM replace_folder$ = work$ + "/replace"
+DIM first_put = ASSETLIB.PUT(replace_folder$, {"name": "crate", "added": "2020-01-31", "tags": ["old"], "licence": "MIT"})
+DIM second_put = ASSETLIB.PUT(replace_folder$, {"name": "crate", "source": "shed"})
+TESTKIT.EQ(LEN(ASSETLIB.LIST(replace_folder$)), 1, "an entry of that name is replaced, the list holds one still")
+TESTKIT.EQ(second_put{"added"}, "2020-01-31", "the replaced entry keeps its added")
+TESTKIT.EQ(second_put{"source"}, "shed", "the replaced entry has what the new info gives")
+TESTKIT.EQ(second_put{"licence"} + "|" + JOIN(second_put{"tags"}, ","), "unknown|", "licence and tags the new info leaves out take their defaults")
+TESTKIT.EQ(ASSETLIB.FIND(replace_folder$, "crate"){"added"}, "2020-01-31", "the kept added is the one in the list")
+DIM third_put = ASSETLIB.PUT(replace_folder$, {"name": "crate", "added": "2021-06-15"})
+TESTKIT.EQ(third_put{"added"}, "2021-06-15", "an added the info gives replaces the kept one")
+
+TESTKIT.SUITE("the order of the names")
+DIM order_folder$ = work$ + "/order"
+DIM name_order = ["pine", "anvil", "crate", "b2", "barrel"]
+DIM put_one = {"name": ""}
+FOR k = 0 TO LEN(name_order) - 1
+    put_one = ASSETLIB.PUT(order_folder$, {"name": name_order[k]})
+NEXT k
+TESTKIT.EQ(Names$(ASSETLIB.LIST(order_folder$)), "anvil,b2,barrel,crate,pine", "LIST is in the order of the names, not of the puts")
+
+TESTKIT.SUITE("the search")
+DIM forest$ = work$ + "/forest"
+put_one = ASSETLIB.PUT(forest$, {"name": "tree_pine", "tags": ["plant", "green"]})
+put_one = ASSETLIB.PUT(forest$, {"name": "rock", "tags": ["stone", "green"]})
+put_one = ASSETLIB.PUT(forest$, {"name": "oak", "tags": ["tree", "plant"]})
+put_one = ASSETLIB.PUT(forest$, {"name": "tree", "tags": ["plant"]})
+put_one = ASSETLIB.PUT(forest$, {"name": "pine_tree", "tags": ["plant"]})
+put_one = ASSETLIB.PUT(forest$, {"name": "apple_tree", "tags": ["plant"]})
+DIM every_name$ = "apple_tree,oak,pine_tree,rock,tree,tree_pine"
+TESTKIT.EQ(Names$(ASSETLIB.SEARCH(forest$)), every_name$, "without a query and tags every entry matches, in the order of the names")
+TESTKIT.EQ(Names$(ASSETLIB.SEARCH(forest$, "")), every_name$, "an empty query matches every entry")
+TESTKIT.EQ(Names$(ASSETLIB.SEARCH(forest$, "", [])), every_name$, "an empty query with no tags matches every entry")
+TESTKIT.EQ(Names$(ASSETLIB.SEARCH(forest$, "tree")), "tree,tree_pine,apple_tree,oak,pine_tree", "whole name 3, begins with 2, inside or tag 1; the same points in the order of the names")
+DIM hits = ASSETLIB.SEARCH(forest$, "tree")
+TESTKIT.EQ(MAP.SIZE(hits[0]), 10, "a hit is an entry with its ten keys")
+DIM shout$ = "TREE"
+TESTKIT.EQ(Names$(ASSETLIB.SEARCH(forest$, shout$)), "tree,tree_pine,apple_tree,oak,pine_tree", "upper and lower case are the same")
+TESTKIT.EQ(SearchNames$(forest$, "pi" + "ne"), "pine_tree,tree_pine", "begins with the word (2) comes before the word inside (1)")
+TESTKIT.EQ(Names$(ASSETLIB.SEARCH(forest$, "plant")), "apple_tree,oak,pine_tree,tree,tree_pine", "a word that is a tag gives 1 point each, so the order of the names")
+TESTKIT.EQ(LEN(ASSETLIB.SEARCH(forest$, "pla")), 0, "a word that is only part of a tag does not match")
+DIM queries = {"two": "p tree", "both": ["oak tree", "tree green"]}
+TESTKIT.EQ(Names$(ASSETLIB.SEARCH(forest$, queries{"two"})), "pine_tree,tree_pine,apple_tree", "two words: the points add up (3, 3, 2) and every word must match")
+TESTKIT.EQ(Names$(ASSETLIB.SEARCH(forest$, queries{"both"}[0])), "oak", "one word the name, the other a tag")
+TESTKIT.EQ(Names$(ASSETLIB.SEARCH(forest$, queries{"both"}[1])), "tree_pine", "every word must be part of the name or one of the tags")
+TESTKIT.EQ(Names$(ASSETLIB.SEARCH(forest$, "", ["green"])), "rock,tree_pine", "the tags argument alone: the entries that carry the tag")
+TESTKIT.EQ(Names$(ASSETLIB.SEARCH(forest$, "", ["green", "plant"])), "tree_pine", "an entry must carry every tag of the tags array")
+TESTKIT.EQ(Names$(ASSETLIB.SEARCH(forest$, "tree", ["plant"])), "tree,tree_pine,apple_tree,oak,pine_tree", "a query and tags: the order comes from the query")
+
+TESTKIT.SUITE("the tags")
+DIM tag_numbers = ASSETLIB.TAGS(forest$)
+TESTKIT.EQ(MAP.SIZE(tag_numbers), 4, "TAGS has each tag once")
+TESTKIT.EQ(tag_numbers{"plant"}, 5, "the number of entries that carry plant")
+TESTKIT.EQ(tag_numbers{"green"} * 10 + tag_numbers{"stone"}, 21, "two entries carry green, one carries stone")
+TESTKIT.EQ(ASSETLIB.TAGS(forest$){"tree"}, 1, "the number of entries that carry tree")
+TESTKIT.ISFALSE(MAP.EXISTS(tag_numbers, "wood"), "a tag no entry carries is not in the map")
+
+TESTKIT.SUITE("dropping an entry")
+DIM drop_folder$ = work$ + "/dropping"
+MKDIR drop_folder$
+BINWRITER drop_folder$ + "/keep.glb", "model"
+BINWRITER drop_folder$ + "/keep.png", "picture"
+put_one = ASSETLIB.PUT(drop_folder$, {"name": "keep", "preview": "keep.png"})
+put_one = ASSETLIB.PUT(drop_folder$, {"name": "other"})
+TESTKIT.ISTRUE(ASSETLIB.DROP(drop_folder$, "keep"), "DROP is TRUE when an entry of that name was taken out")
+TESTKIT.ISFALSE(ASSETLIB.HAS(drop_folder$, "keep"), "the dropped entry is not in the list")
+TESTKIT.EQ(Names$(ASSETLIB.LIST(drop_folder$)), "other", "the other entry stays")
+TESTKIT.EQ(BINREADER$(drop_folder$ + "/keep.glb") + "|" + BINREADER$(drop_folder$ + "/keep.png"), "model|picture", "the files of the model stay")
+TESTKIT.ISFALSE(ASSETLIB.DROP(drop_folder$, "keep"), "DROP is FALSE when there was none")
+
+TESTKIT.SUITE("the bytes of assets.json")
+DIM made$ = work$ + "/made"
+DIM list_file$ = made$ + "/assets.json"
+DIM head$ = Q$("{'assetlib': 1, 'assets': [") + nl$
+DIM tail$ = "]}" + nl$
+DIM crate_line$ = Q$("  {'name': 'crate', 'file': 'crate.glb', 'tags': ['prop', 'wood'], 'bounds': [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5], 'preview': 'crate.png', 'origin': 'code', 'prompt': '', 'source': '', 'licence': 'CC0-1.0', 'added': '2026-12-04'}")
+DIM anvil_line$ = Q$("  {'name': 'anvil', 'file': 'metal/anvil.glb', 'tags': ['metal'], 'bounds': [-0.25, 0.5, -0.75, 0.25, 1.5, 0.75], 'preview': 'metal/anvil.png', 'origin': 'imported', 'prompt': '', 'source': 'forge', 'licence': 'MIT', 'added': '2025-03-09'}")
+DIM pine_line$ = Q$("  {'name': 'pine', 'file': 'pine.glb', 'tags': ['green', 'plant'], 'bounds': [-1.5, 0.5, -1.5, 1.5, 6.5, 1.5], 'preview': 'pine.png', 'origin': 'generated', 'prompt': 'a small pine', 'source': '', 'licence': 'CC0-1.0', 'added': '2026-01-02'}")
+DIM crate_info = {"name": "crate", "tags": ["wood", "prop"], "bounds": [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5], _
+    "preview": "crate.png", "licence": "CC0-1.0", "added": "2026-12-04"}
+DIM anvil_info = {"name": "anvil", "file": "metal/anvil.glb", "tags": ["metal"], "bounds": [-0.25, 0.5, -0.75, 0.25, 1.5, 0.75], _
+    "preview": "metal/anvil.png", "origin": "imported", "source": "forge", "licence": "MIT", "added": "2025-03-09"}
+DIM pine_info = {"name": "pine", "tags": ["plant", "green"], "bounds": [-1.5, 0.5, -1.5, 1.5, 6.5, 1.5], _
+    "preview": "pine.png", "origin": "generated", "prompt": "a small pine", "licence": "CC0-1.0", "added": "2026-01-02"}
+put_one = ASSETLIB.PUT(made$, crate_info)
+TESTKIT.EQ(BINREADER$(list_file$), head$ + crate_line$ + nl$ + tail$, "one entry: the line of the readme, two spaces before it, no comma after it, a line feed at the end of the file")
+put_one = ASSETLIB.PUT(made$, pine_info)
+put_one = ASSETLIB.PUT(made$, anvil_info)
+DIM three$ = head$ + anvil_line$ + "," + nl$ + crate_line$ + "," + nl$ + pine_line$ + nl$ + tail$
+TESTKIT.EQ(BINREADER$(list_file$), three$, "three entries: one on each line in the order of the names, all but the last end with a comma")
+TESTKIT.EQ(INSTR(BINREADER$(list_file$), CHR$(13)), -1, "lines end with a line feed alone")
+put_one = ASSETLIB.PUT(made$, crate_info)
+TESTKIT.EQ(BINREADER$(list_file$), three$, "writing the list again without a change gives the same bytes")
+DIM dropped_one = ASSETLIB.DROP(made$, "crate")
+TESTKIT.EQ(BINREADER$(list_file$), head$ + anvil_line$ + "," + nl$ + pine_line$ + nl$ + tail$, "after a DROP the whole file is written without that line")
+dropped_one = ASSETLIB.DROP(made$, "anvil")
+dropped_one = ASSETLIB.DROP(made$, "pine")
+TESTKIT.EQ(BINREADER$(list_file$), head$ + tail$, "an empty list is the head, a line break and ]}, and the file ends with a line break")
+
+TESTKIT.SUITE("a file written by hand")
+DIM hand$ = work$ + "/hand"
+MKDIR hand$
+DIM hand_text$ = Q$("{'assets':[{'name':'zeta','added':'2025-01-02'},") + nl$ + _
+    Q$("{'added':'2024-02-29','licence':'MIT','name':'alpha','tags':['metal','tool'],'origin':'imported',") + _
+    Q$("'source':'forge','file':'models/alpha.glb','preview':'models/alpha.png',") + _
+    Q$("'bounds':[-1.5,0.5,0.25,1.5,2.5,0.75],'prompt':''}],") + nl$ + Q$("  'assetlib':1}")
+BINWRITER hand$ + "/assets.json", hand_text$
+TESTKIT.EQ(Names$(ASSETLIB.LIST(hand$)), "alpha,zeta", "LIST of a hand-written file is in the order of the names")
+DIM zeta = ASSETLIB.FIND(hand$, "zeta")
+TESTKIT.EQ(MAP.SIZE(zeta), 10, "an entry of the file that leaves keys out has all ten keys")
+TESTKIT.EQ(zeta{"file"} + "|" + zeta{"origin"} + "|" + zeta{"licence"}, "zeta.glb|code|unknown", "file, origin and licence the entry leaves out take their defaults")
+TESTKIT.EQ(LEN(zeta{"tags"}) + LEN(zeta{"bounds"}), 0, "tags and bounds the entry leaves out are empty arrays")
+TESTKIT.EQ(zeta{"preview"} + "|" + zeta{"prompt"} + "|" + zeta{"source"}, "||", "preview, prompt and source the entry leaves out are empty texts")
+TESTKIT.EQ(zeta{"added"}, "2025-01-02", "the added of the file is read")
+DIM alpha = ASSETLIB.FIND(hand$, "alpha")
+TESTKIT.EQ(alpha{"file"}, "models/alpha.glb", "keys in another order are read")
+TESTKIT.EQ(JSON.STRINGIFY$(alpha{"bounds"}), JSON.STRINGIFY$([-1.5, 0.5, 0.25, 1.5, 2.5, 0.75]), "the bounds of the file are read")
+TESTKIT.ISTRUE(ASSETLIB.DROP(hand$, "zeta"), "DROP takes an entry of the file out")
+DIM alpha_line$ = Q$("  {'name': 'alpha', 'file': 'models/alpha.glb', 'tags': ['metal', 'tool'], 'bounds': [-1.5, 0.5, 0.25, 1.5, 2.5, 0.75], 'preview': 'models/alpha.png', 'origin': 'imported', 'prompt': '', 'source': 'forge', 'licence': 'MIT', 'added': '2024-02-29'}")
+TESTKIT.EQ(BINREADER$(hand$ + "/assets.json"), head$ + alpha_line$ + nl$ + tail$, "a call that changes the list writes the whole file in its own layout")
+
+TESTKIT.SUITE("errors: the name")
+DIM errs$ = work$ + "/errors"
+DIM put_start$ = "ASSETLIB.PUT: "
+DIM bad_names = ["", REPEAT$("a", 65), "Crate", "my crate", "_crate", "-crate"]
+DIM bad_name_labels = ["an empty name", "a name of 65 characters", "a name with an upper case letter", _
+    "a name with a space", "a name that begins with _", "a name that begins with -"]
+FOR k = 0 TO LEN(bad_names) - 1
+    DIM bad_name$ = bad_names[k]
+    DIM bad_name_label$ = bad_name_labels[k]
+    ExpectStart(PutErr$(errs$, {"name": bad_name$}), put_start$, bad_name_label$ + " is an error of PUT")
+NEXT k
+TESTKIT.EQ(PutErr$(errs$, {"name": REPEAT$("a", 64)}), "", "a name of 64 characters is taken")
+TESTKIT.EQ(PutErr$(errs$, {"name": "7"}) + PutErr$(errs$, {"name": "0-a_b"}), "", "a name of one digit and a name with - and _ after a digit are taken")
+ExpectStart(PutErr$(errs$, {"tags": ["prop"]}), put_start$, "info without name is an error of PUT")
+
+TESTKIT.SUITE("errors: file and preview")
+DIM bad_paths = ["C:/models/x.glb", "/abs/x.glb", "\abs\x.glb", "sub/../x.glb", "a:b.glb"]
+DIM bad_path_labels = ["an absolute path with a drive", "a path that begins with /", "a path that begins with \", _
+    "a path with .. as one of its parts", "a path with a : in it"]
+FOR k = 0 TO LEN(bad_paths) - 1
+    DIM bad_path$ = bad_paths[k]
+    DIM bad_path_label$ = bad_path_labels[k]
+    ExpectStart(PutErr$(errs$, {"name": "badfile", "file": bad_path$}), put_start$, "file: " + bad_path_label$ + " is an error of PUT")
+NEXT k
+ExpectStart(PutErr$(errs$, {"name": "badpreview", "preview": "/abs/p.png"}), put_start$, "preview: a path that begins with / is an error of PUT")
+ExpectStart(PutErr$(errs$, {"name": "badpreview", "preview": "../p.png"}), put_start$, "preview: a path that begins with .. is an error of PUT")
+TESTKIT.EQ(PutErr$(errs$, {"name": "dots", "file": "sub/a..b.glb", "preview": "sub/a..b.png"}), "", "two dots inside a part of the path are taken")
+
+TESTKIT.SUITE("errors: origin, bounds, tags, added")
+ExpectStart(PutErr$(errs$, {"name": "e1", "origin": "bought"}), put_start$, "an origin other than the three is an error of PUT")
+TESTKIT.EQ(PutErr$(errs$, {"name": "o1", "origin": "code"}) + PutErr$(errs$, {"name": "o2", "origin": "generated"}) + PutErr$(errs$, {"name": "o3", "origin": "imported"}), "", "code, generated and imported are taken")
+ExpectStart(PutErr$(errs$, {"name": "e2", "bounds": [1.5, 2.5, 3.5]}), put_start$, "bounds of three numbers are an error of PUT")
+ExpectStart(PutErr$(errs$, {"name": "e2", "bounds": ["a", "b", "c", "d", "e", "f"]}), put_start$, "bounds of six texts are an error of PUT")
+ExpectStart(PutErr$(errs$, {"name": "e3", "tags": "wood"}), put_start$, "tags that are a text, not an array, are an error of PUT")
+ExpectStart(PutErr$(errs$, {"name": "e3", "tags": [1, 2]}), put_start$, "tags that are numbers are an error of PUT")
+ExpectStart(PutErr$(errs$, {"name": "e3", "tags": ["wood", ""]}), put_start$, "an empty tag is an error of PUT")
+ExpectStart(PutErr$(errs$, {"name": "e3", "tags": ["old wood"]}), put_start$, "a tag with a space in it is an error of PUT")
+ExpectStart(PutErr$(errs$, {"name": "e3", "tags": ["old,wood"]}), put_start$, "a tag with a comma in it is an error of PUT")
+ExpectStart(PutErr$(errs$, {"name": "e4", "added": "04.12.2026"}), put_start$, "added as DD.MM.YYYY is an error of PUT")
+ExpectStart(PutErr$(errs$, {"name": "e4", "added": "2026-12-4"}), put_start$, "added with a day of one digit is an error of PUT")
+
+TESTKIT.SUITE("errors: a key an entry does not have, and the file after a refusal")
+DIM errs_file$ = errs$ + "/assets.json"
+DIM errs_before$ = BINREADER$(errs_file$)
+DIM odd_info = {"name": "e5", "colour": "red"}
+ExpectStart(PutErr$(errs$, odd_info), put_start$, "a key in info that an entry does not have is an error of PUT")
+ExpectStart(PutErr$(errs$, {"name": "e5", "cell": 64}), put_start$, "cell is known to STORE only, in PUT it is an error")
+TESTKIT.EQ(BINREADER$(errs_file$), errs_before$, "a PUT that is refused leaves assets.json as it was")
+ExpectStart(PutErr$(errs$, {"name": "dots", "origin": "bought"}), put_start$, "replacing an entry with an origin other than the three is an error of PUT")
+TESTKIT.EQ(BINREADER$(errs_file$), errs_before$, "a refused replace leaves assets.json as it was")
+TESTKIT.EQ(ASSETLIB.FIND(errs$, "dots"){"file"}, "sub/a..b.glb", "and the entry it would have replaced is as before")
+
+TESTKIT.SUITE("errors: a name the list does not have")
+ExpectStart(PathErr$(errs$, "nobody"), "ASSETLIB.PATH$: ", "PATH$ for a name the list does not have is an error")
+ExpectStart(LoadErr$(errs$, "nobody"), "ASSETLIB.LOAD: ", "LOAD for a name the list does not have is an error")
+
+TESTKIT.SUITE("errors: assets.json")
+DIM broken$ = work$ + "/broken"
+MKDIR broken$
+DIM broken_file$ = broken$ + "/assets.json"
+BINWRITER broken_file$, "this is not JSON" + nl$
+ExpectFileError(ListErr$(broken$), "ASSETLIB.LIST: ", "LIST of an assets.json that is not JSON is an error")
+ExpectFileError(PutErr$(broken$, {"name": "crate"}), "ASSETLIB.PUT: ", "PUT into an assets.json that is not JSON is an error")
+BINWRITER broken_file$, Q$("{'assets': [") + nl$ + Q$("  {'name': 'crate'}") + nl$ + "]}" + nl$
+ExpectFileError(FindErr$(broken$, "crate"), "ASSETLIB.FIND: ", "FIND in an assets.json without assetlib is an error")
+ExpectFileError(HasErr$(broken$, "crate"), "ASSETLIB.HAS: ", "HAS in an assets.json without assetlib is an error")
+BINWRITER broken_file$, Q$("{'assetlib': 2, 'assets': [") + nl$ + Q$("  {'name': 'crate'}") + nl$ + "]}" + nl$
+ExpectFileError(SearchErr$(broken$, "crate"), "ASSETLIB.SEARCH: ", "SEARCH in an assets.json with assetlib 2 is an error")
+BINWRITER broken_file$, head$ + Q$("  {'name': 'crate', 'origin': 'bought'}") + nl$ + tail$
+ExpectFileError(TagsErr$(broken$), "ASSETLIB.TAGS: ", "TAGS of an assets.json with an entry of another origin is an error")
+BINWRITER broken_file$, head$ + Q$("  {'name': 'crate', 'colour': 'red'}") + nl$ + tail$
+ExpectFileError(DropErr$(broken$, "crate"), "ASSETLIB.DROP: ", "DROP in an assets.json with a key that is not in the list is an error")
+BINWRITER broken_file$, head$ + Q$("  {'file': 'crate.glb', 'tags': ['prop']}") + nl$ + tail$
+ExpectFileError(PathErr$(broken$, "crate"), "ASSETLIB.PATH$: ", "PATH$ in an assets.json with an entry without name is an error")
+BINWRITER broken_file$, head$ + Q$("  {'name': 'crate', 'file': '../crate.glb'}") + nl$ + tail$
+ExpectFileError(ListErr$(broken$), "ASSETLIB.LIST: ", "LIST of an assets.json with a file that has .. as a part is an error")
+
+SUB ModelChecks()
+    DIM shelf$ = work$ + "/shelf"
+    DIM crate = SCENE.CREATE("mesh", {"name": "crate", "position": [1, 2, 3], "geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("standard")})
+    DIM crate_box = SCENE.DUMP(crate){"bounds"}
+    DIM entry = ASSETLIB.STORE(shelf$, "crate", crate, {"tags": ["Wood", "prop"], "licence": "CC0-1.0", "added": "2022-02-02"})
+    TESTKIT.EQ(entry{"name"} + "|" + entry{"file"} + "|" + entry{"preview"}, "crate|crate.glb|crate.png", "STORE answers the entry: the file is <name>.glb, the preview <name>.png")
+    TESTKIT.EQ(LEN(entry{"bounds"}), 6, "bounds are filled in with six numbers")
+    TESTKIT.EQ(JSON.STRINGIFY$(entry{"bounds"}), JSON.STRINGIFY$(crate_box), "bounds are the box SCENE.DUMP gives for the node")
+    TESTKIT.EQ(JSON.STRINGIFY$(entry{"tags"}), JSON.STRINGIFY$(["prop", "wood"]), "info gives the tags, normalised as PUT does")
+    TESTKIT.EQ(entry{"licence"} + "|" + entry{"origin"} + "|" + entry{"added"}, "CC0-1.0|code|2022-02-02", "info gives the other keys, and origin has its default")
+    TESTKIT.EQ(MAP.SIZE(entry), 10, "the entry has its ten keys, cell is not one of them")
+    DIM model$ = BINREADER$(shelf$ + "/crate.glb")
+    TESTKIT.EQ(LEFT$(model$, 4), "glTF", "crate.glb is written into the folder as a binary glTF")
+    DIM sheet$ = BINREADER$(shelf$ + "/crate.png")
+    TESTKIT.ISTRUE(BYTEAT(sheet$, 0) = 137 ANDALSO MID$(sheet$, 1, 3) = "PNG", "the preview crate.png is a PNG")
+    DIM sheet_size = IMAGE.SIZE(shelf$ + "/crate.png")
+    TESTKIT.EQ(sheet_size[0] * sheet_size[1], 8 * 128 * 128, "the sheet has eight views of 128 x 128 pixels by default")
+    DIM listed = ASSETLIB.FIND(shelf$, "crate")
+    TESTKIT.EQ(listed{"preview"} + JSON.STRINGIFY$(listed{"bounds"}), "crate.png" + JSON.STRINGIFY$(crate_box), "the entry in the list has the preview and the bounds")
+
+    DIM again = ASSETLIB.STORE(shelf$, "crate", crate, {"cell": 64})
+    DIM small_size = IMAGE.SIZE(shelf$ + "/crate.png")
+    TESTKIT.EQ(small_size[0] * small_size[1], 8 * 64 * 64, "cell in info is the size of one view of the sheet")
+    TESTKIT.EQ(again{"added"} + "|" + Names$(ASSETLIB.LIST(shelf$)), "2022-02-02|crate", "a model stored again keeps its added and is in the list once")
+
+    DIM copy_node = ASSETLIB.LOAD(shelf$, "crate")
+    DIM second_node = ASSETLIB.LOAD(shelf$, "crate")
+    TESTKIT.ISTRUE(copy_node > 0, "LOAD answers a node")
+    TESTKIT.NE(copy_node, second_node, "each LOAD answers a new copy")
+    DIM copy_tree = SCENE.DUMP(copy_node)
+    TESTKIT.EQ(copy_tree{"kind"} + "|" + copy_tree{"name"}, "mesh|crate", "the loaded top node is the mesh that was stored")
+    DIM copy_box = copy_tree{"bounds"}
+    DIM off = 6
+    IF LEN(copy_box) = 6 THEN
+        off = 0
+        DIM c = 0
+        FOR c = 0 TO 5
+            IF ABS(copy_box[c] - crate_box[c]) > 0.001 THEN off = off + 1
+        NEXT c
+    ENDIF
+    TESTKIT.EQ(off, 0, "the loaded copy has the box of the stored model")
+
+    DIM empty_group = SCENE.CREATE("group", {"name": "nothing_inside"})
+    DIM hollow = ASSETLIB.STORE(shelf$, "hollow", empty_group)
+    TESTKIT.EQ(LEN(hollow{"bounds"}), 0, "a node without a mesh below it has [] as bounds")
+    TESTKIT.EQ(hollow{"preview"}, "", "and its preview is the empty text")
+    TESTKIT.ISTRUE(FILE.EXISTS(shelf$ + "/hollow.glb"), "STORE writes the .glb of a node without a mesh")
+    TESTKIT.ISFALSE(FILE.EXISTS(shelf$ + "/hollow.png"), "but no sheet")
+    TESTKIT.EQ(ASSETLIB.FIND(shelf$, "hollow"){"file"}, "hollow.glb", "the node without a mesh is in the list")
+
+    DIM list_before$ = BINREADER$(shelf$ + "/assets.json")
+    ExpectStart(StoreErr$(shelf$, "Bad Name", crate, {}), "ASSETLIB.STORE: ", "STORE with a name that breaks the rule is an error")
+    ExpectStart(StoreErr$(shelf$, "refused", crate, {"origin": "bought"}), "ASSETLIB.STORE: ", "STORE with an origin other than the three is an error")
+    ExpectStart(StoreErr$(shelf$, "refused", crate, {"colour": "red"}), "ASSETLIB.STORE: ", "STORE with a key in info that an entry does not have is an error")
+    TESTKIT.EQ(BINREADER$(shelf$ + "/assets.json"), list_before$, "a failed store leaves the list as it was")
+
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TESTKIT.SUITE("storing and loading a model")
+    DIM model_part$ = ""
+    TRY
+        ModelChecks()
+    CATCH
+        model_part$ = ERRMSG$
+    ENDTRY
+    TESTKIT.EQ(model_part$, "", "STORE and LOAD ran to the end without an error")
+ELSE
+    TESTKIT.SUITE("a build without OPENGL")
+    DIM flat$ = work$ + "/flat"
+    put_one = ASSETLIB.PUT(flat$, {"name": "crate"})
+    ExpectStart(StoreErr$(flat$, "crate", 0, {}), "ASSETLIB.STORE: ", "STORE in a build without OPENGL is an error")
+    ExpectStart(LoadErr$(flat$, "crate"), "ASSETLIB.LOAD: ", "LOAD in a build without OPENGL is an error")
+    TESTKIT.EQ(Names$(ASSETLIB.LIST(flat$)), "crate", "the list still reads after both")
+ENDIF
+
+TESTKIT.REPORT()
