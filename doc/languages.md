@@ -1088,6 +1088,14 @@ PRINT [[1, 2], [3, 4]] |> (LAMBDA x -> x + 1)   ' [[2, 3], [4, 5]]
 PRINT [1, 2, 3] |> SUM(?)                       ' 6
 ```
 
+A variable that holds a function reference is called like a function name:
+after `DIM f AS VARIANT = Dbl@`, `5 |> f` answers `Dbl(5)`. Any other right
+side is an expression in which every `?`, at any depth, reads the value
+piped in; the pipe answers the expression. `[10, 20, 30] |> MAX(?) - MIN(?)`
+answers 20 and `7 |> ? * 2` answers 14, in a PRINT, a `RETURN`, a `DIM` and
+an assignment alike. A right side `-c` cannot compile (a name that is no
+FUNC and no function reference) is refused at that line.
+
 **Lambda Function Closures with USE()**
 
 ```basic

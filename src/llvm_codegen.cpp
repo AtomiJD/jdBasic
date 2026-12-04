@@ -15670,8 +15670,17 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                                  expr.right->kind == ExprKind::LITERAL_STRING) &&
                                 user_functions.count(expr.right->str_val) &&
                                 LLVMCountParams(user_functions[expr.right->str_val].fn) == 1;
+            // A variable that holds a function reference is called with the value.
+            VarInfo* pipe_ref_var = nullptr;
+            if (expr.right->kind == ExprKind::VARIABLE &&
+                !user_functions.count(expr.right->str_val)) {
+                VarInfo* rv = lookup_var(expr.right->str_val);
+                if (rv && (rv->tag == JD_TAG_FUNCREF || rv->tag == JD_TAG_RUNTIME ||
+                           rv->tag == JD_TAG_STR))
+                    pipe_ref_var = rv;
+            }
             if (left_val.tag == JD_TAG_ARR &&
-                (expr.right->kind == ExprKind::LAMBDA_EXPR || pipe_fn_name)) {
+                (expr.right->kind == ExprKind::LAMBDA_EXPR || pipe_fn_name || pipe_ref_var)) {
                 static int pipe_lhs_counter = 0;
                 std::string lhs_name = "__pipe_lhs_" + std::to_string(pipe_lhs_counter++);
                 VarInfo& lhs = create_var(lhs_name, JD_TAG_ARR);
@@ -15680,7 +15689,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 sel.kind = ExprKind::CALL;
                 sel.func_name = "SELECT";
                 sel.line = expr.line;
-                bool borrowed = expr.right->kind == ExprKind::LAMBDA_EXPR;
+                bool borrowed = expr.right->kind == ExprKind::LAMBDA_EXPR || pipe_ref_var;
                 if (borrowed) {
                     sel.args.emplace_back(const_cast<Expr*>(expr.right.get()));
                 } else {
@@ -15840,9 +15849,30 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     if (fi.return_tag == JD_TAG_RUNTIME) return unpack_dyn_ret(result);
                     return { result, fi.return_tag };
                 }
-            } else if (expr.right->kind == ExprKind::CALL) {
-                // value |> FUNC(?, other_args): each ? in the call reads the
-                // value of the innermost pipe, with that value's own kind.
+                if (pipe_ref_var) {
+                    // value |> f  →  f(value), through the function f holds.
+                    Expr call;
+                    call.kind = ExprKind::CALL;
+                    call.func_name = fn_name;
+                    call.line = expr.line;
+                    auto ph = std::make_unique<Expr>();
+                    ph->kind = ExprKind::PLACEHOLDER_EXPR;
+                    ph->line = expr.line;
+                    call.args.push_back(std::move(ph));
+                    pipe_values.push_back(left_val);
+                    struct PopPipe {
+                        std::vector<TypedValue>& v;
+                        ~PopPipe() { v.pop_back(); }
+                    } pop_pipe{ pipe_values };
+                    return codegen_expr(call);
+                }
+                report_error(m_current_stmt_file, expr.line,
+                    "a pipe into " + fn_name + " needs a FUNC, a lambda or a variable "
+                    "that holds a function reference");
+                return left_val;
+            } else {
+                // value |> expr: every ? in the expression, at any depth, reads
+                // the value of the innermost pipe, with that value's own kind.
                 pipe_values.push_back(left_val);
                 struct PopPipe {
                     std::vector<TypedValue>& v;
@@ -15850,9 +15880,6 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 } pop_pipe{ pipe_values };
                 return codegen_expr(*expr.right);
             }
-
-            // Fallback: just return left value
-            return left_val;
         }
 
         case ExprKind::PLACEHOLDER_EXPR: {
