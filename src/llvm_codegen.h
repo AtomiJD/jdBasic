@@ -521,6 +521,10 @@ private:
         // cell's own per-cell tag says it stores a VM value, so the key is
         // read through the bridge with the bits as the VM handle.
         LLVMValueRef cell_vm = nullptr;
+        // The array and position the cell was read from, beside cell_vm: an
+        // index into the cell asks the array for the cell's kind.
+        LLVMValueRef cell_arr = nullptr;
+        LLVMValueRef cell_idx = nullptr;
     };
     // An argument a builtin's own path already evaluated before it fell
     // through to the general call: the general path takes it from here

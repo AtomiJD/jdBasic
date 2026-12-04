@@ -58,6 +58,23 @@ DIM objs AS ARRAY = [pa, pb]
 objs[0] = 0
 Check(objs[0] = 0 AND ISNUM(objs[0]), "a number written over a TYPE instance in an array")
 Check(objs[1].px = 2, "the instance beside it reads as before")
+DIM sum_cells AS DOUBLE = 0
+DIM ri AS INTEGER
+DIM ci AS INTEGER
+DIM grid AS ARRAY = RESHAPE(IOTA(12), [3, 4]) + 0
+FOR ri = 0 TO 2
+    FOR ci = 0 TO 3
+        sum_cells = sum_cells + grid[ri][ci]
+    NEXT ci
+NEXT ri
+Check(sum_cells = 78, "cells of a matrix read by position")
+DIM index_msg AS STRING = ""
+TRY
+    sum_cells = cs[2][0]
+CATCH
+    index_msg = ERRMSG$
+ENDTRY
+Check(index_msg = "Cannot index into 4", "an index into a number cell raises the error: " + index_msg)
 
 DIM mat AS ARRAY = [["a", "b"], ["c", "d"]]
 DIM gm AS ARRAY = IIF([1, 0], mat, "x")

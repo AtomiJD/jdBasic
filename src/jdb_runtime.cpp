@@ -1842,6 +1842,23 @@ int32_t jdb_array_cell_is_vm(JdbArray* arr, int64_t idx) {
     return arr->elem_tags[idx] == JD_TAG_VM_HANDLE ? 1 : 0;
 }
 
+// The row cell idx of arr holds, by the cell's kind, ahead of an index into
+// it; shown is the cell read as a number. A cell that holds no row raises the
+// interpreter's error and answers null.
+void* jdb_array_cell_row(JdbArray* arr, int64_t idx, double shown) {
+    if (arr && idx >= 0 && idx < arr->length && cell_kind(arr, idx) == JD_TAG_ARR)
+        return decode_inner(arr->data[idx]);
+    if (arr && idx >= 0 && idx < arr->length && kind_is_num(cell_kind(arr, idx))) {
+        char text[64];
+        jdb_num::format_double(text, sizeof(text), shown, g_punct);
+        std::string msg = std::string("Cannot index into ") + text;
+        jdb_err_set(msg.c_str(), 99);
+    } else {
+        jdb_err_set("Cannot index into this type", 99);
+    }
+    return nullptr;
+}
+
 // LEN of an f64 slot whose kind only the running program knows: pointer
 // bits name a container (a map when the counts say so, otherwise an
 // array); a number has length 0, as in the interpreter.

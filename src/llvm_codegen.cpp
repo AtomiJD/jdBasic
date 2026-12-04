@@ -699,6 +699,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_len_bits", "__len_bits", i64_type, {f64_type}, JD_TAG_I64);
     reg("jdb_index_base", "__index_base", i8_ptr_type, {i64_type, f64_type}, JD_TAG_ARR);
     reg("jdb_array_cell_is_vm", "__arr_cell_is_vm", i32_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
+    reg("jdb_array_cell_row", "__arr_cell_row", i8_ptr_type, {i8_ptr_type, i64_type, f64_type}, JD_TAG_ARR);
     reg("jdb_tagged_key_set", "__tagged_key_set", void_type,
         {i64_type, i32_type, i8_ptr_type, i64_type, i32_type}, -1);
     reg("jdb_map_get_f64","__map_get_f64",f64_type,    {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
@@ -17258,6 +17259,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 LLVMValueRef is_vm = LLVMBuildCall2(builder, cv.fn_type, cv.fn, cargs, 2, "cell_isvm");
                 plain.cell_vm = LLVMBuildICmp(builder, LLVMIntNE, is_vm,
                                               LLVMConstInt(i32_type, 0, 0), "cell_vm");
+                plain.cell_arr = arr_ptr;
+                plain.cell_idx = idx;
             }
             return plain;
         }
@@ -25844,9 +25847,18 @@ LLVMCodegen::TypedValue LLVMCodegen::idx_read_on_cell(const TypedValue& cell, LL
     LLVMValueRef bits = pun_f64_to_i64(cell.val);
     LLVMBuildCondBr(builder, cell.cell_vm, bb_vm, bb_nat);
 
-    // Every other cell: the native read of an element of a nested array.
+    // Every other cell: the native read of an element of a nested array,
+    // whose kind the array it was read from tells.
     LLVMPositionBuilderAtEnd(builder, bb_nat);
-    LLVMValueRef arr_ptr = index_base_ptr(cell);
+    LLVMValueRef arr_ptr;
+    if (cell.cell_arr && cell.cell_idx) {
+        auto& row = runtime_funcs["__arr_cell_row"];
+        LLVMValueRef rargs[] = { cell.cell_arr, cell.cell_idx, cell.val };
+        arr_ptr = LLVMBuildCall2(builder, row.fn_type, row.fn, rargs, 3, "cell_row");
+        emit_err_check();
+    } else {
+        arr_ptr = index_base_ptr(cell);
+    }
     LLVMValueRef nat_val, nat_tag = nullptr;
     if (numeric) {
         auto& ga = runtime_funcs["__array_get"];
