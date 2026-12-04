@@ -1,0 +1,91 @@
+<style>
+  header{flex-wrap:wrap;}
+  .tabs{display:flex;gap:8px;flex-wrap:wrap;padding:14px 16px 0;}
+  .tab{background:transparent;border:1px solid var(--bd2);color:var(--mut);box-shadow:none;padding:8px 14px;border-radius:6px;font-size:15px;}
+  .tab.on{color:var(--blue);border-color:var(--blue);}
+  .tab .n{background:#11251a;color:var(--green);border-radius:999px;padding:1px 8px;font-size:12px;margin-left:6px;}
+  form.add{padding:13px 16px;}
+  form.add input.grow{font-size:16px;min-width:0;}
+  #items,#doneBox{padding:10px 16px 0;max-width:720px;}
+  .item{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--bd);border-radius:5px;padding:8px 10px;margin-bottom:8px;}
+  .item.dragging{opacity:.35;}.item.over{border-color:var(--cyan);}
+  .item input[type=checkbox]{width:24px;height:24px;accent-color:var(--green);flex:none;}
+  .item .name{flex:1;min-width:0;font-size:16px;overflow-wrap:anywhere;}
+  .item .by{color:var(--mut);font-size:11px;white-space:nowrap;}
+  .item button{padding:6px 11px;}
+  .item .grip{cursor:grab;color:var(--mut);user-select:none;font-size:16px;}
+  .item.done .name{text-decoration:line-through;color:var(--mut);}
+  .donehead{display:flex;align-items:center;justify-content:space-between;color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;}
+  .formerr{color:var(--red);font-size:13px;min-height:18px;padding:4px 16px 0;}
+  @media (max-width:640px){.item .by,.item .grip{display:none;}}
+</style>
+<div class='tabs' id='tabs'></div>
+<form class='add' id='addForm'>
+  <input class='grow' name='item' list='knownNames' placeholder='Was fehlt?' autocomplete='off' maxlength='120' enterkeyhint='done'>
+  <datalist id='knownNames'></datalist>
+  <button type='submit'>Dazu</button>
+</form>
+<div class='formerr' id='formErr'></div>
+<div id='items'></div>
+<div id='doneBox'></div>
+<script>
+let state={list:localStorage.getItem('shopme_list')||'',lists:[],items:[],known:[]},dragId=0,busy=false;
+async function api(path,data){
+  const opt=data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{};
+  const r=await fetch(path,opt);if(r.status===401){location='/login';return {};}return r.json();}
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;}
+function btn(label,cls,fn){const b=el('button',cls,label);b.type='button';b.addEventListener('click',fn);return b;}
+function openItems(){return state.items.filter(i=>!i.done);}
+function fail(e){document.getElementById('formErr').textContent=e||'';}
+
+function renderTabs(){const host=document.getElementById('tabs');host.innerHTML='';
+  for(const l of state.lists){const t=btn(l.name,'tab'+(l.key===state.list?' on':''),()=>{state.list=l.key;localStorage.setItem('shopme_list',l.key);load();});
+    if(l.open>0)t.appendChild(el('span','n',''+l.open));host.appendChild(t);}}
+
+function renderKnown(){const dl=document.getElementById('knownNames');dl.innerHTML='';
+  const on=new Set(openItems().map(i=>i.name.toLowerCase()));
+  for(const n of state.known){if(on.has(n.toLowerCase()))continue;const o=document.createElement('option');o.value=n;dl.appendChild(o);}}
+
+function row(it,idx,count){const r=el('div','item'+(it.done?' done':''));
+  const cb=document.createElement('input');cb.type='checkbox';cb.checked=!!it.done;cb.title=it.done?'wieder auf den Zettel':'erledigt';
+  cb.addEventListener('change',()=>act('/api/items/check',{id:it.id,done:cb.checked}));r.appendChild(cb);
+  r.appendChild(el('span','name',it.name));
+  if(it.added_by)r.appendChild(el('span','by',it.added_by));
+  if(!it.done){
+    const up=btn('▲','ghost',()=>step(it.id,-1));up.disabled=idx===0;up.title='nach oben';
+    const down=btn('▼','ghost',()=>step(it.id,1));down.disabled=idx===count-1;down.title='nach unten';
+    r.appendChild(up);r.appendChild(down);
+    const grip=el('span','grip','☰');grip.title='ziehen';r.appendChild(grip);
+    r.draggable=true;
+    r.addEventListener('dragstart',ev=>{dragId=it.id;r.classList.add('dragging');ev.dataTransfer.effectAllowed='move';ev.dataTransfer.setData('text/plain',''+it.id);});
+    r.addEventListener('dragend',()=>{dragId=0;r.classList.remove('dragging');document.querySelectorAll('.item.over').forEach(x=>x.classList.remove('over'));});
+    r.addEventListener('dragover',ev=>{if(!dragId||dragId===it.id)return;ev.preventDefault();r.classList.add('over');});
+    r.addEventListener('dragleave',()=>r.classList.remove('over'));
+    r.addEventListener('drop',ev=>{ev.preventDefault();r.classList.remove('over');if(!dragId||dragId===it.id)return;
+      const box=r.getBoundingClientRect();dropOn(dragId,it.id,ev.clientY>box.top+box.height/2);});}
+  const del=btn('✕','ghost',()=>act('/api/items/delete',{id:it.id}));del.title='entfernen';r.appendChild(del);
+  return r;}
+
+function render(){renderTabs();renderKnown();
+  const host=document.getElementById('items');host.innerHTML='';const open=openItems();
+  if(open.length===0)host.appendChild(el('div','empty','Nichts auf dem Zettel.'));
+  open.forEach((it,i)=>host.appendChild(row(it,i,open.length)));
+  const box=document.getElementById('doneBox');box.innerHTML='';const done=state.items.filter(i=>i.done);
+  if(done.length>0){const head=el('div','donehead');head.appendChild(el('span','','Erledigt ('+done.length+')'));
+    head.appendChild(btn('Erledigte entfernen','ghost',()=>act('/api/items/clear',{list:state.list})));box.appendChild(head);
+    done.forEach(it=>box.appendChild(row(it,0,0)));}}
+
+async function load(){const res=await api('/api/state?list='+encodeURIComponent(state.list));if(!res.lists)return;
+  state.list=res.list;state.lists=res.lists;state.items=res.items||[];state.known=res.known||[];render();}
+async function act(path,data){if(busy)return;busy=true;fail('');try{const r=await api(path,data);if(r.error)fail(r.error);await load();}finally{busy=false;}}
+function step(id,dir){const ids=openItems().map(i=>i.id);const i=ids.indexOf(id);const j=i+dir;if(i<0||j<0||j>=ids.length)return;
+  ids[i]=ids[j];ids[j]=id;act('/api/items/order',{list:state.list,ids:ids});}
+function dropOn(moved,target,after){const ids=openItems().map(i=>i.id).filter(x=>x!==moved);let at=ids.indexOf(target);if(at<0)return;
+  if(after)at++;ids.splice(at,0,moved);act('/api/items/order',{list:state.list,ids:ids});}
+
+document.getElementById('addForm').addEventListener('submit',async ev=>{ev.preventDefault();const f=ev.target;const name=f.item.value.trim();if(!name)return;
+  f.item.value='';await act('/api/items/add',{list:state.list,name:name});f.item.focus();});
+load();
+setInterval(()=>{if(!dragId&&!busy&&!document.hidden&&document.activeElement!==document.getElementById('addForm').item)load();},15000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)load();});
+</script>

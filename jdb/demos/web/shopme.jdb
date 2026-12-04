@@ -1,0 +1,400 @@
+' shopme - shared shopping lists. A thin app on the JDWEB framework: the
+' lists named in the config, items that are added, ticked off, removed and
+' put in order, and a memory of every name that was ever on a list, offered
+' again when the next item is typed.
+'
+' Run from this folder (jdweb.jdb, tmpl.jdb and secret.jdb from lib/ either
+' alongside or on the module path); the config is shopme.json beside this
+' script unless a path is given as the first argument:
+'   JDBASIC_PATH=../../../lib jdBasic shopme.jdb [config.json]
+IMPORT JDWEB
+
+DIM gArgs AS ARRAY = OS.ARGS()
+DIM gScript$ = gArgs[0]
+DIM gAppDir$ = PATH.DIRNAME$(gScript$)
+DIM gCfgPath$ = PATH.JOIN$(gAppDir$, "shopme.json")
+IF LEN(gArgs) > 1 THEN gCfgPath$ = gArgs[1]
+DIM gCfg AS MAP = JSON.PARSE(TXTREADER$(gCfgPath$))
+DIM gApp$ = CfgText$("app", "shopme")
+DIM gAdmin$ = CfgText$("admin", "")
+DIM gTpl$ = PATH.JOIN$(gAppDir$, "shopme_tpl")
+DIM gSecure AS BOOLEAN = CfgFlag("secure")
+DIM gLists AS ARRAY = ListsOfConfig()
+
+DIM gDbPath$ = CfgText$("db", "shopme.db")
+DIM gDb AS DOUBLE = SQL.OPEN(gDbPath$)
+IF gDb = 0 THEN
+    PRINT "Cannot open database: " + SQL.ERRMSG$(0)
+    END 1
+ENDIF
+IF LEN(gAdmin$) = 0 ORELSE LEN(gLists) = 0 THEN
+    PRINT "The config needs an admin and at least one list."
+    END 1
+ENDIF
+
+JDWEB.AUTH_INIT(gDb)
+SQL.EXEC(gDb, "CREATE TABLE IF NOT EXISTS items (" + _
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, " + _
+    "list TEXT NOT NULL, " + _
+    "name TEXT NOT NULL COLLATE NOCASE, " + _
+    "done INTEGER NOT NULL DEFAULT 0, " + _
+    "pos INTEGER NOT NULL DEFAULT 0, " + _
+    "added_by TEXT NOT NULL DEFAULT '', " + _
+    "created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+SQL.EXEC(gDb, "CREATE TABLE IF NOT EXISTS known (" + _
+    "name TEXT PRIMARY KEY COLLATE NOCASE, " + _
+    "uses INTEGER NOT NULL DEFAULT 1, " + _
+    "last_used TEXT DEFAULT CURRENT_TIMESTAMP)")
+SeedUsers()
+
+' ---- helpers ----
+
+FUNC CfgText$(key$, fallback$)
+    DIM v AS VARIANT = gCfg{key$}
+    IF TYPEOF(v) = "NONE" THEN RETURN fallback$
+    RETURN TRIM$("" + v)
+ENDFUNC
+
+FUNC CfgFlag(key$) AS BOOLEAN
+    DIM v AS VARIANT = gCfg{key$}
+    IF TYPEOF(v) = "NONE" THEN RETURN FALSE
+    RETURN v = TRUE
+ENDFUNC
+
+' The lists of the config as maps with "key" and "name"; a key is kept to
+' lower-case letters and digits.
+FUNC ListsOfConfig() AS ARRAY
+    DIM out AS ARRAY = []
+    DIM listed AS VARIANT = gCfg{"lists"}
+    IF TYPEOF(listed) <> "ARRAY" THEN RETURN out
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(listed) - 1
+        DIM entry AS MAP = listed[i]
+        DIM key$ = LCASE$(REGEX.REPLACE$("[^A-Za-z0-9]", FIELD$(entry, "key"), ""))
+        DIM name$ = FIELD$(entry, "name")
+        IF LEN(key$) > 0 ANDALSO LEN(name$) > 0 THEN PUSH(out, { "key": key$, "name": name$ })
+    NEXT i
+    RETURN out
+ENDFUNC
+
+FUNC ESC$(s$)
+    RETURN REPLACE$(s$, "'", "''")
+ENDFUNC
+
+FUNC FIELD$(obj AS MAP, key$)
+    DIM v AS VARIANT = obj{key$}
+    IF TYPEOF(v) = "NONE" THEN RETURN ""
+    RETURN TRIM$("" + v)
+ENDFUNC
+
+FUNC BodyOf(request AS MAP) AS MAP
+    DIM empty AS MAP
+    DIM raw AS VARIANT = request{"body"}
+    IF TYPEOF(raw) <> "STRING" THEN RETURN empty
+    DIM text$ = raw
+    IF LEN(TRIM$(text$)) = 0 THEN RETURN empty
+    DIM parsed AS VARIANT = JSON.PARSE(text$)
+    IF TYPEOF(parsed) <> "OBJECT" THEN RETURN empty
+    RETURN parsed
+ENDFUNC
+
+FUNC IdOf(obj AS MAP, key$) AS INTEGER
+    RETURN INT(VAL(FIELD$(obj, key$)))
+ENDFUNC
+
+FUNC Fail(message$, status AS DOUBLE = 400) AS MAP
+    RETURN JDWEB.REPLY_JSON({ "error": message$ }, status)
+ENDFUNC
+
+FUNC Forbidden() AS MAP
+    RETURN Fail("only the admin may do this", 403)
+ENDFUNC
+
+FUNC IsAdmin(user$) AS BOOLEAN
+    RETURN LEN(user$) > 0 ANDALSO user$ = gAdmin$
+ENDFUNC
+
+FUNC IsList(key$) AS BOOLEAN
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(gLists) - 1
+        DIM have$ = gLists[i]{"key"}
+        IF have$ = key$ THEN RETURN TRUE
+    NEXT i
+    RETURN FALSE
+ENDFUNC
+
+' The admin and the names under "users" in the config exist as users, so a
+' first sign-in finds its name; nobody else can sign in.
+SUB SeedUsers()
+    SQL.EXEC(gDb, "INSERT OR IGNORE INTO users (name) VALUES ('" + ESC$(gAdmin$) + "')")
+    DIM listed AS VARIANT = gCfg{"users"}
+    IF TYPEOF(listed) <> "ARRAY" THEN EXITSUB
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(listed) - 1
+        DIM name$ = TRIM$("" + listed[i])
+        IF LEN(name$) > 0 THEN SQL.EXEC(gDb, "INSERT OR IGNORE INTO users (name) VALUES ('" + ESC$(name$) + "')")
+    NEXT i
+ENDSUB
+
+' ---- auth ----
+
+FUNC HandleLogin(request AS MAP) AS VARIANT
+    RETURN JDWEB.AUTH_LOGIN(gDb, request, gSecure)
+ENDFUNC
+
+FUNC HandleLogout(request AS MAP) AS VARIANT
+    RETURN JDWEB.AUTH_LOGOUT(gDb, request)
+ENDFUNC
+
+FUNC HandleMe(request AS MAP) AS VARIANT
+    DIM u$ = JDWEB.AUTH_USER$(gDb, request)
+    IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
+    RETURN { "name": u$, "admin": IsAdmin(u$) }
+ENDFUNC
+
+' ---- lists and items ----
+
+' Everything a page shows for one list: the lists with their open counts,
+' the items of the list, and the remembered names.
+FUNC HandleState(request AS MAP) AS VARIANT
+    IF LEN(JDWEB.AUTH_USER$(gDb, request)) = 0 THEN RETURN JDWEB.UNAUTH()
+    DIM key$ = JDWEB.PARAM$(request, "list")
+    IF NOT IsList(key$) THEN key$ = gLists[0]{"key"}
+    DIM counts AS ARRAY = SQL.QUERY(gDb, "SELECT list, COUNT(*) AS n FROM items WHERE done = 0 GROUP BY list")
+    DIM open_of AS MAP
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(counts) - 1
+        DIM lk$ = counts[i]{"list"}
+        open_of{lk$} = counts[i]{"n"}
+    NEXT i
+    DIM lists AS ARRAY = []
+    FOR i = 0 TO LEN(gLists) - 1
+        DIM k$ = gLists[i]{"key"}
+        DIM n_open AS INTEGER = 0
+        IF MAP.EXISTS(open_of, k$) THEN n_open = open_of{k$}
+        PUSH(lists, { "key": k$, "name": gLists[i]{"name"}, "open": n_open })
+    NEXT i
+    DIM items AS ARRAY = SQL.QUERY(gDb, "SELECT id, name, done, pos, added_by FROM items WHERE list = '" + key$ + "' ORDER BY pos, id")
+    DIM known AS ARRAY = SQL.QUERY(gDb, "SELECT name FROM known ORDER BY uses DESC, name LIMIT 1000")
+    DIM names AS ARRAY = []
+    FOR i = 0 TO LEN(known) - 1
+        DIM kn$ = known[i]{"name"}
+        PUSH(names, kn$)
+    NEXT i
+    RETURN { "list": key$, "lists": lists, "items": items, "known": names }
+ENDFUNC
+
+' An item put on a list and its name remembered. A name that is already on
+' the list is not added twice: an open one stays, a ticked one is opened
+' again at the end.
+FUNC HandleAdd(request AS MAP) AS VARIANT
+    DIM u$ = JDWEB.AUTH_USER$(gDb, request)
+    IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
+    DIM body AS MAP = BodyOf(request)
+    DIM key$ = FIELD$(body, "list")
+    DIM name$ = FIELD$(body, "name")
+    IF NOT IsList(key$) THEN RETURN Fail("unknown list")
+    IF LEN(name$) = 0 THEN RETURN Fail("name required")
+    IF LEN(name$) > 120 THEN RETURN Fail("text too long")
+    DIM next_pos$ = "(SELECT COALESCE(MAX(pos), 0) + 1 FROM items WHERE list = '" + key$ + "')"
+    SQL.EXEC(gDb, "INSERT INTO known (name) VALUES ('" + ESC$(name$) + "') ON CONFLICT(name) DO UPDATE SET " + _
+        "uses = uses + 1, last_used = CURRENT_TIMESTAMP")
+    DIM have AS ARRAY = SQL.QUERY(gDb, "SELECT id, done FROM items WHERE list = '" + key$ + "' AND name = '" + ESC$(name$) + "'")
+    IF LEN(have) > 0 THEN
+        DIM id AS INTEGER = INT(have[0]{"id"})
+        IF INT(have[0]{"done"}) <> 0 THEN SQL.EXEC(gDb, "UPDATE items SET done = 0, pos = " + next_pos$ + " WHERE id = " + STR$(id))
+        RETURN { "ok": TRUE, "id": id, "existed": TRUE }
+    ENDIF
+    IF SQL.EXEC(gDb, "INSERT INTO items (list, name, added_by, pos) VALUES ('" + key$ + "', '" + ESC$(name$) + "', '" + _
+        ESC$(u$) + "', " + next_pos$ + ")") < 0 THEN RETURN Fail(SQL.ERRMSG$(gDb), 500)
+    DIM made AS ARRAY = SQL.QUERY(gDb, "SELECT last_insert_rowid() AS nid")
+    RETURN { "ok": TRUE, "id": INT(made[0]{"nid"}), "existed": FALSE }
+ENDFUNC
+
+FUNC HandleCheck(request AS MAP) AS VARIANT
+    IF LEN(JDWEB.AUTH_USER$(gDb, request)) = 0 THEN RETURN JDWEB.UNAUTH()
+    DIM body AS MAP = BodyOf(request)
+    DIM id AS INTEGER = IdOf(body, "id")
+    DIM flag AS VARIANT = body{"done"}
+    DIM done$ = "0"
+    IF TYPEOF(flag) <> "NONE" ANDALSO (flag = TRUE ORELSE ("" + flag) = "1") THEN done$ = "1"
+    IF LEN(SQL.QUERY(gDb, "SELECT id FROM items WHERE id = " + STR$(id))) = 0 THEN RETURN Fail("not found", 404)
+    SQL.EXEC(gDb, "UPDATE items SET done = " + done$ + " WHERE id = " + STR$(id))
+    RETURN { "ok": TRUE }
+ENDFUNC
+
+FUNC HandleRemove(request AS MAP) AS VARIANT
+    IF LEN(JDWEB.AUTH_USER$(gDb, request)) = 0 THEN RETURN JDWEB.UNAUTH()
+    DIM body AS MAP = BodyOf(request)
+    SQL.EXEC(gDb, "DELETE FROM items WHERE id = " + STR$(IdOf(body, "id")))
+    RETURN { "ok": TRUE }
+ENDFUNC
+
+' The ticked items of a list removed, after the shopping is done.
+FUNC HandleClear(request AS MAP) AS VARIANT
+    IF LEN(JDWEB.AUTH_USER$(gDb, request)) = 0 THEN RETURN JDWEB.UNAUTH()
+    DIM body AS MAP = BodyOf(request)
+    DIM key$ = FIELD$(body, "list")
+    IF NOT IsList(key$) THEN RETURN Fail("unknown list")
+    SQL.EXEC(gDb, "DELETE FROM items WHERE done <> 0 AND list = '" + key$ + "'")
+    RETURN { "ok": TRUE }
+ENDFUNC
+
+' The items named in "ids" take, in the order given, the places those same
+' items held before; an item that is not named keeps its place.
+FUNC HandleOrder(request AS MAP) AS VARIANT
+    IF LEN(JDWEB.AUTH_USER$(gDb, request)) = 0 THEN RETURN JDWEB.UNAUTH()
+    DIM body AS MAP = BodyOf(request)
+    DIM key$ = FIELD$(body, "list")
+    IF NOT IsList(key$) THEN RETURN Fail("unknown list")
+    DIM sent AS VARIANT = body{"ids"}
+    IF TYPEOF(sent) <> "ARRAY" THEN RETURN Fail("ids required")
+    DIM ids AS ARRAY = []
+    DIM seen AS MAP
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(sent) - 1
+        DIM id$ = STR$(INT(VAL("" + sent[i])))
+        IF NOT MAP.EXISTS(seen, id$) THEN
+            seen{id$} = 1
+            PUSH(ids, id$)
+        ENDIF
+    NEXT i
+    IF LEN(ids) = 0 THEN RETURN { "ok": TRUE }
+    DIM held AS ARRAY = SQL.QUERY(gDb, "SELECT id, pos FROM items WHERE list = '" + key$ + "' AND id IN (" + _
+        JOIN(ids, ",") + ") ORDER BY pos, id")
+    IF LEN(held) <> LEN(ids) THEN RETURN Fail("unknown item in ids")
+    SQL.EXEC(gDb, "BEGIN")
+    FOR i = 0 TO LEN(ids) - 1
+        DIM slot AS MAP = held[i]
+        SQL.EXEC(gDb, "UPDATE items SET pos = " + STR$(INT(slot{"pos"})) + " WHERE id = " + ids[i])
+    NEXT i
+    SQL.EXEC(gDb, "COMMIT")
+    RETURN { "ok": TRUE }
+ENDFUNC
+
+' A remembered name forgotten, such as a typo; items on the lists stay.
+FUNC HandleForget(request AS MAP) AS VARIANT
+    IF LEN(JDWEB.AUTH_USER$(gDb, request)) = 0 THEN RETURN JDWEB.UNAUTH()
+    DIM body AS MAP = BodyOf(request)
+    SQL.EXEC(gDb, "DELETE FROM known WHERE name = '" + ESC$(FIELD$(body, "name")) + "'")
+    RETURN { "ok": TRUE }
+ENDFUNC
+
+' ---- users ----
+
+FUNC HandleUsers(request AS MAP) AS VARIANT
+    IF LEN(JDWEB.AUTH_USER$(gDb, request)) = 0 THEN RETURN JDWEB.UNAUTH()
+    DIM rows AS ARRAY = SQL.QUERY(gDb, "SELECT id, name, pass_hash IS NOT NULL AS claimed FROM users ORDER BY name")
+    RETURN { "users": rows, "admin": gAdmin$ }
+ENDFUNC
+
+FUNC HandleUserCreate(request AS MAP) AS VARIANT
+    DIM u$ = JDWEB.AUTH_USER$(gDb, request)
+    IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
+    IF NOT IsAdmin(u$) THEN RETURN Forbidden()
+    DIM body AS MAP = BodyOf(request)
+    DIM name$ = FIELD$(body, "name")
+    IF LEN(name$) = 0 ORELSE LEN(name$) > 40 THEN RETURN Fail("name required")
+    DIM same AS ARRAY = SQL.QUERY(gDb, "SELECT id FROM users WHERE LOWER(name) = LOWER('" + ESC$(name$) + "')")
+    IF LEN(same) > 0 THEN RETURN Fail("user already exists")
+    IF SQL.EXEC(gDb, "INSERT INTO users (name) VALUES ('" + ESC$(name$) + "')") < 0 THEN RETURN Fail("user already exists")
+    RETURN { "ok": TRUE }
+ENDFUNC
+
+' Removing a user ends that user's sign-ins; the admin stays.
+FUNC HandleUserDelete(request AS MAP) AS VARIANT
+    DIM u$ = JDWEB.AUTH_USER$(gDb, request)
+    IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
+    IF NOT IsAdmin(u$) THEN RETURN Forbidden()
+    DIM body AS MAP = BodyOf(request)
+    DIM id AS INTEGER = IdOf(body, "id")
+    DIM rows AS ARRAY = SQL.QUERY(gDb, "SELECT name FROM users WHERE id = " + STR$(id))
+    IF LEN(rows) = 0 THEN RETURN Fail("not found", 404)
+    DIM name$ = rows[0]{"name"}
+    IF name$ = gAdmin$ THEN RETURN Fail("the admin cannot be removed")
+    SQL.EXEC(gDb, "DELETE FROM sessions WHERE username = '" + ESC$(name$) + "'")
+    SQL.EXEC(gDb, "DELETE FROM users WHERE id = " + STR$(id))
+    RETURN { "ok": TRUE }
+ENDFUNC
+
+' The password of a user cleared and the sign-ins ended, so the next sign-in
+' sets a new one.
+FUNC HandleUserReset(request AS MAP) AS VARIANT
+    DIM u$ = JDWEB.AUTH_USER$(gDb, request)
+    IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
+    IF NOT IsAdmin(u$) THEN RETURN Forbidden()
+    DIM body AS MAP = BodyOf(request)
+    DIM id AS INTEGER = IdOf(body, "id")
+    DIM rows AS ARRAY = SQL.QUERY(gDb, "SELECT name FROM users WHERE id = " + STR$(id))
+    IF LEN(rows) = 0 THEN RETURN Fail("not found", 404)
+    DIM name$ = rows[0]{"name"}
+    IF name$ = gAdmin$ THEN RETURN Fail("the admin's password is not reset here")
+    SQL.EXEC(gDb, "DELETE FROM sessions WHERE username = '" + ESC$(name$) + "'")
+    SQL.EXEC(gDb, "UPDATE users SET salt = NULL, pass_hash = NULL WHERE id = " + STR$(id))
+    RETURN { "ok": TRUE }
+ENDFUNC
+
+' ---- pages ----
+
+FUNC Page(request AS MAP, title$, path$, file$) AS VARIANT
+    IF LEN(JDWEB.AUTH_USER$(gDb, request)) = 0 THEN RETURN JDWEB.REDIRECT_TO("/login")
+    RETURN JDWEB.PAGE$(gCfg, title$, JDWEB.NAV_HTML$(gCfg, path$), TXTREADER$(PATH.JOIN$(gTpl$, file$)))
+ENDFUNC
+
+FUNC HandleRoot(request AS MAP) AS VARIANT
+    RETURN Page(request, gApp$, "/", "lists.html")
+ENDFUNC
+
+FUNC HandleKnownPage(request AS MAP) AS VARIANT
+    RETURN Page(request, gApp$ + " - Names", "/names", "names.html")
+ENDFUNC
+
+FUNC HandleUsersPage(request AS MAP) AS VARIANT
+    RETURN Page(request, gApp$ + " - Users", "/users", "users.html")
+ENDFUNC
+
+FUNC HandleLoginPage(request AS MAP) AS VARIANT
+    RETURN JDWEB.LOGIN_PAGE$(gCfg)
+ENDFUNC
+
+FUNC Handle404(request AS MAP) AS VARIANT
+    RETURN JDWEB.NOT_FOUND$(gCfg)
+ENDFUNC
+
+' ---- routes + server ----
+
+HTTP.SERVER.ON_GET "/", HANDLEROOT@
+HTTP.SERVER.ON_GET "/names", HANDLEKNOWNPAGE@
+HTTP.SERVER.ON_GET "/users", HANDLEUSERSPAGE@
+HTTP.SERVER.ON_GET "/login", HANDLELOGINPAGE@
+HTTP.SERVER.ON_POST "/api/login", HANDLELOGIN@
+HTTP.SERVER.ON_POST "/api/logout", HANDLELOGOUT@
+HTTP.SERVER.ON_GET "/api/me", HANDLEME@
+HTTP.SERVER.ON_GET "/api/state", HANDLESTATE@
+HTTP.SERVER.ON_POST "/api/items/add", HANDLEADD@
+HTTP.SERVER.ON_POST "/api/items/check", HANDLECHECK@
+HTTP.SERVER.ON_POST "/api/items/delete", HANDLEREMOVE@
+HTTP.SERVER.ON_POST "/api/items/clear", HANDLECLEAR@
+HTTP.SERVER.ON_POST "/api/items/order", HANDLEORDER@
+HTTP.SERVER.ON_POST "/api/known/delete", HANDLEFORGET@
+HTTP.SERVER.ON_GET "/api/users", HANDLEUSERS@
+HTTP.SERVER.ON_POST "/api/users/create", HANDLEUSERCREATE@
+HTTP.SERVER.ON_POST "/api/users/delete", HANDLEUSERDELETE@
+HTTP.SERVER.ON_POST "/api/users/reset", HANDLEUSERRESET@
+HTTP.SERVER.ON_NOTFOUND HANDLE404@
+
+DIM gPort AS INTEGER = INT(VAL(CfgText$("port", "8083")))
+DIM gHost$ = CfgText$("host", "127.0.0.1")
+
+IF HTTP.SERVER.START(gPort, gHost$) THEN
+    PRINT gApp$ + " running on " + gHost$ + ":" + STR$(gPort)
+    PRINT "DB: " + gDbPath$
+    ' The main thread parks inside the server; a loop here would run VM code
+    ' beside the handlers.
+    HTTP.SERVER.WAIT
+ELSE
+    PRINT "Could not start server on port " + STR$(gPort) + ": " + ERRMSG$
+ENDIF
+
+HTTP.SERVER.STOP
+SQL.CLOSE(gDb)
