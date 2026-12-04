@@ -3027,6 +3027,10 @@ Description: Gives a mesh or a group of a scene a rigid body and answers its han
 Syntax: PHYSICS.CLEAR()
 Description: Takes every body out of the physics world and sets gravity, step and the count of steps back; the world's time becomes the scene clock. Body handles keep counting on.
 
+[PHYSICS.FIGURE]
+Syntax: PHYSICS.FIGURE(node, [options]) -> figure
+Description: An upright capsule that walks over the world, for what a player steers. The node's place is the point under its feet; the figure leads the node's position and leaves its rotation alone. Options: radius, height, slope (steepest ground in degrees), stairs (highest step), mass, strength, gravity, walk. PHYSICS.SET(figure, "walk", [x, y, z]) steers it, "velocity" with a y makes it jump; PHYSICS.GET reads position, velocity, walk, ground ("ground", "steep", "air") and standson. Zones notice a figure, and a ray meets it.
+
 [PHYSICS.FREE]
 Syntax: PHYSICS.FREE(body)
 Description: Takes a body out of the physics world. Its node stays where it is.

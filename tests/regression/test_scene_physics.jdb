@@ -1907,6 +1907,671 @@ SUB RunZones()
     ENDTRY
 ENDSUB
 
+' ---- figures ----
+
+' A figure on a new group at (x, y, z); its node is lastNode.
+FUNC FigAt(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, opts AS MAP) AS INTEGER
+    lastNode = SCENE.CREATE("group", {"position": [x, y, z]})
+    RETURN PHYSICS.FIGURE(lastNode, opts)
+ENDFUNC
+
+FUNC FigError$(node AS INTEGER, opts AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM made AS INTEGER = 0
+    TRY
+        made = PHYSICS.FIGURE(node, opts)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    IF made > 0 THEN PHYSICS.FREE(made)
+    RETURN msg$
+ENDFUNC
+
+' The message PHYSICS.FIGURE raises for these options on a new group.
+FUNC FigOptError$(opts AS MAP) AS STRING
+    RETURN FigError$(SCENE.CREATE("group", {"position": [300, 0, 0]}), opts)
+ENDFUNC
+
+' A static slab of 20 x 1 x 8 turned deg degrees around z: its top goes
+' through (2, 0, 0) and rises toward +x, 10 along the slope to either side.
+FUNC RampAt(deg AS DOUBLE) AS INTEGER
+    DIM a AS DOUBLE = RADIANS(deg)
+    DIM node AS INTEGER = SCENE.CREATE("group", {"position": [2 + 0.5 * SIN(a), 0 - 0.5 * COS(a), 0], "rotation": [0, 0, deg]})
+    RETURN PHYSICS.BODY(node, {"motion": "static", "size": [20, 1, 8]})
+ENDFUNC
+
+' A static block of 8 x tall x 4 on the floor whose near side is at x = 2.
+FUNC StairAt(tall AS DOUBLE) AS INTEGER
+    DIM node AS INTEGER = SCENE.CREATE("group", {"position": [6, tall / 2, 0]})
+    RETURN PHYSICS.BODY(node, {"motion": "static", "size": [8, tall, 4]})
+ENDFUNC
+
+FUNC FigSpeed(fig AS INTEGER) AS DOUBLE
+    DIM v AS ARRAY = PHYSICS.GET(fig, "velocity")
+    RETURN SQR(CDBL(v[0]) * CDBL(v[0]) + CDBL(v[1]) * CDBL(v[1]) + CDBL(v[2]) * CDBL(v[2]))
+ENDFUNC
+
+' The ray cast last met the figure at where, within 0.02 of its capsule.
+SUB FigRayCheck(fig AS INTEGER, where AS ARRAY, facing AS ARRAY, far AS DOUBLE, label$)
+    DIM ok AS BOOLEAN = RayHit() ANDALSO CINT(RayNum("body")) = fig
+    ok = ok ANDALSO SameVec(RayArr("point"), where, 0.021) ANDALSO SameVec(RayArr("normal"), facing, 0.01)
+    ok = ok ANDALSO ABS(RayNum("distance") - far) < 0.021
+    IF NOT ok THEN PRINT "  got: "; ray
+    Check(ok, label$)
+ENDSUB
+
+SUB RunFigureBasics()
+    Fresh()
+    DIM base AS INTEGER = Ground(0, 0.5, 0)
+    DIM node AS INTEGER = SCENE.CREATE("group", {"position": [1, 0, 2], "rotation": [0, 40, 0]})
+    DIM turned AS ARRAY = NArr(node, "quaternion")
+    DIM hero AS INTEGER = PHYSICS.FIGURE(node)
+    Check(hero > 0, "PHYSICS.FIGURE(node) makes a figure and answers its handle")
+    TextCheck(BText$(hero, "motion"), "figure", "motion of a figure reads figure")
+    TextCheck(BText$(hero, "shape"), "capsule", "shape of a figure reads capsule")
+    Check(NOT BFlag(hero, "sensor"), "sensor of a figure reads FALSE")
+    Check(BFlag(hero, "active"), "active of a figure reads TRUE")
+    CloseCheck(BNum(hero, "mass"), 70, "the mass of a figure is 70 by default")
+    CloseCheck(BNum(hero, "gravity"), 1, "the gravity of a figure is 1 by default")
+    VecCheck(BArr(hero, "walk"), [0, 0, 0], 0, "the walk of a figure is [0, 0, 0] by default")
+    IntCheck(CINT(BNum(hero, "node")), node, "node of a figure reads its node")
+    VecCheck(BArr(hero, "position"), [1, 0, 2], 0.000001, "position reads the feet: the place of its node is the point under its feet")
+    VecCheck(BArr(hero, "velocity"), [0, 0, 0], 0, "a figure that was just made has the velocity [0, 0, 0]")
+    TextCheck(BText$(hero, "ground"), "air", "ground reads air before the first step")
+    IntCheck(PHYSICS.OF(node), hero, "PHYSICS.OF answers the figure of a node")
+    IntCheck(CINT(WNum("bodies")), 2, "a figure counts as a body of the world: the floor and the figure are 2")
+
+    PHYSICS.STEP(30)
+    VecCheck(BArr(hero, "position"), [1, 0, 2], 0.03, "a figure made with its feet on a floor rests there: its position stays")
+    VecCheck(BArr(hero, "velocity"), [0, 0, 0], 0.01, "a figure at rest on a floor has the velocity 0")
+    TextCheck(BText$(hero, "ground"), "ground", "ground reads ground when it stands")
+    IntCheck(CINT(BNum(hero, "standson")), base, "standson reads the body under it: the floor")
+    Check(BFlag(hero, "active"), "active of a figure is always TRUE, also at rest for half a second")
+    VecCheck(NArr(node, "position"), BArr(hero, "position"), 0.000001, "a figure leads the position of its node: the node is where the feet are")
+    VecCheck(NArr(node, "quaternion"), turned, 0.000000001, "a figure leaves the node's rotation alone")
+
+    DIM other AS INTEGER = FigAt(20, 0, 0, {"radius": 0.5, "height": 2.5, "slope": 30, "stairs": 0.2, "mass": 50, "strength": 200, "gravity": 0.5, "walk": [1, 0, 2]})
+    CloseCheck(BNum(other, "mass"), 50, "the mass given as an option is read back")
+    CloseCheck(BNum(other, "gravity"), 0.5, "the gravity given as an option is read back")
+    VecCheck(BArr(other, "walk"), [1, 0, 2], 0.000001, "the walk given as an option is read back")
+    PHYSICS.SET(other, "mass", 80)
+    PHYSICS.SET(other, "gravity", 2)
+    PHYSICS.SET(other, "walk", [0, 0, -1.5])
+    Check(Close(BNum(other, "mass"), 80) ANDALSO Close(BNum(other, "gravity"), 2), "mass and gravity of a figure can be written and are read back")
+    VecCheck(BArr(other, "walk"), [0, 0, -1.5], 0.000001, "the walk that was written is read back")
+    DIM onMesh AS INTEGER = PHYSICS.FIGURE(BoxNode(1, 1, 1, 40, 0, 0), {})
+    Check(onMesh > hero ANDALSO BText$(onMesh, "motion") = "figure", "the node of a figure may be a mesh, and an empty map of options gives the default figure")
+
+    ' radius and height seen by rays; nothing below, no gravity felt
+    Fresh()
+    DIM slim AS INTEGER = FigAt(10, 0, 0, {"gravity": 0})
+    DIM slimNode AS INTEGER = lastNode
+    DIM wide AS INTEGER = FigAt(0, 0, 0, {"gravity": 0, "radius": 0.5, "height": 2.5})
+    PHYSICS.STEP(1)
+    VecCheck(BArr(slim, "position"), [10, 0, 0], 0.000001, "a figure that feels no gravity and has no walk stays where it is")
+    Check(BText$(slim, "ground") = "air" ANDALSO CINT(BNum(slim, "standson")) = 0, "with nothing under it ground reads air and standson 0")
+    Cast([15, 0.9, 0], [5, 0.9, 0], 0)
+    FigRayCheck(slim, [10.3, 0.9, 0], [1, 0, 0], 4.7, "PHYSICS.RAY meets a figure and answers its handle: the default radius is 0.3")
+    IntCheck(CINT(RayNum("node")), slimNode, "the node of a hit on a figure is its node")
+    Cast([10, 5, 0], [10, -5, 0], 0)
+    FigRayCheck(slim, [10, 1.8, 0], [0, 1, 0], 3.2, "the default height from feet to head is 1.8: a ray from above meets the head there")
+    Cast([10, -5, 0], [10, 5, 0], 0)
+    FigRayCheck(slim, [10, 0, 0], [0, -1, 0], 5, "the place of the node is the lowest point of the capsule: a ray from below meets it there")
+    Cast([5, 1.25, 0], [-5, 1.25, 0], 0)
+    FigRayCheck(wide, [0.5, 1.25, 0], [1, 0, 0], 4.5, "a figure made with the radius 0.5 is met 0.5 from its middle")
+    Cast([0, 5, 0], [0, -5, 0], 0)
+    FigRayCheck(wide, [0, 2.5, 0], [0, 1, 0], 2.5, "a figure made with the height 2.5 has its head at 2.5")
+    Cast([15, 0.9, 0], [-5, 0.9, 0], slim)
+    FigRayCheck(wide, [0.5, 0.9, 0], [1, 0, 0], 14.5, "a figure given as skip is passed unseen: the ray meets the figure behind it")
+ENDSUB
+
+SUB RunFigureWalk()
+    ' the example of the text
+    Fresh()
+    DIM base AS INTEGER = Ground(0, 0.5, 0)
+    DIM hero AS INTEGER = PHYSICS.FIGURE(SCENE.CREATE("group"), {"walk": [3, 0, 0]})
+    PHYSICS.STEP(60)
+    Check(ABS(BAt(hero, 0) - 3) <= 0.001 ANDALSO ABS(BAt(hero, 1)) <= 0.03 ANDALSO ABS(BAt(hero, 2)) <= 0.001, "the example: with the walk [3, 0, 0] the figure is at about [3, 0, 0] after 60 steps on a floor at height 0")
+    VecCheck(BArr(hero, "velocity"), [3, 0, 0], 0.005, "over flat ground at rest it moves with exactly its walk: velocity reads [3, 0, 0]")
+    VecCheck(BArr(hero, "walk"), [3, 0, 0], 0.000001, "walk reads what was given")
+    IntCheck(CINT(BNum(hero, "standson")), base, "a figure that walks over the floor stands on it")
+    PHYSICS.SET(hero, "walk", [0, 7, -4])
+    PHYSICS.STEP(30)
+    Check(ABS(BAt(hero, 0) - 3) <= 0.001 ANDALSO ABS(BAt(hero, 1)) <= 0.03 ANDALSO ABS(BAt(hero, 2) + 2) <= 0.001, "a figure is steered with PHYSICS.SET(figure, walk): it moves 2 along -z in 30 steps, and the y of the walk is not used")
+    PHYSICS.STEP(30)
+    AbsCheck(BAt(hero, 2), -4, 0.001, "the walk stays until it is written again: 30 more steps, 2 more along -z")
+    PHYSICS.SET(hero, "walk", [0, 0, 0])
+    PHYSICS.STEP(10)
+    Check(ABS(BAt(hero, 2) + 4) <= 0.001 ANDALSO FigSpeed(hero) <= 0.01, "with the walk [0, 0, 0] written the figure stands")
+
+    DIM pacer AS INTEGER = FigAt(50, 0, 0, {"walk": [1.2, 0, 0.6]})
+    PHYSICS.STEP(1)
+    Check(ABS(BAt(pacer, 0) - 50.02) <= 0.0005 ANDALSO ABS(BAt(pacer, 2) - 0.01) <= 0.0005, "after 1 step a figure with the walk [1.2, 0, 0.6] has moved by [0.02, 0, 0.01]")
+    PHYSICS.STEP(6)
+    Check(ABS(BAt(pacer, 0) - 50.14) <= 0.0005 ANDALSO ABS(BAt(pacer, 2) - 0.07) <= 0.0005, "after 7 steps it has moved by [0.14, 0, 0.07]")
+
+    ' below a parent that was moved
+    DIM cart AS INTEGER = SCENE.CREATE("group", {"position": [10, 0, 5]})
+    DIM rider AS INTEGER = SCENE.CREATE("group", {"position": [1, 0, 0], "rotation": [0, 40, 0]})
+    SCENE.ADD(cart, rider)
+    DIM ridden AS INTEGER = PHYSICS.FIGURE(rider, {"walk": [3, 0, 0]})
+    VecCheck(BArr(ridden, "position"), [11, 0, 5], 0.000001, "the figure of a node below a moved parent starts where the node is in its world")
+    PHYSICS.STEP(60)
+    VecCheck(BArr(ridden, "position"), [14, 0, 5], 0.03, "it walks in the world: 3 along x after 60 steps")
+    VecCheck(NArr(rider, "position"), [4, 0, 0], 0.03, "the node follows the feet below its parent: its own position is [4, 0, 0]")
+    VecCheck(NArr(rider, "rotation"), [0, 40, 0], 0.001, "the node below a parent keeps its rotation")
+    PHYSICS.SET(ridden, "walk", [0, 0, 0])
+    SCENE.SET(cart, "position", [10, 0, 6])
+    PHYSICS.STEP(1)
+    VecCheck(NArr(rider, "position"), [4, 0, -1], 0.03, "a figure leads its node also below a parent that is moved afterwards: the node is written so that it shows where the figure is")
+
+    ' a mesh shape as the floor
+    Fresh()
+    DIM sheet AS INTEGER = PHYSICS.BODY(SheetNode(0, -90), {"shape": "mesh", "motion": "static"})
+    DIM walker AS INTEGER = FigAt(3, 0, 1, {"walk": [1, 0, 0]})
+    PHYSICS.STEP(60)
+    Check(ABS(BAt(walker, 0) - 4) <= 0.001 ANDALSO ABS(BAt(walker, 1)) <= 0.03 ANDALSO CINT(BNum(walker, "standson")) = sheet, "a mesh shape stops a figure from the front of its triangles: it walks over a sheet that faces up and stands on it")
+ENDSUB
+
+SUB RunFigureSlopes()
+    Fresh()
+    ForgetEvents()
+    DIM base AS INTEGER = Ground(0, 0.5, 0)
+    DIM ramp AS INTEGER = RampAt(30)
+    Cast([6, 10, 0], [6, -10, 0], 0)
+    DIM met AS ARRAY = RayArr("point")
+    Check(RayHit() ANDALSO CINT(RayNum("body")) = ramp ANDALSO LEN(met) = 3 ANDALSO ABS(CDBL(met[1]) - 4 * TAN(RADIANS(30))) <= 0.002, "the ramp of this part: a static slab turned 30 degrees around z has its top 4 x tan(30) above the floor, 4 beyond its foot")
+    DIM hero AS INTEGER = FigAt(0, 0, 0, {"walk": [3, 0, 0]})
+    DIM heroNode AS INTEGER = lastNode
+    DIM zone AS INTEGER = ZoneAt(6, 3, 0, 1, 4, 4)
+    DIM zoneNode AS INTEGER = lastNode
+    PHYSICS.STEP(100)
+    IF NOT (BAt(hero, 1) > 0.5) THEN PRINT "  position: "; BArr(hero, "position")
+    Check(BAt(hero, 1) > 0.5, "a figure walks up a ramp of 30 degrees: it rises")
+    Check(BAt(hero, 0) > 2.5 ANDALSO BAt(hero, 0) < 4.9, "up a slope it gets on slower than its walk: after 100 steps it is on the ramp and short of the 5 it walks on flat ground")
+    IF NOT (BVel(hero, 0) < 3 ANDALSO BVel(hero, 0) > 0.5) THEN PRINT "  velocity: "; BArr(hero, "velocity")
+    Check(BVel(hero, 0) < 3 ANDALSO BVel(hero, 0) > 0.5, "up a slope it gets on slower than its walk: its velocity along x is below the 3 of its walk")
+    Check(BVel(hero, 1) > 0.1, "the velocity of a figure that walks up a ramp points upward")
+    IntCheck(CINT(BNum(hero, "standson")), ramp, "on the ramp standson reads the ramp")
+    TextCheck(BText$(hero, "ground"), "ground", "a ramp of 30 degrees is ground for the default slope of 50")
+    VecCheck(NArr(heroNode, "position"), BArr(hero, "position"), 0.000001, "the node follows the feet up the ramp")
+    IntCheck(LEN(evKind), 0, "the zone further up the ramp has given no event yet")
+
+    DIM before AS DOUBLE = 0
+    DIM enterBefore AS DOUBLE = 0
+    DIM enterAfter AS DOUBLE = 0
+    DIM inside$ AS STRING = "(never)"
+    DIM n AS INTEGER = 0
+    DO WHILE n < 300 ANDALSO LEN(evKind) < 2
+        before = BAt(hero, 0)
+        PHYSICS.STEP(1)
+        n = n + 1
+        IF LEN(evKind) = 1 ANDALSO inside$ = "(never)" THEN
+            enterBefore = before
+            enterAfter = BAt(hero, 0)
+            inside$ = Touching$(zone)
+        ENDIF
+    LOOP
+    EventsCheck(Ev$("enter", zone, hero) + "; " + Ev$("leave", zone, hero), "the figure walks up the ramp into a zone and out of it: one enter and one leave, with the handle of the figure as other")
+    IF LEN(evKind) >= 1 THEN
+        Check(CINT(evOtherNode[0]) = heroNode ANDALSO CINT(evZoneNode[0]) = zoneNode ANDALSO CINT(evKeys[0]) = 5, "the enter event of a figure names the node of the figure and the node of the zone")
+        IF NOT (CINT(evStep[0]) > 104 ANDALSO CINT(evStep[0]) = CINT(evWorldSteps[0])) THEN PRINT "  step: "; evStep[0]; " steps of the world: "; evWorldSteps[0]
+        Check(CINT(evStep[0]) > 104 ANDALSO CINT(evStep[0]) = CINT(evWorldSteps[0]), "the enter event names a step: the one after which the handler was called, later than the 104 steps the walk needs for 5.2 on flat ground")
+        IF NOT (enterBefore < 5.22 ANDALSO enterAfter > 5.18) THEN PRINT "  x before the step: "; enterBefore; " after: "; enterAfter
+        Check(enterBefore < 5.22 ANDALSO enterAfter > 5.18, "a zone notices a figure in the very step that brings it in: the zone begins at 5.5, so the figure of radius 0.3 was short of 5.2 before that step and beyond it after")
+        TextCheck(inside$, STR$(hero), "PHYSICS.TOUCHING lists the figure while it is inside")
+    ELSE
+        Check(FALSE, "the enter event of a figure names the node of the figure and the node of the zone")
+        Check(FALSE, "the enter event names a step")
+        Check(FALSE, "a zone notices a figure in the very step that brings it in")
+        Check(FALSE, "PHYSICS.TOUCHING lists the figure while it is inside")
+    ENDIF
+    Check(LEN(evKind) = 2 ANDALSO Touching$(zone) = "" ANDALSO BAt(hero, 0) > 6.78, "after the leave event the zone is empty and the figure is beyond it, past 6.8")
+
+    ' a ramp of 60 degrees
+    Fresh()
+    base = Ground(0, 0.5, 0)
+    ramp = RampAt(60)
+    hero = FigAt(0, 0, 0, {"walk": [3, 0, 0]})
+    PHYSICS.STEP(120)
+    IF NOT (BAt(hero, 1) < 0.3 ANDALSO BAt(hero, 0) < 2.3) THEN PRINT "  position: "; BArr(hero, "position")
+    Check(BAt(hero, 1) < 0.3 ANDALSO BAt(hero, 0) < 2.3, "ground steeper than slope it does not climb: a ramp of 60 degrees with the default slope of 50")
+    Fresh()
+    base = Ground(0, 0.5, 0)
+    ramp = RampAt(60)
+    hero = FigAt(0, 0, 0, {"walk": [3, 0, 0], "slope": 70})
+    PHYSICS.STEP(120)
+    IF NOT (BAt(hero, 1) > 1) THEN PRINT "  position: "; BArr(hero, "position")
+    Check(BAt(hero, 1) > 1, "with slope 70 the figure climbs the ramp of 60 degrees")
+    Check(CINT(BNum(hero, "standson")) = ramp ANDALSO BText$(hero, "ground") = "ground", "with slope 70 the ramp of 60 degrees is ground and the figure stands on it")
+
+    ' steps
+    DIM stair AS INTEGER
+    Fresh()
+    base = Ground(0, 0.5, 0)
+    stair = StairAt(0.3)
+    hero = FigAt(0, 0, 0, {"walk": [3, 0, 0]})
+    PHYSICS.STEP(120)
+    IF NOT (ABS(BAt(hero, 1) - 0.3) <= 0.03 ANDALSO BAt(hero, 0) > 3) THEN PRINT "  position: "; BArr(hero, "position")
+    Check(ABS(BAt(hero, 1) - 0.3) <= 0.03 ANDALSO BAt(hero, 0) > 3, "a step of 0.3 is climbed with the default stairs of 0.4: the feet are 0.3 up and past the edge")
+    IntCheck(CINT(BNum(hero, "standson")), stair, "on the step standson reads the step")
+    Fresh()
+    base = Ground(0, 0.5, 0)
+    stair = StairAt(0.6)
+    hero = FigAt(0, 0, 0, {"walk": [3, 0, 0]})
+    PHYSICS.STEP(120)
+    IF NOT (ABS(BAt(hero, 1)) <= 0.05 ANDALSO BAt(hero, 0) > 1.5 ANDALSO BAt(hero, 0) < 1.75) THEN PRINT "  position: "; BArr(hero, "position")
+    Check(ABS(BAt(hero, 1)) <= 0.05 ANDALSO BAt(hero, 0) > 1.5 ANDALSO BAt(hero, 0) < 1.75, "a step higher than stairs stops it: before a step of 0.6 the figure of radius 0.3 stands at 1.7 on the floor")
+    Fresh()
+    base = Ground(0, 0.5, 0)
+    stair = StairAt(0.6)
+    hero = FigAt(0, 0, 0, {"walk": [3, 0, 0], "stairs": 0.7})
+    PHYSICS.STEP(120)
+    IF NOT (ABS(BAt(hero, 1) - 0.6) <= 0.03 ANDALSO BAt(hero, 0) > 3) THEN PRINT "  position: "; BArr(hero, "position")
+    Check(ABS(BAt(hero, 1) - 0.6) <= 0.03 ANDALSO BAt(hero, 0) > 3, "with stairs 0.7 the step of 0.6 is climbed")
+    Fresh()
+    base = Ground(0, 0.5, 0)
+    stair = StairAt(0.3)
+    hero = FigAt(0, 0, 0, {"walk": [3, 0, 0], "stairs": 0})
+    PHYSICS.STEP(120)
+    IF NOT (ABS(BAt(hero, 1)) <= 0.05 ANDALSO BAt(hero, 0) > 1.5 ANDALSO BAt(hero, 0) < 1.75) THEN PRINT "  position: "; BArr(hero, "position")
+    Check(ABS(BAt(hero, 1)) <= 0.05 ANDALSO BAt(hero, 0) > 1.5 ANDALSO BAt(hero, 0) < 1.75, "stairs 0 climbs none: the step of 0.3 stops the figure")
+ENDSUB
+
+SUB RunFigureAir()
+    ' a jump
+    Fresh()
+    DIM base AS INTEGER = Ground(0, 0.5, 0)
+    DIM hero AS INTEGER = FigAt(0, 0, 0, {})
+    PHYSICS.STEP(10)
+    PHYSICS.SET(hero, "velocity", [4, 5, 0])
+    DIM peak AS DOUBLE = 0
+    DIM sideways AS DOUBLE = -1
+    DIM midway$ AS STRING = ""
+    DIM midHeight AS DOUBLE = 0
+    DIM i AS INTEGER
+    FOR i = 1 TO 45
+        PHYSICS.STEP(1)
+        IF BAt(hero, 1) > peak THEN peak = BAt(hero, 1)
+        IF i = 1 THEN sideways = BVel(hero, 0)
+        IF i = 10 THEN
+            midway$ = BText$(hero, "ground")
+            midHeight = BAt(hero, 1)
+        ENDIF
+    NEXT i
+    AbsCheck(peak, 1.25, 0.1, "velocity [0, 5, 0] is a jump of about 1.25 metres: the highest place of the feet")
+    AbsCheck(sideways, 0, 0.001, "x and z of a written velocity are replaced by the walk in the next step: the 4 along x is gone with a walk of 0")
+    TextCheck(midway$, "air", "on the way up ground reads air")
+    AbsCheck(midHeight, 50 / 60 - grav * 55 / 3600, 0.05, "the y of a written velocity lasts and the figure falls with the gravity: 10 steps after the jump the feet are 50/60 - 9.81 x 55/3600 up")
+    PHYSICS.STEP(45)
+    VecCheck(BArr(hero, "position"), [0, 0, 0], 0.03, "90 steps after the jump the figure is back on the ground where it left it")
+    Check(BText$(hero, "ground") = "ground" ANDALSO CINT(BNum(hero, "standson")) = base ANDALSO ABS(BVel(hero, 1)) <= 0.01, "back on the ground: ground reads ground, standson the floor, and the velocity is 0")
+
+    ' falling without a floor
+    Fresh()
+    hero = FigAt(0, 10, 0, {"walk": [2, 0, 0]})
+    DIM heroNode AS INTEGER = lastNode
+    DIM floater AS INTEGER = FigAt(5, 10, 0, {"gravity": 0})
+    DIM feather AS INTEGER = FigAt(10, 10, 0, {"gravity": 0.5})
+    DIM ball AS INTEGER = BallAt(15, 10, 0)
+    PHYSICS.STEP(30)
+    CloseCheck(BVel(hero, 1), 0 - grav * 30 / 60, "a figure without a floor falls with the gravity: after 30 steps the velocity -9.81 x 30 / 60")
+    CloseCheck(BVel(hero, 1), BVel(ball, 1), "the velocity of the falling figure is that of a body let go beside it")
+    AbsCheck(BAt(hero, 1), 10 - grav * 30 * 31 / 7200, 0.001, "after 30 steps it has fallen 9.81 x 30 x 31 / 7200")
+    AbsCheck(BAt(hero, 0), 1, 0.001, "in the air it takes its walk sideways: 1 along x in 30 steps with the walk [2, 0, 0]")
+    Check(BText$(hero, "ground") = "air" ANDALSO CINT(BNum(hero, "standson")) = 0, "while it falls ground reads air and standson 0")
+    VecCheck(NArr(heroNode, "position"), BArr(hero, "position"), 0.000001, "the node follows the feet of the falling figure")
+    Check(ABS(BAt(floater, 1) - 10) <= 0.0001 ANDALSO ABS(BVel(floater, 1)) <= 0.0001, "a figure with gravity 0 does not fall")
+    CloseCheck(BVel(feather, 1), 0 - grav * 30 / 120, "a figure with gravity 0.5 feels half of the world's gravity")
+    PHYSICS.SET(floater, "gravity", 1)
+    PHYSICS.STEP(6)
+    CloseCheck(BVel(floater, 1), 0 - grav * 6 / 60, "gravity written to 1 lets the figure fall from then on")
+
+    ' a kinematic platform
+    Fresh()
+    DIM deckNode AS INTEGER = SCENE.CREATE("group", {"position": [0, -0.5, 0]})
+    DIM deck AS INTEGER = PHYSICS.BODY(deckNode, {"motion": "kinematic", "size": [4, 1, 4]})
+    hero = FigAt(0, 0, 0, {})
+    PHYSICS.STEP(10)
+    Check(CINT(BNum(hero, "standson")) = deck ANDALSO ABS(BAt(hero, 1)) <= 0.03, "a figure stands on a kinematic body")
+    FOR i = 1 TO 60
+        SCENE.SET(deckNode, "position", [i * 2 / 60, -0.5, 0])
+        PHYSICS.STEP(1)
+    NEXT i
+    IF NOT (ABS(BAt(hero, 0) - 2) <= 0.1) THEN PRINT "  position: "; BArr(hero, "position")
+    Check(ABS(BAt(hero, 0) - 2) <= 0.1 ANDALSO ABS(BAt(hero, 1)) <= 0.03, "a kinematic body carries it: the platform moved 2 along x in 60 steps and the figure with it")
+    AbsCheck(BVel(hero, 0), 2, 0.05, "a figure that stands takes the velocity of that ground: 2 along x")
+    PHYSICS.SET(hero, "walk", [0, 0, 1])
+    FOR i = 61 TO 90
+        SCENE.SET(deckNode, "position", [i * 2 / 60, -0.5, 0])
+        PHYSICS.STEP(1)
+    NEXT i
+    IF NOT (ABS(BAt(hero, 0) - 3) <= 0.1 ANDALSO ABS(BAt(hero, 2) - 0.5) <= 0.05) THEN PRINT "  position: "; BArr(hero, "position")
+    Check(ABS(BAt(hero, 0) - 3) <= 0.1 ANDALSO ABS(BAt(hero, 2) - 0.5) <= 0.05, "it takes the velocity of the ground plus its walk: carried 1 further along x while it walks 0.5 along z")
+ENDSUB
+
+' Where the middle of a cube of the side edge and the mass weight, whose near
+' side stands at 1.25, ends after a figure of the strength force walked
+' against it for 120 steps; heroAt is the figure.
+DIM heroAt AS DOUBLE = 0
+
+FUNC ShovedTo(edge AS DOUBLE, weight AS DOUBLE, force AS DOUBLE) AS DOUBLE
+    Fresh()
+    DIM base AS INTEGER = Ground(0, 0.5, 0)
+    DIM crateNode AS INTEGER = BoxNode(edge, edge, edge, 1.25 + edge / 2, edge / 2, 0)
+    DIM crate AS INTEGER = PHYSICS.BODY(crateNode, {"mass": weight})
+    DIM hero AS INTEGER = FigAt(0, 0, 0, {"walk": [2, 0, 0], "strength": force})
+    PHYSICS.STEP(120)
+    heroAt = BAt(hero, 0)
+    RETURN NAt(crateNode, 0)
+ENDFUNC
+
+SUB RunFigureMeets()
+    DIM crateAt AS DOUBLE = ShovedTo(1, 5, 100)
+    IF NOT (crateAt > 2.25 ANDALSO heroAt > 1.5 ANDALSO heroAt < crateAt) THEN PRINT "  box: "; crateAt; " figure: "; heroAt
+    Check(crateAt > 2.25 ANDALSO heroAt > 1.5 ANDALSO heroAt < crateAt, "a figure pushes a dynamic body out of its way: a box of 1 x 1 x 1 and 5 kg, too high to climb, is moved on and the figure walks behind it")
+    crateAt = ShovedTo(1, 100, 100)
+    IF NOT (ABS(crateAt - 1.75) < 0.1 ANDALSO heroAt > 0.8 ANDALSO heroAt < 1) THEN PRINT "  box: "; crateAt; " figure: "; heroAt
+    Check(ABS(crateAt - 1.75) < 0.1 ANDALSO heroAt > 0.8 ANDALSO heroAt < 1, "it pushes with at most its strength, and one it cannot move stops it: 100 newtons do not move a box of 1 x 1 x 1 and 100 kg that rubs with 490, and the figure stands before it at 0.95")
+    crateAt = ShovedTo(1, 100, 2000)
+    IF NOT (crateAt > 2.25) THEN PRINT "  box: "; crateAt; " figure: "; heroAt
+    Check(crateAt > 2.25, "with the strength 2000 the box of 100 kg is pushed on")
+    crateAt = ShovedTo(0.5, 5, 100)
+    IF NOT (heroAt > 2.05 ANDALSO ABS(crateAt - 1.5) < 0.25) THEN PRINT "  box: "; crateAt; " figure: "; heroAt
+    Check(heroAt > 2.05 ANDALSO ABS(crateAt - 1.5) < 0.25, "a dynamic body it can climb it walks over instead of pushing it: the default figure is past a box of 0.5 that stays about where it stood")
+
+    DIM attempt AS INTEGER
+    DIM wallNode AS INTEGER
+    DIM wall AS INTEGER
+    DIM hero AS INTEGER
+    DIM base AS INTEGER
+    FOR attempt = 0 TO 1
+        Fresh()
+        base = Ground(0, 0.5, 0)
+        wallNode = BoxNode(1, 2, 1, 2, 1, 0)
+        wall = PHYSICS.BODY(wallNode, {"motion": IIF(attempt = 0, "static", "kinematic")})
+        hero = FigAt(0, 0, 0, {"walk": [2, 0, 0]})
+        PHYSICS.STEP(120)
+        IF NOT (ABS(BAt(hero, 0) - 1.2) <= 0.05) THEN PRINT "  position: "; BArr(hero, "position")
+        Check(ABS(BAt(hero, 0) - 1.2) <= 0.05 ANDALSO ABS(NAt(wallNode, 0) - 2) <= 0.000001, "a figure is stopped by a " + IIF(attempt = 0, "static", "kinematic") + " body: before a box whose side is at 1.5 it stands at 1.2")
+    NEXT attempt
+
+    Fresh()
+    base = Ground(0, 0.5, 0)
+    DIM goer AS INTEGER = FigAt(-2, 0, 0, {"walk": [3, 0, 0]})
+    DIM comer AS INTEGER = FigAt(2, 0, 0, {"walk": [-3, 0, 0]})
+    PHYSICS.STEP(80)
+    Check(ABS(BAt(goer, 0) - 2) <= 0.001 ANDALSO ABS(BAt(comer, 0) + 2) <= 0.001, "figures walk through each other: two that walk toward each other have changed places after 80 steps")
+ENDSUB
+
+SUB RunFigureLife()
+    Fresh()
+    ForgetEvents()
+    DIM base AS INTEGER = Ground(0, 0.5, 0)
+    DIM zone AS INTEGER = ZoneAt(0, 1, 0, 2, 2, 2)
+    DIM hero AS INTEGER = FigAt(0, 0, 0, {})
+    DIM heroNode AS INTEGER = lastNode
+    IntCheck(CINT(WNum("bodies")), 3, "a figure counts as a body of the world: floor, zone and figure are 3")
+    PHYSICS.STEP(1)
+    EventsCheck(Ev$("enter", zone, hero), "a zone notices a figure like a body: one that is inside when it is made enters with the first step")
+    IF LEN(evKind) = 1 THEN
+        Check(CINT(evOtherNode[0]) = heroNode ANDALSO CINT(evStep[0]) = 1, "the enter event names the node of the figure and the step 1")
+    ELSE
+        Check(FALSE, "the enter event names the node of the figure and the step 1")
+    ENDIF
+    SCENE.SET(heroNode, "position", [10, 0, 0])
+    PHYSICS.SYNC(hero)
+    VecCheck(BArr(hero, "position"), [10, 0, 0], 0.000001, "PHYSICS.SYNC puts a figure where its node is")
+    PHYSICS.STEP(1)
+    EventsCheck(Ev$("enter", zone, hero) + "; " + Ev$("leave", zone, hero), "a figure moved away with PHYSICS.SYNC gives the leave event with the next step")
+    VecCheck(BArr(hero, "position"), [10, 0, 0], 0.03, "after PHYSICS.SYNC the figure stands on the floor at its new place")
+    SCENE.SET(heroNode, "position", [0, 0, 0])
+    PHYSICS.SYNC(hero)
+    PHYSICS.STEP(1)
+    Check(LEN(evKind) = 3 ANDALSO Touching$(zone) = STR$(hero), "a figure put back into the zone with PHYSICS.SYNC enters again and PHYSICS.TOUCHING lists it")
+    IntCheck(PHYSICS.OF(heroNode), hero, "PHYSICS.OF works as for a body: the figure of its node")
+    PHYSICS.FREE(hero)
+    Check(PHYSICS.OF(heroNode) = 0 ANDALSO CINT(WNum("bodies")) = 2, "PHYSICS.FREE takes a figure out of the world: its node has no body and the world counts 2")
+    VecCheck(NArr(heroNode, "position"), [0, 0, 0], 0.03, "the node of a freed figure stays where it is")
+    Raises(GetError$(hero, "walk"), "GET", "the handle of a freed figure is an error")
+    PHYSICS.STEP(1)
+    IntCheck(LEN(evKind), 4, "a figure taken out of the world while inside gives the zone the leave event with the next step")
+    IF LEN(evKind) = 4 THEN
+        Check(Ev$(evKind[3], CINT(evZone[3]), CINT(evOther[3])) = Ev$("leave", zone, hero) ANDALSO CINT(evOtherNode[3]) = 0, "that leave event names the handle of the figure and the othernode 0")
+    ELSE
+        Check(FALSE, "that leave event names the handle of the figure and the othernode 0")
+    ENDIF
+    DIM again AS INTEGER = PHYSICS.FIGURE(heroNode, {"walk": [1, 0, 0]})
+    Check(again > hero, "a node whose figure was freed can get a new one, with a handle that was not given before")
+
+    PHYSICS.CLEAR()
+    ForgetEvents()
+    IntCheck(CINT(WNum("bodies")), 0, "PHYSICS.CLEAR takes figures out as well")
+    Raises(GetError$(again, "walk"), "GET", "the handle of a figure is an error after PHYSICS.CLEAR")
+    PHYSICS.STEP(2)
+    Check(LEN(evKind) = 0 ANDALSO PHYSICS.OF(heroNode) = 0, "after PHYSICS.CLEAR the world steps on without the figure and gives no events")
+ENDSUB
+
+' A walk over a floor against a box and up a ramp: the places of the figure
+' and of the box after every 30 of 150 steps.
+FUNC WalkTrace() AS ARRAY
+    Fresh()
+    DIM base AS INTEGER = Ground(0, 0.5, 0)
+    DIM ramp AS INTEGER = RampAt(30)
+    DIM crateNode AS INTEGER = BoxNode(0.5, 0.5, 0.5, 1, 0.25, 0.1)
+    DIM crate AS INTEGER = PHYSICS.BODY(crateNode, {"mass": 5})
+    DIM hero AS INTEGER = FigAt(0, 0, 0, {"walk": [3, 0, 0.2]})
+    DIM seen AS ARRAY = []
+    DIM lap AS INTEGER
+    DIM k AS INTEGER
+    FOR lap = 1 TO 5
+        PHYSICS.STEP(30)
+        FOR k = 0 TO 2
+            seen = APPEND(seen, BAt(hero, k))
+            seen = APPEND(seen, BAt(crate, k))
+        NEXT k
+    NEXT lap
+    RETURN seen
+ENDFUNC
+
+SUB RunFigureSame()
+    DIM first AS ARRAY = WalkTrace()
+    DIM later AS ARRAY = WalkTrace()
+    DIM same AS BOOLEAN = LEN(first) = 30 ANDALSO LEN(later) = 30
+    DIM i AS INTEGER
+    IF same THEN
+        FOR i = 0 TO 29
+            IF CDBL(first[i]) <> CDBL(later[i]) THEN same = FALSE
+        NEXT i
+    ENDIF
+    IF NOT same THEN
+        PRINT "  first: "; first
+        PRINT "  later: "; later
+    ENDIF
+    Check(same, "the same walk on two runs after PHYSICS.CLEAR gives the same numbers exactly: 30 coordinates of a figure and of the box it pushes")
+    Check(LEN(first) = 30 ANDALSO CDBL(first[0]) > 0.3, "in that walk the figure got on: nothing is in its way before 0.45, so it is past 0.3 along x after 30 steps")
+ENDSUB
+
+SUB RunFigureErrors()
+    Fresh()
+    DIM base AS INTEGER = Ground(0, 0.5, 0)
+    DIM hero AS INTEGER = FigAt(0, 0, 0, {})
+    DIM heroNode AS INTEGER = lastNode
+    PHYSICS.STEP(2)
+
+    Raises(FigError$(SCENE.CREATE("perspective"), {}), "FIGURE", "a camera given to PHYSICS.FIGURE is an error")
+    Raises(FigError$(SCENE.CREATE("scene"), {}), "FIGURE", "a scene given to PHYSICS.FIGURE is an error")
+    Raises(FigError$(SCENE.CREATE("point"), {}), "FIGURE", "a light given to PHYSICS.FIGURE is an error")
+    Raises(FigError$(999999, {}), "FIGURE", "a handle that is not a node is an error")
+    Raises(FigError$(0, {}), "FIGURE", "the handle 0 as node is an error")
+    DIM taken AS INTEGER = BoxNode(1, 1, 1, 30, 0.5, 0)
+    PHYSICS.BODY(taken)
+    Raises(FigError$(taken, {}), "FIGURE", "a node that has a body is an error")
+    Raises(FigError$(heroNode, {}), "FIGURE", "a node that has a figure is an error for a second figure")
+    Raises(BodyError$(heroNode, {"size": [1, 1, 1]}), "BODY", "a node that has a figure is an error for PHYSICS.BODY: a figure counts as a body")
+
+    Raises(FigOptError$({"friction": 0.5}), "FIGURE", "an option a figure does not have is an error: friction")
+    Raises(FigOptError$({"shape": "capsule"}), "FIGURE", "an option a figure does not have is an error: shape")
+    Raises(FigOptError$({"sensor": FALSE}), "FIGURE", "an option a figure does not have is an error: sensor")
+    Raises(FigOptError$({"pace": 3}), "FIGURE", "an unknown option is an error")
+    Raises(FigOptError$({"radius": 0}), "FIGURE", "a radius of 0 is an error")
+    Raises(FigOptError$({"radius": -0.3}), "FIGURE", "a radius below 0 is an error")
+    Raises(FigOptError$({"radius": "wide"}), "FIGURE", "a radius as text is an error")
+    Raises(FigOptError$({"height": 0.5}), "FIGURE", "a height below twice the radius is an error: 0.5 with the radius 0.3")
+    Raises(FigOptError$({"radius": 1, "height": 1.8}), "FIGURE", "a height below twice the radius is an error: 1.8 with the radius 1")
+    TextCheck(FigOptError$({"height": 0.6, "stairs": 0.2}), "(no error)", "a height of exactly twice the radius is taken")
+    Raises(FigOptError$({"slope": 0.5}), "FIGURE", "a slope below 1 is an error")
+    Raises(FigOptError$({"slope": 90}), "FIGURE", "a slope above 89 is an error")
+    Raises(FigOptError$({"slope": "steep"}), "FIGURE", "a slope as text is an error")
+    Check(FigOptError$({"slope": 1}) = "(no error)" ANDALSO FigOptError$({"slope": 89}) = "(no error)", "the slopes 1 and 89 are taken")
+    Raises(FigOptError$({"stairs": -0.1}), "FIGURE", "stairs below 0 are an error")
+    Raises(FigOptError$({"stairs": 1.9}), "FIGURE", "stairs higher than the figure are an error: 1.9 with the height 1.8")
+    Raises(FigOptError$({"height": 1, "stairs": 1.2}), "FIGURE", "stairs higher than the figure are an error: 1.2 with the height 1")
+    Check(FigOptError$({"stairs": 1.8}) = "(no error)" ANDALSO FigOptError$({"stairs": 0}) = "(no error)", "stairs as high as the figure and stairs 0 are taken")
+    Raises(FigOptError$({"mass": 0}), "FIGURE", "a mass of 0 is an error")
+    Raises(FigOptError$({"mass": -70}), "FIGURE", "a mass below 0 is an error")
+    Raises(FigOptError$({"strength": -1}), "FIGURE", "a strength below 0 is an error")
+    Raises(FigOptError$({"gravity": "none"}), "FIGURE", "a gravity as text is an error")
+    Raises(FigOptError$({"walk": [1, 2]}), "FIGURE", "a walk of two numbers is an error")
+    Raises(FigOptError$({"walk": [0, SQR(-1), 0]}), "FIGURE", "a walk with a number that is not finite is an error")
+    Raises(FigOptError$({"walk": 3}), "FIGURE", "a walk that is one number is an error")
+    IntCheck(CINT(WNum("bodies")), 3, "a refused PHYSICS.FIGURE leaves no body in the world")
+
+    Raises(PushError$(hero, [10, 0, 0]), "PUSH", "PHYSICS.PUSH on a figure is an error")
+    Raises(PushAtError$(hero, [10, 0, 0], [0, 1, 0]), "PUSH", "PHYSICS.PUSH with a point on a figure is an error")
+    Raises(SetError$(hero, "position", [1, 0, 0]), "SET", "position of a figure cannot be written")
+    Raises(SetError$(hero, "ground", "air"), "SET", "ground cannot be written")
+    Raises(SetError$(hero, "standson", 0), "SET", "standson cannot be written")
+    Raises(SetError$(hero, "node", taken), "SET", "node of a figure cannot be written")
+    Raises(SetError$(hero, "motion", "dynamic"), "SET", "motion of a figure cannot be written")
+    Raises(SetError$(hero, "shape", "box"), "SET", "shape of a figure cannot be written")
+    Raises(SetError$(hero, "sensor", TRUE), "SET", "sensor of a figure cannot be written")
+    Raises(SetError$(hero, "active", FALSE), "SET", "active of a figure cannot be written")
+    Raises(GetError$(hero, "friction"), "GET", "a figure has no friction to read")
+    Raises(GetError$(hero, "spin"), "GET", "a figure has no spin to read")
+    Raises(GetError$(hero, "bounce"), "GET", "a figure has no bounce to read")
+    Raises(GetError$(hero, "damping"), "GET", "a figure has no damping to read")
+    Raises(SetError$(hero, "friction", 0.5), "SET", "a figure has no friction to write")
+    Raises(SetError$(hero, "spin", [0, 90, 0]), "SET", "a figure has no spin to write")
+    Raises(SetError$(hero, "walk", [1, 2]), "SET", "writing a walk of two numbers is an error")
+    Raises(SetError$(hero, "walk", "north"), "SET", "writing a walk as text is an error")
+    Raises(SetError$(hero, "velocity", [0, SQR(-1), 0]), "SET", "writing a velocity that is not finite is an error")
+    Raises(SetError$(hero, "mass", 0), "SET", "writing the mass 0 is an error")
+    Raises(GetError$(PHYSICS.OF(taken), "walk"), "GET", "walk of an ordinary body is an error")
+    Raises(GetError$(PHYSICS.OF(taken), "ground"), "GET", "ground of an ordinary body is an error")
+    Raises(TouchError$(hero), "TOUCHING", "PHYSICS.TOUCHING of a figure is an error: it is not a zone")
+    PHYSICS.STEP(2)
+    Check(BText$(hero, "ground") = "ground" ANDALSO ABS(BAt(hero, 1)) <= 0.03 ANDALSO FigSpeed(hero) <= 0.01, "after the refused calls the figure stands on the floor as before")
+ENDSUB
+
+SUB RunFigures()
+    TRY
+        RunFigureBasics()
+    CATCH
+        Broke("The part on the default figure and its options", ERRMSG$)
+    ENDTRY
+    TRY
+        RunFigureWalk()
+    CATCH
+        Broke("The part on walking over flat ground", ERRMSG$)
+    ENDTRY
+    TRY
+        RunFigureSlopes()
+    CATCH
+        Broke("The part on ramps and steps", ERRMSG$)
+    ENDTRY
+    TRY
+        RunFigureAir()
+    CATCH
+        Broke("The part on jumping, falling and being carried", ERRMSG$)
+    ENDTRY
+    TRY
+        RunFigureMeets()
+    CATCH
+        Broke("The part on what a figure meets", ERRMSG$)
+    ENDTRY
+    TRY
+        RunFigureLife()
+    CATCH
+        Broke("The part on SYNC, FREE, OF and CLEAR of a figure", ERRMSG$)
+    ENDTRY
+    TRY
+        RunFigureSame()
+    CATCH
+        Broke("The part on the same walk twice", ERRMSG$)
+    ENDTRY
+    TRY
+        RunFigureErrors()
+    CATCH
+        Broke("The part on the errors of a figure", ERRMSG$)
+    ENDTRY
+    TRY
+        PHYSICS.CLEAR()
+    CATCH
+        PRINT "the world could not be cleared: "; ERRMSG$
+    ENDTRY
+ENDSUB
+
+' ---- limits of sizes, masses and places ----
+
+SUB RunLimits()
+    Fresh()
+    DIM spare AS INTEGER = SCENE.CREATE("group", {"position": [0, 0, 0]})
+    Raises(BodyError$(spare, {"size": [0.00005, 1, 1]}), "BODY", "a size is from 0.0001 on: a box 0.00005 wide is an error")
+    Raises(BodyError$(spare, {"size": [1, 100001, 1]}), "BODY", "a size is at most 100000: a box 100001 high is an error")
+    Check(BodyError$(spare, {"size": [0.0002, 1, 1], "motion": "static"}) = "(no error)" ANDALSO BodyError$(spare, {"size": [1, 99999, 1], "motion": "static"}) = "(no error)", "the sizes 0.0002 and 99999 of a box are accepted")
+    Raises(BodyError$(spare, {"shape": "sphere", "radius": 0.00005}), "BODY", "a radius of 0.00005 is an error")
+    Raises(BodyError$(spare, {"shape": "sphere", "radius": 100001}), "BODY", "a radius of 100001 is an error")
+    Check(BodyError$(spare, {"shape": "sphere", "radius": 0.0002, "motion": "static"}) = "(no error)" ANDALSO BodyError$(spare, {"shape": "sphere", "radius": 99999, "motion": "static"}) = "(no error)", "the radii 0.0002 and 99999 of a sphere are accepted")
+    Raises(FigError$(spare, {"radius": 0.00005}), "FIGURE", "a figure with the radius 0.00005 is an error")
+    Raises(FigError$(spare, {"height": 100001}), "FIGURE", "a figure with the height 100001 is an error")
+
+    Raises(BodyError$(spare, {"size": [1, 1, 1], "mass": 0.0000000001}), "BODY", "a mass is at least 0.000000001: a tenth of that as an option is an error")
+    TextCheck(BodyError$(spare, {"size": [1, 1, 1], "mass": 0.000000002}), "(no error)", "a mass of 0.000000002 as an option is accepted")
+    DIM crate AS INTEGER = CrateAt(0, 0, 0, "dynamic")
+    DIM crateNode AS INTEGER = lastNode
+    Raises(SetError$(crate, "mass", 0.0000000001), "SET", "a mass below 0.000000001 written with PHYSICS.SET is an error")
+    CloseCheck(BNum(crate, "mass"), 1000, "the refused mass leaves the mass of the body: 1000 for a unit box")
+    PHYSICS.SET(crate, "mass", 0.000000002)
+    Check(ABS(BNum(crate, "mass") - 0.000000002) <= 0.0000000000001, "a mass of 0.000000002 written with PHYSICS.SET is accepted and read back")
+    Raises(FigError$(spare, {"mass": 0.0000000001}), "FIGURE", "a figure with a mass below 0.000000001 is an error")
+
+    DIM farNode AS INTEGER = SCENE.CREATE("group", {"position": [1000001, 0, 0]})
+    DIM deepNode AS INTEGER = SCENE.CREATE("group", {"position": [0, -1000001, 0]})
+    DIM nearNode AS INTEGER = SCENE.CREATE("group", {"position": [0, 0, 999999]})
+    Raises(BodyError$(farNode, {"size": [1, 1, 1]}), "BODY", "a node that carries a body lies within 1000000 of the origin: PHYSICS.BODY on a node at x = 1000001 is an error")
+    Raises(BodyError$(deepNode, {"size": [1, 1, 1], "motion": "static"}), "BODY", "PHYSICS.BODY on a node at y = -1000001 is an error")
+    Raises(FigError$(farNode, {}), "FIGURE", "PHYSICS.FIGURE on a node at x = 1000001 is an error")
+    Check(BodyError$(nearNode, {"size": [1, 1, 1]}) = "(no error)" ANDALSO FigError$(nearNode, {}) = "(no error)", "a node at 999999 from the origin takes a body and a figure")
+
+    ' moved too far afterwards
+    Fresh()
+    DIM wall AS INTEGER = CrateAt(0, 0, 0, "static")
+    DIM wallNode AS INTEGER = lastNode
+    PHYSICS.STEP(1)
+    SCENE.SET(wallNode, "position", [0, 0, 1000001])
+    Raises(StepError$(1), "STEP", "a node with a static body that was moved beyond 1000000 is an error at the next PHYSICS.STEP")
+    SCENE.SET(wallNode, "position", [0, 0, 999999])
+    TextCheck(StepError$(1), "(no error)", "moved back to 999999 the node is accepted by PHYSICS.STEP")
+    VecCheck(BArr(wall, "position"), [0, 0, 999999], 0.1, "the static body has followed its node to 999999")
+
+    Fresh()
+    PHYSICS.WORLD({"gravity": [0, 0, 0]})
+    crate = CrateAt(0, 0, 0, "dynamic")
+    crateNode = lastNode
+    DIM hero AS INTEGER = FigAt(5, 0, 0, {"gravity": 0})
+    DIM heroNode AS INTEGER = lastNode
+    SCENE.SET(crateNode, "position", [-1000001, 0, 0])
+    Raises(SyncError$(crate), "SYNC", "a node with a dynamic body that was moved beyond 1000000 is an error at PHYSICS.SYNC")
+    SCENE.SET(crateNode, "position", [-999999, 0, 0])
+    TextCheck(SyncError$(crate), "(no error)", "moved to 999999 from the origin the node is accepted by PHYSICS.SYNC")
+    SCENE.SET(heroNode, "position", [0, 1000001, 0])
+    Raises(SyncError$(hero), "SYNC", "a node with a figure that was moved beyond 1000000 is an error at PHYSICS.SYNC")
+    SCENE.SET(heroNode, "position", [0, 999999, 0])
+    TextCheck(SyncError$(hero), "(no error)", "the figure's node at 999999 is accepted by PHYSICS.SYNC")
+    PHYSICS.CLEAR()
+ENDSUB
+
 SUB RunAll()
     TRY
         RunZoneQuiet()
@@ -2000,6 +2665,12 @@ IF OS.FEATURE("JOLT") THEN
     ON "PHYSICS.ENTER" CALL OnEnter@
     ON "PHYSICS.LEAVE" CALL OnLeave@
     RunZones()
+    RunFigures()
+    TRY
+        RunLimits()
+    CATCH
+        Broke("The part on the limits of sizes, masses and places", ERRMSG$)
+    ENDTRY
 ELSE
     PRINT "PHYSICS.* needs the JOLT build flag, nothing to check"
 ENDIF

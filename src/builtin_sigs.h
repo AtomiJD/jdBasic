@@ -692,6 +692,7 @@ inline constexpr BuiltinSig kBuiltinSigs[] = {
     {"PDF.TEXT$", BuiltinRet::Unknown, BF_NO_VEC},
     {"PHYSICS.BODY", BuiltinRet::I64, BF_NO_VEC},
     {"PHYSICS.CLEAR", BuiltinRet::None, BF_NO_VEC},
+    {"PHYSICS.FIGURE", BuiltinRet::I64, BF_NO_VEC},
     {"PHYSICS.FREE", BuiltinRet::None, BF_NO_VEC},
     {"PHYSICS.GET", BuiltinRet::Any, BF_NO_VEC},
     {"PHYSICS.OF", BuiltinRet::I64, BF_NO_VEC},
