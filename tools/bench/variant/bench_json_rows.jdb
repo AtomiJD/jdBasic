@@ -17,15 +17,3 @@ FOR r = 1 TO 20
     NEXT i
 NEXT r
 PRINT "nested-read ms "; TICK() - t0; " acc "; acc
-t0 = TICK()
-DIM grid AS ARRAY = []
-FOR i = 0 TO n - 1
-    grid = APPEND(grid, [i, i * 2, i * 3])
-NEXT i
-acc = 0
-FOR r = 1 TO 20
-    FOR i = 0 TO n - 1
-        acc = acc + grid[i][1]
-    NEXT i
-NEXT r
-PRINT "array-of-array ms "; TICK() - t0; " acc "; acc
