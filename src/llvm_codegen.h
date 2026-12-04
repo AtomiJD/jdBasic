@@ -715,6 +715,7 @@ private:
     // Whether a loop variable inside the FUNC being compiled is the global.
     bool loop_var_is_global(const std::string& name) const;
     int each_global_counter = 0;
+    int destruct_src_counter = 0;
     bool body_lets_escape(const std::vector<StmtPtr>& body, const std::string& p);
     // FOR EACH loops after which the keys or characters walked can go.
     std::unordered_set<const Stmt*> foreach_release;

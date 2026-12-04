@@ -7964,11 +7964,15 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
                 break;
             }
             TypedValue arr = codegen_expr(*stmt.expr);
-            // Under JDB_VARIANT the source is held with its tag in a name of its
-            // own, and each target is assigned its cell as `t = src[i]`, so a
-            // target of any kind takes the cell with the cell's kind.
-            if (variant_mode && variant_boxable(arr.tag) || (variant_mode && arr.tag == JD_TAG_RUNTIME)) {
-                std::string src = "__DESTRUCT_SRC_" + std::to_string(stmt.line);
+            // The source is held with its tag in a name of its own, and each
+            // target is assigned its cell as `t = src[i]`, so a target of any
+            // kind takes the cell with the cell's kind.
+            bool held = arr.tag == JD_TAG_ARR || arr.tag == JD_TAG_RUNTIME ||
+                        arr.tag == JD_TAG_VM_HANDLE ||
+                        (variant_mode && variant_boxable(arr.tag));
+            if (held) {
+                std::string src = "__DESTRUCT_SRC_" + std::to_string(stmt.line) + "_" +
+                                  std::to_string(destruct_src_counter++);
                 auto [bits, tag] = to_tagged_bits(arr);
                 VarInfo* sv = lookup_var(src);
                 if (!sv) {
@@ -7982,7 +7986,12 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
                     LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_NONE, 0), sv->runtime_tag_alloca);
                     LLVMPositionBuilderAtEnd(builder, cur);
                 }
-                rc_slot_store(sv->alloca_val, bits, JD_TAG_RUNTIME, JD_TAG_RUNTIME);
+                // A VM handle is read only within this statement; it is not
+                // a container the counts know.
+                if (arr.tag == JD_TAG_VM_HANDLE)
+                    LLVMBuildStore(builder, bits, sv->alloca_val);
+                else
+                    rc_slot_store(sv->alloca_val, bits, JD_TAG_RUNTIME, JD_TAG_RUNTIME);
                 LLVMBuildStore(builder, tag, sv->runtime_tag_alloca);
                 for (size_t i = 0; i < stmt.destruct_vars().size(); i++) {
                     synth_stmts.push_back(make_let(stmt.destruct_vars()[i], VarType::NONE,

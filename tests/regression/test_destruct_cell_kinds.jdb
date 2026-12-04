@@ -1,0 +1,82 @@
+' A destructuring assignment gives each target its cell with the cell's
+' kind, whatever the right side is: a literal, a FUNC answer or an array
+' variable. A text cell lands as a text and a number cell as a number, in
+' a target declared before and in one the assignment declares.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Pair() AS ARRAY
+    RETURN [42, "answer"]
+ENDFUNC
+
+FUNC Mixed() AS ARRAY
+    RETURN [1.5, TRUE, "x" + STR$(7)]
+ENDFUNC
+
+' Targets the assignment declares
+[fn, fs] = Pair()
+Check(fn = 42, "a number cell of a FUNC answer into a new target")
+Check(TYPEOF(fs) = "STRING", "a text cell of a FUNC answer into a new target is a text")
+Check(fs = "answer", "a text cell of a FUNC answer keeps its text")
+
+[lf, lb, ls] = Mixed()
+Check(lf = 1.5, "a fraction cell into a new target")
+Check(TYPEOF(ls) = "STRING", "a built text cell into a new target is a text")
+Check(ls = "x7", "a built text cell keeps its text")
+
+[ln, lt] = [7, "seven"]
+Check(ln = 7, "a number cell of a literal into a new target")
+Check(lt = "seven", "a text cell of a literal into a new target")
+
+[sp1, sp2] = SPLIT("1,x", ",")
+Check(TYPEOF(sp2) = "STRING", "a cell of SPLIT into a new target is a text")
+Check(sp2 = "x", "a cell of SPLIT keeps its text")
+
+[jn, js] = JSON.PARSE("[5, " + CHR$(34) + "j" + CHR$(34) + "]")
+Check(jn = 5, "a number cell of a JSON.PARSE answer into a new target")
+Check(TYPEOF(js) = "STRING", "a text cell of a JSON.PARSE answer is a text")
+Check(js = "j", "a text cell of a JSON.PARSE answer keeps its text")
+
+DIM holder AS MAP = {"a": [1, "m"]}
+[mn, ms] = holder{"a"}
+Check(mn = 1, "a number cell of an array in a map field")
+Check(ms = "m", "a text cell of an array in a map field")
+
+' Targets declared with their type
+DIM n AS INTEGER
+DIM s AS STRING
+DIM v AS VARIANT
+[n, s] = Pair()
+Check(n = 42, "a number cell into AS INTEGER")
+Check(s = "answer", "a text cell into AS STRING")
+[n, v] = Pair()
+Check(TYPEOF(v) = "STRING", "a text cell into AS VARIANT is a text")
+Check(v = "answer", "a text cell into AS VARIANT keeps its text")
+
+' An array variable as the source
+DIM row AS ARRAY = [3, "three"]
+[n, s] = row
+Check(n = 3 AND s = "three", "the cells of an array variable")
+
+' Inside a FUNC
+FUNC Joined() AS STRING
+    DIM a AS INTEGER
+    DIM b AS STRING
+    [a, b] = Pair()
+    RETURN STR$(a) + "-" + b
+ENDFUNC
+Check(Joined() = "42-answer", "destructuring into a FUNC's own variables")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
