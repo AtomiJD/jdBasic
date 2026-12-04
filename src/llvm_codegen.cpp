@@ -269,6 +269,32 @@ static int map_return_tag(const Stmt& fn) {
     return JD_TAG_RUNTIME;
 }
 
+// What an `AS ARRAY` FUNC hands back. Every answer a call that answers a VM
+// value (JSON.PARSE): the FUNC answers that value, whose cells keep their
+// kinds, as an `AS MAP` FUNC does. Any other FUNC answers a native array.
+static int array_return_tag(const Stmt& fn) {
+    bool any_return = false, all_handle = true;
+    std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
+        if (s.kind == StmtKind::RETURN && s.expr) {
+            any_return = true;
+            bool handle = false;
+            if (s.expr->kind == ExprKind::CALL) {
+                std::string up = s.expr->func_name;
+                std::transform(up.begin(), up.end(), up.begin(), ::toupper);
+                handle = builtin_ret(up) == BuiltinRet::Handle;
+            }
+            if (!handle) all_handle = false;
+        }
+        if (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB) return;
+        for (auto& b : s.body) if (b) walk(*b);
+        for (auto& br : s.branches) for (auto& b : br.body) if (b) walk(*b);
+        for (auto& c : s.catch_body()) if (c) walk(*c);
+        for (auto& f : s.finally_body()) if (f) walk(*f);
+    };
+    for (auto& b : fn.body) if (b) walk(*b);
+    return any_return && all_handle ? JD_TAG_VM_HANDLE : JD_TAG_ARR;
+}
+
 LLVMTypeRef LLVMCodegen::param_slot_type(int tag) const {
     switch (tag) {
         case JD_TAG_STR:
@@ -1395,7 +1421,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
             switch (stmt->return_type) {
                 case VarType::STRING:  ret_tag = JD_TAG_STR;  break;
                 case VarType::ARRAY:
-                case VarType::TENSOR:  ret_tag = JD_TAG_ARR;  break;
+                case VarType::TENSOR:  ret_tag = array_return_tag(*stmt);  break;
                 case VarType::OBJECT:
                     ret_tag = map_return_tag(*stmt);
                     break;
@@ -7342,8 +7368,17 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                     by_arith = true;
                     arith_runtime_globals.insert(s->var_name);
                 }
+                // A map or array global fed by a FUNC that answers a VM value
+                // holds it with its tag, as one fed by JSON.PARSE does.
+                bool container_from_vm = false;
+                if (g && (g->tag == JD_TAG_NATIVE_MAP || g->tag == JD_TAG_ARR) &&
+                    s->expr->kind == ExprKind::CALL) {
+                    auto uit = user_functions.find(s->expr->func_name);
+                    container_from_vm = uit != user_functions.end() &&
+                                        uit->second.return_tag == JD_TAG_VM_HANDLE;
+                }
                 if (g && !declared_string && !declared_number && g->tag != JD_TAG_RUNTIME &&
-                    (by_arith || may_be_rtag(s->expr.get()))) {
+                    (by_arith || container_from_vm || may_be_rtag(s->expr.get()))) {
                     g->tag = JD_TAG_RUNTIME;
                     if (!g->runtime_tag_alloca) {
                         std::string rtag_name = s->var_name + ".rtag";

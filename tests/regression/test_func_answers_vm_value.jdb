@@ -1,0 +1,105 @@
+' A FUNC declared AS MAP or AS ARRAY whose answer is a JSON.PARSE value hands
+' that value back with its kind: a global, a local, an assignment and a
+' parameter fed by it read its keys, rows and cells. A FUNC whose answers
+' mix a map literal and a JSON.PARSE value answers either. Calling such a
+' FUNC 20000 times into a global uses no more heap than 1000 calls.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+CONST HEAP_LIMIT = 4096
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Grid() AS ARRAY
+    RETURN JSON.PARSE("[[1,2],[3,4]]")
+ENDFUNC
+
+FUNC Obj() AS MAP
+    RETURN JSON.PARSE("{" + CHR$(34) + "a" + CHR$(34) + ":1}")
+ENDFUNC
+
+FUNC Mixed(k AS INTEGER) AS MAP
+    IF k = 0 THEN RETURN {"a": 5}
+    RETURN JSON.PARSE("{" + CHR$(34) + "a" + CHR$(34) + ":6}")
+ENDFUNC
+
+FUNC ArrayParamCell(a AS ARRAY) AS DOUBLE
+    RETURN a[1][0]
+ENDFUNC
+
+FUNC MapParamKey(m AS MAP) AS DOUBLE
+    RETURN m{"a"}
+ENDFUNC
+
+DIM o AS MAP = Obj()
+DIM g AS ARRAY = Grid()
+Check(o{"a"} = 1, "a global AS MAP fed by the FUNC reads its key")
+Check(g[1][0] = 3, "a global AS ARRAY fed by the FUNC reads a cell of a row")
+Check(LEN(g) = 2 AND LEN(g[0]) = 2, "the lengths of the answer and of its row")
+
+DIM o2 AS MAP
+o2 = Obj()
+Check(o2{"a"} = 1, "a map assigned after its DIM reads its key")
+DIM g2 AS ARRAY
+g2 = Grid()
+Check(g2[0][1] = 2, "an array assigned after its DIM reads a cell")
+
+FUNC LocalReads() AS DOUBLE
+    DIM o AS MAP = {"a": 9}
+    DIM g AS ARRAY = Grid()
+    RETURN o{"a"} * 10 + g[0][1]
+ENDFUNC
+Check(LocalReads() = 92, "locals of the same names, one fed by the FUNC")
+
+DIM row AS ARRAY = g[1]
+Check(row[1] = 4, "a row taken into a variable")
+DIM total AS INTEGER = 0
+DIM r AS ARRAY
+FOR EACH r IN g
+    total = total + r[0]
+NEXT
+Check(total = 4, "FOR EACH walks the rows")
+
+DIM m0 AS MAP = Mixed(0)
+DIM m1 AS MAP = Mixed(1)
+Check(m0{"a"} = 5 AND m1{"a"} = 6, "a FUNC answering a map literal or a JSON.PARSE map")
+
+Check(ArrayParamCell(Grid()) = 3, "the answer handed to an AS ARRAY parameter")
+Check(MapParamKey(Obj()) = 1, "the answer handed to an AS MAP parameter")
+Check(Obj(){"a"} = 1, "a key read on the call itself")
+
+g[1][0] = 7
+Check(g[1][0] = 7, "a cell written into a row")
+o{"b"} = 2
+Check(o{"b"} = 2 AND o{"a"} = 1, "a key written into the map")
+
+SUB Refill(passes AS INTEGER)
+    DIM i AS INTEGER
+    FOR i = 1 TO passes
+        g = Grid()
+        o = Obj()
+    NEXT i
+ENDSUB
+
+Refill(1000)
+DIM before AS INTEGER = SYS.HEAP()
+Refill(20000)
+DIM middle AS INTEGER = SYS.HEAP()
+Refill(20000)
+DIM after AS INTEGER = SYS.HEAP()
+DIM grown AS INTEGER = middle - before
+IF after - middle < grown THEN grown = after - middle
+IF grown >= HEAP_LIMIT THEN PRINT "  grown by "; grown; " bytes"
+Check(grown < HEAP_LIMIT, "20000 answers into globals use no more heap")
+Check(g[1][0] = 3 AND o{"a"} = 1, "the globals hold the last answers")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
