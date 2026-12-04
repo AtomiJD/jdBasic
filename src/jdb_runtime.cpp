@@ -467,7 +467,9 @@ void jdb_throw_uncaught() {
 // limit sets the error state and returns 1 so the codegen branch can
 // propagate out instead of letting the OS stack overflow kill the exe.
 static thread_local int64_t g_rec_depth = 0;
-static const int64_t JDB_MAX_RECURSION = 256;
+// 511 nested user calls below the main program, as the interpreter's
+// 512-frame call stack allows.
+static const int64_t JDB_MAX_RECURSION = 511;
 
 int32_t jdb_recursion_enter() {
     if (g_rec_depth >= JDB_MAX_RECURSION) {

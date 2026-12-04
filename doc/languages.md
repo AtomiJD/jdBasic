@@ -931,7 +931,11 @@ of any length (`wb.Worksheets(1).Name = "Data"`, `doc.documentElement.firstChild
 
 A `FUNC` answers a value, a `SUB` does not. Both take parameters, both may be
 recursive, and both are visible to the whole file regardless of where they
-stand, so a call may precede its definition.
+stand, so a call may precede its definition. A chain of nested user calls
+(`FUNC`, `SUB`, `TYPE` methods, mixed) may be up to 511 calls deep below the
+main program on both backends; one call deeper raises an error that `TRY`
+catches ("Call stack overflow (max 512 frames)" interpreted, "Stack overflow:
+recursion too deep" compiled).
 
 ```basic
 FUNC Greet$(name$)
