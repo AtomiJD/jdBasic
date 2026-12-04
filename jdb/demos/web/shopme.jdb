@@ -46,6 +46,18 @@ SQL.EXEC(gDb, "CREATE TABLE IF NOT EXISTS known (" + _
     "name TEXT PRIMARY KEY COLLATE NOCASE, " + _
     "uses INTEGER NOT NULL DEFAULT 1, " + _
     "last_used TEXT DEFAULT CURRENT_TIMESTAMP)")
+SQL.EXEC(gDb, "CREATE TABLE IF NOT EXISTS archives (" + _
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, " + _
+    "list TEXT NOT NULL, " + _
+    "closed_at TEXT DEFAULT CURRENT_TIMESTAMP, " + _
+    "closed_by TEXT NOT NULL DEFAULT '', " + _
+    "n_items INTEGER NOT NULL DEFAULT 0)")
+SQL.EXEC(gDb, "CREATE TABLE IF NOT EXISTS archive_items (" + _
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, " + _
+    "archive_id INTEGER NOT NULL, " + _
+    "name TEXT NOT NULL COLLATE NOCASE, " + _
+    "done INTEGER NOT NULL DEFAULT 0, " + _
+    "pos INTEGER NOT NULL DEFAULT 0)")
 SeedUsers()
 
 ' ---- helpers ----
@@ -160,7 +172,7 @@ ENDFUNC
 ' ---- lists and items ----
 
 ' Everything a page shows for one list: the lists with their open counts,
-' the items of the list, and the remembered names.
+' the items of the list, the remembered names and the finished lists.
 FUNC HandleState(request AS MAP) AS VARIANT
     IF LEN(JDWEB.AUTH_USER$(gDb, request)) = 0 THEN RETURN JDWEB.UNAUTH()
     DIM key$ = JDWEB.PARAM$(request, "list")
@@ -186,12 +198,27 @@ FUNC HandleState(request AS MAP) AS VARIANT
         DIM kn$ = known[i]{"name"}
         PUSH(names, kn$)
     NEXT i
-    RETURN { "list": key$, "lists": lists, "items": items, "known": names }
+    RETURN { "list": key$, "lists": lists, "items": items, "known": names, "archives": ArchivesOf(key$) }
 ENDFUNC
 
-' An item put on a list and its name remembered. A name that is already on
-' the list is not added twice: an open one stays, a ticked one is opened
-' again at the end.
+' A name put on a list: one that is already there is not added twice, an
+' open one stays and a ticked one is opened again at the end. Answers the
+' item's id and whether it was there before.
+FUNC PutItem(key$, name$, u$) AS MAP
+    DIM next_pos$ = "(SELECT COALESCE(MAX(pos), 0) + 1 FROM items WHERE list = '" + key$ + "')"
+    DIM have AS ARRAY = SQL.QUERY(gDb, "SELECT id, done FROM items WHERE list = '" + key$ + "' AND name = '" + ESC$(name$) + "'")
+    IF LEN(have) > 0 THEN
+        DIM id AS INTEGER = INT(have[0]{"id"})
+        IF INT(have[0]{"done"}) <> 0 THEN SQL.EXEC(gDb, "UPDATE items SET done = 0, pos = " + next_pos$ + " WHERE id = " + STR$(id))
+        RETURN { "ok": TRUE, "id": id, "existed": TRUE }
+    ENDIF
+    IF SQL.EXEC(gDb, "INSERT INTO items (list, name, added_by, pos) VALUES ('" + key$ + "', '" + ESC$(name$) + "', '" + _
+        ESC$(u$) + "', " + next_pos$ + ")") < 0 THEN RETURN { "ok": FALSE, "error": SQL.ERRMSG$(gDb) }
+    DIM made AS ARRAY = SQL.QUERY(gDb, "SELECT last_insert_rowid() AS nid")
+    RETURN { "ok": TRUE, "id": INT(made[0]{"nid"}), "existed": FALSE }
+ENDFUNC
+
+' An item put on a list and its name remembered.
 FUNC HandleAdd(request AS MAP) AS VARIANT
     DIM u$ = JDWEB.AUTH_USER$(gDb, request)
     IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
@@ -201,19 +228,11 @@ FUNC HandleAdd(request AS MAP) AS VARIANT
     IF NOT IsList(key$) THEN RETURN Fail("unknown list")
     IF LEN(name$) = 0 THEN RETURN Fail("name required")
     IF LEN(name$) > 120 THEN RETURN Fail("text too long")
-    DIM next_pos$ = "(SELECT COALESCE(MAX(pos), 0) + 1 FROM items WHERE list = '" + key$ + "')"
     SQL.EXEC(gDb, "INSERT INTO known (name) VALUES ('" + ESC$(name$) + "') ON CONFLICT(name) DO UPDATE SET " + _
         "uses = uses + 1, last_used = CURRENT_TIMESTAMP")
-    DIM have AS ARRAY = SQL.QUERY(gDb, "SELECT id, done FROM items WHERE list = '" + key$ + "' AND name = '" + ESC$(name$) + "'")
-    IF LEN(have) > 0 THEN
-        DIM id AS INTEGER = INT(have[0]{"id"})
-        IF INT(have[0]{"done"}) <> 0 THEN SQL.EXEC(gDb, "UPDATE items SET done = 0, pos = " + next_pos$ + " WHERE id = " + STR$(id))
-        RETURN { "ok": TRUE, "id": id, "existed": TRUE }
-    ENDIF
-    IF SQL.EXEC(gDb, "INSERT INTO items (list, name, added_by, pos) VALUES ('" + key$ + "', '" + ESC$(name$) + "', '" + _
-        ESC$(u$) + "', " + next_pos$ + ")") < 0 THEN RETURN Fail(SQL.ERRMSG$(gDb), 500)
-    DIM made AS ARRAY = SQL.QUERY(gDb, "SELECT last_insert_rowid() AS nid")
-    RETURN { "ok": TRUE, "id": INT(made[0]{"nid"}), "existed": FALSE }
+    DIM put AS MAP = PutItem(key$, name$, u$)
+    IF put{"ok"} <> TRUE THEN RETURN Fail("" + put{"error"}, 500)
+    RETURN put
 ENDFUNC
 
 FUNC HandleCheck(request AS MAP) AS VARIANT
@@ -282,6 +301,79 @@ FUNC HandleForget(request AS MAP) AS VARIANT
     IF LEN(JDWEB.AUTH_USER$(gDb, request)) = 0 THEN RETURN JDWEB.UNAUTH()
     DIM body AS MAP = BodyOf(request)
     SQL.EXEC(gDb, "DELETE FROM known WHERE name = '" + ESC$(FIELD$(body, "name")) + "'")
+    RETURN { "ok": TRUE }
+ENDFUNC
+
+' ---- finished lists ----
+
+' The finished lists of one list key, newest first, each with its names.
+FUNC ArchivesOf(key$) AS ARRAY
+    DIM rows AS ARRAY = SQL.QUERY(gDb, "SELECT id, list, closed_at, closed_by, n_items FROM archives WHERE list = '" + key$ + _
+        "' ORDER BY id DESC LIMIT 30")
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(rows) - 1
+        DIM kept AS ARRAY = SQL.QUERY(gDb, "SELECT name FROM archive_items WHERE archive_id = " + STR$(INT(rows[i]{"id"})) + " ORDER BY pos, id")
+        DIM names AS ARRAY = []
+        DIM j AS INTEGER = 0
+        FOR j = 0 TO LEN(kept) - 1
+            DIM nm$ = kept[j]{"name"}
+            PUSH(names, nm$)
+        NEXT j
+        rows[i]{"names"} = names
+    NEXT i
+    RETURN rows
+ENDFUNC
+
+' A list finished: all of its items, ticked or not, move into a finished
+' list and the list starts empty.
+FUNC HandleClose(request AS MAP) AS VARIANT
+    DIM u$ = JDWEB.AUTH_USER$(gDb, request)
+    IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
+    DIM body AS MAP = BodyOf(request)
+    DIM key$ = FIELD$(body, "list")
+    IF NOT IsList(key$) THEN RETURN Fail("unknown list")
+    DIM counted AS ARRAY = SQL.QUERY(gDb, "SELECT COUNT(*) AS n FROM items WHERE list = '" + key$ + "'")
+    DIM n_items AS INTEGER = INT(counted[0]{"n"})
+    IF n_items = 0 THEN RETURN Fail("the list is empty")
+    SQL.EXEC(gDb, "BEGIN")
+    SQL.EXEC(gDb, "INSERT INTO archives (list, closed_by, n_items) VALUES ('" + key$ + "', '" + ESC$(u$) + "', " + STR$(n_items) + ")")
+    DIM made AS ARRAY = SQL.QUERY(gDb, "SELECT last_insert_rowid() AS nid")
+    DIM aid AS INTEGER = INT(made[0]{"nid"})
+    SQL.EXEC(gDb, "INSERT INTO archive_items (archive_id, name, done, pos) SELECT " + STR$(aid) + ", name, done, pos FROM items " + _
+        "WHERE list = '" + key$ + "' ORDER BY pos, id")
+    SQL.EXEC(gDb, "DELETE FROM items WHERE list = '" + key$ + "'")
+    SQL.EXEC(gDb, "COMMIT")
+    RETURN { "ok": TRUE, "id": aid, "items": n_items }
+ENDFUNC
+
+' The names of a finished list put on a list again, in their old order.
+' Without "list" they go back to the list they came from.
+FUNC HandleArchiveUse(request AS MAP) AS VARIANT
+    DIM u$ = JDWEB.AUTH_USER$(gDb, request)
+    IF LEN(u$) = 0 THEN RETURN JDWEB.UNAUTH()
+    DIM body AS MAP = BodyOf(request)
+    DIM found AS ARRAY = SQL.QUERY(gDb, "SELECT id, list FROM archives WHERE id = " + STR$(IdOf(body, "id")))
+    IF LEN(found) = 0 THEN RETURN Fail("not found", 404)
+    DIM key$ = FIELD$(body, "list")
+    IF LEN(key$) = 0 THEN key$ = found[0]{"list"}
+    IF NOT IsList(key$) THEN RETURN Fail("unknown list")
+    DIM kept AS ARRAY = SQL.QUERY(gDb, "SELECT name FROM archive_items WHERE archive_id = " + STR$(INT(found[0]{"id"})) + " ORDER BY pos, id")
+    DIM added AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(kept) - 1
+        DIM nm$ = kept[i]{"name"}
+        DIM put AS MAP = PutItem(key$, nm$, u$)
+        IF put{"ok"} = TRUE ANDALSO put{"existed"} <> TRUE THEN added = added + 1
+    NEXT i
+    RETURN { "ok": TRUE, "added": added }
+ENDFUNC
+
+FUNC HandleArchiveDelete(request AS MAP) AS VARIANT
+    IF LEN(JDWEB.AUTH_USER$(gDb, request)) = 0 THEN RETURN JDWEB.UNAUTH()
+    DIM body AS MAP = BodyOf(request)
+    DIM aid AS INTEGER = IdOf(body, "id")
+    SQL.EXEC(gDb, "DELETE FROM archive_items WHERE archive_id = " + STR$(aid))
+    SQL.EXEC(gDb, "DELETE FROM archives WHERE id = " + STR$(aid))
     RETURN { "ok": TRUE }
 ENDFUNC
 
@@ -411,6 +503,9 @@ HTTP.SERVER.ON_POST "/api/items/delete", HANDLEREMOVE@
 HTTP.SERVER.ON_POST "/api/items/clear", HANDLECLEAR@
 HTTP.SERVER.ON_POST "/api/items/order", HANDLEORDER@
 HTTP.SERVER.ON_POST "/api/known/delete", HANDLEFORGET@
+HTTP.SERVER.ON_POST "/api/lists/close", HANDLECLOSE@
+HTTP.SERVER.ON_POST "/api/archives/use", HANDLEARCHIVEUSE@
+HTTP.SERVER.ON_POST "/api/archives/delete", HANDLEARCHIVEDELETE@
 HTTP.SERVER.ON_GET "/api/users", HANDLEUSERS@
 HTTP.SERVER.ON_POST "/api/users/create", HANDLEUSERCREATE@
 HTTP.SERVER.ON_POST "/api/users/delete", HANDLEUSERDELETE@

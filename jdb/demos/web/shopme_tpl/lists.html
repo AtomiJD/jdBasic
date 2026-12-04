@@ -4,32 +4,52 @@
   .tab{background:transparent;border:1px solid var(--bd2);color:var(--mut);box-shadow:none;padding:8px 14px;border-radius:6px;font-size:15px;}
   .tab.on{color:var(--blue);border-color:var(--blue);}
   .tab .n{background:#11251a;color:var(--green);border-radius:999px;padding:1px 8px;font-size:12px;margin-left:6px;}
-  form.add{padding:13px 16px;}
-  form.add input.grow{font-size:16px;min-width:0;}
-  #items,#doneBox{padding:10px 16px 0;max-width:720px;}
+  form.add{padding:13px 16px;flex-wrap:nowrap;}
+  form.add .pick{position:relative;flex:1;min-width:0;}
+  form.add .pick input{width:100%;font-size:16px;}
+  .sugg{position:absolute;left:0;right:0;top:100%;z-index:20;background:var(--panel);border:1px solid var(--bd2);border-radius:0 0 6px 6px;max-height:46vh;overflow-y:auto;box-shadow:0 8px 20px rgba(0,0,0,.6);}
+  .sugg[hidden]{display:none;}
+  .sugg div{padding:11px 12px;font-size:16px;border-bottom:1px solid var(--bd);cursor:pointer;overflow-wrap:anywhere;}
+  .sugg div:last-child{border-bottom:none;}
+  .sugg div.on,.sugg div:hover{background:#11251a;color:var(--green);}
+  #items,#doneBox,#closeBox,#archBox{padding:10px 16px 0;max-width:720px;}
   .item{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--bd);border-radius:5px;padding:8px 10px;margin-bottom:8px;}
   .item.dragging{opacity:.35;}.item.over{border-color:var(--cyan);}
   .item input[type=checkbox]{width:24px;height:24px;accent-color:var(--green);flex:none;}
-  .item .name{flex:1;min-width:0;font-size:16px;overflow-wrap:anywhere;}
-  .item .by{color:var(--mut);font-size:11px;white-space:nowrap;}
-  .item button{padding:6px 11px;}
+  .item .txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;}
+  .item .name{font-size:16px;overflow-wrap:anywhere;}
+  .item .by{color:var(--mut);font-size:11px;}
+  .item button{padding:6px 11px;flex:none;}
   .item .grip{cursor:grab;color:var(--mut);user-select:none;font-size:16px;}
   .item.done .name{text-decoration:line-through;color:var(--mut);}
-  .donehead{display:flex;align-items:center;justify-content:space-between;color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;}
+  .donehead,.archhead{display:flex;align-items:center;justify-content:space-between;color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;}
+  #closeBox{padding-top:16px;}
+  #closeBox button{width:100%;padding:12px;font-size:15px;}
+  .arch{background:var(--card);border:1px solid var(--bd);border-radius:5px;padding:9px 10px;margin-bottom:8px;}
+  .arch .top{display:flex;align-items:center;gap:8px;}
+  .arch .when{flex:1;min-width:0;font-size:14px;color:var(--blue);}
+  .arch .when span{color:var(--mut);font-size:11px;margin-left:6px;}
+  .arch .what{color:var(--mut);font-size:13px;margin-top:6px;overflow-wrap:anywhere;}
+  .arch button{padding:6px 11px;flex:none;}
   .formerr{color:var(--red);font-size:13px;min-height:18px;padding:4px 16px 0;}
-  @media (max-width:640px){.item .by,.item .grip{display:none;}}
+  @media (max-width:640px){.item{gap:7px;padding:8px;}.item .grip{display:none;}.item button{padding:6px 9px;}}
 </style>
 <div class='tabs' id='tabs'></div>
 <form class='add' id='addForm'>
-  <input class='grow' name='item' list='knownNames' placeholder='Was fehlt?' autocomplete='off' maxlength='120' enterkeyhint='done'>
-  <datalist id='knownNames'></datalist>
+  <div class='pick'>
+    <input name='item' placeholder='Was fehlt?' autocomplete='off' autocapitalize='sentences' maxlength='120' enterkeyhint='done'>
+    <div class='sugg' id='sugg' hidden></div>
+  </div>
   <button type='submit'>Dazu</button>
 </form>
 <div class='formerr' id='formErr'></div>
 <div id='items'></div>
 <div id='doneBox'></div>
+<div id='closeBox'></div>
+<div id='archBox'></div>
 <script>
-let state={list:localStorage.getItem('shopme_list')||'',lists:[],items:[],known:[]},dragId=0,pending=0,chain=Promise.resolve();
+let state={list:localStorage.getItem('shopme_list')||'',lists:[],items:[],known:[],archives:[]},dragId=0,pending=0,chain=Promise.resolve(),pick=-1,armed='';
+const field=document.getElementById('addForm').item,sugg=document.getElementById('sugg');
 async function api(path,data){
   const opt=data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{};
   const r=await fetch(path,opt);if(r.status===401){location='/login';return {};}return r.json();}
@@ -39,18 +59,31 @@ function openItems(){return state.items.filter(i=>!i.done);}
 function fail(e){document.getElementById('formErr').textContent=e||'';}
 
 function renderTabs(){const host=document.getElementById('tabs');host.innerHTML='';
-  for(const l of state.lists){const t=btn(l.name,'tab'+(l.key===state.list?' on':''),()=>{state.list=l.key;localStorage.setItem('shopme_list',l.key);load();});
+  for(const l of state.lists){const t=btn(l.name,'tab'+(l.key===state.list?' on':''),()=>{state.list=l.key;localStorage.setItem('shopme_list',l.key);armed='';load();});
     if(l.open>0)t.appendChild(el('span','n',''+l.open));host.appendChild(t);}}
 
-function renderKnown(){const dl=document.getElementById('knownNames');dl.innerHTML='';
+function matches(){const q=field.value.trim().toLowerCase();
   const on=new Set(openItems().map(i=>i.name.toLowerCase()));
-  for(const n of state.known){if(on.has(n.toLowerCase()))continue;const o=document.createElement('option');o.value=n;dl.appendChild(o);}}
+  const free=state.known.filter(n=>!on.has(n.toLowerCase()));
+  if(!q)return free.slice(0,30);
+  const head=free.filter(n=>n.toLowerCase().startsWith(q));
+  const rest=free.filter(n=>!n.toLowerCase().startsWith(q)&&n.toLowerCase().includes(q));
+  return head.concat(rest).filter(n=>n.toLowerCase()!==q).slice(0,30);}
+function showSugg(){const list=matches();sugg.innerHTML='';pick=-1;
+  if(list.length===0||document.activeElement!==field){sugg.hidden=true;return;}
+  for(const n of list){const d=el('div','',n);
+    d.addEventListener('pointerdown',ev=>{ev.preventDefault();take(n);});sugg.appendChild(d);}
+  sugg.hidden=false;}
+function hideSugg(){sugg.hidden=true;pick=-1;}
+function mark(){[...sugg.children].forEach((d,i)=>d.classList.toggle('on',i===pick));
+  if(pick>=0)sugg.children[pick].scrollIntoView({block:'nearest'});}
+function take(name){field.value='';hideSugg();act('/api/items/add',{list:state.list,name:name}).then(()=>{field.focus();});}
 
 function row(it,idx,count){const r=el('div','item'+(it.done?' done':''));
   const cb=document.createElement('input');cb.type='checkbox';cb.checked=!!it.done;cb.title=it.done?'wieder auf den Zettel':'erledigt';
   cb.addEventListener('change',()=>{it.done=cb.checked?1:0;render();act('/api/items/check',{id:it.id,done:cb.checked});});r.appendChild(cb);
-  r.appendChild(el('span','name',it.name));
-  if(it.added_by)r.appendChild(el('span','by',it.added_by));
+  const txt=el('div','txt');txt.appendChild(el('span','name',it.name));
+  if(it.added_by)txt.appendChild(el('span','by',it.added_by));r.appendChild(txt);
   if(!it.done){
     const up=btn('▲','ghost',()=>step(it.id,-1));up.disabled=idx===0;up.title='nach oben';
     const down=btn('▼','ghost',()=>step(it.id,1));down.disabled=idx===count-1;down.title='nach unten';
@@ -66,17 +99,35 @@ function row(it,idx,count){const r=el('div','item'+(it.done?' done':''));
   const del=btn('✕','ghost',()=>act('/api/items/delete',{id:it.id}));del.title='entfernen';r.appendChild(del);
   return r;}
 
-function render(){renderTabs();renderKnown();
+function twoStep(label,ask,key,cls,fn){const on=armed===key;
+  return btn(on?ask:label,cls,()=>{if(armed===key){armed='';fn();}else{armed=key;render();setTimeout(()=>{if(armed===key){armed='';render();}},4000);}});}
+function when(stamp){const d=new Date((stamp||'').replace(' ','T')+'Z');if(isNaN(d))return stamp||'';
+  return d.toLocaleDateString('de-DE',{weekday:'short',day:'2-digit',month:'2-digit',year:'numeric'})+' '+d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});}
+
+function renderArchives(){const box=document.getElementById('archBox');box.innerHTML='';
+  if(state.archives.length===0)return;
+  const head=el('div','archhead');head.appendChild(el('span','','Frühere Zettel ('+state.archives.length+')'));box.appendChild(head);
+  for(const a of state.archives){const card=el('div','arch');const top=el('div','top');
+    const w=el('div','when',when(a.closed_at));w.appendChild(el('span','',a.n_items+' Artikel'+(a.closed_by?' · '+a.closed_by:'')));top.appendChild(w);
+    const use=btn('Als Vorlage','',()=>act('/api/archives/use',{id:a.id,list:state.list}));use.title='alle Artikel wieder auf den Zettel';top.appendChild(use);
+    top.appendChild(twoStep('✕','Löschen?','arch'+a.id,'ghost',()=>act('/api/archives/delete',{id:a.id})));
+    card.appendChild(top);card.appendChild(el('div','what',(a.names||[]).join(', ')));box.appendChild(card);}}
+
+function render(){renderTabs();
   const host=document.getElementById('items');host.innerHTML='';const open=openItems();
   if(open.length===0)host.appendChild(el('div','empty','Nichts auf dem Zettel.'));
   open.forEach((it,i)=>host.appendChild(row(it,i,open.length)));
   const box=document.getElementById('doneBox');box.innerHTML='';const done=state.items.filter(i=>i.done);
   if(done.length>0){const head=el('div','donehead');head.appendChild(el('span','','Erledigt ('+done.length+')'));
     head.appendChild(btn('Erledigte entfernen','ghost',()=>act('/api/items/clear',{list:state.list})));box.appendChild(head);
-    done.forEach(it=>box.appendChild(row(it,0,0)));}}
+    done.forEach(it=>box.appendChild(row(it,0,0)));}
+  const close=document.getElementById('closeBox');close.innerHTML='';
+  if(state.items.length>0)close.appendChild(twoStep('Zettel erledigt','Zettel abschließen und neu anfangen?','close','',()=>act('/api/lists/close',{list:state.list})));
+  renderArchives();}
 
 async function load(){const res=await api('/api/state?list='+encodeURIComponent(state.list));if(!res.lists)return;
-  state.list=res.list;state.lists=res.lists;state.items=res.items||[];state.known=res.known||[];render();}
+  state.list=res.list;state.lists=res.lists;state.items=res.items||[];state.known=res.known||[];state.archives=res.archives||[];render();
+  if(document.activeElement===field)showSugg();}
 function act(path,data){pending++;fail('');
   chain=chain.then(()=>api(path,data)).then(r=>{if(r&&r.error)fail(r.error);},()=>fail('Keine Verbindung.')).then(()=>{pending--;if(pending===0)return load();});
   return chain;}
@@ -85,9 +136,18 @@ function step(id,dir){const ids=openItems().map(i=>i.id);const i=ids.indexOf(id)
 function dropOn(moved,target,after){const ids=openItems().map(i=>i.id).filter(x=>x!==moved);let at=ids.indexOf(target);if(at<0)return;
   if(after)at++;ids.splice(at,0,moved);act('/api/items/order',{list:state.list,ids:ids});}
 
-document.getElementById('addForm').addEventListener('submit',async ev=>{ev.preventDefault();const f=ev.target;const name=f.item.value.trim();if(!name)return;
-  f.item.value='';await act('/api/items/add',{list:state.list,name:name});f.item.focus();});
+field.addEventListener('focus',showSugg);
+field.addEventListener('input',showSugg);
+field.addEventListener('blur',()=>setTimeout(hideSugg,150));
+field.addEventListener('keydown',ev=>{const n=sugg.children.length;
+  if(ev.key==='Escape'){hideSugg();return;}
+  if(sugg.hidden||n===0)return;
+  if(ev.key==='ArrowDown'){ev.preventDefault();pick=(pick+1)%n;mark();}
+  else if(ev.key==='ArrowUp'){ev.preventDefault();pick=(pick-1+n)%n;mark();}
+  else if(ev.key==='Enter'&&pick>=0){ev.preventDefault();take(sugg.children[pick].textContent);}});
+document.getElementById('addForm').addEventListener('submit',ev=>{ev.preventDefault();const name=field.value.trim();if(!name)return;
+  field.value='';hideSugg();act('/api/items/add',{list:state.list,name:name}).then(()=>{field.focus();});});
 load();
-setInterval(()=>{if(!dragId&&pending===0&&!document.hidden&&document.activeElement!==document.getElementById('addForm').item)load();},15000);
+setInterval(()=>{if(!dragId&&pending===0&&!armed&&!document.hidden&&document.activeElement!==field)load();},15000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load();});
 </script>
