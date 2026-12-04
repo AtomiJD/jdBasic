@@ -38,6 +38,7 @@ struct Object {
 
     double width = 1, height = 1, depth = 1;
     double color[3] = {255, 255, 255};
+    std::string map;  // path of the picture a "basic" material lays on the mesh
 };
 
 // A property value on its way in or out. On the way in only Number, Vector,
@@ -81,6 +82,24 @@ void projection_matrix(const Object& camera, double out[16], const char* fn, dou
 // The world box around the visible meshes of a node and below. false when
 // there is none.
 bool world_bounds(int64_t handle, double lo[3], double hi[3]);
+
+// The names from the top of the tree down to the node, joined with /.
+std::string path_of(int64_t handle);
+// Kind, handle and where it has one the path or name: mesh 4 "player/arm_l".
+std::string label_of(int64_t handle);
+// The node a path names below `node`, or 0.
+int64_t find_path(int64_t node, const std::string& path, const char* fn);
+// The readable properties a kind adds, in the order SCENE.DUMP lists them.
+std::vector<std::string> own_properties(Kind k);
+
+// What the last drawing did.
+struct Stats {
+    int64_t draw_calls = 0, triangles = 0, skipped = 0;
+    double cpu_ms = 0, gpu_ms = -1;
+    int64_t texture_bytes = 0;
+    std::vector<std::string> warnings;
+    int64_t warning_count = 0;
+};
 
 // The scene clock in seconds. It follows the real clock until it is set.
 double clock_now();

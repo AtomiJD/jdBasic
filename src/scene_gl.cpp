@@ -13,6 +13,7 @@
 #endif
 #include <GL/gl.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -44,6 +45,13 @@ extern uint64_t gl_context_generation();
 #define GL_DEPTH_ATTACHMENT      0x8D00
 #define GL_FRAMEBUFFER_COMPLETE  0x8CD5
 #define GL_MAX_RENDERBUFFER_SIZE 0x84E8
+#endif
+#ifndef GL_TEXTURE0
+#define GL_TEXTURE0 0x84C0
+#endif
+#ifndef GL_TIME_ELAPSED
+#define GL_TIME_ELAPSED 0x88BF
+#define GL_QUERY_RESULT 0x8866
 #endif
 #ifndef GL_RGBA8
 #define GL_RGBA8 0x8058
@@ -96,6 +104,12 @@ struct GlFunctions {
     void   (APIENTRY *RenderbufferStorage)(GLenum, GLenum, GLsizei, GLsizei);
     void   (APIENTRY *FramebufferRenderbuffer)(GLenum, GLenum, GLenum, GLuint);
     GLenum (APIENTRY *CheckFramebufferStatus)(GLenum);
+    void   (APIENTRY *ActiveTexture)(GLenum);
+    // The timer query is not in every context; these four may be null.
+    void   (APIENTRY *GenQueries)(GLsizei, GLuint*);
+    void   (APIENTRY *BeginQuery)(GLenum, GLuint);
+    void   (APIENTRY *EndQuery)(GLenum);
+    void   (APIENTRY *GetQueryObjectui64v)(GLuint, GLenum, uint64_t*);
 };
 
 GlFunctions gl;
@@ -106,13 +120,26 @@ struct GpuGeometry {
     double width = 0, height = 0, depth = 0;
 };
 
+// A picture file as a texture. One that could not be loaded keeps the reason.
+struct GpuTexture {
+    GLuint id = 0;
+    int64_t bytes = 0;
+    std::string why_not;
+    uint64_t last_frame = 0;
+};
+
 // What lives in one GL context. It is rebuilt when another context is current.
 struct Context {
     SDL_GLContext owner = nullptr;
     uint64_t generation = 0;
     GLuint program = 0;
     GLint u_mvp = -1, u_normal_matrix = -1, u_world_normal_matrix = -1, u_mode = -1, u_color = -1;
+    GLint u_map = -1, u_has_map = -1;
     std::unordered_map<int64_t, GpuGeometry> geometries;
+    std::unordered_map<std::string, GpuTexture> textures;
+    GLuint checker = 0;
+    GLuint timer = 0;
+    bool timer_waits = false;
 };
 
 Context g_context;
@@ -160,6 +187,8 @@ const char* kFragmentShader =
     "in vec3 vCorner;\n"
     "uniform int uMode;\n"
     "uniform vec3 uColor;\n"
+    "uniform sampler2D uMap;\n"
+    "uniform int uHasMap;\n"
     "out vec4 fragColor;\n"
     "void main() {\n"
     "    if (uMode == 1) {\n"
@@ -177,7 +206,9 @@ const char* kFragmentShader =
     "    } else if (uMode == 5) {\n"
     "        fragColor = vec4(normalize(vWorldNormal) * 0.5 + 0.5, 1.0);\n"
     "    } else {\n"
-    "        fragColor = vec4(uColor, 1.0);\n"
+    "        vec3 base = uColor;\n"
+    "        if (uHasMap == 1) base *= texture(uMap, vUv).rgb;\n"
+    "        fragColor = vec4(base, 1.0);\n"
     "    }\n"
     "}\n";
 
@@ -199,13 +230,43 @@ void load_functions(const char* fn) {
     LOAD(GenFramebuffers) LOAD(DeleteFramebuffers) LOAD(BindFramebuffer)
     LOAD(GenRenderbuffers) LOAD(DeleteRenderbuffers) LOAD(BindRenderbuffer)
     LOAD(RenderbufferStorage) LOAD(FramebufferRenderbuffer) LOAD(CheckFramebufferStatus)
+    LOAD(ActiveTexture)
     #undef LOAD
+    #define LOAD_IF_THERE(name) gl.name = (decltype(gl.name))SDL_GL_GetProcAddress("gl" #name);
+    LOAD_IF_THERE(GenQueries) LOAD_IF_THERE(BeginQuery) LOAD_IF_THERE(EndQuery) LOAD_IF_THERE(GetQueryObjectui64v)
+    #undef LOAD_IF_THERE
+}
+
+// The compiler's log, followed by the source line its first message points
+// at. Drivers write the place as 0(12) or as 0:12.
+std::string log_with_line(const std::string& log, const std::string& source) {
+    size_t at = std::string::npos;
+    for (const char* mark : {"0(", "0:"}) {
+        size_t found = log.find(mark);
+        if (found != std::string::npos && found + 2 < log.size() &&
+            log[found + 2] >= '0' && log[found + 2] <= '9' && found < at)
+            at = found;
+    }
+    if (at == std::string::npos) return log;
+    long wanted = 0;
+    for (size_t i = at + 2; i < log.size() && log[i] >= '0' && log[i] <= '9' && wanted < 100000; i++)
+        wanted = wanted * 10 + (log[i] - '0');
+    size_t start = 0;
+    for (long line = 1; line < wanted; line++) {
+        start = source.find('\n', start);
+        if (start == std::string::npos) return log;
+        start++;
+    }
+    size_t end = source.find('\n', start);
+    if (end == std::string::npos) end = source.size();
+    return log + "\n  line " + std::to_string(wanted) + ": " + source.substr(start, end - start);
 }
 
 GLuint compile_shader(GLenum type, const char* body, const char* fn) {
     GLuint shader = gl.CreateShader(type);
-    const ShaderChar* parts[2] = {kShaderHeader, body};
-    gl.ShaderSource(shader, 2, parts, nullptr);
+    const std::string source = std::string(kShaderHeader) + body;
+    const ShaderChar* parts[1] = {source.c_str()};
+    gl.ShaderSource(shader, 1, parts, nullptr);
     gl.CompileShader(shader);
     GLint ok = 0;
     gl.GetShaderiv(shader, GL_COMPILE_STATUS, &ok);
@@ -215,7 +276,7 @@ GLuint compile_shader(GLenum type, const char* body, const char* fn) {
         std::vector<char> log((size_t)(len > 0 ? len : 0) + 1, '\0');
         gl.GetShaderInfoLog(shader, len, nullptr, log.data());
         gl.DeleteShader(shader);
-        fail(fn, std::string("shader compile failed: ") + log.data());
+        fail(fn, "shader compile failed: " + log_with_line(log.data(), source));
     }
     return shader;
 }
@@ -251,6 +312,8 @@ void build_program(const char* fn) {
     g_context.u_world_normal_matrix = gl.GetUniformLocation(program, "uWorldNormalMatrix");
     g_context.u_mode = gl.GetUniformLocation(program, "uMode");
     g_context.u_color = gl.GetUniformLocation(program, "uColor");
+    g_context.u_map = gl.GetUniformLocation(program, "uMap");
+    g_context.u_has_map = gl.GetUniformLocation(program, "uHasMap");
 }
 
 void drop_hidden_context() {
@@ -388,6 +451,135 @@ void drop_freed_geometries() {
     }
 }
 
+Stats g_stats;
+uint64_t g_frame = 0;
+const size_t kMostWarnings = 32;
+
+// The same warning is kept once per drawing.
+void warn(const std::string& text) {
+    for (const std::string& kept : g_stats.warnings)
+        if (kept == text) return;
+    g_stats.warning_count++;
+    if (g_stats.warnings.size() < kMostWarnings) g_stats.warnings.push_back(text);
+}
+
+// 8 x 8 fields of magenta and black, what a picture that is missing looks like.
+GLuint checker_texture() {
+    if (g_context.checker) return g_context.checker;
+    unsigned char texels[8 * 8 * 4];
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 8; x++) {
+            unsigned char* t = texels + (y * 8 + x) * 4;
+            bool lit = (x + y) % 2 == 0;
+            t[0] = lit ? 255 : 0; t[1] = 0; t[2] = lit ? 255 : 0; t[3] = 255;
+        }
+    glGenTextures(1, &g_context.checker);
+    glBindTexture(GL_TEXTURE_2D, g_context.checker);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    return g_context.checker;
+}
+
+// Loads the file once per context. The first row of the texture is the
+// bottom row of the picture, so v grows upwards.
+GpuTexture& gpu_texture(const std::string& path) {
+    auto found = g_context.textures.find(path);
+    if (found != g_context.textures.end()) return found->second;
+    GpuTexture& t = g_context.textures[path];
+
+    SDL_Surface* loaded = IMG_Load(path.c_str());
+    if (!loaded) { t.why_not = SDL_GetError(); return t; }
+    GLint limit = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limit);
+    const int w = loaded->w, h = loaded->h;
+    if (w < 1 || h < 1 || w > limit || h > limit) {
+        SDL_DestroySurface(loaded);
+        t.why_not = "the picture is " + std::to_string(w) + " x " + std::to_string(h) +
+                    ", this GL context takes up to " + std::to_string(limit);
+        return t;
+    }
+    SDL_Surface* rgba = loaded;
+    if (loaded->format != SDL_PIXELFORMAT_RGBA32) {
+        rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
+        SDL_DestroySurface(loaded);
+        if (!rgba) { t.why_not = SDL_GetError(); return t; }
+    }
+    std::vector<unsigned char> texels;
+    try {
+        texels.resize((size_t)w * (size_t)h * 4u);
+    } catch (...) {
+        SDL_DestroySurface(rgba);
+        t.why_not = "not enough memory for " + std::to_string(w) + " x " + std::to_string(h) + " pixels";
+        return t;
+    }
+    for (int y = 0; y < h; y++)
+        std::memcpy(texels.data() + (size_t)(h - 1 - y) * (size_t)w * 4u,
+                    (const unsigned char*)rgba->pixels + (size_t)y * (size_t)rgba->pitch, (size_t)w * 4u);
+    SDL_DestroySurface(rgba);
+
+    glGenTextures(1, &t.id);
+    glBindTexture(GL_TEXTURE_2D, t.id);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    t.bytes = (int64_t)w * (int64_t)h * 4;
+    return t;
+}
+
+// Keeps the textures of this drawing and, past 64 files, lets go of the rest.
+void close_textures() {
+    const size_t kKept = 64;
+    g_stats.texture_bytes = 0;
+    for (auto it = g_context.textures.begin(); it != g_context.textures.end();) {
+        if (g_context.textures.size() > kKept && it->second.last_frame != g_frame) {
+            if (it->second.id) glDeleteTextures(1, &it->second.id);
+            it = g_context.textures.erase(it);
+            continue;
+        }
+        g_stats.texture_bytes += it->second.bytes;
+        ++it;
+    }
+}
+
+// One drawing, from the first clear to the last mesh: it resets the stats,
+// times the drawing and closes the books when it goes.
+struct Drawing {
+    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    bool timed = false;
+
+    Drawing() {
+        g_stats = Stats();
+        g_frame++;
+#ifndef __EMSCRIPTEN__
+        if (gl.GenQueries && gl.BeginQuery && gl.EndQuery && gl.GetQueryObjectui64v) {
+            if (!g_context.timer) gl.GenQueries(1, &g_context.timer);
+            if (g_context.timer) {
+                gl.BeginQuery(GL_TIME_ELAPSED, g_context.timer);
+                timed = true;
+            }
+        }
+#endif
+        g_context.timer_waits = false;
+    }
+    ~Drawing() {
+        if (timed) {
+            gl.EndQuery(GL_TIME_ELAPSED);
+            g_context.timer_waits = true;
+        }
+        close_textures();
+        g_stats.cpu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    }
+    Drawing(const Drawing&) = delete;
+    Drawing& operator=(const Drawing&) = delete;
+};
+
 double current_aspect() {
     if (!gl_is_active()) return 0;
     SDL_Window* window = SDL_GL_GetCurrentWindow();
@@ -396,11 +588,18 @@ double current_aspect() {
     return (double)w / (double)h;
 }
 
-void draw_mesh(const Object& mesh, const double world[16], const double view[16],
+void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const double view[16],
                const double projection[16], View mode) {
     const Object* geometry = find(mesh.geometry);
     const Object* material = find(mesh.material);
     if (!geometry || !material) return;
+    for (int i = 0; i < 16; i++) {
+        if (std::isfinite(world[i])) continue;
+        g_stats.skipped++;
+        if (g_stats.warnings.size() >= kMostWarnings) { g_stats.warning_count++; return; }
+        warn(label_of(handle) + ": the transform is not finite, not drawn");
+        return;
+    }
 
     double model_view[16], mvp[16], inverse[16];
     mat4_multiply(model_view, view, world);
@@ -435,12 +634,30 @@ void draw_mesh(const Object& mesh, const double world[16], const double view[16]
     gl.UniformMatrix3fv(g_context.u_normal_matrix, 1, GL_FALSE, normal_f);
     gl.UniformMatrix3fv(g_context.u_world_normal_matrix, 1, GL_FALSE, world_normal_f);
     gl.Uniform1i(g_context.u_mode, shader_mode);
-    gl.Uniform3f(g_context.u_color, (GLfloat)(material->color[0] / 255.0),
-                 (GLfloat)(material->color[1] / 255.0), (GLfloat)(material->color[2] / 255.0));
+    GLfloat color[3] = {(GLfloat)(material->color[0] / 255.0), (GLfloat)(material->color[1] / 255.0),
+                        (GLfloat)(material->color[2] / 255.0)};
+    bool has_map = shader_mode == 0 && !material->map.empty();
+    if (has_map) {
+        GpuTexture& texture = gpu_texture(material->map);
+        texture.last_frame = g_frame;
+        if (texture.id) {
+            glBindTexture(GL_TEXTURE_2D, texture.id);
+        } else {
+            glBindTexture(GL_TEXTURE_2D, checker_texture());
+            color[0] = color[1] = color[2] = 1.0f;
+            warn(label_of(mesh.material) + ": cannot load the map " + material->map + " (" + texture.why_not +
+                 "), drawn as a checker");
+        }
+        gl.Uniform1i(g_context.u_map, 0);
+    }
+    gl.Uniform1i(g_context.u_has_map, has_map ? 1 : 0);
+    gl.Uniform3f(g_context.u_color, color[0], color[1], color[2]);
 
     GpuGeometry& g = gpu_geometry(mesh.geometry, *geometry);
     gl.BindVertexArray(g.vao);
     glDrawArrays(GL_TRIANGLES, 0, g.vertex_count);
+    g_stats.draw_calls++;
+    g_stats.triangles += g.vertex_count / 3;
 }
 
 struct Visit {
@@ -470,6 +687,7 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
         glBlendFunc(GL_ONE, GL_ONE);
     }
     gl.UseProgram(g_context.program);
+    gl.ActiveTexture(GL_TEXTURE0);
 
     std::vector<Visit> pending;
     {
@@ -483,7 +701,7 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
         pending.pop_back();
         const Object* node = find(at.handle);
         if (!node || !node->visible) continue;
-        if (node->kind == Kind::Mesh) draw_mesh(*node, at.world, view, projection, mode);
+        if (node->kind == Kind::Mesh) draw_mesh(at.handle, *node, at.world, view, projection, mode);
         for (int64_t kid : node->children) {
             const Object* child = find(kid);
             if (!child) continue;
@@ -501,6 +719,7 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
     if (blend_before) glEnable(GL_BLEND); else glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
+    glBindTexture(GL_TEXTURE_2D, 0);
     gl.BindVertexArray(0);
     gl.UseProgram(0);
 }
@@ -628,6 +847,18 @@ void look_from(double view[16], const double eye[3], const double from[3], const
 
 void install_backend() { viewport_aspect = current_aspect; }
 
+const Stats& stats() {
+    bool same_context = g_context.owner && SDL_GL_GetCurrentContext() == g_context.owner &&
+                        (g_context.owner == g_hidden_context || g_context.generation == gl_context_generation());
+    if (g_context.timer_waits && same_context) {
+        uint64_t nanoseconds = 0;
+        gl.GetQueryObjectui64v(g_context.timer, GL_QUERY_RESULT, &nanoseconds);
+        g_stats.gpu_ms = (double)nanoseconds / 1e6;
+    }
+    g_context.timer_waits = false;
+    return g_stats;
+}
+
 void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
     const Object& root = checked_scene(scene_handle, fn);
     const Object& camera = checked_camera(camera_handle, fn);
@@ -644,8 +875,11 @@ void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
     camera_matrices(camera, camera_handle, 0, projection, view, fn);
     world_matrix(scene_handle, root_world);
 
-    clear_to(root.background, root.view);
-    draw_tree(scene_handle, root_world, view, projection, root.view);
+    {
+        Drawing drawing;
+        clear_to(root.background, root.view);
+        draw_tree(scene_handle, root_world, view, projection, root.view);
+    }
     drop_freed_geometries();
 }
 
@@ -663,8 +897,11 @@ void snapshot(int64_t scene_handle, int64_t camera_handle, const std::string& pa
     {
         Picture picture(width, height, fn);
         glViewport(0, 0, width, height);
-        clear_to(root.background, mode);
-        draw_tree(scene_handle, root_world, view, projection, mode);
+        {
+            Drawing drawing;
+            clear_to(root.background, mode);
+            draw_tree(scene_handle, root_world, view, projection, mode);
+        }
         picture.write_png(path, fn);
     }
     drop_freed_geometries();
@@ -713,13 +950,16 @@ void sheet(int64_t node_handle, const std::string& path, int cell, View mode, co
     {
         Picture picture(cell * 4, cell * 2, fn);
         glViewport(0, 0, cell * 4, cell * 2);
-        clear_to(background, mode);
-        for (int i = 0; i < 8; i++) {
-            double eye[3], view[16];
-            for (int axis = 0; axis < 3; axis++) eye[axis] = centre[axis] + sides[i].from[axis] * radius * 2;
-            look_from(view, eye, sides[i].from, sides[i].up);
-            glViewport((i % 4) * cell, (1 - i / 4) * cell, cell, cell);
-            draw_tree(node_handle, root_world, view, projection, mode);
+        {
+            Drawing drawing;
+            clear_to(background, mode);
+            for (int i = 0; i < 8; i++) {
+                double eye[3], view[16];
+                for (int axis = 0; axis < 3; axis++) eye[axis] = centre[axis] + sides[i].from[axis] * radius * 2;
+                look_from(view, eye, sides[i].from, sides[i].up);
+                glViewport((i % 4) * cell, (1 - i / 4) * cell, cell, cell);
+                draw_tree(node_handle, root_world, view, projection, mode);
+            }
         }
         picture.write_png(path, fn);
     }

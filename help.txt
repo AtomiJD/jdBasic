@@ -3215,6 +3215,14 @@ Description: Makes child the last child of parent in the 3D scene graph. A child
 Syntax: SCENE.CREATE(kind$, [properties]) -> handle
 Description: Makes a 3D scene object and answers its integer handle. Kinds: "scene", "group", "mesh", "perspective", "orthographic" (nodes), "box" (geometry), "basic", "normal" (materials). properties is a map applied entry by entry as SCENE.SET would.
 
+[SCENE.DUMP]
+Syntax: SCENE.DUMP(node) -> map
+Description: The node and everything below it as nested maps: handle, kind, name, path, visible, position, rotation, scale, worldposition, bounds, the properties of the kind, for a mesh its geometry and material, and children. JSON.STRINGIFY$ turns it into JSON.
+
+[SCENE.FIND]
+Syntax: SCENE.FIND(node, path$) -> handle
+Description: The node a path such as "player/arm_l" names below node, or 0 when there is none. A part of the path is the name of a child, or # and the handle of a child.
+
 [SCENE.FREE]
 Syntax: SCENE.FREE(handle)
 Description: Deletes a scene object; its handle is never given out again. A node leaves its parent and its children stay alive without a parent. A geometry or material a mesh still uses cannot be freed.
@@ -3242,6 +3250,10 @@ Description: Writes a contact sheet of a node and everything below it as one PNG
 [SCENE.SNAPSHOT]
 Syntax: SCENE.SNAPSHOT(scene, camera, path$, width, height, [view$])
 Description: Draws the scene as SCENE.RENDER does into a picture of width x height pixels and writes it as a PNG. Needs no window; an open GL.WINDOW keeps its picture. view$ picks a debug view in place of the scene's "view".
+
+[SCENE.STATS]
+Syntax: SCENE.STATS() -> map
+Description: Numbers and warnings of the last SCENE.RENDER, SCENE.SNAPSHOT or SCENE.SHEET: draw_calls, triangles, skipped, cpu_ms, gpu_ms (-1 where it cannot be measured), texture_bytes, warnings (an array of strings) and warning_count.
 
 [SCENE.TIME]
 Syntax: SCENE.TIME([seconds]) -> seconds

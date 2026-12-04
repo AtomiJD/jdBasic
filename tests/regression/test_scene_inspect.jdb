@@ -1,0 +1,2074 @@
+' Looking inside a scene: the "path" of a node, SCENE.FIND, SCENE.DUMP,
+' SCENE.STATS, the warnings of a drawing, the "map" of a basic material and
+' the object an error names. Pictures are read back from their PNG bytes.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM tmpDir$ AS STRING = ""
+DIM madeFiles AS ARRAY = []
+DIM q$ AS STRING = CHR$(34)
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+DIM bgTint AS ARRAY = [90, 120, 150]
+DIM boxTint AS ARRAY = [200, 100, 50]
+DIM pureWhite AS ARRAY = [255, 255, 255]
+DIM redTint AS ARRAY = [220, 40, 40]
+DIM greenTint AS ARRAY = [40, 200, 40]
+DIM blueTint AS ARRAY = [40, 40, 220]
+DIM cyanTint AS ARRAY = [30, 210, 220]
+DIM texTint AS ARRAY = [200, 100, 50]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Near(a AS DOUBLE, b AS DOUBLE) AS BOOLEAN
+    RETURN ABS(a - b) < 0.001
+ENDFUNC
+
+FUNC SameNums(a AS ARRAY, b AS ARRAY) AS BOOLEAN
+    IF LEN(a) <> LEN(b) THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM same AS BOOLEAN = TRUE
+    FOR i = 0 TO LEN(a) - 1
+        IF NOT Near(CDBL(a[i]), CDBL(b[i])) THEN same = FALSE
+    NEXT i
+    RETURN same
+ENDFUNC
+
+SUB NumsCheck(got AS ARRAY, want AS ARRAY, label$)
+    DIM ok AS BOOLEAN = SameNums(got, want)
+    IF NOT ok THEN
+        PRINT "  got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+SUB TextCheck(got$, want$, label$)
+    IF got$ <> want$ THEN
+        PRINT "  got: "; got$
+        PRINT "  want: "; want$
+    ENDIF
+    Check(got$ = want$, label$)
+ENDSUB
+
+SUB IntCheck(got AS INTEGER, want AS INTEGER, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+' The call raised and its message starts with the name of the builtin.
+SUB Raises(msg$, prefix$, label$)
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, prefix$)
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' The call raised and its message ends with the object in brackets.
+SUB TailCheck(msg$, tail$, label$)
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO ENDSWITH(msg$, tail$)
+    IF NOT ok THEN
+        PRINT "  got: "; msg$
+        PRINT "  want at the end: "; tail$
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+FUNC HashOf$(h AS INTEGER) AS STRING
+    RETURN "#" + STR$(h)
+ENDFUNC
+
+' The object as a warning or an error names it.
+FUNC Located$(kindName$, h AS INTEGER, shown$) AS STRING
+    IF shown$ = "" THEN RETURN "(" + kindName$ + " " + STR$(h) + ")"
+    RETURN "(" + kindName$ + " " + STR$(h) + " " + q$ + shown$ + q$ + ")"
+ENDFUNC
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = tmpDir$ + "/" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        IF FILE.EXISTS(onePath$) THEN KILL onePath$
+    NEXT i
+    IF tmpDir$ <> "" ANDALSO FILE.EXISTS(tmpDir$) THEN RMDIR tmpDir$
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) THEN RETURN FALSE
+    IF NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM bytesA$ AS STRING = BINREADER$(pathA$)
+    DIM bytesB$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(bytesA$) > 0 ANDALSO bytesA$ = bytesB$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+' Undoes the row filters of an 8-bit picture with n bytes per pixel.
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    IF BYTEAT(png$, 0) <> 137 ORELSE BYTEAT(png$, 1) <> 80 ORELSE BYTEAT(png$, 2) <> 78 ORELSE BYTEAT(png$, 3) <> 71 THEN
+        picWhy$ = "no PNG signature"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(filePath$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(filePath$) THEN
+        picW = 0
+        picH = 0
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(filePath$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; filePath$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry; row 0 is the top row.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+FUNC SameRgb(got AS ARRAY, want AS ARRAY) AS BOOLEAN
+    RETURN CINT(got[0]) = CINT(want[0]) ANDALSO CINT(got[1]) = CINT(want[1]) ANDALSO CINT(got[2]) = CINT(want[2])
+ENDFUNC
+
+FUNC NearRgb(got AS ARRAY, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+ENDFUNC
+
+SUB RgbCheck(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, label$)
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = SameRgb(got, want)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+FUNC CountRgb(want AS ARRAY) AS INTEGER
+    DIM hits AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM first AS INTEGER
+    DIM r0 AS INTEGER = CINT(want[0])
+    DIM g0 AS INTEGER = CINT(want[1])
+    DIM b0 AS INTEGER = CINT(want[2])
+    FOR i = 0 TO picW * picH - 1
+        first = i * picN
+        IF CINT(picPx[first]) = r0 ANDALSO CINT(picPx[first + 1]) = g0 ANDALSO CINT(picPx[first + 2]) = b0 THEN hits = hits + 1
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+' The pixels of columns c0..c1, rows r0..r1 that are not want, give or take slack.
+FUNC OffColour(c0 AS INTEGER, c1 AS INTEGER, r0 AS INTEGER, r1 AS INTEGER, want AS ARRAY, slack AS INTEGER) AS INTEGER
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM misses AS INTEGER = 0
+    FOR ry = r0 TO r1
+        FOR cx = c0 TO c1
+            IF NOT NearRgb(PixAt(cx, ry), want, slack) THEN misses = misses + 1
+        NEXT cx
+    NEXT ry
+    RETURN misses
+ENDFUNC
+
+SUB RegionCheck(c0 AS INTEGER, c1 AS INTEGER, r0 AS INTEGER, r1 AS INTEGER, want AS ARRAY, slack AS INTEGER, label$)
+    DIM misses AS INTEGER = OffColour(c0, c1, r0, r1, want, slack)
+    IF misses > 0 THEN
+        PRINT "  "; misses; " pixels differ, the middle one is: "; PixAt(INT((c0 + c1) / 2), INT((r0 + r1) / 2))
+        PRINT "  want: "; want
+    ENDIF
+    Check(misses = 0, label$)
+ENDSUB
+
+' [magenta, black, neither] counted over columns c0..c1, rows r0..r1. A pixel
+' on the border of two fields, a mix of magenta and black, is in no count.
+FUNC CheckerKinds(c0 AS INTEGER, c1 AS INTEGER, r0 AS INTEGER, r1 AS INTEGER) AS ARRAY
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM pink AS INTEGER = 0
+    DIM dark AS INTEGER = 0
+    DIM neither AS INTEGER = 0
+    DIM got AS ARRAY = []
+    DIM r AS INTEGER
+    DIM g AS INTEGER
+    DIM b AS INTEGER
+    FOR ry = r0 TO r1
+        FOR cx = c0 TO c1
+            got = PixAt(cx, ry)
+            r = CINT(got[0])
+            g = CINT(got[1])
+            b = CINT(got[2])
+            IF r >= 200 ANDALSO g <= 60 ANDALSO b >= 200 THEN
+                pink = pink + 1
+            ELSEIF r <= 60 ANDALSO g <= 60 ANDALSO b <= 60 THEN
+                dark = dark + 1
+            ELSEIF g > 60 ORELSE ABS(r - b) > 60 THEN
+                neither = neither + 1
+            ENDIF
+        NEXT cx
+    NEXT ry
+    RETURN [pink, dark, neither]
+ENDFUNC
+
+' ---- typed reads ----
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM got AS STRING = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetInt(h AS INTEGER, prop$) AS INTEGER
+    DIM got AS INTEGER = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC PathOf$(h AS INTEGER) AS STRING
+    RETURN GetText$(h, "path")
+ENDFUNC
+
+FUNC FindIn(top AS INTEGER, nodePath$) AS INTEGER
+    DIM got AS INTEGER = SCENE.FIND(top, nodePath$)
+    RETURN got
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    DIM v AS DOUBLE = st{keyName$}
+    RETURN v
+ENDFUNC
+
+FUNC WarningsListed() AS INTEGER
+    DIM st AS MAP = SCENE.STATS()
+    DIM listed AS ARRAY = st{"warnings"}
+    RETURN LEN(listed)
+ENDFUNC
+
+' Every warning of the last drawing, one per row.
+FUNC WarningText$() AS STRING
+    DIM st AS MAP = SCENE.STATS()
+    DIM listed AS ARRAY = st{"warnings"}
+    DIM joined$ AS STRING = ""
+    DIM one$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(listed) - 1
+        one$ = listed[i]
+        joined$ = joined$ + one$ + CHR$(10)
+    NEXT i
+    RETURN joined$
+ENDFUNC
+
+SUB StatCheck(keyName$, want AS DOUBLE, label$)
+    DIM got AS DOUBLE = StatNum(keyName$)
+    IF got <> want THEN PRINT "  "; keyName$; " got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+' ---- the message a call raises, or "(no error)" ----
+
+FUNC GetError$(h AS INTEGER, prop$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        got = SCENE.GET(h, prop$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC CreateWithError$(kindName$, props AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM h AS INTEGER = 0
+    TRY
+        h = SCENE.CREATE(kindName$, props)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FindError$(top AS VARIANT, nodePath$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        got = SCENE.FIND(top, nodePath$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC DumpError$(top AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        got = SCENE.DUMP(top)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, filePath$, w AS DOUBLE, h AS DOUBLE) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, filePath$, w, h)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' ---- building blocks ----
+
+FUNC ColourBox(parentNode AS INTEGER, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE, at AS ARRAY, tint AS ARRAY) AS INTEGER
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    SCENE.SET(shape, "width", sx)
+    SCENE.SET(shape, "height", sy)
+    SCENE.SET(shape, "depth", sz)
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    SCENE.SET(paint, "color", tint)
+    DIM body AS INTEGER = SCENE.CREATE("mesh")
+    SCENE.SET(body, "geometry", shape)
+    SCENE.SET(body, "material", paint)
+    SCENE.SET(body, "position", at)
+    IF parentNode > 0 THEN SCENE.ADD(parentNode, body)
+    RETURN body
+ENDFUNC
+
+FUNC NewWorld() AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    SCENE.SET(world, "background", bgTint)
+    RETURN world
+ENDFUNC
+
+' An orthographic camera on the z axis: the picture shows x and y from -1 to 1.
+FUNC FlatEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 0, 5])
+    RETURN viewer
+ENDFUNC
+
+' A tree of four levels below its scene. Answers
+' [world, player, arm, hand, finger, spare, eye, flat]:
+'   world "world"
+'     player "player"   group, position [1, 0, 0], rotation [0, 0, 90], scale 2
+'       arm "arm_l"     mesh, position [0, 2, 0]
+'         hand "hand"   group, position [0, 0, 3]
+'           finger      mesh without a name, position [0.5, 0, 0]
+'       spare           group without a name
+'     eye "eye"         perspective, position [0, 0, 4]
+'     flat              orthographic without a name
+FUNC BuildTree() AS ARRAY
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"name": "world"})
+    DIM player AS INTEGER = SCENE.CREATE("group", {"name": "player", "position": [1, 0, 0], "rotation": [0, 0, 90], "scale": 2})
+    DIM arm AS INTEGER = SCENE.CREATE("mesh", {"name": "arm_l", "position": [0, 2, 0], "geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("basic")})
+    DIM hand AS INTEGER = SCENE.CREATE("group", {"name": "hand", "position": [0, 0, 3]})
+    DIM finger AS INTEGER = SCENE.CREATE("mesh", {"position": [0.5, 0, 0], "geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("normal")})
+    DIM spare AS INTEGER = SCENE.CREATE("group")
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"name": "eye", "position": [0, 0, 4]})
+    DIM flat AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.ADD(world, player)
+    SCENE.ADD(player, arm)
+    SCENE.ADD(arm, hand)
+    SCENE.ADD(hand, finger)
+    SCENE.ADD(player, spare)
+    SCENE.ADD(world, eye)
+    SCENE.ADD(world, flat)
+    RETURN [world, player, arm, hand, finger, spare, eye, flat]
+ENDFUNC
+
+' ---- values in several forms ----
+
+FUNC ArmPath$() AS STRING
+    RETURN "player/arm_l"
+ENDFUNC
+
+FUNC SameHandle(h AS INTEGER) AS INTEGER
+    RETURN h
+ENDFUNC
+
+FUNC FindInside(top AS INTEGER) AS INTEGER
+    DIM got AS INTEGER = SCENE.FIND(top, "player/arm_l/hand")
+    RETURN got
+ENDFUNC
+
+FUNC DumpNameInside$(top AS INTEGER) AS STRING
+    DIM tree AS MAP = SCENE.DUMP(top)
+    DIM got$ AS STRING = tree{"name"}
+    RETURN got$
+ENDFUNC
+
+FUNC DrawCallsInside() AS INTEGER
+    DIM st AS MAP = SCENE.STATS()
+    DIM got AS INTEGER = st{"draw_calls"}
+    RETURN got
+ENDFUNC
+
+FUNC TexName$() AS STRING
+    RETURN "tex.png"
+ENDFUNC
+
+' ---- SCENE.STATS before the first drawing ----
+
+SUB StatsBeforeDrawing()
+    DIM st AS MAP = SCENE.STATS()
+    DIM wantKeys AS ARRAY = ["draw_calls", "triangles", "skipped", "cpu_ms", "gpu_ms", "texture_bytes", "warnings", "warning_count"]
+    DIM i AS INTEGER
+    DIM keyName$ AS STRING
+    FOR i = 0 TO LEN(wantKeys) - 1
+        keyName$ = wantKeys[i]
+        Check(MAP.EXISTS(st, keyName$), "the map of SCENE.STATS has the key " + keyName$)
+    NEXT i
+    StatCheck("draw_calls", 0, "before the first drawing draw_calls is 0")
+    StatCheck("triangles", 0, "before the first drawing triangles is 0")
+    StatCheck("skipped", 0, "before the first drawing skipped is 0")
+    StatCheck("cpu_ms", 0, "before the first drawing cpu_ms is 0")
+    StatCheck("gpu_ms", -1, "before the first drawing gpu_ms is -1")
+    StatCheck("texture_bytes", 0, "before the first drawing texture_bytes is 0")
+    StatCheck("warning_count", 0, "before the first drawing warning_count is 0")
+    DIM listed AS ARRAY = st{"warnings"}
+    Check(LEN(listed) = 0, "before the first drawing warnings is an empty array")
+    IntCheck(DrawCallsInside(), 0, "before the first drawing draw_calls is 0, read inside a FUNC")
+ENDSUB
+
+' ---- "path" and "name" ----
+
+SUB Paths()
+    DIM t AS ARRAY = BuildTree()
+    DIM world AS INTEGER = t[0]
+    DIM player AS INTEGER = t[1]
+    DIM arm AS INTEGER = t[2]
+    DIM hand AS INTEGER = t[3]
+    DIM finger AS INTEGER = t[4]
+    DIM spare AS INTEGER = t[5]
+    DIM eye AS INTEGER = t[6]
+    DIM flat AS INTEGER = t[7]
+
+    TextCheck(PathOf$(world), "", "the path of a top node is empty, also when the top node has a name")
+    DIM bare AS INTEGER = SCENE.CREATE("scene")
+    TextCheck(PathOf$(bare), "", "the path of a top node without a name is empty")
+    DIM loose AS INTEGER = SCENE.CREATE("group", {"name": "loose"})
+    TextCheck(PathOf$(loose), "", "the path of a named node without a parent is empty: it is the top of its tree")
+    DIM looseMesh AS INTEGER = SCENE.CREATE("mesh")
+    TextCheck(PathOf$(looseMesh), "", "the path of an unnamed mesh without a parent is empty")
+
+    TextCheck(PathOf$(player), "player", "the path of a named child of the top node is its name")
+    TextCheck(PathOf$(arm), "player/arm_l", "the path joins the names from the top down with /")
+    TextCheck(PathOf$(hand), "player/arm_l/hand", "the path of a node on the third level names three nodes")
+    TextCheck(PathOf$(finger), "player/arm_l/hand/" + HashOf$(finger), "a node without a name stands in a path as # and its handle, at the end of a path")
+    TextCheck(PathOf$(spare), "player/" + HashOf$(spare), "an unnamed group below a named one reads like player/#7")
+    TextCheck(PathOf$(eye), "eye", "the path of a named camera below the scene is its name")
+    TextCheck(PathOf$(flat), HashOf$(flat), "the path of an unnamed child of the top node is # and its handle")
+    DIM below AS INTEGER = SCENE.CREATE("group", {"name": "tip"})
+    SCENE.ADD(finger, below)
+    TextCheck(PathOf$(below), "player/arm_l/hand/" + HashOf$(finger) + "/tip", "a node without a name stands as # and its handle in the middle of a path")
+    Check(GetText$(arm, "name") = "arm_l", "name reads back the name the node was created with")
+    Check(GetText$(finger, "name") = "", "the default name is empty")
+
+    ' read only
+    Raises(SetError$(arm, "path", "elsewhere"), "SCENE.SET", "path is read only: writing it raises")
+    Raises(SetError$(world, "path", ""), "SCENE.SET", "path is read only: writing an empty string to the top node raises")
+    TextCheck(PathOf$(arm), "player/arm_l", "a refused write of path changes nothing")
+    Raises(CreateWithError$("group", {"path": "a/b"}), "SCENE.CREATE", "path is read only: SCENE.CREATE refuses it")
+
+    ' renaming
+    SCENE.SET(player, "name", "hero")
+    TextCheck(PathOf$(player), "hero", "after renaming the path shows the new name")
+    TextCheck(PathOf$(hand), "hero/arm_l/hand", "after renaming a node the paths below it show the new name")
+    SCENE.SET(arm, "name", "")
+    TextCheck(PathOf$(arm), "hero/" + HashOf$(arm), "a node whose name is set to empty stands as # and its handle")
+    TextCheck(PathOf$(hand), "hero/" + HashOf$(arm) + "/hand", "the paths below a node that lost its name show # and its handle")
+    SCENE.SET(finger, "name", "finger")
+    TextCheck(PathOf$(finger), "hero/" + HashOf$(arm) + "/hand/finger", "a node that gets a name stands with it in its path")
+    SCENE.SET(world, "name", "earth")
+    TextCheck(PathOf$(player), "hero", "the top node itself is not part of a path: renaming it changes no path")
+    SCENE.SET(arm, "name", "arm_l")
+    SCENE.SET(player, "name", "player")
+
+    ' reparenting
+    DIM other AS INTEGER = SCENE.CREATE("group", {"name": "other"})
+    SCENE.ADD(world, other)
+    SCENE.ADD(other, arm)
+    TextCheck(PathOf$(arm), "other/arm_l", "after SCENE.ADD to another parent the path starts with the new parent")
+    TextCheck(PathOf$(hand), "other/arm_l/hand", "the paths below a moved node follow it")
+    SCENE.REMOVE(other, arm)
+    TextCheck(PathOf$(arm), "", "a node taken out of its parent is a top node: its path is empty")
+    TextCheck(PathOf$(hand), "hand", "below a node that became a top node the path starts after it")
+    SCENE.ADD(spare, arm)
+    TextCheck(PathOf$(hand), "player/" + HashOf$(spare) + "/arm_l/hand", "added below an unnamed node the path holds # and that node's handle")
+    SCENE.FREE(spare)
+    TextCheck(PathOf$(arm), "", "a child of a freed node stays alive without a parent: its path is empty")
+    SCENE.ADD(player, arm)
+    TextCheck(PathOf$(hand), "player/arm_l/hand", "added back the path is the one from the top of the tree again")
+
+    ' names that are refused
+    Raises(SetError$(arm, "name", "a/b"), "SCENE.SET", "a name cannot contain /: a/b is refused")
+    Check(GetText$(arm, "name") = "arm_l", "after a refused a/b the name is as it was")
+    Raises(SetError$(arm, "name", "/a"), "SCENE.SET", "a name cannot contain /: /a is refused")
+    Raises(SetError$(arm, "name", "a/"), "SCENE.SET", "a name cannot contain /: a/ is refused")
+    Raises(SetError$(arm, "name", "/"), "SCENE.SET", "a name cannot contain /: a lone / is refused")
+    Raises(SetError$(arm, "name", "a/b/c"), "SCENE.SET", "a name cannot contain /: a/b/c is refused")
+    Raises(SetError$(arm, "name", "#a"), "SCENE.SET", "a name cannot start with #: #a is refused")
+    Raises(SetError$(arm, "name", "#"), "SCENE.SET", "a name cannot start with #: a lone # is refused")
+    Raises(SetError$(arm, "name", "#12"), "SCENE.SET", "a name cannot start with #: #12 is refused")
+    Check(GetText$(arm, "name") = "arm_l", "after every refused name the name is as it was")
+    TextCheck(PathOf$(arm), "player/arm_l", "after every refused name the path is as it was")
+    Raises(SetError$(finger, "name", "x/y"), "SCENE.SET", "a name with / is refused on another node")
+    Raises(SetError$(world, "name", "#top"), "SCENE.SET", "a name that starts with # is refused on the top node")
+    Check(GetText$(world, "name") = "earth", "the top node keeps its name after a refused one")
+    DIM noName AS INTEGER = SCENE.CREATE("group")
+    Raises(SetError$(noName, "name", "#x"), "SCENE.SET", "a name that starts with # is refused on a node without a name")
+    Check(GetText$(noName, "name") = "", "a node without a name stays without one after a refused name")
+    Raises(CreateWithError$("group", {"name": "a/b"}), "SCENE.CREATE", "SCENE.CREATE refuses a name with /")
+    Raises(CreateWithError$("mesh", {"name": "#a"}), "SCENE.CREATE", "SCENE.CREATE refuses a name that starts with #")
+    DIM badName$ AS STRING = "left" + "/" + "right"
+    Raises(SetError$(arm, "name", badName$), "SCENE.SET", "a name with / built by an expression is refused")
+    DIM nameCells AS ARRAY = ["ok", "#no"]
+    Raises(SetError$(arm, "name", nameCells[1]), "SCENE.SET", "a name that starts with # from the last cell of an array is refused")
+
+    ' names that are allowed
+    NoError(SetError$(arm, "name", "a#b"), "a # that is not at the start of a name is allowed")
+    TextCheck(PathOf$(arm), "player/a#b", "a name with # inside stands in the path as it is")
+    NoError(SetError$(arm, "name", "arm.l-2 x"), "a name with a dot, a dash and a blank is allowed")
+    TextCheck(PathOf$(hand), "player/arm.l-2 x/hand", "a name with a dot, a dash and a blank stands in the path as it is")
+ENDSUB
+
+' ---- SCENE.FIND ----
+
+SUB Finding()
+    DIM t AS ARRAY = BuildTree()
+    DIM world AS INTEGER = t[0]
+    DIM player AS INTEGER = t[1]
+    DIM arm AS INTEGER = t[2]
+    DIM hand AS INTEGER = t[3]
+    DIM finger AS INTEGER = t[4]
+    DIM spare AS INTEGER = t[5]
+    DIM eye AS INTEGER = t[6]
+    DIM flat AS INTEGER = t[7]
+    DIM i AS INTEGER
+
+    ' names
+    IntCheck(SCENE.FIND(world, "player"), player, "SCENE.FIND answers the child a name names")
+    IntCheck(SCENE.FIND(world, "player/arm_l"), arm, "SCENE.FIND follows two names")
+    IntCheck(SCENE.FIND(world, "player/arm_l/hand"), hand, "SCENE.FIND follows three names")
+    IntCheck(SCENE.FIND(world, "eye"), eye, "SCENE.FIND finds a camera by its name")
+    IntCheck(SCENE.FIND(player, "arm_l"), arm, "SCENE.FIND looks below the node it is given: arm_l below player")
+    IntCheck(SCENE.FIND(player, "arm_l/hand"), hand, "SCENE.FIND from a node in the middle follows two names")
+    IntCheck(SCENE.FIND(arm, "hand"), hand, "SCENE.FIND from a mesh finds its child")
+
+    ' the empty path
+    IntCheck(SCENE.FIND(world, ""), world, "an empty path answers the node itself: the top node")
+    IntCheck(SCENE.FIND(arm, ""), arm, "an empty path answers the node itself: a node in the middle")
+    IntCheck(SCENE.FIND(finger, ""), finger, "an empty path answers the node itself: a node without children")
+    IntCheck(SCENE.FIND(eye, ""), eye, "an empty path answers the node itself: a camera")
+
+    ' # and a handle
+    IntCheck(SCENE.FIND(world, HashOf$(flat)), flat, "# and a handle names an unnamed child")
+    IntCheck(SCENE.FIND(hand, HashOf$(finger)), finger, "# and a handle names the only child of a node")
+    IntCheck(SCENE.FIND(world, HashOf$(player)), player, "# and a handle names a child that has a name too")
+    IntCheck(SCENE.FIND(world, HashOf$(player) + "/" + HashOf$(arm)), arm, "two parts of # and a handle are followed")
+
+    ' mixed
+    IntCheck(SCENE.FIND(world, "player/" + HashOf$(spare)), spare, "a name, then # and a handle")
+    IntCheck(SCENE.FIND(world, "player/arm_l/hand/" + HashOf$(finger)), finger, "three names, then # and a handle")
+    IntCheck(SCENE.FIND(world, HashOf$(player) + "/arm_l"), arm, "# and a handle, then a name")
+    IntCheck(SCENE.FIND(world, "player/" + HashOf$(arm) + "/hand"), hand, "# and a handle between two names")
+
+    ' nothing there
+    IntCheck(SCENE.FIND(world, "nobody"), 0, "SCENE.FIND answers 0 when no child has the name")
+    IntCheck(SCENE.FIND(world, "player/nobody"), 0, "SCENE.FIND answers 0 when the last part names nothing")
+    IntCheck(SCENE.FIND(world, "nobody/arm_l"), 0, "SCENE.FIND answers 0 when the first part names nothing")
+    IntCheck(SCENE.FIND(world, "arm_l"), 0, "a name is the name of a child: a grandchild is not found by its name alone")
+    IntCheck(SCENE.FIND(world, "hand"), 0, "a name is the name of a child: a node three levels down is not found by its name alone")
+    IntCheck(SCENE.FIND(finger, "anything"), 0, "SCENE.FIND answers 0 below a node without children")
+    IntCheck(SCENE.FIND(player, "player"), 0, "SCENE.FIND looks below the node: a node is not found by its own name")
+    IntCheck(SCENE.FIND(player, "eye"), 0, "a sibling is not below the node: 0")
+    IntCheck(SCENE.FIND(world, "player/arm_l/hand/finger/more"), 0, "a path longer than the tree answers 0")
+
+    ' a # handle that is not a child
+    IntCheck(SCENE.FIND(world, HashOf$(arm)), 0, "# and the handle of a grandchild is not a child: 0")
+    IntCheck(SCENE.FIND(world, HashOf$(world)), 0, "# and the node's own handle is not a child: 0")
+    IntCheck(SCENE.FIND(arm, HashOf$(player)), 0, "# and the handle of the parent is not a child: 0")
+    IntCheck(SCENE.FIND(player, HashOf$(eye)), 0, "# and the handle of a child of another node is not a child: 0")
+    DIM stranger AS INTEGER = SCENE.CREATE("group")
+    IntCheck(SCENE.FIND(world, HashOf$(stranger)), 0, "# and the handle of a node of another tree is not a child: 0")
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    IntCheck(SCENE.FIND(world, HashOf$(shape)), 0, "# and the handle of a geometry is not a child: 0")
+    IntCheck(SCENE.FIND(world, "#999999"), 0, "# and a handle that does not exist is not a child: 0")
+    IntCheck(SCENE.FIND(world, "#0"), 0, "# and the handle 0 is not a child: 0")
+    IntCheck(SCENE.FIND(world, "player/" + HashOf$(hand)), 0, "a name, then # and a handle two levels further down: 0")
+    DIM gone AS INTEGER = SCENE.CREATE("group")
+    SCENE.ADD(world, gone)
+    IntCheck(SCENE.FIND(world, HashOf$(gone)), gone, "# and the handle of the child added last is found")
+    SCENE.REMOVE(world, gone)
+    IntCheck(SCENE.FIND(world, HashOf$(gone)), 0, "# and the handle of a child that was removed: 0")
+
+    ' the path in several forms
+    DIM asVar$ AS STRING = "player/arm_l"
+    IntCheck(SCENE.FIND(world, asVar$), arm, "the path from a variable")
+    DIM firstPart$ AS STRING = "player"
+    IntCheck(SCENE.FIND(world, firstPart$ + "/" + "arm_l"), arm, "the path from an expression")
+    IntCheck(SCENE.FIND(world, ArmPath$()), arm, "the path from the answer of a function")
+    IntCheck(SCENE.FIND(world, SCENE.GET(hand, "path")), hand, "the path straight from SCENE.GET")
+    DIM cells AS ARRAY = ["player", "player/arm_l", "player/arm_l/hand"]
+    IntCheck(SCENE.FIND(world, cells[0]), player, "the path from the first cell of an array")
+    IntCheck(SCENE.FIND(world, cells[2]), hand, "the path from the last cell of an array")
+    DIM fields AS MAP = {"where": "player/arm_l", "top": world}
+    IntCheck(SCENE.FIND(world, fields{"where"}), arm, "the path from a field of a map")
+    IntCheck(SCENE.FIND(fields{"top"}, fields{"where"}), arm, "node and path from the fields of a map")
+    IntCheck(SCENE.FIND(t[0], "player"), player, "the node from a cell of an array")
+    IntCheck(SCENE.FIND(SameHandle(world), "player"), player, "the node from the answer of a function")
+    IntCheck(SCENE.FIND(SCENE.FIND(world, "player"), "arm_l"), arm, "the node from the answer of SCENE.FIND")
+    IntCheck(SCENE.FIND(world + 0, "player"), player, "the node from an expression")
+    IntCheck(FindInside(world), hand, "SCENE.FIND from inside a FUNC")
+    DIM asDouble AS DOUBLE = world
+    IntCheck(SCENE.FIND(asDouble, "player"), player, "the node from a DOUBLE that holds a whole number")
+
+    ' the round trip
+    DIM everyNode AS ARRAY = [world, player, arm, hand, finger, spare, eye, flat]
+    DIM levelNames AS ARRAY = ["the top node", "a named group on level 1", "a named mesh on level 2", "a named group on level 3", "an unnamed mesh on level 4", "an unnamed group on level 2", "a named camera on level 1", "an unnamed camera on level 1"]
+    DIM one AS INTEGER
+    DIM levelName$ AS STRING
+    FOR i = 0 TO LEN(everyNode) - 1
+        one = CINT(everyNode[i])
+        levelName$ = levelNames[i]
+        IntCheck(SCENE.FIND(world, PathOf$(one)), one, "SCENE.FIND(top, SCENE.GET(n, path)) is n for " + levelName$)
+    NEXT i
+
+    ' two children with the same name
+    DIM twinA AS INTEGER = SCENE.CREATE("group", {"name": "twin"})
+    DIM twinB AS INTEGER = SCENE.CREATE("group", {"name": "twin"})
+    DIM leaf AS INTEGER = SCENE.CREATE("group", {"name": "leaf"})
+    SCENE.ADD(world, twinA)
+    SCENE.ADD(world, twinB)
+    SCENE.ADD(twinB, leaf)
+    IntCheck(SCENE.FIND(world, "twin"), twinA, "of two children with the same name the one added first is found")
+    TextCheck(PathOf$(twinB), "twin", "the second of two children with the same name has the same path")
+    IntCheck(SCENE.FIND(world, PathOf$(twinB)), twinA, "the round trip of the child added later answers the one added earlier with the same name")
+    IntCheck(SCENE.FIND(world, PathOf$(twinA)), twinA, "the round trip of the child added first answers it")
+    TextCheck(PathOf$(leaf), "twin/leaf", "the path below the second of two equal names reads twin/leaf")
+    IntCheck(SCENE.FIND(world, "twin/leaf"), 0, "the one added first is found, and it has no such child: twin/leaf answers 0")
+    IntCheck(SCENE.FIND(world, HashOf$(twinB)), twinB, "# and its handle names the child added later")
+    IntCheck(SCENE.FIND(world, HashOf$(twinB) + "/leaf"), leaf, "# and the handle of the later child, then a name, reaches below it")
+    IntCheck(SCENE.FIND(twinB, "leaf"), leaf, "from the later child itself its child is found by name")
+    SCENE.REMOVE(world, twinA)
+    IntCheck(SCENE.FIND(world, "twin"), twinB, "with the first one removed the remaining child of that name is found")
+    IntCheck(SCENE.FIND(world, PathOf$(leaf)), leaf, "with the first one removed the round trip below the remaining one holds")
+    SCENE.ADD(world, twinA)
+    IntCheck(SCENE.FIND(world, "twin"), twinB, "added again the former first one is the later one: the other is found")
+
+    ' after renaming and reparenting
+    SCENE.SET(arm, "name", "limb")
+    IntCheck(SCENE.FIND(world, "player/limb"), arm, "a renamed node is found under its new name")
+    IntCheck(SCENE.FIND(world, "player/arm_l"), 0, "a renamed node is not found under its old name")
+    SCENE.ADD(world, arm)
+    IntCheck(SCENE.FIND(world, "limb/hand"), hand, "a moved node is found where it now is")
+    IntCheck(SCENE.FIND(world, "player/limb"), 0, "a moved node is not found where it was")
+    IntCheck(SCENE.FIND(world, PathOf$(finger)), finger, "the round trip holds after renaming and reparenting")
+
+    ' not a node, not a handle
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    Raises(FindError$(shape, ""), "SCENE.FIND", "SCENE.FIND on a geometry raises")
+    Raises(FindError$(shape, "player"), "SCENE.FIND", "SCENE.FIND on a geometry with a path raises")
+    Raises(FindError$(paint, ""), "SCENE.FIND", "SCENE.FIND on a material raises")
+    Raises(FindError$(0, ""), "SCENE.FIND", "SCENE.FIND on the handle 0 raises")
+    Raises(FindError$(-1, "player"), "SCENE.FIND", "SCENE.FIND on a negative handle raises")
+    Raises(FindError$(999999, "player"), "SCENE.FIND", "SCENE.FIND on a handle that does not exist raises")
+    Raises(FindError$("world", "player"), "SCENE.FIND", "SCENE.FIND with a string in place of the node raises")
+    DIM freed AS INTEGER = SCENE.CREATE("group")
+    SCENE.FREE(freed)
+    Raises(FindError$(freed, ""), "SCENE.FIND", "SCENE.FIND on a freed node raises")
+    NoError(FindError$(world, "nobody"), "a path that names nothing is no error")
+ENDSUB
+
+' ---- SCENE.DUMP against SCENE.GET, level by level ----
+
+SUB CheckLevel(m AS MAP, h AS INTEGER, tag$)
+    DIM hGot AS INTEGER = m{"handle"}
+    IntCheck(hGot, h, tag$ + ": handle in the dump is the node's handle")
+    DIM kindGot$ AS STRING = m{"kind"}
+    TextCheck(kindGot$, GetText$(h, "kind"), tag$ + ": kind in the dump is the node's kind")
+    DIM nameGot$ AS STRING = m{"name"}
+    TextCheck(nameGot$, GetText$(h, "name"), tag$ + ": name in the dump is the name SCENE.GET answers")
+    DIM pathGot$ AS STRING = m{"path"}
+    TextCheck(pathGot$, PathOf$(h), tag$ + ": path in the dump is the path SCENE.GET answers")
+    DIM visGot AS BOOLEAN = m{"visible"}
+    DIM visWant AS BOOLEAN = SCENE.GET(h, "visible")
+    Check(visGot = visWant, tag$ + ": visible in the dump is the value SCENE.GET answers")
+    DIM placeGot AS ARRAY = m{"position"}
+    NumsCheck(placeGot, GetArr(h, "position"), tag$ + ": position in the dump is the one SCENE.GET answers")
+    DIM turnGot AS ARRAY = m{"rotation"}
+    NumsCheck(turnGot, GetArr(h, "rotation"), tag$ + ": rotation in the dump is the one SCENE.GET answers")
+    DIM sizeGot AS ARRAY = m{"scale"}
+    NumsCheck(sizeGot, GetArr(h, "scale"), tag$ + ": scale in the dump is the one SCENE.GET answers")
+    DIM wp AS ARRAY = m{"worldposition"}
+    DIM wm AS ARRAY = GetArr(h, "worldmatrix")
+    NumsCheck(wp, [CDBL(wm[12]), CDBL(wm[13]), CDBL(wm[14])], tag$ + ": worldposition is the place of the origin in worldmatrix")
+    DIM kids AS ARRAY = m{"children"}
+    DIM kidHandles AS ARRAY = GetArr(h, "children")
+    IntCheck(LEN(kids), LEN(kidHandles), tag$ + ": children holds one map per child")
+    DIM i AS INTEGER
+    DIM kid AS MAP = {}
+    IF LEN(kids) = LEN(kidHandles) THEN
+        FOR i = 0 TO LEN(kids) - 1
+            kid = kids[i]
+            CheckLevel(kid, CINT(kidHandles[i]), tag$ + "." + STR$(i))
+        NEXT i
+    ENDIF
+ENDSUB
+
+' The map that came back from JSON against the scene.
+SUB CheckParsed(m AS MAP, h AS INTEGER, tag$)
+    DIM nameGot$ AS STRING = m{"name"}
+    TextCheck(nameGot$, GetText$(h, "name"), tag$ + ": name survives JSON.STRINGIFY$ and JSON.PARSE")
+    DIM pathGot$ AS STRING = m{"path"}
+    TextCheck(pathGot$, PathOf$(h), tag$ + ": path survives JSON.STRINGIFY$ and JSON.PARSE")
+    DIM hGot AS INTEGER = m{"handle"}
+    IntCheck(hGot, h, tag$ + ": handle survives JSON.STRINGIFY$ and JSON.PARSE")
+    DIM wp AS ARRAY = m{"worldposition"}
+    DIM wm AS ARRAY = GetArr(h, "worldmatrix")
+    NumsCheck(wp, [CDBL(wm[12]), CDBL(wm[13]), CDBL(wm[14])], tag$ + ": worldposition survives JSON.STRINGIFY$ and JSON.PARSE")
+    DIM kids AS ARRAY = m{"children"}
+    DIM kidHandles AS ARRAY = GetArr(h, "children")
+    IntCheck(LEN(kids), LEN(kidHandles), tag$ + ": the children survive JSON.STRINGIFY$ and JSON.PARSE")
+    DIM i AS INTEGER
+    DIM kid AS MAP = {}
+    IF LEN(kids) = LEN(kidHandles) THEN
+        FOR i = 0 TO LEN(kids) - 1
+            kid = kids[i]
+            CheckParsed(kid, CINT(kidHandles[i]), tag$ + "." + STR$(i))
+        NEXT i
+    ENDIF
+ENDSUB
+
+SUB DumpTree()
+    DIM t AS ARRAY = BuildTree()
+    DIM world AS INTEGER = t[0]
+    DIM player AS INTEGER = t[1]
+    DIM arm AS INTEGER = t[2]
+    DIM hand AS INTEGER = t[3]
+    DIM finger AS INTEGER = t[4]
+    DIM spare AS INTEGER = t[5]
+    DIM eye AS INTEGER = t[6]
+    DIM flat AS INTEGER = t[7]
+    DIM tree AS MAP = SCENE.DUMP(world)
+    DIM i AS INTEGER
+    DIM keyName$ AS STRING
+
+    DIM wantKeys AS ARRAY = ["handle", "kind", "name", "path", "visible", "position", "rotation", "scale", "worldposition", "bounds", "children"]
+    DIM leafMap AS MAP = tree{"children"}[0]{"children"}[0]{"children"}[0]{"children"}[0]
+    DIM midMap AS MAP = tree{"children"}[0]
+    FOR i = 0 TO LEN(wantKeys) - 1
+        keyName$ = wantKeys[i]
+        Check(MAP.EXISTS(tree, keyName$), "the dump of the top node has the key " + keyName$)
+        Check(MAP.EXISTS(midMap, keyName$), "the dump of a node on level 1 has the key " + keyName$)
+        Check(MAP.EXISTS(leafMap, keyName$), "the dump of a node on level 4 has the key " + keyName$)
+    NEXT i
+
+    ' every level against SCENE.GET and worldmatrix
+    CheckLevel(tree, world, "dump level 0")
+
+    ' names, paths and places written out by hand
+    DIM s$ AS STRING = tree{"name"}
+    TextCheck(s$, "world", "the dump names the top node world")
+    s$ = tree{"path"}
+    TextCheck(s$, "", "the path of the top node in the dump is empty")
+    s$ = tree{"kind"}
+    TextCheck(s$, "scene", "the kind of the top node in the dump is scene")
+    DIM hGot AS INTEGER = tree{"handle"}
+    IntCheck(hGot, world, "the handle of the top node in the dump is the one SCENE.CREATE answered")
+    s$ = tree{"children"}[0]{"name"}
+    TextCheck(s$, "player", "children[0] of the top node is player, the child added first")
+    s$ = tree{"children"}[1]{"name"}
+    TextCheck(s$, "eye", "children[1] of the top node is eye, the child added second")
+    hGot = tree{"children"}[2]{"handle"}
+    IntCheck(hGot, flat, "children[2] of the top node is the camera added last")
+    s$ = tree{"children"}[2]{"name"}
+    TextCheck(s$, "", "a node without a name has an empty name in the dump")
+    s$ = tree{"children"}[2]{"path"}
+    TextCheck(s$, HashOf$(flat), "a node without a name has # and its handle as path in the dump")
+    s$ = tree{"children"}[0]{"children"}[0]{"path"}
+    TextCheck(s$, "player/arm_l", "the path on level 2 of the dump is player/arm_l")
+    s$ = tree{"children"}[0]{"children"}[0]{"children"}[0]{"path"}
+    TextCheck(s$, "player/arm_l/hand", "the path on level 3 of the dump is player/arm_l/hand")
+    s$ = tree{"children"}[0]{"children"}[0]{"children"}[0]{"children"}[0]{"path"}
+    TextCheck(s$, "player/arm_l/hand/" + HashOf$(finger), "the path on level 4 of the dump ends with # and the handle")
+    hGot = tree{"children"}[0]{"children"}[1]{"handle"}
+    IntCheck(hGot, spare, "children[1] of player is the group added after the arm")
+    s$ = tree{"children"}[0]{"children"}[0]{"kind"}
+    TextCheck(s$, "mesh", "the kind on level 2 of the dump is mesh")
+    s$ = tree{"children"}[1]{"kind"}
+    TextCheck(s$, "perspective", "the kind of the named camera in the dump is perspective")
+    s$ = tree{"children"}[2]{"kind"}
+    TextCheck(s$, "orthographic", "the kind of the unnamed camera in the dump is orthographic")
+
+    DIM wp AS ARRAY = tree{"worldposition"}
+    NumsCheck(wp, [0, 0, 0], "worldposition of the top node is the origin")
+    wp = tree{"children"}[0]{"worldposition"}
+    NumsCheck(wp, [1, 0, 0], "worldposition of player at [1, 0, 0] is [1, 0, 0]")
+    wp = tree{"children"}[0]{"children"}[0]{"worldposition"}
+    NumsCheck(wp, [-3, 0, 0], "below a parent at x 1, turned 90 degrees about z and scaled by 2, a node at [0, 2, 0] stands at [-3, 0, 0]")
+    wp = tree{"children"}[0]{"children"}[0]{"children"}[0]{"worldposition"}
+    NumsCheck(wp, [-3, 0, 6], "one level further down a node at [0, 0, 3] stands at [-3, 0, 6]")
+    wp = tree{"children"}[0]{"children"}[0]{"children"}[0]{"children"}[0]{"worldposition"}
+    NumsCheck(wp, [-3, 1, 6], "on level 4 a node at [0.5, 0, 0] stands at [-3, 1, 6]")
+    wp = tree{"children"}[1]{"worldposition"}
+    NumsCheck(wp, [0, 0, 4], "worldposition of the camera at [0, 0, 4] is [0, 0, 4]")
+    DIM oneNumber AS DOUBLE = tree{"children"}[0]{"children"}[0]{"children"}[0]{"worldposition"}[2]
+    Check(Near(oneNumber, 6), "one number read through four levels of the dump: z of the hand is 6")
+    DIM spot AS ARRAY =tree{"children"}[0]{"position"}
+    NumsCheck(spot,[1, 0, 0], "position of player in the dump is [1, 0, 0]")
+    spot =tree{"children"}[0]{"rotation"}
+    NumsCheck(spot,[0, 0, 90], "rotation of player in the dump is [0, 0, 90]")
+    spot =tree{"children"}[0]{"scale"}
+    NumsCheck(spot,[2, 2, 2], "scale of player in the dump is [2, 2, 2]")
+    spot =tree{"children"}[0]{"children"}[0]{"position"}
+    NumsCheck(spot,[0, 2, 0], "position in the dump is relative to the parent: the arm is at [0, 2, 0]")
+    spot =tree{"children"}[0]{"children"}[0]{"scale"}
+    NumsCheck(spot,[1, 1, 1], "the default scale in the dump is [1, 1, 1]")
+    spot =tree{"children"}[1]{"rotation"}
+    NumsCheck(spot,[0, 0, 0], "the default rotation in the dump is [0, 0, 0]")
+    DIM vis AS BOOLEAN = tree{"children"}[0]{"visible"}
+    Check(vis, "visible in the dump is TRUE by default")
+
+    ' children
+    DIM kids AS ARRAY = tree{"children"}
+    IntCheck(LEN(kids), 3, "children of the top node holds its three children")
+    kids = tree{"children"}[0]{"children"}
+    IntCheck(LEN(kids), 2, "children of player holds its two children")
+    kids = tree{"children"}[0]{"children"}[0]{"children"}[0]{"children"}[0]{"children"}
+    IntCheck(LEN(kids), 0, "children of a node without children is an empty array")
+    kids = tree{"children"}[1]{"children"}
+    IntCheck(LEN(kids), 0, "children of a camera without children is an empty array")
+
+    ' bounds of the tree: the arm is the unit box around [-3, 0, 0] scaled by 2, the finger the one around [-3, 1, 6]
+    DIM bounds AS ARRAY = tree{"bounds"}
+    NumsCheck(bounds, [-4, -1, -1, -2, 2, 7], "bounds of the top node is the box around both meshes below it, in world coordinates")
+    bounds = tree{"children"}[0]{"bounds"}
+    NumsCheck(bounds, [-4, -1, -1, -2, 2, 7], "bounds of player is the box around both meshes below it")
+    bounds = tree{"children"}[0]{"children"}[0]{"bounds"}
+    NumsCheck(bounds, [-4, -1, -1, -2, 2, 7], "bounds of a mesh covers itself and the mesh below it")
+    bounds = tree{"children"}[0]{"children"}[0]{"children"}[0]{"bounds"}
+    NumsCheck(bounds, [-4, 0, 5, -2, 2, 7], "bounds of the hand is the box around the one mesh below it")
+    bounds = tree{"children"}[0]{"children"}[0]{"children"}[0]{"children"}[0]{"bounds"}
+    NumsCheck(bounds, [-4, 0, 5, -2, 2, 7], "bounds of a mesh without children is its own box in the world")
+    bounds = tree{"children"}[0]{"children"}[1]{"bounds"}
+    IntCheck(LEN(bounds), 0, "bounds of a group without a mesh is an empty array")
+    bounds = tree{"children"}[1]{"bounds"}
+    IntCheck(LEN(bounds), 0, "bounds of a camera is an empty array")
+
+    ' a node in the middle
+    DIM part AS MAP = SCENE.DUMP(arm)
+    s$ = part{"path"}
+    TextCheck(s$, "player/arm_l", "the path of a dumped node in the middle starts at the top of the tree, not at the node")
+    s$ = part{"children"}[0]{"path"}
+    TextCheck(s$, "player/arm_l/hand", "the paths below a dumped node in the middle start at the top of the tree")
+    s$ = part{"children"}[0]{"children"}[0]{"path"}
+    TextCheck(s$, PathOf$(finger), "two levels below a dumped node in the middle the path is the one SCENE.GET answers")
+    s$ = part{"name"}
+    TextCheck(s$, "arm_l", "the dump of a node in the middle starts with that node")
+    wp = part{"worldposition"}
+    NumsCheck(wp, [-3, 0, 0], "worldposition of a dumped node in the middle is its place in the world")
+    CheckLevel(part, arm, "dump of the arm")
+    DIM leafOnly AS MAP = SCENE.DUMP(finger)
+    hGot = CINT(leafOnly{"handle"})
+    IntCheck(hGot, finger, "the dump of a node without children is that node")
+    kids = leafOnly{"children"}
+    IntCheck(LEN(kids), 0, "the dump of a node without children has an empty children array")
+    CheckLevel(SCENE.DUMP(eye), eye, "dump of the camera")
+
+    ' several forms
+    s$ = SCENE.DUMP(world){"children"}[0]{"name"}
+    TextCheck(s$, "player", "the answer of SCENE.DUMP indexed at the call")
+    TextCheck(DumpNameInside$(world), "world", "SCENE.DUMP from inside a FUNC")
+    TextCheck(DumpNameInside$(t[1]), "player", "SCENE.DUMP of a handle from a cell of an array")
+    TextCheck(DumpNameInside$(SCENE.FIND(world, "player/arm_l")), "arm_l", "SCENE.DUMP of the answer of SCENE.FIND")
+    DIM fields AS MAP = {"h": hand}
+    DIM viaField AS MAP = SCENE.DUMP(fields{"h"})
+    s$ = viaField{"name"}
+    TextCheck(s$, "hand", "SCENE.DUMP of a handle from a field of a map")
+
+    ' JSON
+    DIM js$ AS STRING = JSON.STRINGIFY$(tree)
+    Check(LEN(js$) > 0 ANDALSO LEFT$(js$, 1) = "{", "JSON.STRINGIFY$ turns the dump into a JSON object")
+    Check(INSTR(js$, "player/arm_l/hand") >= 0, "the JSON text holds the path of the third level")
+    DIM parsed AS MAP = JSON.PARSE(js$)
+    CheckParsed(parsed, world, "parsed level 0")
+    DIM emptyBack AS ARRAY = parsed{"children"}[1]{"bounds"}
+    IntCheck(LEN(emptyBack), 0, "empty bounds are an empty array after JSON.STRINGIFY$ and JSON.PARSE")
+    DIM boundsBack AS ARRAY = parsed{"bounds"}
+    NumsCheck(boundsBack, [-4, -1, -1, -2, 2, 7], "bounds survive JSON.STRINGIFY$ and JSON.PARSE")
+    Check(JSON.STRINGIFY$(SCENE.DUMP(world)) = js$, "the same tree dumped twice gives the same JSON text")
+
+    ' the dump is a copy
+    tree{"name"} = "changed"
+    DIM moved AS ARRAY = tree{"position"}
+    moved[0] = 99
+    tree{"position"} = moved
+    tree{"children"} = []
+    tree{"visible"} = FALSE
+    TextCheck(GetText$(world, "name"), "world", "changing name in the dump does not change the node")
+    NumsCheck(GetArr(world, "position"), [0, 0, 0], "changing position in the dump does not change the node")
+    IntCheck(LEN(GetArr(world, "children")), 3, "emptying children in the dump does not change the node")
+    DIM stillVisible AS BOOLEAN = SCENE.GET(world, "visible")
+    Check(stillVisible, "changing visible in the dump does not change the node")
+    Check(JSON.STRINGIFY$(SCENE.DUMP(world)) = js$, "a second dump is not changed by writes to the first")
+
+    ' the dump follows the scene
+    SCENE.SET(hand, "position", [0, 0, 5])
+    DIM again AS MAP = SCENE.DUMP(world)
+    wp = again{"children"}[0]{"children"}[0]{"children"}[0]{"worldposition"}
+    NumsCheck(wp, [-3, 0, 10], "a dump taken after a move shows the new place: the hand at [0, 0, 5] stands at [-3, 0, 10]")
+    wp = tree{"worldposition"}
+    NumsCheck(wp, [0, 0, 0], "a dump taken earlier keeps what it held")
+    SCENE.SET(player, "visible", FALSE)
+    again = SCENE.DUMP(world)
+    vis = again{"children"}[0]{"visible"}
+    Check(NOT vis, "visible FALSE shows in the dump")
+    vis = again{"children"}[0]{"children"}[0]{"visible"}
+    Check(vis, "the nodes below a hidden node keep their own visible in the dump")
+
+    ' not a node
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    Raises(DumpError$(shape), "SCENE.DUMP", "SCENE.DUMP of a geometry raises")
+    Raises(DumpError$(paint), "SCENE.DUMP", "SCENE.DUMP of a material raises")
+    Raises(DumpError$(0), "SCENE.DUMP", "SCENE.DUMP of the handle 0 raises")
+    Raises(DumpError$(-3), "SCENE.DUMP", "SCENE.DUMP of a negative handle raises")
+    Raises(DumpError$(999999), "SCENE.DUMP", "SCENE.DUMP of a handle that does not exist raises")
+    Raises(DumpError$("world"), "SCENE.DUMP", "SCENE.DUMP of a string raises")
+    DIM freed AS INTEGER = SCENE.CREATE("group")
+    SCENE.FREE(freed)
+    Raises(DumpError$(freed), "SCENE.DUMP", "SCENE.DUMP of a freed node raises")
+ENDSUB
+
+' ---- the example of the reference ----
+
+SUB DumpExample()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"name": "world"})
+    DIM player AS INTEGER = SCENE.CREATE("group", {"name": "player", "position": [1, 0, 0]})
+    DIM arm AS INTEGER = SCENE.CREATE("mesh", {"name": "arm_l", "position": [0, 2, 0], "geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("basic")})
+    SCENE.ADD(world, player)
+    SCENE.ADD(player, arm)
+    TextCheck(GetText$(arm, "path"), "player/arm_l", "the example: the path of arm is player/arm_l")
+    IntCheck(SCENE.FIND(world, "player/arm_l"), arm, "the example: SCENE.FIND answers the handle of arm")
+    DIM tree AS MAP = SCENE.DUMP(world)
+    DIM y AS DOUBLE = tree{"children"}[0]{"children"}[0]{"worldposition"}[1]
+    Check(Near(y, 2), "the example: worldposition[1] two levels down is 2")
+    DIM wp AS ARRAY = tree{"children"}[0]{"children"}[0]{"worldposition"}
+    NumsCheck(wp, [1, 2, 0], "the example: the arm stands at [1, 2, 0] in the world")
+    DIM bounds AS ARRAY = tree{"bounds"}
+    NumsCheck(bounds, [0.5, 1.5, -0.5, 1.5, 2.5, 0.5], "the example: bounds is the unit box around [1, 2, 0]")
+ENDSUB
+
+' ---- "bounds" ----
+
+SUB DumpBounds()
+    DIM d AS MAP = {}
+    DIM bounds AS ARRAY = []
+
+    ' a scaled parent: the box 1 x 2 x 3 at local [1, 0, 0] below scale [2, 3, 4] at [10, 0, 0]
+    DIM stretch AS INTEGER = SCENE.CREATE("group", {"position": [10, 0, 0], "scale": [2, 3, 4]})
+    DIM slab AS INTEGER = ColourBox(stretch, 1, 2, 3, [1, 0, 0], boxTint)
+    d = SCENE.DUMP(stretch)
+    bounds = d{"bounds"}
+    NumsCheck(bounds, [11, -3, -6, 13, 3, 6], "bounds below a scaled parent: [11, -3, -6, 13, 3, 6]")
+    bounds = d{"children"}[0]{"bounds"}
+    NumsCheck(bounds, [11, -3, -6, 13, 3, 6], "bounds of the mesh itself below a scaled parent are in world coordinates")
+
+    ' a turned parent: the box 2 x 1 x 1 at local [1, 0, 0] below a turn of 90 degrees about z
+    DIM turned AS INTEGER = SCENE.CREATE("group", {"rotation": [0, 0, 90]})
+    DIM plank AS INTEGER = ColourBox(turned, 2, 1, 1, [1, 0, 0], boxTint)
+    d = SCENE.DUMP(turned)
+    bounds = d{"bounds"}
+    NumsCheck(bounds, [-0.5, 0, -0.5, 0.5, 2, 0.5], "bounds below a parent turned 90 degrees about z: [-0.5, 0, -0.5, 0.5, 2, 0.5]")
+
+    ' a mesh turned itself: the box 4 x 1 x 2 at [0, 5, 0], turned 90 degrees about y
+    DIM spun AS INTEGER = ColourBox(0, 4, 1, 2, [0, 5, 0], boxTint)
+    SCENE.SET(spun, "rotation", [0, 90, 0])
+    d = SCENE.DUMP(spun)
+    bounds = d{"bounds"}
+    NumsCheck(bounds, [-1, 4.5, -2, 1, 5.5, 2], "bounds of a mesh turned 90 degrees about y: [-1, 4.5, -2, 1, 5.5, 2]")
+
+    ' two unit boxes at local x 0 and 2 below a turn of 45 degrees about z
+    DIM slant AS INTEGER = SCENE.CREATE("group", {"rotation": [0, 0, 45]})
+    DIM nearOne AS INTEGER = ColourBox(slant, 1, 1, 1, [0, 0, 0], boxTint)
+    DIM farOne AS INTEGER = ColourBox(slant, 1, 1, 1, [2, 0, 0], boxTint)
+    DIM half AS DOUBLE = SQR(2) / 2
+    DIM farEdge AS DOUBLE = SQR(2) + half
+    d = SCENE.DUMP(slant)
+    bounds = d{"bounds"}
+    NumsCheck(bounds, [0 - half, 0 - half, -0.5, farEdge, farEdge, 0.5], "bounds below a parent turned 45 degrees is the box around the turned meshes in the world")
+    bounds = d{"children"}[0]{"bounds"}
+    NumsCheck(bounds, [0 - half, 0 - half, -0.5, half, half, 0.5], "bounds of a unit box turned 45 degrees about z reach 0.7071 in x and y")
+    bounds = d{"children"}[1]{"bounds"}
+    NumsCheck(bounds, [half, half, -0.5, farEdge, farEdge, 0.5], "bounds of the second box below the turned parent are its own box")
+
+    ' two meshes, one of them hidden
+    DIM pair AS INTEGER = SCENE.CREATE("group")
+    DIM seen AS INTEGER = ColourBox(pair, 1, 1, 1, [0, 0, 0], boxTint)
+    DIM unseen AS INTEGER = ColourBox(pair, 1, 1, 1, [10, 0, 0], boxTint)
+    d = SCENE.DUMP(pair)
+    bounds = d{"bounds"}
+    NumsCheck(bounds, [-0.5, -0.5, -0.5, 10.5, 0.5, 0.5], "bounds is the box around two visible meshes")
+    SCENE.SET(unseen, "visible", FALSE)
+    d = SCENE.DUMP(pair)
+    bounds = d{"bounds"}
+    NumsCheck(bounds, [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5], "bounds leaves a hidden mesh out")
+    bounds = d{"children"}[1]{"bounds"}
+    IntCheck(LEN(bounds), 0, "bounds of a hidden mesh is an empty array")
+    d = SCENE.DUMP(unseen)
+    bounds = d{"bounds"}
+    IntCheck(LEN(bounds), 0, "bounds of a dumped hidden mesh is an empty array")
+    SCENE.SET(seen, "visible", FALSE)
+    d = SCENE.DUMP(pair)
+    bounds = d{"bounds"}
+    IntCheck(LEN(bounds), 0, "bounds of a group whose meshes are all hidden is an empty array")
+    SCENE.SET(seen, "visible", TRUE)
+    SCENE.SET(unseen, "visible", TRUE)
+    SCENE.SET(pair, "visible", FALSE)
+    d = SCENE.DUMP(pair)
+    bounds = d{"bounds"}
+    IntCheck(LEN(bounds), 0, "FALSE hides the node and everything below it: bounds of a hidden group is an empty array")
+    SCENE.SET(pair, "visible", TRUE)
+    d = SCENE.DUMP(pair)
+    bounds = d{"bounds"}
+    NumsCheck(bounds, [-0.5, -0.5, -0.5, 10.5, 0.5, 0.5], "made visible again both meshes are inside bounds")
+
+    ' no mesh at all
+    d = SCENE.DUMP(SCENE.CREATE("scene"))
+    bounds = d{"bounds"}
+    IntCheck(LEN(bounds), 0, "bounds of an empty scene is an empty array")
+    d = SCENE.DUMP(SCENE.CREATE("group"))
+    bounds = d{"bounds"}
+    IntCheck(LEN(bounds), 0, "bounds of an empty group is an empty array")
+    DIM camOnly AS INTEGER = SCENE.CREATE("scene")
+    SCENE.ADD(camOnly, SCENE.CREATE("perspective", {"position": [3, 3, 3]}))
+    d = SCENE.DUMP(camOnly)
+    bounds = d{"bounds"}
+    IntCheck(LEN(bounds), 0, "bounds of a scene that holds only a camera is an empty array")
+
+    ' a moved mesh
+    SCENE.SET(seen, "position", [0, 0, -4])
+    d = SCENE.DUMP(seen)
+    bounds = d{"bounds"}
+    NumsCheck(bounds, [-0.5, -0.5, -4.5, 0.5, 0.5, -3.5], "bounds follow the mesh when it moves")
+ENDSUB
+
+' ---- the properties of each kind in the dump ----
+
+SUB DumpKinds()
+    DIM d AS MAP = {}
+    DIM num AS DOUBLE = 0
+    DIM s$ AS STRING = ""
+    DIM arr AS ARRAY = []
+    DIM hGot AS INTEGER = 0
+
+    ' scene
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    d = SCENE.DUMP(world)
+    Check(MAP.EXISTS(d, "background") ANDALSO MAP.EXISTS(d, "view"), "the dump of a scene has background and view")
+    arr = d{"background"}
+    NumsCheck(arr, [0, 0, 0], "the default background in the dump is [0, 0, 0]")
+    s$ = d{"view"}
+    TextCheck(s$, "", "the default view in the dump is empty")
+    SCENE.SET(world, "background", [15, 20, 35])
+    SCENE.SET(world, "view", "uv")
+    d = SCENE.DUMP(world)
+    arr = d{"background"}
+    NumsCheck(arr, [15, 20, 35], "a written background shows in the dump")
+    s$ = d{"view"}
+    TextCheck(s$, "uv", "a written view shows in the dump")
+
+    ' perspective
+    DIM eye AS INTEGER = SCENE.CREATE("perspective")
+    d = SCENE.DUMP(eye)
+    Check(MAP.EXISTS(d, "fov") ANDALSO MAP.EXISTS(d, "aspect") ANDALSO MAP.EXISTS(d, "near") ANDALSO MAP.EXISTS(d, "far"), "the dump of a perspective camera has fov, aspect, near and far")
+    Check(NOT MAP.EXISTS(d, "projection"), "a perspective camera's projection is not in the dump")
+    num = d{"fov"}
+    Check(Near(num, 50), "the default fov in the dump is 50")
+    num = d{"aspect"}
+    Check(Near(num, 0), "the default aspect in the dump is 0")
+    num = d{"near"}
+    Check(Near(num, 0.1), "the default near in the dump is 0.1")
+    num = d{"far"}
+    Check(Near(num, 1000), "the default far in the dump is 1000")
+    SCENE.SET(eye, "fov", 60)
+    SCENE.SET(eye, "aspect", 1.5)
+    SCENE.SET(eye, "near", 0.5)
+    SCENE.SET(eye, "far", 200)
+    d = SCENE.DUMP(eye)
+    num = d{"fov"}
+    Check(Near(num, 60), "a written fov shows in the dump")
+    num = d{"aspect"}
+    Check(Near(num, 1.5), "a written aspect shows in the dump")
+    num = d{"near"}
+    Check(Near(num, 0.5), "a written near shows in the dump")
+    num = d{"far"}
+    Check(Near(num, 200), "a written far shows in the dump")
+    s$ = d{"kind"}
+    TextCheck(s$, "perspective", "the dump of a perspective camera names its kind")
+    Check(NOT MAP.EXISTS(d, "left"), "a perspective camera has no left in the dump")
+
+    ' orthographic
+    DIM flat AS INTEGER = SCENE.CREATE("orthographic")
+    d = SCENE.DUMP(flat)
+    Check(MAP.EXISTS(d, "left") ANDALSO MAP.EXISTS(d, "right") ANDALSO MAP.EXISTS(d, "bottom") ANDALSO MAP.EXISTS(d, "top") ANDALSO MAP.EXISTS(d, "near") ANDALSO MAP.EXISTS(d, "far"), "the dump of an orthographic camera has its six planes")
+    Check(NOT MAP.EXISTS(d, "projection"), "an orthographic camera's projection is not in the dump")
+    Check(NOT MAP.EXISTS(d, "fov"), "an orthographic camera has no fov in the dump")
+    num = d{"left"}
+    Check(Near(num, -1), "the default left in the dump is -1")
+    num = d{"right"}
+    Check(Near(num, 1), "the default right in the dump is 1")
+    num = d{"bottom"}
+    Check(Near(num, -1), "the default bottom in the dump is -1")
+    num = d{"top"}
+    Check(Near(num, 1), "the default top in the dump is 1")
+    num = d{"near"}
+    Check(Near(num, 0.1), "the default near of an orthographic camera in the dump is 0.1")
+    num = d{"far"}
+    Check(Near(num, 1000), "the default far of an orthographic camera in the dump is 1000")
+    SCENE.SET(flat, "left", -4)
+    SCENE.SET(flat, "top", 2.5)
+    d = SCENE.DUMP(flat)
+    num = d{"left"}
+    Check(Near(num, -4), "a written left shows in the dump")
+    num = d{"top"}
+    Check(Near(num, 2.5), "a written top shows in the dump")
+
+    ' mesh with a box and a basic material
+    DIM shape AS INTEGER = SCENE.CREATE("box", {"width": 2, "height": 3, "depth": 4})
+    DIM paint AS INTEGER = SCENE.CREATE("basic", {"color": [10, 20, 30]})
+    DIM body AS INTEGER = SCENE.CREATE("mesh", {"geometry": shape, "material": paint})
+    d = SCENE.DUMP(body)
+    Check(MAP.EXISTS(d, "geometry") ANDALSO MAP.EXISTS(d, "material"), "the dump of a mesh has geometry and material")
+    hGot = d{"geometry"}{"handle"}
+    IntCheck(hGot, shape, "geometry in the dump is a map with the handle of the geometry")
+    s$ = d{"geometry"}{"kind"}
+    TextCheck(s$, "box", "geometry in the dump names its kind box")
+    num = d{"geometry"}{"width"}
+    Check(Near(num, 2), "geometry in the dump holds the width of the box")
+    num = d{"geometry"}{"height"}
+    Check(Near(num, 3), "geometry in the dump holds the height of the box")
+    num = d{"geometry"}{"depth"}
+    Check(Near(num, 4), "geometry in the dump holds the depth of the box")
+    hGot = d{"material"}{"handle"}
+    IntCheck(hGot, paint, "material in the dump is a map with the handle of the material")
+    s$ = d{"material"}{"kind"}
+    TextCheck(s$, "basic", "material in the dump names its kind basic")
+    arr = d{"material"}{"color"}
+    NumsCheck(arr, [10, 20, 30], "material in the dump holds the color of a basic material")
+    DIM matMap AS MAP = d{"material"}
+    Check(MAP.EXISTS(matMap, "map"), "material in the dump of a basic material has the key map")
+    s$ = d{"material"}{"map"}
+    TextCheck(s$, "", "the default map of a basic material in the dump is empty")
+    SCENE.SET(paint, "map", "pictures/wall.png")
+    d = SCENE.DUMP(body)
+    s$ = d{"material"}{"map"}
+    TextCheck(s$, "pictures/wall.png", "a written map shows in the material of the dump")
+    SCENE.SET(paint, "map", "")
+    DIM typeOfMapValue$ AS STRING = TYPEOF(d{"geometry"})
+
+    ' default box
+    DIM plainShape AS INTEGER = SCENE.CREATE("box")
+    DIM shiny AS INTEGER = SCENE.CREATE("normal")
+    DIM otherMesh AS INTEGER = SCENE.CREATE("mesh", {"geometry": plainShape, "material": shiny})
+    d = SCENE.DUMP(otherMesh)
+    num = d{"geometry"}{"width"}
+    Check(Near(num, 1), "the default width of a box in the dump is 1")
+    s$ = d{"material"}{"kind"}
+    TextCheck(s$, "normal", "material in the dump names its kind normal")
+    hGot = d{"material"}{"handle"}
+    IntCheck(hGot, shiny, "material in the dump of a normal material holds its handle")
+    matMap = d{"material"}
+    Check(NOT MAP.EXISTS(matMap, "color"), "a normal material has no color in the dump")
+
+    ' a mesh without geometry and material
+    DIM hollow AS INTEGER = SCENE.CREATE("mesh")
+    d = SCENE.DUMP(hollow)
+    Check(MAP.EXISTS(d, "geometry") ANDALSO MAP.EXISTS(d, "material"), "the dump of a mesh without geometry and material still has both keys")
+    num = d{"geometry"}
+    Check(num = 0, "geometry in the dump is the number 0 when the mesh has none")
+    num = d{"material"}
+    Check(num = 0, "material in the dump is the number 0 when the mesh has none")
+    Check(TYPEOF(d{"geometry"}) <> typeOfMapValue$, "geometry of a mesh without one is not a map in the dump")
+    Check(TYPEOF(d{"material"}) <> typeOfMapValue$, "material of a mesh without one is not a map in the dump")
+    SCENE.SET(hollow, "geometry", plainShape)
+    d = SCENE.DUMP(hollow)
+    hGot = d{"geometry"}{"handle"}
+    IntCheck(hGot, plainShape, "a mesh with a geometry and no material: geometry is a map")
+    num = d{"material"}
+    Check(num = 0, "a mesh with a geometry and no material: material is the number 0")
+    SCENE.SET(hollow, "geometry", 0)
+    SCENE.SET(hollow, "material", shiny)
+    d = SCENE.DUMP(hollow)
+    num = d{"geometry"}
+    Check(num = 0, "writing 0 lets go of the geometry: the dump shows the number 0 again")
+    s$ = d{"material"}{"kind"}
+    TextCheck(s$, "normal", "a mesh with a material and no geometry: material is a map")
+
+    ' a mesh inside a tree
+    DIM top AS INTEGER = SCENE.CREATE("scene")
+    DIM grp AS INTEGER = SCENE.CREATE("group")
+    SCENE.ADD(top, grp)
+    SCENE.ADD(grp, body)
+    d = SCENE.DUMP(top)
+    num = d{"children"}[0]{"children"}[0]{"geometry"}{"depth"}
+    Check(Near(num, 4), "the geometry of a mesh two levels down is in the dump of the top node")
+    arr = d{"children"}[0]{"children"}[0]{"material"}{"color"}
+    NumsCheck(arr, [10, 20, 30], "the material of a mesh two levels down is in the dump of the top node")
+ENDSUB
+
+' ---- "map" without a drawing ----
+
+SUB MapProperty()
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    TextCheck(GetText$(paint, "map"), "", "the default map of a basic material is empty")
+    SCENE.SET(paint, "map", "a.png")
+    TextCheck(GetText$(paint, "map"), "a.png", "map reads back a literal path")
+    DIM asVar$ AS STRING = "dir/b.png"
+    SCENE.SET(paint, "map", asVar$)
+    TextCheck(GetText$(paint, "map"), "dir/b.png", "map reads back a path from a variable")
+    SCENE.SET(paint, "map", "dir" + "/" + "c.jpg")
+    TextCheck(GetText$(paint, "map"), "dir/c.jpg", "map reads back a path from an expression")
+    SCENE.SET(paint, "map", TexName$())
+    TextCheck(GetText$(paint, "map"), "tex.png", "map reads back a path from the answer of a function")
+    DIM cells AS ARRAY = ["one.png", "two.png", "three.png"]
+    SCENE.SET(paint, "map", cells[0])
+    TextCheck(GetText$(paint, "map"), "one.png", "map reads back a path from the first cell of an array")
+    SCENE.SET(paint, "map", cells[2])
+    TextCheck(GetText$(paint, "map"), "three.png", "map reads back a path from the last cell of an array")
+    DIM fields AS MAP = {"file": "field.png"}
+    SCENE.SET(paint, "map", fields{"file"})
+    TextCheck(GetText$(paint, "map"), "field.png", "map reads back a path from a field of a map")
+    DIM made AS INTEGER = SCENE.CREATE("basic", {"map": "made.png", "color": [1, 2, 3]})
+    TextCheck(GetText$(made, "map"), "made.png", "SCENE.CREATE takes map in its properties")
+
+    ' a non-string
+    Raises(SetError$(paint, "map", 5), "SCENE.SET", "map with a number raises")
+    Raises(SetError$(paint, "map", [1, 2, 3]), "SCENE.SET", "map with an array raises")
+    Raises(SetError$(paint, "map", TRUE), "SCENE.SET", "map with a BOOLEAN raises")
+    Raises(SetError$(paint, "map", {"file": "a.png"}), "SCENE.SET", "map with a map raises")
+    TextCheck(GetText$(paint, "map"), "field.png", "a refused map changes nothing")
+    Raises(CreateWithError$("basic", {"map": 7}), "SCENE.CREATE", "SCENE.CREATE refuses a map that is a number")
+
+    SCENE.SET(paint, "map", "")
+    TextCheck(GetText$(paint, "map"), "", "map can be written back to empty")
+
+    ' only a basic material has it
+    DIM shiny AS INTEGER = SCENE.CREATE("normal")
+    Raises(SetError$(shiny, "map", "a.png"), "SCENE.SET", "a normal material has no map: writing it raises")
+    Raises(GetError$(shiny, "map"), "SCENE.GET", "a normal material has no map: reading it raises")
+    DIM body AS INTEGER = SCENE.CREATE("mesh")
+    Raises(SetError$(body, "map", "a.png"), "SCENE.SET", "a mesh has no map: writing it raises")
+ENDSUB
+
+' ---- the object an error names ----
+
+SUB LocatedErrors()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"name": "world"})
+    DIM player AS INTEGER = SCENE.CREATE("group", {"name": "player"})
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    DIM arm AS INTEGER = SCENE.CREATE("mesh", {"name": "arm_l", "geometry": shape, "material": paint})
+    SCENE.ADD(world, player)
+    SCENE.ADD(player, arm)
+    DIM armShown$ AS STRING = Located$("mesh", arm, "player/arm_l")
+
+    ' a node with a path
+    DIM msg$ AS STRING = SetError$(arm, "position", [1, 2])
+    Raises(msg$, "SCENE.SET", "a position of two numbers on a node with a path raises")
+    TailCheck(msg$, armShown$, "an error of SCENE.SET on a node with a path ends with (mesh handle path in quotes)")
+    TailCheck(GetError$(arm, "nosuch"), armShown$, "an error of SCENE.GET on a node with a path ends with (mesh handle path in quotes)")
+    TailCheck(SetError$(arm, "nosuch", 1), armShown$, "an unknown property written on a node with a path names the node")
+    TailCheck(SetError$(arm, "path", "x"), armShown$, "a write to the read-only path names the node")
+    TailCheck(SetError$(arm, "kind", "group"), armShown$, "a write to the read-only kind names the node")
+    TailCheck(GetError$(arm, "lookat"), armShown$, "a read of the write-only lookat names the node")
+    TailCheck(SetError$(arm, "name", "a/b"), armShown$, "a refused name names the node by the path it has")
+    TailCheck(SetError$(arm, "geometry", paint), armShown$, "a geometry that is not a geometry names the mesh")
+    TailCheck(SetError$(player, "scale", [1, 2]), Located$("group", player, "player"), "an error on a named child of the top node ends with (group handle name in quotes)")
+    TailCheck(GetError$(player, "fov"), Located$("group", player, "player"), "a property the kind does not have, read on a named child, names the node")
+
+    ' a named node without a path
+    msg$ = SetError$(world, "background", [1, 2])
+    Raises(msg$, "SCENE.SET", "a background of two numbers raises")
+    TailCheck(msg$, Located$("scene", world, "world"), "an error of SCENE.SET on a named top node ends with (scene handle name in quotes)")
+    TailCheck(GetError$(world, "nosuch"), Located$("scene", world, "world"), "an error of SCENE.GET on a named top node ends with (scene handle name in quotes)")
+    DIM solo AS INTEGER = SCENE.CREATE("perspective", {"name": "solo"})
+    TailCheck(SetError$(solo, "position", [1]), Located$("perspective", solo, "solo"), "an error on a named camera without a parent ends with (perspective handle name in quotes)")
+    TailCheck(GetError$(solo, "left"), Located$("perspective", solo, "solo"), "an error of SCENE.GET on a named camera without a parent names it")
+
+    ' an unnamed top node
+    DIM bare AS INTEGER = SCENE.CREATE("group")
+    msg$ = SetError$(bare, "position", [1, 2])
+    TailCheck(msg$, Located$("group", bare, ""), "an error of SCENE.SET on an unnamed top node ends with (group handle)")
+    TailCheck(GetError$(bare, "nosuch"), Located$("group", bare, ""), "an error of SCENE.GET on an unnamed top node ends with (group handle)")
+    DIM bareScene AS INTEGER = SCENE.CREATE("scene")
+    TailCheck(SetError$(bareScene, "nosuch", 1), Located$("scene", bareScene, ""), "an error on an unnamed scene ends with (scene handle)")
+    DIM bareFlat AS INTEGER = SCENE.CREATE("orthographic")
+    TailCheck(GetError$(bareFlat, "fov"), Located$("orthographic", bareFlat, ""), "an error on an unnamed orthographic camera ends with (orthographic handle)")
+
+    ' an unnamed node with a path
+    DIM kid AS INTEGER = SCENE.CREATE("mesh")
+    SCENE.ADD(bare, kid)
+    TailCheck(SetError$(kid, "position", [1, 2]), Located$("mesh", kid, HashOf$(kid)), "an error on an unnamed child ends with (mesh handle, # and handle in quotes)")
+    DIM deep AS INTEGER = SCENE.CREATE("group")
+    SCENE.ADD(arm, deep)
+    TailCheck(GetError$(deep, "nosuch"), Located$("group", deep, "player/arm_l/" + HashOf$(deep)), "an error on an unnamed node three levels down ends with its path in quotes")
+
+    ' the name follows the node
+    SCENE.SET(arm, "name", "limb")
+    TailCheck(SetError$(arm, "position", [1, 2]), Located$("mesh", arm, "player/limb"), "after renaming an error names the node by its new path")
+    SCENE.REMOVE(player, arm)
+    TailCheck(SetError$(arm, "position", [1, 2]), Located$("mesh", arm, "limb"), "taken out of its parent a named node is named by its name")
+
+    ' geometry and material
+    msg$ = GetError$(shape, "nosuch")
+    Raises(msg$, "SCENE.GET", "an unknown property read on a geometry raises")
+    TailCheck(msg$, Located$("box", shape, ""), "an error of SCENE.GET on a geometry ends with (box handle)")
+    TailCheck(SetError$(shape, "nosuch", 1), Located$("box", shape, ""), "an error of SCENE.SET on a geometry ends with (box handle)")
+    TailCheck(SetError$(shape, "kind", "sphere"), Located$("box", shape, ""), "a write to the read-only kind of a geometry ends with (box handle)")
+    TailCheck(GetError$(shape, "position"), Located$("box", shape, ""), "a node property read on a geometry ends with (box handle)")
+    msg$ = SetError$(paint, "color", [1, 2])
+    Raises(msg$, "SCENE.SET", "a color of two numbers raises")
+    TailCheck(msg$, Located$("basic", paint, ""), "an error of SCENE.SET on a material ends with (basic handle)")
+    TailCheck(GetError$(paint, "nosuch"), Located$("basic", paint, ""), "an error of SCENE.GET on a material ends with (basic handle)")
+    TailCheck(SetError$(paint, "map", 5), Located$("basic", paint, ""), "a map that is not a string ends with (basic handle)")
+    DIM shiny AS INTEGER = SCENE.CREATE("normal")
+    TailCheck(GetError$(shiny, "color"), Located$("normal", shiny, ""), "an error on a normal material ends with (normal handle)")
+ENDSUB
+
+' ---- the first picture ----
+
+' TRUE when the machine can draw; FALSE when the first snapshot says "no GL context".
+FUNC CanDraw() AS BOOLEAN
+    DIM world AS INTEGER = NewWorld()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM body AS INTEGER = ColourBox(world, 1, 1, 1, [0, 0, 0], boxTint)
+    DIM msg$ AS STRING = SnapError$(world, viewer, NewPath$("probe.png"), 64, 64)
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the drawings are not checked"
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "the first snapshot raises nothing")
+    StatCheck("draw_calls", 1, "after the first snapshot of one mesh draw_calls is 1")
+    StatCheck("triangles", 12, "after the first snapshot of one box triangles is 12")
+    RETURN msg$ = "(no error)"
+ENDFUNC
+
+' ---- SCENE.STATS after a drawing ----
+
+SUB StatsCounting()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = NewWorld()
+    DIM boxA AS INTEGER = ColourBox(world, 0.3, 0.3, 0.3, [-0.6, 0, 0], redTint)
+    DIM boxB AS INTEGER = ColourBox(world, 0.3, 0.3, 0.3, [0, 0, 0], greenTint)
+    DIM boxC AS INTEGER = ColourBox(world, 0.3, 0.6, 0.9, [0.6, 0, 0], blueTint)
+    DIM shot$ AS STRING = NewPath$("stats.png")
+
+    SCENE.SNAPSHOT(world, viewer, shot$, 64, 64)
+    StatCheck("draw_calls", 3, "after a snapshot of three meshes draw_calls is 3")
+    StatCheck("triangles", 36, "after a snapshot of three boxes triangles is 36, 12 per box")
+    StatCheck("skipped", 0, "after a snapshot of finite meshes skipped is 0")
+    StatCheck("warning_count", 0, "after a snapshot without a bad object warning_count is 0")
+    IntCheck(WarningsListed(), 0, "after a snapshot without a bad object warnings is empty")
+    StatCheck("texture_bytes", 0, "without a picture loaded as map texture_bytes is 0")
+    DIM cpu AS DOUBLE = StatNum("cpu_ms")
+    Check(cpu >= 0, "cpu_ms is a time: 0 or more")
+    Check(cpu < 60000, "cpu_ms is in milliseconds: a small snapshot stays far below a minute")
+    DIM gpu AS DOUBLE = StatNum("gpu_ms")
+    IF NOT (gpu = -1 ORELSE gpu >= 0) THEN PRINT "  gpu_ms got: "; gpu
+    Check(gpu = -1 ORELSE gpu >= 0, "gpu_ms is -1 where it cannot be measured, or a time of 0 or more")
+
+    ' several forms
+    DIM direct AS INTEGER = SCENE.STATS(){"draw_calls"}
+    IntCheck(direct, 3, "the answer of SCENE.STATS indexed at the call")
+    IntCheck(DrawCallsInside(), 3, "SCENE.STATS from inside a FUNC")
+    DIM st AS MAP = SCENE.STATS()
+    DIM tri AS INTEGER = st{"triangles"}
+    IntCheck(tri, 36, "triangles read from a map variable")
+    DIM half AS DOUBLE = st{"draw_calls"} / 2
+    Check(Near(half, 1.5), "draw_calls used in an expression")
+
+    ' hidden meshes
+    SCENE.SET(boxB, "visible", FALSE)
+    SCENE.SNAPSHOT(world, viewer, shot$, 64, 64)
+    StatCheck("draw_calls", 2, "a hidden mesh is not counted in draw_calls")
+    StatCheck("triangles", 24, "a hidden mesh is not counted in triangles")
+    StatCheck("skipped", 0, "a hidden mesh is not a skipped one")
+    StatCheck("warning_count", 0, "a hidden mesh gives no warning")
+    DIM shed AS INTEGER = SCENE.CREATE("group", {"visible": FALSE})
+    SCENE.ADD(world, shed)
+    DIM stored AS INTEGER = ColourBox(shed, 0.2, 0.2, 0.2, [0, 0.6, 0], cyanTint)
+    SCENE.SNAPSHOT(world, viewer, shot$, 64, 64)
+    StatCheck("draw_calls", 2, "a visible mesh below a hidden node is not counted in draw_calls")
+    StatCheck("triangles", 24, "a visible mesh below a hidden node is not counted in triangles")
+
+    ' meshes that draw nothing
+    DIM noShape AS INTEGER = SCENE.CREATE("mesh", {"material": SCENE.CREATE("basic")})
+    DIM noPaint AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box")})
+    DIM noBoth AS INTEGER = SCENE.CREATE("mesh")
+    SCENE.ADD(world, noShape)
+    SCENE.SNAPSHOT(world, viewer, shot$, 64, 64)
+    StatCheck("draw_calls", 2, "a mesh without geometry is not counted in draw_calls")
+    StatCheck("triangles", 24, "a mesh without geometry is not counted in triangles")
+    SCENE.ADD(world, noPaint)
+    SCENE.SNAPSHOT(world, viewer, shot$, 64, 64)
+    StatCheck("draw_calls", 2, "a mesh without material is not counted in draw_calls")
+    StatCheck("triangles", 24, "a mesh without material is not counted in triangles")
+    SCENE.ADD(world, noBoth)
+    SCENE.SNAPSHOT(world, viewer, shot$, 64, 64)
+    StatCheck("draw_calls", 2, "a mesh without geometry and material is not counted in draw_calls")
+    StatCheck("skipped", 0, "a mesh that draws nothing is not a skipped one")
+    StatCheck("warning_count", 0, "a mesh that draws nothing gives no warning")
+    SCENE.SET(boxB, "visible", TRUE)
+    SCENE.SET(shed, "visible", TRUE)
+    SCENE.SNAPSHOT(world, viewer, shot$, 64, 64)
+    StatCheck("draw_calls", 4, "made visible again the meshes are counted: four with a geometry and a material")
+    StatCheck("triangles", 48, "four boxes are 48 triangles")
+
+    ' the last drawing
+    DIM small AS INTEGER = NewWorld()
+    DIM lone AS INTEGER = ColourBox(small, 0.5, 0.5, 0.5, [0, 0, 0], boxTint)
+    SCENE.SNAPSHOT(small, viewer, shot$, 32, 32)
+    StatCheck("draw_calls", 1, "the stats are those of the last drawing: 1 after a scene of one mesh")
+    StatCheck("triangles", 12, "the stats are those of the last drawing: 12 triangles")
+    SCENE.SNAPSHOT(world, viewer, shot$, 64, 64)
+    StatCheck("draw_calls", 4, "the stats are those of the last drawing: 4 again after the larger scene")
+    DIM bare AS INTEGER = NewWorld()
+    SCENE.SNAPSHOT(bare, viewer, shot$, 32, 32)
+    StatCheck("draw_calls", 0, "a snapshot of a scene without a mesh: draw_calls 0")
+    StatCheck("triangles", 0, "a snapshot of a scene without a mesh: triangles 0")
+    StatCheck("skipped", 0, "a snapshot of a scene without a mesh: skipped 0")
+    Check(StatNum("cpu_ms") >= 0, "a snapshot of a scene without a mesh: cpu_ms 0 or more")
+
+    ' a perspective camera
+    DIM lens AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 4]})
+    SCENE.SNAPSHOT(world, lens, shot$, 64, 48)
+    StatCheck("draw_calls", 4, "a snapshot through a perspective camera counts the four meshes in view")
+    StatCheck("triangles", 48, "a snapshot through a perspective camera counts 48 triangles")
+
+    ' a sheet
+    DIM grp AS INTEGER = SCENE.CREATE("group")
+    DIM sheetA AS INTEGER = ColourBox(grp, 1, 1, 1, [0, 0, 0], redTint)
+    DIM sheetB AS INTEGER = ColourBox(grp, 1, 1, 1, [2, 0, 0], greenTint)
+    DIM sheet$ AS STRING = NewPath$("stats_sheet.png")
+    SCENE.SHEET(grp, sheet$, 32)
+    StatCheck("draw_calls", 16, "the eight views of a sheet add up: two meshes give draw_calls 16")
+    StatCheck("triangles", 192, "the eight views of a sheet add up: two boxes give 192 triangles")
+    StatCheck("skipped", 0, "a sheet of finite meshes: skipped 0")
+    StatCheck("warning_count", 0, "a sheet without a bad object: warning_count 0")
+    SCENE.SET(sheetB, "visible", FALSE)
+    SCENE.SHEET(grp, sheet$, 32)
+    StatCheck("draw_calls", 8, "a sheet does not count a hidden mesh: one mesh gives draw_calls 8")
+    SCENE.SHEET(sheetA, sheet$, 16)
+    StatCheck("draw_calls", 8, "a sheet of one mesh gives draw_calls 8")
+    StatCheck("triangles", 96, "a sheet of one box gives 96 triangles")
+    SCENE.SNAPSHOT(small, viewer, shot$, 32, 32)
+    StatCheck("draw_calls", 1, "a snapshot after a sheet: the stats are those of the snapshot")
+ENDSUB
+
+' ---- a mesh whose transform is not finite ----
+
+SUB NanPosition()
+    DIM huge AS DOUBLE = 1e308
+    DIM endless AS DOUBLE = huge * 10
+    DIM notNumber AS DOUBLE = endless - endless
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = NewWorld()
+    DIM leftBox AS INTEGER = ColourBox(world, 0.5, 0.5, 0.5, [-0.5, 0, 0], redTint)
+    DIM crew AS INTEGER = SCENE.CREATE("group", {"name": "crew"})
+    SCENE.ADD(world, crew)
+    DIM ghost AS INTEGER = ColourBox(crew, 0.5, 0.5, 0.5, [0, 0, 0], blueTint)
+    SCENE.SET(ghost, "name", "ghost")
+    DIM rightBox AS INTEGER = ColourBox(world, 0.5, 0.5, 0.5, [0.5, 0, 0], greenTint)
+    DIM shot$ AS STRING = NewPath$("nan.png")
+
+    NoError(SetError$(ghost, "position", [notNumber, 0, 0]), "a position of NaN can be written")
+    NoError(SnapError$(world, viewer, shot$, 64, 64), "a drawing does not stop for a mesh with a position of NaN: the snapshot succeeds")
+    StatCheck("skipped", 1, "skipped counts the mesh whose position is NaN")
+    StatCheck("draw_calls", 2, "the two finite meshes are drawn: draw_calls 2")
+    StatCheck("triangles", 24, "the two finite meshes are drawn: 24 triangles")
+    StatCheck("warning_count", 1, "one bad mesh gives warning_count 1")
+    IntCheck(WarningsListed(), 1, "one bad mesh gives one string in warnings")
+    DIM warn$ AS STRING = WarningText$()
+    IF INSTR(warn$, "mesh " + STR$(ghost) + " " + q$ + "crew/ghost" + q$) < 0 THEN PRINT "  warnings: "; warn$
+    Check(INSTR(warn$, "mesh") >= 0, "the warning names the kind of the mesh that was not drawn")
+    Check(INSTR(warn$, STR$(ghost)) >= 0, "the warning names the handle of the mesh that was not drawn")
+    Check(INSTR(warn$, q$ + "crew/ghost" + q$) >= 0, "the warning names the path of the mesh that was not drawn, in quotes")
+    Check(INSTR(warn$, "mesh " + STR$(ghost) + " " + q$ + "crew/ghost" + q$) >= 0, "the warning names the mesh as kind, handle and path in quotes")
+    IF LoadPicture(shot$) THEN
+        RgbCheck(16, 32, redTint, "the mesh added before the bad one is drawn")
+        RgbCheck(48, 32, greenTint, "the mesh added after the bad one is drawn")
+        RgbCheck(32, 4, bgTint, "the background is drawn around them")
+        IntCheck(CountRgb(blueTint), 0, "a mesh with a position of NaN is not drawn: its colour is nowhere")
+        IntCheck(CountRgb(redTint) + CountRgb(greenTint) + CountRgb(bgTint), 64 * 64, "the picture holds the two finite meshes and the background only")
+    ELSE
+        Check(FALSE, "the snapshot with a NaN mesh is a PNG the test can read")
+    ENDIF
+
+    ' finite again
+    SCENE.SET(ghost, "position", [0, 0.6, 0])
+    NoError(SnapError$(world, viewer, shot$, 64, 64), "with the position finite again the snapshot succeeds")
+    StatCheck("skipped", 0, "the stats are those of the last drawing: skipped is 0 again")
+    StatCheck("warning_count", 0, "the stats are those of the last drawing: warning_count is 0 again")
+    IntCheck(WarningsListed(), 0, "the stats are those of the last drawing: warnings is empty again")
+    StatCheck("draw_calls", 3, "with the position finite again all three meshes are drawn")
+    IF LoadPicture(shot$) THEN
+        RgbCheck(32, 13, blueTint, "with the position finite again the mesh shows where it stands")
+    ELSE
+        Check(FALSE, "the snapshot after the repair is a PNG the test can read")
+    ENDIF
+
+    ' NaN in a parent
+    SCENE.SET(crew, "position", [0, notNumber, 0])
+    NoError(SnapError$(world, viewer, shot$, 64, 64), "a NaN in the parent's position: the snapshot succeeds")
+    StatCheck("skipped", 1, "a mesh below a parent with a NaN position has a world transform that is not finite: skipped 1")
+    StatCheck("draw_calls", 2, "the meshes outside the bad parent are drawn")
+    warn$ = WarningText$()
+    Check(INSTR(warn$, "mesh " + STR$(ghost) + " " + q$ + "crew/ghost" + q$) >= 0, "the warning names the mesh below the bad parent as kind, handle and path in quotes")
+ENDSUB
+
+SUB ScaleOverflow()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = NewWorld()
+    DIM leftBox AS INTEGER = ColourBox(world, 0.5, 0.5, 0.5, [-0.5, 0, 0], redTint)
+    DIM giant AS INTEGER = SCENE.CREATE("group", {"name": "giant"})
+    SCENE.ADD(world, giant)
+    DIM blown AS INTEGER = ColourBox(giant, 0.5, 0.5, 0.5, [0, 0, 0], blueTint)
+    DIM rightBox AS INTEGER = ColourBox(world, 0.5, 0.5, 0.5, [0.5, 0, 0], greenTint)
+    DIM shot$ AS STRING = NewPath$("overflow.png")
+    DIM big AS DOUBLE = 1e200
+
+    NoError(SetError$(giant, "scale", big), "a finite scale of 1e200 can be written to the parent")
+    NoError(SetError$(blown, "scale", [big, big, big]), "a finite scale of 1e200 can be written to the mesh")
+    NoError(SnapError$(world, viewer, shot$, 64, 64), "a drawing does not stop for a mesh whose scale overflows: the snapshot succeeds")
+    StatCheck("skipped", 1, "skipped counts the mesh whose scale overflows in the world")
+    StatCheck("draw_calls", 2, "the two finite meshes beside the overflowing one are drawn")
+    StatCheck("warning_count", 1, "the overflowing mesh gives warning_count 1")
+    DIM warn$ AS STRING = WarningText$()
+    DIM shown$ AS STRING = "mesh " + STR$(blown) + " " + q$ + "giant/" + HashOf$(blown) + q$
+    IF INSTR(warn$, shown$) < 0 THEN PRINT "  warnings: "; warn$
+    Check(INSTR(warn$, shown$) >= 0, "the warning names an unnamed mesh as kind, handle and its path with # and handle in quotes")
+    IF LoadPicture(shot$) THEN
+        RgbCheck(16, 32, redTint, "the mesh added before the overflowing one is drawn")
+        RgbCheck(48, 32, greenTint, "the mesh added after the overflowing one is drawn")
+        IntCheck(CountRgb(blueTint), 0, "a mesh whose scale overflows is not drawn: its colour is nowhere")
+        IntCheck(CountRgb(redTint) + CountRgb(greenTint) + CountRgb(bgTint), 64 * 64, "the picture holds the two finite meshes and the background only")
+    ELSE
+        Check(FALSE, "the snapshot with an overflowing mesh is a PNG the test can read")
+    ENDIF
+ENDSUB
+
+SUB ManyWarnings()
+    DIM huge AS DOUBLE = 1e308
+    DIM endless AS DOUBLE = huge * 10
+    DIM notNumber AS DOUBLE = endless - endless
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = NewWorld()
+    DIM good AS INTEGER = ColourBox(world, 0.5, 0.5, 0.5, [0, 0, 0], redTint)
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    DIM i AS INTEGER
+    DIM bad AS INTEGER = 0
+    FOR i = 1 TO 40
+        bad = SCENE.CREATE("mesh", {"geometry": shape, "material": paint})
+        SCENE.SET(bad, "position", [0, notNumber, 0])
+        SCENE.ADD(world, bad)
+    NEXT i
+    DIM shot$ AS STRING = NewPath$("many.png")
+    NoError(SnapError$(world, viewer, shot$, 32, 32), "forty bad meshes do not stop the drawing")
+    StatCheck("skipped", 40, "skipped counts all forty meshes that were not drawn")
+    StatCheck("warning_count", 40, "warning_count says how many warnings there were: 40")
+    IntCheck(WarningsListed(), 32, "warnings holds at most 32 strings")
+    StatCheck("draw_calls", 1, "the one finite mesh among forty bad ones is drawn")
+    IF LoadPicture(shot$) THEN
+        RgbCheck(16, 16, redTint, "the finite mesh shows in the picture")
+    ELSE
+        Check(FALSE, "the snapshot with forty bad meshes is a PNG the test can read")
+    ENDIF
+ENDSUB
+
+' ---- "map": a picture on a box ----
+
+' A one-colour PNG of w x h pixels at filePath$.
+SUB WriteOneColour(filePath$, tint AS ARRAY, w AS INTEGER, h AS INTEGER)
+    DIM flatWorld AS INTEGER = SCENE.CREATE("scene", {"background": tint})
+    DIM viewer AS INTEGER = FlatEye()
+    SCENE.SNAPSHOT(flatWorld, viewer, filePath$, w, h)
+ENDSUB
+
+SUB TextureMap()
+    DIM texFile$ AS STRING = NewPath$(TexName$())
+    WriteOneColour(texFile$, texTint, 8, 4)
+    DIM texOk AS BOOLEAN = LoadPicture(texFile$) ANDALSO picW = 8 ANDALSO picH = 4 ANDALSO CountRgb(texTint) = 32
+    Check(texOk, "the picture the test writes for map is 8 x 4 pixels of [200, 100, 50]")
+    StatCheck("texture_bytes", 0, "before a map is drawn texture_bytes is 0")
+
+    ' the left box carries the picture, the right one is plain: x -0.8..-0.2 and 0.2..0.8, y -0.3..0.3
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = NewWorld()
+    DIM shape AS INTEGER = SCENE.CREATE("box", {"width": 0.6, "height": 0.6, "depth": 0.6})
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    DIM leftBox AS INTEGER = SCENE.CREATE("mesh", {"name": "wall", "geometry": shape, "material": paint, "position": [-0.5, 0, 0]})
+    SCENE.ADD(world, leftBox)
+    DIM rightBox AS INTEGER = ColourBox(world, 0.6, 0.6, 0.6, [0.5, 0, 0], cyanTint)
+    DIM before$ AS STRING = NewPath$("map_before.png")
+    DIM shot$ AS STRING = NewPath$("map_on.png")
+    SCENE.SNAPSHOT(world, viewer, before$, 64, 64)
+    DIM plainOk AS BOOLEAN = LoadPicture(before$)
+    IF plainOk THEN
+        RegionCheck(9, 23, 25, 39, pureWhite, 0, "without a map the face shows the plain color")
+        RegionCheck(41, 55, 25, 39, cyanTint, 0, "the mesh beside it shows its own color")
+    ELSE
+        Check(FALSE, "the snapshot before the map is a PNG the test can read")
+    ENDIF
+
+    SCENE.SET(paint, "map", texFile$)
+    TextCheck(GetText$(paint, "map"), texFile$, "map reads back the path of the picture")
+    NoError(SnapError$(world, viewer, shot$, 64, 64), "a snapshot with a map that can be loaded succeeds")
+    StatCheck("texture_bytes", 8 * 4 * 4, "texture_bytes is width * height * 4 of the picture loaded as map: 128")
+    StatCheck("warning_count", 0, "a map that can be loaded gives no warning")
+    IntCheck(WarningsListed(), 0, "a map that can be loaded leaves warnings empty")
+    StatCheck("draw_calls", 2, "the mesh with a map and the plain one are drawn: draw_calls 2")
+    StatCheck("triangles", 24, "the mesh with a map and the plain one are 24 triangles")
+    StatCheck("skipped", 0, "a mesh with a map is not skipped")
+    IF LoadPicture(shot$) THEN
+        RegionCheck(9, 23, 25, 39, texTint, 2, "with a white color the face shows the picture's colour [200, 100, 50]")
+        RegionCheck(41, 55, 25, 39, cyanTint, 0, "the mesh without a map is drawn as before")
+        RgbCheck(2, 2, bgTint, "the background is drawn as before")
+        RgbCheck(32, 32, bgTint, "the gap between the two boxes shows the background")
+    ELSE
+        Check(FALSE, "the snapshot with a map is a PNG the test can read")
+    ENDIF
+
+    ' multiplied with color
+    SCENE.SET(paint, "color", [255, 0, 255])
+    SCENE.SNAPSHOT(world, viewer, shot$, 64, 64)
+    IF LoadPicture(shot$) THEN
+        RegionCheck(9, 23, 25, 39, [200, 0, 50], 2, "the picture is multiplied with color: [200, 100, 50] times [255, 0, 255] shows [200, 0, 50]")
+    ELSE
+        Check(FALSE, "the snapshot with a map and a magenta color is a PNG the test can read")
+    ENDIF
+    SCENE.SET(paint, "color", [0, 255, 0])
+    SCENE.SNAPSHOT(world, viewer, shot$, 64, 64)
+    IF LoadPicture(shot$) THEN
+        RegionCheck(9, 23, 25, 39, [0, 100, 0], 2, "the picture is multiplied with color: times [0, 255, 0] shows [0, 100, 0]")
+    ELSE
+        Check(FALSE, "the snapshot with a map and a green color is a PNG the test can read")
+    ENDIF
+    SCENE.SET(paint, "color", [128, 255, 51])
+    SCENE.SNAPSHOT(world, viewer, shot$, 64, 64)
+    IF LoadPicture(shot$) THEN
+        RegionCheck(9, 23, 25, 39, [100, 100, 10], 2, "the picture is multiplied with color: times [128, 255, 51] shows [100, 100, 10]")
+        RegionCheck(41, 55, 25, 39, cyanTint, 0, "the color of the material with a map does not touch the other mesh")
+    ELSE
+        Check(FALSE, "the snapshot with a map and a mixed color is a PNG the test can read")
+    ENDIF
+    SCENE.SET(paint, "color", [0, 0, 0])
+    SCENE.SNAPSHOT(world, viewer, shot$, 64, 64)
+    IF LoadPicture(shot$) THEN
+        RegionCheck(9, 23, 25, 39, [0, 0, 0], 0, "the picture multiplied with a black color is black")
+    ELSE
+        Check(FALSE, "the snapshot with a map and a black color is a PNG the test can read")
+    ENDIF
+    SCENE.SET(paint, "color", pureWhite)
+
+    ' the path in other forms names the same picture
+    DIM cells AS ARRAY = [before$, texFile$]
+    SCENE.SET(paint, "map", "")
+    SCENE.SET(paint, "map", cells[1])
+    DIM again$ AS STRING = NewPath$("map_again.png")
+    SCENE.SNAPSHOT(world, viewer, again$, 64, 64)
+    IF LoadPicture(again$) THEN
+        RegionCheck(9, 23, 25, 39, texTint, 2, "a map given from the last cell of an array is laid on the mesh")
+    ELSE
+        Check(FALSE, "the snapshot with a map from an array cell is a PNG the test can read")
+    ENDIF
+    DIM fields AS MAP = {"file": tmpDir$ + "/" + TexName$()}
+    DIM viaCreate AS INTEGER = SCENE.CREATE("basic", {"map": fields{"file"}})
+    SCENE.SET(leftBox, "material", viaCreate)
+    SCENE.SNAPSHOT(world, viewer, again$, 64, 64)
+    IF LoadPicture(again$) THEN
+        RegionCheck(9, 23, 25, 39, texTint, 2, "a map given to SCENE.CREATE from a field of a map is laid on the mesh")
+    ELSE
+        Check(FALSE, "the snapshot with a map from SCENE.CREATE is a PNG the test can read")
+    ENDIF
+    StatCheck("warning_count", 0, "the same picture under a second material gives no warning")
+    SCENE.SET(leftBox, "material", paint)
+
+    ' back to no map
+    SCENE.SET(paint, "map", "")
+    DIM after$ AS STRING = NewPath$("map_after.png")
+    SCENE.SNAPSHOT(world, viewer, after$, 64, 64)
+    IF LoadPicture(after$) THEN
+        RegionCheck(9, 23, 25, 39, pureWhite, 0, "map back to empty draws the plain color again")
+    ELSE
+        Check(FALSE, "the snapshot after the map was taken off is a PNG the test can read")
+    ENDIF
+    Check(SameBytes(before$, after$), "map back to empty gives the file the scene gave before the map was set")
+    StatCheck("warning_count", 0, "map back to empty gives no warning")
+
+    ' a non-string
+    Raises(SetError$(paint, "map", 12), "SCENE.SET", "map with a number raises after drawings too")
+    TextCheck(GetText$(paint, "map"), "", "a refused map leaves the empty map")
+ENDSUB
+
+SUB MissingMap()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = NewWorld()
+    DIM shape AS INTEGER = SCENE.CREATE("box", {"width": 0.6, "height": 0.6, "depth": 0.6})
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    DIM leftBox AS INTEGER = SCENE.CREATE("mesh", {"name": "wall", "geometry": shape, "material": paint, "position": [-0.5, 0, 0]})
+    SCENE.ADD(world, leftBox)
+    DIM rightBox AS INTEGER = ColourBox(world, 0.6, 0.6, 0.6, [0.5, 0, 0], cyanTint)
+    DIM before$ AS STRING = NewPath$("missing_before.png")
+    DIM shot$ AS STRING = NewPath$("missing_on.png")
+    DIM absent$ AS STRING = tmpDir$ + "/no_such_picture.png"
+    Check(NOT FILE.EXISTS(absent$), "the picture the test names as missing does not exist")
+
+    ' 128 pixels: the left face is columns 13..51, rows 45..83; the right one columns 77..115
+    SCENE.SNAPSHOT(world, viewer, before$, 128, 128)
+    DIM cyanBefore AS INTEGER = 0
+    IF LoadPicture(before$) THEN cyanBefore = CountRgb(cyanTint)
+    Check(cyanBefore > 0, "before the map the plain mesh shows its color")
+
+    SCENE.SET(paint, "map", absent$)
+    NoError(SnapError$(world, viewer, shot$, 128, 128), "a map that cannot be loaded does not stop the frame: the snapshot succeeds")
+    Check(FILE.EXISTS(shot$), "the snapshot with a map that cannot be loaded writes its file")
+    DIM warned AS DOUBLE = StatNum("warning_count")
+    DIM warn$ AS STRING = WarningText$()
+    StatCheck("draw_calls", 2, "the mesh whose map cannot be loaded is drawn: draw_calls 2")
+    StatCheck("skipped", 0, "a mesh whose map cannot be loaded is not skipped")
+    Check(warned >= 1, "a map that cannot be loaded gives a warning: warning_count is at least 1")
+    Check(WarningsListed() >= 1, "a map that cannot be loaded gives a string in warnings")
+    IF INSTR(warn$, absent$) < 0 THEN PRINT "  warnings: "; warn$
+    Check(INSTR(warn$, "basic " + STR$(paint)) >= 0, "the warning names the material: its kind and handle")
+    Check(INSTR(warn$, absent$) >= 0, "the warning names the path of the picture")
+    DIM kinds AS ARRAY = []
+    IF LoadPicture(shot$) THEN
+        kinds = CheckerKinds(16, 48, 48, 80)
+        IF CINT(kinds[2]) > 0 THEN PRINT "  [magenta, black, neither]: "; kinds; " middle pixel: "; PixAt(32, 64)
+        Check(CINT(kinds[0]) > 0, "the face of a mesh whose map cannot be loaded shows magenta fields")
+        Check(CINT(kinds[1]) > 0, "the face of a mesh whose map cannot be loaded shows black fields")
+        Check(CINT(kinds[2]) = 0, "the face of a mesh whose map cannot be loaded shows nothing but magenta and black")
+        RegionCheck(80, 112, 48, 80, cyanTint, 0, "the other mesh is drawn as before")
+        IntCheck(CountRgb(cyanTint), cyanBefore, "the other mesh covers the same pixels as before")
+        RgbCheck(2, 2, bgTint, "the background is drawn as before")
+        RgbCheck(64, 64, bgTint, "the gap between the two boxes shows the background")
+    ELSE
+        Check(FALSE, "the snapshot with a missing map is a PNG the test can read")
+    ENDIF
+    TextCheck(GetText$(paint, "map"), absent$, "map still reads the path that could not be loaded")
+
+    ' back to no map
+    SCENE.SET(paint, "map", "")
+    DIM after$ AS STRING = NewPath$("missing_after.png")
+    NoError(SnapError$(world, viewer, after$, 128, 128), "with map back to empty the snapshot succeeds")
+    Check(SameBytes(before$, after$), "map back to empty draws the plain color again: the file is the one from before")
+    StatCheck("warning_count", 0, "with map back to empty there is no warning")
+    IntCheck(WarningsListed(), 0, "with map back to empty warnings is empty")
+ENDSUB
+
+' A picture that changes on disk after it was drawn once.
+SUB MapReadOnce()
+    DIM texFile$ AS STRING = NewPath$("tex_once.png")
+    WriteOneColour(texFile$, [60, 180, 240], 4, 4)
+    DIM viewer AS INTEGER = FlatEye()
+    DIM world AS INTEGER = NewWorld()
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM paint AS INTEGER = SCENE.CREATE("basic", {"map": texFile$})
+    DIM body AS INTEGER = SCENE.CREATE("mesh", {"geometry": shape, "material": paint})
+    SCENE.ADD(world, body)
+    DIM shot$ AS STRING = NewPath$("once.png")
+    SCENE.SNAPSHOT(world, viewer, shot$, 32, 32)
+    IF LoadPicture(shot$) THEN
+        RegionCheck(10, 21, 10, 21, [60, 180, 240], 2, "a second picture file is laid on its mesh")
+    ELSE
+        Check(FALSE, "the snapshot with the second picture is a PNG the test can read")
+    ENDIF
+    WriteOneColour(texFile$, [240, 230, 20], 4, 4)
+    DIM changed AS BOOLEAN = LoadPicture(texFile$) ANDALSO CountRgb([240, 230, 20]) = 16
+    Check(changed, "the picture file on disk now holds another colour")
+    SCENE.SNAPSHOT(world, viewer, shot$, 32, 32)
+    IF LoadPicture(shot$) THEN
+        RegionCheck(10, 21, 10, 21, [60, 180, 240], 2, "a file that changes on disk afterwards is not read again: the face keeps the first colour")
+    ELSE
+        Check(FALSE, "the snapshot after the file changed is a PNG the test can read")
+    ENDIF
+ENDSUB
+
+' ---- running ----
+
+SUB RunPictures()
+    TRY
+        StatsCounting()
+    CATCH
+        Broke("StatsCounting", ERRMSG$)
+    ENDTRY
+    TRY
+        TextureMap()
+    CATCH
+        Broke("TextureMap", ERRMSG$)
+    ENDTRY
+    TRY
+        MissingMap()
+    CATCH
+        Broke("MissingMap", ERRMSG$)
+    ENDTRY
+    TRY
+        NanPosition()
+    CATCH
+        Broke("NanPosition", ERRMSG$)
+    ENDTRY
+    TRY
+        ScaleOverflow()
+    CATCH
+        Broke("ScaleOverflow", ERRMSG$)
+    ENDTRY
+    TRY
+        ManyWarnings()
+    CATCH
+        Broke("ManyWarnings", ERRMSG$)
+    ENDTRY
+    TRY
+        MapReadOnce()
+    CATCH
+        Broke("MapReadOnce", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunAll()
+    TRY
+        StatsBeforeDrawing()
+    CATCH
+        Broke("StatsBeforeDrawing", ERRMSG$)
+    ENDTRY
+    TRY
+        Paths()
+    CATCH
+        Broke("Paths", ERRMSG$)
+    ENDTRY
+    TRY
+        Finding()
+    CATCH
+        Broke("Finding", ERRMSG$)
+    ENDTRY
+    TRY
+        DumpExample()
+    CATCH
+        Broke("DumpExample", ERRMSG$)
+    ENDTRY
+    TRY
+        DumpTree()
+    CATCH
+        Broke("DumpTree", ERRMSG$)
+    ENDTRY
+    TRY
+        DumpBounds()
+    CATCH
+        Broke("DumpBounds", ERRMSG$)
+    ENDTRY
+    TRY
+        DumpKinds()
+    CATCH
+        Broke("DumpKinds", ERRMSG$)
+    ENDTRY
+    TRY
+        MapProperty()
+    CATCH
+        Broke("MapProperty", ERRMSG$)
+    ENDTRY
+    TRY
+        LocatedErrors()
+    CATCH
+        Broke("LocatedErrors", ERRMSG$)
+    ENDTRY
+    TRY
+        StatsBeforeDrawing()
+    CATCH
+        Broke("StatsBeforeDrawing, read again before the first drawing", ERRMSG$)
+    ENDTRY
+
+    tmpDir$ = MKTEMP$("scn")
+    MKDIR tmpDir$
+    DIM drawing AS BOOLEAN = FALSE
+    TRY
+        drawing = CanDraw()
+    CATCH
+        Broke("CanDraw", ERRMSG$)
+    ENDTRY
+    IF drawing THEN RunPictures()
+    TRY
+        RemoveFiles()
+    CATCH
+        PRINT "the pictures could not be removed: "; ERRMSG$
+    ENDTRY
+    IF FILE.EXISTS(tmpDir$) THEN PRINT "the directory of the pictures is still there"
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    RunAll()
+ELSE
+    PRINT "SCENE.* needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

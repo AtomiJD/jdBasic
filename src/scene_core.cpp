@@ -19,8 +19,17 @@ const double kRadToDeg = 180.0 / kPi;
 // Index = handle - 1. A freed slot stays empty, so its handle never returns.
 std::vector<std::unique_ptr<Object>> g_objects;
 
+// The object SCENE.SET and SCENE.GET are working on; an error names it.
+int64_t g_about = 0;
+struct About {
+    explicit About(int64_t handle) { g_about = handle; }
+    ~About() { g_about = 0; }
+};
+
 [[noreturn]] void fail(const char* fn, const std::string& what) {
-    throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": " + what);
+    std::string about = g_about != 0 ? label_of(g_about) : "";
+    g_about = 0;
+    throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": " + what + (about.empty() ? "" : " (" + about + ")"));
 }
 
 std::string quoted(const std::string& s) { return "\"" + s + "\""; }
@@ -38,7 +47,7 @@ Access access_of(Kind k, const std::string& p) {
         if (one_of(p, {"position", "rotation", "quaternion", "scale", "visible", "name"}))
             return Access::ReadWrite;
         if (p == "lookat") return Access::WriteOnly;
-        if (one_of(p, {"parent", "children", "matrix", "worldmatrix"})) return Access::ReadOnly;
+        if (one_of(p, {"parent", "children", "matrix", "worldmatrix", "path"})) return Access::ReadOnly;
     }
     switch (k) {
         case Kind::Scene:
@@ -59,7 +68,7 @@ Access access_of(Kind k, const std::string& p) {
             if (one_of(p, {"width", "height", "depth"})) return Access::ReadWrite;
             break;
         case Kind::Basic:
-            if (p == "color") return Access::ReadWrite;
+            if (one_of(p, {"color", "map"})) return Access::ReadWrite;
             break;
         default:
             break;
@@ -310,6 +319,7 @@ static void use(int64_t& slot, int64_t next) {
 
 void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     Object& o = object_at(handle, fn);
+    About about(handle);
     if (checked_access(o, p, fn) == Access::ReadOnly)
         fail(fn, "property " + quoted(p) + " is read only");
 
@@ -349,6 +359,8 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     }
     if (p == "name") {
         if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
+        if (v.text.find('/') != std::string::npos) fail(fn, "a name cannot contain /");
+        if (!v.text.empty() && v.text[0] == '#') fail(fn, "a name cannot start with #");
         o.name = v.text;
         return;
     }
@@ -359,6 +371,11 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         return;
     }
     if (p == "color")      { vector_in(v, 3, o.color, p, fn); return; }
+    if (p == "map") {
+        if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
+        o.map = v.text;
+        return;
+    }
     if (p == "geometry")   { use(o.geometry, handle_in(v, p, is_geometry, "geometry", fn)); return; }
     if (p == "material")   { use(o.material, handle_in(v, p, is_material, "material", fn)); return; }
 
@@ -378,6 +395,7 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
 
 Prop get(int64_t handle, const std::string& p, const char* fn) {
     Object& o = object_at(handle, fn);
+    About about(handle);
     if (checked_access(o, p, fn) == Access::WriteOnly)
         fail(fn, "property " + quoted(p) + " is write only");
 
@@ -400,6 +418,8 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "background") return vector_out(o.background, 3);
     if (p == "view") { Prop r; r.type = Prop::Text; r.text = view_name(o.view); return r; }
     if (p == "color")      return vector_out(o.color, 3);
+    if (p == "map")  { Prop r; r.type = Prop::Text; r.text = o.map; return r; }
+    if (p == "path") { Prop r; r.type = Prop::Text; r.text = path_of(handle); return r; }
     if (p == "geometry")   return handle_out(o.geometry);
     if (p == "material")   return handle_out(o.material);
     if (p == "fov")    return number_out(o.fov);
@@ -629,6 +649,80 @@ double clock_now() {
 void clock_set(double seconds) {
     g_clock_set = true;
     g_clock_value = seconds;
+}
+
+std::string path_of(int64_t handle) {
+    std::vector<std::string> parts;
+    for (int64_t h = handle; h != 0;) {
+        const Object* o = find(h);
+        if (!o || o->parent == 0) break;
+        parts.push_back(o->name.empty() ? "#" + std::to_string(h) : o->name);
+        h = o->parent;
+    }
+    std::string out;
+    for (auto it = parts.rbegin(); it != parts.rend(); ++it) {
+        if (!out.empty()) out += "/";
+        out += *it;
+    }
+    return out;
+}
+
+std::string label_of(int64_t handle) {
+    const Object* o = find(handle);
+    if (!o) return "";
+    std::string out = std::string(kind_name(o->kind)) + " " + std::to_string(handle);
+    if (is_node(o->kind)) {
+        std::string where = path_of(handle);
+        if (where.empty()) where = o->name;
+        if (!where.empty()) out += " " + quoted(where);
+    }
+    return out;
+}
+
+int64_t find_path(int64_t node, const std::string& path, const char* fn) {
+    const Object& start = object_at(node, fn);
+    if (!is_node(start.kind))
+        fail(fn, "the first argument must be a node, " + std::to_string(node) + " is a " + quoted(kind_name(start.kind)));
+    int64_t at = node;
+    size_t from = 0;
+    while (from < path.size()) {
+        size_t slash = path.find('/', from);
+        if (slash == std::string::npos) slash = path.size();
+        const std::string part = path.substr(from, slash - from);
+        from = slash + 1;
+        const Object* here = find(at);
+        int64_t next = 0;
+        if (part.empty()) return 0;
+        if (!part.empty() && part[0] == '#') {
+            int64_t wanted = 0;
+            bool digits = part.size() > 1 && part.size() <= 17;
+            for (size_t i = 1; digits && i < part.size(); i++) {
+                if (part[i] < '0' || part[i] > '9') digits = false;
+                else wanted = wanted * 10 + (part[i] - '0');
+            }
+            const Object* named = digits ? find(wanted) : nullptr;
+            if (named && named->parent == at) next = wanted;
+        } else {
+            for (int64_t kid : here->children) {
+                const Object* child = find(kid);
+                if (child && child->name == part) { next = kid; break; }
+            }
+        }
+        if (next == 0) return 0;
+        at = next;
+    }
+    return path.empty() || path.back() != '/' ? at : 0;
+}
+
+std::vector<std::string> own_properties(Kind k) {
+    switch (k) {
+        case Kind::Scene:        return {"background", "view"};
+        case Kind::Perspective:  return {"fov", "aspect", "near", "far"};
+        case Kind::Orthographic: return {"left", "right", "bottom", "top", "near", "far"};
+        case Kind::Box:          return {"width", "height", "depth"};
+        case Kind::Basic:        return {"color", "map"};
+        default:                 return {};
+    }
 }
 
 }  // namespace scene

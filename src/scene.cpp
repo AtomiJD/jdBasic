@@ -78,6 +78,101 @@ int64_t handle_arg(const Value& v, const char* fn) {
     return (int64_t)n;
 }
 
+Value new_map() {
+    Value m = Value::make_object();
+    m.as_object()->lower_keys = true;
+    return m;
+}
+
+Value numbers(const double* d, size_t n) {
+    Value arr = Value::make_array();
+    for (size_t i = 0; i < n; i++) arr.as_array()->elements.push_back(Value::make_f64(d[i]));
+    return arr;
+}
+
+void put_own_properties(Value& into, int64_t handle, const char* fn) {
+    for (const std::string& p : scene::own_properties(scene::find(handle)->kind))
+        into.as_object()->set(p, value_of(scene::get(handle, p, fn)));
+}
+
+// A geometry or material as SCENE.DUMP shows it, or the number 0 for none.
+Value dump_part(int64_t handle, const char* fn) {
+    const scene::Object* o = scene::find(handle);
+    if (!o) return Value::make_i64(0);
+    Value m = new_map();
+    m.as_object()->set("handle", Value::make_i64(handle));
+    m.as_object()->set("kind", Value::make_string(scene::kind_name(o->kind)));
+    put_own_properties(m, handle, fn);
+    return m;
+}
+
+// One node without its children.
+Value dump_node(int64_t handle, const char* fn) {
+    const scene::Object& o = *scene::find(handle);
+    Value m = new_map();
+    ObjectObj* fields = m.as_object();
+    fields->set("handle", Value::make_i64(handle));
+    fields->set("kind", Value::make_string(scene::kind_name(o.kind)));
+    fields->set("name", Value::make_string(o.name));
+    fields->set("path", Value::make_string(scene::path_of(handle)));
+    fields->set("visible", Value::make_bool(o.visible));
+    fields->set("position", numbers(o.position, 3));
+    fields->set("rotation", value_of(scene::get(handle, "rotation", fn)));
+    fields->set("scale", numbers(o.scale, 3));
+    double world[16];
+    scene::world_matrix(handle, world);
+    fields->set("worldposition", numbers(world + 12, 3));
+    double lo[3], hi[3];
+    if (scene::world_bounds(handle, lo, hi)) {
+        const double box[6] = {lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]};
+        fields->set("bounds", numbers(box, 6));
+    } else {
+        fields->set("bounds", Value::make_array());
+    }
+    put_own_properties(m, handle, fn);
+    if (o.kind == scene::Kind::Mesh) {
+        fields->set("geometry", dump_part(o.geometry, fn));
+        fields->set("material", dump_part(o.material, fn));
+    }
+    return m;
+}
+
+// What reads the nested maps (printing, JSON, the bridge) recurses, so the
+// dump stops at a depth those can take.
+const int kDeepestDump = 200;
+
+// The node and everything below it. The tree is walked without recursion:
+// a node comes before its children in the list, so going through the list
+// backwards finishes every child before its parent.
+Value dump_tree(int64_t root, const char* fn) {
+    const scene::Object& top = scene::object_at(root, fn);
+    if (!scene::is_node(top.kind))
+        throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": the argument must be a node, " +
+                                              std::to_string(root) + " is a \"" + scene::kind_name(top.kind) + "\"");
+    struct Entry { int64_t handle; size_t parent; int depth; std::vector<Value> kids; };
+    std::vector<Entry> list;
+    list.push_back({root, 0, 1, {}});
+    for (size_t i = 0; i < list.size(); i++) {
+        const scene::Object* o = scene::find(list[i].handle);
+        if (list[i].depth >= kDeepestDump && !o->children.empty())
+            throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": the tree below " + std::to_string(root) +
+                                                  " is more than " + std::to_string(kDeepestDump) + " levels deep");
+        for (int64_t kid : o->children)
+            if (scene::find(kid)) list.push_back({kid, i, list[i].depth + 1, {}});
+    }
+    Value result;
+    for (size_t i = list.size(); i-- > 0;) {
+        Value node = dump_node(list[i].handle, fn);
+        Value kids = Value::make_array();
+        for (auto it = list[i].kids.rbegin(); it != list[i].kids.rend(); ++it)
+            kids.as_array()->elements.push_back(*it);
+        node.as_object()->set("children", kids);
+        if (i == 0) result = node;
+        else list[list[i].parent].kids.push_back(node);
+    }
+    return result;
+}
+
 int size_arg(const Value& v, int lowest, int highest, const char* fn, const char* what) {
     double n = is_number(v) ? v.to_double() : 0;
     if (!is_number(v) || !std::isfinite(n) || n < lowest || n > highest || n != std::floor(n))
@@ -174,6 +269,33 @@ void register_scene_builtins(VM& vm) {
         if (args.size() >= 4) view = scene::view_from_name(text_arg(args[3], fn, "the view"), fn);
         scene::sheet(node, path, cell, view, fn);
         return Value::make_none();
+    });
+
+    vm.register_native("SCENE.FIND", 2, 2, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.FIND";
+        return Value::make_i64(scene::find_path(handle_arg(args[0], fn), text_arg(args[1], fn, "the path"), fn));
+    });
+
+    vm.register_native("SCENE.DUMP", 1, 1, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.DUMP";
+        return dump_tree(handle_arg(args[0], fn), fn);
+    });
+
+    vm.register_native("SCENE.STATS", 0, 0, [](const std::vector<Value>&) -> Value {
+        const scene::Stats& s = scene::stats();
+        Value m = new_map();
+        ObjectObj* fields = m.as_object();
+        fields->set("draw_calls", Value::make_i64(s.draw_calls));
+        fields->set("triangles", Value::make_i64(s.triangles));
+        fields->set("skipped", Value::make_i64(s.skipped));
+        fields->set("cpu_ms", Value::make_f64(s.cpu_ms));
+        fields->set("gpu_ms", Value::make_f64(s.gpu_ms));
+        fields->set("texture_bytes", Value::make_i64(s.texture_bytes));
+        Value warnings = Value::make_array();
+        for (const std::string& w : s.warnings) warnings.as_array()->elements.push_back(Value::make_string(w));
+        fields->set("warnings", warnings);
+        fields->set("warning_count", Value::make_i64(s.warning_count));
+        return m;
     });
 
     vm.register_native("SCENE.TIME", 0, 1, [](const std::vector<Value>& args) -> Value {
