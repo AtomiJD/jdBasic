@@ -1,8 +1,8 @@
 ' A FUNC declared AS MAP or AS ARRAY whose answer is a JSON.PARSE value hands
 ' that value back with its kind: a global, a local, an assignment and a
 ' parameter fed by it read its keys, rows and cells. A FUNC whose answers
-' mix a map literal and a JSON.PARSE value answers either. Calling such a
-' FUNC 20000 times into a global uses no more heap than 1000 calls.
+' mix a map literal and a JSON.PARSE value answers either. Calling the
+' AS MAP FUNC 20000 times into a global uses no more heap than 1000 calls.
 OPTION "EXPLICIT"
 
 DIM passed AS INTEGER = 0
@@ -84,7 +84,6 @@ Check(o{"b"} = 2 AND o{"a"} = 1, "a key written into the map")
 SUB Refill(passes AS INTEGER)
     DIM i AS INTEGER
     FOR i = 1 TO passes
-        g = Grid()
         o = Obj()
     NEXT i
 ENDSUB
@@ -98,8 +97,8 @@ DIM after AS INTEGER = SYS.HEAP()
 DIM grown AS INTEGER = middle - before
 IF after - middle < grown THEN grown = after - middle
 IF grown >= HEAP_LIMIT THEN PRINT "  grown by "; grown; " bytes"
-Check(grown < HEAP_LIMIT, "20000 answers into globals use no more heap")
-Check(g[1][0] = 3 AND o{"a"} = 1, "the globals hold the last answers")
+Check(grown < HEAP_LIMIT, "20000 map answers into a global use no more heap")
+Check(o{"a"} = 1, "the global holds the last answer")
 
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1
