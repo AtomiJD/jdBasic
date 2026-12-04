@@ -1859,6 +1859,28 @@ void* jdb_array_cell_row(JdbArray* arr, int64_t idx, double shown) {
     return nullptr;
 }
 
+// The map cell idx of arr holds, by the cell's kind, ahead of a key read on
+// it; shown is the cell read as a number. A number or a row raises the
+// interpreter's error; NONE answers null, which the key read takes as no map.
+void* jdb_array_cell_map(JdbArray* arr, int64_t idx, double shown) {
+    if (!arr || idx < 0 || idx >= arr->length) return nullptr;
+    int kind = cell_kind(arr, idx);
+    if (kind == JD_TAG_NATIVE_MAP) {
+        union { double d; uintptr_t u; } p; p.d = arr->data[idx];
+        return (void*)p.u;
+    }
+    if (kind == JD_TAG_NONE) return nullptr;
+    if (kind_is_num(kind)) {
+        char text[64];
+        jdb_num::format_double(text, sizeof(text), shown, g_punct);
+        std::string msg = std::string("Cannot index into ") + text;
+        jdb_err_set(msg.c_str(), 99);
+    } else {
+        jdb_err_set("Cannot index into this type", 99);
+    }
+    return nullptr;
+}
+
 // LEN of an f64 slot whose kind only the running program knows: pointer
 // bits name a container (a map when the counts say so, otherwise an
 // array); a number has length 0, as in the interpreter.

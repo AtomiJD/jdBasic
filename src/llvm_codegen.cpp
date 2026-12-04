@@ -700,6 +700,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_index_base", "__index_base", i8_ptr_type, {i64_type, f64_type}, JD_TAG_ARR);
     reg("jdb_array_cell_is_vm", "__arr_cell_is_vm", i32_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
     reg("jdb_array_cell_row", "__arr_cell_row", i8_ptr_type, {i8_ptr_type, i64_type, f64_type}, JD_TAG_ARR);
+    reg("jdb_array_cell_map", "__arr_cell_map", i8_ptr_type, {i8_ptr_type, i64_type, f64_type}, JD_TAG_NATIVE_MAP);
     reg("jdb_tagged_key_set", "__tagged_key_set", void_type,
         {i64_type, i32_type, i8_ptr_type, i64_type, i32_type}, -1);
     reg("jdb_map_get_f64","__map_get_f64",f64_type,    {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
@@ -9441,6 +9442,9 @@ LLVMValueRef LLVMCodegen::emit_push_cell(const Expr& target, const Expr& item,
     bool adopt = target.kind == ExprKind::VARIABLE &&
                  adopts_value(target.str_val, &item);
     {
+        // A cell read asks the cell for its own kind, as an array
+        // literal's element does.
+        ScopedLeafTag _lt(this, item.kind == ExprKind::INDEX ? JD_TAG_RUNTIME : -1);
         ScopedRcEscape _esc(this, adopt ? false : rc_escape != 0);
         val_tv = codegen_expr(item);
     }
@@ -12924,7 +12928,13 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
     // The holder is the container the chain ends in: the variable's own, or
     // a row or a map in one of its cells.
     bool adopt = adopts_value(stmt.var_name, stmt.expr.get());
-    { ScopedRcEscape _esc(this, !adopt); val_tv = codegen_expr(*stmt.expr); }
+    {
+        // A cell read asks the cell for its own kind, as an array
+        // literal's element does.
+        ScopedLeafTag _lt(this, stmt.expr && stmt.expr->kind == ExprKind::INDEX ? JD_TAG_RUNTIME : -1);
+        ScopedRcEscape _esc(this, !adopt);
+        val_tv = codegen_expr(*stmt.expr);
+    }
     if (idx_tv.tag != JD_TAG_STR) val_tv = vm_value_for_cell(val_tv);
 
     if (idx_tv.tag == JD_TAG_STR) {
@@ -25749,7 +25759,15 @@ LLVMCodegen::TypedValue LLVMCodegen::key_read_on_cell(const TypedValue& cell, LL
 
     // Every other cell: the native read a cell without the flag takes.
     LLVMPositionBuilderAtEnd(builder, bb_nat);
-    LLVMValueRef obj_ptr = index_base_ptr(cell);
+    LLVMValueRef obj_ptr;
+    if (cell.cell_arr && cell.cell_idx) {
+        auto& cm = runtime_funcs["__arr_cell_map"];
+        LLVMValueRef margs[] = { cell.cell_arr, cell.cell_idx, cell.val };
+        obj_ptr = LLVMBuildCall2(builder, cm.fn_type, cm.fn, margs, 3, "cell_map");
+        emit_err_check();
+    } else {
+        obj_ptr = index_base_ptr(cell);
+    }
     TypedValue nr = map_null_guard(obj_ptr, optional, [&]() -> TypedValue {
         if (!want_ptr && leaf_hint == 2) {
             auto& gs = runtime_funcs["__map_get_str"];

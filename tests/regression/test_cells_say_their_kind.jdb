@@ -75,6 +75,15 @@ CATCH
     index_msg = ERRMSG$
 ENDTRY
 Check(index_msg = "Cannot index into 4", "an index into a number cell raises the error: " + index_msg)
+DIM src_rows AS ARRAY = []
+PUSH src_rows, [10, 20]
+DIM alias_rows AS ARRAY = src_rows
+DIM pushed AS ARRAY = []
+PUSH pushed, alias_rows[0]
+Check(pushed[0][1] = 20, "PUSH of a row cell read through an alias keeps a row")
+DIM set_into AS ARRAY = [0]
+set_into[0] = alias_rows[0]
+Check(set_into[0][1] = 20, "a cell set from a row cell keeps a row")
 
 DIM mat AS ARRAY = [["a", "b"], ["c", "d"]]
 DIM gm AS ARRAY = IIF([1, 0], mat, "x")
