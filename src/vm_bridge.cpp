@@ -781,15 +781,31 @@ JDRT_API int64_t jdrt_frame_begin(JdRT handle) {
     }, [] { return 0; });
 }
 
-// Frame temps are exactly the keys watermark..next_handle-1, so the sweep
-// erases that range and costs the frame's own allocations, not the size of
-// value_store. Negative keys are persistent (jdrt_promote_handle) and are
-// never in the range.
+// Frame temps are exactly the keys watermark..next_handle-1. A loop sweeps
+// every few passes with the watermark of its start, so the range grows with
+// the loop while most of its keys are gone already: the sweep walks the
+// range or value_store, whichever is smaller. Negative keys are persistent
+// (jdrt_promote_handle) and are never in the range.
 JDRT_API void jdrt_frame_end(JdRT handle, int64_t watermark) {
     bridge_guard_void(handle, [&] {
         auto* rt = resolve_rt(handle);
         if (rt->value_store.empty()) return;
         int64_t first = watermark > 0 ? watermark : 1;
+        if (rt->next_handle - first > (int64_t)rt->value_store.size()) {
+            // The values leave the map before any of them is destroyed: a
+            // TYPE's DISPOSE may reach the bridge and erase other keys.
+            std::vector<Value> swept;
+            int64_t last = rt->next_handle;
+            for (auto it = rt->value_store.begin(); it != rt->value_store.end();) {
+                if (it->first >= first && it->first < last) {
+                    swept.push_back(std::move(it->second));
+                    it = rt->value_store.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            return;
+        }
         for (int64_t h = first; h < rt->next_handle; ++h)
             rt->value_store.erase(h);
     });

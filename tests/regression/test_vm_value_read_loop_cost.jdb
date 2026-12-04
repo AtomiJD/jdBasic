@@ -1,0 +1,59 @@
+' Reading the cells of a value the VM made (a JSON.PARSE answer) in a loop
+' costs the same per read in a long loop as in a short one. The loop sweeps
+' the handles its reads made every few passes; each sweep now costs what
+' is left to sweep, not every handle since the loop began, so a loop of
+' 40000 passes takes about eight times one of 5000, not sixty-four times.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC GridText$(n AS INTEGER) AS STRING
+    DIM parts AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 0 TO n - 1
+        parts = APPEND(parts, "[" + STR$(i) + "," + STR$(i * 2) + "]")
+    NEXT i
+    RETURN "[" + JOIN(parts, ",") + "]"
+ENDFUNC
+
+' Microseconds per read of grid[i][1] over n rows, the best of three runs.
+FUNC PerRead(n AS INTEGER) AS DOUBLE
+    DIM g AS ARRAY = JSON.PARSE(GridText$(n))
+    DIM best AS DOUBLE = 1E+30
+    DIM run AS INTEGER
+    DIM i AS INTEGER
+    DIM acc AS DOUBLE
+    FOR run = 1 TO 3
+        acc = 0
+        DIM t0 AS DOUBLE = TICK()
+        FOR i = 0 TO n - 1
+            acc = acc + g[i][1]
+        NEXT i
+        DIM took AS DOUBLE = (TICK() - t0) * 1000 / n
+        IF took < best THEN best = took
+    NEXT run
+    IF acc <> n * (n - 1) THEN PRINT "  sum "; acc; " for n = "; n
+    RETURN best
+ENDFUNC
+
+DIM g AS ARRAY = JSON.PARSE(GridText$(4))
+Check(g[3][1] = 6, "a cell of a row of a JSON.PARSE answer")
+Check(LEN(g) = 4 AND LEN(g[0]) = 2, "the lengths of a JSON.PARSE answer and its row")
+
+DIM shortRead AS DOUBLE = PerRead(5000)
+DIM longRead AS DOUBLE = PerRead(40000)
+IF longRead >= shortRead * 3 THEN PRINT "  per read: "; shortRead; " us over 5000 rows, "; longRead; " us over 40000"
+Check(longRead < shortRead * 3 + 0.05, "a read in a loop of 40000 passes costs about what it costs in one of 5000")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
