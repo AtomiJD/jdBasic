@@ -1,0 +1,10 @@
+' -c refuses a whole number, a fraction written out, a truth value or a
+' date for a parameter declared AS STRING, as it refuses DIM s AS STRING = 7.
+SUB Show(x AS STRING)
+    PRINT x
+ENDSUB
+DIM k AS INTEGER = 12
+Show 7
+Show 2.5
+Show TRUE
+Show k

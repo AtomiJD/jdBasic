@@ -246,6 +246,8 @@ private:
         // VARIANT): a text handed to a number parameter is converted, one
         // handed to a container parameter is refused.
         std::vector<VarType> declared_types;
+        // Parameters declared AS DATE, which declared_types records as STRING.
+        std::vector<bool> date_params;
     };
     std::unordered_map<std::string, FuncInfo> user_functions;
 

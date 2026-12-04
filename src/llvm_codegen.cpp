@@ -5699,9 +5699,12 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
         if (decl.stmt)
             for (auto& p : decl.stmt->params()) defaults.push_back(p.default_value.get());
         user_functions[name] = { fn, decl.return_tag, decl.tags, defaults, decl.is_async };
-        if (decl.stmt)
+        if (decl.stmt) {
             for (auto& p : decl.stmt->params())
                 user_functions[name].declared_types.push_back(p.as_variant ? VarType::NONE : p.type);
+            for (auto& p : decl.stmt->params())
+                user_functions[name].date_params.push_back(p.as_date);
+        }
     }
 }
 
@@ -20726,6 +20729,21 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                     " of " + name + ", which is declared " +
                     (expected_tag == JD_TAG_NATIVE_MAP ? "AS MAP" : "AS ARRAY"));
             }
+            // A number, a truth value or a date known here is no text, as
+            // DIM s AS STRING = 7 is refused; its bits would be read as a
+            // pointer. An f64 that is not a literal may carry a text on its
+            // bits, so it is left to run time.
+            if (expected_tag == JD_TAG_STR &&
+                i < fi.declared_types.size() && fi.declared_types[i] == VarType::STRING &&
+                !(i < fi.date_params.size() && fi.date_params[i]) &&
+                (av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL || av.tag == JD_TAG_DATE ||
+                 (call_args[i] && call_args[i]->kind == ExprKind::LITERAL_FLOAT))) {
+                const char* got = av.tag == JD_TAG_I64 ? "INTEGER" : av.tag == JD_TAG_BOOL ? "BOOLEAN" :
+                                  av.tag == JD_TAG_DATE ? "DATE" : "DOUBLE";
+                report_error(m_current_stmt_file, expr.line,
+                    std::string("cannot pass ") + got + " to parameter " + std::to_string(i + 1) +
+                    " of " + name + ", which is declared AS STRING; wrap it with STR$");
+            }
             LLVMTypeRef pt = (expected_tag == JD_TAG_STR || expected_tag == JD_TAG_ARR ||
                               expected_tag == JD_TAG_NATIVE_MAP || expected_tag == JD_TAG_FUNCREF) ? i8_ptr_type :
                              (expected_tag == JD_TAG_I64 || expected_tag == JD_TAG_VM_HANDLE ||
@@ -20752,6 +20770,33 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 // string parameter wants the value written out as text, which
                 // is what coercing to a pointer would do to all of them.
                 args.push_back(LLVMBuildIntToPtr(builder, av.val, i8_ptr_type, "av_itop"));
+            else if ((expected_tag == JD_TAG_I64 || expected_tag == JD_TAG_BOOL) &&
+                     av.tag == JD_TAG_RUNTIME && av.runtime_tag) {
+                // A whole number or a truth value goes as it is; any other
+                // kind (a text, a fraction, a VM value) is read as a number
+                // first, so a text never hands over the bits of its pointer.
+                LLVMValueRef is_int = LLVMBuildOr(builder,
+                    LLVMBuildICmp(builder, LLVMIntEQ, av.runtime_tag, LLVMConstInt(i32_type, JD_TAG_I64, 0), "ia_i"),
+                    LLVMBuildICmp(builder, LLVMIntEQ, av.runtime_tag, LLVMConstInt(i32_type, JD_TAG_BOOL, 0), "ia_b"),
+                    "ia_intish");
+                LLVMValueRef num = coerce_to(av, f64_type);
+                // A number outside the 64-bit range (or NaN) becomes 0
+                // rather than an undefined integer.
+                LLVMValueRef in_range = LLVMBuildAnd(builder,
+                    LLVMBuildFCmp(builder, LLVMRealOGE, num, LLVMConstReal(f64_type, -9.2e18), "ia_lo"),
+                    LLVMBuildFCmp(builder, LLVMRealOLE, num, LLVMConstReal(f64_type, 9.2e18), "ia_hi"), "ia_rng");
+                LLVMValueRef safe_num = LLVMBuildSelect(builder, in_range, num,
+                    LLVMConstReal(f64_type, 0.0), "ia_safe");
+                LLVMValueRef from_num = expected_tag == JD_TAG_BOOL
+                    ? LLVMBuildZExt(builder, LLVMBuildFCmp(builder, LLVMRealUNE, num,
+                          LLVMConstReal(f64_type, 0.0), "ia_nz"), i64_type, "ia_bool")
+                    : LLVMBuildFPToSI(builder, safe_num, i64_type, "ia_int");
+                LLVMValueRef own = expected_tag == JD_TAG_BOOL
+                    ? LLVMBuildZExt(builder, LLVMBuildICmp(builder, LLVMIntNE, av.val,
+                          LLVMConstInt(i64_type, 0, 0), "ia_onz"), i64_type, "ia_obool")
+                    : av.val;
+                args.push_back(LLVMBuildSelect(builder, is_int, own, from_num, "ia_arg"));
+            }
             else
                 args.push_back(coerce_to(av, pt));
         }

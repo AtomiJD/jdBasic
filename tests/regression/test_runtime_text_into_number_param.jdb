@@ -1,0 +1,43 @@
+' A value known only when the line runs (a map field, a VARIANT) handed to a
+' parameter declared AS INTEGER or AS BOOLEAN is read as a number: a text
+' gives its number, as VAL reads it, a fraction is cut to its whole part,
+' a whole number keeps every digit. The compiled program never hands over
+' the bits of the text's pointer. The interpreter does not convert a
+' parameter yet (trakr #1180), so there only the number cases are checked.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(what AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC AsWhole(x AS INTEGER) AS INTEGER
+    RETURN x
+ENDFUNC
+
+FUNC AsTruth(x AS BOOLEAN) AS BOOLEAN
+    RETURN x
+ENDFUNC
+
+DIM m AS MAP = {"i": 7, "f": 2.5, "s": "9", "b": TRUE, "z": 0, "big": 9007199254740993}
+DIM vs AS VARIANT = "41"
+DIM compiled AS BOOLEAN = NOT OS.FEATURE("INTERPRETER")
+
+IF compiled THEN Check("a text from a map field into AS INTEGER", AsWhole(m{"s"}) = 9)
+IF compiled THEN Check("a text from a VARIANT into AS INTEGER", AsWhole(vs) = 41)
+IF compiled THEN Check("a fraction from a map field is cut to its whole part", AsWhole(m{"f"}) = 2)
+Check("a whole number from a map field into AS INTEGER", AsWhole(m{"i"}) = 7)
+Check("a large whole number keeps every digit", AsWhole(m{"big"}) = 9007199254740993)
+IF compiled THEN Check("a text from a map field into AS BOOLEAN", AsTruth(m{"s"}) = TRUE)
+Check("a zero from a map field into AS BOOLEAN", AsTruth(m{"z"}) = FALSE)
+Check("a truth value from a map field into AS BOOLEAN", AsTruth(m{"b"}) = TRUE)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
