@@ -152,7 +152,8 @@ void vector_in(const Prop& v, size_t n, double* out, const std::string& p, const
 
 int64_t handle_in(const Prop& v, const std::string& p, bool (*accepts)(Kind),
                   const char* what, const char* fn) {
-    if (v.type != Prop::Number || v.number != std::floor(v.number) || std::fabs(v.number) > 9e15)
+    if (v.type != Prop::Number || !std::isfinite(v.number) || v.number != std::floor(v.number) ||
+        std::fabs(v.number) > 9e15)
         fail(fn, quoted(p) + " needs the handle of a " + what);
     int64_t h = (int64_t)v.number;
     if (h == 0) return 0;

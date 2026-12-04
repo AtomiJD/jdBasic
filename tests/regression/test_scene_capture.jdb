@@ -24,14 +24,14 @@ SUB Check(ok AS BOOLEAN, label$ AS STRING)
     ENDIF
 ENDSUB
 
-FUNC Mesh(root AS INTEGER, shape AS INTEGER, paint AS INTEGER, place AS ARRAY) AS INTEGER
-    DIM made AS INTEGER = SCENE.CREATE("mesh", {"geometry": shape, "material": paint, "position": place})
+FUNC Mesh(root AS INTEGER, shape AS INTEGER, paint AS INTEGER, spot AS ARRAY) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE("mesh", {"geometry": shape, "material": paint, "position": spot})
     SCENE.ADD(root, made)
     RETURN made
 ENDFUNC
 
-FUNC Camera(root AS INTEGER, place AS ARRAY, aim AS ARRAY) AS INTEGER
-    DIM made AS INTEGER = SCENE.CREATE("perspective", {"position": place})
+FUNC Camera(root AS INTEGER, spot AS ARRAY, aim AS ARRAY) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE("perspective", {"position": spot})
     SCENE.ADD(root, made)
     SCENE.SET(made, "lookat", aim)
     RETURN made
@@ -96,8 +96,8 @@ SUB DrawSurface(path$ AS STRING, work$ AS STRING)
     DIM tile_cam AS INTEGER = SCENE.CREATE("orthographic")
     SCENE.ADD(tile_root, tile_cam)
     SCENE.SET(tile_cam, "position", [0, 0, 5])
-    DIM dot AS INTEGER = Mesh(tile_root, SCENE.CREATE("box"), SCENE.CREATE("basic", {"color": [200, 40, 40]}), [-0.5, -0.5, 0])
-    dot = Mesh(tile_root, SCENE.CREATE("box", {"width": 0.5, "height": 0.5}), SCENE.CREATE("basic", {"color": [40, 60, 200]}), [0.5, 0.5, 0])
+    DIM blot AS INTEGER = Mesh(tile_root, SCENE.CREATE("box"), SCENE.CREATE("basic", {"color": [200, 40, 40]}), [-0.5, -0.5, 0])
+    blot = Mesh(tile_root, SCENE.CREATE("box", {"width": 0.5, "height": 0.5}), SCENE.CREATE("basic", {"color": [40, 60, 200]}), [0.5, 0.5, 0])
     SCENE.SNAPSHOT(tile_root, tile_cam, tile$, 32, 32)
 
     DIM root AS INTEGER = SCENE.CREATE("scene", {"background": [150, 170, 190], "fog": "linear", "fogcolor": [150, 170, 190], "fognear": 4, "fogfar": 16})
@@ -123,6 +123,59 @@ SUB Draw(shot$ AS STRING, path$ AS STRING, work$ AS STRING)
     IF shot$ = "geometry" THEN DrawGeometry(path$)
     IF shot$ = "light" THEN DrawLight(path$)
     IF shot$ = "surface" THEN DrawSurface(path$, work$)
+ENDSUB
+
+FUNC CompareError$(path_a$ AS STRING, path_b$ AS STRING) AS STRING
+    TRY
+        DIM c AS MAP = SCENE.COMPARE(path_a$, path_b$)
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+' A picture whose header states 30000 x 30000 and a file that is no picture
+' are refused by the comparison and drawn as a checker with a warning.
+SUB RefusedPictures(work$ AS STRING)
+    DIM small$ AS STRING = PATH.JOIN$(work$, "small.png")
+    DIM big$ AS STRING = PATH.JOIN$(work$, "big.png")
+    DIM other$ AS STRING = PATH.JOIN$(work$, "other.png")
+    DIM shown$ AS STRING = PATH.JOIN$(work$, "shown.png")
+    DIM root AS INTEGER = SCENE.CREATE("scene")
+    DIM cam AS INTEGER = Camera(root, [0, 0, 3], [0, 0, 0])
+    SCENE.SNAPSHOT(root, cam, small$, 8, 4)
+    DIM png$ AS STRING = BINREADER$(small$)
+    BINWRITER big$, LEFT$(png$, 16) + PACK$(">II", 30000, 30000) + MID$(png$, 24)
+    BINWRITER other$, "BM" + REPEAT$("x", 100)
+
+    DIM msg$ AS STRING = CompareError$(small$, big$)
+    Check(STARTSWITH(msg$, "SCENE.COMPARE") ANDALSO INSTR(msg$, "30000 x 30000") >= 0, "a picture of 30000 x 30000 is refused by its header")
+    msg$ = CompareError$(other$, small$)
+    Check(STARTSWITH(msg$, "SCENE.COMPARE") ANDALSO INSTR(msg$, "other.png") >= 0, "a file that is no PNG or JPG is refused and named")
+
+    DIM paint AS INTEGER = SCENE.CREATE("basic", {"map": big$})
+    DIM gone AS INTEGER = Mesh(root, SCENE.CREATE("box"), paint, [0, 0, 0])
+    SCENE.SNAPSHOT(root, cam, shown$, 8, 4)
+    DIM told AS MAP = SCENE.STATS()
+    Check(told{"warning_count"} = 1, "a map of 30000 x 30000 gives one warning")
+    SCENE.SET(paint, "map", other$)
+    SCENE.SNAPSHOT(root, cam, shown$, 8, 4)
+    told = SCENE.STATS()
+    Check(told{"warning_count"} = 1, "a map that is no picture gives one warning")
+
+    SCENE.SET(cam, "position", [0, 0, SQR(-1)])
+    msg$ = ""
+    TRY
+        SCENE.SNAPSHOT(root, cam, shown$, 8, 4)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Check(STARTSWITH(msg$, "SCENE.SNAPSHOT") ANDALSO INSTR(msg$, "not finite") >= 0, "a camera at a place that is not a number is an error")
+    DIM made AS ARRAY = [small$, big$, other$, shown$]
+    DIM one$ AS STRING
+    FOR EACH one$ IN made
+        IF FILE.EXISTS(one$) THEN KILL one$
+    NEXT one$
 ENDSUB
 
 SUB RunAll()
@@ -164,6 +217,7 @@ SUB RunAll()
         ENDIF
         IF FILE.EXISTS(got$) THEN KILL got$
     NEXT shot$
+    IF can_draw ANDALSO NOT renew THEN RefusedPictures(work$)
     DIM tile$ AS STRING = PATH.JOIN$(work$, "tile.png")
     IF FILE.EXISTS(tile$) THEN KILL tile$
     RMDIR work$

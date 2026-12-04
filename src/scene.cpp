@@ -73,7 +73,7 @@ int64_t handle_arg(const Value& v, const char* fn) {
     if (!is_number(v))
         throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": a handle is a number");
     double n = v.to_double();
-    if (!(std::fabs(n) <= 9e15) || n != std::floor(n))
+    if (!std::isfinite(n) || !(std::fabs(n) <= 9e15) || n != std::floor(n))
         throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": a handle is a whole number");
     return (int64_t)n;
 }

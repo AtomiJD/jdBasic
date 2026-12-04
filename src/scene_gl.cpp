@@ -534,6 +534,79 @@ GLuint checker_texture() {
     return g_context.checker;
 }
 
+// The most pixels along one side and in all that a picture file may have.
+const int64_t kMostSide = 16384;
+const int64_t kMostPixels = 8192LL * 8192LL;
+
+// Reads the size a PNG or JPG file states in its header. false for any other
+// file.
+bool header_size(SDL_IOStream* io, int64_t& w, int64_t& h) {
+    unsigned char head[24];
+    if (SDL_ReadIO(io, head, 2) != 2) return false;
+    if (head[0] == 0x89 && head[1] == 'P') {
+        static const unsigned char rest[6] = {'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+        if (SDL_ReadIO(io, head + 2, 22) != 22) return false;
+        if (std::memcmp(head + 2, rest, 6) != 0 || std::memcmp(head + 12, "IHDR", 4) != 0) return false;
+        w = ((int64_t)head[16] << 24) | (head[17] << 16) | (head[18] << 8) | head[19];
+        h = ((int64_t)head[20] << 24) | (head[21] << 16) | (head[22] << 8) | head[23];
+        return true;
+    }
+    if (head[0] != 0xFF || head[1] != 0xD8) return false;
+    for (int segment = 0; segment < 4096; segment++) {
+        unsigned char mark[2];
+        if (SDL_ReadIO(io, mark, 2) != 2 || mark[0] != 0xFF) return false;
+        while (mark[1] == 0xFF)
+            if (SDL_ReadIO(io, mark + 1, 1) != 1) return false;
+        const unsigned char m = mark[1];
+        if (m == 0xD9 || m == 0xDA) return false;
+        if (m == 0x01 || (m >= 0xD0 && m <= 0xD7)) continue;
+        unsigned char len[2];
+        if (SDL_ReadIO(io, len, 2) != 2) return false;
+        const int length = (len[0] << 8) | len[1];
+        if (length < 2) return false;
+        if (m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) {
+            unsigned char frame[5];
+            if (length < 7 || SDL_ReadIO(io, frame, 5) != 5) return false;
+            h = (frame[1] << 8) | frame[2];
+            w = (frame[3] << 8) | frame[4];
+            return true;
+        }
+        if (SDL_SeekIO(io, length - 2, SDL_IO_SEEK_CUR) < 0) return false;
+    }
+    return false;
+}
+
+// A PNG or JPG file as RGBA rows, or nullptr with the reason in `why`. The
+// size is read from the header and checked before the picture is decoded.
+SDL_Surface* load_picture(const std::string& path, std::string& why) {
+    SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
+    if (!io) { why = SDL_GetError(); return nullptr; }
+    int64_t w = 0, h = 0;
+    if (!header_size(io, w, h)) {
+        SDL_CloseIO(io);
+        why = "it is not a PNG or JPG picture";
+        return nullptr;
+    }
+    if (w < 1 || h < 1 || w > kMostSide || h > kMostSide || w * h > kMostPixels) {
+        SDL_CloseIO(io);
+        why = "the picture is " + std::to_string(w) + " x " + std::to_string(h) + ", a picture has up to " +
+              std::to_string(kMostSide) + " pixels on a side and " + std::to_string(kMostPixels) + " in all";
+        return nullptr;
+    }
+    if (SDL_SeekIO(io, 0, SDL_IO_SEEK_SET) < 0) {
+        SDL_CloseIO(io);
+        why = SDL_GetError();
+        return nullptr;
+    }
+    SDL_Surface* loaded = IMG_Load_IO(io, true);
+    if (!loaded) { why = SDL_GetError(); return nullptr; }
+    if (loaded->format == SDL_PIXELFORMAT_RGBA32) return loaded;
+    SDL_Surface* rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(loaded);
+    if (!rgba) why = SDL_GetError();
+    return rgba;
+}
+
 // Loads the file once per context. The first row of the texture is the
 // bottom row of the picture, so v grows upwards.
 GpuTexture& gpu_texture(const Lookup& look) {
@@ -544,22 +617,16 @@ GpuTexture& gpu_texture(const Lookup& look) {
     if (found != g_context.textures.end()) return found->second;
     GpuTexture& t = g_context.textures[key];
 
-    SDL_Surface* loaded = IMG_Load(path.c_str());
-    if (!loaded) { t.why_not = SDL_GetError(); return t; }
+    SDL_Surface* rgba = load_picture(path, t.why_not);
+    if (!rgba) return t;
     GLint limit = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limit);
-    const int w = loaded->w, h = loaded->h;
+    const int w = rgba->w, h = rgba->h;
     if (w < 1 || h < 1 || w > limit || h > limit) {
-        SDL_DestroySurface(loaded);
+        SDL_DestroySurface(rgba);
         t.why_not = "the picture is " + std::to_string(w) + " x " + std::to_string(h) +
                     ", this GL context takes up to " + std::to_string(limit);
         return t;
-    }
-    SDL_Surface* rgba = loaded;
-    if (loaded->format != SDL_PIXELFORMAT_RGBA32) {
-        rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
-        SDL_DestroySurface(loaded);
-        if (!rgba) { t.why_not = SDL_GetError(); return t; }
     }
     std::vector<unsigned char> texels;
     try {
@@ -1194,7 +1261,8 @@ void collect_lights(int64_t root, const double view[16], const double projection
     if (!find(top)) return;
     const Object* scene = find(top);
     if (scene->kind == Kind::Scene && scene->fog != 0) {
-        if (scene->fog == 1 && !(scene->fogfar > scene->fognear))
+        if (scene->fog == 1 && (!std::isfinite(scene->fognear) || !std::isfinite(scene->fogfar) ||
+                                !(scene->fogfar > scene->fognear)))
             fail(g_drawing_fn, "linear fog needs a \"fogfar\" above \"fognear\"");
         g_fog.mode = scene->fog;
         for (int i = 0; i < 3; i++) g_fog.color[i] = (GLfloat)(scene->fogcolor[i] / 255.0);
@@ -1489,6 +1557,9 @@ void camera_matrices(const Object& camera, int64_t camera_handle, double aspect_
     projection_matrix(camera, projection, fn, aspect_for_zero);
     double camera_world[16];
     world_matrix(camera_handle, camera_world);
+    for (int i = 0; i < 16; i++)
+        if (!std::isfinite(projection[i]) || !std::isfinite(camera_world[i]))
+            fail(fn, "the camera's place or projection is not finite");
     if (!mat4_invert(view, camera_world)) fail(fn, "the camera's transform cannot be inverted (a scale of 0)");
 }
 
@@ -1636,12 +1707,9 @@ namespace {
 
 // A picture file as RGBA rows; raises with the file's name when it cannot be read.
 SDL_Surface* load_rgba_file(const std::string& path, const char* fn) {
-    SDL_Surface* loaded = IMG_Load(path.c_str());
-    if (!loaded) fail(fn, "cannot read the picture \"" + path + "\": " + SDL_GetError());
-    if (loaded->format == SDL_PIXELFORMAT_RGBA32) return loaded;
-    SDL_Surface* rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
-    SDL_DestroySurface(loaded);
-    if (!rgba) fail(fn, "cannot read the picture \"" + path + "\": " + SDL_GetError());
+    std::string why;
+    SDL_Surface* rgba = load_picture(path, why);
+    if (!rgba) fail(fn, "cannot read the picture \"" + path + "\": " + why);
     return rgba;
 }
 
