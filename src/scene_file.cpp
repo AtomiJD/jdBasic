@@ -24,7 +24,10 @@ namespace {
 const int kDeepestTree = 200;
 // A node is an object inside the "children" array of its parent.
 const int kDeepestJson = kDeepestTree * 2 + 16;
-const size_t kMostFileBytes = 512u * 1024u * 1024u;
+const size_t kMostFileBytes = 256u * 1024u * 1024u;
+// The most values other than plain numbers, and the most numbers, one text may hold.
+const size_t kMostValues = 2000000;
+const size_t kMostNumbers = 64000000;
 
 char decimal_point() {
     const struct lconv* lc = std::localeconv();
@@ -36,6 +39,7 @@ struct Parser {
     size_t at = 0;
     const char* fn;
     char point = decimal_point();
+    size_t n_values = 0, n_numbers = 0;
 
     [[noreturn]] void stop(const char* what) {
         size_t line = 1;
@@ -160,6 +164,7 @@ struct Parser {
 
     Json value(int depth) {
         if (depth > kDeepestJson) stop("nested too deep");
+        if (++n_values > kMostValues) stop("more than 2000000 values");
         blanks();
         if (at >= s.size()) stop("the text ends where a value is expected");
         Json v;
@@ -192,10 +197,13 @@ struct Parser {
                 blanks();
                 const bool numeric = at < s.size() && (s[at] == '-' || (s[at] >= '0' && s[at] <= '9'));
                 if (numeric && v.type == Json::Numbers) {
+                    if (++n_numbers > kMostNumbers) stop("more than 64000000 numbers");
                     v.numbers.push_back(number());
                 } else {
                     if (v.type == Json::Numbers) {
                         v.type = Json::Array;
+                        n_values += v.numbers.size();
+                        if (n_values > kMostValues) stop("more than 2000000 values");
                         for (double d : v.numbers) {
                             Json n;
                             n.type = Json::Number;
