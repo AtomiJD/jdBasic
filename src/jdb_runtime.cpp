@@ -1745,6 +1745,14 @@ void* jdb_index_base(int64_t bits, double shown) {
     return nullptr;
 }
 
+// 1 when the cell stores a VM value by its own per-cell tag, else 0. An
+// array without per-cell tags says nothing about a cell, and the bits of a
+// cell are never taken as evidence.
+int32_t jdb_array_cell_is_vm(JdbArray* arr, int64_t idx) {
+    if (!arr || idx < 0 || idx >= arr->length || !arr_tagged(arr)) return 0;
+    return arr->elem_tags[idx] == JD_TAG_VM_HANDLE ? 1 : 0;
+}
+
 // LEN of an f64 slot whose kind only the running program knows: pointer
 // bits name a container (a map when the counts say so, otherwise an
 // array); a number has length 0, as in the interpreter.

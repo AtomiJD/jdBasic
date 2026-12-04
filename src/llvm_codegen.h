@@ -505,6 +505,10 @@ private:
         // i1, for a runtime-tagged answer: it is an array this call built
         // for its caller alone, which the caller registers with the counts.
         LLVMValueRef fresh_arr = nullptr;
+        // i1, for an array cell read as a number ahead of a key read: the
+        // cell's own per-cell tag says it stores a VM value, so the key is
+        // read through the bridge with the bits as the VM handle.
+        LLVMValueRef cell_vm = nullptr;
     };
     // An argument a builtin's own path already evaluated before it fell
     // through to the general call: the general path takes it from here
@@ -1002,6 +1006,12 @@ private:
     // The container an f64- or i64-carried value names when it is indexed:
     // pointer bits as the pointer, a number as the interpreter's error.
     LLVMValueRef index_base_ptr(const TypedValue& tv);
+    // A key read on an array cell read as a number that carries cell_vm: a
+    // cell storing a VM value reads the key through the bridge, any other
+    // cell takes the native path of index_base_ptr. Answers a tagged value,
+    // or the kind the leaf hint names.
+    TypedValue key_read_on_cell(const TypedValue& cell, LLVMValueRef key,
+                                bool want_ptr, int leaf_hint, bool optional);
     // A native array gathered at positions that are a VM array (a JSON
     // answer held AS ARRAY): the positions become a native array first.
     LLVMValueRef gather_at_vm_positions(LLVMValueRef arr_ptr, LLVMValueRef idx_handle);
