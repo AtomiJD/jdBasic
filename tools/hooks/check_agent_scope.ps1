@@ -107,7 +107,7 @@ if ($agent -eq 'test-author') {
     if ($cmd -match '\.\.|\$|`|[<>]\(|\r|\n') { Deny "a command of the test author has no .., no variable and no substitution." }
     $file = '(tests|tmp)/[\w./-]+'
     $shapes = @(
-      "^(\./)?build/jdBasic(\.exe)?( (-c|--lint))? $file\.jdb( 2>&1)?$",
+      "^(\./)?build(_test)?/jdBasic(\.exe)?( (-c|--lint))? $file\.jdb( 2>&1)?$",
       "^\./$file\.exe( 2>&1)?$",
       "^rm -f $file\.exe$",
       "^(tail|head) -(n )?\d+$",

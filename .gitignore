@@ -39,6 +39,9 @@ godot/rpg-demo/assets/dungeon/
 
 # ── Build outputs ─────────────────────────────────────────────────
 build/
+# A copy of build/ that the test author runs against, so build/ can be
+# rebuilt while a test is being written.
+build_test/
 
 # Stable jdBasic.exe + DLLs that the MCP server runs against. Decoupled
 # from build/ so a fresh `build.bat` can replace build/jdBasic.exe even
