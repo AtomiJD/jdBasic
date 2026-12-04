@@ -17,13 +17,15 @@ TPLDIRS="${TPLDIRS:-/opt/jdtrakr/jdtrakr_tpl /opt/jdtrakr/jdweb_tpl}"
 DRY=0
 [ "${1:-}" = "--dry" ] && DRY=1
 
-# byte-exact sha256 (base64) of every inline <script>...</script> across all templates
+# sha256 (base64) of every inline <script>...</script> across all templates, over
+# the text as a browser hashes it: CRLF and CR read as LF
 HASHES=$(for d in $TPLDIRS; do
   for f in "$d"/*.html; do
     [ -f "$f" ] || continue
     perl -MDigest::SHA=sha256 -MMIME::Base64 -0777 -e '
       for my $file (@ARGV) {
         open(my $fh, "<", $file) or next; local $/; my $data = <$fh>;
+        $data =~ s/\r\n?/\n/g;
         while ($data =~ /<script>(.*?)<\/script>/sg) {
           print "sha256-" . encode_base64(sha256($1), "") . "\n";
         }
