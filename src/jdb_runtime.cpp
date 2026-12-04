@@ -798,16 +798,10 @@ static void rc_cell_out(JdbArray* arr, int64_t idx);
 static void rc_implicit_overwrite(JdbArray* arr, int64_t idx);
 static void rc_disown_cell(const void* holder, double old);
 
-// ── Cell kinds ──
-// What one cell holds. An array with per-cell tags (bit 3) says so per cell;
-// otherwise the array-wide bits describe every cell: bit 1 strings, bit 0
-// rows, and only a value that looks like a pointer can be a row.
 // JDB_GUESS_REPORT: each place that decides a kind without a tag counts how
 // often it did, and the counts go to stderr when the program ends.
-enum GuessSite { GS_CELL_KIND_ROW, GS_CELL_KIND_NUM, GS_CLASSIFY_PTR, GS_CLASSIFY_NUM, GS_CLASSIFY_NOFLAG, GS_CLASSIFY_SCAN, GS_INDEX_BASE,
-                 GS_LEN_BITS, GS_VAL_PTR, GS_COUNT };
+enum GuessSite { GS_CLASSIFY_SCAN, GS_INDEX_BASE, GS_LEN_BITS, GS_VAL_PTR, GS_COUNT };
 static const char* const g_guess_names[GS_COUNT] = {
-    "cell_kind: untagged row-or-number cell", "cell_kind: rows bit on a number cell", "classify_elem: bits looked like a pointer", "classify_elem: rows bit on a number cell", "classify_elem: pointer bits without the rows bit",
     "classify_elem: cell found by equal bits", "index_base: bit range",
     "len_bits: bit range", "val_ptr: memory probe" };
 static std::atomic<long long> g_guess_counts[GS_COUNT];
@@ -829,6 +823,10 @@ static inline void guess_note(GuessSite s) {
     if (guess_on()) g_guess_counts[s].fetch_add(1, std::memory_order_relaxed);
 }
 
+// ── Cell kinds ──
+// What one cell holds. An array with per-cell tags (bit 3) says so per cell;
+// otherwise the array-wide bits describe every cell: bit 1 strings, bit 0
+// rows, none of them numbers. Every writer keeps them so.
 static inline bool arr_tagged(const JdbArray* a) { return (a->flags & 8) && a->elem_tags; }
 static inline bool bits_look_ptr(double d) {
     union { double d; uint64_t u; } u; u.d = d;
@@ -837,11 +835,7 @@ static inline bool bits_look_ptr(double d) {
 static inline int cell_kind(const JdbArray* a, int64_t i) {
     if (arr_tagged(a)) return a->elem_tags[i];
     if (a->flags & 2) return JD_TAG_STR;
-    if (a->flags & 1) {
-        guess_note(GS_CELL_KIND_ROW);
-        if (bits_look_ptr(a->data[i])) return JD_TAG_ARR;
-        guess_note(GS_CELL_KIND_NUM);
-    }
+    if (a->flags & 1) return JD_TAG_ARR;
     return JD_TAG_F64;
 }
 static inline bool kind_is_num(int k) {
@@ -3566,47 +3560,27 @@ void jdb_array_set_date_elems(JdbArray* arr) {
     if (arr) arr->flags |= 16;
 }
 
-// Classify a single cell of a mixed-type array. Used by the codegen for
-// INDEX access on arrays that contain *both* numeric and pointer (string
-// or nested-array) elements: the array-wide flags say "has pointers" but
-// individual cells may still be raw doubles.
-//
-// Heuristic: a real f64 number's raw bits are at least 2^52 (the lowest
-// non-zero exponent), well above the userspace pointer range (< 2^47 on
-// x86_64 Linux/Win). Cells whose bits look numeric stay as F64; cells
-// whose bits look like a pointer dispatch to STR or ARR depending on the
-// array-wide has_string flag.
-//
-// Returns a JdTag value:
-//   1 = JD_TAG_F64
-//   2 = JD_TAG_STR
-//   3 = JD_TAG_ARR
+// The kind of a cell of an array, given the cell's value. An array with
+// per-cell tags answers the tag of the cell with these bits, a value that is
+// no cell of it reads as a number; otherwise the array-wide bits name the
+// kind of every cell.
 int32_t jdb_array_classify_elem(JdbArray* arr, double d) {
-    if (!arr) return 1;  // F64
-    // Per-cell tags from the tagged ARRAY_LITERAL path. The classifier
-    // is called via mixed_array_vars dispatch and trusts the explicit
-    // per-cell tag when present, rather than the looks_ptr heuristic.
+    if (!arr) return JD_TAG_F64;
     if ((arr->flags & 8) != 0 && arr->elem_tags != nullptr) {
-        // Find this cell's index by pointer arithmetic - d here is a copy
-        // of arr->data[idx], but the caller doesn't pass idx. Fall through
-        // to the heuristic if we can't map it.
+        // The caller passes a copy of the cell, not its index.
         guess_note(GS_CLASSIFY_SCAN);
         for (int64_t i = 0; i < arr->length; i++) {
             if (arr->data[i] == d) return (int32_t)arr->elem_tags[i];
         }
+        return JD_TAG_F64;
     }
     // Every cell is a date, so a plain number out of one is still a date.
     if ((arr->flags & 16) != 0) return JD_TAG_DATE;
     // Every cell is a truth value, so a plain 0/1 out of one is boolean.
     if ((arr->flags & 4) != 0) return JD_TAG_BOOL;
-    union { double d; uint64_t u; } u; u.d = d;
-    bool looks_ptr = (u.u != 0 && u.u < (1ULL << 47));
-    if ((arr->flags & 1) && !looks_ptr) guess_note(GS_CLASSIFY_NUM);
-    if (!(arr->flags & 1) && looks_ptr) guess_note(GS_CLASSIFY_NOFLAG);
-    if (!looks_ptr) return 1;  // F64
-    guess_note(GS_CLASSIFY_PTR);
-    bool has_string = (arr->flags & 2) != 0;
-    return has_string ? 2 : 3;  // STR or ARR
+    if ((arr->flags & 2) != 0) return JD_TAG_STR;
+    if ((arr->flags & 1) != 0) return JD_TAG_ARR;
+    return JD_TAG_F64;
 }
 
 // String * int → repeat: "-" * 5 → "-----"
