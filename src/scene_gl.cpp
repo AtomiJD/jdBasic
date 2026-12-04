@@ -120,6 +120,7 @@ Context g_context;
 // The context SCENE.SNAPSHOT and SCENE.SHEET draw in while no GL.WINDOW is open.
 SDL_Window*   g_hidden_window  = nullptr;
 SDL_GLContext g_hidden_context = nullptr;
+bool          g_hidden_holds_video = false;
 
 #ifdef __EMSCRIPTEN__
 const char* kShaderHeader = "#version 300 es\nprecision highp float;\n";
@@ -253,12 +254,15 @@ void build_program(const char* fn) {
 }
 
 void drop_hidden_context() {
-    if (!SDL_WasInit(SDL_INIT_VIDEO)) { g_hidden_context = nullptr; g_hidden_window = nullptr; }
+    bool video = SDL_WasInit(SDL_INIT_VIDEO) != 0;
+    if (!video) { g_hidden_context = nullptr; g_hidden_window = nullptr; }
     if (g_context.owner == g_hidden_context) g_context = Context();
     if (g_hidden_context) SDL_GL_DestroyContext(g_hidden_context);
     if (g_hidden_window) SDL_DestroyWindow(g_hidden_window);
     g_hidden_context = nullptr;
     g_hidden_window = nullptr;
+    if (video && g_hidden_holds_video) SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
+    g_hidden_holds_video = false;
 }
 
 void use_hidden_context(const char* fn) {
@@ -267,6 +271,7 @@ void use_hidden_context(const char* fn) {
         if (g_context.owner == g_hidden_context) g_context = Context();
         g_hidden_context = nullptr;
         g_hidden_window = nullptr;
+        g_hidden_holds_video = false;
     }
     if (g_hidden_context) {
         if (!SDL_GL_MakeCurrent(g_hidden_window, g_hidden_context))
@@ -280,13 +285,12 @@ void use_hidden_context(const char* fn) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+    g_hidden_holds_video = true;
     g_hidden_window = SDL_CreateWindow("", 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
-    if (!g_hidden_window) fail(fn, std::string("no GL context: ") + SDL_GetError());
-    g_hidden_context = SDL_GL_CreateContext(g_hidden_window);
+    if (g_hidden_window) g_hidden_context = SDL_GL_CreateContext(g_hidden_window);
     if (!g_hidden_context) {
         std::string why = SDL_GetError();
-        SDL_DestroyWindow(g_hidden_window);
-        g_hidden_window = nullptr;
+        drop_hidden_context();
         fail(fn, "no GL context: " + why);
     }
     SDL_GL_MakeCurrent(g_hidden_window, g_hidden_context);
@@ -454,6 +458,7 @@ void clear_to(const double background[3], View mode) {
 // Draws the visible meshes of `root` and below into the viewport that is set.
 void draw_tree(int64_t root, const double root_world[16], const double view[16],
                const double projection[16], View mode) {
+    GLboolean blend_before = glIsEnabled(GL_BLEND);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
@@ -493,7 +498,7 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
 
     glFrontFace(GL_CCW);
     glBlendFunc(GL_ONE, GL_ZERO);
-    glDisable(GL_BLEND);
+    if (blend_before) glEnable(GL_BLEND); else glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
     gl.BindVertexArray(0);
@@ -602,11 +607,10 @@ void camera_matrices(const Object& camera, int64_t camera_handle, double aspect_
     if (!mat4_invert(view, camera_world)) fail(fn, "the camera's transform cannot be inverted (a scale of 0)");
 }
 
-// The view matrix of an eye at `eye` that looks at `target`.
-void look_from(double view[16], const double eye[3], const double target[3], const double up[3]) {
-    double z[3] = {eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]};
-    double zl = std::sqrt(z[0]*z[0] + z[1]*z[1] + z[2]*z[2]);
-    for (double& c : z) c /= zl;
+// The view matrix of an eye at `eye` that looks against the unit vector
+// `from`, which must not be parallel to `up`.
+void look_from(double view[16], const double eye[3], const double from[3], const double up[3]) {
+    const double z[3] = {from[0], from[1], from[2]};
     double x[3] = {up[1]*z[2] - up[2]*z[1], up[2]*z[0] - up[0]*z[2], up[0]*z[1] - up[1]*z[0]};
     double xl = std::sqrt(x[0]*x[0] + x[1]*x[1] + x[2]*x[2]);
     for (double& c : x) c /= xl;
@@ -713,7 +717,7 @@ void sheet(int64_t node_handle, const std::string& path, int cell, View mode, co
         for (int i = 0; i < 8; i++) {
             double eye[3], view[16];
             for (int axis = 0; axis < 3; axis++) eye[axis] = centre[axis] + sides[i].from[axis] * radius * 2;
-            look_from(view, eye, centre, sides[i].up);
+            look_from(view, eye, sides[i].from, sides[i].up);
             glViewport((i % 4) * cell, (1 - i / 4) * cell, cell, cell);
             draw_tree(node_handle, root_world, view, projection, mode);
         }
