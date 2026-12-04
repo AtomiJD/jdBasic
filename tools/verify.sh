@@ -80,7 +80,7 @@ esac
 copy_exe="build_test/${jdb#build/}"
 snap=0
 if [ ! -f "$copy_exe" ] || [ "$jdb" -nt "$copy_exe" ] ||
-   [ -n "$(find build -maxdepth 1 \( -name 'jdbrt.*' -o -name 'libjdbrt*' -o -name 'jdb_runtime.*' \) -newer "$copy_exe" -print -quit)" ]; then
+   [ -n "$(find build -maxdepth 1 \( -name 'jdb_runtime.*' -o -name 'jdbrt.*' -o -name '*.dll' -o -name '*.so' -o -name help.txt \) -newer "$copy_exe" -print -quit)" ]; then
     tools/snapshot_build.sh 2>&1 | sed "s/^/VERIFY /"
     snap=${PIPESTATUS[0]}
 fi

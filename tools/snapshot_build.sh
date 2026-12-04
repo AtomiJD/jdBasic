@@ -23,18 +23,24 @@ esac
 mkdir -p build_test
 rm -f build_test/*.old 2>/dev/null
 
+# A mixed copy is worse than none: the compiler goes aside under a name of
+# its own (a held .old may already be taken), the file is named, exit 1.
+withdraw() {
+    mv "build_test/$exe" "build_test/$exe.withdrawn.$$.old" 2>/dev/null || rm -f "build_test/$exe" 2>/dev/null
+    if [ -f "build_test/$exe" ]; then
+        echo "snapshot: $1 could not be replaced and build_test/$exe could not be withdrawn; do not use build_test/ until the next snapshot" >&2
+    else
+        echo "snapshot: $1 could not be replaced; build_test/$exe is withdrawn until the next snapshot" >&2
+    fi
+    exit 1
+}
 replace() {
     local src=$1 dst=build_test/${1##*/}
     [ -f "$src" ] || return 0
     [ -f "$dst" ] && [ ! "$src" -nt "$dst" ] && [ ! "$dst" -nt "$src" ] && return 0
-    if [ -f "$dst" ] && ! cp -p "$src" "$dst" 2>/dev/null; then
-        mv "$dst" "$dst.old" 2>/dev/null && cp -p "$src" "$dst" 2>/dev/null && return 0
-        # A mixed copy is worse than none: the compiler goes aside too.
-        mv "build_test/$exe" "build_test/$exe.old" 2>/dev/null
-        echo "snapshot: $dst is held and could not be replaced; build_test/$exe is withdrawn until the next snapshot" >&2
-        exit 1
-    fi
-    [ -f "$dst" ] || cp -p "$src" "$dst" || exit 1
+    cp -p "$src" "$dst" 2>/dev/null && return 0
+    [ -f "$dst" ] && mv "$dst" "$dst.$$.old" 2>/dev/null && cp -p "$src" "$dst" 2>/dev/null && return 0
+    withdraw "$dst"
 }
 replace "build/$exe"
 for f in $runtime help.txt; do replace "build/$f"; done
