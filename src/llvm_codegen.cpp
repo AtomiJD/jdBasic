@@ -8611,6 +8611,18 @@ void LLVMCodegen::udt_set_text(LLVMValueRef obj, LLVMValueRef field, const Typed
         auto& drop = runtime_funcs["__str_drop"];
         LLVMValueRef d[] = { text };
         LLVMBuildCall2(builder, drop.fn_type, drop.fn, d, 1, "");
+    } else if (val.tag == JD_TAG_RUNTIME && val.runtime_tag && !std::getenv("JDB_NO_STROWN")) {
+        // coerce_to renders every kind but a text, an array, a map and a VM
+        // value into a new buffer, which the member has copied.
+        auto tag_is = [&](int t) {
+            return LLVMBuildICmp(builder, LLVMIntEQ, val.runtime_tag, LLVMConstInt(i32_type, t, 0), "mem_tag_is");
+        };
+        LLVMValueRef kept = LLVMBuildOr(builder,
+            LLVMBuildOr(builder, tag_is(JD_TAG_STR), tag_is(JD_TAG_ARR), "mem_kept"),
+            LLVMBuildOr(builder, tag_is(JD_TAG_NATIVE_MAP), tag_is(JD_TAG_VM_HANDLE), "mem_kept"),
+            "mem_kept");
+        drop_made_text(text, LLVMBuildNot(builder, kept, "mem_made"));
+        drop_read_temp(val, false);
     }
 }
 
@@ -10753,6 +10765,12 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
              (owns_local_string(stmt.var_name) && scopes.back().vars.count(stmt.var_name)))) {
             bool fresh = rhs.owned ||
                          (stmt.expr && expr_yields_fresh_string(*stmt.expr));
+            if (rhs.made_text && !fresh) {
+                LLVMValueRef text = rhs.val;
+                LLVMBuildStore(builder, take_string_ownership(stmt.var_name, rhs, false), vi->alloca_val);
+                drop_made_text(text, rhs.made_text);
+                return;
+            }
             LLVMBuildStore(builder, take_string_ownership(stmt.var_name, rhs, fresh), vi->alloca_val);
             return;
         }
@@ -12021,7 +12039,9 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     if (rhs.tag == JD_TAG_STR && stmt.var_name.back() == '$' && (owns_local_string(stmt.var_name) ||
                                   (scopes.size() == 1 && owned_str_globals.count(stmt.var_name)))) {
         bool fresh = rhs.owned || expr_yields_fresh_string(*stmt.expr);
+        LLVMValueRef text = rhs.val;
         rhs.val = take_string_ownership(stmt.var_name, rhs, fresh);
+        if (rhs.made_text && !fresh) drop_made_text(text, rhs.made_text);
     }
     if (vi) {
         // A double slot takes a whole number or truth value as a double.
@@ -27713,15 +27733,42 @@ void LLVMCodegen::drop_fresh_temp(const Expr& e, const TypedValue& tv) {
 
 LLVMCodegen::TypedValue LLVMCodegen::runtime_into_str_slot(const TypedValue& rhs) {
     TypedValue out{ runtime_to_str(rhs.val, rhs.runtime_tag), JD_TAG_STR };
-    if ((!rhs.fresh_ptr && !rhs.fresh_native) || std::getenv("JDB_NO_STROWN")) return out;
+    if (std::getenv("JDB_NO_STROWN")) return out;
+    LLVMValueRef made = runtime_text_is_made(rhs.runtime_tag);
+    if (!rhs.fresh_ptr && !rhs.fresh_native) {
+        out.made_text = made;
+        return out;
+    }
     // A field read's buffer belongs to the bridge library: the slot gets a
     // copy in this program's heap, and the read goes back.
     auto& own = runtime_funcs["__str_own"];
     LLVMValueRef copy = LLVMBuildCall2(builder, own.fn_type, own.fn, &out.val, 1, "rd_own");
     drop_read_temp(rhs);
+    drop_made_text(out.val, made);
     out.val = copy;
     out.owned = true;
     return out;
+}
+
+LLVMValueRef LLVMCodegen::runtime_text_is_made(LLVMValueRef rtag) {
+    auto tag_is = [&](int t) {
+        return LLVMBuildICmp(builder, LLVMIntEQ, rtag, LLVMConstInt(i32_type, t, 0), "rt_tag_is");
+    };
+    LLVMValueRef kept = LLVMBuildOr(builder,
+        LLVMBuildOr(builder, tag_is(JD_TAG_STR), tag_is(JD_TAG_NONE), "rt_kept"),
+        tag_is(JD_TAG_VM_HANDLE), "rt_kept");
+    return LLVMBuildNot(builder, kept, "rt_made");
+}
+
+void LLVMCodegen::drop_made_text(LLVMValueRef text, LLVMValueRef made) {
+    LLVMBasicBlockRef bb_drop = LLVMAppendBasicBlock(current_fn, "rt.made_drop");
+    LLVMBasicBlockRef bb_done = LLVMAppendBasicBlock(current_fn, "rt.made_done");
+    LLVMBuildCondBr(builder, made, bb_drop, bb_done);
+    LLVMPositionBuilderAtEnd(builder, bb_drop);
+    auto& sd = runtime_funcs["__str_drop"];
+    LLVMBuildCall2(builder, sd.fn_type, sd.fn, &text, 1, "");
+    LLVMBuildBr(builder, bb_done);
+    LLVMPositionBuilderAtEnd(builder, bb_done);
 }
 
 void LLVMCodegen::mark_native_read(TypedValue& tv) {

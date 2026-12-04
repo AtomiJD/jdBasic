@@ -4032,8 +4032,8 @@ char* jdb_map_get_str(JdbMap* m, const char* key) {
 void jdb_str_mark_none(const char* s) {
     if (s && s == g_last_absent_text) {
         std::lock_guard<std::mutex> lk(none_texts_mx());
-        // Marks of texts freed by other routes would pile up; keep the table small.
-        if (none_texts().size() > 4096) none_texts().clear();
+        // jdb_str_drop removes the mark; a text in a slot that never frees
+        // keeps it, so a NONE stays NONE however many others were marked.
         none_texts().insert(s);
     }
     g_last_absent_text = nullptr;

@@ -507,6 +507,10 @@ private:
         // i1: a string this program's heap copied out for the read (a
         // native map hands out a copy); drop_read_temp gives it back.
         LLVMValueRef fresh_native = nullptr;
+        // i1, for a text read out of a runtime-tagged value: the text was
+        // rendered for this read alone (a date, a number, a bool or a
+        // container), so a slot that copies it drops it afterwards.
+        LLVMValueRef made_text = nullptr;
         // i1, for a runtime-tagged answer: it is an array this call built
         // for its caller alone, which the caller registers with the counts.
         LLVMValueRef fresh_arr = nullptr;
@@ -542,6 +546,10 @@ private:
     // A runtime-tagged value bound for a string slot, as an owned string
     // when it is a field read's fresh buffer.
     TypedValue runtime_into_str_slot(const TypedValue& rhs);
+    // i1: a runtime tag whose text runtime_to_str renders into a new buffer.
+    LLVMValueRef runtime_text_is_made(LLVMValueRef rtag);
+    // Drops text when made (an i1) is set.
+    void drop_made_text(LLVMValueRef text, LLVMValueRef made);
     TypedValue vm_handle_into_kind(TypedValue rhs, VarType vt);
 
     // Top-level string variables the program only ever writes by plain
