@@ -5498,6 +5498,14 @@ void jdb_print_array_elem(JdbArray* arr, int64_t idx) {
             printf("%s", val != 0.0 ? "TRUE" : "FALSE");
             return;
         }
+        if (t == JD_TAG_VM_HANDLE) {
+            // A VM value prints as the VM renders it, as in a whole array.
+            union { double d; int64_t i; } u; u.d = val;
+            const char* s = g_jdrt_handle ? jdrt_val_to_str(g_jdrt_handle, u.i) : nullptr;
+            if (s) jdb_print_str(s);
+            if (s) jdrt_str_free((char*)s);
+            return;
+        }
         if (t == JD_TAG_DATE) {
             char* iso = jdb_cvdate_num(val);
             fputs(iso ? iso : "", stdout);

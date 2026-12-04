@@ -9808,6 +9808,11 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         bool rhs_is_str_lit = stmt.expr && stmt.expr->kind == ExprKind::LITERAL_STRING;
         bool rhs_is_str_call = stmt.expr && stmt.expr->kind == ExprKind::CALL &&
             !stmt.expr->func_name.empty() && stmt.expr->func_name.back() == '$';
+        // A call of an ASYNC FUNC answers a task id, whatever its name.
+        if (rhs_is_str_call) {
+            auto af = user_functions.find(stmt.expr->func_name);
+            if (af != user_functions.end() && af->second.is_async) rhs_is_str_call = false;
+        }
         if (wants_str_slot || rhs_is_str_lit || rhs_is_str_call)
             string_scalar_vars.insert(stmt.var_name);
         if (stmt.expr && stmt.expr->kind == ExprKind::MAP_LITERAL)
@@ -9829,6 +9834,9 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
                 return string_scalar_vars.count(e->str_val) != 0;
             }
             if (e->kind == ExprKind::CALL) {
+                // A call of an ASYNC FUNC answers a task id, whatever its name.
+                auto af = user_functions.find(e->func_name);
+                if (af != user_functions.end() && af->second.is_async) return false;
                 if (!e->func_name.empty() && e->func_name.back() == '$') return true;
                 // $-less builtins that nonetheless return strings.
                 std::string u = e->func_name;
@@ -11127,6 +11135,11 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         bool rhs_is_str_lit = stmt.expr && stmt.expr->kind == ExprKind::LITERAL_STRING;
         bool rhs_is_str_call = stmt.expr && stmt.expr->kind == ExprKind::CALL &&
             !stmt.expr->func_name.empty() && stmt.expr->func_name.back() == '$';
+        // A call of an ASYNC FUNC answers a task id, whatever its name.
+        if (rhs_is_str_call) {
+            auto af = user_functions.find(stmt.expr->func_name);
+            if (af != user_functions.end() && af->second.is_async) rhs_is_str_call = false;
+        }
         if (wants_str_slot || rhs_is_str_lit || rhs_is_str_call)
             string_scalar_vars.insert(stmt.var_name);
         if (stmt.expr && stmt.expr->kind == ExprKind::MAP_LITERAL)
@@ -11141,6 +11154,9 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                 return string_scalar_vars.count(e->str_val) != 0;
             }
             if (e->kind == ExprKind::CALL) {
+                // A call of an ASYNC FUNC answers a task id, whatever its name.
+                auto af = user_functions.find(e->func_name);
+                if (af != user_functions.end() && af->second.is_async) return false;
                 if (!e->func_name.empty() && e->func_name.back() == '$') return true;
                 // $-less builtins that nonetheless return strings.
                 std::string u = e->func_name;
