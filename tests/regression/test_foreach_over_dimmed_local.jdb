@@ -1,0 +1,73 @@
+' A FOR EACH in a SUB or FUNC whose loop variable was DIMmed before as an
+' array walks with a slot of its own; what the DIMmed slot held goes when
+' the SUB ends. A loop over rows of a literal, with the last row kept in a
+' global, uses no more heap after 20000 calls than after 1000. A parameter
+' walked over keeps the caller's array.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+CONST HEAP_LIMIT = 4096
+DIM kept AS ARRAY
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+SUB Walk(k AS INTEGER)
+    DIM k2 AS ARRAY
+    FOR EACH k2 IN [[k, k + 1], [k]]
+    NEXT
+    kept = k2
+ENDSUB
+
+FUNC CountRows(k AS INTEGER) AS INTEGER
+    DIM r AS ARRAY
+    DIM n AS INTEGER = 0
+    FOR EACH r IN [[k], [k, k], [k, k, k]]
+        n = n + LEN(r)
+    NEXT
+    RETURN n
+ENDFUNC
+
+SUB WalkParam(r AS ARRAY)
+    DIM n AS INTEGER = 0
+    FOR EACH r IN [[1], [2]]
+        n = n + 1
+    NEXT
+ENDSUB
+
+SUB RunWalk(passes AS INTEGER)
+    DIM i AS INTEGER
+    FOR i = 1 TO passes
+        Walk(i)
+    NEXT i
+ENDSUB
+
+Walk(7)
+Check(LEN(kept) = 1 AND kept[0] = 7, "the last row walked is kept in the global")
+Check(CountRows(2) = 6, "a FUNC walks every row with its DIMmed loop variable")
+
+DIM mine AS ARRAY = [10, 20, 30]
+WalkParam(mine)
+Check(LEN(mine) = 3 AND mine[2] = 30, "a parameter walked over keeps the caller's array")
+
+RunWalk(1000)
+DIM before AS INTEGER = SYS.HEAP()
+RunWalk(20000)
+DIM middle AS INTEGER = SYS.HEAP()
+RunWalk(20000)
+DIM after AS INTEGER = SYS.HEAP()
+DIM grown AS INTEGER = middle - before
+IF after - middle < grown THEN grown = after - middle
+IF grown >= HEAP_LIMIT THEN PRINT "  grown by "; grown; " bytes"
+Check(grown < HEAP_LIMIT, "FOR EACH over literal rows in a SUB uses no more heap after 20000 calls")
+Check(LEN(kept) = 1 AND kept[0] = 20000, "the global holds the last call's row")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

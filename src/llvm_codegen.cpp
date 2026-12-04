@@ -13754,7 +13754,11 @@ void LLVMCodegen::rc_release_locals(size_t first_scope) {
     auto& fn = runtime_funcs["__rc_release"];
     for (LLVMValueRef slot : orphan_loop_slots) {
         auto fit = rc_count_flags.find(slot);
-        if (fit == rc_count_flags.end()) continue;
+        if (fit == rc_count_flags.end()) {
+            LLVMValueRef a[] = { LLVMBuildLoad2(builder, i64_type, slot, "rc_oloc"), LLVMConstInt(i32_type, 0, 0) };
+            LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 2, "");
+            continue;
+        }
         LLVMTypeRef i8t = LLVMInt8TypeInContext(ctx);
         LLVMValueRef counted = LLVMBuildICmp(builder, LLVMIntNE,
             LLVMBuildLoad2(builder, i8t, fit->second, "rc_ocnt"), LLVMConstInt(i8t, 0, 0), "rc_ocounted");
@@ -14192,7 +14196,9 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
     if (scopes.size() > 1) {
         auto old = scopes.back().vars.find(var_slot);
         if (old != scopes.back().vars.end() && old->second.alloca_val &&
-            rc_count_flags.count(old->second.alloca_val))
+            !LLVMIsAGlobalVariable(old->second.alloca_val) &&
+            (rc_count_flags.count(old->second.alloca_val) ||
+             (rc_tag(old->second.tag) && !current_param_names.count(var_slot))))
             orphan_loop_slots.push_back(old->second.alloca_val);
     }
     VarInfo* key_vi = stmt.label.empty() ? nullptr : make_loop_var(key_slot, JD_TAG_I64);
