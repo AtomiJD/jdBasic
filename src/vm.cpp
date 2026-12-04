@@ -714,6 +714,52 @@ struct QuitDispatch {
     }
 };
 
+// x = APPEND(x, v) grows x's array in place when the instruction after the
+// call stores into the variable that holds it and that variable and args[0]
+// are its only holders. Any other holder (a second name, a cell, a map, a
+// capture, a caller's argument, a FOR EACH) raises the count, and APPEND
+// builds a new array instead. True when args[0] now holds the grown array.
+bool VM::append_in_place(std::vector<Value>& args) {
+    Value& arr = args[0];
+    if (arr.type != ValueType::ARRAY || !arr.obj ||
+        arr.obj->refcount.load(std::memory_order_acquire) != 2 ||
+        arr.as_array()->is_closure)
+        return false;
+    CallFrame& cf = frame();
+    const auto& code = cf.chunk->code;
+    if (cf.ip + 2 >= code.size()) return false;
+    OpCode next = (OpCode)code[cf.ip];
+    uint16_t operand = code[cf.ip + 1] | (code[cf.ip + 2] << 8);
+    const Value* target = nullptr;
+    if (next == OpCode::STORE_VAR) {
+        size_t abs_slot = cf.stack_base + operand;
+        if (abs_slot < sp) target = &stack[abs_slot];
+    } else if (next == OpCode::STORE_STATIC) {
+        if (operand < cf.chunk->static_values.size()) target = &cf.chunk->static_values[operand];
+    } else if (next == OpCode::STORE_GLOBAL && reactive_bindings.empty() &&
+               !cf.chunk->name_is_dotted(operand)) {
+        // Only a store whose slot the inline cache already holds; a constant
+        // is left to STORE_GLOBAL to refuse.
+        const auto& gcache = cf.chunk->global_cache;
+        if (operand < gcache.size() &&
+                (uint32_t)(gcache[operand] >> 32) == func_map_generation) {
+            uint16_t gs = (uint16_t)(gcache[operand] & 0xFFFFu);
+            if (gs < globals.size() && const_global_slots.count(gs) == 0)
+                target = &globals[gs];
+        }
+    }
+    if (!target || target->obj != arr.obj) return false;
+    auto& cells = arr.as_array()->elements;
+    const Value& v = args[1];
+    if (v.type == ValueType::ARRAY && !v.as_array()->is_closure) {
+        const auto& more = v.as_array()->elements;
+        cells.insert(cells.end(), more.begin(), more.end());
+    } else {
+        cells.push_back(v);
+    }
+    return true;
+}
+
 Value VM::invoke_native(const NativeFunc& fn, const std::vector<Value>& args, bool no_vec) {
     QuitDispatch quit_dispatch{tick_counter};
     bool has_arr = false;
@@ -1780,6 +1826,14 @@ void VM::run() {
                 args.resize(argc);
                 ++m_arg_depth;
                 for (int i = argc - 1; i >= 0; i--) args[i] = pop();
+                static const int append_slot = jdb_native_slot("APPEND");
+                if (argc == 2 && slot == append_slot && append_in_place(args)) {
+                    nat_result = std::move(args[0]);
+                    args.clear();
+                    --m_arg_depth;
+                    push(std::move(nat_result));
+                    break;
+                }
                 try {
                     check_native_arity(jdb_native_name(slot), *fn, args.size());
                     nat_result = invoke_native(fn->fn, args, nv != 0);
@@ -1862,6 +1916,10 @@ void VM::run() {
                 std::vector<Value> args(argc);
                 for (int i = argc - 1; i >= 0; i--) {
                     args[i] = pop();
+                }
+                if (argc == 2 && func_name == "APPEND" && append_in_place(args)) {
+                    push(std::move(args[0]));
+                    break;
                 }
                 check_native_arity(func_name, *native_it, args.size());
 
