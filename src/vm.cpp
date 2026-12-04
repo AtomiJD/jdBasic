@@ -787,6 +787,10 @@ Value VM::call_function_idx(int32_t idx, const std::vector<Value>& args) {
 
     size_t new_base = sp;
     for (auto& a : args) push(a);
+    // The trailing parameters the caller left out get their defaults, as
+    // in a CALL from the dispatch loop.
+    if ((int)args.size() >= proto.min_arity)
+        for (int i = (int)args.size(); i < proto.arity; i++) push(proto.defaults[i]);
     size_t needed = new_base + proto.chunk.name_count();
     while (needed >= stack.size()) stack.resize(stack.size() * 2);
     for (size_t i = sp; i < needed; i++) stack[i] = Value::make_none();

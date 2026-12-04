@@ -1001,6 +1001,9 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_funcref_name_add", "__funcref_name_add", void_type, {i8_ptr_type, i8_ptr_type}, -1);
     reg("jdb_funcref_text", "__funcref_text", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
     reg("jdb_take_runtime_call", "__take_runtime_call", i32_type, {}, JD_TAG_I64);
+    // How many arguments an indirect call passed, read by a FUNC wrapper.
+    reg("jdb_set_call_argc", "__set_call_argc", void_type, {i32_type}, -1);
+    reg("jdb_take_call_argc", "__take_call_argc", i32_type, {}, JD_TAG_I64);
     reg("jdb_closure_get", "__closure_get", i64_type, {i32_type}, JD_TAG_I64);
     reg("jdb_closure_get_tag", "__closure_get_tag", i32_type, {i32_type}, JD_TAG_I64);
     // jdb_filter_fn(fn_ptr, array) -> array
@@ -19055,8 +19058,16 @@ LLVMValueRef LLVMCodegen::build_compiled_call_wrapper(const std::string& fn_name
     LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_NONE, 0), spare_t);
     LLVMValueRef any = LLVMBuildICmp(builder, LLVMIntSGT, count,
                                      LLVMConstInt(i32_type, 0, 0), "cfn_any");
+    // A call that passes the required parameters gives the ones it leaves
+    // out their declared defaults.
+    size_t min_args = fi.param_tags.size();
+    if (fi.param_defaults.size() == min_args)
+        while (min_args > 0 && fi.param_defaults[min_args - 1]) min_args--;
+    LLVMValueRef enough = LLVMBuildICmp(builder, LLVMIntSGE, count,
+        LLVMConstInt(i32_type, min_args, 0), "cfn_enough");
     std::vector<LLVMValueRef> inner;
     for (size_t i = 0; i < fi.param_tags.size(); i++) {
+        size_t first_slot = inner.size();
         LLVMValueRef here = LLVMConstInt(i32_type, (int)i, 0);
         LLVMValueRef given = LLVMBuildICmp(builder, LLVMIntSLT, here, count, "cfn_given");
         LLVMValueRef idx = LLVMBuildSelect(builder, given, here,
@@ -19154,6 +19165,15 @@ LLVMValueRef LLVMCodegen::build_compiled_call_wrapper(const std::string& fn_name
                                                 pun_i64_to_f64(bits), "cfn_num"));
                 break;
             }
+        }
+        if (i >= min_args && i < fi.param_defaults.size() && fi.param_defaults[i]) {
+            std::vector<LLVMValueRef> dflt;
+            push_method_arg(codegen_expr(*fi.param_defaults[i]), fi.param_tags[i], dflt);
+            LLVMValueRef use_dflt = LLVMBuildAnd(builder, enough,
+                LLVMBuildNot(builder, given, "cfn_left_out"), "cfn_use_dflt");
+            for (size_t k = 0; k < dflt.size() && first_slot + k < inner.size(); k++)
+                inner[first_slot + k] = LLVMBuildSelect(builder, use_dflt, dflt[k],
+                                                        inner[first_slot + k], "cfn_dflt");
         }
     }
     LLVMTypeRef inner_ty = LLVMGlobalGetValueType(fi.fn);
@@ -19567,6 +19587,22 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
     ScopedRcEscape wrapper_counts(this, false);
     LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(ctx, wrap_fn, "entry");
     LLVMPositionBuilderAtEnd(builder, entry);
+    // A FUNC with defaults reads how many arguments its caller passed, -1
+    // when the caller did not say. Taken before the runtime mark, which
+    // clears it.
+    size_t n_params = fi.param_tags.size();
+    auto has_default = [&](size_t i) {
+        return i < fi.param_defaults.size() && fi.param_defaults[i] != nullptr;
+    };
+    size_t min_args = n_params;
+    while (min_args > 0 && has_default(min_args - 1)) min_args--;
+    LLVMValueRef passed_argc = nullptr;
+    for (size_t i = 0; i < n_params && !passed_argc; i++) {
+        if (!has_default(i)) continue;
+        if (auto* tc = get_runtime_func("__take_call_argc"))
+            passed_argc = LLVMBuildCall2(builder, tc->fn_type, tc->fn, nullptr, 0, "w_argc");
+        break;
+    }
     // Called by a runtime loop or by compiled code (see the text answers
     // below); taken before the FUNC can make calls of its own.
     LLVMValueRef from_runtime = LLVMConstInt(LLVMInt1TypeInContext(ctx), 0, 0);
@@ -19597,8 +19633,8 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
         return phi;
     };
 
-    std::vector<LLVMValueRef> inner_args;
-    for (int i = 0; i < arity; i++) {
+    // Parameter i shaped from the argument the caller passed for it.
+    auto shape_passed = [&](int i, std::vector<LLVMValueRef>& out) {
         LLVMValueRef p = LLVMGetParam(wrap_fn, i);
         int expected = fi.param_tags[i];
         // A map or array parameter reads the argument's kind before the slot
@@ -19642,11 +19678,61 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
             // the side channel, any other caller leaves it unset and the
             // value is taken as a number.
             LLVMValueRef tag = funcref_take_arg_tag(i, pun_f64_to_i64(p));
-            inner_args.push_back(funcref_unwire_bits(p, tag));
-            inner_args.push_back(tag);
+            out.push_back(funcref_unwire_bits(p, tag));
+            out.push_back(tag);
+            return;
+        }
+        out.push_back(p);
+    };
+    // Parameter i shaped from its declared default, as a direct call that
+    // leaves it out passes it.
+    auto shape_default = [&](int i, std::vector<LLVMValueRef>& out) {
+        if ((unsigned)i < kFuncrefTagSlots)
+            LLVMBuildStore(builder, LLVMConstInt(i32_type, -1, 1), funcref_arg_slot(i));
+        push_method_arg(codegen_expr(*fi.param_defaults[i]), fi.param_tags[i], out);
+    };
+
+    std::vector<LLVMValueRef> inner_args;
+    for (int i = 0; i < (int)n_params; i++) {
+        if (i >= arity) {
+            // A wrapper narrower than the FUNC passes the defaults of the
+            // rest; without one the call stays short.
+            if (!has_default(i)) break;
+            shape_default(i, inner_args);
             continue;
         }
-        inner_args.push_back(p);
+        if (!passed_argc || !has_default(i)) {
+            shape_passed(i, inner_args);
+            continue;
+        }
+        // Passed unless the caller said it passed fewer arguments, at least
+        // the required ones.
+        LLVMValueRef unsaid = LLVMBuildICmp(builder, LLVMIntSLT, passed_argc,
+            LLVMConstInt(i32_type, min_args, 0), "w_unsaid");
+        LLVMValueRef reached = LLVMBuildICmp(builder, LLVMIntSGT, passed_argc,
+            LLVMConstInt(i32_type, i, 0), "w_reached");
+        LLVMValueRef given = LLVMBuildOr(builder, unsaid, reached, "w_given");
+        LLVMBasicBlockRef bb_g = LLVMAppendBasicBlock(wrap_fn, "w.given");
+        LLVMBasicBlockRef bb_d = LLVMAppendBasicBlock(wrap_fn, "w.default");
+        LLVMBasicBlockRef bb_j = LLVMAppendBasicBlock(wrap_fn, "w.arg");
+        LLVMBuildCondBr(builder, given, bb_g, bb_d);
+        std::vector<LLVMValueRef> from_g, from_d;
+        LLVMPositionBuilderAtEnd(builder, bb_g);
+        shape_passed(i, from_g);
+        LLVMBasicBlockRef end_g = LLVMGetInsertBlock(builder);
+        LLVMBuildBr(builder, bb_j);
+        LLVMPositionBuilderAtEnd(builder, bb_d);
+        shape_default(i, from_d);
+        LLVMBasicBlockRef end_d = LLVMGetInsertBlock(builder);
+        LLVMBuildBr(builder, bb_j);
+        LLVMPositionBuilderAtEnd(builder, bb_j);
+        for (size_t k = 0; k < from_g.size(); k++) {
+            LLVMValueRef phi = LLVMBuildPhi(builder, LLVMTypeOf(from_g[k]), "w_arg");
+            LLVMValueRef vals[] = { from_g[k], from_d[k] };
+            LLVMBasicBlockRef from[] = { end_g, end_d };
+            LLVMAddIncoming(phi, vals, from, 2);
+            inner_args.push_back(phi);
+        }
     }
 
     LLVMTypeRef inner_ty = LLVMGlobalGetValueType(fi.fn);
@@ -20443,9 +20529,17 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 fn_ptr = LLVMBuildCall2(builder, c_in->fn_type, c_in->fn, ca, 1, "fn_resolved");
                 for (size_t ai = 0; ai < wire_tags.size(); ai++)
                     funcref_put_arg_tag((unsigned)ai, wire_tags[ai]);
+                // The count lets a FUNC wrapper give the parameters this call
+                // leaves out their defaults; it is cleared after the call for
+                // a callee that does not take it.
+                auto* set_argc = get_runtime_func("__set_call_argc");
+                LLVMValueRef argc_a[] = { LLVMConstInt(i32_type, args.size(), 0) };
+                LLVMBuildCall2(builder, set_argc->fn_type, set_argc->fn, argc_a, 1, "");
                 LLVMValueRef result = LLVMBuildCall2(builder, fn_ty, fn_ptr,
                     args.empty() ? nullptr : args.data(),
                     (unsigned)args.size(), "icall");
+                argc_a[0] = LLVMConstInt(i32_type, (unsigned long long)-1, 1);
+                LLVMBuildCall2(builder, set_argc->fn_type, set_argc->fn, argc_a, 1, "");
                 LLVMBuildCall2(builder, c_out->fn_type, c_out->fn, nullptr, 0, "");
                 // An error raised inside the referenced function reaches the
                 // enclosing TRY or unwinds this frame, as after a direct call.

@@ -130,9 +130,25 @@ struct CompiledCall {
 // for the caller to drop.
 static thread_local bool g_runtime_call = false;
 
+// How many arguments the caller of a compiled callback passed, -1 when it
+// did not say (then every parameter of the callee was passed). A FUNC
+// wrapper reads it on entry to give the left-out parameters their
+// defaults; taking the runtime mark clears it, so a call the callee's body
+// makes never reads its caller's count.
+static thread_local int32_t g_call_argc = -1;
+
+extern "C" void jdb_set_call_argc(int32_t n) { g_call_argc = n; }
+
+extern "C" int32_t jdb_take_call_argc(void) {
+    int32_t n = g_call_argc;
+    g_call_argc = -1;
+    return n;
+}
+
 extern "C" int32_t jdb_take_runtime_call(void) {
     bool was = g_runtime_call;
     g_runtime_call = false;
+    g_call_argc = -1;
     return was ? 1 : 0;
 }
 
@@ -140,8 +156,10 @@ template <class Fn, class... A>
 static double call_compiled(Fn fn, A... args) {
     CompiledCall open;
     g_runtime_call = true;
+    g_call_argc = (int32_t)sizeof...(A);
     double r = fn(args...);
     g_runtime_call = false;
+    g_call_argc = -1;
     return r;
 }
 

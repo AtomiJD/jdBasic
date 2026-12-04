@@ -467,6 +467,13 @@ ENDFUNC
 `SUB` takes them the same way. Lambdas do not: their parameter list is a
 bare list of names with no room to write one.
 
+A call through a function reference is a call like any other: `t("x")`
+after `t = Greet@`, a `VARIANT` parameter called inside another `FUNC`,
+and a builtin that calls back with fewer arguments than the function
+declares (`SELECT(Scale@, arr)`, `FILTER`, `REDUCE`, `TAKE_WHILE`,
+`DROP_WHILE`, `OUTER`, `AGG`) all
+give the parameters they leave out their defaults, in both backends.
+
 A wrong argument count names the range it wanted:
 
 ```
