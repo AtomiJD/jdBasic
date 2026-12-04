@@ -206,7 +206,7 @@ void look_at(int64_t handle, Object& o, const double target[3]) {
     double z[3];
     for (int i = 0; i < 3; i++)
         z[i] = is_camera(o.kind) ? wm[12 + i] - target[i] : target[i] - wm[12 + i];
-    if (length3(z) == 0) { z[0] = 0; z[1] = 0; z[2] = 1; }
+    if (length3(z) <= 1e-9 * (1 + length3(&wm[12]))) return;
     normalize3(z);
     const double up[3] = {0, 1, 0};
     double x[3];

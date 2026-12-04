@@ -5,6 +5,7 @@
 #include "scene_core.h"
 #include "scene_gl.h"
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -71,7 +72,10 @@ Value value_of(const scene::Prop& p) {
 int64_t handle_arg(const Value& v, const char* fn) {
     if (!is_number(v))
         throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": a handle is a number");
-    return v.to_int();
+    double n = v.to_double();
+    if (!(std::fabs(n) <= 9e15) || n != std::floor(n))
+        throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": a handle is a whole number");
+    return (int64_t)n;
 }
 
 std::string text_arg(const Value& v, const char* fn, const char* what) {

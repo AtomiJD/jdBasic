@@ -1113,6 +1113,288 @@ SUB Projection()
     Raises(GetError$(node, "projection"), "SCENE.GET", "projection on a node that is no camera is an error")
 ENDSUB
 
+' ---- the order of the property map, and a refused entry ----
+
+SUB CreateOrderAndRefusal()
+    DIM turnLast AS INTEGER = SCENE.CREATE("group", {"rotation": [10, 0, 0], "quaternion": [0, 0.5, 0, 0.8660254]})
+    VecCheck(GetVec(turnLast, "rotation"), [0, 60, 0], "entries are applied in the order the map was written: rotation, then quaternion, reads the quaternion")
+    DIM lookLast AS INTEGER = SCENE.CREATE("group", {"rotation": [0, 30, 0], "lookat": [3, 0, 3]})
+    VecCheck(GetVec(lookLast, "rotation"), [0, 45, 0], "entries are applied in the order the map was written: rotation, then lookat, reads the lookat")
+    DIM lookFirst AS INTEGER = SCENE.CREATE("group", {"lookat": [3, 0, 3], "rotation": [0, 30, 0]})
+    VecCheck(GetVec(lookFirst, "rotation"), [0, 30, 0], "entries are applied in the order the map was written: lookat, then rotation, reads the rotation")
+    DIM placedFirst AS INTEGER = SCENE.CREATE("group", {"position": [0, 0, 5], "lookat": [0, 0, 0]})
+    VecCheck(GetVec(placedFirst, "matrix"), MatProduct(MatTranslation(0, 0, 5), MatRotY(180)), "entries are applied in the order the map was written: position, then lookat, looks from the new position")
+    DIM scaleLast AS INTEGER = SCENE.CREATE("group", {"visible": FALSE, "scale": [1, 2, 3], "name": "zed", "position": [4, 5, 6]})
+    Check(GetFlag(scaleLast, "visible") = FALSE ANDALSO GetText$(scaleLast, "name") = "zed", "a map written against the key order applies visible and name")
+    VecCheck(GetVec(scaleLast, "scale"), [1, 2, 3], "a map written against the key order applies scale")
+    VecCheck(GetVec(scaleLast, "position"), [4, 5, 6], "a map written against the key order applies position")
+
+    DIM props AS MAP = {"rotation": [10, 0, 0], "quaternion": [0.70710678, 0, 0, 0.70710678]}
+    DIM fromVar AS INTEGER = SCENE.CREATE("mesh", props)
+    VecCheck(GetVec(fromVar, "rotation"), [90, 0, 0], "a map in a variable is applied in the order it was written")
+    DIM built AS MAP = {}
+    built{"rotation"} = [10, 0, 0]
+    built{"quaternion"} = [0, 0.5, 0, 0.8660254]
+    DIM fromBuilt AS INTEGER = SCENE.CREATE("group", built)
+    VecCheck(GetVec(fromBuilt, "rotation"), [0, 60, 0], "a map filled key by key is applied in the order it was written")
+
+    ' no object is left behind: nothing uses the geometry or material of a refused mesh
+    DIM brick AS INTEGER = SCENE.CREATE("box")
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    Raises(CreateWithError$("mesh", {"geometry": brick, "material": paint, "position": [1, 2]}), "SCENE.CREATE", "a refused last entry: the error names SCENE.CREATE")
+    NoError(FreeError$(brick), "when an entry is refused no object is left behind: the geometry of the refused map can be freed")
+    NoError(FreeError$(paint), "when an entry is refused no object is left behind: the material of the refused map can be freed")
+    DIM brickTwo AS INTEGER = SCENE.CREATE("box")
+    DIM refusedProps AS MAP = {"geometry": brickTwo, "nosuch": 1}
+    Raises(CreateWithError$("mesh", refusedProps), "SCENE.CREATE", "a refused unknown property in a map variable: the error names SCENE.CREATE")
+    NoError(FreeError$(brickTwo), "no object is left behind when the refused map came from a variable")
+    Raises(CreateWithError$("group", {"quaternion": [0, 0, 0, 0]}), "SCENE.CREATE", "a quaternion of length 0 in the map: the error names SCENE.CREATE")
+    Raises(CreateWithError$("mesh", {"geometry": 99999}), "SCENE.CREATE", "a geometry handle that does not exist in the map: the error names SCENE.CREATE")
+    Raises(CreateWithError$("group", {"lookat": [1, 2, 3], "matrix": [1, 2, 3]}), "SCENE.CREATE", "a read-only matrix after a good entry: the error names SCENE.CREATE")
+ENDSUB
+
+' ---- writing 0 lets go of the geometry or material ----
+
+SUB LettingGo()
+    DIM brick AS INTEGER = SCENE.CREATE("box")
+    DIM paint AS INTEGER = SCENE.CREATE("normal")
+    DIM meshNode AS INTEGER = SCENE.CREATE("mesh", {"geometry": brick, "material": paint})
+    Raises(FreeError$(paint), "SCENE.FREE", "a material in use cannot be freed before 0 is written")
+    SCENE.SET(meshNode, "material", 0)
+    NoError(FreeError$(paint), "writing 0 lets go of the material: it can be freed")
+    Raises(FreeError$(brick), "SCENE.FREE", "writing 0 to material does not let go of the geometry")
+    DIM noHandle AS INTEGER = 0
+    SCENE.SET(meshNode, "geometry", noHandle)
+    NoError(FreeError$(brick), "writing 0 from a variable lets go of the geometry: it can be freed")
+
+    ' writing another handle lets go of the one before as well
+    DIM brickOne AS INTEGER = SCENE.CREATE("box")
+    DIM brickTwo AS INTEGER = SCENE.CREATE("box")
+    SCENE.SET(meshNode, "geometry", brickOne)
+    SCENE.SET(meshNode, "geometry", brickTwo)
+    NoError(FreeError$(brickOne), "a geometry replaced by another is no longer used and can be freed")
+    Raises(FreeError$(brickTwo), "SCENE.FREE", "the geometry written last is the one the mesh still uses")
+ENDSUB
+
+' ---- the nodes below a hidden node keep their own value ----
+
+SUB HiddenBelow()
+    DIM top AS INTEGER = SCENE.CREATE("scene")
+    DIM shownKid AS INTEGER = SCENE.CREATE("group")
+    DIM hiddenKid AS INTEGER = SCENE.CREATE("mesh", {"visible": FALSE})
+    DIM grandKid AS INTEGER = SCENE.CREATE("perspective")
+    SCENE.ADD(top, shownKid)
+    SCENE.ADD(top, hiddenKid)
+    SCENE.ADD(shownKid, grandKid)
+    SCENE.SET(top, "visible", FALSE)
+    Check(GetFlag(shownKid, "visible") = TRUE, "below a hidden node a child keeps its own value TRUE")
+    Check(GetFlag(grandKid, "visible") = TRUE, "below a hidden node a grandchild keeps its own value TRUE")
+    Check(GetFlag(hiddenKid, "visible") = FALSE, "below a hidden node a child keeps its own value FALSE")
+    SCENE.SET(top, "visible", TRUE)
+    Check(GetFlag(hiddenKid, "visible") = FALSE, "showing the parent again leaves a child's own FALSE")
+    Check(GetFlag(shownKid, "visible") = TRUE ANDALSO GetFlag(grandKid, "visible") = TRUE, "showing the parent again leaves the own TRUE of the nodes below")
+    SCENE.SET(shownKid, "visible", FALSE)
+    Check(GetFlag(top, "visible") = TRUE, "hiding a child leaves the parent's value")
+    Check(GetFlag(grandKid, "visible") = TRUE, "hiding a middle node leaves the value of the node below it")
+ENDSUB
+
+' ---- the orthographic projection maps its box to -1..1 ----
+
+' A point of camera space through a projection without perspective.
+FUNC Projected(m AS ARRAY, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE) AS ARRAY
+    DIM outX AS DOUBLE = CDBL(m[0]) * x + CDBL(m[4]) * y + CDBL(m[8]) * z + CDBL(m[12])
+    DIM outY AS DOUBLE = CDBL(m[1]) * x + CDBL(m[5]) * y + CDBL(m[9]) * z + CDBL(m[13])
+    DIM outZ AS DOUBLE = CDBL(m[2]) * x + CDBL(m[6]) * y + CDBL(m[10]) * z + CDBL(m[14])
+    DIM outW AS DOUBLE = CDBL(m[3]) * x + CDBL(m[7]) * y + CDBL(m[11]) * z + CDBL(m[15])
+    RETURN [outX, outY, outZ, outW]
+ENDFUNC
+
+SUB OrthographicBox()
+    DIM flat AS INTEGER = SCENE.CREATE("orthographic", {"left": -3, "right": 5, "bottom": 1, "top": 4, "near": 0.5, "far": 20})
+    DIM proj AS ARRAY = SCENE.GET(flat, "projection")
+    ' the camera looks along -z, so the near plane is at z = -near
+    VecCheck(Projected(proj, -3, 1, -0.5), [-1, -1, -1, 1], "orthographic projection maps left, bottom, near to -1 on every axis")
+    VecCheck(Projected(proj, 5, 4, -20), [1, 1, 1, 1], "orthographic projection maps right, top, far to 1 on every axis")
+    VecCheck(Projected(proj, 1, 2.5, -10.25), [0, 0, 0, 1], "orthographic projection maps the middle of the box to 0 on every axis")
+    VecCheck(proj, [0.25, 0, 0, 0, 0, 2 / 3, 0, 0, 0, 0, -2 / 19.5, 0, -0.25, -5 / 3, -20.5 / 19.5, 1], "orthographic projection of six planes that are not centred is the OpenGL orthographic matrix")
+    DIM plain AS INTEGER = SCENE.CREATE("orthographic")
+    DIM plainProj AS ARRAY = SCENE.GET(plain, "projection")
+    VecCheck(Projected(plainProj, -1, -1, -0.1), [-1, -1, -1, 1], "orthographic projection with the default planes maps left, bottom, near to -1")
+    VecCheck(Projected(plainProj, 1, 1, -1000), [1, 1, 1, 1], "orthographic projection with the default planes maps right, top, far to 1")
+    SCENE.SET(plain, "position", [7, 8, 9])
+    VecCheck(GetVec(plain, "projection"), plainProj, "the orthographic projection does not depend on where the camera stands")
+
+    ' aspect 0 needs the GL window
+    DIM viewer AS INTEGER = SCENE.CREATE("perspective")
+    Raises(GetError$(viewer, "projection"), "SCENE.GET", "reading projection of a camera with aspect 0 without a GL window is an error")
+    SCENE.SET(viewer, "aspect", 2)
+    NoError(GetError$(viewer, "projection"), "reading projection with an aspect other than 0 needs no window")
+    SCENE.SET(viewer, "aspect", 0)
+    Raises(GetError$(viewer, "projection"), "SCENE.GET", "reading projection after aspect was written back to 0 is an error without a GL window")
+    NoError(GetError$(viewer, "matrix"), "matrix of a camera with aspect 0 reads without a window")
+    NoError(GetError$(plain, "projection"), "an orthographic camera has no aspect and reads projection without a window")
+ENDSUB
+
+' ---- 0 and negative numbers are handles that do not exist ----
+
+SUB NoSuchHandles()
+    DIM node AS INTEGER = SCENE.CREATE("group")
+    DIM kid AS INTEGER = SCENE.CREATE("group")
+    DIM meshNode AS INTEGER = SCENE.CREATE("mesh")
+    SCENE.ADD(node, kid)
+    Raises(SetError$(-1, "name", "nobody"), "SCENE.SET", "SCENE.SET with a negative handle is an error")
+    Raises(GetError$(-1, "kind"), "SCENE.GET", "SCENE.GET of kind with the handle -1 is an error")
+    Raises(AddError$(node, -2), "SCENE.ADD", "SCENE.ADD of a negative handle as child is an error")
+    Raises(AddError$(-2, kid), "SCENE.ADD", "SCENE.ADD to a negative handle as parent is an error")
+    Raises(RemoveError$(node, 0), "SCENE.REMOVE", "SCENE.REMOVE of the handle 0 is an error")
+    Raises(RemoveError$(0, kid), "SCENE.REMOVE", "SCENE.REMOVE from the handle 0 is an error")
+    Raises(RemoveError$(node, -5), "SCENE.REMOVE", "SCENE.REMOVE of a negative handle is an error")
+    Raises(RemoveError$(-5, kid), "SCENE.REMOVE", "SCENE.REMOVE from a negative handle is an error")
+    Raises(SetError$(meshNode, "geometry", -1), "SCENE.SET", "a negative geometry handle does not exist and is an error")
+    Raises(SetError$(meshNode, "material", -7), "SCENE.SET", "a negative material handle does not exist and is an error")
+    Raises(CreateWithError$("mesh", {"geometry": -1}), "SCENE.CREATE", "a negative geometry handle in the map of SCENE.CREATE is an error")
+    Check(GetHandle(kid, "parent") = node, "the calls with handles that do not exist changed nothing")
+ENDSUB
+
+' ---- a call that raises changes nothing ----
+
+SUB RaisingChangesNothing()
+    DIM node AS INTEGER = SCENE.CREATE("group", {"position": [1, 2, 3], "rotation": [10, 20, 30], "scale": [2, 3, 4], "name": "kept"})
+    DIM before AS ARRAY = SCENE.GET(node, "matrix")
+    Raises(SetError$(node, "quaternion", [0, 0, 0, 0]), "SCENE.SET", "a quaternion of length 0 on a turned node is an error")
+    VecCheck(GetVec(node, "rotation"), [10, 20, 30], "a refused quaternion changes nothing: rotation")
+    Raises(SetError$(node, "lookat", [1, 2]), "SCENE.SET", "a lookat of two numbers on a turned node is an error")
+    VecCheck(GetVec(node, "rotation"), [10, 20, 30], "a refused lookat changes nothing: rotation")
+    Raises(SetError$(node, "rotation", [1, 2, 3, 4]), "SCENE.SET", "a rotation of four numbers on a turned node is an error")
+    Raises(SetError$(node, "position", [9, "x", 9]), "SCENE.SET", "a position with a string in the middle is an error")
+    Raises(SetError$(node, "scale", [9, 9]), "SCENE.SET", "a scale of two numbers on a scaled node is an error")
+    Raises(SetError$(node, "matrix", MatIdentity()), "SCENE.SET", "a write to matrix on a moved node is an error")
+    VecCheck(GetVec(node, "matrix"), before, "the refused writes changed nothing: matrix")
+    VecCheck(GetVec(node, "position"), [1, 2, 3], "a refused position with one bad cell changes nothing: position")
+    Check(GetText$(node, "name") = "kept", "the refused writes changed nothing: name")
+
+    DIM viewer AS INTEGER = SCENE.CREATE("perspective", {"fov": 70})
+    Raises(SetError$(viewer, "fov", [1, 2]), "SCENE.SET", "a fov that is an array on a camera with fov 70 is an error")
+    Check(Near(GetNum(viewer, "fov"), 70), "a refused fov changes nothing")
+    DIM paint AS INTEGER = SCENE.CREATE("basic", {"color": [1, 2, 3]})
+    Raises(SetError$(paint, "color", [9, 9]), "SCENE.SET", "a color of two numbers is an error")
+    VecCheck(GetVec(paint, "color"), [1, 2, 3], "a refused color changes nothing")
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [4, 5, 6]})
+    Raises(SetError$(world, "background", "blue"), "SCENE.SET", "a background that is a string is an error")
+    VecCheck(GetVec(world, "background"), [4, 5, 6], "a refused background changes nothing")
+
+    ' a refused SCENE.ADD of an already placed child leaves it where it was
+    DIM home AS INTEGER = SCENE.CREATE("group")
+    DIM kid AS INTEGER = SCENE.CREATE("group")
+    DIM below AS INTEGER = SCENE.CREATE("group")
+    DIM brick AS INTEGER = SCENE.CREATE("box")
+    SCENE.ADD(home, kid)
+    SCENE.ADD(kid, below)
+    Raises(AddError$(below, kid), "SCENE.ADD", "adding a node to its own child is an error")
+    Check(GetHandle(kid, "parent") = home, "a refused SCENE.ADD changes nothing: the child did not leave its parent")
+    HandlesCheck(GetVec(home, "children"), [kid], "a refused SCENE.ADD changes nothing: children of the old parent")
+    HandlesCheck(GetVec(below, "children"), [], "a refused SCENE.ADD changes nothing: children of the refused parent")
+    Raises(AddError$(brick, kid), "SCENE.ADD", "adding a placed node to a geometry is an error")
+    Check(GetHandle(kid, "parent") = home, "a refused SCENE.ADD to a geometry leaves the child with its parent")
+    Raises(AddError$(99999, kid), "SCENE.ADD", "adding a placed node to a handle that does not exist is an error")
+    Check(GetHandle(kid, "parent") = home, "a refused SCENE.ADD to a handle that does not exist leaves the child with its parent")
+    Raises(RemoveError$(home, below), "SCENE.REMOVE", "removing a grandchild from the grandparent is an error")
+    Check(GetHandle(below, "parent") = kid, "a refused SCENE.REMOVE changes nothing: parent of the grandchild")
+
+    ' a refused SCENE.FREE leaves the mesh and the geometry as they were
+    DIM meshNode AS INTEGER = SCENE.CREATE("mesh", {"geometry": brick})
+    Raises(FreeError$(brick), "SCENE.FREE", "freeing a geometry in use is an error")
+    Check(GetHandle(meshNode, "geometry") = brick ANDALSO Near(GetNum(brick, "width"), 1), "a refused SCENE.FREE changes nothing: mesh and geometry")
+    DIM paintTwo AS INTEGER = SCENE.CREATE("normal")
+    Raises(SetError$(meshNode, "geometry", paintTwo), "SCENE.SET", "a material written as geometry over a geometry in use is an error")
+    Check(GetHandle(meshNode, "geometry") = brick, "a refused geometry changes nothing: the mesh keeps its geometry")
+    Raises(FreeError$(brick), "SCENE.FREE", "after a refused geometry write the old geometry is still in use")
+ENDSUB
+
+' ---- lookat at the node's own place, and straight above or below ----
+
+FUNC AllFinite(v AS ARRAY) AS BOOLEAN
+    DIM fine AS BOOLEAN = TRUE
+    DIM i AS INTEGER
+    DIM cell AS DOUBLE
+    FOR i = 0 TO LEN(v) - 1
+        cell = CDBL(v[i])
+        IF NOT (cell >= -1000000 ANDALSO cell <= 1000000) THEN fine = FALSE
+        IF INSTR(LCASE$(STR$(cell)), "nan") >= 0 THEN fine = FALSE
+        IF INSTR(LCASE$(STR$(cell)), "inf") >= 0 THEN fine = FALSE
+    NEXT i
+    RETURN fine
+ENDFUNC
+
+FUNC Within(a AS DOUBLE, b AS DOUBLE, tolerance AS DOUBLE) AS BOOLEAN
+    RETURN ABS(a - b) < tolerance
+ENDFUNC
+
+' The node's axis in cells 8..10 is within a hundredth of a degree of the wanted unit vector.
+SUB AxisCheck(m AS ARRAY, wantX AS DOUBLE, wantY AS DOUBLE, wantZ AS DOUBLE, label$)
+    DIM ok AS BOOLEAN = Within(CDBL(m[8]), wantX, 0.0002) ANDALSO Within(CDBL(m[9]), wantY, 0.0002) ANDALSO Within(CDBL(m[10]), wantZ, 0.0002)
+    IF NOT ok THEN PRINT "  got: "; m
+    Check(ok, label$)
+ENDSUB
+
+SUB LookAtEdges()
+    ' a point at the node's own place leaves the node as it is
+    DIM node AS INTEGER = SCENE.CREATE("group", {"position": [1, 2, 3], "rotation": [10, 20, 30], "scale": [2, 3, 4]})
+    DIM before AS ARRAY = SCENE.GET(node, "matrix")
+    NoError(SetError$(node, "lookat", [1, 2, 3]), "lookat at the node's own place is no error")
+    VecCheck(GetVec(node, "rotation"), [10, 20, 30], "lookat at the node's own place leaves the node as it is: rotation is not reset")
+    VecCheck(GetVec(node, "matrix"), before, "lookat at the node's own place leaves the node as it is: matrix")
+    Check(AllFinite(GetVec(node, "quaternion")), "lookat at the node's own place leaves no NaN in quaternion")
+
+    DIM viewer AS INTEGER = SCENE.CREATE("perspective", {"rotation": [-15, 40, 5]})
+    SCENE.SET(viewer, "lookat", [0, 0, 0])
+    VecCheck(GetVec(viewer, "rotation"), [-15, 40, 5], "lookat at the place of a camera at the origin leaves its rotation")
+
+    DIM base AS INTEGER = SCENE.CREATE("group", {"position": [10, 0, 0], "rotation": [0, 90, 0]})
+    DIM arm AS INTEGER = SCENE.CREATE("group", {"position": [0, 0, 2], "rotation": [20, 0, 0]})
+    SCENE.ADD(base, arm)
+    DIM armBefore AS ARRAY = SCENE.GET(arm, "worldmatrix")
+    SCENE.SET(arm, "lookat", [12, 0, 0])
+    VecCheck(GetVec(arm, "rotation"), [20, 0, 0], "lookat at the world place of a node below a parent leaves its rotation")
+    VecCheck(GetVec(arm, "worldmatrix"), armBefore, "lookat at the world place of a node below a parent leaves its worldmatrix")
+
+    ' straight above and below: a camera faces along -z
+    DIM eyeUp AS INTEGER = SCENE.CREATE("perspective")
+    NoError(SetError$(eyeUp, "lookat", [0, 5, 0]), "lookat straight above a camera is no error")
+    DIM upTurn AS ARRAY = SCENE.GET(eyeUp, "rotation")
+    Check(Within(CDBL(upTurn[0]), 90, 0.01), "a camera looking straight above reads rotation x within a hundredth of a degree of 90")
+    Check(Within(CDBL(upTurn[1]), 0, 0.01), "a camera looking straight above reads rotation y within a hundredth of a degree of 0")
+    AxisCheck(GetVec(eyeUp, "matrix"), 0, -1, 0, "a camera looking straight above has its -z axis along +y")
+    Check(AllFinite(GetVec(eyeUp, "quaternion")), "lookat straight above: no cell of quaternion is NaN")
+    Check(AllFinite(GetVec(eyeUp, "matrix")), "lookat straight above: no cell of matrix is NaN")
+    Check(AllFinite(upTurn), "lookat straight above: no cell of rotation is NaN")
+
+    DIM eyeDown AS INTEGER = SCENE.CREATE("perspective", {"position": [2, 9, 3]})
+    SCENE.SET(eyeDown, "lookat", [2, 1, 3])
+    DIM downTurn AS ARRAY = SCENE.GET(eyeDown, "rotation")
+    Check(Within(CDBL(downTurn[0]), -90, 0.01), "a camera looking straight below reads rotation x within a hundredth of a degree of -90")
+    Check(Within(CDBL(downTurn[1]), 0, 0.01), "a camera looking straight below reads rotation y within a hundredth of a degree of 0")
+    AxisCheck(GetVec(eyeDown, "matrix"), 0, 1, 0, "a camera looking straight below has its -z axis along -y")
+    Check(AllFinite(GetVec(eyeDown, "quaternion")), "lookat straight below: no cell of quaternion is NaN")
+    Check(AllFinite(GetVec(eyeDown, "matrix")), "lookat straight below: no cell of matrix is NaN")
+    VecCheck(GetVec(eyeDown, "position"), [2, 9, 3], "lookat straight below leaves position")
+
+    DIM flat AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(flat, "lookat", [0, -4, 0])
+    Check(Within(CDBL(GetVec(flat, "rotation")[0]), -90, 0.01), "an orthographic camera looking straight below reads rotation x within a hundredth of a degree of -90")
+
+    ' every other node faces along +z
+    DIM pointer AS INTEGER = SCENE.CREATE("group")
+    SCENE.SET(pointer, "lookat", [0, 5, 0])
+    AxisCheck(GetVec(pointer, "matrix"), 0, 1, 0, "a group looking straight above has its +z axis along +y")
+    Check(Within(CDBL(GetVec(pointer, "rotation")[0]), -90, 0.01), "a group looking straight above reads rotation x within a hundredth of a degree of -90")
+    Check(AllFinite(GetVec(pointer, "quaternion")) ANDALSO AllFinite(GetVec(pointer, "matrix")), "a group looking straight above: no cell of quaternion or matrix is NaN")
+    SCENE.SET(pointer, "lookat", [0, -5, 0])
+    AxisCheck(GetVec(pointer, "matrix"), 0, -1, 0, "a group looking straight below has its +z axis along -y")
+    Check(Within(CDBL(GetVec(pointer, "rotation")[0]), 90, 0.01), "a group looking straight below reads rotation x within a hundredth of a degree of 90")
+    Check(AllFinite(GetVec(pointer, "quaternion")) ANDALSO AllFinite(GetVec(pointer, "matrix")), "a group looking straight below: no cell of quaternion or matrix is NaN")
+ENDSUB
+
 ' ---- errors ----
 
 SUB Errors()
@@ -1160,8 +1442,8 @@ SUB Errors()
     Raises(GetError$(node, "nosuch"), "SCENE.GET", "reading a property no kind has is an error")
     Raises(SetError$(node, "nosuch", 1), "SCENE.SET", "writing a property no kind has is an error")
     Raises(GetError$(node, ""), "SCENE.GET", "reading the empty property name is an error")
-    Raises(CreateWithError$("group", {"fov": 60}), "SCENE.", "SCENE.CREATE with a property the kind does not have is an error")
-    Raises(CreateWithError$("box", {"position": [1, 2, 3]}), "SCENE.", "SCENE.CREATE of a box with position is an error")
+    Raises(CreateWithError$("group", {"fov": 60}), "SCENE.CREATE","SCENE.CREATE with a property the kind does not have is an error")
+    Raises(CreateWithError$("box", {"position": [1, 2, 3]}), "SCENE.CREATE","SCENE.CREATE of a box with position is an error")
 
     ' a write to a read-only property
     Raises(SetError$(node, "kind", "mesh"), "SCENE.SET", "a write to the read-only kind of a node is an error")
@@ -1171,7 +1453,7 @@ SUB Errors()
     Raises(SetError$(node, "matrix", MatIdentity()), "SCENE.SET", "a write to the read-only matrix is an error")
     Raises(SetError$(node, "worldmatrix", MatIdentity()), "SCENE.SET", "a write to the read-only worldmatrix is an error")
     Check(GetText$(node, "kind") = "group" ANDALSO GetHandle(node, "parent") = 0, "the refused writes left kind and parent unchanged")
-    Raises(CreateWithError$("group", {"parent": world}), "SCENE.", "SCENE.CREATE with a read-only property in the map is an error")
+    Raises(CreateWithError$("group", {"parent": world}), "SCENE.CREATE","SCENE.CREATE with a read-only property in the map is an error")
 
     ' a read of a write-only property
     Raises(GetError$(viewer, "lookat"), "SCENE.GET", "a read of lookat on a camera is an error")
@@ -1201,7 +1483,7 @@ SUB Errors()
     VecCheck(GetVec(node, "position"), [0, 0, 0], "the refused writes left position unchanged")
     VecCheck(GetVec(node, "scale"), [1, 1, 1], "the refused writes left scale unchanged")
     VecCheck(GetVec(node, "quaternion"), [0, 0, 0, 1], "the refused writes left quaternion unchanged")
-    Raises(CreateWithError$("group", {"position": [1, 2]}), "SCENE.", "SCENE.CREATE with a position of two numbers in the map is an error")
+    Raises(CreateWithError$("group", {"position": [1, 2]}), "SCENE.CREATE","SCENE.CREATE with a position of two numbers in the map is an error")
 
     ' a handle of the wrong kind
     Raises(SetError$(meshNode, "geometry", paint), "SCENE.SET", "a geometry that is a material is an error")
@@ -1212,7 +1494,7 @@ SUB Errors()
     Raises(SetError$(meshNode, "geometry", 99999), "SCENE.SET", "a geometry handle that does not exist is an error")
     Raises(SetError$(meshNode, "material", 99999), "SCENE.SET", "a material handle that does not exist is an error")
     Check(GetHandle(meshNode, "geometry") = 0 ANDALSO GetHandle(meshNode, "material") = 0, "the refused writes left geometry and material at 0")
-    Raises(CreateWithError$("mesh", {"geometry": paint}), "SCENE.", "SCENE.CREATE of a mesh with a material as geometry is an error")
+    Raises(CreateWithError$("mesh", {"geometry": paint}), "SCENE.CREATE","SCENE.CREATE of a mesh with a material as geometry is an error")
 
     ' SCENE.RENDER, no GL window is open here
     Raises(RenderError$(world, viewer), "SCENE.RENDER", "SCENE.RENDER without a GL window is an error")
@@ -1233,6 +1515,13 @@ SUB RunAll()
     Tree()
     Freeing()
     Projection()
+    CreateOrderAndRefusal()
+    LettingGo()
+    HiddenBelow()
+    OrthographicBox()
+    NoSuchHandles()
+    RaisingChangesNothing()
+    LookAtEdges()
     Errors()
 ENDSUB
 

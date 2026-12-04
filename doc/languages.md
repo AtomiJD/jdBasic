@@ -3226,7 +3226,7 @@ Every object has the read-only property `"kind"` (its kind as a string). Every n
 | `"rotation"` | `[x, y, z]` (`[0, 0, 0]`) | Euler angles in degrees: the node is turned about its own x axis, then its own y axis, then its own z axis (the matrix is `Rx * Ry * Rz`) |
 | `"quaternion"` | `[x, y, z, w]` (`[0, 0, 0, 1]`) | The same orientation as a quaternion; it is normalised when written, and one of length 0 is an error |
 | `"scale"` | `[x, y, z]` (`[1, 1, 1]`) | A single number sets all three |
-| `"lookat"` | `[x, y, z]`, write only | Turns the node so that it faces that point, given in world coordinates, with +y as up. A camera faces along its own -z axis, every other node along its own +z axis. Below a parent whose three scale factors differ the result is approximate |
+| `"lookat"` | `[x, y, z]`, write only | Turns the node so that it faces that point, given in world coordinates, with +y as up. A camera faces along its own -z axis, every other node along its own +z axis. A point at the node's own place leaves the node as it is; a point straight above or below it is met to within a hundredth of a degree. Below a parent whose three scale factors differ the result is approximate |
 | `"visible"` | BOOLEAN (`TRUE`) | `FALSE` hides the node and everything below it; the nodes below keep their own value |
 | `"name"` | STRING (`""`) | |
 | `"parent"` | handle, read only | `0` without a parent |
