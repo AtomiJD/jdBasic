@@ -1,0 +1,488 @@
+' PLAYTEST: plans and what they answer, FEED and ADVANCE under TAPE.BOT with
+' the frames in which a key is down, the replay of a recorded plan, CHECK,
+' WATCH, BUDGET, the text of REPORT$ and every error with the start of its
+' text. The OS_ calls are only called with arguments they refuse.
+
+OPTION "EXPLICIT"
+
+IMPORT TESTKIT, PLAYTEST
+
+DIM nl$ AS STRING = CHR$(10)
+DIM tapePath$ AS STRING = "tmp/playtest_selftest.tape"
+
+' ---- the message a call raises, or "" ----
+
+FUNC HoldErr$(plan AS ARRAY, keyName$, first AS DOUBLE, later AS DOUBLE) AS STRING
+    DIM msg$ AS STRING = ""
+    DIM got AS ARRAY = []
+    TRY
+        got = PLAYTEST.HOLD(plan, keyName$, first, later)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC TapErr$(plan AS ARRAY, keyName$, atFrame AS DOUBLE) AS STRING
+    DIM msg$ AS STRING = ""
+    DIM got AS ARRAY = []
+    TRY
+        got = PLAYTEST.TAP(plan, keyName$, atFrame)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC ClickErr$(plan AS ARRAY, button AS DOUBLE, x AS DOUBLE, y AS DOUBLE, atFrame AS DOUBLE) AS STRING
+    DIM msg$ AS STRING = ""
+    DIM got AS ARRAY = []
+    TRY
+        got = PLAYTEST.CLICK(plan, button, x, y, atFrame)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FeedErr$(plan AS ARRAY, atFrame AS DOUBLE) AS STRING
+    DIM msg$ AS STRING = ""
+    TRY
+        PLAYTEST.FEED(plan, atFrame)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC AdvanceErr$(plan AS ARRAY) AS STRING
+    DIM msg$ AS STRING = ""
+    DIM more AS BOOLEAN = FALSE
+    TRY
+        more = PLAYTEST.ADVANCE(plan)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC OsKeyErr$(code AS DOUBLE) AS STRING
+    DIM msg$ AS STRING = ""
+    TRY
+        PLAYTEST.OS_KEY(code, TRUE)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC OsButtonErr$(button AS DOUBLE) AS STRING
+    DIM msg$ AS STRING = ""
+    TRY
+        PLAYTEST.OS_BUTTON(button, TRUE)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+SUB ExpectStart(msg$, prefix$, label$)
+    TESTKIT.EQ(LEFT$(msg$, LEN(prefix$)), prefix$, label$)
+ENDSUB
+
+' ---- reading plans, runs and the state of a frame ----
+
+FUNC LastOf(plan AS ARRAY) AS INTEGER
+    RETURN CINT(PLAYTEST.LAST(plan))
+ENDFUNC
+
+FUNC RunNum(run AS MAP, keyName$) AS INTEGER
+    RETURN CINT(run{keyName$})
+ENDFUNC
+
+' The failures of a run joined with " | ".
+FUNC Failures$(run AS MAP) AS STRING
+    DIM texts AS ARRAY = run{"failures"}
+    RETURN JOIN(texts, " | ")
+ENDFUNC
+
+' passed, failed and the number of failures as one text.
+FUNC Score$(run AS MAP) AS STRING
+    DIM texts AS ARRAY = run{"failures"}
+    RETURN STR$(RunNum(run, "passed")) + " passed, " + STR$(RunNum(run, "failed")) + " failed, " + STR$(LEN(texts)) + " texts"
+ENDFUNC
+
+FUNC ScoreWant$(okN AS INTEGER, badN AS INTEGER) AS STRING
+    RETURN STR$(okN) + " passed, " + STR$(badN) + " failed, " + STR$(badN) + " texts"
+ENDFUNC
+
+' The text of a report without carriage returns and without line breaks at its end.
+FUNC Tidy$(report$) AS STRING
+    DIM t$ AS STRING = REPLACE$(report$, CHR$(13), "")
+    DO WHILE LEN(t$) > 0 ANDALSO RIGHT$(t$, 1) = nl$
+        t$ = LEFT$(t$, LEN(t$) - 1)
+    LOOP
+    RETURN t$
+ENDFUNC
+
+' Keys Right, Space and A, the mouse and its middle button as one text.
+FUNC StateText$(r AS BOOLEAN, s AS BOOLEAN, a AS BOOLEAN, x AS DOUBLE, y AS DOUBLE, b AS BOOLEAN) AS STRING
+    RETURN IIF(r, "R", "-") + IIF(s, "S", "-") + IIF(a, "A", "-") + " " + STR$(x) + "," + STR$(y) + " " + IIF(b, "b", "-")
+ENDFUNC
+
+FUNC StateNow$() AS STRING
+    DIM r AS BOOLEAN = GFX.KEYSTATE("Right")
+    DIM s AS BOOLEAN = GFX.KEYSTATE("Space")
+    DIM a AS BOOLEAN = GFX.KEYSTATE("A")
+    DIM b AS BOOLEAN = GFX.MOUSEBUTTON(2)
+    RETURN StateText$(r, s, a, CDBL(GFX.MOUSEX()), CDBL(GFX.MOUSEY()), b)
+ENDFUNC
+
+FUNC FrameNow() AS INTEGER
+    DIM st AS MAP = TAPE.INFO()
+    RETURN CINT(st{"frame"})
+ENDFUNC
+
+FUNC ModeNow$() AS STRING
+    DIM st AS MAP = TAPE.INFO()
+    DIM m$ AS STRING = st{"mode"}
+    RETURN m$
+ENDFUNC
+
+' Plays the plan with ADVANCE to its end, at most most frames; answers the
+' state of every frame joined with " | ".
+DIM played AS INTEGER = 0
+
+FUNC Play$(plan AS ARRAY, most AS INTEGER) AS STRING
+    DIM states AS ARRAY = []
+    played = 0
+    DO WHILE played < most ANDALSO PLAYTEST.ADVANCE(plan)
+        played = played + 1
+        states = APPEND(states, StateNow$())
+    LOOP
+    RETURN JOIN(states, " | ")
+ENDFUNC
+
+FUNC KeyOf$(k AS INTEGER) AS STRING
+    DIM names AS ARRAY = ["Right", "Space", "A"]
+    DIM one$ AS STRING = names[k]
+    RETURN one$
+ENDFUNC
+
+' ---- plans ----
+
+SUB PlanChecks()
+    TESTKIT.SUITE("plans")
+    DIM bare AS ARRAY = PLAYTEST.PLAN()
+    TESTKIT.EQ(LEN(bare), 0, "PLAN() is an empty plan")
+    TESTKIT.EQ(LastOf(bare), 0, "LAST of an empty plan is 0")
+    DIM held AS ARRAY = PLAYTEST.HOLD(bare, "Right", 1, 120)
+    TESTKIT.EQ(LastOf(held), 120, "LAST of a plan that holds a key in the frames 1 to 120 is 120")
+    TESTKIT.EQ(LEN(bare), 0, "HOLD leaves the plan it was given as it was: still empty")
+    TESTKIT.ISTRUE(LEN(held) > 0, "HOLD answers the plan with its entries added")
+    DIM heldSize AS INTEGER = LEN(held)
+    DIM tapped AS ARRAY = PLAYTEST.TAP(held, "Space", 60)
+    TESTKIT.EQ(LastOf(tapped), 120, "a TAP in frame 60 leaves the last frame at 120")
+    TESTKIT.ISTRUE(LEN(tapped) > heldSize, "TAP answers the plan with its entries added")
+    DIM late AS ARRAY = PLAYTEST.TAP(held, "Space", 300)
+    TESTKIT.EQ(LastOf(late), 300, "a TAP in frame 300 makes that the last frame")
+    TESTKIT.EQ(STR$(LEN(held)) + "/" + STR$(LastOf(held)), STR$(heldSize) + "/120", "TAP leaves the plan it was given as it was: its size and its last frame")
+    DIM clicked AS ARRAY = PLAYTEST.CLICK(bare, 1, 30, 40, 7)
+    TESTKIT.EQ(LastOf(clicked), 7, "LAST of a plan with one CLICK in frame 7 is 7")
+    DIM both AS ARRAY = PLAYTEST.CLICK(tapped, 3, 5, 6, 500)
+    TESTKIT.EQ(LastOf(both), 500, "a CLICK in frame 500 makes that the last frame")
+    TESTKIT.EQ(STR$(LEN(bare)) + "/" + STR$(LastOf(tapped)), "0/120", "CLICK leaves the plans it was given as they were")
+    DIM one AS ARRAY = PLAYTEST.HOLD(PLAYTEST.PLAN(), "A", 9, 9)
+    TESTKIT.EQ(LastOf(one), 9, "a HOLD whose first and last frame are the same is taken")
+    DIM frames AS MAP = {"first": 3, "last": 8, "keys": ["Left", "Up"]}
+    DIM formed AS ARRAY = PLAYTEST.HOLD(PLAYTEST.TAP(PLAYTEST.PLAN(), KeyOf$(1), 2 * 2), frames{"keys"}[1], frames{"first"}, CINT(frames{"last"}) + 4)
+    TESTKIT.EQ(LastOf(formed), 12, "key names and frames from a function, a map field, an array cell and an expression are taken")
+    TESTKIT.EQ(TapErr$(bare, "NoSuchKey", 1), "", "a key name is not checked when the plan is made")
+ENDSUB
+
+' ---- FEED and ADVANCE ----
+
+SUB FeedChecks()
+    DIM made AS INTEGER
+    DIM more AS BOOLEAN
+    made = TAPE.STOP()
+
+    TESTKIT.SUITE("ADVANCE under TAPE.BOT")
+    DIM plan AS ARRAY = PLAYTEST.HOLD(PLAYTEST.PLAN(), "Right", 2, 4)
+    plan = PLAYTEST.TAP(plan, "Space", 3)
+    plan = PLAYTEST.CLICK(plan, 2, 30, 40, 5)
+    TESTKIT.EQ(LastOf(plan), 5, "the plan of this suite has its last key or button down in frame 5")
+    DIM want$ AS STRING = StateText$(FALSE, FALSE, FALSE, 0, 0, FALSE)
+    want$ = want$ + " | " + StateText$(TRUE, FALSE, FALSE, 0, 0, FALSE)
+    want$ = want$ + " | " + StateText$(TRUE, TRUE, FALSE, 0, 0, FALSE)
+    want$ = want$ + " | " + StateText$(TRUE, FALSE, FALSE, 0, 0, FALSE)
+    want$ = want$ + " | " + StateText$(FALSE, FALSE, FALSE, 30, 40, TRUE)
+    want$ = want$ + " | " + StateText$(FALSE, FALSE, FALSE, 30, 40, FALSE)
+    TAPE.BOT()
+    DIM got$ AS STRING = Play$(plan, 1000)
+    TESTKIT.EQ(played, 6, "ADVANCE makes the frame after LAST(plan) and then answers FALSE: 6 frames for a last frame of 5")
+    TESTKIT.EQ(got$, want$, "Right is down in the frames 2 to 4, Space in frame 3, the mouse at 30, 40 with the button down in frame 5, all up in frame 6")
+    TESTKIT.EQ(FrameNow(), 6, "TAPE.INFO counts the 6 frames")
+    more = PLAYTEST.ADVANCE(plan)
+    TESTKIT.ISFALSE(more, "ADVANCE answers FALSE again when it is called once more")
+    TESTKIT.EQ(FrameNow(), 6, "ADVANCE answers FALSE without beginning a frame: still 6")
+    TESTKIT.EQ(TAPE.STOP(), 6, "TAPE.STOP answers the 6 frames ADVANCE made")
+
+    TAPE.BOT()
+    got$ = Play$(PLAYTEST.PLAN(), 1000)
+    TESTKIT.EQ(STR$(played) + ": " + got$, "1: " + StateText$(FALSE, FALSE, FALSE, 0, 0, FALSE), "an empty plan makes the frame after its last frame 0: one frame with nothing down")
+    made = TAPE.STOP()
+
+    TAPE.BOT()
+    DIM lengthy AS ARRAY = PLAYTEST.HOLD(PLAYTEST.PLAN(), "Right", 1, 120)
+    got$ = Play$(lengthy, 100000)
+    TESTKIT.EQ(played, 121, "a plan whose last key is down until frame 120 makes 121 frames")
+    TESTKIT.ISFALSE(GFX.KEYSTATE("Right"), "in frame 121 the key is let go")
+    made = TAPE.STOP()
+
+    TESTKIT.SUITE("the quick start")
+    DIM quick AS ARRAY = PLAYTEST.HOLD(PLAYTEST.PLAN(), "Right", 1, 120)
+    quick = PLAYTEST.TAP(quick, "Space", 60)
+    DIM run AS MAP = PLAYTEST.START()
+    DIM x AS DOUBLE = 0
+    DIM spaceFrames AS INTEGER = 0
+    DIM loops AS INTEGER = 0
+    TAPE.BOT()
+    DO WHILE PLAYTEST.ADVANCE(quick)
+        loops = loops + 1
+        IF GFX.KEYSTATE("Right") THEN x = x + 0.05
+        IF GFX.KEYSTATE("Space") THEN spaceFrames = spaceFrames + 1
+        run = PLAYTEST.WATCH(run, "stays on the board", x, 0, 10)
+    LOOP
+    made = TAPE.STOP()
+    run = PLAYTEST.CHECK(run, "reached the goal", x > 5.9)
+    TESTKIT.EQ(loops, 121, "the loop of the quick start runs 121 times")
+    TESTKIT.ISTRUE(ABS(x - 6) < 0.000001, "Right was down in 120 frames: x is 120 x 0.05")
+    TESTKIT.EQ(spaceFrames, 1, "the tapped key was down in one frame")
+    TESTKIT.EQ(made, 121, "TAPE.STOP answers 121")
+    TESTKIT.EQ(Tidy$(PLAYTEST.REPORT$(run)), "RESULTS: 2 passed, 0 failed", "the report of the quick start is its RESULTS line: the watch and the check passed")
+
+    TESTKIT.SUITE("FEED")
+    DIM fed AS ARRAY = PLAYTEST.HOLD(PLAYTEST.PLAN(), "A", 1, 2)
+    fed = PLAYTEST.CLICK(fed, 2, 8, 9, 3)
+    DIM states AS ARRAY = []
+    DIM f AS INTEGER
+    TAPE.BOT()
+    FOR f = 1 TO 5
+        PLAYTEST.FEED(fed, f)
+        more = TAPE.FRAME()
+        states = APPEND(states, StateNow$())
+    NEXT f
+    want$ = StateText$(FALSE, FALSE, TRUE, 0, 0, FALSE) + " | " + StateText$(FALSE, FALSE, TRUE, 0, 0, FALSE)
+    want$ = want$ + " | " + StateText$(FALSE, FALSE, FALSE, 8, 9, TRUE) + " | " + StateText$(FALSE, FALSE, FALSE, 8, 9, FALSE)
+    want$ = want$ + " | " + StateText$(FALSE, FALSE, FALSE, 8, 9, FALSE)
+    TESTKIT.EQ(JOIN(states, " | "), want$, "FEED before each TAPE.FRAME: A down in the frames 1 and 2, the click in frame 3, nothing down in 4 and 5")
+    TESTKIT.EQ(TAPE.STOP(), 5, "FEED begins no frame itself: 5 frames were made by TAPE.FRAME")
+    DIM wrong AS ARRAY = PLAYTEST.TAP(PLAYTEST.PLAN(), "NoSuchKey", 1)
+    TAPE.BOT()
+    TESTKIT.NE(FeedErr$(wrong, 1), "", "a key name is checked when the frame is fed: a name that is not a key is an error then")
+    made = TAPE.STOP()
+
+    TESTKIT.SUITE("a replay of a recorded plan")
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    want$ = StateText$(FALSE, FALSE, FALSE, 0, 0, FALSE)
+    want$ = want$ + " | " + StateText$(TRUE, FALSE, FALSE, 0, 0, FALSE)
+    want$ = want$ + " | " + StateText$(TRUE, TRUE, FALSE, 0, 0, FALSE)
+    want$ = want$ + " | " + StateText$(TRUE, FALSE, FALSE, 0, 0, FALSE)
+    want$ = want$ + " | " + StateText$(FALSE, FALSE, FALSE, 30, 40, TRUE)
+    want$ = want$ + " | " + StateText$(FALSE, FALSE, FALSE, 30, 40, FALSE)
+    TAPE.RECORD(tapePath$)
+    got$ = Play$(plan, 1000)
+    made = TAPE.STOP()
+    TESTKIT.EQ(STR$(made) + ": " + got$, "6: " + want$, "ADVANCE feeds a recording as it feeds a bot: 6 frames with the same states")
+    TAPE.REPLAY(tapePath$)
+    got$ = Play$(plan, 1000)
+    TESTKIT.EQ(STR$(played) + ": " + got$, "6: " + want$, "in a replay ADVANCE gives the recorded frames: the same states, then FALSE")
+    made = TAPE.STOP()
+    TAPE.REPLAY(tapePath$)
+    got$ = Play$(PLAYTEST.PLAN(), 1000)
+    TESTKIT.EQ(STR$(played) + ": " + got$, "6: " + want$, "in a replay ADVANCE feeds nothing and answers what TAPE.FRAME answers: an empty plan plays all 6 recorded frames")
+    made = TAPE.STOP()
+    TAPE.REPLAY(tapePath$)
+    DIM longer AS ARRAY = PLAYTEST.HOLD(PLAYTEST.PLAN(), "A", 1, 50)
+    got$ = Play$(longer, 1000)
+    TESTKIT.EQ(STR$(played) + ": " + got$, "6: " + want$, "in a replay a longer plan with another key changes nothing: 6 frames, the recorded states")
+    made = TAPE.STOP()
+    TRY
+        IF FILE.EXISTS(tapePath$) THEN KILL tapePath$
+    CATCH
+    ENDTRY
+ENDSUB
+
+' ---- CHECK, WATCH, BUDGET, REPORT$ ----
+
+FUNC IsFast() AS BOOLEAN
+    RETURN 2 + 2 = 4
+ENDFUNC
+
+SUB RunChecks()
+    DIM made AS INTEGER
+    DIM more AS BOOLEAN
+    made = TAPE.STOP()
+
+    TESTKIT.SUITE("START and CHECK")
+    DIM run AS MAP = PLAYTEST.START()
+    TESTKIT.EQ(Score$(run), ScoreWant$(0, 0), "a new run has passed 0, failed 0 and an empty array of failures")
+    TESTKIT.EQ(Tidy$(PLAYTEST.REPORT$(run)), "RESULTS: 0 passed, 0 failed", "the report of a new run is RESULTS: 0 passed, 0 failed")
+    run = PLAYTEST.CHECK(run, "starts", TRUE)
+    TESTKIT.EQ(Score$(run), ScoreWant$(1, 0), "a check whose ok is TRUE passed")
+    run = PLAYTEST.CHECK(run, "reaches the goal", FALSE)
+    TESTKIT.EQ(Score$(run), ScoreWant$(1, 1), "a check whose ok is FALSE failed")
+    TESTKIT.EQ(Failures$(run), "reaches the goal", "the name of the failed check is among the failures")
+    DIM flags AS MAP = {"ok": TRUE, "names": ["first", "second"]}
+    DIM okNow AS BOOLEAN = 3 < 2
+    run = PLAYTEST.CHECK(run, flags{"names"}[1], flags{"ok"})
+    run = PLAYTEST.CHECK(run, "is " + "fast", IsFast())
+    run = PLAYTEST.CHECK(run, "three below two", okNow)
+    run = PLAYTEST.CHECK(run, "five above four", 5 > 4)
+    TESTKIT.EQ(Score$(run), ScoreWant$(4, 2), "ok from a map field, a function, a variable and a comparison: three more passed, one more failed")
+    TESTKIT.EQ(Failures$(run), "reaches the goal | three below two", "the failures are the names of the failed checks in their order")
+    TESTKIT.EQ(Tidy$(PLAYTEST.REPORT$(run)), "FAIL: reaches the goal" + nl$ + "FAIL: three below two" + nl$ + "RESULTS: 4 passed, 2 failed", "REPORT$ is a line FAIL: per failure, then RESULTS: 4 passed, 2 failed")
+
+    TESTKIT.SUITE("WATCH")
+    DIM values AS ARRAY = [1, 2, 3, 3.5, 4, 9]
+    DIM watched AS MAP = PLAYTEST.START()
+    DIM afterFour$ AS STRING = ""
+    DIM afterFive$ AS STRING = ""
+    DIM afterOne$ AS STRING = ""
+    DIM plan AS ARRAY = PLAYTEST.HOLD(PLAYTEST.PLAN(), "A", 1, 5)
+    DIM n AS INTEGER = 0
+    TAPE.BOT()
+    DO WHILE PLAYTEST.ADVANCE(plan)
+        n = n + 1
+        watched = PLAYTEST.WATCH(watched, "speed", CDBL(values[n - 1]), 0, 3.5)
+        watched = PLAYTEST.WATCH(watched, "height", n, 1, 6)
+        IF n = 1 THEN afterOne$ = Score$(watched)
+        IF n = 4 THEN afterFour$ = Score$(watched)
+        IF n = 5 THEN afterFive$ = Score$(watched) + ": " + Failures$(watched)
+    LOOP
+    made = TAPE.STOP()
+    TESTKIT.EQ(n, 6, "the run of this suite has 6 frames")
+    TESTKIT.EQ(afterOne$, ScoreWant$(2, 0), "after the first frame two watches that are inside are two passed checks")
+    TESTKIT.EQ(afterFour$, ScoreWant$(2, 0), "all calls with one name count as one check: still two passed after four frames, also with the value at its upper limit")
+    TESTKIT.EQ(afterFive$, ScoreWant$(1, 1) + ": speed: 4 in frame 5", "the first call that finds the value outside turns the watch into a failure whose text is the name, the value and the frame")
+    TESTKIT.EQ(Score$(watched) + ": " + Failures$(watched), ScoreWant$(1, 1) + ": speed: 4 in frame 5", "later calls with that name change nothing: the 9 of frame 6 is not reported")
+    TESTKIT.EQ(Tidy$(PLAYTEST.REPORT$(watched)), "FAIL: speed: 4 in frame 5" + nl$ + "RESULTS: 1 passed, 1 failed", "the report of that run")
+    DIM low AS MAP = PLAYTEST.START()
+    TAPE.BOT()
+    more = TAPE.FRAME()
+    low = PLAYTEST.WATCH(low, "depth", 2, 2, 8)
+    more = TAPE.FRAME()
+    low = PLAYTEST.WATCH(low, "depth", 8, 2, 8)
+    TESTKIT.EQ(Score$(low), ScoreWant$(1, 0), "a value at lo and at hi is inside")
+    more = TAPE.FRAME()
+    low = PLAYTEST.WATCH(low, "depth", 1, 2, 8)
+    made = TAPE.STOP()
+    TESTKIT.EQ(Score$(low) + ": " + Failures$(low), ScoreWant$(0, 1) + ": depth: 1 in frame 3", "a value below lo fails the watch, with its value and frame")
+
+    TESTKIT.SUITE("BUDGET")
+    DIM stats AS MAP = {"triangles": 1200, "draws": 3, "meshes": 7}
+    DIM spent AS MAP = PLAYTEST.BUDGET(PLAYTEST.START(), stats, {"triangles": 1000})
+    TESTKIT.EQ(Score$(spent) + ": " + Failures$(spent), ScoreWant$(0, 1) + ": budget triangles: 1200 of 1000", "a number above its limit fails with the key, the number and the limit")
+    spent = PLAYTEST.BUDGET(PLAYTEST.START(), stats, {"draws": 3})
+    TESTKIT.EQ(Score$(spent), ScoreWant$(1, 0), "a number that is at its limit is not above it: passed")
+    spent = PLAYTEST.BUDGET(PLAYTEST.START(), stats, {"triangles": 2000, "draws": 10, "meshes": 7})
+    TESTKIT.EQ(Score$(spent), ScoreWant$(3, 0), "one check per key of limits: three keys under their limits are three passed")
+    spent = PLAYTEST.BUDGET(PLAYTEST.START(), stats, {"lights": 4})
+    TESTKIT.EQ(Score$(spent) + ": " + Failures$(spent), ScoreWant$(0, 1) + ": budget lights: not in the stats", "a key the stats do not have fails as not in the stats")
+    spent = PLAYTEST.BUDGET(PLAYTEST.START(), stats, {"draws": 2, "meshes": 9})
+    TESTKIT.EQ(Score$(spent) + ": " + Failures$(spent), ScoreWant$(1, 1) + ": budget draws: 3 of 2", "of two keys the one above its limit fails and the other passes")
+    spent = PLAYTEST.BUDGET(PLAYTEST.START(), stats, {})
+    TESTKIT.EQ(Score$(spent), ScoreWant$(0, 0), "limits without a key add no check")
+
+    TESTKIT.SUITE("REPORT$ of a small run")
+    DIM small AS MAP = PLAYTEST.START()
+    small = PLAYTEST.CHECK(small, "starts", TRUE)
+    small = PLAYTEST.CHECK(small, "reaches the goal", FALSE)
+    small = PLAYTEST.BUDGET(small, stats, {"triangles": 1000})
+    small = PLAYTEST.BUDGET(small, stats, {"lights": 4})
+    small = PLAYTEST.BUDGET(small, stats, {"draws": 5})
+    DIM text$ AS STRING = "FAIL: reaches the goal" + nl$ + "FAIL: budget triangles: 1200 of 1000" + nl$ + "FAIL: budget lights: not in the stats" + nl$ + "RESULTS: 2 passed, 3 failed"
+    TESTKIT.EQ(Tidy$(PLAYTEST.REPORT$(small)), text$, "a line FAIL: per failure in their order, then RESULTS: 2 passed, 3 failed")
+    TESTKIT.EQ(Score$(small), ScoreWant$(2, 3), "the run counts 2 passed and 3 failed with 3 texts")
+ENDSUB
+
+' ---- errors ----
+
+SUB ErrorChecks()
+    DIM made AS INTEGER
+    made = TAPE.STOP()
+    DIM bare AS ARRAY = PLAYTEST.PLAN()
+
+    TESTKIT.SUITE("errors: frames")
+    ExpectStart(TapErr$(bare, "A", 0), "PLAYTEST.TAP", "TAP in frame 0 is an error: frames count from 1")
+    ExpectStart(TapErr$(bare, "A", -3), "PLAYTEST.TAP", "TAP in frame -3 is an error")
+    ExpectStart(TapErr$(bare, "A", 1.5), "PLAYTEST.TAP", "TAP in frame 1.5 is an error: not a whole number")
+    TESTKIT.EQ(TapErr$(bare, "A", 1), "", "TAP in frame 1 is taken")
+    ExpectStart(HoldErr$(bare, "A", 0, 4), "PLAYTEST.HOLD", "HOLD from frame 0 is an error")
+    ExpectStart(HoldErr$(bare, "A", 2.5, 4), "PLAYTEST.HOLD", "HOLD from frame 2.5 is an error")
+    ExpectStart(HoldErr$(bare, "A", 2, 4.5), "PLAYTEST.HOLD", "HOLD to frame 4.5 is an error")
+    ExpectStart(HoldErr$(bare, "A", 5, 4), "PLAYTEST.HOLD", "HOLD with a last frame before the first is an error")
+    TESTKIT.EQ(HoldErr$(bare, "A", 5, 5), "", "HOLD with the last frame at the first is taken")
+    ExpectStart(ClickErr$(bare, 1, 3, 4, 0), "PLAYTEST.CLICK", "CLICK in frame 0 is an error")
+    ExpectStart(ClickErr$(bare, 1, 3, 4, 2.25), "PLAYTEST.CLICK", "CLICK in frame 2.25 is an error")
+    TAPE.BOT()
+    ExpectStart(FeedErr$(bare, 0), "PLAYTEST.FEED", "FEED for frame 0 is an error")
+    made = TAPE.STOP()
+    TAPE.BOT()
+    ExpectStart(FeedErr$(bare, 1.5), "PLAYTEST.FEED", "FEED for frame 1.5 is an error")
+    made = TAPE.STOP()
+
+    TESTKIT.SUITE("errors: key names and buttons")
+    ExpectStart(HoldErr$(bare, "", 1, 4), "PLAYTEST.HOLD", "HOLD with an empty key name is an error")
+    ExpectStart(TapErr$(bare, "", 1), "PLAYTEST.TAP", "TAP with an empty key name is an error")
+    ExpectStart(ClickErr$(bare, 0, 3, 4, 1), "PLAYTEST.CLICK", "CLICK with the button 0 is an error")
+    ExpectStart(ClickErr$(bare, 6, 3, 4, 1), "PLAYTEST.CLICK", "CLICK with the button 6 is an error")
+    TESTKIT.EQ(ClickErr$(bare, 1, 3, 4, 1) + ClickErr$(bare, 5, 3, 4, 1), "", "CLICK with the buttons 1 and 5 is taken")
+    TESTKIT.EQ(LEN(bare), 0, "the refused calls left the plan they were given as it was")
+
+    TESTKIT.SUITE("errors: ADVANCE without a tape mode")
+    DIM plan AS ARRAY = PLAYTEST.HOLD(bare, "A", 1, 3)
+    TESTKIT.EQ(ModeNow$(), "off", "no tape mode is on")
+    ExpectStart(AdvanceErr$(plan), "PLAYTEST.ADVANCE", "ADVANCE without a tape mode is an error")
+    ExpectStart(AdvanceErr$(bare), "PLAYTEST.ADVANCE", "ADVANCE of an empty plan without a tape mode is an error")
+    TESTKIT.EQ(ModeNow$(), "off", "the refused ADVANCE started no mode")
+
+    TESTKIT.SUITE("errors: the OS_ calls")
+    ExpectStart(OsKeyErr$(0), "PLAYTEST.OS_KEY", "OS_KEY with the key code 0 is an error")
+    ExpectStart(OsKeyErr$(255), "PLAYTEST.OS_KEY", "OS_KEY with the key code 255 is an error")
+    ExpectStart(OsKeyErr$(-39), "PLAYTEST.OS_KEY", "OS_KEY with a key code below 0 is an error")
+    ExpectStart(OsButtonErr$(2), "PLAYTEST.OS_BUTTON", "OS_BUTTON with the button 2 is an error: 1 and 3 only")
+    ExpectStart(OsButtonErr$(0), "PLAYTEST.OS_BUTTON", "OS_BUTTON with the button 0 is an error")
+    ExpectStart(OsButtonErr$(4), "PLAYTEST.OS_BUTTON", "OS_BUTTON with the button 4 is an error")
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    DIM part$ AS STRING = ""
+    TRY
+        PlanChecks()
+        FeedChecks()
+        RunChecks()
+        ErrorChecks()
+    CATCH
+        part$ = ERRMSG$
+    ENDTRY
+    DIM stopped AS INTEGER = 0
+    TRY
+        stopped = TAPE.STOP()
+    CATCH
+    ENDTRY
+    TRY
+        IF FILE.EXISTS(tapePath$) THEN KILL tapePath$
+    CATCH
+    ENDTRY
+    TESTKIT.SUITE("the whole test")
+    TESTKIT.EQ(part$, "", "every part ran to its end without an uncaught error")
+ELSE
+    PRINT "PLAYTEST needs the OPENGL build flag (TAPE), nothing to check"
+ENDIF
+
+TESTKIT.REPORT()

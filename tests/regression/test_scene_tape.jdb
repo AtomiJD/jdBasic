@@ -1,0 +1,1308 @@
+' TAPE.*: the input of a program frame by frame, recorded, replayed and fed
+' by the program itself. Nothing here opens a window: input comes from
+' TAPE.KEY, TAPE.MOUSE, TAPE.BUTTON and from tape files written into tmp/.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM runPath$ AS STRING = "tmp/tape_run.tape"
+DIM rowsPath$ AS STRING = "tmp/tape_rows.tape"
+DIM handPath$ AS STRING = "tmp/tape_hand.tape"
+DIM badPath$ AS STRING = "tmp/tape_bad.tape"
+DIM nl$ AS STRING = CHR$(10)
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB IntCheck(got AS INTEGER, want AS INTEGER, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB TextCheck(got$, want$, label$)
+    IF got$ <> want$ THEN
+        PRINT "  got: "; got$
+        PRINT "  want: "; want$
+    ENDIF
+    Check(got$ = want$, label$)
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, slack AS DOUBLE, label$)
+    DIM ok AS BOOLEAN = ABS(got - want) <= slack
+    IF NOT ok THEN PRINT "  got: "; got; " want: "; want
+    Check(ok, label$)
+ENDSUB
+
+' The call raised and its message starts with TAPE.<fn>: .
+SUB Raises(msg$, fn$, label$)
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, "TAPE." + fn$ + ": ")
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- TAPE.INFO ----
+
+FUNC InfoNum(keyName$) AS DOUBLE
+    DIM st AS MAP = TAPE.INFO()
+    IF NOT MAP.EXISTS(st, keyName$) THEN RETURN -987654
+    RETURN CDBL(st{keyName$})
+ENDFUNC
+
+FUNC InfoMode$() AS STRING
+    DIM st AS MAP = TAPE.INFO()
+    DIM m$ AS STRING = st{"mode"}
+    RETURN m$
+ENDFUNC
+
+' mode, frame, frames and events of TAPE.INFO as one text.
+FUNC InfoText$() AS STRING
+    RETURN InfoMode$() + " " + STR$(CINT(InfoNum("frame"))) + " " + STR$(CINT(InfoNum("frames"))) + " " + STR$(CINT(InfoNum("events")))
+ENDFUNC
+
+FUNC InfoWant$(modeName$, atFrame AS INTEGER, ofFrames AS INTEGER, handed AS INTEGER) AS STRING
+    RETURN modeName$ + " " + STR$(atFrame) + " " + STR$(ofFrames) + " " + STR$(handed)
+ENDFUNC
+
+FUNC InfoKeys() AS BOOLEAN
+    DIM st AS MAP = TAPE.INFO()
+    RETURN LEN(MAP.KEYS(st)) = 5 ANDALSO MAP.EXISTS(st, "mode") ANDALSO MAP.EXISTS(st, "frame") ANDALSO MAP.EXISTS(st, "frames") ANDALSO MAP.EXISTS(st, "step") ANDALSO MAP.EXISTS(st, "events")
+ENDFUNC
+
+' ---- what the handlers were told ----
+
+DIM evText AS ARRAY = []
+DIM evKey AS ARRAY = []
+DIM evScan AS ARRAY = []
+DIM evCode AS ARRAY = []
+DIM evSeen AS ARRAY = []
+DIM evClock AS ARRAY = []
+DIM quits AS INTEGER = 0
+
+FUNC Ev$(kindName$, keyName$, button AS INTEGER, x AS DOUBLE, y AS DOUBLE, atFrame AS INTEGER) AS STRING
+    DIM s$ AS STRING = kindName$
+    IF kindName$ = "kd" ORELSE kindName$ = "ku" THEN s$ = s$ + " " + keyName$
+    IF kindName$ = "md" ORELSE kindName$ = "mu" THEN s$ = s$ + " " + STR$(button)
+    IF kindName$ = "md" ORELSE kindName$ = "mu" ORELSE kindName$ = "mm" THEN s$ = s$ + " " + STR$(x) + "," + STR$(y)
+    RETURN s$ + "@" + STR$(atFrame)
+ENDFUNC
+
+' seen: the state read inside the handler agrees with the event.
+SUB Note(kindName$, keyName$, scanNo AS INTEGER, code AS DOUBLE, button AS INTEGER, x AS DOUBLE, y AS DOUBLE, seen AS BOOLEAN)
+    evText = APPEND(evText, Ev$(kindName$, keyName$, button, x, y, CINT(InfoNum("frame"))))
+    evKey = APPEND(evKey, keyName$)
+    evScan = APPEND(evScan, scanNo)
+    evCode = APPEND(evCode, code)
+    evSeen = APPEND(evSeen, seen)
+    evClock = APPEND(evClock, SCENE.TIME())
+ENDSUB
+
+SUB OnDown(info AS VARIANT)
+    DIM told AS MAP = info[0]
+    DIM keyName$ AS STRING = told{"key"}
+    DIM scanNo AS INTEGER = CINT(told{"scancode"})
+    DIM held AS BOOLEAN = GFX.KEYSTATE(scanNo)
+    Note("kd", keyName$, scanNo, CDBL(told{"keycode"}), 0, 0, 0, held)
+ENDSUB
+
+SUB OnUp(info AS VARIANT)
+    DIM told AS MAP = info[0]
+    DIM keyName$ AS STRING = told{"key"}
+    DIM scanNo AS INTEGER = CINT(told{"scancode"})
+    DIM held AS BOOLEAN = GFX.KEYSTATE(scanNo)
+    Note("ku", keyName$, scanNo, CDBL(told{"keycode"}), 0, 0, 0, NOT held)
+ENDSUB
+
+SUB OnPress(info AS VARIANT)
+    DIM told AS MAP = info[0]
+    DIM button AS INTEGER = CINT(told{"button"})
+    DIM held AS BOOLEAN = GFX.MOUSEBUTTON(button)
+    Note("md", "", 0, 0, button, CDBL(told{"x"}), CDBL(told{"y"}), held)
+ENDSUB
+
+SUB OnRelease(info AS VARIANT)
+    DIM told AS MAP = info[0]
+    DIM button AS INTEGER = CINT(told{"button"})
+    DIM held AS BOOLEAN = GFX.MOUSEBUTTON(button)
+    Note("mu", "", 0, 0, button, CDBL(told{"x"}), CDBL(told{"y"}), NOT held)
+ENDSUB
+
+SUB OnMove(info AS VARIANT)
+    DIM told AS MAP = info[0]
+    DIM x AS DOUBLE = CDBL(told{"x"})
+    DIM y AS DOUBLE = CDBL(told{"y"})
+    Note("mm", "", 0, 0, 0, x, y, GFX.MOUSEX() = x ANDALSO GFX.MOUSEY() = y)
+ENDSUB
+
+SUB OnQuit(info AS VARIANT)
+    quits = quits + 1
+    Note("q", "", 0, 0, 0, 0, 0, LEN(info) = 0)
+ENDSUB
+
+SUB Forget()
+    evText = []
+    evKey = []
+    evScan = []
+    evCode = []
+    evSeen = []
+    evClock = []
+    quits = 0
+ENDSUB
+
+FUNC Events$() AS STRING
+    DIM s$ AS STRING = ""
+    DIM i AS INTEGER
+    DIM one$ AS STRING
+    FOR i = 0 TO LEN(evText) - 1
+        IF i > 0 THEN s$ = s$ + "; "
+        one$ = evText[i]
+        s$ = s$ + one$
+    NEXT i
+    RETURN s$
+ENDFUNC
+
+FUNC AllSeen() AS BOOLEAN
+    DIM i AS INTEGER
+    DIM ok AS BOOLEAN = TRUE
+    DIM one AS BOOLEAN
+    FOR i = 0 TO LEN(evSeen) - 1
+        one = CBOOL(evSeen[i])
+        IF NOT one THEN ok = FALSE
+    NEXT i
+    RETURN ok
+ENDFUNC
+
+' No mode on, nothing remembered.
+SUB Off()
+    DIM made AS INTEGER = TAPE.STOP()
+    Forget()
+ENDSUB
+
+FUNC ButtonHeld(button AS INTEGER) AS BOOLEAN
+    IF MOUSEB(button) THEN RETURN TRUE
+    RETURN FALSE
+ENDFUNC
+
+' Keys Right, Space and A, the mouse and its left button as one text.
+FUNC StateText$(r AS BOOLEAN, s AS BOOLEAN, a AS BOOLEAN, x AS DOUBLE, y AS DOUBLE, b AS BOOLEAN) AS STRING
+    RETURN IIF(r, "R", "-") + IIF(s, "S", "-") + IIF(a, "A", "-") + " " + STR$(x) + "," + STR$(y) + " " + IIF(b, "b", "-")
+ENDFUNC
+
+FUNC StateNow$() AS STRING
+    DIM r AS BOOLEAN = GFX.KEYSTATE("Right")
+    DIM s AS BOOLEAN = GFX.KEYSTATE("Space")
+    DIM a AS BOOLEAN = GFX.KEYSTATE("A")
+    DIM b AS BOOLEAN = GFX.MOUSEBUTTON(1)
+    RETURN StateText$(r, s, a, CDBL(GFX.MOUSEX()), CDBL(GFX.MOUSEY()), b)
+ENDFUNC
+
+' ---- the message a call raises, or "(no error)" ----
+
+FUNC BotError$(pace AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        TAPE.BOT(pace)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC BotPlainError$() AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        TAPE.BOT()
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC RecordError$(path$, pace AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        TAPE.RECORD(path$, pace)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC ReplayError$(path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        TAPE.REPLAY(path$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FrameError$() AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM more AS BOOLEAN = FALSE
+    TRY
+        more = TAPE.FRAME()
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC KeyError$(keyName AS VARIANT, down AS BOOLEAN) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        TAPE.KEY(keyName, down)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC MouseError$(x AS VARIANT, y AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        TAPE.MOUSE(x, y)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC ButtonError$(button AS VARIANT, down AS BOOLEAN) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        TAPE.BUTTON(button, down)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' ---- files ----
+
+' The rows of a text file without the empty ones.
+FUNC FileRows(path$) AS ARRAY
+    DIM text$ AS STRING = REPLACE$(TXTREADER$(path$), CHR$(13), "")
+    DIM every AS ARRAY = SPLIT(text$, nl$)
+    DIM rows AS ARRAY = []
+    DIM i AS INTEGER
+    DIM row$ AS STRING
+    FOR i = 0 TO LEN(every) - 1
+        row$ = every[i]
+        IF TRIM$(row$) <> "" THEN rows = APPEND(rows, row$)
+    NEXT i
+    RETURN rows
+ENDFUNC
+
+' The row is the word kindName$ followed by exactly these numbers.
+FUNC RowIs(row$, kindName$, nums AS ARRAY) AS BOOLEAN
+    DIM parts AS ARRAY = SPLIT(TRIM$(row$), " ")
+    IF LEN(parts) <> LEN(nums) + 1 THEN RETURN FALSE
+    DIM word$ AS STRING = parts[0]
+    IF word$ <> kindName$ THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM ok AS BOOLEAN = TRUE
+    DIM part$ AS STRING
+    FOR i = 0 TO LEN(nums) - 1
+        part$ = parts[i + 1]
+        IF ABS(VAL(part$) - CDBL(nums[i])) > 0.000000001 THEN ok = FALSE
+    NEXT i
+    RETURN ok
+ENDFUNC
+
+SUB Remove(path$)
+    TRY
+        IF FILE.EXISTS(path$) THEN KILL path$
+    CATCH
+        PRINT "could not remove "; path$
+    ENDTRY
+ENDSUB
+
+' A tape with the step 0.05 and five empty frames; the next row is row 7.
+FUNC FiveFrames$() AS STRING
+    RETURN "jdtape 1 0.05" + nl$ + "f" + nl$ + "f" + nl$ + "f" + nl$ + "f" + nl$ + "f" + nl$
+ENDFUNC
+
+' TAPE.REPLAY refuses the file with this text, names the row rowNo (0: any)
+' and leaves no mode on.
+SUB BadTape(body$, rowNo AS INTEGER, label$)
+    TXTWRITER badPath$, body$
+    DIM msg$ AS STRING = ReplayError$(badPath$)
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, "TAPE.REPLAY: ")
+    IF rowNo > 0 THEN ok = ok ANDALSO INSTR(msg$, TRIM$(STR$(rowNo))) >= 0
+    DIM modeName$ AS STRING = InfoMode$()
+    ok = ok ANDALSO modeName$ = "off"
+    IF NOT ok THEN PRINT "  got: "; msg$; " (mode "; modeName$; ")"
+    Check(ok, label$)
+    DIM made AS INTEGER = TAPE.STOP()
+ENDSUB
+
+' ---- the three modes and TAPE.INFO ----
+
+DIM scanA AS INTEGER = -1
+DIM codeA AS DOUBLE = -1
+
+SUB RunModes()
+    DIM made AS INTEGER
+    DIM more AS BOOLEAN
+    Off()
+    TextCheck(InfoMode$(), "off", "without a mode TAPE.INFO answers the mode off")
+    Check(InfoKeys(), "TAPE.INFO answers a map of mode, frame, frames, step and events, also without a mode")
+    IntCheck(TAPE.STOP(), 0, "TAPE.STOP without a mode answers 0")
+
+    ' bot, default step
+    SCENE.TIME(5)
+    TAPE.BOT()
+    TextCheck(InfoText$(), InfoWant$("bot", 0, 0, 0), "after TAPE.BOT the mode is bot, the frame 0 before the first, frames as frame and no event handed out")
+    Check(InfoKeys(), "TAPE.INFO answers its five keys in the mode bot")
+    NumCheck(InfoNum("step"), 1 / 60, 0.000000000001, "the step is 1/60 by default")
+    Check(SCENE.TIME() = 0, "starting the mode bot sets the scene clock to 0")
+    more = TAPE.FRAME()
+    Check(more, "TAPE.FRAME answers TRUE in the mode bot")
+    NumCheck(SCENE.TIME(), 1 / 60, 0.000000000001, "the first call makes frame 1: the scene clock is 1 x 1/60")
+    TextCheck(InfoText$(), InfoWant$("bot", 1, 1, 0), "after the first TAPE.FRAME frame and frames are 1")
+    more = TAPE.FRAME()
+    more = TAPE.FRAME()
+    NumCheck(SCENE.TIME(), 3 / 60, 0.000000000001, "after the third TAPE.FRAME the scene clock is 3 x 1/60")
+    SCENE.TIME(99)
+    more = TAPE.FRAME()
+    NumCheck(SCENE.TIME(), 4 / 60, 0.000000000001, "TAPE.FRAME sets the scene clock to the number of the frame times the step, whatever was written to it in between")
+    TAPE.KEY("A", TRUE)
+    TAPE.MOUSE(3, 4)
+    more = TAPE.FRAME()
+    TextCheck(InfoText$(), InfoWant$("bot", 5, 5, 2), "events counts the events handed out so far: 2 after a key and a move in frame 5")
+    made = TAPE.STOP()
+    IntCheck(made, 5, "TAPE.STOP answers the number of frames made: 5")
+    TextCheck(InfoMode$(), "off", "after TAPE.STOP the mode is off")
+    Check(InfoKeys(), "after TAPE.STOP TAPE.INFO still answers its five keys")
+    IntCheck(TAPE.STOP(), 0, "a second TAPE.STOP answers 0")
+    IF LEN(evScan) >= 1 THEN
+        scanA = CINT(evScan[0])
+        codeA = CDBL(evCode[0])
+    ENDIF
+
+    ' bot, a given step
+    Forget()
+    SCENE.TIME(5)
+    TAPE.BOT(0.25)
+    Check(InfoNum("step") = 0.25 ANDALSO SCENE.TIME() = 0, "TAPE.BOT(0.25) takes the step 0.25 and sets the scene clock to 0")
+    DIM n AS INTEGER
+    DIM exact AS BOOLEAN = TRUE
+    FOR n = 1 TO 9
+        more = TAPE.FRAME()
+        IF SCENE.TIME() <> n * 0.25 THEN exact = FALSE
+    NEXT n
+    Check(exact, "with the step 0.25 the scene clock is exactly frame x 0.25 after each of 9 calls")
+    IntCheck(TAPE.STOP(), 9, "TAPE.STOP answers 9 after 9 frames")
+    TextCheck(BotError$(0.001), "(no error)", "the step 0.001, the shortest, is taken")
+    more = TAPE.FRAME()
+    NumCheck(SCENE.TIME(), 0.001, 0.000000000001, "with the step 0.001 the scene clock is 0.001 after frame 1")
+    made = TAPE.STOP()
+    TextCheck(BotError$(1), "(no error)", "the step 1, the longest, is taken")
+    more = TAPE.FRAME()
+    more = TAPE.FRAME()
+    Check(SCENE.TIME() = 2, "with the step 1 the scene clock is 2 after frame 2")
+    made = TAPE.STOP()
+
+    ' record
+    Remove(rowsPath$)
+    SCENE.TIME(5)
+    TAPE.RECORD(rowsPath$, 0.02)
+    TextCheck(InfoText$(), InfoWant$("record", 0, 0, 0), "after TAPE.RECORD the mode is record, frame and frames 0")
+    Check(InfoKeys(), "TAPE.INFO answers its five keys in the mode record")
+    Check(ABS(InfoNum("step") - 0.02) <= 0.000000000001 ANDALSO SCENE.TIME() = 0, "TAPE.RECORD takes the step given and sets the scene clock to 0")
+    more = TAPE.FRAME()
+    Check(more ANDALSO ABS(SCENE.TIME() - 0.02) <= 0.000000000001, "TAPE.FRAME answers TRUE in the mode record and sets the clock to 1 x 0.02")
+    TAPE.KEY("A", TRUE)
+    TAPE.MOUSE(30, 40)
+    TAPE.BUTTON(1, TRUE)
+    more = TAPE.FRAME()
+    TAPE.KEY("A", FALSE)
+    TAPE.BUTTON(1, FALSE)
+    more = TAPE.FRAME()
+    TAPE.KEY("A", FALSE)
+    more = TAPE.FRAME()
+    TextCheck(InfoText$(), InfoWant$("record", 4, 4, 5), "in a recording frames is as frame: 4 after 4 calls, with 5 events handed out")
+    Check(NOT FILE.EXISTS(rowsPath$), "a recording is not written before TAPE.STOP")
+    made = TAPE.STOP()
+    IntCheck(made, 4, "TAPE.STOP of a recording answers its 4 frames")
+    Check(FILE.EXISTS(rowsPath$), "TAPE.STOP writes the file of a recording")
+    TextCheck(InfoMode$(), "off", "after TAPE.STOP of a recording the mode is off")
+
+    ' the file as text
+    DIM rows AS ARRAY = []
+    IF FILE.EXISTS(rowsPath$) THEN rows = FileRows(rowsPath$)
+    IntCheck(LEN(rows), 10, "the file is text: one row for the header, one f per frame and one per event, 10 rows")
+    IF LEN(rows) = 10 THEN
+        DIM row$ AS STRING = rows[0]
+        Check(RowIs(row$, "jdtape", [1, 0.02]), "the file begins with the line jdtape 1 and the step")
+        row$ = rows[1]
+        DIM nextRow$ AS STRING = rows[2]
+        Check(TRIM$(row$) = "f" ANDALSO TRIM$(nextRow$) = "f", "a frame without events is the line f alone")
+        row$ = rows[3]
+        Check(RowIs(row$, "kd", [scanA, codeA]), "a key pressed is kd with the scancode and the keycode its event had")
+        row$ = rows[4]
+        Check(RowIs(row$, "mm", [30, 40]), "a move of the mouse is mm x y")
+        row$ = rows[5]
+        Check(RowIs(row$, "md", [1, 30, 40]), "a button pressed is md with the button and where the mouse is")
+        row$ = rows[6]
+        nextRow$ = rows[9]
+        Check(TRIM$(row$) = "f" ANDALSO TRIM$(nextRow$) = "f", "the third and the fourth frame begin with f; letting go a key that is up left no line in the fourth")
+        row$ = rows[7]
+        Check(RowIs(row$, "ku", [scanA, codeA]), "a key let go is ku with scancode and keycode")
+        row$ = rows[8]
+        Check(RowIs(row$, "mu", [1, 30, 40]), "a button let go is mu with the button and the place")
+    ELSE
+        PRINT "  rows: "; rows
+        Check(FALSE, "the rows of the written file are those the text describes")
+    ENDIF
+
+    ' replay of that file
+    Forget()
+    SCENE.TIME(5)
+    TAPE.REPLAY(rowsPath$)
+    TextCheck(InfoText$(), InfoWant$("replay", 0, 4, 0), "after TAPE.REPLAY the mode is replay, the frame 0 and frames the 4 of the file")
+    Check(InfoKeys(), "TAPE.INFO answers its five keys in the mode replay")
+    Check(ABS(InfoNum("step") - 0.02) <= 0.000000000001 ANDALSO SCENE.TIME() = 0, "a replay takes the step from the file and sets the scene clock to 0")
+    more = TAPE.FRAME()
+    more = TAPE.FRAME()
+    Check(more ANDALSO ABS(SCENE.TIME() - 0.04) <= 0.000000000001, "TAPE.FRAME answers TRUE in a replay that is not over and sets the clock to 2 x 0.02")
+    TextCheck(InfoText$(), InfoWant$("replay", 2, 4, 3), "in a replay frame counts on and frames stays the 4 of the file")
+    TextCheck(Events$(), Ev$("kd", "A", 0, 0, 0, 2) + "; " + Ev$("mm", "", 0, 30, 40, 2) + "; " + Ev$("md", "", 1, 30, 40, 2), "the replay hands out the events of frame 2 in the order they were fed")
+    made = TAPE.STOP()
+    IntCheck(made, 2, "TAPE.STOP of a replay answers the frames made, 2 of 4")
+    TextCheck(InfoMode$(), "off", "after TAPE.STOP of a replay the mode is off")
+ENDSUB
+
+' ---- handlers and state ----
+
+SUB RunHandlers()
+    DIM more AS BOOLEAN
+    DIM made AS INTEGER
+    Off()
+    TAPE.BOT()
+    Check(NOT GFX.KEYSTATE("A") ANDALSO NOT GFX.KEYSTATE("Right"), "before anything is fed no key is down")
+    Check(NOT GFX.MOUSEBUTTON(1) ANDALSO NOT GFX.MOUSEBUTTON(2), "before anything is fed no button is down")
+    Check(GFX.MOUSEX() = 0 ANDALSO GFX.MOUSEY() = 0 ANDALSO MOUSEX() =0 ANDALSO MOUSEY() =0, "the mouse is at [0, 0] until it moves")
+    more = TAPE.FRAME()
+    IntCheck(LEN(evText), 0, "a frame without input calls no handler")
+
+    TAPE.KEY("A", TRUE)
+    Check(LEN(evText) = 0 ANDALSO NOT GFX.KEYSTATE("A"), "what is fed arrives with the next TAPE.FRAME: before it no handler ran and the key is not down")
+    more = TAPE.FRAME()
+    TextCheck(Events$(), Ev$("kd", "A", 0, 0, 0, 2), "the handler of KEYDOWN is called inside TAPE.FRAME, with the key A, in frame 2")
+    IF LEN(evText) = 1 THEN
+        Check(CINT(evScan[0]) >= 0 ANDALSO CINT(evScan[0]) <= 511, "the event has a scancode from 0 to 511")
+        Check(CDBL(evCode[0]) = 97, "the keycode of a printable key is its character code: 97 for A")
+        Check(CDBL(evClock[0]) = SCENE.TIME() ANDALSO ABS(SCENE.TIME() - 2 / 60) <= 0.000000000001, "the scene clock is set before the handlers run: the handler read 2/60")
+        DIM seen AS BOOLEAN = CBOOL(evSeen[0])
+        Check(seen, "GFX.KEYSTATE by scancode answers TRUE right inside the KEYDOWN handler")
+        Check(GFX.KEYSTATE(CINT(evScan[0])), "GFX.KEYSTATE by the scancode of the event answers TRUE after the frame")
+    ELSE
+        Check(FALSE, "the event has a scancode from 0 to 511")
+        Check(FALSE, "the keycode of a printable key is its character code: 97 for A")
+        Check(FALSE, "the scene clock is set before the handlers run")
+        Check(FALSE, "GFX.KEYSTATE by scancode answers TRUE right inside the KEYDOWN handler")
+        Check(FALSE, "GFX.KEYSTATE by the scancode of the event answers TRUE after the frame")
+    ENDIF
+    Check(GFX.KEYSTATE("A") ANDALSO NOT GFX.KEYSTATE("B"), "GFX.KEYSTATE by name answers TRUE for the key that is down and FALSE for another")
+    more = TAPE.FRAME()
+    Check(LEN(evText) = 1 ANDALSO GFX.KEYSTATE("A"), "a key is down from its KEYDOWN to its KEYUP: still down a frame later, without a new event")
+
+    ' twice
+    TAPE.KEY("A", TRUE)
+    more = TAPE.FRAME()
+    IntCheck(LEN(evText), 1, "pressing a key that is down does nothing: no second KEYDOWN")
+    TAPE.KEY("A", FALSE)
+    TAPE.KEY("A", FALSE)
+    more = TAPE.FRAME()
+    TextCheck(Events$(), Ev$("kd", "A", 0, 0, 0, 2) + "; " + Ev$("ku", "A", 0, 0, 0, 5), "letting go twice before one frame gives one KEYUP, in frame 5")
+    Check(NOT GFX.KEYSTATE("A"), "after its KEYUP the key is not down")
+    IF LEN(evText) = 2 THEN
+        DIM upSeen AS BOOLEAN = CBOOL(evSeen[1])
+        Check(upSeen ANDALSO CINT(evScan[1]) = CINT(evScan[0]) ANDALSO CDBL(evCode[1]) = CDBL(evCode[0]), "the KEYUP has the scancode and keycode of the KEYDOWN, and inside its handler the key is not down")
+    ELSE
+        Check(FALSE, "the KEYUP has the scancode and keycode of the KEYDOWN")
+    ENDIF
+    TAPE.KEY("A", FALSE)
+    more = TAPE.FRAME()
+    IntCheck(LEN(evText), 2, "letting go a key that is up does nothing: no second KEYUP")
+    IntCheck(CINT(InfoNum("events")), 2, "what did nothing is not counted: 2 events handed out")
+    TAPE.KEY("A", TRUE)
+    TAPE.KEY("A", TRUE)
+    TAPE.KEY("A", FALSE)
+    more = TAPE.FRAME()
+    TextCheck(Events$(), Ev$("kd", "A", 0, 0, 0, 2) + "; " + Ev$("ku", "A", 0, 0, 0, 5) + "; " + Ev$("kd", "A", 0, 0, 0, 7) + "; " + Ev$("ku", "A", 0, 0, 0, 7), "pressed twice and let go before one frame: one KEYDOWN and one KEYUP in that frame, in the order fed")
+    Check(NOT GFX.KEYSTATE("A"), "a key pressed and let go within one frame is not down after it")
+    made = TAPE.STOP()
+
+    ' the mouse
+    Forget()
+    TAPE.BOT()
+    TAPE.MOUSE(120, 45)
+    Check(GFX.MOUSEX() = 0 ANDALSO LEN(evText) = 0, "a move that was fed is not there before the next TAPE.FRAME")
+    more = TAPE.FRAME()
+    TextCheck(Events$(), Ev$("mm", "", 0, 120, 45, 1), "the handler of MOUSEMOVE is called with x and y")
+    Check(GFX.MOUSEX() = 120 ANDALSO GFX.MOUSEY() = 45, "GFX.MOUSEX and GFX.MOUSEY answer where the mouse was moved")
+    Check(MOUSEX() =120 ANDALSO MOUSEY() =45, "MOUSEX and MOUSEY answer the same place")
+    TAPE.BUTTON(2, TRUE)
+    more = TAPE.FRAME()
+    TextCheck(Events$(), Ev$("mm", "", 0, 120, 45, 1) + "; " + Ev$("md", "", 2, 120, 45, 2), "the handler of MOUSEDOWN is called with the button and the place where the mouse is")
+    Check(GFX.MOUSEBUTTON(2) ANDALSO NOT GFX.MOUSEBUTTON(1) ANDALSO NOT GFX.MOUSEBUTTON(3), "GFX.MOUSEBUTTON answers TRUE for the button that is down only")
+    Check(ButtonHeld(2) ANDALSO NOT ButtonHeld(1), "MOUSEB answers the same")
+    TAPE.MOUSE(8, 9)
+    TAPE.BUTTON(2, FALSE)
+    more = TAPE.FRAME()
+    TextCheck(Events$(), Ev$("mm", "", 0, 120, 45, 1) + "; " + Ev$("md", "", 2, 120, 45, 2) + "; " + Ev$("mm", "", 0, 8, 9, 3) + "; " + Ev$("mu", "", 2, 8, 9, 3), "a move and a button let go in one frame arrive in the order fed, the MOUSEUP at the new place")
+    Check(NOT GFX.MOUSEBUTTON(2) ANDALSO NOT ButtonHeld(2) ANDALSO GFX.MOUSEX() = 8 ANDALSO MOUSEY() =9, "after the MOUSEUP the button is up and the mouse at [8, 9]")
+    Check(AllSeen(), "right inside the handlers the state agrees with each event: the place in MOUSEMOVE, the button down in MOUSEDOWN and up in MOUSEUP")
+    TextCheck(ButtonError$(5, TRUE), "(no error)", "button 5 is a button")
+    TAPE.BUTTON(1, TRUE)
+    TAPE.BUTTON(3, TRUE)
+    more = TAPE.FRAME()
+    Check(GFX.MOUSEBUTTON(1) ANDALSO GFX.MOUSEBUTTON(3) ANDALSO GFX.MOUSEBUTTON(5) ANDALSO LEN(evText) = 7, "buttons 1, 3 and 5 pressed for one frame are all down, with three MOUSEDOWN events")
+    IntCheck(CINT(InfoNum("events")), 7, "events counts all 7 handed out so far")
+
+    ' a key and the mouse held when the mode ends
+    TAPE.KEY("Space", TRUE)
+    more = TAPE.FRAME()
+    Check(GFX.KEYSTATE("Space"), "the key Space is down in the mode that pressed it")
+    made = TAPE.STOP()
+    Forget()
+    TAPE.BOT()
+    more = TAPE.FRAME()
+    Check(NOT GFX.KEYSTATE("Space"), "a key held before the mode began is not down")
+    Check(NOT GFX.MOUSEBUTTON(1) ANDALSO NOT GFX.MOUSEBUTTON(3), "a button held before the mode began is not down")
+    Check(GFX.MOUSEX() = 0 ANDALSO GFX.MOUSEY() = 0, "in a new mode the mouse is at [0, 0] until it moves")
+    TAPE.KEY("Escape", TRUE)
+    TAPE.KEY("Right", TRUE)
+    more = TAPE.FRAME()
+    IF LEN(evText) = 2 THEN
+        Check(CDBL(evCode[0]) = 27, "the keycode of Escape is 27")
+        Check(CINT(evScan[0]) <> CINT(evScan[1]) ANDALSO GFX.KEYSTATE(CINT(evScan[1])) ANDALSO GFX.KEYSTATE("Right"), "two keys have two scancodes, and Right is down by name and by scancode")
+    ELSE
+        Check(FALSE, "the keycode of Escape is 27")
+        Check(FALSE, "two keys have two scancodes")
+    ENDIF
+    TextCheck(Events$(), Ev$("kd", "Escape", 0, 0, 0, 2) + "; " + Ev$("kd", "Right", 0, 0, 0, 2), "keys are named as they were fed: Escape and Right")
+    IntCheck(quits, 0, "no QUIT came so far")
+    made = TAPE.STOP()
+ENDSUB
+
+' ---- record and replay of one loop ----
+
+DIM simSpot AS DOUBLE = 0
+DIM simStates AS ARRAY = []
+DIM simFrames AS INTEGER = 0
+
+' Feeds what the player does after frame n (0: before the first).
+SUB Feed(n AS INTEGER)
+    IF n = 0 THEN TAPE.KEY("Right", TRUE)
+    IF n = 2 THEN
+        TAPE.KEY("Space", TRUE)
+        TAPE.MOUSE(100, 50)
+    ENDIF
+    IF n = 3 THEN
+        TAPE.BUTTON(1, TRUE)
+        TAPE.KEY("Space", FALSE)
+    ENDIF
+    IF n = 5 THEN
+        TAPE.KEY("Right", FALSE)
+        TAPE.BUTTON(1, FALSE)
+        TAPE.MOUSE(7, 9)
+    ENDIF
+    IF n = 6 THEN TAPE.KEY("A", TRUE)
+    IF n = 8 THEN TAPE.KEY("A", FALSE)
+ENDSUB
+
+' The loop of a small game: a spot moves 3 per second while Right is down,
+' stepped from the scene clock. At most most frames.
+SUB PlayLoop(feeding AS BOOLEAN, most AS INTEGER)
+    simSpot = 0
+    simStates = []
+    simFrames = 0
+    DIM clock AS DOUBLE = SCENE.TIME()
+    DIM dt AS DOUBLE
+    IF feeding THEN Feed(0)
+    DO WHILE simFrames < most ANDALSO TAPE.FRAME()
+        simFrames = simFrames + 1
+        dt = SCENE.TIME() - clock
+        clock = SCENE.TIME()
+        IF GFX.KEYSTATE("Right") THEN simSpot = simSpot + 3 * dt
+        simStates = APPEND(simStates, StateNow$())
+        IF feeding THEN Feed(simFrames)
+    LOOP
+ENDSUB
+
+FUNC StateAt$(states AS ARRAY, n AS INTEGER) AS STRING
+    IF n > LEN(states) THEN RETURN "(no frame)"
+    DIM s$ AS STRING = states[n - 1]
+    RETURN s$
+ENDFUNC
+
+SUB RunLoop()
+    DIM made AS INTEGER
+    DIM more AS BOOLEAN
+    Off()
+    Remove(runPath$)
+    SCENE.TIME(3)
+    TAPE.RECORD(runPath$, 0.05)
+    PlayLoop(TRUE, 10)
+    DIM recEvents$ AS STRING = Events$()
+    DIM recStates$ AS STRING = JOIN(simStates, "|")
+    DIM recSpot AS DOUBLE = simSpot
+    DIM recHanded AS INTEGER = CINT(InfoNum("events"))
+    made = TAPE.STOP()
+    IntCheck(made, 10, "a recording has as many frames as TAPE.FRAME was called: 10")
+
+    DIM want$ AS STRING = Ev$("kd", "Right", 0, 0, 0, 1)
+    want$ = want$ + "; " + Ev$("kd", "Space", 0, 0, 0, 3) + "; " + Ev$("mm", "", 0, 100, 50, 3)
+    want$ = want$ + "; " + Ev$("md", "", 1, 100, 50, 4) + "; " + Ev$("ku", "Space", 0, 0, 0, 4)
+    want$ = want$ + "; " + Ev$("ku", "Right", 0, 0, 0, 6) + "; " + Ev$("mu", "", 1, 100, 50, 6) + "; " + Ev$("mm", "", 0, 7, 9, 6)
+    want$ = want$ + "; " + Ev$("kd", "A", 0, 0, 0, 7) + "; " + Ev$("ku", "A", 0, 0, 0, 9)
+    TextCheck(recEvents$, want$, "while recording, what the program feeds arrives with the next TAPE.FRAME in the order fed: 10 events in their frames")
+    IntCheck(recHanded, 10, "the recording handed out 10 events")
+    Check(AllSeen(), "while recording the state read inside every handler agrees with its event")
+    TextCheck(StateAt$(simStates,1), StateText$(TRUE, FALSE, FALSE, 0, 0, FALSE), "frame 1 of the recording: Right down, the mouse at [0, 0]")
+    TextCheck(StateAt$(simStates,3), StateText$(TRUE, TRUE, FALSE, 100, 50, FALSE), "frame 3: Right and Space down, the mouse at [100, 50]")
+    TextCheck(StateAt$(simStates,4), StateText$(TRUE, FALSE, FALSE, 100, 50, TRUE), "frame 4: Space up again, the left button down")
+    TextCheck(StateAt$(simStates,5), StateText$(TRUE, FALSE, FALSE, 100, 50, TRUE), "frame 5: nothing came, the state is that of frame 4")
+    TextCheck(StateAt$(simStates,6), StateText$(FALSE, FALSE, FALSE, 7, 9, FALSE), "frame 6: Right and the button up, the mouse at [7, 9]")
+    TextCheck(StateAt$(simStates,8), StateText$(FALSE, FALSE, TRUE, 7, 9, FALSE), "frame 8: A down since frame 7")
+    TextCheck(StateAt$(simStates,10), StateText$(FALSE, FALSE, FALSE, 7, 9, FALSE), "frame 10: no key down")
+    NumCheck(recSpot, 0.75, 0.000000001, "the spot moved 3 per second while Right was down, frames 1 to 5 of 0.05 second: 0.75")
+
+    ' the replay
+    Forget()
+    SCENE.TIME(3)
+    TAPE.REPLAY(runPath$)
+    TextCheck(InfoText$(), InfoWant$("replay", 0, 10, 0), "the replay of that file has 10 frames and starts at frame 0")
+    Check(ABS(InfoNum("step") - 0.05) <= 0.000000000001 ANDALSO SCENE.TIME() = 0, "the replay takes the step 0.05 from the file and sets the scene clock to 0")
+    PlayLoop(FALSE, 1000)
+    IntCheck(simFrames, 10, "the replay answers FALSE after the recorded number of frames: the loop made 10")
+    TextCheck(Events$(), recEvents$, "the replay gives the same events in the same frames")
+    Check(AllSeen(), "in the replay the state read inside every handler agrees with its event")
+    DIM same AS BOOLEAN = JOIN(simStates, "|") = recStates$
+    IF NOT same THEN
+        PRINT "  recorded: "; recStates$
+        PRINT "  replayed: "; JOIN(simStates, "|")
+    ENDIF
+    Check(same, "the replay gives the same states of keys, mouse and button in every frame")
+    Check(simSpot = recSpot, "the simulation ends with exactly the same number in the replay")
+    TextCheck(InfoText$(), InfoWant$("replay", 10, 10, 10), "at the end of the replay frame and frames are 10 and 10 events were handed out")
+    DIM clock AS DOUBLE = SCENE.TIME()
+    NumCheck(clock, 0.5, 0.000000000001, "after the last frame of the replay the scene clock is 10 x 0.05")
+    more = TAPE.FRAME()
+    Check(NOT more, "TAPE.FRAME answers FALSE again when it is called once more")
+    Check(SCENE.TIME() = clock ANDALSO LEN(evText) = 10 ANDALSO InfoText$() = InfoWant$("replay", 10, 10, 10), "once every recorded frame was played TAPE.FRAME changes nothing: the clock, the frame and the events stay")
+    Check(GFX.MOUSEX() = 7 ANDALSO GFX.MOUSEY() = 9 ANDALSO NOT GFX.KEYSTATE("A"), "the state after the replay is that of its last frame")
+    Raises(KeyError$("A", TRUE), "KEY", "TAPE.KEY during a replay is an error")
+    Raises(MouseError$(1, 2), "MOUSE", "TAPE.MOUSE during a replay is an error")
+    Raises(ButtonError$(1, TRUE), "BUTTON", "TAPE.BUTTON during a replay is an error")
+    made = TAPE.STOP()
+    TextCheck(InfoMode$(), "off", "after the replay and TAPE.STOP the mode is off")
+
+    ' a second replay of the same file
+    Forget()
+    TAPE.REPLAY(runPath$)
+    PlayLoop(FALSE, 1000)
+    Check(Events$() = recEvents$ ANDALSO simSpot = recSpot ANDALSO simFrames = 10, "a second replay of the file gives the same events, frames and final number")
+    IntCheck(TAPE.STOP(), 10, "TAPE.STOP after a replay played to its end answers 10")
+
+    ' a replay left early
+    Forget()
+    TAPE.REPLAY(runPath$)
+    PlayLoop(FALSE, 4)
+    Check(simFrames = 4 ANDALSO StateAt$(simStates, 4) = StateText$(TRUE, FALSE, FALSE, 100, 50, TRUE), "a replay stopped after 4 frames saw the first 4 frames: Right and the left button down at [100, 50]")
+    IntCheck(TAPE.STOP(), 4, "TAPE.STOP answers the 4 frames made")
+ENDSUB
+
+' ---- values in other forms ----
+
+FUNC KeyOf$(k AS INTEGER) AS STRING
+    DIM names AS ARRAY = ["Left", "Up"]
+    DIM one$ AS STRING = names[k]
+    RETURN one$
+ENDFUNC
+
+SUB RunForms()
+    DIM made AS INTEGER
+    DIM more AS BOOLEAN
+    Off()
+    DIM names AS ARRAY = ["Left", "Up"]
+    DIM opts AS MAP = {"x": 15, "y": 25, "button": 3, "pace": 0.5, "file": "tape_run"}
+    TAPE.BOT(opts{"pace"})
+    Check(InfoNum("step") = 0.5, "a step that is the field of a map is taken")
+    TAPE.KEY(names[1], 2 > 1)
+    TAPE.KEY("Do" + "wn", TRUE)
+    TAPE.KEY(KeyOf$(0), LEN(names) = 2)
+    TAPE.MOUSE(opts{"x"}, CDBL(opts{"y"}) * 2 + 1)
+    TAPE.BUTTON(CINT(opts{"button"}), NOT FALSE)
+    more = TAPE.FRAME()
+    DIM want$ AS STRING = Ev$("kd", "Up", 0, 0, 0, 1) + "; " + Ev$("kd", "Down", 0, 0, 0, 1) + "; " + Ev$("kd", "Left", 0, 0, 0, 1)
+    want$ = want$ + "; " + Ev$("mm", "", 0, 15, 51, 1) + "; " + Ev$("md", "", 3, 15, 51, 1)
+    TextCheck(Events$(), want$, "a key name from an array cell, from an expression and from a function, a position from a map field and an expression, a button from a map field: five events as fed")
+    Check(GFX.KEYSTATE(names[0]) ANDALSO GFX.KEYSTATE("Do" + "wn") ANDALSO GFX.KEYSTATE(KeyOf$(1)), "GFX.KEYSTATE takes the name from an array cell, an expression and a function")
+    Check(GFX.MOUSEBUTTON(CINT(opts{"button"})) ANDALSO GFX.MOUSEX() = CDBL(opts{"x"}) ANDALSO SCENE.TIME() = CDBL(opts{"pace"}), "the button, the place and the clock agree with the fields of the map they came from")
+    made = TAPE.STOP()
+    DIM stem$ AS STRING = opts{"file"}
+    TAPE.REPLAY("tmp/" + stem$ + ".tape")
+    IntCheck(CINT(InfoNum("frames")), 10, "a path built by an expression is replayed: the 10 frames of the recorded loop")
+    made = TAPE.STOP()
+ENDSUB
+
+' ---- a file written by hand ----
+
+SUB RunHand()
+    DIM made AS INTEGER
+    DIM more AS BOOLEAN
+    Off()
+    DIM keyNums$ AS STRING = TRIM$(STR$(scanA)) + " " + TRIM$(STR$(CINT(codeA)))
+    DIM body$ AS STRING = "jdtape 1 0.25" + nl$ + "f" + nl$ + "f" + nl$ + "kd " + keyNums$ + nl$ + "mm 12 34" + nl$
+    body$ = body$ + "f" + nl$ + "md 3 12 34" + nl$ + "mu 3 12 34" + nl$ + "ku " + keyNums$ + nl$ + "f" + nl$ + "q" + nl$
+    TXTWRITER handPath$, body$
+    SCENE.TIME(8)
+    TextCheck(ReplayError$(handPath$), "(no error)", "a file written by hand in the form the text describes is taken")
+    TextCheck(InfoText$(), InfoWant$("replay", 0, 4, 0), "the file has 4 lines f: frames is 4")
+    Check(InfoNum("step") = 0.25 ANDALSO SCENE.TIME() = 0, "the step of the replay is the 0.25 of the first line, and the scene clock is 0")
+    more = TAPE.FRAME()
+    Check(more ANDALSO LEN(evText) = 0 ANDALSO SCENE.TIME() = 0.25, "frame 1 of the file has no events; the scene clock is 0.25")
+    more = TAPE.FRAME()
+    TextCheck(Events$(), Ev$("kd", "A", 0, 0, 0, 2) + "; " + Ev$("mm", "", 0, 12, 34, 2), "frame 2 hands out the kd line as KEYDOWN of the key A and the mm line as MOUSEMOVE")
+    Check(GFX.KEYSTATE("A") ANDALSO GFX.KEYSTATE(scanA) ANDALSO GFX.MOUSEX() = 12 ANDALSO MOUSEY() =34 ANDALSO SCENE.TIME() = 0.5, "after frame 2 the key is down, the mouse at [12, 34] and the clock at 0.5")
+    more = TAPE.FRAME()
+    DIM want$ AS STRING = Ev$("kd", "A", 0, 0, 0, 2) + "; " + Ev$("mm", "", 0, 12, 34, 2)
+    want$ = want$ + "; " + Ev$("md", "", 3, 12, 34, 3) + "; " + Ev$("mu", "", 3, 12, 34, 3) + "; " + Ev$("ku", "A", 0, 0, 0, 3)
+    TextCheck(Events$(), want$, "frame 3 hands out md, mu and ku in the order of the file")
+    Check(NOT GFX.KEYSTATE("A") ANDALSO NOT GFX.MOUSEBUTTON(3), "after frame 3 the key and the button are up")
+    IntCheck(quits, 0, "no QUIT before the frame with the line q")
+    more = TAPE.FRAME()
+    Check(more ANDALSO quits = 1, "the line q reaches the handler of QUIT, once, in frame 4")
+    IF LEN(evText) = 6 THEN
+        DIM last$ AS STRING = evText[5]
+        DIM bare AS BOOLEAN = CBOOL(evSeen[5])
+        Check(last$ = Ev$("q", "", 0, 0, 0, 4) ANDALSO bare, "the handler of QUIT is called in frame 4 with an empty array")
+    ELSE
+        Check(FALSE, "the handler of QUIT is called in frame 4 with an empty array")
+    ENDIF
+    Check(SCENE.TIME() = 1, "after frame 4 the scene clock is exactly 4 x 0.25")
+    IntCheck(CINT(InfoNum("events")), 6, "the 6 events of the file were handed out")
+    more = TAPE.FRAME()
+    Check(NOT more ANDALSO quits = 1 ANDALSO SCENE.TIME() = 1, "after the 4 frames of the file TAPE.FRAME answers FALSE and changes nothing")
+    IntCheck(TAPE.STOP(), 4, "TAPE.STOP answers the 4 frames of the hand-written file")
+
+    ' the widest numbers a file may hold
+    body$ = "jdtape 1 1" + nl$ + "f" + nl$ + "kd 511 0" + nl$ + "md 5 1000000 -1000000" + nl$ + "kd 1 0" + nl$
+    TXTWRITER handPath$, body$
+    TextCheck(ReplayError$(handPath$), "(no error)", "the scancodes 1 and 511, the button 5 and a position of 1000000 are in range")
+    made = TAPE.STOP()
+ENDSUB
+
+' ---- errors ----
+
+SUB RunErrors()
+    DIM made AS INTEGER
+    DIM more AS BOOLEAN
+    Off()
+
+    ' without a mode
+    Raises(FrameError$(), "FRAME", "without a mode TAPE.FRAME is an error")
+    Raises(KeyError$("A", TRUE), "KEY", "TAPE.KEY without a mode is an error")
+    Raises(MouseError$(1, 2), "MOUSE", "TAPE.MOUSE without a mode is an error")
+    Raises(ButtonError$(1, TRUE), "BUTTON", "TAPE.BUTTON without a mode is an error")
+    Check(InfoMode$() = "off" ANDALSO LEN(evText) = 0, "after these errors no mode is on and no handler ran")
+
+    ' the step
+    Raises(BotError$(0.0005), "BOT", "a step below 0.001 is an error for TAPE.BOT")
+    TextCheck(InfoMode$(), "off", "after a refused TAPE.BOT no mode is on")
+    made = TAPE.STOP()
+    Raises(BotError$(1.5), "BOT", "a step above 1 is an error for TAPE.BOT")
+    made = TAPE.STOP()
+    Raises(BotError$(0), "BOT", "a step of 0 is an error")
+    made = TAPE.STOP()
+    Raises(BotError$(-0.02), "BOT", "a step below 0 is an error")
+    made = TAPE.STOP()
+    Raises(BotError$(SQR(-1)), "BOT", "a step that is not a number is an error")
+    made = TAPE.STOP()
+    Raises(BotError$("fast"), "BOT", "a step as text is an error")
+    made = TAPE.STOP()
+    Raises(RecordError$(badPath$, 0.0005), "RECORD", "a step below 0.001 is an error for TAPE.RECORD")
+    TextCheck(InfoMode$(), "off", "after a refused TAPE.RECORD no mode is on")
+    made = TAPE.STOP()
+    Raises(RecordError$(badPath$, 2), "RECORD", "a step above 1 is an error for TAPE.RECORD")
+    made = TAPE.STOP()
+    Raises(FrameError$(), "FRAME", "after a refused start TAPE.FRAME is still an error")
+
+    ' a missing file
+    Remove(badPath$)
+    Raises(ReplayError$(badPath$), "REPLAY", "TAPE.REPLAY of a file that is not there is an error")
+    TextCheck(InfoMode$(), "off", "after a refused TAPE.REPLAY no mode is on")
+    made = TAPE.STOP()
+    Raises(ReplayError$("tmp/no_such_folder/none.tape"), "REPLAY", "TAPE.REPLAY of a file in a folder that is not there is an error")
+    made = TAPE.STOP()
+
+    ' a second mode while one is on
+    TAPE.BOT()
+    Raises(BotPlainError$(), "BOT", "TAPE.BOT while the mode bot is on is an error")
+    made = TAPE.STOP()
+    TAPE.BOT()
+    Raises(RecordError$(badPath$, 0.05), "RECORD", "TAPE.RECORD while the mode bot is on is an error")
+    made = TAPE.STOP()
+    TAPE.BOT()
+    Raises(ReplayError$(runPath$), "REPLAY", "TAPE.REPLAY while the mode bot is on is an error")
+    made = TAPE.STOP()
+    TAPE.RECORD(badPath$, 0.05)
+    Raises(BotPlainError$(), "BOT", "TAPE.BOT while a recording is on is an error")
+    made = TAPE.STOP()
+    TAPE.RECORD(badPath$, 0.05)
+    Raises(ReplayError$(runPath$), "REPLAY", "TAPE.REPLAY while a recording is on is an error")
+    made = TAPE.STOP()
+    TAPE.RECORD(badPath$, 0.05)
+    Raises(RecordError$(handPath$, 0.05), "RECORD", "TAPE.RECORD while a recording is on is an error")
+    made = TAPE.STOP()
+    TAPE.REPLAY(runPath$)
+    Raises(BotPlainError$(), "BOT", "TAPE.BOT while a replay is on is an error")
+    made = TAPE.STOP()
+    TAPE.REPLAY(runPath$)
+    Raises(RecordError$(badPath$, 0.05), "RECORD", "TAPE.RECORD while a replay is on is an error")
+    made = TAPE.STOP()
+    TAPE.REPLAY(runPath$)
+    Raises(ReplayError$(runPath$), "REPLAY", "TAPE.REPLAY while a replay is on is an error")
+    made = TAPE.STOP()
+
+    ' what is fed
+    TAPE.BOT()
+    Raises(KeyError$("NoSuchKey", TRUE), "KEY", "a name that is not a key is an error")
+    made = TAPE.STOP()
+    TAPE.BOT()
+    Raises(KeyError$("", TRUE), "KEY", "an empty name is not a key")
+    made = TAPE.STOP()
+    TAPE.BOT()
+    Raises(KeyError$("NoSuchKey", FALSE), "KEY", "a name that is not a key is an error for letting go as well")
+    made = TAPE.STOP()
+    TAPE.BOT()
+    Raises(ButtonError$(0, TRUE), "BUTTON", "button 0 is an error")
+    made = TAPE.STOP()
+    TAPE.BOT()
+    Raises(ButtonError$(6, TRUE), "BUTTON", "button 6 is an error")
+    made = TAPE.STOP()
+    TAPE.BOT()
+    Raises(ButtonError$(-1, FALSE), "BUTTON", "button -1 is an error")
+    made = TAPE.STOP()
+    TAPE.BOT()
+    Raises(MouseError$(SQR(-1), 5), "MOUSE", "a position whose x is not a number is an error")
+    made = TAPE.STOP()
+    DIM huge AS DOUBLE = 1e308
+    TAPE.BOT()
+    Raises(MouseError$(5, huge * 10), "MOUSE", "a position whose y is not finite is an error")
+    made = TAPE.STOP()
+    Forget()
+    TAPE.BOT()
+    Raises(KeyError$("NoSuchKey", TRUE), "KEY", "a refused TAPE.KEY raises")
+    made = TAPE.STOP()
+    TAPE.BOT()
+    more = TAPE.FRAME()
+    Check(LEN(evText) = 0 ANDALSO GFX.MOUSEX() = 0 ANDALSO NOT GFX.MOUSEBUTTON(1), "what was refused left nothing behind: the next mode hands out no event")
+    made = TAPE.STOP()
+    Remove(badPath$)
+
+    ' hostile files
+    BadTape("", 0, "an empty file is an error: it does not begin with the line jdtape 1 and a step")
+    Check(FILE.EXISTS(badPath$) ANDALSO FILE.SIZE(badPath$) = 0, "the empty file of this test is there and has no bytes")
+    BadTape("f" + nl$ + "f" + nl$, 0, "a file whose first line is f is an error")
+    BadTape("tape 1 0.05" + nl$ + "f" + nl$, 0, "a file whose first line has another word is an error")
+    BadTape("jdtape 2 0.05" + nl$ + "f" + nl$, 0, "a file of the version 2 is an error")
+    BadTape("jdtape 1" + nl$ + "f" + nl$, 0, "a first line without the step is an error")
+    BadTape("jdtape 1 fast" + nl$ + "f" + nl$, 0, "a first line whose step is not a number is an error")
+    BadTape("jdtape 1 5" + nl$ + "f" + nl$, 0, "a first line whose step is out of range is an error")
+    BadTape("jdtape 1 0.05" + nl$ + "mm 3 4" + nl$ + "f" + nl$, 2, "an event before the first f is an error that names line 2")
+    BadTape("jdtape 1 0.05" + nl$ + "q" + nl$ + "f" + nl$, 2, "a q before the first f is an error that names line 2")
+    BadTape(FiveFrames$() + "zz 3 4" + nl$, 7, "a line of another kind is an error that names line 7")
+    BadTape(FiveFrames$() + "kd 4" + nl$, 7, "a kd line with a missing number is an error that names line 7")
+    BadTape(FiveFrames$() + "mm 3" + nl$, 7, "an mm line with a missing number is an error that names line 7")
+    BadTape(FiveFrames$() + "md 1 3" + nl$, 7, "an md line with a missing number is an error that names line 7")
+    BadTape(FiveFrames$() + "mm a b" + nl$, 7, "an mm line with words for numbers is an error that names line 7")
+    BadTape(FiveFrames$() + "kd 512 9" + nl$, 7, "the scancode 512 is out of range, line 7")
+    BadTape(FiveFrames$() + "ku -1 9" + nl$, 7, "the scancode -1 is out of range, line 7")
+    BadTape(FiveFrames$() + "md 6 3 4" + nl$, 7, "the button 6 is out of range, line 7")
+    BadTape(FiveFrames$() + "mu 0 3 4" + nl$, 7, "the button 0 is out of range, line 7")
+    BadTape(FiveFrames$() + "mm 1000001 5" + nl$, 7, "a position beyond 1000000 is out of range, line 7")
+    BadTape(FiveFrames$() + "md 1 5 -1000001" + nl$, 7, "a position beyond -1000000 is out of range, line 7")
+    BadTape(FiveFrames$() + "mm 3 4 x" + nl$, 7, "text after the numbers of a line is an error that names line 7")
+    BadTape(FiveFrames$() + "kd 4 9 9" + nl$, 7, "a number too many on a kd line is an error that names line 7")
+    BadTape(FiveFrames$() + "f 3" + nl$, 7, "a number after f is an error that names line 7")
+    BadTape(FiveFrames$() + "mm 3 4" + nl$ + "f" + nl$ + "f" + nl$ + "zz" + nl$, 10, "the line named is the one that is wrong: line 10 after good lines")
+    Raises(FrameError$(), "FRAME", "after a refused file no mode is on: TAPE.FRAME is an error")
+    TextCheck(ReplayError$(runPath$), "(no error)", "after the refused files a good file is replayed as before")
+    more = TAPE.FRAME()
+    Check(more ANDALSO GFX.KEYSTATE("Right"), "its first frame has Right down")
+    made = TAPE.STOP()
+ENDSUB
+
+' ---- limits, the mode after an error, the file that cannot be written ----
+
+' A tape of one frame with howMany moves of the mouse.
+FUNC ManyMoves$(howMany AS INTEGER) AS STRING
+    DIM rows AS ARRAY = ["jdtape 1 0.05", "f"]
+    DIM i AS INTEGER
+    FOR i = 1 TO howMany
+        rows = APPEND(rows, IIF(i MOD 2 = 1, "mm 3 4", "mm 5 6"))
+    NEXT i
+    RETURN JOIN(rows, nl$) + nl$
+ENDFUNC
+
+FUNC StopError$() AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM made AS INTEGER = 0
+    TRY
+        made = TAPE.STOP()
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+SUB RunLimits()
+    DIM made AS INTEGER
+    DIM more AS BOOLEAN
+    DIM i AS INTEGER
+    Off()
+
+    ' files
+    BadTape(FiveFrames$() + "kd 0 9" + nl$, 7, "the scancode 0 is out of range in a file, line 7")
+    BadTape(FiveFrames$() + "mm " + REPEAT$("0", 200) + "3 4" + nl$, 7, "a line longer than 200 characters is an error that names line 7")
+    BadTape(ManyMoves$(10001), 10003, "more than 10000 events in one frame of a file is an error; the event too many is in line 10003")
+    TXTWRITER badPath$, ManyMoves$(10000)
+    TextCheck(ReplayError$(badPath$), "(no error)", "a file with 10000 events in one frame is taken")
+    more = TAPE.FRAME()
+    Check(more ANDALSO CINT(InfoNum("events")) = 10000 ANDALSO LEN(evText) = 10000, "its frame hands out all 10000 events")
+    made = TAPE.STOP()
+    Forget()
+    TXTWRITER badPath$, "jdtape 1 0.5" + nl$
+    TextCheck(ReplayError$(badPath$), "(no error)", "a file of the first line alone is taken")
+    Check(InfoMode$() = "replay" ANDALSO CINT(InfoNum("frames")) = 0 ANDALSO InfoNum("step") = 0.5, "it is a recording of no frames with the step of its line")
+    more = TAPE.FRAME()
+    Check(NOT more ANDALSO SCENE.TIME() = 0, "in a replay of no frames the first TAPE.FRAME answers FALSE and leaves the scene clock at 0")
+    IntCheck(TAPE.STOP(), 0, "TAPE.STOP of a replay of no frames answers 0")
+
+    ' feeding more than a frame takes
+    TAPE.BOT()
+    FOR i = 1 TO 10000
+        TAPE.MOUSE(i MOD 2, 7)
+    NEXT i
+    Raises(MouseError$(50, 60), "MOUSE", "a frame takes at most 10000 events: feeding one more move is an error")
+    Raises(KeyError$("A", TRUE), "KEY", "feeding a key beyond the 10000 events of a frame is an error")
+    Raises(ButtonError$(1, TRUE), "BUTTON", "feeding a button beyond the 10000 events of a frame is an error")
+    TextCheck(InfoMode$(), "bot", "an error inside a mode leaves it on: bot after the refused feed")
+    more = TAPE.FRAME()
+    Check(more ANDALSO LEN(evText) = 10000 ANDALSO NOT GFX.KEYSTATE("A") ANDALSO NOT GFX.MOUSEBUTTON(1), "the next frame hands out the 10000 events that were taken and nothing of what was refused")
+    TextCheck(MouseError$(50, 60), "(no error)", "after that frame a move is taken again")
+    more = TAPE.FRAME()
+    Check(GFX.MOUSEX() = 50 ANDALSO GFX.MOUSEY() = 60, "and arrives with the next frame")
+    made = TAPE.STOP()
+    Forget()
+
+    ' the mode after an error inside it
+    TAPE.BOT(0.25)
+    more = TAPE.FRAME()
+    Raises(KeyError$("NoSuchKey", TRUE), "KEY", "a name that is not a key is an error in the mode bot")
+    TextCheck(InfoText$(), InfoWant$("bot", 1, 1, 0), "an error inside a mode leaves it on: bot at frame 1 after the refused key")
+    Raises(BotPlainError$(), "BOT", "TAPE.BOT while the mode bot is on is an error")
+    Raises(ReplayError$(runPath$), "REPLAY", "TAPE.REPLAY while the mode bot is on is an error")
+    Check(InfoText$() = InfoWant$("bot", 1, 1, 0) ANDALSO InfoNum("step") = 0.25, "a refused second start leaves the first mode on as it was: bot, frame 1, step 0.25")
+    TAPE.KEY("A", TRUE)
+    more = TAPE.FRAME()
+    Check(more ANDALSO GFX.KEYSTATE("A") ANDALSO SCENE.TIME() = 0.5, "the mode that stayed on goes on: frame 2 has the key down and the clock at 0.5")
+    IntCheck(TAPE.STOP(), 2, "TAPE.STOP answers its 2 frames")
+    TAPE.REPLAY(runPath$)
+    more = TAPE.FRAME()
+    Raises(KeyError$("A", TRUE), "KEY", "feeding during a replay is an error")
+    TextCheck(InfoText$(), InfoWant$("replay", 1, 10, 1), "an error inside a replay leaves it on: frame 1 of 10")
+    more = TAPE.FRAME()
+    Check(more ANDALSO CINT(InfoNum("frame")) = 2, "the replay that stayed on plays its next frame")
+    made = TAPE.STOP()
+    Check(NOT FILE.EXISTS(runPath$ + ".part") ANDALSO NOT FILE.EXISTS(rowsPath$ + ".part"), "after a recording was written no .part file is left beside it")
+
+    ' a recording that cannot be written
+    DIM kept$ AS STRING = "jdtape 1 0.5" + nl$ + "f" + nl$ + "f" + nl$ + "f" + nl$
+    TXTWRITER handPath$, kept$
+    DIM inTheWay$ AS STRING = handPath$ + ".part"
+    TRY
+        MKDIR inTheWay$
+    CATCH
+    ENDTRY
+    TextCheck(RecordError$(handPath$, 0.05), "(no error)", "TAPE.RECORD onto a name whose .part cannot be written starts all the same")
+    TAPE.KEY("A", TRUE)
+    more = TAPE.FRAME()
+    Raises(StopError$(), "STOP", "a recording that cannot be written is an error at TAPE.STOP: a folder stands where its .part would be")
+    TextCheck(TXTREADER$(handPath$), kept$, "the recording that could not be written leaves the older file as it was")
+    TextCheck(InfoMode$(), "off", "TAPE.STOP ends the mode also when the file could not be written")
+    made = TAPE.STOP()
+    TRY
+        RMDIR inTheWay$
+    CATCH
+        PRINT "could not remove "; inTheWay$
+    ENDTRY
+    TextCheck(RecordError$("tmp/no_such_folder_tape/run.tape", 0.05), "(no error)", "TAPE.RECORD into a folder that does not exist starts all the same")
+    more = TAPE.FRAME()
+    Raises(StopError$(), "STOP", "a recording into a folder that does not exist is an error at TAPE.STOP")
+    Check(NOT FILE.EXISTS("tmp/no_such_folder_tape"), "the folder that did not exist was not made")
+    made = TAPE.STOP()
+ENDSUB
+
+' ---- a recorded run of a small level (needs JOLT) ----
+
+DIM levelTape$ AS STRING = "tmp/tape_level.tape"
+DIM levelRoot AS INTEGER = 0
+DIM levelCam AS INTEGER = 0
+DIM levelHero AS INTEGER = 0
+DIM levelCrate AS INTEGER = 0
+
+' What a run of the level ended with.
+DIM endSpot AS ARRAY = []
+DIM endSpeed AS ARRAY = []
+DIM endCrate AS ARRAY = []
+DIM endSteps AS INTEGER = 0
+DIM endFrames AS INTEGER = 0
+DIM endStopped AS INTEGER = 0
+DIM endPeak AS DOUBLE = 0
+
+' A floor, a box to push, a figure, a camera and two lights, built afresh in
+' a cleared world; answers the figure.
+FUNC BuildLevel() AS INTEGER
+    PHYSICS.CLEAR()
+    levelRoot = SCENE.CREATE("scene", {"background": [20, 24, 40]})
+    levelCam = SCENE.CREATE("perspective", {"position": [6, 5, 12]})
+    SCENE.ADD(levelRoot, levelCam)
+    SCENE.SET(levelCam, "lookat", [3, 0.5, 0])
+    SCENE.ADD(levelRoot, SCENE.CREATE("ambient", {"intensity": 0.3}))
+    SCENE.ADD(levelRoot, SCENE.CREATE("directional", {"position": [5, 8, 4], "intensity": 0.8}))
+    DIM slab AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 40, "height": 1, "depth": 40}), "material": SCENE.CREATE("standard", {"color": [90, 120, 90]}), "position": [0, -0.5, 0]})
+    SCENE.ADD(levelRoot, slab)
+    PHYSICS.BODY(slab, {"motion": "static"})
+    DIM crateNode AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("standard", {"color": [200, 150, 60]}), "position": [3, 0.5, 0]})
+    SCENE.ADD(levelRoot, crateNode)
+    levelCrate = PHYSICS.BODY(crateNode, {"mass": 5})
+    DIM heroNode AS INTEGER = SCENE.CREATE("group", {"position": [0, 0, 0]})
+    SCENE.ADD(levelRoot, heroNode)
+    DIM shown AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 0.6, "height": 1.8, "depth": 0.6}), "material": SCENE.CREATE("standard", {"color": [220, 60, 60]}), "position": [0, 0.9, 0]})
+    SCENE.ADD(heroNode, shown)
+    levelHero = PHYSICS.FIGURE(heroNode)
+    RETURN levelHero
+ENDFUNC
+
+' What the player of the level does after frame n (0: before the first).
+SUB LevelFeed(n AS INTEGER)
+    IF n = 0 THEN TAPE.KEY("Right", TRUE)
+    IF n = 60 THEN TAPE.KEY("Space", TRUE)
+    IF n = 62 THEN TAPE.KEY("Space", FALSE)
+    IF n = 80 THEN
+        TAPE.KEY("Right", FALSE)
+        TAPE.KEY("Up", TRUE)
+    ENDIF
+    IF n = 120 THEN
+        TAPE.KEY("Up", FALSE)
+        TAPE.KEY("Left", TRUE)
+    ENDIF
+ENDSUB
+
+' One run of the level: "record" feeds the keys and writes the tape,
+' "replay" plays it, "idle" is a bot that presses nothing. The picture of
+' the end goes to png$.
+SUB LevelRun(how$, png$)
+    DIM made AS INTEGER = TAPE.STOP()
+    IF how$ = "record" THEN TAPE.RECORD(levelTape$)
+    IF how$ = "replay" THEN TAPE.REPLAY(levelTape$)
+    IF how$ = "idle" THEN TAPE.BOT()
+    DIM hero AS INTEGER = BuildLevel()
+    DIM spot AS ARRAY = []
+    DIM state$ AS STRING = ""
+    DIM walkX AS DOUBLE
+    DIM walkZ AS DOUBLE
+    endFrames = 0
+    endPeak = 0
+    IF how$ = "record" THEN LevelFeed(0)
+    DO WHILE endFrames < 150 ANDALSO TAPE.FRAME()
+        endFrames = endFrames + 1
+        walkX = IIF(GFX.KEYSTATE("Right"), 3, 0) - IIF(GFX.KEYSTATE("Left"), 3, 0)
+        walkZ = IIF(GFX.KEYSTATE("Down"), 3, 0) - IIF(GFX.KEYSTATE("Up"), 3, 0)
+        PHYSICS.SET(hero, "walk", [walkX, 0, walkZ])
+        state$ = PHYSICS.GET(hero, "ground")
+        IF GFX.KEYSTATE("Space") ANDALSO state$ = "ground" THEN PHYSICS.SET(hero, "velocity", [0, 5, 0])
+        PHYSICS.STEP()
+        spot = PHYSICS.GET(hero, "position")
+        IF CDBL(spot[1]) > endPeak THEN endPeak = CDBL(spot[1])
+        IF how$ = "record" THEN LevelFeed(endFrames)
+    LOOP
+    endStopped = TAPE.STOP()
+    endSpot = PHYSICS.GET(hero, "position")
+    endSpeed = PHYSICS.GET(hero, "velocity")
+    endCrate = PHYSICS.GET(levelCrate, "position")
+    DIM world AS MAP = PHYSICS.WORLD()
+    endSteps = CINT(world{"steps"})
+    SCENE.SNAPSHOT(levelRoot, levelCam, png$, 160, 120)
+ENDSUB
+
+FUNC SameExact(a AS ARRAY, b AS ARRAY) AS BOOLEAN
+    IF LEN(a) <> 3 ORELSE LEN(b) <> 3 THEN RETURN FALSE
+    RETURN CDBL(a[0]) = CDBL(b[0]) ANDALSO CDBL(a[1]) = CDBL(b[1]) ANDALSO CDBL(a[2]) = CDBL(b[2])
+ENDFUNC
+
+FUNC FarFrom(a AS ARRAY, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE) AS DOUBLE
+    IF LEN(a) <> 3 THEN RETURN -1
+    RETURN SQR((CDBL(a[0]) - x) * (CDBL(a[0]) - x) + (CDBL(a[1]) - y) * (CDBL(a[1]) - y) + (CDBL(a[2]) - z) * (CDBL(a[2]) - z))
+ENDFUNC
+
+SUB RunLevel()
+    DIM pngA$ AS STRING = "tmp/tape_level_a.png"
+    DIM pngB$ AS STRING = "tmp/tape_level_b.png"
+    DIM pngC$ AS STRING = "tmp/tape_level_c.png"
+    Forget()
+    Remove(levelTape$)
+    Remove(pngA$)
+    Remove(pngB$)
+    Remove(pngC$)
+
+    LevelRun("record", pngA$)
+    DIM recSpot AS ARRAY = [CDBL(endSpot[0]), CDBL(endSpot[1]), CDBL(endSpot[2])]
+    DIM recSpeed AS ARRAY = [CDBL(endSpeed[0]), CDBL(endSpeed[1]), CDBL(endSpeed[2])]
+    DIM recCrate AS ARRAY = [CDBL(endCrate[0]), CDBL(endCrate[1]), CDBL(endCrate[2])]
+    DIM recSteps AS INTEGER = endSteps
+    DIM recPeak AS DOUBLE = endPeak
+    Check(endFrames = 150 ANDALSO endStopped = 150, "the recorded run of the level has 150 frames")
+    IF NOT (recSteps >= 149 ANDALSO recSteps <= 150) THEN PRINT "  steps: "; recSteps
+    Check(recSteps >= 149 ANDALSO recSteps <= 150, "PHYSICS.STEP() by the scene clock of the tape makes a step per frame: 150 steps, give or take the last one")
+    IF NOT (FarFrom(recSpot, 0, 0, 0) > 1) THEN PRINT "  figure: "; recSpot
+    Check(FarFrom(recSpot, 0, 0, 0) > 1, "the figure steered through GFX.KEYSTATE really moved: it ends more than 1 from its start")
+    IF NOT (CDBL(recCrate[0]) > 3.05) THEN PRINT "  box: "; recCrate
+    Check(CDBL(recCrate[0]) > 3.05, "the figure pushed the box out of its way: the box ends beyond the 3 it stood at")
+    IF NOT (recPeak > 0.5) THEN PRINT "  peak: "; recPeak
+    Check(recPeak > 0.5, "the jump fed with Space lifted the feet more than 0.5")
+    DIM picA$ AS STRING = ""
+    IF FILE.EXISTS(pngA$) THEN picA$ = BINREADER$(pngA$)
+    Check(LEN(picA$) > 8 ANDALSO MID$(picA$, 1, 3) = "PNG", "SCENE.SNAPSHOT wrote the picture of the end of the recorded run as a PNG")
+
+    LevelRun("replay", pngB$)
+    Check(endFrames = 150 ANDALSO endStopped = 150, "the replay of the level ends by TAPE.FRAME answering FALSE after the same 150 frames")
+    IntCheck(endSteps, recSteps, "the replay makes the same number of steps of the world")
+    IF NOT SameExact(endSpot, recSpot) THEN
+        PRINT "  recorded: "; recSpot
+        PRINT "  replayed: "; endSpot
+    ENDIF
+    Check(SameExact(endSpot, recSpot), "the replay ends with the figure at exactly the same position")
+    IF NOT SameExact(endSpeed, recSpeed) THEN
+        PRINT "  recorded: "; recSpeed
+        PRINT "  replayed: "; endSpeed
+    ENDIF
+    Check(SameExact(endSpeed, recSpeed), "the replay ends with the figure at exactly the same velocity")
+    IF NOT SameExact(endCrate, recCrate) THEN
+        PRINT "  recorded: "; recCrate
+        PRINT "  replayed: "; endCrate
+    ENDIF
+    Check(SameExact(endCrate, recCrate), "the replay ends with the pushed box at exactly the same position")
+    Check(endPeak = recPeak, "the jump of the replay is exactly as high as the recorded one")
+    DIM picB$ AS STRING = ""
+    IF FILE.EXISTS(pngB$) THEN picB$ = BINREADER$(pngB$)
+    Check(LEN(picB$) > 8 ANDALSO picB$ = picA$, "the snapshot of the replayed end state equals that of the recorded one byte for byte")
+
+    LevelRun("idle", pngC$)
+    Check(endFrames = 150 ANDALSO FarFrom(endSpot, 0, 0, 0) < 0.1, "a run with the keys of the tape left out leaves the figure at its start")
+    Check(FarFrom(endSpot, CDBL(recSpot[0]), CDBL(recSpot[1]), CDBL(recSpot[2])) > 1 ANDALSO NOT SameExact(endCrate, recCrate), "that run ends elsewhere than the recorded one, the figure and the box")
+    DIM picC$ AS STRING = ""
+    IF FILE.EXISTS(pngC$) THEN picC$ = BINREADER$(pngC$)
+    Check(LEN(picC$) > 8 ANDALSO picC$ <> picA$, "and its snapshot is another picture")
+
+    PHYSICS.CLEAR()
+    Remove(levelTape$)
+    Remove(pngA$)
+    Remove(pngB$)
+    Remove(pngC$)
+ENDSUB
+
+SUB RunAll()
+    TRY
+        RunModes()
+    CATCH
+        Broke("The part on the three modes and TAPE.INFO", ERRMSG$)
+    ENDTRY
+    TRY
+        RunHandlers()
+    CATCH
+        Broke("The part on handlers and the state of keys and mouse", ERRMSG$)
+    ENDTRY
+    TRY
+        RunLoop()
+    CATCH
+        Broke("The part on recording and replaying one loop", ERRMSG$)
+    ENDTRY
+    TRY
+        RunForms()
+    CATCH
+        Broke("The part on values in other forms", ERRMSG$)
+    ENDTRY
+    TRY
+        RunHand()
+    CATCH
+        Broke("The part on a file written by hand", ERRMSG$)
+    ENDTRY
+    TRY
+        RunErrors()
+    CATCH
+        Broke("The part on errors", ERRMSG$)
+    ENDTRY
+    TRY
+        RunLimits()
+    CATCH
+        Broke("The part on limits, the mode after an error and files that cannot be written", ERRMSG$)
+    ENDTRY
+    IF OS.FEATURE("JOLT") THEN
+        TRY
+            RunLevel()
+        CATCH
+            Broke("The part on a recorded run of a small level", ERRMSG$)
+        ENDTRY
+    ELSE
+        PRINT "the recorded run of a level needs the JOLT build flag, left out"
+    ENDIF
+    TRY
+        Off()
+    CATCH
+        PRINT "the mode could not be ended: "; ERRMSG$
+    ENDTRY
+    Remove(runPath$)
+    Remove(rowsPath$)
+    Remove(handPath$)
+    Remove(badPath$)
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    ON "KEYDOWN" CALL OnDown@
+    ON "KEYUP" CALL OnUp@
+    ON "MOUSEDOWN" CALL OnPress@
+    ON "MOUSEUP" CALL OnRelease@
+    ON "MOUSEMOVE" CALL OnMove@
+    ON "QUIT" CALL OnQuit@
+    RunAll()
+ELSE
+    PRINT "TAPE.* needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

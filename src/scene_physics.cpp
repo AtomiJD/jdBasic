@@ -219,7 +219,6 @@ struct World {
 std::map<int64_t, BodyRecord> g_bodies;
 int64_t g_last_handle = 0;
 std::unique_ptr<World> g_world;
-VM* g_vm = nullptr;
 bool g_telling = false;
 
 void trace_nothing(const char*, ...) {}
@@ -1021,7 +1020,7 @@ void write(World& w, BodyRecord& b, const std::string& name, const Value& v, con
 }  // namespace
 
 void register_physics_builtins(VM& vm) {
-    if (!g_vm) g_vm = &vm;
+    VM* self = &vm;
     vm.register_native("PHYSICS.WORLD", 0, 1, [](const std::vector<Value>& args) -> Value {
         const char* fn = "PHYSICS.WORLD";
         World& w = world();
@@ -1065,7 +1064,7 @@ void register_physics_builtins(VM& vm) {
         return Value::make_i64(make_figure(args[0], args.size() >= 2 ? &args[1] : nullptr, "PHYSICS.FIGURE"));
     });
 
-    vm.register_native("PHYSICS.STEP", 0, 1, [](const std::vector<Value>& args) -> Value {
+    vm.register_native("PHYSICS.STEP", 0, 1, [self](const std::vector<Value>& args) -> Value {
         const char* fn = "PHYSICS.STEP";
         if (g_telling) fail(fn, "a handler of a zone cannot step the world");
         World& w = world();
@@ -1105,7 +1104,7 @@ void register_physics_builtins(VM& vm) {
             fields->set("sensornode", Value::make_i64(t.sensor_node));
             fields->set("othernode", Value::make_i64(t.other_node));
             fields->set("step", Value::make_i64(t.step));
-            if (g_vm) g_vm->event_raise(t.enter ? "PHYSICS.ENTER" : "PHYSICS.LEAVE", {m});
+            self->event_raise(t.enter ? "PHYSICS.ENTER" : "PHYSICS.LEAVE", {m});
         }
         return Value::make_i64(made);
     });

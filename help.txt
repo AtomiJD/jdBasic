@@ -3922,6 +3922,42 @@ Description: Returns the tangent of an angle.
 Syntax: TANH(x)
 Description: Hyperbolic tangent. Vectorizes element-wise over arrays.
 
+[TAPE.RECORD]
+Syntax: TAPE.RECORD(path$, [step])
+Description: Starts recording the input of the window frame by frame (step: seconds per frame, default 1/60). The program asks for its input with TAPE.FRAME() once per frame; TAPE.STOP writes the file. Sets the scene clock to 0.
+
+[TAPE.REPLAY]
+Syntax: TAPE.REPLAY(path$)
+Description: Starts playing a recorded file back as the program's input, with or without a window. Handlers and GFX.KEYSTATE, GFX.MOUSEX and the like see what they saw while it was recorded.
+
+[TAPE.BOT]
+Syntax: TAPE.BOT([step])
+Description: Starts a mode in which only the program feeds the input, with TAPE.KEY, TAPE.MOUSE and TAPE.BUTTON.
+
+[TAPE.FRAME]
+Syntax: TAPE.FRAME() -> boolean
+Description: Begins the next frame of a tape: sets the scene clock to frame x step, hands out the frame's input and calls the handlers of KEYDOWN, KEYUP, MOUSEDOWN, MOUSEUP, MOUSEMOVE and QUIT. FALSE when a replay has played every frame.
+
+[TAPE.KEY]
+Syntax: TAPE.KEY(key$, down)
+Description: Presses (TRUE) or lets go (FALSE) a key by its name for the next TAPE.FRAME, in the modes record and bot.
+
+[TAPE.MOUSE]
+Syntax: TAPE.MOUSE(x, y)
+Description: Moves the mouse for the next TAPE.FRAME, in the modes record and bot.
+
+[TAPE.BUTTON]
+Syntax: TAPE.BUTTON(button, down)
+Description: Presses or lets go a mouse button (1 left, 2 middle, 3 right) where the mouse is, for the next TAPE.FRAME.
+
+[TAPE.STOP]
+Syntax: TAPE.STOP() -> frames
+Description: Ends the tape mode, writes the file of a recording and answers the number of frames made; 0 without a mode.
+
+[TAPE.INFO]
+Syntax: TAPE.INFO() -> map
+Description: Answers mode ("off", "record", "replay", "bot"), frame, frames, step and events of the tape.
+
 [TEXT]
 Syntax: TEXT x, y, content$, [r, g, b]
 Description: Draws a string of text on the graphics screen.
