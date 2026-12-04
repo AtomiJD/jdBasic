@@ -52,16 +52,37 @@ JDBASIC_PATH=lib /path/to/jdBasic jdb/demos/web/printme_test.jdb
 JDBASIC_PATH=lib /path/to/jdBasic jdb/demos/web/shopme_test.jdb
 ```
 
+Expect 43 and 36 passed checks. A build older than the type name `VARIANT`
+(jdBasic 1.2) refuses the sources with "unknown type 'VARIANT'"; the
+interpreter does not need the declaration, so the copies on the box go
+without it, and the tests are run on those copies:
+
+```bash
+sed -i -E 's/ AS VARIANT//g' *.jdb
+```
+
 ## Service, nginx, certificate
 
 ```bash
 sudo cp printme.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now printme
-sudo cp nginx-printme.conf /etc/nginx/sites-available/printme   # set server_name
+sudo cp nginx-webapps-ratelimit.conf /etc/nginx/conf.d/webapps-ratelimit.conf   # once, for both apps
+sudo cp nginx-printme.conf /etc/nginx/sites-available/printme   # set server_name and port
 sudo ln -s /etc/nginx/sites-available/printme /etc/nginx/sites-enabled/
 sudo nginx -t && sudo systemctl reload nginx
 sudo certbot --nginx -d printme.example.com
 ```
+
+The site file limits every client address: 5 sign-in attempts a minute, 10
+requests a second, 20 connections, 64 KB a request, short timeouts for slow
+senders; a client over a limit gets 429. This slows guessing and a single
+flooding address. It does not absorb a distributed flood; that needs a
+network in front of the box.
+
+Until the admin has signed in, keep the site closed to everyone else: put
+`allow <your address>; deny all;` into both `location` blocks, and take it
+out afterwards. Inside the locations the certificate check of certbot still
+gets through.
 
 The pages carry inline scripts, so the policy needs their hashes; after every
 change of a template:
