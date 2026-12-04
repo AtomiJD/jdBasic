@@ -1025,12 +1025,16 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdrt_map_to_handle", "__jdrt_map_to_handle", i64_type,
         {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
     // ASYNC FUNC dispatch - handle, fn ptr, args ptr (f64*), nargs (i32),
-    // return_tag (i32), arg tags (i32*), tag setter (fn ptr). Returns task id (i64).
+    // return_tag (i32), arg tags (i32*), tag setter (fn ptr), answer tag getter
+    // (fn ptr). Returns task id (i64).
     reg("jdrt_async_spawn", "__jdrt_async_spawn", i64_type,
-        {i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type, i32_type, i8_ptr_type, i8_ptr_type},
+        {i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type, i32_type, i8_ptr_type, i8_ptr_type,
+         i8_ptr_type},
         JD_TAG_I64);
     reg("jdrt_val_to_f64",  "__jdrt_val_to_f64",  f64_type,
         {i8_ptr_type, i64_type}, JD_TAG_F64);
+    reg("jdrt_val_whole",   "__jdrt_val_whole",   i32_type,
+        {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdrt_val_to_str",  "__jdrt_val_to_str",  i8_ptr_type,
         {i8_ptr_type, i64_type}, JD_TAG_STR);
     reg("jdrt_val_type_str","__jdrt_val_type_str",i8_ptr_type,
@@ -4829,7 +4833,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
     // rounds let a callee's verdict reach its callers.
     for (int dyn_round = 0; dyn_round < 3; dyn_round++)
     for (auto& [name, decl] : decls) {
-        if (!decl.stmt || decl.return_tag == -1 || decl.is_async) continue;
+        if (!decl.stmt || decl.return_tag == -1) continue;
         if (decl.return_tag == JD_TAG_RUNTIME) continue;
         if (decl.stmt->return_type != VarType::NONE) continue;
         // A name that ends in $ answers with a string by its own
@@ -17236,7 +17240,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
     // would otherwise feed the i64 catch-all below, which compares the
     // raw handle index instead of the underlying Value. Unwrap based on
     // the OTHER side's tag: STR vs anything-numeric.
-    auto materialise_vmh = [&](TypedValue& tv, const TypedValue& other) {
+    auto materialise_vmh = [&](TypedValue& tv, const TypedValue& other, const Expr* src) {
         if (tv.tag != JD_TAG_VM_HANDLE) return;
         bool want_str = (other.tag == JD_TAG_STR);
         if (want_str) {
@@ -17255,10 +17259,33 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
             LLVMValueRef args[] = { rt, tv.val };
             tv.val = LLVMBuildCall2(builder, fn->fn_type, fn->fn, args, 2, "vmh_f");
             tv.tag = JD_TAG_F64;
+            // +, - and * of an AWAIT answer against a whole number keep a
+            // whole answer with all its digits: the value goes on
+            // runtime-typed, an integer as I64 and anything else as the
+            // double above.
+            bool whole_op = (expr.op == TokenType::PLUS || expr.op == TokenType::MINUS ||
+                             expr.op == TokenType::STAR) &&
+                            src && src->kind == ExprKind::CALL && src->func_name == "AWAIT";
+            bool whole_other = other.tag == JD_TAG_I64 || other.tag == JD_TAG_VM_HANDLE ||
+                               (other.tag == JD_TAG_RUNTIME && other.runtime_tag);
+            auto* wh = get_runtime_func("__jdrt_val_whole");
+            if (whole_op && whole_other && wh) {
+                LLVMValueRef out = scratch_alloca(i64_type, "vmh_whole");
+                LLVMValueRef wa[] = { rt, args[1], out };
+                LLVMValueRef ok = LLVMBuildICmp(builder, LLVMIntNE,
+                    LLVMBuildCall2(builder, wh->fn_type, wh->fn, wa, 3, "vmh_isw"),
+                    LLVMConstInt(i32_type, 0, 0), "vmh_isw_b");
+                LLVMValueRef w = LLVMBuildLoad2(builder, i64_type, out, "vmh_w");
+                tv.val = LLVMBuildSelect(builder, ok, w, pun_f64_to_i64(tv.val), "vmh_bits");
+                tv.runtime_tag = LLVMBuildSelect(builder, ok,
+                    LLVMConstInt(i32_type, JD_TAG_I64, 0),
+                    LLVMConstInt(i32_type, JD_TAG_F64, 0), "vmh_tag");
+                tv.tag = JD_TAG_RUNTIME;
+            }
         }
     };
-    materialise_vmh(lhs, rhs);
-    materialise_vmh(rhs, lhs);
+    materialise_vmh(lhs, rhs, expr.left.get());
+    materialise_vmh(rhs, lhs, expr.right.get());
 
     // String concatenation: str + str, str + int, int + str, str + float, etc.
     // But NOT if one side is an array (tag=3) - that goes to array arithmetic
@@ -19187,7 +19214,8 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
         // Param signature mirrors codegen_call: ptr-shaped tags get i8*,
         // i64 stays as i64, everything else passes as f64.
         if (expected == JD_TAG_I64 || expected == JD_TAG_BOOL) {
-            p = LLVMBuildFPToSI(builder, p, i64_type, "ftoi");
+            // The ASYNC call site hands a whole number over bit for bit.
+            p = to_bridge ? pun_f64_to_i64(p) : LLVMBuildFPToSI(builder, p, i64_type, "ftoi");
         } else if (expected == JD_TAG_STR || expected == JD_TAG_ARR ||
                    expected == JD_TAG_NATIVE_MAP) {
             // Pointer bits come back as the pointer. A number handed to such a
@@ -19237,7 +19265,8 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
         ret_val = LLVMConstReal(f64_type, 0.0);
         LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_F64, 0), funcref_ret_channel());
     } else if (fi.return_tag == JD_TAG_I64 || fi.return_tag == JD_TAG_BOOL) {
-        ret_val = LLVMBuildSIToFP(builder, call, f64_type, "itof");
+        // jdrt_async_spawn reads a whole number or a truth value from the bits.
+        ret_val = to_bridge ? pun_i64_to_f64(call) : LLVMBuildSIToFP(builder, call, f64_type, "itof");
         LLVMBuildStore(builder, LLVMConstInt(i32_type, fi.return_tag, 0), funcref_ret_channel());
         if (fi.return_tag == JD_TAG_BOOL) hof_kind = LLVMConstInt(i32_type, JD_TAG_BOOL, 0);
     } else if (fi.return_tag == JD_TAG_STR || fi.return_tag == JD_TAG_ARR ||
@@ -19275,7 +19304,9 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
             LLVMConstInt(i32_type, JD_TAG_BOOL, 0), "w_isbool");
         hof_kind = LLVMBuildSelect(builder, is_bool, r.runtime_tag,
                                    funcref_wire_tag(r.runtime_tag), "w_kind");
-        ret_val = funcref_wire_bits(r);
+        // jdrt_async_spawn reads the bits with the tag left in the channel.
+        ret_val = to_bridge && LLVMGetTypeKind(LLVMTypeOf(r.val)) == LLVMIntegerTypeKind
+            ? pun_i64_to_f64(r.val) : funcref_wire_bits(r);
     } else {
         ret_val = call;
         LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_F64, 0), funcref_ret_channel());
@@ -20142,7 +20173,31 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                     TypedValue av = codegen_expr(*expr.args[i]);
                     LLVMValueRef as_f64;
                     LLVMValueRef wire_tag = LLVMConstInt(i32_type, JD_TAG_F64, 0);
-                    if (jd_is_f64_tag(av.tag)) {
+                    int ptag = (size_t)i < fi.param_tags.size() ? fi.param_tags[i] : JD_TAG_F64;
+                    if (ptag == JD_TAG_I64 || ptag == JD_TAG_BOOL) {
+                        // The bridge wrapper takes these bits as the i64 itself.
+                        // A VM value hands over the number it holds, whole
+                        // numbers with all their digits.
+                        LLVMValueRef iv;
+                        auto* wh = get_runtime_func("__jdrt_val_whole");
+                        if (av.tag == JD_TAG_VM_HANDLE && wh) {
+                            LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
+                            LLVMValueRef rtv = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
+                            LLVMValueRef out = scratch_alloca(i64_type, "aw_whole");
+                            LLVMValueRef wa[] = { rtv, av.val, out };
+                            LLVMValueRef ok = LLVMBuildICmp(builder, LLVMIntNE,
+                                LLVMBuildCall2(builder, wh->fn_type, wh->fn, wa, 3, "aw_isw"),
+                                LLVMConstInt(i32_type, 0, 0), "aw_isw_b");
+                            LLVMValueRef num = LLVMBuildFPToSI(builder,
+                                coerce_to(av, f64_type), i64_type, "aw_ftoi");
+                            iv = LLVMBuildSelect(builder, ok,
+                                LLVMBuildLoad2(builder, i64_type, out, "aw_w"), num, "aw_int");
+                        } else {
+                            iv = coerce_to(av, i64_type);
+                        }
+                        as_f64 = pun_i64_to_f64(iv);
+                        wire_tag = LLVMConstInt(i32_type, JD_TAG_I64, 0);
+                    } else if (jd_is_f64_tag(av.tag)) {
                         as_f64 = av.val;
                         wire_tag = LLVMConstInt(i32_type, av.tag, 0);
                     } else if (av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL) {
@@ -20181,14 +20236,29 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                     ? LLVMBuildBitCast(builder, funcref_tag_setter((unsigned)arity),
                                        i8_ptr_type, "tagset_p")
                     : LLVMConstNull(i8_ptr_type);
+                // A runtime-typed answer leaves its kind in this thread's
+                // channel; the spawned thread reads it through this getter.
+                LLVMValueRef getter = LLVMGetNamedFunction(module, "__funcref_get_ret_tag");
+                if (!getter) {
+                    LLVMBasicBlockRef here = LLVMGetInsertBlock(builder);
+                    LLVMValueRef ch = funcref_ret_channel();
+                    getter = LLVMAddFunction(module, "__funcref_get_ret_tag",
+                        LLVMFunctionType(i32_type, nullptr, 0, 0));
+                    LLVMSetLinkage(getter, LLVMInternalLinkage);
+                    LLVMBasicBlockRef gbb = LLVMAppendBasicBlockInContext(ctx, getter, "entry");
+                    LLVMPositionBuilderAtEnd(builder, gbb);
+                    LLVMBuildRet(builder, LLVMBuildLoad2(builder, i32_type, ch, "rtag"));
+                    LLVMPositionBuilderAtEnd(builder, here);
+                }
                 LLVMValueRef call_args[] = {
                     rt, fn_ptr, args_ptr,
                     LLVMConstInt(i32_type, arity, 0),
                     LLVMConstInt(i32_type, fi.return_tag, 0),
-                    tags_ptr, setter
+                    tags_ptr, setter,
+                    LLVMBuildBitCast(builder, getter, i8_ptr_type, "rtag_get_p")
                 };
                 LLVMValueRef task_id = LLVMBuildCall2(builder, spawn->fn_type, spawn->fn,
-                                                      call_args, 7, "async_id");
+                                                      call_args, 8, "async_id");
                 return { task_id, JD_TAG_I64 };
             }
             // No wrapper / no helper - fall through to the synchronous
@@ -20571,6 +20641,20 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 mp = LLVMBuildIntToPtr(builder, mp, i8_ptr_type, "smap_ptr");
             LLVMValueRef args[] = { mp };
             return { LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 1, "smap"), JD_TAG_STR };
+        }
+        // An AWAIT answer is rendered by the VM, so a whole number keeps
+        // every digit and a truth value reads TRUE or FALSE. The text is
+        // copied into this program's heap and the DLL's buffer freed.
+        if (av.tag == JD_TAG_VM_HANDLE && expr.args[0]->kind == ExprKind::CALL &&
+            expr.args[0]->func_name == "AWAIT" && get_runtime_func("__jdrt_val_to_str")) {
+            LLVMValueRef oa[] = { coerce_to(av, i8_ptr_type) };
+            auto& own = runtime_funcs["__str_own"];
+            auto& dll_free = runtime_funcs["__jdrt_str_free"];
+            LLVMValueRef mine = LLVMBuildCall2(builder, own.fn_type, own.fn, oa, 1, "aw_str_own");
+            LLVMBuildCall2(builder, dll_free.fn_type, dll_free.fn, oa, 1, "");
+            TypedValue out{ mine, JD_TAG_STR };
+            out.owned = true;
+            return out;
         }
         // Numeric path: use existing jdb_str(double).
         auto& fn = runtime_funcs["STR$"];

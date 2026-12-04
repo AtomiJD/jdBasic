@@ -1398,7 +1398,7 @@ JDRT_API int64_t jdrt_map_to_handle(JdRT handle, void* m_ptr) {
 JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
                                    const double* args, int nargs,
                                    int return_tag, const int32_t* tags,
-                                   void* set_tags) {
+                                   void* set_tags, void* get_ret_tag) {
     return bridge_guard(handle, [&]() -> int64_t {
         int task_id = g_async_next_id++;
         auto task = std::make_shared<AsyncTask>();
@@ -1407,7 +1407,7 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
         if (tags && nargs > 0) tags_copy.assign(tags, tags + nargs);
         int rtag = return_tag;
 
-        task->thread = std::thread([fn_ptr, args_copy, tags_copy, set_tags, rtag, task]() {
+        task->thread = std::thread([fn_ptr, args_copy, tags_copy, set_tags, get_ret_tag, rtag, task]() {
             double r = 0.0;
             try {
                 if (set_tags && !tags_copy.empty())
@@ -1430,10 +1430,17 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
                 Value result;
                 int64_t bits;
                 memcpy(&bits, &r, sizeof(bits));
-                switch (rtag) {
+                // A runtime-typed answer: the kind its bits hold is the one
+                // the wrapper left in this thread's channel.
+                int kind = rtag;
+                if (kind == JD_TAG_RUNTIME)
+                    kind = get_ret_tag ? ((int32_t(*)())get_ret_tag)() : JD_TAG_F64;
+                switch (kind) {
                     case JD_TAG_I64:
-                    case JD_TAG_BOOL:
                         result = Value::make_i64(bits);
+                        break;
+                    case JD_TAG_BOOL:
+                        result = Value::make_bool(bits != 0);
                         break;
                     case JD_TAG_STR: {
                         const char* s = (const char*)(intptr_t)bits;
@@ -1445,6 +1452,9 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
                         result = jdbarray_to_value(arr);
                         break;
                     }
+                    case JD_TAG_NATIVE_MAP:
+                        result = jdbmap_to_value((JdbMapFwd*)(intptr_t)bits);
+                        break;
                     case JD_TAG_VM_HANDLE: {
                         JdRTImpl* rt = current_rt();
                         auto it = rt->value_store.find(bits);
@@ -1485,6 +1495,18 @@ JDRT_API double jdrt_val_to_f64(JdRT handle, int64_t h) {
         auto it = rt->value_store.find(h);
         return (it != rt->value_store.end()) ? it->second.to_double() : 0.0;
     }, [] { return 0.0; });
+}
+
+// A stored whole number with all its 64 bits: answers 1 and writes it to
+// out, or answers 0 for any other kind.
+JDRT_API int32_t jdrt_val_whole(JdRT handle, int64_t h, int64_t* out) {
+    return bridge_guard(handle, [&]() -> int32_t {
+        auto* rt = resolve_rt(handle);
+        auto it = rt->value_store.find(h);
+        if (it == rt->value_store.end() || it->second.type != ValueType::INT64) return 0;
+        *out = it->second.i64;
+        return 1;
+    }, [] { return (int32_t)0; });
 }
 
 // The truth of a stored Value, by the interpreter's own rule (an array is

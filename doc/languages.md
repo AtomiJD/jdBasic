@@ -4432,7 +4432,7 @@ This section describes functions for low-level, background-threaded tasks, disti
 ### Async Functions
 
 * **`ASYNC FUNC FUNCTIONNAME(args)`**: Marks a function as asynchronous.
-* **`AWAIT task`**: Waits for the given task to be completed and returns the result of the function.
+* **`AWAIT task`**: Waits for the given task to be completed and returns the result of the function. The result has the kind the function returns: a whole number from an `AS INTEGER` function, `TRUE` or `FALSE` from an `AS BOOLEAN` one.
 
 ### LLM Streaming via Channel (sugar)
 
@@ -4568,7 +4568,12 @@ across `ASYNC FUNC` consumers/producers. The call site for an ASYNC
 FUNC emits a `__jdrt_async_spawn` runtime call that detaches a thread
 running the function via its `__funcref_*` wrapper, then returns the
 task id (`AWAIT` consumes it through the VM-handle path so any return
-type makes it back).
+type makes it back). The answer keeps the kind the FUNC gives it, as in
+the interpreter: an `AS INTEGER` FUNC answers a whole number with all 64
+bits, so `PRINT AWAIT t`, `STR$(AWAIT t)` and `(AWAIT t)` with `+`,
+`-`, `*` against a whole number keep every digit, and an `AS BOOLEAN`
+FUNC answers `TRUE` or `FALSE`. An
+untyped FUNC that hands back what it was given answers that kind.
 
 `FOR EACH v IN ch` walks a channel only in the interpreter; compiled, it
 raises an error. Use the explicit `DO ... CHAN.RECV ... IS_EOF` loop for
