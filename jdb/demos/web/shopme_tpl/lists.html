@@ -3,6 +3,8 @@
   .tabs{display:flex;gap:8px;flex-wrap:wrap;padding:14px 16px 0;}
   .tab{background:transparent;border:1px solid var(--bd2);color:var(--mut);box-shadow:none;padding:8px 14px;border-radius:6px;font-size:15px;}
   .tab.on{color:var(--blue);border-color:var(--blue);}
+  .tabs .reload{margin-left:auto;background:transparent;border:1px solid var(--bd2);color:var(--mut);box-shadow:none;padding:8px 13px;border-radius:6px;font-size:16px;}
+  .tabs .reload.busy{color:var(--green);border-color:var(--green);}
   .tab .n{background:#11251a;color:var(--green);border-radius:999px;padding:1px 8px;font-size:12px;margin-left:6px;}
   form.add{padding:13px 16px;flex-wrap:nowrap;}
   form.add .pick{position:relative;flex:1;min-width:0;}
@@ -49,6 +51,7 @@
 <div id='archBox'></div>
 <script>
 let state={list:localStorage.getItem('shopme_list')||'',lists:[],items:[],known:[],archives:[]},dragId=0,pending=0,chain=Promise.resolve(),pick=-1,armed='';
+const doneView=location.pathname==='/done';
 const field=document.getElementById('addForm').item,sugg=document.getElementById('sugg');
 async function api(path,data){
   const opt=data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{};
@@ -60,7 +63,8 @@ function fail(e){document.getElementById('formErr').textContent=e||'';}
 
 function renderTabs(){const host=document.getElementById('tabs');host.innerHTML='';
   for(const l of state.lists){const t=btn(l.name,'tab'+(l.key===state.list?' on':''),()=>{state.list=l.key;localStorage.setItem('shopme_list',l.key);armed='';load();});
-    if(l.open>0)t.appendChild(el('span','n',''+l.open));host.appendChild(t);}}
+    if(l.open>0)t.appendChild(el('span','n',''+l.open));host.appendChild(t);}
+  const again=btn('↻','reload',()=>{again.classList.add('busy');armed='';load();});again.title='neu laden';host.appendChild(again);}
 
 function matches(){const q=field.value.trim().toLowerCase();
   const on=new Set(openItems().map(i=>i.name.toLowerCase()));
@@ -105,7 +109,7 @@ function when(stamp){const d=new Date((stamp||'').replace(' ','T')+'Z');if(isNaN
   return d.toLocaleDateString('de-DE',{weekday:'short',day:'2-digit',month:'2-digit',year:'numeric'})+' '+d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});}
 
 function renderArchives(){const box=document.getElementById('archBox');box.innerHTML='';
-  if(state.archives.length===0)return;
+  if(!doneView||state.archives.length===0)return;
   const head=el('div','archhead');head.appendChild(el('span','','Frühere Zettel ('+state.archives.length+')'));box.appendChild(head);
   for(const a of state.archives){const card=el('div','arch');const top=el('div','top');
     const w=el('div','when',when(a.closed_at));w.appendChild(el('span','',a.n_items+' Artikel'+(a.closed_by?' · '+a.closed_by:'')));top.appendChild(w);
@@ -114,15 +118,16 @@ function renderArchives(){const box=document.getElementById('archBox');box.inner
     card.appendChild(top);card.appendChild(el('div','what',(a.names||[]).join(', ')));box.appendChild(card);}}
 
 function render(){renderTabs();
-  const host=document.getElementById('items');host.innerHTML='';const open=openItems();
-  if(open.length===0)host.appendChild(el('div','empty','Nichts auf dem Zettel.'));
-  open.forEach((it,i)=>host.appendChild(row(it,i,open.length)));
-  const box=document.getElementById('doneBox');box.innerHTML='';const done=state.items.filter(i=>i.done);
-  if(done.length>0){const head=el('div','donehead');head.appendChild(el('span','','Erledigt ('+done.length+')'));
+  const host=document.getElementById('items');host.innerHTML='';const open=openItems();const done=state.items.filter(i=>i.done);
+  if(doneView){if(done.length===0&&state.archives.length===0)host.appendChild(el('div','empty','Noch nichts erledigt.'));}
+  else{if(open.length===0)host.appendChild(el('div','empty','Nichts auf dem Zettel.'));
+    open.forEach((it,i)=>host.appendChild(row(it,i,open.length)));}
+  const box=document.getElementById('doneBox');box.innerHTML='';
+  if(doneView&&done.length>0){const head=el('div','donehead');head.appendChild(el('span','','Erledigt ('+done.length+')'));
     head.appendChild(btn('Erledigte entfernen','ghost',()=>act('/api/items/clear',{list:state.list})));box.appendChild(head);
     done.forEach(it=>box.appendChild(row(it,0,0)));}
   const close=document.getElementById('closeBox');close.innerHTML='';
-  if(state.items.length>0)close.appendChild(twoStep('Zettel erledigt','Zettel abschließen und neu anfangen?','close','',()=>act('/api/lists/close',{list:state.list})));
+  if(!doneView&&state.items.length>0)close.appendChild(twoStep('Zettel erledigt','Zettel abschließen und neu anfangen?','close','',()=>act('/api/lists/close',{list:state.list})));
   renderArchives();}
 
 async function load(){const res=await api('/api/state?list='+encodeURIComponent(state.list));if(!res.lists)return;
@@ -136,6 +141,7 @@ function step(id,dir){const ids=openItems().map(i=>i.id);const i=ids.indexOf(id)
 function dropOn(moved,target,after){const ids=openItems().map(i=>i.id).filter(x=>x!==moved);let at=ids.indexOf(target);if(at<0)return;
   if(after)at++;ids.splice(at,0,moved);act('/api/items/order',{list:state.list,ids:ids});}
 
+if(doneView)document.getElementById('addForm').style.display='none';
 field.addEventListener('focus',showSugg);
 field.addEventListener('input',showSugg);
 field.addEventListener('blur',()=>setTimeout(hideSugg,150));

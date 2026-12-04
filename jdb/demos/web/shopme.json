@@ -17,6 +17,7 @@
   ],
   "nav": [
     { "path": "/", "label": "Zettel" },
+    { "path": "/done", "label": "Erledigt" },
     { "path": "/names", "label": "Vorschläge" },
     { "path": "/users", "label": "Users" }
   ]

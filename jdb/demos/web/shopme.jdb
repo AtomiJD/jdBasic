@@ -442,6 +442,10 @@ FUNC HandleRoot(request AS MAP) AS VARIANT
     RETURN Page(request, gApp$, "/", "lists.html")
 ENDFUNC
 
+FUNC HandleDonePage(request AS MAP) AS VARIANT
+    RETURN Page(request, gApp$ + " - Done", "/done", "lists.html")
+ENDFUNC
+
 FUNC HandleKnownPage(request AS MAP) AS VARIANT
     RETURN Page(request, gApp$ + " - Names", "/names", "names.html")
 ENDFUNC
@@ -485,6 +489,7 @@ ENDFUNC
 ' ---- routes + server ----
 
 HTTP.SERVER.ON_GET "/", HANDLEROOT@
+HTTP.SERVER.ON_GET "/done", HANDLEDONEPAGE@
 HTTP.SERVER.ON_GET "/names", HANDLEKNOWNPAGE@
 HTTP.SERVER.ON_GET "/users", HANDLEUSERSPAGE@
 HTTP.SERVER.ON_GET "/login", HANDLELOGINPAGE@

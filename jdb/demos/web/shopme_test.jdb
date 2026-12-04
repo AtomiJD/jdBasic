@@ -96,6 +96,10 @@ SUB Checks()
     DIM html AS MAP = Ask("ann", "GET", "/")
     TESTKIT.ISTRUE(html{"status"} = 200 ANDALSO INSTR("" + html{"body"}, "addForm") >= 0, "the signed-in page carries the add form")
 
+    DIM bought AS MAP = Ask("ann", "GET", "/done")
+    TESTKIT.ISTRUE(bought{"status"} = 200 ANDALSO INSTR("" + bought{"body"}, "doneBox") >= 0, "and the page of the ticked items")
+    TESTKIT.ISTRUE(INSTR("" + Ask("", "GET", "/done"){"body"}, "doneBox") < 0, "which needs a sign-in too")
+
     TESTKIT.SUITE("lists")
     DIM start AS MAP = Parsed(Ask("ann", "GET", "/api/state"))
     DIM lists AS ARRAY = start{"lists"}
