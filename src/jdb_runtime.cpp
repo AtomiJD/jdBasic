@@ -1868,6 +1868,17 @@ void jdb_tagged_any_set(int64_t base, int32_t base_tag, int64_t key_bits, int32_
     int64_t idx = -1;
     bool text = decode_key(key_bits, key_tag, key, idx);
     bool container = tag == JD_TAG_ARR || tag == JD_TAG_NATIVE_MAP;
+    // A fractional number on a VM map is the key spelled as that number.
+    if (!text && key_tag == JD_TAG_F64 && base_tag == JD_TAG_VM_HANDLE && g_jdrt_handle &&
+        jdrt_val_kind(g_jdrt_handle, base) == 5) {
+        double d; memcpy(&d, &key_bits, sizeof d);
+        if (d != (double)idx) {
+            char num[64];
+            jdb_num::format_double(num, sizeof(num), d, g_punct);
+            key = num;
+            text = true;
+        }
+    }
     if (!text) {
         jdb_tagged_arr_set(base, base_tag, idx, bits, tag);
         if (jdb_err_code()) return;

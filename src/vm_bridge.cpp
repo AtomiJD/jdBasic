@@ -1524,12 +1524,22 @@ JDRT_API const char* jdrt_val_type_str(JdRT handle, int64_t h) {
     }, [] { return (const char*)_strdup(""); });
 }
 
+// The cell of a tensor at a flat position, as the VM's INDEX_GET reads it.
+static double tensor_cell(const Value& t, int64_t idx) {
+    auto* tp = t.as_tensor();
+    if (idx < 0 || (size_t)idx >= tp->data.size())
+        throw std::runtime_error("Tensor index out of bounds");
+    return tp->data[(size_t)idx];
+}
+
 // Returns a fresh handle for the element so the caller sees the real
 // element type on subsequent ops (needed for arrays of mixed types).
 JDRT_API int64_t jdrt_val_arr_get(JdRT handle, int64_t h, int64_t idx) {
     return bridge_guard(handle, [&]() -> int64_t {
         auto* rt = resolve_rt(handle);
         auto it = rt->value_store.find(h);
+        if (it != rt->value_store.end() && it->second.type == ValueType::TENSOR)
+            return rt->store_value(Value::make_f64(tensor_cell(it->second, idx)));
         if (it == rt->value_store.end() || it->second.type != ValueType::ARRAY) return 0;
         auto* arr = it->second.as_array();
         if (idx < 0 || (size_t)idx >= arr->elements.size()) return 0;
@@ -2002,6 +2012,11 @@ JDRT_API int32_t jdrt_tagged_arr_get(JdRT handle, int64_t val_bits, int32_t val_
         };
         if (val_tag == jd_tag(JdTag::VM_HANDLE)) {
             auto it = rt->value_store.find(val_bits);
+            if (it != rt->value_store.end() && it->second.type == ValueType::TENSOR) {
+                double d = tensor_cell(it->second, idx);
+                memcpy(out_val, &d, sizeof d);
+                return jd_tag(JdTag::F64);
+            }
             if (it == rt->value_store.end() || it->second.type != ValueType::ARRAY)
                 return jd_tag(JdTag::NONE);
             auto* a = it->second.as_array();
@@ -2105,6 +2120,15 @@ JDRT_API void jdrt_tagged_arr_set(JdRT handle, int64_t val_bits, int32_t val_tag
             if (it == rt->value_store.end()) return;
             if (it->second.type == ValueType::OBJECT) {
                 it->second.as_object()->set(std::to_string(idx), cell_of(tag, bits));
+                return;
+            }
+            if (it->second.type == ValueType::TENSOR) {
+                auto* tp = it->second.as_tensor();
+                if (idx < 0 || (size_t)idx >= tp->data.size()) {
+                    rt->last_error = "Tensor index out of bounds";
+                    return;
+                }
+                tp->data[(size_t)idx] = cell_of(tag, bits).to_double();
                 return;
             }
             if (it->second.type != ValueType::ARRAY) return;
@@ -2306,13 +2330,15 @@ JDRT_API int32_t jdrt_tagged_index(JdRT handle, int64_t val_bits, int32_t val_ta
         } else {
             union { double d; int64_t i; } u;
             u.i = key_bits;
-            idx = (int64_t)u.d;
+            // NaN or a number outside the int64 range is -1, which the reads refuse.
+            idx = (u.d >= -9.0e18 && u.d <= 9.0e18) ? (int64_t)u.d : -1;
         }
         if (val_tag == jd_tag(JdTag::ARR)) return jdrt_tagged_arr_get(handle, val_bits, val_tag, idx, out_val);
         if (val_tag == jd_tag(JdTag::VM_HANDLE)) {
             auto* rt = resolve_rt(handle);
             auto it = rt->value_store.find(val_bits);
-            if (it != rt->value_store.end() && it->second.type == ValueType::ARRAY)
+            if (it != rt->value_store.end() &&
+                (it->second.type == ValueType::ARRAY || it->second.type == ValueType::TENSOR))
                 return jdrt_tagged_arr_get(handle, val_bits, val_tag, idx, out_val);
         }
         std::string key = std::to_string(idx);

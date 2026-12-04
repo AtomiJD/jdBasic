@@ -12042,54 +12042,53 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         return std::pair<LLVMValueRef, LLVMValueRef>{ bits, tag };
     };
 
-    // A map a builtin handed out (JSON.PARSE$, ZIP.READ, a server request)
-    // lives in the VM: the key write goes to that object.
-    if (vi && vi->tag == JD_TAG_VM_HANDLE && stmt.index_chain.size() == 1 &&
-        stmt.index_chain[0]->kind != ExprKind::LITERAL_INT) {
-        LLVMValueRef h = LLVMBuildLoad2(builder, i64_type, vi->alloca_val, "vmh");
-        LLVMValueRef key_ptr;
-        if (stmt.index_chain[0]->kind == ExprKind::LITERAL_STRING) {
-            key_ptr = LLVMBuildGlobalStringPtr(builder, stmt.index_chain[0]->str_val.c_str(), ".vkey");
+    // A single index on a value that lives in the VM (a map from JSON.PARSE$,
+    // ZIP.READ or a server request, a VM array, a tensor from MAT4.*). A text
+    // key goes to the object; any other index goes to the runtime, which
+    // writes a position or a number key by what the handle holds when the
+    // line runs.
+    if (vi && vi->tag == JD_TAG_VM_HANDLE && stmt.index_chain.size() == 1) {
+        const Expr& key_expr = *stmt.index_chain[0];
+        LLVMValueRef key_ptr = nullptr;
+        TypedValue k;
+        if (key_expr.kind == ExprKind::LITERAL_STRING) {
+            key_ptr = LLVMBuildGlobalStringPtr(builder, key_expr.str_val.c_str(), ".vkey");
         } else {
-            TypedValue k;
-            {
-                ScopedLeafTag _lt(this, JD_TAG_STR);
-                k = codegen_expr(*stmt.index_chain[0]);
-            }
-            key_ptr = to_string_ptr(k);
+            ScopedLeafTag _lt(this, key_expr.kind == ExprKind::INDEX ? JD_TAG_RUNTIME : -1);
+            k = codegen_expr(key_expr);
+            if (k.tag == JD_TAG_STR) key_ptr = to_string_ptr(k);
         }
+        LLVMValueRef h = LLVMBuildLoad2(builder, i64_type, vi->alloca_val, "vmh");
         TypedValue v;
         {
             ScopedLeafTag _vl(this, stmt.expr->kind == ExprKind::INDEX ? JD_TAG_RUNTIME : -1);
             ScopedRcEscape _esc(this, true);
             v = codegen_expr(*stmt.expr);
         }
-        LLVMValueRef bits;
-        LLVMValueRef tag;
-        if (v.tag == JD_TAG_RUNTIME && v.runtime_tag) {
-            bits = v.val;
-            tag = v.runtime_tag;
-        } else if (jd_is_f64_tag(v.tag)) {
-            bits = pun_f64_to_i64(v.val);
-            tag = LLVMConstInt(i32_type, JD_TAG_F64, 0);
-        } else if (v.tag == JD_TAG_I64 || v.tag == JD_TAG_VM_HANDLE) {
-            bits = LLVMBuildIntCast2(builder, v.val, i64_type, 1, "vset_i");
-            tag = LLVMConstInt(i32_type, v.tag, 0);
-        } else if (v.tag == JD_TAG_BOOL) {
-            bits = LLVMBuildIntCast2(builder, v.val, i64_type, 0, "vset_b");
-            tag = LLVMConstInt(i32_type, JD_TAG_BOOL, 0);
-        } else if (v.tag == JD_TAG_STR || v.tag == JD_TAG_ARR || v.tag == JD_TAG_NATIVE_MAP) {
-            bits = LLVMBuildPtrToInt(builder, v.val, i64_type, "vset_p");
-            tag = LLVMConstInt(i32_type, v.tag, 0);
-        } else {
-            bits = pun_f64_to_i64(coerce_to(v, f64_type));
-            tag = LLVMConstInt(i32_type, JD_TAG_F64, 0);
+        auto [bits, tag] = tagged_bits_of(v);
+        if (key_ptr) {
+            auto& set_fn = runtime_funcs["__jdrt_obj_set_tagged"];
+            LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
+            LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
+            LLVMValueRef sargs[] = { rt, h, key_ptr, bits, tag };
+            LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, sargs, 5, "");
+            // The object keeps copies of the key and the value.
+            drop_fresh_temp(key_expr, k);
+            drop_fresh_temp(*stmt.expr, v);
+            drop_read_temp(v);
+            return;
         }
-        auto& set_fn = runtime_funcs["__jdrt_obj_set_tagged"];
-        LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
-        LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
-        LLVMValueRef sargs[] = { rt, h, key_ptr, bits, tag };
-        LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, sargs, 5, "");
+        LLVMValueRef kbits = nullptr, ktag = nullptr;
+        to_bits_tag(k, kbits, ktag);
+        auto& any_fn = runtime_funcs["__tagged_any_set"];
+        LLVMValueRef aargs[] = { h, LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), kbits, ktag,
+                                 bits, tag, LLVMConstInt(i32_type, 0, 0), LLVMConstInt(i32_type, 0, 0) };
+        LLVMBuildCall2(builder, any_fn.fn_type, any_fn.fn, aargs, 8, "");
+        drop_read_temp(k);
+        // With adopt 0 the VM value holds a copy of the value.
+        drop_fresh_temp(*stmt.expr, v);
+        drop_read_temp(v);
+        emit_err_check();
         return;
     }
 
