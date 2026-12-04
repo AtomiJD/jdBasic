@@ -1,0 +1,67 @@
+' An answer whose cells are of different kinds says so per cell, so every
+' reader takes a row for a row and a number for a number: CUMSUM, ROTATE,
+' SHIFT, TAKE and an operator over a ragged array, a number written over a
+' TYPE instance in an array, IIF picking rows beside numbers and texts, and
+' the texts of FORMAT_DATE$ over an array. Run with JDB_GUESS_REPORT=1 the
+' compiled program reports no cell whose array-wide bits name another kind.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Shown(v AS ARRAY) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+DIM a AS ARRAY = [1, 2, 3]
+a[1] = [4, 5]
+DIM cs AS ARRAY = CUMSUM(a)
+Check(cs[0] = 1 AND cs[1][1] = 9 AND cs[2] = 4, "CUMSUM of a number beside a row")
+Check(ISARR(cs[1]) AND ISNUM(cs[2]), "CUMSUM keeps the kind of each cell")
+DIM ro AS ARRAY = ROTATE(a, [1])
+Check(ISARR(ro[0]) AND ro[0][1] = 5 AND ro[2] = 1, "ROTATE of a ragged array")
+DIM sh AS ARRAY = SHIFT(a, [1], 0)
+Check(sh[0] = 0 AND ISARR(sh[2]) AND sh[2][0] = 4, "SHIFT of a ragged array")
+DIM tk AS ARRAY = TAKE(2, a)
+Check(tk[0] = 1 AND ISARR(tk[1]), "TAKE of a ragged array")
+DIM pl AS ARRAY = a + 10
+Check(pl[0] = 11 AND pl[1][0] = 14 AND pl[2] = 13, "ragged + number")
+Check(Shown(cs) = "[1, [4, 9], 4]", "the CUMSUM answer prints cell by cell")
+
+TYPE Pt
+    px AS DOUBLE
+ENDTYPE
+DIM pa AS Pt
+DIM pb AS Pt
+pb.px = 2
+DIM objs AS ARRAY = [pa, pb]
+objs[0] = 0
+Check(objs[0] = 0 AND ISNUM(objs[0]), "a number written over a TYPE instance in an array")
+Check(objs[1].px = 2, "the instance beside it reads as before")
+
+DIM mat AS ARRAY = [["a", "b"], ["c", "d"]]
+DIM gm AS ARRAY = IIF([1, 0], mat, "x")
+Check(ISARR(gm[0]) AND gm[0][1] = "b" AND gm[1] = "x", "IIF: a row beside a text")
+DIM gn AS ARRAY = IIF([1, 0], mat, 5)
+Check(ISARR(gn[0]) AND gn[1] = 5, "IIF: a row beside a number")
+DIM gk AS ARRAY = IIF([0, 1], mat, 5)
+Check(gk[0] = 5 AND ISARR(gk[1]) AND gk[1][0] = "c", "IIF: a number before a row")
+
+DIM span AS ARRAY = DATERANGE(CDATE("2026-09-01"), CDATE("2026-09-03"), "D")
+DIM shown_dates AS ARRAY = FORMAT_DATE$(span, "%Y-%m-%d")
+Check(shown_dates[0] = "2026-09-01" AND shown_dates[2] = "2026-09-03", "FORMAT_DATE$ over an array gives texts")
+Check(ISSTR(shown_dates[1]), "a cell of FORMAT_DATE$ over an array is a text")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
