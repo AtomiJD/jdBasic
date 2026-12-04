@@ -12203,6 +12203,38 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         return std::pair<LLVMValueRef, LLVMValueRef>{ bits, tag };
     };
 
+    // A VM value (AWAIT, CHAN.RECV) on its way into an array cell: a text
+    // becomes a copy in this program's heap, any other value its number.
+    auto vm_value_for_cell = [&](const TypedValue& v) -> TypedValue {
+        if (v.tag != JD_TAG_VM_HANDLE) return v;
+        TypedValue n = vm_scalar_as_native(v);
+        if (n.tag != JD_TAG_RUNTIME || !n.fresh_ptr) return v;
+        LLVMValueRef is_str = LLVMBuildAnd(builder, n.fresh_ptr,
+            LLVMBuildICmp(builder, LLVMIntEQ, n.runtime_tag,
+                          LLVMConstInt(i32_type, JD_TAG_STR, 0), "cvm_isstr"), "cvm_txt");
+        LLVMBasicBlockRef bb_from = LLVMGetInsertBlock(builder);
+        LLVMBasicBlockRef bb_c = LLVMAppendBasicBlock(current_fn, "cvm.copy");
+        LLVMBasicBlockRef bb_m = LLVMAppendBasicBlock(current_fn, "cvm.done");
+        LLVMBuildCondBr(builder, is_str, bb_c, bb_m);
+        LLVMPositionBuilderAtEnd(builder, bb_c);
+        auto& own = runtime_funcs["__str_own"];
+        auto& bfree = runtime_funcs["__jdrt_str_free"];
+        LLVMValueRef sp = LLVMBuildIntToPtr(builder, n.val, i8_ptr_type, "cvm_bstr");
+        LLVMValueRef copy = LLVMBuildCall2(builder, own.fn_type, own.fn, &sp, 1, "cvm_copy");
+        LLVMBuildCall2(builder, bfree.fn_type, bfree.fn, &sp, 1, "");
+        LLVMValueRef copy_bits = LLVMBuildPtrToInt(builder, copy, i64_type, "cvm_copy_bits");
+        LLVMBasicBlockRef bb_c_end = LLVMGetInsertBlock(builder);
+        LLVMBuildBr(builder, bb_m);
+        LLVMPositionBuilderAtEnd(builder, bb_m);
+        LLVMValueRef pv = LLVMBuildPhi(builder, i64_type, "cvm_val");
+        LLVMValueRef vals[] = { copy_bits, n.val };
+        LLVMBasicBlockRef bbs[] = { bb_c_end, bb_from };
+        LLVMAddIncoming(pv, vals, bbs, 2);
+        TypedValue r{ pv, JD_TAG_RUNTIME, n.runtime_tag };
+        r.fresh_native = is_str;
+        return r;
+    };
+
     // A map a builtin handed out (JSON.PARSE$, ZIP.READ, a server request)
     // lives in the VM: the key write goes to that object.
     if (vi && vi->tag == JD_TAG_VM_HANDLE && stmt.index_chain.size() == 1 &&
@@ -12707,6 +12739,7 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
     // a row or a map in one of its cells.
     bool adopt = adopts_value(stmt.var_name, stmt.expr.get());
     { ScopedRcEscape _esc(this, !adopt); val_tv = codegen_expr(*stmt.expr); }
+    if (idx_tv.tag != JD_TAG_STR) val_tv = vm_value_for_cell(val_tv);
 
     if (idx_tv.tag == JD_TAG_STR) {
         if (val_tv.tag == JD_TAG_STR) {

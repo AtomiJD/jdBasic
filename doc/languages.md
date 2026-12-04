@@ -4577,6 +4577,9 @@ untyped FUNC that hands back what it was given answers that kind.
 A plain `x = AWAIT t` into a variable declared `AS DOUBLE`, `AS INTEGER`
 or `AS BOOLEAN` stores what `DIM x AS T = AWAIT t` stores, and the
 variable keeps its declared kind.
+A cell store `d[i] = AWAIT t` or `d[i] = CHAN.RECV(ch)` puts a text into
+the cell as that text and a number as that number, in a 1D or 2D array,
+also inside a `SUB` the array was handed to.
 
 `FOR EACH v IN ch` walks a channel only in the interpreter; compiled, it
 raises an error. Use the explicit `DO ... CHAN.RECV ... IS_EOF` loop for
