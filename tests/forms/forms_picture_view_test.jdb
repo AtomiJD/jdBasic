@@ -67,38 +67,38 @@ DIM n_keyup AS INTEGER = 0
 DIM n_wheel AS INTEGER = 0
 DIM wheel_zooms AS BOOLEAN = FALSE
 
-SUB PICVIEW_MOUSEDOWN(e)
+SUB PICVIEW_MOUSEDOWN(e AS ARRAY)
     n_down = n_down + 1
     ev_down = e[0]
 ENDSUB
 
-SUB PICVIEW_MOUSEUP(e)
+SUB PICVIEW_MOUSEUP(e AS ARRAY)
     n_up = n_up + 1
     ev_up = e[0]
 ENDSUB
 
-SUB PICVIEW_MOUSEMOVE(e)
+SUB PICVIEW_MOUSEMOVE(e AS ARRAY)
     n_move = n_move + 1
     ev_move = e[0]
 ENDSUB
 
-SUB PICVIEW_DBLCLICK(e)
+SUB PICVIEW_DBLCLICK(e AS ARRAY)
     n_dbl = n_dbl + 1
     ev_dbl = e[0]
 ENDSUB
 
-SUB PICVIEW_KEYDOWN(e)
+SUB PICVIEW_KEYDOWN(e AS ARRAY)
     n_keydown = n_keydown + 1
     ev_keydown = e[0]
 ENDSUB
 
-SUB PICVIEW_KEYUP(e)
+SUB PICVIEW_KEYUP(e AS ARRAY)
     n_keyup = n_keyup + 1
     ev_keyup = e[0]
 ENDSUB
 
 ' with wheel_zooms set, the handler of the specification's example
-SUB PICVIEW_MOUSEWHEEL(e)
+SUB PICVIEW_MOUSEWHEEL(e AS ARRAY)
     n_wheel = n_wheel + 1
     ev_wheel = e[0]
     IF wheel_zooms THEN
@@ -117,7 +117,7 @@ ENDSUB
 DIM n_wheel_two AS INTEGER = 0
 DIM wheel_two_delta AS DOUBLE = 0
 
-SUB PICTWO_MOUSEWHEEL(e)
+SUB PICTWO_MOUSEWHEEL(e AS ARRAY)
     n_wheel_two = n_wheel_two + 1
     wheel_two_delta = e[0]{"delta"}
 ENDSUB

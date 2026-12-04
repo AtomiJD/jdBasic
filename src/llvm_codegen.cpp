@@ -23085,6 +23085,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                     // The value names its kind only now; the tag goes along.
                     encoded = av.val;
                     tg = av.runtime_tag;
+                } else if (av.tag == JD_TAG_VM_HANDLE) {
+                    // A VM value goes as its handle; the bridge reads the value.
+                    encoded = av.val;
+                    tg = LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0);
                 } else {
                     // I64: pass through unchanged with tag I64.
                     encoded = av.val;
