@@ -1,0 +1,81 @@
+' A function reference stored in an array cell - a module array or a global
+' one, untyped or AS VARIANT, handed in through an AS VARIANT parameter or
+' from a VARIANT variable - reads back as a function reference and can be
+' called. TYPEOF answers STRING in the
+' interpreter and FUNCREF compiled, so the kind is checked as either.
+' Ticket 1344.
+
+IMPORT MODFUNCREFCELL
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC IsRef(v AS VARIANT) AS BOOLEAN
+    RETURN TYPEOF(v) = "STRING" ORELSE TYPEOF(v) = "FUNCREF"
+ENDFUNC
+
+DIM fired AS INTEGER = 0
+
+SUB Bump()
+    fired = fired + 1
+ENDSUB
+
+' Module arrays, filled through an AS VARIANT parameter.
+MODFUNCREFCELL.PUT_PLAIN(3, Bump@)
+MODFUNCREFCELL.PUT_VARIANT(3, Bump@)
+
+DIM got AS VARIANT = MODFUNCREFCELL.GET_PLAIN(3)
+Check(IsRef(got), "untyped module cell holds a reference (kind " + TYPEOF(got) + ")")
+got = MODFUNCREFCELL.GET_VARIANT(3)
+Check(IsRef(got), "AS VARIANT module cell holds a reference (kind " + TYPEOF(got) + ")")
+got = MODFUNCREFCELL.GET_PLAIN(4)
+Check(NOT IsRef(got), "an empty module cell holds no reference (kind " + TYPEOF(got) + ")")
+
+MODFUNCREFCELL.CALL_PLAIN(3)
+Check(fired = 1, "the untyped module cell calls Bump: " + STR$(fired))
+MODFUNCREFCELL.CALL_VARIANT(3)
+Check(fired = 2, "the AS VARIANT module cell calls Bump: " + STR$(fired))
+
+' Global arrays, filled through an AS VARIANT parameter and from a VARIANT.
+DIM cells[4] AS VARIANT
+DIM loose[4]
+
+SUB PutCell(i AS INTEGER, fn AS VARIANT)
+    cells[i] = fn
+    loose[i] = fn
+ENDSUB
+
+' Reads cell i of cells, checks its kind and calls it.
+SUB CallCell(i AS INTEGER, want_fired AS INTEGER, label$)
+    DIM picked AS VARIANT = cells[i]
+    Check(IsRef(picked), label$ + " holds a reference (kind " + TYPEOF(picked) + ")")
+    IF IsRef(picked) THEN picked()
+    Check(fired = want_fired, label$ + " calls Bump: " + STR$(fired))
+ENDSUB
+
+PutCell(1, Bump@)
+DIM held AS VARIANT = Bump@
+cells[2] = held
+
+CallCell(1, 3, "global AS VARIANT cell from a parameter")
+CallCell(2, 4, "global AS VARIANT cell from a VARIANT variable")
+
+DIM picked_loose AS VARIANT = loose[1]
+Check(IsRef(picked_loose), "global untyped cell from a parameter (kind " + TYPEOF(picked_loose) + ")")
+picked_loose()
+Check(fired = 5, "the global untyped cell calls Bump: " + STR$(fired))
+
+DIM picked_empty AS VARIANT = cells[3]
+Check(NOT IsRef(picked_empty), "an empty global cell holds no reference (kind " + TYPEOF(picked_empty) + ")")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

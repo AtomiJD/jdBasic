@@ -8305,6 +8305,28 @@ void jdb_closure_free(void* p) {
     free(c);
 }
 
+// The names of the functions a compiled program takes with name@, keyed by
+// the code pointer a reference carries. The program enters them before its
+// first statement runs, so a reference read back from an array cell or a
+// VARIANT renders as the function's name, as in the interpreter.
+static std::unordered_map<const void*, const char*>& funcref_names() {
+    static std::unordered_map<const void*, const char*> names;
+    return names;
+}
+
+void jdb_funcref_name_add(void* fn, const char* name) {
+    if (fn && name) funcref_names()[fn] = name;
+}
+
+// Text of a function reference: the name of the function it calls (through
+// its closure, if it carries one), or "" for a lambda, which has none.
+char* jdb_funcref_text(void* p) {
+    if (closure_is_live(p)) p = ((JdbClosure*)p)->fn;
+    auto& names = funcref_names();
+    auto it = names.find(p);
+    return _strdup(it != names.end() ? it->second : "");
+}
+
 // Capture i of the closure whose call is innermost. A lambda body only reads
 // a slot its own closure filled; anything else answers zero rather than the
 // captures of an unrelated call.

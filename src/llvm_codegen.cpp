@@ -991,6 +991,8 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_closure_enter", "__closure_enter", i8_ptr_type, {i8_ptr_type}, JD_TAG_I64);
     reg("jdb_closure_leave", "__closure_leave", void_type, {}, -1);
     reg("jdb_closure_free", "__closure_free", void_type, {i8_ptr_type}, -1);
+    reg("jdb_funcref_name_add", "__funcref_name_add", void_type, {i8_ptr_type, i8_ptr_type}, -1);
+    reg("jdb_funcref_text", "__funcref_text", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
     reg("jdb_take_runtime_call", "__take_runtime_call", i32_type, {}, JD_TAG_I64);
     reg("jdb_closure_get", "__closure_get", i64_type, {i32_type}, JD_TAG_I64);
     reg("jdb_closure_get_tag", "__closure_get_tag", i32_type, {i32_type}, JD_TAG_I64);
@@ -6052,6 +6054,39 @@ bool LLVMCodegen::compile(const std::vector<StmtPtr>& program,
         oss << (int)diagnostics.size() << " error(s). Compilation aborted.";
         error_msg = oss.str();
         return false;
+    }
+
+    // Every code pointer a function reference may carry enters its name
+    // before the first statement, so a reference read back from a cell or a
+    // VARIANT prints as the function's name.
+    if (auto* name_add = get_runtime_func("__funcref_name_add")) {
+        std::vector<std::pair<std::string, LLVMValueRef>> named;
+        for (auto& [key, wrap] : funcref_wrappers)
+            if (wrap) named.emplace_back(key.substr(0, key.find('/')), wrap);
+        for (auto& fname : funcref_named) {
+            auto fit = user_functions.find(fname);
+            if (fit != user_functions.end() && fit->second.fn)
+                named.emplace_back(fname, fit->second.fn);
+        }
+        if (!named.empty()) {
+            std::sort(named.begin(), named.end(),
+                      [](const auto& a, const auto& b) { return a.first < b.first; });
+            LLVMBasicBlockRef saved_bb = LLVMGetInsertBlock(builder);
+            LLVMBasicBlockRef entry_bb =
+                LLVMGetEntryBasicBlock(LLVMGetNamedFunction(module, "main"));
+            LLVMValueRef first = LLVMGetFirstInstruction(entry_bb);
+            if (first) LLVMPositionBuilderBefore(builder, first);
+            else       LLVMPositionBuilderAtEnd(builder, entry_bb);
+            for (auto& [fname, fn] : named) {
+                std::string shown = fname;
+                for (auto& c : shown) c = (char)toupper((unsigned char)c);
+                LLVMValueRef args[] = {
+                    LLVMBuildBitCast(builder, fn, i8_ptr_type, "fref_fn"),
+                    LLVMBuildGlobalStringPtr(builder, shown.c_str(), ".fref_name") };
+                LLVMBuildCall2(builder, name_add->fn_type, name_add->fn, args, 2, "");
+            }
+            LLVMPositionBuilderAtEnd(builder, saved_bb);
+        }
     }
 
     // Shutdown VM bridge before exit
@@ -12718,7 +12753,7 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             LLVMConstInt(i32_type, JD_TAG_F64, 0), val_tv.runtime_tag, "aset_tag");
     } else if (val_tv.tag == JD_TAG_STR || val_tv.tag == JD_TAG_ARR ||
                val_tv.tag == JD_TAG_NATIVE_MAP || val_tv.tag == JD_TAG_BOOL ||
-               val_tv.tag == JD_TAG_DATE) {
+               val_tv.tag == JD_TAG_DATE || val_tv.tag == JD_TAG_FUNCREF) {
         cell_tag = LLVMConstInt(i32_type, val_tv.tag, 0);
     }
     if (cell_tag) {
@@ -12916,6 +12951,10 @@ void LLVMCodegen::codegen_print(const Stmt& stmt) {
         } else if (tv.tag == JD_TAG_VM_HANDLE) {
             LLVMValueRef args[] = { to_string_ptr(tv) };
             LLVMBuildCall2(builder, pr_str.fn_type, pr_str.fn, args, 1, "");
+        } else if (tv.tag == JD_TAG_FUNCREF && get_runtime_func("__funcref_text")) {
+            auto* ftext = get_runtime_func("__funcref_text");
+            LLVMValueRef fargs[] = { tv.val };
+            print_text(LLVMBuildCall2(builder, ftext->fn_type, ftext->fn, fargs, 1, "fref_s"));
         } else if (tv.tag == JD_TAG_RUNTIME) {
             // Runtime-tagged: branch on the runtime tag at runtime so we
             // pick the right rendering. coerce_to(_, i8_ptr) for ARR now
@@ -27100,10 +27139,27 @@ LLVMValueRef LLVMCodegen::coerce_to(TypedValue tv, LLVMTypeRef target) {
             LLVMBuildBr(builder, bb_merge);
             LLVMBasicBlockRef bb_vmh_end = LLVMGetInsertBlock(builder);
 
+            // A function reference renders as the name of its function.
+            LLVMPositionBuilderAtEnd(builder, bb_other);
+            LLVMValueRef fref_s = nullptr;
+            LLVMBasicBlockRef bb_fref_end = nullptr;
+            if (auto* ftext = get_runtime_func("__funcref_text")) {
+                LLVMValueRef is_fref = LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
+                    LLVMConstInt(i32_type, JD_TAG_FUNCREF, 0), "str_isfref");
+                LLVMBasicBlockRef bb_fref = LLVMAppendBasicBlock(current_fn, "dyn.fref");
+                LLVMBasicBlockRef bb_num = LLVMAppendBasicBlock(current_fn, "dyn.num");
+                LLVMBuildCondBr(builder, is_fref, bb_fref, bb_num);
+                LLVMPositionBuilderAtEnd(builder, bb_fref);
+                LLVMValueRef fa[] = { LLVMBuildIntToPtr(builder, tv.val, i8_ptr_type, "fref_p") };
+                fref_s = LLVMBuildCall2(builder, ftext->fn_type, ftext->fn, fa, 1, "fref_s");
+                LLVMBuildBr(builder, bb_merge);
+                bb_fref_end = LLVMGetInsertBlock(builder);
+                LLVMPositionBuilderAtEnd(builder, bb_num);
+            }
+
             // OTHER branch: F64 (pun then format) vs I64/BOOL (real int).
             // The tag-aware FUNC ABI passes a real i64 for I64/BOOL args,
             // so pun_i64_to_f64 would denormal-format them as "0".
-            LLVMPositionBuilderAtEnd(builder, bb_other);
             LLVMValueRef is_int_s = LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
                 LLVMConstInt(i32_type, JD_TAG_I64, 0), "str_isint");
             LLVMValueRef is_bool_s = LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
@@ -27147,9 +27203,10 @@ LLVMValueRef LLVMCodegen::coerce_to(TypedValue tv, LLVMTypeRef target) {
 
             LLVMPositionBuilderAtEnd(builder, bb_merge);
             LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "dyn_str");
-            LLVMValueRef vals[] = { sptr, arr_s, vmh_s, fstr };
-            LLVMBasicBlockRef bbs[] = { bb_str_end, bb_arr_end, bb_vmh_end, bb_other_end };
-            LLVMAddIncoming(phi, vals, bbs, 4);
+            LLVMValueRef vals[] = { sptr, arr_s, vmh_s, fstr, fref_s };
+            LLVMBasicBlockRef bbs[] = { bb_str_end, bb_arr_end, bb_vmh_end, bb_other_end,
+                                        bb_fref_end };
+            LLVMAddIncoming(phi, vals, bbs, fref_s ? 5 : 4);
             return phi;
         }
         if (target == i64_type) {
