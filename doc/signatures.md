@@ -7,7 +7,7 @@ count from 0. A builtin that is nowhere in this file does not exist.
 
 ## Built-in Constants
 
-`MATH.PI` · `MATH.E` · `VBNEWLINE` · `VBCRLF` · `VBTAB`
+`MATH.PI` · `MATH.E` · `VBNEWLINE` · `VBCRLF` · `VBTAB` · `NONE` · `NULL` · `NOTHING`
 
 ## Operators matrix
 

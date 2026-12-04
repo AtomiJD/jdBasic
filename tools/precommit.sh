@@ -29,6 +29,16 @@ if git diff --cached --quiet; then
     exit 1
 fi
 
+# The gate runs on the working tree. Code that is changed but not staged is
+# tested with this commit without going into it; that is right only when it
+# is committed in the same round, so it is named.
+unstaged=$(git diff --name-only | grep -E '\.(jdb|cpp|cc|c|h|hpp)$')
+if [ -n "$unstaged" ]; then
+    echo "precommit: WARNING - the gate also sees these changed files, which are not staged:"
+    printf '%s\n' "$unstaged" | sed 's/^/    /'
+    echo "precommit: commit them in this round, or set them aside before trusting the gate for this commit"
+fi
+
 t0=$(date +%s)
 if ! tools/verify.sh --build-only > "$logs/build.log" 2>&1; then
     tail -20 "$logs/build.log"
