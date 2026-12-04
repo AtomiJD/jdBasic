@@ -93,3 +93,16 @@ function Get-CommitDiff([string[]]$files, [string]$proj) {
   }
   return ($parts | Where-Object { $_ }) -join "`n"
 }
+
+# A feature branch (feat/...) carries work in progress. Its commits get the
+# cheap checks only (no AI trailer, no names or private terms, what judges
+# the code, a test beside the code); the gate, tests/memory_check.sh and the
+# review agent run once, when the branch is merged into main with
+# `git merge --no-ff --no-commit feat/<name>` and the merge is committed.
+function Test-FeatureBranch([string]$proj, [string]$cmd) {
+  # The hook runs before the command: a command that may change the branch
+  # or the directory first is judged with the full checks.
+  if ($cmd -match '\bgit\s+(-[Cc]\s|checkout\b|switch\b|worktree\b|rebase\b|reset\b|branch\s+-[mMfD]|symbolic-ref\b|update-ref\b)|(^|[;&|]\s*)(cd|pushd|Set-Location)\s') { return $false }
+  $branch = ((& git -C $proj rev-parse --abbrev-ref HEAD 2>$null) | Out-String).Trim()
+  return $branch -like 'feat/*'
+}

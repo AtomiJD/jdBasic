@@ -17,6 +17,30 @@ function Get-PrivateNames {
 $inp = [Console]::In.ReadToEnd() | ConvertFrom-Json
 $cmd = $inp.tool_input.command
 if ($null -eq $cmd) { exit 0 }
+
+# A feature branch comes into main as a merge that is committed separately,
+# so the full checks below see the whole branch. Every merge is judged by its
+# own part of the command: without --no-ff a fast-forward makes no merge
+# commit, and without --no-commit there is no separate commit for the checks
+# to see. A rebase, reset, pull or cherry-pick of a feat/ branch would bring
+# its commits in without one, so it is refused.
+foreach ($part in ($cmd -split '&&|\|\||;|\|')) {
+  $p = $part.Trim()
+  if ($p -notmatch '^git\s+(-c\s+\S+\s+)*(merge|rebase|reset|pull|cherry-pick)\b') { continue }
+  $verb = $Matches[2]
+  if ($p -match '--(abort|continue|quit|skip)\b') { continue }
+  if ($verb -ne 'merge') {
+    if ($p -match '\bfeat/') {
+      [Console]::Error.WriteLine("Blocked: a feat/ branch comes in through 'git merge --no-ff --no-commit feat/<name>', tools/precommit.sh and a separate commit, not through $verb.")
+      exit 2
+    }
+    continue
+  }
+  if ($p -notmatch '--no-commit\b' -or $p -notmatch '--no-ff\b') {
+    [Console]::Error.WriteLine("Blocked: merge with 'git merge --no-ff --no-commit <branch>', run tools/precommit.sh, then commit, so the gate, the memory check and the review see the whole branch.")
+    exit 2
+  }
+}
 if ($cmd -notmatch 'git\s+commit') { exit 0 }
 
 if ($cmd -match '(?i)co-authored-by') {
@@ -100,7 +124,9 @@ if ($testFiles.Count -eq 0) {
   exit 2
 }
 
-# Gate 2b: the gate tests must have run green AFTER the last code edit
+# Gate 2b: the gate tests must have run green AFTER the last code edit.
+# On a feature branch they run at the merge into main instead.
+if (Test-FeatureBranch $proj $cmd) { exit 0 }
 $marker = Join-Path $proj ".claude\.tests_ok"
 if (-not (Test-Path $marker)) {
   [Console]::Error.WriteLine("Blocked: no green gate-test run recorded. Run the gate tests (./build/jdBasic.exe tests/gate/...) and commit afterwards.")

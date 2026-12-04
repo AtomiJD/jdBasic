@@ -27781,20 +27781,20 @@ bool LLVMCodegen::link_executable(const std::string& obj_path,
                                    const std::string& exe_path,
                                    const std::string& res_path) {
     // Find the precompiled runtime object. Win build emits .obj, Linux .o.
-    // We probe both an in-tree dev layout (`build/`) and a flat layout
-    // (next to whichever EXE invoked us - typical for redistributed bundles
-    // where the user unpacks the zip and `cd`s into it before running -c).
-    // The bundle is found by the compiler's own location too, so `-c` works
-    // from any working directory, not only from inside the unpacked bundle.
-    std::vector<std::string> runtime_candidates = {
-        "build\\jdb_runtime.obj", "jdb_runtime.obj",
-        "build/jdb_runtime.o",   "jdb_runtime.o" };
+    // The compiler's own location is probed first, so a copy of the build
+    // elsewhere links the runtime it was built with; then an in-tree dev
+    // layout (`build/`) and a flat layout in the working directory (a
+    // redistributed bundle the user `cd`s into before running -c).
+    std::vector<std::string> runtime_candidates;
     std::string install = compiler_install_dir();
     if (!install.empty()) {
         for (const char* tail : { "/jdb_runtime.obj", "/jdb_runtime.o",
                                   "/build/jdb_runtime.obj", "/build/jdb_runtime.o" })
             runtime_candidates.push_back(install + tail);
     }
+    for (const char* rel : { "build\\jdb_runtime.obj", "jdb_runtime.obj",
+                             "build/jdb_runtime.o", "jdb_runtime.o" })
+        runtime_candidates.push_back(rel);
     std::string runtime_obj;
     for (auto& candidate : runtime_candidates) {
         if (std::filesystem::exists(candidate)) {
@@ -27809,11 +27809,13 @@ bool LLVMCodegen::link_executable(const std::string& obj_path,
 #ifdef _WIN32
     // Same probe for the runtime's import library, so a flat-layout
     // deployment resolves jdbrt.lib as well.
-    std::vector<std::string> lib_candidates = { "build\\jdbrt.lib", "jdbrt.lib" };
+    std::vector<std::string> lib_candidates;
     if (!install.empty()) {
         lib_candidates.push_back(install + "/jdbrt.lib");
         lib_candidates.push_back(install + "/build/jdbrt.lib");
     }
+    lib_candidates.push_back("build\\jdbrt.lib");
+    lib_candidates.push_back("jdbrt.lib");
     std::string jdbrt_lib;
     for (auto& candidate : lib_candidates) {
         if (std::filesystem::exists(candidate)) {

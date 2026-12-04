@@ -18,6 +18,7 @@ if (-not $proj) { exit 0 }
 
 . (Join-Path $PSScriptRoot "commit_files.ps1")
 $names = Get-CommitFiles $cmd $proj
+if (Test-FeatureBranch $proj $cmd) { exit 0 }   # reviewed at the merge into main
 $code = @($names | Where-Object { $_ -match '\.(cpp|cc|c|h|hpp|jdb|ps1|sh|py)$' -and $_ -notmatch '^tests/' })
 if ($code.Count -eq 0) { exit 0 }
 
