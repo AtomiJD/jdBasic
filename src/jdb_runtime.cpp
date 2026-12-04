@@ -1157,7 +1157,6 @@ static bool write_into_row(JdbArray* arr, int64_t idx, double d, int32_t tag) {
     JdbArray* row = known_row(arr, idx);
     if (!row) return false;
     if (tag == JD_TAG_F64 || tag == JD_TAG_I64 || tag == JD_TAG_BOOL) {
-        if (bits_look_ptr(d)) return false;
         fill_row(row, d, 0);
         return true;
     }
@@ -1720,13 +1719,11 @@ static void jdb_order_indices(JdbArray* arr, std::vector<int64_t>& idx) {
     });
 }
 
-// The tag a cell carries when the array keeps none per cell: the
-// array-wide flags say whether a pointer-looking value is a string or
-// a nested array.
-static int8_t jdb_tag_from_flags(int32_t flags, double d) {
-    union { double d; uint64_t u; } u; u.d = d;
-    bool looks_ptr = (u.u != 0 && u.u < (1ULL << 47));
-    if (looks_ptr && (flags & 1)) return (flags & 2) ? JD_TAG_STR : JD_TAG_ARR;
+// The tag of a cell of an array that keeps none per cell: its array-wide
+// flags name the kind of every cell.
+static int8_t jdb_tag_from_flags(int32_t flags) {
+    if (flags & 2) return JD_TAG_STR;
+    if (flags & 1) return JD_TAG_ARR;
     if (flags & 4) return JD_TAG_BOOL;
     return JD_TAG_F64;
 }
@@ -1737,27 +1734,21 @@ JdbArray* jdb_array_append(JdbArray* arr, double val) {
         auto* r = jdb_array_new(newlen);
         if (arr) memcpy(r->data, arr->data, arr->length * sizeof(double));
         r->data[newlen - 1] = val;
-        if (arr) {
-            // The new cell is no truth value (those go in tagged), so an
-            // array of truth values is one no longer.
-            r->flags = arr->flags & ~4;
-            if (arr->elem_tags) {
+        // The new cell is a number. After cells of another kind every cell
+        // carries its own tag; an empty array's bits say nothing.
+        if (arr && arr->length > 0) {
+            if (arr_tagged(arr)) {
+                r->flags = arr->flags & ~4;
                 r->elem_tags = (int8_t*)malloc(newlen);
                 memcpy(r->elem_tags, arr->elem_tags, arr->length);
-                r->elem_tags[newlen - 1] = jdb_tag_from_flags(r->flags, val);
-            } else if ((arr->flags & 4) && arr->length > 0) {
-                // The truth values there keep their kind cell by cell.
-                r->elem_tags = (int8_t*)malloc(newlen);
-                memset(r->elem_tags, JD_TAG_BOOL, (size_t)arr->length);
                 r->elem_tags[newlen - 1] = (int8_t)JD_TAG_F64;
-                r->flags |= 8;
-            } else if ((arr->flags & 2) && arr->length > 0 &&
-                       jdb_tag_from_flags(r->flags, val) != JD_TAG_STR) {
-                // A number after texts: the cells carry their own kinds.
+            } else if (arr->flags & 7) {
                 r->elem_tags = (int8_t*)malloc(newlen);
-                memset(r->elem_tags, JD_TAG_STR, (size_t)arr->length);
+                memset(r->elem_tags, jdb_tag_from_flags(arr->flags), (size_t)arr->length);
                 r->elem_tags[newlen - 1] = (int8_t)JD_TAG_F64;
-                r->flags |= 8;
+                r->flags = (arr->flags & 3) | 8;
+            } else {
+                r->flags = arr->flags;
             }
         }
         return r;
@@ -1936,10 +1927,6 @@ void jdb_tagged_arr_set(int64_t base, int32_t base_tag, int64_t idx, int64_t bit
         rc_drop_cell_text(arr, idx);
         if (rc_holds_rows(arr)) rc_implicit_overwrite(arr, idx);
         arr->data[idx] = keep_vm_handle(d, tag);
-        // An untyped value the compiler passes as a number may be a
-        // container's bits: an array without per-cell tags keeps reading such
-        // a cell by its bits, as it reads every other one.
-        if (tag == JD_TAG_F64 && bits_look_ptr(d) && !arr_tagged(arr)) return;
         if (!ensure_tags(arr)) return;
         int32_t kind = tag == JD_TAG_I64 ? JD_TAG_F64 : tag;
         if (kind == JD_TAG_STR || kind == JD_TAG_ARR || kind == JD_TAG_NATIVE_MAP) arr->flags |= 1;
@@ -2180,7 +2167,7 @@ JdbArray* jdb_array_append_tagged(JdbArray* arr, double val, int32_t tag) {
             memcpy(r->elem_tags, arr->elem_tags, arr->length);
         else if (arr)
             for (int64_t i = 0; i < arr->length; i++)
-                r->elem_tags[i] = jdb_tag_from_flags(arr->flags, arr->data[i]);
+                r->elem_tags[i] = jdb_tag_from_flags(arr->flags);
         r->elem_tags[newlen - 1] = (int8_t)tag;
         auto keep_kind = [&](int32_t bit, bool cell_is) {
             if (cell_is) { if (newlen == 1 || (base_flags & bit)) r->flags |= bit; else r->flags &= ~bit; }
@@ -2225,7 +2212,7 @@ JdbArray* jdb_array_lit_append(JdbArray* arr, double val) {
         if (!arr) return jdb_array_append(nullptr, val);
         lit_room(arr);
         arr->data[arr->length] = val;
-        if (arr->elem_tags) arr->elem_tags[arr->length] = jdb_tag_from_flags(arr->flags, val);
+        if (arr->elem_tags) arr->elem_tags[arr->length] = (int8_t)JD_TAG_F64;
         arr->length++;
         return arr;
     }, [] { return jdb_array_new(0); });
@@ -2240,7 +2227,7 @@ JdbArray* jdb_array_lit_append_tagged(JdbArray* arr, double val, int32_t tag) {
             int8_t* tags = (int8_t*)malloc((size_t)(cap > 0 ? cap : 1));
             if (!tags) throw std::bad_alloc();
             for (int64_t i = 0; i < arr->length; i++)
-                tags[i] = jdb_tag_from_flags(arr->flags, arr->data[i]);
+                tags[i] = jdb_tag_from_flags(arr->flags);
             arr->elem_tags = tags;
         }
         lit_room(arr);
@@ -2313,8 +2300,9 @@ JdbArray* jdb_array_append_arr(JdbArray* a, JdbArray* b) {
         // Propagate the per-element-type flags. Either input being a string-
         // array (or nested-array) marks the merged result the same way, so
         // PRINT / INDEX paths that consult the runtime flag still see strings.
-        int32_t fa = a ? a->flags : 0;
-        int32_t fb = b ? b->flags : 0;
+        // An empty side holds no cell, so its bits name no kind.
+        int32_t fa = alen > 0 ? a->flags : 0;
+        int32_t fb = blen > 0 ? b->flags : 0;
         r->flags |= (fa | fb) & 7;
         // When either side carries per-cell tags, or the two sides hold
         // different kinds, every cell of the result gets its own tag.
@@ -2604,7 +2592,8 @@ JdbArray* jdb_array_slice(JdbArray* arr, int64_t dim, int64_t idx) {
             jdb_err_set(msg, 13);
             return jdb_array_new(0);
         }
-        if (dim == 0) return RtShape::clone(RtShape::row(arr, idx));
+        if (dim == 0)
+            return RtShape::is_row(arr, idx) ? RtShape::clone(RtShape::row(arr, idx)) : jdb_array_new(0);
         for (int64_t ro = 0; ro < rows; ro++) {
             JdbArray* row = RtShape::is_row(arr, ro) ? RtShape::row(arr, ro) : nullptr;
             if (!row || idx >= row->length) {
@@ -8770,7 +8759,7 @@ static thread_local int32_t g_hof_ret_depth = -1;
 static void hof_publish(JdbArray* arr, int64_t i) {
     if (arr->flags & (1 | 8)) rc_cell_out(arr, i);
     int32_t t = (arr->flags & 8) && arr->elem_tags ? (int32_t)arr->elem_tags[i]
-                                                   : (int32_t)jdb_tag_from_flags(arr->flags, arr->data[i]);
+                                                   : (int32_t)jdb_tag_from_flags(arr->flags);
     union { double d; int64_t i; } u; u.d = arr->data[i];
     g_hof_elem_tag = t;
     g_hof_elem_bits = (t == JD_TAG_I64 || t == JD_TAG_BOOL) ? (int64_t)arr->data[i] : u.i;

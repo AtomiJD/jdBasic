@@ -19,6 +19,14 @@ SUB Check(ok AS BOOLEAN, what AS STRING)
     ENDIF
 ENDSUB
 
+FUNC IsZzz(s AS STRING) AS BOOLEAN
+    RETURN s = "zzz"
+ENDFUNC
+
+SUB ClearRow(grid AS VARIANT, v AS DOUBLE)
+    grid[0] = v
+ENDSUB
+
 FUNC Shown(v AS ARRAY) AS STRING
     OUTPUT.CAPTURE_BEGIN
     PRINT v;
@@ -97,6 +105,20 @@ DIM span AS ARRAY = DATERANGE(CDATE("2026-09-01"), CDATE("2026-09-03"), "D")
 DIM shown_dates AS ARRAY = FORMAT_DATE$(span, "%Y-%m-%d")
 Check(shown_dates[0] = "2026-09-01" AND shown_dates[2] = "2026-09-03", "FORMAT_DATE$ over an array gives texts")
 Check(ISSTR(shown_dates[1]), "a cell of FORMAT_DATE$ over an array is a text")
+
+DIM grown AS ARRAY = APPEND(RESHAPE(IOTA(4), [2, 2]) + 0, 5)
+Check(grown[2] = 5, "a number appended to a matrix is a number")
+DIM no_hits AS ARRAY = FILTER(IsZzz@, ["a", "b"])
+DIM after_none AS ARRAY = APPEND(no_hits, 7)
+Check(after_none[0] = 7, "a number appended to an empty array of texts is a number")
+DIM nums_more AS ARRAY = APPEND([1, 2], no_hits)
+Check(JOIN(nums_more, ",") = "1,2", "an empty array of texts appended to numbers leaves numbers")
+DIM short_rows AS ARRAY = [[1, 2]]
+PUSH short_rows, VAL("5")
+Check(LEN(SLICE(short_rows, 0, 1)) = 0, "SLICE of a cell that holds no row is empty")
+DIM tiny_grid AS ARRAY = RESHAPE(IOTA(4), [2, 2]) + 0
+ClearRow(tiny_grid, VAL("5e-310"))
+Check(tiny_grid[0][1] > 0 AND tiny_grid[1][1] = 4, "a tiny number written over a row fills the row")
 
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1
