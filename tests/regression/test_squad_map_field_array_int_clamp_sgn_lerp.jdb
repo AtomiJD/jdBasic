@@ -1,0 +1,281 @@
+' INT, CLAMP, SGN, SIGN and LERP given an array answer an array of the same
+' length, cell by cell, whatever form the array arrives in: a literal, an
+' AS ARRAY variable, a map field, a variable filled from a map field, a field
+' of a JSON.PARSE map, a field of a map in an array cell, or a field of an
+' AS MAP parameter inside a SUB or FUNC.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC NumbersAre(actual, expected) AS BOOLEAN
+    IF NOT ISARR(actual) THEN RETURN FALSE
+    IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(expected) - 1
+        IF NOT ISNUM(actual[i]) THEN RETURN FALSE
+        IF actual[i] <> expected[i] THEN RETURN FALSE
+    NEXT
+    RETURN TRUE
+ENDFUNC
+
+FUNC One()
+    RETURN 1
+ENDFUNC
+
+FUNC Hundred()
+    RETURN 100
+ENDFUNC
+
+FUNC Quarter()
+    RETURN 0.25
+ENDFUNC
+
+FUNC FieldOf(src AS MAP, key$)
+    RETURN src{key$}
+ENDFUNC
+
+FUNC Unit(p AS MAP) AS ARRAY
+    RETURN CLAMP(p{"v"}, 0, 1)
+ENDFUNC
+
+FUNC Floors(p AS MAP) AS ARRAY
+    RETURN INT(p{"f"})
+ENDFUNC
+
+FUNC Signs(p AS MAP) AS ARRAY
+    RETURN SGN(p{"s"})
+ENDFUNC
+
+FUNC SignsByOtherName(p AS MAP) AS ARRAY
+    RETURN SIGN(p{"s"})
+ENDFUNC
+
+FUNC BlendStart(p AS MAP) AS ARRAY
+    RETURN LERP(p{"a"}, 100, 0.5)
+ENDFUNC
+
+FUNC BlendEnd(p AS MAP) AS ARRAY
+    RETURN LERP(0, p{"b"}, 0.5)
+ENDFUNC
+
+FUNC BlendAlpha(p AS MAP) AS ARRAY
+    RETURN LERP(10, 30, p{"t"})
+ENDFUNC
+
+FUNC UnitBounds(p AS MAP) AS ARRAY
+    RETURN CLAMP(p{"v"}, p{"lo"}, p{"hi"})
+ENDFUNC
+
+SUB InsideSub(p AS MAP)
+    Check "inside a SUB, INT(p{f}) answers [1, 2, 0, 3, 9]", NumbersAre(INT(p{"f"}), [1, 2, 0, 3, 9])
+    Check "inside a SUB, CLAMP(p{v}, 0, 1) answers [0, 0.25, 1]", NumbersAre(CLAMP(p{"v"}, 0, 1), [0, 0.25, 1])
+    Check "inside a SUB, SGN(p{s}) answers [-1, 0, 1]", NumbersAre(SGN(p{"s"}), [-1, 0, 1])
+    Check "inside a SUB, SIGN(p{s}) answers [-1, 0, 1]", NumbersAre(SIGN(p{"s"}), [-1, 0, 1])
+    Check "inside a SUB, LERP(p{a}, 100, 0.5) answers [50, 55, 60]", NumbersAre(LERP(p{"a"}, 100, 0.5), [50, 55, 60])
+    Check "inside a SUB, LERP(0, p{b}, 0.5) answers [5, 15, 30]", NumbersAre(LERP(0, p{"b"}, 0.5), [5, 15, 30])
+    Check "inside a SUB, LERP(10, 30, p{t}) answers [10, 15, 30]", NumbersAre(LERP(10, 30, p{"t"}), [10, 15, 30])
+    DIM kept AS ARRAY = CLAMP(p{"v"}, 0, 1)
+    Check "inside a SUB, CLAMP(p{v}, 0, 1) stored AS ARRAY answers [0, 0.25, 1]", NumbersAre(kept, [0, 0.25, 1])
+ENDSUB
+
+DIM m AS MAP = {"v": [-2, 0.25, 7.5], "f": [1.5, 2.7, 0, 3, 9.99], "s": [-3, 0, 4.5], "a": [0, 10, 20], "b": [10, 30, 60], "t": [0, 0.25, 1], "n": 2.5, "lo": 0, "hi": 1}
+
+' ---- map field, scalar arguments as literals ----
+
+PRINT "int: "; INT(m{"f"})
+PRINT "clamp: "; CLAMP(m{"v"}, 0, 1)
+PRINT "sgn: "; SGN(m{"s"})
+PRINT "lerp alpha: "; LERP(10, 30, m{"t"})
+Check "INT(m{f}) answers each cell floored, [1, 2, 0, 3, 9]", NumbersAre(INT(m{"f"}), [1, 2, 0, 3, 9])
+Check "CLAMP(m{v}, 0, 1) answers each cell limited to 0..1, [0, 0.25, 1]", NumbersAre(CLAMP(m{"v"}, 0, 1), [0, 0.25, 1])
+Check "CLAMP(m{v}, -1, 5) answers [-1, 0.25, 5]", NumbersAre(CLAMP(m{"v"}, -1, 5), [-1, 0.25, 5])
+Check "SGN(m{s}) answers each cell -1, 0 or 1, [-1, 0, 1]", NumbersAre(SGN(m{"s"}), [-1, 0, 1])
+Check "SIGN(m{s}) answers each cell -1, 0 or 1, [-1, 0, 1]", NumbersAre(SIGN(m{"s"}), [-1, 0, 1])
+Check "LERP(m{a}, 100, 0.5) answers s + (e - s) * t per cell, [50, 55, 60]", NumbersAre(LERP(m{"a"}, 100, 0.5), [50, 55, 60])
+Check "LERP(0, m{b}, 0.5) answers s + (e - s) * t per cell, [5, 15, 30]", NumbersAre(LERP(0, m{"b"}, 0.5), [5, 15, 30])
+Check "LERP(10, 30, m{t}) answers s + (e - s) * t per cell, [10, 15, 30]", NumbersAre(LERP(10, 30, m{"t"}), [10, 15, 30])
+
+' ---- the scalar arguments in other forms ----
+
+DIM low AS DOUBLE = 0
+DIM high AS DOUBLE = 1
+DIM bounds AS ARRAY = [0, 1, 100, 0.5]
+Check "CLAMP(m{v}, variables holding 0 and 1) answers [0, 0.25, 1]", NumbersAre(CLAMP(m{"v"}, low, high), [0, 0.25, 1])
+Check "CLAMP(m{v}, 1 - 1, 2 - 1) answers [0, 0.25, 1]", NumbersAre(CLAMP(m{"v"}, 1 - 1, 2 - 1), [0, 0.25, 1])
+Check "CLAMP(m{v}, 0, a FUNC answering 1) answers [0, 0.25, 1]", NumbersAre(CLAMP(m{"v"}, 0, One()), [0, 0.25, 1])
+Check "CLAMP(m{v}, array cells holding 0 and 1) answers [0, 0.25, 1]", NumbersAre(CLAMP(m{"v"}, bounds[0], bounds[1]), [0, 0.25, 1])
+Check "CLAMP(m{v}, map fields holding 0 and 1) answers [0, 0.25, 1]", NumbersAre(CLAMP(m{"v"}, m{"lo"}, m{"hi"}), [0, 0.25, 1])
+Check "LERP(m{a}, a FUNC answering 100, 0.5) answers [50, 55, 60]", NumbersAre(LERP(m{"a"}, Hundred(), 0.5), [50, 55, 60])
+Check "LERP(m{a}, array cells holding 100 and 0.5) answers [50, 55, 60]", NumbersAre(LERP(m{"a"}, bounds[2], bounds[3]), [50, 55, 60])
+DIM half AS DOUBLE = 0.5
+Check "LERP(0, m{b}, a variable holding 0.5) answers [5, 15, 30]", NumbersAre(LERP(0, m{"b"}, half), [5, 15, 30])
+Check "LERP(0, m{b}, the expression 1 / 2) answers [5, 15, 30]", NumbersAre(LERP(0, m{"b"}, 1 / 2), [5, 15, 30])
+Check "LERP(a map field holding 0, m{b}, 0.5) answers [5, 15, 30]", NumbersAre(LERP(m{"lo"}, m{"b"}, 0.5), [5, 15, 30])
+Check "LERP(5 + 5, 60 / 2, m{t}) answers [10, 15, 30]", NumbersAre(LERP(5 + 5, 60 / 2, m{"t"}), [10, 15, 30])
+
+' ---- key held in a variable ----
+
+DIM key$ = "v"
+Check "CLAMP(m{key$}, 0, 1) answers [0, 0.25, 1]", NumbersAre(CLAMP(m{key$}, 0, 1), [0, 0.25, 1])
+DIM fracKey$ = "f"
+Check "INT(m{key$}) with key f answers [1, 2, 0, 3, 9]", NumbersAre(INT(m{fracKey$}), [1, 2, 0, 3, 9])
+
+' ---- the array from a FUNC call answering the map field ----
+
+Check "INT of a FUNC answering m{f} answers [1, 2, 0, 3, 9]", NumbersAre(INT(FieldOf(m, "f")), [1, 2, 0, 3, 9])
+Check "CLAMP of a FUNC answering m{v}, 0, 1, answers [0, 0.25, 1]", NumbersAre(CLAMP(FieldOf(m, "v"), 0, 1), [0, 0.25, 1])
+Check "SGN of a FUNC answering m{s} answers [-1, 0, 1]", NumbersAre(SGN(FieldOf(m, "s")), [-1, 0, 1])
+Check "LERP(10, 30, a FUNC answering m{t}) answers [10, 15, 30]", NumbersAre(LERP(10, 30, FieldOf(m, "t")), [10, 15, 30])
+
+' ---- one cell, the last cell, no cells ----
+
+DIM edge AS MAP = {"one": [7.5], "none": []}
+Check "INT of a one-cell map field [7.5] answers [7]", NumbersAre(INT(edge{"one"}), [7])
+Check "CLAMP of a one-cell map field [7.5], 0, 1, answers [1]", NumbersAre(CLAMP(edge{"one"}, 0, 1), [1])
+Check "SGN of a one-cell map field [7.5] answers [1]", NumbersAre(SGN(edge{"one"}), [1])
+Check "SIGN of a one-cell map field [7.5] answers [1]", NumbersAre(SIGN(edge{"one"}), [1])
+Check "LERP(a one-cell map field [7.5], 9.5, 0.5) answers [8.5]", NumbersAre(LERP(edge{"one"}, 9.5, 0.5), [8.5])
+Check "INT of an empty map field answers an empty array", NumbersAre(INT(edge{"none"}), [])
+Check "CLAMP of an empty map field answers an empty array", NumbersAre(CLAMP(edge{"none"}, 0, 1), [])
+Check "SGN of an empty map field answers an empty array", NumbersAre(SGN(edge{"none"}), [])
+Check "SIGN of an empty map field answers an empty array", NumbersAre(SIGN(edge{"none"}), [])
+Check "LERP(0, 10, an empty map field) answers an empty array", NumbersAre(LERP(0, 10, edge{"none"}), [])
+DIM lastInt AS ARRAY = INT(m{"f"})
+Check "the last cell of INT(m{f}) is 9", lastInt[4] = 9
+DIM lastLerp AS ARRAY = LERP(10, 30, m{"t"})
+Check "the last cell of LERP(10, 30, m{t}) is 30", lastLerp[2] = 30
+
+' ---- variables filled from the map field ----
+
+DIM a AS ARRAY = m{"v"}
+DIM fr AS ARRAY = m{"f"}
+DIM sg AS ARRAY = m{"s"}
+DIM al AS ARRAY = m{"t"}
+PRINT "var int: "; INT(fr)
+PRINT "var clamp: "; CLAMP(a, 0, 1)
+Check "INT of an AS ARRAY variable from m{f} answers [1, 2, 0, 3, 9]", NumbersAre(INT(fr), [1, 2, 0, 3, 9])
+Check "CLAMP of an AS ARRAY variable from m{v}, 0, 1, answers [0, 0.25, 1]", NumbersAre(CLAMP(a, 0, 1), [0, 0.25, 1])
+Check "SGN of an AS ARRAY variable from m{s} answers [-1, 0, 1]", NumbersAre(SGN(sg), [-1, 0, 1])
+Check "SIGN of an AS ARRAY variable from m{s} answers [-1, 0, 1]", NumbersAre(SIGN(sg), [-1, 0, 1])
+Check "LERP(10, 30, an AS ARRAY variable from m{t}) answers [10, 15, 30]", NumbersAre(LERP(10, 30, al), [10, 15, 30])
+
+DIM later AS ARRAY
+later = m{"v"}
+Check "CLAMP of an AS ARRAY variable later assigned m{v} answers [0, 0.25, 1]", NumbersAre(CLAMP(later, 0, 1), [0, 0.25, 1])
+
+DIM u = m{"s"}
+Check "SGN of an untyped variable from m{s} answers [-1, 0, 1]", NumbersAre(SGN(u), [-1, 0, 1])
+
+' ---- JSON.PARSE map field ----
+
+DIM j = JSON.PARSE("{""v"": [-2, 0.25, 7.5], ""f"": [1.5, 2.7, 0, 3, 9.99], ""s"": [-3, 0, 4.5], ""a"": [0, 10, 20], ""b"": [10, 30, 60], ""t"": [0, 0.25, 1]}")
+PRINT "json int: "; INT(j{"f"})
+Check "INT of a JSON.PARSE map field answers [1, 2, 0, 3, 9]", NumbersAre(INT(j{"f"}), [1, 2, 0, 3, 9])
+Check "CLAMP of a JSON.PARSE map field, 0, 1, answers [0, 0.25, 1]", NumbersAre(CLAMP(j{"v"}, 0, 1), [0, 0.25, 1])
+Check "SGN of a JSON.PARSE map field answers [-1, 0, 1]", NumbersAre(SGN(j{"s"}), [-1, 0, 1])
+Check "SIGN of a JSON.PARSE map field answers [-1, 0, 1]", NumbersAre(SIGN(j{"s"}), [-1, 0, 1])
+Check "LERP(a JSON.PARSE map field, 100, 0.5) answers [50, 55, 60]", NumbersAre(LERP(j{"a"}, 100, 0.5), [50, 55, 60])
+Check "LERP(0, a JSON.PARSE map field, 0.5) answers [5, 15, 30]", NumbersAre(LERP(0, j{"b"}, 0.5), [5, 15, 30])
+Check "LERP(10, 30, a JSON.PARSE map field) answers [10, 15, 30]", NumbersAre(LERP(10, 30, j{"t"}), [10, 15, 30])
+
+' ---- map in an array cell ----
+
+DIM lst = [{"v": [-2, 0.25, 7.5], "f": [1.5, 2.7, 0, 3, 9.99], "s": [-3, 0, 4.5], "a": [0, 10, 20], "b": [10, 30, 60], "t": [0, 0.25, 1]}]
+PRINT "cell sgn: "; SGN(lst[0]{"s"})
+Check "INT(lst[0]{f}) answers [1, 2, 0, 3, 9]", NumbersAre(INT(lst[0]{"f"}), [1, 2, 0, 3, 9])
+Check "CLAMP(lst[0]{v}, 0, 1) answers [0, 0.25, 1]", NumbersAre(CLAMP(lst[0]{"v"}, 0, 1), [0, 0.25, 1])
+Check "SGN(lst[0]{s}) answers [-1, 0, 1]", NumbersAre(SGN(lst[0]{"s"}), [-1, 0, 1])
+Check "SIGN(lst[0]{s}) answers [-1, 0, 1]", NumbersAre(SIGN(lst[0]{"s"}), [-1, 0, 1])
+Check "LERP(lst[0]{a}, 100, 0.5) answers [50, 55, 60]", NumbersAre(LERP(lst[0]{"a"}, 100, 0.5), [50, 55, 60])
+Check "LERP(0, lst[0]{b}, 0.5) answers [5, 15, 30]", NumbersAre(LERP(0, lst[0]{"b"}, 0.5), [5, 15, 30])
+Check "LERP(10, 30, lst[0]{t}) answers [10, 15, 30]", NumbersAre(LERP(10, 30, lst[0]{"t"}), [10, 15, 30])
+
+' ---- AS MAP parameter inside a SUB ----
+
+InsideSub m
+InsideSub j
+
+' ---- FUNC ... AS ARRAY returning the builtin over an AS MAP parameter ----
+
+DIM unitRes AS ARRAY = Unit(m)
+PRINT "func clamp: "; unitRes
+Check "a FUNC AS ARRAY returning CLAMP(p{v}, 0, 1) answers [0, 0.25, 1], not the input unclamped", NumbersAre(unitRes, [0, 0.25, 1])
+Check "a FUNC AS ARRAY returning CLAMP(p{v}, 0, 1) over a JSON.PARSE map answers [0, 0.25, 1]", NumbersAre(Unit(j), [0, 0.25, 1])
+Check "a FUNC AS ARRAY returning CLAMP(p{v}, p{lo}, p{hi}) answers [0, 0.25, 1]", NumbersAre(UnitBounds(m), [0, 0.25, 1])
+Check "a FUNC AS ARRAY returning INT(p{f}) answers [1, 2, 0, 3, 9]", NumbersAre(Floors(m), [1, 2, 0, 3, 9])
+Check "a FUNC AS ARRAY returning SGN(p{s}) answers [-1, 0, 1]", NumbersAre(Signs(m), [-1, 0, 1])
+Check "a FUNC AS ARRAY returning SIGN(p{s}) answers [-1, 0, 1]", NumbersAre(SignsByOtherName(m), [-1, 0, 1])
+Check "a FUNC AS ARRAY returning LERP(p{a}, 100, 0.5) answers [50, 55, 60]", NumbersAre(BlendStart(m), [50, 55, 60])
+Check "a FUNC AS ARRAY returning LERP(0, p{b}, 0.5) answers [5, 15, 30]", NumbersAre(BlendEnd(m), [5, 15, 30])
+Check "a FUNC AS ARRAY returning LERP(10, 30, p{t}) answers [10, 15, 30]", NumbersAre(BlendAlpha(m), [10, 15, 30])
+
+' ---- the same forms built inside a FUNC ----
+
+FUNC InsideFunc()
+    DIM here AS MAP = {"v": [-2, 0.25, 7.5], "f": [1.5, 2.7, 0, 3, 9.99], "s": [-3, 0, 4.5], "t": [0, 0.25, 1]}
+    DIM localHigh AS DOUBLE = 1
+    Check "inside a FUNC, INT(here{f}) answers [1, 2, 0, 3, 9]", NumbersAre(INT(here{"f"}), [1, 2, 0, 3, 9])
+    Check "inside a FUNC, CLAMP(here{v}, 0, a variable holding 1) answers [0, 0.25, 1]", NumbersAre(CLAMP(here{"v"}, 0, localHigh), [0, 0.25, 1])
+    Check "inside a FUNC, SGN(here{s}) answers [-1, 0, 1]", NumbersAre(SGN(here{"s"}), [-1, 0, 1])
+    Check "inside a FUNC, SIGN(here{s}) answers [-1, 0, 1]", NumbersAre(SIGN(here{"s"}), [-1, 0, 1])
+    Check "inside a FUNC, LERP(10, 30, here{t}) answers [10, 15, 30]", NumbersAre(LERP(10, 30, here{"t"}), [10, 15, 30])
+    Check "inside a FUNC, LERP(here{t}, 1, a FUNC answering 0.25) answers [0.25, 0.4375, 1]", NumbersAre(LERP(here{"t"}, 1, Quarter()), [0.25, 0.4375, 1])
+    DIM fromField AS ARRAY = here{"v"}
+    Check "inside a FUNC, CLAMP of an AS ARRAY variable from here{v} answers [0, 0.25, 1]", NumbersAre(CLAMP(fromField, 0, 1), [0, 0.25, 1])
+    DIM kept AS ARRAY = CLAMP(here{"v"}, 0, 1)
+    Check "inside a FUNC, CLAMP(here{v}, 0, 1) stored AS ARRAY answers [0, 0.25, 1]", NumbersAre(kept, [0, 0.25, 1])
+    RETURN 0
+ENDFUNC
+
+DIM ignored = InsideFunc()
+
+' ---- the answer stored in an AS ARRAY variable ----
+
+DIM storedClamp AS ARRAY = CLAMP(m{"v"}, 0, 1)
+Check "DIM r AS ARRAY = CLAMP(m{v}, 0, 1) answers [0, 0.25, 1]", NumbersAre(storedClamp, [0, 0.25, 1])
+DIM storedInt AS ARRAY
+storedInt = INT(m{"f"})
+Check "INT(m{f}) assigned to an AS ARRAY variable answers [1, 2, 0, 3, 9]", NumbersAre(storedInt, [1, 2, 0, 3, 9])
+DIM storedLerp AS ARRAY = LERP(0, m{"b"}, 0.5)
+Check "DIM r AS ARRAY = LERP(0, m{b}, 0.5) answers [5, 15, 30]", NumbersAre(storedLerp, [5, 15, 30])
+
+' ---- array literals and AS ARRAY variables, as the reference ----
+
+Check "INT of the literal [1.5, 2.7, 0, 3, 9.99] answers [1, 2, 0, 3, 9]", NumbersAre(INT([1.5, 2.7, 0, 3, 9.99]), [1, 2, 0, 3, 9])
+Check "CLAMP of the literal [-2, 0.25, 7.5], 0, 1, answers [0, 0.25, 1]", NumbersAre(CLAMP([-2, 0.25, 7.5], 0, 1), [0, 0.25, 1])
+Check "SGN of the literal [-3, 0, 4.5] answers [-1, 0, 1]", NumbersAre(SGN([-3, 0, 4.5]), [-1, 0, 1])
+Check "SIGN of the literal [-3, 0, 4.5] answers [-1, 0, 1]", NumbersAre(SIGN([-3, 0, 4.5]), [-1, 0, 1])
+Check "LERP(the literal [0, 10, 20], 100, 0.5) answers [50, 55, 60]", NumbersAre(LERP([0, 10, 20], 100, 0.5), [50, 55, 60])
+Check "LERP(0, the literal [10, 30, 60], 0.5) answers [5, 15, 30]", NumbersAre(LERP(0, [10, 30, 60], 0.5), [5, 15, 30])
+Check "LERP(10, 30, the literal [0, 0.25, 1]) answers [10, 15, 30]", NumbersAre(LERP(10, 30, [0, 0.25, 1]), [10, 15, 30])
+
+' ---- a map field holding a plain number stays a number ----
+
+PRINT "scalar: "; INT(m{"n"}); " "; CLAMP(m{"n"}, 0, 1); " "; SGN(m{"n"}); " "; LERP(m{"n"}, 4.5, 0.5)
+Check "INT(m{n}) with n = 2.5 answers 2", INT(m{"n"}) = 2
+Check "INT(m{n}) with n = 2.5 is a number, not an array", NOT ISARR(INT(m{"n"}))
+Check "CLAMP(m{n}, 0, 1) with n = 2.5 answers 1", CLAMP(m{"n"}, 0, 1) = 1
+Check "CLAMP(m{n}, 0, 1) is a number, not an array", NOT ISARR(CLAMP(m{"n"}, 0, 1))
+Check "SGN(m{n}) with n = 2.5 answers 1", SGN(m{"n"}) = 1
+Check "SIGN(m{n}) with n = 2.5 answers 1", SIGN(m{"n"}) = 1
+Check "SGN(m{n}) is a number, not an array", NOT ISARR(SGN(m{"n"}))
+Check "LERP(m{n}, 4.5, 0.5) with n = 2.5 answers 3.5", LERP(m{"n"}, 4.5, 0.5) = 3.5
+Check "LERP(m{n}, 4.5, 0.5) is a number, not an array", NOT ISARR(LERP(m{"n"}, 4.5, 0.5))
+
+' ---- ABS of the same field keeps answering the array ----
+
+PRINT "abs: "; ABS(m{"v"})
+Check "ABS(m{v}) answers [2, 0.25, 7.5]", NumbersAre(ABS(m{"v"}), [2, 0.25, 7.5])
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

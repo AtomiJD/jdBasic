@@ -1,0 +1,55 @@
+' The text of a TYPE instance: STR$ answers it as PRINT shows it, and a
+' member that points back to an instance already being written appears
+' as {...}, so a circular structure prints in bounded time and size.
+' A read of an empty member of the type's own kind makes no instance.
+
+TYPE Pt
+    x AS INTEGER
+    y AS INTEGER
+ENDTYPE
+
+TYPE Node
+    val AS INTEGER
+    left AS Node
+    right AS Node
+ENDTYPE
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(what AS STRING, got AS STRING, expected AS STRING)
+    IF got = expected THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what; ": got ["; got; "] expected ["; expected; "]"
+    ENDIF
+ENDSUB
+
+DIM p AS Pt
+p.x = 3
+p.y = 4
+Check("STR$ of an instance", STR$(p), "{" + CHR$(34) + "__TYPE__" + CHR$(34) + ": " + CHR$(34) + "PT" + CHR$(34) + ", " + CHR$(34) + "X" + CHR$(34) + ": 3, " + CHR$(34) + "Y" + CHR$(34) + ": 4}")
+
+DIM n AS Node
+n.val = 7
+n.left = n
+n.right = n
+DIM t AS STRING = STR$(n)
+Check("a circular instance gives a short text", STR$(LEN(t) < 200), "TRUE")
+Check("the circular members are cut off", STR$(INSTR(t, "{...}") >= 0), "TRUE")
+Check("the value before them is kept", STR$(INSTR(t, CHR$(34) + "VAL" + CHR$(34) + ": 7") >= 0), "TRUE")
+
+DIM a AS Node
+a.val = 1
+a.left.val = 2
+Check("a write through a member of the own kind lands", STR$(a.left.val), "2")
+DIM before AS STRING = STR$(a)
+DIM k AS INTEGER
+FOR k = 1 TO 3
+    DIM probe AS Node = a.left.left
+NEXT k
+Check("reads of an empty member change nothing", STR$(a), before)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

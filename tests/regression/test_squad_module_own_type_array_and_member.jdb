@@ -1,0 +1,328 @@
+' Inside a module, a TYPE declared there works as in a main program: an array
+' of it (DIM ps[2] AS Pt) in a SUB and at module level, a member of another
+' module TYPE declared AS it (b.p.x = 6, b.p.Twice() = 12), and a SUB
+' parameter declared AS it, on both backends. Ticket 1255.
+'
+' The module and each importing program are written to a temp directory and run
+' interpreted and compiled. In the source lines ~ stands for a double quote.
+' A program prints one value per line and ends with DONE; the test compares the
+' lines, joined by "|", with the expected text.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM nl$ AS STRING = CHR$(10)
+DIM src$ AS STRING = ""
+DIM work$ AS STRING = ""
+DIM compiler$ AS STRING = ""
+DIM made_files AS ARRAY = []
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB L(text$)
+    src$ = src$ + REPLACE$(text$, "~", CHR$(34)) + nl$
+ENDSUB
+
+SUB SaveSource(file_name$)
+    DIM full$ AS STRING = work$ + "/" + file_name$
+    TXTWRITER full$, src$
+    made_files = APPEND(made_files, full$)
+    src$ = ""
+ENDSUB
+
+FUNC Joined$(output$)
+    DIM rows AS ARRAY = SPLIT(output$, CHR$(10))
+    DIM k AS INTEGER = 0
+    DIM row$ AS STRING = ""
+    DIM result$ AS STRING = ""
+    DIM done AS BOOLEAN = FALSE
+    FOR k = 0 TO LEN(rows) - 1
+        row$ = TRIM$(REPLACE$("" + rows[k], CHR$(13), ""))
+        IF row$ = "DONE" THEN
+            done = TRUE
+        ELSEIF row$ <> "" THEN
+            IF result$ <> "" THEN result$ = result$ + "|"
+            result$ = result$ + row$
+        ENDIF
+    NEXT k
+    IF NOT done THEN result$ = result$ + " <no DONE: program did not finish>"
+    RETURN result$
+ENDFUNC
+
+SUB WriteModule()
+    src$ = ""
+    L("EXPORT MODULE SQMODOWN")
+    L("OPTION ~EXPLICIT~")
+    L("TYPE Pt")
+    L("    x AS INTEGER")
+    L("    y AS INTEGER")
+    L("    FUNC Twice() AS INTEGER")
+    L("        RETURN THIS.x * 2")
+    L("    ENDFUNC")
+    L("ENDTYPE")
+    L("TYPE Box")
+    L("    p AS Pt")
+    L("    tag AS INTEGER")
+    L("ENDTYPE")
+    L("EXPORT FUNC ArrRoundTrip(i AS INTEGER, v AS INTEGER) AS INTEGER")
+    L("    DIM ps[2] AS Pt")
+    L("    ps[i].x = v")
+    L("    RETURN ps[i].x")
+    L("ENDFUNC")
+    L("EXPORT FUNC ArrTwice(i AS INTEGER, v AS INTEGER) AS INTEGER")
+    L("    DIM ps[2] AS Pt")
+    L("    ps[i].x = v")
+    L("    RETURN ps[i].Twice()")
+    L("ENDFUNC")
+    L("EXPORT FUNC ArrNeighbour(i AS INTEGER, v AS INTEGER) AS INTEGER")
+    L("    DIM ps[2] AS Pt")
+    L("    ps[i].x = v")
+    L("    RETURN ps[1 - i].x")
+    L("ENDFUNC")
+    L("EXPORT FUNC ArrOfThree() AS INTEGER")
+    L("    DIM ps[3] AS Pt")
+    L("    DIM k AS INTEGER = 0")
+    L("    DIM total AS INTEGER = 0")
+    L("    FOR k = 0 TO 2")
+    L("        ps[k].x = k + 1")
+    L("        ps[k].y = 10")
+    L("    NEXT k")
+    L("    FOR k = 0 TO 2")
+    L("        total = total + ps[k].Twice() + ps[k].y")
+    L("    NEXT k")
+    L("    RETURN total")
+    L("ENDFUNC")
+    L("EXPORT SUB ArrPrint()")
+    L("    DIM ps[2] AS Pt")
+    L("    ps[1].x = 5")
+    L("    PRINT ps[1].x")
+    L("ENDSUB")
+    L("EXPORT FUNC BoxRoundTrip(v AS INTEGER) AS INTEGER")
+    L("    DIM b AS Box")
+    L("    b.p.x = v")
+    L("    RETURN b.p.x")
+    L("ENDFUNC")
+    L("EXPORT FUNC BoxTwice(v AS INTEGER) AS INTEGER")
+    L("    DIM b AS Box")
+    L("    b.p.x = v")
+    L("    RETURN b.p.Twice()")
+    L("ENDFUNC")
+    L("EXPORT FUNC BoxTwoBoxes() AS INTEGER")
+    L("    DIM a AS Box")
+    L("    DIM b AS Box")
+    L("    a.p.x = 3")
+    L("    b.p.x = 8")
+    L("    RETURN a.p.Twice() * 100 + b.p.Twice()")
+    L("ENDFUNC")
+    L("EXPORT FUNC BoxArrayMember() AS INTEGER")
+    L("    DIM bs[2] AS Box")
+    L("    bs[1].p.x = 6")
+    L("    RETURN bs[1].p.Twice()")
+    L("ENDFUNC")
+    L("EXPORT FUNC ParamTwice(v AS Pt) AS INTEGER")
+    L("    RETURN v.Twice()")
+    L("ENDFUNC")
+    L("EXPORT SUB ParamBump(v AS Pt)")
+    L("    v.x = v.x + 1")
+    L("ENDSUB")
+    L("EXPORT FUNC ParamFromLocal(n AS INTEGER) AS INTEGER")
+    L("    DIM q AS Pt")
+    L("    q.x = n")
+    L("    ParamBump(q)")
+    L("    RETURN ParamTwice(q)")
+    L("ENDFUNC")
+    L("EXPORT FUNC ParamFromCell(n AS INTEGER) AS INTEGER")
+    L("    DIM ps[2] AS Pt")
+    L("    ps[1].x = n")
+    L("    RETURN ParamTwice(ps[1])")
+    L("ENDFUNC")
+    L("EXPORT FUNC ParamFromMember(n AS INTEGER) AS INTEGER")
+    L("    DIM b AS Box")
+    L("    b.p.x = n")
+    L("    RETURN ParamTwice(b.p)")
+    L("ENDFUNC")
+    SaveSource("SQMODOWN.jdb")
+    src$ = ""
+    L("EXPORT MODULE SQMODOWNL")
+    L("OPTION ~EXPLICIT~")
+    L("TYPE Pt")
+    L("    x AS INTEGER")
+    L("    FUNC Twice() AS INTEGER")
+    L("        RETURN THIS.x * 2")
+    L("    ENDFUNC")
+    L("ENDTYPE")
+    L("DIM modPts[2] AS Pt")
+    L("EXPORT SUB SetMod(i AS INTEGER, v AS INTEGER)")
+    L("    modPts[i].x = v")
+    L("ENDSUB")
+    L("EXPORT FUNC GetMod(i AS INTEGER) AS INTEGER")
+    L("    RETURN modPts[i].x")
+    L("ENDFUNC")
+    L("EXPORT FUNC TwiceMod(i AS INTEGER) AS INTEGER")
+    L("    RETURN modPts[i].Twice()")
+    L("ENDFUNC")
+    SaveSource("SQMODOWNL.jdb")
+ENDSUB
+
+SUB RunCase(case_name$, title$, wanted$, mod$ = "SQMODOWN")
+    DIM body$ AS STRING = src$
+    src$ = ""
+    L("OPTION ~EXPLICIT~")
+    L("IMPORT " + mod$)
+    src$ = src$ + body$
+    L("PRINT ~DONE~")
+    SaveSource(case_name$ + ".jdb")
+    DIM source_path$ AS STRING = work$ + "/" + case_name$ + ".jdb"
+    DIM exe_path$ AS STRING = work$ + "/" + case_name$ + ".exe"
+    DIM child AS MAP
+
+    child = OS.EXEC(compiler$, [source_path$])
+    DIM got$ AS STRING = Joined$("" + child{"output"})
+    Check(got$ = wanted$, title$ + ", interpreted (want " + wanted$ + ", got " + got$ + ")")
+
+    child = OS.EXEC(compiler$, ["-c", source_path$])
+    IF FILE.EXISTS(exe_path$) THEN
+        made_files = APPEND(made_files, exe_path$)
+        child = OS.EXEC(exe_path$, [])
+        got$ = Joined$("" + child{"output"})
+        Check(got$ = wanted$, title$ + ", compiled (want " + wanted$ + ", got " + got$ + ")")
+    ELSE
+        Check(FALSE, title$ + ", compiled: -c accepts the program")
+        PRINT "  compiler said: "; child{"output"}
+    ENDIF
+ENDSUB
+
+SUB CaseArrayCell()
+    src$ = ""
+    L("PRINT SQMODOWN.ArrRoundTrip(1, 5)")
+    L("PRINT SQMODOWN.ArrRoundTrip(0, 5)")
+    L("PRINT SQMODOWN.ArrRoundTrip(1, 0)")
+    L("SQMODOWN.ArrPrint()")
+    RunCase("arr_cell", "a cell of DIM ps[2] AS Pt in a module reads back what was written, first and last element, zero", "5|5|0|5")
+ENDSUB
+
+SUB CaseArrayValueForms()
+    src$ = ""
+    L("DIM v AS INTEGER = 11")
+    L("DIM a AS ARRAY = [20, 21, 22]")
+    L("DIM m AS MAP = {~f~: 33}")
+    L("FUNC Forty() AS INTEGER")
+    L("    RETURN 44")
+    L("ENDFUNC")
+    L("FUNC Inside() AS INTEGER")
+    L("    RETURN SQMODOWN.ArrRoundTrip(1, 66)")
+    L("ENDFUNC")
+    L("PRINT SQMODOWN.ArrRoundTrip(1, 7)")
+    L("PRINT SQMODOWN.ArrRoundTrip(1, v)")
+    L("PRINT SQMODOWN.ArrRoundTrip(1, v * 2 + 1)")
+    L("PRINT SQMODOWN.ArrRoundTrip(1, Forty())")
+    L("PRINT SQMODOWN.ArrRoundTrip(1, a[2])")
+    L("PRINT SQMODOWN.ArrRoundTrip(1, m{~f~})")
+    L("PRINT Inside()")
+    RunCase("arr_forms", "a module Pt array cell takes a literal, variable, expression, call, array cell, map field and a write from inside a FUNC", "7|11|23|44|22|33|66")
+ENDSUB
+
+SUB CaseArrayMethodsAndNeighbours()
+    src$ = ""
+    L("PRINT SQMODOWN.ArrTwice(1, 5)")
+    L("PRINT SQMODOWN.ArrTwice(0, 21)")
+    L("PRINT SQMODOWN.ArrNeighbour(1, 5)")
+    L("PRINT SQMODOWN.ArrNeighbour(0, 5)")
+    L("PRINT SQMODOWN.ArrOfThree()")
+    RunCase("arr_methods", "a method answers on a cell of a module Pt array and the other cell stays 0; three cells each keep their own x and y", "10|42|0|0|42")
+ENDSUB
+
+SUB CaseModuleLevelArray()
+    src$ = ""
+    L("PRINT SQMODOWNL.GetMod(1)")
+    L("SQMODOWNL.SetMod(1, 5)")
+    L("PRINT SQMODOWNL.GetMod(1)")
+    L("PRINT SQMODOWNL.TwiceMod(1)")
+    L("SQMODOWNL.SetMod(0, 9)")
+    L("PRINT SQMODOWNL.GetMod(0)")
+    L("PRINT SQMODOWNL.GetMod(1)")
+    RunCase("arr_module_level", "DIM modPts[2] AS Pt at module level holds instances: default 0, write 5 reads 5, Twice gives 10, the other cell is separate", "0|5|10|9|5", "SQMODOWNL")
+ENDSUB
+
+SUB CaseMember()
+    src$ = ""
+    L("PRINT SQMODOWN.BoxRoundTrip(6)")
+    L("PRINT SQMODOWN.BoxTwice(6)")
+    L("PRINT SQMODOWN.BoxTwice(0)")
+    L("PRINT SQMODOWN.BoxTwoBoxes()")
+    L("PRINT SQMODOWN.BoxArrayMember()")
+    RunCase("member", "a member p AS Pt of a module TYPE Box holds an instance: b.p.x = 6 reads 6 and b.p.Twice() is 12; boxes are separate", "6|12|0|616|12")
+ENDSUB
+
+SUB CaseMemberValueForms()
+    src$ = ""
+    L("DIM v AS INTEGER = 4")
+    L("DIM a AS ARRAY = [20, 21, 22]")
+    L("DIM m AS MAP = {~f~: 33}")
+    L("FUNC Five() AS INTEGER")
+    L("    RETURN 5")
+    L("ENDFUNC")
+    L("FUNC Inside() AS INTEGER")
+    L("    RETURN SQMODOWN.BoxTwice(9)")
+    L("ENDFUNC")
+    L("PRINT SQMODOWN.BoxTwice(6)")
+    L("PRINT SQMODOWN.BoxTwice(v)")
+    L("PRINT SQMODOWN.BoxTwice(v + 1)")
+    L("PRINT SQMODOWN.BoxTwice(Five())")
+    L("PRINT SQMODOWN.BoxTwice(a[1])")
+    L("PRINT SQMODOWN.BoxTwice(m{~f~})")
+    L("PRINT Inside()")
+    RunCase("member_forms", "b.p.Twice() doubles a literal, variable, expression, call, array cell, map field and a value used inside a FUNC", "12|8|10|10|42|66|18")
+ENDSUB
+
+SUB CaseParameter()
+    src$ = ""
+    L("PRINT SQMODOWN.ParamFromLocal(4)")
+    L("PRINT SQMODOWN.ParamFromCell(7)")
+    L("PRINT SQMODOWN.ParamFromMember(6)")
+    L("PRINT SQMODOWN.ParamFromCell(0)")
+    RunCase("param", "a parameter v AS Pt of a module SUB or FUNC answers v.Twice() and v.x writes, whether it got a variable, an array cell or a member", "10|14|12|0")
+ENDSUB
+
+DIM candidates AS ARRAY = ["build/jdbasic", "../../build/jdbasic", "build\jdBasic.exe", "..\..\build\jdBasic.exe"]
+DIM c AS INTEGER = 0
+FOR c = 0 TO LEN(candidates) - 1
+    IF compiler$ = "" ANDALSO FILE.EXISTS("" + candidates[c]) THEN compiler$ = "" + candidates[c]
+NEXT c
+
+IF compiler$ = "" THEN
+    Check(FALSE, "the jdBasic binary is found under build/")
+ELSE
+    IF INSTR(compiler$, "/") >= 0 THEN SETENV "LD_LIBRARY_PATH", LEFT$(compiler$, LEN(compiler$) - LEN("/jdbasic"))
+    work$ = MKTEMP$("sqmown")
+    MKDIR work$
+    WriteModule()
+    CaseArrayCell()
+    CaseArrayValueForms()
+    CaseArrayMethodsAndNeighbours()
+    CaseModuleLevelArray()
+    CaseMember()
+    CaseMemberValueForms()
+    CaseParameter()
+    IF FILE.EXISTS(work$ + "/jdbasic_default.ttf") THEN made_files = APPEND(made_files, work$ + "/jdbasic_default.ttf")
+    DIM f AS INTEGER = 0
+    FOR f = 0 TO LEN(made_files) - 1
+        KILL "" + made_files[f]
+    NEXT f
+    TRY
+        RMDIR work$
+    CATCH
+        PRINT "note: temp directory left behind: "; work$
+    ENDTRY
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

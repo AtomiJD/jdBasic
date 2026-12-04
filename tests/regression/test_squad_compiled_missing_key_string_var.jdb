@@ -1,0 +1,118 @@
+' A missing map key read into a variable declared AS STRING holds NONE
+' (prints NONE, LEN 4, not equal to ""), the same compiled and interpreted.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+TYPE Holder
+    data AS MAP
+ENDTYPE
+
+DIM gm AS MAP = {"bo": "yes", "num": 42, "flt": 2.5, "empty": ""}
+
+FUNC InFunc() AS STRING
+    DIM lm AS MAP = {"a": 1}
+    DIM s AS STRING = lm{"k"}
+    RETURN s
+ENDFUNC
+
+FUNC InFuncAssign() AS STRING
+    DIM lm AS MAP = {"a": 1}
+    DIM s AS STRING
+    s = lm{"k"}
+    RETURN s
+ENDFUNC
+
+FUNC Param(pm AS MAP) AS STRING
+    DIM s AS STRING = pm{"k"}
+    RETURN s
+ENDFUNC
+
+FUNC GetMap() AS MAP
+    DIM r AS MAP = {"x": 1}
+    RETURN r
+ENDFUNC
+
+DIM s1 AS STRING = gm{"k"}
+Check(s1 = "NONE", "DIM s AS STRING = m{k} of an absent key prints NONE")
+Check(LEN(s1) = 4, "DIM s AS STRING = m{k} of an absent key has LEN 4")
+Check(s1 <> "", "DIM s AS STRING = m{k} of an absent key is not equal to the empty text")
+Check(("[" + s1 + "]") = "[NONE]", "absent key in a STRING variable concatenates as NONE")
+
+DIM s2 AS STRING
+s2 = gm{"k"}
+Check(TYPEOF(s2) = "NONE", "s = m{k} of an absent key prints NONE")
+Check(s2 <> "", "s = m{k} of an absent key is not equal to the empty text")
+
+DIM s2b AS STRING = "old"
+s2b = gm{"k"}
+Check(TYPEOF(s2b) = "NONE", "assigning an absent key over an existing text gives NONE")
+
+DIM key AS STRING = "missing"
+DIM s3 AS STRING = gm{key}
+Check(s3 = "NONE" AND LEN(s3) = 4, "absent key given by a variable gives NONE")
+
+DIM s3b AS STRING = gm{"mis" + "sing"}
+Check(s3b = "NONE" AND LEN(s3b) = 4, "absent key given by an expression gives NONE")
+
+DIM s4 AS STRING = GetMap(){"k"}
+Check(s4 = "NONE" AND LEN(s4) = 4, "absent key of a map answered by a function call gives NONE")
+
+DIM maps[2] AS MAP
+maps[0] = {"a": 1}
+maps[1] = {"b": 2}
+DIM s5 AS STRING = maps[1]{"k"}
+Check(s5 = "NONE" AND LEN(s5) = 4, "absent key of a map in an array cell gives NONE")
+
+DIM h AS Holder
+h.data = {"a": 1}
+DIM s6 AS STRING = h.data{"k"}
+Check(s6 = "NONE" AND LEN(s6) = 4, "absent key of a map field gives NONE")
+DIM s6b AS STRING
+s6b = h.data{"k"}
+Check(TYPEOF(s6b) = "NONE", "assigning an absent key of a map field gives NONE")
+
+Check(InFunc() = "NONE", "in a FUNC, DIM s AS STRING = m{k} of an absent key gives NONE")
+Check(LEN(InFunc()) = 4, "in a FUNC the absent key text has LEN 4")
+Check(TYPEOF(InFuncAssign()) = "NONE", "in a FUNC, s = m{k} of an absent key gives NONE")
+Check(Param(gm) = "NONE", "map handed to a FUNC as a parameter gives NONE for an absent key")
+
+DIM empty AS MAP = {}
+DIM s7 AS STRING = empty{"k"}
+Check(s7 = "NONE" AND LEN(s7) = 4, "absent key of an empty map gives NONE")
+
+DIM s8 AS STRING = gm{"K"}
+Check(s8 = "NONE", "key lookup is case-sensitive: gm{K} is absent")
+
+REM Present keys are unchanged
+DIM p1 AS STRING = gm{"bo"}
+Check(p1 = "yes" AND LEN(p1) = 3, "a present text key reads as its text")
+DIM p2 AS STRING = gm{"num"}
+Check(p2 = "42", "a present integer value reads as its text 42")
+DIM p3 AS STRING = gm{"flt"}
+Check(p3 = "2.5", "a present float value reads as its text 2.5")
+DIM p4 AS STRING = gm{"empty"}
+Check(p4 = "" AND LEN(p4) = 0, "a present key holding the empty text stays empty")
+DIM p5 AS STRING
+p5 = gm{"num"}
+Check(("" + p5) = "42", "assigning a present integer value reads as its text 42")
+DIM p6 AS STRING
+p6 = gm{"empty"}
+Check(LEN(p6) = 0, "assigning a present empty text stays empty")
+
+Check(TYPEOF(gm{"k"}) = "NONE", "TYPEOF of an absent key is NONE")
+Check(LEN(gm{"k"}) = 4 OR TYPEOF(gm{"k"}) = "NONE", "direct read of an absent key is NONE")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

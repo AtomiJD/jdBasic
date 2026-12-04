@@ -1,0 +1,211 @@
+' SWITCH s: CASE lo TO hi with strings matches lo <= s <= hi, both ends inclusive.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC Initial(s AS STRING) AS STRING
+    SWITCH s
+        CASE "A" TO "L"
+            RETURN "first"
+        CASE "M" TO "Z"
+            RETURN "second"
+        DEFAULT
+            RETURN "other"
+    ENDSWITCH
+    RETURN "none"
+ENDFUNC
+
+FUNC Mixed(s AS STRING, lo AS STRING, hi AS STRING) AS STRING
+    SWITCH s
+        CASE "0", lo TO hi, "X"
+            RETURN "yes"
+        DEFAULT
+            RETURN "no"
+    ENDSWITCH
+    RETURN "none"
+ENDFUNC
+
+FUNC VarBounds(s AS STRING, lo AS STRING, hi AS STRING) AS STRING
+    SWITCH s
+        CASE lo TO hi
+            RETURN "in"
+        DEFAULT
+            RETURN "out"
+    ENDSWITCH
+    RETURN "none"
+ENDFUNC
+
+FUNC LitLoVarHi(s AS STRING, hi AS STRING) AS STRING
+    SWITCH s
+        CASE "C" TO hi
+            RETURN "in"
+        DEFAULT
+            RETURN "out"
+    ENDSWITCH
+    RETURN "none"
+ENDFUNC
+
+FUNC NoDefault(s AS STRING) AS INTEGER
+    DIM r AS INTEGER = 0
+    SWITCH s
+        CASE "B" TO "D"
+            r = 1
+    ENDSWITCH
+    RETURN r
+ENDFUNC
+
+FUNC Name() AS STRING
+    RETURN "Q"
+ENDFUNC
+
+FUNC NumRange(n AS INTEGER) AS STRING
+    SWITCH n
+        CASE 1, 5 TO 9, 12
+            RETURN "hit"
+        DEFAULT
+            RETURN "miss"
+    ENDSWITCH
+    RETURN "none"
+ENDFUNC
+
+FUNC ColorKind(s AS STRING) AS STRING
+    SWITCH s
+        CASE "red", "orange"
+            RETURN "warm"
+        CASE "blue"
+            RETURN "cool"
+        DEFAULT
+            RETURN "other"
+    ENDSWITCH
+    RETURN "none"
+ENDFUNC
+
+Check(Initial("B") = "first", "B is in A TO L")
+Check(Initial("F") = "first", "F is in A TO L")
+Check(Initial("A") = "first", "the lower end A is included in A TO L")
+Check(Initial("L") = "first", "the upper end L is included in A TO L")
+Check(Initial("M") = "second", "the lower end M is included in M TO Z")
+Check(Initial("Z") = "second", "the upper end Z is included in M TO Z")
+Check(Initial("R") = "second", "R is in M TO Z")
+Check(Initial("S") = "second", "S is in M TO Z")
+Check(Initial("1") = "other", "1 is before A, so DEFAULT")
+
+DIM lit AS STRING = "N"
+DIM expr AS STRING = "Q" + ""
+DIM names[3] AS STRING
+names[0] = "C"
+names[1] = "P"
+names[2] = "9"
+DIM cfg AS MAP
+cfg{"city"} = "Paris"
+cfg{"zone"} = "Berlin"
+DIM res AS STRING
+
+Check(Initial(lit) = "second", "variable N is in M TO Z")
+Check(Initial(expr) = "second", "expression Q is in M TO Z")
+Check(Initial(Name()) = "second", "function answer Q is in M TO Z")
+Check(Initial(names[0]) = "first", "array cell C is in A TO L")
+Check(Initial(names[1]) = "second", "array cell P is in M TO Z")
+Check(Initial(names[2]) = "other", "array cell 9 takes DEFAULT")
+Check(Initial(cfg{"city"}) = "second", "map field Paris is in M TO Z")
+Check(Initial(cfg{"zone"}) = "first", "map field Berlin is in A TO L")
+
+SWITCH lit
+    CASE "A" TO "L"
+        res = "first"
+    CASE "M" TO "Z"
+        res = "second"
+    DEFAULT
+        res = "other"
+ENDSWITCH
+Check(res = "second", "top-level switch on a variable matches M TO Z")
+
+res = ""
+SWITCH names[0]
+    CASE "A" TO "L"
+        res = "first"
+    DEFAULT
+        res = "other"
+ENDSWITCH
+Check(res = "first", "top-level switch on an array cell matches A TO L")
+
+res = ""
+SWITCH cfg{"city"}
+    CASE "A" TO "L"
+        res = "first"
+    CASE "M" TO "Z"
+        res = "second"
+    DEFAULT
+        res = "other"
+ENDSWITCH
+Check(res = "second", "switch on a map field matches M TO Z")
+
+res = ""
+SWITCH cfg{"zone"}
+    CASE "A" TO "L"
+        res = "first"
+    DEFAULT
+        res = "other"
+ENDSWITCH
+Check(res = "first", "switch on a map field matches A TO L")
+
+res = ""
+SWITCH cfg{"city"}
+    CASE "A" TO "L"
+        res = "first"
+    DEFAULT
+        res = "other"
+ENDSWITCH
+Check(res = "other", "switch on a map field outside the range takes DEFAULT")
+
+Check(Mixed("0", "E", "G") = "yes", "mixed: singleton 0 matches")
+Check(Mixed("X", "E", "G") = "yes", "mixed: singleton X matches")
+Check(Mixed("F", "E", "G") = "yes", "mixed: F in range E TO G matches")
+Check(Mixed("E", "E", "G") = "yes", "mixed: lower end E matches")
+Check(Mixed("G", "E", "G") = "yes", "mixed: upper end G matches")
+Check(Mixed("H", "E", "G") = "no", "mixed: H beyond the range and singletons does not match")
+Check(Mixed("D", "E", "G") = "no", "mixed: D below the range does not match")
+
+Check(VarBounds("M", "K", "P") = "in", "variable bounds: M in K TO P")
+Check(VarBounds("K", "K", "P") = "in", "variable bounds: K lower end included")
+Check(VarBounds("P", "K", "P") = "in", "variable bounds: P upper end included")
+Check(VarBounds("Q", "K", "P") = "out", "variable bounds: Q after P")
+Check(VarBounds("J", "K", "P") = "out", "variable bounds: J before K")
+Check(VarBounds("M", "P", "K") = "out", "lo greater than hi never matches (M)")
+Check(VarBounds("P", "P", "K") = "out", "lo greater than hi never matches (lo itself)")
+Check(VarBounds("K", "P", "K") = "out", "lo greater than hi never matches (hi itself)")
+Check(VarBounds("Z", "Z", "Z") = "in", "a range with lo equal hi matches that value")
+Check(VarBounds("Y", "Z", "Z") = "out", "a range with lo equal hi matches only that value")
+Check(LitLoVarHi("C", "F") = "in", "literal lo and variable hi: lo included")
+Check(LitLoVarHi("F", "F") = "in", "literal lo and variable hi: hi included")
+Check(LitLoVarHi("G", "F") = "out", "literal lo and variable hi: beyond hi")
+Check(LitLoVarHi("B", "F") = "out", "literal lo and variable hi: before lo")
+
+Check(NoDefault("B") = 1, "no DEFAULT: matching range runs its body")
+Check(NoDefault("D") = 1, "no DEFAULT: upper end runs its body")
+Check(NoDefault("E") = 0, "no DEFAULT: no match runs nothing")
+Check(NoDefault("A") = 0, "no DEFAULT: below the range runs nothing")
+
+Check(ColorKind("red") = "warm", "singleton string CASE matches by equality")
+Check(ColorKind("orange") = "warm", "second singleton string matches")
+Check(ColorKind("blue") = "cool", "another singleton string matches")
+Check(ColorKind("green") = "other", "an unmatched string takes DEFAULT")
+Check(NumRange(1) = "hit", "number singleton in a mixed CASE")
+Check(NumRange(5) = "hit", "number range lower end")
+Check(NumRange(9) = "hit", "number range upper end")
+Check(NumRange(7) = "hit", "number inside range")
+Check(NumRange(12) = "hit", "number singleton after range")
+Check(NumRange(10) = "miss", "number outside range takes DEFAULT")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

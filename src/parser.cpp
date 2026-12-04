@@ -1940,31 +1940,43 @@ StmtPtr Parser::parse_ident_stmt() {
                 s->expr = std::move(val);
                 return s;
             }
-            // Module-qualified indexed assignment: MOD.ARR[i1, i2, ...] = val
+            // Module-qualified indexed assignment: MOD.ARR[i, j][k]{key} = val
             // Disambiguates against the no-parens dotted call `MOD.FN [arr]`
             // by peeking past the matching `]` for an `=`. Emits the same
             // shape as the local `name[i, j] = val` path so module-rename
             // and codegen_index_assign treat it identically.
-            if (pure_dots && check(TokenType::LBRACKET)) {
+            bool mod_target = imported_modules.count(dotted.substr(0, dotted.find('.'))) > 0;
+            if (pure_dots && (check(TokenType::LBRACKET) || (mod_target && check(TokenType::LBRACE)))) {
+                // Scan past the [..] / {..} groups; only a module target takes more than one.
                 size_t la = pos;
                 int depth = 0;
                 for (;;) {
                     TokenType lt = at(la).type;
-                    if (lt == TokenType::LBRACKET) depth++;
-                    else if (lt == TokenType::RBRACKET) {
+                    if (lt == TokenType::LBRACKET || lt == TokenType::LBRACE) depth++;
+                    else if (lt == TokenType::RBRACKET || lt == TokenType::RBRACE) {
                         depth--;
-                        if (depth == 0) { la++; break; }
+                        if (depth == 0) {
+                            la++;
+                            TokenType nx = at(la).type;
+                            if (mod_target && (nx == TokenType::LBRACKET || nx == TokenType::LBRACE)) continue;
+                            break;
+                        }
                     } else if (lt == TokenType::NEWLINE ||
                                lt == TokenType::EOF_TOKEN) break;
                     la++;
                 }
-                if (at(la).type == TokenType::ASSIGN) {
-                    advance(); // [
+                if (depth == 0 && at(la).type == TokenType::ASSIGN) {
                     std::vector<ExprPtr> simple_chain;
-                    simple_chain.push_back(parse_expr());
-                    while (match(TokenType::COMMA))
+                    do {
+                        bool is_brace = check(TokenType::LBRACE);
+                        advance(); // [ or {
                         simple_chain.push_back(parse_expr());
-                    expect(TokenType::RBRACKET, "']'");
+                        if (!is_brace)
+                            while (match(TokenType::COMMA))
+                                simple_chain.push_back(parse_expr());
+                        expect(is_brace ? TokenType::RBRACE : TokenType::RBRACKET,
+                               is_brace ? "'}'" : "']'");
+                    } while (mod_target && (check(TokenType::LBRACKET) || check(TokenType::LBRACE)));
                     advance(); // =
                     ExprPtr val = parse_expr();
                     expect_newline();
@@ -3100,6 +3112,12 @@ void Parser::module_rename_expr(Expr& expr,
             break;
         }
         case ExprKind::CALL: {
+            // DIM a[n] AS Type carries the type name as a string argument.
+            if (expr.func_name == "__MAKE_UDT_ARRAY__" && expr.args.size() >= 2 &&
+                expr.args[1] && expr.args[1]->kind == ExprKind::LITERAL_STRING) {
+                auto tit = func_map.find(expr.args[1]->str_val);
+                if (tit != func_map.end()) expr.args[1]->str_val = tit->second;
+            }
             // Rename function calls to module-defined functions
             auto it = func_map.find(expr.func_name);
             if (it != func_map.end()) {
@@ -3166,6 +3184,14 @@ void Parser::module_rename_stmt(Stmt& stmt,
     if (stmt.kind == StmtKind::FUNCTION || stmt.kind == StmtKind::SUB) {
         auto it = func_map.find(stmt.func_name);
         if (it != func_map.end()) stmt.func_name = it->second;
+        for (auto& p : stmt.ext().params) {
+            auto tit = func_map.find(p.type_name);
+            if (!p.type_name.empty() && tit != func_map.end()) p.type_name = tit->second;
+        }
+        if (!stmt.ext().return_udt.empty()) {
+            auto rit = func_map.find(stmt.ext().return_udt);
+            if (rit != func_map.end()) stmt.ext().return_udt = rit->second;
+        }
         // Shadow guard: a SUB/FUNC parameter that has the SAME name as a
         // module-level variable would be silently rewritten to the global's
         // namespaced name by the rename pass below, and the function body's
@@ -3190,6 +3216,10 @@ void Parser::module_rename_stmt(Stmt& stmt,
         auto it = func_map.find(stmt.func_name);
         if (it != func_map.end()) {
             stmt.func_name = it->second;
+        }
+        for (auto& mem : stmt.ext().type_members) {
+            auto tit = func_map.find(mem.type_name);
+            if (!mem.type_name.empty() && tit != func_map.end()) mem.type_name = tit->second;
         }
         // Methods: their func_name is already "OldType.Method", rename via func_map
         for (auto& member : stmt.body) {

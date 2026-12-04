@@ -863,24 +863,46 @@ void VM::register_array_builtins() {
 
     // ── PLACE ────────────────────────────────────────────────
     register_native("PLACE", 3, 3, [](const std::vector<Value>& args) -> Value {
-        // Deep copy destination
-        int dr, dc; get_2d(args[0], dr, dc);
-        Value r = make_matrix(dr, dc);
-        for (int i = 0; i < dr; i++)
-            for (int j = 0; j < dc; j++)
-                r.as_array()->elements[i].as_array()->elements[j] =
-                    args[0].as_array()->elements[i].as_array()->elements[j];
-        // Place source at coordinates
-        int sr, sc; get_2d(args[1], sr, sc);
-        auto* coords = args[2].as_array();
-        int oy = (int)coords->elements[0].to_int();
-        int ox = (int)coords->elements[1].to_int();
-        for (int i = 0; i < sr; i++)
-            for (int j = 0; j < sc; j++) {
-                int ti = oy + i, tj = ox + j;
-                if (ti >= 0 && ti < dr && tj >= 0 && tj < dc)
-                    r.as_array()->elements[ti].as_array()->elements[tj] = args[1].as_array()->elements[i].as_array()->elements[j];
+        // One coordinate per axis of the destination, outermost first;
+        // source cells that fall outside the destination are dropped.
+        if (args[0].type != ValueType::ARRAY)
+            throw jdError(ErrCode::TYPE_MISMATCH, "PLACE: the destination must be an array");
+        if (args[1].type != ValueType::ARRAY)
+            throw jdError(ErrCode::TYPE_MISMATCH, "PLACE: the source must be an array");
+        if (args[2].type != ValueType::ARRAY)
+            throw jdError(ErrCode::TYPE_MISMATCH, "PLACE: the coordinates must be an array");
+        size_t rank = (size_t)jdb_shape::depth<VmShape>(args[0]);
+        auto& cv = args[2].as_array()->elements;
+        if (cv.size() < rank)
+            throw jdError(ErrCode::TYPE_MISMATCH, "PLACE: " + std::to_string(cv.size()) +
+                " coordinates for an array of rank " + std::to_string(rank));
+        std::vector<int64_t> at;
+        for (size_t k = 0; k < rank; k++) {
+            if (!is_numeric(cv[k].type))
+                throw jdError(ErrCode::TYPE_MISMATCH, "PLACE: a coordinate must be a number");
+            at.push_back(cv[k].to_int());
+        }
+        std::function<Value(const Value&)> copy = [&](const Value& v) -> Value {
+            if (v.type != ValueType::ARRAY) return v;
+            Value c = Value::make_array();
+            auto& src = v.as_array()->elements;
+            c.as_array()->elements.reserve(src.size());
+            for (auto& e : src) c.as_array()->elements.push_back(copy(e));
+            return c;
+        };
+        Value r = copy(args[0]);
+        std::function<void(Value&, const Value&, size_t)> put = [&](Value& d, const Value& s, size_t axis) {
+            auto& de = d.as_array()->elements;
+            auto& se = s.as_array()->elements;
+            for (size_t j = 0; j < se.size(); j++) {
+                int64_t t = at[axis] + (int64_t)j;
+                if (t < 0 || t >= (int64_t)de.size()) continue;
+                if (axis + 1 == rank) de[(size_t)t] = se[j];
+                else if (de[(size_t)t].type == ValueType::ARRAY && se[j].type == ValueType::ARRAY)
+                    put(de[(size_t)t], se[j], axis + 1);
             }
+        };
+        put(r, args[1], 0);
         return r;
     });
 
@@ -1242,7 +1264,8 @@ void VM::register_array_builtins() {
         double start = args[0].to_double(), end = args[1].to_double();
         int n = (int)args[2].to_int();
         Value r = Value::make_array();
-        if (n <= 1) { r.as_array()->elements.push_back(Value::make_f64(start)); return r; }
+        if (n == 0) return r;
+        if (n < 0 || n == 1) { r.as_array()->elements.push_back(Value::make_f64(start)); return r; }
         for (int i = 0; i < n; i++)
             r.as_array()->elements.push_back(Value::make_f64(start + (end - start) * i / (n - 1)));
         return r;

@@ -1566,9 +1566,10 @@ void VM::run() {
                             outv->elements.push_back(neg_rec(e));
                         return r;
                     }
+                    // A cell answers 0 - cell, so a zero cell stays 0.
                     if (is_integer_type(v.type))
                         return Value::make_i64(-v.to_int());
-                    return Value::make_f64(-v.to_double());
+                    return Value::make_f64(0.0 - v.to_double());
                 };
                 push(neg_rec(a));
             } else if (a.type == ValueType::STRING) {
@@ -2722,6 +2723,10 @@ void VM::run() {
                 target &= static_cast<uint8_t>(~CAST_SCALAR_ONLY);
                 if (!is_numeric(v.type)) { push(v); break; }
             }
+            if (target & CAST_DATE_ONLY) {
+                target &= static_cast<uint8_t>(~CAST_DATE_ONLY);
+                if (!(v.type == ValueType::FLOAT64 && v.subtype == ValueSubtype::DATE)) { push(v); break; }
+            }
             push(cast_value(v, static_cast<ValueType>(target)));
             break;
         }
@@ -3266,7 +3271,14 @@ Value VM::scalar_binop(const Value& a, const Value& b, OpCode op) {
             return Value::make_string(s);
         }
     }
-    return arithmetic(a, b, op);
+    Value r = arithmetic(a, b, op);
+    // A cell product of two whole factors is a whole number: a zero is 0, not -0.
+    if (op == OpCode::MUL && r.type == ValueType::FLOAT64 && r.f64 == 0.0 &&
+        is_numeric(a.type) && is_numeric(b.type)) {
+        double da = a.to_double(), db = b.to_double();
+        if (da == std::trunc(da) && db == std::trunc(db)) r.f64 = 0.0;
+    }
+    return r;
 }
 
 Value VM::array_arithmetic(const Value& a, const Value& b, OpCode op) {

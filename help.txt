@@ -546,7 +546,7 @@ Description: Hyperbolic cosine. Vectorizes element-wise over arrays.
 
 [COUNT]
 Syntax: COUNT(array, [value]) -> number
-Description: Counts occurrences of value in array. Without the second argument, returns the total length.
+Description: Counts occurrences of value in array. A text value counts the cells whose text is equal to it (exact, case-sensitive). Without the second argument, returns the total length.
 
 [CROSS]
 Syntax: CROSS(a, b) -> vector
@@ -1632,7 +1632,7 @@ Description: The names a snippet reads, writes and defines, taken from its parse
 
 [LINSPACE]
 Syntax: LINSPACE(start, stop, n) -> vector
-Description: Returns n evenly spaced samples over [start, stop] inclusive.
+Description: Returns n evenly spaced samples over [start, stop] inclusive. n = 0 gives an empty vector, n = 1 gives [start].
 
 [MEAN]
 Syntax: MEAN(array) or MEAN(matrix, dimension) -> number or array
@@ -3021,7 +3021,7 @@ Description: A constant holding the value of Pi, approx. 3.141592653589793. MATH
 
 [PLACE]
 Syntax: PLACE(destination_array, source_array, coordinates)
-Description: Places a source array into a destination array at a given location.
+Description: Places a source array into a destination array of any rank at a given location: one 0-based coordinate per axis, outermost first. Answers a new array; cells outside the destination are dropped.
 
 [PLOTRAW]
 Syntax: PLOTRAW x, y, matrix, [scaleX, scaleY]

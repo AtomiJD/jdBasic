@@ -1,0 +1,266 @@
+' AWAIT of an ASYNC FUNC answers the value the FUNC returned, with the kind
+' the FUNC declares: an AS INTEGER FUNC a whole number, an AS BOOLEAN FUNC a
+' truth value. How the task is held and where the answer goes do not change
+' it. AS DOUBLE, AS STRING and an undeclared answer keep working.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+ASYNC FUNC Twice(n AS INTEGER) AS INTEGER
+    RETURN n * 2
+ENDFUNC
+
+ASYNC FUNC IsBig(n AS INTEGER) AS BOOLEAN
+    RETURN n > 10
+ENDFUNC
+
+ASYNC FUNC Half(n AS DOUBLE) AS DOUBLE
+    RETURN n / 2
+ENDFUNC
+
+ASYNC FUNC Greet$(who$) AS STRING
+    RETURN "hi " + who$
+ENDFUNC
+
+ASYNC FUNC Plain(n)
+    RETURN n
+ENDFUNC
+
+FUNC Seven() AS INTEGER
+    RETURN 7
+ENDFUNC
+
+FUNC TwiceAwaitedInside(n AS INTEGER) AS INTEGER
+    DIM t AS VARIANT = Twice(n)
+    DIM r AS INTEGER = AWAIT t
+    RETURN r
+ENDFUNC
+
+FUNC TwicePlusOneInside(n AS INTEGER) AS INTEGER
+    DIM t AS VARIANT = Twice(n)
+    RETURN (AWAIT t) + 1
+ENDFUNC
+
+FUNC IsBigInside$(n AS INTEGER) AS STRING
+    DIM t AS VARIANT = IsBig(n)
+    DIM b AS BOOLEAN = AWAIT t
+    RETURN STR$(b)
+ENDFUNC
+
+DIM trueText$ = STR$(TRUE)
+DIM falseText$ = STR$(FALSE)
+DIM boolKind$ = TYPEOF(TRUE)
+
+DIM base AS INTEGER = 21
+DIM cfg AS MAP
+cfg{"n"} = 9
+cfg{"neg"} = -5
+DIM nums AS ARRAY = [3, 0, -8, 11]
+
+' ---- 1. AS INTEGER: the answer is that whole number ----
+
+DIM t1 AS VARIANT = Twice(21)
+DIM r1 AS INTEGER = AWAIT t1
+Check "Twice(21) awaited into an AS INTEGER slot is 42", r1 = 42
+
+DIM t2 AS VARIANT = Twice(-21)
+DIM r2 AS INTEGER = AWAIT t2
+Check "Twice(-21) awaited into an AS INTEGER slot is -42", r2 = -42
+
+DIM t3 AS VARIANT = Twice(0)
+DIM r3 AS INTEGER = AWAIT t3
+Check "Twice(0) awaited into an AS INTEGER slot is 0", r3 = 0
+
+DIM t4 AS VARIANT = Twice(1)
+DIM r4 AS INTEGER = AWAIT t4
+Check "Twice(1) awaited into an AS INTEGER slot is 2", r4 = 2
+
+' the argument in different forms
+DIM t5 AS VARIANT = Twice(base)
+DIM r5 AS INTEGER = AWAIT t5
+Check "Twice(base) with base = 21 (a variable) answers 42", r5 = 42
+
+DIM t6 AS VARIANT = Twice(base - 30)
+DIM r6 AS INTEGER = AWAIT t6
+Check "Twice(base - 30) (an expression) answers -18", r6 = -18
+
+DIM t7 AS VARIANT = Twice(Seven())
+DIM r7 AS INTEGER = AWAIT t7
+Check "Twice(Seven()) (a function's answer) answers 14", r7 = 14
+
+DIM t8 AS VARIANT = Twice(nums[0])
+DIM r8 AS INTEGER = AWAIT t8
+Check "Twice(nums[0]) (an array cell) answers 6", r8 = 6
+
+DIM t9 AS VARIANT = Twice(nums[LEN(nums) - 1])
+DIM r9 AS INTEGER = AWAIT t9
+Check "Twice of the last cell (11) answers 22", r9 = 22
+
+DIM t10 AS VARIANT = Twice(cfg{"n"})
+DIM r10 AS INTEGER = AWAIT t10
+Check "Twice(cfg{n}) (a map field) answers 18", r10 = 18
+
+DIM t11 AS VARIANT = Twice(cfg{"neg"})
+DIM r11 AS INTEGER = AWAIT t11
+Check "Twice(cfg{neg}) (a negative map field) answers -10", r11 = -10
+
+' ---- 2. how the task is held does not change the answer ----
+
+DIM r12 AS INTEGER = AWAIT Twice(4)
+Check "AWAIT Twice(4) written inline answers 8", r12 = 8
+
+DIM r13 AS INTEGER = AWAIT Twice(-3)
+Check "AWAIT Twice(-3) written inline answers -6", r13 = -6
+
+DIM r14 AS INTEGER = AWAIT Twice(0)
+Check "AWAIT Twice(0) written inline answers 0", r14 = 0
+
+DIM tasks AS ARRAY = [Twice(5), Twice(-7), Twice(0)]
+DIM r15 AS INTEGER = AWAIT tasks[0]
+Check "AWAIT tasks[0], a task id in an array cell, answers 10", r15 = 10
+DIM idx AS INTEGER = 1
+DIM r16 AS INTEGER = AWAIT tasks[idx]
+Check "AWAIT tasks[idx] with idx = 1 answers -14", r16 = -14
+DIM r17 AS INTEGER = AWAIT tasks[LEN(tasks) - 1]
+Check "AWAIT of the last task cell answers 0", r17 = 0
+
+Check "a task started and awaited inside a FUNC answers 42 for 21", TwiceAwaitedInside(21) = 42
+Check "a task started and awaited inside a FUNC answers -42 for -21", TwiceAwaitedInside(-21) = -42
+Check "a task started and awaited inside a FUNC answers 0 for 0", TwiceAwaitedInside(0) = 0
+Check "(AWAIT t) + 1 inside a FUNC is 17 for 8", TwicePlusOneInside(8) = 17
+
+' ---- 3. where the answer goes does not change it ----
+
+DIM t18 AS VARIANT = Twice(8)
+Check "(AWAIT t) + 1 is 17 for Twice(8)", (AWAIT t18) + 1 = 17
+
+DIM t19 AS VARIANT = Twice(-8)
+Check "(AWAIT t) * 3 is -48 for Twice(-8)", (AWAIT t19) * 3 = -48
+
+DIM t20 AS VARIANT = Twice(0)
+Check "(AWAIT t) + 5 is 5 for Twice(0)", (AWAIT t20) + 5 = 5
+
+DIM t21 AS VARIANT = Twice(21)
+Check "STR$(AWAIT t) for Twice(21) is 42", STR$(AWAIT t21) = "42"
+
+DIM t22 AS VARIANT = Twice(-21)
+Check "STR$(AWAIT t) for Twice(-21) is -42", STR$(AWAIT t22) = "-42"
+
+Check "(AWAIT Twice(10)) - (AWAIT Twice(3)) is 14", (AWAIT Twice(10)) - (AWAIT Twice(3)) = 14
+
+DIM t23 AS VARIANT = Twice(21)
+PRINT "print: "; AWAIT t23
+
+' ---- 4. a value beyond 2^53 stays exact (never through an AS INTEGER slot) ----
+
+DIM t24 AS VARIANT = Twice(4611686018427387903)
+Check "STR$(AWAIT Twice(4611686018427387903)) is 9223372036854775806", STR$(AWAIT t24) = "9223372036854775806"
+
+DIM t25 AS VARIANT = Twice(4611686018427387903)
+Check "(AWAIT Twice(4611686018427387903)) - 9223372036854775800 is 6", (AWAIT t25) - 9223372036854775800 = 6
+
+DIM t26 AS VARIANT = Twice(-4611686018427387903)
+Check "STR$(AWAIT Twice(-4611686018427387903)) is -9223372036854775806", STR$(AWAIT t26) = "-9223372036854775806"
+
+DIM t27 AS VARIANT = Twice(4503599627370497)
+Check "(AWAIT Twice(2^52 + 1)) + 1 is 9007199254740995", STR$((AWAIT t27) + 1) = "9007199254740995"
+
+DIM t28 AS VARIANT = Twice(4611686018427387903)
+PRINT "64 bits: "; AWAIT t28
+
+' ---- 5. AS BOOLEAN: the answer is a truth value ----
+
+DIM b1t AS VARIANT = IsBig(42)
+Check "STR$(AWAIT IsBig(42)) reads as TRUE", STR$(AWAIT b1t) = trueText$
+
+DIM b2t AS VARIANT = IsBig(3)
+Check "STR$(AWAIT IsBig(3)) reads as FALSE", STR$(AWAIT b2t) = falseText$
+
+DIM b3t AS VARIANT = IsBig(42)
+Check "AWAIT IsBig(42) is a truth value (TYPEOF as TRUE's)", TYPEOF(AWAIT b3t) = boolKind$
+
+DIM b4t AS VARIANT = IsBig(3)
+Check "AWAIT IsBig(3) is a truth value (TYPEOF as FALSE's)", TYPEOF(AWAIT b4t) = boolKind$
+
+DIM b5t AS VARIANT = IsBig(base)
+DIM b5 AS BOOLEAN = AWAIT b5t
+Check "DIM b AS BOOLEAN = AWAIT IsBig(base) holds TRUE", b5 = TRUE
+Check "that BOOLEAN slot reads as TRUE", STR$(b5) = trueText$
+
+DIM b6t AS VARIANT = IsBig(cfg{"neg"})
+DIM b6 AS BOOLEAN = AWAIT b6t
+Check "DIM b AS BOOLEAN = AWAIT IsBig(cfg{neg}) holds FALSE", b6 = FALSE
+Check "that BOOLEAN slot reads as FALSE", STR$(b6) = falseText$
+
+DIM b7 AS BOOLEAN = AWAIT IsBig(nums[LEN(nums) - 1])
+Check "DIM b AS BOOLEAN = AWAIT IsBig(last cell 11) inline holds TRUE", b7 = TRUE
+
+DIM boolTasks AS ARRAY = [IsBig(100), IsBig(0)]
+Check "STR$(AWAIT boolTasks[0]) reads as TRUE", STR$(AWAIT boolTasks[0]) = trueText$
+Check "STR$(AWAIT boolTasks[1]) reads as FALSE", STR$(AWAIT boolTasks[1]) = falseText$
+
+Check "a boolean task awaited inside a FUNC reads as TRUE for 50", IsBigInside$(50) = trueText$
+Check "a boolean task awaited inside a FUNC reads as FALSE for 1", IsBigInside$(1) = falseText$
+
+DIM b8t AS VARIANT = IsBig(42)
+DIM ifHit$ = "small"
+IF AWAIT b8t THEN
+    ifHit$ = "big"
+ENDIF
+Check "IF AWAIT IsBig(42) THEN takes the true branch", ifHit$ = "big"
+
+DIM b9t AS VARIANT = IsBig(2)
+DIM ifMiss$ = "small"
+IF AWAIT b9t THEN
+    ifMiss$ = "big"
+ENDIF
+Check "IF AWAIT IsBig(2) THEN skips the true branch", ifMiss$ = "small"
+
+DIM b10t AS VARIANT = IsBig(42)
+PRINT "true: "; AWAIT b10t
+DIM b11t AS VARIANT = IsBig(1)
+PRINT "false: "; AWAIT b11t
+
+' ---- 6. what already works keeps working ----
+
+DIM h1t AS VARIANT = Half(5)
+DIM h1 AS DOUBLE = AWAIT h1t
+Check "AWAIT Half(5) answers 2.5", h1 = 2.5
+DIM h2 AS DOUBLE = AWAIT Half(-3)
+Check "AWAIT Half(-3) inline answers -1.5", h2 = -1.5
+DIM h3t AS VARIANT = Half(0)
+Check "(AWAIT Half(0)) + 1 is 1", (AWAIT h3t) + 1 = 1
+
+DIM g1t AS VARIANT = Greet$("bob")
+DIM g1 AS STRING = AWAIT g1t
+Check "AWAIT Greet$(bob) answers hi bob", g1 = "hi bob"
+DIM g2 AS STRING = AWAIT Greet$("")
+Check "AWAIT Greet$ of empty text answers hi and a space", g2 = "hi "
+
+DIM p1t AS VARIANT = Plain(7)
+DIM p1 AS INTEGER = AWAIT p1t
+Check "an undeclared ASYNC FUNC returning 7 answers 7", p1 = 7
+DIM p2t AS VARIANT = Plain(0)
+DIM p2 AS INTEGER = AWAIT p2t
+Check "an undeclared ASYNC FUNC returning 0 answers 0", p2 = 0
+DIM p3t AS VARIANT = Plain(-4)
+Check "an undeclared ASYNC FUNC returning -4, plus 1, is -3", (AWAIT p3t) + 1 = -3
+DIM p4t AS VARIANT = Plain(1.5)
+DIM p4 AS DOUBLE = AWAIT p4t
+Check "an undeclared ASYNC FUNC returning 1.5 answers 1.5", p4 = 1.5
+DIM p5t AS VARIANT = Plain("text")
+DIM p5 AS STRING = AWAIT p5t
+Check "an undeclared ASYNC FUNC returning text answers that text", p5 = "text"
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

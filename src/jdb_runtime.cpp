@@ -639,8 +639,23 @@ char* jdb_str_own(const char* s) {
     return jdb_str_dup_binary(s);
 }
 
+static std::unordered_set<const void*>& none_texts() {
+    static std::unordered_set<const void*> set;
+    return set;
+}
+static std::mutex& none_texts_mx() {
+    static std::mutex mx;
+    return mx;
+}
+// The text most recently handed out for an absent map key.
+static thread_local const char* g_last_absent_text = nullptr;
+
 void jdb_str_drop(char* s) {
     if (!s) return;
+    if (strcmp(s, "NONE") == 0) {
+        std::lock_guard<std::mutex> lk(none_texts_mx());
+        none_texts().erase(s);
+    }
     jdrt_forget_binary(s);
     free(s);
 }
@@ -1044,6 +1059,8 @@ static bool udt_is_live(const void* p) {
     std::lock_guard<std::mutex> lk(g_udt_live_mu);
     return g_udt_live && g_udt_live->count(p) > 0;
 }
+// The text of a TYPE instance, when p is a live one.
+static bool udt_text(const void* p, std::string& out);
 
 // p is the value of a LAMBDA USE(...), not a plain function pointer.
 static bool closure_is_live(const void* p);
@@ -1711,12 +1728,13 @@ static int rc_kind_of(uintptr_t k);
 static bool rc_owns_texts(uintptr_t k);
 
 void jdb_map_set_tagged(JdbMap* m, const char* key, double val, int32_t tag);
+void jdb_map_set_bits(JdbMap* m, const char* key, int64_t bits, int32_t tag);
 
 // A key written on a value whose kind only the running program knows, other
 // than a VM value: a native map takes it, and so does a map an untyped
 // parameter carries as a number; anything else has no keys, as in the
 // interpreter.
-void jdb_tagged_key_set(int64_t base, int32_t base_tag, const char* key, double val, int32_t tag) {
+void jdb_tagged_key_set(int64_t base, int32_t base_tag, const char* key, int64_t bits, int32_t tag) {
     // Not every map is in the counts, so pointer bits are taken for a map
     // unless the counts know them as an array.
     if (base_tag == JD_TAG_F64 &&
@@ -1727,7 +1745,7 @@ void jdb_tagged_key_set(int64_t base, int32_t base_tag, const char* key, double 
         jdb_err_set("Cannot index-assign into this type", 99);
         return;
     }
-    jdb_map_set_tagged((JdbMap*)(intptr_t)base, key, val, tag);
+    jdb_map_set_bits((JdbMap*)(intptr_t)base, key, bits, tag);
 }
 
 int64_t jdb_array_len(JdbArray* arr);
@@ -1905,10 +1923,7 @@ void jdb_tagged_any_set(int64_t base, int32_t base_tag, int64_t key_bits, int32_
         if (adopt && container) jdb_rc_pin(bits);
         return;
     }
-    double d;
-    if (tag == JD_TAG_I64 || tag == JD_TAG_BOOL) d = (double)bits;
-    else memcpy(&d, &bits, sizeof d);
-    jdb_tagged_key_set(base, base_tag, key.c_str(), d, tag);
+    jdb_tagged_key_set(base, base_tag, key.c_str(), bits, tag);
     if (adopt && container && !jdb_err_code()) jdb_rc_adopt(base, bits);
 }
 
@@ -2286,6 +2301,25 @@ int64_t jdb_array_count(JdbArray* arr, double val) {
     bool plain = arr_all_num(arr);
     for (int64_t i = 0; i < arr->length; i++)
         if (arr->data[i] == val && (plain || cell_is_num(arr, i))) c++;
+    return c;
+}
+
+// COUNT of a text: the cells whose text, or a number's as PRINT writes
+// it, equals the needle.
+int64_t jdb_array_count_str(JdbArray* arr, const char* needle) {
+    if (!arr) return 0;
+    if (!needle) needle = "";
+    bool plain = arr_all_num(arr);
+    int64_t c = 0;
+    char buf[512];
+    for (int64_t i = 0; i < arr->length; i++) {
+        union { double d; int64_t i; } u; u.d = arr->data[i];
+        const char* s;
+        if (!plain && cell_is_text(arr, i)) s = (const char*)(intptr_t)u.i;
+        else if (plain || cell_is_num(arr, i)) { jdb_format_double(buf, sizeof(buf), u.d); s = buf; }
+        else continue;
+        if (jdb_str_cmp(s ? s : "", needle) == 0) c++;
+    }
     return c;
 }
 
@@ -2800,11 +2834,23 @@ static inline int64_t to_i64(double d) {
     return (int64_t)d;
 }
 
+// A finite divisor with a fraction: the quotient is truncated, not the divisor.
+static inline bool frac_divisor(double b) {
+    return std::isfinite(b) && b != std::trunc(b);
+}
+
+// A cell product; two whole factors give a whole number, so a zero is 0, not -0.
+static inline double cell_mul(double a, double b) {
+    double p = a * b;
+    if (p == 0.0 && a == std::trunc(a) && b == std::trunc(b)) return 0.0;
+    return p;
+}
+
 static inline double scalar_op(double a, double b, int op) {
     switch (op) {
         case 0: return a + b;
         case 1: return a - b;
-        case 2: return a * b;
+        case 2: return cell_mul(a, b);
         case 3: return b != 0 ? a / b : 0;
         // Bitwise / shift - coerce both sides through int64. Native arrays
         // store doubles, so for elementwise BAND/SHL we round-trip via
@@ -2820,12 +2866,14 @@ static inline double scalar_op(double a, double b, int op) {
             return (double)jdb_num::shift_right(to_i64(a), to_i64(b));
         }
         case 9: { // MOD - integer modulo (matches interp's MOD on doubles)
+            if (frac_divisor(b)) return std::fmod(a, b);
             int64_t bi = to_i64(b);
             if (bi == 0) return 0;
             return (double)jdb_num::int_mod(to_i64(a), bi);
         }
         case 10: return std::pow(a, b);
         case 11: { // integer division, truncating toward zero
+            if (frac_divisor(b)) return (double)to_i64(a / b);
             int64_t bi = to_i64(b);
             if (bi == 0) return 0;
             return (double)jdb_num::int_div(to_i64(a), bi);
@@ -2942,7 +2990,7 @@ static void ew_kernel(const double* x, int64_t xs, const double* y, int64_t ys,
     switch (op) {
         case 0: for (int64_t i = 0; i < n; i++) out[i] = x[i * xs] + y[i * ys]; return;
         case 1: for (int64_t i = 0; i < n; i++) out[i] = x[i * xs] - y[i * ys]; return;
-        case 2: for (int64_t i = 0; i < n; i++) out[i] = x[i * xs] * y[i * ys]; return;
+        case 2: for (int64_t i = 0; i < n; i++) out[i] = cell_mul(x[i * xs], y[i * ys]); return;
         default: for (int64_t i = 0; i < n; i++) out[i] = scalar_op(x[i * xs], y[i * ys], op); return;
     }
 }
@@ -3330,14 +3378,33 @@ static JdbArray* arr_pair(JdbArray* a, JdbArray* b, int op, bool cmp) {
     return r;
 }
 
+// Some number cell of a, at any depth, is 0.
+static bool arr_has_zero(const JdbArray* a) {
+    if (!a) return false;
+    for (int64_t i = 0; i < a->length; i++) {
+        int k = cell_kind(a, i);
+        if (k == JD_TAG_ARR) { if (arr_has_zero(decode_inner(a->data[i]))) return true; }
+        else if (kind_is_num(k) && a->data[i] == 0.0) return true;
+    }
+    return false;
+}
+
 // op: 0=add,1=sub,2=mul,3=div
 JdbArray* jdb_array_binop(JdbArray* a, JdbArray* b, int32_t op) {
     return jdb_guard([&]() -> JdbArray* {
+        if ((op == 9 || op == 11) && arr_has_zero(b)) {
+            jdb_err_set("Division by zero", 12);
+            return jdb_array_new(0);
+        }
         return arr_pair(a, b, op, false);
     }, [] { return jdb_array_new(0); });
 }
 JdbArray* jdb_array_scalar_op(JdbArray* a, double s, int32_t op, int32_t scalar_left) {
     return jdb_guard([&]() -> JdbArray* {
+        if ((op == 9 || op == 11) && (scalar_left ? arr_has_zero(a) : s == 0.0)) {
+            jdb_err_set("Division by zero", 12);
+            return jdb_array_new(0);
+        }
         return arr_scalar_op(a, s, op, scalar_left != 0);
     }, [] { return jdb_array_new(0); });
 }
@@ -3857,6 +3924,35 @@ void jdb_map_set_str(JdbMap* m, const char* key, const char* val) {
     map_let_go(m, old_tag, old_bits);
 }
 
+static void map_put_cell(JdbMap* m, const char* key, double val, int32_t tag);
+
+// A whole number is held as its 64 bits, every other number as the double.
+static inline double map_cell_int(int64_t v) { double d; memcpy(&d, &v, sizeof d); return d; }
+static inline int64_t map_cell_bits(double cell) { int64_t i; memcpy(&i, &cell, sizeof i); return i; }
+static inline double map_cell_num(double cell, int32_t tag) {
+    return tag == JD_TAG_I64 ? (double)map_cell_bits(cell) : cell;
+}
+
+// `val` is the number itself for INT64 and BOOL, the value's bits otherwise.
+void jdb_map_set_tagged(JdbMap* m, const char* key, double val, int32_t tag) {
+    if (tag == JD_TAG_I64) val = map_cell_int((int64_t)val);
+    map_put_cell(m, key, val, tag);
+}
+
+void jdb_map_set_int(JdbMap* m, const char* key, int64_t val) {
+    map_put_cell(m, key, map_cell_int(val), JD_TAG_I64);
+}
+
+// A value whose kind only the running program knows: `bits` is the number
+// itself for INT64 and BOOL, the value's bits otherwise.
+void jdb_map_set_bits(JdbMap* m, const char* key, int64_t bits, int32_t tag) {
+    if (tag == JD_TAG_I64) { jdb_map_set_int(m, key, bits); return; }
+    double d;
+    if (tag == JD_TAG_BOOL) d = (double)bits;
+    else memcpy(&d, &bits, sizeof d);
+    jdb_map_set_tagged(m, key, d, tag);
+}
+
 // Store an already-punned f64 value with an explicit tag. Used when the
 // setter knows the value is actually a map/array ptr punned as f64 - the
 // default f64 setter would stomp the tag back to F64 and lose the
@@ -3864,7 +3960,7 @@ void jdb_map_set_str(JdbMap* m, const char* key, const char* val) {
 //
 // For tag=STR, `val` holds a punned char* (pointer bits). We strdup the
 // referenced string so the map owns its copy (matches jdb_map_set_str).
-void jdb_map_set_tagged(JdbMap* m, const char* key, double val, int32_t tag) {
+static void map_put_cell(JdbMap* m, const char* key, double val, int32_t tag) {
     if (!m || !key) return;
     int64_t idx = map_find(m, key);
     int32_t old_tag = JD_TAG_NONE;
@@ -3897,12 +3993,24 @@ double jdb_map_get_f64(JdbMap* m, const char* key) {
     if (m->tags[idx] == JD_TAG_STR) {
         return 0;
     }
-    return m->values[idx];
+    return map_cell_num(m->values[idx], m->tags[idx]);
+}
+
+// A field holding a whole number with all its 64 bits: answers 1 and writes
+// it to out, or answers 0 for any other kind.
+int32_t jdb_map_get_whole(JdbMap* m, const char* key, int64_t* out) {
+    int64_t idx = map_find(m, key);
+    if (idx < 0 || m->tags[idx] != JD_TAG_I64) return 0;
+    union { double d; int64_t i; } u; u.d = m->values[idx];
+    *out = u.i;
+    return 1;
 }
 
 char* jdb_map_get_str(JdbMap* m, const char* key) {
     int64_t idx = map_find(m, key);
-    if (idx < 0) return _strdup("");
+    // An absent key reads as NONE, which prints as its name.
+    if (idx < 0) { char* t = _strdup("NONE"); g_last_absent_text = t; return t; }
+    g_last_absent_text = nullptr;
     if (m->tags[idx] == JD_TAG_STR) {
         union { double d; int64_t i; } u; u.d = m->values[idx];
         const char* s = (const char*)(intptr_t)u.i;
@@ -3911,9 +4019,35 @@ char* jdb_map_get_str(JdbMap* m, const char* key) {
     // A truth value reads back as TRUE/FALSE, matching how it prints.
     if (m->tags[idx] == JD_TAG_BOOL)
         return _strdup(m->values[idx] != 0.0 ? "TRUE" : "FALSE");
+    // A date reads back as its local ISO timestamp, matching how it prints.
+    if (m->tags[idx] == JD_TAG_DATE) return jdb_cvdate_num(m->values[idx]);
+    if (m->tags[idx] == JD_TAG_I64) return jdb_int_to_str(map_cell_bits(m->values[idx]));
     char buf[400];
     jdb_format_double(buf, (int)sizeof(buf), m->values[idx]);
     return _strdup(buf);
+}
+
+// A plain assignment of an absent key leaves the variable holding NONE rather
+// than a text: the text just read is remembered as that NONE.
+void jdb_str_mark_none(const char* s) {
+    if (s && s == g_last_absent_text) {
+        std::lock_guard<std::mutex> lk(none_texts_mx());
+        // Marks of texts freed by other routes would pile up; keep the table small.
+        if (none_texts().size() > 4096) none_texts().clear();
+        none_texts().insert(s);
+    }
+    g_last_absent_text = nullptr;
+}
+
+static char* interned_word(const char* w);
+
+char* jdb_typeof_str(const char* s) {
+    bool none = false;
+    if (s && strcmp(s, "NONE") == 0) {
+        std::lock_guard<std::mutex> lk(none_texts_mx());
+        none = none_texts().count(s) != 0;
+    }
+    return interned_word(none ? "NONE" : "STRING");
 }
 
 char* jdb_bool_to_str(int64_t v) {
@@ -4014,7 +4148,7 @@ static void map_copy_cells(JdbMap* dst, const JdbMap* src) {
         if (at >= 0 && tag != JD_TAG_STR && dst->tags[at] == tag &&
             memcmp(&dst->values[at], &val, sizeof val) == 0)
             continue;
-        jdb_map_set_tagged(dst, key, val, tag);
+        map_put_cell(dst, key, val, tag);
         if (container) {
             union { double d; int64_t i; } u; u.d = val;
             jdb_rc_adopt((int64_t)(intptr_t)dst, u.i);
@@ -5121,7 +5255,7 @@ void* jdb_map_get_obj(JdbMap* m, const char* key) {
         snprintf(msg, sizeof msg, "Cannot index into %s", u.d != 0.0 ? "TRUE" : "FALSE");
     } else {
         char num[512];
-        jdb_format_double(num, sizeof num, u.d);
+        jdb_format_double(num, sizeof num, map_cell_num(u.d, t));
         snprintf(msg, sizeof msg, "Cannot index into %s", num);
     }
     jdb_err_set(msg, 99);
@@ -5170,10 +5304,12 @@ int32_t jdb_map_get_tagged(JdbMap* m, const char* key, int64_t* out_val) {
     }
     // Convention: out_val carries the natural i64 representation for the
     // tag. STR/ARR/MAP/VMH = ptr-or-handle bits. F64 = f64-bit-pun. I64/
-    // BOOL = real int (FPToSI from the stored f64). Without the I64 leg,
-    // a `vstate{"id"} = INT` round-trip lost the int because storage is
-    // f64 - codegen-side now expects val to be a real int when tag=I64.
-    if (t == JD_TAG_I64 || t == JD_TAG_BOOL) {
+    // BOOL = real int. Codegen expects val to be a real int when tag=I64.
+    if (t == JD_TAG_I64) {
+        *out_val = u.i;
+        return t;
+    }
+    if (t == JD_TAG_BOOL) {
         *out_val = (int64_t)u.d;  // stored as f64; convert back to int
         return t;
     }
@@ -5376,6 +5512,14 @@ void jdb_print_array_elem(JdbArray* arr, int64_t idx) {
         return;
     }
     double val = arr->data[idx];
+    {
+        union { double d; int64_t i; } u; u.d = val;
+        std::string text;
+        if (u.i && udt_text((const void*)(intptr_t)u.i, text)) {
+            jdb_print_str(text.c_str());
+            return;
+        }
+    }
     bool has_tagged = (arr->flags & 8) != 0 && arr->elem_tags != nullptr;
     bool has_ptr = (arr->flags & 1) != 0;
     bool has_string = (arr->flags & 2) != 0;
@@ -5411,6 +5555,14 @@ void jdb_print_array_elem(JdbArray* arr, int64_t idx) {
         }
         if (t == 8) {  // BOOL
             printf("%s", val != 0.0 ? "TRUE" : "FALSE");
+            return;
+        }
+        if (t == JD_TAG_VM_HANDLE) {
+            // A VM value prints as the VM renders it, as in a whole array.
+            union { double d; int64_t i; } u; u.d = val;
+            const char* s = g_jdrt_handle ? jdrt_val_to_str(g_jdrt_handle, u.i) : nullptr;
+            if (s) jdb_print_str(s);
+            if (s) jdrt_str_free((char*)s);
             return;
         }
         if (t == JD_TAG_DATE) {
@@ -6322,8 +6474,8 @@ static void jdb_value_text(std::string& out, double val, int32_t tag) {
     char num[512];
     switch (tag) {
         case JD_TAG_I64:
-            // Map cells hold every number as f64; the tag says how it reads.
-            snprintf(num, sizeof num, "%lld", (long long)val);
+            // A whole number in a map cell is held as its 64 bits.
+            snprintf(num, sizeof num, "%lld", (long long)u.i);
             out += num;
             return;
         case JD_TAG_STR: {
@@ -6360,6 +6512,8 @@ static void jdb_value_text(std::string& out, double val, int32_t tag) {
 }
 
 static void jdb_map_text(JdbMap* m, std::string& out) {
+    // A TYPE instance travels where a map does.
+    if (m && udt_text(m, out)) return;
     if (!m || m->count == 0) { out += "{}"; return; }
     out += '{';
     for (int64_t i = 0; i < m->count; i++) {
@@ -6452,6 +6606,9 @@ int64_t jdb_dyn_cmp(int64_t a, int32_t ta, int64_t b, int32_t tb) {
     }
     if (ta == JD_TAG_STR && tb == JD_TAG_STR)
         return jdb_str_cmp((const char*)(intptr_t)a, (const char*)(intptr_t)b);
+    // Two whole numbers compare with all their 64 bits.
+    if ((ta == JD_TAG_I64 || ta == JD_TAG_BOOL) && (tb == JD_TAG_I64 || tb == JD_TAG_BOOL))
+        return a < b ? -1 : (a > b ? 1 : 0);
     auto as_num = [](int64_t v, int32_t t) -> double {
         if (t == JD_TAG_I64 || t == JD_TAG_BOOL) return (double)v;
         if (t == JD_TAG_STR) return 0.0;
@@ -6480,6 +6637,25 @@ int64_t jdb_dyn_cmp_arr(int64_t a, int32_t ta, int64_t b, int32_t tb,
     bool a_arr = (ta == JD_TAG_ARR), b_arr = (tb == JD_TAG_ARR);
     if (a_arr || b_arr) {
         if (out_tag) *out_tag = JD_TAG_ARR;
+        // A VM value beside the array takes part as the text or the number
+        // it holds.
+        std::string vm_text;
+        auto resolve = [&](int64_t& bits, int32_t& t) {
+            if (t != JD_TAG_VM_HANDLE || !g_jdrt_handle) return;
+            if (jdrt_val_kind(g_jdrt_handle, bits) == 3) {
+                const char* s = jdrt_val_to_str(g_jdrt_handle, bits);
+                vm_text = s ? s : "";
+                if (s) jdrt_str_free((char*)s);
+                bits = (int64_t)(intptr_t)vm_text.c_str();
+                t = JD_TAG_STR;
+            } else {
+                double d = jdrt_val_to_f64(g_jdrt_handle, bits);
+                memcpy(&bits, &d, sizeof d);
+                t = JD_TAG_F64;
+            }
+        };
+        if (!a_arr) resolve(a, ta);
+        if (!b_arr) resolve(b, tb);
         JdbArray* out = nullptr;
         if (a_arr && b_arr)
             out = jdb_array_cmp_arr((JdbArray*)(intptr_t)a, (JdbArray*)(intptr_t)b, op);
@@ -6603,9 +6779,11 @@ int64_t jdb_dyn_arith(int64_t a, int32_t ta, int64_t b, int32_t tb,
             case 6: return a ^ b;
             case 7: return jdb_num::shift_left(a, b);
             case 8: return jdb_num::shift_right(a, b);
-            case 9: return b != 0 ? jdb_num::int_mod(a, b) : 0;
+            case 9:
+                if (b == 0) { jdb_err_set("Division by zero", 1); return 0; }
+                return jdb_num::int_mod(a, b);
             default:
-                if (b == 0) { jdb_err_set("Division by zero", 12); return 0; }
+                if (b == 0) { jdb_err_set("Division by zero", 1); return 0; }
                 return jdb_num::int_div(a, b);
         }
     }
@@ -6625,11 +6803,16 @@ int64_t jdb_dyn_arith(int64_t a, int32_t ta, int64_t b, int32_t tb,
             else r = x / y;
             break;
         case 10: r = std::pow(x, y); break;
+        case 9:
+            // MOD on numbers that are not both whole keeps the fraction.
+            if (y == 0.0) { jdb_err_set("Division by zero", 1); r = 0.0; }
+            else r = std::fmod(x, y);
+            break;
         default:
             // Bitwise, shifts, MOD and integer division answer a whole number.
             if (op >= 4 && op <= 11) {
-                if (op == 11 && to_i64(y) == 0) {
-                    jdb_err_set("Division by zero", 12);
+                if (op == 11 && y == 0.0) {
+                    jdb_err_set("Division by zero", 1);
                     if (out_tag) *out_tag = JD_TAG_I64;
                     return 0;
                 }
@@ -7025,10 +7208,11 @@ int64_t jdb_minute(double epoch)  { return jdb_cal::civil_local(epoch).mi; }
 int64_t jdb_second(double epoch)  { return jdb_cal::civil_local(epoch).se; }
 int64_t jdb_weekday(double epoch) { return jdb_cal::civil_local(epoch).wd; }
 
-// The parts of an ISO timestamp as written; all 0 for text that is none.
+// The parts of date text in a form CVDATE takes, as written; all 0 for text
+// that is none.
 static jdb_cal::Civil iso_parts(const char* s) {
     jdb_cal::Civil c;
-    if (!jdb_cal::parse_iso(s, c)) c = jdb_cal::Civil{0, 0, 0, 0, 0, 0, 0};
+    if (!jdb_cal::parse_iso(s, c) && !jdb_cal::parse_text(s, c)) c = jdb_cal::Civil{0, 0, 0, 0, 0, 0, 0};
     return c;
 }
 int64_t jdb_year_str(const char* s)   { return iso_parts(s).y; }
@@ -7679,10 +7863,21 @@ char* jdb_typeof_val(int64_t tag, int64_t bits) {
     return jdb_typeof_tag(tag);
 }
 
+// Whether a value with this tag and these bits is a TYPE instance, which
+// ISMAP answers TRUE for and ISARR FALSE.
+int64_t jdb_val_is_udt(int64_t tag, int64_t bits) {
+    return tag == JD_TAG_ARR && bits && udt_is_live((const void*)(intptr_t)bits) ? 1 : 0;
+}
+
 // ── FRMV$ (format array as string) ──────────────────────────
 
 char* jdb_frmv(JdbArray* arr) {
     return jdb_guard([&]() -> char* {
+        // A TYPE instance travels where an array does.
+        if (arr) {
+            std::string text;
+            if (udt_text(arr, text)) return text_out(text);
+        }
         if (!arr || arr->length == 0) return _strdup("[]");
         bool has_tagged = (arr->flags & 8) != 0 && arr->elem_tags != nullptr;
         bool is_str = (arr->flags & 2) != 0;
@@ -7915,7 +8110,74 @@ struct JdbObject {
     // objects can share one nested instance.
     std::unordered_map<std::string, JdbObject*> obj_fields;
     char* type_name;
+    // The declared members in order, "NAME=k;..." with the kind letters of
+    // udt_kind_in, or v for a member of no declared kind; a constant the
+    // compiler writes once per TYPE.
+    const char* layout = nullptr;
 };
+
+// An instance as the interpreter prints it: {"__TYPE__": "NAME", "MEMBER":
+// value, ...}, names in capitals, members in declaration order.
+static bool udt_text(const void* p, std::string& out) {
+    if (!p || !udt_is_live(p)) return false;
+    // An instance already being written (a member that points back to an
+    // owner) and a text past 1 MB are cut off, so shared and circular
+    // members cannot multiply the work level by level.
+    static thread_local std::vector<const void*> open;
+    if (open.size() > 32 || out.size() > (1u << 20) ||
+        std::find(open.begin(), open.end(), p) != open.end()) {
+        out += "{...}";
+        return true;
+    }
+    struct Deeper {
+        const void* p;
+        explicit Deeper(const void* q) : p(q) { open.push_back(p); }
+        ~Deeper() { open.pop_back(); }
+    } deeper(p);
+    const JdbObject* obj = (const JdbObject*)p;
+    auto upper = [](std::string s) {
+        for (auto& c : s) if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+        return s;
+    };
+    out += "{\"__TYPE__\": \"" + upper(obj->type_name ? obj->type_name : "") + "\"";
+    for (const char* q = obj->layout; q && *q; ) {
+        const char* eq = strchr(q, '=');
+        if (!eq || !eq[1]) break;
+        std::string name(q, (size_t)(eq - q));
+        char kind = eq[1];
+        q = strchr(eq, ';');
+        if (q) q++;
+        out += ", \"" + upper(name) + "\": ";
+        auto n = obj->num_fields.find(name);
+        double d = n != obj->num_fields.end() ? n->second : 0.0;
+        auto s = obj->str_fields.find(name);
+        auto o = obj->obj_fields.find(name);
+        if (kind == 's' || (kind == 'v' && s != obj->str_fields.end())) {
+            out += '"';
+            if (s != obj->str_fields.end() && s->second) out += s->second;
+            out += '"';
+        } else if (kind == 'o' || (kind == 'v' && o != obj->obj_fields.end())) {
+            if (o == obj->obj_fields.end() || !udt_text(o->second, out)) out += "{}";
+        } else if (kind == 'm') {
+            union { double d; int64_t i; } u; u.d = d;
+            jdb_map_text(u.i ? (JdbMap*)(intptr_t)u.i : nullptr, out);
+        } else if (kind == 'b') {
+            out += d != 0.0 ? "TRUE" : "FALSE";
+        } else if (kind == 'i') {
+            auto w = obj->int_fields.find(name);
+            char num[32];
+            snprintf(num, sizeof num, "%lld",
+                     (long long)(w != obj->int_fields.end() ? w->second : (int64_t)d));
+            out += num;
+        } else {
+            char num[512];
+            jdb_format_double(num, sizeof num, d);
+            out += num;
+        }
+    }
+    out += '}';
+    return true;
+}
 
 extern "C" {
 
@@ -7926,6 +8188,10 @@ JdbObject* jdb_udt_new(const char* type_name) {
         udt_live_add(obj);
         return obj;
     }, [] { return nullptr; });
+}
+
+void jdb_udt_layout(JdbObject* obj, const char* layout) {
+    if (obj) obj->layout = layout;
 }
 
 void jdb_udt_set_f64(JdbObject* obj, const char* field, double val) {
@@ -8003,6 +8269,17 @@ JdbObject* jdb_udt_get_obj(JdbObject* obj, const char* field) {
         if (it != obj->obj_fields.end()) return it->second;
     }
     return nullptr;
+}
+
+// The instance held in a member of the type's own kind, made by that type's
+// constructor on first use (the constructor leaves that member empty).
+JdbObject* jdb_udt_obj_for_write(JdbObject* obj, const char* field, JdbObject* (*ctor)()) {
+    if (!obj || !field) return nullptr;
+    auto it = obj->obj_fields.find(field);
+    if (it != obj->obj_fields.end() && it->second) return it->second;
+    JdbObject* made = ctor();
+    jdb_guard_void([&] { obj->obj_fields[field] = made; });
+    return made;
 }
 
 const char* jdb_udt_get_str(JdbObject* obj, const char* field) {
@@ -8144,7 +8421,7 @@ void jdb_udt_set_tagged(int64_t bits, int32_t tag, const char* field,
     if (tag == JD_TAG_NATIVE_MAP && bits && udt_is_live((const void*)(intptr_t)bits))
         tag = JD_TAG_ARR;
     if (tag == JD_TAG_NATIVE_MAP && bits) {
-        jdb_map_set_tagged((JdbMap*)(intptr_t)bits, field, num, vtag);
+        jdb_map_set_bits((JdbMap*)(intptr_t)bits, field, vbits, vtag);
         return;
     }
     JdbObject* obj = (JdbObject*)(intptr_t)bits;

@@ -210,6 +210,16 @@ struct OwnLabels {
     }
 };
 
+// A SUB or FUNC body starts with no names declared AS STRING of its own.
+struct OwnTextNames {
+    std::unordered_set<std::string>& names;
+    std::unordered_set<std::string> saved;
+    explicit OwnTextNames(std::unordered_set<std::string>& n) : names(n), saved(std::move(n)) {
+        names.clear();
+    }
+    ~OwnTextNames() { names = std::move(saved); }
+};
+
 // A jump offset that fits the bytecode's 16 bits; a block too large for it
 // is refused instead of jumping into other code.
 static int16_t jump_offset(long long d) {
@@ -278,6 +288,11 @@ void Compiler::collect_globals_stmt(const Stmt& stmt) {
         case StmtKind::DIM:
             known_globals.insert(stmt.var_name);
             dim_globals.insert(stmt.var_name);
+            if (stmt.var_type == VarType::STRING) {
+                std::string lbl = stmt.label;
+                std::transform(lbl.begin(), lbl.end(), lbl.begin(), ::toupper);
+                if (lbl != "DATE") text_typed_globals.insert(stmt.var_name);
+            }
             break;
         case StmtKind::LET:
         case StmtKind::ASSIGN:
@@ -999,6 +1014,9 @@ void Compiler::compile_dim(const Stmt& stmt) {
             current_chunk().emit(OpCode::CAST, stmt.line);
             current_chunk().emit_u8(vartype_to_valuetype_byte(stmt.var_type), stmt.line);
         }
+        if (stmt.var_type == VarType::STRING && !date_typed) text_typed_vars.insert(stmt.var_name);
+        else text_typed_vars.erase(stmt.var_name);
+        if (stmt.expr && !date_typed) emit_date_to_text(stmt.var_name, stmt.line);
         current_chunk().emit(OpCode::STORE_STATIC, stmt.line);
         current_chunk().emit_u16(slot, stmt.line);
 
@@ -1077,6 +1095,9 @@ void Compiler::compile_dim(const Stmt& stmt) {
         current_chunk().emit_u8(vartype_to_valuetype_byte(stmt.var_type), stmt.line);
     }
     if (stmt.var_type == VarType::STRING) string_typed_vars.insert(stmt.var_name);
+    if (stmt.var_type == VarType::STRING && !date_typed) text_typed_vars.insert(stmt.var_name);
+    else text_typed_vars.erase(stmt.var_name);
+    if (stmt.expr && !date_typed) emit_date_to_text(stmt.var_name, stmt.line);
     if (type_trace) {
         current_chunk().emit(OpCode::DUP, stmt.line);
         emit_type_trace("store", scopes.size() > 1 ? trace_scope : "", stmt.var_name, stmt.line);
@@ -1102,8 +1123,19 @@ void Compiler::compile_dim(const Stmt& stmt) {
     }
 }
 
+void Compiler::emit_date_to_text(const std::string& name, int line) {
+    bool text_global = scopes.size() > 1 && text_typed_globals.count(name) &&
+                       should_use_global(name);
+    if (!text_global && !text_typed_vars.count(name) &&
+        (name.empty() || name.back() != '$')) return;
+    current_chunk().emit(OpCode::CAST, line);
+    current_chunk().emit_u8(static_cast<uint8_t>(vartype_to_valuetype_byte(VarType::STRING) |
+                            CAST_DATE_ONLY), line);
+}
+
 void Compiler::compile_assign(const Stmt& stmt) {
     compile_expr(*stmt.expr);
+    emit_date_to_text(stmt.var_name, stmt.line);
     emit_var_store(stmt.var_name, stmt.line, /*prefer_local=*/false);
 }
 
@@ -1444,6 +1476,7 @@ void Compiler::compile_sub(const Stmt& stmt) {
 
     // Push a new scope for the function body
     OwnLabels own_labels(label_positions, unresolved_gotos);
+    OwnTextNames own_text_names(text_typed_vars);
     scopes.push_back(CompilerScope{});
     current_scope().is_function = true;
     // Propagate source file for debugger (module file, or inherit from main chunk)
@@ -1501,6 +1534,7 @@ void Compiler::compile_function(const Stmt& stmt) {
     for (auto& p : stmt.params()) proto.param_names.push_back(p.name);
 
     OwnLabels own_labels(label_positions, unresolved_gotos);
+    OwnTextNames own_text_names(text_typed_vars);
     scopes.push_back(CompilerScope{});
     current_scope().is_function = true;
     current_scope().return_type = stmt.return_type;

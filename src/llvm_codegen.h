@@ -165,6 +165,9 @@ public:
     //
     // RAII rule: NEVER mutate directly. Use ScopedLeafTag below.
     int m_want_leaf_tag = -1;
+    // The initializer of a DIM declared AS INTEGER, LONG or INT64 while it is
+    // compiled: a map field read there keeps a whole number's 64 bits.
+    const Expr* m_whole_dim_expr = nullptr;
     // The leaf hint the expression around a call had: its arguments are read
     // without one, a method's owner with this.
     int m_call_leaf_tag = -1;
@@ -537,6 +540,7 @@ private:
     // A runtime-tagged value bound for a string slot, as an owned string
     // when it is a field read's fresh buffer.
     TypedValue runtime_into_str_slot(const TypedValue& rhs);
+    TypedValue vm_handle_into_kind(TypedValue rhs, VarType vt);
 
     // Top-level string variables the program only ever writes by plain
     // assignment and never lets alias. Their slots take ownership of what
@@ -847,7 +851,8 @@ private:
     // object's type and leaf_field the remaining field name.
     LLVMValueRef udt_walk_path(LLVMValueRef root_ptr, const std::string& root_type,
                                const std::vector<std::string>& segs,
-                               std::string& holder_type, std::string& leaf_field);
+                               std::string& holder_type, std::string& leaf_field,
+                               bool make_own_kind = true);
     LLVMValueRef udt_ptr_from(TypedValue tv);
     // Whether the owner of a member read takes the hint of what the member
     // is wanted as: anything but an element read, and a cell of an array.

@@ -1,0 +1,231 @@
+' \ and MOD on an array with a fractional divisor use the real divisor and
+' truncate the quotient, not the divisor. Ticket 1314.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckSame(got AS ARRAY, want AS ARRAY, label$ AS STRING)
+    Check(LEN(got) = LEN(want) ANDALSO SUM(ABS(got - want)) = 0, label$)
+ENDSUB
+
+FUNC Half() AS DOUBLE
+    RETURN 0.5
+ENDFUNC
+
+FUNC TwoHalf() AS DOUBLE
+    RETURN 2.5
+ENDFUNC
+
+FUNC FracPair() AS ARRAY
+    RETURN [0.5, 2.5]
+ENDFUNC
+
+FUNC InFuncDiv() AS BOOLEAN
+    DIM v AS ARRAY = [5, 6]
+    DIM d AS DOUBLE = 0.5
+    DIM r AS ARRAY = v \ d
+    RETURN r[0] = 10 ANDALSO r[1] = 12
+ENDFUNC
+
+FUNC InFuncMod() AS BOOLEAN
+    DIM v AS ARRAY = [5, 6]
+    DIM d AS DOUBLE = 2.5
+    DIM r AS ARRAY = v MOD d
+    RETURN r[0] = 0 ANDALSO r[1] = 1
+ENDFUNC
+
+FUNC InFuncArr() AS BOOLEAN
+    DIM v AS ARRAY = [5, 6]
+    DIM w AS ARRAY = [0.5, 2.5]
+    DIM r AS ARRAY = v \ w
+    RETURN r[0] = 10 ANDALSO r[1] = 2
+ENDFUNC
+
+DIM v AS ARRAY = [5, 6]
+DIM v3 AS ARRAY = [5, 6, -7]
+DIM m AS ARRAY = [[5, 6], [7, 8]]
+DIM half AS DOUBLE = 0.5
+DIM twoHalf AS DOUBLE = 2.5
+DIM negHalf AS DOUBLE = -0.5
+DIM zeroD AS DOUBLE = 0.0
+DIM fracs AS ARRAY = [0.5, 2.5]
+DIM zeroCells AS ARRAY = [0.5, 0.0]
+DIM r AS ARRAY = [-1, -1]
+DIM r3 AS ARRAY = [-1, -1, -1]
+DIM mr AS ARRAY = [[-1, -1], [-1, -1]]
+DIM holder AS MAP
+holder{"half"} = 0.5
+holder{"two"} = 2.5
+holder{"zero"} = 0.0
+DIM cells AS ARRAY = [0.5, 2.5, 0.0]
+DIM raised AS BOOLEAN = FALSE
+DIM msg$ AS STRING = ""
+
+' ---- \ with a scalar divisor, all forms of 0.5 ----
+CheckSame(v \ 0.5, [10, 12], "[5,6] \ 0.5 literal is [10, 12]")
+CheckSame(v \ half, [10, 12], "[5,6] \ 0.5 variable is [10, 12]")
+CheckSame(v \ (0.25 * 2), [10, 12], "[5,6] \ (0.25*2) expression is [10, 12]")
+CheckSame(v \ Half(), [10, 12], "[5,6] \ FUNC result 0.5 is [10, 12]")
+CheckSame(v \ holder{"half"}, [10, 12], "[5,6] \ map field 0.5 is [10, 12]")
+CheckSame(v \ cells[0], [10, 12], "[5,6] \ array cell 0.5 is [10, 12]")
+CheckSame([5, 6] \ 0.5, [10, 12], "array literal [5,6] \ 0.5 is [10, 12]")
+Check(InFuncDiv(), "inside a FUNC [5,6] \ 0.5 is [10, 12]")
+Check(5 \ 0.5 = 10, "scalar 5 \ 0.5 is 10")
+
+' ---- \ 2.5 ----
+CheckSame(v \ 2.5, [2, 2], "[5,6] \ 2.5 literal is [2, 2]")
+CheckSame(v \ twoHalf, [2, 2], "[5,6] \ 2.5 variable is [2, 2]")
+CheckSame(v \ TwoHalf(), [2, 2], "[5,6] \ FUNC result 2.5 is [2, 2]")
+CheckSame(v \ holder{"two"}, [2, 2], "[5,6] \ map field 2.5 is [2, 2]")
+CheckSame(v \ cells[1], [2, 2], "[5,6] \ array cell 2.5 is [2, 2]")
+CheckSame(v \ (5 / 2), [2, 2], "[5,6] \ (5/2) expression is [2, 2]")
+
+' ---- negative fraction ----
+CheckSame(v \ -0.5, [-10, -12], "[5,6] \ -0.5 literal is [-10, -12]")
+CheckSame(v \ negHalf, [-10, -12], "[5,6] \ -0.5 variable is [-10, -12]")
+CheckSame(v3 \ -0.5, [-10, -12, 14], "[5,6,-7] \ -0.5 is [-10, -12, 14]")
+CheckSame(v3 \ 0.5, [10, 12, -14], "[5,6,-7] \ 0.5 is [10, 12, -14]")
+CheckSame(v3 \ 2.5, [2, 2, -2], "[5,6,-7] \ 2.5 truncates toward zero: [2, 2, -2]")
+
+' ---- \ with an array divisor ----
+CheckSame(v \ [0.5, 2.5], [10, 2], "[5,6] \ [0.5,2.5] literal is [10, 2]")
+CheckSame(v \ fracs, [10, 2], "[5,6] \ [0.5,2.5] variable is [10, 2]")
+CheckSame(v \ FracPair(), [10, 2], "[5,6] \ FUNC array result is [10, 2]")
+CheckSame(5 \ [0.5, 2.5], [10, 2], "5 \ [0.5,2.5] literal is [10, 2]")
+CheckSame(5 \ fracs, [10, 2], "5 \ [0.5,2.5] variable is [10, 2]")
+CheckSame(5 \ FracPair(), [10, 2], "5 \ FUNC array result is [10, 2]")
+Check(InFuncArr(), "inside a FUNC [5,6] \ [0.5,2.5] is [10, 2]")
+
+' ---- matrix on the left ----
+CheckSame(m \ 0.5, [[10, 12], [14, 16]], "matrix \ 0.5 is [[10,12],[14,16]]")
+CheckSame(m \ half, [[10, 12], [14, 16]], "matrix \ 0.5 variable is [[10,12],[14,16]]")
+CheckSame(m \ Half(), [[10, 12], [14, 16]], "matrix \ FUNC result 0.5 is [[10,12],[14,16]]")
+CheckSame(m \ holder{"half"}, [[10, 12], [14, 16]], "matrix \ map field 0.5 is [[10,12],[14,16]]")
+CheckSame(m \ 2.5, [[2, 2], [2, 3]], "matrix \ 2.5 is [[2,2],[2,3]]")
+CheckSame(m \ [0.5, 2.5], [[10, 2], [14, 3]], "matrix \ [0.5,2.5] meets every row: [[10,2],[14,3]]")
+mr = m \ -0.5
+CheckSame(mr, [[-10, -12], [-14, -16]], "matrix \ -0.5 is [[-10,-12],[-14,-16]]")
+
+' ---- MOD ----
+CheckSame(v MOD 2.5, [0, 1], "[5,6] MOD 2.5 literal is [0, 1]")
+CheckSame(v MOD twoHalf, [0, 1], "[5,6] MOD 2.5 variable is [0, 1]")
+CheckSame(v MOD TwoHalf(), [0, 1], "[5,6] MOD FUNC result 2.5 is [0, 1]")
+CheckSame(v MOD holder{"two"}, [0, 1], "[5,6] MOD map field 2.5 is [0, 1]")
+CheckSame(v MOD cells[1], [0, 1], "[5,6] MOD array cell 2.5 is [0, 1]")
+Check(InFuncMod(), "inside a FUNC [5,6] MOD 2.5 is [0, 1]")
+CheckSame(v MOD [0.5, 2.5], [0, 1], "[5,6] MOD [0.5,2.5] literal is [0, 1]")
+CheckSame(v MOD fracs, [0, 1], "[5,6] MOD [0.5,2.5] variable is [0, 1]")
+CheckSame(v MOD FracPair(), [0, 1], "[5,6] MOD FUNC array result is [0, 1]")
+CheckSame(v MOD 0.5, [0, 0], "[5,6] MOD 0.5 is [0, 0]")
+CheckSame(m MOD 0.5, [[0, 0], [0, 0]], "matrix MOD 0.5 is all zero")
+
+' ---- a divisor that is truly zero still raises; 0.5 is not zero ----
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = v \ zeroD
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Check(raised ANDALSO msg$ = "Division by zero" ANDALSO r[0] = -1, "[5,6] \ 0.0 variable raises Division by zero")
+
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = v \ 0.0
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Check(raised ANDALSO msg$ = "Division by zero" ANDALSO r[0] = -1, "[5,6] \ 0.0 literal raises Division by zero")
+
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = v \ zeroCells
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Check(raised ANDALSO msg$ = "Division by zero" ANDALSO r[0] = -1, "[5,6] \ [0.5,0.0] raises Division by zero")
+
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = 5 \ zeroCells
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Check(raised ANDALSO msg$ = "Division by zero" ANDALSO r[0] = -1, "5 \ [0.5,0.0] raises Division by zero")
+
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = v \ holder{"zero"}
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Check(raised ANDALSO msg$ = "Division by zero" ANDALSO r[0] = -1, "[5,6] \ map field 0.0 raises Division by zero")
+
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = v MOD zeroD
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Check(raised ANDALSO msg$ = "Division by zero" ANDALSO r[0] = -1, "[5,6] MOD 0.0 variable raises Division by zero")
+
+raised = FALSE
+msg$ = ""
+r = [-1, -1]
+TRY
+    r = v MOD zeroCells
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Check(raised ANDALSO msg$ = "Division by zero" ANDALSO r[0] = -1, "[5,6] MOD [0.5,0.0] raises Division by zero")
+
+raised = FALSE
+msg$ = ""
+mr = [[-1, -1], [-1, -1]]
+TRY
+    mr = m \ zeroCells
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+Check(raised ANDALSO msg$ = "Division by zero" ANDALSO mr[0, 0] = -1, "matrix \ [0.5,0.0] raises Division by zero")
+
+' ---- integer divisors keep working ----
+CheckSame(v \ 2, [2, 3], "[5,6] \ 2 is [2, 3]")
+CheckSame(v MOD 2, [1, 0], "[5,6] MOD 2 is [1, 0]")
+CheckSame([7, 9] \ [2, 4], [3, 2], "[7,9] \ [2,4] is [3, 2]")
+CheckSame([7, 9] MOD [2, 4], [1, 1], "[7,9] MOD [2,4] is [1, 1]")
+CheckSame(7 \ [2, 3], [3, 2], "7 \ [2,3] is [3, 2]")
+CheckSame(v3 \ -2, [-2, -3, 3], "[5,6,-7] \ -2 is [-2, -3, 3]")
+CheckSame(m \ 2, [[2, 3], [3, 4]], "matrix \ 2 is [[2,3],[3,4]]")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

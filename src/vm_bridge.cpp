@@ -930,11 +930,23 @@ JDRT_API double jdrt_obj_get_f64(JdRT handle, int64_t h, const char* key) {
     }, [] { return 0.0; });
 }
 
+// A field holding a whole number with all its 64 bits: answers 1 and writes
+// it to out, or answers 0 for any other kind.
+JDRT_API int32_t jdrt_obj_get_whole(JdRT handle, int64_t h, const char* key, int64_t* out) {
+    return bridge_guard(handle, [&]() -> int32_t {
+        auto* rt = resolve_rt(handle);
+        const Value* v = obj_field(rt, h, key);
+        if (!v || v->type != ValueType::INT64) return 0;
+        *out = v->i64;
+        return 1;
+    }, [] { return (int32_t)0; });
+}
+
 JDRT_API const char* jdrt_obj_get_str(JdRT handle, int64_t h, const char* key) {
     return bridge_guard(handle, [&]() -> const char* {
         auto* rt = resolve_rt(handle);
         const Value* v = obj_field(rt, h, key);
-        if (!v) return _strdup("");
+        if (!v) return _strdup("NONE");
         if (v->type == ValueType::STRING) return native_str_from_string(v->as_string()->data);
         return native_str_from_string(v->to_string());
     }, [] { return (const char*)_strdup(""); });
@@ -1206,12 +1218,10 @@ static Value jdbmap_to_value(JdbMapFwd* m) {
         Value cell;
         switch (static_cast<JdTag>(t)) {
             case JdTag::I64: {
-                // The storage convention is jdb_map_get_tagged's: an I64 cell
-                // holds the value as a real double, not the integer's bit
-                // pattern. Reading it as a pun turned a 7 that reached a map
-                // through the RUNTIME path into 4619567317775286272 the
-                // moment it crossed the bridge.
-                cell = Value::make_i64((int64_t)d);
+                // An I64 cell holds the integer's 64 bits.
+                int64_t bits;
+                memcpy(&bits, &d, sizeof bits);
+                cell = Value::make_i64(bits);
                 break;
             }
             case JdTag::BOOL: {
@@ -1341,7 +1351,8 @@ static JdbMapFwd* value_to_jdbmap(const Value& v) {
                 break;
             case ValueType::INT64: case ValueType::INT32: case ValueType::INT16:
             case ValueType::BYTE:
-                put_jdbmap(m, entry.first, (double)cell.to_int(), jd_tag(JdTag::I64));
+                u.i = cell.to_int();
+                put_jdbmap(m, entry.first, u.d, jd_tag(JdTag::I64));
                 break;
             case ValueType::ARRAY:
                 u.i = (int64_t)(intptr_t)value_to_jdbarray(cell);
@@ -1399,7 +1410,7 @@ JDRT_API int64_t jdrt_map_to_handle(JdRT handle, void* m_ptr) {
 JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
                                    const double* args, int nargs,
                                    int return_tag, const int32_t* tags,
-                                   void* set_tags) {
+                                   void* set_tags, void* get_ret_tag) {
     return bridge_guard(handle, [&]() -> int64_t {
         int task_id = g_async_next_id++;
         auto task = std::make_shared<AsyncTask>();
@@ -1408,7 +1419,7 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
         if (tags && nargs > 0) tags_copy.assign(tags, tags + nargs);
         int rtag = return_tag;
 
-        task->thread = std::thread([fn_ptr, args_copy, tags_copy, set_tags, rtag, task]() {
+        task->thread = std::thread([fn_ptr, args_copy, tags_copy, set_tags, get_ret_tag, rtag, task]() {
             double r = 0.0;
             try {
                 if (set_tags && !tags_copy.empty())
@@ -1431,10 +1442,17 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
                 Value result;
                 int64_t bits;
                 memcpy(&bits, &r, sizeof(bits));
-                switch (rtag) {
+                // A runtime-typed answer: the kind its bits hold is the one
+                // the wrapper left in this thread's channel.
+                int kind = rtag;
+                if (kind == JD_TAG_RUNTIME)
+                    kind = get_ret_tag ? ((int32_t(*)())get_ret_tag)() : JD_TAG_F64;
+                switch (kind) {
                     case JD_TAG_I64:
-                    case JD_TAG_BOOL:
                         result = Value::make_i64(bits);
+                        break;
+                    case JD_TAG_BOOL:
+                        result = Value::make_bool(bits != 0);
                         break;
                     case JD_TAG_STR: {
                         const char* s = (const char*)(intptr_t)bits;
@@ -1446,6 +1464,9 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
                         result = jdbarray_to_value(arr);
                         break;
                     }
+                    case JD_TAG_NATIVE_MAP:
+                        result = jdbmap_to_value((JdbMapFwd*)(intptr_t)bits);
+                        break;
                     case JD_TAG_VM_HANDLE: {
                         JdRTImpl* rt = current_rt();
                         auto it = rt->value_store.find(bits);
@@ -1486,6 +1507,18 @@ JDRT_API double jdrt_val_to_f64(JdRT handle, int64_t h) {
         auto it = rt->value_store.find(h);
         return (it != rt->value_store.end()) ? it->second.to_double() : 0.0;
     }, [] { return 0.0; });
+}
+
+// A stored whole number with all its 64 bits: answers 1 and writes it to
+// out, or answers 0 for any other kind.
+JDRT_API int32_t jdrt_val_whole(JdRT handle, int64_t h, int64_t* out) {
+    return bridge_guard(handle, [&]() -> int32_t {
+        auto* rt = resolve_rt(handle);
+        auto it = rt->value_store.find(h);
+        if (it == rt->value_store.end() || it->second.type != ValueType::INT64) return 0;
+        *out = it->second.i64;
+        return 1;
+    }, [] { return (int32_t)0; });
 }
 
 // The truth of a stored Value, by the interpreter's own rule (an array is
@@ -1980,18 +2013,24 @@ JDRT_API int32_t jdrt_tagged_get(JdRT handle, int64_t val_bits, int32_t val_tag,
                 s ? std::string(s, (size_t)n) : std::string());
             return jd_tag(JdTag::STR);
         }
-        // An integer or a boolean is stored as a double and travels as the
-        // real integer with its own tag, the way jdb_map_get_tagged answers.
-        if (t == jd_tag(JdTag::I64) || t == jd_tag(JdTag::BOOL)) {
+        // An integer is held as its bits and a boolean as a double; both
+        // travel as the real integer with their own tag, the way
+        // jdb_map_get_tagged answers.
+        if (t == jd_tag(JdTag::I64)) {
+            *out_val = u.i;
+            return t;
+        }
+        if (t == jd_tag(JdTag::BOOL)) {
             *out_val = (int64_t)u.d;
             return t;
         }
         // A stored absent value reads back as absent, like a missing key.
         if (t == jd_tag(JdTag::NONE)) return jd_tag(JdTag::NONE);
         *out_val = u.i;
-        // Preserve pointer-ish tags; anything else is treated as f64-in-bits.
+        // Preserve pointer-ish tags and a date; anything else is treated as
+        // f64-in-bits.
         return (t == jd_tag(JdTag::ARR) || t == jd_tag(JdTag::NATIVE_MAP) ||
-                t == jd_tag(JdTag::VM_HANDLE))
+                t == jd_tag(JdTag::VM_HANDLE) || t == jd_tag(JdTag::DATE))
                    ? t : jd_tag(JdTag::F64);
     }, [] { return jd_tag(JdTag::NONE); });
 }
@@ -2101,9 +2140,10 @@ JDRT_API void jdrt_tagged_arr_set(JdRT handle, int64_t val_bits, int32_t val_tag
         if (tag == jd_tag(JdTag::VM_HANDLE) && val_tag != jd_tag(JdTag::VM_HANDLE))
             bits = jdrt_promote_handle(handle, bits);
         if (val_tag == jd_tag(JdTag::NATIVE_MAP)) {
-            // The native map stores a number as itself and a pointer as its bits.
+            // The native map stores a whole number and a pointer as their
+            // bits, any other number as itself.
             double d;
-            if (tag == jd_tag(JdTag::I64) || tag == jd_tag(JdTag::BOOL)) d = (double)bits;
+            if (tag == jd_tag(JdTag::BOOL)) d = (double)bits;
             else memcpy(&d, &bits, 8);
             // The map keeps a copy of a string, as every other setter does, and
             // releases it when the key is written over.

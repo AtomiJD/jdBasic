@@ -142,7 +142,7 @@ jdBasic supports a variety of data types. While variables are variants and can h
 * **Sized numeric types**: `DIM` also accepts explicit widths: `INT16`, `INT32`, `INT64` for signed integers and `FLOAT16`, `FLOAT32`, `FLOAT64` for floating point, plus `CHAR` for a single character and `BYTE`. The classic-BASIC spellings are aliases of these: `INTEGER` and `LONG` are `INT64`, `SHORT` is `INT16`, `DOUBLE` is `FLOAT64`, `SINGLE` is `FLOAT32`, `BOOL` is `BOOLEAN`.
 * **JsonObject**: A special type returned by `JSON.PARSE`, which can be accessed like a Map or Array.
 * **ComObject**: A special type returned by `CREATEOBJECT`, representing an instance of a COM Automation object.
-* **VARIANT**: A variable, parameter or FUNC answer that holds any value: a number, a text, a truth value, a date, an array, a map or `NONE`, and may hold a value of another kind after the next assignment. `AS VARIANT` declares what a declaration without `AS` declares: `DIM v AS VARIANT` is `DIM v`, `FUNC F(x AS VARIANT) AS VARIANT` is `FUNC F(x)`. A `DIM v AS VARIANT` without a value starts as `0`, as `DIM v` does. `TYPEOF` answers the kind of the value it holds now, never `VARIANT`. `VARIANT` is a type name only after `AS`; a variable may still be called `variant`. A value read out of a map or out of an array cell of `AS ARRAY` or `AS DYNAMIC` is a VARIANT. The native compiler is moving to compile every VARIANT as the interpreter's own value (trakr epic #1261); until then `-c` compiles `AS VARIANT` like a declaration without `AS`.
+* **VARIANT**: A variable, parameter or FUNC answer that holds any value: a number, a text, a truth value, a date, an array, a map or `NONE`, and may hold a value of another kind after the next assignment. `AS VARIANT` declares what a declaration without `AS` declares: `DIM v AS VARIANT` is `DIM v`, `FUNC F(x AS VARIANT) AS VARIANT` is `FUNC F(x)`. A parameter without `AS` takes whatever the caller hands it, compiled as interpreted, also an array the caller computes in place: with `FUNC SumSq(x) : RETURN SUM(x * x)`, `SumSq(v - 1)` squares each cell of `v - 1`, whether `v` is a variable of the main program or another FUNC's parameter. A `DIM v AS VARIANT` without a value starts as `0`, as `DIM v` does. `TYPEOF` answers the kind of the value it holds now, never `VARIANT`. `VARIANT` is a type name only after `AS`; a variable may still be called `variant`. A value read out of a map or out of an array cell of `AS ARRAY` or `AS DYNAMIC` is a VARIANT. A whole number written into a map field reads back with all its 64 bits on both backends. The native compiler is moving to compile every VARIANT as the interpreter's own value (trakr epic #1261); until then `-c` compiles `AS VARIANT` like a declaration without `AS`.
 * **DYNAMIC**: A tagged-mixed array, opt-in storage for arrays whose elements have heterogeneous types known only at runtime (e.g. `[m{"name"}, m{"age"}, m{"email"}]`). Each cell carries its own JdTag so reads via `arr[i]` recover the actual type. Use on FUNC parameters or DIM destinations that receive such arrays:
 
 ```basic
@@ -160,7 +160,7 @@ The native compiler emits a `[warn]` diagnostic when a mixed-element array liter
 
 jdBasic has two scalar numeric types:
 
-* **INTEGER**: signed 64-bit, `-9,223,372,036,854,775,808 … 9,223,372,036,854,775,807`
+* **INTEGER**: signed 64-bit, `-9,223,372,036,854,775,808 … 9,223,372,036,854,775,807`. `DIM x AS INTEGER = value` (or `AS LONG`, `AS INT64`) keeps all 64 bits of a whole number that arrives at run time, from a map field (`m{"id"}`), `CHAN.RECV` or `AWAIT`, on both backends; a DOUBLE drops its fraction (`2.5` gives `2`), `TRUE` gives `1` and a text `0`.
 * **DOUBLE**: IEEE-754 64-bit floating point
 
 ### Literals
@@ -202,18 +202,19 @@ PRINT MultiLine$
 | ------------------------------------- | -------------------------- | ------- | ----------------------------------------------------------------------------------------------- |
 | `+` `-` `*`                           | `INTEGER, INTEGER`         | INTEGER | Integer arithmetic (overflow policy applies).                                                   |
 | `+` `-` `*`                           | otherwise                  | DOUBLE  | If any side is DOUBLE, result is DOUBLE.                                                        |
+| `-` (unary)                           | `INTEGER`                  | INTEGER | `0 - x`, so `-0` is `0`. Also for a whole number held by a map field, a `JSON.PARSE` field, a parameter without `AS` or a VARIANT, on both backends. |
 | `/`                                   | any                        | DOUBLE  | Floating division.                                                                              |
-| `\`                                   | numeric (integer division) | INTEGER | **Truncates toward zero**; division by zero is an error.                                        |
-| `MOD`                                 | numeric remainder          | INTEGER | `a - trunc(a/b) * b`; division by zero is an error.                                             |
+| `\`                                   | numeric (integer division) | INTEGER | **Truncates toward zero**; division by zero is an error, also for any zero cell of an array divisor.                                     |
+| `MOD`                                 | numeric remainder          | INTEGER | `a - trunc(a/b) * b`; division by zero is an error, also for any zero cell of an array divisor.                                          |
 | `^`                                   | numeric                    | DOUBLE  | Power.                                                                                          |
 | `BAND` `BOR` `BXOR` `BNOT` `SHL` `SHR` | numeric                    | INTEGER | Operands coerced to 64-bit integer (trunc toward 0 first). `BNOT` is unary prefix. Shift counts are clamped to `0..63`. |
 
-**Arrays:** `+ - * / \ MOD`, the comparisons and the bitwise ops apply **element-wise**. Two arrays of equal length meet cell by cell (rows of a matrix row by row); a flat array of `k` cells meets every row of a matrix with `k` columns (`[N,k] op [k]`); an array of one cell, among them a column `[N,1]` against `[N,k]`, gives its cell to every cell it meets; any other pair of lengths is a type mismatch, `shapes differ: 3 and 2`. A scalar meets every cell. The answer is an array on both backends, and `-c` knows it: `sa + "!"`, `na > 1`, `(na > 1) AND (na < 3)`, `NOT (na > 1)` and `-"abc"` may be assigned to a variable declared `AS ARRAY` and are refused for one declared `AS STRING` or `AS BOOLEAN`. A text joined by `+` onto a value whose kind `-c` cannot tell (`Same(sa) + "!"` with an untyped FUNC) is let through, and a text read from a map field joins onto every cell compiled as well (`sa + cfg{"mark"}`). A text or a number with no array beside it (`r = "x" + k`, `r = LEN(sa)`) is still refused for an `AS ARRAY` variable.
+**Arrays:** `+ - * / \ MOD`, the comparisons and the bitwise ops apply **element-wise**. Two arrays of equal length meet cell by cell (rows of a matrix row by row); a flat array of `k` cells meets every row of a matrix with `k` columns (`[N,k] op [k]`); an array of one cell, among them a column `[N,1]` against `[N,k]`, gives its cell to every cell it meets; any other pair of lengths is a type mismatch, `shapes differ: 3 and 2`. A scalar meets every cell. The answer is an array on both backends, and `-c` knows it: `sa + "!"`, `na > 1`, `(na > 1) AND (na < 3)`, `NOT (na > 1)` and `-"abc"` may be assigned to a variable declared `AS ARRAY` and are refused for one declared `AS STRING` or `AS BOOLEAN`. A text joined by `+` onto a value whose kind `-c` cannot tell (`Same(sa) + "!"` with an untyped FUNC) is let through, and a text read from a map field joins onto every cell compiled as well (`sa + cfg{"mark"}`). A text or a number with no array beside it (`r = "x" + k`, `r = LEN(sa)`) is still refused for an `AS ARRAY` variable. An array read from a map field, or a variable that took one, meets `^`, `MOD`, `\` and the bitwise ops element-wise compiled as well, on either side (`m{"v"} MOD 5`, `100 \ m{"v"}`, `2 ^ m{"w"}`, `m{"v"} BXOR m{"w"}`). `BNOT m{"v"}`, `NOT m{"ok"}`, `(NOT m{"ok"}) AND m{"ok"}` answer an array too, a matrix keeping its shape, and `LENV` of such a value answers its shape; a field holding a scalar still answers a scalar. Unary minus of an array is `0 - cell` for every cell, so a 0 cell stays `0` (`-[0, 5]` is `[0, -5]`), also a cell holding `0.0`, on both backends, a matrix keeping its shape; a scalar follows the unary `-` row of the table above. `*` on an array answers `0` for a zero product of two whole factors, never `-0` (`[0, 5] * -1` is `[0, -5]`, `[-5, 3] * 0` is `[0, 0]`), also a cell or factor holding a whole `0.0` or `-1.0`, on both backends; a factor with a fraction keeps the sign (`[0, 5] * -1.5` is `[-0, -7.5]`).
 **Tensors:** `/` is supported; `\` (integer division) and `MOD` are **not supported** for tensors.
 
 ### Comparisons
 
-* `INTEGER` vs `INTEGER` → integer comparison
+* `INTEGER` vs `INTEGER` → integer comparison, all 64 bits, also when a side is a map field or a VARIANT holding a whole number
 * `DOUBLE` vs `DOUBLE` → double comparison
 * Mixed → promote to **DOUBLE** for comparison
 * **NONE** equals only NONE: `x = NONE` is `TRUE` exactly when `x` is `NONE`, and `x <> NONE` is its negation, so `0 = NONE`, `"" = NONE` and `"x" = NONE` are `FALSE` and `m{"k"} = NONE` tests whether the key is missing, also for a key that holds `0` or `""`. In arithmetic, joining and ordering `NONE` counts as VB6's Empty: `NONE + 1` is `1`, `"a" + NONE` is `"a"`, and `NONE < 1` orders it as `0`. A variable declared without a value starts as `0`, not `NONE`. Interpreter and `-c` alike.
@@ -279,7 +280,7 @@ DIM A AS INTEGER = 2
 DIM M AS MAP = {"Name":"Atomi"}
 ```
 
-`AS DATE` declares a slot that holds a point in time: it reads and prints as a date on both backends, `TYPEOF` answers `DATE`, and one that was declared without a value reads as empty text until something is assigned. A module's `EXPORT DIM name AS DATE` is such a slot too, read and written as `MODULE.name` from the importing program and by its bare name inside the module. Compiled, assigning an `AS DATE` parameter, a map field or an array cell to it keeps it a date; text arriving that way is parsed as `CVDATE` does, and empty text leaves it empty. Compiled, a `FUNC ... AS DATE` whose every `RETURN` is a date call such as `CVDATE` or `DATEADD` answers a date, except an `ASYNC FUNC` or one taken as a function reference with `@`, which answer the date's text.
+`AS DATE` declares a slot that holds a point in time: it reads and prints as a date on both backends, `TYPEOF` answers `DATE`, and one that was declared without a value reads as empty text until something is assigned. A module's `EXPORT DIM name AS DATE` is such a slot too, read and written as `MODULE.name` from the importing program and by its bare name inside the module. Compiled, assigning an `AS DATE` parameter, a map field or an array cell to it keeps it a date; text arriving that way is parsed as `CVDATE` does, and empty text leaves it empty. A date read from a map field, also of a map held in an array cell, arrives in an `AS DATE` parameter as that date and in an `AS STRING` slot as its date and time text, on both backends. A date stored into a text variable, by `DIM s AS STRING = d`, `DIM s$ = d` or a later `s = d` / `s$ = d`, becomes the text `STR$` gives it (`2024-01-15 00:00:00`) on both backends, whether it comes from a variable, a parameter, an array cell, a map field, a builtin such as `DATEADD` or a `FUNC ... AS DATE`; an unset date becomes the empty string. Compiled, a `FUNC ... AS DATE` whose every `RETURN` is a date call such as `CVDATE` or `DATEADD` answers a date, except an `ASYNC FUNC` or one taken as a function reference with `@`, which answer the date's text.
 
 **`DIM array[size1, size2, ...]`**
 Declares an N-dimensional array with given sizes.
@@ -374,6 +375,10 @@ It binds looser than arithmetic and tighter than the pipe, so
 Both backends answer the same. A compiled map carries a tag per value
 and one of them means absent, so `TYPEOF` on a missing key is `NONE`
 whether the program was interpreted or compiled.
+
+A missing key read into a variable declared `AS STRING` is `NONE` on both
+backends too: `DIM s AS STRING = m{"k"}` holds the text `NONE`, and a later
+`s = m{"k"}` leaves `TYPEOF(s)` at `NONE`.
 
 A text key on an array, a text or a tensor names nothing there and reads
 as `NONE` the same way, so `x{"email"}` on a JSON element that turned
@@ -667,11 +672,13 @@ ENDIF
 You can create your own complex data structures, similar to a `struct` in C or a simple class, using the **`TYPE...ENDTYPE`** block. This allows you to group related variables into a single object.
 
 * **`TYPE TypeName`**: Begins the definition of a new custom type.
-* **`MemberName AS Type`** (or `DIM MemberName AS Type`): Inside the block, you declare the data members (properties) of the type. Supported data types include `INTEGER`, `DOUBLE`, `STRING`, `BOOLEAN`, `DATE`, `MAP`, and another user type: a member declared `AS` a user type holds an instance of it (`box.p.x = 3`), its methods answer on it (`box.p.Label()`, also through a variable that took it, `DIM q AS Point = box.p`) unless the type has a `SUB DISPOSE`, and `TYPEOF` answers `OBJECT` for it. A member declared as a whole-number kind (`INTEGER`, `LONG`, `INT64`, `INT32`, `INT16`, `BYTE`) reads back as a whole number on both backends: `TYPEOF` answers `INT64`, and under STRICT it can be assigned to a variable declared `AS INTEGER`. A whole number written into such a member of an instance of a declared `TYPE` keeps all its 64 bits when read by name there; compiled, a read through a parameter without `AS` goes through a double. A keyword cannot name a member (`In AS Inner` is a parse error, since `IN` is a keyword), and anything else in the block than members and methods is refused. Under `OPTION "STRICT"`, which `-c` applies by default, every member needs its `AS` clause (a name ending in `$` counts as `STRING`); a bare member is a compile error, because the native program has no kind to read its value back with.
+* **`MemberName AS Type`** (or `DIM MemberName AS Type`): Inside the block, you declare the data members (properties) of the type. Supported data types include `INTEGER`, `DOUBLE`, `STRING`, `BOOLEAN`, `DATE`, `MAP`, and another user type: a member declared `AS` a user type holds an instance of it (`box.p.x = 3`), its methods answer on it (`box.p.Label()`, also through a variable that took it, `DIM q AS Point = box.p`) unless the type has a `SUB DISPOSE`, and `TYPEOF` answers `OBJECT` for it. A member of the type's own kind (`nxt AS Link` in `TYPE Link`) gets an instance when a write goes through it (`a.nxt.val = 2`, `a.nxt.nxt.val = 3`); a read does not make one. A member declared as a whole-number kind (`INTEGER`, `LONG`, `INT64`, `INT32`, `INT16`, `BYTE`) reads back as a whole number on both backends: `TYPEOF` answers `INT64`, and under STRICT it can be assigned to a variable declared `AS INTEGER`. A whole number written into such a member of an instance of a declared `TYPE` keeps all its 64 bits when read by name there; compiled, a read through a parameter without `AS` goes through a double. A keyword cannot name a member (`In AS Inner` is a parse error, since `IN` is a keyword), and anything else in the block than members and methods is refused. Under `OPTION "STRICT"`, which `-c` applies by default, every member needs its `AS` clause (a name ending in `$` counts as `STRING`); a bare member is a compile error, because the native program has no kind to read its value back with.
 * **`SUB` / `FUNC`**: You can define methods (procedures and functions) that operate on the type's data. Inside a method, use the **`THIS`** keyword to refer to the specific object instance the method was called on. A call runs the method of the instance's own TYPE, whatever other TYPEs have of that name, also on an array cell (`shapes[i].Area()`) and on a variable that took the cell (`s = shapes[i]`); a method that TYPE does not have raises `Undefined function: BOX.LABEL`.
 * **`SUB INIT([params])`**: Optional **constructor**. Runs automatically after the implicit field defaults whenever the type is instantiated with `DIM x AS TypeName(args)`. If `INIT` takes no parameters, it also runs for the bare form `DIM x AS TypeName`. If `INIT` takes parameters, the bare form leaves the object default-initialised so legacy code that calls `obj.INIT(args)` manually keeps working. `DIM x AS TypeName = value` makes no new instance and runs no `INIT`: `x` names the instance `value` gives (a variable, a FUNC result, an array cell, a member or a parameter), as `DIM x AS TypeName : x = value` does, and like that form the native compiler runs `DISPOSE` on `x` when it goes out of scope.
 * **`SUB DISPOSE()`**: Optional **destructor**. Always parameter-less. The interpreter runs `DISPOSE` automatically when the object loses its last reference (going out of scope, being re-assigned, last copy released). The native compiler runs `DISPOSE` when a tracked local goes out of scope (function return / end of `main`); it does *not* fire on re-assignment, since native UDTs are not refcounted.
-* **`ENDTYPE`**: Ends the type definition.
+* **`ENDTYPE`**: Ends the type definition. A `TYPE` declared in a module works inside that module as in a main program: `DIM ps[2] AS Pt`, a member `p AS Pt` of another module `TYPE`, and a parameter `v AS Pt` all name the module's own `Pt`, and `b.p.Twice()` answers on both backends.
+
+`PRINT` of an instance, wherever it is reached (a variable, an array cell, a parameter, a `FUNC` result, or inside an array or a map), shows on both backends `{"__TYPE__": "PT", "X": 1, "Y": 2}`: the type and member names in capitals, the members in declaration order without the methods, a whole number or `DOUBLE` as `PRINT` shows a number, a `BOOLEAN` as `TRUE` or `FALSE`, a `STRING` in double quotes and a `MAP` as `PRINT` shows a map.
 
 ### Instantiation and Usage
 
@@ -834,6 +841,8 @@ These operators perform bit-level calculations on numeric values, which are trea
 * `256 SHR 4` -> 16
 * `-8 SHR 1` -> -4
 * `SHR(value, n)`: the function form also accepts arrays
+
+The function form answers what the infix form answers for every count, cell by cell for arrays: `SHL(2, 64)` is 0 like `2 SHL 64`, and `SHR(-256, 64)` is -1 like `-256 SHR 64`.
 
 Shift precedence is **looser than addition**, **tighter than comparison and BAND/BOR/BXOR**. So `1 SHL 2 + 1` parses as `1 SHL (2 + 1)` = 8, and `5 BAND 3 SHL 1` is `5 BAND (3 SHL 1)` = 4. Use parentheses if in doubt.
 
@@ -2360,7 +2369,7 @@ DIM frame$ = PACK$(">bbss<s", 17, 3, 107, 3, 34678)
 
 ### Math/Arithmetic/Round Functions
 
-All numeric functions are vectorized: they also accept arrays and apply element-wise.
+All numeric functions are vectorized: they also accept arrays and apply element-wise. An array read from a map field, or a variable that took one, is met element-wise compiled as well by `INT`, `SGN`/`SIGN`, `CLAMP` (its first argument) and `LERP` (any of its three), as in `INT(m{"f"})`, `CLAMP(p{"v"}, 0, 1)` on an `AS MAP` parameter or `LERP(0, j{"b"}, 0.5)` on a `JSON.PARSE` map; a map field holding a number answers a number.
 
 #### Trigonometry
 
@@ -2428,7 +2437,7 @@ an array element by element.
 * **`CSNG(x)`**: Roundtrip through 32-bit float, to force single-precision loss on doubles.
 * **`CDBL(x)`**: Cast to double-precision float.
 * **`CBOOL(x)`**: Returns `0` for zero, `1` for any non-zero value.
-* **`STR$(x) -> string$`**: Converts any value to its string form. `PRINT STR$(x)` shows what `PRINT x` shows, also when `x` is an array that sits in a cell (a row of a matrix, a cell of an `AS ARRAY` parameter, a map field): `[10, 100]`, `[a, b]`, `[TRUE, FALSE]`. The array is not changed by the call.
+* **`STR$(x) -> string$`**: Converts any value to its string form. `PRINT STR$(x)` shows what `PRINT x` shows, also when `x` is an array that sits in a cell (a row of a matrix, a cell of an `AS ARRAY` parameter, a map field): `[10, 100]`, `[a, b]`, `[TRUE, FALSE]`. The array is not changed by the call. A VARIANT that took a whole number from `AWAIT` (`DIM v AS VARIANT = AWAIT t`) renders with all its digits on both backends.
 * **`CDATE(str$)`** / **`CVDATE(str$)`**: Parses `"YYYY-MM-DD"` or `"DD.MM.YYYY"`, each optionally with a time, into a `DateTime`. Any other text, such as `"10/05/2026"`, is an error that names it.
 * **`TONUM(str$) -> number`** / **`VAL(str$) -> number`**: Parses a string as a number.
 
@@ -2458,7 +2467,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 
 > **Which builtins change their argument.** A command changes the array or map it is given: `PUSH`, `POP`, `FILLV`, `COPYV`, `MAP.DELETE`, `MAP.CLEAR` and `MAP.MERGE`. Where a command also has a function form (`FILLV(arr, v)`, `COPYV(dst, src)`), the function answers the same, changed array. Every other builtin that answers an array or a map answers a new one and leaves its arguments unchanged: `APPEND`, `INSERT$`, `PLACE`, `MVINS`, `MVLET`, `REVERSE`, `SORT`, `TAKE`, `DROP`, `SLICE`, `SHUFFLE` and the rest. The new array is shallow: a row or a map in one of its cells is the same row or map as in the source, as arrays and maps are shared by reference everywhere (see the mutator note at `FILLV` for a deep copy).
 
-* **`APPEND(array, value)`**: Appends a scalar value or all elements of another array to a given array, returning a new flat 1D array. An instance of a user TYPE is one value: it becomes one cell, `TYPEOF` of that cell is `"OBJECT"`, and the cell read into a variable of the TYPE gives the instance's fields. A lambda given as `value` is one value too, also a closure, the value of a `LAMBDA USE(...)`: it becomes one cell, whatever the other cells hold, texts included, and the cell read into a variable can be called. Two arrays of closures concatenate their cells. Both backends answer alike.
+* **`APPEND(array, value)`**: Appends a scalar value or all elements of another array to a given array, returning a new flat 1D array. An instance of a user TYPE is one value: it becomes one cell, `TYPEOF` of that cell is `"OBJECT"`, and the cell read into a variable of the TYPE gives the instance's fields. A lambda given as `value` is one value too, also a closure, the value of a `LAMBDA USE(...)`: it becomes one cell, whatever the other cells hold, texts included, and the cell read into a variable can be called. Two arrays of closures concatenate their cells. A text from `AWAIT` or `CHAN.RECV` becomes one cell that `PRINT` writes as that text. Both backends answer alike.
 * **`DIFF(array1, array2) -> array`**: Set difference: the elements of `array1` that do not occur in `array2`, in `array1`'s order and with its repeats kept. Elements compare by their string form, so `2` and `"2"` match. `DIFF([1,2,2,3], [2])` is `[1, 3]`. It is not a successive difference (NumPy's `diff`).
 * **`IOTA(N, [B=1], [S=1]) -> vector`**: Generates a vector of N numbers starting from B with step S. B,S defaults to 1 if not provided.
 * **`SUM(array, [axis])`**, **`PRODUCT(array, [axis])`**, **`MIN(array, [axis])`**, **`MAX(array, [axis])`**, **`MEAN(array, [axis])`**, **`MEDIAN(array, [axis])`**, **`VARIANCE(array, [axis])`**, **`STDEV(array, [axis])`**, **`ANY(array, [axis])`**, **`ALL(array, [axis])`**: The reductions. Functions that reduce an array to a single value (`SUM(my_array)`, every cell of every depth) or along one axis (`SUM(my_array, axis)`): the answer is the array with that axis taken out. For a matrix axis 0 reduces down the rows (one value per column) and axis 1 across each row; for a 3-D array `[B][M][K]` axis 0 answers `[M][K]`, axis 2 answers `[B][M]`. An axis the array does not have is an error.
@@ -2525,7 +2534,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 * **`SORT(array, [descending]) -> array`**: Returns a sorted copy of a 1D array, ascending, or descending when `descending` is `TRUE`. When the first element is a string the array sorts as strings (byte order, so `"C"` before `"a"`), otherwise by numeric value. `SORT([3,1,2], TRUE)` is `[3, 2, 1]`. A matrix comes back unchanged; sort rows with `XSORT`.
 * **`XSORT(array, [dimension], [descending_bool]) -> array`**: A high-performance sort that can operate along a dimension of a 2D matrix. Sorts numbers and strings (lexicographic); in a mixed array numbers order before strings. For a 2D matrix, `dimension` selects the column whose values order the rows; string key columns work (`XSORT(rows, 0)` sorts `[["bob",30],["alice",25]]` by name).
 * **`CONVOLVE(array, kernel, [wrap_mode]) -> array`**: Slides `kernel` over `array`, centred on each element, and sums the products; the result has the shape of `array`. A vector takes a vector kernel, a matrix a matrix kernel. The kernel is **not flipped**, so strictly this is a correlation; for a symmetric kernel the two agree, otherwise reverse the kernel first for a true convolution. `wrap_mode` `TRUE` wraps around the edges, `FALSE` (the default) treats cells outside as absent. `CONVOLVE([1,2,3,4], [1,1,1])` is `[3, 6, 9, 7]`.
-* **`PLACE(destination_array, source_array, coordinates_vector) -> array`**: Places a source array into a destination array at a given coordinate. It answers a new array; `destination_array` stays unchanged.
+* **`PLACE(destination_array, source_array, coordinates_vector) -> array`**: Places a source array into a destination array at a given coordinate. It answers a new array; `destination_array` stays unchanged. The destination may have any rank: `coordinates_vector` holds one 0-based entry per axis, outermost first, and the source cell at index `j` along an axis lands at that coordinate plus `j`; cells that fall outside the destination are dropped. `PLACE(ZEROS([6]), [7, 8], [2])` is `[0, 0, 7, 8, 0, 0]`, `PLACE(ZEROS([2, 3]), [[5, 6]], [1, 1])` is `[[0, 0, 0], [0, 5, 6]]`. A destination, source or `coordinates_vector` that is not an array, a coordinate that is not a number, and fewer coordinates than the destination has axes, are errors.
 
 #### Constructors & Flattening
 
@@ -2535,14 +2544,14 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 * **`COPYV dst, src`** / **`COPYV(dst, src) -> dst`**: **In-place** bulk copy from `src` into `dst`. Same-shape fast path is a single `memcpy`. On shape mismatch broadcasts cyclically (`dst[i] = src[i mod len(src)]`) and never throws. `src` may also be a scalar, in which case `COPYV` behaves like `FILLV`. Returns `dst` for chaining.
   > **Mutator note:** `FILLV` and `COPYV` modify the destination array's storage in place (unlike `ZEROS` which allocates a fresh array, or `dst = src + 0` which deep-copies). Use for bulk pixel buffers, visplane resets, and any hot loop where you'd otherwise pay per-element jdBasic overhead.
 * **`RANGE(start, stop, [step=1]) -> vector`**: Python-style range; returns `[start, start+step, ..., stop)`.
-* **`LINSPACE(start, stop, n) -> vector`**: Returns `n` evenly spaced samples over `[start, stop]` inclusive.
+* **`LINSPACE(start, stop, n) -> vector`**: Returns `n` evenly spaced samples over `[start, stop]` inclusive. `n = 0` gives an empty vector and `n = 1` gives `[start]`.
 * **`FLATTEN(array) -> vector`**: Flattens a multi-dimensional array into a 1D vector.
 * **`ZIP(arr1, arr2, ...) -> 2D matrix`**: Combines multiple vectors into a matrix where each row is `[arr1[i], arr2[i], ...]`.
 
 #### Searching & Counting
 
 * **`INDEXOF(array, value) -> number`**: Same as `FIND_IN_ARRAY`: returns the first 0-based index of a value, or -1 if not found.
-* **`COUNT(array, [value]) -> number`**: Counts occurrences of `value` in `array`. Without the second argument, returns the total length.
+* **`COUNT(array, [value]) -> number`**: Counts occurrences of `value` in `array`. A text value counts the cells whose text is equal to it (exact, case-sensitive), so `COUNT(SPLIT("a,b,a", ","), "a")` is 2; a number cell counts when its text as `PRINT` writes it is equal, so `COUNT([1, 2, 2], "2")` is 2. Without the second argument, returns the total length.
 * **`POP(array) -> value`** / **`PUSH(array, value)`**: Stack-like operations on an array. `PUSH` adds `value` at the end, `POP` removes the last cell and answers it; both change the array itself. A lambda pushed onto an array is one cell, also onto an array that holds texts, and the cell read into a variable can be called.
 * **`HISTOGRAM(array, [bins]) -> array`**: Counts the values in `bins` equal-width bins (default 10) from the smallest to the largest value; the largest value lands in the last bin. Returns the counts only.
 * **`HISTEDGES(array, [bins]) -> array`**: The `bins + 1` edges those counts fall between. `HISTOGRAM([1,2,2,3,3,3,4], 4)` is `[1, 2, 3, 1]` and `HISTEDGES` of the same call is `[1, 1.75, 2.5, 3.25, 4]`.
@@ -2642,8 +2651,8 @@ SQL.CLOSE(db)
 * **`FORMAT_DATE$(date, format_string$ [, tz_hours]) -> string$`**: Formats a `DateTime` using C-style specifiers (`%Y`, `%m`, `%d`, `%H`, `%M`, `%S`, ...). Without `tz_hours` the wall-clock is local time; with `tz_hours` the output reflects the chosen UTC offset (`0` = UTC, `2` = UTC+2, `-5` = UTC−5, `5.5` = UTC+5:30). A specifier outside the C99 set (`%a %A %b %B %c %C %d %D %e %F %g %G %h %H %I %j %m %M %n %p %r %R %S %t %T %u %U %V %w %W %x %X %y %Y %z %Z %%`, optionally with the `E` or `O` modifier or the `#` flag) raises an error on every platform, as does a year the C library cannot show.
 * **`DATE.UTC(year, month, day [, hour [, minute [, second]]]) -> DateTime`**: Builds a `DateTime` from UTC components. Month is 1-12, day is 1-31. Omitted time components default to zero.
 * **`DATE.PARTS(date [, tz_hours]) -> object`**: Breaks a `DateTime` into a map with keys `year`, `month`, `day`, `hour`, `minute`, `second`, `weekday` (0=Sunday ... 6=Saturday), `yday` (1..366). With `tz_hours` the wall-clock fields reflect the chosen offset.
-* **`YEAR(date)`**, **`MONTH(date)`**, **`DAY(date)`**: Extract the year (four digits), month (1-12), or day of month (1-31) from a `DateTime`.
-* **`HOUR(date)`**, **`MINUTE(date)`**, **`SECOND(date)`**: Extract the time-of-day components.
+* **`YEAR(date)`**, **`MONTH(date)`**, **`DAY(date)`**: Extract the year (four digits), month (1-12), or day of month (1-31) from a `DateTime`. Text in a form `CVDATE` takes is read as that date, on both backends.
+* **`HOUR(date)`**, **`MINUTE(date)`**, **`SECOND(date)`**: Extract the time-of-day components. Text in a form `CVDATE` takes is read as that date, on both backends.
 * **`WEEKDAY(date) -> number`**: Returns the day of the week (0=Sunday ... 6=Saturday).
 * **`EOMONTH(date [, offset_months]) -> DateTime`**: Returns the last day (midnight, local) of the month `offset_months` away from `date` (Excel-style; `offset` defaults to 0). Days-in-month is then just `DAY(EOMONTH(d))`, with leap years handled and no lookup table. Vectorises element-wise over a date array.
 * **`DATERANGE(start, end [, unit$="D"] [, step=1]) -> array`**: Array of `DateTime`s from `start` to `end` **inclusive**, stepping by `step` units. Calendar units `D`/`W`/`M`/`Y` advance by whole local calendar days/weeks/months/years (DST-safe: a "day" never drifts by an hour); clock units `H`/`N`/`S` advance by fixed seconds. A negative `step` counts down. Example: `DATERANGE(checkin, checkout, "D")`.
@@ -2713,8 +2722,8 @@ a `FOR EACH` variable, is a date compiled as well. `FORMAT_DATE$` accepts both a
 * **`TYPEOF(value) -> string$`**: Returns the type name as a string: `"INT64"`, `"FLOAT64"`, `"STRING"`, `"BOOLEAN"`, `"ARRAY"`, `"OBJECT"` (every map), `"DATE"`, `"FUNCREF"` or `"NONE"`. There is no `"NUMBER"`; use `ISNUM(v)` to test for a number. Compiled with `-c`, a number read out of an array is `FLOAT64`, and a function reference held in a variable is `FUNCREF` (the interpreter answers `STRING`).
 * **`ISNUM(v) -> bool`**: `TRUE` if `v` is a number (integer or double). A truth value is not a number: `ISNUM(TRUE)` is `FALSE`, also for `true` and `false` read from JSON.
 * **`ISSTR(v) -> bool`**: `TRUE` if `v` is a string.
-* **`ISARR(v) -> bool`**: `TRUE` if `v` is an array.
-* **`ISMAP(v) -> bool`**: `TRUE` if `v` is a map/object.
+* **`ISARR(v) -> bool`**: `TRUE` if `v` is an array. An instance of a user TYPE is not one: `ISARR` answers `FALSE` for it, on both backends, while a whole array of instances (`DIM ps[2] AS Pt`) is an array.
+* **`ISMAP(v) -> bool`**: `TRUE` if `v` is a map/object, also an instance of a user TYPE (a variable, a parameter, a cell of a typed array, a map value or a member declared AS a TYPE).
 * **`ISBOOL(v) -> bool`**: `TRUE` if `v` is a boolean.
 
   These five answer by the kind of the value `v` has when the program runs, whatever the argument is written as: a calculation (`ISNUM(n + 1)`, `ISARR(a * 2)`), a call (`ISSTR(UCASE$(s))`, `ISMAP(Record())`), a `TYPE` member declared as a number, `STRING` or `BOOLEAN` (`ISNUM(q.x)`) or `??`. Compiled and interpreted answer alike, and the argument runs once. Compiled, the five tests answer `FALSE` for a member declared `AS MAP`, `AS DATE` or as another `TYPE`; a `FUNC` that answers NaN is not a number, as `TYPEOF` calls it `NONE`.
@@ -4434,7 +4443,7 @@ This section describes functions for low-level, background-threaded tasks, disti
 ### Async Functions
 
 * **`ASYNC FUNC FUNCTIONNAME(args)`**: Marks a function as asynchronous.
-* **`AWAIT task`**: Waits for the given task to be completed and returns the result of the function.
+* **`AWAIT task`**: Waits for the given task to be completed and returns the result of the function. The result has the kind the function returns: a whole number from an `AS INTEGER` function, `TRUE` or `FALSE` from an `AS BOOLEAN` one. A call of an `ASYNC FUNC` answers a task, also when its name ends in `$`: `DIM tasks = [Echo$("a"), Echo$("b")]` holds two tasks, and `AWAIT tasks[i]` waits for each.
 
 ### LLM Streaming via Channel (sugar)
 
@@ -4570,7 +4579,18 @@ across `ASYNC FUNC` consumers/producers. The call site for an ASYNC
 FUNC emits a `__jdrt_async_spawn` runtime call that detaches a thread
 running the function via its `__funcref_*` wrapper, then returns the
 task id (`AWAIT` consumes it through the VM-handle path so any return
-type makes it back).
+type makes it back). The answer keeps the kind the FUNC gives it, as in
+the interpreter: an `AS INTEGER` FUNC answers a whole number with all 64
+bits, so `PRINT AWAIT t`, `STR$(AWAIT t)` and `(AWAIT t)` with `+`,
+`-`, `*` against a whole number keep every digit, and an `AS BOOLEAN`
+FUNC answers `TRUE` or `FALSE`. An
+untyped FUNC that hands back what it was given answers that kind.
+A plain `x = AWAIT t` into a variable declared `AS DOUBLE`, `AS INTEGER`
+or `AS BOOLEAN` stores what `DIM x AS T = AWAIT t` stores, and the
+variable keeps its declared kind.
+A cell store `d[i] = AWAIT t` or `d[i] = CHAN.RECV(ch)` puts a text into
+the cell as that text and a number as that number, in a 1D or 2D array,
+also inside a `SUB` the array was handed to.
 
 `FOR EACH v IN ch` walks a channel only in the interpreter; compiled, it
 raises an error. Use the explicit `DO ... CHAN.RECV ... IS_EOF` loop for
@@ -4580,7 +4600,9 @@ Native channel `RECV` returns the underlying value via the VM-handle
 path (so mixed-type payloads survive intact). Numeric values materialise
 through `f64`, which means STRICT-mode native code needs DOUBLE
 accumulators (`DIM total AS DOUBLE = 0.0`) when summing recv'd
-integers. Interp keeps the original tag and accepts either.
+integers. Interp keeps the original tag and accepts either. A plain
+`got = CHAN.RECV(ch)` into a variable declared `AS DOUBLE` stores the
+number, as `DIM got AS DOUBLE = CHAN.RECV(ch)` does.
 
 | Native | Signature | Behaviour |
 |---|---|---|

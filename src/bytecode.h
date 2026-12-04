@@ -141,6 +141,8 @@ enum class OpCode : uint8_t {
 
 // Flag in the CAST operand: cast numbers and booleans, pass any other value through.
 constexpr uint8_t CAST_SCALAR_ONLY = 0x80;
+// Flag in the CAST operand: cast a date, pass any other value through.
+constexpr uint8_t CAST_DATE_ONLY = 0x40;
 
 struct Chunk {
     std::vector<uint8_t> code;
