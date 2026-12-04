@@ -13082,7 +13082,7 @@ void LLVMCodegen::codegen_print(const Stmt& stmt) {
         // Special case: PRINT arr[idx] - use runtime-aware printer that
         // handles ptr-encoded strings in nested arrays (e.g. SPLIT results).
         const Expr& pe = *stmt.print_exprs[i];
-        ScopedReadOnly _ro(this, &pe);
+        ScopedReadOnly _ro(this, read_only_target(&pe));
         // A string key (`arr{"k"}`) parses to INDEX too; routing it through the
         // numeric __print_arr_elem would hand an i8* where an i64 index is
         // expected and the IR verifier aborts the whole compile. Only take this
@@ -15564,10 +15564,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     r.val = rc_born(r.val, r.tag, !r.fresh_flat);
                 }
                 if (rc_on && !rc_escape && r.tag == JD_TAG_ARR &&
-                    (&expr == cell_owner_rhs || (iif && &expr == read_only_operand))) {
+                    (&expr == cell_owner_rhs ||
+                     (&expr == read_only_operand && (iif || !hands_on_cells(expr))))) {
                     // Texts handed on from an argument become the array's
                     // own copies; texts made for this answer are its already,
-                    // and IIF's are in the rows it made as well.
+                    // and IIF's are in the rows it made as well. An answer
+                    // that is only read in place owns the texts made for it.
                     auto& fn = runtime_funcs[iif ? "__rc_own_iif_cells"
                                            : hands_on_cells(expr) ? "__rc_take_cells" : "__rc_own_cells"];
                     LLVMValueRef a[] = { rc_bits(r.val) };
@@ -22592,7 +22594,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         {
             bool cell = expr.args[0] && expr.args[0]->kind == ExprKind::INDEX;
             ScopedLeafTag _lt(this, cell ? JD_TAG_RUNTIME : -1);
-            ScopedReadOnly _ro(this, expr.args[0].get());
+            ScopedReadOnly _ro(this, read_only_target(expr.args[0].get()));
             av = codegen_expr(*expr.args[0]);
         }
         if (av.tag == JD_TAG_STR) {

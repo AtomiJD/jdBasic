@@ -732,6 +732,13 @@ private:
         ScopedReadOnly(LLVMCodegen* c, const Expr* e) : cg(c), saved(c->read_only_operand) { c->read_only_operand = e; }
         ~ScopedReadOnly() { cg->read_only_operand = saved; }
     };
+    // A cell of a call's answer read in place (`LEN(SPLIT(s$, ",")[0])`):
+    // the answer is the operand that is only read.
+    static const Expr* read_only_target(const Expr* e) {
+        if (e && e->kind == ExprKind::INDEX && e->left && e->left->kind == ExprKind::CALL)
+            return e->left.get();
+        return e;
+    }
     std::unordered_set<std::string> iif_returning_funcs;
     // Variables only ever given array or map literals, whose cells are only
     // read in place: a container written into one of their cells, from a

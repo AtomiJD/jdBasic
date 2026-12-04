@@ -1,0 +1,70 @@
+' An array of texts made for one expression and only read there (the
+' argument of LEN, a PRINT item) gives back its texts with the array:
+' LEN(SPLIT(...)) in a loop uses no more heap after 20000 passes than after
+' 1000. Each text is the array's own, so reading a cell before the array
+' goes still answers it.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+CONST HEAP_LIMIT = 4096
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+SUB RunLen(passes AS INTEGER)
+    DIM i AS INTEGER
+    DIM n AS INTEGER = 0
+    FOR i = 1 TO passes
+        n = n + LEN(SPLIT("p,q," + STR$(i MOD 10), ","))
+    NEXT i
+ENDSUB
+
+SUB RunCellLen(passes AS INTEGER)
+    DIM i AS INTEGER
+    DIM n AS INTEGER = 0
+    FOR i = 1 TO passes
+        n = n + LEN(SPLIT("ab,c", ",")[0])
+    NEXT i
+ENDSUB
+
+SUB CheckSteady(form AS INTEGER, label$)
+    IF form = 1 THEN RunLen(1000) ELSE RunCellLen(1000)
+    DIM before AS INTEGER = SYS.HEAP()
+    IF form = 1 THEN RunLen(20000) ELSE RunCellLen(20000)
+    DIM middle AS INTEGER = SYS.HEAP()
+    IF form = 1 THEN RunLen(20000) ELSE RunCellLen(20000)
+    DIM after AS INTEGER = SYS.HEAP()
+    DIM grown AS INTEGER = middle - before
+    IF after - middle < grown THEN grown = after - middle
+    IF grown >= HEAP_LIMIT THEN PRINT "  grown by "; grown; " bytes: "; label$
+    Check(grown < HEAP_LIMIT, label$ + " uses no more heap after 20000 passes")
+ENDSUB
+
+Check(LEN(SPLIT("a,b,c", ",")) = 3, "LEN of SPLIT counts the parts")
+Check(LEN(SPLIT("ab,c", ",")[0]) = 2, "LEN of a cell of SPLIT is the cell's length")
+Check(SPLIT("x,y" + STR$(7), ",")[1] = "y7", "a cell of SPLIT read in place")
+
+DIM total AS INTEGER = 0
+DIM k AS INTEGER
+FOR k = 1 TO 50
+    total = total + LEN(SPLIT("a,b," + STR$(k), ","))
+NEXT k
+Check(total = 150, "LEN of SPLIT in a loop counts three parts each pass")
+
+OUTPUT.CAPTURE_BEGIN
+PRINT SPLIT("p,q,r", ",")
+DIM shown$ = OUTPUT.CAPTURE_END$()
+Check(INSTR(shown$, "q") >= 0, "PRINT of SPLIT shows its texts")
+
+CheckSteady(1, "LEN(SPLIT(...))")
+CheckSteady(2, "LEN(SPLIT(...)[0])")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
