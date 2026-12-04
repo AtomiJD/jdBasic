@@ -638,7 +638,10 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         vector_in(v, 4, q, p, fn);
         double len = std::sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
         if (len == 0) fail(fn, quoted(p) + " has length 0");
-        for (int i = 0; i < 4; i++) o.quaternion[i] = q[i] / len;
+        if (!std::isfinite(len)) fail(fn, quoted(p) + " needs 4 finite numbers");
+        // One that has length 1 already keeps its digits, so a saved tree reads back the same.
+        const bool unit = std::fabs(len - 1.0) <= 1e-15;
+        for (int i = 0; i < 4; i++) o.quaternion[i] = unit ? q[i] : q[i] / len;
         return;
     }
     if (p == "scale") {
@@ -808,6 +811,33 @@ void free_object(int64_t handle, const char* fn) {
     }
     for (MapSlot& m : o.maps) use(m.texture, 0);
     g_objects[(size_t)handle - 1].reset();
+}
+
+int64_t clone_tree(int64_t root, const char* fn) {
+    const Object& top = object_at(root, fn);
+    if (!is_node(top.kind))
+        fail(fn, "the argument must be a node, " + std::to_string(root) + " is a \"" + kind_name(top.kind) + "\"");
+    struct Pair { int64_t source, parent; };
+    std::vector<Pair> todo{{root, 0}};
+    int64_t result = 0;
+    for (size_t i = 0; i < todo.size(); i++) {
+        const Pair now = todo[i];
+        const Object* source = find(now.source);
+        if (!source) continue;
+        auto copy = std::make_unique<Object>(*source);
+        copy->parent = now.parent;
+        copy->children.clear();
+        copy->users = 0;
+        if (Object* shared = find(copy->geometry)) shared->users++;
+        if (Object* shared = find(copy->material)) shared->users++;
+        const std::vector<int64_t> kids = source->children;
+        g_objects.push_back(std::move(copy));
+        const int64_t made = (int64_t)g_objects.size();
+        if (now.parent != 0) find(now.parent)->children.push_back(made);
+        else result = made;
+        for (int64_t kid : kids) todo.push_back({kid, made});
+    }
+    return result;
 }
 
 void local_matrix(const Object& o, double m[16]) {

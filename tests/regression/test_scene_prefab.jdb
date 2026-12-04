@@ -1,0 +1,1446 @@
+' Prefabs: SCENE.CLONE copies a node and everything below it, SCENE.SAVE
+' writes a tree as JSON text and SCENE.LOAD makes it again. Nothing is drawn;
+' the files are read back with JSON.PARSE and BINREADER$.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM tmpDir$ AS STRING = ""
+DIM madeFiles AS ARRAY = []
+DIM q$ AS STRING = CHR$(34)
+DIM lastLoadMsg$ AS STRING = ""
+DIM pictureKeys AS ARRAY = ["map", "emissivemap", "normalmap", "roughnessmap", "metalnessmap"]
+
+' A legal prefab with one texture, geometry, material and mesh; ' stands for ".
+DIM goodBase$ AS STRING = "{'prefab': 1, 'textures': [{'file': 't.png'}], 'geometries': [{'kind': 'box'}], 'materials': [{'kind': 'basic', 'map': {'texture': 0}}], 'root': {'kind': 'group', 'name': 'top', 'position': [1, 2, 3], 'children': [{'kind': 'mesh', 'name': 'm', 'geometry': 0, 'material': 0}]}}"
+
+DIM outNode AS INTEGER = 0
+DIM outCopy AS INTEGER = 0
+DIM outBack AS INTEGER = 0
+DIM outPath$ AS STRING = ""
+DIM outName$ AS STRING = ""
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB TextCheck(got$, want$, label$)
+    IF got$ <> want$ THEN
+        PRINT "  got: "; got$
+        PRINT "  want: "; want$
+    ENDIF
+    Check(got$ = want$, label$)
+ENDSUB
+
+SUB IntCheck(got AS INTEGER, want AS INTEGER, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+FUNC SameExact(a AS ARRAY, b AS ARRAY) AS BOOLEAN
+    IF LEN(a) <> LEN(b) THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM same AS BOOLEAN = TRUE
+    FOR i = 0 TO LEN(a) - 1
+        IF CDBL(a[i]) <> CDBL(b[i]) THEN same = FALSE
+    NEXT i
+    RETURN same
+ENDFUNC
+
+' Every number equal, not merely close.
+SUB ExactCheck(got AS ARRAY, want AS ARRAY, label$)
+    DIM ok AS BOOLEAN = SameExact(got, want)
+    IF NOT ok THEN
+        PRINT "  got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+SUB CloseCheck(got AS ARRAY, want AS ARRAY, label$)
+    DIM ok AS BOOLEAN = LEN(got) = LEN(want)
+    DIM i AS INTEGER
+    IF ok THEN
+        FOR i = 0 TO LEN(got) - 1
+            IF ABS(CDBL(got[i]) - CDBL(want[i])) > 0.000001 THEN ok = FALSE
+        NEXT i
+    ENDIF
+    IF NOT ok THEN
+        PRINT "  got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' The call raised and its message starts with the name of the builtin.
+SUB Raises(msg$, prefix$, label$)
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, prefix$)
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' The object as an error names it.
+FUNC Located$(kindName$, h AS INTEGER, shown$) AS STRING
+    IF shown$ = "" THEN RETURN "(" + kindName$ + " " + STR$(h) + ")"
+    RETURN "(" + kindName$ + " " + STR$(h) + " " + q$ + shown$ + q$ + ")"
+ENDFUNC
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = tmpDir$ + "/" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        IF FILE.EXISTS(onePath$) THEN KILL onePath$
+    NEXT i
+    IF tmpDir$ <> "" ANDALSO FILE.EXISTS(tmpDir$) THEN RMDIR tmpDir$
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) THEN RETURN FALSE
+    IF NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM bytesA$ AS STRING = BINREADER$(pathA$)
+    DIM bytesB$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(bytesA$) > 0 ANDALSO bytesA$ = bytesB$
+ENDFUNC
+
+FUNC Js$(text$) AS STRING
+    RETURN REPLACE$(text$, "'", q$)
+ENDFUNC
+
+' Writes a hand-made prefab and answers its path.
+FUNC WriteJson$(fileName$, text$) AS STRING
+    DIM full$ AS STRING = NewPath$(fileName$)
+    TXTWRITER full$, Js$(text$)
+    RETURN full$
+ENDFUNC
+
+' base$ with one part exchanged; a part that is not there is a slip of this file.
+FUNC Swap$(base$, part$, other$) AS STRING
+    DIM changed$ AS STRING = REPLACE$(base$, part$, other$)
+    IF changed$ = base$ THEN THROW "the fixture text does not hold " + part$
+    RETURN changed$
+ENDFUNC
+
+FUNC Nested$(levels AS INTEGER) AS STRING
+    DIM s$ AS STRING = "{'kind': 'group', 'name': 'leaf'}"
+    DIM i AS INTEGER
+    FOR i = 1 TO levels
+        s$ = "{'kind': 'group', 'name': 'n', 'children': [" + s$ + "]}"
+    NEXT i
+    RETURN s$
+ENDFUNC
+
+' ---- typed reads that never raise ----
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM got AS STRING = "(error)"
+    TRY
+        got = SCENE.GET(h, prop$)
+    CATCH
+        got = "(error) " + ERRMSG$
+    ENDTRY
+    RETURN got
+ENDFUNC
+
+FUNC GetInt(h AS INTEGER, prop$) AS INTEGER
+    DIM got AS INTEGER = -1
+    TRY
+        got = SCENE.GET(h, prop$)
+    CATCH
+        got = -1
+    ENDTRY
+    RETURN got
+ENDFUNC
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    DIM got AS DOUBLE = -987654
+    TRY
+        got = CDBL(SCENE.GET(h, prop$))
+    CATCH
+        got = -987654
+    ENDTRY
+    RETURN got
+ENDFUNC
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = []
+    TRY
+        got = SCENE.GET(h, prop$)
+    CATCH
+        got = [-987654]
+    ENDTRY
+    RETURN got
+ENDFUNC
+
+FUNC GetFlag$(h AS INTEGER, prop$) AS STRING
+    DIM answer$ AS STRING = "(error)"
+    DIM b AS BOOLEAN = FALSE
+    TRY
+        b = SCENE.GET(h, prop$)
+        answer$ = "FALSE"
+        IF b THEN answer$ = "TRUE"
+    CATCH
+        answer$ = "(error)"
+    ENDTRY
+    RETURN answer$
+ENDFUNC
+
+' The type of what a property reads: a picture is a STRING or a handle.
+FUNC ValueType$(h AS INTEGER, prop$) AS STRING
+    DIM answer$ AS STRING = "(error)"
+    TRY
+        answer$ = TYPEOF(SCENE.GET(h, prop$))
+    CATCH
+        answer$ = "(error)"
+    ENDTRY
+    RETURN answer$
+ENDFUNC
+
+FUNC FindIn(top AS INTEGER, nodePath$) AS INTEGER
+    DIM got AS INTEGER = 0
+    TRY
+        got = SCENE.FIND(top, nodePath$)
+    CATCH
+        got = 0
+    ENDTRY
+    RETURN got
+ENDFUNC
+
+' The names of the children in their order, joined with commas.
+FUNC ChildNames$(h AS INTEGER) AS STRING
+    DIM kids AS ARRAY = GetArr(h, "children")
+    DIM joined$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(kids) - 1
+        IF i > 0 THEN joined$ = joined$ + ","
+        joined$ = joined$ + GetText$(CINT(kids[i]), "name")
+    NEXT i
+    RETURN joined$
+ENDFUNC
+
+' How many numbers of a are also in b.
+FUNC SharedCells(a AS ARRAY, b AS ARRAY) AS INTEGER
+    DIM hits AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM j AS INTEGER
+    FOR i = 0 TO LEN(a) - 1
+        FOR j = 0 TO LEN(b) - 1
+            IF CINT(a[i]) = CINT(b[j]) THEN hits = hits + 1
+        NEXT j
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+' ---- comparing dumps ----
+
+FUNC IsPictureKey(keyName$) AS BOOLEAN
+    DIM i AS INTEGER
+    DIM one$ AS STRING
+    DIM hit AS BOOLEAN = FALSE
+    FOR i = 0 TO LEN(pictureKeys) - 1
+        one$ = pictureKeys[i]
+        IF one$ = keyName$ THEN hit = TRUE
+    NEXT i
+    RETURN hit
+ENDFUNC
+
+' The first place where a and b differ, or "". Every "handle" is left out, and
+' so is a picture that both sides name by a handle. Numbers may be slack apart.
+FUNC DiffValue$(a AS VARIANT, b AS VARIANT, where$, slack AS DOUBLE) AS STRING
+    DIM ta$ AS STRING = TYPEOF(a)
+    DIM tb$ AS STRING = TYPEOF(b)
+    DIM i AS INTEGER
+    DIM d$ AS STRING = ""
+    IF ta$ = "OBJECT" THEN
+        IF tb$ <> "OBJECT" THEN RETURN where$ + ": a map against " + tb$
+        DIM ma AS MAP = a
+        DIM mb AS MAP = b
+        IF MAP.SIZE(ma) <> MAP.SIZE(mb) THEN RETURN where$ + ": " + STR$(MAP.SIZE(ma)) + " keys against " + STR$(MAP.SIZE(mb))
+        DIM names AS ARRAY = MAP.KEYS(ma)
+        DIM keyName$ AS STRING = ""
+        FOR i = 0 TO LEN(names) - 1
+            keyName$ = names[i]
+            IF d$ = "" ANDALSO keyName$ <> "handle" THEN
+                IF NOT MAP.EXISTS(mb, keyName$) THEN
+                    d$ = where$ + "/" + keyName$ + ": only in the first"
+                ELSEIF IsPictureKey(keyName$) ANDALSO TYPEOF(ma{keyName$}) <> "STRING" ANDALSO TYPEOF(mb{keyName$}) <> "STRING" THEN
+                    d$ = ""
+                ELSE
+                    d$ = DiffValue$(ma{keyName$}, mb{keyName$}, where$ + "/" + keyName$, slack)
+                ENDIF
+            ENDIF
+        NEXT i
+        RETURN d$
+    ENDIF
+    IF ta$ = "ARRAY" THEN
+        IF tb$ <> "ARRAY" THEN RETURN where$ + ": an array against " + tb$
+        DIM aa AS ARRAY = a
+        DIM ab AS ARRAY = b
+        IF LEN(aa) <> LEN(ab) THEN RETURN where$ + ": " + STR$(LEN(aa)) + " cells against " + STR$(LEN(ab))
+        FOR i = 0 TO LEN(aa) - 1
+            IF d$ = "" THEN d$ = DiffValue$(aa[i], ab[i], where$ + "[" + STR$(i) + "]", slack)
+        NEXT i
+        RETURN d$
+    ENDIF
+    IF ta$ = "STRING" ORELSE tb$ = "STRING" THEN
+        IF ta$ <> tb$ THEN RETURN where$ + ": " + ta$ + " against " + tb$
+        DIM sa$ AS STRING = a
+        DIM sb$ AS STRING = b
+        IF sa$ <> sb$ THEN RETURN where$ + ": " + q$ + sa$ + q$ + " against " + q$ + sb$ + q$
+        RETURN ""
+    ENDIF
+    IF ta$ = "BOOLEAN" ORELSE tb$ = "BOOLEAN" THEN
+        IF ta$ <> tb$ THEN RETURN where$ + ": " + ta$ + " against " + tb$
+        DIM ba AS BOOLEAN = a
+        DIM bb AS BOOLEAN = b
+        IF ba <> bb THEN RETURN where$ + ": " + STR$(ba) + " against " + STR$(bb)
+        RETURN ""
+    ENDIF
+    IF tb$ = "OBJECT" ORELSE tb$ = "ARRAY" THEN RETURN where$ + ": a number against " + tb$
+    DIM na AS DOUBLE = CDBL(a)
+    DIM nb AS DOUBLE = CDBL(b)
+    IF ABS(na - nb) > slack ORELSE (slack = 0 ANDALSO na <> nb) THEN RETURN where$ + ": " + STR$(na) + " against " + STR$(nb) + ", apart by " + STR$(na - nb)
+    RETURN ""
+ENDFUNC
+
+FUNC TreeDiff$(a AS INTEGER, b AS INTEGER, slack AS DOUBLE) AS STRING
+    DIM d$ AS STRING = ""
+    TRY
+        d$ = DiffValue$(SCENE.DUMP(a), SCENE.DUMP(b), "", slack)
+    CATCH
+        d$ = "(error) " + ERRMSG$
+    ENDTRY
+    RETURN d$
+ENDFUNC
+
+' SCENE.DUMP of both trees is the same except for the handles.
+SUB SameTree(a AS INTEGER, b AS INTEGER, slack AS DOUBLE, label$)
+    DIM d$ AS STRING = TreeDiff$(a, b, slack)
+    IF d$ <> "" THEN PRINT "  first difference at: "; d$
+    Check(d$ = "", label$)
+ENDSUB
+
+' The properties named in props read the same on both objects.
+SUB SameProps(a AS INTEGER, b AS INTEGER, props AS ARRAY, label$)
+    DIM d$ AS STRING = ""
+    DIM i AS INTEGER
+    DIM prop$ AS STRING = ""
+    TRY
+        FOR i = 0 TO LEN(props) - 1
+            prop$ = props[i]
+            IF d$ = "" THEN d$ = DiffValue$(SCENE.GET(a, prop$), SCENE.GET(b, prop$), prop$, 0)
+        NEXT i
+    CATCH
+        d$ = "(error) " + ERRMSG$
+    ENDTRY
+    IF d$ <> "" THEN PRINT "  first difference at: "; d$
+    Check(d$ = "", label$)
+ENDSUB
+
+FUNC DumpText$(h AS INTEGER) AS STRING
+    DIM s$ AS STRING = ""
+    TRY
+        s$ = JSON.STRINGIFY$(SCENE.DUMP(h))
+    CATCH
+        s$ = "(error) " + ERRMSG$
+    ENDTRY
+    RETURN s$
+ENDFUNC
+
+' ---- the message a call raises, or "(no error)" ----
+
+FUNC CloneError$(node AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        got = SCENE.CLONE(node)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SaveError$(node AS VARIANT, filePath$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SAVE(node, filePath$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC LoadError$(filePath$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        got = SCENE.LOAD(filePath$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FreeError$(h AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.FREE(h)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' The top node of the file, or 0 with the message in lastLoadMsg$.
+FUNC LoadTop(filePath$) AS INTEGER
+    DIM top AS INTEGER = 0
+    lastLoadMsg$ = "(no error)"
+    TRY
+        top = SCENE.LOAD(filePath$)
+    CATCH
+        lastLoadMsg$ = ERRMSG$
+        top = 0
+    ENDTRY
+    RETURN top
+ENDFUNC
+
+FUNC CloneOf(node AS INTEGER) AS INTEGER
+    DIM twin AS INTEGER = 0
+    TRY
+        twin = SCENE.CLONE(node)
+    CATCH
+        PRINT "  SCENE.CLONE raised: "; ERRMSG$
+        twin = 0
+    ENDTRY
+    RETURN twin
+ENDFUNC
+
+' A hand-made file is refused: the error starts with SCENE.LOAD and names the file.
+SUB LoadRefused(fileName$, text$, label$)
+    DIM msg$ AS STRING = LoadError$(WriteJson$(fileName$, text$))
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, "SCENE.LOAD") ANDALSO INSTR(msg$, fileName$) >= 0
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$ + ": an error that starts with SCENE.LOAD and names the file " + fileName$)
+ENDSUB
+
+' ---- reading a written prefab ----
+
+FUNC ParseFile(filePath$) AS MAP
+    DIM doc AS MAP = {}
+    TRY
+        doc = JSON.PARSE(BINREADER$(filePath$))
+    CATCH
+        PRINT "  the file could not be parsed: "; ERRMSG$
+        doc = {}
+    ENDTRY
+    RETURN doc
+ENDFUNC
+
+FUNC ListOf(doc AS MAP, listName$) AS ARRAY
+    DIM found AS ARRAY = []
+    IF MAP.EXISTS(doc, listName$) ANDALSO TYPEOF(doc{listName$}) = "ARRAY" THEN found = doc{listName$}
+    RETURN found
+ENDFUNC
+
+FUNC EntryAt(rows AS ARRAY, i AS INTEGER) AS MAP
+    DIM entry AS MAP = {}
+    IF i >= 0 ANDALSO i < LEN(rows) ANDALSO TYPEOF(rows[i]) = "OBJECT" THEN entry = rows[i]
+    RETURN entry
+ENDFUNC
+
+FUNC SubMap(m AS MAP, keyName$) AS MAP
+    DIM inner AS MAP = {}
+    IF MAP.EXISTS(m, keyName$) ANDALSO TYPEOF(m{keyName$}) = "OBJECT" THEN inner = m{keyName$}
+    RETURN inner
+ENDFUNC
+
+FUNC KidAt(node AS MAP, i AS INTEGER) AS MAP
+    RETURN EntryAt(ListOf(node, "children"), i)
+ENDFUNC
+
+FUNC MemberText$(m AS MAP, keyName$) AS STRING
+    IF NOT MAP.EXISTS(m, keyName$) THEN RETURN "(absent)"
+    IF TYPEOF(m{keyName$}) <> "STRING" THEN RETURN "(" + TYPEOF(m{keyName$}) + ")"
+    DIM s$ AS STRING = m{keyName$}
+    RETURN s$
+ENDFUNC
+
+FUNC MemberNum(m AS MAP, keyName$) AS DOUBLE
+    IF NOT MAP.EXISTS(m, keyName$) THEN RETURN -987654
+    IF NOT ISNUM(m{keyName$}) THEN RETURN -987655
+    DIM v AS DOUBLE = CDBL(m{keyName$})
+    RETURN v
+ENDFUNC
+
+FUNC MemberArr(m AS MAP, keyName$) AS ARRAY
+    DIM cells AS ARRAY = [-987654]
+    IF MAP.EXISTS(m, keyName$) ANDALSO TYPEOF(m{keyName$}) = "ARRAY" THEN cells = m{keyName$}
+    RETURN cells
+ENDFUNC
+
+FUNC MemberFlag$(m AS MAP, keyName$) AS STRING
+    IF NOT MAP.EXISTS(m, keyName$) THEN RETURN "(absent)"
+    IF TYPEOF(m{keyName$}) <> "BOOLEAN" THEN RETURN "(" + TYPEOF(m{keyName$}) + ")"
+    DIM b AS BOOLEAN = m{keyName$}
+    IF b THEN RETURN "TRUE"
+    RETURN "FALSE"
+ENDFUNC
+
+' The n of a picture written as {"texture": n}; -1 for a path, -2 for anything else.
+FUNC TexPlace(m AS MAP, keyName$) AS INTEGER
+    IF NOT MAP.EXISTS(m, keyName$) THEN RETURN -2
+    IF TYPEOF(m{keyName$}) = "STRING" THEN RETURN -1
+    IF TYPEOF(m{keyName$}) <> "OBJECT" THEN RETURN -2
+    DIM inner AS MAP = m{keyName$}
+    IF MAP.SIZE(inner) <> 1 ORELSE NOT MAP.EXISTS(inner, "texture") THEN RETURN -2
+    RETURN CINT(MemberNum(inner, "texture"))
+ENDFUNC
+
+' The first of names that m does not have, or "".
+FUNC Missing$(m AS MAP, names AS ARRAY) AS STRING
+    DIM i AS INTEGER
+    DIM one$ AS STRING = ""
+    DIM lacking$ AS STRING = ""
+    FOR i = 0 TO LEN(names) - 1
+        one$ = names[i]
+        IF lacking$ = "" ANDALSO NOT MAP.EXISTS(m, one$) THEN lacking$ = one$
+    NEXT i
+    RETURN lacking$
+ENDFUNC
+
+' One member of every entry of a list, joined with commas.
+FUNC Column$(rows AS ARRAY, keyName$) AS STRING
+    DIM joined$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(rows) - 1
+        IF i > 0 THEN joined$ = joined$ + ","
+        joined$ = joined$ + MemberText$(EntryAt(rows, i), keyName$)
+    NEXT i
+    RETURN joined$
+ENDFUNC
+
+' ---- a tree with every kind ----
+
+FUNC BuildModel() AS MAP
+    DIM t AS MAP = {}
+    ' made in another order than the tree reaches them
+    DIM texPlain AS INTEGER = SCENE.CREATE("texture", {"file": "pics/plain.jpg"})
+    DIM texWall AS INTEGER = SCENE.CREATE("texture", {"file": "wall.png", "wraps": "mirror", "wrapt": "clamp", _
+        "filter": "nearest", "mipmaps": FALSE, "repeat": [2, 3], "offset": [0.25, 0.5]})
+    DIM mNormal AS INTEGER = SCENE.CREATE("normal")
+    DIM mStandard AS INTEGER = SCENE.CREATE("standard", {"color": [90, 80, 70], "emissive": [1, 2, 3], _
+        "metalness": 0.25, "roughness": 0.5, "roughnessmap": texWall, "metalnessmap": texWall})
+    DIM mPhong AS INTEGER = SCENE.CREATE("phong", {"color": [20, 40, 60], "specular": [40, 50, 60], _
+        "shininess": 12.5, "normalmap": texPlain, "normalscale": 0.75})
+    DIM mLambert AS INTEGER = SCENE.CREATE("lambert", {"color": [200, 100, 50], "map": "direct.png", _
+        "emissive": [5, 6, 7], "emissivemap": texWall})
+    DIM mBasic AS INTEGER = SCENE.CREATE("basic", {"color": [10, 20, 30], "map": texWall, "opacity": 0.5, "transparent": TRUE})
+    DIM gOwn AS INTEGER = SCENE.CREATE("geometry", {"positions": [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], _
+        "indices": [0, 1, 2, 0, 2, 3], "uvs": [0, 0, 1, 0, 1, 1, 0, 1]})
+    DIM gTorus AS INTEGER = SCENE.CREATE("torus", {"radius": 2, "tube": 0.25, "radialsegments": 6, "tubularsegments": 10})
+    DIM gCyl AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": 0, "radiusbottom": 0.75, "height": 2, _
+        "radialsegments": 8, "heightsegments": 2, "open": TRUE})
+    DIM gPlane AS INTEGER = SCENE.CREATE("plane", {"width": 4, "height": 2, "widthsegments": 3, "heightsegments": 2})
+    DIM gSphere AS INTEGER = SCENE.CREATE("sphere", {"radius": 1.5, "widthsegments": 12, "heightsegments": 6})
+    DIM gBox AS INTEGER = SCENE.CREATE("box", {"width": 2, "height": 3, "depth": 0.5})
+
+    DIM house AS INTEGER = SCENE.CREATE("group", {"name": "house", "position": [1, 2, 3], "rotation": [10, 20, 30], "scale": [1, 2, 0.5]})
+    DIM wall AS INTEGER = SCENE.CREATE("mesh", {"name": "wall", "position": [0, 1, 0], "geometry": gBox, "material": mBasic})
+    DIM knob AS INTEGER = SCENE.CREATE("mesh", {"name": "knob", "scale": 0.5, "geometry": gSphere, "material": mLambert, "frustumculled": FALSE})
+    DIM ground AS INTEGER = SCENE.CREATE("mesh", {"name": "ground", "rotation": [-90, 0, 0], "geometry": gPlane, "material": mPhong})
+    DIM roof AS INTEGER = SCENE.CREATE("mesh", {"name": "roof", "position": [0, 3, 0], "geometry": gCyl, "material": mStandard})
+    DIM ring AS INTEGER = SCENE.CREATE("mesh", {"name": "ring", "visible": FALSE, "geometry": gTorus, "material": mNormal})
+    DIM patch AS INTEGER = SCENE.CREATE("mesh", {"name": "patch", "position": [-2, 0, 0], "geometry": gOwn, "material": mBasic})
+    DIM wall2 AS INTEGER = SCENE.CREATE("mesh", {"name": "wall2", "position": [4, 0, 0], "geometry": gBox, "material": mLambert})
+    DIM ghost AS INTEGER = SCENE.CREATE("mesh", {"name": "ghost"})
+    DIM lights AS INTEGER = SCENE.CREATE("group", {"name": "lights", "position": [0, 5, 0]})
+    DIM amb AS INTEGER = SCENE.CREATE("ambient", {"name": "amb", "color": [10, 20, 30], "intensity": 0.25})
+    DIM sky AS INTEGER = SCENE.CREATE("hemisphere", {"name": "sky", "color": [200, 210, 220], "groundcolor": [1, 2, 3], "intensity": 0.5})
+    DIM sun AS INTEGER = SCENE.CREATE("directional", {"name": "sun", "position": [5, 10, 7], "intensity": 0.75, "target": [1, 0, -1]})
+    DIM bulb AS INTEGER = SCENE.CREATE("point", {"name": "bulb", "color": [255, 200, 100], "distance": 12, "decay": 1.5})
+    DIM torch AS INTEGER = SCENE.CREATE("spot", {"name": "torch", "position": [0, 2, 0], "distance": 7, "decay": 1, _
+        "target": [0, 0, -5], "angle": 25, "penumbra": 0.25})
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"name": "eye", "position": [0, 2, 8], "fov": 35, "aspect": 1.5, "near": 0.5, "far": 250})
+    DIM flat AS INTEGER = SCENE.CREATE("orthographic", {"name": "flat", "left": -3, "right": 4, "bottom": -2, "top": 5, "near": 0.25, "far": 60})
+
+    SCENE.ADD(house, wall)
+    SCENE.ADD(wall, knob)
+    SCENE.ADD(house, ground)
+    SCENE.ADD(house, roof)
+    SCENE.ADD(house, ring)
+    SCENE.ADD(house, patch)
+    SCENE.ADD(house, wall2)
+    SCENE.ADD(house, ghost)
+    SCENE.ADD(house, lights)
+    SCENE.ADD(lights, amb)
+    SCENE.ADD(lights, sky)
+    SCENE.ADD(lights, sun)
+    SCENE.ADD(lights, bulb)
+    SCENE.ADD(lights, torch)
+    SCENE.ADD(house, eye)
+    SCENE.ADD(house, flat)
+
+    t{"house"} = house
+    t{"wall"} = wall
+    t{"knob"} = knob
+    t{"lights"} = lights
+    t{"torch"} = torch
+    t{"bulb"} = bulb
+    t{"sky"} = sky
+    t{"sun"} = sun
+    t{"amb"} = amb
+    t{"eye"} = eye
+    t{"flat"} = flat
+    t{"gBox"} = gBox
+    t{"gSphere"} = gSphere
+    t{"gOwn"} = gOwn
+    t{"mBasic"} = mBasic
+    t{"mLambert"} = mLambert
+    t{"mPhong"} = mPhong
+    t{"texWall"} = texWall
+    t{"texPlain"} = texPlain
+    RETURN t
+ENDFUNC
+
+' ---- SCENE.CLONE: the copy of a tree with every kind ----
+
+SUB CloneModel()
+    DIM t AS MAP = BuildModel()
+    DIM house AS INTEGER = t{"house"}
+    DIM gBox AS INTEGER = t{"gBox"}
+    DIM gSphere AS INTEGER = t{"gSphere"}
+    DIM gOwn AS INTEGER = t{"gOwn"}
+    DIM mBasic AS INTEGER = t{"mBasic"}
+    DIM mLambert AS INTEGER = t{"mLambert"}
+    DIM before$ AS STRING = DumpText$(house)
+    DIM twin AS INTEGER = CloneOf(house)
+
+    Check(twin > 0 ANDALSO twin <> house, "SCENE.CLONE answers the handle of a new node")
+    IntCheck(GetInt(twin, "parent"), 0, "the copy of the top node has no parent")
+    SameTree(house, twin, 0, "SCENE.DUMP of the copy is that of the original except for the handles: names, transforms, properties and children")
+    Check(GetText$(twin, "name") = "house" ANDALSO SameExact(GetArr(twin, "position"), [1, 2, 3]), "the copy has the name and the position of its original")
+    ExactCheck(GetArr(twin, "quaternion"), GetArr(house, "quaternion"), "the copy has the quaternion of its original")
+    TextCheck(ChildNames$(twin), "wall,ground,roof,ring,patch,wall2,ghost,lights,eye,flat", "the copies of the children stand in the order of the originals")
+    IntCheck(SharedCells(GetArr(twin, "children"), GetArr(house, "children")), 0, "every node below the copy is a copy too: no child of the original is a child of the copy")
+    DIM wallTwin AS INTEGER = FindIn(twin, "wall")
+    DIM knobTwin AS INTEGER = FindIn(twin, "wall/knob")
+    IntCheck(GetInt(wallTwin, "parent"), twin, "the copy of a child has the copy of its parent as parent")
+    Check(knobTwin > 0 ANDALSO knobTwin <> CINT(t{"knob"}) ANDALSO GetInt(knobTwin, "parent") = wallTwin, "a node two levels down is copied and hangs below the copy of its parent")
+
+    ' meshes share what they draw
+    IntCheck(GetInt(wallTwin, "geometry"), gBox, "the copy of a mesh uses the same geometry: the same handle reads back")
+    IntCheck(GetInt(wallTwin, "material"), mBasic, "the copy of a mesh uses the same material: the same handle reads back")
+    Check(GetInt(knobTwin, "geometry") = gSphere ANDALSO GetInt(knobTwin, "material") = mLambert ANDALSO GetInt(FindIn(twin, "patch"), "geometry") = gOwn, "the copies of a mesh two levels down and of a mesh with own triangles use the same geometry and material")
+    DIM ghostTwin AS INTEGER = FindIn(twin, "ghost")
+    Check(ghostTwin > 0 ANDALSO GetInt(ghostTwin, "geometry") = 0 ANDALSO GetInt(ghostTwin, "material") = 0, "the copy of a mesh without geometry and material has neither")
+    Check(GetFlag$(knobTwin, "frustumculled") = "FALSE" ANDALSO GetFlag$(FindIn(twin, "ring"), "visible") = "FALSE", "the copies have the frustumculled and the visible of their originals")
+
+    ' the properties of a kind
+    SameProps(FindIn(twin, "lights/torch"), CINT(t{"torch"}), ["kind", "color", "intensity", "distance", "decay", "target", "angle", "penumbra", "position"], "the copy of a spot light has the properties of its original")
+    SameProps(FindIn(twin, "eye"), CINT(t{"eye"}), ["kind", "fov", "aspect", "near", "far", "position", "matrix"], "the copy of a perspective camera has the properties of its original")
+
+    ' the original
+    TextCheck(DumpText$(house), before$, "the original's subtree is unchanged: its dump after SCENE.CLONE is the dump before")
+ENDSUB
+
+' ---- SCENE.CLONE: copy and original apart, shared geometry and material ----
+
+FUNC NameOfCloneInside$(node AS INTEGER) AS STRING
+    DIM s$ AS STRING = SCENE.GET(SCENE.CLONE(node), "name")
+    RETURN s$
+ENDFUNC
+
+SUB CloneApart()
+    DIM shape AS INTEGER = SCENE.CREATE("box", {"width": 2})
+    DIM paint AS INTEGER = SCENE.CREATE("lambert", {"color": [200, 100, 50]})
+    DIM base AS INTEGER = SCENE.CREATE("group", {"name": "base"})
+    DIM arm AS INTEGER = SCENE.CREATE("group", {"name": "arm", "position": [1, 2, 3]})
+    DIM hand AS INTEGER = SCENE.CREATE("mesh", {"name": "hand", "position": [0, 4, 0], "geometry": shape, "material": paint})
+    SCENE.ADD(base, arm)
+    SCENE.ADD(arm, hand)
+    DIM before$ AS STRING = DumpText$(base)
+
+    DIM twin AS INTEGER = SCENE.CLONE(arm)
+    IntCheck(GetInt(twin, "parent"), 0, "the copy of a node that has a parent has no parent")
+    IntCheck(GetInt(arm, "parent"), base, "the original stays below its parent")
+    TextCheck(DumpText$(base), before$, "the tree the original hangs in is unchanged: its dump is the dump before")
+    ExactCheck(GetArr(twin, "position"), [1, 2, 3], "the copy of a node below a parent has the position of its original")
+    DIM handTwin AS INTEGER = FindIn(twin, "hand")
+    Check(handTwin > 0 ANDALSO handTwin <> hand, "the mesh below the copy is a new node")
+
+    ' the transform of the copy is its own
+    SCENE.SET(twin, "position", [9, 8, 7])
+    ExactCheck(GetArr(arm, "position"), [1, 2, 3], "changing the position of the copy leaves the original")
+    SCENE.SET(twin, "rotation", [0, 90, 0])
+    SCENE.SET(twin, "scale", [2, 2, 2])
+    Check(SameExact(GetArr(arm, "quaternion"), [0, 0, 0, 1]) ANDALSO SameExact(GetArr(arm, "scale"), [1, 1, 1]), "changing rotation and scale of the copy leaves the original")
+    SCENE.SET(handTwin, "position", [0, 0, 5])
+    ExactCheck(GetArr(hand, "position"), [0, 4, 0], "changing the position of a copied child leaves the original child")
+    SCENE.SET(arm, "position", [3, 3, 3])
+    DIM extra AS INTEGER = SCENE.CREATE("group", {"name": "extra"})
+    SCENE.ADD(twin, extra)
+    Check(LEN(GetArr(twin, "children")) = 2 ANDALSO LEN(GetArr(arm, "children")) = 1 ANDALSO SameExact(GetArr(twin, "position"), [9, 8, 7]), "a child added to the copy is no child of the original, and moving the original leaves the copy")
+
+    ' geometry and material are shared
+    Check(GetInt(handTwin, "geometry") = shape ANDALSO GetInt(handTwin, "material") = paint, "copy and original read the same geometry handle and the same material handle")
+    SCENE.SET(paint, "color", [1, 2, 3])
+    ExactCheck(GetArr(GetInt(hand, "material"), "color"), [1, 2, 3], "a property written to the shared material shows on the original")
+    ExactCheck(GetArr(GetInt(handTwin, "material"), "color"), [1, 2, 3], "a property written to the shared material shows on the copy")
+    SCENE.SET(GetInt(handTwin, "material"), "color", [7, 8, 9])
+    ExactCheck(GetArr(GetInt(hand, "material"), "color"), [7, 8, 9], "written through the handle the copy reads, the material of the original changes")
+    SCENE.SET(shape, "width", 7)
+    NumCheck(GetNum(GetInt(handTwin, "geometry"), "width"), 7, "a property written to the shared geometry shows on the copy")
+
+    ' a clone of a clone
+    DIM twice AS INTEGER = SCENE.CLONE(SCENE.CLONE(arm))
+    Check(twice > 0 ANDALSO twice <> arm ANDALSO twice <> twin ANDALSO GetInt(twice, "parent") = 0 ANDALSO SameExact(GetArr(twice, "position"), [3, 3, 3]), "a clone of a clone is a new node without a parent, at the position of the first original")
+    Check(GetInt(FindIn(twice, "hand"), "geometry") = shape ANDALSO GetInt(FindIn(twice, "hand"), "material") = paint, "the mesh of a clone of a clone uses the geometry and material of the first original")
+    SameTree(base, CloneOf(CloneOf(base)), 0, "SCENE.DUMP of a clone of a clone is that of the first original except for the handles")
+
+    ' the forms a node comes in
+    TextCheck(NameOfCloneInside$(hand), "hand", "SCENE.CLONE inside a FUNC, its answer used as an argument")
+    DIM cells AS ARRAY = [base, arm, hand]
+    DIM fromCell AS INTEGER = SCENE.CLONE(cells[2])
+    TextCheck(GetText$(fromCell, "name"), "hand", "SCENE.CLONE of a handle from a cell of an array")
+    DIM fields AS MAP = {"node": arm}
+    DIM fromField AS INTEGER = SCENE.CLONE(fields{"node"})
+    TextCheck(GetText$(fromField, "name"), "arm", "SCENE.CLONE of a handle from a field of a map")
+    DIM fromFind AS INTEGER = SCENE.CLONE(SCENE.FIND(base, "arm/hand"))
+    DIM fromSum AS INTEGER = SCENE.CLONE(hand - 1 + 1)
+    Check(GetInt(fromFind, "geometry") = shape ANDALSO GetText$(fromSum, "kind") = "mesh" ANDALSO LEN(GetArr(fromSum, "children")) = 0 ANDALSO GetInt(fromSum, "parent") = 0, "SCENE.CLONE of the answer of SCENE.FIND and of a handle given as an expression: the copy of a node without children has none and no parent")
+ENDSUB
+
+SUB CloneOtherKinds()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"name": "world", "background": [15, 20, 35], "fog": "linear", "fognear": 2, "fogfar": 50})
+    DIM lens AS INTEGER = SCENE.CREATE("perspective", {"name": "lens", "fov": 35})
+    SCENE.ADD(world, lens)
+    DIM worldTwin AS INTEGER = CloneOf(world)
+    SameProps(worldTwin, world, ["kind", "name", "background", "fog", "fogcolor", "fognear", "fogfar", "fogdensity", "view"], "the copy of a scene is a scene with the properties of its original")
+    SameTree(world, worldTwin, 0, "SCENE.DUMP of a copied scene is that of the original except for the handles")
+
+    ' a geometry that a copy uses is in use
+    DIM shape AS INTEGER = SCENE.CREATE("sphere")
+    DIM paint AS INTEGER = SCENE.CREATE("phong")
+    DIM ball AS INTEGER = SCENE.CREATE("mesh", {"name": "ball", "geometry": shape, "material": paint})
+    DIM ballTwin AS INTEGER = CloneOf(ball)
+    SCENE.FREE(ball)
+    Check(FreeError$(shape) <> "(no error)" ANDALSO FreeError$(paint) <> "(no error)", "with the original freed, SCENE.FREE refuses the geometry and the material the copy still uses")
+    SCENE.SET(ballTwin, "geometry", 0)
+    SCENE.SET(ballTwin, "material", 0)
+    Check(FreeError$(shape) = "(no error)" ANDALSO FreeError$(paint) = "(no error)", "once the copy has let go of geometry and material both can be freed")
+ENDSUB
+
+SUB CloneErrors()
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    Raises(CloneError$(shape), "SCENE.CLONE", "SCENE.CLONE of a geometry raises")
+    Raises(CloneError$(paint), "SCENE.CLONE", "SCENE.CLONE of a material raises")
+    Raises(CloneError$(0), "SCENE.CLONE", "SCENE.CLONE of the handle 0 raises")
+    Raises(CloneError$(999999), "SCENE.CLONE", "SCENE.CLONE of a handle that does not exist raises")
+    DIM freed AS INTEGER = SCENE.CREATE("group", {"name": "gone"})
+    SCENE.FREE(freed)
+    Raises(CloneError$(freed), "SCENE.CLONE", "SCENE.CLONE of a freed node raises")
+    Raises(CloneError$("gone"), "SCENE.CLONE", "SCENE.CLONE of a string raises")
+ENDSUB
+
+' ---- SCENE.SAVE and SCENE.LOAD: a tree with every kind, there and back ----
+
+SUB RoundTrip()
+    DIM t AS MAP = BuildModel()
+    DIM house AS INTEGER = t{"house"}
+    DIM gBox AS INTEGER = t{"gBox"}
+    DIM mBasic AS INTEGER = t{"mBasic"}
+    DIM texWall AS INTEGER = t{"texWall"}
+    DIM before$ AS STRING = DumpText$(house)
+    DIM firstFile$ AS STRING = NewPath$("model_first.json")
+
+    NoError(SaveError$(house, firstFile$), "SCENE.SAVE of a tree with every kind raises nothing")
+    TextCheck(DumpText$(house), before$, "the saved tree is unchanged: its dump after SCENE.SAVE is the dump before")
+    DIM loaded AS INTEGER = LoadTop(firstFile$)
+    NoError(lastLoadMsg$, "SCENE.LOAD of the file SCENE.SAVE wrote raises nothing")
+    Check(loaded > 0 ANDALSO loaded <> house ANDALSO GetInt(loaded, "parent") = 0, "SCENE.LOAD answers a new top node, which has no parent")
+    SameTree(house, loaded, 0, "SCENE.DUMP of the loaded tree is that of the saved one except for the handles")
+    SameTree(house, loaded, 0.000000001, "SCENE.DUMP of the loaded tree is that of the saved one, numbers within 1e-9")
+    ExactCheck(GetArr(loaded, "quaternion"), GetArr(house, "quaternion"), "the quaternion of the loaded top node is the saved one, number for number")
+
+    ' shared objects stay shared, and are made new
+    DIM wallBack AS INTEGER = FindIn(loaded, "wall")
+    DIM wall2Back AS INTEGER = FindIn(loaded, "wall2")
+    DIM knobBack AS INTEGER = FindIn(loaded, "wall/knob")
+    DIM patchBack AS INTEGER = FindIn(loaded, "patch")
+    DIM boxBack AS INTEGER = GetInt(wallBack, "geometry")
+    DIM basicBack AS INTEGER = GetInt(wallBack, "material")
+    DIM lambertBack AS INTEGER = GetInt(knobBack, "material")
+    Check(boxBack > 0 ANDALSO boxBack = GetInt(wall2Back, "geometry"), "two meshes that shared one geometry read back the same geometry handle after loading")
+    Check(basicBack > 0 ANDALSO basicBack = GetInt(patchBack, "material"), "two meshes that shared one material read back the same material handle after loading")
+    Check(lambertBack > 0 ANDALSO lambertBack = GetInt(wall2Back, "material"), "a material shared across two levels of the tree is one material after loading")
+    Check(boxBack <> gBox ANDALSO basicBack <> mBasic, "geometry and material of a loaded mesh are made new, not the saved ones")
+    DIM ghostBack AS INTEGER = FindIn(loaded, "ghost")
+    Check(ghostBack > 0 ANDALSO GetInt(ghostBack, "geometry") = 0 ANDALSO GetInt(ghostBack, "material") = 0, "a mesh saved without geometry and material is loaded with neither")
+
+    ' the geometry of own triangles
+    DIM ownBack AS INTEGER = GetInt(patchBack, "geometry")
+    ExactCheck(GetArr(ownBack, "positions"), [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], "the positions of a geometry come back as they were written")
+    ExactCheck(GetArr(ownBack, "indices"), [0, 1, 2, 0, 2, 3], "the indices of a geometry come back as they were written")
+    ExactCheck(GetArr(ownBack, "uvs"), [0, 0, 1, 0, 1, 1, 0, 1], "the uvs of a geometry come back as they were written")
+    Check(GetText$(ownBack, "kind") = "geometry" ANDALSO GetNum(ownBack, "vertices") = 4 ANDALSO GetNum(ownBack, "triangles") = 2, "the loaded geometry is of the kind geometry with its 4 vertices and 2 triangles")
+
+    ' textures
+    TextCheck(GetText$(lambertBack, "map"), "direct.png", "a picture written as a path is loaded as that path")
+    DIM picBack AS INTEGER = 0
+    DIM picType$ AS STRING = ValueType$(basicBack, "map")
+    IF picType$ <> "STRING" ANDALSO picType$ <> "(error)" THEN picBack = GetInt(basicBack, "map")
+    Check(picBack > 0 ANDALSO GetText$(picBack, "kind") = "texture", "a picture written as a texture is loaded as the handle of a texture, not as a path")
+    SameProps(picBack, texWall, ["file", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"], "the loaded texture has the seven saved properties")
+    TextCheck(GetText$(picBack, "file"), "wall.png", "the path of a picture file is kept as it was written")
+    Check(picBack > 0 ANDALSO picBack <> texWall ANDALSO GetInt(lambertBack, "emissivemap") = picBack, "a texture used by two materials is one texture after loading, made new")
+    DIM standardBack AS INTEGER = GetInt(FindIn(loaded, "roof"), "material")
+    Check(picBack > 0 ANDALSO GetInt(standardBack, "roughnessmap") = picBack ANDALSO GetInt(standardBack, "metalnessmap") = picBack, "a texture used twice by one material is the same texture in both properties after loading")
+
+    ' each load makes its objects new
+    DIM again AS INTEGER = LoadTop(firstFile$)
+    DIM boxAgain AS INTEGER = GetInt(FindIn(again, "wall"), "geometry")
+    Check(again > 0 ANDALSO again <> loaded ANDALSO boxAgain > 0 ANDALSO boxAgain <> boxBack, "a second SCENE.LOAD of the same file answers another node, and its geometries are made new")
+
+    ' byte for byte
+    DIM secondFile$ AS STRING = NewPath$("model_second.json")
+    DIM msg$ AS STRING = SaveError$(loaded, secondFile$)
+    Check(SameBytes(firstFile$, secondFile$), "a tree that is loaded and saved again gives the same file byte for byte")
+    DIM cloneFile$ AS STRING = NewPath$("model_clone.json")
+    msg$ = SaveError$(CloneOf(house), cloneFile$)
+    Check(SameBytes(firstFile$, cloneFile$), "a clone, which has the names, transforms, properties, geometries and materials of its original, is saved as the same bytes")
+
+    ' the lists of the file
+    DIM doc AS MAP = ParseFile(firstFile$)
+    DIM geoList AS ARRAY = ListOf(doc, "geometries")
+    DIM matList AS ARRAY = ListOf(doc, "materials")
+    DIM texList AS ARRAY = ListOf(doc, "textures")
+    IntCheck(LEN(geoList), 6, "geometries holds each geometry once: 6 for 7 meshes with a geometry, two of which share the box")
+    IntCheck(LEN(matList), 5, "materials holds each material once: 5 for 7 meshes with a material")
+    IntCheck(LEN(texList), 2, "textures holds each texture once: 2 for five uses in four materials")
+    TextCheck(Column$(geoList, "kind"), "box,sphere,plane,cylinder,torus,geometry", "geometries stand in the order the tree first reaches them, a node before its children")
+    TextCheck(Column$(matList, "kind"), "basic,lambert,phong,standard,normal", "materials stand in the order the tree first reaches them")
+    TextCheck(Column$(texList, "file"), "wall.png,pics/plain.jpg", "textures stand in the order the tree first reaches them")
+    DIM ownEntry AS MAP = EntryAt(geoList, 5)
+    Check(MAP.SIZE(ownEntry) = 5 ANDALSO Missing$(ownEntry, ["kind", "positions", "normals", "uvs", "indices"]) = "", "a geometry of own triangles has kind, positions, normals, uvs and indices in the file, and nothing else")
+    DIM torchNode AS MAP = KidAt(KidAt(SubMap(doc, "root"), 7), 4)
+    Check(Missing$(torchNode, ["kind", "name", "position", "quaternion", "scale", "visible", "color", "intensity", "distance", "decay", "target", "angle", "penumbra", "children"]) = "" ANDALSO MemberNum(torchNode, "angle") = 25, "a spot light in the file has the node members and the properties of its kind, the angle as 25")
+    DIM eyeNode AS MAP = KidAt(SubMap(doc, "root"), 8)
+    Check(Missing$(eyeNode, ["kind", "fov", "aspect", "near", "far", "children"]) = "" ANDALSO NOT MAP.EXISTS(eyeNode, "projection"), "a perspective camera in the file has fov, aspect, near and far, and not the read-only projection")
+ENDSUB
+
+' ---- a scene as the top node ----
+
+SUB SceneRoot()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"name": "world", "background": [15, 20, 35], "view": "normals", _
+        "fog": "linear", "fogcolor": [1, 2, 3], "fognear": 2, "fogfar": 50, "fogdensity": 0.125})
+    DIM body AS INTEGER = SCENE.CREATE("mesh", {"name": "body", "geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("normal")})
+    DIM sun AS INTEGER = SCENE.CREATE("directional", {"name": "sun", "position": [5, 10, 7]})
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"name": "eye", "position": [0, 0, 4]})
+    SCENE.ADD(world, body)
+    SCENE.ADD(world, sun)
+    SCENE.ADD(body, eye)
+    DIM paths AS ARRAY = [NewPath$("world_first.json"), NewPath$("world_second.json")]
+    DIM msg$ AS STRING = SaveError$(world, paths[0])
+    NoError(msg$, "SCENE.SAVE of a scene raises nothing")
+    DIM loaded AS INTEGER = LoadTop(paths[0])
+    Check(lastLoadMsg$ = "(no error)" ANDALSO GetText$(loaded, "kind") = "scene" ANDALSO GetInt(loaded, "parent") = 0, "a saved scene is loaded as a scene without a parent")
+    SameTree(world, loaded, 0, "SCENE.DUMP of a loaded scene is that of the saved one except for the handles")
+    DIM doc AS MAP = ParseFile(paths[0])
+    DIM rootNode AS MAP = SubMap(doc, "root")
+    Check(MemberText$(rootNode, "kind") = "scene" ANDALSO Missing$(rootNode, ["background", "view", "fog", "fogcolor", "fognear", "fogfar", "fogdensity"]) = "" ANDALSO SameExact(MemberArr(rootNode, "background"), [15, 20, 35]), "the root of the file of a scene has the kind scene and the properties of a scene, the background as written")
+    msg$ = SaveError$(loaded, paths[1])
+    Check(SameBytes(paths[0], paths[1]), "a scene that is loaded and saved again gives the same file byte for byte")
+ENDSUB
+
+' ---- the layout of the file ----
+
+SUB FileLayout()
+    DIM texR AS INTEGER = SCENE.CREATE("texture", {"file": "r.png"})
+    DIM texS AS INTEGER = SCENE.CREATE("texture", {"file": "s.png"})
+    DIM texP AS INTEGER = SCENE.CREATE("texture", {"file": "p.png"})
+    DIM texQ AS INTEGER = SCENE.CREATE("texture", {"file": "q.png", "wraps": "clamp", "wrapt": "mirror", "filter": "nearest", _
+        "mipmaps": FALSE, "repeat": [2, 3], "offset": [0.25, 0.5]})
+    DIM mStd AS INTEGER = SCENE.CREATE("standard", {"metalnessmap": texQ, "roughnessmap": texR, "map": texS})
+    DIM mBas AS INTEGER = SCENE.CREATE("basic", {"map": "direct.png"})
+    DIM mLam AS INTEGER = SCENE.CREATE("lambert", {"normalmap": texP, "emissivemap": texQ})
+    DIM gSphere AS INTEGER = SCENE.CREATE("sphere")
+    DIM gTorus AS INTEGER = SCENE.CREATE("torus")
+    DIM gBox AS INTEGER = SCENE.CREATE("box", {"width": 1, "height": 2, "depth": 4})
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "top"})
+    DIM meshA AS INTEGER = SCENE.CREATE("mesh", {"name": "a", "position": [0, 1, 0], "geometry": gBox, "material": mLam})
+    DIM meshA1 AS INTEGER = SCENE.CREATE("mesh", {"name": "a1", "geometry": gTorus, "material": mBas})
+    DIM meshB AS INTEGER = SCENE.CREATE("mesh", {"name": "b", "geometry": gSphere, "material": mStd})
+    DIM meshC AS INTEGER = SCENE.CREATE("mesh", {"name": "c", "geometry": gBox})
+    DIM meshD AS INTEGER = SCENE.CREATE("mesh", {"name": "d"})
+    DIM meshE AS INTEGER = SCENE.CREATE("mesh", {"name": "e", "material": mBas})
+    SCENE.ADD(top, meshA)
+    SCENE.ADD(meshA, meshA1)
+    SCENE.ADD(top, meshB)
+    SCENE.ADD(top, meshC)
+    SCENE.ADD(top, meshD)
+    SCENE.ADD(top, meshE)
+    DIM fields AS MAP = {"file": NewPath$("layout.json")}
+    SCENE.SAVE(top, fields{"file"})
+    DIM filePath$ AS STRING = fields{"file"}
+    DIM doc AS MAP = ParseFile(filePath$)
+
+    ' the five members
+    IntCheck(MAP.SIZE(doc), 5, "the file is one object with five members")
+    TextCheck(Missing$(doc, ["prefab", "textures", "geometries", "materials", "root"]), "", "the five members are prefab, textures, geometries, materials and root")
+    NumCheck(MemberNum(doc, "prefab"), 1, "prefab is the version of the layout, 1")
+    DIM texList AS ARRAY = ListOf(doc, "textures")
+    DIM geoList AS ARRAY = ListOf(doc, "geometries")
+    DIM matList AS ARRAY = ListOf(doc, "materials")
+
+    ' the order of the lists
+    TextCheck(Column$(geoList, "kind"), "box,torus,sphere", "geometries: a node before its children, children in their order, each geometry once")
+    TextCheck(Column$(matList, "kind"), "lambert,basic,standard", "materials: in the order the tree first reaches them, each material once")
+    TextCheck(Column$(texList, "file"), "q.png,p.png,s.png,r.png", "textures: a material's pictures in the order map, emissivemap, normalmap, roughnessmap, metalnessmap, each texture once")
+
+    ' a texture
+    DIM texEntry AS MAP = EntryAt(texList, 0)
+    Check(MAP.SIZE(texEntry) = 7 ANDALSO Missing$(texEntry, ["file", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"]) = "", "a texture in the file has its seven properties and no other member")
+    Check(MemberText$(texEntry, "wraps") = "clamp" ANDALSO MemberText$(texEntry, "wrapt") = "mirror" ANDALSO MemberText$(texEntry, "filter") = "nearest" ANDALSO MemberFlag$(texEntry, "mipmaps") = "FALSE", "wraps, wrapt, filter and mipmaps of a texture stand in the file as written")
+    Check(SameExact(MemberArr(texEntry, "repeat"), [2, 3]) ANDALSO SameExact(MemberArr(texEntry, "offset"), [0.25, 0.5]), "repeat and offset of a texture stand in the file as written")
+
+    ' a geometry
+    DIM boxEntry AS MAP = EntryAt(geoList, 0)
+    Check(MAP.SIZE(boxEntry) = 4 ANDALSO MemberNum(boxEntry, "width") = 1 ANDALSO MemberNum(boxEntry, "height") = 2 ANDALSO MemberNum(boxEntry, "depth") = 4, "a box in the file has four members: its kind and width, height and depth as written")
+
+    ' a material and its pictures
+    DIM lamEntry AS MAP = EntryAt(matList, 0)
+    Check(MAP.SIZE(lamEntry) = 9 ANDALSO Missing$(lamEntry, ["kind", "color", "map", "emissive", "emissivemap", "normalmap", "normalscale", "opacity", "transparent"]) = "", "a lambert material in the file has nine members: kind, color, map, emissive, emissivemap, normalmap, normalscale, opacity and transparent")
+    TextCheck(MemberText$(lamEntry, "map"), "", "a material without a map has the empty path as map in the file")
+    IntCheck(TexPlace(lamEntry, "emissivemap"), 0, "a picture that is a texture is {texture: n}: the emissivemap is entry 0 of textures")
+    IntCheck(TexPlace(lamEntry, "normalmap"), 1, "the normalmap of the same material is entry 1 of textures")
+    TextCheck(MemberText$(EntryAt(matList, 1), "map"), "direct.png", "a picture that is a path is the path as it was written")
+    DIM stdEntry AS MAP = EntryAt(matList, 2)
+    Check(TexPlace(stdEntry, "map") = 2 ANDALSO TexPlace(stdEntry, "roughnessmap") = 3, "map and roughnessmap of the standard material are the entries 2 and 3 of textures")
+    IntCheck(TexPlace(stdEntry, "metalnessmap"), 0, "a texture a second material uses is named by the entry it already has, 0")
+
+    ' the nodes
+    DIM rootNode AS MAP = SubMap(doc, "root")
+    IntCheck(MAP.SIZE(rootNode), 7, "a group in the file has kind, name, position, quaternion, scale, visible and children, seven members")
+    Check(MemberText$(rootNode, "kind") = "group" ANDALSO MemberText$(rootNode, "name") = "top" ANDALSO SameExact(MemberArr(rootNode, "position"), [0, 0, 0]) ANDALSO SameExact(MemberArr(rootNode, "scale"), [1, 1, 1]) ANDALSO MemberFlag$(rootNode, "visible") = "TRUE", "root is the top node: kind, name, position, scale and visible stand in the file")
+    ExactCheck(MemberArr(rootNode, "quaternion"), [0, 0, 0, 1], "the quaternion of a node that is not turned is [0, 0, 0, 1] in the file")
+    Check(MAP.SIZE(rootNode) > 0 ANDALSO NOT MAP.EXISTS(rootNode, "rotation"), "a written node has its orientation as quaternion and no rotation beside it")
+    TextCheck(Column$(ListOf(rootNode, "children"), "name"), "a,b,c,d,e", "children holds the nodes below in their order")
+    DIM nodeA AS MAP = KidAt(rootNode, 0)
+    IntCheck(MAP.SIZE(nodeA), 10, "a mesh with geometry and material has ten members in the file")
+    Check(MemberNum(nodeA, "geometry") = 0 ANDALSO MemberNum(nodeA, "material") = 0, "geometry and material of a mesh are the places in the two lists, counted from 0")
+    Check(MemberFlag$(nodeA, "frustumculled") = "TRUE" ANDALSO SameExact(MemberArr(nodeA, "position"), [0, 1, 0]), "frustumculled and position of a mesh stand in the file")
+    DIM nodeA1 AS MAP = KidAt(nodeA, 0)
+    DIM nodeB AS MAP = KidAt(rootNode, 1)
+    Check(MemberNum(nodeA1, "geometry") = 1 ANDALSO MemberNum(nodeA1, "material") = 1 ANDALSO MemberNum(nodeB, "geometry") = 2 ANDALSO MemberNum(nodeB, "material") = 2, "the mesh one level down names place 1 of both lists, the mesh reached last place 2")
+    Check(TYPEOF(nodeA1{"children"}) = "ARRAY" ANDALSO LEN(ListOf(nodeA1, "children")) = 0, "a node without children has an empty children array")
+    DIM nodeC AS MAP = KidAt(rootNode, 2)
+    Check(MemberNum(nodeC, "geometry") = 0 ANDALSO NOT MAP.EXISTS(nodeC, "material"), "a mesh without a material names its geometry and leaves the member material out")
+    DIM nodeD AS MAP = KidAt(rootNode, 3)
+    Check(MAP.SIZE(nodeD) > 0 ANDALSO NOT MAP.EXISTS(nodeD, "geometry") ANDALSO NOT MAP.EXISTS(nodeD, "material"), "a mesh with neither leaves both members out")
+    DIM nodeE AS MAP = KidAt(rootNode, 4)
+    Check(MAP.SIZE(nodeE) > 0 ANDALSO NOT MAP.EXISTS(nodeE, "geometry") ANDALSO MemberNum(nodeE, "material") = 1, "a mesh without a geometry leaves geometry out and names its material")
+ENDSUB
+
+' ---- numbers ----
+
+FUNC Third() AS DOUBLE
+    RETURN 1 / 3
+ENDFUNC
+
+FUNC OddNode() AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE("group", {"name": "inside", "position": [0.7, -1 / 3, 6.02e23]})
+    RETURN made
+ENDFUNC
+
+' The position of the child nodeName$ of both trees is the same, number for number.
+SUB SamePlace(saved AS INTEGER, loaded AS INTEGER, nodeName$, label$)
+    DIM want AS ARRAY = GetArr(FindIn(saved, nodeName$), "position")
+    DIM got AS ARRAY = GetArr(FindIn(loaded, nodeName$), "position")
+    DIM ok AS BOOLEAN = LEN(want) = 3 ANDALSO SameExact(got, want)
+    IF NOT ok THEN
+        PRINT "  got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+SUB Numbers()
+    DIM tenth AS DOUBLE = 0.1
+    DIM third AS DOUBLE = 1 / 3
+    DIM tiny AS DOUBLE = 1e-7
+    DIM cells AS ARRAY = [0.1, 1e-7, -2.5e10]
+    DIM fields AS MAP = {"x": 0.1, "y": 1e-7, "z": -2.5e10}
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "nums"})
+    SCENE.ADD(top, SCENE.CREATE("group", {"name": "literal", "position": [0.1, 1e-7, -2.5e10]}))
+    SCENE.ADD(top, SCENE.CREATE("group", {"name": "variable", "position": [tenth, third, tiny]}))
+    SCENE.ADD(top, SCENE.CREATE("group", {"name": "expression", "position": [1 / 3, 2 / 7, 0.1 + 0.2]}))
+    SCENE.ADD(top, SCENE.CREATE("group", {"name": "cell", "position": [cells[0], cells[1], cells[2]]}))
+    SCENE.ADD(top, SCENE.CREATE("group", {"name": "field", "position": [fields{"x"}, fields{"y"}, fields{"z"}]}))
+    SCENE.ADD(top, SCENE.CREATE("group", {"name": "call", "position": [Third(), SQR(2), MATH.PI]}))
+    SCENE.ADD(top, OddNode())
+    DIM turned AS INTEGER = SCENE.CREATE("group", {"name": "turned", "rotation": [33.3, 44.4, 55.5], "scale": [1 / 3, 1e-7, 123456.789]})
+    SCENE.ADD(top, turned)
+    DIM glow AS INTEGER = SCENE.CREATE("point", {"name": "glow", "intensity": 0.1, "distance": 1 / 3, "decay": 1e-7})
+    SCENE.ADD(top, glow)
+    DIM slabShape AS INTEGER = SCENE.CREATE("box", {"width": 1 / 3, "height": 1e-7, "depth": 2.5e10})
+    DIM slabPaint AS INTEGER = SCENE.CREATE("standard", {"opacity": 0.1, "roughness": 1 / 3, "metalness": 1e-7})
+    SCENE.ADD(top, SCENE.CREATE("mesh", {"name": "slab", "geometry": slabShape, "material": slabPaint}))
+    DIM lens AS INTEGER = SCENE.CREATE("perspective", {"name": "lens", "fov": 33.3, "near": 1e-7, "far": 2.5e10, "aspect": 1 / 3})
+    SCENE.ADD(top, lens)
+
+    DIM firstFile$ AS STRING = tmpDir$ + "/" + "numbers" + "_first" + ".json"
+    madeFiles = APPEND(madeFiles, firstFile$)
+    SCENE.SAVE(top, tmpDir$ + "/" + "numbers" + "_first" + ".json")
+    DIM loaded AS INTEGER = SCENE.LOAD(tmpDir$ + "/" + "numbers" + "_first" + ".json")
+    TextCheck(GetText$(loaded, "name"), "nums", "SCENE.SAVE and SCENE.LOAD with the path given as an expression: the top node comes back")
+
+    SamePlace(top, loaded, "literal", "a position of 0.1, 1e-7 and -2.5e10 written as literals reads back as the same values")
+    SamePlace(top, loaded, "variable", "a position of 0.1, 1/3 and 1e-7 from variables reads back as the same values")
+    SamePlace(top, loaded, "expression", "a position of 1 / 3, 2 / 7 and 0.1 + 0.2 from expressions reads back as the same values")
+    SamePlace(top, loaded, "cell", "a position from the cells of an array reads back as the same values")
+    SamePlace(top, loaded, "field", "a position from the fields of a map reads back as the same values")
+    SamePlace(top, loaded, "call", "a position from the answers of function calls reads back as the same values")
+    SamePlace(top, loaded, "inside", "a position written inside a FUNC, 0.7, -1/3 and 6.02e23, reads back as the same values")
+    DIM turnedBack AS INTEGER = FindIn(loaded, "turned")
+    ExactCheck(GetArr(turnedBack, "quaternion"), GetArr(turned, "quaternion"), "the quaternion of a node turned by 33.3, 44.4 and 55.5 degrees reads back as the same values")
+    ExactCheck(GetArr(turnedBack, "scale"), GetArr(turned, "scale"), "a scale of 1/3, 1e-7 and 123456.789 reads back as the same values")
+    SameProps(FindIn(loaded, "glow"), glow, ["intensity", "distance", "decay"], "intensity 0.1, distance 1/3 and decay 1e-7 of a light read back as the same values")
+    DIM slabBack AS INTEGER = FindIn(loaded, "slab")
+    SameProps(GetInt(slabBack, "geometry"), slabShape, ["width", "height", "depth"], "the sizes 1/3, 1e-7 and 2.5e10 of a box read back as the same values")
+    SameProps(GetInt(slabBack, "material"), slabPaint, ["opacity", "roughness", "metalness"], "opacity 0.1, roughness 1/3 and metalness 1e-7 of a material read back as the same values")
+
+    ' the digits in the file
+    DIM doc AS MAP = ParseFile(firstFile$)
+    DIM rootNode AS MAP = SubMap(doc, "root")
+    ExactCheck(MemberArr(KidAt(rootNode, 0), "position"), GetArr(FindIn(top, "literal"), "position"), "the position in the file, read by JSON.PARSE, is the position SCENE.GET answers")
+    ExactCheck(MemberArr(KidAt(rootNode, 7), "quaternion"), GetArr(turned, "quaternion"), "the quaternion in the file, read by JSON.PARSE, is the quaternion SCENE.GET answers")
+
+    DIM secondFile$ AS STRING = NewPath$("numbers_second.json")
+    DIM msg$ AS STRING = SaveError$(loaded, secondFile$)
+    Check(SameBytes(firstFile$, secondFile$), "the tree of awkward numbers, loaded and saved again, gives the same file byte for byte")
+ENDSUB
+
+' ---- files written by hand ----
+
+SUB HandSmallest()
+    DIM smallest$ AS STRING = WriteJson$("hand_smallest.json", "{'prefab': 1, 'root': {'kind': 'group'}}")
+    DIM top AS INTEGER = LoadTop(smallest$)
+    NoError(lastLoadMsg$, "a file with only prefab, root and the kind of the root is loaded")
+    Check(GetText$(top, "kind") = "group" ANDALSO GetText$(top, "name") = "", "the smallest file gives a node of the kind it names, with the default name, empty")
+    Check(SameExact(GetArr(top, "position"), [0, 0, 0]) ANDALSO SameExact(GetArr(top, "scale"), [1, 1, 1]), "a node without position and scale in the file has the defaults [0, 0, 0] and [1, 1, 1]")
+    ExactCheck(GetArr(top, "quaternion"), [0, 0, 0, 1], "a node without quaternion in the file has the default [0, 0, 0, 1]")
+    Check(GetFlag$(top, "visible") = "TRUE" ANDALSO LEN(GetArr(top, "children")) = 0 ANDALSO GetInt(top, "parent") = 0, "a node without visible and children in the file is visible and has no children; the top node has no parent")
+
+    ' the members in another order
+    DIM turnedRound$ AS STRING = WriteJson$("hand_order.json", "{'root': {'children': [{'name': 'kid', 'kind': 'ambient'}], 'name': 'top', 'kind': 'scene'}, 'prefab': 1}")
+    top = LoadTop(turnedRound$)
+    Check(GetText$(top, "kind") = "scene" ANDALSO GetText$(FindIn(top, "kid"), "kind") = "ambient", "a file whose members stand in another order is the same tree")
+ENDSUB
+
+SUB HandDefaults()
+    DIM text$ AS STRING = "{'prefab': 1, "
+    text$ = text$ + "'textures': [{'file': 't.png'}], "
+    text$ = text$ + "'geometries': [{'kind': 'sphere'}, {'kind': 'cylinder'}, {'kind': 'torus'}, {'kind': 'plane'}, {'kind': 'box'}, {'kind': 'geometry'}], "
+    text$ = text$ + "'materials': [{'kind': 'phong', 'map': {'texture': 0}}, {'kind': 'standard'}, {'kind': 'basic'}, {'kind': 'lambert'}, {'kind': 'normal'}], "
+    text$ = text$ + "'root': {'kind': 'scene', 'children': ["
+    text$ = text$ + "{'kind': 'mesh', 'name': 'm0', 'geometry': 0, 'material': 0}, "
+    text$ = text$ + "{'kind': 'mesh', 'name': 'm1', 'geometry': 1, 'material': 1}, "
+    text$ = text$ + "{'kind': 'mesh', 'name': 'm2', 'geometry': 2, 'material': 2}, "
+    text$ = text$ + "{'kind': 'mesh', 'name': 'm3', 'geometry': 3, 'material': 3}, "
+    text$ = text$ + "{'kind': 'mesh', 'name': 'm4', 'geometry': 4, 'material': 4}, "
+    text$ = text$ + "{'kind': 'mesh', 'name': 'm5', 'geometry': 5}, "
+    text$ = text$ + "{'kind': 'mesh', 'name': 'bare'}, "
+    text$ = text$ + "{'kind': 'ambient', 'name': 'amb'}, {'kind': 'hemisphere', 'name': 'sky'}, {'kind': 'directional', 'name': 'sun'}, "
+    text$ = text$ + "{'kind': 'point', 'name': 'bulb'}, {'kind': 'spot', 'name': 'torch'}, "
+    text$ = text$ + "{'kind': 'perspective', 'name': 'eye'}, {'kind': 'orthographic', 'name': 'flat'}]}}"
+    DIM top AS INTEGER = LoadTop(WriteJson$("hand_defaults.json", text$))
+    NoError(lastLoadMsg$, "a file that names only kinds, names and places is loaded")
+
+    Check(SameExact(GetArr(top, "background"), [0, 0, 0]) ANDALSO GetText$(top, "fog") = "" ANDALSO GetText$(top, "view") = "" ANDALSO GetNum(top, "fognear") = 1 ANDALSO GetNum(top, "fogfar") = 1000 ANDALSO SameExact(GetArr(top, "fogcolor"), [255, 255, 255]), "a scene without properties in the file has the default background, view and fog")
+    TextCheck(ChildNames$(top), "m0,m1,m2,m3,m4,m5,bare,amb,sky,sun,bulb,torch,eye,flat", "the children of a hand-written file stand in the order of the file")
+
+    DIM g AS INTEGER = GetInt(FindIn(top, "m0"), "geometry")
+    Check(GetText$(g, "kind") = "sphere" ANDALSO GetNum(g, "radius") = 1 ANDALSO GetNum(g, "widthsegments") = 32 ANDALSO GetNum(g, "heightsegments") = 16, "a sphere with only its kind has radius 1 and 32 by 16 segments")
+    g = GetInt(FindIn(top, "m1"), "geometry")
+    Check(GetText$(g, "kind") = "cylinder" ANDALSO GetNum(g, "radiustop") = 1 ANDALSO GetNum(g, "radiusbottom") = 1 ANDALSO GetNum(g, "height") = 1 ANDALSO GetNum(g, "radialsegments") = 32 ANDALSO GetNum(g, "heightsegments") = 1 ANDALSO GetFlag$(g, "open") = "FALSE", "a cylinder with only its kind has the defaults of a cylinder")
+    g = GetInt(FindIn(top, "m2"), "geometry")
+    Check(GetText$(g, "kind") = "torus" ANDALSO GetNum(g, "radius") = 1 ANDALSO ABS(GetNum(g, "tube") - 0.4) < 0.000001 ANDALSO GetNum(g, "radialsegments") = 12 ANDALSO GetNum(g, "tubularsegments") = 48, "a torus with only its kind has radius 1, tube 0.4 and 12 by 48 segments")
+    g = GetInt(FindIn(top, "m3"), "geometry")
+    DIM g4 AS INTEGER = GetInt(FindIn(top, "m4"), "geometry")
+    Check(GetText$(g, "kind") = "plane" ANDALSO GetNum(g, "width") = 1 ANDALSO GetNum(g, "widthsegments") = 1 ANDALSO GetNum(g, "heightsegments") = 1 ANDALSO GetText$(g4, "kind") = "box" ANDALSO GetNum(g4, "width") = 1 ANDALSO GetNum(g4, "height") = 1 ANDALSO GetNum(g4, "depth") = 1, "a plane and a box with only their kind have the sizes 1 and one segment each way")
+    g = GetInt(FindIn(top, "m5"), "geometry")
+    Check(GetText$(g, "kind") = "geometry" ANDALSO LEN(GetArr(g, "positions")) = 0 ANDALSO LEN(GetArr(g, "indices")) = 0 ANDALSO GetNum(g, "vertices") = 0 ANDALSO GetInt(FindIn(top, "m5"), "material") = 0, "a geometry with only its kind has empty arrays and no vertex, and its mesh without the member material has none")
+    DIM bare AS INTEGER = FindIn(top, "bare")
+    Check(bare > 0 ANDALSO GetInt(bare, "geometry") = 0 ANDALSO GetInt(bare, "material") = 0 ANDALSO GetFlag$(bare, "frustumculled") = "TRUE", "a mesh with only kind and name has no geometry, no material and frustumculled TRUE")
+
+    DIM m AS INTEGER = GetInt(FindIn(top, "m0"), "material")
+    Check(GetText$(m, "kind") = "phong" ANDALSO SameExact(GetArr(m, "color"), [255, 255, 255]) ANDALSO SameExact(GetArr(m, "specular"), [17, 17, 17]) ANDALSO GetNum(m, "shininess") = 30 ANDALSO GetNum(m, "normalscale") = 1 ANDALSO SameExact(GetArr(m, "emissive"), [0, 0, 0]) ANDALSO GetText$(m, "emissivemap") = "" ANDALSO GetText$(m, "normalmap") = "", "a phong material with only its kind has white, specular [17, 17, 17], shininess 30, normalscale 1, no emissive and no further picture")
+    DIM pic AS INTEGER = 0
+    IF ValueType$(m, "map") <> "STRING" ANDALSO ValueType$(m, "map") <> "(error)" THEN pic = GetInt(m, "map")
+    Check(GetText$(pic, "kind") = "texture" ANDALSO GetText$(pic, "file") = "t.png", "a map written by hand as {texture: 0} is the first texture of the file")
+    Check(GetText$(pic, "wraps") = "repeat" ANDALSO GetText$(pic, "wrapt") = "repeat" ANDALSO GetText$(pic, "filter") = "linear" ANDALSO GetFlag$(pic, "mipmaps") = "TRUE" ANDALSO SameExact(GetArr(pic, "repeat"), [1, 1]) ANDALSO SameExact(GetArr(pic, "offset"), [0, 0]), "a texture with only its file has wraps and wrapt repeat, filter linear, mipmaps TRUE, repeat [1, 1] and offset [0, 0]")
+    m = GetInt(FindIn(top, "m1"), "material")
+    Check(GetText$(m, "kind") = "standard" ANDALSO GetNum(m, "metalness") = 0 ANDALSO GetNum(m, "roughness") = 1 ANDALSO GetText$(m, "roughnessmap") = "" ANDALSO GetText$(m, "metalnessmap") = "", "a standard material with only its kind has metalness 0, roughness 1 and no picture")
+    m = GetInt(FindIn(top, "m2"), "material")
+    Check(GetText$(m, "kind") = "basic" ANDALSO SameExact(GetArr(m, "color"), [255, 255, 255]) ANDALSO GetText$(m, "map") = "" ANDALSO GetNum(m, "opacity") = 1 ANDALSO GetFlag$(m, "transparent") = "FALSE", "a basic material with only its kind is white, without map, with opacity 1 and not transparent")
+    m = GetInt(FindIn(top, "m3"), "material")
+    Check(GetText$(m, "kind") = "lambert" ANDALSO SameExact(GetArr(m, "emissive"), [0, 0, 0]) ANDALSO GetText$(m, "map") = "" ANDALSO GetText$(GetInt(FindIn(top, "m4"), "material"), "kind") = "normal", "a lambert material with only its kind has no emissive and no map, and a normal material is loaded from its kind alone")
+
+    DIM n AS INTEGER = FindIn(top, "amb")
+    DIM n2 AS INTEGER = FindIn(top, "sun")
+    Check(GetText$(n, "kind") = "ambient" ANDALSO SameExact(GetArr(n, "color"), [255, 255, 255]) ANDALSO GetNum(n, "intensity") = 1 ANDALSO GetText$(n2, "kind") = "directional" ANDALSO SameExact(GetArr(n2, "target"), [0, 0, 0]) ANDALSO GetNum(n2, "intensity") = 1, "an ambient and a directional light with only their kind are white with intensity 1, the target at [0, 0, 0]")
+    n = FindIn(top, "sky")
+    n2 = FindIn(top, "bulb")
+    Check(GetText$(n, "kind") = "hemisphere" ANDALSO SameExact(GetArr(n, "groundcolor"), [255, 255, 255]) ANDALSO GetNum(n, "intensity") = 1 ANDALSO GetText$(n2, "kind") = "point" ANDALSO GetNum(n2, "distance") = 0 ANDALSO GetNum(n2, "decay") = 2, "a hemisphere light with only its kind has a white groundcolor and intensity 1, a point light distance 0 and decay 2")
+    n = FindIn(top, "torch")
+    Check(GetText$(n, "kind") = "spot" ANDALSO GetNum(n, "angle") = 60 ANDALSO GetNum(n, "penumbra") = 0 ANDALSO GetNum(n, "distance") = 0 ANDALSO GetNum(n, "decay") = 2 ANDALSO SameExact(GetArr(n, "target"), [0, 0, 0]), "a spot light with only its kind has angle 60, penumbra 0, distance 0, decay 2 and the target [0, 0, 0]")
+    n = FindIn(top, "eye")
+    Check(GetText$(n, "kind") = "perspective" ANDALSO GetNum(n, "fov") = 50 ANDALSO GetNum(n, "aspect") = 0 ANDALSO ABS(GetNum(n, "near") - 0.1) < 0.000001 ANDALSO GetNum(n, "far") = 1000, "a perspective camera with only its kind has fov 50, aspect 0, near 0.1 and far 1000")
+    n = FindIn(top, "flat")
+    Check(GetText$(n, "kind") = "orthographic" ANDALSO GetNum(n, "left") = -1 ANDALSO GetNum(n, "right") = 1 ANDALSO GetNum(n, "bottom") = -1 ANDALSO GetNum(n, "top") = 1 ANDALSO ABS(GetNum(n, "near") - 0.1) < 0.000001 ANDALSO GetNum(n, "far") = 1000, "an orthographic camera with only its kind has the planes -1, 1, -1, 1, 0.1 and 1000")
+
+    ' a hand-written file is a tree like a saved one
+    DIM savedAgain$ AS STRING = NewPath$("hand_defaults_saved.json")
+    DIM msg$ AS STRING = SaveError$(top, savedAgain$)
+    SameTree(top, LoadTop(savedAgain$), 0, "saved and loaded again, the tree of a hand-written file dumps the same except for the handles")
+ENDSUB
+
+SUB HandRotation()
+    DIM withAngles$ AS STRING = Swap$(goodBase$, "'position': [1, 2, 3]", "'rotation': [0, 60, 0]")
+    DIM top AS INTEGER = LoadTop(WriteJson$("hand_rotation.json", withAngles$))
+    NoError(lastLoadMsg$, "a node with rotation in place of quaternion is loaded")
+    CloseCheck(GetArr(top, "rotation"), [0, 60, 0], "rotation in the file is the three angles in degrees: [0, 60, 0] reads back")
+    CloseCheck(GetArr(top, "quaternion"), [0, 0.5, 0, SQR(3) / 2], "a rotation of 60 degrees about y in the file reads as the quaternion [0, 0.5, 0, 0.866]")
+    DIM slanted$ AS STRING = Swap$(goodBase$, "'name': 'm',", "'name': 'm', 'rotation': [10, 20, 30],")
+    top = LoadTop(WriteJson$("hand_rotation_child.json", slanted$))
+    CloseCheck(GetArr(FindIn(top, "m"), "rotation"), [10, 20, 30], "rotation on a child in the file reads back as [10, 20, 30]")
+    DIM withQuat$ AS STRING = Swap$(goodBase$, "'position': [1, 2, 3]", "'quaternion': [0, 1, 0, 0]")
+    top = LoadTop(WriteJson$("hand_quaternion.json", withQuat$))
+    ExactCheck(GetArr(top, "quaternion"), [0, 1, 0, 0], "a quaternion written by hand reads back")
+
+    ' depth
+    DIM deep AS INTEGER = LoadTop(WriteJson$("hand_deep_60.json", "{'prefab': 1, 'root': " + Nested$(60) + "}"))
+    IF lastLoadMsg$ <> "(no error)" THEN PRINT "  SCENE.LOAD raised: "; lastLoadMsg$
+    Check(FindIn(deep, REPEAT$("n/", 59) + "leaf") > 0, "a hand-written tree of 61 levels is loaded, and the node on its last level is found by its path")
+ENDSUB
+
+SUB HandRefused()
+    DIM top AS INTEGER = LoadTop(WriteJson$("hand_base.json", goodBase$))
+    NoError(lastLoadMsg$, "the file the refused ones are made from is loaded")
+    DIM kid AS INTEGER = FindIn(top, "m")
+    Check(SameExact(GetArr(top, "position"), [1, 2, 3]) ANDALSO GetText$(GetInt(kid, "geometry"), "kind") = "box" ANDALSO GetText$(GetInt(kid, "material"), "kind") = "basic", "that file gives a group at [1, 2, 3] with a mesh of a box and a basic material")
+
+    LoadRefused("refuse_both.json", Swap$(goodBase$, "'position': [1, 2, 3]", "'rotation': [0, 90, 0], 'quaternion': [0, 0, 0, 1]"), "rotation and quaternion together on one node")
+    LoadRefused("refuse_member_top.json", Swap$(goodBase$, "'prefab': 1,", "'prefab': 1, 'extra': 5,"), "a sixth member the layout does not know")
+    LoadRefused("refuse_member_node.json", Swap$(goodBase$, "'name': 'm',", "'name': 'm', 'weight': 5,"), "a member of a node the layout does not know")
+    LoadRefused("refuse_member_geometry.json", Swap$(goodBase$, "{'kind': 'box'}", "{'kind': 'box', 'weight': 5}"), "a member of a geometry the layout does not know")
+    LoadRefused("refuse_member_texture.json", Swap$(goodBase$, "{'file': 't.png'}", "{'file': 't.png', 'weight': 5}"), "a member of a texture the layout does not know")
+    LoadRefused("refuse_kind_geometries.json", Swap$(goodBase$, "'geometries': [{'kind': 'box'}]", "'geometries': [{'kind': 'basic'}]"), "a material among the geometries")
+    LoadRefused("refuse_kind_materials.json", Swap$(goodBase$, "{'kind': 'basic', 'map': {'texture': 0}}", "{'kind': 'box'}"), "a geometry among the materials")
+    LoadRefused("refuse_place_geometry.json", Swap$(goodBase$, "'geometry': 0", "'geometry': 1"), "a geometry place outside the list of one entry")
+    LoadRefused("refuse_place_material.json", Swap$(goodBase$, "'material': 0", "'material': 5"), "a material place outside its list")
+    LoadRefused("refuse_place_texture.json", Swap$(goodBase$, "{'texture': 0}", "{'texture': 3}"), "a texture place outside its list")
+    LoadRefused("refuse_place_no_list.json", "{'prefab': 1, 'root': {'kind': 'mesh', 'geometry': 0}}", "a place in a list that is missing and so counts as empty")
+    LoadRefused("refuse_version_2.json", Swap$(goodBase$, "'prefab': 1", "'prefab': 2"), "a prefab of 2")
+    LoadRefused("refuse_no_version.json", Swap$(goodBase$, "'prefab': 1, ", ""), "a file without prefab, which must be there")
+    LoadRefused("refuse_no_root.json", "{'prefab': 1, 'geometries': [{'kind': 'box'}]}", "a file without root, which must be there")
+    LoadRefused("refuse_no_kind_node.json", Swap$(goodBase$, "'kind': 'mesh', ", ""), "a node without kind, which must be there")
+    LoadRefused("refuse_not_json.json", "this is no prefab {", "text that is not JSON")
+
+    ' a file that is not there
+    DIM absent$ AS STRING = NewPath$("refuse_absent.json")
+    DIM msg$ AS STRING = LoadError$(absent$)
+    Raises(msg$, "SCENE.LOAD", "a file that cannot be read: the error starts with SCENE.LOAD")
+    Check(INSTR(msg$, "refuse_absent.json") >= 0, "a file that cannot be read: the error names the file")
+    Check(NOT FILE.EXISTS(absent$), "SCENE.LOAD of a file that is not there does not make it")
+
+    ' refused, with a message the text does not pin down
+    msg$ = LoadError$(WriteJson$("refuse_value_position.json", Swap$(goodBase$, "'position': [1, 2, 3]", "'position': [1, 2]")))
+    Check(msg$ <> "(no error)", "a position of two numbers in a file raises an error")
+    msg$ = LoadError$(WriteJson$("refuse_kind_unknown.json", Swap$(goodBase$, "'kind': 'mesh'", "'kind': 'pyramid'")))
+    Check(msg$ <> "(no error)", "a node of a kind that does not exist raises an error")
+    msg$ = LoadError$(WriteJson$("refuse_root_geometry.json", "{'prefab': 1, 'root': {'kind': 'box'}}"))
+    Check(msg$ <> "(no error)", "a root that is a geometry and no node raises an error")
+    msg$ = LoadError$(WriteJson$("refuse_deep_260.json", "{'prefab': 1, 'root': " + Nested$(260) + "}"))
+    Raises(msg$, "SCENE.LOAD", "a hand-written tree of 261 levels, more than 200, is not loaded")
+
+    ' loading goes on after refusals
+    top = LoadTop(WriteJson$("hand_base_again.json", goodBase$))
+    Check(lastLoadMsg$ = "(no error)" ANDALSO LEN(GetArr(top, "children")) = 1, "after the refused files a legal one is loaded as before, with its one child")
+ENDSUB
+
+' ---- the errors of SCENE.SAVE ----
+
+SUB SaveRefused()
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "keep"})
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    DIM kid AS INTEGER = SCENE.CREATE("mesh", {"name": "kid", "geometry": shape, "material": paint})
+    SCENE.ADD(top, kid)
+
+    ' the ending
+    DIM asText$ AS STRING = NewPath$("ending.txt")
+    DIM msg$ AS STRING = SaveError$(top, asText$)
+    Raises(msg$, "SCENE.SAVE", "a path that ends in .txt raises an error that starts with SCENE.SAVE")
+    Check(NOT FILE.EXISTS(asText$), "a path with another ending than .json is not written")
+
+    ' not a node
+    DIM notNode$ AS STRING = NewPath$("not_a_node.json")
+    Raises(SaveError$(shape, notNode$), "SCENE.SAVE", "SCENE.SAVE of a geometry raises")
+    Raises(SaveError$(paint, notNode$), "SCENE.SAVE", "SCENE.SAVE of a material raises")
+    Raises(SaveError$(0, notNode$), "SCENE.SAVE", "SCENE.SAVE of the handle 0 raises")
+    DIM freed AS INTEGER = SCENE.CREATE("group")
+    SCENE.FREE(freed)
+    Raises(SaveError$(freed, notNode$), "SCENE.SAVE", "SCENE.SAVE of a freed node raises")
+    Check(NOT FILE.EXISTS(notNode$), "SCENE.SAVE of something that is no node writes no file")
+
+    ' a number that is not finite
+    DIM goodFile$ AS STRING = NewPath$("finite.json")
+    NoError(SaveError$(top, goodFile$), "the tree is saved while all its numbers are finite")
+    DIM goodBytes$ AS STRING = ""
+    IF FILE.EXISTS(goodFile$) THEN goodBytes$ = BINREADER$(goodFile$)
+    DIM minusOne AS DOUBLE = -1
+    DIM notNumber AS DOUBLE = SQR(minusOne)
+    SCENE.SET(top, "position", [notNumber, 0, 0])
+    DIM fresh$ AS STRING = NewPath$("nan_top.json")
+    msg$ = SaveError$(top, fresh$)
+    Raises(msg$, "SCENE.SAVE", "a position with a NaN in the top node raises an error that starts with SCENE.SAVE")
+    IF INSTR(msg$, Located$("group", top, "keep")) < 0 THEN PRINT "  got: "; msg$
+    Check(INSTR(msg$, Located$("group", top, "keep")) >= 0, "the error of a number that is not finite names the object: kind, handle and name in quotes")
+    Check(NOT FILE.EXISTS(fresh$), "with a NaN in the tree no file is written")
+    msg$ = SaveError$(top, goodFile$)
+    Check(msg$ <> "(no error)" ANDALSO FILE.EXISTS(goodFile$) ANDALSO BINREADER$(goodFile$) = goodBytes$, "written whole or not at all: a file that was there keeps its bytes when the save raises")
+    SCENE.SET(top, "position", [0, 0, 0])
+
+    SCENE.SET(kid, "position", [0, SQR(-1), 0])
+    fresh$ = NewPath$("nan_child.json")
+    msg$ = SaveError$(top, fresh$)
+    Raises(msg$, "SCENE.SAVE", "a position with a NaN in a child raises")
+    IF INSTR(msg$, Located$("mesh", kid, "kid")) < 0 THEN PRINT "  got: "; msg$
+    Check(INSTR(msg$, Located$("mesh", kid, "kid")) >= 0, "the error of a NaN in a child names the child: kind, handle and path in quotes")
+    SCENE.SET(kid, "position", [0, 0, 0])
+
+    DIM huge AS DOUBLE = 1e308
+    DIM endless AS DOUBLE = huge * 10
+    SCENE.SET(kid, "scale", [1, endless, 1])
+    fresh$ = NewPath$("endless_scale.json")
+    msg$ = SaveError$(top, fresh$)
+    Check(msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, "SCENE.SAVE") ANDALSO NOT FILE.EXISTS(fresh$), "a scale that is infinite, which is not finite, raises and no file is written")
+    SCENE.SET(kid, "scale", [1, 1, 1])
+ENDSUB
+
+' ---- depth, and a node that has a parent ----
+
+SUB DeepAndPartial()
+    DIM i AS INTEGER
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "n"})
+    DIM last AS INTEGER = top
+    DIM made AS INTEGER = 0
+    FOR i = 1 TO 60
+        made = SCENE.CREATE("group", {"name": "n"})
+        SCENE.ADD(last, made)
+        last = made
+    NEXT i
+    DIM deepFile$ AS STRING = NewPath$("deep_61.json")
+    DIM msg$ AS STRING = SaveError$(top, deepFile$)
+    DIM loaded AS INTEGER = LoadTop(deepFile$)
+    IF msg$ <> "(no error)" THEN PRINT "  SCENE.SAVE raised: "; msg$
+    Check(FindIn(loaded, REPEAT$("n/", 59) + "n") > 0, "a tree of 61 levels is saved, and the node on its last level is there after loading")
+    FOR i = 1 TO 200
+        made = SCENE.CREATE("group", {"name": "n"})
+        SCENE.ADD(last, made)
+        last = made
+    NEXT i
+    DIM tooDeep$ AS STRING = NewPath$("deep_261.json")
+    Raises(SaveError$(top, tooDeep$), "SCENE.SAVE", "a tree of 261 levels, more than 200, is not saved")
+
+    ' a node below a parent is saved with what is below it, not with what is above
+    DIM base AS INTEGER = SCENE.CREATE("group", {"name": "base", "position": [10, 0, 0]})
+    DIM arm AS INTEGER = SCENE.CREATE("group", {"name": "arm", "position": [1, 2, 3]})
+    DIM hand AS INTEGER = SCENE.CREATE("mesh", {"name": "hand", "position": [0, 4, 0], "geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("basic")})
+    DIM other AS INTEGER = SCENE.CREATE("group", {"name": "other"})
+    SCENE.ADD(base, arm)
+    SCENE.ADD(base, other)
+    SCENE.ADD(arm, hand)
+    DIM partFile$ AS STRING = NewPath$("part.json")
+    DIM partMsg$ AS STRING = SaveError$(arm, partFile$)
+    Check(partMsg$ = "(no error)" ANDALSO GetInt(arm, "parent") = base, "a node that has a parent is saved and stays below its parent")
+    DIM part AS INTEGER = LoadTop(partFile$)
+    IntCheck(GetInt(part, "parent"), 0, "loaded, the node that had a parent is a top node without a parent")
+    Check(GetText$(part, "name") = "arm" ANDALSO SameExact(GetArr(part, "position"), [1, 2, 3]), "loaded, it has its name and its own position relative to the parent it had")
+    Check(ChildNames$(part) = "hand" ANDALSO SameExact(GetArr(FindIn(part, "hand"), "position"), [0, 4, 0]), "the file holds the node and everything below it, not its siblings")
+    DIM rootNode AS MAP = SubMap(ParseFile(partFile$), "root")
+    TextCheck(MemberText$(rootNode, "name"), "arm", "root of the file is the node that was saved, not the top of its tree")
+ENDSUB
+
+FUNC SaveLoadInside(node AS INTEGER, filePath$) AS INTEGER
+    SCENE.SAVE(node, filePath$)
+    DIM made AS INTEGER = SCENE.LOAD(filePath$)
+    RETURN made
+ENDFUNC
+
+FUNC LoadedName$(filePath$) AS STRING
+    DIM s$ AS STRING = SCENE.GET(SCENE.LOAD(filePath$), "name")
+    RETURN s$
+ENDFUNC
+
+SUB CallForms()
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "forms"})
+    SCENE.ADD(top, SCENE.CREATE("ambient", {"name": "amb"}))
+    DIM cells AS ARRAY = [0, top]
+    DIM files AS ARRAY = [NewPath$("forms_cell.json"), NewPath$("forms_find.json")]
+    DIM fields AS MAP = {"node": top, "file": NewPath$("forms_field.json")}
+    DIM back AS INTEGER = SaveLoadInside(top, NewPath$("forms_inside.json"))
+    TextCheck(ChildNames$(back), "amb", "SCENE.SAVE and SCENE.LOAD from inside a FUNC")
+    SCENE.SAVE(cells[1], files[0])
+    SCENE.SAVE(fields{"node"}, fields{"file"})
+    SCENE.SAVE(SCENE.FIND(top, ""), files[1])
+    SCENE.SAVE(SCENE.CLONE(top), NewPath$("forms_clone.json"))
+    DIM inside$ AS STRING = tmpDir$ + "/forms_inside.json"
+    Check(SameBytes(inside$, tmpDir$ + "/forms_cell.json") ANDALSO SameBytes(inside$, tmpDir$ + "/forms_field.json"), "SCENE.SAVE of a handle and a path from the cells of an array, and from the fields of a map, writes the same file")
+    Check(SameBytes(inside$, tmpDir$ + "/forms_find.json") ANDALSO SameBytes(inside$, tmpDir$ + "/forms_clone.json"), "SCENE.SAVE of the answer of SCENE.FIND, and of SCENE.CLONE with the path from the answer of a function call, writes the same file")
+    DIM fromCell AS INTEGER = SCENE.LOAD(files[0])
+    DIM fromField AS INTEGER = SCENE.LOAD(fields{"file"})
+    DIM fromCall AS INTEGER = SCENE.LOAD(WriteJson$("forms_call.json", goodBase$))
+    Check(GetText$(fromCell, "name") = "forms" ANDALSO GetText$(fromField, "name") = "forms" ANDALSO GetText$(fromCall, "name") = "top", "SCENE.LOAD with the path from a cell of an array, from a field of a map and from the answer of a function call")
+    DIM viaDump AS MAP = SCENE.DUMP(SCENE.LOAD(inside$))
+    DIM dumpedName$ AS STRING = viaDump{"children"}[0]{"name"}
+    Check(LoadedName$(fields{"file"}) = "forms" ANDALSO dumpedName$ = "amb", "the answer of SCENE.LOAD used as an argument of SCENE.GET and of SCENE.DUMP")
+ENDSUB
+
+SUB RunAll()
+    TRY
+        CloneModel()
+    CATCH
+        Broke("CloneModel", ERRMSG$)
+    ENDTRY
+    TRY
+        CloneApart()
+    CATCH
+        Broke("CloneApart", ERRMSG$)
+    ENDTRY
+    TRY
+        CloneOtherKinds()
+    CATCH
+        Broke("CloneOtherKinds", ERRMSG$)
+    ENDTRY
+    TRY
+        CloneErrors()
+    CATCH
+        Broke("CloneErrors", ERRMSG$)
+    ENDTRY
+    TRY
+        RoundTrip()
+    CATCH
+        Broke("RoundTrip", ERRMSG$)
+    ENDTRY
+    TRY
+        SceneRoot()
+    CATCH
+        Broke("SceneRoot", ERRMSG$)
+    ENDTRY
+    TRY
+        FileLayout()
+    CATCH
+        Broke("FileLayout", ERRMSG$)
+    ENDTRY
+    TRY
+        Numbers()
+    CATCH
+        Broke("Numbers", ERRMSG$)
+    ENDTRY
+    TRY
+        HandSmallest()
+    CATCH
+        Broke("HandSmallest", ERRMSG$)
+    ENDTRY
+    TRY
+        HandDefaults()
+    CATCH
+        Broke("HandDefaults", ERRMSG$)
+    ENDTRY
+    TRY
+        HandRotation()
+    CATCH
+        Broke("HandRotation", ERRMSG$)
+    ENDTRY
+    TRY
+        HandRefused()
+    CATCH
+        Broke("HandRefused", ERRMSG$)
+    ENDTRY
+    TRY
+        SaveRefused()
+    CATCH
+        Broke("SaveRefused", ERRMSG$)
+    ENDTRY
+    TRY
+        DeepAndPartial()
+    CATCH
+        Broke("DeepAndPartial", ERRMSG$)
+    ENDTRY
+    TRY
+        CallForms()
+    CATCH
+        Broke("CallForms", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    tmpDir$ = MKTEMP$("scp")
+    MKDIR tmpDir$
+    RunAll()
+    TRY
+        outNode = SCENE.CREATE("group", {"name": "outside", "position": [1, 2, 3]})
+        outCopy = SCENE.CLONE(outNode)
+        outPath$ = NewPath$("outside.json")
+        SCENE.SAVE(outCopy, outPath$)
+        outBack = SCENE.LOAD(outPath$)
+        outName$ = SCENE.GET(outBack, "name")
+        TextCheck(outName$, "outside", "SCENE.CLONE, SCENE.SAVE and SCENE.LOAD called outside every FUNC give the node back with its name")
+    CATCH
+        Broke("the calls outside every FUNC", ERRMSG$)
+    ENDTRY
+    TRY
+        RemoveFiles()
+    CATCH
+        PRINT "the files could not be removed: "; ERRMSG$
+    ENDTRY
+    IF FILE.EXISTS(tmpDir$) THEN PRINT "the directory of the files is still there"
+ELSE
+    PRINT "SCENE.* needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -138,6 +138,9 @@ Prop get(int64_t handle, const std::string& property, const char* fn);
 void add(int64_t parent, int64_t child, const char* fn);
 void remove(int64_t parent, int64_t child, const char* fn);
 void free_object(int64_t handle, const char* fn);
+// A copy of a node and the nodes below it; the meshes share geometry and
+// material with their originals. Answers the copy of the top node.
+int64_t clone_tree(int64_t root, const char* fn);
 
 Object& object_at(int64_t handle, const char* fn);
 // nullptr for 0, an unknown or a freed handle.

@@ -3243,6 +3243,18 @@ Description: Clears the GL.WINDOW to the scene's "background" and draws every vi
 Syntax: SCENE.SET(handle, property$, value)
 Description: Writes one property of a scene object: "position", "rotation" (Euler degrees), "quaternion", "scale", "lookat", "visible", "name", and the properties of its kind ("fov", "color", "geometry", ...).
 
+[SCENE.CLONE]
+Syntax: SCENE.CLONE(node) -> node
+Description: Makes a copy of a node and of every node below it and answers the copy of the top node, which has no parent. The copy of a mesh uses the same geometry and material as its original.
+
+[SCENE.SAVE]
+Syntax: SCENE.SAVE(node, path$)
+Description: Writes a node and everything below it into a file, with the geometries, materials and textures its meshes use. The ending picks the format: .json is a prefab, readable JSON text.
+
+[SCENE.LOAD]
+Syntax: SCENE.LOAD(path$) -> node
+Description: Makes the tree a file written by SCENE.SAVE holds and answers its top node, which has no parent. Geometries, materials and textures are made new with each load; SCENE.CLONE makes further copies that share them.
+
 [SCENE.COMPARE]
 Syntax: SCENE.COMPARE(path_a$, path_b$, [tolerance]) -> map
 Description: Compares two picture files (PNG, JPG) pixel by pixel; needs no window. Two pixels differ when one of their red, green, blue or alpha parts is more than tolerance apart (0 to 255, default 0). The map has same, width, height, differing, share (0 to 1), largest (0 to 255) and sizes_differ. Pictures of different sizes are not compared: same is FALSE and sizes_differ TRUE.

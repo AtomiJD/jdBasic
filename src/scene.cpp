@@ -3,6 +3,7 @@
 #include "errors.h"
 #include "scene.h"
 #include "scene_core.h"
+#include "scene_file.h"
 #include "scene_gl.h"
 
 #include <cmath>
@@ -291,6 +292,22 @@ void register_scene_builtins(VM& vm) {
         fields->set("largest", Value::make_i64(c.largest));
         fields->set("sizes_differ", Value::make_bool(c.sizes_differ));
         return m;
+    });
+
+    vm.register_native("SCENE.CLONE", 1, 1, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.CLONE";
+        return Value::make_i64(scene::clone_tree(handle_arg(args[0], fn), fn));
+    });
+
+    vm.register_native("SCENE.SAVE", 2, 2, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.SAVE";
+        scene::save(handle_arg(args[0], fn), text_arg(args[1], fn, "the path"), fn);
+        return Value::make_none();
+    });
+
+    vm.register_native("SCENE.LOAD", 1, 1, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.LOAD";
+        return Value::make_i64(scene::load(text_arg(args[0], fn, "the path"), fn));
     });
 
     vm.register_native("SCENE.FIND", 2, 2, [](const std::vector<Value>& args) -> Value {

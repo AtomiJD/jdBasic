@@ -192,7 +192,7 @@ if [ "$WANT_OPENGL" = "1" ]; then
     else
         LDFLAGS="$LDFLAGS -lGL"
     fi
-    OPENGL_SRC="src/opengl.cpp src/scene.cpp src/scene_core.cpp src/scene_shapes.cpp src/scene_gl.cpp"
+    OPENGL_SRC="src/opengl.cpp src/scene.cpp src/scene_core.cpp src/scene_shapes.cpp src/scene_file.cpp src/scene_gl.cpp"
 fi
 
 IMGUI_SRC=""
