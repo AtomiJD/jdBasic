@@ -1132,6 +1132,8 @@ void LLVMCodegen::declare_runtime_functions() {
          i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdrt_tagged_arr_get", "__jdrt_tagged_arr_get", i32_type,
         {i8_ptr_type, i64_type, i32_type, i64_type, i8_ptr_type}, JD_TAG_I64);
+    reg("jdrt_val_arr_get_tagged", "__jdrt_val_arr_get_tagged", i32_type,
+        {i8_ptr_type, i64_type, i64_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdrt_tagged_arr_set", "__jdrt_tagged_arr_set", void_type,
         {i8_ptr_type, i64_type, i32_type, i64_type, i64_type, i32_type}, -1);
     reg("jdb_tagged_arr_set", "__tagged_arr_set", void_type,
@@ -12897,6 +12899,11 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
     // String indices route to map_get_obj (the target is dynamically a map).
     auto& arr_step = runtime_funcs["__array_step_write"];
     auto& map_get_obj = runtime_funcs["__map_step_write"];
+    // A first step through a cell of the root array whose own tag says it
+    // stores a VM value hands the whole chain to the runtime, which writes
+    // into the VM value. Later steps may stand on a map, which has no cells.
+    bool cell_route = vi->tag == JD_TAG_ARR && !chain_keys.empty() && !vm_path_join;
+    LLVMBasicBlockRef bb_vmcell = nullptr;
     for (size_t ic = 0; ic + 1 < stmt.index_chain.size(); ic++) {
         TypedValue idx_tv = chain_keys[ic];
         if (idx_tv.tag == JD_TAG_STR) {
@@ -12907,12 +12914,32 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         } else {
             LLVMValueRef idx = jd_is_f64_tag(idx_tv.tag)
                 ? LLVMBuildFPToSI(builder, idx_tv.val, i64_type, "ftoi") : idx_tv.val;
+            if (cell_route && ic == 0) {
+                if (!bb_vmcell) bb_vmcell = LLVMAppendBasicBlock(current_fn, "aw.vmcell");
+                LLVMBasicBlockRef bb_cont = LLVMAppendBasicBlock(current_fn, "aw.native");
+                auto& cv = runtime_funcs["__arr_cell_is_vm"];
+                LLVMValueRef cargs[] = { arr_ptr, idx };
+                LLVMValueRef is_vm = LLVMBuildCall2(builder, cv.fn_type, cv.fn, cargs, 2, "aw_isvm");
+                LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntNE, is_vm,
+                                                       LLVMConstInt(i32_type, 0, 0), "aw_vm"),
+                                bb_vmcell, bb_cont);
+                LLVMPositionBuilderAtEnd(builder, bb_cont);
+            }
             // The cell must hold a row or a map, and the index must be in
             // range; otherwise the error goes to the enclosing TRY.
             LLVMValueRef get_args[] = { arr_ptr, idx };
             arr_ptr = LLVMBuildCall2(builder, arr_step.fn_type, arr_step.fn, get_args, 2, "inner");
             emit_err_check();
         }
+    }
+    if (bb_vmcell) {
+        LLVMBasicBlockRef bb_native = LLVMGetInsertBlock(builder);
+        LLVMBasicBlockRef bb_after = LLVMAppendBasicBlock(current_fn, "aw.after");
+        LLVMPositionBuilderAtEnd(builder, bb_vmcell);
+        codegen_chain_set(stmt, *vi, chain_keys);
+        if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) LLVMBuildBr(builder, bb_after);
+        LLVMPositionBuilderAtEnd(builder, bb_native);
+        vm_path_join.emplace(this, bb_after);
     }
 
     // Last index: route to map_set_* if string-keyed, else array_set.
@@ -16308,6 +16335,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
         case ExprKind::INDEX: {
             // Consume outer's "want ptr" hint (propagated through chains).
             bool want_ptr = m_want_ptr_result;
+            bool want_cell_kind = m_want_cell_kind;
+            m_want_cell_kind = false;
 
             // arr[i] - array element access or obj{"key"} map access.
             // Propagate "want ptr" to left subexpr ONLY when the current
@@ -16335,7 +16364,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             {
                 ScopedLeafTag _lt(this, -1);
                 ScopedPtrResult _pr(this, right_is_str_key);
+                bool saved_cell_kind = m_want_cell_kind;
+                m_want_cell_kind = !right_is_str_key && expr.left && expr.left->kind == ExprKind::INDEX;
                 arr_tv = codegen_expr(*expr.left);
+                m_want_cell_kind = saved_cell_kind;
             }
             // Index expression: also no inherited hints - idx is its own
             // scope. (Without -1 here, an idx like `other{"i"}` would see
@@ -16913,6 +16945,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 return { h, JD_TAG_VM_HANDLE };
             }
 
+            // An array cell whose own tag says it stores a VM value.
+            if (arr_tv.cell_vm && jd_is_f64_tag(arr_tv.tag) &&
+                expr.left && expr.left->kind == ExprKind::INDEX &&
+                (idx_tv.tag == JD_TAG_I64 || idx_tv.tag == JD_TAG_BOOL || jd_is_f64_tag(idx_tv.tag)))
+                return idx_read_on_cell(arr_tv, coerce_to(idx_tv, i64_type), m_want_leaf_tag);
+
             // Get array pointer - may need to convert from encoded param; a
             // number there is no container and raises the error.
             LLVMValueRef arr_ptr = arr_tv.val;
@@ -17237,10 +17275,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 return { pun_f64_to_i64(val), JD_TAG_RUNTIME, tag_v };
             }
             // Plain numeric / untyped array: legacy f64 element. Ahead of a
-            // key read the cell's own tag is asked too: a VM value stored
-            // there is read through the bridge, every other cell as before.
+            // key read or an int index the cell's own tag is asked too: a VM value
+            // stored there is read through the bridge, every other cell as before.
             TypedValue plain{ result, JD_TAG_F64 };
-            if (want_ptr) {
+            if (want_ptr || want_cell_kind) {
                 auto& cv = runtime_funcs["__arr_cell_is_vm"];
                 LLVMValueRef cargs[] = { arr_ptr, idx };
                 LLVMValueRef is_vm = LLVMBuildCall2(builder, cv.fn_type, cv.fn, cargs, 2, "cell_isvm");
@@ -25820,6 +25858,75 @@ LLVMCodegen::TypedValue LLVMCodegen::key_read_on_cell(const TypedValue& cell, LL
     if (!want_ptr) r.fresh_ptr = cell.cell_vm;
     r.fresh_native = LLVMBuildAnd(builder, LLVMBuildNot(builder, cell.cell_vm, "kcell_nat"),
                                   is_str, "kcell_natstr");
+    return r;
+}
+
+LLVMCodegen::TypedValue LLVMCodegen::idx_read_on_cell(const TypedValue& cell, LLVMValueRef idx,
+                                                      int leaf_hint) {
+    bool numeric = leaf_hint == JD_TAG_F64 || leaf_hint == JD_TAG_I64;
+    LLVMBasicBlockRef bb_vm = LLVMAppendBasicBlock(current_fn, "icell.vm");
+    LLVMBasicBlockRef bb_nat = LLVMAppendBasicBlock(current_fn, "icell.nat");
+    LLVMBasicBlockRef bb_j = LLVMAppendBasicBlock(current_fn, "icell.join");
+    LLVMValueRef bits = pun_f64_to_i64(cell.val);
+    LLVMBuildCondBr(builder, cell.cell_vm, bb_vm, bb_nat);
+
+    // Every other cell: the native read of an element of a nested array.
+    LLVMPositionBuilderAtEnd(builder, bb_nat);
+    LLVMValueRef arr_ptr = index_base_ptr(cell);
+    LLVMValueRef nat_val, nat_tag = nullptr;
+    if (numeric) {
+        auto& ga = runtime_funcs["__array_get"];
+        LLVMValueRef args[] = { arr_ptr, idx };
+        nat_val = LLVMBuildCall2(builder, ga.fn_type, ga.fn, args, 2, "icn_f64");
+    } else {
+        auto& gtg = runtime_funcs["__arr_get_tagged"];
+        LLVMValueRef out_tag = scratch_alloca(i32_type, "icn_tag_out");
+        LLVMValueRef args[] = { arr_ptr, idx, out_tag };
+        nat_val = pun_f64_to_i64(LLVMBuildCall2(builder, gtg.fn_type, gtg.fn, args, 3, "icn_val"));
+        nat_tag = LLVMBuildLoad2(builder, i32_type, out_tag, "icn_tag");
+    }
+    LLVMBuildBr(builder, bb_j);
+    LLVMBasicBlockRef nat_end = LLVMGetInsertBlock(builder);
+
+    // A cell storing a VM value: its bits are a key into the bridge's value
+    // store, read by position there.
+    LLVMPositionBuilderAtEnd(builder, bb_vm);
+    LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type,
+                                     LLVMGetNamedGlobal(module, "__jdrt_handle"), "rt");
+    LLVMValueRef vm_val, vm_tag = nullptr;
+    auto& ta = runtime_funcs["__jdrt_val_arr_get_tagged"];
+    LLVMValueRef out = scratch_alloca(i64_type, "icv_out");
+    LLVMValueRef targs[] = { rt, bits, idx, out };
+    vm_tag = LLVMBuildCall2(builder, ta.fn_type, ta.fn, targs, 4, "icv_tag");
+    vm_val = LLVMBuildLoad2(builder, i64_type, out, "icv_val");
+    if (numeric) {
+        // The number the cell holds, as a number read of a tagged value
+        // takes it; a text read out for it goes back.
+        TypedValue cellv{ vm_val, JD_TAG_RUNTIME, vm_tag };
+        cellv.fresh_ptr = LLVMConstInt(LLVMInt1TypeInContext(ctx), 1, 0);
+        vm_val = coerce_to(cellv, f64_type);
+        drop_read_temp(cellv, false);
+    }
+    LLVMBuildBr(builder, bb_j);
+    LLVMBasicBlockRef vm_end = LLVMGetInsertBlock(builder);
+
+    LLVMPositionBuilderAtEnd(builder, bb_j);
+    LLVMBasicBlockRef bbs[] = { vm_end, nat_end };
+    LLVMValueRef pv = LLVMBuildPhi(builder, numeric ? f64_type : i64_type, "icell_v");
+    LLVMValueRef vals[] = { vm_val, nat_val };
+    LLVMAddIncoming(pv, vals, bbs, 2);
+    if (numeric) {
+        emit_err_check();
+        return { pv, JD_TAG_F64 };
+    }
+    LLVMValueRef pt = LLVMBuildPhi(builder, i32_type, "icell_t");
+    LLVMValueRef tags[] = { vm_tag, nat_tag };
+    LLVMAddIncoming(pt, tags, bbs, 2);
+    emit_err_check();
+    // A text the bridge reads out of a VM row is a new buffer of the
+    // bridge's; a native cell's text belongs to its array.
+    TypedValue r{ pv, JD_TAG_RUNTIME, pt };
+    r.fresh_ptr = cell.cell_vm;
     return r;
 }
 

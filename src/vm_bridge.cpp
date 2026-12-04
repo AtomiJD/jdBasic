@@ -1928,12 +1928,10 @@ JDRT_API int32_t jdrt_member_call(JdRT handle, int64_t obj_bits, int32_t obj_tag
     }
 }
 
-JDRT_API int32_t jdrt_obj_get_tagged(JdRT handle, int64_t h, const char* key, int64_t* out_val) {
-    return bridge_guard(handle, [&]() -> int32_t {
-        *out_val = 0;
-        auto* rt = resolve_rt(handle);
-        const Value* v = obj_field(rt, h, key);
-        if (!v) return jd_tag(JdTag::NONE);
+// A VM value as bits and the tag of its kind: a scalar as itself, a text as
+// a new native string, a map as a handle. An array is a handle as well, or,
+// with flat_numbers, a native array when every element is a number.
+static int32_t tagged_out(JdRTImpl* rt, const Value* v, int64_t* out_val, bool flat_numbers) {
         union { double d; int64_t i; } u;
         switch (v->type) {
             case ValueType::STRING:
@@ -1950,7 +1948,7 @@ JDRT_API int32_t jdrt_obj_get_tagged(JdRT handle, int64_t h, const char* key, in
                         pure_numeric = false; break;
                     }
                 }
-                if (pure_numeric) {
+                if (flat_numbers && pure_numeric) {
                     *out_val = (int64_t)(intptr_t)value_to_jdbarray(*v);
                     return jd_tag(JdTag::ARR);
                 }
@@ -1979,6 +1977,42 @@ JDRT_API int32_t jdrt_obj_get_tagged(JdRT handle, int64_t h, const char* key, in
                     return jd_tag(JdTag::DATE);
                 return jd_tag(JdTag::F64);
         }
+}
+
+JDRT_API int32_t jdrt_obj_get_tagged(JdRT handle, int64_t h, const char* key, int64_t* out_val) {
+    return bridge_guard(handle, [&]() -> int32_t {
+        *out_val = 0;
+        auto* rt = resolve_rt(handle);
+        const Value* v = obj_field(rt, h, key);
+        if (!v) return jd_tag(JdTag::NONE);
+        return tagged_out(rt, v, out_val, true);
+    }, [] { return jd_tag(JdTag::NONE); });
+}
+
+// The element of a VM array at a position, as bits and the tag of its kind:
+// a row or a map stays a VM value. A position past the end is the
+// interpreter's error; a value without positions answers NONE.
+JDRT_API int32_t jdrt_val_arr_get_tagged(JdRT handle, int64_t h, int64_t idx, int64_t* out_val) {
+    return bridge_guard(handle, [&]() -> int32_t {
+        *out_val = 0;
+        auto* rt = resolve_rt(handle);
+        auto it = rt->value_store.find(h);
+        if (it == rt->value_store.end()) return jd_tag(JdTag::NONE);
+        if (it->second.type == ValueType::TENSOR) {
+            double d = tensor_cell(it->second, idx);
+            memcpy(out_val, &d, sizeof d);
+            return jd_tag(JdTag::F64);
+        }
+        if (it->second.type != ValueType::ARRAY) return jd_tag(JdTag::NONE);
+        auto* a = it->second.as_array();
+        if (idx < 0 || (size_t)idx >= a->elements.size()) {
+            rt->last_error = "Array index out of bounds: " + std::to_string(idx);
+            return jd_tag(JdTag::NONE);
+        }
+        // A copy: storing a row as a handle may grow value_store, and the
+        // element must not be read through the iterator after that.
+        Value elem = a->elements[(size_t)idx];
+        return tagged_out(rt, &elem, out_val, false);
     }, [] { return jd_tag(JdTag::NONE); });
 }
 

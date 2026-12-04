@@ -91,6 +91,8 @@ JDRT_API int64_t     jdrt_val_arr_gather(JdRT rt, int64_t h, int64_t idx_bits, i
 
 // Tagged field access: writes val to *out_val, returns tag.
 JDRT_API int32_t jdrt_obj_get_tagged(JdRT rt, int64_t h, const char* key, int64_t* out_val);
+// The element of a VM array at a position; a row or a map stays a handle.
+JDRT_API int32_t jdrt_val_arr_get_tagged(JdRT rt, int64_t h, int64_t idx, int64_t* out_val);
 JDRT_API void    jdrt_obj_set_tagged(JdRT rt, int64_t h, const char* key, int64_t bits, int32_t tag);
 // Members of a runtime value (COM properties and methods, VM object fields).
 JDRT_API int32_t jdrt_member_get(JdRT rt, int64_t obj, int32_t obj_tag,

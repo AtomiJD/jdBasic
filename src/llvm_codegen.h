@@ -148,6 +148,9 @@ public:
     // hint into a recursive subexpr is the source of an entire bug class
     // (hint applies to the wrong codegen frame).
     bool m_want_ptr_result = false;
+    // Set while the left side of an int index is read: an array cell read
+    // there asks its own tag whether it stores a VM value (cell_vm).
+    bool m_want_cell_kind = false;
     // Set while a SELECT stands for `array |> fn`: fn goes to every value
     // that is not an array, the nesting kept.
     const Expr* m_pipe_select = nullptr;
@@ -1045,6 +1048,8 @@ private:
     // or the kind the leaf hint names.
     TypedValue key_read_on_cell(const TypedValue& cell, LLVMValueRef key,
                                 bool want_ptr, int leaf_hint, bool optional);
+    // An int index on such a cell: the twin of key_read_on_cell.
+    TypedValue idx_read_on_cell(const TypedValue& cell, LLVMValueRef idx, int leaf_hint);
     // A native array gathered at positions that are a VM array (a JSON
     // answer held AS ARRAY): the positions become a native array first.
     LLVMValueRef gather_at_vm_positions(LLVMValueRef arr_ptr, LLVMValueRef idx_handle);
