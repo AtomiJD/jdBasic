@@ -3216,10 +3216,33 @@ Kinds:
 | `"perspective"` | Node, a camera with perspective | `"fov"` (`50`, vertical), `"aspect"` (`0`), `"near"` (`0.1`), `"far"` (`1000`) |
 | `"orthographic"` | Node, a camera without perspective | `"left"` (`-1`), `"right"` (`1`), `"bottom"` (`-1`), `"top"` (`1`), `"near"` (`0.1`), `"far"` (`1000`) |
 | `"box"` | Geometry, a box centred on its origin | `"width"` (`1`), `"height"` (`1`), `"depth"` (`1`): the sizes along x, y, z |
+| `"sphere"` | Geometry, a sphere around its origin | `"radius"` (`1`), `"widthsegments"` (`32`, 3 to 512): the fields around the y axis, `"heightsegments"` (`16`, 2 to 512): the fields from pole to pole |
+| `"plane"` | Geometry, a flat sheet in the x-y plane, centred on its origin, that faces +z | `"width"` (`1`), `"height"` (`1`), `"widthsegments"` (`1`, 1 to 512), `"heightsegments"` (`1`, 1 to 512) |
+| `"cylinder"` | Geometry, a cylinder or cone along the y axis, centred on its origin, with `"radiustop"` at the +y end | `"radiustop"` (`1`), `"radiusbottom"` (`1`), `"height"` (`1`), `"radialsegments"` (`32`, 3 to 512), `"heightsegments"` (`1`, 1 to 512), `"open"` (`FALSE`): `TRUE` leaves the two ends open |
+| `"torus"` | Geometry, a ring in the x-y plane around its origin | `"radius"` (`1`): from the centre to the middle of the tube, `"tube"` (`0.4`): the radius of the tube, `"radialsegments"` (`12`, 3 to 512): the fields around the tube, `"tubularsegments"` (`48`, 3 to 2048): the fields along the ring |
+| `"geometry"` | Geometry made of the program's own triangles | `"positions"`, `"normals"`, `"uvs"`, `"indices"` (each `[]`), see below |
 | `"basic"` | Material, one colour, not affected by light | `"color"` (`[255, 255, 255]`), `"map"` (`""`): a picture file |
 | `"normal"` | Material, colours each face by the direction it faces as the camera sees it (x to red, y to green, z to blue, each from -1..1 to 0..255), so a face that looks straight at the camera is `[127, 127, 255]` | |
 
 An `"aspect"` of `0` means the width divided by the height of the GL window at the moment it is needed; reading `"projection"` of such a camera without a GL window is an error.
+
+Geometries. Every geometry has four read-only properties: `"vertices"` and `"triangles"` (how many it has), `"bounds"` (the box around it in its own coordinates, `[minx, miny, minz, maxx, maxy, maxz]`) and `"boundingsphere"` (`[x, y, z, radius]`: the middle of that box and the distance to the farthest vertex). A geometry without a vertex answers an empty array for both. Segment counts are whole numbers within the limits of the table; a size may be any number. The surfaces face outwards; a surface seen from behind is not drawn (back faces are culled). Every kind has texture coordinates from 0 to 1: on a sphere u runs once around the y axis and v from the south pole (0) to the north pole (1); on a plane u runs along +x and v along +y; on the side of a cylinder u runs around and v from the bottom to the top, and each end shows the whole picture; on a torus u runs along the ring and v around the tube. A change of a property changes the shape of every mesh that uses the geometry, from the next drawing on.
+
+A `"geometry"` takes its triangles from arrays of numbers:
+
+* `"positions"`: three numbers (x, y, z) for each vertex.
+* `"indices"`: three whole numbers for each triangle, each the number of a vertex, counted from 0. Without indices every three vertices in a row are one triangle, and one or two left over at the end belong to none. Seen from outside, a triangle's corners run counter-clockwise.
+* `"normals"`: three numbers for each vertex, the direction the surface faces there. Without them each vertex gets the direction of the triangles that meet in it: with indices the mean of them, weighted by their area, without indices the direction of its own triangle.
+* `"uvs"`: two numbers for each vertex. Without them they are 0.
+
+`"normals"` and `"uvs"` must fit the vertices that are there when they are written, and an index must name a vertex that is there; an array of the wrong length is an error. Writing `"positions"` with another number of vertices empties `"normals"`, `"uvs"` and `"indices"`; with the same number it moves the vertices and keeps the rest, which is how a shape is animated. An empty array takes an array away again. In the map of `SCENE.CREATE` the order of the four does not matter. A geometry holds at most 4000000 vertices and 4000000 triangles. Reading one of the four arrays answers a copy.
+
+```basic
+DIM shape AS INTEGER = SCENE.CREATE("geometry", { _
+    "positions": [0, 0, 0,  1, 0, 0,  1, 1, 0,  0, 1, 0], _
+    "indices": [0, 1, 2,  0, 2, 3]})
+PRINT SCENE.GET(shape, "triangles")     ' 2
+```
 
 Every object has the read-only property `"kind"` (its kind as a string). Every node has these properties:
 
@@ -3293,7 +3316,7 @@ DIM tree AS MAP = SCENE.DUMP(world)
 PRINT tree{"children"}[0]{"children"}[0]{"worldposition"}[1]    ' 2
 ```
 
-The map of `SCENE.DUMP` has these keys for every node: `"handle"`, `"kind"`, `"name"`, `"path"`, `"visible"`, `"position"`, `"rotation"`, `"scale"`, `"worldposition"` (the place of the node's origin in the world, three numbers), `"bounds"` and `"children"` (an array of such maps, in the order of the children). `"bounds"` is the box around the visible meshes of the node and below, in world coordinates, as `[minx, miny, minz, maxx, maxy, maxz]`, or an empty array when there is no visible mesh. The properties of the node's own kind follow under their names (`"fov"`, `"background"`, `"view"`, ...; a camera's `"projection"` is not among them). A mesh has `"geometry"` and `"material"`: each a map with `"handle"`, `"kind"` and the properties of that kind, or the number `0` when the mesh has none. The `"path"` values are those `SCENE.GET` answers, so they start at the top of the tree, not at `node`. A tree of more than 200 levels below `node` is an error.
+The map of `SCENE.DUMP` has these keys for every node: `"handle"`, `"kind"`, `"name"`, `"path"`, `"visible"`, `"position"`, `"rotation"`, `"scale"`, `"worldposition"` (the place of the node's origin in the world, three numbers), `"bounds"` and `"children"` (an array of such maps, in the order of the children). `"bounds"` is the box around the visible meshes of the node and below, in world coordinates, as `[minx, miny, minz, maxx, maxy, maxz]`, or an empty array when there is no visible mesh. The properties of the node's own kind follow under their names (`"fov"`, `"background"`, `"view"`, ...; a camera's `"projection"` is not among them). A mesh has `"geometry"` and `"material"`: each a map with `"handle"`, `"kind"` and the properties of that kind (for a geometry also `"vertices"`, `"triangles"` and `"bounds"`, and for a `"geometry"` none of its four arrays), or the number `0` when the mesh has none. The `"path"` values are those `SCENE.GET` answers, so they start at the top of the tree, not at `node`. A tree of more than 200 levels below `node` is an error.
 
 The map of `SCENE.STATS` has `"draw_calls"` (meshes drawn; the eight views of a sheet add up), `"triangles"`, `"skipped"` (meshes not drawn because their transform is not finite), `"cpu_ms"` (the time the drawing took in the program, without writing a file), `"gpu_ms"` (the time the graphics card needed; reading it waits for the card, and it is `-1` where the GL context cannot measure it), `"texture_bytes"` (the memory of all pictures the GL context holds as `"map"`, each file once), `"warnings"` (an array of strings, at most 32) and `"warning_count"` (how many there were). Before the first drawing all numbers are `0` and `"gpu_ms"` is `-1`.
 

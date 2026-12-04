@@ -10,7 +10,22 @@
 
 namespace scene {
 
-enum class Kind { Scene, Group, Mesh, Perspective, Orthographic, Box, Basic, Normal };
+enum class Kind { Scene, Group, Mesh, Perspective, Orthographic, Box, Sphere, Plane, Cylinder, Torus,
+                  Geometry, Basic, Normal };
+
+// The triangles of a geometry, as the backend draws them.
+struct Shape {
+    std::vector<double> positions;  // 3 per vertex
+    std::vector<float> normals;     // 3 per vertex
+    std::vector<float> uvs;         // 2 per vertex
+    std::vector<uint32_t> indices;  // 3 per triangle
+    bool has_bounds = false;        // false without a vertex at a finite place
+    double lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
+    double sphere[4] = {0, 0, 0, 0};
+};
+
+// The most vertices and the most triangles of a "geometry".
+const size_t kMostVertices = 4000000;
 
 // What is drawn in place of the materials.
 enum class View { Materials, Normals, Uv, Wireframe, Overdraw };
@@ -37,6 +52,18 @@ struct Object {
     double near_plane = 0.1, far_plane = 1000;
 
     double width = 1, height = 1, depth = 1;
+    // "radius" or "radiustop", and "radiusbottom" or "tube".
+    double radius = 1, radius2 = 1;
+    // Sphere and plane: across, then up. Cylinder: around, then rows.
+    // Torus: around the tube, then along the ring.
+    int segments_a = 1, segments_b = 1;
+    bool open = false;
+    std::vector<double> positions, normals, uvs;
+    std::vector<uint32_t> indices;
+    // Counts the changes of a geometry, so the backend knows a stale buffer.
+    uint64_t revision = 0;
+    mutable std::shared_ptr<const Shape> shape;  // built when first asked for
+
     double color[3] = {255, 255, 255};
     std::string map;  // path of the picture a "basic" material lays on the mesh
 };
@@ -78,6 +105,11 @@ void local_matrix(const Object& o, double out[16]);
 void world_matrix(int64_t handle, double out[16]);
 // aspect_for_zero stands in for an "aspect" of 0; at 0 the window's is taken.
 void projection_matrix(const Object& camera, double out[16], const char* fn, double aspect_for_zero = 0);
+
+// The triangles of a geometry object; they stay as they are until one of
+// its properties is written.
+const Shape& shape_of(const Object& geometry);
+std::shared_ptr<const Shape> build_shape(const Object& geometry);
 
 // The world box around the visible meshes of a node and below. false when
 // there is none.

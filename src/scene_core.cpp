@@ -49,7 +49,24 @@ Access access_of(Kind k, const std::string& p) {
         if (p == "lookat") return Access::WriteOnly;
         if (one_of(p, {"parent", "children", "matrix", "worldmatrix", "path"})) return Access::ReadOnly;
     }
+    if (is_geometry(k) && one_of(p, {"vertices", "triangles", "bounds", "boundingsphere"})) return Access::ReadOnly;
     switch (k) {
+        case Kind::Sphere:
+            if (one_of(p, {"radius", "widthsegments", "heightsegments"})) return Access::ReadWrite;
+            break;
+        case Kind::Plane:
+            if (one_of(p, {"width", "height", "widthsegments", "heightsegments"})) return Access::ReadWrite;
+            break;
+        case Kind::Cylinder:
+            if (one_of(p, {"radiustop", "radiusbottom", "height", "radialsegments", "heightsegments", "open"}))
+                return Access::ReadWrite;
+            break;
+        case Kind::Torus:
+            if (one_of(p, {"radius", "tube", "radialsegments", "tubularsegments"})) return Access::ReadWrite;
+            break;
+        case Kind::Geometry:
+            if (one_of(p, {"positions", "normals", "uvs", "indices"})) return Access::ReadWrite;
+            break;
         case Kind::Scene:
             if (one_of(p, {"background", "view"})) return Access::ReadWrite;
             break;
@@ -268,7 +285,10 @@ bool is_node(Kind k) {
     return k == Kind::Scene || k == Kind::Group || k == Kind::Mesh || is_camera(k);
 }
 bool is_camera(Kind k) { return k == Kind::Perspective || k == Kind::Orthographic; }
-bool is_geometry(Kind k) { return k == Kind::Box; }
+bool is_geometry(Kind k) {
+    return k == Kind::Box || k == Kind::Sphere || k == Kind::Plane || k == Kind::Cylinder ||
+           k == Kind::Torus || k == Kind::Geometry;
+}
 bool is_material(Kind k) { return k == Kind::Basic || k == Kind::Normal; }
 
 const char* kind_name(Kind k) {
@@ -279,6 +299,11 @@ const char* kind_name(Kind k) {
         case Kind::Perspective:  return "perspective";
         case Kind::Orthographic: return "orthographic";
         case Kind::Box:          return "box";
+        case Kind::Sphere:       return "sphere";
+        case Kind::Plane:        return "plane";
+        case Kind::Cylinder:     return "cylinder";
+        case Kind::Torus:        return "torus";
+        case Kind::Geometry:     return "geometry";
         case Kind::Basic:        return "basic";
         case Kind::Normal:       return "normal";
     }
@@ -298,11 +323,18 @@ Object& object_at(int64_t handle, const char* fn) {
 
 int64_t create(const std::string& kind, const char* fn) {
     static const Kind kinds[] = {Kind::Scene, Kind::Group, Kind::Mesh, Kind::Perspective,
-                                 Kind::Orthographic, Kind::Box, Kind::Basic, Kind::Normal};
+                                 Kind::Orthographic, Kind::Box, Kind::Sphere, Kind::Plane, Kind::Cylinder,
+                                 Kind::Torus, Kind::Geometry, Kind::Basic, Kind::Normal};
     for (Kind k : kinds) {
         if (kind == kind_name(k)) {
             auto o = std::make_unique<Object>();
             o->kind = k;
+            switch (k) {
+                case Kind::Sphere:   o->segments_a = 32; o->segments_b = 16; break;
+                case Kind::Cylinder: o->segments_a = 32; o->segments_b = 1; break;
+                case Kind::Torus:    o->radius2 = 0.4; o->segments_a = 12; o->segments_b = 48; break;
+                default: break;
+            }
             g_objects.push_back(std::move(o));
             return (int64_t)g_objects.size();
         }
@@ -315,6 +347,111 @@ static void use(int64_t& slot, int64_t next) {
     if (Object* old = find(slot)) old->users--;
     if (Object* now = find(next)) now->users++;
     slot = next;
+}
+
+// Which of the two segment counts a property names, and its limits.
+struct Segments { int Object::*count; int least, most; };
+
+bool segments_of(Kind k, const std::string& p, Segments& out) {
+    if (p == "widthsegments")   { out = {&Object::segments_a, k == Kind::Sphere ? 3 : 1, 512}; return true; }
+    if (p == "heightsegments")  { out = {&Object::segments_b, k == Kind::Sphere ? 2 : 1, 512}; return true; }
+    if (p == "radialsegments")  { out = {&Object::segments_a, 3, 512}; return true; }
+    if (p == "tubularsegments") { out = {&Object::segments_b, 3, 2048}; return true; }
+    return false;
+}
+
+// The size a property of a geometry names, or nullptr.
+double* size_of(Object& o, const std::string& p) {
+    if (p == "width")  return &o.width;
+    if (p == "height") return &o.height;
+    if (p == "depth")  return &o.depth;
+    if (p == "radius" || p == "radiustop") return &o.radius;
+    if (p == "radiusbottom" || p == "tube") return &o.radius2;
+    return nullptr;
+}
+
+void changed(Object& geometry) {
+    geometry.shape.reset();
+    geometry.revision++;
+}
+
+void array_in(const Prop& v, const std::string& p, const char* fn) {
+    if (v.type != Prop::Vector) fail(fn, quoted(p) + " needs an array of numbers");
+}
+
+void set_own_array(Object& o, const std::string& p, const Prop& v, const char* fn) {
+    array_in(v, p, fn);
+    const size_t vertices = o.positions.size() / 3;
+    const size_t n = v.vector.size();
+    if (p == "positions") {
+        if (n % 3 != 0) fail(fn, quoted(p) + " needs 3 numbers for each vertex, got " + std::to_string(n));
+        if (n / 3 > kMostVertices) fail(fn, "a geometry holds at most " + std::to_string(kMostVertices) + " vertices");
+        if (n / 3 != vertices) { o.normals.clear(); o.uvs.clear(); o.indices.clear(); }
+        o.positions = v.vector;
+    } else if (p == "normals" || p == "uvs") {
+        const size_t each = p == "normals" ? 3 : 2;
+        if (n != 0 && n != vertices * each)
+            fail(fn, quoted(p) + " needs " + std::to_string(each) + " numbers for each of the " +
+                     std::to_string(vertices) + " vertices, got " + std::to_string(n));
+        (p == "normals" ? o.normals : o.uvs) = v.vector;
+    } else {
+        if (n % 3 != 0) fail(fn, quoted(p) + " needs 3 numbers for each triangle, got " + std::to_string(n));
+        if (n / 3 > kMostVertices) fail(fn, "a geometry holds at most " + std::to_string(kMostVertices) + " triangles");
+        std::vector<uint32_t> indices(n);
+        for (size_t i = 0; i < n; i++) {
+            const double d = v.vector[i];
+            if (!std::isfinite(d) || !(d >= 0) || d != std::floor(d) || d >= (double)vertices)
+                fail(fn, "index " + std::to_string(i) + " of " + quoted(p) + " names no vertex; there are " +
+                         std::to_string(vertices));
+            indices[i] = (uint32_t)d;
+        }
+        o.indices = std::move(indices);
+    }
+    changed(o);
+}
+
+void set_geometry(Object& o, const std::string& p, const Prop& v, const char* fn) {
+    if (o.kind == Kind::Geometry) { set_own_array(o, p, v, fn); return; }
+    if (p == "open") {
+        if (v.type == Prop::Boolean) o.open = v.flag;
+        else if (v.type == Prop::Number) o.open = v.number != 0;
+        else fail(fn, quoted(p) + " needs TRUE or FALSE");
+        changed(o);
+        return;
+    }
+    const double n = number_in(v, p, fn);
+    Segments s;
+    if (segments_of(o.kind, p, s)) {
+        if (!std::isfinite(n) || !(n >= s.least && n <= s.most) || n != std::floor(n))
+            fail(fn, quoted(p) + " needs a whole number from " + std::to_string(s.least) + " to " +
+                     std::to_string(s.most));
+        o.*s.count = (int)n;
+    } else {
+        *size_of(o, p) = n;
+    }
+    changed(o);
+}
+
+Prop get_geometry(Object& o, const std::string& p) {
+    if (p == "positions") return vector_out(o.positions.data(), o.positions.size());
+    if (p == "normals")   return vector_out(o.normals.data(), o.normals.size());
+    if (p == "uvs")       return vector_out(o.uvs.data(), o.uvs.size());
+    if (p == "indices") {
+        Prop r; r.type = Prop::Vector; r.vector.assign(o.indices.begin(), o.indices.end()); return r;
+    }
+    if (p == "open") { Prop r; r.type = Prop::Boolean; r.flag = o.open; return r; }
+    Segments s;
+    if (segments_of(o.kind, p, s)) return handle_out(o.*s.count);
+    if (double* size = size_of(o, p)) return number_out(*size);
+    const Shape& shape = shape_of(o);
+    if (p == "vertices")  return handle_out((int64_t)(shape.positions.size() / 3));
+    if (p == "triangles") return handle_out((int64_t)(shape.indices.size() / 3));
+    if (!shape.has_bounds) return vector_out(nullptr, 0);
+    if (p == "bounds") {
+        const double box[6] = {shape.lo[0], shape.lo[1], shape.lo[2], shape.hi[0], shape.hi[1], shape.hi[2]};
+        return vector_out(box, 6);
+    }
+    return vector_out(shape.sphere, 4);
 }
 
 void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
@@ -379,6 +516,8 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     if (p == "geometry")   { use(o.geometry, handle_in(v, p, is_geometry, "geometry", fn)); return; }
     if (p == "material")   { use(o.material, handle_in(v, p, is_material, "material", fn)); return; }
 
+    if (is_geometry(o.kind)) { set_geometry(o, p, v, fn); return; }
+
     double n = number_in(v, p, fn);
     if      (p == "fov")    o.fov = n;
     else if (p == "aspect") o.aspect = n;
@@ -388,9 +527,6 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     else if (p == "right")  o.right = n;
     else if (p == "bottom") o.bottom = n;
     else if (p == "top")    o.top = n;
-    else if (p == "width")  o.width = n;
-    else if (p == "height") o.height = n;
-    else if (p == "depth")  o.depth = n;
 }
 
 Prop get(int64_t handle, const std::string& p, const char* fn) {
@@ -420,6 +556,7 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "color")      return vector_out(o.color, 3);
     if (p == "map")  { Prop r; r.type = Prop::Text; r.text = o.map; return r; }
     if (p == "path") { Prop r; r.type = Prop::Text; r.text = path_of(handle); return r; }
+    if (is_geometry(o.kind)) return get_geometry(o, p);
     if (p == "geometry")   return handle_out(o.geometry);
     if (p == "material")   return handle_out(o.material);
     if (p == "fov")    return number_out(o.fov);
@@ -429,10 +566,7 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "left")   return number_out(o.left);
     if (p == "right")  return number_out(o.right);
     if (p == "bottom") return number_out(o.bottom);
-    if (p == "top")    return number_out(o.top);
-    if (p == "width")  return number_out(o.width);
-    if (p == "height") return number_out(o.height);
-    return number_out(o.depth);
+    return number_out(o.top);
 }
 
 void add(int64_t parent, int64_t child, const char* fn) {
@@ -599,12 +733,12 @@ bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
         pending.pop_back();
         const Object* node = find(at.handle);
         if (!node || !is_node(node->kind) || !node->visible) continue;
-        const Object* box = node->kind == Kind::Mesh ? find(node->geometry) : nullptr;
-        if (box && find(node->material)) {
-            const double half[3] = {box->width * 0.5, box->height * 0.5, box->depth * 0.5};
+        const Object* geometry = node->kind == Kind::Mesh ? find(node->geometry) : nullptr;
+        const Shape* shape = geometry && find(node->material) ? &shape_of(*geometry) : nullptr;
+        if (shape && shape->has_bounds) {
             for (int corner = 0; corner < 8; corner++) {
                 double p[3];
-                for (int axis = 0; axis < 3; axis++) p[axis] = (corner >> axis & 1) ? half[axis] : -half[axis];
+                for (int axis = 0; axis < 3; axis++) p[axis] = (corner >> axis & 1) ? shape->hi[axis] : shape->lo[axis];
                 double w[3];
                 for (int row = 0; row < 3; row++)
                     w[row] = at.world[row] * p[0] + at.world[4 + row] * p[1] + at.world[8 + row] * p[2] + at.world[12 + row];
@@ -714,12 +848,23 @@ int64_t find_path(int64_t node, const std::string& path, const char* fn) {
     return path.empty() || path.back() != '/' ? at : 0;
 }
 
+const Shape& shape_of(const Object& geometry) {
+    if (!geometry.shape) geometry.shape = build_shape(geometry);
+    return *geometry.shape;
+}
+
 std::vector<std::string> own_properties(Kind k) {
     switch (k) {
         case Kind::Scene:        return {"background", "view"};
         case Kind::Perspective:  return {"fov", "aspect", "near", "far"};
         case Kind::Orthographic: return {"left", "right", "bottom", "top", "near", "far"};
-        case Kind::Box:          return {"width", "height", "depth"};
+        case Kind::Box:          return {"width", "height", "depth", "vertices", "triangles", "bounds"};
+        case Kind::Sphere:       return {"radius", "widthsegments", "heightsegments", "vertices", "triangles", "bounds"};
+        case Kind::Plane:        return {"width", "height", "widthsegments", "heightsegments", "vertices", "triangles", "bounds"};
+        case Kind::Cylinder:     return {"radiustop", "radiusbottom", "height", "radialsegments", "heightsegments", "open",
+                                         "vertices", "triangles", "bounds"};
+        case Kind::Torus:        return {"radius", "tube", "radialsegments", "tubularsegments", "vertices", "triangles", "bounds"};
+        case Kind::Geometry:     return {"vertices", "triangles", "bounds"};
         case Kind::Basic:        return {"color", "map"};
         default:                 return {};
     }

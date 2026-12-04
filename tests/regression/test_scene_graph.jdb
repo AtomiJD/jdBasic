@@ -1415,7 +1415,7 @@ SUB Errors()
     Raises(SetError$(0, "name", "nobody"), "SCENE.SET", "SCENE.SET with the handle 0 is an error")
 
     ' an unknown kind
-    Raises(CreateError$("sphere"), "SCENE.CREATE", "SCENE.CREATE of an unknown kind is an error")
+    Raises(CreateError$("pyramid"), "SCENE.CREATE", "SCENE.CREATE of an unknown kind is an error")
     Raises(CreateError$(""), "SCENE.CREATE", "SCENE.CREATE of the empty kind is an error")
     Raises(CreateError$("position"), "SCENE.CREATE", "SCENE.CREATE with a property name as kind is an error")
     Raises(CreateWithError$("cone", {"position": [1, 2, 3]}), "SCENE.CREATE", "SCENE.CREATE of an unknown kind with a property map is an error")

@@ -203,8 +203,12 @@ void register_scene_builtins(VM& vm) {
         int64_t h = scene::create(text_arg(args[0], fn, "the kind"), fn);
         if (args.size() >= 2) {
             try {
-                for (auto& field : args[1].as_object()->fields)
-                    scene::set(h, field.first, prop_of(field.second), fn);
+                // The other arrays of a "geometry" are measured against its vertices.
+                auto& fields = args[1].as_object()->fields;
+                for (auto& field : fields)
+                    if (field.first == "positions") scene::set(h, field.first, prop_of(field.second), fn);
+                for (auto& field : fields)
+                    if (field.first != "positions") scene::set(h, field.first, prop_of(field.second), fn);
             } catch (...) {
                 scene::free_object(h, fn);
                 throw;

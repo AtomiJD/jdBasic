@@ -118,7 +118,7 @@ GlFunctions gl;
 struct GpuGeometry {
     GLuint vao = 0, vbo = 0;
     GLsizei vertex_count = 0;
-    double width = 0, height = 0, depth = 0;
+    uint64_t revision = 0;
 };
 
 // A picture file as a texture. One that could not be loaded keeps the reason.
@@ -385,31 +385,15 @@ void sync_context(const char* fn) {
 
 const int kVertexFloats = 8;
 
-// 36 vertices: position, normal and uv interleaved, counter-clockwise from outside.
-std::vector<float> box_vertices(double width, double height, double depth) {
-    static const double faces[6][3][3] = {
-        // normal        u             v            (u x v = normal)
-        {{ 1, 0, 0}, { 0, 0, -1}, {0, 1,  0}},
-        {{-1, 0, 0}, { 0, 0,  1}, {0, 1,  0}},
-        {{ 0, 1, 0}, { 1, 0,  0}, {0, 0, -1}},
-        {{ 0,-1, 0}, { 1, 0,  0}, {0, 0,  1}},
-        {{ 0, 0, 1}, { 1, 0,  0}, {0, 1,  0}},
-        {{ 0, 0,-1}, {-1, 0,  0}, {0, 1,  0}},
-    };
-    static const int corner_signs[6][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
-    const double half[3] = {width * 0.5, height * 0.5, depth * 0.5};
+// The triangles laid out corner by corner, three vertices for each: the
+// wireframe view tells the corners of a triangle apart by gl_VertexID.
+std::vector<float> corner_data(const Shape& shape) {
     std::vector<float> out;
-    out.reserve(36 * kVertexFloats);
-    for (auto& face : faces) {
-        for (auto& sign : corner_signs) {
-            for (int axis = 0; axis < 3; axis++) {
-                double unit = face[0][axis] + sign[0] * face[1][axis] + sign[1] * face[2][axis];
-                out.push_back((float)(unit * half[axis]));
-            }
-            for (int axis = 0; axis < 3; axis++) out.push_back((float)face[0][axis]);
-            out.push_back(sign[0] > 0 ? 1.0f : 0.0f);
-            out.push_back(sign[1] > 0 ? 1.0f : 0.0f);
-        }
+    out.reserve(shape.indices.size() * kVertexFloats);
+    for (uint32_t i : shape.indices) {
+        for (int axis = 0; axis < 3; axis++) out.push_back((float)shape.positions[i * 3 + axis]);
+        out.insert(out.end(), &shape.normals[i * 3], &shape.normals[i * 3] + 3);
+        out.insert(out.end(), &shape.uvs[i * 2], &shape.uvs[i * 2] + 2);
     }
     return out;
 }
@@ -420,12 +404,11 @@ void delete_geometry(GpuGeometry& g) {
     g = GpuGeometry();
 }
 
-GpuGeometry& gpu_geometry(int64_t handle, const Object& box) {
+GpuGeometry& gpu_geometry(int64_t handle, const Object& geometry) {
     GpuGeometry& g = g_context.geometries[handle];
-    if (g.vao != 0 && g.width == box.width && g.height == box.height && g.depth == box.depth)
-        return g;
+    if (g.vao != 0 && g.revision == geometry.revision) return g;
     delete_geometry(g);
-    std::vector<float> data = box_vertices(box.width, box.height, box.depth);
+    std::vector<float> data = corner_data(shape_of(geometry));
     gl.GenVertexArrays(1, &g.vao);
     gl.BindVertexArray(g.vao);
     gl.GenBuffers(1, &g.vbo);
@@ -439,7 +422,7 @@ GpuGeometry& gpu_geometry(int64_t handle, const Object& box) {
     gl.VertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (const void*)(6 * sizeof(float)));
     gl.EnableVertexAttribArray(2);
     g.vertex_count = (GLsizei)(data.size() / kVertexFloats);
-    g.width = box.width; g.height = box.height; g.depth = box.depth;
+    g.revision = geometry.revision;
     return g;
 }
 
@@ -663,6 +646,7 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
     gl.Uniform3f(g_context.u_color, color[0], color[1], color[2]);
 
     GpuGeometry& g = gpu_geometry(mesh.geometry, *geometry);
+    if (g.vertex_count == 0) return;
     gl.BindVertexArray(g.vao);
     glDrawArrays(GL_TRIANGLES, 0, g.vertex_count);
     g_stats.draw_calls++;
