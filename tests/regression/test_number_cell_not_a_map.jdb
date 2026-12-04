@@ -1,0 +1,198 @@
+' A number held in an array cell is no container, whatever its bits: a key
+' read, a position read or a key write on it raises the interpreter's error.
+' The bits of a positive denormal (1e-310, 5e-324) and of a whole number
+' held as an integer fall in the range a pointer takes; they name no map and
+' no array. Real map cells next to the numbers still read. Both backends.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC Refused(msg$ AS STRING) AS BOOLEAN
+    RETURN LEFT$(msg$, 17) = "Cannot index into"
+ENDFUNC
+
+FUNC JsonNumbers() AS ARRAY
+    RETURN JSON.PARSE("[1e-310, 5e-324, -1e-310, 3, 100000, 1.5e300]")
+ENDFUNC
+
+FUNC JsonMixed() AS ARRAY
+    DIM t$ = CHR$(34)
+    RETURN JSON.PARSE("[1e-310, {" + t$ + "n" + t$ + ":10}, 5e-324, 100000, {" + t$ + "n" + t$ + ":20}]")
+ENDFUNC
+
+DIM msg$ = ""
+DIM probe AS VARIANT
+DIM i AS INTEGER
+
+' Cells of a numeric JSON answer, read with a key.
+DIM nums AS ARRAY = JsonNumbers()
+FOR i = 0 TO LEN(nums) - 1
+    msg$ = ""
+    TRY
+        DIM got AS DOUBLE = nums[i]{"n"}
+        msg$ = "read " + STR$(got)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Check(Refused(msg$), "JSON number cell " + STR$(i) + " with a key: " + msg$)
+NEXT i
+
+' Number cells next to VM map cells.
+DIM mixed AS ARRAY = JsonMixed()
+DIM numberAt AS ARRAY = [0, 2, 3]
+DIM j AS INTEGER
+FOR j = 0 TO LEN(numberAt) - 1
+    i = CINT(numberAt[j])
+    msg$ = ""
+    TRY
+        DIM got2 AS DOUBLE = mixed[i]{"n"}
+        msg$ = "read " + STR$(got2)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Check(Refused(msg$), "JSON number cell " + STR$(i) + " beside maps: " + msg$)
+NEXT j
+Check(mixed[1]{"n"} = 10 ANDALSO mixed[4]{"n"} = 20, "JSON map cells beside the numbers read")
+
+' A native array built by the program, numbers and a map side by side.
+DIM local AS ARRAY = [1e-310, 5e-324, -1e-310, 7, 100000, 1.5e300, {"n": 5}]
+FOR i = 0 TO 5
+    msg$ = ""
+    TRY
+        DIM got3 AS DOUBLE = local[i]{"n"}
+        msg$ = "read " + STR$(got3)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Check(Refused(msg$), "native number cell " + STR$(i) + " with a key: " + msg$)
+NEXT i
+Check(local[6]{"n"} = 5, "native map cell beside the numbers reads")
+
+DIM flat AS ARRAY = [1e-310, 2]
+msg$ = ""
+TRY
+    probe = flat[0]{"n"}
+    msg$ = "read"
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(Refused(msg$), "plain numeric array cell with a key: " + msg$)
+
+' Through a variable that took the cell.
+DIM d AS DOUBLE = local[0]
+msg$ = ""
+TRY
+    probe = d{"n"}
+    msg$ = "read"
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(Refused(msg$), "DOUBLE that took a denormal cell: " + msg$)
+
+DIM v AS VARIANT = nums[1]
+msg$ = ""
+TRY
+    probe = v{"n"}
+    msg$ = "read"
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(Refused(msg$), "VARIANT that took a denormal cell: " + msg$)
+
+DIM whole AS INTEGER = 100000
+msg$ = ""
+TRY
+    probe = whole{"n"}
+    msg$ = "read"
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(msg$ = "Cannot index into 100000", "INTEGER read with a key: " + msg$)
+
+' Nested: a position on a number cell, a key on a cell of a nested row,
+' a key on a cell of a list held in a map.
+msg$ = ""
+TRY
+    probe = local[0][0]
+    msg$ = "read"
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(Refused(msg$), "position on a denormal cell: " + msg$)
+
+DIM grid AS ARRAY = [[1e-310, 2], [3, 4]]
+msg$ = ""
+TRY
+    probe = grid[0][0]{"n"}
+    msg$ = "read"
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(Refused(msg$), "key on a denormal cell of a nested row: " + msg$)
+Check(grid[1][1] = 4, "the nested rows still read")
+
+' An array of rows with a number among the rows.
+DIM rowsAndNumber AS ARRAY = [[1, 2], 1e-310, [{"n": 3}]]
+msg$ = ""
+TRY
+    probe = rowsAndNumber[1][0]
+    msg$ = "read"
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(Refused(msg$), "position on a denormal among rows: " + msg$)
+msg$ = ""
+TRY
+    probe = rowsAndNumber[1]{"n"}
+    msg$ = "read"
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(Refused(msg$), "key on a denormal among rows: " + msg$)
+Check(rowsAndNumber[0][1] = 2 ANDALSO rowsAndNumber[2][0]{"n"} = 3, "the rows beside the number read")
+
+DIM holder AS MAP = {"rows": [1e-310], "maps": [{"n": 8}]}
+msg$ = ""
+TRY
+    probe = holder{"rows"}[0]{"n"}
+    msg$ = "read"
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(Refused(msg$), "key on a denormal cell of a list in a map: " + msg$)
+Check(holder{"maps"}[0]{"n"} = 8, "map cell of a list in a map reads")
+
+' Key writes and LEN on a number are refused as well.
+msg$ = ""
+TRY
+    local[0]{"n"} = 1
+    msg$ = "wrote"
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(msg$ <> "wrote" ANDALSO msg$ <> "", "key write on a denormal cell: " + msg$)
+msg$ = ""
+TRY
+    v{"n"} = 1
+    msg$ = "wrote"
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(msg$ = "Cannot index-assign into this type", "key write on a VARIANT denormal: " + msg$)
+Check(LEN(v) = 0, "LEN of a denormal is 0")
+
+' The number cells still read as their numbers.
+Check(local[3] = 7 ANDALSO local[0] > 0 ANDALSO local[0] < 1e-300, "number cells read as numbers")
+Check(local[6]{"n"} = 5 ANDALSO mixed[4]{"n"} = 20, "map cells read after the refusals")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

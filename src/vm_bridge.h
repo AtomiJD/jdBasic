@@ -54,6 +54,16 @@ JDRT_API void   jdrt_call_void(JdRT rt, const char* name,
 // Free a string returned by jdrt_call_str
 JDRT_API void   jdrt_free(void* ptr);
 
+// The registry of live native arrays and maps: born after one is built,
+// gone before it is freed, known answers 1 for an address registered now.
+// gone_count points at 256 counts of removals (std::atomic of uint64_t),
+// one per group of addresses, (p >> 4) & 255: an address known while the
+// count of its group stays the same is still alive.
+JDRT_API void    jdrt_container_born(const void* p);
+JDRT_API void    jdrt_container_gone(const void* p);
+JDRT_API int32_t jdrt_container_known(const void* p);
+JDRT_API const void* jdrt_container_gone_count(void);
+
 // Call returning an opaque VM value handle (for MAP, JSON objects etc.)
 // The handle is valid until jdrt_release_value is called.
 JDRT_API int64_t jdrt_call_typed_obj(JdRT rt, const char* name,

@@ -1014,8 +1014,13 @@ private:
     // a double are subnormals below 1e-309.
     LLVMValueRef bits_may_be_ptr(LLVMValueRef f64_val);
     // The container an f64- or i64-carried value names when it is indexed:
-    // pointer bits as the pointer, a number as the interpreter's error.
+    // bits that name a container alive now as the pointer, a number as the
+    // interpreter's error.
     LLVMValueRef index_base_ptr(const TypedValue& tv);
+    // The container cell idx of an array of arrays or of maps holds, read
+    // as the double cell: an empty cell is null, a number raises the
+    // interpreter's error.
+    LLVMValueRef cell_base_ptr(LLVMValueRef arr, LLVMValueRef idx, LLVMValueRef cell);
     // A key read on an array cell read as a number that carries cell_vm: a
     // cell storing a VM value reads the key through the bridge, any other
     // cell takes the native path of index_base_ptr. Answers a tagged value,

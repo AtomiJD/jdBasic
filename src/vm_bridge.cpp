@@ -416,6 +416,124 @@ JDRT_API void jdrt_free(void* ptr) {
     free(ptr);
 }
 
+// The native arrays and maps alive now, by address, whichever side made
+// them: the runtime of every compiled program and this library register
+// each one they build and drop it before they free it. A number whose bits
+// fall in the pointer range is taken for a container only when it is here,
+// so a value read from data never names memory that holds none.
+// Open addressing with linear probing; a removal shifts the entries behind
+// it back, so no tombstones pile up.
+namespace {
+struct LiveContainers {
+    std::mutex mu;
+    uintptr_t* slots = nullptr;
+    size_t cap = 0;
+    size_t used = 0;
+    // Removals counted per group of addresses ((p >> 4) & 255), so a caller
+    // may keep a cache of addresses it found here for as long as the count
+    // of their group stays the same.
+    std::atomic<uint64_t> gone_count[256] = {};
+};
+LiveContainers& live_containers() {
+    // Never destroyed: containers are still freed while the program exits.
+    static LiveContainers* s = new LiveContainers();
+    return *s;
+}
+inline size_t live_hash(uintptr_t k) {
+    uint64_t x = (uint64_t)k;
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdULL;
+    x ^= x >> 33;
+    return (size_t)x;
+}
+void live_place(LiveContainers& s, uintptr_t k) {
+    size_t mask = s.cap - 1;
+    size_t i = live_hash(k) & mask;
+    while (s.slots[i] != 0) {
+        if (s.slots[i] == k) return;
+        i = (i + 1) & mask;
+    }
+    s.slots[i] = k;
+    s.used++;
+}
+}  // namespace
+
+JDRT_API void jdrt_container_born(const void* p) {
+    if (!p) return;
+    auto& s = live_containers();
+    std::lock_guard<std::mutex> lk(s.mu);
+    if ((s.used + 1) * 2 > s.cap) {
+        size_t cap = s.cap ? s.cap * 2 : 4096;
+        uintptr_t* old = s.slots;
+        size_t old_cap = s.cap;
+        uintptr_t* fresh = (uintptr_t*)calloc(cap, sizeof(uintptr_t));
+        if (!fresh) return;
+        s.slots = fresh;
+        s.cap = cap;
+        s.used = 0;
+        for (size_t j = 0; j < old_cap; j++)
+            if (old[j]) live_place(s, old[j]);
+        free(old);
+    }
+    live_place(s, (uintptr_t)p);
+}
+
+JDRT_API void jdrt_container_gone(const void* p) {
+    if (!p) return;
+    auto& s = live_containers();
+    std::lock_guard<std::mutex> lk(s.mu);
+    s.gone_count[((uintptr_t)p >> 4) & 255].fetch_add(1, std::memory_order_release);
+    if (!s.cap) return;
+    size_t mask = s.cap - 1;
+    size_t i = live_hash((uintptr_t)p) & mask;
+    while (s.slots[i] != (uintptr_t)p) {
+        if (s.slots[i] == 0) return;
+        i = (i + 1) & mask;
+    }
+    // Backward shift: an entry further on moves into the hole unless its
+    // home slot lies cyclically between the hole and itself.
+    size_t hole = i;
+    for (size_t j = (hole + 1) & mask; s.slots[j] != 0; j = (j + 1) & mask) {
+        size_t home = live_hash(s.slots[j]) & mask;
+        bool stays = hole <= j ? (hole < home && home <= j) : (hole < home || home <= j);
+        if (stays) continue;
+        s.slots[hole] = s.slots[j];
+        hole = j;
+    }
+    s.slots[hole] = 0;
+    s.used--;
+}
+
+JDRT_API const void* jdrt_container_gone_count(void) {
+    return live_containers().gone_count;
+}
+
+// Addresses this thread found here, each with the removal count of its
+// group at the time; an entry holds while that count is unchanged.
+namespace {
+struct KnownSlot { uintptr_t p; uint64_t gone; };
+thread_local KnownSlot t_known[1024];
+}
+
+JDRT_API int32_t jdrt_container_known(const void* p) {
+    if (!p) return 0;
+    auto& s = live_containers();
+    uintptr_t k = (uintptr_t)p;
+    uint64_t gone = s.gone_count[(k >> 4) & 255].load(std::memory_order_acquire);
+    KnownSlot& c = t_known[(size_t)(((uint64_t)k >> 4) * 0x9E3779B97F4A7C15ULL >> 54)];
+    if (c.p == k && c.gone == gone) return 1;
+    std::lock_guard<std::mutex> lk(s.mu);
+    if (!s.cap) return 0;
+    size_t mask = s.cap - 1;
+    for (size_t i = live_hash(k) & mask; s.slots[i] != 0; i = (i + 1) & mask)
+        if (s.slots[i] == k) {
+            c.p = k;
+            c.gone = gone;
+            return 1;
+        }
+    return 0;
+}
+
 // Must stay layout-compatible with JdbArray in jdb_runtime.cpp; duplicated
 // so the bridge does not pull the whole runtime header in.
 // bit 3 (= 8) marks per-element tag arrays added 2026-05-04 for ARRAY_LITERAL
@@ -437,9 +555,11 @@ struct JdbArrayFwd {
 //   The VM marks a date with a subtype on the value; the native side has no
 //   tag for one, so an array-wide bit carries what the cells mean.
 // Heuristic: distinguish a real f64 number from an f64-punned pointer.
-// Userspace pointers on Linux/Windows x86_64 sit below 2^47. Any finite
-// f64 with non-zero magnitude has its exponent bits set high enough that
-// the raw bit pattern is at least 2^52, well above the pointer range.
+// Userspace pointers on Linux/Windows x86_64 sit below 2^47. A normal f64
+// has its exponent bits set high enough that the raw bit pattern is at
+// least 2^52, well above the pointer range; a positive denormal is not, so
+// a cell in range is taken for a nested array only when the registry of
+// live containers knows it.
 // Used by jdbarray_to_value to walk mixed-type arrays where the JdbArray
 // flags say "has pointers" but individual cells may carry either kind.
 static inline bool bits_look_like_ptr(double d) {
@@ -507,7 +627,11 @@ static Value jdbarray_to_value(JdbArrayFwd* arr) {
             }
             continue;
         }
-        if (has_ptr && bits_look_like_ptr(d)) {
+        union { double d; int64_t i; } cell; cell.d = d;
+        // A string cell carries its pointer; a nested array only when the
+        // bits name a container alive now, never a number's bits.
+        if (has_ptr && bits_look_like_ptr(d) &&
+            (has_string || jdrt_container_known((const void*)(intptr_t)cell.i))) {
             union { double d; int64_t i; } u; u.d = d;
             void* p = (void*)(intptr_t)u.i;
             if (!p) {
@@ -843,6 +967,7 @@ JDRT_API void* jdrt_handle_to_hof_array(JdRT handle, int64_t h) {
     return bridge_guard(handle, [&]() -> void* {
         auto* rt = resolve_rt(handle);
         auto* r = (JdbArrayFwd*)malloc(sizeof(JdbArrayFwd));
+        jdrt_container_born(r);
         r->data = nullptr;
         r->length = 0;
         r->flags = 0;
@@ -908,15 +1033,23 @@ JDRT_API void jdrt_free_hof_array(JdRT handle, void* p) {
     }
     free(a->data);
     free(a->elem_tags);
+    jdrt_container_gone(a);
     free(a);
 }
 
 // Every obj_get_* returns a safe default on unknown-handle or missing-key
-// so a typo in compiled code never crashes the exe.
+// so a typo in compiled code never crashes the exe. A handle that holds a
+// number has no keys: that is the interpreter's error, kept for the
+// caller's error check.
 static const Value* obj_field(JdRTImpl* rt, int64_t h, const char* key) {
     auto it = rt->value_store.find(h);
-    if (it == rt->value_store.end() || it->second.type != ValueType::OBJECT)
+    if (it == rt->value_store.end()) return nullptr;
+    if (it->second.type != ValueType::OBJECT) {
+        ValueType t = it->second.type;
+        if (t >= ValueType::BOOLEAN && t <= ValueType::FLOAT64)
+            rt->last_error = "Cannot index into " + it->second.to_string();
         return nullptr;
+    }
     auto* m = it->second.as_object();
     Value* found = m->get(std::string(key ? key : ""));
     return found;
@@ -1080,6 +1213,7 @@ static JdbMapFwd* value_to_jdbmap(const Value& v);
 
 static JdbArray* value_to_jdbarray(const Value& v) {
     auto* r = (JdbArray*)malloc(sizeof(JdbArray));
+    jdrt_container_born(r);
     r->data = nullptr;
     r->length = 0;
     r->flags = 0;
@@ -1181,6 +1315,7 @@ JDRT_API void jdrt_free_flat_array(void* p) {
     if (!a || (a->flags & 1)) return;
     free(a->data);
     free(a->elem_tags);
+    jdrt_container_gone(a);
     free(a);
 }
 
@@ -1280,6 +1415,7 @@ static Value jdbmap_to_value(JdbMapFwd* m) {
 // executable and not in this library.
 static JdbMapFwd* new_jdbmap(int64_t room) {
     auto* m = (JdbMapFwd*)malloc(sizeof(JdbMapFwd));
+    jdrt_container_born(m);
     m->count = 0;
     m->capacity = room > 0 ? room : 1;
     m->keys = (char**)malloc(sizeof(char*) * m->capacity);
@@ -1989,11 +2125,21 @@ JDRT_API int32_t jdrt_tagged_get(JdRT handle, int64_t val_bits, int32_t val_tag,
         // Absent stays absent: a base that is not there, and a key that is
         // not in the map, both read as NONE rather than as the integer zero.
         // A value that is no map has no keys. An untyped parameter passes a map
-        // as a number, so a number tag names a map when its bits are a pointer.
+        // as a number, so a number tag names a map when its bits are a
+        // container alive now; the bits of a number read from data name none.
         if (val_tag != jd_tag(JdTag::NATIVE_MAP)) {
             bool numeric = val_tag == jd_tag(JdTag::F64);
-            if (!numeric || (uint64_t)val_bits < 4096 || (uint64_t)val_bits >= (1ULL << 47))
+            if (!numeric || !jdrt_container_known((const void*)(intptr_t)val_bits)) {
+                // A number has no keys: the interpreter's error.
+                auto* rt = resolve_rt(handle);
+                if (numeric) {
+                    double d; memcpy(&d, &val_bits, sizeof d);
+                    rt->last_error = "Cannot index into " + Value::make_f64(d).to_string();
+                } else if (val_tag == jd_tag(JdTag::I64)) {
+                    rt->last_error = "Cannot index into " + std::to_string(val_bits);
+                }
                 return jd_tag(JdTag::NONE);
+            }
         }
         auto* m = (JdbMap*)(intptr_t)val_bits;
         if (!m || !key) return jd_tag(JdTag::NONE);
@@ -2065,10 +2211,10 @@ JDRT_API int32_t jdrt_tagged_arr_get(JdRT handle, int64_t val_bits, int32_t val_
         }
         if (val_tag == jd_tag(JdTag::NONE)) return jd_tag(JdTag::NONE);
         // Only an array has positions. A number names one only as the pointer
-        // bits an untyped slot carries, and such a slot is F64; a whole number
-        // is a value, whatever its size, and indexing it is the interpreter's
-        // error.
-        bool ptr_bits = (uint64_t)val_bits >= 4096 && (uint64_t)val_bits < (1ULL << 47);
+        // bits an untyped slot carries, and such a slot is F64, when they name
+        // a container alive now; a whole number is a value, whatever its size,
+        // and indexing it is the interpreter's error.
+        bool ptr_bits = jdrt_container_known((const void*)(intptr_t)val_bits) != 0;
         bool arr_like = val_tag == jd_tag(JdTag::ARR) ||
             (val_tag == jd_tag(JdTag::F64) && ptr_bits);
         if (!arr_like) {
@@ -2096,7 +2242,9 @@ JDRT_API int32_t jdrt_tagged_arr_get(JdRT handle, int64_t val_bits, int32_t val_
         if ((arr->flags & 8) && arr->elem_tags) t = (int32_t)arr->elem_tags[idx];
         else if (arr->flags & 2) t = jd_tag(JdTag::STR);
         else if (arr->flags & 4) t = jd_tag(JdTag::BOOL);
-        else if (arr->flags & 1) t = jd_tag(JdTag::ARR);
+        else if ((arr->flags & 1) &&
+                 (u.i == 0 || jdrt_container_known((const void*)(intptr_t)u.i)))
+            t = jd_tag(JdTag::ARR);
         else if (arr->flags & 16) t = jd_tag(JdTag::DATE);
         else t = jd_tag(JdTag::F64);
         // An integer or bool cell holds a real double and travels as the
@@ -2287,10 +2435,9 @@ JDRT_API int64_t jdrt_foreach_begin(JdRT handle, int64_t val_bits, int32_t val_t
         if (val_tag == jd_tag(JdTag::NATIVE_MAP))
             return walk_map(jdbmap_to_value((JdbMapFwd*)(intptr_t)val_bits));
         if (val_tag == jd_tag(JdTag::F64)) {
-            // An untyped slot holds an array as its pointer bits; a real number
-            // never looks like a user-space pointer.
-            uint64_t u = (uint64_t)val_bits;
-            if (u != 0 && u < (1ULL << 47)) return walk_array(val_bits);
+            // An untyped slot holds an array as its pointer bits; a number
+            // names no container alive now.
+            if (jdrt_container_known((const void*)(intptr_t)val_bits)) return walk_array(val_bits);
             return refuse_other();
         }
         if (val_tag == jd_tag(JdTag::STR)) {
@@ -2350,6 +2497,7 @@ JDRT_API void jdrt_foreach_end(JdRT handle, int64_t bits) {
     }
     free(a->data);
     free(a->elem_tags);
+    jdrt_container_gone(a);
     free(a);
 }
 
@@ -2394,6 +2542,7 @@ JDRT_API void* jdrt_obj_get_arr(JdRT handle, int64_t h, const char* key) {
         const Value* v = obj_field(rt, h, key);
         if (!v) {
             auto* r = (JdbArray*)malloc(sizeof(JdbArray));
+            jdrt_container_born(r);
             r->data = nullptr; r->length = 0; r->flags = 0; r->elem_tags = nullptr; r->capacity = 0; r->parent = nullptr;
             return r;
         }
@@ -2413,11 +2562,13 @@ JDRT_API void* jdrt_call_typed_arr(JdRT handle, const char* name,
     } catch (const std::exception& e) {
         rt->last_error = e.what();
         auto* r = (JdbArray*)malloc(sizeof(JdbArray));
+        jdrt_container_born(r);
         r->data = nullptr; r->length = 0; r->flags = 0; r->elem_tags = nullptr; r->capacity = 0; r->parent = nullptr;
         return r;
     } catch (...) {
         rt->last_error = "Internal error in the runtime";
         auto* r = (JdbArray*)malloc(sizeof(JdbArray));
+        jdrt_container_born(r);
         r->data = nullptr; r->length = 0; r->flags = 0; r->elem_tags = nullptr; r->capacity = 0; r->parent = nullptr;
         return r;
     }

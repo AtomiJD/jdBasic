@@ -698,6 +698,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_slot_map_for_write", "__slot_map_for_write", i8_ptr_type, {f64_type}, JD_TAG_NATIVE_MAP);
     reg("jdb_len_bits", "__len_bits", i64_type, {f64_type}, JD_TAG_I64);
     reg("jdb_index_base", "__index_base", i8_ptr_type, {i64_type, f64_type}, JD_TAG_ARR);
+    reg("jdb_cell_base", "__cell_base", i8_ptr_type, {i8_ptr_type, i64_type, f64_type}, JD_TAG_ARR);
     reg("jdb_array_cell_is_vm", "__arr_cell_is_vm", i32_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
     reg("jdb_tagged_key_set", "__tagged_key_set", void_type,
         {i64_type, i32_type, i8_ptr_type, i64_type, i32_type}, -1);
@@ -17051,9 +17052,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             // return tag=4 so subsequent `q{"k"} = v` mutates the shared map.
             if (expr.left && expr.left->kind == ExprKind::VARIABLE &&
                 map_array_vars.count(expr.left->str_val)) {
-                LLVMValueRef as_i64 = pun_f64_to_i64(result);
-                LLVMValueRef as_ptr = LLVMBuildIntToPtr(builder, as_i64, i8_ptr_type, "elem_m");
-                return { as_ptr, JD_TAG_NATIVE_MAP };
+                return { cell_base_ptr(arr_ptr, idx, result), JD_TAG_NATIVE_MAP };
             }
             // VM-handle-bearing array (PUSH'd a tag=6 or tag=7 element):
             // decode the punned-f64 back to an i64 handle and return tag=6
@@ -17069,9 +17068,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             // i8* so the outer caller (PLOTRAW, arr ops) sees an ARR.
             if (expr.left && expr.left->kind == ExprKind::VARIABLE &&
                 array_array_vars.count(expr.left->str_val)) {
-                LLVMValueRef as_i64 = pun_f64_to_i64(result);
-                LLVMValueRef as_ptr = LLVMBuildIntToPtr(builder, as_i64, i8_ptr_type, "elem_a");
-                return { as_ptr, JD_TAG_ARR };
+                return { cell_base_ptr(arr_ptr, idx, result), JD_TAG_ARR };
             }
             // Caller wants the cell's own type rather than a decode into one
             // it named: recover the per-element JdTag at runtime. Set by
@@ -25593,6 +25590,23 @@ LLVMValueRef LLVMCodegen::index_base_ptr(const TypedValue& tv) {
     LLVMValueRef args[] = { bits, shown };
     LLVMValueRef p = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 2, "ibase");
     emit_err_check();
+    return p;
+}
+
+LLVMValueRef LLVMCodegen::cell_base_ptr(LLVMValueRef arr, LLVMValueRef idx, LLVMValueRef cell) {
+    auto& fn = runtime_funcs["__cell_base"];
+    LLVMValueRef args[] = { arr, idx, cell };
+    LLVMValueRef p = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "cbase");
+    // Only a null answer can carry the error.
+    LLVMBasicBlockRef bb_chk = LLVMAppendBasicBlock(current_fn, "cbase.chk");
+    LLVMBasicBlockRef bb_ok = LLVMAppendBasicBlock(current_fn, "cbase.ok");
+    LLVMValueRef is_null = LLVMBuildICmp(builder, LLVMIntEQ, p,
+                                         LLVMConstNull(i8_ptr_type), "cbase_null");
+    LLVMBuildCondBr(builder, is_null, bb_chk, bb_ok);
+    LLVMPositionBuilderAtEnd(builder, bb_chk);
+    emit_read_err_check();
+    if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) LLVMBuildBr(builder, bb_ok);
+    LLVMPositionBuilderAtEnd(builder, bb_ok);
     return p;
 }
 
