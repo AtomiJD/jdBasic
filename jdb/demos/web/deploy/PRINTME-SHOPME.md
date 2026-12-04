@@ -35,10 +35,22 @@ placeholders only.
 - `"secure": true`, since the site is served over HTTPS.
 - `"admin"`: the one name that manages users, and in printme decides requests.
 - `"users"`: the names that may sign in besides the admin. They are created
-  when the app starts; later ones are added on the Users page by the admin.
+  on the first start, while the database has no user yet; after that users
+  are added and removed on the Users page by the admin only.
 - printme, `"order_admin_only": true`: only the admin changes the order.
 - shopme, `"lists"`: the lists, each with a `key` (letters and digits) and a
   `name`. Renaming a list keeps its items as long as the key stays.
+
+## Before the switch
+
+The apps and their tests were written against the jdBasic build of the
+repository. With the binary that runs on the box, run both tests first
+(they start the app on a database of their own, on ports 18482 and 18483):
+
+```bash
+JDBASIC_PATH=lib /path/to/jdBasic jdb/demos/web/printme_test.jdb
+JDBASIC_PATH=lib /path/to/jdBasic jdb/demos/web/shopme_test.jdb
+```
 
 ## Service, nginx, certificate
 

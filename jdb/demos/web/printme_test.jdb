@@ -69,6 +69,10 @@ FUNC ServerUp() AS BOOLEAN
     RETURN FALSE
 ENDFUNC
 
+SUB StartApp()
+    gPid = OS.SPAWN(OS.SELF$(), [PATH.JOIN$(gDir$, "printme.jdb"), gConfig$], {"output": PATH.JOIN$(gWork$, "app.log"), "hidden": TRUE})
+ENDSUB
+
 SUB Checks()
     TESTKIT.SUITE("sign-in")
     DIM anon AS MAP = Ask("", "GET", "/api/requests")
@@ -177,6 +181,16 @@ SUB Checks()
     DIM removed AS MAP = Parsed(Ask("boss", "POST", "/api/users/delete", {"id": bob_id}))
     DIM bob_again AS MAP = Parsed(Ask("", "POST", "/api/login", {"name": "bob", "password": "new"}))
     TESTKIT.EQ(bob_again{"error"}, "unknown user", "a removed user cannot sign in")
+
+    TESTKIT.SUITE("restart")
+    IF OS.ALIVE(gPid) THEN OS.KILL(gPid)
+    DIM ended AS VARIANT = OS.WAIT(gPid, 5000)
+    StartApp()
+    TESTKIT.ISTRUE(ServerUp(), "the app starts again on the same database")
+    DIM kept AS MAP = Ask("ann", "GET", "/api/requests")
+    TESTKIT.EQ(kept{"status"}, 200, "a sign-in outlives the restart")
+    DIM bob_back AS MAP = Parsed(Ask("", "POST", "/api/login", {"name": "bob", "password": "new"}))
+    TESTKIT.EQ(bob_back{"error"}, "unknown user", "a removed user of the config is not created again")
 ENDSUB
 
 IF NOT OS.FEATURE("INTERPRETER") THEN
@@ -190,7 +204,7 @@ DIM gConfig$ = PATH.JOIN$(gWork$, "printme.json")
 DIM gConf AS MAP = {"app": "printme", "sub": "test", "db": PATH.JOIN$(gWork$, "printme.db"), _
     "host": "127.0.0.1", "port": PORT, "admin": "boss", "users": ["ann", "bob"], "nav": []}
 TXTWRITER gConfig$, JSON.STRINGIFY$(gConf)
-gPid = OS.SPAWN(OS.SELF$(), [PATH.JOIN$(gDir$, "printme.jdb"), gConfig$], {"output": PATH.JOIN$(gWork$, "app.log"), "hidden": TRUE})
+StartApp()
 
 DIM gFailed AS DOUBLE = 1
 TRY
