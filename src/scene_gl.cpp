@@ -4,6 +4,7 @@
 #include "errors.h"
 
 #include <SDL3/SDL.h>
+#include <SDL3_image/SDL_image.h>
 
 #define NOMINMAX
 #ifdef _WIN32
@@ -12,7 +13,10 @@
 #endif
 #include <GL/gl.h>
 
+#include <cmath>
 #include <cstddef>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -32,6 +36,20 @@ extern uint64_t gl_context_generation();
 #define GL_INFO_LOG_LENGTH  0x8B84
 #define GL_ARRAY_BUFFER     0x8892
 #define GL_STATIC_DRAW      0x88E4
+#endif
+#ifndef GL_FRAMEBUFFER
+#define GL_FRAMEBUFFER           0x8D40
+#define GL_RENDERBUFFER          0x8D41
+#define GL_COLOR_ATTACHMENT0     0x8CE0
+#define GL_DEPTH_ATTACHMENT      0x8D00
+#define GL_FRAMEBUFFER_COMPLETE  0x8CD5
+#define GL_MAX_RENDERBUFFER_SIZE 0x84E8
+#endif
+#ifndef GL_RGBA8
+#define GL_RGBA8 0x8058
+#endif
+#ifndef GL_DEPTH_COMPONENT24
+#define GL_DEPTH_COMPONENT24 0x81A6
 #endif
 
 namespace scene {
@@ -69,6 +87,15 @@ struct GlFunctions {
     void   (APIENTRY *Uniform3f)(GLint, GLfloat, GLfloat, GLfloat);
     void   (APIENTRY *UniformMatrix3fv)(GLint, GLsizei, GLboolean, const GLfloat*);
     void   (APIENTRY *UniformMatrix4fv)(GLint, GLsizei, GLboolean, const GLfloat*);
+    void   (APIENTRY *GenFramebuffers)(GLsizei, GLuint*);
+    void   (APIENTRY *DeleteFramebuffers)(GLsizei, const GLuint*);
+    void   (APIENTRY *BindFramebuffer)(GLenum, GLuint);
+    void   (APIENTRY *GenRenderbuffers)(GLsizei, GLuint*);
+    void   (APIENTRY *DeleteRenderbuffers)(GLsizei, const GLuint*);
+    void   (APIENTRY *BindRenderbuffer)(GLenum, GLuint);
+    void   (APIENTRY *RenderbufferStorage)(GLenum, GLenum, GLsizei, GLsizei);
+    void   (APIENTRY *FramebufferRenderbuffer)(GLenum, GLenum, GLenum, GLuint);
+    GLenum (APIENTRY *CheckFramebufferStatus)(GLenum);
 };
 
 GlFunctions gl;
@@ -79,15 +106,20 @@ struct GpuGeometry {
     double width = 0, height = 0, depth = 0;
 };
 
-// What lives in the GL context. It is rebuilt when GL.WINDOW makes a new one.
+// What lives in one GL context. It is rebuilt when another context is current.
 struct Context {
+    SDL_GLContext owner = nullptr;
     uint64_t generation = 0;
     GLuint program = 0;
-    GLint u_mvp = -1, u_normal_matrix = -1, u_mode = -1, u_color = -1;
+    GLint u_mvp = -1, u_normal_matrix = -1, u_world_normal_matrix = -1, u_mode = -1, u_color = -1;
     std::unordered_map<int64_t, GpuGeometry> geometries;
 };
 
 Context g_context;
+
+// The context SCENE.SNAPSHOT and SCENE.SHEET draw in while no GL.WINDOW is open.
+SDL_Window*   g_hidden_window  = nullptr;
+SDL_GLContext g_hidden_context = nullptr;
 
 #ifdef __EMSCRIPTEN__
 const char* kShaderHeader = "#version 300 es\nprecision highp float;\n";
@@ -95,26 +127,57 @@ const char* kShaderHeader = "#version 300 es\nprecision highp float;\n";
 const char* kShaderHeader = "#version 330 core\n";
 #endif
 
+// The corner of a triangle is taken from the vertex number, so the wireframe
+// needs triangles that are not indexed.
 const char* kVertexShader =
     "layout(location = 0) in vec3 aPosition;\n"
     "layout(location = 1) in vec3 aNormal;\n"
+    "layout(location = 2) in vec2 aUv;\n"
     "uniform mat4 uMvp;\n"
     "uniform mat3 uNormalMatrix;\n"
+    "uniform mat3 uWorldNormalMatrix;\n"
     "out vec3 vNormal;\n"
+    "out vec3 vWorldNormal;\n"
+    "out vec2 vUv;\n"
+    "out vec3 vCorner;\n"
     "void main() {\n"
     "    vNormal = uNormalMatrix * aNormal;\n"
+    "    vWorldNormal = uWorldNormalMatrix * aNormal;\n"
+    "    vUv = aUv;\n"
+    "    int corner = gl_VertexID % 3;\n"
+    "    vCorner = vec3(corner == 0 ? 1.0 : 0.0, corner == 1 ? 1.0 : 0.0, corner == 2 ? 1.0 : 0.0);\n"
     "    gl_Position = uMvp * vec4(aPosition, 1.0);\n"
     "}\n";
 
-// uMode 0: one colour. uMode 1: the view-space normal as a colour.
+// uMode 0: one colour. 1: the view-space normal as a colour. 2: the uv checker.
+// 3: triangle edges only. 4: the same faint white for every surface.
+// 5: the world-space normal as a colour.
 const char* kFragmentShader =
     "in vec3 vNormal;\n"
+    "in vec3 vWorldNormal;\n"
+    "in vec2 vUv;\n"
+    "in vec3 vCorner;\n"
     "uniform int uMode;\n"
     "uniform vec3 uColor;\n"
     "out vec4 fragColor;\n"
     "void main() {\n"
-    "    if (uMode == 1) fragColor = vec4(normalize(vNormal) * 0.5 + 0.5, 1.0);\n"
-    "    else fragColor = vec4(uColor, 1.0);\n"
+    "    if (uMode == 1) {\n"
+    "        fragColor = vec4(normalize(vNormal) * 0.5 + 0.5, 1.0);\n"
+    "    } else if (uMode == 2) {\n"
+    "        vec2 field = floor(vUv * 8.0);\n"
+    "        float shade = mod(field.x + field.y, 2.0) < 0.5 ? 0.55 : 1.0;\n"
+    "        fragColor = vec4(vec3(0.15 + 0.85 * vUv.x, 0.15 + 0.85 * vUv.y, 0.25) * shade, 1.0);\n"
+    "    } else if (uMode == 3) {\n"
+    "        vec3 across = vCorner / max(fwidth(vCorner), vec3(1e-6));\n"
+    "        if (min(across.x, min(across.y, across.z)) > 1.0) discard;\n"
+    "        fragColor = vec4(1.0);\n"
+    "    } else if (uMode == 4) {\n"
+    "        fragColor = vec4(vec3(0.125), 1.0);\n"
+    "    } else if (uMode == 5) {\n"
+    "        fragColor = vec4(normalize(vWorldNormal) * 0.5 + 0.5, 1.0);\n"
+    "    } else {\n"
+    "        fragColor = vec4(uColor, 1.0);\n"
+    "    }\n"
     "}\n";
 
 [[noreturn]] void fail(const char* fn, const std::string& what) {
@@ -132,6 +195,9 @@ void load_functions(const char* fn) {
     LOAD(GenVertexArrays) LOAD(DeleteVertexArrays) LOAD(BindVertexArray)
     LOAD(VertexAttribPointer) LOAD(EnableVertexAttribArray) LOAD(GetUniformLocation)
     LOAD(Uniform1i) LOAD(Uniform3f) LOAD(UniformMatrix3fv) LOAD(UniformMatrix4fv)
+    LOAD(GenFramebuffers) LOAD(DeleteFramebuffers) LOAD(BindFramebuffer)
+    LOAD(GenRenderbuffers) LOAD(DeleteRenderbuffers) LOAD(BindRenderbuffer)
+    LOAD(RenderbufferStorage) LOAD(FramebufferRenderbuffer) LOAD(CheckFramebufferStatus)
     #undef LOAD
 }
 
@@ -181,21 +247,77 @@ void build_program(const char* fn) {
     g_context.program = program;
     g_context.u_mvp = gl.GetUniformLocation(program, "uMvp");
     g_context.u_normal_matrix = gl.GetUniformLocation(program, "uNormalMatrix");
+    g_context.u_world_normal_matrix = gl.GetUniformLocation(program, "uWorldNormalMatrix");
     g_context.u_mode = gl.GetUniformLocation(program, "uMode");
     g_context.u_color = gl.GetUniformLocation(program, "uColor");
 }
 
-// The ids of a context that is gone are dropped, not deleted.
-void sync_context(const char* fn) {
-    uint64_t generation = gl_context_generation();
-    if (g_context.generation == generation && g_context.program != 0) return;
+void drop_hidden_context() {
+    if (!SDL_WasInit(SDL_INIT_VIDEO)) { g_hidden_context = nullptr; g_hidden_window = nullptr; }
+    if (g_context.owner == g_hidden_context) g_context = Context();
+    if (g_hidden_context) SDL_GL_DestroyContext(g_hidden_context);
+    if (g_hidden_window) SDL_DestroyWindow(g_hidden_window);
+    g_hidden_context = nullptr;
+    g_hidden_window = nullptr;
+}
+
+void use_hidden_context(const char* fn) {
+    // SDL video was shut down under the hidden window: it is gone with it.
+    if (g_hidden_context && !SDL_WasInit(SDL_INIT_VIDEO)) {
+        if (g_context.owner == g_hidden_context) g_context = Context();
+        g_hidden_context = nullptr;
+        g_hidden_window = nullptr;
+    }
+    if (g_hidden_context) {
+        if (!SDL_GL_MakeCurrent(g_hidden_window, g_hidden_context))
+            fail(fn, std::string("no GL context: ") + SDL_GetError());
+        return;
+    }
+    if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS))
+        fail(fn, std::string("no GL context: ") + SDL_GetError());
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+    g_hidden_window = SDL_CreateWindow("", 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+    if (!g_hidden_window) fail(fn, std::string("no GL context: ") + SDL_GetError());
+    g_hidden_context = SDL_GL_CreateContext(g_hidden_window);
+    if (!g_hidden_context) {
+        std::string why = SDL_GetError();
+        SDL_DestroyWindow(g_hidden_window);
+        g_hidden_window = nullptr;
+        fail(fn, "no GL context: " + why);
+    }
+    SDL_GL_MakeCurrent(g_hidden_window, g_hidden_context);
     g_context = Context();
+    static bool at_exit_set = false;
+    if (!at_exit_set) { std::atexit(drop_hidden_context); at_exit_set = true; }
+}
+
+// Makes g_context describe the context that is current. The ids of a context
+// that is gone are dropped, not deleted. A GL.WINDOW replaces the hidden context.
+void sync_context(const char* fn) {
+    SDL_GLContext current = SDL_GL_GetCurrentContext();
+    if (g_hidden_context && current != g_hidden_context) {
+        SDL_Window* window = SDL_GL_GetCurrentWindow();
+        drop_hidden_context();
+        SDL_GL_MakeCurrent(window, current);
+    }
+    uint64_t generation = gl_context_generation();
+    bool same = g_context.owner == current && g_context.program != 0 &&
+                (current == g_hidden_context || g_context.generation == generation);
+    if (same) return;
+    g_context = Context();
+    g_context.owner = current;
     g_context.generation = generation;
     load_functions(fn);
     build_program(fn);
 }
 
-// 36 vertices, position and normal interleaved, counter-clockwise from outside.
+const int kVertexFloats = 8;
+
+// 36 vertices: position, normal and uv interleaved, counter-clockwise from outside.
 std::vector<float> box_vertices(double width, double height, double depth) {
     static const double faces[6][3][3] = {
         // normal        u             v            (u x v = normal)
@@ -209,7 +331,7 @@ std::vector<float> box_vertices(double width, double height, double depth) {
     static const int corner_signs[6][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
     const double half[3] = {width * 0.5, height * 0.5, depth * 0.5};
     std::vector<float> out;
-    out.reserve(36 * 6);
+    out.reserve(36 * kVertexFloats);
     for (auto& face : faces) {
         for (auto& sign : corner_signs) {
             for (int axis = 0; axis < 3; axis++) {
@@ -217,6 +339,8 @@ std::vector<float> box_vertices(double width, double height, double depth) {
                 out.push_back((float)(unit * half[axis]));
             }
             for (int axis = 0; axis < 3; axis++) out.push_back((float)face[0][axis]);
+            out.push_back(sign[0] > 0 ? 1.0f : 0.0f);
+            out.push_back(sign[1] > 0 ? 1.0f : 0.0f);
         }
     }
     return out;
@@ -239,12 +363,14 @@ GpuGeometry& gpu_geometry(int64_t handle, const Object& box) {
     gl.GenBuffers(1, &g.vbo);
     gl.BindBuffer(GL_ARRAY_BUFFER, g.vbo);
     gl.BufferData(GL_ARRAY_BUFFER, (BufferSize)(data.size() * sizeof(float)), data.data(), GL_STATIC_DRAW);
-    const GLsizei stride = 6 * sizeof(float);
+    const GLsizei stride = kVertexFloats * sizeof(float);
     gl.VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (const void*)0);
     gl.EnableVertexAttribArray(0);
     gl.VertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (const void*)(3 * sizeof(float)));
     gl.EnableVertexAttribArray(1);
-    g.vertex_count = (GLsizei)(data.size() / 6);
+    gl.VertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (const void*)(6 * sizeof(float)));
+    gl.EnableVertexAttribArray(2);
+    g.vertex_count = (GLsizei)(data.size() / kVertexFloats);
     g.width = box.width; g.height = box.height; g.depth = box.depth;
     return g;
 }
@@ -266,7 +392,8 @@ double current_aspect() {
     return (double)w / (double)h;
 }
 
-void draw_mesh(const Object& mesh, const double world[16], const double view[16], const double projection[16]) {
+void draw_mesh(const Object& mesh, const double world[16], const double view[16],
+               const double projection[16], View mode) {
     const Object* geometry = find(mesh.geometry);
     const Object* material = find(mesh.material);
     if (!geometry || !material) return;
@@ -276,10 +403,15 @@ void draw_mesh(const Object& mesh, const double world[16], const double view[16]
     if (!mat4_invert(inverse, model_view)) return;
     mat4_multiply(mvp, projection, model_view);
 
-    GLfloat mvp_f[16], normal_f[9];
+    double world_inverse[16];
+    if (!mat4_invert(world_inverse, world)) return;
+    GLfloat mvp_f[16], normal_f[9], world_normal_f[9];
     for (int i = 0; i < 16; i++) mvp_f[i] = (GLfloat)mvp[i];
     for (int col = 0; col < 3; col++)
-        for (int row = 0; row < 3; row++) normal_f[col*3 + row] = (GLfloat)inverse[row*4 + col];
+        for (int row = 0; row < 3; row++) {
+            normal_f[col*3 + row] = (GLfloat)inverse[row*4 + col];
+            world_normal_f[col*3 + row] = (GLfloat)world_inverse[row*4 + col];
+        }
 
     // A mirrored transform turns the triangles the other way round.
     double det = world[0] * (world[5]*world[10] - world[9]*world[6])
@@ -287,9 +419,18 @@ void draw_mesh(const Object& mesh, const double world[16], const double view[16]
                + world[8] * (world[1]*world[6]  - world[5]*world[2]);
     glFrontFace(det < 0 ? GL_CW : GL_CCW);
 
+    int shader_mode = material->kind == Kind::Normal ? 1 : 0;
+    switch (mode) {
+        case View::Materials: break;
+        case View::Normals:   shader_mode = 5; break;
+        case View::Uv:        shader_mode = 2; break;
+        case View::Wireframe: shader_mode = 3; break;
+        case View::Overdraw:  shader_mode = 4; break;
+    }
     gl.UniformMatrix4fv(g_context.u_mvp, 1, GL_FALSE, mvp_f);
     gl.UniformMatrix3fv(g_context.u_normal_matrix, 1, GL_FALSE, normal_f);
-    gl.Uniform1i(g_context.u_mode, material->kind == Kind::Normal ? 1 : 0);
+    gl.UniformMatrix3fv(g_context.u_world_normal_matrix, 1, GL_FALSE, world_normal_f);
+    gl.Uniform1i(g_context.u_mode, shader_mode);
     gl.Uniform3f(g_context.u_color, (GLfloat)(material->color[0] / 255.0),
                  (GLfloat)(material->color[1] / 255.0), (GLfloat)(material->color[2] / 255.0));
 
@@ -303,47 +444,33 @@ struct Visit {
     double world[16];
 };
 
-}  // namespace
-
-void install_backend() { viewport_aspect = current_aspect; }
-
-void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
-    const Object& root = object_at(scene_handle, fn);
-    if (root.kind != Kind::Scene)
-        fail(fn, "the first argument must be a \"scene\", " + std::to_string(scene_handle) +
-                 " is a \"" + kind_name(root.kind) + "\"");
-    const Object& camera = object_at(camera_handle, fn);
-    if (!is_camera(camera.kind))
-        fail(fn, "the second argument must be a camera, " + std::to_string(camera_handle) +
-                 " is a \"" + kind_name(camera.kind) + "\"");
-    SDL_Window* window = gl_is_active() ? SDL_GL_GetCurrentWindow() : nullptr;
-    if (!window) fail(fn, "no GL window (call GL.WINDOW first)");
-
-    sync_context(fn);
-
-    int width = 0, height = 0;
-    SDL_GetWindowSizeInPixels(window, &width, &height);
-    glViewport(0, 0, width, height);
-
-    double projection[16], camera_world[16], view[16];
-    projection_matrix(camera, projection, fn);
-    world_matrix(camera_handle, camera_world);
-    if (!mat4_invert(view, camera_world)) fail(fn, "the camera's transform cannot be inverted (a scale of 0)");
-
-    glClearColor((GLfloat)(root.background[0] / 255.0), (GLfloat)(root.background[1] / 255.0),
-                 (GLfloat)(root.background[2] / 255.0), 1.0f);
+void clear_to(const double background[3], View mode) {
+    if (mode == View::Overdraw) glClearColor(0, 0, 0, 1);
+    else glClearColor((GLfloat)(background[0] / 255.0), (GLfloat)(background[1] / 255.0),
+                      (GLfloat)(background[2] / 255.0), 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+}
+
+// Draws the visible meshes of `root` and below into the viewport that is set.
+void draw_tree(int64_t root, const double root_world[16], const double view[16],
+               const double projection[16], View mode) {
+    glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
-
+    if (mode == View::Wireframe || mode == View::Overdraw) glDisable(GL_CULL_FACE);
+    if (mode == View::Overdraw) {
+        glDisable(GL_DEPTH_TEST);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE);
+    }
     gl.UseProgram(g_context.program);
 
     std::vector<Visit> pending;
     {
         Visit first;
-        first.handle = scene_handle;
-        local_matrix(root, first.world);
+        first.handle = root;
+        std::memcpy(first.world, root_world, sizeof(first.world));
         pending.push_back(first);
     }
     while (!pending.empty()) {
@@ -351,7 +478,7 @@ void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
         pending.pop_back();
         const Object* node = find(at.handle);
         if (!node || !node->visible) continue;
-        if (node->kind == Kind::Mesh) draw_mesh(*node, at.world, view, projection);
+        if (node->kind == Kind::Mesh) draw_mesh(*node, at.world, view, projection, mode);
         for (int64_t kid : node->children) {
             const Object* child = find(kid);
             if (!child) continue;
@@ -365,8 +492,233 @@ void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
     }
 
     glFrontFace(GL_CCW);
+    glBlendFunc(GL_ONE, GL_ZERO);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
     gl.BindVertexArray(0);
     gl.UseProgram(0);
+}
+
+// A picture of its own to draw into. While it lives it is the bound
+// framebuffer; when it goes, the window's framebuffer and the GL state that a
+// drawing changes are as they were.
+struct Picture {
+    GLuint framebuffer = 0, color = 0, depth = 0;
+    int width = 0, height = 0;
+    GLint old_viewport[4] = {0, 0, 0, 0};
+    GLboolean old_depth = GL_FALSE, old_cull = GL_FALSE, old_blend = GL_FALSE;
+
+    Picture(int w, int h, const char* fn) : width(w), height(h) {
+        GLint limit = 0;
+        glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &limit);
+        if (w < 1 || h < 1) fail(fn, "a picture needs a width and a height of at least 1");
+        if (w > limit || h > limit)
+            fail(fn, "this GL context draws pictures up to " + std::to_string(limit) + " pixels a side");
+        glGetIntegerv(GL_VIEWPORT, old_viewport);
+        old_depth = glIsEnabled(GL_DEPTH_TEST);
+        old_cull = glIsEnabled(GL_CULL_FACE);
+        old_blend = glIsEnabled(GL_BLEND);
+        gl.GenFramebuffers(1, &framebuffer);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+        gl.GenRenderbuffers(1, &color);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, color);
+        gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, w, h);
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, color);
+        gl.GenRenderbuffers(1, &depth);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, depth);
+        gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, 0);
+        if (gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            release();
+            fail(fn, "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h));
+        }
+    }
+    ~Picture() { release(); }
+    Picture(const Picture&) = delete;
+    Picture& operator=(const Picture&) = delete;
+
+    void release() {
+        if (!framebuffer) return;
+        gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+        gl.DeleteFramebuffers(1, &framebuffer);
+        gl.DeleteRenderbuffers(1, &color);
+        gl.DeleteRenderbuffers(1, &depth);
+        framebuffer = 0;
+        glViewport(old_viewport[0], old_viewport[1], old_viewport[2], old_viewport[3]);
+        if (old_depth) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+        if (old_cull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+        if (old_blend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+    }
+
+    // The picture as a PNG, top row first, every pixel opaque.
+    void write_png(const std::string& path, const char* fn) {
+        std::vector<unsigned char> pixels((size_t)width * (size_t)height * 4u);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        SDL_Surface* surface = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_RGBA32);
+        if (!surface) fail(fn, SDL_GetError());
+        for (int y = 0; y < height; y++) {
+            const unsigned char* from = pixels.data() + (size_t)(height - 1 - y) * (size_t)width * 4u;
+            unsigned char* to = (unsigned char*)surface->pixels + (size_t)y * (size_t)surface->pitch;
+            std::memcpy(to, from, (size_t)width * 4u);
+            for (int x = 0; x < width; x++) to[x * 4 + 3] = 255;
+        }
+        bool ok = IMG_SavePNG(surface, path.c_str());
+        std::string why = ok ? "" : SDL_GetError();
+        SDL_DestroySurface(surface);
+        if (!ok) fail(fn, "cannot write " + path + ": " + why);
+    }
+};
+
+// A context to draw a picture in: the GL window's when there is one.
+void picture_context(const char* fn) {
+    if (!gl_is_active() || !SDL_GL_GetCurrentContext()) use_hidden_context(fn);
+    sync_context(fn);
+}
+
+const Object& checked_scene(int64_t handle, const char* fn) {
+    const Object& root = object_at(handle, fn);
+    if (root.kind != Kind::Scene)
+        fail(fn, "the first argument must be a \"scene\", " + std::to_string(handle) +
+                 " is a \"" + kind_name(root.kind) + "\"");
+    return root;
+}
+
+const Object& checked_camera(int64_t handle, const char* fn) {
+    const Object& camera = object_at(handle, fn);
+    if (!is_camera(camera.kind))
+        fail(fn, "the second argument must be a camera, " + std::to_string(handle) +
+                 " is a \"" + kind_name(camera.kind) + "\"");
+    return camera;
+}
+
+void camera_matrices(const Object& camera, int64_t camera_handle, double aspect_for_zero,
+                     double projection[16], double view[16], const char* fn) {
+    projection_matrix(camera, projection, fn, aspect_for_zero);
+    double camera_world[16];
+    world_matrix(camera_handle, camera_world);
+    if (!mat4_invert(view, camera_world)) fail(fn, "the camera's transform cannot be inverted (a scale of 0)");
+}
+
+// The view matrix of an eye at `eye` that looks at `target`.
+void look_from(double view[16], const double eye[3], const double target[3], const double up[3]) {
+    double z[3] = {eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]};
+    double zl = std::sqrt(z[0]*z[0] + z[1]*z[1] + z[2]*z[2]);
+    for (double& c : z) c /= zl;
+    double x[3] = {up[1]*z[2] - up[2]*z[1], up[2]*z[0] - up[0]*z[2], up[0]*z[1] - up[1]*z[0]};
+    double xl = std::sqrt(x[0]*x[0] + x[1]*x[1] + x[2]*x[2]);
+    for (double& c : x) c /= xl;
+    double y[3] = {z[1]*x[2] - z[2]*x[1], z[2]*x[0] - z[0]*x[2], z[0]*x[1] - z[1]*x[0]};
+    const double* axes[3] = {x, y, z};
+    for (int row = 0; row < 3; row++) {
+        for (int col = 0; col < 3; col++) view[col*4 + row] = axes[row][col];
+        view[12 + row] = -(axes[row][0]*eye[0] + axes[row][1]*eye[1] + axes[row][2]*eye[2]);
+        view[row*4 + 3] = 0;
+    }
+    view[15] = 1;
+}
+
+}  // namespace
+
+void install_backend() { viewport_aspect = current_aspect; }
+
+void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
+    const Object& root = checked_scene(scene_handle, fn);
+    const Object& camera = checked_camera(camera_handle, fn);
+    SDL_Window* window = gl_is_active() ? SDL_GL_GetCurrentWindow() : nullptr;
+    if (!window) fail(fn, "no GL window (call GL.WINDOW first)");
+
+    sync_context(fn);
+
+    int width = 0, height = 0;
+    SDL_GetWindowSizeInPixels(window, &width, &height);
+    glViewport(0, 0, width, height);
+
+    double projection[16], view[16], root_world[16];
+    camera_matrices(camera, camera_handle, 0, projection, view, fn);
+    world_matrix(scene_handle, root_world);
+
+    clear_to(root.background, root.view);
+    draw_tree(scene_handle, root_world, view, projection, root.view);
+    drop_freed_geometries();
+}
+
+void snapshot(int64_t scene_handle, int64_t camera_handle, const std::string& path,
+              int width, int height, const View* view_or_null, const char* fn) {
+    const Object& root = checked_scene(scene_handle, fn);
+    const Object& camera = checked_camera(camera_handle, fn);
+    View mode = view_or_null ? *view_or_null : root.view;
+
+    double projection[16], view[16], root_world[16];
+    camera_matrices(camera, camera_handle, (double)width / (double)height, projection, view, fn);
+    world_matrix(scene_handle, root_world);
+
+    picture_context(fn);
+    {
+        Picture picture(width, height, fn);
+        glViewport(0, 0, width, height);
+        clear_to(root.background, mode);
+        draw_tree(scene_handle, root_world, view, projection, mode);
+        picture.write_png(path, fn);
+    }
+    drop_freed_geometries();
+}
+
+void sheet(int64_t node_handle, const std::string& path, int cell, View mode, const char* fn) {
+    const Object& node = object_at(node_handle, fn);
+    if (!is_node(node.kind))
+        fail(fn, "the first argument must be a node, " + std::to_string(node_handle) +
+                 " is a \"" + kind_name(node.kind) + "\"");
+    double lo[3], hi[3];
+    if (!world_bounds(node_handle, lo, hi))
+        fail(fn, "there is no visible mesh at or below " + std::to_string(node_handle));
+
+    double centre[3], radius = 0;
+    for (int i = 0; i < 3; i++) {
+        centre[i] = (lo[i] + hi[i]) * 0.5;
+        radius += (hi[i] - lo[i]) * (hi[i] - lo[i]) * 0.25;
+    }
+    radius = std::sqrt(radius);
+    if (!std::isfinite(radius)) fail(fn, "the meshes at or below " + std::to_string(node_handle) + " are too far apart to draw");
+    if (radius < 1e-9) radius = 1e-9;
+
+    const double third = 0.57735026918962576;
+    static const double up_y[3] = {0, 1, 0}, up_back[3] = {0, 0, -1}, up_front[3] = {0, 0, 1};
+    struct Side { double from[3]; const double* up; };
+    const Side sides[8] = {
+        {{0, 0, 1}, up_y}, {{1, 0, 0}, up_y}, {{0, 0, -1}, up_y}, {{-1, 0, 0}, up_y},
+        {{0, 1, 0}, up_back}, {{0, -1, 0}, up_front},
+        {{third, third, third}, up_y}, {{-third, -third, -third}, up_y},
+    };
+
+    double projection[16] = {0};
+    const double reach = radius * 1.05, far_plane = radius * 4;
+    projection[0] = 1.0 / reach;
+    projection[5] = 1.0 / reach;
+    projection[10] = -2.0 / far_plane;
+    projection[14] = -1.0;
+    projection[15] = 1.0;
+
+    double root_world[16];
+    world_matrix(node_handle, root_world);
+    const double background[3] = {32, 32, 32};
+
+    picture_context(fn);
+    {
+        Picture picture(cell * 4, cell * 2, fn);
+        glViewport(0, 0, cell * 4, cell * 2);
+        clear_to(background, mode);
+        for (int i = 0; i < 8; i++) {
+            double eye[3], view[16];
+            for (int axis = 0; axis < 3; axis++) eye[axis] = centre[axis] + sides[i].from[axis] * radius * 2;
+            look_from(view, eye, centre, sides[i].up);
+            glViewport((i % 4) * cell, (1 - i / 4) * cell, cell, cell);
+            draw_tree(node_handle, root_world, view, projection, mode);
+        }
+        picture.write_png(path, fn);
+    }
     drop_freed_geometries();
 }
 

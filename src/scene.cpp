@@ -78,6 +78,14 @@ int64_t handle_arg(const Value& v, const char* fn) {
     return (int64_t)n;
 }
 
+int size_arg(const Value& v, int lowest, int highest, const char* fn, const char* what) {
+    double n = is_number(v) ? v.to_double() : 0;
+    if (!is_number(v) || !std::isfinite(n) || n < lowest || n > highest || n != std::floor(n))
+        throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": " + what + " must be a whole number from " +
+                                              std::to_string(lowest) + " to " + std::to_string(highest));
+    return (int)n;
+}
+
 std::string text_arg(const Value& v, const char* fn, const char* what) {
     if (v.type != ValueType::STRING || !v.as_string())
         throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": " + what + " must be a string");
@@ -143,6 +151,39 @@ void register_scene_builtins(VM& vm) {
         const char* fn = "SCENE.RENDER";
         scene::render(handle_arg(args[0], fn), handle_arg(args[1], fn), fn);
         return Value::make_none();
+    });
+
+    vm.register_native("SCENE.SNAPSHOT", 5, 6, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.SNAPSHOT";
+        int64_t world = handle_arg(args[0], fn), camera = handle_arg(args[1], fn);
+        std::string path = text_arg(args[2], fn, "the path");
+        int width = size_arg(args[3], 1, 8192, fn, "the width");
+        int height = size_arg(args[4], 1, 8192, fn, "the height");
+        scene::View view = scene::View::Materials;
+        if (args.size() >= 6) view = scene::view_from_name(text_arg(args[5], fn, "the view"), fn);
+        scene::snapshot(world, camera, path, width, height, args.size() >= 6 ? &view : nullptr, fn);
+        return Value::make_none();
+    });
+
+    vm.register_native("SCENE.SHEET", 2, 4, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.SHEET";
+        int64_t node = handle_arg(args[0], fn);
+        std::string path = text_arg(args[1], fn, "the path");
+        int cell = args.size() >= 3 ? size_arg(args[2], 16, 2048, fn, "the cell size") : 256;
+        scene::View view = scene::View::Materials;
+        if (args.size() >= 4) view = scene::view_from_name(text_arg(args[3], fn, "the view"), fn);
+        scene::sheet(node, path, cell, view, fn);
+        return Value::make_none();
+    });
+
+    vm.register_native("SCENE.TIME", 0, 1, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.TIME";
+        if (!args.empty()) {
+            if (!is_number(args[0]) || !std::isfinite(args[0].to_double()))
+                throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": the time must be a finite number");
+            scene::clock_set(args[0].to_double());
+        }
+        return Value::make_f64(scene::clock_now());
     });
 }
 #endif

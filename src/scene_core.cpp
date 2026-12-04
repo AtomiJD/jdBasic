@@ -3,6 +3,7 @@
 #include "errors.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace scene {
@@ -41,7 +42,7 @@ Access access_of(Kind k, const std::string& p) {
     }
     switch (k) {
         case Kind::Scene:
-            if (p == "background") return Access::ReadWrite;
+            if (one_of(p, {"background", "view"})) return Access::ReadWrite;
             break;
         case Kind::Mesh:
             if (one_of(p, {"geometry", "material"})) return Access::ReadWrite;
@@ -352,6 +353,11 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         return;
     }
     if (p == "background") { vector_in(v, 3, o.background, p, fn); return; }
+    if (p == "view") {
+        if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
+        o.view = view_from_name(v.text, fn);
+        return;
+    }
     if (p == "color")      { vector_in(v, 3, o.color, p, fn); return; }
     if (p == "geometry")   { use(o.geometry, handle_in(v, p, is_geometry, "geometry", fn)); return; }
     if (p == "material")   { use(o.material, handle_in(v, p, is_material, "material", fn)); return; }
@@ -392,6 +398,7 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "worldmatrix") { double m[16]; world_matrix(handle, m); return vector_out(m, 16); }
     if (p == "projection")  { double m[16]; projection_matrix(o, m, fn); return vector_out(m, 16); }
     if (p == "background") return vector_out(o.background, 3);
+    if (p == "view") { Prop r; r.type = Prop::Text; r.text = view_name(o.view); return r; }
     if (p == "color")      return vector_out(o.color, 3);
     if (p == "geometry")   return handle_out(o.geometry);
     if (p == "material")   return handle_out(o.material);
@@ -477,11 +484,12 @@ void world_matrix(int64_t handle, double out[16]) {
     }
 }
 
-void projection_matrix(const Object& cam, double m[16], const char* fn) {
+void projection_matrix(const Object& cam, double m[16], const char* fn, double aspect_for_zero) {
     for (int i = 0; i < 16; i++) m[i] = 0;
     double zn = cam.near_plane, zf = cam.far_plane;
     if (cam.kind == Kind::Perspective) {
         double aspect = cam.aspect;
+        if (aspect == 0) aspect = aspect_for_zero;
         if (aspect == 0 && viewport_aspect) aspect = viewport_aspect();
         if (aspect == 0)
             fail(fn, "the camera's \"aspect\" is 0 and there is no GL window to take it from");
@@ -536,6 +544,91 @@ bool mat4_invert(double out[16], const double m[16]) {
     if (det == 0) return false;
     for (int i = 0; i < 16; i++) out[i] = inv[i] / det;
     return true;
+}
+
+const char* view_name(View v) {
+    switch (v) {
+        case View::Materials: return "";
+        case View::Normals:   return "normals";
+        case View::Uv:        return "uv";
+        case View::Wireframe: return "wireframe";
+        case View::Overdraw:  return "overdraw";
+    }
+    return "";
+}
+
+View view_from_name(const std::string& name, const char* fn) {
+    static const View views[] = {View::Materials, View::Normals, View::Uv, View::Wireframe, View::Overdraw};
+    for (View v : views)
+        if (name == view_name(v)) return v;
+    fail(fn, "unknown view " + quoted(name));
+}
+
+bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
+    struct Visit { int64_t handle; double world[16]; };
+    std::vector<Visit> pending;
+    {
+        Visit first;
+        first.handle = handle;
+        world_matrix(handle, first.world);
+        pending.push_back(first);
+    }
+    bool any = false;
+    while (!pending.empty()) {
+        Visit at = pending.back();
+        pending.pop_back();
+        const Object* node = find(at.handle);
+        if (!node || !is_node(node->kind) || !node->visible) continue;
+        const Object* box = node->kind == Kind::Mesh ? find(node->geometry) : nullptr;
+        if (box && find(node->material)) {
+            const double half[3] = {box->width * 0.5, box->height * 0.5, box->depth * 0.5};
+            for (int corner = 0; corner < 8; corner++) {
+                double p[3];
+                for (int axis = 0; axis < 3; axis++) p[axis] = (corner >> axis & 1) ? half[axis] : -half[axis];
+                double w[3];
+                for (int row = 0; row < 3; row++)
+                    w[row] = at.world[row] * p[0] + at.world[4 + row] * p[1] + at.world[8 + row] * p[2] + at.world[12 + row];
+                if (!std::isfinite(w[0]) || !std::isfinite(w[1]) || !std::isfinite(w[2])) continue;
+                for (int row = 0; row < 3; row++) {
+                    lo[row] = any ? std::min(lo[row], w[row]) : w[row];
+                    hi[row] = any ? std::max(hi[row], w[row]) : w[row];
+                }
+                any = true;
+            }
+        }
+        for (int64_t kid : node->children) {
+            const Object* child = find(kid);
+            if (!child) continue;
+            Visit next;
+            next.handle = kid;
+            double local[16];
+            local_matrix(*child, local);
+            mat4_multiply(next.world, at.world, local);
+            pending.push_back(next);
+        }
+    }
+    return any;
+}
+
+namespace {
+bool g_clock_set = false;
+bool g_clock_started = false;
+double g_clock_value = 0;
+std::chrono::steady_clock::time_point g_clock_start;
+}  // namespace
+
+double clock_now() {
+    if (g_clock_set) return g_clock_value;
+    if (!g_clock_started) {
+        g_clock_start = std::chrono::steady_clock::now();
+        g_clock_started = true;
+    }
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - g_clock_start).count();
+}
+
+void clock_set(double seconds) {
+    g_clock_set = true;
+    g_clock_value = seconds;
 }
 
 }  // namespace scene

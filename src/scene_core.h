@@ -12,6 +12,9 @@ namespace scene {
 
 enum class Kind { Scene, Group, Mesh, Perspective, Orthographic, Box, Basic, Normal };
 
+// What is drawn in place of the materials.
+enum class View { Materials, Normals, Uv, Wireframe, Overdraw };
+
 struct Object {
     Kind kind = Kind::Group;
 
@@ -24,6 +27,7 @@ struct Object {
     std::vector<int64_t> children;
 
     double background[3] = {0, 0, 0};
+    View view = View::Materials;
     int64_t geometry = 0;
     int64_t material = 0;
     int64_t users = 0;  // meshes that refer to this geometry or material
@@ -53,6 +57,8 @@ bool is_camera(Kind k);
 bool is_geometry(Kind k);
 bool is_material(Kind k);
 const char* kind_name(Kind k);
+const char* view_name(View v);
+View view_from_name(const std::string& name, const char* fn);
 
 // Every function takes the builtin's name for its error messages and raises
 // jdError.
@@ -69,7 +75,16 @@ Object* find(int64_t handle);
 
 void local_matrix(const Object& o, double out[16]);
 void world_matrix(int64_t handle, double out[16]);
-void projection_matrix(const Object& camera, double out[16], const char* fn);
+// aspect_for_zero stands in for an "aspect" of 0; at 0 the window's is taken.
+void projection_matrix(const Object& camera, double out[16], const char* fn, double aspect_for_zero = 0);
+
+// The world box around the visible meshes of a node and below. false when
+// there is none.
+bool world_bounds(int64_t handle, double lo[3], double hi[3]);
+
+// The scene clock in seconds. It follows the real clock until it is set.
+double clock_now();
+void clock_set(double seconds);
 
 void mat4_multiply(double out[16], const double a[16], const double b[16]);
 bool mat4_invert(double out[16], const double m[16]);

@@ -1,0 +1,2043 @@
+' SCENE.SNAPSHOT and SCENE.SHEET write pictures without a window, the debug
+' views name what they draw, and SCENE.TIME is the scene clock. The pictures
+' are read back from their PNG bytes (BINREADER$, CODEC.INFLATE$, BYTEAT).
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM tmpDir$ AS STRING = ""
+DIM madeFiles AS ARRAY = []
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+DIM picTrns AS BOOLEAN = FALSE
+
+DIM bgTint AS ARRAY = [10, 20, 30]
+DIM boxTint AS ARRAY = [200, 100, 50]
+DIM sheetGrey AS ARRAY = [32, 32, 32]
+DIM pureWhite AS ARRAY = [255, 255, 255]
+DIM pureBlack AS ARRAY = [0, 0, 0]
+DIM redTint AS ARRAY = [220, 40, 40]
+DIM greenTint AS ARRAY = [40, 200, 40]
+DIM blueTint AS ARRAY = [40, 40, 220]
+DIM yellowTint AS ARRAY = [230, 220, 30]
+DIM cyanTint AS ARRAY = [30, 210, 220]
+DIM magentaTint AS ARRAY = [210, 40, 200]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Near(a AS DOUBLE, b AS DOUBLE) AS BOOLEAN
+    RETURN ABS(a - b) < 0.0001
+ENDFUNC
+
+' The call raised and its message starts with the name of the builtin.
+SUB Raises(msg$, prefix$, label$)
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, prefix$)
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = tmpDir$ + "/" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        IF FILE.EXISTS(onePath$) THEN KILL onePath$
+    NEXT i
+    IF tmpDir$ <> "" ANDALSO FILE.EXISTS(tmpDir$) THEN RMDIR tmpDir$
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) THEN RETURN FALSE
+    IF NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM bytesA$ AS STRING = BINREADER$(pathA$)
+    DIM bytesB$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(bytesA$) > 0 ANDALSO bytesA$ = bytesB$
+ENDFUNC
+
+FUNC IsPngFile(path$) AS BOOLEAN
+    IF FILE.SIZE(path$) < 8 THEN RETURN FALSE
+    DIM bytes$ AS STRING = BINREADER$(path$)
+    DIM ok AS BOOLEAN = BYTEAT(bytes$, 0) = 137 ANDALSO BYTEAT(bytes$, 1) = 80 ANDALSO BYTEAT(bytes$, 2) = 78 ANDALSO BYTEAT(bytes$, 3) = 71
+    RETURN ok ANDALSO BYTEAT(bytes$, 4) = 13 ANDALSO BYTEAT(bytes$, 5) = 10 ANDALSO BYTEAT(bytes$, 6) = 26 ANDALSO BYTEAT(bytes$, 7) = 10
+ENDFUNC
+
+FUNC SizeIs(path$, wantW AS INTEGER, wantH AS INTEGER) AS BOOLEAN
+    DIM wh AS ARRAY = IMAGE.SIZE(path$)
+    IF LEN(wh) <> 2 THEN RETURN FALSE
+    DIM ok AS BOOLEAN = CINT(wh[0]) = wantW ANDALSO CINT(wh[1]) = wantH
+    IF NOT ok THEN PRINT "  got: "; wh
+    RETURN ok
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+' Undoes the row filters of an 8-bit picture with n bytes per pixel.
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    picTrns = FALSE
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    IF BYTEAT(png$, 0) <> 137 ORELSE BYTEAT(png$, 1) <> 80 ORELSE BYTEAT(png$, 2) <> 78 ORELSE BYTEAT(png$, 3) <> 71 THEN
+        picWhy$ = "no PNG signature"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "tRNS" THEN picTrns = TRUE
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry; row 0 is the top row.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+FUNC SameRgb(got AS ARRAY, want AS ARRAY) AS BOOLEAN
+    RETURN CINT(got[0]) = CINT(want[0]) ANDALSO CINT(got[1]) = CINT(want[1]) ANDALSO CINT(got[2]) = CINT(want[2])
+ENDFUNC
+
+FUNC IsRgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY) AS BOOLEAN
+    RETURN SameRgb(PixAt(cx, ry), want)
+ENDFUNC
+
+FUNC NearRgb(got AS ARRAY, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+ENDFUNC
+
+SUB NearRgbCheck(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER, label$)
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = NearRgb(got, want, slack)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' The pixels of one cell of a sheet that have a colour, give or take slack.
+FUNC CountNearInCell(cellNo AS INTEGER, cellPx AS INTEGER, want AS ARRAY, slack AS INTEGER) AS INTEGER
+    DIM cx0 AS INTEGER = (cellNo MOD 4) * cellPx
+    DIM ry0 AS INTEGER = INT(cellNo / 4) * cellPx
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM hits AS INTEGER = 0
+    FOR ry = 0 TO cellPx - 1
+        FOR cx = 0 TO cellPx - 1
+            IF NearRgb(PixAt(cx0 + cx, ry0 + ry), want, slack) THEN hits = hits + 1
+        NEXT cx
+    NEXT ry
+    RETURN hits
+ENDFUNC
+
+SUB RgbCheck(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, label$)
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = SameRgb(got, want)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+FUNC RedAt(cx AS INTEGER, ry AS INTEGER) AS INTEGER
+    RETURN CINT(PixAt(cx, ry)[0])
+ENDFUNC
+
+FUNC GreenAt(cx AS INTEGER, ry AS INTEGER) AS INTEGER
+    RETURN CINT(PixAt(cx, ry)[1])
+ENDFUNC
+
+FUNC LightAt(cx AS INTEGER, ry AS INTEGER) AS INTEGER
+    DIM got AS ARRAY = PixAt(cx, ry)
+    RETURN CINT(got[0]) + CINT(got[1]) + CINT(got[2])
+ENDFUNC
+
+' Every pixel of the picture read last is opaque.
+FUNC AllOpaque() AS BOOLEAN
+    IF picW = 0 THEN RETURN FALSE
+    IF picN = 3 THEN RETURN NOT picTrns
+    DIM i AS INTEGER
+    DIM solid AS BOOLEAN = TRUE
+    FOR i = 0 TO picW * picH - 1
+        IF CINT(picPx[i * 4 + 3]) <> 255 THEN solid = FALSE
+    NEXT i
+    RETURN solid
+ENDFUNC
+
+FUNC CountRgb(want AS ARRAY) AS INTEGER
+    DIM hits AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM first AS INTEGER
+    DIM r0 AS INTEGER = CINT(want[0])
+    DIM g0 AS INTEGER = CINT(want[1])
+    DIM b0 AS INTEGER = CINT(want[2])
+    FOR i = 0 TO picW * picH - 1
+        first = i * picN
+        IF CINT(picPx[first]) = r0 ANDALSO CINT(picPx[first + 1]) = g0 ANDALSO CINT(picPx[first + 2]) = b0 THEN hits = hits + 1
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+FUNC BytesOf$(codes AS ARRAY) AS STRING
+    DIM out$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(codes) - 1
+        out$ = out$ + CHR$(CINT(codes[i]))
+    NEXT i
+    RETURN out$
+ENDFUNC
+
+FUNC PngChunk$(tag$, body$) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + tag$ + body$ + PACK$(">i", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+' A PNG around filtered rows, its pixel data cut into two IDAT chunks.
+FUNC PngAround$(w AS INTEGER, h AS INTEGER, colourKind AS INTEGER, rows$) AS STRING
+    DIM packed$ AS STRING = CODEC.DEFLATE$(rows$)
+    DIM cut AS INTEGER = INT(LEN(packed$) / 2)
+    DIM out$ AS STRING = BytesOf$([137, 80, 78, 71, 13, 10, 26, 10])
+    out$ = out$ + PngChunk$("IHDR", PACK$(">ii", w, h) + BytesOf$([8, colourKind, 0, 0, 0]))
+    out$ = out$ + PngChunk$("IDAT", LEFT$(packed$, cut))
+    out$ = out$ + PngChunk$("IDAT", MID$(packed$, cut, LEN(packed$) - cut))
+    RETURN out$ + PngChunk$("IEND", "")
+ENDFUNC
+
+' The reader against rows filtered by hand, one row per filter type.
+SUB ReaderSelfTest()
+    Check(PaethOf(10, 20, 15) = 15, "picture reader: Paeth of 10, 20, 15 is 15")
+    Check(PaethOf(50, 60, 0) = 60, "picture reader: Paeth of 50, 60, 0 is 60")
+    Check(PaethOf(3, 3, 9) = 3, "picture reader: Paeth of 3, 3, 9 is 3")
+
+    DIM rows AS ARRAY = [1, 10, 20, 30, 5, 5, 5]
+    rows = APPEND(rows, [2, 1, 1, 1, 255, 255, 255])
+    rows = APPEND(rows, [3, 4, 4, 4, 10, 10, 10])
+    rows = APPEND(rows, [4, 1, 2, 3, 0, 0, 0])
+    rows = APPEND(rows, [0, 250, 128, 0, 7, 8, 9])
+    Check(LEN(rows) = 35, "picture reader: five rows of two RGB pixels are 35 bytes")
+    DIM ok AS BOOLEAN = DecodePng(PngAround$(2, 5, 2, BytesOf$(rows)))
+    Check(ok ANDALSO picW = 2 ANDALSO picH = 5 ANDALSO picN = 3, "picture reader: a 2 x 5 RGB picture in two IDAT chunks is read")
+    IF ok THEN
+        Check(IsRgb(0, 0, [10, 20, 30]) ANDALSO IsRgb(1, 0, [15, 25, 35]), "picture reader: a row with the filter Sub")
+        Check(IsRgb(0, 1, [11, 21, 31]) ANDALSO IsRgb(1, 1, [14, 24, 34]), "picture reader: a row with the filter Up")
+        Check(IsRgb(0, 2, [9, 14, 19]) ANDALSO IsRgb(1, 2, [21, 29, 36]), "picture reader: a row with the filter Average")
+        Check(IsRgb(0, 3, [10, 16, 22]) ANDALSO IsRgb(1, 3, [21, 29, 36]), "picture reader: a row with the filter Paeth")
+        Check(IsRgb(0, 4, [250, 128, 0]) ANDALSO IsRgb(1, 4, [7, 8, 9]), "picture reader: a row without a filter")
+        Check(AllOpaque(), "picture reader: an RGB picture is opaque")
+        Check(CountRgb([21, 29, 36]) = 2, "picture reader: a colour is counted over the whole picture")
+    ENDIF
+
+    DIM withAlpha AS ARRAY = [0, 1, 2, 3, 255, 2, 1, 1, 1, 0]
+    ok = DecodePng(PngAround$(1, 2, 6, BytesOf$(withAlpha)))
+    Check(ok ANDALSO picN = 4 ANDALSO IsRgb(0, 1, [2, 3, 4]) ANDALSO AllOpaque(), "picture reader: a 1 x 2 RGBA picture with alpha 255 is read as opaque")
+    DIM seeThrough AS ARRAY = [0, 1, 2, 3, 255, 0, 1, 2, 3, 254]
+    ok = DecodePng(PngAround$(1, 2, 6, BytesOf$(seeThrough)))
+    Check(ok ANDALSO NOT AllOpaque(), "picture reader: an alpha of 254 is not opaque")
+    Check(NOT DecodePng("this is not a picture, it is a sentence that is long enough to be one"), "picture reader: text is refused")
+ENDSUB
+
+' ---- typed reads ----
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM got AS STRING = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC TypeOfGet$(h AS INTEGER, prop$) AS STRING
+    DIM got AS VARIANT = SCENE.GET(h, prop$)
+    RETURN TYPEOF(got)
+ENDFUNC
+
+' ---- the message a call raises, or "(no error)" ----
+
+FUNC GetError$(h AS INTEGER, prop$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        got = SCENE.GET(h, prop$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC CreateWithError$(kindName$, props AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM h AS INTEGER = 0
+    TRY
+        h = SCENE.CREATE(kindName$, props)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC RenderError$(root AS INTEGER, viewer AS INTEGER) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.RENDER(root, viewer)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$, w AS DOUBLE, h AS DOUBLE) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, w, h)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapViewError$(root AS INTEGER, viewer AS INTEGER, path$, w AS DOUBLE, h AS DOUBLE, viewName$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, w, h, viewName$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SheetError$(top AS INTEGER, path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SHEET(top, path$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SheetCellError$(top AS INTEGER, path$, cellPx AS DOUBLE) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SHEET(top, path$, cellPx)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SheetViewError$(top AS INTEGER, path$, cellPx AS DOUBLE, viewName$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SHEET(top, path$, cellPx, viewName$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC TimeError$(given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        got = SCENE.TIME(given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' ---- building blocks ----
+
+FUNC ColourBox(parentNode AS INTEGER, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE, at AS ARRAY, tint AS ARRAY) AS INTEGER
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    SCENE.SET(shape, "width", sx)
+    SCENE.SET(shape, "height", sy)
+    SCENE.SET(shape, "depth", sz)
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    SCENE.SET(paint, "color", tint)
+    DIM body AS INTEGER = SCENE.CREATE("mesh")
+    SCENE.SET(body, "geometry", shape)
+    SCENE.SET(body, "material", paint)
+    SCENE.SET(body, "position", at)
+    IF parentNode > 0 THEN SCENE.ADD(parentNode, body)
+    RETURN body
+ENDFUNC
+
+FUNC NewWorld() AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    SCENE.SET(world, "background", bgTint)
+    RETURN world
+ENDFUNC
+
+' An orthographic camera on the z axis: the picture shows x and y from -1 to 1.
+FUNC FlatEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 0, 5])
+    RETURN viewer
+ENDFUNC
+
+' ---- values in several forms ----
+
+FUNC SixtyFour() AS INTEGER
+    RETURN 64
+ENDFUNC
+
+FUNC UvName$() AS STRING
+    RETURN "uv"
+ENDFUNC
+
+FUNC FiveSeconds() AS DOUBLE
+    RETURN 5
+ENDFUNC
+
+FUNC ClockInside(given AS DOUBLE) AS DOUBLE
+    DIM answer AS DOUBLE = SCENE.TIME(given)
+    RETURN answer
+ENDFUNC
+
+FUNC ClockRead() AS DOUBLE
+    DIM answer AS DOUBLE = SCENE.TIME()
+    RETURN answer
+ENDFUNC
+
+FUNC TypeOfClock$() AS STRING
+    DIM got AS VARIANT = SCENE.TIME()
+    RETURN TYPEOF(got)
+ENDFUNC
+
+FUNC TypeOfClockWrite$(given AS VARIANT) AS STRING
+    DIM got AS VARIANT = SCENE.TIME(given)
+    RETURN TYPEOF(got)
+ENDFUNC
+
+SUB SnapInside(root AS INTEGER, viewer AS INTEGER, path$, w AS INTEGER, h AS INTEGER)
+    SCENE.SNAPSHOT(root, viewer, path$, w, h)
+ENDSUB
+
+' ---- SCENE.TIME before it is written ----
+
+SUB TimeRunning()
+    DIM t0 AS DOUBLE = SCENE.TIME()
+    DIM tickBefore AS DOUBLE = TICK()
+    Check(t0 >= 0 ANDALSO t0 < 0.25, "SCENE.TIME starts at 0 with the program's first call of SCENE.TIME")
+    Check(TypeOfClock$() = "FLOAT64", "SCENE.TIME() answers a DOUBLE")
+    SLEEP 300
+    DIM t1 AS DOUBLE = SCENE.TIME()
+    DIM tickAfter AS DOUBLE = TICK()
+    Check(t1 <> t0, "until it is first written SCENE.TIME runs with the real clock: two reads around a SLEEP differ")
+    Check(t1 > t0, "until it is first written a later read of SCENE.TIME is the greater one")
+    Check(t1 - t0 >= 0.25 ANDALSO t1 - t0 < 5, "SCENE.TIME answers seconds: about 0.3 pass during SLEEP 300")
+    DIM realPassed AS DOUBLE = (tickAfter - tickBefore) / 1000
+    Check(ABS((t1 - t0) - realPassed) < 0.1, "SCENE.TIME runs with the real clock: it moves as far as TICK() does")
+    SLEEP 50
+    DIM t2 AS DOUBLE = ClockRead()
+    Check(t2 > t1, "until it is first written SCENE.TIME keeps running, read from inside a FUNC")
+ENDSUB
+
+' ---- SCENE.TIME after a write ----
+
+SUB TimeWritten()
+    DIM answer AS DOUBLE = SCENE.TIME(5)
+    Check(Near(answer, 5), "SCENE.TIME(5) answers the new value 5")
+    Check(Near(SCENE.TIME(), 5), "after SCENE.TIME(5) the clock reads 5")
+    SLEEP 120
+    DIM later AS DOUBLE = SCENE.TIME()
+    Check(later = 5, "from the first write on SCENE.TIME stands still between writes: still 5 after SLEEP 120")
+    Check(TypeOfClock$() = "FLOAT64", "SCENE.TIME() answers a DOUBLE after a write of a whole number")
+    Check(TypeOfClockWrite$(7) = "FLOAT64", "SCENE.TIME(7) answers a DOUBLE")
+    Check(Near(SCENE.TIME(), 7), "the clock reads 7 after SCENE.TIME(7)")
+
+    DIM fromVar AS DOUBLE = 2.5
+    Check(Near(SCENE.TIME(fromVar), 2.5), "SCENE.TIME sets the clock from a variable")
+    Check(Near(SCENE.TIME(fromVar * 2 + 1), 6), "SCENE.TIME sets the clock from an expression")
+    Check(Near(SCENE.TIME(FiveSeconds()), 5), "SCENE.TIME sets the clock from the answer of a function")
+    DIM cells AS ARRAY = [1.25, 8, 0.5]
+    Check(Near(SCENE.TIME(cells[0]), 1.25), "SCENE.TIME sets the clock from the first cell of an array")
+    Check(Near(SCENE.TIME(cells[2]), 0.5), "SCENE.TIME sets the clock from the last cell of an array")
+    DIM fields AS MAP = {"t": 9.75}
+    Check(Near(SCENE.TIME(fields{"t"}), 9.75), "SCENE.TIME sets the clock from a field of a map")
+    Check(Near(ClockInside(3.5), 3.5), "SCENE.TIME sets the clock from inside a FUNC")
+    Check(Near(ClockRead(), 3.5), "the value set inside a FUNC is the one read inside another")
+    DIM whole AS INTEGER = 12
+    Check(Near(SCENE.TIME(whole), 12), "SCENE.TIME sets the clock from an INTEGER variable")
+
+    Check(Near(SCENE.TIME(0), 0) ANDALSO SCENE.TIME() = 0, "SCENE.TIME(0) sets the clock to 0")
+    Check(Near(SCENE.TIME(-2.5), -2.5) ANDALSO Near(SCENE.TIME(), -2.5), "a negative value is a finite number: SCENE.TIME(-2.5) sets the clock")
+    Check(Near(SCENE.TIME(1000000000), 1000000000), "a large finite value sets the clock")
+
+    SCENE.TIME(0)
+    Check(SCENE.TIME() = 0, "SCENE.TIME(seconds) written as a statement sets the clock")
+    answer = SCENE.TIME(SCENE.TIME() + 1 / 60)
+    Check(Near(answer, 1 / 60), "SCENE.TIME(SCENE.TIME() + 1 / 60) answers one sixtieth after 0")
+    DIM i AS INTEGER
+    FOR i = 2 TO 60
+        answer = SCENE.TIME(SCENE.TIME() + 1 / 60)
+    NEXT i
+    Check(Near(answer, 1) ANDALSO Near(SCENE.TIME(), 1), "sixty steps of 1 / 60 from 0 make 1 second")
+    SLEEP 30
+    Check(Near(SCENE.TIME(), 1), "a clock the program steps itself does not move with the real clock")
+
+    ' not a finite number
+    DIM huge AS DOUBLE = 1e308
+    DIM endless AS DOUBLE = huge * 10
+    DIM lessThanAll AS DOUBLE = 0 - endless
+    DIM notNumber AS DOUBLE = endless - endless
+    SCENE.TIME(4)
+    Raises(TimeError$(endless), "SCENE.TIME", "SCENE.TIME with infinity is an error")
+    Raises(TimeError$(lessThanAll), "SCENE.TIME", "SCENE.TIME with negative infinity is an error")
+    Raises(TimeError$(notNumber), "SCENE.TIME", "SCENE.TIME with NaN is an error")
+    Raises(TimeError$("soon"), "SCENE.TIME", "SCENE.TIME with a string is an error")
+    Raises(TimeError$([1, 2]), "SCENE.TIME", "SCENE.TIME with an array is an error")
+    Check(SCENE.TIME() = 4, "a SCENE.TIME call that raises changes nothing: the clock still reads 4")
+    NoError(TimeError$(4.5), "SCENE.TIME with a finite number raises nothing")
+ENDSUB
+
+' ---- the first picture ----
+
+' TRUE when the machine can draw; FALSE when the first snapshot says "no GL context".
+FUNC CanDraw() AS BOOLEAN
+    DIM world AS INTEGER = NewWorld()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM body AS INTEGER = ColourBox(world, 1, 1, 1, [0, 0, 0], boxTint)
+    DIM msg$ AS STRING = SnapError$(world, viewer, NewPath$("probe.png"), 64, 64)
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "SCENE.SNAPSHOT needs no window: the first snapshot raises nothing")
+    RETURN TRUE
+ENDFUNC
+
+' ---- SCENE.SNAPSHOT, the materials ----
+
+SUB SnapshotPlain()
+    DIM world AS INTEGER = NewWorld()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM body AS INTEGER = ColourBox(world, 1, 1, 1, [0, 0, 0], boxTint)
+    DIM pathA$ AS STRING = NewPath$("plain_a.png")
+    DIM pathB$ AS STRING = NewPath$("plain_b.png")
+
+    SCENE.SNAPSHOT(world, viewer, pathA$, 64, 64)
+    Check(FILE.EXISTS(pathA$), "SCENE.SNAPSHOT writes the file path$ without a GL.WINDOW")
+    Check(IsPngFile(pathA$), "SCENE.SNAPSHOT writes a PNG")
+    Check(SizeIs(pathA$, 64, 64), "SCENE.SNAPSHOT draws into an image of width x height pixels: 64 x 64")
+    SCENE.SNAPSHOT(world, viewer, pathB$, 64, 64)
+    Check(SameBytes(pathA$, pathB$), "the same objects drawn twice give the same file, byte for byte")
+
+    IF LoadPicture(pathA$) THEN
+        Check(picW = 64 ANDALSO picH = 64, "the pixel data of the PNG is 64 x 64")
+        Check(AllOpaque(), "SCENE.SNAPSHOT writes a PNG with every pixel opaque")
+        RgbCheck(32, 32, boxTint, "a mesh with a basic material shows its colour at the picture centre")
+        RgbCheck(18, 18, boxTint, "a unit box in front of the default orthographic camera reaches the upper left quarter point")
+        RgbCheck(45, 45, boxTint, "a unit box in front of the default orthographic camera reaches the lower right quarter point")
+        RgbCheck(0, 0, bgTint, "the scene's background shows where nothing is: top left corner")
+        RgbCheck(63, 63, bgTint, "the scene's background shows where nothing is: bottom right corner")
+        RgbCheck(13, 32, bgTint, "the scene's background shows left of the box")
+        RgbCheck(50, 32, bgTint, "the scene's background shows right of the box")
+        RgbCheck(32, 13, bgTint, "the scene's background shows above the box")
+        RgbCheck(32, 50, bgTint, "the scene's background shows below the box")
+        Check(CountRgb(boxTint) + CountRgb(bgTint) = 64 * 64, "a basic material is one colour: every pixel is the box colour or the background")
+    ELSE
+        Check(FALSE, "the snapshot is a PNG the test can read")
+    ENDIF
+
+    ' width, height and path in several forms
+    DIM wide AS INTEGER = 96
+    DIM tall AS INTEGER = 48
+    DIM pathC$ AS STRING = NewPath$("forms_c.png")
+    SCENE.SNAPSHOT(world, viewer, pathC$, wide, tall)
+    Check(SizeIs(pathC$, 96, 48), "width and height from variables: 96 x 48")
+    IF LoadPicture(pathC$) THEN
+        RgbCheck(48, 24, boxTint, "a 96 x 48 picture shows the box at its centre")
+        RgbCheck(2, 2, bgTint, "a 96 x 48 picture shows the background in its corner")
+        Check(AllOpaque(), "every pixel of a 96 x 48 picture is opaque")
+    ELSE
+        Check(FALSE, "the 96 x 48 snapshot is a PNG the test can read")
+    ENDIF
+    DIM pathD$ AS STRING = NewPath$("forms_d.png")
+    SCENE.SNAPSHOT(world, viewer, pathD$, wide / 2 + 16, tall * 2 - 32)
+    Check(SizeIs(pathD$, 64, 64), "width and height from expressions: 64 x 64")
+    Check(SameBytes(pathA$, pathD$), "the same size from expressions gives the same file as from literals")
+    DIM pathE$ AS STRING = NewPath$("forms_e.png")
+    SCENE.SNAPSHOT(world, viewer, pathE$, SixtyFour(), SixtyFour())
+    Check(SameBytes(pathA$, pathE$), "width and height from the answer of a function give the same file")
+    DIM sizes AS ARRAY = [64, 32, 16]
+    DIM pathF$ AS STRING = NewPath$("forms_f.png")
+    SCENE.SNAPSHOT(world, viewer, pathF$, sizes[0], sizes[2])
+    Check(SizeIs(pathF$, 64, 16), "width from the first and height from the last cell of an array: 64 x 16")
+    DIM opts AS MAP = {"w": 64, "h": 64, "to": NewPath$("forms_g.png")}
+    SCENE.SNAPSHOT(world, viewer, opts{"to"}, opts{"w"}, opts{"h"})
+    DIM pathG$ AS STRING = opts{"to"}
+    Check(SameBytes(pathA$, pathG$), "path, width and height from the fields of a map give the same file")
+    DIM pathH$ AS STRING = NewPath$("forms_h.png")
+    SnapInside(world, viewer, pathH$, 64, 64)
+    Check(SameBytes(pathA$, pathH$), "SCENE.SNAPSHOT from inside a SUB gives the same file")
+    DIM asDouble AS DOUBLE = 64
+    DIM pathI$ AS STRING = NewPath$("forms_i.png")
+    NoError(SnapError$(world, viewer, pathI$, asDouble, asDouble), "a DOUBLE that holds a whole number is a whole number for width and height")
+    Check(SameBytes(pathA$, pathI$), "width and height given as DOUBLE 64 give the same file")
+
+    ' the limits
+    DIM pathJ$ AS STRING = NewPath$("one.png")
+    SCENE.SNAPSHOT(world, viewer, pathJ$, 1, 1)
+    Check(SizeIs(pathJ$, 1, 1), "width and height 1 are allowed: a 1 x 1 picture")
+    IF LoadPicture(pathJ$) THEN
+        RgbCheck(0, 0, boxTint, "the one pixel of a 1 x 1 picture is the picture centre and shows the box")
+    ELSE
+        Check(FALSE, "the 1 x 1 snapshot is a PNG the test can read")
+    ENDIF
+    DIM pathK$ AS STRING = NewPath$("widest.png")
+    SCENE.SNAPSHOT(world, viewer, pathK$, 8192, 1)
+    Check(SizeIs(pathK$, 8192, 1), "width 8192 is allowed: an 8192 x 1 picture")
+    DIM pathL$ AS STRING = NewPath$("tallest.png")
+    SCENE.SNAPSHOT(world, viewer, pathL$, 1, 8192)
+    Check(SizeIs(pathL$, 1, 8192), "height 8192 is allowed: a 1 x 8192 picture")
+ENDSUB
+
+' ---- SCENE.SNAPSHOT draws as SCENE.RENDER does ----
+
+SUB SnapshotDrawing()
+    DIM viewer AS INTEGER = FlatEye()
+
+    ' an empty scene
+    DIM bare AS INTEGER = NewWorld()
+    DIM pathA$ AS STRING = NewPath$("bare.png")
+    SCENE.SNAPSHOT(bare, viewer, pathA$, 32, 32)
+    IF LoadPicture(pathA$) THEN
+        Check(CountRgb(bgTint) = 32 * 32, "a scene without a mesh is the background in every pixel")
+        Check(AllOpaque(), "the picture of an empty scene is opaque in every pixel")
+    ELSE
+        Check(FALSE, "the snapshot of an empty scene is a PNG the test can read")
+    ENDIF
+    DIM dark AS INTEGER = SCENE.CREATE("scene")
+    DIM pathB$ AS STRING = NewPath$("dark.png")
+    SCENE.SNAPSHOT(dark, viewer, pathB$, 32, 32)
+    IF LoadPicture(pathB$) THEN
+        Check(CountRgb(pureBlack) = 32 * 32, "the default background [0, 0, 0] fills an empty scene")
+        Check(AllOpaque(), "a black picture is opaque in every pixel")
+    ELSE
+        Check(FALSE, "the snapshot of a scene with the default background is a PNG the test can read")
+    ENDIF
+
+    ' a box in the upper right: x 0.25 to 0.75, y 0.25 to 0.75
+    DIM world AS INTEGER = NewWorld()
+    DIM corner AS INTEGER = ColourBox(world, 0.5, 0.5, 0.5, [0.5, 0.5, 0], redTint)
+    DIM pathC$ AS STRING = NewPath$("corner.png")
+    SCENE.SNAPSHOT(world, viewer, pathC$, 64, 64)
+    IF LoadPicture(pathC$) THEN
+        RgbCheck(48, 16, redTint, "a box at +x and +y shows in the upper right of the picture")
+        RgbCheck(16, 16, bgTint, "a box at +x and +y leaves the upper left to the background")
+        RgbCheck(48, 48, bgTint, "a box at +x and +y leaves the lower right to the background")
+        RgbCheck(16, 48, bgTint, "a box at +x and +y leaves the lower left to the background")
+        RgbCheck(42, 22, redTint, "the box from 0.25 to 0.75 covers the pixel just inside its lower left corner")
+        RgbCheck(54, 10, redTint, "the box from 0.25 to 0.75 covers the pixel just inside its upper right corner")
+        RgbCheck(37, 16, bgTint, "the box from 0.25 to 0.75 does not reach column 37")
+        RgbCheck(48, 27, bgTint, "the box from 0.25 to 0.75 does not reach row 27")
+    ELSE
+        Check(FALSE, "the snapshot of a box in the upper right is a PNG the test can read")
+    ENDIF
+
+    ' hidden nodes
+    SCENE.SET(corner, "visible", FALSE)
+    DIM pathD$ AS STRING = NewPath$("hidden.png")
+    SCENE.SNAPSHOT(world, viewer, pathD$, 64, 64)
+    IF LoadPicture(pathD$) THEN
+        Check(CountRgb(bgTint) = 64 * 64, "SCENE.SNAPSHOT draws every visible mesh: a mesh with visible FALSE is not drawn")
+    ELSE
+        Check(FALSE, "the snapshot of a hidden mesh is a PNG the test can read")
+    ENDIF
+    SCENE.SET(corner, "visible", TRUE)
+    DIM noShape AS INTEGER = SCENE.CREATE("mesh")
+    SCENE.SET(noShape, "material", SCENE.CREATE("basic"))
+    SCENE.ADD(world, noShape)
+    DIM pathE$ AS STRING = NewPath$("noshape.png")
+    SCENE.SNAPSHOT(world, viewer, pathE$, 64, 64)
+    Check(SameBytes(pathC$, pathE$), "a mesh with its geometry at 0 draws nothing: the picture is the one without it")
+
+    ' the depth test
+    DIM pile AS INTEGER = NewWorld()
+    DIM nearBox AS INTEGER = ColourBox(pile, 0.5, 0.5, 0.5, [0, 0, 1], greenTint)
+    DIM farBox AS INTEGER = ColourBox(pile, 1, 1, 1, [0, 0, -1], blueTint)
+    DIM pathF$ AS STRING = NewPath$("depth.png")
+    SCENE.SNAPSHOT(pile, viewer, pathF$, 64, 64)
+    IF LoadPicture(pathF$) THEN
+        RgbCheck(32, 32, greenTint, "the depth test is on: the nearer box shows although the farther one was added later")
+        RgbCheck(19, 32, blueTint, "the farther, larger box shows around the nearer one")
+        RgbCheck(5, 5, bgTint, "the background shows around both boxes")
+    ELSE
+        Check(FALSE, "the snapshot of two boxes behind each other is a PNG the test can read")
+    ENDIF
+
+    ' back faces
+    DIM hall AS INTEGER = NewWorld()
+    DIM walls AS INTEGER = ColourBox(hall, 4, 4, 4, [0, 0, 0], yellowTint)
+    DIM inside AS INTEGER = SCENE.CREATE("orthographic")
+    DIM pathG$ AS STRING = NewPath$("inside.png")
+    SCENE.SNAPSHOT(hall, inside, pathG$, 32, 32)
+    IF LoadPicture(pathG$) THEN
+        Check(CountRgb(bgTint) = 32 * 32, "back faces are culled: a camera inside a box sees the background")
+    ELSE
+        Check(FALSE, "the snapshot from inside a box is a PNG the test can read")
+    ENDIF
+
+    ' a camera that is a child of the scene, and one that is not
+    DIM both AS INTEGER = NewWorld()
+    DIM body AS INTEGER = ColourBox(both, 1, 1, 1, [0, 0, 0], boxTint)
+    DIM pathH$ AS STRING = NewPath$("cam_out.png")
+    SCENE.SNAPSHOT(both, viewer, pathH$, 64, 64)
+    DIM member AS INTEGER = FlatEye()
+    SCENE.ADD(both, member)
+    DIM pathI$ AS STRING = NewPath$("cam_in.png")
+    SCENE.SNAPSHOT(both, member, pathI$, 64, 64)
+    Check(SameBytes(pathH$, pathI$), "the camera does not have to be part of the scene: the picture is the same either way")
+ENDSUB
+
+' ---- "aspect" 0 in SCENE.SNAPSHOT ----
+
+SUB SnapshotAspect()
+    DIM world AS INTEGER = NewWorld()
+    DIM body AS INTEGER = ColourBox(world, 1, 1, 1, [0, 0, 0], boxTint)
+    ' fov 90 from one unit in front of the face: the face fills half the height
+    DIM viewer AS INTEGER = SCENE.CREATE("perspective")
+    SCENE.SET(viewer, "fov", 90)
+    SCENE.SET(viewer, "position", [0, 0, 1.5])
+    Check(Near(CDBL(SCENE.GET(viewer, "aspect")), 0), "the camera of this part has the default aspect 0")
+
+    DIM pathA$ AS STRING = NewPath$("aspect_wide.png")
+    SCENE.SNAPSHOT(world, viewer, pathA$, 128, 64)
+    Check(SizeIs(pathA$, 128, 64), "a snapshot of 128 x 64 is 128 wide and 64 high")
+    IF LoadPicture(pathA$) THEN
+        RgbCheck(64, 32, boxTint, "aspect 0 in a 128 x 64 picture: the face shows at the centre")
+        RgbCheck(52, 32, boxTint, "aspect 0 means width / height = 2: the face reaches column 52")
+        RgbCheck(75, 32, boxTint, "aspect 0 means width / height = 2: the face reaches column 75")
+        RgbCheck(44, 32, bgTint, "aspect 0 means width / height = 2: the face ends before column 44")
+        RgbCheck(84, 32, bgTint, "aspect 0 means width / height = 2: the face ends before column 84")
+        RgbCheck(64, 20, boxTint, "fov 90 one unit away: the face reaches row 20")
+        RgbCheck(64, 44, boxTint, "fov 90 one unit away: the face reaches row 44")
+        RgbCheck(64, 11, bgTint, "fov 90 one unit away: the face ends below row 11")
+        RgbCheck(64, 52, bgTint, "fov 90 one unit away: the face ends above row 52")
+        Check(AllOpaque(), "a perspective picture is opaque in every pixel")
+    ELSE
+        Check(FALSE, "the 128 x 64 snapshot is a PNG the test can read")
+    ENDIF
+
+    DIM twoToOne AS INTEGER = SCENE.CREATE("perspective")
+    SCENE.SET(twoToOne, "fov", 90)
+    SCENE.SET(twoToOne, "aspect", 2)
+    SCENE.SET(twoToOne, "position", [0, 0, 1.5])
+    DIM pathB$ AS STRING = NewPath$("aspect_two.png")
+    SCENE.SNAPSHOT(world, twoToOne, pathB$, 128, 64)
+    Check(SameBytes(pathA$, pathB$), "aspect 0 in a 128 x 64 picture gives the same file as aspect 2")
+
+    DIM pathC$ AS STRING = NewPath$("aspect_tall.png")
+    SCENE.SNAPSHOT(world, viewer, pathC$, 64, 128)
+    IF LoadPicture(pathC$) THEN
+        RgbCheck(32, 64, boxTint, "aspect 0 in a 64 x 128 picture: the face shows at the centre")
+        RgbCheck(4, 64, boxTint, "aspect 0 means width / height = 0.5: the face fills the width at column 4")
+        RgbCheck(59, 64, boxTint, "aspect 0 means width / height = 0.5: the face fills the width at column 59")
+        RgbCheck(32, 36, boxTint, "a 64 x 128 picture: the face reaches row 36")
+        RgbCheck(32, 28, bgTint, "a 64 x 128 picture: the face ends below row 28")
+        RgbCheck(32, 100, bgTint, "a 64 x 128 picture: the face ends above row 100")
+    ELSE
+        Check(FALSE, "the 64 x 128 snapshot is a PNG the test can read")
+    ENDIF
+
+    DIM pathD$ AS STRING = NewPath$("aspect_square.png")
+    SCENE.SNAPSHOT(world, viewer, pathD$, 64, 64)
+    IF LoadPicture(pathD$) THEN
+        RgbCheck(20, 32, boxTint, "aspect 0 in a square picture: the face reaches column 20")
+        RgbCheck(11, 32, bgTint, "aspect 0 in a square picture: the face ends before column 11")
+        RgbCheck(32, 20, boxTint, "aspect 0 in a square picture: the face reaches row 20")
+        RgbCheck(32, 11, bgTint, "aspect 0 in a square picture: the face ends below row 11")
+    ELSE
+        Check(FALSE, "the square perspective snapshot is a PNG the test can read")
+    ENDIF
+
+    ' an aspect that is written is kept
+    DIM square AS INTEGER = SCENE.CREATE("perspective")
+    SCENE.SET(square, "fov", 90)
+    SCENE.SET(square, "aspect", 1)
+    SCENE.SET(square, "position", [0, 0, 1.5])
+    DIM pathE$ AS STRING = NewPath$("aspect_one.png")
+    SCENE.SNAPSHOT(world, square, pathE$, 128, 64)
+    IF LoadPicture(pathE$) THEN
+        RgbCheck(40, 32, boxTint, "an aspect of 1 is used as written in a 128 x 64 picture: the face reaches column 40")
+        RgbCheck(88, 32, boxTint, "an aspect of 1 is used as written in a 128 x 64 picture: the face reaches column 88")
+        RgbCheck(24, 32, bgTint, "an aspect of 1 in a 128 x 64 picture: the face ends before column 24")
+    ELSE
+        Check(FALSE, "the snapshot with aspect 1 is a PNG the test can read")
+    ENDIF
+    Check(Near(CDBL(SCENE.GET(viewer, "aspect")), 0), "a snapshot leaves the camera's aspect at 0")
+
+    ' no GL window was opened by the snapshots
+    Raises(GetError$(viewer, "projection"), "SCENE.GET", "after a snapshot, reading projection of a camera with aspect 0 is still an error without a GL window")
+    DIM msg$ AS STRING = RenderError$(world, viewer)
+    Raises(msg$, "SCENE.RENDER", "after a snapshot SCENE.RENDER still raises without GL.WINDOW")
+    Check(INSTR(msg$, "no GL window") >= 0, "the error of SCENE.RENDER after a snapshot says no GL window")
+    msg$ = RenderError$(world, twoToOne)
+    Raises(msg$, "SCENE.RENDER", "after a snapshot SCENE.RENDER raises without GL.WINDOW for a camera with an aspect of its own too")
+ENDSUB
+
+' ---- the "view" of a scene ----
+
+SUB ViewProperty()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    Check(GetText$(world, "view") = "", "the view of a scene is the empty string by default")
+    Check(TypeOfGet$(world, "view") = "STRING", "view reads as a STRING")
+    DIM names AS ARRAY = ["normals", "uv", "wireframe", "overdraw", ""]
+    DIM i AS INTEGER
+    DIM oneName AS STRING
+    FOR i = 0 TO LEN(names) - 1
+        oneName = names[i]
+        NoError(SetError$(world, "view", oneName), "view takes the name '" + oneName + "'")
+        Check(GetText$(world, "view") = oneName, "view reads back '" + oneName + "'")
+    NEXT i
+    SCENE.SET(world, "view", "uv")
+    Check(GetText$(world, "view") = "uv", "view written as a literal reads back uv")
+    SCENE.SET(world, "view", UvName$())
+    Check(GetText$(world, "view") = "uv", "view written from the answer of a function reads back uv")
+    SCENE.SET(world, "view", "wire" + "frame")
+    Check(GetText$(world, "view") = "wireframe", "view written from an expression reads back wireframe")
+    DIM opts AS MAP = {"v": "overdraw"}
+    SCENE.SET(world, "view", opts{"v"})
+    Check(GetText$(world, "view") = "overdraw", "view written from a field of a map reads back overdraw")
+    SCENE.SET(world, "view", names[0])
+    Check(GetText$(world, "view") = "normals", "view written from a cell of an array reads back normals")
+
+    Raises(SetError$(world, "view", "xray"), "SCENE.SET", "another view name is an error")
+    Check(GetText$(world, "view") = "normals", "a refused view changes nothing: it still reads normals")
+    Raises(SetError$(world, "view", 3), "SCENE.SET", "a number as view is an error")
+    Check(GetText$(world, "view") = "normals", "a refused number as view changes nothing")
+
+    DIM made AS INTEGER = SCENE.CREATE("scene", {"view": "uv", "background": [1, 2, 3]})
+    Check(GetText$(made, "view") = "uv", "SCENE.CREATE applies view from its properties")
+    Raises(CreateWithError$("scene", {"view": "xray"}), "SCENE.CREATE", "an unknown view in the properties of SCENE.CREATE is refused, and the error names SCENE.CREATE")
+
+    DIM plainNode AS INTEGER = SCENE.CREATE("group")
+    Raises(GetError$(plainNode, "view"), "SCENE.GET", "view is a property of a scene: reading it from a group is an error")
+    Raises(SetError$(plainNode, "view", "uv"), "SCENE.SET", "view is a property of a scene: writing it to a group is an error")
+    DIM lens AS INTEGER = SCENE.CREATE("perspective")
+    Raises(GetError$(lens, "view"), "SCENE.GET", "view is a property of a scene: reading it from a camera is an error")
+ENDSUB
+
+' ---- the debug views in SCENE.SNAPSHOT ----
+
+SUB ViewNormals()
+    DIM world AS INTEGER = NewWorld()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM body AS INTEGER = ColourBox(world, 1, 1, 1, [0, 0, 0], boxTint)
+    SCENE.SET(body, "rotation", [25, 35, 0])
+    DIM pathPlain$ AS STRING = NewPath$("n_plain.png")
+    SCENE.SNAPSHOT(world, viewer, pathPlain$, 64, 64)
+    DIM pathArg$ AS STRING = NewPath$("n_arg.png")
+    SCENE.SNAPSHOT(world, viewer, pathArg$, 64, 64, "normals")
+
+    ' the same box with the material "normal" and no debug view
+    DIM twin AS INTEGER = NewWorld()
+    DIM other AS INTEGER = SCENE.CREATE("mesh")
+    SCENE.SET(other, "geometry", SCENE.CREATE("box"))
+    SCENE.SET(other, "material", SCENE.CREATE("normal"))
+    SCENE.SET(other, "rotation", [25, 35, 0])
+    SCENE.ADD(twin, other)
+    DIM pathTwin$ AS STRING = NewPath$("n_twin.png")
+    SCENE.SNAPSHOT(twin, viewer, pathTwin$, 64, 64)
+
+    Check(NOT SameBytes(pathArg$, pathPlain$), "view normals draws something else than the basic material")
+    IF LoadPicture(pathTwin$) THEN
+        Check(NOT NearRgb(PixAt(32, 32), [127, 127, 255], 2), "the normal material: a face that does not look straight at the camera is not [127, 127, 255]")
+        RgbCheck(1, 1, bgTint, "the normal material leaves the background where nothing is")
+    ELSE
+        Check(FALSE, "the snapshot of a turned box with the normal material is a PNG the test can read")
+    ENDIF
+
+    ' a box that is not turned, seen from all six sides
+    DIM flatWorld AS INTEGER = NewWorld()
+    DIM flatBox AS INTEGER = ColourBox(flatWorld, 1, 1, 1, [0, 0, 0], boxTint)
+    DIM shinyWorld AS INTEGER = NewWorld()
+    DIM shinyBox AS INTEGER = SCENE.CREATE("mesh")
+    SCENE.SET(shinyBox, "geometry", SCENE.CREATE("box"))
+    SCENE.SET(shinyBox, "material", SCENE.CREATE("normal"))
+    SCENE.ADD(shinyWorld, shinyBox)
+    DIM places AS ARRAY = [[0, 0, 5], [5, 0, 0], [0, 0, -5], [-5, 0, 0], [0, 5, 0], [0, -5, 0]]
+    DIM sideNames AS ARRAY = ["+z", "+x", "-z", "-x", "+y", "-y"]
+    DIM worldTints AS ARRAY = [[127, 127, 255], [255, 127, 127], [127, 127, 0], [0, 127, 127], [127, 255, 127], [127, 0, 127]]
+    DIM sideNo AS INTEGER
+    DIM sideName AS STRING = ""
+    DIM sideEye AS INTEGER = 0
+    DIM sidePath$ AS STRING = ""
+    DIM place AS ARRAY = []
+    DIM wantTint AS ARRAY = []
+    FOR sideNo = 0 TO 5
+        sideName = sideNames[sideNo]
+        place = places[sideNo]
+        wantTint = worldTints[sideNo]
+        sideEye = SCENE.CREATE("orthographic")
+        SCENE.SET(sideEye, "position", place)
+        SCENE.SET(sideEye, "lookat", [0, 0, 0])
+        sidePath$ = NewPath$("n_side_view" + STR$(sideNo) + ".png")
+        SCENE.SNAPSHOT(flatWorld, sideEye, sidePath$, 32, 32, "normals")
+        IF LoadPicture(sidePath$) THEN
+            NearRgbCheck(16, 16, wantTint, 2, "view normals: the side of a box that faces " + sideName + " in the world has the colour the table names")
+            NearRgbCheck(10, 21, wantTint, 2, "view normals: the whole face towards " + sideName + " has one colour")
+            RgbCheck(1, 1, bgTint, "view normals keeps the background, seen from " + sideName)
+        ELSE
+            Check(FALSE, "the normals snapshot from " + sideName + " is a PNG the test can read")
+        ENDIF
+        sidePath$ = NewPath$("n_side_mat" + STR$(sideNo) + ".png")
+        SCENE.SNAPSHOT(shinyWorld, sideEye, sidePath$, 32, 32)
+        IF LoadPicture(sidePath$) THEN
+            NearRgbCheck(16, 16, [127, 127, 255], 2, "the normal material: a face that looks straight at the camera is [127, 127, 255], seen from " + sideName)
+        ELSE
+            Check(FALSE, "the snapshot of the normal material from " + sideName + " is a PNG the test can read")
+        ENDIF
+    NEXT sideNo
+    Check(NOT SameBytes(tmpDir$ + "/n_side_view1.png", tmpDir$ + "/n_side_mat1.png"), "view normals colours by the direction in the world, not as the camera sees it: seen from +x it differs from the normal material")
+
+    ' the view does not follow the mesh's own turn: world directions
+    SCENE.SET(flatBox, "rotation", [0, 90, 0])
+    DIM pathTurned$ AS STRING = NewPath$("n_turned.png")
+    SCENE.SNAPSHOT(flatWorld, viewer, pathTurned$, 32, 32, "normals")
+    IF LoadPicture(pathTurned$) THEN
+        NearRgbCheck(16, 16, [127, 127, 255], 2, "view normals: a box turned a quarter about y still shows [127, 127, 255] towards +z in the world")
+    ELSE
+        Check(FALSE, "the normals snapshot of a box turned a quarter is a PNG the test can read")
+    ENDIF
+    IF LoadPicture(pathArg$) THEN
+        Check(AllOpaque(), "the normals view is opaque in every pixel")
+        RgbCheck(1, 1, bgTint, "the normals view keeps the scene's background where nothing is")
+        Check(NOT IsRgb(32, 32, boxTint), "the normals view does not show the basic colour at the centre")
+        Check(NOT IsRgb(32, 32, bgTint), "the normals view shows the mesh at the centre")
+    ELSE
+        Check(FALSE, "the normals snapshot is a PNG the test can read")
+    ENDIF
+
+    DIM pathEmpty$ AS STRING = NewPath$("n_empty.png")
+    SCENE.SNAPSHOT(world, viewer, pathEmpty$, 64, 64, "")
+    Check(SameBytes(pathEmpty$, pathPlain$), "the view '' draws the materials: the same file as without view$")
+
+    ' through the scene's "view"
+    SCENE.SET(world, "view", "normals")
+    DIM pathProp$ AS STRING = NewPath$("n_prop.png")
+    SCENE.SNAPSHOT(world, viewer, pathProp$, 64, 64)
+    Check(SameBytes(pathProp$, pathArg$), "SCENE.SNAPSHOT without view$ draws the scene's view: normals")
+    DIM pathTwice$ AS STRING = NewPath$("n_twice.png")
+    SCENE.SNAPSHOT(world, viewer, pathTwice$, 64, 64, "normals")
+    Check(SameBytes(pathTwice$, pathArg$), "view$ normals on a scene whose view is normals gives the same file")
+    Check(GetText$(world, "view") = "normals", "a snapshot leaves the scene's view as it was")
+    DIM pathForced$ AS STRING = NewPath$("n_forced.png")
+    SCENE.SNAPSHOT(world, viewer, pathForced$, 64, 64, "")
+    Check(SameBytes(pathForced$, pathPlain$), "view$ '' draws the materials whatever the scene says: a scene whose view is normals")
+    DIM noView AS STRING = ""
+    DIM pathForced2$ AS STRING = NewPath$("n_forced2.png")
+    SCENE.SNAPSHOT(world, viewer, pathForced2$, 64, 64, noView)
+    Check(SameBytes(pathForced2$, pathPlain$), "view$ '' from a variable draws the materials on a scene whose view is normals")
+    Check(NOT SameBytes(pathForced$, pathProp$), "view$ '' is not the same as no view$ on a scene whose view is normals")
+ENDSUB
+
+' The centre of the checker field i from the left and j from the bottom of a
+' face that covers columns 32 to 95 and rows 32 to 95.
+FUNC FieldCol(i AS INTEGER) AS INTEGER
+    RETURN 36 + 8 * i
+ENDFUNC
+
+FUNC FieldRow(j AS INTEGER) AS INTEGER
+    RETURN 92 - 8 * j
+ENDFUNC
+
+FUNC FieldLight(i AS INTEGER, j AS INTEGER) AS INTEGER
+    RETURN LightAt(FieldCol(i), FieldRow(j))
+ENDFUNC
+
+FUNC FieldRed(i AS INTEGER, j AS INTEGER) AS INTEGER
+    RETURN RedAt(FieldCol(i), FieldRow(j))
+ENDFUNC
+
+FUNC FieldGreen(i AS INTEGER, j AS INTEGER) AS INTEGER
+    RETURN GreenAt(FieldCol(i), FieldRow(j))
+ENDFUNC
+
+FUNC Grows(a AS INTEGER, b AS INTEGER, c AS INTEGER, d AS INTEGER) AS BOOLEAN
+    RETURN a < b ANDALSO b < c ANDALSO c < d
+ENDFUNC
+
+' How far two neighbouring pixels are apart, over the three channels.
+FUNC StepBetween(cxA AS INTEGER, ryA AS INTEGER, cxB AS INTEGER, ryB AS INTEGER) AS INTEGER
+    DIM one AS ARRAY = PixAt(cxA, ryA)
+    DIM two AS ARRAY = PixAt(cxB, ryB)
+    RETURN ABS(CINT(one[0]) - CINT(two[0])) + ABS(CINT(one[1]) - CINT(two[1])) + ABS(CINT(one[2]) - CINT(two[2]))
+ENDFUNC
+
+SUB ViewUv()
+    DIM world AS INTEGER = NewWorld()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM body AS INTEGER = ColourBox(world, 1, 1, 1, [0, 0, 0], boxTint)
+    DIM pathArg$ AS STRING = NewPath$("uv_arg.png")
+    SCENE.SNAPSHOT(world, viewer, pathArg$, 128, 128, "uv")
+    DIM pathPlain$ AS STRING = NewPath$("uv_plain.png")
+    SCENE.SNAPSHOT(world, viewer, pathPlain$, 128, 128)
+    Check(NOT SameBytes(pathArg$, pathPlain$), "view uv draws something else than the materials")
+
+    ' the front face seen from +z with +y up: u to the right, v up
+    IF LoadPicture(pathArg$) THEN
+        Check(AllOpaque(), "the uv view is opaque in every pixel")
+        RgbCheck(2, 2, bgTint, "the uv view keeps the scene's background where nothing is")
+        Check(CountRgb(boxTint) = 0, "the uv view draws the texture coordinates in place of the materials: no pixel has the basic colour")
+        DIM origin AS INTEGER = FieldLight(0, 0)
+        Check(origin < FieldLight(7, 0), "uv: the corner where u and v are 0 is darker than the corner where u is 1 and v is 0")
+        Check(origin < FieldLight(0, 7), "uv: the corner where u and v are 0 is darker than the corner where u is 0 and v is 1")
+        Check(origin < FieldLight(7, 7), "uv: the corner where u and v are 0 is darker than the corner where u and v are 1")
+        Check(LightAt(33, 94) < LightAt(94, 94) ANDALSO LightAt(33, 94) < LightAt(33, 33) ANDALSO LightAt(33, 94) < LightAt(94, 33), "uv: of the four corner pixels of the face the lower left one is the darkest")
+        Check(Grows(FieldRed(0, 0), FieldRed(2, 0), FieldRed(4, 0), FieldRed(6, 0)), "uv: red grows with u along the bottom row of fields")
+        Check(Grows(FieldRed(1, 5), FieldRed(3, 5), FieldRed(5, 5), FieldRed(7, 5)), "uv: red grows with u along the sixth row of fields")
+        Check(Grows(FieldGreen(0, 0), FieldGreen(0, 2), FieldGreen(0, 4), FieldGreen(0, 6)), "uv: green grows with v along the left column of fields")
+        Check(Grows(FieldGreen(5, 1), FieldGreen(5, 3), FieldGreen(5, 5), FieldGreen(5, 7)), "uv: green grows with v along the sixth column of fields")
+        Check(FieldRed(7, 3) > FieldRed(1, 3) ANDALSO FieldGreen(3, 7) > FieldGreen(3, 1), "uv: red is higher at the right and green higher at the top of a face seen from outside with +y up")
+
+        ' 8 fields across 64 pixels: a field edge every 8 pixels
+        DIM edges AS BOOLEAN = TRUE
+        DIM k AS INTEGER
+        FOR k = 1 TO 7
+            IF StepBetween(31 + 8 * k, 92, 32 + 8 * k, 92) <= StepBetween(27 + 8 * k, 92, 28 + 8 * k, 92) THEN edges = FALSE
+        NEXT k
+        Check(edges, "uv: a checker of 8 fields across: the colour jumps more at each eighth of the face than inside a field")
+        edges = TRUE
+        FOR k = 1 TO 7
+            IF StepBetween(36, 31 + 8 * k, 36, 32 + 8 * k) <= StepBetween(36, 27 + 8 * k, 36, 28 + 8 * k) THEN edges = FALSE
+        NEXT k
+        Check(edges, "uv: a checker of 8 fields upwards: the colour jumps more at each eighth of the face than inside a field")
+    ELSE
+        Check(FALSE, "the uv snapshot is a PNG the test can read")
+    ENDIF
+
+    ' through the scene's "view", and the argument in several forms
+    SCENE.SET(world, "view", "uv")
+    DIM pathProp$ AS STRING = NewPath$("uv_prop.png")
+    SCENE.SNAPSHOT(world, viewer, pathProp$, 128, 128)
+    Check(SameBytes(pathProp$, pathArg$), "SCENE.SNAPSHOT without view$ draws the scene's view: uv")
+    SCENE.SET(world, "view", "")
+    DIM pathBack$ AS STRING = NewPath$("uv_back.png")
+    SCENE.SNAPSHOT(world, viewer, pathBack$, 128, 128)
+    Check(SameBytes(pathBack$, pathPlain$), "with the scene's view written back to '' the materials are drawn again")
+
+    DIM viewName AS STRING = "uv"
+    DIM pathVar$ AS STRING = NewPath$("uv_var.png")
+    SCENE.SNAPSHOT(world, viewer, pathVar$, 128, 128, viewName)
+    Check(SameBytes(pathVar$, pathArg$), "view$ from a variable gives the same file")
+    DIM pathFn$ AS STRING = NewPath$("uv_fn.png")
+    SCENE.SNAPSHOT(world, viewer, pathFn$, 128, 128, UvName$())
+    Check(SameBytes(pathFn$, pathArg$), "view$ from the answer of a function gives the same file")
+    DIM pathExpr$ AS STRING = NewPath$("uv_expr.png")
+    SCENE.SNAPSHOT(world, viewer, pathExpr$, 128, 128, "u" + "v")
+    Check(SameBytes(pathExpr$, pathArg$), "view$ from an expression gives the same file")
+    DIM names AS ARRAY = ["normals", "uv"]
+    DIM pathCell$ AS STRING = NewPath$("uv_cell.png")
+    SCENE.SNAPSHOT(world, viewer, pathCell$, 128, 128, names[1])
+    Check(SameBytes(pathCell$, pathArg$), "view$ from the last cell of an array gives the same file")
+    DIM opts AS MAP = {"view": "uv"}
+    DIM pathField$ AS STRING = NewPath$("uv_field.png")
+    SCENE.SNAPSHOT(world, viewer, pathField$, 128, 128, opts{"view"})
+    Check(SameBytes(pathField$, pathArg$), "view$ from a field of a map gives the same file")
+    NoError(SnapViewError$(world, viewer, NewPath$("uv_func.png"), 128, 128, "uv"), "view$ given from inside a FUNC raises nothing")
+    Check(SameBytes(tmpDir$ + "/uv_func.png", pathArg$), "view$ given from inside a FUNC gives the same file")
+ENDSUB
+
+FUNC WhiteWithin(cxFrom AS INTEGER, cxTo AS INTEGER, ryFrom AS INTEGER, ryTo AS INTEGER) AS BOOLEAN
+    DIM found AS BOOLEAN = FALSE
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    FOR ry = ryFrom TO ryTo
+        FOR cx = cxFrom TO cxTo
+            IF IsRgb(cx, ry, pureWhite) THEN found = TRUE
+        NEXT cx
+    NEXT ry
+    RETURN found
+ENDFUNC
+
+SUB ViewWireframe()
+    DIM world AS INTEGER = NewWorld()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM body AS INTEGER = ColourBox(world, 1, 1, 1, [0, 0, 0], boxTint)
+    DIM pathArg$ AS STRING = NewPath$("wire_arg.png")
+    SCENE.SNAPSHOT(world, viewer, pathArg$, 128, 128, "wireframe")
+
+    ' the face covers columns and rows 32 to 95; its diagonals cross at 64, 64
+    IF LoadPicture(pathArg$) THEN
+        Check(AllOpaque(), "the wireframe view is opaque in every pixel")
+        Check(CountRgb(pureWhite) > 0, "wireframe draws white lines")
+        Check(CountRgb(boxTint) = 0, "wireframe draws nothing between the lines: no pixel has the basic colour")
+        RgbCheck(64, 44, bgTint, "wireframe: the background shows between the lines, above the centre of the face")
+        RgbCheck(64, 84, bgTint, "wireframe: the background shows between the lines, below the centre of the face")
+        RgbCheck(44, 64, bgTint, "wireframe: the background shows between the lines, left of the centre of the face")
+        RgbCheck(84, 64, bgTint, "wireframe: the background shows between the lines, right of the centre of the face")
+        RgbCheck(4, 4, bgTint, "wireframe: the background shows outside the box")
+        Check(WhiteWithin(29, 34, 44, 44), "wireframe: a white line runs along the left edge of the face")
+        Check(WhiteWithin(93, 98, 44, 44), "wireframe: a white line runs along the right edge of the face")
+        Check(WhiteWithin(64, 64, 29, 34), "wireframe: a white line runs along the top edge of the face")
+        Check(WhiteWithin(64, 64, 93, 98), "wireframe: a white line runs along the bottom edge of the face")
+        Check(WhiteWithin(62, 66, 62, 66), "wireframe: the edge between the two triangles of the face crosses its centre")
+        Check(CountRgb(pureWhite) + CountRgb(bgTint) = 128 * 128, "wireframe: every pixel is a white line or the background")
+    ELSE
+        Check(FALSE, "the wireframe snapshot is a PNG the test can read")
+    ENDIF
+
+    ' the argument wins over the scene's "view"
+    SCENE.SET(world, "view", "uv")
+    DIM pathWins$ AS STRING = NewPath$("wire_wins.png")
+    SCENE.SNAPSHOT(world, viewer, pathWins$, 128, 128, "wireframe")
+    Check(SameBytes(pathWins$, pathArg$), "view$ wins over the scene's view: wireframe is drawn on a scene whose view is uv")
+    Check(GetText$(world, "view") = "uv", "view$ does not change the scene's view")
+    SCENE.SET(world, "view", "wireframe")
+    DIM pathProp$ AS STRING = NewPath$("wire_prop.png")
+    SCENE.SNAPSHOT(world, viewer, pathProp$, 128, 128)
+    Check(SameBytes(pathProp$, pathArg$), "SCENE.SNAPSHOT without view$ draws the scene's view: wireframe")
+    DIM pathOther$ AS STRING = NewPath$("wire_other.png")
+    SCENE.SNAPSHOT(world, viewer, pathOther$, 128, 128, "normals")
+    Check(NOT SameBytes(pathOther$, pathArg$), "view$ normals on a scene whose view is wireframe does not draw the wireframe")
+    DIM pathForced$ AS STRING = NewPath$("wire_forced.png")
+    SCENE.SNAPSHOT(world, viewer, pathForced$, 128, 128, "")
+    IF LoadPicture(pathForced$) THEN
+        RgbCheck(64, 44, boxTint, "view$ '' draws the materials whatever the scene says: the basic colour shows on a scene whose view is wireframe")
+        Check(CountRgb(boxTint) = 64 * 64, "view$ '' on a scene whose view is wireframe fills the whole face with the basic colour")
+    ELSE
+        Check(FALSE, "the snapshot with view$ '' is a PNG the test can read")
+    ENDIF
+ENDSUB
+
+SUB ViewOverdraw()
+    DIM viewer AS INTEGER = FlatEye()
+
+    ' one box: columns and rows 24 to 39
+    DIM lone AS INTEGER = NewWorld()
+    DIM small AS INTEGER = ColourBox(lone, 0.5, 0.5, 0.5, [0, 0, 0], boxTint)
+    DIM pathOne$ AS STRING = NewPath$("over_one.png")
+    SCENE.SNAPSHOT(lone, viewer, pathOne$, 64, 64, "overdraw")
+    DIM oneBox AS INTEGER = -1
+    IF LoadPicture(pathOne$) THEN
+        oneBox = LightAt(32, 32)
+        Check(AllOpaque(), "the overdraw view is opaque in every pixel")
+        RgbCheck(2, 2, pureBlack, "overdraw: the background is black, not the scene's background")
+        RgbCheck(60, 32, pureBlack, "overdraw: the background is black beside the box")
+        Check(oneBox > 0, "overdraw: a pixel with a surface behind it is brighter than the background")
+        Check(RedAt(32, 32) = GreenAt(32, 32) ANDALSO oneBox = 3 * RedAt(32, 32), "overdraw adds white: red, green and blue are equal")
+        Check(oneBox < 3 * 255, "overdraw adds a faint white: one box does not reach full white")
+        Check(LightAt(27, 27) = oneBox ANDALSO LightAt(37, 36) = oneBox, "overdraw: every pixel of the box has the same surfaces behind it and the same brightness")
+    ELSE
+        Check(FALSE, "the overdraw snapshot of one box is a PNG the test can read")
+    ENDIF
+
+    ' a larger box behind it: columns and rows 16 to 47
+    DIM world AS INTEGER = NewWorld()
+    DIM front AS INTEGER = ColourBox(world, 0.5, 0.5, 0.5, [0, 0, 0], boxTint)
+    DIM behind AS INTEGER = ColourBox(world, 1, 1, 1, [0, 0, -2], blueTint)
+    DIM pathTwo$ AS STRING = NewPath$("over_two.png")
+    SCENE.SNAPSHOT(world, viewer, pathTwo$, 64, 64, "overdraw")
+    IF LoadPicture(pathTwo$) THEN
+        DIM centre AS INTEGER = LightAt(32, 32)
+        DIM ring AS INTEGER = LightAt(19, 32)
+        RgbCheck(2, 2, pureBlack, "overdraw with two boxes: the background is black")
+        Check(ring > 0, "overdraw: the box behind is brighter than the background where it stands alone")
+        Check(centre > ring, "overdraw: a pixel with two boxes behind it is brighter than a pixel with one")
+        Check(centre > oneBox ANDALSO oneBox >= 0, "overdraw counts hidden surfaces too: the box behind makes the centre brighter than the front box alone")
+        Check(ring = oneBox, "overdraw: every surface adds the same, one box alone is as bright here as there")
+        Check(ABS(centre - 2 * ring) <= 6, "overdraw: every surface adds the same, two boxes are twice as bright as one")
+        Check(LightAt(19, 19) = ring ANDALSO LightAt(44, 45) = ring, "overdraw: the ring around the front box is evenly bright")
+    ELSE
+        Check(FALSE, "the overdraw snapshot of two boxes is a PNG the test can read")
+    ENDIF
+
+    SCENE.SET(world, "view", "overdraw")
+    DIM pathProp$ AS STRING = NewPath$("over_prop.png")
+    SCENE.SNAPSHOT(world, viewer, pathProp$, 64, 64)
+    Check(SameBytes(pathProp$, pathTwo$), "SCENE.SNAPSHOT without view$ draws the scene's view: overdraw")
+    DIM pathPlain$ AS STRING = NewPath$("over_plain.png")
+    SCENE.SNAPSHOT(world, viewer, pathPlain$, 64, 64, "normals")
+    Check(NOT SameBytes(pathPlain$, pathTwo$), "view$ normals wins over a scene whose view is overdraw")
+    IF LoadPicture(pathPlain$) THEN
+        RgbCheck(2, 2, bgTint, "every view but overdraw keeps the background: view$ normals on a scene whose view is overdraw")
+    ELSE
+        Check(FALSE, "the normals snapshot of a scene whose view is overdraw is a PNG the test can read")
+    ENDIF
+    DIM pathForced$ AS STRING = NewPath$("over_forced.png")
+    SCENE.SNAPSHOT(world, viewer, pathForced$, 64, 64, "")
+    IF LoadPicture(pathForced$) THEN
+        RgbCheck(32, 32, boxTint, "view$ '' draws the materials on a scene whose view is overdraw: the front box shows its colour")
+        RgbCheck(19, 32, blueTint, "view$ '' draws the materials on a scene whose view is overdraw: the box behind shows its colour")
+        RgbCheck(2, 2, bgTint, "view$ '' on a scene whose view is overdraw keeps the scene's background")
+    ELSE
+        Check(FALSE, "the snapshot with view$ '' of a scene whose view is overdraw is a PNG the test can read")
+    ENDIF
+ENDSUB
+
+' ---- SCENE.SHEET ----
+
+' Six cubes on the axes, each with a colour of its own.
+FUNC Satellites() AS INTEGER
+    DIM hub AS INTEGER = SCENE.CREATE("group")
+    DIM made AS INTEGER
+    made = ColourBox(hub, 0.5, 0.5, 0.5, [0, 0, 1], redTint)
+    made = ColourBox(hub, 0.5, 0.5, 0.5, [1, 0, 0], greenTint)
+    made = ColourBox(hub, 0.5, 0.5, 0.5, [0, 0, -1], blueTint)
+    made = ColourBox(hub, 0.5, 0.5, 0.5, [-1, 0, 0], yellowTint)
+    made = ColourBox(hub, 0.5, 0.5, 0.5, [0, 1, 0], cyanTint)
+    made = ColourBox(hub, 0.5, 0.5, 0.5, [0, -1, 0], magentaTint)
+    RETURN hub
+ENDFUNC
+
+FUNC TintName$(rgb AS ARRAY) AS STRING
+    IF SameRgb(rgb, sheetGrey) THEN RETURN "ground"
+    IF SameRgb(rgb, redTint) THEN RETURN "red"
+    IF SameRgb(rgb, greenTint) THEN RETURN "green"
+    IF SameRgb(rgb, blueTint) THEN RETURN "blue"
+    IF SameRgb(rgb, yellowTint) THEN RETURN "yellow"
+    IF SameRgb(rgb, cyanTint) THEN RETURN "cyan"
+    IF SameRgb(rgb, magentaTint) THEN RETURN "magenta"
+    RETURN "other"
+ENDFUNC
+
+' The colours met from (cx, ry) on, n pixels in steps of (dx, dy), each run once.
+FUNC TintsAlong$(cx AS INTEGER, ry AS INTEGER, dx AS INTEGER, dy AS INTEGER, n AS INTEGER) AS STRING
+    DIM out$ AS STRING = ""
+    DIM before$ AS STRING = "ground"
+    DIM here$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO n - 1
+        here$ = TintName$(PixAt(cx + i * dx, ry + i * dy))
+        IF here$ <> before$ THEN
+            IF here$ <> "ground" THEN
+                IF out$ <> "" THEN out$ = out$ + " "
+                out$ = out$ + here$
+            ENDIF
+            before$ = here$
+        ENDIF
+    NEXT i
+    RETURN out$
+ENDFUNC
+
+' Left to right through the middle of the cell, then top to bottom.
+SUB CellCheck(cellNo AS INTEGER, cellPx AS INTEGER, across$, down$, label$)
+    DIM cx0 AS INTEGER = (cellNo MOD 4) * cellPx
+    DIM ry0 AS INTEGER = INT(cellNo / 4) * cellPx
+    DIM half AS INTEGER = INT(cellPx / 2)
+    DIM gotAcross$ AS STRING = TintsAlong$(cx0, ry0 + half, 1, 0, cellPx)
+    DIM gotDown$ AS STRING = TintsAlong$(cx0 + half, ry0, 0, 1, cellPx)
+    IF gotAcross$ <> across$ THEN PRINT "  across got: "; gotAcross$; ", want: "; across$
+    IF gotDown$ <> down$ THEN PRINT "  down got: "; gotDown$; ", want: "; down$
+    Check(gotAcross$ = across$, label$ + ", from left to right " + across$)
+    Check(gotDown$ = down$, label$ + ", from top to bottom " + down$)
+ENDSUB
+
+' [mean column, mean row, pixels] of a colour inside one cell.
+FUNC TintCentre(cellNo AS INTEGER, cellPx AS INTEGER, tint AS ARRAY) AS ARRAY
+    DIM cx0 AS INTEGER = (cellNo MOD 4) * cellPx
+    DIM ry0 AS INTEGER = INT(cellNo / 4) * cellPx
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM hits AS INTEGER = 0
+    DIM sumCol AS DOUBLE = 0
+    DIM sumRow AS DOUBLE = 0
+    FOR ry = 0 TO cellPx - 1
+        FOR cx = 0 TO cellPx - 1
+            IF IsRgb(cx0 + cx, ry0 + ry, tint) THEN
+                hits = hits + 1
+                sumCol = sumCol + cx
+                sumRow = sumRow + ry
+            ENDIF
+        NEXT cx
+    NEXT ry
+    IF hits = 0 THEN RETURN [-1, -1, 0]
+    RETURN [sumCol / hits, sumRow / hits, hits]
+ENDFUNC
+
+FUNC LeftOf(one AS ARRAY, two AS ARRAY) AS BOOLEAN
+    RETURN CDBL(one[2]) > 0 ANDALSO CDBL(two[2]) > 0 ANDALSO CDBL(one[0]) < CDBL(two[0])
+ENDFUNC
+
+FUNC Above(one AS ARRAY, two AS ARRAY) AS BOOLEAN
+    RETURN CDBL(one[2]) > 0 ANDALSO CDBL(two[2]) > 0 ANDALSO CDBL(one[1]) < CDBL(two[1])
+ENDFUNC
+
+FUNC CellCornersGrey(cellPx AS INTEGER) AS BOOLEAN
+    DIM ok AS BOOLEAN = TRUE
+    DIM cellNo AS INTEGER
+    DIM cx0 AS INTEGER
+    DIM ry0 AS INTEGER
+    FOR cellNo = 0 TO 7
+        cx0 = (cellNo MOD 4) * cellPx
+        ry0 = INT(cellNo / 4) * cellPx
+        IF NOT IsRgb(cx0, ry0, sheetGrey) THEN ok = FALSE
+        IF NOT IsRgb(cx0 + cellPx - 1, ry0, sheetGrey) THEN ok = FALSE
+        IF NOT IsRgb(cx0, ry0 + cellPx - 1, sheetGrey) THEN ok = FALSE
+        IF NOT IsRgb(cx0 + cellPx - 1, ry0 + cellPx - 1, sheetGrey) THEN ok = FALSE
+    NEXT cellNo
+    RETURN ok
+ENDFUNC
+
+SUB SheetLayout()
+    DIM hub AS INTEGER = Satellites()
+    DIM pathA$ AS STRING = NewPath$("sheet_a.png")
+    NoError(SheetCellError$(hub, pathA$, 64), "SCENE.SHEET needs no scene and no camera: a group that is in no scene is drawn")
+    Check(IsPngFile(pathA$), "SCENE.SHEET writes a PNG")
+    Check(SizeIs(pathA$, 256, 128), "the sheet is 4 cells wide and 2 high: 256 x 128 for a cell of 64")
+    DIM pathB$ AS STRING = NewPath$("sheet_b.png")
+    SCENE.SHEET(hub, pathB$, 64)
+    Check(SameBytes(pathA$, pathB$), "the same objects drawn twice give the same sheet, byte for byte")
+
+    DIM known AS INTEGER = 0
+    DIM spotRed AS ARRAY = []
+    DIM spotGreen AS ARRAY = []
+    DIM spotBlue AS ARRAY = []
+    DIM spotYellow AS ARRAY = []
+    DIM spotCyan AS ARRAY = []
+    DIM spotMagenta AS ARRAY = []
+    IF LoadPicture(pathA$) THEN
+        Check(picW = 256 ANDALSO picH = 128, "the pixel data of the sheet is 256 x 128")
+        Check(AllOpaque(), "SCENE.SHEET writes a PNG with every pixel opaque")
+        Check(CellCornersGrey(64), "the sheet's background is [32, 32, 32]: the four corners of all eight cells")
+        Check(CountRgb(sheetGrey) > 0 ANDALSO CountRgb(pureBlack) = 0, "the sheet's background is [32, 32, 32], not black")
+        known = CountRgb(sheetGrey) + CountRgb(redTint) + CountRgb(greenTint) + CountRgb(blueTint)
+        known = known + CountRgb(yellowTint) + CountRgb(cyanTint) + CountRgb(magentaTint)
+        Check(known = 256 * 128, "the sheet draws the materials on its background: every pixel is one of the six colours or [32, 32, 32]")
+
+        CellCheck(0, 64, "yellow red green", "cyan red magenta", "top row, first cell: front, seen from +z")
+        CellCheck(1, 64, "red green blue", "cyan green magenta", "top row, second cell: right, seen from +x")
+        CellCheck(2, 64, "green blue yellow", "cyan blue magenta", "top row, third cell: back, seen from -z")
+        CellCheck(3, 64, "blue yellow red", "cyan yellow magenta", "top row, fourth cell: left, seen from -x")
+        CellCheck(4, 64, "yellow cyan green", "blue cyan red", "bottom row, first cell: top, seen from +y with -z up")
+        CellCheck(5, 64, "yellow magenta green", "red magenta blue", "bottom row, second cell: bottom, seen from -y with +z up")
+
+        ' three-quarter from the front right above
+        spotRed = TintCentre(6, 64, redTint)
+        spotGreen = TintCentre(6, 64, greenTint)
+        spotBlue = TintCentre(6, 64, blueTint)
+        spotYellow = TintCentre(6, 64, yellowTint)
+        spotCyan = TintCentre(6, 64, cyanTint)
+        spotMagenta = TintCentre(6, 64, magentaTint)
+        Check(LeftOf(spotRed, spotGreen), "bottom row, third cell: from the front right, the cube at +z stands left of the cube at +x")
+        Check(LeftOf(spotYellow, spotBlue), "bottom row, third cell: from the front right, the cube at -x stands left of the cube at -z")
+        Check(Above(spotBlue, spotRed), "bottom row, third cell: from above, the cube at -z stands higher in the picture than the cube at +z")
+        Check(Above(spotYellow, spotGreen), "bottom row, third cell: from above, the cube at -x stands higher in the picture than the cube at +x")
+        Check(Above(spotCyan, spotMagenta), "bottom row, third cell: the cube at +y stands above the cube at -y")
+        Check(ABS(CDBL(spotRed[0]) + CDBL(spotGreen[0]) - 63) <= 1.5, "bottom row, third cell: along the diagonal of the axes the cubes at +z and +x stand as far left as right of the middle")
+        Check(ABS(CDBL(spotRed[1]) - CDBL(spotGreen[1])) <= 1.5, "bottom row, third cell: along the diagonal of the axes with +y up the cubes at +z and +x stand at one height")
+        Check(ABS(CDBL(spotCyan[0]) - 31.5) <= 1.5 ANDALSO ABS(CDBL(spotMagenta[0]) - 31.5) <= 1.5, "bottom row, third cell: +y is up, the cubes at +y and -y stand in the middle column")
+
+        ' three-quarter from the back left below
+        spotRed = TintCentre(7, 64, redTint)
+        spotGreen = TintCentre(7, 64, greenTint)
+        spotBlue = TintCentre(7, 64, blueTint)
+        spotYellow = TintCentre(7, 64, yellowTint)
+        spotCyan = TintCentre(7, 64, cyanTint)
+        spotMagenta = TintCentre(7, 64, magentaTint)
+        Check(LeftOf(spotBlue, spotYellow), "bottom row, fourth cell: from the back left, the cube at -z stands left of the cube at -x")
+        Check(LeftOf(spotGreen, spotRed), "bottom row, fourth cell: from the back left, the cube at +x stands left of the cube at +z")
+        Check(Above(spotBlue, spotRed), "bottom row, fourth cell: from below, the cube at -z stands higher in the picture than the cube at +z")
+        Check(Above(spotYellow, spotGreen), "bottom row, fourth cell: from below, the cube at -x stands higher in the picture than the cube at +x")
+        Check(Above(spotCyan, spotMagenta), "bottom row, fourth cell: the cube at +y stands above the cube at -y")
+        Check(ABS(CDBL(spotBlue[0]) + CDBL(spotYellow[0]) - 63) <= 1.5, "bottom row, fourth cell: along the diagonal of the axes the cubes at -z and -x stand as far left as right of the middle")
+        Check(ABS(CDBL(spotBlue[1]) - CDBL(spotYellow[1])) <= 1.5, "bottom row, fourth cell: along the diagonal of the axes with +y up the cubes at -z and -x stand at one height")
+        Check(ABS(CDBL(spotCyan[0]) - 31.5) <= 1.5 ANDALSO ABS(CDBL(spotMagenta[0]) - 31.5) <= 1.5, "bottom row, fourth cell: +y is up, the cubes at +y and -y stand in the middle column")
+    ELSE
+        Check(FALSE, "the sheet is a PNG the test can read")
+    ENDIF
+
+    ' a hidden mesh is left out
+    DIM kids AS ARRAY = SCENE.GET(hub, "children")
+    DIM cyanCube AS INTEGER = CINT(kids[4])
+    SCENE.SET(cyanCube, "visible", FALSE)
+    DIM pathC$ AS STRING = NewPath$("sheet_c.png")
+    SCENE.SHEET(hub, pathC$, 64)
+    IF LoadPicture(pathC$) THEN
+        Check(CountRgb(cyanTint) = 0, "SCENE.SHEET draws the visible meshes: a mesh with visible FALSE is in no view")
+        Check(CountRgb(magentaTint) > 0 ANDALSO CountRgb(redTint) > 0, "SCENE.SHEET still draws the visible meshes beside a hidden one")
+    ELSE
+        Check(FALSE, "the sheet with a hidden mesh is a PNG the test can read")
+    ENDIF
+    SCENE.SET(cyanCube, "visible", TRUE)
+
+    ' below a scene, with a background and a view of its own
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    SCENE.SET(world, "background", [200, 0, 0])
+    SCENE.ADD(world, hub)
+    DIM pathD$ AS STRING = NewPath$("sheet_d.png")
+    SCENE.SHEET(hub, pathD$, 64)
+    Check(SameBytes(pathD$, pathA$), "SCENE.SHEET of a node gives the same sheet when the node is put below a scene")
+    DIM pathE$ AS STRING = NewPath$("sheet_e.png")
+    NoError(SheetCellError$(world, pathE$, 64), "a scene is a node: SCENE.SHEET draws it and everything below it")
+    IF LoadPicture(pathE$) THEN
+        Check(CellCornersGrey(64), "the sheet of a scene has the background [32, 32, 32], not the scene's own")
+        CellCheck(0, 64, "yellow red green", "cyan red magenta", "the sheet of a scene, first cell: front, seen from +z")
+    ELSE
+        Check(FALSE, "the sheet of a scene is a PNG the test can read")
+    ENDIF
+
+    ' a scene's "view" does not reach the sheet
+    DIM viewNames AS ARRAY = ["uv", "wireframe", "normals", "overdraw"]
+    DIM viewNo AS INTEGER
+    DIM viewName AS STRING = ""
+    DIM pathV$ AS STRING = ""
+    FOR viewNo = 0 TO 3
+        viewName = viewNames[viewNo]
+        SCENE.SET(world, "view", viewName)
+        pathV$ = NewPath$("sheet_view_scene" + STR$(viewNo) + ".png")
+        SCENE.SHEET(world, pathV$, 64)
+        Check(SameBytes(pathV$, pathE$), "SCENE.SHEET draws without a debug view unless view$ names one: the sheet of a scene whose view is " + viewName)
+        pathV$ = NewPath$("sheet_view_node" + STR$(viewNo) + ".png")
+        SCENE.SHEET(hub, pathV$, 64)
+        Check(SameBytes(pathV$, pathA$), "SCENE.SHEET draws without a debug view unless view$ names one: a node below a scene whose view is " + viewName)
+    NEXT viewNo
+    SCENE.SET(world, "view", "")
+ENDSUB
+
+SUB SheetCells()
+    DIM top AS INTEGER = ColourBox(0, 1, 1, 1, [0, 0, 0], boxTint)
+    DIM pathA$ AS STRING = NewPath$("cell_default.png")
+    SCENE.SHEET(top, pathA$)
+    Check(SizeIs(pathA$, 1024, 512), "the default cell is 256: the sheet is 1024 x 512")
+    Check(IsPngFile(pathA$), "the sheet with the default cell is a PNG")
+    DIM pathB$ AS STRING = NewPath$("cell_256.png")
+    SCENE.SHEET(top, pathB$, 256)
+    Check(SameBytes(pathA$, pathB$), "a cell of 256 gives the same sheet as no cell")
+
+    DIM pathC$ AS STRING = NewPath$("cell_16.png")
+    SCENE.SHEET(top, pathC$, 16)
+    Check(SizeIs(pathC$, 64, 32), "cell 16 is allowed: the sheet is 64 x 32")
+    DIM pathD$ AS STRING = NewPath$("cell_2048.png")
+    SCENE.SHEET(top, pathD$, 2048)
+    Check(SizeIs(pathD$, 8192, 4096), "cell 2048 is allowed: the sheet is 8192 x 4096")
+    KILL pathD$
+
+    DIM cellPx AS INTEGER = 48
+    DIM pathE$ AS STRING = NewPath$("cell_var.png")
+    SCENE.SHEET(top, pathE$, cellPx)
+    Check(SizeIs(pathE$, 192, 96), "cell from a variable: 48 gives 192 x 96")
+    DIM pathF$ AS STRING = NewPath$("cell_expr.png")
+    SCENE.SHEET(top, pathF$, cellPx * 2 - 16)
+    Check(SizeIs(pathF$, 320, 160), "cell from an expression: 80 gives 320 x 160")
+    DIM pathG$ AS STRING = NewPath$("cell_fn.png")
+    SCENE.SHEET(top, pathG$, SixtyFour())
+    Check(SizeIs(pathG$, 256, 128), "cell from the answer of a function: 64 gives 256 x 128")
+    DIM cells AS ARRAY = [32, 100, 17]
+    DIM pathH$ AS STRING = NewPath$("cell_first.png")
+    SCENE.SHEET(top, pathH$, cells[0])
+    Check(SizeIs(pathH$, 128, 64), "cell from the first cell of an array: 32 gives 128 x 64")
+    DIM pathI$ AS STRING = NewPath$("cell_last.png")
+    SCENE.SHEET(top, pathI$, cells[2])
+    Check(SizeIs(pathI$, 68, 34), "cell from the last cell of an array: 17 gives 68 x 34")
+    DIM opts AS MAP = {"cell": 20}
+    DIM pathJ$ AS STRING = NewPath$("cell_field.png")
+    SCENE.SHEET(top, pathJ$, opts{"cell"})
+    Check(SizeIs(pathJ$, 80, 40), "cell from a field of a map: 20 gives 80 x 40")
+    DIM pathK$ AS STRING = NewPath$("cell_func.png")
+    NoError(SheetCellError$(top, pathK$, 64), "SCENE.SHEET from inside a FUNC raises nothing")
+    Check(SameBytes(pathK$, pathG$), "SCENE.SHEET from inside a FUNC gives the same sheet")
+
+    ' a single mesh in a sheet
+    IF LoadPicture(pathG$) THEN
+        Check(AllOpaque(), "the sheet of one mesh is opaque in every pixel")
+        Check(CountRgb(boxTint) + CountRgb(sheetGrey) = 256 * 128, "the sheet of one basic box is its colour on [32, 32, 32]")
+        DIM cellNo AS INTEGER
+        DIM allShown AS BOOLEAN = TRUE
+        FOR cellNo = 0 TO 7
+            IF NOT IsRgb((cellNo MOD 4) * 64 + 32, INT(cellNo / 4) * 64 + 32, boxTint) THEN allShown = FALSE
+        NEXT cellNo
+        Check(allShown, "each of the eight views is fitted around the box: its colour shows at the centre of every cell")
+        DIM rimFree AS BOOLEAN = TRUE
+        DIM rimAt AS INTEGER
+        FOR cellNo = 0 TO 7
+            FOR rimAt = 0 TO 63
+                IF NOT IsRgb((cellNo MOD 4) * 64 + rimAt, INT(cellNo / 4) * 64, sheetGrey) THEN rimFree = FALSE
+                IF NOT IsRgb((cellNo MOD 4) * 64 + rimAt, INT(cellNo / 4) * 64 + 63, sheetGrey) THEN rimFree = FALSE
+                IF NOT IsRgb((cellNo MOD 4) * 64, INT(cellNo / 4) * 64 + rimAt, sheetGrey) THEN rimFree = FALSE
+                IF NOT IsRgb((cellNo MOD 4) * 64 + 63, INT(cellNo / 4) * 64 + rimAt, sheetGrey) THEN rimFree = FALSE
+            NEXT rimAt
+        NEXT cellNo
+        Check(rimFree, "each view is fitted with a margin: the outermost pixels of every cell are the background")
+    ELSE
+        Check(FALSE, "the sheet of one mesh is a PNG the test can read")
+    ENDIF
+
+    ' a box far from the origin is fitted the same
+    DIM away AS INTEGER = ColourBox(0, 1, 1, 1, [40, -30, 20], boxTint)
+    DIM pathL$ AS STRING = NewPath$("cell_away.png")
+    SCENE.SHEET(away, pathL$, 64)
+    Check(SameBytes(pathL$, pathG$), "each view is fitted around the box that encloses the meshes: the same box elsewhere gives the same sheet")
+
+    ' cell outside 16 to 2048, or not whole
+    DIM pathBad$ AS STRING = NewPath$("cell_bad.png")
+    Raises(SheetCellError$(top, pathBad$, 15), "SCENE.SHEET", "cell 15 is below 16 and an error")
+    Raises(SheetCellError$(top, pathBad$, 2049), "SCENE.SHEET", "cell 2049 is above 2048 and an error")
+    Raises(SheetCellError$(top, pathBad$, 0), "SCENE.SHEET", "cell 0 is an error")
+    Raises(SheetCellError$(top, pathBad$, -64), "SCENE.SHEET", "a negative cell is an error")
+    Raises(SheetCellError$(top, pathBad$, 64.5), "SCENE.SHEET", "cell 64.5 is not a whole number and an error")
+    DIM huge AS DOUBLE = 1e308
+    DIM endless AS DOUBLE = huge * 10
+    Raises(SheetCellError$(top, pathBad$, endless), "SCENE.SHEET", "an infinite cell is an error")
+    Raises(SheetCellError$(top, pathBad$, endless - endless), "SCENE.SHEET", "a cell of NaN is an error")
+    Raises(SheetViewError$(top, pathBad$, 64, "xray"), "SCENE.SHEET", "another view name is an error in SCENE.SHEET")
+    Raises(SheetViewError$(top, pathBad$, 64, "UV"), "SCENE.SHEET", "view names are lower case: UV is an error in SCENE.SHEET")
+    Check(NOT FILE.EXISTS(pathBad$), "a SCENE.SHEET call that raises writes no file")
+ENDSUB
+
+SUB SheetErrors()
+    DIM pathBad$ AS STRING = NewPath$("sheet_bad.png")
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    Raises(SheetError$(shape, pathBad$), "SCENE.SHEET", "a node that is not a node is an error: a geometry")
+    Raises(SheetError$(paint, pathBad$), "SCENE.SHEET", "a node that is not a node is an error: a material")
+    Raises(SheetError$(0, pathBad$), "SCENE.SHEET", "the handle 0 does not exist: SCENE.SHEET raises")
+    Raises(SheetError$(-3, pathBad$), "SCENE.SHEET", "a negative handle does not exist: SCENE.SHEET raises")
+    Raises(SheetError$(987654, pathBad$), "SCENE.SHEET", "a handle that does not exist is an error in SCENE.SHEET")
+    DIM gone AS INTEGER = ColourBox(0, 1, 1, 1, [0, 0, 0], boxTint)
+    SCENE.FREE(gone)
+    Raises(SheetError$(gone, pathBad$), "SCENE.SHEET", "a freed handle is an error in SCENE.SHEET")
+
+    DIM hollow AS INTEGER = SCENE.CREATE("group")
+    Raises(SheetError$(hollow, pathBad$), "SCENE.SHEET", "a node with no mesh below it is an error: an empty group")
+    DIM bareWorld AS INTEGER = SCENE.CREATE("scene")
+    Raises(SheetError$(bareWorld, pathBad$), "SCENE.SHEET", "a node with no mesh below it is an error: an empty scene")
+    DIM lens AS INTEGER = SCENE.CREATE("perspective")
+    Raises(SheetError$(lens, pathBad$), "SCENE.SHEET", "a node with no mesh below it is an error: a camera")
+    DIM nested AS INTEGER = SCENE.CREATE("group")
+    SCENE.ADD(hollow, nested)
+    Raises(SheetError$(hollow, pathBad$), "SCENE.SHEET", "a node with no mesh below it is an error: groups only")
+
+    DIM unseen AS INTEGER = ColourBox(nested, 1, 1, 1, [0, 0, 0], boxTint)
+    NoError(SheetCellError$(hollow, NewPath$("sheet_deep.png"), 16), "a visible mesh two levels below the node is enough for SCENE.SHEET")
+    SCENE.SET(unseen, "visible", FALSE)
+    Raises(SheetError$(hollow, pathBad$), "SCENE.SHEET", "a node with no visible mesh below it is an error: the only mesh has visible FALSE")
+    Raises(SheetError$(unseen, pathBad$), "SCENE.SHEET", "a mesh with visible FALSE as the node itself is no visible mesh: an error")
+    SCENE.SET(unseen, "visible", TRUE)
+    SCENE.SET(nested, "visible", FALSE)
+    Raises(SheetError$(hollow, pathBad$), "SCENE.SHEET", "FALSE hides the node and everything below it: a mesh below a hidden group is no visible mesh")
+    SCENE.SET(nested, "visible", TRUE)
+    NoError(SheetCellError$(hollow, NewPath$("sheet_again.png"), 16), "with visible written back to TRUE the sheet is drawn again")
+    Check(NOT FILE.EXISTS(pathBad$), "no refused SCENE.SHEET call wrote a file")
+ENDSUB
+
+' The first and last position from `from` on, n pixels in steps of (dx, dy),
+' that is not the sheet's background; [-1, -1] when all are.
+FUNC SpanAlong(cx AS INTEGER, ry AS INTEGER, dx AS INTEGER, dy AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM lowest AS INTEGER = -1
+    DIM highest AS INTEGER = -1
+    DIM i AS INTEGER
+    FOR i = 0 TO n - 1
+        IF NOT IsRgb(cx + i * dx, ry + i * dy, sheetGrey) THEN
+            IF lowest < 0 THEN lowest = i
+            highest = i
+        ENDIF
+    NEXT i
+    RETURN [lowest, highest]
+ENDFUNC
+
+' One face of a box in the uv view, in the cell cellNo of a sheet.
+SUB UvCellCheck(cellNo AS INTEGER, cellPx AS INTEGER, label$)
+    DIM cx0 AS INTEGER = (cellNo MOD 4) * cellPx
+    DIM ry0 AS INTEGER = INT(cellNo / 4) * cellPx
+    DIM half AS INTEGER = INT(cellPx / 2)
+    DIM across AS ARRAY = SpanAlong(cx0, ry0 + half, 1, 0, cellPx)
+    DIM down AS ARRAY = SpanAlong(cx0 + half, ry0, 0, 1, cellPx)
+    DIM c0 AS INTEGER = CINT(across[0])
+    DIM c1 AS INTEGER = CINT(across[1])
+    DIM r0 AS INTEGER = CINT(down[0])
+    DIM r1 AS INTEGER = CINT(down[1])
+    DIM faceW AS INTEGER = c1 - c0 + 1
+    DIM faceH AS INTEGER = r1 - r0 + 1
+    DIM fits AS BOOLEAN = c0 >= 0 ANDALSO r0 >= 0 ANDALSO faceW >= half ANDALSO faceH >= half
+    IF NOT fits THEN PRINT "  face spans columns "; c0; " to "; c1; ", rows "; r0; " to "; r1
+    Check(fits, label$ + ": the view is fitted around the box, the face takes at least half the cell")
+    Check(fits ANDALSO ABS(faceW - faceH) <= 2, label$ + ": without perspective the face of a cube is a square")
+    IF fits THEN
+        DIM fieldW AS DOUBLE = faceW / 8
+        DIM fieldH AS DOUBLE = faceH / 8
+        DIM cols AS ARRAY = []
+        DIM rows AS ARRAY = []
+        DIM i AS INTEGER
+        FOR i = 0 TO 7
+            cols = APPEND(cols, cx0 + c0 + INT((i + 0.5) * fieldW))
+            rows = APPEND(rows, ry0 + r1 - INT((i + 0.5) * fieldH))
+        NEXT i
+        DIM colA AS INTEGER = CINT(cols[0])
+        DIM colB AS INTEGER = CINT(cols[2])
+        DIM colC AS INTEGER = CINT(cols[4])
+        DIM colD AS INTEGER = CINT(cols[6])
+        DIM colZ AS INTEGER = CINT(cols[7])
+        DIM rowA AS INTEGER = CINT(rows[0])
+        DIM rowB AS INTEGER = CINT(rows[2])
+        DIM rowC AS INTEGER = CINT(rows[4])
+        DIM rowD AS INTEGER = CINT(rows[6])
+        DIM rowZ AS INTEGER = CINT(rows[7])
+        DIM origin AS INTEGER = LightAt(colA, rowA)
+        DIM darkest AS BOOLEAN = origin < LightAt(colZ, rowA) ANDALSO origin < LightAt(colA, rowZ) ANDALSO origin < LightAt(colZ, rowZ)
+        Check(darkest, label$ + ": the corner where u and v are 0, the darkest, is the lower left one")
+        Check(Grows(RedAt(colA, rowA), RedAt(colB, rowA), RedAt(colC, rowA), RedAt(colD, rowA)), label$ + ": u runs to the right, red grows from left to right")
+        Check(Grows(GreenAt(colA, rowA), GreenAt(colA, rowB), GreenAt(colA, rowC), GreenAt(colA, rowD)), label$ + ": v runs up, green grows from bottom to top")
+    ELSE
+        Check(FALSE, label$ + ": the corner where u and v are 0, the darkest, is the lower left one")
+        Check(FALSE, label$ + ": u runs to the right, red grows from left to right")
+        Check(FALSE, label$ + ": v runs up, green grows from bottom to top")
+    ENDIF
+ENDSUB
+
+SUB SheetViews()
+    DIM top AS INTEGER = ColourBox(0, 1, 1, 1, [0, 0, 0], boxTint)
+    DIM pathPlain$ AS STRING = NewPath$("sv_plain.png")
+    SCENE.SHEET(top, pathPlain$, 128)
+    DIM pathUv$ AS STRING = NewPath$("sv_uv.png")
+    SCENE.SHEET(top, pathUv$, 128, "uv")
+    Check(SizeIs(pathUv$, 512, 256), "SCENE.SHEET with cell 128 and a view is 512 x 256")
+    Check(NOT SameBytes(pathUv$, pathPlain$), "SCENE.SHEET with view$ uv draws something else than the materials")
+    DIM pathUv2$ AS STRING = NewPath$("sv_uv2.png")
+    SCENE.SHEET(top, pathUv2$, 128, UvName$())
+    Check(SameBytes(pathUv$, pathUv2$), "the uv sheet drawn twice, view$ from the answer of a function, is the same file")
+
+    IF LoadPicture(pathUv$) THEN
+        Check(AllOpaque(), "the uv sheet is opaque in every pixel")
+        Check(IsRgb(0, 0, sheetGrey) ANDALSO IsRgb(511, 255, sheetGrey), "the uv sheet keeps the background [32, 32, 32]")
+        Check(CountRgb(boxTint) = 0, "the uv sheet shows the texture coordinates in place of the materials")
+        UvCellCheck(0, 128, "uv sheet, front face seen from +z with +y up")
+        UvCellCheck(1, 128, "uv sheet, right face seen from +x with +y up")
+        UvCellCheck(2, 128, "uv sheet, back face seen from -z with +y up")
+        UvCellCheck(3, 128, "uv sheet, left face seen from -x with +y up")
+        UvCellCheck(4, 128, "uv sheet, top face seen from +y with -z up")
+        UvCellCheck(5, 128, "uv sheet, bottom face seen from -y with +z up")
+    ELSE
+        Check(FALSE, "the uv sheet is a PNG the test can read")
+    ENDIF
+
+    ' the other views
+    DIM pathEmpty$ AS STRING = NewPath$("sv_empty.png")
+    SCENE.SHEET(top, pathEmpty$, 128, "")
+    Check(SameBytes(pathEmpty$, pathPlain$), "SCENE.SHEET with the view '' draws the materials")
+    DIM pathNormals$ AS STRING = NewPath$("sv_normals.png")
+    SCENE.SHEET(top, pathNormals$, 64, "normals")
+    DIM twin AS INTEGER = SCENE.CREATE("mesh")
+    SCENE.SET(twin, "geometry", SCENE.CREATE("box"))
+    SCENE.SET(twin, "material", SCENE.CREATE("normal"))
+    DIM pathTwin$ AS STRING = NewPath$("sv_twin.png")
+    SCENE.SHEET(twin, pathTwin$, 64)
+    Check(NOT SameBytes(pathNormals$, pathTwin$), "view$ normals colours by the direction in the world, the normal material as the camera sees it: the two sheets differ")
+    DIM straight AS BOOLEAN = TRUE
+    DIM twinCell AS INTEGER
+    IF LoadPicture(pathTwin$) THEN
+        FOR twinCell = 0 TO 5
+            IF NOT NearRgb(PixAt((twinCell MOD 4) * 64 + 32, INT(twinCell / 4) * 64 + 32), [127, 127, 255], 2) THEN straight = FALSE
+        NEXT twinCell
+        Check(straight, "the normal material in a sheet: in each of the six straight views the face looks straight at the camera and is [127, 127, 255]")
+        Check(NOT NearRgb(PixAt(2 * 64 + 32, 64 + 32 + 8), [127, 127, 255], 2), "the normal material in a sheet: a face seen at a slant in the three-quarter view is not [127, 127, 255]")
+    ELSE
+        Check(FALSE, "the sheet of a box with the normal material is a PNG the test can read")
+    ENDIF
+    DIM sideTints AS ARRAY = [[127, 127, 255], [255, 127, 127], [127, 127, 0], [0, 127, 127], [127, 255, 127], [127, 0, 127]]
+    DIM sideNames AS ARRAY = ["front shows +z", "right shows +x", "back shows -z", "left shows -x", "top shows +y", "bottom shows -y"]
+    DIM sideName AS STRING = ""
+    DIM sideTint AS ARRAY = []
+    DIM nearX AS INTEGER = 0
+    DIM nearY AS INTEGER = 0
+    DIM nearZ AS INTEGER = 0
+    DIM faceTints AS ARRAY = []
+    DIM cellNo AS INTEGER
+    DIM distinct AS BOOLEAN = TRUE
+    DIM j AS INTEGER
+    DIM here AS ARRAY = []
+    DIM key$ AS STRING = ""
+    IF LoadPicture(pathNormals$) THEN
+        FOR cellNo = 0 TO 5
+            here = PixAt((cellNo MOD 4) * 64 + 32, INT(cellNo / 4) * 64 + 32)
+            key$ = STR$(CINT(here[0])) + "," + STR$(CINT(here[1])) + "," + STR$(CINT(here[2]))
+            FOR j = 0 TO LEN(faceTints) - 1
+                IF faceTints[j] = key$ THEN distinct = FALSE
+            NEXT j
+            faceTints = APPEND(faceTints, key$)
+        NEXT cellNo
+        IF NOT distinct THEN PRINT "  got at the six cell centres: "; faceTints
+        Check(distinct, "view$ normals colours every surface by the direction it faces in the world: the six straight views show six colours")
+        FOR cellNo = 0 TO 5
+            sideName = sideNames[cellNo]
+            sideTint = sideTints[cellNo]
+            NearRgbCheck((cellNo MOD 4) * 64 + 32, INT(cellNo / 4) * 64 + 32, sideTint, 2, "normals sheet: " + sideName + " in the colour the table names")
+        NEXT cellNo
+        Check(IsRgb(0, 0, sheetGrey) ANDALSO IsRgb(255, 127, sheetGrey), "the normals sheet keeps the background [32, 32, 32]")
+
+        ' three-quarter views along the diagonal: three faces, each a third of the outline
+        nearX = CountNearInCell(6, 64, [255, 127, 127], 2)
+        nearY = CountNearInCell(6, 64, [127, 255, 127], 2)
+        nearZ = CountNearInCell(6, 64, [127, 127, 255], 2)
+        IF nearX = 0 ORELSE nearY = 0 ORELSE nearZ = 0 THEN PRINT "  pixels towards +x, +y, +z: "; nearX; " "; nearY; " "; nearZ
+        Check(nearX > 0 ANDALSO nearY > 0 ANDALSO nearZ > 0, "three-quarter from the front right above shows the sides towards +x, +y and +z")
+        Check(ABS(nearX - nearZ) * 10 <= nearX ANDALSO ABS(nearX - nearY) * 10 <= nearX, "three-quarter along the diagonal of the axes: the sides towards +x, +y and +z take the same share of the picture")
+        Check(CountNearInCell(6, 64, [0, 127, 127], 2) + CountNearInCell(6, 64, [127, 0, 127], 2) + CountNearInCell(6, 64, [127, 127, 0], 2) = 0, "three-quarter from the front right above shows none of the sides towards -x, -y and -z")
+        nearX = CountNearInCell(7, 64, [0, 127, 127], 2)
+        nearY = CountNearInCell(7, 64, [127, 0, 127], 2)
+        nearZ = CountNearInCell(7, 64, [127, 127, 0], 2)
+        IF nearX = 0 ORELSE nearY = 0 ORELSE nearZ = 0 THEN PRINT "  pixels towards -x, -y, -z: "; nearX; " "; nearY; " "; nearZ
+        Check(nearX > 0 ANDALSO nearY > 0 ANDALSO nearZ > 0, "three-quarter from the back left below shows the sides towards -x, -y and -z")
+        Check(ABS(nearX - nearZ) * 10 <= nearX ANDALSO ABS(nearX - nearY) * 10 <= nearX, "three-quarter from the back left below along the diagonal: the three sides take the same share of the picture")
+        Check(CountNearInCell(7, 64, [255, 127, 127], 2) + CountNearInCell(7, 64, [127, 255, 127], 2) + CountNearInCell(7, 64, [127, 127, 255], 2) = 0, "three-quarter from the back left below shows none of the sides towards +x, +y and +z")
+    ELSE
+        Check(FALSE, "the normals sheet is a PNG the test can read")
+    ENDIF
+
+    DIM pathWire$ AS STRING = NewPath$("sv_wire.png")
+    SCENE.SHEET(top, pathWire$, 64, "wireframe")
+    IF LoadPicture(pathWire$) THEN
+        Check(CountRgb(pureWhite) > 0, "SCENE.SHEET with view$ wireframe draws white lines")
+        Check(CountRgb(pureWhite) + CountRgb(sheetGrey) = 256 * 128, "the wireframe sheet is white lines on [32, 32, 32], nothing between them")
+    ELSE
+        Check(FALSE, "the wireframe sheet is a PNG the test can read")
+    ENDIF
+
+    DIM pathOver$ AS STRING = NewPath$("sv_over.png")
+    SCENE.SHEET(top, pathOver$, 64, "overdraw")
+    IF LoadPicture(pathOver$) THEN
+        Check(AllOpaque(), "the overdraw sheet is opaque in every pixel")
+        Check(LightAt(32, 32) > LightAt(0, 0), "the overdraw sheet: the box is brighter than what is around it")
+        Check(CountRgb(boxTint) = 0, "the overdraw sheet shows no material colour")
+    ELSE
+        Check(FALSE, "the overdraw sheet is a PNG the test can read")
+    ENDIF
+ENDSUB
+
+' ---- the errors of SCENE.SNAPSHOT ----
+
+SUB SnapshotErrors()
+    DIM world AS INTEGER = NewWorld()
+    DIM viewer AS INTEGER = FlatEye()
+    DIM body AS INTEGER = ColourBox(world, 1, 1, 1, [0, 0, 0], boxTint)
+    DIM plainNode AS INTEGER = SCENE.CREATE("group")
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM pathBad$ AS STRING = NewPath$("snap_bad.png")
+
+    Raises(SnapError$(0, viewer, pathBad$, 64, 64), "SCENE.SNAPSHOT", "the handle 0 does not exist: SCENE.SNAPSHOT raises for the scene")
+    Raises(SnapError$(-1, viewer, pathBad$, 64, 64), "SCENE.SNAPSHOT", "a negative handle does not exist: SCENE.SNAPSHOT raises for the scene")
+    Raises(SnapError$(987654, viewer, pathBad$, 64, 64), "SCENE.SNAPSHOT", "a scene handle that does not exist is an error")
+    Raises(SnapError$(world, 0, pathBad$, 64, 64), "SCENE.SNAPSHOT", "the handle 0 does not exist: SCENE.SNAPSHOT raises for the camera")
+    Raises(SnapError$(world, 987654, pathBad$, 64, 64), "SCENE.SNAPSHOT", "a camera handle that does not exist is an error")
+    Raises(SnapError$(plainNode, viewer, pathBad$, 64, 64), "SCENE.SNAPSHOT", "a first argument that is not a scene is an error: a group")
+    Raises(SnapError$(body, viewer, pathBad$, 64, 64), "SCENE.SNAPSHOT", "a first argument that is not a scene is an error: a mesh")
+    Raises(SnapError$(viewer, viewer, pathBad$, 64, 64), "SCENE.SNAPSHOT", "a first argument that is not a scene is an error: a camera")
+    Raises(SnapError$(world, plainNode, pathBad$, 64, 64), "SCENE.SNAPSHOT", "a second argument that is not a camera is an error: a group")
+    Raises(SnapError$(world, world, pathBad$, 64, 64), "SCENE.SNAPSHOT", "a second argument that is not a camera is an error: the scene")
+    Raises(SnapError$(world, shape, pathBad$, 64, 64), "SCENE.SNAPSHOT", "a second argument that is not a camera is an error: a geometry")
+    DIM goneWorld AS INTEGER = SCENE.CREATE("scene")
+    SCENE.FREE(goneWorld)
+    Raises(SnapError$(goneWorld, viewer, pathBad$, 64, 64), "SCENE.SNAPSHOT", "a freed scene is an error")
+    DIM goneEye AS INTEGER = SCENE.CREATE("perspective")
+    SCENE.FREE(goneEye)
+    Raises(SnapError$(world, goneEye, pathBad$, 64, 64), "SCENE.SNAPSHOT", "a freed camera is an error")
+
+    Raises(SnapError$(world, viewer, pathBad$, 0, 64), "SCENE.SNAPSHOT", "width 0 is below 1 and an error")
+    Raises(SnapError$(world, viewer, pathBad$, 64, 0), "SCENE.SNAPSHOT", "height 0 is below 1 and an error")
+    Raises(SnapError$(world, viewer, pathBad$, -64, 64), "SCENE.SNAPSHOT", "a negative width is an error")
+    Raises(SnapError$(world, viewer, pathBad$, 64, -64), "SCENE.SNAPSHOT", "a negative height is an error")
+    Raises(SnapError$(world, viewer, pathBad$, 8193, 64), "SCENE.SNAPSHOT", "width 8193 is above 8192 and an error")
+    Raises(SnapError$(world, viewer, pathBad$, 64, 8193), "SCENE.SNAPSHOT", "height 8193 is above 8192 and an error")
+    Raises(SnapError$(world, viewer, pathBad$, 64.5, 64), "SCENE.SNAPSHOT", "width 64.5 is not a whole number and an error")
+    Raises(SnapError$(world, viewer, pathBad$, 64, 64.5), "SCENE.SNAPSHOT", "height 64.5 is not a whole number and an error")
+    Raises(SnapError$(world, viewer, pathBad$, 0.5, 64), "SCENE.SNAPSHOT", "width 0.5 is not a whole number and an error")
+    DIM huge AS DOUBLE = 1e308
+    DIM endless AS DOUBLE = huge * 10
+    DIM notNumber AS DOUBLE = endless - endless
+    Raises(SnapError$(world, viewer, pathBad$, endless, 64), "SCENE.SNAPSHOT", "an infinite width is an error")
+    Raises(SnapError$(world, viewer, pathBad$, 64, endless), "SCENE.SNAPSHOT", "an infinite height is an error")
+    Raises(SnapError$(world, viewer, pathBad$, notNumber, 64), "SCENE.SNAPSHOT", "a width of NaN is an error")
+    Raises(SnapError$(world, viewer, pathBad$, 64, notNumber), "SCENE.SNAPSHOT", "a height of NaN is an error")
+
+    Raises(SnapViewError$(world, viewer, pathBad$, 64, 64, "xray"), "SCENE.SNAPSHOT", "another view name is an error in SCENE.SNAPSHOT")
+    Raises(SnapViewError$(world, viewer, pathBad$, 64, 64, "UV"), "SCENE.SNAPSHOT", "view names are lower case: UV is an error in SCENE.SNAPSHOT")
+    Raises(SnapViewError$(world, viewer, pathBad$, 64, 64, "normal"), "SCENE.SNAPSHOT", "the view is called normals: normal is an error in SCENE.SNAPSHOT")
+    Check(NOT FILE.EXISTS(pathBad$), "a SCENE.SNAPSHOT call that raises writes no file")
+
+    ' the scene is as it was
+    DIM pathA$ AS STRING = NewPath$("after_errors.png")
+    NoError(SnapError$(world, viewer, pathA$, 64, 64), "after the refused calls the same scene is drawn")
+    IF LoadPicture(pathA$) THEN
+        RgbCheck(32, 32, boxTint, "after the refused calls the box still shows at the centre")
+        RgbCheck(0, 0, bgTint, "after the refused calls the background is still the scene's")
+    ELSE
+        Check(FALSE, "the snapshot after the refused calls is a PNG the test can read")
+    ENDIF
+    Raises(RenderError$(world, viewer), "SCENE.RENDER", "at the end SCENE.RENDER still raises without GL.WINDOW")
+
+    ' a file that is already at path$
+    DIM pathOver$ AS STRING = NewPath$("replaced.png")
+    SCENE.SNAPSHOT(world, viewer, pathOver$, 96, 48)
+    Check(SizeIs(pathOver$, 96, 48), "the file to be replaced is a 96 x 48 picture")
+    SCENE.SNAPSHOT(world, viewer, pathOver$, 64, 64)
+    Check(SameBytes(pathOver$, pathA$), "a file that is already at path$ is replaced: the second snapshot is the whole file")
+    DIM pathFresh$ AS STRING = NewPath$("fresh_sheet.png")
+    SCENE.SHEET(body, pathFresh$, 16)
+    SCENE.SHEET(body, pathOver$, 16)
+    Check(SameBytes(pathOver$, pathFresh$), "a file that is already at path$ is replaced by SCENE.SHEET too")
+    SCENE.SNAPSHOT(world, viewer, pathOver$, 64, 64, "uv")
+    Check(SizeIs(pathOver$, 64, 64) ANDALSO NOT SameBytes(pathOver$, pathA$), "a sheet at path$ is replaced by a snapshot with another view")
+
+    ' a path that cannot be written
+    DIM lostPath$ AS STRING = tmpDir$ + "/no_such_directory/picture.png"
+    Raises(SnapError$(world, viewer, lostPath$, 64, 64), "SCENE.SNAPSHOT", "a path that cannot be written is an error: SCENE.SNAPSHOT into a directory that does not exist")
+    Raises(SheetCellError$(body, lostPath$, 16), "SCENE.SHEET", "a path that cannot be written is an error: SCENE.SHEET into a directory that does not exist")
+    Raises(SnapError$(world, viewer, tmpDir$, 64, 64), "SCENE.SNAPSHOT", "a path that cannot be written is an error: SCENE.SNAPSHOT onto a directory")
+    Raises(SheetCellError$(body, tmpDir$, 16), "SCENE.SHEET", "a path that cannot be written is an error: SCENE.SHEET onto a directory")
+    Check(NOT FILE.EXISTS(lostPath$), "a path that cannot be written leaves no file")
+    NoError(SnapError$(world, viewer, NewPath$("after_lost.png"), 64, 64), "after a path that cannot be written the next snapshot is drawn")
+    Check(SameBytes(tmpDir$ + "/after_lost.png", pathA$), "after a path that cannot be written the same scene gives the same file")
+ENDSUB
+
+SUB RunPictures()
+    TRY
+        SnapshotPlain()
+    CATCH
+        Broke("SnapshotPlain", ERRMSG$)
+    ENDTRY
+    TRY
+        SnapshotDrawing()
+    CATCH
+        Broke("SnapshotDrawing", ERRMSG$)
+    ENDTRY
+    TRY
+        SnapshotAspect()
+    CATCH
+        Broke("SnapshotAspect", ERRMSG$)
+    ENDTRY
+    TRY
+        ViewProperty()
+    CATCH
+        Broke("ViewProperty", ERRMSG$)
+    ENDTRY
+    TRY
+        ViewNormals()
+    CATCH
+        Broke("ViewNormals", ERRMSG$)
+    ENDTRY
+    TRY
+        ViewUv()
+    CATCH
+        Broke("ViewUv", ERRMSG$)
+    ENDTRY
+    TRY
+        ViewWireframe()
+    CATCH
+        Broke("ViewWireframe", ERRMSG$)
+    ENDTRY
+    TRY
+        ViewOverdraw()
+    CATCH
+        Broke("ViewOverdraw", ERRMSG$)
+    ENDTRY
+    TRY
+        SheetLayout()
+    CATCH
+        Broke("SheetLayout", ERRMSG$)
+    ENDTRY
+    TRY
+        SheetCells()
+    CATCH
+        Broke("SheetCells", ERRMSG$)
+    ENDTRY
+    TRY
+        SheetErrors()
+    CATCH
+        Broke("SheetErrors", ERRMSG$)
+    ENDTRY
+    TRY
+        SheetViews()
+    CATCH
+        Broke("SheetViews", ERRMSG$)
+    ENDTRY
+    TRY
+        SnapshotErrors()
+    CATCH
+        Broke("SnapshotErrors", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB RunAll()
+    TRY
+        TimeRunning()
+    CATCH
+        Broke("TimeRunning", ERRMSG$)
+    ENDTRY
+    TRY
+        TimeWritten()
+    CATCH
+        Broke("TimeWritten", ERRMSG$)
+    ENDTRY
+    TRY
+        ReaderSelfTest()
+    CATCH
+        Broke("ReaderSelfTest", ERRMSG$)
+    ENDTRY
+
+    tmpDir$ = MKTEMP$("scn")
+    MKDIR tmpDir$
+    DIM drawing AS BOOLEAN = FALSE
+    TRY
+        drawing = CanDraw()
+    CATCH
+        Broke("CanDraw", ERRMSG$)
+    ENDTRY
+    IF drawing THEN RunPictures()
+    TRY
+        RemoveFiles()
+    CATCH
+        PRINT "the pictures could not be removed: "; ERRMSG$
+    ENDTRY
+    IF FILE.EXISTS(tmpDir$) THEN PRINT "the directory of the pictures is still there"
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    RunAll()
+ELSE
+    PRINT "SCENE.* needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

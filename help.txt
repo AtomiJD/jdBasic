@@ -3235,6 +3235,18 @@ Description: Clears the GL.WINDOW to the scene's "background" and draws every vi
 Syntax: SCENE.SET(handle, property$, value)
 Description: Writes one property of a scene object: "position", "rotation" (Euler degrees), "quaternion", "scale", "lookat", "visible", "name", and the properties of its kind ("fov", "color", "geometry", ...).
 
+[SCENE.SHEET]
+Syntax: SCENE.SHEET(node, path$, [cell], [view$])
+Description: Writes a contact sheet of a node and everything below it as one PNG: eight views (front, right, back, left, top, bottom, two three-quarter views), each cell x cell pixels (default 256). view$ picks a debug view: "normals", "uv", "wireframe", "overdraw". Needs no window.
+
+[SCENE.SNAPSHOT]
+Syntax: SCENE.SNAPSHOT(scene, camera, path$, width, height, [view$])
+Description: Draws the scene as SCENE.RENDER does into a picture of width x height pixels and writes it as a PNG. Needs no window; an open GL.WINDOW keeps its picture. view$ picks a debug view in place of the scene's "view".
+
+[SCENE.TIME]
+Syntax: SCENE.TIME([seconds]) -> seconds
+Description: The scene clock in seconds. It follows the real clock until it is first set; from then on it stands still between writes, so a program that steps it itself computes the same frames on every run.
+
 [SCREEN]
 Syntax: SCREEN width, height, [title$], [scalefactor]
 Description: Initializes a graphics window. Drawing uses width x height logical pixels; scalefactor (default 1) multiplies the window size, so SCREEN 320, 200, "Game", 3 opens a 960 x 600 window showing 320 x 200 pixels.
