@@ -10284,6 +10284,24 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         if (vi->tag == JD_TAG_I64) rhs = { runtime_to_int(rhs), JD_TAG_I64 };
         else rhs = { coerce_to(rhs, f64_type), vi->tag };
     }
+    // An AWAIT answer into a variable DIMmed AS a number or BOOLEAN, and a
+    // CHAN.RECV answer into one DIMmed AS DOUBLE, is read out as DIM does.
+    if (vi && rhs.tag == JD_TAG_VM_HANDLE && stmt.expr &&
+        stmt.expr->kind == ExprKind::CALL &&
+        (declared_type_vars.count(stmt.var_name) || declared_number_global)) {
+        const std::string& fn = stmt.expr->func_name;
+        bool awaited = fn == "AWAIT";
+        bool received = fn == "CHAN.RECV";
+        if ((awaited || received) && jd_is_f64_tag(vi->tag)) {
+            rhs = vm_handle_into_kind(rhs, VarType::FLOAT64);
+            rhs.tag = vi->tag;
+        } else if (awaited && (vi->tag == JD_TAG_BOOL ||
+                               (vi->tag == JD_TAG_I64 && is_bool_name(stmt.var_name)))) {
+            rhs = vm_handle_into_kind(rhs, VarType::BOOLEAN);
+        } else if (awaited && vi->tag == JD_TAG_I64) {
+            rhs = vm_handle_into_kind(rhs, VarType::INT64);
+        }
+    }
     // A global DIMmed AS DATE keeps its kind too: FUNC bodies read the one
     // slot made for it. Text names a date and is parsed, as codegen_dim does.
     if (vi && vi->tag == JD_TAG_DATE && declared_date_globals.count(stmt.var_name) &&
@@ -10795,6 +10813,36 @@ void LLVMCodegen::codegen_static_dim(const Stmt& stmt) {
     LLVMBuildBr(builder, done_blk);
 
     LLVMPositionBuilderAtEnd(builder, done_blk);
+}
+
+// Reads the Value a VM handle stands for out as the declared number or
+// BOOLEAN kind. AS INTEGER (INT64) keeps all 64 bits of a stored whole number.
+LLVMCodegen::TypedValue LLVMCodegen::vm_handle_into_kind(TypedValue rhs, VarType vt) {
+    auto* vtf = get_runtime_func("__jdrt_val_to_f64");
+    if (!vtf) return rhs;
+    LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
+    LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
+    LLVMValueRef args[] = { rt, rhs.val };
+    LLVMValueRef d = LLVMBuildCall2(builder, vtf->fn_type, vtf->fn, args, 2, "vmh2f_dim");
+    if (vt == VarType::BOOLEAN) {
+        LLVMValueRef nz = LLVMBuildFCmp(builder, LLVMRealUNE, d,
+            LLVMConstReal(f64_type, 0.0), "vmh2b");
+        return { LLVMBuildZExt(builder, nz, i64_type, "vmh2b_ext"), JD_TAG_BOOL };
+    }
+    if (vt == VarType::FLOAT16 || vt == VarType::FLOAT32 || vt == VarType::FLOAT64)
+        return { d, JD_TAG_F64 };
+    LLVMValueRef iv = LLVMBuildFPToSI(builder, d, i64_type, "vmh2i");
+    auto* wh = get_runtime_func("__jdrt_val_whole");
+    if (vt == VarType::INT64 && wh) {
+        LLVMValueRef out = scratch_alloca(i64_type, "vmh_whole");
+        LLVMValueRef wa[] = { rt, rhs.val, out };
+        LLVMValueRef ok = LLVMBuildICmp(builder, LLVMIntNE,
+            LLVMBuildCall2(builder, wh->fn_type, wh->fn, wa, 3, "vmh_isw"),
+            LLVMConstInt(i32_type, 0, 0), "vmh_isw_b");
+        iv = LLVMBuildSelect(builder, ok,
+            LLVMBuildLoad2(builder, i64_type, out, "vmh_w"), iv, "vmh2i_w");
+    }
+    return { iv, JD_TAG_I64 };
 }
 
 void LLVMCodegen::codegen_dim(const Stmt& stmt) {
@@ -11711,37 +11759,8 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         (stmt.var_type == VarType::BOOLEAN || stmt.var_type == VarType::BYTE ||
          stmt.var_type == VarType::INT16 || stmt.var_type == VarType::INT32 ||
          stmt.var_type == VarType::INT64 || stmt.var_type == VarType::FLOAT16 ||
-         stmt.var_type == VarType::FLOAT32 || stmt.var_type == VarType::FLOAT64)) {
-        auto* vtf = get_runtime_func("__jdrt_val_to_f64");
-        if (vtf) {
-            LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
-            LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
-            LLVMValueRef args[] = { rt, rhs.val };
-            LLVMValueRef d = LLVMBuildCall2(builder, vtf->fn_type, vtf->fn, args, 2, "vmh2f_dim");
-            if (stmt.var_type == VarType::BOOLEAN) {
-                LLVMValueRef nz = LLVMBuildFCmp(builder, LLVMRealUNE, d,
-                    LLVMConstReal(f64_type, 0.0), "vmh2b");
-                rhs = { LLVMBuildZExt(builder, nz, i64_type, "vmh2b_ext"), JD_TAG_BOOL };
-            } else if (stmt.var_type == VarType::FLOAT16 || stmt.var_type == VarType::FLOAT32 ||
-                       stmt.var_type == VarType::FLOAT64) {
-                rhs = { d, JD_TAG_F64 };
-            } else {
-                LLVMValueRef iv = LLVMBuildFPToSI(builder, d, i64_type, "vmh2i");
-                // AS INTEGER takes a stored whole number with all its 64 bits.
-                auto* wh = get_runtime_func("__jdrt_val_whole");
-                if (stmt.var_type == VarType::INT64 && wh) {
-                    LLVMValueRef out = scratch_alloca(i64_type, "vmh_whole");
-                    LLVMValueRef wa[] = { rt, rhs.val, out };
-                    LLVMValueRef ok = LLVMBuildICmp(builder, LLVMIntNE,
-                        LLVMBuildCall2(builder, wh->fn_type, wh->fn, wa, 3, "vmh_isw"),
-                        LLVMConstInt(i32_type, 0, 0), "vmh_isw_b");
-                    iv = LLVMBuildSelect(builder, ok,
-                        LLVMBuildLoad2(builder, i64_type, out, "vmh_w"), iv, "vmh2i_w");
-                }
-                rhs = { iv, JD_TAG_I64 };
-            }
-        }
-    }
+         stmt.var_type == VarType::FLOAT32 || stmt.var_type == VarType::FLOAT64))
+        rhs = vm_handle_into_kind(rhs, stmt.var_type);
     // Same exception as in codegen_let_or_assign: an existing slot the
     // programmer declared AS STRING keeps its type, and the runtime-tagged
     // value is materialised into it.

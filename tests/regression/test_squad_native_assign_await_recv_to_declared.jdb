@@ -1,0 +1,296 @@
+' A plain assignment x = AWAIT t or x = CHAN.RECV(ch) into a variable
+' declared AS DOUBLE, AS INTEGER or AS BOOLEAN compiles under -c and stores
+' exactly what DIM x AS T = <same expression> stores. The variable keeps
+' its declared kind afterwards.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+ASYNC FUNC Half(n AS DOUBLE) AS DOUBLE
+    RETURN n / 2
+ENDFUNC
+
+ASYNC FUNC Triple(n AS INTEGER) AS INTEGER
+    RETURN n * 3
+ENDFUNC
+
+ASYNC FUNC IsBig(n AS INTEGER) AS BOOLEAN
+    RETURN n > 10
+ENDFUNC
+
+FUNC Five() AS DOUBLE
+    RETURN 5.0
+ENDFUNC
+
+FUNC HalfAssignedInside(n AS DOUBLE) AS DOUBLE
+    DIM t AS VARIANT = Half(n)
+    DIM inner AS DOUBLE = 0.0
+    inner = AWAIT t
+    RETURN inner
+ENDFUNC
+
+FUNC TripleAssignedInside(n AS INTEGER) AS INTEGER
+    DIM t AS VARIANT = Triple(n)
+    DIM k AS INTEGER = 0
+    k = AWAIT t
+    RETURN k
+ENDFUNC
+
+FUNC TripleTextInside$(n AS INTEGER) AS STRING
+    DIM t AS VARIANT = Triple(n)
+    DIM k AS INTEGER = 0
+    k = AWAIT t
+    RETURN STR$(k)
+ENDFUNC
+
+FUNC IsBigTextInside$(n AS INTEGER) AS STRING
+    DIM t AS VARIANT = IsBig(n)
+    DIM b AS BOOLEAN = FALSE
+    b = AWAIT t
+    RETURN STR$(b)
+ENDFUNC
+
+FUNC RecvInside(ch AS DOUBLE) AS DOUBLE
+    DIM got AS DOUBLE = 0.0
+    got = CHAN.RECV(ch)
+    RETURN got
+ENDFUNC
+
+SUB RecvCheckInSub(ch AS DOUBLE, want AS DOUBLE, label$)
+    DIM got AS DOUBLE = 0.0
+    got = CHAN.RECV(ch)
+    Check label$, got = want
+ENDSUB
+
+SUB AwaitCheckInSub(n AS INTEGER, want AS INTEGER, label$)
+    DIM t AS VARIANT = Triple(n)
+    DIM k AS INTEGER = 0
+    k = AWAIT t
+    Check label$, k = want
+    DIM local_total AS INTEGER = 1
+    local_total = local_total + k
+    Check label$ + ", and local_total = 1 + k adds as whole numbers", local_total = want + 1
+ENDSUB
+
+SUB AwaitBigTextInSub(want$, label$)
+    DIM t AS VARIANT = Triple(3074457345618258602)
+    DIM k AS INTEGER = 0
+    k = AWAIT t
+    Check label$, STR$(k) = want$
+ENDSUB
+
+DIM trueText$ = STR$(TRUE)
+DIM falseText$ = STR$(FALSE)
+DIM intKind$ = TYPEOF(passed)
+DIM base AS DOUBLE = 9.0
+DIM whole AS INTEGER = 7
+DIM cfg AS MAP
+cfg{"n"} = 3.0
+cfg{"i"} = 4
+DIM nums AS ARRAY = [1.0, -4.0, 11.0]
+
+' ---- 1. AS DOUBLE: x = AWAIT t holds the double ----
+
+DIM x AS DOUBLE = 0.0
+DIM tx1 AS VARIANT = Half(5)
+x = AWAIT tx1
+Check "x AS DOUBLE, x = AWAIT Half(5) holds 2.5", x = 2.5
+
+DIM tx2 AS VARIANT = Half(0)
+x = AWAIT tx2
+Check "x = AWAIT Half(0) holds 0", x = 0
+
+DIM tx3 AS VARIANT = Half(-3)
+x = AWAIT tx3
+Check "x = AWAIT Half(-3) holds -1.5", x = -1.5
+
+DIM tx4 AS VARIANT = Half(base)
+x = AWAIT tx4
+Check "x = AWAIT Half(base) with base = 9 (a variable) holds 4.5", x = 4.5
+
+DIM tx5 AS VARIANT = Half(base * 2 + 1)
+x = AWAIT tx5
+Check "x = AWAIT Half(base * 2 + 1) (an expression) holds 9.5", x = 9.5
+
+DIM tx6 AS VARIANT = Half(Five())
+x = AWAIT tx6
+Check "x = AWAIT Half(Five()) (a function's answer) holds 2.5", x = 2.5
+
+DIM tx7 AS VARIANT = Half(nums[LEN(nums) - 1])
+x = AWAIT tx7
+Check "x = AWAIT Half(last cell 11) holds 5.5", x = 5.5
+
+DIM tx8 AS VARIANT = Half(cfg{"n"})
+x = AWAIT tx8
+Check "x = AWAIT Half(cfg{n}) (a map field) holds 1.5", x = 1.5
+
+x = AWAIT Half(7)
+Check "x = AWAIT Half(7) written inline holds 3.5", x = 3.5
+
+DIM halfTasks AS ARRAY = [Half(1), Half(-1)]
+x = AWAIT halfTasks[0]
+Check "x = AWAIT halfTasks[0] (a task in an array cell) holds 0.5", x = 0.5
+x = AWAIT halfTasks[LEN(halfTasks) - 1]
+Check "x = AWAIT of the last task cell holds -0.5", x = -0.5
+
+DIM viaDim AS DOUBLE = AWAIT Half(13)
+x = AWAIT Half(13)
+Check "x = AWAIT t stores what DIM x AS DOUBLE = AWAIT t stores (6.5)", x = viaDim
+
+x = AWAIT Half(5)
+x = x + 0.25
+Check "after x = AWAIT t, x = x + 0.25 still adds as a double (2.75)", x = 2.75
+
+Check "x = AWAIT t inside a FUNC on a local AS DOUBLE holds 2.5", HalfAssignedInside(5) = 2.5
+Check "x = AWAIT t inside a FUNC holds 0 for 0", HalfAssignedInside(0) = 0
+
+' ---- 2. AS INTEGER: k = AWAIT tasks[i] in a FOR loop holds all 64 bits ----
+
+DIM k AS INTEGER = 0
+DIM bigTasks AS ARRAY = [Triple(3074457345618258602), Triple(-3074457345618258602)]
+DIM bigWant AS ARRAY = ["9223372036854775806", "-9223372036854775806"]
+DIM i AS INTEGER
+FOR i = 0 TO LEN(bigTasks) - 1
+    k = AWAIT bigTasks[i]
+    Check "k = AWAIT bigTasks[" + STR$(i) + "] holds " + bigWant[i], STR$(k) = bigWant[i]
+    IF i = 0 THEN
+        Check "k - 9223372036854775800 is 6 (not 8)", k - 9223372036854775800 = 6
+    ENDIF
+NEXT i
+
+DIM tk1 AS VARIANT = Triple(14)
+k = AWAIT tk1
+Check "k AS INTEGER, k = AWAIT Triple(14) holds 42", k = 42
+
+DIM tk2 AS VARIANT = Triple(0)
+k = AWAIT tk2
+Check "k = AWAIT Triple(0) holds 0", k = 0
+
+DIM tk3 AS VARIANT = Triple(whole)
+k = AWAIT tk3
+Check "k = AWAIT Triple(whole) with whole = 7 (a variable) holds 21", k = 21
+
+DIM tk4 AS VARIANT = Triple(whole - 10)
+k = AWAIT tk4
+Check "k = AWAIT Triple(whole - 10) (an expression) holds -9", k = -9
+
+DIM tk5 AS VARIANT = Triple(cfg{"i"})
+k = AWAIT tk5
+Check "k = AWAIT Triple(cfg{i}) (a map field) holds 12", k = 12
+
+k = AWAIT Triple(1)
+Check "k = AWAIT Triple(1) written inline holds 3", k = 3
+
+DIM viaDimK AS INTEGER = AWAIT Triple(3074457345618258602)
+k = AWAIT Triple(3074457345618258602)
+Check "k = AWAIT t stores what DIM k AS INTEGER = AWAIT t stores", STR$(k) = STR$(viaDimK)
+
+Check "k = AWAIT t inside a FUNC on a local AS INTEGER holds 42 for 14", TripleAssignedInside(14) = 42
+Check "k = AWAIT t inside a FUNC holds all 64 bits", TripleTextInside$(3074457345618258602) = "9223372036854775806"
+
+' ---- 3. after the assignment the variable keeps its declared kind ----
+
+DIM total AS INTEGER = 0
+DIM smallTasks AS ARRAY = [Triple(1), Triple(2), Triple(0), Triple(-5)]
+FOR i = 0 TO LEN(smallTasks) - 1
+    k = AWAIT smallTasks[i]
+    total = total + k
+NEXT i
+Check "total = total + k over Triple(1, 2, 0, -5) adds to -6", total = -6
+Check "k is still an INTEGER after k = AWAIT t", TYPEOF(k) = intKind$
+Check "total is still an INTEGER", TYPEOF(total) = intKind$
+Check "STR$(total) reads -6 as a whole number", STR$(total) = "-6"
+
+total = 1
+k = AWAIT Triple(3074457345618258602)
+total = total + k
+Check "total = 1 + k with k = 9223372036854775806 is 9223372036854775807", STR$(total) = "9223372036854775807"
+
+' ---- 4. AS BOOLEAN: b = AWAIT t holds TRUE / FALSE ----
+
+DIM b AS BOOLEAN = FALSE
+DIM tb1 AS VARIANT = IsBig(42)
+b = AWAIT tb1
+Check "b AS BOOLEAN, b = AWAIT IsBig(42) holds TRUE", b = TRUE
+Check "that b prints as TRUE", STR$(b) = trueText$
+
+DIM tb2 AS VARIANT = IsBig(3)
+b = AWAIT tb2
+Check "b = AWAIT IsBig(3) holds FALSE", b = FALSE
+Check "that b prints as FALSE", STR$(b) = falseText$
+
+DIM tb3 AS VARIANT = IsBig(whole * 2)
+b = AWAIT tb3
+Check "b = AWAIT IsBig(whole * 2) (an expression, 14) holds TRUE", b = TRUE
+
+DIM tb4 AS VARIANT = IsBig(cfg{"i"})
+b = AWAIT tb4
+Check "b = AWAIT IsBig(cfg{i}) (a map field, 4) holds FALSE", b = FALSE
+
+DIM boolTasks AS ARRAY = [IsBig(100), IsBig(0)]
+b = AWAIT boolTasks[0]
+Check "b = AWAIT boolTasks[0] holds TRUE", b = TRUE
+b = AWAIT boolTasks[LEN(boolTasks) - 1]
+Check "b = AWAIT of the last boolean task cell holds FALSE", b = FALSE
+
+b = AWAIT IsBig(11)
+Check "b = AWAIT IsBig(11) written inline holds TRUE", b = TRUE
+PRINT "b prints: "; b
+
+Check "b = AWAIT t inside a FUNC on a local AS BOOLEAN reads TRUE for 50", IsBigTextInside$(50) = trueText$
+Check "b = AWAIT t inside a FUNC reads FALSE for 1", IsBigTextInside$(1) = falseText$
+
+' ---- 5. got AS DOUBLE, got = CHAN.RECV(ch) holds the number sent ----
+
+DIM ch AS DOUBLE = CHAN.OPEN(8)
+CHAN.SEND ch, 1.25
+RecvCheckInSub ch, 1.25, "got AS DOUBLE local of a SUB, got = CHAN.RECV(ch) holds 1.25"
+CHAN.SEND ch, 0.0
+RecvCheckInSub ch, 0.0, "got = CHAN.RECV(ch) with 0 sent holds 0"
+CHAN.SEND ch, base
+RecvCheckInSub ch, 9.0, "got = CHAN.RECV(ch) with base (a variable, 9) sent holds 9"
+CHAN.SEND ch, base / 4 - 3
+RecvCheckInSub ch, -0.75, "got = CHAN.RECV(ch) with base / 4 - 3 (an expression) sent holds -0.75"
+CHAN.SEND ch, Five()
+RecvCheckInSub ch, 5.0, "got = CHAN.RECV(ch) with Five() (a function's answer) sent holds 5"
+CHAN.SEND ch, nums[1]
+RecvCheckInSub ch, -4.0, "got = CHAN.RECV(ch) with nums[1] (an array cell) sent holds -4"
+CHAN.SEND ch, cfg{"n"}
+RecvCheckInSub ch, 3.0, "got = CHAN.RECV(ch) with cfg{n} (a map field) sent holds 3"
+
+CHAN.SEND ch, 2.5
+Check "got = CHAN.RECV(ch) on a local of a FUNC holds 2.5", RecvInside(ch) = 2.5
+
+DIM got AS DOUBLE = 0.0
+CHAN.SEND ch, 1.25
+got = CHAN.RECV(ch)
+Check "got = CHAN.RECV(ch) in the main program holds 1.25", got = 1.25
+got = got + 1
+Check "after got = CHAN.RECV(ch), got = got + 1 adds as a double (2.25)", got = 2.25
+
+CHAN.SEND ch, 6.5
+DIM viaDimGot AS DOUBLE = CHAN.RECV(ch)
+CHAN.SEND ch, 6.5
+got = CHAN.RECV(ch)
+Check "got = CHAN.RECV(ch) stores what DIM got AS DOUBLE = CHAN.RECV(ch) stores", got = viaDimGot
+CHAN.CLOSE ch
+
+' ---- 6. the same assignment on a local of a SUB ----
+
+AwaitCheckInSub 14, 42, "k AS INTEGER local of a SUB, k = AWAIT Triple(14) holds 42"
+AwaitCheckInSub 0, 0, "k local of a SUB, k = AWAIT Triple(0) holds 0"
+AwaitCheckInSub -2, -6, "k local of a SUB, k = AWAIT Triple(-2) holds -6"
+AwaitBigTextInSub "9223372036854775806", "k local of a SUB, k = AWAIT Triple(3074457345618258602) holds all 64 bits"
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

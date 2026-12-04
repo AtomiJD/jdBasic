@@ -533,6 +533,7 @@ private:
     // A runtime-tagged value bound for a string slot, as an owned string
     // when it is a field read's fresh buffer.
     TypedValue runtime_into_str_slot(const TypedValue& rhs);
+    TypedValue vm_handle_into_kind(TypedValue rhs, VarType vt);
 
     // Top-level string variables the program only ever writes by plain
     // assignment and never lets alias. Their slots take ownership of what
