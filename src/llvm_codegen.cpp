@@ -17361,6 +17361,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
     // the OTHER side's tag: STR vs anything-numeric.
     auto materialise_vmh = [&](TypedValue& tv, const TypedValue& other, const Expr* src) {
         if (tv.tag != JD_TAG_VM_HANDLE) return;
+        // Beside an array, + and the comparisons read the value when it runs.
+        if (other.tag == JD_TAG_ARR &&
+            (expr.op == TokenType::PLUS || expr.op == TokenType::EQ ||
+             expr.op == TokenType::ASSIGN || expr.op == TokenType::NE ||
+             expr.op == TokenType::LT || expr.op == TokenType::LE ||
+             expr.op == TokenType::GT || expr.op == TokenType::GE)) return;
         bool want_str = (other.tag == JD_TAG_STR);
         if (want_str) {
             auto* fn = get_runtime_func("__jdrt_val_to_str");
@@ -18176,6 +18182,23 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
             bool arr_is_lhs = (lhs.tag == JD_TAG_ARR);
             TypedValue arr_tv = arr_is_lhs ? lhs : rhs;
             TypedValue dyn_tv = arr_is_lhs ? rhs : lhs;
+            // A VM value (a cell of a JSON.PARSE array) takes part as the
+            // text or the number it holds.
+            bool text_op = arith_op == 0 || (cmp_op >= 0 && cmp_op != 2 && cmp_op != 3);
+            if (dyn_tv.tag == JD_TAG_VM_HANDLE && text_op &&
+                LLVMTypeOf(dyn_tv.val) == i64_type) {
+                LLVMValueRef arr_bits = LLVMBuildPtrToInt(builder, arr_tv.val, i64_type, "vmop_abits");
+                LLVMValueRef arr_tag = LLVMConstInt(i32_type, JD_TAG_ARR, 0);
+                LLVMValueRef vm_tag = LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0);
+                LLVMValueRef vargs[] = {
+                    arr_is_lhs ? arr_bits : dyn_tv.val, arr_is_lhs ? arr_tag : vm_tag,
+                    arr_is_lhs ? dyn_tv.val : arr_bits, arr_is_lhs ? vm_tag : arr_tag,
+                    LLVMConstInt(i32_type, cmp_op >= 0 ? cmp_op : arith_op, 0),
+                    LLVMConstNull(i8_ptr_type) };
+                auto& vfn = runtime_funcs[cmp_op >= 0 ? "__dyn_cmp_arr" : "__dyn_arith"];
+                LLVMValueRef v_res = LLVMBuildCall2(builder, vfn.fn_type, vfn.fn, vargs, 6, "vmop");
+                return { LLVMBuildIntToPtr(builder, v_res, i8_ptr_type, "vmop_arr"), JD_TAG_ARR };
+            }
             if (dyn_tv.tag == JD_TAG_RUNTIME && dyn_tv.runtime_tag) {
                 LLVMValueRef is_arr = LLVMBuildICmp(builder, LLVMIntEQ, dyn_tv.runtime_tag,
                     LLVMConstInt(i32_type, JD_TAG_ARR, 0), "dynop_isarr");
@@ -18197,21 +18220,31 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
                 LLVMBasicBlockRef arr_end = LLVMGetInsertBlock(builder);
 
                 LLVMPositionBuilderAtEnd(builder, bb_scal);
-                // A text met by + joins onto every cell.
+                // A text, or a VM value that may hold one, met by + joins
+                // onto every cell and met by a comparison compares as text.
                 LLVMValueRef t_res = nullptr;
                 LLVMBasicBlockRef text_end = nullptr;
-                if (arith_op == 0) {
-                    LLVMValueRef is_str = LLVMBuildICmp(builder, LLVMIntEQ, dyn_tv.runtime_tag,
-                        LLVMConstInt(i32_type, JD_TAG_STR, 0), "dynop_isstr");
+                if (text_op) {
+                    LLVMValueRef is_str = LLVMBuildOr(builder,
+                        LLVMBuildICmp(builder, LLVMIntEQ, dyn_tv.runtime_tag,
+                            LLVMConstInt(i32_type, JD_TAG_STR, 0), "dynop_isstr"),
+                        LLVMBuildICmp(builder, LLVMIntEQ, dyn_tv.runtime_tag,
+                            LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "dynop_isvm"),
+                        "dynop_istext");
                     LLVMBasicBlockRef bb_text = LLVMAppendBasicBlock(current_fn, "dynop.text");
                     LLVMBasicBlockRef bb_num  = LLVMAppendBasicBlock(current_fn, "dynop.num");
                     LLVMBuildCondBr(builder, is_str, bb_text, bb_num);
                     LLVMPositionBuilderAtEnd(builder, bb_text);
-                    LLVMValueRef sp = LLVMBuildIntToPtr(builder, dyn_tv.val, i8_ptr_type, "dynop_str");
-                    auto& cfn = runtime_funcs["__arr_str_concat"];
-                    LLVMValueRef cargs[] = { arr_tv.val, sp,
-                        LLVMConstInt(i32_type, arr_is_lhs ? 0 : 1, 0) };
-                    t_res = LLVMBuildCall2(builder, cfn.fn_type, cfn.fn, cargs, 3, "dynop_asc");
+                    LLVMValueRef arr_bits = LLVMBuildPtrToInt(builder, arr_tv.val, i64_type, "dynop_abits");
+                    LLVMValueRef arr_tag = LLVMConstInt(i32_type, JD_TAG_ARR, 0);
+                    LLVMValueRef dargs[] = {
+                        arr_is_lhs ? arr_bits : dyn_tv.val, arr_is_lhs ? arr_tag : dyn_tv.runtime_tag,
+                        arr_is_lhs ? dyn_tv.val : arr_bits, arr_is_lhs ? dyn_tv.runtime_tag : arr_tag,
+                        LLVMConstInt(i32_type, cmp_op >= 0 ? cmp_op : arith_op, 0),
+                        LLVMConstNull(i8_ptr_type) };
+                    auto& dfn = runtime_funcs[cmp_op >= 0 ? "__dyn_cmp_arr" : "__dyn_arith"];
+                    LLVMValueRef d_res = LLVMBuildCall2(builder, dfn.fn_type, dfn.fn, dargs, 6, "dynop_txt");
+                    t_res = LLVMBuildIntToPtr(builder, d_res, i8_ptr_type, "dynop_tres");
                     LLVMBuildBr(builder, bb_join);
                     text_end = LLVMGetInsertBlock(builder);
                     LLVMPositionBuilderAtEnd(builder, bb_num);

@@ -6588,6 +6588,25 @@ int64_t jdb_dyn_cmp_arr(int64_t a, int32_t ta, int64_t b, int32_t tb,
     bool a_arr = (ta == JD_TAG_ARR), b_arr = (tb == JD_TAG_ARR);
     if (a_arr || b_arr) {
         if (out_tag) *out_tag = JD_TAG_ARR;
+        // A VM value beside the array takes part as the text or the number
+        // it holds.
+        std::string vm_text;
+        auto resolve = [&](int64_t& bits, int32_t& t) {
+            if (t != JD_TAG_VM_HANDLE || !g_jdrt_handle) return;
+            if (jdrt_val_kind(g_jdrt_handle, bits) == 3) {
+                const char* s = jdrt_val_to_str(g_jdrt_handle, bits);
+                vm_text = s ? s : "";
+                if (s) jdrt_str_free((char*)s);
+                bits = (int64_t)(intptr_t)vm_text.c_str();
+                t = JD_TAG_STR;
+            } else {
+                double d = jdrt_val_to_f64(g_jdrt_handle, bits);
+                memcpy(&bits, &d, sizeof d);
+                t = JD_TAG_F64;
+            }
+        };
+        if (!a_arr) resolve(a, ta);
+        if (!b_arr) resolve(b, tb);
         JdbArray* out = nullptr;
         if (a_arr && b_arr)
             out = jdb_array_cmp_arr((JdbArray*)(intptr_t)a, (JdbArray*)(intptr_t)b, op);
