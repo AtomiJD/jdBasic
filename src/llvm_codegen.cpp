@@ -22754,6 +22754,19 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             // the argument - a no-RETURN function returns 0, not a sentinel,
             // and a math NaN is a number, not NONE per the interpreter - so
             // the answer is conservatively not-none.
+
+            // An instance pointer is NONE when it is null: a member of a
+            // user type that was never written, or a variable that took one.
+            if (udt_ptr_expr(arg)) {
+                TypedValue av = codegen_expr(arg);
+                LLVMTypeKind vk = LLVMGetTypeKind(LLVMTypeOf(av.val));
+                if ((av.tag == JD_TAG_ARR || av.tag == JD_TAG_NATIVE_MAP) &&
+                    (vk == LLVMPointerTypeKind || vk == LLVMIntegerTypeKind)) {
+                    LLVMValueRef isnull = LLVMBuildIsNull(builder, av.val, "udt_isnone");
+                    return { LLVMBuildZExt(builder, isnull, i64_type, "ext"), JD_TAG_BOOL };
+                }
+                // Any other kind of value answers through the tests below.
+            }
         }
 
         // A member declared AS MAP or AS ARRAY holds that kind from the start
@@ -23049,8 +23062,22 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             bool declared = !local ||
                 (current_param_names.count(root_name) && !current_untyped_params.count(root_name)) ||
                 current_udt_locals.count(root_name);
-            if (!root_name.empty() && declared && !expr_udt_type(*expr.args[0]).empty())
+            if (!root_name.empty() && declared && !expr_udt_type(*expr.args[0]).empty()) {
+                // An instance pointer left empty is NONE.
+                if (udt_ptr_expr(*expr.args[0])) {
+                    TypedValue av = codegen_expr(*expr.args[0]);
+                    LLVMTypeKind vk = LLVMGetTypeKind(LLVMTypeOf(av.val));
+                    if ((av.tag == JD_TAG_ARR || av.tag == JD_TAG_NATIVE_MAP) &&
+                        (vk == LLVMPointerTypeKind || vk == LLVMIntegerTypeKind)) {
+                        LLVMValueRef isnull = LLVMBuildIsNull(builder, av.val, "tof_udt_null");
+                        return { LLVMBuildSelect(builder, isnull,
+                                     LLVMBuildGlobalStringPtr(builder, "NONE", ".tof"),
+                                     LLVMBuildGlobalStringPtr(builder, "OBJECT", ".tof"), "tof_udt"),
+                                 JD_TAG_STR };
+                    }
+                }
                 return { LLVMBuildGlobalStringPtr(builder, "OBJECT", ".tof"), JD_TAG_STR };
+            }
             // A member declared AS ARRAY reads back from a number slot.
             const UDTField* mf = member_udt_field(*expr.args[0]);
             if (mf && mf->is_array)
@@ -25732,6 +25759,31 @@ const LLVMCodegen::UDTField* LLVMCodegen::member_udt_field(const Expr& e) {
         return owner.empty() ? nullptr : udt_field(owner, e.str_val.substr(dot + 1));
     }
     return nullptr;
+}
+
+bool LLVMCodegen::udt_ptr_expr(const Expr& e) {
+    if (e.kind == ExprKind::MEMBER_ACCESS) {
+        const UDTField* f = member_udt_field(e);
+        return f && !f->udt_type.empty();
+    }
+    if (e.kind != ExprKind::VARIABLE || e.str_val.empty()) return false;
+    if (e.str_val.find('.') != std::string::npos) {
+        const UDTField* f = member_udt_field(e);
+        return f && !f->udt_type.empty();
+    }
+    if (!var_udt_type.count(e.str_val)) return false;
+    VarInfo* v = lookup_var(e.str_val);
+    // A parameter AS <user type>, and a variable that took one, hold the
+    // pointer in a map-tagged slot.
+    if (!v || (v->tag != JD_TAG_ARR && v->tag != JD_TAG_NATIVE_MAP)) return false;
+    // The name table is program-wide: a local counts only when this
+    // function declared it AS a user type itself.
+    bool local = false;
+    for (size_t si = scopes.size(); si-- > 1; )
+        if (scopes[si].vars.count(e.str_val)) { local = true; break; }
+    return !local ||
+        (current_param_names.count(e.str_val) && !current_untyped_params.count(e.str_val)) ||
+        current_udt_locals.count(e.str_val);
 }
 
 LLVMValueRef LLVMCodegen::udt_walk_path(LLVMValueRef root_ptr, const std::string& root_type,

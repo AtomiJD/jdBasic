@@ -844,6 +844,11 @@ private:
     // The declared member a member read names (b.meta, x.inn.m, cells[i].k),
     // null when the owner's user type is not known at compile time.
     const UDTField* member_udt_field(const Expr& e);
+    // A member declared AS a user type (a.nxt, a.nxt.nxt, p.inner) or a
+    // variable this scope declared AS one: its value is an instance pointer,
+    // null when the member was never written. ISNONE and TYPEOF read null
+    // as NONE.
+    bool udt_ptr_expr(const Expr& e);
     // Static user type named by a dotted path: root variable, then fields.
     std::string dotted_udt_type(const std::string& dotted);
     // Follows a dotted path through nested instances. Returns the pointer
