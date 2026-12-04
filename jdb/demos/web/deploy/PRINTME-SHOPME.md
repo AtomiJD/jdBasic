@@ -117,3 +117,28 @@ With `"icons": true` in the config the pages link `/manifest.json` and the
 icons in `<app>_static/`, so "Add to Home Screen" on a phone gives the app
 its own icon and opens it without the browser bars. The icons are drawn by
 `webapp_icons.jdb`; run it again after changing the drawing.
+
+## Backup
+
+`webapp_backup.sh <app>` writes an encrypted snapshot of the database to
+`/var/backups/<app>/` and keeps the newest 48. Per app, once:
+
+```bash
+sudo install -o printme -g printme -m 750 webapp_backup.sh /opt/printme/
+sudo install -o printme -g printme -m 644 backup_snap.jdb /opt/printme/
+sudo install -o printme -g printme -m 600 /path/to/passphrase /opt/printme/.backup_pass
+sudo install -d -o printme -g printme -m 700 /opt/printme/.gnupg
+sudo install -d -o printme -g printme -m 755 /var/backups/printme
+```
+
+and in `/etc/cron.d/printme-backup`:
+
+```
+PATH=/usr/local/bin:/usr/bin:/bin
+23 * * * * printme /opt/printme/webapp_backup.sh printme >> /var/backups/printme/backup.log 2>&1
+```
+
+Pull the `.gpg` files to another machine from time to time. Restore:
+`gpg -d --passphrase-file .backup_pass <file> | gunzip > restored.db`.
+Without the passphrase the snapshots cannot be read, so keep a copy of it
+off the box.
