@@ -67,6 +67,8 @@ struct Object {
     int64_t users = 0;  // meshes that refer to this geometry or material
 
     double fov = 50, aspect = 0;
+    double exposure = 1, gamma = 1, vignette = 0, bloom = 0, bloomthreshold = 1, bloomradius = 0.5, aperture = 0, focus = 10;
+    int tonemap = 0;  // 0 none, 1 reinhard, 2 aces
     double left = -1, right = 1, bottom = -1, top = 1;
     double near_plane = 0.1, far_plane = 1000;
 
@@ -90,7 +92,7 @@ struct Object {
     double groundcolor[3] = {255, 255, 255};
     double emissive[3] = {0, 0, 0};
     double specular[3] = {17, 17, 17};
-    double shininess = 30, metalness = 0, roughness = 1;
+    double shininess = 30, metalness = 0, roughness = 1, emissiveintensity = 1;
     MapSlot maps[kMapSlots];
     double normalscale = 1, opacity = 1;
     bool transparent = false;
@@ -179,6 +181,7 @@ struct Stats {
     int64_t draw_calls = 0, triangles = 0, skipped = 0, culled = 0, lights = 0, programs = 0;
     double cpu_ms = 0, gpu_ms = -1;
     int64_t texture_bytes = 0, shadow_maps = 0, shadow_calls = 0;
+    bool lens = false;
     std::vector<std::string> warnings;
     int64_t warning_count = 0;
 };

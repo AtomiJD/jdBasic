@@ -940,7 +940,7 @@ SUB FileLayout()
 
     ' a material and its pictures
     DIM lamEntry AS MAP = EntryAt(matList, 0)
-    Check(MAP.SIZE(lamEntry) = 9 ANDALSO Missing$(lamEntry, ["kind", "color", "map", "emissive", "emissivemap", "normalmap", "normalscale", "opacity", "transparent"]) = "", "a lambert material in the file has nine members: kind, color, map, emissive, emissivemap, normalmap, normalscale, opacity and transparent")
+    Check(MAP.SIZE(lamEntry) = 10 ANDALSO Missing$(lamEntry, ["kind", "color", "map", "emissive", "emissiveintensity", "emissivemap", "normalmap", "normalscale", "opacity", "transparent"]) = "", "a lambert material in the file has ten members: kind, color, map, emissive, emissiveintensity, emissivemap, normalmap, normalscale, opacity and transparent")
     TextCheck(MemberText$(lamEntry, "map"), "", "a material without a map has the empty path as map in the file")
     IntCheck(TexPlace(lamEntry, "emissivemap"), 0, "a picture that is a texture is {texture: n}: the emissivemap is entry 0 of textures")
     IntCheck(TexPlace(lamEntry, "normalmap"), 1, "the normalmap of the same material is entry 1 of textures")

@@ -43,7 +43,7 @@ bool one_of(const std::string& p, std::initializer_list<const char*> names) {
 
 // What every lit material has beyond its own row.
 bool lit_extra(const std::string& p) {
-    return one_of(p, {"opacity", "transparent", "emissivemap", "normalmap", "normalscale"});
+    return one_of(p, {"opacity", "transparent", "emissiveintensity", "emissivemap", "normalmap", "normalscale"});
 }
 
 Access access_of(Kind k, const std::string& p) {
@@ -116,11 +116,15 @@ Access access_of(Kind k, const std::string& p) {
                 return Access::ReadWrite;
             break;
         case Kind::Perspective:
-            if (one_of(p, {"fov", "aspect", "near", "far"})) return Access::ReadWrite;
+            if (one_of(p, {"fov", "aspect", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
+                           "bloomradius", "aperture", "focus"}))
+                return Access::ReadWrite;
             if (p == "projection") return Access::ReadOnly;
             break;
         case Kind::Orthographic:
-            if (one_of(p, {"left", "right", "bottom", "top", "near", "far"})) return Access::ReadWrite;
+            if (one_of(p, {"left", "right", "bottom", "top", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
+                           "bloomradius", "aperture", "focus"}))
+                return Access::ReadWrite;
             if (p == "projection") return Access::ReadOnly;
             break;
         case Kind::Box:
@@ -534,6 +538,15 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "shadowsoft") { out = {&Object::shadowsoft, 0, 8, false}; return true; }
     if (p == "shadowbox")  { out = {&Object::shadowbox, 0, none, true}; return true; }
     if (p == "shadowfar")  { out = {&Object::shadowfar, 0, none, true}; return true; }
+    if (p == "emissiveintensity") { out = {&Object::emissiveintensity, 0, none, false}; return true; }
+    if (p == "exposure")  { out = {&Object::exposure, 0, 100, false}; return true; }
+    if (p == "gamma")     { out = {&Object::gamma, 0.1, 5, false}; return true; }
+    if (p == "vignette")  { out = {&Object::vignette, 0, 1, false}; return true; }
+    if (p == "bloom")     { out = {&Object::bloom, 0, 10, false}; return true; }
+    if (p == "bloomthreshold") { out = {&Object::bloomthreshold, 0, none, false}; return true; }
+    if (p == "bloomradius") { out = {&Object::bloomradius, 0, 1, false}; return true; }
+    if (p == "aperture")  { out = {&Object::aperture, 0, 100, false}; return true; }
+    if (p == "focus")     { out = {&Object::focus, 0, none, true}; return true; }
     return false;
 }
 
@@ -560,8 +573,8 @@ void set_ranged(Object& o, const Ranged& r, const std::string& p, const Prop& v,
     if (std::isnan(n) || !low || n > r.most || (r.most == HUGE_VAL && !std::isfinite(n))) {
         std::string need = std::string(r.above_least ? "above " : "from ") + plain_number(r.least);
         if (r.most != HUGE_VAL) need += std::string(r.above_least ? " up to " : " to ") + plain_number(r.most);
-        else need = plain_number(r.least) + " or more";
-        fail(fn, quoted(p) + " needs a number " + (r.most != HUGE_VAL ? need : "of " + need));
+        else if (!r.above_least) need = "of " + plain_number(r.least) + " or more";
+        fail(fn, quoted(p) + " needs a number " + need);
     }
     o.*r.field = n;
 }
@@ -696,6 +709,12 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         o.shadowsize = n;
         return;
     }
+    if (p == "tonemap") {
+        if (v.type != Prop::Text || (v.text != "" && v.text != "reinhard" && v.text != "aces"))
+            fail(fn, quoted(p) + " needs \"\", \"reinhard\" or \"aces\"");
+        o.tonemap = v.text == "reinhard" ? 1 : v.text == "aces" ? 2 : 0;
+        return;
+    }
     if (p == "fog") {
         if (v.type != Prop::Text || (v.text != "" && v.text != "linear" && v.text != "exp2"))
             fail(fn, quoted(p) + " needs \"\", \"linear\" or \"exp2\"");
@@ -759,6 +778,7 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "castshadow")    return bool_out(o.castshadow);
     if (p == "receiveshadow") return bool_out(o.receiveshadow);
     if (p == "shadowsize")    return number_out(o.shadowsize);
+    if (p == "tonemap") return text_out(o.tonemap == 1 ? "reinhard" : o.tonemap == 2 ? "aces" : "");
     if (p == "fog") return text_out(o.fog == 1 ? "linear" : o.fog == 2 ? "exp2" : "");
     if (p == "normalscale") return number_out(o.normalscale);
     if (p == "fognear") return number_out(o.fognear);
@@ -1117,8 +1137,10 @@ std::vector<std::string> own_properties(Kind k) {
     switch (k) {
         case Kind::Scene:        return {"background", "view", "fog", "fogcolor", "fognear", "fogfar", "fogdensity"};
         case Kind::Texture:      return {"file", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"};
-        case Kind::Perspective:  return {"fov", "aspect", "near", "far"};
-        case Kind::Orthographic: return {"left", "right", "bottom", "top", "near", "far"};
+        case Kind::Perspective:  return {"fov", "aspect", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
+                           "bloomradius", "aperture", "focus"};
+        case Kind::Orthographic: return {"left", "right", "bottom", "top", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
+                           "bloomradius", "aperture", "focus"};
         case Kind::Box:          return {"width", "height", "depth", "vertices", "triangles", "bounds"};
         case Kind::Sphere:       return {"radius", "widthsegments", "heightsegments", "vertices", "triangles", "bounds"};
         case Kind::Plane:        return {"width", "height", "widthsegments", "heightsegments", "vertices", "triangles", "bounds"};
@@ -1133,10 +1155,10 @@ std::vector<std::string> own_properties(Kind k) {
         case Kind::Point:        return {"color", "intensity", "distance", "decay"};
         case Kind::Spot:         return {"color", "intensity", "distance", "decay", "target", "angle", "penumbra",
                                          "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar"};
-        case Kind::Lambert:      return {"color", "map", "emissive", "emissivemap", "normalmap", "normalscale", "opacity", "transparent"};
-        case Kind::Phong:        return {"color", "map", "emissive", "specular", "shininess", "emissivemap", "normalmap", "normalscale",
+        case Kind::Lambert:      return {"color", "map", "emissive", "emissiveintensity", "emissivemap", "normalmap", "normalscale", "opacity", "transparent"};
+        case Kind::Phong:        return {"color", "map", "emissive", "emissiveintensity", "specular", "shininess", "emissivemap", "normalmap", "normalscale",
                                          "opacity", "transparent"};
-        case Kind::Standard:     return {"color", "map", "emissive", "metalness", "roughness", "emissivemap", "normalmap",
+        case Kind::Standard:     return {"color", "map", "emissive", "emissiveintensity", "metalness", "roughness", "emissivemap", "normalmap",
                                          "normalscale", "roughnessmap", "metalnessmap", "opacity", "transparent"};
         case Kind::Basic:        return {"color", "map", "opacity", "transparent"};
         default:                 return {};

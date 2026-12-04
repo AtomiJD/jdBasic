@@ -1,0 +1,85 @@
+' Lens demo - a row of glowing lanterns at night, seen through a camera with
+' bloom, tone mapping, a vignette and depth of field.
+' B bloom, T tone mapping, V vignette, F depth of field, Up and Down move the
+' focus along the row, ESC ends it.
+' Needs a build with GFX OPENGL.
+
+GL.WINDOW(1100, 700, "SCENE - the lens")
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [8, 10, 24]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 40, "position": [0, 2.2, 10]})
+SCENE.SET(eye, "lookat", [0, 1.4, 0])
+SCENE.SET(eye, "bloom", 0.9)
+SCENE.SET(eye, "bloomradius", 0.7)
+SCENE.SET(eye, "tonemap", "aces")
+SCENE.SET(eye, "vignette", 0.45)
+SCENE.SET(eye, "aperture", 2.5)
+SCENE.SET(eye, "focus", 10)
+
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [70, 90, 150], "groundcolor": [30, 26, 22], "intensity": 0.5}))
+DIM moon AS INTEGER = SCENE.CREATE("directional", {"position": [-6, 10, 4], "intensity": 0.35, "color": [170, 190, 255]})
+SCENE.SET(moon, "castshadow", TRUE)
+SCENE.SET(moon, "shadowsize", 2048)
+SCENE.SET(moon, "shadowbox", 14)
+SCENE.SET(moon, "shadowfar", 60)
+SCENE.ADD(world, moon)
+
+DIM ground AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 80, "height": 0.4, "depth": 80}), "material": SCENE.CREATE("standard", {"color": [70, 95, 75], "roughness": 0.95})})
+SCENE.SET(ground, "position", [0, -0.2, 0])
+SCENE.SET(ground, "receiveshadow", TRUE)
+SCENE.ADD(world, ground)
+
+DIM wood AS INTEGER = SCENE.CREATE("standard", {"color": [120, 85, 55], "roughness": 0.8})
+DIM tints AS ARRAY = [[255, 190, 90], [255, 120, 150], [120, 220, 255], [190, 255, 140], [255, 230, 120], [220, 150, 255]]
+DIM lights AS ARRAY = []
+DIM k AS INTEGER = 0
+FOR k = 0 TO 5
+    DIM along AS DOUBLE = 6 - k * 5.5
+    DIM side AS DOUBLE = IIF(k MOD 2 = 0, -1.6, 1.6)
+    DIM pole AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.07, "radiusbottom": 0.1, "height": 2.4}), "material": wood})
+    SCENE.SET(pole, "position", [side, 1.2, along])
+    SCENE.SET(pole, "castshadow", TRUE)
+    SCENE.SET(pole, "receiveshadow", TRUE)
+    SCENE.ADD(world, pole)
+    DIM paper AS INTEGER = SCENE.CREATE("lambert", {"color": [0, 0, 0], "emissive": tints[k]})
+    SCENE.SET(paper, "emissiveintensity", 4)
+    DIM lantern AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.32}), "material": paper})
+    SCENE.SET(lantern, "position", [side, 2.6, along])
+    SCENE.ADD(world, lantern)
+    DIM shine AS INTEGER = SCENE.CREATE("point", {"color": tints[k], "intensity": 6, "distance": 9})
+    SCENE.SET(shine, "position", [side, 2.6, along])
+    SCENE.ADD(world, shine)
+    lights = APPEND(lights, paper)
+NEXT k
+
+DIM running AS BOOLEAN = TRUE
+
+SUB OnKey(ev)
+    DIM name$ AS STRING = UCASE$(ev{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "B" THEN SCENE.SET(eye, "bloom", IIF(SCENE.GET(eye, "bloom") > 0, 0, 0.9))
+    IF name$ = "T" THEN SCENE.SET(eye, "tonemap", IIF(SCENE.GET(eye, "tonemap") = "", "aces", ""))
+    IF name$ = "V" THEN SCENE.SET(eye, "vignette", IIF(SCENE.GET(eye, "vignette") > 0, 0, 0.45))
+    IF name$ = "F" THEN SCENE.SET(eye, "aperture", IIF(SCENE.GET(eye, "aperture") > 0, 0, 2.5))
+    IF name$ = "UP" THEN SCENE.SET(eye, "focus", CLAMP(SCENE.GET(eye, "focus") + 1.5, 2, 40))
+    IF name$ = "DOWN" THEN SCENE.SET(eye, "focus", CLAMP(SCENE.GET(eye, "focus") - 1.5, 2, 40))
+ENDSUB
+
+SUB OnQuit(ev)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL OnKey@
+ON "QUIT" CALL OnQuit@
+
+DO
+    DIM now_s AS DOUBLE = SCENE.TIME()
+    FOR k = 0 TO 5
+        SCENE.SET(lights[k], "emissiveintensity", 4 + 1.5 * SIN(now_s * 2.2 + k * 1.7))
+    NEXT k
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 8
+LOOP WHILE running
+
+GL.CLOSE()

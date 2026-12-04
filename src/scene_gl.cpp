@@ -64,6 +64,12 @@ extern uint64_t gl_context_generation();
 #define GL_BLEND_SRC_ALPHA 0x80CB
 #define GL_BLEND_DST_ALPHA 0x80CA
 #endif
+#ifndef GL_RGBA16F
+#define GL_RGBA16F 0x881A
+#endif
+#ifndef GL_HALF_FLOAT
+#define GL_HALF_FLOAT 0x140B
+#endif
 #ifndef GL_TEXTURE_COMPARE_MODE
 #define GL_TEXTURE_COMPARE_MODE 0x884C
 #define GL_TEXTURE_COMPARE_FUNC 0x884D
@@ -181,6 +187,7 @@ struct LitProgram {
     uint64_t last_frame = 0;  // the drawing that last used it
     GLint u_dir_to_light = -1, u_dir_color = -1, u_point_place = -1, u_point_color = -1, u_point_range = -1;
     GLint u_spot_place = -1, u_spot_along = -1, u_spot_color = -1, u_spot_range = -1, u_spot_cone = -1;
+    GLint u_most = -1;
     GLint u_dir_shadow = -1, u_spot_shadow = -1, u_shadow_matrix = -1, u_shadow_params = -1, u_receive = -1;
     GLint u_shadow_map[kMostShadows] = {-1, -1, -1, -1};
 };
@@ -189,6 +196,20 @@ struct LitProgram {
 struct ShadowTarget {
     GLuint framebuffer = 0, texture = 0;
     int size = 0;
+};
+
+const int kLensLevels = 6;
+
+struct LensStep {
+    GLuint framebuffer = 0, texture = 0;
+    int width = 0, height = 0;
+};
+
+struct LensTarget {
+    LensStep scene, sharp, down[kLensLevels], up[kLensLevels];
+    GLuint depth = 0, vao = 0, blur = 0, smaller = 0, wider = 0, last = 0;
+    int width = 0, height = 0, levels = 0;
+    bool floats = false, ready = false;
 };
 
 // What lives in one GL context. It is rebuilt when another context is current.
@@ -203,6 +224,7 @@ struct Context {
     std::unordered_map<std::string, GpuTexture> textures;
     std::unordered_map<int, GLuint> samplers;
     ShadowTarget shadow[kMostShadows];
+    LensTarget lens;
     GLuint checker = 0;
     GLuint timer = 0;
     bool timer_waits = false;
@@ -926,6 +948,7 @@ uint64_t g_light_serial = 0;
 // orthographic camera and 0.
 GLfloat g_camera[4] = {0, 0, 0, 1};
 GLuint g_program_in_use = 0;
+GLfloat g_most = 1.0f;
 
 void use_program(GLuint program) {
     if (program == g_program_in_use) return;
@@ -963,6 +986,7 @@ const char* kLitFragmentShader =
     "in vec2 vUv;\n"
     "uniform vec3 uColor;\n"
     "uniform vec3 uEmissive;\n"
+    "uniform float uMost;\n"
     "uniform vec3 uSpecular;\n"
     "uniform vec3 uParams;\n"
     "uniform vec4 uCamera;\n"
@@ -1192,7 +1216,7 @@ const char* kLitFragmentShader =
     "#if HAS_EMISSIVE_MAP\n"
     "    glow *= texture(uEmissiveMap, vUv * uEmissiveUv.xy + uEmissiveUv.zw).rgb;\n"
     "#endif\n"
-    "    vec3 shown = min(base * gMatt + gMirrored + glow, vec3(1.0));\n"
+    "    vec3 shown = min(base * gMatt + gMirrored + glow, vec3(uMost));\n"
     "    fragColor = vec4(mix(shown, uFogColor, fogShare(vDepth)), alpha);\n"
     "}\n";
 
@@ -1239,7 +1263,7 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
     AT(u_point_place, "uPointPlace") AT(u_point_color, "uPointColor") AT(u_point_range, "uPointRange")
     AT(u_spot_place, "uSpotPlace") AT(u_spot_along, "uSpotAlong") AT(u_spot_color, "uSpotColor")
     AT(u_spot_range, "uSpotRange") AT(u_spot_cone, "uSpotCone")
-    AT(u_dir_shadow, "uDirShadow") AT(u_spot_shadow, "uSpotShadow") AT(u_receive, "uReceive")
+    AT(u_dir_shadow, "uDirShadow") AT(u_spot_shadow, "uSpotShadow") AT(u_receive, "uReceive") AT(u_most, "uMost")
     AT(u_shadow_matrix, "uShadowMatrix") AT(u_shadow_params, "uShadowParams")
     AT(u_shadow_map[0], "uShadowMap0") AT(u_shadow_map[1], "uShadowMap1")
     AT(u_shadow_map[2], "uShadowMap2") AT(u_shadow_map[3], "uShadowMap3")
@@ -1377,8 +1401,9 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
         gl.UniformMatrix4fv(lit->u_mvp, 1, GL_FALSE, mvp_f);
         gl.UniformMatrix4fv(lit->u_world, 1, GL_FALSE, world_f);
         gl.UniformMatrix3fv(lit->u_world_normal_matrix, 1, GL_FALSE, world_normal_f);
-        gl.Uniform3f(lit->u_emissive, (GLfloat)(material->emissive[0] / 255.0), (GLfloat)(material->emissive[1] / 255.0),
-                     (GLfloat)(material->emissive[2] / 255.0));
+        const double glows = material->emissiveintensity / 255.0;
+        gl.Uniform3f(lit->u_emissive, (GLfloat)(material->emissive[0] * glows), (GLfloat)(material->emissive[1] * glows),
+                     (GLfloat)(material->emissive[2] * glows));
         gl.Uniform3f(lit->u_specular, (GLfloat)(material->specular[0] / 255.0), (GLfloat)(material->specular[1] / 255.0),
                      (GLfloat)(material->specular[2] / 255.0));
         gl.Uniform3f(lit->u_params, (GLfloat)material->shininess, (GLfloat)material->metalness,
@@ -1386,6 +1411,7 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
         gl.Uniform4f(lit->u_normal_scale, (GLfloat)material->normalscale, 0, 0, 0);
         const GLfloat receives = mesh.receiveshadow ? 1.0f : 0.0f;
         gl.Uniform1fv(lit->u_receive, 1, &receives);
+        gl.Uniform1fv(lit->u_most, 1, &g_most);
         for (int slot = 1; slot < kMapSlots; slot++) {
             if (!bound[slot]) continue;
             gl.Uniform1i(lit->u_sampler[slot], slot);
@@ -2101,6 +2127,329 @@ void look_from(double view[16], const double eye[3], const double from[3], const
     view[15] = 1;
 }
 
+// What the camera's lens does to a finished picture.
+struct Lens {
+    bool on = false;
+    double exposure = 1, gamma = 1, vignette = 0, bloom = 0, threshold = 1, radius = 0.5, aperture = 0, focus = 10;
+    int tonemap = 0;
+};
+
+Lens lens_of(const Object& camera, View mode) {
+    Lens l;
+    l.exposure = camera.exposure;
+    l.gamma = camera.gamma;
+    l.vignette = camera.vignette;
+    l.bloom = camera.bloom;
+    l.threshold = camera.bloomthreshold;
+    l.radius = camera.bloomradius;
+    l.aperture = camera.aperture;
+    l.focus = camera.focus;
+    l.tonemap = camera.tonemap;
+    l.on = mode == View::Materials && (l.exposure != 1 || l.gamma != 1 || l.vignette > 0 || l.bloom > 0 ||
+                                       l.aperture > 0 || l.tonemap != 0);
+    return l;
+}
+
+const char* kLensVertex =
+    "out vec2 vUv;\n"
+    "void main() {\n"
+    "    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
+    "    vUv = p;\n"
+    "    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n"
+    "}\n";
+
+// uLens: aperture / 100, focus, the largest radius as a part of the height, the height in pixels.
+// uProj: the two numbers of the projection that turn a depth into a distance, 1 for orthographic, far.
+const char* kLensBlur =
+    "in vec2 vUv;\n"
+    "uniform sampler2D uColor;\n"
+    "uniform sampler2D uDepth;\n"
+    "uniform vec4 uLens;\n"
+    "uniform vec4 uProj;\n"
+    "uniform vec4 uTexel;\n"
+    "out vec4 fragColor;\n"
+    "float distanceAt(vec2 uv) {\n"
+    "    float z = texture(uDepth, uv).r;\n"
+    "    if (z >= 1.0) return uProj.w;\n"
+    "    float ndc = z * 2.0 - 1.0;\n"
+    "    return uProj.z > 0.5 ? (uProj.y - ndc) / uProj.x : uProj.y / (ndc + uProj.x);\n"
+    "}\n"
+    "float spread(float d) {\n"
+    "    return min(uLens.x * abs(1.0 - uLens.y / max(d, 1e-6)), uLens.z) * uLens.w;\n"
+    "}\n"
+    "void main() {\n"
+    "    float most = uLens.z * uLens.w;\n"
+    "    float here = distanceAt(vUv);\n"
+    "    float own = spread(here);\n"
+    "    vec3 sum = texture(uColor, vUv).rgb;\n"
+    "    float count = 1.0;\n"
+    "    float grow = max(most * most / 160.0, 0.25);\n"
+    "    float radius = max(grow, 0.5);\n"
+    "    float turn = 0.0;\n"
+    "    for (int i = 0; i < 96; i++) {\n"
+    "        if (radius >= most) break;\n"
+    "        vec2 at = vUv + vec2(cos(turn), sin(turn)) * uTexel.xy * radius;\n"
+    "        at = (floor(at / uTexel.xy) + 0.5) * uTexel.xy;\n"
+    "        float there = distanceAt(at);\n"
+    "        float wide = spread(there);\n"
+    "        if (there > here) wide = clamp(wide, 0.0, own * 2.0);\n"
+    "        float share = smoothstep(radius - 0.5, radius + 0.5, wide);\n"
+    "        sum += mix(sum / count, texture(uColor, at).rgb, share);\n"
+    "        count += 1.0;\n"
+    "        radius += grow / radius;\n"
+    "        turn += 2.39996323;\n"
+    "    }\n"
+    "    fragColor = vec4(sum / count, 1.0);\n"
+    "}\n";
+
+// uHow.x: 1 takes the part above the threshold uHow.y, 0 only makes the picture smaller.
+const char* kLensDown =
+    "in vec2 vUv;\n"
+    "uniform sampler2D uColor;\n"
+    "uniform vec4 uTexel;\n"
+    "uniform vec4 uHow;\n"
+    "out vec4 fragColor;\n"
+    "vec3 bright(vec2 uv) {\n"
+    "    vec3 c = min(texture(uColor, uv).rgb, vec3(64.0));\n"
+    "    if (uHow.x < 0.5) return c;\n"
+    "    float m = max(c.r, max(c.g, c.b));\n"
+    "    return m > 0.0 ? c * (max(m - uHow.y, 0.0) / m) : vec3(0.0);\n"
+    "}\n"
+    "void main() {\n"
+    "    vec2 d = uTexel.xy;\n"
+    "    vec3 c = bright(vUv + vec2(-d.x, -d.y)) + bright(vUv + vec2(d.x, -d.y)) +\n"
+    "             bright(vUv + vec2(-d.x, d.y)) + bright(vUv + vec2(d.x, d.y));\n"
+    "    fragColor = vec4(c * 0.25, 1.0);\n"
+    "}\n";
+
+// The smaller picture uWide, spread by a tent, mixed with the one of this size by uHow.x.
+const char* kLensUp =
+    "in vec2 vUv;\n"
+    "uniform sampler2D uColor;\n"
+    "uniform sampler2D uWide;\n"
+    "uniform vec4 uTexel;\n"
+    "uniform vec4 uHow;\n"
+    "out vec4 fragColor;\n"
+    "void main() {\n"
+    "    vec2 d = uTexel.xy;\n"
+    "    vec3 w = texture(uWide, vUv).rgb * 4.0;\n"
+    "    w += (texture(uWide, vUv + vec2(d.x, 0.0)).rgb + texture(uWide, vUv - vec2(d.x, 0.0)).rgb +\n"
+    "          texture(uWide, vUv + vec2(0.0, d.y)).rgb + texture(uWide, vUv - vec2(0.0, d.y)).rgb) * 2.0;\n"
+    "    w += texture(uWide, vUv + d).rgb + texture(uWide, vUv - d).rgb +\n"
+    "         texture(uWide, vUv + vec2(d.x, -d.y)).rgb + texture(uWide, vUv + vec2(-d.x, d.y)).rgb;\n"
+    "    fragColor = vec4(mix(texture(uColor, vUv).rgb, w / 16.0, uHow.x), 1.0);\n"
+    "}\n";
+
+// uTone: exposure, the tone mapping (0, 1, 2), 1 / gamma, vignette. uGlow.x: bloom.
+// uSize: half the width and half the height in pixels.
+const char* kLensLast =
+    "in vec2 vUv;\n"
+    "uniform sampler2D uColor;\n"
+    "uniform sampler2D uWide;\n"
+    "uniform vec4 uTone;\n"
+    "uniform vec4 uGlow;\n"
+    "uniform vec4 uSize;\n"
+    "out vec4 fragColor;\n"
+    "void main() {\n"
+    "    vec3 c = texture(uColor, vUv).rgb;\n"
+    "    if (uGlow.x > 0.0) c += uGlow.x * texture(uWide, vUv).rgb;\n"
+    "    c *= uTone.x;\n"
+    "    if (uTone.y > 1.5) c = clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);\n"
+    "    else if (uTone.y > 0.5) c = c / (1.0 + c);\n"
+    "    else c = min(c, vec3(1.0));\n"
+    "    if (uTone.z != 1.0) c = pow(max(c, vec3(0.0)), vec3(uTone.z));\n"
+    "    if (uTone.w > 0.0) {\n"
+    "        vec2 q = (vUv - 0.5) * 2.0 * uSize.xy;\n"
+    "        c *= 1.0 - uTone.w * dot(q, q) / dot(uSize.xy, uSize.xy);\n"
+    "    }\n"
+    "    fragColor = vec4(c, 1.0);\n"
+    "}\n";
+
+const int kLargestLensSide = 8192;
+
+void lens_texture(GLuint& texture, int w, int h, bool floats, bool smooth) {
+    if (!texture) glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    if (floats) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+    else glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, smooth ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, smooth ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+}
+
+bool lens_step(LensStep& s, int w, int h, bool floats) {
+    lens_texture(s.texture, w, h, floats, true);
+    if (!s.framebuffer) gl.GenFramebuffers(1, &s.framebuffer);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, s.framebuffer);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s.texture, 0);
+    s.width = w;
+    s.height = h;
+    return gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+}
+
+// The pictures the lens draws into, in the size of the drawing: the scene with
+// its depths, the scene after the depth of field, and the smaller ones of bloom.
+bool lens_pictures(int w, int h, bool floats) {
+    LensTarget& t = g_context.lens;
+    gl.ActiveTexture(GL_TEXTURE0);
+    bool ok = lens_step(t.scene, w, h, floats);
+    if (!t.depth) glGenTextures(1, &t.depth);
+    glBindTexture(GL_TEXTURE_2D, t.depth);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, w, h, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, t.depth, 0);
+    ok = ok && gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    ok = ok && lens_step(t.sharp, w, h, floats);
+    t.levels = 0;
+    int lw = w, lh = h;
+    for (int i = 0; ok && i < kLensLevels; i++) {
+        lw = std::max(1, lw / 2);
+        lh = std::max(1, lh / 2);
+        ok = lens_step(t.down[i], lw, lh, floats) && lens_step(t.up[i], lw, lh, floats);
+        t.levels = i + 1;
+        if (lw <= 4 || lh <= 4) break;
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    t.width = w;
+    t.height = h;
+    t.floats = floats;
+    t.ready = ok;
+    return ok;
+}
+
+void lens_programs(const char* fn) {
+    LensTarget& t = g_context.lens;
+    if (t.last) return;
+    t.blur = link_program(kLensVertex, kLensBlur, fn);
+    t.smaller = link_program(kLensVertex, kLensDown, fn);
+    t.wider = link_program(kLensVertex, kLensUp, fn);
+    t.last = link_program(kLensVertex, kLensLast, fn);
+    gl.GenVertexArrays(1, &t.vao);
+}
+
+// One step: `program` draws a triangle over the whole of `into` (0 for the
+// framebuffer `outer`), reading `first` in slot 0 and `second` in slot 1.
+void lens_draw(GLuint program, GLuint into, int w, int h, GLuint first, GLuint second) {
+    gl.BindFramebuffer(GL_FRAMEBUFFER, into);
+    glViewport(0, 0, w, h);
+    gl.ActiveTexture((GLenum)(GL_TEXTURE0 + 1));
+    glBindTexture(GL_TEXTURE_2D, second);
+    gl.ActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, first);
+    gl.Uniform1i(gl.GetUniformLocation(program, "uColor"), 0);
+    GLint second_at = gl.GetUniformLocation(program, "uWide");
+    if (second_at < 0) second_at = gl.GetUniformLocation(program, "uDepth");
+    if (second_at >= 0) gl.Uniform1i(second_at, 1);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
+void lens_set(GLuint program, const char* name, double a, double b, double c, double d) {
+    gl.Uniform4f(gl.GetUniformLocation(program, name), (GLfloat)a, (GLfloat)b, (GLfloat)c, (GLfloat)d);
+}
+
+// While it lives, a drawing goes into the lens's picture; finish() takes it
+// through the steps into the framebuffer that was bound before.
+struct LensPass {
+    Lens lens;
+    GLint outer = 0, outer_viewport[4] = {0, 0, 0, 0};
+    int width = 0, height = 0;
+    bool open = false;
+
+    LensPass(const Lens& l, int w, int h, const char* fn) : lens(l), width(w), height(h) {
+        if (!lens.on) return;
+        if (w > kLargestLensSide || h > kLargestLensSide)
+            fail(fn, "a camera with a lens draws pictures up to " + std::to_string(kLargestLensSide) + " pixels a side");
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &outer);
+        glGetIntegerv(GL_VIEWPORT, outer_viewport);
+        lens_programs(fn);
+        LensTarget& t = g_context.lens;
+        if (!t.ready || t.width != w || t.height != h) {
+            if (!lens_pictures(w, h, true) && !lens_pictures(w, h, false)) {
+                gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)outer);
+                t.ready = false;
+                fail(fn, "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h));
+            }
+        }
+        gl.BindFramebuffer(GL_FRAMEBUFFER, t.scene.framebuffer);
+        glViewport(0, 0, w, h);
+        g_most = t.floats ? 64.0f : 1.0f;
+        open = true;
+    }
+    ~LensPass() {
+        if (!open) return;
+        g_most = 1.0f;
+        gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)outer);
+    }
+    LensPass(const LensPass&) = delete;
+    LensPass& operator=(const LensPass&) = delete;
+
+    void finish(const double projection[16], double far_plane) {
+        if (!open) return;
+        open = false;
+        g_most = 1.0f;
+        LensTarget& t = g_context.lens;
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_BLEND);
+        glDepthMask(GL_FALSE);
+        gl.BindVertexArray(t.vao);
+        gl.BindSampler(0, 0);
+        gl.BindSampler(1, 0);
+        GLuint shown = t.scene.texture;
+        if (lens.aperture > 0) {
+            gl.UseProgram(t.blur);
+            lens_set(t.blur, "uLens", lens.aperture / 100.0, lens.focus, 0.02, height);
+            lens_set(t.blur, "uProj", projection[10], projection[14], projection[11] == 0 ? 1 : 0, far_plane);
+            lens_set(t.blur, "uTexel", 1.0 / width, 1.0 / height, 0, 0);
+            lens_draw(t.blur, t.sharp.framebuffer, width, height, shown, t.depth);
+            shown = t.sharp.texture;
+        }
+        GLuint glow = 0;
+        if (lens.bloom > 0 && t.levels > 0) {
+            gl.UseProgram(t.smaller);
+            GLuint from = shown;
+            int from_w = width, from_h = height;
+            for (int i = 0; i < t.levels; i++) {
+                lens_set(t.smaller, "uTexel", 0.5 / from_w, 0.5 / from_h, 0, 0);
+                lens_set(t.smaller, "uHow", i == 0 ? 1 : 0, lens.threshold, 0, 0);
+                lens_draw(t.smaller, t.down[i].framebuffer, t.down[i].width, t.down[i].height, from, 0);
+                from = t.down[i].texture;
+                from_w = t.down[i].width;
+                from_h = t.down[i].height;
+            }
+            gl.UseProgram(t.wider);
+            GLuint wide = t.down[t.levels - 1].texture;
+            int wide_w = t.down[t.levels - 1].width, wide_h = t.down[t.levels - 1].height;
+            for (int i = t.levels - 2; i >= 0; i--) {
+                lens_set(t.wider, "uTexel", 1.0 / wide_w, 1.0 / wide_h, 0, 0);
+                lens_set(t.wider, "uHow", lens.radius, 0, 0, 0);
+                lens_draw(t.wider, t.up[i].framebuffer, t.up[i].width, t.up[i].height, t.down[i].texture, wide);
+                wide = t.up[i].texture;
+                wide_w = t.up[i].width;
+                wide_h = t.up[i].height;
+            }
+            glow = wide;
+        }
+        gl.UseProgram(t.last);
+        lens_set(t.last, "uTone", lens.exposure, lens.tonemap, 1.0 / lens.gamma, lens.vignette);
+        lens_set(t.last, "uGlow", glow ? lens.bloom : 0, 0, 0, 0);
+        lens_set(t.last, "uSize", width * 0.5, height * 0.5, 0, 0);
+        lens_draw(t.last, (GLuint)outer, width, height, shown, glow);
+        glViewport(outer_viewport[0], outer_viewport[1], outer_viewport[2], outer_viewport[3]);
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + 1));
+        glBindTexture(GL_TEXTURE_2D, 0);
+        gl.ActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        gl.UseProgram(0);
+        g_program_in_use = 0;
+        g_stats.lens = true;
+    }
+};
+
 }  // namespace
 
 void install_backend() { viewport_aspect = current_aspect; }
@@ -2139,8 +2488,10 @@ void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
 
     {
         Drawing drawing(fn);
+        LensPass lens(lens_of(camera, root.view), width, height, fn);
         clear_to(root.background, root.view);
         draw_tree(scene_handle, root_world, view, projection, root.view);
+        lens.finish(projection, camera.far_plane);
     }
     drop_freed_geometries();
 }
@@ -2162,8 +2513,10 @@ void snapshot(int64_t scene_handle, int64_t camera_handle, const std::string& pa
         glViewport(0, 0, width, height);
         {
             Drawing drawing(fn);
+            LensPass lens(lens_of(camera, mode), width, height, fn);
             clear_to(root.background, mode);
             draw_tree(scene_handle, root_world, view, projection, mode);
+            lens.finish(projection, camera.far_plane);
         }
         picture.write_png(path, fn);
     }
