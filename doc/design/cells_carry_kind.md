@@ -8,6 +8,13 @@ measured and what is not, and the choices still open inside them.
 
 State: main at 42162e75, 2026-12-04.
 
+**Decided 2026-12-04:** the five proposals of the table at the end, as
+written. Prototype VM cells for arrays and maps behind a switch, then go
+or stop; order #1298-#1300 and the USE capture leak, prototype, stage 7,
+stage 6; guessing fixes stay parked; `-c` refuses NONE into a `$`
+variable without a conversion, after a sweep; TYPE instances get a tag of
+their own now.
+
 ## The rule
 
 A compiled program never decides what a value is from its bits, a range,
