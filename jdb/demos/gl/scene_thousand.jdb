@@ -1,0 +1,80 @@
+' SCENE demo - a thousand spheres in fog, with a pane of glass in front.
+' Once a second it prints how many meshes were drawn and how many lay
+' outside the picture and were left out.
+' Needs a build with GFX OPENGL. ESC or the close button ends it.
+' With a .png file name as argument it writes one picture, prints the
+' numbers and ends:
+'   jdBasic scene_thousand.jdb out.png
+
+DIM sky AS ARRAY = [40, 60, 90]
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": sky, "fog": "linear", "fogcolor": sky, "fognear": 8, "fogfar": 45})
+DIM rig AS INTEGER = SCENE.CREATE("group")
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 55, "position": [0, 0, 6], "far": 60})
+SCENE.ADD(world, rig)
+SCENE.ADD(rig, eye)
+
+SCENE.ADD(world, SCENE.CREATE("directional", {"position": [4, 8, 6], "intensity": 0.9}))
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [200, 220, 255], "groundcolor": [60, 50, 40], "intensity": 0.35}))
+
+DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.45, "widthsegments": 16, "heightsegments": 8})
+DIM clay AS INTEGER = SCENE.CREATE("lambert", {"color": [220, 120, 60]})
+DIM n_side AS INTEGER = 10
+FOR i = 0 TO n_side * n_side * n_side - 1
+    DIM gx AS INTEGER = i MOD n_side
+    DIM gy AS INTEGER = INT(i / n_side) MOD n_side
+    DIM gz AS INTEGER = INT(i / (n_side * n_side))
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": ball, "material": clay, _
+        "position": [(gx - 4.5) * 3, (gy - 4.5) * 3, (gz - 4.5) * 3]}))
+NEXT
+
+DIM glass AS INTEGER = SCENE.CREATE("standard", {"color": [120, 210, 255], "opacity": 0.35, "transparent": TRUE, "roughness": 0.2})
+SCENE.ADD(eye, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 1.2, "height": 0.8}), _
+    "material": glass, "position": [0.5, -0.2, -2.5]}))
+
+SUB Aim(seconds AS DOUBLE)
+    SCENE.SET(rig, "rotation", [SIN(seconds / 5) * 20, seconds * 12, 0])
+ENDSUB
+
+FUNC Numbers$() AS STRING
+    DIM st AS MAP = SCENE.STATS()
+    RETURN "drawn " + STR$(st{"draw_calls"}) + ", outside " + STR$(st{"culled"}) + ", " + STR$(ROUND(st{"cpu_ms"}, 1)) + " ms"
+ENDFUNC
+
+' Element 0 of OS.ARGS is the program itself.
+DIM args AS ARRAY = OS.ARGS()
+IF LEN(args) >= 2 ANDALSO ENDSWITH(LCASE$(args[1]), ".png") THEN
+    Aim(2.0)
+    SCENE.SNAPSHOT(world, eye, args[1], 960, 540)
+    PRINT Numbers$()
+    END
+ENDIF
+
+GL.WINDOW(960, 540, "SCENE - a thousand spheres")
+
+DIM running AS BOOLEAN = TRUE
+
+SUB HandleKey(key_data AS VARIANT)
+    DIM key_name$ AS STRING = key_data[0]{"key"}
+    IF key_name$ = "Escape" THEN running = FALSE
+ENDSUB
+
+SUB HandleQuit(quit_data AS VARIANT)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL HandleKey@
+ON "QUIT" CALL HandleQuit@
+
+DIM shown_at AS DOUBLE = TICK()
+DO
+    Aim(SCENE.TIME())
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    IF TICK() - shown_at >= 1000 THEN
+        PRINT Numbers$()
+        shown_at = TICK()
+    ENDIF
+    SLEEP 16
+LOOP WHILE running
+
+GL.CLOSE()

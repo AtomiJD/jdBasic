@@ -12,7 +12,7 @@ namespace scene {
 
 enum class Kind { Scene, Group, Mesh, Perspective, Orthographic, Box, Sphere, Plane, Cylinder, Torus,
                   Geometry, Basic, Normal, Ambient, Hemisphere, Directional, Point, Spot, Lambert, Phong,
-                  Standard };
+                  Standard, Texture };
 
 // The triangles of a geometry, as the backend draws them.
 struct Shape {
@@ -30,6 +30,24 @@ const size_t kMostVertices = 4000000;
 
 // What is drawn in place of the materials.
 enum class View { Materials, Normals, Uv, Wireframe, Overdraw };
+
+// The pictures a material can carry, in the order of Object::maps.
+enum MapUse { ColorMap, EmissiveMap, NormalMap, RoughnessMap, MetalnessMap, kMapSlots };
+
+// One picture of a material: a "texture" object, or the path of a file.
+struct MapSlot {
+    std::string path;
+    int64_t texture = 0;
+};
+
+// A picture file and how it is laid on, as a material slot resolves to it.
+// `file` is empty when the slot holds nothing.
+struct Lookup {
+    std::string file;
+    int wraps = 0, wrapt = 0;  // 0 repeat, 1 clamp, 2 mirror
+    bool nearest = false, mipmaps = true;
+    double repeat[2] = {1, 1}, offset[2] = {0, 0};
+};
 
 struct Object {
     Kind kind = Kind::Group;
@@ -73,7 +91,19 @@ struct Object {
     double emissive[3] = {0, 0, 0};
     double specular[3] = {17, 17, 17};
     double shininess = 30, metalness = 0, roughness = 1;
-    std::string map;  // path of the picture a "basic" material lays on the mesh
+    MapSlot maps[kMapSlots];
+    double normalscale = 1, opacity = 1;
+    bool transparent = false;
+    bool frustumculled = true;
+
+    int fog = 0;  // 0 none, 1 linear, 2 exp2
+    double fogcolor[3] = {255, 255, 255};
+    double fognear = 1, fogfar = 1000, fogdensity = 0.00025;
+
+    std::string file;
+    int wraps = 0, wrapt = 0;  // 0 repeat, 1 clamp, 2 mirror
+    bool nearest = false, mipmaps = true;
+    double repeat[2] = {1, 1}, offset[2] = {0, 0};
 };
 
 // A property value on its way in or out. On the way in only Number, Vector,
@@ -93,6 +123,7 @@ bool is_camera(Kind k);
 bool is_geometry(Kind k);
 bool is_material(Kind k);
 bool is_light(Kind k);
+bool is_texture(Kind k);
 // A material that shows what the lights give it.
 bool is_lit(Kind k);
 const char* kind_name(Kind k);
@@ -122,6 +153,9 @@ void projection_matrix(const Object& camera, double out[16], const char* fn, dou
 const Shape& shape_of(const Object& geometry);
 std::shared_ptr<const Shape> build_shape(const Object& geometry);
 
+// What one of the pictures of a material resolves to.
+Lookup lookup_of(const Object& material, int slot);
+
 // The world box around the visible meshes of a node and below. false when
 // there is none.
 bool world_bounds(int64_t handle, double lo[3], double hi[3]);
@@ -137,7 +171,7 @@ std::vector<std::string> own_properties(Kind k);
 
 // What the last drawing did.
 struct Stats {
-    int64_t draw_calls = 0, triangles = 0, skipped = 0, lights = 0, programs = 0;
+    int64_t draw_calls = 0, triangles = 0, skipped = 0, culled = 0, lights = 0, programs = 0;
     double cpu_ms = 0, gpu_ms = -1;
     int64_t texture_bytes = 0;
     std::vector<std::string> warnings;

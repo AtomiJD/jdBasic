@@ -292,6 +292,7 @@ void register_scene_builtins(VM& vm) {
         fields->set("draw_calls", Value::make_i64(s.draw_calls));
         fields->set("triangles", Value::make_i64(s.triangles));
         fields->set("skipped", Value::make_i64(s.skipped));
+        fields->set("culled", Value::make_i64(s.culled));
         fields->set("lights", Value::make_i64(s.lights));
         fields->set("programs", Value::make_i64(s.programs));
         fields->set("cpu_ms", Value::make_f64(s.cpu_ms));

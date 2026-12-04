@@ -13,6 +13,7 @@
 #endif
 #include <GL/gl.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -49,6 +50,12 @@ extern uint64_t gl_context_generation();
 #ifndef GL_TEXTURE0
 #define GL_TEXTURE0 0x84C0
 #define GL_ACTIVE_TEXTURE 0x84E0
+#endif
+#ifndef GL_CLAMP_TO_EDGE
+#define GL_CLAMP_TO_EDGE 0x812F
+#endif
+#ifndef GL_MIRRORED_REPEAT
+#define GL_MIRRORED_REPEAT 0x8370
 #endif
 #ifndef GL_TIME_ELAPSED
 #define GL_TIME_ELAPSED 0x88BF
@@ -97,6 +104,7 @@ struct GlFunctions {
     void   (APIENTRY *Uniform4f)(GLint, GLfloat, GLfloat, GLfloat, GLfloat);
     void   (APIENTRY *Uniform2fv)(GLint, GLsizei, const GLfloat*);
     void   (APIENTRY *Uniform3fv)(GLint, GLsizei, const GLfloat*);
+    void   (APIENTRY *GenerateMipmap)(GLenum);
     void   (APIENTRY *UniformMatrix3fv)(GLint, GLsizei, GLboolean, const GLfloat*);
     void   (APIENTRY *UniformMatrix4fv)(GLint, GLsizei, GLboolean, const GLfloat*);
     void   (APIENTRY *GenFramebuffers)(GLsizei, GLuint*);
@@ -137,7 +145,10 @@ struct LitProgram {
     GLuint id = 0;
     uint64_t lights_serial = 0;  // the drawing whose lights it holds
     GLint u_mvp = -1, u_world = -1, u_world_normal_matrix = -1, u_color = -1, u_emissive = -1, u_specular = -1;
-    GLint u_params = -1, u_camera = -1, u_map = -1, u_ambient = -1, u_hemi_sky = -1, u_hemi_ground = -1;
+    GLint u_params = -1, u_camera = -1, u_ambient = -1, u_hemi_sky = -1, u_hemi_ground = -1;
+    GLint u_sampler[kMapSlots] = {-1, -1, -1, -1, -1}, u_uv[kMapSlots] = {-1, -1, -1, -1, -1};
+    GLint u_alpha = -1, u_fog = -1, u_fog_color = -1, u_depth_row = -1, u_normal_scale = -1;
+    uint64_t last_frame = 0;  // the drawing that last used it
     GLint u_dir_to_light = -1, u_dir_color = -1, u_point_place = -1, u_point_color = -1, u_point_range = -1;
     GLint u_spot_place = -1, u_spot_along = -1, u_spot_color = -1, u_spot_range = -1, u_spot_cone = -1;
 };
@@ -148,7 +159,7 @@ struct Context {
     uint64_t generation = 0;
     GLuint program = 0;
     GLint u_mvp = -1, u_normal_matrix = -1, u_world_normal_matrix = -1, u_mode = -1, u_color = -1;
-    GLint u_map = -1, u_has_map = -1;
+    GLint u_map = -1, u_has_map = -1, u_map_uv = -1, u_alpha = -1, u_fog = -1, u_fog_color = -1, u_depth_row = -1;
     std::unordered_map<uint32_t, LitProgram> lit;
     std::unordered_map<int64_t, GpuGeometry> geometries;
     std::unordered_map<std::string, GpuTexture> textures;
@@ -179,6 +190,8 @@ const char* kVertexShader =
     "uniform mat4 uMvp;\n"
     "uniform mat3 uNormalMatrix;\n"
     "uniform mat3 uWorldNormalMatrix;\n"
+    "uniform vec4 uDepthRow;\n"
+    "out float vDepth;\n"
     "out vec3 vNormal;\n"
     "out vec3 vWorldNormal;\n"
     "out vec2 vUv;\n"
@@ -187,6 +200,7 @@ const char* kVertexShader =
     "    vNormal = uNormalMatrix * aNormal;\n"
     "    vWorldNormal = uWorldNormalMatrix * aNormal;\n"
     "    vUv = aUv;\n"
+    "    vDepth = dot(uDepthRow, vec4(aPosition, 1.0));\n"
     "    int corner = gl_VertexID % 3;\n"
     "    vCorner = vec3(corner == 0 ? 1.0 : 0.0, corner == 1 ? 1.0 : 0.0, corner == 2 ? 1.0 : 0.0);\n"
     "    gl_Position = uMvp * vec4(aPosition, 1.0);\n"
@@ -204,7 +218,18 @@ const char* kFragmentShader =
     "uniform vec3 uColor;\n"
     "uniform sampler2D uMap;\n"
     "uniform int uHasMap;\n"
+    "uniform vec4 uMapUv;\n"
+    "uniform vec4 uAlpha;\n"
+    "uniform vec4 uFog;\n"
+    "uniform vec3 uFogColor;\n"
+    "in float vDepth;\n"
     "out vec4 fragColor;\n"
+    "float fogShare(float d) {\n"
+    "    if (uFog.x < 0.5) return 0.0;\n"
+    "    if (uFog.x < 1.5) return clamp((d - uFog.y) / (uFog.z - uFog.y), 0.0, 1.0);\n"
+    "    float e = uFog.w * d;\n"
+    "    return 1.0 - exp(-e * e);\n"
+    "}\n"
     "void main() {\n"
     "    if (uMode == 1) {\n"
     "        fragColor = vec4(normalize(vNormal) * 0.5 + 0.5, 1.0);\n"
@@ -222,8 +247,13 @@ const char* kFragmentShader =
     "        fragColor = vec4(normalize(vWorldNormal) * 0.5 + 0.5, 1.0);\n"
     "    } else {\n"
     "        vec3 base = uColor;\n"
-    "        if (uHasMap == 1) base *= texture(uMap, vUv).rgb;\n"
-    "        fragColor = vec4(base, 1.0);\n"
+    "        float alpha = uAlpha.x;\n"
+    "        if (uHasMap == 1) {\n"
+    "            vec4 texel = texture(uMap, vUv * uMapUv.xy + uMapUv.zw);\n"
+    "            base *= texel.rgb;\n"
+    "            alpha *= mix(1.0, texel.a, uAlpha.y);\n"
+    "        }\n"
+    "        fragColor = vec4(mix(base, uFogColor, fogShare(vDepth)), alpha);\n"
     "    }\n"
     "}\n";
 
@@ -242,7 +272,7 @@ void load_functions(const char* fn) {
     LOAD(GenVertexArrays) LOAD(DeleteVertexArrays) LOAD(BindVertexArray)
     LOAD(VertexAttribPointer) LOAD(EnableVertexAttribArray) LOAD(GetUniformLocation)
     LOAD(Uniform1i) LOAD(Uniform3f) LOAD(UniformMatrix3fv) LOAD(UniformMatrix4fv)
-    LOAD(Uniform4f) LOAD(Uniform2fv) LOAD(Uniform3fv)
+    LOAD(Uniform4f) LOAD(Uniform2fv) LOAD(Uniform3fv) LOAD(GenerateMipmap)
     LOAD(GenFramebuffers) LOAD(DeleteFramebuffers) LOAD(BindFramebuffer)
     LOAD(GenRenderbuffers) LOAD(DeleteRenderbuffers) LOAD(BindRenderbuffer)
     LOAD(RenderbufferStorage) LOAD(FramebufferRenderbuffer) LOAD(CheckFramebufferStatus)
@@ -335,6 +365,11 @@ void build_program(const char* fn) {
     g_context.u_color = gl.GetUniformLocation(program, "uColor");
     g_context.u_map = gl.GetUniformLocation(program, "uMap");
     g_context.u_has_map = gl.GetUniformLocation(program, "uHasMap");
+    g_context.u_map_uv = gl.GetUniformLocation(program, "uMapUv");
+    g_context.u_alpha = gl.GetUniformLocation(program, "uAlpha");
+    g_context.u_fog = gl.GetUniformLocation(program, "uFog");
+    g_context.u_fog_color = gl.GetUniformLocation(program, "uFogColor");
+    g_context.u_depth_row = gl.GetUniformLocation(program, "uDepthRow");
 }
 
 void drop_hidden_context() {
@@ -457,6 +492,8 @@ void drop_freed_geometries() {
 
 Stats g_stats;
 uint64_t g_frame = 0;
+// The builtin a drawing runs for, for the errors raised while it draws.
+const char* g_drawing_fn = "SCENE";
 const size_t kMostWarnings = 32;
 
 // The same warning is kept once per drawing.
@@ -499,10 +536,13 @@ GLuint checker_texture() {
 
 // Loads the file once per context. The first row of the texture is the
 // bottom row of the picture, so v grows upwards.
-GpuTexture& gpu_texture(const std::string& path) {
-    auto found = g_context.textures.find(path);
+GpuTexture& gpu_texture(const Lookup& look) {
+    const std::string& path = look.file;
+    const std::string key = path + '\n' + std::to_string(look.wraps) + std::to_string(look.wrapt) +
+                            (look.nearest ? 'n' : 'l') + (look.mipmaps ? 'm' : '-');
+    auto found = g_context.textures.find(key);
     if (found != g_context.textures.end()) return found->second;
-    GpuTexture& t = g_context.textures[path];
+    GpuTexture& t = g_context.textures[key];
 
     SDL_Surface* loaded = IMG_Load(path.c_str());
     if (!loaded) { t.why_not = SDL_GetError(); return t; }
@@ -537,10 +577,15 @@ GpuTexture& gpu_texture(const std::string& path) {
     glGenTextures(1, &t.id);
     glBindTexture(GL_TEXTURE_2D, t.id);
     upload_rgba(w, h, texels.data());
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    static const GLint wraps[3] = {GL_REPEAT, GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT};
+    const bool mips = look.mipmaps && gl.GenerateMipmap != nullptr;
+    if (mips) gl.GenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                    look.nearest ? (mips ? GL_NEAREST_MIPMAP_NEAREST : GL_NEAREST)
+                                 : (mips ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR));
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, look.nearest ? GL_NEAREST : GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wraps[look.wraps]);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wraps[look.wrapt]);
     t.bytes = (int64_t)w * (int64_t)h * 4;
     return t;
 }
@@ -562,11 +607,25 @@ void close_textures() {
 
 // One drawing, from the first clear to the last mesh: it resets the stats,
 // times the drawing and closes the books when it goes.
+// Lets go of the lit programs the drawing did not use, once there are many.
+void close_programs() {
+    const size_t kKept = 64;
+    for (auto it = g_context.lit.begin(); it != g_context.lit.end();) {
+        if (g_context.lit.size() > kKept && it->second.last_frame != g_frame) {
+            if (it->second.id) gl.DeleteProgram(it->second.id);
+            it = g_context.lit.erase(it);
+            continue;
+        }
+        ++it;
+    }
+}
+
 struct Drawing {
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
     bool timed = false;
 
-    Drawing() {
+    explicit Drawing(const char* fn) {
+        g_drawing_fn = fn;
         g_stats = Stats();
         g_frame++;
 #ifndef __EMSCRIPTEN__
@@ -586,6 +645,7 @@ struct Drawing {
             g_context.timer_waits = true;
         }
         close_textures();
+        close_programs();
         g_stats.cpu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     }
     Drawing(const Drawing&) = delete;
@@ -635,11 +695,14 @@ const char* kLitVertexShader =
     "uniform mat4 uWorld;\n"
     "uniform mat3 uWorldNormalMatrix;\n"
     "out vec3 vWorldNormal;\n"
+    "uniform vec4 uDepthRow;\n"
+    "out float vDepth;\n"
     "out vec3 vWorldPlace;\n"
     "out vec2 vUv;\n"
     "void main() {\n"
     "    vWorldNormal = uWorldNormalMatrix * aNormal;\n"
     "    vWorldPlace = (uWorld * vec4(aPosition, 1.0)).xyz;\n"
+    "    vDepth = dot(uDepthRow, vec4(aPosition, 1.0));\n"
     "    vUv = aUv;\n"
     "    gl_Position = uMvp * vec4(aPosition, 1.0);\n"
     "}\n";
@@ -658,6 +721,28 @@ const char* kLitFragmentShader =
     "uniform vec3 uParams;\n"
     "uniform vec4 uCamera;\n"
     "uniform vec3 uAmbient;\n"
+    "uniform vec4 uMapUv;\n"
+    "uniform vec4 uAlpha;\n"
+    "uniform vec4 uFog;\n"
+    "uniform vec3 uFogColor;\n"
+    "in float vDepth;\n"
+    "#if HAS_EMISSIVE_MAP\n"
+    "uniform sampler2D uEmissiveMap;\n"
+    "uniform vec4 uEmissiveUv;\n"
+    "#endif\n"
+    "#if HAS_NORMAL_MAP\n"
+    "uniform sampler2D uNormalMap;\n"
+    "uniform vec4 uNormalUv;\n"
+    "uniform vec4 uNormalScale;\n"
+    "#endif\n"
+    "#if HAS_ROUGH_MAP\n"
+    "uniform sampler2D uRoughMap;\n"
+    "uniform vec4 uRoughUv;\n"
+    "#endif\n"
+    "#if HAS_METAL_MAP\n"
+    "uniform sampler2D uMetalMap;\n"
+    "uniform vec4 uMetalUv;\n"
+    "#endif\n"
     "#if HAS_MAP\n"
     "uniform sampler2D uMap;\n"
     "#endif\n"
@@ -682,6 +767,12 @@ const char* kLitFragmentShader =
     "uniform vec2 uSpotCone[N_SPOT];\n"
     "#endif\n"
     "out vec4 fragColor;\n"
+    "float fogShare(float d) {\n"
+    "    if (uFog.x < 0.5) return 0.0;\n"
+    "    if (uFog.x < 1.5) return clamp((d - uFog.y) / (uFog.z - uFog.y), 0.0, 1.0);\n"
+    "    float e = uFog.w * d;\n"
+    "    return 1.0 - exp(-e * e);\n"
+    "}\n"
     "vec3 gNormal;\n"
     "vec3 gToCamera;\n"
     "vec3 gMirror0;\n"
@@ -723,15 +814,42 @@ const char* kLitFragmentShader =
     "}\n"
     "void main() {\n"
     "    vec3 base = uColor;\n"
+    "    float alpha = uAlpha.x;\n"
     "#if HAS_MAP\n"
-    "    base *= texture(uMap, vUv).rgb;\n"
+    "    vec4 texel = texture(uMap, vUv * uMapUv.xy + uMapUv.zw);\n"
+    "    base *= texel.rgb;\n"
+    "    alpha *= mix(1.0, texel.a, uAlpha.y);\n"
     "#endif\n"
     "    gNormal = normalize(vWorldNormal);\n"
+    "#if HAS_NORMAL_MAP\n"
+    "    vec2 bendUv = vUv * uNormalUv.xy + uNormalUv.zw;\n"
+    "    vec3 q0 = dFdx(vWorldPlace);\n"
+    "    vec3 q1 = dFdy(vWorldPlace);\n"
+    "    vec2 st0 = dFdx(bendUv);\n"
+    "    vec2 st1 = dFdy(bendUv);\n"
+    "    vec3 q1perp = cross(q1, gNormal);\n"
+    "    vec3 q0perp = cross(gNormal, q0);\n"
+    "    vec3 alongU = q1perp * st0.x + q0perp * st1.x;\n"
+    "    vec3 alongV = q1perp * st0.y + q0perp * st1.y;\n"
+    "    float longest = max(dot(alongU, alongU), dot(alongV, alongV));\n"
+    "    float unit = longest == 0.0 ? 0.0 : inversesqrt(longest);\n"
+    "    vec3 bend = texture(uNormalMap, bendUv).xyz * 2.0 - 1.0;\n"
+    "    bend.xy *= uNormalScale.x;\n"
+    "    gNormal = normalize(alongU * (bend.x * unit) + alongV * (bend.y * unit) + gNormal * bend.z);\n"
+    "#endif\n"
     "    gToCamera = uCamera.w > 0.5 ? normalize(uCamera.xyz - vWorldPlace) : normalize(uCamera.xyz);\n"
     "    gMatt = uAmbient;\n"
     "    gMirrored = vec3(0.0);\n"
-    "    gAlpha = max(uParams.z * uParams.z, 0.002);\n"
-    "    gMirror0 = mix(vec3(0.04), base, uParams.y);\n"
+    "    float rough = uParams.z;\n"
+    "    float metal = uParams.y;\n"
+    "#if HAS_ROUGH_MAP\n"
+    "    rough *= texture(uRoughMap, vUv * uRoughUv.xy + uRoughUv.zw).g;\n"
+    "#endif\n"
+    "#if HAS_METAL_MAP\n"
+    "    metal *= texture(uMetalMap, vUv * uMetalUv.xy + uMetalUv.zw).b;\n"
+    "#endif\n"
+    "    gAlpha = max(rough * rough, 0.002);\n"
+    "    gMirror0 = mix(vec3(0.04), base, metal);\n"
     "#if N_HEMI > 0\n"
     "    for (int i = 0; i < N_HEMI; i++) gMatt += mix(uHemiGround[i], uHemiSky[i], gNormal.y * 0.5 + 0.5);\n"
     "#endif\n"
@@ -758,22 +876,33 @@ const char* kLitFragmentShader =
     "    }\n"
     "#endif\n"
     "#if MATERIAL == 3\n"
-    "    base *= 1.0 - uParams.y;\n"
+    "    base *= 1.0 - metal;\n"
     "#endif\n"
-    "    fragColor = vec4(base * gMatt + gMirrored + uEmissive, 1.0);\n"
+    "    vec3 glow = uEmissive;\n"
+    "#if HAS_EMISSIVE_MAP\n"
+    "    glow *= texture(uEmissiveMap, vUv * uEmissiveUv.xy + uEmissiveUv.zw).rgb;\n"
+    "#endif\n"
+    "    vec3 shown = min(base * gMatt + gMirrored + glow, vec3(1.0));\n"
+    "    fragColor = vec4(mix(shown, uFogColor, fogShare(vDepth)), alpha);\n"
     "}\n";
 
 // The program for one material kind, a map or none, and the numbers of lights.
-LitProgram& lit_program(Kind material, bool has_map, const char* fn) {
+LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char* fn) {
+    const bool has_map = bound[ColorMap] != 0;
     const int n_hemi = (int)g_lights.hemi_sky.size() / 3, n_dir = (int)g_lights.dir_color.size() / 3;
     const int n_point = (int)g_lights.point_color.size() / 3, n_spot = (int)g_lights.spot_color.size() / 3;
     const int kind = material == Kind::Lambert ? 1 : material == Kind::Phong ? 2 : 3;
-    const uint32_t key = (uint32_t)kind | (has_map ? 4u : 0u) | (uint32_t)n_dir << 3 | (uint32_t)n_point << 7 |
-                         (uint32_t)n_spot << 11 | (uint32_t)n_hemi << 15;
+    uint32_t key = (uint32_t)kind | (uint32_t)n_dir << 7 | (uint32_t)n_point << 11 | (uint32_t)n_spot << 15 |
+                   (uint32_t)n_hemi << 19;
+    for (int slot = 0; slot < kMapSlots; slot++) if (bound[slot]) key |= 4u << slot;
     LitProgram& p = g_context.lit[key];
     if (p.id != 0) return p;
     const std::string defines =
         "#define MATERIAL " + std::to_string(kind) + "\n#define HAS_MAP " + (has_map ? "1" : "0") +
+        "\n#define HAS_EMISSIVE_MAP " + (bound[EmissiveMap] ? "1" : "0") +
+        "\n#define HAS_NORMAL_MAP " + (bound[NormalMap] ? "1" : "0") +
+        "\n#define HAS_ROUGH_MAP " + (bound[RoughnessMap] ? "1" : "0") +
+        "\n#define HAS_METAL_MAP " + (bound[MetalnessMap] ? "1" : "0") +
         "\n#define N_HEMI " + std::to_string(n_hemi) + "\n#define N_DIR " + std::to_string(n_dir) +
         "\n#define N_POINT " + std::to_string(n_point) + "\n#define N_SPOT " + std::to_string(n_spot) + "\n";
     GLuint id = 0;
@@ -787,7 +916,13 @@ LitProgram& lit_program(Kind material, bool has_map, const char* fn) {
     #define AT(field, name) p.field = gl.GetUniformLocation(id, name);
     AT(u_mvp, "uMvp") AT(u_world, "uWorld") AT(u_world_normal_matrix, "uWorldNormalMatrix")
     AT(u_color, "uColor") AT(u_emissive, "uEmissive") AT(u_specular, "uSpecular") AT(u_params, "uParams")
-    AT(u_camera, "uCamera") AT(u_map, "uMap") AT(u_ambient, "uAmbient")
+    AT(u_camera, "uCamera") AT(u_sampler[ColorMap], "uMap") AT(u_ambient, "uAmbient")
+    AT(u_sampler[EmissiveMap], "uEmissiveMap") AT(u_sampler[NormalMap], "uNormalMap")
+    AT(u_sampler[RoughnessMap], "uRoughMap") AT(u_sampler[MetalnessMap], "uMetalMap")
+    AT(u_uv[ColorMap], "uMapUv") AT(u_uv[EmissiveMap], "uEmissiveUv") AT(u_uv[NormalMap], "uNormalUv")
+    AT(u_uv[RoughnessMap], "uRoughUv") AT(u_uv[MetalnessMap], "uMetalUv")
+    AT(u_alpha, "uAlpha") AT(u_fog, "uFog") AT(u_fog_color, "uFogColor") AT(u_depth_row, "uDepthRow")
+    AT(u_normal_scale, "uNormalScale")
     AT(u_hemi_sky, "uHemiSky") AT(u_hemi_ground, "uHemiGround")
     AT(u_dir_to_light, "uDirToLight") AT(u_dir_color, "uDirColor")
     AT(u_point_place, "uPointPlace") AT(u_point_color, "uPointColor") AT(u_point_range, "uPointRange")
@@ -816,6 +951,14 @@ void light_program(LitProgram& p) {
     threes(p.u_spot_place, l.spot_place); threes(p.u_spot_along, l.spot_along); threes(p.u_spot_color, l.spot_color);
     twos(p.u_spot_range, l.spot_range); twos(p.u_spot_cone, l.spot_cone);
 }
+
+// The fog of the scene that is being drawn.
+struct Fog {
+    int mode = 0;  // 0 none, 1 linear, 2 exp2
+    GLfloat color[3] = {1, 1, 1};
+    GLfloat from = 1, to = 1000, density = 0;
+};
+Fog g_fog;
 
 void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const double view[16],
                const double projection[16], View mode) {
@@ -859,12 +1002,52 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
         case View::Wireframe: shader_mode = 3; break;
         case View::Overdraw:  shader_mode = 4; break;
     }
+    const bool as_material = shader_mode == 0;
+    const bool lit_kind = as_material && is_lit(material->kind);
+
     GLfloat color[3] = {(GLfloat)(material->color[0] / 255.0), (GLfloat)(material->color[1] / 255.0),
                         (GLfloat)(material->color[2] / 255.0)};
-    bool has_map = shader_mode == 0 && !material->map.empty();
-    LitProgram* lit = shader_mode == 0 && is_lit(material->kind) ? &lit_program(material->kind, has_map, "SCENE") : nullptr;
+    static const char* const slot_names[kMapSlots] = {"map", "emissivemap", "normalmap", "roughnessmap", "metalnessmap"};
+    GLuint bound[kMapSlots] = {0, 0, 0, 0, 0};
+    GLfloat uv[kMapSlots][4];
+    for (int slot = 0; slot < kMapSlots; slot++) {
+        if (!as_material || (slot != ColorMap && !lit_kind)) continue;
+        if ((slot == RoughnessMap || slot == MetalnessMap) && material->kind != Kind::Standard) continue;
+        const Lookup look = lookup_of(*material, slot);
+        if (look.file.empty()) continue;
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + slot));
+        GpuTexture& texture = gpu_texture(look);
+        texture.last_frame = g_frame;
+        if (texture.id) {
+            bound[slot] = texture.id;
+        } else if (slot == ColorMap) {
+            bound[slot] = checker_texture();
+            color[0] = color[1] = color[2] = 1.0f;
+            warn(label_of(mesh.material) + ": cannot load the map " + look.file + " (" + texture.why_not +
+                 "), drawn as a checker");
+        } else {
+            warn(label_of(mesh.material) + ": cannot load the " + slot_names[slot] + " " + look.file + " (" +
+                 texture.why_not + "), left out");
+        }
+        if (bound[slot]) glBindTexture(GL_TEXTURE_2D, bound[slot]);
+        uv[slot][0] = (GLfloat)look.repeat[0]; uv[slot][1] = (GLfloat)look.repeat[1];
+        uv[slot][2] = (GLfloat)look.offset[0]; uv[slot][3] = (GLfloat)look.offset[1];
+    }
+    gl.ActiveTexture(GL_TEXTURE0);
+
+    const bool surface = as_material && material->kind != Kind::Normal;
+    const bool see_through = surface && material->transparent;
+    const bool foggy = surface && g_fog.mode != 0;
+    const GLfloat depth_row[4] = {-(GLfloat)model_view[2], -(GLfloat)model_view[6], -(GLfloat)model_view[10],
+                                  -(GLfloat)model_view[14]};
+
+    LitProgram* lit = lit_kind ? &lit_program(material->kind, bound, g_drawing_fn) : nullptr;
     use_program(lit ? lit->id : g_context.program);
+    GLint u_map = g_context.u_map, u_map_uv = g_context.u_map_uv, u_alpha = g_context.u_alpha;
+    GLint u_fog = g_context.u_fog, u_fog_color = g_context.u_fog_color, u_depth_row = g_context.u_depth_row;
+    GLint u_color = g_context.u_color;
     if (lit) {
+        lit->last_frame = g_frame;
         light_program(*lit);
         GLfloat world_f[16];
         for (int i = 0; i < 16; i++) world_f[i] = (GLfloat)world[i];
@@ -877,27 +1060,31 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
                      (GLfloat)(material->specular[2] / 255.0));
         gl.Uniform3f(lit->u_params, (GLfloat)material->shininess, (GLfloat)material->metalness,
                      (GLfloat)material->roughness);
+        gl.Uniform4f(lit->u_normal_scale, (GLfloat)material->normalscale, 0, 0, 0);
+        for (int slot = 1; slot < kMapSlots; slot++) {
+            if (!bound[slot]) continue;
+            gl.Uniform1i(lit->u_sampler[slot], slot);
+            gl.Uniform4f(lit->u_uv[slot], uv[slot][0], uv[slot][1], uv[slot][2], uv[slot][3]);
+        }
+        u_map = lit->u_sampler[ColorMap]; u_map_uv = lit->u_uv[ColorMap]; u_alpha = lit->u_alpha;
+        u_fog = lit->u_fog; u_fog_color = lit->u_fog_color; u_depth_row = lit->u_depth_row;
+        u_color = lit->u_color;
     } else {
         gl.UniformMatrix4fv(g_context.u_mvp, 1, GL_FALSE, mvp_f);
         gl.UniformMatrix3fv(g_context.u_normal_matrix, 1, GL_FALSE, normal_f);
         gl.UniformMatrix3fv(g_context.u_world_normal_matrix, 1, GL_FALSE, world_normal_f);
         gl.Uniform1i(g_context.u_mode, shader_mode);
+        gl.Uniform1i(g_context.u_has_map, bound[ColorMap] ? 1 : 0);
     }
-    if (has_map) {
-        GpuTexture& texture = gpu_texture(material->map);
-        texture.last_frame = g_frame;
-        if (texture.id) {
-            glBindTexture(GL_TEXTURE_2D, texture.id);
-        } else {
-            glBindTexture(GL_TEXTURE_2D, checker_texture());
-            color[0] = color[1] = color[2] = 1.0f;
-            warn(label_of(mesh.material) + ": cannot load the map " + material->map + " (" + texture.why_not +
-                 "), drawn as a checker");
-        }
-        gl.Uniform1i(lit ? lit->u_map : g_context.u_map, 0);
+    if (bound[ColorMap]) {
+        gl.Uniform1i(u_map, 0);
+        gl.Uniform4f(u_map_uv, uv[0][0], uv[0][1], uv[0][2], uv[0][3]);
     }
-    if (!lit) gl.Uniform1i(g_context.u_has_map, has_map ? 1 : 0);
-    gl.Uniform3f(lit ? lit->u_color : g_context.u_color, color[0], color[1], color[2]);
+    gl.Uniform3f(u_color, color[0], color[1], color[2]);
+    gl.Uniform4f(u_alpha, see_through ? (GLfloat)material->opacity : 1.0f, see_through ? 1.0f : 0.0f, 0, 0);
+    gl.Uniform4f(u_fog, foggy ? (GLfloat)g_fog.mode : 0.0f, g_fog.from, g_fog.to, g_fog.density);
+    gl.Uniform3f(u_fog_color, g_fog.color[0], g_fog.color[1], g_fog.color[2]);
+    gl.Uniform4f(u_depth_row, depth_row[0], depth_row[1], depth_row[2], depth_row[3]);
 
     GpuGeometry& g = gpu_geometry(mesh.geometry, *geometry);
     if (g.vertex_count == 0) return;
@@ -987,6 +1174,7 @@ void take_light(int64_t handle, const Object& o, const double world[16]) {
 // and where the camera is.
 void collect_lights(int64_t root, const double view[16], const double projection[16]) {
     g_lights = Lights();
+    g_fog = Fog();
     g_lights.serial = ++g_light_serial;
     g_stats.lights = 0;
 
@@ -1004,6 +1192,16 @@ void collect_lights(int64_t root, const double view[16], const double projection
         top = o->parent;
     }
     if (!find(top)) return;
+    const Object* scene = find(top);
+    if (scene->kind == Kind::Scene && scene->fog != 0) {
+        if (scene->fog == 1 && !(scene->fogfar > scene->fognear))
+            fail(g_drawing_fn, "linear fog needs a \"fogfar\" above \"fognear\"");
+        g_fog.mode = scene->fog;
+        for (int i = 0; i < 3; i++) g_fog.color[i] = (GLfloat)(scene->fogcolor[i] / 255.0);
+        g_fog.from = (GLfloat)scene->fognear;
+        g_fog.to = (GLfloat)scene->fogfar;
+        g_fog.density = (GLfloat)scene->fogdensity;
+    }
     std::vector<Visit> pending;
     {
         Visit first;
@@ -1037,63 +1235,159 @@ void clear_to(const double background[3], View mode) {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 }
 
-// Draws the visible meshes of `root` and below into the viewport that is set.
+// A mesh on its way to the picture.
+struct Item {
+    int64_t handle = 0;
+    double world[16];
+    double depth = 0;  // from the camera along the direction it looks
+    bool see_through = false;
+};
+
+// The six sides of what the camera sees, each as a plane that points inwards.
+void view_planes(const double view[16], const double projection[16], double planes[6][4]) {
+    double m[16];
+    mat4_multiply(m, projection, view);
+    for (int side = 0; side < 6; side++) {
+        const int row = side / 2;
+        const double sign = side % 2 == 0 ? 1.0 : -1.0;
+        double* p = planes[side];
+        for (int col = 0; col < 4; col++) p[col] = m[col * 4 + 3] + sign * m[col * 4 + row];
+        const double len = std::sqrt(p[0]*p[0] + p[1]*p[1] + p[2]*p[2]);
+        if (len > 0 && std::isfinite(len)) for (int col = 0; col < 4; col++) p[col] /= len;
+    }
+}
+
+// true when the sphere around the mesh lies wholly outside one of the planes.
+bool outside_view(const Object& mesh, const double world[16], const double planes[6][4]) {
+    const Object* geometry = find(mesh.geometry);
+    if (!mesh.frustumculled || !geometry || !find(mesh.material)) return false;
+    const Shape& shape = shape_of(*geometry);
+    if (!shape.has_bounds) return false;
+    double centre[3], largest = 0;
+    for (int row = 0; row < 3; row++)
+        centre[row] = world[row] * shape.sphere[0] + world[4 + row] * shape.sphere[1] +
+                      world[8 + row] * shape.sphere[2] + world[12 + row];
+    for (int col = 0; col < 3; col++) {
+        const double* axis = &world[col * 4];
+        largest = std::max(largest, std::sqrt(axis[0]*axis[0] + axis[1]*axis[1] + axis[2]*axis[2]));
+    }
+    const double radius = shape.sphere[3] * largest;
+    if (!std::isfinite(radius) || !std::isfinite(centre[0]) || !std::isfinite(centre[1]) || !std::isfinite(centre[2]))
+        return false;
+    for (int side = 0; side < 6; side++) {
+        const double* p = planes[side];
+        if (p[0]*centre[0] + p[1]*centre[1] + p[2]*centre[2] + p[3] < -radius) return true;
+    }
+    return false;
+}
+
+// Draws the visible meshes of `root` and below into the viewport that is set:
+// first the ones that cover what is behind them, the nearest first, then the
+// see-through ones, the farthest first.
 void draw_tree(int64_t root, const double root_world[16], const double view[16],
                const double projection[16], View mode) {
-    GLboolean blend_before = glIsEnabled(GL_BLEND);
-    glDisable(GL_BLEND);
-    glEnable(GL_DEPTH_TEST);
-    glEnable(GL_CULL_FACE);
-    glCullFace(GL_BACK);
-    if (mode == View::Wireframe || mode == View::Overdraw) glDisable(GL_CULL_FACE);
-    if (mode == View::Overdraw) {
-        glDisable(GL_DEPTH_TEST);
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_ONE, GL_ONE);
-    }
-    g_program_in_use = 0;
-    use_program(g_context.program);
     collect_lights(root, view, projection);
-    GLint unit_before = GL_TEXTURE0, texture_before = 0;
+
+    GLboolean blend_before = glIsEnabled(GL_BLEND);
+    GLint unit_before = GL_TEXTURE0, textures_before[kMapSlots] = {0, 0, 0, 0, 0};
     glGetIntegerv(GL_ACTIVE_TEXTURE, &unit_before);
+    for (int slot = 0; slot < kMapSlots; slot++) {
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + slot));
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &textures_before[slot]);
+    }
     gl.ActiveTexture(GL_TEXTURE0);
-    glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture_before);
-
-    std::vector<Visit> pending;
-    {
-        Visit first;
-        first.handle = root;
-        std::memcpy(first.world, root_world, sizeof(first.world));
-        pending.push_back(first);
-    }
-    while (!pending.empty()) {
-        Visit at = pending.back();
-        pending.pop_back();
-        const Object* node = find(at.handle);
-        if (!node || !node->visible) continue;
-        if (node->kind == Kind::Mesh) draw_mesh(at.handle, *node, at.world, view, projection, mode);
-        for (int64_t kid : node->children) {
-            const Object* child = find(kid);
-            if (!child) continue;
-            Visit next;
-            next.handle = kid;
-            double local[16];
-            local_matrix(*child, local);
-            mat4_multiply(next.world, at.world, local);
-            pending.push_back(next);
+    auto put_back = [&]() {
+        glFrontFace(GL_CCW);
+        glBlendFunc(GL_ONE, GL_ZERO);
+        if (blend_before) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_DEPTH_TEST);
+        glEnable(GL_CULL_FACE);
+        for (int slot = 0; slot < kMapSlots; slot++) {
+            gl.ActiveTexture((GLenum)(GL_TEXTURE0 + slot));
+            glBindTexture(GL_TEXTURE_2D, (GLuint)textures_before[slot]);
         }
-    }
+        gl.ActiveTexture((GLenum)unit_before);
+        gl.BindVertexArray(0);
+        gl.UseProgram(0);
+        g_program_in_use = 0;
+        g_stats.programs = 1 + (int64_t)g_context.lit.size();
+    };
 
-    glFrontFace(GL_CCW);
-    glBlendFunc(GL_ONE, GL_ZERO);
-    if (blend_before) glEnable(GL_BLEND); else glDisable(GL_BLEND);
-    glEnable(GL_DEPTH_TEST);
-    glEnable(GL_CULL_FACE);
-    glBindTexture(GL_TEXTURE_2D, (GLuint)texture_before);
-    gl.ActiveTexture((GLenum)unit_before);
-    gl.BindVertexArray(0);
-    gl.UseProgram(0);
-    g_stats.programs = 1 + (int64_t)g_context.lit.size();
+    try {
+        glDisable(GL_BLEND);
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_BACK);
+        if (mode == View::Wireframe || mode == View::Overdraw) glDisable(GL_CULL_FACE);
+        if (mode == View::Overdraw) {
+            glDisable(GL_DEPTH_TEST);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_ONE, GL_ONE);
+        }
+        g_program_in_use = 0;
+        use_program(g_context.program);
+
+        double planes[6][4];
+        view_planes(view, projection, planes);
+        std::vector<Item> solid, glassy;
+        std::vector<Visit> pending;
+        {
+            Visit first;
+            first.handle = root;
+            std::memcpy(first.world, root_world, sizeof(first.world));
+            pending.push_back(first);
+        }
+        while (!pending.empty()) {
+            Visit at = pending.back();
+            pending.pop_back();
+            const Object* node = find(at.handle);
+            if (!node || !node->visible) continue;
+            if (node->kind == Kind::Mesh) {
+                if (outside_view(*node, at.world, planes)) {
+                    g_stats.culled++;
+                } else {
+                    Item item;
+                    item.handle = at.handle;
+                    std::memcpy(item.world, at.world, sizeof(item.world));
+                    item.depth = -(view[2] * at.world[12] + view[6] * at.world[13] + view[10] * at.world[14] + view[14]);
+                    const Object* material = find(node->material);
+                    item.see_through = mode == View::Materials && material && material->kind != Kind::Normal &&
+                                       material->transparent;
+                    (item.see_through ? glassy : solid).push_back(item);
+                }
+            }
+            for (size_t i = node->children.size(); i-- > 0;) {
+                const Object* child = find(node->children[i]);
+                if (!child) continue;
+                Visit next;
+                next.handle = node->children[i];
+                double local[16];
+                local_matrix(*child, local);
+                mat4_multiply(next.world, at.world, local);
+                pending.push_back(next);
+            }
+        }
+        // A depth that is not a number sorts as 0, so the order stays a strict one.
+        auto key = [](const Item& i) { return std::isfinite(i.depth) ? i.depth : 0.0; };
+        std::stable_sort(solid.begin(), solid.end(), [&](const Item& a, const Item& b) { return key(a) < key(b); });
+        std::stable_sort(glassy.begin(), glassy.end(), [&](const Item& a, const Item& b) { return key(a) > key(b); });
+
+        for (const Item& item : solid)
+            if (const Object* mesh = find(item.handle)) draw_mesh(item.handle, *mesh, item.world, view, projection, mode);
+        if (!glassy.empty()) {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);
+            for (const Item& item : glassy)
+                if (const Object* mesh = find(item.handle)) draw_mesh(item.handle, *mesh, item.world, view, projection, mode);
+        }
+    } catch (...) {
+        put_back();
+        throw;
+    }
+    put_back();
 }
 
 // A picture of its own to draw into. While it lives it is the bound
@@ -1248,7 +1542,7 @@ void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
     world_matrix(scene_handle, root_world);
 
     {
-        Drawing drawing;
+        Drawing drawing(fn);
         clear_to(root.background, root.view);
         draw_tree(scene_handle, root_world, view, projection, root.view);
     }
@@ -1270,7 +1564,7 @@ void snapshot(int64_t scene_handle, int64_t camera_handle, const std::string& pa
         Picture picture(width, height, fn);
         glViewport(0, 0, width, height);
         {
-            Drawing drawing;
+            Drawing drawing(fn);
             clear_to(root.background, mode);
             draw_tree(scene_handle, root_world, view, projection, mode);
         }
@@ -1323,7 +1617,7 @@ void sheet(int64_t node_handle, const std::string& path, int cell, View mode, co
         Picture picture(cell * 4, cell * 2, fn);
         glViewport(0, 0, cell * 4, cell * 2);
         {
-            Drawing drawing;
+            Drawing drawing(fn);
             clear_to(background, mode);
             for (int i = 0; i < 8; i++) {
                 double eye[3], view[16];

@@ -41,6 +41,11 @@ bool one_of(const std::string& p, std::initializer_list<const char*> names) {
     return false;
 }
 
+// What every lit material has beyond its own row.
+bool lit_extra(const std::string& p) {
+    return one_of(p, {"opacity", "transparent", "emissivemap", "normalmap", "normalscale"});
+}
+
 Access access_of(Kind k, const std::string& p) {
     if (p == "kind") return Access::ReadOnly;
     if (is_node(k)) {
@@ -51,6 +56,10 @@ Access access_of(Kind k, const std::string& p) {
     }
     if (is_geometry(k) && one_of(p, {"vertices", "triangles", "bounds", "boundingsphere"})) return Access::ReadOnly;
     switch (k) {
+        case Kind::Texture:
+            if (one_of(p, {"file", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"}))
+                return Access::ReadWrite;
+            break;
         case Kind::Ambient:
             if (one_of(p, {"color", "intensity"})) return Access::ReadWrite;
             break;
@@ -69,12 +78,16 @@ Access access_of(Kind k, const std::string& p) {
             break;
         case Kind::Lambert:
             if (one_of(p, {"color", "map", "emissive"})) return Access::ReadWrite;
+            if (lit_extra(p)) return Access::ReadWrite;
             break;
         case Kind::Phong:
             if (one_of(p, {"color", "map", "emissive", "specular", "shininess"})) return Access::ReadWrite;
+            if (lit_extra(p)) return Access::ReadWrite;
             break;
         case Kind::Standard:
-            if (one_of(p, {"color", "map", "emissive", "metalness", "roughness"})) return Access::ReadWrite;
+            if (one_of(p, {"color", "map", "emissive", "metalness", "roughness", "roughnessmap", "metalnessmap"}))
+                return Access::ReadWrite;
+            if (lit_extra(p)) return Access::ReadWrite;
             break;
         case Kind::Sphere:
             if (one_of(p, {"radius", "widthsegments", "heightsegments"})) return Access::ReadWrite;
@@ -93,10 +106,11 @@ Access access_of(Kind k, const std::string& p) {
             if (one_of(p, {"positions", "normals", "uvs", "indices"})) return Access::ReadWrite;
             break;
         case Kind::Scene:
-            if (one_of(p, {"background", "view"})) return Access::ReadWrite;
+            if (one_of(p, {"background", "view", "fog", "fogcolor", "fognear", "fogfar", "fogdensity"}))
+                return Access::ReadWrite;
             break;
         case Kind::Mesh:
-            if (one_of(p, {"geometry", "material"})) return Access::ReadWrite;
+            if (one_of(p, {"geometry", "material", "frustumculled"})) return Access::ReadWrite;
             break;
         case Kind::Perspective:
             if (one_of(p, {"fov", "aspect", "near", "far"})) return Access::ReadWrite;
@@ -110,7 +124,7 @@ Access access_of(Kind k, const std::string& p) {
             if (one_of(p, {"width", "height", "depth"})) return Access::ReadWrite;
             break;
         case Kind::Basic:
-            if (one_of(p, {"color", "map"})) return Access::ReadWrite;
+            if (one_of(p, {"color", "map", "opacity", "transparent"})) return Access::ReadWrite;
             break;
         default:
             break;
@@ -318,6 +332,7 @@ bool is_light(Kind k) {
     return k == Kind::Ambient || k == Kind::Hemisphere || k == Kind::Directional || k == Kind::Point ||
            k == Kind::Spot;
 }
+bool is_texture(Kind k) { return k == Kind::Texture; }
 bool is_lit(Kind k) { return k == Kind::Lambert || k == Kind::Phong || k == Kind::Standard; }
 bool is_material(Kind k) { return k == Kind::Basic || k == Kind::Normal || is_lit(k); }
 
@@ -334,6 +349,7 @@ const char* kind_name(Kind k) {
         case Kind::Cylinder:     return "cylinder";
         case Kind::Torus:        return "torus";
         case Kind::Geometry:     return "geometry";
+        case Kind::Texture:      return "texture";
         case Kind::Ambient:      return "ambient";
         case Kind::Hemisphere:   return "hemisphere";
         case Kind::Directional:  return "directional";
@@ -364,7 +380,7 @@ int64_t create(const std::string& kind, const char* fn) {
                                  Kind::Orthographic, Kind::Box, Kind::Sphere, Kind::Plane, Kind::Cylinder,
                                  Kind::Torus, Kind::Geometry, Kind::Basic, Kind::Normal, Kind::Ambient,
                                  Kind::Hemisphere, Kind::Directional, Kind::Point, Kind::Spot, Kind::Lambert,
-                                 Kind::Phong, Kind::Standard};
+                                 Kind::Phong, Kind::Standard, Kind::Texture};
     for (Kind k : kinds) {
         if (kind == kind_name(k)) {
             auto o = std::make_unique<Object>();
@@ -508,6 +524,8 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "shininess") { out = {&Object::shininess, 0, none, false}; return true; }
     if (p == "metalness") { out = {&Object::metalness, 0, 1, false}; return true; }
     if (p == "roughness") { out = {&Object::roughness, 0, 1, false}; return true; }
+    if (p == "opacity")   { out = {&Object::opacity, 0, 1, false}; return true; }
+    if (p == "fogdensity") { out = {&Object::fogdensity, 0, none, false}; return true; }
     return false;
 }
 
@@ -517,6 +535,7 @@ double* triple_of(Object& o, const std::string& p) {
     if (p == "groundcolor") return o.groundcolor;
     if (p == "emissive")    return o.emissive;
     if (p == "specular")    return o.specular;
+    if (p == "fogcolor")    return o.fogcolor;
     return nullptr;
 }
 
@@ -537,6 +556,67 @@ void set_ranged(Object& o, const Ranged& r, const std::string& p, const Prop& v,
         fail(fn, quoted(p) + " needs a number " + (r.most != HUGE_VAL ? need : "of " + need));
     }
     o.*r.field = n;
+}
+
+const char* const kMapNames[kMapSlots] = {"map", "emissivemap", "normalmap", "roughnessmap", "metalnessmap"};
+const char* const kWrapNames[3] = {"repeat", "clamp", "mirror"};
+
+int slot_of(const std::string& p) {
+    for (int i = 0; i < kMapSlots; i++) if (p == kMapNames[i]) return i;
+    return -1;
+}
+
+bool bool_in(const Prop& v, const std::string& p, const char* fn) {
+    if (v.type == Prop::Boolean) return v.flag;
+    if (v.type != Prop::Number) fail(fn, quoted(p) + " needs TRUE or FALSE");
+    return v.number != 0;
+}
+
+Prop bool_out(bool b) { Prop r; r.type = Prop::Boolean; r.flag = b; return r; }
+Prop text_out(const std::string& s) { Prop r; r.type = Prop::Text; r.text = s; return r; }
+
+void set_map(Object& o, int slot, const std::string& p, const Prop& v, const char* fn) {
+    MapSlot& m = o.maps[slot];
+    if (v.type == Prop::Text) {
+        use(m.texture, 0);
+        m.texture = 0;
+        m.path = v.text;
+        return;
+    }
+    if (v.type != Prop::Number) fail(fn, quoted(p) + " needs the path of a picture or the handle of a \"texture\"");
+    const int64_t texture = handle_in(v, p, is_texture, "\"texture\"", fn);
+    use(m.texture, texture);
+    m.texture = texture;
+    m.path.clear();
+}
+
+void set_texture(Object& o, const std::string& p, const Prop& v, const char* fn) {
+    if (p == "file") {
+        if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
+        o.file = v.text;
+    } else if (p == "wraps" || p == "wrapt") {
+        int found = -1;
+        for (int i = 0; i < 3; i++) if (v.type == Prop::Text && v.text == kWrapNames[i]) found = i;
+        if (found < 0) fail(fn, quoted(p) + " needs \"repeat\", \"clamp\" or \"mirror\"");
+        (p == "wraps" ? o.wraps : o.wrapt) = found;
+    } else if (p == "filter") {
+        if (v.type != Prop::Text || (v.text != "linear" && v.text != "nearest"))
+            fail(fn, quoted(p) + " needs \"linear\" or \"nearest\"");
+        o.nearest = v.text == "nearest";
+    } else if (p == "mipmaps") {
+        o.mipmaps = bool_in(v, p, fn);
+    } else {
+        vector_in(v, 2, p == "repeat" ? o.repeat : o.offset, p, fn);
+    }
+}
+
+Prop get_texture(const Object& o, const std::string& p) {
+    if (p == "file")    return text_out(o.file);
+    if (p == "wraps")   return text_out(kWrapNames[o.wraps]);
+    if (p == "wrapt")   return text_out(kWrapNames[o.wrapt]);
+    if (p == "filter")  return text_out(o.nearest ? "nearest" : "linear");
+    if (p == "mipmaps") return bool_out(o.mipmaps);
+    return vector_out(p == "repeat" ? o.repeat : o.offset, 2);
 }
 
 void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
@@ -593,9 +673,14 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         return;
     }
     if (p == "color")      { vector_in(v, 3, o.color, p, fn); return; }
-    if (p == "map") {
-        if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
-        o.map = v.text;
+    if (slot_of(p) >= 0) { set_map(o, slot_of(p), p, v, fn); return; }
+    if (o.kind == Kind::Texture) { set_texture(o, p, v, fn); return; }
+    if (p == "transparent")   { o.transparent = bool_in(v, p, fn); return; }
+    if (p == "frustumculled") { o.frustumculled = bool_in(v, p, fn); return; }
+    if (p == "fog") {
+        if (v.type != Prop::Text || (v.text != "" && v.text != "linear" && v.text != "exp2"))
+            fail(fn, quoted(p) + " needs \"\", \"linear\" or \"exp2\"");
+        o.fog = v.text == "linear" ? 1 : v.text == "exp2" ? 2 : 0;
         return;
     }
     if (p == "geometry")   { use(o.geometry, handle_in(v, p, is_geometry, "geometry", fn)); return; }
@@ -615,6 +700,9 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     else if (p == "right")  o.right = n;
     else if (p == "bottom") o.bottom = n;
     else if (p == "top")    o.top = n;
+    else if (p == "normalscale") o.normalscale = n;
+    else if (p == "fognear") o.fognear = n;
+    else if (p == "fogfar")  o.fogfar = n;
 }
 
 Prop get(int64_t handle, const std::string& p, const char* fn) {
@@ -642,7 +730,17 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "background") return vector_out(o.background, 3);
     if (p == "view") { Prop r; r.type = Prop::Text; r.text = view_name(o.view); return r; }
     if (p == "color")      return vector_out(o.color, 3);
-    if (p == "map")  { Prop r; r.type = Prop::Text; r.text = o.map; return r; }
+    if (slot_of(p) >= 0) {
+        const MapSlot& m = o.maps[slot_of(p)];
+        return m.texture != 0 ? handle_out(m.texture) : text_out(m.path);
+    }
+    if (o.kind == Kind::Texture) return get_texture(o, p);
+    if (p == "transparent")   return bool_out(o.transparent);
+    if (p == "frustumculled") return bool_out(o.frustumculled);
+    if (p == "fog") return text_out(o.fog == 1 ? "linear" : o.fog == 2 ? "exp2" : "");
+    if (p == "normalscale") return number_out(o.normalscale);
+    if (p == "fognear") return number_out(o.fognear);
+    if (p == "fogfar")  return number_out(o.fogfar);
     if (p == "path") { Prop r; r.type = Prop::Text; r.text = path_of(handle); return r; }
     if (is_geometry(o.kind)) return get_geometry(o, p);
     if (double* triple = triple_of(o, p)) return vector_out(triple, 3);
@@ -695,11 +793,19 @@ void free_object(int64_t handle, const char* fn) {
     } else if (o.users > 0) {
         for (size_t i = 0; i < g_objects.size(); i++) {
             Object* user = g_objects[i].get();
+            if (!user) continue;
+            if (o.kind == Kind::Texture) {
+                for (const MapSlot& m : user->maps)
+                    if (m.texture == handle)
+                        fail(fn, "texture " + std::to_string(handle) + " is still used by material " + std::to_string(i + 1));
+                continue;
+            }
             if (user && user->kind == Kind::Mesh && (user->geometry == handle || user->material == handle))
                 fail(fn, std::string(is_geometry(o.kind) ? "geometry " : "material ") +
                          std::to_string(handle) + " is still used by mesh " + std::to_string(i + 1));
         }
     }
+    for (MapSlot& m : o.maps) use(m.texture, 0);
     g_objects[(size_t)handle - 1].reset();
 }
 
@@ -944,9 +1050,24 @@ const Shape& shape_of(const Object& geometry) {
     return *geometry.shape;
 }
 
+Lookup lookup_of(const Object& material, int slot) {
+    Lookup l;
+    const MapSlot& m = material.maps[slot];
+    if (const Object* t = m.texture != 0 ? find(m.texture) : nullptr) {
+        l.file = t->file;
+        l.wraps = t->wraps; l.wrapt = t->wrapt;
+        l.nearest = t->nearest; l.mipmaps = t->mipmaps;
+        for (int i = 0; i < 2; i++) { l.repeat[i] = t->repeat[i]; l.offset[i] = t->offset[i]; }
+    } else {
+        l.file = m.path;
+    }
+    return l;
+}
+
 std::vector<std::string> own_properties(Kind k) {
     switch (k) {
-        case Kind::Scene:        return {"background", "view"};
+        case Kind::Scene:        return {"background", "view", "fog", "fogcolor", "fognear", "fogfar", "fogdensity"};
+        case Kind::Texture:      return {"file", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"};
         case Kind::Perspective:  return {"fov", "aspect", "near", "far"};
         case Kind::Orthographic: return {"left", "right", "bottom", "top", "near", "far"};
         case Kind::Box:          return {"width", "height", "depth", "vertices", "triangles", "bounds"};
@@ -961,10 +1082,12 @@ std::vector<std::string> own_properties(Kind k) {
         case Kind::Directional:  return {"color", "intensity", "target"};
         case Kind::Point:        return {"color", "intensity", "distance", "decay"};
         case Kind::Spot:         return {"color", "intensity", "distance", "decay", "target", "angle", "penumbra"};
-        case Kind::Lambert:      return {"color", "map", "emissive"};
-        case Kind::Phong:        return {"color", "map", "emissive", "specular", "shininess"};
-        case Kind::Standard:     return {"color", "map", "emissive", "metalness", "roughness"};
-        case Kind::Basic:        return {"color", "map"};
+        case Kind::Lambert:      return {"color", "map", "emissive", "emissivemap", "normalmap", "normalscale", "opacity", "transparent"};
+        case Kind::Phong:        return {"color", "map", "emissive", "specular", "shininess", "emissivemap", "normalmap", "normalscale",
+                                         "opacity", "transparent"};
+        case Kind::Standard:     return {"color", "map", "emissive", "metalness", "roughness", "emissivemap", "normalmap",
+                                         "normalscale", "roughnessmap", "metalnessmap", "opacity", "transparent"};
+        case Kind::Basic:        return {"color", "map", "opacity", "transparent"};
         default:                 return {};
     }
 }
