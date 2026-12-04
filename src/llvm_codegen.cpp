@@ -12151,7 +12151,7 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
 
     // UDT field assignment: obj.field = val (print_exprs[0] = obj, label = field)
     if (!stmt.print_exprs.empty() && !stmt.label.empty()) {
-        TypedValue obj = codegen_expr(*stmt.print_exprs[0]);
+        TypedValue obj = udt_write_owner(*stmt.print_exprs[0]);
         TypedValue val;
         { ScopedRcEscape _esc(this, true); val = codegen_expr(*stmt.expr); }
         if (expr_udt_type(*stmt.print_exprs[0]).empty() &&
@@ -25832,6 +25832,29 @@ LLVMValueRef LLVMCodegen::udt_walk_path(LLVMValueRef root_ptr, const std::string
     holder_type = cur;
     leaf_field = segs.back();
     return ptr;
+}
+
+LLVMCodegen::TypedValue LLVMCodegen::udt_write_owner(const Expr& e) {
+    if (e.kind == ExprKind::MEMBER_ACCESS && e.left) {
+        std::string owner = expr_udt_type(*e.left);
+        const UDTField* f = owner.empty() ? nullptr : udt_field(owner, e.str_val);
+        if (f && !f->udt_type.empty()) {
+            LLVMValueRef owner_ptr = udt_ptr_from(udt_write_owner(*e.left));
+            LLVMValueRef field_str = LLVMBuildGlobalStringPtr(builder, e.str_val.c_str(), ".fld");
+            if (f->udt_type == owner) {
+                LLVMValueRef ctor = LLVMGetNamedFunction(module, owner.c_str());
+                if (!ctor) ctor = LLVMAddFunction(module, owner.c_str(),
+                                                  LLVMFunctionType(i8_ptr_type, nullptr, 0, 0));
+                auto& make_fn = runtime_funcs["__udt_obj_for_write"];
+                LLVMValueRef margs[] = { owner_ptr, field_str, ctor };
+                return { LLVMBuildCall2(builder, make_fn.fn_type, make_fn.fn, margs, 3, "wowner"), JD_TAG_ARR };
+            }
+            auto& get_fn = runtime_funcs["__udt_get_obj"];
+            LLVMValueRef gargs[] = { owner_ptr, field_str };
+            return { LLVMBuildCall2(builder, get_fn.fn_type, get_fn.fn, gargs, 2, "wowner"), JD_TAG_ARR };
+        }
+    }
+    return codegen_expr(e);
 }
 
 LLVMValueRef LLVMCodegen::udt_ptr_from(TypedValue tv) {

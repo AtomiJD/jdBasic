@@ -858,6 +858,10 @@ private:
                                const std::vector<std::string>& segs,
                                std::string& holder_type, std::string& leaf_field,
                                bool make_own_kind = true);
+    // The owner of a member write, reached through members AS a user type:
+    // an empty member of its owner's own kind gets its instance, as
+    // udt_walk_path does for a dotted name. Any other owner is read as is.
+    TypedValue udt_write_owner(const Expr& e);
     LLVMValueRef udt_ptr_from(TypedValue tv);
     // Whether the owner of a member read takes the hint of what the member
     // is wanted as: anything but an element read, and a cell of an array.
