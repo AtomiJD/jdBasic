@@ -17,7 +17,7 @@ SUB Check(label$, ok AS BOOLEAN)
     ENDIF
 ENDSUB
 
-FUNC NumbersAre(actual, expected) AS BOOLEAN
+FUNC NumbersAre(actual AS ARRAY, expected AS ARRAY) AS BOOLEAN
     IF NOT ISARR(actual) THEN RETURN FALSE
     IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
     DIM i AS INTEGER
@@ -28,19 +28,19 @@ FUNC NumbersAre(actual, expected) AS BOOLEAN
     RETURN TRUE
 ENDFUNC
 
-FUNC One()
+FUNC One() AS INTEGER
     RETURN 1
 ENDFUNC
 
-FUNC Hundred()
+FUNC Hundred() AS INTEGER
     RETURN 100
 ENDFUNC
 
-FUNC Quarter()
+FUNC Quarter() AS DOUBLE
     RETURN 0.25
 ENDFUNC
 
-FUNC FieldOf(src AS MAP, key$)
+FUNC FieldOf(src AS MAP, key$) AS ARRAY
     RETURN src{key$}
 ENDFUNC
 
@@ -173,12 +173,12 @@ DIM later AS ARRAY
 later = m{"v"}
 Check "CLAMP of an AS ARRAY variable later assigned m{v} answers [0, 0.25, 1]", NumbersAre(CLAMP(later, 0, 1), [0, 0.25, 1])
 
-DIM u = m{"s"}
+DIM u AS ARRAY = m{"s"}
 Check "SGN of an untyped variable from m{s} answers [-1, 0, 1]", NumbersAre(SGN(u), [-1, 0, 1])
 
 ' ---- JSON.PARSE map field ----
 
-DIM j = JSON.PARSE("{""v"": [-2, 0.25, 7.5], ""f"": [1.5, 2.7, 0, 3, 9.99], ""s"": [-3, 0, 4.5], ""a"": [0, 10, 20], ""b"": [10, 30, 60], ""t"": [0, 0.25, 1]}")
+DIM j AS MAP = JSON.PARSE("{""v"": [-2, 0.25, 7.5], ""f"": [1.5, 2.7, 0, 3, 9.99], ""s"": [-3, 0, 4.5], ""a"": [0, 10, 20], ""b"": [10, 30, 60], ""t"": [0, 0.25, 1]}")
 PRINT "json int: "; INT(j{"f"})
 Check "INT of a JSON.PARSE map field answers [1, 2, 0, 3, 9]", NumbersAre(INT(j{"f"}), [1, 2, 0, 3, 9])
 Check "CLAMP of a JSON.PARSE map field, 0, 1, answers [0, 0.25, 1]", NumbersAre(CLAMP(j{"v"}, 0, 1), [0, 0.25, 1])
@@ -190,7 +190,7 @@ Check "LERP(10, 30, a JSON.PARSE map field) answers [10, 15, 30]", NumbersAre(LE
 
 ' ---- map in an array cell ----
 
-DIM lst = [{"v": [-2, 0.25, 7.5], "f": [1.5, 2.7, 0, 3, 9.99], "s": [-3, 0, 4.5], "a": [0, 10, 20], "b": [10, 30, 60], "t": [0, 0.25, 1]}]
+DIM lst AS ARRAY = [{"v": [-2, 0.25, 7.5], "f": [1.5, 2.7, 0, 3, 9.99], "s": [-3, 0, 4.5], "a": [0, 10, 20], "b": [10, 30, 60], "t": [0, 0.25, 1]}]
 PRINT "cell sgn: "; SGN(lst[0]{"s"})
 Check "INT(lst[0]{f}) answers [1, 2, 0, 3, 9]", NumbersAre(INT(lst[0]{"f"}), [1, 2, 0, 3, 9])
 Check "CLAMP(lst[0]{v}, 0, 1) answers [0, 0.25, 1]", NumbersAre(CLAMP(lst[0]{"v"}, 0, 1), [0, 0.25, 1])
@@ -221,7 +221,7 @@ Check "a FUNC AS ARRAY returning LERP(10, 30, p{t}) answers [10, 15, 30]", Numbe
 
 ' ---- the same forms built inside a FUNC ----
 
-FUNC InsideFunc()
+FUNC InsideFunc() AS INTEGER
     DIM here AS MAP = {"v": [-2, 0.25, 7.5], "f": [1.5, 2.7, 0, 3, 9.99], "s": [-3, 0, 4.5], "t": [0, 0.25, 1]}
     DIM localHigh AS DOUBLE = 1
     Check "inside a FUNC, INT(here{f}) answers [1, 2, 0, 3, 9]", NumbersAre(INT(here{"f"}), [1, 2, 0, 3, 9])
@@ -237,7 +237,7 @@ FUNC InsideFunc()
     RETURN 0
 ENDFUNC
 
-DIM ignored = InsideFunc()
+DIM ignored AS INTEGER = InsideFunc()
 
 ' ---- the answer stored in an AS ARRAY variable ----
 

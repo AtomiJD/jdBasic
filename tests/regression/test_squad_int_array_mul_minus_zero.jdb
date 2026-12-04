@@ -38,7 +38,7 @@ FUNC TimesTyped(x AS ARRAY, f AS INTEGER) AS ARRAY
     RETURN x * f
 ENDFUNC
 
-FUNC TimesUntyped(x, f)
+FUNC TimesUntyped(x AS ARRAY, f AS VARIANT) AS ARRAY
     RETURN x * f
 ENDFUNC
 

@@ -1,11 +1,9 @@
-' A parameter without AS takes whatever the caller hands it, an array
-' included, compiled as interpreted. FUNC SumSq(x) : RETURN SUM(x * x) gives
-' the same answer whether the array reaches it as an array expression built
-' from another FUNC's untyped parameter, from main, or as a bare variable.
-' Each case has its own pair of FUNCs, since the compiler infers a parameter's
-' kind from every call site of the program. The AS VARIANT controls are left
-' out: a parameter AS VARIANT anywhere in the program is seen to make the
-' untyped cases right, so they cannot share this file.
+' A parameter AS VARIANT takes whatever the caller hands it, an array
+' included, compiled as interpreted. FUNC SumSq(x AS VARIANT) AS DOUBLE :
+' RETURN SUM(x * x) gives the same answer whether the array reaches it as an
+' array expression built from another FUNC's VARIANT parameter, from main, or
+' as a bare variable. Each case has its own pair of FUNCs; the controls
+' declare one side of a pair AS ARRAY.
 OPTION "EXPLICIT"
 
 DIM passed AS INTEGER = 0
@@ -31,41 +29,41 @@ ENDSUB
 
 ' ---- the repro: callee defined first, caller after, x - 1 ----
 
-FUNC SumSq(x)
+FUNC SumSq(x AS VARIANT) AS DOUBLE
     RETURN SUM(x * x)
 ENDFUNC
 
-FUNC Shifted(x)
+FUNC Shifted(x AS VARIANT) AS DOUBLE
     RETURN SumSq(x - 1)
 ENDFUNC
 
 ' ---- caller defined before the callee ----
 
-FUNC ShiftedEarly(x)
+FUNC ShiftedEarly(x AS VARIANT) AS DOUBLE
     RETURN SumSqLate(x - 1)
 ENDFUNC
 
-FUNC SumSqLate(x)
+FUNC SumSqLate(x AS VARIANT) AS DOUBLE
     RETURN SUM(x * x)
 ENDFUNC
 
 ' ---- x * 2 ----
 
-FUNC SumSqDoubled(x)
+FUNC SumSqDoubled(x AS VARIANT) AS DOUBLE
     RETURN SUM(x * x)
 ENDFUNC
 
-FUNC Doubled(x)
+FUNC Doubled(x AS VARIANT) AS DOUBLE
     RETURN SumSqDoubled(x * 2)
 ENDFUNC
 
 ' ---- x - MEAN(x) ----
 
-FUNC SumSqCentered(x)
+FUNC SumSqCentered(x AS VARIANT) AS DOUBLE
     RETURN SUM(x * x)
 ENDFUNC
 
-FUNC Centered(x)
+FUNC Centered(x AS VARIANT) AS DOUBLE
     RETURN SumSqCentered(x - MEAN(x))
 ENDFUNC
 
@@ -73,131 +71,131 @@ ENDFUNC
 
 DIM subResult AS DOUBLE = -1
 
-FUNC SumSqForSub(x)
+FUNC SumSqForSub(x AS VARIANT) AS DOUBLE
     RETURN SUM(x * x)
 ENDFUNC
 
-SUB ShiftIntoGlobal(tag$, x)
+SUB ShiftIntoGlobal(tag$, x AS VARIANT)
     subResult = SumSqForSub(x - 1)
 ENDSUB
 
 ' ---- two levels of nesting: x - 1, then y - 1 ----
 
-FUNC SumSqDeep(x)
+FUNC SumSqDeep(x AS VARIANT) AS DOUBLE
     RETURN SUM(x * x)
 ENDFUNC
 
-FUNC MiddleLevel(y)
+FUNC MiddleLevel(y AS VARIANT) AS DOUBLE
     RETURN SumSqDeep(y - 1)
 ENDFUNC
 
-FUNC TopLevel(x)
+FUNC TopLevel(x AS VARIANT) AS DOUBLE
     RETURN MiddleLevel(x - 1)
 ENDFUNC
 
 ' ---- a one-element array ----
 
-FUNC SumSqOne(x)
+FUNC SumSqOne(x AS VARIANT) AS DOUBLE
     RETURN SUM(x * x)
 ENDFUNC
 
-FUNC ShiftedOne(x)
+FUNC ShiftedOne(x AS VARIANT) AS DOUBLE
     RETURN SumSqOne(x - 1)
 ENDFUNC
 
-' ---- result AS DOUBLE with bare parameters on both FUNCs ----
+' ---- result AS DOUBLE with VARIANT parameters on both FUNCs ----
 
-FUNC SumSqDbl(x) AS DOUBLE
+FUNC SumSqDbl(x AS VARIANT) AS DOUBLE
     RETURN SUM(x * x)
 ENDFUNC
 
-FUNC ShiftedDbl(x) AS DOUBLE
+FUNC ShiftedDbl(x AS VARIANT) AS DOUBLE
     RETURN SumSqDbl(x - 1)
 ENDFUNC
 
 ' ---- controls: a parameter AS ARRAY on one of the FUNCs ----
 
-FUNC SumSqArray(arrVals AS ARRAY)
+FUNC SumSqArray(arrVals AS ARRAY) AS DOUBLE
     RETURN SUM(arrVals * arrVals)
 ENDFUNC
 
-FUNC ShiftedToArray(x)
+FUNC ShiftedToArray(x AS VARIANT) AS DOUBLE
     RETURN SumSqArray(x - 1)
 ENDFUNC
 
-FUNC SumSqPlainB(x)
+FUNC SumSqPlainB(x AS VARIANT) AS DOUBLE
     RETURN SUM(x * x)
 ENDFUNC
 
-FUNC ShiftedFromArray(arrIn AS ARRAY)
+FUNC ShiftedFromArray(arrIn AS ARRAY) AS DOUBLE
     RETURN SumSqPlainB(arrIn - 1)
 ENDFUNC
 
 ' ---- controls: called from main with v - 1, and with a bare variable ----
 
-FUNC SumSqFromMain(mainVals)
+FUNC SumSqFromMain(mainVals AS VARIANT) AS DOUBLE
     RETURN SUM(mainVals * mainVals)
 ENDFUNC
 
-FUNC SumSqBare(bareVals)
+FUNC SumSqBare(bareVals AS VARIANT) AS DOUBLE
     RETURN SUM(bareVals * bareVals)
 ENDFUNC
 
-FUNC ShiftedBare(x)
+FUNC ShiftedBare(x AS VARIANT) AS DOUBLE
     RETURN SumSqBare(x - 1)
 ENDFUNC
 
 ' ---- the outer argument in several forms, each through its own pair ----
 
-FUNC SumSqVar(x)
+FUNC SumSqVar(x AS VARIANT) AS DOUBLE
     RETURN SUM(x * x)
 ENDFUNC
 
-FUNC ShiftedVar(x)
+FUNC ShiftedVar(x AS VARIANT) AS DOUBLE
     RETURN SumSqVar(x - 1)
 ENDFUNC
 
-FUNC SumSqExpr(x)
+FUNC SumSqExpr(x AS VARIANT) AS DOUBLE
     RETURN SUM(x * x)
 ENDFUNC
 
-FUNC ShiftedExpr(x)
+FUNC ShiftedExpr(x AS VARIANT) AS DOUBLE
     RETURN SumSqExpr(x - 1)
 ENDFUNC
 
-FUNC SumSqCall(x)
+FUNC SumSqCall(x AS VARIANT) AS DOUBLE
     RETURN SUM(x * x)
 ENDFUNC
 
-FUNC ShiftedCall(x)
+FUNC ShiftedCall(x AS VARIANT) AS DOUBLE
     RETURN SumSqCall(x - 1)
 ENDFUNC
 
-FUNC MakeEvens()
+FUNC MakeEvens() AS ARRAY
     RETURN [2.0, 4.0, 6.0]
 ENDFUNC
 
-FUNC SumSqCells(x)
+FUNC SumSqCells(x AS VARIANT) AS DOUBLE
     RETURN SUM(x * x)
 ENDFUNC
 
-FUNC ShiftedCells(x)
+FUNC ShiftedCells(x AS VARIANT) AS DOUBLE
     RETURN SumSqCells(x - 1)
 ENDFUNC
 
-FUNC SumSqField(x)
+FUNC SumSqField(x AS VARIANT) AS DOUBLE
     RETURN SUM(x * x)
 ENDFUNC
 
-FUNC ShiftedField(x)
+FUNC ShiftedField(x AS VARIANT) AS DOUBLE
     RETURN SumSqField(x - 1)
 ENDFUNC
 
-FUNC SumSqInner(x)
+FUNC SumSqInner(x AS VARIANT) AS DOUBLE
     RETURN SUM(x * x)
 ENDFUNC
 
-FUNC ShiftedInner(x)
+FUNC ShiftedInner(x AS VARIANT) AS DOUBLE
     RETURN SumSqInner(x - 1)
 ENDFUNC
 

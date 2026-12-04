@@ -17,7 +17,7 @@ SUB Check(label$, ok AS BOOLEAN)
     ENDIF
 ENDSUB
 
-FUNC NumbersAre(actual, expected) AS BOOLEAN
+FUNC NumbersAre(actual AS ARRAY, expected AS ARRAY) AS BOOLEAN
     IF NOT ISARR(actual) THEN RETURN FALSE
     IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
     DIM i AS INTEGER
@@ -28,7 +28,7 @@ FUNC NumbersAre(actual, expected) AS BOOLEAN
     RETURN TRUE
 ENDFUNC
 
-FUNC MaskIs(actual, expected) AS BOOLEAN
+FUNC MaskIs(actual AS ARRAY, expected AS ARRAY) AS BOOLEAN
     IF NOT ISARR(actual) THEN RETURN FALSE
     IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
     DIM i AS INTEGER
@@ -40,11 +40,11 @@ FUNC MaskIs(actual, expected) AS BOOLEAN
     RETURN TRUE
 ENDFUNC
 
-FUNC Five()
+FUNC Five() AS INTEGER
     RETURN 5
 ENDFUNC
 
-FUNC Hundred()
+FUNC Hundred() AS INTEGER
     RETURN 100
 ENDFUNC
 
@@ -90,7 +90,7 @@ Check "m{v} SHR 1 answers [3, 4, 6]", NumbersAre(m{"v"} SHR 1, [3, 4, 6])
 ' ---- the scalar in other forms ----
 
 DIM divisor AS INTEGER = 5
-DIM cellsOfScalars = [5, 2]
+DIM cellsOfScalars AS ARRAY = [5, 2]
 Check "m{v} MOD a variable holding 5 answers [2, 4, 2]", NumbersAre(m{"v"} MOD divisor, [2, 4, 2])
 Check "m{v} MOD the expression 2 + 3 answers [2, 4, 2]", NumbersAre(m{"v"} MOD (2 + 3), [2, 4, 2])
 Check "m{v} MOD a FUNC answering 5 answers [2, 4, 2]", NumbersAre(m{"v"} MOD Five(), [2, 4, 2])
@@ -167,19 +167,19 @@ Check "an AS ARRAY variable later assigned m{v}, MOD 5, answers [2, 4, 2]", Numb
 Check "an AS ARRAY variable later assigned m{v}, ^ 2, answers [49, 81, 144]", NumbersAre(b ^ 2, [49, 81, 144])
 Check "100 MOD an AS ARRAY variable later assigned m{v} answers [2, 1, 4]", NumbersAre(100 MOD b, [2, 1, 4])
 
-DIM u = m{"v"}
+DIM u AS ARRAY = m{"v"}
 Check "an untyped variable initialised from m{v}, MOD 5, answers [2, 4, 2]", NumbersAre(u MOD 5, [2, 4, 2])
 Check "an untyped variable initialised from m{v}, SHL 1, answers [14, 18, 24]", NumbersAre(u SHL 1, [14, 18, 24])
 Check "100 \ an untyped variable initialised from m{v} answers [14, 11, 8]", NumbersAre(100 \ u, [14, 11, 8])
 
 ' ---- map in an array cell, JSON map ----
 
-DIM lst = [{"v": [7, 9, 12], "w": [2, 5, 3]}]
+DIM lst AS ARRAY = [{"v": [7, 9, 12], "w": [2, 5, 3]}]
 Check "lst[0]{v} MOD 5 answers [2, 4, 2]", NumbersAre(lst[0]{"v"} MOD 5, [2, 4, 2])
 Check "100 \ lst[0]{v} answers [14, 11, 8]", NumbersAre(100 \ lst[0]{"v"}, [14, 11, 8])
 Check "lst[0]{v} BAND lst[0]{w} answers [2, 1, 0]", NumbersAre(lst[0]{"v"} BAND lst[0]{"w"}, [2, 1, 0])
 
-DIM j = JSON.PARSE("{""v"": [7, 9, 12], ""w"": [2, 5, 3]}")
+DIM j AS MAP = JSON.PARSE("{""v"": [7, 9, 12], ""w"": [2, 5, 3]}")
 Check "a JSON.PARSE map field MOD 5 answers [2, 4, 2]", NumbersAre(j{"v"} MOD 5, [2, 4, 2])
 Check "100 MOD a JSON.PARSE map field answers [2, 1, 4]", NumbersAre(100 MOD j{"v"}, [2, 1, 4])
 Check "a JSON.PARSE map field ^ another answers [49, 59049, 1728]", NumbersAre(j{"v"} ^ j{"w"}, [49, 59049, 1728])
@@ -199,7 +199,7 @@ Check "a FUNC AS ARRAY over a JSON.PARSE map answers [3, 4, 6]", NumbersAre(Halv
 
 ' ---- the same forms built inside a FUNC ----
 
-FUNC InsideFunc()
+FUNC InsideFunc() AS INTEGER
     DIM here AS MAP = {"v": [7, 9, 12], "w": [2, 5, 3]}
     DIM localDivisor AS INTEGER = 5
     Check "inside a FUNC, here{v} MOD a variable holding 5 answers [2, 4, 2]", NumbersAre(here{"v"} MOD localDivisor, [2, 4, 2])
@@ -214,7 +214,7 @@ FUNC InsideFunc()
     RETURN 0
 ENDFUNC
 
-DIM ignored = InsideFunc()
+DIM ignored AS INTEGER = InsideFunc()
 
 ' ---- the answer stored in an AS ARRAY variable ----
 

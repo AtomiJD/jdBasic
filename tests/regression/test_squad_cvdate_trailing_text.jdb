@@ -148,7 +148,7 @@ Check "CVDATE of a concatenated expression with trailing text raises", r7
 Check "CDATE of a concatenated expression with text after the time raises", r8
 
 ' ---- 7. valid forms keep working ----
-SUB CheckParts(label$, d, y AS INTEGER, mo AS INTEGER, dy AS INTEGER, h AS INTEGER, mi AS INTEGER, s AS INTEGER)
+SUB CheckParts(label$, d AS DATE, y AS INTEGER, mo AS INTEGER, dy AS INTEGER, h AS INTEGER, mi AS INTEGER, s AS INTEGER)
     Check label$ + ": year", YEAR(d) = y
     Check label$ + ": month", MONTH(d) = mo
     Check label$ + ": day", DAY(d) = dy
@@ -157,40 +157,40 @@ SUB CheckParts(label$, d, y AS INTEGER, mo AS INTEGER, dy AS INTEGER, h AS INTEG
     Check label$ + ": second", SECOND(d) = s
 ENDSUB
 
-DIM v1 = CVDATE("2024-01-15")
+DIM v1 AS DATE = CVDATE("2024-01-15")
 CheckParts "CVDATE YYYY-MM-DD", v1, 2024, 1, 15, 0, 0, 0
-DIM v2 = CVDATE("15.01.2024")
+DIM v2 AS DATE = CVDATE("15.01.2024")
 CheckParts "CVDATE DD.MM.YYYY", v2, 2024, 1, 15, 0, 0, 0
-DIM v3 = CVDATE("2024-01-15 10:30")
+DIM v3 AS DATE = CVDATE("2024-01-15 10:30")
 CheckParts "CVDATE YYYY-MM-DD HH:MM", v3, 2024, 1, 15, 10, 30, 0
-DIM v4 = CVDATE("2024-01-15 10:30:45")
+DIM v4 AS DATE = CVDATE("2024-01-15 10:30:45")
 CheckParts "CVDATE YYYY-MM-DD HH:MM:SS", v4, 2024, 1, 15, 10, 30, 45
-DIM v5 = CVDATE("15.01.2024 22:05")
+DIM v5 AS DATE = CVDATE("15.01.2024 22:05")
 CheckParts "CVDATE DD.MM.YYYY HH:MM", v5, 2024, 1, 15, 22, 5, 0
-DIM v6 = CVDATE("15.01.2024 22:05:09")
+DIM v6 AS DATE = CVDATE("15.01.2024 22:05:09")
 CheckParts "CVDATE DD.MM.YYYY HH:MM:SS", v6, 2024, 1, 15, 22, 5, 9
-DIM c1 = CDATE("2024-01-15 10:30:45")
+DIM c1 AS DATE = CDATE("2024-01-15 10:30:45")
 Check "CDATE YYYY-MM-DD HH:MM:SS equals CVDATE of it", c1 = v4
-DIM c2 = CDATE("15.01.2024")
+DIM c2 AS DATE = CDATE("15.01.2024")
 Check "CDATE DD.MM.YYYY equals CVDATE of it", c2 = v2
 
 DIM okCells AS ARRAY = ["2024-01-15 10:30", "15.01.2024 22:05:09"]
-DIM fromCell = CVDATE(okCells[0])
+DIM fromCell AS DATE = CVDATE(okCells[0])
 CheckParts "CVDATE of an array cell", fromCell, 2024, 1, 15, 10, 30, 0
 DIM okMap AS MAP
 okMap{"when"} = "15.01.2024 22:05:09"
-DIM fromField = CVDATE(okMap{"when"})
+DIM fromField AS DATE = CVDATE(okMap{"when"})
 CheckParts "CVDATE of a map field", fromField, 2024, 1, 15, 22, 5, 9
-DIM fromCall = CVDATE(Echo$("2024-01-15 10:30:45"))
+DIM fromCall AS DATE = CVDATE(Echo$("2024-01-15 10:30:45"))
 CheckParts "CVDATE of a call result", fromCall, 2024, 1, 15, 10, 30, 45
 DIM okText$ = "2024-01-15"
-DIM fromVar = CDATE(okText$)
+DIM fromVar AS DATE = CDATE(okText$)
 CheckParts "CDATE of a variable", fromVar, 2024, 1, 15, 0, 0, 0
 
-FUNC ValidInFunc(t$)
+FUNC ValidInFunc(t$) AS DATE
     RETURN CVDATE(t$)
 ENDFUNC
-DIM fromFunc = ValidInFunc("2024-01-15 10:30:45")
+DIM fromFunc AS DATE = ValidInFunc("2024-01-15 10:30:45")
 CheckParts "CVDATE valid text inside a FUNC", fromFunc, 2024, 1, 15, 10, 30, 45
 Check "CVDATE trailing text inside a FUNC raises", Raises(0, 0, "2024-01-15xyz")
 

@@ -165,7 +165,7 @@ Check "s$ = an unset AS DATE stores the empty string", dolTarget$ = ""
 
 ' ---- inside a FUNC: an AS DATE parameter and the other sources ----
 
-FUNC FromParam(d AS DATE, want AS STRING, label AS STRING)
+FUNC FromParam(d AS DATE, want AS STRING, label AS STRING) AS INTEGER
     DIM t AS STRING = d
     Check "inside a FUNC, DIM AS STRING = an AS DATE parameter holds " + label, t = want
     Check "inside a FUNC, DIM AS STRING = an AS DATE parameter has LEN 19", LEN(t) = 19
@@ -187,7 +187,7 @@ ignored = FromParam(cells[0], wantDue, wantDue)
 ignored = FromParam(DATEADD("d", 1, due), wantNext, wantNext)
 ignored = FromParam(Due(), wantFunc, wantFunc)
 
-FUNC Locals()
+FUNC Locals() AS INTEGER
     DIM here AS DATE = CVDATE("2024-01-15")
     DIM timed AS DATE = CVDATE("2024-01-15 13:45:00")
     DIM noDate AS DATE

@@ -17,7 +17,7 @@ SUB Check(label$, ok AS BOOLEAN)
     ENDIF
 ENDSUB
 
-FUNC NumbersAre(actual, expected) AS BOOLEAN
+FUNC NumbersAre(actual AS ARRAY, expected AS ARRAY) AS BOOLEAN
     IF NOT ISARR(actual) THEN RETURN FALSE
     IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
     DIM i AS INTEGER
@@ -29,7 +29,7 @@ FUNC NumbersAre(actual, expected) AS BOOLEAN
 ENDFUNC
 
 ' Cells print as integers: STR$ of each cell matches the expected text.
-FUNC PrintsAs(actual, expected) AS BOOLEAN
+FUNC PrintsAs(actual AS ARRAY, expected AS ARRAY) AS BOOLEAN
     IF NOT ISARR(actual) THEN RETURN FALSE
     IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
     DIM i AS INTEGER
@@ -39,7 +39,7 @@ FUNC PrintsAs(actual, expected) AS BOOLEAN
     RETURN TRUE
 ENDFUNC
 
-FUNC MaskIs(actual, expected) AS BOOLEAN
+FUNC MaskIs(actual AS ARRAY, expected AS ARRAY) AS BOOLEAN
     IF NOT ISARR(actual) THEN RETURN FALSE
     IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
     DIM i AS INTEGER
@@ -51,19 +51,19 @@ FUNC MaskIs(actual, expected) AS BOOLEAN
     RETURN TRUE
 ENDFUNC
 
-FUNC LastCellIs(actual, expected) AS BOOLEAN
+FUNC LastCellIs(actual AS ARRAY, expected AS INTEGER) AS BOOLEAN
     IF NOT ISARR(actual) THEN RETURN FALSE
     IF LEN(actual) = 0 THEN RETURN FALSE
     RETURN actual[LEN(actual) - 1] = expected
 ENDFUNC
 
-FUNC RowIs(actual, row AS INTEGER, expected) AS BOOLEAN
+FUNC RowIs(actual AS ARRAY, row AS INTEGER, expected AS ARRAY) AS BOOLEAN
     IF NOT ISARR(actual) THEN RETURN FALSE
     IF LEN(actual) <= row THEN RETURN FALSE
     RETURN NumbersAre(actual[row], expected)
 ENDFUNC
 
-FUNC MatrixIs(actual, expectedFlat) AS BOOLEAN
+FUNC MatrixIs(actual AS ARRAY, expectedFlat AS ARRAY) AS BOOLEAN
     IF NOT ISARR(actual) THEN RETURN FALSE
     DIM dims AS ARRAY = LENV(actual)
     IF LEN(dims) <> 2 THEN RETURN FALSE
@@ -87,7 +87,7 @@ FUNC GetArr(r AS MAP) AS ARRAY
     RETURN r{"v"}
 ENDFUNC
 
-FUNC Five()
+FUNC Five() AS INTEGER
     RETURN 5
 ENDFUNC
 
@@ -118,11 +118,11 @@ DIM key$ = "v"
 Check "BNOT m{key$} with the key in a variable answers [-1, -6, -171]", NumbersAre(BNOT m{key$}, [-1, -6, -171])
 Check "BNOT m{expression key} answers [-1, -6, -171]", NumbersAre(BNOT m{"" + "v"}, [-1, -6, -171])
 
-DIM lst = [{"v": [0, 5, 170], "ok": [TRUE, FALSE, TRUE]}]
+DIM lst AS ARRAY = [{"v": [0, 5, 170], "ok": [TRUE, FALSE, TRUE]}]
 Check "BNOT of a field of a map in an array cell answers [-1, -6, -171]", NumbersAre(BNOT lst[0]{"v"}, [-1, -6, -171])
 Check "NOT of a field of a map in an array cell answers [FALSE, TRUE, FALSE]", MaskIs(NOT lst[0]{"ok"}, [FALSE, TRUE, FALSE])
 
-DIM j = JSON.PARSE("{""v"": [0, 5, 170], ""ok"": [true, false, true]}")
+DIM j AS MAP = JSON.PARSE("{""v"": [0, 5, 170], ""ok"": [true, false, true]}")
 Check "BNOT of a JSON.PARSE map field answers [-1, -6, -171]", NumbersAre(BNOT j{"v"}, [-1, -6, -171])
 Check "NOT of a JSON.PARSE map field answers [FALSE, TRUE, FALSE]", MaskIs(NOT j{"ok"}, [FALSE, TRUE, FALSE])
 
@@ -132,9 +132,9 @@ DIM a AS ARRAY = m{"v"}
 Check "BNOT of an AS ARRAY variable declared from m{v} answers [-1, -6, -171]", NumbersAre(BNOT a, [-1, -6, -171])
 DIM okVar AS ARRAY = m{"ok"}
 Check "NOT of an AS ARRAY variable declared from m{ok} answers [FALSE, TRUE, FALSE]", MaskIs(NOT okVar, [FALSE, TRUE, FALSE])
-DIM u = m{"v"}
+DIM u AS ARRAY = m{"v"}
 Check "BNOT of an untyped variable declared from m{v} answers [-1, -6, -171]", NumbersAre(BNOT u, [-1, -6, -171])
-DIM uOk = m{"ok"}
+DIM uOk AS ARRAY = m{"ok"}
 Check "NOT of an untyped variable declared from m{ok} answers [FALSE, TRUE, FALSE]", MaskIs(NOT uOk, [FALSE, TRUE, FALSE])
 
 ' ---- 3. a variable assigned a map field later ----
@@ -185,7 +185,7 @@ Check "inside a SUB, NOT cfg{ok} answers [FALSE, TRUE, FALSE]", MaskIs(notOut, [
 
 ' ---- the same forms built inside a FUNC ----
 
-FUNC InsideFunc()
+FUNC InsideFunc() AS INTEGER
     DIM here AS MAP = {"v": [0, 5, 170], "ok": [TRUE, FALSE, TRUE]}
     Check "inside a FUNC, BNOT here{v} answers [-1, -6, -171]", NumbersAre(BNOT here{"v"}, [-1, -6, -171])
     Check "inside a FUNC, NOT here{ok} answers [FALSE, TRUE, FALSE]", MaskIs(NOT here{"ok"}, [FALSE, TRUE, FALSE])
@@ -198,7 +198,7 @@ FUNC InsideFunc()
     RETURN 0
 ENDFUNC
 
-DIM ignored = InsideFunc()
+DIM ignored AS INTEGER = InsideFunc()
 
 ' ---- edges: one cell, empty, the last cell ----
 

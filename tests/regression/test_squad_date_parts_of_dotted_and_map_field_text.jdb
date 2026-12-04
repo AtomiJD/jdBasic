@@ -15,7 +15,7 @@ SUB Check(label$, ok AS BOOLEAN)
     ENDIF
 ENDSUB
 
-FUNC Joined$(y, mo, d, h, mi, s)
+FUNC Joined$(y AS INTEGER, mo AS INTEGER, d AS INTEGER, h AS INTEGER, mi AS INTEGER, s AS INTEGER)
     RETURN STR$(y) + " " + STR$(mo) + " " + STR$(d) + " " + STR$(h) + " " + STR$(mi) + " " + STR$(s)
 ENDFUNC
 
@@ -62,7 +62,7 @@ CheckParts "YEAR..SECOND of literal 01.01.1970 are 1970 1 1 0 0 0", Joined$(YEAR
 
 ' ---- 1. the same answer as the function applied to CVDATE(text) ----
 
-DIM dottedForms = ["15.01.2024", "15.01.2024 14:30", "15.01.2024 14:30:45", "29.02.2024 07:05:09", "31.12.1999 23:59:59", "01.01.2000 00:00:00"]
+DIM dottedForms AS ARRAY = ["15.01.2024", "15.01.2024 14:30", "15.01.2024 14:30:45", "29.02.2024 07:05:09", "31.12.1999 23:59:59", "01.01.2000 00:00:00"]
 DIM i AS INTEGER
 FOR i = 0 TO LEN(dottedForms) - 1
     DIM form$ = dottedForms[i]
@@ -87,7 +87,7 @@ CheckParts "parts of a FUNC AS STRING answering 29.02.2024 07:05:09 are 2024 2 2
 
 CheckParts "parts of an AS STRING parameter holding 29.02.2024 07:05:09 are 2024 2 29 7 5 9", PartsOfParam$("29.02.2024 07:05:09"), want$
 
-DIM texts = ["15.01.2024", "29.02.2024 07:05:09"]
+DIM texts AS ARRAY = ["15.01.2024", "29.02.2024 07:05:09"]
 CheckParts "parts of the first cell 15.01.2024 of an array of texts are 2024 1 15 0 0 0", Joined$(YEAR(texts[0]), MONTH(texts[0]), DAY(texts[0]), HOUR(texts[0]), MINUTE(texts[0]), SECOND(texts[0])), "2024 1 15 0 0 0"
 CheckParts "parts of the last cell 29.02.2024 07:05:09 of an array of texts are 2024 2 29 7 5 9", Joined$(YEAR(texts[1]), MONTH(texts[1]), DAY(texts[1]), HOUR(texts[1]), MINUTE(texts[1]), SECOND(texts[1])), want$
 
@@ -105,7 +105,7 @@ DIM isoVar AS STRING = "2024-02-29 07:05:09"
 CheckParts "parts of an AS STRING variable holding 2024-02-29 07:05:09 are 2024 2 29 7 5 9", Joined$(YEAR(isoVar), MONTH(isoVar), DAY(isoVar), HOUR(isoVar), MINUTE(isoVar), SECOND(isoVar)), want$
 CheckParts "parts of a FUNC AS STRING answering 2024-02-29 07:05:09 are 2024 2 29 7 5 9", Joined$(YEAR(IsoStamp()), MONTH(IsoStamp()), DAY(IsoStamp()), HOUR(IsoStamp()), MINUTE(IsoStamp()), SECOND(IsoStamp())), want$
 CheckParts "parts of an AS STRING parameter holding 2024-02-29 07:05:09 are 2024 2 29 7 5 9", PartsOfParam$("2024-02-29 07:05:09"), want$
-DIM isoTexts = ["2024-01-15", "2024-02-29 07:05:09"]
+DIM isoTexts AS ARRAY = ["2024-01-15", "2024-02-29 07:05:09"]
 CheckParts "parts of the last cell 2024-02-29 07:05:09 of an array of texts are 2024 2 29 7 5 9", Joined$(YEAR(isoTexts[1]), MONTH(isoTexts[1]), DAY(isoTexts[1]), HOUR(isoTexts[1]), MINUTE(isoTexts[1]), SECOND(isoTexts[1])), want$
 CheckParts "parts of text 2024-02-29 07:05:09 are the parts of CVDATE of it", PartsOfParam$("2024-02-29 07:05:09"), PartsOfCvdate$("2024-02-29 07:05:09")
 
@@ -134,7 +134,7 @@ CheckParts "parts of a map field holding a DateTime of 2025-03-01 10:20:30 are 2
 DIM key$ = "dotted"
 CheckParts "parts of a map field read through a key variable holding 01.03.2025 are 2025 3 1 0 0 0", Joined$(YEAR(litMap{key$}), MONTH(litMap{key$}), DAY(litMap{key$}), HOUR(litMap{key$}), MINUTE(litMap{key$}), SECOND(litMap{key$})), "2025 3 1 0 0 0"
 
-DIM rows = [{"k": "2025-03-01 10:20:30"}, {"k": "31.12.1999 23:59:59"}]
+DIM rows AS ARRAY = [{"k": "2025-03-01 10:20:30"}, {"k": "31.12.1999 23:59:59"}]
 CheckParts "parts of the field of the map in the last array cell holding 31.12.1999 23:59:59 are 1999 12 31 23 59 59", Joined$(YEAR(rows[1]{"k"}), MONTH(rows[1]{"k"}), DAY(rows[1]{"k"}), HOUR(rows[1]{"k"}), MINUTE(rows[1]{"k"}), SECOND(rows[1]{"k"})), "1999 12 31 23 59 59"
 
 DIM keyed AS MAP
@@ -151,7 +151,7 @@ Check "HOUR of a map field holding 01.03.2025 00:00:00 is 0 in any time zone", H
 
 ' ---- inside a FUNC ----
 
-FUNC InsideFunc()
+FUNC InsideFunc() AS INTEGER
     DIM localText AS STRING = "15.01.2024 14:30"
     CheckParts "inside a FUNC, parts of an AS STRING variable holding 15.01.2024 14:30 are 2024 1 15 14 30 0", Joined$(YEAR(localText), MONTH(localText), DAY(localText), HOUR(localText), MINUTE(localText), SECOND(localText)), "2024 1 15 14 30 0"
     CheckParts "inside a FUNC, parts of literal 31.12.1999 23:59:59 are 1999 12 31 23 59 59", Joined$(YEAR("31.12.1999 23:59:59"), MONTH("31.12.1999 23:59:59"), DAY("31.12.1999 23:59:59"), HOUR("31.12.1999 23:59:59"), MINUTE("31.12.1999 23:59:59"), SECOND("31.12.1999 23:59:59")), "1999 12 31 23 59 59"
@@ -160,12 +160,12 @@ FUNC InsideFunc()
     CheckParts "inside a FUNC, parts of a map field holding text 01.03.2025 10:20:30 are 2025 3 1 10 20 30", Joined$(YEAR(localMap{"k"}), MONTH(localMap{"k"}), DAY(localMap{"k"}), HOUR(localMap{"k"}), MINUTE(localMap{"k"}), SECOND(localMap{"k"})), "2025 3 1 10 20 30"
     localMap{"k"} = "2025-03-01 10:20:30"
     CheckParts "inside a FUNC, parts of a map field holding text 2025-03-01 10:20:30 are 2025 3 1 10 20 30", Joined$(YEAR(localMap{"k"}), MONTH(localMap{"k"}), DAY(localMap{"k"}), HOUR(localMap{"k"}), MINUTE(localMap{"k"}), SECOND(localMap{"k"})), "2025 3 1 10 20 30"
-    DIM localTexts = ["29.02.2024 07:05:09"]
+    DIM localTexts AS ARRAY = ["29.02.2024 07:05:09"]
     CheckParts "inside a FUNC, parts of the only cell of an array of texts holding 29.02.2024 07:05:09 are 2024 2 29 7 5 9", Joined$(YEAR(localTexts[0]), MONTH(localTexts[0]), DAY(localTexts[0]), HOUR(localTexts[0]), MINUTE(localTexts[0]), SECOND(localTexts[0])), "2024 2 29 7 5 9"
     RETURN 0
 ENDFUNC
 
-DIM ignored = InsideFunc()
+DIM ignored AS INTEGER = InsideFunc()
 
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

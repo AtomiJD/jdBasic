@@ -31,11 +31,11 @@ SUB CheckText(actual AS STRING, wanted AS STRING, label AS STRING)
     Check(actual = wanted, label + " (wanted '" + wanted + "', got '" + actual + "')")
 ENDSUB
 
-FUNC IsArrUntyped(v) AS BOOLEAN
+FUNC IsArrUntyped(v AS VARIANT) AS BOOLEAN
     RETURN ISARR(v)
 ENDFUNC
 
-FUNC IsMapUntyped(v) AS BOOLEAN
+FUNC IsMapUntyped(v AS VARIANT) AS BOOLEAN
     RETURN ISMAP(v)
 ENDFUNC
 
@@ -47,7 +47,7 @@ FUNC IsMapVariant(v AS VARIANT) AS BOOLEAN
     RETURN ISMAP(v)
 ENDFUNC
 
-FUNC Classify(v) AS STRING
+FUNC Classify(v AS VARIANT) AS STRING
     IF ISMAP(v) THEN RETURN "record"
     IF ISARR(v) THEN RETURN "list"
     RETURN "value"
@@ -60,7 +60,7 @@ FUNC ClassifyVariant(v AS VARIANT) AS STRING
 ENDFUNC
 
 ' An untyped parameter handed on to another untyped parameter.
-FUNC ClassifyForwarded(v) AS STRING
+FUNC ClassifyForwarded(v AS VARIANT) AS STRING
     RETURN Classify(v)
 ENDFUNC
 

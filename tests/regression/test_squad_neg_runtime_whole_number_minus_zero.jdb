@@ -17,11 +17,11 @@ SUB Check(label$, ok AS BOOLEAN)
     ENDIF
 ENDSUB
 
-FUNC Negate(x)
+FUNC Negate(x AS VARIANT) AS VARIANT
     RETURN -x
 ENDFUNC
 
-FUNC Same(x)
+FUNC Same(x AS VARIANT) AS VARIANT
     RETURN x
 ENDFUNC
 
@@ -144,7 +144,7 @@ Check "-m{off} stored in a map field shows 0", STR$(m{"negOff"}) = "0"
 
 DIM whole AS INTEGER = 0
 Check "-k with k AS INTEGER = 0 shows 0", STR$(-whole) = "0"
-DIM plain = 0
+DIM plain AS INTEGER = 0
 Check "DIM v = 0: -v shows 0", STR$(-plain) = "0"
 Check "-0 literal shows 0", STR$(-0) = "0"
 Check "0 - Same(0) shows 0", STR$(0 - Same(0)) = "0"

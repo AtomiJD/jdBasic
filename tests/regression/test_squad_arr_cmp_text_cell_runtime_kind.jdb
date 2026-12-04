@@ -32,7 +32,7 @@ FUNC ParsedNames() AS ARRAY
     RETURN JSON.PARSE("[""a"", ""b""]")
 ENDFUNC
 
-FUNC FirstOf(arr AS ARRAY)
+FUNC FirstOf(arr AS ARRAY) AS STRING
     RETURN arr[0]
 ENDFUNC
 

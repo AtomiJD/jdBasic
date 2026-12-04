@@ -34,7 +34,7 @@ FUNC NegateTyped(x AS ARRAY) AS ARRAY
     RETURN -x
 ENDFUNC
 
-FUNC NegateUntyped(x)
+FUNC NegateUntyped(x AS ARRAY) AS ARRAY
     RETURN -x
 ENDFUNC
 

@@ -92,7 +92,7 @@ FUNC Half() AS DOUBLE
     RETURN 0.5
 ENDFUNC
 
-SUB ShowAny(q)
+SUB ShowAny(q AS Pt)
     PRINT q
 ENDSUB
 

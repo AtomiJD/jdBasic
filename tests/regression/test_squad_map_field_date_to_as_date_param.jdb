@@ -20,15 +20,15 @@ FUNC Show$(d AS DATE)
     RETURN FORMAT_DATE$(d, "%Y-%m-%d")
 ENDFUNC
 
-FUNC YearOf(d AS DATE)
+FUNC YearOf(d AS DATE) AS INTEGER
     RETURN YEAR(d)
 ENDFUNC
 
-FUNC MonthOf(d AS DATE)
+FUNC MonthOf(d AS DATE) AS INTEGER
     RETURN MONTH(d)
 ENDFUNC
 
-FUNC DayOf(d AS DATE)
+FUNC DayOf(d AS DATE) AS INTEGER
     RETURN DAY(d)
 ENDFUNC
 
@@ -44,7 +44,7 @@ FUNC Via$(r AS MAP)
     RETURN Show$(r{"when"})
 ENDFUNC
 
-FUNC ViaYear(r AS MAP)
+FUNC ViaYear(r AS MAP) AS INTEGER
     RETURN YearOf(r{"when"})
 ENDFUNC
 
@@ -66,7 +66,7 @@ Check "a date variable passed to AS DATE: YEAR is 2024", YearOf(a) = 2024
 Check "a date variable passed to AS DATE: MONTH is 1", MonthOf(a) = 1
 Check "a date variable passed to AS DATE: DAY is 15", DayOf(a) = 15
 
-DIM cells = [a, DATEADD("D", 3, a)]
+DIM cells AS ARRAY = [a, DATEADD("D", 3, a)]
 DIM fromCell$ = Show$(cells[0])
 PRINT "array cell: "; fromCell$
 Check "an array cell holding a date passed to AS DATE formats as 2024-01-15", fromCell$ = want$
@@ -131,7 +131,7 @@ Check "a map field read through a key variable passed to AS DATE: MONTH is 1", M
 
 ' ---- map held in an array cell ----
 
-DIM rows = [{"when": a}, {"when": DATEADD("D", 3, a)}]
+DIM rows AS ARRAY = [{"when": a}, {"when": DATEADD("D", 3, a)}]
 DIM fromRows$ = Show$(rows[0]{"when"})
 PRINT "map in an array: "; fromRows$
 Check "a field of a map in an array cell passed to AS DATE formats as 2024-01-15", fromRows$ = want$
@@ -154,7 +154,7 @@ Check "a field of a map answered by a FUNC passed to AS DATE formats as 2024-01-
 
 ' ---- FUNC answering a number ----
 
-DIM yearSeen = YearOf(m{"when"})
+DIM yearSeen AS INTEGER = YearOf(m{"when"})
 PRINT "year: "; yearSeen
 Check "YEAR of a map field inside an AS DATE FUNC answers 2024", yearSeen = 2024
 
@@ -182,7 +182,7 @@ Check "a text field passed to a SUB AS DATE is parsed as CVDATE does", subSeen$ 
 
 ' ---- the same forms built inside a FUNC ----
 
-FUNC InsideFunc()
+FUNC InsideFunc() AS INTEGER
     DIM here AS DATE = CVDATE("2024-01-15")
     DIM localMap AS MAP = {"when": here}
     Check "inside a FUNC, a map literal field passed to AS DATE formats as 2024-01-15", Show$(localMap{"when"}) = "2024-01-15"
@@ -192,14 +192,14 @@ FUNC InsideFunc()
     Check "inside a FUNC, a map field written by key passed to AS DATE formats as 2024-01-18", Show$(keyed{"when"}) = "2024-01-18"
     DIM key$ = "when"
     Check "inside a FUNC, a key variable field passed to AS DATE formats as 2024-01-15", Show$(localMap{key$}) = "2024-01-15"
-    DIM inner = [{"when": here}]
+    DIM inner AS ARRAY = [{"when": here}]
     Check "inside a FUNC, a field of a map in an array cell passed to AS DATE formats as 2024-01-15", Show$(inner[0]{"when"}) = "2024-01-15"
     ShowSub localMap{"when"}
     Check "inside a FUNC, a map field passed to a SUB AS DATE formats as 2024-01-15", subSeen$ = "2024-01-15"
     RETURN 0
 ENDFUNC
 
-DIM ignored = InsideFunc()
+DIM ignored AS INTEGER = InsideFunc()
 
 ' ---- builtins called directly on the field keep working ----
 

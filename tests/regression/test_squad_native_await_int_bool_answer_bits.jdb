@@ -32,7 +32,7 @@ ASYNC FUNC Greet$(who$) AS STRING
     RETURN "hi " + who$
 ENDFUNC
 
-ASYNC FUNC Plain(n)
+ASYNC FUNC Plain(n AS VARIANT) AS VARIANT
     RETURN n
 ENDFUNC
 

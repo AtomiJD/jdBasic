@@ -39,7 +39,7 @@ FUNC Suffix$() AS STRING
     RETURN "w7"
 ENDFUNC
 
-SUB StoreAwaited(arr AS ARRAY, t)
+SUB StoreAwaited(arr AS ARRAY, t AS VARIANT)
     arr[0] = AWAIT t
 ENDSUB
 
