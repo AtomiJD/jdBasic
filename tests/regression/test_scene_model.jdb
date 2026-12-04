@@ -35,6 +35,9 @@ DIM faceZ AS DOUBLE = 0
 DIM edgeOnce AS INTEGER = 0
 DIM edgeWrong AS INTEGER = 0
 
+' Whether PlaceCount found one normal at every place.
+DIM placeSmooth AS BOOLEAN = FALSE
+
 ' Results built outside every FUNC and SUB.
 DIM topVase AS INTEGER = 0
 DIM topPlate AS INTEGER = 0
@@ -1256,6 +1259,574 @@ SUB RunLimit()
     Refused("sweep", {"path": LongWay(100001), "radialsegments": 3}, "a path of 100001 points is an error: at most 100000")
 ENDSUB
 
+' ---- "subdivide" and "bevel": helpers ----
+
+' The handle SCENE.CREATE answers, or 0 with the message in lastMsg$.
+FUNC Made(kindName$, props AS MAP) AS INTEGER
+    DIM h AS INTEGER = 0
+    lastMsg$ = "(no error)"
+    TRY
+        h = SCENE.CREATE(kindName$, props)
+    CATCH
+        lastMsg$ = ERRMSG$
+        h = 0
+    ENDTRY
+    RETURN h
+ENDFUNC
+
+' What can be read of a geometry, as one text, to see that it stays as it is.
+FUNC Stamp$(h AS INTEGER) AS STRING
+    IF h <= 0 THEN RETURN "(nothing)"
+    DIM kindName$ AS STRING = GetText$(h, "kind")
+    DIM s$ AS STRING = kindName$ + "/" + STR$(GetWhole(h, "vertices")) + "/" + STR$(GetWhole(h, "triangles"))
+    DIM nums AS ARRAY = GetArr(h, "bounds")
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(nums) - 1
+        s$ = s$ + "," + STR$(CDBL(nums[i]))
+    NEXT i
+    IF kindName$ = "geometry" THEN
+        nums = GetArr(h, "positions")
+        FOR i = 0 TO LEN(nums) - 1
+            s$ = s$ + "," + STR$(CDBL(nums[i]))
+        NEXT i
+        nums = GetArr(h, "indices")
+        FOR i = 0 TO LEN(nums) - 1
+            s$ = s$ + "," + STR$(CDBL(nums[i]))
+        NEXT i
+    ENDIF
+    RETURN s$
+ENDFUNC
+
+SUB TriCheck(h AS INTEGER, wantT AS INTEGER, label$)
+    DIM t AS INTEGER = -1
+    IF h > 0 THEN
+        t = GetWhole(h, "triangles")
+    ELSE
+        PRINT "  not built: "; lastMsg$
+    ENDIF
+    IF t <> wantT THEN PRINT "  got: "; t; " triangles; want: "; wantT
+    Check(t = wantT, label$)
+ENDSUB
+
+' How many places the result Grab read last has, vertices at the same place
+' taken as one; placeSmooth tells whether all vertices of a place share one normal.
+FUNC PlaceCount() AS INTEGER
+    placeSmooth = FALSE
+    IF NOT geoSound THEN RETURN 0
+    placeSmooth = TRUE
+    DIM places AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM j AS INTEGER
+    DIM found AS INTEGER
+    DIM px AS DOUBLE
+    DIM py AS DOUBLE
+    DIM pz AS DOUBLE
+    FOR i = 0 TO gV - 1
+        px = CDBL(gPos[3 * i])
+        py = CDBL(gPos[3 * i + 1])
+        pz = CDBL(gPos[3 * i + 2])
+        found = -1
+        j = 0
+        DO WHILE j < i ANDALSO found < 0
+            IF ABS(CDBL(gPos[3 * j]) - px) < 0.00001 ANDALSO ABS(CDBL(gPos[3 * j + 1]) - py) < 0.00001 ANDALSO ABS(CDBL(gPos[3 * j + 2]) - pz) < 0.00001 THEN found = j
+            j = j + 1
+        LOOP
+        IF found < 0 THEN
+            places = places + 1
+        ELSE
+            IF ABS(NrmAt(i, 0) - NrmAt(found, 0)) > 0.002 ORELSE ABS(NrmAt(i, 1) - NrmAt(found, 1)) > 0.002 ORELSE ABS(NrmAt(i, 2) - NrmAt(found, 2)) > 0.002 THEN placeSmooth = FALSE
+        ENDIF
+    NEXT i
+    RETURN places
+ENDFUNC
+
+' 1 when the result Grab read last has a vertex at (x, y, z), else 0.
+FUNC PlaceAt(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE) AS INTEGER
+    IF NOT geoSound THEN RETURN 0
+    DIM i AS INTEGER
+    DIM hit AS INTEGER = 0
+    FOR i = 0 TO gV - 1
+        IF Near(PosAt(i, 0), x) ANDALSO Near(PosAt(i, 1), y) ANDALSO Near(PosAt(i, 2), z) THEN hit = 1
+    NEXT i
+    RETURN hit
+ENDFUNC
+
+' How many of the 26 places of a unit box after one level are there: 6 face
+' points at 0.5 on the axes, 12 edge points at 0.375 in two coordinates,
+' 8 corners at 5/18 in all three.
+FUNC BoxLevelOneHits() AS INTEGER
+    DIM hits AS INTEGER = 0
+    DIM sa AS INTEGER
+    DIM sb AS INTEGER
+    DIM sc AS INTEGER
+    DIM c AS DOUBLE = 5 / 18
+    FOR sa = -1 TO 1 STEP 2
+        hits = hits + PlaceAt(0.5 * sa, 0, 0) + PlaceAt(0, 0.5 * sa, 0) + PlaceAt(0, 0, 0.5 * sa)
+        FOR sb = -1 TO 1 STEP 2
+            hits = hits + PlaceAt(0.375 * sa, 0.375 * sb, 0) + PlaceAt(0.375 * sa, 0, 0.375 * sb) + PlaceAt(0, 0.375 * sa, 0.375 * sb)
+            FOR sc = -1 TO 1 STEP 2
+                hits = hits + PlaceAt(c * sa, c * sb, c * sc)
+            NEXT sc
+        NEXT sb
+    NEXT sa
+    RETURN hits
+ENDFUNC
+
+' The box around result h does not reach outside the box around src.
+FUNC WithinBox(h AS INTEGER, src AS INTEGER) AS BOOLEAN
+    IF h <= 0 ORELSE src <= 0 THEN RETURN FALSE
+    DIM a AS ARRAY = GetArr(h, "bounds")
+    DIM b AS ARRAY = GetArr(src, "bounds")
+    IF LEN(a) <> 6 ORELSE LEN(b) <> 6 THEN RETURN FALSE
+    DIM k AS INTEGER
+    DIM ok AS BOOLEAN = TRUE
+    FOR k = 0 TO 2
+        IF CDBL(a[k]) < CDBL(b[k]) - 0.0001 THEN ok = FALSE
+        IF CDBL(a[k + 3]) > CDBL(b[k + 3]) + 0.0001 THEN ok = FALSE
+    NEXT k
+    IF NOT ok THEN
+        PRINT "  result: "; a
+        PRINT "  shape: "; b
+    ENDIF
+    RETURN ok
+ENDFUNC
+
+SUB SameBoxCheck(h AS INTEGER, src AS INTEGER, label$)
+    DIM a AS ARRAY = []
+    DIM b AS ARRAY = [0]
+    IF h > 0 ANDALSO src > 0 THEN
+        a = GetArr(h, "bounds")
+        b = GetArr(src, "bounds")
+    ENDIF
+    DIM ok AS BOOLEAN = SameNums(a, b)
+    IF NOT ok THEN
+        PRINT "  result: "; a
+        PRINT "  shape: "; b
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' The box around h lies inside the box around src: along the axes shyA and
+' shyB (0 = x, 1 = y, 2 = z, -1 = none) it stays away from both ends, along
+' the others it reaches both.
+FUNC InsideTouching(h AS INTEGER, src AS INTEGER, shyA AS INTEGER, shyB AS INTEGER) AS BOOLEAN
+    IF h <= 0 ORELSE src <= 0 THEN RETURN FALSE
+    DIM a AS ARRAY = GetArr(h, "bounds")
+    DIM b AS ARRAY = GetArr(src, "bounds")
+    IF LEN(a) <> 6 ORELSE LEN(b) <> 6 THEN RETURN FALSE
+    DIM k AS INTEGER
+    DIM ok AS BOOLEAN = TRUE
+    FOR k = 0 TO 2
+        IF k = shyA ORELSE k = shyB THEN
+            IF CDBL(a[k]) < CDBL(b[k]) + 0.001 ORELSE CDBL(a[k + 3]) > CDBL(b[k + 3]) - 0.001 THEN ok = FALSE
+        ELSE
+            IF NOT Near(CDBL(a[k]), CDBL(b[k])) ORELSE NOT Near(CDBL(a[k + 3]), CDBL(b[k + 3])) THEN ok = FALSE
+        ENDIF
+    NEXT k
+    IF NOT ok THEN
+        PRINT "  result: "; a
+        PRINT "  shape: "; b
+    ENDIF
+    RETURN ok
+ENDFUNC
+
+FUNC Clamped(v AS DOUBLE, limit AS DOUBLE) AS DOUBLE
+    IF v > limit THEN RETURN limit
+    IF v < 0 - limit THEN RETURN 0 - limit
+    RETURN v
+ENDFUNC
+
+' Every vertex of a bevelled box with the half sizes hx, hy, hz around the
+' origin lies the width r away from the box drawn in by r, and its normal
+' points from there to it: the plane, the cylinder and the sphere.
+FUNC RoundedBoxOk(hx AS DOUBLE, hy AS DOUBLE, hz AS DOUBLE, r AS DOUBLE) AS BOOLEAN
+    IF NOT geoSound THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM dx AS DOUBLE
+    DIM dy AS DOUBLE
+    DIM dz AS DOUBLE
+    DIM ok AS BOOLEAN = TRUE
+    FOR i = 0 TO gV - 1
+        dx = PosAt(i, 0) - Clamped(PosAt(i, 0), hx - r)
+        dy = PosAt(i, 1) - Clamped(PosAt(i, 1), hy - r)
+        dz = PosAt(i, 2) - Clamped(PosAt(i, 2), hz - r)
+        IF ABS(SQR(dx * dx + dy * dy + dz * dz) - r) > 0.0002 THEN ok = FALSE
+        IF ABS(NrmAt(i, 0) - dx / r) > 0.003 ORELSE ABS(NrmAt(i, 1) - dy / r) > 0.003 ORELSE ABS(NrmAt(i, 2) - dz / r) > 0.003 THEN ok = FALSE
+    NEXT i
+    RETURN ok
+ENDFUNC
+
+' Of every vertex whose normal leans clearly on one coordinate, u and v are
+' the two other coordinates measured across the box around src.
+FUNC BevelUvsOk(src AS INTEGER) AS BOOLEAN
+    IF NOT geoSound ORELSE src <= 0 THEN RETURN FALSE
+    DIM b AS ARRAY = GetArr(src, "bounds")
+    IF LEN(b) <> 6 THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM k AS INTEGER
+    DIM k1 AS INTEGER
+    DIM k2 AS INTEGER
+    DIM m1 AS DOUBLE
+    DIM m2 AS DOUBLE
+    DIM seen AS INTEGER = 0
+    DIM ok AS BOOLEAN = TRUE
+    FOR i = 0 TO gV - 1
+        FOR k = 0 TO 2
+            IF ABS(NrmAt(i, k)) > 0.9 THEN
+                seen = seen + 1
+                k1 = (k + 1) MOD 3
+                k2 = (k + 2) MOD 3
+                m1 = (PosAt(i, k1) - CDBL(b[k1])) / (CDBL(b[k1 + 3]) - CDBL(b[k1]))
+                m2 = (PosAt(i, k2) - CDBL(b[k2])) / (CDBL(b[k2 + 3]) - CDBL(b[k2]))
+                IF NOT ((ABS(UvAt(i, 0) - m1) < 0.001 ANDALSO ABS(UvAt(i, 1) - m2) < 0.001) ORELSE (ABS(UvAt(i, 0) - m2) < 0.001 ANDALSO ABS(UvAt(i, 1) - m1) < 0.001)) THEN ok = FALSE
+            ENDIF
+        NEXT k
+    NEXT i
+    RETURN ok ANDALSO seen > 0
+ENDFUNC
+
+' What the volume of a bevelled box of the sizes a, b, c approaches.
+FUNC BevelLimit(a AS DOUBLE, b AS DOUBLE, c AS DOUBLE, r AS DOUBLE) AS DOUBLE
+    DIM ia AS DOUBLE = a - 2 * r
+    DIM ib AS DOUBLE = b - 2 * r
+    DIM ic AS DOUBLE = c - 2 * r
+    RETURN ia * ib * ic + 2 * r * (ia * ib + ib * ic + ia * ic) + MATH.PI * r * r * (a + b + c - 6 * r) + 4 / 3 * MATH.PI * r * r * r
+ENDFUNC
+
+' The volume of the triangles of h, 0 when it was not built.
+FUNC VolumeOf(h AS INTEGER) AS DOUBLE
+    IF NOT Grab(h) THEN RETURN 0
+    RETURN SignedVolume()
+ENDFUNC
+
+' Eight triangles around the origin with corners one unit out on the axes.
+FUNC Octahedron() AS INTEGER
+    RETURN Made("geometry", {"positions": [1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1], "indices": [0, 2, 4, 0, 5, 2, 0, 4, 3, 0, 3, 5, 1, 4, 2, 1, 2, 5, 1, 3, 4, 1, 5, 3]})
+ENDFUNC
+
+' Two squares that meet at right angles along the edge from (1, 0, 0) to (1, 1, 0).
+FUNC Fold() AS INTEGER
+    RETURN Made("geometry", {"positions": [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, -1, 1, 1, -1], "indices": [0, 1, 2, 0, 2, 3, 1, 4, 5, 1, 5, 2]})
+ENDFUNC
+
+' Three triangles that share the edge from (0, 0, 0) to (1, 0, 0).
+FUNC Fan() AS INTEGER
+    RETURN Made("geometry", {"positions": [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1, -1], "indices": [0, 1, 2, 0, 1, 3, 0, 1, 4]})
+ENDFUNC
+
+' A pyramid over a rectangle of 2 x 1: the four faces at its top, moved
+' inward by the same width, do not meet in one point.
+FUNC LongPyramid() AS INTEGER
+    RETURN Made("geometry", {"positions": [-1, 0, -0.5, 1, 0, -0.5, 1, 0, 0.5, -1, 0, 0.5, 0, 1, 0], "indices": [0, 1, 2, 0, 2, 3, 1, 0, 4, 2, 1, 4, 3, 2, 4, 0, 3, 4]})
+ENDFUNC
+
+' ---- "subdivide" ----
+
+SUB RunSubdivide()
+    DIM src AS INTEGER = 0
+    DIM h AS INTEGER = 0
+    DIM before$ AS STRING = ""
+    DIM hits AS INTEGER = 0
+    DIM notClosed AS BOOLEAN = FALSE
+    DIM other AS INTEGER = 0
+
+    ' the unit box of the text
+    src = Made("box", {})
+    before$ = Stamp$(src)
+    h = Build("subdivide", {"geometry": src})
+    Rules(h, -1, 48, TRUE, "subdivide of a unit box without levels, one level by default (24 four-cornered faces = 48 triangles)")
+    IntCheck(PlaceCount(), 26, "a box is 8 corners, 12 edges and 6 faces: V + E + F = 26 places after one level")
+    Check(placeSmooth, "the normals are smooth all over: the vertices at one place share one normal (unit box)")
+    IntCheck(BoxLevelOneHits(), 26, "a unit box has after one level its face points at 0.5 on the axes, its edge points at 0.375 in two coordinates and its corners at 5/18 in all three")
+    Check(Stamp$(src) = before$ ANDALSO GetText$(src, "kind") = "box", "the geometry that is given is not changed: the box is a box with the same vertices, triangles and bounds")
+    Check(WithinBox(h, src), "nothing leaves the box around the shape (unit box, one level)")
+    FreeGeo(h)
+
+    h = Build("subdivide", {"geometry": src, "levels": 1})
+    TriCheck(h, 48, "levels 1 written out gives what the default gives: 48 triangles")
+    FreeGeo(h)
+
+    ' further levels, by count
+    other = Made("box", {"width": 2})
+    h = Build("subdivide", {"geometry": other, "levels": 2})
+    Rules(h, -1, 192, TRUE, "subdivide of a box of 2 x 1 x 1 with 2 levels: every further level makes four of each (96 faces = 192 triangles)")
+    IntCheck(PlaceCount(), 98, "after two levels a box has 26 + 48 + 24 = 98 places")
+    Check(placeSmooth, "the normals are smooth all over after two levels")
+    Check(WithinBox(h, other), "nothing leaves the box around the shape (box of 2 x 1 x 1, two levels)")
+    FreeGeo(h)
+
+    h = Build("subdivide", {"geometry": other, "levels": 3})
+    TriCheck(h, 768, "three levels of a box: 6 x 4 x 4 x 4 faces = 768 triangles")
+    Check(Grab(h) ANDALSO PlaceCount() = 386 ANDALSO UvsInside(), "after three levels a box has 98 + 192 + 96 = 386 places, and its texture coordinates lie between 0 and 1")
+    FreeGeo(h)
+
+    h = Build("subdivide", {"geometry": src, "levels": 6})
+    TriCheck(h, 49152, "six levels, the most: 6 x 4 to the 6th faces = 49152 triangles")
+    FreeGeo(h)
+
+    ' a geometry from arrays
+    FreeGeo(other)
+    other = Octahedron()
+    before$ = Stamp$(other)
+    h = Build("subdivide", {"geometry": other})
+    Rules(h, -1, 48, TRUE, "subdivide of a geometry from arrays, eight triangles around the origin (8 faces of 3 corners = 24 faces = 48 triangles)")
+    IntCheck(PlaceCount(), 26, "6 corners, 12 edges and 8 faces: 26 places after one level")
+    hits = PlaceAt(1 / 3, 1 / 3, 1 / 3) + PlaceAt(5 / 12, 5 / 12, 0) + PlaceAt(7 / 12, 0, 0)
+    IntCheck(hits, 3, "a face point at the mean of its corners (1/3 in all three), an edge point at the mean of its ends and the two face points (5/12 in two), a corner of 4 edges at (F + 2 x R + P) / 4 = 7/12 on its axis")
+    Check(Stamp$(other) = before$, "the geometry that is given is not changed: positions and indices of the geometry from arrays stay")
+    Check(WithinBox(h, other), "nothing leaves the box around the shape (geometry from arrays)")
+    FreeGeo(h)
+    FreeGeo(other)
+
+    ' results of lathe and extrude
+    other = Build("lathe", {"points": [0, 0, 1, 0, 1, 2, 0, 2], "segments": 6})
+    h = Build("subdivide", {"geometry": other})
+    Rules(h, -1, 72, TRUE, "subdivide of a lathe with 6 segments, a prism of 12 corners, 18 edges and 8 flat faces (2 x 6 + 6 x 4 = 36 faces = 72 triangles)")
+    IntCheck(PlaceCount(), 38, "triangles that share an edge and lie in one plane are one flat face: the lathe has 12 + 18 + 8 = 38 places after one level")
+    Check(WithinBox(h, other), "nothing leaves the box around the shape (lathe)")
+    FreeGeo(h)
+    FreeGeo(other)
+
+    other = Build("extrude", {"shape": [0, 0, 2, 0, 2, 1, 1, 1, 1, 2, 0, 2], "depth": 0.5})
+    h = Build("subdivide", {"geometry": other})
+    Rules(h, -1, 72, TRUE, "subdivide of an extruded L, 12 corners, 18 edges and 8 faces (2 x 6 + 6 x 4 = 36 faces = 72 triangles)")
+    IntCheck(PlaceCount(), 38, "the extruded L has 12 + 18 + 8 = 38 places after one level")
+    Check(WithinBox(h, other), "nothing leaves the box around the shape (extruded L)")
+    FreeGeo(h)
+    FreeGeo(other)
+
+    ' a flat part with a hole is not one face
+    other = Build("extrude", {"shape": [0, 0, 4, 0, 4, 4, 0, 4], "holes": [[1, 1, 3, 1, 3, 3, 1, 3]], "depth": 1})
+    h = Build("subdivide", {"geometry": other})
+    Rules(h, -1, 160, TRUE, "subdivide of an extruded square with a hole takes the triangles of its two flat parts one by one: 16 faces of 3 corners and 8 walls of 4 (48 + 32 = 80 faces = 160 triangles)")
+    IntCheck(PlaceCount(), 80, "the extruded square with a hole is 16 corners, 40 edges and 24 faces: 80 places after one level")
+    Check(WithinBox(h, other), "nothing leaves the box around the shape (extruded square with a hole)")
+    FreeGeo(h)
+    FreeGeo(other)
+
+    ' an open shape: one flat face
+    other = Made("plane", {})
+    h = Build("subdivide", {"geometry": other})
+    Rules(h, -1, 8, FALSE, "subdivide of a plane, one face of four corners (4 faces = 8 triangles)")
+    IntCheck(PlaceCount(), 9, "a plane is 4 corners, 4 edges and 1 face: 9 places after one level")
+    hits = PlaceAt(0, 0, 0) + PlaceAt(0.5, 0, 0) + PlaceAt(-0.5, 0, 0) + PlaceAt(0, 0.5, 0) + PlaceAt(0, -0.5, 0)
+    IntCheck(hits, 5, "the face point is the mean of the corners, and an edge with a face on one side only gets its middle")
+    hits = PlaceAt(0.375, 0.375, 0) + PlaceAt(-0.375, 0.375, 0) + PlaceAt(0.375, -0.375, 0) + PlaceAt(-0.375, -0.375, 0)
+    IntCheck(hits, 4, "a corner on the border moves to 3/4 of itself plus 1/8 of each of its two neighbours along the border: 0.375 from 0.5")
+    Check(CountVertex(-0.375, -0.375, 0, 0, 0) >= 1 ANDALSO CountVertex(0, -0.5, 0, 0.5, 0) >= 1 ANDALSO CountVertex(0, 0, 0, 0.5, 0.5) >= 1, "the texture coordinates are carried along: a corner keeps its own, a new point takes the mean of the corners it lies between")
+    notClosed = NOT TallyEdges()
+    Check(notClosed ANDALSO edgeOnce > 0, "an open shape stays open: some edges belong to one triangle")
+    FreeGeo(h)
+
+    h = Build("subdivide", {"geometry": other, "levels": 2})
+    Rules(h, -1, 32, FALSE, "subdivide of a plane with 2 levels (16 faces = 32 triangles)")
+    IntCheck(PlaceCount(), 25, "after two levels a plane has 9 + 12 + 4 = 25 places")
+    Check(WithinBox(h, other), "nothing leaves the box around the shape (plane, two levels)")
+    FreeGeo(h)
+    FreeGeo(other)
+
+    ' an open shape with an edge inside and a corner where border and inside meet
+    other = Fold()
+    h = Build("subdivide", {"geometry": other})
+    Rules(h, -1, 16, FALSE, "subdivide of two squares that meet at an edge (8 faces = 16 triangles)")
+    IntCheck(PlaceCount(), 15, "6 corners, 7 edges and 2 faces: 15 places after one level")
+    IntCheck(PlaceAt(0.875, 0.5, -0.125), 1, "the point on the edge between the two squares is the mean of its two ends and of the points of the two faces beside it")
+    hits = PlaceAt(0.875, 0, -0.125) + PlaceAt(0.125, 0.125, 0) + PlaceAt(0.5, 0, 0)
+    IntCheck(hits, 3, "on the border: a corner goes to 3/4 of itself plus 1/8 of each neighbour along the border, also where an inner edge ends, and a border edge gets its middle")
+    FreeGeo(h)
+    FreeGeo(other)
+
+    ' errors
+    DIM paint AS INTEGER = Made("standard", {})
+    DIM node AS INTEGER = Made("mesh", {})
+    DIM fan AS INTEGER = Fan()
+    Refused("subdivide", {}, "subdivide without geometry, which is required, is an error")
+    Refused("subdivide", {"levels": 2}, "subdivide with levels but without geometry is an error")
+    Refused("subdivide", {"geometry": 0}, "subdivide of the handle 0 is an error")
+    Refused("subdivide", {"geometry": paint}, "subdivide of a material, a handle that is no geometry, is an error")
+    Refused("subdivide", {"geometry": node}, "subdivide of a mesh node, a handle that is no geometry, is an error")
+    Refused("subdivide", {"geometry": "box"}, "geometry as text is a wrong kind of value")
+    Refused("subdivide", {"geometry": src, "levels": 0}, "levels 0 is an error: 1 to 6")
+    Refused("subdivide", {"geometry": src, "levels": 7}, "levels 7 is an error: 1 to 6")
+    Refused("subdivide", {"geometry": src, "levels": 1.5}, "levels 1.5 is an error: a number with a fraction where a count is asked for")
+    Refused("subdivide", {"geometry": src, "levels": "two"}, "levels as text is a wrong kind of value")
+    Refused("subdivide", {"geometry": src, "width": 0.1}, "width belongs to bevel: an option the operation does not have is an error for subdivide")
+    Refused("subdivide", {"geometry": fan}, "subdivide of a shape with an edge that three triangles share is an error")
+    FreeGeo(fan)
+    FreeGeo(src)
+ENDSUB
+
+' ---- "bevel" ----
+
+SUB RunBevel()
+    DIM src AS INTEGER = 0
+    DIM h AS INTEGER = 0
+    DIM other AS INTEGER = 0
+    DIM before$ AS STRING = ""
+    DIM vol AS DOUBLE = 0
+    DIM v1 AS DOUBLE = 0
+    DIM v2 AS DOUBLE = 0
+    DIM v4 AS DOUBLE = 0
+    DIM v8 AS DOUBLE = 0
+    DIM v32 AS DOUBLE = 0
+    DIM limit AS DOUBLE = 0
+
+    ' a unit box with the defaults: width 0.1, 4 segments
+    src = Made("box", {})
+    before$ = Stamp$(src)
+    h = Build("bevel", {"geometry": src})
+    Rules(h, -1, 236, TRUE, "bevel of a unit box with the defaults, 4 segments (12 + 12 x 2 x 4 + 8 x 4 x 4 = 236 triangles)")
+    vol = SignedVolume()
+    limit = BevelLimit(1, 1, 1, 0.1)
+    IF NOT (vol < limit ANDALSO vol > limit - 0.01) THEN PRINT "  volume: "; vol; ", approaches: "; limit
+    Check(vol < limit ANDALSO vol > limit - 0.01, "the default width is 0.1: the volume lies below what the text gives for r = 0.1 and near it")
+    Check(RoundedBoxOk(0.5, 0.5, 0.5, 0.1), "faces drawn in by the width, edges on a cylinder and corners on a sphere of that radius, the normals those of the plane, the cylinder and the sphere (unit box, width 0.1)")
+    Check(CountPlaceNormal(0.4, 0.4, 0.5, 0, 0, 1) >= 1 ANDALSO CountPlaceNormal(-0.5, 0.4, -0.4, -1, 0, 0) >= 1, "every flat face stays in its plane and is drawn in by the width on all sides: its corners at 0.4 with the normal of the face")
+    Check(BevelUvsOk(src), "texture coordinates are laid on anew: two of the three coordinates measured across the box around the shape, the two the normal leans on least")
+    SameBoxCheck(h, src, "the box around the result is the box around the shape (unit box)")
+    Check(Stamp$(src) = before$ ANDALSO GetText$(src, "kind") = "box", "the geometry that is given is not changed by bevel")
+    FreeGeo(h)
+
+    h = Build("bevel", {"geometry": src, "width": 0.1, "segments": 4})
+    TriCheck(h, 236, "width 0.1 and 4 segments written out give what the defaults give: 236 triangles")
+    FreeGeo(h)
+    FreeGeo(src)
+
+    ' a box of 2 x 1 x 1 with the width 0.25, by segments
+    src = Made("box", {"width": 2})
+    limit = BevelLimit(2, 1, 1, 0.25)
+    h = Build("bevel", {"geometry": src, "width": 0.25, "segments": 1})
+    Rules(h, -1, 44, TRUE, "bevel with 1 segment, the fewest (12 + 24 + 8 = 44 triangles)")
+    v1 = SignedVolume()
+    Check(RoundedBoxOk(1, 0.5, 0.5, 0.25), "the shading is smooth also with one segment: every normal is that of the plane, the cylinder or the sphere")
+    SameBoxCheck(h, src, "the box around the result is the box around the shape (box of 2 x 1 x 1, 1 segment)")
+    FreeGeo(h)
+
+    h = Build("bevel", {"geometry": src, "width": 0.25, "segments": 2})
+    Rules(h, -1, 92, TRUE, "bevel with 2 segments (12 + 48 + 32 = 92 triangles)")
+    v2 = SignedVolume()
+    FreeGeo(h)
+
+    h = Build("bevel", {"geometry": src, "width": 0.25})
+    Rules(h, -1, 236, TRUE, "bevel of a box of 2 x 1 x 1 with the default of 4 segments (236 triangles)")
+    v4 = SignedVolume()
+    Check(RoundedBoxOk(1, 0.5, 0.5, 0.25) ANDALSO BevelUvsOk(src), "a box of 2 x 1 x 1 with the width 0.25: every vertex the width away from the box drawn in, and u and v across the box around the shape")
+    FreeGeo(h)
+
+    h = Build("bevel", {"geometry": src, "width": 0.25, "segments": 8})
+    TriCheck(h, 716, "bevel with 8 segments (12 + 192 + 512 = 716 triangles)")
+    v8 = VolumeOf(h)
+    FreeGeo(h)
+
+    h = Build("bevel", {"geometry": src, "width": 0.25, "segments": 32})
+    TriCheck(h, 8972, "bevel with 32 segments, the most (12 + 768 + 8192 = 8972 triangles)")
+    v32 = VolumeOf(h)
+    SameBoxCheck(h, src, "the box around the result is the box around the shape (32 segments)")
+    FreeGeo(h)
+    FreeGeo(src)
+
+    IF NOT (v1 > 0 ANDALSO v1 < v2 ANDALSO v2 < v4 ANDALSO v4 < v8 ANDALSO v8 < v32) THEN PRINT "  volumes at 1, 2, 4, 8, 32 segments: "; v1; ", "; v2; ", "; v4; ", "; v8; ", "; v32
+    Check(v1 > 0 ANDALSO v1 < v2 ANDALSO v2 < v4 ANDALSO v4 < v8 ANDALSO v8 < v32, "the volume grows as the segments grow: 1, 2, 4, 8 and 32 segments")
+    IF NOT (v32 < limit) THEN PRINT "  volume at 32 segments: "; v32; ", approaches: "; limit
+    Check(v32 > 0 ANDALSO v32 < limit, "the volume approaches its limit from below: at 32 segments it is still below (a - 2r)(b - 2r)(c - 2r) + 2r x (...) + pi x r x r x (a + b + c - 6r) + 4/3 x pi x r x r x r")
+    IF NOT (limit - v32 < 0.002) THEN PRINT "  volume at 32 segments: "; v32; ", approaches: "; limit
+    Check(v32 > 0 ANDALSO limit - v32 < 0.002, "the volume approaches its limit as the segments grow: at 32 segments it is within 0.002 of it")
+
+    ' a box that comes from extrude
+    src = Build("extrude", {"shape": [1, 1, 3, 1, 3, 2, 1, 2], "depth": 0.5})
+    before$ = Stamp$(src)
+    h = Build("bevel", {"geometry": src, "width": 0.1, "segments": 2})
+    Rules(h, -1, 92, TRUE, "bevel of an extruded rectangle, a box to bevel (12 + 48 + 32 = 92 triangles)")
+    vol = SignedVolume()
+    limit = BevelLimit(2, 1, 0.5, 0.1)
+    IF NOT (vol > 0 ANDALSO vol < limit) THEN PRINT "  volume: "; vol; ", approaches: "; limit
+    Check(vol > 0 ANDALSO vol < limit, "the volume of the bevelled extrusion of 2 x 1 x 0.5 lies below what the text gives for a box of these sizes")
+    SameBoxCheck(h, src, "the box around the result is the box around the shape (extruded rectangle away from the origin)")
+    Check(Stamp$(src) = before$, "the geometry that is given is not changed: the extrusion keeps its positions and indices")
+    FreeGeo(h)
+    FreeGeo(src)
+
+    ' a prism from extrude of a convex outline
+    src = Build("extrude", {"shape": Ring(6, 1), "depth": 1})
+    h = Build("bevel", {"geometry": src, "width": 0.1, "segments": 2})
+    Rules(h, -1, 140, TRUE, "bevel of an extruded outline of 6 corners: 8 faces as 2 x 4 + 6 x 2 triangles, 18 edges of 2 x 2, 12 corners of 2 x 2 (20 + 72 + 48 = 140 triangles)")
+    vol = SignedVolume()
+    IF NOT (vol > 0 ANDALSO vol < PolyArea(6)) THEN PRINT "  volume: "; vol; ", the prism: "; PolyArea(6)
+    Check(vol > 0 ANDALSO vol < PolyArea(6), "rounding edges and corners takes volume away: the bevelled prism holds less than the prism")
+    Check(InsideTouching(h, src, 0, -1), "the result lies inside the box around the shape and fills it where the shape touched it with a face: the prism of 6 corners reaches it in y and z and stays inside in x, where it reached it with an edge")
+    FreeGeo(h)
+    FreeGeo(src)
+
+    ' a cylinder from lathe
+    src = Build("lathe", {"points": [0, 0, 1, 0, 1, 2, 0, 2], "segments": 8})
+    h = Build("bevel", {"geometry": src, "width": 0.1, "segments": 2})
+    Rules(h, -1, 188, TRUE, "bevel of a lathe with 8 segments: 10 faces as 2 x 6 + 8 x 2 triangles, 24 edges of 2 x 2, 16 corners of 2 x 2 (28 + 96 + 64 = 188 triangles)")
+    vol = SignedVolume()
+    IF NOT (vol > 0 ANDALSO vol < PolyArea(8) * 2) THEN PRINT "  volume: "; vol; ", the lathe: "; PolyArea(8) * 2
+    Check(vol > 0 ANDALSO vol < PolyArea(8) * 2, "the bevelled lathe holds less than the lathe")
+    Check(InsideTouching(h, src, 0, 2), "the result lies inside the box around the shape and fills it where the shape touched it with a face: the lathe with 8 segments reaches it in y and stays inside in x and z, where it reached it with an edge")
+    FreeGeo(h)
+    FreeGeo(src)
+
+    ' corners where four faces meet
+    src = Octahedron()
+    h = Build("bevel", {"geometry": src, "width": 0.1, "segments": 2})
+    Rules(h, -1, 152, TRUE, "bevel of eight triangles around the origin: a corner where 4 faces meet is 4 parts of 2 x 2 triangles (8 + 12 x 4 + 6 x 4 x 4 = 152 triangles)")
+    vol = SignedVolume()
+    IF NOT (vol > 0 ANDALSO vol < 4 / 3) THEN PRINT "  volume: "; vol
+    Check(vol > 0 ANDALSO vol < 4 / 3, "the bevelled shape of eight triangles holds less than the 4/3 it held")
+    FreeGeo(h)
+    FreeGeo(src)
+
+    ' the example of the text
+    DIM crate AS INTEGER = 0
+    DIM pebble AS INTEGER = 0
+    lastMsg$ = "(no error)"
+    TRY
+        crate = SCENE.MODEL("bevel", {"geometry": SCENE.CREATE("box"), "width": 0.08})
+        pebble = SCENE.MODEL("subdivide", {"geometry": SCENE.CREATE("box", {"width": 2}), "levels": 3})
+    CATCH
+        lastMsg$ = ERRMSG$
+    ENDTRY
+    TriCheck(crate, 236, "the crate of the example, a box given straight from SCENE.CREATE: 236 triangles")
+    TriCheck(pebble, 768, "the pebble of the example, three levels of a box: 768 triangles")
+    FreeGeo(crate)
+    FreeGeo(pebble)
+
+    ' errors
+    DIM notNum AS DOUBLE = SQR(-1)
+    DIM paint AS INTEGER = Made("standard", {})
+    DIM sheet AS INTEGER = Made("plane", {})
+    DIM pipe AS INTEGER = Build("lathe", {"points": [1, 0, 1, 2], "segments": 8})
+    DIM bend AS INTEGER = Build("extrude", {"shape": [0, 0, 2, 0, 2, 1, 1, 1, 1, 2, 0, 2], "depth": 0.5})
+    DIM frame AS INTEGER = Build("extrude", {"shape": [0, 0, 4, 0, 4, 4, 0, 4], "holes": [[1, 1, 3, 1, 3, 3, 1, 3]], "depth": 1})
+    DIM tent AS INTEGER = LongPyramid()
+    DIM fan AS INTEGER = Fan()
+    src = Made("box", {})
+    Refused("bevel", {}, "bevel without geometry, which is required, is an error")
+    Refused("bevel", {"width": 0.1}, "bevel with a width but without geometry is an error")
+    Refused("bevel", {"geometry": paint}, "bevel of a material, a handle that is no geometry, is an error")
+    Refused("bevel", {"geometry": src, "segments": 0}, "0 segments of a bevel are an error: 1 to 32")
+    Refused("bevel", {"geometry": src, "segments": 33}, "33 segments of a bevel are an error: 1 to 32")
+    Refused("bevel", {"geometry": src, "segments": 2.5}, "2.5 segments of a bevel are an error: a number with a fraction where a count is asked for")
+    Refused("bevel", {"geometry": src, "width": 0}, "width 0 is an error: above 0")
+    Refused("bevel", {"geometry": src, "width": -0.1}, "a width below 0 is an error: above 0")
+    Refused("bevel", {"geometry": src, "width": "wide"}, "width as text is a wrong kind of value")
+    Refused("bevel", {"geometry": src, "width": notNum}, "a width that is not a number is not finite: an error")
+    Refused("bevel", {"geometry": src, "levels": 2}, "levels belongs to subdivide: an option the operation does not have is an error for bevel")
+    Refused("bevel", {"geometry": sheet}, "bevel of a plane, a shape that is not closed, is an error")
+    Refused("bevel", {"geometry": pipe}, "bevel of an open lathe, a shape that is not closed, is an error")
+    Refused("bevel", {"geometry": bend, "width": 0.05}, "bevel of an extruded L, a shape that is not convex (an edge folds inward), is an error")
+    Refused("bevel", {"geometry": frame, "width": 0.05}, "bevel of an extrusion with a hole, a flat face with a hole, is an error")
+    Refused("bevel", {"geometry": src, "width": 0.6}, "a width of 0.6 on a unit box, so large that a face would vanish, is an error")
+    Refused("bevel", {"geometry": tent, "width": 0.05}, "a corner whose four faces, moved inward by the width, do not meet in one point is an error")
+    Refused("bevel", {"geometry": fan}, "bevel of a shape with an edge that three triangles share is an error")
+    h = Build("bevel", {"geometry": src, "segments": 1})
+    TriCheck(h, 44, "after the errors a bevel is built as before: 44 triangles with 1 segment")
+    FreeGeo(h)
+    FreeGeo(src)
+ENDSUB
+
 SUB RunAll()
     tmpDir$ = MKTEMP$("scm")
     MKDIR tmpDir$
@@ -1288,6 +1859,16 @@ SUB RunAll()
         RunErrors()
     CATCH
         Broke("The part on errors", ERRMSG$)
+    ENDTRY
+    TRY
+        RunSubdivide()
+    CATCH
+        Broke("The part on subdivide", ERRMSG$)
+    ENDTRY
+    TRY
+        RunBevel()
+    CATCH
+        Broke("The part on bevel", ERRMSG$)
     ENDTRY
     TRY
         RunLimit()

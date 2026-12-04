@@ -3,7 +3,9 @@
 #include "errors.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <map>
 
 namespace scene {
 
@@ -620,6 +622,464 @@ int64_t sweep(Options& o, const char* fn) {
     return finish(b, fn);
 }
 
+// ── shapes with their vertices taken as one ─────────────
+
+struct Corner {
+    uint32_t place = 0;
+    double u = 0, v = 0;
+};
+
+// A shape as places and flat faces. The corners of a face run
+// counter-clockwise seen from its front.
+struct Solid {
+    std::vector<Vec> places;
+    std::vector<std::vector<Corner>> faces;
+    bool holed = false;  // a flat face with a hole was left as its triangles
+    Vec lo, hi;
+};
+
+uint64_t edge_key(uint32_t a, uint32_t b) {
+    return a < b ? ((uint64_t)a << 32) | b : ((uint64_t)b << 32) | a;
+}
+
+Vec normal_of(const Solid& s, const std::vector<Corner>& face) {
+    Vec sum;
+    for (size_t i = 0; i < face.size(); i++) {
+        const Vec& a = s.places[face[i].place];
+        const Vec& b = s.places[face[(i + 1) % face.size()].place];
+        sum = sum + cross(a, b);
+    }
+    return unit(sum);
+}
+
+const Shape& input_shape(Options& o, const char* fn) {
+    const Prop* p = o.value("geometry");
+    if (!p) fail(fn, quoted(o.operation) + " needs \"geometry\"");
+    if (p->type != Prop::Number || !std::isfinite(p->number) || p->number != std::floor(p->number))
+        fail(fn, "\"geometry\" must be the handle of a geometry");
+    const Object* g = std::fabs(p->number) <= 9e15 ? find((int64_t)p->number) : nullptr;
+    if (!g || !is_geometry(g->kind)) fail(fn, "\"geometry\" must be the handle of a geometry");
+    return shape_of(*g);
+}
+
+Solid solid_of(const Shape& shape, const char* fn) {
+    Solid s;
+    if (shape.positions.empty() || !shape.has_bounds) fail(fn, "the geometry has no triangle");
+    s.lo = {shape.lo[0], shape.lo[1], shape.lo[2]};
+    s.hi = {shape.hi[0], shape.hi[1], shape.hi[2]};
+    const double extent = std::max({s.hi.x - s.lo.x, s.hi.y - s.lo.y, s.hi.z - s.lo.z, 1e-300});
+    const double grain = extent * 1e-9;
+
+    std::map<std::array<long long, 3>, uint32_t> seen;
+    const size_t n_vertices = shape.positions.size() / 3;
+    std::vector<uint32_t> place_of(n_vertices);
+    for (size_t i = 0; i < n_vertices; i++) {
+        const Vec p{shape.positions[3 * i], shape.positions[3 * i + 1], shape.positions[3 * i + 2]};
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
+            fail(fn, "a vertex of the geometry is not at a finite place");
+        const std::array<long long, 3> key{std::llround((p.x - s.lo.x) / grain), std::llround((p.y - s.lo.y) / grain),
+                                           std::llround((p.z - s.lo.z) / grain)};
+        auto found = seen.find(key);
+        if (found == seen.end()) {
+            found = seen.emplace(key, (uint32_t)s.places.size()).first;
+            s.places.push_back(p);
+        }
+        place_of[i] = found->second;
+    }
+
+    struct Tri {
+        uint32_t v[3];
+        Corner c[3];
+        Vec normal;
+    };
+    std::vector<Tri> tris;
+    for (size_t t = 0; t + 2 < shape.indices.size(); t += 3) {
+        Tri tri;
+        for (int k = 0; k < 3; k++) {
+            const uint32_t i = shape.indices[t + k];
+            tri.v[k] = place_of[i];
+            tri.c[k].place = place_of[i];
+            if (2 * (size_t)i + 1 < shape.uvs.size()) {
+                tri.c[k].u = shape.uvs[2 * i];
+                tri.c[k].v = shape.uvs[2 * i + 1];
+            }
+        }
+        if (tri.v[0] == tri.v[1] || tri.v[1] == tri.v[2] || tri.v[0] == tri.v[2]) continue;
+        const Vec n = cross(s.places[tri.v[1]] - s.places[tri.v[0]], s.places[tri.v[2]] - s.places[tri.v[0]]);
+        if (!(length(n) > 0)) continue;
+        tri.normal = unit(n);
+        tris.push_back(tri);
+    }
+    if (tris.empty()) fail(fn, "the geometry has no triangle");
+
+    // Triangles on each edge; those in one plane are joined into a face.
+    std::map<uint64_t, std::vector<uint32_t>> on_edge;
+    for (size_t t = 0; t < tris.size(); t++)
+        for (int k = 0; k < 3; k++) on_edge[edge_key(tris[t].v[k], tris[t].v[(k + 1) % 3])].push_back((uint32_t)t);
+    std::vector<uint32_t> group(tris.size());
+    for (size_t t = 0; t < tris.size(); t++) group[t] = (uint32_t)t;
+    auto top = [&](uint32_t t) {
+        while (group[t] != t) t = group[t] = group[group[t]];
+        return t;
+    };
+    for (const auto& e : on_edge) {
+        if (e.second.size() > 2) fail(fn, "more than two triangles of the geometry share one edge");
+        if (e.second.size() == 2 && dot(tris[e.second[0]].normal, tris[e.second[1]].normal) > 1 - 1e-9)
+            group[top(e.second[0])] = top(e.second[1]);
+    }
+    std::map<uint32_t, std::vector<uint32_t>> members;
+    for (size_t t = 0; t < tris.size(); t++) members[top((uint32_t)t)].push_back((uint32_t)t);
+
+    for (const auto& m : members) {
+        // The edges of the group that only one of its triangles has, each
+        // from its start to its end.
+        std::map<uint32_t, Corner> start;
+        std::map<uint32_t, uint32_t> next;
+        bool simple = true;
+        size_t border = 0;
+        for (uint32_t t : m.second)
+            for (int k = 0; k < 3; k++) {
+                const uint32_t a = tris[t].v[k], b = tris[t].v[(k + 1) % 3];
+                const auto& both = on_edge[edge_key(a, b)];
+                const bool inner = both.size() == 2 && top(both[0]) == top(both[1]);
+                if (inner) continue;
+                if (next.count(a)) simple = false;
+                next[a] = b;
+                start[a] = tris[t].c[k];
+                border++;
+            }
+        std::vector<Corner> face;
+        if (simple && !next.empty()) {
+            uint32_t at = next.begin()->first;
+            for (size_t steps = 0; steps < border; steps++) {
+                face.push_back(start[at]);
+                auto step = next.find(at);
+                if (step == next.end()) { simple = false; break; }
+                at = step->second;
+                if (at == next.begin()->first) break;
+            }
+            // One ring that takes in every border edge; a second ring is a hole.
+            if (at != next.begin()->first || face.size() != border) simple = false;
+        }
+        if (simple && face.size() >= 3) {
+            s.faces.push_back(face);
+        } else {
+            if (m.second.size() > 1) s.holed = true;
+            for (uint32_t t : m.second) s.faces.push_back({tris[t].c[0], tris[t].c[1], tris[t].c[2]});
+        }
+    }
+    return s;
+}
+
+// ── subdivide ───────────────────────────────────────────
+
+int64_t subdivide(Options& o, const char* fn) {
+    const Shape& shape = input_shape(o, fn);
+    const int levels = o.whole("levels", 1, 1, 6);
+    o.done();
+    Solid s = solid_of(shape, fn);
+    double quads = 0;
+    for (const auto& f : s.faces) quads += (double)f.size();
+    check_size(4 * quads * std::pow(4.0, levels - 1), 2 * quads * std::pow(4.0, levels - 1), fn);
+
+    for (int level = 0; level < levels; level++) {
+        struct Edge {
+            uint32_t a = 0, b = 0;
+            int faces[2] = {-1, -1};
+            int n_faces = 0;
+            uint32_t place = 0;
+        };
+        std::map<uint64_t, uint32_t> edge_at;
+        std::vector<Edge> edges;
+        for (size_t f = 0; f < s.faces.size(); f++) {
+            const auto& face = s.faces[f];
+            for (size_t i = 0; i < face.size(); i++) {
+                const uint32_t a = face[i].place, b = face[(i + 1) % face.size()].place;
+                auto found = edge_at.find(edge_key(a, b));
+                if (found == edge_at.end()) {
+                    found = edge_at.emplace(edge_key(a, b), (uint32_t)edges.size()).first;
+                    Edge e;
+                    e.a = a;
+                    e.b = b;
+                    edges.push_back(e);
+                }
+                Edge& e = edges[found->second];
+                if (e.n_faces < 2) e.faces[e.n_faces] = (int)f;
+                e.n_faces++;
+            }
+        }
+        const size_t n_places = s.places.size(), n_edges = edges.size(), n_faces = s.faces.size();
+        std::vector<Vec> face_point(n_faces);
+        for (size_t f = 0; f < n_faces; f++) {
+            Vec sum;
+            for (const Corner& c : s.faces[f]) sum = sum + s.places[c.place];
+            face_point[f] = sum * (1.0 / (double)s.faces[f].size());
+        }
+        std::vector<Vec> moved(n_places + n_edges + n_faces);
+        std::vector<Vec> face_sum(n_places), middle_sum(n_places), border_sum(n_places);
+        std::vector<int> n_around(n_places, 0), n_face_around(n_places, 0), n_border(n_places, 0);
+        for (size_t f = 0; f < n_faces; f++)
+            for (const Corner& c : s.faces[f]) {
+                face_sum[c.place] = face_sum[c.place] + face_point[f];
+                n_face_around[c.place]++;
+            }
+        for (size_t e = 0; e < n_edges; e++) {
+            Edge& edge = edges[e];
+            edge.place = (uint32_t)(n_places + e);
+            const Vec middle = (s.places[edge.a] + s.places[edge.b]) * 0.5;
+            if (edge.n_faces == 2)
+                moved[edge.place] = (s.places[edge.a] + s.places[edge.b] + face_point[edge.faces[0]] + face_point[edge.faces[1]]) * 0.25;
+            else
+                moved[edge.place] = middle;
+            for (uint32_t end : {edge.a, edge.b}) {
+                middle_sum[end] = middle_sum[end] + middle;
+                n_around[end]++;
+                if (edge.n_faces != 2) {
+                    border_sum[end] = border_sum[end] + s.places[end == edge.a ? edge.b : edge.a];
+                    n_border[end]++;
+                }
+            }
+        }
+        for (size_t p = 0; p < n_places; p++) {
+            const Vec& here = s.places[p];
+            if (n_border[p] == 2) {
+                moved[p] = here * 0.75 + border_sum[p] * 0.125;
+            } else if (n_border[p] == 0 && n_around[p] >= 3 && n_face_around[p] > 0) {
+                const double n = n_around[p];
+                moved[p] = (face_sum[p] * (1.0 / n_face_around[p]) + middle_sum[p] * (2.0 / n) + here * (n - 3)) * (1.0 / n);
+            } else {
+                moved[p] = here;
+            }
+        }
+        std::vector<std::vector<Corner>> faces;
+        faces.reserve((size_t)quads);
+        for (size_t f = 0; f < n_faces; f++) {
+            const auto& face = s.faces[f];
+            const size_t k = face.size();
+            Corner centre;
+            centre.place = (uint32_t)(n_places + n_edges + f);
+            moved[centre.place] = face_point[f];
+            for (const Corner& c : face) {
+                centre.u += c.u / (double)k;
+                centre.v += c.v / (double)k;
+            }
+            for (size_t i = 0; i < k; i++) {
+                const Corner& here = face[i];
+                const Corner& after = face[(i + 1) % k];
+                const Corner& before = face[(i + k - 1) % k];
+                Corner out_edge, in_edge;
+                out_edge.place = edges[edge_at[edge_key(here.place, after.place)]].place;
+                out_edge.u = (here.u + after.u) / 2;
+                out_edge.v = (here.v + after.v) / 2;
+                in_edge.place = edges[edge_at[edge_key(before.place, here.place)]].place;
+                in_edge.u = (before.u + here.u) / 2;
+                in_edge.v = (before.v + here.v) / 2;
+                faces.push_back({here, out_edge, centre, in_edge});
+            }
+        }
+        s.places.swap(moved);
+        s.faces.swap(faces);
+        quads *= 4;
+    }
+
+    std::vector<Vec> normal(s.places.size());
+    for (const auto& face : s.faces)
+        for (size_t i = 1; i + 1 < face.size(); i++) {
+            const Vec n = cross(s.places[face[i].place] - s.places[face[0].place],
+                                s.places[face[i + 1].place] - s.places[face[0].place]);
+            for (const Corner& c : {face[0], face[i], face[i + 1]}) normal[c.place] = normal[c.place] + n;
+        }
+    Built b;
+    std::map<std::array<double, 3>, uint32_t> made;
+    auto vertex = [&](const Corner& c) {
+        const double u = std::max(0.0, std::min(1.0, c.u)), v = std::max(0.0, std::min(1.0, c.v));
+        const std::array<double, 3> key{(double)c.place, u, v};
+        auto found = made.find(key);
+        if (found != made.end()) return found->second;
+        Vec n = unit(normal[c.place]);
+        if (!(length(n) > 0)) n = {0, 1, 0};
+        return made[key] = b.vertex(s.places[c.place], n, u, v);
+    };
+    for (const auto& face : s.faces)
+        for (size_t i = 1; i + 1 < face.size(); i++) {
+            const uint32_t a = vertex(face[0]), c = vertex(face[i]), d = vertex(face[i + 1]);
+            b.triangle(a, c, d);
+        }
+    return finish(b, fn);
+}
+
+// ── bevel ───────────────────────────────────────────────
+
+int64_t bevel(Options& o, const char* fn) {
+    const Shape& shape = input_shape(o, fn);
+    const double width = o.number("width", 0.1);
+    const int segments = o.whole("segments", 4, 1, 32);
+    o.done();
+    if (!(width > 0)) fail(fn, "\"width\" must be above 0");
+    const Solid s = solid_of(shape, fn);
+    if (s.holed) fail(fn, "\"bevel\" cannot round a flat face with a hole");
+    const size_t n_faces = s.faces.size(), n_places = s.places.size();
+    const double extent = std::max({s.hi.x - s.lo.x, s.hi.y - s.lo.y, s.hi.z - s.lo.z});
+
+    std::vector<Vec> normal(n_faces), middle(n_faces);
+    for (size_t f = 0; f < n_faces; f++) {
+        normal[f] = normal_of(s, s.faces[f]);
+        Vec sum;
+        for (const Corner& c : s.faces[f]) sum = sum + s.places[c.place];
+        middle[f] = sum * (1.0 / (double)s.faces[f].size());
+    }
+    // The face on the other side of each edge, by the edge's direction.
+    std::map<std::pair<uint32_t, uint32_t>, uint32_t> face_of;
+    for (size_t f = 0; f < n_faces; f++)
+        for (size_t i = 0; i < s.faces[f].size(); i++) {
+            const std::pair<uint32_t, uint32_t> key{s.faces[f][i].place, s.faces[f][(i + 1) % s.faces[f].size()].place};
+            if (face_of.count(key)) fail(fn, "\"bevel\" needs a closed shape whose faces all look outward");
+            face_of[key] = (uint32_t)f;
+        }
+    double n_strips = 0;
+    for (const auto& e : face_of) {
+        auto other = face_of.find({e.first.second, e.first.first});
+        if (other == face_of.end()) fail(fn, "\"bevel\" needs a closed shape; this one has an open edge");
+        const uint32_t f = e.second, g = other->second;
+        if (dot(normal[f], middle[g] - s.places[e.first.first]) > extent * 1e-9)
+            fail(fn, "\"bevel\" needs a convex shape; this one has an edge that folds inward");
+        n_strips += 0.5;
+    }
+
+    // The faces around each corner, counter-clockwise seen from outside,
+    // and the corner moved inward by the width along all of them.
+    std::vector<std::vector<uint32_t>> around(n_places);
+    std::vector<Vec> inner(n_places);
+    double n_patches = 0;
+    for (size_t f = 0; f < n_faces; f++)
+        for (size_t i = 0; i < s.faces[f].size(); i++) {
+            const uint32_t v = s.faces[f][i].place;
+            if (!around[v].empty()) continue;
+            uint32_t at = (uint32_t)f;
+            for (size_t steps = 0; steps <= n_faces; steps++) {
+                around[v].push_back(at);
+                const auto& face = s.faces[at];
+                size_t k = 0;
+                while (k < face.size() && face[k].place != v) k++;
+                const uint32_t before = face[(k + face.size() - 1) % face.size()].place;
+                at = face_of[{v, before}];
+                if (at == f) break;
+            }
+            if (around[v].size() < 3 || around[v].size() > n_faces)
+                fail(fn, "\"bevel\" needs corners where at least three faces meet");
+            double a[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}}, rhs[3] = {0, 0, 0};
+            for (uint32_t g : around[v]) {
+                const double n[3] = {normal[g].x, normal[g].y, normal[g].z};
+                for (int r = 0; r < 3; r++) {
+                    rhs[r] += n[r];
+                    for (int c = 0; c < 3; c++) a[r][c] += n[r] * n[c];
+                }
+            }
+            const double det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
+                               a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+            if (!std::isfinite(det) || std::fabs(det) < 1e-12)
+                fail(fn, "the faces of a corner, moved inward by the width, do not meet in one point");
+            Vec y;
+            y.x = (rhs[0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (rhs[1] * a[2][2] - a[1][2] * rhs[2]) +
+                   a[0][2] * (rhs[1] * a[2][1] - a[1][1] * rhs[2])) / det;
+            y.y = (a[0][0] * (rhs[1] * a[2][2] - a[1][2] * rhs[2]) - rhs[0] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
+                   a[0][2] * (a[1][0] * rhs[2] - rhs[1] * a[2][0])) / det;
+            y.z = (a[0][0] * (a[1][1] * rhs[2] - rhs[1] * a[2][1]) - a[0][1] * (a[1][0] * rhs[2] - rhs[1] * a[2][0]) +
+                   rhs[0] * (a[1][0] * a[2][1] - a[1][1] * a[2][0])) / det;
+            for (uint32_t g : around[v])
+                if (std::fabs(dot(normal[g], y) - 1) > 1e-6)
+                    fail(fn, "the faces of a corner, moved inward by the width, do not meet in one point");
+            inner[v] = s.places[v] - y * width;
+            n_patches += around[v].size() == 3 ? 1 : (double)around[v].size();
+        }
+    for (size_t f = 0; f < n_faces; f++)
+        for (size_t i = 0; i < s.faces[f].size(); i++) {
+            const uint32_t a = s.faces[f][i].place, c = s.faces[f][(i + 1) % s.faces[f].size()].place;
+            if (!(dot(inner[c] - inner[a], s.places[c] - s.places[a]) > 0))
+                fail(fn, "\"width\" is so large that a face or an edge would vanish");
+        }
+    double corners_all = 0;
+    for (const auto& f : s.faces) corners_all += (double)f.size();
+    const double seg = segments;
+    check_size(corners_all + n_strips * 2 * (seg + 1) + n_patches * (seg + 1) * (seg + 2) / 2,
+               corners_all + n_strips * 2 * seg + n_patches * seg * seg, fn);
+
+    Built b;
+    // A direction between up to three faces by whole weights; the terms
+    // are added in the order of the face numbers, so two neighbours get
+    // the same numbers for the points they share. n_faces stands for the
+    // middle of a corner of more than three faces.
+    Vec extra;
+    auto blend = [&](uint32_t f0, int w0, uint32_t f1, int w1, uint32_t f2, int w2) {
+        std::array<std::pair<uint32_t, int>, 3> terms{{{f0, w0}, {f1, w1}, {f2, w2}}};
+        std::sort(terms.begin(), terms.end());
+        Vec sum;
+        int used = 0;
+        Vec only;
+        for (const auto& t : terms) {
+            if (t.second == 0) continue;
+            const Vec n = t.first == n_faces ? extra : normal[t.first];
+            sum = sum + n * (double)t.second;
+            only = n;
+            used++;
+        }
+        return used == 1 ? only : unit(sum);
+    };
+    auto put = [&](uint32_t v, Vec dir) {
+        const Vec p = inner[v] + dir * width;
+        const double ax = std::fabs(dir.x), ay = std::fabs(dir.y), az = std::fabs(dir.z);
+        const Vec span{std::max(s.hi.x - s.lo.x, 1e-300), std::max(s.hi.y - s.lo.y, 1e-300), std::max(s.hi.z - s.lo.z, 1e-300)};
+        const Vec rel{(p.x - s.lo.x) / span.x, (p.y - s.lo.y) / span.y, (p.z - s.lo.z) / span.z};
+        double u = rel.x, w = rel.y;
+        if (ax >= ay && ax >= az) { u = rel.z; w = rel.y; }
+        else if (ay >= az) { u = rel.x; w = rel.z; }
+        return b.vertex(p, dir, std::max(0.0, std::min(1.0, u)), std::max(0.0, std::min(1.0, w)));
+    };
+
+    for (size_t f = 0; f < n_faces; f++) {
+        const uint32_t first = (uint32_t)(b.positions.size() / 3);
+        for (const Corner& c : s.faces[f]) put(c.place, normal[f]);
+        for (size_t i = 1; i + 1 < s.faces[f].size(); i++) b.triangle(first, first + (uint32_t)i, first + (uint32_t)i + 1);
+    }
+    for (const auto& e : face_of) {
+        const uint32_t va = e.first.first, vb = e.first.second, f = e.second, g = face_of[{vb, va}];
+        if (f > g) continue;
+        std::vector<uint32_t> row_a, row_b;
+        for (int k = 0; k <= segments; k++) {
+            const Vec dir = blend(f, segments - k, g, k, f, 0);
+            row_a.push_back(put(va, dir));
+            row_b.push_back(put(vb, dir));
+        }
+        for (int k = 0; k < segments; k++) {
+            b.triangle(row_a[k], row_a[k + 1], row_b[k]);
+            b.triangle(row_a[k + 1], row_b[k + 1], row_b[k]);
+        }
+    }
+    for (size_t v = 0; v < n_places; v++) {
+        const auto& faces = around[v];
+        if (faces.empty()) continue;
+        auto patch = [&](uint32_t fa, uint32_t fb, uint32_t fc) {
+            std::vector<std::vector<uint32_t>> grid(segments + 1);
+            for (int i = 0; i <= segments; i++)
+                for (int j = 0; i + j <= segments; j++) grid[i].push_back(put((uint32_t)v, blend(fa, segments - i - j, fb, i, fc, j)));
+            for (int i = 0; i < segments; i++)
+                for (int j = 0; i + j < segments; j++) {
+                    b.triangle(grid[i][j], grid[i + 1][j], grid[i][j + 1]);
+                    if (i + j < segments - 1) b.triangle(grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]);
+                }
+        };
+        if (faces.size() == 3) {
+            patch(faces[0], faces[1], faces[2]);
+        } else {
+            Vec sum;
+            for (uint32_t g : faces) sum = sum + normal[g];
+            extra = unit(sum);
+            for (size_t k = 0; k < faces.size(); k++) patch((uint32_t)n_faces, faces[k], faces[(k + 1) % faces.size()]);
+        }
+    }
+    return finish(b, fn);
+}
+
 }  // namespace
 
 int64_t model(const std::string& operation, const ModelOptions& options, const char* fn) {
@@ -627,7 +1087,9 @@ int64_t model(const std::string& operation, const ModelOptions& options, const c
     if (operation == "lathe") return lathe(o, fn);
     if (operation == "extrude") return extrude(o, fn);
     if (operation == "sweep") return sweep(o, fn);
-    fail(fn, "there is no operation " + quoted(operation) + "; there are \"lathe\", \"extrude\" and \"sweep\"");
+    if (operation == "subdivide") return subdivide(o, fn);
+    if (operation == "bevel") return bevel(o, fn);
+    fail(fn, "there is no operation " + quoted(operation) + "; there are lathe, extrude, sweep, subdivide and bevel");
 }
 
 }  // namespace scene
