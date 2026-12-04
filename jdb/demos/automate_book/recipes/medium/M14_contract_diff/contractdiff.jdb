@@ -180,8 +180,8 @@ ENDFUNC
 
 ' The report as a Word file: a summary, then one heading per change
 ' with the text before and after.
-EXPORT FUNC REPORT_DOCX(changes, old_name$, new_name$, _
-    path$)
+EXPORT FUNC REPORT_DOCX(changes AS ARRAY, old_name$, new_name$, _
+    path$) AS DOUBLE
     DIM doc AS MAP = DOCX.NEW()
     DOCX.LANGUAGE(doc, "en-US")
     DOCX.TITLE(doc, "Changes " + old_name$ + " to " + new_name$)

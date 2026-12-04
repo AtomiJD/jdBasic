@@ -1900,7 +1900,15 @@ fails silently at runtime. The interpreter runs all of it.
 
 **`-c` is also STRICT + EXPLICIT, always.** Every variable must be declared and
 every type must line up; there is no flag to turn that off for the main file
-(an IMPORTed module stays loose unless it opts in). The interpreter is
+(an IMPORTed module stays loose about undeclared names unless it opts in).
+Every `DIM`, every parameter and every `FUNC` answer names its type with `AS`,
+in the main file and in every IMPORTed module alike, with an initializer or
+without: `-c` does not guess a kind from the first value. A value whose kind is
+known only when the program runs (a map read, `JSON.PARSE`, `EVAL`) is
+`AS VARIANT`; a name ending in `$` is a `STRING` and needs no `AS`. A
+declaration without a type is refused with `DIM x has no type; -c needs AS
+<type>, or AS VARIANT when the kind is not known` (and the same for a parameter
+or a `FUNC` answer). The interpreter is
 deliberately permissive, so loose code that runs interpreted and is rejected by
 `-c` is the two backends working as designed, not a bug. `tests/gate/native_test.jdb`
 and its strict twin `native_test.strict.jdb` are the same suite either way.

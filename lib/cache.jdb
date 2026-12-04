@@ -48,7 +48,7 @@ ENDFUNC
 
 ' The value for the key, computed by the function when it is not there
 ' or no longer fresh.
-EXPORT FUNC GET(c AS MAP, key$, fn, arg AS VARIANT = 0) AS VARIANT
+EXPORT FUNC GET(c AS MAP, key$, fn AS VARIANT, arg AS VARIANT = 0) AS VARIANT
     DIM at AS DOUBLE = Live(c, key$)
     IF at >= 0 THEN
         c{"hits"} = c{"hits"} + 1

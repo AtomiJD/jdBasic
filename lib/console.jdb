@@ -403,7 +403,7 @@ ENDSUB
 
 ' Text in a box, wrapped to the width, with an optional title on the
 ' top edge.
-EXPORT FUNC PANEL$(text$, title$ = "", width = 0)
+EXPORT FUNC PANEL$(text$, title$ = "", width AS VARIANT = 0)
     IF width <= 0 THEN width = WIDTH()
     DIM inner AS DOUBLE = width - 4
     IF inner < 8 THEN inner = 8

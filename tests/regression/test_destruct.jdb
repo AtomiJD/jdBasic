@@ -7,7 +7,7 @@ PRINT "A ="; A, "B ="; B
 PRINT "After swap: A ="; A, "B ="; B
 
 ' Unpack from function
-FUNCTION GetValues()
+FUNCTION GetValues() AS ARRAY
     RETURN [10, 20, 30]
 END FUNCTION
 

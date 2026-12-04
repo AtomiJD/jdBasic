@@ -286,7 +286,7 @@ EXPORT SUB NEAR(actual AS DOUBLE, expected AS DOUBLE, epsilon AS DOUBLE, message
 ENDSUB
 
 ' Passes when calling fn with arg raises an error.
-EXPORT SUB THROWS(fn, arg AS VARIANT, message$)
+EXPORT SUB THROWS(fn AS VARIANT, arg AS VARIANT, message$)
     DIM raised AS INTEGER = 0
     TRY
         DIM ignored AS VARIANT = fn(arg)

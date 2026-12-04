@@ -242,7 +242,7 @@ ENDFUNC
 
 ' The frame with a column added or replaced: source is an array of the
 ' frame's length, or a function of the row map.
-EXPORT FUNC WITH(df AS MAP, name$, source) AS MAP
+EXPORT FUNC WITH(df AS MAP, name$, source AS VARIANT) AS MAP
     DIM n AS DOUBLE = NROWS(df)
     DIM col AS ARRAY = []
     IF TYPEOF(source) = "ARRAY" THEN
@@ -318,7 +318,7 @@ EXPORT FUNC WHERE(df AS MAP, mask AS ARRAY) AS MAP
 ENDFUNC
 
 ' The rows for which the predicate on the row map is true.
-EXPORT FUNC FILTER(df AS MAP, pred) AS MAP
+EXPORT FUNC FILTER(df AS MAP, pred AS VARIANT) AS MAP
     DIM idx AS ARRAY = []
     DIM n AS DOUBLE = NROWS(df)
     DIM i AS INTEGER = 0
@@ -453,7 +453,7 @@ ENDFUNC
 ' One row per distinct key, the keys first: keys is a column name or a
 ' list of names; aggs maps an output name to [how, column], where how is
 ' sum, mean, min, max, median, stdev, first, last or count (no column).
-EXPORT FUNC GROUPBY(df AS MAP, keys, aggs AS MAP) AS MAP
+EXPORT FUNC GROUPBY(df AS MAP, keys AS VARIANT, aggs AS MAP) AS MAP
     DIM key_names AS ARRAY = []
     IF TYPEOF(keys) = "STRING" THEN
         PUSH(key_names, keys)

@@ -1095,7 +1095,7 @@ ENDFUNC
 ' The style of the element on top of the stack: what it inherits, then
 ' its presentation attributes, then the style rules that match it in
 ' order of weight, then its style attribute.
-FUNC ElementStyle(tree AS MAP, nid AS DOUBLE, inherited) AS MAP
+FUNC ElementStyle(tree AS MAP, nid AS DOUBLE, inherited AS VARIANT) AS MAP
     DIM sty AS MAP = Inherited(inherited)
     DIM attrs AS MAP = XML.ATTRS(tree, nid)
     DIM names AS ARRAY = MAP.KEYS(attrs)

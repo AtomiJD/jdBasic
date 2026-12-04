@@ -117,7 +117,7 @@ ENDFUNC
 ' a token counts as run out before it does), extra_auth (more query text
 ' for the authorization address), opener (a function that opens an
 ' address in a browser for LOGIN).
-EXPORT SUB SETOPT(client AS MAP, opt_name$, value)
+EXPORT SUB SETOPT(client AS MAP, opt_name$, value AS VARIANT)
     client{LCASE$(opt_name$)} = value
 ENDSUB
 
@@ -406,7 +406,7 @@ ENDSUB
 
 SUB OpenBrowser(client AS MAP, address$)
     IF MAP.EXISTS(client, "opener") THEN
-        DIM fn = client{"opener"}
+        DIM fn AS VARIANT = client{"opener"}
         DIM opened AS DOUBLE = fn(address$)
     ELSE
         PRINT "Sign in at: " + address$

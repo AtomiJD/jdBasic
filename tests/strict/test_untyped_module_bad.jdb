@@ -1,0 +1,4 @@
+' -c refuses a module that has a DIM without AS, imported by a typed program.
+IMPORT UNTYPED_MOD_BAD
+DIM n AS INTEGER = 1
+PRINT n

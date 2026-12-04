@@ -1,0 +1,13 @@
+' A FUNC with a parameter AS MAP that the running program hands something
+' other than a map (a number or a text out of data) sees an empty map; the
+' value's bits are never read as a map.
+FUNC Size(m AS MAP) AS INTEGER
+    RETURN LEN(MAP.KEYS(m))
+ENDFUNC
+DIM data AS VARIANT = JSON.PARSE("[140737488355328, ""x"", {""a"": 1, ""b"": 2}]")
+DIM sizes AS VARIANT = SELECT(Size@, data)
+IF LEN(sizes) = 3 ANDALSO sizes[0] = 0 ANDALSO sizes[1] = 0 ANDALSO sizes[2] = 2 THEN
+    PRINT "ALL TESTS PASSED!"
+ELSE
+    PRINT "FAIL: sizes "; sizes
+ENDIF

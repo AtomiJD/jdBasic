@@ -33,9 +33,9 @@ DIM X3 AS ARRAY = GX * 0.0
 DIM Z3 AS ARRAY = GX * 0.0
 DIM SX AS ARRAY = GX * 0.0
 DIM SY AS ARRAY = GX * 0.0
-DIM cyaw AS DOUBLE = 1.0 : DIM syaw = 0.0
-DIM cpit AS DOUBLE = 1.0 : DIM spit = 0.0
-DIM crol AS DOUBLE = 1.0 : DIM srol = 0.0
+DIM cyaw AS DOUBLE = 1.0 : DIM syaw AS DOUBLE = 0.0
+DIM cpit AS DOUBLE = 1.0 : DIM spit AS DOUBLE = 0.0
+DIM crol AS DOUBLE = 1.0 : DIM srol AS DOUBLE = 0.0
 
 ' --- First loop iteration assignments
 Z0 = SIN(DIST - phase)

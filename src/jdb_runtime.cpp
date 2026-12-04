@@ -4796,6 +4796,28 @@ extern "C" void* jdb_rc_new_flat(void* p) {
     return p;
 }
 
+// A map the bridge built from a VM value, with the maps nested in it: each
+// is counted, and a nested one as held by the map it sits in, so freeing
+// the outer map frees them all unless something else counts one of them.
+extern "C" void* jdb_rc_new_map_tree(void* p) {
+    if (!p || !rc_ready() || rc_find((uintptr_t)p)) return p;
+    jdb_rc_new(p, JD_TAG_NATIVE_MAP);
+    std::vector<JdbMap*> todo{ (JdbMap*)p };
+    while (!todo.empty()) {
+        JdbMap* m = todo.back();
+        todo.pop_back();
+        for (int64_t i = 0; i < m->count; i++) {
+            if (m->tags[i] != JD_TAG_NATIVE_MAP) continue;
+            union { double d; int64_t i; } u; u.d = m->values[i];
+            if ((uintptr_t)u.i < 4096 || rc_find((uintptr_t)u.i)) continue;
+            jdb_rc_new((void*)(intptr_t)u.i, JD_TAG_NATIVE_MAP);
+            jdb_rc_adopt((int64_t)(intptr_t)m, u.i);
+            todo.push_back((JdbMap*)(intptr_t)u.i);
+        }
+    }
+    return p;
+}
+
 // A fresh array that escapes uncounted (into a builtin that keeps it, a
 // cell of a holder that counts nothing): it is never freed, so the maps and
 // rows it shares with another array are kept for good as well, instead of

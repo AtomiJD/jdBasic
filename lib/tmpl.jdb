@@ -223,7 +223,7 @@ FUNC Filtered$(vv AS VARIANT, text0$, fl AS ARRAY)
                 whole = FALSE
             ENDIF
         ELSEIF MAP.EXISTS(gFilters, name$) THEN
-            DIM fn = gFilters{name$}
+            DIM fn AS VARIANT = gFilters{name$}
             DIM got$ = fn(text$, arg$)
             text$ = got$
             whole = FALSE
@@ -631,7 +631,7 @@ EXPORT FUNC RENDER$(path$, model AS MAP)
 ENDFUNC
 
 ' register a custom filter: fn is a funcref, called as fn(value, arg$) -> value
-EXPORT SUB ADDFILTER(name$, fn)
+EXPORT SUB ADDFILTER(name$, fn AS VARIANT)
     gFilters{LCASE$(name$)} = fn
 ENDSUB
 
