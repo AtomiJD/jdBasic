@@ -4,7 +4,9 @@
 // and the JSON reader and writer they are made of. No GL and no VM types.
 
 #include <cstdint>
+#include <functional>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -43,6 +45,39 @@ void write_file(const std::string& path, const std::string& bytes, const char* f
 
 // The ending of a path in small letters, with its dot.
 std::string ending_of(const std::string& path);
+
+// A node of a tree with its level, the top node at 1.
+struct Walked {
+    int64_t handle;
+    int depth;
+};
+// The nodes of a tree, a node before its children, children in their order.
+// Raises for a tree of more than 200 levels.
+std::vector<Walked> walk(int64_t root, const char* fn);
+
+// Everything a load has made so far; it is freed again unless `keep` is set.
+struct Made {
+    std::vector<int64_t> nodes, materials, geometries, textures;
+    bool keep = false;
+    ~Made();
+};
+
+// An object as the JSON object a prefab holds for it: "kind" (not for a
+// texture), for a node name, position, quaternion, scale and visible, then
+// the properties of its kind. A picture that is a texture is written as
+// {"texture": n} with the place `texture_place` has for its handle.
+// `more` is put before the closing brace as it is.
+std::string entry_json(int64_t handle, const std::unordered_map<int64_t, size_t>& texture_place,
+                       const std::string& more, const char* fn);
+// Writes the members of such an object to `handle`, all but "kind" and
+// those `skip` names. `texture_at` answers the handle for {"texture": n},
+// or 0 for none.
+void apply_entry(int64_t handle, const Json& entry, const std::function<int64_t(const Json&)>& texture_at,
+                 const std::vector<std::string>& skip, const char* fn);
+
+// The glTF side, in scene_gltf.cpp.
+void save_gltf(int64_t node, const std::string& path, bool binary, const char* fn);
+int64_t load_gltf(const std::string& path, Made& made, const char* fn);
 
 // Writes the node and everything below it into the file the ending of the
 // path names.

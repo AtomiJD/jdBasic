@@ -71,6 +71,12 @@ kissfft
   Copyright: (c) 2003-2010 Mark Borgerding. All rights reserved.
   Upstream:  https://github.com/mborgerding/kissfft
 
+cgltf   (build flag: OPENGL)
+  Bundles:   builds with OPENGL (SCENE.LOAD of glTF and GLB files)
+  License:   MIT License
+  Copyright: (c) 2018-2021 Johannes Kuhlmann
+  Upstream:  https://github.com/jkuhlmann/cgltf (v1.14, libs/cgltf)
+
 ---------------------------------------------------------------------------
 3. Optional components (present only in feature-flag builds)
 ---------------------------------------------------------------------------
@@ -163,7 +169,7 @@ Apache License 2.0   (applies to: OpenSSL, LLVM [with LLVM-exception])
    LLVM-exception (applies to LLVM only): see https://llvm.org/LICENSE.txt
 
 ---------------------------------------------------------------------------
-MIT License   (applies to: Dear ImGui, llama.cpp/ggml, ONNX Runtime, FTXUI)
+MIT License   (applies to: Dear ImGui, llama.cpp/ggml, ONNX Runtime, FTXUI, cgltf)
 ---------------------------------------------------------------------------
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

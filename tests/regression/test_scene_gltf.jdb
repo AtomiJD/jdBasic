@@ -1,0 +1,1908 @@
+' Models as glTF: SCENE.SAVE writes a tree as .gltf (+ .bin) or .glb and
+' SCENE.LOAD reads such a file, one this program wrote or one from elsewhere.
+' Nothing is drawn; the written files are read back with JSON.PARSE, BINREADER$
+' and UNPACK, the foreign and the broken files are built here byte by byte.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM inGroup AS BOOLEAN = FALSE
+DIM groupOk AS BOOLEAN = TRUE
+
+DIM tmpDir$ AS STRING = ""
+DIM subDir$ AS STRING = ""
+DIM madeFiles AS ARRAY = []
+DIM q$ AS STRING = CHR$(34)
+DIM zeroByte$ AS STRING = CHR$(0)
+DIM lastLoadMsg$ AS STRING = ""
+DIM pictureKeys AS ARRAY = ["map", "emissivemap", "normalmap", "roughnessmap", "metalnessmap"]
+DIM sevenProps AS ARRAY = ["file", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"]
+DIM modelOrder$ AS STRING = "house,wall,knob,ground,roof,ring,patch,wall2,lights,amb,sky,sun,bulb,torch,eye,flat"
+
+' The numbers of the model's own geometry, each exact as a 32 bit number.
+DIM patchPositions AS ARRAY = [0, 0, 0, 1, 0, 0, 1, 1, 0.5, 0, 0.75, 0.25]
+DIM patchNormals AS ARRAY = [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]
+DIM patchUvs AS ARRAY = [0, 0.25, 1, 0.25, 1, 0.75, 0.5, 1]
+DIM patchIndices AS ARRAY = [0, 1, 2, 0, 2, 3]
+
+' One triangle as a foreign glTF file; ' stands for " and @BUF@ for the buffer.
+DIM triPositions AS ARRAY = [0, 0, 0, 2, 0, 0, 0, 0.5, 0]
+DIM triBin$ AS STRING = ""
+DIM triBase$ AS STRING = "{'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}], " + _
+    "'nodes': [{'name': 'tri', 'mesh': 0, 'translation': [1, 2, 3]}], " + _
+    "'meshes': [{'primitives': [{'attributes': {'POSITION': 0}, 'indices': 1, 'material': 0}]}], " + _
+    "'materials': [{'pbrMetallicRoughness': {'baseColorFactor': [1, 0.2, 0.4, 1], 'metallicFactor': 0.25, 'roughnessFactor': 0.5}, 'emissiveFactor': [0.2, 0.4, 0.6]}], " + _
+    "'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 3, 'type': 'VEC3', 'min': [0, 0, 0], 'max': [2, 0.5, 0]}, " + _
+    "{'bufferView': 1, 'componentType': 5123, 'count': 3, 'type': 'SCALAR'}], " + _
+    "'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': 36}, {'buffer': 0, 'byteOffset': 36, 'byteLength': 6}], " + _
+    "'buffers': [@BUF@]}"
+
+DIM outNode AS INTEGER = 0
+DIM outBack AS INTEGER = 0
+DIM outPath$ AS STRING = ""
+DIM outName$ AS STRING = ""
+
+' Between GroupStart and GroupEnd a check is one part of a larger check: a
+' miss prints its label and fails the group, which counts as one.
+SUB Check(ok AS BOOLEAN, label$)
+    IF inGroup THEN
+        IF NOT ok THEN
+            groupOk = FALSE
+            PRINT "  part: "; label$
+        ENDIF
+    ELSEIF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB GroupStart()
+    inGroup = TRUE
+    groupOk = TRUE
+ENDSUB
+
+SUB GroupEnd(label$)
+    inGroup = FALSE
+    Check(groupOk, label$)
+ENDSUB
+
+SUB TextCheck(got$, want$, label$)
+    IF got$ <> want$ THEN
+        PRINT "  got: "; got$
+        PRINT "  want: "; want$
+    ENDIF
+    Check(got$ = want$, label$)
+ENDSUB
+
+SUB IntCheck(got AS INTEGER, want AS INTEGER, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB NearCheck(got AS DOUBLE, want AS DOUBLE, slack AS DOUBLE, label$)
+    DIM ok AS BOOLEAN = ABS(got - want) <= slack
+    IF NOT ok THEN PRINT "  got: "; got; " want: "; want
+    Check(ok, label$)
+ENDSUB
+
+FUNC SameExact(a AS ARRAY, b AS ARRAY) AS BOOLEAN
+    IF LEN(a) <> LEN(b) THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM same AS BOOLEAN = TRUE
+    FOR i = 0 TO LEN(a) - 1
+        IF CDBL(a[i]) <> CDBL(b[i]) THEN same = FALSE
+    NEXT i
+    RETURN same
+ENDFUNC
+
+FUNC SameClose(a AS ARRAY, b AS ARRAY, slack AS DOUBLE) AS BOOLEAN
+    IF LEN(a) <> LEN(b) THEN RETURN FALSE
+    DIM i AS INTEGER
+    DIM same AS BOOLEAN = TRUE
+    FOR i = 0 TO LEN(a) - 1
+        IF ABS(CDBL(a[i]) - CDBL(b[i])) > slack THEN same = FALSE
+    NEXT i
+    RETURN same
+ENDFUNC
+
+' Every number equal, not merely close.
+SUB ExactCheck(got AS ARRAY, want AS ARRAY, label$)
+    DIM ok AS BOOLEAN = SameExact(got, want)
+    IF NOT ok THEN
+        PRINT "  got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+SUB CloseCheck(got AS ARRAY, want AS ARRAY, slack AS DOUBLE, label$)
+    DIM ok AS BOOLEAN = SameClose(got, want, slack)
+    IF NOT ok THEN
+        PRINT "  got: "; got
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' The call raised and its message starts with the name of the builtin.
+SUB Raises(msg$, prefix$, label$)
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, prefix$)
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    inGroup = FALSE
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' The object as an error names it.
+FUNC Located$(kindName$, h AS INTEGER, shown$) AS STRING
+    IF shown$ = "" THEN RETURN "(" + kindName$ + " " + STR$(h) + ")"
+    RETURN "(" + kindName$ + " " + STR$(h) + " " + q$ + shown$ + q$ + ")"
+ENDFUNC
+
+' ---- files ----
+
+FUNC Slashed$(anyPath$) AS STRING
+    RETURN REPLACE$(anyPath$, "\", "/")
+ENDFUNC
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = tmpDir$ + "/" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+' The path of a .gltf file; the .bin beside it is removed at the end as well.
+FUNC NewGltf$(stem$) AS STRING
+    DIM binPath$ AS STRING = NewPath$(stem$ + ".bin")
+    RETURN NewPath$(stem$ + ".gltf")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        IF FILE.EXISTS(onePath$) THEN KILL onePath$
+    NEXT i
+    IF subDir$ <> "" ANDALSO FILE.EXISTS(subDir$) THEN RMDIR subDir$
+    IF tmpDir$ <> "" ANDALSO FILE.EXISTS(tmpDir$) THEN RMDIR tmpDir$
+ENDSUB
+
+FUNC Js$(text$) AS STRING
+    RETURN REPLACE$(text$, "'", q$)
+ENDFUNC
+
+' base$ with one part exchanged; a part that is not there is a slip of this file.
+FUNC Swap$(base$, part$, other$) AS STRING
+    DIM changed$ AS STRING = REPLACE$(base$, part$, other$)
+    IF changed$ = base$ THEN THROW "the fixture text does not hold " + part$
+    RETURN changed$
+ENDFUNC
+
+' ---- bytes ----
+
+FUNC Floats$(cells AS ARRAY) AS STRING
+    DIM packed$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(cells) - 1
+        packed$ = packed$ + PACK$("<f", CDBL(cells[i]))
+    NEXT i
+    RETURN packed$
+ENDFUNC
+
+FUNC Shorts$(cells AS ARRAY) AS STRING
+    DIM packed$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(cells) - 1
+        packed$ = packed$ + PACK$("<s", CINT(cells[i]))
+    NEXT i
+    RETURN packed$
+ENDFUNC
+
+FUNC Longs$(cells AS ARRAY) AS STRING
+    DIM packed$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(cells) - 1
+        packed$ = packed$ + PACK$("<i", CINT(cells[i]))
+    NEXT i
+    RETURN packed$
+ENDFUNC
+
+FUNC Padded$(body$, filler$) AS STRING
+    DIM grown$ AS STRING = body$
+    DIM lacking AS INTEGER = (4 - LEN(body$) MOD 4) MOD 4
+    DIM i AS INTEGER
+    FOR i = 1 TO lacking
+        grown$ = grown$ + filler$
+    NEXT i
+    RETURN grown$
+ENDFUNC
+
+' x as the 32 bit number a file holds for it.
+FUNC F32(x AS DOUBLE) AS DOUBLE
+    DIM one AS ARRAY = UNPACK("<f", PACK$("<f", x))
+    RETURN CDBL(one[0])
+ENDFUNC
+
+FUNC U32At(bytes$, offset AS INTEGER) AS DOUBLE
+    IF offset < 0 ORELSE offset + 4 > LEN(bytes$) THEN RETURN -1
+    DIM one AS ARRAY = UNPACK("<i", bytes$, offset)
+    RETURN CDBL(one[0])
+ENDFUNC
+
+' A .glb of a JSON text and a binary part: header, JSON chunk, BIN chunk.
+FUNC MakeGlb$(jsonText$, blob$) AS STRING
+    DIM j$ AS STRING = Padded$(Js$(jsonText$), " ")
+    DIM b$ AS STRING = Padded$(blob$, zeroByte$)
+    DIM total AS INTEGER = 12 + 8 + LEN(j$) + 8 + LEN(b$)
+    RETURN "glTF" + PACK$("<i", 2) + PACK$("<i", total) + PACK$("<i", LEN(j$)) + "JSON" + j$ + PACK$("<i", LEN(b$)) + "BIN" + zeroByte$ + b$
+ENDFUNC
+
+' The JSON chunk of a .glb as text, or "" when the bytes do not hold one.
+FUNC GlbJson$(bytes$) AS STRING
+    DIM size0 AS INTEGER = CINT(U32At(bytes$, 12))
+    IF size0 < 0 ORELSE 20 + size0 > LEN(bytes$) THEN RETURN ""
+    RETURN MID$(bytes$, 20, size0)
+ENDFUNC
+
+' The BIN chunk of a .glb, or "" when the bytes do not hold one.
+FUNC GlbBin$(bytes$) AS STRING
+    DIM size0 AS INTEGER = CINT(U32At(bytes$, 12))
+    IF size0 < 0 THEN RETURN ""
+    DIM size1 AS INTEGER = CINT(U32At(bytes$, 20 + size0))
+    IF size1 < 0 ORELSE 28 + size0 + size1 > LEN(bytes$) THEN RETURN ""
+    RETURN MID$(bytes$, 28 + size0, size1)
+ENDFUNC
+
+' ---- buffers of a hand-made file ----
+
+FUNC DataBuf$(blob$) AS STRING
+    RETURN "{'byteLength': " + STR$(LEN(blob$)) + ", 'uri': 'data:application/octet-stream;base64," + CODEC.BASE64_ENCODE$(blob$) + "'}"
+ENDFUNC
+
+FUNC FileBuf$(byteCount AS INTEGER, uri$) AS STRING
+    RETURN "{'byteLength': " + STR$(byteCount) + ", 'uri': '" + uri$ + "'}"
+ENDFUNC
+
+FUNC GlbBuf$(byteCount AS INTEGER) AS STRING
+    RETURN "{'byteLength': " + STR$(byteCount) + "}"
+ENDFUNC
+
+' The triangle file with its numbers as data: text.
+FUNC TriDoc$() AS STRING
+    RETURN Swap$(triBase$, "@BUF@", DataBuf$(triBin$))
+ENDFUNC
+
+FUNC WriteBytes$(fileName$, bytes$) AS STRING
+    DIM full$ AS STRING = NewPath$(fileName$)
+    BINWRITER full$, bytes$
+    RETURN full$
+ENDFUNC
+
+' Writes a hand-made glTF text and answers its path.
+FUNC WriteDoc$(fileName$, text$) AS STRING
+    RETURN WriteBytes$(fileName$, Js$(text$))
+ENDFUNC
+
+' ---- typed reads that never raise ----
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM got AS STRING = "(error)"
+    TRY
+        got = SCENE.GET(h, prop$)
+    CATCH
+        got = "(error) " + ERRMSG$
+    ENDTRY
+    RETURN got
+ENDFUNC
+
+FUNC GetInt(h AS INTEGER, prop$) AS INTEGER
+    DIM got AS INTEGER = -1
+    TRY
+        got = SCENE.GET(h, prop$)
+    CATCH
+        got = -1
+    ENDTRY
+    RETURN got
+ENDFUNC
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    DIM got AS DOUBLE = -987654
+    TRY
+        got = CDBL(SCENE.GET(h, prop$))
+    CATCH
+        got = -987654
+    ENDTRY
+    RETURN got
+ENDFUNC
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = []
+    TRY
+        got = SCENE.GET(h, prop$)
+    CATCH
+        got = [-987654]
+    ENDTRY
+    RETURN got
+ENDFUNC
+
+FUNC GetFlag$(h AS INTEGER, prop$) AS STRING
+    DIM answer$ AS STRING = "(error)"
+    DIM b AS BOOLEAN = FALSE
+    TRY
+        b = SCENE.GET(h, prop$)
+        answer$ = "FALSE"
+        IF b THEN answer$ = "TRUE"
+    CATCH
+        answer$ = "(error)"
+    ENDTRY
+    RETURN answer$
+ENDFUNC
+
+' The type of what a property reads: a picture is a STRING or a handle.
+FUNC ValueType$(h AS INTEGER, prop$) AS STRING
+    DIM answer$ AS STRING = "(error)"
+    TRY
+        answer$ = TYPEOF(SCENE.GET(h, prop$))
+    CATCH
+        answer$ = "(error)"
+    ENDTRY
+    RETURN answer$
+ENDFUNC
+
+' The handle of the texture a picture property names, or 0 for a path.
+FUNC PictureHandle(mat AS INTEGER, prop$) AS INTEGER
+    DIM shape$ AS STRING = ValueType$(mat, prop$)
+    IF shape$ = "STRING" ORELSE shape$ = "(error)" THEN RETURN 0
+    RETURN GetInt(mat, prop$)
+ENDFUNC
+
+' The picture file of a property, given as a path or as a texture; "" for none.
+FUNC PictureFile$(mat AS INTEGER, prop$) AS STRING
+    DIM shape$ AS STRING = ValueType$(mat, prop$)
+    IF shape$ = "(error)" THEN RETURN "(error)"
+    IF shape$ = "STRING" THEN RETURN GetText$(mat, prop$)
+    RETURN GetText$(GetInt(mat, prop$), "file")
+ENDFUNC
+
+FUNC FindIn(top AS INTEGER, nodePath$) AS INTEGER
+    DIM got AS INTEGER = 0
+    TRY
+        got = SCENE.FIND(top, nodePath$)
+    CATCH
+        got = 0
+    ENDTRY
+    RETURN got
+ENDFUNC
+
+' The names of the children in their order, joined with commas.
+FUNC ChildNames$(h AS INTEGER) AS STRING
+    DIM kids AS ARRAY = GetArr(h, "children")
+    DIM joined$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(kids) - 1
+        IF i > 0 THEN joined$ = joined$ + ","
+        joined$ = joined$ + GetText$(CINT(kids[i]), "name")
+    NEXT i
+    RETURN joined$
+ENDFUNC
+
+FUNC GeoOf(top AS INTEGER, nodePath$) AS INTEGER
+    RETURN GetInt(FindIn(top, nodePath$), "geometry")
+ENDFUNC
+
+FUNC MatOf(top AS INTEGER, nodePath$) AS INTEGER
+    RETURN GetInt(FindIn(top, nodePath$), "material")
+ENDFUNC
+
+' ---- comparing dumps ----
+
+FUNC IsPictureKey(keyName$) AS BOOLEAN
+    DIM i AS INTEGER
+    DIM one$ AS STRING
+    DIM hit AS BOOLEAN = FALSE
+    FOR i = 0 TO LEN(pictureKeys) - 1
+        one$ = pictureKeys[i]
+        IF one$ = keyName$ THEN hit = TRUE
+    NEXT i
+    RETURN hit
+ENDFUNC
+
+' The first place where a and b differ, or "". Every "handle" is left out, and
+' so is a picture that both sides name by a handle. Numbers may be slack apart.
+FUNC DiffValue$(a AS VARIANT, b AS VARIANT, where$, slack AS DOUBLE) AS STRING
+    DIM ta$ AS STRING = TYPEOF(a)
+    DIM tb$ AS STRING = TYPEOF(b)
+    DIM i AS INTEGER
+    DIM d$ AS STRING = ""
+    IF ta$ = "OBJECT" THEN
+        IF tb$ <> "OBJECT" THEN RETURN where$ + ": a map against " + tb$
+        DIM ma AS MAP = a
+        DIM mb AS MAP = b
+        IF MAP.SIZE(ma) <> MAP.SIZE(mb) THEN RETURN where$ + ": " + STR$(MAP.SIZE(ma)) + " keys against " + STR$(MAP.SIZE(mb))
+        DIM names AS ARRAY = MAP.KEYS(ma)
+        DIM keyName$ AS STRING = ""
+        FOR i = 0 TO LEN(names) - 1
+            keyName$ = names[i]
+            IF d$ = "" ANDALSO keyName$ <> "handle" THEN
+                IF NOT MAP.EXISTS(mb, keyName$) THEN
+                    d$ = where$ + "/" + keyName$ + ": only in the first"
+                ELSEIF IsPictureKey(keyName$) ANDALSO TYPEOF(ma{keyName$}) <> "STRING" ANDALSO TYPEOF(mb{keyName$}) <> "STRING" THEN
+                    d$ = ""
+                ELSE
+                    d$ = DiffValue$(ma{keyName$}, mb{keyName$}, where$ + "/" + keyName$, slack)
+                ENDIF
+            ENDIF
+        NEXT i
+        RETURN d$
+    ENDIF
+    IF ta$ = "ARRAY" THEN
+        IF tb$ <> "ARRAY" THEN RETURN where$ + ": an array against " + tb$
+        DIM aa AS ARRAY = a
+        DIM ab AS ARRAY = b
+        IF LEN(aa) <> LEN(ab) THEN RETURN where$ + ": " + STR$(LEN(aa)) + " cells against " + STR$(LEN(ab))
+        FOR i = 0 TO LEN(aa) - 1
+            IF d$ = "" THEN d$ = DiffValue$(aa[i], ab[i], where$ + "[" + STR$(i) + "]", slack)
+        NEXT i
+        RETURN d$
+    ENDIF
+    IF ta$ = "STRING" ORELSE tb$ = "STRING" THEN
+        IF ta$ <> tb$ THEN RETURN where$ + ": " + ta$ + " against " + tb$
+        DIM sa$ AS STRING = a
+        DIM sb$ AS STRING = b
+        IF sa$ <> sb$ THEN RETURN where$ + ": " + q$ + sa$ + q$ + " against " + q$ + sb$ + q$
+        RETURN ""
+    ENDIF
+    IF ta$ = "BOOLEAN" ORELSE tb$ = "BOOLEAN" THEN
+        IF ta$ <> tb$ THEN RETURN where$ + ": " + ta$ + " against " + tb$
+        DIM ba AS BOOLEAN = a
+        DIM bb AS BOOLEAN = b
+        IF ba <> bb THEN RETURN where$ + ": " + STR$(ba) + " against " + STR$(bb)
+        RETURN ""
+    ENDIF
+    IF tb$ = "OBJECT" ORELSE tb$ = "ARRAY" THEN RETURN where$ + ": a number against " + tb$
+    DIM na AS DOUBLE = CDBL(a)
+    DIM nb AS DOUBLE = CDBL(b)
+    IF ABS(na - nb) > slack ORELSE (slack = 0 ANDALSO na <> nb) THEN RETURN where$ + ": " + STR$(na) + " against " + STR$(nb) + ", apart by " + STR$(na - nb)
+    RETURN ""
+ENDFUNC
+
+FUNC TreeDiff$(a AS INTEGER, b AS INTEGER, slack AS DOUBLE) AS STRING
+    DIM d$ AS STRING = ""
+    TRY
+        d$ = DiffValue$(SCENE.DUMP(a), SCENE.DUMP(b), "", slack)
+    CATCH
+        d$ = "(error) " + ERRMSG$
+    ENDTRY
+    RETURN d$
+ENDFUNC
+
+' SCENE.DUMP of both trees is the same except for the handles.
+SUB SameTree(a AS INTEGER, b AS INTEGER, slack AS DOUBLE, label$)
+    DIM d$ AS STRING = TreeDiff$(a, b, slack)
+    IF d$ <> "" THEN PRINT "  first difference at: "; d$
+    Check(d$ = "", label$)
+ENDSUB
+
+' The properties named in props read the same on both objects.
+SUB SameProps(a AS INTEGER, b AS INTEGER, props AS ARRAY, label$)
+    DIM d$ AS STRING = ""
+    DIM i AS INTEGER
+    DIM prop$ AS STRING = ""
+    TRY
+        FOR i = 0 TO LEN(props) - 1
+            prop$ = props[i]
+            IF d$ = "" THEN d$ = DiffValue$(SCENE.GET(a, prop$), SCENE.GET(b, prop$), prop$, 0)
+        NEXT i
+    CATCH
+        d$ = "(error) " + ERRMSG$
+    ENDTRY
+    IF d$ <> "" THEN PRINT "  first difference at: "; d$
+    Check(d$ = "", label$)
+ENDSUB
+
+' ---- the message a call raises, or "(no error)" ----
+
+FUNC SaveError$(node AS VARIANT, filePath$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SAVE(node, filePath$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC LoadError$(filePath$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        got = SCENE.LOAD(filePath$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' The top node of the file, or 0 with the message in lastLoadMsg$.
+FUNC LoadTop(filePath$) AS INTEGER
+    DIM top AS INTEGER = 0
+    lastLoadMsg$ = "(no error)"
+    TRY
+        top = SCENE.LOAD(filePath$)
+    CATCH
+        lastLoadMsg$ = ERRMSG$
+        top = 0
+    ENDTRY
+    RETURN top
+ENDFUNC
+
+' Writes a hand-made glTF text, loads it and answers the top node, or 0.
+FUNC LoadDoc(fileName$, text$) AS INTEGER
+    DIM top AS INTEGER = LoadTop(WriteDoc$(fileName$, text$))
+    IF lastLoadMsg$ <> "(no error)" THEN PRINT "  "; fileName$; " raised: "; lastLoadMsg$
+    RETURN top
+ENDFUNC
+
+' The file is refused: the error starts with SCENE.LOAD and names the file.
+SUB Refused(filePath$, fileName$, label$)
+    DIM msg$ AS STRING = LoadError$(filePath$)
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, "SCENE.LOAD") ANDALSO INSTR(msg$, fileName$) >= 0
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$ + ": an error that starts with SCENE.LOAD and names the file " + fileName$)
+ENDSUB
+
+SUB RefusedDoc(fileName$, text$, label$)
+    Refused(WriteDoc$(fileName$, text$), fileName$, label$)
+ENDSUB
+
+' ---- reading a written glTF text ----
+
+FUNC ParseText(jsonText$) AS MAP
+    DIM doc AS MAP = {}
+    TRY
+        doc = JSON.PARSE(jsonText$)
+    CATCH
+        PRINT "  the text could not be parsed: "; ERRMSG$
+        doc = {}
+    ENDTRY
+    RETURN doc
+ENDFUNC
+
+FUNC ParseFile(filePath$) AS MAP
+    DIM doc AS MAP = {}
+    IF FILE.EXISTS(filePath$) THEN doc = ParseText(BINREADER$(filePath$))
+    RETURN doc
+ENDFUNC
+
+FUNC ReadBytes$(filePath$) AS STRING
+    IF NOT FILE.EXISTS(filePath$) THEN RETURN ""
+    RETURN BINREADER$(filePath$)
+ENDFUNC
+
+FUNC ListOf(doc AS MAP, listName$) AS ARRAY
+    DIM found AS ARRAY = []
+    IF MAP.EXISTS(doc, listName$) ANDALSO TYPEOF(doc{listName$}) = "ARRAY" THEN found = doc{listName$}
+    RETURN found
+ENDFUNC
+
+FUNC EntryAt(rows AS ARRAY, i AS INTEGER) AS MAP
+    DIM entry AS MAP = {}
+    IF i >= 0 ANDALSO i < LEN(rows) ANDALSO TYPEOF(rows[i]) = "OBJECT" THEN entry = rows[i]
+    RETURN entry
+ENDFUNC
+
+FUNC SubMap(m AS MAP, keyName$) AS MAP
+    DIM inner AS MAP = {}
+    IF MAP.EXISTS(m, keyName$) ANDALSO TYPEOF(m{keyName$}) = "OBJECT" THEN inner = m{keyName$}
+    RETURN inner
+ENDFUNC
+
+FUNC MemberText$(m AS MAP, keyName$) AS STRING
+    IF NOT MAP.EXISTS(m, keyName$) THEN RETURN "(absent)"
+    IF TYPEOF(m{keyName$}) <> "STRING" THEN RETURN "(" + TYPEOF(m{keyName$}) + ")"
+    DIM s$ AS STRING = m{keyName$}
+    RETURN s$
+ENDFUNC
+
+FUNC MemberNum(m AS MAP, keyName$) AS DOUBLE
+    IF NOT MAP.EXISTS(m, keyName$) THEN RETURN -987654
+    IF NOT ISNUM(m{keyName$}) THEN RETURN -987655
+    DIM v AS DOUBLE = CDBL(m{keyName$})
+    RETURN v
+ENDFUNC
+
+' A number of the file, or the default glTF gives a member that is left out.
+FUNC NumOr(m AS MAP, keyName$, fallback AS DOUBLE) AS DOUBLE
+    IF NOT MAP.EXISTS(m, keyName$) THEN RETURN fallback
+    RETURN MemberNum(m, keyName$)
+ENDFUNC
+
+FUNC TextOr$(m AS MAP, keyName$, fallback$) AS STRING
+    IF NOT MAP.EXISTS(m, keyName$) THEN RETURN fallback$
+    RETURN MemberText$(m, keyName$)
+ENDFUNC
+
+' A place in a list of the file, or -1 when the member is not there.
+FUNC IdxOf(m AS MAP, keyName$) AS INTEGER
+    IF NOT MAP.EXISTS(m, keyName$) THEN RETURN -1
+    IF NOT ISNUM(m{keyName$}) THEN RETURN -1
+    DIM v AS INTEGER = CINT(m{keyName$})
+    RETURN v
+ENDFUNC
+
+FUNC MemberArr(m AS MAP, keyName$) AS ARRAY
+    DIM cells AS ARRAY = [-987654]
+    IF MAP.EXISTS(m, keyName$) ANDALSO TYPEOF(m{keyName$}) = "ARRAY" THEN cells = m{keyName$}
+    RETURN cells
+ENDFUNC
+
+FUNC MemberFlag$(m AS MAP, keyName$) AS STRING
+    IF NOT MAP.EXISTS(m, keyName$) THEN RETURN "(absent)"
+    IF TYPEOF(m{keyName$}) <> "BOOLEAN" THEN RETURN "(" + TYPEOF(m{keyName$}) + ")"
+    DIM b AS BOOLEAN = m{keyName$}
+    IF b THEN RETURN "TRUE"
+    RETURN "FALSE"
+ENDFUNC
+
+' The first of names that m does not have, or "".
+FUNC Missing$(m AS MAP, names AS ARRAY) AS STRING
+    DIM i AS INTEGER
+    DIM one$ AS STRING = ""
+    DIM lacking$ AS STRING = ""
+    FOR i = 0 TO LEN(names) - 1
+        one$ = names[i]
+        IF lacking$ = "" ANDALSO NOT MAP.EXISTS(m, one$) THEN lacking$ = one$
+    NEXT i
+    RETURN lacking$
+ENDFUNC
+
+' One member of every entry of a list, joined with commas.
+FUNC Column$(rows AS ARRAY, keyName$) AS STRING
+    DIM joined$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(rows) - 1
+        IF i > 0 THEN joined$ = joined$ + ","
+        joined$ = joined$ + MemberText$(EntryAt(rows, i), keyName$)
+    NEXT i
+    RETURN joined$
+ENDFUNC
+
+FUNC HasText(cells AS ARRAY, wanted$) AS BOOLEAN
+    DIM i AS INTEGER
+    DIM hit AS BOOLEAN = FALSE
+    FOR i = 0 TO LEN(cells) - 1
+        IF TYPEOF(cells[i]) = "STRING" ANDALSO cells[i] = wanted$ THEN hit = TRUE
+    NEXT i
+    RETURN hit
+ENDFUNC
+
+' The glTF node with that name, or an empty map.
+FUNC DocNode(doc AS MAP, nodeName$) AS MAP
+    DIM rows AS ARRAY = ListOf(doc, "nodes")
+    DIM found AS MAP = {}
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(rows) - 1
+        IF MAP.SIZE(found) = 0 ANDALSO MemberText$(EntryAt(rows, i), "name") = nodeName$ THEN found = EntryAt(rows, i)
+    NEXT i
+    RETURN found
+ENDFUNC
+
+' The names of the glTF nodes a node lists as its children, joined with commas.
+FUNC DocKids$(doc AS MAP, nodeName$) AS STRING
+    DIM rows AS ARRAY = ListOf(doc, "nodes")
+    DIM kids AS ARRAY = ListOf(DocNode(doc, nodeName$), "children")
+    DIM joined$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(kids) - 1
+        IF i > 0 THEN joined$ = joined$ + ","
+        joined$ = joined$ + MemberText$(EntryAt(rows, CINT(kids[i])), "name")
+    NEXT i
+    RETURN joined$
+ENDFUNC
+
+FUNC DocMesh(doc AS MAP, nodeName$) AS MAP
+    RETURN EntryAt(ListOf(doc, "meshes"), IdxOf(DocNode(doc, nodeName$), "mesh"))
+ENDFUNC
+
+' The first primitive of the mesh of a node.
+FUNC DocPrim(doc AS MAP, nodeName$) AS MAP
+    RETURN EntryAt(ListOf(DocMesh(doc, nodeName$), "primitives"), 0)
+ENDFUNC
+
+FUNC DocMat(doc AS MAP, nodeName$) AS MAP
+    RETURN EntryAt(ListOf(doc, "materials"), IdxOf(DocPrim(doc, nodeName$), "material"))
+ENDFUNC
+
+' The place of the accessor of an attribute of a node's primitive, or -1.
+FUNC AttrOf(doc AS MAP, nodeName$, attrName$) AS INTEGER
+    RETURN IdxOf(SubMap(DocPrim(doc, nodeName$), "attributes"), attrName$)
+ENDFUNC
+
+FUNC DocAcc(doc AS MAP, accIdx AS INTEGER) AS MAP
+    RETURN EntryAt(ListOf(doc, "accessors"), accIdx)
+ENDFUNC
+
+' componentType, type and count of an accessor as one text.
+FUNC AccShape$(doc AS MAP, accIdx AS INTEGER) AS STRING
+    DIM acc AS MAP = DocAcc(doc, accIdx)
+    IF MAP.SIZE(acc) = 0 THEN RETURN "(no accessor)"
+    RETURN STR$(IdxOf(acc, "componentType")) + " " + MemberText$(acc, "type") + " " + STR$(IdxOf(acc, "count"))
+ENDFUNC
+
+FUNC HasExt(m AS MAP, extName$) AS BOOLEAN
+    RETURN MAP.EXISTS(SubMap(m, "extensions"), extName$)
+ENDFUNC
+
+FUNC ExtOf(m AS MAP, extName$) AS MAP
+    RETURN SubMap(SubMap(m, "extensions"), extName$)
+ENDFUNC
+
+' What extras holds under the member "scene".
+FUNC ExtraOf(m AS MAP) AS MAP
+    RETURN SubMap(SubMap(m, "extras"), "scene")
+ENDFUNC
+
+' The glTF texture a texture reference of a material points at.
+FUNC DocTexture(doc AS MAP, texInfo AS MAP) AS MAP
+    RETURN EntryAt(ListOf(doc, "textures"), IdxOf(texInfo, "index"))
+ENDFUNC
+
+' The uri of the picture a texture reference of a material leads to.
+FUNC DocUri$(doc AS MAP, texInfo AS MAP) AS STRING
+    DIM pic AS MAP = EntryAt(ListOf(doc, "images"), IdxOf(DocTexture(doc, texInfo), "source"))
+    RETURN MemberText$(pic, "uri")
+ENDFUNC
+
+FUNC DocSampler(doc AS MAP, texInfo AS MAP) AS MAP
+    RETURN EntryAt(ListOf(doc, "samplers"), IdxOf(DocTexture(doc, texInfo), "sampler"))
+ENDFUNC
+
+FUNC CompsOf(shape$) AS INTEGER
+    IF shape$ = "SCALAR" THEN RETURN 1
+    IF shape$ = "VEC2" THEN RETURN 2
+    IF shape$ = "VEC3" THEN RETURN 3
+    IF shape$ = "VEC4" THEN RETURN 4
+    RETURN 0
+ENDFUNC
+
+FUNC WidthOf(componentKind AS INTEGER) AS INTEGER
+    IF componentKind = 5126 ORELSE componentKind = 5125 THEN RETURN 4
+    IF componentKind = 5123 THEN RETURN 2
+    IF componentKind = 5121 THEN RETURN 1
+    RETURN 0
+ENDFUNC
+
+FUNC CodeOf$(componentKind AS INTEGER) AS STRING
+    IF componentKind = 5126 THEN RETURN "f"
+    IF componentKind = 5125 THEN RETURN "i"
+    IF componentKind = 5123 THEN RETURN "s"
+    RETURN "b"
+ENDFUNC
+
+' The numbers an accessor names in the binary part, or [-987654].
+FUNC AccData(doc AS MAP, blob$, accIdx AS INTEGER) AS ARRAY
+    DIM acc AS MAP = DocAcc(doc, accIdx)
+    DIM span AS MAP = EntryAt(ListOf(doc, "bufferViews"), IdxOf(acc, "bufferView"))
+    IF MAP.SIZE(acc) = 0 ORELSE MAP.SIZE(span) = 0 THEN RETURN [-987654]
+    DIM comps AS INTEGER = CompsOf(MemberText$(acc, "type"))
+    DIM componentKind AS INTEGER = IdxOf(acc, "componentType")
+    DIM wide AS INTEGER = WidthOf(componentKind)
+    DIM total AS INTEGER = IdxOf(acc, "count")
+    IF comps = 0 ORELSE wide = 0 ORELSE total < 0 ORELSE total > 20000 THEN RETURN [-987654]
+    DIM stride AS INTEGER = CINT(NumOr(span, "byteStride", comps * wide))
+    DIM start AS INTEGER = CINT(NumOr(span, "byteOffset", 0) + NumOr(acc, "byteOffset", 0))
+    IF total > 0 ANDALSO start + (total - 1) * stride + comps * wide > LEN(blob$) THEN RETURN [-987654]
+    DIM cells AS ARRAY = []
+    DIM one AS ARRAY = []
+    DIM pattern$ AS STRING = "<" + STR$(comps) + CodeOf$(componentKind)
+    DIM i AS INTEGER
+    DIM c AS INTEGER
+    FOR i = 0 TO total - 1
+        one = UNPACK(pattern$, blob$, start + i * stride)
+        FOR c = 0 TO comps - 1
+            cells = APPEND(cells, CDBL(one[c]))
+        NEXT c
+    NEXT i
+    RETURN cells
+ENDFUNC
+
+' min and max of a VEC3 accessor are the smallest and largest of its numbers.
+FUNC MinMaxFit(doc AS MAP, blob$, accIdx AS INTEGER) AS BOOLEAN
+    DIM cells AS ARRAY = AccData(doc, blob$, accIdx)
+    DIM lows AS ARRAY = MemberArr(DocAcc(doc, accIdx), "min")
+    DIM highs AS ARRAY = MemberArr(DocAcc(doc, accIdx), "max")
+    IF LEN(cells) < 3 ORELSE LEN(lows) <> 3 ORELSE LEN(highs) <> 3 THEN RETURN FALSE
+    DIM lowest AS ARRAY = [CDBL(cells[0]), CDBL(cells[1]), CDBL(cells[2])]
+    DIM highest AS ARRAY = [CDBL(cells[0]), CDBL(cells[1]), CDBL(cells[2])]
+    DIM i AS INTEGER
+    DIM axis AS INTEGER
+    DIM cell AS DOUBLE
+    FOR i = 0 TO LEN(cells) - 1
+        axis = i MOD 3
+        cell = CDBL(cells[i])
+        IF cell < CDBL(lowest[axis]) THEN lowest[axis] = cell
+        IF cell > CDBL(highest[axis]) THEN highest[axis] = cell
+    NEXT i
+    RETURN SameClose(lows, lowest, 0.0000001) ANDALSO SameClose(highs, highest, 0.0000001)
+ENDFUNC
+
+' Every bufferView lies inside the buffer it names.
+FUNC ViewsInside(doc AS MAP) AS BOOLEAN
+    DIM spans AS ARRAY = ListOf(doc, "bufferViews")
+    DIM stores AS ARRAY = ListOf(doc, "buffers")
+    DIM ok AS BOOLEAN = LEN(spans) > 0
+    DIM i AS INTEGER
+    DIM span AS MAP = {}
+    DIM store AS MAP = {}
+    FOR i = 0 TO LEN(spans) - 1
+        span = EntryAt(spans, i)
+        store = EntryAt(stores, IdxOf(span, "buffer"))
+        IF MAP.SIZE(store) = 0 ORELSE MemberNum(span, "byteLength") < 0 THEN ok = FALSE
+        IF NumOr(span, "byteOffset", 0) + MemberNum(span, "byteLength") > MemberNum(store, "byteLength") THEN ok = FALSE
+    NEXT i
+    RETURN ok
+ENDFUNC
+
+' Every accessor lies inside the bufferView it names.
+FUNC AccessorsInside(doc AS MAP) AS BOOLEAN
+    DIM rows AS ARRAY = ListOf(doc, "accessors")
+    DIM spans AS ARRAY = ListOf(doc, "bufferViews")
+    DIM ok AS BOOLEAN = LEN(rows) > 0
+    DIM i AS INTEGER
+    DIM acc AS MAP = {}
+    DIM span AS MAP = {}
+    DIM unit AS INTEGER = 0
+    DIM stride AS INTEGER = 0
+    DIM total AS INTEGER = 0
+    FOR i = 0 TO LEN(rows) - 1
+        acc = EntryAt(rows, i)
+        span = EntryAt(spans, IdxOf(acc, "bufferView"))
+        unit = CompsOf(MemberText$(acc, "type")) * WidthOf(IdxOf(acc, "componentType"))
+        total = IdxOf(acc, "count")
+        stride = CINT(NumOr(span, "byteStride", unit))
+        IF MAP.SIZE(span) = 0 ORELSE unit = 0 ORELSE total < 1 THEN
+            ok = FALSE
+        ELSEIF NumOr(acc, "byteOffset", 0) + (total - 1) * stride + unit > MemberNum(span, "byteLength") THEN
+            ok = FALSE
+        ENDIF
+    NEXT i
+    RETURN ok
+ENDFUNC
+
+' Every glTF mesh of the file has exactly one primitive.
+FUNC OnePrimitiveEach(doc AS MAP) AS BOOLEAN
+    DIM rows AS ARRAY = ListOf(doc, "meshes")
+    DIM ok AS BOOLEAN = LEN(rows) > 0
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(rows) - 1
+        IF LEN(ListOf(EntryAt(rows, i), "primitives")) <> 1 THEN ok = FALSE
+    NEXT i
+    RETURN ok
+ENDFUNC
+
+' ---- a tree with every kind ----
+
+FUNC BuildModel() AS MAP
+    DIM t AS MAP = {}
+    DIM texPlain AS INTEGER = SCENE.CREATE("texture", {"file": tmpDir$ + "/pics/plain.jpg"})
+    DIM texWall AS INTEGER = SCENE.CREATE("texture", {"file": tmpDir$ + "/pics/wall.png", "wraps": "mirror", "wrapt": "clamp", _
+        "filter": "nearest", "mipmaps": FALSE, "repeat": [2, 3], "offset": [0.25, 0.5]})
+    DIM mNormal AS INTEGER = SCENE.CREATE("normal")
+    DIM mStandard AS INTEGER = SCENE.CREATE("standard", {"color": [90, 80, 70], "emissive": [1, 2, 3], _
+        "metalness": 0.25, "roughness": 0.5, "roughnessmap": texWall, "metalnessmap": texWall})
+    DIM mPhong AS INTEGER = SCENE.CREATE("phong", {"color": [20, 40, 60], "specular": [40, 50, 60], _
+        "shininess": 12.5, "normalmap": texPlain, "normalscale": 0.75})
+    DIM mLambert AS INTEGER = SCENE.CREATE("lambert", {"color": [200, 100, 50], "map": tmpDir$ + "/direct.png", _
+        "emissive": [5, 6, 7], "emissivemap": texWall})
+    DIM mBasic AS INTEGER = SCENE.CREATE("basic", {"color": [10, 20, 30], "map": texWall, "opacity": 0.5, "transparent": TRUE})
+    DIM gOwn AS INTEGER = SCENE.CREATE("geometry", {"positions": patchPositions, "normals": patchNormals, _
+        "uvs": patchUvs, "indices": patchIndices})
+    DIM gTorus AS INTEGER = SCENE.CREATE("torus", {"radius": 2, "tube": 0.25, "radialsegments": 6, "tubularsegments": 10})
+    DIM gCyl AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": 0, "radiusbottom": 0.75, "height": 2, _
+        "radialsegments": 8, "heightsegments": 2, "open": TRUE})
+    DIM gPlane AS INTEGER = SCENE.CREATE("plane", {"width": 4, "height": 2, "widthsegments": 3, "heightsegments": 2})
+    DIM gSphere AS INTEGER = SCENE.CREATE("sphere", {"radius": 1.5, "widthsegments": 12, "heightsegments": 6})
+    DIM gBox AS INTEGER = SCENE.CREATE("box", {"width": 2, "height": 3, "depth": 0.5})
+
+    DIM house AS INTEGER = SCENE.CREATE("group", {"name": "house", "position": [1, 2, 3], "rotation": [10, 20, 30], "scale": [1, 2, 0.5]})
+    DIM wall AS INTEGER = SCENE.CREATE("mesh", {"name": "wall", "position": [0, 1, 0], "geometry": gBox, "material": mBasic})
+    DIM knob AS INTEGER = SCENE.CREATE("mesh", {"name": "knob", "scale": 0.5, "geometry": gSphere, "material": mLambert, "frustumculled": FALSE})
+    DIM ground AS INTEGER = SCENE.CREATE("mesh", {"name": "ground", "rotation": [-90, 0, 0], "geometry": gPlane, "material": mPhong})
+    DIM roof AS INTEGER = SCENE.CREATE("mesh", {"name": "roof", "position": [0, 3, 0], "geometry": gCyl, "material": mStandard})
+    DIM ring AS INTEGER = SCENE.CREATE("mesh", {"name": "ring", "visible": FALSE, "geometry": gTorus, "material": mNormal})
+    DIM patch AS INTEGER = SCENE.CREATE("mesh", {"name": "patch", "position": [-2, 0, 0], "geometry": gOwn, "material": mBasic})
+    DIM wall2 AS INTEGER = SCENE.CREATE("mesh", {"name": "wall2", "position": [4, 0, 0], "geometry": gBox, "material": mLambert})
+    DIM lights AS INTEGER = SCENE.CREATE("group", {"name": "lights", "position": [0, 5, 0]})
+    DIM amb AS INTEGER = SCENE.CREATE("ambient", {"name": "amb", "color": [10, 20, 30], "intensity": 0.25})
+    DIM sky AS INTEGER = SCENE.CREATE("hemisphere", {"name": "sky", "color": [200, 210, 220], "groundcolor": [1, 2, 3], "intensity": 0.5})
+    DIM sun AS INTEGER = SCENE.CREATE("directional", {"name": "sun", "position": [5, 10, 7], "intensity": 0.75, "target": [1, 0, -1]})
+    DIM bulb AS INTEGER = SCENE.CREATE("point", {"name": "bulb", "color": [255, 200, 100], "distance": 12, "decay": 1.5})
+    DIM torch AS INTEGER = SCENE.CREATE("spot", {"name": "torch", "position": [0, 2, 0], "distance": 7, "decay": 1, _
+        "target": [0, 0, -5], "angle": 25, "penumbra": 0.25})
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"name": "eye", "position": [0, 2, 8], "fov": 35, "aspect": 1.5, "near": 0.5, "far": 250})
+    DIM flat AS INTEGER = SCENE.CREATE("orthographic", {"name": "flat", "left": -3, "right": 4, "bottom": -2, "top": 5, "near": 0.25, "far": 60})
+
+    SCENE.ADD(house, wall)
+    SCENE.ADD(wall, knob)
+    SCENE.ADD(house, ground)
+    SCENE.ADD(house, roof)
+    SCENE.ADD(house, ring)
+    SCENE.ADD(house, patch)
+    SCENE.ADD(house, wall2)
+    SCENE.ADD(house, lights)
+    SCENE.ADD(lights, amb)
+    SCENE.ADD(lights, sky)
+    SCENE.ADD(lights, sun)
+    SCENE.ADD(lights, bulb)
+    SCENE.ADD(lights, torch)
+    SCENE.ADD(house, eye)
+    SCENE.ADD(house, flat)
+
+    t{"house"} = house
+    t{"torch"} = torch
+    t{"eye"} = eye
+    t{"flat"} = flat
+    t{"gBox"} = gBox
+    t{"gSphere"} = gSphere
+    t{"mBasic"} = mBasic
+    t{"texWall"} = texWall
+    RETURN t
+ENDFUNC
+
+' ---- an own tree through a file and back ----
+
+SUB RoundTrip(ending$)
+    DIM t AS MAP = BuildModel()
+    DIM house AS INTEGER = t{"house"}
+    DIM tag$ AS STRING = " (" + ending$ + ")"
+    DIM binFile$ AS STRING = NewPath$("model_" + ending$ + ".bin")
+    DIM modelFile$ AS STRING = NewPath$("model_" + ending$ + "." + ending$)
+
+    NoError(SaveError$(house, modelFile$), "SCENE.SAVE of a tree with every kind of node, geometry and material raises nothing" + tag$)
+    IF ending$ = "gltf" THEN
+        Check(FILE.EXISTS(modelFile$) ANDALSO FILE.EXISTS(binFile$), ".gltf is JSON text with a second file beside it that has the same name and the ending .bin")
+    ELSE
+        Check(FILE.EXISTS(modelFile$) ANDALSO NOT FILE.EXISTS(binFile$), ".glb is one binary file: no .bin is written beside it")
+    ENDIF
+    DIM loaded AS INTEGER = LoadTop(modelFile$)
+    IF lastLoadMsg$ <> "(no error)" THEN PRINT "  SCENE.LOAD raised: "; lastLoadMsg$
+    Check(loaded > 0 ANDALSO loaded <> house ANDALSO GetText$(loaded, "kind") = "group" ANDALSO GetInt(loaded, "parent") = 0, "SCENE.LOAD answers the top node, a new node of the saved kind without a parent" + tag$)
+    SameTree(house, loaded, 0, "loading a file this program wrote gives the tree that was saved: SCENE.DUMP of both is the same except for the handles" + tag$)
+    IF ending$ = "gltf" THEN
+        RoundTripBrief(loaded)
+    ELSE
+        RoundTripDetail(t, loaded, modelFile$)
+    ENDIF
+ENDSUB
+
+' The .gltf with its .bin gives what the .glb gives.
+SUB RoundTripBrief(loaded AS INTEGER)
+    DIM basicBack AS INTEGER = MatOf(loaded, "wall")
+    DIM picBack AS INTEGER = PictureHandle(basicBack, "map")
+    Check(GeoOf(loaded, "wall") > 0 ANDALSO GeoOf(loaded, "wall") = GeoOf(loaded, "wall2") ANDALSO basicBack > 0 ANDALSO basicBack = MatOf(loaded, "patch") ANDALSO picBack > 0 ANDALSO PictureHandle(MatOf(loaded, "wall/knob"), "emissivemap") = picBack, "shared geometries, materials and textures are shared again: the same handles read back (gltf)")
+    DIM ownBack AS INTEGER = GeoOf(loaded, "patch")
+    Check(SameExact(GetArr(ownBack, "positions"), patchPositions) ANDALSO SameExact(GetArr(ownBack, "indices"), patchIndices), "positions that are exact in 32 bits and the indices come back from the .bin as they were written (gltf)")
+    Check(SameExact(GetArr(ownBack, "uvs"), patchUvs) ANDALSO SameExact(GetArr(ownBack, "normals"), patchNormals), "uvs and normals that are exact in 32 bits come back from the .bin as they were written (gltf)")
+    Check(GetText$(GeoOf(loaded, "wall/knob"), "kind") = "sphere" ANDALSO GetFlag$(FindIn(loaded, "ring"), "visible") = "FALSE" ANDALSO GetText$(MatOf(loaded, "wall/knob"), "map") = tmpDir$ + "/direct.png", "a sphere comes back as a sphere, an invisible node invisible and a path used directly as that path (gltf)")
+ENDSUB
+
+SUB RoundTripDetail(t AS MAP, loaded AS INTEGER, modelFile$)
+    DIM gBox AS INTEGER = t{"gBox"}
+    DIM mBasic AS INTEGER = t{"mBasic"}
+    DIM texWall AS INTEGER = t{"texWall"}
+    DIM tag$ AS STRING = " (glb)"
+    Check(ChildNames$(loaded) = "wall,ground,roof,ring,patch,wall2,lights,eye,flat" ANDALSO ChildNames$(FindIn(loaded, "lights")) = "amb,sky,sun,bulb,torch", "the nodes below the loaded top node have the saved names in the saved order, the five lights below their group" + tag$)
+
+    ' what the meshes share
+    DIM boxBack AS INTEGER = GeoOf(loaded, "wall")
+    DIM basicBack AS INTEGER = MatOf(loaded, "wall")
+    DIM lambertBack AS INTEGER = MatOf(loaded, "wall/knob")
+    DIM standardBack AS INTEGER = MatOf(loaded, "roof")
+    Check(boxBack > 0 ANDALSO boxBack = GeoOf(loaded, "wall2"), "a shared geometry is shared again: two meshes read back the same geometry handle" + tag$)
+    Check(basicBack > 0 ANDALSO basicBack = MatOf(loaded, "patch") ANDALSO lambertBack > 0 ANDALSO lambertBack = MatOf(loaded, "wall2"), "shared materials are shared again: two meshes read back the same material handle, also across two levels of the tree" + tag$)
+    Check(boxBack > 0 ANDALSO basicBack > 0 ANDALSO boxBack <> gBox ANDALSO basicBack <> mBasic,"geometries and materials are made new with each load, not the saved ones" + tag$)
+    DIM picBack AS INTEGER = PictureHandle(basicBack, "map")
+    Check(picBack > 0 ANDALSO GetText$(picBack, "kind") = "texture" ANDALSO picBack <> texWall, "a picture saved as a texture is loaded as the handle of a new texture" + tag$)
+    Check(picBack > 0 ANDALSO PictureHandle(lambertBack, "emissivemap") = picBack ANDALSO PictureHandle(standardBack, "roughnessmap") = picBack ANDALSO PictureHandle(standardBack, "metalnessmap") = picBack, "a shared texture is shared again: the materials that used it read back the same texture handle in all four places" + tag$)
+    SameProps(picBack, texWall, sevenProps, "the loaded texture has the seven saved properties, repeat and offset among them" + tag$)
+    TextCheck(GetText$(lambertBack, "map"), tmpDir$ + "/direct.png", "a picture written as a path is loaded as that path" + tag$)
+
+    ' the geometry of own triangles
+    DIM ownBack AS INTEGER = GeoOf(loaded, "patch")
+    ExactCheck(GetArr(ownBack, "positions"), patchPositions, "positions that are exact in 32 bits come back as they were written" + tag$)
+    ExactCheck(GetArr(ownBack, "indices"), patchIndices, "the indices of a geometry come back as they were written" + tag$)
+    ExactCheck(GetArr(ownBack, "uvs"), patchUvs, "uvs that are exact in 32 bits come back as they were written, not as the 1 - v of the file" + tag$)
+    ExactCheck(GetArr(ownBack, "normals"), patchNormals, "the normals of a geometry come back as they were written" + tag$)
+    Check(GetText$(ownBack, "kind") = "geometry" ANDALSO GetNum(ownBack, "vertices") = 4 ANDALSO GetNum(ownBack, "triangles") = 2, "the loaded geometry is of the kind geometry with its 4 vertices and 2 triangles" + tag$)
+
+    ' shapes with sizes, an invisible node, a light and the cameras
+    DIM sphereBack AS INTEGER = GeoOf(loaded, "wall/knob")
+    Check(GetText$(sphereBack, "kind") = "sphere" ANDALSO GetNum(sphereBack, "radius") = 1.5 ANDALSO GetNum(sphereBack, "widthsegments") = 12 ANDALSO GetText$(GeoOf(loaded, "roof"), "kind") = "cylinder" ANDALSO GetFlag$(GeoOf(loaded, "roof"), "open") = "TRUE" ANDALSO GetText$(GeoOf(loaded, "ring"), "kind") = "torus", "a sphere, a cylinder and a torus come back as their kinds with their sizes, not as plain triangles" + tag$)
+    Check(GetFlag$(FindIn(loaded, "ring"), "visible") = "FALSE" ANDALSO GetFlag$(FindIn(loaded, "wall/knob"), "frustumculled") = "FALSE", "an invisible node is loaded invisible, and frustumculled FALSE stays FALSE" + tag$)
+    SameProps(FindIn(loaded, "lights/torch"), CINT(t{"torch"}), ["kind", "color", "intensity", "distance", "decay", "target", "angle", "penumbra", "position"], "a spot light comes back with the properties of its kind, the target included" + tag$)
+    SameProps(FindIn(loaded, "eye"), CINT(t{"eye"}), ["kind", "fov", "aspect", "near", "far", "position"], "a perspective camera comes back with fov, aspect, near and far" + tag$)
+    SameProps(FindIn(loaded, "flat"), CINT(t{"flat"}), ["kind", "left", "right", "bottom", "top", "near", "far"], "an orthographic camera comes back with its six planes" + tag$)
+    Check(GetText$(MatOf(loaded, "ground"), "kind") = "phong" ANDALSO GetNum(MatOf(loaded, "ground"), "shininess") = 12.5 ANDALSO GetText$(MatOf(loaded, "ring"), "kind") = "normal", "a phong and a normal material come back as their kinds, the shininess as written" + tag$)
+
+    ' each load makes its objects new
+    DIM again AS INTEGER = LoadTop(modelFile$)
+    Check(again > 0 ANDALSO again <> loaded ANDALSO GeoOf(again, "wall") > 0 ANDALSO GeoOf(again, "wall") <> boxBack, "a second SCENE.LOAD of the same file answers another node with geometries made new" + tag$)
+ENDSUB
+
+' ---- a scene with fog as the top node ----
+
+SUB SceneRoot()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"name": "world", "background": [15, 20, 35], "view": "normals", _
+        "fog": "linear", "fogcolor": [1, 2, 3], "fognear": 2, "fogfar": 50, "fogdensity": 0.125})
+    DIM body AS INTEGER = SCENE.CREATE("mesh", {"name": "body", "geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("normal")})
+    DIM sun AS INTEGER = SCENE.CREATE("directional", {"name": "sun", "position": [5, 10, 7]})
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"name": "eye", "position": [0, 0, 4]})
+    SCENE.ADD(world, body)
+    SCENE.ADD(world, sun)
+    SCENE.ADD(body, eye)
+    DIM textFile$ AS STRING = NewGltf$("world")
+    DIM binaryFile$ AS STRING = NewPath$("world.glb")
+    NoError(SaveError$(world, textFile$), "SCENE.SAVE of a scene as .gltf raises nothing")
+    DIM loaded AS INTEGER = LoadTop(textFile$)
+    Check(lastLoadMsg$ = "(no error)" ANDALSO GetText$(loaded, "kind") = "scene" ANDALSO GetInt(loaded, "parent") = 0, "a saved scene is loaded from .gltf as a scene without a parent")
+    SameTree(world, loaded, 0, "SCENE.DUMP of a scene loaded from .gltf is that of the saved one except for the handles, fog and background included")
+    Check(GetText$(loaded, "fog") = "linear" ANDALSO GetNum(loaded, "fognear") = 2 ANDALSO GetNum(loaded, "fogfar") = 50 ANDALSO SameExact(GetArr(loaded, "fogcolor"), [1, 2, 3]), "the fog of a scene, which another program misses, comes back from the extras")
+    NoError(SaveError$(world, binaryFile$), "SCENE.SAVE of a scene as .glb raises nothing")
+    SameTree(world, LoadTop(binaryFile$), 0, "SCENE.DUMP of a scene loaded from .glb is that of the saved one except for the handles")
+
+    DIM doc AS MAP = ParseFile(textFile$)
+    DIM tops AS ARRAY = ListOf(EntryAt(ListOf(doc, "scenes"), 0), "nodes")
+    DIM topNode AS MAP = {}
+    IF LEN(tops) = 1 THEN topNode = EntryAt(ListOf(doc, "nodes"), CINT(tops[0]))
+    TextCheck(MemberText$(topNode, "name"), "world", "the scene is the top node of the file: the only node of the one glTF scene has its name")
+    DIM extra AS MAP = ExtraOf(topNode)
+    Check(MemberText$(extra, "kind") = "scene" ANDALSO MemberText$(extra, "fog") = "linear" ANDALSO MemberNum(extra, "fognear") = 2 ANDALSO SameExact(MemberArr(extra, "background"), [15, 20, 35]), "extras of the top node holds under scene its kind and the properties of a scene: fog, fognear and background as written")
+ENDSUB
+
+' ---- meshes that lack a geometry or a material ----
+
+SUB Lacking()
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "lack"})
+    DIM ghost AS INTEGER = SCENE.CREATE("mesh", {"name": "ghost", "position": [1, 0, 0]})
+    DIM bare AS INTEGER = SCENE.CREATE("mesh", {"name": "bare", "geometry": SCENE.CREATE("box", {"width": 3})})
+    DIM paint AS INTEGER = SCENE.CREATE("mesh", {"name": "paint", "material": SCENE.CREATE("lambert", {"color": [9, 8, 7]})})
+    SCENE.ADD(top, ghost)
+    SCENE.ADD(top, bare)
+    SCENE.ADD(top, paint)
+    DIM textFile$ AS STRING = NewGltf$("lack")
+    DIM binaryFile$ AS STRING = NewPath$("lack.glb")
+    DIM msg$ AS STRING = SaveError$(top, textFile$)
+    IF msg$ = "(no error)" THEN msg$ = SaveError$(top, binaryFile$)
+    NoError(msg$, "a tree with meshes that lack a geometry or a material is saved as .gltf and as .glb")
+    DIM loaded AS INTEGER = LoadTop(textFile$)
+    SameTree(top, loaded, 0, "meshes without geometry or material: SCENE.DUMP of the tree loaded from .gltf is that of the saved one")
+    SameTree(top, LoadTop(binaryFile$), 0, "meshes without geometry or material: SCENE.DUMP of the tree loaded from .glb is that of the saved one")
+    Check(GetText$(FindIn(loaded, "ghost"), "kind") = "mesh" ANDALSO GeoOf(loaded, "ghost") = 0 ANDALSO MatOf(loaded, "ghost") = 0, "a mesh saved without geometry and material is loaded as a mesh with neither")
+    Check(GetText$(GeoOf(loaded, "bare"), "kind") = "box" ANDALSO GetNum(GeoOf(loaded, "bare"), "width") = 3 ANDALSO MatOf(loaded, "bare") = 0, "a mesh saved without material is loaded with its geometry and without a material")
+    Check(GeoOf(loaded, "paint") = 0 ANDALSO GetText$(MatOf(loaded, "paint"), "kind") = "lambert" ANDALSO SameExact(GetArr(MatOf(loaded, "paint"), "color"), [9, 8, 7]), "a mesh saved without geometry is loaded with its material and without a geometry")
+
+    DIM doc AS MAP = ParseFile(textFile$)
+    Check(MemberText$(DocNode(doc, "ghost"), "name") = "ghost" ANDALSO NOT MAP.EXISTS(DocNode(doc, "ghost"), "mesh") ANDALSO MAP.SIZE(DocPrim(doc, "bare")) > 0 ANDALSO NOT MAP.EXISTS(DocPrim(doc, "bare"), "material"), "in the file a mesh without geometry is a node without a mesh, and the primitive of a mesh without material names no material")
+ENDSUB
+
+' ---- a geometry without a triangle ----
+
+SUB NoTriangle()
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "thin"})
+    DIM blank AS INTEGER = SCENE.CREATE("mesh", {"name": "blank", "geometry": SCENE.CREATE("geometry"), "material": SCENE.CREATE("basic")})
+    DIM pair AS INTEGER = SCENE.CREATE("mesh", {"name": "pair", "geometry": SCENE.CREATE("geometry", {"positions": [0, 0, 0, 1, 0, 0]})})
+    DIM solid AS INTEGER = SCENE.CREATE("mesh", {"name": "solid", "geometry": SCENE.CREATE("box")})
+    SCENE.ADD(top, blank)
+    SCENE.ADD(top, pair)
+    SCENE.ADD(top, solid)
+    DIM textFile$ AS STRING = NewGltf$("thin")
+    NoError(SaveError$(top, textFile$), "a tree with a geometry that has no triangle is saved")
+    DIM doc AS MAP = ParseFile(textFile$)
+    Check(MemberText$(DocNode(doc, "blank"), "name") = "blank" ANDALSO NOT MAP.EXISTS(DocNode(doc, "blank"), "mesh"), "a geometry without a vertex is not written: its mesh is a node without a mesh")
+    Check(MemberText$(DocNode(doc, "pair"), "name") = "pair" ANDALSO NOT MAP.EXISTS(DocNode(doc, "pair"), "mesh"), "a geometry of two vertices, which has no triangle, is not written: its mesh is a node without a mesh")
+    Check(MAP.EXISTS(DocNode(doc, "solid"), "mesh"), "beside them a mesh whose geometry has triangles is a node with a mesh")
+    DIM loaded AS INTEGER = LoadTop(textFile$)
+    Check(lastLoadMsg$ = "(no error)" ANDALSO ChildNames$(loaded) = "blank,pair,solid", "the file with meshes whose geometry was not written loads, with all three nodes")
+    Check(GetText$(FindIn(loaded, "blank"), "kind") = "mesh" ANDALSO GetText$(FindIn(loaded, "pair"), "kind") = "mesh" ANDALSO GetText$(GeoOf(loaded, "solid"), "kind") = "box", "the nodes whose geometry was not written come back with their kind mesh from the extras, the mesh beside them with its box")
+ENDSUB
+
+' ---- numbers that are not exact in 32 bits ----
+
+SUB ThirtyTwoBits()
+    DIM shape AS INTEGER = SCENE.CREATE("geometry", {"positions": [0.1, 0, 0, 1, 0.2, 0, 0, 1, 0.3]})
+    DIM top AS INTEGER = SCENE.CREATE("mesh", {"name": "tenth", "geometry": shape, "material": SCENE.CREATE("basic")})
+    DIM binaryFile$ AS STRING = NewPath$("tenth.glb")
+    DIM textFile$ AS STRING = NewGltf$("tenth")
+    NoError(SaveError$(top, binaryFile$), "a geometry with 0.1 in a position is saved")
+    DIM loaded AS INTEGER = LoadTop(binaryFile$)
+    DIM back AS INTEGER = GetInt(loaded, "geometry")
+    DIM cells AS ARRAY = GetArr(back, "positions")
+    DIM first AS DOUBLE = -1
+    IF LEN(cells) = 9 THEN first = CDBL(cells[0])
+    NumCheck(first, 0.10000000149011612, "a 0.1 in a position comes back as the 32 bit number the file holds, 0.10000000149011612")
+    ExactCheck(cells, [F32(0.1), 0, 0, 1, F32(0.2), 0, 0, 1, F32(0.3)], "every position comes back as its 32 bit number")
+    DIM box AS ARRAY = GetArr(back, "bounds")
+    ExactCheck(box, [0, 0, 0, 1, 1, F32(0.3)], "the bounds of the loaded geometry follow the 32 bit numbers: the largest z is the 32 bit number of 0.3")
+    Check(GetNum(back, "vertices") = 3 ANDALSO GetNum(back, "triangles") = 1 ANDALSO GetText$(MatOf(loaded, ""), "kind") = "basic", "a mesh saved as the top node comes back with its material and its geometry without indices: 3 vertices as 1 triangle")
+    ' the direction of the triangle: (b - a) x (c - a) = (0.06, -0.27, 0.92), of length 0.960677
+    DIM facing AS ARRAY = [0.062456, -0.281052, 0.957658]
+    CloseCheck(GetArr(back, "normals"), [facing[0], facing[1], facing[2], facing[0], facing[1], facing[2], facing[0], facing[1], facing[2]], 0.0001, "a geometry saved without normals comes back with all normals filled in: the direction of its triangle for each vertex")
+
+    DIM msg$ AS STRING = SaveError$(top, textFile$)
+    IF msg$ <> "(no error)" THEN PRINT "  SCENE.SAVE raised: "; msg$
+    DIM doc AS MAP = ParseFile(textFile$)
+    DIM posAcc AS MAP = DocAcc(doc, AttrOf(doc, "tenth", "POSITION"))
+    Check(SameClose(MemberArr(posAcc, "min"), [0, 0, 0], 0.0000001) ANDALSO SameClose(MemberArr(posAcc, "max"), [1, 1, F32(0.3)], 0.0000001), "the positions are written with their smallest and largest value, those of the 32 bit numbers")
+    Check(AttrOf(doc, "tenth", "POSITION") >= 0 ANDALSO AttrOf(doc, "tenth", "TEXCOORD_0") = -1,"texture coordinates are written where the geometry has them: a geometry without uvs has no TEXCOORD_0")
+    DIM stored AS ARRAY = AccData(doc, ReadBytes$(tmpDir$ + "/tenth.bin"), AttrOf(doc, "tenth", "POSITION"))
+    ExactCheck(stored, [F32(0.1), 0, 0, 1, F32(0.2), 0, 0, 1, F32(0.3)], "the .bin holds the positions as 32 bit numbers")
+ENDSUB
+
+' ---- the written .gltf, read as JSON ----
+
+SUB WrittenText()
+    DIM t AS MAP = BuildModel()
+    DIM house AS INTEGER = t{"house"}
+    DIM textFile$ AS STRING = NewGltf$("layout")
+    NoError(SaveError$(house, textFile$), "the model is saved as layout.gltf")
+    DIM doc AS MAP = ParseFile(textFile$)
+    DIM blob$ AS STRING = ReadBytes$(tmpDir$ + "/layout.bin")
+    DIM rows AS ARRAY = ListOf(doc, "nodes")
+
+    ' asset, scene, nodes
+    GroupStart()
+    TextCheck(MemberText$(SubMap(doc, "asset"), "version"), "2.0", "the file is glTF 2.0: asset.version is the text 2.0")
+    DIM scenesList AS ARRAY = ListOf(doc, "scenes")
+    IntCheck(LEN(scenesList), 1, "the file has one scene")
+    DIM tops AS ARRAY = ListOf(EntryAt(scenesList, 0), "nodes")
+    DIM topName$ AS STRING = "(none)"
+    IF LEN(tops) = 1 THEN topName$ = MemberText$(EntryAt(rows, CINT(tops[0])), "name")
+    Check(LEN(tops) = 1 ANDALSO topName$ = "house", "the top node is the only node of the one scene")
+    NumCheck(NumOr(doc, "scene", 0), 0, "the scene the file names as default is that one scene")
+    GroupEnd("the file is glTF 2.0 with one scene whose only node is the top node")
+    GroupStart()
+    IntCheck(LEN(rows), 16, "every node is written as a glTF node: 16 nodes")
+    TextCheck(Column$(rows, "name"), modelOrder$, "the nodes stand with their names in the order of the tree, a node before its children")
+    TextCheck(DocKids$(doc, "house"), "wall,ground,roof,ring,patch,wall2,lights,eye,flat", "the children of the top node are listed in their order")
+    Check(DocKids$(doc, "wall") = "knob" ANDALSO DocKids$(doc, "lights") = "amb,sky,sun,bulb,torch", "the children of the nodes below are listed in their order")
+    GroupEnd("every node is a glTF node with its name, in the order of the tree")
+    GroupStart()
+    ExactCheck(MemberArr(DocNode(doc, "house"), "translation"), [1, 2, 3], "the position of a node is its translation")
+    ExactCheck(MemberArr(DocNode(doc, "house"), "scale"), [1, 2, 0.5], "the scale of a node is its scale")
+    ExactCheck(MemberArr(DocNode(doc, "wall"), "translation"), [0, 1, 0], "the position of a node below the top is its translation, relative to its parent")
+    ExactCheck(MemberArr(DocNode(doc, "knob"), "scale"), [0.5, 0.5, 0.5], "a scale set as one number is written as three")
+    CloseCheck(MemberArr(DocNode(doc, "ground"), "rotation"), [-0.70710678, 0, 0, 0.70710678], 0.000001, "a rotation of -90 degrees about x is the glTF rotation [-0.7071, 0, 0, 0.7071]")
+    CloseCheck(MemberArr(DocNode(doc, "house"), "rotation"), GetArr(house, "quaternion"), 0.000001, "the rotation of a node is its quaternion, x y z w")
+    ExactCheck(MemberArr(DocNode(doc, "sun"), "translation"), [5, 10, 7], "a light is a node with its own translation")
+
+    GroupEnd("every node is written with its translation, rotation and scale")
+
+    ' meshes and their numbers
+    GroupStart()
+    Check(OnePrimitiveEach(doc), "a mesh is a glTF mesh with one primitive: every mesh of the file")
+    DIM wallPrim AS MAP = DocPrim(doc, "wall")
+    NumCheck(NumOr(wallPrim, "mode", 4), 4, "every geometry is written as triangles: the primitive has mode 4 or none")
+    DIM wallPos AS INTEGER = AttrOf(doc, "wall", "POSITION")
+    Check(wallPos >= 0 ANDALSO AttrOf(doc, "wall", "NORMAL") >= 0 ANDALSO AttrOf(doc, "wall", "TEXCOORD_0") >= 0 ANDALSO IdxOf(wallPrim, "indices") >= 0, "a box is written with positions, normals, texture coordinates and indices")
+    TextCheck(AccShape$(doc, wallPos), "5126 VEC3 24", "the positions of a box are 24 vectors of three 32 bit floats (componentType 5126)")
+    TextCheck(AccShape$(doc, AttrOf(doc, "wall", "NORMAL")), "5126 VEC3 24", "the normals of a box are 24 vectors of three 32 bit floats")
+    TextCheck(AccShape$(doc, AttrOf(doc, "wall", "TEXCOORD_0")), "5126 VEC2 24", "the texture coordinates of a box are 24 vectors of two 32 bit floats")
+    TextCheck(AccShape$(doc, IdxOf(wallPrim, "indices")), "5125 SCALAR 36", "the indices of a box are 36 numbers of 32 bits (componentType 5125): 12 triangles")
+    GroupEnd("a mesh is a glTF mesh with one primitive of triangles: positions, normals, texture coordinates and indices as 32 bit numbers")
+    GroupStart()
+    CloseCheck(MemberArr(DocAcc(doc, wallPos), "min"), [-1, -1.5, -0.25], 0.0000001, "the positions carry their smallest value: half the sizes of the box 2 x 3 x 0.5, negative")
+    CloseCheck(MemberArr(DocAcc(doc, wallPos), "max"), [1, 1.5, 0.25], 0.0000001, "the positions carry their largest value: half the sizes of the box")
+    Check(MinMaxFit(doc, blob$, wallPos), "min and max of the box positions are the smallest and largest of the numbers in the .bin")
+    GroupEnd("the positions are written with their smallest and largest value")
+    GroupStart()
+    DIM wall2Prim AS MAP = DocPrim(doc, "wall2")
+    Check(wallPos >= 0 ANDALSO AttrOf(doc, "wall2", "POSITION") = wallPos ANDALSO AttrOf(doc, "wall2", "NORMAL") = AttrOf(doc, "wall", "NORMAL") ANDALSO AttrOf(doc, "wall2", "TEXCOORD_0") = AttrOf(doc, "wall", "TEXCOORD_0"), "meshes that use the same geometry refer to the same numbers: the same accessors for positions, normals and texture coordinates")
+    Check(IdxOf(wallPrim, "indices") >= 0 ANDALSO IdxOf(wall2Prim, "indices") = IdxOf(wallPrim, "indices"), "meshes that use the same geometry refer to the same indices")
+    Check(IdxOf(wallPrim, "material") >= 0 ANDALSO IdxOf(wall2Prim, "material") >= 0 ANDALSO IdxOf(wallPrim, "material") <> IdxOf(wall2Prim, "material"), "two meshes with one geometry and two materials name two materials")
+    Check(IdxOf(wallPrim, "material") = IdxOf(DocPrim(doc, "patch"), "material"), "two meshes with one material name the same material")
+
+    GroupEnd("meshes that use the same geometry refer to the same numbers, each with its own material")
+
+    ' a sphere as the triangles it is drawn with
+    GroupStart()
+    DIM ballVerts AS INTEGER = GetInt(CINT(t{"gSphere"}), "vertices")
+    DIM ballTris AS INTEGER = GetInt(CINT(t{"gSphere"}), "triangles")
+    DIM knobPos AS INTEGER = AttrOf(doc, "knob", "POSITION")
+    TextCheck(AccShape$(doc, knobPos), "5126 VEC3 " + STR$(ballVerts), "a sphere is written as the triangles it is drawn with: as many positions as it has vertices")
+    TextCheck(AccShape$(doc, IdxOf(DocPrim(doc, "knob"), "indices")), "5125 SCALAR " + STR$(ballTris * 3), "the sphere has three indices for each of its triangles")
+    DIM ballBox AS ARRAY = GetArr(CINT(t{"gSphere"}), "bounds")
+    DIM ballLow AS ARRAY = [-987654]
+    DIM ballHigh AS ARRAY = [-987654]
+    IF LEN(ballBox) = 6 THEN
+        ballLow = [ballBox[0], ballBox[1], ballBox[2]]
+        ballHigh = [ballBox[3], ballBox[4], ballBox[5]]
+    ENDIF
+    Check(SameClose(MemberArr(DocAcc(doc, knobPos), "min"), ballLow, 0.00001) ANDALSO SameClose(MemberArr(DocAcc(doc, knobPos), "max"), ballHigh, 0.00001), "smallest and largest position of the sphere are the bounds of its geometry")
+
+    GroupEnd("a sphere is written as the triangles it is drawn with")
+
+    ' the geometry of own triangles
+    GroupStart()
+    DIM patchPos AS INTEGER = AttrOf(doc, "patch", "POSITION")
+    TextCheck(AccShape$(doc, patchPos), "5126 VEC3 4", "the positions of the own geometry are 4 vectors of three 32 bit floats")
+    ExactCheck(AccData(doc, blob$, patchPos), patchPositions, "the .bin holds the positions of the own geometry")
+    Check(SameExact(MemberArr(DocAcc(doc, patchPos), "min"), [0, 0, 0]) ANDALSO SameExact(MemberArr(DocAcc(doc, patchPos), "max"), [1, 1, 0.5]), "min and max of the own geometry match its positions: [0, 0, 0] and [1, 1, 0.5]")
+    ExactCheck(AccData(doc, blob$, IdxOf(DocPrim(doc, "patch"), "indices")), patchIndices, "the .bin holds the indices of the own geometry")
+    ExactCheck(AccData(doc, blob$, AttrOf(doc, "patch", "NORMAL")), patchNormals, "the .bin holds the normals of the own geometry")
+    GroupEnd("a geometry of own triangles is written with its positions, their smallest and largest value, its normals and its indices")
+    ExactCheck(AccData(doc, blob$, AttrOf(doc, "patch", "TEXCOORD_0")), [0, 0.75, 1, 0.75, 1, 0.25, 0.5, 0], "every v is written as 1 - v: the uvs 0.25, 0.25, 0.75, 1 stand as 0.75, 0.75, 0.25, 0, each u as it is")
+
+    ' the buffer
+    GroupStart()
+    DIM stores AS ARRAY = ListOf(doc, "buffers")
+    IntCheck(LEN(stores), 1, "the numbers of all meshes are in one buffer")
+    TextCheck(MemberText$(EntryAt(stores, 0), "uri"), "layout.bin", "the buffer names the file beside it: the same name with the ending .bin, without a folder")
+    Check(FILE.SIZE(tmpDir$ + "/layout.bin") > 0 ANDALSO FILE.SIZE(tmpDir$ + "/layout.bin") = CINT(MemberNum(EntryAt(stores, 0), "byteLength")), "the byteLength of the buffer is the size of the .bin file")
+    GroupEnd("the numbers are in one buffer, the .bin beside the file, whose byteLength is the size of that file")
+    GroupStart()
+    Check(ViewsInside(doc), "every bufferView lies inside the length of the buffer")
+    Check(AccessorsInside(doc), "every accessor lies inside its bufferView")
+
+    GroupEnd("bufferViews lie inside the buffer and accessors inside their bufferViews")
+
+    ' materials
+    DIM basicMat AS MAP = DocMat(doc, "wall")
+    DIM basicPbr AS MAP = SubMap(basicMat, "pbrMetallicRoughness")
+    CloseCheck(MemberArr(basicPbr, "baseColorFactor"), [10 / 255, 20 / 255, 30 / 255, 0.5], 0.000001, "color and opacity are the base colour: each colour divided by 255, the opacity 0.5 as alpha")
+    TextCheck(MemberText$(basicMat, "alphaMode"), "BLEND", "a material with transparent TRUE has the alpha mode BLEND")
+    GroupStart()
+    Check(HasExt(basicMat, "KHR_materials_unlit"), "a basic material is marked unlit with KHR_materials_unlit")
+    Check(HasExt(DocMat(doc, "ring"), "KHR_materials_unlit"), "a normal material is marked unlit with KHR_materials_unlit")
+    GroupEnd("a basic and a normal material are marked unlit with KHR_materials_unlit")
+    GroupStart()
+    DIM lambertMat AS MAP = DocMat(doc, "knob")
+    DIM lambertPbr AS MAP = SubMap(lambertMat, "pbrMetallicRoughness")
+    CloseCheck(MemberArr(lambertPbr, "baseColorFactor"), [200 / 255, 100 / 255, 50 / 255, 1], 0.000001, "the base colour of a material with opacity 1 has the alpha 1")
+    Check(NumOr(lambertPbr, "metallicFactor", 1) = 0 ANDALSO NumOr(lambertPbr, "roughnessFactor", 1) = 1, "a lambert material is written with metalness 0 and roughness 1")
+    CloseCheck(MemberArr(lambertMat, "emissiveFactor"), [5 / 255, 6 / 255, 7 / 255], 0.000001, "emissive is written as the emissive factor, each colour divided by 255")
+    Check(TextOr$(lambertMat, "alphaMode", "OPAQUE") = "OPAQUE" ANDALSO NOT HasExt(lambertMat, "KHR_materials_unlit"), "a lambert material that is not transparent is neither BLEND nor unlit")
+    GroupEnd("a lambert material is written with its base colour, metalness 0, roughness 1 and emissive, neither BLEND nor unlit")
+    GroupStart()
+    DIM phongMat AS MAP = DocMat(doc, "ground")
+    DIM phongPbr AS MAP = SubMap(phongMat, "pbrMetallicRoughness")
+    Check(NumOr(phongPbr, "metallicFactor", 1) = 0 ANDALSO NumOr(phongPbr, "roughnessFactor", 1) = 1 ANDALSO NOT HasExt(phongMat, "KHR_materials_unlit"), "a phong material is written with metalness 0 and roughness 1 and is not unlit")
+    DIM standardMat AS MAP = DocMat(doc, "roof")
+    DIM standardPbr AS MAP = SubMap(standardMat, "pbrMetallicRoughness")
+    Check(NumOr(standardPbr, "metallicFactor", 1) = 0.25 ANDALSO NumOr(standardPbr, "roughnessFactor", 1) = 0.5, "a standard material is written with its metalness 0.25 and roughness 0.5")
+    Check(SameClose(MemberArr(standardPbr, "baseColorFactor"), [90 / 255, 80 / 255, 70 / 255, 1], 0.000001) ANDALSO SameClose(MemberArr(standardMat, "emissiveFactor"), [1 / 255, 2 / 255, 3 / 255], 0.000001), "a standard material is written with its base colour and its emissive colour")
+
+    GroupEnd("a phong material is written with metalness 0 and roughness 1, a standard material with its own, its base colour and emissive")
+
+    ' pictures
+    DIM wallInfo AS MAP = SubMap(basicPbr, "baseColorTexture")
+    TextCheck(DocUri$(doc, wallInfo), "pics/wall.png", "the map of a material is its base colour texture, the picture file named by its place relative to the glTF file")
+    GroupStart()
+    TextCheck(DocUri$(doc, SubMap(lambertPbr, "baseColorTexture")), "direct.png", "a map given as a path is written as a texture too, the file named relative to the glTF file")
+    TextCheck(DocUri$(doc, SubMap(lambertMat, "emissiveTexture")), "pics/wall.png", "the emissivemap is the emissive texture")
+    TextCheck(DocUri$(doc, SubMap(phongMat, "normalTexture")), "pics/plain.jpg", "the normalmap is the normal texture")
+    TextCheck(DocUri$(doc, SubMap(standardPbr, "metallicRoughnessTexture")), "pics/wall.png", "roughnessmap and metalnessmap are the metallic-roughness texture")
+    GroupEnd("the pictures of a material are written as textures: a map given as a path, emissivemap, normalmap, and roughnessmap with metalnessmap")
+    Check(NOT FILE.EXISTS(tmpDir$ + "/pics/wall.png") ANDALSO NOT FILE.EXISTS(tmpDir$ + "/direct.png"), "the picture files themselves are not copied or made")
+    GroupStart()
+    DIM wallSampler AS MAP = DocSampler(doc, wallInfo)
+    Check(MemberNum(wallSampler, "wrapS") = 33648 ANDALSO MemberNum(wallSampler, "wrapT") = 33071, "the texture is written with its wrap: mirror along u as 33648, clamp along v as 33071")
+    NumCheck(MemberNum(wallSampler, "magFilter"), 9728, "the texture is written with its filter: nearest as 9728")
+    DIM plainSampler AS MAP = DocSampler(doc, SubMap(phongMat, "normalTexture"))
+    Check(NumOr(plainSampler, "wrapS", 10497) = 10497 ANDALSO NumOr(plainSampler, "wrapT", 10497) = 10497 ANDALSO MemberNum(plainSampler, "magFilter") = 9729, "a texture with the defaults is written with the wrap repeat (10497 or left out) and the filter linear as 9729")
+    GroupEnd("textures are written with their wrap and filter")
+    GroupStart()
+    DIM moved AS MAP = ExtOf(wallInfo, "KHR_texture_transform")
+    Check(HasExt(wallInfo, "KHR_texture_transform"), "a texture whose repeat and offset are not [1, 1] and [0, 0] is written with KHR_texture_transform")
+    ExactCheck(MemberArr(moved, "scale"), [2, 3], "the repeat [2, 3] is the scale of KHR_texture_transform")
+    DIM slide AS ARRAY = MemberArr(moved, "offset")
+    NumCheck(CDBL(slide[0]), 0.25, "the u part of the offset [0.25, 0.5] is the u part of the offset of KHR_texture_transform")
+    GroupEnd("repeat and offset other than [1, 1] and [0, 0] are written with KHR_texture_transform")
+    GroupStart()
+    Check(MAP.SIZE(SubMap(phongMat, "normalTexture")) > 0 ANDALSO NOT HasExt(SubMap(phongMat, "normalTexture"), "KHR_texture_transform"), "a texture with repeat [1, 1] and offset [0, 0] has no KHR_texture_transform")
+    Check(MAP.SIZE(SubMap(lambertPbr, "baseColorTexture")) > 0 ANDALSO NOT HasExt(SubMap(lambertPbr, "baseColorTexture"), "KHR_texture_transform"), "a map given as a path, which stands for a texture with the defaults, has no KHR_texture_transform")
+    GroupEnd("a texture with repeat [1, 1] and offset [0, 0] has no KHR_texture_transform")
+    DIM used AS ARRAY = ListOf(doc, "extensionsUsed")
+    Check(HasText(used, "KHR_materials_unlit") ANDALSO HasText(used, "KHR_texture_transform") ANDALSO HasText(used, "KHR_lights_punctual"), "the three extensions the file uses are named in extensionsUsed, as glTF asks")
+
+    ' lights
+    GroupStart()
+    DIM lamps AS ARRAY = ListOf(ExtOf(doc, "KHR_lights_punctual"), "lights")
+    IntCheck(LEN(lamps), 3, "KHR_lights_punctual holds the directional, the point and the spot light: 3 lights")
+    DIM sunLamp AS MAP = EntryAt(lamps, IdxOf(ExtOf(DocNode(doc, "sun"), "KHR_lights_punctual"), "light"))
+    DIM bulbLamp AS MAP = EntryAt(lamps, IdxOf(ExtOf(DocNode(doc, "bulb"), "KHR_lights_punctual"), "light"))
+    DIM torchLamp AS MAP = EntryAt(lamps, IdxOf(ExtOf(DocNode(doc, "torch"), "KHR_lights_punctual"), "light"))
+    TextCheck(MemberText$(sunLamp, "type"), "directional", "the node of a directional light names a light of the type directional")
+    TextCheck(MemberText$(bulbLamp, "type"), "point", "the node of a point light names a light of the type point")
+    TextCheck(MemberText$(torchLamp, "type"), "spot", "the node of a spot light names a light of the type spot")
+    GroupEnd("a directional, a point and a spot light are written with KHR_lights_punctual")
+    CloseCheck(MemberArr(bulbLamp, "color"), [1, 200 / 255, 100 / 255], 0.000001, "the colour of a light is written divided by 255")
+    GroupStart()
+    Check(MemberText$(DocNode(doc, "amb"), "name") = "amb" ANDALSO NOT HasExt(DocNode(doc, "amb"), "KHR_lights_punctual"), "an ambient light, which glTF does not have, is a node without KHR_lights_punctual")
+    Check(MemberText$(DocNode(doc, "sky"), "name") = "sky" ANDALSO NOT HasExt(DocNode(doc, "sky"), "KHR_lights_punctual"), "a hemisphere light, which glTF does not have, is a node without KHR_lights_punctual")
+
+    GroupEnd("an ambient and a hemisphere light, which glTF does not have, are nodes without a light")
+
+    ' cameras
+    GroupStart()
+    DIM eyeCam AS MAP = EntryAt(ListOf(doc, "cameras"), IdxOf(DocNode(doc, "eye"), "camera"))
+    DIM lens AS MAP = SubMap(eyeCam, "perspective")
+    TextCheck(MemberText$(eyeCam, "type"), "perspective", "a perspective camera is written as a glTF camera of the type perspective")
+    NearCheck(MemberNum(lens, "yfov"), 35 * MATH.PI / 180, 0.000001, "the vertical fov of 35 degrees is the yfov in radians, 0.610865")
+    Check(MemberNum(lens, "aspectRatio") = 1.5 ANDALSO MemberNum(lens, "znear") = 0.5 ANDALSO MemberNum(lens, "zfar") = 250, "aspect, near and far of the camera are aspectRatio, znear and zfar")
+    GroupEnd("a perspective camera is written as a glTF camera with yfov, aspectRatio, znear and zfar")
+    DIM flatCam AS MAP = EntryAt(ListOf(doc, "cameras"), IdxOf(DocNode(doc, "flat"), "camera"))
+    Check(MemberText$(flatCam, "type") = "orthographic" ANDALSO MemberNum(SubMap(flatCam, "orthographic"), "znear") = 0.25 ANDALSO MemberNum(SubMap(flatCam, "orthographic"), "zfar") = 60, "an orthographic camera is written as a glTF camera of the type orthographic with its near and far")
+
+    ' extras
+    GroupStart()
+    DIM wallExtra AS MAP = ExtraOf(DocNode(doc, "wall"))
+    TextCheck(MemberText$(wallExtra, "kind"), "mesh", "extras of a node holds under scene its kind")
+    TextCheck(Missing$(wallExtra, ["kind", "name", "position", "quaternion", "scale", "visible", "frustumculled"]), "", "extras of a node holds its properties in the form a prefab has: name, position, quaternion, scale, visible and those of its kind")
+    TextCheck(MemberFlag$(ExtraOf(DocNode(doc, "ring")), "visible"), "FALSE", "the extras of an invisible node say visible false")
+    GroupEnd("extras of a node holds under scene its kind and all its properties, in the form a prefab has")
+    GroupStart()
+    DIM torchExtra AS MAP = ExtraOf(DocNode(doc, "torch"))
+    Check(MemberText$(torchExtra, "kind") = "spot" ANDALSO MemberNum(torchExtra, "angle") = 25 ANDALSO SameExact(MemberArr(torchExtra, "target"), [0, 0, -5]), "the extras of a spot light hold its kind, its angle and its target")
+    DIM ambExtra AS MAP = ExtraOf(DocNode(doc, "amb"))
+    Check(MemberText$(ambExtra, "kind") = "ambient" ANDALSO MemberNum(ambExtra, "intensity") = 0.25 ANDALSO SameExact(MemberArr(ambExtra, "color"), [10, 20, 30]), "the extras of an ambient light hold its kind, intensity and colour")
+    Check(MemberText$(ExtraOf(DocNode(doc, "eye")), "kind") = "perspective" ANDALSO MemberNum(ExtraOf(DocNode(doc, "eye")), "fov") = 35, "the extras of a camera hold its kind and its fov in degrees")
+    GroupEnd("the extras of lights and of a camera hold their kinds and properties")
+    GroupStart()
+    DIM ballExtra AS MAP = ExtraOf(DocMesh(doc, "knob"))
+    Check(MemberText$(ballExtra, "kind") = "sphere" ANDALSO MemberNum(ballExtra, "radius") = 1.5 ANDALSO MemberNum(ballExtra, "widthsegments") = 12 ANDALSO MemberNum(ballExtra, "heightsegments") = 6, "extras of the mesh of a sphere holds under scene the geometry as a shape with sizes: kind, radius and segments")
+    DIM boxExtra AS MAP = ExtraOf(DocMesh(doc, "wall"))
+    Check(MemberText$(boxExtra, "kind") = "box" ANDALSO MemberNum(boxExtra, "width") = 2 ANDALSO MemberNum(boxExtra, "height") = 3 ANDALSO MemberNum(boxExtra, "depth") = 0.5, "extras of the mesh of a box holds kind, width, height and depth")
+    GroupEnd("extras of a mesh holds the geometry when it is a shape with sizes: a sphere and a box")
+    GroupStart()
+    Check(MemberText$(ExtraOf(DocMesh(doc, "roof")), "kind") = "cylinder" ANDALSO MemberFlag$(ExtraOf(DocMesh(doc, "roof")), "open") = "TRUE", "extras of the mesh of a cylinder holds its kind and open")
+    Check(MAP.SIZE(DocMesh(doc, "patch")) > 0 ANDALSO NOT MAP.EXISTS(ExtraOf(DocMesh(doc, "patch")), "kind"), "the mesh of a geometry of own triangles, which is no shape with sizes, has no geometry in its extras")
+    GroupEnd("a cylinder has its geometry in the extras of its mesh, a geometry of own triangles has none there")
+    DIM basicExtra AS MAP = ExtraOf(basicMat)
+    Check(MemberText$(basicExtra, "kind") = "basic" ANDALSO Missing$(basicExtra, ["color", "map", "opacity", "transparent"]) = "" ANDALSO SameExact(MemberArr(basicExtra, "color"), [10, 20, 30]), "extras of a material holds under scene its kind and all its properties, the colour as 0..255")
+    GroupStart()
+    DIM phongExtra AS MAP = ExtraOf(phongMat)
+    Check(MemberText$(phongExtra, "kind") = "phong" ANDALSO MemberNum(phongExtra, "shininess") = 12.5 ANDALSO SameExact(MemberArr(phongExtra, "specular"), [40, 50, 60]) ANDALSO MemberNum(phongExtra, "normalscale") = 0.75, "the extras of a phong material hold what glTF has no place for: specular, shininess and normalscale")
+    Check(MemberText$(ExtraOf(DocMat(doc, "ring")), "kind") = "normal" ANDALSO MemberText$(ExtraOf(lambertMat), "kind") = "lambert" ANDALSO MemberText$(ExtraOf(standardMat), "kind") = "standard", "the extras of the other materials hold their kinds: normal, lambert, standard")
+    GroupEnd("the extras of the other materials hold their kinds and what glTF has no place for")
+    GroupStart()
+    DIM texExtra AS MAP = ExtraOf(DocTexture(doc, wallInfo))
+    TextCheck(Missing$(texExtra, sevenProps), "", "extras of a texture holds under scene its seven properties")
+    Check(MemberText$(texExtra, "wraps") = "mirror" ANDALSO MemberText$(texExtra, "wrapt") = "clamp" ANDALSO MemberText$(texExtra, "filter") = "nearest" ANDALSO MemberFlag$(texExtra, "mipmaps") = "FALSE", "the extras of a texture hold wraps, wrapt, filter and mipmaps as written")
+    Check(SameExact(MemberArr(texExtra, "repeat"), [2, 3]) ANDALSO SameExact(MemberArr(texExtra, "offset"), [0.25, 0.5]), "the extras of a texture hold repeat and offset as written")
+    GroupEnd("extras of a texture holds under scene its seven properties as written")
+ENDSUB
+
+' ---- the written .glb, read byte by byte ----
+
+SUB WrittenBinary()
+    DIM t AS MAP = BuildModel()
+    DIM house AS INTEGER = t{"house"}
+    DIM binaryFile$ AS STRING = NewPath$("layout.glb")
+    NoError(SaveError$(house, binaryFile$), "the model is saved as layout.glb")
+    DIM bytes$ AS STRING = ReadBytes$(binaryFile$)
+    DIM whole AS INTEGER = LEN(bytes$)
+    Check(whole >= 28 ANDALSO BYTEAT(bytes$, 0) = 103 ANDALSO BYTEAT(bytes$, 1) = 108 ANDALSO BYTEAT(bytes$, 2) = 84 ANDALSO BYTEAT(bytes$, 3) = 70, "a .glb starts with the four bytes glTF")
+    NumCheck(U32At(bytes$, 4), 2, "the version in the header of the .glb is 2")
+    Check(whole > 0 ANDALSO U32At(bytes$, 8) = whole ANDALSO FILE.SIZE(binaryFile$) = whole, "the total length in the header is the size of the file")
+    DIM size0 AS INTEGER = CINT(U32At(bytes$, 12))
+    NumCheck(U32At(bytes$, 16), 1313821514, "the first chunk is of the type JSON, 0x4E4F534A")
+    Check(size0 > 0 ANDALSO size0 MOD 4 = 0, "the length of the JSON chunk is a multiple of 4")
+    DIM size1 AS INTEGER = CINT(U32At(bytes$, 20 + size0))
+    NumCheck(U32At(bytes$, 24 + size0), 5130562, "the second chunk is of the type BIN, 0x004E4942")
+    Check(size1 > 0 ANDALSO size1 MOD 4 = 0, "the length of the BIN chunk is a multiple of 4")
+    IntCheck(12 + 8 + size0 + 8 + size1, whole, "header, JSON chunk and BIN chunk make up the whole file")
+
+    DIM doc AS MAP = ParseText(GlbJson$(bytes$))
+    DIM blob$ AS STRING = GlbBin$(bytes$)
+    TextCheck(MemberText$(SubMap(doc, "asset"), "version"), "2.0", "the JSON chunk parses and is glTF 2.0")
+    TextCheck(Column$(ListOf(doc, "nodes"), "name"), modelOrder$, "the JSON chunk holds the nodes with their names in the order of the tree")
+    DIM store AS MAP = EntryAt(ListOf(doc, "buffers"), 0)
+    Check(LEN(ListOf(doc, "buffers")) = 1 ANDALSO NOT MAP.EXISTS(store, "uri"), "the one buffer of a .glb names no file: its numbers are the BIN chunk")
+    Check(MemberNum(store, "byteLength") > 0 ANDALSO MemberNum(store, "byteLength") <= size1 ANDALSO size1 - MemberNum(store, "byteLength") < 4, "the BIN chunk is the buffer, filled up to a multiple of 4")
+    Check(ViewsInside(doc) ANDALSO AccessorsInside(doc), "in the .glb every bufferView lies inside the buffer and every accessor inside its bufferView")
+    ExactCheck(AccData(doc, blob$, AttrOf(doc, "patch", "POSITION")), patchPositions, "the BIN chunk holds the positions of the own geometry")
+    ExactCheck(AccData(doc, blob$, AttrOf(doc, "patch", "TEXCOORD_0")), [0, 0.75, 1, 0.75, 1, 0.25, 0.5, 0], "in the .glb too every v is written as 1 - v")
+    Check(MemberText$(ExtraOf(DocMesh(doc, "knob")), "kind") = "sphere" ANDALSO MemberText$(ExtraOf(DocNode(doc, "torch")), "kind") = "spot", "the JSON chunk holds the extras of meshes and nodes as the .gltf does")
+ENDSUB
+
+' ---- a file from elsewhere: one triangle ----
+
+SUB ForeignTriangle()
+    DIM top AS INTEGER = LoadDoc("f_data.gltf", TriDoc$())
+    NoError(lastLoadMsg$, "a hand-made .gltf of one triangle, its numbers as data: text in base64, loads")
+    Check(GetText$(top, "kind") = "mesh" ANDALSO GetInt(top, "parent") = 0, "a node with a mesh of one primitive is a mesh, and the one top node of the file is the top node without a parent")
+    TextCheck(GetText$(top, "name"), "tri", "the node has the name the file gives it")
+    ExactCheck(GetArr(top, "position"), [1, 2, 3], "the translation of the node is its position")
+    DIM shape AS INTEGER = GetInt(top, "geometry")
+    TextCheck(GetText$(shape, "kind"), "geometry", "without extras the triangles of a primitive are a geometry of the kind geometry")
+    Check(GetNum(shape, "vertices") = 3 ANDALSO GetNum(shape, "triangles") = 1, "the geometry of one triangle has 3 vertices and 1 triangle")
+    ExactCheck(GetArr(shape, "positions"), triPositions, "the positions are the numbers of the file")
+    ExactCheck(GetArr(shape, "indices"), [0, 1, 2], "indices of 16 bits (componentType 5123) are read")
+    DIM paint AS INTEGER = GetInt(top, "material")
+    TextCheck(GetText$(paint, "kind"), "standard", "a material without extras is a standard material")
+    CloseCheck(GetArr(paint, "color"), [255, 51, 102], 0.001, "the base colour [1, 0.2, 0.4] is the color [255, 51, 102]: each part times 255")
+    Check(GetNum(paint, "metalness") = 0.25 ANDALSO GetNum(paint, "roughness") = 0.5, "metallicFactor and roughnessFactor are metalness and roughness")
+    CloseCheck(GetArr(paint, "emissive"), [51, 102, 153], 0.001, "the emissive factor [0.2, 0.4, 0.6] is the emissive colour [51, 102, 153]")
+    Check(GetFlag$(paint, "transparent") = "FALSE" ANDALSO GetNum(paint, "opacity") = 1, "a material without alpha mode BLEND and with alpha 1 is not transparent and has the opacity 1")
+
+    ' the same numbers in a .bin beside the file and in a .glb
+    DIM sideBin$ AS STRING = WriteBytes$("f_side.bin", triBin$)
+    DIM fromBin AS INTEGER = LoadDoc("f_bin.gltf", Swap$(triBase$, "@BUF@", FileBuf$(LEN(triBin$), "f_side.bin")))
+    Check(lastLoadMsg$ = "(no error)" ANDALSO SameExact(GetArr(GetInt(fromBin, "geometry"), "positions"), triPositions), "a hand-made .gltf with its numbers in a .bin beside it loads with the same positions")
+    DIM glbPath$ AS STRING = WriteBytes$("f_made.glb", MakeGlb$(Swap$(triBase$, "@BUF@", GlbBuf$(LEN(triBin$))), triBin$))
+    DIM fromGlb AS INTEGER = LoadTop(glbPath$)
+    NoError(lastLoadMsg$, "a hand-made .glb of the same triangle loads")
+    Check(SameExact(GetArr(GetInt(fromGlb, "geometry"), "positions"), triPositions) ANDALSO SameExact(GetArr(GetInt(fromGlb, "geometry"), "indices"), [0, 1, 2]), "the hand-made .glb gives the same positions and indices")
+    Check(GetText$(fromGlb, "name") = "tri" ANDALSO SameClose(GetArr(GetInt(fromGlb, "material"), "color"), [255, 51, 102], 0.001), "the hand-made .glb gives the node its name and the material its colour")
+    DIM lowBin$ AS STRING = subDir$ + "/low.bin"
+    madeFiles = APPEND(madeFiles, lowBin$)
+    BINWRITER lowBin$, triBin$
+    DIM fromLow AS INTEGER = LoadDoc("f_low.gltf", Swap$(triBase$, "@BUF@", FileBuf$(LEN(triBin$), "sub/low.bin")))
+    Check(lastLoadMsg$ = "(no error)" ANDALSO GetNum(GetInt(fromLow, "geometry"), "triangles") = 1, "a .bin in a folder below the file, named by a relative path, is read")
+
+    ' materials
+    DIM bright AS INTEGER = LoadDoc("f_bright.gltf", Swap$(Swap$(TriDoc$(), "[1, 0.2, 0.4, 1]", "[3, 0.2, 0.4, 1]"), "[0.2, 0.4, 0.6]", "[2, 0.2, 0]"))
+    CloseCheck(GetArr(GetInt(bright, "material"), "color"), [255, 51, 102], 0.001, "colours above 1 are cut to 255: a base colour of 3 is 255")
+    CloseCheck(GetArr(GetInt(bright, "material"), "emissive"), [255, 51, 0], 0.001, "colours above 1 are cut to 255: an emissive factor of 2 is 255")
+    DIM glass AS INTEGER = LoadDoc("f_blend.gltf", Swap$(Swap$(TriDoc$(), "[1, 0.2, 0.4, 1]", "[1, 0.2, 0.4, 0.5]"), "'emissiveFactor'", "'alphaMode': 'BLEND', 'emissiveFactor'"))
+    TextCheck(GetFlag$(GetInt(glass, "material"), "transparent"), "TRUE", "the alpha mode BLEND is transparent TRUE")
+    NearCheck(GetNum(GetInt(glass, "material"), "opacity"), 0.5, 0.000001, "the alpha 0.5 of the base colour is the opacity")
+    DIM unlit AS INTEGER = LoadDoc("f_unlit.gltf", Swap$(TriDoc$(), "'emissiveFactor'", "'extensions': {'KHR_materials_unlit': {}}, 'emissiveFactor'"))
+    TextCheck(GetText$(GetInt(unlit, "material"), "kind"), "basic", "a material marked unlit is a basic material")
+    CloseCheck(GetArr(GetInt(unlit, "material"), "color"), [255, 51, 102], 0.001, "the basic material of an unlit one has the base colour times 255")
+ENDSUB
+
+' ---- a file from elsewhere: primitives, indices, a matrix ----
+
+SUB ForeignShapes()
+    ' two primitives in one mesh
+    DIM twoDoc$ AS STRING = Swap$(TriDoc$(), "'material': 0}]}]", "'material': 0}, {'attributes': {'POSITION': 0}}]}]")
+    DIM both AS INTEGER = LoadDoc("f_two.gltf", twoDoc$)
+    Check(GetText$(both, "kind") = "group" ANDALSO GetText$(both, "name") = "tri", "a node with a mesh of two primitives is a group with the name of the node")
+    TextCheck(ChildNames$(both), "tri_0,tri_1", "below it is one mesh for each primitive, named after the node with _0 and _1")
+    Check(GetText$(FindIn(both, "tri_0"), "kind") = "mesh" ANDALSO GetText$(FindIn(both, "tri_1"), "kind") = "mesh", "the two nodes below the group are meshes")
+    Check(SameExact(GetArr(both, "position"), [1, 2, 3]) ANDALSO SameExact(GetArr(FindIn(both, "tri_0"), "position"), [0, 0, 0]), "the group has the translation of the node, the meshes below it stand at its origin")
+    Check(GetNum(GeoOf(both, "tri_0"), "triangles") = 1 ANDALSO GetNum(GeoOf(both, "tri_1"), "triangles") = 1 ANDALSO GetText$(MatOf(both, "tri_0"), "kind") = "standard", "each of the two meshes has its triangle, the first its standard material")
+
+    ' no indices
+    DIM plain AS INTEGER = LoadDoc("f_noindex.gltf", Swap$(TriDoc$(), "'indices': 1, ", ""))
+    Check(lastLoadMsg$ = "(no error)" ANDALSO GetNum(GetInt(plain, "geometry"), "vertices") = 3 ANDALSO GetNum(GetInt(plain, "geometry"), "triangles") = 1, "a primitive without indices loads: its three vertices in a row are one triangle")
+    ExactCheck(GetArr(GetInt(plain, "geometry"), "positions"), triPositions, "the positions of a primitive without indices are the numbers of the file")
+
+    ' indices of 32 and of 8 bits
+    DIM wideBin$ AS STRING = Floats$(triPositions) + Longs$([0, 2, 1])
+    DIM wideDoc$ AS STRING = Swap$(Swap$(Swap$(triBase$, "@BUF@", DataBuf$(wideBin$)), "'componentType': 5123", "'componentType': 5125"), "'byteOffset': 36, 'byteLength': 6", "'byteOffset': 36, 'byteLength': 12")
+    DIM wide AS INTEGER = LoadDoc("f_uint32.gltf", wideDoc$)
+    ExactCheck(GetArr(GetInt(wide, "geometry"), "indices"), [0, 2, 1], "indices of 32 bits (componentType 5125) are read")
+    DIM tinyBin$ AS STRING = Floats$(triPositions) + PACK$("<b", 2) + PACK$("<b", 1) + PACK$("<b", 0) + zeroByte$
+    DIM tinyDoc$ AS STRING = Swap$(Swap$(Swap$(triBase$, "@BUF@", DataBuf$(tinyBin$)), "'componentType': 5123", "'componentType': 5121"), "'byteOffset': 36, 'byteLength': 6", "'byteOffset': 36, 'byteLength': 3")
+    DIM tiny AS INTEGER = LoadDoc("f_uint8.gltf", tinyDoc$)
+    ExactCheck(GetArr(GetInt(tiny, "geometry"), "indices"), [2, 1, 0], "indices of 8 bits (componentType 5121) are read")
+
+    ' an accessor that starts inside its bufferView
+    DIM offDoc$ AS STRING = Swap$(Swap$(TriDoc$(), "{'bufferView': 1, 'componentType': 5123", "{'bufferView': 1, 'byteOffset': 2, 'componentType': 5123"), "'byteOffset': 36, 'byteLength': 6", "'byteOffset': 34, 'byteLength': 8")
+    DIM shifted AS INTEGER = LoadDoc("f_offset.gltf", offDoc$)
+    ExactCheck(GetArr(GetInt(shifted, "geometry"), "indices"), [0, 1, 2], "an accessor with a byteOffset inside its bufferView reads the same indices")
+
+    ' a node given as a matrix
+    DIM matDoc$ AS STRING = Swap$(TriDoc$(), "[{'name': 'tri', 'mesh': 0, 'translation': [1, 2, 3]}]", _
+        "[{'name': 'mat', 'mesh': 0, 'matrix': [2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 4, 5, 6, 1], 'children': [1, 2]}, " + _
+        "{'name': 'turned', 'matrix': [0, 2, 0, 0, -2, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 1]}, " + _
+        "{'name': 'plainly', 'translation': [7, 8, 9], 'rotation': [0, 0, 0.7071067811865476, 0.7071067811865476], 'scale': [1, 2, 3]}]")
+    DIM mat AS INTEGER = LoadDoc("f_matrix.gltf", matDoc$)
+    CloseCheck(GetArr(mat, "position"), [4, 5, 6], 0.000001, "a node given as a matrix is taken apart: the translation is its position")
+    CloseCheck(GetArr(mat, "scale"), [2, 2, 2], 0.000001, "a node given as a matrix is taken apart: a scale of 2 is its scale")
+    CloseCheck(GetArr(mat, "rotation"), [0, 0, 0], 0.0001, "a matrix of translation and scale alone leaves the node unturned")
+    DIM turned AS INTEGER = FindIn(mat, "turned")
+    Check(SameClose(GetArr(turned, "position"), [1, 0, 0], 0.000001) ANDALSO SameClose(GetArr(turned, "scale"), [2, 2, 2], 0.000001), "a matrix of translation, a quarter turn about z and a scale of 2 gives the position and the scale")
+    CloseCheck(GetArr(turned, "rotation"), [0, 0, 90], 0.0001, "the quarter turn about z in a matrix is the rotation [0, 0, 90]")
+    DIM plainly AS INTEGER = FindIn(mat, "plainly")
+    Check(GetText$(turned, "kind") = "group" ANDALSO GetText$(plainly, "kind") = "group", "a node without mesh, camera and light is a group")
+    Check(SameExact(GetArr(plainly, "position"), [7, 8, 9]) ANDALSO SameExact(GetArr(plainly, "scale"), [1, 2, 3]) ANDALSO SameClose(GetArr(plainly, "quaternion"), [0, 0, 0.70710678, 0.70710678], 0.000001), "translation, rotation and scale of a node are its position, quaternion and scale")
+
+    ' a primitive of lines is left out
+    DIM lineDoc$ AS STRING = Swap$(TriDoc$(), "[{'name': 'tri', 'mesh': 0, 'translation': [1, 2, 3]}]", _
+        "[{'name': 'both', 'children': [1, 2]}, {'name': 'wire', 'mesh': 1}, {'name': 'solid', 'mesh': 0}]")
+    lineDoc$ = Swap$(lineDoc$, "'material': 0}]}]", "'material': 0}]}, {'primitives': [{'attributes': {'POSITION': 0}, 'indices': 2, 'mode': 1}]}]")
+    lineDoc$ = Swap$(lineDoc$, "'count': 3, 'type': 'SCALAR'}]", "'count': 3, 'type': 'SCALAR'}, {'bufferView': 1, 'componentType': 5123, 'count': 2, 'type': 'SCALAR'}]")
+    DIM lined AS INTEGER = LoadDoc("f_lines.gltf", lineDoc$)
+    Check(lastLoadMsg$ = "(no error)" ANDALSO ChildNames$(lined) = "wire,solid", "a file with a primitive of lines (mode 1) loads, with the node that has it")
+    DIM wireDump AS MAP = {}
+    IF FindIn(lined, "wire") > 0 THEN wireDump = SCENE.DUMP(FindIn(lined, "wire"))
+    Check(LEN(MemberArr(wireDump, "bounds")) = 0 ANDALSO LEN(MemberArr(wireDump, "children")) = 0, "only triangle lists are read: the node of the line primitive shows no mesh, its bounds are empty")
+    Check(GetText$(FindIn(lined, "solid"), "kind") = "mesh" ANDALSO GetNum(GeoOf(lined, "solid"), "triangles") = 1, "the triangle primitive beside it is read as a mesh")
+
+    ' texture coordinates and normals
+    DIM uvBin$ AS STRING = Floats$(triPositions) + Floats$([0, 0.25, 1, 0.25, 0.5, 1]) + Floats$([1, 0, 0, 1, 0, 0, 1, 0, 0]) + Shorts$([0, 1, 2]) + zeroByte$ + zeroByte$
+    DIM uvDoc$ AS STRING = Swap$(triBase$, "@BUF@", DataBuf$(uvBin$))
+    uvDoc$ = Swap$(uvDoc$, "{'POSITION': 0}", "{'POSITION': 0, 'TEXCOORD_0': 2, 'NORMAL': 3}")
+    uvDoc$ = Swap$(uvDoc$, "'count': 3, 'type': 'SCALAR'}]", "'count': 3, 'type': 'SCALAR'}, {'bufferView': 2, 'componentType': 5126, 'count': 3, 'type': 'VEC2'}, {'bufferView': 3, 'componentType': 5126, 'count': 3, 'type': 'VEC3'}]")
+    uvDoc$ = Swap$(uvDoc$, "{'buffer': 0, 'byteOffset': 36, 'byteLength': 6}]", "{'buffer': 0, 'byteOffset': 96, 'byteLength': 6}, {'buffer': 0, 'byteOffset': 36, 'byteLength': 24}, {'buffer': 0, 'byteOffset': 60, 'byteLength': 36}]")
+    DIM mapped AS INTEGER = LoadDoc("f_uv.gltf", uvDoc$)
+    ExactCheck(GetArr(GetInt(mapped, "geometry"), "uvs"), [0, 0.75, 1, 0.75, 0.5, 0], "glTF has the top row of a picture at v = 0: the texture coordinates of a file are read with v as 1 - v")
+    ExactCheck(GetArr(GetInt(mapped, "geometry"), "normals"), [1, 0, 0, 1, 0, 0, 1, 0, 0], "the normals of a file are read as they stand")
+ENDSUB
+
+' ---- a file from elsewhere: top nodes, lights, cameras ----
+
+SUB ForeignNodes()
+    DIM head$ AS STRING = "{'asset': {'version': '2.0'}, "
+    DIM pair AS INTEGER = LoadDoc("f_tops.gltf", head$ + "'scene': 0, 'scenes': [{'nodes': [0, 1]}], 'nodes': [{'name': 'a', 'translation': [1, 0, 0]}, {'name': 'b', 'translation': [0, 2, 0]}]}")
+    Check(lastLoadMsg$ = "(no error)" ANDALSO GetText$(pair, "kind") = "group" ANDALSO GetInt(pair, "parent") = 0, "a file with two top nodes in its scene gives a group without a parent")
+    TextCheck(ChildNames$(pair), "a,b", "the group holds the top nodes in their order")
+    Check(SameExact(GetArr(FindIn(pair, "a"), "position"), [1, 0, 0]) ANDALSO SameExact(GetArr(FindIn(pair, "b"), "position"), [0, 2, 0]), "the top nodes keep their translations below the group")
+    DIM otherOne AS INTEGER = LoadDoc("f_default.gltf", head$ + "'scene': 1, 'scenes': [{'nodes': [0]}, {'nodes': [1]}], 'nodes': [{'name': 'a'}, {'name': 'b'}]}")
+    TextCheck(GetText$(otherOne, "name"), "b", "the scene the file names as default is read: scene 1 with its node b")
+    DIM firstOne AS INTEGER = LoadDoc("f_first.gltf", head$ + "'scenes': [{'nodes': [0]}, {'nodes': [1]}], 'nodes': [{'name': 'a'}, {'name': 'b'}]}")
+    TextCheck(GetText$(firstOne, "name"), "a", "without a default the first scene is read: its node a")
+
+    ' lights
+    DIM lampDoc$ AS STRING = head$ + "'extensionsUsed': ['KHR_lights_punctual'], " + _
+        "'extensions': {'KHR_lights_punctual': {'lights': [{'type': 'directional', 'color': [1, 0.2, 0.4], 'intensity': 1}, {'type': 'point', 'color': [0.2, 0.4, 0.6]}, {'type': 'spot', 'spot': {'innerConeAngle': 0.2, 'outerConeAngle': 0.5}}]}}, " + _
+        "'scenes': [{'nodes': [0]}], 'nodes': [{'name': 'rig', 'translation': [10, 0, 0], 'children': [1, 2, 3]}, " + _
+        "{'name': 'sun', 'translation': [1, 2, 3], 'extensions': {'KHR_lights_punctual': {'light': 0}}}, " + _
+        "{'name': 'bulb', 'translation': [0, 1, 0], 'extensions': {'KHR_lights_punctual': {'light': 1}}}, " + _
+        "{'name': 'torch', 'translation': [0, 5, 0], 'rotation': [0, 0.7071067811865476, 0, 0.7071067811865476], 'extensions': {'KHR_lights_punctual': {'light': 2}}}]}"
+    DIM rig AS INTEGER = LoadDoc("f_lights.gltf", lampDoc$)
+    DIM sun AS INTEGER = FindIn(rig, "sun")
+    DIM torch AS INTEGER = FindIn(rig, "torch")
+    TextCheck(GetText$(sun, "kind"), "directional", "a node with a light of the type directional is a directional light")
+    TextCheck(GetText$(FindIn(rig, "bulb"), "kind"), "point", "a node with a light of the type point is a point light")
+    TextCheck(GetText$(torch, "kind"), "spot", "a node with a light of the type spot is a spot light")
+    CloseCheck(GetArr(sun, "target"), [11, 2, 2], 0.000001, "a light without extras has its target one unit along its -z axis in the world: at [11, 2, 3] unturned that is [11, 2, 2]")
+    CloseCheck(GetArr(torch, "target"), [9, 5, 0], 0.000001, "a light turned a quarter about y at [10, 5, 0] in the world looks along -x: its target is [9, 5, 0]")
+    CloseCheck(GetArr(sun, "color"), [255, 51, 102], 0.001, "the colour [1, 0.2, 0.4] of a light is the color [255, 51, 102]")
+    Check(SameExact(GetArr(sun, "position"), [1, 2, 3]) ANDALSO GetInt(sun, "parent") = rig ANDALSO SameExact(GetArr(rig, "position"), [10, 0, 0]), "the light keeps its own translation below its parent")
+
+    ' cameras
+    DIM camDoc$ AS STRING = head$ + "'cameras': [{'type': 'perspective', 'perspective': {'yfov': 0.5, 'aspectRatio': 2, 'znear': 0.5, 'zfar': 80}}, " + _
+        "{'type': 'orthographic', 'orthographic': {'xmag': 2, 'ymag': 1.5, 'znear': 0.25, 'zfar': 40}}], " + _
+        "'scenes': [{'nodes': [0]}], 'nodes': [{'name': 'eye', 'camera': 0, 'translation': [0, 1, 5], 'children': [1]}, {'name': 'flat', 'camera': 1}]}"
+    DIM eye AS INTEGER = LoadDoc("f_cameras.gltf", camDoc$)
+    DIM flat AS INTEGER = FindIn(eye, "flat")
+    Check(GetText$(eye, "kind") = "perspective" ANDALSO SameExact(GetArr(eye, "position"), [0, 1, 5]), "a node with a perspective camera is a perspective camera at the translation of the node")
+    NearCheck(GetNum(eye, "fov"), 0.5 * 180 / MATH.PI, 0.0001, "the yfov of 0.5 radians is the fov in degrees, 28.6479")
+    Check(GetNum(eye, "aspect") = 2 ANDALSO GetNum(eye, "near") = 0.5 ANDALSO GetNum(eye, "far") = 80, "aspectRatio, znear and zfar are aspect, near and far")
+    TextCheck(GetText$(flat, "kind"), "orthographic", "a node with an orthographic camera is an orthographic camera")
+    Check(GetNum(flat, "left") = -2 ANDALSO GetNum(flat, "right") = 2 ANDALSO GetNum(flat, "bottom") = -1.5 ANDALSO GetNum(flat, "top") = 1.5 ANDALSO GetNum(flat, "near") = 0.25 ANDALSO GetNum(flat, "far") = 40, "xmag 2 and ymag 1.5, the half sizes of the glTF camera, are left -2, right 2, bottom -1.5 and top 1.5, with near and far")
+ENDSUB
+
+' ---- a file from elsewhere: pictures ----
+
+FUNC PictureDoc$() AS STRING
+    DIM uris AS ARRAY = ["{'uri': 'data:image/png;base64,iVBORw0KGgo='}", "{'uri': '../up.png'}", "{'uri': 'pics/wall.png'}", "{'uri': '/rooted.png'}", "{'bufferView': 1, 'mimeType': 'image/png'}"]
+    DIM labels AS ARRAY = ["inline", "upward", "below", "rooted", "packed"]
+    DIM nodes$ AS STRING = "{'name': 'top', 'children': [1, 2, 3, 4, 5]}"
+    DIM meshes$ AS STRING = ""
+    DIM mats$ AS STRING = ""
+    DIM texs$ AS STRING = ""
+    DIM pics$ AS STRING = ""
+    DIM i AS INTEGER
+    DIM label$ AS STRING = ""
+    DIM uri$ AS STRING = ""
+    FOR i = 0 TO 4
+        label$ = labels[i]
+        uri$ = uris[i]
+        IF i > 0 THEN
+            meshes$ = meshes$ + ", "
+            mats$ = mats$ + ", "
+            texs$ = texs$ + ", "
+            pics$ = pics$ + ", "
+        ENDIF
+        nodes$ = nodes$ + ", {'name': '" + label$ + "', 'mesh': " + STR$(i) + "}"
+        meshes$ = meshes$ + "{'primitives': [{'attributes': {'POSITION': 0}, 'indices': 1, 'material': " + STR$(i) + "}]}"
+        IF i = 2 THEN
+            mats$ = mats$ + "{'pbrMetallicRoughness': {'baseColorTexture': {'index': 2}, 'metallicRoughnessTexture': {'index': 2}}, 'normalTexture': {'index': 2}, 'emissiveTexture': {'index': 2}}"
+        ELSE
+            mats$ = mats$ + "{'pbrMetallicRoughness': {'baseColorTexture': {'index': " + STR$(i) + "}}}"
+        ENDIF
+        texs$ = texs$ + "{'source': " + STR$(i) + "}"
+        pics$ = pics$ + uri$
+    NEXT i
+    DIM doc$ AS STRING = TriDoc$()
+    doc$ = Swap$(doc$, "[{'name': 'tri', 'mesh': 0, 'translation': [1, 2, 3]}]", "[" + nodes$ + "]")
+    doc$ = Swap$(doc$, "[{'primitives': [{'attributes': {'POSITION': 0}, 'indices': 1, 'material': 0}]}]", "[" + meshes$ + "]")
+    doc$ = Swap$(doc$, "[{'pbrMetallicRoughness': {'baseColorFactor': [1, 0.2, 0.4, 1], 'metallicFactor': 0.25, 'roughnessFactor': 0.5}, 'emissiveFactor': [0.2, 0.4, 0.6]}]", "[" + mats$ + "], 'textures': [" + texs$ + "], 'images': [" + pics$ + "]")
+    RETURN doc$
+ENDFUNC
+
+SUB ForeignPictures()
+    DIM docPath$ AS STRING = subDir$ + "/f_pictures.gltf"
+    madeFiles = APPEND(madeFiles, docPath$)
+    BINWRITER docPath$, Js$(PictureDoc$())
+    DIM top AS INTEGER = LoadTop(docPath$)
+    NoError(lastLoadMsg$, "a file whose pictures are named in five ways loads: a picture that is left out is no error")
+    TextCheck(ChildNames$(top), "inline,upward,below,rooted,packed", "all five meshes of that file are there")
+    TextCheck(PictureFile$(MatOf(top, "inline"), "map"), "", "a picture inside the file as data: text is left out: the map reads the empty text")
+    TextCheck(PictureFile$(MatOf(top, "upward"), "map"), "", "a picture named with .. is left out: the map reads the empty text")
+    TextCheck(PictureFile$(MatOf(top, "rooted"), "map"), "", "a picture named with a leading / is left out: the map reads the empty text")
+    TextCheck(PictureFile$(MatOf(top, "packed"), "map"), "", "a picture in the binary part is left out: the map reads the empty text")
+    DIM kept$ AS STRING = Slashed$(PictureFile$(MatOf(top, "below"), "map"))
+    IF NOT ENDSWITH(kept$, "/sub/pics/wall.png") THEN PRINT "  got: "; kept$
+    Check(ENDSWITH(kept$, "/sub/pics/wall.png"), "a picture named by a relative path is the map, as a path below the folder of the glTF file")
+    DIM below AS INTEGER = MatOf(top, "below")
+    Check(ENDSWITH(Slashed$(PictureFile$(below, "roughnessmap")), "/sub/pics/wall.png") ANDALSO ENDSWITH(Slashed$(PictureFile$(below, "metalnessmap")), "/sub/pics/wall.png"), "the metallic-roughness texture is roughnessmap and metalnessmap")
+    Check(ENDSWITH(Slashed$(PictureFile$(below, "normalmap")), "/sub/pics/wall.png") ANDALSO ENDSWITH(Slashed$(PictureFile$(below, "emissivemap")), "/sub/pics/wall.png"), "the normal texture is the normalmap and the emissive texture the emissivemap")
+ENDSUB
+
+' ---- files that must be refused ----
+
+SUB HostileBinary()
+    DIM good$ AS STRING = MakeGlb$(Swap$(triBase$, "@BUF@", GlbBuf$(LEN(triBin$))), triBin$)
+    DIM whole AS INTEGER = LEN(good$)
+    Refused(WriteBytes$("h_empty.glb", ""), "h_empty.glb", "an empty .glb")
+    Refused(WriteBytes$("h_empty.gltf", ""), "h_empty.gltf", "an empty .gltf")
+    Refused(WriteBytes$("h_cut_header.glb", LEFT$(good$, 8)), "h_cut_header.glb", "a .glb cut off in its header, after 8 bytes")
+    Refused(WriteBytes$("h_cut_json.glb", LEFT$(good$, 30)), "h_cut_json.glb", "a .glb cut off in its JSON chunk")
+    Refused(WriteBytes$("h_cut_bin.glb", LEFT$(good$, whole - 8)), "h_cut_bin.glb", "a .glb cut off in its BIN chunk")
+    Refused(WriteBytes$("h_magic.glb", "glTX" + MID$(good$, 4, whole - 4)), "h_magic.glb", "a .glb with the wrong first bytes")
+    Refused(WriteBytes$("h_longer.glb", LEFT$(good$, 8) + PACK$("<i", whole + 100) + MID$(good$, 12, whole - 12)), "h_longer.glb", "a .glb whose header states a total length larger than the file")
+    Refused(tmpDir$ + "/h_not_there.glb", "h_not_there.glb", "a .glb that does not exist")
+    DIM top AS INTEGER = LoadTop(WriteBytes$("h_good.glb", good$))
+    Check(lastLoadMsg$ = "(no error)" ANDALSO GetNum(GetInt(top, "geometry"), "triangles") = 1, "after the refused .glb files the legal .glb they were made from loads with its triangle")
+ENDSUB
+
+SUB HostileNumbers()
+    DIM sixBin$ AS STRING = Floats$(triPositions) + Shorts$([0, 1, 2, 0, 1, 2])
+    DIM beyondView$ AS STRING = Swap$(Swap$(triBase$, "@BUF@", DataBuf$(sixBin$)), "'count': 3, 'type': 'SCALAR'", "'count': 6, 'type': 'SCALAR'")
+    RefusedDoc("h_accessor.gltf", beyondView$, "an accessor that reaches beyond its bufferView (6 indices in a view of 6 bytes, inside the buffer)")
+    RefusedDoc("h_view.gltf", Swap$(TriDoc$(), "'byteOffset': 36, 'byteLength': 6", "'byteOffset': 40, 'byteLength': 6"), "a bufferView that reaches beyond the buffer (bytes 40 to 46 of 44)")
+    DIM farBin$ AS STRING = Floats$(triPositions) + Shorts$([0, 1, 3]) + zeroByte$ + zeroByte$
+    RefusedDoc("h_index.gltf", Swap$(triBase$, "@BUF@", DataBuf$(farBin$)), "an index beyond the vertices (3 with three vertices)")
+    RefusedDoc("h_vec2.gltf", Swap$(TriDoc$(), "'count': 3, 'type': 'VEC3'", "'count': 3, 'type': 'VEC2'"), "a position accessor of the type VEC2")
+    DIM sideBin$ AS STRING = WriteBytes$("h_side.bin", triBin$)
+    DIM shortDoc$ AS STRING = Swap$(Swap$(triBase$, "@BUF@", FileBuf$(4000, "h_side.bin")), "'byteOffset': 36, 'byteLength': 6", "'byteOffset': 3000, 'byteLength': 6")
+    RefusedDoc("h_short_bin.gltf", shortDoc$, "a bufferView outside the binary part: byte 3000 of a .bin of 44 bytes")
+    RefusedDoc("h_no_bin.gltf", Swap$(triBase$, "@BUF@", FileBuf$(LEN(triBin$), "h_nowhere.bin")), "a .bin that does not exist")
+    RefusedDoc("h_abs_bin.gltf", Swap$(triBase$, "@BUF@", FileBuf$(LEN(triBin$), sideBin$)), "a .bin named by an absolute path, though the file is there")
+    DIM upDoc$ AS STRING = subDir$ + "/h_dotdot.gltf"
+    madeFiles = APPEND(madeFiles, upDoc$)
+    BINWRITER upDoc$, Js$(Swap$(triBase$, "@BUF@", FileBuf$(LEN(triBin$), "../h_side.bin")))
+    Refused(upDoc$, "h_dotdot.gltf", "a .bin named with .., though the file is there")
+    DIM top AS INTEGER = LoadDoc("h_good_bin.gltf", Swap$(triBase$, "@BUF@", FileBuf$(LEN(triBin$), "h_side.bin")))
+    Check(lastLoadMsg$ = "(no error)" ANDALSO GetNum(GetInt(top, "geometry"), "triangles") = 1, "after the refused files the legal .gltf with the same .bin beside it loads with its triangle")
+ENDSUB
+
+SUB HostileTree()
+    DIM head$ AS STRING = "{'asset': {'version': '2.0'}, 'scenes': [{'nodes': [0]}], 'nodes': "
+    RefusedDoc("h_self.gltf", head$ + "[{'name': 'a', 'children': [0]}]}", "a node that is its own child")
+    RefusedDoc("h_twice.gltf", head$ + "[{'name': 'a', 'children': [1, 2]}, {'name': 'b', 'children': [3]}, {'name': 'c', 'children': [3]}, {'name': 'd'}]}", "a node that is the child of two nodes")
+    RefusedDoc("h_ring.gltf", head$ + "[{'name': 'a', 'children': [1]}, {'name': 'b', 'children': [0]}]}", "two nodes that are each the child of the other")
+    RefusedDoc("h_object.gltf", "{}", "JSON that is not glTF: an empty object")
+    RefusedDoc("h_list.gltf", "[1,2]", "JSON that is not glTF: a list")
+    RefusedDoc("h_words.gltf", "this is not JSON", "text that is not JSON")
+    Refused(tmpDir$ + "/h_not_there.gltf", "h_not_there.gltf", "a .gltf that does not exist")
+    DIM top AS INTEGER = LoadDoc("h_good_tree.gltf", head$ + "[{'name': 'a', 'children': [1, 2]}, {'name': 'b', 'children': [3]}, {'name': 'c'}, {'name': 'd'}]}")
+    Check(lastLoadMsg$ = "(no error)" ANDALSO ChildNames$(top) = "b,c" ANDALSO FindIn(top, "b/d") > 0, "after the refused trees a legal tree of four nodes loads, each node reached once")
+ENDSUB
+
+' ---- the errors of SCENE.SAVE ----
+
+SUB SaveRefused()
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "keep"})
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM paint AS INTEGER = SCENE.CREATE("basic")
+    DIM kid AS INTEGER = SCENE.CREATE("mesh", {"name": "kid", "geometry": shape, "material": paint})
+    SCENE.ADD(top, kid)
+
+    ' not a node
+    DIM notNode$ AS STRING = NewPath$("not_a_node.glb")
+    DIM notNodeText$ AS STRING = NewGltf$("not_a_node")
+    Raises(SaveError$(shape, notNode$), "SCENE.SAVE", "SCENE.SAVE of a geometry as .glb raises an error that starts with SCENE.SAVE")
+    Raises(SaveError$(paint, notNodeText$), "SCENE.SAVE", "SCENE.SAVE of a material as .gltf raises an error that starts with SCENE.SAVE")
+    Raises(SaveError$(0, notNode$), "SCENE.SAVE", "SCENE.SAVE of the handle 0 as .glb raises")
+    Check(NOT FILE.EXISTS(notNode$) ANDALSO NOT FILE.EXISTS(notNodeText$) ANDALSO NOT FILE.EXISTS(tmpDir$ + "/not_a_node.bin"), "SCENE.SAVE of something that is no node writes no file, neither .glb nor .gltf nor .bin")
+
+    ' the ending
+    DIM asObj$ AS STRING = NewPath$("ending.obj")
+    Raises(SaveError$(top, asObj$), "SCENE.SAVE", "a path that ends in .obj raises an error that starts with SCENE.SAVE")
+    Check(NOT FILE.EXISTS(asObj$), "a path with another ending is not written")
+
+    ' a number that is not finite
+    DIM goodFile$ AS STRING = NewPath$("finite.glb")
+    NoError(SaveError$(top, goodFile$), "the tree is saved as .glb while all its numbers are finite")
+    DIM goodBytes$ AS STRING = ReadBytes$(goodFile$)
+    DIM minusOne AS DOUBLE = -1
+    DIM notNumber AS DOUBLE = SQR(minusOne)
+    SCENE.SET(top, "position", [notNumber, 0, 0])
+    DIM fresh$ AS STRING = NewPath$("nan_top.glb")
+    DIM msg$ AS STRING = SaveError$(top, fresh$)
+    Raises(msg$, "SCENE.SAVE", "a position with a NaN in the top node raises an error that starts with SCENE.SAVE (.glb)")
+    IF INSTR(msg$, Located$("group", top, "keep")) < 0 THEN PRINT "  got: "; msg$
+    Check(INSTR(msg$, Located$("group", top, "keep")) >= 0, "the error of a number that is not finite names the object: kind, handle and name in quotes")
+    Check(NOT FILE.EXISTS(fresh$), "with a NaN in the tree no .glb is written")
+    DIM freshText$ AS STRING = NewGltf$("nan_top")
+    Raises(SaveError$(top, freshText$), "SCENE.SAVE", "a position with a NaN in the top node raises (.gltf)")
+    Check(NOT FILE.EXISTS(freshText$) ANDALSO NOT FILE.EXISTS(tmpDir$ + "/nan_top.bin"), "with a NaN in the tree neither the .gltf nor its .bin is written")
+    msg$ = SaveError$(top, goodFile$)
+    Check(msg$ <> "(no error)" ANDALSO LEN(goodBytes$) > 0 ANDALSO ReadBytes$(goodFile$) = goodBytes$, "written whole or not at all: a .glb that was there keeps its bytes when the save raises")
+    SCENE.SET(top, "position", [0, 0, 0])
+
+    SCENE.SET(kid, "position", [0, SQR(-1), 0])
+    fresh$ = NewPath$("nan_child.glb")
+    msg$ = SaveError$(top, fresh$)
+    IF INSTR(msg$, Located$("mesh", kid, "kid")) < 0 THEN PRINT "  got: "; msg$
+    Check(STARTSWITH(msg$, "SCENE.SAVE") ANDALSO INSTR(msg$, Located$("mesh", kid, "kid")) >= 0 ANDALSO NOT FILE.EXISTS(fresh$), "a NaN in the position of a child raises, names the child and writes no file")
+    SCENE.SET(kid, "position", [0, 0, 0])
+    NoError(SaveError$(top, fresh$), "with the NaN taken away again the same tree is saved")
+ENDSUB
+
+' ---- the forms a node and a path come in ----
+
+FUNC SaveLoadInside(node AS INTEGER, filePath$) AS INTEGER
+    SCENE.SAVE(node, filePath$)
+    DIM made AS INTEGER = SCENE.LOAD(filePath$)
+    RETURN made
+ENDFUNC
+
+FUNC LoadedName$(filePath$) AS STRING
+    DIM s$ AS STRING = SCENE.GET(SCENE.LOAD(filePath$), "name")
+    RETURN s$
+ENDFUNC
+
+SUB CallForms()
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "forms"})
+    SCENE.ADD(top, SCENE.CREATE("mesh", {"name": "cube", "geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("standard")}))
+    DIM cells AS ARRAY = [0, top]
+    DIM files AS ARRAY = [NewPath$("forms_cell.glb"), NewGltf$("forms_find")]
+    DIM fields AS MAP = {"node": top, "file": NewGltf$("forms_field")}
+    DIM back AS INTEGER = SaveLoadInside(top, NewPath$("forms_inside.glb"))
+    TextCheck(ChildNames$(back), "cube", "SCENE.SAVE and SCENE.LOAD of a .glb from inside a FUNC")
+    SCENE.SAVE(cells[1], files[0])
+    SCENE.SAVE(fields{"node"}, fields{"file"})
+    SCENE.SAVE(SCENE.FIND(top, ""), files[1])
+    SCENE.SAVE(top - 1 + 1, tmpDir$ + "/" + "forms_sum" + ".glb")
+    madeFiles = APPEND(madeFiles, tmpDir$ + "/forms_sum.glb")
+    DIM fromCell AS INTEGER = SCENE.LOAD(files[0])
+    DIM fromField AS INTEGER = SCENE.LOAD(fields{"file"})
+    DIM fromFind AS INTEGER = SCENE.LOAD(files[1])
+    DIM fromSum AS INTEGER = SCENE.LOAD(tmpDir$ + "/" + "forms_sum" + ".glb")
+    Check(GetText$(fromCell, "name") = "forms" ANDALSO ChildNames$(fromCell) = "cube", "a .glb saved and loaded with handle and path from the cells of an array")
+    Check(GetText$(fromField, "name") = "forms" ANDALSO ChildNames$(fromField) = "cube", "a .gltf saved and loaded with handle and path from the fields of a map")
+    Check(GetText$(fromFind, "name") = "forms" ANDALSO GetText$(GeoOf(fromFind, "cube"), "kind") = "box", "a .gltf saved from the answer of SCENE.FIND")
+    Check(GetText$(fromSum, "name") = "forms" ANDALSO GetText$(MatOf(fromSum, "cube"), "kind") = "standard", "a .glb saved from a handle and a path given as expressions")
+    TextCheck(LoadedName$(WriteDoc$("forms_call.gltf", TriDoc$())), "tri", "SCENE.LOAD with the path from the answer of a function call, its answer used as an argument of SCENE.GET")
+    DIM viaDump AS MAP = SCENE.DUMP(SCENE.LOAD(files[0]))
+    DIM dumpedName$ AS STRING = viaDump{"children"}[0]{"name"}
+    TextCheck(dumpedName$, "cube", "the answer of SCENE.LOAD used as the argument of SCENE.DUMP")
+
+    ' large and small letters of the ending count the same
+    DIM capsFile$ AS STRING = NewPath$("forms_upper.GLB")
+    NoError(SaveError$(top, capsFile$), "a path that ends in .GLB is saved: large and small letters of the ending count the same")
+    Check(ReadBytes$(capsFile$) <> "" ANDALSO LEFT$(ReadBytes$(capsFile$), 4) = "glTF" ANDALSO ChildNames$(LoadTop(capsFile$)) = "cube", "the file with the ending .GLB is a .glb and loads")
+ENDSUB
+
+SUB RunAll()
+    TRY
+        RoundTrip("glb")
+    CATCH
+        Broke("RoundTrip glb", ERRMSG$)
+    ENDTRY
+    TRY
+        RoundTrip("gltf")
+    CATCH
+        Broke("RoundTrip gltf", ERRMSG$)
+    ENDTRY
+    TRY
+        SceneRoot()
+    CATCH
+        Broke("SceneRoot", ERRMSG$)
+    ENDTRY
+    TRY
+        Lacking()
+    CATCH
+        Broke("Lacking", ERRMSG$)
+    ENDTRY
+    TRY
+        NoTriangle()
+    CATCH
+        Broke("NoTriangle", ERRMSG$)
+    ENDTRY
+    TRY
+        ThirtyTwoBits()
+    CATCH
+        Broke("ThirtyTwoBits", ERRMSG$)
+    ENDTRY
+    TRY
+        WrittenText()
+    CATCH
+        Broke("WrittenText", ERRMSG$)
+    ENDTRY
+    TRY
+        WrittenBinary()
+    CATCH
+        Broke("WrittenBinary", ERRMSG$)
+    ENDTRY
+    TRY
+        ForeignTriangle()
+    CATCH
+        Broke("ForeignTriangle", ERRMSG$)
+    ENDTRY
+    TRY
+        ForeignShapes()
+    CATCH
+        Broke("ForeignShapes", ERRMSG$)
+    ENDTRY
+    TRY
+        ForeignNodes()
+    CATCH
+        Broke("ForeignNodes", ERRMSG$)
+    ENDTRY
+    TRY
+        ForeignPictures()
+    CATCH
+        Broke("ForeignPictures", ERRMSG$)
+    ENDTRY
+    TRY
+        HostileBinary()
+    CATCH
+        Broke("HostileBinary", ERRMSG$)
+    ENDTRY
+    TRY
+        HostileNumbers()
+    CATCH
+        Broke("HostileNumbers", ERRMSG$)
+    ENDTRY
+    TRY
+        HostileTree()
+    CATCH
+        Broke("HostileTree", ERRMSG$)
+    ENDTRY
+    TRY
+        SaveRefused()
+    CATCH
+        Broke("SaveRefused", ERRMSG$)
+    ENDTRY
+    TRY
+        CallForms()
+    CATCH
+        Broke("CallForms", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    tmpDir$ = Slashed$(MKTEMP$("sgl"))
+    subDir$ = tmpDir$ + "/sub"
+    MKDIR subDir$
+    triBin$ = Floats$(triPositions) + Shorts$([0, 1, 2]) + zeroByte$ + zeroByte$
+    RunAll()
+    TRY
+        outNode = SCENE.CREATE("group", {"name": "outside", "position": [1, 2, 3]})
+        outPath$ = NewPath$("outside.glb")
+        SCENE.SAVE(outNode, outPath$)
+        outBack = SCENE.LOAD(outPath$)
+        outName$ = SCENE.GET(outBack, "name")
+        TextCheck(outName$, "outside", "SCENE.SAVE and SCENE.LOAD of a .glb called outside every FUNC give the node back with its name")
+    CATCH
+        Broke("the calls outside every FUNC", ERRMSG$)
+    ENDTRY
+    TRY
+        RemoveFiles()
+    CATCH
+        PRINT "the files could not be removed: "; ERRMSG$
+    ENDTRY
+    IF FILE.EXISTS(tmpDir$) THEN PRINT "the directory of the files is still there"
+ELSE
+    PRINT "SCENE.* needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

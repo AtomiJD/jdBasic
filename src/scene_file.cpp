@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <unordered_map>
 
 namespace scene {
@@ -303,18 +304,23 @@ std::string read_file(const std::string& path, size_t most, const char* fn) {
 }
 
 void write_file(const std::string& path, const std::string& bytes, const char* fn) {
+    // Written beside the target and moved over it, so a file that is there stays whole until the new one is.
     const std::filesystem::path target = std::filesystem::u8path(path);
+    std::filesystem::path beside = target;
+    beside += ".part";
     bool whole = false;
     {
-        std::ofstream out(target, std::ios::binary | std::ios::trunc);
+        std::ofstream out(beside, std::ios::binary | std::ios::trunc);
         if (!out) fail(fn, "cannot write the file \"" + path + "\"");
         out.write(bytes.data(), (std::streamsize)bytes.size());
         out.flush();
         whole = (bool)out;
     }
-    if (!whole) {
+    std::error_code failed;
+    if (whole) std::filesystem::rename(beside, target, failed);
+    if (!whole || failed) {
         std::error_code ignored;
-        std::filesystem::remove(target, ignored);
+        std::filesystem::remove(beside, ignored);
         fail(fn, "cannot write the file \"" + path + "\"");
     }
 }
@@ -349,10 +355,12 @@ std::vector<std::string> saved_properties(Kind k) {
     return out;
 }
 
+using Places = std::unordered_map<int64_t, size_t>;
+
 // What a tree refers to, each object once, in the order the tree reaches it.
 struct Parts {
     std::vector<int64_t> textures, geometries, materials;
-    std::unordered_map<int64_t, size_t> place;
+    Places place;
 
     void take(std::vector<int64_t>& list, int64_t handle) {
         if (handle == 0 || !find(handle) || place.count(handle)) return;
@@ -361,12 +369,9 @@ struct Parts {
     }
 };
 
-struct Walked {
-    int64_t handle;
-    int depth;
-};
-
 // The nodes of a tree, a node before its children, children in their order.
+}  // namespace
+
 std::vector<Walked> walk(int64_t root, const char* fn) {
     std::vector<Walked> out;
     std::vector<Walked> todo{{root, 1}};
@@ -384,6 +389,8 @@ std::vector<Walked> walk(int64_t root, const char* fn) {
     return out;
 }
 
+namespace {
+
 void number_out(std::string& out, double v, int64_t handle, const std::string& p, const char* fn) {
     if (!std::isfinite(v))
         fail(fn, "\"" + p + "\" is not finite and cannot be written (" + label_of(handle) + ")");
@@ -391,7 +398,7 @@ void number_out(std::string& out, double v, int64_t handle, const std::string& p
 }
 
 // One property as `"name": value`.
-void property_out(std::string& out, int64_t handle, const std::string& p, const Parts& parts, const char* fn) {
+void property_out(std::string& out, int64_t handle, const std::string& p, const Places& places, const char* fn) {
     const Prop v = get(handle, p, fn);
     out += json_text(p);
     out += ": ";
@@ -408,11 +415,11 @@ void property_out(std::string& out, int64_t handle, const std::string& p, const 
             out += ']';
             break;
         case Prop::Handle: {
-            auto found = parts.place.find(v.handle);
+            auto found = places.find(v.handle);
             // A whole number that is no picture is a count, as the segments of a shape.
             if (!is_map_name(p))
                 out += std::to_string(v.handle);
-            else if (found != parts.place.end())
+            else if (found != places.end())
                 out += "{\"texture\": " + std::to_string(found->second) + "}";
             else
                 out += "\"\"";
@@ -434,7 +441,7 @@ void part_out(std::string& out, int64_t handle, const Parts& parts, const char* 
     for (const std::string& p : saved_properties(o.kind)) {
         if (!first) out += ", ";
         first = false;
-        property_out(out, handle, p, parts, fn);
+        property_out(out, handle, p, parts.place, fn);
     }
     out += '}';
 }
@@ -483,7 +490,7 @@ std::string prefab_text(int64_t root, const char* fn) {
         out += "{\"kind\": " + json_text(kind_name(o.kind));
         for (const char* p : {"name", "position", "quaternion", "scale", "visible"}) {
             out += ", ";
-            property_out(out, h, p, parts, fn);
+            property_out(out, h, p, parts.place, fn);
         }
         for (const std::string& p : saved_properties(o.kind)) {
             if (o.kind == Kind::Mesh && p == "frustumculled") {
@@ -494,7 +501,7 @@ std::string prefab_text(int64_t root, const char* fn) {
                 }
             }
             out += ", ";
-            property_out(out, h, p, parts, fn);
+            property_out(out, h, p, parts.place, fn);
         }
         out += ", \"children\": [";
         const bool has_children = i + 1 < nodes.size() && nodes[i + 1].depth > depth;
@@ -508,6 +515,19 @@ std::string prefab_text(int64_t root, const char* fn) {
     return out;
 }
 
+// A picture in a file is a path or {"texture": n}, never the number of an
+// object the program holds, and no path into the network or to a device
+// (two slashes at its start).
+void check_picture(const std::string& name, const Json& v, const char* fn) {
+    if (v.type == Json::Number)
+        fail(fn, "\"" + name + "\" must be a path or {\"texture\": n}, not a number");
+    if (v.type != Json::Text || v.text.size() < 2) return;
+    const bool first = v.text[0] == '/' || v.text[0] == '\\';
+    const bool second = v.text[1] == '/' || v.text[1] == '\\';
+    if (first && second)
+        fail(fn, "the picture \"" + v.text + "\" of \"" + name + "\" is a path into the network, which a file may not name");
+}
+
 Prop prop_of(const Json& v, const std::string& name, const char* fn) {
     Prop p;
     switch (v.type) {
@@ -519,24 +539,6 @@ Prop prop_of(const Json& v, const std::string& name, const char* fn) {
     }
     return p;
 }
-
-// Everything a load has made so far, to take it back when the file turns
-// out wrong.
-struct Made {
-    std::vector<int64_t> nodes, materials, geometries, textures;
-    bool keep = false;
-
-    ~Made() {
-        if (keep) return;
-        for (std::vector<int64_t>* list : {&nodes, &materials, &geometries, &textures})
-            for (size_t i = list->size(); i-- > 0;) {
-                try {
-                    if (find((*list)[i])) free_object((*list)[i], "SCENE.LOAD");
-                } catch (...) {
-                }
-            }
-    }
-};
 
 // The place in a list a number names.
 size_t place_in(const Json& v, size_t count, const char* what, const char* fn) {
@@ -580,7 +582,10 @@ int64_t load_prefab(const Json& file, Made& made, const char* fn) {
         if (entry.type != Json::Object) fail(fn, "an entry of \"textures\" must be an object");
         const int64_t h = create("texture", fn);
         made.textures.push_back(h);
-        for (const auto& m : entry.members) set(h, m.first, prop_of(m.second, m.first, fn), fn);
+        for (const auto& m : entry.members) {
+            if (m.first == "file") check_picture(m.first, m.second, fn);
+            set(h, m.first, prop_of(m.second, m.first, fn), fn);
+        }
     }
 
     for (const Json& entry : list_of(file, "geometries", fn).items) {
@@ -602,6 +607,7 @@ int64_t load_prefab(const Json& file, Made& made, const char* fn) {
         if (!is_material(find(h)->kind)) fail(fn, "\"" + kind + "\" in \"materials\" is not a material");
         for (const auto& m : entry.members) {
             if (m.first == "kind") continue;
+            if (is_map_name(m.first)) check_picture(m.first, m.second, fn);
             if (is_map_name(m.first) && m.second.type == Json::Object) {
                 const Json* n = m.second.member("texture");
                 if (!n || m.second.members.size() != 1)
@@ -669,25 +675,106 @@ int64_t load_prefab(const Json& file, Made& made, const char* fn) {
 
 }  // namespace
 
+Made::~Made() {
+    if (keep) return;
+    for (const int64_t h : nodes)
+        if (Object* o = find(h)) {
+            o->children.clear();
+            o->parent = 0;
+        }
+    for (std::vector<int64_t>* list : {&nodes, &materials, &geometries, &textures})
+        for (size_t i = list->size(); i-- > 0;) {
+            try {
+                if (find((*list)[i])) free_object((*list)[i], "SCENE.LOAD");
+            } catch (...) {
+            }
+        }
+}
+
+std::string entry_json(int64_t handle, const std::unordered_map<int64_t, size_t>& texture_place,
+                       const std::string& more, const char* fn) {
+    const Object& o = object_at(handle, fn);
+    std::string out = "{";
+    bool first = true;
+    if (o.kind != Kind::Texture) {
+        out += "\"kind\": " + json_text(kind_name(o.kind));
+        first = false;
+    }
+    std::vector<std::string> names;
+    if (is_node(o.kind)) names = {"name", "position", "quaternion", "scale", "visible"};
+    for (const std::string& p : saved_properties(o.kind)) names.push_back(p);
+    for (const std::string& p : names) {
+        if (!first) out += ", ";
+        first = false;
+        property_out(out, handle, p, texture_place, fn);
+    }
+    out += more;
+    out += '}';
+    return out;
+}
+
+void apply_entry(int64_t handle, const Json& entry, const std::function<int64_t(const Json&)>& texture_at,
+                 const std::vector<std::string>& skip, const char* fn) {
+    auto skipped = [&](const std::string& name) {
+        if (name == "kind") return true;
+        for (const std::string& s : skip)
+            if (s == name) return true;
+        return false;
+    };
+    // The other arrays of a "geometry" are measured against its vertices.
+    if (const Json* positions = entry.member("positions"))
+        if (!skipped("positions")) set(handle, "positions", prop_of(*positions, "positions", fn), fn);
+    for (const auto& m : entry.members) {
+        if (skipped(m.first) || m.first == "positions") continue;
+        if (is_map_name(m.first) || m.first == "file") check_picture(m.first, m.second, fn);
+        if (is_map_name(m.first) && m.second.type == Json::Object) {
+            const Json* n = m.second.member("texture");
+            if (!n || m.second.members.size() != 1)
+                fail(fn, "\"" + m.first + "\" must be a path or {\"texture\": n}");
+            Prop p;
+            p.type = Prop::Number;
+            p.number = (double)texture_at(*n);
+            set(handle, m.first, p, fn);
+        } else {
+            set(handle, m.first, prop_of(m.second, m.first, fn), fn);
+        }
+    }
+}
+
 void save(int64_t node, const std::string& path, const char* fn) {
     const Object& top = object_at(node, fn);
     if (!is_node(top.kind))
         fail(fn, "the first argument must be a node, " + std::to_string(node) + " is a \"" +
                  kind_name(top.kind) + "\"");
     const std::string ending = ending_of(path);
+    if (ending == ".gltf" || ending == ".glb") {
+        save_gltf(node, path, ending == ".glb", fn);
+        return;
+    }
     if (ending != ".json")
-        fail(fn, "the path must end in .json, \"" + path + "\" does not");
-    write_file(path, prefab_text(node, fn), fn);
+        fail(fn, "the path must end in .json, .gltf or .glb, \"" + path + "\" does not");
+    const std::string text = prefab_text(node, fn);
+    if (text.size() > kMostFileBytes)
+        fail(fn, "the prefab would have " + std::to_string(text.size()) + " bytes, a file to load has at most " +
+                 std::to_string(kMostFileBytes));
+    // What SCENE.LOAD would refuse is not written.
+    json_parse(text, fn);
+    write_file(path, text, fn);
 }
 
 int64_t load(const std::string& path, const char* fn) {
     const std::string ending = ending_of(path);
-    if (ending != ".json")
-        fail(fn, "the path must end in .json, \"" + path + "\" does not");
+    if (ending != ".json" && ending != ".gltf" && ending != ".glb")
+        fail(fn, "the path must end in .json, .gltf or .glb, \"" + path + "\" does not");
     Made made;
     try {
-        const Json file = json_parse(read_file(path, kMostFileBytes, fn), fn);
-        const int64_t top = load_prefab(file, made, fn);
+        int64_t top = 0;
+        if (ending == ".json") {
+            const Json file = json_parse(read_file(path, kMostFileBytes, fn), fn);
+            top = load_prefab(file, made, fn);
+        } else {
+            top = load_gltf(path, made, fn);
+        }
         made.keep = true;
         return top;
     } catch (const jdError& e) {

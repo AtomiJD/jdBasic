@@ -344,3 +344,5 @@ jdb/demos/audio/oxygen_take.wav
 # DOOM port: savegames and settings written into the working directory
 /doomsav*.dsg
 /default.cfg
+# cgltf vendored (single header, MIT) for reading glTF in SCENE.LOAD.
+!libs/cgltf

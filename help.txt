@@ -3249,11 +3249,11 @@ Description: Makes a copy of a node and of every node below it and answers the c
 
 [SCENE.SAVE]
 Syntax: SCENE.SAVE(node, path$)
-Description: Writes a node and everything below it into a file, with the geometries, materials and textures its meshes use. The ending picks the format: .json is a prefab, readable JSON text.
+Description: Writes a node and everything below it into a file, with the geometries, materials and textures its meshes use. The ending picks the format: .json is a prefab, readable JSON text; .gltf and .glb are glTF 2.0, which Blender and three.js read.
 
 [SCENE.LOAD]
 Syntax: SCENE.LOAD(path$) -> node
-Description: Makes the tree a file written by SCENE.SAVE holds and answers its top node, which has no parent. Geometries, materials and textures are made new with each load; SCENE.CLONE makes further copies that share them.
+Description: Makes the tree a file holds (.json prefab, .gltf or .glb, written by SCENE.SAVE or by another program) and answers its top node, which has no parent. Geometries, materials and textures are made new with each load; SCENE.CLONE makes further copies that share them.
 
 [SCENE.COMPARE]
 Syntax: SCENE.COMPARE(path_a$, path_b$, [tolerance]) -> map
