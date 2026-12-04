@@ -18,7 +18,7 @@ OPTION "EXPLICIT"
 
 ' A compiled program sees its own path as the first argument, the interpreter
 ' does not, so the two arguments are read from the end.
-DIM cli = OS.ARGS()
+DIM cli AS ARRAY = OS.ARGS()
 DIM mode$ AS STRING = "concat"
 DIM rounds AS INTEGER = 2000000
 IF LEN(cli) >= 2 THEN
@@ -58,16 +58,16 @@ ELSEIF mode$ = "arg" THEN
 ELSEIF mode$ = "dyn" THEN
     ' STR$ of an element whose kind is known only at run time formats it
     ' several ways and keeps one; the others are released.
-    DIM cells = [1, 2, 3]
+    DIM cells AS ARRAY = [1, 2, 3]
     FOR i = 1 TO rounds
         sink$ = Render$(cells)
     NEXT i
 ELSEIF mode$ = "field" THEN
     ' Fields read out of a map that came through a channel (a VM object):
     ' each read copies, and the copy goes back once it has been used.
-    DIM box = CHAN.OPEN(2)
+    DIM box AS VARIANT = CHAN.OPEN(2)
     CHAN.SEND box, {"NAME": "song/clock", "WAVE": IOTA(256)}
-    DIM msg = CHAN.RECV(box, 100)
+    DIM msg AS VARIANT = CHAN.RECV(box, 100)
     DIM names AS MAP
     i = 0
     DO WHILE i < rounds
@@ -80,15 +80,15 @@ ELSEIF mode$ = "typeof" THEN
     ' TYPEOF answers with one of ten fixed words and hands out a shared
     ' buffer, so this column must stay flat. It used to allocate once per
     ' call, which is what made the 6502 emulator grow by 40 MB a second.
-    DIM probe = 42
+    DIM probe AS INTEGER = 42
     FOR i = 1 TO rounds
         sink$ = TYPEOF(probe)
     NEXT i
 ELSEIF mode$ = "send" THEN
     ' The literal is copied into the channel and freed after the call; the
     ' received object is a VM value the pass releases at its end.
-    DIM box = CHAN.OPEN(2)
-    DIM got = {}
+    DIM box AS VARIANT = CHAN.OPEN(2)
+    DIM got AS VARIANT = {}
     FOR i = 1 TO rounds
         CHAN.SEND box, {"TOPIC": "song/clock", "N": i, "DATA": {"T": i}}
         got = CHAN.RECV(box, 100)
@@ -103,17 +103,17 @@ ENDIF
 PRINT mode$ + " " + STR$(rounds) + " rounds in " + STR$(TICK() - started) + " ms"
 PRINT "sink " + sink$ + " total " + STR$(total)
 
-FUNC Decorate$(n)
+FUNC Decorate$(n AS INTEGER)
     DIM body$ = "row " + STR$(n)
     DIM framed$ = "[" + body$ + "]"
     RETURN framed$
 ENDFUNC
 
-FUNC Measure(s$)
+FUNC Measure(s$) AS INTEGER
     RETURN LEN(s$) + INSTR(s$, "1")
 ENDFUNC
 
-FUNC Render$(v)
+FUNC Render$(v AS ARRAY)
     DIM out$ = ""
     DIM k AS INTEGER
     FOR k = 0 TO LEN(v) - 1

@@ -680,6 +680,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_rc_new",     "__rc_new",     i8_ptr_type, {i8_ptr_type, i32_type}, -1);
     reg("jdb_rc_new_rows", "__rc_new_rows", i8_ptr_type, {i8_ptr_type}, -1);
     reg("jdb_rc_new_flat", "__rc_new_flat", i8_ptr_type, {i8_ptr_type}, -1);
+    reg("jdb_rc_new_map_tree", "__rc_new_map_tree", i8_ptr_type, {i8_ptr_type}, -1);
     reg("jdb_rc_pin_cells", "__rc_pin_cells", void_type, {i8_ptr_type}, -1);
     reg("jdb_rc_pin",     "__rc_pin",     void_type, {i64_type}, -1);
     reg("jdb_rc_own_cells", "__rc_own_cells", void_type, {i64_type}, -1);
@@ -8457,6 +8458,26 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     std::string fn_name = stmt.func_name;
     auto fit = user_functions.find(fn_name);
     if (fit == user_functions.end()) return;
+
+    // -c: every parameter and every FUNC answer names its type, in a module
+    // as in the main file; a $ name is a STRING. The kinds are not guessed.
+    if (strict_mode) {
+        std::string shown = fn_name.rfind("__", 0) == 0 ? fn_name.substr(2) : fn_name;
+        for (const auto& p : stmt.params()) {
+            if (p.name == "THIS" || p.type != VarType::NONE || p.as_variant || p.as_date ||
+                !p.type_name.empty() || (!p.name.empty() && p.name.back() == '$'))
+                continue;
+            report_error(stmt.source_file(), stmt.line,
+                "parameter " + p.name + " of " + shown + " has no type; -c needs AS <type>, "
+                "or AS VARIANT when the kind is not known");
+        }
+        if (stmt.kind == StmtKind::FUNCTION && stmt.return_type == VarType::NONE &&
+            !stmt.declares_variant && !stmt.returns_date && stmt.return_udt().empty() &&
+            !(!fn_name.empty() && fn_name.back() == '$'))
+            report_error(stmt.source_file(), stmt.line,
+                "FUNC " + shown + " has no answer type; -c needs AS <type>, "
+                "or AS VARIANT when the kind is not known");
+    }
     std::string saved_fn_name = current_fn_name;
     current_fn_name = fn_name;
 
@@ -10682,12 +10703,16 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     // c="x" -> STRING, d=CVDATE(..) -> DATE). A bare `DIM x` with neither is the
     // untyped-slot footgun (silent bit-pun on a later foreign assignment), so
     // require the author to commit to a type.
-    if (is_strict_here(stmt.source_file()) &&
-        stmt.var_type == VarType::NONE && !stmt.expr &&
-        (stmt.label.empty() || stmt.label == "__EXPORT__")) {
+    // -c: every DIM names its type, with an initializer or without, in a
+    // module as in the main file; a $ name is a STRING. The initializer's
+    // kind is not guessed.
+    if (strict_mode && stmt.var_type == VarType::NONE && !stmt.declares_variant &&
+        (stmt.label.empty() || stmt.label == "__EXPORT__") &&
+        !(!stmt.var_name.empty() && stmt.var_name.back() == '$') &&
+        stmt.var_name.rfind("__", 0) != 0) {
         report_error(stmt.source_file(), stmt.line,
-            "STRICT: untyped DIM '" + stmt.var_name +
-            "' has no type and no initializer; add `AS <type>` or initialise it");
+            "DIM " + stmt.var_name + " has no type; -c needs AS <type>, "
+            "or AS VARIANT when the kind is not known");
     }
 
     // Phase 4 STRICT: DIM with declared type + initializer must match.
@@ -10796,6 +10821,12 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                 init = LLVMConstInt(i64_type, 0, 0);
                 break;
             case VarType::NONE:
+                // A $ name is a STRING: `DIM q$` starts as "".
+                if (!stmt.var_name.empty() && stmt.var_name.back() == '$' && !stmt.declares_variant) {
+                    tag = JD_TAG_STR;
+                    init = LLVMBuildGlobalStringPtr(builder, "", ".dim_s");
+                    break;
+                }
                 // Bare untyped `DIM x` with no initializer. Give it a concrete
                 // INTEGER slot (numbers are not double-by-default - see STRICT)
                 // so a later `x = <double>` goes through the normal i64<-double
@@ -12256,6 +12287,8 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         // key, and that path returns before the UDT branch below.
         std::string field_name;
         LLVMValueRef field_str;
+        // A key text made for this write: the map keeps its own copy.
+        bool key_made = false;
         if (stmt.index_chain[0]->kind == ExprKind::LITERAL_STRING) {
             field_name = stmt.index_chain[0]->str_val;
             field_str = LLVMBuildGlobalStringPtr(builder, field_name.c_str(), ".fld");
@@ -12265,7 +12298,18 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             ScopedLeafTag _lt(this, JD_TAG_STR);
             TypedValue key_tv = codegen_expr(*stmt.index_chain[0]);
             field_str = to_string_ptr(key_tv);
+            key_made = !std::getenv("JDB_NO_STROWN") &&
+                ((key_tv.tag == JD_TAG_STR &&
+                  (key_tv.owned || expr_yields_fresh_string(*stmt.index_chain[0]))) ||
+                 key_tv.tag == JD_TAG_I64 || jd_is_f64_tag(key_tv.tag) ||
+                 key_tv.tag == JD_TAG_DATE);
         }
+        auto drop_key = [&]() {
+            if (!key_made) return;
+            auto& drop = runtime_funcs["__str_drop"];
+            LLVMValueRef d[] = { field_str };
+            LLVMBuildCall2(builder, drop.fn_type, drop.fn, d, 1, "");
+        };
         // An array element whose cell type is not known statically is read
         // with its own tag, so the entry keeps the type the cell had.
         TypedValue val_tv{ nullptr, JD_TAG_F64 };
@@ -12355,6 +12399,7 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
                 LLVMValueRef args[] = { obj_ptr, field_str, fval };
                 LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 3, "");
             }
+            drop_key();
             return;
         }
 
@@ -12564,6 +12609,9 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             LLVMValueRef args[] = { arr_ptr, idx_tv.val, coerce_to(val_tv, f64_type) };
             LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "");
         }
+        // The map keeps a copy of the key.
+        if (val_tv.tag != JD_TAG_STR)
+            drop_fresh_temp(*stmt.index_chain.back(), idx_tv);
         return;
     }
 
@@ -15615,7 +15663,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 body = codegen_expr(*expr.right);
             }
             // A number, text, truth value or comparison cannot carry a
-            // capture out.
+            // capture out, nor can arithmetic: its answer is a new value
+            // even when an operand is a container.
             bool plain_answer = body.tag == JD_TAG_F64 || body.tag == JD_TAG_I64 ||
                                 body.tag == JD_TAG_BOOL || body.tag == JD_TAG_STR ||
                                 body.tag == JD_TAG_DATE;
@@ -15624,6 +15673,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 case TokenType::EQ: case TokenType::NE: case TokenType::ASSIGN:
                 case TokenType::LT: case TokenType::LE:
                 case TokenType::GT: case TokenType::GE:
+                case TokenType::PLUS: case TokenType::MINUS:
+                case TokenType::STAR: case TokenType::SLASH:
+                case TokenType::BACKSLASH: case TokenType::CARET:
+                case TokenType::MOD:
                     plain_answer = true; break;
                 default: break;
                 }
@@ -18445,18 +18498,55 @@ LLVMValueRef LLVMCodegen::build_compiled_call_wrapper(const std::string& fn_name
                 break;
             }
             case JD_TAG_NATIVE_MAP: {
-                // A map that came across as a VM value is rebuilt here.
+                // A map that came across as a VM value is rebuilt here, and
+                // counted, so what the call does not keep of it is freed
+                // when the call is over.
                 LLVMValueRef as_ptr = LLVMBuildIntToPtr(builder, bits, i8_ptr_type, "cfn_ptr");
                 auto* unbox = get_runtime_func("__jdrt_handle_to_map");
                 if (unbox) {
+                    LLVMValueRef is_handle = LLVMBuildICmp(builder, LLVMIntEQ, tag,
+                        LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "cfn_ishandle");
+                    LLVMBasicBlockRef bb_from = LLVMGetInsertBlock(builder);
+                    LLVMBasicBlockRef bb_vm = LLVMAppendBasicBlock(current_fn, "cfn.unbox");
+                    LLVMBasicBlockRef bb_go = LLVMAppendBasicBlock(current_fn, "cfn.map");
+                    LLVMBuildCondBr(builder, is_handle, bb_vm, bb_go);
+                    LLVMPositionBuilderAtEnd(builder, bb_vm);
                     LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
                     LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
                     LLVMValueRef uargs[] = { rt, bits };
                     LLVMValueRef built = LLVMBuildCall2(builder, unbox->fn_type, unbox->fn,
                                                         uargs, 2, "cfn_unbox");
-                    LLVMValueRef is_handle = LLVMBuildICmp(builder, LLVMIntEQ, tag,
-                        LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "cfn_ishandle");
-                    as_ptr = LLVMBuildSelect(builder, is_handle, built, as_ptr, "cfn_map");
+                    if (rc_on && !rc_escape) {
+                        auto& tree = runtime_funcs["__rc_new_map_tree"];
+                        built = LLVMBuildCall2(builder, tree.fn_type, tree.fn, &built, 1, "cfn_tree");
+                    }
+                    LLVMBasicBlockRef bb_vm_end = LLVMGetInsertBlock(builder);
+                    LLVMBuildBr(builder, bb_go);
+                    // Anything else but a native map (a number, a text, no
+                    // value) holds no map: its bits are never read as one,
+                    // the FUNC gets an empty map of its own.
+                    LLVMPositionBuilderAtEnd(builder, bb_from);
+                    LLVMInstructionEraseFromParent(LLVMGetBasicBlockTerminator(bb_from));
+                    LLVMBasicBlockRef bb_chk = LLVMAppendBasicBlock(current_fn, "cfn.chk");
+                    LLVMBasicBlockRef bb_empty = LLVMAppendBasicBlock(current_fn, "cfn.empty");
+                    LLVMBuildCondBr(builder, is_handle, bb_vm, bb_chk);
+                    LLVMPositionBuilderAtEnd(builder, bb_chk);
+                    LLVMValueRef is_native = LLVMBuildICmp(builder, LLVMIntEQ, tag,
+                        LLVMConstInt(i32_type, JD_TAG_NATIVE_MAP, 0), "cfn_isnative");
+                    LLVMBuildCondBr(builder, is_native, bb_go, bb_empty);
+                    LLVMPositionBuilderAtEnd(builder, bb_empty);
+                    auto& mnew = runtime_funcs["__map_new"];
+                    LLVMValueRef empty = LLVMBuildCall2(builder, mnew.fn_type, mnew.fn,
+                                                        nullptr, 0, "cfn_empty");
+                    empty = rc_born(empty, JD_TAG_NATIVE_MAP);
+                    LLVMBasicBlockRef bb_empty_end = LLVMGetInsertBlock(builder);
+                    LLVMBuildBr(builder, bb_go);
+                    LLVMPositionBuilderAtEnd(builder, bb_go);
+                    LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "cfn_map");
+                    LLVMValueRef vals[] = { built, as_ptr, empty };
+                    LLVMBasicBlockRef from[] = { bb_vm_end, bb_chk, bb_empty_end };
+                    LLVMAddIncoming(phi, vals, from, 3);
+                    as_ptr = phi;
                 }
                 inner.push_back(as_ptr);
                 break;

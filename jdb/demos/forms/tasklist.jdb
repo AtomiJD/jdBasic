@@ -12,11 +12,11 @@ DIM lblClock AS DOUBLE = 0
 DIM tasks_added AS INTEGER = 0
 DIM btn1 AS INTEGER = 0
 
-SUB MAIN_LOAD(e)
+SUB MAIN_LOAD(e AS ARRAY)
     FORM.SET(txtTask, "FOCUS")
 ENDSUB
 
-SUB BTNADD_CLICK(e)
+SUB BTNADD_CLICK(e AS ARRAY)
     DIM task AS STRING = FORM.GET(txtTask, "TEXT")
     IF task = "" THEN
         MSGBOX("Type a task first.", 48, "Task List")
@@ -28,7 +28,7 @@ SUB BTNADD_CLICK(e)
     tasks_added = tasks_added + 1
 ENDSUB
 
-SUB BTNEDIT_CLICK(e)
+SUB BTNEDIT_CLICK(e AS ARRAY)
     DIM idx AS INTEGER = FORM.GET(lstTasks, "SELINDEX")
     IF idx < 0 THEN
         MSGBOX("Select a task to edit.", 48, "Task List")
@@ -52,7 +52,7 @@ SUB BTNEDIT_CLICK(e)
     ENDIF
 ENDSUB
 
-SUB BTNDONE_CLICK(e)
+SUB BTNDONE_CLICK(e AS ARRAY)
     DIM idx AS INTEGER = FORM.GET(lstTasks, "SELINDEX")
     IF idx < 0 THEN
         MSGBOX("Select a task to remove.", 48, "Task List")
@@ -72,19 +72,19 @@ SUB BTNDONE_CLICK(e)
     FORM.SET(lstTasks, "ITEMS", items)
 ENDSUB
 
-SUB LSTTASKS_DBLCLICK(e)
+SUB LSTTASKS_DBLCLICK(e AS ARRAY)
     MSGBOX("Task: " + e[0]{"text"}, 64, "Task List")
 ENDSUB
 
-SUB TMRCLOCK_TICK(e)
+SUB TMRCLOCK_TICK(e AS ARRAY)
     FORM.SET(lblClock, "TEXT", TIME$())
 ENDSUB
 
-SUB MAIN_UNLOAD(e)
+SUB MAIN_UNLOAD(e AS ARRAY)
     PRINT "Session over - "; tasks_added; " task(s) added."
 ENDSUB
 
-SUB BTN1_CLICK(e)
+SUB BTN1_CLICK(e AS ARRAY)
     FORM.SET(btn1, "ENABLED", FALSE)
 ENDSUB
 

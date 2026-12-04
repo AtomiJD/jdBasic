@@ -400,7 +400,7 @@ ENDFUNC
 ' The same, with a guess of what is left to pay. The guess is called
 ' with the node and the target and must never ask for more than the
 ' real remainder.
-EXPORT FUNC ASTAR(g AS MAP, a$, b$, guess) AS MAP
+EXPORT FUNC ASTAR(g AS MAP, a$, b$, guess AS VARIANT) AS MAP
     DIM plan AS MAP = Routes(g, a$, b$, guess, TRUE)
     RETURN Walked(plan, a$, b$)
 ENDFUNC
@@ -629,7 +629,7 @@ ENDFUNC
 
 ' Dijkstra, or A star when a guess is given. Stops as soon as the
 ' target is settled.
-FUNC Routes(g AS MAP, from$, target$, guess, guided AS BOOLEAN) AS MAP
+FUNC Routes(g AS MAP, from$, target$, guess AS VARIANT, guided AS BOOLEAN) AS MAP
     DIM cost AS MAP
     DIM prev AS MAP
     DIM settled AS MAP

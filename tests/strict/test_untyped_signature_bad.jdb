@@ -1,0 +1,11 @@
+' -c refuses a parameter and a FUNC answer without AS; a $ name is a STRING.
+FUNC Twice(n) AS INTEGER
+    RETURN n * 2
+ENDFUNC
+FUNC Half(n AS DOUBLE)
+    RETURN n / 2
+ENDFUNC
+FUNC Named$(who$)
+    RETURN "hi " + who$
+ENDFUNC
+PRINT Twice(2); Half(4); Named$("x")

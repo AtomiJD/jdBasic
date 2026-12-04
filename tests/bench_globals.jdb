@@ -8,14 +8,14 @@
 ' never touches a name, so a divergence between it and the rest points at the
 ' global path rather than at the machine being busy.
 
-DIM t0
-DIM t1
-DIM i
-DIM n
+DIM t0 AS DOUBLE
+DIM t1 AS DOUBLE
+DIM i AS INTEGER
+DIM n AS INTEGER
 n = 300000
 
-DIM s
-DIM a_rather_long_global_variable_name
+DIM s AS INTEGER
+DIM a_rather_long_global_variable_name AS INTEGER
 DIM q$
 DIM a_rather_long_global_string_name$
 
@@ -47,9 +47,9 @@ NEXT i
 t1 = TICK()
 PRINT "long name,  string  "; t1 - t0; " ms"
 
-FUNC LOCALS_LOOP(rounds)
-    DIM k
-    DIM acc
+FUNC LOCALS_LOOP(rounds AS INTEGER) AS INTEGER
+    DIM k AS INTEGER
+    DIM acc AS INTEGER
     acc = 0
     FOR k = 1 TO rounds
         acc = acc + k
@@ -58,7 +58,7 @@ FUNC LOCALS_LOOP(rounds)
 ENDFUNC
 
 t0 = TICK()
-DIM r
+DIM r AS INTEGER
 r = LOCALS_LOOP(n)
 t1 = TICK()
 PRINT "locals, control     "; t1 - t0; " ms"

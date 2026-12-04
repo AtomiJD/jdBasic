@@ -276,7 +276,7 @@ mv_y = "hello"
 Assert(mv_x = 42, "DIM a AS INT, b AS STR: int")
 Assert(mv_y = "hello", "DIM a AS INT, b AS STR: str")
 
-DIM mv_p AS DOUBLE = 10, mv_q = 20, mv_r = 30
+DIM mv_p AS DOUBLE = 10, mv_q AS DOUBLE = 20, mv_r AS DOUBLE = 30
 Assert(mv_p + mv_q + mv_r = 60, "DIM with inits")
 
 DIM mv_m AS INTEGER = 5, mv_n AS DOUBLE = 3.5
@@ -565,13 +565,13 @@ IF TRUE THEN ol = 99
 Assert(ol = 99, "one-line if")
 
 ' One-liner IF with multiple statements (colon-separated)
-DIM ol_a AS DOUBLE = 0 : DIM ol_b = 0
+DIM ol_a AS DOUBLE = 0 : DIM ol_b AS DOUBLE = 0
 IF TRUE THEN ol_a = 1 : ol_b = 2
 Assert(ol_a = 1, "one-liner multi-stmt THEN a")
 Assert(ol_b = 2, "one-liner multi-stmt THEN b")
 
 ' One-liner: false branch should NOT execute any colon-separated stmt
-DIM ol_c AS DOUBLE = 0 : DIM ol_d = 0
+DIM ol_c AS DOUBLE = 0 : DIM ol_d AS DOUBLE = 0
 IF FALSE THEN ol_c = 1 : ol_d = 2
 Assert(ol_c = 0, "one-liner false: skip a")
 Assert(ol_d = 0, "one-liner false: skip b")
@@ -582,13 +582,13 @@ IF FALSE THEN ol_e = 1 ELSE ol_e = 2
 Assert(ol_e = 2, "one-liner IF ELSE")
 
 ' One-liner IF ELSE with multi-stmt in THEN
-DIM ol_f AS DOUBLE = 0 : DIM ol_g = 0
+DIM ol_f AS DOUBLE = 0 : DIM ol_g AS DOUBLE = 0
 IF TRUE THEN ol_f = 10 : ol_g = 20 ELSE ol_f = 30 : ol_g = 40
 Assert(ol_f = 10, "one-liner true: THEN a")
 Assert(ol_g = 20, "one-liner true: THEN b")
 
 ' One-liner IF ELSE with multi-stmt in ELSE
-DIM ol_h AS DOUBLE = 0 : DIM ol_i = 0
+DIM ol_h AS DOUBLE = 0 : DIM ol_i AS DOUBLE = 0
 IF FALSE THEN ol_h = 10 : ol_i = 20 ELSE ol_h = 30 : ol_i = 40
 Assert(ol_h = 30, "one-liner false: ELSE a")
 Assert(ol_i = 40, "one-liner false: ELSE b")

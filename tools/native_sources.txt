@@ -44,6 +44,12 @@ tests/regression/*.jdb
 tests/native/*.jdb
 tests/strict/*.jdb
 
+# The programs tests/memory_check.sh compiles besides the regression tests.
+tests/leak/leak_patterns.jdb
+tests/ffi/test_ffi_double.jdb
+tests/jdlibs/jdweb_selftest.jdb
+tests/leak/leak_server.jdb
+
 # The VB6 pack's README shows "jdBasic.exe -c demos\tasklist.jdb".
 jdb/demos/forms/tasklist.jdb
 

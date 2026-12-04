@@ -18,8 +18,8 @@
 
 OPTION "EXPLICIT"
 
-FUNC Rows(req)
-    DIM rows = []
+FUNC Rows(req AS MAP) AS STRING
+    DIM rows AS ARRAY = []
     DIM i AS INTEGER
     FOR i = 1 TO 20
         rows = APPEND(rows, {"id": i, "name": "item " + STR$(i), "tags": ["a", "b"]})
@@ -27,9 +27,9 @@ FUNC Rows(req)
     RETURN JSON.STRINGIFY$({"count": LEN(rows), "rows": rows})
 ENDFUNC
 
-FUNC Echo(req)
+FUNC Echo(req AS MAP) AS MAP
     DIM body$ AS STRING = "" + req{"body"}
-    DIM parts = SPLIT(body$, ",")
+    DIM parts AS ARRAY = SPLIT(body$, ",")
     RETURN {"parts": parts, "n": LEN(parts), "first": parts[0]}
 ENDFUNC
 
@@ -39,25 +39,25 @@ DIM last_text$ AS STRING = ""
 
 DIM wait_marks$ AS STRING = ""
 
-FUNC Mark(req)
+FUNC Mark(req AS MAP) AS STRING
     wait_marks$ = wait_marks$ + " " + STR$(SYS.HEAP())
     RETURN "ok"
 ENDFUNC
 
-FUNC Done(req)
+FUNC Done(req AS MAP) AS STRING
     HTTP.SERVER.STOP
     RETURN "bye"
 ENDFUNC
 
 ' Keeps the request's results in globals, as a server keeps its latest state.
-FUNC Store(req)
+FUNC Store(req AS MAP) AS STRING
     last_rows = [1, 2, 3, "x" + STR$(LEN(last_text$))]
     last_map = {"n": LEN(last_rows), "tag": "t" + STR$(LEN(last_rows))}
     last_text$ = "seen " + STR$(last_map{"n"})
     RETURN last_text$
 ENDFUNC
 
-DIM cli = OS.ARGS()
+DIM cli AS ARRAY = OS.ARGS()
 DIM pattern$ AS STRING = "httpget"
 DIM rounds AS INTEGER = 20000
 IF LEN(cli) >= 2 THEN
@@ -103,7 +103,7 @@ ENDIF
 ' The requests and the readings happen inside one FUNC call: like a server
 ' parked in HTTP.SERVER.WAIT, the program reaches no loop pass at its top
 ' level in between, where what a global let go of would be freed.
-FUNC Drive$(which$, base$, per_third)
+FUNC Drive$(which$, base$, per_third AS DOUBLE)
     DIM marks$ AS STRING = ""
     DIM got$ AS STRING = ""
     DIM third AS INTEGER
@@ -128,12 +128,12 @@ ENDFUNC
 
 DIM marks$ AS STRING = ""
 IF pattern$ = "httpwait" THEN
-    DIM me = OS.ARGS()
-    DIM client_args = ["client", STR$(per_third)]
+    DIM me AS ARRAY = OS.ARGS()
+    DIM client_args AS ARRAY = ["client", STR$(per_third)]
     IF OS.FEATURE("INTERPRETER") THEN client_args = [me[0], "client", STR$(per_third)]
-    DIM client = OS.SPAWN(OS.SELF$(), client_args)
+    DIM client AS INTEGER = OS.SPAWN(OS.SELF$(), client_args)
     HTTP.SERVER.WAIT
-    DIM ended = OS.WAIT(client, 60000)
+    DIM ended AS INTEGER = OS.WAIT(client, 60000)
     marks$ = wait_marks$
 ELSE
     marks$ = Drive$(pattern$, base$, per_third)

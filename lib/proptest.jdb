@@ -437,7 +437,7 @@ ENDFUNC
 
 ' Draws one input, shows it in gShownText$, and answers whether the
 ' property held; a property that throws does not hold.
-FUNC Holds(prop, spec$, kind$) AS BOOLEAN
+FUNC Holds(prop AS VARIANT, spec$, kind$) AS BOOLEAN
     DIM held AS BOOLEAN = FALSE
     gErrorText$ = ""
     IF kind$ = "num" THEN
@@ -498,7 +498,7 @@ FUNC ShowDraw$(spec$, kind$)
     RETURN ShowMap$(spec$, DrawMap(spec$))
 ENDFUNC
 
-FUNC Fails(prop, spec$, kind$, cand AS ARRAY) AS BOOLEAN
+FUNC Fails(prop AS VARIANT, spec$, kind$, cand AS ARRAY) AS BOOLEAN
     gMode = 1
     gChoices = cand
     gPos = 0
@@ -518,7 +518,7 @@ FUNC Simpler(a AS ARRAY, b AS ARRAY) AS BOOLEAN
     RETURN FALSE
 ENDFUNC
 
-FUNC Accepts(prop, spec$, kind$, cand AS ARRAY) AS BOOLEAN
+FUNC Accepts(prop AS VARIANT, spec$, kind$, cand AS ARRAY) AS BOOLEAN
     IF gCalls >= gMaxCalls THEN RETURN FALSE
     IF NOT Fails(prop, spec$, kind$, cand) THEN RETURN FALSE
     DIM used AS ARRAY = CopyNums(gUsed)
@@ -565,7 +565,7 @@ ENDFUNC
 
 ' Lowers entry at (and at_b, when it is 0 or more, to the same value) as far
 ' as the property keeps failing.
-FUNC LowerEntry(prop, spec$, kind$, at AS DOUBLE, at_b AS DOUBLE) AS BOOLEAN
+FUNC LowerEntry(prop AS VARIANT, spec$, kind$, at AS DOUBLE, at_b AS DOUBLE) AS BOOLEAN
     IF at >= LEN(gBest) ORELSE at_b >= LEN(gBest) THEN RETURN FALSE
     DIM hi_v AS DOUBLE = gBest[at]
     IF hi_v <= 0 THEN RETURN FALSE
@@ -591,7 +591,7 @@ FUNC LowerEntry(prop, spec$, kind$, at AS DOUBLE, at_b AS DOUBLE) AS BOOLEAN
     RETURN moved
 ENDFUNC
 
-SUB Shrink(prop, spec$, kind$, start_choices AS ARRAY, max_calls AS DOUBLE)
+SUB Shrink(prop AS VARIANT, spec$, kind$, start_choices AS ARRAY, max_calls AS DOUBLE)
     gBest = CopyNums(start_choices)
     gShrinks = 0
     gCalls = 0
@@ -634,7 +634,7 @@ FUNC OptNumber(opts AS VARIANT, key$, fallback AS DOUBLE) AS DOUBLE
     RETURN opts{key$}
 ENDFUNC
 
-FUNC RunProperty(gen$, prop, opts AS MAP) AS MAP
+FUNC RunProperty(gen$, prop AS VARIANT, opts AS MAP) AS MAP
     DIM kind$ = KindOf$(gen$)
     DIM runs AS INTEGER = CINT(OptNumber(opts, "runs", 100))
     DIM seed AS DOUBLE = OptNumber(opts, "seed", (NOW_EPOCH() * 1000.0 + TICK()) MOD 2147483646 + 1)
@@ -685,13 +685,13 @@ ENDFUNC
 ' (the input after shrinking), shrinks, calls and error (the message when the
 ' minimal input made the property throw). Options: runs (100), seed (from
 ' the clock), max_shrinks (2000 property calls while shrinking).
-EXPORT FUNC FALSIFY(gen$, prop, opts AS VARIANT = 0) AS MAP
+EXPORT FUNC FALSIFY(gen$, prop AS VARIANT, opts AS VARIANT = 0) AS MAP
     RETURN RunProperty(gen$, prop, opts)
 ENDFUNC
 
 ' The same as one TESTKIT assertion: it passes when the property holds for
 ' every input, and fails with the minimal input and the seed that replays it.
-EXPORT SUB FORALL(name$, gen$, prop, opts AS VARIANT = 0)
+EXPORT SUB FORALL(name$, gen$, prop AS VARIANT, opts AS VARIANT = 0)
     DIM rep AS MAP = RunProperty(gen$, prop, opts)
     DIM runs AS DOUBLE = rep{"runs"}
     DIM seed AS DOUBLE = rep{"seed"}
