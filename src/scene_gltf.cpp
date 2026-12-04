@@ -492,6 +492,28 @@ std::string decoded(const char* uri) {
 }
 
 // The "scene" member of the extras of an object, parsed; false without one.
+// Pictures the extras name by a path: one is kept when it lies below the
+// folder of the glTF file, or is relative without ".."; any other is taken
+// out, so the object is made without that picture.
+void keep_pictures_below(Json& extras, const std::string& folder) {
+    auto slashed = [](std::string t) {
+        for (char& c : t)
+            if (c == '\\') c = '/';
+        return t;
+    };
+    const std::string home = slashed(folder);
+    for (auto& m : extras.members) {
+        if (m.second.type != Json::Text || m.second.text.empty()) continue;
+        const std::string& name = m.first;
+        const bool picture = name == "file" || (name.size() >= 3 && name.compare(name.size() - 3, 3, "map") == 0);
+        if (!picture) continue;
+        const std::string path = slashed(m.second.text);
+        const bool beside = !home.empty() && path.size() > home.size() && path.compare(0, home.size(), home) == 0 &&
+                            stays_below(path.substr(home.size()));
+        if (!beside && !stays_below(path)) m.second.text.clear();
+    }
+}
+
 // The extras of a mesh are known by their place in the JSON text only.
 bool scene_extras(const cgltf_data* d, const cgltf_extras& extras, Json& out, const char* fn) {
     std::string text;
@@ -619,6 +641,7 @@ struct Reader {
         int64_t h = 0;
         if (own) {
             h = make("texture", made.textures);
+            keep_pictures_below(extras, folder);
             apply_entry(h, extras, [](const Json&) { return (int64_t)0; }, {}, fn);
         } else if (t->image && t->image->uri && std::strncmp(t->image->uri, "data:", 5) != 0) {
             const std::string uri = decoded(t->image->uri);
@@ -660,6 +683,7 @@ struct Reader {
             if (!kind || kind->type != Json::Text) fail(fn, "the extras of a material have no \"kind\"");
             h = make(kind->text, made.materials);
             if (!is_material(find(h)->kind)) fail(fn, "\"" + kind->text + "\" in the extras of a material is not a material");
+            keep_pictures_below(extras, folder);
             apply_entry(h, extras, [&](const Json& n) -> int64_t {
                 if (n.type != Json::Number || !std::isfinite(n.number) || n.number != std::floor(n.number) ||
                     n.number < 0 || n.number >= (double)d->textures_count)
@@ -1000,6 +1024,8 @@ int64_t load_gltf(const std::string& path, Made& made, const char* fn) {
             const char* comma = std::strchr(b.uri, ',');
             if (!comma || comma - b.uri < 7 || std::strncmp(comma - 7, ";base64", 7) != 0)
                 fail(fn, "a buffer as data: text is not base64");
+            if (b.size > std::strlen(comma + 1) / 4 * 3 + 3)
+                fail(fn, "a buffer as data: text is shorter than the file says");
             r = cgltf_load_buffer_base64(&options, b.size, comma + 1, &b.data);
             if (r != cgltf_result_success) fail(fn, "the base64 text of a buffer is cut off or wrong");
             b.data_free_method = cgltf_data_free_method_memory_free;
