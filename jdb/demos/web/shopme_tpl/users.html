@@ -1,0 +1,35 @@
+<style>
+  header{flex-wrap:wrap;}
+  form.add[hidden]{display:none;}
+  .urow .tools{display:flex;gap:8px;align-items:center;}
+  .urow .tag{color:var(--mut);font-size:12px;margin-left:10px;font-weight:400;}
+  .formerr{color:var(--red);font-size:13px;min-height:18px;padding:4px 22px 0;}
+</style>
+<form class='add' id='userForm' hidden>
+  <input class='grow' name='uname' placeholder='Name' autocomplete='off' maxlength='40'>
+  <button type='submit'>Benutzer anlegen</button>
+</form>
+<div class='formerr' id='formErr'></div>
+<div class='wrap'><div id='ulist'></div></div>
+<script>
+const ERR={'user already exists':'Den Benutzer gibt es schon.','name required':'Bitte einen Namen angeben.','only the admin may do this':'Das darf nur der Admin.'};
+let me={name:'',admin:false};
+async function api(path,data){
+  const opt=data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{};
+  const r=await fetch(path,opt);if(r.status===401){location='/login';return {};}return r.json();}
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;}
+function btn(label,cls,fn){const b=el('button',cls,label);b.type='button';b.addEventListener('click',fn);return b;}
+function fail(e){document.getElementById('formErr').textContent=ERR[e]||e||'';}
+async function post(path,data){fail('');const r=await api(path,data);if(r.error)fail(r.error);loadU();}
+async function loadU(){const res=await api('/api/users');const list=document.getElementById('ulist');list.innerHTML='';
+  for(const u of (res.users||[])){const row=el('div','urow');const nm=el('span','uname',u.name);
+    const isAdmin=u.name===res.admin;
+    nm.appendChild(el('span','tag',isAdmin?'Admin':(u.claimed?'':'noch nie angemeldet')));row.appendChild(nm);
+    if(me.admin&&!isAdmin){const tools=el('div','tools');
+      if(u.claimed){let armedR=false;const reset=btn('Passwort zurücksetzen','ghost',()=>{if(!armedR){armedR=true;reset.textContent='Wirklich zurücksetzen?';return;}post('/api/users/reset',{id:u.id});});tools.appendChild(reset);}
+      let armed=false;const del=btn('Entfernen','ghost',()=>{if(!armed){armed=true;del.textContent='Wirklich entfernen?';return;}post('/api/users/delete',{id:u.id});});
+      tools.appendChild(del);row.appendChild(tools);}
+    list.appendChild(row);}}
+document.getElementById('userForm').addEventListener('submit',ev=>{ev.preventDefault();const f=ev.target;const name=f.uname.value.trim();if(!name)return;f.reset();post('/api/users/create',{name:name});});
+(async function(){const got=await api('/api/me');if(got&&got.name)me=got;document.getElementById('userForm').hidden=!me.admin;loadU();})();
+</script>

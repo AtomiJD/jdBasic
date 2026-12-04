@@ -1,0 +1,248 @@
+' shopme driven over HTTP: the app is started as its own process on a fresh
+' database, then users sign in and fill, tick off, reorder and clear the
+' lists; the remembered names and the rights of the admin are checked.
+'
+' Interpreted only: the test starts the app with the running jdBasic.
+'   JDBASIC_PATH=lib jdBasic jdb/demos/web/shopme_test.jdb
+IMPORT TESTKIT, JDWEB
+
+DIM PORT AS INTEGER = 18483
+DIM gArgs AS ARRAY = OS.ARGS()
+DIM gScript$ = gArgs[0]
+DIM gDir$ = PATH.DIRNAME$(gScript$)
+DIM gTok AS MAP
+DIM gPid AS DOUBLE = 0
+
+FUNC Ask(who$, method$, path$, body AS VARIANT = 0) AS MAP
+    DIM headers AS MAP
+    IF who$ <> "" THEN headers{"Cookie"} = "jdwsession=" + gTok{who$}
+    DIM text$ = ""
+    IF TYPEOF(body) = "OBJECT" THEN text$ = JSON.STRINGIFY$(body)
+    RETURN JDWEB.FETCH(PORT, method$, path$, text$, headers)
+ENDFUNC
+
+FUNC Parsed(response AS MAP) AS MAP
+    DIM text$ = response{"body"}
+    RETURN JSON.PARSE(text$)
+ENDFUNC
+
+SUB SignIn(who$)
+    DIM r AS MAP = Ask("", "POST", "/api/login", {"name": who$, "password": "pw-" + who$})
+    gTok{who$} = JDWEB.COOKIE_OF$(r, "jdwsession")
+ENDSUB
+
+FUNC PutOn(who$, list_key$, name$) AS MAP
+    RETURN Parsed(Ask(who$, "POST", "/api/items/add", {"list": list_key$, "name": name$}))
+ENDFUNC
+
+' The names on a list, in order, joined with commas; ticked ones in brackets.
+FUNC Names$(list_key$)
+    DIM items AS ARRAY = Parsed(Ask("ann", "GET", "/api/state?list=" + list_key$)){"items"}
+    DIM parts AS ARRAY = []
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(items) - 1
+        DIM n$ = items[i]{"name"}
+        IF items[i]{"done"} <> 0 THEN n$ = "(" + n$ + ")"
+        PUSH(parts, n$)
+    NEXT i
+    RETURN JOIN(parts, ",")
+ENDFUNC
+
+FUNC Known$()
+    DIM names AS ARRAY = Parsed(Ask("ann", "GET", "/api/state")){"known"}
+    RETURN JOIN(SORT(names), ",")
+ENDFUNC
+
+FUNC ServerUp() AS BOOLEAN
+    DIM tries AS INTEGER = 0
+    FOR tries = 1 TO 100
+        DIM up AS BOOLEAN = FALSE
+        TRY
+            DIM r AS MAP = JDWEB.FETCH(PORT, "GET", "/login")
+            up = (r{"status"} = 200)
+        CATCH
+            up = FALSE
+        ENDTRY
+        IF up THEN RETURN TRUE
+        SLEEP 100
+    NEXT tries
+    RETURN FALSE
+ENDFUNC
+
+SUB StartApp()
+    gPid = OS.SPAWN(OS.SELF$(), [PATH.JOIN$(gDir$, "shopme.jdb"), gConfig$], {"output": PATH.JOIN$(gWork$, "app.log"), "hidden": TRUE})
+ENDSUB
+
+SUB Checks()
+    TESTKIT.SUITE("home screen")
+    DIM manifest AS MAP = Ask("", "GET", "/manifest.json")
+    TESTKIT.ISTRUE(manifest{"status"} = 200 ANDALSO Parsed(manifest){"display"} = "standalone", "the manifest is served without a sign-in")
+    DIM icon AS MAP = Ask("", "GET", "/icon-192.png")
+    TESTKIT.ISTRUE(icon{"status"} = 200 ANDALSO MID$("" + icon{"body"}, 1, 3) = "PNG", "so is an icon, as a PNG")
+    DIM touch AS MAP = Ask("", "GET", "/apple-touch-icon.png")
+    TESTKIT.EQ(touch{"status"}, 200, "and the icon an iPhone asks for by name")
+    DIM head AS MAP = Ask("", "GET", "/login")
+    TESTKIT.ISTRUE(INSTR("" + head{"body"}, "rel='manifest'") >= 0 ANDALSO INSTR("" + head{"body"}, "apple-touch-icon") >= 0, "the pages link the manifest and the icon")
+
+    TESTKIT.SUITE("sign-in")
+    DIM anon AS MAP = Ask("", "GET", "/api/state")
+    TESTKIT.EQ(anon{"status"}, 401, "the lists need a sign-in")
+    DIM stranger AS MAP = Parsed(Ask("", "POST", "/api/login", {"name": "mallory", "password": "x"}))
+    TESTKIT.EQ(stranger{"error"}, "unknown user", "a name outside the config cannot sign in")
+    SignIn("boss")
+    SignIn("ann")
+    SignIn("bob")
+    TESTKIT.ISTRUE(LEN("" + gTok{"ann"}) > 20 ANDALSO LEN("" + gTok{"bob"}) > 20, "seeded users get a session")
+    DIM html AS MAP = Ask("ann", "GET", "/")
+    TESTKIT.ISTRUE(html{"status"} = 200 ANDALSO INSTR("" + html{"body"}, "addForm") >= 0, "the signed-in page carries the add form")
+
+    DIM bought AS MAP = Ask("ann", "GET", "/done")
+    TESTKIT.ISTRUE(bought{"status"} = 200 ANDALSO INSTR("" + bought{"body"}, "doneBox") >= 0, "and the page of the ticked items")
+    TESTKIT.ISTRUE(INSTR("" + Ask("", "GET", "/done"){"body"}, "doneBox") < 0, "which needs a sign-in too")
+
+    TESTKIT.SUITE("lists")
+    DIM start AS MAP = Parsed(Ask("ann", "GET", "/api/state"))
+    DIM lists AS ARRAY = start{"lists"}
+    TESTKIT.EQ(LEN(lists), 3, "the lists of the config are there")
+    TESTKIT.EQ(start{"list"}, "one", "without a choice the first list is shown")
+    DIM milk AS MAP = PutOn("ann", "one", "Milk")
+    DIM eggs AS MAP = PutOn("bob", "one", "Eggs")
+    DIM salt AS MAP = PutOn("ann", "one", "Salt")
+    DIM soap AS MAP = PutOn("bob", "two", "Soap")
+    DIM id_milk AS DOUBLE = milk{"id"}
+    DIM id_eggs AS DOUBLE = eggs{"id"}
+    DIM id_salt AS DOUBLE = salt{"id"}
+    DIM id_soap AS DOUBLE = soap{"id"}
+    TESTKIT.EQ(Names$("one"), "Milk,Eggs,Salt", "items go to the end of their list")
+    TESTKIT.EQ(Names$("two"), "Soap", "each list keeps its own items")
+    DIM nowhere AS MAP = Ask("ann", "POST", "/api/items/add", {"list": "nine", "name": "X"})
+    TESTKIT.EQ(nowhere{"status"}, 400, "an unknown list is refused")
+    DIM nameless AS MAP = Ask("ann", "POST", "/api/items/add", {"list": "one", "name": "  "})
+    TESTKIT.EQ(nameless{"status"}, 400, "an item needs a name")
+    DIM twice AS MAP = PutOn("bob", "one", "milk")
+    TESTKIT.ISTRUE(twice{"existed"} = TRUE ANDALSO twice{"id"} = id_milk, "a name already on the list is not added twice")
+    TESTKIT.EQ(Names$("one"), "Milk,Eggs,Salt", "and the list stays as it was")
+    DIM quoted AS MAP = PutOn("ann", "three", "it's <b>")
+    TESTKIT.EQ(Names$("three"), "it's <b>", "quotes in a name are stored as text")
+    DIM counted AS ARRAY = Parsed(Ask("ann", "GET", "/api/state?list=two")){"lists"}
+    DIM first AS MAP = counted[0]
+    TESTKIT.EQ(first{"open"}, 3, "a list reports how many items are open")
+
+    TESTKIT.SUITE("order")
+    DIM o1 AS MAP = Ask("bob", "POST", "/api/items/order", {"list": "one", "ids": [id_salt, id_milk, id_eggs]})
+    TESTKIT.EQ(Names$("one"), "Salt,Milk,Eggs", "the order of a list can be changed")
+    DIM o2 AS MAP = Ask("ann", "POST", "/api/items/order", {"list": "one", "ids": [id_eggs, id_milk]})
+    TESTKIT.EQ(Names$("one"), "Salt,Eggs,Milk", "a part of the list is reordered among its own places")
+    DIM o3 AS MAP = Ask("ann", "POST", "/api/items/order", {"list": "one", "ids": [id_salt, id_soap]})
+    TESTKIT.EQ(o3{"status"}, 400, "an item of another list is refused")
+    TESTKIT.EQ(Names$("one"), "Salt,Eggs,Milk", "and nothing moves")
+
+    TESTKIT.SUITE("ticking off")
+    DIM t1 AS MAP = Ask("ann", "POST", "/api/items/check", {"id": id_eggs, "done": TRUE})
+    TESTKIT.EQ(Names$("one"), "Salt,(Eggs),Milk", "an item is ticked off")
+    DIM t2 AS MAP = Ask("bob", "POST", "/api/items/check", {"id": id_eggs, "done": FALSE})
+    TESTKIT.EQ(Names$("one"), "Salt,Eggs,Milk", "and opened again")
+    DIM t3 AS MAP = Ask("ann", "POST", "/api/items/check", {"id": id_salt, "done": TRUE})
+    DIM again AS MAP = PutOn("bob", "one", "SALT")
+    TESTKIT.EQ(Names$("one"), "Eggs,Milk,Salt", "adding a ticked name opens it again at the end")
+    DIM t4 AS MAP = Ask("ann", "POST", "/api/items/check", {"id": id_milk, "done": TRUE})
+    DIM cleared AS MAP = Parsed(Ask("ann", "POST", "/api/items/clear", {"list": "one"}))
+    TESTKIT.EQ(Names$("one"), "Eggs,Salt", "the ticked items of a list are cleared")
+    TESTKIT.EQ(Names$("two"), "Soap", "the other lists are untouched")
+    DIM removed AS MAP = Parsed(Ask("bob", "POST", "/api/items/delete", {"id": id_eggs}))
+    TESTKIT.EQ(Names$("one"), "Salt", "an item is removed")
+
+    TESTKIT.SUITE("remembered names")
+    TESTKIT.EQ(Known$(), "Eggs,Milk,Salt,Soap,it's <b>", "every name that was on a list is remembered once")
+    DIM back AS MAP = PutOn("ann", "two", "Milk")
+    TESTKIT.EQ(Names$("two"), "Soap,Milk", "a remembered name goes on another list")
+    DIM forgot AS MAP = Parsed(Ask("ann", "POST", "/api/known/delete", {"name": "it's <b>"}))
+    TESTKIT.EQ(Known$(), "Eggs,Milk,Salt,Soap", "a name can be forgotten")
+    TESTKIT.EQ(Names$("three"), "it's <b>", "while its item stays on the list")
+
+    TESTKIT.SUITE("finished lists")
+    PutOn("ann", "two", "Rice")
+    DIM before$ = Names$("two")
+    DIM closed AS MAP = Parsed(Ask("ann", "POST", "/api/lists/close", {"list": "two"}))
+    TESTKIT.ISTRUE(closed{"ok"} = TRUE ANDALSO closed{"items"} > 0, "finishing a list answers how many items it held")
+    TESTKIT.EQ(Names$("two"), "", "and the list starts empty")
+    DIM kept AS ARRAY = Parsed(Ask("ann", "GET", "/api/state?list=two")){"archives"}
+    TESTKIT.ISTRUE(LEN(kept) = 1 ANDALSO kept[0]{"closed_by"} = "ann", "the finished list is kept with who finished it")
+    TESTKIT.ISTRUE(INSTR("," + JOIN(kept[0]{"names"}, ",") + ",", ",Rice,") >= 0, "with the names it held")
+    DIM other AS ARRAY = Parsed(Ask("ann", "GET", "/api/state?list=one")){"archives"}
+    TESTKIT.EQ(LEN(other), 0, "another list does not show it")
+    DIM again AS MAP = Ask("ann", "POST", "/api/lists/close", {"list": "two"})
+    TESTKIT.EQ(again{"status"}, 400, "an empty list cannot be finished")
+    PutOn("ann", "two", "Rice")
+    DIM reused AS MAP = Parsed(Ask("bob", "POST", "/api/archives/use", {"id": kept[0]{"id"}, "list": "two"}))
+    TESTKIT.EQ(reused{"added"}, kept[0]{"n_items"} - 1, "a finished list as a template adds the names that are missing")
+    TESTKIT.EQ(LEN(SPLIT(Names$("two"), ",")), LEN(SPLIT(before$, ",")), "and no name twice")
+    DIM gone AS MAP = Ask("ann", "POST", "/api/archives/use", {"id": 9999})
+    TESTKIT.EQ(gone{"status"}, 404, "an unknown finished list is refused")
+    Ask("ann", "POST", "/api/archives/delete", {"id": kept[0]{"id"}})
+    DIM left AS ARRAY = Parsed(Ask("ann", "GET", "/api/state?list=two")){"archives"}
+    TESTKIT.EQ(LEN(left), 0, "a finished list can be removed")
+    TESTKIT.EQ(Ask("", "POST", "/api/lists/close", {"list": "two"}){"status"}, 401, "finishing a list needs a sign-in")
+
+    TESTKIT.SUITE("users")
+    DIM add_refused AS MAP = Ask("ann", "POST", "/api/users/create", {"name": "eve"})
+    TESTKIT.EQ(add_refused{"status"}, 403, "a user cannot add users")
+    DIM users AS ARRAY = Parsed(Ask("ann", "GET", "/api/users")){"users"}
+    DIM boss_id AS DOUBLE = 0
+    DIM bob_id AS DOUBLE = 0
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(users) - 1
+        DIM u AS MAP = users[i]
+        IF u{"name"} = "boss" THEN boss_id = u{"id"}
+        IF u{"name"} = "bob" THEN bob_id = u{"id"}
+    NEXT i
+    DIM del_refused AS MAP = Ask("ann", "POST", "/api/users/delete", {"id": boss_id})
+    TESTKIT.EQ(del_refused{"status"}, 403, "a user cannot remove users")
+    DIM del_admin AS MAP = Ask("boss", "POST", "/api/users/delete", {"id": boss_id})
+    TESTKIT.EQ(del_admin{"status"}, 400, "the admin cannot be removed")
+    DIM added AS MAP = Parsed(Ask("boss", "POST", "/api/users/create", {"name": "eve"}))
+    TESTKIT.ISTRUE(added{"ok"} = TRUE, "the admin adds a user")
+    DIM gone AS MAP = Parsed(Ask("boss", "POST", "/api/users/delete", {"id": bob_id}))
+    DIM bob_out AS MAP = Ask("bob", "GET", "/api/state")
+    TESTKIT.EQ(bob_out{"status"}, 401, "removing a user ends the user's sign-ins")
+
+    TESTKIT.SUITE("restart")
+    IF OS.ALIVE(gPid) THEN OS.KILL(gPid)
+    DIM ended AS VARIANT = OS.WAIT(gPid, 5000)
+    StartApp()
+    TESTKIT.ISTRUE(ServerUp(), "the app starts again on the same database")
+    DIM kept AS MAP = Ask("ann", "GET", "/api/state")
+    TESTKIT.EQ(kept{"status"}, 200, "a sign-in outlives the restart")
+    DIM bob_back AS MAP = Parsed(Ask("", "POST", "/api/login", {"name": "bob", "password": "new"}))
+    TESTKIT.EQ(bob_back{"error"}, "unknown user", "a removed user of the config is not created again")
+ENDSUB
+
+IF NOT OS.FEATURE("INTERPRETER") THEN
+    PRINT "shopme_test: interpreted only"
+    END 0
+ENDIF
+
+DIM gWork$ = MKTEMP$("shopme_test") + ".d"
+MKDIR gWork$
+DIM gConfig$ = PATH.JOIN$(gWork$, "shopme.json")
+DIM gConf AS MAP = {"app": "shopme", "sub": "test", "db": PATH.JOIN$(gWork$, "shopme.db"), _
+    "host": "127.0.0.1", "port": PORT, "admin": "boss", "users": ["ann", "bob"], "icons": TRUE, "nav": [], _
+    "lists": [{"key": "one", "name": "One"}, {"key": "two", "name": "Two"}, {"key": "three", "name": "Three"}]}
+TXTWRITER gConfig$, JSON.STRINGIFY$(gConf)
+StartApp()
+
+DIM gFailed AS DOUBLE = 1
+TRY
+    IF ServerUp() THEN
+        Checks()
+    ELSE
+        TESTKIT.ISTRUE(FALSE, "the app starts: " + TXTREADER$(PATH.JOIN$(gWork$, "app.log")))
+    ENDIF
+    gFailed = TESTKIT.REPORT()
+CATCH
+    PRINT "shopme_test stopped: " + ERRMSG$
+    PRINT STACK$
+FINALLY
+    IF OS.ALIVE(gPid) THEN OS.KILL(gPid)
+ENDTRY
+END IIF(gFailed = 0, 0, 1)

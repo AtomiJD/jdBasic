@@ -1,0 +1,19 @@
+[Unit]
+Description=printme print request board
+After=network.target
+
+[Service]
+Type=simple
+User=printme
+Group=printme
+WorkingDirectory=/opt/printme
+ExecStart=/opt/printme/jdBasic /opt/printme/printme.jdb
+Restart=on-failure
+RestartSec=3
+# printme.db is created and kept in WorkingDirectory; back that one file up.
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

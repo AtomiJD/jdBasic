@@ -1,0 +1,24 @@
+{
+  "app": "shopme",
+  "sub": "what to buy next",
+  "db": "shopme.db",
+  "host": "127.0.0.1",
+  "port": 8083,
+  "secure": false,
+  "cookies": true,
+  "icons": true,
+  "admin": "Admin",
+  "users": ["Admin"],
+  "lists": [
+    { "key": "rewe", "name": "Rewe" },
+    { "key": "aldi", "name": "Aldi" },
+    { "key": "frei1", "name": "Frei 1" },
+    { "key": "frei2", "name": "Frei 2" }
+  ],
+  "nav": [
+    { "path": "/", "label": "Zettel" },
+    { "path": "/done", "label": "Erledigt" },
+    { "path": "/names", "label": "Vorschläge" },
+    { "path": "/users", "label": "Users" }
+  ]
+}

@@ -1,0 +1,19 @@
+<style>
+  header{flex-wrap:wrap;}
+  .hint{color:var(--mut);font-size:13px;padding:16px 24px 0;max-width:560px;}
+</style>
+<div class='hint'>Alles, was schon einmal auf einem Zettel stand, wird beim Eintragen wieder vorgeschlagen. Tippfehler lassen sich hier entfernen.</div>
+<div class='wrap'><div id='nlist'></div></div>
+<script>
+async function api(path,data){
+  const opt=data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{};
+  const r=await fetch(path,opt);if(r.status===401){location='/login';return {};}return r.json();}
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;}
+async function loadN(){const res=await api('/api/state');const list=document.getElementById('nlist');list.innerHTML='';
+  const names=(res.known||[]).slice().sort((a,b)=>a.localeCompare(b,'de'));
+  if(names.length===0){list.appendChild(el('div','empty','Noch keine Vorschläge.'));return;}
+  for(const n of names){const row=el('div','urow');row.appendChild(el('span','uname',n));
+    const b=el('button','ghost','Entfernen');b.type='button';b.addEventListener('click',async()=>{await api('/api/known/delete',{name:n});loadN();});
+    row.appendChild(b);list.appendChild(row);}}
+loadN();
+</script>

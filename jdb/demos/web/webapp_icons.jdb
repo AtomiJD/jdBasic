@@ -1,0 +1,69 @@
+' Draws the home-screen icons of printme and shopme and writes them as PNG
+' into <app>_static/: icon-512.png, icon-192.png and icon-180.png. The art
+' stays inside the middle of the square, so the same picture serves as a
+' maskable icon.
+'   JDBASIC_PATH=lib jdBasic jdb/demos/web/webapp_icons.jdb
+
+IMPORT SVG
+
+CONST N = 512
+CONST BG$ = "#0a0e0c"
+CONST GREEN$ = "#00ff41"
+CONST CYAN$ = "#00e5ff"
+CONST MAGENTA$ = "#ff2e97"
+CONST DIM_GREEN$ = "#2a5c35"
+
+DIM gHere$ = PATH.DIRNAME$(OS.ARGS()[0])
+
+FUNC Canvas() AS DOUBLE
+    DIM doc AS DOUBLE = SVG.NEW(N, N)
+    DIM glow$ = SVG.RADIAL$(doc, "glow", ["#12301c", BG$])
+    SVG.ADDRECT(doc, 0, 0, N, N, {"fill": BG$})
+    SVG.ADDCIRCLE(doc, N / 2, N / 2, 250, {"fill": glow$})
+    RETURN doc
+ENDFUNC
+
+SUB Emit(doc AS DOUBLE, app$)
+    DIM out_dir$ = PATH.JOIN$(gHere$, app$ + "_static")
+    IF NOT FILE.EXISTS(out_dir$) THEN MKDIR out_dir$
+    DIM sizes AS ARRAY = [512, 192, 180]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(sizes) - 1
+        DIM px AS DOUBLE = sizes[k]
+        SVG.WRITEPNG(doc, PATH.JOIN$(out_dir$, "icon-" + STR$(px) + ".png"), {"scale": px / N})
+    NEXT k
+    SVG.WRITEFILE(doc, PATH.JOIN$(out_dir$, "icon.svg"))
+ENDSUB
+
+' A printer frame, the nozzle on its rail and a part growing in layers.
+SUB DrawPrintme()
+    DIM doc AS DOUBLE = Canvas()
+    DIM pen AS MAP = {"fill": "none", "stroke": GREEN$, "stroke_width": 16, "stroke_linecap": "round", "stroke_linejoin": "round"}
+    SVG.ADDPOLYLINE(doc, [128, 128, 384, 384], [376, 136, 136, 376], pen)
+    SVG.ADDLINE(doc, 104, 376, 408, 376, pen)
+    SVG.ADDLINE(doc, 128, 188, 384, 188, {"stroke": DIM_GREEN$, "stroke_width": 10})
+    SVG.ADDRECT(doc, 226, 168, 60, 44, {"fill": MAGENTA$, "rx": 6})
+    SVG.ADDPOLYGON(doc, [240, 272, 256], [212, 212, 240], {"fill": MAGENTA$})
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 4
+        DIM half AS DOUBLE = 70 - k * 9
+        SVG.ADDRECT(doc, 256 - half, 348 - k * 24, half * 2, 16, {"fill": CYAN$, "rx": 4, "fill_opacity": 1 - k * 0.12})
+    NEXT k
+    Emit(doc, "printme")
+ENDSUB
+
+' A shopping cart with a tick in it.
+SUB DrawShopme()
+    DIM doc AS DOUBLE = Canvas()
+    DIM pen AS MAP = {"fill": "none", "stroke": GREEN$, "stroke_width": 18, "stroke_linecap": "round", "stroke_linejoin": "round"}
+    SVG.ADDPOLYLINE(doc, [108, 152, 186, 356], [150, 150, 316, 316], pen)
+    SVG.ADDPOLYLINE(doc, [160, 400, 372, 186], [192, 192, 316, 316], pen)
+    SVG.ADDCIRCLE(doc, 212, 368, 22, {"fill": GREEN$})
+    SVG.ADDCIRCLE(doc, 338, 368, 22, {"fill": GREEN$})
+    SVG.ADDPOLYLINE(doc, [226, 262, 330], [250, 284, 216], {"fill": "none", "stroke": MAGENTA$, "stroke_width": 20, "stroke_linecap": "round", "stroke_linejoin": "round"})
+    Emit(doc, "shopme")
+ENDSUB
+
+DrawPrintme()
+DrawShopme()
+PRINT "icons written"

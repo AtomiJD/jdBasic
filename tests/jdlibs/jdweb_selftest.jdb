@@ -525,6 +525,10 @@ DIM page$ = JDWEB.PAGE$(cfg, "Selftest - Home", JDWEB.NAV_HTML$(cfg, "/"), "<p>b
 TESTKIT.ISTRUE(INSTR(page$, "<title>Selftest - Home</title>") >= 0, "PAGE$ writes the title")
 TESTKIT.ISTRUE(INSTR(page$, "<p>body</p>") >= 0, "and the content")
 TESTKIT.ISTRUE(INSTR(page$, "Home") >= 0, "and the navigation")
+TESTKIT.ISTRUE(INSTR(page$, "rel='manifest'") < 0, "and no home-screen links unless the config asks")
+DIM icon_cfg AS MAP = {"app": "Selftest", "sub": "checks", "nav": [], "cookies": FALSE, "icons": TRUE}
+DIM icon_page$ = JDWEB.PAGE$(icon_cfg, "Selftest - Icons", "", "<p>body</p>")
+TESTKIT.ISTRUE(INSTR(icon_page$, "rel='manifest'") >= 0 ANDALSO INSTR(icon_page$, "apple-touch-icon") >= 0, "with icons on, the manifest and the icons are linked")
 DIM missing AS MAP = JDWEB.NOT_FOUND$(cfg)
 TESTKIT.EQ(missing{"__http_status"}, 404, "NOT_FOUND$ is a 404")
 DIM moved AS MAP = JDWEB.REDIRECT_TO("/login")

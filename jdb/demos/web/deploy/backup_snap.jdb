@@ -1,0 +1,7 @@
+' A consistent copy of a SQLite database while its app runs.
+'   jdBasic backup_snap.jdb <database> <copy>
+DIM gArgs AS ARRAY = OS.ARGS()
+DIM gDb AS DOUBLE = SQL.OPEN(gArgs[1])
+DIM gRc AS DOUBLE = SQL.EXEC(gDb, "VACUUM INTO '" + gArgs[2] + "'")
+IF gRc < 0 THEN PRINT "SNAPERR:" + SQL.ERRMSG$(gDb)
+SQL.CLOSE(gDb)
