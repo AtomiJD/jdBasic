@@ -2213,11 +2213,13 @@ JdbArray* jdb_array_fillv(JdbArray* arr, double val) {
     return arr;
 }
 
-// COPYV helper: walk the number cells of dst and assign cyclically from
-// the flat src vector.
+// COPYV helper: walk the number and string cells of dst and assign
+// cyclically from the flat src vector; a string cell becomes the number,
+// as in FILLV.
 static void copyv_assign(JdbArray* arr, const std::vector<double>& src, size_t& si) {
     if (!arr) return;
     bool plain = arr_all_num(arr);
+    bool texts_replaced = false;
     for (int64_t i = 0; i < arr->length; i++) {
         int k = plain ? JD_TAG_F64 : cell_kind(arr, i);
         if (k == JD_TAG_ARR) {
@@ -2225,8 +2227,14 @@ static void copyv_assign(JdbArray* arr, const std::vector<double>& src, size_t& 
         } else if (kind_is_num(k)) {
             arr->data[i] = src[si % src.size()];
             si++;
+        } else if (k == JD_TAG_STR) {
+            rc_drop_cell_text(arr, i);
+            put_kind(arr, i, src[si % src.size()], JD_TAG_F64);
+            si++;
+            texts_replaced = true;
         }
     }
+    if (texts_replaced) settle_kinds(arr);
 }
 
 // COPYV: bulk in-place copy from src into dst with cyclic broadcast if

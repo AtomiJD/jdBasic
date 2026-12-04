@@ -196,6 +196,31 @@ static bool names_no_type(const Stmt& s) {
     return s.label.empty() || s.label == "__EXPORT__";
 }
 
+// The builtins that change the array or map given as their first argument
+// (doc/languages.md, "Which builtins change their argument"). `stores` marks
+// the ones that put their other arguments into it. Every other builtin that
+// answers an array or a map answers a new one.
+struct ArgumentChanger { const char* name; bool stores; };
+static const ArgumentChanger k_argument_changers[] = {
+    {"PUSH", true}, {"POP", false}, {"FILLV", true}, {"COPYV", true},
+    {"MAP.DELETE", false}, {"MAP.CLEAR", false}, {"MAP.MERGE", true} };
+
+static const ArgumentChanger* find_argument_changer(const std::string& up) {
+    for (const auto& c : k_argument_changers)
+        if (up == c.name) return &c;
+    return nullptr;
+}
+
+// `up` is the builtin's name in upper case.
+static bool builtin_changes_argument(const std::string& up) {
+    return find_argument_changer(up) != nullptr;
+}
+
+static bool builtin_stores_into_argument(const std::string& up) {
+    const ArgumentChanger* c = find_argument_changer(up);
+    return c && c->stores;
+}
+
 // True when a FUNC answers a map it builds itself: a RETURN of a map literal,
 // of a local declared from one or AS MAP, or of a parameter declared AS MAP.
 // What an `AS MAP` FUNC hands back, as a JD_TAG_*.
@@ -6358,6 +6383,9 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                 if (u == "PUSH") {
                     if (is_str_val(*e.args[1])) pushed_str.insert(e.args[0]->str_val);
                     else pushed_num.insert(e.args[0]->str_val);
+                } else if (builtin_stores_into_argument(u) && !is_str_val(*e.args[1])) {
+                    // FILLV, COPYV and MAP.MERGE overwrite cells with values that need not be texts.
+                    pushed_num.insert(e.args[0]->str_val);
                 }
             }
             for (auto& a : e.args) if (a) scan_push(*a);
@@ -7389,11 +7417,11 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
         // Whether argument k of builtin u may come back as, or be stored as,
         // the same array: IIF answers a branch itself, and a builtin that
         // keeps its arguments puts them into a container or channel (the
-        // array APPEND or PUSH extends is their target, not a kept value).
+        // array APPEND extends or a changer stores into is their target, not
+        // a kept value).
         auto builtin_keeps_arg = [&](const std::string& u, size_t k) {
             if (u == "IIF") return k > 0;
-            bool target = k == 0 && (u == "APPEND" || u == "PUSH" || u == "UNSHIFT" ||
-                                     u == "INSERT" || u == "PLACE");
+            bool target = k == 0 && (u == "APPEND" || builtin_stores_into_argument(u));
             return !target && builtin_has(u, BF_KEEPS_ARGS);
         };
         // ?? answers one of its sides itself.
@@ -7426,10 +7454,10 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                 if (e->kind == ExprKind::CALL) {
                     std::string u = e->func_name;
                     std::transform(u.begin(), u.end(), u.begin(), ::toupper);
-                    bool puts = u == "PUSH" || u == "UNSHIFT" || u == "INSERT" || u == "PLACE";
+                    bool changes = builtin_changes_argument(u);
                     bool builtin = builtin_sig(u) != nullptr;
                     for (size_t k = 0; k < e->args.size(); k++)
-                        passes(e->args[k].get(), builtin && !(puts && k == 0) && !builtin_keeps_arg(u, k));
+                        passes(e->args[k].get(), builtin && !(changes && k == 0) && !builtin_keeps_arg(u, k));
                     passes(e->left.get(), false);
                     passes(e->right.get(), false);
                     return;
@@ -7512,8 +7540,9 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                     std::string u = e->func_name;
                     std::transform(u.begin(), u.end(), u.begin(), ::toupper);
                     bool builtin = builtin_sig(u) != nullptr;
-                    // The builtins that put values into the array they are given.
-                    bool puts = u == "PUSH" || u == "UNSHIFT" || u == "INSERT" || u == "PLACE";
+                    // A builtin that puts values into the array it is given
+                    // keeps it a text array only when they are texts.
+                    bool puts = builtin_stores_into_argument(u);
                     if (puts && !e->args.empty() && e->args[0] &&
                         e->args[0]->kind == ExprKind::VARIABLE && global_name(e->args[0]->str_val)) {
                         for (size_t k = 1; k < e->args.size(); k++)
@@ -8656,6 +8685,9 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
                     }
                     if (is_str) got_str.insert(e.args[0]->str_val);
                     else if (is_num) got_num.insert(e.args[0]->str_val);
+                } else if (builtin_stores_into_argument(u)) {
+                    // FILLV, COPYV and MAP.MERGE overwrite cells with values that need not be texts.
+                    got_num.insert(e.args[0]->str_val);
                 }
             }
             for (auto& a : e.args) if (a) scan(*a);
@@ -15191,15 +15223,13 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 // Under the rule an answer over its arguments' cells counts
                 // them itself (rc_new_flat), so the arguments do not escape.
                 static const std::unordered_set<std::string> flat_answers = {
-                    "APPEND", "SORT", "FILTER", "TAKE_WHILE", "INSERT" };
+                    "APPEND", "SORT", "FILTER", "TAKE_WHILE" };
                 if (rc_rule && escapes && flat_answers.count(up)) escapes = false;
                 // Under the rule a fresh answer counts the containers in its cells
                 // (rc_new_rows, rc_new_flat), so only a builtin that writes a
                 // container argument into a place that outlives the call keeps it.
-                static const std::unordered_set<std::string> rule_keepers = {
-                    "PUSH", "CHAN.SEND", "MAP.MERGE", "COPYV", "FILLV",
-                    "PLACE", "MVINS", "MVLET" };
-                if (rc_rule && escapes && !rule_keepers.count(up)) escapes = false;
+                bool rule_keeper = up == "CHAN.SEND" || builtin_stores_into_argument(up);
+                if (rc_rule && escapes && !rule_keeper) escapes = false;
             }
             TypedValue r;
             {
@@ -19153,14 +19183,14 @@ static bool variant_stays_native(const std::string& up) {
         // Higher-order builtins call a compiled function, which the VM cannot.
         "REDUCE", "SELECT", "FILTER", "TAKE_WHILE", "DROP_WHILE", "AGG", "OUTER",
         "GROUPBY", "INTEGRATE", "SCAN",
-        // Builtins that change their argument work on the caller's container,
-        // not on a VM copy; JOIN keeps NUL bytes of binary texts.
-        "POP", "PUSH", "INSERT", "FILLV", "COPYV", "PLACE", "MVINS", "MVLET",
-        "MAP.DELETE", "MAP.CLEAR", "MAP.MERGE", "JOIN",
+        // JOIN keeps NUL bytes of binary texts.
+        "JOIN",
         // The random numbers come from the program's own generator.
         "RND", "RANDOM", "RANDOMSEED", "SHUFFLE", "RNG.NEW", "RNG.NEXT", "RNG.INT",
         "RNG.FILL", "RNG.FREE" };
-    return native_kind_readers.count(up) != 0;
+    // A builtin that changes its argument works on the caller's container,
+    // not on a VM copy.
+    return native_kind_readers.count(up) != 0 || builtin_changes_argument(up);
 }
 
 // Under JDB_VARIANT: a builtin that only reads its arguments, called with a
