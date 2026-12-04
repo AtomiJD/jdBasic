@@ -820,7 +820,9 @@ private:
                      // Declared as a number, text or truth value, not as a date.
                      bool is_plain = false;
                      // Declared as a whole-number kind (BYTE .. INT64).
-                     bool is_int = false; };
+                     bool is_int = false;
+                     // Declared AS ARRAY: the array's bits sit in the number slot.
+                     bool is_array = false; };
     std::unordered_map<std::string, std::vector<UDTField>> udt_types;
     void register_udt_fields(const Stmt& type_decl);
     const UDTField* udt_field(const std::string& type_name, const std::string& field_name);
@@ -831,6 +833,9 @@ private:
     LLVMValueRef runtime_to_int(const TypedValue& tv);
     // Static user type of an expression, empty when unknown.
     std::string expr_udt_type(const Expr& e);
+    // The declared member a member read names (b.meta, x.inn.m, cells[i].k),
+    // null when the owner's user type is not known at compile time.
+    const UDTField* member_udt_field(const Expr& e);
     // Static user type named by a dotted path: root variable, then fields.
     std::string dotted_udt_type(const std::string& dotted);
     // Follows a dotted path through nested instances. Returns the pointer

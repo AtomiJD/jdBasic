@@ -1,0 +1,110 @@
+' ISMAP, ISARR, ISSTR, ISNUM, ISBOOL, ISNONE and TYPEOF on a member read of a
+' TYPE instance answer from the member's kind, compiled as interpreted: a
+' member AS MAP is a map and a member AS ARRAY is an array, read through a
+' global, a parameter, a cell of a typed array or a nested instance.
+
+TYPE Inner
+    m AS MAP
+    a AS ARRAY
+ENDTYPE
+
+TYPE Box
+    meta AS MAP
+    arr AS ARRAY
+    s AS STRING
+    n AS INTEGER
+    d AS DOUBLE
+    f AS BOOLEAN
+    inn AS Inner
+ENDTYPE
+
+DIM failedCount AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF NOT ok THEN
+        failedCount = failedCount + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' The six predicates as a word of T and F, in the order ISMAP ISARR ISSTR
+' ISNUM ISBOOL ISNONE.
+FUNC Flag(b AS BOOLEAN) AS STRING
+    IF b THEN RETURN "T"
+    RETURN "F"
+ENDFUNC
+
+SUB CheckKinds(got AS STRING, wanted AS STRING, label AS STRING)
+    Check(got = wanted, label + " (wanted " + wanted + ", got " + got + ")")
+ENDSUB
+
+FUNC ParamMap(x AS Box) AS STRING
+    RETURN Flag(ISMAP(x.meta)) + Flag(ISARR(x.meta)) + " " + TYPEOF(x.meta)
+ENDFUNC
+
+FUNC ParamArr(x AS Box) AS STRING
+    RETURN Flag(ISMAP(x.arr)) + Flag(ISARR(x.arr)) + " " + TYPEOF(x.arr)
+ENDFUNC
+
+DIM b AS Box
+
+' Before the first assignment a member AS MAP is an empty map and a member
+' AS ARRAY an empty array.
+CheckKinds(Flag(ISMAP(b.meta)) + Flag(ISNONE(b.meta)), "TF", "unset map member")
+CheckKinds(Flag(ISARR(b.arr)) + Flag(ISNONE(b.arr)), "TF", "unset array member")
+Check(TYPEOF(b.arr) = "ARRAY", "TYPEOF of an unset array member")
+
+DIM mm AS MAP = {"x": 1}
+b.meta = mm
+b.arr = [1, 2, 3]
+b.s = "hi"
+b.n = 5
+b.d = 2.5
+b.f = TRUE
+
+CheckKinds(Flag(ISMAP(b.meta)) + Flag(ISARR(b.meta)) + Flag(ISSTR(b.meta)) + Flag(ISNUM(b.meta)) + Flag(ISBOOL(b.meta)) + Flag(ISNONE(b.meta)), "TFFFFF", "map member")
+CheckKinds(Flag(ISMAP(b.arr)) + Flag(ISARR(b.arr)) + Flag(ISSTR(b.arr)) + Flag(ISNUM(b.arr)) + Flag(ISBOOL(b.arr)) + Flag(ISNONE(b.arr)), "FTFFFF", "array member")
+CheckKinds(Flag(ISMAP(b.s)) + Flag(ISARR(b.s)) + Flag(ISSTR(b.s)) + Flag(ISNUM(b.s)) + Flag(ISBOOL(b.s)) + Flag(ISNONE(b.s)), "FFTFFF", "string member")
+CheckKinds(Flag(ISMAP(b.n)) + Flag(ISARR(b.n)) + Flag(ISSTR(b.n)) + Flag(ISNUM(b.n)) + Flag(ISBOOL(b.n)) + Flag(ISNONE(b.n)), "FFFTFF", "integer member")
+CheckKinds(Flag(ISMAP(b.d)) + Flag(ISARR(b.d)) + Flag(ISSTR(b.d)) + Flag(ISNUM(b.d)) + Flag(ISBOOL(b.d)) + Flag(ISNONE(b.d)), "FFFTFF", "double member")
+CheckKinds(Flag(ISMAP(b.f)) + Flag(ISARR(b.f)) + Flag(ISSTR(b.f)) + Flag(ISNUM(b.f)) + Flag(ISBOOL(b.f)) + Flag(ISNONE(b.f)), "FFFFTF", "boolean member")
+
+Check(TYPEOF(b.meta) = "OBJECT", "TYPEOF of a map member")
+Check(TYPEOF(b.arr) = "ARRAY", "TYPEOF of an array member")
+Check(TYPEOF(b.s) = "STRING", "TYPEOF of a string member")
+Check(TYPEOF(b.n) = "INT64", "TYPEOF of an integer member")
+Check(TYPEOF(b.d) = "FLOAT64", "TYPEOF of a double member")
+Check(TYPEOF(b.f) = "BOOLEAN", "TYPEOF of a boolean member")
+
+DIM m AS MAP = b.meta
+Check(ISMAP(m), "a map variable taken from the member")
+
+' The member read inside an expression that uses the answer.
+DIM kind AS STRING = "other"
+IF ISMAP(b.meta) THEN kind = "map"
+Check(kind = "map", "IF ISMAP(member)")
+
+' Through a parameter typed as the instance.
+CheckKinds(ParamMap(b), "TF OBJECT", "map member of a parameter")
+CheckKinds(ParamArr(b), "FT ARRAY", "array member of a parameter")
+
+' Through a cell of a typed array.
+DIM boxes[2] AS Box
+CheckKinds(Flag(ISMAP(boxes[0].meta)) + Flag(ISARR(boxes[0].meta)), "TF", "map member of a cell")
+CheckKinds(Flag(ISMAP(boxes[0].arr)) + Flag(ISARR(boxes[0].arr)) + " " + TYPEOF(boxes[0].arr), "FT ARRAY", "array member of a cell")
+
+' Through a nested instance, once its members hold values.
+DIM nested AS Inner
+DIM im AS MAP = {"y": 2}
+nested.m = im
+nested.a = [4, 5]
+b.inn = nested
+CheckKinds(Flag(ISMAP(b.inn.m)) + Flag(ISARR(b.inn.m)) + " " + TYPEOF(b.inn.m), "TF OBJECT", "map member of a nested instance")
+CheckKinds(Flag(ISMAP(b.inn.a)) + Flag(ISARR(b.inn.a)) + " " + TYPEOF(b.inn.a), "FT ARRAY", "array member of a nested instance")
+
+IF failedCount = 0 THEN
+    PRINT "ALL TESTS PASSED!"
+ELSE
+    PRINT failedCount; " checks failed"
+    END 1
+ENDIF

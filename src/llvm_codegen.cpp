@@ -14167,7 +14167,8 @@ void LLVMCodegen::register_udt_fields(const Stmt& stmt) {
             (mem.type == VarType::STRING && mem.type_name != "DATE");
         bool is_int = mem.type == VarType::BYTE || mem.type == VarType::INT16 ||
             mem.type == VarType::INT32 || mem.type == VarType::INT64;
-        fields.push_back({ mem.name, is_str, nested, is_map, mem.type == VarType::BOOLEAN, is_plain, is_int });
+        fields.push_back({ mem.name, is_str, nested, is_map, mem.type == VarType::BOOLEAN, is_plain, is_int,
+                           mem.type == VarType::ARRAY });
     }
     udt_types[stmt.func_name] = fields;
 }
@@ -22098,6 +22099,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             // the answer is conservatively not-none.
         }
 
+        // A member declared AS MAP or AS ARRAY holds that kind from the start
+        // (a map member reads as an empty map before its first assignment),
+        // and its slot does not carry the kind, so the declaration answers.
+        if (const UDTField* mf = member_udt_field(arg)) {
+            if (mf->is_map || mf->is_array) {
+                bool hit = (upper == "ISMAP" && mf->is_map) || (upper == "ISARR" && mf->is_array);
+                return { LLVMConstInt(i64_type, hit ? 1 : 0, 0), JD_TAG_BOOL };
+            }
+        }
+
         // A value that arrived as a VM handle carries no type in its tag: the
         // tag says "ask the store", not what is in it. Folding from the tag
         // alone therefore answered false for everything CHAN.RECV, AWAIT,
@@ -22353,6 +22364,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 current_udt_locals.count(root_name);
             if (!root_name.empty() && declared && !expr_udt_type(*expr.args[0]).empty())
                 return { LLVMBuildGlobalStringPtr(builder, "OBJECT", ".tof"), JD_TAG_STR };
+            // A member declared AS ARRAY reads back from a number slot.
+            const UDTField* mf = member_udt_field(*expr.args[0]);
+            if (mf && mf->is_array)
+                return { LLVMBuildGlobalStringPtr(builder, "ARRAY", ".tof"), JD_TAG_STR };
         }
         // Variables declared AS BOOLEAN or bound to a bool literal
         if (expr.args[0]->kind == ExprKind::VARIABLE) {
@@ -24816,6 +24831,20 @@ std::string LLVMCodegen::expr_udt_type(const Expr& e) {
         default:
             return std::string();
     }
+}
+
+const LLVMCodegen::UDTField* LLVMCodegen::member_udt_field(const Expr& e) {
+    if (e.kind == ExprKind::MEMBER_ACCESS && e.left) {
+        std::string owner = expr_udt_type(*e.left);
+        return owner.empty() ? nullptr : udt_field(owner, e.str_val);
+    }
+    if (e.kind == ExprKind::VARIABLE && !lookup_var(e.str_val)) {
+        size_t dot = e.str_val.rfind('.');
+        if (dot == std::string::npos) return nullptr;
+        std::string owner = dotted_udt_type(e.str_val.substr(0, dot));
+        return owner.empty() ? nullptr : udt_field(owner, e.str_val.substr(dot + 1));
+    }
+    return nullptr;
 }
 
 LLVMValueRef LLVMCodegen::udt_walk_path(LLVMValueRef root_ptr, const std::string& root_type,
