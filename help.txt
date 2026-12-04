@@ -3207,6 +3207,34 @@ Description: Saves the current source code and all variables to a workspace file
 Syntax: SCAN(operator, array)
 Description: Performs a cumulative scan (prefix sum) operation on an array.
 
+[SCENE.ADD]
+Syntax: SCENE.ADD(parent, child)
+Description: Makes child the last child of parent in the 3D scene graph. A child that already has a parent leaves it first. A "scene" cannot be a child, and a node cannot be added to itself or to one of its descendants.
+
+[SCENE.CREATE]
+Syntax: SCENE.CREATE(kind$, [properties]) -> handle
+Description: Makes a 3D scene object and answers its integer handle. Kinds: "scene", "group", "mesh", "perspective", "orthographic" (nodes), "box" (geometry), "basic", "normal" (materials). properties is a map applied entry by entry as SCENE.SET would.
+
+[SCENE.FREE]
+Syntax: SCENE.FREE(handle)
+Description: Deletes a scene object; its handle is never given out again. A node leaves its parent and its children stay alive without a parent. A geometry or material a mesh still uses cannot be freed.
+
+[SCENE.GET]
+Syntax: SCENE.GET(handle, property$) -> value
+Description: Reads one property of a scene object, such as "position", "rotation", "children", "matrix" or "worldmatrix". Vectors and matrices come back as new plain arrays of numbers.
+
+[SCENE.REMOVE]
+Syntax: SCENE.REMOVE(parent, child)
+Description: Takes child out of parent; the child keeps its own children. An error when child is not a child of parent.
+
+[SCENE.RENDER]
+Syntax: SCENE.RENDER(scene, camera)
+Description: Clears the GL.WINDOW to the scene's "background" and draws every visible mesh below scene as seen from camera, into the whole window. GL.FLIP presents the frame.
+
+[SCENE.SET]
+Syntax: SCENE.SET(handle, property$, value)
+Description: Writes one property of a scene object: "position", "rotation" (Euler degrees), "quaternion", "scale", "lookat", "visible", "name", and the properties of its kind ("fov", "color", "geometry", ...).
+
 [SCREEN]
 Syntax: SCREEN width, height, [title$], [scalefactor]
 Description: Initializes a graphics window. Drawing uses width x height logical pixels; scalefactor (default 1) multiplies the window size, so SCREEN 320, 200, "Game", 3 opens a 960 x 600 window showing 320 x 200 pixels.

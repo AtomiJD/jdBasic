@@ -227,6 +227,11 @@ static void require_window(const char* fn) {
 // only a GL.WINDOW is open (no SCREEN -> no SDL_Renderer -> gfx_is_active=false).
 bool gl_is_active() { return g_gl_window != nullptr && g_gl_context != nullptr; }
 
+// Counts the contexts GL.WINDOW has made, so code that keeps GL objects
+// (scene_gl.cpp) can tell that they belong to a context that is gone.
+static uint64_t g_gl_context_generation = 0;
+uint64_t gl_context_generation() { return g_gl_context_generation; }
+
 static const std::unordered_map<std::string, GLenum> kGlFlags = {
     { "DEPTH_TEST", GL_DEPTH_TEST },
     { "BLEND",      GL_BLEND      },
@@ -411,6 +416,7 @@ void register_opengl_builtins(VM& vm) {
         }
 
         SDL_GL_MakeCurrent(g_gl_window, g_gl_context);
+        g_gl_context_generation++;
         SDL_GL_SetSwapInterval(1);
         glViewport(0, 0, w, h);
 

@@ -1,0 +1,45 @@
+' SCENE demo - a spinning cube and a bar that circles it.
+' Needs a build with GFX OPENGL. ESC or the close button ends it.
+
+GL.WINDOW(800, 600, "SCENE - spinning cube")
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [15, 20, 35]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 60, "position": [0, 1.5, 5]})
+SCENE.SET(eye, "lookat", [0, 0, 0])
+
+DIM cube AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("normal")})
+SCENE.ADD(world, cube)
+
+DIM orbit AS INTEGER = SCENE.CREATE("group")
+DIM bar AS INTEGER = SCENE.CREATE("mesh", { _
+    "geometry": SCENE.CREATE("box", {"width": 0.3, "height": 1.2, "depth": 0.3}), _
+    "material": SCENE.CREATE("basic", {"color": [255, 128, 0]}), _
+    "position": [2, 0, 0]})
+SCENE.ADD(world, orbit)
+SCENE.ADD(orbit, bar)
+
+DIM running AS BOOLEAN = TRUE
+
+SUB HandleKey(key_data AS VARIANT)
+    DIM key_name$ AS STRING = key_data[0]{"key"}
+    IF key_name$ = "Escape" THEN running = FALSE
+ENDSUB
+
+SUB HandleQuit(quit_data AS VARIANT)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL HandleKey@
+ON "QUIT" CALL HandleQuit@
+
+DIM t0 AS INTEGER = TICK()
+DO
+    DIM deg AS DOUBLE = (TICK() - t0) / 20
+    SCENE.SET(cube, "rotation", [deg, deg * 0.7, 0])
+    SCENE.SET(orbit, "rotation", [0, deg * 1.5, 0])
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 16
+LOOP WHILE running
+
+GL.CLOSE()

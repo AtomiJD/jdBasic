@@ -1,0 +1,542 @@
+#ifdef OPENGL
+#include "scene_core.h"
+#include "errors.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace scene {
+
+double (*viewport_aspect)() = nullptr;
+
+namespace {
+
+const double kPi = 3.14159265358979323846;
+const double kDegToRad = kPi / 180.0;
+const double kRadToDeg = 180.0 / kPi;
+
+// Index = handle - 1. A freed slot stays empty, so its handle never returns.
+std::vector<std::unique_ptr<Object>> g_objects;
+
+[[noreturn]] void fail(const char* fn, const std::string& what) {
+    throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": " + what);
+}
+
+std::string quoted(const std::string& s) { return "\"" + s + "\""; }
+
+enum class Access { None, ReadWrite, ReadOnly, WriteOnly };
+
+bool one_of(const std::string& p, std::initializer_list<const char*> names) {
+    for (const char* n : names) if (p == n) return true;
+    return false;
+}
+
+Access access_of(Kind k, const std::string& p) {
+    if (p == "kind") return Access::ReadOnly;
+    if (is_node(k)) {
+        if (one_of(p, {"position", "rotation", "quaternion", "scale", "visible", "name"}))
+            return Access::ReadWrite;
+        if (p == "lookat") return Access::WriteOnly;
+        if (one_of(p, {"parent", "children", "matrix", "worldmatrix"})) return Access::ReadOnly;
+    }
+    switch (k) {
+        case Kind::Scene:
+            if (p == "background") return Access::ReadWrite;
+            break;
+        case Kind::Mesh:
+            if (one_of(p, {"geometry", "material"})) return Access::ReadWrite;
+            break;
+        case Kind::Perspective:
+            if (one_of(p, {"fov", "aspect", "near", "far"})) return Access::ReadWrite;
+            if (p == "projection") return Access::ReadOnly;
+            break;
+        case Kind::Orthographic:
+            if (one_of(p, {"left", "right", "bottom", "top", "near", "far"})) return Access::ReadWrite;
+            if (p == "projection") return Access::ReadOnly;
+            break;
+        case Kind::Box:
+            if (one_of(p, {"width", "height", "depth"})) return Access::ReadWrite;
+            break;
+        case Kind::Basic:
+            if (p == "color") return Access::ReadWrite;
+            break;
+        default:
+            break;
+    }
+    return Access::None;
+}
+
+Access checked_access(const Object& o, const std::string& p, const char* fn) {
+    Access a = access_of(o.kind, p);
+    if (a == Access::None)
+        fail(fn, std::string("a ") + quoted(kind_name(o.kind)) + " has no property " + quoted(p));
+    return a;
+}
+
+double number_in(const Prop& v, const std::string& p, const char* fn) {
+    if (v.type != Prop::Number) fail(fn, quoted(p) + " needs a number");
+    return v.number;
+}
+
+void vector_in(const Prop& v, size_t n, double* out, const std::string& p, const char* fn) {
+    if (v.type != Prop::Vector || v.vector.size() != n)
+        fail(fn, quoted(p) + " needs " + std::to_string(n) + " numbers");
+    for (size_t i = 0; i < n; i++) out[i] = v.vector[i];
+}
+
+int64_t handle_in(const Prop& v, const std::string& p, bool (*accepts)(Kind),
+                  const char* what, const char* fn) {
+    if (v.type != Prop::Number || v.number != std::floor(v.number) || std::fabs(v.number) > 9e15)
+        fail(fn, quoted(p) + " needs the handle of a " + what);
+    int64_t h = (int64_t)v.number;
+    if (h == 0) return 0;
+    Object* target = find(h);
+    if (!target) fail(fn, "no object with handle " + std::to_string(h));
+    if (!accepts(target->kind))
+        fail(fn, quoted(p) + " needs the handle of a " + what + ", " + std::to_string(h) +
+                 " is a " + quoted(kind_name(target->kind)));
+    return h;
+}
+
+Prop number_out(double d) { Prop p; p.type = Prop::Number; p.number = d; return p; }
+Prop handle_out(int64_t h) { Prop p; p.type = Prop::Handle; p.handle = h; return p; }
+Prop vector_out(const double* d, size_t n) {
+    Prop p; p.type = Prop::Vector; p.vector.assign(d, d + n); return p;
+}
+
+// ── quaternions ──────────────────────────────────────────────────────
+
+void quat_multiply(double out[4], const double a[4], const double b[4]) {
+    double x = a[0]*b[3] + a[3]*b[0] + a[1]*b[2] - a[2]*b[1];
+    double y = a[1]*b[3] + a[3]*b[1] + a[2]*b[0] - a[0]*b[2];
+    double z = a[2]*b[3] + a[3]*b[2] + a[0]*b[1] - a[1]*b[0];
+    double w = a[3]*b[3] - a[0]*b[0] - a[1]*b[1] - a[2]*b[2];
+    out[0] = x; out[1] = y; out[2] = z; out[3] = w;
+}
+
+// r[row][col]
+void quat_to_rows(const double q[4], double r[3][3]) {
+    double x = q[0], y = q[1], z = q[2], w = q[3];
+    r[0][0] = 1 - 2*(y*y + z*z); r[0][1] = 2*(x*y - z*w);     r[0][2] = 2*(x*z + y*w);
+    r[1][0] = 2*(x*y + z*w);     r[1][1] = 1 - 2*(x*x + z*z); r[1][2] = 2*(y*z - x*w);
+    r[2][0] = 2*(x*z - y*w);     r[2][1] = 2*(y*z + x*w);     r[2][2] = 1 - 2*(x*x + y*y);
+}
+
+void rows_to_quat(const double r[3][3], double q[4]) {
+    double trace = r[0][0] + r[1][1] + r[2][2];
+    if (trace > 0) {
+        double s = 0.5 / std::sqrt(trace + 1.0);
+        q[3] = 0.25 / s;
+        q[0] = (r[2][1] - r[1][2]) * s;
+        q[1] = (r[0][2] - r[2][0]) * s;
+        q[2] = (r[1][0] - r[0][1]) * s;
+    } else if (r[0][0] > r[1][1] && r[0][0] > r[2][2]) {
+        double s = 2.0 * std::sqrt(1.0 + r[0][0] - r[1][1] - r[2][2]);
+        q[3] = (r[2][1] - r[1][2]) / s;
+        q[0] = 0.25 * s;
+        q[1] = (r[0][1] + r[1][0]) / s;
+        q[2] = (r[0][2] + r[2][0]) / s;
+    } else if (r[1][1] > r[2][2]) {
+        double s = 2.0 * std::sqrt(1.0 + r[1][1] - r[0][0] - r[2][2]);
+        q[3] = (r[0][2] - r[2][0]) / s;
+        q[0] = (r[0][1] + r[1][0]) / s;
+        q[1] = 0.25 * s;
+        q[2] = (r[1][2] + r[2][1]) / s;
+    } else {
+        double s = 2.0 * std::sqrt(1.0 + r[2][2] - r[0][0] - r[1][1]);
+        q[3] = (r[1][0] - r[0][1]) / s;
+        q[0] = (r[0][2] + r[2][0]) / s;
+        q[1] = (r[1][2] + r[2][1]) / s;
+        q[2] = 0.25 * s;
+    }
+}
+
+// Euler angles in degrees, applied as Rx * Ry * Rz.
+void euler_to_quat(const double deg[3], double q[4]) {
+    double hx = deg[0] * kDegToRad * 0.5, hy = deg[1] * kDegToRad * 0.5, hz = deg[2] * kDegToRad * 0.5;
+    double c1 = std::cos(hx), c2 = std::cos(hy), c3 = std::cos(hz);
+    double s1 = std::sin(hx), s2 = std::sin(hy), s3 = std::sin(hz);
+    q[0] = s1*c2*c3 + c1*s2*s3;
+    q[1] = c1*s2*c3 - s1*c2*s3;
+    q[2] = c1*c2*s3 + s1*s2*c3;
+    q[3] = c1*c2*c3 - s1*s2*s3;
+}
+
+// -180 reads as 180 and -0 as 0, so one orientation has one answer.
+double tidy_degrees(double rad) {
+    double d = rad * kRadToDeg;
+    if (d <= -180.0 + 1e-9) d = 180.0;
+    if (std::fabs(d) < 1e-12) d = 0.0;
+    return d;
+}
+
+void quat_to_euler(const double q[4], double deg[3]) {
+    double r[3][3];
+    quat_to_rows(q, r);
+    double sy = std::max(-1.0, std::min(1.0, r[0][2]));
+    double x, z;
+    if (std::fabs(sy) < 0.9999999) {
+        x = std::atan2(-r[1][2], r[2][2]);
+        z = std::atan2(-r[0][1], r[0][0]);
+    } else {
+        x = std::atan2(r[2][1], r[1][1]);
+        z = 0;
+    }
+    deg[0] = tidy_degrees(x);
+    deg[1] = tidy_degrees(std::asin(sy));
+    deg[2] = tidy_degrees(z);
+}
+
+double length3(const double v[3]) { return std::sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]); }
+
+void normalize3(double v[3]) {
+    double len = length3(v);
+    if (len > 0) { v[0] /= len; v[1] /= len; v[2] /= len; }
+}
+
+void cross3(double out[3], const double a[3], const double b[3]) {
+    out[0] = a[1]*b[2] - a[2]*b[1];
+    out[1] = a[2]*b[0] - a[0]*b[2];
+    out[2] = a[0]*b[1] - a[1]*b[0];
+}
+
+void look_at(int64_t handle, Object& o, const double target[3]) {
+    double wm[16];
+    world_matrix(handle, wm);
+    double z[3];
+    for (int i = 0; i < 3; i++)
+        z[i] = is_camera(o.kind) ? wm[12 + i] - target[i] : target[i] - wm[12 + i];
+    if (length3(z) == 0) { z[0] = 0; z[1] = 0; z[2] = 1; }
+    normalize3(z);
+    const double up[3] = {0, 1, 0};
+    double x[3];
+    cross3(x, up, z);
+    if (length3(x) < 1e-12) {
+        z[2] += 1e-4;
+        normalize3(z);
+        cross3(x, up, z);
+    }
+    normalize3(x);
+    double y[3];
+    cross3(y, z, x);
+
+    double r[3][3];
+    for (int row = 0; row < 3; row++) { r[row][0] = x[row]; r[row][1] = y[row]; r[row][2] = z[row]; }
+    double q_world[4];
+    rows_to_quat(r, q_world);
+
+    if (o.parent != 0) {
+        double pm[16];
+        world_matrix(o.parent, pm);
+        double pr[3][3];
+        for (int col = 0; col < 3; col++) {
+            double axis[3] = {pm[col*4], pm[col*4 + 1], pm[col*4 + 2]};
+            normalize3(axis);
+            for (int row = 0; row < 3; row++) pr[row][col] = axis[row];
+        }
+        double qp[4];
+        rows_to_quat(pr, qp);
+        double qp_inverse[4] = {-qp[0], -qp[1], -qp[2], qp[3]};
+        quat_multiply(o.quaternion, qp_inverse, q_world);
+    } else {
+        for (int i = 0; i < 4; i++) o.quaternion[i] = q_world[i];
+    }
+}
+
+void detach(int64_t handle, Object& o) {
+    if (o.parent == 0) return;
+    if (Object* p = find(o.parent)) {
+        auto& kids = p->children;
+        kids.erase(std::remove(kids.begin(), kids.end(), handle), kids.end());
+    }
+    o.parent = 0;
+}
+
+}  // namespace
+
+bool is_node(Kind k) {
+    return k == Kind::Scene || k == Kind::Group || k == Kind::Mesh || is_camera(k);
+}
+bool is_camera(Kind k) { return k == Kind::Perspective || k == Kind::Orthographic; }
+bool is_geometry(Kind k) { return k == Kind::Box; }
+bool is_material(Kind k) { return k == Kind::Basic || k == Kind::Normal; }
+
+const char* kind_name(Kind k) {
+    switch (k) {
+        case Kind::Scene:        return "scene";
+        case Kind::Group:        return "group";
+        case Kind::Mesh:         return "mesh";
+        case Kind::Perspective:  return "perspective";
+        case Kind::Orthographic: return "orthographic";
+        case Kind::Box:          return "box";
+        case Kind::Basic:        return "basic";
+        case Kind::Normal:       return "normal";
+    }
+    return "";
+}
+
+Object* find(int64_t handle) {
+    if (handle < 1 || handle > (int64_t)g_objects.size()) return nullptr;
+    return g_objects[(size_t)handle - 1].get();
+}
+
+Object& object_at(int64_t handle, const char* fn) {
+    Object* o = find(handle);
+    if (!o) fail(fn, "no object with handle " + std::to_string(handle));
+    return *o;
+}
+
+int64_t create(const std::string& kind, const char* fn) {
+    static const Kind kinds[] = {Kind::Scene, Kind::Group, Kind::Mesh, Kind::Perspective,
+                                 Kind::Orthographic, Kind::Box, Kind::Basic, Kind::Normal};
+    for (Kind k : kinds) {
+        if (kind == kind_name(k)) {
+            auto o = std::make_unique<Object>();
+            o->kind = k;
+            g_objects.push_back(std::move(o));
+            return (int64_t)g_objects.size();
+        }
+    }
+    fail(fn, "unknown kind " + quoted(kind));
+}
+
+// Points a mesh's geometry or material slot at another object and keeps both use counts.
+static void use(int64_t& slot, int64_t next) {
+    if (Object* old = find(slot)) old->users--;
+    if (Object* now = find(next)) now->users++;
+    slot = next;
+}
+
+void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
+    Object& o = object_at(handle, fn);
+    if (checked_access(o, p, fn) == Access::ReadOnly)
+        fail(fn, "property " + quoted(p) + " is read only");
+
+    if (p == "position") { vector_in(v, 3, o.position, p, fn); return; }
+    if (p == "rotation") {
+        double deg[3];
+        vector_in(v, 3, deg, p, fn);
+        euler_to_quat(deg, o.quaternion);
+        return;
+    }
+    if (p == "quaternion") {
+        double q[4];
+        vector_in(v, 4, q, p, fn);
+        double len = std::sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
+        if (len == 0) fail(fn, quoted(p) + " has length 0");
+        for (int i = 0; i < 4; i++) o.quaternion[i] = q[i] / len;
+        return;
+    }
+    if (p == "scale") {
+        if (v.type == Prop::Number) { o.scale[0] = o.scale[1] = o.scale[2] = v.number; return; }
+        if (v.type != Prop::Vector || v.vector.size() != 3)
+            fail(fn, quoted(p) + " needs 3 numbers or one number");
+        for (int i = 0; i < 3; i++) o.scale[i] = v.vector[i];
+        return;
+    }
+    if (p == "lookat") {
+        double target[3];
+        vector_in(v, 3, target, p, fn);
+        look_at(handle, o, target);
+        return;
+    }
+    if (p == "visible") {
+        if (v.type == Prop::Boolean) o.visible = v.flag;
+        else if (v.type == Prop::Number) o.visible = v.number != 0;
+        else fail(fn, quoted(p) + " needs TRUE or FALSE");
+        return;
+    }
+    if (p == "name") {
+        if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
+        o.name = v.text;
+        return;
+    }
+    if (p == "background") { vector_in(v, 3, o.background, p, fn); return; }
+    if (p == "color")      { vector_in(v, 3, o.color, p, fn); return; }
+    if (p == "geometry")   { use(o.geometry, handle_in(v, p, is_geometry, "geometry", fn)); return; }
+    if (p == "material")   { use(o.material, handle_in(v, p, is_material, "material", fn)); return; }
+
+    double n = number_in(v, p, fn);
+    if      (p == "fov")    o.fov = n;
+    else if (p == "aspect") o.aspect = n;
+    else if (p == "near")   o.near_plane = n;
+    else if (p == "far")    o.far_plane = n;
+    else if (p == "left")   o.left = n;
+    else if (p == "right")  o.right = n;
+    else if (p == "bottom") o.bottom = n;
+    else if (p == "top")    o.top = n;
+    else if (p == "width")  o.width = n;
+    else if (p == "height") o.height = n;
+    else if (p == "depth")  o.depth = n;
+}
+
+Prop get(int64_t handle, const std::string& p, const char* fn) {
+    Object& o = object_at(handle, fn);
+    if (checked_access(o, p, fn) == Access::WriteOnly)
+        fail(fn, "property " + quoted(p) + " is write only");
+
+    if (p == "kind") { Prop r; r.type = Prop::Text; r.text = kind_name(o.kind); return r; }
+    if (p == "position")   return vector_out(o.position, 3);
+    if (p == "quaternion") return vector_out(o.quaternion, 4);
+    if (p == "scale")      return vector_out(o.scale, 3);
+    if (p == "rotation") {
+        double deg[3];
+        quat_to_euler(o.quaternion, deg);
+        return vector_out(deg, 3);
+    }
+    if (p == "visible") { Prop r; r.type = Prop::Boolean; r.flag = o.visible; return r; }
+    if (p == "name")    { Prop r; r.type = Prop::Text; r.text = o.name; return r; }
+    if (p == "parent")  return handle_out(o.parent);
+    if (p == "children") { Prop r; r.type = Prop::Handles; r.handles = o.children; return r; }
+    if (p == "matrix")      { double m[16]; local_matrix(o, m); return vector_out(m, 16); }
+    if (p == "worldmatrix") { double m[16]; world_matrix(handle, m); return vector_out(m, 16); }
+    if (p == "projection")  { double m[16]; projection_matrix(o, m, fn); return vector_out(m, 16); }
+    if (p == "background") return vector_out(o.background, 3);
+    if (p == "color")      return vector_out(o.color, 3);
+    if (p == "geometry")   return handle_out(o.geometry);
+    if (p == "material")   return handle_out(o.material);
+    if (p == "fov")    return number_out(o.fov);
+    if (p == "aspect") return number_out(o.aspect);
+    if (p == "near")   return number_out(o.near_plane);
+    if (p == "far")    return number_out(o.far_plane);
+    if (p == "left")   return number_out(o.left);
+    if (p == "right")  return number_out(o.right);
+    if (p == "bottom") return number_out(o.bottom);
+    if (p == "top")    return number_out(o.top);
+    if (p == "width")  return number_out(o.width);
+    if (p == "height") return number_out(o.height);
+    return number_out(o.depth);
+}
+
+void add(int64_t parent, int64_t child, const char* fn) {
+    Object& p = object_at(parent, fn);
+    Object& c = object_at(child, fn);
+    if (!is_node(p.kind))
+        fail(fn, "the parent must be a node, " + std::to_string(parent) + " is a " + quoted(kind_name(p.kind)));
+    if (!is_node(c.kind))
+        fail(fn, "the child must be a node, " + std::to_string(child) + " is a " + quoted(kind_name(c.kind)));
+    if (c.kind == Kind::Scene) fail(fn, "a \"scene\" cannot be a child");
+    for (int64_t up = parent; up != 0; up = find(up)->parent)
+        if (up == child)
+            fail(fn, "a node cannot be added to itself or to one of its descendants");
+    detach(child, c);
+    c.parent = parent;
+    p.children.push_back(child);
+}
+
+void remove(int64_t parent, int64_t child, const char* fn) {
+    object_at(parent, fn);
+    Object& c = object_at(child, fn);
+    if (c.parent != parent)
+        fail(fn, std::to_string(child) + " is not a child of " + std::to_string(parent));
+    detach(child, c);
+}
+
+void free_object(int64_t handle, const char* fn) {
+    Object& o = object_at(handle, fn);
+    if (is_node(o.kind)) {
+        detach(handle, o);
+        for (int64_t kid : o.children)
+            if (Object* k = find(kid)) k->parent = 0;
+        use(o.geometry, 0);
+        use(o.material, 0);
+    } else if (o.users > 0) {
+        for (size_t i = 0; i < g_objects.size(); i++) {
+            Object* user = g_objects[i].get();
+            if (user && user->kind == Kind::Mesh && (user->geometry == handle || user->material == handle))
+                fail(fn, std::string(is_geometry(o.kind) ? "geometry " : "material ") +
+                         std::to_string(handle) + " is still used by mesh " + std::to_string(i + 1));
+        }
+    }
+    g_objects[(size_t)handle - 1].reset();
+}
+
+void local_matrix(const Object& o, double m[16]) {
+    double r[3][3];
+    quat_to_rows(o.quaternion, r);
+    for (int col = 0; col < 3; col++) {
+        for (int row = 0; row < 3; row++) m[col*4 + row] = r[row][col] * o.scale[col];
+        m[col*4 + 3] = 0;
+    }
+    m[12] = o.position[0]; m[13] = o.position[1]; m[14] = o.position[2]; m[15] = 1;
+}
+
+void world_matrix(int64_t handle, double out[16]) {
+    std::vector<const Object*> chain;
+    for (int64_t h = handle; h != 0;) {
+        const Object* o = find(h);
+        if (!o) break;
+        chain.push_back(o);
+        h = o->parent;
+    }
+    for (int i = 0; i < 16; i++) out[i] = (i % 5 == 0) ? 1 : 0;
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+        double local[16];
+        local_matrix(**it, local);
+        mat4_multiply(out, out, local);
+    }
+}
+
+void projection_matrix(const Object& cam, double m[16], const char* fn) {
+    for (int i = 0; i < 16; i++) m[i] = 0;
+    double zn = cam.near_plane, zf = cam.far_plane;
+    if (cam.kind == Kind::Perspective) {
+        double aspect = cam.aspect;
+        if (aspect == 0 && viewport_aspect) aspect = viewport_aspect();
+        if (aspect == 0)
+            fail(fn, "the camera's \"aspect\" is 0 and there is no GL window to take it from");
+        double f = 1.0 / std::tan(cam.fov * kDegToRad * 0.5);
+        m[0]  = f / aspect;
+        m[5]  = f;
+        m[10] = (zf + zn) / (zn - zf);
+        m[11] = -1.0;
+        m[14] = (2.0 * zf * zn) / (zn - zf);
+    } else {
+        double w = cam.right - cam.left, h = cam.top - cam.bottom, d = zf - zn;
+        m[0]  = 2.0 / w;
+        m[5]  = 2.0 / h;
+        m[10] = -2.0 / d;
+        m[12] = -(cam.right + cam.left) / w;
+        m[13] = -(cam.top + cam.bottom) / h;
+        m[14] = -(zf + zn) / d;
+        m[15] = 1.0;
+    }
+}
+
+void mat4_multiply(double out[16], const double a[16], const double b[16]) {
+    double tmp[16];
+    for (int c = 0; c < 4; c++)
+        for (int r = 0; r < 4; r++) {
+            double s = 0;
+            for (int k = 0; k < 4; k++) s += a[k*4 + r] * b[c*4 + k];
+            tmp[c*4 + r] = s;
+        }
+    for (int i = 0; i < 16; i++) out[i] = tmp[i];
+}
+
+bool mat4_invert(double out[16], const double m[16]) {
+    double inv[16];
+    inv[0]  =  m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15] + m[9]*m[7]*m[14] + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
+    inv[4]  = -m[4]*m[10]*m[15] + m[4]*m[11]*m[14] + m[8]*m[6]*m[15] - m[8]*m[7]*m[14] - m[12]*m[6]*m[11] + m[12]*m[7]*m[10];
+    inv[8]  =  m[4]*m[9]*m[15]  - m[4]*m[11]*m[13] - m[8]*m[5]*m[15] + m[8]*m[7]*m[13] + m[12]*m[5]*m[11] - m[12]*m[7]*m[9];
+    inv[12] = -m[4]*m[9]*m[14]  + m[4]*m[10]*m[13] + m[8]*m[5]*m[14] - m[8]*m[6]*m[13] - m[12]*m[5]*m[10] + m[12]*m[6]*m[9];
+    inv[1]  = -m[1]*m[10]*m[15] + m[1]*m[11]*m[14] + m[9]*m[2]*m[15] - m[9]*m[3]*m[14] - m[13]*m[2]*m[11] + m[13]*m[3]*m[10];
+    inv[5]  =  m[0]*m[10]*m[15] - m[0]*m[11]*m[14] - m[8]*m[2]*m[15] + m[8]*m[3]*m[14] + m[12]*m[2]*m[11] - m[12]*m[3]*m[10];
+    inv[9]  = -m[0]*m[9]*m[15]  + m[0]*m[11]*m[13] + m[8]*m[1]*m[15] - m[8]*m[3]*m[13] - m[12]*m[1]*m[11] + m[12]*m[3]*m[9];
+    inv[13] =  m[0]*m[9]*m[14]  - m[0]*m[10]*m[13] - m[8]*m[1]*m[14] + m[8]*m[2]*m[13] + m[12]*m[1]*m[10] - m[12]*m[2]*m[9];
+    inv[2]  =  m[1]*m[6]*m[15]  - m[1]*m[7]*m[14]  - m[5]*m[2]*m[15] + m[5]*m[3]*m[14] + m[13]*m[2]*m[7]  - m[13]*m[3]*m[6];
+    inv[6]  = -m[0]*m[6]*m[15]  + m[0]*m[7]*m[14]  + m[4]*m[2]*m[15] - m[4]*m[3]*m[14] - m[12]*m[2]*m[7]  + m[12]*m[3]*m[6];
+    inv[10] =  m[0]*m[5]*m[15]  - m[0]*m[7]*m[13]  - m[4]*m[1]*m[15] + m[4]*m[3]*m[13] + m[12]*m[1]*m[7]  - m[12]*m[3]*m[5];
+    inv[14] = -m[0]*m[5]*m[14]  + m[0]*m[6]*m[13]  + m[4]*m[1]*m[14] - m[4]*m[2]*m[13] - m[12]*m[1]*m[6]  + m[12]*m[2]*m[5];
+    inv[3]  = -m[1]*m[6]*m[11]  + m[1]*m[7]*m[10]  + m[5]*m[2]*m[11] - m[5]*m[3]*m[10] - m[9]*m[2]*m[7]   + m[9]*m[3]*m[6];
+    inv[7]  =  m[0]*m[6]*m[11]  - m[0]*m[7]*m[10]  - m[4]*m[2]*m[11] + m[4]*m[3]*m[10] + m[8]*m[2]*m[7]   - m[8]*m[3]*m[6];
+    inv[11] = -m[0]*m[5]*m[11]  + m[0]*m[7]*m[9]   + m[4]*m[1]*m[11] - m[4]*m[3]*m[9]  - m[8]*m[1]*m[7]   + m[8]*m[3]*m[5];
+    inv[15] =  m[0]*m[5]*m[10]  - m[0]*m[6]*m[9]   - m[4]*m[1]*m[10] + m[4]*m[2]*m[9]  + m[8]*m[1]*m[6]   - m[8]*m[2]*m[5];
+    double det = m[0]*inv[0] + m[1]*inv[4] + m[2]*inv[8] + m[3]*inv[12];
+    if (det == 0) return false;
+    for (int i = 0; i < 16; i++) out[i] = inv[i] / det;
+    return true;
+}
+
+}  // namespace scene
+#endif

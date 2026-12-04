@@ -160,6 +160,7 @@ static std::vector<std::string> pe_imported_dlls(const std::filesystem::path& fi
 #endif
 #ifdef OPENGL
 #include "opengl.h"
+#include "scene.h"
 #endif
 #ifdef IMGUI
 #include "gui.h"
@@ -621,6 +622,7 @@ static void setup_dynamic_code(VM& vm) {
 #endif
 #ifdef OPENGL
     register_opengl_builtins(vm);
+    register_scene_builtins(vm);
 #endif
 #ifdef IMGUI
     register_gui_builtins(vm);
