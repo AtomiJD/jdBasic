@@ -42,6 +42,22 @@ EXPORT FUNC CHIBI() AS MAP
     RETURN p
 ENDFUNC
 
+' The head of a grown figure: a longer face with a narrow jaw and a small
+' chin, eyes less tall and a little slanted.
+EXPORT FUNC ADULT() AS MAP
+    DIM p AS MAP = CHIBI()
+    p{"balls"} = [[0, 0.2, 0, 0.19, 0.185, 0.186], [0, 0.1, 0.04, 0.132, 0.105, 0.128], [0, 0.025, 0.075, 0.056, 0.06, 0.062], [0, 0.088, 0.172, 0.014, 0.013, 0.016]]
+    p{"eye_lon"} = [0.11, 0.6]
+    p{"eye_up"} = 0.29
+    p{"eye_down"} = 0.13
+    p{"eye_tilt"} = 0.11
+    p{"iris_at"} = [0.355, 0.0]
+    p{"iris_size"} = [0.165, 0.2]
+    p{"mouth_lon"} = 0.14
+    p{"mouth_lat"} = -0.66
+    RETURN p
+ENDFUNC
+
 ' The state of the face at rest: eyes open, mouth shut in a small smile.
 ' "eye_open" 1 is the open eye of the head, 0 shut on the lower lid;
 ' "eye_arc" lifts both lids into the bow of a happy shut eye;
