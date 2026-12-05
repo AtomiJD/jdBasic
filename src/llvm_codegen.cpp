@@ -20429,6 +20429,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 LLVMValueRef result = LLVMBuildCall2(builder, fn_ty, fn_ptr,
                     args.empty() ? nullptr : args.data(),
                     (unsigned)args.size(), "icall");
+                // A callee that does not read its slots (a lambda, a builtin)
+                // leaves them set; they are emptied so no later call reads
+                // this call's kinds.
+                for (size_t ai = 0; ai < wire_tags.size() && ai < kFuncrefTagSlots; ai++)
+                    funcref_put_arg_tag((unsigned)ai, LLVMConstInt(i32_type, -1, 1));
                 LLVMBuildCall2(builder, c_out->fn_type, c_out->fn, nullptr, 0, "");
                 // An error raised inside the referenced function reaches the
                 // enclosing TRY or unwinds this frame, as after a direct call.
