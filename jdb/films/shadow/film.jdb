@@ -1,0 +1,855 @@
+' The Whale and the Ship - a shadow theatre played by the SCENE engine.
+' A paper screen is lit from behind by a warm lamp; card figures on sticks
+' stand between the lamp and the paper at several distances, and coloured
+' foils tint the light. A ship sails under the moon, a whale rises, the
+' camera swings round the screen to show the lamp, the sticks and the cards,
+' and the ship sails on over the whale's back.
+' Start it from its own folder.
+'
+' FILM_MODE picks what the program does (environment variable, default PREVIEW):
+'   PREVIEW  opens a window and plays the film on the clock of the machine
+'   STILLS   computes every frame without a window and writes check pictures
+'   EXPORT   writes every frame as frames/fNNNNN.png without a window and
+'            without sound, for the case that a video file is needed
+' Other variables: FILM_FROM (PREVIEW: the frame the show starts at, the frames
+' before it are computed but not drawn), FILM_LAST (last frame), FILM_STILLS
+' (STILLS: frame numbers, comma separated), FILM_SIZE (window or still as WxH),
+' FILM_MUTE=1 (no sound; a show that starts after frame 0 is always silent).
+' Escape ends the show; L moves the lamp nearer to the paper and back,
+' C changes the colour of the night-sky foil.
+' Needs a build with GFX OPENGL.
+
+OPTION "EXPLICIT"
+
+CONST FPS = 60
+CONST FILM_END = 1619
+DIM film_title$ AS STRING = "The Whale and the Ship - a shadow theatre"
+DIM default_stills$ AS STRING = "40,300,560,640,700,780,880,1000,1120,1240,1360,1480,1600"
+
+DIM run_mode$ AS STRING = "PREVIEW"
+IF GETENV$("FILM_MODE") <> "" THEN run_mode$ = GETENV$("FILM_MODE")
+DIM last_frame AS INTEGER = FILM_END
+IF GETENV$("FILM_LAST") <> "" THEN last_frame = CINT(GETENV$("FILM_LAST"))
+DIM first_shown AS INTEGER = 0
+IF GETENV$("FILM_FROM") <> "" THEN first_shown = CINT(GETENV$("FILM_FROM"))
+DIM view_w AS INTEGER = IIF(run_mode$ = "STILLS", 960, 1920)
+DIM view_h AS INTEGER = IIF(run_mode$ = "STILLS", 540, 1080)
+IF GETENV$("FILM_SIZE") <> "" THEN
+    DIM size_parts AS ARRAY = SPLIT(GETENV$("FILM_SIZE"), "x")
+    view_w = CINT(size_parts[0])
+    view_h = CINT(size_parts[1])
+ENDIF
+DIM load_started AS DOUBLE = TICK()
+
+' ---------------------------------------------------------------- easing
+
+FUNC Clamp01(x AS DOUBLE) AS DOUBLE
+    RETURN CLAMP(x, 0, 1)
+ENDFUNC
+
+' 0 before frame a, 1 after frame b, a smooth step between.
+FUNC Fade(f AS DOUBLE, a AS DOUBLE, b AS DOUBLE) AS DOUBLE
+    DIM x AS DOUBLE = Clamp01((f - a) / (b - a))
+    RETURN x * x * (3 - 2 * x)
+ENDFUNC
+
+' ---------------------------------------------------------------- stage
+
+' The paper lies in the plane z = 0, its middle at (0, SCREEN_Y). The lamp
+' stands behind it on the -z side. Figures are placed in screen units: a
+' card at depth z is moved toward the lamp and shrunk so that its shadow has
+' the place and the size it was designed with, for the lamp at its start.
+CONST SCREEN_Y = 2.6
+CONST SCREEN_W = 8
+CONST SCREEN_H = 4.5
+CONST LAMP_Z_FAR = -6
+CONST LAMP_Z_NEAR = -4.2
+CONST LAMP_SPREAD = 0.09
+CONST CARD_DEPTH = 0.015
+CONST FLOOR_Y = -2.0
+
+' How much larger a shadow is than its card at depth z, for the lamp at start.
+FUNC Magnify(z AS DOUBLE) AS DOUBLE
+    RETURN -LAMP_Z_FAR / (z - LAMP_Z_FAR)
+ENDFUNC
+
+SUB PlaceCard(node AS INTEGER, sx AS DOUBLE, sy AS DOUBLE, z AS DOUBLE, size AS DOUBLE, turn AS DOUBLE)
+    DIM k AS DOUBLE = Magnify(z)
+    SCENE.SET(node, "position", [sx / k, SCREEN_Y + (sy - SCREEN_Y) / k, z])
+    SCENE.SET(node, "scale", size / k)
+    SCENE.SET(node, "rotation", [0, 0, turn])
+ENDSUB
+
+' A closed circle as a flat outline, counter-clockwise.
+FUNC Ring(cx AS DOUBLE, cy AS DOUBLE, r AS DOUBLE, n AS INTEGER) AS ARRAY
+    DIM pts AS ARRAY = ZEROS([n * 2])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n - 1
+        DIM a AS DOUBLE = 2 * MATH.PI * k / n
+        pts[k * 2] = cx + r * COS(a)
+        pts[k * 2 + 1] = cy + r * SIN(a)
+    NEXT k
+    RETURN pts
+ENDFUNC
+
+' A small four-pointed star as a flat outline.
+FUNC Twinkle(cx AS DOUBLE, cy AS DOUBLE, r AS DOUBLE) AS ARRAY
+    DIM pts AS ARRAY = ZEROS([16])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 7
+        DIM a AS DOUBLE = MATH.PI * k / 4
+        DIM reach AS DOUBLE = IIF(k MOD 2 = 0, r, r * 0.35)
+        pts[k * 2] = cx + reach * COS(a)
+        pts[k * 2 + 1] = cy + reach * SIN(a)
+    NEXT k
+    RETURN pts
+ENDFUNC
+
+DIM world AS INTEGER = 0
+DIM eye AS INTEGER = 0
+DIM card_paint AS INTEGER = 0
+DIM stick_paint AS INTEGER = 0
+DIM stick_geo AS INTEGER = 0
+
+' A flat card of the given outline that throws a shadow.
+FUNC Card(shape AS ARRAY, holes AS ARRAY) AS INTEGER
+    DIM geo AS INTEGER = 0
+    IF LEN(holes) = 0 THEN
+        geo = SCENE.MODEL("extrude", {"shape": shape, "depth": CARD_DEPTH})
+    ELSE
+        geo = SCENE.MODEL("extrude", {"shape": shape, "holes": holes, "depth": CARD_DEPTH})
+    ENDIF
+    RETURN SCENE.CREATE("mesh", {"geometry": geo, "material": card_paint, "castshadow": TRUE})
+ENDFUNC
+
+' A bamboo stick below a figure, from local (x, top) down by length.
+SUB AddStick(parent AS INTEGER, x AS DOUBLE, top AS DOUBLE, length AS DOUBLE)
+    DIM rod AS INTEGER = SCENE.CREATE("mesh", {"geometry": stick_geo, "material": stick_paint, "castshadow": TRUE})
+    SCENE.SET(rod, "position", [x, top - length / 2, -0.03])
+    SCENE.SET(rod, "scale", [1, length, 1])
+    SCENE.ADD(parent, rod)
+ENDSUB
+
+' ---------------------------------------------------------------- paper
+
+' Paper as a fine grid: its fibres and stains are colours of the vertices.
+' The face that the audience sees is wound toward +z but its normals point
+' to the lamp, so the light from behind falls on it as through thin paper.
+FUNC PaperGeometry(lamp_side AS BOOLEAN) AS INTEGER
+    DIM nx AS INTEGER = 193
+    DIM ny AS INTEGER = 109
+    DIM w AS DOUBLE = SCREEN_W + 0.3
+    DIM h AS DOUBLE = SCREEN_H + 0.3
+    DIM places AS ARRAY = ZEROS([nx * ny * 3])
+    DIM facing AS ARRAY = ZEROS([nx * ny * 3])
+    DIM tints AS ARRAY = ZEROS([nx * ny * 3])
+    DIM corners AS ARRAY = ZEROS([(nx - 1) * (ny - 1) * 6])
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO ny - 1
+        FOR i = 0 TO nx - 1
+            DIM v AS INTEGER = (j * nx + i) * 3
+            DIM x AS DOUBLE = (i / (nx - 1) - 0.5) * w
+            DIM y AS DOUBLE = SCREEN_Y + (j / (ny - 1) - 0.5) * h
+            places[v] = x
+            places[v + 1] = y
+            facing[v + 2] = -1
+            DIM grain AS DOUBLE = SIN(i * 12.9898 + j * 78.233) * 43758.5453
+            grain = grain - FLOOR(grain)
+            DIM fibre AS DOUBLE = 0.5 + 0.5 * SIN(x * 31 + 3 * SIN(y * 7.3) + 2 * SIN(x * 4.1 - y * 2.3))
+            DIM cloud AS DOUBLE = 0.5 + 0.25 * SIN(x * 1.7 + y * 2.9) + 0.25 * SIN(x * 3.3 - y * 1.1 + 1.3)
+            DIM ex AS DOUBLE = ABS(x) / (w / 2)
+            DIM ey AS DOUBLE = ABS(y - SCREEN_Y) / (h / 2)
+            DIM edge AS DOUBLE = Clamp01((MAX([ex, ey]) - 0.86) / 0.14)
+            DIM shade AS DOUBLE = 1 - 0.07 * grain - 0.05 * fibre - 0.08 * cloud - 0.22 * edge * edge
+            tints[v] = 252 * shade
+            tints[v + 1] = 240 * shade
+            tints[v + 2] = 214 * (shade - 0.03 * cloud)
+        NEXT i
+    NEXT j
+    DIM at AS INTEGER = 0
+    FOR j = 0 TO ny - 2
+        FOR i = 0 TO nx - 2
+            DIM first AS INTEGER = j * nx + i
+            at = (j * (nx - 1) + i) * 6
+            corners[at] = first
+            corners[at + 3] = first
+            IF lamp_side THEN
+                corners[at + 1] = first + nx + 1
+                corners[at + 2] = first + 1
+                corners[at + 4] = first + nx
+                corners[at + 5] = first + nx + 1
+            ELSE
+                corners[at + 1] = first + 1
+                corners[at + 2] = first + nx + 1
+                corners[at + 4] = first + nx + 1
+                corners[at + 5] = first + nx
+            ENDIF
+        NEXT i
+    NEXT j
+    RETURN SCENE.CREATE("geometry", {"positions": places, "normals": facing, "colors": tints, "indices": corners})
+ENDFUNC
+
+' ---------------------------------------------------------------- figures
+
+DIM lamp AS INTEGER = 0
+DIM lamp_lights AS ARRAY = [0, 0, 0, 0]
+DIM bulb AS INTEGER = 0
+DIM fill AS INTEGER = 0
+DIM beam_paint AS INTEGER = 0
+DIM sky_paint AS INTEGER = 0
+
+DIM wave_cards AS ARRAY = [0, 0, 0]
+DIM wave_z AS ARRAY = [-1.35, -0.7, -0.12]
+DIM wave_base AS ARRAY = [1.0, 0.82, 0.58]
+DIM wave_amp AS ARRAY = [0.035, 0.06, 0.07]
+DIM wave_thick AS ARRAY = [0.12, 0.18, 1.6]
+DIM wave_len AS ARRAY = [0.9, 1.25, 1.6]
+
+DIM ship AS INTEGER = 0
+DIM ship_sail AS INTEGER = 0
+DIM ship_flag AS INTEGER = 0
+DIM sail_foil AS INTEGER = 0
+DIM sail_decal AS INTEGER = 0
+CONST SHIP_Z = -0.42
+
+DIM whale AS INTEGER = 0
+DIM whale_tail AS INTEGER = 0
+DIM whale_fin AS INTEGER = 0
+DIM spout AS INTEGER = 0
+DIM spout_drops AS INTEGER = 60
+CONST WHALE_Z = -0.95
+CONST WHALE_X = 0.4
+DIM whale_top_x AS ARRAY = []
+DIM whale_top_y AS ARRAY = []
+
+DIM clouds AS ARRAY = [0, 0]
+CONST CLOUD_Z = -3.1
+
+' The top of a wave strip in screen units, at x, with the strip slid by slide.
+FUNC WaveTop(layer AS INTEGER, x AS DOUBLE, slide AS DOUBLE) AS DOUBLE
+    DIM u AS DOUBLE = x - slide
+    RETURN wave_base[layer] + wave_amp[layer] * (SIN(u * wave_len[layer] * 2.2) + 0.45 * SIN(u * wave_len[layer] * 4.7 + 1.1 * layer))
+ENDFUNC
+
+FUNC WaveSlide(layer AS INTEGER, f AS DOUBLE) AS DOUBLE
+    DIM heading AS DOUBLE = IIF(layer MOD 2 = 0, 1, -1)
+    RETURN heading * (0.35 * SIN(f / 140 + layer) + f * 0.0002 * (layer + 1))
+ENDFUNC
+
+FUNC WaveBob(layer AS INTEGER, f AS DOUBLE) AS DOUBLE
+    RETURN 0.03 * SIN(f / 47 + layer * 2.1)
+ENDFUNC
+
+' A wave strip as one long card, wide enough to slide: a band whose lower
+' edge follows its crests, or for the front layer the whole sea below it.
+FUNC WaveCard(layer AS INTEGER) AS INTEGER
+    DIM n AS INTEGER = 160
+    DIM thick AS DOUBLE = wave_thick[layer]
+    DIM pts AS ARRAY = ZEROS([n * 4])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n - 1
+        DIM x AS DOUBLE = 6 - 12 * k / (n - 1)
+        DIM crest AS DOUBLE = WaveTop(layer, x, 0) - wave_base[layer]
+        pts[k * 2] = x
+        pts[k * 2 + 1] = crest
+        pts[(2 * n - 1 - k) * 2] = x
+        pts[(2 * n - 1 - k) * 2 + 1] = IIF(thick > 1, -thick, crest * 0.4 - thick)
+    NEXT k
+    DIM strip AS INTEGER = SCENE.CREATE("group")
+    SCENE.ADD(strip, Card(pts, []))
+    AddStick(strip, -2.5, -thick + 0.05, IIF(thick > 1, 0.8, 1.6))
+    AddStick(strip, 2.5, -thick + 0.05, IIF(thick > 1, 0.8, 1.6))
+    RETURN strip
+ENDFUNC
+
+' An outline grown or shrunk about the point (cx, cy).
+FUNC ScaleOutline(pts AS ARRAY, cx AS DOUBLE, cy AS DOUBLE, s AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = ZEROS([LEN(pts)])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(pts) / 2 - 1
+        out[k * 2] = cx + (pts[k * 2] - cx) * s
+        out[k * 2 + 1] = cy + (pts[k * 2 + 1] - cy) * s
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' The main sail: from the top of the mast along the yard, then a curved
+' edge that bellies out to the stern down to the foot of the mast.
+FUNC SailOutline() AS ARRAY
+    DIM n AS INTEGER = 24
+    DIM pts AS ARRAY = ZEROS([(n + 2) * 2])
+    pts[0] = 0.02
+    pts[1] = 0
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n - 1
+        DIM t AS DOUBLE = k / (n - 1)
+        pts[(k + 1) * 2] = -0.72 + 0.62 * t - 0.3 * SIN(MATH.PI * t)
+        pts[(k + 1) * 2 + 1] = -0.03 - 1.27 * t
+    NEXT k
+    pts[(n + 1) * 2] = 0.02
+    pts[(n + 1) * 2 + 1] = -1.32
+    RETURN pts
+ENDFUNC
+
+SUB BuildShip()
+    ship = SCENE.CREATE("group", {"name": "ship"})
+    DIM hull_holes AS ARRAY = [Ring(-0.45, 0.17, 0.045, 12), Ring(-0.15, 0.17, 0.045, 12), Ring(0.15, 0.17, 0.045, 12), Ring(0.45, 0.17, 0.045, 12)]
+    SCENE.ADD(ship, Card([-0.92, 0.34, -0.82, 0.06, -0.62, -0.13, 0.5, -0.14, 0.78, 0.02, 1.05, 0.42, 0.96, 0.43, 0.82, 0.3, -0.6, 0.3, -0.75, 0.36], hull_holes))
+    SCENE.ADD(ship, Card([-0.035, 0.25, 0.035, 0.25, 0.025, 1.85, -0.025, 1.85], []))
+    SCENE.ADD(ship, Card([-0.06, 1.4, 0.92, 0.44, 0.98, 0.47, 0.04, 1.62], []))
+    SCENE.ADD(ship, Card([0.07, 1.42, 0.8, 0.52, 0.07, 0.52], []))
+    ' The main sail hangs from the yard and bellies to the stern: a frame of
+    ' card around a red foil.
+    ship_sail = SCENE.CREATE("group")
+    SCENE.SET(ship_sail, "position", [0, 1.7, 0])
+    DIM sail_shape AS ARRAY = SailOutline()
+    SCENE.ADD(ship_sail, Card(sail_shape, [ScaleOutline(sail_shape, -0.3, -0.66, 0.8)]))
+    DIM foil_geo AS INTEGER = SCENE.MODEL("extrude", {"shape": ScaleOutline(sail_shape, -0.3, -0.66, 0.86), "depth": 1})
+    DIM red_gel AS INTEGER = SCENE.CREATE("basic", {"color": [235, 70, 50], "opacity": 0.85, "blending": "multiply"})
+    sail_foil = SCENE.CREATE("mesh", {"geometry": foil_geo, "material": red_gel})
+    SCENE.SET(sail_foil, "scale", [1, 1, 0.004])
+    SCENE.SET(sail_foil, "position", [0, 0, 0.006])
+    SCENE.ADD(ship_sail, sail_foil)
+    sail_decal = SCENE.CREATE("mesh", {"geometry": foil_geo, "material": red_gel})
+    SCENE.ADD(ship, ship_sail)
+    ship_flag = SCENE.CREATE("group")
+    SCENE.SET(ship_flag, "position", [0, 1.83, 0])
+    SCENE.ADD(ship_flag, Card([0, -0.02, -0.42, 0.0, -0.3, 0.08, -0.44, 0.16, 0, 0.16], []))
+    SCENE.ADD(ship, ship_flag)
+    AddStick(ship, 0.1, -0.1, 3.2)
+ENDSUB
+
+' The outline of the whale's body, and its top line for the ship to ride.
+FUNC WhaleBody() AS ARRAY
+    DIM n AS INTEGER = 72
+    DIM pts AS ARRAY = ZEROS([n * 2])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n - 1
+        DIM a AS DOUBLE = 2 * MATH.PI * k / n
+        DIM ex AS DOUBLE = COS(a)
+        DIM ey AS DOUBLE = SIN(a)
+        DIM bx AS DOUBLE = IIF(ex >= 0, ex ^ 0.7, -((-ex) ^ 1.1))
+        DIM taper AS DOUBLE = 0.28 + 0.72 * ((ex + 1) / 2) ^ 0.6
+        DIM y AS DOUBLE = 0.62 * taper * ey
+        IF ey < 0 THEN y = y * 0.78
+        pts[k * 2] = 0.1 + 1.5 * bx
+        pts[k * 2 + 1] = y
+    NEXT k
+    RETURN pts
+ENDFUNC
+
+SUB BuildWhale()
+    whale = SCENE.CREATE("group", {"name": "whale"})
+    DIM body AS ARRAY = WhaleBody()
+    DIM half AS INTEGER = CINT(LEN(body) / 4)
+    ' The top line runs from nose to tail and goes on below the water at
+    ' both ends, so a ship sliding off the whale meets the waves smoothly.
+    whale_top_x = ZEROS([half + 3])
+    whale_top_y = ZEROS([half + 3])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO half
+        whale_top_x[k + 1] = body[k * 2]
+        whale_top_y[k + 1] = body[k * 2 + 1]
+    NEXT k
+    whale_top_x[0] = body[0] + 0.3
+    whale_top_y[0] = -0.6
+    whale_top_x[half + 2] = body[half * 2] - 0.3
+    whale_top_y[half + 2] = -0.6
+    DIM mouth AS ARRAY = [0.95, -0.15, 1.45, -0.05, 1.44, -0.02, 0.95, -0.11]
+    SCENE.ADD(whale, Card(body, [Ring(1.08, 0.12, 0.055, 12), mouth]))
+    whale_tail = SCENE.CREATE("group")
+    SCENE.SET(whale_tail, "position", [-1.3, 0.02, 0])
+    SCENE.ADD(whale_tail, Card([0.25, 0.14, -0.5, 0.07, -0.8, 0.48, -0.93, 0.47, -0.76, 0.0, -0.93, -0.45, -0.8, -0.46, -0.5, -0.07, 0.25, -0.14], []))
+    SCENE.ADD(whale, whale_tail)
+    whale_fin = SCENE.CREATE("group")
+    SCENE.SET(whale_fin, "position", [0.6, -0.22, 0])
+    SCENE.ADD(whale_fin, Card([0.12, 0.05, -0.12, 0.05, -0.5, -0.32, -0.42, -0.36], []))
+    SCENE.ADD(whale, whale_fin)
+    AddStick(whale, 0.2, -0.3, 3.4)
+    ' The spout is a fountain of card drops, one instanced mesh.
+    DIM drop_geo AS INTEGER = SCENE.MODEL("extrude", {"shape": [0, 0.07, -0.035, -0.01, -0.02, -0.04, 0.02, -0.04, 0.035, -0.01], "depth": CARD_DEPTH})
+    spout = SCENE.CREATE("mesh", {"geometry": drop_geo, "material": card_paint, "castshadow": TRUE, "frustumculled": FALSE})
+    SCENE.SET(spout, "position", [0.62, 0.55, 0])
+    SCENE.SET(spout, "instances", ZEROS([spout_drops * 9]) + 0.0001)
+    SCENE.ADD(whale, spout)
+ENDSUB
+
+' The height of the whale's back in screen units at screen x, for the whale
+' at (wx, wy) turned by turn degrees, or -9 where x is off its back.
+FUNC WhaleTop(x AS DOUBLE, wx AS DOUBLE, wy AS DOUBLE, turn AS DOUBLE) AS DOUBLE
+    DIM c AS DOUBLE = COS(RADIANS(turn))
+    DIM s AS DOUBLE = SIN(RADIANS(turn))
+    DIM k AS INTEGER = 0
+    DIM xa AS DOUBLE = wx + whale_top_x[0] * c - whale_top_y[0] * s
+    DIM ya AS DOUBLE = wy + whale_top_x[0] * s + whale_top_y[0] * c
+    FOR k = 1 TO LEN(whale_top_x) - 1
+        DIM xb AS DOUBLE = wx + whale_top_x[k] * c - whale_top_y[k] * s
+        DIM yb AS DOUBLE = wy + whale_top_x[k] * s + whale_top_y[k] * c
+        IF x <= xa ANDALSO x >= xb THEN
+            RETURN ya + (x - xa) / (xb - xa - 0.000001) * (yb - ya)
+        ENDIF
+        xa = xb
+        ya = yb
+    NEXT k
+    RETURN -9
+ENDFUNC
+
+' Where the ship floats at screen x: on the far wave band or on the whale.
+FUNC ShipLevel(x AS DOUBLE, f AS DOUBLE, wx AS DOUBLE, wy AS DOUBLE, turn AS DOUBLE) AS DOUBLE
+    DIM water AS DOUBLE = WaveTop(0, x, WaveSlide(0, f)) + WaveBob(0, f) - 0.02
+    RETURN MAX([water, WhaleTop(x, wx, wy, turn) - 0.11])
+ENDFUNC
+
+FUNC CloudShape(w AS DOUBLE, h AS DOUBLE, bumps AS INTEGER, seed AS DOUBLE) AS ARRAY
+    DIM n AS INTEGER = 96
+    DIM pts AS ARRAY = ZEROS([n * 2])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n - 1
+        DIM a AS DOUBLE = 2 * MATH.PI * k / n
+        DIM bump AS DOUBLE = 1 + 0.16 * ABS(SIN(a * bumps / 2 + seed))
+        DIM sy AS DOUBLE = SIN(a)
+        IF sy < 0 THEN sy = sy * 0.45
+        pts[k * 2] = w * COS(a) * bump
+        pts[k * 2 + 1] = h * sy * bump
+    NEXT k
+    RETURN pts
+ENDFUNC
+
+' ---------------------------------------------------------------- world
+
+' Everything the film shows is made here, before the first frame.
+SUB BuildWorld()
+    world = SCENE.CREATE("scene", {"background": [5, 4, 6]})
+    eye = SCENE.CREATE("perspective", {"fov": 30, "position": [0, SCREEN_Y, 10.1], "near": 0.1, "far": 80})
+    SCENE.SET(eye, "lookat", [0, SCREEN_Y, 0])
+    SCENE.SET(eye, "tonemap", "aces")
+    SCENE.SET(eye, "antialias", "msaa")
+    SCENE.SET(eye, "samples", 4)
+    SCENE.SET(eye, "bloom", 0.55)
+    SCENE.SET(eye, "bloomthreshold", 0.8)
+    SCENE.SET(eye, "bloomradius", 0.7)
+    SCENE.SET(eye, "vignette", 0.38)
+    SCENE.SET(eye, "exposure", 0)
+
+    card_paint = SCENE.CREATE("lambert", {"color": [14, 11, 9]})
+    stick_paint = SCENE.CREATE("lambert", {"color": [70, 52, 30]})
+    stick_geo = SCENE.CREATE("cylinder", {"radiustop": 0.014, "radiusbottom": 0.014, "height": 1, "radialsegments": 8})
+
+    ' The lamp: four casting spots in a small square act as one lamp of a
+    ' size, so a card far from the paper throws a soft shadow and one close
+    ' to it a sharp one.
+    lamp = SCENE.CREATE("group", {"name": "lamp", "position": [0, SCREEN_Y, LAMP_Z_FAR]})
+    SCENE.ADD(world, lamp)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 3
+        DIM spot AS INTEGER = SCENE.CREATE("spot", {"color": [255, 196, 128], "intensity": 18, "angle": 44, "penumbra": 0.45, "castshadow": TRUE, "shadowsize": 4096, "shadowsoft": 6, "shadowfar": 10, "shadowbias": 0.002})
+        SCENE.SET(spot, "position", [IIF(k MOD 2 = 0, -LAMP_SPREAD, LAMP_SPREAD) / 2, IIF(k < 2, -LAMP_SPREAD, LAMP_SPREAD) / 2, 0])
+        SCENE.SET(spot, "target", [0, SCREEN_Y, 0])
+        SCENE.ADD(lamp, spot)
+        lamp_lights[k] = spot
+    NEXT k
+    bulb = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.16}), "material": SCENE.CREATE("lambert", {"color": [0, 0, 0], "emissive": [255, 214, 150], "emissiveintensity": 5})})
+    SCENE.ADD(lamp, bulb)
+    DIM brass AS INTEGER = SCENE.CREATE("standard", {"color": [150, 110, 60], "metalness": 0.8, "roughness": 0.35})
+    DIM hood AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.5, "radiusbottom": 0.18, "height": 0.45, "radialsegments": 40, "open": TRUE}), "material": brass})
+    SCENE.SET(hood, "rotation", [90, 0, 0])
+    SCENE.SET(hood, "position", [0, 0, -0.26])
+    SCENE.ADD(lamp, hood)
+    DIM pole AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.04, "radiusbottom": 0.06, "height": SCREEN_Y - FLOOR_Y - 0.25}), "material": brass})
+    SCENE.SET(pole, "position", [0, -(SCREEN_Y - FLOOR_Y - 0.25) / 2 - 0.25, -0.3])
+    SCENE.ADD(lamp, pole)
+    DIM foot AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.25, "radiusbottom": 0.4, "height": 0.08}), "material": brass})
+    SCENE.SET(foot, "position", [0, FLOOR_Y - SCREEN_Y + 0.04, -0.3])
+    SCENE.ADD(lamp, foot)
+    ' The beam: a faint additive cone seen only from the side of the lamp.
+    beam_paint = SCENE.CREATE("basic", {"color": [255, 190, 120], "opacity": 0.05, "blending": "additive"})
+    DIM beam AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 4.2, "radiusbottom": 0.3, "height": 5.9, "radialsegments": 64, "open": TRUE}), "material": beam_paint})
+    SCENE.SET(beam, "rotation", [90, 0, 0])
+    SCENE.SET(beam, "position", [0, 0, 2.95])
+    SCENE.ADD(lamp, beam)
+    SCENE.ADD(lamp, SCENE.CREATE("emitter", {"rate": 22, "life": 8, "lifespread": 0.4, "radius": 2.2, "velocity": [0, 0.03, 0], "spread": 180, "size": 0.014, "sizeend": 0.01, "color": [255, 210, 160], "colorend": [255, 180, 120], "intensity": 1.6, "opacity": 0.5, "opacityend": 0, "blending": "additive", "wander": 0.25, "wanderspeed": 0.15, "seed": 7, "position": [0, 0, 3]}))
+
+    ' The faint fill: a little of the lamp's colour in the shadows, a glow
+    ' that the paper throws on the frame, and a light from above that comes
+    ' up only while the camera is behind the screen.
+    SCENE.ADD(world, SCENE.CREATE("ambient", {"color": [255, 170, 110], "intensity": 0.09}))
+    SCENE.ADD(world, SCENE.CREATE("point", {"color": [255, 170, 100], "intensity": 6, "distance": 10, "position": [0, SCREEN_Y + 1.6, 2.4]}))
+    fill = SCENE.CREATE("hemisphere", {"color": [120, 130, 170], "groundcolor": [40, 28, 20], "intensity": 0})
+    SCENE.ADD(world, fill)
+
+    ' The paper, the side the audience sees and the side of the lamp.
+    DIM paper_paint AS INTEGER = SCENE.CREATE("lambert", {"color": [255, 255, 255]})
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"name": "paper", "geometry": PaperGeometry(FALSE), "material": paper_paint, "receiveshadow": TRUE}))
+    DIM paper_back AS INTEGER = SCENE.CREATE("mesh", {"name": "paper_back", "geometry": PaperGeometry(TRUE), "material": paper_paint, "receiveshadow": TRUE})
+    SCENE.SET(paper_back, "position", [0, 0, -0.008])
+    SCENE.ADD(world, paper_back)
+
+    ' The frame, the stage floor and the curtains.
+    DIM wood AS INTEGER = SCENE.CREATE("standard", {"color": [90, 42, 26], "roughness": 0.55})
+    DIM bw AS DOUBLE = 0.4
+    DIM beams AS ARRAY = [[0, SCREEN_Y + SCREEN_H / 2 + bw / 2 + 0.05, SCREEN_W + 2 * bw + 0.5, bw + 0.15], [0, SCREEN_Y - SCREEN_H / 2 - bw / 2, SCREEN_W + 2 * bw, bw], [-(SCREEN_W / 2 + bw / 2), SCREEN_Y, bw, SCREEN_H + 2 * bw], [SCREEN_W / 2 + bw / 2, SCREEN_Y, bw, SCREEN_H + 2 * bw]]
+    FOR k = 0 TO 3
+        DIM slat AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("bevel", {"geometry": SCENE.CREATE("box", {"width": beams[k][2], "height": beams[k][3], "depth": 0.3}), "width": 0.04, "segments": 3}), "material": wood, "receiveshadow": TRUE})
+        SCENE.SET(slat, "position", [beams[k][0], beams[k][1], 0.02])
+        SCENE.ADD(world, slat)
+    NEXT k
+    DIM floor_paint AS INTEGER = SCENE.CREATE("standard", {"color": [60, 44, 34], "roughness": 0.8})
+    DIM stage AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 24, "height": 0.2, "depth": 24}), "material": floor_paint, "receiveshadow": TRUE})
+    SCENE.SET(stage, "position", [0, FLOOR_Y - 0.1, -3])
+    SCENE.ADD(world, stage)
+    DIM velvet AS INTEGER = SCENE.CREATE("standard", {"color": [110, 14, 22], "roughness": 0.85})
+    DIM folds AS INTEGER = 60
+    DIM fold_pts AS ARRAY = ZEROS([folds * 4])
+    FOR k = 0 TO folds - 1
+        DIM fx AS DOUBLE = 1.4 * k / (folds - 1)
+        fold_pts[k * 2] = fx
+        fold_pts[k * 2 + 1] = 0.09 * SIN(fx * 22)
+        fold_pts[(2 * folds - 1 - k) * 2] = fx
+        fold_pts[(2 * folds - 1 - k) * 2 + 1] = 0.09 * SIN(fx * 22) - 0.05
+    NEXT k
+    DIM drape AS INTEGER = SCENE.MODEL("extrude", {"shape": fold_pts, "depth": SCREEN_H + 2.4})
+    FOR k = 0 TO 1
+        DIM curtain AS INTEGER = SCENE.CREATE("mesh", {"geometry": drape, "material": velvet})
+        SCENE.SET(curtain, "rotation", [-90, 0, 0])
+        SCENE.SET(curtain, "position", [IIF(k = 0, -(SCREEN_W / 2 + 1.6), SCREEN_W / 2 + 0.2), SCREEN_Y - SCREEN_H / 2 - 1.3, 0.45])
+        SCENE.ADD(world, curtain)
+    NEXT k
+
+    ' Foils lying against the back of the paper: a night sky with the moon
+    ' and the stars cut out, and the sea.
+    DIM sky_holes AS ARRAY = [Ring(2.3, 3.85, 0.42, 48)]
+    DIM stars AS ARRAY = [[-3.4, 4.5], [-2.7, 3.9], [-2.0, 4.6], [-1.3, 4.1], [-0.6, 4.55], [0.1, 3.75], [0.6, 4.35], [1.2, 4.7], [3.3, 4.5], [3.6, 3.5], [-3.6, 3.3], [-1.8, 3.4], [1.0, 3.2], [-0.2, 3.1], [3.2, 2.7]]
+    FOR k = 0 TO LEN(stars) - 1
+        sky_holes = APPEND(sky_holes, [Twinkle(stars[k][0], stars[k][1], 0.05 + 0.03 * (k MOD 3))])
+    NEXT k
+    sky_paint = SCENE.CREATE("basic", {"color": [30, 70, 255], "opacity": 0.95, "blending": "multiply"})
+    DIM sky AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("extrude", {"shape": [-4.3, 1.25, 4.3, 1.25, 4.3, 5.0, -4.3, 5.0], "holes": sky_holes, "depth": 0.07}), "material": sky_paint})
+    SCENE.SET(sky, "position", [0, 0, -0.058])
+    SCENE.ADD(world, sky)
+    DIM sea AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("extrude", {"shape": [-4.3, 0.2, 4.3, 0.2, 4.3, 1.25, -4.3, 1.25], "depth": 0.07}), "material": SCENE.CREATE("basic", {"color": [10, 70, 200], "opacity": 0.9, "blending": "multiply"})})
+    SCENE.SET(sea, "position", [0, 0, -0.058])
+    SCENE.ADD(world, sea)
+
+    ' The far layer: clouds and an island with a lighthouse.
+    FOR k = 0 TO 1
+        clouds[k] = SCENE.CREATE("group")
+        SCENE.ADD(clouds[k], Card(CloudShape(IIF(k = 0, 0.9, 1.2), IIF(k = 0, 0.32, 0.38), IIF(k = 0, 7, 9), k * 1.7), []))
+        AddStick(clouds[k], 0, 4.3, 4.0)
+        DIM wire AS ARRAY = SCENE.GET(clouds[k], "children")
+        SCENE.SET(wire[LEN(wire) - 1], "castshadow", FALSE)
+        SCENE.ADD(world, clouds[k])
+    NEXT k
+    DIM isle AS INTEGER = SCENE.CREATE("group")
+    SCENE.ADD(isle, Card([-1.2, 0, -0.9, 0.18, -0.6, 0.22, -0.3, 0.42, 0.0, 0.46, 0.25, 0.3, 0.55, 0.26, 0.9, 0.08, 1.1, 0], []))
+    SCENE.ADD(isle, Card([-0.12, 0.38, 0.1, 0.38, 0.06, 1.05, 0.14, 1.05, 0.0, 1.2, -0.14, 1.05, -0.06, 1.05], [[-0.05, 0.9, 0.05, 0.9, 0.045, 1.02, -0.045, 1.02]]))
+    AddStick(isle, 0, 0, 2.5)
+    PlaceCard(isle, -2.9, 1.24, -1.7, 1, 0)
+    SCENE.ADD(world, isle)
+
+    FOR k = 0 TO 2
+        wave_cards[k] = WaveCard(k)
+        SCENE.ADD(world, wave_cards[k])
+    NEXT k
+    BuildShip()
+    SCENE.ADD(world, ship)
+    SCENE.ADD(world, sail_decal)
+    BuildWhale()
+    SCENE.ADD(world, whale)
+ENDSUB
+
+' ---------------------------------------------------------------- film
+
+DIM lamp_goal AS DOUBLE = LAMP_Z_FAR
+DIM lamp_from AS DOUBLE = LAMP_Z_FAR
+DIM lamp_change AS DOUBLE = -1
+DIM lamp_asked AS BOOLEAN = FALSE
+DIM lamp_now AS DOUBLE = LAMP_Z_FAR
+DIM sky_tints AS ARRAY = [[30, 70, 255], [90, 40, 220], [20, 150, 120]]
+DIM sky_choice AS INTEGER = 0
+DIM drops_live AS BOOLEAN = FALSE
+
+' Puts the shadow of a foil onto the paper: its outline, carried along the
+' rays from the middle of the lamp, as a tinted patch through the paper.
+SUB ProjectFoil(foil AS INTEGER, patch AS INTEGER)
+    DIM m AS ARRAY = SCENE.GET(foil, "worldmatrix")
+    DIM lz AS DOUBLE = lamp_now
+    DIM k AS DOUBLE = -lz / (m[14] - lz)
+    DIM sx AS DOUBLE = SQR(m[0] * m[0] + m[1] * m[1])
+    DIM sy AS DOUBLE = SQR(m[4] * m[4] + m[5] * m[5])
+    SCENE.SET(patch, "position", [m[12] * k, SCREEN_Y + (m[13] - SCREEN_Y) * k, -0.022])
+    SCENE.SET(patch, "rotation", [0, 0, DEGREES(ATAN2(m[1], m[0]))])
+    SCENE.SET(patch, "scale", [sx * k, sy * k, 0.036])
+ENDSUB
+
+SUB PlaceDrops(f AS DOUBLE, start AS DOUBLE)
+    DIM drops AS ARRAY = ZEROS([spout_drops * 9])
+    DIM age AS DOUBLE = (f - start) / FPS
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO spout_drops - 1
+        DIM born AS DOUBLE = (k MOD 20) * 0.06
+        DIM t AS DOUBLE = age - born
+        DIM side AS DOUBLE = IIF(k MOD 2 = 0, 1, -1) * (0.25 + 0.5 * ((k * 7) MOD 11) / 11)
+        DIM up AS DOUBLE = 2.6 + 0.8 * ((k * 5) MOD 7) / 7
+        DIM v AS INTEGER = k * 9
+        DIM alive AS BOOLEAN = t > 0 ANDALSO t < 0.9 ANDALSO age < 1.9
+        drops[v] = IIF(alive, side * t, 0)
+        drops[v + 1] = IIF(alive, up * t - 2.4 * t * t, 0)
+        drops[v + 5] = DEGREES(ATAN2(-side, up - 4.8 * t))
+        DIM sc AS DOUBLE = IIF(alive, 1 + 0.4 * ((k * 3) MOD 5) / 5, 0.0001)
+        drops[v + 6] = sc
+        drops[v + 7] = sc
+        drops[v + 8] = 1
+    NEXT k
+    SCENE.SET(spout, "instances", drops)
+ENDSUB
+
+' Everything of frame f, as a function of f alone where it can be. The frames
+' need not all be computed, but they come in rising order.
+SUB FilmFrame(f AS DOUBLE)
+    SCENE.TIME(f / FPS)
+
+    ' The lamp: lit at the start, flickering like a flame, and moved by L.
+    IF lamp_asked THEN
+        lamp_from = lamp_now
+        lamp_change = f
+        lamp_asked = FALSE
+    ENDIF
+    IF lamp_change >= 0 THEN lamp_now = lamp_from + (lamp_goal - lamp_from) * Fade(f, lamp_change, lamp_change + 60)
+    SCENE.SET(lamp, "position", [0, SCREEN_Y, lamp_now])
+    DIM glow AS DOUBLE = Fade(f, 0, 50) * (1 + 0.035 * SIN(f * 0.31) + 0.025 * SIN(f * 0.83 + 1) + 0.015 * SIN(f * 2.3))
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 3
+        SCENE.SET(lamp_lights[k], "intensity", 18 * glow)
+    NEXT k
+    SCENE.SET(eye, "exposure", Fade(f, 0, 40) * (1 - Fade(f, FILM_END - 50, FILM_END)))
+    SCENE.SET(sky_paint, "color", sky_tints[sky_choice])
+
+    ' The sea and the clouds.
+    FOR k = 0 TO 2
+        PlaceCard(wave_cards[k], WaveSlide(k, f), wave_base[k] + WaveBob(k, f), wave_z[k], 1, 0)
+    NEXT k
+    PlaceCard(clouds[0], 3.6 - f * 0.0016, 4.15, CLOUD_Z, 1, 0)
+    PlaceCard(clouds[1], -1.0 - f * 0.0012, 3.55 + 0.05 * SIN(f / 200), CLOUD_Z, 1, 0)
+
+    ' The whale rises under the ship and lifts it, spouts, lets the ship
+    ' slide down over its head, spouts once more and dives.
+    DIM rise AS DOUBLE = Fade(f, 380, 580)
+    DIM dive AS DOUBLE = Fade(f, 1440, 1590)
+    DIM wy AS DOUBLE = -0.7 + 1.9 * rise + 0.035 * SIN(f / 55) * rise - 2.0 * dive
+    DIM wx AS DOUBLE = WHALE_X + 0.3 * dive
+    DIM wturn AS DOUBLE = 9 * SIN(MATH.PI * rise) - 24 * dive * (1 - 0.5 * Fade(f, 1500, 1600))
+    PlaceCard(whale, wx, wy, WHALE_Z, 1, wturn)
+    SCENE.SET(whale_tail, "rotation", [0, 0, 14 * SIN(f / 22) * (1 - dive) + 55 * dive])
+    SCENE.SET(whale_fin, "rotation", [0, 0, 12 * SIN(f / 17 + 1)])
+    IF f >= 760 ANDALSO f < 890 THEN
+        PlaceDrops(f, 760)
+        drops_live = TRUE
+    ELSEIF f >= 1230 ANDALSO f < 1360 THEN
+        PlaceDrops(f, 1230)
+        drops_live = TRUE
+    ELSEIF drops_live THEN
+        PlaceDrops(f, f + 1000)
+        drops_live = FALSE
+    ENDIF
+
+    ' The ship: in from the left, lifted by the whale, then along its back,
+    ' down over its head and away to the right.
+    DIM sx AS DOUBLE = -5.2 + 5.0 * Fade(f, 40, 540) + 0.6 * Fade(f, 540, 1000) + 2.05 * Fade(f, 1000, 1520) + 0.25 * Fade(f, 1520, 1619)
+    DIM sy AS DOUBLE = ShipLevel(sx, f, wx, wy, wturn)
+    DIM slope AS DOUBLE = ShipLevel(sx + 0.35, f, wx, wy, wturn) - ShipLevel(sx - 0.35, f, wx, wy, wturn)
+    DIM sturn AS DOUBLE = CLAMP(DEGREES(ATAN2(slope, 0.7)) * 0.8, -26, 26) + 2 * SIN(f / 31)
+    PlaceCard(ship, sx, sy, SHIP_Z, 0.95, sturn)
+    SCENE.SET(ship_sail, "scale", [0.93 + 0.07 * SIN(f / 37), 1, 1])
+    SCENE.SET(ship_flag, "rotation", [0, 0, 8 * SIN(f / 9)])
+    SCENE.SET(ship_flag, "scale", [0.85 + 0.15 * SIN(f / 7 + 0.5), 1, 1])
+    ProjectFoil(sail_foil, sail_decal)
+
+    ' Round the screen and back: the camera turns about a point between the
+    ' lamp and the paper.
+    DIM swing AS DOUBLE = Fade(f, 640, 780) - Fade(f, 880, 1010)
+    DIM deg AS DOUBLE = (98 + 12 * Fade(f, 740, 900)) * swing
+    DIM part AS DOUBLE = deg / 110
+    DIM pivot_z AS DOUBLE = -2.5
+    DIM reach AS DOUBLE = 12.6 - 1.6 * part
+    SCENE.SET(eye, "fov", 30 + 8 * part)
+    SCENE.SET(eye, "position", [reach * SIN(RADIANS(deg)), SCREEN_Y + 2.2 * part, pivot_z + reach * COS(RADIANS(deg))])
+    SCENE.SET(eye, "lookat", [0, SCREEN_Y - 0.6 * part, -2.3 * part])
+    SCENE.SET(fill, "intensity", 0.6 * part)
+    SCENE.SET(eye, "aperture", 1.2 * part)
+    SCENE.SET(eye, "focus", reach)
+ENDSUB
+
+' Before the clock starts, everything the film hides until later is drawn
+' once, so that no picture or shape is loaded in the middle of the show.
+SUB WarmUp()
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+ENDSUB
+
+' L moves the lamp nearer to the paper and back: the shadows grow, soften
+' and the lit circle shrinks. C changes the colour of the night sky.
+SUB FilmKey(key_name$ AS STRING)
+    IF key_name$ = "L" THEN
+        lamp_goal = IIF(lamp_goal = LAMP_Z_FAR, LAMP_Z_NEAR, LAMP_Z_FAR)
+        lamp_asked = TRUE
+    ELSEIF key_name$ = "C" THEN
+        sky_choice = (sky_choice + 1) MOD LEN(sky_tints)
+    ENDIF
+ENDSUB
+
+' Queues the whole sound before the first note, so it changes on the frame
+' the picture is cut. Answers TRUE when sound was started.
+FUNC StartSound() AS BOOLEAN
+    RETURN FALSE
+ENDFUNC
+
+' ---------------------------------------------------------------- player
+
+DIM running AS BOOLEAN = TRUE
+SUB HandleKey(key_data AS VARIANT)
+    DIM key_name$ AS STRING = UCASE$(key_data[0]{"key"})
+    IF key_name$ = "ESCAPE" THEN
+        running = FALSE
+    ELSE
+        FilmKey(key_name$)
+    ENDIF
+ENDSUB
+SUB HandleQuit(quit_data AS VARIANT)
+    running = FALSE
+ENDSUB
+
+DIM gpu_sum AS DOUBLE = 0
+DIM cpu_sum AS DOUBLE = 0
+DIM gpu_most AS DOUBLE = 0
+DIM calls_most AS INTEGER = 0
+DIM triangles_most AS INTEGER = 0
+DIM stat_samples AS INTEGER = 0
+DIM warned AS ARRAY = []
+SUB NoteStats()
+    DIM stats AS MAP = SCENE.STATS()
+    gpu_sum = gpu_sum + stats{"gpu_ms"}
+    cpu_sum = cpu_sum + stats{"cpu_ms"}
+    IF stats{"gpu_ms"} > gpu_most THEN gpu_most = stats{"gpu_ms"}
+    IF stats{"draw_calls"} > calls_most THEN calls_most = CINT(stats{"draw_calls"})
+    IF stats{"triangles"} > triangles_most THEN triangles_most = CINT(stats{"triangles"})
+    stat_samples = stat_samples + 1
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(stats{"warnings"}) - 1
+        IF LEN(warned) < 12 ANDALSO FIND_IN_ARRAY(warned, stats{"warnings"}[k]) < 0 THEN warned = APPEND(warned, stats{"warnings"}[k])
+    NEXT k
+ENDSUB
+SUB PrintStats()
+    PRINT "largest per drawing: draw_calls "; calls_most; ", triangles "; triangles_most; ", gpu_ms "; gpu_most
+    PRINT "over "; stat_samples; " samples: cpu_ms mean "; cpu_sum / MAX([stat_samples, 1]); ", gpu_ms mean "; gpu_sum / MAX([stat_samples, 1])
+    PRINT "warnings: "; LEN(warned)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(warned) - 1
+        PRINT "  warning: "; warned[k]
+    NEXT k
+ENDSUB
+
+BuildWorld()
+PRINT "world built after "; TICK() - load_started; " ms"
+
+IF run_mode$ = "STILLS" THEN
+    MKDIR "stills"
+    DIM wanted$ AS STRING = default_stills$
+    IF GETENV$("FILM_STILLS") <> "" THEN wanted$ = GETENV$("FILM_STILLS")
+    DIM still_frames AS ARRAY = SPLIT(wanted$, ",")
+    DIM frame AS INTEGER = 0
+    DIM spent AS DOUBLE = 0
+    DIM worst AS DOUBLE = 0
+    FOR frame = 0 TO last_frame
+        DIM began AS DOUBLE = TICK()
+        FilmFrame(frame)
+        DIM took AS DOUBLE = TICK() - began
+        spent = spent + took
+        IF took > worst THEN worst = took
+        DIM still_k AS INTEGER = 0
+        FOR still_k = 0 TO LEN(still_frames) - 1
+            IF frame = CINT(still_frames[still_k]) THEN
+                SCENE.SNAPSHOT(world, eye, "stills/f" + RIGHT$("0000" + STR$(frame), 4) + ".png", view_w, view_h)
+                NoteStats()
+            ENDIF
+        NEXT still_k
+    NEXT frame
+    PrintStats()
+    PRINT "frames computed: "; last_frame + 1; ", script time per frame "; spent / (last_frame + 1); " ms, worst "; worst; " ms"
+    END
+ENDIF
+
+IF run_mode$ = "EXPORT" THEN
+    MKDIR "frames"
+    DIM out_frame AS INTEGER = 0
+    FOR out_frame = 0 TO last_frame
+        FilmFrame(out_frame)
+        IF out_frame >= first_shown THEN SCENE.SNAPSHOT(world, eye, "frames/f" + RIGHT$("00000" + STR$(out_frame), 5) + ".png", view_w, view_h)
+    NEXT out_frame
+    PRINT "frames written: "; last_frame - first_shown + 1; " at "; FPS; " per second, "; view_w; "x"; view_h
+    END
+ENDIF
+
+GL.WINDOW(view_w, view_h, film_title$)
+ON "KEYDOWN" CALL HandleKey@
+ON "QUIT" CALL HandleQuit@
+FilmFrame(0)
+WarmUp()
+DIM lead_in AS INTEGER = 0
+FOR lead_in = 1 TO first_shown - 1
+    FilmFrame(lead_in)
+NEXT lead_in
+SCENE.RENDER(world, eye)
+GL.FLIP()
+DIM sound_on AS BOOLEAN = FALSE
+IF GETENV$("FILM_MUTE") <> "1" ANDALSO first_shown = 0 THEN sound_on = StartSound()
+PRINT "show starts after "; TICK() - load_started; " ms"
+
+DIM show_started AS DOUBLE = TICK()
+DIM shown AS INTEGER = 0
+DIM late_17 AS INTEGER = 0
+DIM late_33 AS INTEGER = 0
+DIM slowest AS DOUBLE = 0
+DIM slowest_frame AS INTEGER = 0
+DIM script_ms AS DOUBLE = 0
+DIM script_worst AS DOUBLE = 0
+DIM last_flip AS DOUBLE = TICK()
+DIM current AS INTEGER = first_shown - 1
+' A frame that comes too late is left out, so picture and sound stay
+' together. The swap waits for the screen, so a frame may be drawn up to one
+' ahead of the clock.
+DO WHILE running
+    DIM due AS INTEGER = first_shown + INT((TICK() - show_started) * FPS / 1000)
+    IF due > last_frame ORELSE current >= last_frame THEN EXITDO
+    IF due < current THEN
+        SLEEP 1
+    ELSE
+        current = CINT(MIN([MAX([due, current + 1]), last_frame]))
+        DIM frame_began AS DOUBLE = TICK()
+        FilmFrame(current)
+        DIM frame_took AS DOUBLE = TICK() - frame_began
+        script_ms = script_ms + frame_took
+        IF frame_took > script_worst ANDALSO shown > 2 THEN script_worst = frame_took
+        SCENE.RENDER(world, eye)
+        GL.FLIP()
+        DIM flipped AS DOUBLE = TICK()
+        IF shown > 2 THEN
+            IF flipped - last_flip > 17.5 THEN late_17 = late_17 + 1
+            IF flipped - last_flip > 33.4 THEN late_33 = late_33 + 1
+            IF flipped - last_flip > slowest THEN
+                slowest = flipped - last_flip
+                slowest_frame = current
+            ENDIF
+        ENDIF
+        last_flip = flipped
+        shown = shown + 1
+        IF shown MOD 5 = 1 THEN NoteStats()
+    ENDIF
+LOOP
+DIM seconds AS DOUBLE = (TICK() - show_started) / 1000
+PrintStats()
+PRINT "frames shown: "; shown; " in "; seconds; " s ("; shown / MAX([seconds, 0.001]); " per second), up to frame "; current
+PRINT "frames longer than 17.5 ms: "; late_17; ", longer than 33.4 ms: "; late_33; ", longest "; slowest; " ms at frame "; slowest_frame
+PRINT "frames left out: "; current - first_shown + 1 - shown; ", script time per frame "; script_ms / MAX([shown, 1]); " ms, worst "; script_worst; " ms"
+IF sound_on THEN SOUND.SHUTDOWN
+GL.CLOSE()

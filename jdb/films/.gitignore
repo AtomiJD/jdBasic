@@ -1,0 +1,6 @@
+stills/
+*.exe
+*.dll
+*.pdb
+jdbasic_default.ttf
+frames/
