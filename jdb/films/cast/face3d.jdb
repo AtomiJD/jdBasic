@@ -46,15 +46,15 @@ ENDFUNC
 ' chin, eyes less tall and a little slanted.
 EXPORT FUNC ADULT() AS MAP
     DIM p AS MAP = CHIBI()
-    p{"balls"} = [[0, 0.2, 0, 0.19, 0.185, 0.186], [0, 0.1, 0.04, 0.132, 0.105, 0.128], [0, 0.025, 0.075, 0.056, 0.06, 0.062], [0, 0.088, 0.172, 0.014, 0.013, 0.016]]
-    p{"eye_lon"} = [0.11, 0.6]
-    p{"eye_up"} = 0.29
-    p{"eye_down"} = 0.13
+    p{"balls"} = [[0, 0.2, 0, 0.192, 0.185, 0.186], [0, 0.108, 0.04, 0.146, 0.104, 0.136], [0, 0.045, 0.068, 0.07, 0.062, 0.072], [0, 0.1, 0.176, 0.017, 0.02, 0.026]]
+    p{"eye_lon"} = [0.09, 0.62]
+    p{"eye_up"} = 0.35
+    p{"eye_down"} = 0.17
     p{"eye_tilt"} = 0.11
     p{"iris_at"} = [0.355, 0.0]
-    p{"iris_size"} = [0.165, 0.2]
+    p{"iris_size"} = [0.19, 0.245]
     p{"mouth_lon"} = 0.14
-    p{"mouth_lat"} = -0.66
+    p{"mouth_lat"} = -0.64
     RETURN p
 ENDFUNC
 

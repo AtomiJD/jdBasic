@@ -188,6 +188,9 @@ FUNC BuildHead(root AS INTEGER, rig AS MAP, skin_mat AS INTEGER) AS INTEGER
     DIM shell AS MAP = head{"inner"}
     SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("geometry", {"positions": shell{"positions"}, "indices": shell{"indices"}, "colors": shell{"colors"}}), "material": SCENE.CREATE("lambert", {"color": [255, 255, 255], "emissive": [255, 255, 255], "emissiveintensity": 0.25})}))
 
+    ' The nose is drawn: a small shadow under its tip.
+    SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 12, "heightsegments": 8}), "material": SCENE.CREATE("basic", {"color": [206, 140, 150]}), "position": [0.004, 0.09, 0.197], "scale": [0.007, 0.0035, 0.004]}))
+
     ' The eyes look around by two targets: a tenth of a radian to the left, and up.
     DIM pupils AS MAP = FACE3D.EYES([0, 0])
     DIM to_left AS MAP = FACE3D.EYES([0.1, 0])
@@ -243,7 +246,7 @@ ENDFUNC
 EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
     DIM rig AS MAP = {}
     DIM root AS INTEGER = Joint(parent, [0.0, 0.0, 0.0])
-    DIM skin_mat AS INTEGER = Paint([250, 228, 214], [232, 184, 186])
+    DIM skin_mat AS INTEGER = Paint([250, 228, 214], [240, 200, 196])
     DIM black_mat AS INTEGER = Paint([44, 40, 58], [22, 18, 36])
     DIM white_mat AS INTEGER = Paint([250, 250, 255], [196, 196, 226])
     DIM neon_mat AS INTEGER = SCENE.CREATE("lambert", {"color": [20, 20, 20], "emissive": NEON, "emissiveintensity": 1.6})

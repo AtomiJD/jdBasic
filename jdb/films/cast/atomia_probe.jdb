@@ -17,7 +17,7 @@ SUB Shot(file$ AS STRING, turn AS DOUBLE, high AS DOUBLE, far AS DOUBLE, aim AS 
 ENDSUB
 Shot("face", 0, 0, 1.5, 1.4)
 Shot("face_side", 90, 0, 1.5, 1.4)
-Shot("bust", 40, 0, 1.6, 1.1)
+Shot("face_quarter", 35, 0, 1.5, 1.4)
 Shot("front", 0, 0, 5.4, 0.8)
 Shot("quarter", 35, 0.2, 5.4, 0.8)
 Shot("side", 90, 0, 5.4, 0.8)
