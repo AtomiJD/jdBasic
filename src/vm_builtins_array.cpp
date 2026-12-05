@@ -29,6 +29,33 @@ static double elem2d(const Value& m, int r, int c) {
     return m.as_array()->elements[r].as_array()->elements[c].to_double();
 }
 
+static bool is_whole(const Value& v) {
+    return v.type == ValueType::INT64 || v.type == ValueType::INT32 ||
+           v.type == ValueType::INT16 || v.type == ValueType::BYTE;
+}
+// n < d exactly, for a whole number and a double.
+static bool whole_below(int64_t n, double d) {
+    if (d != d) return false;
+    if (d >= 9223372036854775808.0) return true;
+    if (d < -9223372036854775808.0) return false;
+    double t = std::trunc(d);
+    int64_t ti = (int64_t)t;
+    return n < ti || (n == ti && d > t);
+}
+// a < b for two numbers, a whole number past 2^53 by its exact value.
+static bool number_less(const Value& a, const Value& b) {
+    bool wa = is_whole(a), wb = is_whole(b);
+    if (wa && wb) return a.to_int() < b.to_int();
+    if (wa) return whole_below(a.to_int(), b.to_double());
+    if (wb) {
+        double d = a.to_double();
+        int64_t n = b.to_int();
+        return d == d && !whole_below(n, d) && !(std::trunc(d) == d && d >= -9223372036854775808.0 &&
+                                                d < 9223372036854775808.0 && (int64_t)d == n);
+    }
+    return a.to_double() < b.to_double();
+}
+
 // TAKE and DROP take a count and an array, in that order; the other way
 // round would read the array as a count.
 static void count_and_array(const std::vector<Value>& args, const char* fn) {
@@ -424,7 +451,7 @@ void VM::register_array_builtins() {
             bool b_str = (vb.type == ValueType::STRING);
             if (a_str != b_str) return !a_str;
             if (a_str) return va.as_string()->data < vb.as_string()->data;
-            return va.to_double() < vb.to_double();
+            return number_less(va, vb);
         });
         Value r = Value::make_array();
         for (auto i : idx) r.as_array()->elements.push_back(Value::make_i64(i));
@@ -443,7 +470,7 @@ void VM::register_array_builtins() {
             const Value& va = cells[(size_t)a];
             const Value& vb = cells[(size_t)b];
             if (string_sort) return va.to_string() < vb.to_string();
-            return va.to_double() < vb.to_double();
+            return number_less(va, vb);
         });
         if (desc) std::reverse(idx.begin(), idx.end());
         return jdb_shape::take<VmShape>(args[0], idx);
@@ -457,7 +484,7 @@ void VM::register_array_builtins() {
             bool b_str = (b.type == ValueType::STRING);
             if (a_str != b_str) return !a_str;
             if (a_str) return a.as_string()->data < b.as_string()->data;
-            return a.to_double() < b.to_double();
+            return number_less(a, b);
         };
         Value r = Value::make_array();
         r.as_array()->elements = args[0].as_array()->elements;

@@ -168,6 +168,9 @@ public:
     //
     // RAII rule: NEVER mutate directly. Use ScopedLeafTag below.
     int m_want_leaf_tag = -1;
+    // Set while the owner of a member or method is generated: a cell read
+    // there is an instance, never a whole number.
+    bool m_reading_owner = false;
     // The initializer of a DIM declared AS INTEGER, LONG or INT64 while it is
     // compiled: a map field read there keeps a whole number's 64 bits.
     const Expr* m_whole_dim_expr = nullptr;
@@ -891,6 +894,10 @@ private:
     // Whether the owner of a member read takes the hint of what the member
     // is wanted as: anything but an element read, and a cell of an array.
     bool owner_keeps_hint(const Expr& owner);
+    // Runs in_range() when the whole number v lies within +-2^53, where its
+    // double is exact, else past_range(); joins their answers when both give one.
+    LLVMValueRef split_small_int(LLVMValueRef v, const std::function<LLVMValueRef()>& in_range,
+                                 const std::function<LLVMValueRef()>& past_range);
     // "TYPE=k;..." for every TYPE that declares a member of this name; with
     // ints a whole-number member is i instead of n.
     std::string udt_kind_table(const std::string& field, bool ints = false);

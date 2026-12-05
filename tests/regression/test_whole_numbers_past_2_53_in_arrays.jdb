@@ -1,0 +1,89 @@
+' A whole number past 2^53 keeps every digit in an array cell: written by a
+' literal, PUSH, APPEND, a cell write or taken from JSON, it reads back,
+' prints, sorts and goes to JSON as itself.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Shown(v AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+DIM big AS INTEGER = 9007199254740993
+DIM a AS ARRAY = [9007199254740993, 5]
+Check(Shown(a) = "[9007199254740993, 5]", "a literal prints every digit")
+Check(Shown(a[0]) = "9007199254740993", "a cell prints every digit")
+DIM k AS INTEGER = a[0]
+Check(k = big, "a cell read into an INTEGER")
+Check(a[0] = big, "a cell compares with the INTEGER")
+Check(JSON.STRINGIFY$(a) = "[9007199254740993,5]", "JSON of the array")
+
+DIM lit AS ARRAY = [big, 1]
+Check(Shown(lit) = "[9007199254740993, 1]", "a literal of a variable")
+
+DIM p AS ARRAY = [1]
+PUSH p, big
+Check(Shown(p) = "[1, 9007199254740993]", "PUSH")
+DIM q AS ARRAY = APPEND(p, big + 2)
+Check(Shown(q) = "[1, 9007199254740993, 9007199254740995]", "APPEND")
+
+DIM w AS ARRAY = [0, 0, 0]
+w[1] = big
+Check(Shown(w) = "[0, 9007199254740993, 0]", "a cell write")
+w[1] = 7
+Check(Shown(w) = "[0, 7, 0]", "a small number over it")
+
+DIM m AS MAP = JSON.PARSE("{""ids"": [9007199254740993, 5]}")
+Check(Shown(m{"ids"}[0]) = "9007199254740993", "a cell read in place from JSON")
+DIM ids AS ARRAY = m{"ids"}
+Check(Shown(ids) = "[9007199254740993, 5]", "an array taken from JSON")
+DIM first AS INTEGER = ids[0]
+Check(first = big, "its cell into an INTEGER")
+
+DIM s AS ARRAY = SORT([9007199254740993, 9007199254740992, 1])
+Check(Shown(s) = "[1, 9007199254740992, 9007199254740993]", "SORT orders by the exact number")
+
+DIM seen AS STRING = ""
+DIM item AS INTEGER
+FOR EACH item IN [big, 1]
+    seen = seen + STR$(item) + " "
+NEXT
+Check(seen = "9007199254740993 1 ", "FOR EACH into an INTEGER")
+
+DIM plus AS ARRAY = a + 1
+Check(plus[1] = 6 AND plus[0] > 9000000000000000, "an array with such a cell plus a number")
+DIM twice AS ARRAY = a + a
+Check(twice[1] = 10 AND twice[0] > 18000000000000000, "two such arrays added")
+DIM above AS ARRAY = a > 9000000000000000
+Check(above[0] AND NOT above[1], "such an array compared with a number")
+
+DIM once_text AS ARRAY = ["x", "y"]
+once_text[0] = big
+once_text[1] = 1
+DIM after_text AS ARRAY = once_text + 1
+Check(after_text[1] = 2 AND after_text[0] > 9000000000000000, "an array that held texts, now numbers, plus a number")
+DIM joined AS ARRAY = a + ["x", "y"]
+Check(joined[1] = "5y", "such an array plus a text array")
+
+DIM rows AS ARRAY = [[big, 1], [2, 3]]
+Check(Shown(FLATTEN(rows)) = "[9007199254740993, 1, 2, 3]", "FLATTEN keeps every digit")
+DIM rows_plus AS ARRAY = rows + [1, 2]
+Check(rows_plus[0][1] = 3 AND rows_plus[0][0] > 9000000000000000, "rows with such a cell plus a row")
+
+DIM small AS ARRAY = [9007199254740992, 18014398509481984]
+Check(Shown(small) = "[9007199254740992, 18014398509481984]", "powers of two stay numbers")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

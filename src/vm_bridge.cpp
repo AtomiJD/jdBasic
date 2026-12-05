@@ -42,6 +42,14 @@ static std::unordered_map<const void*, size_t>& bin_lens() {
     return m;
 }
 static std::mutex& bin_mx() { static std::mutex m; return m; }
+// A whole number a double holds exactly: at most 53 bits between its highest
+// and lowest set bit. Past that a native cell keeps the integer's bits.
+static bool vm_int_exact(int64_t v) {
+    uint64_t m = v < 0 ? (uint64_t)0 - (uint64_t)v : (uint64_t)v;
+    if (m <= (1ULL << 53)) return true;
+    while (!(m & 1)) m >>= 1;
+    return m < (1ULL << 53);
+}
 
 // Defined next to jdrt_strlen below; declared here because the array and map
 // converters above it need the length-aware char* to Value conversion. The
@@ -493,8 +501,8 @@ static Value jdbarray_to_value(JdbArrayFwd* arr) {
                 out->elements.push_back(it != rt->value_store.end() ? it->second
                                                                     : Value::make_none());
             } else if (t == jd_tag(JdTag::I64)) {
-                // Same convention as the map cells: stored as a real double.
-                out->elements.push_back(Value::make_i64((int64_t)d));
+                // An I64 cell holds the integer's bits.
+                out->elements.push_back(Value::make_i64(u.i));
             } else if (t == jd_tag(JdTag::NONE)) {
                 out->elements.push_back(Value::make_none());
             } else if (t == jd_tag(JdTag::DATE)) {
@@ -891,8 +899,15 @@ JDRT_API void* jdrt_handle_to_hof_array(JdRT handle, int64_t h) {
                 r->elem_tags[i] = (int8_t)jd_tag(JdTag::BOOL);
             } else if (e.type == ValueType::INT64 || e.type == ValueType::INT32 ||
                        e.type == ValueType::INT16 || e.type == ValueType::BYTE) {
-                r->data[i] = (double)e.to_int();
-                r->elem_tags[i] = (int8_t)jd_tag(JdTag::I64);
+                int64_t iv = e.to_int();
+                if (vm_int_exact(iv)) {
+                    r->data[i] = (double)iv;
+                    r->elem_tags[i] = (int8_t)jd_tag(JdTag::F64);
+                } else {
+                    u.i = iv;
+                    r->data[i] = u.d;
+                    r->elem_tags[i] = (int8_t)jd_tag(JdTag::I64);
+                }
             } else if (e.type == ValueType::ARRAY || e.type == ValueType::OBJECT) {
                 u.i = rt->store_persistent(e);
                 r->data[i] = u.d;
@@ -1108,7 +1123,7 @@ static JdbArray* value_to_jdbarray(const Value& v) {
     r->data = (double*)calloc(r->length > 0 ? r->length : 1, sizeof(double));
     r->capacity = r->length > 0 ? r->length : 1;
     bool has_ptr = false, has_string = false, has_other = false, has_none = false;
-    bool has_map = false;
+    bool has_map = false, has_big_int = false;
     // Dates are numbers the VM marks with a subtype. The native side has no
     // tag for one, so the array says it holds them and every cell must agree.
     // Truth values are the same: an array of nothing but them renders them.
@@ -1144,8 +1159,15 @@ static JdbArray* value_to_jdbarray(const Value& v) {
         } else if (e.type == ValueType::INT64 || e.type == ValueType::INT32 ||
                    e.type == ValueType::INT16 || e.type == ValueType::BYTE) {
             has_other = true;
-            cell_tags[(size_t)i] = 0;  // JD_TAG_I64, the cell holds the value as a double
-            r->data[i] = (double)e.to_int();
+            int64_t iv = e.to_int();
+            if (vm_int_exact(iv)) {
+                r->data[i] = (double)iv;
+            } else {
+                cell_tags[(size_t)i] = 0;  // JD_TAG_I64: the cell holds the integer's bits
+                union { int64_t i; double d; } u; u.i = iv;
+                r->data[i] = u.d;
+                has_big_int = true;
+            }
         } else {
             has_other = true;
             if (e.type == ValueType::FLOAT64 && e.subtype == ValueSubtype::DATE) {
@@ -1180,7 +1202,7 @@ static JdbArray* value_to_jdbarray(const Value& v) {
         if (t == 2 || t == 3 || t == (int8_t)jd_tag(JdTag::NATIVE_MAP)) ptr_cells++;
     }
     bool ptr_with_values = ptr_cells > 0 && ptr_cells < r->length;
-    if ((has_string && has_other) || has_none || has_map || ptr_with_values ||
+    if ((has_string && has_other) || has_none || has_map || ptr_with_values || has_big_int ||
         (date_cells > 0 && date_cells != r->length) ||
         (bool_cells > 0 && bool_cells != r->length)) {
         r->elem_tags = (int8_t*)malloc((size_t)(r->length > 0 ? r->length : 1));
@@ -1799,6 +1821,8 @@ static bool numeric_tree(const Value& v, int depth) {
                    e.type == ValueType::INT64 || e.type == ValueType::INT32 ||
                    e.type == ValueType::INT16 || e.type == ValueType::BYTE) {
             if (rows) return false;
+            // A whole number the double cannot hold needs its cell's own kind.
+            if (e.type == ValueType::INT64 && !vm_int_exact(e.to_int())) return false;
             nums = true;
         } else {
             return false;
@@ -2149,9 +2173,9 @@ JDRT_API int32_t jdrt_tagged_arr_get(JdRT handle, int64_t val_bits, int32_t val_
         else if (arr->flags & 1) t = jd_tag(JdTag::ARR);
         else if (arr->flags & 16) t = jd_tag(JdTag::DATE);
         else t = jd_tag(JdTag::F64);
-        // An integer or bool cell holds a real double and travels as the
-        // integer its tag names.
-        if (t == jd_tag(JdTag::I64) || t == jd_tag(JdTag::BOOL)) *out_val = (int64_t)u.d;
+        // A bool cell holds a real double and travels as the integer; an I64
+        // cell holds the integer's bits already.
+        if (t == jd_tag(JdTag::BOOL)) *out_val = (int64_t)u.d;
         return t;
     }, [] { return jd_tag(JdTag::NONE); });
 }
