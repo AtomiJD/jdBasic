@@ -172,6 +172,17 @@ void LLVMCodegen::record_stored_lambda(VarInfo& vi, const Expr* e, const TypedVa
     if (!vi.lambda_default) vi.lambda_src = nullptr;
 }
 
+// A constant whole number the double holds exactly (at most 53 bits between
+// its highest and lowest set bit); a value known only at run time is not.
+static bool int_const_exact_as_double(LLVMValueRef v) {
+    if (!v || !LLVMIsAConstantInt(v)) return false;
+    int64_t s = LLVMConstIntGetSExtValue(v);
+    uint64_t m = s < 0 ? (uint64_t)0 - (uint64_t)s : (uint64_t)s;
+    if (m <= (1ULL << 53)) return true;
+    while (!(m & 1)) m >>= 1;
+    return m < (1ULL << 53);
+}
+
 // Comparison op (0=eq,1=ne,2=and,3=or,4=lt,5=le,6=gt,7=ge) with its two
 // sides swapped.
 static int32_t mirror_cmp_op(int32_t op) {
@@ -650,6 +661,12 @@ void LLVMCodegen::declare_runtime_functions() {
         i8_ptr_type, {i8_ptr_type, f64_type, i32_type}, -1);
     reg("jdb_array_push", "__arr_push",
         i8_ptr_type, {i8_ptr_type, f64_type, i32_type}, JD_TAG_ARR);
+    // Whole numbers into and out of cells: past 2^53 the cell keeps 64 bits.
+    reg("jdb_array_push_int", "__arr_push_int", i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_ARR);
+    reg("jdb_array_append_int", "__arr_append_int", i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_ARR);
+    reg("jdb_array_lit_append_int", "__arr_lit_append_int", i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_ARR);
+    reg("jdb_array_set_int", "__array_set_int", void_type, {i8_ptr_type, i64_type, i64_type}, -1);
+    reg("jdb_array_get_int", "__array_get_int", i64_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
     reg("jdb_array_get_tagged","__arr_get_tagged",
         f64_type, {i8_ptr_type, i64_type, i8_ptr_type}, -1);
     reg("jdb_array_count","COUNT",        i64_type, {i8_ptr_type, f64_type}, JD_TAG_I64);
@@ -9595,6 +9612,18 @@ LLVMValueRef LLVMCodegen::emit_push_cell(const Expr& target, const Expr& item,
     // bits with its own tag, so a later read knows what it holds.
     LLVMValueRef fval;
     LLVMValueRef tag_v;
+    if (val_tv.tag == JD_TAG_I64 && !int_const_exact_as_double(val_tv.val)) {
+        return split_small_int(val_tv.val, [&]() -> LLVMValueRef {
+            auto& pf = runtime_funcs["__arr_push"];
+            LLVMValueRef args[] = { arr_ptr, LLVMBuildSIToFP(builder, val_tv.val, f64_type, "push_i2f"),
+                                    LLVMConstInt(i32_type, JD_TAG_F64, 0) };
+            return LLVMBuildCall2(builder, pf.fn_type, pf.fn, args, 3, "push");
+        }, [&]() -> LLVMValueRef {
+            auto& pi = runtime_funcs["__arr_push_int"];
+            LLVMValueRef iargs[] = { arr_ptr, val_tv.val };
+            return LLVMBuildCall2(builder, pi.fn_type, pi.fn, iargs, 2, "push");
+        });
+    }
     if (val_tv.tag == JD_TAG_RUNTIME && val_tv.runtime_tag) {
         // An integer arrives as a real integer and is stored as the
         // number it is, so an untagged read of the cell is right too.
@@ -13174,7 +13203,19 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
                val_tv.tag == JD_TAG_DATE || val_tv.tag == JD_TAG_FUNCREF) {
         cell_tag = LLVMConstInt(i32_type, val_tv.tag, 0);
     }
-    if (cell_tag) {
+    if (val_tv.tag == JD_TAG_I64 && !int_const_exact_as_double(val_tv.val)) {
+        split_small_int(val_tv.val, [&]() -> LLVMValueRef {
+            auto& arr_set = runtime_funcs["__array_set"];
+            LLVMValueRef args[] = { arr_ptr, idx, val };
+            LLVMBuildCall2(builder, arr_set.fn_type, arr_set.fn, args, 3, "");
+            return nullptr;
+        }, [&]() -> LLVMValueRef {
+            auto& set_int = runtime_funcs["__array_set_int"];
+            LLVMValueRef iargs[] = { arr_ptr, idx, val_tv.val };
+            LLVMBuildCall2(builder, set_int.fn_type, set_int.fn, iargs, 3, "");
+            return nullptr;
+        });
+    } else if (cell_tag) {
         auto& arr_set_t = runtime_funcs["__array_set_tagged"];
         LLVMValueRef targs[] = { arr_ptr, idx, val, cell_tag };
         LLVMBuildCall2(builder, arr_set_t.fn_type, arr_set_t.fn, targs, 4, "");
@@ -14438,11 +14479,9 @@ void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
     LLVMPositionBuilderAtEnd(builder, body_bb);
     if (numeric) {
         if (key_vi) LLVMBuildStore(builder, idx, key_vi->alloca_val);
-        auto& get_fn = runtime_funcs["__array_get"];
+        auto& get_fn = runtime_funcs[numeric_tag == JD_TAG_I64 ? "__array_get_int" : "__array_get"];
         LLVMValueRef get_args[] = { arr_ptr, idx };
         LLVMValueRef elem = LLVMBuildCall2(builder, get_fn.fn_type, get_fn.fn, get_args, 2, "elem");
-        if (numeric_tag == JD_TAG_I64)
-            elem = LLVMBuildFPToSI(builder, elem, i64_type, "elem_i");
         LLVMBuildStore(builder, elem, var_vi->alloca_val);
     } else {
         auto& ga = runtime_funcs["__jdrt_tagged_arr_get"];
@@ -15079,6 +15118,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     if (elem.tag != JD_TAG_DATE) all_date_elems = false;
                     LLVMValueRef fval = elem.val;
                     int store_tag = elem.tag;
+                    // A whole number the double may not hold: the run decides
+                    // its cell. A constant the double holds stays a number.
+                    if (elem.tag == JD_TAG_I64 && !int_const_exact_as_double(elem.val)) {
+                        auto& ai = runtime_funcs["__arr_lit_append_int"];
+                        LLVMValueRef iargs[] = { arr, elem.val };
+                        arr = LLVMBuildCall2(builder, ai.fn_type, ai.fn, iargs, 2, "arr");
+                        continue;
+                    }
                     if (elem.tag == JD_TAG_I64 || elem.tag == JD_TAG_BOOL) {
                         fval = LLVMBuildSIToFP(builder, fval, f64_type, "itof");
                         // A bool cell keeps its tag; an integer is a number.
@@ -15505,7 +15552,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             TypedValue obj;
             {
                 ScopedLeafTag _olt(this, owner_keeps_hint(*expr.left) ? m_want_leaf_tag : -1);
+                bool owner_was = m_reading_owner; m_reading_owner = true;
                 obj = codegen_expr(*expr.left);
+                m_reading_owner = owner_was;
             }
             std::string field_name = expr.str_val;
             LLVMValueRef obj_ptr = obj.val;
@@ -17377,6 +17426,37 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     getargs, 3, "var_gt");
                 LLVMValueRef tag_v = LLVMBuildLoad2(builder, i32_type, out_tag, "var_gt_tagv");
                 return { pun_f64_to_i64(val), JD_TAG_RUNTIME, tag_v };
+            }
+            // A whole number wanted: the cell says whether it holds one past
+            // 2^53, which only its own bits keep exact.
+            // The double read above is exact below 2^53; only past it the
+            // cell is asked for its bits.
+            if (m_want_leaf_tag == JD_TAG_I64 && !want_ptr && !want_cell_kind && !m_reading_owner) {
+                LLVMTypeRef fabs_ty = LLVMFunctionType(f64_type, &f64_type, 1, 0);
+                LLVMValueRef fabs_fn = LLVMGetNamedFunction(module, "llvm.fabs.f64");
+                if (!fabs_fn) fabs_fn = LLVMAddFunction(module, "llvm.fabs.f64", fabs_ty);
+                LLVMValueRef mag = LLVMBuildCall2(builder, fabs_ty, fabs_fn, &result, 1, "elem_mag");
+                LLVMValueRef exact = LLVMBuildFCmp(builder, LLVMRealOLT, mag,
+                                                   LLVMConstReal(f64_type, 9007199254740992.0), "elem_small");
+                LLVMBasicBlockRef bb_s = LLVMAppendBasicBlockInContext(ctx, current_fn, "elem.small");
+                LLVMBasicBlockRef bb_b = LLVMAppendBasicBlockInContext(ctx, current_fn, "elem.big");
+                LLVMBasicBlockRef bb_j = LLVMAppendBasicBlockInContext(ctx, current_fn, "elem.join");
+                LLVMBuildCondBr(builder, exact, bb_s, bb_b);
+                LLVMPositionBuilderAtEnd(builder, bb_s);
+                LLVMValueRef si = LLVMBuildFPToSI(builder, result, i64_type, "elem_si");
+                LLVMBuildBr(builder, bb_j);
+                LLVMPositionBuilderAtEnd(builder, bb_b);
+                auto& gi = runtime_funcs["__array_get_int"];
+                LLVMValueRef gargs[] = { arr_ptr, idx };
+                LLVMValueRef bi = LLVMBuildCall2(builder, gi.fn_type, gi.fn, gargs, 2, "elem_i");
+                LLVMBasicBlockRef bb_b_end = LLVMGetInsertBlock(builder);
+                LLVMBuildBr(builder, bb_j);
+                LLVMPositionBuilderAtEnd(builder, bb_j);
+                LLVMValueRef phi = LLVMBuildPhi(builder, i64_type, "elem_int");
+                LLVMValueRef vals[] = { si, bi };
+                LLVMBasicBlockRef bbs[] = { bb_s, bb_b_end };
+                LLVMAddIncoming(phi, vals, bbs, 2);
+                return { phi, JD_TAG_I64 };
             }
             // Plain numeric / untyped array: legacy f64 element. Ahead of a
             // key read or an int index the cell's own tag is asked too: a VM value
@@ -20257,6 +20337,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             LLVMValueRef args[] = { a.val, bf, LLVMConstInt(i32_type, JD_TAG_BOOL, 0) };
             return appended_array(LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 3, "appb"));
         }
+        if (a.tag == JD_TAG_ARR && b.tag == JD_TAG_I64 && !int_const_exact_as_double(b.val)) {
+            auto& fn = runtime_funcs["__arr_append_int"];
+            LLVMValueRef args[] = { a.val, b.val };
+            return appended_array(LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 2, "appi"));
+        }
         if (a.tag == JD_TAG_ARR) {
             LLVMValueRef bf = b.tag == JD_TAG_I64
                 ? LLVMBuildSIToFP(builder, b.val, f64_type, "itof")
@@ -20323,7 +20408,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         TypedValue obj;
         {
             ScopedLeafTag _olt(this, owner_keeps_hint(*member.left) ? m_call_leaf_tag : -1);
+            bool owner_was = m_reading_owner; m_reading_owner = true;
             obj = codegen_expr(*member.left);
+            m_reading_owner = owner_was;
         }
         if (expr_udt_type(*member.left).empty() &&
             (obj.tag == JD_TAG_VM_HANDLE ||
@@ -29666,3 +29753,29 @@ std::string LLVMCodegen::generate_version_resource(const std::string& source_pat
 }
 
 #endif // LLVM_CODEGEN
+
+LLVMValueRef LLVMCodegen::split_small_int(LLVMValueRef v, const std::function<LLVMValueRef()>& in_range,
+                                          const std::function<LLVMValueRef()>& past_range) {
+    LLVMValueRef shifted = LLVMBuildAdd(builder, v, LLVMConstInt(i64_type, 1ULL << 53, 0), "si_sh");
+    LLVMValueRef fits = LLVMBuildICmp(builder, LLVMIntULE, shifted,
+                                      LLVMConstInt(i64_type, 1ULL << 54, 0), "si_fits");
+    LLVMBasicBlockRef bb_small = LLVMAppendBasicBlockInContext(ctx, current_fn, "si.small");
+    LLVMBasicBlockRef bb_big = LLVMAppendBasicBlockInContext(ctx, current_fn, "si.big");
+    LLVMBasicBlockRef bb_join = LLVMAppendBasicBlockInContext(ctx, current_fn, "si.join");
+    LLVMBuildCondBr(builder, fits, bb_small, bb_big);
+    LLVMPositionBuilderAtEnd(builder, bb_small);
+    LLVMValueRef rs = in_range();
+    LLVMBasicBlockRef end_small = LLVMGetInsertBlock(builder);
+    LLVMBuildBr(builder, bb_join);
+    LLVMPositionBuilderAtEnd(builder, bb_big);
+    LLVMValueRef rb = past_range();
+    LLVMBasicBlockRef end_big = LLVMGetInsertBlock(builder);
+    LLVMBuildBr(builder, bb_join);
+    LLVMPositionBuilderAtEnd(builder, bb_join);
+    if (!rs || !rb) return nullptr;
+    LLVMValueRef phi = LLVMBuildPhi(builder, LLVMTypeOf(rs), "si_r");
+    LLVMValueRef vals[] = { rs, rb };
+    LLVMBasicBlockRef blocks[] = { end_small, end_big };
+    LLVMAddIncoming(phi, vals, blocks, 2);
+    return phi;
+}
