@@ -1,0 +1,113 @@
+' An array written over a cell of an array of arrays replaces the cell,
+' whatever the lengths of the old and the new row. A number written over a
+' row fills it, and a flat vector written over a cell that holds rows is
+' cycled over that cell's leaves.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Shown(v AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+FUNC RowOfThree() AS ARRAY
+    RETURN [4, 5, 6]
+ENDFUNC
+
+SUB PutRow(v AS VARIANT, i AS INTEGER, w AS ARRAY)
+    v[i] = w
+ENDSUB
+
+SUB PutRowArr(v AS ARRAY, i AS INTEGER, w AS ARRAY)
+    v[i] = w
+ENDSUB
+
+FUNC LocalRows() AS STRING
+    DIM loc AS ARRAY = [[1], [2]]
+    loc[0] = [3, 3, 3]
+    RETURN Shown(loc)
+ENDFUNC
+
+DIM empties AS ARRAY = [[], [], []]
+empties[1] = [1, 2, 3]
+Check(Shown(empties) = "[[], [1, 2, 3], []]", "a row written over an empty row: " + Shown(empties))
+
+DIM b AS ARRAY = [[9], [8, 8], [7]]
+b[1] = [1, 2, 3]
+Check(Shown(b) = "[[9], [1, 2, 3], [7]]", "a longer row replaces a shorter one: " + Shown(b))
+b[1] = []
+Check(Shown(b) = "[[9], [], [7]]", "an empty row replaces a row: " + Shown(b))
+
+DIM c AS ARRAY = [[1, 2, 3, 4], [5]]
+c[0] = [6, 7]
+Check(Shown(c) = "[[6, 7], [5]]", "a shorter row replaces a longer one: " + Shown(c))
+
+DIM m AS ARRAY = RESHAPE(IOTA(4), [2, 2])
+m[0] = [7, 8]
+Check(Shown(m) = "[[7, 8], [3, 4]]", "a row of the same length in a matrix: " + Shown(m))
+m[1] = [9]
+Check(Shown(m) = "[[7, 8], [9]]", "a shorter row in a matrix: " + Shown(m))
+Check(LEN(m) = 2 AND LEN(m[1]) = 1, "the lengths of a matrix with a shorter row")
+Check(m[1][0] = 9 AND SUM(m) = 24, "a read of a matrix with a shorter row")
+
+DIM m3 AS ARRAY = RESHAPE(IOTA(6), [2, 3])
+m3[0] = [1, 2, 3, 4]
+Check(Shown(m3) = "[[1, 2, 3, 4], [4, 5, 6]]", "a longer row in a matrix: " + Shown(m3))
+
+DIM w AS ARRAY = [5, 6, 7]
+DIM d AS ARRAY = [[9], [8, 8], [7]]
+DIM kept AS ARRAY = d[1]
+d[1] = w
+Check(Shown(d) = "[[9], [5, 6, 7], [7]]", "a row from a variable: " + Shown(d))
+Check(Shown(kept) = "[8, 8]", "a row read before the write keeps its values: " + Shown(kept))
+d[0] = IOTA(3)
+d[2] = RowOfThree()
+Check(Shown(d) = "[[1, 2, 3], [5, 6, 7], [4, 5, 6]]", "rows from a builtin and a FUNC: " + Shown(d))
+
+DIM pv AS ARRAY = [[1, 2], [3, 4]]
+PutRow(pv, 0, [5, 6, 7])
+Check(Shown(pv) = "[[5, 6, 7], [3, 4]]", "a row written through a VARIANT parameter: " + Shown(pv))
+PutRowArr(pv, 1, [1])
+Check(Shown(pv) = "[[5, 6, 7], [1]]", "a row written through an ARRAY parameter: " + Shown(pv))
+
+Check(LocalRows() = "[[3, 3, 3], [2]]", "a row written in a local array: " + LocalRows())
+
+DIM cfg AS MAP
+cfg{"rows"} = [[1], [2]]
+DIM fromMap AS ARRAY = cfg{"rows"}
+fromMap[0] = [5, 6, 7]
+Check(Shown(fromMap) = "[[5, 6, 7], [2]]", "a row written into an array from a map field: " + Shown(fromMap))
+
+DIM txt AS ARRAY = [["a", "b"], ["c"]]
+txt[1] = ["x", "y", "z"]
+Check(Shown(txt) = "[[a, b], [x, y, z]]", "a row of texts: " + Shown(txt))
+
+DIM deeper AS ARRAY = [[1, 2], [3, 4]]
+deeper[0] = [[1, 2]]
+Check(Shown(deeper) = "[[[1, 2]], [3, 4]]", "an array of rows written over a row: " + Shown(deeper))
+
+DIM cube AS ARRAY = RESHAPE(IOTA(8), [2, 2, 2])
+cube[1] = [42, 84]
+Check(Shown(cube) = "[[[1, 2], [3, 4]], [[42, 84], [42, 84]]]", "a vector is cycled over a slice of rows: " + Shown(cube))
+DIM cube2 AS ARRAY = RESHAPE(IOTA(8), [2, 2, 2])
+cube2[0] = [[5, 6, 7]]
+Check(Shown(cube2) = "[[[5, 6, 7]], [[5, 6], [7, 8]]]", "an array of rows replaces a slice of rows: " + Shown(cube2))
+
+DIM g AS ARRAY = [[1, 2], [3, 4]]
+g[0] = 5
+Check(Shown(g) = "[[5, 5], [3, 4]]", "a number fills a row: " + Shown(g))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

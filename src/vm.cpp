@@ -2605,27 +2605,22 @@ void VM::run() {
                     };
                     broadcast(target, val);
                 } else if (target.type == ValueType::ARRAY && val.type == ValueType::ARRAY) {
-                    // Slot replacement vs. cyclic broadcast: the historical
-                    // behaviour of `arr[i] = vec` was to flatten vec and cycle
-                    // its leaves into target's existing storage. That broadcasts
-                    // a row-vector into a multi-D slot (test_slice.jdb relies
-                    // on this), but it also silently mutates any alias of
-                    // arr[i] that the user captured with `LET row = arr[i]` -
-                    // a real bug-source in the Mandelbrot APL bench.
-                    //
-                    // Compromise: when target and val are both flat 1D arrays
-                    // of equal length, do a real slot-replacement (move). This
-                    // preserves the alias of the OLD row that LET captured.
-                    // Otherwise (multi-D target, or shape mismatch), keep the
-                    // cyclic-broadcast semantics.
+                    // An array written over a cell replaces it, whatever the
+                    // lengths: an array of arrays is a list of rows, and a row
+                    // captured before (`row = arr[i]`) keeps its values. Only a
+                    // non-empty flat vector written over a cell that holds rows
+                    // is cycled over that cell's leaves, so `A[1] = [42, 84]`
+                    // fills a 2-D slice of a 3-D array in place.
+                    auto holds_rows = [](const ArrayObj* a) {
+                        for (const auto& e : a->elements)
+                            if (e.type == ValueType::ARRAY) return true;
+                        return false;
+                    };
                     auto* tgt_arr = target.as_array();
                     auto* val_arr = val.as_array();
-                    bool target_is_flat = !tgt_arr->elements.empty() &&
-                        tgt_arr->elements[0].type != ValueType::ARRAY;
-                    bool val_is_flat = !val_arr->elements.empty() &&
-                        val_arr->elements[0].type != ValueType::ARRAY;
-                    bool same_size = tgt_arr->elements.size() == val_arr->elements.size();
-                    if (target_is_flat && val_is_flat && same_size) {
+                    bool cycle = holds_rows(tgt_arr) && !val_arr->elements.empty() &&
+                        !holds_rows(val_arr);
+                    if (!cycle) {
                         target = std::move(val);
                     } else {
                         std::vector<Value> src_flat;

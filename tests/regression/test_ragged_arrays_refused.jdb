@@ -1,0 +1,488 @@
+' An array whose rows differ in length (ragged) is refused by every builtin
+' that needs a rectangle, with an error that names the builtin; the builtins
+' that have an answer for rows of any length keep working.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Shown(v AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+FUNC RowSum(r AS ARRAY) AS DOUBLE
+    RETURN SUM(r)
+ENDFUNC
+
+DIM ra AS ARRAY = [[1, 2, 3], [4, 5]]
+DIM rb AS ARRAY = [[1, 2], [9]]
+DIM sq AS ARRAY = [[1, 2], [3, 4]]
+DIM cubeRagged AS ARRAY = [[[1, 2], [3, 4]], [[5]]]
+DIM mixed AS ARRAY = [[1, 2], 3]
+DIM res AS VARIANT
+DIM msg AS STRING = ""
+
+' A matrix made ragged by a row written over it is refused as well.
+DIM grid AS ARRAY = RESHAPE(IOTA(4), [2, 2])
+grid[1] = [9]
+msg = ""
+TRY
+    res = TRANSPOSE(grid)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "TRANSPOSE: rows differ in length (2 and 1)", "TRANSPOSE of a matrix with a shorter row: " + msg)
+
+msg = ""
+TRY
+    res = TRANSPOSE(ra)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "TRANSPOSE: rows differ in length (3 and 2)", "TRANSPOSE(ra): " + msg)
+
+msg = ""
+TRY
+    res = TRANSPOSE(rb)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "TRANSPOSE: rows differ in length (2 and 1)", "TRANSPOSE(rb): " + msg)
+
+msg = ""
+TRY
+    res = MATMUL(ra, sq)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "MATMUL: rows differ in length (3 and 2)", "MATMUL(ra, sq): " + msg)
+
+msg = ""
+TRY
+    res = MATMUL(sq, rb)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "MATMUL: rows differ in length (2 and 1)", "MATMUL(sq, rb): " + msg)
+
+msg = ""
+TRY
+    res = MATMUL_T(rb, sq)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "MATMUL_T: rows differ in length (2 and 1)", "MATMUL_T(rb, sq): " + msg)
+
+msg = ""
+TRY
+    res = BMM([ra, ra], [sq, sq])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "BMM: rows differ in length (3 and 2)", "BMM([ra, ra], [sq, sq]): " + msg)
+
+msg = ""
+TRY
+    res = DET(rb)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "DET: rows differ in length (2 and 1)", "DET(rb): " + msg)
+
+msg = ""
+TRY
+    res = INVERT(rb)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "INVERT: rows differ in length (2 and 1)", "INVERT(rb): " + msg)
+
+msg = ""
+TRY
+    res = SOLVE(rb, [1, 2])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "SOLVE: rows differ in length (2 and 1)", "SOLVE(rb, [1, 2]): " + msg)
+
+msg = ""
+TRY
+    res = SVD(rb)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "SVD: rows differ in length (2 and 1)", "SVD(rb): " + msg)
+
+msg = ""
+TRY
+    res = QR(rb)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "QR: rows differ in length (2 and 1)", "QR(rb): " + msg)
+
+msg = ""
+TRY
+    res = EIG(rb)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "EIG: rows differ in length (2 and 1)", "EIG(rb): " + msg)
+
+msg = ""
+TRY
+    res = SUM(ra, 0)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "SUM: rows differ in length (3 and 2)", "SUM(ra, 0): " + msg)
+
+msg = ""
+TRY
+    res = SUM(ra, 1)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "SUM: rows differ in length (3 and 2)", "SUM(ra, 1): " + msg)
+
+msg = ""
+TRY
+    res = PRODUCT(ra, 0)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "PRODUCT: rows differ in length (3 and 2)", "PRODUCT(ra, 0): " + msg)
+
+msg = ""
+TRY
+    res = MIN(ra, 0)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "MIN: rows differ in length (3 and 2)", "MIN(ra, 0): " + msg)
+
+msg = ""
+TRY
+    res = MAX(ra, 1)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "MAX: rows differ in length (3 and 2)", "MAX(ra, 1): " + msg)
+
+msg = ""
+TRY
+    res = MEAN(ra, 0)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "MEAN: rows differ in length (3 and 2)", "MEAN(ra, 0): " + msg)
+
+msg = ""
+TRY
+    res = MEDIAN(ra, 0)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "MEDIAN: rows differ in length (3 and 2)", "MEDIAN(ra, 0): " + msg)
+
+msg = ""
+TRY
+    res = VARIANCE(ra, 0)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "VARIANCE: rows differ in length (3 and 2)", "VARIANCE(ra, 0): " + msg)
+
+msg = ""
+TRY
+    res = STDEV(ra, 0)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "STDEV: rows differ in length (3 and 2)", "STDEV(ra, 0): " + msg)
+
+msg = ""
+TRY
+    res = ANY(ra, 0)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "ANY: rows differ in length (3 and 2)", "ANY(ra, 0): " + msg)
+
+msg = ""
+TRY
+    res = ALL(ra, 0)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "ALL: rows differ in length (3 and 2)", "ALL(ra, 0): " + msg)
+
+msg = ""
+TRY
+    res = STACK(0, [1, 2, 3], [4, 5])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "STACK: rows differ in length (3 and 2)", "STACK(0, [1, 2, 3], [4, 5]): " + msg)
+
+msg = ""
+TRY
+    res = STACK(1, [1, 2, 3], [4, 5])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "STACK: rows differ in length (3 and 2)", "STACK(1, [1, 2, 3], [4, 5]): " + msg)
+
+msg = ""
+TRY
+    res = MVLET(ra, 1, 2, [7, 7])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "MVLET: rows differ in length (3 and 2)", "MVLET(ra, 1, 2, [7, 7]): " + msg)
+
+msg = ""
+TRY
+    res = MVINS(ra, 1, 1, 0)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "MVINS: rows differ in length (3 and 2)", "MVINS(ra, 1, 1, 0): " + msg)
+
+msg = ""
+TRY
+    res = CONVOLVE(ra, [[0, 0, 0], [0, 1, 0], [0, 0, 0]])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "CONVOLVE: rows differ in length (3 and 2)", "CONVOLVE(ra, [[0, 0, 0], [0, 1, 0], [0, 0, 0]]): " + msg)
+
+msg = ""
+TRY
+    res = SHIFT(ra, [1, 0])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "SHIFT: rows differ in length (3 and 2)", "SHIFT(ra, [1, 0]): " + msg)
+
+msg = ""
+TRY
+    res = LENV(ra)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "LENV: rows differ in length (3 and 2)", "LENV(ra): " + msg)
+
+msg = ""
+TRY
+    res = LENV(cubeRagged)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "LENV: rows differ in length (2 and 1)", "LENV(cubeRagged): " + msg)
+
+msg = ""
+TRY
+    res = TRANSPOSE(mixed)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "TRANSPOSE: some cells hold rows and some do not", "TRANSPOSE(mixed): " + msg)
+
+msg = ""
+TRY
+    res = XSORT(rb, 1)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "XSORT: row 1 has no column 1", "XSORT(rb, 1): " + msg)
+
+msg = ""
+TRY
+    res = SLICE(ra, 1, 2)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "SLICE: row 1 has no column 2", "SLICE(ra, 1, 2): " + msg)
+
+msg = ""
+TRY
+    res = SUM(ra)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "15", "SUM(ra): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = FLATTEN(ra)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[1, 2, 3, 4, 5]", "FLATTEN(ra): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = LEN(ra)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "2", "LEN(ra): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = ROTATE(ra, [1, 0])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[[4, 5], [1, 2, 3]]", "ROTATE(ra, [1, 0]): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = ROTATE(ra, [0, 1])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[[2, 3, 1], [5, 4]]", "ROTATE(ra, [0, 1]): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = SHIFT(ra, [0, 1])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[[0, 1, 2], [0, 4]]", "SHIFT(ra, [0, 1]): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = SLICE(ra, 0, 1)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[4, 5]", "SLICE(ra, 0, 1): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = SLICE(ra, 1, 0, 2)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[[1, 2], [4, 5]]", "SLICE(ra, 1, 0, 2): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = PLACE(ZEROS([2, 3]), rb, [0, 0])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[[1, 2, 0], [9, 0, 0]]", "PLACE(ZEROS([2, 3]), rb, [0, 0]): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = RESHAPE(ra, [5])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[1, 2, 3, 4, 5]", "RESHAPE(ra, [5]): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = ra + ra
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[[2, 4, 6], [8, 10]]", "ra + ra: " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = ra * 2
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[[2, 4, 6], [8, 10]]", "ra * 2: " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = CUMSUM(ra)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[[1, 3, 6], [4, 9]]", "CUMSUM(ra): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = REVERSE(ra)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[[4, 5], [1, 2, 3]]", "REVERSE(ra): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = FILLV(ra + 0, 0)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[[0, 0, 0], [0, 0]]", "FILLV(ra + 0, 0): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = COPYV(ra + 0, [7, 8])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[[7, 8, 7], [8, 7]]", "COPYV(ra + 0, [7, 8]): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = XSORT(ra, 0, TRUE)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[[4, 5], [1, 2, 3]]", "XSORT(ra, 0, TRUE): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = SELECT(RowSum@, ra, TRUE)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[6, 9]", "SELECT(RowSum@, ra, TRUE): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = LENV([[], []])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[2, 0]", "LENV([[], []]): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = TRANSPOSE(sq)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[[1, 3], [2, 4]]", "TRANSPOSE(sq): " + msg + Shown(res))
+
+msg = ""
+TRY
+    res = SUM(sq, 0)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "" ANDALSO Shown(res) = "[4, 6]", "SUM(sq, 0): " + msg + Shown(res))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
