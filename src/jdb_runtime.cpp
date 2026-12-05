@@ -1807,6 +1807,13 @@ int64_t jdb_array_any(JdbArray* arr) { return fold_array(arr, 4, 0.0) != 0.0; }
 // the conversion.
 double jdb_array_dot(JdbArray* a, JdbArray* b) {
     if (!a || !b) return 0.0;
+    for (const JdbArray* v : { a, b })
+        if (!arr_all_num(v))
+            for (int64_t i = 0; i < v->length; i++)
+                if (cell_kind(v, i) == JD_TAG_ARR || cell_kind(v, i) == JD_TAG_NATIVE_MAP) {
+                    jdb_err_set("DOT takes two vectors of numbers; an argument holds an array or a map", 11);
+                    return 0.0;
+                }
     int64_t n = a->length < b->length ? a->length : b->length;
     double s = 0.0;
     if (arr_all_num(a) && arr_all_num(b)) {
@@ -1858,6 +1865,16 @@ static bool num_cell_less(const JdbArray* a, int64_t i, int64_t j) {
                                                   d < 9223372036854775808.0 && (int64_t)d == n);
 }
 
+// The number a cell orders by: its value, or 0 for a cell that holds no
+// number and no text (a row, a map, NONE).
+static double order_num(const JdbArray* a, int64_t i) {
+    return cell_is_num(a, i) ? cell_num(a, i) : 0.0;
+}
+static bool order_num_less(const JdbArray* a, int64_t i, int64_t j) {
+    if (cell_is_num(a, i) && cell_is_num(a, j)) return num_cell_less(a, i, j);
+    return order_num(a, i) < order_num(a, j);
+}
+
 static void jdb_order_indices(JdbArray* arr, std::vector<int64_t>& idx) {
     // A VM value (a text a channel handed over) is read once, as the text or
     // number it holds, and ordered as one.
@@ -1884,7 +1901,7 @@ static void jdb_order_indices(JdbArray* arr, std::vector<int64_t>& idx) {
                 text[(size_t)i] = rt_cell_str(arr, i);
                 is_str[(size_t)i] = 1;
             } else {
-                num[(size_t)i] = cell_num(arr, i);
+                num[(size_t)i] = order_num(arr, i);
             }
         }
         idx = jdb_shape::order(arr->length, [&](int64_t a, int64_t b) {
@@ -1896,6 +1913,12 @@ static void jdb_order_indices(JdbArray* arr, std::vector<int64_t>& idx) {
         return;
     }
     if (!arr_tagged(arr)) {
+        // Rows only: every cell orders as 0, so the order stays.
+        if (arr_all_rows(arr)) {
+            idx.resize((size_t)arr->length);
+            for (int64_t i = 0; i < arr->length; i++) idx[(size_t)i] = i;
+            return;
+        }
         idx = jdb_shape::order(arr->length, [&](int64_t a, int64_t b) {
             bool sa = rt_cell_is_str(arr, a), sb = rt_cell_is_str(arr, b);
             if (sa && sb) return strcmp(rt_cell_str(arr, a), rt_cell_str(arr, b)) < 0;
@@ -1921,7 +1944,7 @@ static void jdb_order_indices(JdbArray* arr, std::vector<int64_t>& idx) {
         bool sa = rt_cell_is_str(arr, a), sb = rt_cell_is_str(arr, b);
         if (sa && sb) return strcmp(rt_cell_str(arr, a), rt_cell_str(arr, b)) < 0;
         if (sa != sb) return !sa;
-        return num_cell_less(arr, a, b);
+        return order_num_less(arr, a, b);
     });
 }
 

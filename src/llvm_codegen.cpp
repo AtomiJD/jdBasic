@@ -2280,7 +2280,13 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                                      !src.args.empty();
                     for (auto& el : src.args)
                         if (!el || !is_str_expr(*el)) { str_elems = false; break; }
-                    if (tgt != decls.end() && str_elems && !tgt->second.tags.empty() &&
+                    // A parameter declared with a type keeps it, as at a
+                    // direct call; the loop's text then meets that type.
+                    bool declared = tgt != decls.end() && tgt->second.stmt &&
+                        !tgt->second.stmt->params().empty() &&
+                        (tgt->second.stmt->params()[0].as_variant ||
+                         tgt->second.stmt->params()[0].type != VarType::NONE);
+                    if (tgt != decls.end() && str_elems && !declared && !tgt->second.tags.empty() &&
                         tgt->second.tags[0] == JD_TAG_F64)
                         tgt->second.tags[0] = JD_TAG_STR;
                 }
@@ -19805,6 +19811,41 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
                     "an array or a map only in its first " + std::to_string(kFuncrefTagSlots) +
                     " parameters: " + fn_name + " parameter " + std::to_string(i + 1));
             arg_tag = funcref_take_arg_tag(i, by_loop);
+        }
+        // A number parameter handed a text, a row or a map (a cell of a
+        // runtime loop, a VARIANT at a reference call) cannot hold it: the
+        // call raises an error instead of reading the pointer as a number.
+        else if (!to_bridge && (unsigned)i < kFuncrefTagSlots &&
+                 (expected == JD_TAG_F64 || expected == JD_TAG_I64 || expected == JD_TAG_BOOL)) {
+            LLVMValueRef t = funcref_take_arg_tag(i, by_loop);
+            LLVMValueRef is_text = LLVMBuildICmp(builder, LLVMIntEQ, t,
+                LLVMConstInt(i32_type, JD_TAG_STR, 0), "fr_istext");
+            LLVMValueRef is_row = LLVMBuildICmp(builder, LLVMIntEQ, t,
+                LLVMConstInt(i32_type, JD_TAG_ARR, 0), "fr_isrow");
+            LLVMValueRef is_map = LLVMBuildICmp(builder, LLVMIntEQ, t,
+                LLVMConstInt(i32_type, JD_TAG_NATIVE_MAP, 0), "fr_ismap");
+            LLVMValueRef bad = LLVMBuildOr(builder, is_text,
+                LLVMBuildOr(builder, is_row, is_map, "fr_cont"), "fr_notnum");
+            LLVMBasicBlockRef bb_bad = LLVMAppendBasicBlock(wrap_fn, "fr.notnum");
+            LLVMBasicBlockRef bb_ok = LLVMAppendBasicBlock(wrap_fn, "fr.num");
+            LLVMBuildCondBr(builder, bad, bb_bad, bb_ok);
+            LLVMPositionBuilderAtEnd(builder, bb_bad);
+            std::string head = fn_name + ": parameter " + std::to_string(i + 1) + " takes a number, not ";
+            LLVMValueRef msg = LLVMBuildSelect(builder, is_text,
+                LLVMBuildGlobalStringPtr(builder, (head + "a text").c_str(), ".fr_text"),
+                LLVMBuildSelect(builder, is_row,
+                    LLVMBuildGlobalStringPtr(builder, (head + "an array").c_str(), ".fr_row"),
+                    LLVMBuildGlobalStringPtr(builder, (head + "a map").c_str(), ".fr_map"), "fr_m2"),
+                "fr_msg");
+            auto& es = runtime_funcs["__err_set"];
+            LLVMValueRef eargs[] = { msg, LLVMConstInt(i64_type, 11, 0) };
+            LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+            LLVMValueRef f64_kind = LLVMConstInt(i32_type, JD_TAG_F64, 0);
+            LLVMBuildStore(builder, f64_kind, funcref_ret_channel());
+            if (auto* set_ret = get_runtime_func("__hof_set_ret"))
+                LLVMBuildCall2(builder, set_ret->fn_type, set_ret->fn, &f64_kind, 1, "");
+            LLVMBuildRet(builder, LLVMConstReal(f64_type, 0.0));
+            LLVMPositionBuilderAtEnd(builder, bb_ok);
         }
         // Every slot this call may have filled is emptied here, whatever the
         // parameter's kind, so no tag is left for the next call to read.

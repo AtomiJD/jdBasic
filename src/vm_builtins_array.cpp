@@ -1258,6 +1258,10 @@ void VM::register_array_builtins() {
     });
     register_native("DOT", 2, 2, [](const std::vector<Value>& args) -> Value {
         auto* a = args[0].as_array(); auto* b = args[1].as_array();
+        for (auto* v : { a, b })
+            for (auto& e : v->elements)
+                if (e.type == ValueType::ARRAY || e.type == ValueType::OBJECT)
+                    throw jdError(ErrCode::TYPE_MISMATCH, "DOT takes two vectors of numbers; an argument holds an array or an object");
         double s = 0; size_t n = std::min(a->elements.size(), b->elements.size());
         for (size_t i = 0; i < n; i++) s += a->elements[i].to_double() * b->elements[i].to_double();
         return Value::make_f64(s);
