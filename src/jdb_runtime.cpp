@@ -5605,6 +5605,10 @@ void jdb_print_array_elem(JdbArray* arr, int64_t idx) {
             free(iso);
             return;
         }
+        if (t == JD_TAG_NONE) {
+            fputs("NONE", stdout);
+            return;
+        }
         // 0 (unknown), 1 (F64), other → numeric
         char num[512]; jdb_format_double(num, sizeof(num), val); fputs(num, stdout);
         return;
@@ -6490,7 +6494,8 @@ JdbArray* jdb_array_str(JdbArray* arr) {
             bool is_b = k == JD_TAG_BOOL || (k == JD_TAG_F64 && (arr->flags & 4) && !arr_tagged(arr));
             char* s = k == JD_TAG_STR ? jdb_str_dup_binary(decode_str(arr->data[i]))
                     : is_b ? jdb_str_bool(arr->data[i] != 0)
-                    : kind_is_num(k) ? jdb_str(arr->data[i]) : _strdup("");
+                    : kind_is_num(k) ? jdb_str(arr->data[i])
+                    : k == JD_TAG_NONE ? _strdup("NONE") : _strdup("");
             put_kind(r, i, encode_str(s), JD_TAG_STR);
         }
         return settle_kinds(r);
@@ -7954,6 +7959,8 @@ char* jdb_frmv(JdbArray* arr) {
                     free(iso);
                 } else if (t == 8) {  // BOOL
                     emit(arr->data[i] != 0.0 ? "TRUE" : "FALSE");
+                } else if (t == JD_TAG_NONE) {
+                    emit("NONE");
                 } else if (t == JD_TAG_DATE) {
                     char* iso = jdb_cvdate_num(arr->data[i]);
                     emit(iso ? iso : "");
