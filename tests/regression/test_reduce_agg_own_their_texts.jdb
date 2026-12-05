@@ -87,6 +87,20 @@ DIM numbers AS ARRAY = [7, 8]
 s$ = REDUCE(Glue@, SPLIT("", ","), numbers[0])
 Check(LEN(s$) >= 0, "REDUCE over no cells with a number read as its start")
 
+DIM held AS ARRAY
+DIM held2 AS ARRAY
+FUNC EchoText(x AS STRING) AS STRING
+    RETURN x
+ENDFUNC
+SUB FillHeld(src AS STRING)
+    DIM parts AS ARRAY = SPLIT(src, ",")
+    held = SELECT(LAMBDA x$ -> x$, parts)
+    held2 = SELECT(EchoText@, parts)
+ENDSUB
+FillHeld("one,two,three")
+DIM filler AS ARRAY = SPLIT("kkkkk,lllll,mmmmm,nnnnn", ",")
+Check(Shown(held) = "[one, two, three]" AND Shown(held2) = "[one, two, three]", "a SELECT answer kept by a global outlives the local it was read from")
+
 DIM k AS INTEGER
 DIM h0 AS INTEGER
 FOR k = 1 TO 500
