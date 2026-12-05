@@ -9515,10 +9515,10 @@ static double reduce_from(JdbReduceFn fn, JdbArray* arr, double acc, int64_t fir
             if (up.i != ua.i) jdb_str_drop((char*)(intptr_t)up.i);
         }
     }
-    // A text answer is the caller's to keep: the last answer when the
-    // function made it fresh, otherwise a copy, also of the start value when
-    // no step ran.
-    if (acc_tag == JD_TAG_STR && !made) acc = hof_own_text(acc);
+    // For a caller that takes a text, the answer is its to keep: the last
+    // answer when the function made it fresh, otherwise a copy, also of the
+    // start value when no step ran.
+    if (acc_tag == JD_TAG_STR && !made && text_answer) acc = hof_own_text(acc);
     // A caller that takes a text gets one also when the start value or the
     // last answer was a number.
     else if (acc_tag != JD_TAG_STR && text_answer) acc = encode_str(jdb_double_to_str(acc));
