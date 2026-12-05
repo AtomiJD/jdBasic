@@ -5028,12 +5028,24 @@ extern "C" void jdb_rc_adopt_cell_read(int64_t parent_bits, int64_t idx, int64_t
 }
 
 // An array literal written into a cell that kept its row's shape instead
-// (write_into_row) was read and is held by nothing: it goes now.
+// (write_into_row) was read and is held by nothing: it goes now. One the
+// cell stored, uncounted, of numbers, in a matrix that holds its rows
+// outside the counts, becomes one of those rows, so writing over the cell
+// or freeing the matrix frees it.
 extern "C" void jdb_array_drop_unstored(JdbArray* arr, int64_t idx, JdbArray* lit) {
     if (!lit || rc_kind_of((uintptr_t)arr) != JD_TAG_ARR) return;
+    bool stored = false;
     if (arr && idx >= 0 && idx < arr->length && arr->data) {
         union { double d; int64_t i; } u; u.d = arr->data[idx];
-        if ((JdbArray*)(intptr_t)u.i == lit) return;
+        stored = (JdbArray*)(intptr_t)u.i == lit;
+    }
+    if (stored) {
+        if (!g_rc_rule && rc_holds_rows(arr) && rc_on_owner() && !rc_find((uintptr_t)lit) &&
+            !(lit->flags & (1 | 8 | JDB_ARR_IMPLICIT_ROW)) && cell_kind(arr, idx) == JD_TAG_ARR) {
+            lit->flags |= JDB_ARR_IMPLICIT_ROW;
+            lit->parent = arr;
+        }
+        return;
     }
     if (g_rc.cap && rc_ready() && rc_find((uintptr_t)lit)) return;
     if (!arr_all_num(lit)) return;
