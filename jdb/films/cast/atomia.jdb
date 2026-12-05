@@ -1,6 +1,6 @@
 ' atomia.jdb - Atomia, the sister of the two: a chibi figure with a head made
-' from numbers, two long tails, shorts, over-knee socks and a top whose one
-' sleeve is too long.
+' from numbers, two long tails, a short pleated skirt, knee socks and a top
+' that ends above the waist.
 '
 '   DIM her AS MAP = ATOMIA.BUILD(parent)           she stands on y = 0, facing +z
 '   ATOMIA.FACE(her, {"smile": 1, "blink_l": 1})     an expression by weights
@@ -51,6 +51,31 @@ ENDFUNC
 FUNC Hang(parent AS INTEGER, top_r AS DOUBLE, low_r AS DOUBLE, from_y AS DOUBLE, to_y AS DOUBLE, mat AS INTEGER) AS INTEGER
     DIM geo AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": top_r, "radiusbottom": low_r, "height": from_y - to_y, "radialsegments": 20})
     RETURN Fit(parent, geo, mat, [0.0, (from_y + to_y) / 2, 0.0], WHOLE, NO_TURN)
+ENDFUNC
+
+' A pleated skirt: a ring of folds from a waist of top_r down to a hem of
+' hem_r that goes in and out by deep, with an inside of its own.
+FUNC Pleats(n_folds AS INTEGER, top_r AS DOUBLE, hem_r AS DOUBLE, deep AS DOUBLE, drop_len AS DOUBLE) AS INTEGER
+    DIM n AS INTEGER = n_folds * 2
+    DIM corners AS ARRAY = ZEROS([n * 36])
+    DIM order AS ARRAY = [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]
+    DIM i AS INTEGER = 0
+    DIM c AS INTEGER = 0
+    FOR i = 0 TO n - 1
+        DIM out AS DOUBLE = IIF(i MOD 2 = 0, 1, -1)
+        DIM a0 AS DOUBLE = 2 * MATH.PI * i / n
+        DIM a1 AS DOUBLE = 2 * MATH.PI * (i + 1) / n
+        ' top at a0, hem at a0, hem at a1, top at a1: angle, radius, height
+        DIM quad AS ARRAY = [a0, top_r + deep * 0.2 * out, 0.0, a0, hem_r + deep * out, -drop_len, a1, hem_r - deep * out, -drop_len, a1, top_r - deep * 0.2 * out, 0.0]
+        FOR c = 0 TO 11
+            DIM q AS INTEGER = order[c] * 3
+            DIM r AS DOUBLE = quad[q + 1] * IIF(c >= 6, 0.985, 1.0)
+            corners[i * 36 + c * 3] = SIN(quad[q]) * r
+            corners[i * 36 + c * 3 + 1] = quad[q + 2]
+            corners[i * 36 + c * 3 + 2] = COS(quad[q]) * r
+        NEXT c
+    NEXT i
+    RETURN SCENE.CREATE("geometry", {"positions": corners})
 ENDFUNC
 
 ' The path of one strand of a tail: from its knot out and down, bent by
@@ -202,74 +227,69 @@ EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
     DIM hoop AS INTEGER = SCENE.CREATE("torus", {"radius": 1, "tube": 0.1, "radialsegments": 8, "tubularsegments": 28})
     DIM flat AS ARRAY = [90.0, 0.0, 0.0]
 
-    ' Hips with the shorts and a belt.
-    DIM hips AS INTEGER = Joint(root, [0.0, 0.215, 0.0])
-    Fit(hips, Turn([0.0, -0.04, 0.07, -0.038, 0.097, -0.01, 0.094, 0.03, 0.074, 0.052, 0.0, 0.054]), black_mat, NO_TURN, [1.0, 1.0, 0.8], NO_TURN)
-    Fit(hips, hoop, white_mat, [0.0, 0.04, 0.0], [0.087, 0.07, 0.1], flat)
-    Fit(hips, ball, neon_mat, [0.0, 0.04, 0.068], [0.014, 0.011, 0.006], NO_TURN)
+    ' Hips with a short pleated skirt over shorts, and a belt.
+    DIM hips AS INTEGER = Joint(root, [0.0, 0.42, 0.0])
+    Fit(hips, Turn([0.0, -0.04, 0.06, -0.038, 0.08, -0.01, 0.078, 0.03, 0.064, 0.052, 0.0, 0.054]), black_mat, NO_TURN, [1.0, 1.0, 0.8], NO_TURN)
+    Fit(hips, Pleats(20, 0.068, 0.135, 0.012, 0.115), black_mat, [0.0, 0.05, 0.0], [1.0, 1.0, 0.86], NO_TURN)
+    Fit(hips, hoop, white_mat, [0.0, 0.048, 0.0], [0.07, 0.06, 0.12], flat)
+    Fit(hips, ball, neon_mat, [0.0, 0.048, 0.06], [0.013, 0.011, 0.006], NO_TURN)
 
     ' Waist, a top that ends above it, a wide collar and a pin.
     DIM chest AS INTEGER = Joint(hips, [0.0, 0.05, 0.0])
-    Hang(chest, 0.058, 0.064, 0.06, -0.01, skin_mat)
-    Fit(chest, Turn([0.0, 0.05, 0.07, 0.035, 0.086, 0.03, 0.082, 0.06, 0.08, 0.11, 0.07, 0.145, 0.04, 0.168, 0.0, 0.172]), white_mat, NO_TURN, [1.0, 1.0, 0.8], NO_TURN)
-    Fit(chest, hoop, neon_mat, [0.0, 0.034, 0.0], [0.086, 0.069, 0.06], flat)
-    Fit(chest, Turn([0.03, 0.172, 0.062, 0.166, 0.1, 0.138, 0.094, 0.13, 0.06, 0.15, 0.03, 0.158]), black_mat, NO_TURN, [1.0, 1.0, 0.82], NO_TURN)
-    Fit(chest, ball, neon_mat, [0.03, 0.105, 0.062], [0.014, 0.014, 0.006], NO_TURN)
-    DIM neck AS INTEGER = Joint(chest, [0.0, 0.165, 0.0])
-    Hang(neck, 0.024, 0.026, 0.045, -0.005, skin_mat)
-    Fit(neck, hoop, black_mat, [0.0, 0.018, 0.0], [0.026, 0.026, 0.07], flat)
-    Fit(neck, ball, neon_mat, [0.0, 0.014, 0.027], [0.007, 0.009, 0.004], NO_TURN)
-    DIM head_at AS INTEGER = Joint(neck, [0.0, 0.035, 0.0])
+    Hang(chest, 0.05, 0.056, 0.08, -0.01, skin_mat)
+    Fit(chest, Turn([0.0, 0.075, 0.058, 0.058, 0.074, 0.052, 0.07, 0.09, 0.072, 0.15, 0.064, 0.19, 0.036, 0.215, 0.0, 0.22]), white_mat, NO_TURN, [1.0, 1.0, 0.78], NO_TURN)
+    Fit(chest, hoop, neon_mat, [0.0, 0.056, 0.0], [0.074, 0.058, 0.06], flat)
+    Fit(chest, Turn([0.028, 0.22, 0.056, 0.214, 0.092, 0.186, 0.087, 0.178, 0.055, 0.198, 0.028, 0.206]), black_mat, NO_TURN, [1.0, 1.0, 0.8], NO_TURN)
+    Fit(chest, ball, neon_mat, [0.028, 0.14, 0.055], [0.013, 0.013, 0.006], NO_TURN)
+    DIM neck AS INTEGER = Joint(chest, [0.0, 0.212, 0.0])
+    Hang(neck, 0.02, 0.022, 0.05, -0.005, skin_mat)
+    Fit(neck, hoop, black_mat, [0.0, 0.02, 0.0], [0.022, 0.022, 0.07], flat)
+    Fit(neck, ball, neon_mat, [0.0, 0.015, 0.023], [0.006, 0.008, 0.004], NO_TURN)
+    DIM head_at AS INTEGER = Joint(neck, [0.0, 0.04, 0.0])
     BuildHead(head_at, rig, skin_mat)
 
-    ' Her right arm in a short sleeve with a wristband, her left in a sleeve
-    ' that hangs past the hand.
+    ' Arms in short sleeves; a neon band on her right wrist, a black cuff
+    ' with a neon ring on her left.
     DIM arms AS ARRAY = [0, 0]
-    DIM short_arm AS ARRAY = Chain(chest, [-0.082, 0.135, 0.0], 0.08, 0.08)
-    Fit(short_arm[0], Turn([0.0, 0.03, 0.03, 0.022, 0.042, 0.0, 0.04, -0.03, 0.03, -0.04, 0.0, -0.04]), white_mat, NO_TURN, WHOLE, NO_TURN)
-    Fit(short_arm[0], hoop, black_mat, [0.0, -0.038, 0.0], [0.031, 0.031, 0.08], flat)
-    Hang(short_arm[0], 0.021, 0.019, -0.03, -0.08, skin_mat)
-    Fit(short_arm[1], ball, skin_mat, NO_TURN, [0.02, 0.02, 0.02], NO_TURN)
-    Hang(short_arm[1], 0.019, 0.016, 0.0, -0.08, skin_mat)
-    Fit(short_arm[1], hoop, neon_mat, [0.0, -0.062, 0.0], [0.019, 0.019, 0.1], flat)
-    Fit(short_arm[2], ball, skin_mat, [0.0, -0.012, 0.0], [0.022, 0.026, 0.02], NO_TURN)
-    SCENE.SET(short_arm[0], "rotation", [0.0, 0.0, -16.0])
-    SCENE.SET(short_arm[1], "rotation", [-12.0, 0.0, 0.0])
-    arms[0] = short_arm
-    DIM long_arm AS ARRAY = Chain(chest, [0.082, 0.135, 0.0], 0.08, 0.08)
-    Fit(long_arm[0], Turn([0.0, 0.03, 0.03, 0.022, 0.04, 0.0, 0.036, -0.08, 0.0, -0.08]), black_mat, NO_TURN, WHOLE, NO_TURN)
-    Fit(long_arm[1], ball, black_mat, NO_TURN, [0.036, 0.036, 0.036], NO_TURN)
-    Fit(long_arm[1], Turn([0.0, 0.0, 0.035, 0.0, 0.04, -0.08, 0.05, -0.16, 0.056, -0.2, 0.05, -0.2, 0.0, -0.17]), black_mat, NO_TURN, WHOLE, NO_TURN)
-    Fit(long_arm[1], hoop, white_mat, [0.0, -0.1, 0.0], [0.044, 0.044, 0.09], flat)
-    Fit(long_arm[1], hoop, white_mat, [0.0, -0.125, 0.0], [0.047, 0.047, 0.09], flat)
-    Fit(long_arm[1], hoop, neon_mat, [0.0, -0.196, 0.0], [0.055, 0.055, 0.06], flat)
-    SCENE.SET(long_arm[0], "rotation", [0.0, 0.0, 16.0])
-    SCENE.SET(long_arm[1], "rotation", [-12.0, 0.0, 0.0])
-    arms[1] = long_arm
-
-    ' Legs: bare above the socks, one sock black with a neon ring, one white
-    ' with black rings, and boots.
     DIM legs AS ARRAY = [0, 0]
     DIM s AS INTEGER = 0
     DIM k AS INTEGER = 0
     FOR s = 0 TO 1
         DIM side AS DOUBLE = IIF(s = 0, -1, 1)
+        DIM arm AS ARRAY = Chain(chest, [side * 0.076, 0.18, 0.0], 0.14, 0.13)
+        Fit(arm[0], Turn([0.0, 0.028, 0.026, 0.02, 0.036, 0.0, 0.034, -0.035, 0.026, -0.045, 0.0, -0.045]), white_mat, NO_TURN, WHOLE, NO_TURN)
+        Fit(arm[0], hoop, black_mat, [0.0, -0.043, 0.0], [0.027, 0.027, 0.08], flat)
+        Hang(arm[0], 0.019, 0.016, -0.035, -0.14, skin_mat)
+        Fit(arm[1], ball, skin_mat, NO_TURN, [0.017, 0.017, 0.017], NO_TURN)
+        Hang(arm[1], 0.016, 0.013, 0.0, -0.13, skin_mat)
+        IF s = 0 THEN
+            Fit(arm[1], hoop, neon_mat, [0.0, -0.108, 0.0], [0.016, 0.016, 0.12], flat)
+        ELSE
+            Hang(arm[1], 0.017, 0.018, -0.08, -0.122, black_mat)
+            Fit(arm[1], hoop, neon_mat, [0.0, -0.082, 0.0], [0.018, 0.018, 0.08], flat)
+        ENDIF
+        Fit(arm[2], ball, skin_mat, [0.0, -0.014, 0.0], [0.018, 0.024, 0.016], NO_TURN)
+        SCENE.SET(arm[0], "rotation", [0.0, 0.0, side * 14.0])
+        SCENE.SET(arm[1], "rotation", [-10.0, 0.0, 0.0])
+        arms[s] = arm
+
+        ' Legs: socks to the knee, one black with a neon ring, one white
+        ' with black rings, and boots.
         DIM sock_mat AS INTEGER = IIF(s = 0, black_mat, white_mat)
-        DIM leg AS ARRAY = Chain(hips, [side * 0.044, -0.02, 0.0], 0.085, 0.08)
-        Hang(leg[0], 0.04, 0.036, 0.0, -0.05, skin_mat)
-        Hang(leg[0], 0.038, 0.035, -0.04, -0.085, sock_mat)
-        Fit(leg[0], hoop, IIF(s = 0, neon_mat, black_mat), [0.0, -0.041, 0.0], [0.038, 0.038, 0.08], flat)
-        Fit(leg[1], ball, sock_mat, NO_TURN, [0.035, 0.035, 0.035], NO_TURN)
-        Hang(leg[1], 0.035, 0.029, 0.0, -0.08, sock_mat)
+        DIM leg AS ARRAY = Chain(hips, [side * 0.04, -0.02, 0.0], 0.19, 0.17)
+        Hang(leg[0], 0.036, 0.027, 0.0, -0.19, skin_mat)
+        Fit(leg[1], ball, skin_mat, NO_TURN, [0.027, 0.027, 0.027], NO_TURN)
+        Hang(leg[1], 0.0275, 0.021, -0.02, -0.17, sock_mat)
+        Fit(leg[1], hoop, IIF(s = 0, neon_mat, black_mat), [0.0, -0.022, 0.0], [0.0275, 0.0275, 0.09], flat)
         IF s = 1 THEN
-            FOR k = 0 TO 2
-                Fit(leg[1], hoop, black_mat, [0.0, -0.012 - k * 0.022, 0.0], [0.034 - k * 0.0015, 0.034 - k * 0.0015, 0.07], flat)
+            FOR k = 0 TO 3
+                Fit(leg[1], hoop, black_mat, [0.0, -0.05 - k * 0.028, 0.0], [0.0262 - k * 0.0012, 0.0262 - k * 0.0012, 0.07], flat)
             NEXT k
         ENDIF
-        Fit(leg[2], Turn([0.0, 0.024, 0.034, 0.024, 0.037, 0.0, 0.034, -0.018, 0.0, -0.018]), white_mat, NO_TURN, WHOLE, NO_TURN)
-        Fit(leg[2], ball, white_mat, [0.0, -0.006, 0.026], [0.036, 0.024, 0.05], NO_TURN)
-        Fit(leg[2], ball, black_mat, [0.0, -0.021, 0.02], [0.038, 0.009, 0.058], NO_TURN)
-        Fit(leg[2], hoop, neon_mat, [0.0, 0.02, 0.0], [0.034, 0.034, 0.07], flat)
+        Fit(leg[2], Turn([0.0, 0.03, 0.027, 0.03, 0.03, 0.0, 0.028, -0.026, 0.0, -0.026]), white_mat, NO_TURN, WHOLE, NO_TURN)
+        Fit(leg[2], ball, white_mat, [0.0, -0.012, 0.024], [0.03, 0.022, 0.048], NO_TURN)
+        Fit(leg[2], ball, black_mat, [0.0, -0.03, 0.018], [0.032, 0.009, 0.056], NO_TURN)
+        Fit(leg[2], hoop, neon_mat, [0.0, 0.026, 0.0], [0.027, 0.027, 0.08], flat)
         legs[s] = leg
     NEXT s
 
