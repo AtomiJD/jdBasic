@@ -15800,6 +15800,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             }
             TypedValue r;
             {
+                struct RestoreCallEscapes {
+                    bool& slot; bool saved;
+                    ~RestoreCallEscapes() { slot = saved; }
+                } restore_call_escapes{ m_call_escapes, m_call_escapes };
+                m_call_escapes = rc_escape != 0;
                 ScopedRcEscape _esc(this, escapes);
                 // What a call answers is its own kind: the reads among its
                 // arguments are not decoded as the kind the target wants
@@ -22088,7 +22093,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             if (upper == "SELECT") {
                 // An owner takes the answer's texts as they are: the loop makes
                 // them its own.
-                if (rc_on && (&expr == cell_owner_rhs || &expr == read_only_operand))
+                if (rc_on && !m_call_escapes && (&expr == cell_owner_rhs || &expr == read_only_operand))
                     if (auto* ow = get_runtime_func("__hof_answer_owned"))
                         LLVMBuildCall2(builder, ow->fn_type, ow->fn, nullptr, 0, "");
             }
@@ -22315,7 +22320,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                                     LLVMConstInt(i32_type, reduced_tag, 0) };
             // An owner takes the answer's texts as they are: the loop makes
             // them its own.
-            if (rc_on && (&expr == cell_owner_rhs || &expr == read_only_operand))
+            if (rc_on && !m_call_escapes && (&expr == cell_owner_rhs || &expr == read_only_operand))
                 if (auto* ow = get_runtime_func("__hof_answer_owned"))
                     LLVMBuildCall2(builder, ow->fn_type, ow->fn, nullptr, 0, "");
             LLVMValueRef result = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 4, "agg");

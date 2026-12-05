@@ -735,6 +735,10 @@ private:
     // when it is freed.
     std::unordered_set<std::string> cell_owner_vars;
     const Expr* cell_owner_rhs = nullptr;
+    // Whether the call being compiled answers into a place that escapes the
+    // counts, as the statement around it sees it (inside the call the
+    // arguments' own escape rule holds).
+    bool m_call_escapes = false;
     // Operands consumed in place by something that only reads them (a PRINT
     // item, the argument of LEN): no text goes into them and no cell leaves.
     const Expr* read_only_operand = nullptr;
