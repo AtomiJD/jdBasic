@@ -943,11 +943,18 @@ JDRT_API void jdrt_free_hof_array(JdRT handle, void* p) {
 }
 
 // Every obj_get_* returns a safe default on unknown-handle or missing-key
-// so a typo in compiled code never crashes the exe.
+// so a typo in compiled code never crashes the exe. A key read on a
+// number, a truth value or NONE is the interpreter's error; on a text, an
+// array or a tensor it reads as absent.
 static const Value* obj_field(JdRTImpl* rt, int64_t h, const char* key) {
     auto it = rt->value_store.find(h);
-    if (it == rt->value_store.end() || it->second.type != ValueType::OBJECT)
+    if (it == rt->value_store.end()) return nullptr;
+    if (it->second.type != ValueType::OBJECT) {
+        ValueType t = it->second.type;
+        if (t != ValueType::STRING && t != ValueType::ARRAY && t != ValueType::TENSOR)
+            rt->last_error = "Cannot index into " + it->second.to_string();
         return nullptr;
+    }
     auto* m = it->second.as_object();
     Value* found = m->get(std::string(key ? key : ""));
     return found;
@@ -2078,10 +2085,26 @@ JDRT_API int32_t jdrt_tagged_get(JdRT handle, int64_t val_bits, int32_t val_tag,
         // not in the map, both read as NONE rather than as the integer zero.
         // A value that is no map has no keys. An untyped parameter passes a map
         // as a number, so a number tag names a map when its bits are a pointer.
+        // A number, a truth value, a date and NONE have no keys: that is the
+        // interpreter's error. A text or an array reads as absent.
         if (val_tag != jd_tag(JdTag::NATIVE_MAP)) {
             bool numeric = val_tag == jd_tag(JdTag::F64);
-            if (!numeric || (uint64_t)val_bits < 4096 || (uint64_t)val_bits >= (1ULL << 47))
+            if (!numeric || (uint64_t)val_bits < 4096 || (uint64_t)val_bits >= (1ULL << 47)) {
+                auto* rt = resolve_rt(handle);
+                double d;
+                memcpy(&d, &val_bits, sizeof d);
+                if (val_tag == jd_tag(JdTag::F64))
+                    rt->last_error = "Cannot index into " + Value::make_f64(d).to_string();
+                else if (val_tag == jd_tag(JdTag::I64))
+                    rt->last_error = "Cannot index into " + std::to_string(val_bits);
+                else if (val_tag == jd_tag(JdTag::BOOL))
+                    rt->last_error = std::string("Cannot index into ") + (val_bits ? "TRUE" : "FALSE");
+                else if (val_tag == jd_tag(JdTag::DATE))
+                    rt->last_error = "Cannot index into " + Value::make_date(d).to_string();
+                else if (val_tag == jd_tag(JdTag::NONE))
+                    rt->last_error = "Cannot index into NONE";
                 return jd_tag(JdTag::NONE);
+            }
         }
         auto* m = (JdbMap*)(intptr_t)val_bits;
         if (!m || !key) return jd_tag(JdTag::NONE);

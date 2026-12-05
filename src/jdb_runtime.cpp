@@ -2193,6 +2193,10 @@ JdbArray* jdb_tagged_arr_push(int64_t base, int32_t base_tag, double val, int32_
         if (g_jdrt_handle) jdrt_tagged_arr_push(g_jdrt_handle, base, bits, tag);
         return (JdbArray*)(intptr_t)base;
     }
+    if (base_tag != JD_TAG_ARR) {
+        jdb_err_set("PUSH: the first argument must be an array", 11);
+        return (JdbArray*)(intptr_t)base;
+    }
     if (tag == JD_TAG_I64) return jdb_array_push_int((JdbArray*)(intptr_t)base, bits);
     return jdb_array_push((JdbArray*)(intptr_t)base, val, tag);
 }

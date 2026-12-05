@@ -9729,6 +9729,9 @@ LLVMValueRef LLVMCodegen::emit_push_cell(const Expr& target, const Expr& item,
         auto& tpush = runtime_funcs["__tagged_arr_push"];
         LLVMValueRef targs[] = { tagged_bits, tagged_tag, fval, tag_v };
         LLVMValueRef result = LLVMBuildCall2(builder, tpush.fn_type, tpush.fn, targs, 4, "tpush");
+        // A holder that is no array leaves the statement here, before the
+        // cell is adopted or the holder written back.
+        emit_err_check();
         bool drop_text = text_made && !std::getenv("JDB_NO_STROWN");
         if ((adopt && rc_on && rc_tag(val_tv.tag)) || drop_text) {
             // The text made for this push is left over once the VM has
@@ -13484,7 +13487,7 @@ void LLVMCodegen::codegen_print(const Stmt& stmt) {
                 for (auto& a : e.args) if (a && has_call(*a)) return true;
                 return false;
             };
-            if (has_call(*stmt.print_exprs[i])) emit_err_check();
+            if (has_call(*stmt.print_exprs[i]) || m_raise_pending) emit_err_check();
         }
         if (tv.tag == JD_TAG_BOOL) {
             auto& pr_bool = runtime_funcs["__print_bool"];
@@ -16841,6 +16844,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 if (arr_tv.tag == JD_TAG_VM_HANDLE) {
                     LLVMValueRef handle_g = LLVMGetNamedGlobal(module, "__jdrt_handle");
                     LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, handle_g, "rt");
+                    // A key read on a number, a truth value or NONE raises
+                    // in the bridge.
+                    m_raise_pending = true;
                     if (want_ptr) {
                         auto& go = runtime_funcs["__jdrt_obj_get_obj"];
                         LLVMValueRef args[] = { rt, arr_tv.val, idx_tv.val };
@@ -19506,13 +19512,27 @@ LLVMValueRef LLVMCodegen::build_compiled_call_wrapper(const std::string& fn_name
             }
         }
         if (i >= min_args && i < fi.param_defaults.size() && fi.param_defaults[i]) {
-            std::vector<LLVMValueRef> dflt;
-            push_method_arg(codegen_expr(*fi.param_defaults[i]), fi.param_tags[i], dflt);
+            // The default is computed only for a call that leaves the
+            // parameter out.
             LLVMValueRef use_dflt = LLVMBuildAnd(builder, enough,
                 LLVMBuildNot(builder, given, "cfn_left_out"), "cfn_use_dflt");
-            for (size_t k = 0; k < dflt.size() && first_slot + k < inner.size(); k++)
-                inner[first_slot + k] = LLVMBuildSelect(builder, use_dflt, dflt[k],
-                                                        inner[first_slot + k], "cfn_dflt");
+            LLVMBasicBlockRef bb_pass_end = LLVMGetInsertBlock(builder);
+            LLVMBasicBlockRef bb_d = LLVMAppendBasicBlock(current_fn, "cfn.dflt");
+            LLVMBasicBlockRef bb_j = LLVMAppendBasicBlock(current_fn, "cfn.arg");
+            LLVMBuildCondBr(builder, use_dflt, bb_d, bb_j);
+            LLVMPositionBuilderAtEnd(builder, bb_d);
+            std::vector<LLVMValueRef> dflt;
+            push_method_arg(codegen_expr(*fi.param_defaults[i]), fi.param_tags[i], dflt);
+            LLVMBasicBlockRef bb_d_end = LLVMGetInsertBlock(builder);
+            LLVMBuildBr(builder, bb_j);
+            LLVMPositionBuilderAtEnd(builder, bb_j);
+            for (size_t k = 0; k < dflt.size() && first_slot + k < inner.size(); k++) {
+                LLVMValueRef phi = LLVMBuildPhi(builder, LLVMTypeOf(inner[first_slot + k]), "cfn_dflt");
+                LLVMValueRef vals[] = { inner[first_slot + k], dflt[k] };
+                LLVMBasicBlockRef from[] = { bb_pass_end, bb_d_end };
+                LLVMAddIncoming(phi, vals, from, 2);
+                inner[first_slot + k] = phi;
+            }
         }
     }
     LLVMTypeRef inner_ty = LLVMGlobalGetValueType(fi.fn);
@@ -26403,6 +26423,7 @@ LLVMCodegen::TypedValue LLVMCodegen::key_read_on_cell(const TypedValue& cell, LL
     LLVMPositionBuilderAtEnd(builder, bb_vm);
     LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type,
                                      LLVMGetNamedGlobal(module, "__jdrt_handle"), "rt");
+    m_raise_pending = true;
     TypedValue vr;
     if (want_ptr) {
         auto& go = runtime_funcs["__jdrt_obj_get_obj"];

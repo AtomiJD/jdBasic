@@ -1,0 +1,116 @@
+' A key read on a value that JSON.PARSE made raises the interpreter's error
+' when the value is a number, a truth value or NONE, and reads as NONE on a
+' text or an array, whatever the read is assigned to. PUSH onto a holder
+' that is no array raises "PUSH: the first argument must be an array" and
+' leaves the holder as it was.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC KeyOnCell$(d AS ARRAY, i AS INTEGER) AS STRING
+    DIM got AS VARIANT
+    TRY
+        got = d[i]{"n"}
+        RETURN "read " + STR$(got)
+    CATCH
+        RETURN "err " + ERRMSG$
+    ENDTRY
+ENDFUNC
+
+DIM d AS ARRAY = JSON.PARSE("[{""n"": 5}, 42, ""txt"", null, true, [1, 2], 2.5]")
+Check(KeyOnCell$(d, 0) = "read 5", "a key on a map cell reads its value")
+Check(KeyOnCell$(d, 1) = "err Cannot index into 42", "a key on a whole number raises")
+Check(KeyOnCell$(d, 2) = "read NONE", "a key on a text reads NONE")
+Check(KeyOnCell$(d, 3) = "err Cannot index into NONE", "a key on NONE raises")
+Check(KeyOnCell$(d, 4) = "err Cannot index into TRUE", "a key on a truth value raises")
+Check(KeyOnCell$(d, 5) = "read NONE", "a key on an array reads NONE")
+Check(KeyOnCell$(d, 6) = "err Cannot index into 2.5", "a key on a fraction raises")
+
+DIM said$ = ""
+TRY
+    DIM whole AS INTEGER = d[1]{"n"}
+    said$ = "read " + STR$(whole)
+CATCH
+    said$ = "err " + ERRMSG$
+ENDTRY
+Check(said$ = "err Cannot index into 42", "into an INTEGER the read raises")
+TRY
+    DIM frac AS DOUBLE = d[6]{"n"}
+    said$ = "read " + STR$(frac)
+CATCH
+    said$ = "err " + ERRMSG$
+ENDTRY
+Check(said$ = "err Cannot index into 2.5", "into a DOUBLE the read raises")
+TRY
+    DIM txt$ = d[1]{"n"}
+    said$ = "read " + txt$
+CATCH
+    said$ = "err " + ERRMSG$
+ENDTRY
+Check(said$ = "err Cannot index into 42", "into a text the read raises")
+
+DIM m AS MAP = JSON.PARSE("{""a"": 42, ""s"": ""txt"", ""z"": null}")
+TRY
+    said$ = "read " + STR$(m{"a"}{"n"})
+CATCH
+    said$ = "err " + ERRMSG$
+ENDTRY
+Check(said$ = "err Cannot index into 42", "a key on a number field of a map raises")
+TRY
+    said$ = "read " + STR$(m{"z"}{"n"})
+CATCH
+    said$ = "err " + ERRMSG$
+ENDTRY
+Check(said$ = "err Cannot index into NONE", "a key on a NONE field of a map raises")
+
+OUTPUT.CAPTURE_BEGIN
+TRY
+    PRINT "before "; d[1]{"n"}
+CATCH
+    PRINT "caught"
+ENDTRY
+DIM shown$ = OUTPUT.CAPTURE_END$()
+Check(INSTR(shown$, "NONE") < 0 AND INSTR(shown$, "caught") >= 0, "PRINT stops at the raising read")
+
+DIM name_of AS VARIANT = m{"s"}
+TRY
+    PUSH name_of, 1
+    said$ = "pushed"
+CATCH
+    said$ = "err " + ERRMSG$
+ENDTRY
+Check(said$ = "err PUSH: the first argument must be an array", "PUSH onto a text raises")
+Check(name_of = "txt", "the text holder stays as it was")
+DIM empty_slot AS VARIANT
+TRY
+    PUSH empty_slot, 1
+    said$ = "pushed"
+CATCH
+    said$ = "err " + ERRMSG$
+ENDTRY
+Check(said$ = "err PUSH: the first argument must be an array", "PUSH onto NONE raises")
+DIM rec AS VARIANT = {"a": 1}
+TRY
+    PUSH rec, 1
+    said$ = "pushed"
+CATCH
+    said$ = "err " + ERRMSG$
+ENDTRY
+Check(said$ = "err PUSH: the first argument must be an array", "PUSH onto a map raises")
+Check(rec{"a"} = 1, "the map holder stays as it was")
+DIM list AS VARIANT = [1, 2]
+PUSH list, 3
+Check(LEN(list) = 3 AND list[2] = 3, "PUSH onto an array in a VARIANT grows it")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
