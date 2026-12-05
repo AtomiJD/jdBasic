@@ -5,7 +5,7 @@
   .chip.on{color:var(--blue);border-color:var(--blue);}
   #list{padding:14px 22px 40px;max-width:980px;}
   .req{display:flex;gap:12px;background:var(--card);border:1px solid var(--bd);border-left:3px solid var(--amber);border-radius:5px;padding:10px 12px;margin-bottom:10px;}
-  .req.st-approved{border-left-color:var(--green);}.req.st-rejected{border-left-color:var(--red);opacity:.75;}
+  .req.st-approved{border-left-color:var(--green);}.req.st-rejected{border-left-color:var(--red);opacity:.75;}.req.st-done{border-left-color:var(--blue);}
   .req.dragging{opacity:.35;}.req.over{border-color:var(--cyan);}
   .req .ord{display:flex;flex-direction:column;gap:4px;align-items:center;}
   .req .ord button{padding:2px 8px;}
@@ -19,7 +19,7 @@
   .req .verdict b{color:var(--blue);}
   .req .side{display:flex;flex-direction:column;gap:6px;align-items:flex-end;}
   .badge{border-radius:999px;padding:2px 10px;font-size:12px;border:1px solid var(--amber);color:var(--amber);white-space:nowrap;}
-  .badge.st-approved{border-color:var(--green);color:var(--green);}.badge.st-rejected{border-color:var(--red);color:var(--red);}
+  .badge.st-approved{border-color:var(--green);color:var(--green);}.badge.st-rejected{border-color:var(--red);color:var(--red);}.badge.st-done{border-color:var(--blue);color:var(--blue);}
   .formerr{color:var(--red);font-size:13px;min-height:18px;padding:4px 22px 0;}
   .modal .err{color:var(--red);font-size:13px;min-height:18px;margin-top:8px;}
   @media (max-width:640px){.req{flex-wrap:wrap;}.req .side{flex-direction:row;width:100%;justify-content:flex-end;}}
@@ -35,7 +35,8 @@
 <div id='list'></div>
 <div id='modalHost'></div>
 <script>
-const LABEL={submitted:'Eingereicht',approved:'Genehmigt',rejected:'Verworfen'};
+const LABEL={submitted:'Eingereicht',approved:'Genehmigt',rejected:'Verworfen',done:'Erledigt'};
+const doneView=location.pathname==='/done';
 const ERR={'title required':'Bitte einen Titel angeben.','the link must start with http:// or https://':'Der Link muss mit http:// oder https:// beginnen.','only the admin may do this':'Das darf nur der Admin.','text too long':'Der Text ist zu lang.'};
 let me={name:'',admin:false,order_admin_only:false},all=[],filter='all',dragId=0;
 function msg(e){return ERR[e]||e||'';}
@@ -46,12 +47,13 @@ function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className
 function btn(label,cls,fn){const b=el('button',cls,label);b.type='button';b.addEventListener('click',fn);return b;}
 function mayEdit(r){return me.admin||(r.requester===me.name&&r.status==='submitted');}
 function mayOrder(){return me.admin||!me.order_admin_only;}
-function shown(){return all.filter(r=>filter==='all'||r.status===filter);}
+function inView(){return all.filter(r=>(r.status==='done')===doneView);}
+function shown(){return inView().filter(r=>filter==='all'||r.status===filter);}
 function safeLink(u){return /^https?:\/\//i.test(u||'');}
 
-function renderChips(){const host=document.getElementById('chips');host.innerHTML='';
-  const kinds=[['all','Alle']].concat(Object.keys(LABEL).map(k=>[k,LABEL[k]]));
-  for(const [key,label] of kinds){const n=key==='all'?all.length:all.filter(r=>r.status===key).length;
+function renderChips(){const host=document.getElementById('chips');host.innerHTML='';if(doneView)return;
+  const kinds=[['all','Alle']].concat(Object.keys(LABEL).filter(k=>k!=='done').map(k=>[k,LABEL[k]]));
+  for(const [key,label] of kinds){const n=key==='all'?inView().length:all.filter(r=>r.status===key).length;
     const c=btn(label+' '+n,'chip'+(filter===key?' on':''),()=>{filter=key;render();});host.appendChild(c);}}
 
 function card(r,idx,count){const c=el('div','req st-'+r.status);c.dataset.id=r.id;
@@ -79,7 +81,7 @@ function card(r,idx,count){const c=el('div','req st-'+r.status);c.dataset.id=r.i
   c.appendChild(s);return c;}
 
 function render(){renderChips();const list=document.getElementById('list');list.innerHTML='';const rows=shown();
-  if(rows.length===0){list.appendChild(el('div','empty',all.length===0?'Noch keine Anträge. Oben den ersten stellen.':'Keine Anträge in dieser Ansicht.'));return;}
+  if(rows.length===0){list.appendChild(el('div','empty',doneView?'Noch nichts erledigt.':inView().length===0?'Keine offenen Anträge. Oben den ersten stellen.':'Keine Anträge in dieser Ansicht.'));return;}
   rows.forEach((r,i)=>list.appendChild(card(r,i,rows.length)));}
 
 async function load(){const res=await api('/api/requests');all=res.requests||[];render();}
@@ -115,6 +117,7 @@ function editDialog(r){const m=openModal('Antrag bearbeiten');
     const res=await api('/api/requests/delete',{id:r.id});if(res.error){err.textContent=msg(res.error);return;}closeModal();load();});
   act.appendChild(el('div','spacer'));act.appendChild(del);m.appendChild(act);m.appendChild(err);}
 
+if(doneView)document.getElementById('reqForm').style.display='none';
 document.getElementById('reqForm').addEventListener('submit',async ev=>{ev.preventDefault();const f=ev.target;const err=document.getElementById('formErr');err.textContent='';
   const res=await api('/api/requests/create',{title:f.title.value,link:f.link.value.trim(),note:f.note.value});
   if(res.error){err.textContent=msg(res.error);return;}f.reset();filter='all';load();});

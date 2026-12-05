@@ -116,7 +116,7 @@ SUB SeedUsers()
 ENDSUB
 
 FUNC ValidStatus(st$) AS BOOLEAN
-    RETURN st$ = "submitted" ORELSE st$ = "approved" ORELSE st$ = "rejected"
+    RETURN st$ = "submitted" ORELSE st$ = "approved" ORELSE st$ = "rejected" ORELSE st$ = "done"
 ENDFUNC
 
 ' A link is empty or an http(s) address without characters that could leave
@@ -335,6 +335,10 @@ FUNC HandleRoot(request AS MAP) AS VARIANT
     RETURN Page(request, gApp$, "/", "requests.html")
 ENDFUNC
 
+FUNC HandleDonePage(request AS MAP) AS VARIANT
+    RETURN Page(request, gApp$ + " - Done", "/done", "requests.html")
+ENDFUNC
+
 FUNC HandleUsersPage(request AS MAP) AS VARIANT
     RETURN Page(request, gApp$ + " - Users", "/users", "users.html")
 ENDFUNC
@@ -374,6 +378,7 @@ ENDFUNC
 ' ---- routes + server ----
 
 HTTP.SERVER.ON_GET "/", HANDLEROOT@
+HTTP.SERVER.ON_GET "/done", HANDLEDONEPAGE@
 HTTP.SERVER.ON_GET "/users", HANDLEUSERSPAGE@
 HTTP.SERVER.ON_GET "/login", HANDLELOGINPAGE@
 HTTP.SERVER.ON_GET "/manifest.json", HANDLEMANIFEST@
