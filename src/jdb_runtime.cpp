@@ -1743,6 +1743,7 @@ void jdb_array_set_tagged(JdbArray* arr, int64_t idx, double val, int32_t tag) {
 
 void jdrt_tagged_arr_set(void* rt, int64_t val_bits, int32_t val_tag,
                          int64_t idx, int64_t bits, int32_t tag);
+void jdrt_tagged_arr_push(void* rt, int64_t h, int64_t bits, int32_t tag);
 
 static int rc_kind_of(uintptr_t k);
 static bool rc_owns_texts(uintptr_t k);
@@ -1862,6 +1863,19 @@ void jdb_tagged_arr_set(int64_t base, int32_t base_tag, int64_t idx, int64_t bit
     }
     if (base_tag == JD_TAG_NONE) return;
     jdb_err_set("Cannot index-assign into this type", 11);
+}
+
+// PUSH on an array whose kind only the running program knows: a VM array
+// grows inside the VM and keeps its handle, any other goes to
+// jdb_array_push. Answers what the holder of the array keeps.
+JdbArray* jdb_tagged_arr_push(int64_t base, int32_t base_tag, double val, int32_t tag) {
+    if (base_tag == JD_TAG_VM_HANDLE) {
+        int64_t bits;
+        memcpy(&bits, &val, 8);
+        if (g_jdrt_handle) jdrt_tagged_arr_push(g_jdrt_handle, base, bits, tag);
+        return (JdbArray*)(intptr_t)base;
+    }
+    return jdb_array_push((JdbArray*)(intptr_t)base, val, tag);
 }
 
 extern "C" void jdrt_obj_set_tagged(void* rt, int64_t h, const char* key, int64_t bits, int32_t tag);

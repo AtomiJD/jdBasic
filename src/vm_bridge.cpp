@@ -2269,6 +2269,25 @@ JDRT_API void jdrt_tagged_arr_set(JdRT handle, int64_t val_bits, int32_t val_tag
     });
 }
 
+// PUSH on a VM array handle: the array itself grows by one cell, which takes
+// the value the way jdrt_tagged_arr_set stores one.
+JDRT_API void jdrt_tagged_arr_push(JdRT handle, int64_t h, int64_t bits, int32_t tag) {
+    int64_t idx = -1;
+    bridge_guard_void(handle, [&] {
+        auto* rt = resolve_rt(handle);
+        auto it = rt->value_store.find(h);
+        if (it == rt->value_store.end()) return;
+        if (it->second.type != ValueType::ARRAY) {
+            rt->last_error = "PUSH: the first argument must be an array";
+            return;
+        }
+        auto* a = it->second.as_array();
+        a->elements.push_back(Value::make_none());
+        idx = (int64_t)a->elements.size() - 1;
+    });
+    if (idx >= 0) jdrt_tagged_arr_set(handle, h, jd_tag(JdTag::VM_HANDLE), idx, bits, tag);
+}
+
 // FOR EACH in compiled code: what the loop walks and how many passes it
 // makes. Each pass reads the loop variable from walk b with
 // jdrt_tagged_arr_get and, with two loop variables, the index or key from
