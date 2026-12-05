@@ -17,9 +17,10 @@ SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [120, 140, 200], "groundco
 
 ' The hills: a grid of n x n vertices, each with a height and a colour.
 DIM n AS INTEGER = 90
-DIM places AS ARRAY = []
-DIM tints AS ARRAY = []
-DIM corners AS ARRAY = []
+DIM places AS ARRAY = ZEROS([n * n * 3])
+DIM tints AS ARRAY = ZEROS([n * n * 3])
+DIM corners AS ARRAY = ZEROS([(n - 1) * (n - 1) * 6])
+DIM at AS INTEGER = 0
 DIM row AS INTEGER = 0
 DIM col AS INTEGER = 0
 FOR row = 0 TO n - 1
@@ -27,34 +28,36 @@ FOR row = 0 TO n - 1
         DIM gx AS DOUBLE = (col / (n - 1) - 0.5) * 40
         DIM gz AS DOUBLE = (row / (n - 1) - 0.5) * 40
         DIM high AS DOUBLE = 1.6 * SIN(gx * 0.32) * COS(gz * 0.27) + 0.8 * SIN(gx * 0.9 + gz * 0.6) + 1.2
-        places = APPEND(places, gx)
-        places = APPEND(places, high)
-        places = APPEND(places, gz)
+        at = (row * n + col) * 3
+        places[at] = gx
+        places[at + 1] = high
+        places[at + 2] = gz
         DIM part AS DOUBLE = CLAMP(high / 3.6, 0, 1)
         IF part < 0.25 THEN
-            tints = APPEND(tints, 60)
-            tints = APPEND(tints, 110 + 200 * part)
-            tints = APPEND(tints, 190 - 300 * part)
+            tints[at] = 60
+            tints[at + 1] = 110 + 200 * part
+            tints[at + 2] = 190 - 300 * part
         ELSEIF part < 0.7 THEN
-            tints = APPEND(tints, 70 + 180 * (part - 0.25))
-            tints = APPEND(tints, 160 - 60 * (part - 0.25))
-            tints = APPEND(tints, 70)
+            tints[at] = 70 + 180 * (part - 0.25)
+            tints[at + 1] = 160 - 60 * (part - 0.25)
+            tints[at + 2] = 70
         ELSE
-            tints = APPEND(tints, 150 + 350 * (part - 0.7))
-            tints = APPEND(tints, 135 + 400 * (part - 0.7))
-            tints = APPEND(tints, 120 + 450 * (part - 0.7))
+            tints[at] = 150 + 350 * (part - 0.7)
+            tints[at + 1] = 135 + 400 * (part - 0.7)
+            tints[at + 2] = 120 + 450 * (part - 0.7)
         ENDIF
     NEXT col
 NEXT row
 FOR row = 0 TO n - 2
     FOR col = 0 TO n - 2
         DIM first AS INTEGER = row * n + col
-        corners = APPEND(corners, first)
-        corners = APPEND(corners, first + n)
-        corners = APPEND(corners, first + 1)
-        corners = APPEND(corners, first + 1)
-        corners = APPEND(corners, first + n)
-        corners = APPEND(corners, first + n + 1)
+        at = (row * (n - 1) + col) * 6
+        corners[at] = first
+        corners[at + 1] = first + n
+        corners[at + 2] = first + 1
+        corners[at + 3] = first + 1
+        corners[at + 4] = first + n
+        corners[at + 5] = first + n + 1
     NEXT col
 NEXT row
 DIM hills AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("geometry", {"positions": places, "colors": tints, "indices": corners}), "material": SCENE.CREATE("lambert", {"color": [255, 255, 255]})})

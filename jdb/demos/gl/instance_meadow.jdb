@@ -52,6 +52,11 @@ DIM turn AS DOUBLE = 0
 DIM turning AS DOUBLE = 6
 DIM smoothing AS ARRAY = ["", "fxaa", "msaa"]
 DIM smoothingNo AS INTEGER = 0
+' The mode hangs in front of the camera, a child of it.
+DIM modeSign AS INTEGER = SCENE.CREATE("label", {"size": 0.05, "color": [25, 40, 70], "text": "A: antialias off"})
+SCENE.SET(modeSign, "position", [-0.72, 0.42, -1.2])
+SCENE.ADD(world, eye)
+SCENE.ADD(eye, modeSign)
 
 SUB OnKey(ev)
     DIM name$ AS STRING = UCASE$(ev[0]{"key"})
@@ -64,6 +69,7 @@ SUB OnKey(ev)
         smoothingNo = (smoothingNo + 1) MOD 3
         SCENE.SET(eye, "antialias", smoothing[smoothingNo])
         PRINT "now "; CHR$(34); smoothing[smoothingNo]; CHR$(34)
+        SCENE.SET(modeSign, "text", "A: antialias " + IIF(smoothingNo = 0, "off", IIF(smoothingNo = 1, "fxaa", "msaa, 4 samples")))
     ENDIF
 ENDSUB
 
