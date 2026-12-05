@@ -6543,6 +6543,9 @@ static void jdb_value_text(std::string& out, double val, int32_t tag) {
             free(iso);
             return;
         }
+        case JD_TAG_NONE:
+            out += "NONE";
+            return;
         default:
             jdb_format_double(num, sizeof num, val);
             out += num;
