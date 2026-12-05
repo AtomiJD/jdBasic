@@ -97,6 +97,32 @@ DIM halves AS ARRAY = SELECT(Halved@, a)
 Check(halves[1] = 2.5 AND halves[0] > 4500000000000000, "SELECT hands such a cell to a DOUBLE FUNC")
 Check(LEN(FILTER(IsLarge@, a)) = 1, "FILTER sees such a cell as a number")
 
+' Operators over such cells answer whole numbers where both sides are whole.
+Check(Shown(a * 2) = "[18014398509481986, 10]", "an array times a whole number")
+Check(Shown(a + 1) = "[9007199254740994, 6]", "an array plus a whole number")
+Check(Shown(a - 1) = "[9007199254740992, 4]", "an array minus a whole number")
+Check(Shown(1 + a) = "[9007199254740994, 6]", "a whole number plus an array")
+Check(Shown(a + a) = "[18014398509481986, 10]", "an array plus itself")
+Check(Shown(a MOD 2) = "[1, 1]", "MOD over such an array")
+Check(Shown(-a) = "[-9007199254740993, -5]", "the negated array")
+Check(Shown(a * 0.5) = "[4503599627370496, 2.5]", "times a fraction answers doubles")
+Check(Shown(a = 9007199254740992) = "[FALSE, FALSE]", "= compares the exact numbers")
+Check(Shown(a > 9007199254740992) = "[TRUE, FALSE]", "> compares the exact numbers")
+Check(Shown([9223372036854775807, 1] + 1) = "[9223372036854775808, 2]", "an overflowing sum answers a double")
+Check(Shown([9007199254740993, 0] + 1152921504606846976) = "[1161928703861587969, 1152921504606846976]", "plus a whole number past 2^53 given as a double")
+
+' SUM, MIN and MAX into an INTEGER answer the exact number.
+DIM pair_big AS ARRAY = [9007199254740992, 9007199254740993, 1]
+DIM total_int AS INTEGER = SUM(a)
+Check(total_int = 9007199254740998, "SUM into an INTEGER")
+DIM top AS INTEGER = MAX(pair_big)
+Check(top = big, "MAX into an INTEGER")
+DIM bottom AS INTEGER = MIN(pair_big)
+Check(bottom = 1, "MIN into an INTEGER")
+DIM nested_rows AS ARRAY = [[9007199254740993], [2]]
+DIM nested_sum AS INTEGER = SUM(nested_rows)
+Check(nested_sum = 9007199254740995, "SUM of rows into an INTEGER")
+
 DIM small AS ARRAY = [9007199254740992, 18014398509481984]
 Check(Shown(small) = "[9007199254740992, 18014398509481984]", "powers of two stay numbers")
 

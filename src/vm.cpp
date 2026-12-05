@@ -3296,6 +3296,35 @@ static Value array_pair(const Value& a, const Value& b,
 
 // ── Comparison helper ────────────────────────────────────────
 
+static bool value_is_whole(const Value& v) {
+    return v.type == ValueType::INT64 || v.type == ValueType::INT32 ||
+           v.type == ValueType::INT16 || v.type == ValueType::BYTE;
+}
+
+// a against b when one of them is a whole number: -1, 0, 1 by their exact
+// values, 2 when a NaN leaves them unordered, 3 when neither is whole.
+static int whole_cmp3(const Value& a, const Value& b) {
+    bool wa = value_is_whole(a), wb = value_is_whole(b);
+    if (!wa && !wb) return 3;
+    if (wa && wb) {
+        int64_t x = a.to_int(), y = b.to_int();
+        return x < y ? -1 : x > y ? 1 : 0;
+    }
+    if ((wa ? b : a).type != ValueType::FLOAT64) return 3;
+    int64_t n = wa ? a.to_int() : b.to_int();
+    double d = wa ? b.to_double() : a.to_double();
+    if (d != d) return 2;
+    int c;
+    if (d >= 9223372036854775808.0) c = -1;
+    else if (d < -9223372036854775808.0) c = 1;
+    else {
+        double t = std::trunc(d);
+        int64_t ti = (int64_t)t;
+        c = n < ti || (n == ti && d > t) ? -1 : (n == ti && d == t) ? 0 : 1;
+    }
+    return wa ? c : -c;
+}
+
 Value VM::compare(const Value& a, const Value& b, OpCode op) {
     // NONE equals only NONE; ordering takes it as 0 below.
     if ((op == OpCode::CMP_EQ || op == OpCode::CMP_NE) &&
@@ -3335,7 +3364,21 @@ Value VM::compare(const Value& a, const Value& b, OpCode op) {
         }
     }
 
-    // Numeric comparison
+    // Numeric comparison; a whole number by its exact value.
+    int c3 = whole_cmp3(a, b);
+    if (c3 != 3) {
+        bool r;
+        switch (op) {
+            case OpCode::CMP_EQ: r = c3 == 0; break;
+            case OpCode::CMP_NE: r = c3 != 0; break;
+            case OpCode::CMP_LT: r = c3 == -1; break;
+            case OpCode::CMP_GT: r = c3 == 1; break;
+            case OpCode::CMP_LE: r = c3 == -1 || c3 == 0; break;
+            case OpCode::CMP_GE: r = c3 == 1 || c3 == 0; break;
+            default: r = false;
+        }
+        return Value::make_bool(r);
+    }
     double da = a.to_double();
     double db = b.to_double();
     bool result;

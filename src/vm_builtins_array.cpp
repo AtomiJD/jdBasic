@@ -56,6 +56,23 @@ static bool number_less(const Value& a, const Value& b) {
     return a.to_double() < b.to_double();
 }
 
+// MIN or MAX over the leaves of v, by exact value. The answer is a number;
+// a whole number a double cannot hold comes back whole.
+static Value extreme_leaf(const Value& v, bool largest) {
+    bool seen = false;
+    Value best = Value::make_f64(0);
+    for_each_leaf(v, [&](const Value& x) {
+        if (!seen || (largest ? number_less(best, x) : number_less(x, best))) { best = x; seen = true; }
+    });
+    if (is_whole(best)) {
+        int64_t n = best.to_int();
+        uint64_t m = n < 0 ? (uint64_t)0 - (uint64_t)n : (uint64_t)n;
+        while (m > (1ULL << 53) && !(m & 1)) m >>= 1;
+        if (m > (1ULL << 53)) return Value::make_i64(n);
+    }
+    return Value::make_f64(best.to_double());
+}
+
 // TAKE and DROP take a count and an array, in that order; the other way
 // round would read the array as a count.
 static void count_and_array(const std::vector<Value>& args, const char* fn) {
@@ -541,7 +558,23 @@ void VM::register_array_builtins() {
         if (reduce_form(args) == ReduceForm::ALONG_AXIS)
             return reduce_along_axis("SUM", args[0], (int)args[1].to_int(), lane_sum);
         double s = 0;
-        for_each_leaf(args[0], [&](const Value& v) { s += v.to_double(); });
+        int64_t whole_sum = 0;
+        bool all_whole = true, overflow = false;
+        for_each_leaf(args[0], [&](const Value& v) {
+            s += v.to_double();
+            if (!is_whole(v)) { all_whole = false; return; }
+            int64_t x = v.to_int();
+            int64_t r = (int64_t)((uint64_t)whole_sum + (uint64_t)x);
+            if (((whole_sum ^ r) & (x ^ r)) < 0) overflow = true;
+            whole_sum = r;
+        });
+        // A sum of whole numbers a double cannot hold comes back whole.
+        if (all_whole && !overflow) {
+            uint64_t m = whole_sum < 0 ? (uint64_t)0 - (uint64_t)whole_sum : (uint64_t)whole_sum;
+            while (m > (1ULL << 53) && !(m & 1)) m >>= 1;
+            if (m > (1ULL << 53)) return Value::make_i64(whole_sum);
+            return Value::make_f64((double)whole_sum);
+        }
         return Value::make_f64(s);
     });
 
@@ -562,13 +595,7 @@ void VM::register_array_builtins() {
                 "is the axis of a matrix, not a second value - use MIN([a, b])");
         if (reduce_form(args) == ReduceForm::ALONG_AXIS)
             return reduce_along_axis("MIN", args[0], (int)args[1].to_int(), lane_min);
-        bool seen = false;
-        double m = 0;
-        for_each_leaf(args[0], [&](const Value& v) {
-            double d = v.to_double();
-            if (!seen || d < m) { m = d; seen = true; }
-        });
-        return Value::make_f64(seen ? m : 0);
+        return extreme_leaf(args[0], false);
     });
 
     register_native("MAX", 1, 2, [](const std::vector<Value>& args) -> Value {
@@ -577,13 +604,7 @@ void VM::register_array_builtins() {
                 "is the axis of a matrix, not a second value - use MAX([a, b])");
         if (reduce_form(args) == ReduceForm::ALONG_AXIS)
             return reduce_along_axis("MAX", args[0], (int)args[1].to_int(), lane_max);
-        bool seen = false;
-        double m = 0;
-        for_each_leaf(args[0], [&](const Value& v) {
-            double d = v.to_double();
-            if (!seen || d > m) { m = d; seen = true; }
-        });
-        return Value::make_f64(seen ? m : 0);
+        return extreme_leaf(args[0], true);
     });
 
     register_native("ANY", 1, 2, [](const std::vector<Value>& args) -> Value {
