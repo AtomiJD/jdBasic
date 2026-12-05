@@ -8,8 +8,11 @@ SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [255, 255, 255], "groundco
 SCENE.ADD(world, SCENE.CREATE("directional", {"color": [255, 250, 240], "intensity": 0.6, "position": [2, 3, 4]}))
 SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 3, "height": 0.02, "depth": 3}), "material": SCENE.CREATE("lambert", {"color": [90, 94, 112]}), "position": [0, -0.01, 0]}))
 DIM her AS MAP = ATOMIA.BUILD(world)
+her{"blend"} = 0
 DIM out$ AS STRING = "../../../tmp/atomia/"
 SUB Shot(file$ AS STRING, mood$ AS STRING, seconds AS DOUBLE)
+    ATOMIA.POSE(her, "none", 0)
+    ATOMIA.POSE(her, mood$, 0)
     ATOMIA.POSE(her, mood$, seconds)
     SCENE.SNAPSHOT(world, eye, out$ + file$ + ".png", 560, 720)
 ENDSUB

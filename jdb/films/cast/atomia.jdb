@@ -37,6 +37,7 @@ DIM THIGH_FORM AS ARRAY = [0.0, -0.4, 0.034, -0.4, 0.036, -0.37, 0.045, -0.28, 0
 DIM CALF_FORM AS ARRAY = [0.0, -0.36, 0.025, -0.36, 0.031, -0.28, 0.0395, -0.17, 0.041, -0.1, 0.036, -0.03, 0.0, -0.03]
 DIM NO_TURN AS ARRAY = [0.0, 0.0, 0.0]
 DIM WHOLE AS ARRAY = [1.0, 1.0, 1.0]
+DIM LOOK_NAMES AS ARRAY = ["smile", "open", "joy_l", "joy_r", "blink_l", "blink_r"]
 
 FUNC Paint(tint AS ARRAY, shade AS ARRAY) AS INTEGER
     RETURN SCENE.CREATE("toon", {"color": tint, "shadecolor": shade, "steps": 2, "edge": 0.03})
@@ -329,6 +330,7 @@ EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
     rig{"neck"} = neck
     rig{"arms"} = arms
     rig{"legs"} = legs
+    rig{"blend"} = 0.35
     RETURN rig
 ENDFUNC
 
@@ -396,8 +398,21 @@ ENDSUB
 ' right arm up and waving), "dance" (a step from side to side with one arm
 ' up and a wink), "spin" (a turn on one foot every 1.6 s) or "jump" (a
 ' crouch, a jump with the arms up and a landing, every 1.4 s). The skirt
-' and the tails follow late, she blinks.
+' and the tails follow late, she blinks. A change of mood takes
+' rig{"blend"} seconds from the pose shown to the new one; spin and jump
+' begin when their mood begins.
 EXPORT SUB POSE(rig AS MAP, mood$ AS STRING, seconds AS DOUBLE)
+    IF NOT MAP.EXISTS(rig, "mood") THEN
+        rig{"mood"} = mood$
+        rig{"since"} = seconds
+    ELSEIF rig{"mood"} <> mood$ THEN
+        DIM held AS ARRAY = rig{"shown"} + 0
+        held[18] = held[18] - 360 * INT((held[18] + 180) / 360)
+        rig{"held"} = held
+        rig{"mood"} = mood$
+        rig{"since"} = seconds
+    ENDIF
+    DIM in_mood AS DOUBLE = seconds - rig{"since"}
     DIM turn AS DOUBLE = 2 * MATH.PI
     DIM beat AS DOUBLE = seconds * 2
     DIM dip AS DOUBLE = 0.005 + 0.003 * SIN(seconds * 1.6)
@@ -463,7 +478,7 @@ EXPORT SUB POSE(rig AS MAP, mood$ AS STRING, seconds AS DOUBLE)
         looks = {"smile": 1, "open": 0.2 + 0.2 * COS(beat * turn), "blink_l": CLAMP((weight - 0.55) * 5, 0, 1), "blink_r": 0}
         shut = TRUE
     ELSEIF mood$ = "spin" THEN
-        DIM u AS DOUBLE = seconds / 1.6 - INT(seconds / 1.6)
+        DIM u AS DOUBLE = in_mood / 1.6 - INT(in_mood / 1.6)
         DIM spin_rate AS DOUBLE = 0.5 - 0.5 * COS(u * turn)
         spin_deg = 360 * (u - SIN(u * turn) / turn)
         dip = 0.004
@@ -478,16 +493,16 @@ EXPORT SUB POSE(rig AS MAP, mood$ AS STRING, seconds AS DOUBLE)
         looks = {"smile": 1, "open": 0.5 * spin_rate, "joy_l": spin_rate, "joy_r": spin_rate}
         shut = TRUE
     ELSEIF mood$ = "jump" THEN
-        DIM span AS DOUBLE = seconds / 1.4 - INT(seconds / 1.4)
+        DIM phase AS DOUBLE = in_mood / 1.4 - INT(in_mood / 1.4)
         DIM part AS DOUBLE = 0.0
-        IF span < 0.25 THEN
-            part = span / 0.25
+        IF phase < 0.25 THEN
+            part = phase / 0.25
             dip = 0.012 + 0.16 * SIN(part * MATH.PI) * part
             arm_front = [30 * SIN(part * MATH.PI), 30 * SIN(part * MATH.PI)]
             nod = 8 * SIN(part * MATH.PI)
             tail_rise = -0.2 * part
-        ELSEIF span < 0.75 THEN
-            part = (span - 0.25) / 0.5
+        ELSEIF phase < 0.75 THEN
+            part = (phase - 0.25) / 0.5
             DIM top AS DOUBLE = SIN(part * MATH.PI)
             air_high = 0.3 * 4 * part * (1 - part)
             dip = 0.012
@@ -501,7 +516,7 @@ EXPORT SUB POSE(rig AS MAP, mood$ AS STRING, seconds AS DOUBLE)
             looks = {"smile": 1, "open": 0.8 * top, "joy_l": top, "joy_r": top}
             shut = TRUE
         ELSE
-            part = (span - 0.75) / 0.25
+            part = (phase - 0.75) / 0.25
             dip = 0.012 + 0.11 * SIN(part * MATH.PI) * (1 - part)
             arm_out = [25 + 40 * (1 - part), 25 + 40 * (1 - part)]
             flare = 0.2 * (1 - part) ^ 2
@@ -509,6 +524,49 @@ EXPORT SUB POSE(rig AS MAP, mood$ AS STRING, seconds AS DOUBLE)
             nod = 6 * SIN(part * MATH.PI)
         ENDIF
     ENDIF
+
+    IF NOT shut THEN
+        DIM since AS DOUBLE = seconds - INT(seconds / 3.4) * 3.4
+        DIM lid AS DOUBLE = CLAMP(1 - ABS(since - 0.12) / 0.1, 0, 1)
+        looks{"blink_l"} = lid
+        looks{"blink_r"} = lid
+    ENDIF
+
+    ' Every number of the pose in a row, so that a change of mood runs from
+    ' the pose last shown to the new one.
+    DIM want AS ARRAY = [dip, lean, roll, flare, arm_out[0], arm_out[1], arm_front[0], arm_front[1], elbow[0], elbow[1], elbow_out[0], elbow_out[1], tilt, nod, foot_at[0], foot_at[1], foot_up[0], foot_up[1], spin_deg, air_high, chest_twist, tail_fan, tail_rise, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 5
+        IF MAP.EXISTS(looks, LOOK_NAMES[k]) THEN want[23 + k] = looks{LOOK_NAMES[k]}
+    NEXT k
+    DIM span AS DOUBLE = rig{"blend"}
+    IF MAP.EXISTS(rig, "held") ANDALSO in_mood >= 0 ANDALSO in_mood < span THEN
+        DIM share AS DOUBLE = in_mood / span
+        DIM before AS ARRAY = rig{"held"}
+        want = before + (want - before) * (share * share * (3 - 2 * share))
+    ENDIF
+    rig{"shown"} = want + 0
+    dip = want[0]
+    lean = want[1]
+    roll = want[2]
+    flare = want[3]
+    arm_out = [want[4], want[5]]
+    arm_front = [want[6], want[7]]
+    elbow = [want[8], want[9]]
+    elbow_out = [want[10], want[11]]
+    tilt = want[12]
+    nod = want[13]
+    foot_at = [want[14], want[15]]
+    foot_up = [want[16], want[17]]
+    spin_deg = want[18]
+    air_high = want[19]
+    chest_twist = want[20]
+    tail_fan = want[21]
+    tail_rise = want[22]
+    looks = {}
+    FOR k = 0 TO 5
+        looks{LOOK_NAMES[k]} = want[23 + k]
+    NEXT k
 
     SCENE.SET(rig{"root"}, "position", [0.0, air_high, 0.0])
     SCENE.SET(rig{"root"}, "rotation", [0.0, spin_deg, 0.0])
@@ -530,12 +588,6 @@ EXPORT SUB POSE(rig AS MAP, mood$ AS STRING, seconds AS DOUBLE)
         PlantLeg(legs[s], lean + COS(r) * side * HIP_WIDE + SIN(r) * 0.03, hip_high + SIN(r) * side * HIP_WIDE - COS(r) * 0.03, foot_at[s], foot_up[s], roll)
     NEXT s
 
-    IF NOT shut THEN
-        DIM since AS DOUBLE = seconds - INT(seconds / 3.4) * 3.4
-        DIM lid AS DOUBLE = CLAMP(1 - ABS(since - 0.12) / 0.1, 0, 1)
-        looks{"blink_l"} = lid
-        looks{"blink_r"} = lid
-    ENDIF
     FACE(rig, looks)
     GAZE(rig, 0.04 * SIN(seconds * 0.7), 0.015 * SIN(seconds * 0.45))
     SWAY(rig, seconds, lean * 6, tail_fan, tail_rise)
