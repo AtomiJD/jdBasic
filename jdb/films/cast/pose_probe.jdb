@@ -1,8 +1,8 @@
 OPTION "EXPLICIT"
 IMPORT ATOMIA
 DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [70, 74, 90]})
-DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 26, "position": [0.9, 0.75, 3.5]})
-SCENE.SET(eye, "lookat", [0, 0.56, 0])
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 26, "position": [0.9, 1.0, 5.2]})
+SCENE.SET(eye, "lookat", [0, 0.8, 0])
 SCENE.SET(eye, "antialias", "msaa")
 SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [255, 255, 255], "groundcolor": [120, 120, 140], "intensity": 0.4}))
 SCENE.ADD(world, SCENE.CREATE("directional", {"color": [255, 250, 240], "intensity": 0.6, "position": [2, 3, 4]}))

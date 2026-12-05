@@ -1,0 +1,98 @@
+' atomia_live.jdb - Atomia alone on a floor, live, to judge her in motion.
+'
+' Keys: 1 stand, 2 bounce, 3 wave, LEFT and RIGHT turn the camera, UP and
+' DOWN move it near and far, H halftone, S speed lines, G grain, ESCAPE ends.
+
+OPTION "EXPLICIT"
+IMPORT ATOMIA
+
+DIM VIEW_W AS INTEGER = 1600
+DIM VIEW_H AS INTEGER = 900
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [58, 60, 86]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 28, "antialias": "msaa"})
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [255, 255, 255], "groundcolor": [130, 120, 160], "intensity": 0.42}))
+DIM sun AS INTEGER = SCENE.CREATE("directional", {"color": [255, 250, 240], "intensity": 0.6, "position": [2, 3.2, 4], "castshadow": TRUE})
+SCENE.ADD(world, sun)
+SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 1.3, "radiusbottom": 1.3, "height": 0.04, "radialsegments": 64}), "material": SCENE.CREATE("toon", {"color": [120, 110, 170], "shadecolor": [84, 74, 130]}), "position": [0, -0.02, 0], "receiveshadow": TRUE}))
+
+DIM load_started AS DOUBLE = TICK()
+DIM her AS MAP = ATOMIA.BUILD(world)
+PRINT "built after "; TICK() - load_started; " ms"
+
+DIM mood$ AS STRING = "stand"
+DIM cam_turn AS DOUBLE = 12
+DIM cam_far AS DOUBLE = 4.8
+DIM dots AS BOOLEAN = FALSE
+DIM streaks AS BOOLEAN = FALSE
+DIM noise AS BOOLEAN = FALSE
+DIM running AS BOOLEAN = TRUE
+
+SUB HandleKey(key_data AS VARIANT)
+    DIM key_name$ AS STRING = UCASE$(key_data[0]{"key"})
+    SWITCH key_name$
+        CASE "ESCAPE"
+            running = FALSE
+        CASE "1"
+            mood$ = "stand"
+        CASE "2"
+            mood$ = "bounce"
+        CASE "3"
+            mood$ = "wave"
+        CASE "LEFT"
+            cam_turn = cam_turn - 12
+        CASE "RIGHT"
+            cam_turn = cam_turn + 12
+        CASE "UP"
+            cam_far = MAX([1.4, cam_far - 0.3])
+        CASE "DOWN"
+            cam_far = MIN([8.0, cam_far + 0.3])
+        CASE "H"
+            dots = NOT dots
+            SCENE.SET(eye, "halftone", IIF(dots, 0.5, 0))
+        CASE "S"
+            streaks = NOT streaks
+            SCENE.SET(eye, "speedlines", IIF(streaks, 0.6, 0))
+        CASE "G"
+            noise = NOT noise
+            SCENE.SET(eye, "grain", IIF(noise, 0.25, 0))
+    ENDSWITCH
+ENDSUB
+SUB HandleQuit(quit_data AS VARIANT)
+    running = FALSE
+ENDSUB
+
+GL.WINDOW(VIEW_W, VIEW_H, "Atomia")
+ON "KEYDOWN" CALL HandleKey@
+ON "QUIT" CALL HandleQuit@
+ATOMIA.POSE(her, mood$, 0)
+SCENE.PRELOAD(world, eye)
+
+DIM started AS DOUBLE = TICK()
+DIM shown AS INTEGER = 0
+DIM late AS INTEGER = 0
+DIM script_ms AS DOUBLE = 0
+DIM last_flip AS DOUBLE = TICK()
+DIM turn_now AS DOUBLE = cam_turn
+DIM far_now AS DOUBLE = cam_far
+DIM limit AS DOUBLE = VAL(GETENV$("ATOMIA_SECONDS"))
+DO WHILE running
+    DIM seconds AS DOUBLE = (TICK() - started) / 1000
+    IF limit > 0 ANDALSO seconds > limit THEN EXITDO
+    DIM began AS DOUBLE = TICK()
+    ATOMIA.POSE(her, mood$, seconds)
+    turn_now = turn_now + (cam_turn - turn_now) * 0.12
+    far_now = far_now + (cam_far - far_now) * 0.12
+    SCENE.SET(eye, "position", [SIN(RADIANS(turn_now)) * far_now, 1.0, COS(RADIANS(turn_now)) * far_now])
+    SCENE.SET(eye, "lookat", [0, 0.84, 0])
+    script_ms = script_ms + TICK() - began
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    DIM flipped AS DOUBLE = TICK()
+    IF flipped - last_flip > 17.5 ANDALSO shown > 5 THEN late = late + 1
+    last_flip = flipped
+    shown = shown + 1
+LOOP
+DIM stats AS MAP = SCENE.STATS()
+PRINT "frames "; shown; ", over 17.5 ms "; late; ", script per frame "; script_ms / MAX([shown, 1]); " ms"
+PRINT "draw_calls "; stats{"draw_calls"}; ", triangles "; stats{"triangles"}; ", gpu_ms "; stats{"gpu_ms"}; ", warnings "; stats{"warnings"}
