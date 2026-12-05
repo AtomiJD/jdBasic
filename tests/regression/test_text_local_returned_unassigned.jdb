@@ -1,0 +1,77 @@
+' A FUNC that answers a text local it may not have written (DIM without a
+' value, written on one path only) hands back a text the caller may keep and
+' let go of: called directly, through SELECT and through OUTER, many times.
+' An array a function hands back to OUTER keeps its texts after the table goes.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Sign$(x AS DOUBLE)
+    DIM r$ AS STRING
+    IF x > 0 THEN r$ = "pos" + STR$(x)
+    RETURN r$
+ENDFUNC
+FUNC Label(x AS DOUBLE) AS STRING
+    DIM r AS STRING
+    IF x > 0 THEN r = "up" + STR$(x)
+    RETURN r
+ENDFUNC
+FUNC Pair$(x AS DOUBLE, y AS DOUBLE)
+    DIM r$ AS STRING
+    IF x < y THEN r$ = STR$(x) + "<" + STR$(y)
+    RETURN r$
+ENDFUNC
+
+DIM s$ = ""
+DIM k AS INTEGER
+FOR k = 1 TO 200
+    s$ = Sign$(0)
+    s$ = Sign$(k)
+NEXT
+Check(s$ = "pos200", "a direct call, both paths")
+DIM w AS STRING = ""
+FOR k = 1 TO 200
+    w = Label(0)
+    w = Label(1)
+NEXT
+Check(w = "up1", "a local DIMmed AS STRING, both paths")
+
+DIM t AS ARRAY
+FOR k = 1 TO 200
+    t = SELECT(Sign$@, [0, 1, 0])
+NEXT
+Check(t[0] = "" AND t[1] = "pos1", "SELECT over both paths")
+FOR k = 1 TO 200
+    t = OUTER([1, 2], [1, 2], Pair$@)
+NEXT
+Check(t[0][1] = "1<2" AND t[1][0] = "", "OUTER over both paths")
+
+DIM names AS ARRAY = ["b", "a"]
+FUNC Keep(x AS STRING) AS BOOLEAN
+    RETURN TRUE
+ENDFUNC
+DIM kept AS ARRAY = FILTER(Keep@, names)
+FUNC Size(v AS ARRAY) AS INTEGER
+    RETURN LEN(v)
+ENDFUNC
+DIM n_kept AS INTEGER = Size(kept)
+FUNC Handed(x AS DOUBLE, y AS DOUBLE) AS ARRAY
+    RETURN kept
+ENDFUNC
+DIM table AS ARRAY = OUTER([1], [1], Handed@)
+table = [0]
+kept = [0]
+Check(names[0] + names[1] = "ba", "an array OUTER's function hands back keeps its texts")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

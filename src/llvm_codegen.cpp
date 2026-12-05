@@ -743,6 +743,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_rc_own_cells", "__rc_own_cells", void_type, {i64_type}, -1);
     reg("jdb_rc_own_iif_cells", "__rc_own_iif_cells", void_type, {i64_type}, -1);
     reg("jdb_rc_take_cells", "__rc_take_cells", void_type, {i64_type}, -1);
+    reg("jdb_rc_own_row_cells", "__rc_own_row_cells", void_type, {i64_type}, -1);
     reg("jdb_rc_adopt",   "__rc_adopt",   void_type, {i64_type, i64_type}, -1);
     reg("jdb_rc_adopt_cell", "__rc_adopt_cell", void_type, {i64_type, i64_type, i64_type}, -1);
     reg("jdb_rc_adopt_cell_read", "__rc_adopt_cell_read", void_type, {i64_type, i64_type, i64_type}, -1);
@@ -1011,6 +1012,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_hof_elem_bits", "__hof_elem_bits", i64_type, {}, JD_TAG_I64);
     reg("jdb_take_arg_tag", "__take_arg_tag", i32_type, {i32_type}, JD_TAG_I64);
     reg("jdb_hof_set_ret", "__hof_set_ret", void_type, {i32_type}, -1);
+    reg("jdb_hof_set_fresh", "__hof_set_fresh", void_type, {}, -1);
     reg("jdb_hof_ret_tagged", "__hof_ret_tagged", f64_type, {i64_type, i32_type}, JD_TAG_F64);
     // The captured values of a LAMBDA USE(...): one closure per instance, the
     // values readable inside the lambda between enter and leave.
@@ -1294,6 +1296,14 @@ static bool is_forms_event_handler_name(const std::string& name) {
 }
 
 // `AS DATE` parses as a STRING type with the label DATE.
+// A call of OUTER, whatever the case of its name.
+static bool calls_outer(const Expr& e) {
+    if (e.kind != ExprKind::CALL) return false;
+    std::string up = e.func_name;
+    std::transform(up.begin(), up.end(), up.begin(), ::toupper);
+    return up == "OUTER";
+}
+
 static bool stmt_declares_date(const Stmt& s) {
     std::string up = s.label;
     std::transform(up.begin(), up.end(), up.begin(), ::toupper);
@@ -9348,6 +9358,32 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
             if (!owns_local_string(nm) && !owned_rt_locals.count(nm)) continue;
             auto sh = owned_local_shadow.find(nm);
             if (sh == owned_local_shadow.end()) continue;
+            // A bare text local answers its own buffer only when the shadow
+            // holds it; a slot never given one (a DIM without a value holds
+            // a constant) answers a copy, so the caller may free what it gets.
+            if (stmt.expr->kind == ExprKind::VARIABLE && stmt.expr->str_val == nm &&
+                rv.tag == JD_TAG_STR && ret_ty == i8_ptr_type &&
+                LLVMGetTypeKind(LLVMTypeOf(rv.val)) == LLVMPointerTypeKind) {
+                LLVMValueRef held = LLVMBuildLoad2(builder, i8_ptr_type, sh->second, "own_held");
+                LLVMValueRef mine = LLVMBuildICmp(builder, LLVMIntEQ,
+                    LLVMBuildPtrToInt(builder, held, i64_type, "own_h"),
+                    LLVMBuildPtrToInt(builder, rv.val, i64_type, "own_r"), "own_mine");
+                LLVMBasicBlockRef bb_copy = LLVMAppendBasicBlock(current_fn, "ret.copy");
+                LLVMBasicBlockRef bb_join = LLVMAppendBasicBlock(current_fn, "ret.join");
+                LLVMBasicBlockRef bb_from = LLVMGetInsertBlock(builder);
+                LLVMBuildCondBr(builder, mine, bb_join, bb_copy);
+                LLVMPositionBuilderAtEnd(builder, bb_copy);
+                auto& own = runtime_funcs["__str_own"];
+                LLVMValueRef copy = LLVMBuildCall2(builder, own.fn_type, own.fn, &rv.val, 1, "ret_copy");
+                LLVMBasicBlockRef bb_copy_end = LLVMGetInsertBlock(builder);
+                LLVMBuildBr(builder, bb_join);
+                LLVMPositionBuilderAtEnd(builder, bb_join);
+                LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "ret_text");
+                LLVMValueRef vals[] = { rv.val, copy };
+                LLVMBasicBlockRef from[] = { bb_from, bb_copy_end };
+                LLVMAddIncoming(phi, vals, from, 2);
+                rv.val = phi;
+            }
             LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), sh->second);
             kept_local = true;
         }
@@ -15808,7 +15844,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     // and IIF's are in the rows it made as well. An answer
                     // that is only read in place owns the texts made for it.
                     auto& fn = runtime_funcs[iif ? "__rc_own_iif_cells"
-                                           : hands_on_cells(expr) ? "__rc_take_cells" : "__rc_own_cells"];
+                                           : hands_on_cells(expr) ? "__rc_take_cells"
+                                           : calls_outer(expr) ? "__rc_own_row_cells" : "__rc_own_cells"];
                     LLVMValueRef a[] = { rc_bits(r.val) };
                     LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 1, "");
                 }
@@ -19956,6 +19993,10 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
         LLVMValueRef sr[] = { hof_kind };
         LLVMBuildCall2(builder, set_ret->fn_type, set_ret->fn, sr, 1, "");
     }
+    // A text the FUNC always makes fresh is the loop's to keep.
+    if (fi.return_tag == JD_TAG_STR && fresh_string_funcs.count(fn_name))
+        if (auto* set_fresh = get_runtime_func("__hof_set_fresh"))
+            LLVMBuildCall2(builder, set_fresh->fn_type, set_fresh->fn, nullptr, 0, "");
     LLVMBuildRet(builder, ret_val);
 
     current_fn = saved_fn;
@@ -27257,6 +27298,9 @@ bool LLVMCodegen::hands_on_cells(const Expr& e) {
         "SPLIT", "LINES", "WORDS", "CHARS", "MAP.KEYS", "OS.ARGS", "ZIP.LIST",
         "STR$", "DIR$", "FILE.LIST", "IIF" };
     if (builtin_answers_new(up) || fresh_texts.count(up)) return false;
+    // SELECT and OUTER answer texts the call made: the loop keeps a text the
+    // function made fresh and copies any other, and OUTER's rows hold theirs.
+    if (up == "SELECT" || up == "OUTER") return false;
     for (auto& a : e.args)
         if (a && a->kind != ExprKind::LITERAL_INT && a->kind != ExprKind::LITERAL_FLOAT &&
             a->kind != ExprKind::LITERAL_STRING && a->kind != ExprKind::LITERAL_BOOL &&
