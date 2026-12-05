@@ -1,0 +1,123 @@
+' REDUCE and AGG keep the texts their function answers: the accumulator
+' texts of a REDUCE walk are let go of once the next one is in, unless the
+' function keeps its accumulator; the answer is the caller's. AGG's rows hold
+' their keys and answers as their own when a variable takes them. Every
+' answer reads back as itself, and the heap stays flat over many passes.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Shown(v AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+DIM kept AS ARRAY = []
+DIM last_acc$ = ""
+
+FUNC Glue(acc AS STRING, x AS STRING) AS STRING
+    RETURN acc + x
+ENDFUNC
+FUNC KeepAcc(acc AS STRING, x AS STRING) AS STRING
+    RETURN acc
+ENDFUNC
+FUNC Logged(acc AS STRING, x AS STRING) AS STRING
+    kept = APPEND(kept, acc)
+    last_acc$ = acc
+    RETURN acc + x
+ENDFUNC
+FUNC Folded(a AS STRING) AS STRING
+    RETURN REDUCE(Glue@, [a, a, "."], "<")
+ENDFUNC
+FUNC Cat(v AS ARRAY) AS STRING
+    RETURN JOIN(v, "+")
+ENDFUNC
+FUNC FirstOf(v AS ARRAY) AS STRING
+    RETURN v[0]
+ENDFUNC
+
+DIM xs AS ARRAY = ["a", "b", "c"]
+DIM s$ = REDUCE(Glue@, xs, "")
+Check(s$ = "abc", "REDUCE of a FUNC that makes a text")
+s$ = REDUCE(KeepAcc@, xs, "start")
+Check(s$ = "start", "REDUCE of a FUNC that answers its accumulator")
+s$ = REDUCE(LAMBDA acc, x -> acc + x, xs, "")
+Check(s$ = "abc", "REDUCE of a lambda")
+DIM start$ = "begin"
+s$ = REDUCE(Glue@, [], start$)
+Check(s$ = "begin" AND start$ = "begin", "REDUCE over no cells answers the start value")
+s$ = REDUCE(LAMBDA acc, x -> acc, xs, start$)
+Check(s$ = "begin" AND start$ = "begin", "a lambda that answers its accumulator")
+Check("pre-" + REDUCE(Glue@, xs, "") + "-post" = "pre-abc-post", "REDUCE inside an expression")
+Check(Shown(SELECT(Folded@, ["p", "q"])) = "[<pp., <qq.]", "REDUCE inside a FUNC called by SELECT")
+s$ = REDUCE(Logged@, xs, "start")
+Check(s$ = "startabc", "a FUNC that keeps its accumulator answers")
+Check(Shown(kept) = "[start, starta, startab]" AND last_acc$ = "startab", "the accumulators it kept read back")
+
+DIM words AS ARRAY = ["alpha", "beta", "gamma", "delta"]
+DIM keys AS ARRAY = ["a" + "", "b" + "", "a" + "", "b" + ""]
+DIM t AS ARRAY = AGG(keys, words, Cat@)
+Check(LEN(t) = 2, "AGG of a FUNC that makes a text")
+t = AGG(keys, words, FirstOf@)
+t = [0]
+Check(Shown(keys) = "[a, b, a, b]" AND Shown(words) = "[alpha, beta, gamma, delta]", "keys and values outlive the AGG answer")
+DIM rows AS ARRAY = AGG(keys, words, Cat@)
+Check(rows[1][1] = "beta+delta" AND rows[0][0] = "a", "a row of an AGG answer read by position")
+
+FUNC FirstText(g AS ARRAY) AS STRING
+    RETURN g[0]
+ENDFUNC
+DIM pick AS VARIANT = FirstText@
+DIM names AS ARRAY = SPLIT("x" + ",y,z", ",")
+DIM picked AS ARRAY = AGG(["a", "b", "a"], names, LAMBDA g -> pick(g))
+picked = [0]
+Check(Shown(names) = "[x, y, z]", "a lambda reducer that calls a function reference leaves the values theirs")
+DIM numbers AS ARRAY = [7, 8]
+s$ = REDUCE(Glue@, SPLIT("", ","), numbers[0])
+Check(LEN(s$) >= 0, "REDUCE over no cells with a number read as its start")
+
+DIM held AS ARRAY
+DIM held2 AS ARRAY
+FUNC EchoText(x AS STRING) AS STRING
+    RETURN x
+ENDFUNC
+SUB FillHeld(src AS STRING)
+    DIM parts AS ARRAY = SPLIT(src, ",")
+    held = SELECT(LAMBDA x$ -> x$, parts)
+    held2 = SELECT(EchoText@, parts)
+ENDSUB
+FillHeld("one,two,three")
+DIM filler AS ARRAY = SPLIT("kkkkk,lllll,mmmmm,nnnnn", ",")
+Check(Shown(held) = "[one, two, three]" AND Shown(held2) = "[one, two, three]", "a SELECT answer kept by a global outlives the local it was read from")
+
+DIM k AS INTEGER
+DIM h0 AS INTEGER
+FOR k = 1 TO 500
+    s$ = REDUCE(Glue@, xs, "")
+    t = AGG(keys, words, Cat@)
+NEXT
+h0 = SYS.HEAP()
+FOR k = 1 TO 5000
+    s$ = REDUCE(Glue@, xs, "")
+    s$ = REDUCE(KeepAcc@, xs, "start")
+    s$ = REDUCE(Glue@, [], "none")
+    t = AGG(keys, words, Cat@)
+    t = AGG(keys, words, FirstOf@)
+NEXT
+' Under JDB_RC_POISON nothing is handed back, so only the values are checked.
+IF GETENV$("JDB_RC_POISON") = "" THEN Check(SYS.HEAP() - h0 < 262144, "the heap stays flat over REDUCE and AGG")
+Check(s$ = "none" AND LEN(t) = 2, "the last answers read back")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

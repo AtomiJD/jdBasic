@@ -9217,6 +9217,17 @@ int64_t jdb_hof_elem_bits(void) { return g_hof_elem_bits; }
 void jdb_hof_set_ret(int32_t tag) { g_hof_ret_tag = tag; g_hof_ret_depth = g_hof_depth; g_hof_ret_fresh = false; }
 void jdb_hof_set_fresh(void) { if (g_hof_ret_depth == g_hof_depth) g_hof_ret_fresh = true; }
 
+// Whether the next SELECT or AGG answer goes to a holder that frees its
+// texts: the loop then makes every text cell its own. Read once, on entry,
+// before anything else runs, also when an error is pending.
+static thread_local bool g_hof_answer_owned = false;
+void jdb_hof_answer_owned(void) { g_hof_answer_owned = true; }
+static bool hof_take_answer_owned(void) {
+    const bool owned = g_hof_answer_owned;
+    g_hof_answer_owned = false;
+    return owned;
+}
+
 // A runtime-typed lambda answer as the f64 slot of the call, with its tag reported.
 double jdb_hof_ret_tagged(int64_t bits, int32_t tag) {
     if (tag == JD_TAG_I64 || tag == JD_TAG_BOOL) {
@@ -9273,6 +9284,7 @@ static JdbArray* hof_pick(JdbArray* arr, const std::vector<int64_t>& keep) {
 }
 
 JdbArray* jdb_select_fn(JdbMapFn fn, JdbArray* arr) {
+    const bool owned = hof_take_answer_owned();
     return jdb_guard([&]() -> JdbArray* {
         if (!arr) return jdb_array_new(0);
         auto* r = jdb_array_new(arr->length);
@@ -9285,7 +9297,7 @@ JdbArray* jdb_select_fn(JdbMapFn fn, JdbArray* arr) {
             hof_publish(arr, i);
             r->data[i] = call_compiled(fn, cell_num(arr, i));
             int32_t t = hof_answer_tag();
-            if (t == JD_TAG_STR) r->data[i] = hof_own_text(r->data[i]);
+            if (t == JD_TAG_STR && owned) r->data[i] = hof_own_text(r->data[i]);
             if (t >= 0) {
                 tags[(size_t)i] = (int8_t)t;
                 if (t != JD_TAG_F64) tagged = true;
@@ -9341,6 +9353,7 @@ JdbArray* jdb_pipe_fn(JdbMapFn fn, JdbArray* arr, int32_t answers_str) {
 // the key array's type (string vs numeric); each result row carries per-cell
 // tags so nested reads (row[0]=key, row[1]=reduced) decode correctly.
 JdbArray* jdb_agg_fn(JdbMapFn reducer, JdbArray* keys, JdbArray* vals, int32_t reduced_tag) {
+    const bool owned = hof_take_answer_owned();
     return jdb_guard([&]() -> JdbArray* {
         if (!keys || !vals) return jdb_array_new(0);
         int64_t n = keys->length < vals->length ? keys->length : vals->length;
@@ -9403,6 +9416,7 @@ JdbArray* jdb_agg_fn(JdbMapFn reducer, JdbArray* keys, JdbArray* vals, int32_t r
 
         int64_t ng = (int64_t)key_cell.size();
         JdbArray* r = jdb_array_new(ng);
+        HofDepth hof_depth_scope;
         for (int64_t g = 0; g < ng; g++) {
             JdbArray* grp = jdb_array_new((int64_t)gdata[(size_t)g].size());
             for (size_t j = 0; j < gdata[(size_t)g].size(); j++)
@@ -9413,20 +9427,35 @@ JdbArray* jdb_agg_fn(JdbMapFn reducer, JdbArray* keys, JdbArray* vals, int32_t r
             // The group lives as long as somebody holds it; the reducer's
             // answer may be the group itself, which the row then keeps.
             jdb_rc_new(grp, JD_TAG_ARR);
+            g_hof_ret_tag = -1;
+            g_hof_ret_fresh = false;
             set_arg_tags(JD_TAG_ARR);
             double reduced = call_compiled(reducer, ug.d);
+            // A FUNC names the kind of its answer; a reducer that does not
+            // answers the kind the compiler gave it.
+            int32_t answer_tag = hof_answer_tag();
+            if (answer_tag < 0) answer_tag = reduced_tag;
             union { double d; int64_t i; } ur0; ur0.d = reduced;
             if (ur0.i == ug.i) jdb_rc_pin(ug.i);
 
+            // For a holder that frees them, the row's texts are its own: a
+            // copy of a text key, and the reducer's text answer, kept when it
+            // made it fresh, else copied.
+            double key = key_cell[(size_t)g];
+            if (owned && key_kind[(size_t)g] == JD_TAG_STR) {
+                const char* ks = decode_str(key);
+                key = encode_str(jdb_str_own(ks ? ks : ""));
+            }
+            if (owned && answer_tag == JD_TAG_STR) reduced = hof_own_text(reduced);
             JdbArray* row = jdb_array_new(2);
-            row->data[0] = key_cell[(size_t)g];
+            row->data[0] = key;
             row->data[1] = reduced;
             row->elem_tags = (int8_t*)malloc(2);
             row->elem_tags[0] = key_kind[(size_t)g];
             // The reducer's real return type (F64 for SUM/MEAN/..., STR/ARR for a
             // string/array-producing reducer like JOIN). reduced holds the punned
             // pointer for STR/ARR, so the per-cell tag drives the typed read.
-            row->elem_tags[1] = (int8_t)reduced_tag;
+            row->elem_tags[1] = (int8_t)answer_tag;
             // A mixed [key, number] row is tagged per-cell ONLY (flag 8). Do NOT
             // set the array-wide nested(bit0)/string(bit1) flags: bit0 would make
             // array walkers recurse into the numeric cell as a JdbArray* (crash),
@@ -9463,37 +9492,66 @@ JdbArray* jdb_filter_fn(JdbMapFn fn, JdbArray* arr) {
 // is handed the accumulator with its kind (the start value's, then the kind
 // of its own last answer) and the cell with the cell's.
 static double reduce_from(JdbReduceFn fn, JdbArray* arr, double acc, int64_t first,
-                          int32_t acc_tag) {
+                          int32_t acc_tag, bool drops, bool text_answer) {
     HofDepth hof_depth_scope;
+    // Whether acc is a text the walk made: it lets go of it once the next
+    // answer is in, unless the function may keep its accumulator (drops is
+    // false), and never of the start value, which is its caller's.
+    bool made = false;
+    g_hof_ret_tag = -1;
+    g_hof_ret_fresh = false;
     for (int64_t i = first, n = arr->length; i < n && i < arr->length; i++) {
         hof_publish(arr, i);
         set_arg_tags(acc_tag, g_arg_tags[0]);
+        const double prev = acc;
+        const bool prev_made = made;
         acc = call_compiled(fn, acc, cell_num(arr, i));
         int32_t t = hof_answer_tag();
         acc_tag = t >= 0 ? t : JD_TAG_F64;
+        made = drops && acc_tag == JD_TAG_STR;
+        if (made) acc = hof_own_text(acc);
+        if (prev_made) {
+            union { double d; int64_t i; } up, ua; up.d = prev; ua.d = acc;
+            if (up.i != ua.i) jdb_str_drop((char*)(intptr_t)up.i);
+        }
     }
+    // For a caller that takes a text, the answer is its to keep: the last
+    // answer when the function made it fresh, otherwise a copy, also of the
+    // start value when no step ran.
+    if (acc_tag == JD_TAG_STR && !made && text_answer) acc = hof_own_text(acc);
+    // A caller that takes a text gets one also when the start value or the
+    // last answer was a number.
+    else if (acc_tag != JD_TAG_STR && text_answer) acc = encode_str(jdb_double_to_str(acc));
     return acc;
 }
 
-double jdb_reduce_tagged_fn(JdbReduceFn fn, JdbArray* arr, double init, int32_t init_tag) {
+double jdb_reduce_tagged_fn(JdbReduceFn fn, JdbArray* arr, double init, int32_t init_tag,
+                            int32_t mode) {
     return jdb_guard([&]() -> double {
-        return arr ? reduce_from(fn, arr, init, 0, init_tag) : init;
+        // mode: 1 the walk may let go of the texts it made, 2 the caller takes
+        // a text.
+        if (arr) return reduce_from(fn, arr, init, 0, init_tag, (mode & 1) != 0, (mode & 2) != 0);
+        if (init_tag != JD_TAG_STR) return (mode & 2) ? encode_str(jdb_double_to_str(init)) : init;
+        union { double d; int64_t i; } u; u.d = init;
+        const char* s = (const char*)(intptr_t)u.i;
+        u.i = (int64_t)(intptr_t)jdb_str_own(s ? s : "");
+        return u.d;
     }, [] { return 0.0; });
 }
 
 // REDUCE with a start value that is a number.
 double jdb_reduce_fn(JdbReduceFn fn, JdbArray* arr, double init) {
-    return jdb_reduce_tagged_fn(fn, arr, init, JD_TAG_F64);
+    return jdb_reduce_tagged_fn(fn, arr, init, JD_TAG_F64, 0);
 }
 
 // REDUCE without a start value: a first cell that is a number is the start
 // and the walk begins at the second cell. Otherwise the start is 0.
-double jdb_reduce_first_fn(JdbReduceFn fn, JdbArray* arr) {
+double jdb_reduce_first_fn(JdbReduceFn fn, JdbArray* arr, int32_t mode) {
     return jdb_guard([&]() -> double {
-        if (!arr) return 0.0;
+        if (!arr) return (mode & 2) ? encode_str(jdb_double_to_str(0.0)) : 0.0;
         if (arr->length > 0 && cell_is_num(arr, 0))
-            return reduce_from(fn, arr, arr->data[0], 1, cell_kind(arr, 0));
-        return reduce_from(fn, arr, 0.0, 0, JD_TAG_F64);
+            return reduce_from(fn, arr, arr->data[0], 1, cell_kind(arr, 0), (mode & 1) != 0, (mode & 2) != 0);
+        return reduce_from(fn, arr, 0.0, 0, JD_TAG_F64, (mode & 1) != 0, (mode & 2) != 0);
     }, [] { return 0.0; });
 }
 
