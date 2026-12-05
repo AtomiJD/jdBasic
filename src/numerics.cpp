@@ -6,6 +6,7 @@
 // (interpreter, native -c, and the Godot embed).
 #include "numerics.h"
 #include "vm.h"
+#include "vm_internal.h"
 
 #include <Eigen/Dense>
 #include <Eigen/Eigenvalues>
@@ -18,7 +19,7 @@
 namespace {
 
 // jdBasic matrix (nested rows of f64) or vector -> Eigen real matrix.
-Eigen::MatrixXd to_eigen(const Value& v) {
+Eigen::MatrixXd to_eigen(const Value& v, const char* fn) {
     auto* a = v.as_array();
     if (!a) throw std::runtime_error("expected a matrix argument");
     int rows = (int)a->elements.size();
@@ -29,14 +30,15 @@ Eigen::MatrixXd to_eigen(const Value& v) {
         return c.to_double();
     };
     if (a->elements[0].type == ValueType::ARRAY) {
+        for (int r = 0; r < rows; r++)
+            if (a->elements[r].type != ValueType::ARRAY)
+                throw std::runtime_error("expected a matrix of numbers");
+        require_rectangle(v, fn);
         int cols = (int)a->elements[0].as_array()->elements.size();
         Eigen::MatrixXd m(rows, cols);
         for (int r = 0; r < rows; r++) {
-            if (a->elements[r].type != ValueType::ARRAY)
-                throw std::runtime_error("expected a matrix of numbers");
             auto* row = a->elements[r].as_array();
-            for (int c = 0; c < cols; c++)
-                m(r, c) = (c < (int)row->elements.size()) ? number(row->elements[c]) : 0.0;
+            for (int c = 0; c < cols; c++) m(r, c) = number(row->elements[c]);
         }
         return m;
     }
@@ -160,9 +162,9 @@ Value matrix_product(const char* fn, const Value& a, const Value& b, bool transp
     Shape sa = shape_of(a, fn), sb = shape_of(b, fn);
     if (sa.flat && sb.flat)
         throw std::runtime_error(std::string(fn) + ": two vectors; the dot product is SUM(a * b)");
-    Eigen::MatrixXd L = to_eigen(a);
+    Eigen::MatrixXd L = to_eigen(a, fn);
     if (sa.flat || transpose_left) L.transposeInPlace();
-    Eigen::MatrixXd R = to_eigen(b);
+    Eigen::MatrixXd R = to_eigen(b, fn);
     if (L.cols() != R.rows()) {
         std::string left = transpose_left && !sa.flat
             ? std::to_string(sa.cols) + "x" + std::to_string(sa.rows) : shape_text(sa);
@@ -194,7 +196,7 @@ Value batch_product(const char* fn, const Value& a, const Value& b) {
 }
 
 Eigen::MatrixXd square_of(const Value& v, const char* fn) {
-    Eigen::MatrixXd M = to_eigen(v);
+    Eigen::MatrixXd M = to_eigen(v, fn);
     if (M.rows() != M.cols())
         throw std::runtime_error(std::string(fn) + ": matrix must be square");
     return M;
@@ -227,7 +229,7 @@ void register_numerics_builtins(VM& vm) {
                                      " and " + shape_text(sb));
         Eigen::FullPivLU<Eigen::MatrixXd> lu(M);
         if (!lu.isInvertible()) throw std::runtime_error("SOLVE: singular matrix");
-        Eigen::MatrixXd X = lu.solve(to_eigen(args[1]));
+        Eigen::MatrixXd X = lu.solve(to_eigen(args[1], "SOLVE"));
         if (sb.flat) return vec_from_eigen(X.col(0));
         return from_eigen(X);
     });
@@ -241,7 +243,7 @@ void register_numerics_builtins(VM& vm) {
 
     // SVD(matrix) -> { U, S, V }  (thin U/V; S is the singular-value vector).
     vm.register_native("SVD", 1, 1, [](const std::vector<Value>& args) -> Value {
-        Eigen::MatrixXd M = to_eigen(args[0]);
+        Eigen::MatrixXd M = to_eigen(args[0], "SVD");
         Eigen::JacobiSVD<Eigen::MatrixXd> svd(M, Eigen::ComputeThinU | Eigen::ComputeThinV);
         Value o = Value::make_object();
         o.as_object()->lower_keys = true;
@@ -254,7 +256,7 @@ void register_numerics_builtins(VM& vm) {
 
     // QR(matrix) -> { Q, R }  (Householder; Q is the full orthogonal factor).
     vm.register_native("QR", 1, 1, [](const std::vector<Value>& args) -> Value {
-        Eigen::MatrixXd M = to_eigen(args[0]);
+        Eigen::MatrixXd M = to_eigen(args[0], "QR");
         Eigen::HouseholderQR<Eigen::MatrixXd> qr(M);
         Eigen::MatrixXd Q = qr.householderQ();
         Eigen::MatrixXd R = qr.matrixQR().triangularView<Eigen::Upper>();
@@ -268,14 +270,14 @@ void register_numerics_builtins(VM& vm) {
 
     // DET(matrix) -> scalar determinant.
     vm.register_native("DET", 1, 1, [](const std::vector<Value>& args) -> Value {
-        Eigen::MatrixXd M = to_eigen(args[0]);
+        Eigen::MatrixXd M = to_eigen(args[0], "DET");
         if (M.rows() != M.cols()) throw std::runtime_error("DET: matrix must be square");
         return Value::make_f64(M.determinant());
     });
 
     // EIG(square) -> { EIGENVALUES:[n][2], EIGENVECTORS:[n][n][2] } (complex).
     vm.register_native("EIG", 1, 1, [](const std::vector<Value>& args) -> Value {
-        Eigen::MatrixXd M = to_eigen(args[0]);
+        Eigen::MatrixXd M = to_eigen(args[0], "EIG");
         if (M.rows() != M.cols()) throw std::runtime_error("EIG: matrix must be square");
         Eigen::EigenSolver<Eigen::MatrixXd> es(M);
         if (es.info() != Eigen::Success) throw std::runtime_error("EIG: failed to converge");

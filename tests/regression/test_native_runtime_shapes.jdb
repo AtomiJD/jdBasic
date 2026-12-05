@@ -36,7 +36,7 @@ DIM g AS ARRAY = RESHAPE(IOTA(12), [3, 4])
 FillRow(g, 0, 7)
 Check(SUM(g[0]) = 28, "a number fills a row through a SUB parameter")
 PatternRow(g, 2, [1, 0])
-Check(g[2][0] = 1 AND g[2][1] = 0 AND g[2][2] = 1 AND g[2][3] = 0, "a shorter vector repeats across a row")
+Check(LEN(g[2]) = 2 AND g[2][0] = 1 AND g[2][1] = 0, "a shorter vector replaces a row")
 DIM cube AS ARRAY = RESHAPE(IOTA(8), [2, 2, 2])
 cube[0] = 99
 Check(SUM(cube[0]) = 396 ANDALSO SUM(cube[1]) = 26, "a number fills a layer of a cube")

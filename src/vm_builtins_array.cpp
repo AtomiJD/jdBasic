@@ -103,14 +103,16 @@ static double lane_all(const std::vector<double>& v) {
 
 // Gather each lane along `dim` and reduce it. dim 0 walks down the rows and
 // yields one value per column; dim 1 walks across a row.
-// A reducer along one axis of an n-dimensional array; the axis must exist.
-static Value reduce_along_axis(const Value& m, int dim,
+// A reducer along one axis of an n-dimensional array; the axis must exist
+// and the rows at every depth must be of one length.
+static Value reduce_along_axis(const char* fn, const Value& m, int dim,
         const std::function<double(const std::vector<double>&)>& reduce_lane,
         bool as_bool = false) {
     int d = jdb_shape::depth<VmShape>(m);
     if (dim < 0 || dim >= d)
         throw jdError(ErrCode::TYPE_MISMATCH, "axis " + std::to_string(dim) + " is outside a " +
                       std::to_string(d) + "-D array");
+    require_rectangle(m, fn);
     return jdb_shape::reduce_axis<VmShape>(m, dim, reduce_lane, as_bool).a;
 }
 
@@ -465,6 +467,11 @@ void VM::register_array_builtins() {
         if (args.size() >= 2 && args[0].as_array()->elements.size() > 0 &&
             args[0].as_array()->elements[0].type == ValueType::ARRAY) {
             int dim = (int)args[1].to_int();
+            for (size_t i = 0; i < elems.size(); i++)
+                if (elems[i].type != ValueType::ARRAY || dim < 0 ||
+                    dim >= (int)elems[i].as_array()->elements.size())
+                    throw jdError(ErrCode::INDEX_OUT_OF_RANGE, "XSORT: row " + std::to_string(i) +
+                                  " has no column " + std::to_string(dim));
             std::sort(elems.begin(), elems.end(), [dim, desc, &value_less](const Value& a, const Value& b) {
                 const Value& va = a.as_array()->elements[dim];
                 const Value& vb = b.as_array()->elements[dim];
@@ -493,6 +500,8 @@ void VM::register_array_builtins() {
         auto shifts = shift_vector(args[1]);
         if (shifts.empty()) return args[0];
         check_shift_rank("SHIFT", args[0], shifts.size());
+        if (jdb_shape::moves_rows(jdb_shape::depth<VmShape>(args[0]), shifts))
+            require_rectangle(args[0], "SHIFT");
         Value fill = (args.size() >= 3) ? args[2] : Value::make_i64(0);
         return jdb_shape::move_axes<VmShape>(args[0], shifts, 0, false, fill);
     });
@@ -503,7 +512,7 @@ void VM::register_array_builtins() {
             throw std::runtime_error("SUM takes one array; the second argument "
                 "is the axis of a matrix, not a second value");
         if (reduce_form(args) == ReduceForm::ALONG_AXIS)
-            return reduce_along_axis(args[0], (int)args[1].to_int(), lane_sum);
+            return reduce_along_axis("SUM", args[0], (int)args[1].to_int(), lane_sum);
         double s = 0;
         for_each_leaf(args[0], [&](const Value& v) { s += v.to_double(); });
         return Value::make_f64(s);
@@ -514,7 +523,7 @@ void VM::register_array_builtins() {
             throw std::runtime_error("PRODUCT takes one array; the second argument "
                 "is the axis of a matrix, not a second value");
         if (reduce_form(args) == ReduceForm::ALONG_AXIS)
-            return reduce_along_axis(args[0], (int)args[1].to_int(), lane_product);
+            return reduce_along_axis("PRODUCT", args[0], (int)args[1].to_int(), lane_product);
         double s = 1;
         for_each_leaf(args[0], [&](const Value& v) { s *= v.to_double(); });
         return Value::make_f64(s);
@@ -525,7 +534,7 @@ void VM::register_array_builtins() {
             throw std::runtime_error("MIN takes one array; the second argument "
                 "is the axis of a matrix, not a second value - use MIN([a, b])");
         if (reduce_form(args) == ReduceForm::ALONG_AXIS)
-            return reduce_along_axis(args[0], (int)args[1].to_int(), lane_min);
+            return reduce_along_axis("MIN", args[0], (int)args[1].to_int(), lane_min);
         bool seen = false;
         double m = 0;
         for_each_leaf(args[0], [&](const Value& v) {
@@ -540,7 +549,7 @@ void VM::register_array_builtins() {
             throw std::runtime_error("MAX takes one array; the second argument "
                 "is the axis of a matrix, not a second value - use MAX([a, b])");
         if (reduce_form(args) == ReduceForm::ALONG_AXIS)
-            return reduce_along_axis(args[0], (int)args[1].to_int(), lane_max);
+            return reduce_along_axis("MAX", args[0], (int)args[1].to_int(), lane_max);
         bool seen = false;
         double m = 0;
         for_each_leaf(args[0], [&](const Value& v) {
@@ -555,7 +564,7 @@ void VM::register_array_builtins() {
             throw std::runtime_error("ANY takes one array; the second argument "
                 "is the axis of a matrix, not a second value");
         if (reduce_form(args) == ReduceForm::ALONG_AXIS)
-            return reduce_along_axis(args[0], (int)args[1].to_int(), lane_any, true);
+            return reduce_along_axis("ANY", args[0], (int)args[1].to_int(), lane_any, true);
         return Value::make_bool(any_leaf(args[0], [](const Value& v) { return v.to_bool(); }));
     });
 
@@ -564,7 +573,7 @@ void VM::register_array_builtins() {
             throw std::runtime_error("ALL takes one array; the second argument "
                 "is the axis of a matrix, not a second value");
         if (reduce_form(args) == ReduceForm::ALONG_AXIS)
-            return reduce_along_axis(args[0], (int)args[1].to_int(), lane_all, true);
+            return reduce_along_axis("ALL", args[0], (int)args[1].to_int(), lane_all, true);
         return Value::make_bool(!any_leaf(args[0], [](const Value& v) { return !v.to_bool(); }));
     });
 
@@ -579,6 +588,7 @@ void VM::register_array_builtins() {
 
     // ── TRANSPOSE ────────────────────────────────────────────
     register_native("TRANSPOSE", [](const std::vector<Value>& args) -> Value {
+        require_rectangle(args[0], "TRANSPOSE");
         int rows, cols; get_2d(args[0], rows, cols);
         if (cols == 0) return args[0];
         Value r = make_matrix(cols, rows);
@@ -594,6 +604,7 @@ void VM::register_array_builtins() {
 #ifdef JDB_MCU
     register_native("MATMUL", 2, 2, [](const std::vector<Value>& args) -> Value {
         int ar, ac, br, bc;
+        require_rectangle(args[0], "MATMUL"); require_rectangle(args[1], "MATMUL");
         get_2d(args[0], ar, ac); get_2d(args[1], br, bc);
         if (ac != br) throw std::runtime_error("MATMUL: incompatible dimensions");
         Value r = make_matrix(ar, bc);
@@ -610,6 +621,7 @@ void VM::register_array_builtins() {
     // ── MVLET ────────────────────────────────────────────────
     register_native("MVLET", 4, 4, [](const std::vector<Value>& args) -> Value {
         // MVLET(matrix, dim, index, vector)
+        require_rectangle(args[0], "MVLET");
         int rows, cols; get_2d(args[0], rows, cols);
         int dim = (int)args[1].to_int();
         int64_t idx = args[2].to_int();
@@ -649,6 +661,7 @@ void VM::register_array_builtins() {
     // `value` is a vector (one entry per row/col) OR a scalar broadcast to
     // fill the new row/column. Returns a new matrix (the original is untouched).
     register_native("MVINS", 4, 4, [](const std::vector<Value>& args) -> Value {
+        require_rectangle(args[0], "MVINS");
         int rows, cols; get_2d(args[0], rows, cols);
         int dim = (int)args[1].to_int();
         int idx = (int)args[2].to_int();
@@ -688,24 +701,24 @@ void VM::register_array_builtins() {
     // ── STACK ────────────────────────────────────────────────
     register_native("STACK", [](const std::vector<Value>& args) -> Value {
         int dim = (int)args[0].to_int();
+        Value stacked = Value::make_array();
+        for (size_t i = 1; i < args.size(); i++) {
+            Value row = Value::make_array();
+            if (args[i].type == ValueType::ARRAY)
+                row.as_array()->elements = args[i].as_array()->elements;
+            else row.as_array()->elements.push_back(args[i]);
+            stacked.as_array()->elements.push_back(std::move(row));
+        }
+        require_rectangle(stacked, "STACK");
+        if (dim == 0) return stacked;   // the vectors as rows
+        // The vectors as columns.
+        auto& rows = stacked.as_array()->elements;
+        size_t len = rows.empty() ? 0 : rows[0].as_array()->elements.size();
         Value r = Value::make_array();
-        if (dim == 0) { // stack as rows
-            for (size_t i = 1; i < args.size(); i++) {
-                Value row = Value::make_array();
-                if (args[i].type == ValueType::ARRAY)
-                    row.as_array()->elements = args[i].as_array()->elements;
-                else row.as_array()->elements.push_back(args[i]);
-                r.as_array()->elements.push_back(std::move(row));
-            }
-        } else { // stack as columns (transpose of row stack)
-            size_t num_vecs = args.size() - 1;
-            size_t len = (num_vecs > 0 && args[1].type == ValueType::ARRAY) ? args[1].as_array()->elements.size() : 0;
-            for (size_t i = 0; i < len; i++) {
-                Value row = Value::make_array();
-                for (size_t v = 1; v <= num_vecs; v++)
-                    row.as_array()->elements.push_back(args[v].as_array()->elements[i]);
-                r.as_array()->elements.push_back(std::move(row));
-            }
+        for (size_t i = 0; i < len; i++) {
+            Value row = Value::make_array();
+            for (auto& v : rows) row.as_array()->elements.push_back(v.as_array()->elements[i]);
+            r.as_array()->elements.push_back(std::move(row));
         }
         return r;
     });
@@ -753,6 +766,7 @@ void VM::register_array_builtins() {
 #ifdef JDB_MCU
     // ── SOLVE (Ax=b) ─────────────────────────────────────────
     register_native("SOLVE", 2, 2, [](const std::vector<Value>& args) -> Value {
+        require_rectangle(args[0], "SOLVE");
         int n, nc; get_2d(args[0], n, nc);
         auto* bv = args[1].as_array();
         // Build augmented matrix
@@ -786,6 +800,7 @@ void VM::register_array_builtins() {
 
     // ── INVERT ───────────────────────────────────────────────
     register_native("INVERT", [](const std::vector<Value>& args) -> Value {
+        require_rectangle(args[0], "INVERT");
         int n, nc; get_2d(args[0], n, nc);
         // Augmented [A|I]
         std::vector<std::vector<double>> A(n, std::vector<double>(2 * n, 0.0));
@@ -842,6 +857,8 @@ void VM::register_array_builtins() {
             return r;
         }
         int ar, ac, kr, kc;
+        require_rectangle(args[0], "CONVOLVE");
+        require_rectangle(args[1], "CONVOLVE");
         get_2d(args[0], ar, ac); get_2d(args[1], kr, kc);
         bool wrap = (args.size() >= 3) ? args[2].to_bool() : false;
         int hr = kr / 2, hc = kc / 2;
@@ -1143,7 +1160,7 @@ void VM::register_array_builtins() {
             throw std::runtime_error("MEAN takes one array; the second argument "
                 "is the axis of a matrix, not a second value");
         if (reduce_form(args) == ReduceForm::ALONG_AXIS)
-            return reduce_along_axis(args[0], (int)args[1].to_int(), lane_mean);
+            return reduce_along_axis("MEAN", args[0], (int)args[1].to_int(), lane_mean);
         double s = 0;
         size_t n = 0;
         for_each_leaf(args[0], [&](const Value& v) { s += v.to_double(); n++; });
@@ -1155,7 +1172,7 @@ void VM::register_array_builtins() {
             throw std::runtime_error("MEDIAN takes one array; the second argument "
                 "is the axis of a matrix, not a second value");
         if (reduce_form(args) == ReduceForm::ALONG_AXIS)
-            return reduce_along_axis(args[0], (int)args[1].to_int(), lane_median);
+            return reduce_along_axis("MEDIAN", args[0], (int)args[1].to_int(), lane_median);
         auto flat = flatten_values(args[0]);
         if (flat.empty()) return Value::make_f64(0);
         std::vector<double> vals; for (auto& v : flat) vals.push_back(v.to_double());
@@ -1168,7 +1185,7 @@ void VM::register_array_builtins() {
             throw std::runtime_error("VARIANCE takes one array; the second argument "
                 "is the axis of a matrix, not a second value");
         if (reduce_form(args) == ReduceForm::ALONG_AXIS)
-            return reduce_along_axis(args[0], (int)args[1].to_int(), lane_variance);
+            return reduce_along_axis("VARIANCE", args[0], (int)args[1].to_int(), lane_variance);
         double s = 0;
         size_t n = 0;
         for_each_leaf(args[0], [&](const Value& v) { s += v.to_double(); n++; });
@@ -1182,7 +1199,7 @@ void VM::register_array_builtins() {
             throw std::runtime_error("STDEV takes one array; the second argument "
                 "is the axis of a matrix, not a second value");
         if (reduce_form(args) == ReduceForm::ALONG_AXIS)
-            return reduce_along_axis(args[0], (int)args[1].to_int(), lane_stdev);
+            return reduce_along_axis("STDEV", args[0], (int)args[1].to_int(), lane_stdev);
         double s = 0;
         size_t n = 0;
         for_each_leaf(args[0], [&](const Value& v) { s += v.to_double(); n++; });

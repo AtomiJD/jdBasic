@@ -49,6 +49,7 @@ void VM::register_string_builtins() {
             elems.push_back(Value::make_i64(0));
             return shape;
         }
+        require_rectangle(args[0], "LENV");
         const ArrayObj* cur = args[0].as_array();
         while (cur) {
             elems.push_back(Value::make_i64(cur->elements.size()));

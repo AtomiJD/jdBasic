@@ -10,6 +10,7 @@
 #include "jdb_crypto.h"
 #include "jdb_deflate.h"
 #include "jdb_stack.h"
+#include "jdb_shape.h"
 
 // The VM this thread runs (set in VM's constructor, restored in its destructor).
 extern thread_local VM* g_active_vm;
@@ -170,3 +171,11 @@ struct VmShape {
         throw jdError(ErrCode::TYPE_MISMATCH, "shapes differ: " + std::to_string(n) + " and " + std::to_string(m));
     }
 };
+
+// A builtin that needs a matrix (or a cube) refuses an array whose rows
+// differ in length.
+inline void require_rectangle(const Value& v, const char* fn) {
+    if (v.type != ValueType::ARRAY) return;
+    std::string why = jdb_shape::not_rectangle<VmShape>(v, fn);
+    if (!why.empty()) throw jdError(ErrCode::TYPE_MISMATCH, why);
+}

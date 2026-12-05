@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 #include <cstdlib>
 
@@ -40,6 +41,44 @@ int depth(typename A::Arr a) {
     int d = 1;
     while (d < 256 && A::len(a) > 0 && A::is_row(a, 0)) { a = A::row(a, 0); d++; }
     return d;
+}
+
+// Why a is no rectangle, for a builtin fn that needs one, or "" when every
+// row at every depth has the length of the others at its depth. A depth
+// where some cells hold rows and others do not is no rectangle either.
+template <class A>
+std::string not_rectangle(typename A::Arr a, const char* fn) {
+    std::vector<typename A::Arr> level{ a };
+    for (int d = 0; d < 256 && !level.empty(); d++) {
+        std::vector<typename A::Arr> next;
+        int64_t width = -1;
+        bool cells = false;
+        for (auto& x : level) {
+            int64_t n = A::len(x);
+            for (int64_t i = 0; i < n; i++) {
+                if (!A::is_row(x, i)) { cells = true; continue; }
+                typename A::Arr r = A::row(x, i);
+                int64_t w = A::len(r);
+                if (width < 0) width = w;
+                else if (w != width)
+                    return std::string(fn) + ": rows differ in length (" + std::to_string(width) +
+                           " and " + std::to_string(w) + ")";
+                next.push_back(r);
+            }
+        }
+        if (cells && !next.empty())
+            return std::string(fn) + ": some cells hold rows and some do not";
+        level.swap(next);
+    }
+    return std::string();
+}
+
+// Whether SHIFT moves an axis whose cells are rows: what it brings in from
+// outside is then a whole row of the fill, as long as the rows beside it.
+inline bool moves_rows(int rank, const std::vector<int64_t>& shifts) {
+    for (size_t k = 0; k < shifts.size() && (int)k < rank - 1; k++)
+        if (shifts[k] != 0) return true;
+    return false;
 }
 
 // One cell of a reduction's answer: a number or an array.

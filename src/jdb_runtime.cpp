@@ -1169,8 +1169,9 @@ static bool row_has_rows(const JdbArray* row) {
 }
 
 // A write into a cell that holds a row, where the interpreter keeps the
-// row's shape: a number fills it, and a vector of numbers of another shape
-// is laid over it. FALSE leaves the write to the caller.
+// row's shape: a number fills it, and a flat vector of numbers is laid over
+// a cell whose row holds rows. Any other array replaces the cell, whatever
+// the lengths. FALSE leaves the write to the caller.
 static bool write_into_row(JdbArray* arr, int64_t idx, double d, int32_t tag) {
     JdbArray* row = known_row(arr, idx);
     if (!row) return false;
@@ -1182,7 +1183,7 @@ static bool write_into_row(JdbArray* arr, int64_t idx, double d, int32_t tag) {
     union { double d; int64_t i; } u; u.d = d;
     const JdbArray* src = (const JdbArray*)(intptr_t)u.i;
     if (!src || src == row || src->length <= 0 || !src->data || !arr_all_num(src)) return false;
-    if (src->length == row->length && !row_has_rows(row)) return false;
+    if (!row_has_rows(row)) return false;
     int64_t pos = 0;
     fill_row_cyclic(row, src, pos, 0);
     return true;
@@ -1608,7 +1609,18 @@ struct RtShape {
     static void shape_error(int64_t n, int64_t m) { ::shape_error(n, m); }
 };
 
-// A reducer along one axis of an n-dimensional array; the axis must exist.
+// A builtin that needs a matrix (or a cube) refuses an array whose rows
+// differ in length: the error is set and TRUE answered.
+static bool refuse_ragged(JdbArray* a, const char* fn) {
+    if (!a) return false;
+    std::string why = jdb_shape::not_rectangle<RtShape>(a, fn);
+    if (why.empty()) return false;
+    jdb_err_set(why.c_str(), 11);
+    return true;
+}
+
+// A reducer along one axis of an n-dimensional array; the axis must exist
+// and the rows at every depth must be of one length.
 JdbArray* jdb_array_reduce_axis(JdbArray* arr, int64_t dim, int32_t op) {
     return jdb_guard([&]() -> JdbArray* {
         if (!arr || arr->length == 0 || !(arr->flags & 1)) return jdb_array_new(0);
@@ -1619,6 +1631,9 @@ JdbArray* jdb_array_reduce_axis(JdbArray* arr, int64_t dim, int32_t op) {
             jdb_err_set(msg, 11);
             return jdb_array_new(0);
         }
+        static const char* const names[] = { "SUM", "MIN", "MAX", "PRODUCT", "MEAN",
+                                             "MEDIAN", "VARIANCE", "STDEV", "ANY", "ALL" };
+        if (refuse_ragged(arr, (op >= 0 && op <= 9) ? names[op] : "SUM")) return jdb_array_new(0);
         auto reduce_lane = [&](const std::vector<double>& v) -> double {
             if (v.empty()) return 0.0;
             switch (op) {
@@ -2553,6 +2568,8 @@ JdbArray* jdb_array_shift(JdbArray* arr, JdbArray* shifts, double fill) {
         if (!arr) return jdb_array_new(0);
         std::vector<int64_t> k;
         if (!rt_shift_vector("SHIFT", arr, shifts, k)) return jdb_array_new(0);
+        if (jdb_shape::moves_rows(jdb_shape::depth<RtShape>(arr), k) && refuse_ragged(arr, "SHIFT"))
+            return jdb_array_new(0);
         JdbArray* r = jdb_shape::move_axes<RtShape>(arr, k, 0, false, fill);
         return r == arr ? RtShape::clone(arr) : settle_shape(r);
     }, [] { return jdb_array_new(0); });
@@ -5017,12 +5034,24 @@ extern "C" void jdb_rc_adopt_cell_read(int64_t parent_bits, int64_t idx, int64_t
 }
 
 // An array literal written into a cell that kept its row's shape instead
-// (write_into_row) was read and is held by nothing: it goes now.
+// (write_into_row) was read and is held by nothing: it goes now. One the
+// cell stored, uncounted, of numbers, in a matrix that holds its rows
+// outside the counts, becomes one of those rows, so writing over the cell
+// or freeing the matrix frees it.
 extern "C" void jdb_array_drop_unstored(JdbArray* arr, int64_t idx, JdbArray* lit) {
     if (!lit || rc_kind_of((uintptr_t)arr) != JD_TAG_ARR) return;
+    bool stored = false;
     if (arr && idx >= 0 && idx < arr->length && arr->data) {
         union { double d; int64_t i; } u; u.d = arr->data[idx];
-        if ((JdbArray*)(intptr_t)u.i == lit) return;
+        stored = (JdbArray*)(intptr_t)u.i == lit;
+    }
+    if (stored) {
+        if (!g_rc_rule && rc_holds_rows(arr) && rc_on_owner() && !rc_find((uintptr_t)lit) &&
+            !(lit->flags & (1 | 8 | JDB_ARR_IMPLICIT_ROW)) && cell_kind(arr, idx) == JD_TAG_ARR) {
+            lit->flags |= JDB_ARR_IMPLICIT_ROW;
+            lit->parent = arr;
+        }
+        return;
     }
     if (g_rc.cap && rc_ready() && rc_find((uintptr_t)lit)) return;
     if (!arr_all_num(lit)) return;
@@ -5908,9 +5937,14 @@ static JdbArray* matmul_body(JdbArray* a, JdbArray* b, int32_t transpose_left, c
         jdb_err_set((std::string(fn) + ": two vectors; the dot product is SUM(a * b)").c_str(), 1);
         return jdb_array_new(0);
     }
-    if (!mat_numbers(a, fa) || !mat_numbers(b, fb)) {
-        jdb_err_set((std::string(fn) + ": expected a matrix of numbers").c_str(), 1);
-        return jdb_array_new(0);
+    for (int side = 0; side < 2; side++) {
+        JdbArray* m = side ? b : a;
+        bool flat = side ? fb : fa;
+        if (!flat && refuse_ragged(m, fn)) return jdb_array_new(0);
+        if (!mat_numbers(m, flat)) {
+            jdb_err_set((std::string(fn) + ": expected a matrix of numbers").c_str(), 1);
+            return jdb_array_new(0);
+        }
     }
     JdbMat R = mat_from(b, fb, rb, cb);
     JdbMat L = mat_from(a, fa, ra, ca);
@@ -6053,11 +6087,12 @@ extern "C" JdbArray* jdb_matmul(JdbArray* a, JdbArray* b, int32_t transpose_left
 
 // TRANSPOSE: the columns of a matrix become its rows. A matrix of numbers is
 // copied row by row of the answer, banded across the cores; other cells keep
-// their kind, and a row shorter than the first answers 0 where it has no
-// cell. A flat array answers a copy of itself, as in the interpreter.
+// their kind. Rows of different lengths are refused. A flat array answers a
+// copy of itself, as in the interpreter.
 extern "C" JdbArray* jdb_transpose(JdbArray* arr) {
     return jdb_guard([&]() -> JdbArray* {
         if (!arr) return jdb_array_new(0);
+        if (refuse_ragged(arr, "TRANSPOSE")) return jdb_array_new(0);
         int64_t rows = arr->length;
         if (rows == 0 || !cell_is_arr(arr, 0)) return RtShape::clone(arr);
         int64_t w = ew_matrix_width(arr);
@@ -6092,6 +6127,7 @@ extern "C" {
 
 JdbArray* jdb_array_len_shape(JdbArray* arr) {
     if (!arr) return jdb_array_new(0);
+    if (refuse_ragged(arr, "LENV")) return jdb_array_new(0);
     // Non-nested: return a single-element array with the length
     if (!shape_is_nested(arr)) {
         auto* r = jdb_array_new(1);
@@ -6103,7 +6139,7 @@ JdbArray* jdb_array_len_shape(JdbArray* arr) {
     JdbArray* cur = arr;
     // An array that holds itself would be walked for ever; no real one is
     // that deep.
-    while (cur && cur->length > 0 && r->length < 256) {
+    while (cur && r->length < 256) {
         // Append current length
         union { int64_t i; double d; } u; u.i = 0;
         double val = (double)cur->length;
