@@ -1130,6 +1130,16 @@ struct ScopedLeafTag {
     ScopedLeafTag& operator=(const ScopedLeafTag&) = delete;
 };
 
+// A bool hint member set for one scope, restored when it ends.
+struct ScopedFlag {
+    bool& flag;
+    bool saved;
+    ScopedFlag(bool& f, bool new_val) : flag(f), saved(f) { flag = new_val; }
+    ~ScopedFlag() { flag = saved; }
+    ScopedFlag(const ScopedFlag&) = delete;
+    ScopedFlag& operator=(const ScopedFlag&) = delete;
+};
+
 // The other arm of a branch opened mid-statement: when the scope ends, the
 // block it finished in falls through to `after`, where code goes on.
 struct ScopedJoin {

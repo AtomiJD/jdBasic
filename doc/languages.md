@@ -160,7 +160,7 @@ The native compiler emits a `[warn]` diagnostic when a mixed-element array liter
 
 jdBasic has two scalar numeric types:
 
-* **INTEGER**: signed 64-bit, `-9,223,372,036,854,775,808 … 9,223,372,036,854,775,807`. `DIM x AS INTEGER = value` (or `AS LONG`, `AS INT64`) keeps all 64 bits of a whole number that arrives at run time, from a map field (`m{"id"}`), `CHAN.RECV` or `AWAIT`, on both backends; a DOUBLE drops its fraction (`2.5` gives `2`), `TRUE` gives `1` and a text `0`.
+* **INTEGER**: signed 64-bit, `-9,223,372,036,854,775,808 … 9,223,372,036,854,775,807`. `DIM x AS INTEGER = value` (or `AS LONG`, `AS INT64`) keeps all 64 bits of a whole number that arrives at run time, from a map field (`m{"id"}`), `CHAN.RECV` or `AWAIT`, on both backends; a DOUBLE drops its fraction (`2.5` gives `2`), `TRUE` gives `1` and a text `0`. An array keeps a whole number past 2^53 exactly on both backends: it prints, sorts, compares and goes to JSON as itself, and `+`, `-`, `*`, `MOD` and the bit operators between such an array and whole numbers answer whole numbers. Compiled, a cell read inside an expression (`a[0] + 1`) and `SUM`, `MIN` or `MAX` answer a DOUBLE; read the cell, or `SUM`, `MIN` or `MAX` of an array variable, into an `INTEGER` to keep every digit.
 * **DOUBLE**: IEEE-754 64-bit floating point
 
 ### Literals

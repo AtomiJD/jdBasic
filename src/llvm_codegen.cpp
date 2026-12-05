@@ -623,6 +623,9 @@ void LLVMCodegen::declare_runtime_functions() {
         {i8_ptr_type, i64_type, i32_type}, JD_TAG_ARR);
     reg("jdb_array_min",  "__arr_min",    f64_type, {i8_ptr_type}, JD_TAG_F64);
     reg("jdb_array_max",  "__arr_max",    f64_type, {i8_ptr_type}, JD_TAG_F64);
+    reg("jdb_array_sum_int", "__arr_sum_int", i64_type, {i8_ptr_type}, JD_TAG_I64);
+    reg("jdb_array_min_int", "__arr_min_int", i64_type, {i8_ptr_type}, JD_TAG_I64);
+    reg("jdb_array_max_int", "__arr_max_int", i64_type, {i8_ptr_type}, JD_TAG_I64);
     // Backed by i64, but tagged BOOL so PRINT/STR$ render TRUE/FALSE the way
     // the interpreter does rather than 1/0.
     reg("jdb_array_any",  "ANY",          i64_type, {i8_ptr_type}, JD_TAG_BOOL);
@@ -15552,9 +15555,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             TypedValue obj;
             {
                 ScopedLeafTag _olt(this, owner_keeps_hint(*expr.left) ? m_want_leaf_tag : -1);
-                bool owner_was = m_reading_owner; m_reading_owner = true;
+                ScopedFlag _own(m_reading_owner, true);
                 obj = codegen_expr(*expr.left);
-                m_reading_owner = owner_was;
             }
             std::string field_name = expr.str_val;
             LLVMValueRef obj_ptr = obj.val;
@@ -20408,9 +20410,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         TypedValue obj;
         {
             ScopedLeafTag _olt(this, owner_keeps_hint(*member.left) ? m_call_leaf_tag : -1);
-            bool owner_was = m_reading_owner; m_reading_owner = true;
+            ScopedFlag _own(m_reading_owner, true);
             obj = codegen_expr(*member.left);
-            m_reading_owner = owner_was;
         }
         if (expr_udt_type(*member.left).empty() &&
             (obj.tag == JD_TAG_VM_HANDLE ||
@@ -21859,6 +21860,28 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             return LLVMBuildIntToPtr(builder, v.val, i8_ptr_type, "itoptr");
         return v.val;
     };
+    // SUM, MIN or MAX of an array wanted as a whole number: the runtime adds
+    // or picks the exact numbers, past 2^53 too.
+    if (m_call_leaf_tag == JD_TAG_I64 && (upper == "SUM" || upper == "MIN" || upper == "MAX") &&
+        expr.args.size() == 1 && expr.args[0]) {
+        const Expr& a = *expr.args[0];
+        VarInfo* av = a.kind == ExprKind::VARIABLE ? lookup_var(a.str_val) : nullptr;
+        if (av && av->tag == JD_TAG_ARR) {
+            TypedValue v;
+            {
+                ScopedLeafTag _nl(this, -1);
+                v = codegen_expr(a);
+            }
+            if (v.tag == JD_TAG_ARR) {
+                const char* name = upper == "SUM" ? "__arr_sum_int" : upper == "MIN" ? "__arr_min_int" : "__arr_max_int";
+                auto& fn = runtime_funcs[name];
+                LLVMValueRef args[] = { v.val };
+                LLVMValueRef r = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 1, "red_int");
+                emit_read_err_check();
+                return { r, JD_TAG_I64 };
+            }
+        }
+    }
     // A reduction over one number answers as the interpreter does: the
     // number for SUM, PRODUCT, MEAN, MEDIAN; 0 for VARIANCE and STDEV; its
     // truth for ANY and ALL. The array reducers read it as a pointer.

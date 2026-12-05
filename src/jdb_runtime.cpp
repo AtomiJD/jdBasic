@@ -1750,6 +1750,55 @@ JdbArray* jdb_array_reduce_axis(JdbArray* arr, int64_t dim, int32_t op) {
 double jdb_array_product(JdbArray* arr) { return fold_array(arr, 1, 1.0); }
 double jdb_array_min(JdbArray* arr) { return fold_array(arr, 2, 0.0); }
 double jdb_array_max(JdbArray* arr) { return fold_array(arr, 3, 0.0); }
+
+// SUM, MIN and MAX for a reader that wants a whole number: exact while every
+// leaf is a whole number and a sum does not overflow, else the double answer
+// cut to a whole number.
+static inline int64_t whole_cut(double d) {
+    if (d != d) return 0;
+    if (d >= 9223372036854775807.0) return INT64_MAX;
+    if (d <= -9223372036854775808.0) return INT64_MIN;
+    return (int64_t)d;
+}
+static bool walk_whole_leaves(const JdbArray* a, const std::function<void(int64_t)>& f, int depth = 0) {
+    if (!a) return true;
+    if (depth > 256) return false;
+    for (int64_t i = 0; i < a->length; i++) {
+        int k = cell_kind(a, i);
+        if (k == JD_TAG_ARR) {
+            if (!walk_whole_leaves(decode_inner(a->data[i]), f, depth + 1)) return false;
+            continue;
+        }
+        if (cell_is_int(a, i)) { f(cell_bits(a, i)); continue; }
+        if (!kind_is_num(k)) return false;
+        double d = a->data[i];
+        if (std::trunc(d) != d || d < -9223372036854775808.0 || d >= 9223372036854775808.0) return false;
+        f((int64_t)d);
+    }
+    return true;
+}
+int64_t jdb_array_sum_int(JdbArray* arr) {
+    int64_t s = 0;
+    bool overflow = false;
+    bool whole = walk_whole_leaves(arr, [&](int64_t v) {
+        uint64_t u = (uint64_t)s + (uint64_t)v;
+        int64_t r = (int64_t)u;
+        if (((s ^ r) & (v ^ r)) < 0) overflow = true;
+        s = r;
+    });
+    return whole && !overflow ? s : whole_cut(jdb_array_sum(arr));
+}
+static int64_t whole_extreme(JdbArray* arr, bool largest) {
+    bool seen = false;
+    int64_t m = 0;
+    bool whole = walk_whole_leaves(arr, [&](int64_t v) {
+        if (!seen || (largest ? v > m : v < m)) { m = v; seen = true; }
+    });
+    if (whole) return m;
+    return whole_cut(largest ? jdb_array_max(arr) : jdb_array_min(arr));
+}
+int64_t jdb_array_min_int(JdbArray* arr) { return whole_extreme(arr, false); }
+int64_t jdb_array_max_int(JdbArray* arr) { return whole_extreme(arr, true); }
 int64_t jdb_array_any(JdbArray* arr) { return fold_array(arr, 4, 0.0) != 0.0; }
 
 // Dot product on flat double buffers, past the bridge's
@@ -2047,15 +2096,17 @@ void jdb_tagged_arr_set(int64_t base, int32_t base_tag, int64_t idx, int64_t bit
         if (!arr) return;
         if (idx < 0 || idx >= arr->length) { jdb_index_out_of_bounds(idx); return; }
         // A whole number the double cannot hold keeps its bits in an I64 cell.
-        if (tag == JD_TAG_I64 && !int_exact_as_double(bits) && !known_row(arr, idx)) {
-            jdb_array_set_int(arr, idx, bits);
-            return;
-        }
+        bool int_bits = tag == JD_TAG_I64 && !int_exact_as_double(bits) && !known_row(arr, idx);
         double d;
-        if (tag == JD_TAG_I64 || tag == JD_TAG_BOOL) d = (double)bits;
+        if (int_bits) memcpy(&d, &bits, sizeof d);
+        else if (tag == JD_TAG_I64 || tag == JD_TAG_BOOL) d = (double)bits;
         else memcpy(&d, &bits, sizeof d);
+        // Without memory for the tags the cell keeps the double of the number.
+        if (int_bits && !ensure_tags(arr)) { int_bits = false; d = (double)bits; }
         // A value written back into the cell it was read from stays as it is.
-        if (tag != JD_TAG_STR && memcmp(&arr->data[idx], &d, sizeof d) == 0 && cell_kept(arr, idx)) return;
+        if (int_bits ? cell_is_int(arr, idx) && cell_bits(arr, idx) == bits
+                     : tag != JD_TAG_STR && memcmp(&arr->data[idx], &d, sizeof d) == 0 && cell_kept(arr, idx))
+            return;
         if (write_into_row(arr, idx, d, tag)) return;
         // An array that owns its texts takes a string as its own copy, the way
         // a plain cell write does; any other keeps the pointer it is handed.
@@ -2070,7 +2121,7 @@ void jdb_tagged_arr_set(int64_t base, int32_t base_tag, int64_t idx, int64_t bit
         if (rc_holds_rows(arr)) rc_implicit_overwrite(arr, idx);
         arr->data[idx] = keep_vm_handle(d, tag);
         if (!ensure_tags(arr)) return;
-        int32_t kind = tag == JD_TAG_I64 ? JD_TAG_F64 : tag;
+        int32_t kind = int_bits ? JD_TAG_I64 : tag == JD_TAG_I64 ? JD_TAG_F64 : tag;
         if (kind == JD_TAG_STR || kind == JD_TAG_ARR || kind == JD_TAG_NATIVE_MAP) arr->flags |= 1;
         if (kind == JD_TAG_STR) arr->flags |= 2;
         arr->elem_tags[idx] = (int8_t)kind;
@@ -3621,6 +3672,98 @@ JDB_ARRAY_FF(round, round)
 JDB_ARRAY_FF(trunc, trunc)
 
 // arr OP scalar (recursive for nested arrays, broadcasts scalar to all leaves)
+// ── Whole numbers past 2^53 under an operator ──
+// A number as the operators see it: whole when it is an I64 cell or a
+// double holding a whole number in the int64 range, else its double.
+struct ExactNum {
+    bool whole;
+    int64_t i;
+    double d;
+};
+static inline ExactNum exact_of_double(double d) {
+    bool whole = std::trunc(d) == d && d >= -9223372036854775808.0 && d < 9223372036854775808.0;
+    return { whole, whole ? (int64_t)d : 0, d };
+}
+static inline ExactNum exact_of_cell(const JdbArray* a, int64_t i) {
+    if (cell_is_int(a, i)) {
+        int64_t v = cell_bits(a, i);
+        return { true, v, (double)v };
+    }
+    return exact_of_double(a->data[i]);
+}
+
+// op over two whole numbers as the interpreter computes it: +, - and * stay
+// whole unless they overflow, MOD, integer division, the bit operators and
+// the shifts always do. FALSE when the answer is a double.
+static bool whole_op(int64_t x, int64_t y, int op, int64_t* out) {
+    switch (op) {
+        case 0: { uint64_t u = (uint64_t)x + (uint64_t)y; *out = (int64_t)u; return ((x ^ *out) & (y ^ *out)) >= 0; }
+        case 1: { uint64_t u = (uint64_t)x - (uint64_t)y; *out = (int64_t)u; return ((x ^ y) & (x ^ *out)) >= 0; }
+        case 2: {
+            *out = (int64_t)((uint64_t)x * (uint64_t)y);
+            return x == -1 ? y != INT64_MIN : (x == 0 || *out / x == y);
+        }
+        case 4: *out = x & y; return true;
+        case 5: *out = x | y; return true;
+        case 6: *out = x ^ y; return true;
+        case 7: *out = jdb_num::shift_left(x, y); return true;
+        case 8: *out = jdb_num::shift_right(x, y); return true;
+        case 9: if (y == 0) return false; *out = jdb_num::int_mod(x, y); return true;
+        case 11: if (y == 0 || (x == INT64_MIN && y == -1)) return false; *out = jdb_num::int_div(x, y); return true;
+        default: return false;
+    }
+}
+
+// x against y by their exact values: -1, 0, 1, or 2 when a NaN leaves them
+// unordered.
+static int exact_cmp3(const ExactNum& x, const ExactNum& y) {
+    if (x.whole && y.whole) return x.i < y.i ? -1 : x.i > y.i ? 1 : 0;
+    if (!x.whole && !y.whole) {
+        if (x.d != x.d || y.d != y.d) return 2;
+        return x.d < y.d ? -1 : x.d > y.d ? 1 : 0;
+    }
+    const ExactNum& w = x.whole ? x : y;
+    double d = x.whole ? y.d : x.d;
+    if (d != d) return 2;
+    int c = int_below_double(w.i, d) ? -1
+          : (std::trunc(d) == d && d >= -9223372036854775808.0 && d < 9223372036854775808.0 && (int64_t)d == w.i) ? 0 : 1;
+    return x.whole ? c : -c;
+}
+
+static double exact_cmp(const ExactNum& x, const ExactNum& y, int op) {
+    if (op == 2 || op == 3) return scalar_cmp(x.d, y.d, op);
+    int c = exact_cmp3(x, y);
+    switch (op) {
+        case 0: return c == 0;
+        case 1: return c != 0;
+        case 4: return c == -1;
+        case 5: return c == -1 || c == 0;
+        case 6: return c == 1;
+        case 7: return c == 1 || c == 0;
+        default: return 0.0;
+    }
+}
+
+// Cell p of an answer r: the whole number v, as a double when one holds it
+// exactly, else as an I64 cell.
+static void put_whole(JdbArray* r, int64_t p, int64_t v) {
+    if (int_exact_as_double(v) || !ensure_tags(r)) {
+        r->data[p] = (double)v;
+        if (arr_tagged(r)) r->elem_tags[p] = JD_TAG_F64;
+        return;
+    }
+    memcpy(&r->data[p], &v, sizeof v);
+    r->elem_tags[p] = JD_TAG_I64;
+}
+
+// Cell p of an arithmetic answer from x op y, exact where both are whole.
+static void put_exact_op(JdbArray* r, int64_t p, const ExactNum& x, const ExactNum& y, int op) {
+    int64_t v;
+    if (x.whole && y.whole && whole_op(x.i, y.i, op, &v)) { put_whole(r, p, v); return; }
+    r->data[p] = scalar_op(x.d, y.d, op);
+    if (arr_tagged(r)) r->elem_tags[p] = JD_TAG_F64;
+}
+
 static JdbArray* arr_scalar_op(JdbArray* a, double s, int op, bool scalar_left) {
     if (!a) return jdb_array_new(0);
     NumView nv(a);
@@ -3628,8 +3771,9 @@ static JdbArray* arr_scalar_op(JdbArray* a, double s, int op, bool scalar_left) 
         JdbArray* r = arr_scalar_op(nv.view(a), s, op, scalar_left);
         for (int64_t p : nv.ints) {
             if (p >= r->length) break;
-            double v = cell_num(a, p);
-            r->data[p] = scalar_left ? scalar_op(s, v, op) : scalar_op(v, s, op);
+            ExactNum x = exact_of_cell(a, p), y = exact_of_double(s);
+            if (scalar_left) put_exact_op(r, p, y, x, op);
+            else put_exact_op(r, p, x, y, op);
         }
         return r;
     }
@@ -3654,7 +3798,7 @@ static JdbArray* arr_cmp_scalar(JdbArray* a, double s, int op) {
     if (nv.active) {
         JdbArray* r = arr_cmp_scalar(nv.view(a), s, op);
         for (int64_t p : nv.ints)
-            if (p < r->length) r->data[p] = scalar_cmp(cell_num(a, p), s, op);
+            if (p < r->length) r->data[p] = exact_cmp(exact_of_cell(a, p), exact_of_double(s), op);
         return r;
     }
     if (JdbArray* fast = ew_spread(a, s, op, false, true)) return fast;
@@ -3681,10 +3825,11 @@ static JdbArray* arr_pair(JdbArray* a, JdbArray* b, int op, bool cmp) {
     if (!a || !b) return jdb_array_new(0);
     NumView na(a), nb(b);
     if (na.active || nb.active) {
-        auto at = [](JdbArray* x, int64_t p) { return cell_num(x, p); };
         auto pair_at = [&](JdbArray* r, int64_t p) {
-            if (p < r->length)
-                r->data[p] = cmp ? scalar_cmp(at(a, p), at(b, p), op) : scalar_op(at(a, p), at(b, p), op);
+            if (p >= r->length) return;
+            ExactNum x = exact_of_cell(a, p), y = exact_of_cell(b, p);
+            if (cmp) r->data[p] = exact_cmp(x, y, op);
+            else put_exact_op(r, p, x, y, op);
         };
         bool nums_a = na.active || arr_all_num(a), nums_b = nb.active || arr_all_num(b);
         if (nums_a && nums_b && !arr_nested(a) && !arr_nested(b) && a->length == b->length) {
@@ -3699,12 +3844,13 @@ static JdbArray* arr_pair(JdbArray* a, JdbArray* b, int op, bool cmp) {
             for (int64_t i = 0; i < x->length; i++) t->data[i] = cell_num(x, i);
             return t;
         };
-        JdbArray* ta = na.active ? plain(a) : a;
-        JdbArray* tb = nb.active ? plain(b) : b;
-        JdbArray* r = arr_pair(ta, tb, op, cmp);
-        if (ta != a) { free(ta->data); free(ta); }
-        if (tb != b) { free(tb->data); free(tb); }
-        return r;
+        struct Temp {
+            JdbArray* p = nullptr;
+            ~Temp() { if (p) { free(p->data); free(p); } }
+        } ta, tb;
+        if (na.active) ta.p = plain(a);
+        if (nb.active) tb.p = plain(b);
+        return arr_pair(ta.p ? ta.p : a, tb.p ? tb.p : b, op, cmp);
     }
     if (arr_has_text(a) || arr_has_text(b)) return mixed_pair(a, b, op, cmp);
     if (JdbArray* fast = ew_pair(a, b, op, cmp)) return fast;
