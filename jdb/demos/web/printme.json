@@ -11,7 +11,8 @@
   "users": ["Admin"],
   "order_admin_only": false,
   "nav": [
-    { "path": "/", "label": "Requests" },
+    { "path": "/", "label": "Einreichen" },
+    { "path": "/done", "label": "Erledigt" },
     { "path": "/users", "label": "Users" }
   ]
 }
