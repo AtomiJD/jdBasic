@@ -9218,8 +9218,8 @@ void jdb_hof_set_ret(int32_t tag) { g_hof_ret_tag = tag; g_hof_ret_depth = g_hof
 void jdb_hof_set_fresh(void) { if (g_hof_ret_depth == g_hof_depth) g_hof_ret_fresh = true; }
 
 // Whether the next SELECT or AGG answer goes to a holder that frees its
-// texts: the loop then makes every text cell its own. Read once, by the
-// loop's first step, before it calls anything.
+// texts: the loop then makes every text cell its own. Read once, on entry,
+// before anything else runs, also when an error is pending.
 static thread_local bool g_hof_answer_owned = false;
 void jdb_hof_answer_owned(void) { g_hof_answer_owned = true; }
 static bool hof_take_answer_owned(void) {
@@ -9284,8 +9284,8 @@ static JdbArray* hof_pick(JdbArray* arr, const std::vector<int64_t>& keep) {
 }
 
 JdbArray* jdb_select_fn(JdbMapFn fn, JdbArray* arr) {
+    const bool owned = hof_take_answer_owned();
     return jdb_guard([&]() -> JdbArray* {
-        const bool owned = hof_take_answer_owned();
         if (!arr) return jdb_array_new(0);
         auto* r = jdb_array_new(arr->length);
         std::vector<int8_t> tags((size_t)arr->length, (int8_t)JD_TAG_F64);
@@ -9353,8 +9353,8 @@ JdbArray* jdb_pipe_fn(JdbMapFn fn, JdbArray* arr, int32_t answers_str) {
 // the key array's type (string vs numeric); each result row carries per-cell
 // tags so nested reads (row[0]=key, row[1]=reduced) decode correctly.
 JdbArray* jdb_agg_fn(JdbMapFn reducer, JdbArray* keys, JdbArray* vals, int32_t reduced_tag) {
+    const bool owned = hof_take_answer_owned();
     return jdb_guard([&]() -> JdbArray* {
-        const bool owned = hof_take_answer_owned();
         if (!keys || !vals) return jdb_array_new(0);
         int64_t n = keys->length < vals->length ? keys->length : vals->length;
         std::vector<double> key_cell;               // raw key bits per group
