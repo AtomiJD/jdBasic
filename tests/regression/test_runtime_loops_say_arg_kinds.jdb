@@ -1,0 +1,80 @@
+' A FUNC called by a higher-order builtin gets each argument with the kind
+' the builtin knows it has: AGG hands it the group as an array, REDUCE its
+' accumulator with the start value's kind and then its own answer's, OUTER
+' and SELECT each cell with the cell's kind. A text, an array or a map only
+' reaches a parameter of that kind; a map parameter handed anything else
+' sees an empty map.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Shown(v AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+FUNC Total(g AS ARRAY) AS DOUBLE
+    RETURN SUM(g)
+ENDFUNC
+
+FUNC Doubled(acc AS ARRAY, v AS DOUBLE) AS ARRAY
+    RETURN APPEND(acc, v * 2)
+ENDFUNC
+
+FUNC Joined(acc AS STRING, w AS STRING) AS STRING
+    RETURN acc + w
+ENDFUNC
+
+FUNC Pair(a AS STRING, b AS STRING) AS STRING
+    RETURN a + b
+ENDFUNC
+
+FUNC Times(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
+    RETURN a * b
+ENDFUNC
+
+FUNC Width(w AS STRING) AS INTEGER
+    RETURN LEN(w)
+ENDFUNC
+
+FUNC Keys(m AS MAP) AS INTEGER
+    RETURN LEN(MAP.KEYS(m))
+ENDFUNC
+
+FUNC Cells(r AS ARRAY) AS INTEGER
+    RETURN LEN(r)
+ENDFUNC
+
+DIM keys AS ARRAY = ["a", "b", "a"]
+DIM vals AS ARRAY = [1, 2, 3]
+Check(Shown(AGG(keys, vals, Total@)) = "[[a, 4], [b, 2]]", "AGG hands a FUNC its group as an array")
+
+Check(Shown(REDUCE(Doubled@, [1, 2, 3], [])) = "[2, 4, 6]", "REDUCE with an array accumulator")
+Check(REDUCE(Joined@, ["x", "y", "z"], ">") = ">xyz", "REDUCE with a text accumulator")
+
+Check(Shown(OUTER(["x", "y"], ["1", "2"], Pair@)) = "[[x1, x2], [y1, y2]]", "OUTER over texts")
+Check(Shown(OUTER([1, 2], [3, 4], Times@)) = "[[3, 4], [6, 8]]", "OUTER over numbers")
+
+DIM data AS VARIANT = JSON.PARSE("[""abc"", 5e-310, {""k"": 1, ""j"": 2}, [7, 8, 9]]")
+DIM texts AS VARIANT = JSON.PARSE("[""abc"", ""de""]")
+Check(Shown(SELECT(Width@, texts)) = "[3, 2]", "texts from data reach a text parameter")
+Check(Shown(SELECT(Keys@, data)) = "[0, 0, 2, 0]", "a map parameter takes only maps")
+DIM rows AS VARIANT = JSON.PARSE("[[7, 8, 9], [1]]")
+Check(Shown(SELECT(Cells@, rows)) = "[3, 1]", "rows from data reach an array parameter")
+
+DIM words AS ARRAY = ["ab", "cde"]
+Check(Shown(SELECT(Width@, words)) = "[2, 3]", "SELECT hands texts to a text parameter")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
