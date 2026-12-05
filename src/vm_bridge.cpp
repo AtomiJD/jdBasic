@@ -1591,7 +1591,10 @@ JDRT_API int64_t jdrt_val_arr_get(JdRT handle, int64_t h, int64_t idx) {
             return rt->store_value(Value::make_f64(tensor_cell(it->second, idx)));
         if (it == rt->value_store.end() || it->second.type != ValueType::ARRAY) return 0;
         auto* arr = it->second.as_array();
-        if (idx < 0 || (size_t)idx >= arr->elements.size()) return 0;
+        if (idx < 0 || (size_t)idx >= arr->elements.size()) {
+            rt->last_error = "Array index out of bounds: " + std::to_string(idx);
+            return 0;
+        }
         return rt->store_value(arr->elements[(size_t)idx]);
     }, [] { return 0; });
 }
