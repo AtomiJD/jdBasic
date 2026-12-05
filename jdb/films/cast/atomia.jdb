@@ -205,7 +205,7 @@ FUNC BuildHead(root AS INTEGER, rig AS MAP, skin_mat AS INTEGER) AS INTEGER
     DIM hair AS MAP = FACE3D.HAIR({"fringe": 0.2, "brow": 0.62, "points": 7, "locks": -0.75, "nape": -0.55, "volume": 0.07})
     Fit(root, SCENE.CREATE("geometry", {"positions": hair{"positions"}, "indices": hair{"indices"}}), hair_mat, NO_TURN, WHOLE, NO_TURN)
 
-    ' Two tails of three strands each, a knot with a glowing ring on each
+    ' Two tails of three strands each, moved by four targets, a knot with a glowing ring on each
     ' side, and the back hair combed from the parting to the knots.
     DIM tails AS ARRAY = [0, 0, 0, 0, 0, 0]
     DIM tube_tris AS ARRAY = FIGURE3D.TUBE_INDICES(TAIL_RINGS, TAIL_SIDES)
@@ -218,8 +218,10 @@ FUNC BuildHead(root AS INTEGER, rig AS MAP, skin_mat AS INTEGER) AS INTEGER
     FOR s = 0 TO 1
         DIM side AS DOUBLE = IIF(s = 0, 1, -1)
         FOR k = 0 TO 2
-            tails[s * 3 + k] = SCENE.CREATE("geometry", {"positions": Strand(side, k, 0.0, 0.0, 0.0, 0.0), "indices": tube_tris, "colors": tail_tints})
-            Fit(root, tails[s * 3 + k], tail_mat, NO_TURN, WHOLE, NO_TURN)
+            DIM rest AS ARRAY = Strand(side, k, 0.0, 0.0, 0.0, 0.0)
+            DIM tail_geo AS INTEGER = SCENE.CREATE("geometry", {"positions": rest, "indices": tube_tris, "colors": tail_tints})
+            SCENE.SET(tail_geo, "morph", [{"name": "swing", "positions": (Strand(side, k, 1.0, 0.0, 0.0, 0.0) - rest)}, {"name": "drift", "positions": (Strand(side, k, 0.0, 2.0, 0.0, 0.0) - rest) / 2}, {"name": "fan", "positions": (Strand(side, k, 0.0, 0.0, 1.0, 0.0) - rest)}, {"name": "rise", "positions": (Strand(side, k, 0.0, 0.0, 0.0, 1.0) - rest)}])
+            tails[s * 3 + k] = Fit(root, tail_geo, tail_mat, NO_TURN, WHOLE, NO_TURN)
         NEXT k
         FOR k = 0 TO 5
             DIM lock_geo AS INTEGER = SCENE.CREATE("geometry", {"positions": FIGURE3D.TUBE(BackLock(side, 0.35 + k * 0.42), lock_widths, 0.22, 8, [side * 0.6, 0.5, -0.6]), "indices": lock_tris})
@@ -370,7 +372,7 @@ EXPORT SUB SWAY(rig AS MAP, seconds AS DOUBLE, shove AS DOUBLE, fan AS DOUBLE, r
         FOR k = 0 TO 2
             DIM swing AS DOUBLE = SIN(seconds * 2.4 - k * 0.5 - s * 0.7) * 0.6 - shove * 2
             DIM drift AS DOUBLE = SIN(seconds * 1.7 - k * 0.4 + s) * 0.5
-            SCENE.SET(tails[s * 3 + k], "positions", Strand(side, k, swing, drift + fan * 3, fan, rise + fan * 0.5))
+            SCENE.SET(tails[s * 3 + k], "weights", {"swing": swing, "drift": drift + fan * 3, "fan": fan, "rise": rise + fan * 0.5})
         NEXT k
     NEXT s
 ENDSUB
