@@ -6557,6 +6557,12 @@ static void jdb_value_text(std::string& out, double val, int32_t tag) {
         case JD_TAG_NONE:
             out += "NONE";
             return;
+        case JD_TAG_VM_HANDLE: {
+            // A VM value (a map or an array from JSON.PARSE) is rendered by the VM.
+            const char* vs = g_jdrt_handle ? jdrt_val_to_str(g_jdrt_handle, u.i) : nullptr;
+            if (vs) { out += vs; jdrt_str_free((char*)vs); }
+            return;
+        }
         default:
             jdb_format_double(num, sizeof num, val);
             out += num;
