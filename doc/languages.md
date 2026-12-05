@@ -382,7 +382,9 @@ backends too: `DIM s AS STRING = m{"k"}` holds the text `NONE`, and a later
 
 A text key on an array, a text or a tensor names nothing there and reads
 as `NONE` the same way, so `x{"email"}` on a JSON element that turned
-out to be a string is absent rather than its first character.
+out to be a string is absent rather than its first character. The same
+holds for a text held by a map key, `cfg{"b"}{"n"}` with `cfg{"b"} = "x"`,
+on both backends; a number or `TRUE` there stays `Cannot index into ...`.
 
 
 ## `?.` `?{` `?[`: read into something that may not be there

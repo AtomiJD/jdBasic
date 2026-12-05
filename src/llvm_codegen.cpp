@@ -16506,6 +16506,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                         LLVMValueRef tv_val = LLVMBuildLoad2(builder, i64_type, out, "tv7val");
                         return { tv_val, JD_TAG_RUNTIME, tv_tag };
                     });
+                    // A text the step before read out has no keys and is
+                    // done with.
+                    drop_read_temp(arr_tv);
                     // Every string the bridge reads out is a new buffer; an
                     // array is one only when the base is a VM object (a
                     // native map hands out the array it holds).
@@ -19076,15 +19079,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_unary(const Expr& expr) {
     return operand;
 }
 
-// A field read as the base of a further index step must hold a container.
-// A scalar there is the interpreter's "Cannot index into" error, which the
-// untagged getter raises; it is asked only when the tag says scalar.
+// A field read as the base of a further key read. A number or a boolean
+// there is the interpreter's "Cannot index into" error, which the untagged
+// getter words and the statement raises at once. A text goes on: a key on
+// it reads as NONE.
 void LLVMCodegen::emit_scalar_step_check(LLVMValueRef map_ptr, LLVMValueRef key,
                                          LLVMValueRef tag) {
     auto* gobj = get_runtime_func("__map_get_obj");
     if (!gobj) return;
     LLVMValueRef is_scalar = LLVMConstInt(LLVMInt1TypeInContext(ctx), 0, 0);
-    const int scalar_tags[] = { JD_TAG_I64, JD_TAG_F64, JD_TAG_BOOL, JD_TAG_STR };
+    const int scalar_tags[] = { JD_TAG_I64, JD_TAG_F64, JD_TAG_BOOL };
     for (int st : scalar_tags) {
         LLVMValueRef eq = LLVMBuildICmp(builder, LLVMIntEQ, tag,
             LLVMConstInt(i32_type, st, 0), "step_is");
@@ -19096,7 +19100,8 @@ void LLVMCodegen::emit_scalar_step_check(LLVMValueRef map_ptr, LLVMValueRef key,
     LLVMPositionBuilderAtEnd(builder, bb_err);
     LLVMValueRef args[] = { map_ptr, key };
     LLVMBuildCall2(builder, gobj->fn_type, gobj->fn, args, 2, "");
-    LLVMBuildBr(builder, bb_ok);
+    emit_err_line(m_current_stmt_line);
+    emit_raise_exit();
     LLVMPositionBuilderAtEnd(builder, bb_ok);
 }
 
@@ -23044,10 +23049,22 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 str_key = map_base;
             }
             if (str_key) {
-                TypedValue base = codegen_expr(*arg.left);
+                // The base is read the way a key read reads the step before
+                // it: a number or boolean field there raises.
+                TypedValue base;
+                {
+                    ScopedLeafTag _lt(this, -1);
+                    ScopedPtrResult _pr(this, arg.left->kind == ExprKind::INDEX);
+                    base = codegen_expr(*arg.left);
+                }
                 TypedValue key  = codegen_expr(*arg.right);
                 LLVMValueRef kptr = coerce_to(key, i8_ptr_type);
                 bool base_is_var = (arg.left->kind == ExprKind::VARIABLE);
+                // A text has no keys: the key reads as NONE.
+                if (base.tag == JD_TAG_STR) {
+                    drop_fresh_temp(*arg.left, base);
+                    return { LLVMConstInt(i64_type, 1, 0), JD_TAG_BOOL };
+                }
                 if (base.tag == JD_TAG_NATIVE_MAP ||
                     (base_is_var && (jd_is_f64_tag(base.tag) || base.tag == JD_TAG_I64))) {
                     LLVMValueRef mptr;
@@ -23096,13 +23113,18 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                     LLVMBuildBr(builder, bb_end);
                     LLVMBasicBlockRef vm_end = LLVMGetInsertBlock(builder);
 
-                    // ?{ into an absent base answers absent itself.
+                    // A key on a text reads as NONE; ?{ into an absent base
+                    // answers absent itself.
                     LLVMPositionBuilderAtEnd(builder, bb_oth);
-                    LLVMValueRef oth = LLVMConstInt(i64_type, 0, 0);
+                    LLVMValueRef oth = LLVMBuildICmp(builder, LLVMIntEQ, base.runtime_tag,
+                        LLVMConstInt(i32_type, JD_TAG_STR, 0), "isn_bstr");
                     if (arg.optional)
-                        oth = LLVMBuildZExt(builder, LLVMBuildICmp(builder, LLVMIntEQ, base.runtime_tag,
-                            LLVMConstInt(i32_type, JD_TAG_NONE, 0), "isn_bnone"), i64_type, "isn_o");
+                        oth = LLVMBuildOr(builder, oth, LLVMBuildICmp(builder, LLVMIntEQ, base.runtime_tag,
+                            LLVMConstInt(i32_type, JD_TAG_NONE, 0), "isn_bnone"), "isn_onone");
+                    oth = LLVMBuildZExt(builder, oth, i64_type, "isn_o");
+                    drop_read_temp(base);
                     LLVMBuildBr(builder, bb_end);
+                    bb_oth = LLVMGetInsertBlock(builder);
 
                     LLVMPositionBuilderAtEnd(builder, bb_end);
                     LLVMValueRef phi = LLVMBuildPhi(builder, i64_type, "isn");
