@@ -1,0 +1,69 @@
+' SOLVE and INVERT refuse a matrix that is not square and a right-hand side
+' whose length differs from the matrix, with an error a TRY catches.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC SolveColumnMatrix() AS STRING
+    TRY
+        DIM x AS ARRAY = SOLVE([[1], [2]], [1, 2])
+        RETURN "accepted"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+FUNC InvertColumnMatrix() AS STRING
+    TRY
+        DIM x AS ARRAY = INVERT([[1], [2]])
+        RETURN "accepted"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+FUNC SolveFlatMatrix() AS STRING
+    TRY
+        DIM x AS ARRAY = SOLVE([1, 2], [1, 2])
+        RETURN "accepted"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+FUNC SolveShortB() AS STRING
+    TRY
+        DIM x AS ARRAY = SOLVE([[1, 0], [0, 1]], [1])
+        RETURN "accepted"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+DIM m AS STRING
+m = SolveColumnMatrix()
+Check(INSTR(m, "SOLVE: matrix must be square") >= 0, "SOLVE refuses a 2x1 matrix: " + m)
+m = InvertColumnMatrix()
+Check(INSTR(m, "INVERT: matrix must be square") >= 0, "INVERT refuses a 2x1 matrix: " + m)
+m = SolveFlatMatrix()
+Check(INSTR(m, "SOLVE: matrix must be square") >= 0, "SOLVE refuses a flat array as the matrix: " + m)
+m = SolveShortB()
+Check(INSTR(m, "SOLVE: incompatible dimensions, 2x2 and 1") >= 0, "SOLVE refuses a short right-hand side: " + m)
+
+DIM x AS ARRAY = SOLVE([[2, 0], [0, 4]], [2, 8])
+Check(x[0] = 1 AND x[1] = 2, "SOLVE answers a square system")
+DIM inv AS ARRAY = INVERT([[2, 0], [0, 4]])
+Check(inv[0][0] = 0.5 AND inv[1][1] = 0.25, "INVERT answers a square matrix")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -2016,6 +2016,7 @@ void jdrt_tagged_arr_set(void* rt, int64_t val_bits, int32_t val_tag,
 
 static int rc_kind_of(uintptr_t k);
 static bool rc_owns_texts(uintptr_t k);
+static bool rc_on_owner();
 
 void jdb_map_set_tagged(JdbMap* m, const char* key, double val, int32_t tag);
 void jdb_map_set_bits(JdbMap* m, const char* key, int64_t bits, int32_t tag);
@@ -2133,7 +2134,9 @@ void jdb_tagged_arr_set(int64_t base, int32_t base_tag, int64_t idx, int64_t bit
         if (write_into_row(arr, idx, d, tag)) return;
         // An array that owns its texts takes a string as its own copy, the way
         // a plain cell write does; any other keeps the pointer it is handed.
-        if (tag == JD_TAG_STR && rc_owns_texts((uintptr_t)arr)) {
+        // Off the owner thread the counts are not read: the copy is made
+        // either way, so it may leak but is never freed twice.
+        if (tag == JD_TAG_STR && (!rc_on_owner() || rc_owns_texts((uintptr_t)arr))) {
             char* copy = jdb_str_dup_binary((const char*)(intptr_t)bits);
             memcpy(&d, &copy, sizeof d);
         }
@@ -5440,14 +5443,14 @@ extern "C" void jdb_rc_adopt_cell_read(int64_t parent_bits, int64_t idx, int64_t
 // outside the counts, becomes one of those rows, so writing over the cell
 // or freeing the matrix frees it.
 extern "C" void jdb_array_drop_unstored(JdbArray* arr, int64_t idx, JdbArray* lit) {
-    if (!lit || rc_kind_of((uintptr_t)arr) != JD_TAG_ARR) return;
+    if (!lit || !rc_on_owner() || rc_kind_of((uintptr_t)arr) != JD_TAG_ARR) return;
     bool stored = false;
     if (arr && idx >= 0 && idx < arr->length && arr->data) {
         union { double d; int64_t i; } u; u.d = arr->data[idx];
         stored = (JdbArray*)(intptr_t)u.i == lit;
     }
     if (stored) {
-        if (!g_rc_rule && rc_holds_rows(arr) && rc_on_owner() && !rc_find((uintptr_t)lit) &&
+        if (!g_rc_rule && rc_holds_rows(arr) && !rc_find((uintptr_t)lit) &&
             !(lit->flags & (1 | 8 | JDB_ARR_IMPLICIT_ROW)) && cell_kind(arr, idx) == JD_TAG_ARR) {
             lit->flags |= JDB_ARR_IMPLICIT_ROW;
             lit->parent = arr;
@@ -5470,7 +5473,7 @@ static void rc_drop_cell_text(JdbArray* arr, int64_t idx) {
 }
 
 static void rc_drop_popped_text(const void* arr, const char* s) {
-    if (!s || !g_rc.cap || !rc_ready()) return;
+    if (!s || !g_rc.cap || !rc_ready() || !rc_on_owner()) return;
     RcEntry* e = rc_find((uintptr_t)arr);
     if (!e || e->kind != JD_TAG_ARR || !e->owns_cells) return;
     if (!rc_guest_may_free(e->gen)) {

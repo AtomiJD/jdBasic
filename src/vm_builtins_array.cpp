@@ -812,15 +812,40 @@ void VM::register_array_builtins() {
     });
 
 #ifdef JDB_MCU
+    // The side n of a square matrix argument, refused with the messages of
+    // the Eigen form otherwise. A flat array is a column of its cells.
+    auto square_size = [](const Value& m, const char* fn) -> int {
+        if (!m.as_array()) throw std::runtime_error("expected a matrix argument");
+        require_rectangle(m, fn);
+        int rows, cols; get_2d(m, rows, cols);
+        if (rows > 0 && m.as_array()->elements[0].type != ValueType::ARRAY) cols = 1;
+        if (rows != cols) throw std::runtime_error(std::string(fn) + ": matrix must be square");
+        return rows;
+    };
+    // Cell (r, c) of a square matrix argument; a 1x1 flat array is its one cell.
+    auto square_cell = [](const Value& m, int r, int c) -> double {
+        const Value& row = m.as_array()->elements[r];
+        if (row.type != ValueType::ARRAY) return row.to_double();
+        return row.as_array()->elements[c].to_double();
+    };
+
     // ── SOLVE (Ax=b) ─────────────────────────────────────────
-    register_native("SOLVE", 2, 2, [](const std::vector<Value>& args) -> Value {
-        require_rectangle(args[0], "SOLVE");
-        int n, nc; get_2d(args[0], n, nc);
+    register_native("SOLVE", 2, 2, [square_size, square_cell](const std::vector<Value>& args) -> Value {
+        int n = square_size(args[0], "SOLVE");
         auto* bv = args[1].as_array();
+        if (!bv) throw std::runtime_error("SOLVE: expected a matrix argument");
+        int bn = (int)bv->elements.size();
+        if (bn != n) {
+            std::string bshape = std::to_string(bn);
+            if (bn > 0 && bv->elements[0].type == ValueType::ARRAY)
+                bshape += "x" + std::to_string(bv->elements[0].as_array()->elements.size());
+            throw std::runtime_error("SOLVE: incompatible dimensions, " + std::to_string(n) + "x" +
+                                     std::to_string(n) + " and " + bshape);
+        }
         // Build augmented matrix
         std::vector<std::vector<double>> A(n, std::vector<double>(n + 1));
         for (int i = 0; i < n; i++) {
-            for (int j = 0; j < n; j++) A[i][j] = elem2d(args[0], i, j);
+            for (int j = 0; j < n; j++) A[i][j] = square_cell(args[0], i, j);
             A[i][n] = bv->elements[i].to_double();
         }
         // Gaussian elimination with partial pivoting
@@ -847,13 +872,12 @@ void VM::register_array_builtins() {
     });
 
     // ── INVERT ───────────────────────────────────────────────
-    register_native("INVERT", [](const std::vector<Value>& args) -> Value {
-        require_rectangle(args[0], "INVERT");
-        int n, nc; get_2d(args[0], n, nc);
+    register_native("INVERT", [square_size, square_cell](const std::vector<Value>& args) -> Value {
+        int n = square_size(args[0], "INVERT");
         // Augmented [A|I]
         std::vector<std::vector<double>> A(n, std::vector<double>(2 * n, 0.0));
         for (int i = 0; i < n; i++) {
-            for (int j = 0; j < n; j++) A[i][j] = elem2d(args[0], i, j);
+            for (int j = 0; j < n; j++) A[i][j] = square_cell(args[0], i, j);
             A[i][n + i] = 1.0;
         }
         // Gauss-Jordan
