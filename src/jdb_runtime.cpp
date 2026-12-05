@@ -9076,7 +9076,7 @@ JdbArray* jdb_select_fn(JdbMapFn fn, JdbArray* arr) {
         // the cells there were when they began, as long as they still exist.
         for (int64_t i = 0, n = arr->length; i < n && i < arr->length; i++) {
             hof_publish(arr, i);
-            r->data[i] = call_compiled(fn, arr->data[i]);
+            r->data[i] = call_compiled(fn, cell_num(arr, i));
             int32_t t = hof_answer_tag();
             if (t >= 0) {
                 tags[(size_t)i] = (int8_t)t;
@@ -9107,7 +9107,7 @@ static JdbArray* pipe_cells(JdbMapFn fn, JdbArray* arr, int32_t answers_str) {
             continue;
         }
         hof_publish(arr, i);
-        r->data[i] = call_compiled(fn, arr->data[i]);
+        r->data[i] = call_compiled(fn, cell_num(arr, i));
         int32_t t = answers_str ? JD_TAG_STR : hof_answer_tag();
         if (t >= 0) {
             tags[(size_t)i] = (int8_t)t;
@@ -9245,7 +9245,7 @@ JdbArray* jdb_filter_fn(JdbMapFn fn, JdbArray* arr) {
         HofDepth hof_depth_scope;
         for (int64_t i = 0, n = arr->length; i < n && i < arr->length; i++) {
             hof_publish(arr, i);
-            if (call_compiled(fn, arr->data[i]) != 0.0) keep.push_back(i);
+            if (call_compiled(fn, cell_num(arr, i)) != 0.0) keep.push_back(i);
         }
         return hof_pick(arr, keep);
     }, [] { return jdb_array_new(0); });
@@ -9260,7 +9260,7 @@ static double reduce_from(JdbReduceFn fn, JdbArray* arr, double acc, int64_t fir
     for (int64_t i = first, n = arr->length; i < n && i < arr->length; i++) {
         hof_publish(arr, i);
         set_arg_tags(acc_tag, g_arg_tags[0]);
-        acc = call_compiled(fn, acc, arr->data[i]);
+        acc = call_compiled(fn, acc, cell_num(arr, i));
         int32_t t = hof_answer_tag();
         acc_tag = t >= 0 ? t : JD_TAG_F64;
     }
@@ -9297,7 +9297,7 @@ JdbArray* jdb_take_while_fn(JdbMapFn pred, JdbArray* arr) {
         HofDepth hof_depth_scope;
         for (int64_t i = 0, n = arr->length; i < n && i < arr->length; i++) {
             hof_publish(arr, i);
-            if (call_compiled(pred, arr->data[i]) == 0.0) break;
+            if (call_compiled(pred, cell_num(arr, i)) == 0.0) break;
             keep.push_back(i);
         }
         return hof_pick(arr, keep);
@@ -9313,7 +9313,7 @@ JdbArray* jdb_drop_while_fn(JdbMapFn pred, JdbArray* arr) {
         const int64_t n = arr->length;
         while (start < n && start < arr->length) {
             hof_publish(arr, start);
-            if (call_compiled(pred, arr->data[start]) == 0.0) break;
+            if (call_compiled(pred, cell_num(arr, start)) == 0.0) break;
             start++;
         }
         std::vector<int64_t> keep;
@@ -9342,7 +9342,7 @@ JdbArray* jdb_outer_fn(JdbArray* a, JdbArray* b, JdbReduceFn op) {
             for (int64_t j = 0; j < nb && j < b->length; j++) {
                 g_hof_ret_tag = -1;
                 set_arg_tags(cell_kind(a, i), cell_kind(b, j));
-                row->data[j] = call_compiled(op, a->data[i], b->data[j]);
+                row->data[j] = call_compiled(op, cell_num(a, i), cell_num(b, j));
                 int32_t t = hof_answer_tag();
                 // A text answer may be one of a's or b's own cells: the row
                 // keeps a copy of it.

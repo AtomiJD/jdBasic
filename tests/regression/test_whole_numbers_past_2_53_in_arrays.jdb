@@ -82,6 +82,21 @@ Check(Shown(FLATTEN(rows)) = "[9007199254740993, 1, 2, 3]", "FLATTEN keeps every
 DIM rows_plus AS ARRAY = rows + [1, 2]
 Check(rows_plus[0][1] = 3 AND rows_plus[0][0] > 9000000000000000, "rows with such a cell plus a row")
 
+FUNC NextOf(x AS INTEGER) AS INTEGER
+    RETURN x + 1
+ENDFUNC
+FUNC Halved(x AS DOUBLE) AS DOUBLE
+    RETURN x / 2
+ENDFUNC
+FUNC IsLarge(x AS DOUBLE) AS BOOLEAN
+    RETURN x > 9000000000000000
+ENDFUNC
+DIM nexts AS ARRAY = SELECT(NextOf@, a)
+Check(nexts[1] = 6 AND nexts[0] > 9000000000000000, "SELECT hands such a cell to an INTEGER FUNC")
+DIM halves AS ARRAY = SELECT(Halved@, a)
+Check(halves[1] = 2.5 AND halves[0] > 4500000000000000, "SELECT hands such a cell to a DOUBLE FUNC")
+Check(LEN(FILTER(IsLarge@, a)) = 1, "FILTER sees such a cell as a number")
+
 DIM small AS ARRAY = [9007199254740992, 18014398509481984]
 Check(Shown(small) = "[9007199254740992, 18014398509481984]", "powers of two stay numbers")
 
