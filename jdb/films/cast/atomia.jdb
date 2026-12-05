@@ -1,0 +1,128 @@
+' atomia.jdb - Atomia, the sister of the two: head, hair and two long tails.
+'
+'   DIM her AS MAP = ATOMIA.BUILD(parent)
+'   ATOMIA.FACE(her, {"smile": 1, "blink_l": 1})     an expression by weights
+'   ATOMIA.SWAY(her, seconds, shove)                 tails follow, shove is how
+'                                                   far the head moves sideways
+'
+' The head comes from FACE3D, the tails are tubes of FIGURE3D whose paths
+' are written anew when they sway.
+
+EXPORT MODULE ATOMIA
+
+IMPORT FACE3D
+IMPORT FIGURE3D
+
+DIM HAIR_TINT AS ARRAY = [240, 100, 185]
+DIM TAIL_RINGS AS INTEGER = 28
+DIM TAIL_SIDES AS INTEGER = 10
+
+' The path of one strand of a tail: from its knot out and down, bent by
+' swing (sideways) and swept back by drift.
+FUNC TailPath(side AS DOUBLE, strand AS INTEGER, swing AS DOUBLE, drift AS DOUBLE) AS ARRAY
+    DIM off AS DOUBLE = (strand - 1) * 0.035
+    DIM spread AS DOUBLE = 1 + (strand - 1) * 0.05
+    DIM knot AS ARRAY = [side * 0.175, 0.335, -0.04]
+    DIM ctrl AS ARRAY = [knot[0], knot[1], knot[2], _
+        side * (0.27 + off) * spread + swing * 0.02, 0.36, -0.06 + off, _
+        side * (0.34 + off) * spread + swing * 0.06, 0.2, -0.08 + off + drift * 0.03, _
+        side * (0.33 + off * 1.5) * spread + swing * 0.13, -0.02, -0.07 + off + drift * 0.08, _
+        side * (0.36 + off * 2) * spread + swing * 0.2, -0.24, -0.04 + off + drift * 0.14, _
+        side * (0.42 + off * 2.4) * spread + swing * 0.26, -0.4 + strand * 0.03, 0.0 + off + drift * 0.2]
+    RETURN FIGURE3D.SPLINE(ctrl, TAIL_RINGS)
+ENDFUNC
+
+EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
+    DIM spec AS MAP = FACE3D.CHIBI()
+    DIM head AS MAP = FACE3D.BUILD(spec)
+    DIM root AS INTEGER = SCENE.CREATE("group", {})
+    SCENE.ADD(parent, root)
+    DIM skin_mat AS INTEGER = SCENE.CREATE("lambert", {"color": [246, 222, 208]})
+    DIM line_mat AS INTEGER = SCENE.CREATE("basic", {"color": [46, 30, 58]})
+    DIM brow_mat AS INTEGER = SCENE.CREATE("basic", {"color": [170, 70, 130]})
+    DIM hair_mat AS INTEGER = SCENE.CREATE("lambert", {"color": HAIR_TINT})
+    DIM glow_mat AS INTEGER = SCENE.CREATE("lambert", {"color": [20, 20, 20], "emissive": [80, 255, 190], "emissiveintensity": 1.6})
+    DIM parts AS MAP = head{"parts"}
+    DIM names AS ARRAY = ["skin", "lines", "brows"]
+    DIM paints AS ARRAY = [skin_mat, line_mat, brow_mat]
+    DIM geos AS ARRAY = [0, 0, 0]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 2
+        DIM part AS MAP = parts{names[k]}
+        geos[k] = SCENE.CREATE("geometry", {"positions": part{"positions"}, "indices": part{"indices"}, "normals": part{"normals"}, "colors": part{"colors"}})
+        SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": geos[k], "material": paints[k]}))
+    NEXT k
+    DIM shell AS MAP = head{"inner"}
+    SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("geometry", {"positions": shell{"positions"}, "indices": shell{"indices"}, "colors": shell{"colors"}}), "material": SCENE.CREATE("lambert", {"color": [255, 255, 255], "emissive": [255, 255, 255], "emissiveintensity": 0.25})}))
+    DIM pupils AS MAP = FACE3D.EYES([0, 0])
+    DIM pupil_geo AS INTEGER = SCENE.CREATE("geometry", {"positions": pupils{"positions"}, "indices": pupils{"indices"}, "colors": pupils{"colors"}})
+    SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": pupil_geo, "material": SCENE.CREATE("basic", {"color": [255, 255, 255]})}))
+    DIM hair AS MAP = FACE3D.HAIR({"fringe": 0.2, "brow": 0.62, "points": 7, "locks": -0.75, "nape": -0.55, "volume": 0.07})
+    SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("geometry", {"positions": hair{"positions"}, "indices": hair{"indices"}}), "material": hair_mat}))
+
+    ' Two tails of three strands each, a knot with a glowing tie_ring on each side.
+    DIM tails AS ARRAY = [0, 0, 0, 0, 0, 0]
+    DIM tube_tris AS ARRAY = FIGURE3D.TUBE_INDICES(TAIL_RINGS, TAIL_SIDES)
+    DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 20, "heightsegments": 14})
+    DIM tie_ring AS INTEGER = SCENE.CREATE("torus", {"radius": 1, "tube": 0.3, "radialsegments": 8, "tubularsegments": 24})
+    DIM s AS INTEGER = 0
+    FOR s = 0 TO 1
+        DIM side AS DOUBLE = IIF(s = 0, 1, -1)
+        FOR k = 0 TO 2
+            tails[s * 3 + k] = SCENE.CREATE("geometry", {"positions": Strand(side, k, 0, 0), "indices": tube_tris})
+            SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": tails[s * 3 + k], "material": hair_mat}))
+        NEXT k
+        SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": ball, "material": hair_mat, "position": [side * 0.19, 0.34, -0.04], "scale": [0.05, 0.05, 0.05]}))
+        SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": tie_ring, "material": glow_mat, "position": [side * 0.215, 0.345, -0.045], "rotation": [0, 0, side * -62], "scale": [0.04, 0.04, 0.05]}))
+    NEXT s
+
+    DIM rig AS MAP = {}
+    rig{"root"} = root
+    rig{"head"} = head
+    rig{"geos"} = geos
+    rig{"names"} = names
+    rig{"pupils"} = pupil_geo
+    rig{"tails"} = tails
+    RETURN rig
+ENDFUNC
+
+FUNC Strand(side AS DOUBLE, strand AS INTEGER, swing AS DOUBLE, drift AS DOUBLE) AS ARRAY
+    DIM widths AS ARRAY = FIGURE3D.TAPER(TAIL_RINGS, 0.085 - ABS(strand - 1) * 0.02, 0.35, 0.4)
+    RETURN FIGURE3D.TUBE(TailPath(side, strand, swing, drift), widths, 0.38, TAIL_SIDES, [side * 0.35, 0, 1])
+ENDFUNC
+
+' An expression: weights for the targets of the head.
+EXPORT SUB FACE(rig AS MAP, weights AS MAP)
+    DIM head AS MAP = rig{"head"}
+    DIM parts AS MAP = head{"parts"}
+    DIM geos AS ARRAY = rig{"geos"}
+    DIM names AS ARRAY = rig{"names"}
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 2
+        DIM mixed AS ARRAY = FACE3D.MIX(parts{names[k]}, weights)
+        SCENE.SET(geos[k], "positions", mixed)
+        IF k = 0 THEN SCENE.SET(geos[k], "normals", FACE3D.NORMALS(mixed))
+    NEXT k
+ENDSUB
+
+' Where the eyes look: to the figure's left and up, in radians.
+EXPORT SUB GAZE(rig AS MAP, to_left AS DOUBLE, up AS DOUBLE)
+    DIM pupils AS MAP = FACE3D.EYES([to_left, up])
+    SCENE.SET(rig{"pupils"}, "positions", pupils{"positions"})
+ENDSUB
+
+' The tails at a time: each strand swings a little later than the one
+' before, and all lean against a shove of the head.
+EXPORT SUB SWAY(rig AS MAP, seconds AS DOUBLE, shove AS DOUBLE)
+    DIM tails AS ARRAY = rig{"tails"}
+    DIM s AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR s = 0 TO 1
+        DIM side AS DOUBLE = IIF(s = 0, 1, -1)
+        FOR k = 0 TO 2
+            DIM swing AS DOUBLE = SIN(seconds * 2.4 - k * 0.5 - s * 0.7) * 0.6 - shove * 2
+            DIM drift AS DOUBLE = SIN(seconds * 1.7 - k * 0.4 + s) * 0.5
+            SCENE.SET(tails[s * 3 + k], "positions", Strand(side, k, swing, drift))
+        NEXT k
+    NEXT s
+ENDSUB
