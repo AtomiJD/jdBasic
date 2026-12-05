@@ -14,6 +14,8 @@ IMPORT FACE3D
 IMPORT FIGURE3D
 
 DIM HAIR_TINT AS ARRAY = [240, 100, 185]
+DIM LINE_TINT AS ARRAY = [52, 26, 60]
+DIM LINE_WIDTH AS DOUBLE = 1.6
 DIM TAIL_RINGS AS INTEGER = 28
 DIM TAIL_SIDES AS INTEGER = 10
 
@@ -37,28 +39,35 @@ EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
     DIM head AS MAP = FACE3D.BUILD(spec)
     DIM root AS INTEGER = SCENE.CREATE("group", {})
     SCENE.ADD(parent, root)
-    DIM skin_mat AS INTEGER = SCENE.CREATE("lambert", {"color": [246, 222, 208]})
+    DIM skin_mat AS INTEGER = SCENE.CREATE("toon", {"color": [250, 228, 214], "shadecolor": [232, 184, 186], "steps": 2, "edge": 0.04})
     DIM line_mat AS INTEGER = SCENE.CREATE("basic", {"color": [46, 30, 58]})
     DIM brow_mat AS INTEGER = SCENE.CREATE("basic", {"color": [170, 70, 130]})
-    DIM hair_mat AS INTEGER = SCENE.CREATE("lambert", {"color": HAIR_TINT})
+    DIM hair_mat AS INTEGER = SCENE.CREATE("toon", {"color": HAIR_TINT, "shadecolor": [168, 60, 150], "steps": 2, "edge": 0.03, "highlight": 0.55, "highlightcolor": [255, 205, 235], "highlightsize": 0.16, "highlightband": TRUE})
     DIM glow_mat AS INTEGER = SCENE.CREATE("lambert", {"color": [20, 20, 20], "emissive": [80, 255, 190], "emissiveintensity": 1.6})
     DIM parts AS MAP = head{"parts"}
     DIM names AS ARRAY = ["skin", "lines", "brows"]
     DIM paints AS ARRAY = [skin_mat, line_mat, brow_mat]
     DIM geos AS ARRAY = [0, 0, 0]
+    DIM meshes AS ARRAY = [0, 0, 0]
     DIM k AS INTEGER = 0
     FOR k = 0 TO 2
         DIM part AS MAP = parts{names[k]}
         geos[k] = SCENE.CREATE("geometry", {"positions": part{"positions"}, "indices": part{"indices"}, "normals": part{"normals"}, "colors": part{"colors"}})
-        SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": geos[k], "material": paints[k]}))
+        SCENE.SET(geos[k], "morph", Targets(part))
+        meshes[k] = SCENE.CREATE("mesh", {"geometry": geos[k], "material": paints[k]})
+        SCENE.ADD(root, meshes[k])
     NEXT k
+    DIM skin_part AS MAP = parts{"skin"}
+    SCENE.SET(geos[0], "outlineweights", skin_part{"outlineweights"})
+    SCENE.SET(meshes[0], "outline", LINE_WIDTH)
+    SCENE.SET(meshes[0], "outlinecolor", LINE_TINT)
     DIM shell AS MAP = head{"inner"}
     SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("geometry", {"positions": shell{"positions"}, "indices": shell{"indices"}, "colors": shell{"colors"}}), "material": SCENE.CREATE("lambert", {"color": [255, 255, 255], "emissive": [255, 255, 255], "emissiveintensity": 0.25})}))
     DIM pupils AS MAP = FACE3D.EYES([0, 0])
     DIM pupil_geo AS INTEGER = SCENE.CREATE("geometry", {"positions": pupils{"positions"}, "indices": pupils{"indices"}, "colors": pupils{"colors"}})
     SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": pupil_geo, "material": SCENE.CREATE("basic", {"color": [255, 255, 255]})}))
     DIM hair AS MAP = FACE3D.HAIR({"fringe": 0.2, "brow": 0.62, "points": 7, "locks": -0.75, "nape": -0.55, "volume": 0.07})
-    SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("geometry", {"positions": hair{"positions"}, "indices": hair{"indices"}}), "material": hair_mat}))
+    SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("geometry", {"positions": hair{"positions"}, "indices": hair{"indices"}}), "material": hair_mat, "outline": LINE_WIDTH, "outlinecolor": LINE_TINT}))
 
     ' Two tails of three strands each, a knot with a glowing tie_ring on each side.
     DIM tails AS ARRAY = [0, 0, 0, 0, 0, 0]
@@ -70,7 +79,7 @@ EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
         DIM side AS DOUBLE = IIF(s = 0, 1, -1)
         FOR k = 0 TO 2
             tails[s * 3 + k] = SCENE.CREATE("geometry", {"positions": Strand(side, k, 0, 0), "indices": tube_tris})
-            SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": tails[s * 3 + k], "material": hair_mat}))
+            SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": tails[s * 3 + k], "material": hair_mat, "outline": LINE_WIDTH, "outlinecolor": LINE_TINT}))
         NEXT k
         SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": ball, "material": hair_mat, "position": [side * 0.19, 0.34, -0.04], "scale": [0.05, 0.05, 0.05]}))
         SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": tie_ring, "material": glow_mat, "position": [side * 0.215, 0.345, -0.045], "rotation": [0, 0, side * -62], "scale": [0.04, 0.04, 0.05]}))
@@ -80,6 +89,7 @@ EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
     rig{"root"} = root
     rig{"head"} = head
     rig{"geos"} = geos
+    rig{"meshes"} = meshes
     rig{"names"} = names
     rig{"pupils"} = pupil_geo
     rig{"tails"} = tails
@@ -91,17 +101,33 @@ FUNC Strand(side AS DOUBLE, strand AS INTEGER, swing AS DOUBLE, drift AS DOUBLE)
     RETURN FIGURE3D.TUBE(TailPath(side, strand, swing, drift), widths, 0.38, TAIL_SIDES, [side * 0.35, 0, 1])
 ENDFUNC
 
-' An expression: weights for the targets of the head.
+' The morph targets of a part of the head, as a geometry takes them.
+FUNC Targets(part AS MAP) AS ARRAY
+    DIM moves AS MAP = part{"targets"}
+    DIM turns AS MAP = part{"target_normals"}
+    DIM listed AS ARRAY = []
+    FOR EACH target_name IN MAP.KEYS(moves)
+        listed = APPEND(listed, {"name": target_name, "positions": moves{target_name}, "normals": turns{target_name}})
+    NEXT target_name
+    RETURN listed
+ENDFUNC
+
+' An expression: weights for the targets of the head. Each part takes the
+' weights of the targets it has.
 EXPORT SUB FACE(rig AS MAP, weights AS MAP)
     DIM head AS MAP = rig{"head"}
     DIM parts AS MAP = head{"parts"}
-    DIM geos AS ARRAY = rig{"geos"}
+    DIM meshes AS ARRAY = rig{"meshes"}
     DIM names AS ARRAY = rig{"names"}
     DIM k AS INTEGER = 0
     FOR k = 0 TO 2
-        DIM mixed AS ARRAY = FACE3D.MIX(parts{names[k]}, weights)
-        SCENE.SET(geos[k], "positions", mixed)
-        IF k = 0 THEN SCENE.SET(geos[k], "normals", FACE3D.NORMALS(mixed))
+        DIM part AS MAP = parts{names[k]}
+        DIM moves AS MAP = part{"targets"}
+        DIM own AS MAP = {}
+        FOR EACH target_name IN MAP.KEYS(weights)
+            IF MAP.EXISTS(moves, target_name) THEN own{target_name} = weights{target_name}
+        NEXT target_name
+        SCENE.SET(meshes[k], "weights", own)
     NEXT k
 ENDSUB
 
