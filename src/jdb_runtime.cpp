@@ -1177,7 +1177,7 @@ static thread_local int64_t g_kept_idx = -1;
 static inline bool cell_kept(JdbArray* arr, int64_t idx) {
     // Only a container cell is adopted after the store.
     int kind = cell_kind(arr, idx);
-    bool container = kind == JD_TAG_ARR || kind == JD_TAG_NATIVE_MAP || bits_look_ptr(arr->data[idx]);
+    bool container = kind == JD_TAG_ARR || kind == JD_TAG_NATIVE_MAP;
     if (!container) return true;
     g_kept_arr = arr;
     g_kept_idx = idx;
@@ -1290,12 +1290,11 @@ JdbArray* jdb_array_gather(JdbArray* arr, JdbArray* idx) {
                      [] { return jdb_array_new(0); });
 }
 
-// The gather of a base whose kind only the running program knows: an array,
-// or the pointer bits an untyped slot carries as F64. Any other value has no
-// positions; that is the interpreter's error, and the answer is empty.
+// The gather of a base whose kind only the running program knows: an array.
+// Any other value, a number among them, has no positions; that is the
+// interpreter's error, and the answer is empty.
 JdbArray* jdb_array_gather_tagged(int64_t base, int32_t base_tag, JdbArray* idx) {
-    bool ptr_bits = (uint64_t)base >= 4096 && (uint64_t)base < (1ULL << 47);
-    if (base_tag == JD_TAG_ARR || (base_tag == JD_TAG_F64 && ptr_bits))
+    if (base_tag == JD_TAG_ARR)
         return jdb_array_gather((JdbArray*)(intptr_t)base, idx);
     char msg[160];
     if (base_tag == JD_TAG_I64) {
@@ -1792,16 +1791,9 @@ void jdb_map_set_tagged(JdbMap* m, const char* key, double val, int32_t tag);
 void jdb_map_set_bits(JdbMap* m, const char* key, int64_t bits, int32_t tag);
 
 // A key written on a value whose kind only the running program knows, other
-// than a VM value: a native map takes it, and so does a map an untyped
-// parameter carries as a number; anything else has no keys, as in the
-// interpreter.
+// than a VM value: a native map takes it; anything else, a number among
+// them, has no keys, as in the interpreter.
 void jdb_tagged_key_set(int64_t base, int32_t base_tag, const char* key, int64_t bits, int32_t tag) {
-    // Not every map is in the counts, so pointer bits are taken for a map
-    // unless the counts know them as an array.
-    if (base_tag == JD_TAG_F64 &&
-        (uint64_t)base >= 4096 && (uint64_t)base < (1ULL << 47) &&
-        rc_kind_of((uintptr_t)base) != JD_TAG_ARR)
-        base_tag = JD_TAG_NATIVE_MAP;
     if (base_tag != JD_TAG_NATIVE_MAP || !base) {
         jdb_err_set("Cannot index-assign into this type", 99);
         return;
@@ -1814,10 +1806,17 @@ int64_t jdb_map_count(JdbMap* m);
 
 // The container a value read without its kind names: pointer bits are one,
 // a number is not, and indexing it raises the interpreter's error.
+void* jdb_index_number(double shown);
 void* jdb_index_base(int64_t bits, double shown) {
     guess_note(GS_INDEX_BASE);
     if ((uint64_t)bits >= 4096 && (uint64_t)bits < (1ULL << 47))
         return (void*)(intptr_t)bits;
+    return jdb_index_number(shown);
+}
+
+// An index into a value the compiler knows is a number: the interpreter's
+// error, and no container.
+void* jdb_index_number(double shown) {
     char text[64];
     jdb_num::format_double(text, sizeof(text), shown, g_punct);
     std::string msg = std::string("Cannot index into ") + text;
@@ -1884,13 +1883,10 @@ int64_t jdb_len_bits(double slot) {
     return jdb_array_len((JdbArray*)(intptr_t)c.u);
 }
 
-// The map an f64 slot carries as pointer bits, as an untyped parameter
-// does. A number in the slot, or an array, has no keys: that raises the
-// interpreter's error and answers null.
+// A key written on an f64 slot: the slot holds a number, which has no keys;
+// that raises the interpreter's error and answers null.
 void* jdb_slot_map_for_write(double slot) {
-    union { double d; uint64_t u; } c; c.d = slot;
-    if (c.u >= 4096 && c.u < (1ULL << 47) && rc_kind_of((uintptr_t)c.u) != JD_TAG_ARR)
-        return (void*)(intptr_t)c.u;
+    (void)slot;
     jdb_err_set("Cannot index-assign into this type", 99);
     return nullptr;
 }
@@ -1900,11 +1896,6 @@ void* jdb_slot_map_for_write(double slot) {
 // the bridge; a value without cells is an error, as in the interpreter.
 void jdb_tagged_arr_set(int64_t base, int32_t base_tag, int64_t idx, int64_t bits, int32_t tag) {
     g_kept_arr = nullptr;
-    // An untyped parameter passes a container as a number: the counts say
-    // which kind it is, and one they do not know is taken for an array.
-    if (base_tag == JD_TAG_F64 &&
-        (uint64_t)base >= 4096 && (uint64_t)base < (1ULL << 47))
-        base_tag = rc_kind_of((uintptr_t)base) == JD_TAG_NATIVE_MAP ? JD_TAG_NATIVE_MAP : JD_TAG_ARR;
     if (base_tag == JD_TAG_ARR) {
         JdbArray* arr = (JdbArray*)(intptr_t)base;
         if (!arr) return;
@@ -2006,8 +1997,7 @@ void jdb_tagged_any_set(int64_t base, int32_t base_tag, int64_t key_bits, int32_
     if (!text) {
         jdb_tagged_arr_set(base, base_tag, idx, bits, tag);
         if (jdb_err_code()) return;
-        bool native_arr = base_tag == JD_TAG_ARR ||
-            (base_tag == JD_TAG_F64 && rc_kind_of((uintptr_t)base) == JD_TAG_ARR);
+        bool native_arr = base_tag == JD_TAG_ARR;
         if (literal && native_arr && tag == JD_TAG_ARR)
             jdb_array_drop_unstored((JdbArray*)(intptr_t)base, idx, (JdbArray*)(intptr_t)bits);
         if (adopt && container) {
@@ -2035,8 +2025,8 @@ static int64_t map_origin_of(const JdbMap* m);
 static int64_t map_find_key(const JdbMap* m, const char* key, int32_t* tag, int64_t* bits);
 
 // One step of a chain: (base, base_tag) becomes the container under the key.
-// A VM value answers with a new handle, noted in `temps`. A pointer of
-// unknown kind (F64) takes a text as a map key and a number as a position.
+// A VM value answers with a new handle, noted in `temps`; a cell of a
+// native array steps on with the kind the array gives it.
 static bool chain_step(int64_t& base, int32_t& base_tag, int64_t key_bits, int32_t key_tag,
                        std::vector<int64_t>& temps) {
     std::string key;
@@ -2051,12 +2041,6 @@ static bool chain_step(int64_t& base, int32_t& base_tag, int64_t key_bits, int32
         temps.push_back(child);
         base = child;
         return true;
-    }
-    bool pointer = (uint64_t)base >= 4096 && (uint64_t)base < (1ULL << 47);
-    if (base_tag == JD_TAG_F64 && pointer) {
-        int kind = rc_kind_of((uintptr_t)base);
-        base_tag = kind == JD_TAG_NATIVE_MAP || kind == JD_TAG_ARR ? kind
-                 : text ? JD_TAG_NATIVE_MAP : JD_TAG_ARR;
     }
     if (base_tag == JD_TAG_NATIVE_MAP && base) {
         if (!text) key = std::to_string(idx);
@@ -2085,7 +2069,7 @@ static bool chain_step(int64_t& base, int32_t& base_tag, int64_t key_bits, int32
         void* child = jdb_array_step_write(arr, idx);
         if (!child) return false;
         base = (int64_t)(intptr_t)child;
-        base_tag = (arr->flags & 8) && arr->elem_tags ? arr->elem_tags[idx] : JD_TAG_F64;
+        base_tag = cell_kind(arr, idx);
         return true;
     }
     jdb_err_set("Cannot index-assign into this type", 99);
@@ -2117,8 +2101,7 @@ static int32_t chain_write(int64_t base, int32_t base_tag, const int64_t* key_bi
         if (ok) {
             jdb_tagged_any_set(base, base_tag, key_bits[n - 1], key_tags[n - 1],
                                bits, tag, adopt, literal);
-            bool native_arr = base_tag == JD_TAG_ARR ||
-                (base_tag == JD_TAG_F64 && !text && rc_kind_of((uintptr_t)base) != JD_TAG_NATIVE_MAP);
+            bool native_arr = base_tag == JD_TAG_ARR;
             copied = !jdb_err_code() && !native_arr;
             // A row read out of a matrix is held by the cell it goes to as well.
             if (!jdb_err_code() && native_arr && !adopt && cell_read && tag == JD_TAG_ARR)
@@ -4211,7 +4194,6 @@ static int32_t map_arg_kind(int64_t bits, int32_t tag) {
         udt_is_live((const void*)(intptr_t)bits))
         return JD_TAG_NONE;
     if (tag == JD_TAG_NATIVE_MAP) return JD_TAG_NATIVE_MAP;
-    if (tag == JD_TAG_F64 && rc_kind_of((uintptr_t)bits) != JD_TAG_ARR) return JD_TAG_NATIVE_MAP;
     if ((tag == JD_TAG_I64 || tag == JD_TAG_ARR) &&
         rc_kind_of((uintptr_t)bits) == JD_TAG_NATIVE_MAP)
         return JD_TAG_NATIVE_MAP;
@@ -5664,7 +5646,7 @@ void jdb_print_array_elem(JdbArray* arr, int64_t idx) {
         union { double d; int64_t i; } u; u.d = val;
         const char* s = (const char*)(intptr_t)u.i;
         if (s) jdb_print_str(s);
-    } else if (has_ptr && bits_look_ptr(val)) {
+    } else if (has_ptr) {
         // Nested array - print as [e0, e1, ...]
         union { double d; int64_t i; } u; u.d = val;
         JdbArray* inner = (JdbArray*)(intptr_t)u.i;
@@ -5818,8 +5800,7 @@ void* jdb_array_step_write(JdbArray* arr, int64_t idx) {
             int t = arr->elem_tags[idx];
             container = (t == JD_TAG_ARR || t == JD_TAG_NATIVE_MAP);
         } else {
-            container = (arr->flags & 1) && !(arr->flags & 2) &&
-                        c.u >= 4096 && c.u < (1ULL << 47);
+            container = cell_kind(arr, idx) == JD_TAG_ARR && c.u != 0;
         }
     }
     if (!container) {
@@ -7517,18 +7498,6 @@ JdbArray* jdb_array_iif(JdbArray* cond, int64_t a, int32_t a_tag, int64_t b, int
         g_iif_answer = out;
         return out;
     }, [] { return jdb_array_new(0); });
-}
-
-// Whether bits an untyped parameter carries may be an array: they look like
-// a pointer, not a number, and the counts, when they run, know no other
-// container by them.
-int32_t jdb_bits_may_be_array(int64_t bits) {
-    if ((uint64_t)bits < 4096 || (uint64_t)bits >= (1ULL << 47)) return 0;
-    if (g_rc.cap && rc_ready()) {
-        int kind = rc_kind_of((uintptr_t)bits);
-        return kind == -1 || kind == JD_TAG_ARR;
-    }
-    return 1;
 }
 
 // ISNUM, ISSTR, ISARR - type checking (simplified for native)

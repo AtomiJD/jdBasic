@@ -698,6 +698,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_slot_map_for_write", "__slot_map_for_write", i8_ptr_type, {f64_type}, JD_TAG_NATIVE_MAP);
     reg("jdb_len_bits", "__len_bits", i64_type, {f64_type}, JD_TAG_I64);
     reg("jdb_index_base", "__index_base", i8_ptr_type, {i64_type, f64_type}, JD_TAG_ARR);
+    reg("jdb_index_number", "__index_number", i8_ptr_type, {f64_type}, JD_TAG_ARR);
     reg("jdb_array_cell_is_vm", "__arr_cell_is_vm", i32_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
     reg("jdb_array_cell_row", "__arr_cell_row", i8_ptr_type, {i8_ptr_type, i64_type, f64_type}, JD_TAG_ARR);
     reg("jdb_array_cell_map", "__arr_cell_map", i8_ptr_type, {i8_ptr_type, i64_type, f64_type}, JD_TAG_NATIVE_MAP);
@@ -929,7 +930,6 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_mktemp",  "MKTEMP$",  i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
     reg("jdb_iif",     "IIF",      f64_type, {i64_type, f64_type, f64_type}, JD_TAG_F64);
     reg("jdb_array_iif", "__arr_iif", i8_ptr_type, {i8_ptr_type, i64_type, i32_type, i64_type, i32_type}, JD_TAG_ARR);
-    reg("jdb_bits_may_be_array", "__bits_may_be_array", i32_type, {i64_type}, -1);
     reg("jdb_isnum",   "ISNUM",    i64_type, {f64_type}, JD_TAG_BOOL);
 
     // Bit rotation (2-arg, implicit 64-bit width; 3-arg falls back to VM bridge)
@@ -12307,18 +12307,11 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
     }
 
     VarInfo* vi = lookup_var(stmt.var_name);
-    // A map handed to an untyped parameter lands in an f64 slot with the
-    // pointer bit-punned into it. The read path already decodes that shape;
-    // without the same here, every write through such a parameter was
-    // dropped without a word.
+    // A key or a position written on a variable whose slot holds a number:
+    // the runtime raises the interpreter's error, by the index shape a key
+    // write's or a position write's.
     bool punned_map_slot = false;
     bool punned_arr_slot = false;
-    // A map and an array both arrive in an f64 slot with the pointer punned
-    // in: an untyped parameter, or a FUNC whose array return the caller could
-    // not name. The index shape decides which one it is - a key-shaped index
-    // is a map write, a position an array write. Before this, a literal
-    // position wrote nothing at all and a computed one reached the map setter
-    // with an array pointer.
     if (vi && jd_is_f64_tag(vi->tag) && stmt.index_chain.size() == 1) {
         if (stmt.index_chain[0]->kind == ExprKind::LITERAL_STRING ||
             expr_involves_strings(*stmt.index_chain[0]))
@@ -12645,8 +12638,8 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             LLVMValueRef bits = LLVMBuildLoad2(builder, i64_type, vi->alloca_val, "obj_i64");
             obj_ptr = LLVMBuildIntToPtr(builder, bits, i8_ptr_type, "obj");
         } else if (punned_map_slot) {
-            // The slot is an f64 carrying the pointer bit for bit, or a plain
-            // number, which has no keys; the runtime tells them apart.
+            // An f64 slot holds a number, which has no keys: the runtime
+            // raises the interpreter's error.
             LLVMValueRef d = LLVMBuildLoad2(builder, f64_type, vi->alloca_val, "obj_f64");
             auto& sm = runtime_funcs["__slot_map_for_write"];
             LLVMValueRef sa[] = { d };
@@ -12784,9 +12777,9 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         return;
     }
 
-    // A position on a runtime-tagged slot, or on an array punned into an f64
-    // slot, goes through the tagged setter: it writes a VM array by its handle
-    // and a native array by its pointer, whichever the tag names.
+    // A position on a runtime-tagged slot, or on a number slot, goes through
+    // the tagged setter: it writes a VM array by its handle and a native
+    // array by its pointer, whichever the tag names, and refuses a number.
     if ((vi->tag == JD_TAG_RUNTIME || punned_arr_slot) && stmt.index_chain.size() == 1) {
         LLVMValueRef base_bits;
         LLVMValueRef base_tag;
@@ -12796,9 +12789,8 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
                 ? LLVMBuildLoad2(builder, i32_type, vi->runtime_tag_alloca, "aset_tag")
                 : LLVMConstInt(i32_type, JD_TAG_ARR, 0);
         } else {
-            // The slot may hold a number rather than an array's bits: the
-            // runtime tells them apart by the F64 tag, and a number raises
-            // instead of being written through as an address.
+            // The F64 tag names the number the slot holds, which the
+            // runtime refuses.
             LLVMValueRef d = LLVMBuildLoad2(builder, f64_type, vi->alloca_val, "aset_f64");
             base_bits = pun_f64_to_i64(d);
             base_tag = LLVMConstInt(i32_type, JD_TAG_F64, 0);
@@ -16572,11 +16564,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     expr.left && expr.left->kind == ExprKind::INDEX)
                     return key_read_on_cell(arr_tv, idx_tv.val, want_ptr, leaf_hint, expr.optional);
 
-                // Decode ptr from f64 if needed; a number there is no container
-                // and raises the error.
+                // A variable with a number slot is no container and raises the
+                // error; any other value read as a number is decoded by its bits.
                 LLVMValueRef obj_ptr = arr_tv.val;
                 if (jd_is_f64_tag(arr_tv.tag) || arr_tv.tag == JD_TAG_I64)
-                    obj_ptr = index_base_ptr(arr_tv);
+                    obj_ptr = index_base_ptr(arr_tv, expr.left && expr.left->kind == ExprKind::VARIABLE);
 
                 if (!is_udt) {
                     TypedValue nr = map_null_guard(obj_ptr, expr.optional, [&]() -> TypedValue {
@@ -16936,11 +16928,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 (idx_tv.tag == JD_TAG_I64 || idx_tv.tag == JD_TAG_BOOL || jd_is_f64_tag(idx_tv.tag)))
                 return idx_read_on_cell(arr_tv, coerce_to(idx_tv, i64_type), m_want_leaf_tag);
 
-            // Get array pointer - may need to convert from encoded param; a
-            // number there is no container and raises the error.
+            // A variable with a number slot is no container and raises the
+            // error; any other value read as a number is decoded by its bits.
             LLVMValueRef arr_ptr = arr_tv.val;
             if (jd_is_f64_tag(arr_tv.tag) || arr_tv.tag == JD_TAG_I64)
-                arr_ptr = index_base_ptr(arr_tv);
+                arr_ptr = index_base_ptr(arr_tv, expr.left && expr.left->kind == ExprKind::VARIABLE);
 
             // Fancy/vector indexing: `arr[indices_array]` returns a new
             // array with arr's elements gathered at the given positions
@@ -22776,11 +22768,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             drop_read_temp(av);
             return { phi, JD_TAG_I64 };
         }
-        if (av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL || av.tag == JD_TAG_DATE)
+        if (av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL || av.tag == JD_TAG_DATE ||
+            (av.tag == JD_TAG_F64 && expr.args[0]->kind == ExprKind::VARIABLE))
             return { LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
         if (av.tag == JD_TAG_F64) {
-            // An untyped slot may carry a container's pointer bits or a
-            // number; the runtime tells them apart.
+            // Any other value read as a number may carry a container's
+            // pointer bits; the runtime tells them apart.
             auto& fn = runtime_funcs["__len_bits"];
             LLVMValueRef args[] = { av.val };
             return { LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 1, "blen"), JD_TAG_I64 };
@@ -24142,20 +24135,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             return out;
         }
         // A condition whose kind only the running program knows (a cell, a
-        // map field, an untyped parameter) picks cell by cell when it turns
-        // out to be an array, else answers the arm it chooses. An untyped
-        // parameter carries an array as its pointer bits.
-        if (jd_is_f64_tag(cond.tag) && expr.args[0] && expr.args[0]->kind == ExprKind::VARIABLE &&
-            current_untyped_params.count(expr.args[0]->str_val) && cell_arm(val1) && cell_arm(val2)) {
-            auto& may = runtime_funcs["__bits_may_be_array"];
-            LLVMValueRef bits = pun_f64_to_i64(cond.val);
-            LLVMValueRef is_arr = LLVMBuildICmp(builder, LLVMIntNE,
-                LLVMBuildCall2(builder, may.fn_type, may.fn, &bits, 1, "iif_may"),
-                LLVMConstInt(i32_type, 0, 0), "iif_parr");
-            cond = { bits, JD_TAG_RUNTIME,
-                     LLVMBuildSelect(builder, is_arr, LLVMConstInt(i32_type, JD_TAG_ARR, 0),
-                                     LLVMConstInt(i32_type, JD_TAG_F64, 0), "iif_ptag") };
-        }
+        // map field, a VARIANT parameter) picks cell by cell when it turns
+        // out to be an array, else answers the arm it chooses.
         if (cond.tag == JD_TAG_RUNTIME && cond.runtime_tag && cell_arm(val1) && cell_arm(val2)) {
             LLVMValueRef is_arr = LLVMBuildICmp(builder, LLVMIntEQ, cond.runtime_tag,
                 LLVMConstInt(i32_type, JD_TAG_ARR, 0), "iif_cisarr");
@@ -25733,7 +25714,7 @@ LLVMValueRef LLVMCodegen::gather_at_vm_positions(LLVMValueRef arr_ptr, LLVMValue
     return rc_born(gres, JD_TAG_ARR, true);
 }
 
-LLVMValueRef LLVMCodegen::index_base_ptr(const TypedValue& tv) {
+LLVMValueRef LLVMCodegen::index_base_ptr(const TypedValue& tv, bool number) {
     LLVMValueRef bits, shown;
     if (tv.tag == JD_TAG_I64) {
         bits = tv.val;
@@ -25741,6 +25722,12 @@ LLVMValueRef LLVMCodegen::index_base_ptr(const TypedValue& tv) {
     } else {
         bits = pun_f64_to_i64(tv.val);
         shown = tv.val;
+    }
+    if (number) {
+        auto& nfn = runtime_funcs["__index_number"];
+        LLVMValueRef p = LLVMBuildCall2(builder, nfn.fn_type, nfn.fn, &shown, 1, "inum");
+        emit_err_check();
+        return p;
     }
     auto& fn = runtime_funcs["__index_base"];
     LLVMValueRef args[] = { bits, shown };
