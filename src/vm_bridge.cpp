@@ -1387,6 +1387,11 @@ static JdbMapFwd* value_to_jdbmap(const Value& v) {
             case ValueType::NONE:
                 put_jdbmap(m, entry.first, 0.0, jd_tag(JdTag::NONE));
                 break;
+            case ValueType::FLOAT64:
+                // A date keeps its tag, so the native map still reads it as one.
+                put_jdbmap(m, entry.first, cell.f64,
+                           jd_tag(cell.subtype == ValueSubtype::DATE ? JdTag::DATE : JdTag::F64));
+                break;
             default:
                 put_jdbmap(m, entry.first, cell.to_double(), jd_tag(JdTag::F64));
                 break;

@@ -6492,10 +6492,21 @@ JdbArray* jdb_array_str(JdbArray* arr) {
             }
             // A truth value cell is tagged BOOL, or untagged in an array flagged bool.
             bool is_b = k == JD_TAG_BOOL || (k == JD_TAG_F64 && (arr->flags & 4) && !arr_tagged(arr));
+            // A date cell is tagged DATE, or untagged in an array flagged date.
+            bool is_d = k == JD_TAG_DATE || (k == JD_TAG_F64 && (arr->flags & 16) && !arr_tagged(arr));
+            union { double d; int64_t i; } u; u.d = arr->data[i];
             char* s = k == JD_TAG_STR ? jdb_str_dup_binary(decode_str(arr->data[i]))
+                    : k == JD_TAG_NATIVE_MAP ? jdb_map_str((JdbMap*)(intptr_t)u.i)
+                    : is_d ? jdb_cvdate_num(arr->data[i])
                     : is_b ? jdb_str_bool(arr->data[i] != 0)
                     : kind_is_num(k) ? jdb_str(arr->data[i])
                     : k == JD_TAG_NONE ? _strdup("NONE") : _strdup("");
+            if (k == JD_TAG_VM_HANDLE && g_jdrt_handle) {
+                // A VM value is rendered by the VM, as PRINT of the array does.
+                const char* vs = jdrt_val_to_str(g_jdrt_handle, u.i);
+                if (vs) { free(s); s = _strdup(vs); jdrt_str_free((char*)vs); }
+            }
+            if (!s) s = _strdup("");
             put_kind(r, i, encode_str(s), JD_TAG_STR);
         }
         return settle_kinds(r);

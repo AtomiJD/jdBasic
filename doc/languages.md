@@ -2458,7 +2458,7 @@ an array element by element.
 * **`CSNG(x)`**: Roundtrip through 32-bit float, to force single-precision loss on doubles.
 * **`CDBL(x)`**: Cast to double-precision float.
 * **`CBOOL(x)`**: Returns `0` for zero, `1` for any non-zero value.
-* **`STR$(x) -> string$`**: Converts any value to its string form. `PRINT STR$(x)` shows what `PRINT x` shows, also when `x` is an array that sits in a cell (a row of a matrix, a cell of an `AS ARRAY` parameter, a map field): `[10, 100]`, `[a, b]`, `[TRUE, FALSE]`. A cell that holds `NONE` (a missing map key, the literal `NONE`) renders as `NONE` in `PRINT` and `STR$` on both backends: `[5, NONE, x]`, while a `0` cell stays `0`. A map value that holds `NONE` renders as `NONE` too: `{"k": NONE}`, while a `0` value stays `0`. The array is not changed by the call. A VARIANT that took a whole number from `AWAIT` (`DIM v AS VARIANT = AWAIT t`) renders with all its digits on both backends.
+* **`STR$(x) -> string$`**: Converts any value to its string form. `PRINT STR$(x)` shows what `PRINT x` shows, also when `x` is an array that sits in a cell (a row of a matrix, a cell of an `AS ARRAY` parameter, a map field): `[10, 100]`, `[a, b]`, `[TRUE, FALSE]`. A cell that holds `NONE` (a missing map key, the literal `NONE`) renders as `NONE` in `PRINT` and `STR$` on both backends: `[5, NONE, x]`, while a `0` cell stays `0`. A map value that holds `NONE` renders as `NONE` too: `{"k": NONE}`, while a `0` value stays `0`. A cell that holds a map renders as `PRINT` shows it, also in an array that `JSON.PARSE` gave, and so does a date cell of an array the program built: `[{"n": 1}, 2024-01-15 00:00:00]`. The array is not changed by the call. A VARIANT that took a whole number from `AWAIT` (`DIM v AS VARIANT = AWAIT t`) renders with all its digits on both backends.
 * **`CDATE(str$)`** / **`CVDATE(str$)`**: Parses `"YYYY-MM-DD"` or `"DD.MM.YYYY"`, each optionally with a time, into a `DateTime`. Any other text, such as `"10/05/2026"`, is an error that names it.
 * **`TONUM(str$) -> number`** / **`VAL(str$) -> number`**: Parses a string as a number.
 
@@ -2688,7 +2688,9 @@ a text in another answers each call by its own kind. A date written into a map, 
 literal, stays a date there, and `PRINT` of the map shows its date and time.
 The same holds for a map or an array that `JSON.PARSE` gave: a date written to
 a key, a key of a row, a cell or by `PUSH` stays a date, and `STR$` of such a
-cell or map shows it as `PRINT` does.
+cell or map shows it as `PRINT` does. Such a map still holds the date, at any
+depth, when it is handed to an `AS MAP` parameter, answered by a `FUNC ... AS MAP`
+or put into a `MAP` member of a `TYPE`.
 `IIF` with a date in both arms answers a date. Two kinds of arithmetic act on it
 and they do not agree across a daylight saving change, by design:
 
