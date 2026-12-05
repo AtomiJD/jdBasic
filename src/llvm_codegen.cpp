@@ -15552,9 +15552,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             TypedValue obj;
             {
                 ScopedLeafTag _olt(this, owner_keeps_hint(*expr.left) ? m_want_leaf_tag : -1);
-                bool owner_was = m_reading_owner; m_reading_owner = true;
+                ScopedFlag _own(m_reading_owner, true);
                 obj = codegen_expr(*expr.left);
-                m_reading_owner = owner_was;
             }
             std::string field_name = expr.str_val;
             LLVMValueRef obj_ptr = obj.val;
@@ -20408,9 +20407,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         TypedValue obj;
         {
             ScopedLeafTag _olt(this, owner_keeps_hint(*member.left) ? m_call_leaf_tag : -1);
-            bool owner_was = m_reading_owner; m_reading_owner = true;
+            ScopedFlag _own(m_reading_owner, true);
             obj = codegen_expr(*member.left);
-            m_reading_owner = owner_was;
         }
         if (expr_udt_type(*member.left).empty() &&
             (obj.tag == JD_TAG_VM_HANDLE ||

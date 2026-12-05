@@ -2047,15 +2047,17 @@ void jdb_tagged_arr_set(int64_t base, int32_t base_tag, int64_t idx, int64_t bit
         if (!arr) return;
         if (idx < 0 || idx >= arr->length) { jdb_index_out_of_bounds(idx); return; }
         // A whole number the double cannot hold keeps its bits in an I64 cell.
-        if (tag == JD_TAG_I64 && !int_exact_as_double(bits) && !known_row(arr, idx)) {
-            jdb_array_set_int(arr, idx, bits);
-            return;
-        }
+        bool int_bits = tag == JD_TAG_I64 && !int_exact_as_double(bits) && !known_row(arr, idx);
         double d;
-        if (tag == JD_TAG_I64 || tag == JD_TAG_BOOL) d = (double)bits;
+        if (int_bits) memcpy(&d, &bits, sizeof d);
+        else if (tag == JD_TAG_I64 || tag == JD_TAG_BOOL) d = (double)bits;
         else memcpy(&d, &bits, sizeof d);
+        // Without memory for the tags the cell keeps the double of the number.
+        if (int_bits && !ensure_tags(arr)) { int_bits = false; d = (double)bits; }
         // A value written back into the cell it was read from stays as it is.
-        if (tag != JD_TAG_STR && memcmp(&arr->data[idx], &d, sizeof d) == 0 && cell_kept(arr, idx)) return;
+        if (int_bits ? cell_is_int(arr, idx) && cell_bits(arr, idx) == bits
+                     : tag != JD_TAG_STR && memcmp(&arr->data[idx], &d, sizeof d) == 0 && cell_kept(arr, idx))
+            return;
         if (write_into_row(arr, idx, d, tag)) return;
         // An array that owns its texts takes a string as its own copy, the way
         // a plain cell write does; any other keeps the pointer it is handed.
@@ -2070,7 +2072,7 @@ void jdb_tagged_arr_set(int64_t base, int32_t base_tag, int64_t idx, int64_t bit
         if (rc_holds_rows(arr)) rc_implicit_overwrite(arr, idx);
         arr->data[idx] = keep_vm_handle(d, tag);
         if (!ensure_tags(arr)) return;
-        int32_t kind = tag == JD_TAG_I64 ? JD_TAG_F64 : tag;
+        int32_t kind = int_bits ? JD_TAG_I64 : tag == JD_TAG_I64 ? JD_TAG_F64 : tag;
         if (kind == JD_TAG_STR || kind == JD_TAG_ARR || kind == JD_TAG_NATIVE_MAP) arr->flags |= 1;
         if (kind == JD_TAG_STR) arr->flags |= 2;
         arr->elem_tags[idx] = (int8_t)kind;
@@ -3699,12 +3701,13 @@ static JdbArray* arr_pair(JdbArray* a, JdbArray* b, int op, bool cmp) {
             for (int64_t i = 0; i < x->length; i++) t->data[i] = cell_num(x, i);
             return t;
         };
-        JdbArray* ta = na.active ? plain(a) : a;
-        JdbArray* tb = nb.active ? plain(b) : b;
-        JdbArray* r = arr_pair(ta, tb, op, cmp);
-        if (ta != a) { free(ta->data); free(ta); }
-        if (tb != b) { free(tb->data); free(tb); }
-        return r;
+        struct Temp {
+            JdbArray* p = nullptr;
+            ~Temp() { if (p) { free(p->data); free(p); } }
+        } ta, tb;
+        if (na.active) ta.p = plain(a);
+        if (nb.active) tb.p = plain(b);
+        return arr_pair(ta.p ? ta.p : a, tb.p ? tb.p : b, op, cmp);
     }
     if (arr_has_text(a) || arr_has_text(b)) return mixed_pair(a, b, op, cmp);
     if (JdbArray* fast = ew_pair(a, b, op, cmp)) return fast;
