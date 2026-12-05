@@ -1,0 +1,58 @@
+' A variable DIMmed AS STRING lets go of its old text when it is given a new
+' one, global or local, as a name ending in $ does: the heap stays flat over
+' many assignments.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Shout(a AS STRING) AS STRING
+    RETURN a + "! and some more text to make the leak visible"
+ENDFUNC
+
+DIM g AS STRING = ""
+DIM k AS INTEGER
+
+SUB Fill(n AS INTEGER)
+    DIM l AS STRING = ""
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        l = Shout("alpha")
+        l = l + "x"
+    NEXT
+ENDSUB
+
+' Grows only with a leak: 20000 passes of a lost 60-byte text are over 1 MB.
+FUNC LocalGrowth() AS INTEGER
+    DIM h0 AS INTEGER
+    Fill(2000)
+    h0 = SYS.HEAP()
+    Fill(20000)
+    RETURN SYS.HEAP() - h0
+ENDFUNC
+
+' A global written at the top level, where its old text goes at once.
+FOR k = 1 TO 2000
+    g = Shout("beta")
+    g = g + "y"
+NEXT
+DIM h_top AS INTEGER = SYS.HEAP()
+FOR k = 1 TO 20000
+    g = Shout("beta")
+    g = g + "y"
+NEXT
+Check(SYS.HEAP() - h_top < 262144, "a global AS STRING frees its old text")
+Check(LocalGrowth() < 262144, "a local AS STRING frees its old text")
+Check(LEFT$(g, 4) = "beta", "the global holds its last text")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

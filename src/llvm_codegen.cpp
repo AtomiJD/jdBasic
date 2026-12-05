@@ -10948,7 +10948,6 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
             }
         }
         if (rhs.tag == JD_TAG_STR &&
-            stmt.var_name.back() == '$' &&
             ((owned_str_globals.count(stmt.var_name) && LLVMIsAGlobalVariable(vi->alloca_val)) ||
              (owns_local_string(stmt.var_name) && scopes.back().vars.count(stmt.var_name)))) {
             bool fresh = rhs.owned ||
@@ -12226,7 +12225,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                              rhs.tag == JD_TAG_BOOL;
     // A DIM that runs again (in a loop, or on the next call) releases what
     // the slot held; the owned local tracks the buffer it is given here.
-    if (rhs.tag == JD_TAG_STR && stmt.var_name.back() == '$' && (owns_local_string(stmt.var_name) ||
+    if (rhs.tag == JD_TAG_STR && (owns_local_string(stmt.var_name) ||
                                   (scopes.size() == 1 && owned_str_globals.count(stmt.var_name)))) {
         bool fresh = rhs.owned || expr_yields_fresh_string(*stmt.expr);
         LLVMValueRef text = rhs.val;
@@ -26622,12 +26621,18 @@ static void collect_passthrough_names(const Expr& e, std::unordered_set<std::str
         collect_passthrough_names(*e.left, out);
 }
 
+// A variable that holds a text: a name ending in $, or one DIMmed AS STRING.
+static bool is_text_name(const std::string& name, bool declared_text) {
+    return declared_text || (!name.empty() && name.back() == '$');
+}
+
 void LLVMCodegen::scan_owned_str_globals(const std::vector<StmtPtr>& program) {
     // Escape hatch while the analysis earns trust: compiling with
     // JDB_NO_STROWN set falls back to never releasing, which always works.
     if (std::getenv("JDB_NO_STROWN")) return;
     std::unordered_set<std::string> candidates;
     std::unordered_set<std::string> banned;
+    std::unordered_set<std::string> declared_text;
     bool concurrent = false;
 
     auto passthrough_names = [&](const Expr& e, std::unordered_set<std::string>& out) {
@@ -26660,6 +26665,8 @@ void LLVMCodegen::scan_owned_str_globals(const std::vector<StmtPtr>& program) {
             for (auto& b : s.body) if (b) walk(*b, &own);
             return;
         }
+        if (s.kind == StmtKind::DIM && !locals && s.var_type == VarType::STRING && !stmt_declares_date(s))
+            declared_text.insert(s.var_name);
         if (s.kind == StmtKind::LET || s.kind == StmtKind::ASSIGN || s.kind == StmtKind::DIM) {
             if (!s.var_name.empty() && !(locals && locals->count(s.var_name))) {
                 if (locals && !rc_on) banned.insert(s.var_name);
@@ -26716,7 +26723,8 @@ void LLVMCodegen::scan_owned_str_globals(const std::vector<StmtPtr>& program) {
     if (!concurrent) {
         for (auto& name : candidates)
             if (!banned.count(name))
-                (name.back() == '$' ? owned_str_globals : owned_rt_globals).insert(name);
+                (is_text_name(name, declared_text.count(name) > 0)
+                     ? owned_str_globals : owned_rt_globals).insert(name);
     }
 }
 
@@ -26970,6 +26978,7 @@ void LLVMCodegen::scan_owned_str_locals(const std::vector<StmtPtr>& program) {
         if (fn.is_async_func) return;
         std::unordered_set<std::string> candidates;
         std::unordered_set<std::string> banned;
+        std::unordered_set<std::string> declared_text;
         bool unsafe = false;
         for (auto& p : fn.params()) banned.insert(p.name);
 
@@ -26999,6 +27008,7 @@ void LLVMCodegen::scan_owned_str_locals(const std::vector<StmtPtr>& program) {
                 if (br.condition) scan_calls(*br.condition);
 
             if (s.kind == StmtKind::DIM && !s.var_name.empty()) {
+                if (s.var_type == VarType::STRING && !stmt_declares_date(s)) declared_text.insert(s.var_name);
                 if (s.is_static) banned.insert(s.var_name);
                 else candidates.insert(s.var_name);
             }
@@ -27028,7 +27038,7 @@ void LLVMCodegen::scan_owned_str_locals(const std::vector<StmtPtr>& program) {
 
         std::unordered_set<std::string> owned, owned_rt;
         for (auto& c : candidates)
-            if (!banned.count(c)) (c.back() == '$' ? owned : owned_rt).insert(c);
+            if (!banned.count(c)) (is_text_name(c, declared_text.count(c) > 0) ? owned : owned_rt).insert(c);
         if (!owned.empty()) owned_locals_by_fn[fn.func_name] = owned;
         if (!owned_rt.empty()) owned_rt_locals_by_fn[fn.func_name] = owned_rt;
     };
