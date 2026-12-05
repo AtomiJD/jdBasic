@@ -8321,10 +8321,15 @@ void LLVMCodegen::emit_err_check(const std::function<void()>& on_err) {
     auto ec_it = runtime_funcs.find("__err_rc");
     if (ec_it == runtime_funcs.end()) return;
 
-    // Pull bridge-side errors (set inside jdrt_call_typed_* via VM
-    // exception handling) into g_err_msg so the per-stmt check can see
-    // them uniformly with native-runtime errors. Clear the bridge slot
-    // right after so the next stmt doesn't re-read the same error.
+    emit_bridge_err_pull();
+    emit_err_code_branch(on_err);
+}
+
+// Pull bridge-side errors (set inside jdrt_call_typed_* via VM exception
+// handling) into g_err_msg so the per-stmt check can see them uniformly
+// with native-runtime errors. Clear the bridge slot right after so the next
+// stmt doesn't re-read the same error.
+void LLVMCodegen::emit_bridge_err_pull() {
     auto le_it = runtime_funcs.find("__jdrt_last_error");
     auto cle_it = runtime_funcs.find("__jdrt_clear_last_error");
     auto es_it = runtime_funcs.find("__err_set");
@@ -8350,8 +8355,6 @@ void LLVMCodegen::emit_err_check(const std::function<void()>& on_err) {
 
         LLVMPositionBuilderAtEnd(builder, post_bb);
     }
-
-    emit_err_code_branch(on_err);
 }
 
 // The error-code half of emit_err_check: leaves for the enclosing TRY, the
@@ -9356,6 +9359,8 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
             ScopedLeafTag _lt(this, ret_ty == dyn_ret_ty() ? JD_TAG_RUNTIME : -1);
             rv = codegen_expr(*stmt.expr);
         }
+        // A read that raised in the bridge leaves before the answer does.
+        if (m_raise_pending) emit_read_err_check();
         if (type_report)
             type_note_key("R\t" + upper_name(current_fn_name), rv, stmt.expr.get());
         // An owned local the result may be (a bare read, either side of ??,
@@ -14143,6 +14148,7 @@ void LLVMCodegen::codegen_do_loop(const Stmt& stmt) {
         LLVMPositionBuilderAtEnd(builder, cond_bb);
         TypedValue cond = codegen_expr(*stmt.loop_cond);
         LLVMValueRef cond_i1 = to_i1(cond);
+        if (m_raise_pending) emit_read_err_check();
         if (stmt.is_while)
             LLVMBuildCondBr(builder, cond_i1, body_bb, end_bb);
         else
@@ -14183,6 +14189,7 @@ void LLVMCodegen::codegen_do_loop(const Stmt& stmt) {
                 rc_drain(rcm);
                 TypedValue cond = codegen_expr(*stmt.loop_cond);
                 LLVMValueRef cond_i1 = to_i1(cond);
+                if (m_raise_pending) emit_read_err_check();
                 if (stmt.is_while)
                     LLVMBuildCondBr(builder, cond_i1, body_bb, end_bb);
                 else
@@ -14225,6 +14232,7 @@ void LLVMCodegen::codegen_if(const Stmt& stmt) {
         } else {
             TypedValue cond = codegen_expr(*branch.condition);
             LLVMValueRef cond_i1 = to_i1(cond);
+            if (m_raise_pending) emit_read_err_check();
 
             LLVMBasicBlockRef then_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "if.then");
             LLVMBasicBlockRef else_bb = (i + 1 < stmt.branches.size())
@@ -14256,6 +14264,7 @@ void LLVMCodegen::codegen_switch(const Stmt& stmt) {
     // optionally a "low TO high" range). DEFAULT has both condition and
     // case_labels empty.
     TypedValue switch_val = codegen_expr(*stmt.expr);
+    if (m_raise_pending) emit_read_err_check();
     LLVMBasicBlockRef merge_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "sw.end");
     switch_exits.push_back(merge_bb);
 
@@ -19568,6 +19577,9 @@ LLVMValueRef LLVMCodegen::build_compiled_call_wrapper(const std::string& fn_name
     auto* erc = get_runtime_func("__err_rc");
     auto* ecl = get_runtime_func("__err_clear");
     if (erc && ecl) {
+        // An error the bridge kept during the body (a read in the RETURN
+        // expression) is the caller's too.
+        emit_bridge_err_pull();
         LLVMValueRef code = LLVMBuildCall2(builder, erc->fn_type, erc->fn, nullptr, 0, "cfn_err");
         LLVMValueRef has = LLVMBuildICmp(builder, LLVMIntNE, code,
             LLVMConstInt(i64_type, 0, 0), "cfn_has_err");

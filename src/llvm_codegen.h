@@ -456,6 +456,7 @@ private:
     //   - inside main with no TRY → __throw_uncaught + unreachable
     // The builder is left positioned at the fall-through ok block.
     void emit_err_check(const std::function<void()>& on_err = {});
+    void emit_bridge_err_pull();
     // Record the line an error happened on, for ERL and STACK$. Every place
     // that raises and jumps straight to the handler needs it: such a jump
     // passes no error check, and the check is the only other place that knows.

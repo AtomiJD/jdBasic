@@ -112,5 +112,68 @@ DIM list AS VARIANT = [1, 2]
 PUSH list, 3
 Check(LEN(list) = 3 AND list[2] = 3, "PUSH onto an array in a VARIANT grows it")
 
+FUNC UserName(doc AS MAP) AS VARIANT
+    RETURN doc{"user"}{"name"}
+ENDFUNC
+FUNC GuardedName$(doc AS MAP) AS STRING
+    TRY
+        RETURN doc{"user"}{"name"}
+    CATCH
+        RETURN "caught " + ERRMSG$
+    ENDTRY
+ENDFUNC
+DIM bad_user AS MAP = JSON.PARSE("{""user"": 5}")
+TRY
+    said$ = "read " + STR$(UserName(bad_user))
+CATCH
+    said$ = "err " + ERRMSG$
+ENDTRY
+Check(said$ = "err Cannot index into 5", "a read that raises in RETURN reaches the caller")
+Check(GuardedName$(bad_user) = "caught Cannot index into 5", "a TRY around RETURN catches the read")
+DIM by_name AS MAP = {"f": UserName@}
+DIM call_it AS VARIANT = by_name{"f"}
+TRY
+    said$ = "read " + STR$(call_it(bad_user))
+CATCH
+    said$ = "err " + ERRMSG$
+ENDTRY
+Check(said$ = "err Cannot index into 5", "through a function reference too")
+SLEEP 1
+Check(TRUE, "no error is left over for a later statement")
+
+DIM branch_ran AS BOOLEAN = FALSE
+TRY
+    IF bad_user{"user"}{"mode"} <> "safe" THEN
+        branch_ran = TRUE
+        said$ = JSON.STRINGIFY$(bad_user)
+    ENDIF
+    said$ = "no error"
+CATCH
+    said$ = "err " + ERRMSG$
+ENDTRY
+Check(said$ = "err Cannot index into 5" AND NOT branch_ran, "a read in an IF condition raises before the branch")
+DIM turns AS INTEGER = 0
+TRY
+    DO WHILE bad_user{"user"}{"n"} <> 3
+        turns = turns + 1
+        IF turns > 2 THEN EXITDO
+    LOOP
+    said$ = "no error"
+CATCH
+    said$ = "err " + ERRMSG$
+ENDTRY
+Check(said$ = "err Cannot index into 5" AND turns = 0, "a read in a DO condition raises before the body")
+TRY
+    SWITCH bad_user{"user"}{"kind"}
+        CASE "a"
+            said$ = "case a"
+        DEFAULT
+            said$ = "default"
+    ENDSWITCH
+CATCH
+    said$ = "err " + ERRMSG$
+ENDTRY
+Check(said$ = "err Cannot index into 5", "a read in a SWITCH value raises before a case")
+
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1
