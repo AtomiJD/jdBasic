@@ -60,6 +60,12 @@ Access access_of(Kind k, const std::string& p) {
             if (one_of(p, {"file", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"}))
                 return Access::ReadWrite;
             break;
+        case Kind::Emitter:
+            if (one_of(p, {"rate", "burst", "start", "duration", "life", "lifespread", "radius",
+                           "velocity", "spread", "speedspread", "gravity", "size", "sizeend", "color",
+                           "colorend", "intensity", "opacity", "opacityend", "map", "blending", "seed"}))
+                return Access::ReadWrite;
+            break;
         case Kind::Ambient:
             if (one_of(p, {"color", "intensity"})) return Access::ReadWrite;
             break;
@@ -329,7 +335,7 @@ void detach(int64_t handle, Object& o) {
 }  // namespace
 
 bool is_node(Kind k) {
-    return k == Kind::Scene || k == Kind::Group || k == Kind::Mesh || is_camera(k) || is_light(k);
+    return k == Kind::Scene || k == Kind::Group || k == Kind::Mesh || k == Kind::Emitter || is_camera(k) || is_light(k);
 }
 bool is_camera(Kind k) { return k == Kind::Perspective || k == Kind::Orthographic; }
 bool is_geometry(Kind k) {
@@ -358,6 +364,7 @@ const char* kind_name(Kind k) {
         case Kind::Torus:        return "torus";
         case Kind::Geometry:     return "geometry";
         case Kind::Texture:      return "texture";
+        case Kind::Emitter:      return "emitter";
         case Kind::Ambient:      return "ambient";
         case Kind::Hemisphere:   return "hemisphere";
         case Kind::Directional:  return "directional";
@@ -388,7 +395,7 @@ int64_t create(const std::string& kind, const char* fn) {
                                  Kind::Orthographic, Kind::Box, Kind::Sphere, Kind::Plane, Kind::Cylinder,
                                  Kind::Torus, Kind::Geometry, Kind::Basic, Kind::Normal, Kind::Ambient,
                                  Kind::Hemisphere, Kind::Directional, Kind::Point, Kind::Spot, Kind::Lambert,
-                                 Kind::Phong, Kind::Standard, Kind::Texture};
+                                 Kind::Phong, Kind::Standard, Kind::Texture, Kind::Emitter};
     for (Kind k : kinds) {
         if (kind == kind_name(k)) {
             auto o = std::make_unique<Object>();
@@ -547,6 +554,16 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "bloomradius") { out = {&Object::bloomradius, 0, 1, false}; return true; }
     if (p == "aperture")  { out = {&Object::aperture, 0, 100, false}; return true; }
     if (p == "focus")     { out = {&Object::focus, 0, none, true}; return true; }
+    if (p == "rate") { out = {&Object::rate, 0, 100000, false}; return true; }
+    if (p == "duration") { out = {&Object::duration, 0, none, false}; return true; }
+    if (p == "life") { out = {&Object::life, 0, 1000, true}; return true; }
+    if (p == "lifespread") { out = {&Object::lifespread, 0, 1, false}; return true; }
+    if (p == "radius") { out = {&Object::emit_radius, 0, none, false}; return true; }
+    if (p == "spread") { out = {&Object::spread, 0, 180, false}; return true; }
+    if (p == "speedspread") { out = {&Object::speedspread, 0, 1, false}; return true; }
+    if (p == "size") { out = {&Object::size, 0, none, false}; return true; }
+    if (p == "sizeend") { out = {&Object::sizeend, 0, none, false}; return true; }
+    if (p == "opacityend") { out = {&Object::opacityend, 0, 1, false}; return true; }
     return false;
 }
 
@@ -554,6 +571,9 @@ bool ranged_of(const std::string& p, Ranged& out) {
 double* triple_of(Object& o, const std::string& p) {
     if (p == "target")      return o.target;
     if (p == "groundcolor") return o.groundcolor;
+    if (p == "velocity")    return o.velocity;
+    if (p == "gravity")     return o.gravity;
+    if (p == "colorend")    return o.colorend;
     if (p == "emissive")    return o.emissive;
     if (p == "specular")    return o.specular;
     if (p == "fogcolor")    return o.fogcolor;
@@ -697,6 +717,33 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         return;
     }
     if (p == "color")      { vector_in(v, 3, o.color, p, fn); return; }
+    if (o.kind == Kind::Emitter) {
+        if (p == "map") {
+            if (v.type != Prop::Text) fail(fn, quoted(p) + " of an emitter needs the path of a picture");
+            o.maps[0].path = v.text;
+            return;
+        }
+        if (p == "blending") {
+            if (v.type != Prop::Text || (v.text != "normal" && v.text != "additive"))
+                fail(fn, quoted(p) + " needs \"normal\" or \"additive\"");
+            o.additive = v.text == "additive";
+            return;
+        }
+        if (p == "burst" || p == "seed") {
+            const double most = p == "burst" ? 200000.0 : 2147483647.0;
+            const double n = number_in(v, p, fn);
+            if (!(n >= 0 && n <= most) || n != std::floor(n))
+                fail(fn, quoted(p) + " needs a whole number from 0 to " + plain_number(most));
+            (p == "burst" ? o.burst : o.seed) = n;
+            return;
+        }
+        if (p == "start") {
+            const double n = number_in(v, p, fn);
+            if (!std::isfinite(n)) fail(fn, quoted(p) + " needs a number");
+            o.start = n;
+            return;
+        }
+    }
     if (slot_of(p) >= 0) { set_map(o, slot_of(p), p, v, fn); return; }
     if (o.kind == Kind::Texture) { set_texture(o, p, v, fn); return; }
     if (p == "transparent")   { o.transparent = bool_in(v, p, fn); return; }
@@ -778,6 +825,10 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "castshadow")    return bool_out(o.castshadow);
     if (p == "receiveshadow") return bool_out(o.receiveshadow);
     if (p == "shadowsize")    return number_out(o.shadowsize);
+    if (p == "blending") return text_out(o.additive ? "additive" : "normal");
+    if (p == "burst") return number_out(o.burst);
+    if (p == "seed")  return number_out(o.seed);
+    if (p == "start") return number_out(o.start);
     if (p == "tonemap") return text_out(o.tonemap == 1 ? "reinhard" : o.tonemap == 2 ? "aces" : "");
     if (p == "fog") return text_out(o.fog == 1 ? "linear" : o.fog == 2 ? "exp2" : "");
     if (p == "normalscale") return number_out(o.normalscale);
@@ -1150,6 +1201,9 @@ std::vector<std::string> own_properties(Kind k) {
         case Kind::Geometry:     return {"vertices", "triangles", "bounds"};
         case Kind::Ambient:      return {"color", "intensity"};
         case Kind::Hemisphere:   return {"color", "groundcolor", "intensity"};
+        case Kind::Emitter:      return {"rate", "burst", "start", "duration", "life", "lifespread", "radius",
+                           "velocity", "spread", "speedspread", "gravity", "size", "sizeend", "color",
+                           "colorend", "intensity", "opacity", "opacityend", "map", "blending", "seed"};
         case Kind::Directional:  return {"color", "intensity", "target", "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowbox",
                                          "shadowfar"};
         case Kind::Point:        return {"color", "intensity", "distance", "decay"};

@@ -12,7 +12,7 @@ namespace scene {
 
 enum class Kind { Scene, Group, Mesh, Perspective, Orthographic, Box, Sphere, Plane, Cylinder, Torus,
                   Geometry, Basic, Normal, Ambient, Hemisphere, Directional, Point, Spot, Lambert, Phong,
-                  Standard, Texture };
+                  Standard, Texture, Emitter };
 
 // The triangles of a geometry, as the backend draws them.
 struct Shape {
@@ -98,6 +98,11 @@ struct Object {
     bool transparent = false;
     bool frustumculled = true;
     bool castshadow = false, receiveshadow = false;
+    // an emitter
+    double rate = 10, burst = 0, start = 0, duration = 0, life = 1, lifespread = 0, emit_radius = 0;
+    double velocity[3] = {0, 1, 0}, gravity[3] = {0, 0, 0}, colorend[3] = {255, 255, 255};
+    double spread = 0, speedspread = 0, size = 0.1, sizeend = 0.1, opacityend = 0, seed = 0;
+    bool additive = false;
     double shadowsize = 1024, shadowbias = 0.002, shadowsoft = 1, shadowbox = 10, shadowfar = 50;
 
     int fog = 0;  // 0 none, 1 linear, 2 exp2
@@ -180,7 +185,7 @@ std::vector<std::string> own_properties(Kind k);
 struct Stats {
     int64_t draw_calls = 0, triangles = 0, skipped = 0, culled = 0, lights = 0, programs = 0;
     double cpu_ms = 0, gpu_ms = -1;
-    int64_t texture_bytes = 0, shadow_maps = 0, shadow_calls = 0;
+    int64_t texture_bytes = 0, shadow_maps = 0, shadow_calls = 0, particles = 0;
     bool lens = false;
     std::vector<std::string> warnings;
     int64_t warning_count = 0;

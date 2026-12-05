@@ -38,6 +38,7 @@ extern uint64_t gl_context_generation();
 #define GL_INFO_LOG_LENGTH  0x8B84
 #define GL_ARRAY_BUFFER     0x8892
 #define GL_STATIC_DRAW      0x88E4
+#define GL_DYNAMIC_DRAW     0x88E8
 #endif
 #ifndef GL_FRAMEBUFFER
 #define GL_FRAMEBUFFER           0x8D40
@@ -148,6 +149,9 @@ struct GlFunctions {
     void   (APIENTRY *SamplerParameteri)(GLuint, GLenum, GLint);
     void   (APIENTRY *BlendFuncSeparate)(GLenum, GLenum, GLenum, GLenum);
     void   (APIENTRY *Uniform1fv)(GLint, GLsizei, const GLfloat*);
+    void   (APIENTRY *BufferSubData)(GLenum, BufferSize, BufferSize, const void*);
+    void   (APIENTRY *VertexAttribDivisor)(GLuint, GLuint);
+    void   (APIENTRY *DrawArraysInstanced)(GLenum, GLint, GLsizei, GLsizei);
     void   (APIENTRY *FramebufferTexture2D)(GLenum, GLenum, GLenum, GLuint, GLint);
     // The timer query is not in every context; these four may be null.
     void   (APIENTRY *GenQueries)(GLsizei, GLuint*);
@@ -212,6 +216,20 @@ struct LensTarget {
     bool floats = false, ready = false;
 };
 
+// The records of an emitter's particles: the burst first, then the stream,
+// the particle k of it in the slot k modulo stream_slots.
+struct GpuEmitter {
+    GLuint vao = 0, buffer = 0;
+    int64_t slots = 0, stream_slots = 0, first = 0, last = -1;
+    std::vector<double> made_for;
+};
+
+struct ParticleProgram {
+    GLuint id = 0;
+    GLint u_world = -1, u_view = -1, u_proj = -1, u_now = -1, u_gravity = -1, u_from = -1, u_to = -1, u_how = -1;
+    GLint u_fog = -1, u_fog_color = -1, u_map = -1;
+};
+
 // What lives in one GL context. It is rebuilt when another context is current.
 struct Context {
     SDL_GLContext owner = nullptr;
@@ -225,6 +243,8 @@ struct Context {
     std::unordered_map<int, GLuint> samplers;
     ShadowTarget shadow[kMostShadows];
     LensTarget lens;
+    std::unordered_map<int64_t, GpuEmitter> emitters;
+    ParticleProgram particles;
     GLuint checker = 0;
     GLuint timer = 0;
     bool timer_waits = false;
@@ -395,6 +415,7 @@ void load_functions(const char* fn) {
     LOAD(RenderbufferStorage) LOAD(FramebufferRenderbuffer) LOAD(CheckFramebufferStatus)
     LOAD(ActiveTexture) LOAD(GenSamplers) LOAD(BindSampler) LOAD(SamplerParameteri) LOAD(BlendFuncSeparate)
     LOAD(Uniform1fv) LOAD(FramebufferTexture2D)
+    LOAD(BufferSubData) LOAD(VertexAttribDivisor) LOAD(DrawArraysInstanced)
     #undef LOAD
     #define LOAD_IF_THERE(name) gl.name = (decltype(gl.name))SDL_GL_GetProcAddress("gl" #name);
     LOAD_IF_THERE(GenQueries) LOAD_IF_THERE(BeginQuery) LOAD_IF_THERE(EndQuery) LOAD_IF_THERE(GetQueryObjectui64v)
@@ -610,6 +631,13 @@ void drop_freed_geometries() {
         if (o && is_geometry(o->kind)) { ++it; continue; }
         delete_geometry(it->second);
         it = g_context.geometries.erase(it);
+    }
+    for (auto it = g_context.emitters.begin(); it != g_context.emitters.end();) {
+        const Object* o = find(it->first);
+        if (o && o->kind == Kind::Emitter) { ++it; continue; }
+        gl.DeleteVertexArrays(1, &it->second.vao);
+        gl.DeleteBuffers(1, &it->second.buffer);
+        it = g_context.emitters.erase(it);
     }
 }
 
@@ -1821,6 +1849,279 @@ void make_shadows(int64_t root) {
     gl.ActiveTexture(GL_TEXTURE0);
 }
 
+const char* kParticleVertex =
+    "layout(location = 0) in vec4 aBorn;\n"
+    "layout(location = 1) in vec4 aGo;\n"
+    "uniform mat4 uWorld;\n"
+    "uniform mat4 uView;\n"
+    "uniform mat4 uProj;\n"
+    "uniform vec4 uNow;\n"
+    "uniform vec4 uGravity;\n"
+    "out vec2 vUv;\n"
+    "out float vShare;\n"
+    "out float vDepth;\n"
+    "void main() {\n"
+    "    float age = uNow.x - aBorn.w;\n"
+    "    vUv = vec2(0.0);\n"
+    "    vShare = 0.0;\n"
+    "    vDepth = 0.0;\n"
+    "    if (aGo.w <= 0.0 || age < 0.0 || age >= aGo.w) {\n"
+    "        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);\n"
+    "        return;\n"
+    "    }\n"
+    "    int id = gl_VertexID;\n"
+    "    vec2 corner = vec2((id == 1 || id == 2 || id == 4) ? 1.0 : 0.0, (id == 2 || id == 4 || id == 5) ? 1.0 : 0.0);\n"
+    "    vShare = age / aGo.w;\n"
+    "    vec4 place = uWorld * vec4(aBorn.xyz + aGo.xyz * age, 1.0);\n"
+    "    place.xyz += uGravity.xyz * (0.5 * age * age);\n"
+    "    vec4 seen = uView * place;\n"
+    "    seen.xy += (corner - 0.5) * mix(uNow.y, uNow.z, vShare);\n"
+    "    vDepth = -seen.z;\n"
+    "    vUv = corner;\n"
+    "    gl_Position = uProj * seen;\n"
+    "}\n";
+
+// uHow: 1 with a picture, the most a channel shows, 1 for additive.
+const char* kParticleFragment =
+    "in vec2 vUv;\n"
+    "in float vShare;\n"
+    "in float vDepth;\n"
+    "uniform vec4 uFrom;\n"
+    "uniform vec4 uTo;\n"
+    "uniform vec4 uHow;\n"
+    "uniform vec4 uFog;\n"
+    "uniform vec4 uFogColor;\n"
+    "uniform sampler2D uMap;\n"
+    "out vec4 fragColor;\n"
+    "float fogShare(float d) {\n"
+    "    if (uFog.x < 0.5) return 0.0;\n"
+    "    if (uFog.x < 1.5) return clamp((d - uFog.y) / (uFog.z - uFog.y), 0.0, 1.0);\n"
+    "    float e = uFog.w * d;\n"
+    "    return 1.0 - exp(-e * e);\n"
+    "}\n"
+    "void main() {\n"
+    "    vec4 c = mix(uFrom, uTo, vShare);\n"
+    "    if (uHow.x > 0.5) c *= texture(uMap, vUv);\n"
+    "    vec3 shown = min(c.rgb, vec3(uHow.y));\n"
+    "    float fog = fogShare(vDepth);\n"
+    "    if (uHow.z > 0.5) fragColor = vec4(shown * (c.a * (1.0 - fog)), 1.0);\n"
+    "    else fragColor = vec4(mix(shown, uFogColor.rgb, fog), c.a);\n"
+    "}\n";
+
+const int64_t kMostInEmitter = 200000, kMostParticles = 1000000;
+const int kParticleFloats = 8;
+
+uint64_t mixed(uint64_t x) {
+    x += 0x9E3779B97F4A7C15ull;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+    return x ^ (x >> 31);
+}
+
+// The number `which` (0 to 6) of the particle `number` of an emitter with `seed`, from 0 up to 1.
+double drawn(uint64_t seed, uint64_t number, uint64_t which) {
+    const uint64_t x = mixed(mixed(seed) ^ mixed(number * 8u + which + 0x51ull));
+    return (double)(x >> 11) * (1.0 / 9007199254740992.0);
+}
+
+double life_of(const Object& e, uint64_t number) {
+    return e.life * (1.0 - e.lifespread * drawn((uint64_t)e.seed, number, 3));
+}
+
+// What a particle is born with: its place, the time of its birth after
+// "start", its velocity and its life.
+void particle_record(const Object& e, uint64_t number, double born, float out[kParticleFloats]) {
+    const uint64_t seed = (uint64_t)e.seed;
+    const double two_pi = 6.283185307179586;
+    const double speed = std::sqrt(e.velocity[0] * e.velocity[0] + e.velocity[1] * e.velocity[1] +
+                                   e.velocity[2] * e.velocity[2]);
+    double w[3] = {0, 1, 0};
+    if (speed > 0) for (int i = 0; i < 3; i++) w[i] = e.velocity[i] / speed;
+    const double a[3] = {std::fabs(w[0]) < 0.9 ? 1.0 : 0.0, std::fabs(w[0]) < 0.9 ? 0.0 : 1.0, 0.0};
+    double u[3] = {a[1] * w[2] - a[2] * w[1], a[2] * w[0] - a[0] * w[2], a[0] * w[1] - a[1] * w[0]};
+    const double u_long = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+    for (double& c : u) c /= u_long;
+    const double t[3] = {w[1] * u[2] - w[2] * u[1], w[2] * u[0] - w[0] * u[2], w[0] * u[1] - w[1] * u[0]};
+    const double cos_most = std::cos(e.spread * two_pi / 360.0);
+    const double cos_off = 1.0 - drawn(seed, number, 0) * (1.0 - cos_most);
+    const double sin_off = std::sqrt(std::max(0.0, 1.0 - cos_off * cos_off));
+    const double around = two_pi * drawn(seed, number, 1);
+    const double fast = speed * (1.0 - e.speedspread * drawn(seed, number, 2));
+    const double far_out = e.emit_radius * std::cbrt(drawn(seed, number, 4));
+    const double up = 1.0 - 2.0 * drawn(seed, number, 5);
+    const double flat = std::sqrt(std::max(0.0, 1.0 - up * up));
+    const double turn = two_pi * drawn(seed, number, 6);
+    out[0] = (float)(far_out * flat * std::cos(turn));
+    out[1] = (float)(far_out * up);
+    out[2] = (float)(far_out * flat * std::sin(turn));
+    out[3] = (float)born;
+    for (int i = 0; i < 3; i++)
+        out[4 + i] = (float)(fast * (w[i] * cos_off + (u[i] * std::cos(around) + t[i] * std::sin(around)) * sin_off));
+    out[7] = (float)life_of(e, number);
+}
+
+void particle_program(const char* fn) {
+    ParticleProgram& p = g_context.particles;
+    if (p.id) return;
+    p.id = link_program(kParticleVertex, kParticleFragment, fn);
+    p.u_world = gl.GetUniformLocation(p.id, "uWorld");
+    p.u_view = gl.GetUniformLocation(p.id, "uView");
+    p.u_proj = gl.GetUniformLocation(p.id, "uProj");
+    p.u_now = gl.GetUniformLocation(p.id, "uNow");
+    p.u_gravity = gl.GetUniformLocation(p.id, "uGravity");
+    p.u_from = gl.GetUniformLocation(p.id, "uFrom");
+    p.u_to = gl.GetUniformLocation(p.id, "uTo");
+    p.u_how = gl.GetUniformLocation(p.id, "uHow");
+    p.u_fog = gl.GetUniformLocation(p.id, "uFog");
+    p.u_fog_color = gl.GetUniformLocation(p.id, "uFogColor");
+    p.u_map = gl.GetUniformLocation(p.id, "uMap");
+}
+
+// Writes the records of the stream particles first to last into their slots.
+void fill_stream(const Object& e, const GpuEmitter& g, int64_t first, int64_t last) {
+    if (last < first) return;
+    const int64_t burst = (int64_t)e.burst;
+    std::vector<float> rows;
+    int64_t k = first;
+    while (k <= last) {
+        const int64_t slot = k % g.stream_slots;
+        const int64_t run = std::min(last - k + 1, g.stream_slots - slot);
+        rows.resize((size_t)run * kParticleFloats);
+        for (int64_t i = 0; i < run; i++)
+            particle_record(e, (uint64_t)(burst + k + i), (double)(k + i) / e.rate, rows.data() + (size_t)i * kParticleFloats);
+        gl.BufferSubData(GL_ARRAY_BUFFER, (BufferSize)((burst + slot) * kParticleFloats * (int64_t)sizeof(float)),
+                         (BufferSize)(rows.size() * sizeof(float)), rows.data());
+        k += run;
+    }
+}
+
+// Draws the particles an emitter has alive at the clock's time.
+void draw_emitter(int64_t handle, const Object& e, const double world[16], const double view[16],
+                  const double projection[16]) {
+    const double now = clock_now() - e.start;
+    const double longest = e.duration > 0 ? std::min(e.life, e.duration) : e.life;
+    const int64_t burst = (int64_t)e.burst;
+    if ((double)burst + e.rate * longest > (double)kMostInEmitter) {
+        warn(label_of(handle) + ": more than " + std::to_string(kMostInEmitter) + " particles alive at once, not drawn");
+        return;
+    }
+    if (g_stats.particles >= kMostParticles) {
+        warn(label_of(handle) + ": the drawing has " + std::to_string(kMostParticles) + " particles, this emitter is left out");
+        return;
+    }
+    if (!(now >= 0) || !std::isfinite(now)) return;
+
+    // The stream particles that can be alive: born after now - life, up to now.
+    int64_t first = 0, last = -1;
+    if (e.rate > 0 && now * e.rate < 9.0e15) {
+        last = (int64_t)std::floor(now * e.rate);
+        if (e.duration > 0) last = std::min(last, (int64_t)std::ceil(e.duration * e.rate) - 1);
+        first = std::max<int64_t>(0, (int64_t)std::floor((now - e.life) * e.rate) + 1);
+    }
+    const bool burst_alive = burst > 0 && now < e.life;
+    int64_t alive = 0;
+    if (e.lifespread > 0) {
+        if (burst_alive)
+            for (int64_t j = 0; j < burst; j++) alive += now < life_of(e, (uint64_t)j) ? 1 : 0;
+        for (int64_t k = first; k <= last; k++)
+            alive += now - (double)k / e.rate < life_of(e, (uint64_t)(burst + k)) ? 1 : 0;
+    } else {
+        alive = (burst_alive ? burst : 0) + std::max<int64_t>(0, last - first + 1);
+    }
+    if (alive == 0) return;
+
+    GpuEmitter& g = g_context.emitters[handle];
+    const std::vector<double> made_for = {e.seed, e.rate, e.burst, e.duration, e.life, e.lifespread, e.emit_radius,
+                                          e.velocity[0], e.velocity[1], e.velocity[2], e.spread, e.speedspread};
+    const int64_t stream_slots = e.rate > 0 ? (int64_t)std::floor(e.rate * longest) + 2 : 0;
+    if (!g.vao) {
+        gl.GenVertexArrays(1, &g.vao);
+        gl.GenBuffers(1, &g.buffer);
+        gl.BindVertexArray(g.vao);
+        gl.BindBuffer(GL_ARRAY_BUFFER, g.buffer);
+        const GLsizei stride = (GLsizei)(kParticleFloats * sizeof(float));
+        for (GLuint at = 0; at < 2; at++) {
+            gl.EnableVertexAttribArray(at);
+            gl.VertexAttribPointer(at, 4, GL_FLOAT, GL_FALSE, stride, (const void*)(size_t)(at * 4 * sizeof(float)));
+            gl.VertexAttribDivisor(at, 1);
+        }
+    }
+    gl.BindVertexArray(g.vao);
+    gl.BindBuffer(GL_ARRAY_BUFFER, g.buffer);
+    if (g.made_for != made_for) {
+        g.made_for = made_for;
+        g.stream_slots = stream_slots;
+        g.slots = burst + stream_slots;
+        const std::vector<float> nothing((size_t)g.slots * kParticleFloats, 0.0f);
+        gl.BufferData(GL_ARRAY_BUFFER, (BufferSize)(nothing.size() * sizeof(float)), nothing.data(), GL_DYNAMIC_DRAW);
+        if (burst > 0) {
+            std::vector<float> rows((size_t)burst * kParticleFloats);
+            for (int64_t j = 0; j < burst; j++) particle_record(e, (uint64_t)j, 0.0, rows.data() + (size_t)j * kParticleFloats);
+            gl.BufferSubData(GL_ARRAY_BUFFER, 0, (BufferSize)(rows.size() * sizeof(float)), rows.data());
+        }
+        g.first = 0;
+        g.last = -1;
+    }
+    if (last >= first) {
+        if (g.last < g.first || first > g.last || last < g.first) {
+            fill_stream(e, g, first, last);
+        } else {
+            fill_stream(e, g, g.last + 1, last);
+            fill_stream(e, g, first, g.first - 1);
+        }
+        g.first = first;
+        g.last = last;
+    }
+
+    particle_program(g_drawing_fn);
+    const ParticleProgram& p = g_context.particles;
+    gl.UseProgram(p.id);
+    g_program_in_use = 0;
+    GLfloat world_f[16], view_f[16], projection_f[16];
+    for (int i = 0; i < 16; i++) {
+        world_f[i] = (GLfloat)world[i];
+        view_f[i] = (GLfloat)view[i];
+        projection_f[i] = (GLfloat)projection[i];
+    }
+    gl.UniformMatrix4fv(p.u_world, 1, GL_FALSE, world_f);
+    gl.UniformMatrix4fv(p.u_view, 1, GL_FALSE, view_f);
+    gl.UniformMatrix4fv(p.u_proj, 1, GL_FALSE, projection_f);
+    gl.Uniform4f(p.u_now, (GLfloat)now, (GLfloat)e.size, (GLfloat)e.sizeend, 0);
+    gl.Uniform4f(p.u_gravity, (GLfloat)e.gravity[0], (GLfloat)e.gravity[1], (GLfloat)e.gravity[2], 0);
+    const double bright = e.intensity / 255.0;
+    gl.Uniform4f(p.u_from, (GLfloat)(e.color[0] * bright), (GLfloat)(e.color[1] * bright), (GLfloat)(e.color[2] * bright),
+                 (GLfloat)e.opacity);
+    gl.Uniform4f(p.u_to, (GLfloat)(e.colorend[0] * bright), (GLfloat)(e.colorend[1] * bright),
+                 (GLfloat)(e.colorend[2] * bright), (GLfloat)e.opacityend);
+    gl.Uniform4f(p.u_fog, (GLfloat)g_fog.mode, g_fog.from, g_fog.to, g_fog.density);
+    gl.Uniform4f(p.u_fog_color, g_fog.color[0], g_fog.color[1], g_fog.color[2], 0);
+    bool has_map = false;
+    gl.ActiveTexture(GL_TEXTURE0);
+    if (!e.maps[0].path.empty()) {
+        Lookup look;
+        look.file = e.maps[0].path;
+        look.wraps = look.wrapt = 1;
+        GpuTexture& texture = gpu_texture(look);
+        texture.last_frame = g_frame;
+        if (texture.id) {
+            glBindTexture(GL_TEXTURE_2D, texture.id);
+            gl.BindSampler(0, sampler_of(look, texture));
+            gl.Uniform1i(p.u_map, 0);
+            has_map = true;
+        } else {
+            warn(label_of(handle) + ": cannot load the map " + look.file + " (" + texture.why_not + "), drawn filled");
+        }
+    }
+    gl.Uniform4f(p.u_how, has_map ? 1.0f : 0.0f, g_most, e.additive ? 1.0f : 0.0f, 0);
+    if (e.additive) glBlendFunc(GL_ONE, GL_ONE);
+    else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    gl.DrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei)g.slots);
+    if (has_map) gl.BindSampler(0, 0);
+    g_stats.particles += alive;
+    g_stats.draw_calls++;
+    g_stats.triangles += alive * 2;
+}
+
 // Draws the visible meshes of `root` and below into the viewport that is set:
 // first the ones that cover what is behind them, the nearest first, then the
 // see-through ones, the farthest first.
@@ -1873,7 +2174,7 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
 
         double planes[6][4];
         view_planes(view, projection, planes);
-        std::vector<Item> solid, glassy;
+        std::vector<Item> solid, glassy, emitters;
         std::vector<Visit> pending;
         {
             Visit first;
@@ -1899,6 +2200,11 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
                                        material->transparent;
                     (item.see_through ? glassy : solid).push_back(item);
                 }
+            } else if (node->kind == Kind::Emitter && mode == View::Materials) {
+                Item item;
+                item.handle = at.handle;
+                std::memcpy(item.world, at.world, sizeof(item.world));
+                emitters.push_back(item);
             }
             for (size_t i = node->children.size(); i-- > 0;) {
                 const Object* child = find(node->children[i]);
@@ -1924,6 +2230,13 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
             glDepthMask(GL_FALSE);
             for (const Item& item : glassy)
                 if (const Object* mesh = find(item.handle)) draw_mesh(item.handle, *mesh, item.world, view, projection, mode);
+        }
+        if (!emitters.empty()) {
+            glEnable(GL_BLEND);
+            glDepthMask(GL_FALSE);
+            glDisable(GL_CULL_FACE);
+            for (const Item& item : emitters)
+                if (const Object* emitter = find(item.handle)) draw_emitter(item.handle, *emitter, item.world, view, projection);
         }
     } catch (...) {
         put_back();
@@ -2278,6 +2591,23 @@ void lens_texture(GLuint& texture, int w, int h, bool floats, bool smooth) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
 
+// Gives back the pictures of the lens; the next drawing through it makes them again.
+void release_lens() {
+    LensTarget& t = g_context.lens;
+    auto drop = [](LensStep& s) {
+        if (s.texture) glDeleteTextures(1, &s.texture);
+        if (s.framebuffer) gl.DeleteFramebuffers(1, &s.framebuffer);
+        s = LensStep();
+    };
+    drop(t.scene);
+    drop(t.sharp);
+    for (int i = 0; i < kLensLevels; i++) { drop(t.down[i]); drop(t.up[i]); }
+    if (t.depth) glDeleteTextures(1, &t.depth);
+    t.depth = 0;
+    t.width = t.height = t.levels = 0;
+    t.ready = false;
+}
+
 bool lens_step(LensStep& s, int w, int h, bool floats) {
     lens_texture(s.texture, w, h, floats, true);
     if (!s.framebuffer) gl.GenFramebuffers(1, &s.framebuffer);
@@ -2519,6 +2849,8 @@ void snapshot(int64_t scene_handle, int64_t camera_handle, const std::string& pa
             lens.finish(projection, camera.far_plane);
         }
         picture.write_png(path, fn);
+        // Beyond the size of a 4K screen the lens's pictures are not kept for the next drawing.
+        if (g_context.lens.ready && (int64_t)width * height > 3840 * 2160) release_lens();
     }
     drop_freed_geometries();
 }

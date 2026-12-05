@@ -3269,7 +3269,7 @@ Description: Makes child the last child of parent in the 3D scene graph. A child
 
 [SCENE.CREATE]
 Syntax: SCENE.CREATE(kind$, [properties]) -> handle
-Description: Makes a 3D scene object and answers its integer handle. Kinds: "scene", "group", "mesh", "perspective", "orthographic" (nodes), "ambient", "hemisphere", "directional", "point", "spot" (lights, nodes too),"box", "sphere", "plane", "cylinder", "torus", "geometry" (geometries; "geometry" takes its triangles from the arrays "positions", "indices", "normals", "uvs"), "basic", "normal" (materials without light), "lambert", "phong", "standard" (materials lit by the lights), "texture" (a picture file with wrap, filter and mipmaps, named by a material in "map", "emissivemap", "normalmap", "roughnessmap" or "metalnessmap"). A "scene" has fog ("fog", "fogcolor", "fognear", "fogfar", "fogdensity"); a material is see-through with "transparent" and "opacity". properties is a map applied entry by entry as SCENE.SET would.
+Description: Makes a 3D scene object and answers its integer handle. Kinds: "scene", "group", "mesh", "perspective", "orthographic", "emitter" (nodes), "ambient", "hemisphere", "directional", "point", "spot" (lights, nodes too),"box", "sphere", "plane", "cylinder", "torus", "geometry" (geometries; "geometry" takes its triangles from the arrays "positions", "indices", "normals", "uvs"), "basic", "normal" (materials without light), "lambert", "phong", "standard" (materials lit by the lights), "texture" (a picture file with wrap, filter and mipmaps, named by a material in "map", "emissivemap", "normalmap", "roughnessmap" or "metalnessmap"). A "scene" has fog ("fog", "fogcolor", "fognear", "fogfar", "fogdensity"); a material is see-through with "transparent" and "opacity". properties is a map applied entry by entry as SCENE.SET would.
 
 [SCENE.DUMP]
 Syntax: SCENE.DUMP(node) -> map
@@ -3333,7 +3333,7 @@ Description: Draws the scene as SCENE.RENDER does into a picture of width x heig
 
 [SCENE.STATS]
 Syntax: SCENE.STATS() -> map
-Description: Numbers and warnings of the last SCENE.RENDER, SCENE.SNAPSHOT or SCENE.SHEET: draw_calls, triangles, skipped, cpu_ms, gpu_ms (-1 where it cannot be measured), texture_bytes, shadow_maps, shadow_calls, lens, warnings (an array of strings) and warning_count.
+Description: Numbers and warnings of the last SCENE.RENDER, SCENE.SNAPSHOT or SCENE.SHEET: draw_calls, triangles, skipped, cpu_ms, gpu_ms (-1 where it cannot be measured), texture_bytes, shadow_maps, shadow_calls, lens, particles, warnings (an array of strings) and warning_count.
 
 [SCENE.TIME]
 Syntax: SCENE.TIME([seconds]) -> seconds
