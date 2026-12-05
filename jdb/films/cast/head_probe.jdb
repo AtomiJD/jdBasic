@@ -1,0 +1,49 @@
+OPTION "EXPLICIT"
+IMPORT FACE3D
+DIM began AS DOUBLE = TICK()
+DIM head AS MAP = FACE3D.BUILD(FACE3D.CHIBI())
+PRINT "head built in "; TICK() - began; " ms, vertices "; head{"vertices"}
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [70, 74, 90]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 24})
+SCENE.SET(eye, "antialias", "msaa")
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [255, 255, 255], "groundcolor": [120, 120, 140], "intensity": 0.35}))
+SCENE.ADD(world, SCENE.CREATE("directional", {"color": [255, 250, 240], "intensity": 0.6, "position": [2, 3, 4]}))
+DIM parts AS MAP = head{"parts"}
+DIM names AS ARRAY = ["skin", "lines", "brows"]
+DIM paints AS ARRAY = [SCENE.CREATE("lambert", {"color": [236, 214, 200]}), SCENE.CREATE("basic", {"color": [40, 28, 50]}), SCENE.CREATE("basic", {"color": [150, 90, 110]})]
+DIM geos AS ARRAY = [0, 0, 0]
+DIM k AS INTEGER = 0
+FOR k = 0 TO 2
+    DIM part AS MAP = parts{names[k]}
+    geos[k] = SCENE.CREATE("geometry", {"positions": part{"positions"}, "indices": part{"indices"}, "normals": part{"normals"}, "colors": part{"colors"}})
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": geos[k], "material": paints[k]}))
+    PRINT names[k]; ": triangles "; LEN(part{"indices"}) / 3; ", targets "; JOIN(MAP.KEYS(part{"targets"}), " ")
+NEXT k
+DIM shell AS MAP = head{"inner"}
+DIM shell_geo AS INTEGER = SCENE.CREATE("geometry", {"positions": shell{"positions"}, "indices": shell{"indices"}, "colors": shell{"colors"}})
+SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": shell_geo, "material": SCENE.CREATE("lambert", {"color": [255, 255, 255]})}))
+DIM pupils AS MAP = FACE3D.EYES([0, 0])
+DIM pupil_geo AS INTEGER = SCENE.CREATE("geometry", {"positions": pupils{"positions"}, "indices": pupils{"indices"}, "colors": pupils{"colors"}})
+SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": pupil_geo, "material": SCENE.CREATE("basic", {"color": [255, 255, 255]})}))
+DIM out$ AS STRING = "../../../tmp/head/"
+MKDIR out$
+SUB Shot(file$ AS STRING, turn AS DOUBLE, high AS DOUBLE)
+    SCENE.SET(eye, "position", [SIN(RADIANS(turn)) * 1.5, 0.17 + high, COS(RADIANS(turn)) * 1.5])
+    SCENE.SET(eye, "lookat", [0, 0.17, 0])
+    SCENE.SNAPSHOT(world, eye, out$ + file$ + ".png", 600, 600)
+ENDSUB
+Shot("front", 0, 0)
+Shot("quarter", 38, 0.1)
+Shot("profile", 90, 0)
+DIM sheet AS ARRAY = [{"blink_l": 1, "blink_r": 1}, {"joy_l": 1, "joy_r": 1, "smile": 1, "brow_up_l": 1, "brow_up_r": 1}, {"blink_l": 1, "smile": 1, "open": 0.5, "brow_up_r": 1}, {"wide": 1, "oh": 1, "brow_up_l": 1, "brow_up_r": 1}, {"open": 1, "smile": 0.6}, {"cat": 1, "brow_angry": 0.6}, {"frown": 1, "brow_sad": 1, "blink_l": 0.3, "blink_r": 0.3}, {"blink_l": 0.5, "blink_r": 0.5, "brow_low": 1}]
+DIM j AS INTEGER = 0
+FOR j = 0 TO LEN(sheet) - 1
+    FOR k = 0 TO 2
+        DIM mixed AS ARRAY = FACE3D.MIX(parts{names[k]}, sheet[j])
+        SCENE.SET(geos[k], "positions", mixed)
+        IF k = 0 THEN SCENE.SET(geos[k], "normals", FACE3D.NORMALS(mixed))
+    NEXT k
+    Shot("look" + STR$(j), IIF(j MOD 2 = 0, 0, 30), 0.03)
+NEXT j
+DIM st AS MAP = SCENE.STATS()
+PRINT "warnings "; st{"warnings"}
