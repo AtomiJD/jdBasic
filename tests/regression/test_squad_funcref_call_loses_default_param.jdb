@@ -1,0 +1,274 @@
+' A FUNC or SUB with optional trailing parameters, called through a function
+' reference with fewer arguments than it declares, gets the declared default
+' for every parameter the call leaves out, exactly as a direct call does:
+' through a variable holding Name@, an array cell read into a variable, a
+' VARIANT parameter, and the callback builtins SELECT, FILTER, REDUCE,
+' TAKE_WHILE and DROP_WHILE.
+'
+'   jdbasic tests/regression/test_squad_funcref_call_loses_default_param.jdb
+'   jdbasic -c tests/regression/test_squad_funcref_call_loses_default_param.jdb
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckText(got$, want$, label$)
+    IF got$ = want$ THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$; " (got '"; got$; "', want '"; want$; "')"
+    ENDIF
+ENDSUB
+
+SUB CheckNum(got AS DOUBLE, want AS DOUBLE, label$)
+    IF ABS(got - want) < 0.000001 THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$; " (got "; got; ", want "; want; ")"
+    ENDIF
+ENDSUB
+
+FUNC Tag$(s$, mark$ = "*")
+    RETURN mark$ + s$ + mark$
+ENDFUNC
+
+FUNC Scale(x AS DOUBLE, factor AS DOUBLE = 10) AS DOUBLE
+    RETURN x * factor
+ENDFUNC
+
+FUNC Nudge(x AS DOUBLE, delta AS DOUBLE = 2.5) AS DOUBLE
+    RETURN x + delta
+ENDFUNC
+
+FUNC Big(x AS DOUBLE, limit AS DOUBLE = 2) AS BOOLEAN
+    RETURN x > limit
+ENDFUNC
+
+FUNC Small(x AS DOUBLE, limit AS DOUBLE = 3) AS BOOLEAN
+    RETURN x < limit
+ENDFUNC
+
+FUNC Loud$(s$, upper AS BOOLEAN = TRUE)
+    IF upper THEN RETURN UCASE$(s$)
+    RETURN s$
+ENDFUNC
+
+FUNC Quiet$(s$, upper AS BOOLEAN = FALSE)
+    IF upper THEN RETURN UCASE$(s$)
+    RETURN s$
+ENDFUNC
+
+FUNC Glue$(a$, b$ = "-", c$ = "+")
+    RETURN a$ + b$ + c$
+ENDFUNC
+
+FUNC AddBonus(acc AS DOUBLE, x AS DOUBLE, bonus AS DOUBLE = 1) AS DOUBLE
+    RETURN acc + x + bonus
+ENDFUNC
+
+DIM shown$ = ""
+
+SUB Show(text$, prefix$ = "> ")
+    shown$ = prefix$ + text$
+ENDSUB
+
+FUNC Word$()
+    RETURN "fn"
+ENDFUNC
+
+FUNC Four() AS DOUBLE
+    RETURN 4
+ENDFUNC
+
+FUNC Nums() AS ARRAY
+    RETURN [1, 2, 3, 4]
+ENDFUNC
+
+FUNC Apply(f AS VARIANT, v AS DOUBLE) AS DOUBLE
+    RETURN f(v)
+ENDFUNC
+
+FUNC ApplyText$(f AS VARIANT, s$)
+    RETURN f(s$)
+ENDFUNC
+
+FUNC ApplyFlag(f AS VARIANT, v AS DOUBLE) AS BOOLEAN
+    RETURN f(v)
+ENDFUNC
+
+SUB ApplySub(f AS VARIANT, s$)
+    f(s$)
+ENDSUB
+
+FUNC MapAll(f AS VARIANT, items AS ARRAY) AS ARRAY
+    RETURN SELECT(f, items)
+ENDFUNC
+
+FUNC KeepAll(f AS VARIANT, items AS ARRAY) AS ARRAY
+    RETURN FILTER(f, items)
+ENDFUNC
+
+FUNC TagInside$(s$)
+    DIM held AS VARIANT = Tag$@
+    RETURN held(s$)
+ENDFUNC
+
+FUNC ScaleInside(x AS DOUBLE) AS DOUBLE
+    DIM held AS VARIANT = Scale@
+    RETURN held(x)
+ENDFUNC
+
+' --- the direct calls already work and keep working
+CheckText(Tag$("x"), "*x*", "direct Tag$(""x"") gets the text default")
+CheckNum(Scale(4), 40, "direct Scale(4) gets the number default")
+Show("hi")
+CheckText(shown$, "> hi", "direct Show(""hi"") gets the text default")
+CheckText(JOIN(SELECT(LAMBDA x -> Scale(x), [1, 2, 3]), ","), "10,20,30", "a lambda wrapping Scale in SELECT gets the default")
+
+' --- a variable holding Name@, FUNC with a text default
+DIM word$ = "v"
+DIM words AS ARRAY = ["c0", "c1"]
+DIM rec AS MAP = {"w": "m"}
+DIM t AS VARIANT = Tag$@
+CheckText(t("x"), "*x*", "t(literal) through a variable gets the default mark *")
+CheckText(t(word$), "*v*", "t(variable) through a variable gets the default mark *")
+CheckText(t("a" + "b"), "*ab*", "t(expression) through a variable gets the default mark *")
+CheckText(t(Word$()), "*fn*", "t(function answer) through a variable gets the default mark *")
+CheckText(t(words[1]), "*c1*", "t(array cell) through a variable gets the default mark *")
+CheckText(t(rec{"w"}), "*m*", "t(map field) through a variable gets the default mark *")
+CheckText(t(""), "**", "t(empty text) through a variable gets the default mark *")
+CheckText(t("x", "#"), "#x#", "a given mark is used: t(""x"", ""#"") gives #x#")
+DIM hashMark$ = "#"
+CheckText(t("x", hashMark$), "#x#", "a given mark from a variable is used")
+CheckText(TagInside$("in"), "*in*", "a reference called inside a FUNC gets the default mark *")
+
+' --- a variable holding Name@, FUNC with number defaults
+DIM s AS VARIANT = Scale@
+DIM four AS DOUBLE = 4
+DIM cells AS ARRAY = [7, 4]
+DIM box AS MAP = {"n": 4}
+CheckNum(s(4), 40, "s(literal) gets the whole-number default 10")
+CheckNum(s(four), 40, "s(variable) gets the whole-number default 10")
+CheckNum(s(2 + 2), 40, "s(expression) gets the whole-number default 10")
+CheckNum(s(Four()), 40, "s(function answer) gets the whole-number default 10")
+CheckNum(s(cells[1]), 40, "s(array cell) gets the whole-number default 10")
+CheckNum(s(box{"n"}), 40, "s(map field) gets the whole-number default 10")
+CheckNum(s(0), 0, "s(0) gets the default and answers 0")
+CheckNum(s(4, 3), 12, "a given factor is used: s(4, 3) gives 12")
+Check(ISNUM(s(4)), "s(4) answers a number, the kind Scale declares")
+CheckNum(ScaleInside(4), 40, "a reference to Scale called inside a FUNC gets the default 10")
+
+DIM nd AS VARIANT = Nudge@
+CheckNum(nd(4), 6.5, "nd(4) gets the fractional default 2.5")
+CheckNum(nd(4, 1), 5, "a given delta is used: nd(4, 1) gives 5")
+
+' --- TRUE and FALSE defaults
+DIM loud AS VARIANT = Loud$@
+DIM quiet AS VARIANT = Quiet$@
+CheckText(loud("ab"), "AB", "a left-out TRUE default reads TRUE")
+CheckText(quiet("ab"), "ab", "a left-out FALSE default reads FALSE")
+CheckText(loud("ab", FALSE), "ab", "a given FALSE overrides the TRUE default")
+CheckText(quiet("ab", TRUE), "AB", "a given TRUE overrides the FALSE default")
+
+' --- a BOOLEAN answer through a variable
+DIM b AS VARIANT = Big@
+Check(b(3) = TRUE, "b(3) with the default limit 2 answers TRUE")
+Check(b(1) = FALSE, "b(1) with the default limit 2 answers FALSE")
+Check(b(2) = FALSE, "b(2) at the default limit 2 answers FALSE")
+Check(b(3, 5) = FALSE, "a given limit is used: b(3, 5) answers FALSE")
+
+' --- two defaults, one or none given
+DIM g AS VARIANT = Glue$@
+CheckText(g("a"), "a-+", "both left-out parameters get their defaults")
+CheckText(g("a", "="), "a=+", "the given second parameter is used, the third gets its default")
+CheckText(g("a", "=", "!"), "a=!", "all parameters given are used")
+
+' --- a SUB through a variable
+DIM sv AS VARIANT = Show@
+shown$ = ""
+sv("hi")
+CheckText(shown$, "> hi", "a SUB through a variable gets the default prefix '> '")
+sv("hi", "# ")
+CheckText(shown$, "# hi", "a SUB through a variable uses a given prefix")
+shown$ = ""
+sv(word$)
+CheckText(shown$, "> v", "a SUB through a variable with a variable argument gets the default prefix")
+
+' --- a cell of an array of references read into a variable
+DIM ops AS ARRAY = [Tag$@, Scale@, Big@]
+DIM op AS VARIANT = ops[0]
+CheckText(op("x"), "*x*", "op = ops[0] holding Tag$@ gets the default mark *")
+CheckText(op("x", "#"), "#x#", "op = ops[0] uses a given mark")
+DIM opScale AS VARIANT = ops[1]
+CheckNum(opScale(4), 40, "op = ops[1] holding Scale@ gets the default 10")
+DIM opBig AS VARIANT = ops[2]
+Check(opBig(3) = TRUE, "op = ops[2] holding Big@ answers TRUE for 3")
+Check(opBig(1) = FALSE, "op = ops[2] holding Big@ answers FALSE for 1")
+DIM lastOp AS VARIANT = ops[LEN(ops) - 1]
+Check(lastOp(3) = TRUE, "the last cell of the reference array gets the default limit")
+
+' --- a VARIANT parameter called inside another FUNC
+CheckNum(Apply(Scale@, 4), 40, "Apply(Scale@, 4) gets the default 10")
+CheckNum(Apply(s, four), 40, "Apply with a variable holding Scale@ gets the default 10")
+CheckNum(Apply(Nudge@, 1), 3.5, "Apply(Nudge@, 1) gets the fractional default 2.5")
+CheckText(ApplyText$(Tag$@, "x"), "*x*", "ApplyText$(Tag$@, ""x"") gets the default mark *")
+CheckText(ApplyText$(t, word$), "*v*", "ApplyText$ with a variable holding Tag$@ gets the default mark *")
+Check(ApplyFlag(Big@, 3) = TRUE, "ApplyFlag(Big@, 3) answers TRUE with the default limit")
+Check(ApplyFlag(Big@, 1) = FALSE, "ApplyFlag(Big@, 1) answers FALSE with the default limit")
+shown$ = ""
+ApplySub(Show@, "p")
+CheckText(shown$, "> p", "a SUB handed in as a VARIANT parameter gets the default prefix")
+
+' --- SELECT calls back with one argument
+DIM arr AS ARRAY = [1, 2, 3]
+CheckText(JOIN(SELECT(Scale@, [1, 2, 3]), ","), "10,20,30", "SELECT(Scale@, literal) gets the default 10 for each cell")
+CheckText(JOIN(SELECT(Scale@, arr), ","), "10,20,30", "SELECT(Scale@, variable) gets the default 10 for each cell")
+CheckText(JOIN(SELECT(Scale@, IOTA(3)), ","), "10,20,30", "SELECT(Scale@, IOTA(3)) gets the default 10 for each cell")
+CheckText(JOIN(SELECT(Scale@, arr + 1), ","), "20,30,40", "SELECT(Scale@, expression) gets the default 10 for each cell")
+CheckText(JOIN(SELECT(Scale@, Nums()), ","), "10,20,30,40", "SELECT(Scale@, function answer) gets the default 10 for each cell")
+CheckText(JOIN(SELECT(Scale@, [5]), ","), "50", "SELECT(Scale@, one element) gets the default 10")
+DIM scaled AS ARRAY = SELECT(Scale@, arr)
+CheckNum(scaled[LEN(scaled) - 1], 30, "the last cell of SELECT(Scale@, arr) is 30")
+Check(ISNUM(scaled[0]), "SELECT(Scale@, arr) answers numbers")
+CheckText(JOIN(SELECT(Nudge@, [1, 2]), ","), "3.5,4.5", "SELECT(Nudge@, ...) gets the fractional default 2.5")
+CheckText(JOIN(SELECT(Tag$@, ["a", "b"]), ","), "*a*,*b*", "SELECT(Tag$@, literal) gets the default mark *")
+CheckText(JOIN(SELECT(Tag$@, words), ","), "*c0*,*c1*", "SELECT(Tag$@, variable) gets the default mark *")
+CheckText(JOIN(SELECT(Loud$@, ["a", "b"]), ","), "A,B", "SELECT(Loud$@, ...) gets the TRUE default")
+CheckText(JOIN(SELECT(Quiet$@, ["a", "b"]), ","), "a,b", "SELECT(Quiet$@, ...) gets the FALSE default")
+CheckText(JOIN(SELECT(Glue$@, ["a", "b"]), ","), "a-+,b-+", "SELECT(Glue$@, ...) gets both defaults")
+CheckText(JOIN(SELECT(s, arr), ","), "10,20,30", "SELECT with a variable holding Scale@ gets the default 10")
+CheckText(JOIN(MapAll(Scale@, arr), ","), "10,20,30", "SELECT with Scale@ through a VARIANT parameter gets the default 10")
+CheckText(JOIN(MapAll(Tag$@, words), ","), "*c0*,*c1*", "SELECT with Tag$@ through a VARIANT parameter gets the default mark *")
+
+' --- FILTER calls back with one argument
+CheckText(JOIN(FILTER(Big@, [1, 2, 3, 4]), ","), "3,4", "FILTER(Big@, literal) keeps the cells above the default limit 2")
+CheckText(JOIN(FILTER(Big@, Nums()), ","), "3,4", "FILTER(Big@, function answer) keeps the cells above the default limit 2")
+CheckText(JOIN(FILTER(Big@, arr + 1), ","), "3,4", "FILTER(Big@, expression) keeps the cells above the default limit 2")
+CheckNum(LEN(FILTER(Big@, [1, 2])), 0, "FILTER(Big@, cells at or below 2) keeps nothing")
+CheckText(JOIN(FILTER(Big@, [9]), ","), "9", "FILTER(Big@, one element) keeps it")
+CheckText(JOIN(FILTER(b, [1, 2, 3, 4]), ","), "3,4", "FILTER with a variable holding Big@ uses the default limit 2")
+CheckText(JOIN(KeepAll(Big@, [1, 2, 3, 4]), ","), "3,4", "FILTER with Big@ through a VARIANT parameter uses the default limit 2")
+
+' --- REDUCE calls back with two arguments: 0+1+1 = 2, 2+2+1 = 5, 5+3+1 = 9
+CheckNum(REDUCE(AddBonus@, [1, 2, 3], 0), 9, "REDUCE(AddBonus@, ...) gets the default bonus 1 on each step")
+CheckNum(REDUCE(AddBonus@, arr, 0), 9, "REDUCE(AddBonus@, variable) gets the default bonus 1 on each step")
+CheckNum(REDUCE(AddBonus@, [4], 0), 5, "REDUCE(AddBonus@, one element) gets the default bonus 1")
+
+' --- TAKE_WHILE and DROP_WHILE call back with one argument
+CheckText(JOIN(TAKE_WHILE(Small@, [1, 2, 5, 1]), ","), "1,2", "TAKE_WHILE(Small@, ...) stops at the default limit 3")
+CheckText(JOIN(DROP_WHILE(Small@, [1, 2, 5, 1]), ","), "5,1", "DROP_WHILE(Small@, ...) drops below the default limit 3")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

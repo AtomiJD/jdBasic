@@ -1,0 +1,135 @@
+' A map or an array that JSON.PARSE gave, stored as the value of a key in a
+' native map, renders in PRINT and STR$ of that map exactly as the same shape
+' built natively: a nested map as {"key": value, ...} with quoted texts,
+' TRUE/FALSE and NONE, a nested array as [v1, v2] with unquoted texts, and an
+' empty JSON map or array as {} or []. This holds however the value reached
+' the map, when the map sits in an array, and when it is an AS MAP parameter.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckText(label$, got$, want$)
+    IF got$ <> want$ THEN PRINT "  got ["; got$; "] want ["; want$; "]"
+    Check label$ + " renders as " + want$, got$ = want$
+ENDSUB
+
+SUB CheckParam(label$, m AS MAP, want$)
+    CheckText label$ + ", printed inside an AS MAP parameter", STR$(m), want$
+ENDSUB
+
+FUNC ParseRec() AS MAP
+    RETURN JSON.PARSE("{""n"": 1, ""s"": ""x""}")
+ENDFUNC
+
+DIM q$ = CHR$(34)
+DIM recText$ = "{""n"": 1, ""s"": ""x""}"
+DIM wantRec$ = "{" + q$ + "rec" + q$ + ": {" + q$ + "n" + q$ + ": 1, " + q$ + "s" + q$ + ": " + q$ + "x" + q$ + "}}"
+
+' ---- control: the native shapes ----
+CheckText "control: a native nested map", STR$({"rec": {"n": 1, "s": "x"}}), wantRec$
+CheckText "control: a native nested array", STR$({"list": [3, "y"]}), "{" + q$ + "list" + q$ + ": [3, y]}"
+CheckText "control: a native nested map in an array cell", STR$([{"rec": {"n": 1, "s": "x"}}])[0], wantRec$
+CheckText "control: native empty map and array", STR$({"m": {}, "l": []}), "{" + q$ + "m" + q$ + ": {}, " + q$ + "l" + q$ + ": []}"
+
+' ---- 1: a map literal, from a variable ----
+DIM top AS MAP = JSON.PARSE(recText$)
+DIM fromLiteral AS MAP = {"rec": top}
+CheckText "JSON map in a map literal from a variable", STR$(fromLiteral), wantRec$
+CheckText "JSON map in a map literal from a variable, used directly", STR$({"rec": top}), wantRec$
+Check "JSON map in a map literal: the nested value still reads 1 through its key", fromLiteral{"rec"}{"n"} = 1
+Check "JSON map in a map literal: JSON.STRINGIFY$ still writes it intact", INSTR(JSON.STRINGIFY$(fromLiteral), q$ + "n" + q$ + ":1") >= 0
+CheckParam "JSON map in a map literal from a variable", fromLiteral, wantRec$
+CheckText "JSON map in a map literal, that map in an array", STR$([fromLiteral])[0], wantRec$
+
+' ---- 2: written with a key, from a variable ----
+DIM byKey AS MAP = {}
+byKey{"rec"} = top
+CheckText "JSON map written with a key from a variable", STR$(byKey), wantRec$
+CheckParam "JSON map written with a key from a variable", byKey, wantRec$
+CheckText "JSON map written with a key, that map in an array", STR$([byKey])[0], wantRec$
+
+' ---- 3: the call result used directly ----
+DIM fromCall AS MAP = {"rec": JSON.PARSE("{""n"": 1, ""s"": ""x""}")}
+CheckText "JSON.PARSE result directly in a map literal", STR$(fromCall), wantRec$
+DIM callByKey AS MAP = {}
+callByKey{"rec"} = JSON.PARSE("{""n"": 1, ""s"": ""x""}")
+CheckText "JSON.PARSE result written directly with a key", STR$(callByKey), wantRec$
+CheckParam "JSON.PARSE result written directly with a key", callByKey, wantRec$
+DIM fromExpr AS MAP = {}
+fromExpr{"rec"} = JSON.PARSE("{""n"": 1, " + q$ + "s" + q$ + ": ""x""}")
+CheckText "JSON.PARSE of an expression written with a key", STR$(fromExpr), wantRec$
+DIM fromFunc AS MAP = {}
+fromFunc{"rec"} = ParseRec()
+CheckText "a FUNC answer holding JSON.PARSE written with a key", STR$(fromFunc), wantRec$
+
+' ---- 4: a field of another JSON map copied in ----
+DIM doc AS MAP = JSON.PARSE("{""in"": {""z"": 2}, ""e"": {}, ""ea"": [], ""k"": {""ok"": true, ""no"": false, ""gone"": null}, ""deep"": {""a"": {""b"": 1}}}")
+DIM fieldCopy AS MAP = {}
+fieldCopy{"in"} = doc{"in"}
+fieldCopy{"e"} = doc{"e"}
+DIM wantField$ = "{" + q$ + "in" + q$ + ": {" + q$ + "z" + q$ + ": 2}, " + q$ + "e" + q$ + ": {}}"
+CheckText "JSON map field copied in, next to an empty JSON map field", STR$(fieldCopy), wantField$
+CheckParam "JSON map field copied in, next to an empty JSON map field", fieldCopy, wantField$
+DIM emptyArr AS MAP = {}
+emptyArr{"ea"} = doc{"ea"}
+CheckText "empty JSON array field copied in", STR$(emptyArr), "{" + q$ + "ea" + q$ + ": []}"
+DIM kinds AS MAP = {}
+kinds{"k"} = doc{"k"}
+CheckText "JSON map with booleans and null copied in", STR$(kinds), "{" + q$ + "k" + q$ + ": {" + q$ + "ok" + q$ + ": TRUE, " + q$ + "no" + q$ + ": FALSE, " + q$ + "gone" + q$ + ": NONE}}"
+DIM deeper AS MAP = {}
+deeper{"deep"} = doc{"deep"}
+CheckText "JSON map holding a deeper map copied in", STR$(deeper), "{" + q$ + "deep" + q$ + ": {" + q$ + "a" + q$ + ": {" + q$ + "b" + q$ + ": 1}}}"
+CheckText "JSON map field in a map literal", STR$({"in": doc{"in"}}), "{" + q$ + "in" + q$ + ": {" + q$ + "z" + q$ + ": 2}}"
+
+' ---- 5: a JSON array holding a text ----
+DIM list AS ARRAY = JSON.PARSE("[3, ""y""]")
+DIM withList AS MAP = {}
+withList{"list"} = list
+DIM wantList$ = "{" + q$ + "list" + q$ + ": [3, y]}"
+CheckText "JSON array with a text written with a key", STR$(withList), wantList$
+CheckText "JSON array with a text in a map literal", STR$({"list": list}), wantList$
+CheckParam "JSON array with a text written with a key", withList, wantList$
+CheckText "JSON array with a text, that map in an array", STR$([withList])[0], wantList$
+DIM oneCell AS MAP = {}
+oneCell{"one"} = JSON.PARSE("[""only""]")
+CheckText "JSON array with one text cell written with a key", STR$(oneCell), "{" + q$ + "one" + q$ + ": [only]}"
+
+' ---- a cell of a JSON array of maps ----
+DIM rows AS ARRAY = JSON.PARSE("[{""n"": 1, ""s"": ""x""}, {""last"": ""z""}]")
+DIM fromCell AS MAP = {}
+fromCell{"rec"} = rows[0]
+CheckText "a cell of a JSON array written with a key", STR$(fromCell), wantRec$
+DIM fromLastCell AS MAP = {}
+fromLastCell{"rec"} = rows[1]
+CheckText "the last cell of a JSON array written with a key", STR$(fromLastCell), "{" + q$ + "rec" + q$ + ": {" + q$ + "last" + q$ + ": " + q$ + "z" + q$ + "}}"
+
+' ---- scalar JSON fields stay correct ----
+DIM scal AS MAP = JSON.PARSE("{""t"": ""txt"", ""b"": true, ""n"": null}")
+DIM scalars AS MAP = {}
+scalars{"t"} = scal{"t"}
+scalars{"b"} = scal{"b"}
+scalars{"n"} = scal{"n"}
+CheckText "scalar JSON fields copied in", STR$(scalars), "{" + q$ + "t" + q$ + ": " + q$ + "txt" + q$ + ", " + q$ + "b" + q$ + ": TRUE, " + q$ + "n" + q$ + ": NONE}"
+
+' ---- built inside a FUNC ----
+FUNC BuildInside() AS STRING
+    DIM local AS MAP = JSON.PARSE("{""n"": 1, ""s"": ""x""}")
+    DIM holder AS MAP = {}
+    holder{"rec"} = local
+    CheckParam "inside a FUNC, JSON map written with a key", holder, wantRec$
+    RETURN STR$(holder)
+ENDFUNC
+CheckText "inside a FUNC, JSON map written with a key", BuildInside(), wantRec$
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

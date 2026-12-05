@@ -1,0 +1,192 @@
+' value |> right evaluates value once and then right. A lambda or a FUNC name
+' on the right is called with the value (an array value by value). A variable
+' holding a function reference is called with the value. Any other right side
+' is an expression in which every ? reads the value piped in; the expression's
+' result is the answer of the pipe, in a PRINT, a RETURN, a DIM and an
+' assignment alike.
+'
+'   jdbasic tests/regression/test_squad_pipe_right_side_expression_dropped.jdb
+'   jdbasic -c tests/regression/test_squad_pipe_right_side_expression_dropped.jdb
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB CheckText(got$, want$, label$)
+    IF got$ = want$ THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$; " (got '"; got$; "', want '"; want$; "')"
+    ENDIF
+ENDSUB
+
+SUB CheckNum(got AS DOUBLE, want AS DOUBLE, label$)
+    IF ABS(got - want) < 0.000001 THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$; " (got "; got; ", want "; want; ")"
+    ENDIF
+ENDSUB
+
+FUNC Dbl(x AS DOUBLE) AS DOUBLE
+    RETURN x * 2
+ENDFUNC
+
+FUNC Prices() AS ARRAY
+    RETURN [10, 20, 30]
+ENDFUNC
+
+FUNC Seven() AS DOUBLE
+    RETURN 7
+ENDFUNC
+
+FUNC Who$()
+    RETURN "ada"
+ENDFUNC
+
+FUNC Total(xs AS ARRAY) AS DOUBLE
+    RETURN xs |> SUM(?) * 1.5
+ENDFUNC
+
+FUNC PlusOne(xs AS ARRAY) AS DOUBLE
+    RETURN xs |> SUM(?) + 1
+ENDFUNC
+
+FUNC Spread(xs AS ARRAY) AS DOUBLE
+    RETURN xs |> MAX(?) - MIN(?)
+ENDFUNC
+
+FUNC AnyAbove(xs AS ARRAY) AS BOOLEAN
+    RETURN xs |> MAX(?) > 25
+ENDFUNC
+
+FUNC Shout$(s$)
+    RETURN s$ |> UCASE$(?) + "!"
+ENDFUNC
+
+FUNC Mark$(xs AS ARRAY)
+    RETURN xs |> SUM(?) |> STR$(?) + "!"
+ENDFUNC
+
+FUNC Twice(n AS DOUBLE) AS DOUBLE
+    RETURN n |> ? * 2
+ENDFUNC
+
+FUNC InnerSum() AS DOUBLE
+    DIM localPrices AS ARRAY = [10, 20, 30]
+    DIM r AS DOUBLE = localPrices |> SUM(?) * 2
+    RETURN r
+ENDFUNC
+
+DIM prices AS ARRAY = [10, 20, 30]
+DIM halves AS ARRAY = [5, 10, 15]
+DIM oneItem AS ARRAY = [7]
+DIM noItems AS ARRAY = []
+DIM nums AS ARRAY = [5, 7]
+DIM box AS MAP = {"p": [10, 20, 30], "n": 7, "name": "ada"}
+DIM n AS DOUBLE = 7
+DIM name$ = "ada"
+
+' --- 1. a lambda or a FUNC name on the right: unchanged
+CheckText(JOIN([1, 2, 3] |> (LAMBDA x -> x * 10), ","), "10,20,30", "an array piped into a lambda goes in value by value")
+CheckNum(5 |> (LAMBDA x -> x * 10), 50, "a scalar piped into a lambda is passed in")
+CheckNum(5 |> Dbl, 10, "5 |> Dbl calls the FUNC with 5")
+CheckNum(5 |> Dbl@, 10, "5 |> Dbl@ calls the FUNC with 5")
+CheckNum(n |> Dbl, 14, "a variable piped into a FUNC name is passed in")
+CheckText(JOIN(prices |> Dbl, ","), "20,40,60", "an array piped into a FUNC name goes in value by value")
+
+' --- 3. a bare call with ?
+CheckNum(prices |> SUM(?), 60, "prices |> SUM(?) gives 60")
+CheckNum([10, 20, 30] |> SUM(?), 60, "a literal array |> SUM(?) gives 60")
+
+' --- 3. a call followed by an arithmetic operator
+CheckNum(prices |> SUM(?) * 2, 120, "prices |> SUM(?) * 2 gives 120")
+CheckNum([10, 20, 30] |> SUM(?) * 2, 120, "a literal array |> SUM(?) * 2 gives 120")
+CheckNum((halves * 2) |> SUM(?) * 2, 120, "an array expression |> SUM(?) * 2 gives 120")
+CheckNum(Prices() |> SUM(?) * 2, 120, "a function answer |> SUM(?) * 2 gives 120")
+CheckNum(box{"p"} |> SUM(?) * 2, 120, "a map field holding an array |> SUM(?) * 2 gives 120")
+CheckNum(InnerSum(), 120, "inside a FUNC, a local array |> SUM(?) * 2 gives 120")
+CheckNum(prices |> SUM(?) + 1, 61, "prices |> SUM(?) + 1 gives 61")
+CheckNum(PlusOne(prices), 61, "RETURN xs |> SUM(?) + 1 gives 61")
+CheckNum(prices |> LEN(?) - 1, 2, "prices |> LEN(?) - 1 gives 2")
+CheckNum(oneItem |> SUM(?) * 2, 14, "a one-element array |> SUM(?) * 2 gives 14")
+CheckNum(oneItem |> LEN(?) - 1, 0, "a one-element array |> LEN(?) - 1 gives 0")
+CheckNum(noItems |> LEN(?) - 1, -1, "an empty array |> LEN(?) - 1 gives -1")
+
+' --- 3. a call followed by a comparison
+DIM above AS BOOLEAN = prices |> MAX(?) > 25
+Check(above = TRUE, "prices |> MAX(?) > 25 gives TRUE")
+DIM notAbove AS BOOLEAN = prices |> MAX(?) > 30
+Check(notAbove = FALSE, "prices |> MAX(?) > 30 gives FALSE (the last element 30 is not above 30)")
+Check(AnyAbove(prices) = TRUE, "RETURN xs |> MAX(?) > 25 gives TRUE")
+Check(AnyAbove([1, 2]) = FALSE, "RETURN xs |> MAX(?) > 25 gives FALSE for [1, 2]")
+
+' --- 3. a call followed by a string operator
+CheckText(name$ |> UCASE$(?) + "!", "ADA!", "name |> UCASE$(?) + ""!"" gives ADA!")
+CheckText("ada" |> UCASE$(?) + "!", "ADA!", "a literal text |> UCASE$(?) + ""!"" gives ADA!")
+CheckText(("a" + "da") |> UCASE$(?) + "!", "ADA!", "a text expression |> UCASE$(?) + ""!"" gives ADA!")
+CheckText(Who$() |> UCASE$(?) + "!", "ADA!", "a function answer |> UCASE$(?) + ""!"" gives ADA!")
+CheckText(box{"name"} |> UCASE$(?) + "!", "ADA!", "a map field |> UCASE$(?) + ""!"" gives ADA!")
+CheckText(Shout$("ada"), "ADA!", "inside a FUNC, s$ |> UCASE$(?) + ""!"" gives ADA!")
+CheckText("" |> UCASE$(?) + "!", "!", "an empty text |> UCASE$(?) + ""!"" gives !")
+DIM shouted$ = name$ |> UCASE$(?) + "!"
+CheckText(shouted$, "ADA!", "DIM s$ = name |> UCASE$(?) + ""!"" holds ADA!")
+
+' --- 3. a chain whose last stage is an expression
+CheckText(prices |> SUM(?) |> STR$(?) + "!", "60!", "prices |> SUM(?) |> STR$(?) + ""!"" gives 60!")
+CheckText(Mark$(prices), "60!", "RETURN xs |> SUM(?) |> STR$(?) + ""!"" gives 60!")
+
+' --- 3. forms that follow the shared parser
+CheckNum(prices |> 100 - SUM(?), 40, "prices |> 100 - SUM(?) gives 40")
+CheckNum(prices |> MAX(?) - MIN(?), 20, "prices |> MAX(?) - MIN(?) gives 20, ? reads the same value twice")
+CheckNum(Spread(prices), 20, "RETURN xs |> MAX(?) - MIN(?) gives 20")
+CheckNum(oneItem |> MAX(?) - MIN(?), 0, "a one-element array |> MAX(?) - MIN(?) gives 0")
+CheckNum(n |> ? * 2, 14, "n |> ? * 2 with n = 7 gives 14")
+CheckNum(7 |> ? * 2, 14, "7 |> ? * 2 gives 14")
+CheckNum((3 + 4) |> ? * 2, 14, "an expression 3 + 4 |> ? * 2 gives 14")
+CheckNum(Seven() |> ? * 2, 14, "a function answer |> ? * 2 gives 14")
+CheckNum(nums[1] |> ? * 2, 14, "an array cell |> ? * 2 gives 14")
+CheckNum(nums[LEN(nums) - 1] |> ? * 2, 14, "the last array cell |> ? * 2 gives 14")
+CheckNum(box{"n"} |> ? * 2, 14, "a map field |> ? * 2 gives 14")
+CheckNum(Twice(7), 14, "inside a FUNC, n |> ? * 2 gives 14")
+CheckNum(0 |> ? * 2, 0, "0 |> ? * 2 gives 0")
+
+' --- 4. where the pipe stands
+CheckNum(Total([10, 20, 30]), 90, "RETURN xs |> SUM(?) * 1.5 in a FUNC AS DOUBLE gives 90")
+CheckNum(Total(prices), 90, "Total(prices) gives 90")
+CheckNum(Total(Prices()), 90, "Total(function answer) gives 90")
+CheckNum(Total(oneItem), 10.5, "Total of a one-element array [7] gives 10.5")
+CheckNum(Total(noItems), 0, "Total of an empty array gives 0")
+DIM t AS DOUBLE = prices |> SUM(?) * 2
+CheckNum(t, 120, "DIM t AS DOUBLE = prices |> SUM(?) * 2 holds 120")
+DIM tl AS DOUBLE = [10, 20, 30] |> SUM(?) * 2
+CheckNum(tl, 120, "DIM t AS DOUBLE = [10, 20, 30] |> SUM(?) * 2 holds 120")
+DIM u AS DOUBLE = 0
+u = prices |> SUM(?) * 2
+CheckNum(u, 120, "t = prices |> SUM(?) * 2 into a declared DOUBLE holds 120")
+u = n |> ? * 2
+CheckNum(u, 14, "t = n |> ? * 2 into a declared DOUBLE holds 14")
+
+' --- 2. a variable holding a function reference
+DIM f AS VARIANT = Dbl@
+CheckNum(5 |> f, 10, "5 |> f with f holding Dbl@ gives 10")
+CheckNum(n |> f, 14, "n |> f with f holding Dbl@ gives 14")
+CheckNum((3 + 4) |> f, 14, "an expression |> f gives 14")
+CheckNum(nums[1] |> f, 14, "an array cell |> f gives 14")
+CheckNum(box{"n"} |> f, 14, "a map field |> f gives 14")
+CheckNum(0 |> f, 0, "0 |> f gives 0")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

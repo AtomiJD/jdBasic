@@ -130,9 +130,25 @@ struct CompiledCall {
 // for the caller to drop.
 static thread_local bool g_runtime_call = false;
 
+// How many arguments the caller of a compiled callback passed, -1 when it
+// did not say (then every parameter of the callee was passed). A FUNC
+// wrapper reads it on entry to give the left-out parameters their
+// defaults; taking the runtime mark clears it, so a call the callee's body
+// makes never reads its caller's count.
+static thread_local int32_t g_call_argc = -1;
+
+extern "C" void jdb_set_call_argc(int32_t n) { g_call_argc = n; }
+
+extern "C" int32_t jdb_take_call_argc(void) {
+    int32_t n = g_call_argc;
+    g_call_argc = -1;
+    return n;
+}
+
 extern "C" int32_t jdb_take_runtime_call(void) {
     bool was = g_runtime_call;
     g_runtime_call = false;
+    g_call_argc = -1;
     return was ? 1 : 0;
 }
 
@@ -158,8 +174,10 @@ static double call_compiled(Fn fn, A... args) {
     CompiledCall open;
     struct ArgTagsSpent { ~ArgTagsSpent() { set_arg_tags(-1); } } spent;
     g_runtime_call = true;
+    g_call_argc = (int32_t)sizeof...(A);
     double r = fn(args...);
     g_runtime_call = false;
+    g_call_argc = -1;
     return r;
 }
 
@@ -467,7 +485,9 @@ void jdb_throw_uncaught() {
 // limit sets the error state and returns 1 so the codegen branch can
 // propagate out instead of letting the OS stack overflow kill the exe.
 static thread_local int64_t g_rec_depth = 0;
-static const int64_t JDB_MAX_RECURSION = 256;
+// 511 nested user calls below the main program, as the interpreter's
+// 512-frame call stack allows.
+static const int64_t JDB_MAX_RECURSION = 511;
 
 int32_t jdb_recursion_enter() {
     if (g_rec_depth >= JDB_MAX_RECURSION) {
@@ -2013,6 +2033,7 @@ void jdb_array_set_tagged(JdbArray* arr, int64_t idx, double val, int32_t tag) {
 
 void jdrt_tagged_arr_set(void* rt, int64_t val_bits, int32_t val_tag,
                          int64_t idx, int64_t bits, int32_t tag);
+void jdrt_tagged_arr_push(void* rt, int64_t h, int64_t bits, int32_t tag);
 
 static int rc_kind_of(uintptr_t k);
 static bool rc_owns_texts(uintptr_t k);
@@ -2159,6 +2180,21 @@ void jdb_tagged_arr_set(int64_t base, int32_t base_tag, int64_t idx, int64_t bit
     }
     if (base_tag == JD_TAG_NONE) return;
     jdb_err_set("Cannot index-assign into this type", 11);
+}
+
+// PUSH on an array whose kind only the running program knows: a VM array
+// grows inside the VM and keeps its handle, any other goes to
+// jdb_array_push. Answers what the holder of the array keeps.
+JdbArray* jdb_array_push_int(JdbArray* arr, int64_t v);
+JdbArray* jdb_tagged_arr_push(int64_t base, int32_t base_tag, double val, int32_t tag) {
+    int64_t bits;
+    memcpy(&bits, &val, 8);
+    if (base_tag == JD_TAG_VM_HANDLE) {
+        if (g_jdrt_handle) jdrt_tagged_arr_push(g_jdrt_handle, base, bits, tag);
+        return (JdbArray*)(intptr_t)base;
+    }
+    if (tag == JD_TAG_I64) return jdb_array_push_int((JdbArray*)(intptr_t)base, bits);
+    return jdb_array_push((JdbArray*)(intptr_t)base, val, tag);
 }
 
 extern "C" void jdrt_obj_set_tagged(void* rt, int64_t h, const char* key, int64_t bits, int32_t tag);
@@ -6101,6 +6137,10 @@ void jdb_print_array_elem(JdbArray* arr, int64_t idx) {
             free(iso);
             return;
         }
+        if (t == JD_TAG_NONE) {
+            fputs("NONE", stdout);
+            return;
+        }
         // 0 (unknown), 1 (F64), other → numeric
         char num[512]; jdb_format_double(num, sizeof(num), val); fputs(num, stdout);
         return;
@@ -6991,9 +7031,21 @@ JdbArray* jdb_array_str(JdbArray* arr) {
             }
             // A truth value cell is tagged BOOL, or untagged in an array flagged bool.
             bool is_b = k == JD_TAG_BOOL || (k == JD_TAG_F64 && (arr->flags & 4) && !arr_tagged(arr));
+            // A date cell is tagged DATE, or untagged in an array flagged date.
+            bool is_d = k == JD_TAG_DATE || (k == JD_TAG_F64 && (arr->flags & 16) && !arr_tagged(arr));
+            union { double d; int64_t i; } u; u.d = arr->data[i];
             char* s = k == JD_TAG_STR ? jdb_str_dup_binary(decode_str(arr->data[i]))
+                    : k == JD_TAG_NATIVE_MAP ? jdb_map_str((JdbMap*)(intptr_t)u.i)
+                    : is_d ? jdb_cvdate_num(arr->data[i])
                     : is_b ? jdb_str_bool(arr->data[i] != 0)
-                    : kind_is_num(k) ? jdb_str(arr->data[i]) : _strdup("");
+                    : kind_is_num(k) ? jdb_str(arr->data[i])
+                    : k == JD_TAG_NONE ? _strdup("NONE") : _strdup("");
+            if (k == JD_TAG_VM_HANDLE && g_jdrt_handle) {
+                // A VM value is rendered by the VM, as PRINT of the array does.
+                const char* vs = jdrt_val_to_str(g_jdrt_handle, u.i);
+                if (vs) { free(s); s = _strdup(vs); jdrt_str_free((char*)vs); }
+            }
+            if (!s) s = _strdup("");
             put_kind(r, i, encode_str(s), JD_TAG_STR);
         }
         return settle_kinds(r);
@@ -7039,6 +7091,15 @@ static void jdb_value_text(std::string& out, double val, int32_t tag) {
             char* iso = jdb_cvdate_num(val);
             if (iso) out += iso;
             free(iso);
+            return;
+        }
+        case JD_TAG_NONE:
+            out += "NONE";
+            return;
+        case JD_TAG_VM_HANDLE: {
+            // A VM value (a map or an array from JSON.PARSE) is rendered by the VM.
+            const char* vs = g_jdrt_handle ? jdrt_val_to_str(g_jdrt_handle, u.i) : nullptr;
+            if (vs) { out += vs; jdrt_str_free((char*)vs); }
             return;
         }
         default:
@@ -8467,6 +8528,8 @@ char* jdb_frmv(JdbArray* arr) {
                     free(iso);
                 } else if (t == 8) {  // BOOL
                     emit(arr->data[i] != 0.0 ? "TRUE" : "FALSE");
+                } else if (t == JD_TAG_NONE) {
+                    emit("NONE");
                 } else if (t == JD_TAG_DATE) {
                     char* iso = jdb_cvdate_num(arr->data[i]);
                     emit(iso ? iso : "");

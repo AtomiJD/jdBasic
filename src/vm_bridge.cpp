@@ -1083,6 +1083,12 @@ JDRT_API void jdrt_obj_set_tagged(JdRT handle, int64_t h, const char* key, int64
                 break;
             }
             case JdTag::NONE: cell = Value::make_none(); break;
+            case JdTag::DATE: {
+                double d;
+                memcpy(&d, &bits, 8);
+                cell = Value::make_date(d);
+                break;
+            }
             default: {
                 double d;
                 memcpy(&d, &bits, 8);
@@ -1403,6 +1409,11 @@ static JdbMapFwd* value_to_jdbmap(const Value& v) {
             case ValueType::NONE:
                 put_jdbmap(m, entry.first, 0.0, jd_tag(JdTag::NONE));
                 break;
+            case ValueType::FLOAT64:
+                // A date keeps its tag, so the native map still reads it as one.
+                put_jdbmap(m, entry.first, cell.f64,
+                           jd_tag(cell.subtype == ValueSubtype::DATE ? JdTag::DATE : JdTag::F64));
+                break;
             default:
                 put_jdbmap(m, entry.first, cell.to_double(), jd_tag(JdTag::F64));
                 break;
@@ -1613,7 +1624,10 @@ JDRT_API int64_t jdrt_val_arr_get(JdRT handle, int64_t h, int64_t idx) {
             return rt->store_value(Value::make_f64(tensor_cell(it->second, idx)));
         if (it == rt->value_store.end() || it->second.type != ValueType::ARRAY) return 0;
         auto* arr = it->second.as_array();
-        if (idx < 0 || (size_t)idx >= arr->elements.size()) return 0;
+        if (idx < 0 || (size_t)idx >= arr->elements.size()) {
+            rt->last_error = "Array index out of bounds: " + std::to_string(idx);
+            return 0;
+        }
         return rt->store_value(arr->elements[(size_t)idx]);
     }, [] { return 0; });
 }
@@ -2202,6 +2216,11 @@ JDRT_API void jdrt_tagged_arr_set(JdRT handle, int64_t val_bits, int32_t val_tag
                     return f != rt->value_store.end() ? f->second : Value::make_none();
                 }
                 case JdTag::NONE: return Value::make_none();
+                case JdTag::DATE: {
+                    double d;
+                    memcpy(&d, &b, 8);
+                    return Value::make_date(d);
+                }
                 default: {
                     double d;
                     memcpy(&d, &b, 8);
@@ -2264,6 +2283,12 @@ JDRT_API void jdrt_tagged_arr_set(JdRT handle, int64_t val_bits, int32_t val_tag
                     break;
                 }
                 case JdTag::NONE: cell = Value::make_none(); break;
+                case JdTag::DATE: {
+                    double d;
+                    memcpy(&d, &bits, 8);
+                    cell = Value::make_date(d);
+                    break;
+                }
                 default: {
                     double d;
                     memcpy(&d, &bits, 8);
@@ -2291,6 +2316,25 @@ JDRT_API void jdrt_tagged_arr_set(JdRT handle, int64_t val_bits, int32_t val_tag
         arr->data[idx] = d;
         if (arr->elem_tags && (arr->flags & 8)) arr->elem_tags[idx] = (int8_t)tag;
     });
+}
+
+// PUSH on a VM array handle: the array itself grows by one cell, which takes
+// the value the way jdrt_tagged_arr_set stores one.
+JDRT_API void jdrt_tagged_arr_push(JdRT handle, int64_t h, int64_t bits, int32_t tag) {
+    int64_t idx = -1;
+    bridge_guard_void(handle, [&] {
+        auto* rt = resolve_rt(handle);
+        auto it = rt->value_store.find(h);
+        if (it == rt->value_store.end()) return;
+        if (it->second.type != ValueType::ARRAY) {
+            rt->last_error = "PUSH: the first argument must be an array";
+            return;
+        }
+        auto* a = it->second.as_array();
+        a->elements.push_back(Value::make_none());
+        idx = (int64_t)a->elements.size() - 1;
+    });
+    if (idx >= 0) jdrt_tagged_arr_set(handle, h, jd_tag(JdTag::VM_HANDLE), idx, bits, tag);
 }
 
 // FOR EACH in compiled code: what the loop walks and how many passes it
