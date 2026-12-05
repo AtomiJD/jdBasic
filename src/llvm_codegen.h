@@ -267,7 +267,7 @@ private:
     LLVMValueRef funcref_arg_slot(unsigned idx);
     LLVMValueRef funcref_tag_setter(unsigned n);
     void funcref_put_arg_tag(unsigned idx, LLVMValueRef tag);
-    LLVMValueRef funcref_take_arg_tag(unsigned idx, LLVMValueRef bits);
+    LLVMValueRef funcref_take_arg_tag(unsigned idx, LLVMValueRef by_loop);
     LLVMValueRef funcref_wire_tag(LLVMValueRef t);
     LLVMValueRef funcref_num_tag(LLVMValueRef t);
     LLVMValueRef funcref_unwire_bits(LLVMValueRef f64v, LLVMValueRef tag);
@@ -1039,10 +1039,6 @@ private:
     // Type-pun between i64 and f64 (avoids LLVM bitcast restrictions on newer versions)
     LLVMValueRef pun_i64_to_f64(LLVMValueRef i64_val);
     LLVMValueRef pun_f64_to_i64(LLVMValueRef f64_val);
-    // i1: whether the bits of an f64 slot can be a pointer (4096 up to the
-    // 47-bit user address space). A real number never is: those bits read as
-    // a double are subnormals below 1e-309.
-    LLVMValueRef bits_may_be_ptr(LLVMValueRef f64_val);
     // The container an f64- or i64-carried value names when it is indexed:
     // pointer bits as the pointer, a number as the interpreter's error;
     // with `number` the value is a number the compiler knows of.

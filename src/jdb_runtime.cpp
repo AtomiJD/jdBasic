@@ -8994,10 +8994,15 @@ static double reduce_from(JdbReduceFn fn, JdbArray* arr, double acc, int64_t fir
     return acc;
 }
 
-double jdb_reduce_fn(JdbReduceFn fn, JdbArray* arr, double init, int32_t init_tag) {
+double jdb_reduce_tagged_fn(JdbReduceFn fn, JdbArray* arr, double init, int32_t init_tag) {
     return jdb_guard([&]() -> double {
         return arr ? reduce_from(fn, arr, init, 0, init_tag) : init;
     }, [] { return 0.0; });
+}
+
+// REDUCE with a start value that is a number.
+double jdb_reduce_fn(JdbReduceFn fn, JdbArray* arr, double init) {
+    return jdb_reduce_tagged_fn(fn, arr, init, JD_TAG_F64);
 }
 
 // REDUCE without a start value: a first cell that is a number is the start
@@ -9066,6 +9071,14 @@ JdbArray* jdb_outer_fn(JdbArray* a, JdbArray* b, JdbReduceFn op) {
                 set_arg_tags(cell_kind(a, i), cell_kind(b, j));
                 row->data[j] = call_compiled(op, a->data[i], b->data[j]);
                 int32_t t = hof_answer_tag();
+                // A text answer may be one of a's or b's own cells: the row
+                // keeps a copy of it.
+                if (t == JD_TAG_STR) {
+                    union { double d; int64_t i; } u; u.d = row->data[j];
+                    const char* s = (const char*)(intptr_t)u.i;
+                    u.i = (int64_t)(intptr_t)jdb_str_own(s ? s : "");
+                    row->data[j] = u.d;
+                }
                 if (t >= 0) {
                     tags[(size_t)j] = (int8_t)t;
                     if (t != JD_TAG_F64) tagged = true;

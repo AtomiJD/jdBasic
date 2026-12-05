@@ -76,5 +76,26 @@ Check(Shown(SELECT(Cells@, rows)) = "[3, 1]", "rows from data reach an array par
 DIM words AS ARRAY = ["ab", "cde"]
 Check(Shown(SELECT(Width@, words)) = "[2, 3]", "SELECT hands texts to a text parameter")
 
+
+' A loop inside a lambda hands the FUNC the cell's kind, not the kind the
+' lambda's own caller gave its argument.
+DIM nums AS VARIANT = JSON.PARSE("[5, 6]")
+DIM viaText AS VARIANT = LAMBDA k$ -> SELECT(Width@, nums)
+Check(Shown(viaText("x")) = "[0, 0]", "a loop inside a lambda called with a text")
+DIM viaRows AS VARIANT = LAMBDA k -> SELECT(Cells@, nums)
+Check(Shown(viaRows([1, 2])) = "[0, 0]", "a loop inside a lambda called with an array")
+
+' OUTER keeps its own copy of a text the FUNC hands back from its argument.
+FUNC Kept(x AS STRING, y AS STRING) AS STRING
+    RETURN x
+ENDFUNC
+
+FUNC KeptTable() AS ARRAY
+    DIM src AS ARRAY = SPLIT("ab,cd", ",")
+    RETURN OUTER(src, [1, 2], Kept@)
+ENDFUNC
+
+DIM kept AS ARRAY = KeptTable()
+Check(Shown(kept) = "[[ab, ab], [cd, cd]]", "OUTER texts outlive the argument")
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

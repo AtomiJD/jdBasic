@@ -1008,8 +1008,8 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_filter_fn", "__filter_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
     reg("jdb_take_while_fn", "__take_while_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
     reg("jdb_drop_while_fn", "__drop_while_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    // jdb_reduce_fn(fn_ptr, array, init, init_tag) -> double
-    reg("jdb_reduce_fn", "__reduce_fn", f64_type, {i8_ptr_type, i8_ptr_type, f64_type, i32_type}, JD_TAG_F64);
+    // jdb_reduce_tagged_fn(fn_ptr, array, init, init_tag) -> double
+    reg("jdb_reduce_tagged_fn", "__reduce_fn", f64_type, {i8_ptr_type, i8_ptr_type, f64_type, i32_type}, JD_TAG_F64);
     // jdb_reduce_first_fn(fn_ptr, array) -> double, the first cell is the start
     reg("jdb_reduce_first_fn", "__reduce_first_fn", f64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
     // jdb_outer_fn(a, b, op_fn) -> 2D table; op is a double(double,double) funcref
@@ -9249,32 +9249,9 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         }
         // A number returned from a STRING function becomes its text, as in
         // the interpreter; the caller owns that new buffer.
-        if (ret_ty == i8_ptr_type && (rv.tag == JD_TAG_I64 || rv.tag == JD_TAG_BOOL ||
-                                      (str_fn && rv.tag == JD_TAG_F64))) {
+        if (ret_ty == i8_ptr_type &&
+            (rv.tag == JD_TAG_I64 || rv.tag == JD_TAG_BOOL || rv.tag == JD_TAG_F64)) {
             { LLVMValueRef ret_out = to_string_ptr(rv); walks.now(); emit_fn_return(ret_out); }
-            return;
-        }
-        // An ARRAY or MAP function handed an f64: a lambda parameter or an
-        // untracked cell may carry a container's pointer bits there.
-        if (ret_ty == i8_ptr_type && rv.tag == JD_TAG_F64) {
-            LLVMBasicBlockRef bb_txt = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.num2s");
-            LLVMBasicBlockRef bb_ptr = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.ptr");
-            LLVMBasicBlockRef bb_j = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.join");
-            LLVMBuildCondBr(builder, bits_may_be_ptr(rv.val), bb_ptr, bb_txt);
-            LLVMPositionBuilderAtEnd(builder, bb_ptr);
-            LLVMValueRef as_ptr = LLVMBuildIntToPtr(builder, pun_f64_to_i64(rv.val), i8_ptr_type, "ret_p");
-            LLVMBasicBlockRef bb_ptr_end = LLVMGetInsertBlock(builder);
-            LLVMBuildBr(builder, bb_j);
-            LLVMPositionBuilderAtEnd(builder, bb_txt);
-            LLVMValueRef as_txt = to_string_ptr(rv);
-            LLVMBasicBlockRef bb_txt_end = LLVMGetInsertBlock(builder);
-            LLVMBuildBr(builder, bb_j);
-            LLVMPositionBuilderAtEnd(builder, bb_j);
-            LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "ret_s");
-            LLVMValueRef vals[] = { as_ptr, as_txt };
-            LLVMBasicBlockRef bbs[] = { bb_ptr_end, bb_txt_end };
-            LLVMAddIncoming(phi, vals, bbs, 2);
-            { LLVMValueRef ret_out = phi; walks.now(); emit_fn_return(ret_out); }
             return;
         }
         // An ARRAY function answering a VM array (REGEX.MATCH, FORM.GET):
@@ -19330,10 +19307,10 @@ void LLVMCodegen::funcref_put_arg_tag(unsigned idx, LLVMValueRef tag) {
     LLVMBuildStore(builder, tag, funcref_arg_slot(idx));
 }
 
-// Reads and clears one slot. An unset slot means a runtime loop made the
-// call; it left the kind of each argument it passed by position.
-LLVMValueRef LLVMCodegen::funcref_take_arg_tag(unsigned idx, LLVMValueRef bits) {
-    (void)bits;
+// Reads and clears one slot. A runtime loop that made the call left the kind
+// of each argument it passed by position; any slot a compiled caller set
+// further out is not this call's then.
+LLVMValueRef LLVMCodegen::funcref_take_arg_tag(unsigned idx, LLVMValueRef by_loop) {
     if (idx >= kFuncrefTagSlots) return LLVMConstInt(i32_type, JD_TAG_F64, 0);
     LLVMValueRef slot = funcref_arg_slot(idx);
     LLVMValueRef t = LLVMBuildLoad2(builder, i32_type, slot, "fr_tag");
@@ -19341,9 +19318,7 @@ LLVMValueRef LLVMCodegen::funcref_take_arg_tag(unsigned idx, LLVMValueRef bits) 
     auto* take = get_runtime_func("__take_arg_tag");
     LLVMValueRef a[] = { LLVMConstInt(i32_type, idx, 0) };
     LLVMValueRef from_loop = LLVMBuildCall2(builder, take->fn_type, take->fn, a, 1, "fr_looptag");
-    LLVMValueRef unset = LLVMBuildICmp(builder, LLVMIntEQ, t,
-        LLVMConstInt(i32_type, -1, 1), "fr_unset");
-    return funcref_num_tag(LLVMBuildSelect(builder, unset, from_loop, t, "fr_tag2"));
+    return funcref_num_tag(LLVMBuildSelect(builder, by_loop, from_loop, t, "fr_tag2"));
 }
 
 // As funcref_wire_tag, but an integer, truth value or date keeps its tag:
@@ -19558,6 +19533,9 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
         from_runtime = LLVMBuildICmp(builder, LLVMIntNE,
             LLVMBuildCall2(builder, tk->fn_type, tk->fn, nullptr, 0, "w_from_rt"),
             LLVMConstInt(i32_type, 0, 0), "w_from_rt_b");
+    // A runtime loop leaves its kinds by position; a compiled call and the
+    // ASYNC thread leave them in the slots.
+    LLVMValueRef by_loop = to_bridge ? LLVMConstInt(LLVMInt1TypeInContext(ctx), 0, 0) : from_runtime;
     if (to_bridge) from_runtime = LLVMConstInt(LLVMInt1TypeInContext(ctx), 1, 0);
     // A text answer is copied when compiled code made the call, so that
     // caller may drop it; a runtime loop gets it as it is.
@@ -19595,7 +19573,7 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
                 report_error("", 0, "a function called through a reference takes a text, "
                     "an array or a map only in its first " + std::to_string(kFuncrefTagSlots) +
                     " parameters: " + fn_name + " parameter " + std::to_string(i + 1));
-            arg_tag = funcref_take_arg_tag(i, pun_f64_to_i64(p));
+            arg_tag = funcref_take_arg_tag(i, by_loop);
         }
         // Every slot this call may have filled is emptied here, whatever the
         // parameter's kind, so no tag is left for the next call to read.
@@ -19633,7 +19611,7 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
             // ABI carries no tag; an indirect call site leaves the tag in
             // the side channel, any other caller leaves it unset and the
             // value is taken as a number.
-            LLVMValueRef tag = funcref_take_arg_tag(i, pun_f64_to_i64(p));
+            LLVMValueRef tag = funcref_take_arg_tag(i, by_loop);
             inner_args.push_back(funcref_unwire_bits(p, tag));
             inner_args.push_back(tag);
             continue;
@@ -25909,15 +25887,6 @@ LLVMCodegen::TypedValue LLVMCodegen::idx_read_on_cell(const TypedValue& cell, LL
     TypedValue r{ pv, JD_TAG_RUNTIME, pt };
     r.fresh_ptr = cell.cell_vm;
     return r;
-}
-
-LLVMValueRef LLVMCodegen::bits_may_be_ptr(LLVMValueRef f64_val) {
-    LLVMValueRef bits = pun_f64_to_i64(f64_val);
-    LLVMValueRef lo = LLVMBuildICmp(builder, LLVMIntUGE, bits,
-                                    LLVMConstInt(i64_type, 4096, 0), "ptr_lo");
-    LLVMValueRef hi = LLVMBuildICmp(builder, LLVMIntULT, bits,
-                                    LLVMConstInt(i64_type, 1ULL << 47, 0), "ptr_hi");
-    return LLVMBuildAnd(builder, lo, hi, "may_ptr");
 }
 
 std::string LLVMCodegen::dotted_udt_type(const std::string& dotted) {
