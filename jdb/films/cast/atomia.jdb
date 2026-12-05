@@ -1,12 +1,15 @@
-' atomia.jdb - Atomia, the sister of the two: head, hair and two long tails.
+' atomia.jdb - Atomia, the sister of the two: a chibi figure with a head made
+' from numbers, two long tails, shorts, over-knee socks and a top whose one
+' sleeve is too long.
 '
-'   DIM her AS MAP = ATOMIA.BUILD(parent)
+'   DIM her AS MAP = ATOMIA.BUILD(parent)           she stands on y = 0, facing +z
 '   ATOMIA.FACE(her, {"smile": 1, "blink_l": 1})     an expression by weights
-'   ATOMIA.SWAY(her, seconds, shove)                 tails follow, shove is how
+'   ATOMIA.GAZE(her, to_left, up)                   where the eyes look, radians
+'   ATOMIA.SWAY(her, seconds, shove)                tails follow, shove is how
 '                                                   far the head moves sideways
 '
-' The head comes from FACE3D, the tails are tubes of FIGURE3D whose paths
-' are written anew when they sway.
+' The rig names the joints a pose turns: "hips", "chest", "neck", and for
+' each side "arms" and "legs" as [first, bend, tip].
 
 EXPORT MODULE ATOMIA
 
@@ -14,10 +17,41 @@ IMPORT FACE3D
 IMPORT FIGURE3D
 
 DIM HAIR_TINT AS ARRAY = [240, 100, 185]
+DIM TIP_TINT AS ARRAY = [255, 214, 238]
 DIM LINE_TINT AS ARRAY = [52, 26, 60]
+DIM NEON AS ARRAY = [80, 255, 190]
 DIM LINE_WIDTH AS DOUBLE = 1.6
 DIM TAIL_RINGS AS INTEGER = 28
 DIM TAIL_SIDES AS INTEGER = 10
+DIM NO_TURN AS ARRAY = [0.0, 0.0, 0.0]
+DIM WHOLE AS ARRAY = [1.0, 1.0, 1.0]
+
+FUNC Paint(tint AS ARRAY, shade AS ARRAY) AS INTEGER
+    RETURN SCENE.CREATE("toon", {"color": tint, "shadecolor": shade, "steps": 2, "edge": 0.03})
+ENDFUNC
+
+FUNC Turn(points AS ARRAY) AS INTEGER
+    RETURN SCENE.MODEL("lathe", {"points": points, "segments": 28})
+ENDFUNC
+
+FUNC Joint(parent AS INTEGER, at AS ARRAY) AS INTEGER
+    DIM node AS INTEGER = SCENE.CREATE("group", {"position": at})
+    SCENE.ADD(parent, node)
+    RETURN node
+ENDFUNC
+
+' A mesh with the line around it.
+FUNC Fit(parent AS INTEGER, geo AS INTEGER, mat AS INTEGER, at AS ARRAY, size AS ARRAY, turn AS ARRAY) AS INTEGER
+    DIM node AS INTEGER = SCENE.CREATE("mesh", {"geometry": geo, "material": mat, "position": at, "scale": size, "rotation": turn, "outline": LINE_WIDTH, "outlinecolor": LINE_TINT})
+    SCENE.ADD(parent, node)
+    RETURN node
+ENDFUNC
+
+' A tapered piece of a limb hanging from its joint.
+FUNC Hang(parent AS INTEGER, top_r AS DOUBLE, low_r AS DOUBLE, from_y AS DOUBLE, to_y AS DOUBLE, mat AS INTEGER) AS INTEGER
+    DIM geo AS INTEGER = SCENE.CREATE("cylinder", {"radiustop": top_r, "radiusbottom": low_r, "height": from_y - to_y, "radialsegments": 20})
+    RETURN Fit(parent, geo, mat, [0.0, (from_y + to_y) / 2, 0.0], WHOLE, NO_TURN)
+ENDFUNC
 
 ' The path of one strand of a tail: from its knot out and down, bent by
 ' swing (sideways) and swept back by drift.
@@ -34,71 +68,36 @@ FUNC TailPath(side AS DOUBLE, strand AS INTEGER, swing AS DOUBLE, drift AS DOUBL
     RETURN FIGURE3D.SPLINE(ctrl, TAIL_RINGS)
 ENDFUNC
 
-EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
-    DIM spec AS MAP = FACE3D.CHIBI()
-    DIM head AS MAP = FACE3D.BUILD(spec)
-    DIM root AS INTEGER = SCENE.CREATE("group", {})
-    SCENE.ADD(parent, root)
-    DIM skin_mat AS INTEGER = SCENE.CREATE("toon", {"color": [250, 228, 214], "shadecolor": [232, 184, 186], "steps": 2, "edge": 0.04})
-    DIM line_mat AS INTEGER = SCENE.CREATE("basic", {"color": [46, 30, 58]})
-    DIM brow_mat AS INTEGER = SCENE.CREATE("basic", {"color": [170, 70, 130]})
-    DIM hair_mat AS INTEGER = SCENE.CREATE("toon", {"color": HAIR_TINT, "shadecolor": [168, 60, 150], "steps": 2, "edge": 0.03, "highlight": 0.55, "highlightcolor": [255, 205, 235], "highlightsize": 0.16, "highlightband": TRUE})
-    DIM glow_mat AS INTEGER = SCENE.CREATE("lambert", {"color": [20, 20, 20], "emissive": [80, 255, 190], "emissiveintensity": 1.6})
-    DIM parts AS MAP = head{"parts"}
-    DIM names AS ARRAY = ["skin", "lines", "brows"]
-    DIM paints AS ARRAY = [skin_mat, line_mat, brow_mat]
-    DIM geos AS ARRAY = [0, 0, 0]
-    DIM meshes AS ARRAY = [0, 0, 0]
-    DIM k AS INTEGER = 0
-    FOR k = 0 TO 2
-        DIM part AS MAP = parts{names[k]}
-        geos[k] = SCENE.CREATE("geometry", {"positions": part{"positions"}, "indices": part{"indices"}, "normals": part{"normals"}, "colors": part{"colors"}})
-        SCENE.SET(geos[k], "morph", Targets(part))
-        meshes[k] = SCENE.CREATE("mesh", {"geometry": geos[k], "material": paints[k]})
-        SCENE.ADD(root, meshes[k])
-    NEXT k
-    DIM skin_part AS MAP = parts{"skin"}
-    SCENE.SET(geos[0], "outlineweights", skin_part{"outlineweights"})
-    SCENE.SET(meshes[0], "outline", LINE_WIDTH)
-    SCENE.SET(meshes[0], "outlinecolor", LINE_TINT)
-    DIM shell AS MAP = head{"inner"}
-    SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("geometry", {"positions": shell{"positions"}, "indices": shell{"indices"}, "colors": shell{"colors"}}), "material": SCENE.CREATE("lambert", {"color": [255, 255, 255], "emissive": [255, 255, 255], "emissiveintensity": 0.25})}))
-    DIM pupils AS MAP = FACE3D.EYES([0, 0])
-    DIM pupil_geo AS INTEGER = SCENE.CREATE("geometry", {"positions": pupils{"positions"}, "indices": pupils{"indices"}, "colors": pupils{"colors"}})
-    SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": pupil_geo, "material": SCENE.CREATE("basic", {"color": [255, 255, 255]})}))
-    DIM hair AS MAP = FACE3D.HAIR({"fringe": 0.2, "brow": 0.62, "points": 7, "locks": -0.75, "nape": -0.55, "volume": 0.07})
-    SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("geometry", {"positions": hair{"positions"}, "indices": hair{"indices"}}), "material": hair_mat, "outline": LINE_WIDTH, "outlinecolor": LINE_TINT}))
-
-    ' Two tails of three strands each, a knot with a glowing tie_ring on each side.
-    DIM tails AS ARRAY = [0, 0, 0, 0, 0, 0]
-    DIM tube_tris AS ARRAY = FIGURE3D.TUBE_INDICES(TAIL_RINGS, TAIL_SIDES)
-    DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 20, "heightsegments": 14})
-    DIM tie_ring AS INTEGER = SCENE.CREATE("torus", {"radius": 1, "tube": 0.3, "radialsegments": 8, "tubularsegments": 24})
-    DIM s AS INTEGER = 0
-    FOR s = 0 TO 1
-        DIM side AS DOUBLE = IIF(s = 0, 1, -1)
-        FOR k = 0 TO 2
-            tails[s * 3 + k] = SCENE.CREATE("geometry", {"positions": Strand(side, k, 0, 0), "indices": tube_tris})
-            SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": tails[s * 3 + k], "material": hair_mat, "outline": LINE_WIDTH, "outlinecolor": LINE_TINT}))
-        NEXT k
-        SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": ball, "material": hair_mat, "position": [side * 0.19, 0.34, -0.04], "scale": [0.05, 0.05, 0.05]}))
-        SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": tie_ring, "material": glow_mat, "position": [side * 0.215, 0.345, -0.045], "rotation": [0, 0, side * -62], "scale": [0.04, 0.04, 0.05]}))
-    NEXT s
-
-    DIM rig AS MAP = {}
-    rig{"root"} = root
-    rig{"head"} = head
-    rig{"geos"} = geos
-    rig{"meshes"} = meshes
-    rig{"names"} = names
-    rig{"pupils"} = pupil_geo
-    rig{"tails"} = tails
-    RETURN rig
-ENDFUNC
-
 FUNC Strand(side AS DOUBLE, strand AS INTEGER, swing AS DOUBLE, drift AS DOUBLE) AS ARRAY
     DIM widths AS ARRAY = FIGURE3D.TAPER(TAIL_RINGS, 0.085 - ABS(strand - 1) * 0.02, 0.35, 0.4)
     RETURN FIGURE3D.TUBE(TailPath(side, strand, swing, drift), widths, 0.38, TAIL_SIDES, [side * 0.35, 0, 1])
+ENDFUNC
+
+' The colours of a strand, ring by ring: the hair colour, light at the tip.
+FUNC TailColors() AS ARRAY
+    DIM idx AS ARRAY = IOTA(TAIL_RINGS * TAIL_SIDES, 0)
+    DIM share AS ARRAY = CLAMP((INT(idx / TAIL_SIDES) / (TAIL_RINGS - 1) - 0.5) / 0.5, 0, 1) ^ 1.4
+    RETURN FLATTEN(TRANSPOSE(STACK(0, HAIR_TINT[0] + (TIP_TINT[0] - HAIR_TINT[0]) * share, HAIR_TINT[1] + (TIP_TINT[1] - HAIR_TINT[1]) * share, HAIR_TINT[2] + (TIP_TINT[2] - HAIR_TINT[2]) * share)))
+ENDFUNC
+
+' A lock of the back hair: from the parting over the skull to a knot.
+FUNC BackLock(side AS DOUBLE, around AS DOUBLE) AS ARRAY
+    DIM n AS INTEGER = 12
+    DIM path AS ARRAY = ZEROS([n * 3])
+    DIM from_dir AS ARRAY = [side * 0.04, COS(around), -SIN(around)]
+    DIM to_dir AS ARRAY = [side * 0.72, 0.62, -0.2]
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO n - 1
+        DIM t AS DOUBLE = i / (n - 1)
+        DIM dx AS DOUBLE = from_dir[0] + (to_dir[0] - from_dir[0]) * t
+        DIM dy AS DOUBLE = from_dir[1] + (to_dir[1] - from_dir[1]) * t
+        DIM dz AS DOUBLE = from_dir[2] + (to_dir[2] - from_dir[2]) * t
+        DIM reach AS DOUBLE = 1 / SQR((dx / 0.214) ^ 2 + (dy / 0.203) ^ 2 + (dz / 0.205) ^ 2)
+        path[i * 3] = dx * reach
+        path[i * 3 + 1] = 0.2 + dy * reach
+        path[i * 3 + 2] = dz * reach
+    NEXT i
+    RETURN path
 ENDFUNC
 
 ' The morph targets of a part of the head, as a geometry takes them.
@@ -110,6 +109,177 @@ FUNC Targets(part AS MAP) AS ARRAY
         listed = APPEND(listed, {"name": target_name, "positions": moves{target_name}, "normals": turns{target_name}})
     NEXT target_name
     RETURN listed
+ENDFUNC
+
+' Head, hair and tails, hung into the group at the chin.
+FUNC BuildHead(root AS INTEGER, rig AS MAP, skin_mat AS INTEGER) AS INTEGER
+    DIM head AS MAP = FACE3D.BUILD(FACE3D.CHIBI())
+    DIM line_mat AS INTEGER = SCENE.CREATE("basic", {"color": [46, 30, 58]})
+    DIM brow_mat AS INTEGER = SCENE.CREATE("basic", {"color": [170, 70, 130]})
+    DIM hair_mat AS INTEGER = SCENE.CREATE("toon", {"color": HAIR_TINT, "shadecolor": [168, 60, 150], "steps": 2, "edge": 0.03, "highlight": 0.55, "highlightcolor": [255, 205, 235], "highlightsize": 0.16, "highlightband": TRUE})
+    DIM tail_mat AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": [178, 150, 215], "steps": 2, "edge": 0.03})
+    DIM glow_mat AS INTEGER = SCENE.CREATE("lambert", {"color": [20, 20, 20], "emissive": NEON, "emissiveintensity": 1.6})
+    DIM parts AS MAP = head{"parts"}
+    DIM names AS ARRAY = ["skin", "lines", "brows"]
+    DIM paints AS ARRAY = [skin_mat, line_mat, brow_mat]
+    DIM meshes AS ARRAY = [0, 0, 0]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 2
+        DIM part AS MAP = parts{names[k]}
+        DIM geo AS INTEGER = SCENE.CREATE("geometry", {"positions": part{"positions"}, "indices": part{"indices"}, "normals": part{"normals"}, "colors": part{"colors"}})
+        SCENE.SET(geo, "morph", Targets(part))
+        meshes[k] = SCENE.CREATE("mesh", {"geometry": geo, "material": paints[k]})
+        SCENE.ADD(root, meshes[k])
+        IF k = 0 THEN
+            SCENE.SET(geo, "outlineweights", part{"outlineweights"})
+            SCENE.SET(meshes[k], "outline", LINE_WIDTH)
+            SCENE.SET(meshes[k], "outlinecolor", LINE_TINT)
+        ENDIF
+    NEXT k
+    DIM shell AS MAP = head{"inner"}
+    SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("geometry", {"positions": shell{"positions"}, "indices": shell{"indices"}, "colors": shell{"colors"}}), "material": SCENE.CREATE("lambert", {"color": [255, 255, 255], "emissive": [255, 255, 255], "emissiveintensity": 0.25})}))
+
+    ' The eyes look around by two targets: a tenth of a radian to the left, and up.
+    DIM pupils AS MAP = FACE3D.EYES([0, 0])
+    DIM to_left AS MAP = FACE3D.EYES([0.1, 0])
+    DIM upward AS MAP = FACE3D.EYES([0, 0.1])
+    DIM pupil_geo AS INTEGER = SCENE.CREATE("geometry", {"positions": pupils{"positions"}, "indices": pupils{"indices"}, "colors": pupils{"colors"}})
+    SCENE.SET(pupil_geo, "morph", [{"name": "left", "positions": (to_left{"positions"} - pupils{"positions"}) * 10}, {"name": "up", "positions": (upward{"positions"} - pupils{"positions"}) * 10}])
+    DIM pupil_mesh AS INTEGER = SCENE.CREATE("mesh", {"geometry": pupil_geo, "material": SCENE.CREATE("basic", {"color": [255, 255, 255]})})
+    SCENE.ADD(root, pupil_mesh)
+
+    DIM hair AS MAP = FACE3D.HAIR({"fringe": 0.2, "brow": 0.62, "points": 7, "locks": -0.75, "nape": -0.55, "volume": 0.07})
+    Fit(root, SCENE.CREATE("geometry", {"positions": hair{"positions"}, "indices": hair{"indices"}}), hair_mat, NO_TURN, WHOLE, NO_TURN)
+
+    ' Two tails of three strands each, a knot with a glowing ring on each
+    ' side, and the back hair combed from the parting to the knots.
+    DIM tails AS ARRAY = [0, 0, 0, 0, 0, 0]
+    DIM tube_tris AS ARRAY = FIGURE3D.TUBE_INDICES(TAIL_RINGS, TAIL_SIDES)
+    DIM lock_tris AS ARRAY = FIGURE3D.TUBE_INDICES(12, 8)
+    DIM lock_widths AS ARRAY = FIGURE3D.TAPER(12, 0.05, 0.3, 0.5) + 0.012
+    DIM tail_tints AS ARRAY = TailColors()
+    DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 20, "heightsegments": 14})
+    DIM tie_ring AS INTEGER = SCENE.CREATE("torus", {"radius": 1, "tube": 0.3, "radialsegments": 8, "tubularsegments": 24})
+    DIM s AS INTEGER = 0
+    FOR s = 0 TO 1
+        DIM side AS DOUBLE = IIF(s = 0, 1, -1)
+        FOR k = 0 TO 2
+            tails[s * 3 + k] = SCENE.CREATE("geometry", {"positions": Strand(side, k, 0, 0), "indices": tube_tris, "colors": tail_tints})
+            Fit(root, tails[s * 3 + k], tail_mat, NO_TURN, WHOLE, NO_TURN)
+        NEXT k
+        FOR k = 0 TO 5
+            DIM lock_geo AS INTEGER = SCENE.CREATE("geometry", {"positions": FIGURE3D.TUBE(BackLock(side, 0.35 + k * 0.42), lock_widths, 0.22, 8, [side * 0.6, 0.5, -0.6]), "indices": lock_tris})
+            Fit(root, lock_geo, hair_mat, NO_TURN, WHOLE, NO_TURN)
+        NEXT k
+        Fit(root, ball, hair_mat, [side * 0.19, 0.34, -0.04], [0.05, 0.05, 0.05], NO_TURN)
+        SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": tie_ring, "material": glow_mat, "position": [side * 0.215, 0.345, -0.045], "rotation": [0, 0, side * -62], "scale": [0.04, 0.04, 0.05]}))
+    NEXT s
+
+    rig{"head"} = head
+    rig{"meshes"} = meshes
+    rig{"names"} = names
+    rig{"pupils"} = pupil_mesh
+    rig{"tails"} = tails
+    RETURN root
+ENDFUNC
+
+' An arm or a leg: two joints and the tip, hanging along -y.
+FUNC Chain(parent AS INTEGER, at AS ARRAY, first_len AS DOUBLE, second_len AS DOUBLE) AS ARRAY
+    DIM first AS INTEGER = Joint(parent, at)
+    DIM bend AS INTEGER = Joint(first, [0.0, -first_len, 0.0])
+    DIM tip AS INTEGER = Joint(bend, [0.0, -second_len, 0.0])
+    RETURN [first, bend, tip]
+ENDFUNC
+
+EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
+    DIM rig AS MAP = {}
+    DIM root AS INTEGER = Joint(parent, [0.0, 0.0, 0.0])
+    DIM skin_mat AS INTEGER = Paint([250, 228, 214], [232, 184, 186])
+    DIM black_mat AS INTEGER = Paint([44, 40, 58], [22, 18, 36])
+    DIM white_mat AS INTEGER = Paint([250, 250, 255], [196, 196, 226])
+    DIM neon_mat AS INTEGER = SCENE.CREATE("lambert", {"color": [20, 20, 20], "emissive": NEON, "emissiveintensity": 1.6})
+    DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 20, "heightsegments": 14})
+    DIM hoop AS INTEGER = SCENE.CREATE("torus", {"radius": 1, "tube": 0.1, "radialsegments": 8, "tubularsegments": 28})
+    DIM flat AS ARRAY = [90.0, 0.0, 0.0]
+
+    ' Hips with the shorts and a belt.
+    DIM hips AS INTEGER = Joint(root, [0.0, 0.215, 0.0])
+    Fit(hips, Turn([0.0, -0.04, 0.07, -0.038, 0.097, -0.01, 0.094, 0.03, 0.074, 0.052, 0.0, 0.054]), black_mat, NO_TURN, [1.0, 1.0, 0.8], NO_TURN)
+    Fit(hips, hoop, white_mat, [0.0, 0.04, 0.0], [0.087, 0.07, 0.1], flat)
+    Fit(hips, ball, neon_mat, [0.0, 0.04, 0.068], [0.014, 0.011, 0.006], NO_TURN)
+
+    ' Waist, a top that ends above it, a wide collar and a pin.
+    DIM chest AS INTEGER = Joint(hips, [0.0, 0.05, 0.0])
+    Hang(chest, 0.058, 0.064, 0.06, -0.01, skin_mat)
+    Fit(chest, Turn([0.0, 0.05, 0.07, 0.035, 0.086, 0.03, 0.082, 0.06, 0.08, 0.11, 0.07, 0.145, 0.04, 0.168, 0.0, 0.172]), white_mat, NO_TURN, [1.0, 1.0, 0.8], NO_TURN)
+    Fit(chest, hoop, neon_mat, [0.0, 0.034, 0.0], [0.086, 0.069, 0.06], flat)
+    Fit(chest, Turn([0.03, 0.172, 0.062, 0.166, 0.1, 0.138, 0.094, 0.13, 0.06, 0.15, 0.03, 0.158]), black_mat, NO_TURN, [1.0, 1.0, 0.82], NO_TURN)
+    Fit(chest, ball, neon_mat, [0.03, 0.105, 0.062], [0.014, 0.014, 0.006], NO_TURN)
+    DIM neck AS INTEGER = Joint(chest, [0.0, 0.165, 0.0])
+    Hang(neck, 0.024, 0.026, 0.045, -0.005, skin_mat)
+    Fit(neck, hoop, black_mat, [0.0, 0.018, 0.0], [0.026, 0.026, 0.07], flat)
+    Fit(neck, ball, neon_mat, [0.0, 0.014, 0.027], [0.007, 0.009, 0.004], NO_TURN)
+    DIM head_at AS INTEGER = Joint(neck, [0.0, 0.035, 0.0])
+    BuildHead(head_at, rig, skin_mat)
+
+    ' Her right arm in a short sleeve with a wristband, her left in a sleeve
+    ' that hangs past the hand.
+    DIM arms AS ARRAY = [0, 0]
+    DIM short_arm AS ARRAY = Chain(chest, [-0.082, 0.135, 0.0], 0.08, 0.08)
+    Fit(short_arm[0], Turn([0.0, 0.03, 0.03, 0.022, 0.042, 0.0, 0.04, -0.03, 0.03, -0.04, 0.0, -0.04]), white_mat, NO_TURN, WHOLE, NO_TURN)
+    Fit(short_arm[0], hoop, black_mat, [0.0, -0.038, 0.0], [0.031, 0.031, 0.08], flat)
+    Hang(short_arm[0], 0.021, 0.019, -0.03, -0.08, skin_mat)
+    Fit(short_arm[1], ball, skin_mat, NO_TURN, [0.02, 0.02, 0.02], NO_TURN)
+    Hang(short_arm[1], 0.019, 0.016, 0.0, -0.08, skin_mat)
+    Fit(short_arm[1], hoop, neon_mat, [0.0, -0.062, 0.0], [0.019, 0.019, 0.1], flat)
+    Fit(short_arm[2], ball, skin_mat, [0.0, -0.012, 0.0], [0.022, 0.026, 0.02], NO_TURN)
+    SCENE.SET(short_arm[0], "rotation", [0.0, 0.0, -16.0])
+    SCENE.SET(short_arm[1], "rotation", [-12.0, 0.0, 0.0])
+    arms[0] = short_arm
+    DIM long_arm AS ARRAY = Chain(chest, [0.082, 0.135, 0.0], 0.08, 0.08)
+    Fit(long_arm[0], Turn([0.0, 0.03, 0.03, 0.022, 0.04, 0.0, 0.036, -0.08, 0.0, -0.08]), black_mat, NO_TURN, WHOLE, NO_TURN)
+    Fit(long_arm[1], ball, black_mat, NO_TURN, [0.036, 0.036, 0.036], NO_TURN)
+    Fit(long_arm[1], Turn([0.0, 0.0, 0.035, 0.0, 0.04, -0.08, 0.05, -0.16, 0.056, -0.2, 0.05, -0.2, 0.0, -0.17]), black_mat, NO_TURN, WHOLE, NO_TURN)
+    Fit(long_arm[1], hoop, white_mat, [0.0, -0.1, 0.0], [0.044, 0.044, 0.09], flat)
+    Fit(long_arm[1], hoop, white_mat, [0.0, -0.125, 0.0], [0.047, 0.047, 0.09], flat)
+    Fit(long_arm[1], hoop, neon_mat, [0.0, -0.196, 0.0], [0.055, 0.055, 0.06], flat)
+    SCENE.SET(long_arm[0], "rotation", [0.0, 0.0, 16.0])
+    SCENE.SET(long_arm[1], "rotation", [-12.0, 0.0, 0.0])
+    arms[1] = long_arm
+
+    ' Legs: bare above the socks, one sock black with a neon ring, one white
+    ' with black rings, and boots.
+    DIM legs AS ARRAY = [0, 0]
+    DIM s AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR s = 0 TO 1
+        DIM side AS DOUBLE = IIF(s = 0, -1, 1)
+        DIM sock_mat AS INTEGER = IIF(s = 0, black_mat, white_mat)
+        DIM leg AS ARRAY = Chain(hips, [side * 0.044, -0.02, 0.0], 0.085, 0.08)
+        Hang(leg[0], 0.04, 0.036, 0.0, -0.05, skin_mat)
+        Hang(leg[0], 0.038, 0.035, -0.04, -0.085, sock_mat)
+        Fit(leg[0], hoop, IIF(s = 0, neon_mat, black_mat), [0.0, -0.041, 0.0], [0.038, 0.038, 0.08], flat)
+        Fit(leg[1], ball, sock_mat, NO_TURN, [0.035, 0.035, 0.035], NO_TURN)
+        Hang(leg[1], 0.035, 0.029, 0.0, -0.08, sock_mat)
+        IF s = 1 THEN
+            FOR k = 0 TO 2
+                Fit(leg[1], hoop, black_mat, [0.0, -0.012 - k * 0.022, 0.0], [0.034 - k * 0.0015, 0.034 - k * 0.0015, 0.07], flat)
+            NEXT k
+        ENDIF
+        Fit(leg[2], Turn([0.0, 0.024, 0.034, 0.024, 0.037, 0.0, 0.034, -0.018, 0.0, -0.018]), white_mat, NO_TURN, WHOLE, NO_TURN)
+        Fit(leg[2], ball, white_mat, [0.0, -0.006, 0.026], [0.036, 0.024, 0.05], NO_TURN)
+        Fit(leg[2], ball, black_mat, [0.0, -0.021, 0.02], [0.038, 0.009, 0.058], NO_TURN)
+        Fit(leg[2], hoop, neon_mat, [0.0, 0.02, 0.0], [0.034, 0.034, 0.07], flat)
+        legs[s] = leg
+    NEXT s
+
+    rig{"root"} = root
+    rig{"hips"} = hips
+    rig{"chest"} = chest
+    rig{"neck"} = neck
+    rig{"arms"} = arms
+    rig{"legs"} = legs
+    RETURN rig
 ENDFUNC
 
 ' An expression: weights for the targets of the head. Each part takes the
@@ -133,8 +303,7 @@ ENDSUB
 
 ' Where the eyes look: to the figure's left and up, in radians.
 EXPORT SUB GAZE(rig AS MAP, to_left AS DOUBLE, up AS DOUBLE)
-    DIM pupils AS MAP = FACE3D.EYES([to_left, up])
-    SCENE.SET(rig{"pupils"}, "positions", pupils{"positions"})
+    SCENE.SET(rig{"pupils"}, "weights", {"left": to_left, "up": up})
 ENDSUB
 
 ' The tails at a time: each strand swings a little later than the one

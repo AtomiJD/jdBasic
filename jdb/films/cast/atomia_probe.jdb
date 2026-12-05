@@ -10,20 +10,20 @@ DIM her AS MAP = ATOMIA.BUILD(world)
 PRINT "built in "; TICK() - began; " ms"
 DIM out$ AS STRING = "../../../tmp/atomia/"
 MKDIR out$
-SUB Shot(file$ AS STRING, turn AS DOUBLE, high AS DOUBLE, far AS DOUBLE)
-    SCENE.SET(eye, "position", [SIN(RADIANS(turn)) * far, 0.1 + high, COS(RADIANS(turn)) * far])
-    SCENE.SET(eye, "lookat", [0, 0.06, 0])
-    SCENE.SNAPSHOT(world, eye, out$ + file$ + ".png", 700, 700)
+SUB Shot(file$ AS STRING, turn AS DOUBLE, high AS DOUBLE, far AS DOUBLE, aim AS DOUBLE)
+    SCENE.SET(eye, "position", [SIN(RADIANS(turn)) * far, aim + high, COS(RADIANS(turn)) * far])
+    SCENE.SET(eye, "lookat", [0, aim, 0])
+    SCENE.SNAPSHOT(world, eye, out$ + file$ + ".png", 700, 900)
 ENDSUB
-Shot("front", 0, 0, 2.6)
-Shot("quarter", 35, 0.2, 2.6)
-Shot("side", 90, 0, 2.6)
-Shot("back", 160, 0.2, 2.6)
+Shot("front", 0, 0, 2.9, 0.42)
+Shot("quarter", 35, 0.2, 2.9, 0.42)
+Shot("side", 90, 0, 2.9, 0.42)
+Shot("back", 160, 0.2, 2.9, 0.42)
 began = TICK()
 ATOMIA.FACE(her, {"blink_l": 1, "smile": 1, "open": 0.5, "brow_up_r": 1})
 ATOMIA.GAZE(her, 0.08, 0.02)
 ATOMIA.SWAY(her, 1.3, 0.2)
 PRINT "face, gaze and sway "; TICK() - began; " ms"
-Shot("wink", -20, 0.1, 2.6)
+Shot("wink", -20, 0.1, 1.7, 0.62)
 DIM st AS MAP = SCENE.STATS()
 PRINT "draw_calls "; st{"draw_calls"}; " triangles "; st{"triangles"}; " warnings "; st{"warnings"}
