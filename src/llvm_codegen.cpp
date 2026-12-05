@@ -1013,6 +1013,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_take_arg_tag", "__take_arg_tag", i32_type, {i32_type}, JD_TAG_I64);
     reg("jdb_hof_set_ret", "__hof_set_ret", void_type, {i32_type}, -1);
     reg("jdb_hof_set_fresh", "__hof_set_fresh", void_type, {}, -1);
+    reg("jdb_hof_answer_owned", "__hof_answer_owned", void_type, {}, -1);
     reg("jdb_hof_ret_tagged", "__hof_ret_tagged", f64_type, {i64_type, i32_type}, JD_TAG_F64);
     // The captured values of a LAMBDA USE(...): one closure per instance, the
     // values readable inside the lambda between enter and leave.
@@ -1031,9 +1032,9 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_take_while_fn", "__take_while_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
     reg("jdb_drop_while_fn", "__drop_while_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
     // jdb_reduce_tagged_fn(fn_ptr, array, init, init_tag) -> double
-    reg("jdb_reduce_tagged_fn", "__reduce_fn", f64_type, {i8_ptr_type, i8_ptr_type, f64_type, i32_type}, JD_TAG_F64);
+    reg("jdb_reduce_tagged_fn", "__reduce_fn", f64_type, {i8_ptr_type, i8_ptr_type, f64_type, i32_type, i32_type}, JD_TAG_F64);
     // jdb_reduce_first_fn(fn_ptr, array) -> double, the first cell is the start
-    reg("jdb_reduce_first_fn", "__reduce_first_fn", f64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
+    reg("jdb_reduce_first_fn", "__reduce_first_fn", f64_type, {i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_F64);
     // jdb_outer_fn(a, b, op_fn) -> 2D table; op is a double(double,double) funcref
     reg("jdb_outer_fn", "__outer_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
     // jdb_agg_fn(reducer_fn, keys, values, reduced_tag) -> [[key, reduced], ...]
@@ -1296,12 +1297,12 @@ static bool is_forms_event_handler_name(const std::string& name) {
 }
 
 // `AS DATE` parses as a STRING type with the label DATE.
-// A call of OUTER, whatever the case of its name.
-static bool calls_outer(const Expr& e) {
+// A call of OUTER or AGG, whose answer's rows hold the texts the call made.
+static bool answers_own_rows(const Expr& e) {
     if (e.kind != ExprKind::CALL) return false;
     std::string up = e.func_name;
     std::transform(up.begin(), up.end(), up.begin(), ::toupper);
-    return up == "OUTER";
+    return up == "OUTER" || up == "AGG";
 }
 
 static bool stmt_declares_date(const Stmt& s) {
@@ -15845,7 +15846,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     // that is only read in place owns the texts made for it.
                     auto& fn = runtime_funcs[iif ? "__rc_own_iif_cells"
                                            : hands_on_cells(expr) ? "__rc_take_cells"
-                                           : calls_outer(expr) ? "__rc_own_row_cells" : "__rc_own_cells"];
+                                           : answers_own_rows(expr) ? "__rc_own_row_cells" : "__rc_own_cells"];
                     LLVMValueRef a[] = { rc_bits(r.val) };
                     LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, 1, "");
                 }
@@ -16295,6 +16296,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 } else if (body.tag == JD_TAG_STR || body.tag == JD_TAG_ARR ||
                     body.tag == JD_TAG_NATIVE_MAP) {
                     report(body.tag);
+                    // A text the body made is the caller's to keep.
+                    if (body.tag == JD_TAG_STR && (body.owned || expr_yields_fresh_string(*expr.right)))
+                        if (auto* set_fresh = get_runtime_func("__hof_set_fresh"))
+                            LLVMBuildCall2(builder, set_fresh->fn_type, set_fresh->fn, nullptr, 0, "");
                 } else if (body.tag == JD_TAG_VM_HANDLE) {
                     report(body.tag);
                     ret_val = pun_i64_to_f64(body.val);
@@ -16434,6 +16439,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     LLVMValueRef a[] = { kind };
                     LLVMBuildCall2(builder, set_ret->fn_type, set_ret->fn, a, 1, "");
                 }
+                if (!ret_wire_dyn && ret_wire == JD_TAG_STR && body.tag == JD_TAG_STR &&
+                    (body.owned || expr_yields_fresh_string(*expr.right)))
+                    if (auto* set_fresh = get_runtime_func("__hof_set_fresh"))
+                        LLVMBuildCall2(builder, set_fresh->fn_type, set_fresh->fn, nullptr, 0, "");
             }
             LLVMBuildRet(builder, ret_val);
 
@@ -22076,6 +22085,13 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                                                             "__drop_while_fn";
             auto& fn = runtime_funcs[rt_name];
             LLVMValueRef args[] = { closure_enter(fn_val.val), arr_ptr };
+            if (upper == "SELECT") {
+                // An owner takes the answer's texts as they are: the loop makes
+                // them its own.
+                if (rc_on && (&expr == cell_owner_rhs || &expr == read_only_operand))
+                    if (auto* ow = get_runtime_func("__hof_answer_owned"))
+                        LLVMBuildCall2(builder, ow->fn_type, ow->fn, nullptr, 0, "");
+            }
             LLVMValueRef result = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 2, "hof");
             closure_leave(fn_val.val, expr.args[0].get());
             // SELECT mapping to strings → flag the result array so reads/PRINT
@@ -22156,14 +22172,27 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             }
             const bool has_init = expr.args.size() >= 3;
             auto& fn = runtime_funcs[has_init ? "__reduce_fn" : "__reduce_first_fn"];
-            LLVMValueRef args[] = { closure_enter(fn_val.val), arr_ptr, init_val,
-                                    LLVMConstInt(i32_type, init_tag, 0) };
-            LLVMValueRef result = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, has_init ? 4 : 2, "red");
+            // The walk lets go of an accumulator text it made once the next
+            // answer is in, when the function is a FUNC that keeps none of its
+            // accumulator; a lambda's may have been kept.
+            const Expr& fe = *expr.args[0];
+            const bool drops = fe.kind == ExprKind::LITERAL_STRING &&
+                user_functions.count(fe.str_val) && !param_escapes_at(fe.str_val, 0);
+            LLVMValueRef drops_val = LLVMConstInt(i32_type, drops ? 1 : 0, 0);
+            LLVMValueRef cf = closure_enter(fn_val.val);
+            LLVMValueRef args[] = { cf, arr_ptr, init_val, LLVMConstInt(i32_type, init_tag, 0), drops_val };
+            LLVMValueRef first_args[] = { cf, arr_ptr, drops_val };
+            LLVMValueRef result = has_init
+                ? LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 5, "red")
+                : LLVMBuildCall2(builder, fn.fn_type, fn.fn, first_args, 3, "red");
             closure_leave(fn_val.val, expr.args[0].get());
             if (acc == JD_TAG_STR || acc == JD_TAG_ARR || acc == JD_TAG_NATIVE_MAP) {
                 LLVMValueRef p = LLVMBuildIntToPtr(builder, pun_f64_to_i64(result),
                                                    i8_ptr_type, "red_s");
-                return { p, acc };
+                TypedValue out{ p, acc };
+                // The walk hands its text answer over: one it made, or a copy.
+                out.owned = acc == JD_TAG_STR;
+                return out;
             }
             return { result, JD_TAG_F64 };
         }
@@ -22210,6 +22239,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             } else if (!jd_is_f64_tag(body.tag)) {
                 rv = coerce_to(body, f64_type);
             }
+            // The kind of the answer, and whether a text is one the body made.
+            if (auto* set_ret = get_runtime_func("__hof_set_ret")) {
+                LLVMValueRef a[] = { LLVMConstInt(i32_type, (unsigned)reduced_tag, 0) };
+                LLVMBuildCall2(builder, set_ret->fn_type, set_ret->fn, a, 1, "");
+            }
+            if (body.tag == JD_TAG_STR && (body.owned || expr_yields_fresh_string(*fe.right)))
+                if (auto* set_fresh = get_runtime_func("__hof_set_fresh"))
+                    LLVMBuildCall2(builder, set_fresh->fn_type, set_fresh->fn, nullptr, 0, "");
             LLVMBuildRet(builder, rv);
             scopes.pop_back();
             current_fn = saved_fn;
@@ -22272,6 +22309,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             auto& fn = runtime_funcs["__agg_fn"];
             LLVMValueRef args[] = { reducer, to_ptr(keys_tv), to_ptr(vals_tv),
                                     LLVMConstInt(i32_type, reduced_tag, 0) };
+            // An owner takes the answer's texts as they are: the loop makes
+            // them its own.
+            if (rc_on && (&expr == cell_owner_rhs || &expr == read_only_operand))
+                if (auto* ow = get_runtime_func("__hof_answer_owned"))
+                    LLVMBuildCall2(builder, ow->fn_type, ow->fn, nullptr, 0, "");
             LLVMValueRef result = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 4, "agg");
             TypedValue out{ result, JD_TAG_ARR };
             out.fresh_container = true;
@@ -27298,9 +27340,10 @@ bool LLVMCodegen::hands_on_cells(const Expr& e) {
         "SPLIT", "LINES", "WORDS", "CHARS", "MAP.KEYS", "OS.ARGS", "ZIP.LIST",
         "STR$", "DIR$", "FILE.LIST", "IIF" };
     if (builtin_answers_new(up) || fresh_texts.count(up)) return false;
-    // SELECT and OUTER answer texts the call made: the loop keeps a text the
-    // function made fresh and copies any other, and OUTER's rows hold theirs.
-    if (up == "SELECT" || up == "OUTER") return false;
+    // SELECT, OUTER and AGG answer texts the call made: the loop keeps a text
+    // the function made fresh and copies any other, and the rows of OUTER and
+    // AGG hold theirs.
+    if (up == "SELECT" || up == "OUTER" || up == "AGG") return false;
     for (auto& a : e.args)
         if (a && a->kind != ExprKind::LITERAL_INT && a->kind != ExprKind::LITERAL_FLOAT &&
             a->kind != ExprKind::LITERAL_STRING && a->kind != ExprKind::LITERAL_BOOL &&
