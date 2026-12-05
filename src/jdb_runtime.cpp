@@ -9403,6 +9403,7 @@ JdbArray* jdb_agg_fn(JdbMapFn reducer, JdbArray* keys, JdbArray* vals, int32_t r
 
         int64_t ng = (int64_t)key_cell.size();
         JdbArray* r = jdb_array_new(ng);
+        HofDepth hof_depth_scope;
         for (int64_t g = 0; g < ng; g++) {
             JdbArray* grp = jdb_array_new((int64_t)gdata[(size_t)g].size());
             for (size_t j = 0; j < gdata[(size_t)g].size(); j++)
@@ -9413,8 +9414,14 @@ JdbArray* jdb_agg_fn(JdbMapFn reducer, JdbArray* keys, JdbArray* vals, int32_t r
             // The group lives as long as somebody holds it; the reducer's
             // answer may be the group itself, which the row then keeps.
             jdb_rc_new(grp, JD_TAG_ARR);
+            g_hof_ret_tag = -1;
+            g_hof_ret_fresh = false;
             set_arg_tags(JD_TAG_ARR);
             double reduced = call_compiled(reducer, ug.d);
+            // A FUNC names the kind of its answer; a reducer that does not
+            // answers the kind the compiler gave it.
+            int32_t answer_tag = hof_answer_tag();
+            if (answer_tag < 0) answer_tag = reduced_tag;
             union { double d; int64_t i; } ur0; ur0.d = reduced;
             if (ur0.i == ug.i) jdb_rc_pin(ug.i);
 
@@ -9426,7 +9433,7 @@ JdbArray* jdb_agg_fn(JdbMapFn reducer, JdbArray* keys, JdbArray* vals, int32_t r
             // The reducer's real return type (F64 for SUM/MEAN/..., STR/ARR for a
             // string/array-producing reducer like JOIN). reduced holds the punned
             // pointer for STR/ARR, so the per-cell tag drives the typed read.
-            row->elem_tags[1] = (int8_t)reduced_tag;
+            row->elem_tags[1] = (int8_t)answer_tag;
             // A mixed [key, number] row is tagged per-cell ONLY (flag 8). Do NOT
             // set the array-wide nested(bit0)/string(bit1) flags: bit0 would make
             // array walkers recurse into the numeric cell as a JdbArray* (crash),

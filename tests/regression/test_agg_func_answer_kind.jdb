@@ -1,0 +1,53 @@
+' AGG with a named FUNC keeps the kind of what the FUNC answers: a text, a
+' number, an array, and a text read from the group's cells.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Shown(v AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+FUNC Cat(v AS ARRAY) AS STRING
+    RETURN JOIN(v, "+")
+ENDFUNC
+FUNC FirstOf(v AS ARRAY) AS STRING
+    RETURN v[0]
+ENDFUNC
+FUNC Members(v AS ARRAY) AS INTEGER
+    RETURN LEN(v)
+ENDFUNC
+FUNC Ends(v AS ARRAY) AS ARRAY
+    RETURN [v[0], v[LEN(v) - 1]]
+ENDFUNC
+FUNC Grouped(k AS STRING) AS STRING
+    RETURN Shown(AGG(["x", "y", "x"], [k, k + "2", k + "3"], Cat@))
+ENDFUNC
+
+DIM xs AS ARRAY = ["alpha", "beta", "gamma", "delta"]
+DIM keys AS ARRAY = ["a", "b", "a", "b"]
+
+Check(Shown(AGG(keys, xs, Cat@)) = "[[a, alpha+gamma], [b, beta+delta]]", "a FUNC that makes a text")
+Check(Shown(AGG(keys, xs, FirstOf@)) = "[[a, alpha], [b, beta]]", "a FUNC that answers a cell of the group")
+Check(Shown(AGG(keys, xs, Members@)) = "[[a, 2], [b, 2]]", "a FUNC that answers a number")
+Check(Shown(AGG(keys, xs, Ends@)) = "[[a, [alpha, gamma]], [b, [beta, delta]]]", "a FUNC that answers an array")
+Check(Shown(AGG(keys, xs, LAMBDA g -> JOIN(g, "/"))) = "[[a, alpha/gamma], [b, beta/delta]]", "a lambda")
+Check(Shown(SELECT(Grouped@, ["q"])) = "[[[x, q+q3], [y, q2]]]", "AGG inside a FUNC called by SELECT")
+
+DIM t AS ARRAY = AGG(keys, xs, FirstOf@)
+Check(t[1][1] = "beta", "a cell of the answer reads as a text")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
