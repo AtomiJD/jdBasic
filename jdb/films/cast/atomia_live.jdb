@@ -10,7 +10,8 @@ DIM VIEW_W AS INTEGER = 1600
 DIM VIEW_H AS INTEGER = 900
 
 DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [58, 60, 86]})
-DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 28, "antialias": "msaa"})
+' The dots of the halftone are fine, violet, and sit in the shade only.
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 28, "antialias": "msaa", "halftonerange": 0.62, "halftonesize": 5, "halftonecolor": [70, 40, 110]})
 SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [255, 255, 255], "groundcolor": [130, 120, 160], "intensity": 0.42}))
 DIM sun AS INTEGER = SCENE.CREATE("directional", {"color": [255, 250, 240], "intensity": 0.6, "position": [2, 3.2, 4], "castshadow": TRUE})
 SCENE.ADD(world, sun)
@@ -49,7 +50,7 @@ SUB HandleKey(key_data AS VARIANT)
             cam_far = MIN([8.0, cam_far + 0.3])
         CASE "H"
             dots = NOT dots
-            SCENE.SET(eye, "halftone", IIF(dots, 0.5, 0))
+            SCENE.SET(eye, "halftone", IIF(dots, 0.45, 0))
         CASE "S"
             streaks = NOT streaks
             SCENE.SET(eye, "speedlines", IIF(streaks, 0.6, 0))
