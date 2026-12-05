@@ -1,0 +1,55 @@
+' A number read as a number stays a number, however small: MIN and MAX of it
+' are the number, it never equals a text, a STRING function returning it
+' gives its text, and its LEN is 0.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC AsText(x AS DOUBLE) AS STRING
+    RETURN x
+ENDFUNC
+
+FUNC Half(x AS DOUBLE) AS STRING
+    RETURN x / 2
+ENDFUNC
+
+DIM tiny AS DOUBLE = VAL("5e-310")
+DIM plain AS DOUBLE = 2.5
+DIM word AS STRING = "x"
+
+Check(MIN(tiny) = tiny, "MIN of a tiny DOUBLE")
+Check(MAX(tiny) = tiny, "MAX of a tiny DOUBLE")
+Check(MIN(plain) = 2.5, "MIN of a DOUBLE")
+Check(MAX(plain * 2) = 5, "MAX of a number expression")
+Check(MIN([3, 1, 2]) = 1, "MIN of an array")
+
+Check(NOT (tiny = word), "a tiny DOUBLE never equals a text")
+Check(tiny <> word, "a tiny DOUBLE differs from a text")
+Check(NOT (word = tiny), "a text never equals a tiny DOUBLE")
+Check(NOT (plain = "2.5"), "a DOUBLE never equals its own text")
+Check(word = "x", "a text equals a text")
+
+DIM shown AS STRING = AsText(tiny)
+Check(shown = STR$(tiny), "a STRING function returning a tiny DOUBLE")
+DIM shown2 AS STRING = AsText(plain)
+Check(shown2 = "2.5", "a STRING function returning a DOUBLE")
+DIM shown3 AS STRING = Half(5)
+Check(shown3 = "2.5", "a STRING function returning a number expression")
+
+Check(LEN(VAL("5e-310")) = 0, "LEN of a tiny number from VAL")
+Check(LEN(tiny * 1) = 0, "LEN of a tiny number expression")
+Check(LEN(plain + 1) = 0, "LEN of a number expression")
+Check(LEN(word + "y") = 2, "LEN of a text expression")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

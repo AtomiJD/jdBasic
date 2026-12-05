@@ -800,10 +800,10 @@ static void rc_disown_cell(const void* holder, double old);
 
 // JDB_GUESS_REPORT: each place that decides a kind without a tag counts how
 // often it did, and the counts go to stderr when the program ends.
-enum GuessSite { GS_CLASSIFY_SCAN, GS_INDEX_BASE, GS_LEN_BITS, GS_VAL_PTR, GS_COUNT };
+enum GuessSite { GS_CLASSIFY_SCAN, GS_INDEX_BASE, GS_VAL_PTR, GS_COUNT };
 static const char* const g_guess_names[GS_COUNT] = {
     "classify_elem: cell found by equal bits", "index_base: bit range",
-    "len_bits: bit range", "val_ptr: memory probe" };
+    "val_ptr: memory probe" };
 static std::atomic<long long> g_guess_counts[GS_COUNT];
 static void guess_report(void) {
     for (int i = 0; i < GS_COUNT; i++) {
@@ -1869,18 +1869,6 @@ void* jdb_array_cell_map(JdbArray* arr, int64_t idx, double shown) {
         jdb_err_set("Cannot index into this type", 99);
     }
     return nullptr;
-}
-
-// LEN of an f64 slot whose kind only the running program knows: pointer
-// bits name a container (a map when the counts say so, otherwise an
-// array); a number has length 0, as in the interpreter.
-int64_t jdb_len_bits(double slot) {
-    union { double d; uint64_t u; } c; c.d = slot;
-    guess_note(GS_LEN_BITS);
-    if (c.u < 4096 || c.u >= (1ULL << 47)) return 0;
-    if (rc_kind_of((uintptr_t)c.u) == JD_TAG_NATIVE_MAP)
-        return jdb_map_count((JdbMap*)(intptr_t)c.u);
-    return jdb_array_len((JdbArray*)(intptr_t)c.u);
 }
 
 // A key written on an f64 slot: the slot holds a number, which has no keys;

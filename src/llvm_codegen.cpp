@@ -696,7 +696,6 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_map_set_int","__map_set_int",void_type, {i8_ptr_type, i8_ptr_type, i64_type}, -1);
     reg("jdb_map_set_bits","__map_set_bits",void_type, {i8_ptr_type, i8_ptr_type, i64_type, i32_type}, -1);
     reg("jdb_slot_map_for_write", "__slot_map_for_write", i8_ptr_type, {f64_type}, JD_TAG_NATIVE_MAP);
-    reg("jdb_len_bits", "__len_bits", i64_type, {f64_type}, JD_TAG_I64);
     reg("jdb_index_base", "__index_base", i8_ptr_type, {i64_type, f64_type}, JD_TAG_ARR);
     reg("jdb_index_number", "__index_number", i8_ptr_type, {f64_type}, JD_TAG_ARR);
     reg("jdb_array_cell_is_vm", "__arr_cell_is_vm", i32_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
@@ -9249,31 +9248,10 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
             rv = { phi, JD_TAG_STR };
         }
         // A number returned from a STRING function becomes its text, as in
-        // the interpreter; the caller owns that new buffer. An f64 holding a
-        // string's pointer bits stays that string.
-        if (ret_ty == i8_ptr_type && (rv.tag == JD_TAG_I64 || rv.tag == JD_TAG_BOOL)) {
+        // the interpreter; the caller owns that new buffer.
+        if (ret_ty == i8_ptr_type &&
+            (rv.tag == JD_TAG_I64 || rv.tag == JD_TAG_BOOL || rv.tag == JD_TAG_F64)) {
             { LLVMValueRef ret_out = to_string_ptr(rv); walks.now(); emit_fn_return(ret_out); }
-            return;
-        }
-        if (ret_ty == i8_ptr_type && rv.tag == JD_TAG_F64) {
-            LLVMBasicBlockRef bb_txt = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.num2s");
-            LLVMBasicBlockRef bb_ptr = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.ptr");
-            LLVMBasicBlockRef bb_j = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.join");
-            LLVMBuildCondBr(builder, bits_may_be_ptr(rv.val), bb_ptr, bb_txt);
-            LLVMPositionBuilderAtEnd(builder, bb_ptr);
-            LLVMValueRef as_ptr = LLVMBuildIntToPtr(builder, pun_f64_to_i64(rv.val), i8_ptr_type, "ret_p");
-            LLVMBasicBlockRef bb_ptr_end = LLVMGetInsertBlock(builder);
-            LLVMBuildBr(builder, bb_j);
-            LLVMPositionBuilderAtEnd(builder, bb_txt);
-            LLVMValueRef as_txt = to_string_ptr(rv);
-            LLVMBasicBlockRef bb_txt_end = LLVMGetInsertBlock(builder);
-            LLVMBuildBr(builder, bb_j);
-            LLVMPositionBuilderAtEnd(builder, bb_j);
-            LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "ret_s");
-            LLVMValueRef vals[] = { as_ptr, as_txt };
-            LLVMBasicBlockRef bbs[] = { bb_ptr_end, bb_txt_end };
-            LLVMAddIncoming(phi, vals, bbs, 2);
-            { LLVMValueRef ret_out = phi; walks.now(); emit_fn_return(ret_out); }
             return;
         }
         // An ARRAY function answering a VM array (REGEX.MATCH, FORM.GET):
@@ -17766,35 +17744,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
     }
 
     // A number against a string. As in the interpreter, a number never
-    // equals a string. A string-array cell read without its kind arrives as
-    // the pointer's bits in an f64, and only bits that can be a pointer are
-    // compared as text; a real number's bits never can.
+    // equals a string.
     if ((expr.op == TokenType::EQ || expr.op == TokenType::ASSIGN || expr.op == TokenType::NE) &&
         ((jd_is_f64_tag(lhs.tag) && rhs.tag == JD_TAG_STR) || (lhs.tag == JD_TAG_STR && jd_is_f64_tag(rhs.tag)))) {
-        bool ne = expr.op == TokenType::NE;
-        const TypedValue& num = jd_is_f64_tag(lhs.tag) ? lhs : rhs;
-        const TypedValue& str = jd_is_f64_tag(lhs.tag) ? rhs : lhs;
-        LLVMValueRef unequal = LLVMConstInt(i64_type, ne ? 1 : 0, 0);
-        if (num.tag == JD_TAG_DATE) return { unequal, JD_TAG_BOOL };
-        LLVMBasicBlockRef text_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "numstr.text");
-        LLVMBasicBlockRef num_bb  = LLVMAppendBasicBlockInContext(ctx, current_fn, "numstr.num");
-        LLVMBasicBlockRef join_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "numstr.join");
-        LLVMBuildCondBr(builder, bits_may_be_ptr(num.val), text_bb, num_bb);
-        LLVMPositionBuilderAtEnd(builder, text_bb);
-        LLVMValueRef p = LLVMBuildIntToPtr(builder, pun_f64_to_i64(num.val), i8_ptr_type, "ftoptr");
-        auto& fn = runtime_funcs[ne ? "__str_ne" : "__str_eq"];
-        LLVMValueRef args[] = { p, str.val };
-        LLVMValueRef text_res = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 2, ne ? "strne" : "streq");
-        LLVMBasicBlockRef text_end = LLVMGetInsertBlock(builder);
-        LLVMBuildBr(builder, join_bb);
-        LLVMPositionBuilderAtEnd(builder, num_bb);
-        LLVMBuildBr(builder, join_bb);
-        LLVMPositionBuilderAtEnd(builder, join_bb);
-        LLVMValueRef phi = LLVMBuildPhi(builder, i64_type, "numstr");
-        LLVMValueRef in_vals[] = { text_res, unequal };
-        LLVMBasicBlockRef in_bbs[] = { text_end, num_bb };
-        LLVMAddIncoming(phi, in_vals, in_bbs, 2);
-        return { phi, JD_TAG_BOOL };
+        return { LLVMConstInt(i64_type, expr.op == TokenType::NE ? 1 : 0, 0), JD_TAG_BOOL };
     }
 
     // String comparison: str = str, str <> str
@@ -22768,16 +22721,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             drop_read_temp(av);
             return { phi, JD_TAG_I64 };
         }
-        if (av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL || av.tag == JD_TAG_DATE ||
-            (av.tag == JD_TAG_F64 && expr.args[0]->kind == ExprKind::VARIABLE))
+        // A number has length 0, as in the interpreter.
+        if (av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL || jd_is_f64_tag(av.tag))
             return { LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
-        if (av.tag == JD_TAG_F64) {
-            // Any other value read as a number may carry a container's
-            // pointer bits; the runtime tells them apart.
-            auto& fn = runtime_funcs["__len_bits"];
-            LLVMValueRef args[] = { av.val };
-            return { LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 1, "blen"), JD_TAG_I64 };
-        }
         // Fallback
     }
 
@@ -24262,30 +24208,28 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         if (ait != runtime_funcs.end()) {
             TypedValue av = arg_cache[0];
             auto& red = ait->second;
+            // A number is its own minimum and maximum, as in the interpreter.
             if (av.tag == JD_TAG_I64 || av.tag == JD_TAG_BOOL)
                 return { coerce_to(av, f64_type), JD_TAG_F64 };
-            if (jd_is_f64_tag(av.tag) || av.tag == JD_TAG_RUNTIME) {
-                // Only the running program knows whether this is an array
-                // (pointer bits) or a number, which is its own minimum and
-                // maximum, as in the interpreter.
-                LLVMValueRef is_arr = (av.tag == JD_TAG_RUNTIME)
-                    ? (av.runtime_tag
-                        ? LLVMBuildICmp(builder, LLVMIntEQ, av.runtime_tag,
-                                        LLVMConstInt(i32_type, JD_TAG_ARR, 0), "mm_isarr")
-                        : LLVMConstInt(LLVMInt1TypeInContext(ctx), 0, 0))
-                    : bits_may_be_ptr(av.val);
-                LLVMValueRef bits = (av.tag == JD_TAG_RUNTIME) ? av.val : pun_f64_to_i64(av.val);
+            if (jd_is_f64_tag(av.tag))
+                return { av.val, JD_TAG_F64 };
+            if (av.tag == JD_TAG_RUNTIME) {
+                // The run-time tag says whether the value is an array.
+                LLVMValueRef is_arr = av.runtime_tag
+                    ? LLVMBuildICmp(builder, LLVMIntEQ, av.runtime_tag,
+                                    LLVMConstInt(i32_type, JD_TAG_ARR, 0), "mm_isarr")
+                    : LLVMConstInt(LLVMInt1TypeInContext(ctx), 0, 0);
                 LLVMBasicBlockRef bb_arr = LLVMAppendBasicBlockInContext(ctx, current_fn, "mm.arr");
                 LLVMBasicBlockRef bb_num = LLVMAppendBasicBlockInContext(ctx, current_fn, "mm.num");
                 LLVMBasicBlockRef bb_join = LLVMAppendBasicBlockInContext(ctx, current_fn, "mm.join");
                 LLVMBuildCondBr(builder, is_arr, bb_arr, bb_num);
                 LLVMPositionBuilderAtEnd(builder, bb_arr);
-                LLVMValueRef args[] = { LLVMBuildIntToPtr(builder, bits, i8_ptr_type, "mm_arr") };
+                LLVMValueRef args[] = { LLVMBuildIntToPtr(builder, av.val, i8_ptr_type, "mm_arr") };
                 LLVMValueRef from_arr = LLVMBuildCall2(builder, red.fn_type, red.fn, args, 1, "call");
                 LLVMBasicBlockRef bb_arr_end = LLVMGetInsertBlock(builder);
                 LLVMBuildBr(builder, bb_join);
                 LLVMPositionBuilderAtEnd(builder, bb_num);
-                LLVMValueRef as_num = (av.tag == JD_TAG_RUNTIME) ? coerce_to(av, f64_type) : av.val;
+                LLVMValueRef as_num = coerce_to(av, f64_type);
                 LLVMBasicBlockRef bb_num_end = LLVMGetInsertBlock(builder);
                 LLVMBuildBr(builder, bb_join);
                 LLVMPositionBuilderAtEnd(builder, bb_join);
