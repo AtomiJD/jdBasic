@@ -5496,6 +5496,25 @@ static void rc_disown_cell(const void* holder, double old) {
 
 // The strings in an array the bridge built are copies made for it alone; a
 // variable whose cells are only ever read hands them to the array.
+// An answer whose texts, in it and in the rows it owns, were made for it
+// alone (OUTER's table): each of them owns its texts.
+static void rc_own_rows(RcEntry* e) {
+    e->owns_cells = 1;
+    JdbArray* a = (JdbArray*)e->key;
+    if (!a->data) return;
+    for (int64_t i = 0; i < a->length; i++) {
+        JdbArray* row = rc_cell_row(a, i);
+        if (!row) continue;
+        if (RcEntry* c = rc_find((uintptr_t)row))
+            if (c->kind == JD_TAG_ARR && c->owner == e->key && c->owner_gen == e->gen) rc_own_rows(c);
+    }
+}
+
+extern "C" void jdb_rc_own_row_cells(int64_t bits) {
+    if (!g_rc.cap || !rc_ready()) return;
+    if (RcEntry* e = rc_find((uintptr_t)bits)) if (e->kind == JD_TAG_ARR) rc_own_rows(e);
+}
+
 extern "C" void jdb_rc_own_cells(int64_t bits) {
     if (!g_rc.cap || !rc_ready()) return;
     if (RcEntry* e = rc_find((uintptr_t)bits)) if (e->kind == JD_TAG_ARR) e->owns_cells = 1;
@@ -9174,6 +9193,9 @@ struct HofDepth {
 };
 static thread_local int32_t g_hof_ret_tag = -1;
 static thread_local int32_t g_hof_ret_depth = -1;
+// Whether the text the last call answered is its caller's to keep: a FUNC
+// whose answer is always a fresh text says so after its answer's kind.
+static thread_local bool g_hof_ret_fresh = false;
 
 // Publishes element i of arr for the lambda or FUNC about to be called.
 static void hof_publish(JdbArray* arr, int64_t i) {
@@ -9184,13 +9206,15 @@ static void hof_publish(JdbArray* arr, int64_t i) {
     g_hof_elem_tag = t;
     g_hof_elem_bits = (t == JD_TAG_BOOL || (t == JD_TAG_I64 && !cell_is_int(arr, i))) ? (int64_t)arr->data[i] : u.i;
     g_hof_ret_tag = -1;
+    g_hof_ret_fresh = false;
     set_arg_tags(t);
 }
 
 int32_t jdb_hof_elem_tag(void) { return g_hof_elem_tag; }
 int64_t jdb_hof_elem_bits(void) { return g_hof_elem_bits; }
 
-void jdb_hof_set_ret(int32_t tag) { g_hof_ret_tag = tag; g_hof_ret_depth = g_hof_depth; }
+void jdb_hof_set_ret(int32_t tag) { g_hof_ret_tag = tag; g_hof_ret_depth = g_hof_depth; g_hof_ret_fresh = false; }
+void jdb_hof_set_fresh(void) { if (g_hof_ret_depth == g_hof_depth) g_hof_ret_fresh = true; }
 
 // A runtime-typed lambda answer as the f64 slot of the call, with its tag reported.
 double jdb_hof_ret_tagged(int64_t bits, int32_t tag) {
@@ -9206,6 +9230,16 @@ double jdb_hof_ret_tagged(int64_t bits, int32_t tag) {
 // The tag the lambda reported for its answer, -1 when it reported none.
 static int32_t hof_answer_tag(void) {
     return g_hof_ret_depth == g_hof_depth ? g_hof_ret_tag : -1;
+}
+
+// A text answer as the loop's own: kept when the call made it fresh for
+// its caller, copied when it may be one of the arguments' or another holder's.
+static double hof_own_text(double slot) {
+    if (g_hof_ret_fresh && g_hof_ret_depth == g_hof_depth) return slot;
+    union { double d; int64_t i; } u; u.d = slot;
+    const char* s = (const char*)(intptr_t)u.i;
+    u.i = (int64_t)(intptr_t)jdb_str_own(s ? s : "");
+    return u.d;
 }
 
 // Gives r one tag per cell from tags, and the array-wide flags they imply.
@@ -9250,6 +9284,7 @@ JdbArray* jdb_select_fn(JdbMapFn fn, JdbArray* arr) {
             hof_publish(arr, i);
             r->data[i] = call_compiled(fn, cell_num(arr, i));
             int32_t t = hof_answer_tag();
+            if (t == JD_TAG_STR) r->data[i] = hof_own_text(r->data[i]);
             if (t >= 0) {
                 tags[(size_t)i] = (int8_t)t;
                 if (t != JD_TAG_F64) tagged = true;
@@ -9513,17 +9548,13 @@ JdbArray* jdb_outer_fn(JdbArray* a, JdbArray* b, JdbReduceFn op) {
             bool tagged = false;
             for (int64_t j = 0; j < nb && j < b->length; j++) {
                 g_hof_ret_tag = -1;
+                g_hof_ret_fresh = false;
                 set_arg_tags(cell_kind(a, i), cell_kind(b, j));
                 row->data[j] = call_compiled(op, cell_num(a, i), cell_num(b, j));
                 int32_t t = hof_answer_tag();
                 // A text answer may be one of a's or b's own cells: the row
-                // keeps a copy of it.
-                if (t == JD_TAG_STR) {
-                    union { double d; int64_t i; } u; u.d = row->data[j];
-                    const char* s = (const char*)(intptr_t)u.i;
-                    u.i = (int64_t)(intptr_t)jdb_str_own(s ? s : "");
-                    row->data[j] = u.d;
-                }
+                // keeps it as its own.
+                if (t == JD_TAG_STR) row->data[j] = hof_own_text(row->data[j]);
                 if (t >= 0) {
                     tags[(size_t)j] = (int8_t)t;
                     if (t != JD_TAG_F64) tagged = true;

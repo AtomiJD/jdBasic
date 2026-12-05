@@ -1,0 +1,82 @@
+' SELECT and OUTER keep the texts their function answers: a text the
+' function makes fresh is not lost, one it hands back from its argument is
+' copied, and the heap stays flat over many passes. Every answer reads back
+' as itself, also when other arrays are built over it.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Shown(v AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+FUNC Glue(a AS STRING, b AS STRING) AS STRING
+    RETURN a + "-" + b
+ENDFUNC
+FUNC First(a AS STRING, b AS STRING) AS STRING
+    RETURN a
+ENDFUNC
+FUNC Shout(a AS STRING) AS STRING
+    RETURN a + "!"
+ENDFUNC
+FUNC Echo(a AS STRING) AS STRING
+    RETURN a
+ENDFUNC
+FUNC IsLengthy(a AS STRING) AS BOOLEAN
+    RETURN LEN(a) > 5
+ENDFUNC
+FUNC Inner(a AS STRING) AS STRING
+    RETURN JOIN(SELECT(Shout@, [a, a]), "+")
+ENDFUNC
+
+DIM xs AS ARRAY = ["alpha", "beta", "gamma"]
+
+Check(Shown(SELECT(Shout@, xs)) = "[alpha!, beta!, gamma!]", "SELECT of a FUNC that makes a text")
+Check(Shown(SELECT(Echo@, xs)) = "[alpha, beta, gamma]", "SELECT of a FUNC that answers its argument")
+Check(Shown(SELECT(LAMBDA s$ -> s$ + "?", xs)) = "[alpha?, beta?, gamma?]", "SELECT of a lambda")
+Check(Shown(SELECT(Inner@, ["a"])) = "[a!+a!]", "a SELECT inside the FUNC of a SELECT")
+Check(Shown(OUTER(["a", "b"], ["x", "y"], Glue@)) = "[[a-x, a-y], [b-x, b-y]]", "OUTER of a FUNC that makes a text")
+Check(Shown(OUTER(["a", "b"], ["x", "y"], First@)) = "[[a, a], [b, b]]", "OUTER of a FUNC that answers its argument")
+
+DIM shouted AS ARRAY = SELECT(Shout@, xs)
+DIM long_ones AS ARRAY = FILTER(IsLengthy@, shouted)
+shouted = SELECT(Echo@, xs)
+Check(Shown(long_ones) = "[alpha!, gamma!]", "FILTER over a SELECT answer outlives it")
+
+DIM table AS ARRAY = OUTER(["a", "b"], ["x", "y"], Glue@)
+DIM row AS ARRAY = table[1]
+table = OUTER(["c"], ["z"], Glue@)
+Check(Shown(row) = "[b-x, b-y]", "a row taken from an OUTER answer outlives it")
+
+DIM t AS ARRAY
+DIM k AS INTEGER
+DIM h0 AS INTEGER
+FOR k = 1 TO 500
+    t = OUTER(xs, xs, Glue@)
+    t = SELECT(Shout@, xs)
+NEXT
+h0 = SYS.HEAP()
+FOR k = 1 TO 5000
+    t = OUTER(xs, xs, Glue@)
+    t = OUTER(xs, xs, First@)
+    t = SELECT(Shout@, xs)
+    t = SELECT(Echo@, xs)
+NEXT
+' Under JDB_RC_POISON nothing is handed back, so only the values are checked.
+IF GETENV$("JDB_RC_POISON") = "" THEN Check(SYS.HEAP() - h0 < 262144, "the heap stays flat over SELECT and OUTER")
+Check(t[2] = "gamma", "the last answer reads back")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
