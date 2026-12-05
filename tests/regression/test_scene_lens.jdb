@@ -949,6 +949,94 @@ SUB Depths()
     Check(Part(8, 80, 0) <= 2 ANDALSO Part(36, 80, 0) <= 2 ANDALSO Part(111, 80, 0) <= 2 ANDALSO Part(152, 80, 0) <= 2, "perspective: 7 pixels outside the edges of the blurred stripes the picture is pure background, the disc is at most 3.2 pixels")
 ENDSUB
 
+' ---- depth of field and see-through meshes ----
+
+FUNC PngPart$(tag$, body$) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + tag$ + body$ + PACK$(">i", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+' A white RGBA picture of 2 x 1 pixels with the two alphas.
+FUNC WriteAlphaPair$(fileName$, alphaLeft AS INTEGER, alphaRight AS INTEGER) AS STRING
+    DIM raw$ AS STRING = CHR$(0) + CHR$(255) + CHR$(255) + CHR$(255) + CHR$(alphaLeft) + CHR$(255) + CHR$(255) + CHR$(255) + CHR$(alphaRight)
+    DIM sig$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    DIM head$ AS STRING = PACK$(">iibbbbb", 2, 1, 8, 6, 0, 0, 0)
+    DIM full$ AS STRING = NewPath$(fileName$)
+    BINWRITER full$, sig$ + PngPart$("IHDR", head$) + PngPart$("IDAT", CODEC.DEFLATE$(raw$, 6, "zlib")) + PngPart$("IEND", "")
+    RETURN full$
+ENDFUNC
+
+' How many pixels of row 80 from fromCx to toCx have a red between the
+' background's 0 and the stripe's red, more than 8 away from both.
+FUNC Between(fromCx AS INTEGER, toCx AS INTEGER, stripeRed AS INTEGER) AS INTEGER
+    DIM cx AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM v AS INTEGER
+    FOR cx = fromCx TO toCx
+        v = Part(cx, 80, 0)
+        IF v > 8 ANDALSO v < stripeRed - 8 THEN n = n + 1
+    NEXT cx
+    RETURN n
+ENDFUNC
+
+SUB SeeThroughDepths()
+    ' orthographic, 160 x 160, background [0, 0, 100], far 20, focus 4: a
+    ' white see-through stripe 0.3 wide at the distance 4, pixels 68 to 91
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [0, 0, 100]})
+    DIM veil AS INTEGER = SCENE.CREATE("basic", {"transparent": TRUE, "opacity": 0.8})
+    DIM stripe AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.3, "height": 8}), "material": veil, "position": [0, 0, 1]})
+    SCENE.ADD(world, stripe)
+    DIM eye AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "far": 20, "focus": 4})
+    Shot(world, eye, 160, 160)
+    Check(ABS(Part(80, 80, 0) - 204) <= 1 ANDALSO Part(67, 80, 0) = 0 ANDALSO Part(92, 80, 0) = 0 ANDALSO Between(0, 159, 204) = 0, "the plain picture: a white stripe of opacity 0.8 shows red 204 with hard edges")
+    SCENE.SET(eye, "aperture", 4)
+    Shot(world, eye, 160, 160)
+    IF Between(60, 100, 204) > 2 THEN PRINT "  in-between pixels with opacity 0.8: "; Between(60, 100, 204)
+    Check(LensOn() ANDALSO Between(60, 100, 204) <= 2, "a see-through mesh counts for d where its opacity is 0.5 or more: with opacity 0.8 at the distance focus the stripe keeps a hard edge")
+    Check(ABS(Part(80, 80, 0) - 204) <= 2, "and its middle still shows red 204")
+    SCENE.SET(veil, "opacity", 0.5)
+    Shot(world, eye, 160, 160)
+    IF Between(60, 100, 128) > 2 THEN PRINT "  in-between pixels with opacity 0.5: "; Between(60, 100, 128)
+    Check(Between(60, 100, 128) <= 2 ANDALSO ABS(Part(80, 80, 0) - 128) <= 2, "0.5 or more: with opacity 0.5 the stripe still counts and keeps a hard edge")
+    SCENE.SET(veil, "opacity", 0.3)
+    Shot(world, eye, 160, 160)
+    IF Between(60, 100, 77) < 4 THEN PRINT "  in-between pixels with opacity 0.3: "; Between(60, 100, 77)
+    Check(Between(60, 100, 77) >= 4, "where it is less, d is that of what lies behind it: with opacity 0.3 the edge of the stripe is soft like the far background behind it")
+    Check(ABS(Part(80, 80, 0) - 77) <= 2, "and the middle of the stripe, 12 pixels from its edges, still shows red 77")
+    SCENE.SET(eye, "aperture", 0)
+    Shot(world, eye, 160, 160)
+    Check(Between(0, 159, 77) = 0, "without an aperture the stripe of opacity 0.3 has hard edges")
+
+    ' far from focus: at the distance 8, where an opaque stripe is blurred by 3.2 pixels
+    SCENE.SET(eye, "aperture", 4)
+    SCENE.SET(veil, "opacity", 0.8)
+    SCENE.SET(stripe, "position", [0, 0, -3])
+    Shot(world, eye, 160, 160)
+    DIM seeThrough AS INTEGER = Between(60, 100, 204)
+    SCENE.SET(veil, "transparent", FALSE)
+    Shot(world, eye, 160, 160)
+    DIM solid AS INTEGER = Between(60, 100, 255)
+    IF NOT (seeThrough >= 4 ANDALSO solid >= 4) THEN PRINT "  in-between pixels at the distance 8: see-through "; seeThrough; " opaque "; solid
+    Check(seeThrough >= 4, "a see-through mesh with opacity 0.8 far from focus, at 8, is blurred: its edge is soft")
+    Check(solid >= 4 ANDALSO ABS(seeThrough - solid) <= 2, "like an opaque one there: both edges are as wide, give or take a pixel each")
+
+    ' the alpha of a map: the left half of the stripe 255, the right half 60
+    DIM pairFile$ AS STRING = WriteAlphaPair$("alpha_pair.png", 255, 60)
+    DIM tex AS INTEGER = SCENE.CREATE("texture", {"file": pairFile$, "filter": "nearest", "mipmaps": FALSE})
+    world = SCENE.CREATE("scene", {"background": [0, 0, 100]})
+    veil = SCENE.CREATE("basic", {"transparent": TRUE, "map": tex})
+    ' 0.6 wide: the pixels 56 to 79 have alpha 1, the pixels 80 to 103 alpha 0.235
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.6, "height": 8}), "material": veil, "position": [0, 0, 1]}))
+    SCENE.SET(eye, "aperture", 0)
+    Shot(world, eye, 160, 160)
+    Check(Part(68, 80, 0) = 255 ANDALSO ABS(Part(92, 80, 0) - 60) <= 1 ANDALSO Part(55, 80, 0) = 0 ANDALSO Part(104, 80, 0) = 0 ANDALSO Part(79, 80, 0) = 255 ANDALSO ABS(Part(80, 80, 0) - 60) <= 1, "the plain picture: the half with alpha 255 shows red 255, the half with alpha 60 red 60, with hard edges")
+    SCENE.SET(eye, "aperture", 4)
+    Shot(world, eye, 160, 160)
+    IF NOT (Between(46, 66, 255) <= 1 ANDALSO Between(94, 114, 60) >= 3) THEN PRINT "  in-between pixels at the edge of the half with alpha 255: "; Between(46, 66, 255); " with alpha 60: "; Between(94, 114, 60)
+    Check(Between(46, 66, 255) <= 1, "opacity times the alpha of its map: where the alpha is 255 the stripe counts for d, its outer edge at the distance focus is hard")
+    Check(Between(94, 114, 60) >= 3, "where the alpha is 60, less than 0.5, d is that of the background behind it: that outer edge is soft")
+    Check(Part(64, 80, 0) >= 253 ANDALSO ABS(Part(92, 80, 0) - 60) <= 2, "8 pixels inside its edge the opaque half is white, and the middle of the faint half still shows red 60")
+ENDSUB
+
 ' ---- debug views, SCENE.SHEET and the counters ----
 
 SUB ViewsAndCounters()
@@ -1157,6 +1245,11 @@ SUB RunPictures()
         Depths()
     CATCH
         Broke("The part on depth of field", ERRMSG$)
+    ENDTRY
+    TRY
+        SeeThroughDepths()
+    CATCH
+        Broke("The part on depth of field and see-through meshes", ERRMSG$)
     ENDTRY
     TRY
         ViewsAndCounters()

@@ -390,6 +390,7 @@ const char* kFragmentShader =
     "            base *= texel.rgb;\n"
     "            alpha *= mix(1.0, texel.a, uAlpha.y);\n"
     "        }\n"
+    "        if (alpha < uAlpha.z) discard;\n"
     "        fragColor = vec4(mix(base, uFogColor, fogShare(vDepth)), alpha);\n"
     "    }\n"
     "}\n";
@@ -977,6 +978,10 @@ uint64_t g_light_serial = 0;
 GLfloat g_camera[4] = {0, 0, 0, 1};
 GLuint g_program_in_use = 0;
 GLfloat g_most = 1.0f;
+// The opacity below which a see-through surface is left out; 0 draws all of it.
+GLfloat g_cut = 0.0f;
+// The lens asks for the depths of see-through meshes.
+bool g_glassy_depths = false;
 
 void use_program(GLuint program) {
     if (program == g_program_in_use) return;
@@ -1245,6 +1250,7 @@ const char* kLitFragmentShader =
     "    glow *= texture(uEmissiveMap, vUv * uEmissiveUv.xy + uEmissiveUv.zw).rgb;\n"
     "#endif\n"
     "    vec3 shown = min(base * gMatt + gMirrored + glow, vec3(uMost));\n"
+    "    if (alpha < uAlpha.z) discard;\n"
     "    fragColor = vec4(mix(shown, uFogColor, fogShare(vDepth)), alpha);\n"
     "}\n";
 
@@ -1460,7 +1466,7 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
         gl.Uniform4f(u_map_uv, uv[0][0], uv[0][1], uv[0][2], uv[0][3]);
     }
     gl.Uniform3f(u_color, color[0], color[1], color[2]);
-    gl.Uniform4f(u_alpha, see_through ? (GLfloat)material->opacity : 1.0f, see_through ? 1.0f : 0.0f, 0, 0);
+    gl.Uniform4f(u_alpha, see_through ? (GLfloat)material->opacity : 1.0f, see_through ? 1.0f : 0.0f, g_cut, 0);
     gl.Uniform4f(u_fog, foggy ? (GLfloat)g_fog.mode : 0.0f, g_fog.from, g_fog.to, g_fog.density);
     gl.Uniform3f(u_fog_color, g_fog.color[0], g_fog.color[1], g_fog.color[2]);
     gl.Uniform4f(u_depth_row, depth_row[0], depth_row[1], depth_row[2], depth_row[3]);
@@ -2142,6 +2148,8 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
     auto put_back = [&]() {
         glFrontFace(GL_CCW);
         glBlendFunc(GL_ONE, GL_ZERO);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        g_cut = 0.0f;
         if (blend_before) glEnable(GL_BLEND); else glDisable(GL_BLEND);
         glDepthMask(GL_TRUE);
         glEnable(GL_DEPTH_TEST);
@@ -2237,6 +2245,24 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
             glDisable(GL_CULL_FACE);
             for (const Item& item : emitters)
                 if (const Object* emitter = find(item.handle)) draw_emitter(item.handle, *emitter, item.world, view, projection);
+        }
+        if (g_glassy_depths && !glassy.empty()) {
+            // For the depth of field: the depths of see-through meshes where they are at least half opaque.
+            const Stats counted = g_stats;
+            glDisable(GL_BLEND);
+            glEnable(GL_CULL_FACE);
+            glDepthMask(GL_TRUE);
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            g_cut = 0.5f;
+            for (const Item& item : glassy)
+                if (const Object* mesh = find(item.handle)) draw_mesh(item.handle, *mesh, item.world, view, projection, mode);
+            g_cut = 0.0f;
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            const std::vector<std::string> warnings = g_stats.warnings;
+            const int64_t warning_count = g_stats.warning_count;
+            g_stats = counted;
+            g_stats.warnings = warnings;
+            g_stats.warning_count = warning_count;
         }
     } catch (...) {
         put_back();
@@ -2496,10 +2522,10 @@ const char* kLensBlur =
     "    float own = spread(here);\n"
     "    vec3 sum = texture(uColor, vUv).rgb;\n"
     "    float count = 1.0;\n"
-    "    float grow = max(most * most / 160.0, 0.25);\n"
+    "    float grow = max(most * most / 280.0, 0.25);\n"
     "    float radius = max(grow, 0.5);\n"
-    "    float turn = 0.0;\n"
-    "    for (int i = 0; i < 96; i++) {\n"
+    "    float turn = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));\n"
+    "    for (int i = 0; i < 160; i++) {\n"
     "        if (radius >= most) break;\n"
     "        vec2 at = vUv + vec2(cos(turn), sin(turn)) * uTexel.xy * radius;\n"
     "        at = (floor(at / uTexel.xy) + 0.5) * uTexel.xy;\n"
@@ -2707,11 +2733,13 @@ struct LensPass {
         gl.BindFramebuffer(GL_FRAMEBUFFER, t.scene.framebuffer);
         glViewport(0, 0, w, h);
         g_most = t.floats ? 64.0f : 1.0f;
+        g_glassy_depths = lens.aperture > 0;
         open = true;
     }
     ~LensPass() {
         if (!open) return;
         g_most = 1.0f;
+        g_glassy_depths = false;
         gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)outer);
     }
     LensPass(const LensPass&) = delete;
@@ -2721,6 +2749,7 @@ struct LensPass {
         if (!open) return;
         open = false;
         g_most = 1.0f;
+        g_glassy_depths = false;
         LensTarget& t = g_context.lens;
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
