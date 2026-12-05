@@ -5,6 +5,9 @@
 ' "positions", "normals", "uvs" and "indices" of the geometry. A few
 ' pictures are drawn with SCENE.SNAPSHOT into tmp/; damaged copies of the
 ' font are written there too, and all files are removed at the end.
+' The last part writes small TrueType files of its own, byte by byte, and
+' checks the limits of a font file with them: the expected numbers there
+' come from the coordinates the test wrote into the glyphs.
 
 OPTION "EXPLICIT"
 
@@ -47,6 +50,25 @@ DIM sMaxX AS DOUBLE = 0
 DIM sMinY AS DOUBLE = 0
 DIM sMaxY AS DOUBLE = 0
 DIM sCount AS INTEGER = 0
+
+' The font file that is being put together: its glyphs, where each begins,
+' their number, the list of its tables and the tables themselves.
+DIM fGlyf$ AS STRING = ""
+DIM fLoca$ AS STRING = ""
+DIM fCount AS INTEGER = 0
+DIM fDir$ AS STRING = ""
+DIM fData$ AS STRING = ""
+DIM fHeadAt AS INTEGER = 0
+DIM fSums AS BOOLEAN = FALSE
+
+' What TryFont$ found: the milliseconds of the call and the geometry made.
+DIM tryMs AS DOUBLE = 0
+DIM tryMade AS INTEGER = 0
+DIM goodPath$ AS STRING = ""
+DIM intactH AS INTEGER = 0
+DIM intactA AS INTEGER = 0
+DIM intactNo AS INTEGER = 0
+DIM intactBytes$ AS STRING = ""
 
 DIM fontFile$ AS STRING = "build_test/jdbasic_default.ttf"
 DIM lineFeed$ AS STRING = CHR$(10)
@@ -1128,6 +1150,633 @@ SUB Pictures()
     Check(ABS(boxCount - flatCount) <= 0.02 * flatCount, "face and bevel together cover what the H without a bevel covers")
 ENDSUB
 
+' ---- limits of a font file: writing a TrueType file ----
+
+FUNC Be16$(v AS INTEGER) AS STRING
+    RETURN PACK$(">s", v)
+ENDFUNC
+
+' A signed 16-bit number, high byte first.
+FUNC Be16s$(v AS INTEGER) AS STRING
+    RETURN PACK$(">s", (v + 65536) MOD 65536)
+ENDFUNC
+
+FUNC Be32$(v AS DOUBLE) AS STRING
+    DIM high AS INTEGER = INT(v / 65536)
+    DIM low AS INTEGER = CINT(v - high * 65536)
+    RETURN PACK$(">ss", high, low)
+ENDFUNC
+
+FUNC Pad4$(body$) AS STRING
+    DIM extra AS INTEGER = (4 - (LEN(body$) MOD 4)) MOD 4
+    IF extra = 0 THEN RETURN body$
+    RETURN body$ + REPEAT$(CHR$(0), extra)
+ENDFUNC
+
+' The sum of the 32-bit words of a table, as its checksum wants it.
+FUNC WordSum(body$) AS DOUBLE
+    DIM total AS DOUBLE = 0
+    DIM at AS INTEGER
+    DIM word AS ARRAY = []
+    FOR at = 0 TO LEN(body$) - 4 STEP 4
+        word = UNPACK(">i", body$, at)
+        total = total + CDBL(word[0])
+        IF total >= 4294967296 THEN total = total - 4294967296
+    NEXT at
+    RETURN total
+ENDFUNC
+
+SUB FontBegin()
+    fGlyf$ = ""
+    fLoca$ = ""
+    fCount = 0
+ENDSUB
+
+' The next glyph of the font; an empty text is a glyph without an outline.
+SUB FontGlyph(body$)
+    fLoca$ = fLoca$ + Be32$(LEN(fGlyf$))
+    fGlyf$ = fGlyf$ + Pad4$(body$)
+    fCount = fCount + 1
+ENDSUB
+
+SUB AddTable(tag$, body$)
+    DIM padded$ AS STRING = Pad4$(body$)
+    DIM total AS DOUBLE = 0
+    IF fSums THEN total = WordSum(padded$)
+    IF tag$ = "head" THEN fHeadAt = 124 + LEN(fData$)
+    fDir$ = fDir$ + tag$ + Be32$(total) + Be32$(124 + LEN(fData$)) + Be32$(LEN(body$))
+    fData$ = fData$ + padded$
+ENDSUB
+
+' The bytes of a font of the glyphs given since FontBegin, 1000 units to the
+' em, ascender 800, descender -200, every glyph with the same step. The
+' nCodes characters from "A" on are glyph firstGlyph and the ones after it;
+' the cmap is of format 4 or 12. withSums fills in the checksums of the
+' tables and of the file, without it they are 0.
+FUNC FontEnd$(firstGlyph AS INTEGER, nCodes AS INTEGER, stepUnits AS INTEGER, cmapFormat AS INTEGER, withSums AS BOOLEAN) AS STRING
+    DIM zero16$ AS STRING = Be16$(0)
+    DIM head$ AS STRING = Be32$(65536) + Be32$(65536) + Be32$(0) + Be32$(1594834165) + Be16$(3) + Be16$(1000) + REPEAT$(CHR$(0), 16)
+    head$ = head$ + zero16$ + zero16$ + Be16s$(32000) + Be16s$(32000) + zero16$ + Be16$(8) + Be16s$(2) + Be16s$(1) + zero16$
+    DIM hhea$ AS STRING = Be32$(65536) + Be16s$(800) + Be16s$(-200) + zero16$ + Be16$(stepUnits) + zero16$ + zero16$ + Be16s$(32000)
+    hhea$ = hhea$ + Be16s$(1) + zero16$ + zero16$ + REPEAT$(zero16$, 4) + zero16$ + Be16$(fCount)
+    DIM maxp$ AS STRING = Be32$(65536) + Be16$(fCount) + Be16$(60000) + Be16$(2000) + Be16$(60000) + Be16$(2000) + Be16$(1) + REPEAT$(zero16$, 6) + Be16$(30000) + Be16$(16)
+    DIM hmtx$ AS STRING = REPEAT$(Be16$(stepUnits) + zero16$, fCount)
+    DIM loca$ AS STRING = fLoca$ + Be32$(LEN(fGlyf$))
+    DIM cmap$ AS STRING = ""
+    IF cmapFormat = 12 THEN
+        cmap$ = zero16$ + Be16$(1) + Be16$(3) + Be16$(10) + Be32$(12)
+        cmap$ = cmap$ + Be16$(12) + zero16$ + Be32$(28) + Be32$(0) + Be32$(1) + Be32$(65) + Be32$(64 + nCodes) + Be32$(firstGlyph)
+    ELSE
+        cmap$ = zero16$ + Be16$(1) + Be16$(3) + Be16$(1) + Be32$(12)
+        cmap$ = cmap$ + Be16$(4) + Be16$(32) + zero16$ + Be16$(4) + Be16$(4) + Be16$(1) + zero16$
+        cmap$ = cmap$ + Be16$(64 + nCodes) + Be16$(65535) + zero16$ + Be16$(65) + Be16$(65535)
+        cmap$ = cmap$ + Be16s$(firstGlyph - 65) + Be16$(1) + zero16$ + zero16$
+    ENDIF
+    fSums = withSums
+    fDir$ = ""
+    fData$ = ""
+    AddTable("cmap", cmap$)
+    AddTable("glyf", fGlyf$)
+    AddTable("head", head$)
+    AddTable("hhea", hhea$)
+    AddTable("hmtx", hmtx$)
+    AddTable("loca", loca$)
+    AddTable("maxp", maxp$)
+    DIM whole$ AS STRING = Be32$(65536) + Be16$(7) + Be16$(64) + Be16$(2) + Be16$(48) + fDir$ + fData$
+    IF withSums THEN
+        DIM rest AS DOUBLE = 2981146554 - WordSum(whole$)
+        IF rest < 0 THEN rest = rest + 4294967296
+        whole$ = LEFT$(whole$, fHeadAt + 8) + Be32$(rest) + MID$(whole$, fHeadAt + 12)
+    ENDIF
+    RETURN whole$
+ENDFUNC
+
+' A glyph of one outline, the square from (x0, y0) to (x1, y1) in units of
+' the font, its four corners clockwise as TrueType winds an outer outline.
+FUNC SquareGlyph$(x0 AS INTEGER, y0 AS INTEGER, x1 AS INTEGER, y1 AS INTEGER) AS STRING
+    DIM g$ AS STRING = Be16s$(1) + Be16s$(x0) + Be16s$(y0) + Be16s$(x1) + Be16s$(y1) + Be16$(3) + Be16$(0) + REPEAT$(CHR$(1), 4)
+    g$ = g$ + Be16s$(x0) + Be16s$(0) + Be16s$(x1 - x0) + Be16s$(0)
+    g$ = g$ + Be16s$(y0) + Be16s$(y1 - y0) + Be16s$(0) + Be16s$(y0 - y1)
+    RETURN g$
+ENDFUNC
+
+' A glyph of one outline with n corners, all on the curve and none on a
+' line with its neighbours: from (shift, 0) up to (shift, 1000), along a
+' top that goes stepX to the right for every corner and by turns up to 1010
+' and down to 1000, then down to y = 0 and back. It spans x from shift to
+' shift + stepX * (n - 3) and y from 0 to 1010.
+FUNC CrownGlyph$(n AS INTEGER, shift AS INTEGER, stepX AS INTEGER) AS STRING
+    DIM rises AS INTEGER = n - 3
+    DIM lastY AS INTEGER = 1000 + 10 * (rises MOD 2)
+    DIM g$ AS STRING = Be16s$(1) + Be16s$(shift) + Be16s$(0) + Be16s$(shift + stepX * rises) + Be16s$(1010)
+    g$ = g$ + Be16$(n - 1) + Be16$(0) + REPEAT$(CHR$(1), n)
+    g$ = g$ + Be16s$(shift) + Be16s$(0) + REPEAT$(Be16s$(stepX), rises) + Be16s$(0)
+    g$ = g$ + Be16s$(0) + Be16s$(1000) + REPEAT$(Be16s$(10) + Be16s$(-10), INT(rises / 2))
+    IF rises MOD 2 = 1 THEN g$ = g$ + Be16s$(10)
+    g$ = g$ + Be16s$(0 - lastY)
+    RETURN g$
+ENDFUNC
+
+' A glyph of n outlines: triangles 10 wide and 10 high side by side, one
+' every 20 units. It spans x from 0 to 20 * (n - 1) + 10 and y from 0 to 10.
+FUNC TrianglesGlyph$(n AS INTEGER) AS STRING
+    DIM g$ AS STRING = Be16s$(n) + Be16s$(0) + Be16s$(0) + Be16s$(20 * (n - 1) + 10) + Be16s$(10)
+    DIM k AS INTEGER
+    FOR k = 0 TO n - 1
+        g$ = g$ + Be16$(3 * k + 2)
+    NEXT k
+    g$ = g$ + Be16$(0) + REPEAT$(CHR$(1), 3 * n)
+    g$ = g$ + Be16s$(0) + Be16s$(5) + Be16s$(5) + REPEAT$(Be16s$(10) + Be16s$(5) + Be16s$(5), n - 1)
+    g$ = g$ + REPEAT$(Be16s$(0) + Be16s$(10) + Be16s$(-10), n)
+    RETURN g$
+ENDFUNC
+
+FUNC CompositeHead$() AS STRING
+    RETURN Be16s$(-1) + Be16s$(0) + Be16s$(0) + Be16s$(32000) + Be16s$(32000)
+ENDFUNC
+
+' One part of a composite glyph: the glyph it names, moved by (dx, dy), both
+' given as 16-bit numbers; more says that another part follows.
+FUNC Part$(glyphNo AS INTEGER, dx AS INTEGER, dy AS INTEGER, more AS BOOLEAN) AS STRING
+    DIM flags AS INTEGER = 3
+    IF more THEN flags = 35
+    RETURN Be16$(flags) + Be16$(glyphNo) + Be16s$(dx) + Be16s$(dy)
+ENDFUNC
+
+' A composite glyph of count parts that all name the same glyph, not moved.
+FUNC Fan$(count AS INTEGER, glyphNo AS INTEGER) AS STRING
+    RETURN CompositeHead$() + REPEAT$(Part$(glyphNo, 0, 0, TRUE), count - 1) + Part$(glyphNo, 0, 0, FALSE)
+ENDFUNC
+
+' Glyph 0, the sign for a missing character, a square of 200 units; glyph 1,
+' "A", the square from (100, 0) to (600, 500); a step of 800 units.
+FUNC GoodFont$(cmapFormat AS INTEGER, withSums AS BOOLEAN) AS STRING
+    FontBegin()
+    FontGlyph(SquareGlyph$(0, 0, 200, 200))
+    FontGlyph(SquareGlyph$(100, 0, 600, 500))
+    RETURN FontEnd$(1, 1, 800, cmapFormat, withSums)
+ENDFUNC
+
+' "A" is glyph 1, the first of a chain of levels composite glyphs: each has
+' one part that names the next glyph, moved by dx; the last names the square
+' of the good font.
+FUNC ChainFont$(levels AS INTEGER, dx AS INTEGER) AS STRING
+    DIM k AS INTEGER
+    FontBegin()
+    FontGlyph(SquareGlyph$(0, 0, 200, 200))
+    FOR k = 1 TO levels
+        FontGlyph(CompositeHead$() + Part$(k + 1, dx, 0, FALSE))
+    NEXT k
+    FontGlyph(SquareGlyph$(100, 0, 600, 500))
+    RETURN FontEnd$(1, 1, 800, 4, FALSE)
+ENDFUNC
+
+' "A" is glyph 1, a composite of the square of the good font, glyph 3, and
+' of empties parts that name glyph 2, which has no outline.
+FUNC BudgetFont$(empties AS INTEGER) AS STRING
+    FontBegin()
+    FontGlyph(SquareGlyph$(0, 0, 200, 200))
+    FontGlyph(CompositeHead$() + Part$(3, 0, 0, TRUE) + REPEAT$(Part$(2, 0, 0, TRUE), empties - 1) + Part$(2, 0, 0, FALSE))
+    FontGlyph("")
+    FontGlyph(SquareGlyph$(100, 0, 600, 500))
+    RETURN FontEnd$(1, 1, 800, 4, FALSE)
+ENDFUNC
+
+' As BudgetFont$, but the parts name glyph 2, a composite of one part that
+' names glyph 4, which has no outline.
+FUNC WrappedBudgetFont$(wraps AS INTEGER) AS STRING
+    FontBegin()
+    FontGlyph(SquareGlyph$(0, 0, 200, 200))
+    FontGlyph(CompositeHead$() + Part$(3, 0, 0, TRUE) + REPEAT$(Part$(2, 0, 0, TRUE), wraps - 1) + Part$(2, 0, 0, FALSE))
+    FontGlyph(CompositeHead$() + Part$(4, 0, 0, FALSE))
+    FontGlyph(SquareGlyph$(100, 0, 600, 500))
+    FontGlyph("")
+    RETURN FontEnd$(1, 1, 800, 4, FALSE)
+ENDFUNC
+
+' "A" is glyph 1, the glyph given; glyph 0 is the square of 200 units.
+FUNC OneGlyphFont$(body$, stepUnits AS INTEGER) AS STRING
+    FontBegin()
+    FontGlyph(SquareGlyph$(0, 0, 200, 200))
+    FontGlyph(body$)
+    RETURN FontEnd$(1, 1, stepUnits, 4, FALSE)
+ENDFUNC
+
+' "A" is glyph 1, a composite of two parts that name glyph 2, an outline of
+' n corners, the second one 2000 units higher.
+FUNC TwoCrownsFont$(n AS INTEGER) AS STRING
+    FontBegin()
+    FontGlyph(SquareGlyph$(0, 0, 200, 200))
+    FontGlyph(CompositeHead$() + Part$(2, 0, 0, TRUE) + Part$(2, 0, 2000, FALSE))
+    FontGlyph(CrownGlyph$(n, 0, 3))
+    RETURN FontEnd$(1, 1, 28000, 4, FALSE)
+ENDFUNC
+
+FUNC Put$(caseName$, bytes$) AS STRING
+    DIM full$ AS STRING = NewPath$("limit_" + caseName$ + ".ttf")
+    BINWRITER full$, bytes$
+    RETURN full$
+ENDFUNC
+
+' ---- limits of a font file: asking and timing ----
+
+' Makes the text of the options, the time of the call alone into tryMs,
+' the geometry into tryMade. Answers the message of the error, or
+' "(no error)". The name of the case is printed before the call, so a run
+' that stops there shows where.
+FUNC TryOpts$(caseName$, opts AS MAP) AS STRING
+    DIM got$ AS STRING = "(no error)"
+    tryMade = 0
+    PRINT "  "; caseName$; " ..."
+    DIM t0 AS DOUBLE = TICK()
+    TRY
+        tryMade = SCENE.MODEL("text", opts)
+    CATCH
+        got$ = ERRMSG$
+    ENDTRY
+    tryMs = TICK() - t0
+    PRINT "  "; caseName$; ": "; tryMs; " ms, "; got$
+    RETURN got$
+ENDFUNC
+
+FUNC TryFont$(caseName$, path$, msg$) AS STRING
+    DIM opts AS MAP = {"text": msg$, "font": path$}
+    RETURN TryOpts$(caseName$, opts)
+ENDFUNC
+
+' Both intact fonts are read from copies under names not used before.
+SUB Intact(caseName$)
+    intactNo = intactNo + 1
+    DIM freshDefault$ AS STRING = Put$("intact_default_" + TRIM$(STR$(intactNo)), intactBytes$)
+    DIM freshGood$ AS STRING = Put$("intact_good_" + TRIM$(STR$(intactNo)), GoodFont$(4, FALSE))
+    DIM ok AS BOOLEAN = SamePlaces(LettersWith("H", "font", freshDefault$), intactH, 0)
+    ok = ok ANDALSO SamePlaces(LettersWith("A", "font", freshGood$), intactA, 0)
+    Check(ok, "after " + caseName$ + " the font that comes with jdBasic and the good small font still give their letters")
+ENDSUB
+
+' The case must end as an error of SCENE.MODEL within 5 seconds, and the
+' intact fonts must work after it.
+SUB RefusedFast(caseName$, path$, msg$, label$)
+    DIM got$ AS STRING = TryFont$(caseName$, path$, msg$)
+    Refused(got$, label$)
+    IF tryMs >= 5000 THEN PRINT "  took "; tryMs; " ms"
+    Check(tryMs < 5000, caseName$ + " is answered in under 5 seconds")
+    Intact(caseName$)
+ENDSUB
+
+FUNC TakenBy(caseName$, path$, msg$, label$) AS BOOLEAN
+    DIM got$ AS STRING = TryFont$(caseName$, path$, msg$)
+    Taken(got$, label$)
+    RETURN got$ = "(no error)"
+ENDFUNC
+
+' The bounds of the geometry in x and y are these, each within tol.
+SUB BoundsAre(h AS INTEGER, x0 AS DOUBLE, y0 AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE, tol AS DOUBLE, label$)
+    DIM ok AS BOOLEAN = FALSE
+    IF h <> 0 THEN
+        ok = ABS(Edge(h, 0) - x0) <= tol ANDALSO ABS(Edge(h, 1) - y0) <= tol ANDALSO ABS(Edge(h, 3) - x1) <= tol ANDALSO ABS(Edge(h, 4) - y1) <= tol
+        IF NOT ok THEN PRINT "  bounds: "; SCENE.GET(h, "bounds"); " want x "; x0; " to "; x1; ", y "; y0; " to "; y1
+    ELSE
+        PRINT "  no geometry was made"
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+FUNC VertsOf(h AS INTEGER) AS DOUBLE
+    IF h = 0 THEN RETURN -1
+    RETURN GetNum(h, "vertices")
+ENDFUNC
+
+FUNC GoodPathOf$() AS STRING
+    RETURN goodPath$
+ENDFUNC
+
+FUNC GoodLetter() AS INTEGER
+    DIM made AS INTEGER = SCENE.MODEL("text", {"text": "A", "font": goodPath$})
+    RETURN made
+ENDFUNC
+
+' ---- limits of a font file: the font the test writes is read ----
+
+FUNC LimitsGood() AS BOOLEAN
+    goodPath$ = Put$("good_sums", GoodFont$(4, TRUE))
+    IF NOT TakenBy("good font, checksums filled in", goodPath$, "A", "a small TrueType file of the tables head, hhea, maxp, hmtx, loca, glyf and cmap, written by the test, is taken as a font") THEN RETURN FALSE
+    DIM a AS INTEGER = tryMade
+    intactA = a
+    intactH = Letters("H")
+    intactBytes$ = BINREADER$(fontFile$)
+    Check(GetText$(a, "kind") = "geometry" ANDALSO VertsOf(a) >= 8, "its A, a square, is a geometry of at least 8 vertices: four corners at the back and four at the front")
+    BoundsAre(a, 0.1, 0, 0.6, 0.5, 0.00001, "size 1 is the em: the square from (100, 0) to (600, 500) of 1000 units lies from x = 0.1 to 0.6 and from y = 0 to 0.5")
+    Check(ABS(Edge(a, 2)) < 0.000001 ANDALSO ABS(Edge(a, 5) - 0.2) < 0.000001, "and between z = 0 and z = depth, 0.2")
+    Measure(a, 0.2)
+    Near(mFrontArea, 0.25, 0.0001, "its front face has the area of the square, 0.25")
+    Near(mVolume, 0.05, 0.0001, "its volume is 0.25 times the depth, 0.05")
+    Check(mWindingBad = 0 ANDALSO mFaceNormalBad = 0, "its front faces +z and its back faces -z")
+    DIM opts AS MAP = {"text": "A", "font": goodPath$, "size": 2}
+    BoundsAre(SCENE.MODEL("text", opts), 0.2, 0, 1.2, 1, 0.00001, "with size 2 the square lies from x = 0.2 to 1.2 and from y = 0 to 1")
+    BoundsAre(LettersWith("AA", "font", goodPath$), 0.1, 0, 1.4, 0.5, 0.00001, "a line is as wide as the steps of its characters: with a step of 800 units the second A ends at x = 1.4")
+    DIM lacking AS INTEGER = LettersWith("B", "font", goodPath$)
+    BoundsAre(lacking, 0, 0, 0.2, 0.2, 0.00001, "a character the font does not have is drawn as the font's sign for a missing one: glyph 0, a square of 200 units")
+    DIM lastLine AS INTEGER = LettersWith("A" + lineFeed$ + "A", "font", goodPath$)
+    Check(Edge(lastLine, 1) < 0 ANDALSO ABS(Edge(lastLine, 4) - 0.5) < 0.00001 ANDALSO VertsOf(lastLine) = 2 * VertsOf(a), "a second line of the good font stands lower and the first stays on y = 0")
+
+    ' the path of the font in several forms
+    DIM held$ AS STRING = goodPath$
+    Check(SamePlaces(LettersWith("A", "font", held$), a, 0), "the font from a variable")
+    Check(SamePlaces(LettersWith("A", "font", LEFT$(goodPath$ + "x", LEN(goodPath$))), a, 0), "the font from an expression")
+    Check(SamePlaces(LettersWith("A", "font", GoodPathOf$()), a, 0), "the font from the answer of a function")
+    DIM cells AS ARRAY = ["none", goodPath$]
+    Check(SamePlaces(LettersWith("A", "font", cells[1]), a, 0), "the font from the cell of an array")
+    DIM fields AS MAP = {"face": goodPath$}
+    Check(SamePlaces(LettersWith("A", "font", fields{"face"}), a, 0), "the font from the field of a map")
+    Check(SamePlaces(GoodLetter(), a, 0), "the font given inside a FUNC")
+
+    ' checksums and the other format of the cmap
+    DIM plainPath$ AS STRING = Put$("good_nosums", GoodFont$(4, FALSE))
+    IF TakenBy("good font, checksums 0", plainPath$, "A", "the same file with every checksum 0 is taken: the fonts below are written that way") THEN
+        Check(SamePlaces(tryMade, a, 0), "and gives the same A")
+    ELSE
+        RETURN FALSE
+    ENDIF
+    DIM widePath$ AS STRING = Put$("good_cmap12", GoodFont$(12, FALSE))
+    IF TakenBy("good font, cmap of format 12", widePath$, "A", "the same font with a cmap of format 12 is taken") THEN
+        Check(SamePlaces(tryMade, a, 0), "and gives the same A")
+    ENDIF
+    RETURN TRUE
+ENDFUNC
+
+' ---- limits of a font file: composite glyphs ----
+
+SUB LimitsComposite()
+    DIM squareVerts AS DOUBLE = VertsOf(intactA)
+    DIM path$ AS STRING = ""
+
+    FontBegin()
+    FontGlyph(SquareGlyph$(0, 0, 200, 200))
+    FontGlyph(CompositeHead$() + Part$(2, 0, 0, TRUE) + Part$(2, 700, 100, FALSE))
+    FontGlyph(SquareGlyph$(100, 0, 600, 500))
+    path$ = Put$("two_parts", FontEnd$(1, 1, 800, 4, FALSE))
+    IF TakenBy("composite of two parts", path$, "A", "a composite glyph of two parts that name the square is taken") THEN
+        BoundsAre(tryMade, 0.1, 0, 1.3, 0.6, 0.00001, "the second part is moved by (700, 100) units: the letter lies from x = 0.1 to 1.3 and from y = 0 to 0.6")
+        Check(VertsOf(tryMade) = 2 * squareVerts, "and has the vertices of two squares")
+    ENDIF
+
+    path$ = Put$("chain_3", ChainFont$(3, 100))
+    IF TakenBy("chain of 3 composites", path$, "A", "composite glyphs nested 3 deep are taken") THEN
+        BoundsAre(tryMade, 0.4, 0, 0.9, 0.5, 0.00001, "each of the 3 moves its part by 100 units: the square lies from x = 0.4 to 0.9")
+        Check(VertsOf(tryMade) = squareVerts, "and has the vertices of one square")
+    ENDIF
+    path$ = Put$("chain_7", ChainFont$(7, 100))
+    IF TakenBy("chain of 7 composites", path$, "A", "composite glyphs nested 7 deep are not deeper than 8 and are taken") THEN
+        BoundsAre(tryMade, 0.8, 0, 1.3, 0.5, 0.00001, "each of the 7 moves its part by 100 units: the square lies from x = 0.8 to 1.3")
+    ENDIF
+    path$ = Put$("chain_10", ChainFont$(10, 100))
+    RefusedFast("chain of 10 composites", path$, "A", "composite nesting deeper than 8 is an error: a chain of 10 composite glyphs")
+    path$ = Put$("chain_12", ChainFont$(12, 100))
+    RefusedFast("chain of 12 composites", path$, "A", "composite nesting deeper than 8 is an error: a chain of 12 composite glyphs")
+    path$ = Put$("chain_40", ChainFont$(40, 100))
+    RefusedFast("chain of 40 composites", path$, "A", "composite nesting deeper than 8 is an error: a chain of 40 composite glyphs")
+
+    ' a glyph that names itself, and two that name each other
+    FontBegin()
+    FontGlyph(SquareGlyph$(0, 0, 200, 200))
+    FontGlyph(CompositeHead$() + Part$(1, 0, 0, FALSE))
+    path$ = Put$("cycle_1", FontEnd$(1, 1, 800, 4, FALSE))
+    RefusedFast("glyph that names itself", path$, "A", "a composite glyph that names itself is an error")
+    FontBegin()
+    FontGlyph(SquareGlyph$(0, 0, 200, 200))
+    FontGlyph(CompositeHead$() + Part$(3, 0, 0, TRUE) + Part$(1, 50, 0, FALSE))
+    FontGlyph("")
+    FontGlyph(SquareGlyph$(100, 0, 600, 500))
+    path$ = Put$("cycle_square", FontEnd$(1, 1, 800, 4, FALSE))
+    RefusedFast("glyph of a square and itself", path$, "A", "a composite glyph of a square and of itself is an error")
+    FontBegin()
+    FontGlyph(SquareGlyph$(0, 0, 200, 200))
+    FontGlyph(CompositeHead$() + Part$(2, 0, 0, FALSE))
+    FontGlyph(CompositeHead$() + Part$(1, 0, 0, FALSE))
+    path$ = Put$("cycle_2", FontEnd$(1, 1, 800, 4, FALSE))
+    RefusedFast("two glyphs that name each other", path$, "A", "two composite glyphs that name each other are an error")
+    FontBegin()
+    FontGlyph(CompositeHead$() + Part$(0, 0, 0, FALSE))
+    FontGlyph(SquareGlyph$(100, 0, 600, 500))
+    path$ = Put$("cycle_missing", FontEnd$(1, 1, 800, 4, FALSE))
+    RefusedFast("sign for a missing character that names itself", path$, "B", "a character the font does not have, with a glyph 0 that names itself, is an error")
+
+    ' the fan: every visit of a glyph counts
+    DIM k AS INTEGER
+    FontBegin()
+    FOR k = 0 TO 7
+        FontGlyph(Fan$(64, k + 1))
+    NEXT k
+    FontGlyph("")
+    path$ = Put$("fan_8", FontEnd$(0, 1, 800, 4, FALSE))
+    RefusedFast("fan of 64 parts, 8 deep", path$, "A", "glyphs 0 to 7 with 64 parts each that name the next glyph, 64 to the 8th visits, are an error")
+    FontBegin()
+    FontGlyph(SquareGlyph$(0, 0, 200, 200))
+    FOR k = 1 TO 3
+        FontGlyph(Fan$(64, k + 1))
+    NEXT k
+    FontGlyph("")
+    path$ = Put$("fan_3", FontEnd$(1, 1, 800, 4, FALSE))
+    RefusedFast("fan of 64 parts, 3 deep", path$, "A", "3 glyphs deep with 64 parts each, 262144 visits of a glyph without an outline, are more than 20000: an error")
+    FontBegin()
+    FontGlyph(SquareGlyph$(0, 0, 200, 200))
+    FOR k = 1 TO 3
+        FontGlyph(Fan$(64, k + 1))
+    NEXT k
+    FontGlyph(SquareGlyph$(100, 0, 600, 500))
+    path$ = Put$("fan_3_squares", FontEnd$(1, 1, 800, 4, FALSE))
+    RefusedFast("fan of 64 parts, 3 deep, of squares", path$, "A", "262144 visits of a square are an error")
+
+    ' the budget alone: one square and parts that name a glyph without an outline
+    path$ = Put$("budget_100", BudgetFont$(100))
+    IF TakenBy("square and 100 empty parts", path$, "A", "a composite of a square and 100 parts without an outline is taken") THEN
+        Check(SamePlaces(tryMade, intactA, 0), "and gives the square alone")
+    ENDIF
+    path$ = Put$("budget_15000", BudgetFont$(15000))
+    IF TakenBy("square and 15000 empty parts", path$, "A", "a glyph may visit 20000 points and glyphs together: a square and 15000 parts without an outline are taken") THEN
+        Check(SamePlaces(tryMade, intactA, 0), "and gives the square alone")
+    ENDIF
+    path$ = Put$("budget_25000", BudgetFont$(25000))
+    RefusedFast("square and 25000 empty parts", path$, "A", "a glyph may visit at most 20000 points and glyphs together: a square and 25000 parts without an outline are an error")
+    path$ = Put$("budget_wrapped_100", WrappedBudgetFont$(100))
+    IF TakenBy("square and 100 parts of one empty part", path$, "A", "a composite of a square and 100 parts that each name a glyph of one part without an outline is taken") THEN
+        Check(SamePlaces(tryMade, intactA, 0), "and gives the square alone")
+    ENDIF
+    path$ = Put$("budget_wrapped_25000", WrappedBudgetFont$(25000))
+    RefusedFast("square and 25000 parts of one empty part", path$, "A", "a composite glyph that names other glyphs counts each visit: a square and 25000 parts that each name a glyph of one part without an outline, 50000 visits, are an error")
+    FontBegin()
+    FontGlyph(SquareGlyph$(0, 0, 200, 200))
+    FontGlyph(CompositeHead$() + Part$(3, 0, 0, TRUE) + REPEAT$(Part$(2, 0, 0, TRUE), 62) + Part$(2, 0, 0, FALSE))
+    FontGlyph(Fan$(64, 4))
+    FontGlyph(SquareGlyph$(100, 0, 600, 500))
+    FontGlyph("")
+    path$ = Put$("budget_two_deep", FontEnd$(1, 1, 800, 4, FALSE))
+    IF TakenBy("square and 63 parts of 64 empty parts", path$, "A", "a square and 63 parts of 64 parts without an outline, 4097 visits, are taken") THEN
+        Check(SamePlaces(tryMade, intactA, 0), "and give the square alone")
+    ENDIF
+ENDSUB
+
+' ---- limits of a font file: the corners of a letter ----
+
+' One letter of one outline with n corners, a step of 28000 units.
+SUB CornersTaken(n AS INTEGER, label$)
+    DIM path$ AS STRING = Put$("corners_" + TRIM$(STR$(n)), OneGlyphFont$(CrownGlyph$(n, 0, 3), 28000))
+    IF TakenBy("one outline of " + TRIM$(STR$(n)) + " corners", path$, "A", label$) THEN
+        BoundsAre(tryMade, 0, 0, 3 * (n - 3) / 1000, 1.01, 0.0001, "the letter of " + TRIM$(STR$(n)) + " corners spans what its outline spans: 3 units for each corner of the top, 1010 units high")
+        Check(VertsOf(tryMade) >= 2 * n, "and has at least its " + TRIM$(STR$(n)) + " corners at the back and at the front")
+    ENDIF
+ENDSUB
+
+SUB CornersRefused(n AS INTEGER, stepX AS INTEGER, label$)
+    DIM path$ AS STRING = Put$("corners_" + TRIM$(STR$(n)), OneGlyphFont$(CrownGlyph$(n, 0, stepX), 28000))
+    RefusedFast("one outline of " + TRIM$(STR$(n)) + " corners", path$, "A", label$)
+ENDSUB
+
+' One outline of 2003 points on the curve and 2000 off it: every second
+' point of the top is the control point of a curve from its left neighbour
+' to its right one, 10 units above them, so each curve reaches 5 units up.
+' Drawn with s pieces a curve adds s - 1 corners between its ends:
+' 2003 + 2000 * (s - 1) corners in all.
+SUB CurvedCorners()
+    DIM g$ AS STRING = CrownGlyph$(4003, 0, 3)
+    g$ = LEFT$(g$, 14) + CHR$(1) + REPEAT$(CHR$(1) + CHR$(0), 2000) + CHR$(1) + CHR$(1) + MID$(g$, 14 + 4003)
+    DIM path$ AS STRING = Put$("curved", OneGlyphFont$(g$, 28000))
+    DIM opts AS MAP = {"text": "A", "font": path$, "segments": 2}
+    DIM got$ AS STRING = TryOpts$("2000 curves, 2 segments", opts)
+    Taken(got$, "corners count once the curves are drawn: 2000 curves of 2 pieces and 2003 points on the curve are 4003 corners and are taken")
+    IF got$ = "(no error)" THEN
+        BoundsAre(tryMade, 0, 0, 12, 1.005, 0.0001, "the curves reach half way up to their control points: the letter is 1005 units high and 12000 wide")
+        Check(VertsOf(tryMade) >= 2 * 4003, "and has at least its 4003 corners at the back and at the front")
+    ENDIF
+    DIM coarse AS DOUBLE = VertsOf(tryMade)
+    opts{"segments"} = 4
+    got$ = TryOpts$("2000 curves, 4 segments", opts)
+    Taken(got$, "with 4 pieces a curve the same letter has 8003 corners and is taken")
+    IF got$ = "(no error)" THEN Check(VertsOf(tryMade) >= 2 * 8003 ANDALSO VertsOf(tryMade) > coarse, "and has at least its 8003 corners at the back and at the front, more than with 2 pieces")
+    opts{"segments"} = 6
+    got$ = TryOpts$("2000 curves, 6 segments", opts)
+    Refused(got$, "with 6 pieces a curve the same letter has 12003 corners, more than 10000: an error")
+    Check(tryMs < 5000, "2000 curves, 6 segments is answered in under 5 seconds")
+    RefusedFast("2000 curves, segments of the start", path$, "A", "without segments a curve has 6 pieces: the same letter is an error")
+ENDSUB
+
+SUB LimitsCorners()
+    CornersTaken(100, "a letter of one outline with 100 corners is taken")
+    CornersTaken(9000, "a letter of 9000 corners is not more than 10000 and is taken")
+    CornersTaken(10000, "a letter of exactly 10000 corners is not more than 10000 and is taken")
+    CornersRefused(10001, 3, "a letter with more than 10000 corners is an error: 10001")
+    CornersRefused(12000, 2, "a letter with more than 10000 corners is an error: 12000")
+    CornersRefused(25000, 1, "a letter of 25000 points, more than 10000 corners and more than the 20000 points a glyph may visit, is an error")
+
+    CurvedCorners()
+
+    DIM path$ AS STRING = Put$("two_crowns_4000", TwoCrownsFont$(4000))
+    IF TakenBy("two outlines of 4000 corners", path$, "A", "a letter of two outlines of 4000 corners each, 8000 together, is taken") THEN
+        BoundsAre(tryMade, 0, 0, 11.991, 3.01, 0.0001, "the second outline is 2000 units higher: the letter is 3010 units high")
+        Check(VertsOf(tryMade) >= 16000, "and has at least its 8000 corners at the back and at the front")
+    ENDIF
+    path$ = Put$("two_crowns_6000", TwoCrownsFont$(6000))
+    RefusedFast("two outlines of 6000 corners", path$, "A", "the corners of a letter are those of all its outlines: two of 6000 each, 12000 together, are an error")
+ENDSUB
+
+' ---- limits of a font file: the outlines of a letter ----
+
+SUB OutlinesTaken(n AS INTEGER, label$)
+    DIM path$ AS STRING = Put$("outlines_" + TRIM$(STR$(n)), OneGlyphFont$(TrianglesGlyph$(n), 28000))
+    IF TakenBy(TRIM$(STR$(n)) + " outlines", path$, "A", label$) THEN
+        BoundsAre(tryMade, 0, 0, (20 * (n - 1) + 10) / 1000, 0.01, 0.0001, "the letter of " + TRIM$(STR$(n)) + " triangles spans what they span: one every 20 units, 10 units high")
+        Check(VertsOf(tryMade) >= 6 * n, "and has at least the 3 corners of each triangle at the back and at the front")
+    ENDIF
+ENDSUB
+
+SUB OutlinesRefused(n AS INTEGER, label$)
+    DIM path$ AS STRING = Put$("outlines_" + TRIM$(STR$(n)), OneGlyphFont$(TrianglesGlyph$(n), 28000))
+    RefusedFast(TRIM$(STR$(n)) + " outlines", path$, "A", label$)
+ENDSUB
+
+SUB LimitsOutlines()
+    OutlinesTaken(2, "a letter of 2 outlines side by side is taken")
+    OutlinesTaken(900, "a letter of 900 outlines is not more than 1000 and is taken")
+    OutlinesTaken(1000, "a letter of exactly 1000 outlines is not more than 1000 and is taken")
+    OutlinesRefused(1001, "a letter with more than 1000 outlines is an error: 1001")
+    OutlinesRefused(1200, "a letter with more than 1000 outlines is an error: 1200")
+ENDSUB
+
+' ---- limits of a font file: the letters of a text together ----
+
+SUB LimitsTogether()
+    DIM k AS INTEGER
+    FontBegin()
+    FontGlyph(SquareGlyph$(0, 0, 200, 200))
+    FOR k = 1 TO 30
+        FontGlyph(CrownGlyph$(9000, k, 3))
+    NEXT k
+    DIM path$ AS STRING = Put$("many", FontEnd$(1, 30, 28000, 4, FALSE))
+    DIM abc$ AS STRING = ""
+    FOR k = 0 TO 29
+        abc$ = abc$ + CHR$(65 + k)
+    NEXT k
+    DIM oneVerts AS DOUBLE = -1
+    IF TakenBy("1 of 30 letters of 9000 corners", path$, "A", "the first of 30 letters of 9000 corners each is taken alone") THEN
+        oneVerts = VertsOf(tryMade)
+        BoundsAre(tryMade, 0.001, 0, 26.992, 1.01, 0.0001, "glyph 1 begins 1 unit to the right: it lies from x = 0.001 to 26.992")
+    ENDIF
+    IF TakenBy("the last of 30 letters", path$, CHR$(94), "the last of the 30 letters, glyph 30, is taken alone") THEN
+        BoundsAre(tryMade, 0.03, 0, 27.021, 1.01, 0.0001, "glyph 30 begins 30 units to the right: it lies from x = 0.03 to 27.021")
+    ENDIF
+    RefusedFast("30 different letters of 9000 corners", path$, abc$, "30 different letters of 9000 corners each are too many corners together: the squares add up to 2430000000, more than 2000000000")
+    RefusedFast("25 different letters of 9000 corners", path$, LEFT$(abc$, 25), "25 different letters of 9000 corners each are an error: the squares add up to 2025000000")
+    IF TakenBy("24 different letters of 9000 corners", path$, LEFT$(abc$, 24), "24 different letters of 9000 corners each are taken: the squares add up to 1944000000, not more than 2000000000") THEN
+        Check(VertsOf(tryMade) = 24 * oneVerts, "and the text has the vertices of 24 such letters")
+    ENDIF
+    IF TakenBy("20 different letters of 9000 corners", path$, LEFT$(abc$, 20), "20 different letters of 9000 corners each are taken: the squares add up to 1620000000") THEN
+        Check(VertsOf(tryMade) = 20 * oneVerts, "and the text has the vertices of 20 such letters")
+    ENDIF
+    IF TakenBy("30 times the same letter of 9000 corners", path$, REPEAT$("A", 30), "the different letters count: 30 times the same letter of 9000 corners is one letter, 81000000, and is taken") THEN
+        Check(VertsOf(tryMade) = 30 * oneVerts, "and the text has the vertices of 30 such letters")
+    ENDIF
+    Intact("the texts of many letters")
+ENDSUB
+
+SUB HostileFonts()
+    TRY
+        LimitsComposite()
+    CATCH
+        Broke("The part on composite glyphs", ERRMSG$)
+    ENDTRY
+    TRY
+        LimitsCorners()
+    CATCH
+        Broke("The part on the corners of a letter", ERRMSG$)
+    ENDTRY
+    TRY
+        LimitsOutlines()
+    CATCH
+        Broke("The part on the outlines of a letter", ERRMSG$)
+    ENDTRY
+    TRY
+        LimitsTogether()
+    CATCH
+        Broke("The part on the letters of a text together", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+SUB FontLimits()
+    DIM readable AS BOOLEAN = FALSE
+    PRINT "limits of a font file:"
+    TRY
+        readable = LimitsGood()
+    CATCH
+        Broke("The part on the good font the test writes", ERRMSG$)
+    ENDTRY
+    IF readable THEN
+        HostileFonts()
+    ELSE
+        PRINT "the font the test writes is not read, the hostile fonts are not tried"
+    ENDIF
+ENDSUB
+
 ' ---- the run ----
 
 SUB RunAll()
@@ -1189,6 +1838,11 @@ SUB RunAll()
             Broke("The part on pictures", ERRMSG$)
         ENDTRY
     ENDIF
+    TRY
+        FontLimits()
+    CATCH
+        Broke("The part on the limits of a font file", ERRMSG$)
+    ENDTRY
     RemoveFiles()
 ENDSUB
 

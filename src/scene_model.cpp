@@ -2,6 +2,7 @@
 #include "scene_model.h"
 #include "scene_font.h"
 #include <map>
+#include <set>
 #include <stdexcept>
 #include "errors.h"
 
@@ -236,7 +237,12 @@ std::vector<uint32_t> triangulate(const std::vector<P2>& pts, const std::vector<
             const P2& v = pts[ring[k]];
             const double far = (v.x - pts[m].x) * (v.x - pts[m].x) + (v.y - pts[m].y) * (v.y - pts[m].y);
             if (best != ring.size() && far >= best_far) continue;
-            bool free_way = true;
+            // A corner may be in the ring twice, once for each side of a cut:
+            // the new cut must leave it between its two edges there.
+            const P2& before = pts[ring[(k + ring.size() - 1) % ring.size()]];
+            const P2& after = pts[ring[(k + 1) % ring.size()]];
+            const bool left_in = turn(before, v, pts[m]) > 0, left_out = turn(v, after, pts[m]) > 0;
+            bool free_way = turn(before, v, after) > 0 ? (left_in && left_out) : (left_in || left_out);
             for (size_t e = 0; e < ring.size() && free_way; e++)
                 if (crosses(pts[m], v, pts[ring[e]], pts[ring[(e + 1) % ring.size()]])) free_way = false;
             for (size_t hj = hi; hj < holes.size() && free_way; hj++) {
@@ -640,6 +646,8 @@ struct Solid {
     std::vector<Vec> places;
     std::vector<std::vector<Corner>> faces;
     bool holed = false;  // a flat face with a hole was left as its triangles
+    // Flat parts kept whole: each is its rings, the outline and the holes.
+    std::vector<std::vector<std::vector<Corner>>> flats;
     Vec lo, hi;
 };
 
@@ -667,7 +675,7 @@ const Shape& input_shape(Options& o, const char* fn) {
     return shape_of(*g);
 }
 
-Solid solid_of(const Shape& shape, const char* fn) {
+Solid solid_of(const Shape& shape, const char* fn, bool keep_flats = false) {
     Solid s;
     if (shape.positions.empty() || !shape.has_bounds) fail(fn, "the geometry has no triangle");
     s.lo = {shape.lo[0], shape.lo[1], shape.lo[2]};
@@ -753,6 +761,42 @@ Solid solid_of(const Shape& shape, const char* fn) {
                 start[a] = tris[t].c[k];
                 border++;
             }
+        if (keep_flats && simple && !next.empty() && m.second.size() > 1) {
+            // Every ring of the border. A flat part with a hole, or with a
+            // corner that points inward, is kept as its rings.
+            std::vector<std::vector<Corner>> rings;
+            std::set<uint32_t> walked;
+            bool whole = true;
+            for (const auto& first : next) {
+                if (walked.count(first.first)) continue;
+                std::vector<Corner> ring;
+                uint32_t at = first.first;
+                for (size_t steps = 0; steps <= border; steps++) {
+                    if (walked.count(at)) break;
+                    walked.insert(at);
+                    ring.push_back(start[at]);
+                    auto step = next.find(at);
+                    if (step == next.end()) { whole = false; break; }
+                    at = step->second;
+                }
+                if (at != first.first || ring.size() < 3) whole = false;
+                rings.push_back(std::move(ring));
+            }
+            bool inward = false;
+            if (whole && rings.size() == 1) {
+                const Vec& n = tris[m.second[0]].normal;
+                const auto& ring = rings[0];
+                for (size_t i = 0; i < ring.size() && !inward; i++) {
+                    const Vec a = s.places[ring[i].place] - s.places[ring[(i + ring.size() - 1) % ring.size()].place];
+                    const Vec c = s.places[ring[(i + 1) % ring.size()].place] - s.places[ring[i].place];
+                    if (dot(cross(a, c), n) < -1e-9 * length(a) * length(c)) inward = true;
+                }
+            }
+            if (whole && (rings.size() > 1 || inward)) {
+                s.flats.push_back(std::move(rings));
+                continue;
+            }
+        }
         std::vector<Corner> face;
         if (simple && !next.empty()) {
             uint32_t at = next.begin()->first;
@@ -782,9 +826,11 @@ int64_t subdivide(Options& o, const char* fn) {
     const Shape& shape = input_shape(o, fn);
     const int levels = o.whole("levels", 1, 1, 6);
     o.done();
-    Solid s = solid_of(shape, fn);
+    Solid s = solid_of(shape, fn, true);
     double quads = 0;
     for (const auto& f : s.faces) quads += (double)f.size();
+    for (const auto& flat : s.flats)
+        for (const auto& ring : flat) quads += (double)ring.size();
     check_size(4 * quads * std::pow(4.0, levels - 1), 2 * quads * std::pow(4.0, levels - 1), fn);
 
     for (int level = 0; level < levels; level++) {
@@ -813,6 +859,17 @@ int64_t subdivide(Options& o, const char* fn) {
                 e.n_faces++;
             }
         }
+        for (const auto& flat : s.flats)
+            for (const auto& ring : flat)
+                for (size_t i = 0; i < ring.size(); i++) {
+                    const uint32_t a = ring[i].place, b = ring[(i + 1) % ring.size()].place;
+                    if (edge_at.count(edge_key(a, b))) continue;
+                    edge_at.emplace(edge_key(a, b), (uint32_t)edges.size());
+                    Edge e;
+                    e.a = a;
+                    e.b = b;
+                    edges.push_back(e);
+                }
         const size_t n_places = s.places.size(), n_edges = edges.size(), n_faces = s.faces.size();
         std::vector<Vec> face_point(n_faces);
         for (size_t f = 0; f < n_faces; f++) {
@@ -882,6 +939,23 @@ int64_t subdivide(Options& o, const char* fn) {
                 faces.push_back({here, out_edge, centre, in_edge});
             }
         }
+        // A flat part gets a corner in the middle of each edge of its rings.
+        for (auto& flat : s.flats)
+            for (auto& ring : flat) {
+                std::vector<Corner> longer;
+                longer.reserve(ring.size() * 2);
+                for (size_t i = 0; i < ring.size(); i++) {
+                    const Corner& here = ring[i];
+                    const Corner& after = ring[(i + 1) % ring.size()];
+                    Corner middle;
+                    middle.place = edges[edge_at[edge_key(here.place, after.place)]].place;
+                    middle.u = (here.u + after.u) / 2;
+                    middle.v = (here.v + after.v) / 2;
+                    longer.push_back(here);
+                    longer.push_back(middle);
+                }
+                ring.swap(longer);
+            }
         s.places.swap(moved);
         s.faces.swap(faces);
         quads *= 4;
@@ -910,6 +984,48 @@ int64_t subdivide(Options& o, const char* fn) {
             const uint32_t a = vertex(face[0]), c = vertex(face[i]), d = vertex(face[i + 1]);
             b.triangle(a, c, d);
         }
+    // A flat part is drawn in its plane, with its own normal.
+    for (const auto& flat : s.flats) {
+        Vec across;
+        for (const auto& ring : flat)
+            for (size_t i = 0; i < ring.size(); i++)
+                across = across + cross(s.places[ring[i].place], s.places[ring[(i + 1) % ring.size()].place]);
+        const Vec n = unit(across);
+        if (!(length(n) > 0)) continue;
+        const Vec lean = std::fabs(n.x) < 0.9 ? Vec{1, 0, 0} : Vec{0, 1, 0};
+        const Vec ux = unit(cross(lean, n));
+        const Vec uy = cross(n, ux);
+        std::vector<std::vector<P2>> flat2;
+        size_t outer = 0;
+        double largest = 0;
+        for (size_t r = 0; r < flat.size(); r++) {
+            std::vector<P2> ring2;
+            for (const Corner& c : flat[r]) ring2.push_back({dot(s.places[c.place], ux), dot(s.places[c.place], uy)});
+            const double area = area_of(ring2);
+            if (area > largest) {
+                largest = area;
+                outer = r;
+            }
+            flat2.push_back(std::move(ring2));
+        }
+        if (!(largest > 0)) continue;
+        std::vector<P2> pts;
+        std::vector<size_t> starts;
+        std::vector<Corner> corners;
+        for (size_t turn = 0; turn < flat.size(); turn++) {
+            const size_t r = turn == 0 ? outer : (turn <= outer ? turn - 1 : turn);
+            if (turn > 0 && area_of(flat2[r]) >= 0) continue;
+            starts.push_back(pts.size());
+            pts.insert(pts.end(), flat2[r].begin(), flat2[r].end());
+            corners.insert(corners.end(), flat[r].begin(), flat[r].end());
+        }
+        const std::vector<uint32_t> tris = triangulate(pts, starts);
+        std::vector<uint32_t> drawn(corners.size());
+        for (size_t i = 0; i < corners.size(); i++)
+            drawn[i] = b.vertex(s.places[corners[i].place], n, std::max(0.0, std::min(1.0, corners[i].u)),
+                                std::max(0.0, std::min(1.0, corners[i].v)));
+        for (size_t t = 0; t + 2 < tris.size(); t += 3) b.triangle(drawn[tris[t]], drawn[tris[t + 1]], drawn[tris[t + 2]]);
+    }
     return finish(b, fn);
 }
 
@@ -1755,17 +1871,24 @@ int64_t text(Options& o, const char* fn) {
     try {
         const Font& font = font_of(path);
         std::map<uint32_t, GlyphShape> shapes;
+        // The outlines of all different letters, counted before a face is made.
+        std::map<uint32_t, GlyphOutline> outlines;
         double work = 0;
+        for (uint32_t c : letters) {
+            if (c < 32 || c == 127) continue;
+            const uint32_t glyph = font_glyph(font, c);
+            if (outlines.count(glyph)) continue;
+            const GlyphOutline& outline = outlines[glyph] = font_outline(font, glyph, segments);
+            double corners = 0;
+            for (const auto& ring : outline.contours) corners += (double)ring.size();
+            work += corners * corners;
+            if (work > kMostTextWork) throw std::runtime_error("the letters of the text have too many corners");
+        }
         auto shape_for = [&](uint32_t letter) -> const GlyphShape& {
             const uint32_t glyph = font_glyph(font, letter);
             auto found = shapes.find(glyph);
             if (found != shapes.end()) return found->second;
-            const GlyphOutline outline = font_outline(font, glyph, segments);
-            double corners = 0;
-            for (const auto& c : outline.contours) corners += (double)c.size();
-            work += corners * corners;
-            if (work > kMostTextWork) throw std::runtime_error("the letters of the text have too many corners");
-            return shapes[glyph] = shape_of_glyph(outline);
+            return shapes[glyph] = shape_of_glyph(outlines.at(glyph));
         };
         std::vector<std::vector<uint32_t>> lines(1);
         for (uint32_t c : letters) {

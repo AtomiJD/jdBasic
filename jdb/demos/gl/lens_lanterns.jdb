@@ -55,7 +55,7 @@ NEXT k
 DIM running AS BOOLEAN = TRUE
 
 SUB OnKey(ev)
-    DIM name$ AS STRING = UCASE$(ev{"key"})
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
     IF name$ = "ESCAPE" THEN running = FALSE
     IF name$ = "B" THEN SCENE.SET(eye, "bloom", IIF(SCENE.GET(eye, "bloom") > 0, 0, 0.9))
     IF name$ = "T" THEN SCENE.SET(eye, "tonemap", IIF(SCENE.GET(eye, "tonemap") = "", "aces", ""))

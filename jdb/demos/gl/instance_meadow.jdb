@@ -51,7 +51,7 @@ DIM turn AS DOUBLE = 0
 DIM turning AS DOUBLE = 6
 
 SUB OnKey(ev)
-    DIM name$ AS STRING = UCASE$(ev{"key"})
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
     IF name$ = "ESCAPE" THEN running = FALSE
     IF name$ = "LEFT" THEN turning = turning - 6
     IF name$ = "RIGHT" THEN turning = turning + 6

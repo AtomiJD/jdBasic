@@ -198,7 +198,7 @@ void glyph_contours(const Font& f, uint32_t glyph, int segments, int nesting, si
 
     // A glyph put together from other glyphs.
     size_t at = 10;
-    for (int part = 0; part < 64; part++) {
+    for (;;) {
         const uint32_t flags = f.u16(g, at);
         const uint32_t child = f.u16(g, at + 2);
         at += 4;

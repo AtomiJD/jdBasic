@@ -38,7 +38,18 @@ DIM edgeWrong AS INTEGER = 0
 ' Whether PlaceCount found one normal at every place.
 DIM placeSmooth AS BOOLEAN = FALSE
 
+' What MarkParts found for every vertex: used by a wall triangle (1 or 0),
+' and by a triangle of the back (1), the front (2) or both (3) flat parts.
+DIM onWall AS ARRAY = []
+DIM onCap AS ARRAY = []
+
+' What WallPlacesSeen and OppositeEdges counted last.
+DIM wallStray AS INTEGER = 0
+DIM edgeLone AS INTEGER = 0
+
 ' Results built outside every FUNC and SUB.
+DIM topBend AS INTEGER = 0
+DIM topBendMsg$ AS STRING = "(no error)"
 DIM topVase AS INTEGER = 0
 DIM topPlate AS INTEGER = 0
 DIM topPipe AS INTEGER = 0
@@ -1520,6 +1531,384 @@ FUNC LongPyramid() AS INTEGER
     RETURN Made("geometry", {"positions": [-1, 0, -0.5, 1, 0, -0.5, 1, 0, 0.5, -1, 0, 0.5, 0, 1, 0], "indices": [0, 1, 2, 0, 2, 3, 1, 0, 4, 2, 1, 4, 3, 2, 4, 0, 3, 4]})
 ENDFUNC
 
+' ---- "subdivide" of a flat part that is not rounded as a face: helpers ----
+
+' One level on a ring of corners (x, y, x, y, ...): every corner goes to 3/4
+' of itself plus 1/8 of each of its two neighbours along the ring, and a
+' point is put in the middle of every edge. Answers corner, middle, corner, ...
+FUNC SmoothOutline(outline AS ARRAY) AS ARRAY
+    DIM n AS INTEGER = CINT(LEN(outline) / 2)
+    DIM empty AS ARRAY = []
+    IF n = 0 THEN RETURN empty
+    DIM out AS ARRAY = RESHAPE([0.5], [4 * n])
+    DIM i AS INTEGER
+    DIM k AS INTEGER
+    DIM p AS INTEGER
+    DIM q AS INTEGER
+    FOR i = 0 TO n - 1
+        p = (i + n - 1) MOD n
+        q = (i + 1) MOD n
+        FOR k = 0 TO 1
+            out[4 * i + k] = 0.75 * CDBL(outline[2 * i + k]) + 0.125 * CDBL(outline[2 * p + k]) + 0.125 * CDBL(outline[2 * q + k])
+            out[4 * i + 2 + k] = 0.5 * (CDBL(outline[2 * i + k]) + CDBL(outline[2 * q + k]))
+        NEXT k
+    NEXT i
+    RETURN out
+ENDFUNC
+
+FUNC OutlineAfter(outline AS ARRAY, levels AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = outline
+    DIM i AS INTEGER
+    FOR i = 1 TO levels
+        out = SmoothOutline(out)
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' The corners of an outline and of the rim of one hole after some levels, in one array.
+FUNC BothOutlines(outline AS ARRAY, gapRing AS ARRAY, levels AS INTEGER) AS ARRAY
+    DIM a AS ARRAY = OutlineAfter(outline, levels)
+    DIM b AS ARRAY = OutlineAfter(gapRing, levels)
+    IF LEN(b) = 0 THEN RETURN a
+    DIM out AS ARRAY = RESHAPE([0.5], [LEN(a) + LEN(b)])
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(a) - 1
+        out[i] = CDBL(a[i])
+    NEXT i
+    FOR i = 0 TO LEN(b) - 1
+        out[LEN(a) + i] = CDBL(b[i])
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' The area a ring of corners encloses, counted positive.
+FUNC OutlineArea(outline AS ARRAY) AS DOUBLE
+    DIM n AS INTEGER = CINT(LEN(outline) / 2)
+    DIM i AS INTEGER
+    DIM q AS INTEGER
+    DIM twice AS DOUBLE = 0
+    FOR i = 0 TO n - 1
+        q = (i + 1) MOD n
+        twice = twice + CDBL(outline[2 * i]) * CDBL(outline[2 * q + 1]) - CDBL(outline[2 * q]) * CDBL(outline[2 * i + 1])
+    NEXT i
+    RETURN ABS(twice) / 2
+ENDFUNC
+
+' Of triangle t of the result Grab read last: 1 when its three corners lie at
+' z = 0 (back), 2 when they lie at z = depth (front), 0 for a wall.
+FUNC TriPart(t AS INTEGER, depth AS DOUBLE) AS INTEGER
+    DIM za AS DOUBLE = PosAt(CornerOf(t, 0), 2)
+    DIM zb AS DOUBLE = PosAt(CornerOf(t, 1), 2)
+    DIM zc AS DOUBLE = PosAt(CornerOf(t, 2), 2)
+    IF Near(za, 0) ANDALSO Near(zb, 0) ANDALSO Near(zc, 0) THEN RETURN 1
+    IF Near(za, depth) ANDALSO Near(zb, depth) ANDALSO Near(zc, depth) THEN RETURN 2
+    RETURN 0
+ENDFUNC
+
+FUNC WallTriangles(depth AS DOUBLE) AS INTEGER
+    IF NOT geoSound THEN RETURN -1
+    DIM t AS INTEGER
+    DIM n AS INTEGER = 0
+    FOR t = 0 TO gT - 1
+        IF TriPart(t, depth) = 0 THEN n = n + 1
+    NEXT t
+    RETURN n
+ENDFUNC
+
+SUB MarkParts(depth AS DOUBLE)
+    DIM t AS INTEGER
+    DIM k AS INTEGER
+    DIM v AS INTEGER
+    DIM part AS INTEGER
+    DIM lastT AS INTEGER = -1
+    onWall = []
+    onCap = []
+    IF geoSound THEN
+        onWall = RESHAPE([0], [gV])
+        onCap = RESHAPE([0], [gV])
+        lastT = gT - 1
+    ENDIF
+    FOR t = 0 TO lastT
+        part = TriPart(t, depth)
+        FOR k = 0 TO 2
+            v = CornerOf(t, k)
+            IF part = 0 THEN
+                onWall[v] = 1
+            ELSE
+                IF CINT(onCap[v]) <> 0 ANDALSO CINT(onCap[v]) <> part THEN
+                    onCap[v] = 3
+                ELSE
+                    onCap[v] = part
+                ENDIF
+            ENDIF
+        NEXT k
+    NEXT t
+ENDSUB
+
+' The vertices of the wall triangles against the rings pts (x, y, ...) stood
+' at rowCount heights from z = 0 to z = depth: how many of these places a
+' wall vertex lies at. When a wall vertex lies at none of them, the answer is
+' the number of such vertices, negative; wallStray holds it too.
+FUNC WallPlacesSeen(pts AS ARRAY, rowCount AS INTEGER, depth AS DOUBLE) AS INTEGER
+    wallStray = 1
+    IF NOT geoSound THEN RETURN -1
+    MarkParts(depth)
+    wallStray = 0
+    DIM n AS INTEGER = CINT(LEN(pts) / 2)
+    DIM seen AS ARRAY = RESHAPE([0], [n * rowCount])
+    DIM i AS INTEGER
+    DIM j AS INTEGER
+    DIM r AS INTEGER
+    DIM spot AS INTEGER
+    DIM x AS DOUBLE
+    DIM y AS DOUBLE
+    DIM z AS DOUBLE
+    FOR i = 0 TO gV - 1
+        IF CINT(onWall[i]) = 1 THEN
+            x = PosAt(i, 0)
+            y = PosAt(i, 1)
+            z = PosAt(i, 2)
+            spot = -1
+            FOR r = 0 TO rowCount - 1
+                IF Near(z, depth * r / (rowCount - 1)) THEN
+                    j = 0
+                    DO WHILE j < n ANDALSO spot < 0
+                        IF Near(x, CDBL(pts[2 * j])) ANDALSO Near(y, CDBL(pts[2 * j + 1])) THEN spot = r * n + j
+                        j = j + 1
+                    LOOP
+                ENDIF
+            NEXT r
+            IF spot < 0 THEN
+                wallStray = wallStray + 1
+                IF wallStray <= 3 THEN PRINT "  a wall vertex at no expected place: "; x; ", "; y; ", "; z
+            ELSE
+                seen[spot] = 1
+            ENDIF
+        ENDIF
+    NEXT i
+    IF wallStray > 0 THEN RETURN 0 - wallStray
+    DIM hits AS INTEGER = 0
+    FOR i = 0 TO n * rowCount - 1
+        hits = hits + CINT(seen[i])
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+' Takes vertices at the same place as one. TRUE when every edge of every
+' triangle is used once in its direction and once in the opposite one;
+' edgeLone counts the edges for which that is not so.
+FUNC OppositeEdges() AS BOOLEAN
+    edgeLone = 1
+    IF NOT geoSound THEN RETURN FALSE
+    DIM placeOf AS ARRAY = RESHAPE([0], [gV])
+    DIM places AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM j AS INTEGER
+    DIM found AS INTEGER
+    DIM px AS DOUBLE
+    DIM py AS DOUBLE
+    DIM pz AS DOUBLE
+    FOR i = 0 TO gV - 1
+        px = CDBL(gPos[3 * i])
+        py = CDBL(gPos[3 * i + 1])
+        pz = CDBL(gPos[3 * i + 2])
+        found = -1
+        j = 0
+        DO WHILE j < i ANDALSO found < 0
+            IF ABS(CDBL(gPos[3 * j]) - px) < 0.00001 ANDALSO ABS(CDBL(gPos[3 * j + 1]) - py) < 0.00001 ANDALSO ABS(CDBL(gPos[3 * j + 2]) - pz) < 0.00001 THEN found = CINT(placeOf[j])
+            j = j + 1
+        LOOP
+        IF found < 0 THEN
+            placeOf[i] = places
+            places = places + 1
+        ELSE
+            placeOf[i] = found
+        ENDIF
+    NEXT i
+    DIM uses AS ARRAY = RESHAPE([0], [places * places])
+    DIM t AS INTEGER
+    DIM k AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    FOR t = 0 TO gT - 1
+        FOR k = 0 TO 2
+            a = CINT(placeOf[CornerOf(t, k)])
+            b = CINT(placeOf[CornerOf(t, (k + 1) MOD 3)])
+            uses[a * places + b] = CINT(uses[a * places + b]) + 1
+        NEXT k
+    NEXT t
+    edgeLone = 0
+    FOR t = 0 TO gT - 1
+        FOR k = 0 TO 2
+            a = CINT(placeOf[CornerOf(t, k)])
+            b = CINT(placeOf[CornerOf(t, (k + 1) MOD 3)])
+            IF a = b ORELSE CINT(uses[a * places + b]) <> 1 ORELSE CINT(uses[b * places + a]) <> 1 THEN edgeLone = edgeLone + 1
+        NEXT k
+    NEXT t
+    RETURN edgeLone = 0
+ENDFUNC
+
+' The area of the triangles of the back (part 1) or the front (part 2).
+FUNC CapArea(part AS INTEGER, depth AS DOUBLE) AS DOUBLE
+    IF NOT geoSound THEN RETURN 0
+    DIM t AS INTEGER
+    DIM twice AS DOUBLE = 0
+    FOR t = 0 TO gT - 1
+        IF TriPart(t, depth) = part THEN
+            FaceOf(t)
+            twice = twice + SQR(faceX * faceX + faceY * faceY + faceZ * faceZ)
+        ENDIF
+    NEXT t
+    RETURN twice / 2
+ENDFUNC
+
+' Both flat parts have triangles, those at z = 0 show their front to -z and
+' those at z = depth to +z, and every vertex of them has exactly that normal.
+FUNC CapsAlongZ(depth AS DOUBLE) AS BOOLEAN
+    IF NOT geoSound THEN RETURN FALSE
+    DIM t AS INTEGER
+    DIM k AS INTEGER
+    DIM v AS INTEGER
+    DIM part AS INTEGER
+    DIM side AS DOUBLE
+    DIM backs AS INTEGER = 0
+    DIM fronts AS INTEGER = 0
+    DIM ok AS BOOLEAN = TRUE
+    FOR t = 0 TO gT - 1
+        part = TriPart(t, depth)
+        IF part <> 0 THEN
+            side = 1
+            IF part = 1 THEN
+                side = -1
+                backs = backs + 1
+            ELSE
+                fronts = fronts + 1
+            ENDIF
+            FaceOf(t)
+            IF faceZ * side <= 0 THEN ok = FALSE
+            FOR k = 0 TO 2
+                v = CornerOf(t, k)
+                IF ABS(NrmAt(v, 0)) > 0.00001 ORELSE ABS(NrmAt(v, 1)) > 0.00001 ORELSE ABS(NrmAt(v, 2) - side) > 0.00001 THEN ok = FALSE
+            NEXT k
+        ENDIF
+    NEXT t
+    RETURN ok ANDALSO backs > 0 ANDALSO fronts > 0
+ENDFUNC
+
+' No vertex of a wall triangle belongs to a triangle of a flat part, and none
+' of their normals has a z part.
+FUNC WallNormalsLevel(depth AS DOUBLE) AS BOOLEAN
+    IF NOT geoSound THEN RETURN FALSE
+    MarkParts(depth)
+    DIM i AS INTEGER
+    DIM walls AS INTEGER = 0
+    DIM ok AS BOOLEAN = TRUE
+    FOR i = 0 TO gV - 1
+        IF CINT(onWall[i]) = 1 THEN
+            walls = walls + 1
+            IF CINT(onCap[i]) <> 0 THEN ok = FALSE
+            IF ABS(NrmAt(i, 2)) > 0.0001 THEN ok = FALSE
+        ENDIF
+    NEXT i
+    RETURN ok ANDALSO walls > 0
+ENDFUNC
+
+' How many wall vertices lie at z = 0 or z = depth: the rim.
+FUNC RimVertices(depth AS DOUBLE) AS INTEGER
+    IF NOT geoSound THEN RETURN 0
+    MarkParts(depth)
+    DIM i AS INTEGER
+    DIM n AS INTEGER = 0
+    FOR i = 0 TO gV - 1
+        IF CINT(onWall[i]) = 1 ANDALSO (Near(PosAt(i, 2), 0) ORELSE Near(PosAt(i, 2), depth)) THEN n = n + 1
+    NEXT i
+    RETURN n
+ENDFUNC
+
+' How many triangles of the back (part 1) or the front (part 2) lie over the point (x, y).
+FUNC CapCover(x AS DOUBLE, y AS DOUBLE, part AS INTEGER, depth AS DOUBLE) AS INTEGER
+    IF NOT geoSound THEN RETURN -1
+    DIM t AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    DIM e1 AS DOUBLE
+    DIM e2 AS DOUBLE
+    DIM e3 AS DOUBLE
+    DIM hits AS INTEGER = 0
+    FOR t = 0 TO gT - 1
+        IF TriPart(t, depth) = part THEN
+            a = CornerOf(t, 0)
+            b = CornerOf(t, 1)
+            c = CornerOf(t, 2)
+            e1 = (PosAt(b, 0) - PosAt(a, 0)) * (y - PosAt(a, 1)) - (PosAt(b, 1) - PosAt(a, 1)) * (x - PosAt(a, 0))
+            e2 = (PosAt(c, 0) - PosAt(b, 0)) * (y - PosAt(b, 1)) - (PosAt(c, 1) - PosAt(b, 1)) * (x - PosAt(b, 0))
+            e3 = (PosAt(a, 0) - PosAt(c, 0)) * (y - PosAt(c, 1)) - (PosAt(a, 1) - PosAt(c, 1)) * (x - PosAt(c, 0))
+            IF (e1 >= -0.0000001 ANDALSO e2 >= -0.0000001 ANDALSO e3 >= -0.0000001) ORELSE (e1 <= 0.0000001 ANDALSO e2 <= 0.0000001 ANDALSO e3 <= 0.0000001) THEN hits = hits + 1
+        ENDIF
+    NEXT t
+    RETURN hits
+ENDFUNC
+
+' How many of the points pts (x, y, ...) the result Grab read last has at the height z.
+FUNC RowHits(pts AS ARRAY, z AS DOUBLE) AS INTEGER
+    DIM i AS INTEGER
+    DIM hits AS INTEGER = 0
+    FOR i = 0 TO CINT(LEN(pts) / 2) - 1
+        hits = hits + PlaceAt(CDBL(pts[2 * i]), CDBL(pts[2 * i + 1]), z)
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+' The rule for a flat part that is not rounded as a face, on the result h of
+' some levels on the extrusion src of outline (with the hole gapRing, or [])
+' by depth. (inX, inY) lies in the flat part, (outX, outY) in its hole or
+' beside its inward corner.
+SUB FlatPartCheck(h AS INTEGER, src AS INTEGER, outline AS ARRAY, gapRing AS ARRAY, depth AS DOUBLE, levels AS INTEGER, inX AS DOUBLE, inY AS DOUBLE, outX AS DOUBLE, outY AS DOUBLE, name$)
+    DIM i AS INTEGER
+    DIM rowCount AS INTEGER = 1
+    DIM wallWant AS INTEGER = 2 * CINT((LEN(outline) + LEN(gapRing)) / 2)
+    FOR i = 1 TO levels
+        rowCount = rowCount * 2
+        wallWant = wallWant * 4
+    NEXT i
+    rowCount = rowCount + 1
+    DIM pts AS ARRAY = BothOutlines(outline, gapRing, levels)
+    DIM flatArea AS DOUBLE = OutlineArea(OutlineAfter(outline, levels)) - OutlineArea(OutlineAfter(gapRing, levels))
+    DIM suffix$ AS STRING =" (" + name$ + ", " + STR$(levels) + " levels)"
+
+    Rules(h, -1, -1, FALSE, "subdivide of " + name$ + " with " + STR$(levels) + " levels")
+
+    DIM vol AS DOUBLE = SignedVolume()
+    DIM paired AS BOOLEAN = OppositeEdges()
+    IF NOT paired THEN PRINT "  edges not used once in each direction: "; edgeLone
+    Check(paired ANDALSO vol > 0, "a closed shape stays closed: taking vertices at one place as one, every edge is used by two triangles, in opposite directions" + suffix$)
+
+    IntCheck(WallTriangles(depth), wallWant, "the walls beside a flat part that stays flat: each four-cornered wall becomes four, and every further level makes four of each, two triangles each" + suffix$)
+
+    DIM seen AS INTEGER = WallPlacesSeen(pts, rowCount, depth)
+    IntCheck(seen, CINT(LEN(pts) / 2) * rowCount, "each level puts a point in the middle of every edge of the rings and moves every corner of them to 3/4 of itself plus 1/8 of each of its two neighbours along the ring: the walls stand on that ring at z = 0, at z = depth and at every height between, and nowhere else" + suffix$)
+
+    DIM capsOk AS BOOLEAN = CapsAlongZ(depth)
+    DIM wallsOk AS BOOLEAN = WallNormalsLevel(depth)
+    DIM rim AS INTEGER = RimVertices(depth)
+    IF NOT (capsOk ANDALSO wallsOk ANDALSO rim > 0) THEN PRINT "  flat parts face along z with that normal: "; capsOk; ", wall normals without z and apart from the flat parts: "; wallsOk; ", wall vertices on the rim: "; rim
+    Check(capsOk ANDALSO wallsOk ANDALSO rim > 0, "the flat part stays flat and has the normal of its plane, (0, 0, -1) at z = 0 and (0, 0, 1) at z = depth, while the faces beside it take their normals from each other alone, without a z part: the rim stays a sharp edge" + suffix$)
+
+    DIM backArea AS DOUBLE = CapArea(1, depth)
+    DIM frontArea AS DOUBLE = CapArea(2, depth)
+    DIM coverIn AS INTEGER = CapCover(inX, inY, 1, depth) + CapCover(inX, inY, 2, depth)
+    DIM coverOut AS INTEGER = CapCover(outX, outY, 1, depth) + CapCover(outX, outY, 2, depth)
+    DIM fillOk AS BOOLEAN = ABS(backArea - flatArea) < 0.001 ANDALSO ABS(frontArea - flatArea) < 0.001 ANDALSO coverIn = 2
+    IF NOT fillOk THEN PRINT "  area at the back: "; backArea; ", at the front: "; frontArea; ", inside the rings: "; flatArea; "; triangles over a point of the part, back and front together: "; coverIn
+    Check(fillOk, "the part is filled anew inside its rings: at z = 0 and at z = depth its triangles have the area inside the moved outline, less the hole, and a point of the part lies under one triangle of each" + suffix$)
+    IF coverOut <> 0 THEN PRINT "  triangles over the point outside: "; coverOut
+    Check(coverOut = 0, "filled inside its rings only: no triangle of the flat part lies over a point in the middle of the hole or in the bend of the inward corner" + suffix$)
+
+    VolCheck(vol, flatArea * depth, "the volume from the triangles is the area inside the moved rings times the depth" + suffix$)
+    Check(WithinBox(h, src), "nothing leaves the box around the shape" + suffix$)
+ENDSUB
+
 ' ---- "subdivide" ----
 
 SUB RunSubdivide()
@@ -1589,8 +1978,8 @@ SUB RunSubdivide()
 
     other = Build("extrude", {"shape": [0, 0, 2, 0, 2, 1, 1, 1, 1, 2, 0, 2], "depth": 0.5})
     h = Build("subdivide", {"geometry": other})
-    Rules(h, -1, 72, TRUE, "subdivide of an extruded L, 12 corners, 18 edges and 8 faces (2 x 6 + 6 x 4 = 36 faces = 72 triangles)")
-    IntCheck(PlaceCount(), 38, "the extruded L has 12 + 18 + 8 = 38 places after one level")
+    Rules(h, -1, -1, TRUE, "subdivide of an extruded L, whose two flat parts have a corner that points inward and are not rounded as faces")
+    IntCheck(WallPlacesSeen(OutlineAfter([0, 0, 2, 0, 2, 1, 1, 1, 1, 2, 0, 2], 1), 3, 0.5), 36, "the six walls of the extruded L, with the outlines of the two flat parts as edges with a face on one side only, are 12 corners, 18 edges and 6 faces: their triangles use 36 places after one level")
     Check(WithinBox(h, other), "nothing leaves the box around the shape (extruded L)")
     FreeGeo(h)
     FreeGeo(other)
@@ -1598,8 +1987,8 @@ SUB RunSubdivide()
     ' a flat part with a hole is not one face
     other = Build("extrude", {"shape": [0, 0, 4, 0, 4, 4, 0, 4], "holes": [[1, 1, 3, 1, 3, 3, 1, 3]], "depth": 1})
     h = Build("subdivide", {"geometry": other})
-    Rules(h, -1, 160, TRUE, "subdivide of an extruded square with a hole takes the triangles of its two flat parts one by one: 16 faces of 3 corners and 8 walls of 4 (48 + 32 = 80 faces = 160 triangles)")
-    IntCheck(PlaceCount(), 80, "the extruded square with a hole is 16 corners, 40 edges and 24 faces: 80 places after one level")
+    Rules(h, -1, -1, TRUE, "subdivide of an extruded square with a hole, whose two flat parts with a hole are not rounded as faces")
+    IntCheck(WallPlacesSeen(BothOutlines([0, 0, 4, 0, 4, 4, 0, 4], [1, 1, 3, 1, 3, 3, 1, 3], 1), 3, 1), 48, "the eight walls of the extruded square with a hole, with the outline and the rim of the hole as edges with a face on one side only, are 16 corners, 24 edges and 8 faces: their triangles use 48 places after one level")
     Check(WithinBox(h, other), "nothing leaves the box around the shape (extruded square with a hole)")
     FreeGeo(h)
     FreeGeo(other)
@@ -1654,6 +2043,150 @@ SUB RunSubdivide()
     Refused("subdivide", {"geometry": fan}, "subdivide of a shape with an edge that three triangles share is an error")
     FreeGeo(fan)
     FreeGeo(src)
+ENDSUB
+
+' ---- "subdivide": a flat part with a hole or with a corner that points inward ----
+
+SUB RunFlatParts()
+    DIM bendShape AS ARRAY = [0, 0, 2, 0, 2, 1, 1, 1, 1, 2, 0, 2]
+    DIM frameShape AS ARRAY = [0, 0, 4, 0, 4, 4, 0, 4]
+    DIM frameGap AS ARRAY = [1, 1, 3, 1, 3, 3, 1, 3]
+    DIM noGap AS ARRAY = []
+    DIM bend AS INTEGER = Build("extrude", {"shape": bendShape, "depth": 0.5})
+    DIM frame AS INTEGER = Build("extrude", {"shape": frameShape, "holes": [frameGap], "depth": 1})
+    DIM h AS INTEGER = 0
+    DIM lv AS INTEGER = 0
+    DIM hits AS INTEGER = 0
+    DIM before$ AS STRING = Stamp$(bend)
+    DIM built AS BOOLEAN = FALSE
+
+    ' the extruded L and the extruded square with a hole after 1, 2 and 3 levels
+    FOR lv = 1 TO 3
+        h = Build("subdivide", {"geometry": bend, "levels": lv})
+        FlatPartCheck(h, bend, bendShape, noGap, 0.5, lv, 0.531, 0.617, 1.5, 1.5, "an extruded L")
+        FreeGeo(h)
+        h = Build("subdivide", {"geometry": frame, "levels": lv})
+        FlatPartCheck(h, frame, frameShape, frameGap, 1, lv, 0.613, 2.171, 2, 2, "an extruded square with a square hole")
+        FreeGeo(h)
+    NEXT lv
+    Check(Stamp$(bend) = before$, "the geometry that is given is not changed: the extruded L keeps its positions and indices after six subdivisions of it")
+
+    ' the places of the rings after one level, by number
+    h = Build("subdivide", {"geometry": bend})
+    built = Grab(h)
+    hits = RowHits([0.25, 0.25, 1.75, 0.125, 1.875, 0.875, 1.125, 1.125, 0.875, 1.875, 0.125, 1.75], 0) + RowHits([0.25, 0.25, 1.75, 0.125, 1.875, 0.875, 1.125, 1.125, 0.875, 1.875, 0.125, 1.75], 0.5)
+    IntCheck(hits, 12, "every corner of the outline of the L moves to 3/4 of itself plus 1/8 of each of its two neighbours along the ring, at z = 0 and at z = 0.5: (0, 0) to (0.25, 0.25), (2, 0) to (1.75, 0.125), (2, 1) to (1.875, 0.875), the inward (1, 1) to (1.125, 1.125), (1, 2) to (0.875, 1.875), (0, 2) to (0.125, 1.75)")
+    hits = RowHits([0, 0, 2, 0, 2, 1, 1, 1, 1, 2, 0, 2], 0) + RowHits([0, 0, 2, 0, 2, 1, 1, 1, 1, 2, 0, 2], 0.5)
+    IF NOT (built ANDALSO geoSound) THEN hits = -1
+    IntCheck(hits, 0, "every corner of the outline moves: no vertex is left at a corner of the L, neither at z = 0 nor at z = 0.5")
+    hits = RowHits([1, 0, 2, 0.5, 1.5, 1, 1, 1.5, 0.5, 2, 0, 1], 0) + RowHits([1, 0, 2, 0.5, 1.5, 1, 1, 1.5, 0.5, 2, 0, 1], 0.5)
+    IntCheck(hits, 12, "each level puts a point in the middle of every edge of the ring: the six middles of the edges of the L at z = 0 and at z = 0.5")
+    VolCheck(SignedVolume(), 1.21875, "the L after one level holds the area inside its moved outline, 2.4375, times the depth 0.5")
+    Check(built ANDALSO PlaceCount() > 0 ANDALSO NOT placeSmooth, "the rim stays a sharp edge: at some place of the L the vertices do not share one normal")
+    FreeGeo(h)
+
+    h = Build("subdivide", {"geometry": frame})
+    built = Grab(h)
+    hits = RowHits([0.5, 0.5, 3.5, 0.5, 3.5, 3.5, 0.5, 3.5], 0) + RowHits([0.5, 0.5, 3.5, 0.5, 3.5, 3.5, 0.5, 3.5], 1)
+    hits = hits + RowHits([1.25, 1.25, 2.75, 1.25, 2.75, 2.75, 1.25, 2.75], 0) + RowHits([1.25, 1.25, 2.75, 1.25, 2.75, 2.75, 1.25, 2.75], 1)
+    IntCheck(hits, 16, "the corners of the outline and of the rim of the hole move to 3/4 of themselves plus 1/8 of each neighbour along their ring, at z = 0 and at z = 1: the outline from 0 and 4 to 0.5 and 3.5, the rim of the hole from 1 and 3 to 1.25 and 2.75")
+    hits = RowHits([2, 0, 4, 2, 2, 4, 0, 2, 2, 1, 3, 2, 2, 3, 1, 2], 0) + RowHits([2, 0, 4, 2, 2, 4, 0, 2, 2, 1, 3, 2, 2, 3, 1, 2], 1)
+    IntCheck(hits, 16, "each level puts a point in the middle of every edge of the rings: the four middles of the outline and the four of the rim of the hole at z = 0 and at z = 1")
+    VolCheck(SignedVolume(), 9, "the square with a hole after one level holds the area inside its moved outline, 12, less that of the hole, 3, times the depth 1")
+    Check(built ANDALSO PlaceCount() > 0 ANDALSO NOT placeSmooth, "the rim stays a sharp edge: at some place of the square with a hole the vertices do not share one normal")
+    FreeGeo(h)
+
+    ' the ways to give the geometry and the levels
+    DIM counts AS ARRAY = [1, 2, 3]
+    DIM opts AS MAP = {"geometry": bend, "levels": counts[1]}
+    DIM depths AS MAP = {"deep": 0.5, "n": 2}
+    h = Build("subdivide", opts)
+    built = Grab(h)
+    IntCheck(WallTriangles(CDBL(depths{"deep"})), 192, "levels from a cell of an array, the options from a variable: the six walls of the L are 6 x 4 x 4 faces = 192 triangles after two levels")
+    FreeGeo(h)
+    opts{"levels"} = counts[0] + counts[1]
+    h = Build("subdivide", opts)
+    built = Grab(h)
+    IntCheck(WallTriangles(0.5), 768, "levels from an expression, set as a field of a map: the six walls of the L are 6 x 4 x 4 x 4 faces = 768 triangles after three levels")
+    FreeGeo(h)
+    lastMsg$ = "(no error)"
+    h = 0
+    TRY
+        h = SCENE.MODEL("subdivide", {"geometry": SCENE.MODEL("extrude", {"shape": [0, 0, 4, 0, 4, 4, 0, 4], "holes": [[1, 1, 3, 1, 3, 3, 1, 3]]}), "levels": depths{"n"}})
+    CATCH
+        lastMsg$ = ERRMSG$
+    ENDTRY
+    built = Grab(h)
+    IntCheck(WallTriangles(1), 256, "the geometry straight from SCENE.MODEL, levels from a field of a map: the eight walls of the square with a hole are 8 x 4 x 4 faces = 256 triangles after two levels")
+    FreeGeo(h)
+    IF topBendMsg$ <> "(no error)" THEN PRINT "  outside every FUNC and SUB: "; topBendMsg$
+    lastMsg$ = topBendMsg$
+    built = Grab(topBend)
+    IntCheck(WallTriangles(0.5), 48, "an extruded L subdivided outside every FUNC and SUB from literals: its six walls are 24 faces = 48 triangles")
+    IntCheck(WallPlacesSeen(OutlineAfter(bendShape, 1), 3, 0.5), 36, "the L subdivided outside every FUNC and SUB: its walls stand on the moved ring at z = 0, 0.25 and 0.5, 36 places")
+    FreeGeo(topBend)
+
+    ' two rings of a flat part that touch in a corner: the triangle (0, 0),
+    ' (4, 0), (0, 4) with the hole (0, 0), (2, 1), (1, 2), as four triangles
+    DIM pinched AS INTEGER = Made("geometry", {"positions": [0, 0, 0, 4, 0, 0, 0, 4, 0, 2, 1, 0, 1, 2, 0], "indices": [0, 1, 3, 3, 1, 2, 3, 2, 4, 0, 4, 2]})
+    h = Build("subdivide", {"geometry": pinched})
+    ' The rule of the text moves the corner (2, 1) to (1.625, 1), which makes
+    ' the four-cornered face at it concave: which way its triangles face
+    ' depends on how it is cut in two, so only counts and places are asked.
+    TriCheck(h, 24, "subdivide of a flat part whose hole touches its outline in a corner: its triangles are taken one by one (4 faces of 3 corners = 12 faces = 24 triangles)")
+    built = Grab(h)
+    IntCheck(PlaceCount(), 18, "the flat part with two rings that touch, taken triangle by triangle, is 5 corners, 9 edges and 4 faces: 18 places after one level")
+    hits = PlaceAt(2, 1 / 3, 0) + PlaceAt(2, 5 / 3, 0) + PlaceAt(1, 7 / 3, 0) + PlaceAt(1 / 3, 2, 0)
+    IntCheck(hits, 4, "taken one by one, each of the four triangles gets its point, the mean of its corners")
+    FreeGeo(h)
+    FreeGeo(pinched)
+
+    ' a flat part whose corners all point outward is rounded as before
+    DIM wedge AS INTEGER = Build("extrude", {"shape": [0, 0, 2, 0, 0, 2], "depth": 1})
+    h = Build("subdivide", {"geometry": wedge})
+    Rules(h, -1, 36, TRUE, "subdivide of an extruded triangle, whose flat parts have corners that all point outward: 6 corners, 9 edges and 5 faces (2 x 3 + 3 x 4 = 18 faces = 36 triangles)")
+    Check(PlaceCount() = 20 ANDALSO placeSmooth, "the extruded triangle is rounded as before: 6 + 9 + 5 = 20 places after one level, a point in each of its flat parts among them, and the vertices at one place share one normal")
+    hits = PlaceAt(2 / 3, 2 / 3, 0) + PlaceAt(2 / 3, 2 / 3, 1)
+    IntCheck(hits, 2, "a flat part whose corners all point outward gets its point, the mean of its corners: (2/3, 2/3) at z = 0 and at z = 1")
+    FreeGeo(h)
+    FreeGeo(wedge)
+
+    DIM block AS INTEGER = Build("extrude", {"shape": [-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5], "depth": 1})
+    h = Build("subdivide", {"geometry": block})
+    Rules(h, -1, 48, TRUE, "subdivide of an extruded square without a hole, a box to subdivide (24 faces = 48 triangles)")
+    Check(PlaceCount() = 26 ANDALSO placeSmooth, "the extruded square without a hole is rounded as before: 8 + 12 + 6 = 26 places after one level with one normal at each")
+    hits = PlaceAt(0, 0, 0) + PlaceAt(0, 0, 1) + PlaceAt(0.5, 0, 0.5) + PlaceAt(-0.5, 0, 0.5) + PlaceAt(0, 0.5, 0.5) + PlaceAt(0, -0.5, 0.5)
+    hits = hits + PlaceAt(0.375, 0.375, 0.5) + PlaceAt(0.375, 0, 0.875) + PlaceAt(0, -0.375, 0.125)
+    hits = hits + PlaceAt(5 / 18, 5 / 18, 0.5 + 5 / 18) + PlaceAt(-5 / 18, 5 / 18, 0.5 - 5 / 18)
+    IntCheck(hits, 11, "the extruded unit square is the unit box of the text between z = 0 and z = 1: face points 0.5 from its middle on the axes, edge points at 0.375 in two coordinates, corners at 5/18 in all three")
+    FreeGeo(h)
+    h = Build("subdivide", {"geometry": block, "levels": 2})
+    built = Grab(h)
+    Check(built ANDALSO gT = 192 ANDALSO PlaceCount() = 98 ANDALSO placeSmooth, "two levels of the extruded square without a hole: 192 triangles and 26 + 48 + 24 = 98 places, as a box")
+    FreeGeo(h)
+    FreeGeo(block)
+
+    DIM drum AS INTEGER = Build("lathe", {"points": [0, 0, 1, 0, 1, 2, 0, 2], "segments": 8})
+    h = Build("subdivide", {"geometry": drum})
+    Rules(h, -1, 96, TRUE, "subdivide of a cylinder, a lathe with 8 segments: 16 corners, 24 edges and 10 flat faces (2 x 8 + 8 x 4 = 48 faces = 96 triangles)")
+    Check(PlaceCount() = 50 ANDALSO placeSmooth, "the caps of a cylinder are rounded as before: 16 + 24 + 10 = 50 places after one level with one normal at each")
+    hits = PlaceAt(0, 0, 0) + PlaceAt(0, 2, 0)
+    IntCheck(hits, 2, "the cap of a cylinder gets its point, the mean of its corners: on the axis at y = 0 and at y = 2")
+    FreeGeo(h)
+    FreeGeo(drum)
+
+    ' "bevel" still refuses a flat part with a hole
+    DIM plate AS INTEGER = Build("extrude", {"shape": [0, 0, 2, 0, 2, 1, 0, 1], "holes": [[0.5, 0.25, 1, 0.25, 1, 0.75, 0.5, 0.75]], "depth": 0.2})
+    DIM pierced AS INTEGER = Build("extrude", {"shape": [0, 0, 6, 0, 6, 6, 0, 6], "holes": [[2, 2, 4, 2, 3, 4]], "depth": 2})
+    DIM soft AS INTEGER = Build("subdivide", {"geometry": frame})
+    Refused("bevel", {"geometry": plate, "width": 0.02}, "bevel refuses a flat part with a hole in it: the plate of the example")
+    Refused("bevel", {"geometry": pierced, "width": 0.1, "segments": 1}, "bevel refuses a flat part with a hole in it: an extruded square with a hole of three corners")
+    Refused("bevel", {"geometry": soft, "width": 0.02}, "bevel refuses a flat part with a hole in it: the subdivided square with a hole, whose flat parts stayed flat with their hole")
+    FreeGeo(plate)
+    FreeGeo(pierced)
+    FreeGeo(soft)
+    FreeGeo(bend)
+    FreeGeo(frame)
 ENDSUB
 
 ' ---- "bevel" ----
@@ -2557,6 +3090,11 @@ SUB RunAll()
         Broke("The part on subdivide", ERRMSG$)
     ENDTRY
     TRY
+        RunFlatParts()
+    CATCH
+        Broke("The part on subdivide of a flat part with a hole or an inward corner", ERRMSG$)
+    ENDTRY
+    TRY
         RunBevel()
     CATCH
         Broke("The part on bevel", ERRMSG$)
@@ -2596,6 +3134,11 @@ IF OS.FEATURE("OPENGL") THEN
         topPipe = SCENE.MODEL("sweep", {"path": [0, 0, 0, 0, 1, 0, 1, 2, 0, 2, 2, 1], "radius": 0.1, "smooth": 8})
     CATCH
         topMsg$ = ERRMSG$
+    ENDTRY
+    TRY
+        topBend = SCENE.MODEL("subdivide", {"geometry": SCENE.MODEL("extrude", {"shape": [0, 0, 2, 0, 2, 1, 1, 1, 1, 2, 0, 2], "depth": 0.5}), "levels": 1})
+    CATCH
+        topBendMsg$ = ERRMSG$
     ENDTRY
     RunAll()
 ELSE

@@ -53,7 +53,7 @@ DIM running AS BOOLEAN = TRUE
 DIM shadows_on AS BOOLEAN = TRUE
 
 SUB OnKey(ev)
-    DIM name$ AS STRING = UCASE$(ev{"key"})
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
     IF name$ = "ESCAPE" THEN running = FALSE
     IF name$ = "S" THEN
         shadows_on = NOT shadows_on
