@@ -1,0 +1,30 @@
+OPTION "EXPLICIT"
+IMPORT ATOMIA
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [70, 74, 90]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 26, "position": [0.9, 0.75, 3.5]})
+SCENE.SET(eye, "lookat", [0, 0.56, 0])
+SCENE.SET(eye, "antialias", "msaa")
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [255, 255, 255], "groundcolor": [120, 120, 140], "intensity": 0.4}))
+SCENE.ADD(world, SCENE.CREATE("directional", {"color": [255, 250, 240], "intensity": 0.6, "position": [2, 3, 4]}))
+SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 3, "height": 0.02, "depth": 3}), "material": SCENE.CREATE("lambert", {"color": [90, 94, 112]}), "position": [0, -0.01, 0]}))
+DIM her AS MAP = ATOMIA.BUILD(world)
+DIM out$ AS STRING = "../../../tmp/atomia/"
+SUB Shot(file$ AS STRING, mood$ AS STRING, seconds AS DOUBLE)
+    ATOMIA.POSE(her, mood$, seconds)
+    SCENE.SNAPSHOT(world, eye, out$ + file$ + ".png", 560, 720)
+ENDSUB
+Shot("pose_stand", "stand", 0.6)
+Shot("pose_blink", "stand", 3.52)
+Shot("pose_bounce_low", "bounce", 0.25)
+Shot("pose_bounce_side", "bounce", 0.5)
+Shot("pose_bounce_other", "bounce", 0.75)
+Shot("pose_wave_a", "wave", 1.0)
+Shot("pose_wave_b", "wave", 1.35)
+DIM began AS DOUBLE = TICK()
+DIM i AS INTEGER = 0
+FOR i = 0 TO 59
+    ATOMIA.POSE(her, "bounce", i / 60)
+NEXT i
+PRINT "pose "; (TICK() - began) / 60; " ms"
+DIM st AS MAP = SCENE.STATS()
+PRINT "warnings "; st{"warnings"}
