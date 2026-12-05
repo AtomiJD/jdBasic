@@ -182,6 +182,18 @@ SUB Checks()
     Ask("ann", "POST", "/api/archives/delete", {"id": kept[0]{"id"}})
     DIM left AS ARRAY = Parsed(Ask("ann", "GET", "/api/state?list=two")){"archives"}
     TESTKIT.EQ(LEN(left), 0, "a finished list can be removed")
+    DIM held$ = Names$("two")
+    DIM direct AS INTEGER = SQL.OPEN(gConf{"db"})
+    SQL.EXEC(direct, "CREATE TRIGGER no_archive BEFORE INSERT ON archives BEGIN SELECT RAISE(ABORT, 'refused'); END")
+    DIM refused AS MAP = Ask("ann", "POST", "/api/lists/close", {"list": "two"})
+    SQL.EXEC(direct, "DROP TRIGGER no_archive")
+    SQL.CLOSE(direct)
+    TESTKIT.EQ(refused{"status"}, 500, "a list that cannot be kept is not finished")
+    TESTKIT.EQ(Names$("two"), held$, "and keeps its items")
+    DIM none_kept AS ARRAY = Parsed(Ask("ann", "GET", "/api/state?list=two")){"archives"}
+    TESTKIT.EQ(LEN(none_kept), 0, "with no finished list made of them")
+    PutOn("ann", "two", "Salt")
+    TESTKIT.ISTRUE(INSTR("," + Names$("two") + ",", ",Salt,") >= 0, "and the list takes items afterwards")
     TESTKIT.EQ(Ask("", "POST", "/api/lists/close", {"list": "two"}){"status"}, 401, "finishing a list needs a sign-in")
 
     TESTKIT.SUITE("users")

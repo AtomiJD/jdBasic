@@ -336,13 +336,20 @@ FUNC HandleClose(request AS MAP) AS VARIANT
     DIM n_items AS INTEGER = INT(counted[0]{"n"})
     IF n_items = 0 THEN RETURN Fail("the list is empty")
     SQL.EXEC(gDb, "BEGIN")
-    SQL.EXEC(gDb, "INSERT INTO archives (list, closed_by, n_items) VALUES ('" + key$ + "', '" + ESC$(u$) + "', " + STR$(n_items) + ")")
-    DIM made AS ARRAY = SQL.QUERY(gDb, "SELECT last_insert_rowid() AS nid")
-    DIM aid AS INTEGER = INT(made[0]{"nid"})
-    SQL.EXEC(gDb, "INSERT INTO archive_items (archive_id, name, done, pos) SELECT " + STR$(aid) + ", name, done, pos FROM items " + _
-        "WHERE list = '" + key$ + "' ORDER BY pos, id")
-    SQL.EXEC(gDb, "DELETE FROM items WHERE list = '" + key$ + "'")
-    SQL.EXEC(gDb, "COMMIT")
+    DIM aid AS INTEGER = 0
+    DIM kept AS BOOLEAN = SQL.EXEC(gDb, "INSERT INTO archives (list, closed_by, n_items) VALUES ('" + key$ + "', '" + ESC$(u$) + "', " + STR$(n_items) + ")") = 1
+    IF kept THEN
+        DIM made AS ARRAY = SQL.QUERY(gDb, "SELECT last_insert_rowid() AS nid")
+        aid = INT(made[0]{"nid"})
+        kept = SQL.EXEC(gDb, "INSERT INTO archive_items (archive_id, name, done, pos) SELECT " + STR$(aid) + ", name, done, pos FROM items " + _
+            "WHERE list = '" + key$ + "' ORDER BY pos, id") = n_items
+    ENDIF
+    IF kept THEN kept = SQL.EXEC(gDb, "DELETE FROM items WHERE list = '" + key$ + "'") = n_items
+    IF kept THEN kept = SQL.EXEC(gDb, "COMMIT") <> -1
+    IF NOT kept THEN
+        SQL.EXEC(gDb, "ROLLBACK")
+        RETURN Fail("the list could not be finished", 500)
+    ENDIF
     RETURN { "ok": TRUE, "id": aid, "items": n_items }
 ENDFUNC
 
