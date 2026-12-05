@@ -9249,9 +9249,32 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         }
         // A number returned from a STRING function becomes its text, as in
         // the interpreter; the caller owns that new buffer.
-        if (ret_ty == i8_ptr_type &&
-            (rv.tag == JD_TAG_I64 || rv.tag == JD_TAG_BOOL || rv.tag == JD_TAG_F64)) {
+        if (ret_ty == i8_ptr_type && (rv.tag == JD_TAG_I64 || rv.tag == JD_TAG_BOOL ||
+                                      (str_fn && rv.tag == JD_TAG_F64))) {
             { LLVMValueRef ret_out = to_string_ptr(rv); walks.now(); emit_fn_return(ret_out); }
+            return;
+        }
+        // An ARRAY or MAP function handed an f64: a lambda parameter or an
+        // untracked cell may carry a container's pointer bits there.
+        if (ret_ty == i8_ptr_type && rv.tag == JD_TAG_F64) {
+            LLVMBasicBlockRef bb_txt = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.num2s");
+            LLVMBasicBlockRef bb_ptr = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.ptr");
+            LLVMBasicBlockRef bb_j = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.join");
+            LLVMBuildCondBr(builder, bits_may_be_ptr(rv.val), bb_ptr, bb_txt);
+            LLVMPositionBuilderAtEnd(builder, bb_ptr);
+            LLVMValueRef as_ptr = LLVMBuildIntToPtr(builder, pun_f64_to_i64(rv.val), i8_ptr_type, "ret_p");
+            LLVMBasicBlockRef bb_ptr_end = LLVMGetInsertBlock(builder);
+            LLVMBuildBr(builder, bb_j);
+            LLVMPositionBuilderAtEnd(builder, bb_txt);
+            LLVMValueRef as_txt = to_string_ptr(rv);
+            LLVMBasicBlockRef bb_txt_end = LLVMGetInsertBlock(builder);
+            LLVMBuildBr(builder, bb_j);
+            LLVMPositionBuilderAtEnd(builder, bb_j);
+            LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "ret_s");
+            LLVMValueRef vals[] = { as_ptr, as_txt };
+            LLVMBasicBlockRef bbs[] = { bb_ptr_end, bb_txt_end };
+            LLVMAddIncoming(phi, vals, bbs, 2);
+            { LLVMValueRef ret_out = phi; walks.now(); emit_fn_return(ret_out); }
             return;
         }
         // An ARRAY function answering a VM array (REGEX.MATCH, FORM.GET):
@@ -17747,6 +17770,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
     // equals a string.
     if ((expr.op == TokenType::EQ || expr.op == TokenType::ASSIGN || expr.op == TokenType::NE) &&
         ((jd_is_f64_tag(lhs.tag) && rhs.tag == JD_TAG_STR) || (lhs.tag == JD_TAG_STR && jd_is_f64_tag(rhs.tag)))) {
+        if (expr.left) drop_fresh_temp(*expr.left, lhs);
+        if (expr.right) drop_fresh_temp(*expr.right, rhs);
         return { LLVMConstInt(i64_type, expr.op == TokenType::NE ? 1 : 0, 0), JD_TAG_BOOL };
     }
 
