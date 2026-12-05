@@ -1,0 +1,115 @@
+' A variable of a TYPE with SUB DISPOSE that takes an instance named
+' elsewhere (a parameter, another variable) disposes the instance it held
+' before, and not the one it took: that one is disposed by its own holder,
+' once.
+
+OPTION "EXPLICIT"
+
+DIM failed AS INTEGER = 0
+DIM passed AS INTEGER = 0
+DIM log$ AS STRING = ""
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL "; what$; " (log: "; log$; ")"
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+TYPE Res
+    Tag AS STRING
+    SUB DISPOSE()
+        log$ = log$ + "<" + THIS.Tag + ">"
+    ENDSUB
+ENDTYPE
+
+DIM g AS Res
+
+SUB Borrow(p AS Res)
+    DIM q AS Res
+    q = p
+    log$ = log$ + "borrowed " + q.Tag
+ENDSUB
+
+FUNC BorrowF(p AS Res) AS STRING
+    DIM q AS Res
+    q = p
+    RETURN q.Tag
+ENDFUNC
+
+SUB BorrowInLoop(p AS Res)
+    DIM q AS Res
+    DIM i AS INTEGER = 0
+    FOR i = 1 TO 3
+        q = p
+        log$ = log$ + q.Tag
+    NEXT i
+ENDSUB
+
+SUB BorrowAtDim(p AS Res)
+    DIM q AS Res = p
+    log$ = log$ + q.Tag
+ENDSUB
+
+SUB SetGlobal(p AS Res)
+    g = p
+ENDSUB
+
+FUNC MakeRes(t$) AS Res
+    DIM r AS Res
+    r.Tag = t$
+    RETURN r
+ENDFUNC
+
+SUB BorrowThenMake(p AS Res)
+    DIM q AS Res
+    q = p
+    q = MakeRes("M")
+    log$ = log$ + q.Tag
+ENDSUB
+
+SUB Owner()
+    DIM o AS Res
+    o.Tag = "O"
+    Borrow o
+    log$ = log$ + "|"
+ENDSUB
+
+DIM a AS Res
+a.Tag = "A"
+
+Borrow a
+Check(log$ = "<>borrowed A", "SUB: the empty instance is disposed at the write, the parameter is not")
+Check(a.Tag = "A", "SUB: the caller's instance is intact")
+
+log$ = ""
+Check(BorrowF(a) = "A", "FUNC: answers the borrowed instance's field")
+Check(log$ = "<>", "FUNC: only the empty instance is disposed")
+
+log$ = ""
+BorrowInLoop a
+Check(log$ = "<>AAA", "loop: the empty instance is disposed once, the parameter never")
+
+log$ = ""
+BorrowAtDim a
+Check(log$ = "A", "DIM AS Res = parameter: nothing is disposed")
+
+DIM b AS Res
+b.Tag = "B"
+log$ = ""
+SetGlobal b
+Check(log$ = "<>", "global: the empty instance it held is disposed at the write")
+Check(g.Tag = "B", "global: names the instance it took")
+
+log$ = ""
+BorrowThenMake a
+Check(log$ = "<>M<M>", "a FUNC answer written after a borrow is disposed at the end, the parameter is not")
+
+log$ = ""
+Owner
+Check(log$ = "<>borrowed O|<O>", "the owner disposes its instance once, at its own end")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

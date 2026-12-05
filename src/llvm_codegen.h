@@ -954,6 +954,31 @@ private:
     }
     void emit_dispose_cleanup(); // called before LLVMBuildRet/main-end
 
+    // A tracked UDT variable that a plain write gave an instance named
+    // elsewhere (a variable, a parameter, a member or a cell) does not own
+    // it: a per-slot flag, set by the compiler at each write, says so, and
+    // the cleanup leaves such a slot alone. Function locals keep the flag
+    // in an alloca (udt_borrow_flags), globals in a module global named
+    // after the variable, so a SUB writing the global sets the flag main
+    // reads at its end.
+    std::unordered_map<std::string, LLVMValueRef> udt_borrow_flags;
+    const std::vector<StmtPtr>* current_fn_body = nullptr;
+    const std::vector<StmtPtr>* program_body = nullptr;
+    LLVMValueRef udt_borrow_flag(const std::string& var, bool global);
+    LLVMValueRef udt_borrow_flag_if_any(const std::string& var, bool global);
+    void udt_mark_borrowed(const std::string& var, bool borrowed);
+    bool udt_rhs_named_elsewhere(const Expr& rhs) const;
+    struct UdtWrite {
+        std::string var_name, type_name;
+        LLVMValueRef flag = nullptr;
+        LLVMValueRef old_obj = nullptr;
+        LLVMValueRef old_borrowed = nullptr;
+        bool borrowed_rhs = false;
+        bool may_dispose = false;
+    };
+    UdtWrite udt_write_begin(const Stmt& stmt);
+    void udt_write_end(const UdtWrite& w);
+
     // UDT instances DIMmed in the current function (or the main program)
     // whose name is only ever used for its fields and methods: nothing else
     // can hold them, so a second DIM and the end of the frame free them.
