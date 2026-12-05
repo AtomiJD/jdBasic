@@ -28,14 +28,14 @@ EXPORT FUNC CHIBI() AS MAP
     p{"center"} = [0, 0.17, 0]
     p{"columns"} = 144
     p{"rows"} = 120
-    p{"eye_lon"} = [0.1, 0.68]
+    p{"eye_lon"} = [0.08, 0.63]
     p{"eye_lat"} = -0.1
     p{"eye_up"} = 0.38
     p{"eye_down"} = 0.2
     p{"eye_tilt"} = 0.06
-    p{"iris_at"} = [0.37, 0.0]
+    p{"iris_at"} = [0.34, 0.0]
     p{"iris_size"} = [0.2, 0.27]
-    p{"iris_color"} = [70, 200, 215]
+    p{"iris_color"} = [60, 215, 110]
     p{"mouth_lon"} = 0.16
     p{"mouth_lat"} = -0.62
     p{"rim"} = 0.012
@@ -70,6 +70,9 @@ DIM lat_add AS ARRAY = []
 DIM r_scale AS ARRAY = []
 DIM no_lift AS ARRAY = []
 DIM brow_x AS ARRAY = []
+DIM grid_lon AS ARRAY = []
+DIM grid_lat AS ARRAY = []
+DIM grid_size AS ARRAY = [0, 0]
 
 
 ' The field of the melted balls at the distance t along each direction, and
@@ -194,6 +197,9 @@ EXPORT FUNC BUILD(params AS MAP) AS MAP
     DIM s AS ARRAY = IOTA(cols, 0) / nu * 2 - 1
     DIM col_lon AS ARRAY = (s * 0.5 + s * s * s * 0.5) * MATH.PI
     DIM row_lat AS ARRAY = MATH.PI / 2 - IOTA(nv + 1, 0) / nv * MATH.PI
+    grid_lon = col_lon
+    grid_lat = row_lat
+    grid_size = [nu, nv]
     ' The row and the columns of each slit, taken from the grid lines nearest.
     DIM eye_row AS INTEGER = CINT((MATH.PI / 2 - params{"eye_lat"}) / MATH.PI * nv)
     DIM mouth_row AS INTEGER = CINT((MATH.PI / 2 - params{"mouth_lat"}) / MATH.PI * nv)
@@ -254,7 +260,7 @@ EXPORT FUNC BUILD(params AS MAP) AS MAP
     ' Strips that lie on the skin: over each eye a lash with a flick past the
     ' outer corner, under it a thin line, above it a brow. Kinds: 1 and 2 the
     ' rows of a lash, 3 and 4 of a lower line, 5 and 6 of a brow.
-    DIM FLICK AS INTEGER = 5
+    DIM FLICK AS INTEGER = MIN([5, nu - c_out - 1])
     DIM N_BROW AS INTEGER = 18
     DIM line_tris AS ARRAY = ZEROS([8 * cols * 6])
     DIM lt AS INTEGER = 0
@@ -571,6 +577,46 @@ EXPORT FUNC NORMALS(positions AS ARRAY) AS ARRAY
     DIM pz AS ARRAY = SLICE(p3, 1, 2) - hub[2] + 0.03
     DIM p_len AS ARRAY = SQR(px * px + py * py + pz * pz)
     RETURN FLATTEN(TRANSPOSE(STACK(0, px / p_len, py / p_len, pz / p_len)))
+ENDFUNC
+
+' The hair that lies on the head, as one shape: the head a little larger,
+' down to a hairline. Over the forehead the hairline is a row of points
+' (the fringe), beside the face it comes down in a lock, at the back it
+' ends at the nape. spec: "fringe" the lat of the tips, "brow" the lat of the
+' notches between them, "points" how many, "locks" the lat the side locks
+' reach, "nape" the lat at the back, "volume" how far the hair stands off.
+' BUILD must have run for the head.
+EXPORT FUNC HAIR(spec AS MAP) AS MAP
+    DIM nu AS INTEGER = grid_size[0]
+    DIM nv AS INTEGER = grid_size[1]
+    DIM n AS INTEGER = (nu + 1) * (nv + 1)
+    DIM idx AS ARRAY = IOTA(n, 0)
+    DIM v_lon AS ARRAY = grid_lon[idx MOD (nu + 1)]
+    DIM v_lat AS ARRAY = grid_lat[INT(idx / (nu + 1))]
+    DIM front AS ARRAY = ABS(v_lon)
+    ' The fringe: a saw of points, each leaning a little, deeper in the middle.
+    DIM saw AS ARRAY = (v_lon / 1.05 + 1) / 2 * spec{"points"}
+    DIM tooth AS ARRAY = ABS((saw - INT(saw)) * 2 - 1) ^ 0.8
+    DIM depth AS ARRAY = 1 - 0.25 * SIN(saw * 2.7 + 1) ^ 2
+    DIM fringe_line AS ARRAY = spec{"brow"} - (spec{"brow"} - spec{"fringe"}) * (1 - tooth) * depth
+    ' Beside the face a lock comes down, then the line climbs over the ear
+    ' and falls to the nape.
+    DIM lock_share AS ARRAY = CLAMP(1 - ABS(front - 1.2) / 0.22, 0, 1) ^ 0.7
+    DIM side_line AS ARRAY = 0.25 - (0.25 - spec{"locks"}) * lock_share
+    DIM back_share AS ARRAY = CLAMP((front - 1.5) / 0.5, 0, 1)
+    DIM back_line AS ARRAY = 0.25 + (spec{"nape"} - 0.25) * back_share * back_share * (3 - 2 * back_share)
+    DIM hairline AS ARRAY = IIF(front < 1.0, fringe_line, IIF(front < 1.45, side_line, back_line))
+    DIM at_lat AS ARRAY = IIF(v_lat > hairline, v_lat, hairline)
+    DIM above AS ARRAY = CLAMP((at_lat - hairline) / 0.3, 0, 1)
+    DIM stand AS ARRAY = 1.012 + spec{"volume"} * above * above * (3 - 2 * above)
+    DIM dx AS ARRAY = COS(at_lat) * SIN(v_lon)
+    DIM dy AS ARRAY = SIN(at_lat)
+    DIM dz AS ARRAY = COS(at_lat) * COS(v_lon)
+    DIM r AS ARRAY = Reach(dx, dy, dz, []) * stand
+    DIM hair AS MAP = {}
+    hair{"positions"} = FLATTEN(TRANSPOSE(STACK(0, dx * r + hub[0], dy * r + hub[1], dz * r + hub[2])))
+    hair{"indices"} = InnerGrid(nu, nv)
+    RETURN hair
 ENDFUNC
 
 ' Both eyes as one shape with colours, lying on the shell behind the lids:

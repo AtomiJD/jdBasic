@@ -25,6 +25,9 @@ SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": shell_geo, "material": SCENE.
 DIM pupils AS MAP = FACE3D.EYES([0, 0])
 DIM pupil_geo AS INTEGER = SCENE.CREATE("geometry", {"positions": pupils{"positions"}, "indices": pupils{"indices"}, "colors": pupils{"colors"}})
 SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": pupil_geo, "material": SCENE.CREATE("basic", {"color": [255, 255, 255]})}))
+DIM hair AS MAP = FACE3D.HAIR({"fringe": 0.2, "brow": 0.62, "points": 7, "locks": -0.75, "nape": -0.7, "volume": 0.07})
+DIM hair_geo AS INTEGER = SCENE.CREATE("geometry", {"positions": hair{"positions"}, "indices": hair{"indices"}})
+SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": hair_geo, "material": SCENE.CREATE("lambert", {"color": [240, 110, 190]})}))
 DIM out$ AS STRING = "../../../tmp/head/"
 MKDIR out$
 SUB Shot(file$ AS STRING, turn AS DOUBLE, high AS DOUBLE)
