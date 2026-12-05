@@ -1068,6 +1068,12 @@ JDRT_API void jdrt_obj_set_tagged(JdRT handle, int64_t h, const char* key, int64
                 break;
             }
             case JdTag::NONE: cell = Value::make_none(); break;
+            case JdTag::DATE: {
+                double d;
+                memcpy(&d, &bits, 8);
+                cell = Value::make_date(d);
+                break;
+            }
             default: {
                 double d;
                 memcpy(&d, &bits, 8);
@@ -2181,6 +2187,11 @@ JDRT_API void jdrt_tagged_arr_set(JdRT handle, int64_t val_bits, int32_t val_tag
                     return f != rt->value_store.end() ? f->second : Value::make_none();
                 }
                 case JdTag::NONE: return Value::make_none();
+                case JdTag::DATE: {
+                    double d;
+                    memcpy(&d, &b, 8);
+                    return Value::make_date(d);
+                }
                 default: {
                     double d;
                     memcpy(&d, &b, 8);
@@ -2243,6 +2254,12 @@ JDRT_API void jdrt_tagged_arr_set(JdRT handle, int64_t val_bits, int32_t val_tag
                     break;
                 }
                 case JdTag::NONE: cell = Value::make_none(); break;
+                case JdTag::DATE: {
+                    double d;
+                    memcpy(&d, &bits, 8);
+                    cell = Value::make_date(d);
+                    break;
+                }
                 default: {
                     double d;
                     memcpy(&d, &bits, 8);

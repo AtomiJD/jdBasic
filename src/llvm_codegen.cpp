@@ -9508,7 +9508,7 @@ LLVMValueRef LLVMCodegen::emit_push_cell(const Expr& target, const Expr& item,
         tag_v = LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0);
     } else if (jd_is_f64_tag(val_tv.tag)) {
         fval = val_tv.val;
-        tag_v = LLVMConstInt(i32_type, JD_TAG_F64, 0);
+        tag_v = LLVMConstInt(i32_type, val_tv.tag, 0);
     } else {
         fval = pun_i64_to_f64(LLVMBuildPtrToInt(builder, val_tv.val, i64_type, "push_ptoi"));
         tag_v = LLVMConstInt(i32_type, val_tv.tag, 0);
@@ -12386,7 +12386,7 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             tag = v.runtime_tag;
         } else if (jd_is_f64_tag(v.tag)) {
             bits = pun_f64_to_i64(v.val);
-            tag = LLVMConstInt(i32_type, JD_TAG_F64, 0);
+            tag = LLVMConstInt(i32_type, v.tag, 0);
         } else if (v.tag == JD_TAG_I64 || v.tag == JD_TAG_VM_HANDLE) {
             bits = LLVMBuildIntCast2(builder, v.val, i64_type, 1, "set_i");
             tag = LLVMConstInt(i32_type, v.tag, 0);
@@ -12871,6 +12871,8 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             // Where the value goes is decided at run time, so the runtime
             // counts a container value there as the paths below do.
             auto [kbits, ktag] = tagged_bits_of(idx_tv);
+            // A date as a key is the number it holds.
+            if (idx_tv.tag == JD_TAG_DATE) ktag = LLVMConstInt(i32_type, JD_TAG_F64, 0);
             auto& any_fn = runtime_funcs["__tagged_any_set"];
             bool literal = v.tag == JD_TAG_ARR && stmt.expr->kind == ExprKind::ARRAY_LITERAL;
             LLVMValueRef aargs[] = { base_bits, base_tag, kbits, ktag, bits, tag,
@@ -21181,27 +21183,6 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
         // let the RUNTIME branch below dispatch.
         ScopedLeafTag _str_lt(this, JD_TAG_RUNTIME);
         TypedValue av = codegen_expr(*expr.args[0]);
-        // A VM value holding a whole number renders with all its digits;
-        // any other kind renders as its number.
-        auto* str_wh = get_runtime_func("__jdrt_val_whole");
-        auto* str_vtf = get_runtime_func("__jdrt_val_to_f64");
-        if (av.tag == JD_TAG_VM_HANDLE && str_wh && str_vtf &&
-            !(expr.args[0]->kind == ExprKind::CALL && expr.args[0]->func_name == "AWAIT")) {
-            LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
-            LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
-            LLVMValueRef fa[] = { rt, av.val };
-            LLVMValueRef d = LLVMBuildCall2(builder, str_vtf->fn_type, str_vtf->fn, fa, 2, "svm_f");
-            LLVMValueRef out = scratch_alloca(i64_type, "svm_whole");
-            LLVMValueRef wa[] = { rt, av.val, out };
-            LLVMValueRef ok = LLVMBuildICmp(builder, LLVMIntNE,
-                LLVMBuildCall2(builder, str_wh->fn_type, str_wh->fn, wa, 3, "svm_isw"),
-                LLVMConstInt(i32_type, 0, 0), "svm_isw_b");
-            av.val = LLVMBuildSelect(builder, ok, LLVMBuildLoad2(builder, i64_type, out, "svm_w"),
-                                     pun_f64_to_i64(d), "svm_bits");
-            av.runtime_tag = LLVMBuildSelect(builder, ok, LLVMConstInt(i32_type, JD_TAG_I64, 0),
-                                             LLVMConstInt(i32_type, JD_TAG_F64, 0), "svm_tag");
-            av.tag = JD_TAG_RUNTIME;
-        }
         // A cell read out of a MAP carries its type at runtime; branch on it
         // so a stored truth value stringifies as TRUE/FALSE, not 1/0.
         if (av.tag == JD_TAG_RUNTIME && av.runtime_tag) {
@@ -21324,11 +21305,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             LLVMValueRef args[] = { mp };
             return { LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 1, "smap"), JD_TAG_STR };
         }
-        // An AWAIT answer is rendered by the VM, so a whole number keeps
-        // every digit and a truth value reads TRUE or FALSE. The text is
-        // copied into this program's heap and the DLL's buffer freed.
-        if (av.tag == JD_TAG_VM_HANDLE && expr.args[0]->kind == ExprKind::CALL &&
-            expr.args[0]->func_name == "AWAIT" && get_runtime_func("__jdrt_val_to_str")) {
+        // A VM value is rendered by the VM, as the interpreter's STR$ renders
+        // it: a whole number keeps every digit, a truth value reads TRUE or
+        // FALSE, a date shows its date and time. The text is copied into this
+        // program's heap and the DLL's buffer freed.
+        if (av.tag == JD_TAG_VM_HANDLE && get_runtime_func("__jdrt_val_to_str")) {
             LLVMValueRef oa[] = { coerce_to(av, i8_ptr_type) };
             auto& own = runtime_funcs["__str_own"];
             auto& dll_free = runtime_funcs["__jdrt_str_free"];

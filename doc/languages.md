@@ -2684,6 +2684,9 @@ dates holds a date, and so does a parameter without `AS` of a `SUB` or `FUNC`
 that is handed one; a parameter called with a date in one place and a number or
 a text in another answers each call by its own kind. A date written into a map, by key or in a map
 literal, stays a date there, and `PRINT` of the map shows its date and time.
+The same holds for a map or an array that `JSON.PARSE` gave: a date written to
+a key, a key of a row, a cell or by `PUSH` stays a date, and `STR$` of such a
+cell or map shows it as `PRINT` does.
 `IIF` with a date in both arms answers a date. Two kinds of arithmetic act on it
 and they do not agree across a daylight saving change, by design:
 
