@@ -989,7 +989,7 @@ void LLVMCodegen::declare_runtime_functions() {
     // The element a higher-order loop hands to a lambda, and the tag of its answer.
     reg("jdb_hof_elem_tag", "__hof_elem_tag", i32_type, {}, JD_TAG_I64);
     reg("jdb_hof_elem_bits", "__hof_elem_bits", i64_type, {}, JD_TAG_I64);
-    reg("jdb_hof_arg_tag", "__hof_arg_tag", i32_type, {i64_type}, JD_TAG_I64);
+    reg("jdb_take_arg_tag", "__take_arg_tag", i32_type, {i32_type}, JD_TAG_I64);
     reg("jdb_hof_set_ret", "__hof_set_ret", void_type, {i32_type}, -1);
     reg("jdb_hof_ret_tagged", "__hof_ret_tagged", f64_type, {i64_type, i32_type}, JD_TAG_F64);
     // The captured values of a LAMBDA USE(...): one closure per instance, the
@@ -1008,8 +1008,8 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_filter_fn", "__filter_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
     reg("jdb_take_while_fn", "__take_while_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
     reg("jdb_drop_while_fn", "__drop_while_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    // jdb_reduce_fn(fn_ptr, array, init) -> double
-    reg("jdb_reduce_fn", "__reduce_fn", f64_type, {i8_ptr_type, i8_ptr_type, f64_type}, JD_TAG_F64);
+    // jdb_reduce_tagged_fn(fn_ptr, array, init, init_tag) -> double
+    reg("jdb_reduce_tagged_fn", "__reduce_fn", f64_type, {i8_ptr_type, i8_ptr_type, f64_type, i32_type}, JD_TAG_F64);
     // jdb_reduce_first_fn(fn_ptr, array) -> double, the first cell is the start
     reg("jdb_reduce_first_fn", "__reduce_first_fn", f64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
     // jdb_outer_fn(a, b, op_fn) -> 2D table; op is a double(double,double) funcref
@@ -17896,6 +17896,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
     // equals a string.
     if ((expr.op == TokenType::EQ || expr.op == TokenType::ASSIGN || expr.op == TokenType::NE) &&
         ((jd_is_f64_tag(lhs.tag) && rhs.tag == JD_TAG_STR) || (lhs.tag == JD_TAG_STR && jd_is_f64_tag(rhs.tag)))) {
+        if (expr.left) drop_fresh_temp(*expr.left, lhs);
+        if (expr.right) drop_fresh_temp(*expr.right, rhs);
         return { LLVMConstInt(i64_type, expr.op == TokenType::NE ? 1 : 0, 0), JD_TAG_BOOL };
     }
 
@@ -19454,19 +19456,18 @@ void LLVMCodegen::funcref_put_arg_tag(unsigned idx, LLVMValueRef tag) {
     LLVMBuildStore(builder, tag, funcref_arg_slot(idx));
 }
 
-// Reads and clears one slot. An unset slot means a runtime higher-order
-// loop made the call, which knows the kind of the element it passed.
-LLVMValueRef LLVMCodegen::funcref_take_arg_tag(unsigned idx, LLVMValueRef bits) {
+// Reads and clears one slot. A runtime loop that made the call left the kind
+// of each argument it passed by position; any slot a compiled caller set
+// further out is not this call's then.
+LLVMValueRef LLVMCodegen::funcref_take_arg_tag(unsigned idx, LLVMValueRef by_loop) {
     if (idx >= kFuncrefTagSlots) return LLVMConstInt(i32_type, JD_TAG_F64, 0);
     LLVMValueRef slot = funcref_arg_slot(idx);
     LLVMValueRef t = LLVMBuildLoad2(builder, i32_type, slot, "fr_tag");
     LLVMBuildStore(builder, LLVMConstInt(i32_type, -1, 1), slot);
-    auto* hat = get_runtime_func("__hof_arg_tag");
-    LLVMValueRef a[] = { bits };
-    LLVMValueRef from_loop = LLVMBuildCall2(builder, hat->fn_type, hat->fn, a, 1, "fr_hoftag");
-    LLVMValueRef unset = LLVMBuildICmp(builder, LLVMIntEQ, t,
-        LLVMConstInt(i32_type, -1, 1), "fr_unset");
-    return funcref_num_tag(LLVMBuildSelect(builder, unset, from_loop, t, "fr_tag2"));
+    auto* take = get_runtime_func("__take_arg_tag");
+    LLVMValueRef a[] = { LLVMConstInt(i32_type, idx, 0) };
+    LLVMValueRef from_loop = LLVMBuildCall2(builder, take->fn_type, take->fn, a, 1, "fr_looptag");
+    return funcref_num_tag(LLVMBuildSelect(builder, by_loop, from_loop, t, "fr_tag2"));
 }
 
 // As funcref_wire_tag, but an integer, truth value or date keeps its tag:
@@ -19681,6 +19682,9 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
         from_runtime = LLVMBuildICmp(builder, LLVMIntNE,
             LLVMBuildCall2(builder, tk->fn_type, tk->fn, nullptr, 0, "w_from_rt"),
             LLVMConstInt(i32_type, 0, 0), "w_from_rt_b");
+    // A runtime loop leaves its kinds by position; a compiled call and the
+    // ASYNC thread leave them in the slots.
+    LLVMValueRef by_loop = to_bridge ? LLVMConstInt(LLVMInt1TypeInContext(ctx), 0, 0) : from_runtime;
     if (to_bridge) from_runtime = LLVMConstInt(LLVMInt1TypeInContext(ctx), 1, 0);
     // A text answer is copied when compiled code made the call, so that
     // caller may drop it; a runtime loop gets it as it is.
@@ -19708,12 +19712,18 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
     for (int i = 0; i < arity; i++) {
         LLVMValueRef p = LLVMGetParam(wrap_fn, i);
         int expected = fi.param_tags[i];
-        // A map or array parameter reads the argument's kind before the slot
-        // is emptied: a VM value (a request map a router hands on) is built
-        // into a native one, as a direct call does.
-        LLVMValueRef container_tag = nullptr;
-        if (expected == JD_TAG_NATIVE_MAP || expected == JD_TAG_ARR)
-            container_tag = funcref_take_arg_tag(i, pun_f64_to_i64(p));
+        // A text, map or array parameter reads the argument's kind before
+        // the slot is emptied: the argument is that kind's pointer only when
+        // its tag says so; a VM value (a request map a router hands on) is
+        // built into a native one, as a direct call does.
+        LLVMValueRef arg_tag = nullptr;
+        if (expected == JD_TAG_NATIVE_MAP || expected == JD_TAG_ARR || expected == JD_TAG_STR) {
+            if ((unsigned)i >= kFuncrefTagSlots)
+                report_error("", 0, "a function called through a reference takes a text, "
+                    "an array or a map only in its first " + std::to_string(kFuncrefTagSlots) +
+                    " parameters: " + fn_name + " parameter " + std::to_string(i + 1));
+            arg_tag = funcref_take_arg_tag(i, by_loop);
+        }
         // Every slot this call may have filled is emptied here, whatever the
         // parameter's kind, so no tag is left for the next call to read.
         else if (expected != JD_TAG_RUNTIME && (unsigned)i < kFuncrefTagSlots)
@@ -19725,19 +19735,21 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
             p = to_bridge ? pun_f64_to_i64(p) : LLVMBuildFPToSI(builder, p, i64_type, "ftoi");
         } else if (expected == JD_TAG_STR || expected == JD_TAG_ARR ||
                    expected == JD_TAG_NATIVE_MAP) {
-            // Pointer bits come back as the pointer. A number handed to such a
-            // parameter (the holder is untyped, so STRICT cannot see it) is
-            // no pointer: a string parameter gets "", a container nothing.
+            // Any other kind handed to such a parameter (the holder is
+            // untyped, so STRICT cannot see it) is no pointer of this kind:
+            // a string parameter gets "", a container nothing.
             LLVMValueRef as_ptr = LLVMBuildIntToPtr(builder, pun_f64_to_i64(p),
                                                     i8_ptr_type, "itoptr");
             LLVMValueRef none = (expected == JD_TAG_STR)
                 ? LLVMBuildGlobalStringPtr(builder, "", "fr_empty")
                 : LLVMConstNull(i8_ptr_type);
-            LLVMValueRef plain = LLVMBuildSelect(builder, bits_may_be_ptr(p), as_ptr, none, "fr_ptrarg");
-            if (container_tag) {
-                TypedValue held{ pun_f64_to_i64(p), JD_TAG_RUNTIME, container_tag };
+            LLVMValueRef same = LLVMBuildICmp(builder, LLVMIntEQ, arg_tag,
+                LLVMConstInt(i32_type, expected, 0), "fr_same");
+            LLVMValueRef plain = LLVMBuildSelect(builder, same, as_ptr, none, "fr_ptrarg");
+            if (expected != JD_TAG_STR) {
+                TypedValue held{ pun_f64_to_i64(p), JD_TAG_RUNTIME, arg_tag };
                 LLVMValueRef built = vm_container_param(held, expected);
-                LLVMValueRef is_vmh = LLVMBuildICmp(builder, LLVMIntEQ, container_tag,
+                LLVMValueRef is_vmh = LLVMBuildICmp(builder, LLVMIntEQ, arg_tag,
                     LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "fr_isvmh");
                 p = LLVMBuildSelect(builder, is_vmh, built, plain, "fr_cont");
             } else {
@@ -19748,7 +19760,7 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
             // ABI carries no tag; an indirect call site leaves the tag in
             // the side channel, any other caller leaves it unset and the
             // value is taken as a number.
-            LLVMValueRef tag = funcref_take_arg_tag(i, pun_f64_to_i64(p));
+            LLVMValueRef tag = funcref_take_arg_tag(i, by_loop);
             inner_args.push_back(funcref_unwire_bits(p, tag));
             inner_args.push_back(tag);
             continue;
@@ -20553,6 +20565,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
                 LLVMValueRef result = LLVMBuildCall2(builder, fn_ty, fn_ptr,
                     args.empty() ? nullptr : args.data(),
                     (unsigned)args.size(), "icall");
+                // A callee that does not read its slots (a lambda, a builtin)
+                // leaves them set; they are emptied so no later call reads
+                // this call's kinds.
+                for (size_t ai = 0; ai < wire_tags.size() && ai < kFuncrefTagSlots; ai++)
+                    funcref_put_arg_tag((unsigned)ai, LLVMConstInt(i32_type, -1, 1));
                 LLVMBuildCall2(builder, c_out->fn_type, c_out->fn, nullptr, 0, "");
                 // An error raised inside the referenced function reaches the
                 // enclosing TRY or unwinds this frame, as after a direct call.
@@ -21923,27 +21940,34 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             // passed as a raw i8*, which made the IR verifier abort the whole
             // compile); numeric reduction stays exact.
             LLVMValueRef init_val;
+            // The start value's kind travels with it, for a FUNC whose
+            // accumulator is a text, an array or a map.
+            int init_tag = JD_TAG_F64;
             if (expr.args.size() >= 3) {
                 TypedValue iv = codegen_expr(*expr.args[2]);
                 if (iv.tag == JD_TAG_I64 || iv.tag == JD_TAG_BOOL)
                     init_val = LLVMBuildSIToFP(builder, iv.val, f64_type, "itof");
                 else if (jd_is_f64_tag(iv.tag))
                     init_val = iv.val;
-                else if (iv.tag == JD_TAG_RUNTIME && iv.runtime_tag && acc == JD_TAG_STR)
+                else if (iv.tag == JD_TAG_RUNTIME && iv.runtime_tag && acc == JD_TAG_STR) {
                     init_val = pun_i64_to_f64(LLVMBuildPtrToInt(builder,
                         runtime_to_str(iv.val, iv.runtime_tag), i64_type, "init2i"));
-                else if (iv.tag == JD_TAG_RUNTIME)
+                    init_tag = JD_TAG_STR;
+                } else if (iv.tag == JD_TAG_RUNTIME)
                     init_val = coerce_to(iv, f64_type);
-                else
+                else {
                     init_val = pun_i64_to_f64(
                         LLVMBuildPtrToInt(builder, iv.val, i64_type, "init2i"));
+                    init_tag = iv.tag;
+                }
             } else {
                 init_val = LLVMConstReal(f64_type, 0.0);
             }
             const bool has_init = expr.args.size() >= 3;
             auto& fn = runtime_funcs[has_init ? "__reduce_fn" : "__reduce_first_fn"];
-            LLVMValueRef args[] = { closure_enter(fn_val.val), arr_ptr, init_val };
-            LLVMValueRef result = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, has_init ? 3 : 2, "red");
+            LLVMValueRef args[] = { closure_enter(fn_val.val), arr_ptr, init_val,
+                                    LLVMConstInt(i32_type, init_tag, 0) };
+            LLVMValueRef result = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, has_init ? 4 : 2, "red");
             closure_leave(fn_val.val, expr.args[0].get());
             if (acc == JD_TAG_STR || acc == JD_TAG_ARR || acc == JD_TAG_NATIVE_MAP) {
                 LLVMValueRef p = LLVMBuildIntToPtr(builder, pun_f64_to_i64(result),
@@ -26012,15 +26036,6 @@ LLVMCodegen::TypedValue LLVMCodegen::idx_read_on_cell(const TypedValue& cell, LL
     TypedValue r{ pv, JD_TAG_RUNTIME, pt };
     r.fresh_ptr = cell.cell_vm;
     return r;
-}
-
-LLVMValueRef LLVMCodegen::bits_may_be_ptr(LLVMValueRef f64_val) {
-    LLVMValueRef bits = pun_f64_to_i64(f64_val);
-    LLVMValueRef lo = LLVMBuildICmp(builder, LLVMIntUGE, bits,
-                                    LLVMConstInt(i64_type, 4096, 0), "ptr_lo");
-    LLVMValueRef hi = LLVMBuildICmp(builder, LLVMIntULT, bits,
-                                    LLVMConstInt(i64_type, 1ULL << 47, 0), "ptr_hi");
-    return LLVMBuildAnd(builder, lo, hi, "may_ptr");
 }
 
 std::string LLVMCodegen::dotted_udt_type(const std::string& dotted) {

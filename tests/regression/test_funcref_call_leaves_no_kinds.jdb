@@ -1,0 +1,58 @@
+' A call through a function reference hands its arguments' kinds to that
+' call only: a later SELECT, FILTER or REDUCE over numbers from data calls a
+' FUNC with numbers, whatever the call before it passed.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Shown(v AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+FUNC Same(v AS VARIANT) AS VARIANT
+    RETURN v
+ENDFUNC
+
+FUNC Big(v AS VARIANT) AS BOOLEAN
+    RETURN v > 1
+ENDFUNC
+
+FUNC Add(acc AS VARIANT, v AS VARIANT) AS VARIANT
+    RETURN acc + v
+ENDFUNC
+
+DIM echo AS VARIANT = LAMBDA s -> s
+DIM pair AS VARIANT = LAMBDA a, b -> a
+DIM nums AS ARRAY = JSON.PARSE("[1.0, 2.0, 3.0]")
+
+DIM got AS VARIANT = echo("abc")
+Check(Shown(SELECT(Same@, nums)) = "[1, 2, 3]", "SELECT after a lambda was called with a text")
+
+got = pair("x", [1, 2])
+Check(Shown(FILTER(Big@, nums)) = "[2, 3]", "FILTER after a lambda was called with a text and an array")
+
+got = echo({"k": 1})
+Check(REDUCE(Add@, nums, 0) = 6, "REDUCE after a lambda was called with a map")
+
+DIM i AS INTEGER
+DIM total AS DOUBLE = 0
+FOR i = 1 TO 200
+    got = echo("t" + STR$(i))
+    total = total + SUM(SELECT(Same@, nums))
+NEXT i
+Check(total = 1200, "calls in turn in a loop")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

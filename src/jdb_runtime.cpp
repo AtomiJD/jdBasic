@@ -136,9 +136,27 @@ extern "C" int32_t jdb_take_runtime_call(void) {
     return was ? 1 : 0;
 }
 
+// The kinds of the arguments a runtime loop hands to a compiled FUNC through
+// its f64 wrapper, by position, for the one call about to be made. The
+// wrapper takes them as it starts, and every call from here empties them
+// when it returns, so no later call reads them.
+static thread_local int32_t g_arg_tags[2] = { -1, -1 };
+static inline void set_arg_tags(int32_t first, int32_t second = -1) {
+    g_arg_tags[0] = first;
+    g_arg_tags[1] = second;
+}
+
+extern "C" int32_t jdb_take_arg_tag(int32_t idx) {
+    if (idx < 0 || idx > 1) return JD_TAG_F64;
+    int32_t t = g_arg_tags[idx];
+    g_arg_tags[idx] = -1;
+    return t < 0 ? JD_TAG_F64 : t;
+}
+
 template <class Fn, class... A>
 static double call_compiled(Fn fn, A... args) {
     CompiledCall open;
+    struct ArgTagsSpent { ~ArgTagsSpent() { set_arg_tags(-1); } } spent;
     g_runtime_call = true;
     double r = fn(args...);
     g_runtime_call = false;
@@ -8712,7 +8730,7 @@ struct HofDepth {
 static thread_local int32_t g_hof_ret_tag = -1;
 static thread_local int32_t g_hof_ret_depth = -1;
 
-// Publishes element i of arr for the lambda about to be called.
+// Publishes element i of arr for the lambda or FUNC about to be called.
 static void hof_publish(JdbArray* arr, int64_t i) {
     if (arr->flags & (1 | 8)) rc_cell_out(arr, i);
     int32_t t = (arr->flags & 8) && arr->elem_tags ? (int32_t)arr->elem_tags[i]
@@ -8721,17 +8739,12 @@ static void hof_publish(JdbArray* arr, int64_t i) {
     g_hof_elem_tag = t;
     g_hof_elem_bits = (t == JD_TAG_I64 || t == JD_TAG_BOOL) ? (int64_t)arr->data[i] : u.i;
     g_hof_ret_tag = -1;
+    set_arg_tags(t);
 }
 
 int32_t jdb_hof_elem_tag(void) { return g_hof_elem_tag; }
 int64_t jdb_hof_elem_bits(void) { return g_hof_elem_bits; }
 
-// The kind of a value a higher-order loop passed through a FUNC's f64
-// wrapper: the published element's when the bits are its bits, else a number.
-int32_t jdb_hof_arg_tag(int64_t bits) {
-    if (g_hof_depth <= 0 || bits != g_hof_elem_bits) return JD_TAG_F64;
-    return g_hof_elem_tag;
-}
 void jdb_hof_set_ret(int32_t tag) { g_hof_ret_tag = tag; g_hof_ret_depth = g_hof_depth; }
 
 // A runtime-typed lambda answer as the f64 slot of the call, with its tag reported.
@@ -8919,6 +8932,7 @@ JdbArray* jdb_agg_fn(JdbMapFn reducer, JdbArray* keys, JdbArray* vals, int32_t r
             // The group lives as long as somebody holds it; the reducer's
             // answer may be the group itself, which the row then keeps.
             jdb_rc_new(grp, JD_TAG_ARR);
+            set_arg_tags(JD_TAG_ARR);
             double reduced = call_compiled(reducer, ug.d);
             union { double d; int64_t i; } ur0; ur0.d = reduced;
             if (ur0.i == ug.i) jdb_rc_pin(ug.i);
@@ -8964,20 +8978,31 @@ JdbArray* jdb_filter_fn(JdbMapFn fn, JdbArray* arr) {
     }, [] { return jdb_array_new(0); });
 }
 
-// The accumulator walk of REDUCE over the cells from `first` on.
-static double reduce_from(JdbReduceFn fn, JdbArray* arr, double acc, int64_t first) {
+// The accumulator walk of REDUCE over the cells from `first` on. The function
+// is handed the accumulator with its kind (the start value's, then the kind
+// of its own last answer) and the cell with the cell's.
+static double reduce_from(JdbReduceFn fn, JdbArray* arr, double acc, int64_t first,
+                          int32_t acc_tag) {
     HofDepth hof_depth_scope;
     for (int64_t i = first, n = arr->length; i < n && i < arr->length; i++) {
         hof_publish(arr, i);
+        set_arg_tags(acc_tag, g_arg_tags[0]);
         acc = call_compiled(fn, acc, arr->data[i]);
+        int32_t t = hof_answer_tag();
+        acc_tag = t >= 0 ? t : JD_TAG_F64;
     }
     return acc;
 }
 
-double jdb_reduce_fn(JdbReduceFn fn, JdbArray* arr, double init) {
+double jdb_reduce_tagged_fn(JdbReduceFn fn, JdbArray* arr, double init, int32_t init_tag) {
     return jdb_guard([&]() -> double {
-        return arr ? reduce_from(fn, arr, init, 0) : init;
+        return arr ? reduce_from(fn, arr, init, 0, init_tag) : init;
     }, [] { return 0.0; });
+}
+
+// REDUCE with a start value that is a number.
+double jdb_reduce_fn(JdbReduceFn fn, JdbArray* arr, double init) {
+    return jdb_reduce_tagged_fn(fn, arr, init, JD_TAG_F64);
 }
 
 // REDUCE without a start value: a first cell that is a number is the start
@@ -8985,8 +9010,9 @@ double jdb_reduce_fn(JdbReduceFn fn, JdbArray* arr, double init) {
 double jdb_reduce_first_fn(JdbReduceFn fn, JdbArray* arr) {
     return jdb_guard([&]() -> double {
         if (!arr) return 0.0;
-        if (arr->length > 0 && cell_is_num(arr, 0)) return reduce_from(fn, arr, arr->data[0], 1);
-        return reduce_from(fn, arr, 0.0, 0);
+        if (arr->length > 0 && cell_is_num(arr, 0))
+            return reduce_from(fn, arr, arr->data[0], 1, cell_kind(arr, 0));
+        return reduce_from(fn, arr, 0.0, 0, JD_TAG_F64);
     }, [] { return 0.0; });
 }
 
@@ -9035,10 +9061,30 @@ JdbArray* jdb_outer_fn(JdbArray* a, JdbArray* b, JdbReduceFn op) {
         // or b must not walk the answer past what it was made for.
         const int64_t na = a->length, nb = b->length;
         auto* r = jdb_array_new(na);
+        HofDepth hof_depth_scope;
         for (int64_t i = 0; i < na && i < a->length; i++) {
             auto* row = jdb_array_new(nb);
-            for (int64_t j = 0; j < nb && j < b->length; j++)
+            std::vector<int8_t> tags((size_t)nb, (int8_t)JD_TAG_F64);
+            bool tagged = false;
+            for (int64_t j = 0; j < nb && j < b->length; j++) {
+                g_hof_ret_tag = -1;
+                set_arg_tags(cell_kind(a, i), cell_kind(b, j));
                 row->data[j] = call_compiled(op, a->data[i], b->data[j]);
+                int32_t t = hof_answer_tag();
+                // A text answer may be one of a's or b's own cells: the row
+                // keeps a copy of it.
+                if (t == JD_TAG_STR) {
+                    union { double d; int64_t i; } u; u.d = row->data[j];
+                    const char* s = (const char*)(intptr_t)u.i;
+                    u.i = (int64_t)(intptr_t)jdb_str_own(s ? s : "");
+                    row->data[j] = u.d;
+                }
+                if (t >= 0) {
+                    tags[(size_t)j] = (int8_t)t;
+                    if (t != JD_TAG_F64) tagged = true;
+                }
+            }
+            if (tagged) hof_tag_cells(row, tags);
             r->data[i] = encode_inner(row);
         }
         if (na > 0) r->flags |= 1;  // rows are nested arrays
