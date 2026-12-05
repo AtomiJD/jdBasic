@@ -48,7 +48,7 @@ the report, with numbers:
 - Never build `build/` while a film or an agent uses the exe.
 - `jdbwrite` applies: lint every file (`--lint`), no builtin names as
   identifiers (hit so far: BAND, SECOND, PLACE, PUSH, SLICE, CHUNK, ROUND,
-  SHIFT, DROP, SIGN, LONG), English only, comments say what the code does.
+  SHIFT, DROP, SIGN, LONG, MID, COUNT, DAY), English only, comments say what the code does.
 - A native compile (`-c`) leaves the exe, DLLs and `jdbasic_default.ttf` beside
   the script: remove them by name. `jdb/films/.gitignore` covers them.
 - Ask before committing a film (test rule). Engine gaps become trakr tickets,
@@ -112,9 +112,16 @@ calls `STAGE3D.OPEN` before `SOUND.INIT`, queues its score with SCORE, then
   a burst; `"drag"`, `"wander"`, `"floor"` make confetti and dust.
 - `"basic"` shows instance colours unlit; instance colours multiply `"color"`,
   not `"emissive"`.
-- No two-sided material and no culling switch: a thin thing is a closed solid
-  or has an inside of its own. `IIF` evaluates both arms; a mixed
-  whole/decimal array literal handed to a FUNC warns under `-c`.
+- A thin sheet takes `"side": "both"` on its material. The drawn look: material
+  `"toon"` (steps, shadecolor, rim, highlight, highlightband for hair), mesh
+  `"outline"` in pixels with `"outlinecolor"`, and the camera's posterize,
+  halftone, speed lines and grain. A face is mixed on the GPU: geometry
+  `"morph"` (named targets with normals), mesh `"weights"`.
+- `SCENE.PRELOAD(scene, camera)` makes shaders and buffers before the clock.
+- `IIF` evaluates both arms; a mixed whole/decimal array literal handed to a
+  FUNC warns under `-c`. Under `-c` keep per-frame code free of nested arrays
+  and of `a[index_array] = v` (#1473). An array stored in an array element is
+  not replaced by a shorter one (#1472): start from fresh lists.
 
 ## Figures
 
@@ -140,8 +147,19 @@ calls `STAGE3D.OPEN` before `SOUND.INIT`, queues its score with SCORE, then
   in screen units `k = 6 / (z + 6)`, foils as multiply meshes projected onto
   the paper, the reveal as an orbit behind the screen. Gaps: #1462, #1463, #1464.
 - **Pop-up book** - `jdb/films/popup/film.jdb`: every piece driven only by the
-  angle between its two pages; tents across the fold (`a + l1 = c + l2` folds
-  flat), V-folds, parallel layers; panels posed by quaternions from their axes.
+  angle between its two pages. In a book that opens to 180 degrees only a tent
+  across the fold stands alone (`a + l1 = c + l2`, l1 and l2 longer than a and
+  c); everything else stands in a valley between a page and a panel or between
+  two panels and must fold outward (a box is `l1 = c, l2 = a`); the inward
+  branch cannot be reached from flat. Solve all parallel folds in the 2D cross
+  section, parents first, vectorized. A floating layer is a low tent plus one
+  leg per page; a chain of cards is `l1 = c', l2 = a'` repeated. All sheets of
+  a card are one geometry with vertex colours. Threads of fixed length between
+  moving points are honest and cheap. The film carries its own fold check
+  (`POPUP_CHECK`); V-folds, rivets and dolls are judged by eye.
+- **Figure from numbers** - `jdb/films/cast/`: `face3d.jdb` (a head as one
+  mesh with slits and 15 targets), `figure3d.jdb` (spline, flat tapered tube),
+  `atomia.jdb` (toon, outline, weights, tails that sway).
 
 Add a recipe when a new kind of film has run, and correct one when it proved wrong.
 
