@@ -1,0 +1,527 @@
+' A text key read on a value that is a text names nothing there: it reads as
+' NONE with no error, on both backends, whatever form the text arrives in -
+' also when the text is held by a key of a native map (a map literal, or one
+' filled with m{"k"} = "..."), read with one more key: cfg{"b"}{"n"}.
+' ISNONE answers TRUE, TYPEOF answers "NONE", ?? takes its right side, and the
+' value stored in a variable prints as NONE.
+'
+' Unchanged: a key read on a number field raises "Cannot index into 5", a
+' missing key followed by another key raises "Cannot index into NONE", and a
+' field that holds a map or an array reads into it.
+'
+'   jdbasic tests/regression/test_squad_key_on_text_map_field_compiled.jdb
+'   jdbasic -c tests/regression/test_squad_key_on_text_map_field_compiled.jdb
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB CheckText(got AS STRING, want AS STRING, label AS STRING)
+    IF got = want THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " (got '"; got; "', want '"; want; "')"
+    ENDIF
+ENDSUB
+
+SUB CheckNum(got AS DOUBLE, want AS DOUBLE, label AS STRING)
+    IF got = want THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " (got "; got; ", want "; want; ")"
+    ENDIF
+ENDSUB
+
+DIM caught AS BOOLEAN = FALSE
+DIM msg AS STRING = ""
+DIM is_none AS BOOLEAN = FALSE
+DIM kind AS STRING = ""
+DIM fallback AS STRING = ""
+DIM stored AS STRING = ""
+
+SUB Reset()
+    caught = FALSE : msg = "" : is_none = FALSE : kind = "" : fallback = "" : stored = "unset"
+ENDSUB
+
+' Judges one TRY block that read ISNONE, TYPEOF, ?? "plain" and a stored copy
+SUB Absent(label AS STRING)
+    Check(NOT caught, label + " reads with no error")
+    IF caught THEN PRINT "  error was: "; msg
+    Check(is_none, label + ": ISNONE answers TRUE")
+    CheckText(kind, "NONE", label + ": TYPEOF answers NONE")
+    CheckText(fallback, "plain", label + ": ?? takes the right side")
+    CheckText(STR$(stored), "NONE", label + ": stored in a variable, STR$ answers NONE")
+ENDSUB
+
+SUB Raised(want AS STRING, label AS STRING)
+    Check(caught, label + " raises an error")
+    CheckText(msg, want, label + " raises " + want)
+ENDSUB
+
+FUNC KeyB() AS STRING
+    RETURN "b"
+ENDFUNC
+
+FUNC KeyN() AS STRING
+    RETURN "n"
+ENDFUNC
+
+FUNC Word() AS STRING
+    RETURN "kg"
+ENDFUNC
+
+FUNC MakeUnit() AS MAP
+    RETURN {"unit": Word()}
+ENDFUNC
+
+FUNC MakeCfg() AS MAP
+    RETURN {"a": 5, "b": "x"}
+ENDFUNC
+
+DIM word_var AS STRING = "x"
+DIM words AS ARRAY = ["x", "kg"]
+DIM names AS MAP = {"name": "kg"}
+DIM cfg AS MAP = {"a": 5, "b": "x", "one": "q", "empty": "", "inner": {"n": 7}, "list": [1, 2, 3]}
+DIM key_b AS STRING = "b"
+DIM key_n AS STRING = "n"
+DIM key_cells AS ARRAY = ["b", "n"]
+DIM key_map AS MAP = {"outer": "b", "inner": "n"}
+
+' ---- 1. a text field of a map literal, read with one more key ----
+Reset()
+TRY
+    is_none = ISNONE(cfg{"b"}{"n"})
+    kind = TYPEOF(cfg{"b"}{"n"})
+    fallback = cfg{"b"}{"n"} ?? "plain"
+    stored = cfg{"b"}{"n"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("cfg{b}{n} with literal keys")
+
+Reset()
+TRY
+    is_none = ISNONE(cfg{key_b}{key_n})
+    kind = TYPEOF(cfg{key_b}{"n"})
+    fallback = cfg{key_b}{key_n} ?? "plain"
+    stored = cfg{key_b}{key_n}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("cfg{k$}{n} with keys in variables")
+
+Reset()
+TRY
+    is_none = ISNONE(cfg{"" + key_b}{LEFT$("nx", 1)})
+    kind = TYPEOF(cfg{"" + key_b}{LEFT$("nx", 1)})
+    fallback = cfg{"" + key_b}{LEFT$("nx", 1)} ?? "plain"
+    stored = cfg{"" + key_b}{LEFT$("nx", 1)}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("cfg{expr}{expr} with keys from expressions")
+
+Reset()
+TRY
+    is_none = ISNONE(cfg{KeyB()}{KeyN()})
+    kind = TYPEOF(cfg{KeyB()}{KeyN()})
+    fallback = cfg{KeyB()}{KeyN()} ?? "plain"
+    stored = cfg{KeyB()}{KeyN()}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("cfg{KeyB()}{KeyN()} with keys from function answers")
+
+Reset()
+TRY
+    is_none = ISNONE(cfg{key_cells[0]}{key_cells[1]})
+    kind = TYPEOF(cfg{key_cells[0]}{key_cells[1]})
+    fallback = cfg{key_cells[0]}{key_cells[1]} ?? "plain"
+    stored = cfg{key_cells[0]}{key_cells[1]}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("cfg{cells[0]}{cells[1]} with keys from array cells")
+
+Reset()
+TRY
+    is_none = ISNONE(cfg{key_map{"outer"}}{key_map{"inner"}})
+    kind = TYPEOF(cfg{key_map{"outer"}}{key_map{"inner"}})
+    fallback = cfg{key_map{"outer"}}{key_map{"inner"}} ?? "plain"
+    stored = cfg{key_map{"outer"}}{key_map{"inner"}}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("cfg{km{outer}}{km{inner}} with keys from map fields")
+
+' ---- edges: a one-character text, an empty text ----
+Reset()
+TRY
+    is_none = ISNONE(cfg{"one"}{"n"})
+    kind = TYPEOF(cfg{"one"}{"n"})
+    fallback = cfg{"one"}{"n"} ?? "plain"
+    stored = cfg{"one"}{"n"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("cfg{one}{n} on a one-character text q")
+
+Reset()
+TRY
+    is_none = ISNONE(cfg{"empty"}{"n"})
+    kind = TYPEOF(cfg{"empty"}{"n"})
+    fallback = cfg{"empty"}{"n"} ?? "plain"
+    stored = cfg{"empty"}{"n"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("cfg{empty}{n} on an empty text")
+
+' ---- 2. a map filled with m{k} = text, the text in every form ----
+DIM m AS MAP
+m{"lit"} = "kg"
+m{"var"} = word_var
+m{"expr"} = "k" + "g"
+m{"call"} = Word()
+m{"cell"} = words[1]
+m{"field"} = names{"name"}
+m{"unit"} = "kg"
+
+Reset()
+TRY
+    is_none = ISNONE(m{"unit"}{"name"})
+    kind = TYPEOF(m{"unit"}{"name"})
+    fallback = m{"unit"}{"name"} ?? "plain"
+    stored = m{"unit"}{"name"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("built m{unit}{name}")
+
+Reset()
+TRY
+    is_none = ISNONE(m{"var"}{"name"})
+    kind = TYPEOF(m{"var"}{"name"})
+    fallback = m{"var"}{"name"} ?? "plain"
+    stored = m{"var"}{"name"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("built m{var}{name}, the text stored from a variable")
+
+Reset()
+TRY
+    is_none = ISNONE(m{"expr"}{"name"})
+    kind = TYPEOF(m{"expr"}{"name"})
+    fallback = m{"expr"}{"name"} ?? "plain"
+    stored = m{"expr"}{"name"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("built m{expr}{name}, the text stored from an expression")
+
+Reset()
+TRY
+    is_none = ISNONE(m{"call"}{"name"})
+    kind = TYPEOF(m{"call"}{"name"})
+    fallback = m{"call"}{"name"} ?? "plain"
+    stored = m{"call"}{"name"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("built m{call}{name}, the text stored from a function answer")
+
+Reset()
+TRY
+    is_none = ISNONE(m{"cell"}{"name"})
+    kind = TYPEOF(m{"cell"}{"name"})
+    fallback = m{"cell"}{"name"} ?? "plain"
+    stored = m{"cell"}{"name"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("built m{cell}{name}, the text stored from an array cell")
+
+Reset()
+TRY
+    is_none = ISNONE(m{"field"}{"name"})
+    kind = TYPEOF(m{"field"}{"name"})
+    fallback = m{"field"}{"name"} ?? "plain"
+    stored = m{"field"}{"name"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("built m{field}{name}, the text stored from a map field")
+
+Reset()
+TRY
+    is_none = ISNONE(m{"lit"}{"name"})
+    kind = TYPEOF(m{"lit"}{"name"})
+    fallback = m{"lit"}{"name"} ?? "plain"
+    stored = m{"lit"}{"name"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("built m{lit}{name}, the text stored from a literal")
+
+DIM branch AS STRING = "none"
+TRY
+    IF ISNONE(m{"unit"}{"name"}) THEN
+        branch = "then"
+    ELSE
+        branch = "else"
+    ENDIF
+CATCH
+    branch = "raised: " + ERRMSG$
+ENDTRY
+CheckText(branch, "then", "IF ISNONE(m{unit}{name}) takes the THEN branch")
+
+' ---- 3. the map answered by a function, a cell, a field ----
+DIM boxes AS ARRAY = [{"b": "x"}]
+DIM holder AS MAP = {"cfg": {"b": "x"}}
+
+Reset()
+TRY
+    is_none = ISNONE(MakeCfg(){"b"}{"n"})
+    kind = TYPEOF(MakeCfg(){"b"}{"n"})
+    fallback = MakeCfg(){"b"}{"n"} ?? "plain"
+    stored = MakeCfg(){"b"}{"n"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("MakeCfg(){b}{n} on a map a function answers")
+
+Reset()
+TRY
+    is_none = ISNONE(boxes[0]{"b"}{"n"})
+    kind = TYPEOF(boxes[0]{"b"}{"n"})
+    fallback = boxes[0]{"b"}{"n"} ?? "plain"
+    stored = boxes[0]{"b"}{"n"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("boxes[0]{b}{n} on a map in an array cell")
+
+Reset()
+TRY
+    is_none = ISNONE(holder{"cfg"}{"b"}{"n"})
+    kind = TYPEOF(holder{"cfg"}{"b"}{"n"})
+    fallback = holder{"cfg"}{"b"}{"n"} ?? "plain"
+    stored = holder{"cfg"}{"b"}{"n"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("holder{cfg}{b}{n} on a map in a map field")
+
+' ---- 4. inside a FUNC: an AS MAP parameter and a local map ----
+FUNC UnitName(opts AS MAP) AS STRING
+    RETURN opts{"unit"}{"name"} ?? "plain"
+ENDFUNC
+
+FUNC ReadThrough(opts AS MAP, k AS STRING) AS STRING
+    DIM v AS STRING = "unset"
+    TRY
+        v = opts{k}{"name"}
+        RETURN "read|" + STR$(ISNONE(opts{k}{"name"})) + "|" + TYPEOF(opts{k}{"name"}) + "|" + STR$(v)
+    CATCH
+        RETURN "raised|" + ERRMSG$
+    ENDTRY
+ENDFUNC
+
+FUNC LocalRead() AS STRING
+    DIM local_cfg AS MAP = {"b": "x"}
+    DIM filled AS MAP
+    filled{"unit"} = Word()
+    DIM answer AS STRING = ""
+    TRY
+        answer = (local_cfg{"b"}{"n"} ?? "plain") + "|" + TYPEOF(filled{"unit"}{"name"}) + "|" + STR$(ISNONE(filled{"unit"}{"name"}))
+    CATCH
+        answer = "raised|" + ERRMSG$
+    ENDTRY
+    RETURN answer
+ENDFUNC
+
+DIM true_text AS STRING = STR$(TRUE)
+DIM param_answer AS STRING = ""
+
+TRY
+    param_answer = UnitName({"unit": "kg"})
+CATCH
+    param_answer = "raised|" + ERRMSG$
+ENDTRY
+CheckText(param_answer, "plain", "an AS MAP parameter from a map literal: opts{unit}{name} ?? plain takes the right side")
+
+TRY
+    param_answer = UnitName(m)
+CATCH
+    param_answer = "raised|" + ERRMSG$
+ENDTRY
+CheckText(param_answer, "plain", "an AS MAP parameter from a built map variable: ?? takes the right side")
+
+TRY
+    param_answer = UnitName(MakeCfg())
+CATCH
+    param_answer = "raised|" + ERRMSG$
+ENDTRY
+' MakeCfg has no unit: the missing key is NONE, then {"name"} on NONE raises
+CheckText(param_answer, "raised|Cannot index into NONE", "an AS MAP parameter with no unit key: opts{unit}{name} raises Cannot index into NONE")
+
+TRY
+    param_answer = UnitName(MakeUnit())
+CATCH
+    param_answer = "raised|" + ERRMSG$
+ENDTRY
+CheckText(param_answer, "plain", "an AS MAP parameter from a function answer: ?? takes the right side")
+
+DIM unit_maps AS ARRAY = [{"unit": "kg"}]
+TRY
+    param_answer = UnitName(unit_maps[0])
+CATCH
+    param_answer = "raised|" + ERRMSG$
+ENDTRY
+CheckText(param_answer, "plain", "an AS MAP parameter from an array cell: ?? takes the right side")
+
+DIM unit_holder AS MAP = {"opts": {"unit": "kg"}}
+TRY
+    param_answer = UnitName(unit_holder{"opts"})
+CATCH
+    param_answer = "raised|" + ERRMSG$
+ENDTRY
+CheckText(param_answer, "plain", "an AS MAP parameter from a map field: ?? takes the right side")
+
+TRY
+    param_answer = UnitName({"unit": {"name": "kilo"}})
+CATCH
+    param_answer = "raised|" + ERRMSG$
+ENDTRY
+CheckText(param_answer, "kilo", "an AS MAP parameter whose unit holds a map reads into it")
+
+CheckText(ReadThrough(m, "unit"), "read|" + true_text + "|NONE|NONE", "a FUNC reads opts{k}{name} on a text field as NONE: ISNONE TRUE, TYPEOF NONE, stored NONE")
+CheckText(ReadThrough(cfg, "a"), "raised|Cannot index into 5", "a FUNC reading opts{k}{name} on a number field raises Cannot index into 5")
+CheckText(ReadThrough(cfg, "zz"), "raised|Cannot index into NONE", "a FUNC reading opts{k}{name} on a missing key raises Cannot index into NONE")
+CheckText(LocalRead(), "plain|NONE|" + true_text, "local maps in a FUNC: ?? takes the right side, TYPEOF NONE, ISNONE TRUE")
+
+' ---- 5. edges that do not change ----
+Reset()
+TRY
+    stored = cfg{"a"}{"n"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised("Cannot index into 5", "cfg{a}{n} on a number field 5")
+CheckText(stored, "unset", "cfg{a}{n} on a number field stores nothing")
+
+DIM key_a AS STRING = "a"
+Reset()
+TRY
+    is_none = ISNONE(cfg{key_a}{key_n})
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised("Cannot index into 5", "ISNONE(cfg{k$}{n}) on a number field 5")
+
+Reset()
+TRY
+    stored = cfg{"zz"}{"n"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised("Cannot index into NONE", "cfg{zz}{n} on a missing key")
+CheckText(stored, "unset", "cfg{zz}{n} on a missing key stores nothing")
+
+DIM key_missing AS STRING = "zz"
+Reset()
+TRY
+    kind = TYPEOF(cfg{key_missing}{"n"})
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised("Cannot index into NONE", "TYPEOF(cfg{k$}{n}) on a missing key")
+
+DIM inner_read AS DOUBLE = -1
+DIM list_read AS DOUBLE = -1
+TRY
+    inner_read = cfg{"inner"}{"n"}
+    list_read = cfg{"list"}[2]
+CATCH
+    PRINT "  error was: "; ERRMSG$
+ENDTRY
+CheckNum(inner_read, 7, "cfg{inner}{n} reads 7 out of a map field")
+CheckNum(list_read, 3, "cfg{list}[2] reads the last cell 3 out of an array field")
+Check(ISNONE(cfg{"inner"}{"zz"}), "cfg{inner}{zz}, a missing key in a map field, is NONE")
+
+' ---- 6. forms already right compiled stay right ----
+DIM s AS STRING = "x"
+DIM doc AS MAP = JSON.PARSE("{""b"": ""x""}")
+DIM recs AS ARRAY = JSON.PARSE("[""x""]")
+DIM nest AS MAP = {"o": {"unit": "kg"}}
+
+Reset()
+TRY
+    is_none = ISNONE(s{"n"})
+    kind = TYPEOF(s{"n"})
+    fallback = s{"n"} ?? "plain"
+    stored = s{"n"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("s{n} on a text variable")
+
+Reset()
+TRY
+    is_none = ISNONE(words[0]{"n"})
+    kind = TYPEOF(words[0]{"n"})
+    fallback = words[0]{"n"} ?? "plain"
+    stored = words[0]{"n"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("words[0]{n} on a text cell of an array")
+
+Reset()
+TRY
+    is_none = ISNONE(doc{"b"}{"n"})
+    kind = TYPEOF(doc{"b"}{"n"})
+    fallback = doc{"b"}{"n"} ?? "plain"
+    stored = doc{"b"}{"n"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("doc{b}{n} on a text in a JSON.PARSE map field")
+
+Reset()
+TRY
+    is_none = ISNONE(recs[0]{"n"})
+    kind = TYPEOF(recs[0]{"n"})
+    fallback = recs[0]{"n"} ?? "plain"
+    stored = recs[0]{"n"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("recs[0]{n} on a text in a JSON.PARSE array")
+
+Reset()
+TRY
+    is_none = ISNONE(nest{"o"}{"unit"}{"name"})
+    kind = TYPEOF(nest{"o"}{"unit"}{"name"})
+    fallback = nest{"o"}{"unit"}{"name"} ?? "plain"
+    stored = nest{"o"}{"unit"}{"name"}
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Absent("nest{o}{unit}{name} on a text field of a nested map literal")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

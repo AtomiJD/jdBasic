@@ -1,0 +1,250 @@
+' A cell of an array whose own kind is NONE renders as the text NONE wherever
+' PRINT or STR$ turns it into text, on both backends: the whole array, the
+' oneCell cell, a nested cell, a pushed cell, the array read back from a map
+' field and the array handed to a SUB. A real 0 cell keeps printing 0, an
+' empty text cell keeps printing empty. Ticket 1433.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' Ends the capture started before the PRINT and compares the printed text.
+SUB Expect(expected$ AS STRING, label$ AS STRING)
+    DIM shown$ AS STRING = OUTPUT.CAPTURE_END$()
+    shown$ = REPLACE$(shown$, CHR$(13), "")
+    shown$ = REPLACE$(shown$, CHR$(10), "")
+    IF shown$ <> expected$ THEN PRINT "  printed: "; shown$
+    Check(shown$ = expected$, label$)
+ENDSUB
+
+SUB PrintParam(p AS ARRAY, label$ AS STRING)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT p
+    Expect("[5, NONE, x]", label$ + ": PRINT p shows [5, NONE, x]")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT p[1]
+    Expect("NONE", label$ + ": PRINT p[1] shows NONE")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(p)
+    Expect("[5, NONE, x]", label$ + ": STR$(p) is [5, NONE, x]")
+ENDSUB
+
+FUNC BuildRow(src AS MAP) AS ARRAY
+    DIM inner AS ARRAY = [src{"a"}, src{"b"}, "x"]
+    RETURN inner
+ENDFUNC
+
+' The PRINT of the whole array and of the cell, both inside a FUNC.
+FUNC PrintedInside$(src AS MAP) AS STRING
+    DIM inner AS ARRAY = [src{"a"}, src{"b"}, "x"]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT inner; "|"; inner[1]
+    DIM shown$ AS STRING = OUTPUT.CAPTURE_END$()
+    shown$ = REPLACE$(shown$, CHR$(13), "")
+    RETURN REPLACE$(shown$, CHR$(10), "")
+ENDFUNC
+
+FUNC MissingKey$() AS STRING
+    RETURN "b"
+ENDFUNC
+
+DIM m AS MAP
+m{"a"} = 5
+DIM keyVar$ AS STRING = "b"
+DIM keyCells AS ARRAY = ["a", "b"]
+DIM keyHolder AS MAP
+keyHolder{"k"} = "b"
+
+' ---- 1. a missing map key in an array literal ----
+
+DIM row AS ARRAY = [m{"a"}, m{"b"}, "x"]
+OUTPUT.CAPTURE_BEGIN
+PRINT row
+Expect("[5, NONE, x]", "missing key in a literal: PRINT row shows [5, NONE, x]")
+OUTPUT.CAPTURE_BEGIN
+PRINT "row: "; row
+Expect("row: [5, NONE, x]", "missing key in a literal: PRINT row after a text in a ; list shows [5, NONE, x]")
+
+' ---- 2. the oneCell cell ----
+
+OUTPUT.CAPTURE_BEGIN
+PRINT row[1]
+Expect("NONE", "single cell: PRINT row[1] shows NONE")
+OUTPUT.CAPTURE_BEGIN
+PRINT "cell: "; row[1]; "|"
+Expect("cell: NONE|", "single cell: PRINT row[1] inside a ; list shows NONE")
+DIM idx AS INTEGER = 1
+OUTPUT.CAPTURE_BEGIN
+PRINT row[idx]
+Expect("NONE", "single cell: PRINT row[idx] with the index in a variable shows NONE")
+OUTPUT.CAPTURE_BEGIN
+PRINT row[idx * 2 - 1]
+Expect("NONE", "single cell: PRINT row[expression] shows NONE")
+Check(STR$(row[1]) = "NONE", "single cell: STR$(row[1]) is NONE")
+
+' The missing key arrives in other forms.
+DIM byVar AS ARRAY = [m{"a"}, m{keyVar$}, "x"]
+OUTPUT.CAPTURE_BEGIN
+PRINT byVar; " "; byVar[1]
+Expect("[5, NONE, x] NONE", "missing key named by a variable: the array and the cell show NONE")
+
+DIM byExpr AS ARRAY = [m{"a"}, m{"b" + ""}, "x"]
+OUTPUT.CAPTURE_BEGIN
+PRINT byExpr; " "; byExpr[1]
+Expect("[5, NONE, x] NONE", "missing key named by an expression: the array and the cell show NONE")
+
+DIM byCall AS ARRAY = [m{"a"}, m{MissingKey$()}, "x"]
+OUTPUT.CAPTURE_BEGIN
+PRINT byCall; " "; byCall[1]
+Expect("[5, NONE, x] NONE", "missing key named by a function answer: the array and the cell show NONE")
+
+DIM byCell AS ARRAY = [m{"a"}, m{keyCells[LEN(keyCells) - 1]}, "x"]
+OUTPUT.CAPTURE_BEGIN
+PRINT byCell; " "; byCell[1]
+Expect("[5, NONE, x] NONE", "missing key named by the last array cell: the array and the cell show NONE")
+
+DIM byField AS ARRAY = [m{"a"}, m{keyHolder{"k"}}, "x"]
+OUTPUT.CAPTURE_BEGIN
+PRINT byField; " "; byField[1]
+Expect("[5, NONE, x] NONE", "missing key named by a map field: the array and the cell show NONE")
+
+DIM fromFunc AS ARRAY = BuildRow(m)
+OUTPUT.CAPTURE_BEGIN
+PRINT fromFunc; " "; fromFunc[1]
+Expect("[5, NONE, x] NONE", "array built inside a FUNC and returned: the array and the cell show NONE")
+Check(PrintedInside$(m) = "[5, NONE, x]|NONE", "array built and printed inside a FUNC: shows [5, NONE, x] and NONE")
+
+' ---- 3. the literal NONE in an array of numbers ----
+
+DIM lit AS ARRAY = [1, NONE]
+OUTPUT.CAPTURE_BEGIN
+PRINT lit; " "; lit[1]
+Expect("[1, NONE] NONE", "literal NONE among numbers: PRINT shows [1, NONE] and the cell NONE")
+OUTPUT.CAPTURE_BEGIN
+PRINT lit[LEN(lit) - 1]
+Expect("NONE", "literal NONE among numbers: the last cell prints NONE")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(lit)
+Expect("[1, NONE]", "literal NONE among numbers: STR$ is [1, NONE]")
+
+DIM oneCell AS ARRAY = [NONE]
+OUTPUT.CAPTURE_BEGIN
+PRINT oneCell; " "; oneCell[0]
+Expect("[NONE] NONE", "one-element array holding NONE: shows [NONE] and the cell NONE")
+
+' ---- 4. a NONE cell inside a nested array ----
+
+DIM nest AS ARRAY = [[1, NONE], [2, 3]]
+OUTPUT.CAPTURE_BEGIN
+PRINT nest
+Expect("[[1, NONE], [2, 3]]", "nested: PRINT nest shows [[1, NONE], [2, 3]]")
+OUTPUT.CAPTURE_BEGIN
+PRINT nest[0][1]
+Expect("NONE", "nested: PRINT nest[0][1] shows NONE")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(nest)
+Expect("[[1, NONE], [2, 3]]", "nested: STR$(nest) is [[1, NONE], [2, 3]]")
+
+' ---- 5. a cell added by PUSH of a missing key ----
+
+DIM pl AS ARRAY = [1, 2]
+PUSH pl, m{"zz"}
+OUTPUT.CAPTURE_BEGIN
+PRINT pl
+Expect("[1, 2, NONE]", "PUSH of a missing key: PRINT shows [1, 2, NONE]")
+OUTPUT.CAPTURE_BEGIN
+PRINT pl[2]
+Expect("NONE", "PUSH of a missing key: the pushed last cell prints NONE")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(pl)
+Expect("[1, 2, NONE]", "PUSH of a missing key: STR$ is [1, 2, NONE]")
+
+' ---- 6. the array read back from a map field ----
+
+DIM holder AS MAP
+holder{"r"} = row
+OUTPUT.CAPTURE_BEGIN
+PRINT holder{"r"}
+Expect("[5, NONE, x]", "array read back from a map field: PRINT holder{""r""} shows [5, NONE, x]")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(holder{"r"})
+Expect("[5, NONE, x]", "array read back from a map field: STR$ is [5, NONE, x]")
+
+' ---- 7. the array handed to a SUB ----
+
+PrintParam(row, "array handed to a SUB")
+PrintParam(BuildRow(m), "function answer handed to a SUB")
+
+' ---- 8. STR$ of the array gives what PRINT shows ----
+
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(row)
+Expect("[5, NONE, x]", "PRINT STR$(row) shows [5, NONE, x]")
+
+OUTPUT.CAPTURE_BEGIN
+PRINT row
+DIM printedRow$ AS STRING = OUTPUT.CAPTURE_END$()
+printedRow$ = REPLACE$(REPLACE$(printedRow$, CHR$(13), ""), CHR$(10), "")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(row)
+Expect(printedRow$, "PRINT STR$(row) shows what PRINT row shows")
+
+' ---- edges: real 0 and empty text cells are not NONE ----
+
+DIM zeros AS ARRAY = [0, NONE, ""]
+OUTPUT.CAPTURE_BEGIN
+PRINT zeros
+Expect("[0, NONE, ]", "a 0 cell prints 0, the NONE cell NONE, an empty text cell empty")
+OUTPUT.CAPTURE_BEGIN
+PRINT zeros[0]
+Expect("0", "a cell holding the number 0 still prints 0")
+OUTPUT.CAPTURE_BEGIN
+PRINT "e:"; zeros[2]; ":"
+Expect("e::", "an empty text cell still prints empty")
+
+DIM plainZero AS ARRAY = [5, 0, "x"]
+OUTPUT.CAPTURE_BEGIN
+PRINT plainZero; " "; plainZero[1]
+Expect("[5, 0, x] 0", "a real 0 cell in [5, 0, x] keeps printing 0")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(plainZero)
+Expect("[5, 0, x]", "STR$ of [5, 0, x] keeps the 0")
+
+DIM numZero AS ARRAY = [1, 0]
+OUTPUT.CAPTURE_BEGIN
+PRINT numZero; " "; numZero[1]
+Expect("[1, 0] 0", "a 0 cell in a number array keeps printing 0")
+
+' ---- edges: JSON null cells keep printing NONE ----
+
+DIM parsed AS ARRAY = JSON.PARSE("[5, null, ""x""]")
+OUTPUT.CAPTURE_BEGIN
+PRINT parsed
+Expect("[5, NONE, x]", "JSON null cell: PRINT of the parsed array keeps showing [5, NONE, x]")
+OUTPUT.CAPTURE_BEGIN
+PRINT parsed[1]
+Expect("NONE", "JSON null cell: PRINT of the cell keeps showing NONE")
+
+' ---- edges: reads that already answer correctly ----
+
+Check(ISNONE(row[1]), "ISNONE of the NONE cell stays TRUE")
+Check(NOT ISNONE(plainZero[1]), "ISNONE of a 0 cell stays FALSE")
+Check(TYPEOF(row[1]) = "NONE", "TYPEOF of the NONE cell stays NONE")
+Check(row[1] = NONE, "the NONE cell = NONE stays TRUE")
+Check(NOT (plainZero[1] = NONE), "a 0 cell = NONE stays FALSE")
+Check((row[1] ?? "dflt") = "dflt", "?? on the NONE cell still gives the default")
+Check((plainZero[1] ?? 9) = 0, "?? on a 0 cell still gives 0")
+Check(ISNONE(nest[0][1]), "ISNONE of the nested NONE cell stays TRUE")
+Check(ISNONE(pl[2]), "ISNONE of the pushed NONE cell stays TRUE")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

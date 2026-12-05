@@ -1,0 +1,232 @@
+' A date written into a map or an array that JSON.PARSE gave (a key, a row
+' key, a cell, PUSH) stays a date there, as in a native map or a literal
+' array: TYPEOF, PRINT, YEAR, DIM AS DATE and JSON.STRINGIFY$ see a date.
+' Ticket #1429.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' Everything is read out of the container by the caller; only texts and
+' numbers cross the parameter boundary.
+SUB CheckDate(label$, kind$, shown$, yearNum AS INTEGER, back$, want$)
+    Check label$ + ": TYPEOF answers DATE", kind$ = "DATE"
+    IF shown$ <> want$ THEN PRINT "  got ["; shown$; "] want ["; want$; "]"
+    Check label$ + ": PRINT shows the date and time " + want$, shown$ = want$
+    Check label$ + ": YEAR answers 2024", yearNum = 2024
+    Check label$ + ": DIM back AS DATE holds " + want$, back$ = want$
+ENDSUB
+
+FUNC MakeStamp() AS DATE
+    RETURN CVDATE("2024-03-16 12:00:00")
+ENDFUNC
+
+DIM fmt$ = "%Y-%m-%d %H:%M:%S"
+DIM baseText$ = "2024-03-15 12:00:00"
+DIM quotedBase$ = CHR$(34) + baseText$ + CHR$(34)
+DIM d AS DATE = CVDATE("2024-03-15 12:00:00")
+DIM d2 AS DATE = CVDATE("2024-03-20 06:30:00")
+DIM v AS VARIANT = d
+DIM literalDates AS ARRAY = [d, d2]
+DIM plain AS MAP
+plain{"when"} = d
+
+' ---- destination 1: a new key of a JSON map, each arrival ----
+DIM doc AS MAP = JSON.PARSE("{""when"": 1, ""label"": ""x"", ""num"": 0}")
+
+doc{"stamp"} = d
+DIM b1 AS DATE = doc{"stamp"}
+CheckDate "new key from a variable AS DATE", TYPEOF(doc{"stamp"}), STR$(doc{"stamp"}), YEAR(doc{"stamp"}), FORMAT_DATE$(b1, fmt$), baseText$
+
+doc{"builtin"} = DATEADD("D", 7, d)
+DIM b2 AS DATE = doc{"builtin"}
+CheckDate "new key from DATEADD(D, 7, d)", TYPEOF(doc{"builtin"}), STR$(doc{"builtin"}), YEAR(doc{"builtin"}), FORMAT_DATE$(b2, fmt$), "2024-03-22 12:00:00"
+
+doc{"cv"} = CVDATE("2024-03-16 08:00:00")
+DIM b3 AS DATE = doc{"cv"}
+CheckDate "new key from a CVDATE literal", TYPEOF(doc{"cv"}), STR$(doc{"cv"}), YEAR(doc{"cv"}), FORMAT_DATE$(b3, fmt$), "2024-03-16 08:00:00"
+
+DIM nowRef AS DATE = NOW()
+doc{"now"} = NOW()
+DIM b4 AS DATE = doc{"now"}
+Check "new key from NOW(): TYPEOF answers DATE", TYPEOF(doc{"now"}) = "DATE"
+Check "new key from NOW(): PRINT shows the date and time", STR$(doc{"now"}) = FORMAT_DATE$(b4, fmt$)
+Check "new key from NOW(): within a minute of NOW()", ABS(DATEDIFF("S", nowRef, b4)) < 60
+
+doc{"func"} = MakeStamp()
+DIM b5 AS DATE = doc{"func"}
+CheckDate "new key from a FUNC AS DATE", TYPEOF(doc{"func"}), STR$(doc{"func"}), YEAR(doc{"func"}), FORMAT_DATE$(b5, fmt$), "2024-03-16 12:00:00"
+
+doc{"variant"} = v
+DIM b6 AS DATE = doc{"variant"}
+CheckDate "new key from a variable AS VARIANT holding a date", TYPEOF(doc{"variant"}), STR$(doc{"variant"}), YEAR(doc{"variant"}), FORMAT_DATE$(b6, fmt$), baseText$
+
+doc{"expr"} = d + 3600
+DIM b7 AS DATE = doc{"expr"}
+CheckDate "new key from the expression d + 3600", TYPEOF(doc{"expr"}), STR$(doc{"expr"}), YEAR(doc{"expr"}), FORMAT_DATE$(b7, fmt$), "2024-03-15 13:00:00"
+
+doc{"cell"} = literalDates[1]
+DIM b8 AS DATE = doc{"cell"}
+CheckDate "new key from the last cell of a literal date array", TYPEOF(doc{"cell"}), STR$(doc{"cell"}), YEAR(doc{"cell"}), FORMAT_DATE$(b8, fmt$), "2024-03-20 06:30:00"
+
+doc{"field"} = plain{"when"}
+DIM b9 AS DATE = doc{"field"}
+CheckDate "new key from a field of a native map", TYPEOF(doc{"field"}), STR$(doc{"field"}), YEAR(doc{"field"}), FORMAT_DATE$(b9, fmt$), baseText$
+
+DIM days AS ARRAY = DATERANGE(d, DATEADD("D", 2, d))
+doc{"range"} = days[2]
+DIM b10 AS DATE = doc{"range"}
+CheckDate "new key from the last DATERANGE cell", TYPEOF(doc{"range"}), STR$(doc{"range"}), YEAR(doc{"range"}), FORMAT_DATE$(b10, fmt$), "2024-03-17 12:00:00"
+
+Check "PRINT of the JSON map shows the written date", INSTR(STR$(doc), baseText$) >= 0
+Check "JSON.STRINGIFY$ of the JSON map shows the date as quoted text", INSTR(JSON.STRINGIFY$(doc), quotedBase$) >= 0
+
+DIM emptyDoc AS MAP = JSON.PARSE("{}")
+emptyDoc{"only"} = d
+DIM b11 AS DATE = emptyDoc{"only"}
+CheckDate "first key of an empty JSON map", TYPEOF(emptyDoc{"only"}), STR$(emptyDoc{"only"}), YEAR(emptyDoc{"only"}), FORMAT_DATE$(b11, fmt$), baseText$
+
+' ---- arrival 5: a field of another JSON map from a nested map field ----
+doc{"m"} = plain
+Check "a native map placed into a JSON map reads its date back as a date", TYPEOF(doc{"m"}{"when"}) = "DATE" ANDALSO STR$(doc{"m"}{"when"}) = baseText$
+DIM other AS MAP = JSON.PARSE("{""y"": 0}")
+other{"y"} = doc{"m"}{"when"}
+DIM b12 AS DATE = other{"y"}
+CheckDate "other{y} = doc{m}{when}", TYPEOF(other{"y"}), STR$(other{"y"}), YEAR(other{"y"}), FORMAT_DATE$(b12, fmt$), baseText$
+other{"z"} = doc{"stamp"}
+DIM b13 AS DATE = other{"z"}
+CheckDate "a field of a JSON map copied into another JSON map", TYPEOF(other{"z"}), STR$(other{"z"}), YEAR(other{"z"}), FORMAT_DATE$(b13, fmt$), baseText$
+
+' ---- destination 2: an existing key that held a number or a text ----
+doc{"when"} = d
+DIM b14 AS DATE = doc{"when"}
+CheckDate "existing key that held a number", TYPEOF(doc{"when"}), STR$(doc{"when"}), YEAR(doc{"when"}), FORMAT_DATE$(b14, fmt$), baseText$
+doc{"label"} = DATEADD("D", 7, d)
+DIM b15 AS DATE = doc{"label"}
+CheckDate "existing key that held a text, from DATEADD", TYPEOF(doc{"label"}), STR$(doc{"label"}), YEAR(doc{"label"}), FORMAT_DATE$(b15, fmt$), "2024-03-22 12:00:00"
+
+' ---- destination 3: a key of a row of a JSON array of maps ----
+DIM rows AS ARRAY = JSON.PARSE("[{""when"": 1}, {""when"": ""x""}]")
+rows[0]{"when"} = d
+DIM b16 AS DATE = rows[0]{"when"}
+CheckDate "row key rows[0]{when}", TYPEOF(rows[0]{"when"}), STR$(rows[0]{"when"}), YEAR(rows[0]{"when"}), FORMAT_DATE$(b16, fmt$), baseText$
+rows[1]{"when"} = MakeStamp()
+DIM b17 AS DATE = rows[1]{"when"}
+CheckDate "row key of the last row from a FUNC AS DATE", TYPEOF(rows[1]{"when"}), STR$(rows[1]{"when"}), YEAR(rows[1]{"when"}), FORMAT_DATE$(b17, fmt$), "2024-03-16 12:00:00"
+rows[0]{"fresh"} = v
+DIM b18 AS DATE = rows[0]{"fresh"}
+CheckDate "new row key from a variable AS VARIANT", TYPEOF(rows[0]{"fresh"}), STR$(rows[0]{"fresh"}), YEAR(rows[0]{"fresh"}), FORMAT_DATE$(b18, fmt$), baseText$
+Check "JSON.STRINGIFY$ of the rows shows the date as quoted text", INSTR(JSON.STRINGIFY$(rows), quotedBase$) >= 0
+
+' ---- destination 4: a cell of a JSON array of mixed kinds ----
+DIM list AS ARRAY = JSON.PARSE("[1, ""a"", true]")
+list[0] = d
+DIM b19 AS DATE = list[0]
+CheckDate "cell list[0] of a mixed JSON array", TYPEOF(list[0]), STR$(list[0]), YEAR(list[0]), FORMAT_DATE$(b19, fmt$), baseText$
+list[2] = doc{"m"}{"when"}
+DIM b20 AS DATE = list[2]
+CheckDate "last cell of a mixed JSON array from a nested map field", TYPEOF(list[2]), STR$(list[2]), YEAR(list[2]), FORMAT_DATE$(b20, fmt$), baseText$
+list[1] = days[1]
+DIM b21 AS DATE = list[1]
+CheckDate "cell of a mixed JSON array from a DATERANGE cell", TYPEOF(list[1]), STR$(list[1]), YEAR(list[1]), FORMAT_DATE$(b21, fmt$), "2024-03-16 12:00:00"
+Check "JSON.STRINGIFY$ of the mixed array shows the date as quoted text", INSTR(JSON.STRINGIFY$(list), quotedBase$) >= 0
+
+' ---- destination 6: PUSH on a JSON array ----
+PUSH list, d
+DIM lastAt AS INTEGER = LEN(list) - 1
+Check "PUSH adds one cell", LEN(list) = 4
+DIM b22 AS DATE = list[lastAt]
+CheckDate "PUSH list, d", TYPEOF(list[lastAt]), STR$(list[lastAt]), YEAR(list[lastAt]), FORMAT_DATE$(b22, fmt$), baseText$
+PUSH list, CVDATE("2024-03-16 08:00:00")
+lastAt = LEN(list) - 1
+DIM b23 AS DATE = list[lastAt]
+CheckDate "PUSH of a CVDATE call", TYPEOF(list[lastAt]), STR$(list[lastAt]), YEAR(list[lastAt]), FORMAT_DATE$(b23, fmt$), "2024-03-16 08:00:00"
+
+DIM emptyList AS ARRAY = JSON.PARSE("[]")
+PUSH emptyList, v
+Check "PUSH onto an empty JSON array gives one cell", LEN(emptyList) = 1
+DIM b24 AS DATE = emptyList[0]
+CheckDate "PUSH of a VARIANT onto an empty JSON array", TYPEOF(emptyList[0]), STR$(emptyList[0]), YEAR(emptyList[0]), FORMAT_DATE$(b24, fmt$), baseText$
+
+' ---- destination 5: a cell of a JSON array of numbers only ----
+DIM nums AS ARRAY = JSON.PARSE("[1, 2, 3]")
+nums[1] = d
+DIM b25 AS DATE = nums[1]
+CheckDate "cell nums[1] of a JSON array of numbers", TYPEOF(nums[1]), STR$(nums[1]), YEAR(nums[1]), FORMAT_DATE$(b25, fmt$), baseText$
+nums[2] = d + 3600
+DIM b26 AS DATE = nums[2]
+CheckDate "last cell of a JSON array of numbers from d + 3600", TYPEOF(nums[2]), STR$(nums[2]), YEAR(nums[2]), FORMAT_DATE$(b26, fmt$), "2024-03-15 13:00:00"
+Check "the other cell of the number array stays the number 1", ISNUM(nums[0]) ANDALSO nums[0] = 1
+
+' ---- inside a FUNC, from its own locals ----
+FUNC WriteInside() AS INTEGER
+    DIM here AS DATE = CVDATE("2024-03-15 12:00:00")
+    DIM form$ = "%Y-%m-%d %H:%M:%S"
+    DIM inner AS MAP = JSON.PARSE("{""when"": 5}")
+    inner{"when"} = here
+    DIM r1 AS DATE = inner{"when"}
+    CheckDate "inside a FUNC, existing key of a JSON map", TYPEOF(inner{"when"}), STR$(inner{"when"}), YEAR(inner{"when"}), FORMAT_DATE$(r1, form$), "2024-03-15 12:00:00"
+    inner{"next"} = DATEADD("D", 1, here)
+    DIM r2 AS DATE = inner{"next"}
+    CheckDate "inside a FUNC, new key from DATEADD", TYPEOF(inner{"next"}), STR$(inner{"next"}), YEAR(inner{"next"}), FORMAT_DATE$(r2, form$), "2024-03-16 12:00:00"
+    DIM cells AS ARRAY = JSON.PARSE("[0, ""t""]")
+    cells[0] = here
+    DIM r3 AS DATE = cells[0]
+    CheckDate "inside a FUNC, cell of a JSON array", TYPEOF(cells[0]), STR$(cells[0]), YEAR(cells[0]), FORMAT_DATE$(r3, form$), "2024-03-15 12:00:00"
+    PUSH cells, here
+    DIM r4 AS DATE = cells[2]
+    CheckDate "inside a FUNC, PUSH onto a JSON array", TYPEOF(cells[2]), STR$(cells[2]), YEAR(cells[2]), FORMAT_DATE$(r4, form$), "2024-03-15 12:00:00"
+    RETURN 0
+ENDFUNC
+
+DIM ignored AS INTEGER = WriteInside()
+
+' ---- what must stay as it is ----
+DIM keep AS MAP = JSON.PARSE("{""num"": 0, ""int"": 0, ""s"": 0, ""flag"": 0, ""m"": 0, ""a"": 0}")
+DIM whole AS INTEGER = 7
+DIM sub1 AS MAP
+sub1{"x"} = 5
+keep{"num"} = 2.5
+keep{"int"} = whole
+keep{"s"} = "text"
+keep{"flag"} = TRUE
+keep{"m"} = sub1
+keep{"a"} = [1, 2]
+Check "a DOUBLE written into a JSON map prints 2.5", STR$(keep{"num"}) = "2.5"
+Check "a DOUBLE written into a JSON map answers FLOAT64", TYPEOF(keep{"num"}) = "FLOAT64"
+Check "an INTEGER written into a JSON map stays the number 7", ISNUM(keep{"int"}) ANDALSO keep{"int"} = 7 ANDALSO STR$(keep{"int"}) = "7"
+Check "a text written into a JSON map stays a text", TYPEOF(keep{"s"}) = "STRING" ANDALSO keep{"s"} = "text"
+Check "a boolean written into a JSON map stays a boolean", TYPEOF(keep{"flag"}) = "BOOLEAN" ANDALSO keep{"flag"} = TRUE
+Check "a map written into a JSON map stays a map", TYPEOF(keep{"m"}) = "OBJECT" ANDALSO keep{"m"}{"x"} = 5
+Check "an array written into a JSON map stays an array", TYPEOF(keep{"a"}) = "ARRAY" ANDALSO LEN(keep{"a"}) = 2
+
+DIM keepList AS ARRAY = JSON.PARSE("[0, ""t"", 0]")
+keepList[0] = 2.5
+keepList[2] = "word"
+PUSH keepList, whole
+Check "a DOUBLE in a cell of a JSON array answers FLOAT64 and prints 2.5", TYPEOF(keepList[0]) = "FLOAT64" ANDALSO STR$(keepList[0]) = "2.5"
+Check "a text in a cell of a JSON array stays a text", TYPEOF(keepList[2]) = "STRING" ANDALSO keepList[2] = "word"
+Check "an INTEGER pushed onto a JSON array stays the number 7", ISNUM(keepList[3]) ANDALSO keepList[3] = 7
+
+DIM keepNums AS ARRAY = JSON.PARSE("[1, 2, 3]")
+keepNums[1] = 2.5
+Check "a DOUBLE in a cell of a JSON number array prints 2.5", STR$(keepNums[1]) = "2.5" ANDALSO TYPEOF(keepNums[1]) <> "DATE"
+
+Check "a date in a native map keeps working", TYPEOF(plain{"when"}) = "DATE" ANDALSO STR$(plain{"when"}) = baseText$
+DIM litArr AS ARRAY = [1, 2]
+litArr[0] = d
+Check "a date in a literal array keeps working", TYPEOF(litArr[0]) = "DATE" ANDALSO STR$(litArr[0]) = baseText$
+DIM backAgain AS DATE = doc{"when"}
+Check "DIM back AS DATE = doc{when} keeps reading the date", FORMAT_DATE$(backAgain, fmt$) = baseText$ ANDALSO backAgain = d
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -382,7 +382,9 @@ backends too: `DIM s AS STRING = m{"k"}` holds the text `NONE`, and a later
 
 A text key on an array, a text or a tensor names nothing there and reads
 as `NONE` the same way, so `x{"email"}` on a JSON element that turned
-out to be a string is absent rather than its first character.
+out to be a string is absent rather than its first character. The same
+holds for a text held by a map key, `cfg{"b"}{"n"}` with `cfg{"b"} = "x"`,
+on both backends; a number or `TRUE` there stays `Cannot index into ...`.
 
 
 ## `?.` `?{` `?[`: read into something that may not be there
@@ -466,6 +468,13 @@ ENDFUNC
 
 `SUB` takes them the same way. Lambdas do not: their parameter list is a
 bare list of names with no room to write one.
+
+A call through a function reference is a call like any other: `t("x")`
+after `t = Greet@`, a `VARIANT` parameter called inside another `FUNC`,
+and a builtin that calls back with fewer arguments than the function
+declares (`SELECT(Scale@, arr)`, `FILTER`, `REDUCE`, `TAKE_WHILE`,
+`DROP_WHILE`, `OUTER`, `AGG`) all
+give the parameters they leave out their defaults, in both backends.
 
 A wrong argument count names the range it wanted:
 
@@ -928,7 +937,11 @@ of any length (`wb.Worksheets(1).Name = "Data"`, `doc.documentElement.firstChild
 
 A `FUNC` answers a value, a `SUB` does not. Both take parameters, both may be
 recursive, and both are visible to the whole file regardless of where they
-stand, so a call may precede its definition.
+stand, so a call may precede its definition. A chain of nested user calls
+(`FUNC`, `SUB`, `TYPE` methods, mixed) may be up to 511 calls deep below the
+main program on both backends; one call deeper raises an error that `TRY`
+catches ("Call stack overflow (max 512 frames)" interpreted, "Stack overflow:
+recursion too deep" compiled).
 
 ```basic
 FUNC Greet$(name$)
@@ -1084,6 +1097,14 @@ PRINT [1, 2, 3] |> (LAMBDA x -> x * 10)         ' [10, 20, 30]
 PRINT [[1, 2], [3, 4]] |> (LAMBDA x -> x + 1)   ' [[2, 3], [4, 5]]
 PRINT [1, 2, 3] |> SUM(?)                       ' 6
 ```
+
+A variable that holds a function reference is called like a function name:
+after `DIM f AS VARIANT = Dbl@`, `5 |> f` answers `Dbl(5)`. Any other right
+side is an expression in which every `?`, at any depth, reads the value
+piped in; the pipe answers the expression. `[10, 20, 30] |> MAX(?) - MIN(?)`
+answers 20 and `7 |> ? * 2` answers 14, in a PRINT, a `RETURN`, a `DIM` and
+an assignment alike. A right side `-c` cannot compile (a name that is no
+FUNC and no function reference) is refused at that line.
 
 **Lambda Function Closures with USE()**
 
@@ -2350,7 +2371,7 @@ A number, truth value or date passed where a string function expects a text is r
 * **`FRMV$(array, [format_string$]) -> string$`**: Formats a 1D or 2D array into a string. If format_string$ is provided, it's used to format each row. Otherwise, it creates a right-aligned string matrix.
 * **`FORMAT$(format_string$, arg1, arg2, ...) -> string$`**: Formats a string using C++20-style format specifiers: `{}`, `{0}`, `{:spec}` with spec `[[fill]align][sign][#][0][width][.precision][type]`, where type is `d`, `f`, `e`, `E`, `g`, `G`, `x`, `X`, `s` or `%` (the value times 100 with a `%` sign) and sign `+` or a space marks positive numbers. `#` puts `0x` before `x` and `X`; `0` pads a number with zeros after its sign, so `FORMAT$("{:04X}", 375)` is `0177`. Any other spec is an error. A compiled program formats at most four values per call; more is a compile error.
 * **`REPLACE$(source_string or array, find_string$ or array, replace_with_string$ or array) -> string or array`**: Returns a string where all found find_string$ are replaced with replace_with_string$.
-* **`REVERSE$(string or array) -> string or array`**: Returns a reversed string.
+* **`REVERSE$(string or array) -> string or array`**: Returns a string with its characters in the opposite order. Given an array, returns a new array with the same cells in the opposite order, each cell unchanged (`REVERSE$(["ab", "cd"])` is `[cd, ab]`), in both the interpreter and a compiled program; the argument stays as it was. Any other value, such as a number, is answered unchanged.
 * **`BYTEAT(str$, index) -> Integer`**: Returns the numeric byte value (0-255) at the specified 0-based index in a string. This provides fast O(1) access to raw string data, which is essential when processing binary data loaded via `BINREADER$`.
 * **`PACK$(format$, v1, v2, ...) -> string$`**: Packs values into a binary string based on a format.
   * Byte order: `<` little endian (the default), `>` big endian; it holds for the codes that follow, so one format can mix both.
@@ -2441,7 +2462,7 @@ an array element by element.
 * **`CSNG(x)`**: Roundtrip through 32-bit float, to force single-precision loss on doubles.
 * **`CDBL(x)`**: Cast to double-precision float.
 * **`CBOOL(x)`**: Returns `0` for zero, `1` for any non-zero value.
-* **`STR$(x) -> string$`**: Converts any value to its string form. `PRINT STR$(x)` shows what `PRINT x` shows, also when `x` is an array that sits in a cell (a row of a matrix, a cell of an `AS ARRAY` parameter, a map field): `[10, 100]`, `[a, b]`, `[TRUE, FALSE]`. The array is not changed by the call. A VARIANT that took a whole number from `AWAIT` (`DIM v AS VARIANT = AWAIT t`) renders with all its digits on both backends.
+* **`STR$(x) -> string$`**: Converts any value to its string form. `PRINT STR$(x)` shows what `PRINT x` shows, also when `x` is an array that sits in a cell (a row of a matrix, a cell of an `AS ARRAY` parameter, a map field): `[10, 100]`, `[a, b]`, `[TRUE, FALSE]`. A cell that holds `NONE` (a missing map key, the literal `NONE`) renders as `NONE` in `PRINT` and `STR$` on both backends: `[5, NONE, x]`, while a `0` cell stays `0`. A map value that holds `NONE` renders as `NONE` too: `{"k": NONE}`, while a `0` value stays `0`. A map value that is a map or an array from `JSON.PARSE` renders as the same shape built natively, on both backends: `{"rec": {"n": 1, "s": "x"}, "list": [3, y], "e": {}}`. A cell that holds a map renders as `PRINT` shows it, also in an array that `JSON.PARSE` gave, and so does a date cell of an array the program built: `[{"n": 1}, 2024-01-15 00:00:00]`. The array is not changed by the call. A VARIANT that took a whole number from `AWAIT` (`DIM v AS VARIANT = AWAIT t`) renders with all its digits on both backends.
 * **`CDATE(str$)`** / **`CVDATE(str$)`**: Parses `"YYYY-MM-DD"` or `"DD.MM.YYYY"`, each optionally with a time, into a `DateTime`. Any other text, such as `"10/05/2026"`, is an error that names it.
 * **`TONUM(str$) -> number`** / **`VAL(str$) -> number`**: Parses a string as a number.
 
@@ -2471,7 +2492,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 
 > **Which builtins change their argument.** A command changes the array or map it is given: `PUSH`, `POP`, `FILLV`, `COPYV`, `MAP.DELETE`, `MAP.CLEAR` and `MAP.MERGE`. Where a command also has a function form (`FILLV(arr, v)`, `COPYV(dst, src)`), the function answers the same, changed array. Every other builtin that answers an array or a map answers a new one and leaves its arguments unchanged: `APPEND`, `INSERT$`, `PLACE`, `MVINS`, `MVLET`, `REVERSE`, `SORT`, `TAKE`, `DROP`, `SLICE`, `SHUFFLE` and the rest. The new array is shallow: a row or a map in one of its cells is the same row or map as in the source, as arrays and maps are shared by reference everywhere (see the mutator note at `FILLV` for a deep copy).
 
-* **`APPEND(array, value)`**: Appends a scalar value or all elements of another array to a given array, returning a new flat 1D array. An instance of a user TYPE is one value: it becomes one cell, `TYPEOF` of that cell is `"OBJECT"`, and the cell read into a variable of the TYPE gives the instance's fields. A lambda given as `value` is one value too, also a closure, the value of a `LAMBDA USE(...)`: it becomes one cell, whatever the other cells hold, texts included, and the cell read into a variable can be called. Two arrays of closures concatenate their cells. A text from `AWAIT` or `CHAN.RECV` becomes one cell that `PRINT` writes as that text. Both backends answer alike.
+* **`APPEND(array, value)`**: Appends a scalar value or all elements of another array to a given array, returning a new flat 1D array. An instance of a user TYPE is one value: it becomes one cell, `TYPEOF` of that cell is `"OBJECT"`, and the cell read into a variable of the TYPE gives the instance's fields. A lambda given as `value` is one value too, also a closure, the value of a `LAMBDA USE(...)`: it becomes one cell, whatever the other cells hold, texts included, and the cell read into a variable can be called. Two arrays of closures concatenate their cells. A text from `AWAIT` or `CHAN.RECV` becomes one cell that `PRINT` writes as that text. An array taken from `JSON.PARSE` data (`doc{"tags"}`, `doc{"a"}{"tags"}`, `doc{"rows"}[0]`) is an array like any other in either place, whatever its cells hold: `APPEND(doc{"tags"}, "c")` gives `[a, b, c]` and `APPEND(other, doc{"tags"})` is flat. Both backends answer alike.
 * **`DIFF(array1, array2) -> array`**: Set difference: the elements of `array1` that do not occur in `array2`, in `array1`'s order and with its repeats kept. Elements compare by their string form, so `2` and `"2"` match. `DIFF([1,2,2,3], [2])` is `[1, 3]`. It is not a successive difference (NumPy's `diff`).
 * **`IOTA(N, [B=1], [S=1]) -> vector`**: Generates a vector of N numbers starting from B with step S. B,S defaults to 1 if not provided.
 * **`SUM(array, [axis])`**, **`PRODUCT(array, [axis])`**, **`MIN(array, [axis])`**, **`MAX(array, [axis])`**, **`MEAN(array, [axis])`**, **`MEDIAN(array, [axis])`**, **`VARIANCE(array, [axis])`**, **`STDEV(array, [axis])`**, **`ANY(array, [axis])`**, **`ALL(array, [axis])`**: The reductions. Functions that reduce an array to a single value (`SUM(my_array)`, every cell of every depth) or along one axis (`SUM(my_array, axis)`): the answer is the array with that axis taken out. For a matrix axis 0 reduces down the rows (one value per column) and axis 1 across each row; for a 3-D array `[B][M][K]` axis 0 answers `[M][K]`, axis 2 answers `[B][M]`. An axis the array does not have is an error.
@@ -2556,7 +2577,7 @@ Integer-to-string formatting helpers live under **[String Functions](#string-fun
 
 * **`INDEXOF(array, value) -> number`**: Same as `FIND_IN_ARRAY`: returns the first 0-based index of a value, or -1 if not found.
 * **`COUNT(array, [value]) -> number`**: Counts occurrences of `value` in `array`. A text value counts the cells whose text is equal to it (exact, case-sensitive), so `COUNT(SPLIT("a,b,a", ","), "a")` is 2; a number cell counts when its text as `PRINT` writes it is equal, so `COUNT([1, 2, 2], "2")` is 2. Without the second argument, returns the total length.
-* **`POP(array) -> value`** / **`PUSH(array, value)`**: Stack-like operations on an array. `PUSH` adds `value` at the end, `POP` removes the last cell and answers it; both change the array itself. A lambda pushed onto an array is one cell, also onto an array that holds texts, and the cell read into a variable can be called.
+* **`POP(array) -> value`** / **`PUSH(array, value)`**: Stack-like operations on an array. `PUSH` adds `value` at the end, `POP` removes the last cell and answers it; both change the array itself. A lambda pushed onto an array is one cell, also onto an array that holds texts, and the cell read into a variable can be called. An array from `JSON.PARSE` data that holds a text, a map or a row is shared too: after `DIM t AS ARRAY = doc{"tags"} : PUSH(t, "c")`, both `t` and `doc{"tags"}` end with `"c"`, and so does `PUSH(doc{"tags"}, "c")`, interpreted and compiled. Compiled, a JSON array of numbers only is a copy: `PUSH` onto `t` leaves `doc{"nums"}` as it was.
 * **`HISTOGRAM(array, [bins]) -> array`**: Counts the values in `bins` equal-width bins (default 10) from the smallest to the largest value; the largest value lands in the last bin. Returns the counts only.
 * **`HISTEDGES(array, [bins]) -> array`**: The `bins + 1` edges those counts fall between. `HISTOGRAM([1,2,2,3,3,3,4], 4)` is `[1, 2, 3, 1]` and `HISTEDGES` of the same call is `[1, 1.75, 2.5, 3.25, 4]`.
 
@@ -2669,6 +2690,11 @@ dates holds a date, and so does a parameter without `AS` of a `SUB` or `FUNC`
 that is handed one; a parameter called with a date in one place and a number or
 a text in another answers each call by its own kind. A date written into a map, by key or in a map
 literal, stays a date there, and `PRINT` of the map shows its date and time.
+The same holds for a map or an array that `JSON.PARSE` gave: a date written to
+a key, a key of a row, a cell or by `PUSH` stays a date, and `STR$` of such a
+cell or map shows it as `PRINT` does. Such a map still holds the date, at any
+depth, when it is handed to an `AS MAP` parameter, answered by a `FUNC ... AS MAP`
+or put into a `MAP` member of a `TYPE`.
 `IIF` with a date in both arms answers a date. Two kinds of arithmetic act on it
 and they do not agree across a daylight saving change, by design:
 

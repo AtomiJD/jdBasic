@@ -1,0 +1,336 @@
+' APPEND and PUSH on an array taken from JSON.PARSE data that holds texts,
+' maps or rows, reached through a map field, a nested map field, a row of an
+' array field, the field expression handed straight to APPEND, or the same
+' inside a FUNC body.
+' t = APPEND(t, v) answers all cells of t in order, then v, each cell with its
+' own kind. APPEND(t, other) and APPEND(other, t) concatenate flat. PUSH(t, v)
+' makes t itself end with v. An empty JSON array behaves like an empty array;
+' a mixed one keeps both kinds.
+'
+'   jdbasic tests/regression/test_squad_append_push_on_json_field_array.jdb
+'   jdbasic -c tests/regression/test_squad_append_push_on_json_field_array.jdb
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB CheckText(got AS STRING, want AS STRING, label AS STRING)
+    IF got = want THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " (got '"; got; "', want '"; want; "')"
+    ENDIF
+ENDSUB
+
+SUB CheckNum(got AS DOUBLE, want AS DOUBLE, label AS STRING)
+    IF got = want THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " (got "; got; ", want "; want; ")"
+    ENDIF
+ENDSUB
+
+FUNC RowText(row AS ARRAY) AS STRING
+    RETURN JOIN(row, "|")
+ENDFUNC
+
+FUNC MapId(m AS MAP) AS STRING
+    RETURN STR$(m{"id"})
+ENDFUNC
+
+' One entry per cell: s:<text>, n:<number>, m:<id field>, r:<cells joined by |>.
+FUNC Describe(xs AS ARRAY) AS STRING
+    DIM out AS STRING = ""
+    DIM part AS STRING
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(xs) - 1
+        IF ISSTR(xs[i]) THEN
+            part = "s:" + xs[i]
+        ELSEIF ISMAP(xs[i]) THEN
+            part = "m:" + MapId(xs[i])
+        ELSEIF ISARR(xs[i]) THEN
+            part = "r:" + RowText(xs[i])
+        ELSEIF ISNUM(xs[i]) THEN
+            part = "n:" + STR$(xs[i])
+        ELSE
+            part = "?:" + TYPEOF(xs[i])
+        ENDIF
+        IF i > 0 THEN out = out + ","
+        out = out + part
+    NEXT i
+    RETURN out
+ENDFUNC
+
+FUNC Word() AS STRING
+    RETURN "c"
+ENDFUNC
+
+DIM SRC AS STRING = "{""tags"": [""a"", ""b""], ""a"": {""tags"": [""p"", ""q""]}, ""rows"": [[""r"", ""s""], [""u""]], ""other"": [""x"", ""y""], ""maps"": [{""id"": 1}, {""id"": 2}], ""empty"": [], ""mixed"": [""a"", 2]}"
+
+DIM doc AS MAP = JSON.PARSE(SRC)
+DIM word AS STRING = "c"
+DIM letters AS ARRAY = ["x", "y", "c"]
+DIM cfg AS MAP = {"v": "c"}
+DIM extra AS MAP = {"id": 9}
+DIM other AS ARRAY = ["x", "y"]
+DIM r AS ARRAY
+
+' ---- map field: DIM t AS ARRAY = doc{"tags"} ----
+DIM t AS ARRAY = doc{"tags"}
+t = APPEND(t, "c")
+CheckText(Describe(t), "s:a,s:b,s:c", "map field: t = APPEND(t, ""c"") holds a, b, then c")
+CheckNum(LEN(t), 3, "map field: LEN after APPEND of a literal text is old length + 1")
+
+t = doc{"tags"}
+t = APPEND(t, word)
+CheckText(Describe(t), "s:a,s:b,s:c", "map field: APPEND of a text variable holds a, b, c")
+
+t = doc{"tags"}
+t = APPEND(t, "c" + "")
+CheckText(Describe(t), "s:a,s:b,s:c", "map field: APPEND of a text expression holds a, b, c")
+
+t = doc{"tags"}
+t = APPEND(t, Word())
+CheckText(Describe(t), "s:a,s:b,s:c", "map field: APPEND of a FUNC answer holds a, b, c")
+
+t = doc{"tags"}
+t = APPEND(t, letters[2])
+CheckText(Describe(t), "s:a,s:b,s:c", "map field: APPEND of a cell of another array holds a, b, c")
+
+t = doc{"tags"}
+t = APPEND(t, cfg{"v"})
+CheckText(Describe(t), "s:a,s:b,s:c", "map field: APPEND of a map field value holds a, b, c")
+
+t = doc{"tags"}
+t = APPEND(t, 3)
+CheckText(Describe(t), "s:a,s:b,n:3", "map field: APPEND of a number holds a, b, then the number 3")
+CheckNum(LEN(t), 3, "map field: LEN after APPEND of a number is 3")
+
+t = doc{"tags"}
+t = APPEND(t, t[0])
+CheckText(Describe(t), "s:a,s:b,s:a", "map field: APPEND of a cell of t itself holds a, b, a")
+
+t = doc{"tags"}
+t = APPEND(t, extra)
+CheckText(Describe(t), "s:a,s:b,m:9", "map field: APPEND of a map holds a, b, then the map whose id reads 9")
+CheckNum(LEN(t), 3, "map field: LEN after APPEND of a map is 3")
+
+t = doc{"tags"}
+r = APPEND(t, other)
+CheckText(Describe(r), "s:a,s:b,s:x,s:y", "map field: APPEND(t, other) is the cells of t, then the cells of other, flat")
+CheckNum(LEN(r), 4, "map field: LEN of APPEND(t, other) is 4")
+
+r = APPEND(t, doc{"other"})
+CheckText(Describe(r), "s:a,s:b,s:x,s:y", "map field: APPEND(t, another JSON field array) is a, b, x, y, flat")
+
+r = APPEND(other, t)
+CheckText(Describe(r), "s:x,s:y,s:a,s:b", "map field: APPEND(other, t) is x, y, a, b, flat, not [x, y, [a, b]]")
+CheckNum(LEN(r), 4, "map field: LEN of APPEND(other, t) is 4")
+
+' ---- nested map field: doc{"a"}{"tags"} ----
+DIM nested AS ARRAY = doc{"a"}{"tags"}
+nested = APPEND(nested, "c")
+CheckText(Describe(nested), "s:p,s:q,s:c", "nested map field: t = APPEND(t, ""c"") holds p, q, c")
+CheckNum(LEN(nested), 3, "nested map field: LEN after APPEND is 3")
+
+nested = doc{"a"}{"tags"}
+nested = APPEND(nested, 3)
+CheckText(Describe(nested), "s:p,s:q,n:3", "nested map field: APPEND of a number holds p, q, 3")
+
+nested = doc{"a"}{"tags"}
+nested = APPEND(nested, nested[1])
+CheckText(Describe(nested), "s:p,s:q,s:q", "nested map field: APPEND of a cell of t itself holds p, q, q")
+
+nested = doc{"a"}{"tags"}
+nested = APPEND(nested, extra)
+CheckText(Describe(nested), "s:p,s:q,m:9", "nested map field: APPEND of a map holds p, q, then the map")
+
+nested = doc{"a"}{"tags"}
+r = APPEND(nested, other)
+CheckText(Describe(r), "s:p,s:q,s:x,s:y", "nested map field: APPEND(t, other) is p, q, x, y, flat")
+r = APPEND(other, nested)
+CheckText(Describe(r), "s:x,s:y,s:p,s:q", "nested map field: APPEND(other, t) is x, y, p, q, flat")
+
+' ---- row of an array field: doc{"rows"}[0] ----
+DIM row AS ARRAY = doc{"rows"}[0]
+row = APPEND(row, "c")
+CheckText(Describe(row), "s:r,s:s,s:c", "row of an array field: t = APPEND(t, ""c"") holds r, s, c")
+CheckNum(LEN(row), 3, "row of an array field: LEN after APPEND is 3")
+
+row = doc{"rows"}[0]
+row = APPEND(row, word)
+CheckText(Describe(row), "s:r,s:s,s:c", "row of an array field: APPEND of a text variable holds r, s, c")
+
+row = doc{"rows"}[0]
+row = APPEND(row, 3)
+CheckText(Describe(row), "s:r,s:s,n:3", "row of an array field: APPEND of a number holds r, s, 3")
+
+row = doc{"rows"}[0]
+row = APPEND(row, extra)
+CheckText(Describe(row), "s:r,s:s,m:9", "row of an array field: APPEND of a map holds r, s, then the map")
+
+row = doc{"rows"}[0]
+r = APPEND(row, other)
+CheckText(Describe(r), "s:r,s:s,s:x,s:y", "row of an array field: APPEND(t, other) is r, s, x, y, flat")
+r = APPEND(other, row)
+CheckText(Describe(r), "s:x,s:y,s:r,s:s", "row of an array field: APPEND(other, t) is x, y, r, s, flat")
+
+' ---- an array field whose cells are rows ----
+DIM rows AS ARRAY = doc{"rows"}
+rows = APPEND(rows, "c")
+CheckText(Describe(rows), "r:r|s,r:u,s:c", "array field of rows: APPEND of a text keeps both rows, then c")
+CheckNum(LEN(rows), 3, "array field of rows: LEN after APPEND is 3")
+
+' ---- field expression handed directly to APPEND ----
+r = APPEND(doc{"tags"}, "c")
+CheckText(Describe(r), "s:a,s:b,s:c", "APPEND(doc{""tags""}, ""c"") holds a, b, c")
+CheckNum(LEN(r), 3, "APPEND(doc{""tags""}, ""c"") has 3 cells")
+r = APPEND(doc{"tags"}, Word())
+CheckText(Describe(r), "s:a,s:b,s:c", "APPEND(doc{""tags""}, FUNC answer) holds a, b, c")
+r = APPEND(doc{"tags"}, 3)
+CheckText(Describe(r), "s:a,s:b,n:3", "APPEND(doc{""tags""}, 3) holds a, b, 3")
+r = APPEND(doc{"tags"}, extra)
+CheckText(Describe(r), "s:a,s:b,m:9", "APPEND(doc{""tags""}, a map) holds a, b, then the map")
+r = APPEND(doc{"a"}{"tags"}, "c")
+CheckText(Describe(r), "s:p,s:q,s:c", "APPEND(doc{""a""}{""tags""}, ""c"") holds p, q, c")
+r = APPEND(doc{"rows"}[0], "c")
+CheckText(Describe(r), "s:r,s:s,s:c", "APPEND(doc{""rows""}[0], ""c"") holds r, s, c")
+r = APPEND(doc{"tags"}, other)
+CheckText(Describe(r), "s:a,s:b,s:x,s:y", "APPEND(doc{""tags""}, other) is a, b, x, y, flat")
+r = APPEND(other, doc{"tags"})
+CheckText(Describe(r), "s:x,s:y,s:a,s:b", "APPEND(other, doc{""tags""}) is x, y, a, b, flat")
+
+' ---- an array field of maps ----
+DIM maps AS ARRAY = doc{"maps"}
+maps = APPEND(maps, "c")
+CheckText(Describe(maps), "m:1,m:2,s:c", "array field of maps: APPEND of a text keeps both maps, then c")
+CheckNum(LEN(maps), 3, "array field of maps: LEN after APPEND is 3")
+maps = doc{"maps"}
+maps = APPEND(maps, extra)
+CheckText(Describe(maps), "m:1,m:2,m:9", "array field of maps: APPEND of a map gives maps with id 1, 2, 9")
+maps = doc{"maps"}
+maps = APPEND(maps, maps[1])
+CheckText(Describe(maps), "m:1,m:2,m:2", "array field of maps: APPEND of a cell of t itself gives ids 1, 2, 2")
+maps = doc{"maps"}
+r = APPEND(other, maps)
+CheckText(Describe(r), "s:x,s:y,m:1,m:2", "array field of maps: APPEND(other, t) is x, y, then both maps, flat")
+
+' ---- edges: empty and mixed ----
+DIM blank AS ARRAY = doc{"empty"}
+blank = APPEND(blank, "c")
+CheckText(Describe(blank), "s:c", "empty JSON array field: APPEND gives [c]")
+CheckNum(LEN(blank), 1, "empty JSON array field: LEN after APPEND is 1")
+r = APPEND(doc{"empty"}, "c")
+CheckText(Describe(r), "s:c", "APPEND(doc{""empty""}, ""c"") gives [c]")
+blank = doc{"empty"}
+r = APPEND(other, blank)
+CheckText(Describe(r), "s:x,s:y", "APPEND(other, empty JSON array field) is x, y")
+
+DIM mixed AS ARRAY = doc{"mixed"}
+mixed = APPEND(mixed, "c")
+CheckText(Describe(mixed), "s:a,n:2,s:c", "mixed JSON array field: APPEND keeps the text a and the number 2, then c")
+CheckNum(LEN(mixed), 3, "mixed JSON array field: LEN after APPEND is 3")
+mixed = doc{"mixed"}
+r = APPEND(other, mixed)
+CheckText(Describe(r), "s:x,s:y,s:a,n:2", "mixed JSON array field: APPEND(other, t) is x, y, a, 2")
+
+' ---- FUNC body: local d AS MAP, local t AS ARRAY ----
+FUNC AppendInside(v AS STRING) AS STRING
+    DIM d AS MAP = JSON.PARSE("{""tags"": [""a"", ""b""]}")
+    DIM tags AS ARRAY = d{"tags"}
+    tags = APPEND(tags, v)
+    RETURN Describe(tags)
+ENDFUNC
+
+FUNC AppendNumberInside() AS STRING
+    DIM d AS MAP = JSON.PARSE("{""tags"": [""a"", ""b""]}")
+    DIM tags AS ARRAY = d{"tags"}
+    tags = APPEND(tags, 3)
+    RETURN Describe(tags)
+ENDFUNC
+
+FUNC AppendMapInside() AS STRING
+    DIM d AS MAP = JSON.PARSE("{""tags"": [""a"", ""b""]}")
+    DIM tags AS ARRAY = d{"tags"}
+    DIM m AS MAP = {"id": 9}
+    tags = APPEND(tags, m)
+    RETURN Describe(tags)
+ENDFUNC
+
+FUNC AppendSelfCellInside() AS STRING
+    DIM d AS MAP = JSON.PARSE("{""tags"": [""a"", ""b""]}")
+    DIM tags AS ARRAY = d{"tags"}
+    tags = APPEND(tags, tags[1])
+    RETURN Describe(tags)
+ENDFUNC
+
+FUNC AppendDirectInside() AS STRING
+    DIM d AS MAP = JSON.PARSE("{""a"": {""tags"": [""p"", ""q""]}, ""rows"": [[""r"", ""s""]]}")
+    DIM both AS ARRAY = APPEND(d{"a"}{"tags"}, d{"rows"}[0])
+    RETURN Describe(both)
+ENDFUNC
+
+FUNC PrependInside() AS STRING
+    DIM d AS MAP = JSON.PARSE("{""tags"": [""a"", ""b""]}")
+    DIM tags AS ARRAY = d{"tags"}
+    DIM front AS ARRAY = ["x", "y"]
+    RETURN Describe(APPEND(front, tags))
+ENDFUNC
+
+FUNC PushInside() AS STRING
+    DIM d AS MAP = JSON.PARSE("{""tags"": [""a"", ""b""]}")
+    DIM tags AS ARRAY = d{"tags"}
+    PUSH(tags, "c")
+    RETURN STR$(LEN(tags)) + "/" + Describe(tags)
+ENDFUNC
+
+CheckText(AppendInside("c"), "s:a,s:b,s:c", "inside a FUNC: t = APPEND(t, ""c"") holds a, b, c")
+CheckText(AppendInside(word), "s:a,s:b,s:c", "inside a FUNC: APPEND of a text parameter from a variable holds a, b, c")
+CheckText(AppendNumberInside(), "s:a,s:b,n:3", "inside a FUNC: APPEND of a number holds a, b, 3")
+CheckText(AppendMapInside(), "s:a,s:b,m:9", "inside a FUNC: APPEND of a map holds a, b, then the map")
+CheckText(AppendSelfCellInside(), "s:a,s:b,s:b", "inside a FUNC: APPEND of a cell of t itself holds a, b, b")
+CheckText(AppendDirectInside(), "s:p,s:q,s:r,s:s", "inside a FUNC: APPEND(nested field, row of a field) is p, q, r, s, flat")
+CheckText(PrependInside(), "s:x,s:y,s:a,s:b", "inside a FUNC: APPEND(other, t) is x, y, a, b, flat")
+CheckText(PushInside(), "3/s:a,s:b,s:c", "inside a FUNC: PUSH(t, ""c"") makes t a, b, c with LEN 3")
+
+' ---- PUSH: t itself ends with v ----
+DIM pdoc AS MAP = JSON.PARSE(SRC)
+DIM ptags AS ARRAY = pdoc{"tags"}
+PUSH(ptags, "c")
+CheckNum(LEN(ptags), 3, "map field: PUSH(t, ""c"") makes LEN(t) 3")
+CheckText(Describe(ptags), "s:a,s:b,s:c", "map field: after PUSH(t, ""c"") t is a, b, c")
+PUSH(ptags, Word())
+CheckText(Describe(ptags), "s:a,s:b,s:c,s:c", "map field: a second PUSH of a FUNC answer makes t a, b, c, c")
+PUSH(ptags, 3)
+CheckText(Describe(ptags), "s:a,s:b,s:c,s:c,n:3", "map field: PUSH of a number makes t end with 3")
+PUSH(ptags, extra)
+CheckNum(LEN(ptags), 6, "map field: PUSH of a map makes LEN(t) 6")
+CheckText(Describe(ptags), "s:a,s:b,s:c,s:c,n:3,m:9", "map field: PUSH of a map makes t end with the map")
+
+DIM pnested AS ARRAY = pdoc{"a"}{"tags"}
+PUSH(pnested, word)
+CheckText(Describe(pnested), "s:p,s:q,s:c", "nested map field: PUSH(t, word) makes t p, q, c")
+CheckNum(LEN(pnested), 3, "nested map field: PUSH makes LEN(t) 3")
+
+DIM prow AS ARRAY = pdoc{"rows"}[0]
+PUSH(prow, cfg{"v"})
+CheckText(Describe(prow), "s:r,s:s,s:c", "row of an array field: PUSH(t, map field value) makes t r, s, c")
+
+DIM pmaps AS ARRAY = pdoc{"maps"}
+PUSH(pmaps, "c")
+CheckNum(LEN(pmaps), 3, "array field of maps: PUSH(t, ""c"") makes LEN(t) 3")
+CheckText(Describe(pmaps), "m:1,m:2,s:c", "array field of maps: after PUSH t is both maps, then c")
+
+DIM pblank AS ARRAY = pdoc{"empty"}
+PUSH(pblank, "c")
+CheckText(Describe(pblank), "s:c", "empty JSON array field: PUSH(t, ""c"") makes t [c]")
+
+DIM pmixed AS ARRAY = pdoc{"mixed"}
+PUSH(pmixed, letters[2])
+CheckText(Describe(pmixed), "s:a,n:2,s:c", "mixed JSON array field: PUSH of an array cell keeps a and 2, then c")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

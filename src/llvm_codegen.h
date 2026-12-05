@@ -784,6 +784,7 @@ private:
     void rc_adopt(LLVMValueRef parent, const TypedValue& child, LLVMValueRef cell_idx = nullptr);
     void scan_cell_owners(const std::vector<StmtPtr>& program);
     bool hands_on_cells(const Expr& e);
+    bool reverse_of_cells(const Expr& e);
     bool param_escapes_at(const std::string& fn, size_t i) const;
 
     std::string dim_funcref_name(const TypedValue& tv);
@@ -805,7 +806,8 @@ private:
     void codegen_stmt(const Stmt& stmt);
     void codegen_let_or_assign(const Stmt& stmt);
     bool codegen_self_append(const Stmt& stmt);
-    LLVMValueRef emit_push_cell(const Expr& target, const Expr& item, LLVMValueRef arr_ptr, TypedValue& val_tv);
+    LLVMValueRef emit_push_cell(const Expr& target, const Expr& item, LLVMValueRef arr_ptr, TypedValue& val_tv,
+                                LLVMValueRef tagged_bits = nullptr, LLVMValueRef tagged_tag = nullptr);
     void codegen_dim(const Stmt& stmt);
     // STATIC DIM <name> [AS T] [= init] inside a FUNC/SUB. Allocates a
     // module-private global plus an i1 init guard, wraps the init in a

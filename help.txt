@@ -3124,8 +3124,8 @@ Syntax: REVERSE(array)
 Description: Reverses the elements of an array.
 
 [REVERSE$]
-Syntax: REVERSE$(string$)
-Description: Reverses the characters in a string.
+Syntax: REVERSE$(string$ or array)
+Description: Reverses the characters in a string. Given an array, returns a new array with the same cells in the opposite order.
 
 [REPEAT$]
 Syntax: REPEAT$(string$, count)

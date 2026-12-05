@@ -1,0 +1,235 @@
+' A map value that is NONE renders as the text NONE wherever PRINT or STR$
+' turns the whole map into text, on both backends: {"k": NONE}. The map may
+' sit in a variable, an AS MAP parameter, a FUNC answer, another map or an
+' array. A value 0 keeps printing 0 and a value "" keeps printing "".
+' Ticket 1435.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' Ends the capture started before the PRINT and compares the printed text.
+SUB Expect(expected$ AS STRING, label$ AS STRING)
+    DIM shown$ AS STRING = OUTPUT.CAPTURE_END$()
+    shown$ = REPLACE$(shown$, CHR$(13), "")
+    shown$ = REPLACE$(shown$, CHR$(10), "")
+    IF shown$ <> expected$ THEN PRINT "  printed: "; shown$
+    Check(shown$ = expected$, label$)
+ENDSUB
+
+SUB PrintParam(p AS MAP, expected$ AS STRING, label$ AS STRING)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT p
+    Expect(expected$, label$ + ": PRINT of the AS MAP parameter inside a SUB shows " + expected$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(p)
+    Expect(expected$, label$ + ": STR$ of the AS MAP parameter inside a SUB is " + expected$)
+ENDSUB
+
+FUNC MakeRec(id AS INTEGER) AS MAP
+    DIM src AS MAP
+    DIM rec AS MAP = {"id": id, "note": src{"note"}}
+    RETURN rec
+ENDFUNC
+
+' Builds a map with a NONE value and prints it, all inside a FUNC.
+FUNC PrintedInside$() AS STRING
+    DIM inner AS MAP = {"k": NONE}
+    OUTPUT.CAPTURE_BEGIN
+    PRINT inner; "|"; STR$(inner)
+    DIM shown$ AS STRING = OUTPUT.CAPTURE_END$()
+    shown$ = REPLACE$(shown$, CHR$(13), "")
+    RETURN REPLACE$(shown$, CHR$(10), "")
+ENDFUNC
+
+FUNC MissingKey$() AS STRING
+    RETURN "missing"
+ENDFUNC
+
+DIM src AS MAP
+src{"a"} = 5
+DIM keyVar$ AS STRING = "missing"
+DIM keyCells AS ARRAY = ["a", "missing"]
+DIM keyHolder AS MAP
+keyHolder{"k"} = "missing"
+
+' ---- 1. the literal NONE in a map literal ----
+
+DIM mm AS MAP = {"k": NONE}
+OUTPUT.CAPTURE_BEGIN
+PRINT ISNONE(mm{"k"}); " "; mm{"k"}; " "; mm
+Expect("TRUE NONE {""k"": NONE}", "literal NONE in a map literal: ISNONE is TRUE, the value prints NONE and the whole map {""k"": NONE}")
+OUTPUT.CAPTURE_BEGIN
+PRINT mm
+Expect("{""k"": NONE}", "literal NONE in a map literal: PRINT m shows {""k"": NONE}")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(mm)
+Expect("{""k"": NONE}", "literal NONE in a map literal: STR$(m) is {""k"": NONE}")
+Check(STR$(mm) = "{""k"": NONE}", "literal NONE in a map literal: STR$(m) compared as text is {""k"": NONE}")
+Check("m=" + STR$(mm) = "m={""k"": NONE}", "literal NONE in a map literal: text + STR$(m) holds NONE")
+OUTPUT.CAPTURE_BEGIN
+PRINT "m: "; mm
+Expect("m: {""k"": NONE}", "literal NONE in a map literal: the map after a text in a ; list shows NONE")
+
+DIM noneLast AS MAP = {"a": 1, "b": 2, "z": NONE}
+OUTPUT.CAPTURE_BEGIN
+PRINT noneLast
+Expect("{""a"": 1, ""b"": 2, ""z"": NONE}", "NONE as the last value of the map prints NONE")
+
+' ---- 2. a missing key copied in ----
+
+DIM copied AS MAP = {"x": src{"missing"}}
+OUTPUT.CAPTURE_BEGIN
+PRINT copied
+Expect("{""x"": NONE}", "missing key copied in by a literal key: prints {""x"": NONE}")
+
+DIM byVar AS MAP = {"x": src{keyVar$}}
+OUTPUT.CAPTURE_BEGIN
+PRINT byVar
+Expect("{""x"": NONE}", "missing key named by a variable copied in: prints {""x"": NONE}")
+
+DIM byExpr AS MAP = {"x": src{"miss" + "ing"}}
+OUTPUT.CAPTURE_BEGIN
+PRINT byExpr
+Expect("{""x"": NONE}", "missing key named by an expression copied in: prints {""x"": NONE}")
+
+DIM byCall AS MAP = {"x": src{MissingKey$()}}
+OUTPUT.CAPTURE_BEGIN
+PRINT byCall
+Expect("{""x"": NONE}", "missing key named by a function answer copied in: prints {""x"": NONE}")
+
+DIM byCell AS MAP = {"x": src{keyCells[LEN(keyCells) - 1]}}
+OUTPUT.CAPTURE_BEGIN
+PRINT byCell
+Expect("{""x"": NONE}", "missing key named by the last array cell copied in: prints {""x"": NONE}")
+
+DIM byField AS MAP = {"x": src{keyHolder{"k"}}}
+OUTPUT.CAPTURE_BEGIN
+PRINT byField
+Expect("{""x"": NONE}", "missing key named by a map field copied in: prints {""x"": NONE}")
+
+' ---- 3. a key assigned NONE later ----
+
+DIM later AS MAP
+later{"x"} = src{"missing"}
+later{"n"} = 0
+later{"n"} = NONE
+later{"t"} = ""
+OUTPUT.CAPTURE_BEGIN
+PRINT later
+Expect("{""x"": NONE, ""n"": NONE, ""t"": """"}", "assigned later, also NONE over a key that held 0: prints {""x"": NONE, ""n"": NONE, ""t"": """"}")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(later)
+Expect("{""x"": NONE, ""n"": NONE, ""t"": """"}", "assigned later: STR$ gives what PRINT shows")
+
+DIM fromIif AS MAP
+DIM cond AS BOOLEAN = FALSE
+fromIif{"i"} = IIF(cond, 5, NONE)
+fromIif{"j"} = IIF(NOT cond, 5, NONE)
+OUTPUT.CAPTURE_BEGIN
+PRINT fromIif
+Expect("{""i"": NONE, ""j"": 5}", "IIF(cond, 5, NONE) written in: the NONE arm prints NONE, the 5 arm 5")
+
+DIM noneCells AS ARRAY = [1, NONE]
+DIM noneField AS MAP = {"k": NONE}
+DIM fromCells AS MAP
+fromCells{"c"} = noneCells[1]
+fromCells{"f"} = noneField{"k"}
+OUTPUT.CAPTURE_BEGIN
+PRINT fromCells
+Expect("{""c"": NONE, ""f"": NONE}", "NONE written in from an array cell and from a map field prints NONE")
+
+' ---- 4. where the map is when it is printed ----
+
+PrintParam(mm, "{""k"": NONE}", "literal NONE")
+PrintParam(later, "{""x"": NONE, ""n"": NONE, ""t"": """"}", "assigned later")
+
+OUTPUT.CAPTURE_BEGIN
+PRINT MakeRec(4)
+Expect("{""id"": 4, ""note"": NONE}", "FUNC result printed directly: PRINT MakeRec(4) shows {""id"": 4, ""note"": NONE}")
+Check(STR$(MakeRec(4)) = "{""id"": 4, ""note"": NONE}", "FUNC result: STR$(MakeRec(4)) is {""id"": 4, ""note"": NONE}")
+DIM rec AS MAP = MakeRec(4)
+OUTPUT.CAPTURE_BEGIN
+PRINT rec
+Expect("{""id"": 4, ""note"": NONE}", "FUNC result kept in a variable prints {""id"": 4, ""note"": NONE}")
+PrintParam(MakeRec(4), "{""id"": 4, ""note"": NONE}", "FUNC result handed to a SUB")
+
+Check(PrintedInside$() = "{""k"": NONE}|{""k"": NONE}", "map built and printed inside a FUNC: PRINT and STR$ show {""k"": NONE}")
+
+DIM outer AS MAP = {"in": {"z": NONE}}
+OUTPUT.CAPTURE_BEGIN
+PRINT outer
+Expect("{""in"": {""z"": NONE}}", "map inside a map: prints {""in"": {""z"": NONE}}")
+OUTPUT.CAPTURE_BEGIN
+PRINT outer{"in"}
+Expect("{""z"": NONE}", "inner map read out of a map field prints {""z"": NONE}")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(outer)
+Expect("{""in"": {""z"": NONE}}", "map inside a map: STR$ is {""in"": {""z"": NONE}}")
+
+DIM wrapped AS ARRAY = [mm]
+OUTPUT.CAPTURE_BEGIN
+PRINT [mm]
+Expect("[{""k"": NONE}]", "map inside an array literal: PRINT [m] shows [{""k"": NONE}]")
+OUTPUT.CAPTURE_BEGIN
+PRINT wrapped
+Expect("[{""k"": NONE}]", "map inside an array variable prints [{""k"": NONE}]")
+OUTPUT.CAPTURE_BEGIN
+PRINT wrapped[0]
+Expect("{""k"": NONE}", "map read out of an array cell prints {""k"": NONE}")
+
+DIM doc AS MAP = {"rows": [{"k": NONE}], "xs": [1, NONE]}
+OUTPUT.CAPTURE_BEGIN
+PRINT doc
+Expect("{""rows"": [{""k"": NONE}], ""xs"": [1, NONE]}", "map in an array in a map: prints {""rows"": [{""k"": NONE}], ""xs"": [1, NONE]}")
+OUTPUT.CAPTURE_BEGIN
+PRINT STR$(doc)
+Expect("{""rows"": [{""k"": NONE}], ""xs"": [1, NONE]}", "map in an array in a map: STR$ gives what PRINT shows")
+
+' ---- edges that must stay as they are ----
+
+DIM plain AS MAP = {"z": 0, "e": ""}
+OUTPUT.CAPTURE_BEGIN
+PRINT plain
+Expect("{""z"": 0, ""e"": """"}", "a value 0 still prints 0 and a value empty text still prints """"")
+DIM zeroNone AS MAP = {"a": 0, "b": NONE}
+OUTPUT.CAPTURE_BEGIN
+PRINT zeroNone
+Expect("{""a"": 0, ""b"": NONE}", "a 0 not tagged NONE stays 0 beside a NONE value")
+DIM zeroLater AS MAP
+zeroLater{"n"} = 0
+OUTPUT.CAPTURE_BEGIN
+PRINT zeroLater
+Expect("{""n"": 0}", "a key assigned 0 prints 0")
+
+DIM onlyArr AS MAP = {"xs": [1, NONE]}
+OUTPUT.CAPTURE_BEGIN
+PRINT onlyArr
+Expect("{""xs"": [1, NONE]}", "an array of NONE cells inside a map still prints [1, NONE]")
+
+DIM parsed AS MAP = JSON.PARSE("{""k"": null, ""n"": 0}")
+OUTPUT.CAPTURE_BEGIN
+PRINT parsed
+Expect("{""k"": NONE, ""n"": 0}", "a map from JSON.PARSE with null still prints NONE, a 0 still 0")
+
+Check(INSTR(JSON.STRINGIFY$(mm), "null") >= 0, "JSON.STRINGIFY$ of the map still writes null")
+Check(INSTR(JSON.STRINGIFY$(mm), "NONE") < 0, "JSON.STRINGIFY$ of the map does not write NONE")
+
+OUTPUT.CAPTURE_BEGIN
+PRINT mm{"k"}
+Expect("NONE", "PRINT m{""k""} alone still prints NONE")
+Check(ISNONE(mm{"k"}), "ISNONE of the NONE value stays TRUE")
+Check(NOT ISNONE(plain{"z"}), "ISNONE of a 0 value stays FALSE")
+Check(ISNONE(later{"n"}), "ISNONE of NONE written over a 0 is TRUE")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

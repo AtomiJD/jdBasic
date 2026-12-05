@@ -1,0 +1,716 @@
+' A chain of nested user calls (FUNC, SUB, TYPE method, or a mix) up to 511
+' calls deep runs to its end on both backends; a deeper chain raises an error
+' TRY catches ("Stack overflow: recursion too deep" compiled, "Call stack
+' overflow (max 512 frames)" interpreted), and afterwards the depth is back at
+' the level of the TRY.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM visits AS INTEGER = 0
+DIM mixCalls AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC OverflowMessage() AS STRING
+    IF OS.FEATURE("INTERPRETER") THEN
+        RETURN "Call stack overflow (max 512 frames)"
+    ENDIF
+    RETURN "Stack overflow: recursion too deep"
+ENDFUNC
+
+SUB CheckOverflow(raised AS BOOLEAN, msg$ AS STRING, label$ AS STRING)
+    Check(raised, label$ + " raises an error that TRY catches")
+    Check(INSTR(msg$, OverflowMessage()) >= 0, label$ + " raises '" + OverflowMessage() + "' (got '" + msg$ + "')")
+ENDSUB
+
+TYPE Counter
+    steps AS INTEGER
+
+    FUNC CountDown(n AS INTEGER) AS INTEGER
+        IF n = 0 THEN RETURN 0
+        RETURN 1 + THIS.CountDown(n - 1)
+    ENDFUNC
+
+    FUNC MixM(n AS INTEGER) AS INTEGER
+        mixCalls = mixCalls + 1
+        IF n > 0 THEN RETURN MixF(n - 1)
+        RETURN 0
+    ENDFUNC
+ENDTYPE
+
+DIM walker AS Counter
+
+FUNC Deep(n AS INTEGER) AS INTEGER
+    IF n = 0 THEN RETURN 0
+    RETURN 1 + Deep(n - 1)
+ENDFUNC
+
+FUNC SumFrom(xs AS ARRAY, i AS INTEGER) AS INTEGER
+    IF i >= LEN(xs) THEN RETURN 0
+    RETURN xs[i] + SumFrom(xs, i + 1)
+ENDFUNC
+
+SUB Visit(n AS INTEGER)
+    IF n > 0 THEN
+        visits = visits + 1
+        Visit(n - 1)
+    ENDIF
+ENDSUB
+
+FUNC IsEven(n AS INTEGER) AS BOOLEAN
+    IF n = 0 THEN RETURN TRUE
+    RETURN IsOdd(n - 1)
+ENDFUNC
+
+FUNC IsOdd(n AS INTEGER) AS BOOLEAN
+    IF n = 0 THEN RETURN FALSE
+    RETURN IsEven(n - 1)
+ENDFUNC
+
+FUNC MixF(n AS INTEGER) AS INTEGER
+    mixCalls = mixCalls + 1
+    IF n > 0 THEN MixS(n - 1)
+    RETURN 0
+ENDFUNC
+
+SUB MixS(n AS INTEGER)
+    DIM ignored AS INTEGER = 0
+    mixCalls = mixCalls + 1
+    IF n > 0 THEN ignored = walker.MixM(n - 1)
+ENDSUB
+
+FUNC Tree(levels AS INTEGER) AS INTEGER
+    IF levels = 0 THEN RETURN 1
+    RETURN 1 + Tree(levels - 1) + Tree(levels - 1)
+ENDFUNC
+
+FUNC Forever(n AS INTEGER) AS INTEGER
+    RETURN 1 + Forever(n + 1)
+ENDFUNC
+
+FUNC HitsDeep(n AS INTEGER) AS INTEGER
+    STATIC DIM hits AS INTEGER = 0
+    hits = hits + 1
+    IF n = 0 THEN RETURN hits
+    RETURN HitsDeep(n - 1)
+ENDFUNC
+
+FUNC Heavy(n AS INTEGER) AS DOUBLE
+    DIM a AS DOUBLE = n
+    DIM b AS DOUBLE = a * 2
+    DIM c AS DOUBLE = b - a
+    DIM d AS DOUBLE = c + 1
+    DIM e AS DOUBLE = d * 3
+    DIM f AS DOUBLE = e - 3 * d
+    DIM g AS INTEGER = n MOD 7
+    DIM h AS INTEGER = g * g
+    DIM label$ AS STRING = "level " + STR$(n)
+    DIM cells AS ARRAY = [n, n + 1, n + 2]
+    DIM extra AS DOUBLE = f + h - g * g + LEN(label$) - LEN(label$) + cells[0] - n
+    IF n = 0 THEN RETURN extra
+    RETURN c + extra + Heavy(n - 1)
+ENDFUNC
+
+FUNC Half(n AS INTEGER) AS INTEGER
+    RETURN n \ 2
+ENDFUNC
+
+FUNC DeepFromFunc(n AS INTEGER) AS INTEGER
+    RETURN Deep(n)
+ENDFUNC
+
+FUNC SumFromFunc() AS INTEGER
+    DIM localXs AS ARRAY = IOTA(300)
+    RETURN SumFrom(localXs, 0)
+ENDFUNC
+
+FUNC VisitFromFunc(n AS INTEGER) AS INTEGER
+    visits = 0
+    Visit(n)
+    RETURN visits
+ENDFUNC
+
+FUNC CountDownFromFunc(n AS INTEGER) AS INTEGER
+    DIM c AS Counter
+    RETURN c.CountDown(n)
+ENDFUNC
+
+FUNC Hundreds() AS ARRAY
+    RETURN IOTA(300)
+ENDFUNC
+
+' Opens `level` frames, catches an overflow at that depth, then runs a
+' normal chain of `after` calls from the same depth.
+FUNC CatchAtDepth(level AS INTEGER, after AS INTEGER) AS STRING
+    DIM msg$ AS STRING = ""
+    DIM r AS INTEGER = -1
+    IF level > 0 THEN RETURN CatchAtDepth(level - 1, after)
+    TRY
+        r = Deep(100000)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    IF r <> -1 THEN RETURN "no error"
+    RETURN msg$ + "|" + STR$(Deep(after))
+ENDFUNC
+
+FUNC OverflowInFunc() AS STRING
+    DIM msg$ AS STRING = ""
+    DIM r AS INTEGER = -1
+    TRY
+        r = Deep(100000)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+DIM raised AS BOOLEAN = FALSE
+DIM msg$ AS STRING = ""
+DIM got AS INTEGER = 0
+DIM gotD AS DOUBLE = 0
+DIM depth AS INTEGER = 500
+DIM depths AS ARRAY = [500, 300, 510]
+DIM cfg AS MAP
+cfg{"depth"} = 500
+cfg{"values"} = IOTA(300)
+DIM xs AS ARRAY = IOTA(300)
+DIM nested AS ARRAY = [IOTA(10), IOTA(300)]
+DIM obj AS Counter
+DIM i AS INTEGER = 0
+DIM total AS INTEGER = 0
+DIM r$ AS STRING = ""
+DIM flag AS BOOLEAN = FALSE
+
+' ---- 1. recursive FUNC whose answer is used in an expression ----
+got = -1
+TRY
+    got = SumFrom(xs, 0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 45150, "SumFrom over a 300-element array answers 45150")
+got = -1
+TRY
+    got = SumFrom(IOTA(300), 0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 45150, "SumFrom over a 300-element literal IOTA(300) answers 45150")
+got = -1
+TRY
+    got = SumFrom(xs * 2, 0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 90300, "SumFrom over the expression xs * 2 (300 elements) answers 90300")
+got = -1
+TRY
+    got = SumFrom(Hundreds(), 0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 45150, "SumFrom over a 300-element array a FUNC answers gives 45150")
+got = -1
+TRY
+    got = SumFrom(nested[1], 0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 45150, "SumFrom over a 300-element array in an array cell answers 45150")
+got = -1
+TRY
+    got = SumFrom(cfg{"values"}, 0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 45150, "SumFrom over a 300-element array in a map field answers 45150")
+got = -1
+TRY
+    got = SumFromFunc()
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 45150, "SumFrom over a 300-element array from inside a FUNC answers 45150")
+got = -1
+TRY
+    got = SumFrom(IOTA(500), 0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 125250, "SumFrom over a 500-element array answers 125250")
+got = -1
+TRY
+    got = SumFrom(IOTA(510), 0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 130305, "SumFrom over a 510-element array (511 nested calls) answers 130305")
+got = -1
+TRY
+    got = SumFrom(xs, 299)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 300, "SumFrom from the last element answers 300")
+got = -1
+TRY
+    got = SumFrom([7], 0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 7, "SumFrom over a one-element array answers 7")
+got = -1
+TRY
+    got = SumFrom(nested[0], 0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 55, "SumFrom over a 10-element array cell answers 55")
+got = -1
+TRY
+    got = SumFrom(xs, 300)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 0, "SumFrom past the end answers 0")
+
+' ---- 1. Deep(n) at several depths, n in many forms ----
+got = -1
+TRY
+    got = Deep(0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 0, "Deep(0) answers 0")
+got = -1
+TRY
+    got = Deep(1)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 1, "Deep(1) answers 1")
+got = -1
+TRY
+    got = Deep(255)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 255, "Deep(255) answers 255")
+got = -1
+TRY
+    got = Deep(256)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 256, "Deep(256) (257 nested calls) answers 256")
+got = -1
+TRY
+    got = Deep(300)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 300, "Deep(300) answers 300")
+got = -1
+TRY
+    got = Deep(500)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 500, "Deep(500) with a literal answers 500")
+got = -1
+TRY
+    got = Deep(depth)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 500, "Deep(depth) with a variable 500 answers 500")
+got = -1
+TRY
+    got = Deep(250 * 2)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 500, "Deep(250 * 2) answers 500")
+got = -1
+TRY
+    got = Deep(Half(1000))
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 500, "Deep(Half(1000)) answers 500")
+got = -1
+TRY
+    got = Deep(depths[0])
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 500, "Deep(depths[0]) with the cell 500 answers 500")
+got = -1
+TRY
+    got = Deep(cfg{"depth"})
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 500, "Deep(cfg{""depth""}) with the field 500 answers 500")
+got = -1
+TRY
+    got = DeepFromFunc(500)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 500, "Deep(500) called from inside a FUNC answers 500")
+got = -1
+TRY
+    got = Deep(510)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 510, "Deep(510), 511 nested calls, answers 510")
+got = -1
+TRY
+    got = Deep(depths[2])
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 510, "Deep(depths[2]) with the last cell 510 answers 510")
+
+' ---- 1. a FUNC with many locals at 511 nested calls ----
+gotD = -1
+TRY
+    gotD = Heavy(510)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(gotD = 130305, "Heavy(510), a FUNC with many locals 511 calls deep, answers 130305")
+gotD = -1
+TRY
+    gotD = Heavy(300)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(gotD = 45150, "Heavy(300) answers 45150")
+
+' ---- 1. depth counts open calls, not total calls ----
+total = 0
+TRY
+    FOR i = 1 TO 10
+        total = total + Deep(300)
+    NEXT i
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(total = 3000, "ten Deep(300) chains in a row (3000 calls) answer 3000")
+got = -1
+TRY
+    got = Tree(10)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 2047, "Tree(10), 2047 calls but 11 open at once, answers 2047")
+got = -1
+TRY
+    got = HitsDeep(500)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 501, "a STATIC counter in a 501-call chain counts 501")
+flag = FALSE
+TRY
+    flag = IsEven(500)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(flag, "IsEven(500) through 501 mutually recursive calls is TRUE")
+flag = TRUE
+TRY
+    flag = IsOdd(500)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(NOT flag, "IsOdd(500) through 501 mutually recursive calls is FALSE")
+
+' ---- 1. recursive SUB ----
+visits = 0
+TRY
+    Visit(500)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(visits = 500, "Visit(500) runs 500 times")
+visits = 0
+TRY
+    Visit(depth)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(visits = 500, "Visit(depth) with a variable 500 runs 500 times")
+visits = 0
+TRY
+    Visit(depths[0])
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(visits = 500, "Visit(depths[0]) runs 500 times")
+visits = 0
+TRY
+    Visit(cfg{"depth"})
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(visits = 500, "Visit(cfg{""depth""}) runs 500 times")
+visits = 0
+TRY
+    Visit(Half(1000))
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(visits = 500, "Visit(Half(1000)) runs 500 times")
+visits = 0
+TRY
+    Visit(510)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(visits = 510, "Visit(510), 511 nested calls, runs 510 times")
+got = -1
+TRY
+    got = VisitFromFunc(500)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 500, "Visit(500) from inside a FUNC runs 500 times")
+visits = 0
+TRY
+    Visit(1)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(visits = 1, "Visit(1) runs once")
+visits = 0
+TRY
+    Visit(0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(visits = 0, "Visit(0) runs no time")
+
+' ---- 1. recursive method ----
+got = -1
+TRY
+    got = obj.CountDown(400)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 400, "THIS.CountDown(400) answers 400")
+got = -1
+TRY
+    got = obj.CountDown(500)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 500, "THIS.CountDown(500) answers 500")
+got = -1
+TRY
+    got = obj.CountDown(depth)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 500, "THIS.CountDown(depth) with a variable 500 answers 500")
+got = -1
+TRY
+    got = obj.CountDown(depths[1] + 100)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 400, "THIS.CountDown(depths[1] + 100) answers 400")
+got = -1
+TRY
+    got = obj.CountDown(cfg{"depth"})
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 500, "THIS.CountDown(cfg{""depth""}) answers 500")
+got = -1
+TRY
+    got = CountDownFromFunc(400)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 400, "THIS.CountDown(400) from inside a FUNC answers 400")
+got = -1
+TRY
+    got = obj.CountDown(0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 0, "THIS.CountDown(0) answers 0")
+
+' ---- 1. a mix of FUNC, SUB and method ----
+mixCalls = 0
+got = -1
+TRY
+    got = MixF(499)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(mixCalls = 500, "a FUNC -> SUB -> method chain 500 calls deep runs 500 calls")
+mixCalls = 0
+got = -1
+TRY
+    got = MixF(510)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(mixCalls = 511, "a FUNC -> SUB -> method chain 511 calls deep runs 511 calls")
+
+' ---- 2. deeper than the limit raises, TRY catches ----
+raised = FALSE
+msg$ = ""
+TRY
+    got = Deep(100000)
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckOverflow(raised, msg$, "Deep(100000)")
+
+raised = FALSE
+msg$ = ""
+TRY
+    got = Forever(0)
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckOverflow(raised, msg$, "a FUNC recursing without end")
+
+raised = FALSE
+msg$ = ""
+visits = 0
+TRY
+    Visit(100000)
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckOverflow(raised, msg$, "Visit(100000)")
+
+raised = FALSE
+msg$ = ""
+TRY
+    got = obj.CountDown(100000)
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckOverflow(raised, msg$, "THIS.CountDown(100000)")
+
+raised = FALSE
+msg$ = ""
+TRY
+    got = SumFrom(IOTA(100000), 0)
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckOverflow(raised, msg$, "SumFrom over a 100000-element array")
+
+raised = FALSE
+msg$ = ""
+mixCalls = 0
+TRY
+    got = MixF(100000)
+CATCH
+    raised = TRUE
+    msg$ = ERRMSG$
+ENDTRY
+CheckOverflow(raised, msg$, "a FUNC -> SUB -> method chain of 100000")
+
+msg$ = OverflowInFunc()
+Check(INSTR(msg$, OverflowMessage()) >= 0, "Deep(100000) caught inside a FUNC raises '" + OverflowMessage() + "' (got '" + msg$ + "')")
+
+' ---- 3. after a caught overflow the depth is back at the TRY ----
+visits = 0
+TRY
+    Visit(100000)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+visits = 0
+TRY
+    Visit(10)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(visits = 10, "Visit(10) after a caught Visit(100000) runs 10 times")
+visits = 0
+TRY
+    Visit(500)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(visits = 500, "Visit(500) after a caught Visit(100000) runs 500 times")
+got = -1
+TRY
+    got = Deep(500)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 500, "Deep(500) after a caught overflow answers 500")
+got = -1
+TRY
+    got = obj.CountDown(400)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 400, "THIS.CountDown(400) after a caught overflow answers 400")
+
+FOR i = 1 TO 20
+    TRY
+        got = Deep(100000)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+NEXT i
+got = -1
+TRY
+    got = Deep(500)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 500, "Deep(500) after 20 caught overflows answers 500")
+got = -1
+TRY
+    got = SumFrom(xs, 0)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(got = 45150, "SumFrom over 300 elements after 20 caught overflows answers 45150")
+
+r$ = ""
+TRY
+    r$ = CatchAtDepth(100, 300)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(INSTR(r$, OverflowMessage()) >= 0, "an overflow caught 101 calls deep raises '" + OverflowMessage() + "' (got '" + r$ + "')")
+Check(INSTR(r$, "|300") >= 0, "Deep(300) right after an overflow caught 101 calls deep answers 300 (got '" + r$ + "')")
+r$ = ""
+TRY
+    r$ = CatchAtDepth(0, 10)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(INSTR(r$, "|10") >= 0, "Deep(10) right after an overflow caught 1 call deep answers 10 (got '" + r$ + "')")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

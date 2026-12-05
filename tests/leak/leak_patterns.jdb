@@ -630,6 +630,18 @@ ELSEIF pattern$ = "is_tests" THEN
         IF ISNUM(sink$ + "x") THEN total = total + 1
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
+ELSEIF pattern$ = "reverse_str" THEN
+    ' REVERSE$ of a text, of an array of texts and of a cell of either kind
+    DIM revNames AS ARRAY = ["ab", "cd", "ef"]
+    DIM revGrid AS ARRAY = [["ab", "cd"], ["gh"]]
+    DIM revOut AS ARRAY = []
+    FOR i = 1 TO passes
+        revOut = REVERSE$(revNames)
+        total = total + LEN(revOut) + LEN(REVERSE$(revNames))
+        sink$ = REVERSE$("row " + STR$(i)) + REVERSE$(revNames[0])
+        sink$ = REVERSE$(revGrid[0])[0]
+        IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
+    NEXT i
 ELSE
     FOR i = 1 TO passes
         total = total + i * 0.5
