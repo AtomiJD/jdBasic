@@ -1,0 +1,1206 @@
+' SCENE.MODEL("text", ...): letters with a thickness from the outlines of a
+' TrueType font. The checks know no numbers of the font: they compare one
+' result with another (a step measured from "H" to "HH", a line height
+' measured from two lines) and read "vertices", "triangles", "bounds",
+' "positions", "normals", "uvs" and "indices" of the geometry. A few
+' pictures are drawn with SCENE.SNAPSHOT into tmp/; damaged copies of the
+' font are written there too, and all files are removed at the end.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+DIM stPath$ AS STRING = ""
+
+DIM boxLeft AS INTEGER = 0
+DIM boxRight AS INTEGER = 0
+DIM boxTop AS INTEGER = 0
+DIM boxBottom AS INTEGER = 0
+DIM boxCount AS INTEGER = 0
+
+' What Measure found in the geometry it read last.
+DIM mVolume AS DOUBLE = 0
+DIM mFrontArea AS DOUBLE = 0
+DIM mBackArea AS DOUBLE = 0
+DIM mFrontTris AS INTEGER = 0
+DIM mBackTris AS INTEGER = 0
+DIM mFaceNormalBad AS INTEGER = 0
+DIM mWindingBad AS INTEGER = 0
+DIM mWallNzMax AS DOUBLE = 0
+DIM mNotUnit AS INTEGER = 0
+DIM mSlanted AS INTEGER = 0
+DIM mUvOutside AS INTEGER = 0
+DIM mFaceUvBad AS INTEGER = 0
+
+' What Sides found: the box around the vertices it was asked for.
+DIM sMinX AS DOUBLE = 0
+DIM sMaxX AS DOUBLE = 0
+DIM sMinY AS DOUBLE = 0
+DIM sMaxY AS DOUBLE = 0
+DIM sCount AS INTEGER = 0
+
+DIM fontFile$ AS STRING = "build_test/jdbasic_default.ttf"
+DIM lineFeed$ AS STRING = CHR$(10)
+DIM bgTint AS ARRAY = [10, 20, 30]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' got is want, give or take tol.
+SUB Near(got AS DOUBLE, want AS DOUBLE, tol AS DOUBLE, label$)
+    DIM ok AS BOOLEAN = ABS(got - want) <= tol
+    IF NOT ok THEN PRINT "  got: "; got; " want: "; want
+    Check(ok, label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/text_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+FUNC IsRgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+ENDFUNC
+
+' Finds the pixels of the picture read last of which a channel is more than
+' 8 away from the colour ground: their number in boxCount, the columns and
+' rows they span in boxLeft, boxRight, boxTop and boxBottom.
+SUB LitBox(ground AS ARRAY)
+    boxLeft = 9999
+    boxRight = -1
+    boxTop = 9999
+    boxBottom = -1
+    boxCount = 0
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM at AS INTEGER
+    DIM r0 AS INTEGER = CINT(ground[0])
+    DIM g0 AS INTEGER = CINT(ground[1])
+    DIM b0 AS INTEGER = CINT(ground[2])
+    FOR ry = 0 TO picH - 1
+        FOR cx = 0 TO picW - 1
+            at = (ry * picW + cx) * picN
+            IF ABS(CINT(picPx[at]) - r0) > 8 ORELSE ABS(CINT(picPx[at + 1]) - g0) > 8 ORELSE ABS(CINT(picPx[at + 2]) - b0) > 8 THEN
+                boxCount = boxCount + 1
+                IF cx < boxLeft THEN boxLeft = cx
+                IF cx > boxRight THEN boxRight = cx
+                IF ry < boxTop THEN boxTop = ry
+                IF ry > boxBottom THEN boxBottom = ry
+            ENDIF
+        NEXT cx
+    NEXT ry
+ENDSUB
+
+' How many pixels of the picture read last are within slack of the colour.
+FUNC CountOf(want AS ARRAY, slack AS INTEGER) AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM at AS INTEGER
+    DIM r0 AS INTEGER = CINT(want[0])
+    DIM g0 AS INTEGER = CINT(want[1])
+    DIM b0 AS INTEGER = CINT(want[2])
+    FOR i = 0 TO picW * picH - 1
+        at = i * picN
+        IF ABS(CINT(picPx[at]) - r0) <= slack ANDALSO ABS(CINT(picPx[at + 1]) - g0) <= slack ANDALSO ABS(CINT(picPx[at + 2]) - b0) <= slack THEN n = n + 1
+    NEXT i
+    RETURN n
+ENDFUNC
+
+' How many pixels of the picture read last have a blue within slack of want.
+FUNC BlueCount(want AS INTEGER, slack AS INTEGER) AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM at AS INTEGER
+    FOR i = 0 TO picW * picH - 1
+        at = i * picN
+        IF ABS(CINT(picPx[at + 2]) - want) <= slack THEN n = n + 1
+    NEXT i
+    RETURN n
+ENDFUNC
+
+' ---- making and reading a geometry ----
+
+FUNC Letters(msg$) AS INTEGER
+    DIM made AS INTEGER = SCENE.MODEL("text", {"text": msg$})
+    RETURN made
+ENDFUNC
+
+' Letters with one more option.
+FUNC LettersWith(msg$, optName$, given AS VARIANT) AS INTEGER
+    DIM opts AS MAP = {"text": msg$}
+    opts{optName$} = given
+    DIM made AS INTEGER = SCENE.MODEL("text", opts)
+    RETURN made
+ENDFUNC
+
+FUNC ModelError$(opts AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM made AS INTEGER = 0
+    TRY
+        made = SCENE.MODEL("text", opts)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC OptionError$(msg$, optName$, given AS VARIANT) AS STRING
+    DIM opts AS MAP = {"text": msg$}
+    opts{optName$} = given
+    RETURN ModelError$(opts)
+ENDFUNC
+
+' An error was raised, and its message starts with the name of the builtin.
+SUB Refused(msg$, label$)
+    DIM ok AS BOOLEAN = msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, "SCENE.MODEL")
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, label$)
+ENDSUB
+
+SUB Taken(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    RETURN CDBL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM got AS STRING = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+' One number of "bounds": 0 min x, 1 min y, 2 min z, 3 max x, 4 max y, 5 max z.
+FUNC Edge(h AS INTEGER, which AS INTEGER) AS DOUBLE
+    DIM bb AS ARRAY = SCENE.GET(h, "bounds")
+    IF LEN(bb) <> 6 THEN
+        PRINT "  bounds has "; LEN(bb); " numbers"
+        RETURN -99999
+    ENDIF
+    RETURN CDBL(bb[which])
+ENDFUNC
+
+FUNC WideOf(h AS INTEGER) AS DOUBLE
+    RETURN Edge(h, 3) - Edge(h, 0)
+ENDFUNC
+
+FUNC TallOf(h AS INTEGER) AS DOUBLE
+    RETURN Edge(h, 4) - Edge(h, 1)
+ENDFUNC
+
+' TRUE when both geometries have the same positions, each within tol.
+FUNC SamePlaces(gA AS INTEGER, gB AS INTEGER, tol AS DOUBLE) AS BOOLEAN
+    DIM pa AS ARRAY = SCENE.GET(gA, "positions")
+    DIM pb AS ARRAY = SCENE.GET(gB, "positions")
+    IF LEN(pa) <> LEN(pb) ORELSE LEN(pa) = 0 THEN
+        PRINT "  positions: "; LEN(pa); " numbers against "; LEN(pb)
+        RETURN FALSE
+    ENDIF
+    DIM i AS INTEGER
+    DIM bad AS INTEGER = 0
+    FOR i = 0 TO LEN(pa) - 1
+        IF ABS(CDBL(pa[i]) - CDBL(pb[i])) > tol THEN bad = bad + 1
+    NEXT i
+    IF bad > 0 THEN PRINT "  positions that differ: "; bad; " of "; LEN(pa)
+    RETURN bad = 0
+ENDFUNC
+
+' The box in x and y around the vertices of a geometry whose y lies from
+' yFrom up to yTo, into sMinX, sMaxX, sMinY, sMaxY, their number into sCount.
+SUB Sides(h AS INTEGER, yFrom AS DOUBLE, yTo AS DOUBLE)
+    DIM p AS ARRAY = SCENE.GET(h, "positions")
+    DIM i AS INTEGER
+    DIM x AS DOUBLE
+    DIM y AS DOUBLE
+    sMinX = 1e30
+    sMaxX = -1e30
+    sMinY = 1e30
+    sMaxY = -1e30
+    sCount = 0
+    FOR i = 0 TO INT(LEN(p) / 3) - 1
+        x = CDBL(p[i * 3])
+        y = CDBL(p[i * 3 + 1])
+        IF y >= yFrom ANDALSO y <= yTo THEN
+            sCount = sCount + 1
+            IF x < sMinX THEN sMinX = x
+            IF x > sMaxX THEN sMaxX = x
+            IF y < sMinY THEN sMinY = y
+            IF y > sMaxY THEN sMaxY = y
+        ENDIF
+    NEXT i
+ENDSUB
+
+' The box in x and y around the vertices at the height zAt, as Sides.
+SUB SidesAtZ(h AS INTEGER, zAt AS DOUBLE)
+    DIM p AS ARRAY = SCENE.GET(h, "positions")
+    DIM i AS INTEGER
+    DIM x AS DOUBLE
+    DIM y AS DOUBLE
+    sMinX = 1e30
+    sMaxX = -1e30
+    sMinY = 1e30
+    sMaxY = -1e30
+    sCount = 0
+    FOR i = 0 TO INT(LEN(p) / 3) - 1
+        IF ABS(CDBL(p[i * 3 + 2]) - zAt) < 0.00001 THEN
+            x = CDBL(p[i * 3])
+            y = CDBL(p[i * 3 + 1])
+            sCount = sCount + 1
+            IF x < sMinX THEN sMinX = x
+            IF x > sMaxX THEN sMaxX = x
+            IF y < sMinY THEN sMinY = y
+            IF y > sMaxY THEN sMaxY = y
+        ENDIF
+    NEXT i
+ENDSUB
+
+' The different z of the vertices, rounded to 5 places, smallest first.
+FUNC Heights(h AS INTEGER) AS ARRAY
+    DIM p AS ARRAY = SCENE.GET(h, "positions")
+    DIM zs AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 0 TO INT(LEN(p) / 3) - 1
+        zs = APPEND(zs, ROUND(CDBL(p[i * 3 + 2]), 5))
+    NEXT i
+    RETURN SORT(UNIQUE(zs))
+ENDFUNC
+
+FUNC SameList(got AS ARRAY, want AS ARRAY, tol AS DOUBLE) AS BOOLEAN
+    DIM ok AS BOOLEAN = LEN(got) = LEN(want)
+    DIM i AS INTEGER
+    IF ok THEN
+        FOR i = 0 TO LEN(want) - 1
+            IF ABS(CDBL(got[i]) - CDBL(want[i])) > tol THEN ok = FALSE
+        NEXT i
+    ENDIF
+    IF NOT ok THEN PRINT "  got: "; got; " want: "; want
+    RETURN ok
+ENDFUNC
+
+' Reads the triangles of a geometry whose front is at z = deep and whose
+' back is at z = 0. A triangle with its three corners at z = deep is a front
+' triangle, one with all three at z = 0 a back triangle, any other a wall.
+'   mVolume         the sum of the signed tetrahedra of all triangles
+'   mFrontArea, mBackArea, mFrontTris, mBackTris
+'   mWindingBad     front triangles that do not turn toward +z, back ones not toward -z
+'   mFaceNormalBad  corners of front triangles whose normal is not (0, 0, 1),
+'                   of back triangles not (0, 0, -1), within 0.001
+'   mWallNzMax      the largest z part of a normal at a corner of a wall
+'   mSlanted        corners of walls whose normal has a z part of 0.7071 or
+'                   -0.7071, within 0.01
+'   mNotUnit        normals whose length is not 1 within 0.001
+'   mUvOutside      texture coordinates outside 0 to 1
+'   mFaceUvBad      corners of front and back triangles whose u and v are not
+'                   x and y measured across the box of the geometry, within 0.001
+SUB Measure(h AS INTEGER, deep AS DOUBLE)
+    DIM p AS ARRAY = SCENE.GET(h, "positions")
+    DIM nn AS ARRAY = SCENE.GET(h, "normals")
+    DIM uv AS ARRAY = SCENE.GET(h, "uvs")
+    DIM idx AS ARRAY = SCENE.GET(h, "indices")
+    DIM bb AS ARRAY = SCENE.GET(h, "bounds")
+    DIM nVerts AS INTEGER = INT(LEN(p) / 3)
+    DIM nTris AS INTEGER = INT(LEN(idx) / 3)
+    DIM listed AS BOOLEAN = LEN(idx) > 0
+    IF NOT listed THEN nTris = INT(nVerts / 3)
+    mVolume = 0
+    mFrontArea = 0
+    mBackArea = 0
+    mFrontTris = 0
+    mBackTris = 0
+    mFaceNormalBad = 0
+    mWindingBad = 0
+    mWallNzMax = 0
+    mNotUnit = 0
+    mSlanted = 0
+    mUvOutside = 0
+    mFaceUvBad = 0
+    DIM i AS INTEGER
+    DIM k AS INTEGER
+    DIM lenN AS DOUBLE
+    FOR i = 0 TO nVerts - 1
+        lenN = SQR(CDBL(nn[i * 3]) * CDBL(nn[i * 3]) + CDBL(nn[i * 3 + 1]) * CDBL(nn[i * 3 + 1]) + CDBL(nn[i * 3 + 2]) * CDBL(nn[i * 3 + 2]))
+        IF ABS(lenN - 1) > 0.001 THEN mNotUnit = mNotUnit + 1
+        IF CDBL(uv[i * 2]) < 0 ORELSE CDBL(uv[i * 2]) > 1 ORELSE CDBL(uv[i * 2 + 1]) < 0 ORELSE CDBL(uv[i * 2 + 1]) > 1 THEN mUvOutside = mUvOutside + 1
+    NEXT i
+    DIM spanX AS DOUBLE = CDBL(bb[3]) - CDBL(bb[0])
+    DIM spanY AS DOUBLE = CDBL(bb[4]) - CDBL(bb[1])
+    DIM corner AS ARRAY = [0, 0, 0]
+    DIM ax AS DOUBLE
+    DIM ay AS DOUBLE
+    DIM az AS DOUBLE
+    DIM bx AS DOUBLE
+    DIM by AS DOUBLE
+    DIM bz AS DOUBLE
+    DIM cx AS DOUBLE
+    DIM cy AS DOUBLE
+    DIM cz AS DOUBLE
+    DIM crossX AS DOUBLE
+    DIM crossY AS DOUBLE
+    DIM crossZ AS DOUBLE
+    DIM kindOfTri AS INTEGER
+    DIM v AS INTEGER
+    DIM nz AS DOUBLE
+    DIM wantNz AS DOUBLE
+    FOR i = 0 TO nTris - 1
+        FOR k = 0 TO 2
+            IF listed THEN
+                corner[k] = CINT(idx[i * 3 + k])
+            ELSE
+                corner[k] = i * 3 + k
+            ENDIF
+        NEXT k
+        v = CINT(corner[0])
+        ax = CDBL(p[v * 3])
+        ay = CDBL(p[v * 3 + 1])
+        az = CDBL(p[v * 3 + 2])
+        v = CINT(corner[1])
+        bx = CDBL(p[v * 3])
+        by = CDBL(p[v * 3 + 1])
+        bz = CDBL(p[v * 3 + 2])
+        v = CINT(corner[2])
+        cx = CDBL(p[v * 3])
+        cy = CDBL(p[v * 3 + 1])
+        cz = CDBL(p[v * 3 + 2])
+        mVolume = mVolume + (ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)) / 6
+        crossX = (by - ay) * (cz - az) - (bz - az) * (cy - ay)
+        crossY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az)
+        crossZ = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+        kindOfTri = 0
+        IF ABS(az - deep) < 0.00001 ANDALSO ABS(bz - deep) < 0.00001 ANDALSO ABS(cz - deep) < 0.00001 THEN kindOfTri = 1
+        IF ABS(az) < 0.00001 ANDALSO ABS(bz) < 0.00001 ANDALSO ABS(cz) < 0.00001 THEN kindOfTri = -1
+        IF kindOfTri = 1 THEN
+            mFrontTris = mFrontTris + 1
+            mFrontArea = mFrontArea + SQR(crossX * crossX + crossY * crossY + crossZ * crossZ) / 2
+            IF crossZ <= 0 THEN mWindingBad = mWindingBad + 1
+        ENDIF
+        IF kindOfTri = -1 THEN
+            mBackTris = mBackTris + 1
+            mBackArea = mBackArea + SQR(crossX * crossX + crossY * crossY + crossZ * crossZ) / 2
+            IF crossZ >= 0 THEN mWindingBad = mWindingBad + 1
+        ENDIF
+        FOR k = 0 TO 2
+            v = CINT(corner[k])
+            nz = CDBL(nn[v * 3 + 2])
+            IF kindOfTri = 0 THEN
+                IF ABS(nz) > mWallNzMax THEN mWallNzMax = ABS(nz)
+                IF ABS(ABS(nz) - 0.7071) < 0.01 THEN mSlanted = mSlanted + 1
+            ELSE
+                wantNz = kindOfTri
+                IF ABS(nz - wantNz) > 0.001 ORELSE ABS(CDBL(nn[v * 3])) > 0.001 ORELSE ABS(CDBL(nn[v * 3 + 1])) > 0.001 THEN mFaceNormalBad = mFaceNormalBad + 1
+                IF ABS(CDBL(uv[v * 2]) - (CDBL(p[v * 3]) - CDBL(bb[0])) / spanX) > 0.001 ORELSE ABS(CDBL(uv[v * 2 + 1]) - (CDBL(p[v * 3 + 1]) - CDBL(bb[1])) / spanY) > 0.001 THEN mFaceUvBad = mFaceUvBad + 1
+            ENDIF
+        NEXT k
+    NEXT i
+ENDSUB
+
+' ---- values in several forms ----
+
+FUNC Half() AS DOUBLE
+    RETURN 0.5
+ENDFUNC
+
+FUNC WordOf$() AS STRING
+    RETURN "H"
+ENDFUNC
+
+FUNC DeepLetters(deep AS DOUBLE) AS INTEGER
+    DIM made AS INTEGER = SCENE.MODEL("text", {"text": "H", "depth": deep})
+    RETURN made
+ENDFUNC
+
+' ---- the result is a geometry; depth, size and the baseline ----
+
+SUB Basics()
+    DIM h AS INTEGER = Letters("H")
+    Check(GetText$(h, "kind") = "geometry", "SCENE.MODEL(text) answers a new geometry of the kind geometry")
+    DIM nVerts AS DOUBLE = GetNum(h, "vertices")
+    DIM nTris AS DOUBLE = GetNum(h, "triangles")
+    Check(nVerts >= 8 ANDALSO nTris >= 12, "the letter H has vertices and triangles: at least those of a block")
+    Check(LEN(GetArr(h, "positions")) = nVerts * 3 ANDALSO LEN(GetArr(h, "normals")) = nVerts * 3 ANDALSO LEN(GetArr(h, "uvs")) = nVerts * 2, "positions, normals and uvs are filled in for every vertex")
+    DIM idx AS ARRAY = GetArr(h, "indices")
+    Check(LEN(idx) = nTris * 3 ANDALSO LEN(idx) > 0, "indices are filled in, three for each triangle")
+    Check(MIN(idx) >= 0 ANDALSO MAX(idx) < nVerts, "every index names a vertex that is there")
+    DIM other AS INTEGER = Letters("H")
+    Check(other <> h ANDALSO SamePlaces(h, other, 0), "the same options give a new geometry with the same positions")
+
+    ' depth
+    Near(Edge(h, 2), 0, 0.000001, "the letters lie between z = 0 ...")
+    Near(Edge(h, 5), 0.2, 0.000001, "... and z = depth, 0.2 at the start")
+    DIM deepOne AS INTEGER = LettersWith("H", "depth", 0.5)
+    Check(ABS(Edge(deepOne, 2)) < 0.000001 ANDALSO ABS(Edge(deepOne, 5) - 0.5) < 0.000001, "with depth 0.5 they lie between z = 0 and z = 0.5")
+    DIM deepVar AS DOUBLE = 0.75
+    Near(Edge(LettersWith("H", "depth", deepVar), 5), 0.75, 0.000001, "depth from a variable")
+    Near(Edge(LettersWith("H", "depth", deepVar * 2), 5), 1.5, 0.000001, "depth from an expression")
+    Near(Edge(LettersWith("H", "depth", Half()), 5), 0.5, 0.000001, "depth from the answer of a function")
+    DIM cells AS ARRAY = [0.25, 3]
+    Near(Edge(LettersWith("H", "depth", cells[1]), 5), 3, 0.000001, "depth from the cell of an array")
+    DIM opts AS MAP = {"deep": 0.125, "word": "H"}
+    Near(Edge(LettersWith("H", "depth", opts{"deep"}), 5), 0.125, 0.000001, "depth from the field of a map")
+    Near(Edge(DeepLetters(0.375), 5), 0.375, 0.000001, "depth given inside a FUNC")
+    Check(SamePlaces(LettersWith("H", "depth", 0.2), h, 0), "depth 0.2 written out gives the positions of the start")
+    Check(ABS(WideOf(deepOne) - WideOf(h)) < 0.000001 ANDALSO ABS(TallOf(deepOne) - TallOf(h)) < 0.000001 ANDALSO GetNum(deepOne, "vertices") = nVerts, "another depth changes neither width nor height nor the number of vertices")
+
+    ' the text in several forms
+    DIM word$ AS STRING = "H"
+    Check(SamePlaces(Letters(word$), h, 0), "the text from a variable")
+    Check(SamePlaces(Letters(WordOf$()), h, 0), "the text from the answer of a function")
+    Check(SamePlaces(Letters(opts{"word"}), h, 0), "the text from the field of a map")
+    Check(SamePlaces(Letters(LEFT$("Hxyz", 1)), h, 0), "the text from an expression")
+
+    ' the baseline
+    DIM wide AS DOUBLE = WideOf(h)
+    DIM tall AS DOUBLE = TallOf(h)
+    Check(wide > 0.1 ANDALSO wide < 1.5 ANDALSO tall > 0.3 ANDALSO tall < 1.5, "size 1 is the em of the font: the letter H is between 0.1 and 1.5 wide and between 0.3 and 1.5 high")
+    Check(ABS(Edge(h, 1)) <= 0.03, "the first line stands on y = 0, its baseline: the foot of H is within 0.03 of it")
+    Check(Edge(h, 0) > -0.2 ANDALSO Edge(h, 0) < 0.4, "a line begins at x = 0 with left: H begins within a part of the size from it")
+    DIM lowG AS INTEGER = Letters("g")
+    DIM lowP AS INTEGER = Letters("p")
+    Check(Edge(lowG, 1) < -0.05 ANDALSO Edge(lowP, 1) < -0.05, "g and p reach below the baseline")
+    Check(Edge(lowG, 4) < Edge(h, 4) + 0.05, "g is not higher than H")
+    DIM both AS INTEGER = Letters("Hg")
+    Check(ABS(Edge(both, 1) - Edge(lowG, 1)) < 0.00001 ANDALSO ABS(Edge(both, 4) - MAX([Edge(h, 4), Edge(lowG, 4)])) < 0.00001, "Hg reaches as low as g and as high as the higher of the two")
+
+    ' size
+    DIM big AS INTEGER = LettersWith("Hg", "size", 2)
+    DIM i AS INTEGER
+    DIM bad AS INTEGER = 0
+    FOR i = 0 TO 4
+        IF i <> 2 ANDALSO ABS(Edge(big, i) - 2 * Edge(both, i)) > 0.0001 THEN bad = bad + 1
+    NEXT i
+    Check(bad = 0, "all measures grow with size: the bounds of size 2 in x and y are twice those of size 1")
+    Check(ABS(Edge(big, 5) - 0.2) < 0.000001 ANDALSO ABS(Edge(big, 2)) < 0.000001, "depth is its own option: with size 2 the letters still lie between z = 0 and z = 0.2")
+    Check(GetNum(big, "vertices") = GetNum(both, "vertices") ANDALSO GetNum(big, "triangles") = GetNum(both, "triangles"), "size changes neither the number of vertices nor of triangles")
+    DIM small AS INTEGER = LettersWith("Hg", "size", 0.25)
+    bad = 0
+    FOR i = 0 TO 4
+        IF i <> 2 ANDALSO ABS(Edge(small, i) - 0.25 * Edge(both, i)) > 0.0001 THEN bad = bad + 1
+    NEXT i
+    Check(bad = 0, "the bounds of size 0.25 are a quarter of those of size 1")
+    Check(SamePlaces(LettersWith("Hg", "size", 1), both, 0), "size 1 written out gives the positions of the start")
+ENDSUB
+
+' ---- steps, spacing and blanks ----
+
+SUB Steps()
+    DIM one AS INTEGER = Letters("H")
+    DIM two AS INTEGER = Letters("HH")
+    DIM three AS INTEGER = Letters("HHH")
+    DIM stepW AS DOUBLE = Edge(two, 3) - Edge(one, 3)
+    Check(stepW > WideOf(one) * 0.5 ANDALSO stepW < 2, "HH is wider than H by one step, and the step is more than half the width of H")
+    Near(Edge(three, 3) - Edge(two, 3), stepW, 0.0001, "a third H adds the same step again")
+    Check(ABS(Edge(two, 0) - Edge(one, 0)) < 0.00001 ANDALSO ABS(Edge(three, 0) - Edge(one, 0)) < 0.00001, "H, HH and HHH begin at the same x")
+    Check(ABS(Edge(two, 1) - Edge(one, 1)) < 0.00001 ANDALSO ABS(Edge(two, 4) - Edge(one, 4)) < 0.00001, "and have the same foot and head")
+    Check(GetNum(two, "vertices") = 2 * GetNum(one, "vertices") ANDALSO GetNum(three, "triangles") = 3 * GetNum(one, "triangles"), "HH has twice the vertices of H and HHH three times its triangles")
+    DIM stepA AS DOUBLE = Edge(Letters("AA"), 3) - Edge(Letters("A"), 3)
+    Near(Edge(Letters("AVA"), 3) - Edge(Letters("VA"), 3), stepA, 0.0001, "there is no kerning: an A before VA moves it by the step A has before another A")
+
+    ' spacing
+    DIM spaced AS INTEGER = LettersWith("HH", "spacing", 0.5)
+    Near(Edge(spaced, 3) - Edge(two, 3), 0.5, 0.0001, "spacing 0.5 adds size * spacing to the step after a character: the second H is 0.5 further")
+    Near(Edge(spaced, 0), Edge(two, 0), 0.00001, "the first character stays where it was")
+    Near(Edge(LettersWith("HHH", "spacing", 0.5), 3) - Edge(three, 3), 1, 0.0001, "after every character: the third H is 2 x 0.5 further")
+    Near(Edge(LettersWith("HH", "spacing", -0.1), 3) - Edge(two, 3), -0.1, 0.0001, "spacing may be below 0: -0.1 brings the second H 0.1 nearer")
+    Check(SamePlaces(LettersWith("HH", "spacing", 0), two, 0), "spacing 0 written out gives the positions of the start")
+    Check(SamePlaces(LettersWith("H", "spacing", 0.5), one, 0), "with one character and left, spacing moves nothing")
+    DIM opts AS MAP = {"text": "HH", "size": 2, "spacing": 0.25}
+    DIM bigSpaced AS INTEGER = SCENE.MODEL("text", opts)
+    Near(Edge(bigSpaced, 3) - 2 * Edge(two, 3), 0.5, 0.0002, "in parts of the size: with size 2 the spacing 0.25 adds 0.5")
+
+    ' blanks
+    DIM gapped AS INTEGER = Letters("H H")
+    DIM blankW AS DOUBLE = Edge(gapped, 3) - Edge(two, 3)
+    Check(blankW > 0.01 ANDALSO blankW < 2, "a blank has a step of its own: H H is wider than HH")
+    Near(Edge(Letters("H  H"), 3) - Edge(gapped, 3), blankW, 0.0001, "a second blank adds the same step again")
+    Check(GetNum(gapped, "vertices") = 2 * GetNum(one, "vertices"), "a blank draws nothing: H H has the vertices of two H")
+    Check(SamePlaces(Letters("H "), one, 0), "a blank at the end of a line of left text changes nothing")
+    Sides(Letters(" H"), -100, 100)
+    Near(sMinX - Edge(one, 0), blankW, 0.0001, "a blank at the start moves the H by the step of the blank")
+    Near(Edge(LettersWith("H H", "spacing", 0.5), 3) - Edge(gapped, 3), 1, 0.0001, "spacing is added after a blank too: H blank H with 0.5 is 1 wider")
+ENDSUB
+
+' ---- lines and align ----
+
+SUB Lines()
+    DIM one AS INTEGER = Letters("H")
+    DIM footOne AS DOUBLE = Edge(one, 1)
+    DIM headOne AS DOUBLE = Edge(one, 4)
+    DIM two AS INTEGER = Letters("H" + lineFeed$ + "H")
+    DIM lineH AS DOUBLE = footOne - Edge(two, 1)
+    Check(lineH > TallOf(one) ANDALSO lineH < 3, "CHR$(10) starts a new line: the second H stands a line height lower, more than the height of H")
+    Near(Edge(two, 4), headOne, 0.00001, "the first line stays on its baseline")
+    Check(ABS(Edge(two, 0) - Edge(one, 0)) < 0.00001 ANDALSO ABS(Edge(two, 3) - Edge(one, 3)) < 0.00001, "the second line begins at x = 0 like the first")
+    Check(GetNum(two, "vertices") = 2 * GetNum(one, "vertices"), "two lines of one H have the vertices of two H")
+    Near(footOne - Edge(Letters("H" + lineFeed$ + "H" + lineFeed$ + "H"), 1), 2 * lineH, 0.0001, "each further line one line height lower: the third line stands two line heights lower")
+    Near(footOne - Edge(Letters("H" + lineFeed$ + lineFeed$ + "H"), 1), 2 * lineH, 0.0001, "an empty line between them counts as a line")
+    Near(footOne - Edge(LettersWith("H" + lineFeed$ + "H", "linespacing", 2), 1), 2 * lineH, 0.0001, "linespacing 2 doubles the line height")
+    Near(footOne - Edge(LettersWith("H" + lineFeed$ + "H", "linespacing", 0.5), 1), 0.5 * lineH, 0.0001, "linespacing 0.5 halves it")
+    Check(SamePlaces(LettersWith("H" + lineFeed$ + "H", "linespacing", 1), two, 0), "linespacing 1 written out gives the positions of the start")
+    Check(SamePlaces(LettersWith("H", "linespacing", 3), one, 0), "linespacing changes nothing in a text of one line")
+    DIM bigTwo AS INTEGER = LettersWith("H" + lineFeed$ + "H", "size", 2)
+    Near(2 * footOne - Edge(bigTwo, 1), 2 * lineH, 0.0002, "the line height grows with size: twice as large with size 2")
+    Check(SamePlaces(Letters("H" + lineFeed$), one, 0), "a line feed at the end adds nothing to draw")
+    Sides(Letters(lineFeed$ + "H"), -100, 100)
+    Near(footOne - sMinY, lineH, 0.0001, "a line feed at the start puts the H on the second line")
+
+    ' align
+    DIM leftX AS DOUBLE = Edge(one, 0)
+    DIM rightX AS DOUBLE = Edge(one, 3)
+    DIM stepW AS DOUBLE = Edge(Letters("HH"), 3) - rightX
+    Check(SamePlaces(LettersWith("H", "align", "left"), one, 0), "align left written out gives the positions of the start")
+    DIM endsAt AS INTEGER = LettersWith("H", "align", "right")
+    Near(Edge(endsAt, 0), leftX - stepW, 0.0001, "with right a line ends at x = 0: the H is one step, the width of its line, further left")
+    Near(Edge(endsAt, 3), rightX - stepW, 0.0001, "and so is its right side")
+    DIM midAt AS INTEGER = LettersWith("H", "align", "center")
+    Near(Edge(midAt, 0), leftX - stepW / 2, 0.0001, "with center a line has x = 0 in its middle: the H is half a step further left")
+    DIM threeRight AS INTEGER = LettersWith("HHH", "align", "right")
+    Near(Edge(threeRight, 0), leftX - 3 * stepW, 0.0001, "a line is as wide as the steps of its characters: HHH with right begins three steps left of where it begins with left")
+    Near(Edge(threeRight, 3), rightX - stepW, 0.0001, "and its last H is where the single H with right is")
+    Near(Edge(LettersWith("HHH", "align", "center"), 0), leftX - 1.5 * stepW, 0.0001, "HHH with center begins one and a half steps further left")
+    DIM blankW AS DOUBLE = Edge(Letters("H H"), 3) - Edge(Letters("HH"), 3)
+    Near(Edge(LettersWith("H ", "align", "right"), 0), leftX - stepW - blankW, 0.0001, "blanks included: a blank at the end of a line counts for its width with right")
+    Near(Edge(LettersWith("H ", "align", "center"), 0), leftX - (stepW + blankW) / 2, 0.0001, "and with center")
+    DIM opts AS MAP = {"text": "HH", "align": "right", "spacing": 0.5}
+    Near(Edge(SCENE.MODEL("text", opts), 0), leftX - 2 * stepW - 1, 0.0001, "the spacing after every character is part of the step: HH with spacing 0.5 and right begins two steps and 1 further left")
+
+    ' two lines of different length, each line by itself
+    DIM ragged$ AS STRING = "HHH" + lineFeed$ + "H"
+    DIM g AS INTEGER = LettersWith(ragged$, "align", "right")
+    Sides(g, -lineH / 2, 100)
+    Check(ABS(sMinX - (leftX - 3 * stepW)) < 0.0001 ANDALSO ABS(sMaxX - (rightX - stepW)) < 0.0001, "right, two lines: the line HHH ends at x = 0")
+    Sides(g, -100, -lineH / 2)
+    Check(ABS(sMinX - (leftX - stepW)) < 0.0001 ANDALSO ABS(sMaxX - (rightX - stepW)) < 0.0001, "right, two lines: the line H ends at x = 0 too, each line by its own width")
+    g = LettersWith(ragged$, "align", "center")
+    Sides(g, -lineH / 2, 100)
+    Near(sMinX, leftX - 1.5 * stepW, 0.0001, "center, two lines: the line HHH has x = 0 in its middle")
+    Sides(g, -100, -lineH / 2)
+    Near(sMinX, leftX - 0.5 * stepW, 0.0001, "center, two lines: the line H has x = 0 in its middle")
+    g = Letters(ragged$)
+    Sides(g, -100, -lineH / 2)
+    Near(sMinX, leftX, 0.0001, "left, two lines: both begin at x = 0")
+ENDSUB
+
+' ---- segments ----
+
+SUB Curves()
+    DIM ring2 AS INTEGER = LettersWith("O", "segments", 2)
+    DIM ring6 AS INTEGER = LettersWith("O", "segments", 6)
+    DIM ring12 AS INTEGER = LettersWith("O", "segments", 12)
+    DIM ring1 AS INTEGER = LettersWith("O", "segments", 1)
+    DIM ring32 AS INTEGER = LettersWith("O", "segments", 32)
+    Check(GetNum(ring2, "vertices") < GetNum(ring6, "vertices") ANDALSO GetNum(ring6, "vertices") < GetNum(ring12, "vertices"), "segments are the pieces a curve is drawn with: O has more vertices with 6 than with 2 and more with 12 than with 6")
+    Check(GetNum(ring1, "vertices") < GetNum(ring2, "vertices") ANDALSO GetNum(ring12, "vertices") < GetNum(ring32, "vertices"), "segments 1 and 32, the ends, are taken: fewest and most vertices")
+    Check(GetNum(ring2, "triangles") < GetNum(ring6, "triangles") ANDALSO GetNum(ring6, "triangles") < GetNum(ring12, "triangles"), "and more triangles")
+    Check(SamePlaces(Letters("O"), ring6, 0), "segments 6 written out gives the positions of the start")
+    Check(ABS(WideOf(ring12) - WideOf(ring6)) < 0.05 ANDALSO ABS(TallOf(ring12) - TallOf(ring6)) < 0.05 ANDALSO ABS(WideOf(ring2) - WideOf(ring6)) < 0.1, "the O stays as large, give or take a part of its size, whatever the segments")
+    DIM bar2 AS DOUBLE = GetNum(LettersWith("H", "segments", 2), "vertices")
+    DIM bar6 AS DOUBLE = GetNum(Letters("H"), "vertices")
+    DIM bar12 AS DOUBLE = GetNum(LettersWith("H", "segments", 12), "vertices")
+    IF bar2 = bar6 THEN
+        Check(bar12 = bar6, "an H that has no curve at 2 and 6 segments has the same vertices at 12")
+    ELSE
+        Check(bar2 < bar6 ANDALSO bar6 < bar12, "an H with curves has more vertices with more segments")
+    ENDIF
+    Measure(ring2, 0.2)
+    DIM coarse AS DOUBLE = mVolume
+    Measure(ring12, 0.2)
+    Check(coarse > 0 ANDALSO mVolume > 0 ANDALSO ABS(mVolume - coarse) < 0.3 * mVolume, "the volume of the O with 2 segments is within three tenths of that with 12")
+ENDSUB
+
+' ---- closed solids, normals and texture coordinates ----
+
+SUB SolidCheck(msg$, deep AS DOUBLE)
+    DIM g AS INTEGER = LettersWith(msg$, "depth", deep)
+    Measure(g, deep)
+    IF NOT (mVolume > 0 ANDALSO ABS(mVolume - mFrontArea * deep) <= 0.001 * mVolume) THEN PRINT "  volume "; mVolume; ", front area "; mFrontArea; ", back area "; mBackArea
+    Check(mVolume > 0 ANDALSO mFrontArea > 0 ANDALSO ABS(mVolume - mFrontArea * deep) <= 0.001 * mVolume, msg$ + ": the volume counted from the triangles is positive and is the area of the front face times the depth")
+    Check(mFrontTris > 0 ANDALSO mFrontTris = mBackTris ANDALSO ABS(mBackArea - mFrontArea) <= 0.0001 * mFrontArea, msg$ + ": the back face has as many triangles and the same area as the front face")
+    IF mWindingBad + mFaceNormalBad > 0 THEN PRINT "  triangles that turn the wrong way: "; mWindingBad; ", corners with another normal: "; mFaceNormalBad
+    Check(mWindingBad = 0 ANDALSO mFaceNormalBad = 0, msg$ + ": the front at z = depth faces +z and the back at z = 0 faces -z, by its triangles and by its normals")
+    Check(mWallNzMax < 0.001 ANDALSO mNotUnit = 0, msg$ + ": without a bevel the normals of the walls have no z part, and every normal has the length 1")
+    IF mUvOutside + mFaceUvBad > 0 THEN PRINT "  uvs outside 0 to 1: "; mUvOutside; ", face corners with another uv: "; mFaceUvBad
+    Check(mUvOutside = 0, msg$ + ": all texture coordinates lie between 0 and 1")
+    Check(mFaceUvBad = 0, msg$ + ": on the faces u and v run from 0 to 1 over the box of the whole text, u with x and v with y")
+ENDSUB
+
+SUB Solids()
+    SolidCheck("H", 0.2)
+    SolidCheck("O", 0.2)
+    SolidCheck("B", 0.5)
+    SolidCheck("i", 0.2)
+    SolidCheck("Hg O", 1)
+    SolidCheck("A" + lineFeed$ + "g8", 0.2)
+
+    DIM g AS INTEGER = Letters("H")
+    Measure(g, 0.2)
+    DIM volOne AS DOUBLE = mVolume
+    DIM areaOne AS DOUBLE = mFrontArea
+    DIM zs AS ARRAY = Heights(g)
+    Check(SameList(zs, [0, 0.2], 0.00001), "without a bevel every vertex is at z = 0 or at z = depth")
+    Measure(LettersWith("H", "depth", 0.5), 0.5)
+    Near(mVolume, volOne * 2.5, 0.001 * volOne, "the volume grows with the depth: 2.5 times with depth 0.5")
+    Measure(LettersWith("H", "size", 2), 0.2)
+    Near(mVolume, volOne * 4, 0.004 * volOne, "with size 2 and the same depth the volume is 4 times as large")
+    Near(mFrontArea, areaOne * 4, 0.004 * areaOne, "and the front face 4 times")
+    DIM opts AS MAP = {"text": "H", "size": 2, "depth": 0.4}
+    Measure(SCENE.MODEL("text", opts), 0.4)
+    Near(mVolume, volOne * 8, 0.008 * volOne, "with size and depth doubled the volume is 8 times as large: it grows with the size cubed")
+    Measure(Letters("HH"), 0.2)
+    Near(mVolume, volOne * 2, 0.002 * volOne, "HH has twice the volume of H")
+    Measure(Letters("O"), 0.2)
+    DIM ringArea AS DOUBLE = mFrontArea
+    g = Letters("O")
+    Check(ringArea < 0.9 * WideOf(g) * TallOf(g), "the front face of O is smaller than its box: the hole is not filled")
+    Check(GetNum(g, "triangles") > mFrontTris + mBackTris, "besides its two faces the O has walls")
+ENDSUB
+
+' ---- bevel ----
+
+SUB Bevels()
+    DIM plain AS INTEGER = Letters("H")
+    Measure(plain, 0.2)
+    DIM plainVol AS DOUBLE = mVolume
+    DIM plainArea AS DOUBLE = mFrontArea
+    SidesAtZ(plain, 0.2)
+    DIM plainLeft AS DOUBLE = sMinX
+    DIM plainRight AS DOUBLE = sMaxX
+    DIM plainFoot AS DOUBLE = sMinY
+    DIM plainHead AS DOUBLE = sMaxY
+    Check(SamePlaces(LettersWith("H", "bevel", 0), plain, 0), "bevel 0 written out gives the positions of the start")
+
+    DIM cut AS INTEGER = LettersWith("H", "bevel", 0.02)
+    Check(SameList(Heights(cut), [0, 0.02, 0.18, 0.2], 0.00001), "with a bevel of 0.02 the walls reach from z = bevel to z = depth - bevel: the vertices are at z = 0, 0.02, 0.18 and 0.2")
+    Check(ABS(Edge(cut, 0) - Edge(plain, 0)) < 0.00001 ANDALSO ABS(Edge(cut, 3) - Edge(plain, 3)) < 0.00001 ANDALSO ABS(Edge(cut, 1) - Edge(plain, 1)) < 0.00001 ANDALSO ABS(Edge(cut, 4) - Edge(plain, 4)) < 0.00001, "the walls stay where they were: the bounds in x and y are those without a bevel")
+    SidesAtZ(cut, 0.2)
+    Check(ABS(sMinX - (plainLeft + 0.02)) < 0.0001 ANDALSO ABS(sMaxX - (plainRight - 0.02)) < 0.0001, "the front face is smaller by the width of the bevel: 0.02 less at the left and at the right of H")
+    Check(ABS(sMinY - (plainFoot + 0.02)) < 0.0001 ANDALSO ABS(sMaxY - (plainHead - 0.02)) < 0.0001, "and 0.02 less at the foot and at the head")
+    SidesAtZ(cut, 0)
+    Check(ABS(sMinX - (plainLeft + 0.02)) < 0.0001 ANDALSO ABS(sMaxX - (plainRight - 0.02)) < 0.0001, "the back face is smaller by the same width")
+    SidesAtZ(cut, 0.02)
+    Check(ABS(sMinX - plainLeft) < 0.0001 ANDALSO ABS(sMaxX - plainRight) < 0.0001, "at z = bevel the outline is the full one")
+    Measure(cut, 0.2)
+    Check(mFrontArea < plainArea ANDALSO mFrontArea > 0 ANDALSO ABS(mBackArea - mFrontArea) < 0.0001 * plainArea, "the front and the back face have less area than without a bevel, and the same as each other")
+    Check(mVolume > 0 ANDALSO mVolume < plainVol ANDALSO mVolume > 0.5 * plainVol, "the volume is positive and somewhat less than without a bevel")
+    Check(mWindingBad = 0 ANDALSO mFaceNormalBad = 0 ANDALSO mNotUnit = 0, "the faces still face +z and -z, and every normal has the length 1")
+    Check(mSlanted > 0, "the edges are cut at 45 degrees: there are normals with a z part of 0.7071")
+    Check(mUvOutside = 0, "with a bevel all texture coordinates lie between 0 and 1")
+    Check(GetNum(cut, "triangles") > GetNum(plain, "triangles"), "a bevel adds triangles")
+
+    ' the limits
+    DIM opts AS MAP = {"text": "H", "depth": 1, "bevel": 0.01}
+    Check(SameList(Heights(SCENE.MODEL("text", opts)), [0, 0.01, 0.99, 1], 0.00001), "depth 1, bevel 0.01: the vertices are at z = 0, 0.01, 0.99 and 1")
+    Taken(OptionError$("H", "bevel", 0.099), "a bevel of 0.099 is less than half the depth 0.2 and is taken")
+    Refused(OptionError$("H", "bevel", 0.1), "a bevel of half the depth is an error")
+    Refused(OptionError$("H", "bevel", 0.15), "a bevel of more than half the depth is an error")
+    Refused(OptionError$("H", "bevel", -0.01), "a bevel below 0 is an error")
+    opts = {"text": "H", "depth": 0.02, "bevel": 0.02}
+    Refused(ModelError$(opts), "a bevel as large as the depth is an error")
+ENDSUB
+
+' ---- characters ----
+
+SUB Characters()
+    DIM one AS INTEGER = Letters("H")
+    DIM two AS INTEGER = Letters("HH")
+    Check(SamePlaces(Letters("H" + CHR$(13) + "H"), two, 0), "CHR$(13) is left out: H CR H is HH")
+    Check(SamePlaces(Letters("H" + CHR$(9) + "H"), two, 0), "other control characters are left out: H TAB H is HH")
+    Check(SamePlaces(Letters("H" + CHR$(1) + CHR$(27) + "H"), two, 0), "CHR$(1) and CHR$(27) are left out")
+    Check(SamePlaces(Letters("H" + CHR$(13) + lineFeed$ + "H"), Letters("H" + lineFeed$ + "H"), 0), "CR LF is one new line")
+    Check(SamePlaces(Letters(CHR$(13) + "H"), one, 0), "a CHR$(13) before the text changes nothing")
+
+    ' UTF-8: two bytes are one character
+    DIM eAcute$ AS STRING = CHR$(195) + CHR$(169)
+    DIM aUml$ AS STRING = CHR$(195) + CHR$(164)
+    DIM plainE AS INTEGER = Letters("e")
+    DIM markedE AS INTEGER = Letters(eAcute$)
+    Check(GetNum(markedE, "vertices") > GetNum(plainE, "vertices") ANDALSO Edge(markedE, 4) > Edge(plainE, 4) + 0.02, "the text is UTF-8: e with an acute has more vertices than e and reaches higher")
+    DIM plainA AS INTEGER = Letters("a")
+    DIM markedA AS INTEGER = Letters(aUml$)
+    Check(GetNum(markedA, "vertices") > GetNum(plainA, "vertices") ANDALSO Edge(markedA, 4) > Edge(plainA, 4) + 0.02, "a with two dots has more vertices than a and reaches higher")
+    Near(Edge(LettersWith(eAcute$ + "H", "spacing", 0.5), 3) - Edge(Letters(eAcute$ + "H"), 3), 0.5, 0.0001, "the two bytes of e with an acute are one character: spacing 0.5 moves the H after it by 0.5, not by 1")
+
+    ' characters the font does not have: U+4E00, U+4E01 and U+10FFFD
+    DIM lackA$ AS STRING = CHR$(228) + CHR$(184) + CHR$(128)
+    DIM lackB$ AS STRING = CHR$(228) + CHR$(184) + CHR$(129)
+    DIM lackC$ AS STRING = CHR$(244) + CHR$(143) + CHR$(191) + CHR$(189)
+    DIM signA AS INTEGER = Letters(lackA$)
+    Check(GetNum(signA, "vertices") > 0, "a character the font does not have is drawn: the font's sign for a missing one has vertices")
+    Check(SamePlaces(Letters(lackB$), signA, 0), "another character the font does not have gives the same shape")
+    Check(SamePlaces(Letters(lackC$), signA, 0), "and so does one of four bytes")
+    DIM signs AS INTEGER = Letters(lackA$ + lackB$)
+    Check(GetNum(signs, "vertices") = 2 * GetNum(signA, "vertices") ANDALSO Edge(signs, 3) > Edge(signA, 3), "two of them are drawn side by side")
+ENDSUB
+
+' ---- errors ----
+
+SUB Errors()
+    DIM opts AS MAP = {"size": 1}
+    Refused(ModelError$(opts), "no text is an error")
+    opts = {"text": ""}
+    Refused(ModelError$(opts), "an empty text draws nothing: an error")
+    opts = {"text": "   "}
+    Refused(ModelError$(opts), "a text of blanks only is an error")
+    opts = {"text": " " + lineFeed$ + " " + CHR$(13)}
+    Refused(ModelError$(opts), "blanks, a line feed and a CHR$(13) only are an error")
+    opts = {"text": 5}
+    Refused(ModelError$(opts), "a number as text is a wrong kind of value: an error")
+
+    opts = {"text": "H" + CHR$(255)}
+    Refused(ModelError$(opts), "a text that is not valid UTF-8 is an error: the byte 255")
+    opts = {"text": CHR$(128) + "H"}
+    Refused(ModelError$(opts), "a byte 128 that follows nothing is an error")
+    opts = {"text": "H" + CHR$(195)}
+    Refused(ModelError$(opts), "a character of two bytes cut after the first is an error")
+    opts = {"text": CHR$(192) + CHR$(175)}
+    Refused(ModelError$(opts), "a longer form than a character needs, 192 175, is an error")
+
+    opts = {"text": "H" + REPEAT$(" ", 9999)}
+    Taken(ModelError$(opts), "10000 characters, an H and 9999 blanks, are taken")
+    opts = {"text": "H" + REPEAT$(" ", 10000)}
+    Refused(ModelError$(opts), "more than 10000 characters, an H and 10000 blanks, are an error")
+
+    Refused(OptionError$("H", "size", 0), "size is above 0: 0 is an error")
+    Refused(OptionError$("H", "size", -1), "size -1 is an error")
+    Refused(OptionError$("H", "size", "big"), "text as size is an error")
+    DIM huge AS DOUBLE = 1e200
+    Refused(OptionError$("H", "size", huge * huge), "a size that is not finite is an error")
+    Refused(OptionError$("H", "depth", 0), "depth is above 0: 0 is an error")
+    Refused(OptionError$("H", "depth", -0.2), "depth -0.2 is an error")
+    Refused(OptionError$("H", "segments", 0), "segments are 1 to 32: 0 is an error")
+    Refused(OptionError$("H", "segments", 33), "segments 33 is an error")
+    Refused(OptionError$("H", "linespacing", 0), "linespacing is above 0: 0 is an error")
+    Refused(OptionError$("H", "linespacing", -1), "linespacing -1 is an error")
+    Refused(OptionError$("H", "spacing", huge * huge), "a spacing that is not finite is an error")
+    Refused(OptionError$("H", "align", "middle"), "an unknown align is an error")
+    Refused(OptionError$("H", "align", ""), "an empty align is an error")
+    Refused(OptionError$("H", "align", 1), "a number as align is an error")
+    Refused(OptionError$("H", "colour", 1), "an option the operation does not have is an error")
+    Refused(OptionError$("H", "shape", [0, 0, 1, 0, 0, 1]), "an option of another operation, shape, is an error")
+    Taken(OptionError$("H", "spacing", -0.5), "spacing below 0 is no error")
+    Taken(OptionError$("H", "align", "center"), "align center is no error")
+
+    ' fonts
+    Refused(OptionError$("H", "font", "tmp/text_no_such_font.ttf"), "a font file that is not there is an error")
+    Refused(OptionError$("H", "font", 7), "a number as font is an error")
+    DIM words$ AS STRING = NewPath$("words.ttf")
+    TXTWRITER words$, "This is a text file with the ending of a font. " + REPEAT$("Nothing in it is an outline. ", 40)
+    Refused(OptionError$("H", "font", words$), "a text file renamed .ttf is not a TrueType font: an error")
+    DIM hollow$ AS STRING = NewPath$("hollow.ttf")
+    BINWRITER hollow$, "x"
+    Refused(OptionError$("H", "font", hollow$), "a file of one byte is an error")
+    DIM post$ AS STRING = NewPath$("postscript.ttf")
+    BINWRITER post$, "OTTO" + REPEAT$(CHR$(0), 2000)
+    Refused(OptionError$("H", "font", post$), "a file that begins like an OpenType font with PostScript outlines is an error")
+    DIM heavy$ AS STRING = NewPath$("heavy.ttf")
+    BINWRITER heavy$, CHR$(0) + CHR$(1) + CHR$(0) + CHR$(0) + REPEAT$(CHR$(0), 67108864)
+    Refused(OptionError$("H", "font", heavy$), "a font file larger than 64 MB is an error")
+    KILL heavy$
+ENDSUB
+
+' ---- the font file named, and damaged copies of it ----
+
+' Loads the damaged bytes as a font and checks that the answer is an error
+' of SCENE.MODEL or a geometry that can be read.
+SUB Damaged(fileName$, bytes$, what$)
+    DIM full$ AS STRING = NewPath$(fileName$)
+    BINWRITER full$, bytes$
+    DIM opts AS MAP = {"text": "Hg O8" + CHR$(195) + CHR$(169), "font": full$}
+    DIM msg$ AS STRING = "(no error)"
+    DIM made AS INTEGER = 0
+    DIM seen AS DOUBLE = -1
+    TRY
+        made = SCENE.MODEL("text", opts)
+        seen = GetNum(made, "vertices") + LEN(GetArr(made, "positions")) + LEN(GetArr(made, "indices"))
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    DIM ok AS BOOLEAN = (msg$ <> "(no error)" ANDALSO STARTSWITH(msg$, "SCENE.MODEL")) ORELSE (msg$ = "(no error)" ANDALSO seen >= 0)
+    IF NOT ok THEN PRINT "  got: "; msg$
+    Check(ok, "a damaged font file gives an error or a geometry: " + what$)
+ENDSUB
+
+SUB Fonts()
+    DIM present AS BOOLEAN = FILE.EXISTS(fontFile$)
+    Check(present, "the font that comes with jdBasic is there for this test: " + fontFile$)
+    IF present THEN FontsFromFile()
+ENDSUB
+
+SUB FontsFromFile()
+    DIM named AS INTEGER = LettersWith("Hg O", "font", fontFile$)
+    Check(SamePlaces(named, Letters("Hg O"), 0), "font given as the path of jdbasic_default.ttf gives the geometry of the start")
+    Check(SamePlaces(LettersWith("Hg O", "font", ""), named, 0), "and so does font written out as the empty text")
+    DIM whole$ AS STRING = BINREADER$(fontFile$)
+    DIM n AS INTEGER = LEN(whole$)
+    Check(n > 1000, "the font file has more than 1000 bytes")
+    DIM copyPath$ AS STRING = NewPath$("copy.ttf")
+    BINWRITER copyPath$, whole$
+    Check(SamePlaces(LettersWith("Hg O", "font", copyPath$), named, 0), "a copy of the font file under another name gives the same geometry")
+
+    DIM noise$ AS STRING = REPEAT$(CHR$(255), 4096)
+    DIM zeros$ AS STRING = REPEAT$(CHR$(0), 4096)
+    DIM halfLen AS INTEGER = INT(n / 2)
+    DIM part AS INTEGER = INT(n / 4)
+    Damaged("cut_half.ttf", LEFT$(whole$, halfLen), "cut in half")
+    Damaged("cut_quarter.ttf", LEFT$(whole$, part), "only its first quarter")
+    Damaged("cut_1000.ttf", LEFT$(whole$, 1000), "only its first 1000 bytes")
+    Damaged("cut_300.ttf", LEFT$(whole$, 300), "only its first 300 bytes")
+    Damaged("cut_12.ttf", LEFT$(whole$, 12), "only its first 12 bytes")
+    Damaged("cut_5.ttf", LEFT$(whole$, 5), "only its first 5 bytes")
+    Damaged("cut_tail.ttf", LEFT$(whole$, n - 100), "without its last 100 bytes")
+    Damaged("cut_last.ttf", LEFT$(whole$, n - 1), "without its last byte")
+    Damaged("ff_middle.ttf", LEFT$(whole$, halfLen) + noise$ + MID$(whole$, halfLen + 4096), "4096 bytes of 255 in the middle")
+    Damaged("ff_quarter.ttf", LEFT$(whole$, part) + noise$ + MID$(whole$, part + 4096), "4096 bytes of 255 after the first quarter")
+    Damaged("ff_late.ttf", LEFT$(whole$, 3 * part) + noise$ + MID$(whole$, 3 * part + 4096), "4096 bytes of 255 after the third quarter")
+    Damaged("ff_tables.ttf", LEFT$(whole$, 12) + REPEAT$(CHR$(255), 500) + MID$(whole$, 512), "the list of its tables overwritten with 255")
+    Damaged("zero_tables.ttf", LEFT$(whole$, 12) + REPEAT$(CHR$(0), 500) + MID$(whole$, 512), "the list of its tables overwritten with 0")
+    Damaged("zero_middle.ttf", LEFT$(whole$, halfLen) + zeros$ + MID$(whole$, halfLen + 4096), "4096 bytes of 0 in the middle")
+    Damaged("ff_head.ttf", LEFT$(whole$, 4) + CHR$(255) + CHR$(255) + MID$(whole$, 6), "the number of its tables set to 65535")
+    Damaged("ff_most.ttf", LEFT$(whole$, 600) + REPEAT$(CHR$(255), n - 600), "everything after its first 600 bytes set to 255")
+    Damaged("random.ttf", LEFT$(whole$, 600) + CODEC.RANDOMBYTES$(20000), "its first 600 bytes followed by 20000 random bytes")
+    Damaged("head_only.ttf", CHR$(0) + CHR$(1) + CHR$(0) + CHR$(0) + CODEC.RANDOMBYTES$(5000), "the head of a TrueType file followed by 5000 random bytes")
+    DIM i AS INTEGER
+    DIM spotAt AS INTEGER
+    DIM riddled$ AS STRING = whole$
+    FOR i = 1 TO 40
+        spotAt = INT(n * i / 41)
+        riddled$ = LEFT$(riddled$, spotAt) + CHR$(255) + CHR$(255) + CHR$(255) + CHR$(255) + MID$(riddled$, spotAt + 4)
+    NEXT i
+    Check(LEN(riddled$) = n, "the copy with 40 damaged places is as long as the font file")
+    Damaged("riddled.ttf", riddled$, "four bytes of 255 at 40 places")
+    Check(SamePlaces(LettersWith("Hg O", "font", fontFile$), named, 0), "after the damaged files the font file itself still gives the same geometry")
+ENDSUB
+
+' ---- pictures ----
+
+FUNC CanDraw() AS BOOLEAN
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5]})
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(world, viewer, NewPath$("probe.png"), 32, 32)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", "the first snapshot raises nothing")
+    RETURN TRUE
+ENDFUNC
+
+' Draws the geometry in white, the middle of its bounds in the middle of a
+' picture of n x n pixels that shows x and y from -1 to 1, seen from +z, or
+' from -z when fromBehind. Reads the picture back.
+SUB Portrait(g AS INTEGER, n AS INTEGER, viewName$, fromBehind AS BOOLEAN)
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": bgTint})
+    DIM midX AS DOUBLE = (Edge(g, 0) + Edge(g, 3)) / 2
+    DIM midY AS DOUBLE = (Edge(g, 1) + Edge(g, 4)) / 2
+    DIM body AS INTEGER = SCENE.CREATE("mesh", {"geometry": g, "material": SCENE.CREATE("basic"), "position": [-midX, -midY, 0]})
+    SCENE.ADD(world, body)
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5]})
+    IF fromBehind THEN
+        SCENE.SET(viewer, "position", [0, 0, -5])
+        SCENE.SET(viewer, "rotation", [0, 180, 0])
+    ENDIF
+    stPath$ = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, stPath$, n, n, viewName$)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+SUB Pictures()
+    DIM white AS ARRAY = [255, 255, 255]
+    DIM facing AS ARRAY = [127, 127, 255]
+    DIM g AS INTEGER = LettersWith("H", "size", 1.5)
+    DIM wide AS DOUBLE = WideOf(g)
+    DIM tall AS DOUBLE = TallOf(g)
+    Portrait(g, 64, "", FALSE)
+    LitBox(bgTint)
+    Check(boxCount > 30 ANDALSO CountOf(white, 0) = boxCount, "a letter seen from the front covers pixels: the H is drawn in the white of its material")
+    Check(ABS((boxRight - boxLeft + 1) - wide * 32) <= 2 ANDALSO ABS((boxBottom - boxTop + 1) - tall * 32) <= 2, "the pixels it covers span its bounds: 32 pixels for each unit, give or take 2")
+    Check(boxCount < (boxRight - boxLeft + 1) * (boxBottom - boxTop + 1), "the H does not fill its box")
+    DIM stats AS MAP = SCENE.STATS()
+    Check(CDBL(stats{"triangles"}) = GetNum(g, "triangles") ANDALSO CDBL(stats{"draw_calls"}) = 1, "it is drawn as any other geometry: one draw call with its triangles")
+    DIM frontCount AS INTEGER = boxCount
+    Portrait(g, 64, "", TRUE)
+    LitBox(bgTint)
+    Check(boxCount > 30 ANDALSO ABS(boxCount - frontCount) <= 0.1 * frontCount, "seen from behind the back face is drawn and covers as many pixels, give or take a tenth")
+
+    g = LettersWith("O", "size", 1.5)
+    Portrait(g, 64, "", FALSE)
+    LitBox(bgTint)
+    Check(boxCount > 30, "the O covers pixels")
+    Check(IsRgb(32, 32, bgTint, 0) ANDALSO IsRgb(31, 31, bgTint, 0), "the hole of O shows the background in the middle of its bounds")
+    Check(IsRgb(boxLeft + 1, 32, white, 0) ANDALSO IsRgb(boxRight - 1, 32, white, 0) ANDALSO IsRgb(32, boxTop + 1, white, 0) ANDALSO IsRgb(32, boxBottom - 1, white, 0), "and the ring around it is drawn at the left, the right, the top and the bottom")
+
+    ' the normals view
+    g = LettersWith("H", "size", 1.5)
+    Portrait(g, 256, "normals", FALSE)
+    LitBox(bgTint)
+    DIM flatCount AS INTEGER = CountOf(facing, 1)
+    Check(boxCount > 500 ANDALSO flatCount = boxCount, "without a bevel every pixel of the H seen from the front has the normal of the front face, [127, 127, 255]")
+    DIM opts AS MAP = {"text": "H", "size": 1.5, "depth": 0.3, "bevel": 0.04}
+    g = SCENE.MODEL("text", opts)
+    Portrait(g, 256, "normals", FALSE)
+    LitBox(bgTint)
+    DIM slanted AS INTEGER = BlueCount(218, 3)
+    IF slanted < 100 THEN PRINT "  pixels with blue 218: "; slanted; " of "; boxCount
+    Check(CountOf(facing, 1) > 500 ANDALSO CountOf(facing, 1) < flatCount, "with a bevel the front face is smaller: fewer pixels show [127, 127, 255]")
+    Check(slanted >= 100, "the bevel shows a slanted normal: at least 100 pixels have the blue 218 of a face turned 45 degrees from the camera")
+    Check(ABS(boxCount - flatCount) <= 0.02 * flatCount, "face and bevel together cover what the H without a bevel covers")
+ENDSUB
+
+' ---- the run ----
+
+SUB RunAll()
+    TRY
+        Basics()
+    CATCH
+        Broke("The part on the geometry, depth, size and the baseline", ERRMSG$)
+    ENDTRY
+    TRY
+        Steps()
+    CATCH
+        Broke("The part on steps, spacing and blanks", ERRMSG$)
+    ENDTRY
+    TRY
+        Lines()
+    CATCH
+        Broke("The part on lines and align", ERRMSG$)
+    ENDTRY
+    TRY
+        Curves()
+    CATCH
+        Broke("The part on segments", ERRMSG$)
+    ENDTRY
+    TRY
+        Solids()
+    CATCH
+        Broke("The part on closed solids, normals and texture coordinates", ERRMSG$)
+    ENDTRY
+    TRY
+        Bevels()
+    CATCH
+        Broke("The part on the bevel", ERRMSG$)
+    ENDTRY
+    TRY
+        Characters()
+    CATCH
+        Broke("The part on characters", ERRMSG$)
+    ENDTRY
+    TRY
+        Errors()
+    CATCH
+        Broke("The part on errors", ERRMSG$)
+    ENDTRY
+    TRY
+        Fonts()
+    CATCH
+        Broke("The part on the font file and damaged copies", ERRMSG$)
+    ENDTRY
+    DIM draws AS BOOLEAN = FALSE
+    TRY
+        draws = CanDraw()
+    CATCH
+        Broke("The first snapshot", ERRMSG$)
+    ENDTRY
+    IF draws THEN
+        TRY
+            Pictures()
+        CATCH
+            Broke("The part on pictures", ERRMSG$)
+        ENDTRY
+    ENDIF
+    RemoveFiles()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "SCENE.MODEL needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

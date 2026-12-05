@@ -1,5 +1,8 @@
 #ifdef OPENGL
 #include "scene_model.h"
+#include "scene_font.h"
+#include <map>
+#include <stdexcept>
 #include "errors.h"
 
 #include <algorithm>
@@ -1607,6 +1610,265 @@ int64_t combine(Options& o, int how, const char* fn) {
     return finish(out, fn);
 }
 
+// ── text ────────────────────────────────────────────────────────────────
+
+const size_t kMostCharacters = 10000;
+// The most the squares of the corners of all different letters of a text add up to.
+const double kMostTextWork = 2e9;
+
+// The characters of a UTF-8 text. False when it is not valid UTF-8.
+bool characters_of(const std::string& s, std::vector<uint32_t>& out) {
+    for (size_t i = 0; i < s.size();) {
+        const uint8_t lead = (uint8_t)s[i];
+        uint32_t c = 0;
+        size_t more = 0;
+        if (lead < 0x80) { c = lead; }
+        else if (lead >= 0xC2 && lead <= 0xDF) { c = lead & 0x1F; more = 1; }
+        else if (lead >= 0xE0 && lead <= 0xEF) { c = lead & 0x0F; more = 2; }
+        else if (lead >= 0xF0 && lead <= 0xF4) { c = lead & 0x07; more = 3; }
+        else return false;
+        if (i + more >= s.size() + (more == 0 ? 1 : 0)) return false;
+        for (size_t k = 1; k <= more; k++) {
+            const uint8_t next = (uint8_t)s[i + k];
+            if ((next & 0xC0) != 0x80) return false;
+            c = (c << 6) | (next & 0x3F);
+        }
+        if ((more == 2 && c < 0x800) || (more == 3 && c < 0x10000) || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF))
+            return false;
+        out.push_back(c);
+        i += more + 1;
+    }
+    return true;
+}
+
+bool holds(const std::vector<P2>& ring, const P2& p) {
+    bool in = false;
+    for (size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
+        const P2 &a = ring[i], &b = ring[j];
+        if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) in = !in;
+    }
+    return in;
+}
+
+// A part of a glyph: an outline, counter-clockwise, with its holes,
+// clockwise, and the triangles of its face.
+struct GlyphPart {
+    std::vector<P2> pts;
+    std::vector<size_t> starts;
+    std::vector<uint32_t> tris;
+};
+
+struct GlyphShape {
+    std::vector<GlyphPart> parts;
+    double advance = 0;
+};
+
+GlyphShape shape_of_glyph(const GlyphOutline& outline) {
+    GlyphShape shape;
+    shape.advance = outline.advance;
+    const size_t n = outline.contours.size();
+    std::vector<std::vector<P2>> rings(n);
+    std::vector<double> areas(n);
+    for (size_t i = 0; i < n; i++) {
+        for (const auto& p : outline.contours[i]) rings[i].push_back({p[0], p[1]});
+        areas[i] = area_of(rings[i]);
+    }
+    // The outlines turn the way the largest one that lies in no other turns.
+    double sign = 0, largest = 0;
+    for (size_t i = 0; i < n; i++) {
+        bool top = true;
+        for (size_t k = 0; k < n && top; k++)
+            if (k != i && holds(rings[k], rings[i][0])) top = false;
+        if (top && std::fabs(areas[i]) > largest) {
+            largest = std::fabs(areas[i]);
+            sign = areas[i] > 0 ? 1 : -1;
+        }
+    }
+    if (sign == 0) sign = -1;
+    std::vector<size_t> outer;
+    for (size_t i = 0; i < n; i++)
+        if (areas[i] * sign > 0) outer.push_back(i);
+    std::vector<std::vector<size_t>> holes(outer.size());
+    for (size_t i = 0; i < n; i++) {
+        if (areas[i] * sign > 0) continue;
+        size_t home = outer.size();
+        for (size_t k = 0; k < outer.size(); k++)
+            if (holds(rings[outer[k]], rings[i][0]) &&
+                (home == outer.size() || std::fabs(areas[outer[k]]) < std::fabs(areas[outer[home]])))
+                home = k;
+        if (home != outer.size()) holes[home].push_back(i);
+    }
+    for (size_t k = 0; k < outer.size(); k++) {
+        GlyphPart part;
+        std::vector<P2> ring = rings[outer[k]];
+        if (areas[outer[k]] < 0) std::reverse(ring.begin(), ring.end());
+        part.starts.push_back(0);
+        part.pts = ring;
+        for (size_t h : holes[k]) {
+            std::vector<P2> hole = rings[h];
+            if (areas[h] > 0) std::reverse(hole.begin(), hole.end());
+            part.starts.push_back(part.pts.size());
+            part.pts.insert(part.pts.end(), hole.begin(), hole.end());
+        }
+        part.tris = triangulate(part.pts, part.starts);
+        shape.parts.push_back(std::move(part));
+    }
+    return shape;
+}
+
+int64_t text(Options& o, const char* fn) {
+    const Prop* said = o.value("text");
+    if (!said || said->type != Prop::Text) fail(fn, "\"text\" needs \"text\", the letters to make");
+    const Prop* file = o.value("font");
+    if (file && file->type != Prop::Text) fail(fn, "\"font\" must be the path of a font file");
+    const Prop* side = o.value("align");
+    if (side && side->type != Prop::Text) fail(fn, "\"align\" must be \"left\", \"center\" or \"right\"");
+    const std::string align = side ? side->text : "left";
+    if (align != "left" && align != "center" && align != "right")
+        fail(fn, "\"align\" must be \"left\", \"center\" or \"right\"");
+    const double size = o.number("size", 1);
+    const double depth = o.number("depth", 0.2);
+    const double bevel = o.number("bevel", 0);
+    const int segments = o.whole("segments", 6, 1, 32);
+    const double spacing = o.number("spacing", 0);
+    const double linespacing = o.number("linespacing", 1);
+    o.done();
+    if (!(size > 0)) fail(fn, "\"size\" must be above 0");
+    if (!(depth > 0)) fail(fn, "\"depth\" must be above 0");
+    if (!(bevel >= 0) || !(bevel < depth / 2)) fail(fn, "\"bevel\" must be from 0 to less than half the depth");
+    if (!(linespacing > 0)) fail(fn, "\"linespacing\" must be above 0");
+    if (!std::isfinite(spacing)) fail(fn, "\"spacing\" must be a finite number");
+
+    std::vector<uint32_t> letters;
+    if (!characters_of(said->text, letters)) fail(fn, "\"text\" is not valid UTF-8");
+    if (letters.size() > kMostCharacters)
+        fail(fn, "\"text\" has more than " + std::to_string(kMostCharacters) + " characters");
+
+    std::string path = file ? file->text : "";
+    if (path.empty()) {
+        path = default_font_path();
+        if (path.empty()) fail(fn, "the font that comes with jdBasic is not found, give \"font\"");
+    }
+
+    Built b;
+    std::vector<uint32_t> face_vertices;
+    try {
+        const Font& font = font_of(path);
+        std::map<uint32_t, GlyphShape> shapes;
+        double work = 0;
+        auto shape_for = [&](uint32_t letter) -> const GlyphShape& {
+            const uint32_t glyph = font_glyph(font, letter);
+            auto found = shapes.find(glyph);
+            if (found != shapes.end()) return found->second;
+            const GlyphOutline outline = font_outline(font, glyph, segments);
+            double corners = 0;
+            for (const auto& c : outline.contours) corners += (double)c.size();
+            work += corners * corners;
+            if (work > kMostTextWork) throw std::runtime_error("the letters of the text have too many corners");
+            return shapes[glyph] = shape_of_glyph(outline);
+        };
+        std::vector<std::vector<uint32_t>> lines(1);
+        for (uint32_t c : letters) {
+            if (c == 10) lines.emplace_back();
+            else if (c >= 32 && c != 127) lines.back().push_back(c);
+        }
+        const double inset = bevel / size;
+        const double cos_sharp = std::cos(30.0 * 3.14159265358979323846 / 180.0);
+        for (size_t row = 0; row < lines.size(); row++) {
+            double width = 0;
+            for (uint32_t c : lines[row]) width += shape_for(c).advance + spacing;
+            double pen = align == "center" ? -width / 2 : (align == "right" ? -width : 0);
+            const double base = -(double)row * font_line_height(font) * linespacing;
+            for (uint32_t c : lines[row]) {
+                const GlyphShape& shape = shape_for(c);
+                for (const GlyphPart& part : shape.parts) {
+                    const size_t n = part.pts.size();
+                    check_size((double)(b.positions.size() / 3) + 14.0 * (double)n, (double)(b.indices.size() / 3) + 8.0 * (double)n, fn);
+                    // For each corner: the normals of the wall before and after it, and the corner moved in by the bevel.
+                    std::vector<P2> before(n), after(n), moved(n);
+                    for (size_t ring = 0; ring < part.starts.size(); ring++) {
+                        const size_t from = part.starts[ring], to = ring + 1 < part.starts.size() ? part.starts[ring + 1] : n;
+                        for (size_t i = from; i < to; i++) {
+                            const P2& a = part.pts[i > from ? i - 1 : to - 1];
+                            const P2& p = part.pts[i];
+                            const P2& d = part.pts[i + 1 < to ? i + 1 : from];
+                            const Vec n_in = unit({p.y - a.y, -(p.x - a.x), 0});
+                            const Vec n_out = unit({d.y - p.y, -(d.x - p.x), 0});
+                            Vec mid = unit(n_in + n_out);
+                            if (!(length(mid) > 0)) mid = n_out;
+                            const bool smooth = dot(n_in, n_out) > cos_sharp;
+                            before[i] = smooth ? P2{mid.x, mid.y} : P2{n_in.x, n_in.y};
+                            after[i] = smooth ? P2{mid.x, mid.y} : P2{n_out.x, n_out.y};
+                            const double reach = inset / std::max(dot(mid, n_out), 0.5);
+                            moved[i] = {p.x - mid.x * reach, p.y - mid.y * reach};
+                        }
+                    }
+                    auto place = [&](const P2& p, double z) { return Vec{(pen + p.x) * size, (base + p.y) * size, z}; };
+                    for (int front = 0; front < 2; front++) {
+                        const uint32_t first = (uint32_t)(b.positions.size() / 3);
+                        for (size_t i = 0; i < n; i++) {
+                            face_vertices.push_back(b.vertex(place(moved[i], front ? depth : 0.0), {0, 0, front ? 1.0 : -1.0}, 0, 0));
+                        }
+                        for (size_t t = 0; t + 2 < part.tris.size(); t += 3) {
+                            if (front) b.triangle(first + part.tris[t], first + part.tris[t + 1], first + part.tris[t + 2]);
+                            else b.triangle(first + part.tris[t], first + part.tris[t + 2], first + part.tris[t + 1]);
+                        }
+                    }
+                    for (size_t ring = 0; ring < part.starts.size(); ring++) {
+                        const size_t from = part.starts[ring], to = ring + 1 < part.starts.size() ? part.starts[ring + 1] : n;
+                        for (size_t i = from; i < to; i++) {
+                            const size_t j = i + 1 < to ? i + 1 : from;
+                            // The strips of this edge from back to front: bevel, wall, bevel.
+                            for (int strip = 0; strip < 3; strip++) {
+                                if (strip != 1 && !(bevel > 0)) continue;
+                                const double z0 = strip == 0 ? 0 : (strip == 1 ? bevel : depth - bevel);
+                                const double z1 = strip == 0 ? bevel : (strip == 1 ? depth - bevel : depth);
+                                const P2& a_low = strip == 0 ? moved[i] : part.pts[i];
+                                const P2& c_low = strip == 0 ? moved[j] : part.pts[j];
+                                const P2& a_high = strip == 2 ? moved[i] : part.pts[i];
+                                const P2& c_high = strip == 2 ? moved[j] : part.pts[j];
+                                const double lean = strip == 0 ? -1.0 : (strip == 1 ? 0.0 : 1.0);
+                                const Vec na = unit({after[i].x, after[i].y, lean});
+                                const Vec nc = unit({before[j].x, before[j].y, lean});
+                                const uint32_t a0 = b.vertex(place(a_low, z0), na, 0, z0 / depth);
+                                const uint32_t c0 = b.vertex(place(c_low, z0), nc, 1, z0 / depth);
+                                const uint32_t c1 = b.vertex(place(c_high, z1), nc, 1, z1 / depth);
+                                const uint32_t a1 = b.vertex(place(a_high, z1), na, 0, z1 / depth);
+                                b.triangle(a0, c0, c1);
+                                b.triangle(a0, c1, a1);
+                            }
+                        }
+                    }
+                }
+                pen += shape.advance + spacing;
+            }
+        }
+    } catch (const jdError&) {
+        throw;
+    } catch (const std::bad_alloc&) {
+        fail(fn, "not enough memory for the letters of the text");
+    } catch (const std::runtime_error& e) {
+        fail(fn, e.what());
+    }
+    if (b.indices.empty()) fail(fn, "\"text\" draws nothing");
+
+    // On the faces u and v run over the box of the whole text.
+    double lo[2] = {0, 0}, hi[2] = {0, 0};
+    for (size_t v = 0; v < b.positions.size() / 3; v++)
+        for (int axis = 0; axis < 2; axis++) {
+            const double d = b.positions[v * 3 + axis];
+            lo[axis] = v == 0 ? d : std::min(lo[axis], d);
+            hi[axis] = v == 0 ? d : std::max(hi[axis], d);
+        }
+    for (uint32_t v : face_vertices)
+        for (int axis = 0; axis < 2; axis++) {
+            const double span = hi[axis] - lo[axis];
+            const double part = span > 0 ? (b.positions[(size_t)v * 3 + axis] - lo[axis]) / span : 0;
+            b.uvs[(size_t)v * 2 + axis] = std::max(0.0, std::min(1.0, part));
+        }
+    return finish(b, fn);
+}
+
 }  // namespace
 
 int64_t model(const std::string& operation, const ModelOptions& options, const char* fn) {
@@ -1614,6 +1876,7 @@ int64_t model(const std::string& operation, const ModelOptions& options, const c
     if (operation == "lathe") return lathe(o, fn);
     if (operation == "extrude") return extrude(o, fn);
     if (operation == "sweep") return sweep(o, fn);
+    if (operation == "text") return text(o, fn);
     if (operation == "subdivide") return subdivide(o, fn);
     if (operation == "bevel") return bevel(o, fn);
     if (operation == "voxels") return voxels(o, fn);
@@ -1621,7 +1884,7 @@ int64_t model(const std::string& operation, const ModelOptions& options, const c
     if (operation == "union") return combine(o, 0, fn);
     if (operation == "subtract") return combine(o, 1, fn);
     if (operation == "intersect") return combine(o, 2, fn);
-    fail(fn, "there is no operation " + quoted(operation) + "; there are lathe, extrude, sweep, subdivide, bevel, voxels, field, union, subtract and intersect");
+    fail(fn, "there is no operation " + quoted(operation) + "; there are lathe, extrude, text, sweep, subdivide, bevel, voxels, field, union, subtract and intersect");
 }
 
 }  // namespace scene

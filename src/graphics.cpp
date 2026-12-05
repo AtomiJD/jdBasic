@@ -309,6 +309,16 @@ static TTF_Font* open_font_cached(const std::string& path, float size) {
     return f;
 }
 
+// The path of the bundled default font, whether or not the file is there.
+std::string jdb_default_font_path() {
+#ifdef __EMSCRIPTEN__
+    return "/jdbasic_default.ttf";
+#else
+    const std::string dir = exe_directory();
+    return dir.empty() ? std::string() : dir + "/jdbasic_default.ttf";
+#endif
+}
+
 // Attempt to load the bundled default font (jdbasic_default.ttf, sits
 // next to the EXE). NO-OP if a font is already loaded or the file is
 // missing. Silent - callers that REQUIRE a font (TEXT) still throw their
