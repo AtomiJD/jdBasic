@@ -118,7 +118,7 @@ Access access_of(Kind k, const std::string& p) {
                 return Access::ReadWrite;
             break;
         case Kind::Mesh:
-            if (one_of(p, {"geometry", "material", "frustumculled", "castshadow", "receiveshadow"}))
+            if (one_of(p, {"geometry", "material", "frustumculled", "castshadow", "receiveshadow", "instances", "instancecolors"}))
                 return Access::ReadWrite;
             break;
         case Kind::Perspective:
@@ -450,6 +450,25 @@ void array_in(const Prop& v, const std::string& p, const char* fn) {
     if (v.type != Prop::Vector) fail(fn, quoted(p) + " needs an array of numbers");
 }
 
+void set_instances(Object& o, const std::string& p, const Prop& v, const char* fn) {
+    array_in(v, p, fn);
+    const bool places = p == "instances";
+    const size_t each = places ? 9 : 3;
+    const size_t n = v.vector.size();
+    if (n % each != 0)
+        fail(fn, quoted(p) + " needs " + std::to_string(each) + " numbers for each instance, got " + std::to_string(n));
+    if (n / each > kMostInstances) fail(fn, "a mesh holds at most " + std::to_string(kMostInstances) + " instances");
+    for (size_t i = 0; i < n; i++) {
+        const double d = v.vector[i];
+        if (!std::isfinite(d)) fail(fn, quoted(p) + " needs finite numbers");
+        if (places && i % 9 >= 6 && d <= 0)
+            fail(fn, quoted(p) + ": the scale of instance " + std::to_string(i / 9) + " must be above 0");
+        if (!places && (d < 0 || d > 255)) fail(fn, quoted(p) + " needs colours from 0 to 255");
+    }
+    (places ? o.instances : o.instancecolors) = v.vector;
+    o.instance_revision++;
+}
+
 void set_own_array(Object& o, const std::string& p, const Prop& v, const char* fn) {
     array_in(v, p, fn);
     const size_t vertices = o.positions.size() / 3;
@@ -750,6 +769,7 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     if (p == "frustumculled") { o.frustumculled = bool_in(v, p, fn); return; }
     if (p == "castshadow")    { o.castshadow = bool_in(v, p, fn); return; }
     if (p == "receiveshadow") { o.receiveshadow = bool_in(v, p, fn); return; }
+    if (p == "instances" || p == "instancecolors") { set_instances(o, p, v, fn); return; }
     if (p == "shadowsize") {
         const double n = number_in(v, p, fn);
         if (!(n >= 64 && n <= 4096) || n != std::floor(n)) fail(fn, quoted(p) + " needs a whole number from 64 to 4096");
@@ -824,6 +844,8 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "frustumculled") return bool_out(o.frustumculled);
     if (p == "castshadow")    return bool_out(o.castshadow);
     if (p == "receiveshadow") return bool_out(o.receiveshadow);
+    if (p == "instances")      return vector_out(o.instances.data(), o.instances.size());
+    if (p == "instancecolors") return vector_out(o.instancecolors.data(), o.instancecolors.size());
     if (p == "shadowsize")    return number_out(o.shadowsize);
     if (p == "blending") return text_out(o.additive ? "additive" : "normal");
     if (p == "burst") return number_out(o.burst);
@@ -927,6 +949,45 @@ int64_t clone_tree(int64_t root, const char* fn) {
         for (int64_t kid : kids) todo.push_back({kid, made});
     }
     return result;
+}
+
+void instance_matrix(const double* nine, double m[16]) {
+    double q[4], r[3][3];
+    euler_to_quat(nine + 3, q);
+    quat_to_rows(q, r);
+    for (int col = 0; col < 3; col++) {
+        for (int row = 0; row < 3; row++) m[col*4 + row] = r[row][col] * nine[6 + col];
+        m[col*4 + 3] = 0;
+    }
+    m[12] = nine[0]; m[13] = nine[1]; m[14] = nine[2]; m[15] = 1;
+}
+
+bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geometry, double lo[3], double hi[3]) {
+    const Shape& shape = shape_of(geometry);
+    if (!shape.has_bounds || mesh.instances.empty()) return false;
+    if (mesh.box_instances != mesh.instance_revision || mesh.box_geometry != geometry_handle ||
+        mesh.box_shape != geometry.revision) {
+        double centre[3], half[3];
+        for (int axis = 0; axis < 3; axis++) {
+            centre[axis] = (shape.lo[axis] + shape.hi[axis]) * 0.5;
+            half[axis] = (shape.hi[axis] - shape.lo[axis]) * 0.5;
+        }
+        for (size_t i = 0; i + 9 <= mesh.instances.size(); i += 9) {
+            double m[16];
+            instance_matrix(&mesh.instances[i], m);
+            for (int row = 0; row < 3; row++) {
+                const double at = m[row] * centre[0] + m[4 + row] * centre[1] + m[8 + row] * centre[2] + m[12 + row];
+                const double reach = std::fabs(m[row]) * half[0] + std::fabs(m[4 + row]) * half[1] + std::fabs(m[8 + row]) * half[2];
+                mesh.box[row] = i == 0 ? at - reach : std::min(mesh.box[row], at - reach);
+                mesh.box[3 + row] = i == 0 ? at + reach : std::max(mesh.box[3 + row], at + reach);
+            }
+        }
+        mesh.box_instances = mesh.instance_revision;
+        mesh.box_geometry = geometry_handle;
+        mesh.box_shape = geometry.revision;
+    }
+    for (int axis = 0; axis < 3; axis++) { lo[axis] = mesh.box[axis]; hi[axis] = mesh.box[3 + axis]; }
+    return true;
 }
 
 void local_matrix(const Object& o, double m[16]) {
@@ -1053,18 +1114,29 @@ bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
         const Object* geometry = node->kind == Kind::Mesh ? find(node->geometry) : nullptr;
         const Shape* shape = geometry && find(node->material) ? &shape_of(*geometry) : nullptr;
         if (shape && shape->has_bounds) {
-            for (int corner = 0; corner < 8; corner++) {
-                double p[3];
-                for (int axis = 0; axis < 3; axis++) p[axis] = (corner >> axis & 1) ? shape->hi[axis] : shape->lo[axis];
-                double w[3];
-                for (int row = 0; row < 3; row++)
-                    w[row] = at.world[row] * p[0] + at.world[4 + row] * p[1] + at.world[8 + row] * p[2] + at.world[12 + row];
-                if (!std::isfinite(w[0]) || !std::isfinite(w[1]) || !std::isfinite(w[2])) continue;
-                for (int row = 0; row < 3; row++) {
-                    lo[row] = any ? std::min(lo[row], w[row]) : w[row];
-                    hi[row] = any ? std::max(hi[row], w[row]) : w[row];
+            const size_t copies = node->instances.empty() ? 1 : node->instances.size() / 9;
+            for (size_t copy = 0; copy < copies; copy++) {
+                double placed[16];
+                if (node->instances.empty()) {
+                    std::memcpy(placed, at.world, sizeof(placed));
+                } else {
+                    double own[16];
+                    instance_matrix(&node->instances[copy * 9], own);
+                    mat4_multiply(placed, at.world, own);
                 }
-                any = true;
+                for (int corner = 0; corner < 8; corner++) {
+                    double p[3];
+                    for (int axis = 0; axis < 3; axis++) p[axis] = (corner >> axis & 1) ? shape->hi[axis] : shape->lo[axis];
+                    double w[3];
+                    for (int row = 0; row < 3; row++)
+                        w[row] = placed[row] * p[0] + placed[4 + row] * p[1] + placed[8 + row] * p[2] + placed[12 + row];
+                    if (!std::isfinite(w[0]) || !std::isfinite(w[1]) || !std::isfinite(w[2])) continue;
+                    for (int row = 0; row < 3; row++) {
+                        lo[row] = any ? std::min(lo[row], w[row]) : w[row];
+                        hi[row] = any ? std::max(hi[row], w[row]) : w[row];
+                    }
+                    any = true;
+                }
             }
         }
         for (int64_t kid : node->children) {

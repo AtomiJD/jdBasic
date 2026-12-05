@@ -355,6 +355,8 @@ std::vector<std::string> saved_properties(Kind k) {
         out.push_back("frustumculled");
         out.push_back("castshadow");
         out.push_back("receiveshadow");
+        out.push_back("instances");
+        out.push_back("instancecolors");
     }
     return out;
 }

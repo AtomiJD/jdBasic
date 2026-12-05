@@ -50,6 +50,24 @@ scene::Prop prop_of(const Value& v) {
     return p;
 }
 
+// "instances" and "instancecolors" are also given as an array of arrays.
+scene::Prop prop_for(const std::string& name, const Value& v, const char* fn) {
+    const bool listed = (name == "instances" || name == "instancecolors") && v.type == ValueType::ARRAY &&
+                        v.as_array() && !v.as_array()->elements.empty() && !is_number(v.as_array()->elements[0]);
+    if (!listed) return prop_of(v);
+    const size_t each = name == "instances" ? 9 : 3;
+    scene::Prop out;
+    out.type = scene::Prop::Vector;
+    for (auto& e : v.as_array()->elements) {
+        const scene::Prop inner = prop_of(e);
+        if (inner.type != scene::Prop::Vector || inner.vector.size() != each)
+            throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": \"" + name + "\" needs " + std::to_string(each) +
+                                                  " numbers for each instance");
+        out.vector.insert(out.vector.end(), inner.vector.begin(), inner.vector.end());
+    }
+    return out;
+}
+
 Value value_of(const scene::Prop& p) {
     switch (p.type) {
         case scene::Prop::Number:  return Value::make_f64(p.number);
@@ -210,7 +228,7 @@ void register_scene_builtins(VM& vm) {
                 for (auto& field : fields)
                     if (field.first == "positions") scene::set(h, field.first, prop_of(field.second), fn);
                 for (auto& field : fields)
-                    if (field.first != "positions") scene::set(h, field.first, prop_of(field.second), fn);
+                    if (field.first != "positions") scene::set(h, field.first, prop_for(field.first, field.second, fn), fn);
             } catch (...) {
                 scene::free_object(h, fn);
                 throw;
@@ -221,7 +239,8 @@ void register_scene_builtins(VM& vm) {
 
     vm.register_native("SCENE.SET", 3, 3, [](const std::vector<Value>& args) -> Value {
         const char* fn = "SCENE.SET";
-        scene::set(handle_arg(args[0], fn), text_arg(args[1], fn, "the property name"), prop_of(args[2]), fn);
+        const std::string name = text_arg(args[1], fn, "the property name");
+        scene::set(handle_arg(args[0], fn), name, prop_for(name, args[2], fn), fn);
         return Value::make_none();
     });
 

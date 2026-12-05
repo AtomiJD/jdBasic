@@ -27,6 +27,7 @@ struct Shape {
 
 // The most vertices and the most triangles of a "geometry".
 const size_t kMostVertices = 4000000;
+const size_t kMostInstances = 1000000;
 
 // What is drawn in place of the materials.
 enum class View { Materials, Normals, Uv, Wireframe, Overdraw };
@@ -98,6 +99,13 @@ struct Object {
     bool transparent = false;
     bool frustumculled = true;
     bool castshadow = false, receiveshadow = false;
+    // a mesh: 9 numbers for each instance, 3 for the colour of each
+    std::vector<double> instances, instancecolors;
+    uint64_t instance_revision = 0;
+    // the box around all instances and what it was made from
+    mutable double box[6] = {0, 0, 0, 0, 0, 0};
+    mutable uint64_t box_instances = ~(uint64_t)0, box_shape = 0;
+    mutable int64_t box_geometry = 0;
     // an emitter
     double rate = 10, burst = 0, start = 0, duration = 0, life = 1, lifespread = 0, emit_radius = 0;
     double velocity[3] = {0, 1, 0}, gravity[3] = {0, 0, 0}, colorend[3] = {255, 255, 255};
@@ -163,6 +171,10 @@ void projection_matrix(const Object& camera, double out[16], const char* fn, dou
 // The triangles of a geometry object; they stay as they are until one of
 // its properties is written.
 const Shape& shape_of(const Object& geometry);
+// The matrix of an instance from its position, rotation in degrees and scale.
+void instance_matrix(const double* nine, double m[16]);
+// The box around all instances of a mesh, in its space. False without instances or vertices.
+bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geometry, double lo[3], double hi[3]);
 std::shared_ptr<const Shape> build_shape(const Object& geometry);
 
 // What one of the pictures of a material resolves to.

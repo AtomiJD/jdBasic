@@ -125,6 +125,7 @@ struct GlFunctions {
     void   (APIENTRY *BindVertexArray)(GLuint);
     void   (APIENTRY *VertexAttribPointer)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void*);
     void   (APIENTRY *EnableVertexAttribArray)(GLuint);
+    void   (APIENTRY *DisableVertexAttribArray)(GLuint);
     GLint  (APIENTRY *GetUniformLocation)(GLuint, const ShaderChar*);
     void   (APIENTRY *Uniform1i)(GLint, GLint);
     void   (APIENTRY *Uniform3f)(GLint, GLfloat, GLfloat, GLfloat);
@@ -168,6 +169,17 @@ struct GpuGeometry {
     uint64_t revision = 0;
 };
 
+// The instances of one mesh as a buffer of kInstanceFloats floats for each.
+struct GpuInstances {
+    GLuint buffer = 0;
+    uint64_t revision = 0;
+    int64_t count = 0;
+    bool tinted = false;
+};
+
+const size_t kInstanceFloats = 15;
+const int64_t kMostDrawnTriangles = 50000000;
+
 const int kMostShadows = 4;
 
 // A picture file as a texture. One that could not be loaded keeps the reason.
@@ -187,7 +199,7 @@ struct LitProgram {
     GLint u_mvp = -1, u_world = -1, u_world_normal_matrix = -1, u_color = -1, u_emissive = -1, u_specular = -1;
     GLint u_params = -1, u_camera = -1, u_ambient = -1, u_hemi_sky = -1, u_hemi_ground = -1;
     GLint u_sampler[kMapSlots] = {-1, -1, -1, -1, -1}, u_uv[kMapSlots] = {-1, -1, -1, -1, -1};
-    GLint u_alpha = -1, u_fog = -1, u_fog_color = -1, u_depth_row = -1, u_normal_scale = -1;
+    GLint u_alpha = -1, u_fog = -1, u_fog_color = -1, u_depth_row = -1, u_normal_scale = -1, u_instanced = -1;
     uint64_t last_frame = 0;  // the drawing that last used it
     GLint u_dir_to_light = -1, u_dir_color = -1, u_point_place = -1, u_point_color = -1, u_point_range = -1;
     GLint u_spot_place = -1, u_spot_along = -1, u_spot_color = -1, u_spot_range = -1, u_spot_cone = -1;
@@ -237,6 +249,7 @@ struct Context {
     GLuint program = 0;
     GLint u_mvp = -1, u_normal_matrix = -1, u_world_normal_matrix = -1, u_mode = -1, u_color = -1;
     GLint u_map = -1, u_has_map = -1, u_map_uv = -1, u_alpha = -1, u_fog = -1, u_fog_color = -1, u_depth_row = -1;
+    GLint u_instanced = -1;
     std::unordered_map<uint32_t, LitProgram> lit;
     std::unordered_map<int64_t, GpuGeometry> geometries;
     std::unordered_map<std::string, GpuTexture> textures;
@@ -244,6 +257,7 @@ struct Context {
     ShadowTarget shadow[kMostShadows];
     LensTarget lens;
     std::unordered_map<int64_t, GpuEmitter> emitters;
+    std::unordered_map<int64_t, GpuInstances> instances;
     ParticleProgram particles;
     GLuint checker = 0;
     GLuint timer = 0;
@@ -278,14 +292,30 @@ const char* kVertexShader =
     "out vec3 vWorldNormal;\n"
     "out vec2 vUv;\n"
     "out vec3 vCorner;\n"
+    "layout(location = 3) in vec4 aRow0;\n"
+    "layout(location = 4) in vec4 aRow1;\n"
+    "layout(location = 5) in vec4 aRow2;\n"
+    "layout(location = 6) in vec3 aTint;\n"
+    "uniform vec4 uInstanced;\n"
+    "out vec3 vTint;\n"
     "void main() {\n"
-    "    vNormal = uNormalMatrix * aNormal;\n"
-    "    vWorldNormal = uWorldNormalMatrix * aNormal;\n"
+    "    vec3 place = aPosition;\n"
+    "    vec3 normal = aNormal;\n"
+    "    vTint = vec3(1.0);\n"
+    "    if (uInstanced.x > 0.5) {\n"
+    "        vec4 p = vec4(aPosition, 1.0);\n"
+    "        place = vec3(dot(aRow0, p), dot(aRow1, p), dot(aRow2, p));\n"
+    "        normal = vec3(dot(cross(aRow1.xyz, aRow2.xyz), aNormal), dot(cross(aRow2.xyz, aRow0.xyz), aNormal),\n"
+    "                      dot(cross(aRow0.xyz, aRow1.xyz), aNormal));\n"
+    "        if (uInstanced.y > 0.5) vTint = aTint;\n"
+    "    }\n"
+    "    vNormal = uNormalMatrix * normal;\n"
+    "    vWorldNormal = uWorldNormalMatrix * normal;\n"
     "    vUv = aUv;\n"
-    "    vDepth = dot(uDepthRow, vec4(aPosition, 1.0));\n"
+    "    vDepth = dot(uDepthRow, vec4(place, 1.0));\n"
     "    int corner = gl_VertexID % 3;\n"
     "    vCorner = vec3(corner == 0 ? 1.0 : 0.0, corner == 1 ? 1.0 : 0.0, corner == 2 ? 1.0 : 0.0);\n"
-    "    gl_Position = uMvp * vec4(aPosition, 1.0);\n"
+    "    gl_Position = uMvp * vec4(place, 1.0);\n"
     "}\n";
 
 // uMode 0: one colour. 1: the view-space normal as a colour. 2: the uv checker.
@@ -296,6 +326,7 @@ const char* kFragmentShader =
     "in vec3 vWorldNormal;\n"
     "in vec2 vUv;\n"
     "in vec3 vCorner;\n"
+    "in vec3 vTint;\n"
     "uniform int uMode;\n"
     "uniform vec3 uColor;\n"
     "uniform sampler2D uMap;\n"
@@ -383,7 +414,7 @@ const char* kFragmentShader =
     "    } else if (uMode == 5) {\n"
     "        fragColor = vec4(normalize(vWorldNormal) * 0.5 + 0.5, 1.0);\n"
     "    } else {\n"
-    "        vec3 base = uColor;\n"
+    "        vec3 base = uColor * vTint;\n"
     "        float alpha = uAlpha.x;\n"
     "        if (uHasMap == 1) {\n"
     "            vec4 texel = texture(uMap, vUv * uMapUv.xy + uMapUv.zw);\n"
@@ -416,7 +447,7 @@ void load_functions(const char* fn) {
     LOAD(RenderbufferStorage) LOAD(FramebufferRenderbuffer) LOAD(CheckFramebufferStatus)
     LOAD(ActiveTexture) LOAD(GenSamplers) LOAD(BindSampler) LOAD(SamplerParameteri) LOAD(BlendFuncSeparate)
     LOAD(Uniform1fv) LOAD(FramebufferTexture2D)
-    LOAD(BufferSubData) LOAD(VertexAttribDivisor) LOAD(DrawArraysInstanced)
+    LOAD(BufferSubData) LOAD(VertexAttribDivisor) LOAD(DrawArraysInstanced) LOAD(DisableVertexAttribArray)
     #undef LOAD
     #define LOAD_IF_THERE(name) gl.name = (decltype(gl.name))SDL_GL_GetProcAddress("gl" #name);
     LOAD_IF_THERE(GenQueries) LOAD_IF_THERE(BeginQuery) LOAD_IF_THERE(EndQuery) LOAD_IF_THERE(GetQueryObjectui64v)
@@ -510,6 +541,7 @@ void build_program(const char* fn) {
     g_context.u_fog = gl.GetUniformLocation(program, "uFog");
     g_context.u_fog_color = gl.GetUniformLocation(program, "uFogColor");
     g_context.u_depth_row = gl.GetUniformLocation(program, "uDepthRow");
+    g_context.u_instanced = gl.GetUniformLocation(program, "uInstanced");
 }
 
 bool g_keep_video = false;
@@ -632,6 +664,12 @@ void drop_freed_geometries() {
         if (o && is_geometry(o->kind)) { ++it; continue; }
         delete_geometry(it->second);
         it = g_context.geometries.erase(it);
+    }
+    for (auto it = g_context.instances.begin(); it != g_context.instances.end();) {
+        const Object* o = find(it->first);
+        if (o && o->kind == Kind::Mesh && !o->instances.empty()) { ++it; continue; }
+        gl.DeleteBuffers(1, &it->second.buffer);
+        it = g_context.instances.erase(it);
     }
     for (auto it = g_context.emitters.begin(); it != g_context.emitters.end();) {
         const Object* o = find(it->first);
@@ -1001,12 +1039,28 @@ const char* kLitVertexShader =
     "out float vDepth;\n"
     "out vec3 vWorldPlace;\n"
     "out vec2 vUv;\n"
+    "layout(location = 3) in vec4 aRow0;\n"
+    "layout(location = 4) in vec4 aRow1;\n"
+    "layout(location = 5) in vec4 aRow2;\n"
+    "layout(location = 6) in vec3 aTint;\n"
+    "uniform vec4 uInstanced;\n"
+    "out vec3 vTint;\n"
     "void main() {\n"
-    "    vWorldNormal = uWorldNormalMatrix * aNormal;\n"
-    "    vWorldPlace = (uWorld * vec4(aPosition, 1.0)).xyz;\n"
-    "    vDepth = dot(uDepthRow, vec4(aPosition, 1.0));\n"
+    "    vec3 place = aPosition;\n"
+    "    vec3 normal = aNormal;\n"
+    "    vTint = vec3(1.0);\n"
+    "    if (uInstanced.x > 0.5) {\n"
+    "        vec4 p = vec4(aPosition, 1.0);\n"
+    "        place = vec3(dot(aRow0, p), dot(aRow1, p), dot(aRow2, p));\n"
+    "        normal = vec3(dot(cross(aRow1.xyz, aRow2.xyz), aNormal), dot(cross(aRow2.xyz, aRow0.xyz), aNormal),\n"
+    "                      dot(cross(aRow0.xyz, aRow1.xyz), aNormal));\n"
+    "        if (uInstanced.y > 0.5) vTint = aTint;\n"
+    "    }\n"
+    "    vWorldNormal = uWorldNormalMatrix * normal;\n"
+    "    vWorldPlace = (uWorld * vec4(place, 1.0)).xyz;\n"
+    "    vDepth = dot(uDepthRow, vec4(place, 1.0));\n"
     "    vUv = aUv;\n"
-    "    gl_Position = uMvp * vec4(aPosition, 1.0);\n"
+    "    gl_Position = uMvp * vec4(place, 1.0);\n"
     "}\n";
 
 // MATERIAL 1: matt. 2: matt with a Blinn-Phong highlight. 3: metal and
@@ -1017,6 +1071,7 @@ const char* kLitFragmentShader =
     "in vec3 vWorldNormal;\n"
     "in vec3 vWorldPlace;\n"
     "in vec2 vUv;\n"
+    "in vec3 vTint;\n"
     "uniform vec3 uColor;\n"
     "uniform vec3 uEmissive;\n"
     "uniform float uMost;\n"
@@ -1171,7 +1226,7 @@ const char* kLitFragmentShader =
     "    return fade;\n"
     "}\n"
     "void main() {\n"
-    "    vec3 base = uColor;\n"
+    "    vec3 base = uColor * vTint;\n"
     "    float alpha = uAlpha.x;\n"
     "#if HAS_MAP\n"
     "    vec4 texel = texture(uMap, vUv * uMapUv.xy + uMapUv.zw);\n"
@@ -1283,6 +1338,7 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
     }
     p.id = id;
     #define AT(field, name) p.field = gl.GetUniformLocation(id, name);
+    AT(u_instanced, "uInstanced")
     AT(u_mvp, "uMvp") AT(u_world, "uWorld") AT(u_world_normal_matrix, "uWorldNormalMatrix")
     AT(u_color, "uColor") AT(u_emissive, "uEmissive") AT(u_specular, "uSpecular") AT(u_params, "uParams")
     AT(u_camera, "uCamera") AT(u_sampler[ColorMap], "uMap") AT(u_ambient, "uAmbient")
@@ -1339,6 +1395,62 @@ struct Fog {
     GLfloat from = 1, to = 1000, density = 0;
 };
 Fog g_fog;
+
+// The instances of a mesh on the GPU: for each one three rows of its matrix
+// and its colour. Null when the mesh draws its geometry once.
+const GpuInstances* gpu_instances(int64_t handle, const Object& mesh) {
+    if (mesh.instances.empty()) return nullptr;
+    GpuInstances& in = g_context.instances[handle];
+    const int64_t count = (int64_t)(mesh.instances.size() / 9);
+    const bool tinted = mesh.instancecolors.size() == (size_t)count * 3;
+    if (!mesh.instancecolors.empty() && !tinted)
+        warn(label_of(handle) + ": \"instancecolors\" has " + std::to_string(mesh.instancecolors.size() / 3) +
+             " colours for " + std::to_string(count) + " instances, left out");
+    if (in.buffer != 0 && in.revision == mesh.instance_revision) return &in;
+    std::vector<float> data((size_t)count * kInstanceFloats);
+    for (int64_t i = 0; i < count; i++) {
+        double m[16];
+        instance_matrix(&mesh.instances[(size_t)i * 9], m);
+        float* out = &data[(size_t)i * kInstanceFloats];
+        for (int row = 0; row < 3; row++)
+            for (int col = 0; col < 4; col++) out[row * 4 + col] = (float)m[col * 4 + row];
+        for (int c = 0; c < 3; c++) out[12 + c] = tinted ? (float)(mesh.instancecolors[(size_t)i * 3 + c] / 255.0) : 1.0f;
+    }
+    if (in.buffer == 0) gl.GenBuffers(1, &in.buffer);
+    gl.BindBuffer(GL_ARRAY_BUFFER, in.buffer);
+    gl.BufferData(GL_ARRAY_BUFFER, (BufferSize)(data.size() * sizeof(float)), data.data(), GL_DYNAMIC_DRAW);
+    in.revision = mesh.instance_revision;
+    in.count = count;
+    in.tinted = tinted;
+    return &in;
+}
+
+// Draws the geometry once, or once for each instance of the mesh, and gives
+// the number drawn; 0 when they are more triangles than a mesh may draw.
+int64_t draw_copies(GLint u_instanced, int64_t handle, const Object& mesh, const GpuGeometry& g) {
+    const int64_t wanted = mesh.instances.empty() ? 1 : (int64_t)(mesh.instances.size() / 9);
+    if ((int64_t)(g.vertex_count / 3) * wanted > kMostDrawnTriangles) {
+        warn(label_of(handle) + ": more than " + std::to_string(kMostDrawnTriangles) + " triangles with its instances, not drawn");
+        return 0;
+    }
+    const GpuInstances* many = gpu_instances(handle, mesh);
+    gl.Uniform4f(u_instanced, many ? 1.0f : 0.0f, many && many->tinted ? 1.0f : 0.0f, 0, 0);
+    gl.BindVertexArray(g.vao);
+    if (!many) {
+        glDrawArrays(GL_TRIANGLES, 0, g.vertex_count);
+        return 1;
+    }
+    const GLsizei stride = (GLsizei)(kInstanceFloats * sizeof(float));
+    gl.BindBuffer(GL_ARRAY_BUFFER, many->buffer);
+    for (GLuint at = 0; at < 4; at++) {
+        gl.EnableVertexAttribArray(3 + at);
+        gl.VertexAttribPointer(3 + at, at < 3 ? 4 : 3, GL_FLOAT, GL_FALSE, stride, (const void*)(size_t)(at * 4 * sizeof(float)));
+        gl.VertexAttribDivisor(3 + at, 1);
+    }
+    gl.DrawArraysInstanced(GL_TRIANGLES, 0, g.vertex_count, (GLsizei)many->count);
+    for (GLuint at = 0; at < 4; at++) gl.DisableVertexAttribArray(3 + at);
+    return many->count;
+}
 
 void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const double view[16],
                const double projection[16], View mode) {
@@ -1425,6 +1537,7 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
     LitProgram* lit = lit_kind ? &lit_program(material->kind, bound, g_drawing_fn) : nullptr;
     use_program(lit ? lit->id : g_context.program);
     GLint u_map = g_context.u_map, u_map_uv = g_context.u_map_uv, u_alpha = g_context.u_alpha;
+    GLint u_instanced = g_context.u_instanced;
     GLint u_fog = g_context.u_fog, u_fog_color = g_context.u_fog_color, u_depth_row = g_context.u_depth_row;
     GLint u_color = g_context.u_color;
     if (lit) {
@@ -1452,6 +1565,7 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
             gl.Uniform4f(lit->u_uv[slot], uv[slot][0], uv[slot][1], uv[slot][2], uv[slot][3]);
         }
         u_map = lit->u_sampler[ColorMap]; u_map_uv = lit->u_uv[ColorMap]; u_alpha = lit->u_alpha;
+        u_instanced = lit->u_instanced;
         u_fog = lit->u_fog; u_fog_color = lit->u_fog_color; u_depth_row = lit->u_depth_row;
         u_color = lit->u_color;
     } else {
@@ -1473,10 +1587,10 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
 
     GpuGeometry& g = gpu_geometry(mesh.geometry, *geometry);
     if (g.vertex_count == 0) return;
-    gl.BindVertexArray(g.vao);
-    glDrawArrays(GL_TRIANGLES, 0, g.vertex_count);
+    const int64_t copies = draw_copies(u_instanced, handle, mesh, g);
+    if (copies == 0) return;
     g_stats.draw_calls++;
-    g_stats.triangles += g.vertex_count / 3;
+    g_stats.triangles += (int64_t)(g.vertex_count / 3) * copies;
 }
 
 struct Visit {
@@ -1676,15 +1790,25 @@ bool outside_view(const Object& mesh, const double world[16], const double plane
     if (!mesh.frustumculled || !geometry || !find(mesh.material)) return false;
     const Shape& shape = shape_of(*geometry);
     if (!shape.has_bounds) return false;
+    double sphere[4] = {shape.sphere[0], shape.sphere[1], shape.sphere[2], shape.sphere[3]};
+    double lo[3], hi[3];
+    if (instance_box(mesh, mesh.geometry, *geometry, lo, hi)) {
+        double across = 0;
+        for (int axis = 0; axis < 3; axis++) {
+            sphere[axis] = (lo[axis] + hi[axis]) * 0.5;
+            across += (hi[axis] - lo[axis]) * (hi[axis] - lo[axis]);
+        }
+        sphere[3] = std::sqrt(across) * 0.5;
+    }
     double centre[3], largest = 0;
     for (int row = 0; row < 3; row++)
-        centre[row] = world[row] * shape.sphere[0] + world[4 + row] * shape.sphere[1] +
-                      world[8 + row] * shape.sphere[2] + world[12 + row];
+        centre[row] = world[row] * sphere[0] + world[4 + row] * sphere[1] +
+                      world[8 + row] * sphere[2] + world[12 + row];
     for (int col = 0; col < 3; col++) {
         const double* axis = &world[col * 4];
         largest = std::max(largest, std::sqrt(axis[0]*axis[0] + axis[1]*axis[1] + axis[2]*axis[2]));
     }
-    const double radius = shape.sphere[3] * largest;
+    const double radius = sphere[3] * largest;
     if (!std::isfinite(radius) || !std::isfinite(centre[0]) || !std::isfinite(centre[1]) || !std::isfinite(centre[2]))
         return false;
     for (int side = 0; side < 6; side++) {
@@ -1740,7 +1864,7 @@ void make_shadows(int64_t root) {
         top = o->parent;
     }
     if (g_shadows.frame != g_frame || g_shadows.top != top || g_shadows.count != count) {
-        struct Caster { const Object* geometry; int64_t handle; const Object* mesh; double world[16]; };
+        struct Caster { const Object* geometry; int64_t handle; const Object* mesh; int64_t node; double world[16]; };
         std::vector<Caster> casters;
         std::vector<Visit> pending;
         if (find(top)) {
@@ -1762,6 +1886,7 @@ void make_shadows(int64_t root) {
                     c.geometry = find(node->geometry);
                     c.handle = node->geometry;
                     c.mesh = node;
+                    c.node = at.handle;
                     std::memcpy(c.world, at.world, sizeof(c.world));
                     casters.push_back(c);
                 }
@@ -1827,9 +1952,7 @@ void make_shadows(int64_t root) {
                 GLfloat mvp_f[16];
                 for (int i = 0; i < 16; i++) mvp_f[i] = (GLfloat)mvp[i];
                 gl.UniformMatrix4fv(g_context.u_mvp, 1, GL_FALSE, mvp_f);
-                gl.BindVertexArray(g.vao);
-                glDrawArrays(GL_TRIANGLES, 0, g.vertex_count);
-                g_stats.shadow_calls++;
+                if (draw_copies(g_context.u_instanced, c.node, *c.mesh, g) > 0) g_stats.shadow_calls++;
             }
             for (int i = 0; i < 16; i++) g_shadows.matrix[at * 16 + i] = (GLfloat)both[i];
             g_shadows.params[at * 3] = (GLfloat)ask.bias;
