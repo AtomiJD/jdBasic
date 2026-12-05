@@ -22178,7 +22178,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             const Expr& fe = *expr.args[0];
             const bool drops = fe.kind == ExprKind::LITERAL_STRING &&
                 user_functions.count(fe.str_val) && !param_escapes_at(fe.str_val, 0);
-            LLVMValueRef drops_val = LLVMConstInt(i32_type, drops ? 1 : 0, 0);
+            LLVMValueRef drops_val = LLVMConstInt(i32_type, (drops ? 1 : 0) | (acc == JD_TAG_STR ? 2 : 0), 0);
             LLVMValueRef cf = closure_enter(fn_val.val);
             LLVMValueRef args[] = { cf, arr_ptr, init_val, LLVMConstInt(i32_type, init_tag, 0), drops_val };
             LLVMValueRef first_args[] = { cf, arr_ptr, drops_val };
@@ -22220,6 +22220,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call(const Expr& expr) {
             scopes.push_back(Scope{});
             LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(ctx, rfn, "entry");
             LLVMPositionBuilderAtEnd(builder, entry);
+            // Taken before the body makes calls of its own, as every lambda does,
+            // so a function the body calls never reads the loop's mark.
+            if (auto* tk = get_runtime_func("__take_runtime_call"))
+                LLVMBuildCall2(builder, tk->fn_type, tk->fn, nullptr, 0, "from_rt");
             // f64 param holds the punned group-array ptr; bind it as an ARR var.
             VarInfo& vi = create_var(fe.lambda_params[0], JD_TAG_ARR);
             LLVMValueRef as_i = pun_f64_to_i64(LLVMGetParam(rfn, 0));

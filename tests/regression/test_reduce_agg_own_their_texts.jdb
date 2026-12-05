@@ -75,6 +75,18 @@ Check(Shown(keys) = "[a, b, a, b]" AND Shown(words) = "[alpha, beta, gamma, delt
 DIM rows AS ARRAY = AGG(keys, words, Cat@)
 Check(rows[1][1] = "beta+delta" AND rows[0][0] = "a", "a row of an AGG answer read by position")
 
+FUNC FirstText(g AS ARRAY) AS STRING
+    RETURN g[0]
+ENDFUNC
+DIM pick AS VARIANT = FirstText@
+DIM names AS ARRAY = SPLIT("x" + ",y,z", ",")
+DIM picked AS ARRAY = AGG(["a", "b", "a"], names, LAMBDA g -> pick(g))
+picked = [0]
+Check(Shown(names) = "[x, y, z]", "a lambda reducer that calls a function reference leaves the values theirs")
+DIM numbers AS ARRAY = [7, 8]
+s$ = REDUCE(Glue@, SPLIT("", ","), numbers[0])
+Check(LEN(s$) >= 0, "REDUCE over no cells with a number read as its start")
+
 DIM k AS INTEGER
 DIM h0 AS INTEGER
 FOR k = 1 TO 500

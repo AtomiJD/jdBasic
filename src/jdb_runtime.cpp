@@ -9492,7 +9492,7 @@ JdbArray* jdb_filter_fn(JdbMapFn fn, JdbArray* arr) {
 // is handed the accumulator with its kind (the start value's, then the kind
 // of its own last answer) and the cell with the cell's.
 static double reduce_from(JdbReduceFn fn, JdbArray* arr, double acc, int64_t first,
-                          int32_t acc_tag, bool drops) {
+                          int32_t acc_tag, bool drops, bool text_answer) {
     HofDepth hof_depth_scope;
     // Whether acc is a text the walk made: it lets go of it once the next
     // answer is in, unless the function may keep its accumulator (drops is
@@ -9519,14 +9519,19 @@ static double reduce_from(JdbReduceFn fn, JdbArray* arr, double acc, int64_t fir
     // function made it fresh, otherwise a copy, also of the start value when
     // no step ran.
     if (acc_tag == JD_TAG_STR && !made) acc = hof_own_text(acc);
+    // A caller that takes a text gets one also when the start value or the
+    // last answer was a number.
+    else if (acc_tag != JD_TAG_STR && text_answer) acc = encode_str(jdb_double_to_str(acc));
     return acc;
 }
 
 double jdb_reduce_tagged_fn(JdbReduceFn fn, JdbArray* arr, double init, int32_t init_tag,
-                            int32_t drops) {
+                            int32_t mode) {
     return jdb_guard([&]() -> double {
-        if (arr) return reduce_from(fn, arr, init, 0, init_tag, drops != 0);
-        if (init_tag != JD_TAG_STR) return init;
+        // mode: 1 the walk may let go of the texts it made, 2 the caller takes
+        // a text.
+        if (arr) return reduce_from(fn, arr, init, 0, init_tag, (mode & 1) != 0, (mode & 2) != 0);
+        if (init_tag != JD_TAG_STR) return (mode & 2) ? encode_str(jdb_double_to_str(init)) : init;
         union { double d; int64_t i; } u; u.d = init;
         const char* s = (const char*)(intptr_t)u.i;
         u.i = (int64_t)(intptr_t)jdb_str_own(s ? s : "");
@@ -9541,12 +9546,12 @@ double jdb_reduce_fn(JdbReduceFn fn, JdbArray* arr, double init) {
 
 // REDUCE without a start value: a first cell that is a number is the start
 // and the walk begins at the second cell. Otherwise the start is 0.
-double jdb_reduce_first_fn(JdbReduceFn fn, JdbArray* arr, int32_t drops) {
+double jdb_reduce_first_fn(JdbReduceFn fn, JdbArray* arr, int32_t mode) {
     return jdb_guard([&]() -> double {
-        if (!arr) return 0.0;
+        if (!arr) return (mode & 2) ? encode_str(jdb_double_to_str(0.0)) : 0.0;
         if (arr->length > 0 && cell_is_num(arr, 0))
-            return reduce_from(fn, arr, arr->data[0], 1, cell_kind(arr, 0), drops != 0);
-        return reduce_from(fn, arr, 0.0, 0, JD_TAG_F64, drops != 0);
+            return reduce_from(fn, arr, arr->data[0], 1, cell_kind(arr, 0), (mode & 1) != 0, (mode & 2) != 0);
+        return reduce_from(fn, arr, 0.0, 0, JD_TAG_F64, (mode & 1) != 0, (mode & 2) != 0);
     }, [] { return 0.0; });
 }
 
