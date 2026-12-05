@@ -4200,7 +4200,7 @@ void VM::event_poll() {
 #ifdef GFX
     extern bool gfx_is_active();
     extern bool gfx_has_pending_events();
-    extern std::vector<SDL_Event> gfx_drain_pending_events();
+    extern std::vector<SDL_Event> gfx_drain_pending_events(std::deque<std::string>& texts);
 #ifdef OPENGL
     // A GL.WINDOW alone (no SCREEN) doesn't create a SDL_Renderer, so
     // gfx_is_active() would return false and the queue would never drain.
@@ -4222,7 +4222,10 @@ void VM::event_poll() {
         // the events, starving the other. Instead, all SDL_PollEvent sites
         // push into the shared queue and we consume from it.
         if (!gfx_has_pending_events()) return;
-        auto events = gfx_drain_pending_events();
+        // The batch holds the strings its text events point into, so a
+        // handler that polls again cannot free them before the batch is done.
+        std::deque<std::string> texts;
+        auto events = gfx_drain_pending_events(texts);
         extern SDL_Renderer* g_renderer;
         for (auto& ev : events) {
             // Mouse positions in the logical coordinates GFX.MOUSEX/Y report.

@@ -1,0 +1,110 @@
+' Two TEXTINPUT events arrive in one batch. The handler of the first queues a
+' third one, pumps it with SCREENFLIP and polls with YIELD, so a second event
+' poll runs while the first batch is being walked. The second event of the
+' first batch must still reach its handler with its own text.
+' The events are pushed into SDL's queue with SDL_PushEvent, so the test needs
+' no keyboard focus; it needs Windows, a GFX build and a display, and skips
+' otherwise.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$ AS STRING, cond AS BOOLEAN)
+    IF cond THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: " + label$
+    ENDIF
+ENDSUB
+
+IF OS.GETOS$() <> "WINDOWS" ORELSE NOT OS.FEATURE("GFX") THEN
+    PRINT "skipped: needs Windows and a GFX build"
+    PRINT "RESULTS: 0 passed, 0 failed"
+    END 0
+ENDIF
+
+DECLARE FUNC SdlPushEvent LIB "SDL3" ALIAS "SDL_PushEvent" (ev AS ARRAY) AS ARRAY
+DECLARE FUNC CStrDup LIB "ucrtbase" ALIAS "_strdup" (s AS STRING) AS INTEGER
+DECLARE SUB CFree LIB "ucrtbase" ALIAS "free" (p AS INTEGER)
+
+DIM snow$ AS STRING = CHR$(9731)
+DIM heart$ AS STRING = CHR$(9829)
+DIM smile$ AS STRING = CHR$(9786)
+
+DIM got$ AS STRING = ""
+DIM pieces AS INTEGER = 0
+DIM inside AS INTEGER = 0
+DIM queuedInner AS BOOLEAN = FALSE
+DIM smileNested AS BOOLEAN = FALSE
+DIM spin AS INTEGER = 0
+DIM strays AS INTEGER = 0
+DIM textSnow AS DOUBLE = 0
+DIM textHeart AS DOUBLE = 0
+DIM textSmile AS DOUBLE = 0
+
+' An SDL_TextInputEvent (type SDL_EVENT_TEXT_INPUT = 0x303, reserved,
+' timestamp, windowID, padding, text pointer) padded to the 128 bytes of
+' SDL_Event, handed over as the 16 doubles that hold those bytes.
+SUB QueueText(cstr AS DOUBLE)
+    DIM ev$ AS STRING = PACK$("<iilixxxxl96x", 771, 0, 0, 0, cstr)
+    DIM answer AS ARRAY = SdlPushEvent(UNPACK("<16d", ev$))
+ENDSUB
+
+SUB OnText(info AS ARRAY)
+    DIM t$ AS STRING = info[0]{"text"}
+    DIM k AS INTEGER
+    ' A key typed into the window while the test runs is not one of these.
+    IF t$ <> snow$ ANDALSO t$ <> heart$ ANDALSO t$ <> smile$ THEN
+        strays = strays + 1
+    ELSE
+        inside = inside + 1
+        got$ = got$ + t$
+        pieces = pieces + 1
+        IF t$ = smile$ ANDALSO inside > 1 THEN smileNested = TRUE
+        IF NOT queuedInner THEN
+            queuedInner = TRUE
+            QueueText(textSmile)
+            SCREENFLIP
+            YIELD
+            FOR k = 1 TO 2000
+                spin = spin + 1
+            NEXT k
+        ENDIF
+        inside = inside - 1
+    ENDIF
+ENDSUB
+
+SUB Frames(n AS INTEGER)
+    DIM i AS INTEGER
+    FOR i = 1 TO n
+        CLS 20, 20, 40
+        SCREENFLIP
+        SLEEP 10
+    NEXT i
+ENDSUB
+
+textSnow = CStrDup(snow$)
+textHeart = CStrDup(heart$)
+textSmile = CStrDup(smile$)
+
+SCREEN 320, 120, "textinput nested poll test"
+ON "TEXTINPUT" CALL OnText@
+Frames(5)
+QueueText(textSnow)
+QueueText(textHeart)
+Frames(20)
+GFX.CLOSE
+
+CFree(textSnow)
+CFree(textHeart)
+CFree(textSmile)
+
+Check("three texts arrive: got " + STR$(pieces), pieces = 3)
+Check("the text queued by the handler is handled by the poll inside it", smileNested)
+Check("the texts arrive intact, the inner one first: got " + got$, got$ = snow$ + smile$ + heart$)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
