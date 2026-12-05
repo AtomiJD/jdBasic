@@ -5496,8 +5496,9 @@ static void rc_disown_cell(const void* holder, double old) {
 
 // The strings in an array the bridge built are copies made for it alone; a
 // variable whose cells are only ever read hands them to the array.
-// An answer whose texts, in it and in the rows it owns, were made for it
-// alone (OUTER's table): each of them owns its texts.
+// OUTER's table and the rows it made for it own their texts. Only the
+// table's own cells are rows it made; what a row holds in turn may be an
+// array the function handed back, whose texts are someone else's.
 static void rc_own_rows(RcEntry* e) {
     e->owns_cells = 1;
     JdbArray* a = (JdbArray*)e->key;
@@ -5506,7 +5507,7 @@ static void rc_own_rows(RcEntry* e) {
         JdbArray* row = rc_cell_row(a, i);
         if (!row) continue;
         if (RcEntry* c = rc_find((uintptr_t)row))
-            if (c->kind == JD_TAG_ARR && c->owner == e->key && c->owner_gen == e->gen) rc_own_rows(c);
+            if (c->kind == JD_TAG_ARR && c->owner == e->key && c->owner_gen == e->gen) c->owns_cells = 1;
     }
 }
 

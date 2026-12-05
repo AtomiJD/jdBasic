@@ -9358,6 +9358,32 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
             if (!owns_local_string(nm) && !owned_rt_locals.count(nm)) continue;
             auto sh = owned_local_shadow.find(nm);
             if (sh == owned_local_shadow.end()) continue;
+            // A bare text local answers its own buffer only when the shadow
+            // holds it; a slot never given one (a DIM without a value holds
+            // a constant) answers a copy, so the caller may free what it gets.
+            if (stmt.expr->kind == ExprKind::VARIABLE && stmt.expr->str_val == nm &&
+                rv.tag == JD_TAG_STR && ret_ty == i8_ptr_type &&
+                LLVMGetTypeKind(LLVMTypeOf(rv.val)) == LLVMPointerTypeKind) {
+                LLVMValueRef held = LLVMBuildLoad2(builder, i8_ptr_type, sh->second, "own_held");
+                LLVMValueRef mine = LLVMBuildICmp(builder, LLVMIntEQ,
+                    LLVMBuildPtrToInt(builder, held, i64_type, "own_h"),
+                    LLVMBuildPtrToInt(builder, rv.val, i64_type, "own_r"), "own_mine");
+                LLVMBasicBlockRef bb_copy = LLVMAppendBasicBlock(current_fn, "ret.copy");
+                LLVMBasicBlockRef bb_join = LLVMAppendBasicBlock(current_fn, "ret.join");
+                LLVMBasicBlockRef bb_from = LLVMGetInsertBlock(builder);
+                LLVMBuildCondBr(builder, mine, bb_join, bb_copy);
+                LLVMPositionBuilderAtEnd(builder, bb_copy);
+                auto& own = runtime_funcs["__str_own"];
+                LLVMValueRef copy = LLVMBuildCall2(builder, own.fn_type, own.fn, &rv.val, 1, "ret_copy");
+                LLVMBasicBlockRef bb_copy_end = LLVMGetInsertBlock(builder);
+                LLVMBuildBr(builder, bb_join);
+                LLVMPositionBuilderAtEnd(builder, bb_join);
+                LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "ret_text");
+                LLVMValueRef vals[] = { rv.val, copy };
+                LLVMBasicBlockRef from[] = { bb_from, bb_copy_end };
+                LLVMAddIncoming(phi, vals, from, 2);
+                rv.val = phi;
+            }
             LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), sh->second);
             kept_local = true;
         }
