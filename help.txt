@@ -4349,8 +4349,11 @@ Description: Optional destructor for a user-defined type. Takes no
 parameters. The interpreter calls DISPOSE when the object loses its
 last reference (scope exit, reassignment, last copy released). The
 native compiler calls DISPOSE for locals at function return and
-program end; reassignment does not trigger DISPOSE in native (no
-refcount).
+program end. A local written a variable, parameter, member or cell
+(q = p) does not own that instance and does not dispose it; the
+instance it made itself is disposed at that write unless the local
+was handed on in its frame. Other reassignments do not trigger
+DISPOSE in native (no refcount).
 
 [TYPEOF]
 Syntax: TYPEOF(variable)

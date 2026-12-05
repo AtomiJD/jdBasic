@@ -6316,6 +6316,7 @@ static bool foreach_key_is_tagged(const Stmt& s) {
 }
 
 void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
+    program_body = &program;
     runtime_later_globals.clear();
     // The counts are kept on one thread. An ASYNC FUNC reads the program's
     // containers from another one at the same time, so such a program never
@@ -7816,10 +7817,13 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
             break;
         }
         case StmtKind::LET:
-        case StmtKind::ASSIGN:
+        case StmtKind::ASSIGN: {
+            UdtWrite uw = udt_write_begin(stmt);
             if (!codegen_self_append(stmt)) codegen_let_or_assign(stmt);
             finish_pending_adopts();
+            udt_write_end(uw);
             break;
+        }
         case StmtKind::DIM:
             codegen_dim(stmt);
             type_site_dim(stmt);
@@ -8426,7 +8430,15 @@ void LLVMCodegen::emit_dispose_cleanup() {
         // function handed back, leaves the slot empty: nothing to dispose.
         LLVMBasicBlockRef bb_set = LLVMAppendBasicBlockInContext(ctx, current_fn, "dsp.set");
         LLVMBasicBlockRef bb_next = LLVMAppendBasicBlockInContext(ctx, current_fn, "dsp.next");
-        LLVMBuildCondBr(builder, LLVMBuildIsNotNull(builder, slot, "dsp.has"), bb_set, bb_next);
+        // A slot that names an instance made elsewhere does not dispose it.
+        LLVMValueRef has = LLVMBuildIsNotNull(builder, slot, "dsp.has");
+        if (LLVMValueRef bflag = d.is_array ? nullptr
+                : udt_borrow_flag_if_any(d.var_name, scopes.size() <= 1)) {
+            LLVMValueRef b = LLVMBuildLoad2(builder, i32_type, bflag, "dsp.borrowed");
+            has = LLVMBuildAnd(builder, has, LLVMBuildICmp(builder, LLVMIntEQ, b,
+                LLVMConstInt(i32_type, 0, 0), "dsp.owned"), "dsp.has");
+        }
+        LLVMBuildCondBr(builder, has, bb_set, bb_next);
         LLVMPositionBuilderAtEnd(builder, bb_set);
         if (!d.is_array) {
             LLVMValueRef dargs[] = { slot };
@@ -8508,8 +8520,11 @@ static bool udt_bare_in_expr(const Expr& e, const std::string& n,
     return false;
 }
 
+// skip_overwrites: a plain write to n (n = v) gives n another instance and
+// does not hand on the one it held.
 static bool udt_bare_in_stmt(const Stmt& s, const std::string& n, bool skip_dims,
-                             const std::unordered_set<std::string>* text_fields = nullptr) {
+                             const std::unordered_set<std::string>* text_fields = nullptr,
+                             bool skip_overwrites = false) {
     auto ex = [&](const ExprPtr& e) { return e && udt_bare_in_expr(*e, n, text_fields); };
     // A text field answered or stored into a cell or a field as it is
     // outlives the instance; a variable takes a copy of it.
@@ -8523,7 +8538,9 @@ static bool udt_bare_in_stmt(const Stmt& s, const std::string& n, bool skip_dims
     if (s.var_name == n) {
         bool its_dim = s.kind == StmtKind::DIM && skip_dims;
         bool field_write = s.kind == StmtKind::INDEX_ASSIGN;
-        if (!its_dim && !field_write) return true;
+        bool overwrite = skip_overwrites && s.index_chain.empty() &&
+                         (s.kind == StmtKind::LET || s.kind == StmtKind::ASSIGN);
+        if (!its_dim && !field_write && !overwrite) return true;
     }
     if (s.label == n) return true;
     for (auto& d : s.destruct_vars()) if (d == n) return true;
@@ -8539,11 +8556,11 @@ static bool udt_bare_in_stmt(const Stmt& s, const std::string& n, bool skip_dims
     for (auto& br : s.branches) {
         if (ex(br.condition)) return true;
         for (auto& lab : br.case_labels) if (ex(lab.first) || ex(lab.second)) return true;
-        for (auto& b : br.body) if (b && udt_bare_in_stmt(*b, n, skip_dims, text_fields)) return true;
+        for (auto& b : br.body) if (b && udt_bare_in_stmt(*b, n, skip_dims, text_fields, skip_overwrites)) return true;
     }
-    for (auto& b : s.body)           if (b && udt_bare_in_stmt(*b, n, skip_dims, text_fields)) return true;
-    for (auto& c : s.catch_body())   if (c && udt_bare_in_stmt(*c, n, skip_dims, text_fields)) return true;
-    for (auto& f : s.finally_body()) if (f && udt_bare_in_stmt(*f, n, skip_dims, text_fields)) return true;
+    for (auto& b : s.body)           if (b && udt_bare_in_stmt(*b, n, skip_dims, text_fields, skip_overwrites)) return true;
+    for (auto& c : s.catch_body())   if (c && udt_bare_in_stmt(*c, n, skip_dims, text_fields, skip_overwrites)) return true;
+    for (auto& f : s.finally_body()) if (f && udt_bare_in_stmt(*f, n, skip_dims, text_fields, skip_overwrites)) return true;
     return false;
 }
 
@@ -8595,6 +8612,130 @@ std::unordered_set<std::string> LLVMCodegen::udt_free_candidates(
         if (!bare) out.insert(name);
     }
     return out;
+}
+
+LLVMValueRef LLVMCodegen::udt_borrow_flag_if_any(const std::string& var, bool global) {
+    if (global) return LLVMGetNamedGlobal(module, ("__udt_borrowed." + var).c_str());
+    auto it = udt_borrow_flags.find(var);
+    return it == udt_borrow_flags.end() ? nullptr : it->second;
+}
+
+LLVMValueRef LLVMCodegen::udt_borrow_flag(const std::string& var, bool global) {
+    if (LLVMValueRef f = udt_borrow_flag_if_any(var, global)) return f;
+    LLVMValueRef flag;
+    if (global) {
+        flag = LLVMAddGlobal(module, i32_type, ("__udt_borrowed." + var).c_str());
+        LLVMSetInitializer(flag, LLVMConstInt(i32_type, 0, 0));
+        LLVMSetLinkage(flag, LLVMInternalLinkage);
+        return flag;
+    }
+    LLVMBasicBlockRef cur = LLVMGetInsertBlock(builder);
+    LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(current_fn);
+    LLVMValueRef first = LLVMGetFirstInstruction(entry);
+    if (first) LLVMPositionBuilderBefore(builder, first);
+    else LLVMPositionBuilderAtEnd(builder, entry);
+    flag = LLVMBuildAlloca(builder, i32_type, "udt.borrowed");
+    LLVMBuildStore(builder, LLVMConstInt(i32_type, 0, 0), flag);
+    LLVMPositionBuilderAtEnd(builder, cur);
+    udt_borrow_flags[var] = flag;
+    return flag;
+}
+
+// After a DIM of the tracked scalar `var` in the current frame: the slot
+// owns what the DIM put there unless it names an instance made elsewhere.
+void LLVMCodegen::udt_mark_borrowed(const std::string& var, bool borrowed) {
+    bool tracked = false;
+    for (auto& d : dispose_locals)
+        if (d.var_name == var && !d.is_array) tracked = true;
+    if (!tracked) return;
+    LLVMValueRef flag = udt_borrow_flag(var, scopes.size() <= 1);
+    LLVMBuildStore(builder, LLVMConstInt(i32_type, borrowed ? 1 : 0, 0), flag);
+}
+
+// A value read from a name, a member or a cell is held there as well; a
+// FUNC answer or a new instance is the writer's own.
+bool LLVMCodegen::udt_rhs_named_elsewhere(const Expr& rhs) const {
+    if (rhs.kind == ExprKind::VARIABLE) return !user_functions.count(rhs.str_val);
+    return rhs.kind == ExprKind::MEMBER_ACCESS || rhs.kind == ExprKind::INDEX;
+}
+
+// The slot holds an instance pointer: a DIM types it as an array, a write
+// from a TYPE parameter or member as a native map.
+template <class V> static bool udt_pointer_slot(const V* vi) {
+    return vi && vi->alloca_val && (vi->tag == JD_TAG_ARR || vi->tag == JD_TAG_NATIVE_MAP);
+}
+
+// Before a plain write `v = expr` to a variable of a TYPE with SUB DISPOSE
+// that the current frame (a local) or main (a global) disposes at its end:
+// reads the instance the slot holds and whether it owns it.
+LLVMCodegen::UdtWrite LLVMCodegen::udt_write_begin(const Stmt& stmt) {
+    UdtWrite w;
+    if (!stmt.expr || stmt.var_name.empty() || stmt.var_name.find('.') != std::string::npos ||
+        !stmt.index_chain.empty())
+        return w;
+    const std::string& n = stmt.var_name;
+    VarInfo* vi = lookup_var(n);
+    if (!vi || !udt_pointer_slot(vi)) return w;
+    bool global = false;
+    if (!scopes.empty()) {
+        auto g0 = scopes[0].vars.find(n);
+        global = g0 != scopes[0].vars.end() && &g0->second == vi;
+    }
+    std::string type_name;
+    if (scopes.size() <= 1 || !global) {
+        for (auto& d : dispose_locals)
+            if (d.var_name == n && !d.is_array) type_name = d.type_name;
+    } else if (const StaticType* st = global_type(n)) {
+        if (st->kind == StaticType::Kind::UDT) type_name = st->name;
+    }
+    if (type_name.empty() || !user_functions.count(type_name + ".DISPOSE")) return w;
+    w.var_name = n;
+    w.type_name = type_name;
+    w.borrowed_rhs = udt_rhs_named_elsewhere(*stmt.expr);
+    // The instance the slot owns is disposed when the slot lets go of it,
+    // unless the name was handed on somewhere and another holder may keep it.
+    const std::vector<StmtPtr>* body = global ? program_body : current_fn_body;
+    w.may_dispose = body && !udt_types_leaking_this.count(type_name);
+    if (w.may_dispose)
+        for (auto& s : *body)
+            if (s && udt_bare_in_stmt(*s, n, true, nullptr, true)) { w.may_dispose = false; break; }
+    w.flag = udt_borrow_flag(n, global);
+    w.old_obj = LLVMBuildLoad2(builder, i8_ptr_type, vi->alloca_val, "udt.prev");
+    w.old_borrowed = LLVMBuildLoad2(builder, i32_type, w.flag, "udt.prev.borrowed");
+    return w;
+}
+
+// After the write: a slot that took an instance named elsewhere disposes
+// the one it owned and from now on owns nothing; any other write leaves
+// the slot owning what it holds.
+void LLVMCodegen::udt_write_end(const UdtWrite& w) {
+    if (!w.flag || LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) return;
+    if (!w.borrowed_rhs) {
+        LLVMBuildStore(builder, LLVMConstInt(i32_type, 0, 0), w.flag);
+        return;
+    }
+    VarInfo* vi = lookup_var(w.var_name);
+    auto dit = user_functions.find(w.type_name + ".DISPOSE");
+    if (w.may_dispose && udt_pointer_slot(vi) &&
+        dit != user_functions.end()) {
+        LLVMValueRef now = LLVMBuildLoad2(builder, i8_ptr_type, vi->alloca_val, "udt.now");
+        LLVMValueRef owned = LLVMBuildICmp(builder, LLVMIntEQ, w.old_borrowed,
+                                           LLVMConstInt(i32_type, 0, 0), "udt.owned");
+        LLVMValueRef has = LLVMBuildIsNotNull(builder, w.old_obj, "udt.has");
+        LLVMValueRef other = LLVMBuildICmp(builder, LLVMIntNE, w.old_obj, now, "udt.other");
+        LLVMValueRef go = LLVMBuildAnd(builder, LLVMBuildAnd(builder, owned, has, "udt.go"),
+                                       other, "udt.go");
+        LLVMBasicBlockRef bb_dsp = LLVMAppendBasicBlockInContext(ctx, current_fn, "udt.let.dsp");
+        LLVMBasicBlockRef bb_done = LLVMAppendBasicBlockInContext(ctx, current_fn, "udt.let.done");
+        LLVMBuildCondBr(builder, go, bb_dsp, bb_done);
+        LLVMPositionBuilderAtEnd(builder, bb_dsp);
+        LLVMValueRef dargs[] = { w.old_obj };
+        LLVMBuildCall2(builder, LLVMGlobalGetValueType(dit->second.fn), dit->second.fn,
+                       dargs, 1, "");
+        LLVMBuildBr(builder, bb_done);
+        LLVMPositionBuilderAtEnd(builder, bb_done);
+    }
+    LLVMBuildStore(builder, LLVMConstInt(i32_type, 1, 0), w.flag);
 }
 
 void LLVMCodegen::emit_udt_free(LLVMValueRef slot_ptr, const std::string& type_name) {
@@ -8688,6 +8829,10 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     LLVMBasicBlockRef saved_exit = current_exit_bb;
     LLVMValueRef saved_retval = current_retval_alloca;
     auto saved_dispose = std::move(dispose_locals);
+    auto saved_borrow_flags = std::move(udt_borrow_flags);
+    udt_borrow_flags.clear();
+    const std::vector<StmtPtr>* saved_fn_body = current_fn_body;
+    current_fn_body = &stmt.body;
     auto saved_foreach_holds = std::move(foreach_holds);
     foreach_holds.clear();
     dispose_locals.clear();
@@ -9102,6 +9247,8 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     current_exit_bb = saved_exit;
     current_retval_alloca = saved_retval;
     dispose_locals = std::move(saved_dispose);
+    udt_borrow_flags = std::move(saved_borrow_flags);
+    current_fn_body = saved_fn_body;
     foreach_holds = std::move(saved_foreach_holds);
     udt_free_locals = std::move(saved_udt_free);
     label_blocks = std::move(saved_labels);
@@ -11246,6 +11393,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             codegen_let_or_assign(stmt);
             var_udt_type[stmt.var_name] = stmt.label;
             track_dispose_local(stmt.var_name, stmt.label, /*is_array=*/false);
+            udt_mark_borrowed(stmt.var_name, udt_rhs_named_elsewhere(*stmt.expr));
             return;
         }
         if (uit != user_functions.end()) {
@@ -11292,6 +11440,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             var_udt_type[stmt.var_name] = stmt.label;
             if (scopes.size() > 1) current_udt_locals.insert(stmt.var_name);
             track_dispose_local(stmt.var_name, stmt.label, /*is_array=*/false);
+            udt_mark_borrowed(stmt.var_name, false);
             return;
         }
     }
