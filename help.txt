@@ -3269,7 +3269,7 @@ Description: Makes child the last child of parent in the 3D scene graph. A child
 
 [SCENE.CREATE]
 Syntax: SCENE.CREATE(kind$, [properties]) -> handle
-Description: Makes a 3D scene object and answers its integer handle. Kinds: "scene", "group", "mesh", "perspective", "orthographic", "emitter" (nodes), "ambient", "hemisphere", "directional", "point", "spot" (lights, nodes too),"box", "sphere", "plane", "cylinder", "torus", "geometry" (geometries; "geometry" takes its triangles from the arrays "positions", "indices", "normals", "uvs"), "basic", "normal" (materials without light), "lambert", "phong", "standard" (materials lit by the lights), "texture" (a picture file with wrap, filter and mipmaps, named by a material in "map", "emissivemap", "normalmap", "roughnessmap" or "metalnessmap"). A "scene" has fog ("fog", "fogcolor", "fognear", "fogfar", "fogdensity"); a material is see-through with "transparent" and "opacity". properties is a map applied entry by entry as SCENE.SET would.
+Description: Makes a 3D scene object and answers its integer handle. Kinds: "scene", "group", "mesh", "perspective", "orthographic", "emitter", "label" (nodes), "ambient", "hemisphere", "directional", "point", "spot" (lights, nodes too),"box", "sphere", "plane", "cylinder", "torus", "geometry" (geometries; "geometry" takes its triangles from the arrays "positions", "indices", "normals", "uvs"), "basic", "normal" (materials without light), "lambert", "phong", "standard" (materials lit by the lights), "texture" (a picture file with wrap, filter and mipmaps, named by a material in "map", "emissivemap", "normalmap", "roughnessmap" or "metalnessmap"). A "scene" has fog ("fog", "fogcolor", "fognear", "fogfar", "fogdensity"); a material is see-through with "transparent" and "opacity". properties is a map applied entry by entry as SCENE.SET would.
 
 [SCENE.DUMP]
 Syntax: SCENE.DUMP(node) -> map
@@ -3286,6 +3286,22 @@ Description: Deletes a scene object; its handle is never given out again. A node
 [SCENE.GET]
 Syntax: SCENE.GET(handle, property$) -> value
 Description: Reads one property of a scene object, such as "position", "rotation", "children", "matrix" or "worldmatrix". Vectors and matrices come back as new plain arrays of numbers.
+
+[SCENE.HITS]
+Syntax: SCENE.HITS(root, origin, direction, [far], [limit]) -> array
+Description: Every front face of a mesh in root or below that the ray from origin along direction meets, as an array of maps like SCENE.RAY answers, the nearest first; at most limit (default 1000). An empty array when nothing is met.
+
+[SCENE.ORBIT]
+Syntax: SCENE.ORBIT(camera, target, turnx, turny, [zoom], [panx, pany]) -> target
+Description: Turns a camera around the point target by turnx degrees around the y axis and turny degrees up (held short of the poles), multiplies its distance by zoom (an orthographic camera: the size of what it sees), moves camera and target sideways by panx and pany times the height of the view, makes the camera look at the target and answers the new target.
+
+[SCENE.PICK]
+Syntax: SCENE.PICK(root, camera, x, y, [width, height]) -> map
+Description: The nearest front face of a mesh in root or below at the point x, y (pixels, y down) of a picture of width x height seen from camera; without width and height the GL window. The map has node (0 when nothing), path, distance, point, normal, triangle, uv, instance, origin, direction and far. Needs no GL.
+
+[SCENE.RAY]
+Syntax: SCENE.RAY(root, origin, direction, [far]) -> map
+Description: The nearest front face of a mesh in root or below that the ray from origin along direction meets, up to the distance far, as the map of SCENE.PICK without far.
 
 [SCENE.REMOVE]
 Syntax: SCENE.REMOVE(parent, child)

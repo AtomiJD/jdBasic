@@ -35,4 +35,7 @@ GlyphOutline font_outline(const Font& font, uint32_t glyph, int segments);
 // Where the font that comes with jdBasic lies, "" when that is not known.
 std::string default_font_path();
 
+// The characters of a UTF-8 text. False when it is not valid UTF-8.
+bool characters_of(const std::string& s, std::vector<uint32_t>& out);
+
 }  // namespace scene

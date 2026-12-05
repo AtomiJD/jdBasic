@@ -504,22 +504,39 @@ std::string decoded(const char* uri) {
 // The "scene" member of the extras of an object, parsed; false without one.
 // Pictures the extras name by a path: one is kept when it lies below the
 // folder of the glTF file, or is relative without ".."; any other is taken
-// out, so the object is made without that picture.
-void keep_pictures_below(Json& extras, const std::string& folder) {
+// out, so the object is made without that picture. With `of_node` the
+// same holds for the "font" of a label and the "map" of an emitter.
+void keep_pictures_below(Json& extras, const std::string& folder, bool of_node = false) {
     auto slashed = [](std::string t) {
         for (char& c : t)
             if (c == '\\') c = '/';
         return t;
     };
     const std::string home = slashed(folder);
+    // The folder also as a full path, so a full path below it is known when
+    // the file was named by a relative one.
+    std::string full_home;
+    if (!folder.empty()) {
+        std::error_code ec;
+        const std::filesystem::path full = std::filesystem::absolute(std::filesystem::u8path(folder), ec);
+        if (!ec) full_home = slashed(full.lexically_normal().u8string());
+        if (!full_home.empty() && full_home.back() != '/' && !home.empty() && home.back() == '/') full_home += '/';
+    }
+    auto below = [](const std::string& path, const std::string& base) {
+        return !base.empty() && path.size() > base.size() && path.compare(0, base.size(), base) == 0 &&
+               (base.back() == '/' || path[base.size()] == '/') &&
+               stays_below(path.substr(base.size() + (base.back() == '/' ? 0 : 1)));
+    };
     for (auto& m : extras.members) {
         if (m.second.type != Json::Text || m.second.text.empty()) continue;
         const std::string& name = m.first;
-        const bool picture = name == "file" || (name.size() >= 3 && name.compare(name.size() - 3, 3, "map") == 0);
+        const bool picture = of_node ? name == "font" || name == "map"
+                                        : name == "file" || (name.size() >= 3 && name.compare(name.size() - 3, 3, "map") == 0);
         if (!picture) continue;
         const std::string path = slashed(m.second.text);
-        const bool beside = !home.empty() && path.size() > home.size() && path.compare(0, home.size(), home) == 0 &&
-                            stays_below(path.substr(home.size()));
+        const bool beside = (!home.empty() && path.size() > home.size() && path.compare(0, home.size(), home) == 0 &&
+                             stays_below(path.substr(home.size()))) ||
+                            below(path, full_home);
         // A path into the network stays, for the error it gets when it is applied.
         const bool network = path.size() >= 2 && path[0] == '/' && path[1] == '/';
         if (!beside && !network && !stays_below(path)) m.second.text.clear();
@@ -899,6 +916,7 @@ struct Reader {
             if (!kind || kind->type != Json::Text) fail(fn, "the extras of a node have no \"kind\"");
             const int64_t h = make(kind->text, made.nodes);
             if (!is_node(find(h)->kind)) fail(fn, "\"" + kind->text + "\" in the extras of a node is not a node");
+            keep_pictures_below(extras, folder, true);
             apply_entry(h, extras, [](const Json&) { return (int64_t)0; }, {"geometry", "material", "children", "lookat"}, fn);
             if (find(h)->kind == Kind::Mesh) {
                 if (mesh && mesh->primitives_count >= 1 && mesh->primitives[0].type == cgltf_primitive_type_triangles) {

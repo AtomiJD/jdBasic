@@ -1,0 +1,128 @@
+' Particle demo - confetti that tumbles, slows down in the air and lands on
+' the ground, firework shells that slow down as they open, and fireflies that
+' wander. Every particle is a function of the scene clock: drag, spin,
+' flutter, landing and wander need no state from frame to frame.
+' Space fires a shell, C throws confetti, P stops and starts the clock, ESC ends it.
+' Needs a build with GFX OPENGL.
+
+GL.WINDOW(1100, 700, "SCENE - confetti, shells and fireflies")
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [8, 10, 24]})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 45, "position": [0, 3.2, 14]})
+SCENE.SET(eye, "lookat", [0, 2.4, 0])
+SCENE.SET(eye, "bloom", 0.7)
+SCENE.SET(eye, "bloomradius", 0.6)
+SCENE.SET(eye, "tonemap", "aces")
+SCENE.SET(eye, "vignette", 0.3)
+
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [90, 110, 170], "groundcolor": [30, 26, 22], "intensity": 0.7}))
+DIM ground AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 60, "height": 0.4, "depth": 60}), "material": SCENE.CREATE("standard", {"color": [60, 80, 70], "roughness": 0.95})})
+SCENE.SET(ground, "position", [0, -0.2, 0])
+SCENE.ADD(world, ground)
+
+' Confetti: five colours, each a burst from a cannon at the left and the right.
+' Drag slows the pieces, spin and flutter make them tumble, landing keeps them
+' lying on the ground (its top is at y 0) until their life ends.
+DIM tints AS ARRAY = [[255, 40, 90], [40, 160, 255], [255, 210, 30], [60, 220, 80], [180, 80, 255]]
+DIM confetti AS ARRAY = []
+DIM k AS INTEGER = 0
+FOR k = 0 TO 9
+    DIM piece AS INTEGER = SCENE.CREATE("emitter", {"rate": 0, "burst": 220, "start": 1000000, "life": 9, "lifespread": 0.2, "velocity": [0, 15, 0], "spread": 35, "speedspread": 0.45, "gravity": [0, -3, 0], "size": 0.16, "sizeend": 0.16, "color": tints[k MOD 5], "colorend": tints[k MOD 5], "opacity": 1, "opacityend": 0.6, "seed": 300 + k})
+    SCENE.SET(piece, "drag", 2.6)
+    SCENE.SET(piece, "spin", 420)
+    SCENE.SET(piece, "spinspread", 1)
+    SCENE.SET(piece, "flutter", 600)
+    SCENE.SET(piece, "wander", 0.5)
+    SCENE.SET(piece, "wanderspeed", 0.4)
+    SCENE.SET(piece, "landing", TRUE)
+    SCENE.SET(piece, "floor", 0)
+    IF k < 5 THEN
+        SCENE.SET(piece, "position", [-4.5, 0.3, 0])
+        SCENE.SET(piece, "rotation", [0, 0, -18])
+    ELSE
+        SCENE.SET(piece, "position", [4.5, 0.3, 0])
+        SCENE.SET(piece, "rotation", [0, 0, 18])
+    ENDIF
+    SCENE.ADD(world, piece)
+    confetti = APPEND(confetti, piece)
+NEXT k
+
+' Firework shells: drag makes a shell open fast and then hang before it falls.
+DIM glows AS ARRAY = [[255, 50, 90], [50, 150, 255], [120, 255, 60], [255, 190, 30], [190, 70, 255], [255, 110, 30]]
+DIM shells AS ARRAY = []
+FOR k = 0 TO 5
+    DIM shell AS INTEGER = SCENE.CREATE("emitter", {"rate": 0, "burst": 4000, "start": 1000000, "life": 2.8, "lifespread": 0.4, "velocity": [0, 7, 0], "spread": 180, "speedspread": 0.15, "gravity": [0, -1.6, 0], "size": 0.07, "sizeend": 0.03, "color": glows[k], "colorend": glows[(k + 2) MOD 6], "intensity": 1.8, "blending": "additive", "seed": 100 + k})
+    SCENE.SET(shell, "drag", 2.4)
+    SCENE.SET(shell, "wander", 0.08)
+    SCENE.SET(shell, "wanderspeed", 1.5)
+    SCENE.ADD(world, shell)
+    shells = APPEND(shells, shell)
+NEXT k
+
+' Fireflies: hardly any flight, all their way is wander.
+DIM flies AS INTEGER = SCENE.CREATE("emitter", {"rate": 4, "burst": 70, "life": 25, "lifespread": 0.3, "radius": 2.6, "velocity": [0, 0.02, 0], "spread": 180, "size": 0.07, "sizeend": 0.05, "color": [210, 255, 120], "colorend": [255, 200, 60], "intensity": 4, "opacity": 0.9, "opacityend": 0, "blending": "additive", "seed": 9})
+SCENE.SET(flies, "position", [0, 1.6, -3])
+SCENE.SET(flies, "wander", 1.4)
+SCENE.SET(flies, "wanderspeed", 0.12)
+SCENE.ADD(world, flies)
+
+DIM running AS BOOLEAN = TRUE
+DIM paused AS BOOLEAN = FALSE
+DIM shellsFired AS INTEGER = 0
+DIM throws AS INTEGER = 0
+DIM nextShell AS DOUBLE = 1.5
+DIM nextThrow AS DOUBLE = 0.3
+DIM clock_s AS DOUBLE = 0
+DIM last_ms AS DOUBLE = TICK()
+
+SUB FireShell()
+    DIM shell AS INTEGER = shells[shellsFired MOD 6]
+    SCENE.SET(shell, "position", [-4 + 8 * RND(), 5.5 + 2 * RND(), -4 + 2 * RND()])
+    SCENE.SET(shell, "start", clock_s)
+    shellsFired = shellsFired + 1
+ENDSUB
+
+' One cannon throws its five colours at once; the two cannons take turns.
+SUB ThrowConfetti()
+    DIM first AS INTEGER = (throws MOD 2) * 5
+    DIM j AS INTEGER
+    FOR j = 0 TO 4
+        SCENE.SET(confetti[first + j], "start", clock_s)
+    NEXT j
+    throws = throws + 1
+ENDSUB
+
+SUB OnKey(ev)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "SPACE" THEN FireShell()
+    IF name$ = "C" THEN ThrowConfetti()
+    IF name$ = "P" THEN paused = NOT paused
+ENDSUB
+
+SUB OnQuit(ev)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL OnKey@
+ON "QUIT" CALL OnQuit@
+
+DO
+    DIM now_ms AS DOUBLE = TICK()
+    IF NOT paused THEN clock_s = clock_s + (now_ms - last_ms) / 1000
+    last_ms = now_ms
+    SCENE.TIME(clock_s)
+    IF clock_s >= nextShell THEN
+        FireShell()
+        nextShell = clock_s + 1.3
+    ENDIF
+    IF clock_s >= nextThrow THEN
+        ThrowConfetti()
+        nextThrow = clock_s + 4.5
+    ENDIF
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 4
+LOOP WHILE running
+
+GL.CLOSE()

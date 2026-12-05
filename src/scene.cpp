@@ -6,8 +6,10 @@
 #include "scene_file.h"
 #include "scene_model.h"
 #include "scene_gl.h"
+#include "scene_pick.h"
 
 #include <cmath>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -207,6 +209,45 @@ std::string text_arg(const Value& v, const char* fn, const char* what) {
     return v.as_string()->data;
 }
 
+double number_arg(const Value& v, const char* fn, const char* what) {
+    if (!is_number(v) || !std::isfinite(v.to_double()))
+        throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": " + what + " must be a finite number");
+    return v.to_double();
+}
+
+void triple_arg(const Value& v, double out[3], const char* fn, const char* what) {
+    const scene::Prop p = prop_of(v);
+    if (p.type != scene::Prop::Vector || p.vector.size() != 3 || !std::isfinite(p.vector[0]) ||
+        !std::isfinite(p.vector[1]) || !std::isfinite(p.vector[2]))
+        throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": " + what + " needs 3 finite numbers");
+    for (int i = 0; i < 3; i++) out[i] = p.vector[i];
+}
+
+// The far end of a ray: a number above 0, or none.
+double far_arg(const std::vector<Value>& args, size_t at, const char* fn) {
+    if (args.size() <= at) return std::numeric_limits<double>::infinity();
+    if (!is_number(args[at]) || !(args[at].to_double() > 0) || std::isnan(args[at].to_double()))
+        throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": far must be a number above 0");
+    return args[at].to_double();
+}
+
+Value hit_map(bool found, const scene::Hit& h, const scene::Ray& ray, bool with_far) {
+    Value m = new_map();
+    ObjectObj* fields = m.as_object();
+    fields->set("node", Value::make_i64(found ? h.node : 0));
+    fields->set("path", Value::make_string(found ? scene::path_of(h.node) : ""));
+    fields->set("distance", Value::make_f64(found ? h.distance : -1.0));
+    fields->set("point", found ? numbers(h.point, 3) : Value::make_array());
+    fields->set("normal", found ? numbers(h.normal, 3) : Value::make_array());
+    fields->set("triangle", Value::make_i64(found ? h.triangle : -1));
+    fields->set("uv", found ? numbers(h.uv, 2) : Value::make_array());
+    fields->set("instance", Value::make_i64(found ? h.instance : -1));
+    fields->set("origin", numbers(ray.origin, 3));
+    fields->set("direction", numbers(ray.direction, 3));
+    if (with_far) fields->set("far", Value::make_f64(ray.reach));
+    return m;
+}
+
 }  // namespace
 
 void register_scene_builtins(VM& vm) {
@@ -361,6 +402,70 @@ void register_scene_builtins(VM& vm) {
         return Value::make_i64(scene::find_path(handle_arg(args[0], fn), text_arg(args[1], fn, "the path"), fn));
     });
 
+    vm.register_native("SCENE.PICK", 4, 6, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.PICK";
+        const int64_t root = handle_arg(args[0], fn), camera = handle_arg(args[1], fn);
+        const double x = number_arg(args[2], fn, "x"), y = number_arg(args[3], fn, "y");
+        if (args.size() == 5) throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": give both the width and the height, or neither");
+        double width = 0, height = 0;
+        if (args.size() == 6) {
+            width = is_number(args[4]) ? args[4].to_double() : 0;
+            height = is_number(args[5]) ? args[5].to_double() : 0;
+            if (!(width > 0) || !(height > 0) || !std::isfinite(width) || !std::isfinite(height))
+                throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": the width and the height must be numbers above 0");
+        }
+        const scene::Object& top = scene::object_at(root, fn);
+        if (!scene::is_node(top.kind))
+            throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": the first argument must be a node, " +
+                                                  std::to_string(root) + " is a \"" + scene::kind_name(top.kind) + "\"");
+        const scene::Ray ray = scene::picture_ray(camera, x, y, width, height, fn);
+        scene::Hit hit;
+        const bool found = scene::nearest_hit(root, ray, hit, fn);
+        return hit_map(found, hit, ray, true);
+    });
+
+    vm.register_native("SCENE.RAY", 3, 4, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.RAY";
+        const int64_t root = handle_arg(args[0], fn);
+        double origin[3], direction[3];
+        triple_arg(args[1], origin, fn, "the origin");
+        triple_arg(args[2], direction, fn, "the direction");
+        const scene::Ray ray = scene::world_ray(origin, direction, far_arg(args, 3, fn), fn);
+        scene::Hit hit;
+        const bool found = scene::nearest_hit(root, ray, hit, fn);
+        return hit_map(found, hit, ray, false);
+    });
+
+    vm.register_native("SCENE.HITS", 3, 5, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.HITS";
+        const int64_t root = handle_arg(args[0], fn);
+        double origin[3], direction[3];
+        triple_arg(args[1], origin, fn, "the origin");
+        triple_arg(args[2], direction, fn, "the direction");
+        const double reach = far_arg(args, 3, fn);
+        const int limit = args.size() >= 5 ? size_arg(args[4], 1, 1000000, fn, "the limit") : 1000;
+        const scene::Ray ray = scene::world_ray(origin, direction, reach, fn);
+        Value list = Value::make_array();
+        for (const scene::Hit& hit : scene::all_hits(root, ray, (size_t)limit, fn))
+            list.as_array()->elements.push_back(hit_map(true, hit, ray, false));
+        return list;
+    });
+
+    vm.register_native("SCENE.ORBIT", 4, 7, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.ORBIT";
+        const int64_t camera = handle_arg(args[0], fn);
+        double target[3];
+        triple_arg(args[1], target, fn, "the target");
+        const double turnx = number_arg(args[2], fn, "turnx"), turny = number_arg(args[3], fn, "turny");
+        const double zoom = args.size() >= 5 ? number_arg(args[4], fn, "the zoom") : 1.0;
+        if (args.size() == 6) throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": give both panx and pany, or neither");
+        const double panx = args.size() >= 7 ? number_arg(args[5], fn, "panx") : 0.0;
+        const double pany = args.size() >= 7 ? number_arg(args[6], fn, "pany") : 0.0;
+        double moved[3];
+        scene::orbit(camera, target, turnx, turny, zoom, panx, pany, moved, fn);
+        return numbers(moved, 3);
+    });
+
     vm.register_native("SCENE.DUMP", 1, 1, [](const std::vector<Value>& args) -> Value {
         const char* fn = "SCENE.DUMP";
         return dump_tree(handle_arg(args[0], fn), fn);
@@ -396,6 +501,8 @@ void register_scene_builtins(VM& vm) {
         fields->set("shadow_maps", Value::make_i64(s.shadow_maps));
         fields->set("shadow_calls", Value::make_i64(s.shadow_calls));
         fields->set("lens", Value::make_bool(s.lens));
+        fields->set("antialias", Value::make_string(s.antialias));
+        fields->set("samples", Value::make_i64(s.samples));
         fields->set("particles", Value::make_i64(s.particles));
         Value warnings = Value::make_array();
         for (const std::string& w : s.warnings) warnings.as_array()->elements.push_back(Value::make_string(w));

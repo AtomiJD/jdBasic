@@ -1,0 +1,2192 @@
+' SCENE.PICK, SCENE.RAY, SCENE.HITS and SCENE.ORBIT: what a ray meets, the
+' answer map, the order of several answers, the ray of a camera through a
+' point of a picture, and the camera that turns around a point.
+' Expected numbers are calculated here from the text of the reference.
+' Two numbers count as equal when they differ by no more than 0.00001 (times
+' the wanted number above 1). A sphere is made of flat fields, so its
+' distances may be larger than those of the round sphere by what a field
+' lies below it, which is calculated at its place.
+' Pictures are drawn with SCENE.SNAPSHOT into tmp/ and read back pixel by
+' pixel; the files are removed at the end. No window is opened.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+' Error messages that do not start with the name of their builtin.
+DIM prefixMiss AS ARRAY = []
+
+DIM TOLERANCE AS DOUBLE = 0.00001
+DIM hugeNum AS DOUBLE = 1e200
+DIM beyond AS DOUBLE = hugeNum * hugeNum
+DIM zeroNum AS DOUBLE = CDBL(VAL("0"))
+DIM notNum AS DOUBLE = beyond * zeroNum
+DIM t25 AS DOUBLE = TAN(RADIANS(25))
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB Raises(msg$, builtin$, label$)
+    Check(msg$ <> "(no error)", label$)
+    IF msg$ <> "(no error)" ANDALSO NOT STARTSWITH(msg$, builtin$) THEN prefixMiss = APPEND(prefixMiss, label$ + " -> " + msg$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files and pictures ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/pk_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' Which of the colours of tints (3 numbers each) the pixel has, counted from
+' 0, within 2 in every channel; -1 when it has none of them.
+FUNC TintAt(cx AS INTEGER, ry AS INTEGER, tints AS ARRAY) AS INTEGER
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    DIM k AS INTEGER
+    DIM found AS INTEGER = -1
+    FOR k = 0 TO LEN(tints) / 3 - 1
+        IF ABS(CINT(picPx[first]) - CINT(tints[k * 3])) <= 2 ANDALSO ABS(CINT(picPx[first + 1]) - CINT(tints[k * 3 + 1])) <= 2 ANDALSO ABS(CINT(picPx[first + 2]) - CINT(tints[k * 3 + 2])) <= 2 THEN
+            IF found < 0 THEN found = k
+        ENDIF
+    NEXT k
+    RETURN found
+ENDFUNC
+
+' ---- numbers ----
+
+FUNC Alike(got AS DOUBLE, want AS DOUBLE) AS BOOLEAN
+    DIM room AS DOUBLE = TOLERANCE
+    IF ABS(want) > 1 THEN room = TOLERANCE * ABS(want)
+    RETURN ABS(got - want) <= room
+ENDFUNC
+
+FUNC VecIs(got AS ARRAY, want AS ARRAY) AS BOOLEAN
+    IF LEN(got) <> LEN(want) THEN RETURN FALSE
+    DIM ok AS BOOLEAN = TRUE
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(want) - 1
+        IF NOT Alike(CDBL(got[i]), CDBL(want[i])) THEN ok = FALSE
+    NEXT i
+    RETURN ok
+ENDFUNC
+
+FUNC LengthOf(v AS ARRAY) AS DOUBLE
+    RETURN SQR(CDBL(v[0]) * CDBL(v[0]) + CDBL(v[1]) * CDBL(v[1]) + CDBL(v[2]) * CDBL(v[2]))
+ENDFUNC
+
+FUNC UnitOf(v AS ARRAY) AS ARRAY
+    DIM n AS DOUBLE = LengthOf(v)
+    RETURN [CDBL(v[0]) / n, CDBL(v[1]) / n, CDBL(v[2]) / n]
+ENDFUNC
+
+' ---- the answers ----
+
+FUNC HNode(h AS MAP) AS INTEGER
+    RETURN CINT(h{"node"})
+ENDFUNC
+
+FUNC HNum(h AS MAP, keyName$) AS DOUBLE
+    RETURN CDBL(h{keyName$})
+ENDFUNC
+
+FUNC HArr(h AS MAP, keyName$) AS ARRAY
+    DIM got AS ARRAY = h{keyName$}
+    RETURN got
+ENDFUNC
+
+FUNC Ray(root AS INTEGER, fromPt AS ARRAY, along AS ARRAY) AS MAP
+    DIM h AS MAP = SCENE.RAY(root, fromPt, along)
+    RETURN h
+ENDFUNC
+
+FUNC RayTo(root AS INTEGER, fromPt AS ARRAY, along AS ARRAY, farCut AS DOUBLE) AS MAP
+    DIM h AS MAP = SCENE.RAY(root, fromPt, along, farCut)
+    RETURN h
+ENDFUNC
+
+FUNC AllHits(root AS INTEGER, fromPt AS ARRAY, along AS ARRAY) AS ARRAY
+    DIM got AS ARRAY = SCENE.HITS(root, fromPt, along)
+    RETURN got
+ENDFUNC
+
+FUNC PickAt(root AS INTEGER, viewer AS INTEGER, x AS DOUBLE, y AS DOUBLE, w AS DOUBLE, h AS DOUBLE) AS MAP
+    DIM got AS MAP = SCENE.PICK(root, viewer, x, y, w, h)
+    RETURN got
+ENDFUNC
+
+FUNC HitAt(list AS ARRAY, i AS INTEGER) AS MAP
+    DIM one AS MAP = list[i]
+    RETURN one
+ENDFUNC
+
+SUB ShowHit(h AS MAP)
+    PRINT "  got node "; HNode(h); " distance "; HNum(h, "distance"); " point "; HArr(h, "point"); " normal "; HArr(h, "normal"); " triangle "; HNum(h, "triangle"); " uv "; HArr(h, "uv"); " instance "; HNum(h, "instance")
+ENDSUB
+
+' One check: the answer names the mesh, at the distance, at the point, with
+' the normal, and the normal has the length 1.
+SUB HitIs(h AS MAP, wantNode AS INTEGER, wantDist AS DOUBLE, wantPt AS ARRAY, wantNormal AS ARRAY, label$)
+    DIM ok AS BOOLEAN = HNode(h) = wantNode ANDALSO wantNode <> 0
+    IF ok THEN ok = Alike(HNum(h, "distance"), wantDist) ANDALSO VecIs(HArr(h, "point"), wantPt) ANDALSO VecIs(HArr(h, "normal"), wantNormal)
+    IF NOT ok THEN
+        ShowHit(h)
+        PRINT "  want node "; wantNode; " distance "; wantDist; " point "; wantPt; " normal "; wantNormal
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+SUB UvIs(h AS MAP, u AS DOUBLE, v AS DOUBLE, label$)
+    DIM ok AS BOOLEAN = VecIs(HArr(h, "uv"), [u, v])
+    IF NOT ok THEN PRINT "  got uv "; HArr(h, "uv"); " want "; u; " "; v
+    Check(ok, label$)
+ENDSUB
+
+SUB Missed(h AS MAP, label$)
+    IF HNode(h) <> 0 THEN ShowHit(h)
+    Check(HNode(h) = 0, label$)
+ENDSUB
+
+SUB Found(h AS MAP, wantNode AS INTEGER, label$)
+    IF HNode(h) <> wantNode THEN ShowHit(h)
+    Check(HNode(h) = wantNode ANDALSO wantNode <> 0, label$)
+ENDSUB
+
+' ---- building ----
+
+FUNC AddNode(parentNode AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(parentNode, made)
+    RETURN made
+ENDFUNC
+
+FUNC Paint(tint AS ARRAY) AS INTEGER
+    RETURN SCENE.CREATE("basic", {"color": tint})
+ENDFUNC
+
+FUNC BoxOf(w AS DOUBLE, h AS DOUBLE, d AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("box", {"width": w, "height": h, "depth": d})
+ENDFUNC
+
+FUNC AddMesh(parentNode AS INTEGER, shape AS INTEGER, place AS ARRAY) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE("mesh", {"geometry": shape, "material": Paint([200, 200, 200]), "position": place})
+    SCENE.ADD(parentNode, made)
+    RETURN made
+ENDFUNC
+
+FUNC GetArr(h AS INTEGER, prop$) AS ARRAY
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    RETURN got
+ENDFUNC
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    RETURN CDBL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC WorldPlace(h AS INTEGER) AS ARRAY
+    DIM m AS ARRAY = SCENE.GET(h, "worldmatrix")
+    RETURN [CDBL(m[12]), CDBL(m[13]), CDBL(m[14])]
+ENDFUNC
+
+' A square of 1 x 1 in the x-y plane from [0, 0] to [1, 1] that faces +z:
+' triangle 0 is the half below the diagonal (x > y), triangle 1 the half
+' above it. u = 0.1 + 0.8 * x, v = 0.2 + 0.4 * y.
+FUNC QuadShape() AS INTEGER
+    RETURN SCENE.CREATE("geometry", { _
+        "positions": [0, 0, 0,  1, 0, 0,  1, 1, 0,  0, 1, 0], _
+        "uvs": [0.1, 0.2,  0.9, 0.2,  0.9, 0.6,  0.1, 0.6], _
+        "indices": [0, 1, 2,  0, 2, 3]})
+ENDFUNC
+
+' ---- a field of heights: n x n cells of the size cell, two triangles each ----
+
+FUNC GridHeight(i AS INTEGER, j AS INTEGER) AS DOUBLE
+    RETURN 0.3 * SIN(i * 0.7) + 0.2 * COS(j * 0.9) + 0.05 * ((i * j) MOD 3)
+ENDFUNC
+
+FUNC GridPositions(n AS INTEGER, cell AS DOUBLE, shiftX AS DOUBLE) AS ARRAY
+    DIM out AS ARRAY = ZEROS([(n + 1) * (n + 1) * 3])
+    DIM i AS INTEGER
+    DIM j AS INTEGER
+    DIM at AS INTEGER
+    FOR j = 0 TO n
+        FOR i = 0 TO n
+            at = (j * (n + 1) + i) * 3
+            out[at] = i * cell + shiftX
+            out[at + 1] = GridHeight(i, j)
+            out[at + 2] = j * cell
+        NEXT i
+    NEXT j
+    RETURN out
+ENDFUNC
+
+FUNC GridUvs(n AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = ZEROS([(n + 1) * (n + 1) * 2])
+    DIM i AS INTEGER
+    DIM j AS INTEGER
+    DIM at AS INTEGER
+    FOR j = 0 TO n
+        FOR i = 0 TO n
+            at = (j * (n + 1) + i) * 2
+            out[at] = i / n
+            out[at + 1] = j / n
+        NEXT i
+    NEXT j
+    RETURN out
+ENDFUNC
+
+' Cell (i, j) has the corners a = (i, j), b = (i + 1, j), c = (i + 1, j + 1)
+' and d = (i, j + 1). Triangle 2 * (j * n + i) is a, c, b (the half with the
+' larger part in x), the next one is a, d, c. Both face +y.
+FUNC GridIndices(n AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = ZEROS([n * n * 6])
+    DIM i AS INTEGER
+    DIM j AS INTEGER
+    DIM at AS INTEGER
+    DIM a AS INTEGER
+    FOR j = 0 TO n - 1
+        FOR i = 0 TO n - 1
+            at = (j * n + i) * 6
+            a = j * (n + 1) + i
+            out[at] = a
+            out[at + 1] = a + n + 2
+            out[at + 2] = a + 1
+            out[at + 3] = a
+            out[at + 4] = a + n + 1
+            out[at + 5] = a + n + 2
+        NEXT i
+    NEXT j
+    RETURN out
+ENDFUNC
+
+FUNC GridShape(n AS INTEGER, cell AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("geometry", {"positions": GridPositions(n, cell, 0), "uvs": GridUvs(n), "indices": GridIndices(n)})
+ENDFUNC
+
+' Sends rays straight down onto the field and answers how many of them do
+' not give the mesh, the triangle, the distance, the point, the normal and
+' the uv that the heights of the corners give.
+FUNC GridWrong(root AS INTEGER, body AS INTEGER, n AS INTEGER, cell AS DOUBLE, shiftX AS DOUBLE, rays AS INTEGER) AS INTEGER
+    DIM partsX AS ARRAY = [0.15, 0.35, 0.55, 0.8]
+    DIM partsZ AS ARRAY = [0.25, 0.45, 0.7, 0.9]
+    DIM wrong AS INTEGER = 0
+    DIM k AS INTEGER
+    DIM i AS INTEGER
+    DIM j AS INTEGER
+    DIM fx AS DOUBLE
+    DIM fz AS DOUBLE
+    DIM ha AS DOUBLE
+    DIM hb AS DOUBLE
+    DIM hc AS DOUBLE
+    DIM hd AS DOUBLE
+    DIM high AS DOUBLE
+    DIM wantTri AS INTEGER
+    DIM wantN AS ARRAY = []
+    DIM x AS DOUBLE
+    DIM z AS DOUBLE
+    DIM h AS MAP = {"node": 0}
+    DIM ok AS BOOLEAN
+    FOR k = 0 TO rays - 1
+        i = (k * 7 + 3) MOD n
+        j = (k * 5 + 1) MOD n
+        fx = CDBL(partsX[k MOD 4])
+        fz = CDBL(partsZ[(k \ 4) MOD 4])
+        ha = GridHeight(i, j)
+        hb = GridHeight(i + 1, j)
+        hc = GridHeight(i + 1, j + 1)
+        hd = GridHeight(i, j + 1)
+        IF fx > fz THEN
+            wantTri = 2 * (j * n + i)
+            high = ha + fx * (hb - ha) + fz * (hc - hb)
+            wantN = UnitOf([-cell * (hb - ha), cell * cell, cell * (hb - hc)])
+        ELSE
+            wantTri = 2 * (j * n + i) + 1
+            high = ha + fz * (hd - ha) + fx * (hc - hd)
+            wantN = UnitOf([cell * (hd - hc), cell * cell, -cell * (hd - ha)])
+        ENDIF
+        x = (i + fx) * cell
+        z = (j + fz) * cell
+        h = Ray(root, [x + shiftX, 50, z], [0, -1, 0])
+        ok = HNode(h) = body ANDALSO CINT(HNum(h, "triangle")) = wantTri ANDALSO Alike(HNum(h, "distance"), 50 - high)
+        IF ok THEN ok = VecIs(HArr(h, "point"), [x + shiftX, high, z]) ANDALSO VecIs(HArr(h, "normal"), wantN) ANDALSO VecIs(HArr(h, "uv"), [(i + fx) / n, (j + fz) / n])
+        IF NOT ok THEN
+            wrong = wrong + 1
+            IF wrong <= 3 THEN
+                ShowHit(h)
+                PRINT "  want triangle "; wantTri; " distance "; 50 - high; " point "; [x + shiftX, high, z]; " normal "; wantN; " uv "; [(i + fx) / n, (j + fz) / n]
+            ENDIF
+        ENDIF
+    NEXT k
+    RETURN wrong
+ENDFUNC
+
+' ---- errors as text ----
+
+FUNC PickErr$(nargs AS INTEGER, root AS VARIANT, viewer AS VARIANT, x AS VARIANT, y AS VARIANT, w AS VARIANT, h AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        IF nargs = 4 THEN got = SCENE.PICK(root, viewer, x, y)
+        IF nargs = 5 THEN got = SCENE.PICK(root, viewer, x, y, w)
+        IF nargs = 6 THEN got = SCENE.PICK(root, viewer, x, y, w, h)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC RayErr$(nargs AS INTEGER, root AS VARIANT, fromPt AS VARIANT, along AS VARIANT, farCut AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        IF nargs = 3 THEN got = SCENE.RAY(root, fromPt, along)
+        IF nargs = 4 THEN got = SCENE.RAY(root, fromPt, along, farCut)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC HitsErr$(nargs AS INTEGER, root AS VARIANT, fromPt AS VARIANT, along AS VARIANT, farCut AS VARIANT, most AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        IF nargs = 3 THEN got = SCENE.HITS(root, fromPt, along)
+        IF nargs = 4 THEN got = SCENE.HITS(root, fromPt, along, farCut)
+        IF nargs = 5 THEN got = SCENE.HITS(root, fromPt, along, farCut, most)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC OrbitErr$(nargs AS INTEGER, viewer AS VARIANT, aim AS VARIANT, turnA AS VARIANT, turnB AS VARIANT, factor AS VARIANT, panA AS VARIANT, panB AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        IF nargs = 4 THEN got = SCENE.ORBIT(viewer, aim, turnA, turnB)
+        IF nargs = 5 THEN got = SCENE.ORBIT(viewer, aim, turnA, turnB, factor)
+        IF nargs = 6 THEN got = SCENE.ORBIT(viewer, aim, turnA, turnB, factor, panA)
+        IF nargs = 7 THEN got = SCENE.ORBIT(viewer, aim, turnA, turnB, factor, panA, panB)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SetErr$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' ---- argument errors of SCENE.PICK, SCENE.RAY and SCENE.HITS ----
+
+SUB PickErrors()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM crate AS INTEGER = AddMesh(world, shape, [0, 0, 0])
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 4]})
+    DIM o AS ARRAY = [0, 0, 4]
+    DIM d AS ARRAY = [0, 0, -1]
+
+    DIM noWindow$ AS STRING = PickErr$(4, world, eye, 10, 10, 0, 0)
+    Raises(noWindow$, "SCENE.PICK", "SCENE.PICK without width and height and without a GL window is an error")
+    IF INSTR(LCASE$(noWindow$), "width") < 0 ORELSE INSTR(LCASE$(noWindow$), "height") < 0 THEN PRINT "  got: "; noWindow$
+    Check(INSTR(LCASE$(noWindow$), "width") >= 0 ANDALSO INSTR(LCASE$(noWindow$), "height") >= 0, "that error asks for the width and the height")
+
+    NoError(PickErr$(6, world, eye, 50, 50, 100, 100), "SCENE.PICK with a width and a height needs no window")
+    Raises(PickErr$(6, 0, eye, 50, 50, 100, 100), "SCENE.PICK", "SCENE.PICK: a root that is not a node (the handle 0) is an error")
+    Raises(PickErr$(6, shape, eye, 50, 50, 100, 100), "SCENE.PICK", "SCENE.PICK: a root that is not a node (a geometry) is an error")
+    Raises(PickErr$(6, "world", eye, 50, 50, 100, 100), "SCENE.PICK", "SCENE.PICK: a root that is not a node (a string) is an error")
+    Raises(PickErr$(6, world, crate, 50, 50, 100, 100), "SCENE.PICK", "SCENE.PICK: a camera that is not a camera (a mesh) is an error")
+    Raises(PickErr$(6, world, 0, 50, 50, 100, 100), "SCENE.PICK", "SCENE.PICK: a camera that is not a camera (the handle 0) is an error")
+    Raises(PickErr$(6, world, eye, beyond, 50, 100, 100), "SCENE.PICK", "SCENE.PICK: an x that is not a finite number (infinite) is an error")
+    Raises(PickErr$(6, world, eye, 50, notNum, 100, 100), "SCENE.PICK", "SCENE.PICK: a y that is not a finite number (not a number) is an error")
+    Raises(PickErr$(6, world, eye, "left", 50, 100, 100), "SCENE.PICK", "SCENE.PICK: an x that is not a finite number (a string) is an error")
+    Raises(PickErr$(6, world, eye, 50, [1, 2], 100, 100), "SCENE.PICK", "SCENE.PICK: a y that is not a finite number (an array) is an error")
+    Raises(PickErr$(6, world, eye, 50, 50, 0, 100), "SCENE.PICK", "SCENE.PICK: a width that is not above 0 (0) is an error")
+    Raises(PickErr$(6, world, eye, 50, 50, 100, -5), "SCENE.PICK", "SCENE.PICK: a height that is not above 0 (-5) is an error")
+    Raises(PickErr$(6, world, eye, 50, 50, 100, 0), "SCENE.PICK", "SCENE.PICK: a height that is not above 0 (0) is an error")
+    Raises(PickErr$(6, world, eye, 50, 50, notNum, 100), "SCENE.PICK", "SCENE.PICK: a width that is not above 0 (not a number) is an error")
+    Raises(PickErr$(5, world, eye, 50, 50, 100, 0), "SCENE.PICK", "SCENE.PICK: only one of width and height is an error")
+    NoError(PickErr$(6, world, eye, -500, 9000, 100, 100), "SCENE.PICK: x and y may be any finite numbers, also outside the picture")
+    NoError(PickErr$(6, world, eye, 50, 50, 100.5, 0.25), "SCENE.PICK: width and height are numbers above 0, also 100.5 and 0.25")
+
+    DIM flatEye AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 4], "scale": [1, 0, 1]})
+    Raises(PickErr$(6, world, flatEye, 50, 50, 100, 100), "SCENE.PICK", "SCENE.PICK: a camera whose world transform cannot be inverted (its scale has a 0) is an error")
+    DIM flatHold AS INTEGER = SCENE.CREATE("group", {"scale": [0, 1, 1]})
+    DIM heldEye AS INTEGER = AddNode(flatHold, "perspective", {"position": [0, 0, 4]})
+    Raises(PickErr$(6, world, heldEye, 50, 50, 100, 100), "SCENE.PICK", "SCENE.PICK: a camera whose world transform cannot be inverted (a parent with a scale of 0) is an error")
+    DIM thinEye AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 4]})
+    DIM refused$ AS STRING = SetErr$(thinEye, "right", -1)
+    DIM thin$ AS STRING = PickErr$(6, world, thinEye, 50, 50, 100, 100)
+    IF refused$ = "(no error)" ANDALSO thin$ = "(no error)" THEN PRINT "  left = right = -1 was taken by SCENE.SET and by SCENE.PICK"
+    Check(refused$ <> "(no error)" ORELSE thin$ <> "(no error)", "an orthographic camera with left = right, whose projection cannot be inverted, is an error of SCENE.SET or of SCENE.PICK")
+    DIM gone AS INTEGER = SCENE.CREATE("group")
+    SCENE.FREE(gone)
+    Raises(PickErr$(6, gone, eye, 50, 50, 100, 100), "SCENE.PICK", "SCENE.PICK: a root that was freed is an error")
+
+    ' SCENE.RAY
+    NoError(RayErr$(3, world, o, d, 0), "SCENE.RAY with a node, an origin and a direction raises nothing")
+    Raises(RayErr$(3, 0, o, d, 0), "SCENE.RAY", "SCENE.RAY: a root that is not a node (the handle 0) is an error")
+    Raises(RayErr$(3, shape, o, d, 0), "SCENE.RAY", "SCENE.RAY: a root that is not a node (a geometry) is an error")
+    Raises(RayErr$(3, -7, o, d, 0), "SCENE.RAY", "SCENE.RAY: a root that is not a node (a negative number) is an error")
+    Raises(RayErr$(3, world, [0, 0], d, 0), "SCENE.RAY", "SCENE.RAY: an origin that is not three finite numbers (two numbers) is an error")
+    Raises(RayErr$(3, world, [0, 0, 4, 1], d, 0), "SCENE.RAY", "SCENE.RAY: an origin that is not three finite numbers (four numbers) is an error")
+    Raises(RayErr$(3, world, [], d, 0), "SCENE.RAY", "SCENE.RAY: an origin that is not three finite numbers (an empty array) is an error")
+    Raises(RayErr$(3, world, 4, d, 0), "SCENE.RAY", "SCENE.RAY: an origin that is not three finite numbers (one number) is an error")
+    Raises(RayErr$(3, world, "0,0,4", d, 0), "SCENE.RAY", "SCENE.RAY: an origin that is not three finite numbers (a string) is an error")
+    Raises(RayErr$(3, world, [0, "a", 4], d, 0), "SCENE.RAY", "SCENE.RAY: an origin that is not three finite numbers (a string among them) is an error")
+    Raises(RayErr$(3, world, [0, beyond, 4], d, 0), "SCENE.RAY", "SCENE.RAY: an origin that is not three finite numbers (an infinite one) is an error")
+    Raises(RayErr$(3, world, [notNum, 0, 4], d, 0), "SCENE.RAY", "SCENE.RAY: an origin that is not three finite numbers (not a number) is an error")
+    Raises(RayErr$(3, world, o, [0, -1], 0), "SCENE.RAY", "SCENE.RAY: a direction that is not three finite numbers (two numbers) is an error")
+    Raises(RayErr$(3, world, o, [0, 0, -1, 0], 0), "SCENE.RAY", "SCENE.RAY: a direction that is not three finite numbers (four numbers) is an error")
+    Raises(RayErr$(3, world, o, [0, 0, -beyond], 0), "SCENE.RAY", "SCENE.RAY: a direction that is not three finite numbers (an infinite one) is an error")
+    Raises(RayErr$(3, world, o, [0, notNum, -1], 0), "SCENE.RAY", "SCENE.RAY: a direction that is not three finite numbers (not a number) is an error")
+    Raises(RayErr$(3, world, o, "down", 0), "SCENE.RAY", "SCENE.RAY: a direction that is not three finite numbers (a string) is an error")
+    Raises(RayErr$(3, world, o, [0, 0, 0], 0), "SCENE.RAY", "SCENE.RAY: a direction of length 0 is an error")
+    Raises(RayErr$(4, world, o, d, 0), "SCENE.RAY", "SCENE.RAY: a far that is not above 0 (0) is an error")
+    Raises(RayErr$(4, world, o, d, -2.5), "SCENE.RAY", "SCENE.RAY: a far that is not above 0 (-2.5) is an error")
+    Raises(RayErr$(4, world, o, d, notNum), "SCENE.RAY", "SCENE.RAY: a far that is not above 0 (not a number) is an error")
+    NoError(RayErr$(4, world, o, d, 0.000001), "SCENE.RAY: a far of 0.000001 is above 0 and no error")
+    NoError(RayErr$(3, eye, o, d, 0), "SCENE.RAY: root is any node, a camera too")
+
+    ' SCENE.HITS
+    NoError(HitsErr$(3, world, o, d, 0, 0), "SCENE.HITS with a node, an origin and a direction raises nothing")
+    Raises(HitsErr$(3, 0, o, d, 0, 0), "SCENE.HITS", "SCENE.HITS: a root that is not a node (the handle 0) is an error")
+    Raises(HitsErr$(3, shape, o, d, 0, 0), "SCENE.HITS", "SCENE.HITS: a root that is not a node (a geometry) is an error")
+    Raises(HitsErr$(3, world, [0, 4], d, 0, 0), "SCENE.HITS", "SCENE.HITS: an origin that is not three finite numbers (two numbers) is an error")
+    Raises(HitsErr$(3, world, [beyond, 0, 4], d, 0, 0), "SCENE.HITS", "SCENE.HITS: an origin that is not three finite numbers (an infinite one) is an error")
+    Raises(HitsErr$(3, world, o, [1, 2, 3, 4], 0, 0), "SCENE.HITS", "SCENE.HITS: a direction that is not three finite numbers (four numbers) is an error")
+    Raises(HitsErr$(3, world, o, [0, 0, 0], 0, 0), "SCENE.HITS", "SCENE.HITS: a direction of length 0 is an error")
+    Raises(HitsErr$(4, world, o, d, 0, 0), "SCENE.HITS", "SCENE.HITS: a far that is not above 0 (0) is an error")
+    Raises(HitsErr$(4, world, o, d, -1, 0), "SCENE.HITS", "SCENE.HITS: a far that is not above 0 (-1) is an error")
+    Raises(HitsErr$(5, world, o, d, 100, 0), "SCENE.HITS", "SCENE.HITS: a limit outside 1 to 1000000 (0) is an error")
+    Raises(HitsErr$(5, world, o, d, 100, -3), "SCENE.HITS", "SCENE.HITS: a limit outside 1 to 1000000 (-3) is an error")
+    Raises(HitsErr$(5, world, o, d, 100, 1000001), "SCENE.HITS", "SCENE.HITS: a limit outside 1 to 1000000 (1000001) is an error")
+    Raises(HitsErr$(5, world, o, d, 100, 1.5), "SCENE.HITS", "SCENE.HITS: a limit that is not a whole number (1.5) is an error")
+    Raises(HitsErr$(5, world, o, d, 100, notNum), "SCENE.HITS", "SCENE.HITS: a limit that is not a number is an error")
+    NoError(HitsErr$(5, world, o, d, 100, 1), "SCENE.HITS: a limit of 1 is in its range")
+    NoError(HitsErr$(5, world, o, d, 100, 1000000), "SCENE.HITS: a limit of 1000000 is in its range")
+ENDSUB
+
+' ---- the answer map ----
+
+SUB AnswerMap()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM yard AS INTEGER = AddNode(world, "group", {"name": "yard"})
+    DIM crate AS INTEGER = AddMesh(yard, SCENE.CREATE("box"), [0, 0, 0])
+    SCENE.SET(crate, "name", "crate")
+    DIM cratePath$ AS STRING = SCENE.GET(crate, "path")
+    DIM keys AS ARRAY = ["node", "path", "distance", "point", "normal", "triangle", "uv", "instance", "origin", "direction"]
+    DIM i AS INTEGER
+    DIM lacking$ AS STRING = ""
+    DIM oneKey$ AS STRING
+
+    ' a hit of SCENE.RAY
+    DIM h AS MAP = SCENE.RAY(world, [0.25, 0.125, 4], [0, 0, -2])
+    FOR i = 0 TO LEN(keys) - 1
+        oneKey$ = keys[i]
+        IF NOT MAP.EXISTS(h, oneKey$) THEN lacking$ = lacking$ + " " + oneKey$
+    NEXT i
+    IF lacking$ <> "" THEN PRINT "  lacking:"; lacking$
+    Check(lacking$ = "", "a hit of SCENE.RAY has node, path, distance, point, normal, triangle, uv, instance, origin and direction")
+    Check(NOT MAP.EXISTS(h, "far"), "only SCENE.PICK adds far: a map of SCENE.RAY has none")
+    Check(HNode(h) = crate, "node is the handle of the mesh")
+    DIM gotPath$ AS STRING = h{"path"}
+    IF gotPath$ <> cratePath$ THEN PRINT "  got: "; gotPath$; " want: "; cratePath$
+    Check(gotPath$ = cratePath$ ANDALSO INSTR(gotPath$, "yard/crate") >= 0, "path is the path of the mesh, yard/crate")
+    Check(Alike(HNum(h, "distance"), 3.5), "distance is from the start of the ray to the point: 3.5 from z = 4 to the front of a unit box")
+    Check(VecIs(HArr(h, "point"), [0.25, 0.125, 0.5]), "point is the point in the world, [0.25, 0.125, 0.5]")
+    Check(VecIs(HArr(h, "normal"), [0, 0, 1]), "normal is the direction the triangle faces, of length 1, back against the ray: [0, 0, 1]")
+    DIM triNo AS DOUBLE = HNum(h, "triangle")
+    IF NOT (triNo >= 0 ANDALSO triNo <= 11 ANDALSO triNo = INT(triNo)) THEN PRINT "  got triangle "; triNo
+    Check(triNo >= 0 ANDALSO triNo <= 11 ANDALSO triNo = INT(triNo), "triangle is the number of the triangle counted from 0: one of the 12 of a box")
+    UvIs(h, 0.75, 0.625, "uv is the uvs of the corners blended at the point: [0.75, 0.625] on the front of a box, u to the right and v up")
+    Check(HNum(h, "instance") = -1, "instance is -1 for a mesh without instances")
+    Check(VecIs(HArr(h, "origin"), [0.25, 0.125, 4]), "origin is the start of the ray in the world")
+    Check(VecIs(HArr(h, "direction"), [0, 0, -1]), "direction has the length 1 whatever the length given: [0, 0, -2] reads [0, 0, -1]")
+
+    ' nothing found
+    DIM none AS MAP = SCENE.RAY(world, [5, 6, 4], [0, 0, -3])
+    lacking$ = ""
+    FOR i = 0 TO LEN(keys) - 1
+        oneKey$ = keys[i]
+        IF NOT MAP.EXISTS(none, oneKey$) THEN lacking$ = lacking$ + " " + oneKey$
+    NEXT i
+    IF lacking$ <> "" THEN PRINT "  lacking:"; lacking$
+    Check(lacking$ = "", "when nothing is found the map has the same ten keys")
+    Check(HNode(none) = 0, "node is 0 when nothing is found")
+    DIM nonePath$ AS STRING = none{"path"}
+    Check(nonePath$ = "", "path is the empty string when nothing is found")
+    Check(HNum(none, "distance") = -1, "distance is -1 when nothing is found")
+    Check(HNum(none, "triangle") = -1, "triangle is -1 when nothing is found")
+    Check(HNum(none, "instance") = -1, "instance is -1 when nothing is found")
+    Check(LEN(HArr(none, "point")) = 0, "point is an empty array when nothing is found")
+    Check(LEN(HArr(none, "normal")) = 0, "normal is an empty array when nothing is found")
+    Check(LEN(HArr(none, "uv")) = 0, "uv is an empty array when nothing is found")
+    Check(VecIs(HArr(none, "origin"), [5, 6, 4]) ANDALSO VecIs(HArr(none, "direction"), [0, 0, -1]), "the ray is there as always when nothing is found")
+
+    ' the worked example: a perspective camera at [0, 0, 4] with near 0.1
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 4]})
+    DIM p AS MAP = SCENE.PICK(world, eye, 100, 50, 200, 100)
+    HitIs(p, crate, 3.4, [0, 0, 0.5], [0, 0, 1], "a perspective camera at [0, 0, 4] with near 0.1 finds the front of a unit box at the origin in the middle of the picture at the distance 3.4")
+    Check(MAP.EXISTS(p, "far") ANDALSO Alike(HNum(p, "far"), 999.9), "SCENE.PICK adds far, the length of its ray from the near plane to the far plane: 999.9 in the middle with near 0.1 and far 1000")
+    Check(VecIs(HArr(p, "origin"), [0, 0, 3.9]), "the ray of SCENE.PICK starts at the point of the near plane: [0, 0, 3.9]")
+    Check(VecIs(HArr(p, "direction"), [0, 0, -1]), "and runs from the eye through the point: [0, 0, -1] in the middle")
+    UvIs(p, 0.5, 0.5, "the middle of the face has the uv [0.5, 0.5]")
+    lacking$ = ""
+    FOR i = 0 TO LEN(keys) - 1
+        oneKey$ = keys[i]
+        IF NOT MAP.EXISTS(p, oneKey$) THEN lacking$ = lacking$ + " " + oneKey$
+    NEXT i
+    Check(lacking$ = "", "a hit of SCENE.PICK has the ten keys of SCENE.RAY")
+    DIM pPath$ AS STRING = p{"path"}
+    Check(pPath$ = cratePath$ ANDALSO HNum(p, "instance") = -1, "with the path of the mesh and the instance -1")
+
+    ' SCENE.PICK that finds nothing: the corner of a picture of 100 x 100
+    DIM corner AS MAP = SCENE.PICK(world, eye, 0, 0, 100, 100)
+    DIM slant AS DOUBLE = SQR(1 + 2 * t25 * t25)
+    Check(HNode(corner) = 0 ANDALSO HNum(corner, "distance") = -1 ANDALSO LEN(HArr(corner, "point")) = 0, "SCENE.PICK at the corner of the picture finds nothing: node 0, distance -1, an empty point")
+    Check(VecIs(HArr(corner, "origin"), [-0.1 * t25, 0.1 * t25, 3.9]), "its ray is there: the origin is the corner of the near plane")
+    Check(VecIs(HArr(corner, "direction"), [-t25 / slant, t25 / slant, -1 / slant]), "its direction runs from the eye through the top left corner, with length 1")
+    Check(MAP.EXISTS(corner, "far") ANDALSO Alike(HNum(corner, "far"), 999.9 * slant), "and far is the length of the ray between the two planes at the corner")
+ENDSUB
+
+' ---- box, sphere and plane from several sides ----
+
+SUB Shapes()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    ' x from 0 to 2, y from 1.5 to 2.5, z from 1 to 5
+    DIM crate AS INTEGER = AddMesh(world, BoxOf(2, 1, 4), [1, 2, 3])
+    DIM seen AS ARRAY = []
+    DIM h AS MAP = Ray(world, [1.5, 2.25, 9], [0, 0, -1])
+    HitIs(h, crate, 4, [1.5, 2.25, 5], [0, 0, 1], "a box of 2 x 1 x 4 at [1, 2, 3] from +z: distance 4, point [1.5, 2.25, 5], normal [0, 0, 1]")
+    UvIs(h, 0.75, 0.75, "on the +z face u runs along +x and v up: [0.75, 0.75]")
+    seen = APPEND(seen, HNum(h, "triangle"))
+    h = Ray(world, [1.5, 2.25, -3], [0, 0, 1])
+    HitIs(h, crate, 4, [1.5, 2.25, 1], [0, 0, -1], "the box from -z: distance 4, point [1.5, 2.25, 1], normal [0, 0, -1]")
+    UvIs(h, 0.25, 0.75, "on the -z face u runs along -x, to the right seen from outside: [0.25, 0.75]")
+    seen = APPEND(seen, HNum(h, "triangle"))
+    h = Ray(world, [8, 2.25, 4], [-1, 0, 0])
+    HitIs(h, crate, 6, [2, 2.25, 4], [1, 0, 0], "the box from +x: distance 6, point [2, 2.25, 4], normal [1, 0, 0]")
+    UvIs(h, 0.25, 0.75, "on the +x face u runs along -z: [0.25, 0.75]")
+    seen = APPEND(seen, HNum(h, "triangle"))
+    h = Ray(world, [-4, 2.25, 4], [1, 0, 0])
+    HitIs(h, crate, 4, [0, 2.25, 4], [-1, 0, 0], "the box from -x: distance 4, point [0, 2.25, 4], normal [-1, 0, 0]")
+    UvIs(h, 0.75, 0.75, "on the -x face u runs along +z: [0.75, 0.75]")
+    seen = APPEND(seen, HNum(h, "triangle"))
+    h = Ray(world, [1.5, 7.5, 4], [0, -1, 0])
+    HitIs(h, crate, 5, [1.5, 2.5, 4], [0, 1, 0], "the box from +y: distance 5, point [1.5, 2.5, 4], normal [0, 1, 0]")
+    UvIs(h, 0.75, 0.25, "on the top face u runs along +x and v along -z: [0.75, 0.25]")
+    seen = APPEND(seen, HNum(h, "triangle"))
+    h = Ray(world, [1.5, -2.5, 4], [0, 1, 0])
+    HitIs(h, crate, 4, [1.5, 1.5, 4], [0, -1, 0], "the box from -y: distance 4, point [1.5, 1.5, 4], normal [0, -1, 0]")
+    UvIs(h, 0.75, 0.75, "on the bottom face u runs along +x and v along +z: [0.75, 0.75]")
+    seen = APPEND(seen, HNum(h, "triangle"))
+    DIM i AS INTEGER
+    DIM j AS INTEGER
+    DIM apart AS BOOLEAN = TRUE
+    FOR i = 0 TO 5
+        IF CDBL(seen[i]) < 0 ORELSE CDBL(seen[i]) > 11 THEN apart = FALSE
+        FOR j = i + 1 TO 5
+            IF CDBL(seen[i]) = CDBL(seen[j]) THEN apart = FALSE
+        NEXT j
+    NEXT i
+    IF NOT apart THEN PRINT "  triangles: "; seen
+    Check(apart, "the six faces of the box are met in six different triangles, each from 0 to 11")
+    h = Ray(world, [5, 2, 9], [-3.5, 0.25, -4])
+    HitIs(h, crate, SQR(28.3125), [1.5, 2.25, 5], [0, 0, 1], "a slanted ray from [5, 2, 9] along [-3.5, 0.25, -4] meets the +z face at [1.5, 2.25, 5], the normal is that of the face")
+    Missed(Ray(world, [2.5, 2.25, 9], [0, 0, -1]), "a ray half a unit beside the box finds nothing")
+    Missed(Ray(world, [1.5, 2.25, 9], [0, 0, 1]), "a ray that points away from the box finds nothing")
+
+    ' a sphere of 32 x 16 fields, radius 2, around [-20, 1, 0]
+    DIM ball AS INTEGER = AddMesh(world, SCENE.CREATE("sphere", {"radius": 2}), [-20, 1, 0])
+    h = Ray(world, [-10, 1, 0], [-1, 0, 0])
+    Check(HNode(h) = ball ANDALSO Alike(HNum(h, "distance"), 8) ANDALSO VecIs(HArr(h, "point"), [-18, 1, 0]), "a sphere of radius 2 from +x through its middle: distance 8 to the point on its equator")
+    DIM nrm AS ARRAY = HArr(h, "normal")
+    Check(LEN(nrm) = 3 ANDALSO Alike(LengthOf(nrm), 1) ANDALSO CDBL(nrm[0]) > 0.98, "the normal there has the length 1 and points along +x to within a field")
+    DIM uvA AS ARRAY = HArr(h, "uv")
+    Check(LEN(uvA) = 2 ANDALSO Alike(CDBL(uvA[1]), 0.5) ANDALSO CDBL(uvA[0]) >= 0 ANDALSO CDBL(uvA[0]) <= 1, "on the equator v is 0.5 and u lies from 0 to 1")
+    h = Ray(world, [-30, 1, 0], [1, 0, 0])
+    Check(HNode(h) = ball ANDALSO Alike(HNum(h, "distance"), 8) ANDALSO VecIs(HArr(h, "point"), [-22, 1, 0]), "the sphere from -x: distance 8, point [-22, 1, 0]")
+    h = Ray(world, [-20, 1, 10], [0, 0, -1])
+    Check(HNode(h) = ball ANDALSO Alike(HNum(h, "distance"), 8) ANDALSO VecIs(HArr(h, "point"), [-20, 1, 2]), "the sphere from +z: distance 8, point [-20, 1, 2]")
+    h = Ray(world, [-20, 1, -10], [0, 0, 1])
+    Check(HNode(h) = ball ANDALSO Alike(HNum(h, "distance"), 8) ANDALSO VecIs(HArr(h, "point"), [-20, 1, -2]), "the sphere from -z: distance 8, point [-20, 1, -2]")
+    h = Ray(world, [-20, 10, 0], [0, -1, 0])
+    Check(HNode(h) = ball ANDALSO Alike(HNum(h, "distance"), 7) ANDALSO VecIs(HArr(h, "point"), [-20, 3, 0]), "the sphere from above: distance 7 to the north pole [-20, 3, 0]")
+    uvA = HArr(h, "uv")
+    Check(LEN(uvA) = 2 ANDALSO Alike(CDBL(uvA[1]), 1), "v is 1 at the north pole")
+    h = Ray(world, [-20, -10, 0], [0, 1, 0])
+    Check(HNode(h) = ball ANDALSO Alike(HNum(h, "distance"), 9) ANDALSO VecIs(HArr(h, "point"), [-20, -1, 0]), "the sphere from below: distance 9 to the south pole [-20, -1, 0]")
+    uvA = HArr(h, "uv")
+    Check(LEN(uvA) = 2 ANDALSO Alike(CDBL(uvA[1]), 0), "v is 0 at the south pole")
+    Missed(Ray(world, [-20, 1, 0], [0.3, 0.5, 1]), "a ray that starts inside the sphere finds nothing: a triangle is found from its front only")
+    ' rays at the middle from 12 sides: a field lies at most 2 * (1 - COS(pi / 32) ^ 2) below the round sphere
+    DIM sag AS DOUBLE = 2 * (1 - COS(MATH.PI / 32) * COS(MATH.PI / 32))
+    DIM k AS INTEGER
+    DIM wrong AS INTEGER = 0
+    DIM az AS DOUBLE
+    DIM el AS DOUBLE
+    DIM u AS ARRAY = []
+    DIM dist AS DOUBLE
+    FOR k = 0 TO 11
+        az = RADIANS(17 + 47 * k)
+        el = RADIANS(-70 + 13 * k)
+        u = [COS(el) * SIN(az), SIN(el), COS(el) * COS(az)]
+        h = Ray(world, [-20 + 10 * CDBL(u[0]), 1 + 10 * CDBL(u[1]), 10 * CDBL(u[2])], [-3 * CDBL(u[0]), -3 * CDBL(u[1]), -3 * CDBL(u[2])])
+        dist = HNum(h, "distance")
+        nrm = HArr(h, "normal")
+        IF HNode(h) <> ball ORELSE dist < 8 - TOLERANCE ORELSE dist > 8 + sag + TOLERANCE THEN
+            wrong = wrong + 1
+            ShowHit(h)
+        ELSEIF CDBL(nrm[0]) * CDBL(u[0]) + CDBL(nrm[1]) * CDBL(u[1]) + CDBL(nrm[2]) * CDBL(u[2]) < 0.97 THEN
+            wrong = wrong + 1
+            ShowHit(h)
+        ENDIF
+    NEXT k
+    Check(wrong = 0, "12 rays at the middle of the sphere from all around meet it at 8 to 8 + the depth of a field, with a normal back against the ray")
+
+    ' a plane of 4 x 2 that faces +z
+    DIM sheet AS INTEGER = AddMesh(world, SCENE.CREATE("plane", {"width": 4, "height": 2}), [20, 0, 0])
+    h = Ray(world, [21, 0.5, 3], [0, 0, -1])
+    HitIs(h, sheet, 3, [21, 0.5, 0], [0, 0, 1], "a plane of 4 x 2 from +z: distance 3, point [21, 0.5, 0], normal [0, 0, 1]")
+    UvIs(h, 0.75, 0.75, "on a plane u runs along +x and v along +y: [0.75, 0.75]")
+    Check(HNum(h, "triangle") = 0 ORELSE HNum(h, "triangle") = 1, "a plane of one field has the triangles 0 and 1")
+    Missed(Ray(world, [21, 0.5, -3], [0, 0, 1]), "the plane from behind is not found: only front faces")
+    h = Ray(world, [18.5, -0.75, 3], [1.5, 0, -3])
+    HitIs(h, sheet, SQR(11.25), [20, -0.75, 0], [0, 0, 1], "a slanted ray meets the plane at [20, -0.75, 0] at the distance SQR(11.25)")
+    UvIs(h, 0.5, 0.125, "with the uv [0.5, 0.125]")
+    Missed(Ray(world, [22.01, 0.5, 3], [0, 0, -1]), "a ray 0.01 beside the edge of the plane finds nothing")
+    ' turned to lie flat: rotation [-90, 0, 0] makes it face +y, its own +y runs along -z
+    DIM floorNode AS INTEGER = AddMesh(world, SCENE.CREATE("plane", {"width": 4, "height": 2}), [40, 0, 0])
+    SCENE.SET(floorNode, "rotation", [-90, 0, 0])
+    h = Ray(world, [41, 5, -0.5], [0, -1, 0])
+    HitIs(h, floorNode, 5, [41, 0, -0.5], [0, 1, 0], "a plane turned by [-90, 0, 0] faces +y: from above distance 5, point [41, 0, -0.5], normal [0, 1, 0]")
+    UvIs(h, 0.75, 0.75, "its uv there is [0.75, 0.75]")
+    Missed(Ray(world, [41, -5, -0.5], [0, 1, 0]), "from below the turned plane is not found")
+    h = Ray(world, [41, 3, 2.5], [0, -1, -1])
+    HitIs(h, floorNode, 3 * SQR(2), [41, 0, -0.5], [0, 1, 0], "a ray at 45 degrees meets it at the distance 3 * SQR(2)")
+ENDSUB
+
+' ---- the program's own triangles: numbers of triangles, uvs, edges ----
+
+SUB OwnTriangles()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM quad AS INTEGER = AddMesh(world, QuadShape(), [0, 0, 0])
+    DIM h AS MAP = Ray(world, [0.75, 0.25, 2], [0, 0, -1])
+    HitIs(h, quad, 2, [0.75, 0.25, 0], [0, 0, 1], "a square of two triangles from +z: distance 2, point [0.75, 0.25, 0], normal [0, 0, 1]")
+    Check(HNum(h, "triangle") = 0, "triangle 0 is made of the indices 0, 1 and 2: the half below the diagonal")
+    UvIs(h, 0.7, 0.3, "uv is blended from the three corners: [0.7, 0.3]")
+    h = Ray(world, [0.25, 0.75, 2], [0, 0, -1])
+    Check(HNode(h) = quad ANDALSO HNum(h, "triangle") = 1, "triangle 1 is made of the indices 3, 4 and 5: the half above the diagonal")
+    UvIs(h, 0.3, 0.5, "its uv at [0.25, 0.75] is [0.3, 0.5]")
+    h = Ray(world, [0.5, 0.5, 2], [0, 0, -1])
+    Check(HNode(h) = quad ANDALSO HNum(h, "triangle") = 0, "a ray through the edge both triangles share finds the lower triangle, 0")
+    DIM both AS ARRAY = AllHits(world, [0.5, 0.5, 2], [0, 0, -1])
+    Check(LEN(both) = 2, "SCENE.HITS through that edge meets each triangle there: two maps")
+    IF LEN(both) = 2 THEN
+        Check(HNum(HitAt(both, 0), "triangle") = 0 ANDALSO HNum(HitAt(both, 1), "triangle") = 1, "at the same distance the lower triangle comes first: 0, then 1")
+        Check(Alike(HNum(HitAt(both, 0), "distance"), 2) ANDALSO Alike(HNum(HitAt(both, 1), "distance"), 2) ANDALSO HNode(HitAt(both, 1)) = quad, "each with its own map, both at the distance 2 on the same mesh")
+    ELSE
+        Check(FALSE, "at the same distance the lower triangle comes first: 0, then 1")
+        Check(FALSE, "each with its own map, both at the distance 2 on the same mesh")
+    ENDIF
+    Check(LEN(AllHits(world, [0, 0, 2], [0, 0, -1])) = 2, "at the corner [0, 0] both triangles meet: two maps")
+    Check(LEN(AllHits(world, [1, 0, 2], [0, 0, -1])) = 1, "the corner [1, 0] belongs to triangle 0 alone: one map")
+    h = Ray(world, [0.5, 0, 2], [0, 0, -1])
+    Check(HNode(h) = quad ANDALSO HNum(h, "triangle") = 0, "the outer edge belongs to the triangle: a ray through [0.5, 0] finds triangle 0")
+    Missed(Ray(world, [0.5, -0.001, 2], [0, 0, -1]), "0.001 outside that edge nothing is found")
+    Missed(Ray(world, [0.75, 0.25, -2], [0, 0, 1]), "from -z, the side from which the corners run clockwise, the square is not found")
+    Check(LEN(AllHits(world, [0.75, 0.25, 2], [0, 0, -1])) = 1, "away from the edge SCENE.HITS meets one triangle")
+
+    ' no uvs, no indices: three triangles of three vertices each and one vertex left over
+    DIM loose AS INTEGER = SCENE.CREATE("geometry", {"positions": [0, 0, 0,  1, 0, 0,  0, 1, 0,   10, 0, 0,  11, 0, 0,  10, 1, 0,   20, 0, 0,  21, 0, 0,  20, 1, 0,   30, 0, 0]})
+    DIM bits AS INTEGER = AddMesh(world, loose, [0, 100, 0])
+    h = Ray(world, [20.25, 100.25, 3], [0, 0, -1])
+    HitIs(h, bits, 3, [20.25, 100.25, 0], [0, 0, 1], "a geometry without indices: every three vertices are one triangle")
+    Check(HNum(h, "triangle") = 2, "triangle 2 is made of the vertices 6 to 8")
+    UvIs(h, 0, 0, "uv is [0, 0] for a geometry without uvs")
+    h = Ray(world, [0.25, 100.25, 3], [0, 0, -1])
+    Check(HNode(h) = bits ANDALSO HNum(h, "triangle") = 0, "triangle 0 is made of the vertices 0 to 2")
+    h = Ray(world, [10.25, 100.25, 3], [0, 0, -1])
+    Check(HNode(h) = bits ANDALSO HNum(h, "triangle") = 1, "triangle 1 is made of the vertices 3 to 5")
+    Missed(Ray(world, [30, 100, 3], [0, 0, -1]), "a vertex left over at the end belongs to no triangle and is not found")
+
+    ' a triangle whose corners lie on one line, in front of a sound one
+    DIM lineShape AS INTEGER = SCENE.CREATE("geometry", { _
+        "positions": [0, 0, 0,  1, 0, 0,  2, 0, 0,   0, -1, -1,  2, -1, -1,  1, 1, -1], _
+        "indices": [0, 1, 2,  3, 4, 5]})
+    DIM lineMesh AS INTEGER = AddMesh(world, lineShape, [0, 200, 0])
+    h = Ray(world, [1, 200, 3], [0, 0, -1])
+    Check(HNode(h) = lineMesh ANDALSO HNum(h, "triangle") = 1 ANDALSO Alike(HNum(h, "distance"), 4), "a triangle whose corners lie on one line is never found: the ray through it finds triangle 1 behind it at the distance 4")
+    Check(LEN(AllHits(world, [1, 200, 3], [0, 0, -1])) = 1, "and SCENE.HITS has one map there")
+ENDSUB
+
+' ---- far, and the start of the ray ----
+
+SUB FarCut()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM third AS INTEGER = AddMesh(world, shape, [0, 0, -4])
+    DIM first AS INTEGER = AddMesh(world, shape, [0, 0, 0])
+    DIM second AS INTEGER = AddMesh(world, shape, [0, 0, -2])
+    DIM o AS ARRAY = [0.25, 0.125, 4]
+    DIM d AS ARRAY = [0, 0, -1]
+    Found(RayTo(world, o, d, 100), first, "with a far of 100 the box at the distance 3.5 is found")
+    Found(RayTo(world, o, d, 3.5), first, "what lies at a distance up to far is found: far exactly 3.5 finds the box at 3.5")
+    Missed(RayTo(world, o, d, 3.4375), "with a far of 3.4375 the box at 3.5 is not found")
+    Missed(RayTo(world, o, d, 0.5), "with a far of 0.5 nothing is found")
+    DIM cutAt AS DOUBLE = 3.25
+    Found(RayTo(world, o, d, cutAt + 0.25), first, "far as an expression, 3.25 + 0.25, finds the box at 3.5")
+    Found(RayTo(world, o, [0, 0, -40], 3.5), first, "far is in units of the world whatever the length of the direction: [0, 0, -40] with far 3.5 finds the box at 3.5")
+    DIM h AS MAP = Ray(world, [0.25, 0.125, 0.5], d)
+    IF HNode(h) <> first ORELSE NOT Alike(HNum(h, "distance"), 0) THEN ShowHit(h)
+    Check(HNode(h) = first ANDALSO Alike(HNum(h, "distance"), 0), "what lies at the distance 0 is found: a ray that starts on the front of the box finds it at 0")
+    h = Ray(world, [0.25, 0.125, 0.25], d)
+    Found(h, second, "a ray that starts inside the first box finds the box behind it")
+    Check(Alike(HNum(h, "distance"), 1.75), "at the distance 1.75")
+
+    DIM got AS ARRAY = SCENE.HITS(world, o, d)
+    Check(LEN(got) = 3, "SCENE.HITS without far meets the three boxes in a row once each")
+    got = SCENE.HITS(world, o, d, 5.5)
+    Check(LEN(got) = 2, "SCENE.HITS with far 5.5 meets the boxes at 3.5 and at exactly 5.5")
+    got = SCENE.HITS(world, o, d, 5.4375)
+    Check(LEN(got) = 1, "SCENE.HITS with far 5.4375 meets only the box at 3.5")
+    got = SCENE.HITS(world, o, d, 3)
+    Check(LEN(got) = 0, "SCENE.HITS with far 3 is an empty array")
+
+    ' the two planes of a camera
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"position": [0.25, 0.125, 4]})
+    Found(PickAt(world, eye, 50, 50, 100, 100), first, "SCENE.PICK with near 0.1 and far 1000 finds the first box")
+    SCENE.SET(eye, "far", 3.25)
+    Missed(PickAt(world, eye, 50, 50, 100, 100), "only what lies between the two planes is found: with far 3.25 the box 3.5 from the eye is not")
+    SCENE.SET(eye, "far", 3.75)
+    Found(PickAt(world, eye, 50, 50, 100, 100), first, "with far 3.75 it is found again")
+    SCENE.SET(eye, "far", 1000)
+    SCENE.SET(eye, "near", 3.75)
+    h = PickAt(world, eye, 50, 50, 100, 100)
+    Found(h, second, "with near 3.75 the near plane lies inside the first box: the box behind it is found")
+    Check(Alike(HNum(h, "distance"), 1.75), "distance is counted from the start of the ray on the near plane: 1.75")
+    SCENE.SET(eye, "near", 3)
+    h = PickAt(world, eye, 50, 50, 100, 100)
+    Check(HNode(h) = first ANDALSO Alike(HNum(h, "distance"), 0.5), "with near 3 the first box is found at the distance 0.5")
+ENDSUB
+
+' ---- fronts only, mirrors, scaled and rotated parents ----
+
+SUB Transforms()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM crate AS INTEGER = AddMesh(world, shape, [0, 0, 0])
+    Missed(Ray(world, [0, 0, 0], [0.3, 0.2, 1]), "from inside a box nothing is found: its faces are seen from behind")
+    Check(LEN(AllHits(world, [0, 0, 0], [1, 0, 0])) = 0, "SCENE.HITS from inside a box is an empty array")
+    Check(LEN(AllHits(world, [0.25, 0.125, 4], [0, 0, -1])) = 1, "a ray that passes through a closed shape meets it once, where it goes in")
+    Check(LEN(AllHits(world, [0, 0, 4], [0, 0, -1])) = 2, "through the middle of a face, on the diagonal between its two triangles, SCENE.HITS meets both")
+    DIM h AS MAP = Ray(world, [0, 0, 4], [0, 0, -1])
+    HitIs(h, crate, 3.5, [0, 0, 0.5], [0, 0, 1], "SCENE.RAY through the middle of a face of a box finds that face")
+
+    ' a parent that mirrors: the box stands at x = -2
+    DIM mirror AS INTEGER = AddNode(world, "group", {"scale": [-1, 1, 1], "position": [0, 50, 0]})
+    DIM twin AS INTEGER = AddMesh(mirror, shape, [2, 0, 0])
+    h = Ray(world, [-10, 50.125, 0.25], [1, 0, 0])
+    HitIs(h, twin, 7.5, [-2.5, 50.125, 0.25], [-1, 0, 0], "below a parent with the scale [-1, 1, 1] the outside stays the front: from -x distance 7.5, normal [-1, 0, 0]")
+    h = Ray(world, [10, 50.125, 0.25], [-1, 0, 0])
+    HitIs(h, twin, 11.5, [-1.5, 50.125, 0.25], [1, 0, 0], "the mirrored box from +x: distance 11.5, normal [1, 0, 0]")
+    h = Ray(world, [-2.25, 50.125, 5], [0, 0, -1])
+    HitIs(h, twin, 4.5, [-2.25, 50.125, 0.5], [0, 0, 1], "the mirrored box from +z: distance 4.5, normal [0, 0, 1]")
+    UvIs(h, 0.75, 0.625, "the uv is that of the place on the box: [0.75, 0.625] where the mirror puts its right half")
+    Missed(Ray(world, [-2, 50, 0], [0, 0.2, 1]), "from inside the mirrored box nothing is found")
+    Check(LEN(AllHits(world, [-10, 50.125, 0.25], [1, 0, 0])) = 1, "a ray through the mirrored box meets it once")
+    ' a square that faces +z, mirrored along z: it faces -z
+    DIM back AS INTEGER = AddNode(world, "group", {"scale": [1, 1, -1], "position": [0, 60, 0]})
+    DIM quad AS INTEGER = AddMesh(back, QuadShape(), [0, 0, 1])
+    h = Ray(world, [0.75, 60.25, -5], [0, 0, 1])
+    HitIs(h, quad, 4, [0.75, 60.25, -1], [0, 0, -1], "a square that faces +z below a parent with the scale [1, 1, -1] stands at z = -1 and faces -z")
+    Check(HNum(h, "triangle") = 0, "it is still triangle 0 at [0.75, 0.25] of the square")
+    UvIs(h, 0.7, 0.3, "with the uv [0.7, 0.3]")
+    Missed(Ray(world, [0.75, 60.25, 5], [0, 0, -1]), "from +z that square is not found")
+
+    ' a scaled parent
+    DIM big AS INTEGER = AddNode(world, "group", {"scale": [2, 3, 4], "position": [0, 100, 0]})
+    DIM grown AS INTEGER = AddMesh(big, shape, [1, 0, 0])
+    h = Ray(world, [2.5, 100.5, 10], [0, 0, -1])
+    HitIs(h, grown, 8, [2.5, 100.5, 2], [0, 0, 1], "a unit box at [1, 0, 0] below a parent with the scale [2, 3, 4] reaches from x = 1 to 3 and to z = 2: distance 8")
+    UvIs(h, 0.75, 2 / 3, "its uv there is [0.75, 2 / 3]")
+    h = Ray(world, [10, 101, 1], [-1, 0, 0])
+    HitIs(h, grown, 7, [3, 101, 1], [1, 0, 0], "from +x it is met at x = 3")
+    ' a tilted triangle below a scale of [1, 2, 1]: corners [0, 0, 0], [1, 0, 0], [0, 2, 1] in the world
+    DIM tall AS INTEGER = AddNode(world, "group", {"scale": [1, 2, 1], "position": [0, 150, 0]})
+    DIM wedge AS INTEGER = AddMesh(tall, SCENE.CREATE("geometry", {"positions": [0, 0, 0,  1, 0, 0,  0, 1, 1]}), [0, 0, 0])
+    h = Ray(world, [0.25, 150.5, 5], [0, 0, -1])
+    HitIs(h, wedge, 4.75, [0.25, 150.5, 0.25], [0, -1 / SQR(5), 2 / SQR(5)], "a tilted triangle below a scale of [1, 2, 1]: the normal is upright on its plane in the world, [0, -1, 2] / SQR(5)")
+
+    ' rotated parents
+    DIM turned AS INTEGER = AddNode(world, "group", {"rotation": [0, 90, 0], "position": [0, 200, 0]})
+    DIM beam AS INTEGER = AddMesh(turned, BoxOf(1, 1, 4), [0, 0, 0])
+    h = Ray(world, [10, 200.2, 0.1], [-1, 0, 0])
+    HitIs(h, beam, 8, [2, 200.2, 0.1], [1, 0, 0], "a box 4 deep below a parent turned by [0, 90, 0] reaches to x = 2: distance 8, normal [1, 0, 0]")
+    UvIs(h, 0.4, 0.7, "that is its +z face, with the uv [0.4, 0.7]")
+    h = Ray(world, [1, 200.2, 10], [0, 0, -1])
+    HitIs(h, beam, 9.5, [1, 200.2, 0.5], [0, 0, 1], "from +z the turned box is 4 wide and 1 deep: at x = 1, beside the unturned box, it is met at z = 0.5, distance 9.5")
+    UvIs(h, 0.75, 0.7, "that is its -x face, where u runs along its own +z: [0.75, 0.7]")
+    Missed(Ray(world, [0.25, 202.25, 0], [0, -1, 0.9]), "a ray from above that would meet the top of the unturned box at z = 1.575 passes the turned one")
+    DIM spun AS INTEGER = AddNode(world, "group", {"rotation": [0, 0, 90], "position": [0, 305, 0]})
+    DIM plank AS INTEGER = AddMesh(spun, BoxOf(2, 1, 1), [1, 0, 0])
+    h = Ray(world, [0.25, 306.5, 5], [0, 0, -1])
+    HitIs(h, plank, 4.5, [0.25, 306.5, 0.5], [0, 0, 1], "a box at [1, 0, 0] below a parent at [0, 305, 0] turned by [0, 0, 90] stands around [0, 306, 0]: distance 4.5")
+    UvIs(h, 0.75, 0.25, "with the uv [0.75, 0.25]")
+
+    ' root is any node, and its own place counts
+    h = Ray(spun, [0.25, 306.5, 5], [0, 0, -1])
+    HitIs(h, plank, 4.5, [0.25, 306.5, 0.5], [0, 0, 1], "with the turned group as root its own place in the world counts: the same answer")
+    h = Ray(plank, [0.25, 306.5, 5], [0, 0, -1])
+    HitIs(h, plank, 4.5, [0.25, 306.5, 0.5], [0, 0, 1], "with the mesh itself as root: the same answer")
+    Missed(Ray(spun, [0.25, 0.125, 4], [0, 0, -1]), "a mesh that is not in root or below it is not found")
+    DIM lone AS INTEGER = SCENE.CREATE("mesh", {"geometry": shape, "material": Paint([1, 2, 3]), "position": [7, 0, 0]})
+    h = Ray(lone, [7.25, 0.125, 4], [0, 0, -1])
+    HitIs(h, lone, 3.5, [7.25, 0.125, 0.5], [0, 0, 1], "a mesh without a parent as root is found at its own position")
+
+    ' a scale of 0
+    DIM flat AS INTEGER = AddNode(world, "group", {"scale": [1, 0, 1], "position": [0, 400, 0]})
+    DIM squashed AS INTEGER = AddMesh(flat, shape, [0, 0, 0])
+    Missed(Ray(world, [0.25, 400, 4], [0, 0, -1]), "a mesh below a parent with a scale of 0 is not found")
+    DIM thin AS INTEGER = AddMesh(world, shape, [0, 450, 0])
+    SCENE.SET(thin, "scale", [0, 1, 1])
+    Missed(Ray(world, [0, 450.125, 4], [0, 0, -1]), "a mesh with a scale of 0 is not found")
+    SCENE.SET(thin, "scale", [1, 1, 1])
+    Found(Ray(world, [0.25, 450.125, 4], [0, 0, -1]), thin, "with the scale 1 again it is found")
+ENDSUB
+
+' ---- what takes part ----
+
+SUB TakesPart()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM hold AS INTEGER = AddNode(world, "group", {"name": "hold"})
+    DIM crate AS INTEGER = AddMesh(hold, shape, [0, 0, 0])
+    DIM o AS ARRAY = [0.25, 0.125, 4]
+    DIM d AS ARRAY = [0, 0, -1]
+    Found(Ray(world, o, d), crate, "a visible mesh below a visible group is found")
+    SCENE.SET(crate, "visible", FALSE)
+    Missed(Ray(world, o, d), "a mesh that is not visible is not found")
+    Check(LEN(AllHits(world, o, d)) = 0, "nor met by SCENE.HITS")
+    SCENE.SET(crate, "visible", TRUE)
+    SCENE.SET(hold, "visible", FALSE)
+    Missed(Ray(world, o, d), "a mesh below a parent that is not visible is not found")
+    Missed(Ray(hold, o, d), "nor when that parent is the root: root has to be visible too")
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"position": [0.25, 0.125, 4]})
+    Missed(PickAt(world, eye, 50, 50, 100, 100), "SCENE.PICK does not find it either")
+    SCENE.SET(hold, "visible", TRUE)
+    SCENE.SET(world, "visible", FALSE)
+    Missed(Ray(world, o, d), "below a scene that is not visible nothing is found")
+    SCENE.SET(world, "visible", TRUE)
+    Found(Ray(world, o, d), crate, "visible again, it is found again")
+
+    ' see-through meshes
+    DIM glass AS INTEGER = SCENE.GET(crate, "material")
+    SCENE.SET(glass, "transparent", TRUE)
+    SCENE.SET(glass, "opacity", 0.2)
+    Found(Ray(world, o, d), crate, "a see-through mesh (transparent, opacity 0.2) is found like any other")
+    SCENE.SET(glass, "opacity", 0)
+    Found(Ray(world, o, d), crate, "any opacity: with the opacity 0 it is found")
+    SCENE.SET(glass, "blending", "additive")
+    Found(Ray(world, o, d), crate, "a mesh with the blending additive is found")
+    SCENE.SET(glass, "blending", "normal")
+    SCENE.SET(glass, "transparent", FALSE)
+    SCENE.SET(glass, "opacity", 0.1)
+    SCENE.SET(glass, "alphatest", 0.9)
+    Found(Ray(world, o, d), crate, "alphatest is not looked at: a mesh whose opacity 0.1 lies below its alphatest 0.9 is found as if it were there")
+    Found(PickAt(world, eye, 50, 50, 100, 100), crate, "SCENE.PICK finds it too, though the picture does not draw it")
+    SCENE.SET(crate, "material", SCENE.CREATE("standard"))
+    Found(Ray(world, o, d), crate, "a mesh with a standard material is found without any light")
+    SCENE.SET(crate, "frustumculled", FALSE)
+    Found(Ray(world, o, d), crate, "frustumculled changes nothing")
+    SCENE.SET(world, "view", "wireframe")
+    Found(Ray(world, o, d), crate, "the view of the scene changes nothing")
+    SCENE.SET(world, "view", "")
+
+    ' in front of the box, at z = 2: things that are never found
+    DIM bare AS INTEGER = AddNode(world, "mesh", {"material": Paint([9, 9, 9]), "position": [0, 0, 2]})
+    DIM h AS MAP = Ray(world, o, d)
+    Check(HNode(h) = crate ANDALSO Alike(HNum(h, "distance"), 3.5), "a mesh without a geometry is not found: the box behind it is")
+    DIM unpainted AS INTEGER = AddNode(world, "mesh", {"geometry": shape, "position": [0, 0, 2]})
+    h = Ray(world, o, d)
+    Check(HNode(h) = crate ANDALSO Alike(HNum(h, "distance"), 3.5), "a mesh without a material is not found: the box behind it is")
+    SCENE.SET(unpainted, "material", Paint([9, 9, 9]))
+    h = Ray(world, o, d)
+    Check(HNode(h) = unpainted ANDALSO Alike(HNum(h, "distance"), 1.5), "once it has a material it is found, at the distance 1.5")
+    SCENE.SET(unpainted, "material", 0)
+    DIM things AS ARRAY = ["emitter", "ambient", "hemisphere", "directional", "point", "spot", "perspective", "orthographic", "group"]
+    DIM i AS INTEGER
+    DIM thing AS INTEGER
+    DIM kindName$ AS STRING
+    FOR i = 0 TO LEN(things) - 1
+        kindName$ = things[i]
+        thing = AddNode(world, kindName$, {"position": [0.25, 0.125, 2]})
+        h = Ray(world, o, d)
+        IF HNode(h) <> crate THEN ShowHit(h)
+        Check(HNode(h) = crate ANDALSO Alike(HNum(h, "distance"), 3.5) ANDALSO LEN(AllHits(world, o, d)) = 1, "a node of the kind " + kindName$ + " in the way of the ray is never found: the box behind it is, and SCENE.HITS has one map")
+    NEXT i
+    DIM sign AS INTEGER = AddNode(world, "label", {"text": "WWWW", "size": 2, "align": "center", "position": [0.25, -0.5, 2]})
+    h = Ray(world, o, d)
+    IF HNode(h) <> crate THEN ShowHit(h)
+    Check(HNode(h) = crate ANDALSO LEN(AllHits(world, o, d)) = 1, "a label in the way of the ray is not found: only meshes are")
+    Missed(Ray(thing, o, d), "with a group without children as root nothing is found")
+ENDSUB
+
+' ---- instances ----
+
+SUB Instances()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM host AS INTEGER = AddMesh(world, BoxOf(1, 1, 3), [0, 0, 0])
+    Check(HNum(Ray(world, [0.25, 0.125, 10], [0, 0, -1]), "instance") = -1, "a mesh without instances answers the instance -1")
+    ' 0: at x = -4. 1: at the origin, turned by [0, 90, 0], so 3 wide and 1 deep.
+    ' 2: at x = 4, twice as high. 3: at y = 5, turned by [90, 0, 0] and twice as wide.
+    SCENE.SET(host, "instances", [-4, 0, 0, 0, 0, 0, 1, 1, 1,   0, 0, 0, 0, 90, 0, 1, 1, 1,   4, 0, 0, 0, 0, 0, 1, 2, 1,   0, 5, 0, 90, 0, 0, 2, 1, 1])
+    DIM d AS ARRAY = [0, 0, -1]
+    DIM h AS MAP = Ray(world, [-3.875, 0.25, 10], d)
+    HitIs(h, host, 8.5, [-3.875, 0.25, 1.5], [0, 0, 1], "instance 0 at [-4, 0, 0]: its front at z = 1.5 is met at the distance 8.5")
+    Check(HNum(h, "instance") = 0, "and instance is 0")
+    h = Ray(world, [1.25, 0.25, 10], d)
+    HitIs(h, host, 9.5, [1.25, 0.25, 0.5], [0, 0, 1], "instance 1, turned by [0, 90, 0], is 3 wide and 1 deep: met at x = 1.25 at the distance 9.5")
+    Check(HNum(h, "instance") = 1, "and instance is 1")
+    h = Ray(world, [4.125, 0.875, 10], d)
+    HitIs(h, host, 8.5, [4.125, 0.875, 1.5], [0, 0, 1], "instance 2 with the scale [1, 2, 1] is met at y = 0.875")
+    Check(HNum(h, "instance") = 2, "and instance is 2")
+    UvIs(h, 0.625, 0.9375, "the uv is that of the place on the geometry: [0.625, 0.9375]")
+    h = Ray(world, [0.875, 6.25, 10], d)
+    HitIs(h, host, 9.5, [0.875, 6.25, 0.5], [0, 0, 1], "instance 3, turned by [90, 0, 0] and twice as wide, is met at [0.875, 6.25] at the distance 9.5")
+    Check(HNum(h, "instance") = 3, "and instance is 3")
+    h = Ray(world, [0.125, 0.25, 10], d)
+    Check(HNode(h) = host ANDALSO HNum(h, "instance") = 1 ANDALSO Alike(HNum(h, "distance"), 9.5), "at the place of the mesh itself only the instance there is met: instance 1 at 9.5, not the unturned box at 8.5")
+    h = Ray(world, [-2, 0.25, 10], d)
+    Check(HNode(h) = 0 ANDALSO HNum(h, "instance") = -1, "between the instances nothing is found, and instance is -1")
+    DIM row AS ARRAY = AllHits(world, [-10, 0.125, 0.25], [1, 0, 0])
+    DIM rowOk AS BOOLEAN = LEN(row) = 3
+    IF rowOk THEN rowOk = HNum(HitAt(row, 0), "instance") = 0 ANDALSO HNum(HitAt(row, 1), "instance") = 1 ANDALSO HNum(HitAt(row, 2), "instance") = 2
+    IF rowOk THEN rowOk = Alike(HNum(HitAt(row, 0), "distance"), 5.5) ANDALSO Alike(HNum(HitAt(row, 1), "distance"), 8.5) ANDALSO Alike(HNum(HitAt(row, 2), "distance"), 13.5)
+    IF NOT rowOk THEN PRINT "  got "; LEN(row); " maps"
+    Check(rowOk, "SCENE.HITS along +x meets the instances 0, 1 and 2 at 5.5, 8.5 and 13.5, the nearest first")
+    row = AllHits(world, [10, 0.125, 0.25], [-1, 0, 0])
+    rowOk = LEN(row) = 3
+    IF rowOk THEN rowOk = HNum(HitAt(row, 0), "instance") = 2 ANDALSO HNum(HitAt(row, 1), "instance") = 1 ANDALSO HNum(HitAt(row, 2), "instance") = 0
+    Check(rowOk, "along -x it meets them as 2, 1 and 0")
+    ' the instances stand in the space of the mesh
+    SCENE.SET(host, "position", [0, 100, 0])
+    SCENE.SET(host, "scale", [2, 2, 2])
+    h = Ray(world, [-8.25, 100.5, 10], d)
+    HitIs(h, host, 7, [-8.25, 100.5, 3], [0, 0, 1], "instances stand in the space of the mesh: with the mesh at [0, 100, 0] and the scale 2, instance 0 is around [-8, 100, 0] and reaches to z = 3")
+    Check(HNum(h, "instance") = 0, "and it is instance 0")
+    SCENE.SET(host, "position", [0, 0, 0])
+    SCENE.SET(host, "scale", [1, 1, 1])
+
+    ' two instances at one place
+    SCENE.SET(host, "instances", [0, 0, 0, 0, 0, 0, 1, 1, 1,   0, 0, 0, 0, 0, 0, 1, 1, 1])
+    h = Ray(world, [0.25, 0.125, 10], d)
+    Check(HNode(h) = host ANDALSO HNum(h, "instance") = 0, "of two instances at the same distance the lower instance wins: 0")
+    row = AllHits(world, [0.25, 0.125, 10], d)
+    rowOk = LEN(row) = 2
+    IF rowOk THEN rowOk = HNum(HitAt(row, 0), "instance") = 0 ANDALSO HNum(HitAt(row, 1), "instance") = 1
+    Check(rowOk, "SCENE.HITS meets both, the lower instance first")
+
+    ' changed instances
+    SCENE.SET(host, "instances", [10, 0, 0, 0, 0, 0, 1, 1, 1])
+    Missed(Ray(world, [0.25, 0.125, 10], d), "after instances was written anew the old place is empty")
+    h = Ray(world, [10.25, 0.125, 10], d)
+    HitIs(h, host, 8.5, [10.25, 0.125, 1.5], [0, 0, 1], "and the instance is found at its new place [10, 0, 0]")
+    Check(HNum(h, "instance") = 0, "as instance 0")
+    SCENE.SET(host, "instances", [])
+    h = Ray(world, [0.25, 0.125, 10], d)
+    Check(HNode(h) = host ANDALSO HNum(h, "instance") = -1 ANDALSO Alike(HNum(h, "distance"), 8.5), "with instances [] again the mesh is found once at its own place, with the instance -1")
+    Missed(Ray(world, [10.25, 0.125, 10], d), "and no longer at [10, 0, 0]")
+
+    ' triangles times instances
+    DIM ballShape AS INTEGER = SCENE.CREATE("sphere")
+    DIM perBall AS INTEGER = CINT(SCENE.GET(ballShape, "triangles"))
+    DIM most AS INTEGER = 50000000 \ perBall
+    DIM crowd AS INTEGER = AddMesh(world, ballShape, [0, 500, 0])
+    SCENE.SET(crowd, "instances", RESHAPE([0, 0, 0, 0, 0, 0, 1, 1, 1], [most * 9]))
+    h = Ray(world, [10, 500, 0], [-1, 0, 0])
+    Check(HNode(h) = crowd ANDALSO HNum(h, "instance") = 0 ANDALSO Alike(HNum(h, "distance"), 9), "a mesh whose triangles times its instances are not more than 50000000 takes part (" + STR$(most) + " spheres of " + STR$(perBall) + " triangles), and of all at one place instance 0 is found")
+    SCENE.SET(crowd, "instances", RESHAPE([0, 0, 0, 0, 0, 0, 1, 1, 1], [(most + 1) * 9]))
+    Missed(Ray(world, [10, 500, 0], [-1, 0, 0]), "with one instance more, above 50000000 triangles, the mesh is not found")
+    SCENE.SET(crowd, "instances", [])
+ENDSUB
+
+' ---- two at the same distance ----
+
+SUB Ties()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM o AS ARRAY = [0.25, 0.125, 4]
+    DIM d AS ARRAY = [0, 0, -1]
+    DIM a AS INTEGER = AddMesh(world, shape, [0, 0, 0])
+    DIM b AS INTEGER = AddMesh(world, shape, [0, 0, 0])
+    Found(Ray(world, o, d), a, "of two meshes at the same distance the first in the order of the tree wins")
+    DIM both AS ARRAY = AllHits(world, o, d)
+    DIM ok AS BOOLEAN = LEN(both) = 2
+    IF ok THEN ok = HNode(HitAt(both, 0)) = a ANDALSO HNode(HitAt(both, 1)) = b
+    Check(ok, "SCENE.HITS has both, in the order of the tree")
+    SCENE.REMOVE(world, a)
+    SCENE.ADD(world, a)
+    Found(Ray(world, o, d), b, "after the first was taken out and added again as the last child the other one wins")
+    DIM child AS INTEGER = AddMesh(b, shape, [0, 0, 0])
+    SCENE.REMOVE(world, a)
+    Found(Ray(world, o, d), b, "a node comes before its children: a mesh wins against its child mesh at the same place")
+    DIM hold AS INTEGER = SCENE.CREATE("group")
+    DIM world2 AS INTEGER = SCENE.CREATE("scene")
+    SCENE.ADD(world2, hold)
+    DIM late AS INTEGER = AddMesh(world2, shape, [0, 0, 0])
+    DIM deep AS INTEGER = AddMesh(hold, shape, [0, 0, 0])
+    Found(Ray(world2, o, d), deep, "the children of an earlier node come before a later node: the mesh below the first group wins though it was added last")
+
+    ' distances that differ by no more than a billionth count as the same
+    DIM world3 AS INTEGER = SCENE.CREATE("scene")
+    DIM sheetShape AS INTEGER = SCENE.CREATE("plane", {"width": 4, "height": 4})
+    DIM firstSheet AS INTEGER = AddMesh(world3, sheetShape, [0, 0, 0])
+    DIM nextSheet AS INTEGER = AddMesh(world3, sheetShape, [0, 0, 0.000000004])
+    Found(Ray(world3, [0.5, 0.25, 8], d), firstSheet, "two distances that differ by less than a billionth of the larger one count as the same: the first of the tree wins though the second is 0.000000004 nearer at the distance 8")
+    SCENE.SET(nextSheet, "position", [0, 0, 0.001])
+    Found(Ray(world3, [0.5, 0.25, 8], d), nextSheet, "0.001 nearer, the second one wins: the nearest point wins")
+    SCENE.SET(nextSheet, "position", [0, 0, 0.0000000008])
+    Found(Ray(world3, [0.5, 0.25, 0.5], d), firstSheet, "below 1 the billionth is taken of 1: at the distance 0.5 a second mesh 0.0000000008 nearer counts as at the same distance, and the first wins")
+ENDSUB
+
+' ---- SCENE.HITS ----
+
+SUB HitsList()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM third AS INTEGER = AddMesh(world, shape, [0, 0, -4])
+    DIM first AS INTEGER = AddMesh(world, shape, [0, 0, 0])
+    DIM second AS INTEGER = AddMesh(world, shape, [0, 0, -2])
+    DIM o AS ARRAY = [0.25, 0.125, 4]
+    DIM d AS ARRAY = [0, 0, -1]
+    DIM got AS ARRAY = SCENE.HITS(world, o, d)
+    DIM ok AS BOOLEAN = LEN(got) = 3
+    IF ok THEN ok = HNode(HitAt(got, 0)) = first ANDALSO HNode(HitAt(got, 1)) = second ANDALSO HNode(HitAt(got, 2)) = third
+    Check(ok, "SCENE.HITS answers one map for each triangle the ray meets, the nearest first, whatever the order of the tree")
+    ok = LEN(got) = 3
+    IF ok THEN ok = Alike(HNum(HitAt(got, 0), "distance"), 3.5) ANDALSO Alike(HNum(HitAt(got, 1), "distance"), 5.5) ANDALSO Alike(HNum(HitAt(got, 2), "distance"), 7.5)
+    Check(ok, "at the distances 3.5, 5.5 and 7.5")
+    IF LEN(got) = 3 THEN
+        DIM last AS MAP = got[2]
+        HitIs(last, third, 7.5, [0.25, 0.125, -3.5], [0, 0, 1], "each is a map as of SCENE.RAY: the third has its point [0.25, 0.125, -3.5] and its normal")
+        UvIs(last, 0.75, 0.625, "and its uv [0.75, 0.625]")
+        Check(VecIs(HArr(last, "origin"), o) ANDALSO VecIs(HArr(last, "direction"), d) ANDALSO HNum(last, "instance") = -1, "and the ray and the instance -1")
+    ELSE
+        Check(FALSE, "each is a map as of SCENE.RAY: the third has its point [0.25, 0.125, -3.5] and its normal")
+        Check(FALSE, "and its uv [0.75, 0.625]")
+        Check(FALSE, "and the ray and the instance -1")
+    ENDIF
+    DIM nearest AS MAP = SCENE.RAY(world, o, d)
+    Check(LEN(got) > 0 ANDALSO CINT(SCENE.HITS(world, o, d)[0]{"node"}) = HNode(nearest), "the first map of SCENE.HITS names the mesh SCENE.RAY finds")
+    Check(LEN(SCENE.HITS(world, o, d, 1000, 1)) = 1, "with more than limit the nearest limit of them: limit 1 gives one map")
+    got = SCENE.HITS(world, o, d, 1000, 1)
+    Check(LEN(got) = 1 ANDALSO HNode(HitAt(got, 0)) = first, "and it is the nearest")
+    got = SCENE.HITS(world, o, d, 1000, 2)
+    ok = LEN(got) = 2
+    IF ok THEN ok = HNode(HitAt(got, 0)) = first ANDALSO HNode(HitAt(got, 1)) = second
+    Check(ok, "limit 2 gives the nearest two")
+    Check(LEN(SCENE.HITS(world, o, d, 1000, 3)) = 3, "limit 3 gives all three")
+    Check(LEN(SCENE.HITS(world, o, d, 1000, 1000000)) = 3, "limit 1000000 gives all three")
+    DIM most AS INTEGER = 2
+    Check(LEN(SCENE.HITS(world, o, d, 6, most + 1)) = 2, "far and limit together: far 6 with limit 3 gives the two within 6")
+    got = SCENE.HITS(world, [3, 3, 4], d)
+    Check(LEN(got) = 0, "it is an empty array when nothing is met")
+    got = SCENE.HITS(world, [0, 0, 4], d, 4, 1)
+    Check(LEN(got) = 1, "a limit of 1 on the diagonal of a face, where two triangles are met, gives one map")
+    got = SCENE.HITS(world, [0, 0, 4], d, 4)
+    ok = LEN(got) = 2
+    IF ok THEN ok = HNum(HitAt(got, 0), "triangle") < HNum(HitAt(got, 1), "triangle") ANDALSO HNode(HitAt(got, 1)) = first
+    Check(ok, "on the diagonal of the face of a box both triangles are met, the lower triangle first")
+    ' a corner of a box: three faces, of which those that face the ray are met
+    got = SCENE.HITS(world, [4.5, 4.5, 4.5], [-1, -1, -1], 100)
+    ok = LEN(got) >= 3 ANDALSO LEN(got) <= 6
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(got) - 1
+        IF NOT Alike(HNum(HitAt(got, i), "distance"), 4 * SQR(3)) ORELSE HNode(HitAt(got, i)) <> first THEN ok = FALSE
+    NEXT i
+    IF NOT ok THEN PRINT "  got "; LEN(got); " maps"
+    Check(ok, "at a corner of a box SCENE.HITS meets each triangle there, 3 to 6 of them, all at the distance 4 * SQR(3)")
+
+    ' everything under the point of a pick
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"position": [0.25, 0.125, 4]})
+    DIM p AS MAP = SCENE.PICK(world, eye, 50, 50, 100, 100)
+    got = SCENE.HITS(world, p{"origin"}, p{"direction"}, p{"far"})
+    ok = LEN(got) = 3
+    IF ok THEN ok = HNode(HitAt(got, 0)) = HNode(p) ANDALSO Alike(HNum(HitAt(got, 0), "distance"), HNum(p, "distance")) ANDALSO HNode(HitAt(got, 2)) = third
+    Check(ok, "SCENE.HITS with the origin, direction and far of a pick gives everything under its point: three boxes, the first the one the pick names at its distance")
+    SCENE.SET(eye, "far", 6)
+    p = SCENE.PICK(world, eye, 50, 50, 100, 100)
+    got = SCENE.HITS(world, p{"origin"}, p{"direction"}, p{"far"})
+    Check(LEN(got) = 2, "with the far plane of the camera at 6 the far of the pick ends the ray before the third box")
+ENDSUB
+
+' ---- SCENE.PICK: x, y, width, height and the camera ----
+
+FUNC HalfOf(n AS DOUBLE) AS DOUBLE
+    RETURN n / 2
+ENDFUNC
+
+FUNC PickInside(root AS INTEGER, viewer AS INTEGER) AS INTEGER
+    DIM spot AS ARRAY = [50, 50]
+    DIM got AS MAP = SCENE.PICK(root, viewer, spot[0], spot[1], 100, 100)
+    RETURN CINT(got{"node"})
+ENDFUNC
+
+SUB PickRays()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM shape AS INTEGER = SCENE.CREATE("box")
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 4]})
+    DIM upper AS INTEGER = AddMesh(world, shape, [0, 1, 0])
+    DIM h AS MAP = PickAt(world, eye, 50, 25, 100, 100)
+    DIM slant AS DOUBLE = SQR(1 + 0.25 * t25 * t25)
+    HitIs(h, upper, 3.4 * slant, [0, 1.75 * t25, 0.5], [0, 0, 1], "y runs down: a box above the middle is found at y = 25 of 100, at [0, 3.5 * TAN(25) / 2, 0.5]")
+    Check(VecIs(HArr(h, "origin"), [0, 0.05 * t25, 3.9]) ANDALSO VecIs(HArr(h, "direction"), [0, 0.5 * t25 / slant, -1 / slant]), "its ray starts on the near plane above the middle and runs upwards from the eye")
+    Check(Alike(HNum(h, "far"), 999.9 * slant), "far is the length of that ray between the planes, 999.9 * SQR(1 + (TAN(25) / 2) ^ 2)")
+    Missed(PickAt(world, eye, 50, 75, 100, 100), "at y = 75 of 100, below the middle, it is not found")
+    Missed(PickAt(world, eye, 50, 50, 100, 100), "nor in the middle, which passes below the box")
+    SCENE.SET(upper, "position", [1, 0, 0])
+    Found(PickAt(world, eye, 75, 50, 100, 100), upper, "x runs to the right: a box at x = 1 is found at x = 75 of 100")
+    Missed(PickAt(world, eye, 25, 50, 100, 100), "and not at x = 25")
+
+    ' outside the picture
+    SCENE.SET(upper, "position", [-3, 0, 0])
+    DIM outX AS DOUBLE = 50 - 37.5 / t25
+    h = PickAt(world, eye, outX, 50, 100, 100)
+    HitIs(h, upper, 4.25, [-2.625, 0, 0.5], [0, 0, 1], "x may lie outside the picture: at x = 50 - 37.5 / TAN(25), left of 0, a box at [-3, 0, 0] is found at the distance 4.25")
+    SCENE.SET(upper, "position", [3, 0, 0])
+    h = PickAt(world, eye, 100 - outX, 50, 100, 100)
+    HitIs(h, upper, 4.25, [2.625, 0, 0.5], [0, 0, 1], "and right of the width a box at [3, 0, 0]")
+    SCENE.SET(upper, "position", [0, 3, 0])
+    h = PickAt(world, eye, 50, outX, 100, 100)
+    HitIs(h, upper, 4.25, [0, 2.625, 0.5], [0, 0, 1], "a y above 0, outside the picture, finds a box at [0, 3, 0]")
+    SCENE.SET(upper, "position", [0, -3, 0])
+    h = PickAt(world, eye, 50, 100 - outX, 100, 100)
+    HitIs(h, upper, 4.25, [0, -2.625, 0.5], [0, 0, 1], "a y below the height finds a box at [0, -3, 0]")
+
+    ' the middle of a pixel
+    SCENE.SET(upper, "position", [0, 0, 0])
+    h = PickAt(world, eye, 0.5, 0.5, 2, 2)
+    slant = SQR(1 + 0.5 * t25 * t25)
+    Check(VecIs(HArr(h, "direction"), [-0.5 * t25 / slant, 0.5 * t25 / slant, -1 / slant]), "the middle of the pixel in column 0 and row 0 of a picture of 2 x 2 is at x = 0.5, y = 0.5: a quarter of the picture from its left and top edge")
+    h = PickAt(world, eye, 1.5, 1.5, 2, 2)
+    Check(VecIs(HArr(h, "direction"), [0.5 * t25 / slant, -0.5 * t25 / slant, -1 / slant]), "the pixel in column 1 and row 1 is at x = 1.5, y = 1.5: to the right and below")
+    h = PickAt(world, eye, 1, 1, 2, 2)
+    Check(VecIs(HArr(h, "direction"), [0, 0, -1]) ANDALSO HNode(h) = upper, "x = width / 2 and y = height / 2 is the middle of the picture")
+    ' aspect
+    h = PickAt(world, eye, 150, 50, 200, 100)
+    slant = SQR(1 + t25 * t25)
+    Check(VecIs(HArr(h, "direction"), [t25 / slant, 0, -1 / slant]), "an aspect of 0 means width / height: in a picture of 200 x 100, x = 150 lies TAN(25) to the right at the distance 1")
+    h = PickAt(world, eye, 50, 25, 200, 100)
+    slant = SQR(1 + t25 * t25 + 0.25 * t25 * t25)
+    Check(VecIs(HArr(h, "direction"), [-t25 / slant, 0.5 * t25 / slant, -1 / slant]), "x = 50, y = 25 of 200 x 100 lies TAN(25) to the left and TAN(25) / 2 up at the distance 1")
+    DIM wideEye AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 4], "aspect": 3})
+    h = PickAt(world, wideEye, 75, 50, 100, 100)
+    slant = SQR(1 + 2.25 * t25 * t25)
+    Check(VecIs(HArr(h, "direction"), [1.5 * t25 / slant, 0, -1 / slant]), "the aspect of the camera counts when it is not 0: with aspect 3, x = 75 of 100 x 100 lies 1.5 * TAN(25) to the right")
+    Check(VecIs(HArr(h, "origin"), [0.15 * t25, 0, 3.9]) ANDALSO Alike(HNum(h, "far"), 999.9 * slant), "its origin lies on the near plane and far is the length between the planes")
+    DIM narrowEye AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 4], "fov": 90, "near": 1, "far": 11})
+    h = PickAt(world, narrowEye, 100, 0, 100, 100)
+    Check(VecIs(HArr(h, "direction"), [1 / SQR(3), 1 / SQR(3), -1 / SQR(3)]) ANDALSO VecIs(HArr(h, "origin"), [1, 1, 3]) ANDALSO Alike(HNum(h, "far"), 10 * SQR(3)), "fov, near and far of the camera count: with fov 90, near 1 and far 11 the top right corner gives the origin [1, 1, 3], the direction [1, 1, -1] / SQR(3) and the far 10 * SQR(3)")
+
+    ' the values in several forms
+    DIM col AS INTEGER = 50
+    DIM rowAt AS DOUBLE = 50
+    DIM spots AS ARRAY = [[50, 50], [100, 100]]
+    DIM bag AS MAP = {"x": 50, "y": 50, "w": 100, "h": 100}
+    DIM p AS MAP = SCENE.PICK(world, eye, col, rowAt, 100, 100)
+    Check(HNode(p) = upper, "x and y as variables, an INTEGER and a DOUBLE")
+    p = SCENE.PICK(world, eye, col * 2 - 50, rowAt / 2 + 25, col + 50, 10 * 10)
+    Check(HNode(p) = upper, "x, y, width and height as expressions")
+    p = SCENE.PICK(world, eye, HalfOf(100), HalfOf(100), HalfOf(200), HalfOf(200))
+    Check(HNode(p) = upper, "x, y, width and height as the answers of a function")
+    p = SCENE.PICK(world, eye, spots[0][0], spots[0][1], spots[1][0], spots[1][1])
+    Check(HNode(p) = upper, "x, y, width and height as cells of an array")
+    p = SCENE.PICK(world, eye, bag{"x"}, bag{"y"}, bag{"w"}, bag{"h"})
+    Check(HNode(p) = upper, "x, y, width and height as fields of a map")
+    Check(PickInside(world, eye) = upper, "SCENE.PICK inside a FUNC with cells of a local array")
+    Check(CINT(SCENE.PICK(world, eye, 50, 50, 100, 100){"node"}) = upper, "the answer of SCENE.PICK read at once with {node}")
+
+    ' a camera in a tree, below a moved and turned parent
+    DIM arm AS INTEGER = AddNode(world, "group", {"position": [10, 0, 0], "rotation": [0, 90, 0]})
+    DIM armEye AS INTEGER = AddNode(arm, "perspective", {"position": [0, 0, 4]})
+    SCENE.SET(upper, "position", [10, 0, 0])
+    h = PickAt(world, armEye, 50, 50, 100, 100)
+    HitIs(h, upper, 3.4, [10.5, 0, 0], [1, 0, 0], "the camera is placed by its world matrix: below a parent at [10, 0, 0] turned by [0, 90, 0] it stands at [14, 0, 0] and looks along -x")
+    Check(VecIs(HArr(h, "origin"), [13.9, 0, 0]) ANDALSO VecIs(HArr(h, "direction"), [-1, 0, 0]), "its ray starts at [13.9, 0, 0] and runs along [-1, 0, 0]")
+    h = PickAt(world, armEye, 50, 25, 100, 100)
+    DIM dirUp AS ARRAY = HArr(h, "direction")
+    Check(LEN(dirUp) = 3 ANDALSO CDBL(dirUp[1]) > 0.1 ANDALSO ABS(CDBL(dirUp[2])) < TOLERANCE, "for that camera too a smaller y is up in the world")
+    h = PickAt(world, armEye, 75, 50, 100, 100)
+    dirUp = HArr(h, "direction")
+    Check(LEN(dirUp) = 3 ANDALSO CDBL(dirUp[2]) < -0.1 ANDALSO ABS(CDBL(dirUp[1])) < TOLERANCE, "and a larger x is to its right, -z in the world")
+
+    ' an orthographic camera
+    DIM flatEye AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "left": -2, "right": 4, "bottom": -1, "top": 3})
+    SCENE.SET(upper, "position", [1, 1, 0])
+    h = PickAt(world, flatEye, 30, 20, 60, 40)
+    HitIs(h, upper, 4.4, [1, 1, 0.5], [0, 0, 1], "an orthographic camera with the sides -2, 4, -1, 3 at [0, 0, 5]: the middle of the picture lies at [1, 1] and finds a box there at the distance 4.4 from the near plane")
+    Check(VecIs(HArr(h, "origin"), [1, 1, 4.9]) ANDALSO VecIs(HArr(h, "direction"), [0, 0, -1]), "its ray starts on the near plane and runs along the direction the camera looks")
+    Check(Alike(HNum(h, "far"), 999.9), "far is far - near, 999.9")
+    h = PickAt(world, flatEye, 5, 5, 60, 40)
+    Check(HNode(h) = 0 ANDALSO VecIs(HArr(h, "origin"), [-1.5, 2.5, 4.9]) ANDALSO VecIs(HArr(h, "direction"), [0, 0, -1]) ANDALSO Alike(HNum(h, "far"), 999.9), "x = 5, y = 5 of 60 x 40 starts at [-1.5, 2.5, 4.9], runs along [0, 0, -1] with the same far, and finds nothing")
+    h = PickAt(world, flatEye, 33, 23, 60, 40)
+    HitIs(h, upper, 4.4, [1.3, 0.7, 0.5], [0, 0, 1], "x = 33, y = 23 finds the box at [1.3, 0.7, 0.5]: x to the right, y down")
+    h = PickAt(world, flatEye, -10, 50, 60, 40)
+    Check(VecIs(HArr(h, "origin"), [-3, -2, 4.9]), "outside the picture the orthographic ray starts outside the sides: x = -10, y = 50 at [-3, -2, 4.9]")
+    SCENE.SET(flatEye, "near", 4.75)
+    Missed(PickAt(world, flatEye, 30, 20, 60, 40), "with near 4.75 the front of the box lies before the near plane and nothing is found")
+    SCENE.SET(flatEye, "near", 0.1)
+    SCENE.SET(flatEye, "far", 4)
+    Missed(PickAt(world, flatEye, 30, 20, 60, 40), "with far 4 the box 4.5 from the camera lies behind the far plane")
+ENDSUB
+
+' ---- SCENE.RAY: the values in several forms ----
+
+FUNC StartPoint() AS ARRAY
+    RETURN [0.25, 0.125, 4]
+ENDFUNC
+
+FUNC Opposite(v AS ARRAY) AS ARRAY
+    RETURN [-CDBL(v[0]), -CDBL(v[1]), -CDBL(v[2])]
+ENDFUNC
+
+FUNC RayInside(root AS INTEGER) AS DOUBLE
+    DIM startAt AS ARRAY = [0.25, 0.125, 4]
+    DIM way AS ARRAY = [0, 0, -7]
+    DIM reach AS DOUBLE = 10
+    DIM got AS MAP = SCENE.RAY(root, startAt, way, reach)
+    RETURN CDBL(got{"distance"})
+ENDFUNC
+
+FUNC HitsInside(root AS INTEGER) AS INTEGER
+    DIM startAt AS ARRAY = [0.25, 0.125, 4]
+    DIM got AS ARRAY = SCENE.HITS(root, startAt, [0, 0, -1], 10, 5)
+    RETURN LEN(got)
+ENDFUNC
+
+SUB Forms()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM crate AS INTEGER = AddMesh(world, SCENE.CREATE("box"), [0, 0, 0])
+    DIM o AS ARRAY = [0.25, 0.125, 4]
+    DIM d AS ARRAY = [0, 0, -1]
+    DIM cells AS ARRAY = [[0.25, 0.125, 4], [0, 0, -1], [50, 3]]
+    DIM bag AS MAP = {"from": [0.25, 0.125, 4], "along": [0, 0, -3], "far": 50, "limit": 3, "root": world}
+    DIM k AS DOUBLE = 2
+    DIM h AS MAP = SCENE.RAY(world, [0.25, 0.125, 4], [0, 0, -1], 50)
+    Check(HNode(h) = crate ANDALSO Alike(HNum(h, "distance"), 3.5), "SCENE.RAY with literals")
+    h = SCENE.RAY(world, o, d)
+    Check(HNode(h) = crate ANDALSO Alike(HNum(h, "distance"), 3.5), "SCENE.RAY with variables")
+    h = SCENE.RAY(world, [0.5 / k, 0.25 / k, k + 2], [0, 0, -k], k * 25)
+    Check(HNode(h) = crate ANDALSO Alike(HNum(h, "distance"), 3.5), "SCENE.RAY with arrays of expressions and a far that is an expression")
+    h = SCENE.RAY(world, StartPoint(), Opposite([0, 0, 1]), HalfOf(100))
+    Check(HNode(h) = crate ANDALSO Alike(HNum(h, "distance"), 3.5), "SCENE.RAY with the answers of functions")
+    h = SCENE.RAY(world, cells[0], cells[1], cells[2][0])
+    Check(HNode(h) = crate ANDALSO Alike(HNum(h, "distance"), 3.5), "SCENE.RAY with cells of an array")
+    h = SCENE.RAY(bag{"root"}, bag{"from"}, bag{"along"}, bag{"far"})
+    Check(HNode(h) = crate ANDALSO Alike(HNum(h, "distance"), 3.5), "SCENE.RAY with fields of a map")
+    Check(Alike(RayInside(world), 3.5), "SCENE.RAY inside a FUNC with local arrays")
+    Check(Alike(CDBL(SCENE.RAY(world, o, d){"distance"}), 3.5), "the answer of SCENE.RAY read at once with {distance}")
+    DIM pt AS ARRAY = SCENE.RAY(world, o, d){"point"}
+    Check(VecIs(pt, [0.25, 0.125, 0.5]), "the point of the answer of SCENE.RAY read at once into an array")
+    h = SCENE.RAY(world, SCENE.GET(crate, "position"), [0, 0, 1])
+    Check(HNode(h) = 0, "the origin as the answer of SCENE.GET: from the middle of the box nothing is found")
+    h = SCENE.RAY(world, h{"origin"}, [1, 0, 0])
+    Check(HNode(h) = 0 ANDALSO VecIs(HArr(h, "origin"), [0, 0, 0]), "the origin of an answer goes into the next SCENE.RAY as it is")
+    Check(LEN(SCENE.HITS(world, [0.25, 0.125, 4], [0, 0, -1], 50, 3)) = 1, "SCENE.HITS with literals")
+    Check(LEN(SCENE.HITS(world, cells[0], cells[1], cells[2][0], cells[2][1])) = 1, "SCENE.HITS with cells of an array")
+    Check(LEN(SCENE.HITS(bag{"root"}, bag{"from"}, bag{"along"}, bag{"far"}, bag{"limit"})) = 1, "SCENE.HITS with fields of a map")
+    Check(LEN(SCENE.HITS(world, StartPoint(), Opposite([0, 0, 1]), HalfOf(100), CINT(HalfOf(6)))) = 1, "SCENE.HITS with the answers of functions")
+    Check(HitsInside(world) = 1, "SCENE.HITS inside a FUNC")
+    Check(Alike(CDBL(SCENE.HITS(world, o, d)[0]{"distance"}), 3.5), "a map of SCENE.HITS read at once with [0]{distance}")
+ENDSUB
+
+' ---- geometries of many triangles, and changed ones ----
+
+SUB Searches()
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM smallShape AS INTEGER = GridShape(5, 0.5)
+    DIM small AS INTEGER = AddMesh(world, smallShape, [0, 0, 0])
+    Check(CINT(SCENE.GET(smallShape, "triangles")) = 50, "a field of 5 x 5 cells has 50 triangles")
+    Check(GridWrong(world, small, 5, 0.5, 0, 25) = 0, "a geometry of 50 triangles: 25 rays from above find the triangle, distance, point, normal and uv the heights of its corners give")
+    SCENE.SET(small, "visible", FALSE)
+    DIM midShape AS INTEGER = GridShape(6, 0.5)
+    DIM middle AS INTEGER = AddMesh(world, midShape, [0, 0, 0])
+    Check(CINT(SCENE.GET(midShape, "triangles")) = 72, "a field of 6 x 6 cells has 72 triangles")
+    Check(GridWrong(world, middle, 6, 0.5, 0, 36) = 0, "a geometry of 72 triangles, more than 64: 36 rays find the same as calculated")
+    SCENE.SET(middle, "visible", FALSE)
+
+    DIM bigShape AS INTEGER = GridShape(100, 0.5)
+    DIM big AS INTEGER = AddMesh(world, bigShape, [0, 0, 0])
+    Check(CINT(SCENE.GET(bigShape, "triangles")) = 20000, "a field of 100 x 100 cells has 20000 triangles")
+    Check(GridWrong(world, big, 100, 0.5, 0, 160) = 0, "a geometry of 20000 triangles: 160 rays find the triangle, distance, point, normal and uv that are calculated")
+    Check(GridWrong(world, big, 100, 0.5, 0, 160) = 0, "the second search of the same geometry gives the same answers")
+    Missed(Ray(world, [10.2, -50, 10.1], [0, 1, 0]), "from below the field of 20000 triangles is not found")
+    Missed(Ray(world, [50.5, 50, 10.1], [0, -1, 0]), "beside it nothing is found")
+    Check(LEN(AllHits(world, [10.15, 50, 10.35], [0, -1, 0])) = 1, "SCENE.HITS from above meets one triangle of it")
+
+    ' positions written anew with the same number of vertices: the shape moves, the indices stay
+    SCENE.SET(bigShape, "positions", GridPositions(100, 0.5, 200))
+    Missed(Ray(world, [10.2, 50, 10.1], [0, -1, 0]), "after positions was written the geometry is no longer found at its old place")
+    Check(GridWrong(world, big, 100, 0.5, 200, 60) = 0, "and is found at its new place, 200 further along x, triangle by triangle")
+    ' another number of vertices: the indices are emptied
+    SCENE.SET(bigShape, "positions", [300, 0, 0,  300, 0, 1,  301, 0, 0])
+    DIM h AS MAP = Ray(world, [300.25, 50, 0.25], [0, -1, 0])
+    HitIs(h, big, 50, [300.25, 0, 0.25], [0, 1, 0], "positions with another number of vertices: the one triangle that is left is found at its place")
+    Check(HNum(h, "triangle") = 0, "as triangle 0")
+    Missed(Ray(world, [210.2, 50, 10.1], [0, -1, 0]), "and nothing where the field was")
+
+    ' a changed property of a box and of a sphere
+    DIM crateShape AS INTEGER = SCENE.CREATE("box")
+    DIM crate AS INTEGER = AddMesh(world, crateShape, [0, 0, -100])
+    h = Ray(world, [10, 0.125, -99.75], [-1, 0, 0])
+    Check(HNode(h) = crate ANDALSO Alike(HNum(h, "distance"), 9.5), "a unit box from +x at the distance 9.5")
+    SCENE.SET(crateShape, "width", 6)
+    h = Ray(world, [10, 0.125, -99.75], [-1, 0, 0])
+    Check(HNode(h) = crate ANDALSO Alike(HNum(h, "distance"), 7), "after its width was set to 6 it is met at the distance 7")
+
+    ' a plane of many fields: the same answers as the flat sheet gives
+    DIM sheetShape AS INTEGER = SCENE.CREATE("plane", {"width": 8, "height": 6, "widthsegments": 20, "heightsegments": 20})
+    DIM sheet AS INTEGER = AddMesh(world, sheetShape, [0, 0, -200])
+    DIM fineShape AS INTEGER = SCENE.CREATE("plane", {"width": 8, "height": 6, "widthsegments": 300, "heightsegments": 300})
+    DIM fine AS INTEGER = AddMesh(world, fineShape, [0, 0, -300])
+    Check(CINT(SCENE.GET(sheetShape, "triangles")) = 800 ANDALSO CINT(SCENE.GET(fineShape, "triangles")) = 180000, "planes of 20 x 20 and 300 x 300 fields have 800 and 180000 triangles")
+    DIM k AS INTEGER
+    DIM wrongA AS INTEGER = 0
+    DIM wrongB AS INTEGER = 0
+    DIM px AS DOUBLE
+    DIM py AS DOUBLE
+    DIM sx AS DOUBLE
+    DIM sy AS DOUBLE
+    DIM reach AS DOUBLE
+    FOR k = 0 TO 39
+        px = -3.9 + ((k * 37) MOD 78) * 0.1 + 0.013
+        py = -2.9 + ((k * 23) MOD 58) * 0.1 + 0.031
+        sx = ((k * 11) MOD 7) - 3
+        sy = ((k * 5) MOD 9) - 4
+        reach = SQR(sx * sx + sy * sy + 25)
+        h = Ray(world, [px + sx, py + sy, -195], [-sx, -sy, -5])
+        IF HNode(h) <> sheet ORELSE NOT Alike(HNum(h, "distance"), reach) ORELSE NOT VecIs(HArr(h, "point"), [px, py, -200]) ORELSE NOT VecIs(HArr(h, "normal"), [0, 0, 1]) ORELSE NOT VecIs(HArr(h, "uv"), [px / 8 + 0.5, py / 6 + 0.5]) THEN
+            wrongA = wrongA + 1
+            IF wrongA <= 2 THEN ShowHit(h)
+        ELSEIF HNum(h, "triangle") < 0 ORELSE HNum(h, "triangle") > 799 THEN
+            wrongA = wrongA + 1
+        ENDIF
+        h = Ray(world, [px + sx, py + sy, -295], [-sx, -sy, -5])
+        IF HNode(h) <> fine ORELSE NOT Alike(HNum(h, "distance"), reach) ORELSE NOT VecIs(HArr(h, "point"), [px, py, -300]) ORELSE NOT VecIs(HArr(h, "normal"), [0, 0, 1]) ORELSE NOT VecIs(HArr(h, "uv"), [px / 8 + 0.5, py / 6 + 0.5]) THEN
+            wrongB = wrongB + 1
+            IF wrongB <= 2 THEN ShowHit(h)
+        ELSEIF HNum(h, "triangle") < 0 ORELSE HNum(h, "triangle") > 179999 THEN
+            wrongB = wrongB + 1
+        ENDIF
+    NEXT k
+    Check(wrongA = 0, "a plane of 800 triangles: 40 slanted rays find the distance, point, normal and uv of the flat sheet")
+    Check(wrongB = 0, "a plane of 180000 triangles: the same 40 rays find the same")
+
+    ' a sphere of 512 x 512 fields, radius 2, around [1, -2, -397]
+    DIM roundShape AS INTEGER = SCENE.CREATE("sphere", {"radius": 2, "widthsegments": 512, "heightsegments": 512})
+    DIM ball AS INTEGER = AddMesh(world, roundShape, [1, -2, -397])
+    Check(CINT(SCENE.GET(roundShape, "triangles")) > 500000, "a sphere of 512 x 512 fields has more than 500000 triangles")
+    DIM sag AS DOUBLE = 2 * (1 - COS(MATH.PI / 512) * COS(MATH.PI / 512))
+    DIM wrong AS INTEGER = 0
+    DIM az AS DOUBLE
+    DIM el AS DOUBLE
+    DIM u AS ARRAY = []
+    DIM nrm AS ARRAY = []
+    DIM pt AS ARRAY = []
+    DIM dist AS DOUBLE
+    FOR k = 0 TO 29
+        az = RADIANS(11 + 53 * k)
+        el = RADIANS(-80 + 5.5 * k)
+        u = [COS(el) * SIN(az), SIN(el), COS(el) * COS(az)]
+        h = Ray(world, [1 + 10 * CDBL(u[0]), -2 + 10 * CDBL(u[1]), -397 + 10 * CDBL(u[2])], Opposite(u))
+        dist = HNum(h, "distance")
+        IF HNode(h) <> ball ORELSE dist < 8 - TOLERANCE ORELSE dist > 8 + sag + TOLERANCE THEN
+            wrong = wrong + 1
+            IF wrong <= 2 THEN ShowHit(h)
+        ELSE
+            nrm = HArr(h, "normal")
+            pt = HArr(h, "point")
+            IF ABS(CDBL(nrm[0]) - CDBL(u[0])) > 0.02 ORELSE ABS(CDBL(nrm[1]) - CDBL(u[1])) > 0.02 ORELSE ABS(CDBL(nrm[2]) - CDBL(u[2])) > 0.02 THEN wrong = wrong + 1
+            IF ABS(CDBL(pt[0]) - 1 - 2 * CDBL(u[0])) > 0.0002 ORELSE ABS(CDBL(pt[1]) + 2 - 2 * CDBL(u[1])) > 0.0002 ORELSE ABS(CDBL(pt[2]) + 397 - 2 * CDBL(u[2])) > 0.0002 THEN wrong = wrong + 1
+        ENDIF
+    NEXT k
+    Check(wrong = 0, "a sphere of more than 500000 triangles: 30 rays at its middle meet it at 10 - radius, at the point of the round sphere to 0.0002, with the normal along the radius to 0.02")
+    ' rays beside the middle: z = SQR(4 - a * a - b * b) on the round sphere
+    wrong = 0
+    DIM a AS DOUBLE
+    DIM b AS DOUBLE
+    DIM zAt AS DOUBLE
+    FOR k = 0 TO 19
+        a = -1 + ((k * 7) MOD 20) * 0.1 + 0.017
+        b = -1 + ((k * 3) MOD 20) * 0.1 + 0.029
+        zAt = SQR(4 - a * a - b * b)
+        h = Ray(world, [1 + a, -2 + b, -387], [0, 0, -1])
+        dist = HNum(h, "distance")
+        IF HNode(h) <> ball ORELSE ABS(dist - (10 - zAt)) > 0.0003 THEN
+            wrong = wrong + 1
+            IF wrong <= 2 THEN ShowHit(h)
+        ELSE
+            nrm = HArr(h, "normal")
+            IF ABS(CDBL(nrm[0]) - a / 2) > 0.02 ORELSE ABS(CDBL(nrm[1]) - b / 2) > 0.02 ORELSE ABS(CDBL(nrm[2]) - zAt / 2) > 0.02 THEN wrong = wrong + 1
+        ENDIF
+    NEXT k
+    Check(wrong = 0, "20 rays beside its middle meet it where the round sphere is, to 0.0003, with the normal of the round sphere to 0.02")
+    Found(Ray(world, [1 + 1.99, -2, -387], [0, 0, -1]), ball, "a ray 1.99 from the axis of a sphere of radius 2 meets it")
+    Missed(Ray(world, [1 + 2.01, -2, -387], [0, 0, -1]), "a ray 2.01 from the axis misses it")
+    DIM vLow AS ARRAY = HArr(Ray(world, [1, -2 - 1, -387], [0, 0, -1]), "uv")
+    DIM vMid AS ARRAY = HArr(Ray(world, [1, -2, -387], [0, 0, -1]), "uv")
+    DIM vHigh AS ARRAY = HArr(Ray(world, [1, -2 + 1, -387], [0, 0, -1]), "uv")
+    DIM vOk AS BOOLEAN = LEN(vLow) = 2 ANDALSO LEN(vMid) = 2 ANDALSO LEN(vHigh) = 2
+    IF vOk THEN vOk = CDBL(vLow[1]) < CDBL(vMid[1]) ANDALSO CDBL(vMid[1]) < CDBL(vHigh[1]) ANDALSO ABS(CDBL(vMid[1]) - 0.5) < 0.001 ANDALSO ABS(CDBL(vLow[0]) - CDBL(vHigh[0])) < 0.001
+    Check(vOk, "on a sphere v runs from the south to the north: below 0.5 under the equator, 0.5 on it, above 0.5 over it, and u is the same along one meridian")
+    SCENE.SET(roundShape, "radius", 3)
+    h = Ray(world, [1, -2, -387], [0, 0, -1])
+    Check(HNode(h) = ball ANDALSO Alike(HNum(h, "distance"), 7), "after its radius was set to 3 the sphere is met at the distance 7")
+ENDSUB
+
+' ---- SCENE.PICK against pictures ----
+
+' Draws the scene, picks the middle of every pixel and compares the mesh the
+' pick names with the colour of the pixel. tints holds the background and
+' then the colour of each mesh of nodes. Three checks.
+SUB PictureMatch(world AS INTEGER, viewer AS INTEGER, w AS INTEGER, h AS INTEGER, nodes AS ARRAY, tints AS ARRAY, what$)
+    DIM path$ AS STRING = NextShot$()
+    SCENE.SNAPSHOT(world, viewer, path$, w, h)
+    IF NOT LoadPicture(path$) ORELSE picW <> w ORELSE picH <> h THEN
+        Check(FALSE, what$ + ": the picture can be read")
+        RETURN
+    ENDIF
+    DIM named AS ARRAY = RESHAPE([0], [w * h])
+    DIM drawn AS ARRAY = RESHAPE([0], [w * h])
+    DIM namedCount AS ARRAY = RESHAPE([0], [LEN(nodes) + 1])
+    DIM i AS INTEGER
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM p AS MAP = {"node": 0}
+    DIM which AS INTEGER
+    DIM node AS INTEGER
+    FOR j = 0 TO h - 1
+        FOR i = 0 TO w - 1
+            p = SCENE.PICK(world, viewer, i + 0.5, j + 0.5, w, h)
+            node = CINT(p{"node"})
+            which = 0
+            IF node <> 0 THEN
+                which = -1
+                FOR k = 0 TO LEN(nodes) - 1
+                    IF CINT(nodes[k]) = node THEN which = k + 1
+                NEXT k
+            ENDIF
+            named[j * w + i] = which
+            drawn[j * w + i] = TintAt(i, j, tints)
+            IF which >= 0 THEN namedCount[which] = CINT(namedCount[which]) + 1
+        NEXT i
+    NEXT j
+    DIM fewest AS INTEGER = w * h
+    FOR k = 0 TO LEN(nodes)
+        IF CINT(namedCount[k]) < fewest THEN fewest = CINT(namedCount[k])
+    NEXT k
+    IF fewest < 8 THEN PRINT "  pixels named for the background and each mesh: "; namedCount
+    Check(fewest >= 8, what$ + ": the pick names the background and each of the " + STR$(LEN(nodes)) + " meshes for at least 8 pixels")
+    DIM differ AS INTEGER = 0
+    DIM inner AS INTEGER = 0
+    DIM onOutline AS BOOLEAN
+    DIM di AS INTEGER
+    DIM dj AS INTEGER
+    DIM at AS INTEGER
+    DIM other AS INTEGER
+    FOR j = 0 TO h - 1
+        FOR i = 0 TO w - 1
+            at = j * w + i
+            IF CINT(named[at]) <> CINT(drawn[at]) THEN
+                differ = differ + 1
+                onOutline = FALSE
+                FOR dj = -1 TO 1
+                    FOR di = -1 TO 1
+                        IF i + di >= 0 ANDALSO i + di < w ANDALSO j + dj >= 0 ANDALSO j + dj < h THEN
+                            other = (j + dj) * w + i + di
+                            IF CINT(drawn[other]) <> CINT(drawn[at]) ORELSE CINT(named[other]) <> CINT(named[at]) THEN onOutline = TRUE
+                        ENDIF
+                    NEXT di
+                NEXT dj
+                IF NOT onOutline THEN
+                    inner = inner + 1
+                    IF inner <= 3 THEN PRINT "  pixel "; i; ","; j; ": the pick names "; CINT(named[at]); ", the picture shows "; CINT(drawn[at])
+                ENDIF
+            ENDIF
+        NEXT i
+    NEXT j
+    PRINT "  "; what$; ": "; differ; " of "; w * h; " pixel centres differ, "; differ - inner; " of them beside a pixel of another mesh"
+    Check(inner = 0, what$ + ": away from the outlines the mesh SCENE.PICK names at the middle of every pixel is the mesh whose colour the picture of SCENE.SNAPSHOT has there")
+    ' On the outline of a mesh the two may differ, where the picture decides
+    ' in 32-bit numbers on which side of an edge the middle lies. That takes
+    ' a middle that lies on an edge to about a millionth of a pixel, so it is
+    ' rare: 1 of 50 of the pixels beside a pixel of another colour is
+    ' allowed, and at least 1. A pick that was half a pixel off would differ
+    ' on about every second of them.
+    DIM outline AS INTEGER = 0
+    FOR j = 0 TO h - 1
+        FOR i = 0 TO w - 1
+            at = j * w + i
+            onOutline = FALSE
+            FOR dj = -1 TO 1
+                FOR di = -1 TO 1
+                    IF i + di >= 0 ANDALSO i + di < w ANDALSO j + dj >= 0 ANDALSO j + dj < h THEN
+                        IF CINT(drawn[(j + dj) * w + i + di]) <> CINT(drawn[at]) THEN onOutline = TRUE
+                    ENDIF
+                NEXT di
+            NEXT dj
+            IF onOutline THEN outline = outline + 1
+        NEXT i
+    NEXT j
+    DIM allowed AS INTEGER = outline \ 50
+    IF allowed < 1 THEN allowed = 1
+    PRINT "  "; what$; ": "; outline; " pixels lie on an outline, "; allowed; " of them may differ"
+    Check(differ <= allowed, what$ + ": on the outline of a mesh the pick and the picture may differ, where 32-bit numbers decide the side of an edge: of the pixels beside a pixel of another colour at most 1 of 50 differs (at least 1 is allowed), since only a middle that lies on an edge is decided differently")
+ENDSUB
+
+SUB Pictures()
+    DIM ground AS ARRAY = [10, 20, 30]
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": ground})
+    DIM probeEye AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0.5, 5]})
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(world, probeEye, NewPath$("probe.png"), 16, 16)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not compared with SCENE.PICK"
+        RETURN
+    ENDIF
+    NoError(msg$, "the first snapshot raises nothing")
+    DIM crate AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "material": Paint([255, 0, 0]), "position": [-1.2, 0.6, 0], "rotation": [20, 30, 0]})
+    SCENE.ADD(world, crate)
+    DIM ball AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.8}), "material": Paint([0, 255, 0]), "position": [1, -0.3, 0.5]})
+    SCENE.ADD(world, ball)
+    DIM sheet AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 3, "height": 1}), "material": Paint([0, 0, 255]), "position": [0.2, -1, -1], "rotation": [-60, 0, 10]})
+    SCENE.ADD(world, sheet)
+    DIM mirror AS INTEGER = AddNode(world, "group", {"scale": [-1, 1, 1]})
+    DIM twin AS INTEGER = SCENE.CREATE("mesh", {"geometry": BoxOf(0.7, 0.7, 0.7), "material": Paint([255, 255, 0]), "position": [-1.6, 1.2, 0.3], "rotation": [10, 40, 0]})
+    SCENE.ADD(mirror, twin)
+    DIM swarm AS INTEGER = SCENE.CREATE("mesh", {"geometry": BoxOf(0.3, 0.3, 0.3), "material": Paint([255, 0, 255]), "position": [0, 0, 1]})
+    SCENE.SET(swarm, "instances", [-0.4, 0.2, 0, 0, 0, 0, 1, 1, 1,   0, 0.9, 0, 30, 30, 0, 1.5, 1, 1,   -0.2, -0.6, 0.5, 0, 45, 20, 1, 2, 1])
+    SCENE.ADD(world, swarm)
+    DIM nodes AS ARRAY = [crate, ball, sheet, twin, swarm]
+    DIM tints AS ARRAY = [10, 20, 30,  255, 0, 0,  0, 255, 0,  0, 0, 255,  255, 255, 0,  255, 0, 255]
+
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0.5, 5]})
+    SCENE.SET(eye, "lookat", [0, 0, 0])
+    PictureMatch(world, eye, 48, 36, nodes, tints, "a perspective camera, 48 x 36")
+    DIM sideEye AS INTEGER = SCENE.CREATE("perspective", {"position": [2, 1.5, 4.5], "fov": 60, "aspect": 0.8})
+    SCENE.SET(sideEye, "lookat", [0, 0, 0])
+    PictureMatch(world, sideEye, 48, 36, nodes, tints, "a perspective camera with the aspect 0.8, 48 x 36")
+    DIM flatEye AS INTEGER = SCENE.CREATE("orthographic", {"position": [1, 1, 6], "left": -3, "right": 2.5, "bottom": -2, "top": 1.8})
+    SCENE.SET(flatEye, "lookat", [0, 0, 0])
+    PictureMatch(world, flatEye, 48, 36, nodes, tints, "an orthographic camera with the sides -3, 2.5, -2, 1.8, 48 x 36")
+    DIM arm AS INTEGER = AddNode(world, "group", {"position": [0, 0, 0], "rotation": [0, -35, 0]})
+    DIM armEye AS INTEGER = AddNode(arm, "perspective", {"position": [0, 1, 5.5], "rotation": [-10, 0, 0]})
+    PictureMatch(world, armEye, 30, 40, nodes, tints, "a perspective camera below a turned parent, 30 x 40")
+ENDSUB
+
+' ---- SCENE.ORBIT ----
+
+FUNC CamState(viewer AS INTEGER, flat AS BOOLEAN) AS ARRAY
+    DIM p AS ARRAY = SCENE.GET(viewer, "position")
+    DIM q AS ARRAY = SCENE.GET(viewer, "quaternion")
+    DIM out AS ARRAY = [CDBL(p[0]), CDBL(p[1]), CDBL(p[2]), CDBL(q[0]), CDBL(q[1]), CDBL(q[2]), CDBL(q[3])]
+    IF flat THEN
+        out = APPEND(out, GetNum(viewer, "left"))
+        out = APPEND(out, GetNum(viewer, "right"))
+        out = APPEND(out, GetNum(viewer, "bottom"))
+        out = APPEND(out, GetNum(viewer, "top"))
+    ENDIF
+    RETURN out
+ENDFUNC
+
+FUNC SameState(a AS ARRAY, b AS ARRAY) AS BOOLEAN
+    DIM ok AS BOOLEAN = LEN(a) = LEN(b)
+    DIM i AS INTEGER
+    IF ok THEN
+        FOR i = 0 TO LEN(a) - 1
+            IF CDBL(a[i]) <> CDBL(b[i]) THEN ok = FALSE
+        NEXT i
+    ENDIF
+    RETURN ok
+ENDFUNC
+
+' TRUE when a pick through the middle of a picture of the camera finds a box
+' of 0.1 put at aim.
+FUNC LooksAt(viewer AS INTEGER, aim AS ARRAY) AS BOOLEAN
+    DIM stage AS INTEGER = SCENE.CREATE("scene")
+    DIM mark AS INTEGER = AddMesh(stage, BoxOf(0.1, 0.1, 0.1), aim)
+    DIM p AS MAP = SCENE.PICK(stage, viewer, 50, 50, 100, 100)
+    DIM ok AS BOOLEAN = CINT(p{"node"}) = mark
+    IF NOT ok THEN PRINT "  the middle pixel does not find the box at "; aim; "; the camera is at "; WorldPlace(viewer)
+    RETURN ok
+ENDFUNC
+
+SUB PlaceIs(viewer AS INTEGER, want AS ARRAY, label$)
+    DIM got AS ARRAY = WorldPlace(viewer)
+    IF NOT VecIs(got, want) THEN PRINT "  camera at "; got; " want "; want
+    Check(VecIs(got, want), label$)
+ENDSUB
+
+FUNC FreshEye() AS INTEGER
+    RETURN SCENE.CREATE("perspective", {"position": [0, 0, 4]})
+ENDFUNC
+
+FUNC OrbitInside(viewer AS INTEGER) AS ARRAY
+    DIM aim AS ARRAY = [0, 0, 0]
+    DIM turns AS ARRAY = [90, 0]
+    DIM back AS ARRAY = SCENE.ORBIT(viewer, aim, turns[0], turns[1])
+    RETURN back
+ENDFUNC
+
+SUB OrbitMoves()
+    DIM zero AS ARRAY = [0, 0, 0]
+    DIM eye AS INTEGER = FreshEye()
+    DIM back AS ARRAY = SCENE.ORBIT(eye, [0, 0, 0], 90, 0)
+    PlaceIs(eye, [4, 0, 0], "four arguments: a camera at [0, 0, 4] turned by turnx 90 around [0, 0, 0] stands on the +x side, at [4, 0, 0]")
+    Check(VecIs(back, [0, 0, 0]), "the answer is the target, three numbers: [0, 0, 0] without a pan")
+    Check(LooksAt(eye, zero), "afterwards the camera looks at the target: a pick through the middle pixel finds a small box there")
+    eye = FreshEye()
+    back = SCENE.ORBIT(eye, zero, 30, 0)
+    PlaceIs(eye, [2, 0, 4 * COS(RADIANS(30))], "turnx 30 is added to the angle around the y axis: the camera on the +z side moves to its right, to 4 * [SIN(30), 0, COS(30)]")
+    back = SCENE.ORBIT(eye, zero, 30, 0)
+    PlaceIs(eye, [4 * SIN(RADIANS(60)), 0, 2], "a second turnx of 30 is added to that: 60 degrees")
+    back = SCENE.ORBIT(eye, zero, -150, 0)
+    PlaceIs(eye, [-4, 0, 0], "turnx -150 from 60 gives -90: the -x side")
+    Check(LooksAt(eye, zero), "from there it looks at the target")
+    eye = FreshEye()
+    back = SCENE.ORBIT(eye, zero, 0, 30)
+    PlaceIs(eye, [0, 2, 4 * COS(RADIANS(30))], "turny 30 is added to the height angle: the camera moves up, to 4 * [0, SIN(30), COS(30)]")
+    Check(LooksAt(eye, zero), "and looks down at the target")
+    back = SCENE.ORBIT(eye, zero, 0, -75)
+    PlaceIs(eye, [0, -4 * SIN(RADIANS(45)), 4 * COS(RADIANS(45))], "turny -75 from 30 gives -45: below the target")
+
+    ' the height angle is held between -89 and 89
+    eye = FreshEye()
+    back = SCENE.ORBIT(eye, zero, 0, 200)
+    PlaceIs(eye, [0, 4 * SIN(RADIANS(89)), 4 * COS(RADIANS(89))], "the height angle is held at 89: turny 200 puts the camera at 4 * [0, SIN(89), COS(89)]")
+    Check(LooksAt(eye, zero), "at 89 degrees it looks at the target")
+    back = SCENE.ORBIT(eye, zero, 0, -500)
+    PlaceIs(eye, [0, -4 * SIN(RADIANS(89)), 4 * COS(RADIANS(89))], "and at -89: turny -500")
+    Check(LooksAt(eye, zero), "at -89 degrees it looks at the target")
+    eye = FreshEye()
+    back = SCENE.ORBIT(eye, zero, 0, 60)
+    back = SCENE.ORBIT(eye, zero, 0, 20)
+    PlaceIs(eye, [0, 4 * SIN(RADIANS(80)), 4 * COS(RADIANS(80))], "60 and then 20 give 80, below the limit")
+    back = SCENE.ORBIT(eye, zero, 0, 20)
+    PlaceIs(eye, [0, 4 * SIN(RADIANS(89)), 4 * COS(RADIANS(89))], "20 more would give 100 and are held at 89")
+    back = SCENE.ORBIT(eye, zero, 0, -9)
+    PlaceIs(eye, [0, 4 * SIN(RADIANS(80)), 4 * COS(RADIANS(80))], "a turny of -9 from the held 89 gives 80")
+    eye = SCENE.CREATE("perspective", {"position": [0, 4 * SIN(RADIANS(89.5)), 4 * COS(RADIANS(89.5))]})
+    back = SCENE.ORBIT(eye, zero, 0, 0)
+    PlaceIs(eye, [0, 4 * SIN(RADIANS(89)), 4 * COS(RADIANS(89))], "a camera that stands at a height angle of 89.5 is held at 89 by a turn of 0")
+
+    ' zoom
+    eye = FreshEye()
+    back = SCENE.ORBIT(eye, zero, 0, 0, 0.5)
+    PlaceIs(eye, [0, 0, 2], "five arguments: zoom 0.5 multiplies the distance, 4 becomes 2")
+    Check(VecIs(back, zero), "the answer of a zoom is the target")
+    back = SCENE.ORBIT(eye, zero, 0, 0, 4)
+    PlaceIs(eye, [0, 0, 8], "zoom 4 makes 2 to 8")
+    back = SCENE.ORBIT(eye, zero, 0, 0, 0.001)
+    PlaceIs(eye, [0, 0, 0.2], "but not below 2 * near: with near 0.1 a zoom of 0.001 leaves the distance 0.2")
+    Check(LooksAt(eye, zero), "at that distance it still looks at the target")
+    eye = SCENE.CREATE("perspective", {"position": [0, 0, 4], "near": 0.5})
+    back = SCENE.ORBIT(eye, zero, 0, 0, 0.1)
+    PlaceIs(eye, [0, 0, 1], "with near 0.5 the distance is not below 1")
+    eye = FreshEye()
+    back = SCENE.ORBIT(eye, zero, 0, 0, 0.9)
+    PlaceIs(eye, [0, 0, 3.6], "the example of the text: zoom 0.9 gives the distance 3.6")
+    back = SCENE.ORBIT(eye, zero, 0, 0, 1 / 0.9)
+    PlaceIs(eye, [0, 0, 4], "and zoom 1 / 0.9 the distance 4 again")
+    eye = FreshEye()
+    back = SCENE.ORBIT(eye, zero, 0, 0)
+    PlaceIs(eye, [0, 0, 4], "a turn of 0 without zoom leaves the camera where it is")
+    back = SCENE.ORBIT(eye, zero, 0, 0, 1)
+    PlaceIs(eye, [0, 0, 4], "zoom 1 is the default and changes nothing")
+
+    ' turn and zoom around a target that is not the origin
+    eye = SCENE.CREATE("perspective", {"position": [1, 5, 7]})
+    back = SCENE.ORBIT(eye, [1, 2, 3], 90, 0, 2)
+    PlaceIs(eye, [9, 8, 3], "a camera at [1, 5, 7] around [1, 2, 3]: distance 5, height angle 36.87; turnx 90 and zoom 2 put it at [9, 8, 3]")
+    Check(VecIs(back, [1, 2, 3]), "the answer is [1, 2, 3]")
+    Check(LooksAt(eye, [1, 2, 3]), "it looks at [1, 2, 3]")
+    DIM farAway AS INTEGER = SCENE.CREATE("perspective", {"position": [-6, 0, -8]})
+    back = SCENE.ORBIT(farAway, zero, 0, 0)
+    PlaceIs(farAway, [-6, 0, -8], "the angle around the y axis is taken from where the camera is: at [-6, 0, -8] a turn of 0 leaves it there")
+    Check(LooksAt(farAway, zero), "and turns it to the target")
+
+    ' the rotation before the call is not looked at
+    eye = SCENE.CREATE("perspective", {"position": [0, 0, 4], "rotation": [40, 110, 25]})
+    back = SCENE.ORBIT(eye, zero, 0, 0)
+    PlaceIs(eye, [0, 0, 4], "the rotation before the call is not looked at: a camera turned away stays at [0, 0, 4]")
+    Check(LooksAt(eye, zero), "and looks at the target afterwards")
+    DIM model AS INTEGER = SCENE.CREATE("perspective", {"position": [3, 2, -5]})
+    SCENE.SET(model, "lookat", [1, 0, 1])
+    eye = SCENE.CREATE("perspective", {"position": [3, 2, -5], "rotation": [5, 5, 5]})
+    back = SCENE.ORBIT(eye, [1, 0, 1], 0, 0)
+    DIM qa AS ARRAY = SCENE.GET(eye, "quaternion")
+    DIM qb AS ARRAY = SCENE.GET(model, "quaternion")
+    DIM dotQ AS DOUBLE = CDBL(qa[0]) * CDBL(qb[0]) + CDBL(qa[1]) * CDBL(qb[1]) + CDBL(qa[2]) * CDBL(qb[2]) + CDBL(qa[3]) * CDBL(qb[3])
+    IF ABS(ABS(dotQ) - 1) > TOLERANCE THEN PRINT "  quaternion "; qa; " lookat gives "; qb
+    Check(ABS(ABS(dotQ) - 1) <= TOLERANCE, "the camera is turned as lookat does it: the same orientation as a camera at the same place after lookat")
+    PlaceIs(eye, [3, 2, -5], "and stays at [3, 2, -5]")
+    Check(GetNum(eye, "fov") = 50 ANDALSO GetNum(eye, "near") = 0.1 ANDALSO GetNum(eye, "far") = 1000 ANDALSO VecIs(GetArr(eye, "scale"), [1, 1, 1]), "nothing else is written: fov, near, far and scale are as before")
+
+    ' pan
+    eye = FreshEye()
+    back = SCENE.ORBIT(eye, zero, 0, 0, 1, 0.25, 0.5)
+    PlaceIs(eye, [2 * t25, 4 * t25, 4], "seven arguments: panx 0.25 and pany 0.5 move the camera by 0.25 * h to its right and 0.5 * h up, h = 2 * 4 * TAN(25)")
+    Check(VecIs(back, [2 * t25, 4 * t25, 0]), "the answer is the new target, moved by the same: [2 * TAN(25), 4 * TAN(25), 0]")
+    Check(LooksAt(eye, back), "the camera looks at the new target")
+    eye = FreshEye()
+    back = SCENE.ORBIT(eye, zero, 0, 0, 0.5, 0.25, 0.5)
+    PlaceIs(eye, [t25, 2 * t25, 2], "h is taken after the zoom: with zoom 0.5 the same pan moves by half as much")
+    Check(VecIs(back, [t25, 2 * t25, 0]), "and the answer is [TAN(25), 2 * TAN(25), 0]")
+    eye = FreshEye()
+    back = SCENE.ORBIT(eye, zero, 90, 0, 1, 0.25, 0)
+    PlaceIs(eye, [4, 0, -2 * t25], "the pan follows the camera's own x axis after the turn: on the +x side its right is -z")
+    Check(VecIs(back, [0, 0, -2 * t25]), "and the answer is [0, 0, -2 * TAN(25)]")
+    Check(LooksAt(eye, back), "it looks at that new target")
+    eye = FreshEye()
+    back = SCENE.ORBIT(eye, zero, 0, 30, 1, 0, 0.5)
+    DIM h8 AS DOUBLE = 8 * t25
+    PlaceIs(eye, [0, 2 + 0.5 * h8 * COS(RADIANS(30)), 4 * COS(RADIANS(30)) - 0.5 * h8 * SIN(RADIANS(30))], "pany follows the camera's own y axis: 30 degrees above the target, looking down at it, its up is [0, COS(30), -SIN(30)]")
+    Check(VecIs(back, [0, 0.5 * h8 * COS(RADIANS(30)), -0.5 * h8 * SIN(RADIANS(30))]), "and the target moves by the same")
+    eye = SCENE.CREATE("perspective", {"position": [0, 0, 4], "fov": 90})
+    back = SCENE.ORBIT(eye, zero, 0, 0, 1, -0.5, -0.25)
+    PlaceIs(eye, [-4, -2, 4], "with fov 90 h is 2 * 4 * TAN(45) = 8: panx -0.5 and pany -0.25 move by [-4, -2, 0]")
+    Check(VecIs(back, [-4, -2, 0]), "and the answer is [-4, -2, 0]")
+    ' the answer goes into the next call
+    eye = FreshEye()
+    DIM target AS ARRAY = [0, 0, 0]
+    target = SCENE.ORBIT(eye, target, 0, 0, 1, 0.25, 0)
+    target = SCENE.ORBIT(eye, target, 90, 0)
+    PlaceIs(eye, [2 * t25 + 4, 0, 0], "the answer of a pan as the target of the next call: the camera turns around the moved target")
+    Check(LooksAt(eye, target), "and looks at it")
+
+    ' the values in several forms
+    DIM turns AS ARRAY = [[0, 0, 0], [90, 0, 0.5]]
+    DIM bag AS MAP = {"target": [0, 0, 0], "tx": 90, "ty": 0, "zoom": 0.5, "px": 0, "py": 0}
+    DIM quarter AS DOUBLE = 45
+    eye = FreshEye()
+    back = SCENE.ORBIT(eye, turns[0], turns[1][0], turns[1][1], turns[1][2])
+    PlaceIs(eye, [2, 0, 0], "SCENE.ORBIT with cells of an array")
+    eye = FreshEye()
+    back = SCENE.ORBIT(eye, bag{"target"}, bag{"tx"}, bag{"ty"}, bag{"zoom"}, bag{"px"}, bag{"py"})
+    PlaceIs(eye, [2, 0, 0], "SCENE.ORBIT with fields of a map")
+    eye = FreshEye()
+    back = SCENE.ORBIT(eye, Opposite([0, 0, 0]), quarter * 2, quarter - 45, HalfOf(1))
+    PlaceIs(eye, [2, 0, 0], "SCENE.ORBIT with expressions and the answers of functions")
+    eye = FreshEye()
+    back = OrbitInside(eye)
+    PlaceIs(eye, [4, 0, 0], "SCENE.ORBIT inside a FUNC")
+    Check(VecIs(back, zero), "which answers the target")
+    eye = FreshEye()
+    DIM firstOf AS DOUBLE = CDBL(SCENE.ORBIT(eye, [7, 0, 0], 0, 0)[0])
+    Check(firstOf = 7, "the answer of SCENE.ORBIT read at once with [0]")
+ENDSUB
+
+SUB OrbitParents()
+    ' below a moved and turned parent
+    DIM arm AS INTEGER = SCENE.CREATE("group", {"position": [5, 1, -2], "rotation": [0, 90, 0]})
+    DIM eye AS INTEGER = AddNode(arm, "perspective", {"position": [0, 0, 3]})
+    PlaceIs(eye, [8, 1, -2], "a camera at [0, 0, 3] below a parent at [5, 1, -2] turned by [0, 90, 0] stands at [8, 1, -2] in the world")
+    DIM aim AS ARRAY = [5, 1, -2]
+    DIM back AS ARRAY = SCENE.ORBIT(eye, aim, 90, 30, 2)
+    DIM c30 AS DOUBLE = COS(RADIANS(30))
+    PlaceIs(eye, [5, 4, -2 - 6 * c30], "it is on the +x side of the target, at 90 degrees: turnx 90, turny 30 and zoom 2 put it in the world at target + 6 * [0, SIN(30), -COS(30)]")
+    Check(VecIs(GetArr(eye, "position"), [6 * c30, 3, 0]), "its position is written in the space of its parent: [6 * COS(30), 3, 0]")
+    Check(VecIs(back, aim), "the answer is the target in the world")
+    Check(LooksAt(eye, aim), "below the parent it looks at the target")
+    back = SCENE.ORBIT(eye, aim, 0, 0, 1, 0.25, 0)
+    ' at 180 degrees around the target the camera looks along +z, its right is -x
+    DIM h12 AS DOUBLE = 12 * t25
+    PlaceIs(eye, [5 - 0.25 * h12, 4, -2 - 6 * c30], "a pan below the parent moves it along its own x axis in the world: on the -z side its right is -x")
+    Check(VecIs(back, [5 - 0.25 * h12, 1, -2]), "and the target with it")
+    Check(LooksAt(eye, back), "and it looks at the new target")
+
+    ' a scaled parent
+    DIM grown AS INTEGER = SCENE.CREATE("group", {"position": [0, 10, 0], "scale": [2, 2, 2]})
+    DIM eye2 AS INTEGER = AddNode(grown, "perspective", {"position": [0, 0, 3]})
+    back = SCENE.ORBIT(eye2, [0, 10, 0], 90, 0, 0.5)
+    PlaceIs(eye2, [3, 10, 0], "below a parent with the scale 2 the camera at [0, 0, 3] is 6 from the target in the world: turnx 90 and zoom 0.5 put it at [3, 10, 0]")
+    Check(VecIs(GetArr(eye2, "position"), [1.5, 0, 0]), "its position in the space of that parent is [1.5, 0, 0]")
+    ' a chain of two parents
+    DIM outer AS INTEGER = SCENE.CREATE("group", {"position": [0, 0, 20], "rotation": [0, 180, 0]})
+    DIM inner AS INTEGER = AddNode(outer, "group", {"position": [1, 0, 0]})
+    DIM eye3 AS INTEGER = AddNode(inner, "perspective", {"position": [0, 0, 5]})
+    PlaceIs(eye3, [-1, 0, 15], "below two parents, the outer turned by [0, 180, 0], the camera stands at [-1, 0, 15]")
+    back = SCENE.ORBIT(eye3, [-1, 0, 20], -90, 0)
+    PlaceIs(eye3, [4, 0, 20], "it is on the -z side of the target [-1, 0, 20], at 180 degrees: turnx -90 gives 90, the +x side")
+    Check(LooksAt(eye3, [-1, 0, 20]), "and it looks at the target")
+ENDSUB
+
+SUB OrbitFlat()
+    DIM zero AS ARRAY = [0, 0, 0]
+    DIM eye AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "left": -2, "right": 4, "bottom": -1, "top": 3})
+    DIM back AS ARRAY = SCENE.ORBIT(eye, zero, 0, 0, 0.5)
+    PlaceIs(eye, [0, 0, 5], "an orthographic camera keeps its distance with a zoom")
+    Check(VecIs([GetNum(eye, "left"), GetNum(eye, "right"), GetNum(eye, "bottom"), GetNum(eye, "top")], [-0.5, 2.5, 0, 2]), "its sides move towards their middles by the factor: -2, 4, -1, 3 with zoom 0.5 become -0.5, 2.5, 0, 2")
+    back = SCENE.ORBIT(eye, zero, 0, 0, 4)
+    Check(VecIs([GetNum(eye, "left"), GetNum(eye, "right"), GetNum(eye, "bottom"), GetNum(eye, "top")], [-5, 7, -3, 5]), "zoom 4 multiplies the width and the height by 4 around the same middles: -5, 7, -3, 5")
+    Check(VecIs(back, zero), "the answer is the target")
+    back = SCENE.ORBIT(eye, zero, 90, 0)
+    PlaceIs(eye, [5, 0, 0], "turnx 90 moves it to the +x side at its distance 5")
+    Check(VecIs([GetNum(eye, "left"), GetNum(eye, "right"), GetNum(eye, "bottom"), GetNum(eye, "top")], [-5, 7, -3, 5]), "without a zoom the sides stay as they are")
+    back = SCENE.ORBIT(eye, zero, 0, 45)
+    PlaceIs(eye, [5 * COS(RADIANS(45)), 5 * SIN(RADIANS(45)), 0], "turny 45 lifts it by 45 degrees")
+
+    ' the height is not below 0.001
+    eye = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "left": -2, "right": 4, "bottom": -1, "top": 3})
+    back = SCENE.ORBIT(eye, zero, 0, 0, 0.000001)
+    DIM tall AS DOUBLE = GetNum(eye, "top") - GetNum(eye, "bottom")
+    DIM wide AS DOUBLE = GetNum(eye, "right") - GetNum(eye, "left")
+    IF ABS(tall - 0.001) > 0.0000001 THEN PRINT "  height "; tall; " width "; wide
+    Check(ABS(tall - 0.001) <= 0.0000001, "the height is not below 0.001: a zoom of 0.000001 on a height of 4 leaves 0.001")
+    Check(ABS(wide - 0.0015) <= 0.0000001, "the width then by the same factor as the height: 6 becomes 0.0015")
+    Check(ABS(GetNum(eye, "top") + GetNum(eye, "bottom") - 2) <= 0.0000001 ANDALSO ABS(GetNum(eye, "right") + GetNum(eye, "left") - 2) <= 0.0000001, "around the same middles, 1 and 1")
+
+    ' pan: h is top - bottom after the zoom
+    eye = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "left": -2, "right": 4, "bottom": -1, "top": 3})
+    back = SCENE.ORBIT(eye, zero, 0, 0, 0.5, 0.5, 0.25)
+    PlaceIs(eye, [1, 0.5, 5], "for an orthographic camera h is top - bottom after the zoom, 2: panx 0.5 and pany 0.25 move it by [1, 0.5, 0]")
+    Check(VecIs(back, [1, 0.5, 0]), "and the answer is [1, 0.5, 0]")
+    Check(VecIs([GetNum(eye, "left"), GetNum(eye, "right"), GetNum(eye, "bottom"), GetNum(eye, "top")], [-0.5, 2.5, 0, 2]), "a pan does not move the sides")
+
+    ' it looks at the target
+    eye = SCENE.CREATE("orthographic", {"position": [3, 4, 5]})
+    back = SCENE.ORBIT(eye, [1, 1, 1], 40, -20)
+    Check(LooksAt(eye, [1, 1, 1]), "an orthographic camera with even sides looks at the target afterwards: the middle pixel finds a small box there")
+    DIM dist AS DOUBLE = LengthOf([CDBL(WorldPlace(eye)[0]) - 1, CDBL(WorldPlace(eye)[1]) - 1, CDBL(WorldPlace(eye)[2]) - 1])
+    Check(Alike(dist, SQR(29)), "at its distance as before, SQR(29)")
+ENDSUB
+
+SUB OrbitErrors()
+    DIM zero AS ARRAY = [0, 0, 0]
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"position": [1, 2, 4], "rotation": [10, 20, 30]})
+    DIM before AS ARRAY = CamState(eye, FALSE)
+    DIM crate AS INTEGER = SCENE.CREATE("mesh")
+    NoError(OrbitErr$(7, FreshEye(), zero, 10, 10, 1, 0, 0), "SCENE.ORBIT with seven arguments raises nothing")
+    Raises(OrbitErr$(4, crate, zero, 10, 10, 1, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a camera that is not a camera (a mesh) is an error")
+    Raises(OrbitErr$(4, 0, zero, 10, 10, 1, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a camera that is not a camera (the handle 0) is an error")
+    Raises(OrbitErr$(4, "eye", zero, 10, 10, 1, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a camera that is not a camera (a string) is an error")
+    Raises(OrbitErr$(4, eye, [0, 0], 10, 10, 1, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a target that is not three finite numbers (two numbers) is an error")
+    Raises(OrbitErr$(4, eye, [0, 0, 0, 0], 10, 10, 1, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a target that is not three finite numbers (four numbers) is an error")
+    Raises(OrbitErr$(4, eye, [0, beyond, 0], 10, 10, 1, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a target that is not three finite numbers (an infinite one) is an error")
+    Raises(OrbitErr$(4, eye, [notNum, 0, 0], 10, 10, 1, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a target that is not three finite numbers (not a number) is an error")
+    Raises(OrbitErr$(4, eye, "origin", 10, 10, 1, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a target that is not three finite numbers (a string) is an error")
+    Raises(OrbitErr$(4, eye, 5, 10, 10, 1, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a target that is not three finite numbers (one number) is an error")
+    Raises(OrbitErr$(4, eye, zero, beyond, 10, 1, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a turnx that is not a finite number (infinite) is an error")
+    Raises(OrbitErr$(4, eye, zero, 10, notNum, 1, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a turny that is not a finite number (not a number) is an error")
+    Raises(OrbitErr$(4, eye, zero, "a", 10, 1, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a turnx that is not a finite number (a string) is an error")
+    Raises(OrbitErr$(4, eye, zero, 10, [1], 1, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a turny that is not a finite number (an array) is an error")
+    Raises(OrbitErr$(5, eye, zero, 10, 10, 0, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a zoom that is not above 0 (0) is an error")
+    Raises(OrbitErr$(5, eye, zero, 10, 10, -2, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a zoom that is not above 0 (-2) is an error")
+    Raises(OrbitErr$(5, eye, zero, 10, 10, beyond, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a zoom that is not a finite number (infinite) is an error")
+    Raises(OrbitErr$(5, eye, zero, 10, 10, notNum, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a zoom that is not a finite number (not a number) is an error")
+    Raises(OrbitErr$(5, eye, zero, 10, 10, "near", 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a zoom that is not a finite number (a string) is an error")
+    Raises(OrbitErr$(7, eye, zero, 10, 10, 1, beyond, 0), "SCENE.ORBIT", "SCENE.ORBIT: a panx that is not a finite number (infinite) is an error")
+    Raises(OrbitErr$(7, eye, zero, 10, 10, 1, 0, notNum), "SCENE.ORBIT", "SCENE.ORBIT: a pany that is not a finite number (not a number) is an error")
+    Raises(OrbitErr$(7, eye, zero, 10, 10, 1, 0.5, "up"), "SCENE.ORBIT", "SCENE.ORBIT: a pany that is not a finite number (a string) is an error")
+    Raises(OrbitErr$(6, eye, zero, 10, 10, 0.5, 0.5, 0), "SCENE.ORBIT", "SCENE.ORBIT: six arguments, a panx without a pany, are an error")
+    Raises(OrbitErr$(4, eye, [1, 2, 4], 10, 10, 1, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a camera in the world at the place of the target is an error")
+    Raises(OrbitErr$(5, eye, WorldPlace(eye), 10, 10, 2, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: the same with the place read from the camera's worldmatrix and a zoom")
+    IF NOT SameState(CamState(eye, FALSE), before) THEN PRINT "  before "; before; " after "; CamState(eye, FALSE)
+    Check(SameState(CamState(eye, FALSE), before), "an error changes nothing: after all these errors the camera has its position and its rotation as before")
+
+    DIM flatHold AS INTEGER = SCENE.CREATE("group", {"scale": [1, 0, 1]})
+    DIM held AS INTEGER = AddNode(flatHold, "perspective", {"position": [0, 3, 4]})
+    before = CamState(held, FALSE)
+    Raises(OrbitErr$(5, held, zero, 10, 10, 2, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a parent whose transform cannot be inverted (a scale of 0) is an error")
+    Check(SameState(CamState(held, FALSE), before), "and leaves that camera as it was")
+
+    DIM flatEye AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "left": -2, "right": 4, "bottom": -1, "top": 3})
+    before = CamState(flatEye, TRUE)
+    Raises(OrbitErr$(5, flatEye, zero, 30, 10, 0, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: a zoom of 0 for an orthographic camera is an error")
+    Raises(OrbitErr$(7, flatEye, zero, 30, 10, 0.5, notNum, 0), "SCENE.ORBIT", "SCENE.ORBIT: a pan that is not a number for an orthographic camera is an error")
+    Raises(OrbitErr$(6, flatEye, zero, 30, 10, 0.5, 0.5, 0), "SCENE.ORBIT", "SCENE.ORBIT: six arguments for an orthographic camera are an error")
+    Raises(OrbitErr$(5, flatEye, [0, 0, 5], 30, 10, 0.5, 0, 0), "SCENE.ORBIT", "SCENE.ORBIT: an orthographic camera at the place of the target is an error")
+    Check(SameState(CamState(flatEye, TRUE), before), "an error changes nothing: the orthographic camera has its position, its rotation and its four sides as before")
+ENDSUB
+
+' ---- run ----
+
+TRY
+    PickErrors()
+CATCH
+    Broke("the argument errors of SCENE.PICK, SCENE.RAY and SCENE.HITS", ERRMSG$)
+ENDTRY
+TRY
+    AnswerMap()
+CATCH
+    Broke("the answer map", ERRMSG$)
+ENDTRY
+TRY
+    Shapes()
+CATCH
+    Broke("box, sphere and plane", ERRMSG$)
+ENDTRY
+TRY
+    OwnTriangles()
+CATCH
+    Broke("the program's own triangles", ERRMSG$)
+ENDTRY
+TRY
+    FarCut()
+CATCH
+    Broke("far", ERRMSG$)
+ENDTRY
+TRY
+    Transforms()
+CATCH
+    Broke("mirrors and parents", ERRMSG$)
+ENDTRY
+TRY
+    TakesPart()
+CATCH
+    Broke("what takes part", ERRMSG$)
+ENDTRY
+TRY
+    Instances()
+CATCH
+    Broke("instances", ERRMSG$)
+ENDTRY
+TRY
+    Ties()
+CATCH
+    Broke("two at the same distance", ERRMSG$)
+ENDTRY
+TRY
+    HitsList()
+CATCH
+    Broke("SCENE.HITS", ERRMSG$)
+ENDTRY
+TRY
+    PickRays()
+CATCH
+    Broke("the rays of SCENE.PICK", ERRMSG$)
+ENDTRY
+TRY
+    Forms()
+CATCH
+    Broke("the values in several forms", ERRMSG$)
+ENDTRY
+TRY
+    Searches()
+CATCH
+    Broke("geometries of many triangles", ERRMSG$)
+ENDTRY
+TRY
+    Pictures()
+CATCH
+    Broke("SCENE.PICK against pictures", ERRMSG$)
+ENDTRY
+TRY
+    OrbitMoves()
+CATCH
+    Broke("SCENE.ORBIT", ERRMSG$)
+ENDTRY
+TRY
+    OrbitParents()
+CATCH
+    Broke("SCENE.ORBIT below parents", ERRMSG$)
+ENDTRY
+TRY
+    OrbitFlat()
+CATCH
+    Broke("SCENE.ORBIT with an orthographic camera", ERRMSG$)
+ENDTRY
+TRY
+    OrbitErrors()
+CATCH
+    Broke("the errors of SCENE.ORBIT", ERRMSG$)
+ENDTRY
+
+IF LEN(prefixMiss) > 0 THEN
+    DIM missNo AS INTEGER
+    FOR missNo = 0 TO LEN(prefixMiss) - 1
+        PRINT "  "; prefixMiss[missNo]
+    NEXT missNo
+ENDIF
+Check(LEN(prefixMiss) = 0, "the message of every error starts with the name of its builtin")
+
+RemoveFiles()
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

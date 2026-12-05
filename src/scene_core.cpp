@@ -1,5 +1,6 @@
 #ifdef OPENGL
 #include "scene_core.h"
+#include "scene_font.h"
 #include "errors.h"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 namespace scene {
 
 double (*viewport_aspect)() = nullptr;
+bool (*viewport_size)(double& width, double& height) = nullptr;
 
 namespace {
 
@@ -63,7 +65,12 @@ Access access_of(Kind k, const std::string& p) {
         case Kind::Emitter:
             if (one_of(p, {"rate", "burst", "start", "duration", "life", "lifespread", "radius",
                            "velocity", "spread", "speedspread", "gravity", "size", "sizeend", "color",
-                           "colorend", "intensity", "opacity", "opacityend", "map", "blending", "seed"}))
+                           "colorend", "intensity", "opacity", "opacityend", "map", "blending", "seed",
+                           "drag", "wander", "wanderspeed", "spin", "spinspread", "flutter", "landing", "floor"}))
+                return Access::ReadWrite;
+            break;
+        case Kind::Label:
+            if (one_of(p, {"text", "font", "size", "color", "opacity", "align", "billboard", "resolution"}))
                 return Access::ReadWrite;
             break;
         case Kind::Ambient:
@@ -123,13 +130,13 @@ Access access_of(Kind k, const std::string& p) {
             break;
         case Kind::Perspective:
             if (one_of(p, {"fov", "aspect", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
-                           "bloomradius", "aperture", "focus"}))
+                           "bloomradius", "aperture", "focus", "antialias", "samples"}))
                 return Access::ReadWrite;
             if (p == "projection") return Access::ReadOnly;
             break;
         case Kind::Orthographic:
             if (one_of(p, {"left", "right", "bottom", "top", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
-                           "bloomradius", "aperture", "focus"}))
+                           "bloomradius", "aperture", "focus", "antialias", "samples"}))
                 return Access::ReadWrite;
             if (p == "projection") return Access::ReadOnly;
             break;
@@ -335,7 +342,8 @@ void detach(int64_t handle, Object& o) {
 }  // namespace
 
 bool is_node(Kind k) {
-    return k == Kind::Scene || k == Kind::Group || k == Kind::Mesh || k == Kind::Emitter || is_camera(k) || is_light(k);
+    return k == Kind::Scene || k == Kind::Group || k == Kind::Mesh || k == Kind::Emitter || k == Kind::Label || is_camera(k) ||
+           is_light(k);
 }
 bool is_camera(Kind k) { return k == Kind::Perspective || k == Kind::Orthographic; }
 bool is_geometry(Kind k) {
@@ -365,7 +373,8 @@ const char* kind_name(Kind k) {
         case Kind::Geometry:     return "geometry";
         case Kind::Texture:      return "texture";
         case Kind::Emitter:      return "emitter";
-        case Kind::Ambient:      return "ambient";
+        case Kind::Label:        return "label";
+        case Kind::Ambient:     return "ambient";
         case Kind::Hemisphere:   return "hemisphere";
         case Kind::Directional:  return "directional";
         case Kind::Point:        return "point";
@@ -395,7 +404,7 @@ int64_t create(const std::string& kind, const char* fn) {
                                  Kind::Orthographic, Kind::Box, Kind::Sphere, Kind::Plane, Kind::Cylinder,
                                  Kind::Torus, Kind::Geometry, Kind::Basic, Kind::Normal, Kind::Ambient,
                                  Kind::Hemisphere, Kind::Directional, Kind::Point, Kind::Spot, Kind::Lambert,
-                                 Kind::Phong, Kind::Standard, Kind::Texture, Kind::Emitter};
+                                 Kind::Phong, Kind::Standard, Kind::Texture, Kind::Emitter, Kind::Label};
     for (Kind k : kinds) {
         if (kind == kind_name(k)) {
             auto o = std::make_unique<Object>();
@@ -404,6 +413,7 @@ int64_t create(const std::string& kind, const char* fn) {
                 case Kind::Sphere:   o->segments_a = 32; o->segments_b = 16; break;
                 case Kind::Cylinder: o->segments_a = 32; o->segments_b = 1; break;
                 case Kind::Torus:    o->radius2 = 0.4; o->segments_a = 12; o->segments_b = 48; break;
+                case Kind::Label:    o->size = 1; break;
                 default: break;
             }
             g_objects.push_back(std::move(o));
@@ -467,6 +477,7 @@ void set_instances(Object& o, const std::string& p, const Prop& v, const char* f
     }
     (places ? o.instances : o.instancecolors) = v.vector;
     o.instance_revision++;
+    if (places) o.places_revision++;
 }
 
 void set_own_array(Object& o, const std::string& p, const Prop& v, const char* fn) {
@@ -591,6 +602,12 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "size") { out = {&Object::size, 0, none, false}; return true; }
     if (p == "sizeend") { out = {&Object::sizeend, 0, none, false}; return true; }
     if (p == "opacityend") { out = {&Object::opacityend, 0, 1, false}; return true; }
+    if (p == "drag") { out = {&Object::drag, 0, 100, false}; return true; }
+    if (p == "wander") { out = {&Object::wander, 0, none, false}; return true; }
+    if (p == "wanderspeed") { out = {&Object::wanderspeed, 0, 100, false}; return true; }
+    if (p == "spin") { out = {&Object::spin, -36000, 36000, false}; return true; }
+    if (p == "spinspread") { out = {&Object::spinspread, 0, 1, false}; return true; }
+    if (p == "flutter") { out = {&Object::flutter, -36000, 36000, false}; return true; }
     return false;
 }
 
@@ -744,6 +761,35 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         return;
     }
     if (p == "color")      { vector_in(v, 3, o.color, p, fn); return; }
+    if (o.kind == Kind::Label) {
+        if (p == "text") {
+            if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
+            std::vector<uint32_t> letters;
+            if (!characters_of(v.text, letters)) fail(fn, quoted(p) + " is not valid UTF-8");
+            if (letters.size() > kMostLabelCharacters)
+                fail(fn, quoted(p) + " has more than " + std::to_string(kMostLabelCharacters) + " characters");
+            o.text = v.text;
+            return;
+        }
+        if (p == "font") {
+            if (v.type != Prop::Text) fail(fn, quoted(p) + " needs the path of a font file");
+            o.font = v.text;
+            return;
+        }
+        if (p == "align") {
+            if (v.type != Prop::Text || (v.text != "left" && v.text != "center" && v.text != "right"))
+                fail(fn, quoted(p) + " needs \"left\", \"center\" or \"right\"");
+            o.align = v.text == "center" ? 1 : v.text == "right" ? 2 : 0;
+            return;
+        }
+        if (p == "billboard") { o.billboard = bool_in(v, p, fn); return; }
+        if (p == "resolution") {
+            const double n = number_in(v, p, fn);
+            if (!(n >= 8 && n <= 256) || n != std::floor(n)) fail(fn, quoted(p) + " needs a whole number from 8 to 256");
+            o.resolution = (int)n;
+            return;
+        }
+    }
     if (o.kind == Kind::Emitter) {
         if (p == "map") {
             if (v.type != Prop::Text) fail(fn, quoted(p) + " of an emitter needs the path of a picture");
@@ -770,6 +816,13 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
             o.start = n;
             return;
         }
+        if (p == "floor") {
+            const double n = number_in(v, p, fn);
+            if (!std::isfinite(n)) fail(fn, quoted(p) + " needs a number");
+            o.floor_height = n;
+            return;
+        }
+        if (p == "landing") { o.landing = bool_in(v, p, fn); return; }
     }
     if (slot_of(p) >= 0) { set_map(o, slot_of(p), p, v, fn); return; }
     if (o.kind == Kind::Texture) { set_texture(o, p, v, fn); return; }
@@ -794,6 +847,18 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         if (v.type != Prop::Text || (v.text != "" && v.text != "reinhard" && v.text != "aces"))
             fail(fn, quoted(p) + " needs \"\", \"reinhard\" or \"aces\"");
         o.tonemap = v.text == "reinhard" ? 1 : v.text == "aces" ? 2 : 0;
+        return;
+    }
+    if (p == "antialias") {
+        if (v.type != Prop::Text || (v.text != "" && v.text != "fxaa" && v.text != "msaa"))
+            fail(fn, quoted(p) + " needs \"\", \"fxaa\" or \"msaa\"");
+        o.antialias = v.text == "fxaa" ? 1 : v.text == "msaa" ? 2 : 0;
+        return;
+    }
+    if (p == "samples") {
+        const double n = number_in(v, p, fn);
+        if (n != 2 && n != 4 && n != 8) fail(fn, quoted(p) + " needs 2, 4 or 8");
+        o.samples = (int)n;
         return;
     }
     if (p == "fog") {
@@ -849,6 +914,13 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "background") return vector_out(o.background, 3);
     if (p == "view") { Prop r; r.type = Prop::Text; r.text = view_name(o.view); return r; }
     if (p == "color")      return vector_out(o.color, 3);
+    if (o.kind == Kind::Label) {
+        if (p == "text") return text_out(o.text);
+        if (p == "font") return text_out(o.font);
+        if (p == "align") return text_out(o.align == 1 ? "center" : o.align == 2 ? "right" : "left");
+        if (p == "billboard") return bool_out(o.billboard);
+        if (p == "resolution") return handle_out(o.resolution);
+    }
     if (slot_of(p) >= 0) {
         const MapSlot& m = o.maps[slot_of(p)];
         return m.texture != 0 ? handle_out(m.texture) : text_out(m.path);
@@ -867,7 +939,11 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "burst") return number_out(o.burst);
     if (p == "seed")  return number_out(o.seed);
     if (p == "start") return number_out(o.start);
+    if (p == "floor") return number_out(o.floor_height);
+    if (p == "landing") return bool_out(o.landing);
     if (p == "tonemap") return text_out(o.tonemap == 1 ? "reinhard" : o.tonemap == 2 ? "aces" : "");
+    if (p == "antialias") return text_out(o.antialias == 1 ? "fxaa" : o.antialias == 2 ? "msaa" : "");
+    if (p == "samples") return number_out(o.samples);
     if (p == "fog") return text_out(o.fog == 1 ? "linear" : o.fog == 2 ? "exp2" : "");
     if (p == "normalscale") return number_out(o.normalscale);
     if (p == "fognear") return number_out(o.fognear);
@@ -981,7 +1057,7 @@ void instance_matrix(const double* nine, double m[16]) {
 bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geometry, double lo[3], double hi[3]) {
     const Shape& shape = shape_of(geometry);
     if (!shape.has_bounds || mesh.instances.empty()) return false;
-    if (mesh.box_instances != mesh.instance_revision || mesh.box_geometry != geometry_handle ||
+    if (mesh.box_instances != mesh.places_revision || mesh.box_geometry != geometry_handle ||
         mesh.box_shape != geometry.revision) {
         double centre[3], half[3];
         for (int axis = 0; axis < 3; axis++) {
@@ -998,7 +1074,7 @@ bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geo
                 mesh.box[3 + row] = i == 0 ? at + reach : std::max(mesh.box[3 + row], at + reach);
             }
         }
-        mesh.box_instances = mesh.instance_revision;
+        mesh.box_instances = mesh.places_revision;
         mesh.box_geometry = geometry_handle;
         mesh.box_shape = geometry.revision;
     }
@@ -1057,6 +1133,17 @@ void projection_matrix(const Object& cam, double m[16], const char* fn, double a
         m[14] = -(zf + zn) / d;
         m[15] = 1.0;
     }
+}
+
+void camera_matrices(const Object& camera, int64_t camera_handle, double aspect_for_zero,
+                     double projection[16], double view[16], const char* fn) {
+    projection_matrix(camera, projection, fn, aspect_for_zero);
+    double camera_world[16];
+    world_matrix(camera_handle, camera_world);
+    for (int i = 0; i < 16; i++)
+        if (!std::isfinite(projection[i]) || !std::isfinite(camera_world[i]))
+            fail(fn, "the camera's place or projection is not finite");
+    if (!mat4_invert(view, camera_world)) fail(fn, "the camera's transform cannot be inverted (a scale of 0)");
 }
 
 void mat4_multiply(double out[16], const double a[16], const double b[16]) {
@@ -1277,9 +1364,9 @@ std::vector<std::string> own_properties(Kind k) {
         case Kind::Scene:        return {"background", "view", "fog", "fogcolor", "fognear", "fogfar", "fogdensity"};
         case Kind::Texture:      return {"file", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"};
         case Kind::Perspective:  return {"fov", "aspect", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
-                           "bloomradius", "aperture", "focus"};
+                           "bloomradius", "aperture", "focus", "antialias", "samples"};
         case Kind::Orthographic: return {"left", "right", "bottom", "top", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
-                           "bloomradius", "aperture", "focus"};
+                           "bloomradius", "aperture", "focus", "antialias", "samples"};
         case Kind::Box:          return {"width", "height", "depth", "vertices", "triangles", "bounds"};
         case Kind::Sphere:       return {"radius", "widthsegments", "heightsegments", "vertices", "triangles", "bounds"};
         case Kind::Plane:        return {"width", "height", "widthsegments", "heightsegments", "vertices", "triangles", "bounds"};
@@ -1291,7 +1378,9 @@ std::vector<std::string> own_properties(Kind k) {
         case Kind::Hemisphere:   return {"color", "groundcolor", "intensity"};
         case Kind::Emitter:      return {"rate", "burst", "start", "duration", "life", "lifespread", "radius",
                            "velocity", "spread", "speedspread", "gravity", "size", "sizeend", "color",
-                           "colorend", "intensity", "opacity", "opacityend", "map", "blending", "seed"};
+                           "colorend", "intensity", "opacity", "opacityend", "map", "blending", "seed",
+                           "drag", "wander", "wanderspeed", "spin", "spinspread", "flutter", "landing", "floor"};
+        case Kind::Label:        return {"text", "font", "size", "color", "opacity", "align", "billboard", "resolution"};
         case Kind::Directional:  return {"color", "intensity", "target", "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowbox",
                                          "shadowfar"};
         case Kind::Point:        return {"color", "intensity", "distance", "decay"};

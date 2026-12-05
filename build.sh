@@ -192,7 +192,7 @@ if [ "$WANT_OPENGL" = "1" ]; then
     else
         LDFLAGS="$LDFLAGS -lGL"
     fi
-    OPENGL_SRC="src/opengl.cpp src/scene.cpp src/scene_core.cpp src/scene_shapes.cpp src/scene_file.cpp src/scene_gltf.cpp src/scene_model.cpp src/scene_font.cpp src/scene_tape.cpp src/scene_gl.cpp"
+    OPENGL_SRC="src/opengl.cpp src/scene.cpp src/scene_core.cpp src/scene_shapes.cpp src/scene_file.cpp src/scene_gltf.cpp src/scene_model.cpp src/scene_font.cpp src/scene_pick.cpp src/scene_tape.cpp src/scene_gl.cpp"
 fi
 
 # JOLT: PHYSICS.* on Jolt Physics, built into libs/jolt/out by tools/get_jolt.sh.

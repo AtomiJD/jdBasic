@@ -652,6 +652,7 @@ int64_t load_prefab(const Json& file, Made& made, const char* fn) {
             if (m.first == "kind") continue;
             if (m.first == "children") { children = &m.second; continue; }
             if (m.first == "lookat") fail(fn, "a node in a prefab has no member \"lookat\"");
+            if (m.first == "font" || (k == Kind::Emitter && m.first == "map")) check_picture(m.first, m.second, fn);
             if (k == Kind::Mesh && (m.first == "geometry" || m.first == "material")) {
                 const bool shape = m.first == "geometry";
                 const std::vector<int64_t>& list = shape ? made.geometries : made.materials;
@@ -732,7 +733,7 @@ void apply_entry(int64_t handle, const Json& entry, const std::function<int64_t(
         if (!skipped("positions")) set(handle, "positions", prop_of(*positions, "positions", fn), fn);
     for (const auto& m : entry.members) {
         if (skipped(m.first) || m.first == "positions") continue;
-        if (is_map_name(m.first) || m.first == "file") check_picture(m.first, m.second, fn);
+        if (is_map_name(m.first) || m.first == "file" || m.first == "font") check_picture(m.first, m.second, fn);
         if (is_map_name(m.first) && m.second.type == Json::Object) {
             const Json* n = m.second.member("texture");
             if (!n || m.second.members.size() != 1)

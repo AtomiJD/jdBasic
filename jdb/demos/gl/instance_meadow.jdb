@@ -1,6 +1,7 @@
 ' Instances demo - a meadow of 60000 blades of grass and 3000 flowers, each
 ' kind drawn by one mesh in one draw call, under a sun that throws shadows.
-' Left and Right turn the camera, ESC ends it.
+' Left and Right turn the camera, A cycles the anti-aliasing (off, fxaa,
+' msaa with 4 samples) and prints the GPU time of a frame, ESC ends it.
 ' Needs a build with GFX OPENGL.
 
 GL.WINDOW(1100, 700, "SCENE - instances")
@@ -49,12 +50,21 @@ SCENE.ADD(world, flower)
 DIM running AS BOOLEAN = TRUE
 DIM turn AS DOUBLE = 0
 DIM turning AS DOUBLE = 6
+DIM smoothing AS ARRAY = ["", "fxaa", "msaa"]
+DIM smoothingNo AS INTEGER = 0
 
 SUB OnKey(ev)
     DIM name$ AS STRING = UCASE$(ev[0]{"key"})
     IF name$ = "ESCAPE" THEN running = FALSE
     IF name$ = "LEFT" THEN turning = turning - 6
     IF name$ = "RIGHT" THEN turning = turning + 6
+    IF name$ = "A" THEN
+        DIM before AS MAP = SCENE.STATS()
+        PRINT "antialias "; CHR$(34); smoothing[smoothingNo]; CHR$(34); ": "; before{"gpu_ms"}; " ms of the GPU a frame"
+        smoothingNo = (smoothingNo + 1) MOD 3
+        SCENE.SET(eye, "antialias", smoothing[smoothingNo])
+        PRINT "now "; CHR$(34); smoothing[smoothingNo]; CHR$(34)
+    ENDIF
 ENDSUB
 
 SUB OnQuit(ev)

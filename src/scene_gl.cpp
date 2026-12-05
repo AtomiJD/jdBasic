@@ -1,6 +1,7 @@
 #ifdef OPENGL
 #include "scene_gl.h"
 #include "scene_core.h"
+#include "scene_font.h"
 #include "errors.h"
 
 #include <SDL3/SDL.h>
@@ -17,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -94,6 +96,18 @@ extern uint64_t gl_context_generation();
 #ifndef GL_DEPTH_COMPONENT24
 #define GL_DEPTH_COMPONENT24 0x81A6
 #endif
+#ifndef GL_MAX_SAMPLES
+#define GL_MAX_SAMPLES 0x8D57
+#endif
+#ifndef GL_R8
+#define GL_R8 0x8229
+#endif
+#ifndef GL_RED
+#define GL_RED 0x1903
+#endif
+#ifndef GL_TEXTURE_MAX_LEVEL
+#define GL_TEXTURE_MAX_LEVEL 0x813D
+#endif
 
 namespace scene {
 
@@ -160,6 +174,9 @@ struct GlFunctions {
     void   (APIENTRY *BeginQuery)(GLenum, GLuint);
     void   (APIENTRY *EndQuery)(GLenum);
     void   (APIENTRY *GetQueryObjectui64v)(GLuint, GLenum, uint64_t*);
+    // Drawing with samples; without them "msaa" falls back to "fxaa".
+    void   (APIENTRY *RenderbufferStorageMultisample)(GLenum, GLsizei, GLenum, GLsizei, GLsizei);
+    void   (APIENTRY *BlitFramebuffer)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
 };
 
 GlFunctions gl;
@@ -225,9 +242,15 @@ struct LensStep {
 
 struct LensTarget {
     LensStep scene, sharp, down[kLensLevels], up[kLensLevels];
-    GLuint depth = 0, vao = 0, blur = 0, smaller = 0, wider = 0, last = 0;
+    GLuint depth = 0, vao = 0, blur = 0, smaller = 0, wider = 0, last = 0, fxaa = 0;
     int width = 0, height = 0, levels = 0;
     bool floats = false, ready = false;
+    // The picture after the last step in 8 bits, which FXAA reads.
+    LensStep shown;
+    // The picture with samples that "msaa" draws into, resolved into `scene`.
+    GLuint many = 0, many_color = 0, many_depth = 0;
+    int many_width = 0, many_height = 0, many_samples = 0;
+    bool many_floats = false;
 };
 
 // The records of an emitter's particles: the burst first, then the stream,
@@ -241,7 +264,51 @@ struct GpuEmitter {
 struct ParticleProgram {
     GLuint id = 0;
     GLint u_world = -1, u_view = -1, u_proj = -1, u_now = -1, u_gravity = -1, u_from = -1, u_to = -1, u_how = -1;
+    GLint u_move = -1, u_turn = -1;
     GLint u_fog = -1, u_fog_color = -1, u_map = -1;
+};
+
+// One glyph of an atlas: its step, and where its picture is.
+struct LabelGlyph {
+    bool drawn = false;          // has a picture in the atlas
+    double advance = 0;          // in parts of the em
+    float box[4] = {0, 0, 0, 0};   // left, bottom, right, top in parts of the em
+    float cell[4] = {0, 0, 0, 0};  // the same corners in pixels of the atlas
+    std::string why_not;         // why a glyph with an outline has no picture
+};
+
+// The distance pictures of the glyphs of one font file at one resolution,
+// 1 byte for each pixel, row 0 at the bottom.
+struct GlyphAtlas {
+    GLuint texture = 0;
+    int width = 0, height = 0;
+    std::vector<uint8_t> pixels;
+    int shelf_x = 0, shelf_y = 0, shelf_h = 0;
+    std::unordered_map<uint32_t, LabelGlyph> glyphs;
+    // Glyphs that found no room since the atlas was emptied, with their steps.
+    std::unordered_map<uint32_t, double> no_room;
+    uint64_t generation = 0, last_frame = 0, emptied_frame = 0;
+};
+
+// The letters of a label as one record for each: box and cell.
+struct GpuLabel {
+    GLuint vao = 0, buffer = 0;
+    std::string made_for;
+    uint64_t generation = 0;
+    GLsizei count = 0;
+    bool unfinished = false;  // letters wait for a later drawing
+    std::vector<std::string> warnings;
+};
+
+struct LabelProgram {
+    GLuint id = 0;
+    GLint u_model_view = -1, u_proj = -1, u_how = -1, u_atlas = -1, u_color = -1, u_fog = -1, u_fog_color = -1, u_map = -1;
+};
+
+// A font file that could not be read, and the drawing that tried it.
+struct FontFailure {
+    uint64_t frame = 0;
+    std::string why;
 };
 
 // What lives in one GL context. It is rebuilt when another context is current.
@@ -261,6 +328,10 @@ struct Context {
     std::unordered_map<int64_t, GpuEmitter> emitters;
     std::unordered_map<int64_t, GpuInstances> instances;
     ParticleProgram particles;
+    std::unordered_map<std::string, GlyphAtlas> atlases;  // by font file and resolution
+    std::unordered_map<int64_t, GpuLabel> labels;
+    std::unordered_map<std::string, FontFailure> font_failures;
+    LabelProgram label_program;
     GLuint checker = 0;
     GLuint timer = 0;
     bool timer_waits = false;
@@ -461,6 +532,7 @@ void load_functions(const char* fn) {
     #undef LOAD
     #define LOAD_IF_THERE(name) gl.name = (decltype(gl.name))SDL_GL_GetProcAddress("gl" #name);
     LOAD_IF_THERE(GenQueries) LOAD_IF_THERE(BeginQuery) LOAD_IF_THERE(EndQuery) LOAD_IF_THERE(GetQueryObjectui64v)
+    LOAD_IF_THERE(RenderbufferStorageMultisample) LOAD_IF_THERE(BlitFramebuffer)
     #undef LOAD_IF_THERE
 }
 
@@ -697,6 +769,13 @@ void drop_freed_geometries() {
         gl.DeleteVertexArrays(1, &it->second.vao);
         gl.DeleteBuffers(1, &it->second.buffer);
         it = g_context.emitters.erase(it);
+    }
+    for (auto it = g_context.labels.begin(); it != g_context.labels.end();) {
+        const Object* o = find(it->first);
+        if (o && o->kind == Kind::Label) { ++it; continue; }
+        gl.DeleteVertexArrays(1, &it->second.vao);
+        gl.DeleteBuffers(1, &it->second.buffer);
+        it = g_context.labels.erase(it);
     }
 }
 
@@ -935,6 +1014,16 @@ void close_textures() {
         g_stats.texture_bytes += it->second.bytes;
         ++it;
     }
+    const size_t kKeptAtlases = 16;
+    for (auto it = g_context.atlases.begin(); it != g_context.atlases.end();) {
+        if (g_context.atlases.size() > kKeptAtlases && it->second.last_frame != g_frame) {
+            if (it->second.texture) glDeleteTextures(1, &it->second.texture);
+            it = g_context.atlases.erase(it);
+            continue;
+        }
+        g_stats.texture_bytes += (int64_t)it->second.width * it->second.height;
+        ++it;
+    }
 }
 
 // One drawing, from the first clear to the last mesh: it resets the stats,
@@ -990,6 +1079,17 @@ double current_aspect() {
     int w = 0, h = 0;
     if (!window || !SDL_GetWindowSizeInPixels(window, &w, &h) || h <= 0) return 0;
     return (double)w / (double)h;
+}
+
+// The window's size in the coordinates its mouse events carry.
+bool current_size(double& width, double& height) {
+    if (!gl_is_active()) return false;
+    SDL_Window* window = SDL_GL_GetCurrentWindow();
+    int w = 0, h = 0;
+    if (!window || !SDL_GetWindowSize(window, &w, &h) || w <= 0 || h <= 0) return false;
+    width = w;
+    height = h;
+    return true;
 }
 
 // ── lit materials ────────────────────────────────────────────────────
@@ -2036,14 +2136,94 @@ void make_shadows(int64_t root) {
 const char* kParticleVertex =
     "layout(location = 0) in vec4 aBorn;\n"
     "layout(location = 1) in vec4 aGo;\n"
+    "layout(location = 2) in vec4 aTurn;\n"
     "uniform mat4 uWorld;\n"
     "uniform mat4 uView;\n"
     "uniform mat4 uProj;\n"
     "uniform vec4 uNow;\n"
     "uniform vec4 uGravity;\n"
+    "uniform vec4 uMove;\n"
+    "uniform vec4 uTurn;\n"
     "out vec2 vUv;\n"
     "out float vShare;\n"
     "out float vDepth;\n"
+    // E and G of the flight at the age a: what the start velocity and gravity
+    // are multiplied with; a short series where drag * a is small.
+    "vec2 slowed(float a) {\n"
+    "    float k = uMove.x;\n"
+    "    if (k <= 0.0) return vec2(a, 0.5 * a * a);\n"
+    "    float x = k * a;\n"
+    "    if (x < 0.1) {\n"
+    "        float e = 1.0 - x * (1.0 / 2.0 - x * (1.0 / 6.0 - x * (1.0 / 24.0 - x * (1.0 / 120.0 - x / 720.0))));\n"
+    "        float g = 1.0 / 2.0 - x * (1.0 / 6.0 - x * (1.0 / 24.0 - x * (1.0 / 120.0 - x * (1.0 / 720.0 - x / 5040.0))));\n"
+    "        return vec2(a * e, a * a * g);\n"
+    "    }\n"
+    "    float e = (1.0 - exp(-x)) / k;\n"
+    "    return vec2(e, (a - e) / k);\n"
+    "}\n"
+    // The age at which the flight, of world height y0 and upward speed vy at
+    // birth, comes down onto the floor before `life`, or -1. The height turns
+    // at most once; on its falling part Newton steps from the side where the
+    // curve bends away converge without overshooting.
+    "float landingAge(float y0, float vy, float life) {\n"
+    "    float k = uMove.x;\n"
+    "    float g = uGravity.y;\n"
+    "    float f = uMove.y;\n"
+    "    float bend = g - k * vy;\n"
+    "    float lo = 0.0;\n"
+    "    float hi = life;\n"
+    "    float r = g != 0.0 ? k * vy / g : 0.0;\n"
+    "    float top = g == 0.0 ? 0.0 : abs(r) < 0.001 ? -vy / g * (1.0 + r * (0.5 + r / 3.0)) : log(1.0 - r) / k;\n"
+    "    if (bend < 0.0) {\n"
+    "        if (vy > 0.0) {\n"
+    "            if (g >= 0.0) return -1.0;\n"
+    "            lo = top;\n"
+    "        }\n"
+    "    } else if (bend > 0.0) {\n"
+    "        if (vy >= 0.0) return -1.0;\n"
+    "        if (g > 0.0) hi = min(hi, top);\n"
+    "    } else if (vy >= 0.0) {\n"
+    "        return -1.0;\n"
+    "    }\n"
+    "    if (!(lo < hi)) return -1.0;\n"
+    "    vec2 s = slowed(lo);\n"
+    "    if (y0 + vy * s.x + g * s.y < f) return -1.0;\n"
+    // Born on the floor and going down from the start: it lies from its birth.
+    "    if (lo == 0.0 && y0 - f <= 1e-6 * max(1.0, abs(f)) && (vy < 0.0 || (vy == 0.0 && g < 0.0))) return 0.0;\n"
+    "    s = slowed(hi);\n"
+    "    if (y0 + vy * s.x + g * s.y > f) return -1.0;\n"
+    "    float a = bend < 0.0 ? hi : lo;\n"
+    "    for (int i = 0; i < 40; i++) {\n"
+    "        s = slowed(a);\n"
+    "        float fall = vy * exp(-k * a) + g * s.x;\n"
+    "        if (!(fall < 0.0)) break;\n"
+    "        float next = clamp(a - (y0 + vy * s.x + g * s.y - f) / fall, lo, hi);\n"
+    "        if (next == a) break;\n"
+    "        a = next;\n"
+    "    }\n"
+    "    return a;\n"
+    "}\n"
+    "uint mixBits(uint x) {\n"
+    "    x ^= x >> 16;\n"
+    "    x *= 0x7FEB352Du;\n"
+    "    x ^= x >> 15;\n"
+    "    x *= 0x846CA68Bu;\n"
+    "    x ^= x >> 16;\n"
+    "    return x;\n"
+    "}\n"
+    // The wander at the age a: per axis two sines of their own phase, 0 at birth.
+    "vec3 drift(float a) {\n"
+    "    uint key = floatBitsToUint(aTurn.w) ^ (floatBitsToUint(aTurn.z) * 0x9E3779B9u);\n"
+    "    float w1 = 6.2831853 * uTurn.w * a;\n"
+    "    float w2 = 1.618 * w1;\n"
+    "    vec3 d = vec3(0.0);\n"
+    "    for (int j = 0; j < 3; j++) {\n"
+    "        float p = 6.2831853 * float(mixBits(key + uint(2 * j)) >> 8u) / 16777216.0;\n"
+    "        float q = 6.2831853 * float(mixBits(key + uint(2 * j + 1)) >> 8u) / 16777216.0;\n"
+    "        d[j] = sin(w1 + p) - sin(p) + sin(w2 + q) - sin(q);\n"
+    "    }\n"
+    "    return d * (0.25 * uMove.w);\n"
+    "}\n"
     "void main() {\n"
     "    float age = uNow.x - aBorn.w;\n"
     "    vUv = vec2(0.0);\n"
@@ -2056,10 +2236,34 @@ const char* kParticleVertex =
     "    int id = gl_VertexID;\n"
     "    vec2 corner = vec2((id == 1 || id == 2 || id == 4) ? 1.0 : 0.0, (id == 2 || id == 4 || id == 5) ? 1.0 : 0.0);\n"
     "    vShare = age / aGo.w;\n"
-    "    vec4 place = uWorld * vec4(aBorn.xyz + aGo.xyz * age, 1.0);\n"
-    "    place.xyz += uGravity.xyz * (0.5 * age * age);\n"
+    "    float flown = age;\n"
+    "    bool lies = false;\n"
+    "    if (uMove.z > 0.5) {\n"
+    "        float landed = landingAge((uWorld * vec4(aBorn.xyz, 1.0)).y, (uWorld * vec4(aGo.xyz, 0.0)).y, aGo.w);\n"
+    "        if (landed >= 0.0 && age >= landed) {\n"
+    "            lies = true;\n"
+    "            flown = landed;\n"
+    "        }\n"
+    "    }\n"
+    "    vec2 s = slowed(flown);\n"
+    "    vec4 place = uWorld * vec4(aBorn.xyz + aGo.xyz * s.x, 1.0);\n"
+    "    place.xyz += uGravity.xyz * s.y;\n"
+    "    if (uMove.w > 0.0 && uTurn.w > 0.0) place.xyz += drift(flown);\n"
+    "    vec2 side = (corner - 0.5) * mix(uNow.y, uNow.z, vShare);\n"
+    "    if (uTurn.x != 0.0 || uTurn.y != 0.0 || uTurn.z != 0.0) {\n"
+    "        float angle = 6.2831853 * uTurn.y * aTurn.x + uTurn.x * (1.0 - 2.0 * uTurn.y * aTurn.y) * flown;\n"
+    "        if (uTurn.z != 0.0 && !lies)\n"
+    "            side.x *= cos(6.2831853 * uTurn.y * aTurn.z + uTurn.z * (1.0 - uTurn.y * aTurn.w) * flown);\n"
+    "        float c = cos(angle);\n"
+    "        float n = sin(angle);\n"
+    "        side = vec2(side.x * c - side.y * n, side.x * n + side.y * c);\n"
+    "    }\n"
+    "    if (lies) {\n"
+    "        place.y = uMove.y;\n"
+    "        place.xyz += vec3(side.x, 0.0, -side.y);\n"
+    "    }\n"
     "    vec4 seen = uView * place;\n"
-    "    seen.xy += (corner - 0.5) * mix(uNow.y, uNow.z, vShare);\n"
+    "    if (!lies) seen.xy += side;\n"
     "    vDepth = -seen.z;\n"
     "    vUv = corner;\n"
     "    gl_Position = uProj * seen;\n"
@@ -2093,7 +2297,7 @@ const char* kParticleFragment =
     "}\n";
 
 const int64_t kMostInEmitter = 200000, kMostParticles = 1000000;
-const int kParticleFloats = 8;
+const int kParticleFloats = 12;
 
 uint64_t mixed(uint64_t x) {
     x += 0x9E3779B97F4A7C15ull;
@@ -2108,12 +2312,19 @@ double drawn(uint64_t seed, uint64_t number, uint64_t which) {
     return (double)(x >> 11) * (1.0 / 9007199254740992.0);
 }
 
+// The number `which` (0 to 3) of the second set of a particle, for turning:
+// 24 bits, so that a float holds it exactly.
+float drawn_turn(uint64_t seed, uint64_t number, uint64_t which) {
+    const uint64_t x = mixed(mixed(seed ^ 0xD1B54A32D192ED03ull) ^ mixed(number * 4u + which + 0x2Bull));
+    return (float)(x >> 40) * (1.0f / 16777216.0f);
+}
+
 double life_of(const Object& e, uint64_t number) {
     return e.life * (1.0 - e.lifespread * drawn((uint64_t)e.seed, number, 3));
 }
 
 // What a particle is born with: its place, the time of its birth after
-// "start", its velocity and its life.
+// "start", its velocity, its life and its four numbers for turning.
 void particle_record(const Object& e, uint64_t number, double born, float out[kParticleFloats]) {
     const uint64_t seed = (uint64_t)e.seed;
     const double two_pi = 6.283185307179586;
@@ -2142,6 +2353,7 @@ void particle_record(const Object& e, uint64_t number, double born, float out[kP
     for (int i = 0; i < 3; i++)
         out[4 + i] = (float)(fast * (w[i] * cos_off + (u[i] * std::cos(around) + t[i] * std::sin(around)) * sin_off));
     out[7] = (float)life_of(e, number);
+    for (int i = 0; i < 4; i++) out[8 + i] = drawn_turn(seed, number, (uint64_t)i);
 }
 
 void particle_program(const char* fn) {
@@ -2153,6 +2365,8 @@ void particle_program(const char* fn) {
     p.u_proj = gl.GetUniformLocation(p.id, "uProj");
     p.u_now = gl.GetUniformLocation(p.id, "uNow");
     p.u_gravity = gl.GetUniformLocation(p.id, "uGravity");
+    p.u_move = gl.GetUniformLocation(p.id, "uMove");
+    p.u_turn = gl.GetUniformLocation(p.id, "uTurn");
     p.u_from = gl.GetUniformLocation(p.id, "uFrom");
     p.u_to = gl.GetUniformLocation(p.id, "uTo");
     p.u_how = gl.GetUniformLocation(p.id, "uHow");
@@ -2224,7 +2438,7 @@ void draw_emitter(int64_t handle, const Object& e, const double world[16], const
         gl.BindVertexArray(g.vao);
         gl.BindBuffer(GL_ARRAY_BUFFER, g.buffer);
         const GLsizei stride = (GLsizei)(kParticleFloats * sizeof(float));
-        for (GLuint at = 0; at < 2; at++) {
+        for (GLuint at = 0; at < 3; at++) {
             gl.EnableVertexAttribArray(at);
             gl.VertexAttribPointer(at, 4, GL_FLOAT, GL_FALSE, stride, (const void*)(size_t)(at * 4 * sizeof(float)));
             gl.VertexAttribDivisor(at, 1);
@@ -2272,6 +2486,10 @@ void draw_emitter(int64_t handle, const Object& e, const double world[16], const
     gl.UniformMatrix4fv(p.u_proj, 1, GL_FALSE, projection_f);
     gl.Uniform4f(p.u_now, (GLfloat)now, (GLfloat)e.size, (GLfloat)e.sizeend, 0);
     gl.Uniform4f(p.u_gravity, (GLfloat)e.gravity[0], (GLfloat)e.gravity[1], (GLfloat)e.gravity[2], 0);
+    const double radians = 3.141592653589793 / 180.0;
+    gl.Uniform4f(p.u_move, (GLfloat)e.drag, (GLfloat)e.floor_height, e.landing ? 1.0f : 0.0f, (GLfloat)e.wander);
+    gl.Uniform4f(p.u_turn, (GLfloat)(e.spin * radians), (GLfloat)e.spinspread, (GLfloat)(e.flutter * radians),
+                 (GLfloat)e.wanderspeed);
     const double bright = e.intensity / 255.0;
     gl.Uniform4f(p.u_from, (GLfloat)(e.color[0] * bright), (GLfloat)(e.color[1] * bright), (GLfloat)(e.color[2] * bright),
                  (GLfloat)e.opacity);
@@ -2299,11 +2517,551 @@ void draw_emitter(int64_t handle, const Object& e, const double world[16], const
     gl.Uniform4f(p.u_how, has_map ? 1.0f : 0.0f, g_most, e.additive ? 1.0f : 0.0f, 0);
     if (e.additive) glBlendFunc(GL_ONE, GL_ONE);
     else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    // Lying squares are pulled a few depth steps nearer than a ground at the floor.
+    if (e.landing) {
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(-1.0f, -4.0f);
+    }
     gl.DrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei)g.slots);
+    if (e.landing) {
+        glPolygonOffset(0.0f, 0.0f);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+    }
     if (has_map) gl.BindSampler(0, 0);
     g_stats.particles += alive;
     g_stats.draw_calls++;
     g_stats.triangles += alive * 2;
+}
+
+// ── labels ───────────────────────────────────────────────────────────
+
+const char* kLabelVertex =
+    "layout(location = 0) in vec4 aBox;\n"
+    "layout(location = 1) in vec4 aCell;\n"
+    "uniform mat4 uModelView;\n"
+    "uniform mat4 uProj;\n"
+    "uniform vec4 uHow;\n"
+    "uniform vec4 uAtlas;\n"
+    "out vec2 vUv;\n"
+    "out vec2 vTexel;\n"
+    "out float vDepth;\n"
+    "void main() {\n"
+    "    int id = gl_VertexID;\n"
+    "    vec2 corner = vec2((id == 1 || id == 2 || id == 4) ? 1.0 : 0.0, (id == 2 || id == 4 || id == 5) ? 1.0 : 0.0);\n"
+    "    vec2 p = mix(aBox.xy, aBox.zw, corner) * uHow.yz;\n"
+    "    vec4 seen;\n"
+    "    if (uHow.x > 0.5) {\n"
+    "        seen = uModelView * vec4(0.0, 0.0, 0.0, 1.0);\n"
+    "        seen.xy += p;\n"
+    "    } else {\n"
+    "        seen = uModelView * vec4(p, 0.0, 1.0);\n"
+    "    }\n"
+    "    vDepth = -seen.z;\n"
+    "    vTexel = mix(aCell.xy, aCell.zw, corner);\n"
+    "    vUv = vTexel / uAtlas.xy;\n"
+    "    gl_Position = uProj * seen;\n"
+    "}\n";
+
+// uAtlas: width and height of the atlas, the distances a byte spans in its pixels.
+// The coverage runs from 0 to 1 across one pixel of the drawing at the outline.
+const char* kLabelFragment =
+    "in vec2 vUv;\n"
+    "in vec2 vTexel;\n"
+    "in float vDepth;\n"
+    "uniform sampler2D uMap;\n"
+    "uniform vec4 uAtlas;\n"
+    "uniform vec4 uColor;\n"
+    "uniform vec4 uFog;\n"
+    "uniform vec4 uFogColor;\n"
+    "out vec4 fragColor;\n"
+    "float fogShare(float d) {\n"
+    "    if (uFog.x < 0.5) return 0.0;\n"
+    "    if (uFog.x < 1.5) return clamp((d - uFog.y) / (uFog.z - uFog.y), 0.0, 1.0);\n"
+    "    float e = uFog.w * d;\n"
+    "    return 1.0 - exp(-e * e);\n"
+    "}\n"
+    "void main() {\n"
+    "    float inside = (texture(uMap, vUv).r - 0.5) * uAtlas.z;\n"
+    "    float per = max(0.5 * (length(dFdx(vTexel)) + length(dFdy(vTexel))), 1e-4);\n"
+    "    float a = uColor.a * clamp(inside / per + 0.5, 0.0, 1.0);\n"
+    "    if (a <= 0.0) discard;\n"
+    "    fragColor = vec4(mix(uColor.rgb, uFogColor.rgb, fogShare(vDepth)), a);\n"
+    "}\n";
+
+const int kAtlasStart = 512, kAtlasMost = 4096;
+// A glyph larger than this many em on a side gets no picture.
+const double kMostGlyphEm = 4;
+uint64_t g_atlas_serial = 0;
+
+void label_program(const char* fn) {
+    LabelProgram& p = g_context.label_program;
+    if (p.id) return;
+    p.id = link_program(kLabelVertex, kLabelFragment, fn);
+    p.u_model_view = gl.GetUniformLocation(p.id, "uModelView");
+    p.u_proj = gl.GetUniformLocation(p.id, "uProj");
+    p.u_how = gl.GetUniformLocation(p.id, "uHow");
+    p.u_atlas = gl.GetUniformLocation(p.id, "uAtlas");
+    p.u_color = gl.GetUniformLocation(p.id, "uColor");
+    p.u_fog = gl.GetUniformLocation(p.id, "uFog");
+    p.u_fog_color = gl.GetUniformLocation(p.id, "uFogColor");
+    p.u_map = gl.GetUniformLocation(p.id, "uMap");
+}
+
+// The pixels between the two given ones, a byte each, into the bound texture.
+void upload_red(int x, int y, int w, int h, const uint8_t* texels, bool whole) {
+    GLint alignment_before = 4;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment_before);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    if (whole) glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, texels);
+    else glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_RED, GL_UNSIGNED_BYTE, texels);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment_before);
+}
+
+// Makes the texture of an atlas from its pixels, in the size it has now.
+void atlas_texture(GlyphAtlas& a) {
+    if (!a.texture) glGenTextures(1, &a.texture);
+    gl.ActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, a.texture);
+    upload_red(0, 0, a.width, a.height, a.pixels.data(), true);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+}
+
+// Empties an atlas: no glyph, all pixels far outside, a new generation.
+void empty_atlas(GlyphAtlas& a, int side) {
+    a.glyphs.clear();
+    a.no_room.clear();
+    a.width = a.height = side;
+    a.pixels.assign((size_t)side * (size_t)side, 0);
+    a.shelf_x = a.shelf_y = a.shelf_h = 0;
+    a.generation = ++g_atlas_serial;
+    atlas_texture(a);
+}
+
+// A place for a cell of w x h pixels with a free pixel to its right and above
+// it; the atlas doubles while it can. False when there is none.
+bool place_cell(GlyphAtlas& a, int w, int h, int& x, int& y) {
+    for (;;) {
+        if (a.shelf_x + w + 1 > a.width) {
+            a.shelf_y += a.shelf_h + 1;
+            a.shelf_x = 0;
+            a.shelf_h = 0;
+        }
+        if (w + 1 <= a.width && a.shelf_y + h + 1 <= a.height) {
+            x = a.shelf_x;
+            y = a.shelf_y;
+            a.shelf_x += w + 1;
+            a.shelf_h = std::max(a.shelf_h, h);
+            return true;
+        }
+        if (a.width >= kAtlasMost) return false;
+        const int side = a.width * 2;
+        std::vector<uint8_t> bigger((size_t)side * (size_t)side, 0);
+        for (int row = 0; row < a.height; row++)
+            std::memcpy(&bigger[(size_t)row * (size_t)side], &a.pixels[(size_t)row * (size_t)a.width], (size_t)a.width);
+        a.pixels.swap(bigger);
+        a.width = a.height = side;
+        atlas_texture(a);
+    }
+}
+
+// The squared distance from each place of a line to the nearest place whose
+// f is 0: the lower envelope of the parabolas (q - r)^2 + f[r], in one pass.
+// f is read `stride` apart, `out` is written one after the other.
+void distance_line(const double* f, int n, size_t stride, double* out, std::vector<int>& v, std::vector<double>& z) {
+    const double kUnreached = 1e20;
+    v.assign((size_t)n, 0);
+    z.assign((size_t)n + 1, 0);
+    int k = 0;
+    z[0] = -kUnreached;
+    z[1] = kUnreached;
+    for (int q = 1; q < n; q++) {
+        const double fq = f[(size_t)q * stride] + (double)q * q;
+        double s = 0;
+        for (;;) {
+            const int r = v[(size_t)k];
+            s = (fq - (f[(size_t)r * stride] + (double)r * r)) / (2.0 * (q - r));
+            if (s > z[(size_t)k] || k == 0) break;
+            k--;
+        }
+        k++;
+        v[(size_t)k] = q;
+        z[(size_t)k] = s;
+        z[(size_t)k + 1] = kUnreached;
+    }
+    k = 0;
+    for (int q = 0; q < n; q++) {
+        while (z[(size_t)k + 1] < q) k++;
+        const int r = v[(size_t)k];
+        out[q] = (double)(q - r) * (q - r) + f[(size_t)r * stride];
+    }
+}
+
+// Squared distances on a grid of w x h to the nearest place where `grid` is 0;
+// the grid holds 0 or a large number and is overwritten.
+void distance_grid(std::vector<double>& grid, int w, int h) {
+    std::vector<int> v;
+    std::vector<double> z, line((size_t)std::max(w, h));
+    for (int x = 0; x < w; x++) {
+        distance_line(&grid[(size_t)x], h, (size_t)w, line.data(), v, z);
+        for (int y = 0; y < h; y++) grid[(size_t)y * (size_t)w + (size_t)x] = line[(size_t)y];
+    }
+    for (int y = 0; y < h; y++) {
+        double* row = &grid[(size_t)y * (size_t)w];
+        distance_line(row, w, 1, line.data(), v, z);
+        std::memcpy(row, line.data(), (size_t)w * sizeof(double));
+    }
+}
+
+// The distance picture of a glyph with `per_em` pixels per em: each byte is
+// 0.5 + distance / (2 * spread), distances in its pixels, above 0.5 inside.
+// The outline is filled by the non-zero rule on a finer grid and measured
+// there. False with the reason when the glyph is too large.
+bool glyph_field(const GlyphOutline& outline, int per_em, int spread, LabelGlyph& out, std::vector<uint8_t>& field,
+                 int& w, int& h, std::string& why) {
+    double lo[2] = {0, 0}, hi[2] = {0, 0};
+    bool any = false;
+    for (const auto& c : outline.contours)
+        for (const auto& p : c)
+            for (int axis = 0; axis < 2; axis++) {
+                lo[axis] = any ? std::min(lo[axis], p[axis]) : p[axis];
+                hi[axis] = any ? std::max(hi[axis], p[axis]) : p[axis];
+                if (axis == 1) any = true;
+            }
+    if (!any) return true;
+    if (!(hi[0] - lo[0] <= kMostGlyphEm) || !(hi[1] - lo[1] <= kMostGlyphEm)) {
+        why = "it is more than " + std::to_string((int)kMostGlyphEm) + " em wide or high";
+        return false;
+    }
+    const int x0 = (int)std::floor(lo[0] * per_em) - spread - 1, y0 = (int)std::floor(lo[1] * per_em) - spread - 1;
+    const int x1 = (int)std::ceil(hi[0] * per_em) + spread + 1, y1 = (int)std::ceil(hi[1] * per_em) + spread + 1;
+    w = x1 - x0;
+    h = y1 - y0;
+    const int fine = std::max(1, std::min(4, 256 / per_em));
+    const int fw = w * fine, fh = h * fine;
+    const double scale = (double)per_em * fine;
+
+    // The edges of the outline in pixels of the fine grid, the place of pixel (i, j) at (i + 0.5, j + 0.5).
+    struct Edge { double ax, ay, bx, by; };
+    std::vector<Edge> edges;
+    for (const auto& c : outline.contours)
+        for (size_t i = 0; i < c.size(); i++) {
+            const auto& a = c[i];
+            const auto& b = c[(i + 1) % c.size()];
+            edges.push_back({a[0] * scale - (double)x0 * fine, a[1] * scale - (double)y0 * fine,
+                             b[0] * scale - (double)x0 * fine, b[1] * scale - (double)y0 * fine});
+        }
+    std::vector<uint8_t> inside((size_t)fw * (size_t)fh, 0);
+    std::vector<std::pair<double, int>> crossings;
+    for (int j = 0; j < fh; j++) {
+        const double y = j + 0.5;
+        crossings.clear();
+        for (const Edge& e : edges) {
+            if ((e.ay <= y) == (e.by <= y)) continue;
+            const double x = e.ax + (y - e.ay) * (e.bx - e.ax) / (e.by - e.ay);
+            crossings.push_back({x, e.by > e.ay ? 1 : -1});
+        }
+        std::sort(crossings.begin(), crossings.end());
+        int winding = 0;
+        for (size_t k = 0; k + 1 < crossings.size(); k++) {
+            winding += crossings[k].second;
+            if (winding == 0) continue;
+            const int from = std::max(0, (int)std::ceil(crossings[k].first - 0.5));
+            const int to = std::min(fw - 1, (int)std::ceil(crossings[k + 1].first - 0.5) - 1);
+            for (int i = from; i <= to; i++) inside[(size_t)j * (size_t)fw + (size_t)i] = 1;
+        }
+    }
+    const double kUnreached = 1e20;
+    std::vector<double> to_inside(inside.size()), to_outside(inside.size());
+    for (size_t p = 0; p < inside.size(); p++) {
+        to_inside[p] = inside[p] ? 0 : kUnreached;
+        to_outside[p] = inside[p] ? kUnreached : 0;
+    }
+    distance_grid(to_inside, fw, fh);
+    distance_grid(to_outside, fw, fh);
+
+    field.assign((size_t)w * (size_t)h, 0);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            double sum = 0;
+            for (int j = 0; j < fine; j++)
+                for (int i = 0; i < fine; i++) {
+                    const size_t p = (size_t)(y * fine + j) * (size_t)fw + (size_t)(x * fine + i);
+                    sum += inside[p] ? std::sqrt(to_outside[p]) - 0.5 : 0.5 - std::sqrt(to_inside[p]);
+                }
+            const double d = sum / ((double)fine * fine) / fine;
+            const double v = std::max(0.0, std::min(1.0, 0.5 + d / (2.0 * spread)));
+            field[(size_t)y * (size_t)w + (size_t)x] = (uint8_t)std::lround(v * 255.0);
+        }
+    out.box[0] = (float)((double)x0 / per_em);
+    out.box[1] = (float)((double)y0 / per_em);
+    out.box[2] = (float)((double)x1 / per_em);
+    out.box[3] = (float)((double)y1 / per_em);
+    out.drawn = true;
+    return true;
+}
+
+int spread_of(int per_em) { return std::max(2, per_em / 8); }
+
+// The glyph of an atlas, drawn into it the first time it is asked for.
+// nullptr when the atlas has no room for it (`full`) or the drawing has
+// drawn its share of new letters (`later`); `step` is its step then.
+// What the letters newly drawn into atlases in one drawing may cost: for
+// each its corners times its rows plus its pixels.
+const double kMostRasterWork = 5e8;
+// The most atlases a GL context holds.
+const size_t kMostAtlases = 32;
+uint64_t g_raster_frame = 0;
+double g_raster_work = 0;
+
+const LabelGlyph* atlas_glyph(GlyphAtlas& a, const Font& font, uint32_t glyph, int per_em, bool& full, bool& later, double& step) {
+    auto found = a.glyphs.find(glyph);
+    if (found != a.glyphs.end()) return &found->second;
+    auto refused = a.no_room.find(glyph);
+    if (refused != a.no_room.end()) {
+        full = true;
+        step = refused->second;
+        return nullptr;
+    }
+    if (g_raster_frame != (uint64_t)g_frame) {
+        g_raster_frame = (uint64_t)g_frame;
+        g_raster_work = 0;
+    }
+    LabelGlyph made;
+    std::vector<uint8_t> field;
+    int w = 0, h = 0;
+    try {
+        const GlyphOutline outline = font_outline(font, glyph, per_em <= 64 ? 8 : 16);
+        made.advance = outline.advance;
+        double corners = 0;
+        for (const auto& ring : outline.contours) corners += (double)ring.size();
+        if (g_raster_work > kMostRasterWork) {
+            later = true;
+            step = outline.advance;
+            return nullptr;
+        }
+        g_raster_work += corners * 4.0 * per_em + 16.0 * per_em * per_em;
+        if (!glyph_field(outline, per_em, spread_of(per_em), made, field, w, h, made.why_not)) made.drawn = false;
+    } catch (const std::bad_alloc&) {
+        made.why_not = "not enough memory";
+    } catch (const std::runtime_error& e) {
+        made.why_not = e.what();
+    }
+    if (made.drawn) {
+        int x = 0, y = 0;
+        if (!place_cell(a, w, h, x, y)) {
+            full = true;
+            step = made.advance;
+            a.no_room[glyph] = made.advance;
+            return nullptr;
+        }
+        for (int row = 0; row < h; row++)
+            std::memcpy(&a.pixels[(size_t)(y + row) * (size_t)a.width + (size_t)x], &field[(size_t)row * (size_t)w], (size_t)w);
+        gl.ActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, a.texture);
+        upload_red(x, y, w, h, field.data(), false);
+        made.cell[0] = (float)x;
+        made.cell[1] = (float)y;
+        made.cell[2] = (float)(x + w);
+        made.cell[3] = (float)(y + h);
+    }
+    return &(a.glyphs[glyph] = made);
+}
+
+std::string code_point(uint32_t c) {
+    char text[16];
+    std::snprintf(text, sizeof(text), "U+%04X", (unsigned)c);
+    return text;
+}
+
+// Lays the letters of a label into its buffer as the atlas has them now. The
+// layout is that of SCENE.MODEL("text") with "spacing" 0 and "linespacing" 1.
+// When the atlas runs full: false, or with `partial` the letters without room
+// are left out.
+bool lay_label(int64_t handle, const Object& o, const Font& font, const std::string& path, GlyphAtlas& a, GpuLabel& g,
+               bool partial) {
+    std::vector<uint32_t> letters;
+    characters_of(o.text, letters);
+    std::vector<std::vector<uint32_t>> lines(1);
+    for (uint32_t c : letters) {
+        if (c == 10) lines.emplace_back();
+        else if (c >= 32 && c != 127) lines.back().push_back(c);
+    }
+    std::vector<float> records;
+    g.warnings.clear();
+    g.unfinished = false;
+    bool full = false;
+    const double line_height = font_line_height(font);
+    for (size_t row = 0; row < lines.size(); row++) {
+        // Each letter and its step; a letter without room in the atlas is null and keeps its step.
+        std::vector<std::pair<const LabelGlyph*, double>> shapes;
+        double width = 0;
+        for (uint32_t c : lines[row]) {
+            double step = 0;
+            bool no_room = false, later = false;
+            const LabelGlyph* shape = atlas_glyph(a, font, font_glyph(font, c), o.resolution, no_room, later, step);
+            if (no_room && !partial) return false;
+            full = full || no_room;
+            g.unfinished = g.unfinished || later;
+            if (shape) {
+                step = shape->advance;
+                if (!shape->why_not.empty())
+                    g.warnings.push_back(label_of(handle) + ": the letter " + code_point(c) + " of the font " + path +
+                                         " is left out (" + shape->why_not + ")");
+            }
+            shapes.push_back({shape, step});
+            width += step;
+        }
+        double pen = o.align == 1 ? -width / 2 : (o.align == 2 ? -width : 0);
+        const double base = -(double)row * line_height;
+        for (const auto& placed : shapes) {
+            const LabelGlyph* shape = placed.first;
+            if (shape && shape->drawn) {
+                records.push_back((float)(pen + shape->box[0]));
+                records.push_back((float)(base + shape->box[1]));
+                records.push_back((float)(pen + shape->box[2]));
+                records.push_back((float)(base + shape->box[3]));
+                records.insert(records.end(), shape->cell, shape->cell + 4);
+            }
+            pen += placed.second;
+        }
+    }
+    if (full)
+        g.warnings.push_back(label_of(handle) + ": the atlas of the font " + path + " at the resolution " +
+                             std::to_string(o.resolution) + " is full, letters are left out");
+    if (g.unfinished)
+        g.warnings.push_back(label_of(handle) + ": more new letters than one drawing makes, the rest follow in the next drawing");
+    if (!g.vao) {
+        gl.GenVertexArrays(1, &g.vao);
+        gl.GenBuffers(1, &g.buffer);
+        gl.BindVertexArray(g.vao);
+        gl.BindBuffer(GL_ARRAY_BUFFER, g.buffer);
+        const GLsizei stride = (GLsizei)(8 * sizeof(float));
+        for (GLuint at = 0; at < 2; at++) {
+            gl.EnableVertexAttribArray(at);
+            gl.VertexAttribPointer(at, 4, GL_FLOAT, GL_FALSE, stride, (const void*)(size_t)(at * 4 * sizeof(float)));
+            gl.VertexAttribDivisor(at, 1);
+        }
+    }
+    gl.BindBuffer(GL_ARRAY_BUFFER, g.buffer);
+    if (!records.empty())
+        gl.BufferData(GL_ARRAY_BUFFER, (BufferSize)(records.size() * sizeof(float)), records.data(), GL_DYNAMIC_DRAW);
+    g.count = (GLsizei)(records.size() / 8);
+    g.generation = a.generation;
+    return true;
+}
+
+// Draws the letters of a label, all in one call.
+void draw_label(int64_t handle, const Object& o, const double world[16], const double view[16], const double projection[16]) {
+    if (o.text.empty() || !(o.size > 0)) return;
+    for (int i = 0; i < 16; i++)
+        if (!std::isfinite(world[i])) {
+            warn(label_of(handle) + ": the transform is not finite, not drawn");
+            return;
+        }
+    double model_view[16];
+    mat4_multiply(model_view, view, world);
+    const double det = world[0] * (world[5]*world[10] - world[9]*world[6])
+                     - world[4] * (world[1]*world[10] - world[9]*world[2])
+                     + world[8] * (world[1]*world[6]  - world[5]*world[2]);
+    if (!o.billboard) {
+        // The side the letters face, in the camera's space; a plane faces the eye everywhere or nowhere.
+        const double* x = &model_view[0];
+        const double* y = &model_view[4];
+        double facing[3] = {x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]};
+        if (det < 0) for (double& f : facing) f = -f;
+        const bool perspective = projection[15] == 0;
+        const double toward = perspective ? -(facing[0] * model_view[12] + facing[1] * model_view[13] + facing[2] * model_view[14])
+                                          : facing[2];
+        if (!(toward > 0)) return;
+    }
+    std::string path = o.font.empty() ? default_font_path() : o.font;
+    if (path.empty()) {
+        warn(label_of(handle) + ": the font that comes with jdBasic is not found, not drawn");
+        return;
+    }
+    auto failed = g_context.font_failures.find(path);
+    if (failed != g_context.font_failures.end() && failed->second.frame == g_frame) {
+        warn(label_of(handle) + ": cannot load the font " + path + " (" + failed->second.why + "), not drawn");
+        return;
+    }
+    const std::string key = path + "|" + std::to_string(o.resolution);
+    GpuLabel& g = g_context.labels[handle];
+    const std::string made_for = o.text + '\0' + key + '\0' + std::to_string(o.align);
+    GlyphAtlas* atlas = nullptr;
+    try {
+        const Font& font = font_of(path);
+        g_context.font_failures.erase(path);
+        if (!g_context.atlases.count(key) && g_context.atlases.size() >= kMostAtlases) {
+            warn(label_of(handle) + ": the drawing uses more than " + std::to_string(kMostAtlases) +
+                 " pairs of font and resolution, not drawn");
+            return;
+        }
+        atlas = &g_context.atlases[key];
+        if (!atlas->texture) empty_atlas(*atlas, kAtlasStart);
+        if (g.made_for != made_for || g.generation != atlas->generation) {
+            g.made_for.clear();
+            if (!lay_label(handle, o, font, path, *atlas, g, false)) {
+                // Emptied once in a drawing; what finds no room then is left out.
+                if (atlas->emptied_frame != g_frame) {
+                    atlas->emptied_frame = g_frame;
+                    empty_atlas(*atlas, atlas->width);
+                }
+                lay_label(handle, o, font, path, *atlas, g, true);
+            }
+            if (!g.unfinished) g.made_for = made_for;
+        }
+    } catch (const std::bad_alloc&) {
+        g_context.font_failures[path] = {g_frame, "not enough memory"};
+        warn(label_of(handle) + ": cannot load the font " + path + " (not enough memory), not drawn");
+        return;
+    } catch (const std::runtime_error& e) {
+        g_context.font_failures[path] = {g_frame, e.what()};
+        warn(label_of(handle) + ": cannot load the font " + path + " (" + e.what() + "), not drawn");
+        return;
+    }
+    atlas->last_frame = g_frame;
+    for (const std::string& w : g.warnings) warn(w);
+    if (g.count == 0) return;
+
+    GLfloat model_view_f[16], projection_f[16];
+    for (int i = 0; i < 16; i++) {
+        model_view_f[i] = (GLfloat)model_view[i];
+        projection_f[i] = (GLfloat)projection[i];
+    }
+    double sx = o.size, sy = o.size;
+    if (o.billboard) {
+        sx *= std::sqrt(world[0] * world[0] + world[1] * world[1] + world[2] * world[2]);
+        sy *= std::sqrt(world[4] * world[4] + world[5] * world[5] + world[6] * world[6]);
+        glFrontFace(GL_CCW);
+    } else {
+        glFrontFace(det < 0 ? GL_CW : GL_CCW);
+    }
+    glEnable(GL_CULL_FACE);
+
+    label_program(g_drawing_fn);
+    const LabelProgram& p = g_context.label_program;
+    gl.UseProgram(p.id);
+    g_program_in_use = 0;
+    gl.UniformMatrix4fv(p.u_model_view, 1, GL_FALSE, model_view_f);
+    gl.UniformMatrix4fv(p.u_proj, 1, GL_FALSE, projection_f);
+    gl.Uniform4f(p.u_how, o.billboard ? 1.0f : 0.0f, (GLfloat)sx, (GLfloat)sy, 0);
+    gl.Uniform4f(p.u_atlas, (GLfloat)atlas->width, (GLfloat)atlas->height, (GLfloat)(2 * spread_of(o.resolution)), 0);
+    gl.Uniform4f(p.u_color, (GLfloat)(o.color[0] / 255.0), (GLfloat)(o.color[1] / 255.0), (GLfloat)(o.color[2] / 255.0),
+                 (GLfloat)o.opacity);
+    gl.Uniform4f(p.u_fog, (GLfloat)g_fog.mode, g_fog.from, g_fog.to, g_fog.density);
+    gl.Uniform4f(p.u_fog_color, g_fog.color[0], g_fog.color[1], g_fog.color[2], 0);
+    gl.ActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, atlas->texture);
+    gl.BindSampler(0, 0);
+    gl.Uniform1i(p.u_map, 0);
+    gl.BindVertexArray(g.vao);
+    gl.DrawArraysInstanced(GL_TRIANGLES, 0, 6, g.count);
+    g_stats.draw_calls++;
+    g_stats.triangles += (int64_t)g.count * 2;
 }
 
 // Draws the visible meshes of `root` and below into the viewport that is set:
@@ -2391,6 +3149,13 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
                 item.handle = at.handle;
                 std::memcpy(item.world, at.world, sizeof(item.world));
                 emitters.push_back(item);
+            } else if (node->kind == Kind::Label && mode == View::Materials) {
+                Item item;
+                item.handle = at.handle;
+                std::memcpy(item.world, at.world, sizeof(item.world));
+                item.depth = -(view[2] * at.world[12] + view[6] * at.world[13] + view[10] * at.world[14] + view[14]);
+                item.see_through = true;
+                glassy.push_back(item);
             }
             for (size_t i = node->children.size(); i-- > 0;) {
                 const Object* child = find(node->children[i]);
@@ -2416,6 +3181,11 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
             glDepthMask(GL_FALSE);
             for (const Item& item : glassy) {
                 const Object* mesh = find(item.handle);
+                if (mesh && mesh->kind == Kind::Label) {
+                    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                    draw_label(item.handle, *mesh, item.world, view, projection);
+                    continue;
+                }
                 const Object* material = mesh ? find(mesh->material) : nullptr;
                 if (!material) continue;
                 if (material->blend == 1) gl.BlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
@@ -2627,17 +3397,6 @@ const Object& checked_camera(int64_t handle, const char* fn) {
     return camera;
 }
 
-void camera_matrices(const Object& camera, int64_t camera_handle, double aspect_for_zero,
-                     double projection[16], double view[16], const char* fn) {
-    projection_matrix(camera, projection, fn, aspect_for_zero);
-    double camera_world[16];
-    world_matrix(camera_handle, camera_world);
-    for (int i = 0; i < 16; i++)
-        if (!std::isfinite(projection[i]) || !std::isfinite(camera_world[i]))
-            fail(fn, "the camera's place or projection is not finite");
-    if (!mat4_invert(view, camera_world)) fail(fn, "the camera's transform cannot be inverted (a scale of 0)");
-}
-
 // The view matrix of an eye at `eye` that looks against the unit vector
 // `from`, which must not be parallel to `up`.
 void look_from(double view[16], const double eye[3], const double from[3], const double up[3]) {
@@ -2659,7 +3418,7 @@ void look_from(double view[16], const double eye[3], const double from[3], const
 struct Lens {
     bool on = false;
     double exposure = 1, gamma = 1, vignette = 0, bloom = 0, threshold = 1, radius = 0.5, aperture = 0, focus = 10;
-    int tonemap = 0;
+    int tonemap = 0, antialias = 0, samples = 4;
 };
 
 Lens lens_of(const Object& camera, View mode) {
@@ -2673,8 +3432,10 @@ Lens lens_of(const Object& camera, View mode) {
     l.aperture = camera.aperture;
     l.focus = camera.focus;
     l.tonemap = camera.tonemap;
+    l.antialias = camera.antialias;
+    l.samples = camera.samples;
     l.on = mode == View::Materials && (l.exposure != 1 || l.gamma != 1 || l.vignette > 0 || l.bloom > 0 ||
-                                       l.aperture > 0 || l.tonemap != 0);
+                                       l.aperture > 0 || l.tonemap != 0 || l.antialias != 0);
     return l;
 }
 
@@ -2793,7 +3554,84 @@ const char* kLensLast =
     "    fragColor = vec4(c, 1.0);\n"
     "}\n";
 
+// FXAA 3.11 (quality) on the finished 8-bit picture. A pixel without enough
+// contrast to its four neighbours is passed on unchanged; one on an edge is
+// read again, moved across the edge by at most three quarters of a pixel.
+// uTexel: 1 / width, 1 / height, width, height.
+const char* kLensFxaa =
+    "uniform sampler2D uColor;\n"
+    "uniform vec4 uTexel;\n"
+    "out vec4 fragColor;\n"
+    "float lumaOf(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
+    "vec3 pixelAt(ivec2 p) { return texelFetch(uColor, clamp(p, ivec2(0), ivec2(uTexel.zw) - ivec2(1)), 0).rgb; }\n"
+    "float lumaAt(vec2 uv) { return lumaOf(texture(uColor, uv).rgb); }\n"
+    "void main() {\n"
+    "    ivec2 p = ivec2(gl_FragCoord.xy);\n"
+    "    vec3 own = pixelAt(p);\n"
+    "    float lM = lumaOf(own);\n"
+    "    float lN = lumaOf(pixelAt(p + ivec2(0, 1)));\n"
+    "    float lS = lumaOf(pixelAt(p + ivec2(0, -1)));\n"
+    "    float lE = lumaOf(pixelAt(p + ivec2(1, 0)));\n"
+    "    float lW = lumaOf(pixelAt(p + ivec2(-1, 0)));\n"
+    "    float most = max(lM, max(max(lN, lS), max(lE, lW)));\n"
+    "    float range = most - min(lM, min(min(lN, lS), min(lE, lW)));\n"
+    "    if (range < max(0.0312, most * 0.125)) { fragColor = vec4(own, 1.0); return; }\n"
+    "    float lNW = lumaOf(pixelAt(p + ivec2(-1, 1)));\n"
+    "    float lNE = lumaOf(pixelAt(p + ivec2(1, 1)));\n"
+    "    float lSW = lumaOf(pixelAt(p + ivec2(-1, -1)));\n"
+    "    float lSE = lumaOf(pixelAt(p + ivec2(1, -1)));\n"
+    "    float lNS = lN + lS;\n"
+    "    float lWE = lW + lE;\n"
+    "    float lWest = lNW + lSW;\n"
+    "    float lEast = lNE + lSE;\n"
+    "    float acrossRows = abs(lWest - 2.0 * lW) + abs(lNS - 2.0 * lM) * 2.0 + abs(lEast - 2.0 * lE);\n"
+    "    float acrossCols = abs(lNW + lNE - 2.0 * lN) + abs(lWE - 2.0 * lM) * 2.0 + abs(lSW + lSE - 2.0 * lS);\n"
+    "    bool rows = acrossRows >= acrossCols;\n"
+    "    float l1 = rows ? lS : lW;\n"
+    "    float l2 = rows ? lN : lE;\n"
+    "    float g1 = l1 - lM;\n"
+    "    float g2 = l2 - lM;\n"
+    "    float scaled = 0.25 * max(abs(g1), abs(g2));\n"
+    "    float across = rows ? uTexel.y : uTexel.x;\n"
+    "    float average = 0.5 * (l2 + lM);\n"
+    "    if (abs(g1) >= abs(g2)) { across = -across; average = 0.5 * (l1 + lM); }\n"
+    "    vec2 uv = (vec2(p) + 0.5) * uTexel.xy;\n"
+    "    vec2 at = uv;\n"
+    "    if (rows) at.y += across * 0.5; else at.x += across * 0.5;\n"
+    "    vec2 along = rows ? vec2(uTexel.x, 0.0) : vec2(0.0, uTexel.y);\n"
+    "    vec2 uv1 = at - along;\n"
+    "    vec2 uv2 = at + along;\n"
+    "    float end1 = lumaAt(uv1) - average;\n"
+    "    float end2 = lumaAt(uv2) - average;\n"
+    "    bool done1 = abs(end1) >= scaled;\n"
+    "    bool done2 = abs(end2) >= scaled;\n"
+    "    if (!done1) uv1 -= along;\n"
+    "    if (!done2) uv2 += along;\n"
+    "    for (int i = 2; i < 12; i++) {\n"
+    "        if (done1 && done2) break;\n"
+    "        if (!done1) end1 = lumaAt(uv1) - average;\n"
+    "        if (!done2) end2 = lumaAt(uv2) - average;\n"
+    "        done1 = abs(end1) >= scaled;\n"
+    "        done2 = abs(end2) >= scaled;\n"
+    "        float stride = i < 5 ? 1.0 : (i < 8 ? 1.5 : (i < 10 ? 2.0 : (i == 10 ? 4.0 : 8.0)));\n"
+    "        if (!done1) uv1 -= along * stride;\n"
+    "        if (!done2) uv2 += along * stride;\n"
+    "    }\n"
+    "    float d1 = rows ? uv.x - uv1.x : uv.y - uv1.y;\n"
+    "    float d2 = rows ? uv2.x - uv.x : uv2.y - uv.y;\n"
+    "    float nearEnd = d1 < d2 ? end1 : end2;\n"
+    "    float edgeShare = (nearEnd < 0.0) != (lM < average) ? 0.5 - min(d1, d2) / (d1 + d2) : 0.0;\n"
+    "    float sub = clamp(abs((2.0 * (lNS + lWE) + lWest + lEast) / 12.0 - lM) / range, 0.0, 1.0);\n"
+    "    sub = (-2.0 * sub + 3.0) * sub * sub;\n"
+    "    float share = clamp(max(edgeShare, sub * sub * 0.75), 0.0, 0.75);\n"
+    "    vec2 last = uv;\n"
+    "    if (rows) last.y += share * across; else last.x += share * across;\n"
+    "    fragColor = vec4(texture(uColor, last).rgb, 1.0);\n"
+    "}\n";
+
 const int kLargestLensSide = 8192;
+// "msaa" draws pictures of at most this many samples (3840 x 2160 x 4).
+const int64_t kMostLensSamples = 33177600;
 
 void lens_texture(GLuint& texture, int w, int h, bool floats, bool smooth) {
     if (!texture) glGenTextures(1, &texture);
@@ -2806,6 +3644,15 @@ void lens_texture(GLuint& texture, int w, int h, bool floats, bool smooth) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
 
+void release_samples() {
+    LensTarget& t = g_context.lens;
+    if (t.many) gl.DeleteFramebuffers(1, &t.many);
+    if (t.many_color) gl.DeleteRenderbuffers(1, &t.many_color);
+    if (t.many_depth) gl.DeleteRenderbuffers(1, &t.many_depth);
+    t.many = t.many_color = t.many_depth = 0;
+    t.many_width = t.many_height = t.many_samples = 0;
+}
+
 // Gives back the pictures of the lens; the next drawing through it makes them again.
 void release_lens() {
     LensTarget& t = g_context.lens;
@@ -2816,9 +3663,11 @@ void release_lens() {
     };
     drop(t.scene);
     drop(t.sharp);
+    drop(t.shown);
     for (int i = 0; i < kLensLevels; i++) { drop(t.down[i]); drop(t.up[i]); }
     if (t.depth) glDeleteTextures(1, &t.depth);
     t.depth = 0;
+    release_samples();
     t.width = t.height = t.levels = 0;
     t.ready = false;
 }
@@ -2873,7 +3722,57 @@ void lens_programs(const char* fn) {
     t.smaller = link_program(kLensVertex, kLensDown, fn);
     t.wider = link_program(kLensVertex, kLensUp, fn);
     t.last = link_program(kLensVertex, kLensLast, fn);
+    t.fxaa = link_program(kLensVertex, kLensFxaa, fn);
     gl.GenVertexArrays(1, &t.vao);
+}
+
+// Makes the picture with samples for a drawing of w x h with `wanted` samples
+// and gives the number of samples it has, or 0 with the reason in `why`.
+int lens_samples(int w, int h, int wanted, std::string& why) {
+    LensTarget& t = g_context.lens;
+    if (!gl.RenderbufferStorageMultisample || !gl.BlitFramebuffer) {
+        why = "the GL context cannot draw with samples";
+        return 0;
+    }
+    if ((int64_t)w * h * wanted > kMostLensSamples) {
+        why = "\"msaa\" draws at most " + std::to_string(kMostLensSamples) + " samples (width x height x samples), " +
+              std::to_string(w) + " x " + std::to_string(h) + " x " + std::to_string(wanted) + " is more";
+        return 0;
+    }
+    GLint offered = 0;
+    glGetIntegerv(GL_MAX_SAMPLES, &offered);
+    int n = wanted;
+    while (n > 2 && n > offered) n /= 2;
+    if (n > offered) {
+        why = "the GL context offers " + std::to_string(offered) + " samples, \"msaa\" needs at least 2";
+        return 0;
+    }
+    if (t.many && t.many_width == w && t.many_height == h && t.many_samples == n && t.many_floats == t.floats) return n;
+    release_samples();
+    gl.GenFramebuffers(1, &t.many);
+    gl.GenRenderbuffers(1, &t.many_color);
+    gl.GenRenderbuffers(1, &t.many_depth);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, t.many);
+    for (; n >= 2; n /= 2) {
+        for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {}
+        gl.BindRenderbuffer(GL_RENDERBUFFER, t.many_color);
+        gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, n, t.floats ? GL_RGBA16F : GL_RGBA8, w, h);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, t.many_depth);
+        gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, n, GL_DEPTH_COMPONENT24, w, h);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, 0);
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, t.many_color);
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, t.many_depth);
+        if (glGetError() == GL_NO_ERROR && gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+            t.many_width = w;
+            t.many_height = h;
+            t.many_samples = n;
+            t.many_floats = t.floats;
+            return n;
+        }
+    }
+    release_samples();
+    why = "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h) + " with samples";
+    return 0;
 }
 
 // One step: `program` draws a triangle over the whole of `into` (0 for the
@@ -2902,6 +3801,7 @@ struct LensPass {
     Lens lens;
     GLint outer = 0, outer_viewport[4] = {0, 0, 0, 0};
     int width = 0, height = 0;
+    int antialias = 0, samples = 0;  // what this drawing smooths with, after a fallback
     bool open = false;
 
     LensPass(const Lens& l, int w, int h, const char* fn) : lens(l), width(w), height(h) {
@@ -2919,7 +3819,29 @@ struct LensPass {
                 fail(fn, "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h));
             }
         }
-        gl.BindFramebuffer(GL_FRAMEBUFFER, t.scene.framebuffer);
+        antialias = lens.antialias;
+        if (antialias == 2) {
+            std::string why;
+            samples = lens_samples(w, h, lens.samples, why);
+            if (samples == 0) {
+                warn(why + "; the picture is smoothed with \"fxaa\" instead");
+                antialias = 1;
+            } else if (samples < lens.samples) {
+                warn("the GL context draws with " + std::to_string(samples) + " samples, not " +
+                     std::to_string(lens.samples));
+            }
+        }
+        if (antialias == 1 && (t.shown.width != w || t.shown.height != h || !t.shown.framebuffer)) {
+            gl.ActiveTexture(GL_TEXTURE0);
+            bool made = lens_step(t.shown, w, h, false);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            if (!made) {
+                t.shown.width = t.shown.height = 0;
+                gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)outer);
+                fail(fn, "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h));
+            }
+        }
+        gl.BindFramebuffer(GL_FRAMEBUFFER, antialias == 2 ? t.many : t.scene.framebuffer);
         glViewport(0, 0, w, h);
         g_most = t.floats ? 64.0f : 1.0f;
         g_glassy_depths = lens.aperture > 0;
@@ -2940,6 +3862,13 @@ struct LensPass {
         g_most = 1.0f;
         g_glassy_depths = false;
         LensTarget& t = g_context.lens;
+        if (antialias == 2) {
+            // Each pixel the average of its samples; the depth of one of them.
+            gl.BindFramebuffer(GL_READ_FRAMEBUFFER, t.many);
+            gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, t.scene.framebuffer);
+            gl.BlitFramebuffer(0, 0, width, height, 0, 0, width, height,
+                               GL_COLOR_BUFFER_BIT | (lens.aperture > 0 ? GL_DEPTH_BUFFER_BIT : 0), GL_NEAREST);
+        }
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
         glDisable(GL_BLEND);
@@ -2986,7 +3915,14 @@ struct LensPass {
         lens_set(t.last, "uTone", lens.exposure, lens.tonemap, 1.0 / lens.gamma, lens.vignette);
         lens_set(t.last, "uGlow", glow ? lens.bloom : 0, 0, 0, 0);
         lens_set(t.last, "uSize", width * 0.5, height * 0.5, 0, 0);
-        lens_draw(t.last, (GLuint)outer, width, height, shown, glow);
+        if (antialias == 1) {
+            lens_draw(t.last, t.shown.framebuffer, width, height, shown, glow);
+            gl.UseProgram(t.fxaa);
+            lens_set(t.fxaa, "uTexel", 1.0 / width, 1.0 / height, width, height);
+            lens_draw(t.fxaa, (GLuint)outer, width, height, t.shown.texture, 0);
+        } else {
+            lens_draw(t.last, (GLuint)outer, width, height, shown, glow);
+        }
         glViewport(outer_viewport[0], outer_viewport[1], outer_viewport[2], outer_viewport[3]);
         gl.ActiveTexture((GLenum)(GL_TEXTURE0 + 1));
         glBindTexture(GL_TEXTURE_2D, 0);
@@ -2995,12 +3931,17 @@ struct LensPass {
         gl.UseProgram(0);
         g_program_in_use = 0;
         g_stats.lens = true;
+        g_stats.antialias = antialias == 2 ? "msaa" : antialias == 1 ? "fxaa" : "";
+        g_stats.samples = antialias == 2 ? samples : 0;
     }
 };
 
 }  // namespace
 
-void install_backend() { viewport_aspect = current_aspect; }
+void install_backend() {
+    viewport_aspect = current_aspect;
+    viewport_size = current_size;
+}
 
 const Stats& stats() {
     bool same_context = g_context.owner && SDL_GL_GetCurrentContext() == g_context.owner &&

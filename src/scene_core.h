@@ -12,7 +12,11 @@ namespace scene {
 
 enum class Kind { Scene, Group, Mesh, Perspective, Orthographic, Box, Sphere, Plane, Cylinder, Torus,
                   Geometry, Basic, Normal, Ambient, Hemisphere, Directional, Point, Spot, Lambert, Phong,
-                  Standard, Texture, Emitter };
+                  Standard, Texture, Emitter, Label };
+
+// What picking keeps between two searches (scene_pick.cpp).
+struct PickTree;
+struct PickBoxes;
 
 // The triangles of a geometry, as the backend draws them.
 struct Shape {
@@ -24,11 +28,15 @@ struct Shape {
     bool has_bounds = false;        // false without a vertex at a finite place
     double lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
     double sphere[4] = {0, 0, 0, 0};
+    // the boxes around the triangles, made at the first search
+    mutable std::shared_ptr<const PickTree> pick_tree;
 };
 
 // The most vertices and the most triangles of a "geometry".
 const size_t kMostVertices = 4000000;
 const size_t kMostInstances = 1000000;
+// The most characters of the "text" of a label.
+const size_t kMostLabelCharacters = 10000;
 
 // What is drawn in place of the materials.
 enum class View { Materials, Normals, Uv, Wireframe, Overdraw };
@@ -71,6 +79,7 @@ struct Object {
     double fov = 50, aspect = 0;
     double exposure = 1, gamma = 1, vignette = 0, bloom = 0, bloomthreshold = 1, bloomradius = 0.5, aperture = 0, focus = 10;
     int tonemap = 0;  // 0 none, 1 reinhard, 2 aces
+    int antialias = 0, samples = 4;  // antialias: 0 none, 1 fxaa, 2 msaa
     double left = -1, right = 1, bottom = -1, top = 1;
     double near_plane = 0.1, far_plane = 1000;
 
@@ -104,15 +113,24 @@ struct Object {
     // a mesh: 9 numbers for each instance, 3 for the colour of each
     std::vector<double> instances, instancecolors;
     uint64_t instance_revision = 0;
+    uint64_t places_revision = 0;  // counts the writes of "instances" alone
     // the box around all instances and what it was made from
     mutable double box[6] = {0, 0, 0, 0, 0, 0};
     mutable uint64_t box_instances = ~(uint64_t)0, box_shape = 0;
     mutable int64_t box_geometry = 0;
+    // the box around each instance, made at the first search
+    mutable std::shared_ptr<const PickBoxes> pick_boxes;
     // an emitter
     double rate = 10, burst = 0, start = 0, duration = 0, life = 1, lifespread = 0, emit_radius = 0;
     double velocity[3] = {0, 1, 0}, gravity[3] = {0, 0, 0}, colorend[3] = {255, 255, 255};
     double spread = 0, speedspread = 0, size = 0.1, sizeend = 0.1, opacityend = 0, seed = 0;
-    bool additive = false;
+    double drag = 0, wander = 0, wanderspeed = 0.5, spin = 0, spinspread = 0, flutter = 0, floor_height = 0;
+    bool additive = false, landing = false;
+    // a label; "size", "color" and "opacity" are the fields above
+    std::string text, font;
+    int align = 0;  // 0 left, 1 center, 2 right
+    bool billboard = false;
+    int resolution = 64;
     double shadowsize = 1024, shadowbias = 0.002, shadowsoft = 1, shadowbox = 10, shadowfar = 50;
 
     int fog = 0;  // 0 none, 1 linear, 2 exp2
@@ -169,6 +187,10 @@ void local_matrix(const Object& o, double out[16]);
 void world_matrix(int64_t handle, double out[16]);
 // aspect_for_zero stands in for an "aspect" of 0; at 0 the window's is taken.
 void projection_matrix(const Object& camera, double out[16], const char* fn, double aspect_for_zero = 0);
+// The projection and the view matrix a drawing uses; an error when they are
+// not finite or the camera's transform cannot be inverted.
+void camera_matrices(const Object& camera, int64_t camera_handle, double aspect_for_zero,
+                     double projection[16], double view[16], const char* fn);
 
 // The triangles of a geometry object; they stay as they are until one of
 // its properties is written.
@@ -201,6 +223,8 @@ struct Stats {
     double cpu_ms = 0, gpu_ms = -1;
     int64_t texture_bytes = 0, shadow_maps = 0, shadow_calls = 0, particles = 0;
     bool lens = false;
+    std::string antialias;  // "", "fxaa" or "msaa": what the drawing smoothed with
+    int64_t samples = 0;
     std::vector<std::string> warnings;
     int64_t warning_count = 0;
 };
@@ -214,5 +238,8 @@ bool mat4_invert(double out[16], const double m[16]);
 
 // The window's width / height, or 0 without a window. Set by the backend.
 extern double (*viewport_aspect)();
+// The window's size in the coordinates of the mouse events; false without a
+// window. Set by the backend.
+extern bool (*viewport_size)(double& width, double& height);
 
 }  // namespace scene

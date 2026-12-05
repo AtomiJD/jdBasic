@@ -422,4 +422,28 @@ GlyphOutline font_outline(const Font& f, uint32_t glyph, int segments) {
 
 std::string default_font_path() { return jdb_default_font_path(); }
 
+bool characters_of(const std::string& s, std::vector<uint32_t>& out) {
+    for (size_t i = 0; i < s.size();) {
+        const uint8_t lead = (uint8_t)s[i];
+        uint32_t c = 0;
+        size_t more = 0;
+        if (lead < 0x80) { c = lead; }
+        else if (lead >= 0xC2 && lead <= 0xDF) { c = lead & 0x1F; more = 1; }
+        else if (lead >= 0xE0 && lead <= 0xEF) { c = lead & 0x0F; more = 2; }
+        else if (lead >= 0xF0 && lead <= 0xF4) { c = lead & 0x07; more = 3; }
+        else return false;
+        if (i + more >= s.size() + (more == 0 ? 1 : 0)) return false;
+        for (size_t k = 1; k <= more; k++) {
+            const uint8_t next = (uint8_t)s[i + k];
+            if ((next & 0xC0) != 0x80) return false;
+            c = (c << 6) | (next & 0x3F);
+        }
+        if ((more == 2 && c < 0x800) || (more == 3 && c < 0x10000) || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF))
+            return false;
+        out.push_back(c);
+        i += more + 1;
+    }
+    return true;
+}
+
 }  // namespace scene

@@ -1,0 +1,1911 @@
+' The SCENE node kind "label": flat text. Its eight properties, where its
+' letters stand (against a white mesh of SCENE.MODEL("text") with the same
+' text, font, size and align), its colour over what is behind it, the
+' billboard, depth, sorting, fog, shadows, the debug views, SCENE.STATS, font
+' files that cannot be loaded, and SCENE.SAVE, SCENE.LOAD and SCENE.CLONE.
+' The checks know no numbers of the font. Pictures are drawn with
+' SCENE.SNAPSHOT into tmp/ and read back pixel by pixel; every file this
+' test writes is named tmp/lb_* and removed at the end.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+' The file Shot wrote last.
+DIM stPath$ AS STRING = ""
+
+' What LitRows found in the picture read last.
+DIM boxLeft AS INTEGER = 0
+DIM boxRight AS INTEGER = 0
+DIM boxTop AS INTEGER = 0
+DIM boxBottom AS INTEGER = 0
+DIM boxCount AS INTEGER = 0
+
+' What RowScan found in one row of the picture read last.
+DIM rowFull AS INTEGER = 0
+DIM rowPartRun AS INTEGER = 0
+
+' The scene OneLabel made last.
+DIM mkWorld AS INTEGER = 0
+DIM mkEye AS INTEGER = 0
+DIM mkNode AS INTEGER = 0
+
+DIM fontFile$ AS STRING = "build_test/jdbasic_default.ttf"
+DIM lineFeed$ AS STRING = CHR$(10)
+DIM bgTint AS ARRAY = [10, 20, 30]
+DIM white AS ARRAY = [255, 255, 255]
+DIM atlasBytes AS DOUBLE = 262144
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB Raises(msg$, label$)
+    Check(msg$ <> "(no error)", label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/lb_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) ORELSE NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM a$ AS STRING = BINREADER$(pathA$)
+    DIM b$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(a$) > 0 ANDALSO a$ = b$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+FUNC IsRgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+ENDFUNC
+
+' Finds, in the rows rowA to rowB of the picture read last, the pixels of
+' which a channel is more than 8 away from the colour ground: their number
+' in boxCount, the columns and rows they span in boxLeft, boxRight, boxTop
+' and boxBottom.
+SUB LitRows(ground AS ARRAY, rowA AS INTEGER, rowB AS INTEGER)
+    boxLeft = 9999
+    boxRight = -1
+    boxTop = 9999
+    boxBottom = -1
+    boxCount = 0
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM at AS INTEGER
+    DIM r0 AS INTEGER = CINT(ground[0])
+    DIM g0 AS INTEGER = CINT(ground[1])
+    DIM b0 AS INTEGER = CINT(ground[2])
+    DIM fromRow AS INTEGER = rowA
+    DIM toRow AS INTEGER = rowB
+    IF fromRow < 0 THEN fromRow = 0
+    IF toRow > picH - 1 THEN toRow = picH - 1
+    FOR ry = fromRow TO toRow
+        FOR cx = 0 TO picW - 1
+            at = (ry * picW + cx) * picN
+            IF ABS(CINT(picPx[at]) - r0) > 8 ORELSE ABS(CINT(picPx[at + 1]) - g0) > 8 ORELSE ABS(CINT(picPx[at + 2]) - b0) > 8 THEN
+                boxCount = boxCount + 1
+                IF cx < boxLeft THEN boxLeft = cx
+                IF cx > boxRight THEN boxRight = cx
+                IF ry < boxTop THEN boxTop = ry
+                IF ry > boxBottom THEN boxBottom = ry
+            ENDIF
+        NEXT cx
+    NEXT ry
+ENDSUB
+
+SUB LitBox(ground AS ARRAY)
+    LitRows(ground, 0, picH - 1)
+ENDSUB
+
+' [left, right, top, bottom, count] of the pixels that are not the background.
+FUNC KeepBox() AS ARRAY
+    LitBox(bgTint)
+    RETURN [boxLeft, boxRight, boxTop, boxBottom, boxCount]
+ENDFUNC
+
+FUNC BoxText$(bx AS ARRAY) AS STRING
+    RETURN "columns " + STR$(CINT(bx[0])) + " to " + STR$(CINT(bx[1])) + ", rows " + STR$(CINT(bx[2])) + " to " + STR$(CINT(bx[3])) + ", " + STR$(CINT(bx[4])) + " pixels"
+ENDFUNC
+
+' Both boxes hold pixels, touch no border of a picture of n pixels a side,
+' and none of their four sides is more than tol pixels apart.
+FUNC BoxClose(bxA AS ARRAY, bxB AS ARRAY, tol AS INTEGER, n AS INTEGER) AS BOOLEAN
+    DIM ok AS BOOLEAN = CINT(bxA[4]) > 0 ANDALSO CINT(bxB[4]) > 0
+    DIM i AS INTEGER
+    FOR i = 0 TO 3
+        IF ABS(CINT(bxA[i]) - CINT(bxB[i])) > tol THEN ok = FALSE
+    NEXT i
+    IF CINT(bxA[0]) <= 0 ORELSE CINT(bxA[2]) <= 0 ORELSE CINT(bxA[1]) >= n - 1 ORELSE CINT(bxA[3]) >= n - 1 THEN ok = FALSE
+    IF NOT ok THEN
+        PRINT "  one: "; BoxText$(bxA)
+        PRINT "  other: "; BoxText$(bxB)
+    ENDIF
+    RETURN ok
+ENDFUNC
+
+FUNC WideOf(bx AS ARRAY) AS INTEGER
+    RETURN CINT(bx[1]) - CINT(bx[0]) + 1
+ENDFUNC
+
+FUNC TallOf(bx AS ARRAY) AS INTEGER
+    RETURN CINT(bx[3]) - CINT(bx[2]) + 1
+ENDFUNC
+
+' The pixels of the picture read last that are want, give or take slack.
+FUNC CountOf(want AS ARRAY, slack AS INTEGER) AS INTEGER
+    DIM found AS INTEGER = 0
+    DIM at AS INTEGER
+    DIM i AS INTEGER
+    DIM r0 AS INTEGER = CINT(want[0])
+    DIM g0 AS INTEGER = CINT(want[1])
+    DIM b0 AS INTEGER = CINT(want[2])
+    FOR i = 0 TO picW * picH - 1
+        at = i * picN
+        IF ABS(CINT(picPx[at]) - r0) <= slack ANDALSO ABS(CINT(picPx[at + 1]) - g0) <= slack ANDALSO ABS(CINT(picPx[at + 2]) - b0) <= slack THEN found = found + 1
+    NEXT i
+    RETURN found
+ENDFUNC
+
+' The pixels of the picture read last of which a channel lies outside the
+' span from colour one to colour two by more than slack.
+FUNC BeyondCount(one AS ARRAY, two AS ARRAY, slack AS INTEGER) AS INTEGER
+    DIM found AS INTEGER = 0
+    DIM at AS INTEGER
+    DIM i AS INTEGER
+    DIM k AS INTEGER
+    DIM lo AS ARRAY = [0, 0, 0]
+    DIM hi AS ARRAY = [0, 0, 0]
+    DIM v AS INTEGER
+    DIM outside AS BOOLEAN
+    FOR k = 0 TO 2
+        lo[k] = CINT(one[k])
+        hi[k] = CINT(two[k])
+        IF CINT(two[k]) < CINT(one[k]) THEN
+            lo[k] = CINT(two[k])
+            hi[k] = CINT(one[k])
+        ENDIF
+    NEXT k
+    FOR i = 0 TO picW * picH - 1
+        at = i * picN
+        outside = FALSE
+        FOR k = 0 TO 2
+            v = CINT(picPx[at + k])
+            IF v < CINT(lo[k]) - slack ORELSE v > CINT(hi[k]) + slack THEN outside = TRUE
+        NEXT k
+        IF outside THEN found = found + 1
+    NEXT i
+    RETURN found
+ENDFUNC
+
+' Looks along row ry of the picture read last, drawn in white on bgTint:
+' rowFull is the number of white pixels, rowPartRun the longest run of
+' pixels that are neither the background nor white (each give or take 8).
+SUB RowScan(ry AS INTEGER)
+    rowFull = 0
+    rowPartRun = 0
+    DIM cx AS INTEGER
+    DIM streak AS INTEGER = 0
+    FOR cx = 0 TO picW - 1
+        IF IsRgb(cx, ry, white, 8) THEN
+            rowFull = rowFull + 1
+            streak = 0
+        ELSEIF IsRgb(cx, ry, bgTint, 8) THEN
+            streak = 0
+        ELSE
+            streak = streak + 1
+            IF streak > rowPartRun THEN rowPartRun = streak
+        ENDIF
+    NEXT cx
+ENDSUB
+
+' The pixels in the columns colA to colB of which a channel is more than 2
+' away from the same pixel of held, a picture of the same size kept before.
+FUNC DiffCols(held AS ARRAY, colA AS INTEGER, colB AS INTEGER) AS INTEGER
+    DIM found AS INTEGER = 0
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM at AS INTEGER
+    IF LEN(held) <> LEN(picPx) ORELSE LEN(held) = 0 THEN RETURN -1
+    FOR ry = 0 TO picH - 1
+        FOR cx = colA TO colB
+            at = (ry * picW + cx) * picN
+            IF ABS(CINT(picPx[at]) - CINT(held[at])) > 2 ORELSE ABS(CINT(picPx[at + 1]) - CINT(held[at + 1])) > 2 ORELSE ABS(CINT(picPx[at + 2]) - CINT(held[at + 2])) > 2 THEN found = found + 1
+        NEXT cx
+    NEXT ry
+    RETURN found
+ENDFUNC
+
+' ---- typed reads and errors ----
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    RETURN CDBL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM v$ AS STRING = SCENE.GET(h, prop$)
+    RETURN v$
+ENDFUNC
+
+FUNC GetFlag(h AS INTEGER, prop$) AS BOOLEAN
+    DIM v AS BOOLEAN = SCENE.GET(h, prop$)
+    RETURN v
+ENDFUNC
+
+FUNC GetList$(h AS INTEGER, prop$) AS STRING
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    DIM text$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(got) - 1
+        IF i > 0 THEN text$ = text$ + ","
+        text$ = text$ + TRIM$(STR$(CDBL(got[i])))
+    NEXT i
+    RETURN text$
+ENDFUNC
+
+FUNC Edge(h AS INTEGER, which AS INTEGER) AS DOUBLE
+    DIM bb AS ARRAY = SCENE.GET(h, "bounds")
+    IF LEN(bb) <> 6 THEN
+        PRINT "  bounds has "; LEN(bb); " numbers"
+        RETURN -99999
+    ENDIF
+    RETURN CDBL(bb[which])
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CDBL(st{keyName$})
+ENDFUNC
+
+FUNC Warnings$() AS STRING
+    DIM st AS MAP = SCENE.STATS()
+    DIM texts AS ARRAY = st{"warnings"}
+    RETURN JOIN(texts, " | ")
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC GetError$(h AS INTEGER, prop$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS VARIANT
+    TRY
+        got = SCENE.GET(h, prop$)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC CreateError$(props AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM made AS INTEGER = 0
+    TRY
+        made = SCENE.CREATE("label", props)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC LoadError$(path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.LOAD(path$))
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SheetError$(node AS INTEGER, path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SHEET(node, path$, 32)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FindIn(top AS INTEGER, nodePath$) AS INTEGER
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.FIND(top, nodePath$))
+    CATCH
+        got = 0
+    ENDTRY
+    IF got = 0 THEN PRINT "  no node "; nodePath$
+    RETURN got
+ENDFUNC
+
+' 1 when the number property is want, else 0 with a line that says what it is.
+FUNC NumIs(h AS INTEGER, prop$, want AS DOUBLE) AS INTEGER
+    DIM got AS DOUBLE = GetNum(h, prop$)
+    IF ABS(got - want) < 0.000001 THEN RETURN 1
+    PRINT "  "; prop$; " got: "; got; " want: "; want
+    RETURN 0
+ENDFUNC
+
+FUNC TextIs(h AS INTEGER, prop$, want$) AS INTEGER
+    DIM got$ AS STRING = GetText$(h, prop$)
+    IF got$ = want$ THEN RETURN 1
+    PRINT "  "; prop$; " got: "; got$; " want: "; want$
+    RETURN 0
+ENDFUNC
+
+FUNC FlagIs(h AS INTEGER, prop$, want AS BOOLEAN) AS INTEGER
+    IF GetFlag(h, prop$) = want THEN RETURN 1
+    PRINT "  "; prop$; " is not "; want
+    RETURN 0
+ENDFUNC
+
+' 1 when the array property holds the numbers of want$ ("1,2,3").
+FUNC ListIs(h AS INTEGER, prop$, want$) AS INTEGER
+    DIM got AS ARRAY = SCENE.GET(h, prop$)
+    DIM parts AS ARRAY = SPLIT(want$, ",")
+    DIM same AS BOOLEAN = LEN(got) = LEN(parts)
+    DIM i AS INTEGER
+    DIM onePart$ AS STRING
+    IF same THEN
+        FOR i = 0 TO LEN(parts) - 1
+            onePart$ = parts[i]
+            IF ABS(CDBL(got[i]) - VAL(onePart$)) > 0.000001 THEN same = FALSE
+        NEXT i
+    ENDIF
+    IF same THEN RETURN 1
+    PRINT "  "; prop$; " got: "; GetList$(h, prop$); " want: "; want$
+    RETURN 0
+ENDFUNC
+
+FUNC List$(values AS ARRAY) AS STRING
+    DIM text$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(values) - 1
+        IF i > 0 THEN text$ = text$ + ", "
+        text$ = text$ + TRIM$(STR$(CDBL(values[i])))
+    NEXT i
+    RETURN text$
+ENDFUNC
+
+' Two checks for a number property: every value of goods is taken and read
+' back, every value of bads is an error that leaves the last good value.
+SUB RangeCheck(h AS INTEGER, prop$, goods AS ARRAY, bads AS ARRAY, rule$)
+    DIM i AS INTEGER
+    DIM taken AS INTEGER = 0
+    DIM refused AS INTEGER = 0
+    DIM msg$ AS STRING
+    DIM v AS DOUBLE
+    FOR i = 0 TO LEN(goods) - 1
+        v = CDBL(goods[i])
+        msg$ = SetError$(h, prop$, v)
+        IF msg$ = "(no error)" ANDALSO NumIs(h, prop$, v) = 1 THEN
+            taken = taken + 1
+        ELSE
+            PRINT "  "; prop$; " "; v; ": "; msg$
+        ENDIF
+    NEXT i
+    Check(taken = LEN(goods), prop$ + " (" + rule$ + ") takes " + List$(goods))
+    DIM last AS DOUBLE = CDBL(goods[LEN(goods) - 1])
+    FOR i = 0 TO LEN(bads) - 1
+        v = CDBL(bads[i])
+        msg$ = SetError$(h, prop$, v)
+        IF msg$ <> "(no error)" ANDALSO NumIs(h, prop$, last) = 1 THEN
+            refused = refused + 1
+        ELSE
+            PRINT "  "; prop$; " "; v; " was not refused"
+        ENDIF
+    NEXT i
+    Check(refused = LEN(bads), prop$ + " (" + rule$ + ") refuses " + List$(bads) + " and keeps its value")
+ENDSUB
+
+' The value is an error of SCENE.SET that leaves the text property as it was.
+SUB TextRefused(h AS INTEGER, prop$, given AS VARIANT, label$)
+    DIM before$ AS STRING = GetText$(h, prop$)
+    DIM msg$ AS STRING = SetError$(h, prop$, given)
+    IF msg$ = "(no error)" THEN PRINT "  "; prop$; " was taken"
+    Check(msg$ <> "(no error)" ANDALSO GetText$(h, prop$) = before$, label$)
+ENDSUB
+
+' ---- scenes ----
+
+' An orthographic camera at [0, 0, 5] that looks along -z and sees x and y
+' from -1 to 1. In a picture of 128 x 128 a unit is 64 pixels: x is the
+' column (x + 1) * 64, y the row (1 - y) * 64.
+FUNC FlatEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 0, 5])
+    RETURN viewer
+ENDFUNC
+
+FUNC EyeAt(place AS ARRAY, angles AS ARRAY) AS INTEGER
+    RETURN SCENE.CREATE("orthographic", {"position": place, "rotation": angles})
+ENDFUNC
+
+FUNC Stage(ground AS ARRAY) AS INTEGER
+    RETURN SCENE.CREATE("scene", {"background": ground})
+ENDFUNC
+
+FUNC AddNode(parentNode AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(parentNode, made)
+    RETURN made
+ENDFUNC
+
+FUNC AddLabel(parentNode AS INTEGER, words$, em AS DOUBLE, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE) AS INTEGER
+    RETURN AddNode(parentNode, "label", {"text": words$, "font": fontFile$, "size": em, "position": [x, y, z]})
+ENDFUNC
+
+' A scene on bgTint with the flat camera and one label, in mkWorld, mkEye
+' and mkNode.
+SUB OneLabel(words$, em AS DOUBLE, x AS DOUBLE, y AS DOUBLE)
+    mkWorld = Stage(bgTint)
+    mkEye = FlatEye()
+    mkNode = AddLabel(mkWorld, words$, em, x, y, 0)
+ENDSUB
+
+FUNC TextGeo(words$, em AS DOUBLE, alignName$) AS INTEGER
+    RETURN SCENE.MODEL("text", {"text": words$, "font": fontFile$, "size": em, "align": alignName$, "depth": 0.1})
+ENDFUNC
+
+' A coloured sheet of w x h that faces +z.
+FUNC AddSheet(parentNode AS INTEGER, w AS DOUBLE, h AS DOUBLE, tint AS ARRAY, share AS DOUBLE, place AS ARRAY) AS INTEGER
+    DIM skin AS INTEGER = SCENE.CREATE("basic", {"color": tint})
+    IF share < 1 THEN
+        SCENE.SET(skin, "transparent", TRUE)
+        SCENE.SET(skin, "opacity", share)
+    ENDIF
+    RETURN AddNode(parentNode, "mesh", {"geometry": SCENE.CREATE("plane", {"width": w, "height": h}), "material": skin, "position": place})
+ENDFUNC
+
+' Draws n x n pixels into a new file, keeps its path in stPath$ and reads
+' the picture back.
+SUB Shot(world AS INTEGER, viewer AS INTEGER, n AS INTEGER)
+    stPath$ = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, stPath$, n, n)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+SUB ShotView(world AS INTEGER, viewer AS INTEGER, n AS INTEGER, viewName$)
+    stPath$ = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, stPath$, n, n, viewName$)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+' Draws 64 x 64 pixels without reading them back: for SCENE.STATS.
+SUB DrawOnly(world AS INTEGER, viewer AS INTEGER)
+    stPath$ = NextShot$()
+    SCENE.SNAPSHOT(world, viewer, stPath$, 64, 64)
+ENDSUB
+
+FUNC Differing(pathA$, pathB$, tol AS INTEGER) AS DOUBLE
+    DIM cmp AS MAP = SCENE.COMPARE(pathA$, pathB$, tol)
+    RETURN CDBL(cmp{"differing"})
+ENDFUNC
+
+' No pixel of the two pictures has a part more than tol apart.
+SUB SamePicture(pathA$, pathB$, tol AS INTEGER, label$)
+    DIM d AS DOUBLE = Differing(pathA$, pathB$, tol)
+    IF d <> 0 THEN PRINT "  pixels that differ: "; d
+    Check(d = 0, label$)
+ENDSUB
+
+' The box of a label in a picture of 128 x 128, its file in stPath$.
+FUNC LabelBox(words$, em AS DOUBLE, alignName$, x AS DOUBLE, y AS DOUBLE) AS ARRAY
+    OneLabel(words$, em, x, y)
+    SCENE.SET(mkNode, "align", alignName$)
+    Shot(mkWorld, mkEye, 128)
+    RETURN KeepBox()
+ENDFUNC
+
+' The box of a white mesh of the text geometry in the same place.
+FUNC MeshBox(words$, em AS DOUBLE, alignName$, x AS DOUBLE, y AS DOUBLE) AS ARRAY
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM body AS INTEGER = AddNode(world, "mesh", {"geometry": TextGeo(words$, em, alignName$), "material": SCENE.CREATE("basic"), "position": [x, y, 0]})
+    Shot(world, FlatEye(), 128)
+    RETURN KeepBox()
+ENDFUNC
+
+' One check: the label and the mesh of the text geometry cover the same box
+' of pixels, give or take 2 on each side.
+SUB LinesUp(words$, em AS DOUBLE, alignName$, x AS DOUBLE, y AS DOUBLE, label$)
+    DIM ofLabel AS ARRAY = LabelBox(words$, em, alignName$, x, y)
+    DIM ofMesh AS ARRAY = MeshBox(words$, em, alignName$, x, y)
+    Check(BoxClose(ofLabel, ofMesh, 2, 128), label$)
+ENDSUB
+
+' ---- values in several forms ----
+
+FUNC HalfEm() AS DOUBLE
+    RETURN 0.5
+ENDFUNC
+
+FUNC WordOf$() AS STRING
+    RETURN "from a function"
+ENDFUNC
+
+SUB MakeCentred(h AS INTEGER)
+    SCENE.SET(h, "align", "center")
+    SCENE.SET(h, "billboard", TRUE)
+ENDSUB
+
+FUNC MadeInside(words$) AS INTEGER
+    DIM opts AS MAP = {"text": words$, "size": 2, "resolution": 16}
+    RETURN SCENE.CREATE("label", opts)
+ENDFUNC
+
+' ---- defaults, ranges and errors ----
+
+SUB Properties()
+    DIM tag AS INTEGER = SCENE.CREATE("label")
+    Check(GetText$(tag, "kind") = "label", "SCENE.CREATE(label) makes an object of the kind label")
+    Check(TextIs(tag, "text", "") + TextIs(tag, "font", "") = 2, "a label starts with the text and the font empty")
+    Check(NumIs(tag, "size", 1) + NumIs(tag, "opacity", 1) + NumIs(tag, "resolution", 64) = 3, "with size 1, opacity 1 and resolution 64")
+    Check(ListIs(tag, "color", "255,255,255") = 1, "with the color [255, 255, 255]")
+    Check(TextIs(tag, "align", "left") + FlagIs(tag, "billboard", FALSE) = 2, "with align left and billboard FALSE")
+    Check(ListIs(tag, "position", "0,0,0") + ListIs(tag, "scale", "1,1,1") + FlagIs(tag, "visible", TRUE) = 3, "it is a node: position [0, 0, 0], scale [1, 1, 1], visible")
+
+    RangeCheck(tag, "size", [0, 100, 2.5], [-0.1, -1], "0 or more")
+    RangeCheck(tag, "opacity", [0, 1, 0.75], [-0.1, 1.1, 2], "0 to 1")
+    RangeCheck(tag, "resolution", [8, 256, 100, 64], [7, 257, 0, -8, 1000], "a whole number from 8 to 256")
+    RangeCheck(tag, "resolution", [32], [64.5, 8.5, 255.5], "no fraction")
+
+    ' align
+    SCENE.SET(tag, "align", "center")
+    Check(TextIs(tag, "align", "center") = 1, "align takes center")
+    SCENE.SET(tag, "align", "right")
+    Check(TextIs(tag, "align", "right") = 1, "align takes right")
+    TextRefused(tag, "align", "middle", "another align, middle, is an error of SCENE.SET and leaves right")
+    TextRefused(tag, "align", "", "an empty align is an error and leaves right")
+    TextRefused(tag, "align", "justify", "align justify is an error and leaves right")
+    SCENE.SET(tag, "align", "left")
+    Check(TextIs(tag, "align", "left") = 1, "align takes left again")
+    DIM msg$ AS STRING = SetError$(tag, "align", "top")
+    Check(LEFT$(msg$, 9) = "SCENE.SET", "the message of a refused align starts with SCENE.SET")
+
+    ' text
+    SCENE.SET(tag, "text", "Score 12")
+    Check(TextIs(tag, "text", "Score 12") = 1, "text takes a string and reads it back")
+    TextRefused(tag, "text", 5, "a text that is a number is an error of SCENE.SET and leaves the text")
+    TextRefused(tag, "text", ["a", "b"], "a text that is an array is an error and leaves the text")
+    TextRefused(tag, "text", TRUE, "a text that is a boolean is an error and leaves the text")
+    TextRefused(tag, "text", "H" + CHR$(255) + "H", "a text with the byte 255, not valid UTF-8, is an error and leaves the text")
+    TextRefused(tag, "text", "H" + CHR$(195), "a text that ends in the middle of a character, not valid UTF-8, is an error")
+    TextRefused(tag, "text", CHR$(169) + "H", "a text that begins with the second byte of a character, not valid UTF-8, is an error")
+    DIM eAcute$ AS STRING = CHR$(195) + CHR$(169)
+    NoError(SetError$(tag, "text", REPEAT$("a", 10000)), "a text of 10000 characters is taken")
+    Check(LEN(GetText$(tag, "text")) = 10000, "and reads back with its 10000 characters")
+    TextRefused(tag, "text", REPEAT$("a", 10001), "a text of more than 10000 characters, 10001, is an error and leaves the text")
+    NoError(SetError$(tag, "text", REPEAT$(eAcute$, 10000)), "10000 characters of two bytes each are taken: characters are counted, not bytes")
+    TextRefused(tag, "text", REPEAT$(eAcute$, 10001), "10001 characters of two bytes each are an error")
+    NoError(SetError$(tag, "text", "one" + lineFeed$ + "two" + CHR$(13) + CHR$(9)), "a text with CHR$(10), CHR$(13) and CHR$(9) is taken")
+    NoError(SetError$(tag, "text", ""), "the empty text is taken again")
+    Check(TextIs(tag, "text", "") = 1, "and reads back empty")
+
+    ' font
+    SCENE.SET(tag, "font", "tmp/lb_none.ttf")
+    Check(TextIs(tag, "font", "tmp/lb_none.ttf") = 1, "font takes the path of a file and reads it back; SCENE.SET does not look for the file")
+    TextRefused(tag, "font", 5, "a font that is a number is an error of SCENE.SET and leaves the font")
+    TextRefused(tag, "font", ["a.ttf"], "a font that is an array is an error and leaves the font")
+    SCENE.SET(tag, "font", "")
+    Check(TextIs(tag, "font", "") = 1, "font takes the empty text again")
+
+    ' color and billboard
+    SCENE.SET(tag, "color", [200, 100, 50])
+    Check(ListIs(tag, "color", "200,100,50") = 1, "color takes a colour and reads it back")
+    msg$ = SetError$(tag, "color", [1, 2])
+    Check(msg$ <> "(no error)" ANDALSO ListIs(tag, "color", "200,100,50") = 1, "a color of two numbers, a value of the wrong shape, is an error and leaves the colour")
+    SCENE.SET(tag, "billboard", TRUE)
+    Check(FlagIs(tag, "billboard", TRUE) = 1, "billboard takes TRUE")
+    SCENE.SET(tag, "billboard", FALSE)
+    Check(FlagIs(tag, "billboard", FALSE) = 1, "billboard takes FALSE again")
+
+    ' SCENE.CREATE
+    DIM made AS INTEGER = SCENE.CREATE("label", {"text": "Hi", "font": "a.ttf", "size": 0.5, "color": [1, 2, 3], "opacity": 0.25, "align": "right", "billboard": TRUE, "resolution": 128})
+    DIM good AS INTEGER = TextIs(made, "text", "Hi") + TextIs(made, "font", "a.ttf") + NumIs(made, "size", 0.5) + ListIs(made, "color", "1,2,3") + NumIs(made, "opacity", 0.25) + TextIs(made, "align", "right") + FlagIs(made, "billboard", TRUE) + NumIs(made, "resolution", 128)
+    NumCheck(good, 8, "the 8 properties given to SCENE.CREATE read back")
+    msg$ = CreateError$({"text": "x", "resolution": 7})
+    Check(msg$ <> "(no error)" ANDALSO INSTR(msg$, "SCENE.CREATE") >= 0, "SCENE.CREATE with resolution 7 is an error that names SCENE.CREATE")
+    msg$ = CreateError$({"align": "top"})
+    Check(msg$ <> "(no error)" ANDALSO INSTR(msg$, "SCENE.CREATE") >= 0, "SCENE.CREATE with another align is an error that names SCENE.CREATE")
+    Raises(CreateError$({"size": -1}), "SCENE.CREATE with a size below 0 is an error")
+    Raises(CreateError$({"opacity": 1.5}), "SCENE.CREATE with an opacity outside 0 to 1 is an error")
+    Raises(CreateError$({"text": 5}), "SCENE.CREATE with a text that is not a string is an error")
+    Raises(CreateError$({"font": 7}), "SCENE.CREATE with a font that is not a string is an error")
+    Raises(CreateError$({"text": CHR$(255)}), "SCENE.CREATE with a text that is not valid UTF-8 is an error")
+    Raises(CreateError$({"resolution": 64.5}), "SCENE.CREATE with a resolution that has a fraction is an error")
+
+    ' the forms a value comes in
+    DIM words$ AS STRING = "from a variable"
+    SCENE.SET(made, "text", words$)
+    Check(TextIs(made, "text", "from a variable") = 1, "text from a variable is taken")
+    SCENE.SET(made, "text", "Score " + TRIM$(STR$(3 * 4)))
+    Check(TextIs(made, "text", "Score 12") = 1, "text from an expression is taken")
+    SCENE.SET(made, "text", WordOf$())
+    Check(TextIs(made, "text", "from a function") = 1, "text from the answer of a function is taken")
+    DIM cells AS ARRAY = ["from a cell", 0.125, 48]
+    SCENE.SET(made, "text", cells[0])
+    SCENE.SET(made, "opacity", cells[1])
+    SCENE.SET(made, "resolution", cells[2])
+    Check(TextIs(made, "text", "from a cell") + NumIs(made, "opacity", 0.125) + NumIs(made, "resolution", 48) = 3, "text, opacity and resolution from the cells of an array are taken")
+    DIM opts AS MAP = {"words": "from a map", "em": 3, "side": "left", "turn": FALSE}
+    SCENE.SET(made, "text", opts{"words"})
+    SCENE.SET(made, "size", opts{"em"})
+    SCENE.SET(made, "align", opts{"side"})
+    SCENE.SET(made, "billboard", opts{"turn"})
+    Check(TextIs(made, "text", "from a map") + NumIs(made, "size", 3) + TextIs(made, "align", "left") + FlagIs(made, "billboard", FALSE) = 4, "text, size, align and billboard from the fields of a map are taken")
+    DIM em AS DOUBLE = 1.5
+    DIM dots AS INTEGER = 20
+    SCENE.SET(made, "size", em)
+    SCENE.SET(made, "resolution", dots * 2 + 8)
+    Check(NumIs(made, "size", 1.5) + NumIs(made, "resolution", 48) = 2, "size from a variable and resolution from an expression are taken")
+    SCENE.SET(made, "size", HalfEm())
+    Check(NumIs(made, "size", 0.5) = 1, "size from the answer of a function is taken")
+    MakeCentred(made)
+    Check(TextIs(made, "align", "center") + FlagIs(made, "billboard", TRUE) = 2, "align and billboard written inside a SUB are taken")
+    DIM inside AS INTEGER = MadeInside("in" + "side")
+    Check(TextIs(inside, "text", "inside") + NumIs(inside, "size", 2) + NumIs(inside, "resolution", 16) = 3, "a label made inside a FUNC from a map in a variable has its text, size and resolution")
+
+    ' what a label does not have
+    Raises(SetError$(SCENE.CREATE("mesh"), "text", "x"), "a mesh has no text: writing it is an error")
+    Raises(SetError$(tag, "castshadow", TRUE), "a label has no castshadow: writing it is an error")
+    Raises(SetError$(tag, "geometry", 0), "a label has no geometry: writing it is an error")
+    Raises(GetError$(tag, "material"), "a label has no material: reading it is an error")
+    SCENE.SET(tag, "name", "sign")
+    SCENE.SET(tag, "position", [1, 2, 3])
+    SCENE.SET(tag, "visible", FALSE)
+    Check(TextIs(tag, "name", "sign") + ListIs(tag, "position", "1,2,3") + FlagIs(tag, "visible", FALSE) = 3, "a label takes the name, position and visible of a node")
+ENDSUB
+
+' ---- pictures ----
+
+FUNC CanDraw() AS BOOLEAN
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    DIM viewer AS INTEGER = FlatEye()
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(world, viewer, NewPath$("probe.png"), 64, 64)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", "the first snapshot raises nothing")
+    RETURN TRUE
+ENDFUNC
+
+' The first drawings of the run: the GL context holds no atlas yet.
+SUB Atlases()
+    Check(FILE.EXISTS(fontFile$), "the font file of this test is there: " + fontFile$)
+    NumCheck(StatNum("texture_bytes"), 0, "before a label was drawn texture_bytes is 0")
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM viewer AS INTEGER = FlatEye()
+    DIM tagA AS INTEGER = AddLabel(world, "H", 0.5, -0.8, 0.2, 0)
+    DrawOnly(world, viewer)
+    NumCheck(StatNum("texture_bytes"), atlasBytes, "the first label makes one atlas that starts at 512 x 512 pixels of 1 byte: texture_bytes is 262144")
+    NumCheck(StatNum("draw_calls"), 1, "a label that draws a letter is one in draw_calls")
+    NumCheck(StatNum("triangles"), 2, "and its one letter two in triangles")
+    NumCheck(StatNum("warning_count"), 0, "a label with a font that can be loaded gives no warning")
+    DIM tagB AS INTEGER = AddLabel(world, "Hg", 0.5, -0.8, -0.6, 0)
+    DrawOnly(world, viewer)
+    NumCheck(StatNum("texture_bytes"), atlasBytes, "a second label with the same font file and resolution uses the same atlas: still 262144")
+    NumCheck(StatNum("draw_calls"), 2, "two labels are two in draw_calls")
+    NumCheck(StatNum("triangles"), 6, "and their three letters six in triangles")
+    DrawOnly(world, viewer)
+    NumCheck(StatNum("texture_bytes"), atlasBytes, "the same scene drawn again adds no atlas")
+
+    ' a text that changes in every drawing
+    DIM i AS INTEGER
+    DIM steady AS INTEGER = 0
+    FOR i = 0 TO 9
+        SCENE.SET(tagA, "text", "Score" + TRIM$(STR$(i)))
+        DrawOnly(world, viewer)
+        IF StatNum("texture_bytes") = atlasBytes ANDALSO StatNum("draw_calls") = 2 ANDALSO StatNum("triangles") = 16 THEN steady = steady + 1
+    NEXT i
+    NumCheck(steady, 10, "a text that changes in each of 10 drawings stays one draw call of 6 letters and makes no further atlas")
+
+    SCENE.SET(tagB, "resolution", 32)
+    DrawOnly(world, viewer)
+    NumCheck(StatNum("texture_bytes"), 2 * atlasBytes, "another resolution of the same font file is an atlas of its own: 524288")
+    DIM dupPath$ AS STRING = NewPath$("dup.ttf")
+    BINWRITER dupPath$, BINREADER$(fontFile$)
+    DIM tagC AS INTEGER = AddNode(world, "label", {"text": "H", "font": dupPath$, "size": 0.5, "position": [0.2, 0.2, 0]})
+    DrawOnly(world, viewer)
+    NumCheck(StatNum("texture_bytes"), 3 * atlasBytes, "another font file, a copy under another name, is an atlas of its own: 786432")
+    NumCheck(StatNum("draw_calls"), 3, "three labels are three in draw_calls")
+
+    ' SCENE.LIMIT does not limit the atlases
+    DIM before AS DOUBLE = CDBL(SCENE.LIMIT("texture_bytes"))
+    DIM smallest AS DOUBLE = CDBL(SCENE.LIMIT("texture_bytes", 65536))
+    DrawOnly(world, viewer)
+    DIM held AS DOUBLE = StatNum("texture_bytes")
+    DIM calls AS DOUBLE = StatNum("draw_calls")
+    DIM warned AS DOUBLE = StatNum("warning_count")
+    DIM back AS DOUBLE = CDBL(SCENE.LIMIT("texture_bytes", before))
+    IF warned <> 0 THEN PRINT "  warnings: "; Warnings$()
+    Check(smallest = 65536 ANDALSO held = 3 * atlasBytes ANDALSO calls = 3 ANDALSO warned = 0, "with SCENE.LIMIT(texture_bytes) at 65536 the three atlases stay, all labels are drawn and nothing warns: the limit does not limit them")
+
+    ' an atlas grows
+    DIM big AS INTEGER = Stage(bgTint)
+    DIM tagD AS INTEGER = AddNode(big, "label", {"text": "ABCDEFGHIJKLMNOPQRSTUVWX", "font": fontFile$, "size": 0.05, "resolution": 256, "position": [-0.9, 0, 0]})
+    DrawOnly(big, viewer)
+    DIM grown AS DOUBLE = StatNum("texture_bytes")
+    IF grown <= 3 * atlasBytes ORELSE grown > 2 * atlasBytes + 4096 * 4096 THEN PRINT "  texture_bytes: "; grown
+    Check(grown > 3 * atlasBytes ANDALSO grown <= 2 * atlasBytes + 4096 * 4096, "24 letters at 256 pixels per em need more than 512 x 512: the atlas grows, to no more than 4096 x 4096")
+    Check(StatNum("triangles") = 48 ANDALSO StatNum("warning_count") = 0, "all 24 letters are drawn, without a warning")
+ENDSUB
+
+SUB Drawing()
+    DIM g AS INTEGER = TextGeo("H", 1, "left")
+    OneLabel("H", 1, -0.4, -0.4)
+    Shot(mkWorld, mkEye, 128)
+    DIM bxOne AS ARRAY = KeepBox()
+    DIM firstPath$ AS STRING = stPath$
+    Check(boxCount > 100, "a label draws: the H of size 1 covers more than 100 pixels of 128 x 128")
+    Check(CountOf(white, 0) > 50, "inside a letter the coverage is 1: more than 50 pixels are the white of the label, [255, 255, 255]")
+    NumCheck(BeyondCount(bgTint, white, 0), 0, "every pixel lies between the background and the colour of the label")
+    Check(IsRgb(0, 0, bgTint, 0) ANDALSO IsRgb(127, 127, bgTint, 0) ANDALSO IsRgb(127, 0, bgTint, 0) ANDALSO IsRgb(0, 127, bgTint, 0), "the four corners of the picture are the background")
+    Check(boxCount < WideOf(bxOne) * TallOf(bxOne), "the H does not fill its box: the background shows between its strokes")
+    DIM wantBox AS ARRAY = [INT((Edge(g, 0) - 0.4 + 1) * 64), INT((Edge(g, 3) - 0.4 + 1) * 64), INT((1 - (Edge(g, 4) - 0.4)) * 64), INT((1 - (Edge(g, 1) - 0.4)) * 64), 1]
+    Check(BoxClose(bxOne, wantBox, 2, 128), "its pixels span the bounds of the text geometry of the same text and size, 64 pixels for each unit, give or take 2")
+    DIM bxMesh AS ARRAY = MeshBox("H", 1, "left", -0.4, -0.4)
+    DIM meshCount AS INTEGER = boxCount
+    Check(BoxClose(bxOne, bxMesh, 2, 128), "and the box of a white mesh of that geometry drawn in the same place, give or take 2")
+    DIM apart AS DOUBLE = Differing(firstPath$, stPath$, 128)
+    IF apart > 0.1 * meshCount THEN PRINT "  pixels more than half apart: "; apart; " of "; meshCount
+    Check(meshCount > 100 ANDALSO apart <= 0.1 * meshCount, "label and mesh cover the same pixels: fewer than a tenth of the pixels of the mesh are more than half the way from background to white apart")
+    Shot(mkWorld, mkEye, 128)
+    Check(SameBytes(firstPath$, stPath$), "the same label drawn twice gives the same file, byte for byte")
+
+    ' colour and opacity
+    DIM tint AS ARRAY = [200, 100, 50]
+    SCENE.SET(mkNode, "color", tint)
+    Shot(mkWorld, mkEye, 128)
+    Check(CountOf(tint, 1) > 50 ANDALSO BeyondCount(bgTint, tint, 1) = 0, "color [200, 100, 50]: inside the letter the pixels are that colour, and no pixel lies beyond it")
+    Check(BoxClose(KeepBox(), bxOne, 1, 128), "the colour does not move the letter")
+    SCENE.SET(mkNode, "color", white)
+    SCENE.SET(mkNode, "opacity", 0.5)
+    Shot(mkWorld, mkEye, 128)
+    DIM halfWay AS ARRAY = [133, 138, 143]
+    Check(CountOf(halfWay, 2) > 50 ANDALSO BeyondCount(bgTint, halfWay, 2) = 0, "opacity 0.5: white is laid over [10, 20, 30] with the share 0.5 * coverage, so inside the letter the pixels are [132.5, 137.5, 142.5] and none lies beyond")
+    DIM share AS DOUBLE = 0.25
+    SCENE.SET(mkNode, "color", [210, 220, 230])
+    SCENE.SET(mkNode, "opacity", share)
+    Shot(mkWorld, mkEye, 128)
+    DIM quarter AS ARRAY = [60, 70, 80]
+    Check(CountOf(quarter, 2) > 50 ANDALSO BeyondCount(bgTint, quarter, 2) = 0, "opacity 0.25 with the colour [210, 220, 230]: inside the letter the pixels are [60, 70, 80]")
+    SCENE.SET(mkNode, "opacity", 0)
+    Shot(mkWorld, mkEye, 128)
+    LitBox(bgTint)
+    NumCheck(boxCount, 0, "opacity 0: the share is 0, every pixel is the background")
+    SCENE.SET(mkNode, "opacity", 1)
+    SCENE.SET(mkNode, "color", white)
+
+    ' size
+    SCENE.SET(mkNode, "size", 0.5)
+    Shot(mkWorld, mkEye, 128)
+    DIM bxHalf AS ARRAY = KeepBox()
+    DIM halfPath$ AS STRING = stPath$
+    DIM wantHalf AS ARRAY = [INT((Edge(g, 0) * 0.5 - 0.4 + 1) * 64), INT((Edge(g, 3) * 0.5 - 0.4 + 1) * 64), INT((1 - (Edge(g, 4) * 0.5 - 0.4)) * 64), INT((1 - (Edge(g, 1) * 0.5 - 0.4)) * 64), 1]
+    Check(BoxClose(bxHalf, wantHalf, 2, 128), "size 0.5: the box is the bounds of the size 1 geometry times 0.5 from the place of the label, give or take 2")
+    Check(ABS(WideOf(bxHalf) * 2 - WideOf(bxOne)) <= 3 ANDALSO ABS(TallOf(bxHalf) * 2 - TallOf(bxOne)) <= 3, "the box of size 0.5 is half as wide and half as high as that of size 1")
+    SCENE.SET(mkNode, "scale", 2)
+    Shot(mkWorld, mkEye, 128)
+    Check(BoxClose(KeepBox(), bxOne, 1, 128), "size is the em in the label's own space: size 0.5 on a node of scale 2 covers the box of size 1")
+    SCENE.SET(mkNode, "scale", 1)
+    SCENE.SET(mkNode, "size", 0)
+    Shot(mkWorld, mkEye, 128)
+    LitBox(bgTint)
+    Check(boxCount = 0 ANDALSO StatNum("draw_calls") = 0, "a label of size 0 draws nothing: no pixel, 0 draw calls")
+    SCENE.SET(mkNode, "size", 0.5)
+    Shot(mkWorld, mkEye, 128)
+    Check(SameBytes(halfPath$, stPath$), "back at size 0.5 the picture is the one of size 0.5 before")
+
+    ' very small text
+    SCENE.SET(mkNode, "size", 0.06)
+    Shot(mkWorld, mkEye, 128)
+    Check(CountOf(white, 0) = 0 ANDALSO StatNum("draw_calls") = 1, "an em of 4 pixels: strokes narrower than two pixels never reach full coverage, no pixel is white, and the label is still one draw call")
+
+    ' not visible
+    SCENE.SET(mkNode, "size", 1)
+    SCENE.SET(mkNode, "visible", FALSE)
+    Shot(mkWorld, mkEye, 128)
+    LitBox(bgTint)
+    Check(boxCount = 0 ANDALSO StatNum("draw_calls") = 0, "a label that is not visible draws nothing")
+    SCENE.SET(mkNode, "visible", TRUE)
+    DIM hidden AS INTEGER = AddNode(mkWorld, "group", {"visible": FALSE})
+    SCENE.ADD(hidden, mkNode)
+    Shot(mkWorld, mkEye, 128)
+    LitBox(bgTint)
+    Check(boxCount = 0 ANDALSO StatNum("draw_calls") = 0, "a label below a node that is not visible draws nothing")
+    SCENE.SET(hidden, "visible", TRUE)
+    SCENE.SET(hidden, "position", [0.25, 0.25, 0])
+    Shot(mkWorld, mkEye, 128)
+    DIM moved AS ARRAY = [CINT(bxOne[0]) + 16, CINT(bxOne[1]) + 16, CINT(bxOne[2]) - 16, CINT(bxOne[3]) - 16, 1]
+    Check(BoxClose(KeepBox(), moved, 1, 128), "below a group at [0.25, 0.25, 0] the label is drawn 16 pixels to the right and 16 up")
+ENDSUB
+
+SUB Layout()
+    LinesUp("HgH", 0.3, "left", 0, 0.2, "align left: the label covers the box of the text geometry with align left")
+    DIM bxLeft AS ARRAY = KeepBox()
+    LinesUp("HgH", 0.3, "center", 0, 0.2, "align center: the label covers the box of the text geometry with align center")
+    LinesUp("HgH", 0.3, "right", 0, 0.2, "align right: the label covers the box of the text geometry with align right")
+    DIM atLeft AS ARRAY = LabelBox("HgH", 0.3, "left", 0, 0.2)
+    DIM atMiddle AS ARRAY = LabelBox("HgH", 0.3, "center", 0, 0.2)
+    DIM atRight AS ARRAY = LabelBox("HgH", 0.3, "right", 0, 0.2)
+    Check(CINT(atLeft[0]) >= 62 ANDALSO CINT(atLeft[1]) > 80, "with left the line begins at x = 0: its pixels start at column 64, give or take 2, and run to the right")
+    Check(CINT(atRight[1]) <= 66 ANDALSO CINT(atRight[0]) < 48, "with right the line ends at x = 0: its pixels end at column 64, give or take 2, and come from the left")
+    Check(CINT(atMiddle[0]) < 64 ANDALSO CINT(atMiddle[1]) > 64 ANDALSO ABS((CINT(atMiddle[0]) - CINT(atRight[0])) - (CINT(atLeft[0]) - CINT(atMiddle[0]))) <= 2, "with center the line lies half way between left and right, on both sides of column 64")
+    Check(CINT(atLeft[2]) = CINT(atRight[2]) ANDALSO CINT(atLeft[3]) = CINT(atRight[3]) ANDALSO CINT(atLeft[2]) = CINT(atMiddle[2]) ANDALSO WideOf(atLeft) = WideOf(atRight), "align moves the line along x only: the same rows and the same width with left, center and right")
+
+    ' two lines
+    DIM twoLines$ AS STRING = "HHH" + lineFeed$ + "H"
+    LinesUp(twoLines$, 0.3, "left", -0.5, 0.4, "two lines, align left: the label covers the box of the text geometry (same baseline and line height)")
+    LinesUp(twoLines$, 0.3, "center", 0, 0.4, "two lines, align center: the label covers the box of the text geometry")
+    LinesUp(twoLines$, 0.3, "right", 0.5, 0.4, "two lines, align right: the label covers the box of the text geometry")
+    DIM top AS ARRAY = LabelBox("HHH", 0.3, "center", 0, 0.4)
+    DIM topBottom AS INTEGER = CINT(top[3])
+    DIM both AS ARRAY = LabelBox(twoLines$, 0.3, "center", 0, 0.4)
+    Check(CINT(both[2]) = CINT(top[2]) ANDALSO CINT(both[3]) > topBottom + TallOf(top), "CHR$(10) starts a new line: the first line stays where it was and the second lies lower by more than the height of an H")
+    DIM k AS INTEGER
+    DIM names AS ARRAY = ["left", "center", "right"]
+    DIM oneName$ AS STRING
+    DIM lineOne AS ARRAY
+    DIM lineTwo AS ARRAY
+    DIM ok AS BOOLEAN
+    DIM rule$ AS STRING
+    FOR k = 0 TO 2
+        oneName$ = names[k]
+        both = LabelBox(twoLines$, 0.3, oneName$, 0, 0.4)
+        LitRows(bgTint, 0, topBottom + 2)
+        lineOne = [boxLeft, boxRight, boxTop, boxBottom, boxCount]
+        LitRows(bgTint, topBottom + 3, 127)
+        lineTwo = [boxLeft, boxRight, boxTop, boxBottom, boxCount]
+        ok = CINT(lineOne[4]) > 0 ANDALSO CINT(lineTwo[4]) > 0 ANDALSO WideOf(lineOne) > 2 * WideOf(lineTwo)
+        IF k = 0 THEN
+            ok = ok ANDALSO ABS(CINT(lineOne[0]) - CINT(lineTwo[0])) <= 1
+            rule$ = "with left both lines begin in the same column"
+        ELSEIF k = 1 THEN
+            ok = ok ANDALSO ABS((CINT(lineOne[0]) + CINT(lineOne[1])) - (CINT(lineTwo[0]) + CINT(lineTwo[1]))) <= 2
+            rule$ = "with center both lines have the same middle"
+        ELSE
+            ok = ok ANDALSO ABS(CINT(lineOne[1]) - CINT(lineTwo[1])) <= 1
+            rule$ = "with right both lines end in the same column"
+        ENDIF
+        IF NOT ok THEN
+            PRINT "  first line: "; BoxText$(lineOne)
+            PRINT "  second line: "; BoxText$(lineTwo)
+        ENDIF
+        Check(ok, "each line is aligned by itself: " + rule$)
+    NEXT k
+
+    ' blanks
+    LinesUp("H H", 0.3, "left", -0.5, 0, "a blank between two letters: the label covers the box of the text geometry")
+    DIM spaced AS ARRAY = KeepBox()
+    LinesUp(" H", 0.3, "left", -0.5, 0, "a blank before a letter, align left: the label covers the box of the text geometry")
+    LinesUp("H ", 0.3, "right", 0.5, 0, "a blank after a letter, align right: the label covers the box of the text geometry")
+    DIM tight AS ARRAY = LabelBox("HH", 0.3, "left", -0.5, 0)
+    DIM wide AS ARRAY = LabelBox("H H", 0.3, "left", -0.5, 0)
+    DIM lead AS ARRAY = LabelBox(" H", 0.3, "left", -0.5, 0)
+    DIM solo AS ARRAY = LabelBox("H", 0.3, "left", -0.5, 0)
+    Check(WideOf(wide) > WideOf(tight) + 2 ANDALSO CINT(wide[0]) = CINT(tight[0]), "a blank has a step: H blank H is wider than HH and begins in the same column")
+    Check(ABS((CINT(lead[0]) - CINT(solo[0])) - (WideOf(wide) - WideOf(tight))) <= 1, "a blank before the H moves it by the step that a blank between two H adds")
+    DIM trail AS ARRAY = LabelBox("H ", 0.3, "right", 0.5, 0)
+    DIM soloRight AS ARRAY = LabelBox("H", 0.3, "right", 0.5, 0)
+    Check(ABS((CINT(soloRight[1]) - CINT(trail[1])) - (WideOf(wide) - WideOf(tight))) <= 1, "a line is as wide as its steps, blanks included: with right a blank after the H moves it left by the step of a blank")
+
+    ' control characters
+    DIM plain AS ARRAY = LabelBox("HH", 0.3, "left", -0.5, 0)
+    DIM plainPath$ AS STRING = stPath$
+    DIM noisy AS ARRAY = LabelBox("H" + CHR$(13) + CHR$(9) + CHR$(1) + CHR$(31) + CHR$(127) + "H", 0.3, "left", -0.5, 0)
+    Check(SameBytes(plainPath$, stPath$), "CHR$(13), the other characters below 32 and 127 are left out: H CR TAB 1 31 127 H gives the picture of HH")
+    NumCheck(StatNum("triangles"), 4, "and draws two letters, four triangles")
+    DIM broken AS ARRAY = LabelBox("H" + lineFeed$ + "H", 0.3, "left", -0.5, 0.4)
+    DIM brokenPath$ AS STRING = stPath$
+    DIM dosLine AS ARRAY = LabelBox("H" + CHR$(13) + lineFeed$ + "H", 0.3, "left", -0.5, 0.4)
+    Check(SameBytes(brokenPath$, stPath$), "CR LF is one new line: the picture of H LF H")
+
+    ' UTF-8
+    DIM eAcute$ AS STRING = CHR$(195) + CHR$(169)
+    DIM aUml$ AS STRING = CHR$(195) + CHR$(164)
+    LinesUp("H" + eAcute$ + aUml$ + "H", 0.3, "left", -0.5, 0, "UTF-8 letters of two bytes: the label covers the box of the text geometry of the same text")
+    DIM marked AS ARRAY = LabelBox(eAcute$ + aUml$, 0.3, "left", -0.5, 0)
+    NumCheck(StatNum("triangles"), 4, "the text is UTF-8: four bytes that are two letters are four triangles")
+    LinesUp("H" + eAcute$ + aUml$ + "H", 0.3, "right", 0.5, 0, "and with align right the line of H e-acute a-umlaut H ends where that of the geometry ends")
+
+    ' a character the font does not have: U+4E00, U+4E01 and U+10FFFD
+    DIM lackA$ AS STRING = CHR$(228) + CHR$(184) + CHR$(128)
+    DIM lackB$ AS STRING = CHR$(228) + CHR$(184) + CHR$(129)
+    DIM lackC$ AS STRING = CHR$(244) + CHR$(143) + CHR$(191) + CHR$(189)
+    DIM signA AS ARRAY = LabelBox(lackA$, 0.3, "left", -0.5, 0)
+    DIM signPath$ AS STRING = stPath$
+    Check(CINT(signA[4]) > 0 ANDALSO StatNum("draw_calls") = 1 ANDALSO StatNum("triangles") = 2, "a character the font does not have is drawn as the font's sign for a missing one: pixels, one draw call, two triangles")
+    DIM signB AS ARRAY = LabelBox(lackB$, 0.3, "left", -0.5, 0)
+    Check(SameBytes(signPath$, stPath$), "another character the font does not have gives the same picture")
+    DIM signC AS ARRAY = LabelBox(lackC$, 0.3, "left", -0.5, 0)
+    Check(SameBytes(signPath$, stPath$), "and so does one of four bytes")
+    LinesUp("H" + lackA$ + "H", 0.3, "left", -0.5, 0, "H, a missing character, H: the label covers the box of the text geometry")
+ENDSUB
+
+SUB Sharpness()
+    ' An H of 1.5 em in 256 x 256 pixels: an em is 192 pixels, a pixel of the
+    ' atlas 24 pixels of the drawing at resolution 8 and 0.75 at 256.
+    DIM g AS INTEGER = TextGeo("H", 1.5, "left")
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM body AS INTEGER = AddNode(world, "mesh", {"geometry": g, "material": SCENE.CREATE("basic"), "position": [-0.5, -0.5, 0]})
+    Shot(world, FlatEye(), 256)
+    DIM meshPath$ AS STRING = stPath$
+    OneLabel("H", 1.5, -0.5, -0.5)
+    SCENE.SET(mkNode, "resolution", 8)
+    Shot(mkWorld, mkEye, 256)
+    DIM coarsePath$ AS STRING = stPath$
+    DIM bxCoarse AS ARRAY = KeepBox()
+    RowScan(CINT(bxCoarse[2]) + INT(TallOf(bxCoarse) / 4))
+    Check(rowFull > 0 ANDALSO rowPartRun <= 3, "resolution 8: a row through the upper part of the H has white pixels, and from background to white it takes at most 3 pixels of the drawing")
+    SCENE.SET(mkNode, "resolution", 256)
+    Shot(mkWorld, mkEye, 256)
+    DIM finePath$ AS STRING = stPath$
+    DIM bxFine AS ARRAY = KeepBox()
+    RowScan(CINT(bxFine[2]) + INT(TallOf(bxFine) / 4))
+    Check(rowFull > 0 ANDALSO rowPartRun <= 3, "resolution 256: the same row goes from background to white in at most 3 pixels")
+    DIM coarseOff AS DOUBLE = Differing(coarsePath$, meshPath$, 128)
+    DIM fineOff AS DOUBLE = Differing(finePath$, meshPath$, 128)
+    IF fineOff >= coarseOff THEN PRINT "  pixels off the mesh: "; fineOff; " at 256, "; coarseOff; " at 8"
+    Check(Differing(coarsePath$, finePath$, 8) > 0, "the pictures at resolution 8 and 256 are not the same")
+    Check(fineOff < coarseOff, "corners finer than a pixel of the atlas are rounded: at resolution 256 fewer pixels differ from the mesh of the text geometry than at 8")
+
+    ' the camera comes close: the left half of the upper part of the H at
+    ' the default resolution, an em of more than 600 pixels
+    SCENE.SET(mkNode, "resolution", 64)
+    DIM x0 AS DOUBLE = -0.5 + Edge(g, 0)
+    DIM y0 AS DOUBLE = -0.5 + Edge(g, 1)
+    DIM w AS DOUBLE = Edge(g, 3) - Edge(g, 0)
+    DIM h AS DOUBLE = Edge(g, 4) - Edge(g, 1)
+    DIM closeEye AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "left": x0 - 0.05, "right": x0 + w / 2, "bottom": y0 + 0.6 * h, "top": y0 + 0.85 * h})
+    Shot(mkWorld, closeEye, 256)
+    DIM worst AS INTEGER = 0
+    DIM rowsWithWhite AS INTEGER = 0
+    DIM ry AS INTEGER
+    FOR ry = 16 TO 240 STEP 16
+        RowScan(ry)
+        IF rowFull > 0 THEN rowsWithWhite = rowsWithWhite + 1
+        IF rowPartRun > worst THEN worst = rowPartRun
+    NEXT ry
+    IF worst > 3 THEN PRINT "  longest run between background and white: "; worst
+    Check(rowsWithWhite = 15 ANDALSO worst <= 3, "the edge stays sharp when the camera comes close: with an em of more than 600 pixels at resolution 64, 15 rows across a stroke of the H go from background to white in at most 3 pixels")
+ENDSUB
+
+SUB Billboards()
+    DIM front AS INTEGER = FlatEye()
+    DIM behind AS INTEGER = EyeAt([0, 0, -5], [0, 180, 0])
+    DIM fromRight AS INTEGER = EyeAt([5, 0, 0], [0, 90, 0])
+    DIM fromAbove AS INTEGER = EyeAt([0, 5, 0], [-90, 0, 0])
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM tag AS INTEGER = AddLabel(world, "Hg", 0.3, 0, 0, 0)
+    Shot(world, front, 128)
+    DIM flat AS ARRAY = KeepBox()
+    Check(CINT(flat[4]) > 30 ANDALSO StatNum("draw_calls") = 1, "a label that is not a billboard, seen from +z, is drawn")
+
+    ' billboard FALSE lies in its plane
+    SCENE.SET(tag, "rotation", [0, 60, 0])
+    Shot(world, front, 128)
+    DIM turned AS ARRAY = KeepBox()
+    Check(ABS(WideOf(turned) * 2 - WideOf(flat)) <= 3 ANDALSO ABS(TallOf(turned) - TallOf(flat)) <= 1, "turned 60 degrees about y it lies in its plane: half as wide, as high as before")
+    SCENE.SET(tag, "rotation", [60, 0, 0])
+    Shot(world, front, 128)
+    turned = KeepBox()
+    Check(ABS(TallOf(turned) * 2 - TallOf(flat)) <= 3 ANDALSO ABS(WideOf(turned) - WideOf(flat)) <= 1, "turned 60 degrees about x it is half as high and as wide as before")
+    SCENE.SET(tag, "rotation", [0, 120, 0])
+    Shot(world, front, 128)
+    LitBox(bgTint)
+    Check(boxCount = 0 ANDALSO StatNum("draw_calls") = 0, "turned 120 degrees about y it is seen from behind: not drawn, 0 draw calls")
+    SCENE.SET(tag, "rotation", [0, 180, 0])
+    Shot(world, front, 128)
+    LitBox(bgTint)
+    Check(boxCount = 0 ANDALSO StatNum("draw_calls") = 0, "turned 180 degrees it is not drawn, 0 draw calls")
+    SCENE.SET(tag, "rotation", [0, 0, 0])
+    Shot(world, behind, 128)
+    LitBox(bgTint)
+    Check(boxCount = 0 ANDALSO StatNum("draw_calls") = 0, "a camera at -z sees it from behind: not drawn, 0 draw calls")
+    Shot(world, fromRight, 128)
+    LitBox(bgTint)
+    Check(boxRight - boxLeft + 1 <= 2, "a camera at +x sees its plane edge on: a line of at most 2 pixels or nothing")
+
+    ' billboard TRUE faces the camera from every side
+    DIM turns AS BOOLEAN = TRUE
+    SCENE.SET(tag, "billboard", turns)
+    Shot(world, front, 128)
+    Check(BoxClose(KeepBox(), flat, 1, 128), "a billboard seen from +z covers the box of the flat label, give or take 1")
+    Shot(world, behind, 128)
+    Check(BoxClose(KeepBox(), flat, 1, 128) ANDALSO StatNum("draw_calls") = 1, "a billboard at the origin seen from -z is drawn, x of the text to the right of the picture: the same box")
+    Shot(world, fromRight, 128)
+    Check(BoxClose(KeepBox(), flat, 1, 128), "seen from +x: the same box")
+    Shot(world, fromAbove, 128)
+    Check(BoxClose(KeepBox(), flat, 1, 128), "seen from +y, straight down: the same box, y of the text up the picture")
+    SCENE.SET(tag, "position", [0.5, 0, 0])
+    Shot(world, behind, 128)
+    DIM shifted AS ARRAY = [CINT(flat[0]) - 32, CINT(flat[1]) - 32, CINT(flat[2]), CINT(flat[3]), 1]
+    Check(BoxClose(KeepBox(), shifted, 1, 128), "it keeps its place in the world: at x = 0.5 the camera at -z sees it 32 pixels to the left, and the text still runs to the right")
+    SCENE.SET(tag, "position", [0, 0, 0])
+
+    ' rotations are ignored
+    SCENE.SET(tag, "rotation", [30, 40, 50])
+    Shot(world, front, 128)
+    Check(BoxClose(KeepBox(), flat, 1, 128), "a billboard with the rotation [30, 40, 50] covers the same box: its own rotation does not count")
+    SCENE.SET(tag, "rotation", [0, 180, 0])
+    Shot(world, front, 128)
+    Check(BoxClose(KeepBox(), flat, 1, 128) ANDALSO StatNum("draw_calls") = 1, "a billboard turned 180 degrees is still drawn, in the same box")
+    SCENE.SET(tag, "rotation", [0, 0, 0])
+    DIM arm AS INTEGER = AddNode(world, "group", {"rotation": [0, 70, 20]})
+    SCENE.ADD(arm, tag)
+    Shot(world, front, 128)
+    Check(BoxClose(KeepBox(), flat, 1, 128), "below a group with the rotation [0, 70, 20] it covers the same box: the rotation of a parent does not count")
+    SCENE.SET(arm, "rotation", [0, 0, 0])
+
+    ' scale still scales
+    DIM twice AS ARRAY = [(CINT(flat[0]) - 64) * 2 + 64, (CINT(flat[1]) - 63) * 2 + 63, 64 - (64 - CINT(flat[2])) * 2, (CINT(flat[3]) - 63) * 2 + 63, 1]
+    SCENE.SET(tag, "scale", 2)
+    Shot(world, front, 128)
+    Check(BoxClose(KeepBox(), twice, 2, 128), "the scale of a billboard still scales the text: with scale 2 its box is twice as far from the place of the label on every side")
+    Shot(world, behind, 128)
+    Check(BoxClose(KeepBox(), twice, 2, 128), "and so it is seen from -z")
+    SCENE.SET(tag, "scale", [2, 1, 1])
+    Shot(world, front, 128)
+    DIM stretched AS ARRAY = KeepBox()
+    Check(ABS(WideOf(stretched) - 2 * WideOf(flat)) <= 3 ANDALSO ABS(TallOf(stretched) - TallOf(flat)) <= 1, "scale [2, 1, 1]: twice as wide, as high as before")
+    SCENE.SET(tag, "scale", 1)
+    SCENE.SET(arm, "scale", 2)
+    Shot(world, front, 128)
+    Check(BoxClose(KeepBox(), twice, 2, 128), "the scale of a parent scales the text as well")
+    SCENE.SET(arm, "scale", 1)
+    SCENE.SET(tag, "billboard", FALSE)
+    Shot(world, front, 128)
+    Check(BoxClose(KeepBox(), flat, 0, 128), "with billboard FALSE again the label covers the box it had at first")
+ENDSUB
+
+SUB Depths()
+    DIM red AS ARRAY = [255, 0, 0]
+    DIM viewer AS INTEGER = FlatEye()
+    OneLabel("H", 1, -0.4, -0.4)
+    Shot(mkWorld, mkEye, 128)
+    DIM alone AS INTEGER = CountOf(white, 0)
+
+    ' a mesh in front, a mesh behind
+    DIM wall AS INTEGER = AddSheet(mkWorld, 2, 2, red, 1, [0, 0, 1])
+    Shot(mkWorld, mkEye, 128)
+    NumCheck(CountOf(red, 0), 128 * 128, "a mesh in front of a label hides it: every pixel is the red of the mesh")
+    SCENE.SET(wall, "position", [0, 0, -1])
+    Shot(mkWorld, mkEye, 128)
+    Check(alone > 50 ANDALSO CountOf(white, 0) = alone ANDALSO BeyondCount(red, white, 0) = 0, "a mesh behind a label does not hide it: as many white pixels as without the mesh, the others between red and white")
+    Check(IsRgb(2, 2, red, 0), "and the mesh shows beside the label")
+    SCENE.SET(wall, "position", [-0.5, 0, 1])
+    SCENE.SET(wall, "scale", [0.5, 1, 1])
+    Shot(mkWorld, mkEye, 128)
+    LitRows(red, 0, 127)
+    Check(CountOf(red, 0) = 64 * 128 ANDALSO boxLeft = 64 ANDALSO CountOf(white, 0) > 0 ANDALSO CountOf(white, 0) < alone, "a mesh in front of the left half hides the label there pixel by pixel: columns 0 to 63 are red, the letter goes on from column 64")
+
+    ' a label writes no depth
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM tag AS INTEGER = AddLabel(world, "H", 1, -0.4, -0.4, 0)
+    DIM farQuad AS INTEGER = SCENE.CREATE("geometry", {"positions": [-1, -1, -3, 1, -1, -3, 1, 1, -3, -1, 1, -3], "indices": [0, 1, 2, 0, 2, 3]})
+    DIM glass AS INTEGER = SCENE.CREATE("basic", {"color": red, "transparent": TRUE, "opacity": 0.5})
+    DIM pane AS INTEGER = AddNode(world, "mesh", {"geometry": farQuad, "material": glass, "position": [0, 0, 2]})
+    Shot(world, viewer, 128)
+    DIM lateA$ AS STRING = stPath$
+    DIM overBg AS ARRAY = [133, 10, 15]
+    DIM overWhite AS ARRAY = [255, 128, 128]
+    Check(CountOf(bgTint, 3) = 0 ANDALSO CountOf(white, 3) = 0, "a label writes no depth: a see-through mesh whose place is nearer but whose surface lies behind the label is drawn after it at every pixel, no pixel stays plain background or plain white")
+    Check(CountOf(overWhite, 2) > 50, "inside the letter the red of opacity 0.5 lies over the white: [255, 127.5, 127.5]")
+    Check(CountOf(overBg, 2) > 128 * 128 / 2 ANDALSO BeyondCount(overBg, overWhite, 2) = 0, "in the gaps of the letter and around it the red lies over the background, [132.5, 10, 15], and no pixel lies beyond the two")
+    DIM worldB AS INTEGER = Stage(bgTint)
+    DIM paneB AS INTEGER = AddNode(worldB, "mesh", {"geometry": farQuad, "material": glass, "position": [0, 0, 2]})
+    DIM tagB AS INTEGER = AddLabel(worldB, "H", 1, -0.4, -0.4, 0)
+    Shot(worldB, viewer, 128)
+    Check(SameBytes(lateA$, stPath$), "with the mesh before the label in the tree the picture is the same")
+
+    ' sorted with the see-through meshes by distance
+    DIM green AS ARRAY = [0, 255, 0]
+    DIM blue AS ARRAY = [0, 0, 255]
+    DIM inLetter AS ARRAY = [128, 255, 128]
+    DIM inGap AS ARRAY = [3, 133, 71]
+    DIM orderA AS INTEGER = Stage(bgTint)
+    DIM a1 AS INTEGER = AddLabel(orderA, "H", 1, -0.4, -0.4, 0)
+    DIM a2 AS INTEGER = AddSheet(orderA, 2, 2, green, 0.5, [0, 0, 1])
+    DIM a3 AS INTEGER = AddSheet(orderA, 2, 2, blue, 0.5, [0, 0, -1])
+    Shot(orderA, viewer, 128)
+    DIM sortedA$ AS STRING = stPath$
+    Check(CountOf(inLetter, 2) > 50, "a label between a blue see-through mesh behind it and a green one in front is drawn after the blue and before the green: inside the letter green over white, [127.5, 255, 127.5]")
+    Check(CountOf(inGap, 2) > 128 * 128 / 2 ANDALSO BeyondCount(inGap, inLetter, 2) = 0, "beside the letter green over blue over the background, [2.5, 132.5, 71.25], and no pixel beyond the two")
+    DIM orderB AS INTEGER = Stage(bgTint)
+    DIM b1 AS INTEGER = AddSheet(orderB, 2, 2, blue, 0.5, [0, 0, -1])
+    DIM b2 AS INTEGER = AddSheet(orderB, 2, 2, green, 0.5, [0, 0, 1])
+    DIM b3 AS INTEGER = AddLabel(orderB, "H", 1, -0.4, -0.4, 0)
+    Shot(orderB, viewer, 128)
+    Check(SameBytes(sortedA$, stPath$), "the order of the tree does not count: blue, green, label gives the same picture as label, green, blue")
+    DIM orderC AS INTEGER = Stage(bgTint)
+    DIM c1 AS INTEGER = AddSheet(orderC, 2, 2, green, 0.5, [0, 0, 1])
+    DIM c2 AS INTEGER = AddLabel(orderC, "H", 1, -0.4, -0.4, 0)
+    DIM c3 AS INTEGER = AddSheet(orderC, 2, 2, blue, 0.5, [0, 0, -1])
+    Shot(orderC, viewer, 128)
+    Check(SameBytes(sortedA$, stPath$), "and so does green, label, blue")
+    SCENE.SET(c2, "position", [-0.4, -0.4, 2])
+    Shot(orderC, viewer, 128)
+    Check(CountOf(white, 0) = alone, "moved in front of both meshes the label is drawn last: as many white pixels as a label alone")
+    SCENE.SET(c2, "position", [-0.4, -0.4, -2])
+    Shot(orderC, viewer, 128)
+    DIM deep AS ARRAY = [64, 191, 128]
+    Check(CountOf(deep, 2) > 50 ANDALSO CountOf(white, 3) = 0, "moved behind both it is drawn first: inside the letter blue over white, [127.5, 127.5, 255], then green over that, [63.75, 191.25, 127.5]")
+
+    ' two labels
+    DIM pair AS INTEGER = Stage(bgTint)
+    DIM nearTag AS INTEGER = AddNode(pair, "label", {"text": "H", "font": fontFile$, "size": 1, "position": [-0.4, -0.4, 1], "color": [255, 0, 0]})
+    DIM farTag AS INTEGER = AddLabel(pair, "H", 1, -0.4, -0.4, 0)
+    Shot(pair, viewer, 128)
+    Check(CountOf(red, 0) = alone ANDALSO CountOf(white, 3) = 0, "of two labels in the same place of the picture the nearer one is drawn last, though it is first in the tree: its red covers the white")
+ENDSUB
+
+SUB Fogs()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": bgTint, "fog": "linear", "fogcolor": [100, 0, 0], "fognear": 1, "fogfar": 9})
+    DIM viewer AS INTEGER = FlatEye()
+    DIM tag AS INTEGER = AddNode(world, "label", {"text": "H", "font": fontFile$, "size": 1, "position": [-0.4, -0.4, 0], "color": [200, 200, 200]})
+    Shot(world, viewer, 128)
+    DIM halfFog AS ARRAY = [150, 100, 100]
+    Check(CountOf(halfFog, 2) > 50 ANDALSO BeyondCount(bgTint, halfFog, 2) = 0, "fog works on a label as on a basic mesh: linear fog from 1 to 9, the label 5 away, f = 0.5, so [200, 200, 200] with the fog [100, 0, 0] is [150, 100, 100] inside the letter")
+    Check(IsRgb(1, 1, bgTint, 0), "fog leaves the background as it is")
+    SCENE.SET(tag, "position", [-0.4, -0.4, -2])
+    Shot(world, viewer, 128)
+    DIM deepFog AS ARRAY = [125, 50, 50]
+    Check(CountOf(deepFog, 2) > 50 ANDALSO BeyondCount(bgTint, deepFog, 2) = 0, "7 away f is 0.75: [125, 50, 50] inside the letter")
+    SCENE.SET(tag, "position", [-0.4, -0.4, 4])
+    Shot(world, viewer, 128)
+    DIM noFog AS ARRAY = [200, 200, 200]
+    Check(CountOf(noFog, 1) > 50, "1 away, at fognear, f is 0: the colour of the label")
+    SCENE.SET(world, "fog", "")
+    SCENE.SET(tag, "position", [-0.4, -0.4, -2])
+    Shot(world, viewer, 128)
+    Check(CountOf(noFog, 1) > 50, "without fog the label 7 away has its colour")
+ENDSUB
+
+SUB Lights()
+    DIM viewer AS INTEGER = FlatEye()
+
+    ' not lit
+    OneLabel("H", 1, -0.4, -0.4)
+    Shot(mkWorld, mkEye, 128)
+    DIM darkPath$ AS STRING = stPath$
+    DIM soft AS INTEGER = AddNode(mkWorld, "ambient", {"intensity": 0.2, "color": [255, 0, 0]})
+    DIM sun AS INTEGER = AddNode(mkWorld, "directional", {"position": [5, 10, 7], "intensity": 0.8})
+    DIM lamp AS INTEGER = AddNode(mkWorld, "point", {"position": [0, 0, 1], "color": [0, 0, 255]})
+    Shot(mkWorld, mkEye, 128)
+    Check(SameBytes(darkPath$, stPath$), "a label is not lit: with an ambient, a directional and a point light the picture is the one without lights")
+    Check(CountOf(white, 0) > 50, "and its letters are white in both")
+
+    ' casts no shadow
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM backWall AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 2, "height": 2}), "material": SCENE.CREATE("lambert"), "position": [0, 0, -1], "receiveshadow": TRUE})
+    DIM beam AS INTEGER = AddNode(world, "directional", {"position": [3, 0, 5], "target": [0, 0, -1], "castshadow": TRUE})
+    DIM tag AS INTEGER = AddLabel(world, "H", 1, 0.2, -0.4, 0)
+    SCENE.SET(tag, "visible", FALSE)
+    Shot(world, viewer, 128)
+    DIM bare AS ARRAY = picPx
+    SCENE.SET(tag, "visible", TRUE)
+    Shot(world, viewer, 128)
+    Check(CountOf(white, 0) > 50, "a label before a lit wall is drawn")
+    NumCheck(DiffCols(bare, 0, 70), 0, "a label casts no shadow: left of the label, where the light from the right would throw it, the wall is as without the label")
+    SCENE.SET(tag, "visible", FALSE)
+    DIM solid AS INTEGER = AddNode(world, "mesh", {"geometry": TextGeo("H", 1, "left"), "material": SCENE.CREATE("basic"), "position": [0.2, -0.4, 0], "castshadow": TRUE})
+    Shot(world, viewer, 128)
+    Check(DiffCols(bare, 0, 70) > 20, "a mesh of the text geometry in the same place, with castshadow, does throw a shadow there (the scene of the check before can show one)")
+
+    ' takes no shadow
+    DIM grey AS ARRAY = [100, 100, 100]
+    DIM room AS INTEGER = Stage(bgTint)
+    DIM floorWall AS INTEGER = AddNode(room, "mesh", {"geometry": SCENE.CREATE("plane", {"width": 2, "height": 2}), "material": SCENE.CREATE("lambert", {"color": grey}), "position": [0, 0, -1], "receiveshadow": TRUE})
+    DIM glow AS INTEGER = AddNode(room, "ambient", {"intensity": 0.3})
+    DIM ray AS INTEGER = AddNode(room, "directional", {"position": [0, 5, 5], "target": [0, 0, 0], "castshadow": TRUE})
+    DIM block AS INTEGER = AddNode(room, "mesh", {"geometry": SCENE.CREATE("box", {"width": 3, "height": 1, "depth": 1}), "material": SCENE.CREATE("basic"), "position": [0, 2.5, 2.5], "castshadow": TRUE})
+    DIM shaded AS INTEGER = AddLabel(room, "H", 1, -0.4, -0.4, 0)
+    Shot(room, viewer, 128)
+    DIM litWall AS ARRAY = PixAt(3, 3)
+    DIM darkWall AS ARRAY = PixAt(3, 124)
+    Check(CINT(litWall[0]) > CINT(darkWall[0]) + 8, "a box above the picture shadows the lower part of the wall: it is darker there than at the top (the scene can show a shadow)")
+    Check(CountOf(white, 0) > 50, "a label takes no shadow: in the shadow of the box its letters are white")
+    DIM inShade AS INTEGER = CountOf(white, 0)
+    SCENE.SET(block, "visible", FALSE)
+    Shot(room, viewer, 128)
+    NumCheck(CountOf(white, 0), inShade, "and as many pixels are white as without the box")
+ENDSUB
+
+SUB DebugViews()
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM viewer AS INTEGER = FlatEye()
+    DIM cube AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("box", {"width": 0.5, "height": 0.5, "depth": 0.5}), "material": SCENE.CREATE("basic", {"color": [255, 0, 0]}), "position": [0.5, 0.5, 0], "rotation": [20, 30, 0]})
+    DIM tag AS INTEGER = AddLabel(world, "H", 1, -0.8, -0.8, 0)
+    DIM views AS ARRAY = ["normals", "uv", "wireframe", "overdraw"]
+    DIM i AS INTEGER
+    DIM viewName$ AS STRING
+    DIM withPath$ AS STRING
+    DIM calls AS DOUBLE
+    FOR i = 0 TO 3
+        viewName$ = views[i]
+        SCENE.SET(tag, "visible", TRUE)
+        ShotView(world, viewer, 128, viewName$)
+        withPath$ = stPath$
+        calls = StatNum("draw_calls")
+        SCENE.SET(tag, "visible", FALSE)
+        ShotView(world, viewer, 128, viewName$)
+        Check(SameBytes(withPath$, stPath$) ANDALSO calls = 1, "the debug view " + viewName$ + " does not draw a label: the picture is the one without it, and only the mesh is a draw call")
+    NEXT i
+    SCENE.SET(tag, "visible", TRUE)
+    ShotView(world, viewer, 128, "")
+    Check(CountOf(white, 0) > 50 ANDALSO StatNum("draw_calls") = 2, "with the view empty the same scene draws the label: white pixels, two draw calls")
+
+    OneLabel("H", 1, -0.4, -0.4)
+    ShotView(mkWorld, mkEye, 128, "normals")
+    Check(CountOf(bgTint, 0) = 128 * 128 ANDALSO StatNum("draw_calls") = 0, "a label alone in the view normals: every pixel is the background, 0 draw calls")
+    ShotView(mkWorld, mkEye, 128, "overdraw")
+    Check(CountOf([0, 0, 0], 0) = 128 * 128 ANDALSO StatNum("draw_calls") = 0, "a label alone in the view overdraw: every pixel is black, 0 draw calls")
+    SCENE.SET(mkWorld, "view", "wireframe")
+    Shot(mkWorld, mkEye, 128)
+    Check(CountOf(bgTint, 0) = 128 * 128, "with the scene's view set to wireframe a snapshot without a view draws no label")
+    ShotView(mkWorld, mkEye, 128, "")
+    Check(CountOf(white, 0) > 50, "and a snapshot with the view empty draws it whatever the scene says")
+ENDSUB
+
+SUB Counting()
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM viewer AS INTEGER = FlatEye()
+    DIM tag AS INTEGER = AddLabel(world, "Hg H", 0.3, -0.9, 0, 0)
+    DrawOnly(world, viewer)
+    Check(StatNum("draw_calls") = 1 ANDALSO StatNum("triangles") = 6, "Hg blank H: one draw call, and each of the three letters two triangles; the blank draws nothing")
+    SCENE.SET(tag, "text", "")
+    DrawOnly(world, viewer)
+    Check(StatNum("draw_calls") = 0 ANDALSO StatNum("triangles") = 0, "an empty text draws nothing: 0 draw calls, 0 triangles")
+    SCENE.SET(tag, "text", "   ")
+    DrawOnly(world, viewer)
+    Check(StatNum("draw_calls") = 0 ANDALSO StatNum("triangles") = 0, "a text of blanks only draws nothing: 0 draw calls")
+    SCENE.SET(tag, "text", " " + lineFeed$ + " " + CHR$(13) + CHR$(9))
+    DrawOnly(world, viewer)
+    NumCheck(StatNum("draw_calls"), 0, "blanks, a new line and control characters only: 0 draw calls")
+    SCENE.SET(tag, "text", "H")
+    SCENE.SET(tag, "size", 0)
+    DrawOnly(world, viewer)
+    NumCheck(StatNum("draw_calls"), 0, "a size of 0: 0 draw calls")
+    SCENE.SET(tag, "size", 0.3)
+    DrawOnly(world, viewer)
+    NumCheck(StatNum("draw_calls"), 1, "with a letter and a size again: 1 draw call")
+    DIM cube AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("box", {"width": 0.2, "height": 0.2, "depth": 0.2}), "material": SCENE.CREATE("basic"), "position": [0.5, 0.5, 0]})
+    DIM twoTag AS INTEGER = AddLabel(world, "two" + lineFeed$ + "lines", 0.2, -0.9, -0.5, 0)
+    DrawOnly(world, viewer)
+    Check(StatNum("draw_calls") = 3 ANDALSO StatNum("triangles") = 12 + 2 + 16, "a mesh and two labels are three draw calls; all letters of a label of two lines are one draw call, 8 letters 16 triangles")
+    SCENE.SET(tag, "position", [50, 0, 0])
+    DrawOnly(world, viewer)
+    NumCheck(StatNum("culled"), 0, "labels are not culled: one far outside the picture does not count in culled")
+    NumCheck(StatNum("draw_calls"), 3, "and is still a draw call")
+
+    ' a world transform that is not finite: 1e200 times 1e200
+    DIM huge AS DOUBLE = 1e200
+    DIM lone AS INTEGER = Stage(bgTint)
+    DIM giant AS INTEGER = AddNode(lone, "group", {"scale": huge})
+    DIM blown AS INTEGER = SCENE.CREATE("label", {"name": "blown_9", "text": "H", "font": fontFile$, "scale": [huge, huge, huge]})
+    SCENE.ADD(giant, blown)
+    DrawOnly(lone, viewer)
+    DIM told$ AS STRING = Warnings$()
+    IF INSTR(told$, "blown_9") < 0 THEN PRINT "  warnings: "; told$
+    Check(StatNum("draw_calls") = 0 ANDALSO StatNum("warning_count") >= 1 ANDALSO INSTR(told$, "blown_9") >= 0, "a label whose world transform is not finite draws nothing and is named in the warnings")
+    NumCheck(StatNum("skipped"), 0, "skipped counts meshes: such a label is not in it")
+ENDSUB
+
+' ---- font files ----
+
+SUB FontFiles()
+    DIM latePath$ AS STRING = NewPath$("late.ttf")
+    IF FILE.EXISTS(latePath$) THEN KILL latePath$
+    DIM viewer AS INTEGER = FlatEye()
+    DIM behind AS INTEGER = EyeAt([0, 0, -5], [0, 180, 0])
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM tag AS INTEGER = AddNode(world, "label", {"text": "H", "font": latePath$, "size": 1, "position": [-0.4, -0.4, 0], "name": "sign_7"})
+    Shot(world, viewer, 128)
+    LitBox(bgTint)
+    DIM told$ AS STRING = Warnings$()
+    Check(boxCount = 0 ANDALSO StatNum("draw_calls") = 0, "a font file that is not there: nothing of the label is drawn, 0 draw calls")
+    IF INSTR(told$, "late.ttf") < 0 ORELSE INSTR(told$, "sign_7") < 0 THEN PRINT "  warnings: "; told$
+    Check(StatNum("warning_count") >= 1 ANDALSO INSTR(told$, "lb_late.ttf") >= 0, "a warning in SCENE.STATS names the file")
+    Check(INSTR(told$, "sign_7") >= 0, "and the label, by its name sign_7")
+    Shot(world, viewer, 128)
+    Check(StatNum("warning_count") >= 1 ANDALSO INSTR(Warnings$(), "lb_late.ttf") >= 0, "it is tried again in the next drawing: the warning is there again")
+
+    ' a label reads its font only when it has something to draw
+    SCENE.SET(tag, "text", "")
+    DrawOnly(world, viewer)
+    NumCheck(StatNum("warning_count"), 0, "with an empty text the font is not read: no warning")
+    SCENE.SET(tag, "text", "H")
+    SCENE.SET(tag, "size", 0)
+    DrawOnly(world, viewer)
+    NumCheck(StatNum("warning_count"), 0, "with a size of 0: no warning")
+    SCENE.SET(tag, "size", 1)
+    SCENE.SET(tag, "visible", FALSE)
+    DrawOnly(world, viewer)
+    NumCheck(StatNum("warning_count"), 0, "not visible: no warning")
+    SCENE.SET(tag, "visible", TRUE)
+    DrawOnly(world, behind)
+    NumCheck(StatNum("warning_count"), 0, "flat and seen from behind: no warning")
+    DIM other AS INTEGER = AddLabel(world, "H", 0.3, -0.9, 0.5, 0)
+    DrawOnly(world, viewer)
+    Check(StatNum("draw_calls") = 1 ANDALSO StatNum("warning_count") >= 1, "a label with a font that loads is drawn beside one whose font does not: 1 draw call, and the warning")
+    SCENE.SET(other, "visible", FALSE)
+
+    ' the file comes
+    BINWRITER latePath$, BINREADER$(fontFile$)
+    Shot(world, viewer, 128)
+    DIM latePic$ AS STRING = stPath$
+    DIM lateBox AS ARRAY = KeepBox()
+    IF StatNum("warning_count") <> 0 THEN PRINT "  warnings: "; Warnings$()
+    Check(CINT(lateBox[4]) > 100 ANDALSO StatNum("draw_calls") = 1 ANDALSO StatNum("warning_count") = 0, "once the file is there the label is drawn in the next drawing, without a warning")
+    SCENE.SET(tag, "font", fontFile$)
+    Shot(world, viewer, 128)
+    Check(BoxClose(KeepBox(), lateBox, 0, 128) ANDALSO Differing(latePic$, stPath$, 16) = 0, "and as with the font file it is a copy of: the same box, no pixel more than 16 apart")
+
+    ' files that are no font
+    DIM whole$ AS STRING = BINREADER$(fontFile$)
+    DIM cutPath$ AS STRING = NewPath$("cut.ttf")
+    BINWRITER cutPath$, LEFT$(whole$, 300)
+    SCENE.SET(tag, "font", cutPath$)
+    Shot(world, viewer, 128)
+    LitBox(bgTint)
+    Check(boxCount = 0 ANDALSO StatNum("draw_calls") = 0 ANDALSO INSTR(Warnings$(), "lb_cut.ttf") >= 0 ANDALSO INSTR(Warnings$(), "sign_7") >= 0, "a damaged font file, its first 300 bytes: nothing is drawn, the warning names the label and the file")
+    DIM notePath$ AS STRING = NewPath$("note.ttf")
+    BINWRITER notePath$, REPEAT$("this is no font. ", 100)
+    SCENE.SET(tag, "font", notePath$)
+    Shot(world, viewer, 128)
+    LitBox(bgTint)
+    Check(boxCount = 0 ANDALSO StatNum("draw_calls") = 0 ANDALSO INSTR(Warnings$(), "lb_note.ttf") >= 0, "a file that is not a TrueType font: nothing is drawn, the warning names the file")
+    DIM emptyPath$ AS STRING = NewPath$("empty.ttf")
+    BINWRITER emptyPath$, ""
+    SCENE.SET(tag, "font", emptyPath$)
+    Shot(world, viewer, 128)
+    LitBox(bgTint)
+    Check(boxCount = 0 ANDALSO StatNum("draw_calls") = 0 ANDALSO INSTR(Warnings$(), "lb_empty.ttf") >= 0, "an empty file: nothing is drawn, the warning names the file")
+    SCENE.SET(tag, "font", fontFile$)
+    Shot(world, viewer, 128)
+    Check(BoxClose(KeepBox(), lateBox, 0, 128) ANDALSO StatNum("warning_count") = 0, "back at the font file the label is drawn as before, without a warning")
+ENDSUB
+
+' The one part that uses the font "", jdbasic_default.ttf beside the program.
+SUB OwnFont()
+    OneLabel("H", 1, -0.4, -0.4)
+    Shot(mkWorld, mkEye, 128)
+    DIM named AS ARRAY = KeepBox()
+    DIM namedPath$ AS STRING = stPath$
+    SCENE.SET(mkNode, "font", "")
+    SCENE.SET(mkNode, "name", "own")
+    Shot(mkWorld, mkEye, 128)
+    DIM own AS ARRAY = KeepBox()
+    DIM calls AS DOUBLE = StatNum("draw_calls")
+    DIM told$ AS STRING = Warnings$()
+    DIM drawn AS BOOLEAN = calls = 1 ANDALSO CINT(own[4]) > 0 ANDALSO StatNum("warning_count") = 0
+    DIM lacking AS BOOLEAN = calls = 0 ANDALSO CINT(own[4]) = 0 ANDALSO INSTR(told$, "jdbasic_default.ttf") >= 0
+    IF drawn THEN PRINT "font empty: jdbasic_default.ttf was found beside the program, the label is drawn"
+    IF lacking THEN PRINT "font empty: jdbasic_default.ttf is not beside the program, nothing is drawn; warnings: "; told$
+    IF NOT drawn ANDALSO NOT lacking THEN PRINT "font empty: "; calls; " draw calls, "; BoxText$(own); "; warnings: "; told$
+    Check(drawn ORELSE lacking, "font empty is jdbasic_default.ttf beside the program: either the label is drawn without a warning, or nothing is drawn and a warning names jdbasic_default.ttf")
+    IF drawn THEN
+        Check(BoxClose(own, named, 0, 128) ANDALSO Differing(namedPath$, stPath$, 16) = 0, "drawn with the font empty the label covers the box it covers with the path of jdbasic_default.ttf, no pixel more than 16 apart")
+    ENDIF
+    IF lacking THEN
+        Check(INSTR(told$, "own") >= 0, "the warning for the font empty names the label")
+    ENDIF
+ENDSUB
+
+' ---- a text that changes ----
+
+SUB Changing()
+    OneLabel("A", 1, -0.4, -0.4)
+    Shot(mkWorld, mkEye, 128)
+    DIM firstA$ AS STRING = stPath$
+    DIM boxA AS ARRAY = KeepBox()
+    SCENE.SET(mkNode, "text", "L")
+    Shot(mkWorld, mkEye, 128)
+    DIM firstL$ AS STRING = stPath$
+    Check(boxCount > 0 ANDALSO Differing(firstA$, firstL$, 64) > 20, "a text that changes between two drawings changes the picture: L is not A")
+    SCENE.SET(mkNode, "text", "A")
+    Shot(mkWorld, mkEye, 128)
+    Check(SameBytes(firstA$, stPath$), "changed back, the picture is the first one, byte for byte")
+    SCENE.SET(mkNode, "text", "AL")
+    Shot(mkWorld, mkEye, 128)
+    DIM longer AS ARRAY = KeepBox()
+    Check(CINT(longer[1]) > CINT(boxA[1]) + 5 ANDALSO CINT(longer[0]) = CINT(boxA[0]) ANDALSO StatNum("triangles") = 4, "a letter added to the text is drawn after the first: the box begins where it began and reaches further right")
+    SCENE.SET(mkNode, "text", "A")
+    SCENE.SET(mkNode, "align", "right")
+    SCENE.SET(mkNode, "position", [0.4, -0.4, 0])
+    Shot(mkWorld, mkEye, 128)
+    DIM flipped AS ARRAY = KeepBox()
+    Check(CINT(flipped[1]) <= 91 ANDALSO WideOf(flipped) = WideOf(boxA), "align written between two drawings takes effect: the A now ends at the place of the label")
+    SCENE.SET(mkNode, "resolution", 128)
+    Shot(mkWorld, mkEye, 128)
+    Check(BoxClose(KeepBox(), flipped, 1, 128), "resolution written between two drawings leaves the letter where it is")
+ENDSUB
+
+' ---- files ----
+
+' A group with a billboard of two lines and a flat label below it.
+FUNC SignPost() AS INTEGER
+    DIM post AS INTEGER = SCENE.CREATE("group", {"name": "post", "position": [0.125, 0, 0]})
+    DIM eAcute$ AS STRING = CHR$(195) + CHR$(169)
+    DIM upTag AS INTEGER = AddNode(post, "label", {"name": "sign", "text": "H" + eAcute$ + lineFeed$ + "g H", "font": fontFile$, "size": 0.25, "color": [200, 100, 50], "opacity": 0.75, "align": "center", "billboard": TRUE, "resolution": 32, "position": [0, 0.5, 0], "rotation": [0, 30, 0]})
+    DIM lowTag AS INTEGER = AddNode(post, "label", {"name": "flat", "text": "Hg", "font": fontFile$, "size": 0.5, "position": [-0.75, -0.75, 0]})
+    RETURN post
+ENDFUNC
+
+FUNC PostPicture$(post AS INTEGER) AS STRING
+    DIM world AS INTEGER = Stage(bgTint)
+    SCENE.ADD(world, post)
+    Shot(world, FlatEye(), 128)
+    RETURN stPath$
+ENDFUNC
+
+' Two checks for a tree that came from the sign post: its properties and
+' its picture, no pixel more than tol apart.
+SUB PostIsBack(dup AS INTEGER, firstPic$, tol AS INTEGER, how$)
+    DIM upTag AS INTEGER = FindIn(dup, "sign")
+    DIM lowTag AS INTEGER = FindIn(dup, "flat")
+    DIM good AS INTEGER = 0
+    DIM eAcute$ AS STRING = CHR$(195) + CHR$(169)
+    IF upTag <> 0 ANDALSO lowTag <> 0 THEN
+        good = TextIs(upTag, "kind", "label") + TextIs(upTag, "text", "H" + eAcute$ + lineFeed$ + "g H") + TextIs(upTag, "font", fontFile$) + NumIs(upTag, "size", 0.25) + ListIs(upTag, "color", "200,100,50") + NumIs(upTag, "opacity", 0.75) + TextIs(upTag, "align", "center") + FlagIs(upTag, "billboard", TRUE) + NumIs(upTag, "resolution", 32)
+        good = good + TextIs(lowTag, "text", "Hg") + TextIs(lowTag, "font", fontFile$) + NumIs(lowTag, "size", 0.5) + ListIs(lowTag, "color", "255,255,255") + NumIs(lowTag, "opacity", 1) + TextIs(lowTag, "align", "left") + FlagIs(lowTag, "billboard", FALSE) + NumIs(lowTag, "resolution", 64)
+    ENDIF
+    NumCheck(good, 17, how$ + ": both labels are labels again with their 8 properties, the font path as it was written")
+    DIM pic$ AS STRING = PostPicture$(dup)
+    SamePicture(firstPic$, pic$, tol, how$ + ": the tree gives the same picture")
+ENDSUB
+
+' The tree of a file that names the font otherPath$ in place of marker$,
+' or 0 with the message in a line.
+FUNC LoadWithFont(text$, marker$, otherPath$, fileName$) AS INTEGER
+    DIM path$ AS STRING = NewPath$(fileName$)
+    BINWRITER path$, REPLACE$(text$, marker$, otherPath$)
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.LOAD(path$))
+    CATCH
+        PRINT "  "; fileName$; ": "; ERRMSG$
+        got = 0
+    ENDTRY
+    RETURN got
+ENDFUNC
+
+FUNC RefusedWithFont$(text$, marker$, otherPath$, fileName$) AS STRING
+    DIM path$ AS STRING = NewPath$(fileName$)
+    BINWRITER path$, REPLACE$(text$, marker$, otherPath$)
+    RETURN LoadError$(path$)
+ENDFUNC
+
+SUB Files()
+    DIM post AS INTEGER = SignPost()
+    DIM firstPic$ AS STRING = PostPicture$(post)
+    LitBox(bgTint)
+    Check(boxCount > 100 ANDALSO StatNum("draw_calls") = 2, "the tree with two labels is drawn: two draw calls")
+
+    PostIsBack(SCENE.CLONE(post), firstPic$, 0, "SCENE.CLONE")
+    DIM jsonPath$ AS STRING = NewPath$("post.json")
+    SCENE.SAVE(post, jsonPath$)
+    PostIsBack(SCENE.LOAD(jsonPath$), firstPic$, 0, "SCENE.SAVE and SCENE.LOAD as .json")
+    DIM againPath$ AS STRING = NewPath$("post_again.json")
+    SCENE.SAVE(SCENE.LOAD(jsonPath$), againPath$)
+    Check(SameBytes(jsonPath$, againPath$), "a prefab with labels that is loaded and saved again is the same file, byte for byte")
+    DIM gltfPath$ AS STRING = NewPath$("post.gltf")
+    DIM binPath$ AS STRING = NewPath$("post.bin")
+    SCENE.SAVE(post, gltfPath$)
+    PostIsBack(SCENE.LOAD(gltfPath$), firstPic$, 2, "SCENE.SAVE and SCENE.LOAD as .gltf")
+    DIM glbPath$ AS STRING = NewPath$("post.glb")
+    SCENE.SAVE(post, glbPath$)
+    PostIsBack(SCENE.LOAD(glbPath$), firstPic$, 2, "SCENE.SAVE and SCENE.LOAD as .glb")
+
+    ' the font path of a file
+    DIM marker$ AS STRING = "tmp/lb_marker.ttf"
+    DIM tag AS INTEGER = SCENE.CREATE("label", {"name": "tag", "text": "H", "font": marker$})
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "top"})
+    SCENE.ADD(top, tag)
+    DIM markJson$ AS STRING = NewPath$("mark.json")
+    SCENE.SAVE(top, markJson$)
+    DIM prefab$ AS STRING = BINREADER$(markJson$)
+    DIM inPrefab AS BOOLEAN = INSTR(prefab$, marker$) >= 0
+    Check(inPrefab, "a prefab holds the font path as it was written")
+    DIM got AS INTEGER
+    DIM dupPath$ AS STRING = NewPath$("below.ttf")
+    DIM absPath$ AS STRING = ""
+    DIM kept$ AS STRING = ""
+    DIM world AS INTEGER = 0
+    IF inPrefab THEN
+        got = LoadWithFont(prefab$, marker$, "tmp/lb_other.ttf", "edit.json")
+        Check(got <> 0 ANDALSO TextIs(FindIn(got, "tag"), "font", "tmp/lb_other.ttf") = 1, "a prefab changed by hand to another font path loads with that path")
+        Raises(RefusedWithFont$(prefab$, marker$, "//host/share/lb.ttf", "net.json"), "SCENE.LOAD refuses a prefab whose font is a path into the network, //host/share/lb.ttf")
+        got = LoadWithFont(prefab$, marker$, "../lb_up.ttf", "up.json")
+        Check(got <> 0 ANDALSO TextIs(FindIn(got, "tag"), "font", "../lb_up.ttf") = 1, "a prefab keeps a font path with .. as it was written, as it keeps that of a picture")
+        got = LoadWithFont(prefab$, marker$, "/lb_abs/f.ttf", "abs.json")
+        Check(got <> 0 ANDALSO TextIs(FindIn(got, "tag"), "font", "/lb_abs/f.ttf") = 1, "a prefab keeps an absolute font path as it was written")
+    ENDIF
+
+    DIM markGltf$ AS STRING = NewPath$("mark.gltf")
+    DIM markBin$ AS STRING = NewPath$("mark.bin")
+    SCENE.SAVE(top, markGltf$)
+    DIM gltf$ AS STRING = BINREADER$(markGltf$)
+    DIM inGltf AS BOOLEAN = INSTR(gltf$, marker$) >= 0
+    Check(inGltf, "a .gltf file holds the font path of a label in its text")
+    IF inGltf THEN
+        got = LoadWithFont(gltf$, marker$, marker$, "same.gltf")
+        Check(got <> 0 ANDALSO GetText$(FindIn(got, "tag"), "font") <> "", "from a glTF file a font that is a relative path without .. is kept")
+        Raises(RefusedWithFont$(gltf$, marker$, "//host/share/lb.ttf", "net.gltf"), "SCENE.LOAD refuses a glTF file whose font is a path into the network")
+        got = LoadWithFont(gltf$, marker$, "../lb_up.ttf", "up.gltf")
+        Check(got <> 0 ANDALSO TextIs(FindIn(got, "tag"), "font", "") = 1, "from a glTF file a font path with .. that does not lie below the folder of the file is not kept: the label gets the empty font")
+        got = LoadWithFont(gltf$, marker$, "tmp/../lb_up.ttf", "updown.gltf")
+        Check(got <> 0 ANDALSO TextIs(FindIn(got, "tag"), "font", "") = 1, "nor is tmp/../lb_up.ttf, which has .. and lies beside the folder")
+        got = LoadWithFont(gltf$, marker$, "/lb_abs/f.ttf", "abs.gltf")
+        Check(got <> 0 ANDALSO TextIs(FindIn(got, "tag"), "font", "") = 1, "from a glTF file an absolute font path outside the folder of the file is not kept: the label gets the empty font")
+        BINWRITER dupPath$, BINREADER$(fontFile$)
+        absPath$ = REPLACE$(PATH.ABS$(dupPath$), CHR$(92), "/")
+        got = LoadWithFont(gltf$, marker$, absPath$, "below.gltf")
+        IF got <> 0 THEN kept$ = GetText$(FindIn(got, "tag"), "font")
+        IF kept$ = "" THEN PRINT "  absolute path given: "; absPath$
+        Check(got <> 0 ANDALSO kept$ <> "", "from a glTF file an absolute font path that lies below the folder of the file is kept")
+        got = 0
+        kept$ = ""
+        TRY
+            got = CINT(SCENE.LOAD(PATH.ABS$("tmp/lb_below.gltf")))
+        CATCH
+            PRINT "  below.gltf by its absolute path: "; ERRMSG$
+        ENDTRY
+        IF got <> 0 THEN kept$ = GetText$(FindIn(got, "tag"), "font")
+        Check(got <> 0 ANDALSO kept$ <> "", "and so it is when the glTF file itself is given to SCENE.LOAD by its absolute path")
+        IF got <> 0 ANDALSO kept$ <> "" THEN
+            world = Stage(bgTint)
+            SCENE.ADD(world, got)
+            DrawOnly(world, FlatEye())
+            IF StatNum("warning_count") <> 0 THEN PRINT "  font read back: "; kept$; "; warnings: "; Warnings$()
+            Check(StatNum("draw_calls") = 1 ANDALSO StatNum("warning_count") = 0, "and the label loaded with it is drawn with that font file")
+        ENDIF
+    ENDIF
+
+    ' SCENE.SHEET
+    Raises(SheetError$(post, NewPath$("sheet_none.png")), "SCENE.SHEET of a tree with labels and no visible mesh is an error")
+    DIM yard AS INTEGER = SCENE.CREATE("group")
+    DIM cube AS INTEGER = AddNode(yard, "mesh", {"geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("basic", {"color": [255, 0, 0]})})
+    DIM sheetBare$ AS STRING = NewPath$("sheet_bare.png")
+    SCENE.SHEET(yard, sheetBare$, 64)
+    DIM turning AS INTEGER = AddNode(yard, "label", {"text": "H", "font": fontFile$, "size": 0.5, "billboard": TRUE, "position": [-0.25, -0.25, 0.75]})
+    DIM sheetPath$ AS STRING = NewPath$("sheet.png")
+    SCENE.SHEET(yard, sheetPath$, 64)
+    DIM ok AS BOOLEAN = LoadPicture(sheetPath$)
+    Check(ok ANDALSO CountOf(white, 0) > 20, "SCENE.SHEET draws a label of a tree with a mesh: the sheet has white pixels of the letter")
+    SCENE.SET(turning, "position", [40, 20, -10])
+    DIM sheetFar$ AS STRING = NewPath$("sheet_far.png")
+    SCENE.SHEET(yard, sheetFar$, 64)
+    SamePicture(sheetBare$, sheetFar$, 0, "labels have no part in the views SCENE.SHEET chooses: with a label far from the mesh, off every view, the sheet is the one of the mesh alone")
+ENDSUB
+
+' ---- the 16 atlases a context keeps ----
+
+SUB ManyAtlases()
+    DIM world AS INTEGER = Stage(bgTint)
+    DIM viewer AS INTEGER = FlatEye()
+    DIM tag AS INTEGER = AddLabel(world, "H", 0.5, -0.5, 0, 0)
+    DrawOnly(world, viewer)
+    DIM startBytes AS DOUBLE = StatNum("texture_bytes")
+    DIM i AS INTEGER
+    DIM cur AS DOUBLE
+    DIM highest AS DOUBLE = 0
+    DIM lowest AS DOUBLE = startBytes
+    DIM drawnAll AS INTEGER = 0
+    FOR i = 0 TO 23
+        SCENE.SET(tag, "resolution", 100 + i)
+        DrawOnly(world, viewer)
+        cur = StatNum("texture_bytes")
+        IF cur > highest THEN highest = cur
+        IF cur < lowest THEN lowest = cur
+        IF StatNum("draw_calls") = 1 ANDALSO StatNum("warning_count") = 0 THEN drawnAll = drawnAll + 1
+    NEXT i
+    NumCheck(drawnAll, 24, "a label drawn with 24 resolutions one after the other is drawn each time, without a warning")
+    IF cur < 16 * atlasBytes ORELSE cur > startBytes + 15 * atlasBytes ORELSE highest > startBytes + 17 * atlasBytes THEN PRINT "  texture_bytes: start "; startBytes; ", lowest "; lowest; ", highest "; highest; ", at the end "; cur
+    Check(cur >= 16 * atlasBytes ANDALSO cur <= startBytes + 15 * atlasBytes, "after a drawing, while the context holds more than 16 atlases, those the drawing did not use are let go until 16 are left: after 24 new resolutions texture_bytes is that of 16 atlases, at least 16 of 512 x 512 and at most those of the start with 15 new ones")
+    Check(highest <= startBytes + 17 * atlasBytes, "and never holds more than 17 atlases beyond what it held at the start")
+ENDSUB
+
+SUB RunAll()
+    TRY
+        Properties()
+    CATCH
+        Broke("The part on defaults, ranges and errors", ERRMSG$)
+    ENDTRY
+    DIM draws AS BOOLEAN = FALSE
+    TRY
+        draws = CanDraw()
+    CATCH
+        Broke("The first snapshot", ERRMSG$)
+    ENDTRY
+    IF draws THEN RunPictures()
+ENDSUB
+
+SUB RunPictures()
+    TRY
+        Atlases()
+    CATCH
+        Broke("The part on atlases, texture_bytes and draw calls", ERRMSG$)
+    ENDTRY
+    TRY
+        Drawing()
+    CATCH
+        Broke("The part on drawing, colour, opacity and size", ERRMSG$)
+    ENDTRY
+    TRY
+        Layout()
+    CATCH
+        Broke("The part on align, lines, blanks and characters", ERRMSG$)
+    ENDTRY
+    TRY
+        Sharpness()
+    CATCH
+        Broke("The part on resolution and the edge", ERRMSG$)
+    ENDTRY
+    TRY
+        Billboards()
+    CATCH
+        Broke("The part on billboards", ERRMSG$)
+    ENDTRY
+    TRY
+        Depths()
+    CATCH
+        Broke("The part on depth and sorting", ERRMSG$)
+    ENDTRY
+    TRY
+        Fogs()
+    CATCH
+        Broke("The part on fog", ERRMSG$)
+    ENDTRY
+    TRY
+        Lights()
+    CATCH
+        Broke("The part on lights and shadows", ERRMSG$)
+    ENDTRY
+    TRY
+        DebugViews()
+    CATCH
+        Broke("The part on the debug views", ERRMSG$)
+    ENDTRY
+    TRY
+        Counting()
+    CATCH
+        Broke("The part on SCENE.STATS", ERRMSG$)
+    ENDTRY
+    TRY
+        FontFiles()
+    CATCH
+        Broke("The part on font files that cannot be loaded", ERRMSG$)
+    ENDTRY
+    TRY
+        OwnFont()
+    CATCH
+        Broke("The part on the font that comes with jdBasic", ERRMSG$)
+    ENDTRY
+    TRY
+        Changing()
+    CATCH
+        Broke("The part on a text that changes", ERRMSG$)
+    ENDTRY
+    TRY
+        Files()
+    CATCH
+        Broke("The part on SCENE.SAVE, SCENE.LOAD and SCENE.CLONE", ERRMSG$)
+    ENDTRY
+    TRY
+        ManyAtlases()
+    CATCH
+        Broke("The part on the atlases a context keeps", ERRMSG$)
+    ENDTRY
+ENDSUB
+
+RunAll()
+RemoveFiles()
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
