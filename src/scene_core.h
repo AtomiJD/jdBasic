@@ -6,13 +6,14 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace scene {
 
 enum class Kind { Scene, Group, Mesh, Perspective, Orthographic, Box, Sphere, Plane, Cylinder, Torus,
                   Geometry, Basic, Normal, Ambient, Hemisphere, Directional, Point, Spot, Lambert, Phong,
-                  Standard, Texture, Emitter, Label };
+                  Standard, Texture, Emitter, Label, Toon };
 
 // What picking keeps between two searches (scene_pick.cpp).
 struct PickTree;
@@ -37,6 +38,20 @@ const size_t kMostVertices = 4000000;
 const size_t kMostInstances = 1000000;
 // The most characters of the "text" of a label.
 const size_t kMostLabelCharacters = 10000;
+// The most morph targets of a "geometry", and the most vertices its targets
+// hold in all: each target counts its vertices once, and once more with normals.
+const size_t kMostMorphs = 64;
+const size_t kMostMorphVertices = 16000000;
+
+// A morph target of a "geometry": for each vertex how far it moves, and
+// with `normals` how its normal changes.
+struct Morph {
+    std::string name;
+    std::vector<double> positions;  // 3 per vertex
+    std::vector<double> normals;    // 3 per vertex, or none
+    // the least and the largest move along each axis
+    double lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
+};
 
 // What is drawn in place of the materials.
 enum class View { Materials, Normals, Uv, Wireframe, Overdraw };
@@ -80,6 +95,14 @@ struct Object {
     double exposure = 1, gamma = 1, vignette = 0, bloom = 0, bloomthreshold = 1, bloomradius = 0.5, aperture = 0, focus = 10;
     int tonemap = 0;  // 0 none, 1 reinhard, 2 aces
     int antialias = 0, samples = 4;  // antialias: 0 none, 1 fxaa, 2 msaa
+    // The drawn look of the lens: steps of colour, dots of ink, lines around a centre, grain.
+    double posterize = 0;
+    double halftone = 0, halftonesize = 8, halftoneangle = 45, halftonerange = 1;
+    double halftonecolor[3] = {0, 0, 0};
+    double speedlines = 0, speedradius = 0.4, speedseed = 0, speedrate = 0;
+    double speedcenter[2] = {0.5, 0.5};
+    double speedcolor[3] = {0, 0, 0};
+    double grain = 0, grainsize = 2, grainspeed = 0;
     double left = -1, right = 1, bottom = -1, top = 1;
     double near_plane = 0.1, far_plane = 1000;
 
@@ -141,18 +164,45 @@ struct Object {
     int wraps = 0, wrapt = 0;  // 0 repeat, 1 clamp, 2 mirror
     bool nearest = false, mipmaps = true;
     double repeat[2] = {1, 1}, offset[2] = {0, 0};
+
+    // a "geometry": its morph targets, in the order they were made
+    std::vector<Morph> morphs;
+    // a mesh: the weights of morph targets by their names
+    std::vector<std::pair<std::string, double>> weights;
+    uint64_t weights_revision = 0;
+    // the shape of a mesh with weights, and what it was mixed from
+    mutable std::shared_ptr<const Shape> mixed;
+    mutable int64_t mixed_geometry = 0;
+    mutable uint64_t mixed_shape = 0, mixed_weights = 0;
+    mutable uint64_t box_weights = 0;
+    // which faces a material draws: 0 front, 1 back, 2 both
+    int side = 0;
+    // a "toon" material: the number of tones, the softness of their borders,
+    // the light on the silhouette and the highlight
+    int steps = 2;
+    double edge = 0.01, rim = 0, highlight = 0, highlightsize = 0.3;
+    bool highlightband = false;
+    std::vector<double> shadecolor;  // 3 numbers, or none for half of "color"
+    double rimcolor[3] = {255, 255, 255}, highlightcolor[3] = {255, 255, 255};
+    // a mesh: the width of the line around it in pixels, and its colour
+    double outline = 0, outlinecolor[3] = {0, 0, 0};
+    // a "geometry": a factor for the width of the line at each vertex, or none
+    std::vector<double> outlineweights;
 };
 
 // A property value on its way in or out. On the way in only Number, Vector,
 // Boolean and Text occur; a handle arrives as a Number.
 struct Prop {
-    enum Type { Number, Vector, Boolean, Text, Handle, Handles, Other } type = Other;
+    enum Type { Number, Vector, Boolean, Text, Handle, Handles, Other, Morphs, Weights, Texts } type = Other;
     double number = 0;
     bool flag = false;
     std::string text;
     int64_t handle = 0;
     std::vector<double> vector;
     std::vector<int64_t> handles;
+    std::vector<Morph> morphs;                            // Morphs
+    std::vector<std::pair<std::string, double>> weights;  // Weights
+    std::vector<std::string> texts;                       // Texts
 };
 
 bool is_node(Kind k);
@@ -200,6 +250,19 @@ void instance_matrix(const double* nine, double m[16]);
 // The box around all instances of a mesh, in its space. False without instances or vertices.
 bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geometry, double lo[3], double hi[3]);
 std::shared_ptr<const Shape> build_shape(const Object& geometry);
+// The bounds and the sphere of a shape from its positions.
+void measure_shape(Shape& shape);
+
+// The weight of each morph target of the geometry as the mesh sets them, in
+// the order of the targets. False when none of them is other than 0. Names
+// among the weights that no target has are added to `unknown`.
+bool morph_weights(const Object& mesh, const Object& geometry, std::vector<double>& out,
+                   std::vector<std::string>* unknown = nullptr);
+// A box around the geometry as the mesh mixes it; false when the mesh mixes nothing.
+bool mixed_bounds(const Object& mesh, const Object& geometry, double lo[3], double hi[3]);
+// The shape a mesh shows: the geometry's own, or with weights the mix of
+// its morph targets, kept until the weights or the geometry change.
+std::shared_ptr<const Shape> mesh_shape(const Object& mesh, const Object& geometry);
 
 // What one of the pictures of a material resolves to.
 Lookup lookup_of(const Object& material, int slot);

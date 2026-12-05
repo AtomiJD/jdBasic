@@ -348,7 +348,7 @@ bool is_map_name(const std::string& p) {
 // The properties of a kind a file holds, in the order it lists them.
 std::vector<std::string> saved_properties(Kind k) {
     std::vector<std::string> out;
-    if (k == Kind::Geometry) return {"positions", "normals", "uvs", "colors", "indices"};
+    if (k == Kind::Geometry) return {"positions", "normals", "uvs", "colors", "indices", "outlineweights"};
     for (const std::string& p : own_properties(k))
         if (p != "vertices" && p != "triangles" && p != "bounds") out.push_back(p);
     if (k == Kind::Mesh) {
@@ -357,7 +357,17 @@ std::vector<std::string> saved_properties(Kind k) {
         out.push_back("receiveshadow");
         out.push_back("instances");
         out.push_back("instancecolors");
+        out.push_back("outline");
+        out.push_back("outlinecolor");
     }
+    return out;
+}
+
+// The same, and what only an object with morph targets or weights holds.
+std::vector<std::string> saved_properties(const Object& o) {
+    std::vector<std::string> out = saved_properties(o.kind);
+    if (!o.morphs.empty()) out.push_back("morph");
+    if (!o.weights.empty()) out.push_back("weights");
     return out;
 }
 
@@ -431,6 +441,34 @@ void property_out(std::string& out, int64_t handle, const std::string& p, const 
                 out += "\"\"";
             break;
         }
+        case Prop::Weights:
+            out += '{';
+            for (size_t i = 0; i < v.weights.size(); i++) {
+                if (i) out += ", ";
+                out += json_text(v.weights[i].first) + ": ";
+                number_out(out, v.weights[i].second, handle, p, fn);
+            }
+            out += '}';
+            break;
+        case Prop::Morphs:
+            out += '[';
+            for (size_t i = 0; i < v.morphs.size(); i++) {
+                const Morph& m = v.morphs[i];
+                if (i) out += ", ";
+                out += "{\"name\": " + json_text(m.name);
+                for (const std::vector<double>* list : {&m.positions, &m.normals}) {
+                    if (list == &m.normals && list->empty()) continue;
+                    out += list == &m.positions ? ", \"positions\": [" : ", \"normals\": [";
+                    for (size_t k = 0; k < list->size(); k++) {
+                        if (k) out += ", ";
+                        number_out(out, (*list)[k], handle, p, fn);
+                    }
+                    out += ']';
+                }
+                out += '}';
+            }
+            out += ']';
+            break;
         default: out += "null"; break;
     }
 }
@@ -444,7 +482,7 @@ void part_out(std::string& out, int64_t handle, const Parts& parts, const char* 
         out += "\"kind\": " + json_text(kind_name(o.kind));
         first = false;
     }
-    for (const std::string& p : saved_properties(o.kind)) {
+    for (const std::string& p : saved_properties(o)) {
         if (!first) out += ", ";
         first = false;
         property_out(out, handle, p, parts.place, fn);
@@ -498,7 +536,7 @@ std::string prefab_text(int64_t root, const char* fn) {
             out += ", ";
             property_out(out, h, p, parts.place, fn);
         }
-        for (const std::string& p : saved_properties(o.kind)) {
+        for (const std::string& p : saved_properties(o)) {
             if (o.kind == Kind::Mesh && p == "frustumculled") {
                 for (const char* ref : {"geometry", "material"}) {
                     auto found = parts.place.find(ref[0] == 'g' ? o.geometry : o.material);
@@ -534,8 +572,41 @@ void check_picture(const std::string& name, const Json& v, const char* fn) {
         fail(fn, "the picture \"" + v.text + "\" of \"" + name + "\" is a path into the network, which a file may not name");
 }
 
+// The morph targets of a geometry as a file holds them: a list of objects
+// with "name", "positions" and "normals".
+Prop morphs_of(const Json& v, const char* fn) {
+    Prop p;
+    p.type = Prop::Morphs;
+    if (v.type == Json::Numbers && v.numbers.empty()) return p;
+    if (v.type != Json::Array) fail(fn, "\"morph\" must be a list of objects");
+    for (const Json& entry : v.items) {
+        if (entry.type != Json::Object) fail(fn, "\"morph\" must be a list of objects");
+        Morph m;
+        for (const auto& member : entry.members) {
+            if (member.first == "name" && member.second.type == Json::Text) {
+                m.name = member.second.text;
+            } else if ((member.first == "positions" || member.first == "normals") && member.second.type == Json::Numbers) {
+                (member.first == "positions" ? m.positions : m.normals) = member.second.numbers;
+            } else {
+                fail(fn, "a morph target has a \"name\", \"positions\" and \"normals\"; \"" + member.first + "\" is not one of them or has the wrong kind of value");
+            }
+        }
+        p.morphs.push_back(std::move(m));
+    }
+    return p;
+}
+
 Prop prop_of(const Json& v, const std::string& name, const char* fn) {
     Prop p;
+    if (name == "morph") return morphs_of(v, fn);
+    if (name == "weights" && v.type == Json::Object) {
+        p.type = Prop::Weights;
+        for (const auto& member : v.members) {
+            if (member.second.type != Json::Number) fail(fn, "the weight of \"" + member.first + "\" must be a number");
+            p.weights.emplace_back(member.first, member.second.number);
+        }
+        return p;
+    }
     switch (v.type) {
         case Json::Number: p.type = Prop::Number; p.number = v.number; break;
         case Json::Bool: p.type = Prop::Boolean; p.flag = v.flag; break;
@@ -709,7 +780,7 @@ std::string entry_json(int64_t handle, const std::unordered_map<int64_t, size_t>
     }
     std::vector<std::string> names;
     if (is_node(o.kind)) names = {"name", "position", "quaternion", "scale", "visible"};
-    for (const std::string& p : saved_properties(o.kind)) names.push_back(p);
+    for (const std::string& p : saved_properties(o)) names.push_back(p);
     for (const std::string& p : names) {
         if (!first) out += ", ";
         first = false;

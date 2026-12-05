@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace scene {
 
@@ -26,6 +27,21 @@ void render(int64_t scene_handle, int64_t camera_handle, const char* fn);
 // replaces the scene's view.
 void snapshot(int64_t scene_handle, int64_t camera_handle, const std::string& path,
               int width, int height, const View* view_or_null, const char* fn);
+
+// What SCENE.PRELOAD is asked for beyond the scene and the camera: the size
+// of the pictures (0 is the GL window's), the lens steps to make ready beyond
+// those the camera has on, and whether the hidden lights shine in one more drawing.
+struct PreloadOptions {
+    int width = 0, height = 0;
+    std::vector<std::string> lens;
+    bool lights = false;
+};
+
+// Draws the tree below `scene_handle`, what is hidden and what lies outside
+// the picture included, into a picture that is thrown away, so the GL context
+// holds every program, buffer, texture, shadow picture, atlas and lens
+// picture that a drawing of it needs.
+void preload(int64_t scene_handle, int64_t camera_handle, const PreloadOptions& options, const char* fn);
 
 // Writes eight views of a node and what is below it as one PNG of 4 x 2 cells.
 void sheet(int64_t node_handle, const std::string& path, int cell, View mode, const char* fn);

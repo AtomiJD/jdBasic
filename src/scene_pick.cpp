@@ -239,15 +239,16 @@ const PickTree& tree_of(const Shape& shape) {
 }
 
 const PickBoxes& boxes_of(const Object& mesh, const Object& geometry) {
-    const Shape& shape = shape_of(geometry);
+    const std::shared_ptr<const Shape> shown = mesh_shape(mesh, geometry);
+    const Shape& shape = *shown;
     const PickBoxes* kept = mesh.pick_boxes.get();
     if (kept && kept->places_revision == mesh.places_revision && kept->geometry == mesh.geometry &&
-        kept->shape.lock() == geometry.shape)
+        kept->shape.lock() == shown)
         return *kept;
     auto made = std::make_shared<PickBoxes>();
     made->places_revision = mesh.places_revision;
     made->geometry = mesh.geometry;
-    made->shape = geometry.shape;
+    made->shape = shown;
     const size_t count = mesh.instances.size() / 9;
     made->inverse.resize(count * 16);
     made->boxes.resize(count * 6);
@@ -341,6 +342,7 @@ struct Place {
     const double* instance_inverse = nullptr;  // the mesh to the instance, or none
     double o[3], d[3];                         // the ray in the space of the triangles
     int64_t node = 0, order = 0, instance = -1;
+    int side = 0;                              // the faces the material draws: 0 front, 1 back, 2 both
 };
 
 void try_triangle(Search& s, const Place& at, uint32_t tri) {
@@ -350,7 +352,12 @@ void try_triangle(Search& s, const Place& at, uint32_t tri) {
     const double* b = &shape.positions[(size_t)ib * 3];
     const double* c = &shape.positions[(size_t)ic * 3];
     double t, u, v;
-    if (!meet(a, b, c, at.o, at.d, t, u, v)) return;
+    // The back of a triangle is the front of the one with two corners swapped.
+    bool back = at.side == 1;
+    if (back ? !meet(a, c, b, at.o, at.d, t, v, u) : !meet(a, b, c, at.o, at.d, t, u, v)) {
+        if (at.side != 2 || !meet(a, c, b, at.o, at.d, t, v, u)) return;
+        back = true;
+    }
     if (!(t >= 0 && t <= s.reach())) return;
     Found f;
     f.order = at.order;
@@ -362,6 +369,8 @@ void try_triangle(Search& s, const Place& at, uint32_t tri) {
     const double e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
     const double e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
     double n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+    if (back)
+        for (double& x : n) x = -x;
     if (at.instance_inverse) {
         double in_mesh[3];
         normal_times(at.instance_inverse, n, in_mesh);
@@ -429,7 +438,9 @@ void search_mesh(Search& s, int64_t handle, const Object& mesh, const double wor
     if (!all_finite(world, 16)) return;
     double inverse[16];
     if (!mat4_invert(inverse, world) || !all_finite(inverse, 16)) return;
-    const Shape& shape = shape_of(*geometry);
+    // with weights the mix of the morph targets
+    const std::shared_ptr<const Shape> shown = mesh_shape(mesh, *geometry);
+    const Shape& shape = *shown;
     if (!shape.has_bounds) return;
     const double triangles = (double)(shape.indices.size() / 3);
     const double copies = mesh.instances.empty() ? 1.0 : (double)(mesh.instances.size() / 9);
@@ -440,6 +451,7 @@ void search_mesh(Search& s, int64_t handle, const Object& mesh, const double wor
     at.inverse = inverse;
     at.node = handle;
     at.order = order;
+    at.side = find(mesh.material)->side;
     double o[3], d[3];
     point_times(inverse, s.ray.origin, o);
     direction_times(inverse, s.ray.direction, d);

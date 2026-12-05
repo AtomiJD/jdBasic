@@ -3303,6 +3303,10 @@ Description: The nearest front face of a mesh in root or below at the point x, y
 Syntax: SCENE.RAY(root, origin, direction, [far]) -> map
 Description: The nearest front face of a mesh in root or below that the ray from origin along direction meets, up to the distance far, as the map of SCENE.PICK without far.
 
+[SCENE.PRELOAD]
+Syntax: SCENE.PRELOAD(scene, camera, [options])
+Description: Makes ready what the GL context needs to draw the scene, what is hidden included, by drawing it into a picture that is thrown away: programs, buffers, pictures, shadow pictures, atlases and the pictures of the lens. options is a map: "width" and "height" (without them the size of the GL window), "lens" (an array of lens steps to make ready beyond those the camera has on: "exposure", "tonemap", "gamma", "vignette", "bloom", "aperture", "posterize", "halftone", "speedlines", "grain", "fxaa", "msaa") and "lights" (TRUE draws once more with every hidden light shining).
+
 [SCENE.REMOVE]
 Syntax: SCENE.REMOVE(parent, child)
 Description: Takes child out of parent; the child keeps its own children. An error when child is not a child of parent.
@@ -3349,7 +3353,7 @@ Description: Draws the scene as SCENE.RENDER does into a picture of width x heig
 
 [SCENE.STATS]
 Syntax: SCENE.STATS() -> map
-Description: Numbers and warnings of the last SCENE.RENDER, SCENE.SNAPSHOT or SCENE.SHEET: draw_calls, triangles, skipped, cpu_ms, gpu_ms (-1 where it cannot be measured), texture_bytes, shadow_maps, shadow_calls, lens, particles, warnings (an array of strings) and warning_count.
+Description: Numbers and warnings of the last SCENE.RENDER, SCENE.SNAPSHOT, SCENE.SHEET or SCENE.PRELOAD: draw_calls, triangles, skipped, cpu_ms (the time the program's thread worked on the drawing, without what it waited for the graphics card or the screen), gpu_ms (-1 where it cannot be measured), texture_bytes, shadow_maps, shadow_calls, lens, particles, warnings (an array of strings) and warning_count.
 
 [SCENE.TIME]
 Syntax: SCENE.TIME([seconds]) -> seconds

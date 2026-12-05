@@ -773,6 +773,7 @@ inline constexpr BuiltinSig kBuiltinSigs[] = {
     {"SCENE.MODEL", BuiltinRet::I64, BF_NO_VEC},
     {"SCENE.ORBIT", BuiltinRet::Arr, BF_NO_VEC},
     {"SCENE.PICK", BuiltinRet::Handle, BF_NO_VEC},
+    {"SCENE.PRELOAD", BuiltinRet::None, BF_NO_VEC},
     {"SCENE.RAY", BuiltinRet::Handle, BF_NO_VEC},
     {"SCENE.REMOVE", BuiltinRet::None, BF_NO_VEC},
     {"SCENE.RENDER", BuiltinRet::None, BF_NO_VEC},

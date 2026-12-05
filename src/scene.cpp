@@ -52,8 +52,75 @@ scene::Prop prop_of(const Value& v) {
     return p;
 }
 
+bool is_plain_map(const Value& v) {
+    bool is_map = v.type == ValueType::OBJECT && v.as_object();
+#ifdef COM
+    if (is_map && v.is_com()) is_map = false;
+#endif
+    return is_map;
+}
+
+// One morph target from a map with "name", "positions" and "normals".
+scene::Morph morph_of(const Value& v, const char* fn) {
+    auto refuse = [&](const std::string& what) -> scene::Morph {
+        throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": " + what);
+    };
+    if (!is_plain_map(v)) return refuse("\"morph\" needs a map with \"name\" and \"positions\", or an array of such maps");
+    scene::Morph m;
+    for (auto& field : v.as_object()->fields) {
+        if (field.first == "name") {
+            if (field.second.type != ValueType::STRING || !field.second.as_string())
+                return refuse("the \"name\" of a morph target must be a string");
+            m.name = field.second.as_string()->data;
+        } else if (field.first == "positions" || field.first == "normals") {
+            const scene::Prop numbers = prop_of(field.second);
+            if (numbers.type != scene::Prop::Vector)
+                return refuse("\"" + field.first + "\" of a morph target needs an array of numbers");
+            (field.first == "positions" ? m.positions : m.normals) = numbers.vector;
+        } else {
+            return refuse("a morph target has no member \"" + field.first + "\"");
+        }
+    }
+    return m;
+}
+
+// "morph", "morphs" and "weights" as the graph takes them; false for any other property.
+bool morph_prop(const std::string& name, const Value& v, scene::Prop& out, const char* fn) {
+    if (name == "morph") {
+        if (v.type == ValueType::ARRAY && v.as_array()) {
+            for (auto& e : v.as_array()->elements) out.morphs.push_back(morph_of(e, fn));
+        } else {
+            out.morphs.push_back(morph_of(v, fn));
+        }
+        out.type = scene::Prop::Morphs;
+        return true;
+    }
+    if (name == "morphs") {
+        if (v.type != ValueType::ARRAY || !v.as_array()) return false;
+        for (auto& e : v.as_array()->elements) {
+            if (e.type != ValueType::STRING || !e.as_string()) return false;
+            out.texts.push_back(e.as_string()->data);
+        }
+        out.type = scene::Prop::Texts;
+        return true;
+    }
+    if (name == "weights") {
+        if (!is_plain_map(v)) return false;
+        for (auto& field : v.as_object()->fields) {
+            if (!is_number(field.second))
+                throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": the weight of \"" + field.first + "\" must be a number");
+            out.weights.emplace_back(field.first, field.second.to_double());
+        }
+        out.type = scene::Prop::Weights;
+        return true;
+    }
+    return false;
+}
+
 // "instances" and "instancecolors" are also given as an array of arrays.
 scene::Prop prop_for(const std::string& name, const Value& v, const char* fn) {
+    scene::Prop morphing;
+    if (morph_prop(name, v, morphing, fn)) return morphing;
     const bool listed = (name == "instances" || name == "instancecolors") && v.type == ValueType::ARRAY &&
                         v.as_array() && !v.as_array()->elements.empty() && !is_number(v.as_array()->elements[0]);
     if (!listed) return prop_of(v);
@@ -84,6 +151,33 @@ Value value_of(const scene::Prop& p) {
         case scene::Prop::Handles: {
             Value arr = Value::make_array();
             for (int64_t h : p.handles) arr.as_array()->elements.push_back(Value::make_i64(h));
+            return arr;
+        }
+        case scene::Prop::Texts: {
+            Value arr = Value::make_array();
+            for (const std::string& s : p.texts) arr.as_array()->elements.push_back(Value::make_string(s));
+            return arr;
+        }
+        case scene::Prop::Weights: {
+            // The keys are the names as they were given.
+            Value m = Value::make_object();
+            for (const auto& w : p.weights) m.as_object()->set(w.first, Value::make_f64(w.second));
+            return m;
+        }
+        case scene::Prop::Morphs: {
+            Value arr = Value::make_array();
+            for (const scene::Morph& morph : p.morphs) {
+                Value m = Value::make_object();
+                m.as_object()->lower_keys = true;
+                m.as_object()->set("name", Value::make_string(morph.name));
+                Value positions = Value::make_array();
+                for (double d : morph.positions) positions.as_array()->elements.push_back(Value::make_f64(d));
+                m.as_object()->set("positions", positions);
+                Value normals = Value::make_array();
+                for (double d : morph.normals) normals.as_array()->elements.push_back(Value::make_f64(d));
+                m.as_object()->set("normals", normals);
+                arr.as_array()->elements.push_back(m);
+            }
             return arr;
         }
         default:
@@ -125,6 +219,7 @@ Value dump_part(int64_t handle, const char* fn) {
     m.as_object()->set("handle", Value::make_i64(handle));
     m.as_object()->set("kind", Value::make_string(scene::kind_name(o->kind)));
     put_own_properties(m, handle, fn);
+    if (!o->morphs.empty()) m.as_object()->set("morphs", value_of(scene::get(handle, "morphs", fn)));
     return m;
 }
 
@@ -155,6 +250,7 @@ Value dump_node(int64_t handle, const char* fn) {
     if (o.kind == scene::Kind::Mesh) {
         fields->set("geometry", dump_part(o.geometry, fn));
         fields->set("material", dump_part(o.material, fn));
+        if (!o.weights.empty()) fields->set("weights", value_of(scene::get(handle, "weights", fn)));
     }
     return m;
 }
@@ -323,6 +419,38 @@ void register_scene_builtins(VM& vm) {
         scene::View view = scene::View::Materials;
         if (args.size() >= 6) view = scene::view_from_name(text_arg(args[5], fn, "the view"), fn);
         scene::snapshot(world, camera, path, width, height, args.size() >= 6 ? &view : nullptr, fn);
+        return Value::make_none();
+    });
+
+    vm.register_native("SCENE.PRELOAD", 2, 3, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.PRELOAD";
+        const int64_t world = handle_arg(args[0], fn), camera = handle_arg(args[1], fn);
+        scene::PreloadOptions options;
+        if (args.size() >= 3) {
+            bool is_map = args[2].type == ValueType::OBJECT;
+#ifdef COM
+            if (is_map && args[2].is_com()) is_map = false;
+#endif
+            if (!is_map) throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": the options must be a map");
+            for (auto& field : args[2].as_object()->fields) {
+                const std::string& key = field.first;
+                const Value& v = field.second;
+                if (key == "width") options.width = size_arg(v, 1, 8192, fn, "\"width\"");
+                else if (key == "height") options.height = size_arg(v, 1, 8192, fn, "\"height\"");
+                else if (key == "lights" && v.type == ValueType::BOOLEAN) options.lights = v.to_bool();
+                else if (key == "lights") throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": \"lights\" must be TRUE or FALSE");
+                else if (key == "lens") {
+                    if (v.type != ValueType::ARRAY || !v.as_array())
+                        throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": \"lens\" must be an array of names");
+                    for (auto& e : v.as_array()->elements) options.lens.push_back(text_arg(e, fn, "a name in \"lens\""));
+                } else {
+                    throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": the options are \"width\", \"height\", \"lens\" and \"lights\", not \"" + key + "\"");
+                }
+            }
+            if ((options.width == 0) != (options.height == 0))
+                throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": give both \"width\" and \"height\", or neither");
+        }
+        scene::preload(world, camera, options, fn);
         return Value::make_none();
     });
 

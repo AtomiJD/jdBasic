@@ -57,7 +57,16 @@ Access access_of(Kind k, const std::string& p) {
         if (one_of(p, {"parent", "children", "matrix", "worldmatrix", "path"})) return Access::ReadOnly;
     }
     if (is_geometry(k) && one_of(p, {"vertices", "triangles", "bounds", "boundingsphere"})) return Access::ReadOnly;
+    if (is_material(k) && p == "side") return Access::ReadWrite;
+    if (k == Kind::Mesh && one_of(p, {"outline", "outlinecolor"})) return Access::ReadWrite;
+    if (k == Kind::Geometry && p == "outlineweights") return Access::ReadWrite;
     switch (k) {
+        case Kind::Toon:
+            if (one_of(p, {"color", "map", "emissive", "shadecolor", "steps", "edge", "rim", "rimcolor", "highlight",
+                           "highlightcolor", "highlightsize", "highlightband"}))
+                return Access::ReadWrite;
+            if (lit_extra(p)) return Access::ReadWrite;
+            break;
         case Kind::Texture:
             if (one_of(p, {"file", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"}))
                 return Access::ReadWrite;
@@ -119,6 +128,7 @@ Access access_of(Kind k, const std::string& p) {
             break;
         case Kind::Geometry:
             if (one_of(p, {"positions", "normals", "uvs", "colors", "indices"})) return Access::ReadWrite;
+            if (one_of(p, {"morph", "morphs"})) return Access::ReadWrite;
             break;
         case Kind::Scene:
             if (one_of(p, {"background", "view", "fog", "fogcolor", "fognear", "fogfar", "fogdensity"}))
@@ -127,16 +137,23 @@ Access access_of(Kind k, const std::string& p) {
         case Kind::Mesh:
             if (one_of(p, {"geometry", "material", "frustumculled", "castshadow", "receiveshadow", "instances", "instancecolors"}))
                 return Access::ReadWrite;
+            if (p == "weights") return Access::ReadWrite;
             break;
         case Kind::Perspective:
             if (one_of(p, {"fov", "aspect", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
-                           "bloomradius", "aperture", "focus", "antialias", "samples"}))
+                           "bloomradius", "aperture", "focus", "antialias", "samples",
+                           "posterize", "halftone", "halftonesize", "halftoneangle", "halftonecolor", "halftonerange",
+                           "speedlines", "speedcenter", "speedradius", "speedcolor", "speedseed", "speedrate",
+                           "grain", "grainsize", "grainspeed"}))
                 return Access::ReadWrite;
             if (p == "projection") return Access::ReadOnly;
             break;
         case Kind::Orthographic:
             if (one_of(p, {"left", "right", "bottom", "top", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
-                           "bloomradius", "aperture", "focus", "antialias", "samples"}))
+                           "bloomradius", "aperture", "focus", "antialias", "samples",
+                           "posterize", "halftone", "halftonesize", "halftoneangle", "halftonecolor", "halftonerange",
+                           "speedlines", "speedcenter", "speedradius", "speedcolor", "speedseed", "speedrate",
+                           "grain", "grainsize", "grainspeed"}))
                 return Access::ReadWrite;
             if (p == "projection") return Access::ReadOnly;
             break;
@@ -355,7 +372,7 @@ bool is_light(Kind k) {
            k == Kind::Spot;
 }
 bool is_texture(Kind k) { return k == Kind::Texture; }
-bool is_lit(Kind k) { return k == Kind::Lambert || k == Kind::Phong || k == Kind::Standard; }
+bool is_lit(Kind k) { return k == Kind::Lambert || k == Kind::Phong || k == Kind::Standard || k == Kind::Toon; }
 bool is_material(Kind k) { return k == Kind::Basic || k == Kind::Normal || is_lit(k); }
 
 const char* kind_name(Kind k) {
@@ -384,6 +401,7 @@ const char* kind_name(Kind k) {
         case Kind::Standard:     return "standard";
         case Kind::Basic:        return "basic";
         case Kind::Normal:       return "normal";
+        case Kind::Toon:         return "toon";
     }
     return "";
 }
@@ -404,7 +422,8 @@ int64_t create(const std::string& kind, const char* fn) {
                                  Kind::Orthographic, Kind::Box, Kind::Sphere, Kind::Plane, Kind::Cylinder,
                                  Kind::Torus, Kind::Geometry, Kind::Basic, Kind::Normal, Kind::Ambient,
                                  Kind::Hemisphere, Kind::Directional, Kind::Point, Kind::Spot, Kind::Lambert,
-                                 Kind::Phong, Kind::Standard, Kind::Texture, Kind::Emitter, Kind::Label};
+                                 Kind::Phong, Kind::Standard, Kind::Texture, Kind::Emitter, Kind::Label,
+                                 Kind::Toon};
     for (Kind k : kinds) {
         if (kind == kind_name(k)) {
             auto o = std::make_unique<Object>();
@@ -488,7 +507,15 @@ void set_own_array(Object& o, const std::string& p, const Prop& v, const char* f
         if (n % 3 != 0) fail(fn, quoted(p) + " needs 3 numbers for each vertex, got " + std::to_string(n));
         if (n / 3 > kMostVertices) fail(fn, "a geometry holds at most " + std::to_string(kMostVertices) + " vertices");
         if (n / 3 != vertices) { o.normals.clear(); o.uvs.clear(); o.colors.clear(); o.indices.clear(); }
+        if (n / 3 != vertices) o.morphs.clear();
+        if (n / 3 != vertices) o.outlineweights.clear();
         o.positions = v.vector;
+    } else if (p == "outlineweights") {
+        if (n != 0 && n != vertices)
+            fail(fn, quoted(p) + " needs 1 number for each of the " + std::to_string(vertices) + " vertices, got " + std::to_string(n));
+        for (double d : v.vector)
+            if (!(d >= 0 && d <= 1)) fail(fn, quoted(p) + " needs numbers from 0 to 1");
+        o.outlineweights = v.vector;
     } else if (p == "colors") {
         if (n != 0 && n != vertices * 3)
             fail(fn, quoted(p) + " needs 3 numbers for each of the " + std::to_string(vertices) + " vertices, got " + std::to_string(n));
@@ -515,6 +542,108 @@ void set_own_array(Object& o, const std::string& p, const Prop& v, const char* f
         o.indices = std::move(indices);
     }
     changed(o);
+}
+
+// The place of the morph target with a name, or the number of targets.
+size_t morph_at(const std::vector<Morph>& morphs, const std::string& name) {
+    size_t at = 0;
+    while (at < morphs.size() && morphs[at].name != name) at++;
+    return at;
+}
+
+// Adds or replaces the morph targets given; one without "positions" is taken out.
+void set_morph(Object& o, const Prop& v, const char* fn) {
+    if (v.type != Prop::Morphs)
+        fail(fn, "\"morph\" needs a map with \"name\" and \"positions\", or an array of such maps");
+    const size_t vertices = o.positions.size() / 3;
+    // name and blocks of vertices of each target as they will be
+    std::vector<std::pair<std::string, size_t>> plan;
+    for (const Morph& m : o.morphs) plan.emplace_back(m.name, m.normals.empty() ? 1 : 2);
+    for (const Morph& m : v.morphs) {
+        if (m.name.empty()) fail(fn, "a morph target needs a \"name\"");
+        const std::string said = "morph target " + quoted(m.name) + ": ";
+        if (!m.positions.empty() && m.positions.size() != vertices * 3)
+            fail(fn, said + "\"positions\" needs 3 numbers for each of the " + std::to_string(vertices) +
+                     " vertices, got " + std::to_string(m.positions.size()));
+        if (!m.normals.empty() && m.normals.size() != vertices * 3)
+            fail(fn, said + "\"normals\" needs 3 numbers for each of the " + std::to_string(vertices) +
+                     " vertices, got " + std::to_string(m.normals.size()));
+        if (m.positions.empty() && !m.normals.empty()) fail(fn, said + "\"normals\" without \"positions\"");
+        for (double d : m.positions)
+            if (!std::isfinite(d)) fail(fn, said + "\"positions\" needs finite numbers");
+        for (double d : m.normals)
+            if (!std::isfinite(d)) fail(fn, said + "\"normals\" needs finite numbers");
+        size_t at = 0;
+        while (at < plan.size() && plan[at].first != m.name) at++;
+        const size_t blocks = m.normals.empty() ? 1 : 2;
+        if (m.positions.empty()) {
+            if (at < plan.size()) plan.erase(plan.begin() + (ptrdiff_t)at);
+        } else if (at < plan.size()) {
+            plan[at].second = blocks;
+        } else {
+            plan.emplace_back(m.name, blocks);
+        }
+    }
+    if (plan.size() > kMostMorphs)
+        fail(fn, "a geometry holds at most " + std::to_string(kMostMorphs) + " morph targets");
+    size_t blocks = 0;
+    for (const auto& one : plan) blocks += one.second;
+    if (blocks * vertices > kMostMorphVertices)
+        fail(fn, "the morph targets of a geometry hold at most " + std::to_string(kMostMorphVertices) +
+                 " vertices in all (a target counts its vertices once, and once more with \"normals\"), these would hold " +
+                 std::to_string(blocks * vertices));
+    for (const Morph& m : v.morphs) {
+        const size_t at = morph_at(o.morphs, m.name);
+        if (m.positions.empty()) {
+            if (at < o.morphs.size()) o.morphs.erase(o.morphs.begin() + (ptrdiff_t)at);
+            continue;
+        }
+        if (at == o.morphs.size()) o.morphs.emplace_back();
+        Morph& into = o.morphs[at];
+        into.name = m.name;
+        into.positions = m.positions;
+        into.normals = m.normals;
+        for (int axis = 0; axis < 3; axis++) {
+            into.lo[axis] = into.hi[axis] = into.positions[axis];
+            for (size_t i = axis; i < into.positions.size(); i += 3) {
+                into.lo[axis] = std::min(into.lo[axis], into.positions[i]);
+                into.hi[axis] = std::max(into.hi[axis], into.positions[i]);
+            }
+        }
+    }
+    changed(o);
+}
+
+// Keeps the morph targets named, in the order they are named, and drops the others.
+void keep_morphs(Object& o, const Prop& v, const char* fn) {
+    if (v.type != Prop::Texts) fail(fn, "\"morphs\" needs an array of the names to keep");
+    std::vector<size_t> order;
+    for (const std::string& name : v.texts) {
+        const size_t at = morph_at(o.morphs, name);
+        if (at == o.morphs.size()) fail(fn, "\"morphs\": there is no morph target " + quoted(name));
+        if (std::find(order.begin(), order.end(), at) != order.end())
+            fail(fn, "\"morphs\" names the morph target " + quoted(name) + " twice");
+        order.push_back(at);
+    }
+    std::vector<Morph> kept;
+    kept.reserve(order.size());
+    for (size_t at : order) kept.push_back(std::move(o.morphs[at]));
+    o.morphs = std::move(kept);
+    changed(o);
+}
+
+const size_t kMostWeights = 256;
+
+void set_weights(Object& o, const Prop& v, const char* fn) {
+    if (v.type != Prop::Weights) fail(fn, "\"weights\" needs a map of names and numbers");
+    if (v.weights.size() > kMostWeights)
+        fail(fn, "a mesh holds at most " + std::to_string(kMostWeights) + " weights");
+    for (const auto& w : v.weights) {
+        if (w.first.empty()) fail(fn, "a weight needs the name of a morph target");
+        if (!std::isfinite(w.second)) fail(fn, "the weight of " + quoted(w.first) + " must be a finite number");
+    }
+    o.weights = v.weights;
+    o.weights_revision++;
 }
 
 void set_geometry(Object& o, const std::string& p, const Prop& v, const char* fn) {
@@ -544,6 +673,7 @@ Prop get_geometry(Object& o, const std::string& p) {
     if (p == "normals")   return vector_out(o.normals.data(), o.normals.size());
     if (p == "uvs")       return vector_out(o.uvs.data(), o.uvs.size());
     if (p == "colors")    return vector_out(o.colors.data(), o.colors.size());
+    if (p == "outlineweights") return vector_out(o.outlineweights.data(), o.outlineweights.size());
     if (p == "indices") {
         Prop r; r.type = Prop::Vector; r.vector.assign(o.indices.begin(), o.indices.end()); return r;
     }
@@ -592,6 +722,16 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "bloomradius") { out = {&Object::bloomradius, 0, 1, false}; return true; }
     if (p == "aperture")  { out = {&Object::aperture, 0, 100, false}; return true; }
     if (p == "focus")     { out = {&Object::focus, 0, none, true}; return true; }
+    if (p == "halftone")      { out = {&Object::halftone, 0, 1, false}; return true; }
+    if (p == "halftonesize")  { out = {&Object::halftonesize, 2, 256, false}; return true; }
+    if (p == "halftoneangle") { out = {&Object::halftoneangle, -360, 360, false}; return true; }
+    if (p == "halftonerange") { out = {&Object::halftonerange, 0, 1, true}; return true; }
+    if (p == "speedlines")    { out = {&Object::speedlines, 0, 1, false}; return true; }
+    if (p == "speedradius")   { out = {&Object::speedradius, 0, 2, false}; return true; }
+    if (p == "speedrate")     { out = {&Object::speedrate, 0, 1000, false}; return true; }
+    if (p == "grain")         { out = {&Object::grain, 0, 1, false}; return true; }
+    if (p == "grainsize")     { out = {&Object::grainsize, 0.5, 64, false}; return true; }
+    if (p == "grainspeed")    { out = {&Object::grainspeed, 0, 1000, false}; return true; }
     if (p == "rate") { out = {&Object::rate, 0, 100000, false}; return true; }
     if (p == "duration") { out = {&Object::duration, 0, none, false}; return true; }
     if (p == "life") { out = {&Object::life, 0, 1000, true}; return true; }
@@ -608,6 +748,11 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "spin") { out = {&Object::spin, -36000, 36000, false}; return true; }
     if (p == "spinspread") { out = {&Object::spinspread, 0, 1, false}; return true; }
     if (p == "flutter") { out = {&Object::flutter, -36000, 36000, false}; return true; }
+    if (p == "edge") { out = {&Object::edge, 0, 1, false}; return true; }
+    if (p == "rim") { out = {&Object::rim, 0, 1, false}; return true; }
+    if (p == "highlight") { out = {&Object::highlight, 0, 1, false}; return true; }
+    if (p == "highlightsize") { out = {&Object::highlightsize, 0, 1, false}; return true; }
+    if (p == "outline") { out = {&Object::outline, 0, 64, false}; return true; }
     return false;
 }
 
@@ -621,6 +766,11 @@ double* triple_of(Object& o, const std::string& p) {
     if (p == "emissive")    return o.emissive;
     if (p == "specular")    return o.specular;
     if (p == "fogcolor")    return o.fogcolor;
+    if (p == "halftonecolor") return o.halftonecolor;
+    if (p == "speedcolor")    return o.speedcolor;
+    if (p == "rimcolor")    return o.rimcolor;
+    if (p == "highlightcolor") return o.highlightcolor;
+    if (p == "outlinecolor") return o.outlinecolor;
     return nullptr;
 }
 
@@ -833,6 +983,25 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         o.blend = v.text == "additive" ? 1 : v.text == "multiply" ? 2 : 0;
         return;
     }
+    if (p == "side") {
+        if (v.type != Prop::Text || (v.text != "front" && v.text != "back" && v.text != "both"))
+            fail(fn, quoted(p) + " needs \"front\", \"back\" or \"both\"");
+        o.side = v.text == "back" ? 1 : v.text == "both" ? 2 : 0;
+        return;
+    }
+    if (p == "steps") {
+        const double n = number_in(v, p, fn);
+        if (!(n >= 1 && n <= 4) || n != std::floor(n)) fail(fn, quoted(p) + " needs a whole number from 1 to 4");
+        o.steps = (int)n;
+        return;
+    }
+    if (p == "shadecolor") {
+        if (v.type != Prop::Vector || (v.vector.size() != 3 && !v.vector.empty()))
+            fail(fn, quoted(p) + " needs 3 numbers, or an empty array for half of \"color\"");
+        o.shadecolor = v.vector;
+        return;
+    }
+    if (p == "highlightband") { o.highlightband = bool_in(v, p, fn); return; }
     if (p == "frustumculled") { o.frustumculled = bool_in(v, p, fn); return; }
     if (p == "castshadow")    { o.castshadow = bool_in(v, p, fn); return; }
     if (p == "receiveshadow") { o.receiveshadow = bool_in(v, p, fn); return; }
@@ -861,12 +1030,36 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         o.samples = (int)n;
         return;
     }
+    if (p == "posterize") {
+        const double n = number_in(v, p, fn);
+        if (!(n == 0 || (n >= 2 && n <= 256)) || n != std::floor(n))
+            fail(fn, quoted(p) + " needs 0 or a whole number from 2 to 256");
+        o.posterize = n;
+        return;
+    }
+    if (p == "speedseed") {
+        const double n = number_in(v, p, fn);
+        if (!std::isfinite(n) || std::fabs(n) > 1e9) fail(fn, quoted(p) + " needs a number from -1000000000 to 1000000000");
+        o.speedseed = n;
+        return;
+    }
+    if (p == "speedcenter") {
+        double at[2];
+        vector_in(v, 2, at, p, fn);
+        if (!std::isfinite(at[0]) || !std::isfinite(at[1])) fail(fn, quoted(p) + " needs 2 finite numbers");
+        o.speedcenter[0] = at[0];
+        o.speedcenter[1] = at[1];
+        return;
+    }
     if (p == "fog") {
         if (v.type != Prop::Text || (v.text != "" && v.text != "linear" && v.text != "exp2"))
             fail(fn, quoted(p) + " needs \"\", \"linear\" or \"exp2\"");
         o.fog = v.text == "linear" ? 1 : v.text == "exp2" ? 2 : 0;
         return;
     }
+    if (p == "morph")   { set_morph(o, v, fn); return; }
+    if (p == "morphs")  { keep_morphs(o, v, fn); return; }
+    if (p == "weights") { set_weights(o, v, fn); return; }
     if (p == "geometry")   { use(o.geometry, handle_in(v, p, is_geometry, "geometry", fn)); return; }
     if (p == "material")   { use(o.material, handle_in(v, p, is_material, "material", fn)); return; }
 
@@ -927,6 +1120,10 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     }
     if (o.kind == Kind::Texture) return get_texture(o, p);
     if (p == "transparent")   return bool_out(o.transparent);
+    if (p == "side") return text_out(o.side == 1 ? "back" : o.side == 2 ? "both" : "front");
+    if (p == "steps") return number_out(o.steps);
+    if (p == "shadecolor") return vector_out(o.shadecolor.data(), o.shadecolor.size());
+    if (p == "highlightband") return bool_out(o.highlightband);
     if (p == "frustumculled") return bool_out(o.frustumculled);
     if (p == "castshadow")    return bool_out(o.castshadow);
     if (p == "receiveshadow") return bool_out(o.receiveshadow);
@@ -944,11 +1141,22 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "tonemap") return text_out(o.tonemap == 1 ? "reinhard" : o.tonemap == 2 ? "aces" : "");
     if (p == "antialias") return text_out(o.antialias == 1 ? "fxaa" : o.antialias == 2 ? "msaa" : "");
     if (p == "samples") return number_out(o.samples);
+    if (p == "posterize") return number_out(o.posterize);
+    if (p == "speedseed") return number_out(o.speedseed);
+    if (p == "speedcenter") return vector_out(o.speedcenter, 2);
     if (p == "fog") return text_out(o.fog == 1 ? "linear" : o.fog == 2 ? "exp2" : "");
     if (p == "normalscale") return number_out(o.normalscale);
     if (p == "fognear") return number_out(o.fognear);
     if (p == "fogfar")  return number_out(o.fogfar);
     if (p == "path") { Prop r; r.type = Prop::Text; r.text = path_of(handle); return r; }
+    if (p == "morph")   { Prop r; r.type = Prop::Morphs; r.morphs = o.morphs; return r; }
+    if (p == "morphs") {
+        Prop r;
+        r.type = Prop::Texts;
+        for (const Morph& m : o.morphs) r.texts.push_back(m.name);
+        return r;
+    }
+    if (p == "weights") { Prop r; r.type = Prop::Weights; r.weights = o.weights; return r; }
     if (is_geometry(o.kind)) return get_geometry(o, p);
     if (double* triple = triple_of(o, p)) return vector_out(triple, 3);
     Ranged ranged;
@@ -1058,12 +1266,16 @@ bool instance_box(const Object& mesh, int64_t geometry_handle, const Object& geo
     const Shape& shape = shape_of(geometry);
     if (!shape.has_bounds || mesh.instances.empty()) return false;
     if (mesh.box_instances != mesh.places_revision || mesh.box_geometry != geometry_handle ||
-        mesh.box_shape != geometry.revision) {
+        mesh.box_shape != geometry.revision || mesh.box_weights != mesh.weights_revision) {
         double centre[3], half[3];
+        double base_lo[3], base_hi[3];
+        if (!mixed_bounds(mesh, geometry, base_lo, base_hi))
+            for (int axis = 0; axis < 3; axis++) { base_lo[axis] = shape.lo[axis]; base_hi[axis] = shape.hi[axis]; }
         for (int axis = 0; axis < 3; axis++) {
-            centre[axis] = (shape.lo[axis] + shape.hi[axis]) * 0.5;
-            half[axis] = (shape.hi[axis] - shape.lo[axis]) * 0.5;
+            centre[axis] = (base_lo[axis] + base_hi[axis]) * 0.5;
+            half[axis] = (base_hi[axis] - base_lo[axis]) * 0.5;
         }
+        mesh.box_weights = mesh.weights_revision;
         for (size_t i = 0; i + 9 <= mesh.instances.size(); i += 9) {
             double m[16];
             instance_matrix(&mesh.instances[i], m);
@@ -1217,6 +1429,9 @@ bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
         const Object* geometry = node->kind == Kind::Mesh ? find(node->geometry) : nullptr;
         const Shape* shape = geometry && find(node->material) ? &shape_of(*geometry) : nullptr;
         if (shape && shape->has_bounds) {
+            double base_lo[3], base_hi[3];
+            if (!mixed_bounds(*node, *geometry, base_lo, base_hi))
+                for (int axis = 0; axis < 3; axis++) { base_lo[axis] = shape->lo[axis]; base_hi[axis] = shape->hi[axis]; }
             const size_t copies = node->instances.empty() ? 1 : node->instances.size() / 9;
             for (size_t copy = 0; copy < copies; copy++) {
                 double placed[16];
@@ -1229,7 +1444,7 @@ bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
                 }
                 for (int corner = 0; corner < 8; corner++) {
                     double p[3];
-                    for (int axis = 0; axis < 3; axis++) p[axis] = (corner >> axis & 1) ? shape->hi[axis] : shape->lo[axis];
+                    for (int axis = 0; axis < 3; axis++) p[axis] = (corner >> axis & 1) ? base_hi[axis] : base_lo[axis];
                     double w[3];
                     for (int row = 0; row < 3; row++)
                         w[row] = placed[row] * p[0] + placed[4 + row] * p[1] + placed[8 + row] * p[2] + placed[12 + row];
@@ -1345,6 +1560,72 @@ const Shape& shape_of(const Object& geometry) {
     return *geometry.shape;
 }
 
+bool morph_weights(const Object& mesh, const Object& geometry, std::vector<double>& out,
+                   std::vector<std::string>* unknown) {
+    out.clear();
+    if (mesh.weights.empty()) return false;
+    out.assign(geometry.morphs.size(), 0.0);
+    bool any = false;
+    for (const auto& w : mesh.weights) {
+        size_t at = 0;
+        while (at < geometry.morphs.size() && geometry.morphs[at].name != w.first) at++;
+        if (at == geometry.morphs.size()) {
+            if (unknown) unknown->push_back(w.first);
+            continue;
+        }
+        out[at] = w.second;
+    }
+    for (double w : out) any = any || w != 0;
+    return any;
+}
+
+bool mixed_bounds(const Object& mesh, const Object& geometry, double lo[3], double hi[3]) {
+    if (mesh.weights.empty() || geometry.morphs.empty()) return false;
+    std::vector<double> weights;
+    if (!morph_weights(mesh, geometry, weights)) return false;
+    const Shape& shape = shape_of(geometry);
+    if (!shape.has_bounds) return false;
+    // No vertex moves further along an axis than the least and the largest move of each target times its weight.
+    for (int axis = 0; axis < 3; axis++) {
+        lo[axis] = shape.lo[axis];
+        hi[axis] = shape.hi[axis];
+        for (size_t t = 0; t < weights.size(); t++) {
+            const double a = weights[t] * geometry.morphs[t].lo[axis], b = weights[t] * geometry.morphs[t].hi[axis];
+            lo[axis] += std::min(a, b);
+            hi[axis] += std::max(a, b);
+        }
+    }
+    return true;
+}
+
+std::shared_ptr<const Shape> mesh_shape(const Object& mesh, const Object& geometry) {
+    std::vector<double> weights;
+    if (mesh.weights.empty() || geometry.morphs.empty() || !morph_weights(mesh, geometry, weights)) {
+        shape_of(geometry);
+        return geometry.shape;
+    }
+    if (mesh.mixed && mesh.mixed_geometry == mesh.geometry && mesh.mixed_shape == geometry.revision &&
+        mesh.mixed_weights == mesh.weights_revision)
+        return mesh.mixed;
+    auto made = std::make_shared<Shape>(shape_of(geometry));
+    made->pick_tree.reset();
+    for (size_t t = 0; t < weights.size(); t++) {
+        const double w = weights[t];
+        const Morph& m = geometry.morphs[t];
+        if (w == 0) continue;
+        if (m.positions.size() == made->positions.size())
+            for (size_t i = 0; i < m.positions.size(); i++) made->positions[i] += w * m.positions[i];
+        if (m.normals.size() == made->normals.size())
+            for (size_t i = 0; i < m.normals.size(); i++) made->normals[i] += (float)(w * m.normals[i]);
+    }
+    measure_shape(*made);
+    mesh.mixed = made;
+    mesh.mixed_geometry = mesh.geometry;
+    mesh.mixed_shape = geometry.revision;
+    mesh.mixed_weights = mesh.weights_revision;
+    return made;
+}
+
 Lookup lookup_of(const Object& material, int slot) {
     Lookup l;
     const MapSlot& m = material.maps[slot];
@@ -1364,9 +1645,15 @@ std::vector<std::string> own_properties(Kind k) {
         case Kind::Scene:        return {"background", "view", "fog", "fogcolor", "fognear", "fogfar", "fogdensity"};
         case Kind::Texture:      return {"file", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"};
         case Kind::Perspective:  return {"fov", "aspect", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
-                           "bloomradius", "aperture", "focus", "antialias", "samples"};
+                           "bloomradius", "aperture", "focus", "antialias", "samples",
+                           "posterize", "halftone", "halftonesize", "halftoneangle", "halftonecolor", "halftonerange",
+                           "speedlines", "speedcenter", "speedradius", "speedcolor", "speedseed", "speedrate",
+                           "grain", "grainsize", "grainspeed"};
         case Kind::Orthographic: return {"left", "right", "bottom", "top", "near", "far", "exposure", "tonemap", "gamma", "vignette", "bloom", "bloomthreshold",
-                           "bloomradius", "aperture", "focus", "antialias", "samples"};
+                           "bloomradius", "aperture", "focus", "antialias", "samples",
+                           "posterize", "halftone", "halftonesize", "halftoneangle", "halftonecolor", "halftonerange",
+                           "speedlines", "speedcenter", "speedradius", "speedcolor", "speedseed", "speedrate",
+                           "grain", "grainsize", "grainspeed"};
         case Kind::Box:          return {"width", "height", "depth", "vertices", "triangles", "bounds"};
         case Kind::Sphere:       return {"radius", "widthsegments", "heightsegments", "vertices", "triangles", "bounds"};
         case Kind::Plane:        return {"width", "height", "widthsegments", "heightsegments", "vertices", "triangles", "bounds"};
@@ -1386,12 +1673,17 @@ std::vector<std::string> own_properties(Kind k) {
         case Kind::Point:        return {"color", "intensity", "distance", "decay"};
         case Kind::Spot:         return {"color", "intensity", "distance", "decay", "target", "angle", "penumbra",
                                          "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar"};
-        case Kind::Lambert:      return {"color", "map", "emissive", "emissiveintensity", "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending", "alphatest"};
+        case Kind::Lambert:      return {"color", "map", "emissive", "emissiveintensity", "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending", "alphatest", "side"};
         case Kind::Phong:        return {"color", "map", "emissive", "emissiveintensity", "specular", "shininess", "emissivemap", "normalmap", "normalscale",
-                                         "opacity", "transparent", "blending", "alphatest"};
+                                         "opacity", "transparent", "blending", "alphatest", "side"};
         case Kind::Standard:     return {"color", "map", "emissive", "emissiveintensity", "metalness", "roughness", "emissivemap", "normalmap",
-                                         "normalscale", "roughnessmap", "metalnessmap", "opacity", "transparent", "blending", "alphatest"};
-        case Kind::Basic:        return {"color", "map", "opacity", "transparent", "blending", "alphatest"};
+                                         "normalscale", "roughnessmap", "metalnessmap", "opacity", "transparent", "blending", "alphatest", "side"};
+        case Kind::Basic:        return {"color", "map", "opacity", "transparent", "blending", "alphatest", "side"};
+        case Kind::Toon:         return {"color", "map", "emissive", "emissiveintensity", "shadecolor", "steps", "edge", "rim",
+                                         "rimcolor", "highlight", "highlightcolor", "highlightsize", "highlightband",
+                                         "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending",
+                                         "alphatest", "side"};
+        case Kind::Normal:       return {"side"};
         default:                 return {};
     }
 }

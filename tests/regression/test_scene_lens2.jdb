@@ -1,0 +1,1159 @@
+' The drawn look of a SCENE camera's lens: posterize, halftone with
+' halftonesize, halftoneangle, halftonecolor and halftonerange, speedlines
+' with speedcenter, speedradius, speedcolor, speedseed and speedrate, grain
+' with grainsize and grainspeed; and SCENE.PRELOAD. Pictures are drawn with
+' SCENE.SNAPSHOT into tmp/ and read back pixel by pixel; the files are
+' removed at the end. No timing is checked.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+DIM madeFiles AS ARRAY = []
+DIM shotNo AS INTEGER = 0
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+' The file Shot wrote last and the material Flat made last.
+DIM stPath$ AS STRING = ""
+DIM stPaint AS INTEGER = 0
+
+DIM matTint AS ARRAY = [200, 100, 50]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB NumCheck(got AS DOUBLE, want AS DOUBLE, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+SUB Raises(msg$, label$)
+    Check(msg$ <> "(no error)", label$)
+ENDSUB
+
+SUB NoError(msg$, label$)
+    IF msg$ <> "(no error)" THEN PRINT "  got: "; msg$
+    Check(msg$ = "(no error)", label$)
+ENDSUB
+
+SUB Broke(section$, msg$)
+    PRINT "  got: "; msg$
+    Check(FALSE, section$ + " runs to its end without an uncaught error")
+ENDSUB
+
+' ---- files ----
+
+FUNC NewPath$(fileName$) AS STRING
+    DIM full$ AS STRING = "tmp/lens2_" + fileName$
+    madeFiles = APPEND(madeFiles, full$)
+    RETURN full$
+ENDFUNC
+
+FUNC NextShot$() AS STRING
+    shotNo = shotNo + 1
+    RETURN NewPath$("shot_" + TRIM$(STR$(shotNo)) + ".png")
+ENDFUNC
+
+SUB RemoveFiles()
+    DIM i AS INTEGER
+    DIM onePath$ AS STRING
+    FOR i = 0 TO LEN(madeFiles) - 1
+        onePath$ = madeFiles[i]
+        TRY
+            IF FILE.EXISTS(onePath$) THEN KILL onePath$
+        CATCH
+            PRINT "could not remove "; onePath$
+        ENDTRY
+    NEXT i
+ENDSUB
+
+FUNC SameBytes(pathA$, pathB$) AS BOOLEAN
+    IF NOT FILE.EXISTS(pathA$) ORELSE NOT FILE.EXISTS(pathB$) THEN RETURN FALSE
+    DIM a$ AS STRING = BINREADER$(pathA$)
+    DIM b$ AS STRING = BINREADER$(pathB$)
+    RETURN LEN(a$) > 0 ANDALSO a$ = b$
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG without interlace into picW, picH, picN, picPx.
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+FUNC LoadPicture(path$) AS BOOLEAN
+    DIM ok AS BOOLEAN = FALSE
+    IF NOT FILE.EXISTS(path$) THEN
+        picW = 0
+        picH = 0
+        picPx = []
+        picWhy$ = "no file"
+    ELSE
+        ok = DecodePng(BINREADER$(path$))
+    ENDIF
+    IF NOT ok THEN PRINT "  picture reader: "; picWhy$; " ("; path$; ")"
+    RETURN ok
+ENDFUNC
+
+' [r, g, b] of the pixel in column cx, row ry of the picture read last; row 0
+' is the top row. [-1, -1, -1] when there is no such pixel.
+FUNC PixAt(cx AS INTEGER, ry AS INTEGER) AS ARRAY
+    IF cx < 0 ORELSE ry < 0 ORELSE cx >= picW ORELSE ry >= picH THEN RETURN [-1, -1, -1]
+    DIM first AS INTEGER = (ry * picW + cx) * picN
+    IF first + 2 >= LEN(picPx) THEN RETURN [-1, -1, -1]
+    RETURN [CINT(picPx[first]), CINT(picPx[first + 1]), CINT(picPx[first + 2])]
+ENDFUNC
+
+' One channel (0 red, 1 green, 2 blue) of a pixel, -1 when there is none.
+FUNC Part(cx AS INTEGER, ry AS INTEGER, channel AS INTEGER) AS INTEGER
+    DIM got AS ARRAY = PixAt(cx, ry)
+    RETURN CINT(got[channel])
+ENDFUNC
+
+FUNC IsRgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER) AS BOOLEAN
+    DIM got AS ARRAY = PixAt(cx, ry)
+    DIM ok AS BOOLEAN = ABS(CINT(got[0]) - CINT(want[0])) <= slack
+    ok = ok ANDALSO ABS(CINT(got[1]) - CINT(want[1])) <= slack
+    RETURN ok ANDALSO ABS(CINT(got[2]) - CINT(want[2])) <= slack
+ENDFUNC
+
+SUB Rgb(cx AS INTEGER, ry AS INTEGER, want AS ARRAY, slack AS INTEGER, label$)
+    DIM ok AS BOOLEAN = IsRgb(cx, ry, want, slack)
+    IF NOT ok THEN
+        PRINT "  at "; cx; ","; ry; " got: "; PixAt(cx, ry)
+        PRINT "  want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+' The largest difference of a channel between two pictures of one size, -1
+' when they cannot be compared.
+FUNC MaxDiff(pathA$, pathB$) AS INTEGER
+    IF NOT LoadPicture(pathA$) THEN RETURN -1
+    DIM keep AS ARRAY = picPx + 0
+    DIM keepW AS INTEGER = picW
+    DIM keepH AS INTEGER = picH
+    IF NOT LoadPicture(pathB$) THEN RETURN -1
+    IF picW <> keepW ORELSE picH <> keepH ORELSE LEN(picPx) <> LEN(keep) THEN RETURN -1
+    DIM worst AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM d AS INTEGER
+    FOR i = 0 TO LEN(keep) - 1
+        d = CINT(ABS(CINT(keep[i]) - CINT(picPx[i])))
+        IF d > worst THEN worst = d
+    NEXT i
+    RETURN worst
+ENDFUNC
+
+' ---- typed reads and errors ----
+
+FUNC GetNum(h AS INTEGER, prop$) AS DOUBLE
+    RETURN CDBL(SCENE.GET(h, prop$))
+ENDFUNC
+
+FUNC GetText$(h AS INTEGER, prop$) AS STRING
+    DIM v$ AS STRING = SCENE.GET(h, prop$)
+    RETURN v$
+ENDFUNC
+
+FUNC StatNum(keyName$) AS DOUBLE
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CDBL(st{keyName$})
+ENDFUNC
+
+FUNC LensOn() AS BOOLEAN
+    DIM st AS MAP = SCENE.STATS()
+    RETURN CBOOL(st{"lens"})
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, prop$, given AS VARIANT) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SET(h, prop$, given)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC SnapError$(root AS INTEGER, viewer AS INTEGER, path$) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.SNAPSHOT(root, viewer, path$, 32, 32)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC FindIn(top AS INTEGER, nodePath$) AS INTEGER
+    DIM got AS INTEGER = 0
+    TRY
+        got = CINT(SCENE.FIND(top, nodePath$))
+    CATCH
+        got = 0
+    ENDTRY
+    IF got = 0 THEN PRINT "  no node "; nodePath$
+    RETURN got
+ENDFUNC
+
+' 1 when the number property is want, else 0 with a line that says what it is.
+FUNC NumIs(h AS INTEGER, prop$, want AS DOUBLE) AS INTEGER
+    DIM got AS DOUBLE = GetNum(h, prop$)
+    IF ABS(got - want) < 0.000001 THEN RETURN 1
+    PRINT "  "; prop$; " got: "; got; " want: "; want
+    RETURN 0
+ENDFUNC
+
+FUNC List$(values AS ARRAY) AS STRING
+    DIM text$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(values) - 1
+        IF i > 0 THEN text$ = text$ + ", "
+        text$ = text$ + TRIM$(STR$(CDBL(values[i])))
+    NEXT i
+    RETURN text$
+ENDFUNC
+
+' Two checks for a number property: every value of goods is taken and read
+' back, every value of bads is an error that leaves the last good value.
+SUB RangeCheck(h AS INTEGER, kindName$, prop$, goods AS ARRAY, bads AS ARRAY, rule$)
+    DIM i AS INTEGER
+    DIM taken AS INTEGER = 0
+    DIM refused AS INTEGER = 0
+    DIM msg$ AS STRING
+    DIM v AS DOUBLE
+    FOR i = 0 TO LEN(goods) - 1
+        v = CDBL(goods[i])
+        msg$ = SetError$(h, prop$, v)
+        IF msg$ = "(no error)" ANDALSO NumIs(h, prop$, v) = 1 THEN
+            taken = taken + 1
+        ELSE
+            PRINT "  "; prop$; " "; v; ": "; msg$
+        ENDIF
+    NEXT i
+    Check(taken = LEN(goods), kindName$ + ": " + prop$ + " (" + rule$ + ") takes " + List$(goods))
+    DIM last AS DOUBLE = CDBL(goods[LEN(goods) - 1])
+    FOR i = 0 TO LEN(bads) - 1
+        v = CDBL(bads[i])
+        msg$ = SetError$(h, prop$, v)
+        IF msg$ <> "(no error)" ANDALSO NumIs(h, prop$, last) = 1 THEN
+            refused = refused + 1
+        ELSE
+            PRINT "  "; prop$; " "; v; " was not refused"
+        ENDIF
+    NEXT i
+    Check(refused = LEN(bads), kindName$ + ": " + prop$ + " (" + rule$ + ") refuses " + List$(bads) + " and keeps its value")
+ENDSUB
+
+' ---- scenes ----
+
+' An orthographic camera at [0, 0, 5] that looks along -z and sees x and y
+' from -1 to 1: in a picture of n x n pixels the pixel (cx, ry) shows
+' x = (cx + 0.5) * 2 / n - 1.
+FUNC FlatEye() AS INTEGER
+    DIM viewer AS INTEGER = SCENE.CREATE("orthographic")
+    SCENE.SET(viewer, "position", [0, 0, 5])
+    RETURN viewer
+ENDFUNC
+
+' A scene whose picture is filled by one plane of 8 x 8 at the origin with a
+' material of that kind and colour; the material is kept in stPaint.
+FUNC Flat(matKind$, tint AS ARRAY) AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [10, 20, 30]})
+    stPaint = SCENE.CREATE(matKind$, {"color": tint})
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 8, "height": 8}), "material": stPaint}))
+    RETURN world
+ENDFUNC
+
+FUNC AddNode(world AS INTEGER, kindName$, props AS MAP) AS INTEGER
+    DIM made AS INTEGER = SCENE.CREATE(kindName$, props)
+    SCENE.ADD(world, made)
+    RETURN made
+ENDFUNC
+
+' Draws w x h pixels into a new file, keeps its path in stPath$ and reads it back.
+SUB Shot(world AS INTEGER, viewer AS INTEGER, w AS INTEGER, h AS INTEGER)
+    stPath$ = NextShot$()
+    picW = 0
+    picH = 0
+    picPx = []
+    SCENE.SNAPSHOT(world, viewer, stPath$, w, h)
+    DIM ok AS BOOLEAN = LoadPicture(stPath$)
+ENDSUB
+
+' A scene without a mesh: the picture is its background.
+FUNC Paper(tint AS ARRAY) AS INTEGER
+    RETURN SCENE.CREATE("scene", {"background": tint})
+ENDFUNC
+
+' A lit ball on a floor under a sun, seen by a camera with perspective that
+' is kept in stEye.
+DIM stEye AS INTEGER = 0
+
+FUNC Stage() AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [40, 60, 90]})
+    DIM sun AS INTEGER = AddNode(world, "directional", {"position": [4, 8, 5], "intensity": 1})
+    DIM sky AS INTEGER = AddNode(world, "ambient", {"intensity": 0.2})
+    DIM ball AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("sphere"), "material": SCENE.CREATE("lambert", {"color": [220, 120, 60]})})
+    DIM floorMesh AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("box", {"width": 8, "height": 0.2, "depth": 8}), "material": SCENE.CREATE("lambert", {"color": [200, 200, 180]})})
+    SCENE.SET(floorMesh, "position", [0, -1.1, 0])
+    stEye = SCENE.CREATE("perspective", {"fov": 45, "position": [0, 1.5, 5]})
+    SCENE.SET(stEye, "lookat", [0, 0, 0])
+    RETURN world
+ENDFUNC
+
+' The mean, the least and the largest of the red, green and blue parts of the
+' picture read last; -1 without a picture.
+DIM stMean AS DOUBLE = -1
+DIM stLeast AS INTEGER = -1
+DIM stMost AS INTEGER = -1
+
+SUB Measure()
+    stMean = -1
+    stLeast = -1
+    stMost = -1
+    IF picW * picH = 0 THEN RETURN
+    DIM total AS DOUBLE = 0
+    DIM i AS INTEGER
+    DIM c AS INTEGER
+    DIM v AS INTEGER
+    stLeast = 255
+    stMost = 0
+    FOR i = 0 TO picW * picH - 1
+        FOR c = 0 TO 2
+            v = CINT(picPx[i * picN + c])
+            total = total + v
+            IF v < stLeast THEN stLeast = v
+            IF v > stMost THEN stMost = v
+        NEXT c
+    NEXT i
+    stMean = total / (picW * picH * 3)
+ENDSUB
+
+FUNC MeanOf() AS DOUBLE
+    Measure()
+    RETURN stMean
+ENDFUNC
+
+FUNC LeastOf() AS INTEGER
+    Measure()
+    RETURN stLeast
+ENDFUNC
+
+FUNC MostOf() AS INTEGER
+    Measure()
+    RETURN stMost
+ENDFUNC
+
+' How many pixels of the picture read last have a red part below `limit`.
+FUNC DarkCount(limit AS INTEGER) AS INTEGER
+    DIM found AS INTEGER = 0
+    DIM i AS INTEGER
+    FOR i = 0 TO picW * picH - 1
+        IF CINT(picPx[i * picN]) < limit THEN found = found + 1
+    NEXT i
+    RETURN found
+ENDFUNC
+
+' How many pixels nearer than `reach` pixels to (mx, my) have a red part below `limit`.
+FUNC DarkNear(mx AS DOUBLE, my AS DOUBLE, reach AS DOUBLE, limit AS INTEGER) AS INTEGER
+    DIM found AS INTEGER = 0
+    DIM cx AS INTEGER
+    DIM ry AS INTEGER
+    DIM dx AS DOUBLE
+    DIM dy AS DOUBLE
+    FOR ry = 0 TO picH - 1
+        FOR cx = 0 TO picW - 1
+            dx = cx + 0.5 - mx
+            dy = ry + 0.5 - my
+            IF dx * dx + dy * dy < reach * reach ANDALSO CINT(picPx[(ry * picW + cx) * picN]) < limit THEN found = found + 1
+        NEXT cx
+    NEXT ry
+    RETURN found
+ENDFUNC
+
+' TRUE when every channel of every pixel is one of `levels`, give or take 1.
+FUNC OnlyLevels(levels AS ARRAY) AS BOOLEAN
+    DIM i AS INTEGER
+    DIM k AS INTEGER
+    DIM v AS INTEGER
+    DIM fits AS BOOLEAN
+    FOR i = 0 TO LEN(picPx) - 1
+        v = CINT(picPx[i])
+        fits = picN = 4 ANDALSO i MOD 4 = 3
+        FOR k = 0 TO LEN(levels) - 1
+            IF ABS(v - CINT(levels[k])) <= 1 THEN fits = TRUE
+        NEXT k
+        IF NOT fits THEN
+            PRINT "  a channel is "; v
+            RETURN FALSE
+        ENDIF
+    NEXT i
+    RETURN LEN(picPx) > 0
+ENDFUNC
+
+FUNC PreloadError$(root AS INTEGER, viewer AS INTEGER, opts AS MAP) AS STRING
+    DIM msg$ AS STRING = "(no error)"
+    TRY
+        SCENE.PRELOAD(root, viewer, opts)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+' ---- defaults, ranges and errors ----
+
+SUB LookProps(kindName$)
+    DIM cam AS INTEGER = SCENE.CREATE(kindName$)
+    DIM good AS INTEGER = NumIs(cam, "posterize", 0) + NumIs(cam, "halftone", 0) + NumIs(cam, "halftonesize", 8) + NumIs(cam, "halftoneangle", 45) + NumIs(cam, "halftonerange", 1)
+    good = good + NumIs(cam, "speedlines", 0) + NumIs(cam, "speedradius", 0.4) + NumIs(cam, "speedseed", 0) + NumIs(cam, "speedrate", 0)
+    good = good + NumIs(cam, "grain", 0) + NumIs(cam, "grainsize", 2) + NumIs(cam, "grainspeed", 0)
+    NumCheck(good, 12, kindName$ + ": the twelve numbers of the drawn look have their start values")
+    Check(List$(SCENE.GET(cam, "halftonecolor")) = "0, 0, 0", kindName$ + ": halftonecolor is black at the start")
+    Check(List$(SCENE.GET(cam, "speedcolor")) = "0, 0, 0", kindName$ + ": speedcolor is black at the start")
+    Check(List$(SCENE.GET(cam, "speedcenter")) = "0.5, 0.5", kindName$ + ": speedcenter is the middle at the start")
+
+    RangeCheck(cam, kindName$, "posterize", [0, 2, 256, 5], [1, -1, 257, 3.5], "0 or a whole number from 2 to 256")
+    RangeCheck(cam, kindName$, "halftone", [0, 1, 0.5], [-0.1, 1.1], "0 to 1")
+    RangeCheck(cam, kindName$, "halftonesize", [2, 256, 12], [1.9, 257, 0, -4], "2 to 256")
+    RangeCheck(cam, kindName$, "halftoneangle", [-360, 360, 0, 30], [-361, 361], "-360 to 360")
+    RangeCheck(cam, kindName$, "halftonerange", [0.01, 1, 0.5], [0, -0.5, 1.1], "above 0 up to 1")
+    RangeCheck(cam, kindName$, "speedlines", [0, 1, 0.6], [-0.1, 1.1], "0 to 1")
+    RangeCheck(cam, kindName$, "speedradius", [0, 2, 0.3], [-0.1, 2.1], "0 to 2")
+    RangeCheck(cam, kindName$, "speedseed", [0, 7, -3, 2.5, 1000000000], [1000000001, -1000000001], "a number up to 1000000000 either way")
+    RangeCheck(cam, kindName$, "speedrate", [0, 1000, 12], [-1, 1001], "0 to 1000")
+    RangeCheck(cam, kindName$, "grain", [0, 1, 0.25], [-0.1, 1.1], "0 to 1")
+    RangeCheck(cam, kindName$, "grainsize", [0.5, 64, 3], [0.4, 65, 0], "0.5 to 64")
+    RangeCheck(cam, kindName$, "grainspeed", [0, 1000, 24], [-1, 1001], "0 to 1000")
+
+    SCENE.SET(cam, "halftonecolor", [30, 20, 60])
+    Check(List$(SCENE.GET(cam, "halftonecolor")) = "30, 20, 60", kindName$ + ": halftonecolor reads back")
+    SCENE.SET(cam, "speedcolor", [250, 240, 230])
+    Check(List$(SCENE.GET(cam, "speedcolor")) = "250, 240, 230", kindName$ + ": speedcolor reads back")
+    SCENE.SET(cam, "speedcenter", [0.25, 0.75])
+    Check(List$(SCENE.GET(cam, "speedcenter")) = "0.25, 0.75", kindName$ + ": speedcenter reads back")
+    SCENE.SET(cam, "speedcenter", [-0.5, 1.5])
+    Check(List$(SCENE.GET(cam, "speedcenter")) = "-0.5, 1.5", kindName$ + ": a speedcenter outside the picture is taken")
+    Raises(SetError$(cam, "speedcenter", [0.5]), kindName$ + ": a speedcenter of one number is an error")
+    Raises(SetError$(cam, "speedcenter", [0.5, 0.5, 0.5]), kindName$ + ": a speedcenter of three numbers is an error")
+    Raises(SetError$(cam, "speedcenter", 0.5), kindName$ + ": a speedcenter that is a number is an error")
+    Raises(SetError$(cam, "halftonecolor", [1, 2]), kindName$ + ": a halftonecolor of two numbers is an error")
+    Raises(SetError$(cam, "speedcolor", "black"), kindName$ + ": a speedcolor that is a text is an error")
+    Raises(SetError$(cam, "halftone", "on"), kindName$ + ": a halftone that is a text is an error")
+    Raises(SetError$(cam, "posterize", "4"), kindName$ + ": a posterize that is a text is an error")
+    Check(List$(SCENE.GET(cam, "speedcenter")) = "-0.5, 1.5", kindName$ + ": a refused speedcenter leaves the value")
+ENDSUB
+
+SUB LookForms()
+    DIM cam AS INTEGER = SCENE.CREATE("perspective", {"posterize": 4, "halftone": 0.8, "halftonesize": 10, "halftoneangle": 30, "halftonecolor": [10, 20, 30], "halftonerange": 0.6, "speedlines": 0.5, "speedcenter": [0.3, 0.4], "speedradius": 0.25, "speedcolor": [200, 210, 220], "speedseed": 9, "speedrate": 4, "grain": 0.2, "grainsize": 3, "grainspeed": 12})
+    DIM good AS INTEGER = NumIs(cam, "posterize", 4) + NumIs(cam, "halftone", 0.8) + NumIs(cam, "halftonesize", 10) + NumIs(cam, "halftoneangle", 30) + NumIs(cam, "halftonerange", 0.6)
+    good = good + NumIs(cam, "speedlines", 0.5) + NumIs(cam, "speedradius", 0.25) + NumIs(cam, "speedseed", 9) + NumIs(cam, "speedrate", 4)
+    good = good + NumIs(cam, "grain", 0.2) + NumIs(cam, "grainsize", 3) + NumIs(cam, "grainspeed", 12)
+    Check(good = 12 ANDALSO List$(SCENE.GET(cam, "halftonecolor")) = "10, 20, 30" ANDALSO List$(SCENE.GET(cam, "speedcenter")) = "0.3, 0.4" ANDALSO List$(SCENE.GET(cam, "speedcolor")) = "200, 210, 220", "the fifteen properties of the drawn look given to SCENE.CREATE read back")
+    Raises(SetError$(SCENE.CREATE("mesh"), "halftone", 1), "a mesh has no halftone: writing it is an error")
+    Raises(SetError$(SCENE.CREATE("directional"), "grain", 1), "a light has no grain: writing it is an error")
+    Raises(SetError$(SCENE.CREATE("emitter"), "speedlines", 1), "an emitter has no speedlines: writing it is an error")
+    Raises(SetError$(SCENE.CREATE("standard"), "posterize", 4), "a material has no posterize: writing it is an error")
+    DIM dumped AS MAP = SCENE.DUMP(cam)
+    Check(CDBL(dumped{"posterize"}) = 4 ANDALSO CDBL(dumped{"grainspeed"}) = 12, "SCENE.DUMP of a camera lists the drawn look")
+ENDSUB
+
+' ---- SCENE.SAVE, SCENE.LOAD and SCENE.CLONE ----
+
+SUB LookKept()
+    DIM top AS INTEGER = SCENE.CREATE("group", {"name": "rig"})
+    DIM cam AS INTEGER = SCENE.CREATE("perspective", {"name": "cam", "posterize": 6, "halftone": 0.7, "halftonesize": 14, "halftoneangle": 15, "halftonecolor": [40, 30, 20], "halftonerange": 0.45, "speedlines": 0.9, "speedcenter": [0.2, 0.8], "speedradius": 0.5, "speedcolor": [250, 250, 240], "speedseed": 3, "speedrate": 8, "grain": 0.35, "grainsize": 4, "grainspeed": 6})
+    SCENE.ADD(top, cam)
+    DIM names AS ARRAY = ["posterize", "halftone", "halftonesize", "halftoneangle", "halftonerange", "speedlines", "speedradius", "speedseed", "speedrate", "grain", "grainsize", "grainspeed"]
+    DIM wants AS ARRAY = [6, 0.7, 14, 15, 0.45, 0.9, 0.5, 3, 8, 0.35, 4, 6]
+    DIM forms AS ARRAY = ["json", "glb", "clone"]
+    DIM f AS INTEGER
+    DIM i AS INTEGER
+    DIM back AS INTEGER
+    DIM got AS INTEGER
+    DIM good AS INTEGER
+    DIM form$ AS STRING
+    DIM file$ AS STRING
+    DIM name$ AS STRING
+    FOR f = 0 TO 2
+        form$ = forms[f]
+        IF form$ = "clone" THEN
+            back = SCENE.CLONE(top)
+        ELSE
+            file$ = NewPath$("rig." + form$)
+            SCENE.SAVE(top, file$)
+            back = SCENE.LOAD(file$)
+        ENDIF
+        got = FindIn(back, "cam")
+        good = 0
+        IF got <> 0 THEN
+            FOR i = 0 TO LEN(names) - 1
+                name$ = names[i]
+                good = good + NumIs(got, name$, CDBL(wants[i]))
+            NEXT i
+            IF List$(SCENE.GET(got, "halftonecolor")) = "40, 30, 20" THEN good = good + 1
+            IF List$(SCENE.GET(got, "speedcolor")) = "250, 250, 240" THEN good = good + 1
+            IF List$(SCENE.GET(got, "speedcenter")) = "0.2, 0.8" THEN good = good + 1
+        ENDIF
+        NumCheck(good, 15, form$ + ": the fifteen properties of the drawn look are kept")
+    NEXT f
+ENDSUB
+
+' ---- off is off ----
+
+SUB LookOff()
+    DIM world AS INTEGER = Stage()
+    Shot(world, stEye, 48, 32)
+    DIM plain$ AS STRING = stPath$
+    Check(NOT LensOn(), "a camera at its start values draws without the lens")
+    ' Every property but the four strengths away from its start value.
+    SCENE.SET(stEye, "halftonesize", 20)
+    SCENE.SET(stEye, "halftoneangle", 10)
+    SCENE.SET(stEye, "halftonecolor", [90, 0, 0])
+    SCENE.SET(stEye, "halftonerange", 0.3)
+    SCENE.SET(stEye, "speedcenter", [0.1, 0.9])
+    SCENE.SET(stEye, "speedradius", 0.1)
+    SCENE.SET(stEye, "speedcolor", [255, 255, 255])
+    SCENE.SET(stEye, "speedseed", 12)
+    SCENE.SET(stEye, "speedrate", 30)
+    SCENE.SET(stEye, "grainsize", 5)
+    SCENE.SET(stEye, "grainspeed", 30)
+    Shot(world, stEye, 48, 32)
+    Check(NOT LensOn() ANDALSO SameBytes(stPath$, plain$), "with posterize, halftone, speedlines and grain 0 the other properties of the look change no byte and leave the lens off")
+
+    DIM props AS ARRAY = ["posterize", "halftone", "speedlines", "grain"]
+    DIM values AS ARRAY = [4, 1, 1, 0.5]
+    DIM i AS INTEGER
+    DIM prop$ AS STRING
+    DIM wasOn AS BOOLEAN
+    DIM differs AS BOOLEAN
+    FOR i = 0 TO 3
+        prop$ = props[i]
+        SCENE.SET(stEye, prop$, CDBL(values[i]))
+        Shot(world, stEye, 48, 32)
+        wasOn = LensOn()
+        differs = NOT SameBytes(stPath$, plain$)
+        SCENE.SET(stEye, prop$, 0)
+        Shot(world, stEye, 48, 32)
+        Check(wasOn ANDALSO differs ANDALSO NOT LensOn() ANDALSO SameBytes(stPath$, plain$), prop$ + " alone turns the lens on and changes the picture; back at 0 the picture is the plain one, byte for byte")
+    NEXT i
+
+    ' A debug view takes no notice of the look.
+    DIM plainView$ AS STRING = NewPath$("normals_plain.png")
+    DIM lookView$ AS STRING = NewPath$("normals_look.png")
+    SCENE.SNAPSHOT(world, stEye, plainView$, 48, 32, "normals")
+    SCENE.SET(stEye, "halftone", 1)
+    SCENE.SET(stEye, "grain", 1)
+    SCENE.SET(stEye, "posterize", 3)
+    SCENE.SNAPSHOT(world, stEye, lookView$, 48, 32, "normals")
+    Check(NOT LensOn() ANDALSO SameBytes(plainView$, lookView$), "the debug view normals is drawn without the look")
+ENDSUB
+
+' ---- posterize ----
+
+SUB Posterize()
+    DIM world AS INTEGER = Flat("basic", matTint)
+    DIM eye AS INTEGER = FlatEye()
+    SCENE.SET(eye, "posterize", 4)
+    Shot(world, eye, 32, 32)
+    Check(LensOn(), "posterize 4: the drawing goes through the lens")
+    Rgb(16, 16, [170, 85, 85], 1, "posterize 4: 200, 100, 50 become 170, 85, 85, the nearest of 0, 85, 170, 255")
+    SCENE.SET(eye, "posterize", 2)
+    Shot(world, eye, 32, 32)
+    Rgb(16, 16, [255, 0, 0], 1, "posterize 2: 200, 100, 50 become 255, 0, 0")
+    SCENE.SET(eye, "posterize", 256)
+    Shot(world, eye, 32, 32)
+    Rgb(16, 16, [200, 100, 50], 1, "posterize 256 leaves 200, 100, 50")
+    ' The vignette comes after the steps: the corner is the stepped colour, darkened.
+    SCENE.SET(eye, "posterize", 4)
+    SCENE.SET(eye, "vignette", 0.5)
+    Shot(world, eye, 32, 32)
+    DIM r2 AS DOUBLE = (15.5 / 16) * (15.5 / 16)
+    DIM shade AS DOUBLE = 1 - 0.5 * r2
+    Rgb(0, 0, [CINT(170 * shade), CINT(85 * shade), CINT(85 * shade)], 2, "posterize before the vignette: the corner is 170, 85, 85 times 1 - vignette * r * r")
+    ' The exposure comes before the steps.
+    SCENE.SET(eye, "vignette", 0)
+    SCENE.SET(eye, "exposure", 0.5)
+    Shot(world, eye, 32, 32)
+    Rgb(16, 16, [85, 85, 0], 1, "posterize after the exposure: 100, 50, 25 become 85, 85, 0")
+
+    DIM lit AS INTEGER = Stage()
+    SCENE.SET(stEye, "posterize", 3)
+    Shot(lit, stEye, 48, 32)
+    Check(OnlyLevels([0, 128, 255]), "posterize 3 of a lit scene: every channel is 0, 128 or 255")
+    SCENE.SET(stEye, "antialias", "msaa")
+    Shot(lit, stEye, 48, 32)
+    Check(OnlyLevels([0, 128, 255]), "posterize 3 with msaa: every channel is 0, 128 or 255")
+    SCENE.SET(stEye, "antialias", "fxaa")
+    Shot(lit, stEye, 48, 32)
+    DIM st AS MAP = SCENE.STATS()
+    Check(LensOn() ANDALSO st{"antialias"} = "fxaa" ANDALSO CINT(st{"warning_count"}) = 0, "posterize 3 with fxaa is drawn, without a warning")
+ENDSUB
+
+' ---- halftone ----
+
+' In a picture 54 high a halftonesize of 160 is a cell of 8 pixels. With the
+' angle 0 the cells meet in the middle of the picture: in 96 x 54 a dot has
+' its middle at the corner of the pixel (52, 22), and (48, 26) lies where
+' four cells meet.
+SUB Halftone()
+    DIM grey AS INTEGER = Paper([128, 128, 128])
+    DIM eye AS INTEGER = FlatEye()
+    SCENE.SET(eye, "halftonesize", 160)
+    SCENE.SET(eye, "halftoneangle", 0)
+    SCENE.SET(eye, "halftone", 1)
+    Shot(grey, eye, 96, 54)
+    DIM first$ AS STRING = stPath$
+    Check(LensOn(), "halftone 1: the drawing goes through the lens")
+    Rgb(52, 22, [0, 0, 0], 1, "halftone 1 on grey 128: the middle of a dot is the ink")
+    Rgb(60, 22, [0, 0, 0], 1, "halftone 1 on grey 128: the dot of the next cell, 8 pixels on")
+    Rgb(52, 14, [0, 0, 0], 1, "halftone 1 on grey 128: the dot of the cell above, 8 pixels up")
+    Rgb(48, 26, [255, 255, 255], 2, "halftone 1 on grey 128: between four dots the grey is lifted to white")
+    DIM avg AS DOUBLE = MeanOf()
+    IF ABS(avg - 128) > 12 THEN PRINT "  mean: "; avg
+    Check(ABS(avg - 128) <= 12, "halftone 1 on grey 128: dots and paper together keep the brightness of the picture")
+    DIM inkShare AS DOUBLE = DarkCount(64) / (96 * 54)
+    Shot(grey, eye, 96, 54)
+    Check(SameBytes(stPath$, first$), "the same picture with halftone twice: the same bytes")
+
+    ' A picture twice as high has dots twice as large at the same places.
+    Shot(grey, eye, 192, 108)
+    Rgb(104, 45, [0, 0, 0], 1, "halftone in a picture twice as high: the middle of the dot is twice as far from the middle of the picture")
+    Rgb(96, 53, [255, 255, 255], 2, "halftone in a picture twice as high: paper where four cells meet")
+    DIM bigShare AS DOUBLE = DarkCount(64) / (192 * 108)
+    IF ABS(bigShare - inkShare) > 0.04 THEN PRINT "  shares: "; inkShare; " "; bigShare
+    Check(ABS(bigShare - inkShare) <= 0.04, "halftone in a picture twice as high covers the same share with ink")
+
+    SCENE.SET(eye, "halftone", 0.5)
+    Shot(grey, eye, 96, 54)
+    Rgb(52, 22, [64, 64, 64], 2, "halftone 0.5: the middle of a dot is half ink, half picture")
+    Rgb(48, 26, [191, 191, 191], 2, "halftone 0.5: the paper is lifted half of the way")
+    SCENE.SET(eye, "halftone", 1)
+
+    SCENE.SET(eye, "halftonecolor", [200, 30, 10])
+    Shot(grey, eye, 96, 54)
+    Rgb(52, 22, [200, 30, 10], 1, "halftonecolor 200, 30, 10: the middle of a dot has that colour")
+    SCENE.SET(eye, "halftonecolor", [0, 0, 0])
+
+    ' Only where the picture is darker than the range.
+    SCENE.SET(eye, "halftonerange", 0.4)
+    Shot(grey, eye, 96, 54)
+    Check(OnlyLevels([128]), "halftonerange 0.4: grey 128 is brighter than the range and keeps its colour everywhere")
+    DIM dusk AS INTEGER = Paper([51, 51, 51])
+    Shot(dusk, eye, 96, 54)
+    Rgb(52, 22, [0, 0, 0], 1, "halftonerange 0.4: grey 51 is darker than the range and gets dots")
+    Rgb(48, 26, [102, 102, 102], 3, "halftonerange 0.4 on grey 51: the paper between the dots is lifted to the brightness of the range")
+    SCENE.SET(eye, "halftonerange", 1)
+
+    DIM white AS INTEGER = Paper([255, 255, 255])
+    Shot(white, eye, 96, 54)
+    Check(OnlyLevels([255]), "halftone on white: no dot")
+    DIM black AS INTEGER = Paper([0, 0, 0])
+    Shot(black, eye, 96, 54)
+    Check(OnlyLevels([0]), "halftone on black: ink everywhere")
+
+    SCENE.SET(eye, "halftoneangle", 45)
+    Shot(grey, eye, 96, 54)
+    avg = MeanOf()
+    Check(NOT SameBytes(stPath$, first$) ANDALSO ABS(avg - 128) <= 12, "halftoneangle 45 turns the grid: another picture of the same brightness")
+    SCENE.SET(eye, "halftonesize", 80)
+    Shot(grey, eye, 96, 54)
+    avg = MeanOf()
+    IF ABS(avg - 128) > 16 THEN PRINT "  mean: "; avg
+    Check(ABS(avg - 128) <= 16, "halftonesize 80, cells of 4 pixels: the brightness is kept")
+
+    ' With fxaa the dots are laid over the smoothed picture and stay as they are.
+    SCENE.SET(eye, "halftonesize", 160)
+    SCENE.SET(eye, "halftoneangle", 0)
+    SCENE.SET(eye, "antialias", "fxaa")
+    Shot(grey, eye, 96, 54)
+    NumCheck(MaxDiff(stPath$, first$), 0, "halftone with fxaa on a flat picture: the dots are not smoothed, the picture is that without fxaa")
+    SCENE.SET(eye, "antialias", "msaa")
+    Shot(grey, eye, 96, 54)
+    DIM st AS MAP = SCENE.STATS()
+    Check(MaxDiff(stPath$, first$) <= 1 ANDALSO st{"antialias"} = "msaa", "halftone with msaa on a flat picture: the same dots")
+ENDSUB
+
+' ---- speed lines ----
+
+' In 320 x 180 half the diagonal is 183.6 pixels.
+SUB SpeedLines()
+    DIM white AS INTEGER = Paper([255, 255, 255])
+    DIM eye AS INTEGER = FlatEye()
+    SCENE.SET(eye, "speedlines", 1)
+    SCENE.TIME(0)
+    Shot(white, eye, 320, 180)
+    DIM first$ AS STRING = stPath$
+    Check(LensOn(), "speedlines 1: the drawing goes through the lens")
+    DIM inkAll AS INTEGER = DarkCount(128)
+    IF inkAll < 150 THEN PRINT "  ink pixels: "; inkAll
+    Check(inkAll >= 150, "speedlines 1 on white: lines of black ink are drawn")
+    NumCheck(DarkNear(160, 90, 0.4 * 183.6 - 2, 250), 0, "speedlines: nearer to the middle than speedradius times half the diagonal the picture is untouched")
+    DIM inner AS INTEGER = DarkNear(160, 90, 140, 128)
+    Check(inkAll - inner > inner, "speedlines: there is more ink in the outer part than in the inner one")
+    Shot(white, eye, 320, 180)
+    Check(SameBytes(stPath$, first$), "the same picture with speedlines twice: the same bytes")
+    SCENE.TIME(7.25)
+    Shot(white, eye, 320, 180)
+    Check(SameBytes(stPath$, first$), "speedrate 0: the lines stand still when the scene clock moves")
+
+    SCENE.SET(eye, "speedseed", 1)
+    Shot(white, eye, 320, 180)
+    DIM second$ AS STRING = stPath$
+    Check(NOT SameBytes(second$, first$), "speedseed 1 draws other lines than speedseed 0")
+    SCENE.SET(eye, "speedseed", 1.75)
+    Shot(white, eye, 320, 180)
+    Check(SameBytes(stPath$, second$), "speedseed 1.75 draws the lines of speedseed 1: the whole part picks the set")
+    SCENE.SET(eye, "speedseed", 0)
+
+    ' With a rate the set follows the scene clock, and nothing else.
+    SCENE.SET(eye, "speedrate", 10)
+    SCENE.TIME(0)
+    Shot(white, eye, 320, 180)
+    Check(SameBytes(stPath$, first$), "speedrate 10 at the time 0: the set of speedseed 0")
+    SCENE.TIME(0.05)
+    Shot(white, eye, 320, 180)
+    Check(SameBytes(stPath$, first$), "speedrate 10 at the time 0.05: still the first set")
+    SCENE.TIME(0.15)
+    Shot(white, eye, 320, 180)
+    Check(SameBytes(stPath$, second$), "speedrate 10 at the time 0.15: the set of speedseed 1")
+    SCENE.TIME(0)
+    SCENE.SET(eye, "speedrate", 0)
+
+    SCENE.SET(eye, "speedradius", 0.8)
+    Shot(white, eye, 320, 180)
+    NumCheck(DarkNear(160, 90, 0.8 * 183.6 - 2, 250), 0, "speedradius 0.8: a larger middle stays free")
+    Check(DarkCount(128) > 0, "speedradius 0.8: lines are left in the corners")
+    SCENE.SET(eye, "speedradius", 0.4)
+
+    ' The centre is given from the left and from the top.
+    SCENE.SET(eye, "speedcenter", [0.5, 0.1])
+    Shot(white, eye, 320, 180)
+    NumCheck(DarkNear(160, 18, 0.4 * 183.6 - 2, 250), 0, "speedcenter 0.5, 0.1: the free middle lies at the top of the picture")
+    Check(DarkNear(160, 170, 40, 128) > 0, "speedcenter 0.5, 0.1: lines reach the bottom of the picture below the centre")
+    SCENE.SET(eye, "speedcenter", [0.5, 0.5])
+
+    SCENE.SET(eye, "speedlines", 0.3)
+    Shot(white, eye, 320, 180)
+    DIM thin AS INTEGER = DarkCount(128)
+    Check(thin < inkAll, "speedlines 0.3 draws less ink than speedlines 1")
+    SCENE.SET(eye, "speedlines", 1)
+
+    DIM black AS INTEGER = Paper([0, 0, 0])
+    SCENE.SET(eye, "speedcolor", [255, 255, 255])
+    Shot(black, eye, 320, 180)
+    DIM lightInk AS INTEGER = 320 * 180 - DarkCount(128)
+    IF ABS(lightInk - inkAll) > 40 THEN PRINT "  white ink: "; lightInk; " black ink: "; inkAll
+    Check(ABS(lightInk - inkAll) <= 40, "speedcolor white on black: the same lines in white")
+    SCENE.SET(eye, "speedcolor", [0, 0, 0])
+
+    SCENE.SET(eye, "antialias", "fxaa")
+    Shot(white, eye, 320, 180)
+    NumCheck(MaxDiff(stPath$, first$), 0, "speedlines with fxaa on a flat picture: the lines are not smoothed")
+ENDSUB
+
+' ---- grain ----
+
+SUB Grain()
+    DIM grey AS INTEGER = Paper([128, 128, 128])
+    DIM eye AS INTEGER = FlatEye()
+    SCENE.SET(eye, "grain", 0.5)
+    SCENE.SET(eye, "grainsize", 20)
+    SCENE.TIME(0)
+    Shot(grey, eye, 96, 54)
+    DIM first$ AS STRING = stPath$
+    Check(LensOn(), "grain 0.5: the drawing goes through the lens")
+    DIM least AS INTEGER = LeastOf()
+    DIM most AS INTEGER = MostOf()
+    IF least < 94 ORELSE most > 162 THEN PRINT "  from "; least; " to "; most
+    Check(least >= 94 ANDALSO most <= 162, "grain 0.5 on grey 128: every channel lies within a quarter of 128")
+    Check(most - least >= 16, "grain 0.5 on grey 128: the pixels differ")
+    DIM avg AS DOUBLE = MeanOf()
+    IF ABS(avg - 128) > 6 THEN PRINT "  mean: "; avg
+    Check(ABS(avg - 128) <= 6, "grain 0.5 on grey 128: the brightness of the picture is kept")
+    DIM px AS ARRAY = PixAt(10, 10)
+    Check(CINT(px[0]) = CINT(px[1]) ANDALSO CINT(px[1]) = CINT(px[2]), "grain changes the three channels of a pixel alike")
+
+    Shot(grey, eye, 96, 54)
+    Check(SameBytes(stPath$, first$), "the same picture with grain twice: the same bytes")
+    SCENE.TIME(3.5)
+    Shot(grey, eye, 96, 54)
+    Check(SameBytes(stPath$, first$), "grainspeed 0: the grain stands still when the scene clock moves")
+
+    SCENE.SET(eye, "grainspeed", 10)
+    SCENE.TIME(0)
+    Shot(grey, eye, 96, 54)
+    Check(SameBytes(stPath$, first$), "grainspeed 10 at the time 0: the pattern of a grain that stands still")
+    SCENE.TIME(0.05)
+    Shot(grey, eye, 96, 54)
+    Check(SameBytes(stPath$, first$), "grainspeed 10 at the time 0.05: still the first pattern")
+    SCENE.TIME(0.15)
+    Shot(grey, eye, 96, 54)
+    DIM moved$ AS STRING = stPath$
+    Check(NOT SameBytes(moved$, first$), "grainspeed 10 at the time 0.15: another pattern")
+    Shot(grey, eye, 96, 54)
+    Check(SameBytes(stPath$, moved$), "grainspeed 10 at the time 0.15 twice: the same bytes")
+    SCENE.TIME(0)
+    SCENE.SET(eye, "grainspeed", 0)
+
+    SCENE.SET(eye, "grain", 1)
+    Shot(grey, eye, 96, 54)
+    Check(MostOf() - LeastOf() > most - least, "grain 1 spreads the pixels further than grain 0.5")
+    SCENE.SET(eye, "grain", 0.5)
+
+    DIM white AS INTEGER = Paper([255, 255, 255])
+    Shot(white, eye, 96, 54)
+    Check(LeastOf() >= 189 ANDALSO LeastOf() < 255, "grain 0.5 on white: it darkens by a quarter at most")
+
+    SCENE.SET(eye, "antialias", "fxaa")
+    Shot(grey, eye, 96, 54)
+    NumCheck(MaxDiff(stPath$, first$), 0, "grain with fxaa on a flat picture: the grain is not smoothed")
+ENDSUB
+
+' ---- all together, at several sizes ----
+
+SUB Together()
+    DIM world AS INTEGER = Stage()
+    SCENE.SET(stEye, "posterize", 5)
+    SCENE.SET(stEye, "halftone", 1)
+    SCENE.SET(stEye, "halftonerange", 0.5)
+    SCENE.SET(stEye, "speedlines", 0.7)
+    SCENE.SET(stEye, "grain", 0.3)
+    SCENE.SET(stEye, "bloom", 0.5)
+    SCENE.SET(stEye, "aperture", 2)
+    SCENE.SET(stEye, "tonemap", "aces")
+    SCENE.SET(stEye, "vignette", 0.3)
+    DIM modes AS ARRAY = ["", "fxaa", "msaa"]
+    DIM sizes AS ARRAY = [[64, 36], [1, 1], [7, 200], [333, 77]]
+    DIM m AS INTEGER
+    DIM s AS INTEGER
+    DIM good AS INTEGER = 0
+    DIM mode$ AS STRING
+    DIM w AS INTEGER
+    DIM h AS INTEGER
+    DIM st AS MAP
+    DIM path$ AS STRING
+    FOR m = 0 TO 2
+        mode$ = modes[m]
+        SCENE.SET(stEye, "antialias", mode$)
+        FOR s = 0 TO 3
+            w = CINT(sizes[s][0])
+            h = CINT(sizes[s][1])
+            path$ = NextShot$()
+            SCENE.SNAPSHOT(world, stEye, path$, w, h)
+            st = SCENE.STATS()
+            IF CBOOL(st{"lens"}) ANDALSO st{"antialias"} = mode$ ANDALSO CINT(st{"warning_count"}) = 0 ANDALSO FILE.EXISTS(path$) THEN
+                good = good + 1
+            ELSE
+                PRINT "  "; mode$; " "; w; " x "; h; ": "; st{"warnings"}
+            ENDIF
+        NEXT s
+    NEXT m
+    NumCheck(good, 12, "every step of the lens at once, with no smoothing, fxaa and msaa, in pictures of 64 x 36, 1 x 1, 7 x 200 and 333 x 77: drawn without a warning")
+    SCENE.SET(stEye, "antialias", "msaa")
+    Shot(world, stEye, 64, 36)
+    DIM one$ AS STRING = stPath$
+    Shot(world, stEye, 64, 36)
+    Check(SameBytes(stPath$, one$), "every step of the lens at once, twice: the same bytes")
+    DIM cpu AS DOUBLE = StatNum("cpu_ms")
+    Check(cpu >= 0 ANDALSO cpu < 60000, "cpu_ms after a snapshot through the look is a time of 0 or more")
+ENDSUB
+
+' ---- SCENE.PRELOAD ----
+
+SUB PreloadErrors()
+    DIM world AS INTEGER = Stage()
+    DIM size AS MAP = {"width": 64, "height": 36}
+    Raises(PreloadError$(stEye, stEye, size), "SCENE.PRELOAD with a camera in place of the scene is an error")
+    Raises(PreloadError$(world, world, size), "SCENE.PRELOAD with a scene in place of the camera is an error")
+    DIM msg$ AS STRING = PreloadError$(world, stEye, {})
+    Check(INSTR(msg$, "width") >= 0, "SCENE.PRELOAD without a GL window and without a size is an error that names width")
+    Raises(PreloadError$(world, stEye, {"width": 64}), "SCENE.PRELOAD with a width and no height is an error")
+    Raises(PreloadError$(world, stEye, {"width": 0, "height": 36}), "SCENE.PRELOAD with the width 0 is an error")
+    Raises(PreloadError$(world, stEye, {"width": 64, "height": 9000}), "SCENE.PRELOAD with a height of 9000 is an error")
+    Raises(PreloadError$(world, stEye, {"width": 64, "height": 36, "size": 3}), "SCENE.PRELOAD with an option it does not know is an error")
+    msg$ = PreloadError$(world, stEye, {"width": 64, "height": 36, "lens": ["sepia"]})
+    Check(INSTR(msg$, "sepia") >= 0, "SCENE.PRELOAD with a lens step it does not know is an error that names it")
+    Raises(PreloadError$(world, stEye, {"width": 64, "height": 36, "lens": "fxaa"}), "SCENE.PRELOAD with a lens that is no array is an error")
+    Raises(PreloadError$(world, stEye, {"width": 64, "height": 36, "lights": 1}), "SCENE.PRELOAD with lights that is a number is an error")
+    DIM raised$ AS STRING = "(no error)"
+    TRY
+        SCENE.PRELOAD(world, stEye, 64)
+    CATCH
+        raised$ = ERRMSG$
+    ENDTRY
+    Raises(raised$, "SCENE.PRELOAD with options that are no map is an error")
+ENDSUB
+
+SUB Preload()
+    ' A picture file for a map: a snapshot of a red paper.
+    DIM mapFile$ AS STRING = NewPath$("map.png")
+    SCENE.SNAPSHOT(Paper([220, 40, 40]), FlatEye(), mapFile$, 16, 16)
+
+    DIM world AS INTEGER = Stage()
+    DIM size AS MAP = {"width": 64, "height": 36}
+    Shot(world, stEye, 64, 36)
+    DIM before$ AS STRING = stPath$
+    DIM programsBefore AS INTEGER = CINT(StatNum("programs"))
+    DIM bytesBefore AS INTEGER = CINT(StatNum("texture_bytes"))
+
+    ' Hidden: a mesh of another kind of material with a map, a label, an emitter that starts later.
+    DIM extra AS INTEGER = AddNode(world, "mesh", {"geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("phong", {"color": [255, 255, 255], "map": mapFile$})})
+    SCENE.SET(extra, "position", [1.5, 0, 0])
+    SCENE.SET(extra, "visible", FALSE)
+    DIM signNode AS INTEGER = AddNode(world, "label", {"text": "Preload", "size": 0.5})
+    SCENE.SET(signNode, "position", [-2, 1, 0])
+    SCENE.SET(signNode, "visible", FALSE)
+    DIM sparks AS INTEGER = AddNode(world, "emitter", {"rate": 50, "life": 1, "start": 100})
+    SCENE.SET(sparks, "visible", FALSE)
+    Shot(world, stEye, 64, 36)
+    Check(SameBytes(stPath$, before$) ANDALSO CINT(StatNum("programs")) = programsBefore ANDALSO CINT(StatNum("texture_bytes")) = bytesBefore, "hidden nodes: a snapshot makes no program and loads no picture for them")
+
+    NoError(PreloadError$(world, stEye, size), "SCENE.PRELOAD of a scene with hidden nodes raises nothing")
+    DIM programsLoaded AS INTEGER = CINT(StatNum("programs"))
+    DIM bytesLoaded AS INTEGER = CINT(StatNum("texture_bytes"))
+    Check(programsLoaded > programsBefore, "SCENE.PRELOAD made the program of the hidden mesh's material")
+    IF bytesLoaded < bytesBefore + 16 * 16 * 4 + 1 THEN PRINT "  texture_bytes before "; bytesBefore; " after "; bytesLoaded
+    Check(bytesLoaded >= bytesBefore + 16 * 16 * 4 + 1, "SCENE.PRELOAD loaded the map of the hidden mesh and made the atlas of the hidden label")
+    Check(NOT CBOOL(SCENE.GET(extra, "visible")) ANDALSO NOT CBOOL(SCENE.GET(signNode, "visible")) ANDALSO NOT CBOOL(SCENE.GET(sparks, "visible")), "SCENE.PRELOAD leaves the hidden nodes hidden")
+    Shot(world, stEye, 64, 36)
+    Check(SameBytes(stPath$, before$), "after SCENE.PRELOAD a snapshot of the scene is the picture from before it, byte for byte")
+
+    ' Shown now, the nodes need nothing new.
+    SCENE.SET(extra, "visible", TRUE)
+    SCENE.SET(signNode, "visible", TRUE)
+    SCENE.SET(sparks, "visible", TRUE)
+    SCENE.SET(sparks, "start", 0)
+    SCENE.TIME(0.5)
+    Shot(world, stEye, 64, 36)
+    DIM st AS MAP = SCENE.STATS()
+    IF CINT(st{"programs"}) <> programsLoaded ORELSE CINT(st{"texture_bytes"}) <> bytesLoaded THEN PRINT "  programs "; st{"programs"}; " of "; programsLoaded; ", texture_bytes "; st{"texture_bytes"}; " of "; bytesLoaded
+    Check(CINT(st{"programs"}) = programsLoaded ANDALSO CINT(st{"texture_bytes"}) = bytesLoaded, "the hidden nodes shown after SCENE.PRELOAD: the snapshot makes no new program and loads no new picture")
+    Check(NOT SameBytes(stPath$, before$) ANDALSO CINT(st{"warning_count"}) = 0, "the nodes shown after SCENE.PRELOAD are drawn, without a warning")
+    SCENE.TIME(0)
+
+    ' Lens steps the camera does not have on yet.
+    NoError(PreloadError$(world, stEye, {"width": 64, "height": 36, "lens": ["exposure", "tonemap", "gamma", "vignette", "bloom", "aperture", "posterize", "halftone", "speedlines", "grain", "fxaa", "msaa"]}), "SCENE.PRELOAD with every lens step listed raises nothing")
+    st = SCENE.STATS()
+    Check(CBOOL(st{"lens"}) ANDALSO CINT(st{"warning_count"}) = 0, "SCENE.PRELOAD with lens steps listed: its last drawing went through the lens, without a warning")
+    Check(NumIs(stEye, "halftone", 0) + NumIs(stEye, "posterize", 0) + NumIs(stEye, "bloom", 0) = 3 ANDALSO GetText$(stEye, "antialias") = "", "SCENE.PRELOAD with lens steps listed leaves the camera as it is")
+    Shot(world, stEye, 64, 36)
+    Check(NOT LensOn(), "after SCENE.PRELOAD with lens steps listed a snapshot of the camera is drawn without the lens")
+
+    ' A hidden light: with "lights" the programs for it are made as well.
+    DIM lamp AS INTEGER = AddNode(world, "point", {"position": [0, 3, 2], "intensity": 5})
+    SCENE.SET(lamp, "visible", FALSE)
+    NoError(PreloadError$(world, stEye, {"width": 64, "height": 36, "lights": TRUE}), "SCENE.PRELOAD with lights TRUE raises nothing")
+    DIM programsLit AS INTEGER = CINT(StatNum("programs"))
+    Check(programsLit > programsLoaded, "SCENE.PRELOAD with lights TRUE made the programs for the scene with its hidden light")
+    Check(NOT CBOOL(SCENE.GET(lamp, "visible")), "SCENE.PRELOAD with lights TRUE leaves the light hidden")
+    SCENE.SET(lamp, "visible", TRUE)
+    Shot(world, stEye, 64, 36)
+    NumCheck(StatNum("programs"), programsLit, "the hidden light shown after SCENE.PRELOAD with lights TRUE: the snapshot makes no new program")
+
+    ' A debug view is preloaded as it is drawn.
+    SCENE.SET(world, "view", "wireframe")
+    NoError(PreloadError$(world, stEye, {"width": 64, "height": 36, "lens": ["halftone"]}), "SCENE.PRELOAD of a scene with a debug view raises nothing")
+    Check(NOT LensOn(), "SCENE.PRELOAD of a scene with a debug view draws without the lens")
+ENDSUB
+
+SUB RunPictures()
+    TRY
+        LookOff()
+    CATCH
+        Broke("The part on the look that is off", ERRMSG$)
+    ENDTRY
+    TRY
+        Posterize()
+    CATCH
+        Broke("The part on posterize", ERRMSG$)
+    ENDTRY
+    TRY
+        Halftone()
+    CATCH
+        Broke("The part on halftone", ERRMSG$)
+    ENDTRY
+    TRY
+        SpeedLines()
+    CATCH
+        Broke("The part on speedlines", ERRMSG$)
+    ENDTRY
+    TRY
+        Grain()
+    CATCH
+        Broke("The part on grain", ERRMSG$)
+    ENDTRY
+    TRY
+        Together()
+    CATCH
+        Broke("The part on all steps together", ERRMSG$)
+    ENDTRY
+    TRY
+        PreloadErrors()
+        Preload()
+    CATCH
+        Broke("The part on SCENE.PRELOAD", ERRMSG$)
+    ENDTRY
+    SCENE.TIME(0)
+ENDSUB
+
+' TRUE when the machine can draw; FALSE when the first snapshot says "no GL context".
+FUNC CanDraw() AS BOOLEAN
+    DIM world AS INTEGER = Flat("basic", matTint)
+    DIM msg$ AS STRING = SnapError$(world, FlatEye(), NewPath$("probe.png"))
+    IF INSTR(msg$, "no GL context") >= 0 THEN
+        PRINT "this machine gives no GL context, the pictures are not checked"
+        RETURN FALSE
+    ENDIF
+    NoError(msg$, "the first snapshot raises nothing")
+    RETURN TRUE
+ENDFUNC
+
+SUB RunAll()
+    TRY
+        LookProps("perspective")
+        LookProps("orthographic")
+        LookForms()
+    CATCH
+        Broke("The part on defaults, ranges and errors", ERRMSG$)
+    ENDTRY
+    TRY
+        LookKept()
+    CATCH
+        Broke("The part on SCENE.SAVE, SCENE.LOAD and SCENE.CLONE", ERRMSG$)
+    ENDTRY
+    DIM draws AS BOOLEAN = FALSE
+    TRY
+        draws = CanDraw()
+    CATCH
+        Broke("The first snapshot", ERRMSG$)
+    ENDTRY
+    IF draws THEN RunPictures()
+    RemoveFiles()
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TRY
+        MKDIR "tmp"
+    CATCH
+    ENDTRY
+    RunAll()
+ELSE
+    PRINT "the look of the lens needs the OPENGL build flag, nothing to check"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

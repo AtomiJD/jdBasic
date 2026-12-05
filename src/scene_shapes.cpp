@@ -243,5 +243,7 @@ std::shared_ptr<const Shape> build_shape(const Object& o) {
     return shape;
 }
 
+void measure_shape(Shape& shape) { measure(shape); }
+
 }  // namespace scene
 #endif

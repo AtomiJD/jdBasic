@@ -13,6 +13,9 @@
 #include <windows.h>
 #endif
 #include <GL/gl.h>
+#if defined(_WIN32) && (defined(_M_X64) || defined(_M_IX86))
+#include <intrin.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -21,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -108,6 +112,9 @@ extern uint64_t gl_context_generation();
 #ifndef GL_TEXTURE_MAX_LEVEL
 #define GL_TEXTURE_MAX_LEVEL 0x813D
 #endif
+#ifndef GL_RGB32F
+#define GL_RGB32F 0x8815
+#endif
 
 namespace scene {
 
@@ -176,6 +183,7 @@ struct GlFunctions {
     void   (APIENTRY *GetQueryObjectui64v)(GLuint, GLenum, uint64_t*);
     // Drawing with samples; without them "msaa" falls back to "fxaa".
     void   (APIENTRY *RenderbufferStorageMultisample)(GLenum, GLsizei, GLenum, GLsizei, GLsizei);
+    void   (APIENTRY *Uniform4i)(GLint, GLint, GLint, GLint, GLint);
     void   (APIENTRY *BlitFramebuffer)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
 };
 
@@ -186,6 +194,7 @@ struct GpuGeometry {
     GLsizei vertex_count = 0;
     uint64_t revision = 0;
     bool colored = false;
+    GLuint outline_vbo = 0;  // for each corner the smoothed normal and the weight of the line, made when first drawn
 };
 
 // The instances of one mesh as a buffer of kInstanceFloats floats for each.
@@ -211,6 +220,25 @@ struct GpuTexture {
     bool no_room = false;  // refused for the limit; tried again in a later drawing
 };
 
+// The morph targets of a geometry as a picture of floats, 3 for each texel:
+// first for each corner of the triangles the number of its vertex, then one
+// block of a texel for each vertex for the moves of each target, then such
+// blocks for the normals of the targets that have them.
+struct GpuMorph {
+    GLuint texture = 0;
+    uint64_t revision = 0;
+    bool made = false;
+    int width = 0, first = 0, vertices = 0;
+    std::vector<int> normal_block;  // for each target the block of its normals, or -1
+    std::string why_not;
+};
+
+// Where a program takes the mix of morph targets, and whether its last draw mixed.
+struct MorphSlots {
+    GLint u_morph = -1, u_targets = -1, u_map = -1;
+    bool on = false;
+};
+
 // A program for a lit material and where its uniforms are.
 struct LitProgram {
     GLuint id = 0;
@@ -225,6 +253,18 @@ struct LitProgram {
     GLint u_most = -1;
     GLint u_dir_shadow = -1, u_spot_shadow = -1, u_shadow_matrix = -1, u_shadow_params = -1, u_receive = -1;
     GLint u_shadow_map[kMostShadows] = {-1, -1, -1, -1};
+    MorphSlots morph;
+    GLint u_toon = -1, u_toon_shade = -1, u_toon_rim = -1, u_toon_spot = -1, u_toon_up = -1;
+};
+
+// The program that draws the line around a mesh: the plain program with the
+// vertices moved outwards on the screen.
+struct OutlineProgram {
+    GLuint id = 0;
+    GLint u_mvp = -1, u_normal_matrix = -1, u_mode = -1, u_color = -1, u_map = -1, u_has_map = -1, u_map_uv = -1;
+    GLint u_alpha = -1, u_fog = -1, u_fog_color = -1, u_depth_row = -1, u_instanced = -1, u_blend = -1;
+    GLint u_projection = -1, u_outline = -1;
+    MorphSlots morph;
 };
 
 // The picture of depths one casting light draws into.
@@ -251,6 +291,10 @@ struct LensTarget {
     GLuint many = 0, many_color = 0, many_depth = 0;
     int many_width = 0, many_height = 0, many_samples = 0;
     bool many_floats = false;
+    // The drawn look: the last step with steps of colour, the step of dots,
+    // lines and grain, and the picture after FXAA that this step reads.
+    GLuint last_steps = 0, look = 0;
+    LensStep smoothed;
 };
 
 // The records of an emitter's particles: the burst first, then the stream,
@@ -332,6 +376,9 @@ struct Context {
     std::unordered_map<int64_t, GpuLabel> labels;
     std::unordered_map<std::string, FontFailure> font_failures;
     LabelProgram label_program;
+    std::unordered_map<int64_t, GpuMorph> morphs;  // by geometry
+    MorphSlots morph;
+    OutlineProgram outline;
     GLuint checker = 0;
     GLuint timer = 0;
     bool timer_waits = false;
@@ -349,6 +396,28 @@ const char* kShaderHeader = "#version 300 es\nprecision highp float;\n";
 #else
 const char* kShaderHeader = "#version 330 core\n";
 #endif
+
+// The mix of morph targets, for every vertex shader that draws a mesh.
+// uMorph: the number of targets (0: nothing is mixed), the width of the map,
+// the texels before the first block, the vertices. uMorphTargets: for each
+// target its weight and the block of its normals, or -1.
+#define SCENE_MORPH_GLSL \
+    "uniform ivec4 uMorph;\n" \
+    "uniform vec2 uMorphTargets[64];\n" \
+    "uniform highp sampler2D uMorphMap;\n" \
+    "vec3 morphTexel(int at) {\n" \
+    "    return texelFetch(uMorphMap, ivec2(at % uMorph.y, at / uMorph.y), 0).xyz;\n" \
+    "}\n" \
+    "void sceneMorph(inout vec3 position, inout vec3 normal) {\n" \
+    "    if (uMorph.x == 0) return;\n" \
+    "    int vertex = int(morphTexel(gl_VertexID).x + 0.5);\n" \
+    "    for (int i = 0; i < uMorph.x; i++) {\n" \
+    "        vec2 target = uMorphTargets[i];\n" \
+    "        if (target.x == 0.0) continue;\n" \
+    "        position += target.x * morphTexel(uMorph.z + i * uMorph.w + vertex);\n" \
+    "        if (target.y >= 0.0) normal += target.x * morphTexel(uMorph.z + int(target.y + 0.5) * uMorph.w + vertex);\n" \
+    "    }\n" \
+    "}\n"
 
 // The corner of a triangle is taken from the vertex number, so the wireframe
 // needs triangles that are not indexed.
@@ -372,15 +441,26 @@ const char* kVertexShader =
     "layout(location = 7) in vec3 aColor;\n"
     "uniform vec4 uInstanced;\n"
     "out vec3 vTint;\n"
+    "#ifdef OUTLINE\n"
+    "layout(location = 15) in vec4 aOutline;\n"
+    "uniform mat4 uProjection;\n"
+    "uniform vec4 uOutline;\n"
+    "#endif\n"
+    SCENE_MORPH_GLSL
     "void main() {\n"
-    "    vec3 place = aPosition;\n"
-    "    vec3 normal = aNormal;\n"
+    "    vec3 basePlace = aPosition;\n"
+    "    vec3 baseNormal = aNormal;\n"
+    // morph mix
+    "    sceneMorph(basePlace, baseNormal);\n"
+    "    vec3 place = basePlace;\n"
+    "    vec3 normal = baseNormal;\n"
+    "    // object-space position final\n"
     "    vTint = vec3(1.0);\n"
     "    if (uInstanced.x > 0.5) {\n"
-    "        vec4 p = vec4(aPosition, 1.0);\n"
+    "        vec4 p = vec4(basePlace, 1.0);\n"
     "        place = vec3(dot(aRow0, p), dot(aRow1, p), dot(aRow2, p));\n"
-    "        normal = vec3(dot(cross(aRow1.xyz, aRow2.xyz), aNormal), dot(cross(aRow2.xyz, aRow0.xyz), aNormal),\n"
-    "                      dot(cross(aRow0.xyz, aRow1.xyz), aNormal));\n"
+    "        normal = vec3(dot(cross(aRow1.xyz, aRow2.xyz), baseNormal), dot(cross(aRow2.xyz, aRow0.xyz), baseNormal),\n"
+    "                      dot(cross(aRow0.xyz, aRow1.xyz), baseNormal));\n"
     "        if (uInstanced.y > 0.5) vTint = aTint;\n"
     "    }\n"
     "    if (uInstanced.z > 0.5) vTint *= aColor;\n"
@@ -391,6 +471,29 @@ const char* kVertexShader =
     "    int corner = gl_VertexID % 3;\n"
     "    vCorner = vec3(corner == 0 ? 1.0 : 0.0, corner == 1 ? 1.0 : 0.0, corner == 2 ? 1.0 : 0.0);\n"
     "    gl_Position = uMvp * vec4(place, 1.0);\n"
+    // The line: the vertex goes along its smoothed normal as the screen shows
+    // it. A normal that lies across the view moves it by uOutline.x pixels
+    // times its weight and times the length the normal was given, one that
+    // points at the camera not at all. uOutline.yz is half the picture in
+    // pixels. The depth of the vertex stays. The line takes no tint.
+    "#ifdef OUTLINE\n"
+    "    vTint = vec3(1.0);\n"
+    "    float reach = length(aOutline.xyz);\n"
+    "    vec3 away = aOutline.xyz;\n"
+    "    if (uInstanced.x > 0.5)\n"
+    "        away = vec3(dot(cross(aRow1.xyz, aRow2.xyz), aOutline.xyz), dot(cross(aRow2.xyz, aRow0.xyz), aOutline.xyz),\n"
+    "                    dot(cross(aRow0.xyz, aRow1.xyz), aOutline.xyz));\n"
+    "    away = uNormalMatrix * away;\n"
+    "    float turned = length(away);\n"
+    "    if (reach > 0.0 && turned > 0.0 && gl_Position.w > 0.0) {\n"
+    "        vec4 leans = uProjection * vec4(away * (reach / turned), 0.0);\n"
+    "        vec2 across = (leans.xy * gl_Position.w - gl_Position.xy * leans.w) * uOutline.yz /\n"
+    "                      (gl_Position.w * uProjection[1][1] * uOutline.z);\n"
+    "        float far = length(across);\n"
+    "        if (far > reach) across *= reach / far;\n"
+    "        gl_Position.xy += across * (uOutline.x * aOutline.w * gl_Position.w) / uOutline.yz;\n"
+    "    }\n"
+    "#endif\n"
     "}\n";
 
 // uMode 0: one colour. 1: the view-space normal as a colour. 2: the uv checker.
@@ -499,6 +602,10 @@ const char* kFragmentShader =
     "            cover *= texel.a;\n"
     "            alpha *= mix(1.0, texel.a, uAlpha.y);\n"
     "        }\n"
+    // The line takes the alpha of the map for the test and none of its colour.
+    "#ifdef OUTLINE\n"
+    "        base = uColor;\n"
+    "#endif\n"
     "        if (cover < uAlpha.z) discard;\n"
     "        float fogged = fogShare(vDepth);\n"
     "        if (uBlend > 1.5) fragColor = vec4(mix(mix(vec3(1.0), base, alpha), vec3(1.0), fogged), 1.0);\n"
@@ -529,6 +636,7 @@ void load_functions(const char* fn) {
     LOAD(ActiveTexture) LOAD(GenSamplers) LOAD(BindSampler) LOAD(SamplerParameteri) LOAD(BlendFuncSeparate)
     LOAD(Uniform1fv) LOAD(Uniform1f) LOAD(FramebufferTexture2D)
     LOAD(BufferSubData) LOAD(VertexAttribDivisor) LOAD(DrawArraysInstanced) LOAD(DisableVertexAttribArray)
+    LOAD(Uniform4i)
     #undef LOAD
     #define LOAD_IF_THERE(name) gl.name = (decltype(gl.name))SDL_GL_GetProcAddress("gl" #name);
     LOAD_IF_THERE(GenQueries) LOAD_IF_THERE(BeginQuery) LOAD_IF_THERE(EndQuery) LOAD_IF_THERE(GetQueryObjectui64v)
@@ -625,6 +733,9 @@ void build_program(const char* fn) {
     g_context.u_depth_row = gl.GetUniformLocation(program, "uDepthRow");
     g_context.u_instanced = gl.GetUniformLocation(program, "uInstanced");
     g_context.u_blend = gl.GetUniformLocation(program, "uBlend");
+    g_context.morph.u_morph = gl.GetUniformLocation(program, "uMorph");
+    g_context.morph.u_targets = gl.GetUniformLocation(program, "uMorphTargets");
+    g_context.morph.u_map = gl.GetUniformLocation(program, "uMorphMap");
 }
 
 bool g_keep_video = false;
@@ -716,6 +827,7 @@ std::vector<float> corner_data(const Shape& shape) {
 }
 
 void delete_geometry(GpuGeometry& g) {
+    if (g.outline_vbo) gl.DeleteBuffers(1, &g.outline_vbo);
     if (g.vbo) gl.DeleteBuffers(1, &g.vbo);
     if (g.vao) gl.DeleteVertexArrays(1, &g.vao);
     g = GpuGeometry();
@@ -751,6 +863,12 @@ GpuGeometry& gpu_geometry(int64_t handle, const Object& geometry) {
 }
 
 void drop_freed_geometries() {
+    for (auto it = g_context.morphs.begin(); it != g_context.morphs.end();) {
+        const Object* o = find(it->first);
+        if (o && !o->morphs.empty()) { ++it; continue; }
+        if (it->second.texture) glDeleteTextures(1, &it->second.texture);
+        it = g_context.morphs.erase(it);
+    }
     for (auto it = g_context.geometries.begin(); it != g_context.geometries.end();) {
         const Object* o = find(it->first);
         if (o && is_geometry(o->kind)) { ++it; continue; }
@@ -1041,8 +1159,50 @@ void close_programs() {
     }
 }
 
+// Tells which share of the time since it was made this thread has worked.
+// The rest it waited: for the graphics card, or for the screen where the
+// driver holds a call back until the picture before is shown. 1 where the
+// system does not tell the two apart.
+struct WorkClock {
+#if defined(_WIN32) && (defined(_M_X64) || defined(_M_IX86))
+    // Both counts are in cycles of the processor's time stamp counter.
+    ULONG64 worked = 0;
+    unsigned __int64 stamp = 0;
+    bool known = false;
+    WorkClock() {
+        known = QueryThreadCycleTime(GetCurrentThread(), &worked) != 0;
+        stamp = __rdtsc();
+    }
+    double share() const {
+        ULONG64 now = 0;
+        if (!known || !QueryThreadCycleTime(GetCurrentThread(), &now)) return 1.0;
+        const unsigned __int64 passed = __rdtsc() - stamp;
+        if (passed == 0 || now < worked) return 1.0;
+        return std::min(1.0, (double)(now - worked) / (double)passed);
+    }
+#elif defined(CLOCK_THREAD_CPUTIME_ID) && !defined(__EMSCRIPTEN__)
+    timespec worked = {0, 0}, stamp = {0, 0};
+    bool known = false;
+    WorkClock() {
+        known = clock_gettime(CLOCK_THREAD_CPUTIME_ID, &worked) == 0 && clock_gettime(CLOCK_MONOTONIC, &stamp) == 0;
+    }
+    double share() const {
+        timespec now, wall;
+        if (!known || clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now) != 0 || clock_gettime(CLOCK_MONOTONIC, &wall) != 0)
+            return 1.0;
+        const double did = (double)(now.tv_sec - worked.tv_sec) + (double)(now.tv_nsec - worked.tv_nsec) / 1e9;
+        const double passed = (double)(wall.tv_sec - stamp.tv_sec) + (double)(wall.tv_nsec - stamp.tv_nsec) / 1e9;
+        if (!(passed > 0) || did < 0) return 1.0;
+        return std::min(1.0, did / passed);
+    }
+#else
+    double share() const { return 1.0; }
+#endif
+};
+
 struct Drawing {
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    WorkClock work;
     bool timed = false;
 
     explicit Drawing(const char* fn) {
@@ -1067,7 +1227,7 @@ struct Drawing {
         }
         close_textures();
         close_programs();
-        g_stats.cpu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        g_stats.cpu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() * work.share();
     }
     Drawing(const Drawing&) = delete;
     Drawing& operator=(const Drawing&) = delete;
@@ -1140,6 +1300,11 @@ GLfloat g_most = 1.0f;
 GLfloat g_cut = 0.0f;
 // The lens asks for the depths of see-through meshes.
 bool g_glassy_depths = false;
+// SCENE.PRELOAD draws what is hidden and what lies outside the picture as
+// well; with g_preload_lights the hidden lights shine too.
+bool g_preload = false, g_preload_lights = false;
+// A label of this drawing still waits for letters.
+bool g_labels_wait = false;
 
 void use_program(GLuint program) {
     if (program == g_program_in_use) return;
@@ -1166,15 +1331,21 @@ const char* kLitVertexShader =
     "layout(location = 7) in vec3 aColor;\n"
     "uniform vec4 uInstanced;\n"
     "out vec3 vTint;\n"
+    SCENE_MORPH_GLSL
     "void main() {\n"
-    "    vec3 place = aPosition;\n"
-    "    vec3 normal = aNormal;\n"
+    "    vec3 basePlace = aPosition;\n"
+    "    vec3 baseNormal = aNormal;\n"
+    // morph mix
+    "    sceneMorph(basePlace, baseNormal);\n"
+    "    vec3 place = basePlace;\n"
+    "    vec3 normal = baseNormal;\n"
+    "    // object-space position final\n"
     "    vTint = vec3(1.0);\n"
     "    if (uInstanced.x > 0.5) {\n"
-    "        vec4 p = vec4(aPosition, 1.0);\n"
+    "        vec4 p = vec4(basePlace, 1.0);\n"
     "        place = vec3(dot(aRow0, p), dot(aRow1, p), dot(aRow2, p));\n"
-    "        normal = vec3(dot(cross(aRow1.xyz, aRow2.xyz), aNormal), dot(cross(aRow2.xyz, aRow0.xyz), aNormal),\n"
-    "                      dot(cross(aRow0.xyz, aRow1.xyz), aNormal));\n"
+    "        normal = vec3(dot(cross(aRow1.xyz, aRow2.xyz), baseNormal), dot(cross(aRow2.xyz, aRow0.xyz), baseNormal),\n"
+    "                      dot(cross(aRow0.xyz, aRow1.xyz), baseNormal));\n"
     "        if (uInstanced.y > 0.5) vTint = aTint;\n"
     "    }\n"
     "    if (uInstanced.z > 0.5) vTint *= aColor;\n"
@@ -1185,6 +1356,13 @@ const char* kLitVertexShader =
     "    gl_Position = uMvp * vec4(place, 1.0);\n"
     "}\n";
 
+// MATERIAL 4: light in tones. uToon: the number of tones, the softness of
+// their borders, the strength of the rim, the strength of the highlight.
+// uToonSpot: the colour of the highlight and the cosine it starts at.
+// uToonUp: the y axis of the mesh in the world, and 1 for a highlight that is
+// a band around it. A light counts with its tone for the colour in light and
+// with the rest for the colour in shade. FLIPS 1 turns the normal of a face
+// that is seen from behind.
 // MATERIAL 1: matt. 2: matt with a Blinn-Phong highlight. 3: metal and
 // roughness (GGX). uParams: shininess, metalness, roughness. The light
 // colours stand for what a matt white surface shows when it faces the light,
@@ -1315,6 +1493,53 @@ const char* kLitFragmentShader =
     "vec3 gMatt;\n"
     "vec3 gMirrored;\n"
     "float gAlpha;\n"
+    "#if MATERIAL == 4\n"
+    "uniform vec4 uToon;\n"
+    "uniform vec3 uToonShade;\n"
+    "uniform vec3 uToonRim;\n"
+    "uniform vec4 uToonSpot;\n"
+    "uniform vec4 uToonUp;\n"
+    "vec3 gShaded;\n"
+    "vec3 gReaches;\n"
+    "float toonStep(float at, float x) {\n"
+    "    return uToon.y > 0.0 ? smoothstep(at - uToon.y, at + uToon.y, x) : step(at, x);\n"
+    "}\n"
+    // The border k of n tones lies at (2k - 1) / (2n - 1) of what a surface
+    // that faces the light gets.
+    "float toonTone(float x) {\n"
+    "    float n = uToon.x;\n"
+    "    if (n < 1.5) return 1.0;\n"
+    "    float sum = 0.0;\n"
+    "    for (int k = 1; k < 4; k++) {\n"
+    "        if (float(k) > n - 0.5) break;\n"
+    "        sum += toonStep((2.0 * float(k) - 1.0) / (2.0 * n - 1.0), x);\n"
+    "    }\n"
+    "    return sum / (n - 1.0);\n"
+    "}\n"
+    // share: what a shadow or the edge of a cone leaves of the light.
+    "void toon(vec3 toLight, vec3 light, float share) {\n"
+    "    float x = dot(gNormal, toLight) * share;\n"
+    "    float tone = toonTone(x);\n"
+    "    gMatt += light * tone;\n"
+    "    gShaded += light * (1.0 - tone);\n"
+    "    gReaches += light;\n"
+    "    if (uToon.w <= 0.0) return;\n"
+    "    float lit = uToon.x < 1.5 ? 1.0 : toonStep(1.0 / (2.0 * uToon.x - 1.0), x);\n"
+    "    if (lit <= 0.0) return;\n"
+    "    vec3 halfway = toLight + gToCamera;\n"
+    "    if (dot(halfway, halfway) < 1e-12) return;\n"
+    "    halfway = normalize(halfway);\n"
+    "    float aimed = max(dot(gNormal, halfway), 0.0);\n"
+    "    if (uToonUp.w > 0.5) {\n"
+    "        vec3 along = uToonUp.xyz - gNormal * dot(gNormal, uToonUp.xyz);\n"
+    "        float longer = dot(along, along);\n"
+    "        if (longer < 1e-8) return;\n"
+    "        float off = dot(along * inversesqrt(longer), halfway);\n"
+    "        aimed = sqrt(max(1.0 - off * off, 0.0));\n"
+    "    }\n"
+    "    gMirrored += light * uToonSpot.rgb * (uToon.w * lit * toonStep(uToonSpot.a, aimed));\n"
+    "}\n"
+    "#endif\n"
     "void shade(vec3 toLight, vec3 light) {\n"
     "    float ndl = max(dot(gNormal, toLight), 0.0);\n"
     "    gMatt += light * ndl;\n"
@@ -1359,6 +1584,9 @@ const char* kLitFragmentShader =
     "    alpha *= mix(1.0, texel.a, uAlpha.y);\n"
     "#endif\n"
     "    gNormal = normalize(vWorldNormal);\n"
+    "#if FLIPS\n"
+    "    if (!gl_FrontFacing) gNormal = -gNormal;\n"
+    "#endif\n"
     "#if HAS_NORMAL_MAP\n"
     "    vec2 bendUv = vUv * uNormalUv.xy + uNormalUv.zw;\n"
     "    vec3 q0 = dFdx(vWorldPlace);\n"
@@ -1388,6 +1616,47 @@ const char* kLitFragmentShader =
     "#endif\n"
     "    gAlpha = max(rough * rough, 0.002);\n"
     "    gMirror0 = mix(vec3(0.04), base, metal);\n"
+    // The tones: a hemisphere gives the mean of its two colours, a directional
+    // light its shadow as a tone, a spot its cone with a hard edge.
+    "#if MATERIAL == 4\n"
+    "    gShaded = vec3(0.0);\n"
+    "#if N_HEMI > 0\n"
+    "    for (int i = 0; i < N_HEMI; i++) gMatt += 0.5 * (uHemiGround[i] + uHemiSky[i]);\n"
+    "#endif\n"
+    "    gReaches = gMatt;\n"
+    "#if N_DIR > 0\n"
+    "    for (int i = 0; i < N_DIR; i++) {\n"
+    "#if N_SHADOW > 0\n"
+    "        toon(uDirToLight[i], uDirColor[i], arrives(uDirShadow[i]));\n"
+    "#else\n"
+    "        toon(uDirToLight[i], uDirColor[i], 1.0);\n"
+    "#endif\n"
+    "    }\n"
+    "#endif\n"
+    "#if N_POINT > 0\n"
+    "    for (int i = 0; i < N_POINT; i++) {\n"
+    "        vec3 way = uPointPlace[i] - vWorldPlace;\n"
+    "        float far = length(way);\n"
+    "        if (far < 1e-6) continue;\n"
+    "        toon(way / far, uPointColor[i] * reach(max(far, 0.01), uPointRange[i]), 1.0);\n"
+    "    }\n"
+    "#endif\n"
+    "#if N_SPOT > 0\n"
+    "    for (int i = 0; i < N_SPOT; i++) {\n"
+    "        vec3 way = uSpotPlace[i] - vWorldPlace;\n"
+    "        float far = length(way);\n"
+    "        if (far < 1e-6) continue;\n"
+    "        float off = dot(-way / far, uSpotAlong[i]);\n"
+    "        float cone = uSpotCone[i].y > uSpotCone[i].x ? toonStep(0.5, smoothstep(uSpotCone[i].x, uSpotCone[i].y, off))\n"
+    "                                                     : step(uSpotCone[i].x, off);\n"
+    "        float share = 1.0;\n"
+    "#if N_SHADOW > 0\n"
+    "        share = arrives(uSpotShadow[i]);\n"
+    "#endif\n"
+    "        toon(way / far, uSpotColor[i] * (cone * reach(max(far, 0.01), uSpotRange[i])), share);\n"
+    "    }\n"
+    "#endif\n"
+    "#else\n"
     "#if N_HEMI > 0\n"
     "    for (int i = 0; i < N_HEMI; i++) gMatt += mix(uHemiGround[i], uHemiSky[i], gNormal.y * 0.5 + 0.5);\n"
     "#endif\n"
@@ -1422,6 +1691,7 @@ const char* kLitFragmentShader =
     "        shade(way / far, uSpotColor[i] * (cone * reach(max(far, 0.01), uSpotRange[i])));\n"
     "    }\n"
     "#endif\n"
+    "#endif\n"
     "#if MATERIAL == 3\n"
     "    base *= 1.0 - metal;\n"
     "#endif\n"
@@ -1429,7 +1699,17 @@ const char* kLitFragmentShader =
     "#if HAS_EMISSIVE_MAP\n"
     "    glow *= texture(uEmissiveMap, vUv * uEmissiveUv.xy + uEmissiveUv.zw).rgb;\n"
     "#endif\n"
+    "#if MATERIAL == 4\n"
+    "    vec3 shadeBase = uToonShade * vTint;\n"
+    "#if HAS_MAP\n"
+    "    shadeBase *= texel.rgb;\n"
+    "#endif\n"
+    "    float turned = 1.0 - max(dot(gNormal, gToCamera), 0.0);\n"
+    "    vec3 rim = uToonRim * min(gReaches, vec3(1.0)) * (uToon.z * toonStep(0.6, turned));\n"
+    "    vec3 shown = min(base * gMatt + shadeBase * gShaded + gMirrored + rim + glow, vec3(uMost));\n"
+    "#else\n"
     "    vec3 shown = min(base * gMatt + gMirrored + glow, vec3(uMost));\n"
+    "#endif\n"
     "    if (cover < uAlpha.z) discard;\n"
     "    float fogged = fogShare(vDepth);\n"
     "    if (uBlend > 1.5) fragColor = vec4(mix(mix(vec3(1.0), shown, alpha), vec3(1.0), fogged), 1.0);\n"
@@ -1438,13 +1718,14 @@ const char* kLitFragmentShader =
     "}\n";
 
 // The program for one material kind, a map or none, and the numbers of lights.
-LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char* fn) {
+LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char* fn, bool flips = false) {
     const bool has_map = bound[ColorMap] != 0;
     const int n_hemi = (int)g_lights.hemi_sky.size() / 3, n_dir = (int)g_lights.dir_color.size() / 3;
     const int n_point = (int)g_lights.point_color.size() / 3, n_spot = (int)g_lights.spot_color.size() / 3;
-    const int kind = material == Kind::Lambert ? 1 : material == Kind::Phong ? 2 : 3;
-    uint32_t key = (uint32_t)kind | (uint32_t)n_dir << 7 | (uint32_t)n_point << 11 | (uint32_t)n_spot << 15 |
-                   (uint32_t)n_hemi << 19 | (uint32_t)g_asks.size() << 23;
+    const int kind = material == Kind::Lambert ? 1 : material == Kind::Phong ? 2 : material == Kind::Toon ? 4 : 3;
+    // The two lowest bits hold the kind, 0 for toon; bit 26 a program that turns the normals of back faces.
+    uint32_t key = (uint32_t)(kind & 3) | (uint32_t)n_dir << 7 | (uint32_t)n_point << 11 | (uint32_t)n_spot << 15 |
+                   (uint32_t)n_hemi << 19 | (uint32_t)g_asks.size() << 23 | (flips ? 1u << 26 : 0u);
     for (int slot = 0; slot < kMapSlots; slot++) if (bound[slot]) key |= 4u << slot;
     LitProgram& p = g_context.lit[key];
     if (p.id != 0) return p;
@@ -1456,7 +1737,7 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
         "\n#define HAS_METAL_MAP " + (bound[MetalnessMap] ? "1" : "0") +
         "\n#define N_HEMI " + std::to_string(n_hemi) + "\n#define N_DIR " + std::to_string(n_dir) +
         "\n#define N_POINT " + std::to_string(n_point) + "\n#define N_SPOT " + std::to_string(n_spot) +
-        "\n#define N_SHADOW " + std::to_string(g_asks.size()) + "\n";
+        "\n#define N_SHADOW " + std::to_string(g_asks.size()) + "\n#define FLIPS " + (flips ? "1" : "0") + "\n";
     GLuint id = 0;
     try {
         id = link_program(kLitVertexShader, defines + kLitFragmentShader, fn);
@@ -1485,6 +1766,9 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
     AT(u_shadow_matrix, "uShadowMatrix") AT(u_shadow_params, "uShadowParams")
     AT(u_shadow_map[0], "uShadowMap0") AT(u_shadow_map[1], "uShadowMap1")
     AT(u_shadow_map[2], "uShadowMap2") AT(u_shadow_map[3], "uShadowMap3")
+    AT(morph.u_morph, "uMorph") AT(morph.u_targets, "uMorphTargets") AT(morph.u_map, "uMorphMap")
+    AT(u_toon, "uToon") AT(u_toon_shade, "uToonShade") AT(u_toon_rim, "uToonRim") AT(u_toon_spot, "uToonSpot")
+    AT(u_toon_up, "uToonUp")
     #undef AT
     return p;
 }
@@ -1580,6 +1864,102 @@ int64_t draw_copies(GLint u_instanced, int64_t handle, const Object& mesh, const
     return many->count;
 }
 
+// The texture unit of the morph targets, behind the maps and the depth pictures.
+const int kMorphUnit = kMapSlots + kMostShadows;
+
+// The morph targets of a geometry on the GPU; without a texture when the
+// context cannot hold them, and `why_not` says why.
+GpuMorph& gpu_morph(int64_t handle, const Object& geometry) {
+    GpuMorph& m = g_context.morphs[handle];
+    if (m.made && m.revision == geometry.revision) return m;
+    if (m.texture) glDeleteTextures(1, &m.texture);
+    m = GpuMorph();
+    m.made = true;
+    m.revision = geometry.revision;
+    const Shape& shape = shape_of(geometry);
+    const size_t vertices = shape.positions.size() / 3, corners = shape.indices.size();
+    size_t blocks = geometry.morphs.size();
+    for (const Morph& target : geometry.morphs) {
+        const bool turns = target.normals.size() == vertices * 3;
+        m.normal_block.push_back(turns ? (int)blocks : -1);
+        if (turns) blocks++;
+    }
+    GLint most = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &most);
+    const size_t width = (size_t)std::min<GLint>(4096, std::max<GLint>(most, 1));
+    const size_t texels = corners + blocks * vertices;
+    const size_t height = std::max<size_t>(1, (texels + width - 1) / width);
+    if (height > (size_t)most) {
+        m.why_not = "the morph targets need a picture of " + std::to_string(width) + " x " + std::to_string(height) +
+                    ", the context makes " + std::to_string(most) + " at most";
+        return m;
+    }
+    std::vector<float> data(width * height * 3, 0.0f);
+    for (size_t c = 0; c < corners; c++) data[c * 3] = (float)shape.indices[c];
+    for (size_t t = 0; t < geometry.morphs.size(); t++) {
+        const Morph& target = geometry.morphs[t];
+        if (target.positions.size() != vertices * 3) continue;
+        float* moves = &data[(corners + t * vertices) * 3];
+        for (size_t i = 0; i < vertices * 3; i++) moves[i] = (float)target.positions[i];
+        if (m.normal_block[t] < 0) continue;
+        float* turns = &data[(corners + (size_t)m.normal_block[t] * vertices) * 3];
+        for (size_t i = 0; i < vertices * 3; i++) turns[i] = (float)target.normals[i];
+    }
+    GLint alignment_before = 4;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment_before);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kMorphUnit));
+    glGenTextures(1, &m.texture);
+    glBindTexture(GL_TEXTURE_2D, m.texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB32F, (GLsizei)width, (GLsizei)height, 0, GL_RGB, GL_FLOAT, data.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+    gl.ActiveTexture(GL_TEXTURE0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment_before);
+    m.width = (int)width;
+    m.first = (int)corners;
+    m.vertices = (int)vertices;
+    return m;
+}
+
+// Hands the weights of the mesh's morph targets to the program in use. A
+// mesh that mixes nothing after one that did sets the number of targets to
+// 0; one after another that mixes nothing costs two comparisons.
+void use_morph(MorphSlots& slots, int64_t handle, const Object& mesh, const Object& geometry) {
+    std::vector<double> weights;
+    std::vector<std::string> unknown;
+    const bool mixes = !mesh.weights.empty() && morph_weights(mesh, geometry, weights, &unknown);
+    for (const std::string& name : unknown)
+        warn(label_of(handle) + ": the weight \"" + name + "\" names no morph target of " + label_of(mesh.geometry) + ", left out");
+    const GpuMorph* m = mixes ? &gpu_morph(mesh.geometry, geometry) : nullptr;
+    if (m && !m->texture) {
+        warn(label_of(mesh.geometry) + ": " + m->why_not + ", drawn without them");
+        m = nullptr;
+    }
+    if (!m) {
+        if (slots.on) gl.Uniform4i(slots.u_morph, 0, 0, 0, 0);
+        slots.on = false;
+        return;
+    }
+    GLfloat pairs[2 * kMostMorphs];
+    const size_t targets = std::min(weights.size(), kMostMorphs);
+    for (size_t t = 0; t < targets; t++) {
+        pairs[t * 2] = (GLfloat)weights[t];
+        pairs[t * 2 + 1] = (GLfloat)m->normal_block[t];
+    }
+    gl.Uniform4i(slots.u_morph, (GLint)targets, m->width, m->first, m->vertices);
+    gl.Uniform2fv(slots.u_targets, (GLsizei)targets, pairs);
+    gl.Uniform1i(slots.u_map, kMorphUnit);
+    gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kMorphUnit));
+    glBindTexture(GL_TEXTURE_2D, m->texture);
+    gl.BindSampler((GLuint)kMorphUnit, 0);
+    gl.ActiveTexture(GL_TEXTURE0);
+    slots.on = true;
+}
+
 void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const double view[16],
                const double projection[16], View mode) {
     const Object* geometry = find(mesh.geometry);
@@ -1662,7 +2042,9 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
     const GLfloat depth_row[4] = {-(GLfloat)model_view[2], -(GLfloat)model_view[6], -(GLfloat)model_view[10],
                                   -(GLfloat)model_view[14]};
 
-    LitProgram* lit = lit_kind ? &lit_program(material->kind, bound, g_drawing_fn) : nullptr;
+    // The faces the material draws; the wireframe and the overdraw view draw both anyway.
+    const int side = mode == View::Wireframe || mode == View::Overdraw ? 0 : material->side;
+    LitProgram* lit = lit_kind ? &lit_program(material->kind, bound, g_drawing_fn, side != 0) : nullptr;
     use_program(lit ? lit->id : g_context.program);
     GLint u_map = g_context.u_map, u_map_uv = g_context.u_map_uv, u_alpha = g_context.u_alpha;
     GLint u_instanced = g_context.u_instanced, u_blend = g_context.u_blend;
@@ -1687,6 +2069,25 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
         const GLfloat receives = mesh.receiveshadow ? 1.0f : 0.0f;
         gl.Uniform1fv(lit->u_receive, 1, &receives);
         gl.Uniform1fv(lit->u_most, 1, &g_most);
+        if (material->kind == Kind::Toon) {
+            const bool own_shade = material->shadecolor.size() == 3;
+            GLfloat shade[3];
+            for (int c = 0; c < 3; c++)
+                shade[c] = own_shade ? (GLfloat)(material->shadecolor[c] / 255.0) : color[c] * 0.5f;
+            gl.Uniform4f(lit->u_toon, (GLfloat)material->steps, (GLfloat)material->edge, (GLfloat)material->rim,
+                         (GLfloat)material->highlight);
+            gl.Uniform3f(lit->u_toon_shade, shade[0], shade[1], shade[2]);
+            gl.Uniform3f(lit->u_toon_rim, (GLfloat)(material->rimcolor[0] / 255.0), (GLfloat)(material->rimcolor[1] / 255.0),
+                         (GLfloat)(material->rimcolor[2] / 255.0));
+            // The highlight reaches up to 45 degrees between the normal and the middle of light and camera.
+            gl.Uniform4f(lit->u_toon_spot, (GLfloat)(material->highlightcolor[0] / 255.0),
+                         (GLfloat)(material->highlightcolor[1] / 255.0), (GLfloat)(material->highlightcolor[2] / 255.0),
+                         (GLfloat)std::cos(material->highlightsize * 0.78539816339744831));
+            const double up = std::sqrt(world[4] * world[4] + world[5] * world[5] + world[6] * world[6]);
+            const bool band = material->highlightband && up > 0;
+            gl.Uniform4f(lit->u_toon_up, band ? (GLfloat)(world[4] / up) : 0.0f, band ? (GLfloat)(world[5] / up) : 1.0f,
+                         band ? (GLfloat)(world[6] / up) : 0.0f, band ? 1.0f : 0.0f);
+        }
         for (int slot = 1; slot < kMapSlots; slot++) {
             if (!bound[slot]) continue;
             gl.Uniform1i(lit->u_sampler[slot], slot);
@@ -1718,7 +2119,188 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
 
     GpuGeometry& g = gpu_geometry(mesh.geometry, *geometry);
     if (g.vertex_count == 0) return;
+    use_morph(lit ? lit->morph : g_context.morph, handle, mesh, *geometry);
+    if (side == 1) glCullFace(GL_FRONT);
+    if (side == 2) glDisable(GL_CULL_FACE);
     const int64_t copies = draw_copies(u_instanced, handle, mesh, g);
+    if (side == 1) glCullFace(GL_BACK);
+    if (side == 2) glEnable(GL_CULL_FACE);
+    if (copies == 0) return;
+    g_stats.draw_calls++;
+    g_stats.triangles += (int64_t)(g.vertex_count / 3) * copies;
+}
+
+// The most a smoothed normal is made longer where faces meet in a sharp edge or a tip.
+const double kLongestOutlineNormal = 3.0;
+
+// For each corner of the triangles the smoothed normal and the weight of the
+// line: the mean of the normals of all vertices at the same place, so the
+// line does not open where a shape has an edge. A place whose normals cancel
+// each other keeps the normal of each vertex.
+std::vector<float> outline_data(const Object& geometry, const Shape& shape) {
+    const size_t n = shape.positions.size() / 3;
+    struct Place { uint32_t bits[3]; uint32_t vertex; };
+    std::vector<Place> places(n);
+    for (size_t v = 0; v < n; v++) {
+        for (int axis = 0; axis < 3; axis++) {
+            const float f = (float)shape.positions[v * 3 + axis] + 0.0f;
+            std::memcpy(&places[v].bits[axis], &f, sizeof(f));
+        }
+        places[v].vertex = (uint32_t)v;
+    }
+    std::sort(places.begin(), places.end(), [](const Place& a, const Place& b) {
+        for (int axis = 0; axis < 3; axis++)
+            if (a.bits[axis] != b.bits[axis]) return a.bits[axis] < b.bits[axis];
+        return a.vertex < b.vertex;
+    });
+    std::vector<float> smooth(n * 3);
+    for (size_t from = 0; from < n;) {
+        size_t to = from + 1;
+        while (to < n && places[to].bits[0] == places[from].bits[0] && places[to].bits[1] == places[from].bits[1] &&
+               places[to].bits[2] == places[from].bits[2])
+            to++;
+        double sum[3] = {0, 0, 0};
+        for (size_t i = from; i < to; i++)
+            for (int axis = 0; axis < 3; axis++) sum[axis] += shape.normals[(size_t)places[i].vertex * 3 + axis];
+        const double len = std::sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
+        const bool usable = len > 1e-6 && std::isfinite(len);
+        // Where faces meet in an edge the mean leans away from each of them:
+        // it is made longer by as much, so each face still moves out by a full width.
+        double leaning = 0;
+        for (size_t i = from; usable && i < to; i++) {
+            const float* own = &shape.normals[(size_t)places[i].vertex * 3];
+            const double own_len = std::sqrt((double)own[0] * own[0] + (double)own[1] * own[1] + (double)own[2] * own[2]);
+            if (own_len > 0) leaning += (sum[0] * own[0] + sum[1] * own[1] + sum[2] * own[2]) / (len * own_len);
+        }
+        leaning /= (double)(to - from);
+        const double longer = usable ? 1.0 / std::max(leaning, 1.0 / kLongestOutlineNormal) : 1.0;
+        for (size_t i = from; i < to; i++) {
+            const size_t v = places[i].vertex;
+            for (int axis = 0; axis < 3; axis++)
+                smooth[v * 3 + axis] = usable ? (float)(sum[axis] / len * longer) : shape.normals[v * 3 + axis];
+        }
+        from = to;
+    }
+    const bool weighted = geometry.kind == Kind::Geometry && geometry.outlineweights.size() == n;
+    std::vector<float> out;
+    out.reserve(shape.indices.size() * 4);
+    for (uint32_t i : shape.indices) {
+        out.insert(out.end(), &smooth[(size_t)i * 3], &smooth[(size_t)i * 3] + 3);
+        out.push_back(weighted ? (float)geometry.outlineweights[i] : 1.0f);
+    }
+    return out;
+}
+
+const GLuint kOutlineAttribute = 15;
+
+// Gives a geometry on the GPU its buffer for the line, once for each of its revisions.
+void outline_buffer(GpuGeometry& g, const Object& geometry) {
+    if (g.outline_vbo != 0) return;
+    const std::vector<float> data = outline_data(geometry, shape_of(geometry));
+    gl.BindVertexArray(g.vao);
+    gl.GenBuffers(1, &g.outline_vbo);
+    gl.BindBuffer(GL_ARRAY_BUFFER, g.outline_vbo);
+    gl.BufferData(GL_ARRAY_BUFFER, (BufferSize)(data.size() * sizeof(float)), data.data(), GL_STATIC_DRAW);
+    gl.VertexAttribPointer(kOutlineAttribute, 4, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (const void*)0);
+    gl.EnableVertexAttribArray(kOutlineAttribute);
+}
+
+OutlineProgram& outline_program(const char* fn) {
+    OutlineProgram& p = g_context.outline;
+    if (p.id != 0) return p;
+    const std::string variant = "#define OUTLINE 1\n";
+    const GLuint id = link_program(variant + kVertexShader, variant + kFragmentShader, fn);
+    p.id = id;
+    #define AT(field, name) p.field = gl.GetUniformLocation(id, name);
+    AT(u_mvp, "uMvp") AT(u_normal_matrix, "uNormalMatrix") AT(u_mode, "uMode") AT(u_color, "uColor") AT(u_map, "uMap")
+    AT(u_has_map, "uHasMap") AT(u_map_uv, "uMapUv") AT(u_alpha, "uAlpha") AT(u_fog, "uFog") AT(u_fog_color, "uFogColor")
+    AT(u_depth_row, "uDepthRow") AT(u_instanced, "uInstanced") AT(u_blend, "uBlend") AT(u_projection, "uProjection")
+    AT(u_outline, "uOutline")
+    AT(morph.u_morph, "uMorph") AT(morph.u_targets, "uMorphTargets") AT(morph.u_map, "uMorphMap")
+    #undef AT
+    return p;
+}
+
+// Draws the line around a mesh into a picture of `width` x `height` pixels:
+// the faces its material does not show from the front, each vertex moved
+// outwards on the screen, in one colour, without light, with the fog. The
+// alpha test of the material cuts the line as it cuts the surface.
+void draw_outline(int64_t handle, const Object& mesh, const double world[16], const double view[16],
+                  const double projection[16], int width, int height) {
+    const Object* geometry = find(mesh.geometry);
+    const Object* material = find(mesh.material);
+    if (!geometry || !material || width < 1 || height < 1) return;
+    for (int i = 0; i < 16; i++)
+        if (!std::isfinite(world[i])) return;
+
+    double model_view[16], mvp[16], inverse[16];
+    mat4_multiply(model_view, view, world);
+    if (!mat4_invert(inverse, model_view)) return;
+    mat4_multiply(mvp, projection, model_view);
+    GLfloat mvp_f[16], projection_f[16], normal_f[9];
+    for (int i = 0; i < 16; i++) {
+        mvp_f[i] = (GLfloat)mvp[i];
+        projection_f[i] = (GLfloat)projection[i];
+    }
+    for (int col = 0; col < 3; col++)
+        for (int row = 0; row < 3; row++) normal_f[col*3 + row] = (GLfloat)inverse[row*4 + col];
+    const double det = world[0] * (world[5]*world[10] - world[9]*world[6])
+                     - world[4] * (world[1]*world[10] - world[9]*world[2])
+                     + world[8] * (world[1]*world[6]  - world[5]*world[2]);
+    glFrontFace(det < 0 ? GL_CW : GL_CCW);
+
+    OutlineProgram& p = outline_program(g_drawing_fn);
+    use_program(p.id);
+    gl.UniformMatrix4fv(p.u_mvp, 1, GL_FALSE, mvp_f);
+    gl.UniformMatrix4fv(p.u_projection, 1, GL_FALSE, projection_f);
+    gl.UniformMatrix3fv(p.u_normal_matrix, 1, GL_FALSE, normal_f);
+    gl.Uniform4f(p.u_outline, (GLfloat)mesh.outline, (GLfloat)(width * 0.5), (GLfloat)(height * 0.5), 0);
+    gl.Uniform1i(p.u_mode, 0);
+    use_morph(p.morph, handle, mesh, *geometry);
+    gl.Uniform3f(p.u_color, (GLfloat)(mesh.outlinecolor[0] / 255.0), (GLfloat)(mesh.outlinecolor[1] / 255.0),
+                 (GLfloat)(mesh.outlinecolor[2] / 255.0));
+    bool cut = false;
+    if (material->alphatest > 0 && material->kind != Kind::Normal) {
+        const Lookup look = lookup_of(*material, ColorMap);
+        if (!look.file.empty()) {
+            gl.ActiveTexture(GL_TEXTURE0);
+            GpuTexture& texture = gpu_texture(look);
+            texture.last_frame = g_frame;
+            if (texture.id) {
+                glBindTexture(GL_TEXTURE_2D, texture.id);
+                gl.BindSampler(0, sampler_of(look, texture));
+                gl.Uniform1i(p.u_map, 0);
+                gl.Uniform4f(p.u_map_uv, (GLfloat)look.repeat[0], (GLfloat)look.repeat[1], (GLfloat)look.offset[0],
+                             (GLfloat)look.offset[1]);
+                cut = true;
+            }
+        }
+        gl.Uniform4f(p.u_alpha, 1.0f, 0.0f, (GLfloat)material->alphatest, (GLfloat)material->opacity);
+    } else {
+        gl.Uniform4f(p.u_alpha, 1.0f, 0.0f, 0.0f, 1.0f);
+    }
+    gl.Uniform1i(p.u_has_map, cut ? 1 : 0);
+    gl.Uniform1f(p.u_blend, 0.0f);
+    gl.Uniform4f(p.u_fog, (GLfloat)g_fog.mode, g_fog.from, g_fog.to, g_fog.density);
+    gl.Uniform3f(p.u_fog_color, g_fog.color[0], g_fog.color[1], g_fog.color[2]);
+    gl.Uniform4f(p.u_depth_row, -(GLfloat)model_view[2], -(GLfloat)model_view[6], -(GLfloat)model_view[10],
+                 -(GLfloat)model_view[14]);
+
+    GpuGeometry& g = gpu_geometry(mesh.geometry, *geometry);
+    if (g.vertex_count == 0) return;
+    outline_buffer(g, *geometry);
+    // A material that shows its back faces draws them at the depth of the
+    // line: there the line is pushed behind them.
+    const bool behind = material->side != 0;
+    glCullFace(GL_FRONT);
+    if (behind) {
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset((GLfloat)mesh.outline + 1.0f, 2.0f);
+    }
+    const int64_t copies = draw_copies(p.u_instanced, handle, mesh, g);
+    if (behind) glDisable(GL_POLYGON_OFFSET_FILL);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
     if (copies == 0) return;
     g_stats.draw_calls++;
     g_stats.triangles += (int64_t)(g.vertex_count / 3) * copies;
@@ -1871,7 +2453,7 @@ void collect_lights(int64_t root, const double view[16], const double projection
         Visit at = pending.back();
         pending.pop_back();
         const Object* node = find(at.handle);
-        if (!node || !node->visible) continue;
+        if (!node || (!node->visible && !g_preload_lights)) continue;
         if (is_light(node->kind)) take_light(at.handle, *node, at.world);
         for (size_t i = node->children.size(); i-- > 0;) {
             const Object* child = find(node->children[i]);
@@ -1918,12 +2500,14 @@ void view_planes(const double view[16], const double projection[16], double plan
 // true when the sphere around the mesh lies wholly outside one of the planes.
 bool outside_view(const Object& mesh, const double world[16], const double planes[6][4]) {
     const Object* geometry = find(mesh.geometry);
+    if (g_preload) return false;
     if (!mesh.frustumculled || !geometry || !find(mesh.material)) return false;
     const Shape& shape = shape_of(*geometry);
     if (!shape.has_bounds) return false;
     double sphere[4] = {shape.sphere[0], shape.sphere[1], shape.sphere[2], shape.sphere[3]};
     double lo[3], hi[3];
-    if (instance_box(mesh, mesh.geometry, *geometry, lo, hi)) {
+    // around all instances, or around the mix of the morph targets
+    if (instance_box(mesh, mesh.geometry, *geometry, lo, hi) || mixed_bounds(mesh, *geometry, lo, hi)) {
         double across = 0;
         for (int axis = 0; axis < 3; axis++) {
             sphere[axis] = (lo[axis] + hi[axis]) * 0.5;
@@ -2008,7 +2592,7 @@ void make_shadows(int64_t root) {
             Visit at = pending.back();
             pending.pop_back();
             const Object* node = find(at.handle);
-            if (!node || !node->visible) continue;
+            if (!node || (!node->visible && !g_preload)) continue;
             if (node->kind == Kind::Mesh && node->castshadow && find(node->geometry) && find(node->material)) {
                 bool finite = true;
                 for (double v : at.world) finite = finite && std::isfinite(v);
@@ -2107,6 +2691,7 @@ void make_shadows(int64_t root) {
                     gl.Uniform4f(g_context.u_alpha, 1.0f, 0.0f, 0.0f, 1.0f);
                 }
                 gl.Uniform1i(g_context.u_has_map, cut ? 1 : 0);
+                use_morph(g_context.morph, c.node, *c.mesh, *c.geometry);
                 if (draw_copies(g_context.u_instanced, c.node, *c.mesh, g) > 0) g_stats.shadow_calls++;
             }
             for (int i = 0; i < 16; i++) g_shadows.matrix[at * 16 + i] = (GLfloat)both[i];
@@ -2407,11 +2992,11 @@ void draw_emitter(int64_t handle, const Object& e, const double world[16], const
         warn(label_of(handle) + ": the drawing has " + std::to_string(kMostParticles) + " particles, this emitter is left out");
         return;
     }
-    if (!(now >= 0) || !std::isfinite(now)) return;
+    if ((!(now >= 0) || !std::isfinite(now)) && !g_preload) return;
 
     // The stream particles that can be alive: born after now - life, up to now.
     int64_t first = 0, last = -1;
-    if (e.rate > 0 && now * e.rate < 9.0e15) {
+    if (e.rate > 0 && now * e.rate < 9.0e15 && now * e.rate > -9.0e15) {
         last = (int64_t)std::floor(now * e.rate);
         if (e.duration > 0) last = std::min(last, (int64_t)std::ceil(e.duration * e.rate) - 1);
         first = std::max<int64_t>(0, (int64_t)std::floor((now - e.life) * e.rate) + 1);
@@ -2426,7 +3011,7 @@ void draw_emitter(int64_t handle, const Object& e, const double world[16], const
     } else {
         alive = (burst_alive ? burst : 0) + std::max<int64_t>(0, last - first + 1);
     }
-    if (alive == 0) return;
+    if (alive == 0 && !g_preload) return;
 
     GpuEmitter& g = g_context.emitters[handle];
     const std::vector<double> made_for = {e.seed, e.rate, e.burst, e.duration, e.life, e.lifespread, e.emit_radius,
@@ -2976,7 +3561,7 @@ void draw_label(int64_t handle, const Object& o, const double world[16], const d
         const bool perspective = projection[15] == 0;
         const double toward = perspective ? -(facing[0] * model_view[12] + facing[1] * model_view[13] + facing[2] * model_view[14])
                                           : facing[2];
-        if (!(toward > 0)) return;
+        if (!(toward > 0) && !g_preload) return;
     }
     std::string path = o.font.empty() ? default_font_path() : o.font;
     if (path.empty()) {
@@ -3013,6 +3598,7 @@ void draw_label(int64_t handle, const Object& o, const double world[16], const d
                 lay_label(handle, o, font, path, *atlas, g, true);
             }
             if (!g.unfinished) g.made_for = made_for;
+            if (g.unfinished) g_labels_wait = true;
         }
     } catch (const std::bad_alloc&) {
         g_context.font_failures[path] = {g_frame, "not enough memory"};
@@ -3098,7 +3684,7 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
         gl.BindVertexArray(0);
         gl.UseProgram(0);
         g_program_in_use = 0;
-        g_stats.programs = 1 + (int64_t)g_context.lit.size();
+        g_stats.programs = 1 + (int64_t)g_context.lit.size() + (g_context.outline.id ? 1 : 0);
     };
 
     try {
@@ -3130,7 +3716,7 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
             Visit at = pending.back();
             pending.pop_back();
             const Object* node = find(at.handle);
-            if (!node || !node->visible) continue;
+            if (!node || (!node->visible && !g_preload)) continue;
             if (node->kind == Kind::Mesh) {
                 if (outside_view(*node, at.world, planes)) {
                     g_stats.culled++;
@@ -3175,6 +3761,19 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
 
         for (const Item& item : solid)
             if (const Object* mesh = find(item.handle)) draw_mesh(item.handle, *mesh, item.world, view, projection, mode);
+        // The lines around the meshes that cover: after them, so most of a line
+        // is hidden without being shaded, and before the see-through ones.
+        if (mode == View::Materials) {
+            GLint port[4] = {0, 0, 0, 0};
+            bool measured = false;
+            for (const Item& item : solid) {
+                const Object* mesh = find(item.handle);
+                if (!mesh || !(mesh->outline > 0)) continue;
+                if (!measured) glGetIntegerv(GL_VIEWPORT, port);
+                measured = true;
+                draw_outline(item.handle, *mesh, item.world, view, projection, port[2], port[3]);
+            }
+        }
         if (!glassy.empty()) {
             glEnable(GL_BLEND);
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -3238,6 +3837,7 @@ struct KeptState {
     GLint viewport[4] = {0, 0, 0, 0}, program = 0, vao = 0, array_buffer = 0;
     GLint draw_framebuffer = 0, read_framebuffer = 0, renderbuffer = 0, pack = 4, unit = GL_TEXTURE0;
     GLint textures[kMapSlots + kMostShadows], samplers[kMapSlots + kMostShadows];
+    GLint morph_texture = 0, morph_sampler = 0;
     GLfloat clear_color[4] = {0, 0, 0, 0}, offset_factor = 0, offset_units = 0;
     GLboolean offset_fill = GL_FALSE;
 
@@ -3271,6 +3871,9 @@ struct KeptState {
             glGetIntegerv(GL_TEXTURE_BINDING_2D, &textures[slot]);
             glGetIntegerv(GL_SAMPLER_BINDING, &samplers[slot]);
         }
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kMorphUnit));
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &morph_texture);
+        glGetIntegerv(GL_SAMPLER_BINDING, &morph_sampler);
         gl.ActiveTexture((GLenum)unit);
     }
     ~KeptState() {
@@ -3297,6 +3900,9 @@ struct KeptState {
             glBindTexture(GL_TEXTURE_2D, glIsTexture((GLuint)textures[slot]) ? (GLuint)textures[slot] : 0);
             gl.BindSampler((GLuint)slot, (GLuint)samplers[slot]);
         }
+        gl.ActiveTexture((GLenum)(GL_TEXTURE0 + kMorphUnit));
+        glBindTexture(GL_TEXTURE_2D, glIsTexture((GLuint)morph_texture) ? (GLuint)morph_texture : 0);
+        gl.BindSampler((GLuint)kMorphUnit, (GLuint)morph_sampler);
         gl.ActiveTexture((GLenum)unit);
     }
     KeptState(const KeptState&) = delete;
@@ -3419,6 +4025,12 @@ struct Lens {
     bool on = false;
     double exposure = 1, gamma = 1, vignette = 0, bloom = 0, threshold = 1, radius = 0.5, aperture = 0, focus = 10;
     int tonemap = 0, antialias = 0, samples = 4;
+    // The drawn look. `look` is true when dots, lines or grain are drawn.
+    bool look = false;
+    double posterize = 0;
+    double dots = 0, dot_size = 8, dot_angle = 45, dot_range = 1, ink[3] = {0, 0, 0};
+    double lines = 0, lines_radius = 0.4, lines_set = 0, lines_at[2] = {0.5, 0.5}, lines_color[3] = {0, 0, 0};
+    double grain = 0, grain_size = 2, grain_set = 0;
 };
 
 Lens lens_of(const Object& camera, View mode) {
@@ -3436,6 +4048,29 @@ Lens lens_of(const Object& camera, View mode) {
     l.samples = camera.samples;
     l.on = mode == View::Materials && (l.exposure != 1 || l.gamma != 1 || l.vignette > 0 || l.bloom > 0 ||
                                        l.aperture > 0 || l.tonemap != 0 || l.antialias != 0);
+    l.posterize = camera.posterize;
+    l.dots = camera.halftone;
+    l.dot_size = camera.halftonesize;
+    l.dot_angle = camera.halftoneangle;
+    l.dot_range = camera.halftonerange;
+    l.lines = camera.speedlines;
+    l.lines_radius = camera.speedradius;
+    l.grain = camera.grain;
+    l.grain_size = camera.grainsize;
+    for (int i = 0; i < 3; i++) {
+        l.ink[i] = camera.halftonecolor[i] / 255.0;
+        l.lines_color[i] = camera.speedcolor[i] / 255.0;
+    }
+    l.lines_at[0] = camera.speedcenter[0];
+    l.lines_at[1] = camera.speedcenter[1];
+    // The clock is read only where a rate asks for it, so a camera without one
+    // draws the same lines and the same grain whatever the clock says.
+    l.lines_set = std::floor(camera.speedseed + (camera.speedrate > 0 ? clock_now() * camera.speedrate : 0.0));
+    l.grain_set = camera.grainspeed > 0 ? std::floor(clock_now() * camera.grainspeed) : 0.0;
+    if (mode == View::Materials) {
+        l.look = l.dots > 0 || l.lines > 0 || l.grain > 0;
+        if (l.look || l.posterize > 0) l.on = true;
+    }
     return l;
 }
 
@@ -3531,6 +4166,7 @@ const char* kLensUp =
 
 // uTone: exposure, the tone mapping (0, 1, 2), 1 / gamma, vignette. uGlow.x: bloom.
 // uSize: half the width and half the height in pixels.
+// With STEPS defined, uSteps.x is the number of steps of a channel less one.
 const char* kLensLast =
     "in vec2 vUv;\n"
     "uniform sampler2D uColor;\n"
@@ -3538,6 +4174,9 @@ const char* kLensLast =
     "uniform vec4 uTone;\n"
     "uniform vec4 uGlow;\n"
     "uniform vec4 uSize;\n"
+    "#ifdef STEPS\n"
+    "uniform vec4 uSteps;\n"
+    "#endif\n"
     "out vec4 fragColor;\n"
     "void main() {\n"
     "    vec3 c = texture(uColor, vUv).rgb;\n"
@@ -3547,6 +4186,9 @@ const char* kLensLast =
     "    else if (uTone.y > 0.5) c = c / (1.0 + c);\n"
     "    else c = min(c, vec3(1.0));\n"
     "    if (uTone.z != 1.0) c = pow(max(c, vec3(0.0)), vec3(uTone.z));\n"
+    "#ifdef STEPS\n"
+    "    c = floor(clamp(c, 0.0, 1.0) * uSteps.x + 0.5) / uSteps.x;\n"
+    "#endif\n"
     "    if (uTone.w > 0.0) {\n"
     "        vec2 q = (vUv - 0.5) * 2.0 * uSize.xy;\n"
     "        c *= 1.0 - uTone.w * dot(q, q) / dot(uSize.xy, uSize.xy);\n"
@@ -3629,6 +4271,97 @@ const char* kLensFxaa =
     "    fragColor = vec4(texture(uColor, last).rgb, 1.0);\n"
     "}\n";
 
+// The drawn look, on the finished picture in bytes: dots of ink whose size
+// follows the darkness, lines of ink around a centre, and grain.
+// uSize: width, height, half the diagonal in pixels.
+// uDots: strength, the cell in pixels, cos and sin of the grid's angle. uInk: the ink, the range.
+// uLines: strength, the free radius as a part of half the diagonal, the number of the set.
+// uFrom: the centre of the lines in pixels. uLineColor: their ink.
+// uGrain: strength, a grain in pixels, the number of the pattern.
+const char* kLensLook =
+    "uniform sampler2D uColor;\n"
+    "uniform vec4 uSize;\n"
+    "uniform vec4 uDots;\n"
+    "uniform vec4 uInk;\n"
+    "uniform vec4 uLines;\n"
+    "uniform vec4 uFrom;\n"
+    "uniform vec4 uLineColor;\n"
+    "uniform vec4 uGrain;\n"
+    "out vec4 fragColor;\n"
+    "uint mixBits(uint x) {\n"
+    "    x ^= x >> 16;\n"
+    "    x *= 0x7FEB352Du;\n"
+    "    x ^= x >> 15;\n"
+    "    x *= 0x846CA68Bu;\n"
+    "    x ^= x >> 16;\n"
+    "    return x;\n"
+    "}\n"
+    "float chance(uint a, uint b) { return float(mixBits(a ^ mixBits(b + 0x9E3779B9u)) >> 8u) / 16777216.0; }\n"
+    "float lumaOf(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
+    // How dark the picture is around the middle of a cell: 0 at the range and above, 1 at black.
+    "float darkAt(vec2 centre) {\n"
+    "    float q = uDots.y * 0.25;\n"
+    "    vec3 c = texture(uColor, (centre + vec2(-q, -q)) / uSize.xy).rgb + texture(uColor, (centre + vec2(q, -q)) / uSize.xy).rgb +\n"
+    "             texture(uColor, (centre + vec2(-q, q)) / uSize.xy).rgb + texture(uColor, (centre + vec2(q, q)) / uSize.xy).rgb;\n"
+    "    return clamp((uInk.w - lumaOf(c * 0.25)) / uInk.w, 0.0, 1.0);\n"
+    "}\n"
+    // The share of the pixel `here` that the dot of the cell with the middle `cell` (in cells) covers.
+    "float dotCover(vec2 cell, vec2 here) {\n"
+    "    vec2 centre = vec2(uDots.z * cell.x - uDots.w * cell.y, uDots.w * cell.x + uDots.z * cell.y) * uDots.y + uSize.xy * 0.5;\n"
+    "    float radius = uDots.y * sqrt(darkAt(centre) / 3.14159265);\n"
+    "    return clamp(radius - distance(here, centre) + 0.5, 0.0, 1.0) * min(radius, 1.0);\n"
+    "}\n"
+    "float grainAt(vec2 at, uint set) {\n"
+    "    vec2 cell = floor(at);\n"
+    "    vec2 f = at - cell;\n"
+    "    f = f * f * (3.0 - 2.0 * f);\n"
+    "    uint x = uint(int(cell.x));\n"
+    "    uint y = uint(int(cell.y));\n"
+    "    float a = chance(x * 73856093u ^ y * 19349663u, set);\n"
+    "    float b = chance((x + 1u) * 73856093u ^ y * 19349663u, set);\n"
+    "    float c = chance(x * 73856093u ^ (y + 1u) * 19349663u, set);\n"
+    "    float d = chance((x + 1u) * 73856093u ^ (y + 1u) * 19349663u, set);\n"
+    "    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);\n"
+    "}\n"
+    "void main() {\n"
+    "    vec2 here = gl_FragCoord.xy;\n"
+    "    vec3 c = texelFetch(uColor, ivec2(here), 0).rgb;\n"
+    "    if (uDots.x > 0.0) {\n"
+    "        vec2 d = here - uSize.xy * 0.5;\n"
+    "        vec2 g = vec2(uDots.z * d.x + uDots.w * d.y, uDots.z * d.y - uDots.w * d.x) / uDots.y;\n"
+    "        vec2 first = floor(g - 0.5) + 0.5;\n"
+    "        float cover = max(max(dotCover(first, here), dotCover(first + vec2(1.0, 0.0), here)),\n"
+    "                          max(dotCover(first + vec2(0.0, 1.0), here), dotCover(first + vec2(1.0, 1.0), here)));\n"
+    // The colour between the dots is lifted by what the dots take, so the picture keeps its brightness.
+    "        float own = clamp((uInk.w - lumaOf(c)) / uInk.w, 0.0, 1.0);\n"
+    "        vec3 paper = clamp(c + (c - uInk.rgb) * min(own / max(1.0 - own, 1e-4), 3.0), 0.0, 1.0);\n"
+    "        c = mix(c, mix(paper, uInk.rgb, cover), uDots.x);\n"
+    "    }\n"
+    "    if (uLines.x > 0.0) {\n"
+    "        vec2 d = here - uFrom.xy;\n"
+    "        float far = length(d);\n"
+    "        float turn = atan(d.y, d.x) / 6.2831853 + 0.5;\n"
+    "        float slot = min(floor(turn * 360.0), 359.0);\n"
+    "        uint key = uint(slot);\n"
+    "        uint set = uint(uLines.z) * 4u;\n"
+    "        float share = uLines.x * mix(0.2, 0.95, chance(key, set + 2u));\n"
+    "        float start = uLines.y * (1.0 + 1.5 * chance(key, set + 1u) * chance(key, set + 1u));\n"
+    "        float grown = clamp((far / uSize.z - start) / max(1.2 - start, 0.2), 0.0, 1.0);\n"
+    "        float wide = 3.14159265 / 360.0 * share * grown;\n"
+    "        float middle = (slot + 0.5 + (chance(key, set + 3u) - 0.5) * (1.0 - share)) / 360.0;\n"
+    "        float off = abs(turn - middle) * 6.2831853;\n"
+    "        float cover = clamp((wide - off) * far + 0.5, 0.0, 1.0) * clamp(wide * far, 0.0, 1.0);\n"
+    "        if (chance(key, set) < 0.75) c = mix(c, uLineColor.rgb, cover);\n"
+    "    }\n"
+    "    if (uGrain.x > 0.0) {\n"
+    "        vec2 at = here / uGrain.y;\n"
+    "        uint set = uint(uGrain.z) * 2u;\n"
+    "        float n = 0.7 * grainAt(at, set) + 0.3 * grainAt(at * 0.23 + 17.0, set + 1u);\n"
+    "        c = clamp(c * (1.0 + uGrain.x * (n - 0.5)), 0.0, 1.0);\n"
+    "    }\n"
+    "    fragColor = vec4(c, 1.0);\n"
+    "}\n";
+
 const int kLargestLensSide = 8192;
 // "msaa" draws pictures of at most this many samples (3840 x 2160 x 4).
 const int64_t kMostLensSamples = 33177600;
@@ -3664,6 +4397,7 @@ void release_lens() {
     drop(t.scene);
     drop(t.sharp);
     drop(t.shown);
+    drop(t.smoothed);
     for (int i = 0; i < kLensLevels; i++) { drop(t.down[i]); drop(t.up[i]); }
     if (t.depth) glDeleteTextures(1, &t.depth);
     t.depth = 0;
@@ -3724,6 +4458,26 @@ void lens_programs(const char* fn) {
     t.last = link_program(kLensVertex, kLensLast, fn);
     t.fxaa = link_program(kLensVertex, kLensFxaa, fn);
     gl.GenVertexArrays(1, &t.vao);
+}
+
+// The programs of the drawn look, each made when a drawing first asks for it.
+void look_programs(const Lens& lens, const char* fn) {
+    LensTarget& t = g_context.lens;
+    if (lens.posterize > 0 && !t.last_steps)
+        t.last_steps = link_program(kLensVertex, std::string("#define STEPS 1\n") + kLensLast, fn);
+    if (lens.look && !t.look) t.look = link_program(kLensVertex, kLensLook, fn);
+}
+
+// An 8-bit picture of the drawing's size that a later step reads.
+void lens_bytes(LensStep& s, int w, int h, GLint outer, const char* fn) {
+    if (s.width == w && s.height == h && s.framebuffer) return;
+    gl.ActiveTexture(GL_TEXTURE0);
+    const bool made = lens_step(s, w, h, false);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    if (made) return;
+    s.width = s.height = 0;
+    gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)outer);
+    fail(fn, "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h));
 }
 
 // Makes the picture with samples for a drawing of w x h with `wanted` samples
@@ -3841,6 +4595,8 @@ struct LensPass {
                 fail(fn, "the GL context cannot draw a picture of " + std::to_string(w) + " x " + std::to_string(h));
             }
         }
+        look_programs(lens, fn);
+        if (lens.look) lens_bytes(antialias == 1 ? t.smoothed : t.shown, w, h, outer, fn);
         gl.BindFramebuffer(GL_FRAMEBUFFER, antialias == 2 ? t.many : t.scene.framebuffer);
         glViewport(0, 0, w, h);
         g_most = t.floats ? 64.0f : 1.0f;
@@ -3911,17 +4667,36 @@ struct LensPass {
             }
             glow = wide;
         }
-        gl.UseProgram(t.last);
-        lens_set(t.last, "uTone", lens.exposure, lens.tonemap, 1.0 / lens.gamma, lens.vignette);
-        lens_set(t.last, "uGlow", glow ? lens.bloom : 0, 0, 0, 0);
-        lens_set(t.last, "uSize", width * 0.5, height * 0.5, 0, 0);
+        const GLuint last = lens.posterize > 0 ? t.last_steps : t.last;
+        gl.UseProgram(last);
+        lens_set(last, "uTone", lens.exposure, lens.tonemap, 1.0 / lens.gamma, lens.vignette);
+        lens_set(last, "uGlow", glow ? lens.bloom : 0, 0, 0, 0);
+        lens_set(last, "uSize", width * 0.5, height * 0.5, 0, 0);
+        if (lens.posterize > 0) lens_set(last, "uSteps", lens.posterize - 1, 0, 0, 0);
         if (antialias == 1) {
-            lens_draw(t.last, t.shown.framebuffer, width, height, shown, glow);
+            lens_draw(last, t.shown.framebuffer, width, height, shown, glow);
             gl.UseProgram(t.fxaa);
             lens_set(t.fxaa, "uTexel", 1.0 / width, 1.0 / height, width, height);
-            lens_draw(t.fxaa, (GLuint)outer, width, height, t.shown.texture, 0);
+            lens_draw(t.fxaa, lens.look ? t.smoothed.framebuffer : (GLuint)outer, width, height, t.shown.texture, 0);
         } else {
-            lens_draw(t.last, (GLuint)outer, width, height, shown, glow);
+            lens_draw(last, lens.look ? t.shown.framebuffer : (GLuint)outer, width, height, shown, glow);
+        }
+        if (lens.look) {
+            const double degree = 3.14159265358979323846 / 180.0;
+            // A cell and a grain are given in pixels of a picture 1080 high.
+            const double scale = height / 1080.0;
+            // The numbers of the set and the pattern as whole numbers a float holds.
+            auto whole = [](double n) { const double m = std::fmod(n, 4194304.0); return m < 0 ? m + 4194304.0 : m; };
+            gl.UseProgram(t.look);
+            lens_set(t.look, "uSize", width, height, 0.5 * std::sqrt((double)width * width + (double)height * height), 0);
+            lens_set(t.look, "uDots", lens.dots, std::max(lens.dot_size * scale, 2.0), std::cos(lens.dot_angle * degree),
+                     std::sin(lens.dot_angle * degree));
+            lens_set(t.look, "uInk", lens.ink[0], lens.ink[1], lens.ink[2], lens.dot_range);
+            lens_set(t.look, "uLines", lens.lines, lens.lines_radius, whole(lens.lines_set), 0);
+            lens_set(t.look, "uFrom", lens.lines_at[0] * width, (1.0 - lens.lines_at[1]) * height, 0, 0);
+            lens_set(t.look, "uLineColor", lens.lines_color[0], lens.lines_color[1], lens.lines_color[2], 0);
+            lens_set(t.look, "uGrain", lens.grain, std::max(lens.grain_size * scale, 1.0), whole(lens.grain_set), 0);
+            lens_draw(t.look, (GLuint)outer, width, height, antialias == 1 ? t.smoothed.texture : t.shown.texture, 0);
         }
         glViewport(outer_viewport[0], outer_viewport[1], outer_viewport[2], outer_viewport[3]);
         gl.ActiveTexture((GLenum)(GL_TEXTURE0 + 1));
@@ -4010,6 +4785,90 @@ void snapshot(int64_t scene_handle, int64_t camera_handle, const std::string& pa
         picture.write_png(path, fn);
         // Beyond the size of a 4K screen the lens's pictures are not kept for the next drawing.
         if (g_context.lens.ready && (int64_t)width * height > 3840 * 2160) release_lens();
+    }
+    drop_freed_geometries();
+}
+
+void preload(int64_t scene_handle, int64_t camera_handle, const PreloadOptions& options, const char* fn) {
+    const Object& root = checked_scene(scene_handle, fn);
+    const Object& camera = checked_camera(camera_handle, fn);
+    const View mode = root.view;
+
+    // The lens as the camera has it, then with every listed step switched on,
+    // then that once more for each listed way of smoothing.
+    std::vector<Lens> lenses;
+    lenses.push_back(lens_of(camera, mode));
+    Lens all = lenses[0];
+    bool fxaa = false, msaa = false;
+    for (const std::string& name : options.lens) {
+        if (name == "fxaa") fxaa = true;
+        else if (name == "msaa") msaa = true;
+        else if (name == "bloom") all.bloom = all.bloom > 0 ? all.bloom : 1;
+        else if (name == "aperture") all.aperture = all.aperture > 0 ? all.aperture : 1;
+        else if (name == "posterize") all.posterize = all.posterize > 0 ? all.posterize : 4;
+        else if (name == "halftone") all.dots = all.dots > 0 ? all.dots : 1;
+        else if (name == "speedlines") all.lines = all.lines > 0 ? all.lines : 1;
+        else if (name == "grain") all.grain = all.grain > 0 ? all.grain : 1;
+        else if (name != "exposure" && name != "tonemap" && name != "gamma" && name != "vignette")
+            fail(fn, "\"lens\" takes \"exposure\", \"tonemap\", \"gamma\", \"vignette\", \"bloom\", \"aperture\", "
+                     "\"posterize\", \"halftone\", \"speedlines\", \"grain\", \"fxaa\" and \"msaa\", not \"" + name + "\"");
+    }
+    if (mode == View::Materials && !options.lens.empty()) {
+        all.on = true;
+        all.look = all.dots > 0 || all.lines > 0 || all.grain > 0;
+        lenses.push_back(all);
+        for (int smooth = 1; smooth <= 2; smooth++) {
+            if (!(smooth == 1 ? fxaa : msaa) || all.antialias == smooth) continue;
+            Lens other = all;
+            other.antialias = smooth;
+            lenses.push_back(other);
+        }
+    }
+
+    picture_context(fn);
+    int width = options.width, height = options.height;
+    if (width == 0 || height == 0) {
+        SDL_Window* window = gl_is_active() ? SDL_GL_GetCurrentWindow() : nullptr;
+        if (!window || !SDL_GetWindowSizeInPixels(window, &width, &height) || width < 1 || height < 1)
+            fail(fn, "without a GL window the options need \"width\" and \"height\"");
+    }
+
+    double projection[16], view[16], root_world[16];
+    camera_matrices(camera, camera_handle, (double)width / (double)height, projection, view, fn);
+    world_matrix(scene_handle, root_world);
+    {
+        KeptState kept;
+        Picture picture(width, height, fn);
+        struct Shown {
+            ~Shown() { g_preload = g_preload_lights = false; }
+        } shown;
+        g_preload = true;
+        auto draw = [&](const Lens& lens) {
+            glViewport(0, 0, width, height);
+            {
+                Drawing drawing(fn);
+                LensPass pass(lens, width, height, fn);
+                clear_to(root.background, mode);
+                draw_tree(scene_handle, root_world, view, projection, mode);
+                pass.finish(projection, camera.far_plane);
+            }
+            // Reading a pixel makes the graphics card finish what the drawing asked for.
+            unsigned char pixel[4];
+            glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+        };
+        for (const Lens& lens : lenses) {
+            g_labels_wait = false;
+            draw(lens);
+            // A label with more new letters than one drawing makes gets the rest here.
+            for (int again = 0; again < 64 && g_labels_wait; again++) {
+                g_labels_wait = false;
+                draw(lens);
+            }
+        }
+        if (options.lights) {
+            g_preload_lights = true;
+            draw(lenses[0]);
+        }
     }
     drop_freed_geometries();
 }

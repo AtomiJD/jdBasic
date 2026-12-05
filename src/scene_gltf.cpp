@@ -92,6 +92,9 @@ struct GeometryRefs {
     bool drawn = false;
     size_t position = 0, normal = 0, uv = 0, color = 0, index = 0;
     bool has_normal = false, has_uv = false, has_color = false;
+    // the accessors of each morph target: its positions, and its normals or -1
+    std::vector<std::pair<size_t, long long>> targets;
+    std::vector<std::string> target_names;
 };
 
 struct Writer {
@@ -186,6 +189,43 @@ struct Writer {
                                 ", \"componentType\": 5125, \"count\": " + std::to_string(n_index) +
                                 ", \"type\": \"SCALAR\"}");
             refs.index = accessors.size() - 1;
+            if (held.kind == Kind::Geometry) {
+                for (const Morph& m : held.morphs) {
+                    if (m.positions.size() != n * 3) continue;
+                    float least[3] = {0, 0, 0}, most[3] = {0, 0, 0};
+                    at = bin.size();
+                    for (size_t i = 0; i < n * 3; i++) {
+                        const float f = (float)m.positions[i];
+                        if (!std::isfinite(f))
+                            fail(fn, "a morph target is too large for a 32 bit number (" + label_of(handle) + ")");
+                        if (i < 3 || f < least[i % 3]) least[i % 3] = f;
+                        if (i < 3 || f > most[i % 3]) most[i % 3] = f;
+                        put_f32(bin, f);
+                    }
+                    const double least_d[3] = {least[0], least[1], least[2]}, most_d[3] = {most[0], most[1], most[2]};
+                    accessors.push_back("{\"bufferView\": " + std::to_string(view(at, n * 12, 34962)) +
+                                        ", \"componentType\": 5126, \"count\": " + std::to_string(n) +
+                                        ", \"type\": \"VEC3\", \"min\": " + numbers_json(least_d, 3) + ", \"max\": " +
+                                        numbers_json(most_d, 3) + "}");
+                    const size_t moved = accessors.size() - 1;
+                    long long turned = -1;
+                    if (m.normals.size() == n * 3) {
+                        at = bin.size();
+                        for (const double d : m.normals) {
+                            const float f = (float)d;
+                            if (!std::isfinite(f))
+                                fail(fn, "a morph target is too large for a 32 bit number (" + label_of(handle) + ")");
+                            put_f32(bin, f);
+                        }
+                        accessors.push_back("{\"bufferView\": " + std::to_string(view(at, n * 12, 34962)) +
+                                            ", \"componentType\": 5126, \"count\": " + std::to_string(n) +
+                                            ", \"type\": \"VEC3\"}");
+                        turned = (long long)accessors.size() - 1;
+                    }
+                    refs.targets.emplace_back(moved, turned);
+                    refs.target_names.push_back(m.name);
+                }
+            }
             if (bin.size() > kMostGltfBytes)
                 fail(fn, "the numbers of the meshes take more than " + std::to_string(kMostGltfBytes) + " bytes");
         }
@@ -284,15 +324,26 @@ struct Writer {
             uses_unlit = true;
         }
         if (!plain && m.transparent) out += ", \"alphaMode\": \"BLEND\"";
+        if (m.side == 2) out += ", \"doubleSided\": true";
         // The pictures a material names are in `textures` by now.
         out += ", \"extras\": {\"scene\": " + entry_json(handle, texture_of, "", fn) + "}}";
         materials.push_back(out);
         return material_of[handle] = materials.size() - 1;
     }
 
+    // The weights of a mesh for the morph targets of its geometry, in their order, as a JSON list.
+    std::string weights_json(const Object& user, int64_t geometry_handle) {
+        const Object& held = *find(geometry_handle);
+        std::vector<double> weights;
+        morph_weights(user, held, weights);
+        weights.resize(held.morphs.size(), 0.0);
+        return numbers_json(weights.data(), weights.size());
+    }
+
     // The glTF mesh of a geometry drawn with a material (0 for none), or -1
-    // when the geometry has no triangle.
-    long long mesh(int64_t geometry_handle, int64_t material_handle) {
+    // when the geometry has no triangle. With morph targets it carries the
+    // weights of `user`, the first mesh that shows it.
+    long long mesh(int64_t geometry_handle, int64_t material_handle, const Object& user) {
         const std::pair<int64_t, int64_t> key{geometry_handle, material_handle};
         auto found = mesh_of.find(key);
         if (found != mesh_of.end()) return (long long)found->second;
@@ -304,7 +355,22 @@ struct Writer {
         if (refs.has_color) out += ", \"COLOR_0\": " + std::to_string(refs.color);
         out += "}, \"indices\": " + std::to_string(refs.index) + ", \"mode\": 4";
         if (material_handle != 0) out += ", \"material\": " + std::to_string(material(material_handle));
+        if (!refs.targets.empty()) {
+            out += ", \"targets\": [";
+            for (size_t i = 0; i < refs.targets.size(); i++) {
+                out += std::string(i ? ", " : "") + "{\"POSITION\": " + std::to_string(refs.targets[i].first);
+                if (refs.targets[i].second >= 0) out += ", \"NORMAL\": " + std::to_string(refs.targets[i].second);
+                out += '}';
+            }
+            out += ']';
+        }
         out += "}]";
+        if (!refs.targets.empty()) {
+            out += ", \"weights\": " + weights_json(user, geometry_handle) + ", \"extras\": {\"targetNames\": [";
+            for (size_t i = 0; i < refs.target_names.size(); i++)
+                out += (i ? ", " : "") + json_text(refs.target_names[i]);
+            out += "]}";
+        }
         if (find(geometry_handle)->kind != Kind::Geometry)
             out += ", \"extras\": {\"scene\": " + entry_json(geometry_handle, {}, "", fn) + "}";
         out += '}';
@@ -348,9 +414,10 @@ void save_gltf(int64_t root, const std::string& path, bool binary, const char* f
         if (!o.name.empty()) out += "\"name\": " + json_text(o.name) + ", ";
         if (o.kind == Kind::Mesh) {
             const int64_t material_handle = find(o.material) ? o.material : 0;
-            const long long mesh = find(o.geometry) ? w.mesh(o.geometry, material_handle) : -1;
+            const long long mesh = find(o.geometry) ? w.mesh(o.geometry, material_handle, o) : -1;
             if (mesh >= 0) out += "\"mesh\": " + std::to_string(mesh) + ", ";
             else if (material_handle != 0) more = ", \"material\": " + std::to_string(w.material(material_handle));
+            if (mesh >= 0 && !find(o.geometry)->morphs.empty()) out += "\"weights\": " + w.weights_json(o, o.geometry) + ", ";
         } else if (o.kind == Kind::Perspective) {
             std::string cam = "{\"type\": \"perspective\", \"perspective\": {\"yfov\": " +
                               json_number(o.fov * kPi / 180.0) + ", \"znear\": " + json_number(o.near_plane) +
@@ -848,7 +915,54 @@ struct Reader {
         }
         indices.resize(indices.size() - indices.size() % 3);
         put(h, "indices", indices);
+        if (p.targets_count > 0) put_targets(h, mesh, p, positions);
         return geometry_of[key] = h;
+    }
+
+    // The morph targets of a primitive, named by "targetNames" in the extras
+    // of the mesh; one without a name of its own is named by its number.
+    void put_targets(int64_t h, const cgltf_mesh& mesh, const cgltf_primitive& p, const cgltf_accessor* positions) {
+        if (p.targets_count > kMostMorphs)
+            fail(fn, "a mesh has " + std::to_string(p.targets_count) + " morph targets, at most " +
+                     std::to_string(kMostMorphs) + " are read");
+        Prop all;
+        all.type = Prop::Morphs;
+        for (cgltf_size t = 0; t < p.targets_count; t++) {
+            const cgltf_morph_target& target = p.targets[t];
+            Morph m;
+            if (t < mesh.target_names_count && mesh.target_names[t]) m.name = mesh.target_names[t];
+            bool taken = m.name.empty();
+            for (const Morph& before : all.morphs) taken = taken || before.name == m.name;
+            if (taken) m.name = std::to_string(t);
+            for (cgltf_size i = 0; i < target.attributes_count; i++) {
+                const cgltf_attribute& a = target.attributes[i];
+                const bool moves = a.type == cgltf_attribute_type_position, turns = a.type == cgltf_attribute_type_normal;
+                if ((!moves && !turns) || !a.data) continue;
+                if (a.data->type != cgltf_type_vec3 || a.data->count != positions->count)
+                    fail(fn, "a morph target needs one VEC3 for each vertex");
+                check(a.data, kMostVertices, "a morph target");
+                (moves ? m.positions : m.normals) = floats(a.data, 3, "a morph target");
+            }
+            // A target that moves nothing still has its place among the weights.
+            if (m.positions.empty()) m.positions.assign((size_t)positions->count * 3, 0.0);
+            all.morphs.push_back(std::move(m));
+        }
+        set(h, "morph", all, fn);
+    }
+
+    // The weights a node from elsewhere gives the morph targets of its mesh:
+    // its own, or those of the glTF mesh.
+    void put_weights(int64_t h, int64_t geometry_handle, const cgltf_node& n) {
+        const Object* held = find(geometry_handle);
+        if (!held || held->morphs.empty() || !n.mesh) return;
+        const cgltf_float* given = n.weights_count > 0 ? n.weights : n.mesh->weights;
+        const cgltf_size count = n.weights_count > 0 ? n.weights_count : n.mesh->weights_count;
+        if (!given || count == 0) return;
+        Prop weights;
+        weights.type = Prop::Weights;
+        for (size_t t = 0; t < held->morphs.size() && t < count; t++)
+            weights.weights.emplace_back(held->morphs[t].name, std::isfinite(given[t]) ? (double)given[t] : 0.0);
+        set(h, "weights", weights, fn);
     }
 
     // Position, rotation and scale of a node from elsewhere.
@@ -954,6 +1068,7 @@ struct Reader {
 
         if (single) {
             put(h, "geometry", (double)geometry(*mesh, mesh->primitives[0]));
+            put_weights(h, find(h)->geometry, n);
             const int64_t m = material(mesh->primitives[0].material);
             if (m != 0) put(h, "material", (double)m);
         } else if (mesh) {
@@ -963,6 +1078,7 @@ struct Reader {
                 const int64_t part = make("mesh", made.nodes);
                 offer(part, "name", name + "_" + std::to_string(i));
                 put(part, "geometry", (double)geometry(*mesh, p));
+                put_weights(part, find(part)->geometry, n);
                 const int64_t m = material(p.material);
                 if (m != 0) put(part, "material", (double)m);
                 parts.push_back(part);
