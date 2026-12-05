@@ -859,6 +859,16 @@ Value VM::call_function(const std::string& name, const std::vector<Value>& args)
 }
 
 Value VM::apply_binary_op(const std::string& op, const Value& a, const Value& b) {
+    // An operator meets an array cell by cell, as it does in an expression;
+    // a function named here takes the array whole.
+    static const char* const ops[] = { "+", "ADD", "-", "SUB", "*", "MUL", "/", "DIV", "\\", "IDIV",
+        "MOD", "^", "POW", ">", "GT", "<", "LT", "=", "EQ", ">=", "GE", "<=", "LE", "<>", "NE",
+        "MIN", "MAX", "AND", "OR" };
+    if (a.type == ValueType::ARRAY || b.type == ValueType::ARRAY) {
+        for (const char* o : ops)
+            if (op == o)
+                return array_pair(a, b, [&](const Value& x, const Value& y) { return apply_binary_op(op, x, y); });
+    }
     if (op == "+" || op == "ADD") {
         // + with a string on either side joins, as the operator does.
         if (a.type == ValueType::STRING || b.type == ValueType::STRING)

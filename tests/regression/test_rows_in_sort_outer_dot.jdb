@@ -1,0 +1,91 @@
+' Cells that hold rows in SORT, GRADE, OUTER, DOT and SELECT: a row orders
+' as 0, an operator meets a row cell by cell, DOT refuses rows, and a FUNC
+' whose parameter is a number refuses a row or a text when compiled.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Shown(v AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+FUNC Twice(x AS DOUBLE) AS DOUBLE
+    RETURN x * 2
+ENDFUNC
+FUNC Plus(x AS DOUBLE, y AS DOUBLE) AS DOUBLE
+    RETURN x + y
+ENDFUNC
+FUNC Width(x AS ARRAY) AS INTEGER
+    RETURN LEN(x)
+ENDFUNC
+FUNC Doubled(x AS VARIANT) AS VARIANT
+    RETURN x * 2
+ENDFUNC
+
+DIM m AS ARRAY = [[1, 2], [3, 4]]
+Check(Shown(SORT(m)) = "[[1, 2], [3, 4]]", "SORT keeps the rows of a matrix")
+Check(Shown(SORT([[3, 4], [1, 2]])) = "[[3, 4], [1, 2]]", "SORT keeps rows in their order")
+Check(Shown(SORT(m, TRUE)) = "[[3, 4], [1, 2]]", "SORT descending reverses equal rows")
+Check(Shown(GRADE(m)) = "[0, 1]", "GRADE of a matrix")
+Check(Shown(SORT([[1, 2], 5, -1])) = "[-1, [1, 2], 5]", "a row orders as 0 among numbers")
+Check(Shown(GRADE([[1, 2], 5, -1])) = "[2, 0, 1]", "GRADE with a row among numbers")
+
+Check(Shown(OUTER([1, 2], [10, 20], "+")) = "[[11, 21], [12, 22]]", "OUTER of two vectors")
+Check(Shown(OUTER(m, [10, 20], "+")) = "[[[11, 12], [21, 22]], [[13, 14], [23, 24]]]", "OUTER: a row plus a number")
+Check(Shown(OUTER([1, 2], m, "*")) = "[[[1, 2], [3, 4]], [[2, 4], [6, 8]]]", "OUTER: a number times a row")
+Check(Shown(OUTER([1], [[1, 5]], ">")) = "[[[FALSE, FALSE]]]", "OUTER: a comparison with a row")
+
+Check(DOT([1, 2], [3, 4]) = 11, "DOT of two vectors")
+DIM refused AS STRING = ""
+TRY
+    PRINT DOT(m, [1, 1])
+CATCH
+    refused = ERRMSG$
+ENDTRY
+Check(INSTR(refused, "DOT") >= 0, "DOT refuses a matrix")
+
+Check(Shown(SELECT(Width@, m)) = "[2, 2]", "SELECT hands a row to an ARRAY parameter")
+Check(Shown(SELECT(Doubled@, m)) = "[[2, 4], [6, 8]]", "SELECT hands a row to a VARIANT parameter")
+
+DIM seen AS STRING = ""
+DIM refused_row AS STRING = ""
+TRY
+    seen = Shown(SELECT(Twice@, m))
+CATCH
+    refused_row = ERRMSG$
+ENDTRY
+DIM refused_pair AS STRING = ""
+TRY
+    seen = Shown(OUTER([1, 2], m, Plus@))
+CATCH
+    refused_pair = ERRMSG$
+ENDTRY
+DIM refused_text AS STRING = ""
+TRY
+    seen = Shown(SELECT(Twice@, ["a"]))
+CATCH
+    refused_text = ERRMSG$
+ENDTRY
+IF OS.FEATURE("INTERPRETER") THEN
+    Check(refused_row = "" AND refused_pair = "" AND refused_text = "", "the interpreter hands the cell as it is")
+ELSE
+    Check(INSTR(refused_row, "not an array") >= 0, "compiled: a DOUBLE parameter refuses a row")
+    Check(INSTR(refused_pair, "not an array") >= 0, "compiled: OUTER with a DOUBLE parameter refuses a row")
+    Check(INSTR(refused_text, "not a text") >= 0, "compiled: a DOUBLE parameter refuses a text")
+ENDIF
+Check(Shown(SELECT(Twice@, [1, 2])) = "[2, 4]", "a DOUBLE parameter stays a number after a text was handed to it")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
