@@ -1,7 +1,8 @@
 ' atomia_live.jdb - Atomia alone on a floor, live, to judge her in motion.
 '
-' Keys: 1 stand, 2 bounce, 3 wave, LEFT and RIGHT turn the camera, UP and
-' DOWN move it near and far, H halftone, S speed lines, G grain, ESCAPE ends.
+' Keys: 1 stand, 2 bounce, 3 wave, 4 dance, 5 spin, 6 jump, LEFT and RIGHT
+' turn the camera, UP and DOWN move it near and far, H halftone, S speed
+' lines, G grain, ESCAPE ends.
 
 OPTION "EXPLICIT"
 IMPORT ATOMIA
@@ -40,6 +41,12 @@ SUB HandleKey(key_data AS VARIANT)
             mood$ = "bounce"
         CASE "3"
             mood$ = "wave"
+        CASE "4"
+            mood$ = "dance"
+        CASE "5"
+            mood$ = "spin"
+        CASE "6"
+            mood$ = "jump"
         CASE "LEFT"
             cam_turn = cam_turn - 12
         CASE "RIGHT"

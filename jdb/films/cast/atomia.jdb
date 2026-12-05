@@ -103,23 +103,24 @@ FUNC Pleats(n_folds AS INTEGER, top_r AS DOUBLE, hem_r AS DOUBLE, deep AS DOUBLE
 ENDFUNC
 
 ' The path of one strand of a tail: from its knot out and down, bent by
-' swing (sideways) and swept back by drift.
-FUNC TailPath(side AS DOUBLE, strand AS INTEGER, swing AS DOUBLE, drift AS DOUBLE) AS ARRAY
+' swing (sideways) and swept back by drift; fan throws it outwards and
+' rise lifts its end.
+FUNC TailPath(side AS DOUBLE, strand AS INTEGER, swing AS DOUBLE, drift AS DOUBLE, fan AS DOUBLE, rise AS DOUBLE) AS ARRAY
     DIM off AS DOUBLE = (strand - 1) * 0.035
     DIM spread AS DOUBLE = 1 + (strand - 1) * 0.05
     DIM knot AS ARRAY = [side * 0.175, 0.335, -0.04]
     DIM ctrl AS ARRAY = [knot[0], knot[1], knot[2], _
         side * (0.27 + off) * spread + swing * 0.02, 0.36, -0.06 + off, _
-        side * (0.34 + off) * spread + swing * 0.06, 0.2, -0.08 + off + drift * 0.03, _
-        side * (0.36 + off * 1.5) * spread + swing * 0.13, -0.15, -0.07 + off + drift * 0.08, _
-        side * (0.38 + off * 2) * spread + swing * 0.2, -0.52, -0.04 + off + drift * 0.14, _
-        side * (0.42 + off * 2.4) * spread + swing * 0.26, -0.88 + strand * 0.05, 0.0 + off + drift * 0.2]
+        side * (0.34 + off + fan * 0.03) * spread + swing * 0.06, 0.2 + rise * 0.02, -0.08 + off + drift * 0.03, _
+        side * (0.36 + off * 1.5 + fan * 0.12) * spread + swing * 0.13, -0.15 + rise * 0.1, -0.07 + off + drift * 0.08, _
+        side * (0.38 + off * 2 + fan * 0.24) * spread + swing * 0.2, -0.52 + rise * 0.24, -0.04 + off + drift * 0.14, _
+        side * (0.42 + off * 2.4 + fan * 0.36) * spread + swing * 0.26, -0.88 + strand * 0.05 + rise * 0.4, 0.0 + off + drift * 0.2]
     RETURN FIGURE3D.SPLINE(ctrl, TAIL_RINGS)
 ENDFUNC
 
-FUNC Strand(side AS DOUBLE, strand AS INTEGER, swing AS DOUBLE, drift AS DOUBLE) AS ARRAY
+FUNC Strand(side AS DOUBLE, strand AS INTEGER, swing AS DOUBLE, drift AS DOUBLE, fan AS DOUBLE, rise AS DOUBLE) AS ARRAY
     DIM widths AS ARRAY = FIGURE3D.TAPER(TAIL_RINGS, 0.085 - ABS(strand - 1) * 0.02, 0.35, 0.4)
-    RETURN FIGURE3D.TUBE(TailPath(side, strand, swing, drift), widths, 0.38, TAIL_SIDES, [side * 0.35, 0, 1])
+    RETURN FIGURE3D.TUBE(TailPath(side, strand, swing, drift, fan, rise), widths, 0.38, TAIL_SIDES, [side * 0.35, 0, 1])
 ENDFUNC
 
 ' The colours of a strand, ring by ring: the hair colour, light at the tip.
@@ -216,7 +217,7 @@ FUNC BuildHead(root AS INTEGER, rig AS MAP, skin_mat AS INTEGER) AS INTEGER
     FOR s = 0 TO 1
         DIM side AS DOUBLE = IIF(s = 0, 1, -1)
         FOR k = 0 TO 2
-            tails[s * 3 + k] = SCENE.CREATE("geometry", {"positions": Strand(side, k, 0, 0), "indices": tube_tris, "colors": tail_tints})
+            tails[s * 3 + k] = SCENE.CREATE("geometry", {"positions": Strand(side, k, 0.0, 0.0, 0.0, 0.0), "indices": tube_tris, "colors": tail_tints})
             Fit(root, tails[s * 3 + k], tail_mat, NO_TURN, WHOLE, NO_TURN)
         NEXT k
         FOR k = 0 TO 5
@@ -356,8 +357,9 @@ EXPORT SUB GAZE(rig AS MAP, to_left AS DOUBLE, up AS DOUBLE)
 ENDSUB
 
 ' The tails at a time: each strand swings a little later than the one
-' before, and all lean against a shove of the head.
-EXPORT SUB SWAY(rig AS MAP, seconds AS DOUBLE, shove AS DOUBLE)
+' before, and all lean against a shove of the head. fan throws them
+' outwards, rise lifts their ends.
+EXPORT SUB SWAY(rig AS MAP, seconds AS DOUBLE, shove AS DOUBLE, fan AS DOUBLE, rise AS DOUBLE)
     DIM tails AS ARRAY = rig{"tails"}
     DIM s AS INTEGER = 0
     DIM k AS INTEGER = 0
@@ -366,18 +368,18 @@ EXPORT SUB SWAY(rig AS MAP, seconds AS DOUBLE, shove AS DOUBLE)
         FOR k = 0 TO 2
             DIM swing AS DOUBLE = SIN(seconds * 2.4 - k * 0.5 - s * 0.7) * 0.6 - shove * 2
             DIM drift AS DOUBLE = SIN(seconds * 1.7 - k * 0.4 + s) * 0.5
-            SCENE.SET(tails[s * 3 + k], "positions", Strand(side, k, swing, drift))
+            SCENE.SET(tails[s * 3 + k], "positions", Strand(side, k, swing, drift + fan * 3, fan, rise + fan * 0.5))
         NEXT k
     NEXT s
 ENDSUB
 
 ' One leg: the hip stands at hip_x, hip_y (seen from the front), the foot
-' stays on its mark, the knee bends to the front. roll is the lean of the
-' hips in degrees.
-SUB PlantLeg(leg AS ARRAY, hip_x AS DOUBLE, hip_y AS DOUBLE, foot_x AS DOUBLE, roll AS DOUBLE)
+' stands at foot_x and foot_up above the floor, the knee bends to the
+' front. roll is the lean of the hips in degrees.
+SUB PlantLeg(leg AS ARRAY, hip_x AS DOUBLE, hip_y AS DOUBLE, foot_x AS DOUBLE, foot_up AS DOUBLE, roll AS DOUBLE)
     DIM r AS DOUBLE = RADIANS(roll)
     DIM vx AS DOUBLE = foot_x - hip_x
-    DIM vy AS DOUBLE = ANKLE_HIGH - hip_y
+    DIM vy AS DOUBLE = ANKLE_HIGH + foot_up - hip_y
     DIM lx AS DOUBLE = COS(r) * vx + SIN(r) * vy
     DIM ly AS DOUBLE = COS(r) * vy - SIN(r) * vx
     DIM d AS DOUBLE = MIN([SQR(lx * lx + ly * ly), THIGH + SHIN - 0.0005])
@@ -390,9 +392,11 @@ SUB PlantLeg(leg AS ARRAY, hip_x AS DOUBLE, hip_y AS DOUBLE, foot_x AS DOUBLE, r
 ENDSUB
 
 ' The whole figure at a time. mood$ is "stand" (she breathes and looks
-' around), "bounce" (two bounces a second, arms swinging) or "wave" (her
-' right arm up and waving). Feet stay on their marks, the skirt and the
-' tails follow late, she blinks.
+' around), "bounce" (two bounces a second, arms swinging), "wave" (her
+' right arm up and waving), "dance" (a step from side to side with one arm
+' up and a wink), "spin" (a turn on one foot every 1.6 s) or "jump" (a
+' crouch, a jump with the arms up and a landing, every 1.4 s). The skirt
+' and the tails follow late, she blinks.
 EXPORT SUB POSE(rig AS MAP, mood$ AS STRING, seconds AS DOUBLE)
     DIM turn AS DOUBLE = 2 * MATH.PI
     DIM beat AS DOUBLE = seconds * 2
@@ -408,6 +412,14 @@ EXPORT SUB POSE(rig AS MAP, mood$ AS STRING, seconds AS DOUBLE)
     DIM nod AS DOUBLE = 0.0
     DIM looks AS MAP = {"smile": 0.4}
     DIM shut AS BOOLEAN = FALSE
+    DIM foot_at AS ARRAY = [-0.065, 0.065]
+    DIM foot_up AS ARRAY = [0.0, 0.0]
+    DIM spin_deg AS DOUBLE = 0.0
+    DIM air_high AS DOUBLE = 0.0
+    DIM chest_twist AS DOUBLE = 0.0
+    DIM tail_fan AS DOUBLE = 0.0
+    DIM tail_rise AS DOUBLE = 0.0
+    DIM s AS INTEGER = 0
     IF mood$ = "bounce" THEN
         dip = 0.008 + 0.07 * (0.5 - 0.5 * COS(beat * turn))
         lean = 0.045 * SIN(beat * MATH.PI)
@@ -429,25 +441,93 @@ EXPORT SUB POSE(rig AS MAP, mood$ AS STRING, seconds AS DOUBLE)
         tilt = 8.0
         looks = {"joy_l": 1, "joy_r": 1, "smile": 1, "open": 0.7}
         shut = TRUE
+    ELSEIF mood$ = "dance" THEN
+        DIM weight AS DOUBLE = SIN(seconds * MATH.PI)
+        dip = 0.012 + 0.035 * (0.5 - 0.5 * COS(beat * turn))
+        lean = 0.06 * weight
+        roll = 6 * weight
+        flare = 0.09 * ABS(COS(seconds * MATH.PI))
+        chest_twist = 14 * weight
+        tilt = 9 * weight
+        nod = 3 * COS(beat * turn)
+        FOR s = 0 TO 1
+            DIM to_side AS DOUBLE = IIF(s = 0, -1, 1) * weight
+            DIM up_share AS DOUBLE = MAX([0.0, to_side])
+            arm_out[s] = 26 - 8 * up_share
+            arm_front[s] = -150 * up_share
+            elbow[s] = -60 + 35 * up_share
+            elbow_out[s] = 0.0
+            foot_up[s] = 0.08 * MAX([0.0, -to_side])
+            foot_at[s] = foot_at[s] + 0.03 * weight * MAX([0.0, -to_side])
+        NEXT s
+        looks = {"smile": 1, "open": 0.2 + 0.2 * COS(beat * turn), "blink_l": CLAMP((weight - 0.55) * 5, 0, 1), "blink_r": 0}
+        shut = TRUE
+    ELSEIF mood$ = "spin" THEN
+        DIM u AS DOUBLE = seconds / 1.6 - INT(seconds / 1.6)
+        DIM spin_rate AS DOUBLE = 0.5 - 0.5 * COS(u * turn)
+        spin_deg = 360 * (u - SIN(u * turn) / turn)
+        dip = 0.004
+        lean = -0.03 * spin_rate
+        flare = 0.2 * spin_rate
+        arm_out = [22 + 60 * spin_rate, 22 + 60 * spin_rate]
+        elbow = [-12.0, -12.0]
+        foot_up[1] = 0.14 * spin_rate
+        foot_at[1] = 0.065 - 0.03 * spin_rate
+        tail_fan = spin_rate
+        tilt = -6 * spin_rate
+        looks = {"smile": 1, "open": 0.5 * spin_rate, "joy_l": spin_rate, "joy_r": spin_rate}
+        shut = TRUE
+    ELSEIF mood$ = "jump" THEN
+        DIM span AS DOUBLE = seconds / 1.4 - INT(seconds / 1.4)
+        DIM part AS DOUBLE = 0.0
+        IF span < 0.25 THEN
+            part = span / 0.25
+            dip = 0.012 + 0.16 * SIN(part * MATH.PI) * part
+            arm_front = [30 * SIN(part * MATH.PI), 30 * SIN(part * MATH.PI)]
+            nod = 8 * SIN(part * MATH.PI)
+            tail_rise = -0.2 * part
+        ELSEIF span < 0.75 THEN
+            part = (span - 0.25) / 0.5
+            DIM top AS DOUBLE = SIN(part * MATH.PI)
+            air_high = 0.3 * 4 * part * (1 - part)
+            dip = 0.012
+            foot_up = [0.13 * top, 0.07 * top]
+            foot_at = [-0.065 - 0.04 * top, 0.065 + 0.04 * top]
+            arm_out = [25 + 125 * SQR(top), 25 + 125 * SQR(top)]
+            elbow_out = [20 * top, 20 * top]
+            flare = 0.2 * MAX([0.0, 2 * part - 1])
+            tail_rise = 0.9 * (2 * part - 1)
+            nod = -6 * top
+            looks = {"smile": 1, "open": 0.8 * top, "joy_l": top, "joy_r": top}
+            shut = TRUE
+        ELSE
+            part = (span - 0.75) / 0.25
+            dip = 0.012 + 0.11 * SIN(part * MATH.PI) * (1 - part)
+            arm_out = [25 + 40 * (1 - part), 25 + 40 * (1 - part)]
+            flare = 0.2 * (1 - part) ^ 2
+            tail_rise = 0.9 * (1 - part) ^ 2
+            nod = 6 * SIN(part * MATH.PI)
+        ENDIF
     ENDIF
 
+    SCENE.SET(rig{"root"}, "position", [0.0, air_high, 0.0])
+    SCENE.SET(rig{"root"}, "rotation", [0.0, spin_deg, 0.0])
     DIM hip_high AS DOUBLE = HIP_HIGH - dip
     SCENE.SET(rig{"hips"}, "position", [lean, hip_high, 0.0])
     SCENE.SET(rig{"hips"}, "rotation", [0.0, 0.0, roll])
-    SCENE.SET(rig{"chest"}, "rotation", [0.0, 0.0, -roll * 0.7])
+    SCENE.SET(rig{"chest"}, "rotation", [0.0, chest_twist, -roll * 0.7])
     SCENE.SET(rig{"neck"}, "rotation", [nod, 0.0, tilt - roll * 0.3])
     SCENE.SET(rig{"skirt"}, "scale", [1 + flare, 1 - flare * 0.5, 0.86 * (1 + flare)])
     SCENE.SET(rig{"skirt"}, "rotation", [0.0, 0.0, -roll * 0.6])
     DIM arms AS ARRAY = rig{"arms"}
     DIM legs AS ARRAY = rig{"legs"}
     DIM r AS DOUBLE = RADIANS(roll)
-    DIM s AS INTEGER = 0
     FOR s = 0 TO 1
         DIM side AS DOUBLE = IIF(s = 0, -1, 1)
         DIM arm AS ARRAY = arms[s]
         SCENE.SET(arm[0], "rotation", [arm_front[s], 0.0, side * arm_out[s]])
         SCENE.SET(arm[1], "rotation", [elbow[s], 0.0, side * elbow_out[s]])
-        PlantLeg(legs[s], lean + COS(r) * side * HIP_WIDE + SIN(r) * 0.03, hip_high + SIN(r) * side * HIP_WIDE - COS(r) * 0.03, side * 0.065, roll)
+        PlantLeg(legs[s], lean + COS(r) * side * HIP_WIDE + SIN(r) * 0.03, hip_high + SIN(r) * side * HIP_WIDE - COS(r) * 0.03, foot_at[s], foot_up[s], roll)
     NEXT s
 
     IF NOT shut THEN
@@ -458,5 +538,5 @@ EXPORT SUB POSE(rig AS MAP, mood$ AS STRING, seconds AS DOUBLE)
     ENDIF
     FACE(rig, looks)
     GAZE(rig, 0.04 * SIN(seconds * 0.7), 0.015 * SIN(seconds * 0.45))
-    SWAY(rig, seconds, lean * 6)
+    SWAY(rig, seconds, lean * 6, tail_fan, tail_rise)
 ENDSUB
