@@ -90,8 +90,8 @@ std::string uri_of(const std::string& generic_path) {
 
 struct GeometryRefs {
     bool drawn = false;
-    size_t position = 0, normal = 0, uv = 0, index = 0;
-    bool has_normal = false, has_uv = false;
+    size_t position = 0, normal = 0, uv = 0, color = 0, index = 0;
+    bool has_normal = false, has_uv = false, has_color = false;
 };
 
 struct Writer {
@@ -169,6 +169,15 @@ struct Writer {
                                     ", \"type\": \"VEC2\"}");
                 refs.uv = accessors.size() - 1;
                 refs.has_uv = true;
+            }
+            if (held.kind == Kind::Geometry && s.colors.size() == n * 3) {
+                at = bin.size();
+                for (size_t i = 0; i < n * 3; i++) put_f32(bin, s.colors[i]);
+                accessors.push_back("{\"bufferView\": " + std::to_string(view(at, n * 12, 34962)) +
+                                    ", \"componentType\": 5126, \"count\": " + std::to_string(n) +
+                                    ", \"type\": \"VEC3\"}");
+                refs.color = accessors.size() - 1;
+                refs.has_color = true;
             }
             at = bin.size();
             const size_t n_index = s.indices.size() - s.indices.size() % 3;
@@ -292,6 +301,7 @@ struct Writer {
         std::string out = "{\"primitives\": [{\"attributes\": {\"POSITION\": " + std::to_string(refs.position);
         if (refs.has_normal) out += ", \"NORMAL\": " + std::to_string(refs.normal);
         if (refs.has_uv) out += ", \"TEXCOORD_0\": " + std::to_string(refs.uv);
+        if (refs.has_color) out += ", \"COLOR_0\": " + std::to_string(refs.color);
         out += "}, \"indices\": " + std::to_string(refs.index) + ", \"mode\": 4";
         if (material_handle != 0) out += ", \"material\": " + std::to_string(material(material_handle));
         out += "}]";
@@ -792,6 +802,20 @@ struct Reader {
             std::vector<double> v = floats(uvs, 2, "TEXCOORD_0");
             for (size_t i = 1; i < v.size(); i += 2) v[i] = 1.0 - v[i];
             put(h, "uvs", v);
+        }
+        const cgltf_accessor* colors = attribute(p, cgltf_attribute_type_color);
+        if (colors && (colors->type == cgltf_type_vec3 || colors->type == cgltf_type_vec4) && colors->count == positions->count) {
+            check(colors, kMostVertices, "COLOR_0");
+            const size_t per = colors->type == cgltf_type_vec4 ? 4 : 3;
+            const std::vector<double> read = floats(colors, per, "COLOR_0");
+            std::vector<double> v;
+            v.reserve(read.size() / per * 3);
+            for (size_t i = 0; i + per <= read.size(); i += per)
+                for (size_t c = 0; c < 3; c++) {
+                    const double part = read[i + c];
+                    v.push_back(std::isfinite(part) ? std::min(std::max(part, 0.0), 1.0) * 255.0 : 255.0);
+                }
+            put(h, "colors", v);
         }
         std::vector<double> indices;
         if (p.indices) {

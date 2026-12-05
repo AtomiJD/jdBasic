@@ -1,0 +1,118 @@
+' Blending demo - hills coloured by their height through the colours of the
+' vertices, cones of light that add to the picture, and panes of stained
+' glass that multiply with what is behind them.
+' Left and Right turn the camera, ESC ends it.
+' Needs a build with GFX OPENGL.
+
+GL.WINDOW(1100, 700, "SCENE - blending and vertex colours")
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [24, 30, 52], "fog": "linear", "fogcolor": [24, 30, 52], "fognear": 30, "fogfar": 80})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 45, "position": [0, 12, 26]})
+SCENE.SET(eye, "lookat", [0, 1.5, 0])
+SCENE.SET(eye, "bloom", 0.5)
+SCENE.SET(eye, "tonemap", "aces")
+
+SCENE.ADD(world, SCENE.CREATE("directional", {"position": [6, 10, 4], "intensity": 0.9, "color": [255, 240, 220]}))
+SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [120, 140, 200], "groundcolor": [40, 36, 30], "intensity": 0.5}))
+
+' The hills: a grid of n x n vertices, each with a height and a colour.
+DIM n AS INTEGER = 90
+DIM places AS ARRAY = []
+DIM tints AS ARRAY = []
+DIM corners AS ARRAY = []
+DIM row AS INTEGER = 0
+DIM col AS INTEGER = 0
+FOR row = 0 TO n - 1
+    FOR col = 0 TO n - 1
+        DIM gx AS DOUBLE = (col / (n - 1) - 0.5) * 40
+        DIM gz AS DOUBLE = (row / (n - 1) - 0.5) * 40
+        DIM high AS DOUBLE = 1.6 * SIN(gx * 0.32) * COS(gz * 0.27) + 0.8 * SIN(gx * 0.9 + gz * 0.6) + 1.2
+        places = APPEND(places, gx)
+        places = APPEND(places, high)
+        places = APPEND(places, gz)
+        DIM part AS DOUBLE = CLAMP(high / 3.6, 0, 1)
+        IF part < 0.25 THEN
+            tints = APPEND(tints, 60)
+            tints = APPEND(tints, 110 + 200 * part)
+            tints = APPEND(tints, 190 - 300 * part)
+        ELSEIF part < 0.7 THEN
+            tints = APPEND(tints, 70 + 180 * (part - 0.25))
+            tints = APPEND(tints, 160 - 60 * (part - 0.25))
+            tints = APPEND(tints, 70)
+        ELSE
+            tints = APPEND(tints, 150 + 350 * (part - 0.7))
+            tints = APPEND(tints, 135 + 400 * (part - 0.7))
+            tints = APPEND(tints, 120 + 450 * (part - 0.7))
+        ENDIF
+    NEXT col
+NEXT row
+FOR row = 0 TO n - 2
+    FOR col = 0 TO n - 2
+        DIM first AS INTEGER = row * n + col
+        corners = APPEND(corners, first)
+        corners = APPEND(corners, first + n)
+        corners = APPEND(corners, first + 1)
+        corners = APPEND(corners, first + 1)
+        corners = APPEND(corners, first + n)
+        corners = APPEND(corners, first + n + 1)
+    NEXT col
+NEXT row
+DIM hills AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("geometry", {"positions": places, "colors": tints, "indices": corners}), "material": SCENE.CREATE("lambert", {"color": [255, 255, 255]})})
+SCENE.ADD(world, hills)
+
+' Cones of light: additive, without depth, brighter than 255 so they bloom.
+DIM cones AS ARRAY = []
+DIM cone_tints AS ARRAY = [[255, 120, 60], [80, 200, 255], [200, 110, 255], [140, 255, 120]]
+DIM k AS INTEGER = 0
+FOR k = 0 TO 3
+    DIM glow AS INTEGER = SCENE.CREATE("basic", {"color": cone_tints[k], "opacity": 0.22, "blending": "additive"})
+    DIM cone AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.1, "radiusbottom": 2.2, "height": 9, "radialsegments": 40, "open": TRUE}), "material": glow})
+    SCENE.SET(cone, "position", [-9 + 6 * k, 6, -2])
+    SCENE.ADD(world, cone)
+    cones = APPEND(cones, cone)
+NEXT k
+
+' Stained glass: each pane multiplies with what is seen through it.
+DIM pane_tints AS ARRAY = [[255, 90, 90], [255, 220, 90], [90, 230, 140], [90, 150, 255], [230, 110, 255]]
+FOR k = 0 TO 4
+    DIM glass AS INTEGER = SCENE.CREATE("basic", {"color": pane_tints[k], "opacity": 0.85, "blending": "multiply"})
+    DIM pane AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 1.5, "height": 3, "depth": 0.05}), "material": glass})
+    SCENE.SET(pane, "position", [-3.4 + 1.7 * k, 4.2, 9])
+    SCENE.ADD(world, pane)
+NEXT k
+
+DIM running AS BOOLEAN = TRUE
+DIM turn AS DOUBLE = 0
+DIM turning AS DOUBLE = 5
+
+SUB OnKey(ev)
+    DIM name$ AS STRING = UCASE$(ev{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "LEFT" THEN turning = turning - 5
+    IF name$ = "RIGHT" THEN turning = turning + 5
+ENDSUB
+
+SUB OnQuit(ev)
+    running = FALSE
+ENDSUB
+
+ON "KEYDOWN" CALL OnKey@
+ON "QUIT" CALL OnQuit@
+
+DIM last_ms AS DOUBLE = TICK()
+DO
+    DIM now_ms AS DOUBLE = TICK()
+    turn = turn + turning * (now_ms - last_ms) / 1000
+    last_ms = now_ms
+    DIM now_s AS DOUBLE = SCENE.TIME()
+    FOR k = 0 TO 3
+        SCENE.SET(cones[k], "rotation", [12 * SIN(now_s * 0.7 + k), 0, 14 * COS(now_s * 0.5 + k * 1.3)])
+    NEXT k
+    SCENE.SET(eye, "position", [26 * SIN(RADIANS(turn)), 12, 26 * COS(RADIANS(turn))])
+    SCENE.SET(eye, "lookat", [0, 1.5, 0])
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    SLEEP 4
+LOOP WHILE running
+
+GL.CLOSE()

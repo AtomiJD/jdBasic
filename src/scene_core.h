@@ -19,6 +19,7 @@ struct Shape {
     std::vector<double> positions;  // 3 per vertex
     std::vector<float> normals;     // 3 per vertex
     std::vector<float> uvs;         // 2 per vertex
+    std::vector<float> colors;      // 3 per vertex as parts of 1, or none
     std::vector<uint32_t> indices;  // 3 per triangle
     bool has_bounds = false;        // false without a vertex at a finite place
     double lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
@@ -80,7 +81,7 @@ struct Object {
     // Torus: around the tube, then along the ring.
     int segments_a = 1, segments_b = 1;
     bool open = false;
-    std::vector<double> positions, normals, uvs;
+    std::vector<double> positions, normals, uvs, colors;
     std::vector<uint32_t> indices;
     // Counts the changes of a geometry, so the backend knows a stale buffer.
     uint64_t revision = 0;
@@ -95,7 +96,8 @@ struct Object {
     double specular[3] = {17, 17, 17};
     double shininess = 30, metalness = 0, roughness = 1, emissiveintensity = 1;
     MapSlot maps[kMapSlots];
-    double normalscale = 1, opacity = 1;
+    double normalscale = 1, opacity = 1, alphatest = 0;
+    int blend = 0;  // 0 normal, 1 additive, 2 multiply
     bool transparent = false;
     bool frustumculled = true;
     bool castshadow = false, receiveshadow = false;

@@ -172,6 +172,9 @@ void build_own(const Object& o, Shape& s) {
         s.indices.resize(n / 3 * 3);
         for (size_t i = 0; i < s.indices.size(); i++) s.indices[i] = (uint32_t)i;
     }
+    s.colors.clear();
+    if (n > 0 && o.colors.size() == n * 3)
+        for (double c : o.colors) s.colors.push_back((float)(c / 255.0));
     if (o.uvs.size() == n * 2) s.uvs.assign(o.uvs.begin(), o.uvs.end());
     else s.uvs.assign(n * 2, 0.0f);
     if (o.normals.size() == n * 3) {

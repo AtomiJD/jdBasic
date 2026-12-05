@@ -150,6 +150,7 @@ struct GlFunctions {
     void   (APIENTRY *SamplerParameteri)(GLuint, GLenum, GLint);
     void   (APIENTRY *BlendFuncSeparate)(GLenum, GLenum, GLenum, GLenum);
     void   (APIENTRY *Uniform1fv)(GLint, GLsizei, const GLfloat*);
+    void   (APIENTRY *Uniform1f)(GLint, GLfloat);
     void   (APIENTRY *BufferSubData)(GLenum, BufferSize, BufferSize, const void*);
     void   (APIENTRY *VertexAttribDivisor)(GLuint, GLuint);
     void   (APIENTRY *DrawArraysInstanced)(GLenum, GLint, GLsizei, GLsizei);
@@ -167,6 +168,7 @@ struct GpuGeometry {
     GLuint vao = 0, vbo = 0;
     GLsizei vertex_count = 0;
     uint64_t revision = 0;
+    bool colored = false;
 };
 
 // The instances of one mesh as a buffer of kInstanceFloats floats for each.
@@ -199,7 +201,7 @@ struct LitProgram {
     GLint u_mvp = -1, u_world = -1, u_world_normal_matrix = -1, u_color = -1, u_emissive = -1, u_specular = -1;
     GLint u_params = -1, u_camera = -1, u_ambient = -1, u_hemi_sky = -1, u_hemi_ground = -1;
     GLint u_sampler[kMapSlots] = {-1, -1, -1, -1, -1}, u_uv[kMapSlots] = {-1, -1, -1, -1, -1};
-    GLint u_alpha = -1, u_fog = -1, u_fog_color = -1, u_depth_row = -1, u_normal_scale = -1, u_instanced = -1;
+    GLint u_alpha = -1, u_fog = -1, u_fog_color = -1, u_depth_row = -1, u_normal_scale = -1, u_instanced = -1, u_blend = -1;
     uint64_t last_frame = 0;  // the drawing that last used it
     GLint u_dir_to_light = -1, u_dir_color = -1, u_point_place = -1, u_point_color = -1, u_point_range = -1;
     GLint u_spot_place = -1, u_spot_along = -1, u_spot_color = -1, u_spot_range = -1, u_spot_cone = -1;
@@ -249,7 +251,7 @@ struct Context {
     GLuint program = 0;
     GLint u_mvp = -1, u_normal_matrix = -1, u_world_normal_matrix = -1, u_mode = -1, u_color = -1;
     GLint u_map = -1, u_has_map = -1, u_map_uv = -1, u_alpha = -1, u_fog = -1, u_fog_color = -1, u_depth_row = -1;
-    GLint u_instanced = -1;
+    GLint u_instanced = -1, u_blend = -1;
     std::unordered_map<uint32_t, LitProgram> lit;
     std::unordered_map<int64_t, GpuGeometry> geometries;
     std::unordered_map<std::string, GpuTexture> textures;
@@ -296,6 +298,7 @@ const char* kVertexShader =
     "layout(location = 4) in vec4 aRow1;\n"
     "layout(location = 5) in vec4 aRow2;\n"
     "layout(location = 6) in vec3 aTint;\n"
+    "layout(location = 7) in vec3 aColor;\n"
     "uniform vec4 uInstanced;\n"
     "out vec3 vTint;\n"
     "void main() {\n"
@@ -309,6 +312,7 @@ const char* kVertexShader =
     "                      dot(cross(aRow0.xyz, aRow1.xyz), aNormal));\n"
     "        if (uInstanced.y > 0.5) vTint = aTint;\n"
     "    }\n"
+    "    if (uInstanced.z > 0.5) vTint *= aColor;\n"
     "    vNormal = uNormalMatrix * normal;\n"
     "    vWorldNormal = uWorldNormalMatrix * normal;\n"
     "    vUv = aUv;\n"
@@ -327,6 +331,7 @@ const char* kFragmentShader =
     "in vec2 vUv;\n"
     "in vec3 vCorner;\n"
     "in vec3 vTint;\n"
+    "uniform float uBlend;\n"
     "uniform int uMode;\n"
     "uniform vec3 uColor;\n"
     "uniform sampler2D uMap;\n"
@@ -416,13 +421,18 @@ const char* kFragmentShader =
     "    } else {\n"
     "        vec3 base = uColor * vTint;\n"
     "        float alpha = uAlpha.x;\n"
+    "        float cover = uAlpha.w;\n"
     "        if (uHasMap == 1) {\n"
     "            vec4 texel = texture(uMap, vUv * uMapUv.xy + uMapUv.zw);\n"
     "            base *= texel.rgb;\n"
+    "            cover *= texel.a;\n"
     "            alpha *= mix(1.0, texel.a, uAlpha.y);\n"
     "        }\n"
-    "        if (alpha < uAlpha.z) discard;\n"
-    "        fragColor = vec4(mix(base, uFogColor, fogShare(vDepth)), alpha);\n"
+    "        if (cover < uAlpha.z) discard;\n"
+    "        float fogged = fogShare(vDepth);\n"
+    "        if (uBlend > 1.5) fragColor = vec4(mix(mix(vec3(1.0), base, alpha), vec3(1.0), fogged), 1.0);\n"
+    "        else if (uBlend > 0.5) fragColor = vec4(base * (1.0 - fogged), alpha);\n"
+    "        else fragColor = vec4(mix(base, uFogColor, fogged), alpha);\n"
     "    }\n"
     "}\n";
 
@@ -446,7 +456,7 @@ void load_functions(const char* fn) {
     LOAD(GenRenderbuffers) LOAD(DeleteRenderbuffers) LOAD(BindRenderbuffer)
     LOAD(RenderbufferStorage) LOAD(FramebufferRenderbuffer) LOAD(CheckFramebufferStatus)
     LOAD(ActiveTexture) LOAD(GenSamplers) LOAD(BindSampler) LOAD(SamplerParameteri) LOAD(BlendFuncSeparate)
-    LOAD(Uniform1fv) LOAD(FramebufferTexture2D)
+    LOAD(Uniform1fv) LOAD(Uniform1f) LOAD(FramebufferTexture2D)
     LOAD(BufferSubData) LOAD(VertexAttribDivisor) LOAD(DrawArraysInstanced) LOAD(DisableVertexAttribArray)
     #undef LOAD
     #define LOAD_IF_THERE(name) gl.name = (decltype(gl.name))SDL_GL_GetProcAddress("gl" #name);
@@ -542,6 +552,7 @@ void build_program(const char* fn) {
     g_context.u_fog_color = gl.GetUniformLocation(program, "uFogColor");
     g_context.u_depth_row = gl.GetUniformLocation(program, "uDepthRow");
     g_context.u_instanced = gl.GetUniformLocation(program, "uInstanced");
+    g_context.u_blend = gl.GetUniformLocation(program, "uBlend");
 }
 
 bool g_keep_video = false;
@@ -621,11 +632,13 @@ const int kVertexFloats = 8;
 // wireframe view tells the corners of a triangle apart by gl_VertexID.
 std::vector<float> corner_data(const Shape& shape) {
     std::vector<float> out;
-    out.reserve(shape.indices.size() * kVertexFloats);
+    const bool colored = shape.colors.size() == shape.positions.size() && !shape.colors.empty();
+    out.reserve(shape.indices.size() * (kVertexFloats + (colored ? 3 : 0)));
     for (uint32_t i : shape.indices) {
         for (int axis = 0; axis < 3; axis++) out.push_back((float)shape.positions[i * 3 + axis]);
         out.insert(out.end(), &shape.normals[i * 3], &shape.normals[i * 3] + 3);
         out.insert(out.end(), &shape.uvs[i * 2], &shape.uvs[i * 2] + 2);
+        if (colored) out.insert(out.end(), &shape.colors[i * 3], &shape.colors[i * 3] + 3);
     }
     return out;
 }
@@ -640,20 +653,27 @@ GpuGeometry& gpu_geometry(int64_t handle, const Object& geometry) {
     GpuGeometry& g = g_context.geometries[handle];
     if (g.vao != 0 && g.revision == geometry.revision) return g;
     delete_geometry(g);
-    std::vector<float> data = corner_data(shape_of(geometry));
+    const Shape& shape = shape_of(geometry);
+    std::vector<float> data = corner_data(shape);
+    g.colored = shape.colors.size() == shape.positions.size() && !shape.colors.empty();
+    const int floats = kVertexFloats + (g.colored ? 3 : 0);
     gl.GenVertexArrays(1, &g.vao);
     gl.BindVertexArray(g.vao);
     gl.GenBuffers(1, &g.vbo);
     gl.BindBuffer(GL_ARRAY_BUFFER, g.vbo);
     gl.BufferData(GL_ARRAY_BUFFER, (BufferSize)(data.size() * sizeof(float)), data.data(), GL_STATIC_DRAW);
-    const GLsizei stride = kVertexFloats * sizeof(float);
+    const GLsizei stride = floats * sizeof(float);
     gl.VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (const void*)0);
     gl.EnableVertexAttribArray(0);
     gl.VertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (const void*)(3 * sizeof(float)));
     gl.EnableVertexAttribArray(1);
     gl.VertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (const void*)(6 * sizeof(float)));
     gl.EnableVertexAttribArray(2);
-    g.vertex_count = (GLsizei)(data.size() / kVertexFloats);
+    if (g.colored) {
+        gl.VertexAttribPointer(7, 3, GL_FLOAT, GL_FALSE, stride, (const void*)(8 * sizeof(float)));
+        gl.EnableVertexAttribArray(7);
+    }
+    g.vertex_count = (GLsizei)(data.size() / floats);
     g.revision = geometry.revision;
     return g;
 }
@@ -1043,6 +1063,7 @@ const char* kLitVertexShader =
     "layout(location = 4) in vec4 aRow1;\n"
     "layout(location = 5) in vec4 aRow2;\n"
     "layout(location = 6) in vec3 aTint;\n"
+    "layout(location = 7) in vec3 aColor;\n"
     "uniform vec4 uInstanced;\n"
     "out vec3 vTint;\n"
     "void main() {\n"
@@ -1056,6 +1077,7 @@ const char* kLitVertexShader =
     "                      dot(cross(aRow0.xyz, aRow1.xyz), aNormal));\n"
     "        if (uInstanced.y > 0.5) vTint = aTint;\n"
     "    }\n"
+    "    if (uInstanced.z > 0.5) vTint *= aColor;\n"
     "    vWorldNormal = uWorldNormalMatrix * normal;\n"
     "    vWorldPlace = (uWorld * vec4(place, 1.0)).xyz;\n"
     "    vDepth = dot(uDepthRow, vec4(place, 1.0));\n"
@@ -1072,6 +1094,7 @@ const char* kLitFragmentShader =
     "in vec3 vWorldPlace;\n"
     "in vec2 vUv;\n"
     "in vec3 vTint;\n"
+    "uniform float uBlend;\n"
     "uniform vec3 uColor;\n"
     "uniform vec3 uEmissive;\n"
     "uniform float uMost;\n"
@@ -1228,9 +1251,11 @@ const char* kLitFragmentShader =
     "void main() {\n"
     "    vec3 base = uColor * vTint;\n"
     "    float alpha = uAlpha.x;\n"
+    "    float cover = uAlpha.w;\n"
     "#if HAS_MAP\n"
     "    vec4 texel = texture(uMap, vUv * uMapUv.xy + uMapUv.zw);\n"
     "    base *= texel.rgb;\n"
+    "    cover *= texel.a;\n"
     "    alpha *= mix(1.0, texel.a, uAlpha.y);\n"
     "#endif\n"
     "    gNormal = normalize(vWorldNormal);\n"
@@ -1305,8 +1330,11 @@ const char* kLitFragmentShader =
     "    glow *= texture(uEmissiveMap, vUv * uEmissiveUv.xy + uEmissiveUv.zw).rgb;\n"
     "#endif\n"
     "    vec3 shown = min(base * gMatt + gMirrored + glow, vec3(uMost));\n"
-    "    if (alpha < uAlpha.z) discard;\n"
-    "    fragColor = vec4(mix(shown, uFogColor, fogShare(vDepth)), alpha);\n"
+    "    if (cover < uAlpha.z) discard;\n"
+    "    float fogged = fogShare(vDepth);\n"
+    "    if (uBlend > 1.5) fragColor = vec4(mix(mix(vec3(1.0), shown, alpha), vec3(1.0), fogged), 1.0);\n"
+    "    else if (uBlend > 0.5) fragColor = vec4(shown * (1.0 - fogged), alpha);\n"
+    "    else fragColor = vec4(mix(shown, uFogColor, fogged), alpha);\n"
     "}\n";
 
 // The program for one material kind, a map or none, and the numbers of lights.
@@ -1338,7 +1366,7 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
     }
     p.id = id;
     #define AT(field, name) p.field = gl.GetUniformLocation(id, name);
-    AT(u_instanced, "uInstanced")
+    AT(u_instanced, "uInstanced") AT(u_blend, "uBlend")
     AT(u_mvp, "uMvp") AT(u_world, "uWorld") AT(u_world_normal_matrix, "uWorldNormalMatrix")
     AT(u_color, "uColor") AT(u_emissive, "uEmissive") AT(u_specular, "uSpecular") AT(u_params, "uParams")
     AT(u_camera, "uCamera") AT(u_sampler[ColorMap], "uMap") AT(u_ambient, "uAmbient")
@@ -1434,7 +1462,7 @@ int64_t draw_copies(GLint u_instanced, int64_t handle, const Object& mesh, const
         return 0;
     }
     const GpuInstances* many = gpu_instances(handle, mesh);
-    gl.Uniform4f(u_instanced, many ? 1.0f : 0.0f, many && many->tinted ? 1.0f : 0.0f, 0, 0);
+    gl.Uniform4f(u_instanced, many ? 1.0f : 0.0f, many && many->tinted ? 1.0f : 0.0f, g.colored ? 1.0f : 0.0f, 0);
     gl.BindVertexArray(g.vao);
     if (!many) {
         glDrawArrays(GL_TRIANGLES, 0, g.vertex_count);
@@ -1529,7 +1557,7 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
     gl.ActiveTexture(GL_TEXTURE0);
 
     const bool surface = as_material && material->kind != Kind::Normal;
-    const bool see_through = surface && material->transparent;
+    const bool see_through = surface && (material->transparent || material->blend != 0);
     const bool foggy = surface && g_fog.mode != 0;
     const GLfloat depth_row[4] = {-(GLfloat)model_view[2], -(GLfloat)model_view[6], -(GLfloat)model_view[10],
                                   -(GLfloat)model_view[14]};
@@ -1537,7 +1565,7 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
     LitProgram* lit = lit_kind ? &lit_program(material->kind, bound, g_drawing_fn) : nullptr;
     use_program(lit ? lit->id : g_context.program);
     GLint u_map = g_context.u_map, u_map_uv = g_context.u_map_uv, u_alpha = g_context.u_alpha;
-    GLint u_instanced = g_context.u_instanced;
+    GLint u_instanced = g_context.u_instanced, u_blend = g_context.u_blend;
     GLint u_fog = g_context.u_fog, u_fog_color = g_context.u_fog_color, u_depth_row = g_context.u_depth_row;
     GLint u_color = g_context.u_color;
     if (lit) {
@@ -1566,6 +1594,7 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
         }
         u_map = lit->u_sampler[ColorMap]; u_map_uv = lit->u_uv[ColorMap]; u_alpha = lit->u_alpha;
         u_instanced = lit->u_instanced;
+        u_blend = lit->u_blend;
         u_fog = lit->u_fog; u_fog_color = lit->u_fog_color; u_depth_row = lit->u_depth_row;
         u_color = lit->u_color;
     } else {
@@ -1580,7 +1609,9 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
         gl.Uniform4f(u_map_uv, uv[0][0], uv[0][1], uv[0][2], uv[0][3]);
     }
     gl.Uniform3f(u_color, color[0], color[1], color[2]);
-    gl.Uniform4f(u_alpha, see_through ? (GLfloat)material->opacity : 1.0f, see_through ? 1.0f : 0.0f, g_cut, 0);
+    gl.Uniform4f(u_alpha, see_through ? (GLfloat)material->opacity : 1.0f, see_through ? 1.0f : 0.0f,
+                 surface ? std::max(g_cut, (GLfloat)material->alphatest) : 0.0f, (GLfloat)material->opacity);
+    gl.Uniform1f(u_blend, see_through ? (GLfloat)material->blend : 0.0f);
     gl.Uniform4f(u_fog, foggy ? (GLfloat)g_fog.mode : 0.0f, g_fog.from, g_fog.to, g_fog.density);
     gl.Uniform3f(u_fog_color, g_fog.color[0], g_fog.color[1], g_fog.color[2]);
     gl.Uniform4f(u_depth_row, depth_row[0], depth_row[1], depth_row[2], depth_row[3]);
@@ -1952,6 +1983,30 @@ void make_shadows(int64_t root) {
                 GLfloat mvp_f[16];
                 for (int i = 0; i < 16; i++) mvp_f[i] = (GLfloat)mvp[i];
                 gl.UniformMatrix4fv(g_context.u_mvp, 1, GL_FALSE, mvp_f);
+                // A caster with an alpha test throws the shadow of what the test leaves.
+                const Object* cover = find(c.mesh->material);
+                bool cut = false;
+                if (cover && cover->alphatest > 0 && cover->kind != Kind::Normal) {
+                    const Lookup look = lookup_of(*cover, ColorMap);
+                    GLfloat seen = 1.0f;
+                    if (!look.file.empty()) {
+                        gl.ActiveTexture(GL_TEXTURE0);
+                        GpuTexture& texture = gpu_texture(look);
+                        texture.last_frame = g_frame;
+                        if (texture.id) {
+                            glBindTexture(GL_TEXTURE_2D, texture.id);
+                            gl.BindSampler(0, sampler_of(look, texture));
+                            gl.Uniform1i(g_context.u_map, 0);
+                            gl.Uniform4f(g_context.u_map_uv, (GLfloat)look.repeat[0], (GLfloat)look.repeat[1],
+                                         (GLfloat)look.offset[0], (GLfloat)look.offset[1]);
+                            cut = true;
+                        }
+                    }
+                    gl.Uniform4f(g_context.u_alpha, seen, 0.0f, (GLfloat)cover->alphatest, (GLfloat)cover->opacity);
+                } else {
+                    gl.Uniform4f(g_context.u_alpha, 1.0f, 0.0f, 0.0f, 1.0f);
+                }
+                gl.Uniform1i(g_context.u_has_map, cut ? 1 : 0);
                 if (draw_copies(g_context.u_instanced, c.node, *c.mesh, g) > 0) g_stats.shadow_calls++;
             }
             for (int i = 0; i < 16; i++) g_shadows.matrix[at * 16 + i] = (GLfloat)both[i];
@@ -2328,7 +2383,7 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
                     item.depth = -(view[2] * at.world[12] + view[6] * at.world[13] + view[10] * at.world[14] + view[14]);
                     const Object* material = find(node->material);
                     item.see_through = mode == View::Materials && material && material->kind != Kind::Normal &&
-                                       material->transparent;
+                                       (material->transparent || material->blend != 0);
                     (item.see_through ? glassy : solid).push_back(item);
                 }
             } else if (node->kind == Kind::Emitter && mode == View::Materials) {
@@ -2359,8 +2414,16 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
             glEnable(GL_BLEND);
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
             glDepthMask(GL_FALSE);
-            for (const Item& item : glassy)
-                if (const Object* mesh = find(item.handle)) draw_mesh(item.handle, *mesh, item.world, view, projection, mode);
+            for (const Item& item : glassy) {
+                const Object* mesh = find(item.handle);
+                const Object* material = mesh ? find(mesh->material) : nullptr;
+                if (!material) continue;
+                if (material->blend == 1) gl.BlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+                else if (material->blend == 2) gl.BlendFuncSeparate(GL_ZERO, GL_SRC_COLOR, GL_ZERO, GL_ONE);
+                else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                draw_mesh(item.handle, *mesh, item.world, view, projection, mode);
+            }
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         }
         if (!emitters.empty()) {
             glEnable(GL_BLEND);
@@ -2377,8 +2440,11 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
             glDepthMask(GL_TRUE);
             glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
             g_cut = 0.5f;
-            for (const Item& item : glassy)
-                if (const Object* mesh = find(item.handle)) draw_mesh(item.handle, *mesh, item.world, view, projection, mode);
+            for (const Item& item : glassy) {
+                const Object* mesh = find(item.handle);
+                const Object* material = mesh ? find(mesh->material) : nullptr;
+                if (material && material->blend == 0) draw_mesh(item.handle, *mesh, item.world, view, projection, mode);
+            }
             g_cut = 0.0f;
             glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
             const std::vector<std::string> warnings = g_stats.warnings;

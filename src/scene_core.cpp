@@ -43,7 +43,7 @@ bool one_of(const std::string& p, std::initializer_list<const char*> names) {
 
 // What every lit material has beyond its own row.
 bool lit_extra(const std::string& p) {
-    return one_of(p, {"opacity", "transparent", "emissiveintensity", "emissivemap", "normalmap", "normalscale"});
+    return one_of(p, {"opacity", "transparent", "blending", "alphatest", "emissiveintensity", "emissivemap", "normalmap", "normalscale"});
 }
 
 Access access_of(Kind k, const std::string& p) {
@@ -111,7 +111,7 @@ Access access_of(Kind k, const std::string& p) {
             if (one_of(p, {"radius", "tube", "radialsegments", "tubularsegments"})) return Access::ReadWrite;
             break;
         case Kind::Geometry:
-            if (one_of(p, {"positions", "normals", "uvs", "indices"})) return Access::ReadWrite;
+            if (one_of(p, {"positions", "normals", "uvs", "colors", "indices"})) return Access::ReadWrite;
             break;
         case Kind::Scene:
             if (one_of(p, {"background", "view", "fog", "fogcolor", "fognear", "fogfar", "fogdensity"}))
@@ -137,7 +137,7 @@ Access access_of(Kind k, const std::string& p) {
             if (one_of(p, {"width", "height", "depth"})) return Access::ReadWrite;
             break;
         case Kind::Basic:
-            if (one_of(p, {"color", "map", "opacity", "transparent"})) return Access::ReadWrite;
+            if (one_of(p, {"color", "map", "opacity", "transparent", "blending", "alphatest"})) return Access::ReadWrite;
             break;
         default:
             break;
@@ -476,8 +476,14 @@ void set_own_array(Object& o, const std::string& p, const Prop& v, const char* f
     if (p == "positions") {
         if (n % 3 != 0) fail(fn, quoted(p) + " needs 3 numbers for each vertex, got " + std::to_string(n));
         if (n / 3 > kMostVertices) fail(fn, "a geometry holds at most " + std::to_string(kMostVertices) + " vertices");
-        if (n / 3 != vertices) { o.normals.clear(); o.uvs.clear(); o.indices.clear(); }
+        if (n / 3 != vertices) { o.normals.clear(); o.uvs.clear(); o.colors.clear(); o.indices.clear(); }
         o.positions = v.vector;
+    } else if (p == "colors") {
+        if (n != 0 && n != vertices * 3)
+            fail(fn, quoted(p) + " needs 3 numbers for each of the " + std::to_string(vertices) + " vertices, got " + std::to_string(n));
+        for (double d : v.vector)
+            if (!(d >= 0 && d <= 255)) fail(fn, quoted(p) + " needs colours from 0 to 255");
+        o.colors = v.vector;
     } else if (p == "normals" || p == "uvs") {
         const size_t each = p == "normals" ? 3 : 2;
         if (n != 0 && n != vertices * each)
@@ -526,6 +532,7 @@ Prop get_geometry(Object& o, const std::string& p) {
     if (p == "positions") return vector_out(o.positions.data(), o.positions.size());
     if (p == "normals")   return vector_out(o.normals.data(), o.normals.size());
     if (p == "uvs")       return vector_out(o.uvs.data(), o.uvs.size());
+    if (p == "colors")    return vector_out(o.colors.data(), o.colors.size());
     if (p == "indices") {
         Prop r; r.type = Prop::Vector; r.vector.assign(o.indices.begin(), o.indices.end()); return r;
     }
@@ -559,6 +566,7 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "metalness") { out = {&Object::metalness, 0, 1, false}; return true; }
     if (p == "roughness") { out = {&Object::roughness, 0, 1, false}; return true; }
     if (p == "opacity")   { out = {&Object::opacity, 0, 1, false}; return true; }
+    if (p == "alphatest") { out = {&Object::alphatest, 0, 1, false}; return true; }
     if (p == "fogdensity") { out = {&Object::fogdensity, 0, none, false}; return true; }
     if (p == "shadowbias") { out = {&Object::shadowbias, 0, 1, false}; return true; }
     if (p == "shadowsoft") { out = {&Object::shadowsoft, 0, 8, false}; return true; }
@@ -766,6 +774,12 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     if (slot_of(p) >= 0) { set_map(o, slot_of(p), p, v, fn); return; }
     if (o.kind == Kind::Texture) { set_texture(o, p, v, fn); return; }
     if (p == "transparent")   { o.transparent = bool_in(v, p, fn); return; }
+    if (p == "blending") {
+        if (v.type != Prop::Text || (v.text != "normal" && v.text != "additive" && v.text != "multiply"))
+            fail(fn, quoted(p) + " needs \"normal\", \"additive\" or \"multiply\"");
+        o.blend = v.text == "additive" ? 1 : v.text == "multiply" ? 2 : 0;
+        return;
+    }
     if (p == "frustumculled") { o.frustumculled = bool_in(v, p, fn); return; }
     if (p == "castshadow")    { o.castshadow = bool_in(v, p, fn); return; }
     if (p == "receiveshadow") { o.receiveshadow = bool_in(v, p, fn); return; }
@@ -847,6 +861,8 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
     if (p == "instances")      return vector_out(o.instances.data(), o.instances.size());
     if (p == "instancecolors") return vector_out(o.instancecolors.data(), o.instancecolors.size());
     if (p == "shadowsize")    return number_out(o.shadowsize);
+    if (p == "blending" && o.kind != Kind::Emitter)
+        return text_out(o.blend == 1 ? "additive" : o.blend == 2 ? "multiply" : "normal");
     if (p == "blending") return text_out(o.additive ? "additive" : "normal");
     if (p == "burst") return number_out(o.burst);
     if (p == "seed")  return number_out(o.seed);
@@ -1281,12 +1297,12 @@ std::vector<std::string> own_properties(Kind k) {
         case Kind::Point:        return {"color", "intensity", "distance", "decay"};
         case Kind::Spot:         return {"color", "intensity", "distance", "decay", "target", "angle", "penumbra",
                                          "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar"};
-        case Kind::Lambert:      return {"color", "map", "emissive", "emissiveintensity", "emissivemap", "normalmap", "normalscale", "opacity", "transparent"};
+        case Kind::Lambert:      return {"color", "map", "emissive", "emissiveintensity", "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending", "alphatest"};
         case Kind::Phong:        return {"color", "map", "emissive", "emissiveintensity", "specular", "shininess", "emissivemap", "normalmap", "normalscale",
-                                         "opacity", "transparent"};
+                                         "opacity", "transparent", "blending", "alphatest"};
         case Kind::Standard:     return {"color", "map", "emissive", "emissiveintensity", "metalness", "roughness", "emissivemap", "normalmap",
-                                         "normalscale", "roughnessmap", "metalnessmap", "opacity", "transparent"};
-        case Kind::Basic:        return {"color", "map", "opacity", "transparent"};
+                                         "normalscale", "roughnessmap", "metalnessmap", "opacity", "transparent", "blending", "alphatest"};
+        case Kind::Basic:        return {"color", "map", "opacity", "transparent", "blending", "alphatest"};
         default:                 return {};
     }
 }

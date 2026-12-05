@@ -348,7 +348,7 @@ bool is_map_name(const std::string& p) {
 // The properties of a kind a file holds, in the order it lists them.
 std::vector<std::string> saved_properties(Kind k) {
     std::vector<std::string> out;
-    if (k == Kind::Geometry) return {"positions", "normals", "uvs", "indices"};
+    if (k == Kind::Geometry) return {"positions", "normals", "uvs", "colors", "indices"};
     for (const std::string& p : own_properties(k))
         if (p != "vertices" && p != "triangles" && p != "bounds") out.push_back(p);
     if (k == Kind::Mesh) {
