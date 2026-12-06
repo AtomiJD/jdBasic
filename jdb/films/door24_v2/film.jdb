@@ -189,7 +189,7 @@ SUB BuildWorld()
 
     ' The flake that lands on her nose.
     IF FILE.EXISTS("jdb/films/advent/assets/flake_1.png") THEN
-        nose_flake = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.024, "height": 0.024}), "material": SCENE.CREATE("basic", {"color": [255, 255, 255], "map": SCENE.CREATE("texture", {"file": "jdb/films/advent/assets/flake_1.png", "filter": "nearest"}), "transparent": TRUE, "alphatest": 0.3, "side": "both"}), "visible": FALSE})
+        nose_flake = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.05, "height": 0.05}), "material": SCENE.CREATE("basic", {"color": [720, 800, 860], "map": SCENE.CREATE("texture", {"file": "jdb/films/advent/assets/flake_1.png", "filter": "nearest"}), "transparent": TRUE, "alphatest": 0.3, "side": "both"}), "visible": FALSE})
         SCENE.ADD(world, nose_flake)
     ENDIF
     Leader(1)
@@ -251,7 +251,7 @@ SUB Her(bar AS DOUBLE)
 
     IF bar >= 36.2 ANDALSO bar < 39 THEN
         DIM face AS ARRAY = HerFace(bar)
-        LIGHTS.BREATH(lamps, [face[0], face[1] - 0.04, face[2]], [face[3], 0.0, face[5]], bar)
+        LIGHTS.BREATH(lamps, [face[0], face[1] - 0.04, face[2]], [face[3] * 0.6, -0.12, face[5] + 0.8], bar)
     ENDIF
 
     ' The flake comes down in a slow curl and lands on the tip of her nose.
@@ -261,8 +261,8 @@ SUB Her(bar AS DOUBLE)
         IF shown THEN
             DIM tip AS ARRAY = HerFace(bar)
             DIM fall AS DOUBLE = 1 - Fade(bar, 44, 45.4)
-            DIM melt AS DOUBLE = 1 - Fade(bar, 46.4, 46.9)
-            SCENE.SET(nose_flake, "position", [tip[0] + tip[3] * 0.012 + 0.05 * SIN(fall * 7) * fall, tip[1] + 0.006 + 0.42 * fall, tip[2] + tip[5] * 0.012 + 0.03 * COS(fall * 5) * fall])
+            DIM melt AS DOUBLE = (1 - Fade(bar, 46.4, 46.9)) * (1 + 0.14 * SIN(bar * 8 * MATH.PI))
+            SCENE.SET(nose_flake, "position", [tip[0] + tip[3] * 0.022 + 0.05 * SIN(fall * 7) * fall, tip[1] + 0.014 + 0.42 * fall, tip[2] + tip[5] * 0.022 + 0.03 * COS(fall * 5) * fall])
             SCENE.SET(nose_flake, "rotation", [0.0, Along(TURN_BARS, TURN_TO, bar), fall * 200])
             SCENE.SET(nose_flake, "scale", [melt, melt, melt])
         ENDIF
