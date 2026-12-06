@@ -12675,6 +12675,27 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         }
         LLVMValueRef field_str = LLVMBuildGlobalStringPtr(builder, stmt.label.c_str(), ".fld");
 
+        // owner{key} = v on a native map read out of a member: the
+        // map's own tag says how the runtime writes it.
+        if (stmt.label == "__INDEX__" && stmt.print_exprs.size() >= 2 &&
+            obj.tag == JD_TAG_NATIVE_MAP) {
+            TypedValue idx = codegen_expr(*stmt.print_exprs[1]);
+            LLVMValueRef kbits = nullptr, ktag = nullptr, vbits = nullptr, vtag = nullptr;
+            to_bits_tag(idx, kbits, ktag);
+            to_bits_tag(val, vbits, vtag);
+            LLVMValueRef obits = nullptr, otag = nullptr;
+            to_bits_tag(obj, obits, otag);
+            auto& any_fn = runtime_funcs["__tagged_any_set"];
+            LLVMValueRef aargs[] = { obits, otag, kbits, ktag, vbits, vtag,
+                                     LLVMConstInt(i32_type, 0, 0), LLVMConstInt(i32_type, 0, 0) };
+            LLVMBuildCall2(builder, any_fn.fn_type, any_fn.fn, aargs, 8, "");
+            drop_read_temp(idx);
+            if (val.tag == JD_TAG_STR) drop_fresh_temp(*stmt.expr, val);
+            else drop_read_temp(val);
+            emit_err_check();
+            return;
+        }
+
         // A value whose kind only the running program knows (a map value):
         // the instance's own type says where the member goes.
         if (obj.tag == JD_TAG_RUNTIME && obj.runtime_tag &&

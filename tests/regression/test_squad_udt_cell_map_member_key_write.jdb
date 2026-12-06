@@ -1,0 +1,136 @@
+OPTION "EXPLICIT"
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what$
+    ENDIF
+ENDSUB
+
+TYPE Hero
+    Name AS STRING
+    Stats AS MAP
+ENDTYPE
+
+TYPE Inner
+    Meta AS MAP
+ENDTYPE
+
+TYPE Outer
+    Label AS STRING
+    In1 AS Inner
+ENDTYPE
+
+FUNC KeyName() AS STRING
+    RETURN "hp"
+ENDFUNC
+
+FUNC InFunc() AS INTEGER
+    DIM loc[2] AS Hero
+    loc[0].Stats = {"hp": 10}
+    loc[1].Stats = {"hp": 20}
+    loc[1].Stats{"hp"} = 21
+    loc[1].Stats{"new"} = 5
+    DIM k AS STRING = "viaVar"
+    loc[0].Stats{k} = 8
+    RETURN loc[1].Stats{"hp"} + loc[1].Stats{"new"} + loc[0].Stats{"viaVar"} + loc[0].Stats{"hp"}
+ENDFUNC
+
+FUNC SetByIndex(arr AS ARRAY, i AS INTEGER, v AS INTEGER) AS INTEGER
+    arr[i].Stats{"hp"} = v
+    RETURN arr[i].Stats{"hp"}
+ENDFUNC
+
+DIM hs[2] AS Hero
+hs[0].Stats = {"hp": 10, "mp": 3}
+hs[1].Stats = {"hp": 20}
+Check(hs[0].Stats{"hp"} = 10, "read of a member map key in an array cell answers 10")
+
+hs[0].Stats{"hp"} = 7
+Check(hs[0].Stats{"hp"} = 7, "literal number overwrites an existing key in a cell member map")
+Check(hs[0].Stats{"mp"} = 3, "other key of the same member map is untouched")
+Check(hs[1].Stats{"hp"} = 20, "other cell is unaffected by the overwrite")
+
+hs[0].Stats{"new"} = 5
+Check(hs[0].Stats{"new"} = 5, "literal number adds a new key in a cell member map")
+Check(hs[0].Stats{"hp"} = 7, "adding a key leaves the existing key")
+Check(MAP.SIZE(hs[0].Stats) = 3, "the member map has three keys after the add")
+Check(MAP.SIZE(hs[1].Stats) = 1, "other cell's map keeps one key")
+
+hs[1].Stats{"title"} = "king"
+Check(hs[1].Stats{"title"} = "king", "text value adds a key in a cell member map")
+hs[1].Stats{"title"} = "queen"
+Check(hs[1].Stats{"title"} = "queen", "text value overwrites a key in a cell member map")
+Check(TYPEOF(hs[1].Stats{"title"}) = "STRING", "text stored in a cell member map reads back as text")
+
+hs[1].Stats{"alive"} = TRUE
+Check(hs[1].Stats{"alive"} = TRUE, "boolean TRUE stored in a cell member map reads back TRUE")
+Check(STR$(hs[1].Stats{"alive"}) = "TRUE", "boolean TRUE in a cell member map prints TRUE")
+hs[1].Stats{"alive"} = FALSE
+Check(STR$(hs[1].Stats{"alive"}) = "FALSE", "boolean FALSE overwrite in a cell member map prints FALSE")
+
+DIM k AS STRING = "hp"
+hs[1].Stats{k} = 99
+Check(hs[1].Stats{"hp"} = 99, "variable key overwrites an existing key in a cell member map")
+k = "fresh"
+hs[1].Stats{k} = "t"
+Check(hs[1].Stats{"fresh"} = "t", "variable key adds a new key in a cell member map")
+Check(hs[1].Stats{k} = "t", "read by the same variable key answers the stored value")
+hs[0].Stats{KeyName()} = 41
+Check(hs[0].Stats{"hp"} = 41, "key from a function call overwrites in a cell member map")
+hs[0].Stats{"a" + "b"} = 2
+Check(hs[0].Stats{"ab"} = 2, "key from an expression adds in a cell member map")
+
+DIM n AS INTEGER = 4
+hs[0].Stats{"hp"} = n * 3 + 1
+Check(hs[0].Stats{"hp"} = 13, "arithmetic expression value is stored in a cell member map")
+hs[0].Stats{"hp"} = hs[1].Stats{"hp"}
+Check(hs[0].Stats{"hp"} = 99, "value from another cell's member map is stored")
+DIM src AS MAP = {"v": 17}
+hs[0].Stats{"hp"} = src{"v"}
+Check(hs[0].Stats{"hp"} = 17, "value from a field of a map is stored in a cell member map")
+DIM idx AS INTEGER = 1
+hs[idx].Stats{"hp"} = 55
+Check(hs[1].Stats{"hp"} = 55, "variable cell index writes into that cell's member map")
+Check(hs[0].Stats{"hp"} = 17, "the other cell is unaffected by the variable-index write")
+hs[1 - 1].Stats{"hp"} = 18
+Check(hs[0].Stats{"hp"} = 18, "expression cell index writes into that cell's member map")
+Check(SetByIndex(hs, 1, 61) = 61, "write in a FUNC through an array parameter answers the stored value")
+Check(hs[1].Stats{"hp"} = 61, "write in a FUNC through an array parameter is visible to the caller")
+Check(InFunc() = 21 + 5 + 8 + 10, "writes into a local array of instances inside a FUNC")
+
+DIM h AS Hero
+h.Name = "solo"
+h.Stats = {"hp": 10}
+DIM ha AS ARRAY = [h]
+ha[0].Stats{"hp"} = 7
+Check(ha[0].Stats{"hp"} = 7, "overwrite in an array built from an instance")
+ha[0].Stats{"mana"} = 3
+Check(ha[0].Stats{"mana"} = 3, "new key in an array built from an instance")
+ha[0].Stats{"tag"} = "x"
+Check(ha[0].Stats{"tag"} = "x", "text key value in an array built from an instance")
+ha[0].Stats{"ok"} = TRUE
+Check(STR$(ha[0].Stats{"ok"}) = "TRUE", "boolean in an array built from an instance prints TRUE")
+Check(ha[0].Name = "solo", "other member of the cell is untouched")
+
+DIM os[2] AS Outer
+os[0].In1.Meta = {"z": 1}
+os[1].In1.Meta = {"z": 2}
+os[1].In1.Meta{"z"} = 5
+Check(os[1].In1.Meta{"z"} = 5, "nested member map overwrites an existing key")
+Check(os[0].In1.Meta{"z"} = 1, "nested write leaves the other cell unaffected")
+os[1].In1.Meta{"y"} = "w"
+Check(os[1].In1.Meta{"y"} = "w", "nested member map adds a new text key")
+os[0].In1.Meta{"flag"} = FALSE
+Check(STR$(os[0].In1.Meta{"flag"}) = "FALSE", "nested member map stores a boolean")
+k = "dyn"
+os[0].In1.Meta{k} = 9
+Check(os[0].In1.Meta{"dyn"} = 9, "nested member map takes a variable key")
+Check(MAP.SIZE(os[1].In1.Meta) = 2, "nested map of the second cell has two keys")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
