@@ -331,10 +331,10 @@ SUB BuildLamps(rig AS MAP, root AS INTEGER)
     DIM k AS ARRAY = IOTA(n, 0)
     DIM on_right AS ARRAY = FLOOR(k / POSTS_A_SIDE)
     DIM along AS ARRAY = k - on_right * POSTS_A_SIDE
-    DIM none AS ARRAY = ZEROS([n])
-    DIM one AS ARRAY = none + 1
+    DIM nought AS ARRAY = ZEROS([n])
+    DIM one AS ARRAY = nought + 1
     DIM post_z AS ARRAY = -3 - along * 6
-    DIM rows AS ARRAY = Rows9((on_right * 2 - 1) * POST_X, none, post_z, none, on_right * 180, none, one, one, one)
+    DIM rows AS ARRAY = Rows9((on_right * 2 - 1) * POST_X, nought, post_z, nought, on_right * 180, nought, one, one, one)
     DIM group AS INTEGER = SCENE.CREATE("group", {"name": "lamps"})
     DIM posts AS INTEGER = SCENE.CREATE("mesh", {"geometry": LampGeometry(), "material": ToonPaint(1), "outline": 1.4, "outlinecolor": LINE_TINT})
     SCENE.SET(posts, "instances", rows)
@@ -342,11 +342,11 @@ SUB BuildLamps(rig AS MAP, root AS INTEGER)
     SCENE.SET(heads, "instances", rows)
     DIM halos AS INTEGER = SCENE.CREATE("mesh", {"geometry": HaloGeometry(), "material": SCENE.CREATE("basic", {"color": [255, 255, 255], "blending": "additive", "side": "both"})})
     DIM halo_x AS ARRAY = (on_right * 2 - 1) * POST_X
-    DIM halo_y AS ARRAY = none + 2.82
-    SCENE.SET(halos, "instances", Rows9(halo_x, halo_y, post_z, none, none, none, one, one, one))
+    DIM halo_y AS ARRAY = nought + 2.82
+    SCENE.SET(halos, "instances", Rows9(halo_x, halo_y, post_z, nought, nought, nought, one, one, one))
     rig{"halo_x"} = halo_x
     rig{"halo_y"} = halo_y
-    rig{"halo_none"} = none
+    rig{"halo_none"} = nought
     rig{"halo_one"} = one
     SCENE.ADD(group, posts)
     SCENE.ADD(group, heads)
@@ -613,9 +613,9 @@ SUB BuildStrings(rig AS MAP, root AS INTEGER)
     DIM size AS ARRAY = TAKE(n, lights{"size"})
     DIM kind AS ARRAY = TAKE(n, lights{"kind"})
     DIM along AS ARRAY = TAKE(n, lights{"along"})
-    DIM none AS ARRAY = ZEROS([n])
+    DIM nought AS ARRAY = ZEROS([n])
     DIM dots AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.05, "widthsegments": 5, "heightsegments": 3}), "material": GlowPaint(GLOW)})
-    SCENE.SET(dots, "instances", Rows9(TAKE(n, lights{"x"}), TAKE(n, lights{"y"}), TAKE(n, lights{"z"}), none, none, none, size, size * (1 + 0.5 * kind), size))
+    SCENE.SET(dots, "instances", Rows9(TAKE(n, lights{"x"}), TAKE(n, lights{"y"}), TAKE(n, lights{"z"}), nought, nought, nought, size, size * (1 + 0.5 * kind), size))
     SCENE.ADD(group, dots)
     SCENE.ADD(root, group)
     rig{"strings"} = group
@@ -876,7 +876,7 @@ SUB BuildSky(rig AS MAP, root AS INTEGER)
     DIM rise AS ARRAY = []
     DIM size AS ARRAY = []
     DIM warm AS ARRAY = []
-    DIM none AS ARRAY = ZEROS([per_group])
+    DIM nought AS ARRAY = ZEROS([per_group])
     DIM node AS INTEGER = 0
     FOR k = 0 TO 3
         turn = Scatter(per_group, 20 + k) * TWO_PI
@@ -885,7 +885,7 @@ SUB BuildSky(rig AS MAP, root AS INTEGER)
         warm = Scatter(per_group, 50 + k)
         paints[k] = GlowPaint(1.6)
         node = SCENE.CREATE("mesh", {"geometry": diamond, "material": paints[k]})
-        SCENE.SET(node, "instances", Rows9(COS(turn) * SQR(1 - rise * rise) * 320, rise * 320, SIN(turn) * SQR(1 - rise * rise) * 320, none, turn * 57.3, none, size, size * 1.5, size))
+        SCENE.SET(node, "instances", Rows9(COS(turn) * SQR(1 - rise * rise) * 320, rise * 320, SIN(turn) * SQR(1 - rise * rise) * 320, nought, turn * 57.3, nought, size, size * 1.5, size))
         SCENE.SET(node, "instancecolors", TRANSPOSE(STACK(0, 200 + 55 * warm, 215 + 25 * warm, 255 - 70 * warm)))
         SCENE.ADD(stars, node)
     NEXT k
@@ -941,9 +941,9 @@ EXPORT SUB LOOK(rig AS MAP, from AS ARRAY)
     DIM dx AS ARRAY = from[0] - hx
     DIM dy AS ARRAY = from[1] - hy
     DIM dz AS ARRAY = from[2] - hz
-    DIM none AS ARRAY = rig{"halo_none"}
+    DIM nought AS ARRAY = rig{"halo_none"}
     DIM one AS ARRAY = rig{"halo_one"}
-    SCENE.SET(rig{"lamp_halos"}, "instances", Rows9(hx, hy, hz, DEGREES(ATAN2(0 - dy, dz)), DEGREES(ASIN(dx / SQR(dx * dx + dy * dy + dz * dz + 0.000001))), none, one, one, one))
+    SCENE.SET(rig{"lamp_halos"}, "instances", Rows9(hx, hy, hz, DEGREES(ATAN2(0 - dy, dz)), DEGREES(ASIN(dx / SQR(dx * dx + dy * dy + dz * dz + 0.000001))), nought, one, one, one))
 ENDSUB
 
 ' Her breath: a few soft puffs from the point `at` along `heading`, one

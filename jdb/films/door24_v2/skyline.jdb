@@ -106,6 +106,6 @@ EXPORT SUB FRAME(rig AS MAP, bar AS DOUBLE, live AS BOOLEAN)
     ENDIF
     ' The bars stay low behind the sign over the street.
     DIM tall AS ARRAY = 1.5 + level * TALLEST * (0.25 + 0.75 * CLAMP((ABS(place_x) - 12) / 40, 0, 1))
-    DIM none AS ARRAY = ZEROS([N_BARS])
-    SCENE.SET(rig{"bars"}, "instances", FLATTEN(TRANSPOSE(STACK(0, place_x, tall / 2, none + FAR_Z, none, none, none, none + PITCH * 0.78, tall, none + 1))))
+    DIM nought AS ARRAY = ZEROS([N_BARS])
+    SCENE.SET(rig{"bars"}, "instances", FLATTEN(TRANSPOSE(STACK(0, place_x, tall / 2, nought + FAR_Z, nought, nought, nought, nought + PITCH * 0.78, tall, nought + 1))))
 ENDSUB

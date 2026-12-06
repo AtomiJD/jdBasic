@@ -214,15 +214,15 @@ ENDSUB
 SUB MakeGrid()
     DIM n AS INTEGER = 41
     DIM at AS ARRAY = (IOTA(n, 0) - 20) * 2
-    DIM none AS ARRAY = ZEROS([n])
+    DIM nought AS ARRAY = ZEROS([n])
     DIM one AS ARRAY = ONES([n])
     grid_paint = SCENE.CREATE("lambert", {"color": [0, 0, 0], "emissive": grid_tint, "emissiveintensity": 1.6})
     DIM strip AS INTEGER = SCENE.CREATE("box", {"width": 80, "height": 0.02, "depth": 0.05})
     DIM lines_x AS INTEGER = SCENE.CREATE("mesh", {"geometry": strip, "material": grid_paint})
-    SCENE.SET(lines_x, "instances", Rows9(none, none + 0.01, at, none, none, none, one, one, one))
+    SCENE.SET(lines_x, "instances", Rows9(nought, nought + 0.01, at, nought, nought, nought, one, one, one))
     SCENE.ADD(world, lines_x)
     DIM lines_z AS INTEGER = SCENE.CREATE("mesh", {"geometry": strip, "material": grid_paint})
-    SCENE.SET(lines_z, "instances", Rows9(at, none + 0.01, none, none, none + 90, none, one, one, one))
+    SCENE.SET(lines_z, "instances", Rows9(at, nought + 0.01, nought, nought, nought + 90, nought, one, one, one))
     SCENE.ADD(world, lines_z)
 ENDSUB
 
@@ -235,10 +235,10 @@ SUB MakeTiles()
     tile_x = (tile_col - (TILES_X - 1) / 2) * 1.04
     tile_z = (tile_row - (TILES_Z - 1) / 2) * 1.04 - 0.5
     tile_far = SQR(tile_x * tile_x + (tile_z + 0.5) * (tile_z + 0.5))
-    DIM none AS ARRAY = ZEROS([n])
+    DIM nought AS ARRAY = ZEROS([n])
     DIM one AS ARRAY = ONES([n])
     tiles = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 1, "height": 0.06, "depth": 1}), "material": SCENE.CREATE("basic", {"color": [255, 255, 255]})})
-    SCENE.SET(tiles, "instances", Rows9(tile_x, none + 0.01, tile_z, none, none, none, one, one, one))
+    SCENE.SET(tiles, "instances", Rows9(tile_x, nought + 0.01, tile_z, nought, nought, nought, one, one, one))
     SCENE.ADD(world, tiles)
 ENDSUB
 
@@ -283,10 +283,10 @@ SUB MakeBall()
     DIM wide AS ARRAY = SQR(1 - high * high)
     DIM turn AS ARRAY = k * 2.39996
     DIM small AS ARRAY = ZEROS([N_BEADS]) + 0.055
-    DIM none AS ARRAY = ZEROS([N_BEADS])
+    DIM nought AS ARRAY = ZEROS([N_BEADS])
     bead_phase = Scatter(N_BEADS, 9) * TWO_PI
     beads = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 8, "heightsegments": 6}), "material": SCENE.CREATE("basic", {"color": [255, 255, 255]})})
-    SCENE.SET(beads, "instances", Rows9(COS(turn) * wide * 0.76, high * 0.76, SIN(turn) * wide * 0.76, none, none, none, small, small, small))
+    SCENE.SET(beads, "instances", Rows9(COS(turn) * wide * 0.76, high * 0.76, SIN(turn) * wide * 0.76, nought, nought, nought, small, small, small))
     SCENE.ADD(ball, beads)
     spot_far = 1.5 + Scatter(N_SPOTS, 11) * 9
     spot_turn = Scatter(N_SPOTS, 12) * TWO_PI
@@ -588,14 +588,14 @@ SUB Crowd(cyc AS DOUBLE)
     DIM hop AS ARRAY = ABS(SIN((crowd_phase * 0.3 + cyc * 4) * MATH.PI)) * loud * crowd_size
     IF mood$ = "wave" THEN hop = (0.5 + 0.5 * SIN(crowd_turn * MATH.PI / 90 - cyc * TWO_PI)) ^ 6 * 0.9
     IF mood$ = "robot" THEN hop = hop * 0.2
-    DIM none AS ARRAY = ZEROS([n])
+    DIM nought AS ARRAY = ZEROS([n])
     DIM wide AS ARRAY = crowd_size * 0.3
-    SCENE.SET(crowd_bodies, "instances", Rows9(crowd_x, crowd_size * 0.48 + hop, crowd_z, none, none, none, wide, crowd_size * 0.5, wide))
+    SCENE.SET(crowd_bodies, "instances", Rows9(crowd_x, crowd_size * 0.48 + hop, crowd_z, nought, nought, nought, wide, crowd_size * 0.5, wide))
     DIM head_size AS ARRAY = crowd_size * 0.24
-    SCENE.SET(crowd_heads, "instances", Rows9(crowd_x, crowd_size * 1.14 + hop, crowd_z, none, none, none, head_size, head_size, head_size))
+    SCENE.SET(crowd_heads, "instances", Rows9(crowd_x, crowd_size * 1.14 + hop, crowd_z, nought, nought, nought, head_size, head_size, head_size))
     DIM sway AS ARRAY = SIN(crowd_phase * IIF(mood$ = "wave" ORELSE mood$ = "pan", 0.3, TWO_PI) + cyc * MATH.PI) * 34
     DIM lit AS ARRAY = ONES([n])
-    SCENE.SET(crowd_sticks, "instances", Rows9(crowd_x + sway * 0.012, crowd_size * 1.62 + hop * 1.2, crowd_z, none, crowd_turn, sway, lit, crowd_size, lit))
+    SCENE.SET(crowd_sticks, "instances", Rows9(crowd_x + sway * 0.012, crowd_size * 1.62 + hop * 1.2, crowd_z, nought, crowd_turn, sway, lit, crowd_size, lit))
 ENDSUB
 
 ' The ball turns, its beads glitter, and its spots wander over the floor.
@@ -604,9 +604,9 @@ SUB Ball(cyc AS DOUBLE, kick_env AS DOUBLE)
     DIM glitter AS ARRAY = (0.5 + 0.5 * SIN(bead_phase + cyc * 9)) ^ 4 * 215 + 40
     SCENE.SET(beads, "instancecolors", Rows3(glitter, glitter, glitter * 1.1))
     DIM turn AS ARRAY = spot_turn + cyc * 0.8
-    DIM none AS ARRAY = ZEROS([N_SPOTS])
+    DIM nought AS ARRAY = ZEROS([N_SPOTS])
     DIM size AS ARRAY = ONES([N_SPOTS]) * (1 + 0.3 * kick_env)
-    SCENE.SET(floor_spots, "instances", Rows9(COS(turn) * spot_far, none + 0.09, SIN(turn) * spot_far - 0.5, none, none, none, size, ONES([N_SPOTS]), size))
+    SCENE.SET(floor_spots, "instances", Rows9(COS(turn) * spot_far, nought + 0.09, SIN(turn) * spot_far - 0.5, nought, nought, nought, size, ONES([N_SPOTS]), size))
     DIM shade AS ARRAY = spot_hue + cyc
     SCENE.SET(floor_spots, "instancecolors", Rows3(140 + 115 * SIN(shade), 140 + 115 * SIN(shade + 2.1), 140 + 115 * SIN(shade + 4.2)))
 ENDSUB
@@ -620,9 +620,9 @@ SUB Rings(cyc AS DOUBLE)
     DIM up AS DOUBLE = Clamp01((cyc - section_bar) / 8)
     DIM along AS ARRAY = IOTA(N_RINGS, 0) / N_RINGS + cyc * (0.5 + 2 * up)
     along = along - FLOOR(along)
-    DIM none AS ARRAY = ZEROS([N_RINGS])
+    DIM nought AS ARRAY = ZEROS([N_RINGS])
     DIM size AS ARRAY = 3 + 5 * (1 - along)
-    SCENE.SET(rings, "instances", Rows9(none, none + 2.2, along * 44 - 36, none, none, along * 200, size, size, size))
+    SCENE.SET(rings, "instances", Rows9(nought, nought + 2.2, along * 44 - 36, nought, nought, along * 200, size, size, size))
     DIM bright AS ARRAY = along * (60 + 195 * up)
     SCENE.SET(rings, "instancecolors", Rows3(bright * grid_tint[0] / 255 + 30, bright * grid_tint[1] / 255 + 30, bright * grid_tint[2] / 255 + 30))
 ENDSUB

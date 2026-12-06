@@ -1836,9 +1836,9 @@ SUB MakeTraces(parent AS INTEGER)
     ' which pulses a line carries: one row per pulse number -330 to 10
     DIM slots AS ARRAY = IOTA(341 * 9, 0)
     pulse_on = IIF(Dice((INT(slots / 9) - 329) * -7.13 + (slots MOD 9) * 3.17) > 0.3, 1, 0)
-    DIM none AS ARRAY = ZEROS([n])
+    DIM nought AS ARRAY = ZEROS([n])
     seg_mesh = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("basic", {"color": [480, 480, 480]})})
-    SCENE.SET(seg_mesh, "instances", TRANSPOSE(STACK(0, seg_x, none + 0.0175, seg_z, none, none, none, none + 0.26, none + 0.035, none + piece)))
+    SCENE.SET(seg_mesh, "instances", TRANSPOSE(STACK(0, seg_x, nought + 0.0175, seg_z, nought, nought, nought, nought + 0.26, nought + 0.035, nought + piece)))
     SCENE.ADD(parent, seg_mesh)
     DIM heads AS ARRAY = IOTA(72, 0)
     head_no = INT(heads / 8)
@@ -2004,9 +2004,9 @@ SUB MakeFans(parent AS INTEGER)
     led_r = glows[led_fan * 3]
     led_g = glows[led_fan * 3 + 1]
     led_b = glows[led_fan * 3 + 2]
-    DIM none AS ARRAY = ZEROS([240])
+    DIM nought AS ARRAY = ZEROS([240])
     led_mesh = SCENE.CREATE("mesh", {"geometry": box, "material": SCENE.CREATE("basic", {"color": [700, 700, 700]})})
-    SCENE.SET(led_mesh, "instances", TRANSPOSE(STACK(0, FAN_X + COS(around) * reach, 2.56 + upper * (FAN_HIGH - 2.56), FAN_Z[led_fan] - SIN(around) * reach, none, DEGREES(around) + 90, none, none + 0.6, none + 0.16, none + 0.16)))
+    SCENE.SET(led_mesh, "instances", TRANSPOSE(STACK(0, FAN_X + COS(around) * reach, 2.56 + upper * (FAN_HIGH - 2.56), FAN_Z[led_fan] - SIN(around) * reach, nought, DEGREES(around) + 90, nought, nought + 0.6, nought + 0.16, nought + 0.16)))
     SCENE.ADD(parent, led_mesh)
 
     ' A beam of light straight up from the top of each mast: two crossed
@@ -2146,11 +2146,11 @@ SUB MakeShops(parent AS INTEGER)
         SCENE.ADD(parent, shop_dim[k])
     NEXT k
     ' The light a lit window throws on the pavement.
-    DIM none AS ARRAY = ZEROS([shop_n])
+    DIM nought AS ARRAY = ZEROS([shop_n])
     shop_z = TAKE(shop_n, shop_z)
     DIM zs AS ARRAY = shop_z
     shop_pools = SCENE.CREATE("mesh", {"geometry": CINT(kind_geo[K_POOL]), "material": SCENE.CREATE("basic", {"color": [255, 255, 255], "transparent": TRUE, "blending": "additive", "side": "both"})})
-    SCENE.SET(shop_pools, "instances", TRANSPOSE(STACK(0, none - 3.55, none + 0.045, zs, none, none, none, none + 1.25, none + 1.0, none + 0.62)))
+    SCENE.SET(shop_pools, "instances", TRANSPOSE(STACK(0, nought - 3.55, nought + 0.045, zs, nought, nought, nought, nought + 1.25, nought + 1.0, nought + 0.62)))
     SCENE.ADD(parent, shop_pools)
 ENDSUB
 
@@ -2293,8 +2293,8 @@ SUB Traces(bar AS DOUBLE)
     IF level > 0.01 THEN
         DIM head_z AS ARRAY = from_z - (beats - whole + head_step + head_no * 0.06) * PULSE_REACH
         DIM shown AS ARRAY = IIF(Dice((whole - head_step) * 7.13 + head_no * 3.17) > 0.3, 1, 0) * IIF(head_z > TRACE_TO, 1, 0)
-        DIM none AS ARRAY = ZEROS([72])
-        SCENE.SET(head_mesh, "instances", TRANSPOSE(STACK(0, head_x, shown * 3.046 - 3.0, head_z, none, none, none, none + 0.3, none + 0.03, none + 0.7)))
+        DIM nought AS ARRAY = ZEROS([72])
+        SCENE.SET(head_mesh, "instances", TRANSPOSE(STACK(0, head_x, shown * 3.046 - 3.0, head_z, nought, nought, nought, nought + 0.3, nought + 0.03, nought + 0.7)))
         SCENE.SET(head_mat, "emissiveintensity", 2.6 * level)
     ENDIF
 ENDSUB
@@ -2356,8 +2356,8 @@ SUB Train(bar AS DOUBLE)
     DIM yaw AS ARRAY = m2 * a2 * (-180 / MATH.PI) + m3 * 180 + m4 * (180 - a4 * 180 / MATH.PI)
     DIM bits AS ARRAY = INT(INT(bar) / train_bit) MOD 2
     DIM y AS ARRAY = 0.912 + train_up - train_load * (1 - bits) * 4
-    DIM none AS ARRAY = ZEROS([57])
-    DIM rows AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, x, y, z, none, yaw, none, train_sx, train_sy, train_sz)))
+    DIM nought AS ARRAY = ZEROS([57])
+    DIM rows AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, x, y, z, nought, yaw, nought, train_sx, train_sy, train_sz)))
     SCENE.SET(train_mesh, "instances", TAKE(441, rows))
     SCENE.SET(load_mesh, "instances", DROP(441, rows))
 ENDSUB
@@ -2420,8 +2420,8 @@ SUB Twinkles(bar AS DOUBLE, kick AS DOUBLE)
         star = star + 7 * EXP((bar - 44) * -1.2)
         swell = 1 + 0.6 * EXP((bar - 44) * -2.0)
     ENDIF
-    DIM none AS ARRAY = ZEROS([tw_n])
-    DIM rows AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, tw_x, tw_y, tw_z, none, none, none, size, size, size)))
+    DIM nought AS ARRAY = ZEROS([tw_n])
+    DIM rows AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, tw_x, tw_y, tw_z, nought, nought, nought, size, size, size)))
     DIM c AS INTEGER = 0
     FOR c = 0 TO 3
         SCENE.SET(tw_mesh[c], "instances", TAKE(tw_len[c], DROP(tw_from[c], rows)))

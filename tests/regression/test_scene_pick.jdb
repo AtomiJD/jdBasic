@@ -658,7 +658,7 @@ SUB AnswerMap()
     NEXT i
     IF lacking$ <> "" THEN PRINT "  lacking:"; lacking$
     Check(lacking$ = "", "a hit of SCENE.RAY has node, path, distance, point, normal, triangle, uv, instance, origin and direction")
-    Check(NOT MAP.EXISTS(h, "far"), "only SCENE.PICK adds far: a map of SCENE.RAY has none")
+    Check(NOT MAP.EXISTS(h, "far"), "only SCENE.PICK adds far: a map of SCENE.RAY has nought")
     Check(HNode(h) = crate, "node is the handle of the mesh")
     DIM gotPath$ AS STRING = h{"path"}
     IF gotPath$ <> cratePath$ THEN PRINT "  got: "; gotPath$; " want: "; cratePath$
@@ -675,24 +675,24 @@ SUB AnswerMap()
     Check(VecIs(HArr(h, "direction"), [0, 0, -1]), "direction has the length 1 whatever the length given: [0, 0, -2] reads [0, 0, -1]")
 
     ' nothing found
-    DIM none AS MAP = SCENE.RAY(world, [5, 6, 4], [0, 0, -3])
+    DIM nought AS MAP = SCENE.RAY(world, [5, 6, 4], [0, 0, -3])
     lacking$ = ""
     FOR i = 0 TO LEN(keys) - 1
         oneKey$ = keys[i]
-        IF NOT MAP.EXISTS(none, oneKey$) THEN lacking$ = lacking$ + " " + oneKey$
+        IF NOT MAP.EXISTS(nought, oneKey$) THEN lacking$ = lacking$ + " " + oneKey$
     NEXT i
     IF lacking$ <> "" THEN PRINT "  lacking:"; lacking$
     Check(lacking$ = "", "when nothing is found the map has the same ten keys")
-    Check(HNode(none) = 0, "node is 0 when nothing is found")
-    DIM nonePath$ AS STRING = none{"path"}
+    Check(HNode(nought) = 0, "node is 0 when nothing is found")
+    DIM nonePath$ AS STRING = nought{"path"}
     Check(nonePath$ = "", "path is the empty string when nothing is found")
-    Check(HNum(none, "distance") = -1, "distance is -1 when nothing is found")
-    Check(HNum(none, "triangle") = -1, "triangle is -1 when nothing is found")
-    Check(HNum(none, "instance") = -1, "instance is -1 when nothing is found")
-    Check(LEN(HArr(none, "point")) = 0, "point is an empty array when nothing is found")
-    Check(LEN(HArr(none, "normal")) = 0, "normal is an empty array when nothing is found")
-    Check(LEN(HArr(none, "uv")) = 0, "uv is an empty array when nothing is found")
-    Check(VecIs(HArr(none, "origin"), [5, 6, 4]) ANDALSO VecIs(HArr(none, "direction"), [0, 0, -1]), "the ray is there as always when nothing is found")
+    Check(HNum(nought, "distance") = -1, "distance is -1 when nothing is found")
+    Check(HNum(nought, "triangle") = -1, "triangle is -1 when nothing is found")
+    Check(HNum(nought, "instance") = -1, "instance is -1 when nothing is found")
+    Check(LEN(HArr(nought, "point")) = 0, "point is an empty array when nothing is found")
+    Check(LEN(HArr(nought, "normal")) = 0, "normal is an empty array when nothing is found")
+    Check(LEN(HArr(nought, "uv")) = 0, "uv is an empty array when nothing is found")
+    Check(VecIs(HArr(nought, "origin"), [5, 6, 4]) ANDALSO VecIs(HArr(nought, "direction"), [0, 0, -1]), "the ray is there as always when nothing is found")
 
     ' the worked example: a perspective camera at [0, 0, 4] with near 0.1
     DIM eye AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 4]})
