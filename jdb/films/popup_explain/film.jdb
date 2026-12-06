@@ -1,0 +1,3155 @@
+' How a BASIC interpreter makes a film - a pop-up book that the SCENE engine
+' plays live, frame by frame on a grid of 60 frames per second. It explains
+' the film "Door 24" by its own mechanics: in a pop-up book every paper piece
+' stands only by the angle of its page, and in the film every picture stands
+' only by the bar of the song. A book on a work table opens on three double
+' pages: a paper terminal that hands out the one line FilmFrame(bar), a
+' record with the bars of the song that drives a small city of computer
+' parts forward and backward, and a flip book of sixty sheets beside a
+' graphics card and the sign of the film.
+' The reader sits at the long side of the book: the spine runs from left to
+' right and the pages turn away from the reader.
+' Start it from its own folder; pictures are read from assets/, which
+' tools_assets.jdb writes.
+'
+' FILM_MODE picks what the program does (environment variable, default PREVIEW):
+'   PREVIEW  opens a window and plays the film on the clock of the machine
+'   STILLS   computes every frame without a window and writes check pictures
+'   EXPORT   writes every frame as frames/fNNNNN.png without a window and
+'            without sound, for the case that a video file is needed
+' Other variables: FILM_FROM (PREVIEW: the frame the show starts at, the frames
+' before it are computed but not drawn), FILM_LAST (last frame), FILM_STILLS
+' (STILLS: frame numbers, comma separated), FILM_SIZE (window or still as WxH),
+' FILM_MUTE=1 (no sound; a show that starts after frame 0 is always silent),
+' POPUP_KEYS (keys pressed at given frames, as "frame:KEY,frame:KEY", so that
+' STILLS can show what the keys do), POPUP_CAM (a fixed camera for a look from
+' elsewhere, as "x,y,z,lookx,looky,lookz"), POPUP_CHECK=1 (folds every double
+' page from flat to open and prints the pieces that cross, stretch or leave
+' the page), POPUP_PERF=1 (prints the gpu and cpu time of the drawing before
+' each frame), POPUP_WARM=1 (STILLS: makes the scene ready as the window does
+' before its show, and prints how long that took), POPUP_SHARP=1 (no depth
+' of field, which is the costly part of the lens on a large picture).
+' Keys: LEFT holds the film on the current double page, RIGHT lets it go on
+' (and, while it is not held, hurries to the next page). UP and DOWN turn the
+' record of the second double page by hand, two bars at a time. SPACE lets
+' the girl wave on the first double page, gives the record a push of eight
+' bars on the second and riffles the flip book on the third. A, D, W and S
+' lean the camera; the mouse does the same in a window. Escape ends the show.
+' Needs a build with GFX OPENGL; the music box also needs SOUND.
+
+OPTION "EXPLICIT"
+
+CONST FPS = 60
+CONST FILM_END = 4499
+DIM film_title$ AS STRING = "How a BASIC interpreter makes a film"
+DIM default_stills$ AS STRING = "40,180,300,520,700,860,1140,1300,1560,1800,2000,2140,2500,2760,2960,3140,3300,3520,3700,3900,4150,4390"
+
+DIM run_mode$ AS STRING = "PREVIEW"
+IF GETENV$("FILM_MODE") <> "" THEN run_mode$ = GETENV$("FILM_MODE")
+DIM last_frame AS INTEGER = FILM_END
+IF GETENV$("FILM_LAST") <> "" THEN last_frame = CINT(GETENV$("FILM_LAST"))
+DIM first_shown AS INTEGER = 0
+IF GETENV$("FILM_FROM") <> "" THEN first_shown = CINT(GETENV$("FILM_FROM"))
+DIM view_w AS INTEGER = IIF(run_mode$ = "STILLS", 960, 1920)
+DIM view_h AS INTEGER = IIF(run_mode$ = "STILLS", 540, 1080)
+IF GETENV$("FILM_SIZE") <> "" THEN
+    DIM size_parts AS ARRAY = SPLIT(GETENV$("FILM_SIZE"), "x")
+    view_w = CINT(size_parts[0])
+    view_h = CINT(size_parts[1])
+ENDIF
+DIM load_started AS DOUBLE = TICK()
+
+' ---------------------------------------------------------------- easing
+
+FUNC Clamp01(x AS DOUBLE) AS DOUBLE
+    RETURN CLAMP(x, 0, 1)
+ENDFUNC
+
+' 0 before frame a, 1 after frame b, a smooth step between.
+FUNC Fade(f AS DOUBLE, a AS DOUBLE, b AS DOUBLE) AS DOUBLE
+    DIM x AS DOUBLE = Clamp01((f - a) / (b - a))
+    RETURN x * x * (3 - 2 * x)
+ENDFUNC
+
+' As Fade, with a gentler start and end (zero speed and acceleration).
+FUNC Glide(f AS DOUBLE, a AS DOUBLE, b AS DOUBLE) AS DOUBLE
+    DIM x AS DOUBLE = Clamp01((f - a) / (b - a))
+    RETURN x * x * x * (x * (6 * x - 15) + 10)
+ENDFUNC
+
+' 0 outside a..d, 1 inside b..c, smooth steps between.
+FUNC Window(f AS DOUBLE, a AS DOUBLE, b AS DOUBLE, c AS DOUBLE, d AS DOUBLE) AS DOUBLE
+    RETURN Fade(f, a, b) * (1 - Fade(f, c, d))
+ENDFUNC
+
+' A swing that starts at frame t0 and dies away: 0 before, then a damped sine.
+FUNC Wobble(f AS DOUBLE, t0 AS DOUBLE, period AS DOUBLE, decay AS DOUBLE) AS DOUBLE
+    IF f < t0 THEN RETURN 0
+    RETURN SIN((f - t0) * 2 * MATH.PI / period) * EXP(-(f - t0) / decay)
+ENDFUNC
+
+' ---------------------------------------------------------------- the story
+' The story clock runs with the frames; LEFT and RIGHT can hold it on a
+' double page or hurry it to the next one. Frames of the story:
+CONST T_OPEN_A = 90
+CONST T_OPEN_B = 270
+CONST T_TURN1_A = 1050
+CONST T_TURN1_B = 1230
+CONST T_TURN2_A = 3050
+CONST T_TURN2_B = 3230
+CONST T_END_A = 4320
+CONST T_CLOSE_B = 4450
+' The record turns by itself: forward to bar 30, back to bar 14, on to bar 80.
+CONST T_SONG_A = 1290
+CONST T_SONG_B = 1790
+CONST T_BACK_A = 1880
+CONST T_BACK_B = 2110
+CONST T_ON_A = 2180
+CONST T_ON_B = 2960
+CONST SONG_BARS = 80
+' The flip book is riffled twice by itself, and the sign lights up.
+CONST T_RIFFLE_1 = 3480
+CONST T_RIFFLE_2 = 3800
+CONST T_FINALE = 4040
+
+' ---------------------------------------------------------------- vectors
+
+FUNC Unit(v AS ARRAY) AS ARRAY
+    RETURN v / SQR(DOT(v, v))
+ENDFUNC
+
+FUNC Rad(deg AS DOUBLE) AS DOUBLE
+    RETURN deg * MATH.PI / 180
+ENDFUNC
+
+' The quaternion [x, y, z, w] of the rotation that turns the axes x, y, z of
+' a node to ex, ey, ez in its parent (three unit vectors at right angles).
+FUNC QuatOf(ex AS ARRAY, ey AS ARRAY, ez AS ARRAY) AS ARRAY
+    DIM m00 AS DOUBLE = ex[0]
+    DIM m10 AS DOUBLE = ex[1]
+    DIM m20 AS DOUBLE = ex[2]
+    DIM m01 AS DOUBLE = ey[0]
+    DIM m11 AS DOUBLE = ey[1]
+    DIM m21 AS DOUBLE = ey[2]
+    DIM m02 AS DOUBLE = ez[0]
+    DIM m12 AS DOUBLE = ez[1]
+    DIM m22 AS DOUBLE = ez[2]
+    DIM tr AS DOUBLE = m00 + m11 + m22
+    DIM s AS DOUBLE = 0
+    IF tr > 0 THEN
+        s = SQR(tr + 1) * 2
+        RETURN [(m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25 * s]
+    ELSEIF m00 > m11 ANDALSO m00 > m22 THEN
+        s = SQR(1 + m00 - m11 - m22) * 2
+        RETURN [0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s]
+    ELSEIF m11 > m22 THEN
+        s = SQR(1 + m11 - m00 - m22) * 2
+        RETURN [(m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s]
+    ENDIF
+    s = SQR(1 + m22 - m00 - m11) * 2
+    RETURN [(m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s]
+ENDFUNC
+
+' Puts a node at pos with its x axis along ex and its y axis along ey.
+SUB Pose(node AS INTEGER, pos AS ARRAY, ex AS ARRAY, ey AS ARRAY)
+    SCENE.SET(node, "position", pos)
+    SCENE.SET(node, "quaternion", QuatOf(ex, ey, CROSS(ex, ey)))
+ENDSUB
+
+' ---------------------------------------------------------------- the book
+' The spine is the z axis at the height of the pages; the reader sits at +z.
+' A page turns about the spine: its direction in the x-y plane is the angle
+' psi (0 lies on the right, 180 on the left).
+
+CONST PAGE_W = 4.0
+CONST PAGE_H = 5.4
+CONST BLOCK_T = 0.14
+CONST COVER_T = 0.07
+CONST LEAF_T = 0.012
+DIM page_y AS DOUBLE = BLOCK_T + COVER_T
+
+DIM world AS INTEGER = 0
+DIM eye AS INTEGER = 0
+DIM hint AS INTEGER = 0
+DIM board AS INTEGER = 0
+DIM leaf1 AS INTEGER = 0
+DIM leaf2 AS INTEGER = 0
+DIM paper_tex AS INTEGER = 0
+DIM card_mat AS INTEGER = 0
+DIM ink_font$ AS STRING = ""
+DIM word_font$ AS STRING = ""
+DIM rng AS INTEGER = 0
+
+' Per double page (0, 1, 2): the angles of its left and right page, the
+' places of their hinges, how far a glued piece sits off each page, the
+' opening angle, and the group that holds everything that stands on it.
+DIM sp_psi_l AS ARRAY = ZEROS([3])
+DIM sp_psi_r AS ARRAY = ZEROS([3])
+DIM sp_x_l AS ARRAY = ZEROS([3])
+DIM sp_x_r AS ARRAY = ZEROS([3])
+DIM sp_y_l AS ARRAY = ZEROS([3])
+DIM sp_y_r AS ARRAY = ZEROS([3])
+DIM sp_lift_l AS ARRAY = ZEROS([3])
+DIM sp_lift_r AS ARRAY = ZEROS([3])
+DIM sp_open AS ARRAY = ZEROS([3])
+DIM sp_root AS ARRAY = ZEROS([3])
+DIM lab_node AS ARRAY = []
+DIM lab_sp AS ARRAY = []
+' Labels that are shown while their double page is open, and that page.
+
+' ---------------------------------------------------------------- outlines
+' An outline is a flat array [x0, y0, x1, y1, ...].
+
+FUNC Quad(x0 AS DOUBLE, y0 AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE) AS ARRAY
+    RETURN [x0, y0, x1, y0, x1, y1, x0, y1]
+ENDFUNC
+
+FUNC OvalN(cx AS DOUBLE, cy AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, n AS INTEGER) AS ARRAY
+    DIM steps AS ARRAY = IOTA(n, 0) * (2 * MATH.PI / n)
+    RETURN FLATTEN(TRANSPOSE(STACK(0, cx + rx * COS(steps), cy + ry * SIN(steps))))
+ENDFUNC
+
+FUNC Oval(cx AS DOUBLE, cy AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE) AS ARRAY
+    RETURN OvalN(cx, cy, rx, ry, 28)
+ENDFUNC
+
+' A band between the radii r0 and r1 from the angle a0 to a1 (degrees,
+' counter-clockwise); with r0 = 0 a slice of a disc.
+FUNC Arc(cx AS DOUBLE, cy AS DOUBLE, r0 AS DOUBLE, r1 AS DOUBLE, a0 AS DOUBLE, a1 AS DOUBLE, n AS INTEGER) AS ARRAY
+    DIM steps AS ARRAY = LINSPACE(Rad(a0), Rad(a1), n + 1)
+    DIM rim AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, cx + r1 * COS(steps), cy + r1 * SIN(steps))))
+    IF r0 <= 0 THEN RETURN APPEND(rim, [cx, cy])
+    DIM back AS ARRAY = REVERSE(steps)
+    RETURN APPEND(rim, FLATTEN(TRANSPOSE(STACK(0, cx + r0 * COS(back), cy + r0 * SIN(back)))))
+ENDFUNC
+
+' A rectangle with round corners of radius r.
+FUNC RoundRect(x0 AS DOUBLE, y0 AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE, r AS DOUBLE) AS ARRAY
+    DIM quarter AS ARRAY = LINSPACE(0, MATH.PI / 2, 6)
+    DIM c AS ARRAY = r * COS(quarter)
+    DIM s AS ARRAY = r * SIN(quarter)
+    DIM xs AS ARRAY = FLATTEN([x1 - r + c, x0 + r - s, x0 + r - c, x1 - r + s])
+    DIM ys AS ARRAY = FLATTEN([y1 - r + s, y1 - r + c, y0 + r - s, y0 + r - c])
+    RETURN FLATTEN(TRANSPOSE(STACK(0, xs, ys)))
+ENDFUNC
+
+' A star with the given number of points, the first one up.
+FUNC Star(cx AS DOUBLE, cy AS DOUBLE, r_out AS DOUBLE, r_in AS DOUBLE, points AS INTEGER) AS ARRAY
+    DIM steps AS ARRAY = MATH.PI / 2 + IOTA(2 * points, 0) * (MATH.PI / points)
+    DIM radii AS ARRAY = r_in + (r_out - r_in) * (1 - IOTA(2 * points, 0) MOD 2)
+    RETURN FLATTEN(TRANSPOSE(STACK(0, cx + radii * COS(steps), cy + radii * SIN(steps))))
+ENDFUNC
+
+' A closed outline through points given as [x, y] pairs from two rows: the
+' lower row from left to right and the upper row back.
+FUNC Skyline(xs AS ARRAY, tops AS ARRAY, base AS DOUBLE) AS ARRAY
+    DIM n AS INTEGER = LEN(xs)
+    DIM out AS ARRAY = ZEROS([4 * n])
+    DIM i AS INTEGER = 0
+    out[0] = xs[0]
+    out[1] = base
+    out[2] = xs[n - 1]
+    out[3] = base
+    FOR i = 0 TO n - 2
+        out[4 + 4 * i] = xs[n - 1 - i]
+        out[5 + 4 * i] = tops[n - 2 - i]
+        out[6 + 4 * i] = xs[n - 2 - i]
+        out[7 + 4 * i] = tops[n - 2 - i]
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' ---------------------------------------------------------------- collage
+' Many cut-outs glued onto one card become one geometry: each is extruded
+' where it lies, its front printed in its colour, its back and its cut edge
+' left as the pale core of the card. Outlines pass through an affine map
+' first (col_m: x' = m0 x + m1 y + m4, y' = m2 x + m3 y + m5), so a drawing
+' can be made once and glued anywhere, turned and scaled.
+
+CONST COL_MAX = 4000
+CONST LAYER_T = 0.004
+CONST CARD_T = 0.012
+DIM col_pos AS ARRAY = ZEROS([COL_MAX])
+DIM col_nrm AS ARRAY = ZEROS([COL_MAX])
+DIM col_uv AS ARRAY = ZEROS([COL_MAX])
+DIM col_rgb AS ARRAY = ZEROS([COL_MAX])
+DIM col_idx AS ARRAY = ZEROS([COL_MAX])
+DIM col_n AS INTEGER = 0
+DIM col_verts AS INTEGER = 0
+DIM col_base AS ARRAY = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+DIM col_m AS ARRAY = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+DIM col_z AS DOUBLE = 0
+DIM col_back AS ARRAY = [232, 224, 204]
+DIM col_core AS ARRAY = [252, 249, 240]
+DIM pieces_glued AS INTEGER = 0
+
+SUB CollageBegin()
+    ' Fresh lists: an element that holds an array is not replaced by a
+    ' shorter one, it is filled with it.
+    col_pos = ZEROS([COL_MAX])
+    col_nrm = ZEROS([COL_MAX])
+    col_uv = ZEROS([COL_MAX])
+    col_rgb = ZEROS([COL_MAX])
+    col_idx = ZEROS([COL_MAX])
+    col_n = 0
+    col_verts = 0
+    col_base = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    col_m = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    col_z = 0
+    col_back = [232, 224, 204]
+ENDSUB
+
+' The map m2 after the map m1.
+FUNC Compose(m2 AS ARRAY, m1 AS ARRAY) AS ARRAY
+    RETURN [m2[0] * m1[0] + m2[1] * m1[2], m2[0] * m1[1] + m2[1] * m1[3], m2[2] * m1[0] + m2[3] * m1[2], m2[2] * m1[1] + m2[3] * m1[3], m2[0] * m1[4] + m2[1] * m1[5] + m2[4], m2[2] * m1[4] + m2[3] * m1[5] + m2[5]]
+ENDFUNC
+
+' What follows is drawn around (x, y) of the card, turned by deg and scaled;
+' a negative sx mirrors it.
+SUB At(x AS DOUBLE, y AS DOUBLE, deg AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE)
+    DIM c AS DOUBLE = COS(Rad(deg))
+    DIM s AS DOUBLE = SIN(Rad(deg))
+    col_m = Compose(col_base, [c * sx, -s * sy, s * sx, c * sy, x, y])
+ENDSUB
+
+SUB AtCard()
+    col_m = col_base + 0
+ENDSUB
+
+' The layer what follows is glued on: 0 lies on the card, each further one
+' a sheet higher; a negative one lies on the back.
+SUB Lay(n AS DOUBLE)
+    col_z = n * LAYER_T
+    IF n < 0 THEN col_z = n * LAYER_T - CARD_T
+ENDSUB
+
+FUNC MapPoint(x AS DOUBLE, y AS DOUBLE) AS ARRAY
+    RETURN [col_m[0] * x + col_m[1] * y + col_m[4], col_m[2] * x + col_m[3] * y + col_m[5]]
+ENDFUNC
+
+FUNC Mapped(outline AS ARRAY) AS ARRAY
+    DIM n AS INTEGER = LEN(outline) / 2
+    DIM pts AS ARRAY = RESHAPE(outline, [n, 2])
+    DIM xs AS ARRAY = SLICE(pts, 1, 0)
+    DIM ys AS ARRAY = SLICE(pts, 1, 1)
+    RETURN FLATTEN(TRANSPOSE(STACK(0, col_m[0] * xs + col_m[1] * ys + col_m[4], col_m[2] * xs + col_m[3] * ys + col_m[5])))
+ENDFUNC
+
+' Takes an extruded geometry into the collage at the height z and frees it.
+SUB Absorb(geo AS INTEGER, tint AS ARRAY, z AS DOUBLE)
+    DIM nv AS INTEGER = CINT(SCENE.GET(geo, "vertices"))
+    DIM per_face AS INTEGER = nv / 6
+    DIM pts AS ARRAY = RESHAPE(SCENE.GET(geo, "positions"), [nv, 3])
+    DIM tone AS DOUBLE = 1 - 0.07 * RNG.NEXT(rng)
+    col_pos[col_n] = FLATTEN(pts + [0, 0, z])
+    col_nrm[col_n] = SCENE.GET(geo, "normals")
+    col_uv[col_n] = FLATTEN(TRANSPOSE(STACK(0, SLICE(pts, 1, 0) * 0.31, SLICE(pts, 1, 1) * 0.31)))
+    col_rgb[col_n] = FLATTEN([FLATTEN(ONES([per_face, 3]) * col_back), FLATTEN(ONES([per_face, 3]) * CLAMP(INT(tint * tone), 0, 255)), FLATTEN(ONES([4 * per_face, 3]) * col_core)])
+    col_idx[col_n] = SCENE.GET(geo, "indices") + col_verts
+    col_n = col_n + 1
+    col_verts = col_verts + nv
+    pieces_glued = pieces_glued + 1
+    SCENE.FREE(geo)
+ENDSUB
+
+' Glues a cut-out of one sheet onto the current layer.
+SUB Glue(outline AS ARRAY, tint AS ARRAY)
+    Absorb(SCENE.MODEL("extrude", {"shape": Mapped(outline), "depth": LAYER_T}), tint, col_z)
+ENDSUB
+
+' As Glue, with holes cut out of it.
+SUB GlueCut(outline AS ARRAY, holes AS ARRAY, tint AS ARRAY)
+    DIM cut AS ARRAY = ZEROS([LEN(holes)])
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(holes) - 1
+        cut[i] = Mapped(holes[i])
+    NEXT i
+    Absorb(SCENE.MODEL("extrude", {"shape": Mapped(outline), "holes": cut, "depth": LAYER_T}), tint, col_z)
+ENDSUB
+
+' The card itself: thicker, its front at the height 0.
+SUB Card(outline AS ARRAY, tint AS ARRAY)
+    Absorb(SCENE.MODEL("extrude", {"shape": Mapped(outline), "depth": CARD_T}), tint, -CARD_T)
+ENDSUB
+
+SUB CardCut(outline AS ARRAY, holes AS ARRAY, tint AS ARRAY)
+    DIM cut AS ARRAY = ZEROS([LEN(holes)])
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(holes) - 1
+        cut[i] = Mapped(holes[i])
+    NEXT i
+    Absorb(SCENE.MODEL("extrude", {"shape": Mapped(outline), "holes": cut, "depth": CARD_T}), tint, -CARD_T)
+ENDSUB
+
+' The collage as one geometry.
+FUNC CollageGeometry() AS INTEGER
+    RETURN SCENE.CREATE("geometry", {"positions": FLATTEN(TAKE(col_n, col_pos)), "normals": FLATTEN(TAKE(col_n, col_nrm)), "uvs": FLATTEN(TAKE(col_n, col_uv)), "colors": FLATTEN(TAKE(col_n, col_rgb)), "indices": FLATTEN(TAKE(col_n, col_idx))})
+ENDFUNC
+
+FUNC Piece(geo AS INTEGER, mat AS INTEGER) AS INTEGER
+    RETURN SCENE.CREATE("mesh", {"geometry": geo, "material": mat, "castshadow": TRUE, "receiveshadow": TRUE})
+ENDFUNC
+
+' Ends the collage and hangs it below parent as one mesh of card.
+FUNC CollageOn(parent AS INTEGER) AS INTEGER
+    DIM part AS INTEGER = Piece(CollageGeometry(), card_mat)
+    SCENE.ADD(parent, part)
+    RETURN part
+ENDFUNC
+
+' A paper material of one colour for a part that moves by itself.
+FUNC Paper(tint AS ARRAY) AS INTEGER
+    RETURN SCENE.CREATE("lambert", {"color": tint, "map": paper_tex})
+ENDFUNC
+
+' One loose cut-out as a mesh of its own, lying at the layer n of parent.
+FUNC Loose(parent AS INTEGER, outline AS ARRAY, tint AS ARRAY, n AS DOUBLE) AS INTEGER
+    DIM part AS INTEGER = Piece(SCENE.MODEL("extrude", {"shape": outline, "depth": LAYER_T}), Paper(tint))
+    SCENE.SET(part, "position", [0, 0, n * LAYER_T])
+    SCENE.ADD(parent, part)
+    RETURN part
+ENDFUNC
+
+' Many copies of one small cut-out as one instanced mesh below parent:
+' spots holds for each [x, y, turn in degrees, size], tints for each a
+' colour, all on layer n.
+FUNC Sprinkle(parent AS INTEGER, outline AS ARRAY, mat AS INTEGER, spots AS ARRAY, tints AS ARRAY, n AS DOUBLE) AS INTEGER
+    DIM n_spots AS INTEGER = LEN(spots)
+    DIM grid AS ARRAY = RESHAPE(FLATTEN(spots), [n_spots, 4])
+    DIM xs AS ARRAY = SLICE(grid, 1, 0)
+    DIM ys AS ARRAY = SLICE(grid, 1, 1)
+    DIM turn AS ARRAY = SLICE(grid, 1, 2)
+    DIM size AS ARRAY = SLICE(grid, 1, 3)
+    DIM zero AS ARRAY = ZEROS([n_spots])
+    DIM part AS INTEGER = Piece(SCENE.MODEL("extrude", {"shape": outline, "depth": LAYER_T}), mat)
+    SCENE.SET(part, "instances", TRANSPOSE(STACK(0, xs, ys, zero + n * LAYER_T, zero, zero, turn, size, size, zero + 1)))
+    IF LEN(tints) > 0 THEN SCENE.SET(part, "instancecolors", tints)
+    SCENE.ADD(parent, part)
+    RETURN part
+ENDFUNC
+
+FUNC Words(text$ AS STRING, size AS DOUBLE, tint AS ARRAY, align$ AS STRING) AS INTEGER
+    RETURN SCENE.CREATE("label", {"text": text$, "font": word_font$, "size": size, "color": tint, "align": align$, "resolution": 96})
+ENDFUNC
+
+' Words on a card of double page sp at (x, y) of the card's group, shown
+' while that page is open.
+FUNC Lettering(parent AS INTEGER, sp AS INTEGER, text$ AS STRING, size AS DOUBLE, tint AS ARRAY, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, align$ AS STRING) AS INTEGER
+    DIM lab AS INTEGER = Words(text$, size, tint, align$)
+    SCENE.SET(lab, "position", [x, y, z])
+    SCENE.ADD(parent, lab)
+    lab_node = APPEND(lab_node, lab)
+    lab_sp = APPEND(lab_sp, sp)
+    RETURN lab
+ENDFUNC
+
+' ---------------------------------------------------------------- folds
+' A fold is a pair of panels that meet in a ridge: the panel A is hinged on
+' the left side of a valley at the distance a from its crease, the panel C
+' on the right side at c, and they are l1 and l2 long. a + l1 = c + l2 lets
+' the pair fold flat when the valley closes. All creases run along the
+' spine, so a fold is solved in the cross-section (x, y). The valley is
+'   0  the spine of the double page
+'   1  between the panel C of a parent fold (left) and what C stands on
+'   2  between what the panel A of a parent stands on (left) and A
+'   3  the ridge of a parent, between panels that lie as the parent's sides
+'   4  as 0 on the left, the ridge of a parent on the right (c is 0)
+'   5  the ridge of a parent on the left (a is 0), as 0 on the right
+' Each panel has a group; in it x runs along the spine, to the right for a
+' viewer in front of the panel, y from the hinge to the ridge, z out of the
+' side that faces away from the valley.
+
+CONST T_MAX = 400
+DIM tn AS INTEGER = 0
+DIM t_sp AS ARRAY = ZEROS([T_MAX])
+DIM t_kind AS ARRAY = ZEROS([T_MAX])
+DIM t_par AS ARRAY = ZEROS([T_MAX])
+DIM t_wave AS ARRAY = ZEROS([T_MAX])
+DIM t_a AS ARRAY = ZEROS([T_MAX])
+DIM t_c AS ARRAY = ZEROS([T_MAX])
+DIM t_l1 AS ARRAY = ZEROS([T_MAX])
+DIM t_l2 AS ARRAY = ZEROS([T_MAX])
+DIM t_la AS ARRAY = ZEROS([T_MAX])
+DIM t_lc AS ARRAY = ZEROS([T_MAX])
+DIM t_fa AS ARRAY = ZEROS([T_MAX])
+DIM t_fc AS ARRAY = ZEROS([T_MAX])
+' For the check: how far each panel reaches from its hinge, and from where
+' to where along the spine.
+DIM t_reach_a AS ARRAY = ZEROS([T_MAX])
+DIM t_reach_c AS ARRAY = ZEROS([T_MAX])
+DIM t_z0a AS ARRAY = ZEROS([T_MAX])
+DIM t_z1a AS ARRAY = ZEROS([T_MAX])
+DIM t_z0c AS ARRAY = ZEROS([T_MAX])
+DIM t_z1c AS ARRAY = ZEROS([T_MAX])
+' What the last solve found: hinges, ridge, the directions of both panels,
+' and the valley each fold stands in (crease points and side directions).
+DIM r_pax AS ARRAY = ZEROS([T_MAX])
+DIM r_pay AS ARRAY = ZEROS([T_MAX])
+DIM r_pcx AS ARRAY = ZEROS([T_MAX])
+DIM r_pcy AS ARRAY = ZEROS([T_MAX])
+DIM r_tx AS ARRAY = ZEROS([T_MAX])
+DIM r_ty AS ARRAY = ZEROS([T_MAX])
+DIM r_dax AS ARRAY = ZEROS([T_MAX])
+DIM r_day AS ARRAY = ZEROS([T_MAX])
+DIM r_dcx AS ARRAY = ZEROS([T_MAX])
+DIM r_dcy AS ARRAY = ZEROS([T_MAX])
+DIM r_olx AS ARRAY = ZEROS([T_MAX])
+DIM r_oly AS ARRAY = ZEROS([T_MAX])
+DIM r_orx AS ARRAY = ZEROS([T_MAX])
+DIM r_ory AS ARRAY = ZEROS([T_MAX])
+DIM r_hlx AS ARRAY = ZEROS([T_MAX])
+DIM r_hly AS ARRAY = ZEROS([T_MAX])
+DIM r_hrx AS ARRAY = ZEROS([T_MAX])
+DIM r_hry AS ARRAY = ZEROS([T_MAX])
+DIM r_gap AS ARRAY = ZEROS([T_MAX])
+' The folds in the order they are solved in: by double page, and in each
+' by waves, parents before children; where each wave starts and how many
+' folds it holds.
+CONST W_MAX = 9
+DIM wave_order AS ARRAY = ZEROS([T_MAX])
+DIM wave_from AS ARRAY = ZEROS([3 * W_MAX])
+DIM wave_n AS ARRAY = ZEROS([3 * W_MAX])
+DIM quat_a AS ARRAY = [0.0, 0.0, 0.0, 1.0]
+DIM quat_c AS ARRAY = [0.0, 0.0, 0.0, 1.0]
+
+FUNC Fold(sp AS INTEGER, kind AS INTEGER, par AS INTEGER, a AS DOUBLE, c AS DOUBLE, l1 AS DOUBLE, l2 AS DOUBLE) AS INTEGER
+    DIM k AS INTEGER = tn
+    t_sp[k] = sp
+    t_kind[k] = kind
+    t_par[k] = par
+    t_wave[k] = 0
+    IF kind > 0 THEN t_wave[k] = t_wave[par] + 1
+    t_a[k] = a
+    t_c[k] = c
+    t_l1[k] = l1
+    t_l2[k] = l2
+    ' Each fold lies a little higher than the one before it, so that no two
+    ' lie in one plane when the valley is nearly shut.
+    t_la[k] = 0.0015 + 0.0003 * (k MOD 7)
+    t_lc[k] = 0.0015 + 0.0003 * (k MOD 7)
+    t_fa[k] = SCENE.CREATE("group")
+    t_fc[k] = SCENE.CREATE("group")
+    SCENE.ADD(sp_root[sp], t_fa[k])
+    SCENE.ADD(sp_root[sp], t_fc[k])
+    t_reach_a[k] = l1
+    t_reach_c[k] = l2
+    t_z0a[k] = 0
+    t_z1a[k] = 0
+    t_z0c[k] = 0
+    t_z1c[k] = 0
+    tn = tn + 1
+    RETURN k
+ENDFUNC
+
+' Says for the check where the panels of fold k lie along the spine (z0 to
+' z1) and how far they reach from their hinges.
+SUB Extent(k AS INTEGER, z0a AS DOUBLE, z1a AS DOUBLE, reach_a AS DOUBLE, z0c AS DOUBLE, z1c AS DOUBLE, reach_c AS DOUBLE)
+    t_z0a[k] = z0a
+    t_z1a[k] = z1a
+    t_reach_a[k] = reach_a
+    t_z0c[k] = z0c
+    t_z1c[k] = z1c
+    t_reach_c[k] = reach_c
+ENDSUB
+
+' Sorts the folds of every double page into waves; called once, after the
+' last fold was made.
+SUB PlanFolds()
+    quat_a = QuatOf([0, 0, 1], [1, 0, 0], [0, 1, 0])
+    quat_c = QuatOf([0, 0, -1], [1, 0, 0], [0, -1, 0])
+    DIM sp AS INTEGER = 0
+    DIM w AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM filled AS INTEGER = 0
+    FOR sp = 0 TO 2
+        FOR w = 0 TO W_MAX - 1
+            wave_from[sp * W_MAX + w] = filled
+            FOR k = 0 TO tn - 1
+                IF t_sp[k] = sp ANDALSO t_wave[k] = w THEN
+                    wave_order[filled] = k
+                    filled = filled + 1
+                ENDIF
+            NEXT k
+            wave_n[sp * W_MAX + w] = filled - wave_from[sp * W_MAX + w]
+        NEXT w
+    NEXT sp
+ENDSUB
+
+' Solves every fold of double page sp for the angles its pages have now
+' and, when put_nodes is TRUE, puts the panel groups there.
+SUB SolveSpread(sp AS INTEGER, put_nodes AS BOOLEAN)
+    DIM pl AS DOUBLE = Rad(sp_psi_l[sp])
+    DIM pr AS DOUBLE = Rad(sp_psi_r[sp])
+    DIM w AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    FOR w = 0 TO W_MAX - 1
+        DIM n AS INTEGER = CINT(wave_n[sp * W_MAX + w])
+        IF n = 0 THEN EXITFOR
+        DIM members AS ARRAY = wave_order[IOTA(n, CINT(wave_from[sp * W_MAX + w]))]
+        DIM kinds AS ARRAY = t_kind[members]
+        DIM fold_a AS ARRAY = t_a[members]
+        DIM fold_c AS ARRAY = t_c[members]
+        DIM lift_a AS ARRAY = t_la[members]
+        DIM lift_c AS ARRAY = t_lc[members]
+        DIM zero AS ARRAY = ZEROS([n])
+        DIM olx AS ARRAY = zero + sp_x_l[sp] + sp_lift_l[sp] * SIN(pl)
+        DIM oly AS ARRAY = zero + sp_y_l[sp] - sp_lift_l[sp] * COS(pl)
+        DIM orx AS ARRAY = zero + sp_x_r[sp] - sp_lift_r[sp] * SIN(pr)
+        DIM ory AS ARRAY = zero + sp_y_r[sp] + sp_lift_r[sp] * COS(pr)
+        DIM hlx AS ARRAY = zero + COS(pl)
+        DIM hly AS ARRAY = zero + SIN(pl)
+        DIM hrx AS ARRAY = zero + COS(pr)
+        DIM hry AS ARRAY = zero + SIN(pr)
+        IF w > 0 THEN
+            DIM par AS ARRAY = t_par[members]
+            DIM k1 AS ARRAY = IIF(kinds = 1, 1, 0)
+            DIM k2 AS ARRAY = IIF(kinds = 2, 1, 0)
+            DIM k3 AS ARRAY = IIF(kinds = 3, 1, 0)
+            DIM k4 AS ARRAY = IIF(kinds = 4, 1, 0)
+            DIM k5 AS ARRAY = IIF(kinds = 5, 1, 0)
+            DIM ppcx AS ARRAY = r_pcx[par]
+            DIM ppcy AS ARRAY = r_pcy[par]
+            DIM ppax AS ARRAY = r_pax[par]
+            DIM ppay AS ARRAY = r_pay[par]
+            DIM ptx AS ARRAY = r_tx[par]
+            DIM pty AS ARRAY = r_ty[par]
+            olx = k1 * ppcx + k2 * ppax + (k3 + k5) * ptx + k4 * r_olx[par]
+            oly = k1 * ppcy + k2 * ppay + (k3 + k5) * pty + k4 * r_oly[par]
+            orx = k1 * ppcx + k2 * ppax + (k3 + k4) * ptx + k5 * r_orx[par]
+            ory = k1 * ppcy + k2 * ppay + (k3 + k4) * pty + k5 * r_ory[par]
+            hlx = k1 * r_dcx[par] + (1 - k1) * r_hlx[par]
+            hly = k1 * r_dcy[par] + (1 - k1) * r_hly[par]
+            hrx = k2 * r_dax[par] + (1 - k2) * r_hrx[par]
+            hry = k2 * r_day[par] + (1 - k2) * r_hry[par]
+        ENDIF
+        DIM l1 AS ARRAY = t_l1[members]
+        DIM l2 AS ARRAY = t_l2[members]
+        DIM pax AS ARRAY = olx + fold_a * hlx + lift_a * hly
+        DIM pay AS ARRAY = oly + fold_a * hly - lift_a * hlx
+        DIM pcx AS ARRAY = orx + fold_c * hrx - lift_c * hry
+        DIM pcy AS ARRAY = ory + fold_c * hry + lift_c * hrx
+        ' The ridge: the corner of the triangle with the sides l1 from the
+        ' hinge of A and l2 from the hinge of C, on the left of the way from
+        ' the one hinge to the other.
+        DIM dx AS ARRAY = pcx - pax
+        DIM dy AS ARRAY = pcy - pay
+        DIM d AS ARRAY = SQR(dx * dx + dy * dy) + 0.000000001
+        DIM along AS ARRAY = (l1 * l1 - l2 * l2 + d * d) / (2 * d)
+        DIM under AS ARRAY = l1 * l1 - along * along
+        DIM rise AS ARRAY = SQR((under + ABS(under)) / 2)
+        DIM tx AS ARRAY = pax + (along * dx - rise * dy) / d
+        DIM ty AS ARRAY = pay + (along * dy + rise * dx) / d
+        DIM la AS ARRAY = SQR((tx - pax) * (tx - pax) + (ty - pay) * (ty - pay)) + 0.000000001
+        DIM lc AS ARRAY = SQR((tx - pcx) * (tx - pcx) + (ty - pcy) * (ty - pcy)) + 0.000000001
+        DIM adx AS ARRAY = (tx - pax) / la
+        DIM ady AS ARRAY = (ty - pay) / la
+        DIM cdx AS ARRAY = (tx - pcx) / lc
+        DIM cdy AS ARRAY = (ty - pcy) / lc
+        DIM gap AS ARRAY = IIF(ABS(l1 - l2) - d > d - l1 - l2, ABS(l1 - l2) - d, d - l1 - l2)
+        FOR i = 0 TO n - 1
+            DIM m AS INTEGER = CINT(members[i])
+            r_pax[m] = pax[i]
+            r_pay[m] = pay[i]
+            r_pcx[m] = pcx[i]
+            r_pcy[m] = pcy[i]
+            r_tx[m] = tx[i]
+            r_ty[m] = ty[i]
+            r_olx[m] = olx[i]
+            r_oly[m] = oly[i]
+            r_orx[m] = orx[i]
+            r_ory[m] = ory[i]
+            r_hlx[m] = hlx[i]
+            r_hly[m] = hly[i]
+            r_hrx[m] = hrx[i]
+            r_hry[m] = hry[i]
+            r_dax[m] = adx[i]
+            r_day[m] = ady[i]
+            r_dcx[m] = cdx[i]
+            r_dcy[m] = cdy[i]
+            r_gap[m] = gap[i]
+        NEXT i
+        IF put_nodes THEN
+            DIM half_a AS ARRAY = ATAN2(ady, adx) / 2
+            DIM half_c AS ARRAY = ATAN2(cdy, cdx) / 2
+            DIM ca AS ARRAY = COS(half_a)
+            DIM sa AS ARRAY = SIN(half_a)
+            DIM cc AS ARRAY = COS(half_c)
+            DIM sc AS ARRAY = SIN(half_c)
+            DIM qa AS ARRAY = TRANSPOSE(STACK(0, ca * quat_a[0] - sa * quat_a[1], ca * quat_a[1] + sa * quat_a[0], ca * quat_a[2] + sa * quat_a[3], ca * quat_a[3] - sa * quat_a[2]))
+            DIM qc AS ARRAY = TRANSPOSE(STACK(0, cc * quat_c[0] - sc * quat_c[1], cc * quat_c[1] + sc * quat_c[0], cc * quat_c[2] + sc * quat_c[3], cc * quat_c[3] - sc * quat_c[2]))
+            DIM at_a AS ARRAY = TRANSPOSE(STACK(0, pax, pay, zero))
+            DIM at_c AS ARRAY = TRANSPOSE(STACK(0, pcx, pcy, zero))
+            FOR i = 0 TO n - 1
+                DIM k AS INTEGER = CINT(members[i])
+                SCENE.SET(t_fa[k], "position", at_a[i])
+                SCENE.SET(t_fa[k], "quaternion", qa[i])
+                SCENE.SET(t_fc[k], "position", at_c[i])
+                SCENE.SET(t_fc[k], "quaternion", qc[i])
+            NEXT i
+        ENDIF
+    NEXT w
+ENDSUB
+
+' ---------------------------------------------------------------- the check
+
+' Whether the segments p1-p2 and p3-p4 cross.
+FUNC Crossing(x1 AS DOUBLE, y1 AS DOUBLE, x2 AS DOUBLE, y2 AS DOUBLE, x3 AS DOUBLE, y3 AS DOUBLE, x4 AS DOUBLE, y4 AS DOUBLE) AS BOOLEAN
+    DIM d1 AS DOUBLE = (x4 - x3) * (y1 - y3) - (y4 - y3) * (x1 - x3)
+    DIM d2 AS DOUBLE = (x4 - x3) * (y2 - y3) - (y4 - y3) * (x2 - x3)
+    DIM d3 AS DOUBLE = (x2 - x1) * (y3 - y1) - (y2 - y1) * (x3 - x1)
+    DIM d4 AS DOUBLE = (x2 - x1) * (y4 - y1) - (y2 - y1) * (x4 - x1)
+    IF d1 * d2 >= 0 ORELSE d3 * d4 >= 0 THEN RETURN FALSE
+    ' Two sheets that lie on each other touch; only an end that stands
+    ' clear of the other sheet on both sides has gone through it.
+    DIM len_a AS DOUBLE = SQR((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1)) + 0.000001
+    DIM len_b AS DOUBLE = SQR((x4 - x3) * (x4 - x3) + (y4 - y3) * (y4 - y3)) + 0.000001
+    DIM clear AS DOUBLE = 0.012
+    RETURN ABS(d1) / len_b > clear ANDALSO ABS(d2) / len_b > clear ANDALSO ABS(d3) / len_a > clear ANDALSO ABS(d4) / len_a > clear
+ENDFUNC
+
+' Folds every double page from 4 degrees to open and prints each pair of
+' panels that cross, each fold whose panels do not reach each other, and
+' each panel that leaves the page when it lies flat. Covers the folds of the
+' cross-section; parts on rivets and the sheets of the flip book are judged by eye.
+SUB CheckFolds()
+    DIM sp AS INTEGER = 0
+    DIM deg AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DIM found AS INTEGER = 0
+    DIM said AS MAP = {}
+    FOR sp = 0 TO 2
+        sp_x_l[sp] = 0
+        sp_x_r[sp] = 0
+        sp_y_l[sp] = page_y
+        sp_y_r[sp] = page_y
+        sp_lift_l[sp] = 0.001
+        sp_lift_r[sp] = 0.001
+        sp_psi_r[sp] = 0
+        DIM members AS ARRAY = []
+        FOR i = 0 TO tn - 1
+            IF t_sp[i] = sp THEN members = APPEND(members, i)
+        NEXT i
+        DIM n AS INTEGER = LEN(members)
+        ' Two segments for each fold: A and C, each from 2 percent to the end.
+        DIM sx0 AS ARRAY = ZEROS([2 * n])
+        DIM sy0 AS ARRAY = ZEROS([2 * n])
+        DIM sx1 AS ARRAY = ZEROS([2 * n])
+        DIM sy1 AS ARRAY = ZEROS([2 * n])
+        DIM sz0 AS ARRAY = FLATTEN([t_z0a[members], t_z0c[members]])
+        DIM sz1 AS ARRAY = FLATTEN([t_z1a[members], t_z1c[members]])
+        FOR deg = 4 TO 180 STEP 2
+            sp_psi_l[sp] = deg
+            SolveSpread(sp, FALSE)
+            DIM ra AS ARRAY = t_reach_a[members]
+            DIM rc AS ARRAY = t_reach_c[members]
+            sx0 = FLATTEN([r_pax[members] + 0.03 * r_dax[members], r_pcx[members] + 0.03 * r_dcx[members]])
+            sy0 = FLATTEN([r_pay[members] + 0.03 * r_day[members], r_pcy[members] + 0.03 * r_dcy[members]])
+            sx1 = FLATTEN([r_pax[members] + (ra - 0.03) * r_dax[members], r_pcx[members] + (rc - 0.03) * r_dcx[members]])
+            sy1 = FLATTEN([r_pay[members] + (ra - 0.03) * r_day[members], r_pcy[members] + (rc - 0.03) * r_dcy[members]])
+            FOR i = 0 TO 2 * n - 2
+                FOR j = i + 1 TO 2 * n - 1
+                    IF sz0[i] < sz1[j] - 0.01 ANDALSO sz0[j] < sz1[i] - 0.01 ANDALSO (j - i) <> n THEN
+                        IF Crossing(sx0[i], sy0[i], sx1[i], sy1[i], sx0[j], sy0[j], sx1[j], sy1[j]) THEN
+                            DIM tag$ AS STRING = "cross " + STR$(members[i MOD n]) + IIF(i < n, "A", "C") + " x " + STR$(members[j MOD n]) + IIF(j < n, "A", "C")
+                            IF NOT MAP.EXISTS(said, tag$) THEN
+                                said{tag$} = deg
+                                PRINT "page "; sp; ": "; tag$; " at "; deg; " degrees"
+                                found = found + 1
+                            ENDIF
+                        ENDIF
+                    ENDIF
+                NEXT j
+            NEXT i
+            ' No panel may go through a page.
+            FOR i = 0 TO 2 * n - 1
+                IF Crossing(sx0[i], sy0[i], sx1[i], sy1[i], 0, page_y, PAGE_W * COS(Rad(deg)), page_y + PAGE_W * SIN(Rad(deg))) ORELSE Crossing(sx0[i], sy0[i], sx1[i], sy1[i], 0, page_y, PAGE_W, page_y) THEN
+                    DIM through$ AS STRING = "page " + STR$(members[i MOD n]) + IIF(i < n, "A", "C")
+                    IF NOT MAP.EXISTS(said, through$) THEN
+                        said{through$} = deg
+                        PRINT "page "; sp; ": fold "; members[i MOD n]; IIF(i < n, "A", "C"); " goes through a page at "; deg; " degrees"
+                        found = found + 1
+                    ENDIF
+                ENDIF
+            NEXT i
+            FOR i = 0 TO n - 1
+                IF r_gap[members[i]] > 0.002 THEN
+                    DIM torn$ AS STRING = "stretch " + STR$(members[i])
+                    IF NOT MAP.EXISTS(said, torn$) THEN
+                        said{torn$} = deg
+                        PRINT "page "; sp; ": fold "; members[i]; " cannot be made at "; deg; " degrees, off by "; r_gap[members[i]]
+                        found = found + 1
+                    ENDIF
+                ENDIF
+            NEXT i
+            IF deg = 4 THEN
+                ' Nearly flat: everything must lie on the right page.
+                FOR i = 0 TO 2 * n - 1
+                    IF sx1[i] > PAGE_W + 0.02 ORELSE sx1[i] < -0.05 ORELSE sz0[i] < -PAGE_H / 2 - 0.001 ORELSE sz1[i] > PAGE_H / 2 + 0.001 THEN
+                        PRINT "page "; sp; ": fold "; members[i MOD n]; IIF(i < n, "A", "C"); " leaves the page when flat: reaches x "; sx1[i]; ", z "; sz0[i]; " to "; sz1[i]
+                        found = found + 1
+                    ENDIF
+                NEXT i
+            ENDIF
+        NEXT deg
+        PRINT "page "; sp; ": "; n; " folds checked"
+    NEXT sp
+    PRINT "check found "; found
+ENDSUB
+
+' ---------------------------------------------------------------- state
+' What the keys leave behind. Each eased value is a function of the frame
+' and of the frame of the key that set it, so a frame that is left out
+' changes nothing.
+
+DIM story AS DOUBLE = 0
+DIM prev_f AS DOUBLE = -1
+DIM holding AS BOOLEAN = FALSE
+DIM hurrying AS BOOLEAN = FALSE
+' The last SPACE: its frame and the double page it was meant for.
+DIM tug_at AS DOUBLE = -100000
+DIM tug_sp AS INTEGER = -1
+' The record turned by hand, in bars: from one value to the next from a frame on.
+DIM hand_from AS DOUBLE = 0
+DIM hand_to AS DOUBLE = 0
+DIM hand_at AS DOUBLE = -100000
+' The lean of the camera, sideways and up, each from -1 to 1.
+DIM lean_from AS ARRAY = [0.0, 0.0]
+DIM lean_to AS ARRAY = [0.0, 0.0]
+DIM lean_at AS DOUBLE = -100000
+' The bar the record shows now (0 to 80) and how far the small city has
+' taken the light over from the lamp of the room (0 to 1).
+DIM song_bar AS DOUBLE = 0
+DIM city_night AS DOUBLE = 0
+
+FUNC HandTurn(f AS DOUBLE) AS DOUBLE
+    RETURN hand_from + (hand_to - hand_from) * Glide(f, hand_at, hand_at + 30)
+ENDFUNC
+
+FUNC LeanNow(f AS DOUBLE) AS ARRAY
+    RETURN lean_from + (lean_to - lean_from) * Glide(f, lean_at, lean_at + 40)
+ENDFUNC
+
+' The bar of the song at story frame s and frame f: the run of the record
+' plus what the hand added, kept on the record.
+FUNC BarAt(s AS DOUBLE, f AS DOUBLE) AS DOUBLE
+    DIM auto_bar AS DOUBLE = 30 * Glide(s, T_SONG_A, T_SONG_B) - 16 * Glide(s, T_BACK_A, T_BACK_B) + 66 * Glide(s, T_ON_A, T_ON_B)
+    RETURN CLAMP(auto_bar + HandTurn(f), 0, SONG_BARS)
+ENDFUNC
+
+' ---------------------------------------------------------------- colours
+' The papers of the pop-ups: blue-black card, green, cyan, blue and the
+' white of snow. Red belongs to the girl alone.
+
+DIM c_night AS ARRAY = [22, 30, 54]
+DIM c_deep AS ARRAY = [30, 52, 104]
+DIM c_green AS ARRAY = [50, 196, 124]
+DIM c_cyan AS ARRAY = [96, 222, 228]
+DIM c_blue AS ARRAY = [60, 128, 220]
+DIM c_ice AS ARRAY = [204, 234, 250]
+DIM c_snow AS ARRAY = [240, 246, 252]
+DIM c_red AS ARRAY = [226, 50, 64]
+DIM mono_font$ AS STRING = ""
+
+' ---------------------------------------------------------------- figures
+' A figure is a paper doll of many glued sheets, drawn standing with its
+' feet at (0, 0) and about one unit tall. What does not move is one
+' collage; pupils, eyelids, brows, the mouths to switch between, the limbs
+' on their rivets and the parts that swing late are meshes of their own.
+
+CONST D_MAX = 8
+CONST Z_PUPIL = 8
+CONST Z_LID = 10
+CONST Z_BROW = 13
+CONST Z_MOUTH = 8
+DIM dn AS INTEGER = 0
+DIM d_node AS ARRAY = ZEROS([D_MAX])
+DIM d_eye_x AS ARRAY = ZEROS([D_MAX])
+DIM d_eye_y AS ARRAY = ZEROS([D_MAX])
+DIM d_eye_r AS ARRAY = ZEROS([D_MAX])
+DIM d_brow_y AS ARRAY = ZEROS([D_MAX])
+DIM d_brow_tilt AS ARRAY = ZEROS([D_MAX])
+DIM d_pupil_l AS ARRAY = ZEROS([D_MAX])
+DIM d_pupil_r AS ARRAY = ZEROS([D_MAX])
+DIM d_lid_l AS ARRAY = ZEROS([D_MAX])
+DIM d_lid_r AS ARRAY = ZEROS([D_MAX])
+DIM d_brow_l AS ARRAY = ZEROS([D_MAX])
+DIM d_brow_r AS ARRAY = ZEROS([D_MAX])
+DIM d_mouth_a AS ARRAY = ZEROS([D_MAX])
+DIM d_mouth_b AS ARRAY = ZEROS([D_MAX])
+DIM d_mouth_c AS ARRAY = ZEROS([D_MAX])
+DIM d_arm AS ARRAY = ZEROS([D_MAX])
+DIM d_arm2 AS ARRAY = ZEROS([D_MAX])
+DIM d_leg_l AS ARRAY = ZEROS([D_MAX])
+DIM d_leg_r AS ARRAY = ZEROS([D_MAX])
+DIM d_swing AS ARRAY = ZEROS([D_MAX])
+DIM d_swing2 AS ARRAY = ZEROS([D_MAX])
+DIM d_blink AS ARRAY = ZEROS([D_MAX])
+
+' Ends a small collage as a part of its own below parent.
+FUNC PartOn(parent AS INTEGER) AS INTEGER
+    DIM part AS INTEGER = Piece(CollageGeometry(), card_mat)
+    SCENE.ADD(parent, part)
+    RETURN part
+ENDFUNC
+
+' A group below parent that turns about the rivet at (x, y).
+FUNC Rivet(parent AS INTEGER, x AS DOUBLE, y AS DOUBLE) AS INTEGER
+    DIM g AS INTEGER = SCENE.CREATE("group")
+    SCENE.SET(g, "position", [x, y, 0])
+    SCENE.ADD(parent, g)
+    RETURN g
+ENDFUNC
+
+' The eyes of figure i: whites in the open collage, then pupils and lids as
+' parts. Called while the body collage is open; ends it and returns the
+' group's static mesh.
+SUB EyeWhites(ex AS DOUBLE, ey AS DOUBLE, r AS DOUBLE)
+    Glue(OvalN(-ex, ey, r, r * 1.14, 22), [252, 250, 246])
+    Glue(OvalN(ex, ey, r, r * 1.14, 22), [252, 250, 246])
+ENDSUB
+
+' The moving parts of a face, made after the body collage was ended: two
+' pupils with iris and highlights, two lids of the skin's colour with a
+' lash line along their lower edge, two brows.
+SUB FaceParts(i AS INTEGER, ex AS DOUBLE, ey AS DOUBLE, r AS DOUBLE, iris AS ARRAY, skin AS ARRAY, lash AS ARRAY, brow AS ARRAY, brow_y AS DOUBLE, brow_len AS DOUBLE, brow_tilt AS DOUBLE)
+    DIM node AS INTEGER = d_node[i]
+    DIM side AS INTEGER = 0
+    d_eye_x[i] = ex
+    d_eye_y[i] = ey
+    d_eye_r[i] = r
+    d_brow_y[i] = brow_y
+    d_brow_tilt[i] = brow_tilt
+    FOR side = 0 TO 1
+        CollageBegin()
+        Glue(OvalN(0, 0, r * 0.72, r * 0.78, 20), iris)
+        Lay(1)
+        Glue(OvalN(0, 0, r * 0.4, r * 0.44, 16), [28, 22, 24])
+        Lay(2)
+        Glue(OvalN(r * 0.24, r * 0.3, r * 0.2, r * 0.2, 10), [255, 255, 255])
+        Glue(OvalN(-r * 0.22, -r * 0.26, r * 0.1, r * 0.1, 8), [255, 255, 255])
+        DIM pupil AS INTEGER = PartOn(node)
+        SCENE.SET(pupil, "castshadow", FALSE)
+        CollageBegin()
+        Glue(OvalN(0, 0, r * 1.16, r * 1.3, 24), skin)
+        Lay(1)
+        Glue(Arc(0, 0, r * 1.0, r * 1.2, 205, 335, 12), lash)
+        DIM lid AS INTEGER = PartOn(node)
+        SCENE.SET(lid, "castshadow", FALSE)
+        CollageBegin()
+        Glue(RoundRect(-brow_len / 2, -r * 0.13, brow_len / 2, r * 0.13, r * 0.12), brow)
+        DIM brow_part AS INTEGER = PartOn(node)
+        SCENE.SET(brow_part, "castshadow", FALSE)
+        IF side = 0 THEN
+            d_pupil_l[i] = pupil
+            d_lid_l[i] = lid
+            d_brow_l[i] = brow_part
+        ELSE
+            d_pupil_r[i] = pupil
+            d_lid_r[i] = lid
+            d_brow_r[i] = brow_part
+        ENDIF
+    NEXT side
+ENDSUB
+
+' Three mouths around (0, y): a smile, a round one, a wide open one.
+SUB Mouths(i AS INTEGER, y AS DOUBLE, w AS DOUBLE, ink AS ARRAY)
+    DIM node AS INTEGER = d_node[i]
+    CollageBegin()
+    Glue(Arc(0, y + w * 0.55, w * 0.78, w, 215, 325, 12), ink)
+    d_mouth_a[i] = PartOn(node)
+    CollageBegin()
+    Glue(OvalN(0, y - w * 0.1, w * 0.42, w * 0.55, 18), ink)
+    Lay(1)
+    Glue(OvalN(0, y - w * 0.32, w * 0.24, w * 0.2, 12), [226, 108, 112])
+    d_mouth_b[i] = PartOn(node)
+    CollageBegin()
+    Glue(Arc(0, y + w * 0.2, 0, w * 0.85, 180, 360, 16), ink)
+    Lay(1)
+    Glue(Arc(0, y + w * 0.2, 0, w * 0.6, 180, 360, 12), [150, 36, 44])
+    Lay(2)
+    Glue(OvalN(0, y - w * 0.36, w * 0.36, w * 0.2, 12), [236, 120, 124])
+    Glue(Quad(-w * 0.5, y + w * 0.08, w * 0.5, y + w * 0.2), [255, 255, 255])
+    d_mouth_c[i] = PartOn(node)
+    DIM made AS ARRAY = [d_mouth_a[i], d_mouth_b[i], d_mouth_c[i]]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 2
+        SCENE.SET(made[k], "position", [0, 0, Z_MOUTH * LAYER_T])
+        SCENE.SET(made[k], "castshadow", FALSE)
+    NEXT k
+ENDSUB
+
+FUNC NewDoll() AS INTEGER
+    DIM i AS INTEGER = dn
+    d_node[i] = SCENE.CREATE("group")
+    d_blink[i] = 37 * i
+    dn = dn + 1
+    RETURN i
+ENDFUNC
+
+' ---------------------------------------------------------------- the girl
+' The girl of the film as a paper doll: red twin tails, a red top, a green
+' skirt, striped stockings. Her parts are drawn by the subs below around
+' the rivet each one turns on, so that the doll with moving parts and the
+' sixty small pictures of the flip book are cut from the same shapes.
+
+DIM g_skin AS ARRAY = [252, 224, 204]
+DIM g_hair AS ARRAY = [212, 30, 46]
+DIM g_shade AS ARRAY = [150, 24, 48]
+DIM g_skirt AS ARRAY = [46, 170, 100]
+DIM g_ink AS ARRAY = [58, 34, 46]
+DIM g_white AS ARRAY = [250, 248, 244]
+
+' A leg hanging from its hip at (0, 0), on the layers base to base + 2.
+SUB DrawLeg(base AS DOUBLE)
+    DIM k AS INTEGER = 0
+    Lay(base)
+    Glue(RoundRect(-0.036, -0.14, 0.036, 0.02, 0.03), g_skin)
+    Lay(base + 1)
+    Glue(RoundRect(-0.04, -0.31, 0.04, -0.1, 0.02), g_white)
+    Lay(base + 2)
+    FOR k = 0 TO 2
+        Glue(Quad(-0.04, -0.27 + 0.055 * k, 0.04, -0.245 + 0.055 * k), c_red)
+    NEXT k
+    Glue(RoundRect(-0.05, -0.345, 0.064, -0.29, 0.024), [36, 112, 82])
+ENDSUB
+
+' An arm hanging from its shoulder at (0, 0): a puffed sleeve, the hand.
+SUB DrawArm(base AS DOUBLE)
+    Lay(base)
+    Glue(RoundRect(-0.03, -0.25, 0.03, 0.0, 0.028), g_skin)
+    Glue(OvalN(0, -0.262, 0.036, 0.036, 12), g_skin)
+    Lay(base + 1)
+    Glue(RoundRect(-0.046, -0.08, 0.046, 0.036, 0.035), c_red)
+    Lay(base + 2)
+    Glue(Quad(-0.046, -0.08, 0.046, -0.062), g_white)
+ENDSUB
+
+' A tail of hair hanging from its tie at (0, 0); side is -1 for the left
+' one and 1 for the right one.
+SUB DrawTail(base AS DOUBLE, side AS DOUBLE)
+    Lay(base)
+    Glue([-0.05 * side, 0, 0.05 * side, 0, 0.088 * side, -0.2, 0.078 * side, -0.42, 0.03 * side, -0.56, -0.012 * side, -0.61, -0.05 * side, -0.45, -0.072 * side, -0.2], g_hair)
+    Lay(base + 1)
+    Glue([0.076 * side, -0.42, 0.03 * side, -0.56, -0.012 * side, -0.61, -0.05 * side, -0.45], [244, 96, 116])
+    Glue([-0.012 * side, -0.05, 0.022 * side, -0.05, 0.04 * side, -0.36, 0.02 * side, -0.4], [246, 96, 110])
+    Glue(OvalN(0, -0.005, 0.05, 0.034, 14), [240, 200, 96])
+ENDSUB
+
+' Skirt, top and neck, the feet of the doll at (0, 0).
+SUB DrawBody(base AS DOUBLE)
+    DIM k AS INTEGER = 0
+    Lay(base + 2)
+    Glue(RoundRect(-0.07, 0.36, 0.07, 0.6, 0.03), g_skin)
+    Lay(base + 3)
+    Glue([-0.165, 0.33, 0.165, 0.33, 0.092, 0.458, -0.092, 0.458], g_skirt)
+    Glue(RoundRect(-0.1, 0.472, 0.1, 0.578, 0.03), c_red)
+    Lay(base + 4)
+    FOR k = 0 TO 4
+        DIM px AS DOUBLE = -0.12 + 0.06 * k
+        Glue([px - 0.007, 0.346, px + 0.007, 0.346, px * 0.6 + 0.005, 0.44, px * 0.6 - 0.005, 0.44], g_skirt * 0.72)
+    NEXT k
+    Glue([-0.165, 0.33, 0.165, 0.33, 0.158, 0.346, -0.158, 0.346], g_white)
+    Glue(Quad(-0.092, 0.44, 0.092, 0.458), g_skirt * 0.6)
+    Glue(Quad(-0.1, 0.472, 0.1, 0.488), g_white)
+    Glue(OvalN(0, 0.574, 0.034, 0.016, 12), g_skirt)
+    Glue(OvalN(0, 0.556, 0.014, 0.014, 10), [240, 200, 96])
+ENDSUB
+
+' The hair behind the head, the head, the cheeks, the whites of the eyes
+' and the fringe. with_face also draws eyes that look ahead and a smile,
+' for a doll whose face does not move.
+SUB DrawHead(base AS DOUBLE, with_face AS BOOLEAN)
+    DIM side AS INTEGER = 0
+    Lay(base)
+    Glue(OvalN(0, 0.752, 0.226, 0.214, 30), g_hair)
+    Glue(OvalN(-0.19, 0.9, 0.052, 0.046, 14), g_hair)
+    Glue(OvalN(0.19, 0.9, 0.052, 0.046, 14), g_hair)
+    Lay(base + 5)
+    Glue(OvalN(0, 0.72, 0.19, 0.185, 36), g_skin)
+    Lay(base + 6)
+    Glue(OvalN(-0.118, 0.662, 0.04, 0.026, 14), [250, 172, 172])
+    Glue(OvalN(0.118, 0.662, 0.04, 0.026, 14), [250, 172, 172])
+    EyeWhites(0.082, 0.715, 0.056)
+    IF with_face THEN
+        FOR side = 0 TO 1
+            DIM ex AS DOUBLE = -0.082 + 0.164 * side
+            Lay(base + 7)
+            Glue(OvalN(ex, 0.712, 0.04, 0.046, 16), [40, 170, 96])
+            Lay(base + 8)
+            Glue(OvalN(ex, 0.71, 0.022, 0.027, 12), [28, 22, 24])
+            Lay(base + 9)
+            Glue(OvalN(ex + 0.014, 0.73, 0.012, 0.012, 8), [255, 255, 255])
+        NEXT side
+        Lay(base + 8)
+        Glue(Arc(0, 0.655, 0.034, 0.045, 215, 325, 8), [150, 50, 60])
+    ENDIF
+    ' The fringe: round over the head, cut into points over the brow.
+    DIM steps AS ARRAY = LINSPACE(Rad(-6), Rad(186), 22)
+    DIM over AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, 0.214 * COS(steps), 0.752 + 0.206 * SIN(steps))))
+    Lay(base + 14)
+    Glue(APPEND(over, [-0.186, 0.842, -0.136, 0.776, -0.086, 0.852, -0.03, 0.78, 0.02, 0.856, 0.075, 0.78, 0.12, 0.85, 0.16, 0.776, 0.19, 0.84]), g_hair)
+    Glue([-0.205, 0.77, -0.166, 0.79, -0.168, 0.6, -0.198, 0.55], g_hair)
+    Glue([0.205, 0.77, 0.166, 0.79, 0.168, 0.6, 0.198, 0.55], g_hair)
+    Lay(base + 15)
+    Glue([-0.06, 0.9, -0.02, 0.92, -0.05, 0.86], [246, 96, 110])
+    Glue([0.03, 0.915, 0.08, 0.9, 0.05, 0.865], [246, 96, 110])
+ENDSUB
+
+' The whole girl glued flat into the open collage, her feet at (0, 0) of
+' what the collage draws on now: stride is the turn of the legs, arm_l and
+' arm_r lift the arms, sway turns the tails (all in degrees).
+SUB DrawGirl(base AS DOUBLE, stride AS DOUBLE, arm_l AS DOUBLE, arm_r AS DOUBLE, sway AS DOUBLE)
+    At(-0.2, 0.89, sway, 1, 1)
+    DrawTail(base, -1)
+    At(0.2, 0.89, sway * 0.8, 1, 1)
+    DrawTail(base, 1)
+    At(-0.065, 0.36, stride, 1, 1)
+    DrawLeg(base)
+    At(0.065, 0.36, -stride, 1, 1)
+    DrawLeg(base)
+    AtCard()
+    DrawBody(base)
+    DrawHead(base, TRUE)
+    At(-0.125, 0.555, -arm_l, 1, 1)
+    DrawArm(base + 6)
+    At(0.125, 0.555, arm_r, 1, 1)
+    DrawArm(base + 6)
+    AtCard()
+ENDSUB
+
+' The girl as a doll with moving parts: legs, arms and tails on rivets,
+' eyes, lids, brows and mouths as parts of their own.
+FUNC MakeGirl() AS INTEGER
+    DIM i AS INTEGER = NewDoll()
+    DIM node AS INTEGER = d_node[i]
+    DIM side AS INTEGER = 0
+    FOR side = 0 TO 1
+        DIM way AS DOUBLE = -1 + 2 * side
+        DIM tie AS INTEGER = Rivet(node, way * 0.2, 0.89)
+        CollageBegin()
+        col_back = g_shade
+        DrawTail(0, way)
+        SCENE.SET(PartOn(tie), "position", [0, 0, -LAYER_T])
+        DIM hip AS INTEGER = Rivet(node, way * 0.065, 0.36)
+        CollageBegin()
+        DrawLeg(0)
+        PartOn(hip)
+        DIM shoulder AS INTEGER = Rivet(node, way * 0.125, 0.555)
+        CollageBegin()
+        DrawArm(0)
+        SCENE.SET(PartOn(shoulder), "position", [0, 0, 6 * LAYER_T])
+        IF side = 0 THEN
+            d_swing[i] = tie
+            d_leg_l[i] = hip
+            d_arm2[i] = shoulder
+        ELSE
+            d_swing2[i] = tie
+            d_leg_r[i] = hip
+            d_arm[i] = shoulder
+        ENDIF
+    NEXT side
+    CollageBegin()
+    col_back = g_shade
+    DrawBody(0)
+    DrawHead(0, FALSE)
+    SCENE.ADD(node, Piece(CollageGeometry(), card_mat))
+    FaceParts(i, 0.082, 0.715, 0.056, [40, 170, 96], g_skin, g_ink, g_shade, 0.812, 0.08, 8)
+    Mouths(i, 0.63, 0.045, [150, 50, 60])
+    RETURN i
+ENDFUNC
+
+' Glues figure i onto a card at (x, y) of the card's group, size tall.
+SUB PutDoll(i AS INTEGER, parent AS INTEGER, x AS DOUBLE, y AS DOUBLE, layer AS DOUBLE, size AS DOUBLE)
+    SCENE.SET(d_node[i], "position", [x, y, layer * LAYER_T])
+    SCENE.SET(d_node[i], "scale", [size, size, 1])
+    SCENE.ADD(parent, d_node[i])
+ENDSUB
+
+' The face of figure i in this frame: lid from 0 (wide open) to 1 (shut),
+' brow from -1 (low) to 1 (raised), mouth 0, 1 or 2 (smile, round, open),
+' and where it looks (each from -1 to 1). A blink falls in by itself.
+SUB Face(i AS INTEGER, f AS DOUBLE, lid AS DOUBLE, brow AS DOUBLE, mouth AS INTEGER, look_x AS DOUBLE, look_y AS DOUBLE)
+    DIM r AS DOUBLE = d_eye_r[i]
+    DIM ex AS DOUBLE = d_eye_x[i]
+    DIM ey AS DOUBLE = d_eye_y[i]
+    DIM phase AS DOUBLE = (f + d_blink[i]) MOD 190
+    DIM shut AS DOUBLE = lid
+    IF phase < 9 THEN shut = lid + (1 - lid) * SIN(phase / 9 * MATH.PI)
+    DIM px AS DOUBLE = 0.3 * r * look_x
+    DIM py AS DOUBLE = 0.3 * r * look_y
+    SCENE.SET(d_pupil_l[i], "position", [-ex + px, ey + py, Z_PUPIL * LAYER_T])
+    SCENE.SET(d_pupil_r[i], "position", [ex + px, ey + py, Z_PUPIL * LAYER_T])
+    DIM lid_y AS DOUBLE = ey + (1 - shut) * 1.9 * r
+    SCENE.SET(d_lid_l[i], "position", [-ex, lid_y, Z_LID * LAYER_T])
+    SCENE.SET(d_lid_r[i], "position", [ex, lid_y, Z_LID * LAYER_T])
+    SCENE.SET(d_lid_l[i], "visible", shut > 0.15)
+    SCENE.SET(d_lid_r[i], "visible", shut > 0.15)
+    DIM by AS DOUBLE = d_brow_y[i] + 0.5 * r * brow
+    DIM tilt AS DOUBLE = d_brow_tilt[i] * (1 + 0.8 * brow)
+    SCENE.SET(d_brow_l[i], "position", [-ex, by, Z_BROW * LAYER_T])
+    SCENE.SET(d_brow_l[i], "rotation", [0, 0, tilt])
+    SCENE.SET(d_brow_r[i], "position", [ex, by, Z_BROW * LAYER_T])
+    SCENE.SET(d_brow_r[i], "rotation", [0, 0, -tilt])
+    IF d_mouth_a[i] > 0 THEN
+        SCENE.SET(d_mouth_a[i], "visible", mouth = 0)
+        SCENE.SET(d_mouth_b[i], "visible", mouth = 1)
+        SCENE.SET(d_mouth_c[i], "visible", mouth = 2)
+    ENDIF
+ENDSUB
+
+' The limbs on their rivets: the right arm (0 hangs, 160 is raised), the
+' left arm, the legs (stride turns one forward and one back) and the two
+' tails, of which the second follows the first a little less.
+SUB Limbs(i AS INTEGER, arm_deg AS DOUBLE, other_deg AS DOUBLE, stride AS DOUBLE, swing_deg AS DOUBLE)
+    SCENE.SET(d_arm[i], "rotation", [0, 0, arm_deg])
+    SCENE.SET(d_arm2[i], "rotation", [0, 0, -other_deg])
+    SCENE.SET(d_leg_l[i], "rotation", [0, 0, stride])
+    SCENE.SET(d_leg_r[i], "rotation", [0, 0, -stride])
+    SCENE.SET(d_swing[i], "rotation", [0, 0, swing_deg])
+    SCENE.SET(d_swing2[i], "rotation", [0, 0, swing_deg * 0.8])
+ENDSUB
+
+' A face that sleeps while its page is nearly shut, is startled while the
+' page comes up, and smiles when it stands: open is the opening angle of
+' the double page, glee from 0 to 1 opens the mouth wide.
+SUB React(i AS INTEGER, f AS DOUBLE, opened AS DOUBLE, glee AS DOUBLE, look_x AS DOUBLE, look_y AS DOUBLE)
+    DIM startled AS DOUBLE = Window(opened, 35, 70, 150, 176)
+    DIM awake AS DOUBLE = Fade(opened, 30, 60)
+    DIM lid AS DOUBLE = 1 - awake + awake * (0.1 - 0.1 * startled)
+    DIM mouth AS INTEGER = 0
+    IF startled > 0.5 THEN mouth = 1
+    IF glee > 0.5 THEN mouth = 2
+    Face(i, f, CLAMP(lid, 0, 1), startled + 0.6 * glee - 0.2 * (1 - awake), mouth, look_x * awake, look_y * awake)
+ENDSUB
+
+' ---------------------------------------------------------------- garlands
+' A thread with paper lanterns between two points of a double page. Each
+' end is tied to the ridge of a fold or to a spot on a page; the thread has
+' a length, so it hangs slack into the valley while the page is half open
+' and is drawn tighter as its ends move apart. Where it would hang through
+' a page it lies on it.
+
+CONST G_MAX = 24
+DIM gn AS INTEGER = 0
+DIM g_sp AS ARRAY = ZEROS([G_MAX])
+DIM g_ends AS ARRAY = ZEROS([G_MAX, 6])
+DIM g_len AS ARRAY = ZEROS([G_MAX])
+DIM g_size AS ARRAY = ZEROS([G_MAX])
+DIM g_n AS ARRAY = ZEROS([G_MAX])
+DIM g_beads AS ARRAY = ZEROS([G_MAX])
+DIM g_thread AS ARRAY = ZEROS([G_MAX])
+DIM lantern_geo AS INTEGER = 0
+DIM lantern_mat AS INTEGER = 0
+DIM thread_geo AS INTEGER = 0
+DIM thread_mat AS INTEGER = 0
+
+' An end is a tie, which and z: tie 0 is the ridge of fold which, 1 a spot at
+' the distance which from the spine on the left page, 2 the same on the
+' right page. n lanterns of the given size hang on a thread of this length.
+FUNC Garland(sp AS INTEGER, tie_a AS INTEGER, which_a AS DOUBLE, z_a AS DOUBLE, tie_b AS INTEGER, which_b AS DOUBLE, z_b AS DOUBLE, length AS DOUBLE, n AS INTEGER, size AS DOUBLE, tints AS ARRAY) AS INTEGER
+    DIM k AS INTEGER = gn
+    DIM i AS INTEGER = 0
+    IF lantern_geo = 0 THEN
+        lantern_geo = SCENE.MODEL("lathe", {"points": [0, 0.5, 0.1, 0.5, 0.1, 0.42, 0.3, 0.3, 0.42, 0.0, 0.3, -0.3, 0.1, -0.42, 0.1, -0.5, 0, -0.5], "segments": 12})
+        lantern_mat = SCENE.CREATE("standard", {"color": [255, 255, 255], "roughness": 0.8, "emissive": [120, 220, 255], "emissiveintensity": 0.5})
+        thread_geo = SCENE.CREATE("box", {"width": 1, "height": 0.007, "depth": 0.007})
+        thread_mat = SCENE.CREATE("lambert", {"color": [120, 140, 170]})
+    ENDIF
+    g_sp[k] = sp
+    g_ends[k, 0] = tie_a
+    g_ends[k, 1] = which_a
+    g_ends[k, 2] = z_a
+    g_ends[k, 3] = tie_b
+    g_ends[k, 4] = which_b
+    g_ends[k, 5] = z_b
+    g_len[k] = length
+    g_n[k] = n
+    g_beads[k] = Piece(lantern_geo, lantern_mat)
+    SCENE.SET(g_beads[k], "castshadow", FALSE)
+    SCENE.SET(g_beads[k], "instances", ONES([n, 9]))
+    DIM hues AS ARRAY = ZEROS([n])
+    FOR i = 0 TO n - 1
+        hues[i] = tints[i MOD LEN(tints)]
+    NEXT i
+    SCENE.SET(g_beads[k], "instancecolors", hues)
+    SCENE.SET(g_beads[k], "scale", [1, 1, 1])
+    g_thread[k] = Piece(thread_geo, thread_mat)
+    SCENE.SET(g_thread[k], "castshadow", FALSE)
+    SCENE.SET(g_thread[k], "instances", ONES([n + 1, 9]))
+    SCENE.ADD(sp_root[sp], g_beads[k])
+    SCENE.ADD(sp_root[sp], g_thread[k])
+    g_size[k] = size
+    gn = gn + 1
+    RETURN k
+ENDFUNC
+
+' Where an end is in this frame.
+FUNC TiedAt(sp AS INTEGER, tie AS INTEGER, which AS DOUBLE, z AS DOUBLE) AS ARRAY
+    IF tie = 0 THEN RETURN [r_tx[CINT(which)], r_ty[CINT(which)], z]
+    DIM pl AS DOUBLE = Rad(sp_psi_l[sp])
+    DIM pr AS DOUBLE = Rad(sp_psi_r[sp])
+    DIM up_l AS DOUBLE = sp_lift_l[sp] + 0.03
+    DIM up_r AS DOUBLE = sp_lift_r[sp] + 0.03
+    IF tie = 1 THEN RETURN [sp_x_l[sp] + which * COS(pl) + up_l * SIN(pl), sp_y_l[sp] + which * SIN(pl) - up_l * COS(pl), z]
+    RETURN [sp_x_r[sp] + which * COS(pr) - up_r * SIN(pr), sp_y_r[sp] + which * SIN(pr) + up_r * COS(pr), z]
+ENDFUNC
+
+' Hangs every garland of double page sp; sway moves them in the air.
+SUB HangGarlands(sp AS INTEGER, f AS DOUBLE)
+    DIM k AS INTEGER = 0
+    DIM middle AS DOUBLE = Rad((sp_psi_l[sp] + sp_psi_r[sp]) / 2)
+    DIM down AS ARRAY = [-COS(middle), -SIN(middle), 0]
+    DIM pl AS DOUBLE = Rad(sp_psi_l[sp])
+    DIM pr AS DOUBLE = Rad(sp_psi_r[sp])
+    FOR k = 0 TO gn - 1
+        IF g_sp[k] = sp THEN
+            DIM size AS DOUBLE = g_size[k]
+            DIM pa AS ARRAY = TiedAt(sp, CINT(g_ends[k, 0]), g_ends[k, 1], g_ends[k, 2])
+            DIM pb AS ARRAY = TiedAt(sp, CINT(g_ends[k, 3]), g_ends[k, 4], g_ends[k, 5])
+            DIM n AS INTEGER = CINT(g_n[k])
+            DIM span AS ARRAY = pb - pa
+            DIM d AS DOUBLE = SQR(SUM(span * span))
+            DIM sag AS DOUBLE = SQR(MAX([0, g_len[k] * g_len[k] - d * d]) * 0.375)
+            ' n + 2 knots from end to end; lanterns hang at the inner ones.
+            DIM t AS ARRAY = IOTA(n + 2, 0) / (n + 1)
+            DIM belly AS ARRAY = 4 * t * (1 - t) * sag
+            DIM wave AS ARRAY = 0.012 * SIN(f / 19 + 5 * t + k) * 4 * t * (1 - t)
+            DIM kx AS ARRAY = pa[0] + span[0] * t + down[0] * belly + wave
+            DIM ky AS ARRAY = pa[1] + span[1] * t + down[1] * belly
+            DIM kz AS ARRAY = pa[2] + span[2] * t + wave
+            ' A knot that would hang through a page is laid onto it.
+            DIM off_l AS ARRAY = (kx - sp_x_l[sp]) * SIN(pl) - (ky - sp_y_l[sp]) * COS(pl) - sp_lift_l[sp] - 0.05
+            DIM push_l AS ARRAY = (ABS(off_l) - off_l) / 2
+            kx = kx + push_l * SIN(pl)
+            ky = ky - push_l * COS(pl)
+            DIM off_r AS ARRAY = (ky - sp_y_r[sp]) * COS(pr) - (kx - sp_x_r[sp]) * SIN(pr) - sp_lift_r[sp] - 0.05
+            DIM push_r AS ARRAY = (ABS(off_r) - off_r) / 2
+            kx = kx - push_r * SIN(pr)
+            ky = ky + push_r * COS(pr)
+            DIM inner AS ARRAY = IOTA(n, 1)
+            DIM zero AS ARRAY = ZEROS([n])
+            DIM tilt AS ARRAY = 9 * SIN(f / 13 + inner * 1.7)
+            SCENE.SET(g_beads[k], "instances", TRANSPOSE(STACK(0, kx[inner] + down[0] * size * 0.6, ky[inner] + down[1] * size * 0.6, kz[inner], zero, zero, tilt, zero + size, zero + size, zero + size)))
+            DIM from_i AS ARRAY = IOTA(n + 1, 0)
+            DIM to_i AS ARRAY = IOTA(n + 1, 1)
+            DIM sx AS ARRAY = kx[to_i] - kx[from_i]
+            DIM sy AS ARRAY = ky[to_i] - ky[from_i]
+            DIM sz AS ARRAY = kz[to_i] - kz[from_i]
+            DIM flat_len AS ARRAY = SQR(sx * sx + sz * sz) + 0.000001
+            DIM seg_len AS ARRAY = SQR(sx * sx + sy * sy + sz * sz) + 0.000001
+            DIM zero_s AS ARRAY = ZEROS([n + 1])
+            SCENE.SET(g_thread[k], "instances", TRANSPOSE(STACK(0, (kx[to_i] + kx[from_i]) / 2, (ky[to_i] + ky[from_i]) / 2, (kz[to_i] + kz[from_i]) / 2, zero_s, ATAN2(-sz, sx) * 180 / MATH.PI, ATAN2(sy, flat_len) * 180 / MATH.PI, seg_len, zero_s + 1, zero_s + 1)))
+        ENDIF
+    NEXT k
+ENDSUB
+
+' n copies of a small cut-out strewn over the box from (x0, y0) to (x1, y1)
+' of what the collage draws on now, or over the oval inside that box, as one
+' instanced mesh below parent. Sizes from size0 to size1, colours by turns.
+FUNC Scatter(parent AS INTEGER, outline AS ARRAY, n AS INTEGER, x0 AS DOUBLE, y0 AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE, in_oval AS BOOLEAN, size0 AS DOUBLE, size1 AS DOUBLE, tints AS ARRAY, layer AS DOUBLE) AS INTEGER
+    DIM spots AS ARRAY = ZEROS([n])
+    DIM hues AS ARRAY = ZEROS([n])
+    DIM lean AS DOUBLE = ATAN2(col_m[2], col_m[0]) * 180 / MATH.PI
+    DIM grow AS DOUBLE = SQR(col_m[0] * col_m[0] + col_m[2] * col_m[2])
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO n - 1
+        DIM u AS DOUBLE = RNG.NEXT(rng)
+        DIM v AS DOUBLE = RNG.NEXT(rng)
+        IF in_oval THEN
+            DIM r AS DOUBLE = SQR(u) / 2
+            u = 0.5 + r * COS(v * 2 * MATH.PI)
+            v = 0.5 + r * SIN(v * 2 * MATH.PI)
+        ENDIF
+        DIM spot AS ARRAY = MapPoint(x0 + (x1 - x0) * u, y0 + (y1 - y0) * v)
+        spots[i] = [spot[0], spot[1], lean + 360 * RNG.NEXT(rng), grow * (size0 + (size1 - size0) * RNG.NEXT(rng))]
+        hues[i] = tints[i MOD LEN(tints)]
+    NEXT i
+    DIM part AS INTEGER = Sprinkle(parent, outline, card_mat, spots, hues, layer)
+    SCENE.SET(part, "castshadow", FALSE)
+    RETURN part
+ENDFUNC
+
+
+' ---------------------------------------------------------------- shared pieces
+
+' A group lying on a page for what is printed on it, turned to the reader
+' at the long side of the book: x runs to the reader's right and y away
+' from the reader, so the near page holds y from -PAGE_W to 0 and the far
+' page y from 0 to PAGE_W. where is 0 for the inside of the front board, 1
+' for the top of a leaf, 2 for its back, 3 for the pages that stay on the
+' table.
+FUNC PageSheet(parent AS INTEGER, where AS INTEGER) AS INTEGER
+    DIM g AS INTEGER = SCENE.CREATE("group")
+    IF where = 0 THEN
+        Pose(g, [0, 0.0006, 0], [0, 0, -1], [-1, 0, 0])
+    ELSEIF where = 1 THEN
+        Pose(g, [0, LEAF_T / 2 + 0.0006, 0], [0, 0, -1], [-1, 0, 0])
+    ELSEIF where = 2 THEN
+        Pose(g, [0, -LEAF_T / 2 - 0.0006, 0], [0, 0, -1], [1, 0, 0])
+    ELSE
+        Pose(g, [0, page_y + 0.0006, 0], [0, 0, -1], [-1, 0, 0])
+    ENDIF
+    SCENE.ADD(parent, g)
+    RETURN g
+ENDFUNC
+
+' Ends a collage of print: thin, on the page, throwing no shadow.
+SUB PrintOn(sheet AS INTEGER)
+    DIM part AS INTEGER = CollageOn(sheet)
+    SCENE.SET(part, "castshadow", FALSE)
+    SCENE.SET(part, "scale", [1, 1, 0.3])
+ENDSUB
+
+' Words printed on a sheet at (x, y), shown while double page sp is open.
+SUB Inscribe(sheet AS INTEGER, sp AS INTEGER, text$ AS STRING, size AS DOUBLE, tint AS ARRAY, x AS DOUBLE, y AS DOUBLE, align$ AS STRING)
+    Lettering(sheet, sp, text$, size, tint, x, y, 0.006, align$)
+ENDSUB
+
+' Prints a page as a circuit board: a dark sheet, traces that run across
+' it with a bend, and solder pads strewn over it. plate is the box
+' [x0, y0, x1, y1] of a plain field for the words of the page, or empty.
+SUB PrintBoard(sheet AS INTEGER, near AS BOOLEAN, plate AS ARRAY)
+    DIM y0 AS DOUBLE = IIF(near, -PAGE_W + 0.1, 0.02)
+    DIM y1 AS DOUBLE = IIF(near, -0.02, PAGE_W - 0.1)
+    DIM i AS INTEGER = 0
+    CollageBegin()
+    Glue(RoundRect(-2.6, y0, 2.6, y1, 0.08), [26, 40, 70])
+    Lay(1)
+    FOR i = 0 TO 17
+        DIM ty AS DOUBLE = y0 + 0.2 + (y1 - y0 - 0.6) * RNG.NEXT(rng)
+        DIM tx AS DOUBLE = -2.5 + 3.4 * RNG.NEXT(rng)
+        DIM run_len AS DOUBLE = 0.6 + 1.0 * RNG.NEXT(rng)
+        DIM hue AS ARRAY = IIF(i MOD 3 = 0, c_green * 0.62, c_blue * 0.6)
+        Glue(Quad(tx, ty, tx + run_len, ty + 0.022), hue)
+        Glue([tx + run_len, ty, tx + run_len + 0.2, ty + 0.2, tx + run_len + 0.2, ty + 0.231, tx + run_len, ty + 0.031], hue)
+        Glue(Quad(tx + run_len + 0.2, ty + 0.2, tx + run_len + 0.5, ty + 0.222), hue)
+    NEXT i
+    Lay(3)
+    IF LEN(plate) = 4 THEN Glue(RoundRect(plate[0], plate[1], plate[2], plate[3], 0.08), [18, 26, 48])
+    PrintOn(sheet)
+    CollageBegin()
+    SCENE.SET(Scatter(sheet, OvalN(0, 0, 0.5, 0.5, 8), 300, -2.5, y0 + 0.1, 2.5, y1 - 0.1, FALSE, 0.03, 0.07, [c_green * 0.7, c_cyan * 0.6, c_blue * 0.8, [46, 62, 100]], 1.2), "scale", [1, 1, 0.3])
+ENDSUB
+
+' Strips from the card behind to the card in front, one at each z of places.
+SUB Strips(parent AS INTEGER, places AS ARRAY, length AS DOUBLE)
+    DIM i AS INTEGER = 0
+    CollageBegin()
+    col_back = c_night
+    FOR i = 0 TO LEN(places) - 1
+        Card(Quad(places[i] - 0.09, 0, places[i] + 0.09, length), c_deep)
+    NEXT i
+    CollageOn(parent)
+ENDSUB
+
+' The card that stands upright across double page sp, a little before the
+' spine, held from the far page by two strips: 5.2 wide and 3.2 tall, its
+' front to the reader.
+FUNC BackCard(sp AS INTEGER) AS INTEGER
+    DIM k AS INTEGER = Fold(sp, 0, -1, 0.3512, 0.45, 3.2988, 3.2)
+    Extent(k, -2.6, 2.6, 3.2988, -2.6, 2.6, 3.2)
+    Strips(t_fa[k], [-2.4, 2.4], 3.2988)
+    RETURN k
+ENDFUNC
+
+' Small stars strewn over the box from (x0, y0) to (x1, y1) of a card.
+SUB Stars(parent AS INTEGER, n AS INTEGER, x0 AS DOUBLE, y0 AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE)
+    CollageBegin()
+    Scatter(parent, Star(0, 0, 0.5, 0.2, 4), n, x0, y0, x1, y1, FALSE, 0.03, 0.08, [c_ice, c_cyan, c_snow], 0.5)
+ENDSUB
+
+' A fan of a graphics card: nine blades and a hub of the radius r on a
+' rivet at (x, y) of parent, lying at the given layer. Answers the rivet.
+FUNC Fan(parent AS INTEGER, x AS DOUBLE, y AS DOUBLE, r AS DOUBLE, layer AS DOUBLE) AS INTEGER
+    DIM hub AS INTEGER = Rivet(parent, x, y)
+    DIM k AS INTEGER = 0
+    CollageBegin()
+    col_back = c_deep
+    FOR k = 0 TO 8
+        At(0, 0, 40 * k, r, r)
+        Glue([0.14, -0.06, 0.5, -0.34, 0.92, -0.22, 0.97, 0.12, 0.6, 0.0, 0.2, 0.12], IIF(k MOD 3 = 0, c_ice, c_cyan))
+    NEXT k
+    AtCard()
+    Lay(1)
+    Glue(OvalN(0, 0, 0.27 * r, 0.27 * r, 20), c_ice)
+    Lay(2)
+    Glue(Star(0, 0, 0.17 * r, 0.07 * r, 6), c_blue)
+    DIM rotor AS INTEGER = PartOn(hub)
+    SCENE.SET(rotor, "position", [0, 0, layer * LAYER_T])
+    SCENE.SET(rotor, "castshadow", FALSE)
+    RETURN hub
+ENDFUNC
+
+' Glues a graphics card with the wells of three fans into the open collage:
+' its lower left corner at (x0, y0), w wide and h tall. The fans belong at
+' x0 + w * (1 + 2 * k) / 6, y0 + h * 0.52 with the radius 0.36 * h.
+SUB DrawGraphicsCard(x0 AS DOUBLE, y0 AS DOUBLE, w AS DOUBLE, h AS DOUBLE)
+    DIM k AS INTEGER = 0
+    Lay(0)
+    Glue(RoundRect(x0, y0, x0 + w, y0 + h, 0.07 * h), c_deep)
+    Lay(1)
+    Glue(Quad(x0 + 0.03 * w, y0 + 0.9 * h, x0 + 0.97 * w, y0 + 0.95 * h), c_green)
+    Glue(Quad(x0 + 0.03 * w, y0 + 0.05 * h, x0 + 0.97 * w, y0 + 0.08 * h), c_blue)
+    FOR k = 0 TO 2
+        DIM cx AS DOUBLE = x0 + w * (1 + 2 * k) / 6
+        DIM cy AS DOUBLE = y0 + h * 0.52
+        Lay(1)
+        Glue(OvalN(cx, cy, 0.4 * h, 0.4 * h, 40), [12, 16, 30])
+        Lay(2)
+        GlueCut(OvalN(cx, cy, 0.41 * h, 0.41 * h, 40), [OvalN(cx, cy, 0.375 * h, 0.375 * h, 40)], c_cyan)
+    NEXT k
+ENDSUB
+
+' The windows of a row of chips, as three instanced meshes that light up
+' one after the other: for each chip from xs[i] to xs[i + 1] with its top
+' at tops[i], a grid of panes above the height base.
+DIM pane_mats AS ARRAY = []
+SUB Panes(parent AS INTEGER, xs AS ARRAY, tops AS ARRAY, base AS DOUBLE, pane AS DOUBLE, layer AS DOUBLE)
+    DIM lists AS ARRAY = [ZEROS([900]), ZEROS([900]), ZEROS([900])]
+    DIM fill AS ARRAY = [0, 0, 0]
+    DIM i AS INTEGER = 0
+    DIM cx AS INTEGER = 0
+    DIM cy AS INTEGER = 0
+    FOR i = 0 TO LEN(tops) - 1
+        DIM w AS DOUBLE = xs[i + 1] - xs[i]
+        DIM cols AS INTEGER = MAX([1, INT((w - pane * 0.6) / (pane * 1.5))])
+        DIM n_rows AS INTEGER = INT((tops[i] - base - pane * 1.6) / (pane * 1.9))
+        DIM gap AS DOUBLE = w / cols
+        FOR cy = 0 TO n_rows - 1
+            FOR cx = 0 TO cols - 1
+                DIM g AS INTEGER = INT(3 * RNG.NEXT(rng))
+                IF g > 2 THEN g = 2
+                DIM slot AS ARRAY = lists[g]
+                slot[fill[g]] = [xs[i] + gap * (cx + 0.5), base + pane * 1.2 + pane * 1.9 * cy, 0, pane]
+                lists[g] = slot
+                fill[g] = fill[g] + 1
+            NEXT cx
+        NEXT cy
+    NEXT i
+    FOR i = 0 TO 2
+        IF fill[i] > 0 THEN
+            DIM part AS INTEGER = Sprinkle(parent, Quad(-0.36, -0.5, 0.36, 0.5), pane_mats[i], TAKE(fill[i], lists[i]), [], layer)
+            SCENE.SET(part, "castshadow", FALSE)
+        ENDIF
+    NEXT i
+ENDSUB
+
+' A row of chips as one card: the outline of all their tops, a colour for
+' each, a bright edge and a cap of snow on every top, and the windows.
+SUB ChipRow(parent AS INTEGER, xs AS ARRAY, tops AS ARRAY, tints AS ARRAY, pane AS DOUBLE)
+    DIM i AS INTEGER = 0
+    CollageBegin()
+    col_back = c_night
+    Card(Skyline(xs, tops, 0), c_night)
+    Lay(0)
+    FOR i = 0 TO LEN(tops) - 1
+        DIM tint AS ARRAY = tints[i MOD LEN(tints)]
+        Glue(Quad(xs[i] + 0.012, 0, xs[i + 1] - 0.012, tops[i] - 0.012), tint)
+        Lay(1)
+        Glue(Quad(xs[i] + 0.012, tops[i] - 0.1, xs[i + 1] - 0.012, tops[i] - 0.075), c_cyan * 0.8)
+        Glue(RoundRect(xs[i], tops[i] - 0.05, xs[i + 1], tops[i], 0.02), c_snow)
+        Lay(0)
+    NEXT i
+    CollageOn(parent)
+    Panes(parent, xs, tops, 0.06, pane, 1.5)
+ENDSUB
+
+' ---------------------------------------------------------------- double page 1
+' One program. A terminal stands on the card across the fold; a strip with
+' the one line of the film slides out of its side; a keyboard pops between
+' the card and the page; the girl stands on a card of her own before it.
+
+DIM girl_a AS INTEGER = 0
+DIM strip AS INTEGER = 0
+DIM caret AS INTEGER = 0
+DIM snow_a AS INTEGER = 0
+
+SUB BuildProgram()
+    DIM i AS INTEGER = 0
+    DIM far_page AS INTEGER = PageSheet(board, 0)
+    DIM near_page AS INTEGER = PageSheet(leaf1, 1)
+    PrintBoard(far_page, FALSE, [])
+    PrintBoard(near_page, TRUE, [-2.56, -3.3, 2.0, -2.36])
+    Inscribe(near_page, 0, "1", 0.62, c_green, -2.5, -2.92, "left")
+    Inscribe(near_page, 0, "ONE PROGRAM", 0.34, c_ice, -2.05, -2.72, "left")
+    Inscribe(near_page, 0, "No timeline. No keyframes. One function.", 0.2, c_cyan, -2.05, -3.1, "left")
+
+    ' The card across the fold with the terminal on it.
+    DIM back AS INTEGER = BackCard(0)
+    CollageBegin()
+    col_back = c_night * 0.8
+    Card(RoundRect(-2.6, 0, 2.6, 3.2, 0.1), c_night)
+    Lay(2)
+    Glue(RoundRect(-2.38, 0.62, 0.75, 3.06, 0.1), [52, 66, 96])
+    Glue(Quad(-1.1, 0.3, -0.5, 0.64), [44, 56, 82])
+    Glue(RoundRect(-1.5, 0.2, -0.1, 0.34, 0.05), [52, 66, 96])
+    Lay(3)
+    Glue(RoundRect(-2.25, 0.78, 0.62, 2.93, 0.06), [8, 20, 18])
+    Glue(Quad(0.66, 2.16, 0.75, 2.66), [14, 16, 26])
+    Lay(4)
+    FOR i = 0 TO 20
+        Glue(Quad(-2.22, 0.84 + 0.1 * i, 0.59, 0.852 + 0.1 * i), [12, 30, 26])
+    NEXT i
+    CollageOn(t_fc[back])
+    Stars(t_fc[back], 110, 0.9, 0.2, 2.5, 3.1)
+    DIM led AS INTEGER = Piece(SCENE.MODEL("extrude", {"shape": OvalN(0.5, 0.7, 0.03, 0.03, 10), "depth": LAYER_T}), SCENE.CREATE("standard", {"color": c_green, "emissive": c_green, "emissiveintensity": 4}))
+    SCENE.SET(led, "position", [0, 0, 3 * LAYER_T])
+    SCENE.SET(led, "castshadow", FALSE)
+    SCENE.ADD(t_fc[back], led)
+    word_font$ = mono_font$
+    DIM listing$ AS STRING = "10 SUB FilmFrame(bar)" + CHR$(10) + "20   Open(door24, bar)" + CHR$(10) + "30   Walk(girl, bar)" + CHR$(10) + "40   Light(lamps, bar)" + CHR$(10) + "50   Spin(fans, bar)" + CHR$(10) + "60 ENDSUB" + CHR$(10) + "RUN"
+    Lettering(t_fc[back], 0, listing$, 0.2, [120, 255, 170], -2.12, 2.58, 5.3 * LAYER_T, "left")
+    caret = Loose(t_fc[back], Quad(-1.72, 0.93, -1.6, 1.13), [120, 255, 170], 5.2)
+    SCENE.SET(caret, "castshadow", FALSE)
+
+    ' The strip: it lies under the frame of the terminal and slides out of
+    ' its right side.
+    strip = SCENE.CREATE("group")
+    SCENE.ADD(t_fc[back], strip)
+    CollageBegin()
+    col_back = c_ice
+    Glue(RoundRect(-2.0, 2.2, 0, 2.62, 0.05), c_ice)
+    Lay(1)
+    Glue(RoundRect(-0.2, 2.2, 0, 2.62, 0.05), c_green)
+    DIM strip_part AS INTEGER = PartOn(strip)
+    SCENE.SET(strip_part, "scale", [1, 1, 0.5])
+    Lettering(strip, 0, "FilmFrame(bar)", 0.18, c_night, -1.03, 2.35, 0.6 * LAYER_T, "center")
+    word_font$ = ink_font$
+
+    ' The keyboard: its top hangs between the card and its front.
+    DIM keys AS INTEGER = Fold(0, 1, back, 0.3, 0.7, 0.7, 0.3)
+    Extent(keys, -0.5, 2.1, 0.7, -0.5, 2.1, 0.3)
+    CollageBegin()
+    col_back = c_night
+    Card(Quad(-0.5, 0, 2.1, 0.7), [52, 66, 96])
+    CollageOn(t_fa[keys])
+    DIM caps AS ARRAY = ZEROS([56])
+    DIM cap_tints AS ARRAY = ZEROS([56])
+    FOR i = 0 TO 55
+        caps[i] = [-0.36 + 0.178 * (i MOD 14), 0.12 + 0.155 * INT(i / 14), 0, 1]
+        cap_tints[i] = IIF(i MOD 9 = 4, c_green, IIF(i MOD 5 = 0, c_cyan, c_ice))
+    NEXT i
+    Sprinkle(t_fa[keys], RoundRect(-0.07, -0.058, 0.07, 0.058, 0.02), card_mat, caps, cap_tints, 1)
+    CollageBegin()
+    col_back = c_night
+    Card(Quad(-2.1, 0, 0.5, 0.3), [44, 56, 82])
+    Lay(0)
+    Glue(Quad(-2.1, 0.24, 0.5, 0.3), c_cyan * 0.7)
+    Glue(Quad(-2.1, 0, 0.5, 0.03), c_blue * 0.7)
+    CollageOn(t_fc[keys])
+
+    ' The girl on a drift of snow.
+    DIM stand AS INTEGER = Fold(0, 1, back, 0.35, 1.5, 1.5, 0.35)
+    Extent(stand, -2.5, -0.9, 1.5, -2.5, -0.9, 1.95)
+    Strips(t_fa[stand], [-2.32, -1.08], 1.5)
+    CollageBegin()
+    col_back = c_ice * 0.8
+    Card(Quad(0.9, 0, 2.5, 0.35), c_ice)
+    Lay(0)
+    FOR i = 0 TO 5
+        Glue(OvalN(1.02 + 0.27 * i, 0.26 + 0.03 * (i MOD 2), 0.2, 0.09, 16), c_snow)
+    NEXT i
+    Glue(Quad(0.9, 0, 2.5, 0.05), c_cyan * 0.8)
+    CollageOn(t_fc[stand])
+    girl_a = MakeGirl()
+    PutDoll(girl_a, t_fc[stand], 1.7, 0.1, 3, 1.85)
+
+    DIM bulbs AS ARRAY = [c_cyan, c_green, c_snow, c_blue]
+    Garland(0, 0, back, -2.5, 2, 3.75, -2.6, 5.0, 16, 0.14, bulbs)
+    Garland(0, 0, back, 2.5, 2, 3.75, 2.6, 5.0, 16, 0.14, bulbs)
+
+    snow_a = SCENE.CREATE("emitter", {"rate": 90, "life": 8, "lifespread": 0.3, "radius": 3.0, "velocity": [0, -0.45, 0], "spread": 40, "speedspread": 0.5, "size": 0.026, "sizeend": 0.026, "color": [255, 255, 255], "colorend": [255, 255, 255], "opacity": 0, "opacityend": 0, "seed": 77, "position": [2.2, page_y + 3.6, 0]})
+    SCENE.SET(snow_a, "wander", 0.5)
+    SCENE.SET(snow_a, "wanderspeed", 0.3)
+    SCENE.SET(snow_a, "landing", TRUE)
+    SCENE.SET(snow_a, "floor", page_y + 0.02)
+    SCENE.ADD(sp_root[0], snow_a)
+ENDSUB
+
+' What moves on the first double page while it is open.
+SUB PlayProgram(s AS DOUBLE, f AS DOUBLE)
+    DIM opened AS DOUBLE = sp_open[0]
+    DIM stood AS DOUBLE = Fade(opened, 150, 178)
+    HangGarlands(0, f)
+    DIM pull AS DOUBLE = Glide(s, 470, 600) * (1 - Glide(s, T_TURN1_A - 70, T_TURN1_A - 5)) * stood
+    SCENE.SET(strip, "position", [0.7 + 1.8 * pull, 0, 0.5 * LAYER_T])
+    SCENE.SET(caret, "visible", (f MOD 50) < 28)
+    DIM wave AS DOUBLE = 0
+    IF tug_sp = 0 THEN wave = Window(f - tug_at, 0, 10, 70, 110)
+    DIM glee AS DOUBLE = MAX([wave, Window(s, 740, 770, 900, 960)])
+    DIM late AS DOUBLE = 16 * Wobble(s, T_OPEN_B - 45, 46, 55) + 12 * Wobble(f, tug_at, 30, 40) + 3 * SIN(f / 21)
+    React(girl_a, f, opened, glee, -0.5 + 0.5 * glee, 0.2 + 0.3 * glee)
+    Limbs(girl_a, 14 + 130 * glee + 12 * glee * SIN(f / 5), 10 + 4 * SIN(f / 23), 0, late)
+    SCENE.SET(snow_a, "opacity", 0.9 * stood)
+    SCENE.SET(snow_a, "opacityend", 0.9 * stood)
+ENDSUB
+
+' ---------------------------------------------------------------- double page 2
+' The song is the clock. On the card across the fold turns a record with
+' the bars of the song around its rim, under a pointer. Before it stands
+' the city of the film in small, in four rows that hold each other: towers
+' of chips, a graphics card with three fans, the calendar with door 24 and
+' the sign, and the street with its lamps. Everything on this double page
+' is placed by the bar under the pointer and by nothing else: the snow, the
+' fans, the door, the lamps, the windows, the girl on her way and the
+' rockets at the end run backward when the record is turned back, and stand
+' still when it stands.
+
+CONST N_SNOW = 900
+CONST N_SPARKS = 400
+CONST N_LAMPS = 6
+DIM girl_b AS INTEGER = 0
+DIM record AS INTEGER = 0
+DIM bar_label AS INTEGER = 0
+DIM bar_shown AS INTEGER = -1
+DIM song_fans AS ARRAY = []
+DIM door_l AS INTEGER = 0
+DIM door_r AS INTEGER = 0
+DIM door_mat AS INTEGER = 0
+DIM lamp_mats AS ARRAY = []
+DIM sign_mat AS INTEGER = 0
+DIM sign_labs AS ARRAY = []
+DIM street_light AS INTEGER = 0
+DIM snow_b AS INTEGER = 0
+DIM snow_x AS ARRAY = []
+DIM snow_y AS ARRAY = []
+DIM snow_z AS ARRAY = []
+DIM snow_fall AS ARRAY = []
+DIM snow_turn AS ARRAY = []
+DIM snow_size AS ARRAY = []
+DIM sparks AS INTEGER = 0
+DIM spark_from AS ARRAY = []
+DIM spark_dir AS ARRAY = []
+DIM spark_bar AS ARRAY = []
+
+CONST RECORD_X = -1.36
+CONST RECORD_Y = 1.72
+CONST RECORD_R = 1.18
+CONST STREET_FROM = -1.7
+CONST STREET_TO = 1.7
+CONST WALK_FROM = 16
+CONST WALK_TO = 58
+
+SUB BuildSong()
+    DIM i AS INTEGER = 0
+    pane_mats = ZEROS([3])
+    FOR i = 0 TO 2
+        pane_mats[i] = SCENE.CREATE("standard", {"color": [40, 60, 96], "roughness": 0.5, "emissive": IIF(i = 1, [120, 255, 190], [130, 240, 255]), "emissiveintensity": 0})
+    NEXT i
+    DIM far_page AS INTEGER = PageSheet(leaf1, 2)
+    DIM near_page AS INTEGER = PageSheet(leaf2, 1)
+    PrintBoard(far_page, FALSE, [])
+    PrintBoard(near_page, TRUE, [-2.56, -3.86, 2.3, -3.42])
+    Inscribe(near_page, 1, "2", 0.62, c_green, -2.5, -3.72, "left")
+    Inscribe(near_page, 1, "Turn the song, and the film follows.", 0.24, c_ice, -2.05, -3.62, "left")
+
+    ' The card across the fold: night sky, a far skyline, the title.
+    DIM back AS INTEGER = BackCard(1)
+    CollageBegin()
+    col_back = c_night * 0.8
+    Card(RoundRect(-2.6, 0, 2.6, 3.2, 0.1), c_night)
+    Lay(0)
+    Glue(Skyline([-0.2, 0.2, 0.5, 0.9, 1.2, 1.7, 2.0, 2.3, 2.6], [1.9, 2.5, 2.1, 2.62, 2.2, 2.56, 1.8, 2.3], 0), [26, 40, 78])
+    Lay(1)
+    GlueCut(OvalN(RECORD_X, RECORD_Y, RECORD_R + 0.07, RECORD_R + 0.07, 64), [OvalN(RECORD_X, RECORD_Y, RECORD_R + 0.02, RECORD_R + 0.02, 64)], c_blue)
+    CollageOn(t_fc[back])
+    Stars(t_fc[back], 90, -0.2, 2.3, 2.5, 3.12)
+    Lettering(t_fc[back], 1, "THE SONG IS THE CLOCK", 0.21, c_ice, 1.25, 2.86, 2 * LAYER_T, "center")
+    word_font$ = mono_font$
+    bar_label = Lettering(t_fc[back], 1, "BAR 00", 0.3, c_cyan, 0.05, 2.38, 2 * LAYER_T, "left")
+    word_font$ = ink_font$
+
+    ' The record on its rivet: grooves, a label in the middle, a pale rim
+    ' with a mark for every bar and a number for every fourth.
+    record = Rivet(t_fc[back], RECORD_X, RECORD_Y)
+    CollageBegin()
+    col_back = [10, 12, 20]
+    Glue(OvalN(0, 0, RECORD_R, RECORD_R, 72), [14, 16, 26])
+    Lay(1)
+    GlueCut(OvalN(0, 0, RECORD_R, RECORD_R, 72), [OvalN(0, 0, RECORD_R - 0.22, RECORD_R - 0.22, 72)], c_ice)
+    FOR i = 0 TO 5
+        GlueCut(OvalN(0, 0, 0.5 + 0.075 * i + 0.012, 0.5 + 0.075 * i + 0.012, 48), [OvalN(0, 0, 0.5 + 0.075 * i, 0.5 + 0.075 * i, 48)], [40, 46, 70])
+    NEXT i
+    Glue(OvalN(0, 0, 0.4, 0.4, 40), c_green)
+    Lay(2)
+    GlueCut(OvalN(0, 0, 0.4, 0.4, 40), [OvalN(0, 0, 0.36, 0.36, 40)], c_cyan)
+    Glue(OvalN(0, 0, 0.035, 0.035, 12), c_night)
+    DIM disc AS INTEGER = PartOn(record)
+    SCENE.SET(disc, "position", [0, 0, 2 * LAYER_T])
+    DIM marks AS ARRAY = ZEROS([SONG_BARS])
+    FOR i = 0 TO SONG_BARS - 1
+        DIM at_deg AS DOUBLE = 90 + i * 360 / SONG_BARS
+        DIM mark_r AS DOUBLE = RECORD_R - IIF(i MOD 4 = 0, 0.045, 0.03)
+        marks[i] = [mark_r * COS(Rad(at_deg)), mark_r * SIN(Rad(at_deg)), at_deg, IIF(i MOD 4 = 0, 1.5, 1)]
+    NEXT i
+    DIM rim AS INTEGER = Sprinkle(record, Quad(-0.03, -0.006, 0.03, 0.006), Paper(c_night), marks, [], 4.2)
+    SCENE.SET(rim, "castshadow", FALSE)
+    FOR i = 0 TO SONG_BARS / 4 - 1
+        DIM num_deg AS DOUBLE = 90 + i * 4 * 360 / SONG_BARS
+        DIM num AS INTEGER = Lettering(record, 1, STR$(i * 4), 0.115, c_night, (RECORD_R - 0.185) * COS(Rad(num_deg)), (RECORD_R - 0.185) * SIN(Rad(num_deg)), 4.4 * LAYER_T, "center")
+        SCENE.SET(num, "rotation", [0, 0, num_deg - 90])
+    NEXT i
+    Lettering(record, 1, "JINGLE BELLS", 0.075, c_night, 0, 0.14, 4.4 * LAYER_T, "center")
+    Lettering(record, 1, "80 bars", 0.07, c_night, 0, -0.22, 4.4 * LAYER_T, "center")
+    ' The pointer over the top of the record.
+    DIM pointer AS INTEGER = Loose(t_fc[back], [RECORD_X - 0.1, RECORD_Y + RECORD_R + 0.2, RECORD_X + 0.1, RECORD_Y + RECORD_R + 0.2, RECORD_X, RECORD_Y + RECORD_R - 0.1], c_snow, 9)
+    SCENE.SET(pointer, "castshadow", FALSE)
+
+    ' Row 1: towers of chips.
+    DIM blues AS ARRAY = [[30, 52, 104], [26, 70, 110], [36, 44, 92], [24, 84, 104]]
+    DIM towers AS INTEGER = Fold(1, 1, back, 2.1, 0.6, 0.6, 2.1)
+    Extent(towers, -2.55, 0.1, 0.6, -2.55, 0.1, 2.1)
+    Strips(t_fa[towers], [-0.468, -1.604], 0.6)
+    ChipRow(t_fc[towers], -0.1 + 2.65 * IOTA(8, 0) / 7, [1.5, 2.1, 1.2, 1.75, 2.1, 1.4, 1.0], blues, 0.07)
+
+    ' Row 2: the graphics card with its three fans, and lower chips.
+    DIM gpu AS INTEGER = Fold(1, 1, towers, 1.3, 0.6, 0.6, 1.3)
+    Extent(gpu, -2.5, 0.5, 0.6, -2.5, 0.5, 1.3)
+    Strips(t_fa[gpu], [-0.47, -1.5], 0.6)
+    CollageBegin()
+    col_back = c_night
+    Card(Skyline([-0.5, 1.6, 2.05, 2.5], [1.3, 0.95, 0.7], 0), c_night)
+    DrawGraphicsCard(-0.46, 0.14, 2.02, 1.12)
+    Lay(0)
+    Glue(Quad(1.62, 0, 2.04, 0.93), blues[1])
+    Glue(Quad(2.07, 0, 2.49, 0.68), blues[3])
+    Lay(1)
+    Glue(RoundRect(1.6, 0.9, 2.05, 0.95, 0.02), c_snow)
+    Glue(RoundRect(2.05, 0.65, 2.5, 0.7, 0.02), c_snow)
+    Glue(RoundRect(-0.5, 1.25, 1.6, 1.3, 0.02), c_snow)
+    CollageOn(t_fc[gpu])
+    Panes(t_fc[gpu], [1.6, 2.05, 2.5], [0.95, 0.7], 0.06, 0.06, 1.5)
+    song_fans = ZEROS([3])
+    FOR i = 0 TO 2
+        song_fans[i] = Fan(t_fc[gpu], -0.46 + 2.02 * (1 + 2 * i) / 6, 0.14 + 1.12 * 0.52, 0.36, 2.5)
+    NEXT i
+
+    ' Row 3: the calendar with door 24, a row of shops, the sign on posts.
+    DIM shops AS INTEGER = Fold(1, 1, gpu, 0.5, 0.6, 0.6, 0.5)
+    Extent(shops, -2.5, 2.5, 0.6, -2.5, 2.5, 1.42)
+    Strips(t_fa[shops], [0.3, -2.2], 0.6)
+    CollageBegin()
+    col_back = c_night
+    Card(Quad(-0.9, 0, 2.5, 0.5), c_night)
+    CardCut(RoundRect(-2.5, 0, -0.9, 0.96, 0.04), [Quad(-1.87, 0.06, -1.53, 0.46)], [24, 70, 76])
+    Card(Quad(1.0, 0.5, 1.035, 0.86), c_deep)
+    Card(Quad(2.36, 0.5, 2.395, 0.86), c_deep)
+    Card(RoundRect(0.9, 0.86, 2.5, 1.42, 0.05), c_night)
+    Lay(0)
+    FOR i = 0 TO 21
+        DIM dx AS DOUBLE = -2.4 + 0.2 * (i MOD 8)
+        DIM dy AS DOUBLE = 0.56 + 0.13 * INT(i / 8)
+        IF i > 15 THEN dx = IIF(i MOD 2 = 0, -2.4, -1.4) + 0.2 * INT((i - 16) / 2)
+        IF i > 15 THEN dy = 0.1 + 0.15 * (i MOD 3)
+        Glue(RoundRect(dx, dy, dx + 0.13, dy + 0.1, 0.015), IIF(i MOD 3 = 0, c_green * 0.8, IIF(i MOD 3 = 1, c_blue, c_cyan * 0.8)))
+    NEXT i
+    GlueCut(RoundRect(-1.91, 0.02, -1.49, 0.5, 0.03), [Quad(-1.87, 0.06, -1.53, 0.46)], c_ice)
+    Glue(RoundRect(-2.5, 0.91, -0.9, 0.96, 0.02), c_snow)
+    FOR i = 0 TO 7
+        DIM sx AS DOUBLE = -0.82 + 0.41 * i
+        Glue(Quad(sx, 0, sx + 0.38, 0.47), blues[i MOD 4])
+        Lay(1)
+        Glue(Quad(sx + 0.04, 0.08, sx + 0.34, 0.34), [16, 22, 40])
+        Glue([sx - 0.01, 0.37, sx + 0.39, 0.37, sx + 0.36, 0.45, sx + 0.02, 0.45], IIF(i MOD 2 = 0, c_green, c_snow))
+        Lay(0)
+    NEXT i
+    Lay(1)
+    Glue(OvalN(-1.7, 0.66, 0.12, 0.12, 24), c_ice)
+    Glue(RoundRect(0.94, 0.9, 2.46, 1.38, 0.04), [14, 20, 38])
+    CollageOn(t_fc[shops])
+    Lettering(t_fc[shops], 1, "24", 0.15, c_night, -1.7, 0.61, 2.4 * LAYER_T, "center")
+    ' What the shops show, lit with the windows.
+    Panes(t_fc[shops], -0.82 + 0.41 * IOTA(9, 0), [0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4], 0.02, 0.07, 2.5)
+    ' Door 24: the light behind it, and two leaves on hinges.
+    door_mat = SCENE.CREATE("standard", {"color": [30, 60, 70], "emissive": [150, 255, 240], "emissiveintensity": 0})
+    DIM glow AS INTEGER = Piece(SCENE.MODEL("extrude", {"shape": Quad(-1.87, 0.06, -1.53, 0.46), "depth": LAYER_T}), door_mat)
+    SCENE.SET(glow, "position", [0, 0, -CARD_T])
+    SCENE.SET(glow, "castshadow", FALSE)
+    SCENE.ADD(t_fc[shops], glow)
+    door_l = SCENE.CREATE("group")
+    SCENE.SET(door_l, "position", [-1.87, 0, 0.001])
+    SCENE.ADD(t_fc[shops], door_l)
+    door_r = SCENE.CREATE("group")
+    SCENE.SET(door_r, "position", [-1.53, 0, 0.001])
+    SCENE.ADD(t_fc[shops], door_r)
+    FOR i = 0 TO 1
+        CollageBegin()
+        col_back = c_cyan
+        DIM x0 AS DOUBLE = IIF(i = 0, 0, -0.17)
+        Glue(Quad(x0, 0.06, x0 + 0.17, 0.46), [30, 96, 100])
+        Lay(1)
+        Glue(Quad(x0 + 0.025, 0.1, x0 + 0.145, 0.42), [24, 70, 76])
+        Glue(OvalN(x0 + IIF(i = 0, 0.14, 0.03), 0.26, 0.014, 0.014, 8), c_ice)
+        PartOn(IIF(i = 0, door_l, door_r))
+    NEXT i
+    ' The sign: bulbs around it, the words of the film.
+    sign_mat = SCENE.CREATE("standard", {"color": [60, 90, 110], "emissive": [140, 255, 230], "emissiveintensity": 0})
+    DIM dots AS ARRAY = ZEROS([36])
+    FOR i = 0 TO 35
+        IF i < 13 THEN
+            dots[i] = [0.97 + 0.122 * i, 1.38, 0, 1]
+        ELSEIF i < 26 THEN
+            dots[i] = [0.97 + 0.122 * (i - 13), 0.9, 0, 1]
+        ELSE
+            dots[i] = [IIF(i MOD 2 = 0, 0.94, 2.46), 0.98 + 0.08 * INT((i - 26) / 2), 0, 1]
+        ENDIF
+    NEXT i
+    SCENE.SET(Sprinkle(t_fc[shops], OvalN(0, 0, 0.022, 0.022, 8), sign_mat, dots, [], 2.2), "castshadow", FALSE)
+    sign_labs = ZEROS([3])
+    sign_labs[0] = Lettering(t_fc[shops], 1, "Happy Holidays", 0.15, c_ice, 1.7, 1.17, 2.4 * LAYER_T, "center")
+    sign_labs[1] = Lettering(t_fc[shops], 1, "with ", 0.15, c_ice, 1.52, 0.97, 2.4 * LAYER_T, "right")
+    sign_labs[2] = Lettering(t_fc[shops], 1, "jdBasic", 0.15, c_green, 1.52, 0.97, 2.4 * LAYER_T, "left")
+
+    ' Row 4: the street. A bank of snow, six lamps, the girl.
+    DIM street AS INTEGER = Fold(1, 1, shops, 0.22, 0.6, 0.6, 0.22)
+    Extent(street, -2.55, 2.55, 0.6, -2.55, 2.55, 0.82)
+    Strips(t_fa[street], [-2.0, 0, 2.0], 0.6)
+    CollageBegin()
+    col_back = c_ice * 0.8
+    Card(Quad(-2.55, 0, 2.55, 0.22), c_ice)
+    FOR i = 0 TO N_LAMPS - 1
+        Card(Quad(-2.2 + 0.88 * i - 0.012, 0.2, -2.2 + 0.88 * i + 0.012, 0.74), c_deep)
+        Card(Quad(-2.2 + 0.88 * i - 0.05, 0.73, -2.2 + 0.88 * i + 0.05, 0.75), c_deep)
+    NEXT i
+    Lay(0)
+    FOR i = 0 TO 12
+        Glue(OvalN(-2.4 + 0.4 * i, 0.15 + 0.02 * (i MOD 2), 0.26, 0.07, 16), c_snow)
+    NEXT i
+    Glue(Quad(-2.55, 0, 2.55, 0.04), c_cyan * 0.8)
+    CollageOn(t_fc[street])
+    lamp_mats = ZEROS([N_LAMPS])
+    FOR i = 0 TO N_LAMPS - 1
+        lamp_mats[i] = SCENE.CREATE("standard", {"color": [50, 80, 96], "emissive": IIF(i MOD 2 = 0, [130, 255, 210], [130, 220, 255]), "emissiveintensity": 0})
+        DIM head AS INTEGER = Piece(SCENE.MODEL("extrude", {"shape": OvalN(-2.2 + 0.88 * i, 0.69, 0.045, 0.055, 12), "depth": LAYER_T}), lamp_mats[i])
+        SCENE.SET(head, "position", [0, 0, LAYER_T])
+        SCENE.SET(head, "castshadow", FALSE)
+        SCENE.ADD(t_fc[street], head)
+    NEXT i
+    girl_b = MakeGirl()
+    PutDoll(girl_b, t_fc[street], STREET_FROM, 0.03, 3, 0.6)
+    street_light = SCENE.CREATE("point", {"color": [150, 240, 255], "intensity": 0, "distance": 5, "position": [3.4, page_y + 0.9, 0]})
+    SCENE.ADD(sp_root[1], street_light)
+
+    DIM bulbs AS ARRAY = [c_cyan, c_green, c_snow, c_blue]
+    Garland(1, 0, back, -2.5, 2, 3.75, -2.6, 5.0, 16, 0.14, bulbs)
+    Garland(1, 0, back, 2.5, 2, 3.75, 2.6, 5.0, 16, 0.14, bulbs)
+    Garland(1, 0, gpu, -2.42, 0, street, -2.42, 1.85, 6, 0.09, bulbs)
+
+    ' Snow as paper flakes: where each one hangs is told by the bar.
+    snow_x = ZEROS([N_SNOW])
+    snow_y = ZEROS([N_SNOW])
+    snow_z = ZEROS([N_SNOW])
+    snow_fall = ZEROS([N_SNOW])
+    snow_turn = ZEROS([N_SNOW])
+    snow_size = ZEROS([N_SNOW])
+    FOR i = 0 TO N_SNOW - 1
+        snow_x[i] = 0.55 + 3.3 * RNG.NEXT(rng)
+        snow_y[i] = 3.3 * RNG.NEXT(rng)
+        snow_z[i] = -2.6 + 5.2 * RNG.NEXT(rng)
+        snow_fall[i] = 0.1 + 0.12 * RNG.NEXT(rng)
+        snow_turn[i] = 6.28 * RNG.NEXT(rng)
+        snow_size[i] = 0.012 + 0.02 * RNG.NEXT(rng)
+    NEXT i
+    snow_b = Piece(SCENE.MODEL("extrude", {"shape": Star(0, 0, 1, 0.5, 6), "depth": 0.1}), Paper(c_snow))
+    SCENE.SET(snow_b, "castshadow", FALSE)
+    SCENE.SET(snow_b, "instances", ONES([N_SNOW, 9]))
+    SCENE.ADD(sp_root[1], snow_b)
+
+    ' Rockets of paper dots over the roofs: five bursts, each at its bar.
+    spark_from = ZEROS([N_SPARKS, 3])
+    spark_dir = ZEROS([N_SPARKS, 3])
+    spark_bar = ZEROS([N_SPARKS])
+    DIM hues AS ARRAY = ZEROS([N_SPARKS])
+    DIM per AS INTEGER = N_SPARKS / 5
+    FOR i = 0 TO N_SPARKS - 1
+        DIM burst AS INTEGER = INT(i / per)
+        DIM up AS DOUBLE = -1 + 2 * RNG.NEXT(rng)
+        DIM around AS DOUBLE = 6.28 * RNG.NEXT(rng)
+        DIM flat AS DOUBLE = SQR(1 - up * up)
+        DIM reach AS DOUBLE = 0.7 + 0.6 * RNG.NEXT(rng)
+        spark_from[i, 0] = 1.3 + 0.5 * (burst MOD 2)
+        spark_from[i, 1] = page_y + 2.7 + 0.35 * (burst MOD 3)
+        spark_from[i, 2] = -1.9 + 0.85 * burst
+        spark_dir[i, 0] = 0.5 * reach * flat * COS(around)
+        spark_dir[i, 1] = reach * up
+        spark_dir[i, 2] = reach * flat * SIN(around)
+        spark_bar[i] = 62 + 3 * burst
+        hues[i] = bulbs[(i + burst) MOD 4]
+    NEXT i
+    sparks = Piece(SCENE.MODEL("extrude", {"shape": OvalN(0, 0, 1, 1, 8), "depth": 0.1}), SCENE.CREATE("basic", {"color": [255, 255, 255]}))
+    SCENE.SET(sparks, "castshadow", FALSE)
+    SCENE.SET(sparks, "instances", ONES([N_SPARKS, 9]))
+    SCENE.SET(sparks, "instancecolors", hues)
+    SCENE.ADD(sp_root[1], sparks)
+ENDSUB
+
+' The second double page at the bar the record shows. Nothing here reads
+' the frame: the same bar gives the same picture.
+SUB PlaySong(bar_at AS DOUBLE)
+    DIM opened AS DOUBLE = sp_open[1]
+    DIM stood AS DOUBLE = Fade(opened, 150, 178)
+    DIM i AS INTEGER = 0
+    HangGarlands(1, bar_at * 34)
+    SCENE.SET(record, "rotation", [0, 0, -bar_at * 360 / SONG_BARS])
+    DIM whole AS INTEGER = INT(bar_at + 0.0001)
+    IF whole <> bar_shown THEN
+        bar_shown = whole
+        SCENE.SET(bar_label, "text", "BAR " + RIGHT$("0" + STR$(whole), 2))
+    ENDIF
+
+    ' Door 24 opens from bar 8 to bar 14, and the city takes the light.
+    DIM ajar AS DOUBLE = 112 * Fade(bar_at, 8, 14) * stood
+    SCENE.SET(door_l, "rotation", [0, -ajar, 0])
+    SCENE.SET(door_r, "rotation", [0, ajar, 0])
+    SCENE.SET(door_mat, "emissiveintensity", 3.4 * Fade(bar_at, 8, 12))
+    FOR i = 0 TO 2
+        SCENE.SET(pane_mats[i], "emissiveintensity", (3.0 - 0.4 * i) * Fade(bar_at, 13 + 9 * i, 17 + 9 * i))
+        SCENE.SET(song_fans[i], "rotation", [0, 0, -210 * bar_at * (1 + 0.13 * i)])
+    NEXT i
+
+    ' The girl comes up before the door, walks the street from bar 16 to
+    ' bar 58, and each lamp lights as she reaches it.
+    DIM walked AS DOUBLE = Clamp01((bar_at - WALK_FROM) / (WALK_TO - WALK_FROM))
+    DIM girl_x AS DOUBLE = STREET_FROM + (STREET_TO - STREET_FROM) * walked
+    DIM grown AS DOUBLE = Fade(bar_at, 11.5, 15.5)
+    DIM moving AS DOUBLE = Window(bar_at, WALK_FROM, WALK_FROM + 1, WALK_TO - 1, WALK_TO)
+    DIM stride AS DOUBLE = 26 * SIN(bar_at * MATH.PI) * moving
+    DIM glee AS DOUBLE = Fade(bar_at, 60, 63)
+    SCENE.SET(d_node[girl_b], "visible", grown > 0.02)
+    SCENE.SET(d_node[girl_b], "position", [girl_x, 0.03 + 0.012 * ABS(COS(bar_at * MATH.PI)) * moving, 3 * LAYER_T])
+    SCENE.SET(d_node[girl_b], "scale", [0.6, 0.6 * MAX([grown, 0.02]), 1])
+    React(girl_b, bar_at * 34, opened, glee, 0.7 * moving, 0.1 + 0.4 * glee)
+    Limbs(girl_b, 10 + 0.6 * stride + 130 * glee + 12 * glee * SIN(bar_at * 5), 10 - 0.6 * stride, stride, 12 * SIN(bar_at * MATH.PI - 0.9) * moving + 4 * SIN(bar_at * 1.3))
+    DIM lit AS DOUBLE = 0
+    FOR i = 0 TO N_LAMPS - 1
+        DIM due AS DOUBLE = MAX([WALK_FROM - 1.5, WALK_FROM + (WALK_TO - WALK_FROM) * (-2.2 + 0.88 * i - STREET_FROM) / (STREET_TO - STREET_FROM)])
+        DIM shine AS DOUBLE = Fade(bar_at, due - 1, due + 0.6)
+        SCENE.SET(lamp_mats[i], "emissiveintensity", 3.6 * shine)
+        lit = lit + shine / N_LAMPS
+    NEXT i
+    SCENE.SET(street_light, "intensity", 2.6 * lit * stood)
+    SCENE.SET(street_light, "position", [3.4, page_y + 0.9, -girl_x])
+
+    ' The sign lights from bar 58 to bar 62.
+    DIM sign_lit AS DOUBLE = Fade(bar_at, 58, 62)
+    SCENE.SET(sign_mat, "emissiveintensity", 4 * sign_lit)
+    SCENE.SET(sign_labs[0], "color", c_ice * (0.3 + 0.7 * sign_lit))
+    SCENE.SET(sign_labs[1], "color", c_ice * (0.3 + 0.7 * sign_lit))
+    SCENE.SET(sign_labs[2], "color", c_green * (0.3 + 0.7 * sign_lit))
+
+    ' Snow: every flake falls by the bar and comes in again at the top.
+    DIM zero AS ARRAY = ZEROS([N_SNOW])
+    DIM fallen AS ARRAY = snow_y + snow_fall * (SONG_BARS - bar_at)
+    DIM high AS ARRAY = fallen - 3.3 * INT(fallen / 3.3)
+    DIM flake AS ARRAY = snow_size * stood + 0.00001
+    SCENE.SET(snow_b, "instances", TRANSPOSE(STACK(0, snow_x + 0.07 * SIN(bar_at * 1.1 + snow_turn), page_y + 0.03 + high, snow_z + 0.07 * COS(bar_at * 0.9 + snow_turn), zero + 20, 90 + 57 * snow_turn, 40 * bar_at * snow_fall + 57 * snow_turn, flake, flake, flake)))
+
+    ' Rockets: each dot flies out from its burst, slows and sinks.
+    DIM age AS ARRAY = CLAMP((bar_at - spark_bar) / 4.5, 0, 1)
+    DIM alive AS ARRAY = (age > 0) * (age < 1) * stood
+    DIM flown AS ARRAY = 1 - (1 - age) * (1 - age) * (1 - age)
+    DIM speck AS ARRAY = 0.055 * alive * (1 - age * age) + 0.00001
+    DIM none_turned AS ARRAY = ZEROS([N_SPARKS])
+    SCENE.SET(sparks, "instances", TRANSPOSE(STACK(0, SLICE(spark_from, 1, 0) + SLICE(spark_dir, 1, 0) * flown, SLICE(spark_from, 1, 1) + SLICE(spark_dir, 1, 1) * flown - 0.4 * age * age, SLICE(spark_from, 1, 2) + SLICE(spark_dir, 1, 2) * flown, none_turned, none_turned + 90, none_turned, speck, speck, speck)))
+ENDSUB
+
+' ---------------------------------------------------------------- double page 3
+' 60 times a second. The sign of the film stands as a tent across the fold.
+' Behind it, on the far page, a graphics card rises on a fold between the
+' page and the tent, with three fans and a skyline of bars that slide
+' behind its upper edge. On the near page stands a flip book: sixty sheets
+' hinged one before the other, each with the next picture of the girl's
+' walk, all held parallel to the first one, which a strip ties to the tent.
+' A riffle lays them forward one sheet a frame, so one second of the film
+' passes on paper. The girl stands beside it.
+
+CONST N_SHEETS = 60
+CONST SHEET_GAP = 0.03
+CONST N_SKYLINE = 36
+DIM girl_c AS INTEGER = 0
+DIM tent AS INTEGER = 0
+DIM carrier AS INTEGER = 0
+DIM sheets AS ARRAY = []
+DIM riffle_at AS DOUBLE = -100000
+DIM flip_fans AS ARRAY = []
+DIM skyline_bars AS INTEGER = 0
+DIM tent_mat AS INTEGER = 0
+DIM tent_labs AS ARRAY = []
+DIM finale AS ARRAY = []
+DIM snow_c AS INTEGER = 0
+
+' One sheet of the flip book as a mesh, 0.84 wide and tall high, its lower
+' edge on y = 0: picture n of sixty of the girl walking past a lamp, and
+' above it a head band in the colour of its place in the second.
+FUNC SheetMesh(n AS INTEGER, tall AS DOUBLE) AS INTEGER
+    DIM k AS INTEGER = 0
+    DIM phase AS DOUBLE = 4 * MATH.PI * n / N_SHEETS
+    DIM hue AS ARRAY = c_green + (c_blue - c_green) * (n / (N_SHEETS - 1))
+    CollageBegin()
+    col_back = hue * 0.8
+    col_core = hue
+    Card(RoundRect(-0.42, 0, 0.42, tall, 0.04), hue)
+    Lay(0)
+    Glue(Quad(-0.4, 0.02, 0.4, 0.6), c_night)
+    Lay(1)
+    Glue(Quad(-0.4, 0.02, 0.4, 0.11), c_deep)
+    Glue(Quad(-0.38, 0.56, -0.38 + 0.76 * (n + 1) / N_SHEETS, 0.585), c_snow)
+    ' The street goes by under her feet: a lamp and the marks of the road.
+    DIM lamp_x AS DOUBLE = 0.3 - 0.6 * n / N_SHEETS
+    Glue(Quad(lamp_x - 0.008, 0.11, lamp_x + 0.008, 0.46), c_deep)
+    Glue(OvalN(lamp_x, 0.48, 0.03, 0.036, 10), c_cyan)
+    FOR k = 0 TO 3
+        DIM mark_x AS DOUBLE = -0.34 + 0.2 * k - 0.2 * (n MOD 20) / 20
+        IF mark_x > -0.39 ANDALSO mark_x < 0.28 THEN Glue(Quad(mark_x, 0.055, mark_x + 0.1, 0.07), c_cyan * 0.7)
+    NEXT k
+    col_base = [0.5, 0.0, 0.0, 0.5, 0.0, 0.095 + 0.008 * ABS(COS(phase))]
+    DrawGirl(2, 26 * SIN(phase), 8 - 16 * SIN(phase), 8 + 16 * SIN(phase), 12 * SIN(phase - 0.9))
+    col_core = [252, 249, 240]
+    DIM part AS INTEGER = Piece(CollageGeometry(), card_mat)
+    SCENE.SET(part, "scale", [1, 1, 0.15])
+    RETURN part
+ENDFUNC
+
+SUB BuildFlip()
+    DIM i AS INTEGER = 0
+    DIM far_page AS INTEGER = PageSheet(leaf2, 2)
+    DIM near_page AS INTEGER = PageSheet(world, 3)
+    PrintBoard(far_page, FALSE, [])
+    PrintBoard(near_page, TRUE, [-0.42, -3.72, 2.56, -2.9])
+    Inscribe(near_page, 2, "3", 0.62, c_green, -0.35, -3.3, "left")
+    Inscribe(near_page, 2, "60 TIMES A SECOND", 0.23, c_ice, 0.08, -3.2, "left")
+    Inscribe(near_page, 2, "Download it. Run it. Change it.", 0.17, c_cyan, 0.08, -3.55, "left")
+
+    ' The tent across the fold; its near side is the sign.
+    tent = Fold(2, 0, -1, 0.7, 0.7, 1.3, 1.3)
+    Extent(tent, -2.3, 2.3, 1.3, -2.3, 2.3, 1.3)
+    CollageBegin()
+    col_back = c_night
+    Card(RoundRect(-2.3, 0, 2.3, 1.3, 0.06), c_deep)
+    CollageOn(t_fa[tent])
+    CollageBegin()
+    col_back = c_night
+    Card(RoundRect(-2.3, 0, 2.3, 1.3, 0.06), c_night)
+    Lay(0)
+    GlueCut(RoundRect(-2.24, 0.05, 2.24, 1.25, 0.06), [RoundRect(-2.19, 0.1, 2.19, 1.2, 0.05)], c_blue)
+    CollageOn(t_fc[tent])
+    tent_mat = SCENE.CREATE("standard", {"color": [60, 90, 110], "emissive": [140, 255, 230], "emissiveintensity": 0})
+    DIM dots AS ARRAY = ZEROS([92])
+    FOR i = 0 TO 91
+        IF i < 36 THEN
+            dots[i] = [-2.135 + 0.122 * i, 1.15, 0, 1]
+        ELSEIF i < 72 THEN
+            dots[i] = [-2.135 + 0.122 * (i - 36), 0.15, 0, 1]
+        ELSE
+            dots[i] = [IIF(i MOD 2 = 0, -2.135, 2.135), 0.25 + 0.09 * INT((i - 72) / 2), 0, 1]
+        ENDIF
+    NEXT i
+    SCENE.SET(Sprinkle(t_fc[tent], OvalN(0, 0, 0.03, 0.03, 10), tent_mat, dots, [], 1.2), "castshadow", FALSE)
+    tent_labs = ZEROS([3])
+    tent_labs[0] = Lettering(t_fc[tent], 2, "Happy Holidays", 0.34, c_ice, 0.3, 0.84, 1.4 * LAYER_T, "center")
+    tent_labs[1] = Lettering(t_fc[tent], 2, "with ", 0.34, c_ice, 0.05, 0.48, 1.4 * LAYER_T, "right")
+    tent_labs[2] = Lettering(t_fc[tent], 2, "jdBasic", 0.34, c_green, 0.05, 0.48, 1.4 * LAYER_T, "left")
+
+    ' The graphics card on the far page: its face is the back of the panel,
+    ' so its drawing lives in a group that is turned around.
+    DIM gpu AS INTEGER = Fold(2, 2, tent, 0.7, 0.6636, 1.2, 1.2364)
+    Extent(gpu, -1.75, 1.75, 2.55, -1.75, 1.75, 1.2364)
+    Strips(t_fc[gpu], [-1.5, 1.5], 1.2364)
+    DIM front_side AS INTEGER = SCENE.CREATE("group")
+    SCENE.SET(front_side, "position", [0, 0, -CARD_T])
+    SCENE.SET(front_side, "rotation", [0, 180, 0])
+    SCENE.ADD(t_fa[gpu], front_side)
+    CollageBegin()
+    col_back = c_night
+    Card(RoundRect(-1.72, 0.14, 1.72, 1.78, 0.1), c_night)
+    Card(Quad(-1.5, 0, 1.2, 0.16), [24, 84, 104])
+    DrawGraphicsCard(-1.66, 0.2, 3.32, 1.52)
+    Lay(1)
+    FOR i = 0 TO 21
+        Glue(Quad(-1.44 + 0.12 * i, 0.01, -1.37 + 0.12 * i, 0.12), c_ice)
+    NEXT i
+    CollageOn(front_side)
+    flip_fans = ZEROS([3])
+    FOR i = 0 TO 2
+        flip_fans[i] = Fan(front_side, -1.66 + 3.32 * (1 + 2 * i) / 6, 0.2 + 1.52 * 0.52, 0.5, 2.5)
+    NEXT i
+    ' The skyline: bars that slide up and down behind the upper edge.
+    DIM bar_tints AS ARRAY = ZEROS([N_SKYLINE])
+    FOR i = 0 TO N_SKYLINE - 1
+        bar_tints[i] = c_green + (c_cyan - c_green) * (i / (N_SKYLINE - 1))
+    NEXT i
+    skyline_bars = Piece(SCENE.MODEL("extrude", {"shape": Quad(-0.5, 0, 0.5, 1), "depth": LAYER_T}), card_mat)
+    SCENE.SET(skyline_bars, "instances", ONES([N_SKYLINE, 9]))
+    SCENE.SET(skyline_bars, "instancecolors", bar_tints)
+    SCENE.ADD(front_side, skyline_bars)
+
+    ' The flip book. The first sheet is the front panel of a fold on the
+    ' tent; the others stand on hinges before it and are placed by it.
+    carrier = Fold(2, 1, tent, 0.45, 0.75, 0.75, 0.45)
+    Extent(carrier, 0.88, 2.66, 0.75, 0.88, 2.66, 0.8)
+    Strips(t_fa[carrier], [1.3], 0.75)
+    sheets = ZEROS([N_SHEETS])
+    FOR i = 0 TO N_SHEETS - 1
+        DIM leaf AS INTEGER = SheetMesh(N_SHEETS - 1 - i, 0.8 - 0.003 * i)
+        IF i = 0 THEN
+            SCENE.SET(leaf, "position", [-1.3, 0, 0])
+            SCENE.ADD(t_fc[carrier], leaf)
+        ELSE
+            sheets[i] = SCENE.CREATE("group")
+            SCENE.ADD(sheets[i], leaf)
+            SCENE.ADD(sp_root[2], sheets[i])
+        ENDIF
+    NEXT i
+
+    ' The girl beside the book.
+    DIM stand AS INTEGER = Fold(2, 1, tent, 0.2838, 1.5, 1.6662, 0.45)
+    Extent(stand, -2.25, -0.85, 1.6662, -2.25, -0.85, 1.4)
+    Strips(t_fa[stand], [-2.1, -1.0], 1.6662)
+    CollageBegin()
+    col_back = c_ice * 0.8
+    Card(Quad(0.85, 0, 2.25, 0.45), c_ice)
+    Lay(0)
+    FOR i = 0 TO 4
+        Glue(OvalN(1.0 + 0.28 * i, 0.36 + 0.03 * (i MOD 2), 0.2, 0.08, 16), c_snow)
+    NEXT i
+    Glue(Quad(0.85, 0, 2.25, 0.05), c_cyan * 0.8)
+    CollageOn(t_fc[stand])
+    girl_c = MakeGirl()
+    PutDoll(girl_c, t_fc[stand], 1.55, 0.08, 3, 1.25)
+
+    DIM bulbs AS ARRAY = [c_cyan, c_green, c_snow, c_blue]
+    Garland(2, 0, tent, -2.3, 2, 3.75, -2.6, 4.4, 14, 0.14, bulbs)
+    Garland(2, 0, tent, 2.3, 2, 3.75, 2.6, 4.4, 14, 0.14, bulbs)
+    Garland(2, 0, gpu, -1.7, 1, 3.75, -2.6, 3.4, 10, 0.12, bulbs)
+    Garland(2, 0, gpu, 1.7, 1, 3.75, 2.6, 3.4, 10, 0.12, bulbs)
+
+    ' Paper confetti from the ridge of the sign when it lights up.
+    finale = ZEROS([6])
+    FOR i = 0 TO 5
+        DIM hue AS ARRAY = bulbs[i MOD 4]
+        finale[i] = SCENE.CREATE("emitter", {"rate": 0, "burst": 150, "start": 1000000, "life": 8, "lifespread": 0.25, "radius": 1.6, "velocity": [0, 4.4, 0], "spread": 34, "speedspread": 0.5, "gravity": [0, -3.0, 0], "size": 0.055, "sizeend": 0.055, "color": hue, "colorend": hue, "opacity": 1, "opacityend": 0.8, "seed": 400 + i, "position": [0.2, page_y + 1.2, 0]})
+        SCENE.SET(finale[i], "drag", 2.4)
+        SCENE.SET(finale[i], "spin", 420)
+        SCENE.SET(finale[i], "spinspread", 1)
+        SCENE.SET(finale[i], "flutter", 600)
+        SCENE.SET(finale[i], "wander", 0.3)
+        SCENE.SET(finale[i], "wanderspeed", 0.4)
+        SCENE.SET(finale[i], "landing", TRUE)
+        SCENE.SET(finale[i], "floor", page_y + 0.03)
+        SCENE.ADD(sp_root[2], finale[i])
+    NEXT i
+    snow_c = SCENE.CREATE("emitter", {"rate": 90, "life": 8, "lifespread": 0.3, "radius": 3.4, "velocity": [0, -0.45, 0], "spread": 40, "speedspread": 0.5, "size": 0.026, "sizeend": 0.026, "color": [255, 255, 255], "colorend": [255, 255, 255], "opacity": 0, "opacityend": 0, "seed": 78, "position": [0.4, page_y + 3.6, 0]})
+    SCENE.SET(snow_c, "wander", 0.5)
+    SCENE.SET(snow_c, "wanderspeed", 0.3)
+    SCENE.SET(snow_c, "landing", TRUE)
+    SCENE.SET(snow_c, "floor", page_y + 0.02)
+    SCENE.ADD(sp_root[2], snow_c)
+ENDSUB
+
+' How far each sheet has been laid forward (0 stands, 1 lies) t frames
+' after a riffle began: the sheets go down from the front, one a frame, and
+' come up again from the back.
+FUNC Riffle(t AS DOUBLE) AS ARRAY
+    DIM order AS ARRAY = N_SHEETS - 1 - IOTA(N_SHEETS, 0)
+    DIM down AS ARRAY = CLAMP((t - order) / 14, 0, 1)
+    DIM back_up AS ARRAY = CLAMP((t - 108 - (N_SHEETS - 1 - order) * 0.7) / 20, 0, 1)
+    RETURN down * down * (3 - 2 * down) * (1 - back_up * back_up * (3 - 2 * back_up))
+ENDFUNC
+
+' What moves on the third double page while it is open.
+SUB PlayFlip(s AS DOUBLE, f AS DOUBLE)
+    DIM opened AS DOUBLE = sp_open[2]
+    DIM stood AS DOUBLE = Fade(opened, 150, 178)
+    DIM i AS INTEGER = 0
+    HangGarlands(2, f)
+    FOR i = 0 TO 2
+        SCENE.SET(flip_fans[i], "rotation", [0, 0, -f * (7 + i)])
+    NEXT i
+    ' The skyline: each bar as high as a few slow waves make it.
+    DIM k AS ARRAY = IOTA(N_SKYLINE, 0)
+    DIM zero AS ARRAY = ZEROS([N_SKYLINE])
+    DIM tall AS ARRAY = 0.92 + 0.2 * SIN(f * 0.21 + k * 0.9) + 0.14 * SIN(f * 0.13 + k * 2.3) + 0.08 * SIN(f * 0.37 + k * k)
+    SCENE.SET(skyline_bars, "instances", TRANSPOSE(STACK(0, -1.61 + 0.092 * k, zero + 1.2, zero - CARD_T - 0.008, zero, zero, zero, zero + 0.072, tall, zero + 1)))
+
+    ' The sheets: parallel to the first one, or laid forward by a riffle.
+    DIM laid AS ARRAY = 1 - (1 - Riffle(s - T_RIFFLE_1)) * (1 - Riffle(s - T_RIFFLE_2)) * (1 - Riffle(f - riffle_at))
+    DIM stands_at AS DOUBLE = ATAN2(r_dcy[carrier], r_dcx[carrier])
+    DIM lies_at AS DOUBLE = ATAN2(r_hry[carrier], r_hrx[carrier]) + 0.3
+    DIM lean AS ARRAY = stands_at + (lies_at - stands_at) * laid * stood
+    FOR i = 1 TO N_SHEETS - 1
+        Pose(sheets[i], [r_pcx[carrier] + i * SHEET_GAP * r_hrx[carrier], r_pcy[carrier] + i * SHEET_GAP * r_hry[carrier], 1.3 + 0.016 * i], [0, 0, -1], [COS(lean[i]), SIN(lean[i]), 0])
+    NEXT i
+
+    ' The end: the sign lights, the girl waves, confetti flies.
+    DIM lit AS DOUBLE = Glide(s, T_FINALE, T_FINALE + 80)
+    SCENE.SET(tent_mat, "emissiveintensity", (3.2 + 1.2 * SIN(f / 6)) * lit)
+    SCENE.SET(tent_labs[0], "color", c_ice * (0.42 + 0.58 * lit))
+    SCENE.SET(tent_labs[1], "color", c_ice * (0.42 + 0.58 * lit))
+    SCENE.SET(tent_labs[2], "color", c_green * (0.42 + 0.58 * lit))
+    FOR i = 0 TO 5
+        SCENE.SET(finale[i], "start", (f - (s - T_FINALE - 40)) / FPS)
+    NEXT i
+    DIM wave AS DOUBLE = 0
+    IF tug_sp = 2 THEN wave = Window(f - tug_at, 0, 10, 70, 110)
+    DIM glee AS DOUBLE = MAX([wave, lit])
+    DIM late AS DOUBLE = 16 * Wobble(s, T_TURN2_B - 45, 46, 55) + 12 * Wobble(f, tug_at, 30, 40) + 3 * SIN(f / 21)
+    React(girl_c, f, opened, glee, -0.6 + 0.6 * glee, 0.1 + 0.4 * glee)
+    Limbs(girl_c, 14 + 130 * glee + 12 * glee * SIN(f / 5), 10 + 4 * SIN(f / 23), 0, late)
+    SCENE.SET(snow_c, "opacity", 0.9 * stood)
+    SCENE.SET(snow_c, "opacityend", 0.9 * stood)
+ENDSUB
+
+' ---------------------------------------------------------------- the world
+
+DIM lamp AS INTEGER = 0
+DIM sky_fill AS INTEGER = 0
+DIM bounce AS INTEGER = 0
+DIM dust AS INTEGER = 0
+DIM foil_mat AS INTEGER = 0
+
+' A strip of paper that curls up toward its end: a sheet with two sides,
+' along x, wide along z, the curl growing with the square of the way.
+FUNC CurlGeometry(length AS DOUBLE, width AS DOUBLE, curl AS DOUBLE) AS INTEGER
+    DIM n AS INTEGER = 14
+    DIM t AS ARRAY = IOTA(n + 1, 0) / n
+    DIM bend AS ARRAY = curl * t * t
+    DIM xs AS ARRAY = length * t * COS(bend * 0.5)
+    DIM ys AS ARRAY = length * t * SIN(bend * 0.5) + 0.004
+    DIM zero AS ARRAY = ZEROS([n + 1])
+    DIM top AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, xs, ys, zero)))
+    DIM far AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, xs, ys, zero + width)))
+    DIM under AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, xs, ys - 0.003, zero)))
+    DIM under_far AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, xs, ys - 0.003, zero + width)))
+    DIM idx AS ARRAY = ZEROS([12 * n])
+    DIM i AS INTEGER = 0
+    DIM m AS INTEGER = n + 1
+    FOR i = 0 TO n - 1
+        ' Upper side: rows 0 (z = 0) and 1 (z = width), seen from above.
+        idx[12 * i] = i
+        idx[12 * i + 1] = m + i
+        idx[12 * i + 2] = i + 1
+        idx[12 * i + 3] = i + 1
+        idx[12 * i + 4] = m + i
+        idx[12 * i + 5] = m + i + 1
+        ' Lower side: rows 2 and 3, seen from below.
+        idx[12 * i + 6] = 2 * m + i
+        idx[12 * i + 7] = 2 * m + i + 1
+        idx[12 * i + 8] = 3 * m + i
+        idx[12 * i + 9] = 2 * m + i + 1
+        idx[12 * i + 10] = 3 * m + i + 1
+        idx[12 * i + 11] = 3 * m + i
+    NEXT i
+    RETURN SCENE.CREATE("geometry", {"positions": FLATTEN([top, far, under, under_far]), "indices": idx})
+ENDFUNC
+
+' The work table: a cutting mat under the book, scissors, a pencil, a
+' ruler, a glue pot, a stack of card, offcuts, punched dots and curls.
+SUB BuildTable()
+    DIM i AS INTEGER = 0
+    DIM wood AS INTEGER = SCENE.CREATE("texture", {"file": "assets/wood.png", "repeat": [7, 7]})
+    DIM table AS INTEGER = Piece(SCENE.CREATE("box", {"width": 44, "height": 0.4, "depth": 44}), SCENE.CREATE("lambert", {"color": [112, 84, 70], "map": wood}))
+    SCENE.SET(table, "position", [0, -0.24, 0])
+    SCENE.SET(table, "castshadow", FALSE)
+    SCENE.ADD(world, table)
+
+    DIM desk AS INTEGER = SCENE.CREATE("group")
+    SCENE.SET(desk, "rotation", [0, 3.5, 0])
+    SCENE.ADD(world, desk)
+    DIM mat AS INTEGER = Piece(SCENE.CREATE("box", {"width": 15.5, "height": 0.04, "depth": 10.6}), SCENE.CREATE("lambert", {"color": [44, 92, 80], "map": paper_tex}))
+    SCENE.SET(mat, "position", [0.2, -0.02, 0.1])
+    SCENE.ADD(desk, mat)
+    ' The grid of the mat: thin lines every half unit, a stronger one every two.
+    DIM nx AS INTEGER = 31
+    DIM nz AS INTEGER = 21
+    DIM lines AS ARRAY = ZEROS([nx + nz])
+    FOR i = 0 TO nx - 1
+        lines[i] = [-7.3 + i * 0.5, 0.0006, 0.1, 0, 0, 0, IIF(i MOD 4 = 0, 0.022, 0.009), 1, 10.2]
+    NEXT i
+    FOR i = 0 TO nz - 1
+        lines[nx + i] = [0.2, 0.0006, -4.9 + i * 0.5, 0, 0, 0, 15.1, 1, IIF(i MOD 4 = 0, 0.022, 0.009)]
+    NEXT i
+    DIM grid AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 1, "height": 0.001, "depth": 1}), "material": SCENE.CREATE("lambert", {"color": [118, 168, 150]}), "receiveshadow": TRUE})
+    SCENE.SET(grid, "instances", lines)
+    SCENE.ADD(desk, grid)
+
+    ' Scissors: two blades of steel that cross at a screw, two rings.
+    DIM steel AS INTEGER = SCENE.CREATE("standard", {"color": [196, 200, 208], "metalness": 0.85, "roughness": 0.32})
+    DIM grip AS INTEGER = SCENE.CREATE("phong", {"color": [214, 70, 52], "shininess": 60})
+    DIM shears AS INTEGER = SCENE.CREATE("group")
+    DIM side AS INTEGER = 0
+    FOR side = 0 TO 1
+        DIM arm AS INTEGER = SCENE.CREATE("group")
+        DIM blade AS INTEGER = Piece(SCENE.MODEL("extrude", {"shape": [-0.9, -0.07, 0, -0.09, 1.55, -0.03, 1.62, 0.0, 0, 0.09, -0.9, 0.05], "depth": 0.022}), steel)
+        SCENE.ADD(arm, blade)
+        DIM ring AS INTEGER = Piece(SCENE.MODEL("extrude", {"shape": OvalN(-1.25, IIF(side = 0, -0.16, 0.16), 0.46, 0.33, 32), "holes": [OvalN(-1.25, IIF(side = 0, -0.16, 0.16), 0.33, 0.21, 32)], "depth": 0.05}), grip)
+        SCENE.SET(ring, "position", [0, 0, -0.014])
+        SCENE.ADD(arm, ring)
+        SCENE.SET(arm, "rotation", [0, 0, IIF(side = 0, 13, -13)])
+        SCENE.SET(arm, "position", [0, 0, side * 0.023])
+        SCENE.ADD(shears, arm)
+    NEXT side
+    DIM screw AS INTEGER = Piece(SCENE.CREATE("cylinder", {"radiustop": 0.045, "radiusbottom": 0.045, "height": 0.06, "radialsegments": 16}), steel)
+    SCENE.SET(screw, "rotation", [90, 0, 0])
+    SCENE.SET(screw, "position", [0, 0, 0.022])
+    SCENE.ADD(shears, screw)
+    SCENE.SET(shears, "rotation", [-90, 0, 148])
+    SCENE.SET(shears, "position", [-6.1, 0.012, 2.6])
+    SCENE.ADD(desk, shears)
+
+    ' A pencil: six sides, a cut cone of wood, the lead, a ferrule and a rubber.
+    DIM profile AS ARRAY = [0, 0, 0.012, 0.03, 0.05, 0.2, 0.05, 2.0, 0.054, 2.0, 0.054, 2.16, 0.05, 2.16, 0.05, 2.3, 0, 2.3]
+    DIM pencil_geo AS INTEGER = SCENE.MODEL("lathe", {"points": profile, "segments": 6, "smooth": FALSE})
+    DIM heights AS ARRAY = SLICE(RESHAPE(SCENE.GET(pencil_geo, "positions"), [CINT(SCENE.GET(pencil_geo, "vertices")), 3]), 1, 1)
+    DIM lead AS ARRAY = (heights < 0.031) * 1
+    DIM cone AS ARRAY = (heights >= 0.031) * (heights < 0.201)
+    DIM ferrule AS ARRAY = (heights > 1.999) * (heights < 2.161)
+    DIM rubber AS ARRAY = (heights > 2.161) * 1
+    DIM body AS ARRAY = 1 - lead - cone - ferrule - rubber
+    DIM red AS ARRAY = 60 * lead + 226 * cone + 190 * ferrule + 232 * rubber + 246 * body
+    DIM green AS ARRAY = 58 * lead + 190 * cone + 190 * ferrule + 130 * rubber + 196 * body
+    DIM blue AS ARRAY = 62 * lead + 140 * cone + 196 * ferrule + 130 * rubber + 52 * body
+    SCENE.SET(pencil_geo, "colors", FLATTEN(TRANSPOSE(STACK(0, CLAMP(red, 0, 255), CLAMP(green, 0, 255), CLAMP(blue, 0, 255)))))
+    DIM pencil AS INTEGER = Piece(pencil_geo, SCENE.CREATE("phong", {"color": [255, 255, 255], "shininess": 40}))
+    SCENE.SET(pencil, "rotation", [0, 62, 90])
+    SCENE.SET(pencil, "position", [6.3, 0.05, 3.3])
+    SCENE.ADD(desk, pencil)
+
+    ' A ruler of pale wood with its marks.
+    DIM ruler AS INTEGER = SCENE.CREATE("group")
+    SCENE.ADD(ruler, Piece(SCENE.CREATE("box", {"width": 4.2, "height": 0.03, "depth": 0.42}), SCENE.CREATE("lambert", {"color": [226, 196, 140], "map": wood})))
+    DIM marks AS ARRAY = ZEROS([41])
+    FOR i = 0 TO 40
+        DIM mark_len AS DOUBLE = IIF(i MOD 10 = 0, 0.2, IIF(i MOD 5 = 0, 0.14, 0.08))
+        marks[i] = [-2.0 + i * 0.1, 0.0155, -0.2 + mark_len / 2, 0, 0, 0, 0.012, 1, mark_len]
+    NEXT i
+    DIM ticks AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 1, "height": 0.001, "depth": 1}), "material": SCENE.CREATE("lambert", {"color": [70, 50, 40]})})
+    SCENE.SET(ticks, "instances", marks)
+    SCENE.ADD(ruler, ticks)
+    SCENE.SET(ruler, "rotation", [0, -14, 0])
+    SCENE.SET(ruler, "position", [-5.4, 0.015, -3.6])
+    SCENE.ADD(desk, ruler)
+
+    ' A glue pot with its lid beside it.
+    DIM pot AS INTEGER = Piece(SCENE.MODEL("lathe", {"points": [0, 0, 0.42, 0, 0.46, 0.06, 0.46, 0.62, 0.4, 0.7, 0.36, 0.7, 0.36, 0.14, 0, 0.14], "segments": 40}), SCENE.CREATE("phong", {"color": [240, 238, 230], "shininess": 80}))
+    SCENE.SET(pot, "position", [-6.5, 0, -0.9])
+    SCENE.ADD(desk, pot)
+    DIM glue_fill AS INTEGER = Piece(SCENE.CREATE("cylinder", {"radiustop": 0.36, "radiusbottom": 0.36, "height": 0.3, "radialsegments": 40}), SCENE.CREATE("phong", {"color": [250, 246, 226], "shininess": 120}))
+    SCENE.SET(glue_fill, "position", [-6.5, 0.29, -0.9])
+    SCENE.ADD(desk, glue_fill)
+    DIM lid AS INTEGER = Piece(SCENE.MODEL("lathe", {"points": [0, 0, 0.5, 0, 0.5, 0.16, 0, 0.16], "segments": 40}), SCENE.CREATE("phong", {"color": [58, 96, 170], "shininess": 60}))
+    SCENE.SET(lid, "position", [-5.6, 0, -1.9])
+    SCENE.ADD(desk, lid)
+
+    ' A stack of card in the colours of the book.
+    DIM tints AS ARRAY = [[226, 50, 64], [50, 196, 124], [96, 222, 228], [60, 128, 220], [240, 246, 252], [30, 52, 104], [204, 234, 250]]
+    FOR i = 0 TO 6
+        DIM sheet AS INTEGER = Piece(SCENE.CREATE("box", {"width": 2.6, "height": 0.025, "depth": 3.4}), Paper(tints[i]))
+        SCENE.SET(sheet, "position", [6.1 + 0.06 * SIN(i * 2.1), 0.0125 + 0.025 * i, -3.3 + 0.05 * COS(i * 1.3)])
+        SCENE.SET(sheet, "rotation", [0, 8 + 5 * SIN(i * 1.7), 0])
+        SCENE.ADD(desk, sheet)
+    NEXT i
+
+    ' Offcuts lying on the mat, one collage.
+    DIM scraps AS INTEGER = SCENE.CREATE("group")
+    Pose(scraps, [0, 0.0008, 0], [1, 0, 0], [0, 0, -1])
+    SCENE.ADD(desk, scraps)
+    CollageBegin()
+    col_back = [236, 228, 210]
+    FOR i = 0 TO 43
+        DIM far_side AS DOUBLE = IIF(i MOD 2 = 0, -1, 1)
+        DIM sx AS DOUBLE = far_side * (4.7 + 2.4 * RNG.NEXT(rng))
+        DIM sy AS DOUBLE = -4.2 + 8.4 * RNG.NEXT(rng)
+        IF i MOD 5 = 0 THEN
+            sx = -3.6 + 7.2 * RNG.NEXT(rng)
+            sy = IIF(i MOD 10 = 0, -3.6, 3.5) - 0.6 * RNG.NEXT(rng)
+        ENDIF
+        At(sx, sy, 360 * RNG.NEXT(rng), 0.5 + 0.8 * RNG.NEXT(rng), 0.5 + 0.8 * RNG.NEXT(rng))
+        Lay(i MOD 3)
+        DIM pick AS INTEGER = RNG.INT(rng, 0, 4)
+        IF pick = 0 THEN
+            Glue([-0.4, -0.1, 0.5, -0.16, 0.1, 0.3], tints[i MOD 7])
+        ELSEIF pick = 1 THEN
+            Glue([-0.5, -0.05, 0.5, -0.05, 0.45, 0.06, -0.5, 0.03], tints[i MOD 7])
+        ELSEIF pick = 2 THEN
+            Glue(Arc(0, 0, 0.3, 0.42, 0, 140, 12), tints[i MOD 7])
+        ELSEIF pick = 3 THEN
+            Glue(Star(0, 0, 0.3, 0.13, 5), tints[i MOD 7])
+        ELSE
+            GlueCut(Quad(-0.4, -0.3, 0.4, 0.3), [OvalN(0, 0, 0.22, 0.2, 16)], tints[i MOD 7])
+        ENDIF
+    NEXT i
+    DIM scrap_mesh AS INTEGER = CollageOn(scraps)
+    ' Punched dots, strewn around the offcuts.
+    DIM n_dots AS INTEGER = 420
+    DIM dots AS ARRAY = ZEROS([n_dots])
+    DIM dot_tints AS ARRAY = ZEROS([n_dots])
+    FOR i = 0 TO n_dots - 1
+        DIM dot_side AS DOUBLE = IIF(RNG.NEXT(rng) < 0.5, -1, 1)
+        DIM ring_r AS DOUBLE = 4.5 + 2.6 * RNG.NEXT(rng)
+        IF i MOD 3 = 0 THEN
+            dots[i] = [-6.5 + 13 * RNG.NEXT(rng), IIF(RNG.NEXT(rng) < 0.5, -1, 1) * (3.2 + 1.4 * RNG.NEXT(rng)), 0, 1]
+        ELSE
+            dots[i] = [dot_side * ring_r, -4.4 + 8.8 * RNG.NEXT(rng), 0, 1]
+        ENDIF
+        dot_tints[i] = tints[RNG.INT(rng, 0, 6)]
+    NEXT i
+    DIM punched AS INTEGER = Sprinkle(scraps, OvalN(0, 0, 0.05, 0.05, 10), card_mat, dots, dot_tints, 0.2)
+    SCENE.SET(punched, "castshadow", FALSE)
+    ' Curls cut off a sheet.
+    DIM curl_at AS ARRAY = [[-5.2, 0.9, 40, 1.3, 0.16, 5.5, 0], [-6.6, -1.2, -70, 1.0, 0.12, 6.5, 3], [-1.2, 4.5, 200, 1.5, 0.2, 4.6, 1], [0.6, -4.4, 100, 0.9, 0.1, 7.0, 5], [-4.9, 3.9, 10, 1.2, 0.14, 5.0, 2]]
+    FOR i = 0 TO LEN(curl_at) - 1
+        DIM ca AS ARRAY = curl_at[i]
+        DIM shaving AS INTEGER = Piece(CurlGeometry(ca[3], ca[4], ca[5]), Paper(tints[CINT(ca[6])]))
+        SCENE.SET(shaving, "position", [ca[0], 0, ca[1]])
+        SCENE.SET(shaving, "rotation", [0, ca[2], 0])
+        SCENE.ADD(desk, shaving)
+    NEXT i
+ENDSUB
+
+' The title in pale foil on the outside of the front board: a film that is
+' played, in a double frame.
+SUB BuildCover()
+    DIM foil AS ARRAY = [156, 226, 236]
+    DIM front AS INTEGER = SCENE.CREATE("group")
+    ' The outside of the board faces up while the book is shut; in this
+    ' group x then runs to the reader's right and y away from the reader,
+    ' the cover reaching from y = -PAGE_W to 0.
+    Pose(front, [0, -BLOCK_T - COVER_T - 0.0006, 0], [0, 0, -1], [1, 0, 0])
+    SCENE.ADD(board, front)
+    CollageBegin()
+    col_back = foil
+    col_core = foil
+    DIM cy AS DOUBLE = -1.3
+    GlueCut(Quad(-2.48, -PAGE_W + 0.22, 2.48, -0.22), [Quad(-2.4, -PAGE_W + 0.3, 2.4, -0.3)], foil)
+    GlueCut(Quad(-2.32, -PAGE_W + 0.38, 2.32, -0.38), [Quad(-2.28, -PAGE_W + 0.42, 2.28, -0.42)], foil)
+    GlueCut(OvalN(0, cy, 0.62, 0.62, 48), [OvalN(0, cy, 0.54, 0.54, 48)], foil)
+    Glue([-0.17, cy - 0.28, 0.33, cy, -0.17, cy + 0.28], c_green)
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO 3
+        Glue(Star(-2.08 + 4.16 * (i MOD 2), -PAGE_W + 0.62 + (PAGE_W - 1.24) * INT(i / 2), 0.11, 0.045, 6), foil)
+    NEXT i
+    col_core = [252, 249, 240]
+    DIM emblem AS INTEGER = Piece(CollageGeometry(), foil_mat)
+    SCENE.SET(emblem, "castshadow", FALSE)
+    SCENE.ADD(front, emblem)
+    DIM lab AS INTEGER = Words("HOW A BASIC INTERPRETER", 0.3, foil, "center")
+    SCENE.SET(lab, "position", [0, -2.5, 0.006])
+    SCENE.ADD(front, lab)
+    DIM lab2 AS INTEGER = Words("MAKES A FILM", 0.46, foil, "center")
+    SCENE.SET(lab2, "position", [0, -3.02, 0.006])
+    SCENE.ADD(front, lab2)
+    DIM byline AS INTEGER = Words("a pop-up book about the film Door 24", 0.16, c_green, "center")
+    SCENE.SET(byline, "position", [0, -3.4, 0.006])
+    SCENE.ADD(front, byline)
+ENDSUB
+
+' A table, the book (back cover and its pages fixed, the front board and two
+' leaves that turn), and the pieces of the three double pages.
+SUB BuildWorld()
+    rng = RNG.NEW(2026)
+    IF FILE.EXISTS("C:/Windows/Fonts/georgia.ttf") THEN ink_font$ = "C:/Windows/Fonts/georgia.ttf"
+    IF FILE.EXISTS("C:/Windows/Fonts/consolab.ttf") THEN mono_font$ = "C:/Windows/Fonts/consolab.ttf"
+    word_font$ = ink_font$
+    paper_tex = SCENE.CREATE("texture", {"file": "assets/paper.png", "repeat": [2, 2]})
+    card_mat = SCENE.CREATE("lambert", {"color": [255, 255, 255], "map": paper_tex})
+    foil_mat = SCENE.CREATE("standard", {"color": [255, 255, 255], "metalness": 0.55, "roughness": 0.38})
+    world = SCENE.CREATE("scene", {"background": [12, 14, 20], "fog": "linear", "fognear": 18, "fogfar": 42, "fogcolor": [12, 14, 20]})
+    eye = SCENE.CREATE("perspective", {"fov": 36, "near": 0.3, "far": 70})
+    SCENE.SET(eye, "tonemap", "aces")
+    SCENE.SET(eye, "antialias", "msaa")
+    SCENE.SET(eye, "samples", 4)
+    SCENE.SET(eye, "vignette", 0.42)
+    SCENE.SET(eye, "aperture", 0.9)
+    SCENE.SET(eye, "bloom", 0.55)
+    SCENE.SET(eye, "bloomthreshold", 2.6)
+    SCENE.SET(eye, "bloomradius", 0.6)
+    SCENE.ADD(world, eye)
+
+    sky_fill = SCENE.CREATE("hemisphere", {"color": [200, 220, 250], "groundcolor": [70, 78, 96], "intensity": 0.4})
+    SCENE.ADD(world, sky_fill)
+    lamp = SCENE.CREATE("spot", {"color": [255, 240, 222], "intensity": 1.9, "decay": 0, "position": [8.5, 11, 6.5], "target": [0.8, 0.4, 0], "angle": 34, "penumbra": 0.55})
+    SCENE.SET(lamp, "castshadow", TRUE)
+    SCENE.SET(lamp, "shadowsize", 4096)
+    SCENE.SET(lamp, "shadowfar", 30)
+    SCENE.SET(lamp, "shadowbias", 0.0004)
+    SCENE.SET(lamp, "shadowsoft", 3)
+    SCENE.ADD(world, lamp)
+    bounce = SCENE.CREATE("point", {"color": [140, 196, 255], "intensity": 6, "distance": 18, "position": [6, 3.5, -7]})
+    SCENE.ADD(world, bounce)
+
+    BuildTable()
+
+    DIM cloth AS INTEGER = Paper([24, 54, 84])
+    DIM pages AS INTEGER = Paper([226, 232, 240])
+    DIM cover_geo AS INTEGER = SCENE.CREATE("box", {"width": PAGE_W + 0.14, "height": COVER_T, "depth": PAGE_H + 0.24})
+    DIM block_geo AS INTEGER = SCENE.CREATE("box", {"width": PAGE_W, "height": BLOCK_T, "depth": PAGE_H})
+    DIM leaf_geo AS INTEGER = SCENE.CREATE("box", {"width": PAGE_W - 0.01, "height": LEAF_T, "depth": PAGE_H - 0.01})
+
+    ' The back cover and its pages stay on the table.
+    DIM back_cover AS INTEGER = Piece(cover_geo, cloth)
+    SCENE.SET(back_cover, "position", [(PAGE_W + 0.14) / 2, COVER_T / 2, 0])
+    SCENE.ADD(world, back_cover)
+    DIM back_block AS INTEGER = Piece(block_geo, pages)
+    SCENE.SET(back_block, "position", [PAGE_W / 2, COVER_T + BLOCK_T / 2, 0])
+    SCENE.ADD(world, back_block)
+
+    ' The front board: its page lies at y = 0 of the group, the cover below.
+    board = SCENE.CREATE("group")
+    DIM front_block AS INTEGER = Piece(block_geo, pages)
+    SCENE.SET(front_block, "position", [-PAGE_W / 2, -BLOCK_T / 2, 0])
+    SCENE.ADD(board, front_block)
+    DIM front_cover AS INTEGER = Piece(cover_geo, cloth)
+    SCENE.SET(front_cover, "position", [-(PAGE_W + 0.14) / 2, -BLOCK_T - COVER_T / 2, 0])
+    SCENE.ADD(board, front_cover)
+    SCENE.ADD(world, board)
+    BuildCover()
+
+    leaf1 = SCENE.CREATE("group")
+    DIM leaf_mesh AS INTEGER = Piece(leaf_geo, pages)
+    SCENE.SET(leaf_mesh, "position", [PAGE_W / 2, 0, 0])
+    SCENE.ADD(leaf1, leaf_mesh)
+    SCENE.ADD(world, leaf1)
+    leaf2 = SCENE.CREATE("group")
+    DIM leaf_mesh2 AS INTEGER = Piece(leaf_geo, pages)
+    SCENE.SET(leaf_mesh2, "position", [PAGE_W / 2, 0, 0])
+    SCENE.ADD(leaf2, leaf_mesh2)
+    SCENE.ADD(world, leaf2)
+
+    DIM sp AS INTEGER = 0
+    FOR sp = 0 TO 2
+        sp_root[sp] = SCENE.CREATE("group")
+        SCENE.ADD(world, sp_root[sp])
+    NEXT sp
+    BuildProgram()
+    BuildSong()
+    BuildFlip()
+    PlanFolds()
+
+    ' Dust in the light of the lamp.
+    dust = SCENE.CREATE("emitter", {"rate": 70, "life": 9, "lifespread": 0.3, "radius": 5.5, "velocity": [0.05, -0.03, 0.02], "spread": 180, "speedspread": 0.6, "size": 0.012, "sizeend": 0.012, "color": [226, 240, 255], "colorend": [226, 240, 255], "intensity": 1.4, "opacity": 0.0, "opacityend": 0.0, "blending": "additive", "seed": 11, "position": [1.5, 3.4, 0.5]})
+    SCENE.SET(dust, "wander", 0.5)
+    SCENE.SET(dust, "wanderspeed", 0.12)
+    SCENE.ADD(world, dust)
+
+    hint = SCENE.CREATE("label", {"text": "", "font": ink_font$, "size": 0.024, "color": [226, 240, 255], "align": "center", "resolution": 64, "opacity": 0})
+    SCENE.SET(hint, "position", [0, 0.372, -1.2])
+    SCENE.ADD(eye, hint)
+
+    IF GETENV$("POPUP_CHECK") <> "" THEN CheckFolds()
+    IF GETENV$("POPUP_WARM") <> "" THEN
+        DIM warm_began AS DOUBLE = TICK()
+        Preheat()
+        PRINT "made ready in "; TICK() - warm_began; " ms"
+    ENDIF
+    PRINT "folds "; tn; ", cut-outs glued "; pieces_glued
+ENDSUB
+
+' ---------------------------------------------------------------- motion
+
+' The angle of the front board (0 open, 180 closed) and of the two leaves
+' (0 on the near side, 180 on the far side) at story frame s.
+FUNC BoardAngle(s AS DOUBLE) AS DOUBLE
+    RETURN 180 * (1 - Glide(s, T_OPEN_A, T_OPEN_B))
+ENDFUNC
+FUNC LeafAngle(s AS DOUBLE, a AS DOUBLE, b AS DOUBLE) AS DOUBLE
+    RETURN 180 * Glide(s, a, b)
+ENDFUNC
+
+SUB SetSpread(sp AS INTEGER, psi_l AS DOUBLE, x_l AS DOUBLE, y_l AS DOUBLE, lift_l AS DOUBLE, psi_r AS DOUBLE, x_r AS DOUBLE, y_r AS DOUBLE, lift_r AS DOUBLE)
+    sp_psi_l[sp] = psi_l
+    sp_psi_r[sp] = psi_r
+    sp_x_l[sp] = x_l
+    sp_x_r[sp] = x_r
+    sp_y_l[sp] = y_l
+    sp_y_r[sp] = y_r
+    sp_lift_l[sp] = lift_l
+    sp_lift_r[sp] = lift_r
+    sp_open[sp] = psi_l - psi_r
+ENDSUB
+
+' Camera keys: story frame, position, the point it looks at, aperture.
+DIM cam_keys AS ARRAY = [ _
+    [0, 11.4, 8.6, 3.6, 2.0, 0.2, 0.0, 0.5], _
+    [T_OPEN_A, 10.6, 7.6, 2.8, 1.6, 0.3, 0.0, 0.6], _
+    [T_OPEN_B, 10.4, 5.4, 1.4, 1.2, 1.3, 0.0, 0.8], _
+    [430, 8.6, 3.6, 2.4, 0.5, 1.7, 0.7, 1.1], _
+    [620, 7.4, 3.2, -0.4, 0.5, 2.1, -1.2, 1.4], _
+    [800, 5.3, 1.9, -1.2, 1.95, 1.3, -1.7, 2.0], _
+    [960, 9.8, 4.6, 0.8, 1.3, 1.2, 0.0, 1.0], _
+    [T_TURN1_A, 10.4, 6.2, 1.8, 1.0, 1.0, 0.0, 0.8], _
+    [T_TURN1_B, 10.2, 5.2, -1.0, 1.2, 1.4, 0.0, 0.8], _
+    [1420, 8.2, 3.4, 1.9, 0.5, 1.8, 1.2, 1.2], _
+    [1700, 9.6, 3.4, 0.2, 1.4, 1.2, 0.0, 1.0], _
+    [1900, 6.6, 1.9, 2.3, 2.3, 0.6, 1.7, 1.8], _
+    [2200, 9.4, 3.6, 0.6, 1.3, 1.3, 0.2, 1.0], _
+    [2500, 7.6, 1.9, -0.4, 2.8, 0.7, 0.0, 1.7], _
+    [2800, 7.4, 2.3, -2.0, 2.3, 1.0, -1.6, 1.6], _
+    [2980, 9.8, 4.4, 0.6, 1.2, 1.3, 0.0, 0.9], _
+    [T_TURN2_A, 10.4, 6.2, 1.6, 0.9, 1.0, 0.0, 0.8], _
+    [T_TURN2_B, 9.8, 6.0, -1.2, 0.5, 0.9, 0.0, 0.8], _
+    [3420, 7.6, 3.2, 2.9, 2.0, 0.5, 1.4, 1.5], _
+    [3660, 6.6, 2.3, 1.7, 2.3, 0.45, 1.4, 1.9], _
+    [3900, 8.6, 5.0, -0.6, -0.6, 1.5, 0.0, 1.2], _
+    [4100, 7.8, 5.4, 0.2, 0.4, 0.6, 0.0, 1.0], _
+    [T_END_A, 9.4, 6.6, 0.8, 0.7, 0.6, 0.0, 0.8], _
+    [T_CLOSE_B, 10.6, 7.6, 2.8, 1.6, 0.3, 0.0, 0.6], _
+    [FILM_END + 1, 11.4, 8.6, 3.6, 2.0, 0.2, 0.0, 0.5]]
+DIM fixed_cam AS ARRAY = []
+DIM lens_open AS DOUBLE = IIF(GETENV$("POPUP_SHARP") <> "", 0, 0.45)
+IF GETENV$("POPUP_CAM") <> "" THEN
+    DIM cam_parts AS ARRAY = SPLIT(GETENV$("POPUP_CAM"), ",")
+    fixed_cam = ZEROS([6])
+    DIM cam_k AS INTEGER = 0
+    FOR cam_k = 0 TO 5
+        fixed_cam[cam_k] = VAL(cam_parts[cam_k])
+    NEXT cam_k
+ENDIF
+
+SUB MoveCamera(s AS DOUBLE, f AS DOUBLE)
+    DIM i AS INTEGER = 0
+    DIM n AS INTEGER = LEN(cam_keys)
+    DIM ka AS ARRAY = cam_keys[n - 1]
+    DIM kb AS ARRAY = cam_keys[n - 1]
+    FOR i = 0 TO n - 2
+        DIM probe AS ARRAY = cam_keys[i + 1]
+        IF s < probe[0] THEN
+            ka = cam_keys[i]
+            kb = probe
+            EXITFOR
+        ENDIF
+    NEXT i
+    DIM t AS DOUBLE = 1
+    IF kb[0] > ka[0] THEN t = Fade(s, ka[0], kb[0])
+    DIM from_pos AS ARRAY = [ka[1], ka[2], ka[3]]
+    DIM to_pos AS ARRAY = [kb[1], kb[2], kb[3]]
+    DIM from_look AS ARRAY = [ka[4], ka[5], ka[6]]
+    DIM to_look AS ARRAY = [kb[4], kb[5], kb[6]]
+    ' A slow breath of the hand-held camera, on the frame clock so it moves on while the story is held.
+    DIM sway AS ARRAY = [0.06 * SIN(f / 97), 0.04 * SIN(f / 131 + 1), 0.05 * SIN(f / 113 + 2)]
+    DIM pos AS ARRAY = from_pos + (to_pos - from_pos) * t + sway
+    DIM look AS ARRAY = from_look + (to_look - from_look) * t
+    DIM opening AS DOUBLE = ka[7] + (kb[7] - ka[7]) * t
+    IF LEN(fixed_cam) = 6 THEN
+        pos = [fixed_cam[0], fixed_cam[1], fixed_cam[2]]
+        look = [fixed_cam[3], fixed_cam[4], fixed_cam[5]]
+        opening = 0.5
+    ENDIF
+    ' The lean turns the camera around the point it looks at, sideways and up.
+    DIM lean AS ARRAY = LeanNow(f)
+    DIM arm AS ARRAY = pos - look
+    DIM yaw AS DOUBLE = Rad(16 * lean[0])
+    DIM turned AS ARRAY = [arm[0] * COS(yaw) + arm[2] * SIN(yaw), arm[1], arm[2] * COS(yaw) - arm[0] * SIN(yaw)]
+    DIM flat AS DOUBLE = SQR(turned[0] * turned[0] + turned[2] * turned[2])
+    DIM pitch AS DOUBLE = CLAMP(ATAN2(turned[1], flat) + Rad(9 * lean[1]), 0.06, 1.5)
+    DIM far AS DOUBLE = SQR(DOT(arm, arm))
+    pos = look + [turned[0] / flat * far * COS(pitch), far * SIN(pitch), turned[2] / flat * far * COS(pitch)]
+    SCENE.SET(eye, "position", pos)
+    SCENE.SET(eye, "lookat", look)
+    SCENE.SET(eye, "focus", far)
+    SCENE.SET(eye, "aperture", lens_open * opening)
+ENDSUB
+
+' ---------------------------------------------------------------- keys
+
+DIM script_at AS ARRAY = []
+DIM script_key AS ARRAY = []
+IF GETENV$("POPUP_KEYS") <> "" THEN
+    DIM script_parts AS ARRAY = SPLIT(GETENV$("POPUP_KEYS"), ",")
+    script_at = ZEROS([LEN(script_parts)])
+    script_key = ZEROS([LEN(script_parts)])
+    DIM script_k AS INTEGER = 0
+    FOR script_k = 0 TO LEN(script_parts) - 1
+        DIM pair AS ARRAY = SPLIT(script_parts[script_k], ":")
+        script_at[script_k] = CINT(pair[0])
+        script_key[script_k] = UCASE$(pair[1])
+    NEXT script_k
+ENDIF
+DIM perf_on AS BOOLEAN = GETENV$("POPUP_PERF") <> ""
+
+' The story frame at which the double page that is open now, or opens next,
+' starts to turn (or the film starts to end).
+FUNC PageEnd(s AS DOUBLE) AS DOUBLE
+    IF s < T_TURN1_A THEN RETURN T_TURN1_A
+    IF s < T_TURN2_A THEN RETURN T_TURN2_A
+    IF s < T_END_A THEN RETURN T_END_A
+    RETURN 1000000
+ENDFUNC
+
+FUNC OnOpenPage(s AS DOUBLE) AS BOOLEAN
+    RETURN (s >= T_OPEN_B ANDALSO s < T_TURN1_A) ORELSE (s >= T_TURN1_B ANDALSO s < T_TURN2_A) ORELSE (s >= T_TURN2_B ANDALSO s < T_END_A)
+ENDFUNC
+
+' The double page that is open widest now.
+FUNC PageNow() AS INTEGER
+    IF sp_open[2] > sp_open[1] ANDALSO sp_open[2] > sp_open[0] THEN RETURN 2
+    IF sp_open[1] > sp_open[0] THEN RETURN 1
+    RETURN 0
+ENDFUNC
+
+' Moves the story clock on by the frames that passed since the last call.
+SUB AdvanceStory(f AS DOUBLE)
+    IF prev_f < 0 ORELSE f < prev_f THEN
+        story = f
+        prev_f = f
+        RETURN
+    ENDIF
+    DIM df AS DOUBLE = f - prev_f
+    prev_f = f
+    IF holding THEN
+        DIM limit AS DOUBLE = PageEnd(story) - 1
+        story = IIF(story + df > limit, IIF(story > limit, story, limit), story + df)
+    ELSEIF hurrying THEN
+        DIM target AS DOUBLE = PageEnd(story)
+        story = story + 4 * df
+        IF story >= target THEN
+            story = target
+            hurrying = FALSE
+        ENDIF
+    ELSE
+        story = story + df
+    ENDIF
+ENDSUB
+
+' The lamp of the room: it dims while the small city of the second double
+' page has its night, and a little while the sign of the third is lit.
+SUB SetLights(s AS DOUBLE)
+    DIM on_song AS DOUBLE = Glide(s, T_TURN1_A + 70, T_TURN1_B - 10) * (1 - Glide(s, T_TURN2_A, T_TURN2_A + 90))
+    city_night = Fade(song_bar, 9, 16) * on_song
+    DIM dimmed AS DOUBLE = 1 - 0.7 * city_night - 0.45 * Glide(s, T_FINALE, T_FINALE + 80) * (1 - Glide(s, T_END_A, T_END_A + 60))
+    SCENE.SET(lamp, "intensity", 1.9 * dimmed)
+    SCENE.SET(sky_fill, "intensity", 0.4 - 0.18 * city_night)
+    SCENE.SET(bounce, "intensity", 6 * (1 - 0.5 * city_night))
+    ' Dust shows only in the light of the lamp.
+    SCENE.SET(dust, "opacity", 0.3 * dimmed)
+    SCENE.SET(dust, "opacityend", 0.3 * dimmed)
+ENDSUB
+
+' ---------------------------------------------------------------- frames
+
+' Everything of frame f. Without keys the story frame is f itself.
+SUB FilmFrame(f AS DOUBLE)
+    DIM k AS INTEGER = 0
+    IF perf_on ANDALSO prev_f >= 0 THEN PRINT "perf "; prev_f; " gpu "; SCENE.STATS(){"gpu_ms"}; " cpu "; SCENE.STATS(){"cpu_ms"}; " calls "; SCENE.STATS(){"draw_calls"}; " tris "; SCENE.STATS(){"triangles"}
+    FOR k = 0 TO LEN(script_at) - 1
+        IF script_at[k] > prev_f ANDALSO script_at[k] <= f ANDALSO prev_f >= 0 THEN FilmKey(script_key[k])
+    NEXT k
+    AdvanceStory(f)
+    DIM s AS DOUBLE = story
+    SCENE.TIME(f / FPS)
+
+    DIM ang AS DOUBLE = BoardAngle(s)
+    DIM phi1 AS DOUBLE = LeafAngle(s, T_TURN1_A, T_TURN1_B)
+    DIM phi2 AS DOUBLE = LeafAngle(s, T_TURN2_A, T_TURN2_B)
+    ' The hinge of a leaf sits a little higher on the side where it lies on top.
+    DIM y_board AS DOUBLE = page_y + 0.05 * ang / 180
+    DIM y_leaf1 AS DOUBLE = page_y + 0.034 - 0.022 * phi1 / 180
+    DIM y_leaf2 AS DOUBLE = page_y + 0.014 + 0.016 * phi2 / 180
+    DIM x_leaf1 AS DOUBLE = 0
+    DIM x_leaf2 AS DOUBLE = 0
+    ' At the end the far half closes as one stack: the leaves keep their
+    ' distance from the board's page along the stack's inner side.
+    DIM closing AS DOUBLE = Glide(s, T_END_A, T_CLOSE_B)
+    IF closing > 0 THEN
+        DIM psi AS DOUBLE = 180 * (1 - closing)
+        ang = 180 - psi
+        phi1 = psi
+        phi2 = psi
+        y_board = page_y + 0.05 * closing
+        x_leaf1 = 0.012 * SIN(Rad(psi))
+        y_leaf1 = y_board - 0.012 * COS(Rad(psi))
+        x_leaf2 = 0.03 * SIN(Rad(psi))
+        y_leaf2 = y_board - 0.03 * COS(Rad(psi))
+    ENDIF
+    SCENE.SET(board, "position", [0, y_board, 0])
+    SCENE.SET(board, "rotation", [0, 0, -ang])
+    SCENE.SET(leaf1, "position", [x_leaf1, y_leaf1, 0])
+    SCENE.SET(leaf1, "rotation", [0, 0, phi1])
+    SCENE.SET(leaf2, "position", [x_leaf2, y_leaf2, 0])
+    SCENE.SET(leaf2, "rotation", [0, 0, phi2])
+
+    DIM glue_leaf AS DOUBLE = LEAF_T / 2 + 0.001
+    SetSpread(0, 180 - ang, 0, y_board, 0.001, phi1, x_leaf1, y_leaf1, glue_leaf)
+    SetSpread(1, phi1, x_leaf1, y_leaf1, glue_leaf, phi2, x_leaf2, y_leaf2, glue_leaf)
+    SetSpread(2, phi2, x_leaf2, y_leaf2, glue_leaf, 0, 0, page_y, 0.001)
+    DIM sp AS INTEGER = 0
+    FOR sp = 0 TO 2
+        DIM is_open AS BOOLEAN = sp_open[sp] > 3.5
+        SCENE.SET(sp_root[sp], "visible", is_open)
+        IF is_open THEN SolveSpread(sp, TRUE)
+    NEXT sp
+    FOR k = 0 TO LEN(lab_node) - 1
+        SCENE.SET(lab_node[k], "visible", sp_open[lab_sp[k]] > 3.5)
+    NEXT k
+
+    song_bar = BarAt(s, f)
+    SetLights(s)
+    IF sp_open[0] > 3.5 THEN PlayProgram(s, f)
+    IF sp_open[1] > 3.5 THEN PlaySong(song_bar)
+    IF sp_open[2] > 3.5 THEN PlayFlip(s, f)
+
+    MoveCamera(s, f)
+    DIM light_up AS DOUBLE = Fade(f, 0, 50)
+    DIM light_down AS DOUBLE = Fade(f, FILM_END - 60, FILM_END)
+    SCENE.SET(eye, "exposure", (1.05 + 0.25 * city_night) * (light_up - light_down))
+
+    DIM page AS INTEGER = PageNow()
+    DIM hint$ AS STRING = "LEFT  hold this page      SPACE  she waves"
+    IF page = 1 THEN hint$ = "LEFT  hold this page      UP  DOWN  turn the record      SPACE  push it"
+    IF page = 2 THEN hint$ = "LEFT  hold this page      SPACE  riffle the flip book"
+    IF holding THEN hint$ = "held  -  RIGHT  go on"
+    IF hurrying THEN hint$ = "on to the next page"
+    SCENE.SET(hint, "text", hint$)
+    ' The hint is for a viewer at the keys; a written video has none.
+    DIM on_page AS DOUBLE = IIF((OnOpenPage(s) ORELSE holding) ANDALSO run_mode$ <> "EXPORT", 0.5, 0)
+    SCENE.SET(hint, "opacity", on_page * Window(s, PageEnd(s - 1) - 600, PageEnd(s - 1) - 540, PageEnd(s - 1) - 40, PageEnd(s - 1)))
+ENDSUB
+
+' The mouse leans the camera: the middle of the window is no lean.
+SUB LeanMouse(info AS VARIANT)
+    lean_from = LeanNow(prev_f)
+    lean_to = [CLAMP(2 * info[0]{"x"} / view_w - 1, -1, 1), CLAMP(1 - 2 * info[0]{"y"} / view_h, -1, 1)]
+    lean_at = prev_f
+ENDSUB
+
+' Makes the scene ready before the clock starts: every double page is set
+' up standing, with the record at an early and at a late bar and a riffle
+' under way, and drawn into a picture that is thrown away, the depth of
+' field of the close shots and the bloom of the lit sign included. So no
+' picture, letter, shader or lens step is made in the middle of the show.
+SUB Preheat()
+    DIM warm AS ARRAY = [300, 800, 1500, 2700, 2940, 3500, 3700, 4150]
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(warm) - 1
+        prev_f = -1
+        FilmFrame(warm[i])
+        SCENE.PRELOAD(world, eye, {"width": view_w, "height": view_h, "lens": ["aperture", "bloom"]})
+    NEXT i
+    prev_f = -1
+    bar_shown = -1
+ENDSUB
+
+SUB WarmUp()
+    Preheat()
+    holding = FALSE
+    hurrying = FALSE
+    tug_at = -100000
+    riffle_at = -100000
+    hand_from = 0
+    hand_to = 0
+    lean_from = [0.0, 0.0]
+    lean_to = [0.0, 0.0]
+    ON "MOUSEMOVE" CALL LeanMouse@
+    FilmFrame(0)
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+ENDSUB
+
+' LEFT holds the film on the current double page, RIGHT lets it go on.
+' UP and DOWN turn the record, SPACE acts on the page that is open, A, D,
+' W and S lean the camera.
+SUB FilmKey(key_name$ AS STRING)
+    DIM at_f AS DOUBLE = prev_f
+    IF key_name$ = "LEFT" THEN
+        holding = TRUE
+        hurrying = FALSE
+    ELSEIF key_name$ = "RIGHT" THEN
+        IF holding THEN
+            holding = FALSE
+        ELSE
+            hurrying = OnOpenPage(story)
+        ENDIF
+    ELSEIF key_name$ = "SPACE" THEN
+        ' A key that is held repeats; each page needs a moment before the next.
+        DIM page AS INTEGER = PageNow()
+        IF page = 1 ANDALSO at_f - tug_at > 20 THEN
+            hand_from = HandTurn(at_f)
+            hand_to = CLAMP(hand_to + 8, -SONG_BARS, SONG_BARS)
+            hand_at = at_f
+            tug_at = at_f
+            tug_sp = 1
+        ELSEIF page = 2 ANDALSO at_f - riffle_at > 170 THEN
+            riffle_at = at_f
+        ELSEIF page = 0 ANDALSO at_f - tug_at > 40 THEN
+            tug_at = at_f
+            tug_sp = 0
+        ENDIF
+    ELSEIF key_name$ = "UP" ORELSE key_name$ = "DOWN" THEN
+        hand_from = HandTurn(at_f)
+        hand_to = CLAMP(hand_to + IIF(key_name$ = "UP", 2, -2), -SONG_BARS, SONG_BARS)
+        hand_at = at_f
+    ELSEIF key_name$ = "A" ORELSE key_name$ = "D" ORELSE key_name$ = "W" ORELSE key_name$ = "S" THEN
+        lean_from = LeanNow(at_f)
+        IF key_name$ = "A" THEN lean_to = [CLAMP(lean_to[0] - 0.34, -1, 1), lean_to[1]]
+        IF key_name$ = "D" THEN lean_to = [CLAMP(lean_to[0] + 0.34, -1, 1), lean_to[1]]
+        IF key_name$ = "W" THEN lean_to = [lean_to[0], CLAMP(lean_to[1] + 0.34, -1, 1)]
+        IF key_name$ = "S" THEN lean_to = [lean_to[0], CLAMP(lean_to[1] - 0.34, -1, 1)]
+        lean_at = at_f
+    ENDIF
+ENDSUB
+
+' The music box: the chorus of Jingle Bells (James Lord Pierpont, 1857) as
+' single bell notes, one bar of the tune in each bar of the sequencer, over
+' and over. Answers TRUE when sound was started.
+FUNC StartSound() AS BOOLEAN
+    IF NOT OS.FEATURE("SOUND") THEN RETURN FALSE
+    DIM tune AS ARRAY = ["e5 e5 e5@2", "e5 e5 e5@2", "e5 g5 c5@1.5 d5@0.5", "e5@4", "f5 f5 f5@1.5 f5@0.5", "f5 e5 e5 [e5 e5]", "e5 d5 d5 e5", "d5@2 g5@2", "e5 e5 e5@2", "e5 e5 e5@2", "e5 g5 c5@1.5 d5@0.5", "e5@4", "f5 f5 f5@1.5 f5@0.5", "f5 e5 e5 [e5 e5]", "g5 g5 f5 d5", "c5@4"]
+    SOUND.INIT
+    SOUND.BPM 92
+    SOUND.VOICE 0, "SINE", 0.002, 0.9, 0.0, 0.9
+    SOUND.FM 0, 0.5, 5
+    SOUND.GAIN 0, 0.3
+    SOUND.REVERBSEND 0, 0.35
+    SOUND.SEQ 0, "<[" + JOIN(tune, "] [") + "]>", "VOICE"
+    RETURN TRUE
+ENDFUNC
+
+' ---------------------------------------------------------------- player
+
+DIM running AS BOOLEAN = TRUE
+SUB HandleKey(key_data AS VARIANT)
+    DIM key_name$ AS STRING = UCASE$(key_data[0]{"key"})
+    IF key_name$ = "ESCAPE" THEN
+        running = FALSE
+    ELSE
+        FilmKey(key_name$)
+    ENDIF
+ENDSUB
+SUB HandleQuit(quit_data AS VARIANT)
+    running = FALSE
+ENDSUB
+
+DIM gpu_sum AS DOUBLE = 0
+DIM cpu_sum AS DOUBLE = 0
+DIM gpu_most AS DOUBLE = 0
+DIM calls_most AS INTEGER = 0
+DIM triangles_most AS INTEGER = 0
+DIM stat_samples AS INTEGER = 0
+DIM warned AS ARRAY = []
+SUB NoteStats()
+    DIM stats AS MAP = SCENE.STATS()
+    gpu_sum = gpu_sum + stats{"gpu_ms"}
+    cpu_sum = cpu_sum + stats{"cpu_ms"}
+    IF stats{"gpu_ms"} > gpu_most THEN gpu_most = stats{"gpu_ms"}
+    IF stats{"draw_calls"} > calls_most THEN calls_most = CINT(stats{"draw_calls"})
+    IF stats{"triangles"} > triangles_most THEN triangles_most = CINT(stats{"triangles"})
+    stat_samples = stat_samples + 1
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(stats{"warnings"}) - 1
+        IF LEN(warned) < 12 ANDALSO FIND_IN_ARRAY(warned, stats{"warnings"}[k]) < 0 THEN warned = APPEND(warned, stats{"warnings"}[k])
+    NEXT k
+ENDSUB
+SUB PrintStats()
+    PRINT "largest per drawing: draw_calls "; calls_most; ", triangles "; triangles_most; ", gpu_ms "; gpu_most
+    PRINT "over "; stat_samples; " samples: cpu_ms mean "; cpu_sum / MAX([stat_samples, 1]); ", gpu_ms mean "; gpu_sum / MAX([stat_samples, 1])
+    PRINT "warnings: "; LEN(warned)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(warned) - 1
+        PRINT "  warning: "; warned[k]
+    NEXT k
+ENDSUB
+
+BuildWorld()
+PRINT "world built after "; TICK() - load_started; " ms"
+
+IF run_mode$ = "STILLS" THEN
+    MKDIR "stills"
+    DIM wanted$ AS STRING = default_stills$
+    IF GETENV$("FILM_STILLS") <> "" THEN wanted$ = GETENV$("FILM_STILLS")
+    DIM still_frames AS ARRAY = SPLIT(wanted$, ",")
+    DIM frame AS INTEGER = 0
+    DIM spent AS DOUBLE = 0
+    DIM worst AS DOUBLE = 0
+    FOR frame = 0 TO last_frame
+        DIM began AS DOUBLE = TICK()
+        FilmFrame(frame)
+        DIM took AS DOUBLE = TICK() - began
+        spent = spent + took
+        IF took > worst THEN worst = took
+        DIM still_k AS INTEGER = 0
+        FOR still_k = 0 TO LEN(still_frames) - 1
+            IF frame = CINT(still_frames[still_k]) THEN
+                SCENE.SNAPSHOT(world, eye, "stills/f" + RIGHT$("0000" + STR$(frame), 4) + ".png", view_w, view_h)
+                NoteStats()
+            ENDIF
+        NEXT still_k
+    NEXT frame
+    PrintStats()
+    PRINT "frames computed: "; last_frame + 1; ", script time per frame "; spent / (last_frame + 1); " ms, worst "; worst; " ms"
+    END
+ENDIF
+
+IF run_mode$ = "EXPORT" THEN
+    MKDIR "frames"
+    DIM out_frame AS INTEGER = 0
+    FOR out_frame = 0 TO last_frame
+        FilmFrame(out_frame)
+        IF out_frame >= first_shown THEN SCENE.SNAPSHOT(world, eye, "frames/f" + RIGHT$("00000" + STR$(out_frame), 5) + ".png", view_w, view_h)
+    NEXT out_frame
+    PRINT "frames written: "; last_frame - first_shown + 1; " at "; FPS; " per second, "; view_w; "x"; view_h
+    END
+ENDIF
+
+GL.WINDOW(view_w, view_h, film_title$)
+ON "KEYDOWN" CALL HandleKey@
+ON "QUIT" CALL HandleQuit@
+FilmFrame(0)
+WarmUp()
+DIM lead_in AS INTEGER = 0
+FOR lead_in = 1 TO first_shown - 1
+    FilmFrame(lead_in)
+NEXT lead_in
+SCENE.RENDER(world, eye)
+GL.FLIP()
+DIM sound_on AS BOOLEAN = FALSE
+IF GETENV$("FILM_MUTE") <> "1" ANDALSO first_shown = 0 THEN sound_on = StartSound()
+PRINT "show starts after "; TICK() - load_started; " ms"
+
+DIM show_started AS DOUBLE = TICK()
+DIM shown AS INTEGER = 0
+DIM late_17 AS INTEGER = 0
+DIM late_33 AS INTEGER = 0
+DIM slowest AS DOUBLE = 0
+DIM slowest_frame AS INTEGER = 0
+DIM script_ms AS DOUBLE = 0
+DIM script_worst AS DOUBLE = 0
+DIM last_flip AS DOUBLE = TICK()
+DIM current AS INTEGER = first_shown - 1
+' A frame that comes too late is left out, so picture and sound stay
+' together. The swap waits for the screen, so a frame may be drawn up to one
+' ahead of the clock.
+DO WHILE running
+    DIM due AS INTEGER = first_shown + INT((TICK() - show_started) * FPS / 1000)
+    IF due > last_frame ORELSE current >= last_frame THEN EXITDO
+    IF due < current THEN
+        SLEEP 1
+    ELSE
+        current = CINT(MIN([MAX([due, current + 1]), last_frame]))
+        DIM frame_began AS DOUBLE = TICK()
+        FilmFrame(current)
+        DIM frame_took AS DOUBLE = TICK() - frame_began
+        script_ms = script_ms + frame_took
+        IF frame_took > script_worst ANDALSO shown > 2 THEN script_worst = frame_took
+        SCENE.RENDER(world, eye)
+        GL.FLIP()
+        DIM flipped AS DOUBLE = TICK()
+        IF shown > 2 THEN
+            IF flipped - last_flip > 17.5 THEN late_17 = late_17 + 1
+            IF flipped - last_flip > 33.4 THEN late_33 = late_33 + 1
+            IF flipped - last_flip > slowest THEN
+                slowest = flipped - last_flip
+                slowest_frame = current
+            ENDIF
+        ENDIF
+        last_flip = flipped
+        shown = shown + 1
+        IF shown MOD 5 = 1 THEN NoteStats()
+    ENDIF
+LOOP
+DIM seconds AS DOUBLE = (TICK() - show_started) / 1000
+PrintStats()
+PRINT "frames shown: "; shown; " in "; seconds; " s ("; shown / MAX([seconds, 0.001]); " per second), up to frame "; current
+PRINT "frames longer than 17.5 ms: "; late_17; ", longer than 33.4 ms: "; late_33; ", longest "; slowest; " ms at frame "; slowest_frame
+PRINT "frames left out: "; current - first_shown + 1 - shown; ", script time per frame "; script_ms / MAX([shown, 1]); " ms, worst "; script_worst; " ms"
+IF sound_on THEN SOUND.SHUTDOWN
+GL.CLOSE()
