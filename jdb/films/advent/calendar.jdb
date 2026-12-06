@@ -1,0 +1,1224 @@
+' calendar.jdb - the Advent calendar of the film "Door 24": a printed board of
+' 18 x 12 m on a dark wooden wall, 24 doors, a frame of light bulbs, a fir
+' garland with bows and a little snow.
+'
+'   DIM rig AS MAP = CALENDAR.BUILD(parent)        the lower edge at y = 0, the
+'                                                  middle at x = 0, the front at
+'                                                  z = 0 facing +z
+'   CALENDAR.FRAME(rig, bar)                       the picture at a bar
+'   CALENDAR.DOOR_AT(rig, number)                  the middle of a door, [x, y, z]
+'                                                  in metres from the root node
+'   CALENDAR.OPEN_EARLY(rig, number, bar)          a door opens from that bar on
+'   CALENDAR.USE_PICTURE(path$)                    another picture, before BUILD
+'
+' Door 24 is a hole of 3 x 3 m through the board and the wall; nothing stands
+' behind it. The doors swing on the graphics card: every door has two morph
+' targets, weighted by the cosine and the sine of its angle.
+'
+' The pictures come from assets/: calendar.png (the print; without it the
+' board is plain dark blue) and what tools_doors.jdb draws.
+
+EXPORT MODULE CALENDAR
+
+IMPORT BEAT
+IMPORT IMG
+
+DIM ASSETS$ AS STRING = "jdb/films/advent/assets/"
+DIM picture_file$ AS STRING = "jdb/films/advent/assets/calendar.png"
+
+DIM BOARD_W AS DOUBLE = 18.0
+DIM BOARD_H AS DOUBLE = 12.0
+DIM CARD AS DOUBLE = 0.05
+DIM NICHE_DEEP AS DOUBLE = 0.4
+DIM WALL_W AS DOUBLE = 60.0
+DIM WALL_H AS DOUBLE = 40.0
+DIM WALL_DEEP AS DOUBLE = 0.6
+DIM BIG_Y AS DOUBLE = 2.4
+DIM BIG_HALF AS DOUBLE = 1.5
+DIM N_DOORS AS INTEGER = 25
+DIM N_BULBS AS INTEGER = 120
+DIM STRIPS AS INTEGER = 6
+DIM FIRST_ON AS DOUBLE = 0.25
+DIM ALL_ON AS DOUBLE = 3.45
+DIM FIRST_OFF AS DOUBLE = 76.0
+DIM ALL_OFF AS DOUBLE = 79.5
+DIM LIGHT_REACH AS DOUBLE = 2.4
+
+' One row per door 1 to 23: number, middle x, middle y, width, height, the
+' side of the hinge (1 left, -1 right), how far it opens in degrees, and how
+' far its free edge bends back.
+DIM DOOR_TABLE AS ARRAY = [ _
+    7.0, -7.0, 10.25, 1.5, 1.5, 1.0, 108.0, 0.1, _
+    19.0, -4.2, 10.3, 1.2, 1.6, -1.0, 118.0, 0.07, _
+    3.0, -1.4, 10.2, 1.7, 1.3, 1.0, 102.0, 0.13, _
+    14.0, 1.4, 10.3, 1.3, 1.3, 1.0, 122.0, -0.05, _
+    22.0, 4.2, 10.2, 1.6, 1.6, -1.0, 106.0, 0.12, _
+    10.0, 7.0, 10.3, 1.2, 1.5, -1.0, 114.0, 0.08, _
+    16.0, -6.6, 8.05, 1.8, 1.2, -1.0, 100.0, 0.14, _
+    1.0, -3.3, 8.0, 1.3, 1.7, 1.0, 116.0, 0.09, _
+    12.0, 0.0, 8.1, 1.5, 1.4, -1.0, 110.0, -0.06, _
+    20.0, 3.3, 8.0, 1.7, 1.5, 1.0, 104.0, 0.12, _
+    5.0, 6.6, 8.05, 1.3, 1.3, 1.0, 120.0, 0.06, _
+    9.0, -7.0, 5.85, 1.3, 1.6, 1.0, 112.0, 0.1, _
+    23.0, -4.2, 5.8, 1.6, 1.3, -1.0, 105.0, 0.11, _
+    6.0, -1.4, 5.9, 1.2, 1.2, -1.0, 124.0, 0.05, _
+    17.0, 1.4, 5.85, 1.4, 1.6, 1.0, 109.0, 0.1, _
+    2.0, 4.2, 5.9, 1.2, 1.4, -1.0, 117.0, -0.05, _
+    13.0, 7.0, 5.8, 1.6, 1.5, 1.0, 103.0, 0.13, _
+    21.0, -6.9, 3.6, 1.5, 1.4, 1.0, 113.0, 0.09, _
+    4.0, -4.0, 3.65, 1.3, 1.7, -1.0, 107.0, 0.1, _
+    11.0, 4.0, 3.6, 1.6, 1.3, 1.0, 111.0, 0.12, _
+    18.0, 6.9, 3.65, 1.2, 1.6, -1.0, 119.0, 0.07, _
+    15.0, -5.4, 1.45, 1.8, 1.4, -1.0, 101.0, 0.14, _
+    8.0, 5.4, 1.5, 1.5, 1.5, 1.0, 115.0, 0.08]
+
+' The doors by their place in the rig: 0 to 22 are the doors 1 to 23, 23 and
+' 24 are the left and the right wing of door 24.
+DIM d_hinge AS ARRAY = ZEROS([N_DOORS])
+DIM d_side AS ARRAY = ZEROS([N_DOORS])
+DIM d_x0 AS ARRAY = ZEROS([N_DOORS])
+DIM d_x1 AS ARRAY = ZEROS([N_DOORS])
+DIM d_y0 AS ARRAY = ZEROS([N_DOORS])
+DIM d_y1 AS ARRAY = ZEROS([N_DOORS])
+DIM d_wide AS ARRAY = ZEROS([N_DOORS])
+DIM d_bend AS ARRAY = ZEROS([N_DOORS])
+
+' The mesh under construction, one column per number of a vertex.
+DIM ROOM AS INTEGER = 60000
+DIM v_x AS ARRAY = ZEROS([ROOM])
+DIM v_y AS ARRAY = ZEROS([ROOM])
+DIM v_z AS ARRAY = ZEROS([ROOM])
+DIM v_nx AS ARRAY = ZEROS([ROOM])
+DIM v_ny AS ARRAY = ZEROS([ROOM])
+DIM v_nz AS ARRAY = ZEROS([ROOM])
+DIM v_u AS ARRAY = ZEROS([ROOM])
+DIM v_v AS ARRAY = ZEROS([ROOM])
+DIM v_r AS ARRAY = ZEROS([ROOM])
+DIM v_g AS ARRAY = ZEROS([ROOM])
+DIM v_b AS ARRAY = ZEROS([ROOM])
+DIM v_tag AS ARRAY = ZEROS([ROOM])
+DIM v_tris AS ARRAY = ZEROS([ROOM * 2])
+DIM n_verts AS INTEGER = 0
+DIM n_corners AS INTEGER = 0
+DIM ink_r AS DOUBLE = 255.0
+DIM ink_g AS DOUBLE = 255.0
+DIM ink_b AS DOUBLE = 255.0
+DIM cur_tag AS DOUBLE = 0.0
+
+EXPORT SUB USE_PICTURE(path$ AS STRING)
+    picture_file$ = path$
+ENDSUB
+
+SUB Begin()
+    n_verts = 0
+    n_corners = 0
+    cur_tag = 0.0
+ENDSUB
+
+SUB Ink(tint AS ARRAY)
+    ink_r = tint[0]
+    ink_g = tint[1]
+    ink_b = tint[2]
+ENDSUB
+
+FUNC Vert(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, nx AS DOUBLE, ny AS DOUBLE, nz AS DOUBLE, u AS DOUBLE, v AS DOUBLE) AS INTEGER
+    DIM k AS INTEGER = n_verts
+    v_x[k] = x
+    v_y[k] = y
+    v_z[k] = z
+    v_nx[k] = nx
+    v_ny[k] = ny
+    v_nz[k] = nz
+    v_u[k] = u
+    v_v[k] = v
+    v_r[k] = ink_r
+    v_g[k] = ink_g
+    v_b[k] = ink_b
+    v_tag[k] = cur_tag
+    n_verts = k + 1
+    RETURN k
+ENDFUNC
+
+SUB Tri(a AS INTEGER, b AS INTEGER, c AS INTEGER)
+    v_tris[n_corners] = a
+    v_tris[n_corners + 1] = b
+    v_tris[n_corners + 2] = c
+    n_corners = n_corners + 3
+ENDSUB
+
+' Four corners, counter-clockwise as seen from the side the normal points to,
+' with the texture coordinates of each.
+SUB QuadUV(c AS ARRAY, n AS ARRAY, uv AS ARRAY)
+    DIM a AS INTEGER = Vert(c[0], c[1], c[2], n[0], n[1], n[2], uv[0], uv[1])
+    Vert(c[3], c[4], c[5], n[0], n[1], n[2], uv[2], uv[3])
+    Vert(c[6], c[7], c[8], n[0], n[1], n[2], uv[4], uv[5])
+    Vert(c[9], c[10], c[11], n[0], n[1], n[2], uv[6], uv[7])
+    Tri(a, a + 1, a + 2)
+    Tri(a, a + 2, a + 3)
+ENDSUB
+
+' The same, with the texture coordinates of the print on the board.
+SUB Quad(c AS ARRAY, n AS ARRAY)
+    QuadUV(c, n, [c[0] / BOARD_W + 0.5, c[1] / BOARD_H, c[3] / BOARD_W + 0.5, c[4] / BOARD_H, c[6] / BOARD_W + 0.5, c[7] / BOARD_H, c[9] / BOARD_W + 0.5, c[10] / BOARD_H])
+ENDSUB
+
+' A rectangle in a plane of constant z that faces +z (facing 1) or -z (-1).
+SUB Flat(x0 AS DOUBLE, y0 AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE, z AS DOUBLE, facing AS DOUBLE)
+    IF facing > 0 THEN
+        Quad([x0, y0, z, x1, y0, z, x1, y1, z, x0, y1, z], [0.0, 0.0, 1.0])
+    ELSE
+        Quad([x1, y0, z, x0, y0, z, x0, y1, z, x1, y1, z], [0.0, 0.0, -1.0])
+    ENDIF
+ENDSUB
+
+' The four inner walls of a rectangular hole from the front z0 back to z1
+' (inward 1), or the four outer walls of a block (inward -1).
+SUB Walls(x0 AS DOUBLE, y0 AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE, z0 AS DOUBLE, z1 AS DOUBLE, inward AS DOUBLE)
+    IF inward > 0 THEN
+        Quad([x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0], [1.0, 0.0, 0.0])
+        Quad([x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1], [-1.0, 0.0, 0.0])
+        Quad([x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1], [0.0, 1.0, 0.0])
+        Quad([x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0], [0.0, -1.0, 0.0])
+    ELSE
+        Quad([x0, y0, z1, x0, y0, z0, x0, y1, z0, x0, y1, z1], [-1.0, 0.0, 0.0])
+        Quad([x1, y0, z0, x1, y0, z1, x1, y1, z1, x1, y1, z0], [1.0, 0.0, 0.0])
+        Quad([x0, y0, z1, x1, y0, z1, x1, y0, z0, x0, y0, z0], [0.0, -1.0, 0.0])
+        Quad([x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1], [0.0, 1.0, 0.0])
+    ENDIF
+ENDSUB
+
+' Three columns as one array of triples.
+FUNC Weave(a AS ARRAY, b AS ARRAY, c AS ARRAY) AS ARRAY
+    RETURN FLATTEN(TRANSPOSE(STACK(0, a, b, c)))
+ENDFUNC
+
+' The mesh under construction as a geometry.
+FUNC Finish() AS INTEGER
+    DIM n AS INTEGER = n_verts
+    RETURN SCENE.CREATE("geometry", { _
+        "positions": Weave(TAKE(n, v_x), TAKE(n, v_y), TAKE(n, v_z)), _
+        "normals": Weave(TAKE(n, v_nx), TAKE(n, v_ny), TAKE(n, v_nz)), _
+        "uvs": FLATTEN(TRANSPOSE(STACK(0, TAKE(n, v_u), TAKE(n, v_v)))), _
+        "colors": Weave(TAKE(n, v_r), TAKE(n, v_g), TAKE(n, v_b)), _
+        "indices": TAKE(n_corners, v_tris)})
+ENDFUNC
+
+' Takes a geometry into the mesh under construction, scaled and moved, in the
+' current ink, and frees it. With front_only only what faces +z is taken.
+SUB Absorb(geo AS INTEGER, grow AS ARRAY, at AS ARRAY, front_only AS BOOLEAN)
+    DIM spots AS ARRAY = SCENE.GET(geo, "positions")
+    DIM turns AS ARRAY = SCENE.GET(geo, "normals")
+    DIM tris AS ARRAY = SCENE.GET(geo, "indices")
+    DIM n AS INTEGER = LEN(spots) / 3
+    DIM slot AS ARRAY = ZEROS([n]) - 1
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO n - 1
+        IF front_only ANDALSO turns[i * 3 + 2] < 0.5 THEN CONTINUEFOR
+        slot[i] = Vert(spots[i * 3] * grow[0] + at[0], spots[i * 3 + 1] * grow[1] + at[1], spots[i * 3 + 2] * grow[2] + at[2], turns[i * 3], turns[i * 3 + 1], turns[i * 3 + 2], 0.0, 0.0)
+    NEXT i
+    FOR i = 0 TO LEN(tris) / 3 - 1
+        IF slot[tris[i * 3]] >= 0 ANDALSO slot[tris[i * 3 + 1]] >= 0 ANDALSO slot[tris[i * 3 + 2]] >= 0 THEN Tri(slot[tris[i * 3]], slot[tris[i * 3 + 1]], slot[tris[i * 3 + 2]])
+    NEXT i
+    SCENE.FREE(geo)
+ENDSUB
+
+FUNC Hang(parent AS INTEGER, geo AS INTEGER, mat AS INTEGER) AS INTEGER
+    DIM mesh AS INTEGER = SCENE.CREATE("mesh", {"geometry": geo, "material": mat})
+    SCENE.ADD(parent, mesh)
+    RETURN mesh
+ENDFUNC
+
+' Each number of an array three times in a row: one level for the three
+' parts of a colour.
+FUNC Thrice(n AS INTEGER) AS ARRAY
+    RETURN INT(IOTA(n * 3, 0) / 3)
+ENDFUNC
+
+' Reads the door table into the columns.
+SUB ReadDoors()
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO 22
+        DIM k AS INTEGER = DOOR_TABLE[i * 8] - 1
+        DIM half AS DOUBLE = DOOR_TABLE[i * 8 + 3] / 2
+        d_x0[k] = DOOR_TABLE[i * 8 + 1] - half
+        d_x1[k] = DOOR_TABLE[i * 8 + 1] + half
+        d_y0[k] = DOOR_TABLE[i * 8 + 2] - DOOR_TABLE[i * 8 + 4] / 2
+        d_y1[k] = DOOR_TABLE[i * 8 + 2] + DOOR_TABLE[i * 8 + 4] / 2
+        d_side[k] = DOOR_TABLE[i * 8 + 5]
+        d_hinge[k] = IIF(d_side[k] > 0, d_x0[k], d_x1[k])
+        d_wide[k] = RADIANS(DOOR_TABLE[i * 8 + 6])
+        d_bend[k] = DOOR_TABLE[i * 8 + 7]
+    NEXT i
+    FOR i = 23 TO 24
+        d_side[i] = IIF(i = 23, 1.0, -1.0)
+        d_x0[i] = IIF(i = 23, -BIG_HALF, 0.0)
+        d_x1[i] = IIF(i = 23, 0.0, BIG_HALF)
+        d_y0[i] = BIG_Y - BIG_HALF
+        d_y1[i] = BIG_Y + BIG_HALF
+        d_hinge[i] = -BIG_HALF * d_side[i]
+        d_wide[i] = RADIANS(110.0)
+        d_bend[i] = 0.06
+    NEXT i
+ENDSUB
+
+' Whether a point lies in one of the door openings.
+FUNC InDoor(x AS DOUBLE, y AS DOUBLE) AS BOOLEAN
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO N_DOORS - 1
+        IF x > d_x0[k] ANDALSO x < d_x1[k] ANDALSO y > d_y0[k] ANDALSO y < d_y1[k] THEN RETURN TRUE
+    NEXT k
+    RETURN FALSE
+ENDFUNC
+
+FUNC InBig(x AS DOUBLE, y AS DOUBLE) AS BOOLEAN
+    RETURN ABS(x) < BIG_HALF ANDALSO ABS(y - BIG_Y) < BIG_HALF
+ENDFUNC
+
+' The front of the board: the print, with an opening for every door.
+FUNC BoardFront() AS INTEGER
+    DIM xs AS ARRAY = SORT(UNIQUE(FLATTEN([[-BOARD_W / 2, BOARD_W / 2], d_x0, d_x1])))
+    DIM ys AS ARRAY = SORT(UNIQUE(FLATTEN([[0.0, BOARD_H], d_y0, d_y1])))
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    Begin()
+    Ink([255.0, 255.0, 255.0])
+    FOR j = 0 TO LEN(ys) - 2
+        FOR i = 0 TO LEN(xs) - 2
+            IF NOT InDoor((xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2) THEN Flat(xs[i], ys[j], xs[i + 1], ys[j + 1], 0.0, 1.0)
+        NEXT i
+    NEXT j
+    RETURN Finish()
+ENDFUNC
+
+' The cut edges of the cardboard: around the board and inside the openings
+' of the doors 1 to 23.
+FUNC BoardEdges() AS INTEGER
+    DIM k AS INTEGER = 0
+    Begin()
+    Ink([196.0, 160.0, 118.0])
+    Walls(-BOARD_W / 2, 0.0, BOARD_W / 2, BOARD_H, 0.0, -CARD, -1.0)
+    Ink([172.0, 136.0, 98.0])
+    FOR k = 0 TO 22
+        Walls(d_x0[k], d_y0[k], d_x1[k], d_y1[k], 0.0, -CARD, 1.0)
+    NEXT k
+    RETURN Finish()
+ENDFUNC
+
+' The wooden wall: planks on its front and its back. The front is left open
+' where the board covers it, which is where the niches go in; the back has
+' the hole of door 24.
+FUNC Wall() AS INTEGER
+    DIM dice AS INTEGER = RNG.NEW(1857)
+    DIM plank AS DOUBLE = 0.75
+    DIM gap AS DOUBLE = 0.014
+    DIM low AS DOUBLE = BOARD_H / 2 - WALL_H / 2
+    DIM top AS DOUBLE = BOARD_H / 2 + WALL_H / 2
+    DIM n_planks AS INTEGER = WALL_W / plank
+    DIM face AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    Begin()
+    FOR face = 0 TO 1
+        DIM facing AS DOUBLE = IIF(face = 0, 1.0, -1.0)
+        DIM z AS DOUBLE = IIF(face = 0, -CARD, -CARD - WALL_DEEP)
+        DIM ys AS ARRAY = [low, 0.1, BOARD_H - 0.1, top]
+        IF face = 1 THEN ys = [low, BIG_Y - BIG_HALF, BIG_Y + BIG_HALF, top]
+        FOR i = 0 TO n_planks - 1
+            DIM x0 AS DOUBLE = -WALL_W / 2 + i * plank
+            DIM shade AS DOUBLE = (0.72 + 0.28 * RNG.NEXT(dice)) * IIF(face = 0, 255.0, 150.0)
+            DIM warm AS DOUBLE = 0.9 + 0.1 * RNG.NEXT(dice)
+            DIM u0 AS DOUBLE = RNG.NEXT(dice)
+            DIM v0 AS DOUBLE = RNG.NEXT(dice)
+            DIM across AS DOUBLE = x0 + plank / 2
+            FOR j = 0 TO 2
+                IF j = 1 ANDALSO face = 0 ANDALSO ABS(across) < BOARD_W / 2 THEN CONTINUEFOR
+                IF j = 1 ANDALSO face = 1 ANDALSO ABS(across) < BIG_HALF THEN CONTINUEFOR
+                Ink([shade, shade * warm, shade * warm * 0.96])
+                DIM xa AS DOUBLE = x0 + gap
+                DIM xb AS DOUBLE = x0 + plank - gap
+                DIM uvs AS ARRAY = [u0, v0 + ys[j] / 3, u0 + 0.5, v0 + ys[j] / 3, u0 + 0.5, v0 + ys[j + 1] / 3, u0, v0 + ys[j + 1] / 3]
+                IF facing > 0 THEN
+                    QuadUV([xa, ys[j], z, xb, ys[j], z, xb, ys[j + 1], z, xa, ys[j + 1], z], [0.0, 0.0, 1.0], uvs)
+                ELSE
+                    QuadUV([xb, ys[j], z, xa, ys[j], z, xa, ys[j + 1], z, xb, ys[j + 1], z], [0.0, 0.0, -1.0], uvs)
+                ENDIF
+                Ink([34.0, 22.0, 24.0])
+                Flat(x0 - gap, ys[j], x0 + gap, ys[j + 1], z, facing)
+            NEXT j
+        NEXT i
+    NEXT face
+    RNG.FREE(dice)
+    RETURN Finish()
+ENDFUNC
+
+' The frame of thick cardboard that lines the hole of door 24: layers seen
+' edge on, from the front of the board to a little behind the wall.
+FUNC Liner() AS INTEGER
+    DIM layers AS INTEGER = 16
+    DIM back AS DOUBLE = -CARD - WALL_DEEP - 0.12
+    DIM thick AS DOUBLE = 0.16
+    DIM x0 AS DOUBLE = -BIG_HALF
+    DIM x1 AS DOUBLE = BIG_HALF
+    DIM y0 AS DOUBLE = BIG_Y - BIG_HALF
+    DIM y1 AS DOUBLE = BIG_Y + BIG_HALF
+    DIM k AS INTEGER = 0
+    Begin()
+    FOR k = 0 TO layers - 1
+        DIM za AS DOUBLE = back * k / layers
+        DIM zb AS DOUBLE = back * (k + 1) / layers
+        Ink(IIF(k MOD 2 = 0, [214.0, 172.0, 122.0], [168.0, 124.0, 84.0]))
+        Walls(x0, y0, x1, y1, za, zb, 1.0)
+    NEXT k
+    Ink([150.0, 110.0, 76.0])
+    Walls(x0 - thick, y0 - thick, x1 + thick, y1 + thick, -CARD - WALL_DEEP, back, -1.0)
+    Flat(x0 - thick, y0 - thick, x1 + thick, y0, back, -1.0)
+    Flat(x0 - thick, y1, x1 + thick, y1 + thick, back, -1.0)
+    Flat(x0 - thick, y0, x0, y1, back, -1.0)
+    Flat(x1, y0, x1 + thick, y1, back, -1.0)
+    RETURN Finish()
+ENDFUNC
+
+' The printed fronts of all doors: strips from the hinge to the free edge,
+' each vertex marked with its door.
+FUNC DoorFronts() AS INTEGER
+    DIM k AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    Begin()
+    Ink([255.0, 255.0, 255.0])
+    FOR k = 0 TO N_DOORS - 1
+        cur_tag = k
+        FOR i = 0 TO STRIPS - 1
+            Flat(d_x0[k] + (d_x1[k] - d_x0[k]) * i / STRIPS, d_y0[k], d_x0[k] + (d_x1[k] - d_x0[k]) * (i + 1) / STRIPS, d_y1[k], 0.0, 1.0)
+        NEXT i
+    NEXT k
+    RETURN Finish()
+ENDFUNC
+
+' A disc that faces +z, as a fan around its middle; with half 1 or -1 only
+' its right or left half.
+SUB Disc(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, r AS DOUBLE, half AS DOUBLE)
+    DIM n AS INTEGER = 28
+    DIM from_a AS DOUBLE = 0.0
+    DIM sweep AS DOUBLE = 2 * MATH.PI
+    IF half <> 0 THEN
+        n = 14
+        sweep = MATH.PI
+        from_a = IIF(half > 0, -MATH.PI / 2, MATH.PI / 2)
+    ENDIF
+    DIM hub AS INTEGER = Vert(x, y, z, 0.0, 0.0, 1.0, 0.0, 0.0)
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO n
+        DIM a AS DOUBLE = from_a + sweep * i / n
+        Vert(x + COS(a) * r, y + SIN(a) * r, z, 0.0, 0.0, 1.0, 0.0, 0.0)
+        IF i > 0 THEN Tri(hub, hub + i, hub + i + 1)
+    NEXT i
+ENDSUB
+
+' The letters of a number as flat print, its middle at x, y.
+SUB Numeral(text$ AS STRING, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, em AS DOUBLE)
+    DIM geo AS INTEGER = SCENE.MODEL("text", {"text": text$, "size": em, "depth": 0.02, "segments": 5, "align": "center"})
+    Absorb(geo, [1.0, 1.0, 0.0], [x, y - em * 0.37, z], TRUE)
+ENDSUB
+
+' The colour of the back of a door at x: warm from the light of its niche
+' beside the hinge, grey cardboard toward the free edge.
+SUB BackInk(k AS INTEGER, x AS DOUBLE, grey AS DOUBLE)
+    DIM near AS DOUBLE = (1 - ABS(x - d_hinge[k]) / (d_x1[k] - d_x0[k])) ^ 1.4 * 0.85
+    Ink([grey + (255 - grey) * near, grey * 0.97 + (200 - grey * 0.97) * near, grey * 0.9 + (126 - grey * 0.9) * near])
+ENDSUB
+
+' The backs of all doors: strips from the hinge to the free edge, each
+' vertex marked with its door.
+FUNC DoorSheets() AS INTEGER
+    DIM dice AS INTEGER = RNG.NEW(24)
+    DIM k AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    Begin()
+    FOR k = 0 TO N_DOORS - 1
+        cur_tag = k
+        DIM grey AS DOUBLE = 190 + 26 * RNG.NEXT(dice)
+        FOR i = 0 TO STRIPS - 1
+            DIM xa AS DOUBLE = d_x0[k] + (d_x1[k] - d_x0[k]) * i / STRIPS
+            DIM xb AS DOUBLE = d_x0[k] + (d_x1[k] - d_x0[k]) * (i + 1) / STRIPS
+            BackInk(k, xb, grey)
+            DIM a AS INTEGER = Vert(xb, d_y0[k], -CARD, 0.0, 0.0, -1.0, 0.0, 0.0)
+            BackInk(k, xa, grey)
+            Vert(xa, d_y0[k], -CARD, 0.0, 0.0, -1.0, 0.0, 0.0)
+            Vert(xa, d_y1[k], -CARD, 0.0, 0.0, -1.0, 0.0, 0.0)
+            BackInk(k, xb, grey)
+            Vert(xb, d_y1[k], -CARD, 0.0, 0.0, -1.0, 0.0, 0.0)
+            Tri(a, a + 1, a + 2)
+            Tri(a, a + 2, a + 3)
+        NEXT i
+    NEXT k
+    RNG.FREE(dice)
+    RETURN Finish()
+ENDFUNC
+
+' The colours of the mesh under construction, three numbers a vertex.
+FUNC Colours() AS ARRAY
+    RETURN Weave(TAKE(n_verts, v_r), TAKE(n_verts, v_g), TAKE(n_verts, v_b))
+ENDFUNC
+
+' The door of each colour value of the mesh under construction.
+FUNC DoorPick() AS ARRAY
+    DIM tag AS ARRAY = TAKE(n_verts, v_tag)
+    RETURN tag[Thrice(n_verts)]
+ENDFUNC
+
+' The colours of the mesh under construction in each state of the frame:
+' every vertex times the light that reaches its door (a matrix with a row
+' for each state and a column for each door).
+FUNC DoorStates(light AS ARRAY) AS ARRAY
+    DIM plain AS ARRAY = Colours()
+    DIM tag AS ARRAY = TAKE(n_verts, v_tag)
+    DIM pick AS ARRAY = tag[Thrice(n_verts)]
+    DIM rows AS ARRAY = []
+    DIM state AS INTEGER = 0
+    FOR state = 0 TO N_BULBS
+        DIM row AS ARRAY = SLICE(light, 0, state)
+        rows = APPEND(rows, plain * row[pick])
+    NEXT state
+    RETURN RESHAPE(FLATTEN(rows), [N_BULBS + 1, n_verts * 3])
+ENDFUNC
+
+' What else is not print on the doors: the cut edges, a little snow on the
+' upper edge beside the hinge, and the label with the number on the front.
+' Each vertex is marked with its door.
+FUNC DoorBacks() AS INTEGER
+    DIM paper AS ARRAY = [250.0, 240.0, 214.0]
+    DIM ring AS ARRAY = [150.0, 30.0, 44.0]
+    DIM dice AS INTEGER = RNG.NEW(2412)
+    DIM k AS INTEGER = 0
+    Begin()
+    FOR k = 0 TO N_DOORS - 1
+        cur_tag = k
+        Ink([188.0, 150.0, 108.0])
+        Walls(d_x0[k], d_y0[k], d_x1[k], d_y1[k], 0.0, -CARD, -1.0)
+        Ink([246.0, 248.0, 255.0])
+        Absorb(SCENE.MODEL("lathe", {"points": [1.0, 0.0, 0.87, 0.5, 0.5, 0.87, 0.0, 1.0], "segments": 10}), [0.16 + 0.1 * RNG.NEXT(dice), 0.04 + 0.025 * RNG.NEXT(dice), 0.021], [d_hinge[k] + d_side[k] * (0.22 + 0.1 * RNG.NEXT(dice)), d_y1[k] - 0.004, -CARD / 2], FALSE)
+        IF k < 23 THEN
+            DIM loose AS DOUBLE = IIF(d_side[k] > 0, d_x1[k], d_x0[k])
+            DIM lx AS DOUBLE = loose - d_side[k] * 0.42
+            DIM ly AS DOUBLE = d_y1[k] - 0.42
+            Ink(ring)
+            Disc(lx, ly, 0.004, 0.31, 0.0)
+            Ink(paper)
+            Disc(lx, ly, 0.007, 0.27, 0.0)
+            Ink(ring)
+            Numeral(STR$(k + 1), lx, ly, 0.01, 0.36)
+        ELSE
+            Ink(ring)
+            Disc(0.0, BIG_Y + 0.72, 0.004, 0.56, -d_side[k])
+            Ink(paper)
+            Disc(0.0, BIG_Y + 0.72, 0.007, 0.5, -d_side[k])
+            Ink(ring)
+            Numeral(IIF(k = 23, "2", "4"), -d_side[k] * 0.21, BIG_Y + 0.72, 0.01, 0.66)
+        ENDIF
+    NEXT k
+    RNG.FREE(dice)
+    RETURN Finish()
+ENDFUNC
+
+' Gives the mesh under construction, already a geometry, the two morph
+' targets of each door: "c" + door, weighted by cos(angle) - 1, and
+' "s" + door, weighted by sin(angle). The first also carries the bend of the
+' open door, which is exact at the angle the door stays open at.
+SUB Hinge(geo AS INTEGER)
+    DIM n AS INTEGER = n_verts
+    DIM x AS ARRAY = TAKE(n, v_x)
+    DIM z AS ARRAY = TAKE(n, v_z)
+    DIM nx AS ARRAY = TAKE(n, v_nx)
+    DIM nz AS ARRAY = TAKE(n, v_nz)
+    DIM tag AS ARRAY = TAKE(n, v_tag)
+    DIM zero AS ARRAY = x * 0
+    DIM targets AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO N_DOORS - 1
+        DIM own AS ARRAY = (tag = k) * 1
+        DIM out AS ARRAY = (x - d_hinge[k]) * own
+        DIM bend AS ARRAY = out * out * (d_bend[k] / ((d_x1[k] - d_x0[k]) ^ 2 * (1 - COS(d_wide[k]))))
+        DIM side AS DOUBLE = d_side[k]
+        targets = APPEND(targets, {"name": "c" + STR$(k), "positions": Weave(out - bend * side * SIN(d_wide[k]), zero, z * own + bend * COS(d_wide[k])), "normals": Weave(nx * own, zero, nz * own)})
+        targets = APPEND(targets, {"name": "s" + STR$(k), "positions": Weave(z * own * -side, zero, out * side), "normals": Weave(nz * own * -side, zero, nx * own * side)})
+    NEXT k
+    SCENE.SET(geo, "morph", targets)
+ENDSUB
+
+' The 23 objects behind the doors as thick pixels: every pixel of a picture
+' is a small block. Each object rocks and hops by four morph targets.
+FUNC Objects() AS INTEGER
+    DIM deep AS DOUBLE = 1.5
+    DIM mid_x AS ARRAY = ZEROS([23])
+    DIM mid_z AS DOUBLE = -CARD - NICHE_DEEP * 0.5
+    DIM k AS INTEGER = 0
+    DIM px AS INTEGER = 0
+    DIM py AS INTEGER = 0
+    Begin()
+    FOR k = 0 TO 22
+        DIM file$ AS STRING = ASSETS$ + "door_" + RIGHT$("0" + STR$(k + 1), 2) + ".png"
+        mid_x[k] = (d_x0[k] + d_x1[k]) / 2
+        IF NOT FILE.EXISTS(file$) THEN CONTINUEFOR
+        DIM picture AS MAP = IMG.READPNG(file$)
+        DIM side AS INTEGER = IMG.WIDTH(picture)
+        DIM dots AS ARRAY = IMG.PIXELS(picture)
+        DIM u AS DOUBLE = 0.62 * MIN([d_x1[k] - d_x0[k], d_y1[k] - d_y0[k]]) / side
+        DIM mid_y AS DOUBLE = (d_y0[k] + d_y1[k]) / 2 - 0.02
+        cur_tag = k
+        FOR py = 0 TO side - 1
+            FOR px = 0 TO side - 1
+                DIM at AS INTEGER = (py * side + px) * 4
+                IF dots[at + 3] < 128 THEN CONTINUEFOR
+                DIM x0 AS DOUBLE = mid_x[k] + (px - side / 2) * u
+                DIM x1 AS DOUBLE = x0 + u
+                DIM y1 AS DOUBLE = mid_y + (side / 2 - py) * u
+                DIM y0 AS DOUBLE = y1 - u
+                DIM z1 AS DOUBLE = mid_z + deep * u
+                DIM z0 AS DOUBLE = mid_z - deep * u
+                DIM r AS DOUBLE = dots[at]
+                DIM g AS DOUBLE = dots[at + 1]
+                DIM b AS DOUBLE = dots[at + 2]
+                Ink([r, g, b])
+                Flat(x0, y0, x1, y1, z1, 1.0)
+                DIM open_l AS BOOLEAN = (px = 0)
+                DIM open_r AS BOOLEAN = (px = side - 1)
+                DIM open_t AS BOOLEAN = (py = 0)
+                DIM open_b AS BOOLEAN = (py = side - 1)
+                IF NOT open_l THEN open_l = dots[at - 4 + 3] < 128
+                IF NOT open_r THEN open_r = dots[at + 4 + 3] < 128
+                IF NOT open_t THEN open_t = dots[at - side * 4 + 3] < 128
+                IF NOT open_b THEN open_b = dots[at + side * 4 + 3] < 128
+                Ink([r * 0.6, g * 0.56, b * 0.66])
+                IF open_l THEN Quad([x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0], [-1.0, 0.0, 0.0])
+                IF open_r THEN Quad([x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1], [1.0, 0.0, 0.0])
+                Ink([r * 0.86, g * 0.84, b * 0.86])
+                IF open_t THEN Quad([x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0], [0.0, 1.0, 0.0])
+                Ink([r * 0.42, g * 0.38, b * 0.5])
+                IF open_b THEN Quad([x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1], [0.0, -1.0, 0.0])
+            NEXT px
+        NEXT py
+    NEXT k
+    DIM geo AS INTEGER = Finish()
+    DIM n AS INTEGER = n_verts
+    IF n = 0 THEN RETURN geo
+
+    ' A turn about the upright line through the middle of each object, as a
+    ' move for a small angle; every object has its own phase.
+    DIM tag AS ARRAY = TAKE(n, v_tag)
+    DIM lx AS ARRAY = TAKE(n, v_x) - mid_x[tag]
+    DIM lz AS ARRAY = TAKE(n, v_z) - mid_z
+    DIM phase AS ARRAY = tag * 2.4
+    DIM zero AS ARRAY = lx * 0
+    DIM even AS ARRAY = (tag MOD 2 = 0) * 1
+    SCENE.SET(geo, "morph", [ _
+        {"name": "sway_a", "positions": Weave(lz * COS(phase), zero, lx * -COS(phase))}, _
+        {"name": "sway_b", "positions": Weave(lz * SIN(phase), zero, lx * -SIN(phase))}, _
+        {"name": "hop_a", "positions": Weave(zero, even, zero)}, _
+        {"name": "hop_b", "positions": Weave(zero, 1 - even, zero)}])
+    RETURN geo
+ENDFUNC
+
+' A bulb with its socket, standing along +y from the socket to the tip.
+FUNC Bulb() AS INTEGER
+    Begin()
+    Ink([255.0, 255.0, 255.0])
+    Absorb(SCENE.MODEL("lathe", {"points": [0.0, 0.0, 0.055, 0.0, 0.09, 0.06, 0.105, 0.14, 0.09, 0.22, 0.045, 0.275, 0.0, 0.285], "segments": 14}), [1.0, 1.0, 1.0], [0.0, 0.0, 0.0], FALSE)
+    Ink([26.0, 34.0, 30.0])
+    Absorb(SCENE.MODEL("lathe", {"points": [0.0, -0.12, 0.06, -0.12, 0.06, 0.01, 0.0, 0.01], "segments": 10, "smooth": FALSE}), [1.0, 1.0, 1.0], [0.0, 0.0, 0.0], FALSE)
+    RETURN Finish()
+ENDFUNC
+
+' A twig of fir: a stem along +y with needles to four sides.
+FUNC Twig() AS INTEGER
+    DIM pairs AS INTEGER = 7
+    DIM i AS INTEGER = 0
+    DIM s AS INTEGER = 0
+    Begin()
+    Ink([70.0, 52.0, 40.0])
+    Quad([-0.012, 0.0, 0.0, 0.012, 0.0, 0.0, 0.006, 0.5, 0.0, -0.006, 0.5, 0.0], [0.0, 0.0, 1.0])
+    FOR i = 0 TO pairs - 1
+        DIM y AS DOUBLE = 0.04 + 0.44 * i / (pairs - 1)
+        DIM reach AS DOUBLE = 0.2 - 0.1 * i / (pairs - 1)
+        FOR s = 0 TO 3
+            DIM a AS DOUBLE = s * MATH.PI / 2 + i * 0.6
+            DIM dx AS DOUBLE = COS(a) * reach
+            DIM dz AS DOUBLE = SIN(a) * reach
+            Ink([200.0, 215.0, 200.0])
+            DIM root AS INTEGER = Vert(0.0, y, 0.0, dz, 0.5, -dx, 0.0, 0.0)
+            Vert(-dz * 0.12, y + 0.02, dx * 0.12, dz, 0.5, -dx, 0.0, 0.0)
+            Ink([255.0, 255.0, 255.0])
+            Vert(dx, y + reach * 0.7, dz, dz, 0.5, -dx, 0.0, 0.0)
+            Ink([200.0, 215.0, 200.0])
+            Vert(dz * 0.12, y - 0.02, -dx * 0.12, dz, 0.5, -dx, 0.0, 0.0)
+            Tri(root, root + 1, root + 2)
+            Tri(root, root + 2, root + 3)
+        NEXT s
+    NEXT i
+    RETURN Finish()
+ENDFUNC
+
+' A red bow: two loops, two ends and a knot.
+FUNC Bow() AS INTEGER
+    Begin()
+    Ink([180.0, 26.0, 46.0])
+    Absorb(SCENE.MODEL("extrude", {"shape": [-0.05, 0.0, 0.05, 0.0, 0.27, -0.56, 0.11, -0.5, 0.0, -0.16, -0.11, -0.5, -0.27, -0.56], "depth": 0.04}), [1.0, 1.0, 1.0], [0.0, 0.0, 0.0], FALSE)
+    Ink([222.0, 40.0, 52.0])
+    Absorb(SCENE.MODEL("extrude", {"shape": [0.05, 0.04, 0.22, 0.2, 0.44, 0.22, 0.5, 0.02, 0.44, -0.2, 0.22, -0.18, 0.05, -0.04, -0.05, -0.04, -0.22, -0.18, -0.44, -0.2, -0.5, 0.02, -0.44, 0.22, -0.22, 0.2, -0.05, 0.04], "depth": 0.08}), [1.0, 1.0, 1.0], [0.0, 0.0, 0.03], FALSE)
+    Ink([240.0, 70.0, 70.0])
+    Absorb(SCENE.MODEL("lathe", {"points": [0.0, -1.0, 0.5, -0.87, 0.87, -0.5, 1.0, 0.0, 0.87, 0.5, 0.5, 0.87, 0.0, 1.0], "segments": 10}), [0.085, 0.09, 0.07], [0.0, 0.0, 0.09], FALSE)
+    RETURN Finish()
+ENDFUNC
+
+' Where the garland hangs at a share of its length: pinned every 3 m,
+' sagging between the pins.
+FUNC GarlandAt(share AS VARIANT) AS ARRAY
+    DIM x AS VARIANT = (share - 0.5) * (BOARD_W + 0.4)
+    DIM swag AS VARIANT = (share * 6) - FLOOR(share * 6)
+    RETURN [x, BOARD_H - 0.12 - 0.42 * SIN(swag * MATH.PI), x * 0 + 0.17]
+ENDFUNC
+
+' How much of the full light of the frame reaches each of the places x, y
+' when the first 0, 1, ... N_BULBS bulbs are on: a matrix with one row for
+' each of these states.
+FUNC LightStates(rig AS MAP, x AS ARRAY, y AS ARRAY) AS ARRAY
+    DIM dx AS ARRAY = OUTER(x, rig{"bulb_x"}, "-")
+    DIM dy AS ARRAY = OUTER(y, rig{"bulb_y"}, "-")
+    DIM share AS ARRAY = 1 / (1 + (dx * dx + dy * dy) / (LIGHT_REACH * LIGHT_REACH))
+    DIM full AS ARRAY = SUM(share, 1)
+    DIM so_far AS ARRAY = full * 0
+    DIM rows AS ARRAY = []
+    DIM state AS INTEGER = 0
+    FOR state = 0 TO N_BULBS
+        rows = APPEND(rows, CLAMP(so_far / full, 0, 1) ^ 0.85)
+        IF state < N_BULBS THEN so_far = so_far + SLICE(share, 1, state)
+    NEXT state
+    RETURN RESHAPE(FLATTEN(rows), [N_BULBS + 1, LEN(x)])
+ENDFUNC
+
+' The colours of things at the places x, y in each state of the frame: the
+' colour of each thing (three numbers each) times the light that reaches it.
+FUNC ColourStates(rig AS MAP, x AS ARRAY, y AS ARRAY, tints AS ARRAY) AS ARRAY
+    DIM light AS ARRAY = LightStates(rig, x, y)
+    DIM pick AS ARRAY = Thrice(LEN(x))
+    DIM rows AS ARRAY = []
+    DIM state AS INTEGER = 0
+    FOR state = 0 TO N_BULBS
+        DIM row AS ARRAY = SLICE(light, 0, state)
+        rows = APPEND(rows, tints * row[pick])
+    NEXT state
+    RETURN RESHAPE(FLATTEN(rows), [N_BULBS + 1, LEN(x) * 3])
+ENDFUNC
+
+' The veil in front of board and wall that the light of the frame is shown
+' by: it multiplies what is behind it. One grid of vertices, drawn as two
+' meshes: all of it but the hole of door 24, and the hole.
+SUB Veil(rig AS MAP, root AS INTEGER)
+    DIM xs AS ARRAY = [-30.0, -20.0, -14.0, -11.0, -9.6, -9.0, -7.5, -6.0, -4.5, -3.0, -1.5, 0.0, 1.5, 3.0, 4.5, 6.0, 7.5, 9.0, 9.6, 11.0, 14.0, 20.0, 30.0]
+    DIM ys AS ARRAY = [-14.0, -6.0, -2.0, -0.6, 0.0, 0.9, 2.4, 3.9, 5.4, 7.0, 8.5, 10.0, 11.2, 12.0, 12.6, 14.5, 18.0, 26.0]
+    DIM nx AS INTEGER = LEN(xs)
+    DIM ny AS INTEGER = LEN(ys)
+    DIM gx AS ARRAY = ZEROS([nx * ny])
+    DIM gy AS ARRAY = ZEROS([nx * ny])
+    DIM around AS ARRAY = ZEROS([(nx - 1) * (ny - 1) * 6])
+    DIM inside AS ARRAY = ZEROS([24])
+    DIM n_around AS INTEGER = 0
+    DIM n_inside AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO ny - 1
+        FOR i = 0 TO nx - 1
+            gx[j * nx + i] = xs[i]
+            gy[j * nx + i] = ys[j]
+        NEXT i
+    NEXT j
+    FOR j = 0 TO ny - 2
+        FOR i = 0 TO nx - 2
+            DIM a AS INTEGER = j * nx + i
+            DIM six AS ARRAY = [a, a + 1, a + nx + 1, a, a + nx + 1, a + nx]
+            DIM c AS INTEGER = 0
+            IF InBig((xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2) THEN
+                FOR c = 0 TO 5
+                    inside[n_inside + c] = six[c]
+                NEXT c
+                n_inside = n_inside + 6
+            ELSE
+                FOR c = 0 TO 5
+                    around[n_around + c] = six[c]
+                NEXT c
+                n_around = n_around + 6
+            ENDIF
+        NEXT i
+    NEXT j
+    DIM light AS ARRAY = LightStates(rig, gx, gy)
+    DIM pick AS ARRAY = Thrice(nx * ny)
+    DIM warm AS ARRAY = [1.0, 0.7, 0.42]
+    DIM rows AS ARRAY = []
+    DIM state AS INTEGER = 0
+    FOR state = 0 TO N_BULBS
+        DIM row AS ARRAY = SLICE(light, 0, state)
+        DIM f AS ARRAY = row[pick]
+        ' dim light is warm: green and blue fall off faster than red
+        rows = APPEND(rows, f * (warm[IOTA(nx * ny * 3, 0) MOD 3] * (1 - f) + f) * 255)
+    NEXT state
+    rig{"veil_states"} = RESHAPE(FLATTEN(rows), [N_BULBS + 1, nx * ny * 3])
+    DIM spots AS ARRAY = Weave(gx, gy, gx * 0 + 0.012)
+    DIM mat AS INTEGER = SCENE.CREATE("basic", {"color": [255, 255, 255], "blending": "multiply"})
+    DIM geo_a AS INTEGER = SCENE.CREATE("geometry", {"positions": spots, "indices": TAKE(n_around, around)})
+    DIM geo_b AS INTEGER = SCENE.CREATE("geometry", {"positions": spots, "indices": TAKE(n_inside, inside)})
+    rig{"veil_geo"} = geo_a
+    rig{"veil_door_geo"} = geo_b
+    rig{"veil"} = Hang(root, geo_a, mat)
+    rig{"veil_door"} = Hang(root, geo_b, mat)
+ENDSUB
+
+' The frame of bulbs, clockwise from the top left as seen from the front,
+' with a soft disc of light in front of each and the wire they hang on.
+SUB Bulbs(rig AS MAP, root AS INTEGER)
+    DIM out AS DOUBLE = 0.38
+    DIM wide AS DOUBLE = BOARD_W + out * 2
+    DIM high AS DOUBLE = BOARD_H + out * 2
+    DIM around AS DOUBLE = (wide + high) * 2
+    DIM tints AS ARRAY = [255.0, 214.0, 150.0, 255.0, 58.0, 48.0, 70.0, 235.0, 100.0, 255.0, 172.0, 40.0]
+    DIM rows AS ARRAY = ZEROS([N_BULBS * 9])
+    DIM discs AS ARRAY = ZEROS([N_BULBS * 9])
+    DIM base AS ARRAY = ZEROS([N_BULBS * 3])
+    DIM bx AS ARRAY = ZEROS([N_BULBS])
+    DIM by AS ARRAY = ZEROS([N_BULBS])
+    DIM i AS INTEGER = 0
+    DIM c AS INTEGER = 0
+    FOR i = 0 TO N_BULBS - 1
+        DIM along AS DOUBLE = (i + 0.5) * around / N_BULBS
+        DIM x AS DOUBLE = 0.0
+        DIM y AS DOUBLE = 0.0
+        DIM lean AS ARRAY = [65.0, 0.0, 0.0]
+        IF along < wide THEN
+            x = -wide / 2 + along
+            y = BOARD_H + out
+        ELSEIF along < wide + high THEN
+            x = wide / 2
+            y = BOARD_H + out - (along - wide)
+            lean = [90.0, 0.0, -25.0]
+        ELSEIF along < wide * 2 + high THEN
+            x = wide / 2 - (along - wide - high)
+            y = -out
+            lean = [115.0, 0.0, 0.0]
+        ELSE
+            x = -wide / 2
+            y = -out + (along - wide * 2 - high)
+            lean = [90.0, 0.0, 25.0]
+        ENDIF
+        bx[i] = x
+        by[i] = y
+        DIM row AS ARRAY = [x, y, 0.1, lean[0], lean[1], lean[2], 1.0, 1.0, 1.0]
+        DIM disc AS ARRAY = [x, y, 0.42, 0.0, 0.0, 0.0, 1.5, 1.5, 1.0]
+        FOR c = 0 TO 8
+            rows[i * 9 + c] = row[c]
+            discs[i * 9 + c] = disc[c]
+        NEXT c
+        FOR c = 0 TO 2
+            base[i * 3 + c] = tints[(i MOD 4) * 3 + c] * 0.5
+        NEXT c
+    NEXT i
+    rig{"bulb_x"} = bx
+    rig{"bulb_y"} = by
+    rig{"bulb_ids"} = IOTA(N_BULBS, 0)
+    rig{"bulb_tints"} = base
+    rig{"bulb_pick"} = Thrice(N_BULBS)
+
+    ' The bulbs the chase picks in each of its four steps.
+    DIM steps AS ARRAY = []
+    FOR c = 0 TO 3
+        steps = APPEND(steps, base * (((rig{"bulb_pick"} + 4 - c) MOD 4) = 0))
+    NEXT c
+    rig{"chase"} = RESHAPE(FLATTEN(steps), [4, N_BULBS * 3])
+
+    DIM glass AS INTEGER = SCENE.CREATE("basic", {"color": [600, 600, 600]})
+    rig{"bulbs"} = Hang(root, Bulb(), glass)
+    SCENE.SET(rig{"bulbs"}, "instances", rows)
+    DIM shine AS MAP = {"color": [150, 150, 150], "blending": "additive"}
+    IF FILE.EXISTS(ASSETS$ + "cal_glow.png") THEN shine{"map"} = ASSETS$ + "cal_glow.png"
+    rig{"glow_mat"} = SCENE.CREATE("basic", shine)
+    rig{"discs"} = Hang(root, SCENE.CREATE("plane"), rig{"glow_mat"})
+    SCENE.SET(rig{"discs"}, "instances", discs)
+
+    rig{"wire_mat"} = SCENE.CREATE("toon", {"color": [30, 60, 40], "shadecolor": [14, 26, 30]})
+    Hang(root, SCENE.MODEL("sweep", {"path": [-wide / 2, BOARD_H + out, 0.03, wide / 2, BOARD_H + out, 0.03, wide / 2, -out, 0.03, -wide / 2, -out, 0.03], "radius": 0.028, "radialsegments": 6, "closed": TRUE}), rig{"wire_mat"})
+ENDSUB
+
+' The fir garland along the top edge with its bows, and the snow: on the
+' top edge of the board and on the upper end of every hinge.
+SUB Trimmings(rig AS MAP, root AS INTEGER)
+    DIM dice AS INTEGER = RNG.NEW(1224)
+    DIM n_twigs AS INTEGER = 420
+    DIM share AS ARRAY = RNG.FILL(dice, n_twigs)
+    DIM at AS ARRAY = GarlandAt(share)
+    DIM tx AS ARRAY = at[0] + (RNG.FILL(dice, n_twigs) - 0.5) * 0.2
+    DIM ty AS ARRAY = at[1] + (RNG.FILL(dice, n_twigs) - 0.5) * 0.2 - 0.12
+    DIM grow AS ARRAY = 0.75 + RNG.FILL(dice, n_twigs) * 0.5
+    DIM green AS ARRAY = 0.6 + RNG.FILL(dice, n_twigs) * 0.4
+    DIM frost AS ARRAY = (RNG.FILL(dice, n_twigs) > 0.86) * 1
+    DIM tints AS ARRAY = Weave(34 * green + frost * 180, 118 * green + frost * 110, 62 * green + frost * 170)
+    DIM twig_mat AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": [120, 130, 190], "steps": 2, "side": "both"})
+    rig{"twigs"} = Hang(root, Twig(), twig_mat)
+    SCENE.SET(rig{"twigs"}, "instances", TRANSPOSE(STACK(0, tx, ty, at[2] + (RNG.FILL(dice, n_twigs) - 0.5) * 0.16, RNG.FILL(dice, n_twigs) * 360, RNG.FILL(dice, n_twigs) * 360, RNG.FILL(dice, n_twigs) * 360, grow, grow, grow)))
+    rig{"twig_states"} = ColourStates(rig, tx, ty, tints)
+
+    DIM pins AS ARRAY = GarlandAt(IOTA(7, 0) / 6)
+    DIM seven AS ARRAY = ZEROS([7])
+    DIM bow_mat AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": [150, 110, 190], "steps": 2})
+    rig{"bows"} = Hang(root, Bow(), bow_mat)
+    SCENE.SET(rig{"bows"}, "instances", TRANSPOSE(STACK(0, pins[0] * 0.985, pins[1] - 0.1, seven + 0.36, seven, seven, (IOTA(7, 0) - 3) * -3, seven + 1.15, seven + 1.15, seven + 1.15)))
+    rig{"bow_states"} = ColourStates(rig, pins[0], pins[1], FLATTEN(ONES([7, 3])) * 255)
+
+    ' Heaps of snow along the top edge of the board.
+    DIM n_snow AS INTEGER = 70
+    DIM wide AS ARRAY = 0.22 + RNG.FILL(dice, n_snow) * 0.36
+    DIM high AS ARRAY = 0.06 + RNG.FILL(dice, n_snow) * 0.1
+    DIM deep AS ARRAY = 0.08 + RNG.FILL(dice, n_snow) * 0.07
+    DIM sx AS ARRAY = (IOTA(n_snow, 0) + RNG.FILL(dice, n_snow)) / n_snow * (BOARD_W - 0.5) - BOARD_W / 2 + 0.25
+    DIM sy AS ARRAY = BOARD_H + high * 0.3
+    DIM zero AS ARRAY = sx * 0
+    DIM snow_mat AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": [176, 170, 226], "steps": 2})
+    rig{"snow"} = Hang(root, SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 14, "heightsegments": 8}), snow_mat)
+    SCENE.SET(rig{"snow"}, "instances", TRANSPOSE(STACK(0, sx, sy, zero - 0.02, zero, zero, zero, wide, high, deep)))
+    rig{"snow_states"} = ColourStates(rig, sx, sy, FLATTEN(ONES([n_snow, 3])) * 255)
+    RNG.FREE(dice)
+ENDSUB
+
+' The dashes of the perforation around every door and the fold of its hinge.
+FUNC Perforation() AS ARRAY
+    DIM dash AS DOUBLE = 0.085
+    DIM pitch AS DOUBLE = 0.15
+    DIM thick AS DOUBLE = 0.018
+    DIM off AS DOUBLE = 0.022
+    DIM rows AS ARRAY = ZEROS([3000 * 9])
+    DIM n AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM edge_i AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    DIM c AS INTEGER = 0
+    FOR k = 0 TO 23
+        DIM x0 AS DOUBLE = d_x0[k]
+        DIM x1 AS DOUBLE = d_x1[k]
+        IF k = 23 THEN x1 = BIG_HALF
+        ' the edges: bottom, top, left, right, as from x, from y, to x, to y
+        DIM edges AS ARRAY = [x0, d_y0[k] - off, x1, d_y0[k] - off, x0, d_y1[k] + off, x1, d_y1[k] + off, x0 - off, d_y0[k], x0 - off, d_y1[k], x1 + off, d_y0[k], x1 + off, d_y1[k]]
+        FOR edge_i = 0 TO 3
+            DIM upright AS BOOLEAN = (edge_i >= 2)
+            DIM span AS DOUBLE = IIF(upright, edges[edge_i * 4 + 3] - edges[edge_i * 4 + 1], edges[edge_i * 4 + 2] - edges[edge_i * 4])
+            DIM fold AS BOOLEAN = (k = 23 ANDALSO upright)
+            IF k < 23 THEN fold = (edge_i = 2 ANDALSO d_side[k] > 0) ORELSE (edge_i = 3 ANDALSO d_side[k] < 0)
+            DIM pieces AS INTEGER = IIF(fold, 1, INT(span / pitch))
+            FOR i = 0 TO pieces - 1
+                DIM middle AS DOUBLE = IIF(fold, span / 2, (i + 0.5) * span / pieces)
+                DIM reach AS DOUBLE = IIF(fold, span, dash)
+                DIM row AS ARRAY = [edges[edge_i * 4] + middle, edges[edge_i * 4 + 1], 0.004, 0.0, 0.0, 0.0, reach, IIF(fold, 0.012, thick), 1.0]
+                IF upright THEN row = [edges[edge_i * 4], edges[edge_i * 4 + 1] + middle, 0.004, 0.0, 0.0, 0.0, IIF(fold, 0.012, thick), reach, 1.0]
+                FOR c = 0 TO 8
+                    rows[n * 9 + c] = row[c]
+                NEXT c
+                n = n + 1
+            NEXT i
+        NEXT edge_i
+    NEXT k
+    RETURN TAKE(n * 9, rows)
+ENDFUNC
+
+' The light of door 24: strips along its edges and its middle, each a soft
+' disc drawn out to a line, and a wide glow around the opening.
+SUB DoorLight(rig AS MAP, root AS INTEGER)
+    DIM y0 AS DOUBLE = BIG_Y - BIG_HALF
+    DIM y1 AS DOUBLE = BIG_Y + BIG_HALF
+    DIM side AS DOUBLE = BIG_HALF * 2
+    rig{"leak_mat"} = SCENE.CREATE("basic", {"color": [0, 0, 0], "blending": "additive"})
+    rig{"aura_mat"} = SCENE.CREATE("basic", {"color": [0, 0, 0], "blending": "additive"})
+    IF FILE.EXISTS(ASSETS$ + "cal_glow.png") THEN
+        SCENE.SET(rig{"leak_mat"}, "map", ASSETS$ + "cal_glow.png")
+        SCENE.SET(rig{"aura_mat"}, "map", ASSETS$ + "cal_glow.png")
+    ENDIF
+    rig{"leak"} = Hang(root, SCENE.CREATE("plane"), rig{"leak_mat"})
+    SCENE.SET(rig{"leak"}, "instances", [ _
+        0.0, y0, 0.016, 0.0, 0.0, 0.0, side * 1.1, 0.12, 1.0, _
+        0.0, y1, 0.016, 0.0, 0.0, 0.0, side * 1.1, 0.12, 1.0, _
+        -BIG_HALF, BIG_Y, 0.016, 0.0, 0.0, 0.0, 0.12, side * 1.1, 1.0, _
+        BIG_HALF, BIG_Y, 0.016, 0.0, 0.0, 0.0, 0.12, side * 1.1, 1.0, _
+        0.0, BIG_Y, 0.016, 0.0, 0.0, 0.0, 0.09, side * 1.1, 1.0, _
+        0.0, y0, 0.018, 0.0, 0.0, 0.0, side * 1.3, 0.7, 1.0, _
+        0.0, y1, 0.018, 0.0, 0.0, 0.0, side * 1.3, 0.7, 1.0, _
+        -BIG_HALF, BIG_Y, 0.018, 0.0, 0.0, 0.0, 0.7, side * 1.3, 1.0, _
+        BIG_HALF, BIG_Y, 0.018, 0.0, 0.0, 0.0, 0.7, side * 1.3, 1.0])
+    SCENE.SET(rig{"leak"}, "instancecolors", [255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 60, 44, 26, 60, 44, 26, 60, 44, 26, 60, 44, 26])
+    rig{"aura"} = Hang(root, SCENE.CREATE("plane"), rig{"aura_mat"})
+    SCENE.SET(rig{"aura"}, "instances", [ _
+        0.0, y0, 0.02, 0.0, 0.0, 0.0, side * 1.5, 1.5, 1.0, _
+        0.0, y1, 0.02, 0.0, 0.0, 0.0, side * 1.5, 1.5, 1.0, _
+        -BIG_HALF, BIG_Y, 0.02, 0.0, 0.0, 0.0, 1.5, side * 1.5, 1.0, _
+        BIG_HALF, BIG_Y, 0.02, 0.0, 0.0, 0.0, 1.5, side * 1.5, 1.0])
+ENDSUB
+
+EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
+    DIM rig AS MAP = {}
+    DIM root AS INTEGER = SCENE.CREATE("group", {"name": "calendar"})
+    SCENE.ADD(parent, root)
+    rig{"root"} = root
+    ReadDoors()
+    Bulbs(rig, root)
+
+    ' How bright the open doors and the lining of door 24 are in each state
+    ' of the frame.
+    DIM centre_x AS ARRAY = (d_x0 + d_x1) / 2
+    DIM centre_y AS ARRAY = (d_y0 + d_y1) / 2
+    rig{"door_x"} = centre_x
+    rig{"door_y"} = centre_y
+    DIM door_light AS ARRAY = LightStates(rig, centre_x, centre_y)
+    rig{"doors_lit"} = SUM(door_light, 1) / N_DOORS
+    rig{"big_lit"} = SLICE(door_light, 1, 23)
+
+    ' The print, on the board and on the doors.
+    DIM printed AS MAP = {"color": [255, 255, 255]}
+    IF FILE.EXISTS(picture_file$) THEN
+        printed{"map"} = picture_file$
+    ELSE
+        printed{"color"} = [22, 34, 78]
+    ENDIF
+    DIM plain AS INTEGER = SCENE.CREATE("lambert", {"color": [255, 255, 255]})
+    Hang(root, BoardFront(), SCENE.CREATE("lambert", printed))
+    rig{"fronts_geo"} = DoorFronts()
+    Hinge(rig{"fronts_geo"})
+    rig{"fronts"} = Hang(root, rig{"fronts_geo"}, SCENE.CREATE("lambert", printed))
+    rig{"fronts_states"} = DoorStates(door_light)
+    rig{"fronts_pick"} = DoorPick()
+    rig{"sheets_geo"} = DoorSheets()
+    Hinge(rig{"sheets_geo"})
+    rig{"sheets"} = Hang(root, rig{"sheets_geo"}, plain)
+    rig{"sheets_states"} = DoorStates(door_light)
+    rig{"sheets_pick"} = DoorPick()
+    rig{"back_mat"} = SCENE.CREATE("lambert", {"color": [255, 255, 255]})
+    DIM backs AS INTEGER = DoorBacks()
+    Hinge(backs)
+    rig{"backs"} = Hang(root, backs, rig{"back_mat"})
+    Hang(root, BoardEdges(), plain)
+
+    ' The wall, and the frame that lines the hole of door 24.
+    DIM wood AS MAP = {"color": [84, 52, 40], "shadecolor": [44, 26, 34], "steps": 2}
+    IF FILE.EXISTS(ASSETS$ + "cal_wood.png") THEN wood{"map"} = ASSETS$ + "cal_wood.png"
+    Hang(root, Wall(), SCENE.CREATE("toon", wood))
+    rig{"liner_mat"} = SCENE.CREATE("lambert", {"color": [255, 255, 255], "emissive": [255, 150, 60], "emissiveintensity": 0})
+    Hang(root, Liner(), rig{"liner_mat"})
+
+    ' The niches behind the doors 1 to 23: boxes seen from inside, a soft
+    ' disc of light on the back wall of each, and the objects.
+    DIM niche AS MAP = {"color": [330, 330, 330], "side": "back"}
+    IF FILE.EXISTS(ASSETS$ + "cal_niche.png") THEN niche{"map"} = ASSETS$ + "cal_niche.png"
+    DIM mid_x AS ARRAY = (TAKE(23, d_x0) + TAKE(23, d_x1)) / 2
+    DIM mid_y AS ARRAY = (TAKE(23, d_y0) + TAKE(23, d_y1)) / 2
+    DIM wide AS ARRAY = TAKE(23, d_x1) - TAKE(23, d_x0)
+    DIM high AS ARRAY = TAKE(23, d_y1) - TAKE(23, d_y0)
+    DIM zero AS ARRAY = mid_x * 0
+    rig{"niches"} = Hang(root, SCENE.CREATE("box"), SCENE.CREATE("basic", niche))
+    SCENE.SET(rig{"niches"}, "instances", TRANSPOSE(STACK(0, mid_x, mid_y, zero - CARD - NICHE_DEEP / 2, zero, zero, zero, wide, high, zero + NICHE_DEEP)))
+    DIM dice AS INTEGER = RNG.NEW(23)
+    DIM heat AS ARRAY = RNG.FILL(dice, 23)
+    RNG.FREE(dice)
+    rig{"niche_tints"} = Weave(zero + 255, 196 - heat * 70, 104 - heat * 60)
+    rig{"niche_pick"} = Thrice(23)
+    DIM shine AS MAP = {"color": [200, 200, 200], "blending": "additive"}
+    IF FILE.EXISTS(ASSETS$ + "cal_glow.png") THEN shine{"map"} = ASSETS$ + "cal_glow.png"
+    rig{"niche_glow"} = Hang(root, SCENE.CREATE("plane"), SCENE.CREATE("basic", shine))
+    SCENE.SET(rig{"niche_glow"}, "instances", TRANSPOSE(STACK(0, mid_x, mid_y, zero - CARD - NICHE_DEEP + 0.01, zero, zero, zero, wide * 1.2, high * 1.2, zero + 1)))
+    rig{"objects"} = Hang(root, Objects(), SCENE.CREATE("basic", {"color": [255, 255, 255]}))
+
+    DIM dashes AS INTEGER = Hang(root, SCENE.CREATE("plane"), SCENE.CREATE("basic", {"color": [36, 24, 40]}))
+    SCENE.SET(dashes, "instances", Perforation())
+
+    Trimmings(rig, root)
+    Veil(rig, root)
+    DoorLight(rig, root)
+
+    ' When each door begins to open, how long it takes, and what turns it.
+    DIM start AS ARRAY = ZEROS([N_DOORS]) + 12.0
+    DIM span AS ARRAY = ZEROS([N_DOORS]) + 2.5
+    DIM wing AS ARRAY = ZEROS([N_DOORS])
+    DIM cos_names AS ARRAY = []
+    DIM sin_names AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO N_DOORS - 1
+        IF k < 23 THEN
+            start[k] = 4 + k / 8
+            span[k] = 0.25
+        ELSE
+            wing[k] = 1.0
+        ENDIF
+        cos_names = APPEND(cos_names, "c" + STR$(k))
+        sin_names = APPEND(sin_names, "s" + STR$(k))
+    NEXT k
+    rig{"start"} = start
+    rig{"span"} = span
+    rig{"wing"} = wing
+    rig{"wide"} = d_wide + 0
+    rig{"shake"} = IOTA(N_DOORS, 0) * 2.1
+    rig{"salt"} = 1 + IOTA(N_DOORS, 0) * 0.37
+    rig{"cos_names"} = cos_names
+    rig{"sin_names"} = sin_names
+    rig{"early"} = {}
+    rig{"state"} = -1
+    rig{"turned"} = -1.0
+    rig{"door_key"} = -1.0
+    rig{"niche_shown"} = -1.0
+    RETURN rig
+ENDFUNC
+
+' The middle of a door in the space of the calendar, door 24 included.
+EXPORT FUNC DOOR_AT(rig AS MAP, number AS INTEGER) AS ARRAY
+    IF number >= 24 THEN RETURN [0.0, BIG_Y, 0.0]
+    DIM x AS ARRAY = rig{"door_x"}
+    DIM y AS ARRAY = rig{"door_y"}
+    RETURN [x[number - 1], y[number - 1], 0.0]
+ENDFUNC
+
+' A door that the viewer opens ahead of the song: it opens from that bar on
+' and stays open. A bar after its own is left out.
+EXPORT SUB OPEN_EARLY(rig AS MAP, number AS INTEGER, bar AS DOUBLE)
+    IF number < 1 ORELSE number > 24 THEN RETURN
+    DIM start AS ARRAY = rig{"start"}
+    DIM from_k AS INTEGER = number - 1
+    DIM to_k AS INTEGER = IIF(number = 24, 24, number - 1)
+    IF bar >= start[from_k] THEN RETURN
+    DIM k AS INTEGER = 0
+    FOR k = from_k TO to_k
+        start[k] = bar
+    NEXT k
+    rig{"start"} = start
+    DIM early AS MAP = rig{"early"}
+    early{STR$(number)} = bar
+    rig{"early"} = early
+ENDSUB
+
+' The picture at a bar.
+EXPORT SUB FRAME(rig AS MAP, bar AS DOUBLE)
+    ' How many bulbs are on: they come on one by one, and go out in the
+    ' opposite order.
+    DIM lit AS DOUBLE = CLAMP(MIN([(bar - FIRST_ON) / (ALL_ON - FIRST_ON), (ALL_OFF - bar) / (ALL_OFF - FIRST_OFF)]) * N_BULBS, 0, N_BULBS)
+    DIM tints AS ARRAY = rig{"bulb_tints"}
+    DIM glass AS ARRAY = []
+    IF lit >= N_BULBS THEN
+        ' all on: every fourth one is brighter, and the pick moves on by one
+        ' bulb with each eighth note
+        DIM eighth AS DOUBLE = bar * 8
+        DIM chase AS DOUBLE = 0.3 * CLAMP(MIN([bar - ALL_ON, FIRST_OFF - bar]) * 2, 0, 1)
+        glass = tints * (1 - chase) + SLICE(rig{"chase"}, 0, INT(eighth) MOD 4) * (chase * (1 + 0.9 * EXP((eighth - INT(eighth)) * -2.2)))
+    ELSE
+        ' the one that has just come on flares
+        DIM ids AS ARRAY = rig{"bulb_ids"}
+        DIM level AS ARRAY = CLAMP(lit - ids, 0, 1) * (1 + 0.9 * EXP(CLAMP(ids - lit, -60, 0) * 0.45)) + 0.03
+        glass = tints * level[rig{"bulb_pick"}]
+    ENDIF
+    SCENE.SET(rig{"bulbs"}, "instancecolors", glass)
+    SCENE.SET(rig{"discs"}, "instancecolors", glass)
+
+    ' The doors: 1 to 23 swing open in a quarter of a bar and overshoot,
+    ' the wings of door 24 tremble, then open slowly.
+    DIM start AS ARRAY = rig{"start"}
+    DIM wing AS ARRAY = rig{"wing"}
+    DIM p AS ARRAY = CLAMP((bar - start) / rig{"span"}, 0, 1)
+    DIM q AS ARRAY = p - 1
+    DIM theta AS ARRAY = rig{"wide"} * ((1 + 2.70158 * q * q * q + 1.70158 * q * q) * (1 - wing) + (1 - (1 - p ^ 1.8) ^ 2) * wing)
+    DIM big_p AS DOUBLE = p[23]
+    DIM shake AS DOUBLE = RADIANS(2.4) * CLAMP((bar - 10) / 2, 0, 1) ^ 1.5 * (1 - CLAMP(big_p * 4, 0, 1))
+    IF shake > 0 THEN theta = theta + wing * shake * (0.5 + 0.5 * SIN(bar * 69.1 + rig{"shake"})) * (0.6 + 0.4 * SIN(bar * 20.7))
+    DIM turned AS DOUBLE = SUM(theta * rig{"salt"})
+    DIM state AS INTEGER = INT(lit + 0.5)
+    IF turned <> rig{"turned"} THEN
+        DIM cos_part AS ARRAY = COS(theta) - 1
+        DIM sin_part AS ARRAY = SIN(theta)
+        DIM cos_names AS ARRAY = rig{"cos_names"}
+        DIM sin_names AS ARRAY = rig{"sin_names"}
+        DIM weights AS MAP = {}
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO N_DOORS - 1
+            IF theta[k] <> 0 THEN
+                weights{cos_names[k]} = cos_part[k]
+                weights{sin_names[k]} = sin_part[k]
+            ENDIF
+        NEXT k
+        SCENE.SET(rig{"fronts"}, "weights", weights)
+        SCENE.SET(rig{"sheets"}, "weights", weights)
+        SCENE.SET(rig{"backs"}, "weights", weights)
+        rig{"turned"} = turned
+    ENDIF
+
+    ' The light of the frame on everything: the veil in front of board and
+    ' wall, and the trimmings in front of the veil.
+    DIM dark AS BOOLEAN = (state < N_BULBS)
+    SCENE.SET(rig{"veil_door"}, "visible", dark ANDALSO theta[23] < 0.05)
+    IF state <> rig{"state"} THEN
+        SCENE.SET(rig{"veil"}, "visible", dark)
+        IF dark THEN
+            DIM veil AS ARRAY = SLICE(rig{"veil_states"}, 0, state)
+            SCENE.SET(rig{"veil_geo"}, "colors", veil)
+            SCENE.SET(rig{"veil_door_geo"}, "colors", veil)
+        ENDIF
+        SCENE.SET(rig{"twigs"}, "instancecolors", SLICE(rig{"twig_states"}, 0, state))
+        SCENE.SET(rig{"bows"}, "instancecolors", SLICE(rig{"bow_states"}, 0, state))
+        SCENE.SET(rig{"snow"}, "instancecolors", SLICE(rig{"snow_states"}, 0, state))
+        DIM share AS DOUBLE = state / N_BULBS
+        SCENE.SET(rig{"wire_mat"}, "color", [30 * share, 60 * share, 40 * share])
+        DIM big_lit AS ARRAY = rig{"big_lit"}
+        DIM lining AS DOUBLE = 255 * big_lit[state]
+        SCENE.SET(rig{"liner_mat"}, "color", [lining, lining, lining])
+        rig{"state"} = state
+    ENDIF
+
+    ' Open doors stand in front of the veil and take the light themselves,
+    ' each by its place; shut ones lie behind the veil and stay as they are.
+    DIM is_open AS ARRAY = (theta > 0.05) * 1
+    DIM n_open AS INTEGER = SUM(is_open)
+    DIM door_state AS INTEGER = N_BULBS
+    IF n_open > 0 THEN door_state = state
+    DIM mixed AS BOOLEAN = (door_state < N_BULBS ANDALSO n_open < N_DOORS)
+    DIM door_key AS DOUBLE = door_state
+    IF mixed THEN door_key = door_state + 1000 * (1 + SUM(is_open * rig{"salt"}))
+    IF door_key <> rig{"door_key"} THEN
+        DIM doors_lit AS ARRAY = rig{"doors_lit"}
+        DIM door_light AS DOUBLE = 255 * doors_lit[door_state]
+        DIM fronts AS ARRAY = SLICE(rig{"fronts_states"}, 0, door_state)
+        DIM sheets AS ARRAY = SLICE(rig{"sheets_states"}, 0, door_state)
+        IF mixed THEN
+            DIM fronts_full AS ARRAY = SLICE(rig{"fronts_states"}, 0, N_BULBS)
+            DIM sheets_full AS ARRAY = SLICE(rig{"sheets_states"}, 0, N_BULBS)
+            fronts = fronts_full + (fronts - fronts_full) * is_open[rig{"fronts_pick"}]
+            sheets = sheets_full + (sheets - sheets_full) * is_open[rig{"sheets_pick"}]
+            door_light = 255
+        ENDIF
+        SCENE.SET(rig{"fronts_geo"}, "colors", fronts)
+        SCENE.SET(rig{"sheets_geo"}, "colors", sheets)
+        SCENE.SET(rig{"back_mat"}, "color", [door_light, door_light, door_light])
+        rig{"door_key"} = door_key
+    ENDIF
+
+    ' The niches light up while their doors open.
+    DIM warm AS ARRAY = TAKE(23, p)
+    DIM niche_sum AS DOUBLE = SUM(warm * TAKE(23, rig{"salt"}))
+    IF niche_sum <> rig{"niche_shown"} THEN
+        warm = warm * warm * (3 - 2 * warm)
+        DIM walls AS ARRAY = rig{"niche_tints"} * warm[rig{"niche_pick"}]
+        SCENE.SET(rig{"niches"}, "instancecolors", walls)
+        SCENE.SET(rig{"niche_glow"}, "instancecolors", walls)
+        rig{"niche_shown"} = niche_sum
+    ENDIF
+
+    ' The objects rock once in two bars and hop on the beat, the even doors
+    ' on one beat and the odd ones on the next.
+    DIM bounce AS DOUBLE = SIN(bar * MATH.PI * 4)
+    SCENE.SET(rig{"objects"}, "weights", {"sway_a": 0.34 * SIN(bar * MATH.PI), "sway_b": 0.34 * COS(bar * MATH.PI), "hop_a": 0.05 * MAX([bounce, 0.0]) ^ 2, "hop_b": 0.05 * MAX([-bounce, 0.0]) ^ 2})
+
+    ' Door 24: light leaks from its edges with the kick while it is shut,
+    ' and its lining glows once it is open.
+    DIM leak AS DOUBLE = CLAMP((bar - 8) * 2, 0, 1) * (0.35 + 0.5 * CLAMP((bar - 8) / 4, 0, 1) + 2.4 * BEAT.KICK(bar)) * (1 - CLAMP(big_p * 5, 0, 1))
+    DIM glow AS DOUBLE = CLAMP(big_p * 3, 0, 1) * (1 + 0.3 * BEAT.KICK(bar))
+    SCENE.SET(rig{"leak"}, "visible", leak > 0)
+    SCENE.SET(rig{"leak_mat"}, "color", [255 * leak, 176 * leak, 84 * leak])
+    SCENE.SET(rig{"aura"}, "visible", glow > 0)
+    SCENE.SET(rig{"aura_mat"}, "color", [220 * glow, 136 * glow, 60 * glow])
+    SCENE.SET(rig{"liner_mat"}, "emissiveintensity", 0.08 * leak + 0.42 * glow)
+ENDSUB

@@ -1,8 +1,9 @@
 ' Door 24 - an Advent calendar whose last door opens into a snowed-in city
 ' of computer parts. The SCENE engine plays it live on the clock of its song.
 '
-' Start it with run.bat or run.sh from this folder: the figure and the score
-' module live in other folders and are found through JDBASIC_PATH.
+' Start it with run.bat or run.sh: they run it from the root of the repository,
+' where its pictures are looked up, and name the folders of the figure and
+' of the score module in JDBASIC_PATH.
 '
 ' FILM_MODE picks what the program does (environment variable, default PREVIEW):
 '   PREVIEW  opens a window and plays the film with its song
@@ -145,8 +146,8 @@ SUB BuildWorld()
     eye = SCENE.CREATE("perspective", {"fov": 30, "near": 0.1, "far": 900, "tonemap": "aces", "antialias": "msaa", "bloom": 0.55, "bloomradius": 0.6, "vignette": 0.3, "halftonerange": 0.62, "halftonesize": 5, "halftonecolor": [70, 40, 110]})
     SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [150, 170, 255], "groundcolor": [60, 60, 96], "intensity": 0.5}))
     SCENE.ADD(world, SCENE.CREATE("directional", {"color": [170, 190, 255], "intensity": 0.55, "position": [6, 10, 8]}))
-    IF FILE.EXISTS("assets/sky.png") THEN
-        SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 420, "widthsegments": 32, "heightsegments": 16}), "material": SCENE.CREATE("basic", {"color": [120, 120, 150], "map": "assets/sky.png", "side": "back"}), "rotation": [0, 90, 0]}))
+    IF FILE.EXISTS("jdb/films/advent/assets/sky.png") THEN
+        SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 420, "widthsegments": 32, "heightsegments": 16}), "material": SCENE.CREATE("basic", {"color": [120, 120, 150], "map": "jdb/films/advent/assets/sky.png", "side": "back"}), "rotation": [0, 90, 0]}))
     ENDIF
 
     Leader(5)
@@ -173,8 +174,8 @@ SUB BuildWorld()
     SCENE.ADD(her_place, SCENE.CREATE("point", {"color": [255, 226, 196], "intensity": 1.1, "distance": 7, "decay": 1, "position": [0.9, 2.3, 2.0]}))
 
     ' The flake that lands on her nose.
-    IF FILE.EXISTS("assets/flake_1.png") THEN
-        nose_flake = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.035, "height": 0.035}), "material": SCENE.CREATE("basic", {"color": [255, 255, 255], "map": SCENE.CREATE("texture", {"file": "assets/flake_1.png", "filter": "nearest"}), "transparent": TRUE, "alphatest": 0.3, "side": "both"}), "visible": FALSE})
+    IF FILE.EXISTS("jdb/films/advent/assets/flake_1.png") THEN
+        nose_flake = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.035, "height": 0.035}), "material": SCENE.CREATE("basic", {"color": [255, 255, 255], "map": SCENE.CREATE("texture", {"file": "jdb/films/advent/assets/flake_1.png", "filter": "nearest"}), "transparent": TRUE, "alphatest": 0.3, "side": "both"}), "visible": FALSE})
         SCENE.ADD(world, nose_flake)
     ENDIF
     Leader(1)
@@ -492,7 +493,7 @@ ENDSUB
 IF run_mode$ = "STILLS" THEN
     BuildWorld()
     PRINT "world built after "; TICK() - load_started; " ms"
-    MKDIR "stills"
+    MKDIR "jdb/films/advent/stills"
     DIM wanted$ AS STRING = default_bars$
     IF GETENV$("FILM_BARS") <> "" THEN wanted$ = GETENV$("FILM_BARS")
     DIM still_bars AS ARRAY = SPLIT(wanted$, ",")
@@ -508,7 +509,7 @@ IF run_mode$ = "STILLS" THEN
         DIM took AS DOUBLE = TICK() - began
         spent = spent + took
         IF took > worst THEN worst = took
-        SCENE.SNAPSHOT(world, eye, "stills/bar" + FORMAT$("{:05.2f}", still_bar) + ".png", view_w, view_h)
+        SCENE.SNAPSHOT(world, eye, "jdb/films/advent/stills/bar" + FORMAT$("{:05.2f}", still_bar) + ".png", view_w, view_h)
         NoteStats()
     NEXT still_k
     PrintStats()

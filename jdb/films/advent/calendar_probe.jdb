@@ -1,0 +1,169 @@
+' calendar_probe.jdb - stills and numbers of the calendar, without a window.
+'
+'   jdBasic jdb/films/advent/calendar_probe.jdb [stills|numbers|all]   (from the repository root)
+'
+' Writes into tmp/advent/calendar/. Any other argument takes only the stills
+' at the end: the calendar alone, labels, the street side, the film's lights.
+OPTION "EXPLICIT"
+IMPORT BEAT
+IMPORT CALENDAR
+
+DIM out$ AS STRING = "tmp/advent/calendar/"
+DIM cli AS ARRAY = OS.ARGS()
+DIM what$ AS STRING = "all"
+IF LEN(cli) > 1 THEN what$ = cli[1]
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [5, 6, 14]})
+DIM sky_light AS INTEGER = SCENE.CREATE("hemisphere", {"color": [150, 165, 215], "groundcolor": [70, 60, 90], "intensity": 0.5})
+SCENE.ADD(world, sky_light)
+DIM key_light AS INTEGER = SCENE.CREATE("directional", {"position": [6, 34, 80], "target": [0, 22, 30], "color": [255, 236, 208], "intensity": 0.75})
+SCENE.ADD(world, key_light)
+
+' Something far behind the wall, so that the hole of door 24 shows as one.
+DIM far_side AS INTEGER = SCENE.CREATE("group")
+SCENE.ADD(world, far_side)
+SCENE.ADD(far_side, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 300, "height": 200}), "material": SCENE.CREATE("basic", {"color": [60, 40, 110]}), "position": [0, 0, -60]}))
+DIM k AS INTEGER = 0
+FOR k = 0 TO 40
+    SCENE.ADD(far_side, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "material": SCENE.CREATE("basic", {"color": [520, 380, 160]}), "position": [(k MOD 9 - 4) * 5, (k MOD 5) * 1.4, -4 - k * 1.3], "scale": [0.8, 0.8, 0.8]}))
+NEXT k
+
+DIM t0 AS DOUBLE = TICK()
+DIM rig AS MAP = CALENDAR.BUILD(world)
+PRINT "build ms: "; TICK() - t0
+SCENE.SET(rig{"root"}, "position", [0, 16, 30])
+
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 30, "near": 0.1, "far": 600, "tonemap": "aces", "antialias": "msaa", "bloom": 0.55, "bloomthreshold": 1, "bloomradius": 0.6})
+
+SUB Shot(title$ AS STRING, bar AS DOUBLE, from AS ARRAY, toward AS ARRAY, fov AS DOUBLE, roll AS DOUBLE, w AS INTEGER, h AS INTEGER)
+    CALENDAR.FRAME(rig, bar)
+    SCENE.SET(eye, "fov", fov)
+    SCENE.SET(eye, "position", from)
+    SCENE.SET(eye, "lookat", toward)
+    IF roll <> 0 THEN
+        DIM turn AS ARRAY = SCENE.GET(eye, "rotation")
+        SCENE.SET(eye, "rotation", [turn[0], turn[1], turn[2] + roll])
+    ENDIF
+    SCENE.SNAPSHOT(world, eye, out$ + title$ + ".png", w, h)
+    DIM stats AS MAP = SCENE.STATS()
+    PRINT title$; "  calls "; stats{"draw_calls"}; "  triangles "; stats{"triangles"}; "  warnings "; LEN(stats{"warnings"})
+    IF LEN(stats{"warnings"}) > 0 THEN PRINT stats{"warnings"}
+ENDSUB
+
+SUB Wide(bar AS DOUBLE)
+    Shot("wide_" + RIGHT$("0000" + STR$(INT(bar * 10 + 0.5)), 4), bar, [0, 22, 62], [0, 22, 30], 30, 0, 960, 540)
+ENDSUB
+
+' The glide along the doors from the top left to the bottom right over the
+' bars 4 to 8, 3 m in front.
+SUB Glide(bar AS DOUBLE, w AS INTEGER, h AS INTEGER, title$ AS STRING)
+    DIM share AS DOUBLE = (bar - 4) / 4
+    DIM x AS DOUBLE = -6.5 + 13 * share
+    DIM y AS DOUBLE = 16 + 10.2 - 8.2 * share
+    Shot(title$, bar, [x, y, 33], [x + 0.5, y - 0.3, 30], 38, 8, w, h)
+ENDSUB
+
+SUB Door(bar AS DOUBLE)
+    Shot("door_" + RIGHT$("0000" + STR$(INT(bar * 10 + 0.5)), 4), bar, [0, 18.4, 40], [0, 18.4, 30], 34, 0, 960, 540)
+ENDSUB
+
+IF what$ = "stills" ORELSE what$ = "all" THEN
+    DIM bars AS ARRAY = [0.5, 2.0, 3.8, 6.0, 8.0, 11.0, 13.0, 15.0, 77.5, 79.5]
+    DIM b AS DOUBLE = 0.0
+    FOR EACH b IN bars
+        Wide(b)
+    NEXT b
+    Glide(5.0, 960, 540, "glide_0050")
+    Glide(6.5, 960, 540, "glide_0065")
+    FOR EACH b IN [9.0, 11.5, 13.5, 15.0]
+        Door(b)
+    NEXT b
+    Shot("behind_0150", 15.0, [0.4, 18.3, 26.5], [0, 18.6, 40], 62, 0, 960, 540)
+    Shot("behind_low_0150", 15.0, [-1.6, 17.0, 28.2], [1.5, 19.2, 31], 70, 0, 960, 540)
+    Shot("door_side_0150", 15.0, [3.2, 19.2, 34], [0, 18.4, 30], 40, 0, 960, 540)
+    Shot("side_0150", 15.0, [14, 20, 44], [0, 21, 30], 40, 0, 960, 540)
+    Shot("wide_0080_1080", 8.0, [0, 22, 62], [0, 22, 30], 30, 0, 1920, 1080)
+    Glide(6.5, 1920, 1080, "glide_0065_1080")
+
+    ' The same bar after other bars must give the same file.
+    Wide(6.0)
+    SCENE.SNAPSHOT(world, eye, out$ + "again_0060.png", 960, 540)
+    Wide(79.0)
+    Wide(6.0)
+    PRINT "bar 6 again: "; SCENE.COMPARE(out$ + "again_0060.png", out$ + "wide_0060.png"){"same"}
+ENDIF
+
+IF what$ = "numbers" ORELSE what$ = "all" THEN
+    ' The time of FRAME over stretches of the film, each bar in 60 steps.
+    DIM spans AS ARRAY = [0.0, 3.5, 3.5, 4.0, 4.0, 8.0, 8.0, 10.0, 10.0, 14.5, 14.5, 72.0, 72.0, 76.0, 76.0, 80.0]
+    DIM s AS INTEGER = 0
+    FOR s = 0 TO LEN(spans) / 2 - 1
+        DIM n AS INTEGER = INT((spans[s * 2 + 1] - spans[s * 2]) * 60)
+        DIM worst AS DOUBLE = 0.0
+        DIM begun AS DOUBLE = TICK()
+        DIM i AS INTEGER = 0
+        FOR i = 0 TO n - 1
+            DIM one AS DOUBLE = TICK()
+            CALENDAR.FRAME(rig, spans[s * 2] + i / 60)
+            worst = MAX([worst, TICK() - one])
+        NEXT i
+        PRINT "FRAME bars "; spans[s * 2]; " to "; spans[s * 2 + 1]; ": mean "; ROUND((TICK() - begun) / n, 3); " ms, worst "; ROUND(worst, 3); " ms"
+    NEXT s
+
+    ' The layout: no door outside the board or over another, door 24 in place.
+    DIM boxes AS ARRAY = []
+    DIM d AS INTEGER = 0
+    DIM bad AS INTEGER = 0
+    FOR d = 1 TO 24
+        DIM at AS ARRAY = CALENDAR.DOOR_AT(rig, d)
+        IF ABS(at[0]) > 9 ORELSE at[1] < 0 ORELSE at[1] > 12 THEN bad = bad + 1
+    NEXT d
+    PRINT "door 24 at "; CALENDAR.DOOR_AT(rig, 24); ", doors off the board: "; bad
+ENDIF
+
+' The numbers of the calendar alone, all doors open, seen whole.
+SCENE.SET(far_side, "visible", FALSE)
+Shot("alone_0150", 15.0, [0, 22, 62], [0, 22, 30], 30, 0, 960, 540)
+Shot("alone_0020", 2.0, [0, 22, 62], [0, 22, 30], 30, 0, 960, 540)
+
+' A door opened ahead of its time: door 5 from bar 1.
+CALENDAR.OPEN_EARLY(rig, 5, 1.0)
+SCENE.SET(far_side, "visible", TRUE)
+Shot("early_0020", 2.0, [0, 22, 62], [0, 22, 30], 30, 0, 960, 540)
+
+' Labels from 3 m at 1920x1080: doors shut, then open.
+Shot("label_0038_1080", 3.8, [-2.2, 24.6, 33], [-2.2, 24.6, 30], 38, 0, 1920, 1080)
+Shot("label_0070_1080", 7.0, [-2.2, 24.6, 33], [-2.2, 24.6, 30], 38, 0, 1920, 1080)
+
+' Door 24 on a kick, and the calendar from the street.
+Shot("door_0200", 20.0, [0, 18.4, 40], [0, 18.4, 30], 34, 0, 960, 540)
+Shot("street_0150", 15.0, [0, 6, -10], [0, 18.4, 30], 40, 0, 960, 540)
+Shot("street_0795", 79.5, [0, 6, -10], [0, 18.4, 30], 40, 0, 960, 540)
+
+' A door on the dark side opened ahead of its time.
+CALENDAR.OPEN_EARLY(rig, 21, 0.3)
+Shot("early_0006", 0.6, [0, 22, 62], [0, 22, 30], 30, 0, 960, 540)
+
+' Under the lights of the film.
+SCENE.SET(sky_light, "color", [150, 170, 255])
+SCENE.SET(sky_light, "groundcolor", [60, 60, 96])
+SCENE.SET(key_light, "color", [170, 190, 255])
+SCENE.SET(key_light, "intensity", 0.55)
+SCENE.SET(key_light, "position", [6, 10, 8])
+SCENE.SET(key_light, "target", [0, 0, 0])
+Shot("film_wide_0080", 8.0, [0, 22, 62], [0, 22, 30], 30, 0, 960, 540)
+Shot("film_door_0150", 15.0, [0, 18.4, 40], [0, 18.4, 30], 34, 0, 960, 540)
+Shot("film_glide_0065", 6.5, [-3, 23.2, 33], [-2.4, 23.4, 30], 38, 6, 960, 540)
+
+' The calendar alone: calls at the bars that show the most, then jumps.
+SCENE.SET(far_side, "visible", FALSE)
+Shot("alone_0090", 9.0, [0, 22, 62], [0, 22, 30], 30, 0, 960, 540)
+Shot("alone_0125", 12.5, [0, 22, 62], [0, 22, 30], 30, 0, 960, 540)
+Shot("alone_0780", 78.0, [0, 22, 62], [0, 22, 30], 30, 0, 960, 540)
+DIM jumps AS ARRAY = [2.0, 78.0, 6.0, 13.0, 0.5, 40.0, 79.0, 9.0]
+DIM j AS INTEGER = 0
+FOR j = 0 TO LEN(jumps) - 1
+    DIM before AS DOUBLE = TICK()
+    CALENDAR.FRAME(rig, jumps[j])
+    PRINT "jump to bar "; jumps[j]; ": "; ROUND(TICK() - before, 3); " ms"
+NEXT j
