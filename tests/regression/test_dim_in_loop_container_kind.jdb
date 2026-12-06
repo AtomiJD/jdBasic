@@ -1,0 +1,49 @@
+' A map declared with DIM inside a loop of the main program and assigned
+' again inside an inner loop is read with its new value by the inner
+' loop's condition, compiled as interpreted. The guard keeps a wrong read
+' from looping forever.
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what$
+    ENDIF
+ENDSUB
+
+DIM maps AS DOUBLE = CHAN.OPEN(8)
+CHAN.SEND maps, {"topic": "a"}
+CHAN.SEND maps, {"topic": "b"}
+CHAN.SEND maps, {"topic": "c"}
+DIM seen$ AS STRING = ""
+DIM rounds AS INTEGER = 0
+DIM steps AS INTEGER = 0
+DO WHILE rounds < 2
+    rounds = rounds + 1
+    DIM msg AS MAP = CHAN.RECV(maps, 50)
+    DO WHILE NOT CHAN.IS_TIMEOUT(msg) ANDALSO steps < 10
+        steps = steps + 1
+        DIM topic$ AS STRING = msg{"topic"}
+        seen$ = seen$ + topic$
+        msg = CHAN.TRY_RECV(maps)
+    LOOP
+LOOP
+Check(seen$ = "abc", "every map is read once: " + seen$)
+Check(steps = 3, "the inner loop ends on the timeout after 3 steps, not at the guard: " + STR$(steps))
+
+' The same with an IF around the DIM.
+CHAN.SEND maps, {"topic": "d"}
+DIM count AS INTEGER = 0
+IF TRUE THEN
+    DIM again AS MAP = CHAN.RECV(maps, 50)
+    DO WHILE NOT CHAN.IS_TIMEOUT(again) ANDALSO count < 10
+        count = count + 1
+        again = CHAN.TRY_RECV(maps)
+    LOOP
+ENDIF
+Check(count = 1, "inside an IF the loop ends after one map: " + STR$(count))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"

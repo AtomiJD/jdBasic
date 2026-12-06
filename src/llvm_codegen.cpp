@@ -6708,6 +6708,28 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                 table_globals.insert(s->var_name);
             }
     }
+    // A DIM inside a loop or branch of the main program declares a global as
+    // well; its container kind must be known before the statements around
+    // it are compiled, or a later assignment changes how the slot is read.
+    {
+        std::function<void(const Stmt*)> nested = [&](const Stmt* s) {
+            if (!s || s->kind == StmtKind::SUB || s->kind == StmtKind::FUNCTION ||
+                s->kind == StmtKind::TYPE_DECL) return;
+            if (s->kind == StmtKind::DIM && names_no_type(*s) && !s->declares_variant &&
+                (s->var_type == VarType::ARRAY || s->var_type == VarType::OBJECT) &&
+                !declared_container_globals.count(s->var_name))
+                declared_container_globals[s->var_name] =
+                    s->var_type == VarType::ARRAY ? JD_TAG_ARR : JD_TAG_NATIVE_MAP;
+            for (auto& b : s->body) nested(b.get());
+            for (auto& b : s->catch_body()) nested(b.get());
+            for (auto& b : s->finally_body()) nested(b.get());
+            for (auto& br : s->branches)
+                for (auto& bs : br.body) nested(bs.get());
+        };
+        for (auto& stmt : program)
+            if (stmt && stmt->kind != StmtKind::DIM)
+                nested(stmt.get());
+    }
     for (auto& stmt : program) {
         if (stmt && stmt->kind == StmtKind::DIM && (stmt->label.empty() || stmt->label == "__EXPORT__") &&
             (stmt->var_type == VarType::BYTE || stmt->var_type == VarType::INT16 ||
