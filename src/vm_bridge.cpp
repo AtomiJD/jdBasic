@@ -1438,6 +1438,37 @@ JDRT_API void* jdrt_handle_to_map(JdRT handle, int64_t val_handle) {
     }, [] { return nullptr; });
 }
 
+// A VM value as native containers all the way down: an array, or a map when
+// mode has bit 0. Any other kind gives an empty container of that kind; with
+// bit 1 (a variable declared AS ARRAY or AS MAP) a kind other than NONE also
+// sets a Type mismatch. With bit 2 the value is the fresh answer of a builtin
+// (a positive key nothing else knows) and is released once it is converted.
+JDRT_API void* jdrt_handle_to_container(JdRT handle, int64_t val_handle, int32_t mode) {
+    bool want_map = (mode & 1) != 0;
+    return bridge_guard(handle, [&]() -> void* {
+        auto* rt = resolve_rt(handle);
+        auto it = rt->value_store.find(val_handle);
+        ValueType want = want_map ? ValueType::OBJECT : ValueType::ARRAY;
+        void* built = nullptr;
+        if (it != rt->value_store.end() && it->second.type == want) {
+            built = want_map ? (void*)value_to_jdbmap(it->second)
+                             : (void*)value_to_jdbarray(it->second);
+        } else {
+            if ((mode & 2) && it != rt->value_store.end() && it->second.type != ValueType::NONE)
+                rt->last_error = std::string("Type mismatch: the variable is AS ") +
+                                 (want_map ? "MAP" : "ARRAY") + ", the value is not one";
+            built = want_map ? (void*)new_jdbmap(1) : (void*)value_to_jdbarray(Value());
+        }
+        if ((mode & 4) && val_handle > 0 && it != rt->value_store.end()) {
+            // The value leaves the map before it is destroyed: a TYPE's
+            // DISPOSE may reach the bridge.
+            Value gone = std::move(it->second);
+            rt->value_store.erase(it);
+        }
+        return built;
+    }, [] { return nullptr; });
+}
+
 JDRT_API int64_t jdrt_map_to_handle(JdRT handle, void* m_ptr) {
     return bridge_guard(handle, [&]() -> int64_t {
         auto* rt = resolve_rt(handle);

@@ -5378,6 +5378,42 @@ extern "C" void* jdb_rc_new_map_tree(void* p) {
     return p;
 }
 
+// A container the bridge built from a whole VM tree (an array or a map
+// stored into a variable declared AS ARRAY or AS MAP): it and every array
+// and map nested in it are counted, each nested one as held by the
+// container it sits in, so freeing the outer one frees them all unless
+// something else counts one of them.
+extern "C" void* jdb_rc_new_tree(void* p, int32_t kind) {
+    if (!p || !rc_ready() || rc_find((uintptr_t)p)) return p;
+    jdb_rc_new(p, kind);
+    std::vector<std::pair<void*, int32_t>> todo{ { p, kind } };
+    auto visit = [&](void* parent, double cell, int32_t child_kind) {
+        union { double d; int64_t i; } u; u.d = cell;
+        if ((uintptr_t)u.i < 4096 || rc_find((uintptr_t)u.i)) return;
+        jdb_rc_new((void*)(intptr_t)u.i, child_kind);
+        jdb_rc_adopt((int64_t)(intptr_t)parent, u.i);
+        todo.push_back({ (void*)(intptr_t)u.i, child_kind });
+    };
+    while (!todo.empty()) {
+        auto [c, k] = todo.back();
+        todo.pop_back();
+        if (k == JD_TAG_NATIVE_MAP) {
+            JdbMap* m = (JdbMap*)c;
+            for (int64_t i = 0; i < m->count; i++)
+                if (m->tags[i] == JD_TAG_NATIVE_MAP || m->tags[i] == JD_TAG_ARR)
+                    visit(m, m->values[i], m->tags[i]);
+            continue;
+        }
+        JdbArray* a = (JdbArray*)c;
+        if (!a->data || (!arr_tagged(a) && !arr_all_rows(a))) continue;
+        for (int64_t i = 0; i < a->length; i++) {
+            int ck = cell_kind(a, i);
+            if (ck == JD_TAG_NATIVE_MAP || ck == JD_TAG_ARR) visit(a, a->data[i], ck);
+        }
+    }
+    return p;
+}
+
 // A fresh array that escapes uncounted (into a builtin that keeps it, a
 // cell of a holder that counts nothing): it is never freed, so the maps and
 // rows it shares with another array are kept for good as well, instead of

@@ -740,6 +740,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_rc_new_rows", "__rc_new_rows", i8_ptr_type, {i8_ptr_type}, -1);
     reg("jdb_rc_new_flat", "__rc_new_flat", i8_ptr_type, {i8_ptr_type}, -1);
     reg("jdb_rc_new_map_tree", "__rc_new_map_tree", i8_ptr_type, {i8_ptr_type}, -1);
+    reg("jdb_rc_new_tree", "__rc_new_tree", i8_ptr_type, {i8_ptr_type, i32_type}, -1);
     reg("jdb_rc_pin_cells", "__rc_pin_cells", void_type, {i8_ptr_type}, -1);
     reg("jdb_rc_pin",     "__rc_pin",     void_type, {i64_type}, -1);
     reg("jdb_rc_own_cells", "__rc_own_cells", void_type, {i64_type}, -1);
@@ -1088,6 +1089,8 @@ void LLVMCodegen::declare_runtime_functions() {
         {i8_ptr_type, i8_ptr_type}, -1);
     reg("jdrt_handle_to_map", "__jdrt_handle_to_map", i8_ptr_type,
         {i8_ptr_type, i64_type}, JD_TAG_NATIVE_MAP);
+    reg("jdrt_handle_to_container", "__jdrt_handle_to_container", i8_ptr_type,
+        {i8_ptr_type, i64_type, i32_type}, -1);
     reg("jdrt_map_to_handle", "__jdrt_map_to_handle", i64_type,
         {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
     // ASYNC FUNC dispatch - handle, fn ptr, args ptr (f64*), nargs (i32),
@@ -6677,6 +6680,7 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
     std::unordered_set<std::string> udt_var_names;
     declared_number_globals.clear();
     declared_date_globals.clear();
+    declared_container_globals.clear();
     // A global DIMmed to a table is an array of rows for the FUNCs and SUBs
     // too, which are compiled before its DIM; codegen_function takes the
     // mark off again for its own parameters and locals of the same name.
@@ -6711,6 +6715,10 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
              stmt->var_type == VarType::FLOAT16 || stmt->var_type == VarType::FLOAT32 ||
              stmt->var_type == VarType::FLOAT64))
             declared_number_globals.insert(stmt->var_name);
+        if (stmt && stmt->kind == StmtKind::DIM && names_no_type(*stmt) && !stmt->declares_variant &&
+            (stmt->var_type == VarType::ARRAY || stmt->var_type == VarType::OBJECT))
+            declared_container_globals[stmt->var_name] =
+                stmt->var_type == VarType::ARRAY ? JD_TAG_ARR : JD_TAG_NATIVE_MAP;
         if (stmt && stmt->kind == StmtKind::DIM && stmt_declares_date(*stmt))
             declared_date_globals.insert(stmt->var_name);
         if (stmt && stmt->kind == StmtKind::DIM && !stmt->label.empty() &&
@@ -7154,6 +7162,10 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                 else if (stmt->kind == StmtKind::DIM && stmt->var_type == VarType::ARRAY &&
                          names_no_type(*stmt) && !stmt->expr)
                     tag = JD_TAG_ARR;   // bare `DIM g AS ARRAY`: codegen_dim makes it []
+                else if (stmt->kind == StmtKind::DIM && stmt->var_type == VarType::ARRAY &&
+                         names_no_type(*stmt) && !stmt->declares_variant &&
+                         infer_tag(stmt->expr.get()) == JD_TAG_VM_HANDLE)
+                    tag = JD_TAG_ARR;   // codegen_dim makes the VM value a native array
                 else if (stmt->kind == StmtKind::DIM && stmt->label.size() == 4 &&
                          toupper((unsigned char)stmt->label[0]) == 'D' &&
                          toupper((unsigned char)stmt->label[1]) == 'A' &&
@@ -7412,7 +7424,23 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
                     container_from_vm = uit != user_functions.end() &&
                                         uit->second.return_tag == JD_TAG_VM_HANDLE;
                 }
+                // `DIM x AS ARRAY|MAP = <call answering a VM value>`, or such a
+                // call assigned to a global declared so: the value becomes a
+                // native container, so the slot keeps its kind.
+                bool container_decl = s->kind == StmtKind::DIM
+                    ? names_no_type(*s) && !s->declares_variant &&
+                      (s->var_type == VarType::ARRAY || s->var_type == VarType::OBJECT)
+                    : declared_container_globals.count(s->var_name) > 0;
+                bool made_native = false;
+                if (container_decl && s->expr->kind == ExprKind::CALL) {
+                    auto uit = user_functions.find(s->expr->func_name);
+                    made_native = uit != user_functions.end()
+                        ? uit->second.return_tag == JD_TAG_VM_HANDLE
+                        : is_handle_returner(s->expr->func_name);
+                }
+                if (made_native) container_from_vm = false;
                 if (g && !declared_string && !declared_number && g->tag != JD_TAG_RUNTIME &&
+                    !made_native &&
                     (by_arith || container_from_vm || may_be_rtag(s->expr.get()))) {
                     g->tag = JD_TAG_RUNTIME;
                     if (!g->runtime_tag_alloca) {
@@ -8934,6 +8962,8 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     current_untyped_params.clear();
     current_date_params.clear();
     current_udt_locals.clear();
+    auto saved_container_locals = std::move(declared_container_locals);
+    declared_container_locals.clear();
     for (auto& pn : stmt.params()) {
         current_param_names.insert(pn.name);
         if (pn.type_name.empty()) current_untyped_params.insert(pn.name);
@@ -9320,6 +9350,7 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     current_param_names = std::move(saved_param_names);
     current_untyped_params = std::move(saved_untyped_params);
     current_date_params = std::move(saved_date_params);
+    declared_container_locals = std::move(saved_container_locals);
     current_udt_locals = std::move(saved_udt_locals);
     orphan_loop_slots = std::move(saved_orphan_loop_slots);
     copy_param_returns = saved_copy_param_returns;
@@ -9496,12 +9527,13 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
             auto uf = user_functions.find(current_fn_name);
             bool arr_fn = ret_ty == i8_ptr_type && uf != user_functions.end() &&
                           uf->second.return_tag == JD_TAG_ARR;
-            auto* conv = get_runtime_func("__jdrt_handle_to_hof_array");
+            auto* conv = get_runtime_func("__jdrt_handle_to_container");
             if (arr_fn && conv && rv.tag == JD_TAG_VM_HANDLE) {
                 LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
                 LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
-                LLVMValueRef a[] = { rt, rv.val };
-                LLVMValueRef out = LLVMBuildCall2(builder, conv->fn_type, conv->fn, a, 2, "ret_vmarr");
+                LLVMValueRef a[] = { rt, rv.val, LLVMConstInt(i32_type, 0, 0) };
+                LLVMValueRef out = LLVMBuildCall2(builder, conv->fn_type, conv->fn, a, 3, "ret_vmarr");
+                out = rc_tree_born(out, JD_TAG_ARR);
                 walks.now(); emit_fn_return(out);
                 return;
             }
@@ -9515,8 +9547,9 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                 LLVMPositionBuilderAtEnd(builder, bb_vmh);
                 LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
                 LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
-                LLVMValueRef a[] = { rt, rv.val };
-                LLVMValueRef from_vm = LLVMBuildCall2(builder, conv->fn_type, conv->fn, a, 2, "ret_vmarr");
+                LLVMValueRef a[] = { rt, rv.val, LLVMConstInt(i32_type, 0, 0) };
+                LLVMValueRef from_vm = LLVMBuildCall2(builder, conv->fn_type, conv->fn, a, 3, "ret_vmarr");
+                from_vm = rc_tree_born(from_vm, JD_TAG_ARR);
                 LLVMBasicBlockRef bb_vmh_end = LLVMGetInsertBlock(builder);
                 LLVMBuildBr(builder, bb_j);
                 LLVMPositionBuilderAtEnd(builder, bb_other);
@@ -10600,10 +10633,28 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
                 rhs = codegen_expr(*stmt.expr);
             }
         } else {
+            // A variable declared AS INTEGER takes a whole number read by key
+            // with all its 64 bits, as its DIM does.
+            const Expr* saved_whole = m_whole_dim_expr;
+            VarInfo* tv = lookup_var(stmt.var_name);
+            if (tv && tv->tag == JD_TAG_I64 && stmt.expr->kind == ExprKind::INDEX &&
+                (declared_type_vars.count(stmt.var_name) || declared_number_globals.count(stmt.var_name)))
+                m_whole_dim_expr = stmt.expr.get();
             rhs = codegen_expr(*stmt.expr);
+            m_whole_dim_expr = saved_whole;
         }
     }
     if (stmt.expr && stmt.var_name.find('.') == std::string::npos) copy_field_text(*stmt.expr, rhs);
+    // A VM value assigned to a variable declared AS ARRAY or AS MAP becomes a
+    // native container, as it does in the variable's DIM.
+    if (rhs.tag == JD_TAG_VM_HANDLE && stmt.kind != StmtKind::DIM &&
+        stmt.var_name.find('.') == std::string::npos) {
+        int dk = declared_container_kind(stmt.var_name);
+        if (dk) {
+            rhs = vm_handle_into_container(rhs, dk == JD_TAG_NATIVE_MAP, stmt.expr.get());
+            if (dk == JD_TAG_ARR) mixed_array_vars.insert(stmt.var_name);
+        }
+    }
     if (stmt.var_name.find('.') == std::string::npos)
         adopt_if_vm_handle(stmt.var_name, rhs,
                            stmt.kind == StmtKind::DIM && scopes.size() > 1);
@@ -10934,8 +10985,14 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         // direction (DOUBLE → INTEGER) IS lossy and stays flagged.
         bool int_to_double_widen =
             (jd_is_f64_tag(vi->tag) && rhs.tag == JD_TAG_I64);
+        // A value read by key out of a map keeps its kind in the map, whether
+        // the map is native or the VM's; it is read out into the slot's kind
+        // the way a runtime-tagged value is.
+        bool key_read = stmt.expr && stmt.expr->kind == ExprKind::INDEX && stmt.expr->right &&
+                        stmt.expr->right->kind == ExprKind::LITERAL_STRING &&
+                        jd_is_f64_tag(rhs.tag) && vi->tag == JD_TAG_I64;
         if (is_strict_here(stmt.source_file()) && stmt.kind == StmtKind::ASSIGN &&
-            vi->tag != rhs.tag && !bool_int_pair && !int_to_double_widen &&
+            vi->tag != rhs.tag && !bool_int_pair && !int_to_double_widen && !key_read &&
             // Pointer-typed slot can legitimately be retagged (e.g. a MAP
             // var that later gets a JSON.PARSE$ handle assigned). The bit-
             // pun-shaped mismatches are between numeric / string / number-
@@ -11250,9 +11307,51 @@ LLVMCodegen::TypedValue LLVMCodegen::vm_handle_into_kind(TypedValue rhs, VarType
     return { iv, JD_TAG_I64 };
 }
 
+// A VM value stored into a variable declared AS ARRAY or AS MAP becomes a
+// native container the variable owns, built once from the whole tree, so the
+// variable and every parameter it is handed to share one container.
+LLVMCodegen::TypedValue LLVMCodegen::vm_handle_into_container(const TypedValue& rhs, bool is_map,
+                                                                const Expr* src) {
+    auto* conv = get_runtime_func("__jdrt_handle_to_container");
+    LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
+    if (!conv || !hg) return rhs;
+    LLVMValueRef bits = rhs.val;
+    if (LLVMTypeOf(bits) == f64_type) bits = LLVMBuildBitCast(builder, bits, i64_type, "vhc_bits");
+    // The answer of a builtin called right here is a value nothing else
+    // knows, and goes once it is converted. A user FUNC may answer its
+    // parameter, which is the caller's value.
+    bool fresh = src && src->kind == ExprKind::CALL && !user_functions.count(src->func_name) &&
+                 !lookup_var(src->func_name);
+    int mode = (is_map ? 1 : 0) | 2 | (fresh ? 4 : 0);
+    LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
+    LLVMValueRef a[] = { rt, bits, LLVMConstInt(i32_type, mode, 0) };
+    LLVMValueRef p = LLVMBuildCall2(builder, conv->fn_type, conv->fn, a, 3, "vhc");
+    int kind = is_map ? JD_TAG_NATIVE_MAP : JD_TAG_ARR;
+    p = rc_tree_born(p, kind);
+    m_raise_pending = true;
+    return { p, kind };
+}
+
+int LLVMCodegen::declared_container_kind(const std::string& name) {
+    VarInfo* vi = lookup_var(name);
+    if (!vi) return 0;
+    bool global = !scopes.empty() && scopes[0].vars.count(name) && &scopes[0].vars.at(name) == vi;
+    const auto& kinds = global ? declared_container_globals : declared_container_locals;
+    auto it = kinds.find(name);
+    return it == kinds.end() ? 0 : it->second;
+}
+
 void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     if (stmt.var_type != VarType::NONE && stmt.var_type != VarType::ANY && !stmt.var_name.empty())
         declared_type_vars.insert(stmt.var_name);
+    if (scopes.size() > 1 && !stmt.var_name.empty()) {
+        if (names_no_type(stmt) && !stmt.declares_variant &&
+            (stmt.var_type == VarType::ARRAY || stmt.var_type == VarType::OBJECT))
+            declared_container_locals[stmt.var_name] =
+                stmt.var_type == VarType::ARRAY ? JD_TAG_ARR : JD_TAG_NATIVE_MAP;
+        else
+            declared_container_locals.erase(stmt.var_name);
+    }
     struct Declaring {
         std::string& slot;
         std::string saved;
@@ -12114,6 +12213,13 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         }
     }
     if (stmt.expr) copy_field_text(*stmt.expr, rhs);
+    if (rhs.tag == JD_TAG_VM_HANDLE && !stmt.declares_variant &&
+        (stmt.label.empty() || stmt.label == "__EXPORT__") &&
+        (stmt.var_type == VarType::ARRAY || stmt.var_type == VarType::OBJECT)) {
+        rhs = vm_handle_into_container(rhs, stmt.var_type == VarType::OBJECT, stmt.expr.get());
+        // Its cells are of any kind; every read asks the cell.
+        if (stmt.var_type == VarType::ARRAY) mixed_array_vars.insert(stmt.var_name);
+    }
     adopt_if_vm_handle(stmt.var_name, rhs, scopes.size() > 1);
     // A date into a text variable is its date and time text, as STR$ gives it.
     if (rhs.tag == JD_TAG_DATE && dim_leaf_hint == JD_TAG_STR) {
@@ -13741,8 +13847,13 @@ void LLVMCodegen::runtime_type_loop_vars(const Stmt& loop) {
             s.expr && s.index_chain.empty() && s.var_type == VarType::NONE &&
             s.var_name.back() != '$') {
             VarInfo* vi = lookup_var(s.var_name);
+            // A global DIMmed AS a number keeps that kind even when a FUNC
+            // or SUB is compiled before its DIM.
+            bool declared_number_global = vi && declared_number_globals.count(s.var_name) &&
+                !scopes.empty() && scopes[0].vars.count(s.var_name) &&
+                &scopes[0].vars.at(s.var_name) == vi;
             if (vi && (vi->tag == JD_TAG_I64 || vi->tag == JD_TAG_F64) &&
-                !current_param_names.count(s.var_name) &&
+                !current_param_names.count(s.var_name) && !declared_number_global &&
                 !declared_type_vars.count(s.var_name) && runtime_kind(*s.expr)) {
                 int prior = vi->tag;
                 bool is_global = !scopes.empty() && scopes[0].vars.count(s.var_name) &&
@@ -13957,6 +14068,15 @@ LLVMValueRef LLVMCodegen::rc_bits(LLVMValueRef v) {
 }
 
 // rows: the container is a matrix the runtime built, whose rows it owns.
+// A container built from a whole VM tree, counted with every array and map
+// nested in it.
+LLVMValueRef LLVMCodegen::rc_tree_born(LLVMValueRef p, int kind) {
+    if (!rc_on || rc_escape) return p;
+    auto& tree = runtime_funcs["__rc_new_tree"];
+    LLVMValueRef ta[] = { p, LLVMConstInt(i32_type, kind, 0) };
+    return LLVMBuildCall2(builder, tree.fn_type, tree.fn, ta, 2, "rc_new_tree");
+}
+
 LLVMValueRef LLVMCodegen::rc_born(LLVMValueRef p, int kind, bool rows) {
     if (!rc_on || rc_escape) return p;
     if (rows && kind == JD_TAG_ARR) {
@@ -16758,6 +16878,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                         LLVMValueRef tv_tag = LLVMBuildCall2(builder, gtag.fn_type,
                             gtag.fn, targs, 5, "tv7tag");
                         LLVMValueRef tv_val = LLVMBuildLoad2(builder, i64_type, out, "tv7val");
+                        // A key on a number, truth value, date or NONE raises.
+                        m_raise_pending = true;
                         return { tv_val, JD_TAG_RUNTIME, tv_tag };
                     });
                     // A text the step before read out has no keys and is

@@ -1,0 +1,182 @@
+' A JSON.PARSE value kept in a variable declared AS ARRAY or AS MAP is one
+' container: a SUB or FUNC handed the variable changes the caller's value,
+' cell writes, PUSH and nested writes included, and a map a FUNC answers is
+' the same map the caller holds.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+SUB Zero(a AS ARRAY)
+    a[0] = 0
+ENDSUB
+SUB Grow(a AS ARRAY)
+    PUSH a, "z"
+ENDSUB
+SUB Rename(rows AS ARRAY)
+    rows[1]{"name"} = "bob"
+ENDSUB
+SUB Deep(rec AS MAP)
+    rec{"inner"}{"b"} = 2
+ENDSUB
+SUB Twice(rec AS MAP)
+    rec{"n"} = 1
+    rec{"n"} = rec{"n"} + 1
+ENDSUB
+FUNC Build(rec AS MAP) AS MAP
+    rec{"made"} = "yes"
+    RETURN rec
+ENDFUNC
+FUNC Total(rows AS ARRAY) AS DOUBLE
+    DIM sum_of AS DOUBLE = 0
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(rows) - 1
+        sum_of = sum_of + rows[i]{"v"}
+    NEXT i
+    RETURN sum_of
+ENDFUNC
+
+DIM items AS ARRAY = JSON.PARSE("[7, ""x""]")
+Zero items
+Check(items[0] = 0, "a cell write in a SUB reaches the caller")
+Grow items
+Check(LEN(items) = 3 AND items[2] = "z", "PUSH in a SUB reaches the caller")
+Check(items[1] = "x", "the text cell stays")
+
+DIM rows AS ARRAY = JSON.PARSE("[{""name"": ""ann"", ""v"": 1.5}, {""name"": ""al"", ""v"": 2}]")
+Rename rows
+Check(rows[1]{"name"} = "bob", "a field write in a row reaches the caller")
+Check(Total(rows) = 3.5, "rows read back their numbers")
+
+DIM doc AS MAP = JSON.PARSE("{""inner"": {""a"": 1}, ""list"": [1, 2]}")
+Deep doc
+Check(doc{"inner"}{"b"} = 2 AND doc{"inner"}{"a"} = 1, "a nested write reaches the caller")
+Twice doc
+Check(doc{"n"} = 2, "two writes in a row both land")
+DIM r AS MAP = Build(doc)
+Check(r{"made"} = "yes" AND doc{"made"} = "yes", "the answered map and the caller's map agree")
+r{"later"} = 5
+Check(doc{"later"} = 5, "the answered map is the caller's map")
+PUSH doc{"list"}, 3
+Check(LEN(doc{"list"}) = 3, "PUSH onto an array field")
+
+DIM mixed AS ARRAY = JSON.PARSE("[1, 2.5, true, null, ""t"", [1, [2]], {""k"": ""v""}, 9007199254740993]")
+Check(mixed[0] = 1 AND mixed[1] = 2.5, "numbers keep their values")
+Check(TYPEOF(mixed[2]) = "BOOLEAN" AND mixed[2], "a truth value stays one")
+Check(TYPEOF(mixed[3]) = "NONE", "null reads as NONE")
+Check(mixed[5][1][0] = 2 AND mixed[6]{"k"} = "v", "nested containers read through")
+Check(STR$(mixed[7]) = "9007199254740993", "a whole number past 2^53 keeps its digits")
+Check(JSON.STRINGIFY$(mixed) = "[1,2.5,true,null,""t"",[1,[2]],{""k"":""v""},9007199254740993]", "the array stringifies as parsed")
+
+DIM empty_doc AS MAP = JSON.PARSE("null")
+Check(MAP.SIZE(empty_doc) = 0 OR TYPEOF(empty_doc) = "NONE", "null into a MAP is empty")
+
+DIM pass_no AS INTEGER
+FOR pass_no = 1 TO 2000
+    DIM again AS MAP = JSON.PARSE("{""a"": [1, 2, 3], ""b"": {""c"": ""text""}}")
+    again{"a"}[0] = pass_no
+NEXT pass_no
+Check(again{"a"}[0] = 2000 AND again{"b"}{"c"} = "text", "a declaration in a loop holds the last pass")
+
+DIM spots AS ARRAY = [10, 20, 30, 40]
+DIM at AS ARRAY = JSON.PARSE("[3, 0]")
+Check(JSON.STRINGIFY$(spots[at]) = "[40,10]", "JSON positions gather")
+DIM names AS ARRAY = ["a", "b", "a"]
+DIM words AS ARRAY = JSON.PARSE("[""a"", ""b""]")
+Check(JSON.STRINGIFY$(names = words[0]) = "[true,false,true]", "a text cell compares with an array")
+Check(JSON.STRINGIFY$(names + words[1]) = "[""ab"",""bb"",""ab""]", "a text cell joins with an array")
+
+FUNC Grid() AS ARRAY
+    RETURN JSON.PARSE("[{""v"": 1}, [2, 3], ""t""]")
+ENDFUNC
+DIM grid AS ARRAY = Grid()
+DIM acc AS DOUBLE = 0
+SUB Churn(passes AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO passes
+        grid[1][0] = j
+        acc = grid[1][0] + grid[1][1]
+    NEXT j
+ENDSUB
+Churn(5)
+Check(acc = 8, "a sum of two cells into a DOUBLE global inside a loop")
+
+FUNC Obj() AS MAP
+    RETURN JSON.PARSE("{""a"": 7, ""in"": {""b"": [1]}}")
+ENDFUNC
+DIM held AS MAP = {"a": 1}
+SUB Swap(passes AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO passes
+        held = Obj()
+    NEXT j
+ENDSUB
+Swap(3)
+held{"in"}{"c"} = 3
+Check(held{"a"} = 7 AND held{"in"}{"c"} = 3 AND held{"in"}{"b"}[0] = 1, "a JSON map assigned in a SUB loop to a global AS MAP")
+FUNC LocalList() AS DOUBLE
+    DIM list AS ARRAY = []
+    list = JSON.PARSE("[5, ""s""]")
+    Zero list
+    Grow list
+    RETURN list[0] + LEN(list)
+ENDFUNC
+Check(LocalList() = 3, "a JSON array assigned to a local AS ARRAY is shared with a SUB")
+
+DIM whole AS INTEGER = 0
+DIM big AS MAP = JSON.PARSE("{""n"": 9007199254740993}")
+IF big{"n"} > whole THEN whole = big{"n"}
+Check(STR$(whole) = "9007199254740993", "a whole number read by key into an INTEGER keeps its digits")
+
+CONST HEAP_LIMIT = 65536
+SUB Refill(passes AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO passes
+        grid = Grid()
+    NEXT j
+ENDSUB
+SUB Redeclare(passes AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO passes
+        DIM tree AS MAP = JSON.PARSE("{""a"": [1, {""b"": [2]}], ""c"": {""d"": ""text""}}")
+        DIM rows_of AS ARRAY = JSON.PARSE("[{""v"": [1]}, [[2], {""w"": 3}], ""t""]")
+    NEXT j
+ENDSUB
+Refill(500)
+Redeclare(500)
+DIM before AS INTEGER = SYS.HEAP()
+Refill(20000)
+DIM middle AS INTEGER = SYS.HEAP()
+Redeclare(20000)
+DIM after AS INTEGER = SYS.HEAP()
+' Under JDB_RC_POISON nothing is handed back, so only the values are checked.
+IF GETENV$("JDB_RC_POISON") = "" THEN
+    IF middle - before >= HEAP_LIMIT THEN PRINT "  Refill grew by "; middle - before
+    IF after - middle >= HEAP_LIMIT THEN PRINT "  Redeclare grew by "; after - middle
+    Check(middle - before < HEAP_LIMIT, "20000 answers of a FUNC AS ARRAY from JSON.PARSE use no more heap")
+    Check(after - middle < HEAP_LIMIT, "20000 nested JSON declarations use no more heap")
+ENDIF
+Check(LEN(grid) = 3 AND grid[0]{"v"} = 1 AND grid[2] = "t", "the last answer reads back")
+
+IF NOT OS.FEATURE("INTERPRETER") THEN
+    DIM said$ = ""
+    TRY
+        DIM wrong AS ARRAY = JSON.PARSE("{""x"": 1}")
+        said$ = "kept"
+    CATCH
+        said$ = ERRMSG$
+    ENDTRY
+    Check(said$ = "Type mismatch: the variable is AS ARRAY, the value is not one", "compiled, a map into an ARRAY raises")
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
