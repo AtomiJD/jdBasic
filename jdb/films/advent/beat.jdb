@@ -78,7 +78,8 @@ ENDFUNC
 ' down the street within one bar; dimmed in the breakdown, fading at the end.
 EXPORT FUNC LIT(bar AS DOUBLE, z AS VARIANT) AS VARIANT
     DIM front AS DOUBLE = 30 - (bar - 16) * 150
-    DIM lit_share AS VARIANT = CLAMP((z - front) / 6, 0, 1)
+    DIM ramp AS VARIANT = (z - front) / 6
+    DIM lit_share AS VARIANT = (ABS(ramp) - ABS(ramp - 1) + 1) / 2
     DIM level AS DOUBLE = 1.0
     IF bar >= 40 ANDALSO bar < 48 THEN level = 0.55 + 0.45 * CLAMP(ABS(bar - 44) / 4 - 0.5, 0, 1)
     IF bar >= 76 THEN level = 1 - 0.6 * CLAMP((bar - 76) / 4, 0, 1)

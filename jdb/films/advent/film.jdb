@@ -10,7 +10,8 @@
 '   STILLS   no window and no sound: writes pictures of chosen bars to stills/
 ' Other variables: FILM_BARS (STILLS: bar positions, comma separated),
 ' FILM_SIZE (window or still as WxH), FILM_MUTE=1 (no sound, the clock of the
-' machine runs the film), FILM_FROM (the bar a muted show starts at).
+' machine runs the film), FILM_FROM (the bar a muted show starts at),
+' FILM_BLUR (a factor on the depth of field of the close shots, 0 for none).
 '
 ' Keys: SPACE fireworks on the next beat (and she waves while she walks),
 ' H halftone, G grain, ESCAPE ends. In the first eight bars the door under
@@ -136,6 +137,8 @@ DIM her_place AS INTEGER = 0
 DIM her_shade AS INTEGER = 0
 DIM nose_flake AS INTEGER = 0
 DIM dots AS BOOLEAN = FALSE
+DIM blur_scale AS DOUBLE = 1
+IF GETENV$("FILM_BLUR") <> "" THEN blur_scale = VAL(GETENV$("FILM_BLUR"))
 DIM noise AS BOOLEAN = FALSE
 DIM wave_until AS DOUBLE = -1
 DIM mouse_at AS ARRAY = [-1.0, -1.0]
@@ -175,11 +178,11 @@ SUB BuildWorld()
     her_shade = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.32, "radiusbottom": 0.32, "height": 0.004, "radialsegments": 32}), "material": SCENE.CREATE("basic", {"color": [30, 30, 80], "transparent": TRUE, "opacity": 0.35}), "position": [0, 0.012, 0], "scale": [1, 1, 0.7]})
     SCENE.ADD(her_place, her_shade)
     ' The warm light of the street on her, from the front and above.
-    SCENE.ADD(her_place, SCENE.CREATE("point", {"color": [255, 226, 196], "intensity": 0.6, "distance": 7, "decay": 1, "position": [0.9, 2.3, 2.0]}))
+    SCENE.ADD(her_place, SCENE.CREATE("point", {"color": [255, 226, 196], "intensity": 0.4, "distance": 7, "decay": 1, "position": [0.9, 2.3, 2.0]}))
 
     ' The flake that lands on her nose.
     IF FILE.EXISTS("jdb/films/advent/assets/flake_1.png") THEN
-        nose_flake = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.035, "height": 0.035}), "material": SCENE.CREATE("basic", {"color": [255, 255, 255], "map": SCENE.CREATE("texture", {"file": "jdb/films/advent/assets/flake_1.png", "filter": "nearest"}), "transparent": TRUE, "alphatest": 0.3, "side": "both"}), "visible": FALSE})
+        nose_flake = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.024, "height": 0.024}), "material": SCENE.CREATE("basic", {"color": [255, 255, 255], "map": SCENE.CREATE("texture", {"file": "jdb/films/advent/assets/flake_1.png", "filter": "nearest"}), "transparent": TRUE, "alphatest": 0.3, "side": "both"}), "visible": FALSE})
         SCENE.ADD(world, nose_flake)
     ENDIF
     Leader(1)
@@ -208,7 +211,7 @@ ENDFUNC
 ' Where her face is in the world, and which way it looks.
 FUNC HerFace(bar AS DOUBLE) AS ARRAY
     DIM turn AS DOUBLE = RADIANS(Along(TURN_BARS, TURN_TO, bar))
-    RETURN [BEAT.HER_X(bar) + SIN(turn) * 0.16, 1.33, BEAT.HER_Z(bar) + COS(turn) * 0.16, SIN(turn), 0.0, COS(turn)]
+    RETURN [BEAT.HER_X(bar) + SIN(turn) * 0.16, 1.31, BEAT.HER_Z(bar) + COS(turn) * 0.16, SIN(turn), 0.0, COS(turn)]
 ENDFUNC
 
 SUB Her(bar AS DOUBLE)
@@ -277,19 +280,19 @@ SUB Camera(bar AS DOUBLE)
     ELSEIF bar < 8 THEN
         ' 2: close along the doors, from the top left to the bottom right
         u = Fade(bar, 4, 8)
-        at = Blend([0.0, 22.0, 58.0], [-6.5 + 13 * u, 26 - 7.5 * u, 33.6], Fade(bar, 4, 4.6))
+        at = Blend([0.0, 22.0, 58.0], [-5.5 + 11 * u, 25.5 - 6.5 * u, 35.6], Fade(bar, 4, 4.6))
         aim = [at[0] + 1.2, at[1] - 0.4, 30.0]
-        fov = 30 + 8 * Fade(bar, 4, 4.6)
-        blur = 0.5 * Fade(bar, 4.3, 5)
-        sharp_at = 3.7
+        fov = 30 + 4 * Fade(bar, 4, 4.6)
+        blur = 0.3 * Fade(bar, 4.3, 5)
+        sharp_at = 5.7
     ELSEIF bar < 12 THEN
         ' 3: in front of door 24
         u = Fade(bar, 8, 9.2)
-        at = Blend([6.5, 18.5, 33.6], [0.0, DOOR[1], 40.0], u)
-        aim = Blend([7.7, 18.1, 30.0], DOOR, u)
-        fov = 38 - 4 * u
-        blur = 0.5 * (1 - u)
-        sharp_at = 3.7 + 6.3 * u
+        at = Blend([5.5, 19.0, 35.6], [0.0, DOOR[1], 40.0], u)
+        aim = Blend([6.7, 18.6, 30.0], DOOR, u)
+        fov = 34
+        blur = 0.3 * (1 - u)
+        sharp_at = 5.7 + 4.3 * u
     ELSEIF bar < 16 THEN
         ' 4: through the door
         u = CLAMP((bar - 12) / 4, 0, 1)
@@ -305,7 +308,7 @@ SUB Camera(bar AS DOUBLE)
     ELSEIF bar < 24 THEN
         ' 6: down into the street, behind her
         u = Fade(bar, 20, 24)
-        at = Curve([10.0, 15.0, -20.0], [9.0, 5.0, -1.0], [hx + 0.3, 1.3, hz + 3.6], u)
+        at = Curve([10.0, 15.0, -20.0], [1.5, 9.0, -5.0], [hx + 0.3, 1.3, hz + 3.6], u)
         aim = Blend([13.0, 6.0, -50.0], [hx, 1.0, hz], Fade(bar, 20, 22.5))
         fov = 45 - 9 * u
     ELSEIF bar < 32 THEN
@@ -323,11 +326,11 @@ SUB Camera(bar AS DOUBLE)
         fov = 28
     ELSEIF bar < 40 THEN
         ' 9: out of the shop window
-        at = [-4.95, 1.08, -32.35 + 0.1 * Fade(bar, 36, 40)]
-        aim = [hx, 1.34, hz]
+        at = [-4.9, 1.0, -32.0 + 0.06 * Fade(bar, 36, 40)]
+        aim = [hx, 1.36, hz]
         fov = 40
         blur = 0.9
-        sharp_at = ABS(hx + 4.95)
+        sharp_at = ABS(hx + 4.9)
     ELSEIF bar < 44 THEN
         ' 10: low on the square, a quarter turn around her
         DIM around AS DOUBLE = RADIANS(260 + 90 * Fade(bar, 40, 44))
@@ -340,8 +343,8 @@ SUB Camera(bar AS DOUBLE)
         ' 11: her face, close
         DIM face AS ARRAY = HerFace(bar)
         DIM near AS DOUBLE = 0.74 - 0.06 * Fade(bar, 44, 48)
-        at = [face[0] + face[3] * near + face[5] * 0.08, face[1] + 0.07, face[2] + face[5] * near - face[3] * 0.08]
-        aim = [face[0] - face[3] * 0.1, face[1] - 0.01, face[2] - face[5] * 0.1]
+        at = [face[0] + face[3] * near + face[5] * 0.08, face[1] + 0.09, face[2] + face[5] * near - face[3] * 0.08]
+        aim = [face[0] - face[3] * 0.1, face[1] + 0.01, face[2] - face[5] * 0.1]
         fov = 24
         blur = 1.0
         sharp_at = near
@@ -360,8 +363,8 @@ SUB Camera(bar AS DOUBLE)
         ' 14: the sign lights up
         u = Fade(bar, 56, 60)
         at = [1.7 - 0.5 * u, 1.7 + 0.3 * u, -45.5 - 1.5 * u]
-        aim = [0.0, 5.0, -62.0]
-        fov = 38
+        aim = [0.0, 4.3, -62.0]
+        fov = 42
     ELSEIF bar < 64 THEN
         ' 15: from under the sign, back at her
         u = Fade(bar, 60, 64)
@@ -373,15 +376,15 @@ SUB Camera(bar AS DOUBLE)
     ELSEIF bar < 72 THEN
         ' 16: the sign, her and the whole street
         u = Fade(bar, 64, 72)
-        at = Blend([6.0, 2.0, -50.0], [0.0, 9.0, -40.0], u)
-        aim = [0.0, 4.0 - 0.6 * u, -62.0]
-        fov = 42 + 13 * u
+        at = Blend([4.5, 1.5, -51.6], [-2.2, 2.9, -48.6], u)
+        aim = [0.0, 3.7, -62.0]
+        fov = 44 + 6 * u
     ELSEIF bar < 76 THEN
         ' 17: backwards up the street and out of the door
         u = Fade(bar, 72, 76)
-        at = Curve([0.0, 9.0, -40.0], [0.0, 26.0, -4.0], [0.0, DOOR[1], 30.6], u)
+        at = Curve([-2.2, 2.9, -48.6], [0.0, 30.0, -6.0], [0.0, DOOR[1], 30.6], u)
         aim = [0.0, 3.0 + 4 * u, -56.0]
-        fov = 55 - 15 * u
+        fov = 50 - 10 * u
     ELSE
         ' 18: in front of the calendar again
         u = Fade(bar, 76, 79)
@@ -390,9 +393,10 @@ SUB Camera(bar AS DOUBLE)
         fov = 40 - 10 * u
     ENDIF
     SCENE.SET(eye, "position", at)
+    LIGHTS.LOOK(lamps, at)
     SCENE.SET(eye, "lookat", aim)
     SCENE.SET(eye, "fov", fov)
-    SCENE.SET(eye, "aperture", blur)
+    SCENE.SET(eye, "aperture", blur * blur_scale)
     SCENE.SET(eye, "focus", MAX([sharp_at, 0.2]))
     SCENE.SET(eye, "exposure", Fade(bar, 0, 0.6) - Fade(bar, 79, 80))
     SCENE.SET(eye, "halftone", IIF(dots, 0.45, 0))
@@ -429,6 +433,8 @@ SUB FilmFrame(bar AS DOUBLE)
         SIGN.FRAME(banner, bar)
     ENDIF
     LIGHTS.FRAME(lamps, bar)
+    ' The camera of the shop window stands indoors, where no snow falls.
+    SCENE.SET(lamps{"snow_wide"}, "visible", bar < 36 ORELSE bar >= 40)
     ' The night is dark until the drop switches the city on; the calendar
     ' in front of its wall keeps its light.
     DIM night AS DOUBLE = 0.3 + 0.7 * Fade(bar, 16, 16.6)
@@ -522,6 +528,8 @@ IF run_mode$ = "STILLS" THEN
         IF took > worst THEN worst = took
         SCENE.SNAPSHOT(world, eye, "jdb/films/advent/stills/bar" + FORMAT$("{:05.2f}", still_bar) + ".png", view_w, view_h)
         NoteStats()
+        DIM seen AS MAP = SCENE.STATS()
+        PRINT "bar "; still_bar; ": draw_calls "; seen{"draw_calls"}; ", triangles "; seen{"triangles"}; ", gpu_ms "; seen{"gpu_ms"}; ", script "; took; " ms"
     NEXT still_k
     PrintStats()
     PRINT "stills: "; LEN(still_bars); ", script time per frame "; spent / MAX([LEN(still_bars), 1]); " ms, worst "; worst; " ms"
