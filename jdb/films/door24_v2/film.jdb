@@ -185,7 +185,7 @@ SUB BuildWorld()
     her_shade = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.32, "radiusbottom": 0.32, "height": 0.004, "radialsegments": 32}), "material": SCENE.CREATE("basic", {"color": [30, 30, 80], "transparent": TRUE, "opacity": 0.35}), "position": [0, 0.012, 0], "scale": [1, 1, 0.7]})
     SCENE.ADD(her_place, her_shade)
     ' The warm light of the street on her, from the front and above.
-    SCENE.ADD(her_place, SCENE.CREATE("point", {"color": [255, 236, 220], "intensity": 0.9, "distance": 7, "decay": 1, "position": [0.9, 2.3, 2.0]}))
+    SCENE.ADD(her_place, SCENE.CREATE("point", {"color": [255, 232, 214], "intensity": 1.5, "distance": 7, "decay": 1, "position": [0.9, 2.3, 2.0]}))
 
     ' The flake that lands on her nose.
     IF FILE.EXISTS("jdb/films/advent/assets/flake_1.png") THEN
@@ -310,13 +310,13 @@ SUB Camera(bar AS DOUBLE)
         ' 5: the flight over the city
         u = Fade(bar, 16, 20)
         at = Curve([0.0, DOOR[1], 30.4], [-7.0, 24.0, 2.0], [10.0, 15.0, -20.0], u)
-        aim = Blend([0.0, DOOR[1] - 5, -20.0], [13.0, 6.0, -50.0], Fade(bar, 16, 19))
+        aim = Blend([0.0, DOOR[1] - 5, -20.0], [-12.0, 4.0, -48.0], Fade(bar, 16, 19))
         fov = 60 - 15 * u
     ELSEIF bar < 24 THEN
         ' 6: down into the street, behind her
         u = Fade(bar, 20, 24)
         at = Curve([10.0, 15.0, -20.0], [1.5, 9.0, -5.0], [hx + 0.3, 1.3, hz + 3.6], u)
-        aim = Blend([13.0, 6.0, -50.0], [hx, 1.0, hz], Fade(bar, 20, 22.5))
+        aim = Blend([-12.0, 4.0, -48.0], [hx, 1.0, hz], Fade(bar, 20, 22.5))
         fov = 45 - 9 * u
     ELSEIF bar < 32 THEN
         ' 7: in front of her, walking backwards
@@ -356,16 +356,17 @@ SUB Camera(bar AS DOUBLE)
         blur = 1.0
         sharp_at = near
     ELSEIF bar < 52 THEN
-        ' 12: behind her, low
-        at = [hx + 0.6, 0.6, hz + 3.0]
-        aim = [0.0, 2.6, hz - 20]
-        fov = 40
+        ' 12: past her at the graphics card she walks along
+        u = Fade(bar, 48, 52)
+        at = [hx + 3.8, 1.0 + 0.4 * u, hz + 2.4]
+        aim = [-12.0, 3.4, hz - 7.0]
+        fov = 52
     ELSEIF bar < 56 THEN
-        ' 13: the crane rises behind her
+        ' 13: over the turning fans, she walks below
         u = Fade(bar, 52, 56)
-        at = [hx + 0.6 - 0.6 * u, 0.6 + 6.4 * u, hz + 3 + 4 * u]
-        aim = Blend([0.0, 2.6, hz - 20], [hx, 1.2, hz - 5], Fade(bar, 52, 53.5))
-        fov = 40 + 10 * u
+        at = Blend([-25.0, 14.0, -36.0], [-23.0, 17.0, -60.0], u)
+        aim = [hx - 5.0, 1.0, hz]
+        fov = 50
     ELSEIF bar < 60 THEN
         ' 14: the sign lights up
         u = Fade(bar, 56, 60)
