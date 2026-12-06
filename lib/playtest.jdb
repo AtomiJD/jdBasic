@@ -113,8 +113,8 @@ ENDFUNC
 ' ── checks ───────────────────────────────────────────────
 
 EXPORT FUNC START() AS MAP
-    DIM none AS ARRAY = []
-    RETURN {"passed": 0, "failed": 0, "failures": none, "watched": {}}
+    DIM noFailures AS ARRAY = []
+    RETURN {"passed": 0, "failed": 0, "failures": noFailures, "watched": {}}
 ENDFUNC
 
 EXPORT FUNC CHECK(run AS MAP, name$ AS STRING, ok AS BOOLEAN) AS MAP
