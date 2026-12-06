@@ -1,0 +1,157 @@
+' song_probe.jdb - renders the song of "Door 24" offline and prints what
+' can be read from numbers: peak and RMS of every four bars and of the
+' places that have to be quiet, the level of the kick beside
+' BEAT.KICK_LEVEL, and the tracks that sounded in each section.
+'
+' Usage, from the repository root:
+'   JDBASIC_PATH=jdb/demos/sound build/jdBasic.exe jdb/films/advent/song_probe.jdb [--no-wav]
+' Writes tmp/advent/song/door24.wav. Opens no audio device.
+
+OPTION "EXPLICIT"
+
+IMPORT BEAT
+IMPORT SCORE
+IMPORT SONG
+
+DIM WAV_DIR$ AS STRING = "tmp/advent/song"
+DIM BLOCK_FRAMES AS INTEGER = 441
+DIM BINS_PER_BAR AS INTEGER = 16
+DIM LAST_BAR AS INTEGER = 82
+DIM TRACKS AS INTEGER = 12
+
+' The peak and RMS of the bins between two bars, as text.
+FUNC Levels$(peaks AS ARRAY, squares AS ARRAY, samples AS ARRAY, from_bar AS DOUBLE, to_bar AS DOUBLE) AS STRING
+    DIM b0 AS INTEGER = CINT(from_bar * BINS_PER_BAR)
+    DIM b1 AS INTEGER = CINT(to_bar * BINS_PER_BAR) - 1
+    DIM top AS DOUBLE = 0
+    DIM sq AS DOUBLE = 0
+    DIM n AS DOUBLE = 0
+    DIM b AS INTEGER = 0
+    FOR b = b0 TO b1
+        IF peaks[b] > top THEN top = peaks[b]
+        sq = sq + squares[b]
+        n = n + samples[b]
+    NEXT b
+    DIM rms AS DOUBLE = SQR(sq / MAX([n, 1]))
+    RETURN "peak " + FORMAT$("{:.3f}", top) + "  rms " + FORMAT$("{:.4f}", rms) + "  (" + FORMAT$("{:.1f}", 20 * LOG10(MAX([rms, 0.000001]))) + " dB)"
+ENDFUNC
+
+SUB Main()
+    DIM with_wav AS BOOLEAN = TRUE
+    DIM cli AS ARRAY = OS.ARGS()
+    DIM i AS INTEGER = 0
+    FOR i = 1 TO LEN(cli) - 1
+        IF cli[i] = "--no-wav" THEN with_wav = FALSE
+    NEXT i
+
+    SONG.SETUP "PULL"
+    PRINT "tracks: ";
+    DIM t AS INTEGER = 0
+    FOR t = 0 TO TRACKS - 1
+        PRINT t; "="; SCORE.TRACK_NAME$(t); " ";
+    NEXT t
+    PRINT
+    PRINT "SCORE.TRACK_OF(KICK) "; SCORE.TRACK_OF("KICK"); ", END_BAR "; SCORE.END_BAR(); ", BPM "; SCORE.BPM_OF(); ", sections "; SCORE.SECTIONS(); ", queued "; SOUND.PENDING()
+
+    IF with_wav THEN
+        MKDIR "tmp"
+        MKDIR "tmp/advent"
+        MKDIR WAV_DIR$
+        SOUND.RECORD WAV_DIR$ + "/door24.wav"
+    ENDIF
+
+    DIM n_bins AS INTEGER = LAST_BAR * BINS_PER_BAR + 1
+    DIM peaks AS ARRAY = ZEROS(n_bins)
+    DIM squares AS ARRAY = ZEROS(n_bins)
+    DIM samples AS ARRAY = ZEROS(n_bins)
+    DIM track_top AS ARRAY = ZEROS(n_bins * TRACKS)
+    DIM began AS DOUBLE = TICK()
+    DIM at AS DOUBLE = 0
+    DIM frames_per_bin AS DOUBLE = 44100 * BEAT.BAR_SECONDS / BINS_PER_BAR
+    DO WHILE at < LAST_BAR
+        ' a block ends where its bin ends, so a hit on a beat is counted
+        ' in the bin that begins there
+        DIM bin AS INTEGER = INT(at * BINS_PER_BAR + 0.0001)
+        DIM to_edge AS INTEGER = INT((bin + 1 - at * BINS_PER_BAR) * frames_per_bin)
+        DIM block AS ARRAY = SOUND.RENDER(MAX([1, MIN([BLOCK_FRAMES, to_edge])]))
+        DIM levels AS ARRAY = SOUND.LEVELS()
+        DIM top AS DOUBLE = MAX(ABS(block))
+        IF top > peaks[bin] THEN peaks[bin] = top
+        squares[bin] = squares[bin] + SUM(block * block)
+        samples[bin] = samples[bin] + LEN(block)
+        FOR t = 0 TO TRACKS - 1
+            IF levels[t] > track_top[bin * TRACKS + t] THEN track_top[bin * TRACKS + t] = levels[t]
+        NEXT t
+        at = SOUND.CYCLE()
+    LOOP
+    IF with_wav THEN SOUND.RECORD ""
+    PRINT "rendered "; LAST_BAR; " bars in "; INT(TICK() - began); " ms"
+    PRINT
+
+    PRINT "every four bars:"
+    DIM b AS INTEGER = 0
+    FOR b = 0 TO LAST_BAR - 4 STEP 4
+        PRINT "  "; RIGHT$("  " + STR$(b), 2); "-"; RIGHT$("  " + STR$(b + 4), 2); "  "; LEFT$(BEAT.SECTION$(b) + "            ", 12); Levels$(peaks, squares, samples, b, b + 4)
+    NEXT b
+    PRINT "  80-82  after the end      "; Levels$(peaks, squares, samples, 80, 82)
+    PRINT
+
+    PRINT "sections:"
+    DIM marks AS ARRAY = [0, 8, 16, 24, 32, 40, 48, 56, 72, 80]
+    DIM s AS INTEGER = 0
+    FOR s = 0 TO LEN(marks) - 2
+        PRINT "  "; RIGHT$("  " + STR$(marks[s]), 2); "-"; marks[s + 1]; "  "; LEFT$(BEAT.SECTION$(marks[s]) + "            ", 12); Levels$(peaks, squares, samples, marks[s], marks[s + 1])
+        PRINT "         sounding from half a bar in: ";
+        FOR t = 0 TO TRACKS - 1
+            DIM most AS DOUBLE = 0
+            FOR b = marks[s] * BINS_PER_BAR + BINS_PER_BAR / 2 TO marks[s + 1] * BINS_PER_BAR - 2
+                IF track_top[b * TRACKS + t] > most THEN most = track_top[b * TRACKS + t]
+            NEXT b
+            IF most > 0.001 THEN PRINT SCORE.TRACK_NAME$(t); " "; FORMAT$("{:.2f}", most); "  ";
+        NEXT t
+        PRINT
+    NEXT s
+    PRINT
+
+    PRINT "places that have to be quiet or thin:"
+    PRINT "  15-16     held chord        "; Levels$(peaks, squares, samples, 15, 16)
+    PRINT "  36-38     half the drums    "; Levels$(peaks, squares, samples, 36, 38)
+    PRINT "  55.75-56  silent beat       "; Levels$(peaks, squares, samples, 55.75, 56)
+    PRINT "  76-77     last chord        "; Levels$(peaks, squares, samples, 76, 77)
+    PRINT "  77-78     last chord        "; Levels$(peaks, squares, samples, 77, 78)
+    PRINT "  78-79     chord released    "; Levels$(peaks, squares, samples, 78, 79)
+    PRINT "  79-79.5   tail              "; Levels$(peaks, squares, samples, 79, 79.5)
+    PRINT "  79.5-80   tail              "; Levels$(peaks, squares, samples, 79.5, 80)
+    PRINT "  80-82     after the end     "; Levels$(peaks, squares, samples, 80, 82)
+    PRINT
+
+    ' A full hit reads 0.9 and is still at 0.11 one beat later, so a beat
+    ' after the last hit shows that much without a hit of its own.
+    PRINT "kick, bar by bar: the highest level of the track on each beat (a full hit reads 0.90), and BEAT.KICK_LEVEL at the beat"
+    DIM wrong AS INTEGER = 0
+    FOR b = 0 TO 79
+        DIM row$ AS STRING = ""
+        DIM differs AS BOOLEAN = FALSE
+        DIM q AS INTEGER = 0
+        FOR q = 0 TO 3
+            DIM on_beat AS INTEGER = b * BINS_PER_BAR + q * BINS_PER_BAR / 4
+            DIM heard AS DOUBLE = track_top[on_beat * TRACKS]
+            DIM wanted AS DOUBLE = BEAT.KICK_LEVEL(b + q / 4)
+            row$ = row$ + FORMAT$("{:.2f}", heard) + "/" + FORMAT$("{:.2f}", wanted) + "  "
+            IF ABS(heard / 0.9 - wanted) > 0.15 THEN differs = TRUE
+        NEXT q
+        IF differs THEN wrong = wrong + 1
+        IF differs ORELSE b MOD 8 = 0 ORELSE (b >= 8 ANDALSO b < 16) ORELSE (b >= 35 ANDALSO b < 41) ORELSE b = 55 THEN PRINT "  bar "; RIGHT$(" " + STR$(b), 2); "  "; row$; IIF(differs, " <-- differs", "")
+    NEXT b
+    PRINT "  bars in which the kick differs from BEAT.KICK_LEVEL: "; wrong
+    PRINT
+
+    DIM loud AS MAP = SOUND.LOUDNESS()
+    PRINT "loudness: integrated "; FORMAT$("{:.1f}", loud{"integrated"}); " LUFS, loudest 3 s "; FORMAT$("{:.1f}", loud{"short_max"}); " LUFS, peak "; FORMAT$("{:.2f}", loud{"peak"}); " dBFS, limiter at most "; FORMAT$("{:.2f}", loud{"reduction_max"}); " dB"
+    DIM highest AS DOUBLE = MAX(peaks)
+    PRINT "highest sample "; FORMAT$("{:.3f}", highest); IIF(highest >= 1, "  CLIPPED", "  no clipping")
+    IF with_wav THEN PRINT "wav: "; WAV_DIR$; "/door24.wav"
+    SOUND.RESET
+ENDSUB
+
+Main
