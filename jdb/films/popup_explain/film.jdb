@@ -31,7 +31,8 @@
 ' each frame), POPUP_WARM=1 (STILLS: makes the scene ready as the window does
 ' before its show, and prints how long that took), POPUP_SCORE=1 (prints the
 ' bars and events of each voice of the music box, without sound). POPUP_SHARP=1 turns
-' the depth of field of the close shots off.
+' the depth of field of the close shots off. POPUP_WAV (a file name: the music
+' of the whole film is written into it without a sound device, nothing is drawn).
 ' Keys: LEFT holds the film on the current double page, RIGHT lets it go on
 ' (and, while it is not held, hurries to the next page). UP and DOWN turn the
 ' record of the third double page by hand, two bars at a time. SPACE lets
@@ -3507,11 +3508,16 @@ ENDSUB
 
 ' Starts the music box at 92 beats a minute; the last two bars of the tune
 ' slow to 80 and the last chord to 68. Answers TRUE when sound was started.
+DIM tape_path$ AS STRING = GETENV$("POPUP_WAV")
 FUNC StartSound() AS BOOLEAN
     IF NOT OS.FEATURE("SOUND") THEN RETURN FALSE
     DIM voices AS ARRAY = Score()
     DIM v AS INTEGER = 0
-    SOUND.INIT
+    IF tape_path$ <> "" THEN
+        SOUND.INIT "PULL"
+    ELSE
+        SOUND.INIT
+    ENDIF
     SOUND.BPM 92
     SOUND.VOICE 0, "SINE", 0.002, 0.9, 0.0, 0.9
     SOUND.FM 0, 0.5, 5
@@ -3538,6 +3544,24 @@ FUNC StartSound() AS BOOLEAN
 ENDFUNC
 
 ' ---------------------------------------------------------------- player
+
+' POPUP_WAV names a file: the music of the whole film is written into it
+' without a sound device, and nothing is drawn.
+IF tape_path$ <> "" THEN
+    IF NOT StartSound() THEN
+        PRINT "this build has no sound"
+        END 1
+    ENDIF
+    SOUND.RECORD tape_path$
+    DIM tape_left AS INTEGER = CINT((FILM_END + 1) / FPS * 44100)
+    DO WHILE tape_left > 0
+        DIM tape_block AS ARRAY = SOUND.RENDER(MIN([4096, tape_left]))
+        tape_left = tape_left - 4096
+    LOOP
+    SOUND.RECORD ""
+    PRINT "music written to "; tape_path$
+    END
+ENDIF
 
 DIM running AS BOOLEAN = TRUE
 SUB HandleKey(key_data AS VARIANT)
