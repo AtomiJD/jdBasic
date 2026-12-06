@@ -838,10 +838,9 @@ static void rc_disown_cell(const void* holder, double old);
 
 // JDB_GUESS_REPORT: each place that decides a kind without a tag counts how
 // often it did, and the counts go to stderr when the program ends.
-enum GuessSite { GS_CLASSIFY_SCAN, GS_INDEX_BASE, GS_VAL_PTR, GS_COUNT };
+enum GuessSite { GS_CLASSIFY_SCAN, GS_VAL_PTR, GS_COUNT };
 static const char* const g_guess_names[GS_COUNT] = {
-    "classify_elem: cell found by equal bits", "index_base: bit range",
-    "val_ptr: memory probe" };
+    "classify_elem: cell found by equal bits", "val_ptr: memory probe" };
 static std::atomic<long long> g_guess_counts[GS_COUNT];
 static void guess_report(void) {
     for (int i = 0; i < GS_COUNT; i++) {
@@ -2056,16 +2055,6 @@ void jdb_tagged_key_set(int64_t base, int32_t base_tag, const char* key, int64_t
 int64_t jdb_array_len(JdbArray* arr);
 int64_t jdb_map_count(JdbMap* m);
 
-// The container a value read without its kind names: pointer bits are one,
-// a number is not, and indexing it raises the interpreter's error.
-void* jdb_index_number(double shown);
-void* jdb_index_base(int64_t bits, double shown) {
-    guess_note(GS_INDEX_BASE);
-    if ((uint64_t)bits >= 4096 && (uint64_t)bits < (1ULL << 47))
-        return (void*)(intptr_t)bits;
-    return jdb_index_number(shown);
-}
-
 // An index into a value the compiler knows is a number: the interpreter's
 // error, and no container.
 void* jdb_index_number(double shown) {
@@ -2074,6 +2063,13 @@ void* jdb_index_number(double shown) {
     std::string msg = std::string("Cannot index into ") + text;
     jdb_err_set(msg.c_str(), 99);
     return nullptr;
+}
+
+// The instance a value the program types as a TYPE names: an instance the
+// runtime made, or the interpreter's error for anything else.
+void* jdb_udt_base(int64_t bits, double shown) {
+    if (bits && udt_is_live((const void*)(intptr_t)bits)) return (void*)(intptr_t)bits;
+    return jdb_index_number(shown);
 }
 
 // 1 when the cell stores a VM value by its own per-cell tag, else 0. An

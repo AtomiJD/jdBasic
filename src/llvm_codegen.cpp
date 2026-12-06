@@ -718,8 +718,8 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_map_set_int","__map_set_int",void_type, {i8_ptr_type, i8_ptr_type, i64_type}, -1);
     reg("jdb_map_set_bits","__map_set_bits",void_type, {i8_ptr_type, i8_ptr_type, i64_type, i32_type}, -1);
     reg("jdb_slot_map_for_write", "__slot_map_for_write", i8_ptr_type, {f64_type}, JD_TAG_NATIVE_MAP);
-    reg("jdb_index_base", "__index_base", i8_ptr_type, {i64_type, f64_type}, JD_TAG_ARR);
     reg("jdb_index_number", "__index_number", i8_ptr_type, {f64_type}, JD_TAG_ARR);
+    reg("jdb_udt_base", "__udt_base", i8_ptr_type, {i64_type, f64_type}, JD_TAG_ARR);
     reg("jdb_array_cell_is_vm", "__arr_cell_is_vm", i32_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
     reg("jdb_array_cell_row", "__arr_cell_row", i8_ptr_type, {i8_ptr_type, i64_type, f64_type}, JD_TAG_ARR);
     reg("jdb_array_cell_map", "__arr_cell_map", i8_ptr_type, {i8_ptr_type, i64_type, f64_type}, JD_TAG_NATIVE_MAP);
@@ -9513,6 +9513,37 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
             drop_read_temp(rv);
             rv = { phi, JD_TAG_STR };
         }
+        // An ARRAY or MAP function answering a value of another kind answers
+        // an empty container, and the caller raises the Type mismatch.
+        auto refuse_container = [&](bool want_map) -> LLVMValueRef {
+            std::string msg = std::string("Type mismatch: the function is AS ") +
+                              (want_map ? "MAP" : "ARRAY") + ", the value is not one";
+            auto& es = runtime_funcs["__err_set"];
+            LLVMValueRef eargs[] = { LLVMBuildGlobalStringPtr(builder, msg.c_str(), ".ret_msg"),
+                                     LLVMConstInt(i64_type, 99, 0) };
+            LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+            if (want_map) {
+                auto& mn = runtime_funcs["__map_new"];
+                return rc_born(LLVMBuildCall2(builder, mn.fn_type, mn.fn, nullptr, 0, "ret_emap"),
+                               JD_TAG_NATIVE_MAP);
+            }
+            auto& an = runtime_funcs["__array_new"];
+            LLVMValueRef zero = LLVMConstInt(i64_type, 0, 0);
+            return rc_born(LLVMBuildCall2(builder, an.fn_type, an.fn, &zero, 1, "ret_earr"), JD_TAG_ARR);
+        };
+        int fn_ret_tag = -1;
+        {
+            auto uf = user_functions.find(current_fn_name);
+            if (uf != user_functions.end()) fn_ret_tag = uf->second.return_tag;
+        }
+        bool container_fn = ret_ty == i8_ptr_type &&
+                            (fn_ret_tag == JD_TAG_ARR || fn_ret_tag == JD_TAG_NATIVE_MAP);
+        if (container_fn && (rv.tag == JD_TAG_I64 || rv.tag == JD_TAG_BOOL || rv.tag == JD_TAG_STR ||
+                             jd_is_f64_tag(rv.tag))) {
+            LLVMValueRef out = refuse_container(fn_ret_tag == JD_TAG_NATIVE_MAP);
+            walks.now(); emit_fn_return(out);
+            return;
+        }
         // A number returned from a STRING function becomes its text, as in
         // the interpreter; the caller owns that new buffer.
         if (ret_ty == i8_ptr_type &&
@@ -9552,15 +9583,39 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                 from_vm = rc_tree_born(from_vm, JD_TAG_ARR);
                 LLVMBasicBlockRef bb_vmh_end = LLVMGetInsertBlock(builder);
                 LLVMBuildBr(builder, bb_j);
+                // An array passes, NONE answers an empty array, any other kind
+                // is refused.
                 LLVMPositionBuilderAtEnd(builder, bb_other);
-                LLVMValueRef as_ptr = coerce_to(rv, i8_ptr_type);
-                LLVMBasicBlockRef bb_other_end = LLVMGetInsertBlock(builder);
+                LLVMBasicBlockRef bb_pass = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.arrpass");
+                LLVMBasicBlockRef bb_ntest = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.arrntest");
+                LLVMBasicBlockRef bb_none = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.arrnone");
+                LLVMBasicBlockRef bb_bad = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.arrbad");
+                LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, rv.runtime_tag,
+                                    LLVMConstInt(i32_type, JD_TAG_ARR, 0), "ret_isarr"),
+                                bb_pass, bb_ntest);
+                LLVMPositionBuilderAtEnd(builder, bb_ntest);
+                LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, rv.runtime_tag,
+                                    LLVMConstInt(i32_type, JD_TAG_NONE, 0), "ret_isnone"),
+                                bb_none, bb_bad);
+                LLVMPositionBuilderAtEnd(builder, bb_pass);
+                LLVMValueRef as_ptr = LLVMBuildIntToPtr(builder, rv.val, i8_ptr_type, "ret_aptr");
+                LLVMBuildBr(builder, bb_j);
+                LLVMPositionBuilderAtEnd(builder, bb_none);
+                auto& an = runtime_funcs["__array_new"];
+                LLVMValueRef zero = LLVMConstInt(i64_type, 0, 0);
+                LLVMValueRef empty = rc_born(LLVMBuildCall2(builder, an.fn_type, an.fn, &zero, 1,
+                                                            "ret_none_arr"), JD_TAG_ARR);
+                LLVMBasicBlockRef bb_none_end = LLVMGetInsertBlock(builder);
+                LLVMBuildBr(builder, bb_j);
+                LLVMPositionBuilderAtEnd(builder, bb_bad);
+                LLVMValueRef refused = refuse_container(false);
+                LLVMBasicBlockRef bb_bad_end = LLVMGetInsertBlock(builder);
                 LLVMBuildBr(builder, bb_j);
                 LLVMPositionBuilderAtEnd(builder, bb_j);
                 LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "ret_arr");
-                LLVMValueRef vals[] = { from_vm, as_ptr };
-                LLVMBasicBlockRef bbs[] = { bb_vmh_end, bb_other_end };
-                LLVMAddIncoming(phi, vals, bbs, 2);
+                LLVMValueRef vals[] = { from_vm, as_ptr, empty, refused };
+                LLVMBasicBlockRef bbs[] = { bb_vmh_end, bb_pass, bb_none_end, bb_bad_end };
+                LLVMAddIncoming(phi, vals, bbs, 4);
                 walks.now(); emit_fn_return(phi);
                 return;
             }
@@ -9602,15 +9657,27 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
                 LLVMValueRef as_map = LLVMBuildIntToPtr(builder, rv.val, i8_ptr_type, "ret_mptr");
                 LLVMBasicBlockRef bb_map_end = LLVMGetInsertBlock(builder);
                 LLVMBuildBr(builder, bb_j);
+                // NONE answers no map, any other kind is refused.
                 LLVMPositionBuilderAtEnd(builder, bb_other);
-                LLVMValueRef as_ptr = coerce_to(rv, i8_ptr_type);
+                LLVMBasicBlockRef bb_pass = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.mpass");
+                LLVMBasicBlockRef bb_bad = LLVMAppendBasicBlockInContext(ctx, current_fn, "ret.mbad");
+                LLVMBuildCondBr(builder,
+                    LLVMBuildICmp(builder, LLVMIntEQ, rv.runtime_tag,
+                                  LLVMConstInt(i32_type, JD_TAG_NONE, 0), "ret_mnone"),
+                    bb_pass, bb_bad);
+                LLVMPositionBuilderAtEnd(builder, bb_pass);
+                LLVMValueRef as_ptr = LLVMConstNull(i8_ptr_type);
                 LLVMBasicBlockRef bb_other_end = LLVMGetInsertBlock(builder);
+                LLVMBuildBr(builder, bb_j);
+                LLVMPositionBuilderAtEnd(builder, bb_bad);
+                LLVMValueRef refused = refuse_container(true);
+                LLVMBasicBlockRef bb_bad_end = LLVMGetInsertBlock(builder);
                 LLVMBuildBr(builder, bb_j);
                 LLVMPositionBuilderAtEnd(builder, bb_j);
                 LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "ret_map");
-                LLVMValueRef vals[] = { from_vm, as_map, as_ptr };
-                LLVMBasicBlockRef bbs[] = { bb_vmh_end, bb_map_end, bb_other_end };
-                LLVMAddIncoming(phi, vals, bbs, 3);
+                LLVMValueRef vals[] = { from_vm, as_map, as_ptr, refused };
+                LLVMBasicBlockRef bbs[] = { bb_vmh_end, bb_map_end, bb_other_end, bb_bad_end };
+                LLVMAddIncoming(phi, vals, bbs, 4);
                 walks.now(); emit_fn_return(phi);
                 return;
             }
@@ -10364,13 +10431,14 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
             u == "WORDS" || u == "CHARS" || u == "MAP.KEYS" || u == "CSVHEADER")
             string_array_vars.insert(stmt.var_name);
     }
-    // A literal of literals is an array of arrays.
+    // A literal of literals is an array of arrays; rows beside other cells
+    // make a mixed array, read by each cell's own kind.
     if (stmt.expr && stmt.expr->kind == ExprKind::ARRAY_LITERAL) {
+        size_t rows = 0;
         for (auto& a : stmt.expr->args)
-            if (a && a->kind == ExprKind::ARRAY_LITERAL) {
-                array_array_vars.insert(stmt.var_name);
-                break;
-            }
+            if (a && a->kind == ExprKind::ARRAY_LITERAL) rows++;
+        if (rows && rows == stmt.expr->args.size()) array_array_vars.insert(stmt.var_name);
+        else if (rows) mixed_array_vars.insert(stmt.var_name);
     }
     // A row taken out of an array of arrays, or out of a map field that
     // holds one, has cells of unknown kind; reading it per cell keeps a
@@ -11811,13 +11879,14 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             u == "WORDS" || u == "CHARS" || u == "MAP.KEYS" || u == "CSVHEADER")
             string_array_vars.insert(stmt.var_name);
     }
-    // A literal of literals is an array of arrays.
+    // A literal of literals is an array of arrays; rows beside other cells
+    // make a mixed array, read by each cell's own kind.
     if (stmt.expr && stmt.expr->kind == ExprKind::ARRAY_LITERAL) {
+        size_t rows = 0;
         for (auto& a : stmt.expr->args)
-            if (a && a->kind == ExprKind::ARRAY_LITERAL) {
-                array_array_vars.insert(stmt.var_name);
-                break;
-            }
+            if (a && a->kind == ExprKind::ARRAY_LITERAL) rows++;
+        if (rows && rows == stmt.expr->args.size()) array_array_vars.insert(stmt.var_name);
+        else if (rows) mixed_array_vars.insert(stmt.var_name);
     }
     // A row taken out of an array of arrays, or out of a map field that
     // holds one, has cells of unknown kind; reading it per cell keeps a
@@ -14503,7 +14572,15 @@ void LLVMCodegen::codegen_switch(const Stmt& stmt) {
 void LLVMCodegen::codegen_for_each(const Stmt& stmt) {
     // FOR EACH var IN collection ... NEXT
     runtime_type_loop_vars(stmt);
-    TypedValue coll = codegen_expr(*stmt.expr);
+    // A cell or field walked is read with its own kind: a row is walked, a
+    // number is refused.
+    TypedValue coll;
+    if (stmt.expr->kind == ExprKind::INDEX) {
+        ScopedLeafTag _lt(this, JD_TAG_RUNTIME);
+        coll = codegen_expr(*stmt.expr);
+    } else {
+        coll = codegen_expr(*stmt.expr);
+    }
     // The walked array counts for the loop, so a body that writes over
     // the variable it came from does not free it under the walk.
     LLVMValueRef rc_coll = nullptr;
@@ -15129,6 +15206,13 @@ void LLVMCodegen::codegen_type_decl(const Stmt& stmt) {
                 (method->return_type == VarType::BYTE || method->return_type == VarType::INT16 ||
                  method->return_type == VarType::INT32 || method->return_type == VarType::INT64))
                 ret_tag = JD_TAG_I64;
+            // AS ARRAY and AS MAP answer their container with its kind, as a
+            // plain FUNC does; a TYPE name keeps the object pointer.
+            if (!is_sub && !returns_str && method->return_type == VarType::ARRAY)
+                ret_tag = JD_TAG_ARR;
+            if (!is_sub && !returns_str && method->return_type == VarType::OBJECT &&
+                method->ext().return_udt.empty())
+                ret_tag = map_return_tag(*method);
 
             // Build parameter types from declared params. The parser already
             // added THIS as the first param with type OBJECT. Other params
@@ -15164,10 +15248,12 @@ void LLVMCodegen::codegen_type_decl(const Stmt& stmt) {
             bool tagged_answer = variant_mode && !is_sub && !returns_str &&
                                  method->return_type == VarType::NONE;
             if (tagged_answer) ret_tag = JD_TAG_RUNTIME;
-            LLVMTypeRef mft = LLVMFunctionType(
-                is_sub ? void_type : tagged_answer ? dyn_ret_ty() : (returns_str ? i8_ptr_type :
-                                    (ret_tag == JD_TAG_BOOL || ret_tag == JD_TAG_I64) ? i64_type : f64_type),
-                ptypes.data(), (unsigned)ptypes.size(), 0);
+            LLVMTypeRef mret = is_sub ? void_type :
+                (tagged_answer || ret_tag == JD_TAG_RUNTIME) ? dyn_ret_ty() :
+                (returns_str || ret_tag == JD_TAG_ARR || ret_tag == JD_TAG_NATIVE_MAP) ? i8_ptr_type :
+                (ret_tag == JD_TAG_BOOL || ret_tag == JD_TAG_I64 || ret_tag == JD_TAG_VM_HANDLE) ? i64_type :
+                f64_type;
+            LLVMTypeRef mft = LLVMFunctionType(mret, ptypes.data(), (unsigned)ptypes.size(), 0);
             LLVMValueRef mfn = LLVMAddFunction(module, method->func_name.c_str(), mft);
             user_functions[method->func_name] = { mfn, ret_tag, ptags };
         }
@@ -17026,11 +17112,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     expr.left && expr.left->kind == ExprKind::INDEX)
                     return key_read_on_cell(arr_tv, idx_tv.val, want_ptr, leaf_hint, expr.optional);
 
-                // A variable with a number slot is no container and raises the
-                // error; any other value read as a number is decoded by its bits.
+                // A number has no keys and raises the error; a TYPE instance
+                // the program declares is carried as its pointer bits.
                 LLVMValueRef obj_ptr = arr_tv.val;
                 if (jd_is_f64_tag(arr_tv.tag) || arr_tv.tag == JD_TAG_I64)
-                    obj_ptr = index_base_ptr(arr_tv, expr.left && expr.left->kind == ExprKind::VARIABLE);
+                    obj_ptr = index_base_ptr(arr_tv, is_udt);
 
                 if (!is_udt) {
                     TypedValue nr = map_null_guard(obj_ptr, expr.optional, [&]() -> TypedValue {
@@ -17390,11 +17476,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 (idx_tv.tag == JD_TAG_I64 || idx_tv.tag == JD_TAG_BOOL || jd_is_f64_tag(idx_tv.tag)))
                 return idx_read_on_cell(arr_tv, coerce_to(idx_tv, i64_type), m_want_leaf_tag);
 
-            // A variable with a number slot is no container and raises the
-            // error; any other value read as a number is decoded by its bits.
+            // A number has no positions and raises the error.
             LLVMValueRef arr_ptr = arr_tv.val;
             if (jd_is_f64_tag(arr_tv.tag) || arr_tv.tag == JD_TAG_I64)
-                arr_ptr = index_base_ptr(arr_tv, expr.left && expr.left->kind == ExprKind::VARIABLE);
+                arr_ptr = index_base_ptr(arr_tv);
 
             // Fancy/vector indexing: `arr[indices_array]` returns a new
             // array with arr's elements gathered at the given positions
@@ -26486,7 +26571,7 @@ LLVMValueRef LLVMCodegen::gather_at_vm_positions(LLVMValueRef arr_ptr, LLVMValue
     return rc_born(gres, JD_TAG_ARR, true);
 }
 
-LLVMValueRef LLVMCodegen::index_base_ptr(const TypedValue& tv, bool number) {
+LLVMValueRef LLVMCodegen::index_base_ptr(const TypedValue& tv, bool udt) {
     LLVMValueRef bits, shown;
     if (tv.tag == JD_TAG_I64) {
         bits = tv.val;
@@ -26495,15 +26580,15 @@ LLVMValueRef LLVMCodegen::index_base_ptr(const TypedValue& tv, bool number) {
         bits = pun_f64_to_i64(tv.val);
         shown = tv.val;
     }
-    if (number) {
-        auto& nfn = runtime_funcs["__index_number"];
-        LLVMValueRef p = LLVMBuildCall2(builder, nfn.fn_type, nfn.fn, &shown, 1, "inum");
+    if (udt) {
+        auto& ufn = runtime_funcs["__udt_base"];
+        LLVMValueRef args[] = { bits, shown };
+        LLVMValueRef p = LLVMBuildCall2(builder, ufn.fn_type, ufn.fn, args, 2, "udt_ptr");
         emit_err_check();
         return p;
     }
-    auto& fn = runtime_funcs["__index_base"];
-    LLVMValueRef args[] = { bits, shown };
-    LLVMValueRef p = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 2, "ibase");
+    auto& nfn = runtime_funcs["__index_number"];
+    LLVMValueRef p = LLVMBuildCall2(builder, nfn.fn_type, nfn.fn, &shown, 1, "inum");
     emit_err_check();
     return p;
 }

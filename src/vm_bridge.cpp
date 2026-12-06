@@ -2114,28 +2114,24 @@ JDRT_API int32_t jdrt_tagged_get(JdRT handle, int64_t val_bits, int32_t val_tag,
         }
         // Absent stays absent: a base that is not there, and a key that is
         // not in the map, both read as NONE rather than as the integer zero.
-        // A value that is no map has no keys. An untyped parameter passes a map
-        // as a number, so a number tag names a map when its bits are a pointer.
-        // A number, a truth value, a date and NONE have no keys: that is the
-        // interpreter's error. A text or an array reads as absent.
+        // A value that is no map has no keys. A number, a truth value, a date
+        // and NONE raise the interpreter's error, whatever their bits; a text
+        // or an array reads as absent.
         if (val_tag != jd_tag(JdTag::NATIVE_MAP)) {
-            bool numeric = val_tag == jd_tag(JdTag::F64);
-            if (!numeric || (uint64_t)val_bits < 4096 || (uint64_t)val_bits >= (1ULL << 47)) {
-                auto* rt = resolve_rt(handle);
-                double d;
-                memcpy(&d, &val_bits, sizeof d);
-                if (val_tag == jd_tag(JdTag::F64))
-                    rt->last_error = "Cannot index into " + Value::make_f64(d).to_string();
-                else if (val_tag == jd_tag(JdTag::I64))
-                    rt->last_error = "Cannot index into " + std::to_string(val_bits);
-                else if (val_tag == jd_tag(JdTag::BOOL))
-                    rt->last_error = std::string("Cannot index into ") + (val_bits ? "TRUE" : "FALSE");
-                else if (val_tag == jd_tag(JdTag::DATE))
-                    rt->last_error = "Cannot index into " + Value::make_date(d).to_string();
-                else if (val_tag == jd_tag(JdTag::NONE))
-                    rt->last_error = "Cannot index into NONE";
-                return jd_tag(JdTag::NONE);
-            }
+            auto* rt = resolve_rt(handle);
+            double d;
+            memcpy(&d, &val_bits, sizeof d);
+            if (val_tag == jd_tag(JdTag::F64))
+                rt->last_error = "Cannot index into " + Value::make_f64(d).to_string();
+            else if (val_tag == jd_tag(JdTag::I64))
+                rt->last_error = "Cannot index into " + std::to_string(val_bits);
+            else if (val_tag == jd_tag(JdTag::BOOL))
+                rt->last_error = std::string("Cannot index into ") + (val_bits ? "TRUE" : "FALSE");
+            else if (val_tag == jd_tag(JdTag::DATE))
+                rt->last_error = "Cannot index into " + Value::make_date(d).to_string();
+            else if (val_tag == jd_tag(JdTag::NONE))
+                rt->last_error = "Cannot index into NONE";
+            return jd_tag(JdTag::NONE);
         }
         auto* m = (JdbMap*)(intptr_t)val_bits;
         if (!m || !key) return jd_tag(JdTag::NONE);
@@ -2206,13 +2202,9 @@ JDRT_API int32_t jdrt_tagged_arr_get(JdRT handle, int64_t val_bits, int32_t val_
             return jd_tag(JdTag::VM_HANDLE);
         }
         if (val_tag == jd_tag(JdTag::NONE)) return jd_tag(JdTag::NONE);
-        // Only an array has positions. A number names one only as the pointer
-        // bits an untyped slot carries, and such a slot is F64; a whole number
-        // is a value, whatever its size, and indexing it is the interpreter's
-        // error.
-        bool ptr_bits = (uint64_t)val_bits >= 4096 && (uint64_t)val_bits < (1ULL << 47);
-        bool arr_like = val_tag == jd_tag(JdTag::ARR) ||
-            (val_tag == jd_tag(JdTag::F64) && ptr_bits);
+        // Only an array has positions. A number is a value, whatever its bits,
+        // and indexing it is the interpreter's error.
+        bool arr_like = val_tag == jd_tag(JdTag::ARR);
         if (!arr_like) {
             if (val_tag == jd_tag(JdTag::I64)) {
                 rt->last_error = "Cannot index into " + std::to_string(val_bits);
@@ -2458,13 +2450,6 @@ JDRT_API int64_t jdrt_foreach_begin(JdRT handle, int64_t val_bits, int32_t val_t
         if (val_tag == jd_tag(JdTag::NONE)) return 0;
         if (val_tag == jd_tag(JdTag::NATIVE_MAP))
             return walk_map(jdbmap_to_value((JdbMapFwd*)(intptr_t)val_bits));
-        if (val_tag == jd_tag(JdTag::F64)) {
-            // An untyped slot holds an array as its pointer bits; a real number
-            // never looks like a user-space pointer.
-            uint64_t u = (uint64_t)val_bits;
-            if (u != 0 && u < (1ULL << 47)) return walk_array(val_bits);
-            return refuse_other();
-        }
         if (val_tag == jd_tag(JdTag::STR)) {
             const char* s = (const char*)(intptr_t)val_bits;
             if (!s) return 0;
