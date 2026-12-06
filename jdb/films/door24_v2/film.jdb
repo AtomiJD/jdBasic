@@ -1,0 +1,615 @@
+' Door 24 - an Advent calendar whose last door opens into a snowed-in city
+' of computer parts. The SCENE engine plays it live on the clock of its song.
+'
+' Start it with run.bat or run.sh: they run it from the root of the repository,
+' where its pictures are looked up, and name the folders of the figure and
+' of the score module in JDBASIC_PATH.
+'
+' FILM_MODE picks what the program does (environment variable, default PREVIEW):
+'   PREVIEW  opens a window and plays the film with its song
+'   STILLS   no window and no sound: writes pictures of chosen bars to stills/
+' Other variables: FILM_BARS (STILLS: bar positions, comma separated),
+' FILM_SIZE (window or still as WxH), FILM_MUTE=1 (no sound, the clock of the
+' machine runs the film), FILM_FROM (the bar a muted show starts at),
+' FILM_BLUR (a factor on the depth of field of the close shots, 0 for none).
+'
+' Keys: SPACE fireworks on the next beat (and she waves while she walks),
+' H halftone, G grain, ESCAPE ends. In the first eight bars the door under
+' the mouse opens ahead of the music.
+' Needs a build with GFX OPENGL SOUND.
+
+OPTION "EXPLICIT"
+IMPORT BEAT
+IMPORT ATOMIA
+IMPORT CALENDAR
+IMPORT CITY
+IMPORT LIGHTS
+IMPORT SIGN
+IMPORT SONG
+IMPORT SKYLINE
+
+DIM film_title$ AS STRING = "Door 24 v2"
+DIM default_bars$ AS STRING = "2,6,10,14.5,18,22.5,28,34,38,42.2,46,50,54,58,62,63.2,68,74,78.5"
+
+DIM run_mode$ AS STRING = "PREVIEW"
+IF GETENV$("FILM_MODE") <> "" THEN run_mode$ = GETENV$("FILM_MODE")
+DIM view_w AS INTEGER = IIF(run_mode$ = "STILLS", 960, 1920)
+DIM view_h AS INTEGER = IIF(run_mode$ = "STILLS", 540, 1080)
+IF GETENV$("FILM_SIZE") <> "" THEN
+    DIM size_parts AS ARRAY = SPLIT(GETENV$("FILM_SIZE"), "x")
+    view_w = CINT(size_parts[0])
+    view_h = CINT(size_parts[1])
+ENDIF
+DIM load_started AS DOUBLE = TICK()
+
+' ---------------------------------------------------------------- easing
+
+' 0 before a, 1 after b, a smooth step between.
+FUNC Fade(at AS DOUBLE, a AS DOUBLE, b AS DOUBLE) AS DOUBLE
+    DIM x AS DOUBLE = CLAMP((at - a) / (b - a), 0, 1)
+    RETURN x * x * (3 - 2 * x)
+ENDFUNC
+
+FUNC Blend(a AS ARRAY, b AS ARRAY, share AS DOUBLE) AS ARRAY
+    RETURN a + (b - a) * share
+ENDFUNC
+
+' A point on the curve from a to c that is pulled toward b.
+FUNC Curve(a AS ARRAY, b AS ARRAY, c AS ARRAY, share AS DOUBLE) AS ARRAY
+    DIM rest AS DOUBLE = 1 - share
+    RETURN a * (rest * rest) + b * (2 * rest * share) + c * (share * share)
+ENDFUNC
+
+' The value of a table of rising marks at a position, straight between marks.
+FUNC Along(marks AS ARRAY, values AS ARRAY, at AS DOUBLE) AS DOUBLE
+    DIM n AS INTEGER = LEN(marks)
+    IF at <= marks[0] THEN RETURN values[0]
+    IF at >= marks[n - 1] THEN RETURN values[n - 1]
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO n - 2
+        IF at < marks[i + 1] THEN EXITFOR
+    NEXT i
+    RETURN values[i] + (values[i + 1] - values[i]) * (at - marks[i]) / (marks[i + 1] - marks[i])
+ENDFUNC
+
+' ---------------------------------------------------------------- leader
+
+' While the world is made the window shows a terminal that works through a
+' list of jobs. The jobs are a story, their pace is real: a line appears when
+' its share of the time the last start took has passed.
+DIM leader AS INTEGER = 0
+DIM leader_eye AS INTEGER = 0
+DIM leader_text AS INTEGER = 0
+DIM leader_shown AS INTEGER = -1
+DIM LOAD_NOTE$ AS STRING = "jdb/films/door24_v2/stills/load_seconds.txt"
+DIM load_guess AS DOUBLE = 18
+IF FILE.EXISTS(LOAD_NOTE$) THEN load_guess = VAL(TXTREADER$(LOAD_NOTE$))
+DIM leader_on AS BOOLEAN = FALSE
+DIM JOBS AS ARRAY = ["mount advent calendar|ok", "print 23 doors|ok", "hide something behind door 24|ok", "pour snow over the circuit board|ok", "solder main street|ok", "decorate RAM row|ok", "grow transistor trees|ok", "spin up GPU carousel|ok", "wind the cathedral clock|set to 24", "screw in 664 light bulbs|ok", "count snowflakes|too many", "load actor ATOMIA|ok", "dye hair red, socks green|ok", "search for mood|found: festive", "teach her to smile|ok", "teach her to blink|ok", "try to run empathy|running", "tune jingle bells to 138 bpm|ok", "warm up the fireworks|ok", "open door 24|"]
+
+SUB BuildLeader()
+    leader = SCENE.CREATE("scene", {"background": [5, 9, 7]})
+    leader_eye = SCENE.CREATE("perspective", {"fov": 30, "position": [0, 0, 9], "vignette": 0.5})
+    SCENE.SET(leader_eye, "lookat", [0, 0, 0])
+    leader_text = SCENE.CREATE("label", {"text": "", "size": 0.15, "color": [110, 255, 150], "resolution": 96, "position": [-3.9, 2.0, 0]})
+    SCENE.ADD(leader, leader_text)
+    leader_on = TRUE
+ENDSUB
+
+' Draws the terminal once, with the jobs that are due by now.
+SUB Leader(part AS INTEGER)
+    IF NOT leader_on THEN EXITSUB
+    DIM n_jobs AS INTEGER = LEN(JOBS)
+    DIM due AS INTEGER = CLAMP(INT((TICK() - load_started) / 1000 / load_guess * n_jobs), 0, n_jobs - 1)
+    IF due <> leader_shown THEN
+        DIM screen_text$ AS STRING = "DOOR24  -  rendered live by jdBasic" + CHR$(10)
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO due
+            DIM job AS ARRAY = SPLIT(JOBS[k], "|")
+            screen_text$ = screen_text$ + CHR$(10) + "> " + job[0] + " ..."
+            IF k < due THEN screen_text$ = screen_text$ + " " + job[1]
+        NEXT k
+        SCENE.SET(leader_text, "text", screen_text$ + " _")
+        leader_shown = due
+    ENDIF
+    SCENE.TIME(TICK() / 1000)
+    SCENE.RENDER(leader, leader_eye)
+    GL.FLIP()
+ENDSUB
+
+' ---------------------------------------------------------------- world
+
+DIM CALENDAR_AT AS ARRAY = [0.0, 16.0, 30.0]
+DIM SIGN_AT AS ARRAY = [0.0, 5.5, -62.0]
+DIM DOOR AS ARRAY = [0.0, 18.4, 30.0]
+DIM world AS INTEGER = 0
+DIM eye AS INTEGER = 0
+DIM sky_light AS INTEGER = 0
+DIM moon_light AS INTEGER = 0
+DIM cal AS MAP = {}
+DIM sky_bars AS MAP = {}
+DIM hud AS INTEGER = 0
+DIM heard AS BOOLEAN = FALSE
+DIM frame_ms AS DOUBLE = 16.7
+DIM town AS MAP = {}
+DIM lamps AS MAP = {}
+DIM banner AS MAP = {}
+DIM her AS MAP = {}
+DIM her_place AS INTEGER = 0
+DIM her_shade AS INTEGER = 0
+DIM nose_flake AS INTEGER = 0
+DIM dots AS BOOLEAN = FALSE
+DIM blur_scale AS DOUBLE = 1
+IF GETENV$("FILM_BLUR") <> "" THEN blur_scale = VAL(GETENV$("FILM_BLUR"))
+DIM noise AS BOOLEAN = FALSE
+DIM wave_until AS DOUBLE = -1
+DIM mouse_at AS ARRAY = [-1.0, -1.0]
+DIM mouse_new AS BOOLEAN = FALSE
+
+' Everything the film shows is made here, before the first bar; in a window
+' the terminal of the start is drawn between the parts.
+SUB BuildWorld()
+    world = SCENE.CREATE("scene", {"background": [0, 0, 0], "fog": "linear", "fogcolor": [0, 0, 0], "fognear": 60, "fogfar": 700})
+    eye = SCENE.CREATE("perspective", {"fov": 30, "near": 0.1, "far": 900, "tonemap": "aces", "antialias": "msaa", "bloom": 0.6, "bloomradius": 0.35, "vignette": 0.4, "halftonerange": 0.62, "halftonesize": 5, "halftonecolor": [70, 40, 110]})
+    sky_light = SCENE.CREATE("hemisphere", {"color": [90, 200, 220], "groundcolor": [10, 50, 44], "intensity": 0.22})
+    SCENE.ADD(world, sky_light)
+    moon_light = SCENE.CREATE("directional", {"color": [110, 230, 255], "intensity": 0.3, "position": [6, 10, 8]})
+    SCENE.ADD(world, moon_light)
+    sky_bars = SKYLINE.BUILD(world)
+    ' A line of the terminal stays in the picture: where the song is and how
+    ' long the last frame took.
+    SCENE.ADD(world, eye)
+    hud = SCENE.CREATE("label", {"text": "", "size": 0.013, "color": [150, 255, 180], "opacity": 1, "resolution": 96})
+    SCENE.ADD(eye, hud)
+
+    Leader(5)
+    cal = CALENDAR.BUILD(world)
+    SCENE.SET(cal{"root"}, "position", CALENDAR_AT)
+    Leader(4)
+    town = CITY.BUILD(world)
+    Leader(3)
+    lamps = LIGHTS.BUILD(world)
+    banner = SIGN.BUILD(world)
+    SCENE.SET(banner{"root"}, "position", SIGN_AT)
+    Leader(2)
+
+    ' She stands in a group of her own that the film moves down the street,
+    ' with a soft shade on the snow under her.
+    her_place = SCENE.CREATE("group", {})
+    SCENE.ADD(world, her_place)
+    ATOMIA.WATCH(Leader@)
+    her = ATOMIA.BUILD_AS(her_place, {"hair": [206, 34, 52], "hair_shade": [140, 18, 66], "hair_light": [255, 170, 160], "tips": [255, 226, 214], "brows": [150, 24, 44], "glow": [255, 196, 70], "top": [214, 30, 44], "skirt": [30, 132, 70], "collar": [250, 250, 255], "collar_shade": [196, 196, 226], "trim": [250, 250, 255], "trim_shade": [196, 196, 226], "dark": [26, 84, 56], "belt": [250, 250, 255], "belt_shade": [196, 196, 226], "sock_r": [30, 132, 70], "rings": [214, 30, 44], "fur": TRUE, "holly": TRUE})
+    her{"step_time"} = 1.0
+    her{"blend"} = 0.4
+    her_shade = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 0.32, "radiusbottom": 0.32, "height": 0.004, "radialsegments": 32}), "material": SCENE.CREATE("basic", {"color": [30, 30, 80], "transparent": TRUE, "opacity": 0.35}), "position": [0, 0.012, 0], "scale": [1, 1, 0.7]})
+    SCENE.ADD(her_place, her_shade)
+    ' The warm light of the street on her, from the front and above.
+    SCENE.ADD(her_place, SCENE.CREATE("point", {"color": [255, 236, 220], "intensity": 0.9, "distance": 7, "decay": 1, "position": [0.9, 2.3, 2.0]}))
+
+    ' The flake that lands on her nose.
+    IF FILE.EXISTS("jdb/films/advent/assets/flake_1.png") THEN
+        nose_flake = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 0.024, "height": 0.024}), "material": SCENE.CREATE("basic", {"color": [255, 255, 255], "map": SCENE.CREATE("texture", {"file": "jdb/films/advent/assets/flake_1.png", "filter": "nearest"}), "transparent": TRUE, "alphatest": 0.3, "side": "both"}), "visible": FALSE})
+        SCENE.ADD(world, nose_flake)
+    ENDIF
+    Leader(1)
+ENDSUB
+
+' ---------------------------------------------------------------- her
+
+DIM TURN_BARS AS ARRAY = [0.0, 35.6, 36.0, 39.0, 39.4, 41.0, 41.4, 47.6, 48.0, 64.0, 64.5, 80.0]
+DIM TURN_TO AS ARRAY = [180.0, 180.0, 270.0, 270.0, 180.0, 180.0, 307.0, 307.0, 180.0, 180.0, 360.0, 360.0]
+
+' What she does at a bar.
+FUNC HerMood$(bar AS DOUBLE) AS STRING
+    IF bar < 35.8 THEN RETURN "stroll"
+    IF bar < 39 THEN RETURN "stand"
+    IF bar < 41 THEN RETURN "stroll"
+    IF bar < 41.5 THEN RETURN "stand"
+    IF bar < 42.3 THEN RETURN "spin"
+    IF bar < 48 THEN RETURN "stand"
+    IF bar < 61 THEN RETURN "stroll"
+    IF bar < 61.5 THEN RETURN "stand"
+    IF bar < 62.2 THEN RETURN "jump"
+    IF bar < 64 THEN RETURN "wave"
+    RETURN "dance"
+ENDFUNC
+
+' Where her face is in the world, and which way it looks.
+FUNC HerFace(bar AS DOUBLE) AS ARRAY
+    DIM turn AS DOUBLE = RADIANS(Along(TURN_BARS, TURN_TO, bar))
+    RETURN [BEAT.HER_X(bar) + SIN(turn) * 0.16, 1.31, BEAT.HER_Z(bar) + COS(turn) * 0.16, SIN(turn), 0.0, COS(turn)]
+ENDFUNC
+
+SUB Her(bar AS DOUBLE)
+    SCENE.SET(her_place, "visible", bar >= 15.5)
+    IF bar < 15.5 THEN EXITSUB
+    SCENE.SET(her_place, "position", [BEAT.HER_X(bar), 0.0, BEAT.HER_Z(bar)])
+    SCENE.SET(her_place, "rotation", [0.0, Along(TURN_BARS, TURN_TO, bar), 0.0])
+    her{"stride"} = IIF(bar > 48, 0.81, 0.75)
+    DIM mood$ AS STRING = HerMood$(bar)
+    IF bar < wave_until ANDALSO mood$ = "stroll" THEN mood$ = "wave"
+    ATOMIA.POSE(her, mood$, bar * 2)
+
+    ' The faces of the two close shots.
+    IF bar >= 36.3 ANDALSO bar < 38.8 THEN
+        ATOMIA.FACE(her, {"wide": 1, "oh": 0.9, "brow_up_l": 1, "brow_up_r": 1})
+        ATOMIA.GAZE(her, 0.06 * SIN(bar * 5), -0.05)
+    ELSEIF bar >= 38.8 ANDALSO bar < 39.3 THEN
+        ATOMIA.FACE(her, {"joy_l": 1, "joy_r": 1, "smile": 1, "open": 0.8})
+    ELSEIF bar >= 42.3 ANDALSO bar < 45.4 THEN
+        ATOMIA.FACE(her, {"smile": 0.7, "wide": 0.5, "brow_up_l": 0.6, "brow_up_r": 0.6})
+        ATOMIA.GAZE(her, 0.0, 0.12)
+    ELSEIF bar >= 45.4 ANDALSO bar < 46.4 THEN
+        ATOMIA.FACE(her, {"wide": 1, "oh": 0.6, "brow_up_l": 1, "brow_up_r": 1})
+        ATOMIA.GAZE(her, 0.0, -0.1)
+    ELSEIF bar >= 46.4 ANDALSO bar < 46.6 THEN
+        ATOMIA.FACE(her, {"blink_l": 1, "blink_r": 1, "smile": 0.5})
+    ELSEIF bar >= 46.6 ANDALSO bar < 48 THEN
+        ATOMIA.FACE(her, {"joy_l": 1, "joy_r": 1, "smile": 1, "open": 0.7 + 0.2 * SIN(bar * 25)})
+    ENDIF
+
+    IF bar >= 36.2 ANDALSO bar < 39 THEN
+        DIM face AS ARRAY = HerFace(bar)
+        LIGHTS.BREATH(lamps, [face[0], face[1] - 0.04, face[2]], [face[3], 0.0, face[5]], bar)
+    ENDIF
+
+    ' The flake comes down in a slow curl and lands on the tip of her nose.
+    IF nose_flake <> 0 THEN
+        DIM shown AS BOOLEAN = bar >= 44 ANDALSO bar < 46.9
+        SCENE.SET(nose_flake, "visible", shown)
+        IF shown THEN
+            DIM tip AS ARRAY = HerFace(bar)
+            DIM fall AS DOUBLE = 1 - Fade(bar, 44, 45.4)
+            DIM melt AS DOUBLE = 1 - Fade(bar, 46.4, 46.9)
+            SCENE.SET(nose_flake, "position", [tip[0] + tip[3] * 0.012 + 0.05 * SIN(fall * 7) * fall, tip[1] + 0.006 + 0.42 * fall, tip[2] + tip[5] * 0.012 + 0.03 * COS(fall * 5) * fall])
+            SCENE.SET(nose_flake, "rotation", [0.0, Along(TURN_BARS, TURN_TO, bar), fall * 200])
+            SCENE.SET(nose_flake, "scale", [melt, melt, melt])
+        ENDIF
+    ENDIF
+ENDSUB
+
+' ---------------------------------------------------------------- camera
+
+' Position, the point looked at and the field of view of every shot.
+SUB Camera(bar AS DOUBLE)
+    DIM at AS ARRAY = [0.0, 22.0, 62.0]
+    DIM aim AS ARRAY = [0.0, 22.0, 30.0]
+    DIM fov AS DOUBLE = 30
+    DIM blur AS DOUBLE = 0
+    DIM sharp_at AS DOUBLE = 10
+    DIM hx AS DOUBLE = BEAT.HER_X(bar)
+    DIM hz AS DOUBLE = BEAT.HER_Z(bar)
+    DIM u AS DOUBLE = 0
+    IF bar < 4 THEN
+        ' 1: the whole calendar, pushing in
+        at = [0.0, 22.0, 62 - 4 * Fade(bar, 0, 4)]
+    ELSEIF bar < 8 THEN
+        ' 2: close along the doors, from the top left to the bottom right
+        u = Fade(bar, 4, 8)
+        at = Blend([0.0, 22.0, 58.0], [-5.5 + 11 * u, 25.5 - 6.5 * u, 35.6], Fade(bar, 4, 4.6))
+        aim = [at[0] + 1.2, at[1] - 0.4, 30.0]
+        fov = 30 + 4 * Fade(bar, 4, 4.6)
+        blur = 0.3 * Fade(bar, 4.3, 5)
+        sharp_at = 5.7
+    ELSEIF bar < 12 THEN
+        ' 3: in front of door 24
+        u = Fade(bar, 8, 9.2)
+        at = Blend([5.5, 19.0, 35.6], [0.0, DOOR[1], 40.0], u)
+        aim = Blend([6.7, 18.6, 30.0], DOOR, u)
+        fov = 34
+        blur = 0.3 * (1 - u)
+        sharp_at = 5.7 + 4.3 * u
+    ELSEIF bar < 16 THEN
+        ' 4: through the door
+        u = CLAMP((bar - 12) / 4, 0, 1)
+        at = [0.0, DOOR[1], 40 - 9.6 * u ^ 2.4]
+        aim = [0.0, DOOR[1] - 5 * u ^ 3, 20.0 - 40 * u ^ 3]
+        fov = 34 + 26 * u ^ 2
+    ELSEIF bar < 20 THEN
+        ' 5: the flight over the city
+        u = Fade(bar, 16, 20)
+        at = Curve([0.0, DOOR[1], 30.4], [-7.0, 24.0, 2.0], [10.0, 15.0, -20.0], u)
+        aim = Blend([0.0, DOOR[1] - 5, -20.0], [13.0, 6.0, -50.0], Fade(bar, 16, 19))
+        fov = 60 - 15 * u
+    ELSEIF bar < 24 THEN
+        ' 6: down into the street, behind her
+        u = Fade(bar, 20, 24)
+        at = Curve([10.0, 15.0, -20.0], [1.5, 9.0, -5.0], [hx + 0.3, 1.3, hz + 3.6], u)
+        aim = Blend([13.0, 6.0, -50.0], [hx, 1.0, hz], Fade(bar, 20, 22.5))
+        fov = 45 - 9 * u
+    ELSEIF bar < 32 THEN
+        ' 7: in front of her, walking backwards
+        u = Fade(bar, 24, 32)
+        at = [hx + 0.5 - 1.0 * u, 0.9 + 0.3 * u, hz - 3.4]
+        aim = [hx, 1.0, hz]
+        fov = 32
+        blur = 0.25
+        sharp_at = 3.4
+    ELSEIF bar < 36 THEN
+        ' 8: beside her along RAM Row
+        at = [hx + 5.0, 1.1, hz - 0.8]
+        aim = [hx, 0.95, hz - 0.3]
+        fov = 28
+    ELSEIF bar < 40 THEN
+        ' 9: out of the shop window
+        at = [-4.9, 1.0, -32.0 + 0.06 * Fade(bar, 36, 40)]
+        aim = [hx, 1.36, hz]
+        fov = 40
+        blur = 0.9
+        sharp_at = ABS(hx + 4.9)
+    ELSEIF bar < 44 THEN
+        ' 10: low on the square, a quarter turn around her
+        DIM around AS DOUBLE = RADIANS(260 + 90 * Fade(bar, 40, 44))
+        at = [hx + SIN(around) * 2.7, 0.4, hz + COS(around) * 2.7]
+        aim = [hx, 1.05, hz]
+        fov = 30
+        blur = 0.35
+        sharp_at = 2.8
+    ELSEIF bar < 48 THEN
+        ' 11: her face, close
+        DIM face AS ARRAY = HerFace(bar)
+        DIM near AS DOUBLE = 0.74 - 0.06 * Fade(bar, 44, 48)
+        at = [face[0] + face[3] * near + face[5] * 0.08, face[1] + 0.09, face[2] + face[5] * near - face[3] * 0.08]
+        aim = [face[0] - face[3] * 0.1, face[1] + 0.01, face[2] - face[5] * 0.1]
+        fov = 24
+        blur = 1.0
+        sharp_at = near
+    ELSEIF bar < 52 THEN
+        ' 12: behind her, low
+        at = [hx + 0.6, 0.6, hz + 3.0]
+        aim = [0.0, 2.6, hz - 20]
+        fov = 40
+    ELSEIF bar < 56 THEN
+        ' 13: the crane rises behind her
+        u = Fade(bar, 52, 56)
+        at = [hx + 0.6 - 0.6 * u, 0.6 + 6.4 * u, hz + 3 + 4 * u]
+        aim = Blend([0.0, 2.6, hz - 20], [hx, 1.2, hz - 5], Fade(bar, 52, 53.5))
+        fov = 40 + 10 * u
+    ELSEIF bar < 60 THEN
+        ' 14: the sign lights up
+        u = Fade(bar, 56, 60)
+        at = [1.7 - 0.5 * u, 1.7 + 0.3 * u, -45.5 - 1.5 * u]
+        aim = [0.0, 4.3, -62.0]
+        fov = 42
+    ELSEIF bar < 64 THEN
+        ' 15: from under the sign, back at her
+        u = Fade(bar, 60, 64)
+        at = [0.4, 3.4 - 1.4 * u, -60.4 + 0.9 * u]
+        aim = [hx, 1.1 + 0.2 * u, hz]
+        fov = 34
+        blur = 0.3
+        sharp_at = ABS(hz - at[2])
+    ELSEIF bar < 72 THEN
+        ' 16: the sign, her and the whole street
+        u = Fade(bar, 64, 72)
+        at = Blend([4.5, 1.5, -51.6], [-2.2, 2.9, -48.6], u)
+        aim = [0.0, 3.7, -62.0]
+        fov = 44 + 6 * u
+    ELSEIF bar < 76 THEN
+        ' 17: backwards up the street and out of the door
+        u = Fade(bar, 72, 76)
+        at = Curve([-2.2, 2.9, -48.6], [0.0, 30.0, -6.0], [0.0, DOOR[1], 30.6], u)
+        aim = [0.0, 3.0 + 4 * u, -56.0]
+        fov = 50 - 10 * u
+    ELSE
+        ' 18: in front of the calendar again
+        u = Fade(bar, 76, 79)
+        at = [0.0, DOOR[1] + (22 - DOOR[1]) * u, 30.6 + 29.4 * u]
+        aim = Blend([0.0, 7.0, -56.0], [0.0, 22.0, 30.0], Fade(bar, 76, 77.5))
+        fov = 40 - 10 * u
+    ENDIF
+    SCENE.SET(eye, "position", at)
+    LIGHTS.LOOK(lamps, at)
+    SCENE.SET(eye, "lookat", aim)
+    SCENE.SET(eye, "fov", fov)
+    DIM reach AS DOUBLE = TAN(RADIANS(fov / 2)) / TAN(RADIANS(15))
+    SCENE.SET(hud, "position", [-0.44 * reach, -0.245 * reach, -1])
+    SCENE.SET(hud, "scale", [reach, reach, reach])
+    SCENE.SET(hud, "text", "DOOR24   BAR " + FORMAT$("{:05.2f}", bar + 1) + "   138 BPM   " + FORMAT$("{:04.1f}", frame_ms) + " MS   LIVE")
+    SCENE.SET(eye, "aperture", blur * blur_scale)
+    SCENE.SET(eye, "focus", MAX([sharp_at, 0.2]))
+    SCENE.SET(eye, "exposure", Fade(bar, 0, 0.6) - Fade(bar, 79, 80))
+    SCENE.SET(eye, "halftone", IIF(dots, 0.45, 0))
+    SCENE.SET(eye, "grain", IIF(noise, 0.25, 0))
+ENDSUB
+
+' ---------------------------------------------------------------- frame
+
+' The door of the calendar under the mouse opens ahead of the music.
+SUB TouchDoor(bar AS DOUBLE)
+    IF NOT mouse_new ORELSE bar >= 8 THEN EXITSUB
+    mouse_new = FALSE
+    DIM hit AS MAP = SCENE.PICK(cal{"root"}, eye, mouse_at[0], mouse_at[1])
+    IF hit{"node"} = 0 THEN EXITSUB
+    DIM spot AS ARRAY = hit{"point"}
+    DIM n AS INTEGER = 0
+    FOR n = 1 TO 23
+        DIM middle AS ARRAY = CALENDAR.DOOR_AT(cal, n)
+        IF ABS(spot[0] - CALENDAR_AT[0] - middle[0]) < 0.5 ANDALSO ABS(spot[1] - CALENDAR_AT[1] - middle[1]) < 0.5 THEN
+            CALENDAR.OPEN_EARLY(cal, n, bar)
+            EXITFOR
+        ENDIF
+    NEXT n
+ENDSUB
+
+' The whole picture at a bar.
+SUB FilmFrame(bar AS DOUBLE)
+    SCENE.TIME(bar * BEAT.BAR_SECONDS)
+    SCENE.SET(town{"root"}, "visible", bar >= 11.5)
+    SCENE.SET(banner{"root"}, "visible", bar >= 11.5)
+    CALENDAR.FRAME(cal, bar)
+    IF bar >= 11.5 THEN
+        CITY.FRAME(town, bar)
+        SIGN.FRAME(banner, bar)
+    ENDIF
+    LIGHTS.FRAME(lamps, bar)
+    ' The camera of the shop window stands indoors, where no snow falls.
+    SCENE.SET(lamps{"snow_wide"}, "visible", bar < 36 ORELSE bar >= 40)
+    ' The night is dark until the drop switches the city on; the calendar
+    ' in front of its wall keeps its light.
+    DIM night AS DOUBLE = 0.3 + 0.7 * Fade(bar, 16, 16.6)
+    IF bar < 12 THEN night = 1.0
+    IF bar >= 12 ANDALSO bar < 13 THEN night = 1 - 0.7 * Fade(bar, 12, 13)
+    SCENE.SET(sky_light, "intensity", 0.22 * night)
+    SCENE.SET(moon_light, "intensity", 0.3 * night)
+    SCENE.SET(sky_bars{"root"}, "visible", bar >= 11.5)
+    SKYLINE.FRAME(sky_bars, bar, heard)
+    Her(bar)
+    Camera(bar)
+ENDSUB
+
+' A key the viewer pressed, its name in capitals.
+SUB FilmKey(key_name$ AS STRING, bar AS DOUBLE)
+    IF key_name$ = "SPACE" THEN
+        DIM next_beat AS DOUBLE = CEIL(bar * 4) / 4
+        LIGHTS.FIREWORK(lamps, next_beat)
+        wave_until = bar + 1
+    ELSEIF key_name$ = "H" THEN
+        dots = NOT dots
+    ELSEIF key_name$ = "G" THEN
+        noise = NOT noise
+    ENDIF
+ENDSUB
+
+' ---------------------------------------------------------------- player
+
+DIM running AS BOOLEAN = TRUE
+DIM bar_now AS DOUBLE = 0
+SUB HandleKey(key_data AS VARIANT)
+    DIM key_name$ AS STRING = UCASE$(key_data[0]{"key"})
+    IF key_name$ = "ESCAPE" THEN
+        running = FALSE
+    ELSE
+        FilmKey(key_name$, bar_now)
+    ENDIF
+ENDSUB
+SUB HandleMouse(mouse_data AS VARIANT)
+    mouse_at = [mouse_data[0]{"x"} + 0.0, mouse_data[0]{"y"} + 0.0]
+    mouse_new = TRUE
+ENDSUB
+SUB HandleQuit(quit_data AS VARIANT)
+    running = FALSE
+ENDSUB
+
+DIM gpu_sum AS DOUBLE = 0
+DIM gpu_most AS DOUBLE = 0
+DIM calls_most AS INTEGER = 0
+DIM triangles_most AS INTEGER = 0
+DIM stat_samples AS INTEGER = 0
+DIM warned AS ARRAY = []
+SUB NoteStats()
+    DIM stats AS MAP = SCENE.STATS()
+    gpu_sum = gpu_sum + stats{"gpu_ms"}
+    IF stats{"gpu_ms"} > gpu_most THEN gpu_most = stats{"gpu_ms"}
+    IF stats{"draw_calls"} > calls_most THEN calls_most = CINT(stats{"draw_calls"})
+    IF stats{"triangles"} > triangles_most THEN triangles_most = CINT(stats{"triangles"})
+    stat_samples = stat_samples + 1
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(stats{"warnings"}) - 1
+        IF LEN(warned) < 12 ANDALSO FIND_IN_ARRAY(warned, stats{"warnings"}[k]) < 0 THEN warned = APPEND(warned, stats{"warnings"}[k])
+    NEXT k
+ENDSUB
+SUB PrintStats()
+    PRINT "largest per drawing: draw_calls "; calls_most; ", triangles "; triangles_most; ", gpu_ms "; gpu_most
+    PRINT "over "; stat_samples; " samples: gpu_ms mean "; gpu_sum / MAX([stat_samples, 1])
+    PRINT "warnings: "; LEN(warned)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(warned) - 1
+        PRINT "  warning: "; warned[k]
+    NEXT k
+ENDSUB
+
+IF run_mode$ = "STILLS" THEN
+    BuildWorld()
+    PRINT "world built after "; TICK() - load_started; " ms"
+    MKDIR "jdb/films/door24_v2/stills"
+    DIM wanted$ AS STRING = default_bars$
+    IF GETENV$("FILM_BARS") <> "" THEN wanted$ = GETENV$("FILM_BARS")
+    DIM still_bars AS ARRAY = SPLIT(wanted$, ",")
+    DIM spent AS DOUBLE = 0
+    DIM worst AS DOUBLE = 0
+    DIM still_k AS INTEGER = 0
+    FOR still_k = 0 TO LEN(still_bars) - 1
+        DIM still_bar AS DOUBLE = VAL(still_bars[still_k])
+        ' The frame before it as well, so a change of mood has begun.
+        FilmFrame(MAX([still_bar - 1, 0]))
+        DIM began AS DOUBLE = TICK()
+        FilmFrame(still_bar)
+        DIM took AS DOUBLE = TICK() - began
+        spent = spent + took
+        IF took > worst THEN worst = took
+        SCENE.SNAPSHOT(world, eye, "jdb/films/door24_v2/stills/bar" + FORMAT$("{:05.2f}", still_bar) + ".png", view_w, view_h)
+        NoteStats()
+        DIM seen AS MAP = SCENE.STATS()
+        PRINT "bar "; still_bar; ": draw_calls "; seen{"draw_calls"}; ", triangles "; seen{"triangles"}; ", gpu_ms "; seen{"gpu_ms"}; ", script "; took; " ms"
+    NEXT still_k
+    PrintStats()
+    PRINT "stills: "; LEN(still_bars); ", script time per frame "; spent / MAX([LEN(still_bars), 1]); " ms, worst "; worst; " ms"
+    END
+ENDIF
+
+GL.WINDOW(view_w, view_h, film_title$)
+ON "KEYDOWN" CALL HandleKey@
+ON "MOUSEMOVE" CALL HandleMouse@
+ON "QUIT" CALL HandleQuit@
+BuildLeader()
+BuildWorld()
+PRINT "world built after "; TICK() - load_started; " ms"
+FilmFrame(0)
+SCENE.PRELOAD(world, eye)
+Leader(0)
+leader_on = FALSE
+PRINT "show starts after "; TICK() - load_started; " ms"
+MKDIR "jdb/films/door24_v2/stills"
+TXTWRITER LOAD_NOTE$, STR$((TICK() - load_started) / 1000)
+
+DIM first_bar AS DOUBLE = 0
+IF GETENV$("FILM_FROM") <> "" THEN first_bar = VAL(GETENV$("FILM_FROM"))
+DIM with_sound AS BOOLEAN = GETENV$("FILM_MUTE") <> "1" ANDALSO first_bar = 0
+IF with_sound THEN SONG.SETUP("")
+heard = with_sound
+DIM show_started AS DOUBLE = TICK()
+DIM shown AS INTEGER = 0
+DIM late_17 AS INTEGER = 0
+DIM late_33 AS INTEGER = 0
+DIM slowest AS DOUBLE = 0
+DIM slowest_bar AS DOUBLE = 0
+DIM script_ms AS DOUBLE = 0
+DIM script_worst AS DOUBLE = 0
+DIM last_flip AS DOUBLE = TICK()
+DO WHILE running
+    IF with_sound THEN
+        bar_now = SOUND.CYCLE()
+    ELSE
+        bar_now = first_bar + (TICK() - show_started) / 1000 / BEAT.BAR_SECONDS
+    ENDIF
+    IF bar_now >= BEAT.BARS THEN EXITDO
+    DIM frame_began AS DOUBLE = TICK()
+    TouchDoor(bar_now)
+    FilmFrame(bar_now)
+    DIM frame_took AS DOUBLE = TICK() - frame_began
+    script_ms = script_ms + frame_took
+    IF frame_took > script_worst ANDALSO shown > 2 THEN script_worst = frame_took
+    SCENE.RENDER(world, eye)
+    GL.FLIP()
+    DIM flipped AS DOUBLE = TICK()
+    IF shown > 2 THEN
+        IF flipped - last_flip > 17.5 THEN late_17 = late_17 + 1
+        IF flipped - last_flip > 33.4 THEN late_33 = late_33 + 1
+        IF flipped - last_flip > slowest THEN
+            slowest = flipped - last_flip
+            slowest_bar = bar_now
+        ENDIF
+    ENDIF
+    frame_ms = frame_ms + (flipped - last_flip - frame_ms) * 0.1
+    last_flip = flipped
+    shown = shown + 1
+    IF shown MOD 5 = 1 THEN NoteStats()
+LOOP
+DIM seconds AS DOUBLE = (TICK() - show_started) / 1000
+PrintStats()
+PRINT "frames shown: "; shown; " in "; seconds; " s ("; shown / MAX([seconds, 0.001]); " per second), up to bar "; bar_now
+PRINT "frames longer than 17.5 ms: "; late_17; ", longer than 33.4 ms: "; late_33; ", longest "; slowest; " ms at bar "; slowest_bar
+PRINT "script time per frame "; script_ms / MAX([shown, 1]); " ms, worst "; script_worst; " ms"
+IF with_sound THEN SOUND.SHUTDOWN
+GL.CLOSE()
