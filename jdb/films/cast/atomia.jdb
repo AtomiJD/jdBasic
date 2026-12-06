@@ -43,6 +43,29 @@ FUNC Paint(tint AS ARRAY, shade AS ARRAY) AS INTEGER
     RETURN SCENE.CREATE("toon", {"color": tint, "shadecolor": shade, "steps": 2, "edge": 0.03})
 ENDFUNC
 
+' The colours of the figure: every part by its name, with name_shade for its
+' shaded side. A look handed to BUILD_AS replaces what it names; a colour
+' without a shade gets one that is darker and more violet.
+DIM look AS MAP = {}
+
+SUB Dress(custom AS MAP)
+    look = {"hair": [240, 100, 185], "hair_shade": [168, 60, 150], "hair_light": [255, 205, 235], "tips": [255, 214, 238], "brows": [170, 70, 130], "glow": [80, 255, 190], "top": [250, 250, 255], "top_shade": [196, 196, 226], "skirt": [44, 40, 58], "skirt_shade": [22, 18, 36], "collar": [44, 40, 58], "collar_shade": [22, 18, 36], "dark": [44, 40, 58], "dark_shade": [22, 18, 36], "trim": [44, 40, 58], "trim_shade": [22, 18, 36], "belt": [250, 250, 255], "belt_shade": [196, 196, 226], "sock_r": [44, 40, 58], "sock_r_shade": [22, 18, 36], "sock_l": [250, 250, 255], "sock_l_shade": [196, 196, 226], "rings": [44, 40, 58], "rings_shade": [22, 18, 36], "boots": [250, 250, 255], "boots_shade": [196, 196, 226], "fur": FALSE, "holly": FALSE}
+    FOR EACH part_name IN MAP.KEYS(custom)
+        look{part_name} = custom{part_name}
+        IF ISARR(custom{part_name}) ANDALSO NOT ENDSWITH(part_name, "_shade") ANDALSO NOT MAP.EXISTS(custom, part_name + "_shade") THEN
+            DIM given AS ARRAY = custom{part_name}
+            look{part_name + "_shade"} = [given[0] * 0.7, given[1] * 0.6, given[2] * 0.8 + 12]
+        ENDIF
+    NEXT part_name
+    HAIR_TINT = look{"hair"}
+    TIP_TINT = look{"tips"}
+    NEON = look{"glow"}
+ENDSUB
+
+FUNC Tone(part_name$ AS STRING) AS INTEGER
+    RETURN Paint(look{part_name$}, look{part_name$ + "_shade"})
+ENDFUNC
+
 FUNC Turn(points AS ARRAY) AS INTEGER
     RETURN SCENE.MODEL("lathe", {"points": points, "segments": 28})
 ENDFUNC
@@ -166,8 +189,8 @@ ENDFUNC
 FUNC BuildHead(root AS INTEGER, rig AS MAP, skin_mat AS INTEGER) AS INTEGER
     DIM head AS MAP = FACE3D.BUILD(FACE3D.ADULT())
     DIM line_mat AS INTEGER = SCENE.CREATE("basic", {"color": [46, 30, 58]})
-    DIM brow_mat AS INTEGER = SCENE.CREATE("basic", {"color": [170, 70, 130]})
-    DIM hair_mat AS INTEGER = SCENE.CREATE("toon", {"color": HAIR_TINT, "shadecolor": [168, 60, 150], "steps": 2, "edge": 0.03, "highlight": 0.55, "highlightcolor": [255, 205, 235], "highlightsize": 0.16, "highlightband": TRUE})
+    DIM brow_mat AS INTEGER = SCENE.CREATE("basic", {"color": look{"brows"}})
+    DIM hair_mat AS INTEGER = SCENE.CREATE("toon", {"color": HAIR_TINT, "shadecolor": look{"hair_shade"}, "steps": 2, "edge": 0.03, "highlight": 0.55, "highlightcolor": look{"hair_light"}, "highlightsize": 0.16, "highlightband": TRUE})
     DIM tail_mat AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": [178, 150, 215], "steps": 2, "edge": 0.03})
     DIM glow_mat AS INTEGER = SCENE.CREATE("lambert", {"color": [20, 20, 20], "emissive": NEON, "emissiveintensity": 1.6})
     DIM parts AS MAP = head{"parts"}
@@ -248,11 +271,26 @@ FUNC Chain(parent AS INTEGER, at AS ARRAY, first_len AS DOUBLE, second_len AS DO
 ENDFUNC
 
 EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
+    RETURN BUILD_AS(parent, {})
+ENDFUNC
+
+' The figure in other colours: custom names the parts that differ, as
+' "top": [r, g, b]. "fur": TRUE gives the top a hem of fur, "holly": TRUE
+' a sprig of holly as her pin.
+EXPORT FUNC BUILD_AS(parent AS INTEGER, custom AS MAP) AS MAP
+    Dress(custom)
     DIM rig AS MAP = {}
     DIM root AS INTEGER = Joint(parent, [0.0, 0.0, 0.0])
     DIM skin_mat AS INTEGER = Paint([250, 228, 214], [240, 200, 196])
-    DIM black_mat AS INTEGER = Paint([44, 40, 58], [22, 18, 36])
-    DIM white_mat AS INTEGER = Paint([250, 250, 255], [196, 196, 226])
+    DIM top_mat AS INTEGER = Tone("top")
+    DIM skirt_mat AS INTEGER = Tone("skirt")
+    DIM collar_mat AS INTEGER = Tone("collar")
+    DIM dark_mat AS INTEGER = Tone("dark")
+    DIM trim_mat AS INTEGER = Tone("trim")
+    DIM belt_mat AS INTEGER = Tone("belt")
+    DIM rings_mat AS INTEGER = Tone("rings")
+    DIM boots_mat AS INTEGER = Tone("boots")
+    DIM sock_mats AS ARRAY = [Tone("sock_r"), Tone("sock_l")]
     DIM neon_mat AS INTEGER = SCENE.CREATE("lambert", {"color": [20, 20, 20], "emissive": NEON, "emissiveintensity": 1.6})
     DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 20, "heightsegments": 14})
     DIM hoop AS INTEGER = SCENE.CREATE("torus", {"radius": 1, "tube": 0.1, "radialsegments": 8, "tubularsegments": 28})
@@ -260,23 +298,37 @@ EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
 
     ' Hips with a short pleated skirt over shorts, and a belt.
     DIM hips AS INTEGER = Joint(root, [0.0, HIP_HIGH, 0.0])
-    Fit(hips, Turn([0.0, -0.06, 0.07, -0.056, 0.098, -0.02, 0.1, 0.03, 0.08, 0.07, 0.0, 0.072]), black_mat, NO_TURN, [1.0, 1.0, 0.78], NO_TURN)
-    rig{"skirt"} = Fit(hips, Pleats(22, 0.074, 0.175, 0.014, 0.16), black_mat, [0.0, 0.07, 0.0], [1.0, 1.0, 0.86], NO_TURN)
-    Fit(hips, hoop, white_mat, [0.0, 0.068, 0.0], [0.076, 0.064, 0.12], flat)
+    Fit(hips, Turn([0.0, -0.06, 0.07, -0.056, 0.098, -0.02, 0.1, 0.03, 0.08, 0.07, 0.0, 0.072]), skirt_mat, NO_TURN, [1.0, 1.0, 0.78], NO_TURN)
+    rig{"skirt"} = Fit(hips, Pleats(22, 0.074, 0.175, 0.014, 0.16), skirt_mat, [0.0, 0.07, 0.0], [1.0, 1.0, 0.86], NO_TURN)
+    Fit(hips, hoop, belt_mat, [0.0, 0.068, 0.0], [0.076, 0.064, 0.12], flat)
     Fit(hips, ball, neon_mat, [0.0, 0.068, 0.066], [0.014, 0.012, 0.006], NO_TURN)
 
     ' A narrow waist, a top that ends above it, a wide collar and a pin.
     DIM chest AS INTEGER = Joint(hips, [0.0, 0.07, 0.0])
     Fit(chest, Turn([0.0, -0.01, 0.068, -0.01, 0.054, 0.05, 0.06, 0.13, 0.0, 0.13]), skin_mat, NO_TURN, [1.0, 1.0, 0.78], NO_TURN)
-    Fit(chest, Turn([0.0, 0.13, 0.062, 0.112, 0.078, 0.105, 0.084, 0.15, 0.086, 0.19, 0.08, 0.24, 0.07, 0.275, 0.04, 0.3, 0.0, 0.305]), white_mat, NO_TURN, [1.0, 1.0, 0.72], NO_TURN)
-    SCENE.ADD(chest, SCENE.CREATE("mesh", {"geometry": ball, "material": white_mat, "position": [-0.033, 0.192, 0.036], "scale": [0.037, 0.038, 0.034]}))
-    SCENE.ADD(chest, SCENE.CREATE("mesh", {"geometry": ball, "material": white_mat, "position": [0.033, 0.192, 0.036], "scale": [0.037, 0.038, 0.034]}))
-    Fit(chest, hoop, neon_mat, [0.0, 0.108, 0.0], [0.078, 0.057, 0.06], flat)
-    Fit(chest, Turn([0.03, 0.305, 0.06, 0.298, 0.108, 0.268, 0.103, 0.258, 0.06, 0.282, 0.03, 0.29]), black_mat, NO_TURN, [1.0, 1.0, 0.76], NO_TURN)
-    Fit(chest, ball, neon_mat, [0.03, 0.245, 0.058], [0.013, 0.013, 0.006], NO_TURN)
+    Fit(chest, Turn([0.0, 0.13, 0.062, 0.112, 0.078, 0.105, 0.084, 0.15, 0.086, 0.19, 0.08, 0.24, 0.07, 0.275, 0.04, 0.3, 0.0, 0.305]), top_mat, NO_TURN, [1.0, 1.0, 0.72], NO_TURN)
+    SCENE.ADD(chest, SCENE.CREATE("mesh", {"geometry": ball, "material": top_mat, "position": [-0.033, 0.192, 0.036], "scale": [0.037, 0.038, 0.034]}))
+    SCENE.ADD(chest, SCENE.CREATE("mesh", {"geometry": ball, "material": top_mat, "position": [0.033, 0.192, 0.036], "scale": [0.037, 0.038, 0.034]}))
+    IF look{"fur"} THEN
+        Fit(chest, hoop, trim_mat, [0.0, 0.108, 0.0], [0.079, 0.058, 0.17], flat)
+    ELSE
+        Fit(chest, hoop, neon_mat, [0.0, 0.108, 0.0], [0.078, 0.057, 0.06], flat)
+    ENDIF
+    Fit(chest, Turn([0.03, 0.29, 0.06, 0.282, 0.103, 0.258, 0.108, 0.268, 0.06, 0.298, 0.03, 0.305]), collar_mat, NO_TURN, [1.0, 1.0, 0.76], NO_TURN)
+    IF look{"holly"} THEN
+        DIM leaf_mat AS INTEGER = Paint([40, 150, 70], [20, 90, 70])
+        DIM berry_mat AS INTEGER = Paint([225, 30, 45], [150, 15, 60])
+        Fit(chest, ball, leaf_mat, [0.018, 0.25, 0.058], [0.017, 0.008, 0.005], [0.0, 0.0, 28.0])
+        Fit(chest, ball, leaf_mat, [0.044, 0.25, 0.056], [0.017, 0.008, 0.005], [0.0, 0.0, -28.0])
+        Fit(chest, ball, berry_mat, [0.027, 0.243, 0.062], [0.007, 0.007, 0.006], NO_TURN)
+        Fit(chest, ball, berry_mat, [0.036, 0.244, 0.062], [0.007, 0.007, 0.006], NO_TURN)
+        Fit(chest, ball, berry_mat, [0.031, 0.251, 0.062], [0.007, 0.007, 0.006], NO_TURN)
+    ELSE
+        Fit(chest, ball, neon_mat, [0.03, 0.245, 0.058], [0.013, 0.013, 0.006], NO_TURN)
+    ENDIF
     DIM neck AS INTEGER = Joint(chest, [0.0, 0.296, 0.0])
     Hang(neck, 0.02, 0.023, 0.065, -0.005, skin_mat)
-    Fit(neck, hoop, black_mat, [0.0, 0.03, 0.0], [0.022, 0.022, 0.07], flat)
+    Fit(neck, hoop, dark_mat, [0.0, 0.03, 0.0], [0.022, 0.022, 0.07], flat)
     Fit(neck, ball, neon_mat, [0.0, 0.024, 0.023], [0.006, 0.008, 0.004], NO_TURN)
     DIM head_at AS INTEGER = Joint(neck, [0.0, 0.052, 0.0])
     SCENE.SET(head_at, "scale", [HEAD_SIZE, HEAD_SIZE, HEAD_SIZE])
@@ -291,15 +343,15 @@ EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
     FOR s = 0 TO 1
         DIM side AS DOUBLE = IIF(s = 0, -1, 1)
         DIM arm AS ARRAY = Chain(chest, [side * 0.098, 0.262, 0.0], UPPER_ARM, FOREARM)
-        Fit(arm[0], Turn([0.0, -0.05, 0.028, -0.05, 0.036, -0.04, 0.038, 0.0, 0.028, 0.022, 0.0, 0.03]), white_mat, NO_TURN, WHOLE, NO_TURN)
-        Fit(arm[0], hoop, black_mat, [0.0, -0.048, 0.0], [0.029, 0.029, 0.08], flat)
+        Fit(arm[0], Turn([0.0, -0.05, 0.028, -0.05, 0.036, -0.04, 0.038, 0.0, 0.028, 0.022, 0.0, 0.03]), top_mat, NO_TURN, WHOLE, NO_TURN)
+        Fit(arm[0], hoop, trim_mat, [0.0, -0.048, 0.0], [0.029, 0.029, 0.08], flat)
         Hang(arm[0], 0.022, 0.018, -0.04, -UPPER_ARM, skin_mat)
         Fit(arm[1], ball, skin_mat, NO_TURN, [0.019, 0.019, 0.019], NO_TURN)
         Hang(arm[1], 0.018, 0.014, 0.0, -FOREARM, skin_mat)
         IF s = 0 THEN
             Fit(arm[1], hoop, neon_mat, [0.0, -0.165, 0.0], [0.016, 0.016, 0.12], flat)
         ELSE
-            Hang(arm[1], 0.018, 0.019, -0.125, -0.18, black_mat)
+            Hang(arm[1], 0.018, 0.019, -0.125, -0.18, dark_mat)
             Fit(arm[1], hoop, neon_mat, [0.0, -0.127, 0.0], [0.019, 0.019, 0.08], flat)
         ENDIF
         Fit(arm[2], ball, skin_mat, [0.0, -0.02, 0.0], [0.019, 0.028, 0.015], NO_TURN)
@@ -307,21 +359,22 @@ EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
 
         ' Legs: socks to the knee, one black with a neon ring, one white
         ' with black rings, and boots.
-        DIM sock_mat AS INTEGER = IIF(s = 0, black_mat, white_mat)
-        DIM leg AS ARRAY = Chain(hips, [side * HIP_WIDE, -0.03, 0.0], THIGH, SHIN)
+        DIM sock_mat AS INTEGER = sock_mats[s]
+        DIM leg_root AS INTEGER = Joint(hips, [side * HIP_WIDE, -0.03, 0.0])
+        DIM leg AS ARRAY = APPEND(Chain(leg_root, NO_TURN, THIGH, SHIN), leg_root)
         Fit(leg[0], Turn(THIGH_FORM), skin_mat, NO_TURN, WHOLE, NO_TURN)
         Fit(leg[1], ball, skin_mat, NO_TURN, [0.034, 0.034, 0.034], NO_TURN)
         Fit(leg[1], Turn(CALF_FORM), sock_mat, NO_TURN, WHOLE, NO_TURN)
-        Fit(leg[1], hoop, IIF(s = 0, neon_mat, black_mat), [0.0, -0.034, 0.0], [0.0365, 0.0365, 0.09], flat)
+        Fit(leg[1], hoop, IIF(s = 0, neon_mat, rings_mat), [0.0, -0.034, 0.0], [0.0365, 0.0365, 0.09], flat)
         IF s = 1 THEN
             FOR k = 0 TO 5
                 DIM ring_r AS DOUBLE = Wide(CALF_FORM, -0.075 - k * 0.045) - 0.0012
-                Fit(leg[1], hoop, black_mat, [0.0, -0.075 - k * 0.045, 0.0], [ring_r, ring_r, 0.07], flat)
+                Fit(leg[1], hoop, rings_mat, [0.0, -0.075 - k * 0.045, 0.0], [ring_r, ring_r, 0.07], flat)
             NEXT k
         ENDIF
-        Fit(leg[2], Turn([0.0, -0.03, 0.032, -0.03, 0.034, 0.0, 0.03, 0.036, 0.0, 0.036]), white_mat, NO_TURN, WHOLE, NO_TURN)
-        Fit(leg[2], ball, white_mat, [0.0, -0.014, 0.03], [0.034, 0.026, 0.058], NO_TURN)
-        Fit(leg[2], ball, black_mat, [0.0, -0.036, 0.022], [0.037, 0.01, 0.068], NO_TURN)
+        Fit(leg[2], Turn([0.0, -0.03, 0.032, -0.03, 0.034, 0.0, 0.03, 0.036, 0.0, 0.036]), boots_mat, NO_TURN, WHOLE, NO_TURN)
+        Fit(leg[2], ball, boots_mat, [0.0, -0.014, 0.03], [0.034, 0.026, 0.058], NO_TURN)
+        Fit(leg[2], ball, dark_mat, [0.0, -0.036, 0.022], [0.037, 0.01, 0.068], NO_TURN)
         Fit(leg[2], hoop, neon_mat, [0.0, 0.03, 0.0], [0.03, 0.03, 0.08], flat)
         legs[s] = leg
     NEXT s
@@ -333,6 +386,8 @@ EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
     rig{"arms"} = arms
     rig{"legs"} = legs
     rig{"blend"} = 0.35
+    rig{"step_time"} = 0.87
+    rig{"stride"} = 0.75
     RETURN rig
 ENDFUNC
 
@@ -378,26 +433,32 @@ EXPORT SUB SWAY(rig AS MAP, seconds AS DOUBLE, shove AS DOUBLE, fan AS DOUBLE, r
 ENDSUB
 
 ' One leg: the hip stands at hip_x, hip_y (seen from the front), the foot
-' stands at foot_x and foot_up above the floor, the knee bends to the
+' stands at foot_x, foot_fwd in front of the hip and foot_up above the
+' floor, its toes turned down by foot_pitch degrees; the knee bends to the
 ' front. roll is the lean of the hips in degrees.
-SUB PlantLeg(leg AS ARRAY, hip_x AS DOUBLE, hip_y AS DOUBLE, foot_x AS DOUBLE, foot_up AS DOUBLE, roll AS DOUBLE)
+SUB PlantLeg(leg AS ARRAY, hip_x AS DOUBLE, hip_y AS DOUBLE, foot_x AS DOUBLE, foot_up AS DOUBLE, foot_fwd AS DOUBLE, foot_pitch AS DOUBLE, roll AS DOUBLE)
     DIM r AS DOUBLE = RADIANS(roll)
     DIM vx AS DOUBLE = foot_x - hip_x
     DIM vy AS DOUBLE = ANKLE_HIGH + foot_up - hip_y
     DIM lx AS DOUBLE = COS(r) * vx + SIN(r) * vy
     DIM ly AS DOUBLE = COS(r) * vy - SIN(r) * vx
-    DIM d AS DOUBLE = MIN([SQR(lx * lx + ly * ly), THIGH + SHIN - 0.0005])
+    DIM far AS DOUBLE = SQR(lx * lx + ly * ly + foot_fwd * foot_fwd)
+    DIM d AS DOUBLE = MIN([far, THIGH + SHIN - 0.0005])
+    DIM ahead AS DOUBLE = DEGREES(ASIN(CLAMP(foot_fwd / far, -1, 1)))
     DIM aim AS DOUBLE = DEGREES(ATAN2(lx, -ly))
     DIM a AS DOUBLE = DEGREES(ACOS(CLAMP((THIGH * THIGH + d * d - SHIN * SHIN) / (2 * THIGH * d), -1, 1)))
     DIM b AS DOUBLE = DEGREES(ACOS(CLAMP((SHIN * SHIN + d * d - THIGH * THIGH) / (2 * SHIN * d), -1, 1)))
-    SCENE.SET(leg[0], "rotation", [-a, 0.0, aim])
+    SCENE.SET(leg[3], "rotation", [0.0, 0.0, aim])
+    SCENE.SET(leg[0], "rotation", [-a - ahead, 0.0, 0.0])
     SCENE.SET(leg[1], "rotation", [a + b, 0.0, 0.0])
-    SCENE.SET(leg[2], "rotation", [-b, 0.0, -aim - roll])
+    SCENE.SET(leg[2], "rotation", [ahead - b + foot_pitch, 0.0, -aim - roll])
 ENDSUB
 
 ' The whole figure at a time. mood$ is "stand" (she breathes and looks
 ' around), "bounce" (two bounces a second, arms swinging), "wave" (her
-' right arm up and waving), "dance" (a step from side to side with one arm
+' right arm up and waving), "stroll" (she walks on the spot, a step every
+' rig{"step_time"} seconds and rig{"stride"} long, for whoever moves her along),
+' "dance" (a step from side to side with one arm
 ' up and a wink), "spin" (a turn on one foot every 1.6 s) or "jump" (a
 ' crouch, a jump with the arms up and a landing, every 1.4 s). The skirt
 ' and the tails follow late, she blinks. A change of mood takes
@@ -431,6 +492,8 @@ EXPORT SUB POSE(rig AS MAP, mood$ AS STRING, seconds AS DOUBLE)
     DIM shut AS BOOLEAN = FALSE
     DIM foot_at AS ARRAY = [-0.065, 0.065]
     DIM foot_up AS ARRAY = [0.0, 0.0]
+    DIM foot_fwd AS ARRAY = [0.0, 0.0]
+    DIM foot_pitch AS ARRAY = [0.0, 0.0]
     DIM spin_deg AS DOUBLE = 0.0
     DIM air_high AS DOUBLE = 0.0
     DIM chest_twist AS DOUBLE = 0.0
@@ -458,6 +521,37 @@ EXPORT SUB POSE(rig AS MAP, mood$ AS STRING, seconds AS DOUBLE)
         tilt = 8.0
         looks = {"joy_l": 1, "joy_r": 1, "smile": 1, "open": 0.7}
         shut = TRUE
+    ELSEIF mood$ = "stroll" THEN
+        DIM step_time AS DOUBLE = rig{"step_time"}
+        DIM reach AS DOUBLE = rig{"stride"} / 2
+        DIM walk AS DOUBLE = seconds / (2 * step_time)
+        DIM swing_arc AS DOUBLE = SIN(walk * turn)
+        dip = 0.03 - 0.014 * COS(walk * 2 * turn)
+        lean = -0.016 * swing_arc
+        roll = -2.5 * swing_arc
+        flare = 0.03 + 0.03 * (0.5 - 0.5 * COS(walk * 2 * turn - 0.6))
+        chest_twist = -7 * COS(walk * turn)
+        tilt = 3 * SIN(walk * turn - 0.4)
+        nod = 2.5 * COS(walk * 4 * turn)
+        tail_rise = 0.05 + 0.04 * (0.5 - 0.5 * COS(walk * 2 * turn - 0.9))
+        FOR s = 0 TO 1
+            DIM cycle AS DOUBLE = walk + s * 0.5
+            cycle = cycle - INT(cycle)
+            IF cycle < 0.58 THEN
+                foot_fwd[s] = reach * (1 - 2 * cycle / 0.58)
+                foot_pitch[s] = -14 * CLAMP(1 - cycle / 0.08, 0, 1) + 22 * CLAMP((cycle - 0.44) / 0.14, 0, 1)
+            ELSE
+                DIM fly AS DOUBLE = (cycle - 0.58) / 0.42
+                DIM eased AS DOUBLE = fly * fly * (3 - 2 * fly)
+                foot_fwd[s] = reach * (2 * eased - 1)
+                foot_up[s] = 0.075 * SIN(fly * MATH.PI) ^ 0.8
+                foot_pitch[s] = 22 * (1 - fly) ^ 2 - 14 * fly ^ 3
+            ENDIF
+            arm_front[s] = 24 * COS((walk + s * 0.5) * turn)
+            arm_out[s] = 11.0
+            elbow[s] = -14 - 10 * MAX([0.0, -COS((walk + s * 0.5) * turn)])
+        NEXT s
+        looks = {"smile": 0.8, "open": 0.12}
     ELSEIF mood$ = "dance" THEN
         DIM weight AS DOUBLE = SIN(seconds * MATH.PI)
         dip = 0.012 + 0.035 * (0.5 - 0.5 * COS(beat * turn))
@@ -536,7 +630,7 @@ EXPORT SUB POSE(rig AS MAP, mood$ AS STRING, seconds AS DOUBLE)
 
     ' Every number of the pose in a row, so that a change of mood runs from
     ' the pose last shown to the new one.
-    DIM want AS ARRAY = [dip, lean, roll, flare, arm_out[0], arm_out[1], arm_front[0], arm_front[1], elbow[0], elbow[1], elbow_out[0], elbow_out[1], tilt, nod, foot_at[0], foot_at[1], foot_up[0], foot_up[1], spin_deg, air_high, chest_twist, tail_fan, tail_rise, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    DIM want AS ARRAY = [dip, lean, roll, flare, arm_out[0], arm_out[1], arm_front[0], arm_front[1], elbow[0], elbow[1], elbow_out[0], elbow_out[1], tilt, nod, foot_at[0], foot_at[1], foot_up[0], foot_up[1], spin_deg, air_high, chest_twist, tail_fan, tail_rise, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, foot_fwd[0], foot_fwd[1], foot_pitch[0], foot_pitch[1]]
     DIM k AS INTEGER = 0
     FOR k = 0 TO 5
         IF MAP.EXISTS(looks, LOOK_NAMES[k]) THEN want[23 + k] = looks{LOOK_NAMES[k]}
@@ -565,6 +659,8 @@ EXPORT SUB POSE(rig AS MAP, mood$ AS STRING, seconds AS DOUBLE)
     chest_twist = want[20]
     tail_fan = want[21]
     tail_rise = want[22]
+    foot_fwd = [want[29], want[30]]
+    foot_pitch = [want[31], want[32]]
     looks = {}
     FOR k = 0 TO 5
         looks{LOOK_NAMES[k]} = want[23 + k]
@@ -587,7 +683,7 @@ EXPORT SUB POSE(rig AS MAP, mood$ AS STRING, seconds AS DOUBLE)
         DIM arm AS ARRAY = arms[s]
         SCENE.SET(arm[0], "rotation", [arm_front[s], 0.0, side * arm_out[s]])
         SCENE.SET(arm[1], "rotation", [elbow[s], 0.0, side * elbow_out[s]])
-        PlantLeg(legs[s], lean + COS(r) * side * HIP_WIDE + SIN(r) * 0.03, hip_high + SIN(r) * side * HIP_WIDE - COS(r) * 0.03, foot_at[s], foot_up[s], roll)
+        PlantLeg(legs[s], lean + COS(r) * side * HIP_WIDE + SIN(r) * 0.03, hip_high + SIN(r) * side * HIP_WIDE - COS(r) * 0.03, foot_at[s], foot_up[s], foot_fwd[s], foot_pitch[s], roll)
     NEXT s
 
     FACE(rig, looks)
