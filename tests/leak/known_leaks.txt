@@ -7,5 +7,3 @@ native   iiftext   #1110
 native   httpget   #1181
 native   httppost  #1181
 native   httpglobal #1181
-native   jsonret    #1181
-native   mapjson    #1181
