@@ -1,0 +1,64 @@
+' Writes the pictures the pop-up film lays on its surfaces into assets/:
+'   paper.png  a light paper grain, grey, 256 x 256, tiles without a seam
+'   wood.png   the grain of a table top, colour, 512 x 512
+' Start it from the film's folder.
+
+OPTION "EXPLICIT"
+
+FUNC PngPart$(tag$ AS STRING, body$ AS STRING) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + tag$ + body$ + PACK$(">i", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+' rows: an array of strings, each one row of pixels already as bytes.
+' kind 0 is grey (1 byte a pixel), kind 2 is RGB (3 bytes a pixel).
+SUB WritePng(path$ AS STRING, w AS INTEGER, h AS INTEGER, kind AS INTEGER, rows AS ARRAY)
+    DIM raw$ AS STRING = CHR$(0) + JOIN(rows, CHR$(0))
+    DIM sig$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    DIM head$ AS STRING = PACK$(">iibbbbb", w, h, 8, kind, 0, 0, 0)
+    BINWRITER path$, sig$ + PngPart$("IHDR", head$) + PngPart$("IDAT", CODEC.DEFLATE$(raw$, 6, "zlib")) + PngPart$("IEND", "")
+ENDSUB
+
+' Bytes of an array of numbers, each held to 0..255 first.
+FUNC Bytes$(values AS ARRAY) AS STRING
+    RETURN JOIN(CHR$(INT(CLAMP(values, 0, 255))), "")
+ENDFUNC
+
+MKDIR "assets"
+DIM rng AS INTEGER = RNG.NEW(1414)
+DIM y AS INTEGER = 0
+
+' Paper: fine noise, a few long fibres along x, a soft cloud; all periodic in 256.
+DIM size_p AS INTEGER = 256
+DIM xs AS ARRAY = IOTA(size_p, 0)
+DIM row_list AS ARRAY = ZEROS([size_p])
+DIM turn_p AS DOUBLE = 2 * MATH.PI / size_p
+FOR y = 0 TO size_p - 1
+    DIM grain AS ARRAY = RNG.FILL(rng, size_p)
+    DIM cloud AS ARRAY = 4 * SIN(xs * turn_p * 2 + y * turn_p * 3) + 3 * COS(xs * turn_p * 5 - y * turn_p * 2) + 2 * SIN(xs * turn_p * 9 + y * turn_p * 7)
+    DIM fibre AS ARRAY = 5 * SIN(xs * turn_p * 3 + 6 * SIN(y * turn_p * 11)) * SIN(y * turn_p * 37)
+    row_list[y] = Bytes$(232 + 16 * grain + cloud + fibre)
+NEXT y
+WritePng("assets/paper.png", size_p, size_p, 0, row_list)
+
+' Wood: four planks along x, each with its own fine lines bent a little,
+' pores and a dark seam; periodic in 512.
+DIM size_w AS INTEGER = 512
+DIM xw AS ARRAY = IOTA(size_w, 0)
+DIM turn_w AS DOUBLE = 2 * MATH.PI / size_w
+DIM rows_w AS ARRAY = ZEROS([size_w])
+FOR y = 0 TO size_w - 1
+    DIM plank AS INTEGER = INT(y / 128)
+    DIM bend AS ARRAY = 0.9 * SIN(xw * turn_w * 2 + 1.3 + plank * 2.1) + 0.35 * SIN(xw * turn_w * 7 + plank) + 0.12 * SIN(xw * turn_w * 23)
+    DIM ring AS ARRAY = 0.5 + 0.5 * SIN((y * turn_w * 33) + bend * 1.6)
+    ring = ring * ring * ring * ring
+    DIM pore AS ARRAY = RNG.FILL(rng, size_w)
+    DIM seam AS DOUBLE = IIF(y MOD 128 < 2, 0.45, 1)
+    DIM shade AS ARRAY = seam * (1 - 0.18 * ring - 0.07 * pore + 0.05 * SIN(plank * 1.7))
+    DIM rr AS ARRAY = 150 * shade
+    DIM gg AS ARRAY = 98 * shade
+    DIM bb AS ARRAY = 62 * shade
+    rows_w[y] = Bytes$(FLATTEN(TRANSPOSE(STACK(0, rr, gg, bb))))
+NEXT y
+WritePng("assets/wood.png", size_w, size_w, 2, rows_w)
+RNG.FREE(rng)
+PRINT "assets written"
