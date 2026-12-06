@@ -18,9 +18,10 @@ pushd "%~dp0"
 set BUNDLE=jdbasic-vibe-game-pack-windows-x64
 set OUT=release\%BUNDLE%
 set ZIP=release\%BUNDLE%.zip
+set FLAGS=GFX IMGUI HTTP NET MCPSERVER SQLITE FX OPENGL JOLT
 
-echo === build_vibe: compile [GFX IMGUI HTTP NET MCPSERVER SQLITE FX OPENGL JOLT RELEASE] ===
-call .\build.bat GFX IMGUI HTTP NET MCPSERVER SQLITE FX OPENGL JOLT RELEASE
+echo === build_vibe: compile [%FLAGS% RELEASE] ===
+call .\build.bat %FLAGS% RELEASE
 if errorlevel 1 (
     echo BUILD FAILED - bundle not refreshed.
     exit /b 1
@@ -76,8 +77,8 @@ set BDATE=%date:~6,4%/%date:~3,2%/%date:~0,2%
 > "%OUT%\BUILD_INFO.txt" echo jdBasic Vibe-Game Pack - Build !BNUM! - !BDATE!
 >>"%OUT%\BUILD_INFO.txt" echo.
 >>"%OUT%\BUILD_INFO.txt" echo Binary: jdBasic.exe ^(Build !BNUM!, !BDATE!^)
->>"%OUT%\BUILD_INFO.txt" echo Features: HTTP, NET, GFX, ImGui, FX, SQLite, MCP
->>"%OUT%\BUILD_INFO.txt" echo Build flags: GFX IMGUI HTTP NET MCPSERVER SQLITE FX
+for /f "tokens=*" %%L in ('build\jdBasic.exe --version ^| findstr /b "Features:"') do >>"%OUT%\BUILD_INFO.txt" echo %%L
+>>"%OUT%\BUILD_INFO.txt" echo Build flags: %FLAGS%
 >>"%OUT%\BUILD_INFO.txt" echo.
 >>"%OUT%\BUILD_INFO.txt" echo What's inside:
 >>"%OUT%\BUILD_INFO.txt" echo   games\pacman\   - vibe_game.jdb ^(Pac-clone with sprites, sound, MCP-pause^)
