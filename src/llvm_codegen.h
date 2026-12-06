@@ -456,6 +456,7 @@ private:
     //   - inside main with no TRY → __throw_uncaught + unreachable
     // The builder is left positioned at the fall-through ok block.
     void emit_err_check(const std::function<void()>& on_err = {});
+    void emit_bridge_err_pull();
     // Record the line an error happened on, for ERL and STACK$. Every place
     // that raises and jumps straight to the handler needs it: such a jump
     // passes no error check, and the check is the only other place that knows.
@@ -561,6 +562,7 @@ private:
     // Drops text when made (an i1) is set.
     void drop_made_text(LLVMValueRef text, LLVMValueRef made);
     TypedValue vm_handle_into_kind(TypedValue rhs, VarType vt);
+    TypedValue vm_handle_into_container(const TypedValue& rhs, bool is_map, const Expr* src = nullptr);
 
     // Top-level string variables the program only ever writes by plain
     // assignment and never lets alias. Their slots take ownership of what
@@ -683,6 +685,7 @@ private:
     }
     LLVMValueRef rc_bits(LLVMValueRef v);
     LLVMValueRef rc_born(LLVMValueRef p, int kind, bool rows = false);
+    LLVMValueRef rc_tree_born(LLVMValueRef p, int kind);
     // A slot that took a number before it took a container counts only what
     // it was handed since; this i8 says whether it counts what it holds now.
     std::unordered_map<LLVMValueRef, LLVMValueRef> rc_count_flags;
@@ -825,6 +828,12 @@ private:
     // Top-level names DIMmed AS a number, known before any FUNC or SUB that
     // writes them is compiled.
     std::unordered_set<std::string> declared_number_globals;
+    // Variables declared AS ARRAY or AS MAP without a user type, with that
+    // kind: a VM value stored into one becomes a native container. Globals
+    // come from the pre-pass, locals of the body being compiled from their DIM.
+    std::unordered_map<std::string, int> declared_container_globals;
+    std::unordered_map<std::string, int> declared_container_locals;
+    int declared_container_kind(const std::string& name);
     // Globals DIMmed AS DATE.
     std::unordered_set<std::string> declared_date_globals;
     // Number globals an assignment adds tagged cells to (`t = t + m{k}`):
