@@ -1087,9 +1087,9 @@ private:
     LLVMValueRef pun_i64_to_f64(LLVMValueRef i64_val);
     LLVMValueRef pun_f64_to_i64(LLVMValueRef f64_val);
     // The container an f64- or i64-carried value names when it is indexed:
-    // pointer bits as the pointer, a number as the interpreter's error;
-    // with `number` the value is a number the compiler knows of.
-    LLVMValueRef index_base_ptr(const TypedValue& tv, bool number = false);
+    // a number raises the interpreter's error; with `udt` the program types
+    // the value as a TYPE, and an instance the runtime made is the pointer.
+    LLVMValueRef index_base_ptr(const TypedValue& tv, bool udt = false);
     // A key read on an array cell read as a number that carries cell_vm: a
     // cell storing a VM value reads the key through the bridge, any other
     // cell takes the native path of index_base_ptr. Answers a tagged value,
