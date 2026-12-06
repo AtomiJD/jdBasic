@@ -32,6 +32,7 @@
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <ifaddrs.h>
@@ -568,7 +569,20 @@ void release_held(Link& l) {
 // ── the node directory ──────────────────────────────────────────────
 
 fs::path node_dir() {
+#if defined(_WIN32)
+    // The process environment, not this module's CRT copy: SETENV in a
+    // compiled program runs in the exe's CRT, the Node Bus in jdbrt.dll.
+    std::string env_buf;
+    DWORD need = GetEnvironmentVariableA("JDB_NODE_DIR", nullptr, 0);
+    if (need > 0) {
+        env_buf.resize(need);
+        DWORD got = GetEnvironmentVariableA("JDB_NODE_DIR", &env_buf[0], need);
+        env_buf.resize(got < need ? got : 0);
+    }
+    const char* env = env_buf.c_str();
+#else
     const char* env = std::getenv("JDB_NODE_DIR");
+#endif
     fs::path dir;
     if (env && *env) {
         dir = fs::u8path(env);
@@ -578,16 +592,66 @@ fs::path node_dir() {
         dir = fs::u8path(base && *base ? base : ".") / "jdBasic" / "nodes";
 #elif defined(__APPLE__)
         const char* base = std::getenv("TMPDIR");
-        dir = fs::u8path(base && *base ? base : "/tmp") / "jdbasic" / "nodes";
+        dir = fs::u8path(base && *base ? base : "/tmp") / ("jdbasic-" + std::to_string((long)::geteuid())) / "nodes";
 #else
         const char* base = std::getenv("XDG_RUNTIME_DIR");
         if (base && *base) dir = fs::u8path(base) / "jdbasic" / "nodes";
-        else dir = fs::u8path("/tmp") / ("jdbasic-" + std::to_string((long)getuid())) / "nodes";
+        else dir = fs::u8path("/tmp") / ("jdbasic-" + std::to_string((long)::geteuid())) / "nodes";
 #endif
     }
+    dir = dir.lexically_normal();
+    if (!dir.has_filename()) dir = dir.parent_path();
     std::error_code ec;
+#if defined(_WIN32)
     fs::create_directories(dir, ec);
+#else
+    if (env && *env) {
+        fs::create_directories(dir.parent_path(), ec);
+        ::mkdir(dir.c_str(), 0700);
+    } else {
+        // Earlier versions made these with the umask (0775 under umask 002);
+        // a real directory of this user is narrowed to 0700.
+        for (const fs::path& p : {dir.parent_path(), dir}) {
+            ::mkdir(p.c_str(), 0700);
+            struct stat st;
+            if (::lstat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == ::geteuid() && (st.st_mode & 077))
+                ::chmod(p.c_str(), 0700);
+        }
+    }
+#endif
     return dir;
+}
+
+// The node directory is trusted only when no other user can write to it:
+// its files name sockets the scan connects to and removes. On POSIX the
+// directory (and, unless JDB_NODE_DIR names it, the one above it) must be
+// a real directory of this user, writable by nobody else. %LOCALAPPDATA%
+// on Windows is per user.
+bool node_dir_private(const fs::path& dir) {
+#if defined(_WIN32)
+    (void)dir;
+    return true;
+#else
+    const char* env = std::getenv("JDB_NODE_DIR");
+    bool chosen = env && *env;
+    for (const fs::path& p : {dir, dir.parent_path()}) {
+        if (chosen && p != dir) continue;
+        struct stat st;
+        if (::lstat(p.c_str(), &st) != 0) return false;
+        if (!S_ISDIR(st.st_mode) || st.st_uid != ::geteuid() || (st.st_mode & 022)) return false;
+    }
+    return true;
+#endif
+}
+
+// A directory file of a dead node names its socket; only the socket this
+// program would have made there, <dir>/<id>.sock, is removed with it.
+void remove_dead_sock(const fs::path& dir, const std::string& sock) {
+    if (sock.empty()) return;
+    fs::path p = fs::u8path(sock);
+    if (p.parent_path() != dir || p.extension() != ".sock") return;
+    std::error_code ec;
+    fs::remove(p, ec);
 }
 
 std::string json_escape(const std::string& s) {
@@ -703,6 +767,7 @@ std::vector<DirEntry> read_directory() {
     std::vector<DirEntry> out;
     std::error_code ec;
     fs::path dir = node_dir();
+    if (!node_dir_private(dir)) return out;
     for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
         if (it->path().extension() != ".json") continue;
         DirEntry e;
@@ -710,7 +775,7 @@ std::vector<DirEntry> read_directory() {
         if (!pid_alive(e.pid)) {
             std::error_code rm;
             fs::remove(it->path(), rm);
-            if (!e.sock.empty()) fs::remove(fs::u8path(e.sock), rm);
+            remove_dead_sock(dir, e.sock);
             continue;
         }
         out.push_back(std::move(e));
@@ -1811,6 +1876,8 @@ int64_t join(const std::string& display, const std::string& scope, const std::st
         if (kv.second.name == name) throw std::runtime_error("this program already has a node named " + display);
 
     fs::path dir = node_dir();
+    if (!node_dir_private(dir))
+        throw std::runtime_error("the node directory " + dir.u8string() + " is missing or writable by another user; set JDB_NODE_DIR to a private directory");
     fs::path file = dir / (name + ".json");
     DirEntry old;
     if (read_entry(file, old)) {
@@ -1818,7 +1885,7 @@ int64_t join(const std::string& display, const std::string& scope, const std::st
             throw std::runtime_error("name \"" + display + "\" is in use by pid " + std::to_string(old.pid));
         std::error_code ec;
         fs::remove(file, ec);
-        if (!old.sock.empty()) fs::remove(fs::u8path(old.sock), ec);
+        remove_dead_sock(dir, old.sock);
     }
 
     LocalNode n;
