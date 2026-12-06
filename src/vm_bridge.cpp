@@ -2102,14 +2102,6 @@ JDRT_API int32_t jdrt_val_arr_get_tagged(JdRT handle, int64_t h, int64_t idx, in
     }, [] { return jd_tag(JdTag::NONE); });
 }
 
-// Must stay layout-compatible with JdbMap in jdb_runtime.cpp.
-struct JdbMap {
-    int64_t count, capacity;
-    char** keys;
-    double* values;
-    int32_t* tags;
-};
-
 // Entry point for tag-7 INDEX dispatch on a key. val_bits is either a VM
 // value_store key or a native JdbMap* depending on val_tag; this function
 // dispatches to the right getter and returns the field's runtime tag.
@@ -2143,11 +2135,18 @@ JDRT_API int32_t jdrt_tagged_get(JdRT handle, int64_t val_bits, int32_t val_tag,
                 rt->last_error = "Cannot index into NONE";
             return jd_tag(JdTag::NONE);
         }
-        auto* m = (JdbMap*)(intptr_t)val_bits;
+        auto* m = (JdbMapFwd*)(intptr_t)val_bits;
         if (!m || !key) return jd_tag(JdTag::NONE);
         int64_t idx = -1;
         for (int64_t i = 0; i < m->count; i++) {
             if (m->keys[i] && strcmp(m->keys[i], key) == 0) { idx = i; break; }
+        }
+        if (idx < 0 && m->lower_keys) {
+            std::string lower = jdb_lowered_key(key);
+            for (int64_t i = 0; !lower.empty() && i < m->count; i++) {
+                if (m->keys[i] && lower == m->keys[i]) { idx = i; break; }
+            }
+            if (idx >= 0) jdb_warn_upper_key(key, lower);
         }
         if (idx < 0) return jd_tag(JdTag::NONE);
         union { double d; int64_t i; } u;
