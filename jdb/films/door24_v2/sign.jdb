@@ -1,0 +1,1164 @@
+' sign.jdb - the lit lettering across Main Street: "Happy Holidays with jdBasic".
+'
+'   DIM rig AS MAP = SIGN.BUILD(parent)     the sign in its own space: centred
+'                                           on 0, 0 at the middle height of the
+'                                           lettering, facing +z
+'   SIGN.FRAME(rig, bar)                    its lights at a bar of the song
+'
+' The letters come from a font of centre lines that is written down here:
+' every letter is a few strokes, a stroke is a row of points. From the strokes
+' come the body of a letter (a dark tray with a raised rim around the outline
+' of all its strokes), the places of its bulbs and their order from left to
+' right. All bulbs, those of the trace and of the stars included, are one
+' instanced mesh; FRAME writes their colours, the same colours to the discs of
+' light behind them, the glow of the two stars and the swing of the bells.
+' The numbers of the bulbs are kept in the module: one sign in a program.
+
+EXPORT MODULE SIGN
+
+IMPORT BEAT
+
+DIM TWO_PI AS DOUBLE = 6.283185307
+DIM DEG AS DOUBLE = 57.29577951
+
+' Depths of a letter: its back is at z = 0, the face the bulbs sit on and the
+' top of the rim around it.
+DIM Z_FACE AS DOUBLE = 0.06
+DIM Z_LIP AS DOUBLE = 0.1
+' The font, in parts of the height of a capital.
+DIM X_HIGH AS DOUBLE = 0.68
+DIM TRACK AS DOUBLE = 0.35
+DIM WEIGHT AS DOUBLE = 0.09
+DIM CAP_SIDES AS INTEGER = 6
+
+' The truss: its width and height, the planes of its front and back.
+DIM TRUSS_X AS DOUBLE = 4.85
+DIM TRUSS_Y AS DOUBLE = 1.33
+DIM TRUSS_FRONT AS DOUBLE = -0.1
+DIM TRUSS_BACK AS DOUBLE = -0.26
+DIM CREST_HIGH AS DOUBLE = 1.95
+DIM CREST_WIDE AS DOUBLE = 1.3
+
+' A bulb shows the colour of its instance times four, so a quarter of 255 is
+' white and what lies above glows. LIT_VALUE is the instance value of a bulb
+' that is simply on (level 1), LEVEL_MOST the highest level there is, and
+' GLASS_DARK the level of a bulb that is off.
+DIM GLASS_GAIN AS DOUBLE = 4.0
+DIM LIT_VALUE AS DOUBLE = 110
+DIM LEVEL_MOST AS DOUBLE = 2.3
+DIM GLASS_DARK AS DOUBLE = 0.07
+
+DIM FACE_TINT AS ARRAY = [34, 38, 50]
+DIM BACK_TINT AS ARRAY = [24, 26, 34]
+DIM WALL_TINT AS ARRAY = [62, 70, 88]
+DIM STEEL_TINT AS ARRAY = [110, 122, 142]
+DIM NAME_RIM_TINT AS ARRAY = [124, 168, 186]
+DIM TRUSS_TINT AS ARRAY = [58, 66, 84]
+DIM CABLE_TINT AS ARRAY = [46, 50, 62]
+DIM WOOD_TINT AS ARRAY = [40, 50, 54]
+DIM SNOW_TINT AS ARRAY = [255, 255, 255]
+
+' The colours a bulb can have, as parts of 1.
+DIM B_GREEN AS ARRAY = [0.08, 1.0, 0.26]
+DIM B_CYAN AS ARRAY = [0.05, 0.8, 1.0]
+DIM B_BLUE AS ARRAY = [0.16, 0.4, 1.0]
+DIM B_WHITE AS ARRAY = [0.62, 0.82, 1.0]
+DIM B_NAME AS ARRAY = [0.1, 1.0, 0.92]
+' The plain letters stay below the name by this much.
+DIM PLAIN_PART AS DOUBLE = 0.78
+
+DIM K_ROD AS INTEGER = 0
+DIM K_LUMP AS INTEGER = 1
+DIM K_BALL AS INTEGER = 2
+DIM K_NEEDLE AS INTEGER = 3
+DIM K_LEAF AS INTEGER = 4
+DIM K_ICE AS INTEGER = 5
+DIM K_BOX AS INTEGER = 6
+
+' The points of all strokes, and for every stroke where its points begin,
+' how many they are, its letter, its word and half its width.
+DIM MAX_PTS AS INTEGER = 6000
+DIM MAX_STROKES AS INTEGER = 300
+DIM pt_x AS ARRAY = []
+DIM pt_y AS ARRAY = []
+DIM n_pts AS INTEGER = 0
+DIM st_from AS ARRAY = []
+DIM st_n AS ARRAY = []
+DIM st_glyph AS ARRAY = []
+DIM st_word AS ARRAY = []
+DIM st_half AS ARRAY = []
+DIM n_strokes AS INTEGER = 0
+DIM gl_from AS ARRAY = []
+DIM gl_to AS ARRAY = []
+DIM n_glyphs AS INTEGER = 0
+
+' The pen that writes a letter: where the letter stands, how tall a capital
+' is, where the open stroke began, and whether it writes or only measures.
+DIM pen_x0 AS DOUBLE = 0
+DIM pen_y0 AS DOUBLE = 0
+DIM pen_h AS DOUBLE = 1
+DIM pen_open AS INTEGER = 0
+DIM pen_live AS BOOLEAN = FALSE
+
+' The triangles of all letter bodies and the colour of every vertex.
+DIM mesh_p AS ARRAY = []
+DIM mesh_c AS ARRAY = []
+
+' Everything that is drawn many times: nine numbers, a colour and a kind
+' for every piece.
+DIM MAX_PARTS AS INTEGER = 6000
+DIM part_rows AS ARRAY = []
+DIM part_tints AS ARRAY = []
+DIM part_kind AS ARRAY = []
+DIM n_parts AS INTEGER = 0
+
+' The bulbs: place and size while they are made ...
+DIM MAX_BULBS AS INTEGER = 1600
+DIM bulb_x AS ARRAY = []
+DIM bulb_y AS ARRAY = []
+DIM bulb_z AS ARRAY = []
+DIM bulb_r AS ARRAY = []
+DIM bulb_word AS ARRAY = []
+DIM bulb_turn AS ARRAY = []
+DIM bulb_rank AS ARRAY = []
+DIM n_bulbs AS INTEGER = 0
+DIM n_garland AS INTEGER = 0
+
+' ... and what FRAME reads of them. The bulbs stand in this order: the
+' letters of "Happy", "Holidays" and "with", the letters of the name, the
+' trace, the stars. For the letters, one number each: when a bulb comes on
+' in the bars the words light up, whether it is every second one and which
+' row it stands in (as 1 and 0, and the other way round), its place across
+' the sign as the phase of the wave and from 0 to 1, a number of its own.
+DIM n_all AS INTEGER = 0
+DIM n_plain AS INTEGER = 0
+DIM n_letters AS INTEGER = 0
+DIM n_rest AS INTEGER = 0
+DIM l_when AS ARRAY = []
+DIM l_even AS ARRAY = []
+DIM l_odd AS ARRAY = []
+DIM l_upper AS ARRAY = []
+DIM l_lower AS ARRAY = []
+DIM l_phase AS ARRAY = []
+DIM l_across AS ARRAY = []
+DIM l_own AS ARRAY = []
+DIM l_zero AS ARRAY = []
+DIM rest_zero AS ARRAY = []
+' The trace around the sign: its bulbs counted along it, and how far each is
+' along four laps of it. The stars: points and notches in turn.
+DIM g_rank AS ARRAY = []
+DIM g_zero AS ARRAY = []
+DIM g_lap AS ARRAY = []
+DIM s_even AS ARRAY = []
+DIM s_odd AS ARRAY = []
+' For every bulb three times its number, to spread a level over red, green
+' and blue; and the colours of all bulbs, three numbers each, with the plain
+' letters in green, cyan, blue, cold white, and with a row in cyan and a row
+' in green. hue_step is what leads from one of the four to the next.
+DIM spread AS ARRAY = []
+DIM hue_green AS ARRAY = []
+DIM hue_cyan AS ARRAY = []
+DIM hue_blue AS ARRAY = []
+DIM hue_white AS ARRAY = []
+DIM hue_rows AS ARRAY = []
+DIM step_green AS ARRAY = []
+DIM step_cyan AS ARRAY = []
+DIM step_blue AS ARRAY = []
+DIM step_white AS ARRAY = []
+
+' A number from 0 up to 1 that belongs to n and is the same in every run.
+FUNC Hash(n AS DOUBLE) AS DOUBLE
+    DIM v AS DOUBLE = SIN(n * 12.9898 + 4.1) * 43758.5453
+    RETURN v - FLOOR(v)
+ENDFUNC
+
+' ---- pieces drawn many times ----
+
+SUB Put(kind AS INTEGER, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, rz AS DOUBLE, sx AS DOUBLE, sy AS DOUBLE, sz AS DOUBLE, tint AS ARRAY)
+    DIM at AS INTEGER = n_parts * 9
+    part_rows[at] = x
+    part_rows[at + 1] = y
+    part_rows[at + 2] = z
+    part_rows[at + 3] = rx
+    part_rows[at + 4] = ry
+    part_rows[at + 5] = rz
+    part_rows[at + 6] = sx
+    part_rows[at + 7] = sy
+    part_rows[at + 8] = sz
+    part_tints[n_parts * 3] = tint[0]
+    part_tints[n_parts * 3 + 1] = tint[1]
+    part_tints[n_parts * 3 + 2] = tint[2]
+    part_kind[n_parts] = kind
+    n_parts = n_parts + 1
+ENDSUB
+
+' A piece whose own y axis runs from one point to another, as long as the
+' way between them and wide thick.
+SUB PutAlong(kind AS INTEGER, x0 AS DOUBLE, y0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE, z1 AS DOUBLE, wide AS DOUBLE, tint AS ARRAY)
+    DIM dx AS DOUBLE = x1 - x0
+    DIM dy AS DOUBLE = y1 - y0
+    DIM dz AS DOUBLE = z1 - z0
+    DIM span AS DOUBLE = SQR(dx * dx + dy * dy + dz * dz)
+    Put(kind, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, ATAN2(dz, dy) * DEG, 0, ATAN2(-dx, SQR(dy * dy + dz * dz)) * DEG, wide, span, wide, tint)
+ENDSUB
+
+' The numbers of all pieces of one kind out of a list that has wide numbers
+' for each piece.
+FUNC Rows(kind AS INTEGER, wide AS INTEGER, source AS ARRAY) AS ARRAY
+    DIM found AS ARRAY = IOTA(n_parts, 0)
+    DIM total AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO n_parts - 1
+        IF part_kind[i] = kind THEN
+            found[total] = i
+            total = total + 1
+        ENDIF
+    NEXT i
+    DIM idx AS ARRAY = TAKE(total, found)
+    RETURN source[FLATTEN(OUTER(idx * wide, IOTA(wide, 0), "+"))]
+ENDFUNC
+
+FUNC Swarm(root AS INTEGER, kind AS INTEGER, geo AS INTEGER, paint AS INTEGER) AS INTEGER
+    DIM node AS INTEGER = SCENE.CREATE("mesh", {"geometry": geo, "material": paint})
+    SCENE.SET(node, "instances", Rows(kind, 9, part_rows))
+    SCENE.SET(node, "instancecolors", Rows(kind, 3, part_tints))
+    SCENE.ADD(root, node)
+    RETURN node
+ENDFUNC
+
+' ---- triangles of the letter bodies ----
+
+' One triangle a, b, c for each entry of the arrays, flat at the depths
+' given, in one colour.
+SUB Tris(ax AS ARRAY, ay AS ARRAY, az AS DOUBLE, bx AS ARRAY, by AS ARRAY, bz AS DOUBLE, cx AS ARRAY, cy AS ARRAY, cz AS DOUBLE, tint AS ARRAY)
+    DIM n AS INTEGER = LEN(ax)
+    IF n > 0 THEN
+        DIM o AS ARRAY = ZEROS([n])
+        mesh_p = APPEND(mesh_p, FLATTEN(TRANSPOSE(STACK(0, ax, ay, o + az, bx, by, o + bz, cx, cy, o + cz))))
+        DIM v AS ARRAY = ZEROS([n * 3])
+        mesh_c = APPEND(mesh_c, FLATTEN(TRANSPOSE(STACK(0, v + tint[0], v + tint[1], v + tint[2]))))
+    ENDIF
+ENDSUB
+
+' One four-cornered piece a, b, c, d for each entry of the arrays.
+SUB Quads(ax AS ARRAY, ay AS ARRAY, az AS DOUBLE, bx AS ARRAY, by AS ARRAY, bz AS DOUBLE, cx AS ARRAY, cy AS ARRAY, cz AS DOUBLE, dx AS ARRAY, dy AS ARRAY, dz AS DOUBLE, tint AS ARRAY)
+    Tris(ax, ay, az, bx, by, bz, cx, cy, cz, tint)
+    Tris(ax, ay, az, cx, cy, cz, dx, dy, dz, tint)
+ENDSUB
+
+' ---- the font ----
+
+SUB PenPoint(x AS DOUBLE, y AS DOUBLE)
+    pt_x[n_pts] = pen_x0 + x * pen_h
+    pt_y[n_pts] = pen_y0 + y * pen_h
+    n_pts = n_pts + 1
+ENDSUB
+
+SUB StrokeBegin()
+    pen_open = n_pts
+ENDSUB
+
+SUB StrokeEnd()
+    IF pen_live THEN
+        st_from[n_strokes] = pen_open
+        st_n[n_strokes] = n_pts - pen_open
+        n_strokes = n_strokes + 1
+    ENDIF
+ENDSUB
+
+' A straight piece of the open stroke; go_on leaves out its first point,
+' which the piece before it has set.
+SUB Straight(x0 AS DOUBLE, y0 AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE, go_on AS BOOLEAN)
+    IF pen_live THEN
+        DIM span AS DOUBLE = SQR((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0))
+        DIM n AS INTEGER = CEIL(span / 0.05)
+        IF n < 1 THEN n = 1
+        DIM k AS INTEGER = 0
+        FOR k = IIF(go_on, 1, 0) TO n
+            PenPoint(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n)
+        NEXT k
+    ENDIF
+ENDSUB
+
+' A piece of an oval around cx, cy from the angle a0 to a1 in degrees,
+' counted from +x toward +y.
+SUB Bend(cx AS DOUBLE, cy AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, a0 AS DOUBLE, a1 AS DOUBLE, go_on AS BOOLEAN)
+    IF pen_live THEN
+        DIM n AS INTEGER = CEIL(ABS(a1 - a0) / DEG * (rx + ry) / 2 / 0.05)
+        IF n < 2 THEN n = 2
+        DIM k AS INTEGER = 0
+        FOR k = IIF(go_on, 1, 0) TO n
+            DIM a AS DOUBLE = (a0 + (a1 - a0) * k / n) / DEG
+            PenPoint(cx + rx * COS(a), cy + ry * SIN(a))
+        NEXT k
+    ENDIF
+ENDSUB
+
+' A whole stroke that is one straight piece.
+SUB Stem(x0 AS DOUBLE, y0 AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE)
+    StrokeBegin()
+    Straight(x0, y0, x1, y1, FALSE)
+    StrokeEnd()
+ENDSUB
+
+' A whole stroke that is a closed oval, begun at the angle a0.
+SUB Bowl(cx AS DOUBLE, cy AS DOUBLE, rx AS DOUBLE, ry AS DOUBLE, a0 AS DOUBLE)
+    StrokeBegin()
+    Bend(cx, cy, rx, ry, a0, a0 + 360, FALSE)
+    StrokeEnd()
+ENDSUB
+
+' Writes a letter at the pen and answers how wide its centre lines are.
+FUNC Letter(ch$ AS STRING) AS DOUBLE
+    DIM xh AS DOUBLE = X_HIGH
+    DIM half_x AS DOUBLE = X_HIGH / 2
+    IF ch$ = "H" THEN
+        Stem(0, 0, 0, 1)
+        Stem(0.62, 0, 0.62, 1)
+        Stem(0, 0.5, 0.62, 0.5)
+        RETURN 0.62
+    ENDIF
+    IF ch$ = "a" THEN
+        Bowl(0.3, half_x, 0.3, half_x, 0)
+        Stem(0.6, xh, 0.6, 0)
+        RETURN 0.6
+    ENDIF
+    IF ch$ = "p" THEN
+        Stem(0, xh, 0, -0.32)
+        Bowl(0.3, half_x, 0.3, half_x, 180)
+        RETURN 0.6
+    ENDIF
+    IF ch$ = "y" THEN
+        Stem(0, xh, 0.28, 0)
+        Stem(0.56, xh, 0.17, -0.32)
+        RETURN 0.56
+    ENDIF
+    IF ch$ = "o" THEN
+        Bowl(0.3, half_x, 0.3, half_x, 90)
+        RETURN 0.6
+    ENDIF
+    IF ch$ = "l" THEN
+        Stem(0, 0, 0, 1)
+        RETURN 0
+    ENDIF
+    IF ch$ = "i" THEN
+        Stem(0, 0, 0, xh)
+        Stem(0, 0.94, 0, 0.96)
+        RETURN 0
+    ENDIF
+    IF ch$ = "d" THEN
+        Bowl(0.3, half_x, 0.3, half_x, 0)
+        Stem(0.6, 0, 0.6, 1)
+        RETURN 0.6
+    ENDIF
+    IF ch$ = "s" THEN
+        StrokeBegin()
+        Bend(0.23, 0.51, 0.22, 0.17, 35, 270, FALSE)
+        Bend(0.23, 0.17, 0.22, 0.17, 90, -125, TRUE)
+        StrokeEnd()
+        RETURN 0.46
+    ENDIF
+    IF ch$ = "w" THEN
+        Stem(0, xh, 0.19, 0)
+        Stem(0.19, 0, 0.38, 0.62)
+        Stem(0.38, 0.62, 0.57, 0)
+        Stem(0.57, 0, 0.76, xh)
+        RETURN 0.76
+    ENDIF
+    IF ch$ = "t" THEN
+        StrokeBegin()
+        Straight(0.14, 0.98, 0.14, 0.2, FALSE)
+        Bend(0.34, 0.2, 0.2, 0.2, 180, 285, TRUE)
+        StrokeEnd()
+        Stem(0, xh, 0.36, xh)
+        RETURN 0.4
+    ENDIF
+    IF ch$ = "h" THEN
+        Stem(0, 0, 0, 1)
+        StrokeBegin()
+        Bend(0.27, 0.4, 0.27, 0.28, 180, 0, FALSE)
+        Straight(0.54, 0.4, 0.54, 0, TRUE)
+        StrokeEnd()
+        RETURN 0.54
+    ENDIF
+    IF ch$ = "j" THEN
+        StrokeBegin()
+        Straight(0.29, xh, 0.29, -0.1, FALSE)
+        Bend(0.09, -0.1, 0.2, 0.22, 0, -115, TRUE)
+        StrokeEnd()
+        Stem(0.29, 0.94, 0.29, 0.96)
+        RETURN 0.29
+    ENDIF
+    IF ch$ = "B" THEN
+        Stem(0, 0, 0, 1)
+        StrokeBegin()
+        Straight(0, 1, 0.3, 1, FALSE)
+        Bend(0.3, 0.76, 0.24, 0.24, 90, -90, TRUE)
+        Straight(0.3, 0.52, 0, 0.52, TRUE)
+        StrokeEnd()
+        StrokeBegin()
+        Straight(0.27, 0.52, 0.32, 0.52, FALSE)
+        Bend(0.32, 0.26, 0.27, 0.26, 90, -90, TRUE)
+        Straight(0.32, 0, 0, 0, TRUE)
+        StrokeEnd()
+        RETURN 0.59
+    ENDIF
+    IF ch$ = "c" THEN
+        StrokeBegin()
+        Bend(0.3, half_x, 0.3, half_x, 50, 310, FALSE)
+        StrokeEnd()
+        RETURN 0.5
+    ENDIF
+    RETURN 0.4
+ENDFUNC
+
+' How wide a word is, in parts of the height of a capital.
+FUNC WordWide(words$ AS STRING) AS DOUBLE
+    DIM chars AS ARRAY = -words$
+    DIM total AS DOUBLE = 0
+    DIM i AS INTEGER = 0
+    pen_live = FALSE
+    FOR i = 0 TO LEN(chars) - 1
+        total = total + Letter(chars[i])
+    NEXT i
+    RETURN total + TRACK * (LEN(chars) - 1)
+ENDFUNC
+
+' Writes a word with capitals cap tall, its first centre line at x0 and its
+' baseline at y0.
+SUB SetWord(words$ AS STRING, cap AS DOUBLE, word AS INTEGER, x0 AS DOUBLE, y0 AS DOUBLE)
+    DIM chars AS ARRAY = -words$
+    DIM x AS DOUBLE = x0
+    DIM i AS INTEGER = 0
+    DIM s AS INTEGER = 0
+    pen_h = cap
+    pen_y0 = y0
+    FOR i = 0 TO LEN(chars) - 1
+        pen_x0 = x
+        pen_live = TRUE
+        DIM first AS INTEGER = n_strokes
+        gl_from[n_glyphs] = n_pts
+        DIM wide AS DOUBLE = Letter(chars[i])
+        gl_to[n_glyphs] = n_pts
+        FOR s = first TO n_strokes - 1
+            st_glyph[s] = n_glyphs
+            st_word[s] = word
+            st_half[s] = cap * WEIGHT
+        NEXT s
+        n_glyphs = n_glyphs + 1
+        x = x + (wide + TRACK) * cap
+    NEXT i
+    pen_live = FALSE
+ENDSUB
+
+' ---- a stroke as a solid, and its bulbs ----
+
+' The body of one stroke: its face, its back, the round ends, and along the
+' outline a wall, the top of the rim and the inner wall. A piece of the
+' outline that lies inside another stroke of the same letter is left out, so
+' the rim runs around the letter as a whole. Snow lies where the rim looks up.
+SUB Solid(s AS INTEGER, rim_tint AS ARRAY)
+    DIM n AS INTEGER = st_n[s]
+    DIM half AS DOUBLE = st_half[s]
+    DIM rim AS DOUBLE = half * 0.28
+    DIM from AS INTEGER = st_from[s]
+    DIM idx AS ARRAY = IOTA(n, from)
+    DIM px AS ARRAY = pt_x[idx]
+    DIM py AS ARRAY = pt_y[idx]
+    DIM tx AS ARRAY = DROP(1, px) - TAKE(n - 1, px)
+    DIM ty AS ARRAY = DROP(1, py) - TAKE(n - 1, py)
+    DIM vx AS ARRAY = APPEND(tx, tx[n - 2]) + APPEND([tx[0]], tx)
+    DIM vy AS ARRAY = APPEND(ty, ty[n - 2]) + APPEND([ty[0]], ty)
+    DIM vl AS ARRAY = SQR(vx * vx + vy * vy)
+    vx = vx / vl
+    vy = vy / vl
+    DIM nx AS ARRAY = vy * -1
+    DIM ny AS ARRAY = vx + 0
+
+    DIM lx AS ARRAY = px + nx * half
+    DIM ly AS ARRAY = py + ny * half
+    DIM rx AS ARRAY = px - nx * half
+    DIM ry AS ARRAY = py - ny * half
+    DIM a AS ARRAY = IOTA(n - 1, 0)
+    DIM b AS ARRAY = a + 1
+    Quads(rx[a], ry[a], Z_FACE, rx[b], ry[b], Z_FACE, lx[b], ly[b], Z_FACE, lx[a], ly[a], Z_FACE, FACE_TINT)
+    Quads(lx[a], ly[a], 0, lx[b], ly[b], 0, rx[b], ry[b], 0, rx[a], ry[a], 0, BACK_TINT)
+
+    ' The two round ends: at the last point from the left side over the
+    ' front to the right side, at the first point the other way round.
+    DIM turn AS ARRAY = IOTA(CAP_SIDES + 1, 0) * (MATH.PI / CAP_SIDES)
+    DIM ex AS ARRAY = COS(turn) * nx[n - 1] + SIN(turn) * vx[n - 1]
+    DIM ey AS ARRAY = COS(turn) * ny[n - 1] + SIN(turn) * vy[n - 1]
+    DIM sx AS ARRAY = (COS(turn) * nx[0] + SIN(turn) * vx[0]) * -1
+    DIM sy AS ARRAY = (COS(turn) * ny[0] + SIN(turn) * vy[0]) * -1
+    DIM f AS ARRAY = IOTA(CAP_SIDES, 0)
+    DIM g AS ARRAY = f + 1
+    DIM mid_x AS ARRAY = ZEROS([CAP_SIDES]) + px[n - 1]
+    DIM mid_y AS ARRAY = ZEROS([CAP_SIDES]) + py[n - 1]
+    DIM qx AS ARRAY = ex * half + px[n - 1]
+    DIM qy AS ARRAY = ey * half + py[n - 1]
+    Tris(mid_x, mid_y, Z_FACE, qx[g], qy[g], Z_FACE, qx[f], qy[f], Z_FACE, FACE_TINT)
+    Tris(mid_x, mid_y, 0, qx[f], qy[f], 0, qx[g], qy[g], 0, BACK_TINT)
+    mid_x = ZEROS([CAP_SIDES]) + px[0]
+    mid_y = ZEROS([CAP_SIDES]) + py[0]
+    qx = sx * half + px[0]
+    qy = sy * half + py[0]
+    Tris(mid_x, mid_y, Z_FACE, qx[g], qy[g], Z_FACE, qx[f], qy[f], Z_FACE, FACE_TINT)
+    Tris(mid_x, mid_y, 0, qx[f], qy[f], 0, qx[g], qy[g], 0, BACK_TINT)
+
+    ' The outline as one closed row: for each of its points the point of the
+    ' stroke it belongs to and the direction outward from there.
+    DIM inner AS ARRAY = IOTA(CAP_SIDES - 1, 1)
+    DIM some AS ARRAY = ZEROS([CAP_SIDES - 1])
+    DIM cx AS ARRAY = APPEND(APPEND(APPEND(px, some + px[n - 1]), REVERSE(px)), some + px[0])
+    DIM cy AS ARRAY = APPEND(APPEND(APPEND(py, some + py[n - 1]), REVERSE(py)), some + py[0])
+    DIM dx AS ARRAY = APPEND(APPEND(APPEND(nx, ex[inner]), REVERSE(nx) * -1), sx[inner])
+    DIM dy AS ARRAY = APPEND(APPEND(APPEND(ny, ey[inner]), REVERSE(ny) * -1), sy[inner])
+    DIM m AS INTEGER = LEN(cx)
+    DIM ox AS ARRAY = cx + dx * half
+    DIM oy AS ARRAY = cy + dy * half
+    DIM ix AS ARRAY = cx + dx * (half - rim)
+    DIM iy AS ARRAY = cy + dy * (half - rim)
+    DIM after AS ARRAY = APPEND(IOTA(m - 1, 1), 0)
+    DIM half_x AS ARRAY = (ox + ox[after]) / 2
+    DIM half_y AS ARRAY = (oy + oy[after]) / 2
+    DIM glyph AS INTEGER = st_glyph[s]
+    DIM glyph_from AS INTEGER = gl_from[glyph]
+    DIM glyph_n AS INTEGER = gl_to[glyph] - gl_from[glyph]
+    DIM every AS ARRAY = IOTA(glyph_n, glyph_from)
+    DIM away_x AS ARRAY = OUTER(half_x, pt_x[every], "-")
+    DIM away_y AS ARRAY = OUTER(half_y, pt_y[every], "-")
+    DIM nearest AS ARRAY = MIN(away_x * away_x + away_y * away_y, 1)
+    DIM free AS DOUBLE = (half * 0.91) * (half * 0.91)
+    DIM kept AS ARRAY = IOTA(m, 0)
+    DIM total AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    FOR j = 0 TO m - 1
+        IF nearest[j] >= free THEN
+            kept[total] = j
+            total = total + 1
+            IF dy[j] > 0.5 ANDALSO j MOD 2 = 0 THEN
+                DIM high AS DOUBLE = 0.02 + 0.022 * Hash(s * 31 + j)
+                Put(K_LUMP, half_x[j], half_y[j] + high * 0.3, Z_LIP * 0.5 + 0.004, 0, 0, ATAN2(dy[j], dx[j]) * DEG - 90, half * 0.8, high, Z_LIP * 0.62, SNOW_TINT)
+            ENDIF
+        ENDIF
+    NEXT j
+    IF total > 0 THEN
+        DIM p AS ARRAY = TAKE(total, kept)
+        DIM q AS ARRAY = after[p]
+        Quads(ox[p], oy[p], 0, ox[p], oy[p], Z_LIP, ox[q], oy[q], Z_LIP, ox[q], oy[q], 0, WALL_TINT)
+        Quads(ix[p], iy[p], Z_LIP, ix[q], iy[q], Z_LIP, ox[q], oy[q], Z_LIP, ox[p], oy[p], Z_LIP, rim_tint)
+        Quads(ix[p], iy[p], Z_FACE, ix[q], iy[q], Z_FACE, ix[q], iy[q], Z_LIP, ix[p], iy[p], Z_LIP, WALL_TINT)
+    ENDIF
+ENDSUB
+
+SUB AddBulb(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, r AS DOUBLE, word AS INTEGER, turn AS DOUBLE, rank AS DOUBLE)
+    bulb_x[n_bulbs] = x
+    bulb_y[n_bulbs] = y
+    bulb_z[n_bulbs] = z
+    bulb_r[n_bulbs] = r
+    bulb_word[n_bulbs] = word
+    bulb_turn[n_bulbs] = turn
+    bulb_rank[n_bulbs] = rank
+    n_bulbs = n_bulbs + 1
+ENDSUB
+
+' The bulbs of one stroke, evenly along it. One that would sit on a bulb the
+' letter already has (from first_bulb on) is left out.
+SUB Lamps(s AS INTEGER, first_bulb AS INTEGER)
+    DIM n AS INTEGER = st_n[s]
+    DIM half AS DOUBLE = st_half[s]
+    DIM from AS INTEGER = st_from[s]
+    DIM idx AS ARRAY = IOTA(n, from)
+    DIM px AS ARRAY = pt_x[idx]
+    DIM py AS ARRAY = pt_y[idx]
+    DIM tx AS ARRAY = DROP(1, px) - TAKE(n - 1, px)
+    DIM ty AS ARRAY = DROP(1, py) - TAKE(n - 1, py)
+    DIM along AS ARRAY = CUMSUM(SQR(tx * tx + ty * ty))
+    DIM whole AS DOUBLE = along[n - 2]
+    DIM gap AS DOUBLE = half * 1.2
+    DIM n_lamps AS INTEGER = CINT(whole / gap)
+    IF n_lamps < 1 THEN n_lamps = 1
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n_lamps - 1
+        DIM want AS DOUBLE = (k + 0.5) * whole / n_lamps
+        DIM i AS INTEGER = CINT(SUM((along < want) * 1))
+        IF i > n - 2 THEN i = n - 2
+        DIM before AS DOUBLE = 0
+        IF i > 0 THEN before = along[i - 1]
+        DIM part AS DOUBLE = (want - before) / (along[i] - before)
+        DIM x AS DOUBLE = px[i] + tx[i] * part
+        DIM y AS DOUBLE = py[i] + ty[i] * part
+        DIM clear AS BOOLEAN = TRUE
+        IF n_bulbs > first_bulb THEN
+            DIM others AS ARRAY = IOTA(n_bulbs - first_bulb, first_bulb)
+            DIM far AS ARRAY = (bulb_x[others] - x) ^ 2 + (bulb_y[others] - y) ^ 2
+            IF MIN(far) < gap * gap * 0.42 THEN clear = FALSE
+        ENDIF
+        IF clear THEN AddBulb(x, y, Z_FACE, half * 0.5, st_word[s], k MOD 2, 0)
+    NEXT k
+ENDSUB
+
+' ---- truss, cables and what hangs on them ----
+
+SUB Rod(x0 AS DOUBLE, y0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, y1 AS DOUBLE, z1 AS DOUBLE, wide AS DOUBLE, tint AS ARRAY)
+    PutAlong(K_ROD, x0, y0, z0, x1, y1, z1, wide, tint)
+ENDSUB
+
+' How high the arch over the middle of the truss is at x.
+FUNC CrestY(x AS DOUBLE) AS DOUBLE
+    RETURN TRUSS_Y + (CREST_HIGH - TRUSS_Y) * (1 - (x / CREST_WIDE) * (x / CREST_WIDE))
+ENDFUNC
+
+SUB MakeTruss(rails AS ARRAY)
+    DIM k AS INTEGER = 0
+    DIM side AS INTEGER = 0
+    DIM bays AS INTEGER = 8
+    DIM bay AS DOUBLE = TRUSS_X * 2 / bays
+    DIM zs AS ARRAY = [TRUSS_FRONT, TRUSS_BACK]
+    FOR side = 0 TO 1
+        DIM z AS DOUBLE = zs[side]
+        Rod(-TRUSS_X - 0.05, TRUSS_Y, z, TRUSS_X + 0.05, TRUSS_Y, z, 0.032, TRUSS_TINT)
+        Rod(-TRUSS_X - 0.05, -TRUSS_Y, z, TRUSS_X + 0.05, -TRUSS_Y, z, 0.032, TRUSS_TINT)
+        FOR k = 0 TO bays
+            Rod(-TRUSS_X + k * bay, -TRUSS_Y, z, -TRUSS_X + k * bay, TRUSS_Y, z, 0.022, TRUSS_TINT)
+        NEXT k
+        ' the arch over the middle that the bells hang from
+        FOR k = 0 TO 9
+            DIM xa AS DOUBLE = -CREST_WIDE + k * CREST_WIDE / 5
+            DIM xb AS DOUBLE = xa + CREST_WIDE / 5
+            Rod(xa, CrestY(xa), z, xb, CrestY(xb), z, 0.026, TRUSS_TINT)
+        NEXT k
+        Rod(-0.65, TRUSS_Y, z, -0.65, CrestY(0.65), z, 0.016, TRUSS_TINT)
+        Rod(0.65, TRUSS_Y, z, 0.65, CrestY(0.65), z, 0.016, TRUSS_TINT)
+    NEXT side
+    ' what joins the front to the back
+    FOR k = 0 TO bays
+        DIM x AS DOUBLE = -TRUSS_X + k * bay
+        Rod(x, TRUSS_Y, TRUSS_FRONT, x, TRUSS_Y, TRUSS_BACK, 0.018, TRUSS_TINT)
+        Rod(x, -TRUSS_Y, TRUSS_FRONT, x, -TRUSS_Y, TRUSS_BACK, 0.018, TRUSS_TINT)
+        IF k < bays THEN
+            DIM lean AS BOOLEAN = (k MOD 2 = 0)
+            Rod(x, TRUSS_Y, IIF(lean, TRUSS_FRONT, TRUSS_BACK), x + bay, TRUSS_Y, IIF(lean, TRUSS_BACK, TRUSS_FRONT), 0.012, TRUSS_TINT)
+            Rod(x, -TRUSS_Y, IIF(lean, TRUSS_BACK, TRUSS_FRONT), x + bay, -TRUSS_Y, IIF(lean, TRUSS_FRONT, TRUSS_BACK), 0.012, TRUSS_TINT)
+            Rod(x, IIF(lean, -TRUSS_Y, TRUSS_Y), TRUSS_BACK, x + bay, IIF(lean, TRUSS_Y, -TRUSS_Y), TRUSS_BACK, 0.012, TRUSS_TINT)
+        ENDIF
+    NEXT k
+    FOR k = -2 TO 2
+        Rod(k * 0.6, CrestY(k * 0.6), TRUSS_FRONT, k * 0.6, CrestY(k * 0.6), TRUSS_BACK, 0.014, TRUSS_TINT)
+    NEXT k
+    ' the rails the letters are bolted to, and a box with a feed line behind
+    ' every second upright
+    FOR k = 0 TO LEN(rails) - 1
+        Rod(-TRUSS_X, rails[k], -0.035, TRUSS_X, rails[k], -0.035, 0.018, TRUSS_TINT)
+        DIM j AS INTEGER = 0
+        FOR j = 0 TO bays
+            Rod(-TRUSS_X + j * bay, rails[k], -0.035, -TRUSS_X + j * bay, rails[k], TRUSS_FRONT, 0.012, TRUSS_TINT)
+        NEXT j
+    NEXT k
+    FOR k = 1 TO bays - 1 STEP 2
+        DIM bx AS DOUBLE = -TRUSS_X + k * bay
+        DIM by AS DOUBLE = IIF(k MOD 4 = 1, 0.75, -0.55)
+        Put(K_BOX, bx, by, TRUSS_BACK - 0.06, 0, 0, 0, 0.2, 0.28, 0.1, [78, 84, 110])
+        Put(K_BOX, bx, by + 0.15, TRUSS_BACK - 0.06, 0, 0, 0, 0.23, 0.03, 0.13, [110, 116, 150])
+        Rod(bx + 0.05, by - 0.14, TRUSS_BACK - 0.05, bx + 0.05, -TRUSS_Y, TRUSS_BACK - 0.05, 0.009, CABLE_TINT)
+        Rod(bx - 0.04, by, TRUSS_BACK - 0.02, bx - 0.04, by, -0.035, 0.008, CABLE_TINT)
+    NEXT k
+    ' the cables to the towers
+    FOR side = -1 TO 1 STEP 2
+        DIM zc AS DOUBLE = (TRUSS_FRONT + TRUSS_BACK) / 2
+        Rod(side * TRUSS_X, TRUSS_Y, zc, side * 5.5, 2.4, zc, 0.014, CABLE_TINT)
+        Rod(side * (TRUSS_X - 1.2), TRUSS_Y, zc, side * 5.5, 2.4, zc, 0.011, CABLE_TINT)
+        Rod(side * TRUSS_X, -TRUSS_Y, zc, side * 5.5, -1.8, zc, 0.011, CABLE_TINT)
+        Put(K_BALL, side * 5.5, 2.4, zc, 0, 0, 0, 0.035, 0.035, 0.035, CABLE_TINT)
+        Put(K_BALL, side * 5.5, -1.8, zc, 0, 0, 0, 0.03, 0.03, 0.03, CABLE_TINT)
+    NEXT side
+    ' snow on the upper chords, the arch and the rails
+    FOR k = 0 TO 75
+        DIM sx AS DOUBLE = -TRUSS_X + (k + Hash(k * 3.1)) * TRUSS_X * 2 / 76
+        DIM tall AS DOUBLE = 0.03 + 0.035 * Hash(k * 7.7)
+        IF ABS(sx) > CREST_WIDE - 0.1 THEN
+            Put(K_LUMP, sx, TRUSS_Y + 0.03, TRUSS_FRONT, 0, 0, 0, 0.1 + 0.05 * Hash(k), tall, 0.06, SNOW_TINT)
+            Put(K_LUMP, sx + 0.04, TRUSS_Y + 0.03, TRUSS_BACK, 0, 0, 0, 0.1 + 0.05 * Hash(k + 50), tall, 0.06, SNOW_TINT)
+        ENDIF
+    NEXT k
+    FOR k = 0 TO 27
+        DIM ax AS DOUBLE = -CREST_WIDE + (k + 0.5) * CREST_WIDE * 2 / 28
+        DIM slope AS DOUBLE = ATAN2(CrestY(ax + 0.05) - CrestY(ax - 0.05), 0.1) * DEG
+        Put(K_LUMP, ax, CrestY(ax) + 0.028, TRUSS_FRONT, 0, 0, slope, 0.075, 0.03 + 0.03 * Hash(k * 5.3), 0.055, SNOW_TINT)
+        Put(K_LUMP, ax, CrestY(ax) + 0.028, TRUSS_BACK, 0, 0, slope, 0.075, 0.03 + 0.03 * Hash(k * 9.1), 0.055, SNOW_TINT)
+    NEXT k
+    ' icicles below the lower chord and a few below the upper one
+    FOR k = 0 TO 43
+        DIM ix AS DOUBLE = -TRUSS_X + Hash(k * 2.3 + 0.7) * TRUSS_X * 2
+        ' the lower chord has none in its middle
+        IF k < 34 THEN ix = IIF(k MOD 2 = 0, -1, 1) * (0.4 + Hash(k * 2.3 + 0.7) * (TRUSS_X - 0.4))
+        DIM drip AS DOUBLE = 0.08 + 0.3 * Hash(k * 4.9) * Hash(k * 1.3 + 2)
+        DIM iy AS DOUBLE = IIF(k < 34, -TRUSS_Y - 0.02, TRUSS_Y - 0.02)
+        DIM iz AS DOUBLE = IIF(k MOD 5 = 4, TRUSS_BACK, TRUSS_FRONT)
+        IF k >= 34 THEN drip = drip * 0.5
+        PutAlong(K_ICE, ix, iy - drip, iz, ix, iy, iz, 0.016 + drip * 0.06, [214, 236, 255])
+        Put(K_LUMP, ix, iy + 0.045, iz, 0, 0, 0, 0.06, 0.022, 0.05, SNOW_TINT)
+    NEXT k
+ENDSUB
+
+' A fir branch from a point in a direction (degrees from +x): a twig with
+' needles to both sides and to the front, shorter toward the tip, and snow
+' on it.
+SUB Branch(x0 AS DOUBLE, y0 AS DOUBLE, z0 AS DOUBLE, heading AS DOUBLE, span AS DOUBLE, salt AS DOUBLE)
+    DIM ux AS DOUBLE = COS(heading / DEG)
+    DIM uy AS DOUBLE = SIN(heading / DEG)
+    DIM pairs AS INTEGER = CINT(span / 0.036)
+    DIM k AS INTEGER = 0
+    Rod(x0, y0, z0, x0 + ux * span, y0 + uy * span, z0, 0.011, WOOD_TINT)
+    FOR k = 0 TO pairs - 1
+        DIM part AS DOUBLE = (k + 0.5) / pairs
+        DIM bx AS DOUBLE = x0 + ux * span * part
+        DIM by AS DOUBLE = y0 + uy * span * part
+        DIM reach AS DOUBLE = 0.17 * (1 - 0.6 * part) * (0.8 + 0.4 * Hash(salt + k))
+        DIM shade AS DOUBLE = 0.7 + 0.5 * Hash(salt * 3 + k * 1.7)
+        DIM needle_tint AS ARRAY = [14 * shade, 62 * shade, 60 * shade]
+        DIM to_left AS DOUBLE = (heading + 52 + 16 * Hash(salt + k * 2.2)) / DEG
+        DIM to_right AS DOUBLE = (heading - 52 - 16 * Hash(salt + k * 3.4)) / DEG
+        PutAlong(K_NEEDLE, bx, by, z0, bx + COS(to_left) * reach, by + SIN(to_left) * reach, z0 + 0.02, 0.011, needle_tint)
+        PutAlong(K_NEEDLE, bx, by, z0, bx + COS(to_right) * reach, by + SIN(to_right) * reach, z0 + 0.02, 0.011, needle_tint)
+        PutAlong(K_NEEDLE, bx, by, z0, bx + ux * reach * 0.55, by + uy * reach * 0.55, z0 + reach * 0.7, 0.011, [needle_tint[0] * 1.2, needle_tint[1] * 1.2, needle_tint[2] * 1.2])
+        IF k MOD 4 = 1 THEN
+            Put(K_LUMP, bx, by + 0.02, z0 + 0.03, 0, 0, heading, 0.085 * (1 - 0.4 * part), 0.03, 0.05, SNOW_TINT)
+        ENDIF
+    NEXT k
+ENDSUB
+
+' Three holly leaves and three berries around a point.
+SUB Holly(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, heading AS DOUBLE, size AS DOUBLE)
+    DIM k AS INTEGER = 0
+    FOR k = -1 TO 1
+        DIM a AS DOUBLE = (heading + k * 62) / DEG
+        DIM tone AS DOUBLE = 0.85 + 0.15 * k
+        Put(K_LEAF, x + COS(a) * 0.115 * size, y + SIN(a) * 0.115 * size, z + 0.004 * (k + 1), 0, 0, heading + k * 62 - 90, size, size, 1, [12 * tone, 58 * tone, 62 * tone])
+        DIM c AS DOUBLE = (heading + 180 + k * 120) / DEG
+        Put(K_BALL, x + COS(c) * 0.03 * size, y + SIN(c) * 0.03 * size, z + 0.035, 0, 0, 0, 0.032 * size, 0.032 * size, 0.032 * size, [70, 190, 215])
+    NEXT k
+ENDSUB
+
+' The trace of bulbs around the whole sign: a straight wire as a frame, a
+' bulb every span of it. Its first bulb is at the upper left corner; it runs
+' to the right.
+SUB MakeGarland()
+    DIM wide AS DOUBLE = TRUSS_X + 0.17
+    DIM tall AS DOUBLE = TRUSS_Y + 0.07
+    DIM around AS DOUBLE = (wide + tall) * 4
+    DIM n_lamps AS INTEGER = 240
+    DIM k AS INTEGER = 0
+    DIM last_x AS DOUBLE = 0
+    DIM last_y AS DOUBLE = 0
+    FOR k = 0 TO n_lamps
+        DIM way AS DOUBLE = (k MOD n_lamps) * around / n_lamps
+        DIM x AS DOUBLE = 0
+        DIM y AS DOUBLE = 0
+        IF way < wide * 2 THEN
+            x = -wide + way
+            y = tall
+        ELSEIF way < wide * 2 + tall * 2 THEN
+            x = wide
+            y = tall - (way - wide * 2)
+        ELSEIF way < wide * 4 + tall * 2 THEN
+            x = wide - (way - wide * 2 - tall * 2)
+            y = -tall
+        ELSE
+            x = -wide
+            y = -tall + (way - wide * 4 - tall * 2)
+        ENDIF
+        IF k > 0 THEN Rod(last_x, last_y, -0.045, x, y, -0.045, 0.007, [30, 42, 46])
+        IF k < n_lamps THEN AddBulb(x, y, -0.03, 0.036, 4, k MOD 2, k)
+        last_x = x
+        last_y = y
+    NEXT k
+    n_garland = n_lamps
+ENDSUB
+
+' The outline of a star with five points.
+FUNC StarShape(reach AS DOUBLE, waist AS DOUBLE) AS ARRAY
+    DIM shape AS ARRAY = ZEROS([20])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 9
+        DIM r AS DOUBLE = IIF(k MOD 2 = 0, reach, waist)
+        shape[k * 2] = r * COS((90 + k * 36) / DEG)
+        shape[k * 2 + 1] = r * SIN((90 + k * 36) / DEG)
+    NEXT k
+    RETURN shape
+ENDFUNC
+
+' What hangs at both ends: fir branches as a fan, a star on them with a bulb
+' on every point and in every notch, holly above and below it.
+SUB MakeEnds()
+    DIM headings AS ARRAY = [80.0, 56.0, 103.0, -80.0, -56.0, -103.0, 22.0, -22.0, 0.0]
+    DIM spans AS ARRAY = [1.2, 0.85, 0.95, 1.2, 0.85, 0.95, 0.62, 0.62, 0.5]
+    DIM side AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR side = -1 TO 1 STEP 2
+        DIM x0 AS DOUBLE = side * 4.5
+        DIM y0 AS DOUBLE = 0.05
+        FOR k = 0 TO LEN(headings) - 1
+            DIM heading AS DOUBLE = headings[k]
+            IF side < 0 THEN heading = 180 - heading
+            Branch(x0, y0, 0.03 + 0.012 * (k MOD 3), heading, spans[k], side * 17 + k * 5.3)
+        NEXT k
+        FOR k = 0 TO 9
+            DIM r AS DOUBLE = IIF(k MOD 2 = 0, 0.31, 0.15)
+            AddBulb(x0 + r * COS((90 + k * 36) / DEG), y0 + r * SIN((90 + k * 36) / DEG), 0.2, 0.03, 5, k MOD 2, k)
+        NEXT k
+        Holly(x0 - side * 0.05, y0 + 0.5, 0.11, 90 - side * 12, 1.25)
+        Holly(x0 - side * 0.05, y0 - 0.5, 0.11, -90 + side * 12, 1.25)
+        Holly(x0 + side * 0.36, y0 - 0.12, 0.1, IIF(side > 0, -20, 200), 1.0)
+    NEXT side
+    Holly(-0.52, TRUSS_Y + 0.1, 0.02, 160, 1.3)
+    Holly(0.52, TRUSS_Y + 0.1, 0.02, 20, 1.3)
+    Holly(-CREST_WIDE, TRUSS_Y + 0.02, 0.0, 200, 1.0)
+    Holly(CREST_WIDE, TRUSS_Y + 0.02, 0.0, -20, 1.0)
+ENDSUB
+
+' The colours of all bulbs as three numbers each, ready to be multiplied
+' with a level: what never changes, plus the bulbs of mask in one colour.
+FUNC Hues(r AS ARRAY, g AS ARRAY, b AS ARRAY, mask AS ARRAY, tint AS ARRAY) AS ARRAY
+    RETURN FLATTEN(TRANSPOSE(STACK(0, r + mask * tint[0], g + mask * tint[1], b + mask * tint[2]))) * LIT_VALUE
+ENDFUNC
+
+' ---- the whole sign ----
+
+EXPORT FUNC BUILD(parent AS INTEGER) AS MAP
+    DIM root AS INTEGER = SCENE.CREATE("group", {"name": "sign"})
+    SCENE.ADD(parent, root)
+
+    pt_x = ZEROS([MAX_PTS])
+    pt_y = ZEROS([MAX_PTS])
+    n_pts = 0
+    st_from = ZEROS([MAX_STROKES])
+    st_n = ZEROS([MAX_STROKES])
+    st_glyph = ZEROS([MAX_STROKES])
+    st_word = ZEROS([MAX_STROKES])
+    st_half = ZEROS([MAX_STROKES])
+    n_strokes = 0
+    gl_from = ZEROS([MAX_STROKES])
+    gl_to = ZEROS([MAX_STROKES])
+    n_glyphs = 0
+    mesh_p = []
+    mesh_c = []
+    part_rows = ZEROS([MAX_PARTS * 9])
+    part_tints = ZEROS([MAX_PARTS * 3])
+    part_kind = ZEROS([MAX_PARTS])
+    n_parts = 0
+    bulb_x = ZEROS([MAX_BULBS])
+    bulb_y = ZEROS([MAX_BULBS])
+    bulb_z = ZEROS([MAX_BULBS])
+    bulb_r = ZEROS([MAX_BULBS])
+    bulb_word = ZEROS([MAX_BULBS])
+    bulb_turn = ZEROS([MAX_BULBS])
+    bulb_rank = ZEROS([MAX_BULBS])
+    n_bulbs = 0
+
+    ' The two rows of words: capitals of the upper row, of "with" and of
+    ' "jdBasic", and the baselines.
+    DIM cap_top AS DOUBLE = 0.68
+    DIM cap_small AS DOUBLE = 0.56
+    DIM cap_name AS DOUBLE = 0.98
+    DIM base_top AS DOUBLE = 0.5
+    DIM base_low AS DOUBLE = -0.88
+    DIM blank AS DOUBLE = 0.85
+    DIM wide_a AS DOUBLE = WordWide("Happy") * cap_top
+    DIM wide_b AS DOUBLE = WordWide("Holidays") * cap_top
+    DIM x AS DOUBLE = -(wide_a + blank * cap_top + wide_b) / 2
+    SetWord("Happy", cap_top, 0, x, base_top)
+    SetWord("Holidays", cap_top, 1, x + wide_a + blank * cap_top, base_top)
+    DIM wide_c AS DOUBLE = WordWide("with") * cap_small
+    DIM wide_d AS DOUBLE = WordWide("jdBasic") * cap_name
+    x = -(wide_c + 0.62 + wide_d) / 2
+    SetWord("with", cap_small, 2, x, base_low)
+    SetWord("jdBasic", cap_name, 3, x + wide_c + 0.62, base_low)
+
+    DIM s AS INTEGER = 0
+    DIM glyph AS INTEGER = -1
+    DIM first_bulb AS INTEGER = 0
+    FOR s = 0 TO n_strokes - 1
+        IF st_glyph[s] <> glyph THEN
+            glyph = st_glyph[s]
+            first_bulb = n_bulbs
+        ENDIF
+        Solid(s, IIF(st_word[s] = 3, NAME_RIM_TINT, STEEL_TINT))
+        Lamps(s, first_bulb)
+    NEXT s
+    DIM n_letter_bulbs AS INTEGER = n_bulbs
+
+    MakeTruss([base_top + 0.07, base_top + 0.4, base_low + 0.07, base_low + 0.36])
+    MakeGarland()
+    MakeEnds()
+
+    ' One paint for everything that takes its colour from its vertices or
+    ' its instance; the shade is darker and more blue.
+    DIM paint AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": [70, 120, 150], "steps": 2, "edge": 0.03})
+    DIM gloss AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": [60, 110, 150], "steps": 2, "edge": 0.03, "highlight": 0.5, "highlightsize": 0.25})
+    DIM snow_paint AS INTEGER = SCENE.CREATE("toon", {"color": [250, 252, 255], "shadecolor": [110, 170, 200], "steps": 2, "edge": 0.05})
+    DIM ice_paint AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": [150, 180, 240], "steps": 2, "edge": 0.05, "rim": 0.6, "emissive": [70, 220, 255], "emissiveintensity": 0.2})
+    DIM gilt AS INTEGER = SCENE.CREATE("toon", {"color": [104, 128, 146], "shadecolor": [30, 52, 78], "steps": 3, "edge": 0.03, "highlight": 0.7, "highlightcolor": [190, 255, 255], "highlightsize": 0.3, "side": "both"})
+    DIM ribbon AS INTEGER = SCENE.CREATE("toon", {"color": [26, 84, 104], "shadecolor": [10, 34, 56], "steps": 2, "edge": 0.03})
+    DIM star_paint AS INTEGER = SCENE.CREATE("toon", {"color": [70, 92, 110], "shadecolor": [24, 40, 60], "steps": 2, "edge": 0.03, "emissive": [40, 235, 255], "emissiveintensity": 0})
+
+    DIM letters AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("geometry", {"positions": mesh_p, "colors": mesh_c}), "material": paint, "name": "letters"})
+    SCENE.ADD(root, letters)
+
+    Swarm(root, K_ROD, SCENE.CREATE("cylinder", {"radiustop": 1, "radiusbottom": 1, "height": 1, "radialsegments": 5}), paint)
+    Swarm(root, K_LUMP, SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 6, "heightsegments": 3}), snow_paint)
+    Swarm(root, K_BALL, SCENE.CREATE("sphere", {"radius": 1, "widthsegments": 8, "heightsegments": 5}), gloss)
+    Swarm(root, K_NEEDLE, SCENE.CREATE("cylinder", {"radiustop": 0.1, "radiusbottom": 1, "height": 1, "radialsegments": 3, "open": TRUE}), paint)
+    Swarm(root, K_LEAF, SCENE.MODEL("extrude", {"shape": [0.0, 0.11, -0.02, 0.07, -0.05, 0.075, -0.035, 0.035, -0.06, 0.02, -0.04, -0.01, -0.055, -0.04, -0.025, -0.05, -0.02, -0.08, 0.0, -0.1, 0.02, -0.08, 0.025, -0.05, 0.055, -0.04, 0.04, -0.01, 0.06, 0.02, 0.035, 0.035, 0.05, 0.075, 0.02, 0.07], "depth": 0.012}), gloss)
+    Swarm(root, K_ICE, SCENE.CREATE("cylinder", {"radiustop": 1, "radiusbottom": 0.05, "height": 1, "radialsegments": 5, "open": TRUE}), ice_paint)
+    Swarm(root, K_BOX, SCENE.CREATE("box"), paint)
+
+    ' the two stars
+    DIM stars AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("extrude", {"shape": StarShape(0.38, 0.17), "depth": 0.07}), "material": star_paint})
+    SCENE.SET(stars, "instances", [-4.5, 0.05, 0.12, 0, 0, 0, 1, 1, 1, 4.5, 0.05, 0.12, 0, 0, 0, 1, 1, 1])
+    SCENE.ADD(root, stars)
+
+    ' the bow and the two bells under it, each bell on a joint it swings on
+    DIM bow AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("extrude", {"shape": [0.0, 0.06, 0.05, 0.04, 0.16, 0.13, 0.3, 0.15, 0.36, 0.06, 0.34, -0.06, 0.24, -0.1, 0.08, -0.04, 0.2, -0.3, 0.12, -0.27, 0.09, -0.34, 0.0, -0.08, -0.09, -0.34, -0.12, -0.27, -0.2, -0.3, -0.08, -0.04, -0.24, -0.1, -0.34, -0.06, -0.36, 0.06, -0.3, 0.15, -0.16, 0.13, -0.05, 0.04], "holes": [[0.16, 0.06, 0.26, 0.09, 0.31, 0.03, 0.27, -0.04, 0.16, -0.01], [-0.16, 0.06, -0.16, -0.01, -0.27, -0.04, -0.31, 0.03, -0.26, 0.09]], "depth": 0.05}), "material": ribbon, "position": [0, CREST_HIGH - 0.02, 0.16], "scale": [1.25, 1.25, 1]})
+    SCENE.ADD(root, bow)
+    DIM knot AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.06, "widthsegments": 10, "heightsegments": 6}), "material": ribbon, "position": [0, CREST_HIGH - 0.02, 0.21], "scale": [1.1, 1.2, 0.7]})
+    SCENE.ADD(root, knot)
+    DIM bell_geo AS INTEGER = SCENE.MODEL("lathe", {"points": [0.19, -0.37, 0.195, -0.34, 0.15, -0.27, 0.115, -0.16, 0.09, -0.07, 0.05, -0.02, 0.0, 0.0], "segments": 20})
+    DIM clapper_geo AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.048, "widthsegments": 10, "heightsegments": 6})
+    DIM joints AS ARRAY = [0, 0]
+    DIM side AS INTEGER = 0
+    FOR side = 0 TO 1
+        DIM joint AS INTEGER = SCENE.CREATE("group", {"position": [IIF(side = 0, -0.06, 0.06), CREST_HIGH - 0.08, 0.07], "scale": [1.15, 1.15, 1.15]})
+        SCENE.ADD(root, joint)
+        SCENE.ADD(joint, SCENE.CREATE("mesh", {"geometry": bell_geo, "material": gilt}))
+        SCENE.ADD(joint, SCENE.CREATE("mesh", {"geometry": clapper_geo, "material": gilt, "position": [0, -0.36, 0]}))
+        joints[side] = joint
+    NEXT side
+
+    ' the bulbs: glass that FRAME colours, and a socket behind each
+    DIM n AS INTEGER = n_bulbs
+    DIM every AS ARRAY = IOTA(n, 0)
+    DIM gx AS ARRAY = bulb_x[every]
+    DIM gy AS ARRAY = bulb_y[every]
+    DIM gz AS ARRAY = bulb_z[every]
+    DIM gr AS ARRAY = bulb_r[every]
+    DIM zero AS ARRAY = ZEROS([n])
+    DIM places AS ARRAY = TRANSPOSE(STACK(0, gx, gy, gz, zero + 90, zero, zero, gr, gr, gr))
+    ' The glass is brightest at its tip and darker toward the socket, which
+    ' gives a bulb its roundness without any light of the scene.
+    DIM glass_geo AS INTEGER = SCENE.MODEL("lathe", {"points": [0.7, 0.0, 1.0, 0.6, 0.72, 1.25, 0.0, 1.5], "segments": 10})
+    DIM glass_at AS ARRAY = SCENE.GET(glass_geo, "positions")
+    DIM glass_n AS INTEGER = CINT(LEN(glass_at) / 3)
+    DIM glass_high AS ARRAY = ZEROS([glass_n])
+    DIM v AS INTEGER = 0
+    FOR v = 0 TO glass_n - 1
+        glass_high[v] = glass_at[v * 3 + 1]
+    NEXT v
+    DIM glass_tone AS ARRAY = CLAMP(glass_high * 110 + 96, 0, 255)
+    SCENE.SET(glass_geo, "colors", FLATTEN(TRANSPOSE(STACK(0, glass_tone, glass_tone, glass_tone))))
+    DIM glass AS INTEGER = SCENE.CREATE("mesh", {"geometry": glass_geo, "material": SCENE.CREATE("basic", {"color": [255 * GLASS_GAIN, 255 * GLASS_GAIN, 255 * GLASS_GAIN]}), "name": "bulbs"})
+    SCENE.SET(glass, "instances", places)
+    SCENE.ADD(root, glass)
+    DIM sockets AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("lathe", {"points": [0.0, -1.1, 0.86, -1.1, 0.86, 0.2, 0.62, 0.2], "segments": 5, "smooth": FALSE}), "material": paint})
+    SCENE.SET(sockets, "instances", places)
+    SCENE.SET(sockets, "instancecolors", TRANSPOSE(STACK(0, zero + 66, zero + 76, zero + 90)))
+    SCENE.ADD(root, sockets)
+
+    ' the light a bulb throws on the face behind it: a flat disc that is
+    ' added to the face, in the colour of its bulb; the trace has no face
+    DIM pool_r AS ARRAY = gr * 1.5 * (bulb_word[every] <> 4) + 0.001
+    DIM pools AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.MODEL("lathe", {"points": [0.0, 0.0, 1.0, 0.0], "segments": 8}), "material": SCENE.CREATE("basic", {"color": [130, 130, 130], "blending": "additive", "side": "both"}), "name": "pools"})
+    SCENE.SET(pools, "instances", TRANSPOSE(STACK(0, gx, gy, gz + 0.012, zero + 90, zero, zero, pool_r, pool_r, pool_r)))
+    SCENE.ADD(root, pools)
+
+    ' what FRAME needs of every bulb
+    n_all = n
+    n_letters = n_letter_bulbs
+    n_rest = n - n_letters
+    DIM word AS ARRAY = bulb_word[every]
+    n_plain = CINT(SUM((word < 3) * 1))
+    DIM lx AS ARRAY = TAKE(n_letters, gx)
+    DIM lw AS ARRAY = TAKE(n_letters, word)
+    DIM u AS ARRAY = ZEROS([n_letters])
+    DIM w AS INTEGER = 0
+    FOR w = 0 TO 3
+        DIM mine AS ARRAY = (lw = w) * 1
+        DIM x_min AS DOUBLE = MIN(lx + (1 - mine) * 99)
+        DIM x_max AS DOUBLE = MAX(lx - (1 - mine) * 99)
+        u = u + mine * (lx - x_min) / (x_max - x_min)
+    NEXT w
+    l_when = lw + u * 0.25
+    l_odd = TAKE(n_letters, bulb_turn[every])
+    l_even = 1 - l_odd
+    l_lower = (lw >= 2) * 1
+    l_upper = 1 - l_lower
+    l_across = CLAMP((lx + 4.2) / 8.4, 0, 1)
+    l_phase = l_across * 2 * TWO_PI
+    l_own = SIN(IOTA(n_letters, 0) * 12.9898 + 1.7) * 43758.5453
+    l_own = (l_own - FLOOR(l_own)) * 91.7
+    l_zero = ZEROS([n_letters])
+    rest_zero = ZEROS([n_rest])
+    g_rank = IOTA(n_garland, 0)
+    g_zero = ZEROS([n_garland])
+    g_lap = g_rank * (4 / n_garland)
+    DIM star_turn AS ARRAY = DROP(n_letters + n_garland, bulb_turn[every])
+    s_even = 1 - star_turn * 0.3
+    s_odd = 0.7 + star_turn * 0.3
+    spread = FLATTEN(TRANSPOSE(STACK(0, every, every, every)))
+
+    ' The colours: the name in its own, the stars in cold white, the trace
+    ' green with every fourth bulb in cyan, the plain letters in one of four.
+    DIM m_plain AS ARRAY = (word < 3) * PLAIN_PART
+    DIM m_name AS ARRAY = (word = 3) * 1
+    DIM m_star AS ARRAY = (word = 5) * 1
+    DIM m_garland AS ARRAY = (word = 4) * 1
+    DIM rank AS ARRAY = bulb_rank[every]
+    DIM c0 AS ARRAY = (rank MOD 4 = 0) * m_garland
+    DIM c1 AS ARRAY = (rank MOD 4 = 1) * m_garland
+    DIM c2 AS ARRAY = (rank MOD 4 = 2) * m_garland
+    DIM c3 AS ARRAY = (rank MOD 4 = 3) * m_garland
+    DIM fix_r AS ARRAY = m_name * B_NAME[0] + m_star * B_WHITE[0] + (c0 + c1 + c2) * B_GREEN[0] + c3 * B_CYAN[0]
+    DIM fix_g AS ARRAY = m_name * B_NAME[1] + m_star * B_WHITE[1] + (c0 + c1 + c2) * B_GREEN[1] + c3 * B_CYAN[1]
+    DIM fix_b AS ARRAY = m_name * B_NAME[2] + m_star * B_WHITE[2] + (c0 + c1 + c2) * B_GREEN[2] + c3 * B_CYAN[2]
+    hue_green = Hues(fix_r, fix_g, fix_b, m_plain, B_GREEN)
+    hue_cyan = Hues(fix_r, fix_g, fix_b, m_plain, B_CYAN)
+    hue_blue = Hues(fix_r, fix_g, fix_b, m_plain, B_BLUE)
+    hue_white = Hues(fix_r, fix_g, fix_b, m_plain, B_WHITE)
+    DIM low_all AS ARRAY = (word = 2) * PLAIN_PART
+    hue_rows = Hues(fix_r, fix_g, fix_b, m_plain - low_all, B_CYAN) + Hues(zero, zero, zero, low_all, B_GREEN)
+    step_green = hue_green - hue_white
+    step_cyan = hue_cyan - hue_green
+    step_blue = hue_blue - hue_cyan
+    step_white = hue_white - hue_blue
+
+    DIM rig AS MAP = {"root": root, "bulbs": glass, "pools": pools, "star_paint": star_paint, "bell_l": joints[0], "bell_r": joints[1], "count": n, "letter_bulbs": n_letter_bulbs}
+    FRAME(rig, 0)
+    RETURN rig
+ENDFUNC
+
+' The lights of the sign at a bar: dark until bar 56, then word by word, then
+' a new pattern every two bars, and from bar 72 on steady.
+EXPORT SUB FRAME(rig AS MAP, bar AS DOUBLE)
+    DIM beats AS DOUBLE = bar * 4
+    DIM beat_no AS INTEGER = FLOOR(beats)
+    DIM in_beat AS DOUBLE = beats - beat_no
+    DIM on_even AS BOOLEAN = (beat_no MOD 2 = 0)
+    DIM kick AS DOUBLE = BEAT.KICK(bar)
+    DIM punch AS DOUBLE = 1.0 + 0.7 * EXP(in_beat * -4)
+    DIM breath AS DOUBLE = 0.08 * SIN(TWO_PI * (bar - 72) / 4)
+    ' hue: 0 green, 1 cyan, 2 blue, 3 cold white, 4 a colour for each row,
+    ' 5 one colour wiping over the last
+    DIM hue AS INTEGER = 0
+    DIM name_least AS DOUBLE = 0
+    DIM level AS ARRAY = l_zero
+    DIM wipe AS ARRAY = []
+
+    IF bar >= 56 ANDALSO bar < 60 THEN
+        ' a word at each bar, swept from left to right in a quarter of a bar
+        DIM since AS ARRAY = CLAMP(l_when * -1 + (bar - 56), -1, 9)
+        level = (since >= 0) * (EXP(since * -10) + 1.3)
+    ELSEIF bar >= 60 ANDALSO bar < 72 THEN
+        DIM slot AS INTEGER = INT((bar - 60) / 2)
+        name_least = 0.6
+        IF slot = 0 THEN
+            ' every second bulb, the other half on the next beat
+            IF on_even THEN
+                level = l_even * punch
+                hue = 1
+            ELSE
+                level = l_odd * punch
+                hue = 2
+            ENDIF
+        ELSEIF slot = 1 THEN
+            ' a wave from left to right, two crests wide, a crest every two beats
+            DIM crest AS ARRAY = SIN(l_phase - bar * 2 * TWO_PI) * 0.5 + 0.5
+            level = crest * crest * crest * 1.6 + (0.06 + 0.25 * kick)
+            hue = 3
+        ELSEIF slot = 2 THEN
+            ' a sparkle: on every sixteenth another third of the bulbs flashes
+            DIM tick16 AS DOUBLE = FLOOR(bar * 16)
+            DIM chance AS ARRAY = SIN(l_own + tick16 * 12.9898) * 43758.5453
+            level = ((chance - FLOOR(chance)) > 0.68) * (2.0 - 1.1 * (bar * 16 - tick16)) + 0.28
+        ELSEIF slot = 3 THEN
+            ' the two rows in turn, a beat each
+            IF on_even THEN
+                level = l_upper * punch
+            ELSE
+                level = l_lower * punch
+            ENDIF
+            hue = 4
+        ELSEIF slot = 4 THEN
+            ' all on, beating with the kick drum
+            level = l_zero + (0.6 + 1.5 * kick)
+        ELSE
+            ' all on, a new colour on every beat that wipes in from the left
+            level = l_zero + (0.95 + 0.6 * kick)
+            wipe = APPEND((l_across < in_beat * 5) * 1, rest_zero)
+            hue = 5
+        ENDIF
+    ELSEIF bar >= 72 THEN
+        level = l_zero + (1.25 + breath)
+        name_least = 0.6
+    ENDIF
+    ' the name never goes dark once it is lit
+    IF name_least > 0 THEN level = APPEND(TAKE(n_plain, level), CLAMP(DROP(n_plain, level), name_least, 9))
+
+    ' the trace: a quarter of it more with every word; four pulses of light
+    ' with a tail run around it, once in two bars; the stars come on with the
+    ' name
+    DIM garland AS ARRAY = g_zero
+    DIM stars AS ARRAY = s_even * 0
+    DIM star_glow AS DOUBLE = 0
+    IF bar >= 72.5 THEN
+        garland = g_zero + (0.7 + breath)
+    ELSEIF bar >= 56 THEN
+        DIM lap AS ARRAY = g_lap - bar * 2
+        DIM tail AS ARRAY = lap - FLOOR(lap)
+        garland = tail * tail * tail * 1.5 + 0.1
+        IF bar < 59 THEN garland = garland * (g_rank < FLOOR(bar - 55) * n_garland / 4)
+    ENDIF
+    IF bar >= 59 THEN
+        DIM star_level AS DOUBLE = 1.0 + 0.8 * kick + 1.2 * EXP((bar - 59) * -8)
+        IF bar >= 72 THEN star_level = 1.0 + breath
+        IF on_even THEN
+            stars = s_even * star_level
+        ELSE
+            stars = s_odd * star_level
+        ENDIF
+        star_glow = 0.3 + 0.3 * kick
+    ENDIF
+
+    ' Glass that is off still shows a little of its colour; nothing is
+    ' brighter than an instance can be.
+    DIM both AS ARRAY = CLAMP(APPEND(APPEND(level, garland), stars) + GLASS_DARK, 0, LEVEL_MOST)
+    DIM wide AS ARRAY = both[spread]
+    IF hue = 0 THEN
+        wide = wide * hue_green
+    ELSEIF hue = 1 THEN
+        wide = wide * hue_cyan
+    ELSEIF hue = 2 THEN
+        wide = wide * hue_blue
+    ELSEIF hue = 3 THEN
+        wide = wide * hue_white
+    ELSEIF hue = 4 THEN
+        wide = wide * hue_rows
+    ELSEIF beat_no MOD 4 = 0 THEN
+        wide = wide * (hue_white + step_green * wipe[spread])
+    ELSEIF beat_no MOD 4 = 1 THEN
+        wide = wide * (hue_green + step_cyan * wipe[spread])
+    ELSEIF beat_no MOD 4 = 2 THEN
+        wide = wide * (hue_cyan + step_blue * wipe[spread])
+    ELSE
+        wide = wide * (hue_blue + step_white * wipe[spread])
+    ENDIF
+    SCENE.SET(rig{"bulbs"}, "instancecolors", wide)
+    SCENE.SET(rig{"pools"}, "instancecolors", wide)
+    SCENE.SET(rig{"star_paint"}, "emissiveintensity", star_glow)
+
+    ' the bells: a slow sway in the wind, a swing with the beat while the song is loud
+    DIM swing AS DOUBLE = 2.5 * SIN(TWO_PI * bar / 2)
+    IF bar >= 56 THEN swing = swing + 11 * SIN(TWO_PI * bar) * CLAMP((72.5 - bar) / 0.5, 0, 1)
+    SCENE.SET(rig{"bell_l"}, "rotation", [0, 0, -17 + swing])
+    SCENE.SET(rig{"bell_r"}, "rotation", [0, 0, 17 + swing * 0.9])
+ENDSUB
