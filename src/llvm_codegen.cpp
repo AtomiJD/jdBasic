@@ -13428,6 +13428,12 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 4, "");
             if (adopt) rc_adopt(arr_ptr, val_tv);
             drop_read_temp(val_tv, false);
+        } else if (val_tv.tag == JD_TAG_BOOL) {
+            auto& fn = runtime_funcs["__map_set_tagged"];
+            LLVMValueRef args[] = { arr_ptr, idx_tv.val,
+                LLVMBuildSIToFP(builder, val_tv.val, f64_type, "b2f"),
+                LLVMConstInt(i32_type, JD_TAG_BOOL, 0) };
+            LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 4, "");
         } else if (val_tv.tag == JD_TAG_I64) {
             // A whole number keeps saying so, with all its 64 bits.
             auto& fn = runtime_funcs["__map_set_int"];
