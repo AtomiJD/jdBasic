@@ -1,0 +1,50 @@
+' A number compared with a text built for the comparison never equals it,
+' and the built text goes when the comparison is done: 20000 comparisons
+' leave the heap where 500 left it.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+CONST HEAP_LIMIT = 32768
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+DIM word AS STRING = "item"
+
+FUNC CountEqual(passes AS INTEGER) AS INTEGER
+    DIM hits AS INTEGER = 0
+    DIM i AS INTEGER
+    DIM n AS DOUBLE = 0
+    FOR i = 1 TO passes
+        n = i
+        IF n = STR$(i) THEN hits = hits + 1
+        IF word + "s" = n THEN hits = hits + 1
+        IF n <> LEFT$(word, 2) THEN hits = hits + 0
+    NEXT i
+    RETURN hits
+ENDFUNC
+
+Check(CountEqual(10) = 0, "a number never equals a built text")
+
+DIM hits AS INTEGER = CountEqual(500)
+DIM before AS INTEGER = SYS.HEAP()
+hits = hits + CountEqual(20000)
+DIM middle AS INTEGER = SYS.HEAP()
+hits = hits + CountEqual(20000)
+DIM after AS INTEGER = SYS.HEAP()
+DIM grown AS INTEGER = middle - before
+IF after - middle < grown THEN grown = after - middle
+IF grown >= HEAP_LIMIT THEN PRINT "  grown by "; grown; " bytes"
+Check(grown < HEAP_LIMIT, "comparing a number with built texts keeps the heap flat")
+Check(hits = 0, "no comparison matched")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

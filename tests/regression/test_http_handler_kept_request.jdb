@@ -1,0 +1,46 @@
+' A handler that takes its request AS MAP gets a map of its own, which goes
+' when the call is over unless the program keeps it or a map inside it.
+' What a global keeps stays readable after further requests.
+DIM kept_req AS MAP
+DIM kept_params AS MAP
+DIM seen AS INTEGER = 0
+
+FUNC Keep(req AS MAP) AS STRING
+    seen = seen + 1
+    IF seen = 1 THEN kept_req = req
+    IF seen = 2 THEN kept_params = req{"params"}
+    RETURN req{"params"}{"n"}
+ENDFUNC
+
+FUNC Touch(req AS MAP) AS STRING
+    RETURN req{"path"} + " " + req{"headers"}{"host"}
+ENDFUNC
+
+DIM fails AS INTEGER = 0
+SUB Check(ok AS BOOLEAN, what$)
+    IF NOT ok THEN
+        PRINT "FAIL: "; what$
+        fails = fails + 1
+    ENDIF
+ENDSUB
+
+HTTP.SERVER.ON_GET "/keep", Keep@
+HTTP.SERVER.ON_GET "/touch", Touch@
+DIM up AS BOOLEAN = HTTP.SERVER.START(18781)
+DIM base$ = "http://127.0.0.1:18781"
+DIM got$ = HTTP.GET$(base$ + "/keep?n=one")
+Check(got$ = "one", "first answer [" + got$ + "]")
+got$ = HTTP.GET$(base$ + "/keep?n=two")
+Check(got$ = "two", "second answer [" + got$ + "]")
+DIM k AS INTEGER
+FOR k = 1 TO 50
+    got$ = HTTP.GET$(base$ + "/touch?k=" + STR$(k))
+NEXT k
+Check(got$ = "/touch 127.0.0.1:18781", "touch answer [" + got$ + "]")
+HTTP.SERVER.STOP
+
+Check(kept_req{"path"} = "/keep", "kept request path [" + kept_req{"path"} + "]")
+Check(kept_req{"params"}{"n"} = "one", "kept request params")
+Check(kept_req{"headers"}{"host"} = "127.0.0.1:18781", "kept request headers")
+Check(kept_params{"n"} = "two", "kept params map [" + kept_params{"n"} + "]")
+IF fails = 0 THEN PRINT "ALL TESTS PASSED!"

@@ -1,0 +1,103 @@
+' ISNONE, ISNULL and TYPEOF of a member declared AS a user type that was
+' never written: the member is NONE, and so is a variable that took it.
+' A member that was written is an instance, and a list walk that tests
+' each step with ISNONE stops after the last node. The last node is a
+' member that was written, so its own next member was never written.
+
+TYPE Link
+    val AS INTEGER
+    nxt AS Link
+ENDTYPE
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(what AS STRING, got AS STRING, expected AS STRING)
+    IF got = expected THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what; ": got ["; got; "] expected ["; expected; "]"
+    ENDIF
+ENDSUB
+
+DIM a AS Link
+a.nxt.val = 2
+Check("ISNONE of an empty member", STR$(ISNONE(a.nxt.nxt)), "TRUE")
+Check("ISNULL of an empty member", STR$(ISNULL(a.nxt.nxt)), "TRUE")
+Check("TYPEOF of an empty member", TYPEOF(a.nxt.nxt), "NONE")
+
+DIM c AS Link = a.nxt.nxt
+Check("ISNONE of a variable that took an empty member", STR$(ISNONE(c)), "TRUE")
+Check("ISNULL of a variable that took an empty member", STR$(ISNULL(c)), "TRUE")
+Check("TYPEOF of a variable that took an empty member", TYPEOF(c), "NONE")
+
+Check("ISNONE of a written member", STR$(ISNONE(a.nxt)), "FALSE")
+Check("ISNULL of a written member", STR$(ISNULL(a.nxt)), "FALSE")
+Check("TYPEOF of a written member", TYPEOF(a.nxt), "OBJECT")
+Check("the written member keeps its value", STR$(a.nxt.val), "2")
+
+DIM d AS Link = a.nxt
+Check("ISNONE of a variable that took a written member", STR$(ISNONE(d)), "FALSE")
+Check("TYPEOF of a variable that took a written member", TYPEOF(d), "OBJECT")
+Check("ISNONE of an instance", STR$(ISNONE(a)), "FALSE")
+Check("TYPEOF of an instance", TYPEOF(a), "OBJECT")
+
+DIM links[3] AS Link
+DIM cell_owner AS Link
+cell_owner.nxt.val = 5
+links[0].nxt = cell_owner.nxt
+Check("ISNONE of a written member of a cell", STR$(ISNONE(links[0].nxt)), "FALSE")
+Check("ISNONE of an empty member of a cell", STR$(ISNONE(links[0].nxt.nxt)), "TRUE")
+Check("TYPEOF of an empty member of a cell", TYPEOF(links[0].nxt.nxt), "NONE")
+Check("TYPEOF of a written member of a cell", TYPEOF(links[0].nxt), "OBJECT")
+
+FUNC NextKind$(p AS Link)
+    RETURN STR$(ISNONE(p.nxt)) + " " + TYPEOF(p.nxt) + " " + STR$(ISNONE(p))
+ENDFUNC
+Check("a parameter whose next member is empty", NextKind$(a.nxt), "TRUE NONE FALSE")
+Check("a parameter whose next member was written", NextKind$(a), "FALSE OBJECT FALSE")
+
+FUNC OwnKind$(p AS Link)
+    RETURN STR$(ISNONE(p)) + " " + TYPEOF(p)
+ENDFUNC
+Check("a parameter that took an empty member", OwnKind$(a.nxt.nxt), "TRUE NONE")
+Check("a parameter that took a written member", OwnKind$(a.nxt), "FALSE OBJECT")
+
+DIM tail_owner AS Link
+tail_owner.nxt.val = 4
+DIM n3 AS Link
+n3.val = 3
+n3.nxt = tail_owner.nxt
+DIM n2 AS Link
+n2.val = 2
+n2.nxt = n3
+DIM head AS Link
+head.val = 1
+head.nxt = n2
+DIM cur AS Link = head
+DIM steps AS INTEGER = 0
+DIM total AS INTEGER = 0
+DO WHILE NOT ISNONE(cur) AND steps < 100
+    steps = steps + 1
+    total = total + cur.val
+    cur = cur.nxt
+LOOP
+Check("a list walk ends after the last node", STR$(steps), "4")
+Check("a list walk reads every node", STR$(total), "10")
+Check("the walk ends on NONE", TYPEOF(cur), "NONE")
+
+FUNC WalkLength$(p AS Link)
+    DIM node AS Link = p
+    DIM n AS INTEGER = 0
+    DO WHILE NOT ISNONE(node) AND n < 100
+        n = n + 1
+        node = node.nxt
+    LOOP
+    RETURN STR$(n) + " " + TYPEOF(node)
+ENDFUNC
+Check("a walk over a local inside a FUNC", WalkLength$(head), "4 NONE")
+Check("a walk from the second node", WalkLength$(n2), "3 NONE")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

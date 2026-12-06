@@ -720,6 +720,52 @@ struct QuitDispatch {
     }
 };
 
+// x = APPEND(x, v) grows x's array in place when the instruction after the
+// call stores into the variable that holds it and that variable and args[0]
+// are its only holders. Any other holder (a second name, a cell, a map, a
+// capture, a caller's argument, a FOR EACH) raises the count, and APPEND
+// builds a new array instead. True when args[0] now holds the grown array.
+bool VM::append_in_place(std::vector<Value>& args) {
+    Value& arr = args[0];
+    if (arr.type != ValueType::ARRAY || !arr.obj ||
+        arr.obj->refcount.load(std::memory_order_acquire) != 2 ||
+        arr.as_array()->is_closure)
+        return false;
+    CallFrame& cf = frame();
+    const auto& code = cf.chunk->code;
+    if (cf.ip + 2 >= code.size()) return false;
+    OpCode next = (OpCode)code[cf.ip];
+    uint16_t operand = code[cf.ip + 1] | (code[cf.ip + 2] << 8);
+    const Value* target = nullptr;
+    if (next == OpCode::STORE_VAR) {
+        size_t abs_slot = cf.stack_base + operand;
+        if (abs_slot < sp) target = &stack[abs_slot];
+    } else if (next == OpCode::STORE_STATIC) {
+        if (operand < cf.chunk->static_values.size()) target = &cf.chunk->static_values[operand];
+    } else if (next == OpCode::STORE_GLOBAL && reactive_bindings.empty() &&
+               !cf.chunk->name_is_dotted(operand)) {
+        // Only a store whose slot the inline cache already holds; a constant
+        // is left to STORE_GLOBAL to refuse.
+        const auto& gcache = cf.chunk->global_cache;
+        if (operand < gcache.size() &&
+                (uint32_t)(gcache[operand] >> 32) == func_map_generation) {
+            uint16_t gs = (uint16_t)(gcache[operand] & 0xFFFFu);
+            if (gs < globals.size() && const_global_slots.count(gs) == 0)
+                target = &globals[gs];
+        }
+    }
+    if (!target || target->obj != arr.obj) return false;
+    auto& cells = arr.as_array()->elements;
+    const Value& v = args[1];
+    if (v.type == ValueType::ARRAY && !v.as_array()->is_closure) {
+        const auto& more = v.as_array()->elements;
+        cells.insert(cells.end(), more.begin(), more.end());
+    } else {
+        cells.push_back(v);
+    }
+    return true;
+}
+
 Value VM::invoke_native(const NativeFunc& fn, const std::vector<Value>& args, bool no_vec) {
     QuitDispatch quit_dispatch{tick_counter};
     bool has_arr = false;
@@ -747,6 +793,10 @@ Value VM::call_function_idx(int32_t idx, const std::vector<Value>& args) {
 
     size_t new_base = sp;
     for (auto& a : args) push(a);
+    // The trailing parameters the caller left out get their defaults, as
+    // in a CALL from the dispatch loop.
+    if ((int)args.size() >= proto.min_arity)
+        for (int i = (int)args.size(); i < proto.arity; i++) push(proto.defaults[i]);
     size_t needed = new_base + proto.chunk.name_count();
     while (needed >= stack.size()) stack.resize(stack.size() * 2);
     for (size_t i = sp; i < needed; i++) stack[i] = Value::make_none();
@@ -819,6 +869,16 @@ Value VM::call_function(const std::string& name, const std::vector<Value>& args)
 }
 
 Value VM::apply_binary_op(const std::string& op, const Value& a, const Value& b) {
+    // An operator meets an array cell by cell, as it does in an expression;
+    // a function named here takes the array whole.
+    static const char* const ops[] = { "+", "ADD", "-", "SUB", "*", "MUL", "/", "DIV", "\\", "IDIV",
+        "MOD", "^", "POW", ">", "GT", "<", "LT", "=", "EQ", ">=", "GE", "<=", "LE", "<>", "NE",
+        "MIN", "MAX", "AND", "OR" };
+    if (a.type == ValueType::ARRAY || b.type == ValueType::ARRAY) {
+        for (const char* o : ops)
+            if (op == o)
+                return array_pair(a, b, [&](const Value& x, const Value& y) { return apply_binary_op(op, x, y); });
+    }
     if (op == "+" || op == "ADD") {
         // + with a string on either side joins, as the operator does.
         if (a.type == ValueType::STRING || b.type == ValueType::STRING)
@@ -1526,9 +1586,10 @@ void VM::run() {
                             outv->elements.push_back(neg_rec(e));
                         return r;
                     }
+                    // A cell answers 0 - cell, so a zero cell stays 0.
                     if (is_integer_type(v.type))
                         return Value::make_i64(-v.to_int());
-                    return Value::make_f64(-v.to_double());
+                    return Value::make_f64(0.0 - v.to_double());
                 };
                 push(neg_rec(a));
             } else if (a.type == ValueType::STRING) {
@@ -1786,6 +1847,14 @@ void VM::run() {
                 args.resize(argc);
                 ++m_arg_depth;
                 for (int i = argc - 1; i >= 0; i--) args[i] = pop();
+                static const int append_slot = jdb_native_slot("APPEND");
+                if (argc == 2 && slot == append_slot && append_in_place(args)) {
+                    nat_result = std::move(args[0]);
+                    args.clear();
+                    --m_arg_depth;
+                    push(std::move(nat_result));
+                    break;
+                }
                 try {
                     check_native_arity(jdb_native_name(slot), *fn, args.size());
                     nat_result = invoke_native(fn->fn, args, nv != 0);
@@ -1868,6 +1937,10 @@ void VM::run() {
                 std::vector<Value> args(argc);
                 for (int i = argc - 1; i >= 0; i--) {
                     args[i] = pop();
+                }
+                if (argc == 2 && func_name == "APPEND" && append_in_place(args)) {
+                    push(std::move(args[0]));
+                    break;
                 }
                 check_native_arity(func_name, *native_it, args.size());
 
@@ -2552,27 +2625,22 @@ void VM::run() {
                     };
                     broadcast(target, val);
                 } else if (target.type == ValueType::ARRAY && val.type == ValueType::ARRAY) {
-                    // Slot replacement vs. cyclic broadcast: the historical
-                    // behaviour of `arr[i] = vec` was to flatten vec and cycle
-                    // its leaves into target's existing storage. That broadcasts
-                    // a row-vector into a multi-D slot (test_slice.jdb relies
-                    // on this), but it also silently mutates any alias of
-                    // arr[i] that the user captured with `LET row = arr[i]` -
-                    // a real bug-source in the Mandelbrot APL bench.
-                    //
-                    // Compromise: when target and val are both flat 1D arrays
-                    // of equal length, do a real slot-replacement (move). This
-                    // preserves the alias of the OLD row that LET captured.
-                    // Otherwise (multi-D target, or shape mismatch), keep the
-                    // cyclic-broadcast semantics.
+                    // An array written over a cell replaces it, whatever the
+                    // lengths: an array of arrays is a list of rows, and a row
+                    // captured before (`row = arr[i]`) keeps its values. Only a
+                    // non-empty flat vector written over a cell that holds rows
+                    // is cycled over that cell's leaves, so `A[1] = [42, 84]`
+                    // fills a 2-D slice of a 3-D array in place.
+                    auto holds_rows = [](const ArrayObj* a) {
+                        for (const auto& e : a->elements)
+                            if (e.type == ValueType::ARRAY) return true;
+                        return false;
+                    };
                     auto* tgt_arr = target.as_array();
                     auto* val_arr = val.as_array();
-                    bool target_is_flat = !tgt_arr->elements.empty() &&
-                        tgt_arr->elements[0].type != ValueType::ARRAY;
-                    bool val_is_flat = !val_arr->elements.empty() &&
-                        val_arr->elements[0].type != ValueType::ARRAY;
-                    bool same_size = tgt_arr->elements.size() == val_arr->elements.size();
-                    if (target_is_flat && val_is_flat && same_size) {
+                    bool cycle = holds_rows(tgt_arr) && !val_arr->elements.empty() &&
+                        !holds_rows(val_arr);
+                    if (!cycle) {
                         target = std::move(val);
                     } else {
                         std::vector<Value> src_flat;
@@ -2669,6 +2737,10 @@ void VM::run() {
             if (target & CAST_SCALAR_ONLY) {
                 target &= static_cast<uint8_t>(~CAST_SCALAR_ONLY);
                 if (!is_numeric(v.type)) { push(v); break; }
+            }
+            if (target & CAST_DATE_ONLY) {
+                target &= static_cast<uint8_t>(~CAST_DATE_ONLY);
+                if (!(v.type == ValueType::FLOAT64 && v.subtype == ValueSubtype::DATE)) { push(v); break; }
             }
             push(cast_value(v, static_cast<ValueType>(target)));
             break;
@@ -3214,7 +3286,14 @@ Value VM::scalar_binop(const Value& a, const Value& b, OpCode op) {
             return Value::make_string(s);
         }
     }
-    return arithmetic(a, b, op);
+    Value r = arithmetic(a, b, op);
+    // A cell product of two whole factors is a whole number: a zero is 0, not -0.
+    if (op == OpCode::MUL && r.type == ValueType::FLOAT64 && r.f64 == 0.0 &&
+        is_numeric(a.type) && is_numeric(b.type)) {
+        double da = a.to_double(), db = b.to_double();
+        if (da == std::trunc(da) && db == std::trunc(db)) r.f64 = 0.0;
+    }
+    return r;
 }
 
 Value VM::array_arithmetic(const Value& a, const Value& b, OpCode op) {
@@ -3236,6 +3315,35 @@ static Value array_pair(const Value& a, const Value& b,
 }
 
 // ── Comparison helper ────────────────────────────────────────
+
+static bool value_is_whole(const Value& v) {
+    return v.type == ValueType::INT64 || v.type == ValueType::INT32 ||
+           v.type == ValueType::INT16 || v.type == ValueType::BYTE;
+}
+
+// a against b when one of them is a whole number: -1, 0, 1 by their exact
+// values, 2 when a NaN leaves them unordered, 3 when neither is whole.
+static int whole_cmp3(const Value& a, const Value& b) {
+    bool wa = value_is_whole(a), wb = value_is_whole(b);
+    if (!wa && !wb) return 3;
+    if (wa && wb) {
+        int64_t x = a.to_int(), y = b.to_int();
+        return x < y ? -1 : x > y ? 1 : 0;
+    }
+    if ((wa ? b : a).type != ValueType::FLOAT64) return 3;
+    int64_t n = wa ? a.to_int() : b.to_int();
+    double d = wa ? b.to_double() : a.to_double();
+    if (d != d) return 2;
+    int c;
+    if (d >= 9223372036854775808.0) c = -1;
+    else if (d < -9223372036854775808.0) c = 1;
+    else {
+        double t = std::trunc(d);
+        int64_t ti = (int64_t)t;
+        c = n < ti || (n == ti && d > t) ? -1 : (n == ti && d == t) ? 0 : 1;
+    }
+    return wa ? c : -c;
+}
 
 Value VM::compare(const Value& a, const Value& b, OpCode op) {
     // NONE equals only NONE; ordering takes it as 0 below.
@@ -3276,7 +3384,21 @@ Value VM::compare(const Value& a, const Value& b, OpCode op) {
         }
     }
 
-    // Numeric comparison
+    // Numeric comparison; a whole number by its exact value.
+    int c3 = whole_cmp3(a, b);
+    if (c3 != 3) {
+        bool r;
+        switch (op) {
+            case OpCode::CMP_EQ: r = c3 == 0; break;
+            case OpCode::CMP_NE: r = c3 != 0; break;
+            case OpCode::CMP_LT: r = c3 == -1; break;
+            case OpCode::CMP_GT: r = c3 == 1; break;
+            case OpCode::CMP_LE: r = c3 == -1 || c3 == 0; break;
+            case OpCode::CMP_GE: r = c3 == 1 || c3 == 0; break;
+            default: r = false;
+        }
+        return Value::make_bool(r);
+    }
     double da = a.to_double();
     double db = b.to_double();
     bool result;
@@ -4136,7 +4258,7 @@ void VM::event_poll() {
 #ifdef GFX
     extern bool gfx_is_active();
     extern bool gfx_has_pending_events();
-    extern std::vector<SDL_Event> gfx_drain_pending_events();
+    extern std::vector<SDL_Event> gfx_drain_pending_events(std::deque<std::string>& texts);
 #ifdef OPENGL
     // A GL.WINDOW alone (no SCREEN) doesn't create a SDL_Renderer, so
     // gfx_is_active() would return false and the queue would never drain.
@@ -4158,7 +4280,10 @@ void VM::event_poll() {
         // the events, starving the other. Instead, all SDL_PollEvent sites
         // push into the shared queue and we consume from it.
         if (!gfx_has_pending_events()) return;
-        auto events = gfx_drain_pending_events();
+        // The batch holds the strings its text events point into, so a
+        // handler that polls again cannot free them before the batch is done.
+        std::deque<std::string> texts;
+        auto events = gfx_drain_pending_events(texts);
         extern SDL_Renderer* g_renderer;
         for (auto& ev : events) {
             // Mouse positions in the logical coordinates GFX.MOUSEX/Y report.

@@ -294,7 +294,7 @@ ENDFUNC
 
 ' ── nonlinear curve fits ───────────────────────────────────────
 
-FUNC Residuals(model, x AS ARRAY, y AS ARRAY, sig AS ARRAY, p AS ARRAY) AS ARRAY
+FUNC Residuals(model AS VARIANT, x AS ARRAY, y AS ARRAY, sig AS ARRAY, p AS ARRAY) AS ARRAY
     DIM out AS ARRAY = []
     DIM i AS INTEGER = 0
     FOR i = 0 TO LEN(x) - 1
@@ -309,7 +309,7 @@ ENDFUNC
 
 ' The weighted Jacobian of the model by central differences, flat and
 ' row-major: one row per point, one column per parameter.
-FUNC Jacobian(model, x AS ARRAY, sig AS ARRAY, p AS ARRAY) AS ARRAY
+FUNC Jacobian(model AS VARIANT, x AS ARRAY, sig AS ARRAY, p AS ARRAY) AS ARRAY
     DIM rows_n AS INTEGER = LEN(x)
     DIM cols_n AS INTEGER = LEN(p)
     DIM flat AS ARRAY = Filled(rows_n * cols_n, 0.0)
@@ -342,7 +342,7 @@ ENDFUNC
 ' (the sum of the squared weighted residuals), "iterations" and
 ' "converged". Like curve_fit, the covariance is scaled by chi2 over the
 ' degrees of freedom unless absolute_sigma is set.
-EXPORT FUNC CURVEFIT(model, x AS ARRAY, y AS ARRAY, p0 AS ARRAY, opts AS VARIANT = 0) AS MAP
+EXPORT FUNC CURVEFIT(model AS VARIANT, x AS ARRAY, y AS ARRAY, p0 AS ARRAY, opts AS VARIANT = 0) AS MAP
     DIM rows_n AS INTEGER = LEN(x)
     DIM cols_n AS INTEGER = LEN(p0)
     IF LEN(y) <> rows_n THEN THROW "FIT.CURVEFIT: x and y need the same length"
@@ -802,7 +802,7 @@ ENDFUNC
 ' A root of fn between a and b, where fn changes sign, by Brent's method as
 ' scipy.optimize.brentq does it. xtol 0 means 2e-12; the relative tolerance
 ' is four machine epsilons.
-EXPORT FUNC BRENT(fn, a AS DOUBLE, b AS DOUBLE, xtol AS DOUBLE = 0) AS DOUBLE
+EXPORT FUNC BRENT(fn AS VARIANT, a AS DOUBLE, b AS DOUBLE, xtol AS DOUBLE = 0) AS DOUBLE
     DIM tol_x AS DOUBLE = xtol * 1.0
     IF tol_x <= 0 THEN tol_x = 2E-12
     DIM tol_r AS DOUBLE = 4.0 * gEps
@@ -875,7 +875,7 @@ ENDFUNC
 
 ' A root of fn between a and b by halving the interval, as
 ' scipy.optimize.bisect does. xtol 0 means 2e-12.
-EXPORT FUNC BISECT(fn, a AS DOUBLE, b AS DOUBLE, xtol AS DOUBLE = 0) AS DOUBLE
+EXPORT FUNC BISECT(fn AS VARIANT, a AS DOUBLE, b AS DOUBLE, xtol AS DOUBLE = 0) AS DOUBLE
     DIM tol_x AS DOUBLE = xtol * 1.0
     IF tol_x <= 0 THEN tol_x = 2E-12
     DIM tol_r AS DOUBLE = 4.0 * gEps
@@ -903,7 +903,7 @@ ENDFUNC
 ' A root of fn near x0 by the secant method, the way scipy.optimize.newton
 ' runs without a derivative: the second start point is x0 moved by one part
 ' in ten thousand. tol 0 means 1.48e-8.
-EXPORT FUNC NEWTON(fn, x0 AS DOUBLE, tol AS DOUBLE = 0) AS DOUBLE
+EXPORT FUNC NEWTON(fn AS VARIANT, x0 AS DOUBLE, tol AS DOUBLE = 0) AS DOUBLE
     DIM tol_x AS DOUBLE = tol * 1.0
     IF tol_x <= 0 THEN tol_x = 1.48E-8
     DIM p0 AS DOUBLE = x0 * 1.0
@@ -946,7 +946,7 @@ ENDFUNC
 
 ' A root of fn near x0 by Newton's method with the derivative dfn.
 ' tol 0 means 1.48e-8. A zero derivative ends the search where it stands.
-EXPORT FUNC NEWTONDER(fn, dfn, x0 AS DOUBLE, tol AS DOUBLE = 0) AS DOUBLE
+EXPORT FUNC NEWTONDER(fn AS VARIANT, dfn AS VARIANT, x0 AS DOUBLE, tol AS DOUBLE = 0) AS DOUBLE
     DIM tol_x AS DOUBLE = tol * 1.0
     IF tol_x <= 0 THEN tol_x = 1.48E-8
     DIM p0 AS DOUBLE = x0 * 1.0
@@ -970,7 +970,7 @@ ENDFUNC
 ' as scipy.optimize.minimize_scalar(method="bounded"). xatol 0 means 1e-5.
 ' A map with "x", "fun", "iterations" (the function evaluations) and
 ' "converged" (FALSE after 500 evaluations).
-EXPORT FUNC MINIMIZE(fn, a AS DOUBLE, b AS DOUBLE, xatol AS DOUBLE = 0) AS MAP
+EXPORT FUNC MINIMIZE(fn AS VARIANT, a AS DOUBLE, b AS DOUBLE, xatol AS DOUBLE = 0) AS MAP
     DIM tol_abs AS DOUBLE = xatol * 1.0
     IF tol_abs <= 0 THEN tol_abs = 1E-5
     IF a > b THEN THROW "FIT.MINIMIZE: a must not be above b"

@@ -1,0 +1,3 @@
+' A module follows the rule too: this one has a DIM without AS.
+EXPORT MODULE UNTYPED_MOD_BAD
+EXPORT DIM total = 0

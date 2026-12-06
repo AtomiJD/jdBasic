@@ -1,0 +1,290 @@
+' r = APPEND(r, value) with a text that arrives from AWAIT or CHAN.RECV puts
+' that text into a new cell, and PRINT of that cell prints the text: alone,
+' after other items in a ; list, and with a loop index. Every other read of
+' the cell keeps giving the text. Ticket 1364.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' Ends the capture started before the PRINT and compares the printed text.
+SUB Expect(expected$, label$)
+    DIM shown$ AS STRING = OUTPUT.CAPTURE_END$()
+    shown$ = REPLACE$(shown$, CHR$(13), "")
+    shown$ = REPLACE$(shown$, CHR$(10), "")
+    IF shown$ <> expected$ THEN PRINT "  printed: "; shown$
+    Check(shown$ = expected$, label$)
+ENDSUB
+
+ASYNC FUNC Echo$(word$) AS STRING
+    RETURN word$
+ENDFUNC
+
+ASYNC FUNC HalfOf(n AS DOUBLE) AS DOUBLE
+    RETURN n / 2
+ENDFUNC
+
+FUNC Suffix$() AS STRING
+    RETURN "n7"
+ENDFUNC
+
+FUNC Shout$(s AS STRING) AS STRING
+    RETURN UCASE$(s)
+ENDFUNC
+
+FUNC Measure(s AS VARIANT) AS INTEGER
+    RETURN LEN(s)
+ENDFUNC
+
+FUNC ReceiveAll(ch AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM acc AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 1 TO n
+        acc = APPEND(acc, CHAN.RECV(ch))
+    NEXT
+    RETURN acc
+ENDFUNC
+
+FUNC AwaitInside(word$) AS ARRAY
+    DIM acc AS ARRAY = []
+    DIM t AS VARIANT = Echo$(word$)
+    acc = APPEND(acc, AWAIT t)
+    RETURN acc
+ENDFUNC
+
+' The one printed cell inside a FUNC: the text of acc[0].
+FUNC PrintedInside$(word$) AS STRING
+    DIM acc AS ARRAY = []
+    DIM t AS VARIANT = Echo$(word$)
+    acc = APPEND(acc, AWAIT t)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT acc[0]
+    DIM shown$ AS STRING = OUTPUT.CAPTURE_END$()
+    shown$ = REPLACE$(shown$, CHR$(13), "")
+    RETURN REPLACE$(shown$, CHR$(10), "")
+ENDFUNC
+
+DIM wordVar$ AS STRING = "n4"
+DIM words AS ARRAY = ["n5", "n6"]
+DIM cfg AS MAP
+cfg{"w"} = "n8"
+
+' ---- 1. inline AWAIT t of an ASYNC FUNC AS STRING held in a VARIANT ----
+
+DIM r AS ARRAY = []
+DIM t1 AS VARIANT = Echo$("n3")
+r = APPEND(r, AWAIT t1)
+OUTPUT.CAPTURE_BEGIN
+PRINT r[0]
+Expect("n3", "await, literal: PRINT r[0] alone prints the text n3")
+OUTPUT.CAPTURE_BEGIN
+PRINT "await: "; r[0]
+Expect("await: n3", "await, literal: PRINT after a text in a ; list prints n3")
+OUTPUT.CAPTURE_BEGIN
+PRINT r
+Expect("[n3]", "await, literal: PRINT of the whole array prints [n3]")
+Check(r[0] + "!" = "n3!", "await, literal: r[0] + ""!"" is n3!")
+Check(TYPEOF(r[0]) = "STRING", "await, literal: TYPEOF of the cell is STRING")
+Check(LEN(r) = 1, "await, literal: the array has one cell")
+
+DIM fromVar AS ARRAY = []
+DIM t2 AS VARIANT = Echo$(wordVar$)
+fromVar = APPEND(fromVar, AWAIT t2)
+OUTPUT.CAPTURE_BEGIN
+PRINT fromVar[0]
+Expect("n4", "await, variable: PRINT of the cell prints n4")
+
+DIM fromExpr AS ARRAY = []
+DIM t3 AS VARIANT = Echo$(wordVar$ + "x")
+fromExpr = APPEND(fromExpr, AWAIT t3)
+OUTPUT.CAPTURE_BEGIN
+PRINT "expr: "; fromExpr[0]
+Expect("expr: n4x", "await, expression: PRINT after a text prints n4x")
+
+DIM fromCall AS ARRAY = []
+DIM t4 AS VARIANT = Echo$(Suffix$())
+fromCall = APPEND(fromCall, AWAIT t4)
+OUTPUT.CAPTURE_BEGIN
+PRINT fromCall[0]
+Expect("n7", "await, function answer: PRINT of the cell prints n7")
+
+DIM fromCell AS ARRAY = []
+DIM t5 AS VARIANT = Echo$(words[LEN(words) - 1])
+fromCell = APPEND(fromCell, AWAIT t5)
+OUTPUT.CAPTURE_BEGIN
+PRINT fromCell[0]
+Expect("n6", "await, last array cell: PRINT of the cell prints n6")
+
+DIM fromField AS ARRAY = []
+DIM t6 AS VARIANT = Echo$(cfg{"w"})
+fromField = APPEND(fromField, AWAIT t6)
+OUTPUT.CAPTURE_BEGIN
+PRINT fromField[0]
+Expect("n8", "await, map field: PRINT of the cell prints n8")
+
+DIM inFunc AS ARRAY = AwaitInside("n9")
+OUTPUT.CAPTURE_BEGIN
+PRINT inFunc[0]
+Expect("n9", "await inside a FUNC, array returned: PRINT of the cell prints n9")
+Check(PrintedInside$("n10") = "n10", "await and PRINT both inside a FUNC: the cell prints n10")
+
+DIM emptyAwait AS ARRAY = []
+DIM t7 AS VARIANT = Echo$("")
+emptyAwait = APPEND(emptyAwait, AWAIT t7)
+OUTPUT.CAPTURE_BEGIN
+PRINT "e:"; emptyAwait[0]; ":"
+Expect("e::", "await of an empty text: the cell prints as an empty item")
+
+DIM i AS INTEGER
+
+' ---- 3. CHAN.RECV in the main program ----
+
+DIM ch AS INTEGER = CHAN.OPEN(16)
+CHAN.SEND ch, "c1"
+CHAN.SEND ch, wordVar$
+CHAN.SEND ch, wordVar$ + "y"
+CHAN.SEND ch, Suffix$()
+CHAN.SEND ch, words[0]
+CHAN.SEND ch, cfg{"w"}
+CHAN.SEND ch, ""
+DIM got AS ARRAY = []
+FOR i = 1 TO 7
+    got = APPEND(got, CHAN.RECV(ch))
+NEXT
+DIM wantChan AS ARRAY = ["c1", "n4", "n4y", "n7", "n5", "n8", ""]
+DIM sentAs AS ARRAY = ["literal", "variable", "expression", "function answer", "array cell", "map field", "empty text"]
+Check(LEN(got) = 7, "chan: seven received values make seven cells")
+FOR i = 0 TO 6
+    OUTPUT.CAPTURE_BEGIN
+    PRINT "chan: "; got[i]; "|"
+    Expect("chan: " + wantChan[i] + "|", "chan, " + sentAs[i] + ": PRINT in a ; list prints the text """ + wantChan[i] + """")
+NEXT
+OUTPUT.CAPTURE_BEGIN
+PRINT got[0]
+Expect("c1", "chan, literal: PRINT got[0] alone prints c1")
+OUTPUT.CAPTURE_BEGIN
+PRINT got[5]
+Expect("n8", "chan, map field: PRINT got[5] alone prints n8")
+OUTPUT.CAPTURE_BEGIN
+PRINT "[" + got[6] + "]"
+Expect("[]", "chan, empty text: the cell joins as an empty text")
+OUTPUT.CAPTURE_BEGIN
+PRINT got[6]
+Expect("", "chan, empty text: PRINT of the cell alone prints an empty row")
+
+' ---- 4. CHAN.RECV inside a FUNC that builds the array and returns it ----
+
+CHAN.SEND ch, "f1"
+CHAN.SEND ch, "f2"
+DIM built AS ARRAY = ReceiveAll(ch, 2)
+OUTPUT.CAPTURE_BEGIN
+PRINT built[0]
+Expect("f1", "chan in a FUNC: PRINT of the first cell prints f1")
+OUTPUT.CAPTURE_BEGIN
+PRINT "in func: "; built[1]
+Expect("in func: f2", "chan in a FUNC: PRINT of the last cell in a ; list prints f2")
+OUTPUT.CAPTURE_BEGIN
+PRINT built
+Expect("[f1, f2]", "chan in a FUNC: PRINT of the whole array prints [f1, f2]")
+
+' ---- 5. appended onto an array that already holds texts ----
+
+DIM mixed AS ARRAY = ["x"]
+DIM t8 AS VARIANT = Echo$("m1")
+mixed = APPEND(mixed, AWAIT t8)
+CHAN.SEND ch, "m2"
+mixed = APPEND(mixed, CHAN.RECV(ch))
+OUTPUT.CAPTURE_BEGIN
+PRINT "mixed: "; mixed[0]; " "; mixed[1]; " "; mixed[2]
+Expect("mixed: x m1 m2", "onto [x]: the old cell stays x and the new cells print m1 and m2")
+OUTPUT.CAPTURE_BEGIN
+PRINT mixed[1]
+Expect("m1", "onto [x]: PRINT of the awaited cell alone prints m1")
+OUTPUT.CAPTURE_BEGIN
+PRINT mixed[2]
+Expect("m2", "onto [x]: PRINT of the received cell alone prints m2")
+OUTPUT.CAPTURE_BEGIN
+PRINT mixed[0]
+Expect("x", "onto [x]: PRINT of the old cell still prints x")
+
+' ---- 6. reads that already work keep working ----
+
+Check(mixed[1] + "!" = "m1!", "keeps: cell + ""!"" is m1!")
+Check(UCASE$(mixed[2]) = "M2", "keeps: UCASE$ of the cell is M2")
+Check(LEN(mixed[1]) = 2, "keeps: LEN of the cell m1 is 2")
+Check(TYPEOF(mixed[2]) = "STRING", "keeps: TYPEOF of the received cell is STRING")
+Check(mixed[1] = "m1", "keeps: the cell = ""m1"" is true")
+Check(JOIN(mixed, ",") = "x,m1,m2", "keeps: JOIN gives x,m1,m2")
+DIM walked$ AS STRING = ""
+FOR EACH item IN mixed
+    walked$ = walked$ + item + ";"
+NEXT
+Check(walked$ = "x;m1;m2;", "keeps: FOR EACH walks x, m1, m2")
+DIM asText AS STRING = mixed[1]
+Check(asText = "m1", "keeps: the cell read into an AS STRING variable is m1")
+DIM asVariant AS VARIANT = mixed[2]
+Check(asVariant = "m2", "keeps: the cell read into a VARIANT is m2")
+Check(Shout$(mixed[1]) = "M1", "keeps: the cell passed to an AS STRING parameter")
+Check(Measure(mixed[2]) = 2, "keeps: the cell passed to an untyped parameter")
+
+DIM t9 AS VARIANT = Echo$("v1")
+DIM held AS STRING = AWAIT t9
+DIM viaText AS ARRAY = []
+viaText = APPEND(viaText, held)
+OUTPUT.CAPTURE_BEGIN
+PRINT "via text: "; viaText[0]
+Expect("via text: v1", "keeps: a text held in an AS STRING first, then appended, prints v1")
+
+DIM parsed AS MAP = JSON.PARSE("{""k"": ""json""}")
+DIM fromJson AS ARRAY = []
+fromJson = APPEND(fromJson, parsed{"k"})
+OUTPUT.CAPTURE_BEGIN
+PRINT "json: "; fromJson[0]
+Expect("json: json", "keeps: a text from a JSON map field appended prints json")
+
+DIM numbers AS ARRAY = []
+DIM t10 AS VARIANT = HalfOf(5)
+numbers = APPEND(numbers, AWAIT t10)
+CHAN.SEND ch, 7
+numbers = APPEND(numbers, CHAN.RECV(ch))
+OUTPUT.CAPTURE_BEGIN
+PRINT "num await: "; numbers[0]
+Expect("num await: 2.5", "keeps: a number 2.5 from AWAIT appended prints as the number")
+OUTPUT.CAPTURE_BEGIN
+PRINT "num chan: "; numbers[1]
+Expect("num chan: 7", "keeps: a number 7 from CHAN.RECV appended prints as the number")
+Check(numbers[0] + numbers[1] = 9.5, "keeps: the two number cells add to 9.5")
+
+CHAN.CLOSE ch
+
+' ---- 2. AWAIT tasks[i] in a loop (last, so a crash here hides no other check) ----
+
+DIM tasks AS ARRAY = [Echo$("a0"), Echo$("a1"), Echo$("a2")]
+DIM res AS ARRAY = []
+FOR i = 0 TO LEN(tasks) - 1
+    res = APPEND(res, AWAIT tasks[i])
+NEXT
+DIM wantLoop AS ARRAY = ["a0", "a1", "a2"]
+FOR i = 0 TO LEN(res) - 1
+    OUTPUT.CAPTURE_BEGIN
+    PRINT res[i]
+    Expect(wantLoop[i], "await in a loop: PRINT res[" + STR$(i) + "] prints " + wantLoop[i])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT "loop "; i; ": "; res[i]
+    Expect("loop " + STR$(i) + ": " + wantLoop[i], "await in a loop: PRINT in a ; list with index " + STR$(i) + " prints " + wantLoop[i])
+NEXT
+OUTPUT.CAPTURE_BEGIN
+PRINT res[LEN(res) - 1]
+Expect("a2", "await in a loop: PRINT of the last cell prints a2")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -14,7 +14,7 @@ TYPE Probe
     Size AS DOUBLE
 ENDTYPE
 
-DIM cli = OS.ARGS()
+DIM cli AS ARRAY = OS.ARGS()
 DIM pattern$ AS STRING = "concat"
 DIM rounds AS INTEGER = 20000
 IF LEN(cli) >= 2 THEN
@@ -26,7 +26,7 @@ DIM passes AS INTEGER = 3 * rounds
 DIM i AS INTEGER = 0
 DIM sink$ AS STRING = ""
 DIM total AS DOUBLE = 0.0
-DIM warm_round = LeakRound(1.25, 1)
+DIM warm_round AS DOUBLE = LeakRound(1.25, 1)
 DIM marks$ AS STRING = ""
 DIM glob AS ARRAY = []
 DIM base8 AS ARRAY = RESHAPE(IOTA(64), [8, 8])
@@ -75,28 +75,28 @@ ELSEIF pattern$ = "escape" THEN
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
 ELSEIF pattern$ = "dyn" THEN
-    DIM cells = [1, 2, 3]
+    DIM cells AS ARRAY = [1, 2, 3]
     FOR i = 1 TO passes
         sink$ = Render$(cells)
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
 ELSEIF pattern$ = "typeof" THEN
-    DIM probe = 42
+    DIM probe AS INTEGER = 42
     FOR i = 1 TO passes
         sink$ = TYPEOF(probe)
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
 ELSEIF pattern$ = "field" THEN
-    DIM box = CHAN.OPEN(2)
+    DIM box AS DOUBLE = CHAN.OPEN(2)
     CHAN.SEND box, {"NAME": "song/clock", "WAVE": IOTA(64)}
-    DIM msg = CHAN.RECV(box, 100)
+    DIM msg AS MAP = CHAN.RECV(box, 100)
     FOR i = 1 TO passes
         total = total + LEN(msg{"WAVE"}) + Measure("at " + msg{"NAME"})
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
 ELSEIF pattern$ = "send" THEN
-    DIM box2 = CHAN.OPEN(2)
-    DIM got = {}
+    DIM box2 AS DOUBLE = CHAN.OPEN(2)
+    DIM got AS VARIANT = {}
     FOR i = 1 TO passes
         CHAN.SEND box2, {"TOPIC": "song/clock", "N": i, "DATA": {"T": i}}
         got = CHAN.RECV(box2, 100)
@@ -119,28 +119,28 @@ ELSEIF pattern$ = "foreach" THEN
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
 ELSEIF pattern$ = "maplit" THEN
-    DIM env = {}
+    DIM env AS MAP = {}
     FOR i = 1 TO passes
         env = {"T": i, "NAME": "clock"}
         total = total + env{"T"}
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
 ELSEIF pattern$ = "split" THEN
-    DIM parts = SPLIT("a,b", ",")
+    DIM parts AS ARRAY = SPLIT("a,b", ",")
     FOR i = 1 TO passes
         parts = SPLIT("a,b," + STR$(i), ",")
         total = total + LEN(parts)
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
 ELSEIF pattern$ = "strlit" THEN
-    DIM labels = ["", ""]
+    DIM labels AS ARRAY = ["", ""]
     FOR i = 1 TO passes
         labels = ["row " + STR$(i), "fixed"]
         total = total + LEN(labels)
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
 ELSEIF pattern$ = "pushrow" THEN
-    DIM batch = []
+    DIM batch AS ARRAY = []
     FOR i = 1 TO passes
         batch = []
         PUSH(batch, [i, i + 1])
@@ -149,14 +149,14 @@ ELSEIF pattern$ = "pushrow" THEN
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
 ELSEIF pattern$ = "gridrow" THEN
-    DIM grid = [[0, 0], [0, 0], [0, 0]]
+    DIM grid AS ARRAY = [[0, 0], [0, 0], [0, 0]]
     FOR i = 1 TO passes
         grid[i MOD 3] = [i, i * 2]
         total = total + LEN(grid)
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
 ELSEIF pattern$ = "arraylit" THEN
-    DIM row = [0, 0, 0]
+    DIM row AS ARRAY = [0, 0, 0]
     FOR i = 1 TO passes
         row = [i, i + 1, i + 2]
         total = total + row[1]
@@ -402,8 +402,8 @@ ELSEIF pattern$ = "hofresult" THEN
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
 ELSEIF pattern$ = "funcrefvmmap" THEN
-    DIM vm_req = JSON.PARSE("{" + CHR$(34) + "path" + CHR$(34) + ":" + CHR$(34) + "/a" + CHR$(34) + "}")
-    DIM route = LeakKeyCount@
+    DIM vm_req AS MAP = JSON.PARSE("{" + CHR$(34) + "path" + CHR$(34) + ":" + CHR$(34) + "/a" + CHR$(34) + "}")
+    DIM route AS VARIANT = LeakKeyCount@
     FOR i = 1 TO passes
         total = route(vm_req)
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
@@ -467,7 +467,7 @@ ELSEIF pattern$ = "closurefunc" THEN
     NEXT i
 ELSEIF pattern$ = "anykey" THEN
     DIM akeys AS MAP = {}
-    DIM akrec = JSON.PARSE("{""user"": ""ada"", ""score"": 3}")
+    DIM akrec AS VARIANT = JSON.PARSE("{""user"": ""ada"", ""score"": 3}")
     FOR i = 1 TO passes
         total = total + KeyedPut(akrec, akeys)
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
@@ -482,7 +482,7 @@ ELSEIF pattern$ = "textcells" THEN
     DIM twords AS ARRAY = [" ab ", " cd "]
     DIM tbag AS MAP = {}
     tbag{"s"} = "abc"
-    DIM tv = tbag{"s"}
+    DIM tv AS VARIANT = tbag{"s"}
     FOR i = 1 TO passes
         tc$[1] = "row" + STR$(i)
         tv = "v" + STR$(i)
@@ -501,7 +501,7 @@ ELSEIF pattern$ = "mapjoin" THEN
     NEXT i
 ELSEIF pattern$ = "vmarrarg" THEN
     ' a JSON array cell handed to JOIN: the native array made from it is freed
-    DIM vdoc = JSON.PARSE("{""t"": [""a"", ""b"", ""c""]}")
+    DIM vdoc AS MAP = JSON.PARSE("{""t"": [""a"", ""b"", ""c""]}")
     FOR i = 1 TO passes
         sink$ = LeakJoin$(vdoc{"t"})
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
@@ -514,21 +514,21 @@ ELSEIF pattern$ = "rtround" THEN
     NEXT i
 ELSEIF pattern$ = "vmmapparam" THEN
     ' a JSON object handed to a MAP parameter is rebuilt as a counted map
-    DIM vrec = JSON.PARSE("{""id"": 1, ""user"": ""ada""}")
+    DIM vrec AS MAP = JSON.PARSE("{""id"": 1, ""user"": ""ada""}")
     FOR i = 1 TO passes
         sink$ = STR$(LeakHas(vrec, "id"))
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
 ELSEIF pattern$ = "vmkeypath" THEN
     ' a key path written into a JSON object lets go of the inner handles
-    DIM vcfg = JSON.PARSE("{""s"": {""k"": 1}}")
+    DIM vcfg AS MAP = JSON.PARSE("{""s"": {""k"": 1}}")
     FOR i = 1 TO passes
         vcfg{"s"}{"k"} = i
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
 ELSEIF pattern$ = "rowfill" THEN
     ' a number and a shorter vector written over matrix rows
-    DIM fillgrid = RESHAPE(IOTA(12), [3, 4])
+    DIM fillgrid AS ARRAY = RESHAPE(IOTA(12), [3, 4])
     FOR i = 1 TO passes
         fillgrid[1] = i
         fillgrid[2] = [i, 0]
@@ -536,8 +536,8 @@ ELSEIF pattern$ = "rowfill" THEN
     NEXT i
 ELSEIF pattern$ = "rowback" THEN
     ' a row read out of its cell and written back into it
-    DIM backrows = [[1, 2], [3, 4]]
-    DIM backrow = []
+    DIM backrows AS ARRAY = [[1, 2], [3, 4]]
+    DIM backrow AS ARRAY = []
     FOR i = 1 TO passes
         backrow = backrows[i MOD 2]
         backrows[i MOD 2] = backrow
@@ -545,19 +545,19 @@ ELSEIF pattern$ = "rowback" THEN
     NEXT i
 ELSEIF pattern$ = "rowbackparam" THEN
     ' the same through an untyped parameter
-    DIM backgrid = [[1, 2], [3, 4]]
+    DIM backgrid AS ARRAY = [[1, 2], [3, 4]]
     FOR i = 1 TO passes
         LeakRowBack(backgrid, i MOD 2)
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
 ELSEIF pattern$ = "closuremake" THEN
     FOR i = 1 TO passes
-        DIM tagger = LeakTagger("T" + STR$(i MOD 7))
+        DIM tagger AS VARIANT = LeakTagger("T" + STR$(i MOD 7))
         total = total + LEN(tagger("x"))
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
 ELSEIF pattern$ = "closurenum" THEN
-    DIM adder = LeakAdder(1)
+    DIM adder AS VARIANT = LeakAdder(1)
     FOR i = 1 TO passes
         adder = LeakAdder(i MOD 5)
         total = total + adder(i)
@@ -566,13 +566,13 @@ ELSEIF pattern$ = "closurenum" THEN
 ELSEIF pattern$ = "lambdatext" THEN
     DIM words AS MAP
     words{"a"} = "apple"
-    DIM pick = LAMBDA word$ -> words{word$}
+    DIM pick AS VARIANT = LAMBDA word$ -> words{word$}
     FOR i = 1 TO passes
         total = total + LEN(pick("a"))
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
 ELSEIF pattern$ = "iiftext" THEN
-    DIM iflags = [TRUE, FALSE, TRUE]
+    DIM iflags AS ARRAY = [TRUE, FALSE, TRUE]
     DIM icfg AS MAP = {}
     icfg{"flags"} = iflags
     FOR i = 1 TO passes
@@ -630,6 +630,18 @@ ELSEIF pattern$ = "is_tests" THEN
         IF ISNUM(sink$ + "x") THEN total = total + 1
         IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
     NEXT i
+ELSEIF pattern$ = "reverse_str" THEN
+    ' REVERSE$ of a text, of an array of texts and of a cell of either kind
+    DIM revNames AS ARRAY = ["ab", "cd", "ef"]
+    DIM revGrid AS ARRAY = [["ab", "cd"], ["gh"]]
+    DIM revOut AS ARRAY = []
+    FOR i = 1 TO passes
+        revOut = REVERSE$(revNames)
+        total = total + LEN(revOut) + LEN(REVERSE$(revNames))
+        sink$ = REVERSE$("row " + STR$(i)) + REVERSE$(revNames[0])
+        sink$ = REVERSE$(revGrid[0])[0]
+        IF i MOD rounds = 0 THEN marks$ = marks$ + " " + STR$(SYS.HEAP())
+    NEXT i
 ELSE
     FOR i = 1 TO passes
         total = total + i * 0.5
@@ -639,8 +651,8 @@ ENDIF
 
 PRINT "HEAP " + pattern$ + marks$
 
-SUB LeakRowBack(backCells, r AS INTEGER)
-    DIM backCell = backCells[r]
+SUB LeakRowBack(backCells AS ARRAY, r AS INTEGER)
+    DIM backCell AS ARRAY = backCells[r]
     backCells[r] = backCell
 ENDSUB
 
@@ -648,27 +660,27 @@ FUNC LeakHas(bag AS MAP, field$) AS BOOLEAN
     RETURN MAP.EXISTS(bag, field$)
 ENDFUNC
 
-FUNC LeakJoin$(v)
+FUNC LeakJoin$(v AS VARIANT)
     IF ISARR(v) THEN RETURN JOIN(v, ",")
     RETURN ""
 ENDFUNC
 
 ' called with a number and with arrays, so x is of run-time kind
-FUNC LeakRound(x, digits)
+FUNC LeakRound(x AS VARIANT, digits AS DOUBLE) AS VARIANT
     RETURN ROUND(x * 1, digits)
 ENDFUNC
 
-FUNC LeakLabel(flags)
+FUNC LeakLabel(flags AS ARRAY) AS ARRAY
     RETURN IIF(flags, "hi", "lo")
 ENDFUNC
 
-FUNC Decorate$(n)
+FUNC Decorate$(n AS DOUBLE)
     DIM body$ = "row " + STR$(n)
     DIM framed$ = "[" + body$ + "]"
     RETURN framed$
 ENDFUNC
 
-FUNC Measure(s$)
+FUNC Measure(s$) AS DOUBLE
     RETURN LEN(s$) + INSTR(s$, "1")
 ENDFUNC
 
@@ -676,7 +688,7 @@ FUNC Echo$(s$)
     RETURN s$
 ENDFUNC
 
-FUNC Render$(v)
+FUNC Render$(v AS ARRAY)
     DIM out$ = ""
     DIM k AS INTEGER
     FOR k = 0 TO LEN(v) - 1
@@ -716,13 +728,13 @@ ENDSUB
 ' A node built in a local map and filed whole into a map of the main program,
 ' then read back through a copy of its cell and updated with a value whose
 ' kind is known only when it runs: the shape of an autograd tape.
-DIM tape = {}
+DIM tape AS MAP = {}
 SUB TapeStep(n AS INTEGER)
-    DIM nd = {}
+    DIM nd AS MAP = {}
     tape = {}
     nd{"v"} = base8 * n
     tape{"x"} = nd
-    DIM back = tape{"x"}
+    DIM back AS MAP = tape{"x"}
     tape{"g"} = back{"v"} * 0.5
     tape{"g"} = tape{"g"} * 0 + base8
     total = total + LEN(tape{"g"})
@@ -760,12 +772,12 @@ FUNC ProbeSize(n AS INTEGER) AS DOUBLE
     RETURN pr.Size + LEN(pr.Label)
 ENDFUNC
 
-FUNC Twice(x)
+FUNC Twice(x AS DOUBLE) AS DOUBLE
     RETURN x * 2
 ENDFUNC
 
 ' A key whose kind is only known at run time, an array written under it.
-FUNC KeyedPut(rec, acc)
+FUNC KeyedPut(rec AS VARIANT, acc AS MAP) AS INTEGER
     acc{rec{"user"}} = [rec{"score"}, 1]
     RETURN LEN(acc{rec{"user"}})
 ENDFUNC
@@ -781,16 +793,16 @@ SUB OnLeakPing(args AS ARRAY)
 ENDSUB
 
 ' Closure factories: a text and a number captured from the call.
-FUNC LeakTagger(tag$)
+FUNC LeakTagger(tag$) AS VARIANT
     RETURN LAMBDA USE(tag$) r$ -> "[" + tag$ + "] " + r$
 ENDFUNC
 
-FUNC LeakAdder(k)
+FUNC LeakAdder(k AS DOUBLE) AS VARIANT
     RETURN LAMBDA USE(k) x -> x + k
 ENDFUNC
 
-FUNC GrowRows(n)
-    DIM rows = []
+FUNC GrowRows(n AS DOUBLE) AS ARRAY
+    DIM rows AS ARRAY = []
     DIM j AS INTEGER
     FOR j = 1 TO n
         rows = APPEND(rows, j * 2)
@@ -798,12 +810,12 @@ FUNC GrowRows(n)
     RETURN rows
 ENDFUNC
 
-FUNC JsonOfLiteral$(n)
+FUNC JsonOfLiteral$(n AS DOUBLE)
     RETURN JSON.STRINGIFY$([1, 2, n])
 ENDFUNC
 
-FUNC MapsWithTexts(n)
-    DIM rows = []
+FUNC MapsWithTexts(n AS DOUBLE) AS INTEGER
+    DIM rows AS ARRAY = []
     DIM j AS INTEGER
     FOR j = 1 TO n
         rows = APPEND(rows, {"id": j, "name": "item " + STR$(j)})
@@ -811,14 +823,14 @@ FUNC MapsWithTexts(n)
     RETURN LEN(rows)
 ENDFUNC
 
-FUNC JsonOfMap$(n)
+FUNC JsonOfMap$(n AS DOUBLE)
     DIM m AS MAP = {"id": 1, "name": "item " + STR$(n)}
     RETURN JSON.STRINGIFY$(m)
 ENDFUNC
 
 FUNC CubeRows(n AS INTEGER) AS INTEGER
     DIM cube[n, n, n]
-    DIM shape = [n, n]
+    DIM shape AS ARRAY = [n, n]
     DIM grid AS ARRAY = ONES(shape * 2)
     RETURN LEN(cube) + LEN(grid)
 ENDFUNC

@@ -57,6 +57,14 @@ static double value_to_epoch(const Value& v) {
     return v.to_double();
 }
 
+// The wall clock of a Value for YEAR .. SECOND: text in a form CVDATE takes
+// as written; any other value through value_to_epoch as its local wall clock.
+static Civil wall_parts(const Value& v) {
+    Civil c;
+    if (v.type == ValueType::STRING && jdb_cal::parse_text(v.as_string()->data.c_str(), c)) return c;
+    return jdb_cal::civil_local(value_to_epoch(v));
+}
+
 static bool is_numeric(const Value& v) {
     return v.type == ValueType::INT64 || v.type == ValueType::INT32 ||
            v.type == ValueType::INT16 || v.type == ValueType::BYTE ||
@@ -250,22 +258,22 @@ void VM::register_datetime_builtins() {
     // ── The parts of a date's local wall clock ───────────────
 
     register_native("YEAR", [](const std::vector<Value>& args) -> Value {
-        return Value::make_i64(jdb_cal::civil_local(args[0].to_double()).y);
+        return Value::make_i64(wall_parts(args[0]).y);
     });
     register_native("MONTH", [](const std::vector<Value>& args) -> Value {
-        return Value::make_i64(jdb_cal::civil_local(args[0].to_double()).mo);
+        return Value::make_i64(wall_parts(args[0]).mo);
     });
     register_native("DAY", [](const std::vector<Value>& args) -> Value {
-        return Value::make_i64(jdb_cal::civil_local(args[0].to_double()).d);
+        return Value::make_i64(wall_parts(args[0]).d);
     });
     register_native("HOUR", [](const std::vector<Value>& args) -> Value {
-        return Value::make_i64(jdb_cal::civil_local(args[0].to_double()).h);
+        return Value::make_i64(wall_parts(args[0]).h);
     });
     register_native("MINUTE", [](const std::vector<Value>& args) -> Value {
-        return Value::make_i64(jdb_cal::civil_local(args[0].to_double()).mi);
+        return Value::make_i64(wall_parts(args[0]).mi);
     });
     register_native("SECOND", [](const std::vector<Value>& args) -> Value {
-        return Value::make_i64(jdb_cal::civil_local(args[0].to_double()).se);
+        return Value::make_i64(wall_parts(args[0]).se);
     });
     register_native("WEEKDAY", [](const std::vector<Value>& args) -> Value {
         return Value::make_i64(jdb_cal::civil_local(args[0].to_double()).wd);

@@ -1,0 +1,190 @@
+' PLACE(destination, source, coordinates) works for a destination of any rank:
+' one coordinate per axis, outermost first, 0-based; the source cells are
+' written from that corner on, and the destination itself stays unchanged.
+' Arguments that cannot work raise a catchable error.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; label
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+SUB CheckJson(actual AS ARRAY, wanted AS STRING, label AS STRING)
+    DIM got$ AS STRING = JSON.STRINGIFY$(actual)
+    Check(got$ = wanted, label + " (wanted " + wanted + ", got " + got$ + ")")
+ENDSUB
+
+SUB CheckRaises(dest AS VARIANT, src AS VARIANT, coords AS VARIANT, label AS STRING)
+    DIM raised AS BOOLEAN = FALSE
+    DIM answer AS VARIANT = 0
+    TRY
+        answer = PLACE(dest, src, coords)
+    CATCH
+        raised = TRUE
+    ENDTRY
+    Check(raised, label)
+ENDSUB
+
+FUNC FlatDest() AS ARRAY
+    RETURN ZEROS([6])
+ENDFUNC
+
+FUNC PairSource() AS ARRAY
+    RETURN [7, 8]
+ENDFUNC
+
+FUNC CornerAt() AS ARRAY
+    RETURN [2]
+ENDFUNC
+
+FUNC PlaceInFunc() AS ARRAY
+    DIM dest AS ARRAY = ZEROS([6])
+    DIM src AS ARRAY = [7, 8]
+    DIM at AS ARRAY = [2]
+    RETURN PLACE(dest, src, at)
+ENDFUNC
+
+FUNC PlaceCubeInFunc() AS ARRAY
+    DIM cube AS ARRAY = ZEROS([2, 2, 2])
+    RETURN PLACE(cube, [[[1]]], [1, 1, 1])
+ENDFUNC
+
+FUNC RaisesInFunc() AS BOOLEAN
+    DIM grid AS ARRAY = ZEROS([2, 3])
+    DIM raised AS BOOLEAN = FALSE
+    DIM answer AS ARRAY = [0]
+    TRY
+        answer = PLACE(grid, [[1]], [0])
+    CATCH
+        raised = TRUE
+    ENDTRY
+    RETURN raised
+ENDFUNC
+
+CONST FLAT_WANTED$ = "[0,0,7,8,0,0]"
+CONST FLAT_ZERO$ = "[0,0,0,0,0,0]"
+
+' ---- 1. rank 1: src[j] lands at index k + j ----
+DIM flat AS ARRAY = ZEROS([6])
+DIM pair AS ARRAY = [7, 8]
+DIM at2 AS ARRAY = [2]
+DIM offset AS INTEGER = 1
+DIM result AS ARRAY = [0]
+
+CheckJson(PLACE(ZEROS([6]), [7, 8], [2]), FLAT_WANTED$, "flat: PLACE(ZEROS([6]), [7, 8], [2]) is [0, 0, 7, 8, 0, 0] (literals)")
+result = PLACE(flat, pair, at2)
+CheckJson(result, FLAT_WANTED$, "flat: same answer from variables")
+CheckJson(flat, FLAT_ZERO$, "flat: the destination variable stays [0, 0, 0, 0, 0, 0]")
+CheckJson(pair, "[7,8]", "flat: the source variable stays [7, 8]")
+CheckJson(PLACE(flat + 0, pair * 1, [offset + 1]), FLAT_WANTED$, "flat: same answer from expressions")
+CheckJson(PLACE(FlatDest(), PairSource(), CornerAt()), FLAT_WANTED$, "flat: same answer from FUNC results")
+CheckJson(PlaceInFunc(), FLAT_WANTED$, "flat: same answer from inside a FUNC")
+
+DIM holder AS ARRAY = [ZEROS([6]), [7, 8], [2]]
+CheckJson(PLACE(holder[0], holder[1], holder[2]), FLAT_WANTED$, "flat: same answer from array cells")
+CheckJson(holder[0], FLAT_ZERO$, "flat: the destination in an array cell stays unchanged")
+
+DIM parts AS MAP
+parts{"dest"} = ZEROS([6])
+parts{"src"} = [7, 8]
+parts{"at"} = [2]
+CheckJson(PLACE(parts{"dest"}, parts{"src"}, parts{"at"}), FLAT_WANTED$, "flat: same answer from map fields")
+CheckJson(parts{"dest"}, FLAT_ZERO$, "flat: the destination in a map field stays unchanged")
+
+CheckJson(PLACE(flat, pair, [0]), "[7,8,0,0,0,0]", "flat: placed at index 0 the source starts the array")
+CheckJson(PLACE(flat, pair, [4]), "[0,0,0,0,7,8]", "flat: placed at index 4 the source ends at the last element")
+CheckJson(PLACE(flat, [9], [5]), "[0,0,0,0,0,9]", "flat: a one-element source at the last index")
+CheckJson(PLACE([3], [9], [0]), "[9]", "flat: a one-element destination")
+CheckJson(PLACE([1, 2, 3], [], [1]), "[1,2,3]", "flat: an empty source answers a copy of the destination")
+CheckJson(PLACE([1, 2, 3, 4], [5, 6, 7, 8], [0]), "[5,6,7,8]", "flat: a source as long as the destination replaces every cell")
+CheckJson(flat, FLAT_ZERO$, "flat: after every placement the destination is still all zeros")
+
+' ---- 1. rank 1 with text cells ----
+CONST TEXT_WANTED$ = "[""a"",""X"",""Y"",""d""]"
+DIM letters AS ARRAY = SPLIT("a,b,c,d", ",")
+DIM upper AS ARRAY = ["X", "Y"]
+CheckJson(PLACE(SPLIT("a,b,c,d", ","), ["X", "Y"], [1]), TEXT_WANTED$, "text: PLACE(SPLIT(""a,b,c,d"", "",""), [""X"", ""Y""], [1]) is [a, X, Y, d]")
+CheckJson(PLACE(letters, upper, [1]), TEXT_WANTED$, "text: same answer from variables")
+CheckJson(letters, "[""a"",""b"",""c"",""d""]", "text: the destination stays [a, b, c, d]")
+CheckJson(PLACE(["a", "b", "c", "d"], upper, [3]), "[""a"",""b"",""c"",""X""]", "text: a source cell at the last index")
+DIM textHolder AS ARRAY = [letters, upper]
+CheckJson(PLACE(textHolder[0], textHolder[1], [1]), TEXT_WANTED$, "text: same answer from array cells")
+
+' ---- 2. rank 2: unchanged ----
+CONST GRID_WANTED$ = "[[0,0,0],[0,5,6]]"
+DIM grid AS ARRAY = ZEROS([2, 3])
+DIM row56 AS ARRAY = [[5, 6]]
+DIM at11 AS ARRAY = [1, 1]
+CheckJson(PLACE(ZEROS([2, 3]), [[5, 6]], [1, 1]), GRID_WANTED$, "matrix: PLACE(ZEROS([2, 3]), [[5, 6]], [1, 1]) is [[0, 0, 0], [0, 5, 6]]")
+CheckJson(PLACE(grid, row56, at11), GRID_WANTED$, "matrix: same answer from variables")
+CheckJson(grid, "[[0,0,0],[0,0,0]]", "matrix: the destination stays all zeros")
+CheckJson(PLACE(grid, [[1, 2], [3, 4]], [0, 1]), "[[0,1,2],[0,3,4]]", "matrix: a 2 x 2 source at [0, 1]")
+CheckJson(PLACE(grid, [[9]], [0, 0]), "[[9,0,0],[0,0,0]]", "matrix: a one-cell source at the first cell")
+CheckJson(PLACE(grid, [[9]], [1, 2]), "[[0,0,0],[0,0,9]]", "matrix: a one-cell source at the last cell")
+
+' ---- 3. rank 3 and higher ----
+CONST CUBE_WANTED$ = "[[[0,0],[0,0]],[[0,0],[0,1]]]"
+DIM cube AS ARRAY = ZEROS([2, 2, 2])
+DIM one3 AS ARRAY = [[[1]]]
+DIM at111 AS ARRAY = [1, 1, 1]
+CheckJson(PLACE(ZEROS([2, 2, 2]), [[[1]]], [1, 1, 1]), CUBE_WANTED$, "3-D: PLACE(ZEROS([2, 2, 2]), [[[1]]], [1, 1, 1]) is [[[0, 0], [0, 0]], [[0, 0], [0, 1]]]")
+CheckJson(PLACE(cube, one3, at111), CUBE_WANTED$, "3-D: same answer from variables")
+CheckJson(cube, "[[[0,0],[0,0]],[[0,0],[0,0]]]", "3-D: the destination stays all zeros")
+CheckJson(PlaceCubeInFunc(), CUBE_WANTED$, "3-D: same answer from inside a FUNC")
+DIM cubeHolder AS ARRAY = [cube, one3, at111]
+CheckJson(PLACE(cubeHolder[0], cubeHolder[1], cubeHolder[2]), CUBE_WANTED$, "3-D: same answer from array cells")
+CheckJson(PLACE(cube, [[[1]]], [0, 0, 0]), "[[[1,0],[0,0]],[[0,0],[0,0]]]", "3-D: a one-cell source at the first cell")
+CheckJson(PLACE(ZEROS([2, 3, 3]), [[[1, 2], [3, 4]]], [1, 1, 0]), "[[[0,0,0],[0,0,0],[0,0,0]],[[0,0,0],[1,2,0],[3,4,0]]]", "3-D: a 1 x 2 x 2 source at [1, 1, 0] fills two rows of the second plane")
+CheckJson(PLACE(ZEROS([1, 1, 2, 2]), [[[[5]]]], [0, 0, 1, 0]), "[[[[0,0],[5,0]]]]", "4-D: a one-cell source at [0, 0, 1, 0]")
+
+' ---- 6. arguments that cannot work raise ----
+DIM raised AS BOOLEAN = FALSE
+DIM wrong AS VARIANT = 0
+
+raised = FALSE
+TRY
+    result = PLACE(grid, [[1]], 1)
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "error: a coordinates_vector that is a plain number raises (matrix, literal)")
+
+raised = FALSE
+TRY
+    result = PLACE(flat, [1], 2)
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "error: a coordinates_vector that is a plain number raises (flat array, literal)")
+
+raised = FALSE
+TRY
+    result = PLACE(grid, [[9]], [0])
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "error: a coordinates_vector with fewer entries than the matrix has axes raises (literal)")
+
+CheckRaises(grid, [[1]], 1, "error: a coordinates_vector that is a plain number raises (matrix, variable)")
+CheckRaises(flat, [1], 2, "error: a coordinates_vector that is a plain number raises (flat array, variable)")
+CheckRaises(grid, [[1]], "zz", "error: a coordinates_vector that is a text raises")
+CheckRaises(grid, [[9]], [0], "error: a coordinates_vector with fewer entries than the matrix has axes raises (variable)")
+CheckRaises(cube, [[[9]]], [1, 1], "error: a coordinates_vector with fewer entries than the 3-D array has axes raises")
+CheckRaises(cube, [[[9]]], [], "error: an empty coordinates_vector raises")
+CheckRaises(letters, 1, "zz", "error: PLACE(w, 1, ""zz"") raises")
+CheckRaises(letters, 1, [0], "error: a source_array that is not an array raises")
+CheckRaises(grid, "ab", [0, 0], "error: a source_array that is a text raises")
+CheckRaises(7, [1], [0], "error: a destination_array that is a number raises")
+CheckRaises("abc", ["x"], [0], "error: a destination_array that is a text raises")
+Check(RaisesInFunc(), "error: too few coordinates raises inside a FUNC")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

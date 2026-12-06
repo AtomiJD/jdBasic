@@ -1,0 +1,156 @@
+' Unary minus on a value whose kind only the running program knows (a map
+' field, a JSON.PARSE field, a parameter without AS, a VARIANT, an expression
+' built from those) keeps a whole number a whole number: -0 is 0, all 64 bits
+' are kept. A double is negated as a double, a text still splits, an array
+' still negates per cell.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Negate(x AS VARIANT) AS VARIANT
+    RETURN -x
+ENDFUNC
+
+FUNC Same(x AS VARIANT) AS VARIANT
+    RETURN x
+ENDFUNC
+
+FUNC NegatedFieldText$(r AS MAP, key$)
+    RETURN STR$(-r{key$})
+ENDFUNC
+
+FUNC NegatedVariantText$(start AS INTEGER) AS STRING
+    DIM local AS VARIANT = start
+    RETURN STR$(-local)
+ENDFUNC
+
+DIM m AS MAP
+m{"off"} = 0
+m{"k"} = 7
+m{"neg"} = -4
+m{"one"} = 1
+m{"big"} = 9007199254740993
+m{"d"} = 2.5
+m{"s"} = "ab"
+m{"arr"} = [1, 5]
+
+DIM j AS MAP = JSON.PARSE("{""n"": 0, ""k"": 7, ""id"": 9007199254740993, ""d"": 2.5}")
+
+DIM v AS VARIANT = 0
+DIM v7 AS VARIANT = 7
+DIM key$ = "off"
+DIM rows AS ARRAY = [m]
+
+' ---- 1. a whole number stays a whole number ----
+
+Check "-m{off} with off = 0 shows 0 through STR$", STR$(-m{"off"}) = "0"
+Check "-m{off} with off = 0 equals 0", -m{"off"} = 0
+Check "-m{off} with off = 0 is a whole number (TYPEOF INT64)", TYPEOF(-m{"off"}) = "INT64"
+Check "-m{k} with k = 7 shows -7", STR$(-m{"k"}) = "-7"
+Check "-m{k} is a whole number (TYPEOF INT64)", TYPEOF(-m{"k"}) = "INT64"
+Check "-m{neg} with neg = -4 shows 4", STR$(-m{"neg"}) = "4"
+Check "-m{one} with one = 1 shows -1", STR$(-m{"one"}) = "-1"
+Check "-m{key$} with key$ = off (key from a variable) shows 0", STR$(-m{key$}) = "0"
+Check "-(m{k} - 7), an expression from a field holding 0, shows 0", STR$(-(m{"k"} - 7)) = "0"
+Check "-(m{k} - 3) shows -4", STR$(-(m{"k"} - 3)) = "-4"
+Check "-(m{k} - 7) is a whole number (TYPEOF INT64)", TYPEOF(-(m{"k"} - 7)) = "INT64"
+Check "-m{big} keeps all 64 bits: -9007199254740993", STR$(-m{"big"}) = "-9007199254740993"
+Check "-(-m{big}) gives back 9007199254740993", STR$(-(-m{"big"})) = "9007199254740993"
+Check "-rows[0]{off}, a field of a map in an array cell, shows 0", STR$(-rows[0]{"off"}) = "0"
+Check "-rows[0]{k} shows -7", STR$(-rows[0]{"k"}) = "-7"
+
+Check "-j{n}, a JSON.PARSE field holding 0, shows 0", STR$(-j{"n"}) = "0"
+Check "-j{n} equals 0", -j{"n"} = 0
+Check "-j{k} shows -7", STR$(-j{"k"}) = "-7"
+Check "-j{id} keeps all 64 bits: -9007199254740993", STR$(-j{"id"}) = "-9007199254740993"
+Check "-j{id} equals 0 - j{id}", -j{"id"} = 0 - j{"id"}
+
+Check "-v with v AS VARIANT = 0 shows 0", STR$(-v) = "0"
+Check "-v with v AS VARIANT = 0 is a whole number (TYPEOF INT64)", TYPEOF(-v) = "INT64"
+Check "-v7 with v7 AS VARIANT = 7 shows -7", STR$(-v7) = "-7"
+v = m{"big"}
+Check "-v with v AS VARIANT holding 9007199254740993 keeps all 64 bits", STR$(-v) = "-9007199254740993"
+v = 0
+
+Check "Negate(0), a FUNC without AS returning -x, shows 0", STR$(Negate(0)) = "0"
+Check "Negate(-4) shows 4", STR$(Negate(-4)) = "4"
+Check "Negate(7) shows -7", STR$(Negate(7)) = "-7"
+Check "Negate(m{off}) shows 0", STR$(Negate(m{"off"})) = "0"
+Check "Negate(j{n}) shows 0", STR$(Negate(j{"n"})) = "0"
+Check "Negate(v) with v AS VARIANT = 0 shows 0", STR$(Negate(v)) = "0"
+Check "Negate(9007199254740993) keeps all 64 bits", STR$(Negate(9007199254740993)) = "-9007199254740993"
+Check "Negate(Negate(0)) shows 0", STR$(Negate(Negate(0))) = "0"
+Check "-Same(0), minus on the answer of a FUNC without AS, shows 0", STR$(-Same(0)) = "0"
+Check "-Same(9007199254740993) keeps all 64 bits", STR$(-Same(9007199254740993)) = "-9007199254740993"
+Check "-r{key$} inside a FUNC with the field holding 0 shows 0", NegatedFieldText$(m, "off") = "0"
+Check "-r{key$} inside a FUNC with the field holding 7 shows -7", NegatedFieldText$(m, "k") = "-7"
+Check "-local inside a FUNC with local AS VARIANT = 0 shows 0", NegatedVariantText$(0) = "0"
+
+' ---- 2. a double is negated as a double ----
+
+Check "-m{d} with d = 2.5 shows -2.5", STR$(-m{"d"}) = "-2.5"
+Check "-j{d} with d = 2.5 shows -2.5", STR$(-j{"d"}) = "-2.5"
+Check "Negate(2.5) shows -2.5", STR$(Negate(2.5)) = "-2.5"
+Check "-m{d} stays a double (TYPEOF FLOAT64)", TYPEOF(-m{"d"}) = "FLOAT64"
+
+' ---- 3. a text still splits, an array still negates per cell ----
+
+DIM chars AS ARRAY = -m{"s"}
+Check "-m{s} with s = ab splits into 2 characters", LEN(chars) = 2
+Check "-m{s} first character is a", chars[0] = "a"
+Check "-m{s} last character is b", chars[1] = "b"
+DIM cells AS ARRAY = -m{"arr"}
+Check "-m{arr} with arr = [1, 5] has 2 cells", LEN(cells) = 2
+Check "-m{arr} first cell equals -1", cells[0] = -1
+Check "-m{arr} last cell equals -5", cells[1] = -5
+
+' ---- 4. the negated value stays the same whole number wherever it goes ----
+
+DIM pair AS ARRAY = [-m{"off"}, -m{"k"}]
+Check "[-m{off}, -m{k}] has 2 cells", LEN(pair) = 2
+Check "[-m{off}, -m{k}] first cell shows 0", STR$(pair[0]) = "0"
+Check "[-m{off}, -m{k}] last cell shows -7", STR$(pair[1]) = "-7"
+Check "-m{off} joined into text shows 0", "n=" + STR$(-m{"off"}) = "n=0"
+Check "-m{k} \ 2 answers -3", -m{"k"} \ 2 = -3
+Check "-m{k} \ 2 shows -3", STR$(-m{"k"} \ 2) = "-3"
+Check "-m{k} MOD 4 answers -3", -m{"k"} MOD 4 = -3
+Check "-m{k} MOD 4 shows -3", STR$(-m{"k"} MOD 4) = "-3"
+Check "-m{big} \ 1 keeps all 64 bits", STR$(-m{"big"} \ 1) = "-9007199254740993"
+Check "-m{big} MOD 10 answers -3", -m{"big"} MOD 10 = -3
+Check "-j{id} MOD 10 answers -3", -j{"id"} MOD 10 = -3
+Check "-m{k} < -6 holds", -m{"k"} < -6
+Check "-m{k} > -8 holds", -m{"k"} > -8
+Check "-m{off} = 0 holds", -m{"off"} = 0
+Check "-m{big} < -9007199254740992 holds", -m{"big"} < -9007199254740992
+Check "-j{id} <> -9007199254740992", -j{"id"} <> -9007199254740992
+DIM stored AS VARIANT = -m{"off"}
+Check "-m{off} stored in a VARIANT shows 0", STR$(stored) = "0"
+DIM storedBig AS VARIANT = -j{"id"}
+Check "-j{id} stored in a VARIANT shows -9007199254740993", STR$(storedBig) = "-9007199254740993"
+m{"negOff"} = -m{"off"}
+Check "-m{off} stored in a map field shows 0", STR$(m{"negOff"}) = "0"
+
+' ---- 5. forms that already work ----
+
+DIM whole AS INTEGER = 0
+Check "-k with k AS INTEGER = 0 shows 0", STR$(-whole) = "0"
+DIM plain AS INTEGER = 0
+Check "DIM v = 0: -v shows 0", STR$(-plain) = "0"
+Check "-0 literal shows 0", STR$(-0) = "0"
+Check "0 - Same(0) shows 0", STR$(0 - Same(0)) = "0"
+Check "Same(0) * -1 shows 0", STR$(Same(0) * -1) = "0"
+Check "m{off} without minus shows 0", STR$(m{"off"}) = "0"
+Check "j{id} without minus shows 9007199254740993", STR$(j{"id"}) = "9007199254740993"
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

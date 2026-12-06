@@ -42,6 +42,14 @@ static std::unordered_map<const void*, size_t>& bin_lens() {
     return m;
 }
 static std::mutex& bin_mx() { static std::mutex m; return m; }
+// A whole number a double holds exactly: at most 53 bits between its highest
+// and lowest set bit. Past that a native cell keeps the integer's bits.
+static bool vm_int_exact(int64_t v) {
+    uint64_t m = v < 0 ? (uint64_t)0 - (uint64_t)v : (uint64_t)v;
+    if (m <= (1ULL << 53)) return true;
+    while (!(m & 1)) m >>= 1;
+    return m < (1ULL << 53);
+}
 
 // Defined next to jdrt_strlen below; declared here because the array and map
 // converters above it need the length-aware char* to Value conversion. The
@@ -503,8 +511,8 @@ static Value jdbarray_to_value(JdbArrayFwd* arr) {
                 out->elements.push_back(it != rt->value_store.end() ? it->second
                                                                     : Value::make_none());
             } else if (t == jd_tag(JdTag::I64)) {
-                // Same convention as the map cells: stored as a real double.
-                out->elements.push_back(Value::make_i64((int64_t)d));
+                // An I64 cell holds the integer's bits.
+                out->elements.push_back(Value::make_i64(u.i));
             } else if (t == jd_tag(JdTag::NONE)) {
                 out->elements.push_back(Value::make_none());
             } else if (t == jd_tag(JdTag::DATE)) {
@@ -791,15 +799,31 @@ JDRT_API int64_t jdrt_frame_begin(JdRT handle) {
     }, [] { return 0; });
 }
 
-// Frame temps are exactly the keys watermark..next_handle-1, so the sweep
-// erases that range and costs the frame's own allocations, not the size of
-// value_store. Negative keys are persistent (jdrt_promote_handle) and are
-// never in the range.
+// Frame temps are exactly the keys watermark..next_handle-1. A loop sweeps
+// every few passes with the watermark of its start, so the range grows with
+// the loop while most of its keys are gone already: the sweep walks the
+// range or value_store, whichever is smaller. Negative keys are persistent
+// (jdrt_promote_handle) and are never in the range.
 JDRT_API void jdrt_frame_end(JdRT handle, int64_t watermark) {
     bridge_guard_void(handle, [&] {
         auto* rt = resolve_rt(handle);
         if (rt->value_store.empty()) return;
         int64_t first = watermark > 0 ? watermark : 1;
+        if (rt->next_handle - first > (int64_t)rt->value_store.size()) {
+            // The values leave the map before any of them is destroyed: a
+            // TYPE's DISPOSE may reach the bridge and erase other keys.
+            std::vector<Value> swept;
+            int64_t last = rt->next_handle;
+            for (auto it = rt->value_store.begin(); it != rt->value_store.end();) {
+                if (it->first >= first && it->first < last) {
+                    swept.push_back(std::move(it->second));
+                    it = rt->value_store.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            return;
+        }
         for (int64_t h = first; h < rt->next_handle; ++h)
             rt->value_store.erase(h);
     });
@@ -885,8 +909,15 @@ JDRT_API void* jdrt_handle_to_hof_array(JdRT handle, int64_t h) {
                 r->elem_tags[i] = (int8_t)jd_tag(JdTag::BOOL);
             } else if (e.type == ValueType::INT64 || e.type == ValueType::INT32 ||
                        e.type == ValueType::INT16 || e.type == ValueType::BYTE) {
-                r->data[i] = (double)e.to_int();
-                r->elem_tags[i] = (int8_t)jd_tag(JdTag::I64);
+                int64_t iv = e.to_int();
+                if (vm_int_exact(iv)) {
+                    r->data[i] = (double)iv;
+                    r->elem_tags[i] = (int8_t)jd_tag(JdTag::F64);
+                } else {
+                    u.i = iv;
+                    r->data[i] = u.d;
+                    r->elem_tags[i] = (int8_t)jd_tag(JdTag::I64);
+                }
             } else if (e.type == ValueType::ARRAY || e.type == ValueType::OBJECT) {
                 u.i = rt->store_persistent(e);
                 r->data[i] = u.d;
@@ -922,11 +953,18 @@ JDRT_API void jdrt_free_hof_array(JdRT handle, void* p) {
 }
 
 // Every obj_get_* returns a safe default on unknown-handle or missing-key
-// so a typo in compiled code never crashes the exe.
+// so a typo in compiled code never crashes the exe. A key read on a
+// number, a truth value or NONE is the interpreter's error; on a text, an
+// array or a tensor it reads as absent.
 static const Value* obj_field(JdRTImpl* rt, int64_t h, const char* key) {
     auto it = rt->value_store.find(h);
-    if (it == rt->value_store.end() || it->second.type != ValueType::OBJECT)
+    if (it == rt->value_store.end()) return nullptr;
+    if (it->second.type != ValueType::OBJECT) {
+        ValueType t = it->second.type;
+        if (t != ValueType::STRING && t != ValueType::ARRAY && t != ValueType::TENSOR)
+            rt->last_error = "Cannot index into " + it->second.to_string();
         return nullptr;
+    }
     auto* m = it->second.as_object();
     Value* found = m->get(std::string(key ? key : ""));
     return found;
@@ -940,11 +978,23 @@ JDRT_API double jdrt_obj_get_f64(JdRT handle, int64_t h, const char* key) {
     }, [] { return 0.0; });
 }
 
+// A field holding a whole number with all its 64 bits: answers 1 and writes
+// it to out, or answers 0 for any other kind.
+JDRT_API int32_t jdrt_obj_get_whole(JdRT handle, int64_t h, const char* key, int64_t* out) {
+    return bridge_guard(handle, [&]() -> int32_t {
+        auto* rt = resolve_rt(handle);
+        const Value* v = obj_field(rt, h, key);
+        if (!v || v->type != ValueType::INT64) return 0;
+        *out = v->i64;
+        return 1;
+    }, [] { return (int32_t)0; });
+}
+
 JDRT_API const char* jdrt_obj_get_str(JdRT handle, int64_t h, const char* key) {
     return bridge_guard(handle, [&]() -> const char* {
         auto* rt = resolve_rt(handle);
         const Value* v = obj_field(rt, h, key);
-        if (!v) return _strdup("");
+        if (!v) return _strdup("NONE");
         if (v->type == ValueType::STRING) return native_str_from_string(v->as_string()->data);
         return native_str_from_string(v->to_string());
     }, [] { return (const char*)_strdup(""); });
@@ -1050,6 +1100,12 @@ JDRT_API void jdrt_obj_set_tagged(JdRT handle, int64_t h, const char* key, int64
                 break;
             }
             case JdTag::NONE: cell = Value::make_none(); break;
+            case JdTag::DATE: {
+                double d;
+                memcpy(&d, &bits, 8);
+                cell = Value::make_date(d);
+                break;
+            }
             default: {
                 double d;
                 memcpy(&d, &bits, 8);
@@ -1090,7 +1146,7 @@ static JdbArray* value_to_jdbarray(const Value& v) {
     r->data = (double*)calloc(r->length > 0 ? r->length : 1, sizeof(double));
     r->capacity = r->length > 0 ? r->length : 1;
     bool has_ptr = false, has_string = false, has_other = false, has_none = false;
-    bool has_map = false;
+    bool has_map = false, has_big_int = false;
     // Dates are numbers the VM marks with a subtype. The native side has no
     // tag for one, so the array says it holds them and every cell must agree.
     // Truth values are the same: an array of nothing but them renders them.
@@ -1126,8 +1182,15 @@ static JdbArray* value_to_jdbarray(const Value& v) {
         } else if (e.type == ValueType::INT64 || e.type == ValueType::INT32 ||
                    e.type == ValueType::INT16 || e.type == ValueType::BYTE) {
             has_other = true;
-            cell_tags[(size_t)i] = 0;  // JD_TAG_I64, the cell holds the value as a double
-            r->data[i] = (double)e.to_int();
+            int64_t iv = e.to_int();
+            if (vm_int_exact(iv)) {
+                r->data[i] = (double)iv;
+            } else {
+                cell_tags[(size_t)i] = 0;  // JD_TAG_I64: the cell holds the integer's bits
+                union { int64_t i; double d; } u; u.i = iv;
+                r->data[i] = u.d;
+                has_big_int = true;
+            }
         } else {
             has_other = true;
             if (e.type == ValueType::FLOAT64 && e.subtype == ValueSubtype::DATE) {
@@ -1162,7 +1225,7 @@ static JdbArray* value_to_jdbarray(const Value& v) {
         if (t == 2 || t == 3 || t == (int8_t)jd_tag(JdTag::NATIVE_MAP)) ptr_cells++;
     }
     bool ptr_with_values = ptr_cells > 0 && ptr_cells < r->length;
-    if ((has_string && has_other) || has_none || has_map || ptr_with_values ||
+    if ((has_string && has_other) || has_none || has_map || ptr_with_values || has_big_int ||
         (date_cells > 0 && date_cells != r->length) ||
         (bool_cells > 0 && bool_cells != r->length)) {
         r->elem_tags = (int8_t*)malloc((size_t)(r->length > 0 ? r->length : 1));
@@ -1216,12 +1279,10 @@ static Value jdbmap_to_value(JdbMapFwd* m) {
         Value cell;
         switch (static_cast<JdTag>(t)) {
             case JdTag::I64: {
-                // The storage convention is jdb_map_get_tagged's: an I64 cell
-                // holds the value as a real double, not the integer's bit
-                // pattern. Reading it as a pun turned a 7 that reached a map
-                // through the RUNTIME path into 4619567317775286272 the
-                // moment it crossed the bridge.
-                cell = Value::make_i64((int64_t)d);
+                // An I64 cell holds the integer's 64 bits.
+                int64_t bits;
+                memcpy(&bits, &d, sizeof bits);
+                cell = Value::make_i64(bits);
                 break;
             }
             case JdTag::BOOL: {
@@ -1351,7 +1412,8 @@ static JdbMapFwd* value_to_jdbmap(const Value& v) {
                 break;
             case ValueType::INT64: case ValueType::INT32: case ValueType::INT16:
             case ValueType::BYTE:
-                put_jdbmap(m, entry.first, (double)cell.to_int(), jd_tag(JdTag::I64));
+                u.i = cell.to_int();
+                put_jdbmap(m, entry.first, u.d, jd_tag(JdTag::I64));
                 break;
             case ValueType::ARRAY:
                 u.i = (int64_t)(intptr_t)value_to_jdbarray(cell);
@@ -1363,6 +1425,11 @@ static JdbMapFwd* value_to_jdbmap(const Value& v) {
                 break;
             case ValueType::NONE:
                 put_jdbmap(m, entry.first, 0.0, jd_tag(JdTag::NONE));
+                break;
+            case ValueType::FLOAT64:
+                // A date keeps its tag, so the native map still reads it as one.
+                put_jdbmap(m, entry.first, cell.f64,
+                           jd_tag(cell.subtype == ValueSubtype::DATE ? JdTag::DATE : JdTag::F64));
                 break;
             default:
                 put_jdbmap(m, entry.first, cell.to_double(), jd_tag(JdTag::F64));
@@ -1378,6 +1445,37 @@ JDRT_API void* jdrt_handle_to_map(JdRT handle, int64_t val_handle) {
         auto it = rt->value_store.find(val_handle);
         if (it == rt->value_store.end()) return new_jdbmap(1);
         return value_to_jdbmap(it->second);
+    }, [] { return nullptr; });
+}
+
+// A VM value as native containers all the way down: an array, or a map when
+// mode has bit 0. Any other kind gives an empty container of that kind; with
+// bit 1 (a variable declared AS ARRAY or AS MAP) a kind other than NONE also
+// sets a Type mismatch. With bit 2 the value is the fresh answer of a builtin
+// (a positive key nothing else knows) and is released once it is converted.
+JDRT_API void* jdrt_handle_to_container(JdRT handle, int64_t val_handle, int32_t mode) {
+    bool want_map = (mode & 1) != 0;
+    return bridge_guard(handle, [&]() -> void* {
+        auto* rt = resolve_rt(handle);
+        auto it = rt->value_store.find(val_handle);
+        ValueType want = want_map ? ValueType::OBJECT : ValueType::ARRAY;
+        void* built = nullptr;
+        if (it != rt->value_store.end() && it->second.type == want) {
+            built = want_map ? (void*)value_to_jdbmap(it->second)
+                             : (void*)value_to_jdbarray(it->second);
+        } else {
+            if ((mode & 2) && it != rt->value_store.end() && it->second.type != ValueType::NONE)
+                rt->last_error = std::string("Type mismatch: the variable is AS ") +
+                                 (want_map ? "MAP" : "ARRAY") + ", the value is not one";
+            built = want_map ? (void*)new_jdbmap(1) : (void*)value_to_jdbarray(Value());
+        }
+        if ((mode & 4) && val_handle > 0 && it != rt->value_store.end()) {
+            // The value leaves the map before it is destroyed: a TYPE's
+            // DISPOSE may reach the bridge.
+            Value gone = std::move(it->second);
+            rt->value_store.erase(it);
+        }
+        return built;
     }, [] { return nullptr; });
 }
 
@@ -1409,7 +1507,7 @@ JDRT_API int64_t jdrt_map_to_handle(JdRT handle, void* m_ptr) {
 JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
                                    const double* args, int nargs,
                                    int return_tag, const int32_t* tags,
-                                   void* set_tags) {
+                                   void* set_tags, void* get_ret_tag) {
     return bridge_guard(handle, [&]() -> int64_t {
         int task_id = g_async_next_id++;
         auto task = std::make_shared<AsyncTask>();
@@ -1418,7 +1516,7 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
         if (tags && nargs > 0) tags_copy.assign(tags, tags + nargs);
         int rtag = return_tag;
 
-        task->thread = std::thread([fn_ptr, args_copy, tags_copy, set_tags, rtag, task]() {
+        task->thread = std::thread([fn_ptr, args_copy, tags_copy, set_tags, get_ret_tag, rtag, task]() {
             double r = 0.0;
             try {
                 if (set_tags && !tags_copy.empty())
@@ -1441,10 +1539,17 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
                 Value result;
                 int64_t bits;
                 memcpy(&bits, &r, sizeof(bits));
-                switch (rtag) {
+                // A runtime-typed answer: the kind its bits hold is the one
+                // the wrapper left in this thread's channel.
+                int kind = rtag;
+                if (kind == JD_TAG_RUNTIME)
+                    kind = get_ret_tag ? ((int32_t(*)())get_ret_tag)() : JD_TAG_F64;
+                switch (kind) {
                     case JD_TAG_I64:
-                    case JD_TAG_BOOL:
                         result = Value::make_i64(bits);
+                        break;
+                    case JD_TAG_BOOL:
+                        result = Value::make_bool(bits != 0);
                         break;
                     case JD_TAG_STR: {
                         const char* s = (const char*)(intptr_t)bits;
@@ -1456,6 +1561,9 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
                         result = jdbarray_to_value(arr);
                         break;
                     }
+                    case JD_TAG_NATIVE_MAP:
+                        result = jdbmap_to_value((JdbMapFwd*)(intptr_t)bits);
+                        break;
                     case JD_TAG_VM_HANDLE: {
                         JdRTImpl* rt = current_rt();
                         auto it = rt->value_store.find(bits);
@@ -1498,6 +1606,18 @@ JDRT_API double jdrt_val_to_f64(JdRT handle, int64_t h) {
     }, [] { return 0.0; });
 }
 
+// A stored whole number with all its 64 bits: answers 1 and writes it to
+// out, or answers 0 for any other kind.
+JDRT_API int32_t jdrt_val_whole(JdRT handle, int64_t h, int64_t* out) {
+    return bridge_guard(handle, [&]() -> int32_t {
+        auto* rt = resolve_rt(handle);
+        auto it = rt->value_store.find(h);
+        if (it == rt->value_store.end() || it->second.type != ValueType::INT64) return 0;
+        *out = it->second.i64;
+        return 1;
+    }, [] { return (int32_t)0; });
+}
+
 // The truth of a stored Value, by the interpreter's own rule (an array is
 // true when it has cells and every cell is, a map never).
 JDRT_API int64_t jdrt_val_truth(JdRT handle, int64_t h) {
@@ -1534,15 +1654,28 @@ JDRT_API const char* jdrt_val_type_str(JdRT handle, int64_t h) {
     }, [] { return (const char*)_strdup(""); });
 }
 
+// The cell of a tensor at a flat position, as the VM's INDEX_GET reads it.
+static double tensor_cell(const Value& t, int64_t idx) {
+    auto* tp = t.as_tensor();
+    if (idx < 0 || (size_t)idx >= tp->data.size())
+        throw std::runtime_error("Tensor index out of bounds");
+    return tp->data[(size_t)idx];
+}
+
 // Returns a fresh handle for the element so the caller sees the real
 // element type on subsequent ops (needed for arrays of mixed types).
 JDRT_API int64_t jdrt_val_arr_get(JdRT handle, int64_t h, int64_t idx) {
     return bridge_guard(handle, [&]() -> int64_t {
         auto* rt = resolve_rt(handle);
         auto it = rt->value_store.find(h);
+        if (it != rt->value_store.end() && it->second.type == ValueType::TENSOR)
+            return rt->store_value(Value::make_f64(tensor_cell(it->second, idx)));
         if (it == rt->value_store.end() || it->second.type != ValueType::ARRAY) return 0;
         auto* arr = it->second.as_array();
-        if (idx < 0 || (size_t)idx >= arr->elements.size()) return 0;
+        if (idx < 0 || (size_t)idx >= arr->elements.size()) {
+            rt->last_error = "Array index out of bounds: " + std::to_string(idx);
+            return 0;
+        }
         return rt->store_value(arr->elements[(size_t)idx]);
     }, [] { return 0; });
 }
@@ -1750,6 +1883,8 @@ static bool numeric_tree(const Value& v, int depth) {
                    e.type == ValueType::INT64 || e.type == ValueType::INT32 ||
                    e.type == ValueType::INT16 || e.type == ValueType::BYTE) {
             if (rows) return false;
+            // A whole number the double cannot hold needs its cell's own kind.
+            if (e.type == ValueType::INT64 && !vm_int_exact(e.to_int())) return false;
             nums = true;
         } else {
             return false;
@@ -1879,12 +2014,10 @@ JDRT_API int32_t jdrt_member_call(JdRT handle, int64_t obj_bits, int32_t obj_tag
     }
 }
 
-JDRT_API int32_t jdrt_obj_get_tagged(JdRT handle, int64_t h, const char* key, int64_t* out_val) {
-    return bridge_guard(handle, [&]() -> int32_t {
-        *out_val = 0;
-        auto* rt = resolve_rt(handle);
-        const Value* v = obj_field(rt, h, key);
-        if (!v) return jd_tag(JdTag::NONE);
+// A VM value as bits and the tag of its kind: a scalar as itself, a text as
+// a new native string, a map as a handle. An array is a handle as well, or,
+// with flat_numbers, a native array when every element is a number.
+static int32_t tagged_out(JdRTImpl* rt, const Value* v, int64_t* out_val, bool flat_numbers) {
         union { double d; int64_t i; } u;
         switch (v->type) {
             case ValueType::STRING:
@@ -1901,7 +2034,7 @@ JDRT_API int32_t jdrt_obj_get_tagged(JdRT handle, int64_t h, const char* key, in
                         pure_numeric = false; break;
                     }
                 }
-                if (pure_numeric) {
+                if (flat_numbers && pure_numeric) {
                     *out_val = (int64_t)(intptr_t)value_to_jdbarray(*v);
                     return jd_tag(JdTag::ARR);
                 }
@@ -1930,6 +2063,42 @@ JDRT_API int32_t jdrt_obj_get_tagged(JdRT handle, int64_t h, const char* key, in
                     return jd_tag(JdTag::DATE);
                 return jd_tag(JdTag::F64);
         }
+}
+
+JDRT_API int32_t jdrt_obj_get_tagged(JdRT handle, int64_t h, const char* key, int64_t* out_val) {
+    return bridge_guard(handle, [&]() -> int32_t {
+        *out_val = 0;
+        auto* rt = resolve_rt(handle);
+        const Value* v = obj_field(rt, h, key);
+        if (!v) return jd_tag(JdTag::NONE);
+        return tagged_out(rt, v, out_val, true);
+    }, [] { return jd_tag(JdTag::NONE); });
+}
+
+// The element of a VM array at a position, as bits and the tag of its kind:
+// a row or a map stays a VM value. A position past the end is the
+// interpreter's error; a value without positions answers NONE.
+JDRT_API int32_t jdrt_val_arr_get_tagged(JdRT handle, int64_t h, int64_t idx, int64_t* out_val) {
+    return bridge_guard(handle, [&]() -> int32_t {
+        *out_val = 0;
+        auto* rt = resolve_rt(handle);
+        auto it = rt->value_store.find(h);
+        if (it == rt->value_store.end()) return jd_tag(JdTag::NONE);
+        if (it->second.type == ValueType::TENSOR) {
+            double d = tensor_cell(it->second, idx);
+            memcpy(out_val, &d, sizeof d);
+            return jd_tag(JdTag::F64);
+        }
+        if (it->second.type != ValueType::ARRAY) return jd_tag(JdTag::NONE);
+        auto* a = it->second.as_array();
+        if (idx < 0 || (size_t)idx >= a->elements.size()) {
+            rt->last_error = "Array index out of bounds: " + std::to_string(idx);
+            return jd_tag(JdTag::NONE);
+        }
+        // A copy: storing a row as a handle may grow value_store, and the
+        // element must not be read through the iterator after that.
+        Value elem = a->elements[(size_t)idx];
+        return tagged_out(rt, &elem, out_val, false);
     }, [] { return jd_tag(JdTag::NONE); });
 }
 
@@ -1955,12 +2124,24 @@ JDRT_API int32_t jdrt_tagged_get(JdRT handle, int64_t val_bits, int32_t val_tag,
         }
         // Absent stays absent: a base that is not there, and a key that is
         // not in the map, both read as NONE rather than as the integer zero.
-        // A value that is no map has no keys. An untyped parameter passes a map
-        // as a number, so a number tag names a map when its bits are a pointer.
+        // A value that is no map has no keys. A number, a truth value, a date
+        // and NONE raise the interpreter's error, whatever their bits; a text
+        // or an array reads as absent.
         if (val_tag != jd_tag(JdTag::NATIVE_MAP)) {
-            bool numeric = val_tag == jd_tag(JdTag::F64);
-            if (!numeric || (uint64_t)val_bits < 4096 || (uint64_t)val_bits >= (1ULL << 47))
-                return jd_tag(JdTag::NONE);
+            auto* rt = resolve_rt(handle);
+            double d;
+            memcpy(&d, &val_bits, sizeof d);
+            if (val_tag == jd_tag(JdTag::F64))
+                rt->last_error = "Cannot index into " + Value::make_f64(d).to_string();
+            else if (val_tag == jd_tag(JdTag::I64))
+                rt->last_error = "Cannot index into " + std::to_string(val_bits);
+            else if (val_tag == jd_tag(JdTag::BOOL))
+                rt->last_error = std::string("Cannot index into ") + (val_bits ? "TRUE" : "FALSE");
+            else if (val_tag == jd_tag(JdTag::DATE))
+                rt->last_error = "Cannot index into " + Value::make_date(d).to_string();
+            else if (val_tag == jd_tag(JdTag::NONE))
+                rt->last_error = "Cannot index into NONE";
+            return jd_tag(JdTag::NONE);
         }
         auto* m = (JdbMap*)(intptr_t)val_bits;
         if (!m || !key) return jd_tag(JdTag::NONE);
@@ -1980,18 +2161,24 @@ JDRT_API int32_t jdrt_tagged_get(JdRT handle, int64_t val_bits, int32_t val_tag,
                 s ? std::string(s, (size_t)n) : std::string());
             return jd_tag(JdTag::STR);
         }
-        // An integer or a boolean is stored as a double and travels as the
-        // real integer with its own tag, the way jdb_map_get_tagged answers.
-        if (t == jd_tag(JdTag::I64) || t == jd_tag(JdTag::BOOL)) {
+        // An integer is held as its bits and a boolean as a double; both
+        // travel as the real integer with their own tag, the way
+        // jdb_map_get_tagged answers.
+        if (t == jd_tag(JdTag::I64)) {
+            *out_val = u.i;
+            return t;
+        }
+        if (t == jd_tag(JdTag::BOOL)) {
             *out_val = (int64_t)u.d;
             return t;
         }
         // A stored absent value reads back as absent, like a missing key.
         if (t == jd_tag(JdTag::NONE)) return jd_tag(JdTag::NONE);
         *out_val = u.i;
-        // Preserve pointer-ish tags; anything else is treated as f64-in-bits.
+        // Preserve pointer-ish tags and a date; anything else is treated as
+        // f64-in-bits.
         return (t == jd_tag(JdTag::ARR) || t == jd_tag(JdTag::NATIVE_MAP) ||
-                t == jd_tag(JdTag::VM_HANDLE))
+                t == jd_tag(JdTag::VM_HANDLE) || t == jd_tag(JdTag::DATE))
                    ? t : jd_tag(JdTag::F64);
     }, [] { return jd_tag(JdTag::NONE); });
 }
@@ -2012,6 +2199,11 @@ JDRT_API int32_t jdrt_tagged_arr_get(JdRT handle, int64_t val_bits, int32_t val_
         };
         if (val_tag == jd_tag(JdTag::VM_HANDLE)) {
             auto it = rt->value_store.find(val_bits);
+            if (it != rt->value_store.end() && it->second.type == ValueType::TENSOR) {
+                double d = tensor_cell(it->second, idx);
+                memcpy(out_val, &d, sizeof d);
+                return jd_tag(JdTag::F64);
+            }
             if (it == rt->value_store.end() || it->second.type != ValueType::ARRAY)
                 return jd_tag(JdTag::NONE);
             auto* a = it->second.as_array();
@@ -2020,13 +2212,9 @@ JDRT_API int32_t jdrt_tagged_arr_get(JdRT handle, int64_t val_bits, int32_t val_
             return jd_tag(JdTag::VM_HANDLE);
         }
         if (val_tag == jd_tag(JdTag::NONE)) return jd_tag(JdTag::NONE);
-        // Only an array has positions. A number names one only as the pointer
-        // bits an untyped slot carries, and such a slot is F64; a whole number
-        // is a value, whatever its size, and indexing it is the interpreter's
-        // error.
-        bool ptr_bits = (uint64_t)val_bits >= 4096 && (uint64_t)val_bits < (1ULL << 47);
-        bool arr_like = val_tag == jd_tag(JdTag::ARR) ||
-            (val_tag == jd_tag(JdTag::F64) && ptr_bits);
+        // Only an array has positions. A number is a value, whatever its bits,
+        // and indexing it is the interpreter's error.
+        bool arr_like = val_tag == jd_tag(JdTag::ARR);
         if (!arr_like) {
             if (val_tag == jd_tag(JdTag::I64)) {
                 rt->last_error = "Cannot index into " + std::to_string(val_bits);
@@ -2055,9 +2243,9 @@ JDRT_API int32_t jdrt_tagged_arr_get(JdRT handle, int64_t val_bits, int32_t val_
         else if (arr->flags & 1) t = jd_tag(JdTag::ARR);
         else if (arr->flags & 16) t = jd_tag(JdTag::DATE);
         else t = jd_tag(JdTag::F64);
-        // An integer or bool cell holds a real double and travels as the
-        // integer its tag names.
-        if (t == jd_tag(JdTag::I64) || t == jd_tag(JdTag::BOOL)) *out_val = (int64_t)u.d;
+        // A bool cell holds a real double and travels as the integer; an I64
+        // cell holds the integer's bits already.
+        if (t == jd_tag(JdTag::BOOL)) *out_val = (int64_t)u.d;
         return t;
     }, [] { return jd_tag(JdTag::NONE); });
 }
@@ -2084,6 +2272,11 @@ JDRT_API void jdrt_tagged_arr_set(JdRT handle, int64_t val_bits, int32_t val_tag
                     return f != rt->value_store.end() ? f->second : Value::make_none();
                 }
                 case JdTag::NONE: return Value::make_none();
+                case JdTag::DATE: {
+                    double d;
+                    memcpy(&d, &b, 8);
+                    return Value::make_date(d);
+                }
                 default: {
                     double d;
                     memcpy(&d, &b, 8);
@@ -2096,9 +2289,10 @@ JDRT_API void jdrt_tagged_arr_set(JdRT handle, int64_t val_bits, int32_t val_tag
         if (tag == jd_tag(JdTag::VM_HANDLE) && val_tag != jd_tag(JdTag::VM_HANDLE))
             bits = jdrt_promote_handle(handle, bits);
         if (val_tag == jd_tag(JdTag::NATIVE_MAP)) {
-            // The native map stores a number as itself and a pointer as its bits.
+            // The native map stores a whole number and a pointer as their
+            // bits, any other number as itself.
             double d;
-            if (tag == jd_tag(JdTag::I64) || tag == jd_tag(JdTag::BOOL)) d = (double)bits;
+            if (tag == jd_tag(JdTag::BOOL)) d = (double)bits;
             else memcpy(&d, &bits, 8);
             // The map keeps a copy of a string, as every other setter does, and
             // releases it when the key is written over.
@@ -2115,6 +2309,15 @@ JDRT_API void jdrt_tagged_arr_set(JdRT handle, int64_t val_bits, int32_t val_tag
             if (it == rt->value_store.end()) return;
             if (it->second.type == ValueType::OBJECT) {
                 it->second.as_object()->set(std::to_string(idx), cell_of(tag, bits));
+                return;
+            }
+            if (it->second.type == ValueType::TENSOR) {
+                auto* tp = it->second.as_tensor();
+                if (idx < 0 || (size_t)idx >= tp->data.size()) {
+                    rt->last_error = "Tensor index out of bounds";
+                    return;
+                }
+                tp->data[(size_t)idx] = cell_of(tag, bits).to_double();
                 return;
             }
             if (it->second.type != ValueType::ARRAY) return;
@@ -2136,6 +2339,12 @@ JDRT_API void jdrt_tagged_arr_set(JdRT handle, int64_t val_bits, int32_t val_tag
                     break;
                 }
                 case JdTag::NONE: cell = Value::make_none(); break;
+                case JdTag::DATE: {
+                    double d;
+                    memcpy(&d, &bits, 8);
+                    cell = Value::make_date(d);
+                    break;
+                }
                 default: {
                     double d;
                     memcpy(&d, &bits, 8);
@@ -2163,6 +2372,25 @@ JDRT_API void jdrt_tagged_arr_set(JdRT handle, int64_t val_bits, int32_t val_tag
         arr->data[idx] = d;
         if (arr->elem_tags && (arr->flags & 8)) arr->elem_tags[idx] = (int8_t)tag;
     });
+}
+
+// PUSH on a VM array handle: the array itself grows by one cell, which takes
+// the value the way jdrt_tagged_arr_set stores one.
+JDRT_API void jdrt_tagged_arr_push(JdRT handle, int64_t h, int64_t bits, int32_t tag) {
+    int64_t idx = -1;
+    bridge_guard_void(handle, [&] {
+        auto* rt = resolve_rt(handle);
+        auto it = rt->value_store.find(h);
+        if (it == rt->value_store.end()) return;
+        if (it->second.type != ValueType::ARRAY) {
+            rt->last_error = "PUSH: the first argument must be an array";
+            return;
+        }
+        auto* a = it->second.as_array();
+        a->elements.push_back(Value::make_none());
+        idx = (int64_t)a->elements.size() - 1;
+    });
+    if (idx >= 0) jdrt_tagged_arr_set(handle, h, jd_tag(JdTag::VM_HANDLE), idx, bits, tag);
 }
 
 // FOR EACH in compiled code: what the loop walks and how many passes it
@@ -2232,13 +2460,6 @@ JDRT_API int64_t jdrt_foreach_begin(JdRT handle, int64_t val_bits, int32_t val_t
         if (val_tag == jd_tag(JdTag::NONE)) return 0;
         if (val_tag == jd_tag(JdTag::NATIVE_MAP))
             return walk_map(jdbmap_to_value((JdbMapFwd*)(intptr_t)val_bits));
-        if (val_tag == jd_tag(JdTag::F64)) {
-            // An untyped slot holds an array as its pointer bits; a real number
-            // never looks like a user-space pointer.
-            uint64_t u = (uint64_t)val_bits;
-            if (u != 0 && u < (1ULL << 47)) return walk_array(val_bits);
-            return refuse_other();
-        }
         if (val_tag == jd_tag(JdTag::STR)) {
             const char* s = (const char*)(intptr_t)val_bits;
             if (!s) return 0;
@@ -2316,13 +2537,15 @@ JDRT_API int32_t jdrt_tagged_index(JdRT handle, int64_t val_bits, int32_t val_ta
         } else {
             union { double d; int64_t i; } u;
             u.i = key_bits;
-            idx = (int64_t)u.d;
+            // NaN or a number outside the int64 range is -1, which the reads refuse.
+            idx = (u.d >= -9.0e18 && u.d <= 9.0e18) ? (int64_t)u.d : -1;
         }
         if (val_tag == jd_tag(JdTag::ARR)) return jdrt_tagged_arr_get(handle, val_bits, val_tag, idx, out_val);
         if (val_tag == jd_tag(JdTag::VM_HANDLE)) {
             auto* rt = resolve_rt(handle);
             auto it = rt->value_store.find(val_bits);
-            if (it != rt->value_store.end() && it->second.type == ValueType::ARRAY)
+            if (it != rt->value_store.end() &&
+                (it->second.type == ValueType::ARRAY || it->second.type == ValueType::TENSOR))
                 return jdrt_tagged_arr_get(handle, val_bits, val_tag, idx, out_val);
         }
         std::string key = std::to_string(idx);

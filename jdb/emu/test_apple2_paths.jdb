@@ -78,14 +78,11 @@ RunWhilePasting(4)
 DIM cr$ = CHR$(13)
 APPLE2.ARM_PASTE("E000G" + cr$ + "10 PRINT 5" + cr$)
 RunWhilePasting(4)
-' The tape hooks are installed in the interpreter only (INSTALL_TAPE_HOOKS).
-IF NOT OS.FEATURE("NATIVEC") THEN
-    APPLE2.ARM_PASTE("SAVE" + cr$)
-    RunWhilePasting(8)
-    Check(FILE.EXISTS(tape$), "SAVE writes the tape file")
-    APPLE2.ARM_PASTE("NEW" + cr$ + "LOAD" + cr$)
-    RunWhilePasting(8)
-ENDIF
+APPLE2.ARM_PASTE("SAVE" + cr$)
+RunWhilePasting(8)
+Check(FILE.EXISTS(tape$), "SAVE writes the tape file")
+APPLE2.ARM_PASTE("NEW" + cr$ + "LOAD" + cr$)
+RunWhilePasting(8)
 APPLE2.ARM_PASTE("LIST" + cr$)
 RunWhilePasting(8)
 DIM listed AS BOOLEAN = FALSE

@@ -1,0 +1,331 @@
+' DIM x AS INTEGER (and AS LONG, AS INT64) = <value>, where the value is
+' known only at run time (a JSON map field, a field of a map built in the
+' program, CHAN.RECV, AWAIT of an AS INTEGER task), holds every 64-bit
+' whole number exactly, at top level and as a local in a SUB or FUNC.
+' A DOUBLE, a truth value and a text keep their present conversion, and
+' the other declared kinds keep theirs.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC IdJson$(digits$) AS STRING
+    RETURN "{" + CHR$(34) + "id" + CHR$(34) + ": " + digits$ + "}"
+ENDFUNC
+
+FUNC ParsedIds() AS MAP
+    DIM m AS MAP = JSON.PARSE("{""id"": 9007199254740993, ""neg"": -9007199254740993}")
+    RETURN m
+ENDFUNC
+
+ASYNC FUNC Big() AS INTEGER
+    RETURN 9007199254740993
+ENDFUNC
+
+ASYNC FUNC Echo(n AS INTEGER) AS INTEGER
+    RETURN n
+ENDFUNC
+
+FUNC ReturnsField(m AS MAP) AS INTEGER
+    RETURN m{"id"}
+ENDFUNC
+
+FUNC ParamText$(n AS INTEGER) AS STRING
+    RETURN STR$(n)
+ENDFUNC
+
+FUNC LocalFromField$(m AS MAP) AS STRING
+    DIM r AS INTEGER = m{"id"}
+    RETURN STR$(r)
+ENDFUNC
+
+FUNC LocalLongFromField$(m AS MAP) AS STRING
+    DIM r AS LONG = m{"id"}
+    RETURN STR$(r)
+ENDFUNC
+
+FUNC LocalFromParse$(text$) AS STRING
+    DIM m AS MAP = JSON.PARSE(text$)
+    DIM r AS INT64 = m{"id"}
+    RETURN STR$(r)
+ENDFUNC
+
+FUNC LocalFromAwait$() AS STRING
+    DIM t AS VARIANT = Big()
+    DIM r AS INTEGER = AWAIT t
+    RETURN STR$(r)
+ENDFUNC
+
+FUNC LocalFromChannel$() AS STRING
+    DIM ch AS DOUBLE = CHAN.OPEN(2)
+    CHAN.SEND ch, 9007199254740993
+    DIM r AS INTEGER = CHAN.RECV(ch)
+    RETURN STR$(r)
+ENDFUNC
+
+SUB CheckLocalsInSub()
+    DIM m AS MAP = JSON.PARSE("{""id"": 9007199254740993}")
+    DIM r AS INTEGER = m{"id"}
+    Check "inside a SUB, DIM r AS INTEGER = m{id} holds 9007199254740993", STR$(r) = "9007199254740993"
+    DIM rl AS LONG = m{"id"}
+    Check "inside a SUB, DIM r AS LONG = m{id} holds 9007199254740993", STR$(rl) = "9007199254740993"
+    DIM built AS MAP = {}
+    built{"id"} = 9223372036854775807
+    DIM r64 AS INT64 = built{"id"}
+    Check "inside a SUB, DIM r AS INT64 = built map field holds 9223372036854775807", STR$(r64) = "9223372036854775807"
+    DIM ch AS DOUBLE = CHAN.OPEN(2)
+    CHAN.SEND ch, -9007199254740993
+    DIM rc AS INTEGER = CHAN.RECV(ch)
+    Check "inside a SUB, DIM r AS INTEGER = CHAN.RECV holds -9007199254740993", STR$(rc) = "-9007199254740993"
+    DIM t AS VARIANT = Big()
+    DIM ra AS INTEGER = AWAIT t
+    Check "inside a SUB, DIM r AS INTEGER = AWAIT t holds 9007199254740993", STR$(ra) = "9007199254740993"
+ENDSUB
+
+' ---- 1. a JSON.PARSE map field ----
+
+DIM m AS MAP = JSON.PARSE("{""id"": 9007199254740993, ""neg"": -9007199254740993, ""top"": 9223372036854775807, ""bottom"": -9223372036854775808, ""small"": 42, ""zero"": 0, ""one"": 1, ""d"": 2.5, ""yes"": true, ""txt"": ""12"", ""inner"": {""id"": 9007199254740993}}")
+
+DIM f1 AS INTEGER = m{"id"}
+Check "DIM r AS INTEGER = m{id} holds 9007199254740993", STR$(f1) = "9007199254740993"
+Check "DIM r AS INTEGER = m{id} minus 9007199254740992 is 1", f1 - 9007199254740992 = 1
+Check "DIM r AS INTEGER = m{id} equals 9007199254740993", f1 = 9007199254740993
+
+DIM f2 AS INTEGER = m{"neg"}
+Check "DIM r AS INTEGER = m{neg} holds -9007199254740993", STR$(f2) = "-9007199254740993"
+Check "DIM r AS INTEGER = m{neg} plus 9007199254740992 is -1", f2 + 9007199254740992 = -1
+
+DIM f3 AS INTEGER = m{"top"}
+Check "DIM r AS INTEGER = m{top} holds 9223372036854775807", STR$(f3) = "9223372036854775807"
+Check "DIM r AS INTEGER = m{top} is positive", f3 > 0
+
+DIM f4 AS INTEGER = m{"bottom"}
+Check "DIM r AS INTEGER = m{bottom} holds -9223372036854775808", STR$(f4) = "-9223372036854775808"
+
+DIM f5 AS INTEGER = m{"small"}
+Check "DIM r AS INTEGER = m{small} holds 42", f5 = 42 AND STR$(f5) = "42"
+
+DIM f6 AS INTEGER = m{"zero"}
+Check "DIM r AS INTEGER = m{zero} holds 0", f6 = 0 AND STR$(f6) = "0"
+
+DIM f7 AS INTEGER = m{"one"}
+Check "DIM r AS INTEGER = m{one} holds 1", f7 = 1
+
+DIM fl AS LONG = m{"id"}
+Check "DIM r AS LONG = m{id} holds 9007199254740993", STR$(fl) = "9007199254740993"
+DIM flTop AS LONG = m{"top"}
+Check "DIM r AS LONG = m{top} holds 9223372036854775807", STR$(flTop) = "9223372036854775807"
+
+DIM f64 AS INT64 = m{"id"}
+Check "DIM r AS INT64 = m{id} holds 9007199254740993", STR$(f64) = "9007199254740993"
+DIM f64Neg AS INT64 = m{"neg"}
+Check "DIM r AS INT64 = m{neg} holds -9007199254740993", STR$(f64Neg) = "-9007199254740993"
+
+' the key and the map in different forms
+DIM key$ = "id"
+DIM fk AS INTEGER = m{key$}
+Check "DIM r AS INTEGER = m{key$} with key$ = id holds 9007199254740993", STR$(fk) = "9007199254740993"
+
+DIM fe AS INTEGER = m{"i" + "d"}
+Check "DIM r AS INTEGER = m{i + d} (key from an expression) holds 9007199254740993", STR$(fe) = "9007199254740993"
+
+DIM keys$[2]
+keys$[0] = "small"
+keys$[1] = "top"
+DIM fa AS INTEGER = m{keys$[1]}
+Check "DIM r AS INTEGER = m{keys$[last]} holds 9223372036854775807", STR$(fa) = "9223372036854775807"
+
+DIM fi AS INTEGER = m{"inner"}{"id"}
+Check "DIM r AS INTEGER = m{inner}{id} (a field of a map field) holds 9007199254740993", STR$(fi) = "9007199254740993"
+
+DIM jsonText$ = "{""id"": 9007199254740993}"
+DIM mv AS MAP = JSON.PARSE(jsonText$)
+DIM fv AS INTEGER = mv{"id"}
+Check "JSON text from a variable: DIM r AS INTEGER = m{id} holds 9007199254740993", STR$(fv) = "9007199254740993"
+
+DIM digits$ = "9007199254740993"
+DIM mx AS MAP = JSON.PARSE("{""id"": " + digits$ + "}")
+DIM fx AS INTEGER = mx{"id"}
+Check "JSON text from an expression: DIM r AS INTEGER = m{id} holds 9007199254740993", STR$(fx) = "9007199254740993"
+
+DIM mf AS MAP = JSON.PARSE(IdJson$("-9007199254740993"))
+DIM ff AS INTEGER = mf{"id"}
+Check "JSON text from a function's answer: DIM r AS INTEGER = m{id} holds -9007199254740993", STR$(ff) = "-9007199254740993"
+
+DIM mr AS MAP = ParsedIds()
+DIM fr AS INTEGER = mr{"id"}
+Check "a parsed map answered by a FUNC: DIM r AS INTEGER = m{id} holds 9007199254740993", STR$(fr) = "9007199254740993"
+
+DIM texts$[2]
+texts$[0] = "{""id"": 1}"
+texts$[1] = "{""id"": 9223372036854775807}"
+DIM mc AS MAP = JSON.PARSE(texts$[1])
+DIM fc AS INTEGER = mc{"id"}
+Check "JSON text from an array cell: DIM r AS INTEGER = m{id} holds 9223372036854775807", STR$(fc) = "9223372036854775807"
+
+' ---- 2. a field of a map built in the program ----
+
+DIM n AS MAP = {}
+n{"id"} = 9007199254740993
+n{"neg"} = -9007199254740993
+n{"top"} = 9223372036854775807
+n{"bottom"} = -9223372036854775807 - 1
+n{"small"} = 42
+
+DIM b1 AS INTEGER = n{"id"}
+Check "built map: DIM r AS INTEGER = n{id} holds 9007199254740993", STR$(b1) = "9007199254740993"
+DIM b2 AS INTEGER = n{"neg"}
+Check "built map: DIM r AS INTEGER = n{neg} holds -9007199254740993", STR$(b2) = "-9007199254740993"
+DIM b3 AS INTEGER = n{"top"}
+Check "built map: DIM r AS INTEGER = n{top} holds 9223372036854775807", STR$(b3) = "9223372036854775807"
+DIM b4 AS INTEGER = n{"bottom"}
+Check "built map: DIM r AS INTEGER = n{bottom} holds -9223372036854775808", STR$(b4) = "-9223372036854775808"
+DIM b5 AS INTEGER = n{"small"}
+Check "built map: DIM r AS INTEGER = n{small} holds 42", b5 = 42
+DIM bl AS LONG = n{"id"}
+Check "built map: DIM r AS LONG = n{id} holds 9007199254740993", STR$(bl) = "9007199254740993"
+DIM b64 AS INT64 = n{"top"}
+Check "built map: DIM r AS INT64 = n{top} holds 9223372036854775807", STR$(b64) = "9223372036854775807"
+
+DIM bigValue AS INTEGER = 9007199254740993
+DIM nv AS MAP = {}
+nv{"id"} = bigValue
+nv{"sum"} = bigValue + 2
+DIM bv AS INTEGER = nv{"id"}
+Check "built map fed from a variable: DIM r AS INTEGER = n{id} holds 9007199254740993", STR$(bv) = "9007199254740993"
+DIM bs AS INTEGER = nv{"sum"}
+Check "built map fed from an expression: DIM r AS INTEGER = n{sum} holds 9007199254740995", STR$(bs) = "9007199254740995"
+
+' ---- 3. CHAN.RECV ----
+
+DIM ch AS DOUBLE = CHAN.OPEN(8)
+CHAN.SEND ch, 9007199254740993
+CHAN.SEND ch, -9007199254740993
+CHAN.SEND ch, 9223372036854775807
+CHAN.SEND ch, 42
+CHAN.SEND ch, bigValue
+CHAN.SEND ch, m{"id"}
+
+DIM c1 AS INTEGER = CHAN.RECV(ch)
+Check "channel: DIM r AS INTEGER = CHAN.RECV(ch) holds 9007199254740993", STR$(c1) = "9007199254740993"
+DIM c2 AS INTEGER = CHAN.RECV(ch)
+Check "channel: DIM r AS INTEGER = CHAN.RECV(ch) holds -9007199254740993", STR$(c2) = "-9007199254740993"
+DIM c3 AS LONG = CHAN.RECV(ch)
+Check "channel: DIM r AS LONG = CHAN.RECV(ch) holds 9223372036854775807", STR$(c3) = "9223372036854775807"
+DIM c4 AS INT64 = CHAN.RECV(ch)
+Check "channel: DIM r AS INT64 = CHAN.RECV(ch) holds 42", c4 = 42
+DIM c5 AS INTEGER = CHAN.RECV(ch)
+Check "channel, sent from a variable: DIM r AS INTEGER = CHAN.RECV(ch) holds 9007199254740993", STR$(c5) = "9007199254740993"
+DIM c6 AS INTEGER = CHAN.RECV(ch)
+Check "channel, sent from a map field: DIM r AS INTEGER = CHAN.RECV(ch) holds 9007199254740993", STR$(c6) = "9007199254740993"
+
+' ---- 4. AWAIT of an ASYNC FUNC ... AS INTEGER ----
+
+DIM t1 AS VARIANT = Big()
+DIM a1 AS INTEGER = AWAIT t1
+Check "await: DIM r AS INTEGER = AWAIT t holds 9007199254740993", STR$(a1) = "9007199254740993"
+
+DIM t2 AS VARIANT = Echo(-9007199254740993)
+DIM a2 AS INTEGER = AWAIT t2
+Check "await: DIM r AS INTEGER = AWAIT Echo(-9007199254740993) holds -9007199254740993", STR$(a2) = "-9007199254740993"
+
+DIM t3 AS VARIANT = Echo(9223372036854775807)
+DIM a3 AS LONG = AWAIT t3
+Check "await: DIM r AS LONG = AWAIT Echo(9223372036854775807) holds 9223372036854775807", STR$(a3) = "9223372036854775807"
+
+DIM t4 AS VARIANT = Echo(bigValue)
+DIM a4 AS INT64 = AWAIT t4
+Check "await: DIM r AS INT64 = AWAIT Echo(bigValue) holds 9007199254740993", STR$(a4) = "9007199254740993"
+
+DIM a5 AS INTEGER = AWAIT Echo(42)
+Check "await: DIM r AS INTEGER = AWAIT Echo(42) inline holds 42", a5 = 42
+
+DIM a6 AS INTEGER = AWAIT Echo(n{"id"})
+Check "await: DIM r AS INTEGER = AWAIT Echo(n{id}) inline holds 9007199254740993", STR$(a6) = "9007199254740993"
+
+' ---- 5. locals inside a SUB and a FUNC ----
+
+CheckLocalsInSub()
+Check "inside a FUNC, DIM r AS INTEGER = m{id} holds 9007199254740993", LocalFromField$(m) = "9007199254740993"
+Check "inside a FUNC, DIM r AS LONG = m{id} holds 9007199254740993", LocalLongFromField$(m) = "9007199254740993"
+Check "inside a FUNC, DIM r AS INT64 = m{id} of a map parsed there holds 9223372036854775807", LocalFromParse$(IdJson$("9223372036854775807")) = "9223372036854775807"
+Check "inside a FUNC, DIM r AS INTEGER = AWAIT t holds 9007199254740993", LocalFromAwait$() = "9007199254740993"
+Check "inside a FUNC, DIM r AS INTEGER = CHAN.RECV holds 9007199254740993", LocalFromChannel$() = "9007199254740993"
+
+' ---- 6. a DOUBLE, a truth value and a text are unchanged ----
+
+DIM k1 AS INTEGER = m{"d"}
+Check "DIM r AS INTEGER = m{d} with 2.5 gives 2", k1 = 2
+DIM k2 AS INTEGER = m{"yes"}
+Check "DIM r AS INTEGER = m{yes} with true gives 1", k2 = 1
+DIM k3 AS INTEGER = m{"txt"}
+Check "DIM r AS INTEGER = m{txt} with the text 12 gives 0", k3 = 0
+
+DIM nk AS MAP = {}
+nk{"d"} = 2.5
+nk{"yes"} = TRUE
+nk{"txt"} = "12"
+DIM k4 AS INTEGER = nk{"d"}
+Check "built map: DIM r AS INTEGER = n{d} with 2.5 gives 2", k4 = 2
+DIM k5 AS LONG = nk{"yes"}
+Check "built map: DIM r AS LONG = n{yes} with TRUE gives 1", k5 = 1
+DIM k6 AS INT64 = nk{"txt"}
+Check "built map: DIM r AS INT64 = n{txt} with the text 12 gives 0", k6 = 0
+
+DIM chk AS DOUBLE = CHAN.OPEN(4)
+CHAN.SEND chk, 2.5
+CHAN.SEND chk, TRUE
+DIM k7 AS INTEGER = CHAN.RECV(chk)
+Check "channel: DIM r AS INTEGER = CHAN.RECV(ch) with 2.5 gives 2", k7 = 2
+DIM k8 AS INTEGER = CHAN.RECV(chk)
+Check "channel: DIM r AS INTEGER = CHAN.RECV(ch) with TRUE gives 1", k8 = 1
+
+' ---- 7. other declared kinds keep their present conversion ----
+
+DIM o1 AS DOUBLE = m{"d"}
+Check "DIM r AS DOUBLE = m{d} holds 2.5", o1 = 2.5
+DIM o2 AS DOUBLE = m{"small"}
+Check "DIM r AS DOUBLE = m{small} holds 42", o2 = 42
+DIM o3 AS BOOLEAN = m{"yes"}
+Check "DIM r AS BOOLEAN = m{yes} holds TRUE", o3 = TRUE
+DIM o4 AS INT32 = m{"small"}
+Check "DIM r AS INT32 = m{small} holds 42", o4 = 42
+DIM o5 AS INT16 = m{"small"}
+Check "DIM r AS INT16 = m{small} holds 42", o5 = 42
+DIM o6 AS BYTE = m{"small"}
+Check "DIM r AS BYTE = m{small} holds 42", o6 = 42
+DIM o7 AS INT32 = m{"zero"}
+Check "DIM r AS INT32 = m{zero} holds 0", o7 = 0
+
+' ---- 8. what is already exact compiled stays so ----
+
+Check "STR$(m{id}) is 9007199254740993", STR$(m{"id"}) = "9007199254740993"
+Check "STR$(m{top}) is 9223372036854775807", STR$(m{"top"}) = "9223372036854775807"
+
+DIM t5 AS VARIANT = Big()
+DIM v1 AS VARIANT = AWAIT t5
+Check "DIM v AS VARIANT = AWAIT t holds 9007199254740993", STR$(v1) = "9007199254740993"
+
+Check "a FUNC AS INTEGER that does RETURN m{id} answers 9007199254740993", STR$(ReturnsField(m)) = "9007199254740993"
+Check "a FUNC AS INTEGER that does RETURN n{id} of a built map answers 9007199254740993", STR$(ReturnsField(n)) = "9007199254740993"
+Check "m{id} passed to a parameter AS INTEGER arrives as 9007199254740993", ParamText$(m{"id"}) = "9007199254740993"
+Check "m{top} passed to a parameter AS INTEGER arrives as 9223372036854775807", ParamText$(m{"top"}) = "9223372036854775807"
+
+PRINT "field: "; m{"id"}
+DIM t6 AS VARIANT = Big()
+PRINT "await: "; AWAIT t6
+DIM chp AS DOUBLE = CHAN.OPEN(2)
+CHAN.SEND chp, 9007199254740993
+PRINT "channel: "; CHAN.RECV(chp)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

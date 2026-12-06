@@ -1,0 +1,153 @@
+' x = APPEND(x, v) on an array no one else holds grows it in place, so
+' 20000 appends in a top-level loop take milliseconds, not seconds. An
+' array another name, a cell, a map or a capture also holds keeps what it
+' had.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+DIM n AS INTEGER = 20000
+DIM limit AS DOUBLE = 1000
+DIM i AS INTEGER = 0
+DIM t0 AS DOUBLE = 0
+DIM ms AS DOUBLE = 0
+
+DIM nums AS ARRAY = []
+t0 = TICK()
+FOR i = 1 TO n
+    nums = APPEND(nums, i)
+NEXT i
+ms = TICK() - t0
+Check(LEN(nums) = n ANDALSO nums[0] = 1 ANDALSO nums[n - 1] = n, "numbers appended in order")
+Check(ms < limit, "20000 numbers into a global AS ARRAY: " + STR$(ms) + " ms")
+
+DIM anyv AS VARIANT = []
+t0 = TICK()
+FOR i = 1 TO n
+    anyv = APPEND(anyv, i * 2)
+NEXT i
+ms = TICK() - t0
+Check(LEN(anyv) = n ANDALSO anyv[n - 1] = 2 * n, "numbers into a VARIANT")
+Check(ms < limit, "20000 numbers into a global AS VARIANT: " + STR$(ms) + " ms")
+
+DIM rows AS ARRAY = []
+t0 = TICK()
+FOR i = 1 TO n
+    rows = APPEND(rows, {"id": i, "name": "r" + STR$(i)})
+NEXT i
+ms = TICK() - t0
+Check(LEN(rows) = n ANDALSO rows[n - 1]{"id"} = n ANDALSO rows[0]{"name"} = "r1", "maps appended in order")
+Check(ms < limit, "20000 maps into a global: " + STR$(ms) + " ms")
+
+FUNC Grow(cnt AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM j AS INTEGER
+    FOR j = 1 TO cnt
+        out = APPEND(out, j)
+    NEXT j
+    RETURN out
+ENDFUNC
+t0 = TICK()
+DIM grown AS ARRAY = Grow(n)
+ms = TICK() - t0
+Check(LEN(grown) = n ANDALSO grown[n - 1] = n, "a FUNC's local grows")
+Check(ms < limit, "20000 numbers into a FUNC local: " + STR$(ms) + " ms")
+
+FUNC GrowStatic(cnt AS INTEGER) AS ARRAY
+    STATIC DIM kept AS ARRAY = []
+    DIM j AS INTEGER
+    FOR j = 1 TO cnt
+        kept = APPEND(kept, j)
+    NEXT j
+    RETURN kept
+ENDFUNC
+t0 = TICK()
+DIM first AS ARRAY = GrowStatic(n)
+ms = TICK() - t0
+Check(LEN(first) = n, "a STATIC grows")
+Check(ms < limit, "20000 numbers into a STATIC: " + STR$(ms) + " ms")
+DIM second AS ARRAY = GrowStatic(2)
+Check(LEN(first) = n ANDALSO LEN(second) = n + 2, "the array a FUNC handed back keeps its length while its STATIC grows")
+
+' Code compiled while the program runs calls the builtin by its slot.
+IF OS.FEATURE("INTERPRETER") THEN
+    DIM nl$ AS STRING = CHR$(10)
+    t0 = TICK()
+    EXECUTE "DIM ex AS ARRAY = []" + nl$ + "DIM exk AS ARRAY = []" + nl$ + "DIM k AS INTEGER" + nl$ + "FOR k = 1 TO 20000" + nl$ + "ex = APPEND(ex, k)" + nl$ + "IF k = 10 THEN exk = ex" + nl$ + "NEXT k" + nl$ + "ex_len = LEN(ex)" + nl$ + "exk_len = LEN(exk)"
+    ms = TICK() - t0
+    Check(JDB.GLOBAL_GET("ex_len") = n ANDALSO JDB.GLOBAL_GET("exk_len") = 10, "EXECUTE grows its own global and keeps a second name's length")
+    Check(ms < limit, "20000 numbers under EXECUTE: " + STR$(ms) + " ms")
+ENDIF
+
+DIM pairs AS ARRAY = []
+FOR i = 1 TO 3
+    pairs = APPEND(pairs, [i, i * 10])
+NEXT i
+Check(LEN(pairs) = 6 ANDALSO pairs[5] = 30, "an appended array adds its cells")
+
+' Every holder besides the variable keeps the array as it was.
+DIM a AS ARRAY = [1, 2]
+DIM b AS ARRAY = a
+FOR i = 1 TO 3
+    a = APPEND(a, i)
+NEXT i
+Check(LEN(a) = 5 ANDALSO LEN(b) = 2, "a second name keeps its length")
+
+DIM c AS ARRAY = [1]
+DIM box AS ARRAY = [c]
+FOR i = 1 TO 3
+    c = APPEND(c, i)
+NEXT i
+Check(LEN(c) = 4 ANDALSO LEN(box[0]) = 1, "a cell keeps its length")
+
+DIM d AS ARRAY = [1]
+DIM m AS MAP
+m{"d"} = d
+FOR i = 1 TO 3
+    d = APPEND(d, i)
+NEXT i
+Check(LEN(d) = 4 ANDALSO LEN(m{"d"}) = 1, "a map value keeps its length")
+
+FUNC Counter(items AS ARRAY) AS VARIANT
+    RETURN LAMBDA USE(items) k -> LEN(items) + k
+ENDFUNC
+DIM held AS ARRAY = [1, 2, 3]
+DIM cnt AS VARIANT = Counter(held)
+FOR i = 1 TO 3
+    held = APPEND(held, i)
+NEXT i
+Check(LEN(held) = 6 ANDALSO cnt(0) = 3, "a capture keeps its length")
+
+DIM f AS ARRAY = [1]
+DIM g AS ARRAY = []
+FOR i = 1 TO 3
+    g = APPEND(f, i)
+NEXT i
+Check(LEN(f) = 1 ANDALSO LEN(g) = 2, "appending to another array leaves it alone")
+
+DIM h AS ARRAY = [1, 2]
+h = APPEND(h, h)
+Check(LEN(h) = 4 ANDALSO h[3] = 2, "an array appended to itself")
+
+DIM seen AS INTEGER = 0
+DIM w AS ARRAY = [1, 2, 3]
+DIM x AS VARIANT
+FOR EACH x IN w
+    w = APPEND(w, x)
+    seen = seen + 1
+NEXT x
+Check(seen = 3 ANDALSO LEN(w) = 6, "FOR EACH walks the array it started with")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

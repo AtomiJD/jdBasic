@@ -83,3 +83,19 @@ patterns build non-ASCII characters from codepoints (`[char]0x2014`) rather
 than spelling them out, because Windows PowerShell 5.1 decodes a literal
 against the console codepage and would mis-read them. Keep it that way when
 editing.
+
+## Rounds and feature branches
+
+`check_commit.ps1`, `check_memory.ps1` and `review_commit.ps1` leave their
+results where a later commit finds them: `.claude/.tests_ok`,
+`.claude/.memcheck_ok` and one cached verdict per diff in `.claude/.reviews/`.
+`tools/precommit.sh` runs all three side by side on what is staged (the two
+hooks as the commit would run them, the gate through `tools/verify.sh`), so
+the commit itself does not wait; for the next ticket of a round only the
+review is new.
+
+On a branch named `feat/<name>` the memory check, the review and the
+fresh-gate rule are skipped; the cheap checks stay. A `git merge` of a
+`feat/` branch has to carry `--no-commit`; `tools/precommit.sh` and the
+commit of the merge then run the full checks over the whole branch.
+`commit_files.ps1` holds the branch test (`Test-FeatureBranch`).

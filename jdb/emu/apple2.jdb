@@ -568,14 +568,6 @@ SUB hook_tape_read()
 ENDSUB
 
 EXPORT SUB INSTALL_TAPE_HOOKS()
-    ' PC hooks rely on a stored funcref + indirect call (hk()), which
-    ' the native compiler can't lower yet. Skip in native EXEs so
-    ' boots don't crash on the first $FECD touch; cassette LOAD/SAVE
-    ' is then interp-only, the rest of the emulator works fine.
-    IF OS.FEATURE("NATIVEC") THEN
-        PRINT "[apple2] tape hooks unavailable in native build — skipping"
-        RETURN
-    ENDIF
     CPU6502.SET_PC_HOOK($FECD, hook_tape_write@)
     CPU6502.SET_PC_HOOK($FEFD, hook_tape_read@)
 ENDSUB

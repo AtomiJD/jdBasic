@@ -1,0 +1,168 @@
+' A date or a number held with its kind (a FUNC AS VARIANT answer, a map
+' field) stored into a text variable that owns its text, or into a text
+' member of a TYPE, becomes its text without leaving the rendered text
+' behind: 20000 stores leave the heap where 500 left it. A text variable
+' that holds NONE from an absent map key keeps answering NONE to TYPEOF
+' however many other absent reads were stored meanwhile.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+CONST WARMUP_CALLS = 500
+CONST MEASURED_CALLS = 20000
+CONST HEAP_LIMIT = 32768
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+TYPE Rec
+    s$ AS STRING
+ENDTYPE
+
+DIM due AS DATE = CVDATE("2024-01-15 13:45:00")
+DIM dueText AS STRING = "2024-01-15 13:45:00"
+DIM fields AS MAP = {"d": due, "n": 42, "t": "text"}
+DIM topText$ = ""
+
+FUNC DueV() AS VARIANT
+    RETURN CVDATE("2024-01-15 13:45:00")
+ENDFUNC
+
+FUNC NumV() AS VARIANT
+    RETURN 42
+ENDFUNC
+
+FUNC LocalDate$() AS STRING
+    DIM z$ = ""
+    z$ = DueV()
+    RETURN z$
+ENDFUNC
+
+FUNC MemberFromMap$() AS STRING
+    DIM r AS Rec
+    r.s$ = fields{"d"}
+    RETURN r.s$
+ENDFUNC
+
+FUNC MemberFromFunc$() AS STRING
+    DIM r AS Rec
+    r.s$ = DueV()
+    RETURN r.s$
+ENDFUNC
+
+SUB RunForm(form AS INTEGER, calls AS INTEGER)
+    DIM i AS INTEGER
+    DIM z$ = ""
+    DIM r AS Rec
+    SWITCH form
+        CASE 1
+            FOR i = 1 TO calls
+                z$ = DueV()
+            NEXT
+        CASE 2
+            FOR i = 1 TO calls
+                z$ = NumV()
+            NEXT
+        CASE 3
+            FOR i = 1 TO calls
+                r.s$ = fields{"d"}
+            NEXT
+        CASE 4
+            FOR i = 1 TO calls
+                r.s$ = DueV()
+            NEXT
+        CASE 5
+            FOR i = 1 TO calls
+                r.s$ = fields{"n"}
+            NEXT
+        CASE 6
+            FOR i = 1 TO calls
+                r.s$ = fields{"t"}
+            NEXT
+    ENDSWITCH
+ENDSUB
+
+SUB CheckSteady(form AS INTEGER, label$)
+    RunForm(form, WARMUP_CALLS)
+    DIM before AS INTEGER = SYS.HEAP()
+    RunForm(form, MEASURED_CALLS)
+    DIM middle AS INTEGER = SYS.HEAP()
+    RunForm(form, MEASURED_CALLS)
+    DIM after AS INTEGER = SYS.HEAP()
+    ' A table the runtime grows once shows in one round only; a leak in both.
+    DIM grown AS INTEGER = middle - before
+    IF after - middle < grown THEN grown = after - middle
+    IF grown >= HEAP_LIMIT THEN PRINT "  grown by "; grown; " bytes: "; label$
+    Check(grown < HEAP_LIMIT, label$ + " uses no more heap after 20000 stores than after 500")
+ENDSUB
+
+' --- 1. the texts ---
+Check(LocalDate$() = dueText, "a FUNC AS VARIANT date into a local $ is 2024-01-15 13:45:00")
+Check(MemberFromMap$() = dueText, "a map field date into a $ member is 2024-01-15 13:45:00")
+Check(MemberFromFunc$() = dueText, "a FUNC AS VARIANT date into a $ member is 2024-01-15 13:45:00")
+DIM numText$ = ""
+numText$ = NumV()
+Check(STR$(numText$) = "42", "a FUNC AS VARIANT number into a $ variable is 42")
+DIM rec AS Rec
+rec.s$ = fields{"n"}
+Check(STR$(rec.s$) = "42", "a map field number into a $ member is 42")
+rec.s$ = fields{"t"}
+Check(rec.s$ = "text", "a map field text into a $ member is text")
+topText$ = DueV()
+Check(topText$ = dueText, "a FUNC AS VARIANT date into a top-level $ is 2024-01-15 13:45:00")
+
+' --- 2. the heap ---
+Check(SYS.HEAP() > 0, "SYS.HEAP answers a number of bytes")
+CheckSteady(1, "a FUNC AS VARIANT date into a local $")
+CheckSteady(2, "a FUNC AS VARIANT number into a local $")
+CheckSteady(3, "a map field date into a $ member")
+CheckSteady(4, "a FUNC AS VARIANT date into a $ member")
+CheckSteady(5, "a map field number into a $ member")
+CheckSteady(6, "a map field text into a $ member")
+
+DIM k AS INTEGER
+FOR k = 1 TO WARMUP_CALLS
+    topText$ = DueV()
+NEXT
+DIM h0 AS INTEGER = SYS.HEAP()
+FOR k = 1 TO MEASURED_CALLS
+    topText$ = DueV()
+NEXT
+DIM h1 AS INTEGER = SYS.HEAP()
+FOR k = 1 TO MEASURED_CALLS
+    topText$ = DueV()
+NEXT
+DIM h2 AS INTEGER = SYS.HEAP()
+DIM topGrown AS INTEGER = h1 - h0
+IF h2 - h1 < topGrown THEN topGrown = h2 - h1
+Check(topGrown < HEAP_LIMIT, "a FUNC AS VARIANT date into a top-level $ uses no more heap after 20000 stores than after 500")
+
+' --- 3. NONE from an absent key ---
+DIM lookup AS MAP = {"k": "v"}
+
+SUB StoreAbsent()
+    DIM z AS STRING = ""
+    z = lookup{"absent"}
+ENDSUB
+
+DIM missing$ = ""
+missing$ = lookup{"absent"}
+Check(TYPEOF(missing$) = "NONE", "an absent key stored into a $ variable is NONE")
+FOR k = 1 TO 5000
+    StoreAbsent
+NEXT
+Check(TYPEOF(missing$) = "NONE", "it is still NONE after 5000 absent keys stored into other variables")
+DIM spelled$ = ""
+spelled$ = "NO" + LEFT$("NEXX", 2)
+Check(TYPEOF(spelled$) = "STRING", "the text NONE built from two texts is a STRING")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

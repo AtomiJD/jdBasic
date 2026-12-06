@@ -1,0 +1,19 @@
+[Unit]
+Description=shopme shopping lists
+After=network.target
+
+[Service]
+Type=simple
+User=shopme
+Group=shopme
+WorkingDirectory=/opt/shopme
+ExecStart=/opt/shopme/jdBasic /opt/shopme/shopme.jdb
+Restart=on-failure
+RestartSec=3
+# shopme.db is created and kept in WorkingDirectory; back that one file up.
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

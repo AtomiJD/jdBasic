@@ -32,6 +32,14 @@ The chain runs these three itself after you and believes only its own run.
 ## Rules
 
 - Fix the cause, in the code. Do not special-case the inputs of the test.
+- No guessing at run time. Where the code does not know what a value is (a
+  cell, a field, bits that may be a pointer or a number), do not add a test
+  that guesses: no bit ranges, no "looks like a pointer", no lookup table of
+  live objects. The kind travels with the value from where it is made (a
+  tag), or `-c` refuses the program. When that needs a change of how values
+  are represented, or reaches across the interpreter, the runtime and the
+  bridge, it is an architecture decision: make no patch, stop, and say in
+  your last message which decision is needed and why.
 - You may change `src/`, `lib/`, `doc/`, `help.txt` and add to
   `tests/leak/`. You may NOT edit `{{TEST}}`. If you are sure a check in it
   contradicts the reference, leave the test alone, stop, and say which

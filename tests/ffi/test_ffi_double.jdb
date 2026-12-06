@@ -5,7 +5,7 @@
 
 DIM failed AS INTEGER = 0
 
-SUB Check(ok, what$)
+SUB Check(ok AS BOOLEAN, what$)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -25,7 +25,7 @@ Check(cldexp(1.5, 3) = 12, "a double beside an integer")
 Check(ABS(catof("2.5") - 2.5) < 0.000000001, "a string in, a double out")
 
 DIM src AS ARRAY = [1, 2, 3]
-DIM answer = cmemcpy(ZEROS([3]), src, 24)
+DIM answer AS ARRAY = cmemcpy(ZEROS([3]), src, 24)
 Check(LEN(answer) = 3, "the answer carries the result and both buffers")
 DIM dst AS ARRAY = answer[1]
 Check(LEN(dst) = 3 ANDALSO dst[0] = 1 ANDALSO dst[2] = 3, "the function wrote into the ARRAY buffer")
@@ -33,7 +33,7 @@ DIM back AS ARRAY = answer[2]
 Check(back[1] = 2, "the source buffer comes back unchanged")
 Check(TYPEOF(dst) = "ARRAY", "a buffer taken out of the answer prints as an array")
 Check(TYPEOF(cmemcpy(ZEROS([2]), [7, 8], 16)[1]) = "ARRAY", "a buffer read straight off the call")
-DIM again = [0]
+DIM again AS ARRAY = [0]
 again = cmemcpy(ZEROS([2]), [5, 6], 16)
 Check(TYPEOF(again[1]) = "ARRAY", "a buffer read off an assigned answer")
 

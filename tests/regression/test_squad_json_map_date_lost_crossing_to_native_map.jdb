@@ -1,0 +1,171 @@
+' A date written into a map that JSON.PARSE gave stays a date when that map
+' becomes a native map: the answer of a FUNC AS MAP, an AS MAP parameter given
+' a field or the whole map, and a MAP member of a TYPE. PRINT shows its date
+' and time and TYPEOF answers DATE, at any depth and next to every other kind
+' of field. An array of such maps handed to an AS ARRAY parameter keeps doing so.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+TYPE Holder
+    m AS MAP
+ENDTYPE
+
+FUNC MakeDate() AS DATE
+    RETURN CVDATE("2024-01-17")
+ENDFUNC
+
+' Only texts cross into this helper; the caller reads them out of the map.
+SUB CheckDateKey(label$, key$, kind$, shown$, whole$, want$)
+    DIM pair$ = CHR$(34) + key$ + CHR$(34) + ": " + want$
+    Check label$ + ": TYPEOF of field " + key$ + " answers DATE", kind$ = "DATE"
+    IF shown$ <> want$ THEN PRINT "  got ["; shown$; "] want ["; want$; "]"
+    Check label$ + ": STR$ of field " + key$ + " shows " + want$, shown$ = want$
+    IF INSTR(whole$, pair$) < 0 THEN PRINT "  map printed as "; whole$
+    Check label$ + ": PRINT of the map shows " + pair$, INSTR(whole$, pair$) >= 0
+ENDSUB
+
+' r is a native map by the time it gets here.
+SUB CheckRecord(label$, r AS MAP)
+    DIM whole$ = STR$(r)
+    CheckDateKey label$, "when", TYPEOF(r{"when"}), STR$(r{"when"}), whole$, "2024-01-15 00:00:00"
+    CheckDateKey label$, "fromVar", TYPEOF(r{"fromVar"}), STR$(r{"fromVar"}), whole$, "2024-01-15 00:00:00"
+    CheckDateKey label$, "fromExpr", TYPEOF(r{"fromExpr"}), STR$(r{"fromExpr"}), whole$, "2024-01-16 00:00:00"
+    CheckDateKey label$, "fromFunc", TYPEOF(r{"fromFunc"}), STR$(r{"fromFunc"}), whole$, "2024-01-17 00:00:00"
+    CheckDateKey label$, "fromCell", TYPEOF(r{"fromCell"}), STR$(r{"fromCell"}), whole$, "2024-01-18 00:00:00"
+    CheckDateKey label$, "fromField", TYPEOF(r{"fromField"}), STR$(r{"fromField"}), whole$, "2024-01-19 00:00:00"
+    CheckDateKey label$ + ", a map in the map", "deepWhen", TYPEOF(r{"deep"}{"deepWhen"}), STR$(r{"deep"}{"deepWhen"}), whole$, "2024-01-20 00:00:00"
+    CheckDateKey label$ + ", a map in an array in the map", "rowWhen", TYPEOF(r{"rows"}[0]{"rowWhen"}), STR$(r{"rows"}[0]{"rowWhen"}), whole$, "2024-01-21 00:00:00"
+
+    Check label$ + ": the whole number n stays 1", ISNUM(r{"n"}) ANDALSO r{"n"} = 1 ANDALSO STR$(r{"n"}) = "1"
+    Check label$ + ": the text field stays the text " + CHR$(34) + "text" + CHR$(34), TYPEOF(r{"s"}) = "STRING" ANDALSO r{"s"} = "text"
+    Check label$ + ": the whole number i stays 7", ISNUM(r{"i"}) ANDALSO r{"i"} = 7 ANDALSO STR$(r{"i"}) = "7"
+    Check label$ + ": the double x stays 2.5 and is no date", ISNUM(r{"x"}) ANDALSO STR$(r{"x"}) = "2.5" ANDALSO TYPEOF(r{"x"}) <> "DATE"
+    Check label$ + ": the BOOLEAN flag stays TRUE", TYPEOF(r{"flag"}) = "BOOLEAN" ANDALSO r{"flag"} = TRUE
+    Check label$ + ": the NONE field stays NONE", ISNONE(r{"nothing"})
+    Check label$ + ": the array field stays [1, 3]", ISARR(r{"arr"}) ANDALSO LEN(r{"arr"}) = 2 ANDALSO r{"arr"}[1] = 3
+    Check label$ + ": the map field stays a map with x = 5", ISMAP(r{"sub"}) ANDALSO r{"sub"}{"x"} = 5
+ENDSUB
+
+FUNC Pick(doc AS MAP) AS MAP
+    RETURN doc{"rec"}
+ENDFUNC
+
+FUNC PassWhole(doc AS MAP) AS MAP
+    RETURN doc
+ENDFUNC
+
+SUB Show(r AS MAP)
+    CheckRecord "AS MAP parameter given a field", r
+ENDSUB
+
+SUB ShowAll(all AS MAP)
+    Check "whole map as AS MAP parameter: TYPEOF of rec{when} answers DATE", TYPEOF(all{"rec"}{"when"}) = "DATE"
+    IF INSTR(STR$(all), "2024-01-15 00:00:00") < 0 THEN PRINT "  map printed as "; STR$(all)
+    Check "whole map as AS MAP parameter: PRINT shows the nested date 2024-01-15 00:00:00", INSTR(STR$(all), "2024-01-15 00:00:00") >= 0
+    Check "whole map as AS MAP parameter: PRINT shows the date two maps down 2024-01-20 00:00:00", INSTR(STR$(all), "2024-01-20 00:00:00") >= 0
+    Check "whole map as AS MAP parameter: PRINT shows the date in a row of an array 2024-01-21 00:00:00", INSTR(STR$(all), "2024-01-21 00:00:00") >= 0
+    CheckRecord "whole map as AS MAP parameter, its rec field", all{"rec"}
+ENDSUB
+
+SUB ShowRows(list AS ARRAY)
+    Check "array of JSON rows as AS ARRAY parameter: TYPEOF of row key answers DATE", TYPEOF(list[0]{"when"}) = "DATE"
+    Check "array of JSON rows as AS ARRAY parameter: STR$ of row key shows 2024-01-15 00:00:00", STR$(list[0]{"when"}) = "2024-01-15 00:00:00"
+    IF INSTR(STR$(list), "2024-01-15 00:00:00") < 0 THEN PRINT "  array printed as "; STR$(list)
+    Check "array of JSON rows as AS ARRAY parameter: PRINT shows the date", INSTR(STR$(list), "2024-01-15 00:00:00") >= 0
+ENDSUB
+
+SUB ShowOnly(one AS MAP)
+    Check "a map holding only one date key, as AS MAP parameter: TYPEOF answers DATE", TYPEOF(one{"only"}) = "DATE"
+    IF INSTR(STR$(one), "2024-01-15 00:00:00") < 0 THEN PRINT "  map printed as "; STR$(one)
+    Check "a map holding only one date key, as AS MAP parameter: PRINT shows the date", INSTR(STR$(one), "2024-01-15 00:00:00") >= 0
+ENDSUB
+
+DIM jsonText$ = "{""rec"": {""n"": 1, ""when"": 0, ""s"": ""text"", ""i"": 7, ""x"": 2.5, ""flag"": true, ""nothing"": null, ""arr"": [1, 3], ""sub"": {""x"": 5}, ""deep"": {""deepWhen"": 0}, ""rows"": [{""rowWhen"": 0}]}, ""top"": 1}"
+
+DIM d AS DATE = CVDATE("2024-01-15")
+DIM dates AS ARRAY = [CVDATE("2024-01-10"), CVDATE("2024-01-18")]
+DIM plain AS MAP
+plain{"when"} = CVDATE("2024-01-19")
+
+DIM doc AS MAP = JSON.PARSE(jsonText$)
+doc{"rec"}{"when"} = CVDATE("2024-01-15")
+doc{"rec"}{"fromVar"} = d
+doc{"rec"}{"fromExpr"} = d + 86400
+doc{"rec"}{"fromFunc"} = MakeDate()
+doc{"rec"}{"fromCell"} = dates[1]
+doc{"rec"}{"fromField"} = plain{"when"}
+doc{"rec"}{"deep"}{"deepWhen"} = CVDATE("2024-01-20")
+doc{"rec"}{"rows"}[0]{"rowWhen"} = CVDATE("2024-01-21")
+
+' ---- 1: the answer of a FUNC AS MAP ----
+DIM picked AS MAP = Pick(doc)
+CheckRecord "FUNC AS MAP answer in DIM r AS MAP", picked
+Check "FUNC AS MAP answer used in an expression: PRINT shows the date", INSTR(STR$(Pick(doc)), "2024-01-15 00:00:00") >= 0
+DIM wholeBack AS MAP = PassWhole(doc)
+CheckRecord "FUNC AS MAP answering the whole map, its rec field", wholeBack{"rec"}
+
+' ---- 2: an AS MAP parameter given a field ----
+Show doc{"rec"}
+
+' ---- 3: a MAP member of a TYPE ----
+DIM b AS Holder
+b.m = doc{"rec"}
+CheckRecord "MAP member of a TYPE", b.m
+
+' ---- 4: the whole parsed map handed to an AS MAP parameter ----
+ShowAll doc
+
+' ---- the first key of an empty JSON map ----
+DIM onlyDoc AS MAP = JSON.PARSE("{}")
+onlyDoc{"only"} = d
+ShowOnly onlyDoc
+DIM onlyBack AS MAP = PassWhole(onlyDoc)
+Check "a map holding only one date key, as FUNC AS MAP answer: TYPEOF answers DATE", TYPEOF(onlyBack{"only"}) = "DATE"
+Check "a map holding only one date key, as FUNC AS MAP answer: PRINT shows the date", INSTR(STR$(onlyBack), "2024-01-15 00:00:00") >= 0
+
+' ---- the same, built and handed over inside a FUNC ----
+FUNC BuildInside() AS MAP
+    DIM here AS DATE = CVDATE("2024-01-15")
+    DIM local AS MAP = JSON.PARSE("{""rec"": {""n"": 1, ""when"": 0}}")
+    local{"rec"}{"when"} = here
+    DIM fromLocal AS MAP = Pick(local)
+    Check "inside a FUNC, FUNC AS MAP answer: TYPEOF of when answers DATE", TYPEOF(fromLocal{"when"}) = "DATE"
+    Check "inside a FUNC, FUNC AS MAP answer: PRINT shows the date", INSTR(STR$(fromLocal), "2024-01-15 00:00:00") >= 0
+    DIM inner AS Holder
+    inner.m = local{"rec"}
+    Check "inside a FUNC, MAP member of a TYPE: PRINT shows the date", INSTR(STR$(inner.m), "2024-01-15 00:00:00") >= 0
+    RETURN local{"rec"}
+ENDFUNC
+
+DIM built AS MAP = BuildInside()
+Check "a FUNC AS MAP answering a field of its own JSON map: TYPEOF of when answers DATE", TYPEOF(built{"when"}) = "DATE"
+Check "a FUNC AS MAP answering a field of its own JSON map: PRINT shows the date", INSTR(STR$(built), "2024-01-15 00:00:00") >= 0
+
+' ---- 5: an array of JSON rows to an AS ARRAY parameter, already correct ----
+DIM list AS ARRAY = JSON.PARSE("[{""n"": 1, ""when"": 0}]")
+list[0]{"when"} = CVDATE("2024-01-15")
+ShowRows list
+
+' ---- control: a native map literal in place of JSON.PARSE ----
+DIM native AS MAP = {"rec": {"n": 1, "when": CVDATE("2024-01-15")}}
+DIM nativePicked AS MAP = Pick(native)
+Check "native map literal, FUNC AS MAP answer: TYPEOF of when answers DATE", TYPEOF(nativePicked{"when"}) = "DATE"
+Check "native map literal, FUNC AS MAP answer: PRINT shows the date", INSTR(STR$(nativePicked), "2024-01-15 00:00:00") >= 0
+DIM nb AS Holder
+nb.m = native{"rec"}
+Check "native map literal, MAP member of a TYPE: PRINT shows the date", INSTR(STR$(nb.m), "2024-01-15 00:00:00") >= 0
+ShowOnly({"only": CVDATE("2024-01-15")})
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

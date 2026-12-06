@@ -338,8 +338,8 @@ EXPORT FUNC CYCLE(g AS MAP) AS ARRAY
             IF LEN(hit) > 0 THEN RETURN hit
         ENDIF
     NEXT i
-    DIM none AS ARRAY = []
-    RETURN none
+    DIM no_loop AS ARRAY = []
+    RETURN no_loop
 ENDFUNC
 
 ' Whether the graph is directed and has no cycle.
@@ -400,7 +400,7 @@ ENDFUNC
 ' The same, with a guess of what is left to pay. The guess is called
 ' with the node and the target and must never ask for more than the
 ' real remainder.
-EXPORT FUNC ASTAR(g AS MAP, a$, b$, guess) AS MAP
+EXPORT FUNC ASTAR(g AS MAP, a$, b$, guess AS VARIANT) AS MAP
     DIM plan AS MAP = Routes(g, a$, b$, guess, TRUE)
     RETURN Walked(plan, a$, b$)
 ENDFUNC
@@ -603,8 +603,8 @@ FUNC Loops(g AS MAP, here$, came$, colour AS MAP, parent AS MAP) AS ARRAY
         ENDIF
     NEXT i
     colour{here$} = 2
-    DIM none AS ARRAY = []
-    RETURN none
+    DIM no_ring AS ARRAY = []
+    RETURN no_ring
 ENDFUNC
 
 ' The nodes from the one the cycle closes on down to the one that found
@@ -629,7 +629,7 @@ ENDFUNC
 
 ' Dijkstra, or A star when a guess is given. Stops as soon as the
 ' target is settled.
-FUNC Routes(g AS MAP, from$, target$, guess, guided AS BOOLEAN) AS MAP
+FUNC Routes(g AS MAP, from$, target$, guess AS VARIANT, guided AS BOOLEAN) AS MAP
     DIM cost AS MAP
     DIM prev AS MAP
     DIM settled AS MAP

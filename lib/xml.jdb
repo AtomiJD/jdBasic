@@ -1216,8 +1216,8 @@ EXPORT SUB SETTEXT(doc AS MAP, id AS DOUBLE, content$)
         ups[old[i]] = -1
     NEXT i
     doc{"parent"} = ups
-    DIM nothing AS ARRAY = []
-    doc{"children"} = WithCell(all_kids, id, nothing)
+    DIM no_kids AS ARRAY = []
+    doc{"children"} = WithCell(all_kids, id, no_kids)
     IF content$ <> "" THEN
         DIM leaf AS DOUBLE = Attach(doc,K_TEXT, "", id, content$)
     ENDIF

@@ -1,0 +1,65 @@
+' A parameter declared AS ARRAY or AS MAP that is handed a value known only
+' when the line runs (a map field, a JSON field) holding a number or a text:
+' the compiled program raises a Type mismatch that TRY catches, before the
+' body runs, and never reads the number as a container. An array, a map
+' and NONE pass. The interpreter does not check container parameters yet
+' (trakr #1180), so there only the passing forms are checked.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM body_runs AS INTEGER = 0
+
+SUB Check(what AS STRING, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC CellTotal(actual AS ARRAY) AS INTEGER
+    body_runs = body_runs + 1
+    RETURN LEN(actual)
+ENDFUNC
+
+FUNC KeyTotal(mm AS MAP) AS INTEGER
+    body_runs = body_runs + 1
+    RETURN LEN(MAP.KEYS(mm))
+ENDFUNC
+
+DIM m AS MAP = {"n": 5, "s": "text", "a": [1, 2, 3], "o": {"k": 1, "l": 2}}
+DIM j AS VARIANT = JSON.PARSE("{" + CHR$(34) + "n" + CHR$(34) + ": 7, " + CHR$(34) + "a" + CHR$(34) + ": [4, 5]}")
+DIM compiled AS BOOLEAN = NOT OS.FEATURE("INTERPRETER")
+
+Check("an array from a map field passes", CellTotal(m{"a"}) = 3)
+Check("a map from a map field passes", KeyTotal(m{"o"}) = 2)
+Check("an array from a JSON field passes", CellTotal(j{"a"}) = 2)
+
+SUB Refused(what AS STRING, which AS INTEGER)
+    DIM msg AS STRING = ""
+    DIM runs_before AS INTEGER = body_runs
+    TRY
+        IF which = 1 THEN PRINT CellTotal(m{"n"})
+        IF which = 2 THEN PRINT CellTotal(m{"s"})
+        IF which = 3 THEN PRINT KeyTotal(m{"n"})
+        IF which = 4 THEN PRINT CellTotal(j{"n"})
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    Check(what + ": raises a Type mismatch", STARTSWITH(msg, "Type mismatch"))
+    Check(what + ": the body does not run", body_runs = runs_before)
+ENDSUB
+
+IF compiled THEN
+    Refused("a number from a map field for AS ARRAY", 1)
+    Refused("a text from a map field for AS ARRAY", 2)
+    Refused("a number from a map field for AS MAP", 3)
+    Refused("a number from a JSON field for AS ARRAY", 4)
+ELSE
+    PRINT "interpreter-only: container parameters are not checked yet"
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

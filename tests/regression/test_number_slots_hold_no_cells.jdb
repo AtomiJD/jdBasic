@@ -1,0 +1,107 @@
+' A number is a number wherever it sits: in a DOUBLE variable or a VARIANT
+' parameter, a position or a key written on it or a gather on it raises the
+' interpreter's error and its LEN is 0, however small the number is.
+' A row reached by a nested write through a VARIANT keeps being a row.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+SUB PokeFirst(p AS VARIANT)
+    p[0] = 8
+ENDSUB
+
+FUNC PickFirst(p AS VARIANT) AS VARIANT
+    RETURN p[[0]]
+ENDFUNC
+
+FUNC Label(flags AS VARIANT) AS VARIANT
+    RETURN IIF(flags, "hi", "lo")
+ENDFUNC
+
+FUNC Shown(v AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+DIM tiny AS DOUBLE = VAL("5e-310")
+DIM msg AS STRING = ""
+
+TRY
+    tiny[0] = 1
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "Cannot index-assign into this type", "a position written on a DOUBLE: " + msg)
+
+msg = ""
+TRY
+    tiny{"k"} = 1
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "Cannot index-assign into this type", "a key written on a DOUBLE: " + msg)
+
+msg = ""
+TRY
+    DIM picked AS ARRAY = tiny[[0]]
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(LEFT$(msg, 17) = "Cannot index into", "a gather on a DOUBLE: " + msg)
+
+msg = ""
+TRY
+    PokeFirst(tiny)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg = "Cannot index-assign into this type", "a position written on a VARIANT holding a number: " + msg)
+
+msg = ""
+TRY
+    PRINT PickFirst(tiny)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(LEFT$(msg, 17) = "Cannot index into", "a gather on a VARIANT holding a number: " + msg)
+
+Check(LEN(tiny) = 0, "LEN of a tiny DOUBLE")
+
+DIM nums AS ARRAY = [5, 6]
+PokeFirst(nums)
+Check(Shown(nums) = "[8, 6]", "a position written on a VARIANT holding an array")
+Check(Shown(PickFirst(nums)) = "[8]", "a gather on a VARIANT holding an array")
+Check(Shown(Label([1, 0])) = "[hi, lo]", "IIF over a VARIANT holding an array")
+Check(Shown(Label(tiny)) = "hi", "IIF over a VARIANT holding a tiny number")
+
+DIM grid AS VARIANT = RESHAPE(IOTA(4), [2, 2]) + 0
+grid[1][0] = 9
+Check(Shown(grid) = "[[1, 2], [9, 4]]", "a nested write through a VARIANT into a matrix")
+DIM answer AS VARIANT = IIF([[1, 0], [0, 1]], "on", "off")
+answer[0][1] = "set"
+Check(Shown(answer) = "[[on, set], [off, on]]", "a nested write into a row of an IIF answer")
+DIM rows AS VARIANT = [[1, 2], {"k": [3, 4]}]
+rows[1]{"k"}[0] = 7
+Check(rows[1]{"k"}[0] = 7, "a nested write through a map cell to its row")
+
+msg = ""
+TRY
+    nums[0][1] = 3
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(msg <> "", "a nested write through a number cell raises: " + msg)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

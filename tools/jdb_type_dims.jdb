@@ -182,6 +182,10 @@ FUNC TraceEntries(tracked AS ARRAY) AS ARRAY
         entries = APPEND(entries, FilesOf("fluppi/rpg_demo.jdb", tracked))
         entries = APPEND(entries, FilesOf("fluppi/test_quest2.jdb", tracked))
     ENDIF
+    ' A set that names one file runs that file: it was asked for by name.
+    IF only_set$ <> "" ANDALSO INSTR(only_set$, "*") < 0 THEN
+        entries = APPEND(entries, FilesOf(only_set$, tracked))
+    ENDIF
     ' Of the test folders, only the tests that start no Office application,
     ' open no port and start no other process: a trace runs unattended.
     DIM test_dirs AS ARRAY = ["tests/regression/*.jdb", "tests/native/*.jdb", "tests/strict/*.jdb"]

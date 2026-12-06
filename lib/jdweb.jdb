@@ -131,7 +131,8 @@ EXPORT FUNC NAV_HTML$(cfg AS MAP, active$)
 ENDFUNC
 
 ' Full HTML document. navHtml$ may be "" (e.g. the login page). The EU cookie
-' banner is appended only when the app config has "cookies": true.
+' banner is appended only when the app config has "cookies": true, the links
+' to /manifest.json and the home-screen icons only with "icons": true.
 EXPORT FUNC PAGE$(cfg AS MAP, title$, navHtml$, content$)
     DIM bar$ = ""
     DIM ck AS VARIANT = cfg{"cookies"}
@@ -146,6 +147,8 @@ EXPORT FUNC PAGE$(cfg AS MAP, title$, navHtml$, content$)
     IF TYPEOF(desc) <> "NONE" THEN model{"meta_desc"} = "" + desc
     DIM app AS STRING = cfg{"app"}
     model{"site_name"} = "" + app
+    DIM icons AS VARIANT = cfg{"icons"}
+    IF TYPEOF(icons) <> "NONE" ANDALSO icons = TRUE THEN model{"app_icons"} = TRUE
     RETURN TMPL.RENDER$(PATH.JOIN$(TplDir$(), "layout.html"), model)
 ENDFUNC
 
@@ -554,18 +557,18 @@ ENDFUNC
 
 ' A handler for method$ and a path pattern: "/users/:id" takes one segment
 ' as the parameter id, "/files/*path" the rest of the path as path.
-EXPORT SUB ROUTE(method$, pattern$, handler)
+EXPORT SUB ROUTE(method$, pattern$, handler AS VARIANT)
     DIM key$ = "r" + STR$(LEN(gRoutePatterns))
     gRouteFns{key$} = handler
     PUSH(gRouteMethods, UCASE$(method$))
     PUSH(gRoutePatterns, pattern$)
 ENDSUB
 
-EXPORT SUB GET(pattern$, handler)
+EXPORT SUB GET(pattern$, handler AS VARIANT)
     ROUTE("GET", pattern$, handler)
 ENDSUB
 
-EXPORT SUB POST(pattern$, handler)
+EXPORT SUB POST(pattern$, handler AS VARIANT)
     ROUTE("POST", pattern$, handler)
 ENDSUB
 
@@ -573,7 +576,7 @@ EXPORT SUB PUT(pattern$, handler AS VARIANT)
     ROUTE("PUT", pattern$, handler)
 ENDSUB
 
-EXPORT SUB DELETE(pattern$, handler)
+EXPORT SUB DELETE(pattern$, handler AS VARIANT)
     ROUTE("DELETE", pattern$, handler)
 ENDSUB
 
@@ -582,13 +585,13 @@ EXPORT SUB PATCH(pattern$, handler AS VARIANT)
 ENDSUB
 
 ' A handler for every method.
-EXPORT SUB ANY(pattern$, handler)
+EXPORT SUB ANY(pattern$, handler AS VARIANT)
     ROUTE("*", pattern$, handler)
 ENDSUB
 
 ' A function run before every route: it returns PASS() to go on or a
 ' response to answer at once.
-EXPORT SUB BEFORE(handler)
+EXPORT SUB BEFORE(handler AS VARIANT)
     DIM key$ = "b" + STR$(LEN(gBeforeIds))
     gBeforeFns{key$} = handler
     PUSH(gBeforeIds, key$)
@@ -597,20 +600,20 @@ ENDSUB
 ' A function run on every response: it gets the request and returns a map
 ' of headers to add, or a response with __http_status to send instead.
 ' CURRENT_STATUS() tells the status of the response so far.
-EXPORT SUB AFTER(handler)
+EXPORT SUB AFTER(handler AS VARIANT)
     DIM key$ = "a" + STR$(LEN(gAfterIds))
     gAfterFns{key$} = handler
     PUSH(gAfterIds, key$)
 ENDSUB
 
 ' The handler for paths no route and no static folder answers (status 404).
-EXPORT SUB ON_MISSING(handler)
+EXPORT SUB ON_MISSING(handler AS VARIANT)
     gHooks{"missing"} = handler
 ENDSUB
 
 ' The handler for a route that throws: it gets the request and reads the
 ' error message with ERROR_MESSAGE$() (status 500).
-EXPORT SUB ON_ERROR(handler)
+EXPORT SUB ON_ERROR(handler AS VARIANT)
     gHooks{"error"} = handler
 ENDSUB
 
@@ -673,7 +676,7 @@ FUNC MatchRoute(pattern$, path$) AS MAP
     RETURN got
 ENDFUNC
 
-FUNC CallHandler(handler, request AS MAP) AS MAP
+FUNC CallHandler(handler AS VARIANT, request AS MAP) AS MAP
     DIM result AS MAP = REPLY("", 500, "text/plain; charset=utf-8")
     DIM failed AS BOOLEAN = FALSE
     DIM msg$ = ""
@@ -686,7 +689,7 @@ FUNC CallHandler(handler, request AS MAP) AS MAP
     ENDTRY
     IF NOT failed THEN RETURN result
     IF MAP.EXISTS(gHooks, "error") THEN
-        DIM efn = gHooks{"error"}
+        DIM efn AS VARIANT = gHooks{"error"}
         gCurrent{"error"} = msg$
         DIM error_value AS MAP = efn(request)
         RETURN NormalizeStatus(error_value, 500)
@@ -732,7 +735,7 @@ EXPORT SUB ASSETS(prefix$, tpl_dir$)
 ENDSUB
 
 FUNC StaticFile(path$) AS MAP
-    DIM none AS MAP
+    DIM empty_map AS MAP
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gStaticPrefixes) - 1
         DIM pre$ = gStaticPrefixes[k]
@@ -756,7 +759,7 @@ FUNC StaticFile(path$) AS MAP
             IF FILE.EXISTS(file$) THEN RETURN REPLY(BINREADER$(file$), 200, MimeOf$(rel$))
         ENDIF
     NEXT k
-    RETURN none
+    RETURN empty_map
 ENDFUNC
 
 ' ---- sessions ----
@@ -1088,7 +1091,7 @@ FUNC Finish(request AS MAP, response AS MAP) AS MAP
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gAfterIds) - 1
         DIM akey$ = gAfterIds[k]
-        DIM afn = gAfterFns{akey$}
+        DIM afn AS VARIANT = gAfterFns{akey$}
         DIM status_now AS DOUBLE = out{"__http_status"}
         gCurrent{"status"} = status_now
         DIM after_value AS VARIANT = afn(request)
@@ -1152,7 +1155,7 @@ EXPORT FUNC DISPATCH(request AS MAP) AS MAP
     DIM k AS INTEGER = 0
     FOR k = 0 TO LEN(gBeforeIds) - 1
         DIM bkey$ = gBeforeIds[k]
-        DIM bfn = gBeforeFns{bkey$}
+        DIM bfn AS VARIANT = gBeforeFns{bkey$}
         DIM early AS MAP = bfn(request)
         IF NOT IsPass(early) THEN RETURN Finish(request, NormalizeStatus(early, 200))
     NEXT k
@@ -1166,7 +1169,7 @@ EXPORT FUNC DISPATCH(request AS MAP) AS MAP
             IF rmethod$ = method$ ORELSE rmethod$ = "*" ORELSE (method$ = "HEAD" ANDALSO rmethod$ = "GET") THEN
                 gCurrent{"route"} = got
                 DIM rkey$ = "r" + STR$(k)
-                DIM handler = gRouteFns{rkey$}
+                DIM handler AS VARIANT = gRouteFns{rkey$}
                 RETURN Finish(request, CallHandler(handler, request))
             ENDIF
             IF INSTR(", " + allowed$ + ",", ", " + rmethod$ + ",") < 0 THEN
@@ -1184,7 +1187,7 @@ EXPORT FUNC DISPATCH(request AS MAP) AS MAP
         IF MAP.EXISTS(served, "__http_status") THEN RETURN Finish(request, served)
     ENDIF
     IF MAP.EXISTS(gHooks, "missing") THEN
-        DIM mfn = gHooks{"missing"}
+        DIM mfn AS VARIANT = gHooks{"missing"}
         DIM missing_value AS STRING = mfn(request)
         RETURN Finish(request, NormalizeStatus(missing_value, 404))
     ENDIF

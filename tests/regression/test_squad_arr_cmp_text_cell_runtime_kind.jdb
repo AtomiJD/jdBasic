@@ -1,0 +1,293 @@
+' An array of texts met by = <> < <= > >= with a text answers an array of
+' truth values, cell k being names[k] op t compared as text (t op names[k]
+' on the swapped side), whatever form the text arrives in: a cell of an
+' array from UNIQUE, SPLIT, SORT, JSON.PARSE (also handed back by a FUNC),
+' a mixed array, a map field, a FUNC answer. The answer equals the one the
+' same text written as a literal gives. A number cell still compares as a
+' number, an array cell still goes array-with-array, + still joins texts.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' Ends the capture started before the PRINT and compares the printed text.
+SUB Expect(expected$, label$)
+    DIM shown$ AS STRING = OUTPUT.CAPTURE_END$()
+    shown$ = REPLACE$(shown$, CHR$(13), "")
+    shown$ = REPLACE$(shown$, CHR$(10), "")
+    IF shown$ <> expected$ THEN PRINT "  printed: "; shown$
+    Check(shown$ = expected$, label$)
+ENDSUB
+
+FUNC ParsedNames() AS ARRAY
+    RETURN JSON.PARSE("[""a"", ""b""]")
+ENDFUNC
+
+FUNC FirstOf(arr AS ARRAY) AS STRING
+    RETURN arr[0]
+ENDFUNC
+
+FUNC CountFirstGroup(list AS ARRAY) AS INTEGER
+    DIM groups AS ARRAY = UNIQUE(list)
+    RETURN SUM(list = groups[0])
+ENDFUNC
+
+FUNC ShownInside$(list AS ARRAY) AS STRING
+    DIM parts AS ARRAY = SPLIT("a,b", ",")
+    DIM res AS ARRAY = list = parts[0]
+    RETURN JOIN(res, ",")
+ENDFUNC
+
+DIM names AS ARRAY = ["a", "b", "a"]
+DIM i AS INTEGER
+DIM k AS INTEGER
+
+' ---- the oracle: the literal answers ----
+
+OUTPUT.CAPTURE_BEGIN
+PRINT names = "a"
+Expect("[TRUE, FALSE, TRUE]", "literal: names = ""a"" is [TRUE, FALSE, TRUE]")
+
+' ---- = with a cell of an array a builtin returned ----
+
+DIM u AS ARRAY = UNIQUE(names)
+OUTPUT.CAPTURE_BEGIN
+PRINT names = u[0]
+Expect("[TRUE, FALSE, TRUE]", "u = UNIQUE(names): names = u[0] is [TRUE, FALSE, TRUE], as names = ""a""")
+OUTPUT.CAPTURE_BEGIN
+PRINT names = u[LEN(u) - 1]
+Expect("[FALSE, TRUE, FALSE]", "u = UNIQUE(names): names = the last cell u[LEN(u) - 1] is [FALSE, TRUE, FALSE], as names = ""b""")
+
+DIM parts AS ARRAY = SPLIT("a,b", ",")
+OUTPUT.CAPTURE_BEGIN
+PRINT names = parts[0]
+Expect("[TRUE, FALSE, TRUE]", "SPLIT: names = parts[0] is [TRUE, FALSE, TRUE]")
+
+DIM sorted AS ARRAY = SORT(["b", "a"])
+OUTPUT.CAPTURE_BEGIN
+PRINT names = sorted[0]
+Expect("[TRUE, FALSE, TRUE]", "SORT: names = sorted[0] is [TRUE, FALSE, TRUE]")
+
+DIM mix AS ARRAY = ["a", 1]
+OUTPUT.CAPTURE_BEGIN
+PRINT names = mix[0]
+Expect("[TRUE, FALSE, TRUE]", "mixed [""a"", 1]: names = mix[0] is [TRUE, FALSE, TRUE]")
+
+DIM parsed AS ARRAY = JSON.PARSE("[""a"", ""b""]")
+OUTPUT.CAPTURE_BEGIN
+PRINT names = parsed[0]
+Expect("[TRUE, FALSE, TRUE]", "JSON.PARSE: names = parsed[0] is [TRUE, FALSE, TRUE]")
+
+DIM handed AS ARRAY = ParsedNames()
+OUTPUT.CAPTURE_BEGIN
+PRINT names = handed[1]
+Expect("[FALSE, TRUE, FALSE]", "JSON.PARSE handed back by a FUNC AS ARRAY: names = handed[1] is [FALSE, TRUE, FALSE]")
+
+OUTPUT.CAPTURE_BEGIN
+PRINT names = FirstOf(u)
+Expect("[TRUE, FALSE, TRUE]", "FUNC answer of a cell: names = FirstOf(u) is [TRUE, FALSE, TRUE]")
+
+DIM who AS ARRAY = ["a", "b"]
+OUTPUT.CAPTURE_BEGIN
+PRINT names = who[0]
+Expect("[TRUE, FALSE, TRUE]", "literal array cell: names = who[0] is [TRUE, FALSE, TRUE]")
+
+DIM x AS STRING = u[0]
+OUTPUT.CAPTURE_BEGIN
+PRINT names = x
+Expect("[TRUE, FALSE, TRUE]", "text variable from u[0]: names = x is [TRUE, FALSE, TRUE]")
+
+' ---- the text on the swapped side ----
+
+OUTPUT.CAPTURE_BEGIN
+PRINT u[0] = names
+Expect("[TRUE, FALSE, TRUE]", "swapped: u[0] = names is [TRUE, FALSE, TRUE]")
+OUTPUT.CAPTURE_BEGIN
+PRINT parsed[1] = names
+Expect("[FALSE, TRUE, FALSE]", "swapped: parsed[1] = names is [FALSE, TRUE, FALSE]")
+
+' ---- every operator, text "b" from a cell, against the literal answer ----
+
+DIM opNames AS ARRAY = ["=", "<>", "<", "<=", ">", ">="]
+DIM wantRight AS ARRAY = ["[FALSE, TRUE, FALSE]", "[TRUE, FALSE, TRUE]", "[TRUE, FALSE, TRUE]", "[TRUE, TRUE, TRUE]", "[FALSE, FALSE, FALSE]", "[FALSE, TRUE, FALSE]"]
+' "b" op names[k]: the mirror of the row above.
+DIM wantLeft AS ARRAY = ["[FALSE, TRUE, FALSE]", "[TRUE, FALSE, TRUE]", "[FALSE, FALSE, FALSE]", "[FALSE, TRUE, FALSE]", "[TRUE, FALSE, TRUE]", "[TRUE, TRUE, TRUE]"]
+DIM lit AS ARRAY = ["", "", "", "", "", ""]
+DIM fromCell AS ARRAY = ["", "", "", "", "", ""]
+DIM swappedCell AS ARRAY = ["", "", "", "", "", ""]
+DIM res AS ARRAY
+
+res = names = "b"
+lit[0] = JOIN(res, ",")
+res = names <> "b"
+lit[1] = JOIN(res, ",")
+res = names < "b"
+lit[2] = JOIN(res, ",")
+res = names <= "b"
+lit[3] = JOIN(res, ",")
+res = names > "b"
+lit[4] = JOIN(res, ",")
+res = names >= "b"
+lit[5] = JOIN(res, ",")
+
+res = names = u[1]
+fromCell[0] = JOIN(res, ",")
+res = names <> u[1]
+fromCell[1] = JOIN(res, ",")
+res = names < u[1]
+fromCell[2] = JOIN(res, ",")
+res = names <= u[1]
+fromCell[3] = JOIN(res, ",")
+res = names > u[1]
+fromCell[4] = JOIN(res, ",")
+res = names >= u[1]
+fromCell[5] = JOIN(res, ",")
+
+res = u[1] = names
+swappedCell[0] = JOIN(res, ",")
+res = u[1] <> names
+swappedCell[1] = JOIN(res, ",")
+res = u[1] < names
+swappedCell[2] = JOIN(res, ",")
+res = u[1] <= names
+swappedCell[3] = JOIN(res, ",")
+res = u[1] > names
+swappedCell[4] = JOIN(res, ",")
+res = u[1] >= names
+swappedCell[5] = JOIN(res, ",")
+
+DIM litLeft AS ARRAY = ["", "", "", "", "", ""]
+res = "b" = names
+litLeft[0] = JOIN(res, ",")
+res = "b" <> names
+litLeft[1] = JOIN(res, ",")
+res = "b" < names
+litLeft[2] = JOIN(res, ",")
+res = "b" <= names
+litLeft[3] = JOIN(res, ",")
+res = "b" > names
+litLeft[4] = JOIN(res, ",")
+res = "b" >= names
+litLeft[5] = JOIN(res, ",")
+
+FOR k = 0 TO 5
+    Check(fromCell[k] = lit[k], "names " + opNames[k] + " u[1] answers what names " + opNames[k] + " ""b"" answers")
+    Check(swappedCell[k] = litLeft[k], "u[1] " + opNames[k] + " names answers what ""b"" " + opNames[k] + " names answers")
+NEXT
+
+OUTPUT.CAPTURE_BEGIN
+PRINT names < u[1]
+Expect(wantRight[2], "names < u[1] is " + wantRight[2])
+OUTPUT.CAPTURE_BEGIN
+PRINT names <= u[1]
+Expect(wantRight[3], "names <= u[1] is " + wantRight[3])
+OUTPUT.CAPTURE_BEGIN
+PRINT names > u[1]
+Expect(wantRight[4], "names > u[1] is " + wantRight[4])
+OUTPUT.CAPTURE_BEGIN
+PRINT names >= u[1]
+Expect(wantRight[5], "names >= u[1] is " + wantRight[5])
+OUTPUT.CAPTURE_BEGIN
+PRINT names <> u[1]
+Expect(wantRight[1], "names <> u[1] is " + wantRight[1])
+
+OUTPUT.CAPTURE_BEGIN
+PRINT u[1] < names
+Expect(wantLeft[2], "swapped: u[1] < names is " + wantLeft[2])
+OUTPUT.CAPTURE_BEGIN
+PRINT u[1] <= names
+Expect(wantLeft[3], "swapped: u[1] <= names is " + wantLeft[3])
+OUTPUT.CAPTURE_BEGIN
+PRINT u[1] > names
+Expect(wantLeft[4], "swapped: u[1] > names is " + wantLeft[4])
+OUTPUT.CAPTURE_BEGIN
+PRINT u[1] >= names
+Expect(wantLeft[5], "swapped: u[1] >= names is " + wantLeft[5])
+OUTPUT.CAPTURE_BEGIN
+PRINT u[1] <> names
+Expect(wantLeft[1], "swapped: u[1] <> names is " + wantLeft[1])
+
+' ---- a map field holding text, ordering operators ----
+
+DIM m AS MAP
+m{"k"} = "b"
+OUTPUT.CAPTURE_BEGIN
+PRINT names < m{"k"}
+Expect("[TRUE, FALSE, TRUE]", "map field: names < m{""k""} with ""b"" is [TRUE, FALSE, TRUE]")
+OUTPUT.CAPTURE_BEGIN
+PRINT names >= m{"k"}
+Expect("[FALSE, TRUE, FALSE]", "map field: names >= m{""k""} with ""b"" is [FALSE, TRUE, FALSE]")
+OUTPUT.CAPTURE_BEGIN
+PRINT m{"k"} > names
+Expect("[TRUE, FALSE, TRUE]", "map field swapped: m{""k""} > names is [TRUE, FALSE, TRUE]")
+OUTPUT.CAPTURE_BEGIN
+PRINT m{"k"} <= names
+Expect("[FALSE, TRUE, FALSE]", "map field swapped: m{""k""} <= names is [FALSE, TRUE, FALSE]")
+
+' ---- counting per group ----
+
+DIM counts AS ARRAY = [0, 0]
+FOR i = 0 TO LEN(u) - 1
+    counts[i] = SUM(names = u[i])
+NEXT
+Check(counts[0] = 2, "u = UNIQUE(names): SUM(names = u[i]) counts 2 for a")
+Check(counts[1] = 1, "u = UNIQUE(names): SUM(names = u[i]) counts 1 for b")
+Check(SUM(names = parsed[0]) = 2, "JSON.PARSE cell: SUM(names = parsed[0]) counts 2")
+Check(SUM(names <> mix[0]) = 1, "mixed cell: SUM(names <> mix[0]) counts 1")
+
+DIM amounts AS ARRAY = [10, 20, 30]
+Check(SUM(amounts * (names = u[0])) = 40, "SUM(amounts * (names = u[0])) sums 10 + 30 = 40")
+Check(SUM(amounts * (names = u[1])) = 20, "SUM(amounts * (names = u[1])) sums 20")
+
+Check(CountFirstGroup(names) = 2, "inside a FUNC: SUM(list = UNIQUE(list)[0]) counts 2")
+Check(ShownInside$(names) = JOIN(names = "a", ","), "inside a FUNC: list = SPLIT(...)[0] answers what list = ""a"" answers")
+
+' ---- one element ----
+
+DIM oneName AS ARRAY = ["a"]
+DIM uOneName AS ARRAY = UNIQUE(oneName)
+OUTPUT.CAPTURE_BEGIN
+PRINT oneName = uOneName[0]
+Expect("[TRUE]", "one element: [""a""] = UNIQUE([""a""])[0] is [TRUE]")
+OUTPUT.CAPTURE_BEGIN
+PRINT oneName <> uOneName[0]
+Expect("[FALSE]", "one element: [""a""] <> UNIQUE([""a""])[0] is [FALSE]")
+
+' ---- a number cell still compares as a number ----
+
+DIM nums AS ARRAY = [1, 2, 1]
+OUTPUT.CAPTURE_BEGIN
+PRINT nums = mix[1]
+Expect("[TRUE, FALSE, TRUE]", "number cell: nums = mix[1] with mix = [""a"", 1] is [TRUE, FALSE, TRUE]")
+OUTPUT.CAPTURE_BEGIN
+PRINT nums < mix[1] + 1
+Expect("[TRUE, FALSE, TRUE]", "number cell: nums < mix[1] + 1 is [TRUE, FALSE, TRUE]")
+
+' ---- a cell holding an array goes array-with-array ----
+
+DIM rows AS ARRAY = [[1, 2], [3, 4]]
+DIM pair AS ARRAY = [1, 4]
+OUTPUT.CAPTURE_BEGIN
+PRINT pair = rows[0]
+Expect("[TRUE, FALSE]", "array cell: [1, 4] = rows[0] with [1, 2] is [TRUE, FALSE] cell by cell")
+
+' ---- + with such a cell still joins texts ----
+
+OUTPUT.CAPTURE_BEGIN
+PRINT names + u[1]
+Expect("[ab, bb, ab]", "names + u[1] joins: [ab, bb, ab]")
+OUTPUT.CAPTURE_BEGIN
+PRINT names + parsed[0]
+Expect("[aa, ba, aa]", "names + parsed[0] joins: [aa, ba, aa]")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

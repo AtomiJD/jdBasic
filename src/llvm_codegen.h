@@ -148,6 +148,9 @@ public:
     // hint into a recursive subexpr is the source of an entire bug class
     // (hint applies to the wrong codegen frame).
     bool m_want_ptr_result = false;
+    // Set while the left side of an int index is read: an array cell read
+    // there asks its own tag whether it stores a VM value (cell_vm).
+    bool m_want_cell_kind = false;
     // Set while a SELECT stands for `array |> fn`: fn goes to every value
     // that is not an array, the nesting kept.
     const Expr* m_pipe_select = nullptr;
@@ -165,6 +168,12 @@ public:
     //
     // RAII rule: NEVER mutate directly. Use ScopedLeafTag below.
     int m_want_leaf_tag = -1;
+    // Set while the owner of a member or method is generated: a cell read
+    // there is an instance, never a whole number.
+    bool m_reading_owner = false;
+    // The initializer of a DIM declared AS INTEGER, LONG or INT64 while it is
+    // compiled: a map field read there keeps a whole number's 64 bits.
+    const Expr* m_whole_dim_expr = nullptr;
     // The leaf hint the expression around a call had: its arguments are read
     // without one, a method's owner with this.
     int m_call_leaf_tag = -1;
@@ -206,6 +215,9 @@ private:
     std::vector<Scope> scopes;  // scopes[0] = global, scopes.back() = current
 
     VarInfo* lookup_var(const std::string& name);
+    // A bare name that reads as the absent value: NONE and NULL always, since
+    // no variable takes those names; NOTHING when no variable in scope has it.
+    bool is_none_literal(const std::string& name);
     VarInfo& create_var(const std::string& name, int tag);
     LLVMValueRef scratch_alloca(LLVMTypeRef ty, const char* name);
     // A VM handle about to be stored in variable `name`: a persistent copy
@@ -240,6 +252,8 @@ private:
         // VARIANT): a text handed to a number parameter is converted, one
         // handed to a container parameter is refused.
         std::vector<VarType> declared_types;
+        // Parameters declared AS DATE, which declared_types records as STRING.
+        std::vector<bool> date_params;
     };
     std::unordered_map<std::string, FuncInfo> user_functions;
 
@@ -256,7 +270,7 @@ private:
     LLVMValueRef funcref_arg_slot(unsigned idx);
     LLVMValueRef funcref_tag_setter(unsigned n);
     void funcref_put_arg_tag(unsigned idx, LLVMValueRef tag);
-    LLVMValueRef funcref_take_arg_tag(unsigned idx, LLVMValueRef bits);
+    LLVMValueRef funcref_take_arg_tag(unsigned idx, LLVMValueRef by_loop);
     LLVMValueRef funcref_wire_tag(LLVMValueRef t);
     LLVMValueRef funcref_num_tag(LLVMValueRef t);
     LLVMValueRef funcref_unwire_bits(LLVMValueRef f64v, LLVMValueRef tag);
@@ -442,6 +456,7 @@ private:
     //   - inside main with no TRY → __throw_uncaught + unreachable
     // The builder is left positioned at the fall-through ok block.
     void emit_err_check(const std::function<void()>& on_err = {});
+    void emit_bridge_err_pull();
     // Record the line an error happened on, for ERL and STACK$. Every place
     // that raises and jumps straight to the handler needs it: such a jump
     // passes no error check, and the check is the only other place that knows.
@@ -499,9 +514,21 @@ private:
         // i1: a string this program's heap copied out for the read (a
         // native map hands out a copy); drop_read_temp gives it back.
         LLVMValueRef fresh_native = nullptr;
+        // i1, for a text read out of a runtime-tagged value: the text was
+        // rendered for this read alone (a date, a number, a bool or a
+        // container), so a slot that copies it drops it afterwards.
+        LLVMValueRef made_text = nullptr;
         // i1, for a runtime-tagged answer: it is an array this call built
         // for its caller alone, which the caller registers with the counts.
         LLVMValueRef fresh_arr = nullptr;
+        // i1, for an array cell read as a number ahead of a key read: the
+        // cell's own per-cell tag says it stores a VM value, so the key is
+        // read through the bridge with the bits as the VM handle.
+        LLVMValueRef cell_vm = nullptr;
+        // The array and position the cell was read from, beside cell_vm: an
+        // index into the cell asks the array for the cell's kind.
+        LLVMValueRef cell_arr = nullptr;
+        LLVMValueRef cell_idx = nullptr;
     };
     // An argument a builtin's own path already evaluated before it fell
     // through to the general call: the general path takes it from here
@@ -530,6 +557,12 @@ private:
     // A runtime-tagged value bound for a string slot, as an owned string
     // when it is a field read's fresh buffer.
     TypedValue runtime_into_str_slot(const TypedValue& rhs);
+    // i1: a runtime tag whose text runtime_to_str renders into a new buffer.
+    LLVMValueRef runtime_text_is_made(LLVMValueRef rtag);
+    // Drops text when made (an i1) is set.
+    void drop_made_text(LLVMValueRef text, LLVMValueRef made);
+    TypedValue vm_handle_into_kind(TypedValue rhs, VarType vt);
+    TypedValue vm_handle_into_container(const TypedValue& rhs, bool is_map, const Expr* src = nullptr);
 
     // Top-level string variables the program only ever writes by plain
     // assignment and never lets alias. Their slots take ownership of what
@@ -652,6 +685,7 @@ private:
     }
     LLVMValueRef rc_bits(LLVMValueRef v);
     LLVMValueRef rc_born(LLVMValueRef p, int kind, bool rows = false);
+    LLVMValueRef rc_tree_born(LLVMValueRef p, int kind);
     // A slot that took a number before it took a container counts only what
     // it was handed since; this i8 says whether it counts what it holds now.
     std::unordered_map<LLVMValueRef, LLVMValueRef> rc_count_flags;
@@ -694,6 +728,7 @@ private:
     // Whether a loop variable inside the FUNC being compiled is the global.
     bool loop_var_is_global(const std::string& name) const;
     int each_global_counter = 0;
+    int destruct_src_counter = 0;
     bool body_lets_escape(const std::vector<StmtPtr>& body, const std::string& p);
     // FOR EACH loops after which the keys or characters walked can go.
     std::unordered_set<const Stmt*> foreach_release;
@@ -703,6 +738,10 @@ private:
     // when it is freed.
     std::unordered_set<std::string> cell_owner_vars;
     const Expr* cell_owner_rhs = nullptr;
+    // Whether the call being compiled answers into a place that escapes the
+    // counts, as the statement around it sees it (inside the call the
+    // arguments' own escape rule holds).
+    bool m_call_escapes = false;
     // Operands consumed in place by something that only reads them (a PRINT
     // item, the argument of LEN): no text goes into them and no cell leaves.
     const Expr* read_only_operand = nullptr;
@@ -711,6 +750,13 @@ private:
         ScopedReadOnly(LLVMCodegen* c, const Expr* e) : cg(c), saved(c->read_only_operand) { c->read_only_operand = e; }
         ~ScopedReadOnly() { cg->read_only_operand = saved; }
     };
+    // A cell of a call's answer read in place (`LEN(SPLIT(s$, ",")[0])`):
+    // the answer is the operand that is only read.
+    static const Expr* read_only_target(const Expr* e) {
+        if (e && e->kind == ExprKind::INDEX && e->left && e->left->kind == ExprKind::CALL)
+            return e->left.get();
+        return e;
+    }
     std::unordered_set<std::string> iif_returning_funcs;
     // Variables only ever given array or map literals, whose cells are only
     // read in place: a container written into one of their cells, from a
@@ -741,6 +787,7 @@ private:
     void rc_adopt(LLVMValueRef parent, const TypedValue& child, LLVMValueRef cell_idx = nullptr);
     void scan_cell_owners(const std::vector<StmtPtr>& program);
     bool hands_on_cells(const Expr& e);
+    bool reverse_of_cells(const Expr& e);
     bool param_escapes_at(const std::string& fn, size_t i) const;
 
     std::string dim_funcref_name(const TypedValue& tv);
@@ -762,7 +809,8 @@ private:
     void codegen_stmt(const Stmt& stmt);
     void codegen_let_or_assign(const Stmt& stmt);
     bool codegen_self_append(const Stmt& stmt);
-    LLVMValueRef emit_push_cell(const Expr& target, const Expr& item, LLVMValueRef arr_ptr, TypedValue& val_tv);
+    LLVMValueRef emit_push_cell(const Expr& target, const Expr& item, LLVMValueRef arr_ptr, TypedValue& val_tv,
+                                LLVMValueRef tagged_bits = nullptr, LLVMValueRef tagged_tag = nullptr);
     void codegen_dim(const Stmt& stmt);
     // STATIC DIM <name> [AS T] [= init] inside a FUNC/SUB. Allocates a
     // module-private global plus an i1 init guard, wraps the init in a
@@ -780,6 +828,12 @@ private:
     // Top-level names DIMmed AS a number, known before any FUNC or SUB that
     // writes them is compiled.
     std::unordered_set<std::string> declared_number_globals;
+    // Variables declared AS ARRAY or AS MAP without a user type, with that
+    // kind: a VM value stored into one becomes a native container. Globals
+    // come from the pre-pass, locals of the body being compiled from their DIM.
+    std::unordered_map<std::string, int> declared_container_globals;
+    std::unordered_map<std::string, int> declared_container_locals;
+    int declared_container_kind(const std::string& name);
     // Globals DIMmed AS DATE.
     std::unordered_set<std::string> declared_date_globals;
     // Number globals an assignment adds tagged cells to (`t = t + m{k}`):
@@ -817,7 +871,9 @@ private:
                      // Declared as a number, text or truth value, not as a date.
                      bool is_plain = false;
                      // Declared as a whole-number kind (BYTE .. INT64).
-                     bool is_int = false; };
+                     bool is_int = false;
+                     // Declared AS ARRAY: the array's bits sit in the number slot.
+                     bool is_array = false; };
     std::unordered_map<std::string, std::vector<UDTField>> udt_types;
     void register_udt_fields(const Stmt& type_decl);
     const UDTField* udt_field(const std::string& type_name, const std::string& field_name);
@@ -828,6 +884,14 @@ private:
     LLVMValueRef runtime_to_int(const TypedValue& tv);
     // Static user type of an expression, empty when unknown.
     std::string expr_udt_type(const Expr& e);
+    // The declared member a member read names (b.meta, x.inn.m, cells[i].k),
+    // null when the owner's user type is not known at compile time.
+    const UDTField* member_udt_field(const Expr& e);
+    // A member declared AS a user type (a.nxt, a.nxt.nxt, p.inner) or a
+    // variable this scope declared AS one: its value is an instance pointer,
+    // null when the member was never written. ISNONE and TYPEOF read null
+    // as NONE.
+    bool udt_ptr_expr(const Expr& e);
     // Static user type named by a dotted path: root variable, then fields.
     std::string dotted_udt_type(const std::string& dotted);
     // Follows a dotted path through nested instances. Returns the pointer
@@ -835,11 +899,20 @@ private:
     // object's type and leaf_field the remaining field name.
     LLVMValueRef udt_walk_path(LLVMValueRef root_ptr, const std::string& root_type,
                                const std::vector<std::string>& segs,
-                               std::string& holder_type, std::string& leaf_field);
+                               std::string& holder_type, std::string& leaf_field,
+                               bool make_own_kind = true);
+    // The owner of a member write, reached through members AS a user type:
+    // an empty member of its owner's own kind gets its instance, as
+    // udt_walk_path does for a dotted name. Any other owner is read as is.
+    TypedValue udt_write_owner(const Expr& e);
     LLVMValueRef udt_ptr_from(TypedValue tv);
     // Whether the owner of a member read takes the hint of what the member
     // is wanted as: anything but an element read, and a cell of an array.
     bool owner_keeps_hint(const Expr& owner);
+    // Runs in_range() when the whole number v lies within +-2^53, where its
+    // double is exact, else past_range(); joins their answers when both give one.
+    LLVMValueRef split_small_int(LLVMValueRef v, const std::function<LLVMValueRef()>& in_range,
+                                 const std::function<LLVMValueRef()>& past_range);
     // "TYPE=k;..." for every TYPE that declares a member of this name; with
     // ints a whole-number member is i instead of n.
     std::string udt_kind_table(const std::string& field, bool ints = false);
@@ -866,7 +939,8 @@ private:
     // A run-time typed argument for a pointer parameter; fresh_arr and
     // fresh_str receive the array or text made from a VM value (null on the
     // other paths), for the caller to free after the call.
-    LLVMValueRef vm_container_param(const TypedValue& av, int expected_tag);
+    LLVMValueRef vm_container_param(const TypedValue& av, int expected_tag,
+                                    bool refuse_scalars = false);
     LLVMValueRef runtime_ptr_arg(TypedValue tv, LLVMValueRef* fresh_arr = nullptr,
                                  LLVMValueRef* fresh_str = nullptr);
     // A VM value read where only a scalar fits becomes the native value it
@@ -901,6 +975,31 @@ private:
         dispose_locals.push_back({ var, type_name, is_array });
     }
     void emit_dispose_cleanup(); // called before LLVMBuildRet/main-end
+
+    // A tracked UDT variable that a plain write gave an instance named
+    // elsewhere (a variable, a parameter, a member or a cell) does not own
+    // it: a per-slot flag, set by the compiler at each write, says so, and
+    // the cleanup leaves such a slot alone. Function locals keep the flag
+    // in an alloca (udt_borrow_flags), globals in a module global named
+    // after the variable, so a SUB writing the global sets the flag main
+    // reads at its end.
+    std::unordered_map<std::string, LLVMValueRef> udt_borrow_flags;
+    const std::vector<StmtPtr>* current_fn_body = nullptr;
+    const std::vector<StmtPtr>* program_body = nullptr;
+    LLVMValueRef udt_borrow_flag(const std::string& var, bool global);
+    LLVMValueRef udt_borrow_flag_if_any(const std::string& var, bool global);
+    void udt_mark_borrowed(const std::string& var, bool borrowed);
+    bool udt_rhs_named_elsewhere(const Expr& rhs) const;
+    struct UdtWrite {
+        std::string var_name, type_name;
+        LLVMValueRef flag = nullptr;
+        LLVMValueRef old_obj = nullptr;
+        LLVMValueRef old_borrowed = nullptr;
+        bool borrowed_rhs = false;
+        bool may_dispose = false;
+    };
+    UdtWrite udt_write_begin(const Stmt& stmt);
+    void udt_write_end(const UdtWrite& w);
 
     // UDT instances DIMmed in the current function (or the main program)
     // whose name is only ever used for its fields and methods: nothing else
@@ -987,13 +1086,18 @@ private:
     // Type-pun between i64 and f64 (avoids LLVM bitcast restrictions on newer versions)
     LLVMValueRef pun_i64_to_f64(LLVMValueRef i64_val);
     LLVMValueRef pun_f64_to_i64(LLVMValueRef f64_val);
-    // i1: whether the bits of an f64 slot can be a pointer (4096 up to the
-    // 47-bit user address space). A real number never is: those bits read as
-    // a double are subnormals below 1e-309.
-    LLVMValueRef bits_may_be_ptr(LLVMValueRef f64_val);
     // The container an f64- or i64-carried value names when it is indexed:
-    // pointer bits as the pointer, a number as the interpreter's error.
-    LLVMValueRef index_base_ptr(const TypedValue& tv);
+    // a number raises the interpreter's error; with `udt` the program types
+    // the value as a TYPE, and an instance the runtime made is the pointer.
+    LLVMValueRef index_base_ptr(const TypedValue& tv, bool udt = false);
+    // A key read on an array cell read as a number that carries cell_vm: a
+    // cell storing a VM value reads the key through the bridge, any other
+    // cell takes the native path of index_base_ptr. Answers a tagged value,
+    // or the kind the leaf hint names.
+    TypedValue key_read_on_cell(const TypedValue& cell, LLVMValueRef key,
+                                bool want_ptr, int leaf_hint, bool optional);
+    // An int index on such a cell: the twin of key_read_on_cell.
+    TypedValue idx_read_on_cell(const TypedValue& cell, LLVMValueRef idx, int leaf_hint);
     // A native array gathered at positions that are a VM array (a JSON
     // answer held AS ARRAY): the positions become a native array first.
     LLVMValueRef gather_at_vm_positions(LLVMValueRef arr_ptr, LLVMValueRef idx_handle);
@@ -1039,6 +1143,16 @@ struct ScopedLeafTag {
     ~ScopedLeafTag() { gen->m_want_leaf_tag = saved; }
     ScopedLeafTag(const ScopedLeafTag&) = delete;
     ScopedLeafTag& operator=(const ScopedLeafTag&) = delete;
+};
+
+// A bool hint member set for one scope, restored when it ends.
+struct ScopedFlag {
+    bool& flag;
+    bool saved;
+    ScopedFlag(bool& f, bool new_val) : flag(f), saved(f) { flag = new_val; }
+    ~ScopedFlag() { flag = saved; }
+    ScopedFlag(const ScopedFlag&) = delete;
+    ScopedFlag& operator=(const ScopedFlag&) = delete;
 };
 
 // The other arm of a branch opened mid-statement: when the scope ends, the

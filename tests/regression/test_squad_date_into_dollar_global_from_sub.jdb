@@ -1,0 +1,322 @@
+' A $ text variable of the main program that took its text from a map field or
+' an array cell holds the text STR$ gives a date (YYYY-MM-DD HH:MM:SS) when a
+' SUB or FUNC stores that date into it; an unset date stores the empty string.
+' The main program then reads that text, and later text stores keep working.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC DueDate() AS DATE
+    RETURN CVDATE("2024-03-10")
+ENDFUNC
+
+FUNC PlainText() AS VARIANT
+    RETURN "from func"
+ENDFUNC
+
+DIM due AS DATE = CVDATE("2024-01-15")
+DIM tm AS DATE = CVDATE("2024-01-15 13:45:00")
+DIM unsetDate AS DATE
+DIM cfg AS MAP = {"label": "none", "num": 5}
+DIM names AS ARRAY = ["alpha", "beta"]
+DIM dates AS ARRAY = [due, tm]
+DIM dm AS MAP = {"d": due}
+
+DIM wantDue AS STRING = "2024-01-15 00:00:00"
+DIM wantTm AS STRING = "2024-01-15 13:45:00"
+DIM wantNext AS STRING = "2024-01-16 00:00:00"
+DIM wantFeb AS STRING = "2024-02-02 00:00:00"
+DIM wantMarch AS STRING = "2024-03-10 00:00:00"
+
+' ---- control ----
+
+Check "STR$ of due is 2024-01-15 00:00:00", STR$(due) = wantDue
+
+DIM stamp$ = cfg{"label"}
+PRINT "start: "; stamp$
+Check "DIM s$ = a text map field holds the field's text", stamp$ = "none"
+
+' ---- SUB, AS DATE parameter, target from a text map field ----
+
+SUB FromParam(d AS DATE)
+    stamp$ = d
+ENDSUB
+
+FromParam due
+PRINT "param: "; stamp$
+Check "SUB s$ = an AS DATE parameter (date variable) stores 2024-01-15 00:00:00 in a $ global from a map field", stamp$ = wantDue
+Check "after the SUB, LEN(s$) is 19", LEN(stamp$) = 19
+Check "after the SUB, s$ = 2024-01-15 00:00:00 is TRUE", stamp$ = "2024-01-15 00:00:00"
+
+FromParam CVDATE("2024-02-02")
+Check "SUB s$ = an AS DATE parameter (CVDATE call) stores 2024-02-02 00:00:00", stamp$ = wantFeb
+
+FromParam tm
+Check "SUB s$ = an AS DATE parameter with a time of day stores 2024-01-15 13:45:00", stamp$ = wantTm
+
+FromParam DATEADD("d", 1, due)
+Check "SUB s$ = an AS DATE parameter (DATEADD expression) stores 2024-01-16 00:00:00", stamp$ = wantNext
+
+FromParam DueDate()
+Check "SUB s$ = an AS DATE parameter (FUNC AS DATE result) stores 2024-03-10 00:00:00", stamp$ = wantMarch
+
+FromParam dm{"d"}
+Check "SUB s$ = an AS DATE parameter (map field holding a date) stores 2024-01-15 00:00:00", stamp$ = wantDue
+
+stamp$ = "later text"
+Check "a later text store into s$ at the top level keeps working", stamp$ = "later text"
+
+' ---- SUB, target from a numeric map field ----
+
+DIM numStamp$ = cfg{"num"}
+
+SUB NumFromParam(d AS DATE)
+    numStamp$ = d
+ENDSUB
+
+NumFromParam due
+Check "SUB s$ = an AS DATE parameter stores 2024-01-15 00:00:00 in a $ global from a numeric map field", numStamp$ = wantDue
+Check "LEN of a $ global from a numeric map field after the SUB is 19", LEN(numStamp$) = 19
+
+' ---- SUB, target declared from a literal, then assigned a map field ----
+
+DIM laterStamp$ = "x"
+laterStamp$ = cfg{"num"}
+
+SUB LaterFromParam(d AS DATE)
+    laterStamp$ = d
+ENDSUB
+
+LaterFromParam due
+PRINT "from sub: "; laterStamp$
+Check "SUB s$ = d stores 2024-01-15 00:00:00 in a $ global that took a map field at the top level", laterStamp$ = wantDue
+
+' ---- SUB, local AS DATE ----
+
+DIM localStamp$ = cfg{"label"}
+
+SUB FromLocal()
+    DIM here AS DATE = CVDATE("2024-02-02")
+    localStamp$ = here
+ENDSUB
+
+FromLocal
+Check "SUB s$ = a local AS DATE stores 2024-02-02 00:00:00", localStamp$ = wantFeb
+Check "after s$ = a local AS DATE, LEN(s$) is 19", LEN(localStamp$) = 19
+
+' ---- SUB, builtin answering a date ----
+
+DIM addStamp$ = "x"
+addStamp$ = cfg{"label"}
+
+SUB FromDateAdd()
+    addStamp$ = DATEADD("d", 1, due)
+ENDSUB
+
+FromDateAdd
+Check "SUB s$ = DATEADD(d, 1, due) stores 2024-01-16 00:00:00", addStamp$ = wantNext
+
+' ---- SUB, date variable of the main program ----
+
+DIM mainStamp$ = cfg{"num"}
+
+SUB FromMain()
+    mainStamp$ = due
+ENDSUB
+
+FromMain
+Check "SUB s$ = a date variable of the main program stores 2024-01-15 00:00:00", mainStamp$ = wantDue
+Check "after s$ = a main-program date, LEN(s$) is 19", LEN(mainStamp$) = 19
+
+' ---- SUB, array cell and map field holding a date ----
+
+DIM cellDateStamp$ = cfg{"label"}
+
+SUB FromDateCell()
+    cellDateStamp$ = dates[1]
+ENDSUB
+
+FromDateCell
+Check "SUB s$ = the last array cell holding a date stores 2024-01-15 13:45:00", cellDateStamp$ = wantTm
+
+DIM fieldDateStamp$ = cfg{"label"}
+
+SUB FromDateField()
+    fieldDateStamp$ = dm{"d"}
+ENDSUB
+
+FromDateField
+Check "SUB s$ = a map field holding a date stores 2024-01-15 00:00:00", fieldDateStamp$ = wantDue
+
+' ---- SUB, unset AS DATE ----
+
+DIM unsetStamp$ = cfg{"label"}
+
+SUB FromUnset()
+    unsetStamp$ = unsetDate
+ENDSUB
+
+FromUnset
+Check "SUB s$ = an unset AS DATE stores the empty string", unsetStamp$ = ""
+Check "SUB s$ = an unset AS DATE leaves LEN(s$) 0", LEN(unsetStamp$) = 0
+
+' ---- SUB, target from an array cell of texts ----
+
+DIM cell$ = names[0]
+Check "DIM s$ = an array cell holds the cell's text", cell$ = "alpha"
+
+SUB CellFromParam(d AS DATE)
+    cell$ = d
+ENDSUB
+
+CellFromParam due
+PRINT "cell: "; cell$
+Check "SUB s$ = an AS DATE parameter stores 2024-01-15 00:00:00 in a $ global from an array cell", cell$ = wantDue
+Check "LEN of a $ global from an array cell after the SUB is 19", LEN(cell$) = 19
+
+DIM lastCell$ = names[1]
+
+SUB LastCellFromMain()
+    lastCell$ = due
+ENDSUB
+
+LastCellFromMain
+Check "SUB s$ = due stores 2024-01-15 00:00:00 in a $ global from the last array cell", lastCell$ = wantDue
+
+DIM cellUnset$ = names[0]
+
+SUB CellFromUnset()
+    cellUnset$ = unsetDate
+ENDSUB
+
+CellFromUnset
+Check "SUB s$ = an unset AS DATE stores the empty string in a $ global from an array cell", cellUnset$ = ""
+
+' ---- a later text store from a SUB keeps working ----
+
+SUB StoreText(t$)
+    cell$ = t$
+ENDSUB
+
+StoreText "plain"
+Check "a later text store from a SUB into a $ global from an array cell keeps working", cell$ = "plain"
+CellFromParam tm
+Check "a date stored again after a text store holds 2024-01-15 13:45:00", cell$ = wantTm
+
+' ---- FUNC behaves as a SUB does ----
+
+DIM funcStamp$ = cfg{"label"}
+
+FUNC StoreInFunc(d AS DATE) AS INTEGER
+    funcStamp$ = d
+    RETURN LEN(funcStamp$)
+ENDFUNC
+
+DIM lenInside AS INTEGER = StoreInFunc(due)
+Check "inside a FUNC, LEN(s$) right after the store answers 19", lenInside = 19
+Check "FUNC s$ = an AS DATE parameter stores 2024-01-15 00:00:00 in a $ global from a map field", funcStamp$ = wantDue
+
+DIM funcCell$ = names[1]
+
+FUNC LocalInFunc() AS INTEGER
+    DIM here AS DATE = CVDATE("2024-02-02")
+    funcCell$ = here
+    RETURN LEN(funcCell$)
+ENDFUNC
+
+Check "inside a FUNC storing a local AS DATE into a $ global from an array cell, LEN(s$) answers 19", LocalInFunc() = 19
+Check "FUNC s$ = a local AS DATE stores 2024-02-02 00:00:00 in a $ global from an array cell", funcCell$ = wantFeb
+
+DIM funcAdd$ = cfg{"num"}
+
+FUNC AddInFunc() AS INTEGER
+    funcAdd$ = DATEADD("d", 1, due)
+    RETURN LEN(funcAdd$)
+ENDFUNC
+
+Check "inside a FUNC storing DATEADD, LEN(s$) answers 19", AddInFunc() = 19
+Check "FUNC s$ = DATEADD(d, 1, due) stores 2024-01-16 00:00:00", funcAdd$ = wantNext
+
+DIM funcUnset$ = cfg{"label"}
+
+FUNC UnsetInFunc() AS INTEGER
+    funcUnset$ = unsetDate
+    RETURN LEN(funcUnset$)
+ENDFUNC
+
+Check "inside a FUNC storing an unset AS DATE, LEN(s$) answers 0", UnsetInFunc() = 0
+Check "FUNC s$ = an unset AS DATE stores the empty string", funcUnset$ = ""
+
+' ---- related form: DIM s$ = JSON.PARSE(...)[0] ----
+
+DIM jsonStamp$ = JSON.PARSE("[1]")[0]
+
+SUB JsonFromParam(d AS DATE)
+    jsonStamp$ = d
+ENDSUB
+
+JsonFromParam due
+PRINT "got: "; jsonStamp$
+Check "SUB s$ = d stores 2024-01-15 00:00:00 in a $ global from JSON.PARSE([1])[0]", jsonStamp$ = wantDue
+
+' ---- already right, must stay so ----
+
+DIM topStamp$ = cfg{"label"}
+topStamp$ = due
+Check "top level s$ = due stores 2024-01-15 00:00:00 in a $ global from a map field", topStamp$ = wantDue
+DIM topCell$ = names[0]
+topCell$ = DATEADD("d", 1, due)
+Check "top level s$ = DATEADD stores 2024-01-16 00:00:00 in a $ global from an array cell", topCell$ = wantNext
+topCell$ = unsetDate
+Check "top level s$ = an unset AS DATE stores the empty string", topCell$ = ""
+
+DIM literalStamp$ = "x"
+
+SUB LiteralFromParam(d AS DATE)
+    literalStamp$ = d
+ENDSUB
+
+LiteralFromParam due
+Check "SUB s$ = d stores 2024-01-15 00:00:00 in a $ global that started from a literal", literalStamp$ = wantDue
+
+DIM holder AS VARIANT = "held"
+DIM variantStamp$ = holder
+
+SUB VariantFromParam(d AS DATE)
+    variantStamp$ = d
+ENDSUB
+
+VariantFromParam due
+Check "SUB s$ = d stores 2024-01-15 00:00:00 in a $ global from a VARIANT", variantStamp$ = wantDue
+
+DIM untypedStamp$ = PlainText()
+
+SUB UntypedFromParam(d AS DATE)
+    untypedStamp$ = d
+ENDSUB
+
+UntypedFromParam due
+Check "SUB s$ = d stores 2024-01-15 00:00:00 in a $ global from an untyped FUNC", untypedStamp$ = wantDue
+
+DIM typedStamp AS STRING = cfg{"label"}
+
+SUB TypedFromParam(d AS DATE)
+    typedStamp = d
+ENDSUB
+
+TypedFromParam due
+Check "SUB s = d stores 2024-01-15 00:00:00 in an AS STRING global from a map field", typedStamp = wantDue
+Check "LEN of an AS STRING global from a map field after the SUB is 19", LEN(typedStamp) = 19
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

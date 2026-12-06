@@ -29,6 +29,10 @@ callers. Changed paths:
   a path or a process it could not reach before.
 - **Reference**: visible behaviour changed and `doc/languages.md` does not
   say so, or says something else.
+- **Guessing**: the patch decides what a value is from its bits or by
+  looking it up (a bit range, "may be a pointer", a table of live objects)
+  instead of a kind carried with the value or a refusal by `-c`. That is
+  HIGH: such a question is an architecture decision, not a fix.
 - **Scope**: refactoring, renaming or reformatting beyond the cause.
 - **Test**: checks that cannot fail, or expectations that read as copied
   from the program's output and not derived from the specification.

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include "lexer.h"
 #include "jdb_stack.h"
+#include "builtin_sigs.h"
 
 // Nesting is bounded by the stack that is left, not by a fixed count, so
 // a deep but legal program parses wherever the stack allows it.
@@ -80,6 +81,14 @@ Token Parser::expect(TokenType type, const std::string& msg, int opened_line) {
             ": the block opened here is never closed - expected " + msg);
     throw std::runtime_error("Parse error at line " + std::to_string(current().line) +
         ": expected " + msg + ", got '" + current().value + "'");
+}
+
+Token Parser::expect_decl_name(const std::string& msg) {
+    if (check(TokenType::IDENTIFIER) && builtin_is_reserved_constant(current().value))
+        throw std::runtime_error("Parse error at line " + std::to_string(current().line) +
+            ": expected " + msg + ", got '" + current().value +
+            "', a built-in constant - choose another name");
+    return expect(TokenType::IDENTIFIER, msg);
 }
 
 void Parser::skip_newlines() {
@@ -868,7 +877,7 @@ StmtPtr Parser::parse_statement() {
                 throw std::runtime_error("Parse error at line " + std::to_string(ln) + ": expected FUNC or SUB after DECLARE");
             advance(); // FUNC/SUB
 
-            std::string name = expect(TokenType::IDENTIFIER, "function name").value;
+            std::string name = expect_decl_name("function name").value;
 
             // LIB "dllname"
             if (current().value != "LIB")
@@ -889,7 +898,7 @@ StmtPtr Parser::parse_statement() {
             std::vector<ExprPtr> param_names_arr;
             if (!check(TokenType::RPAREN)) {
                 do {
-                    std::string pname = expect(TokenType::IDENTIFIER, "param name").value;
+                    std::string pname = expect_decl_name("param name").value;
                     expect(TokenType::AS, "'AS'");
                     std::string ptype;
                     if (current().value == "RETURN") {
@@ -1116,7 +1125,7 @@ StmtPtr Parser::parse_statement() {
 StmtPtr Parser::parse_let() {
     int ln = current().line;
     advance(); // LET
-    std::string name = expect(TokenType::IDENTIFIER, "variable name").value;
+    std::string name = expect_decl_name("variable name").value;
     VarType vt = VarType::NONE;
 
     if (match(TokenType::AS)) {
@@ -1137,7 +1146,7 @@ StmtPtr Parser::parse_let() {
 //   DIM x AS INTEGER, y AS STRING    → 2 statements with their own types
 // all work without affecting each other.
 StmtPtr Parser::parse_dim_clause(int ln) {
-    std::string name = expect(TokenType::IDENTIFIER, "variable name").value;
+    std::string name = expect_decl_name("variable name").value;
     VarType vt = VarType::NONE;
     VarType et = VarType::NONE;
     std::string udt_name;
@@ -1319,7 +1328,7 @@ StmtPtr Parser::parse_const() {
     int ln = current().line;
     advance(); // CONST
     // CONST name = value
-    std::string name = expect(TokenType::IDENTIFIER, "constant name").value;
+    std::string name = expect_decl_name("constant name").value;
     expect(TokenType::ASSIGN, "'=' after constant name");
     auto val = parse_expr();
     expect_newline();
@@ -1386,13 +1395,17 @@ StmtPtr Parser::parse_input() {
         s->print_newline = check(TokenType::COMMA);
         advance(); // consume separator
         s->expr = std::move(first); // prompt expression
-        s->var_name = expect(TokenType::IDENTIFIER, "variable name").value;
+        s->var_name = expect_decl_name("variable name").value;
     } else {
         // No prompt: the expression must be a bare variable.
         if (!first || first->kind != ExprKind::VARIABLE) {
             throw std::runtime_error("Parse error at line " + std::to_string(ln) +
                 ": INPUT expects a variable name (or prompt; var / prompt, var)");
         }
+        if (builtin_is_reserved_constant(first->str_val))
+            throw std::runtime_error("Parse error at line " + std::to_string(ln) +
+                ": expected variable name, got '" + first->str_val +
+                "', a built-in constant - choose another name");
         s->var_name = first->str_val;
     }
     expect_newline();
@@ -1515,7 +1528,7 @@ std::vector<Param> Parser::parse_params() {
     if (!check(TokenType::RPAREN)) {
         do {
             Param p;
-            p.name = expect(TokenType::IDENTIFIER, "parameter name").value;
+            p.name = expect_decl_name("parameter name").value;
             if (match(TokenType::AS)) {
                 p.as_date = check(TokenType::IDENTIFIER) && current().value == "DATE";
                 p.type = parse_type();
@@ -1544,7 +1557,7 @@ std::vector<Param> Parser::parse_params() {
 StmtPtr Parser::parse_sub() {
     int ln = current().line;
     advance(); // SUB
-    std::string name = expect(TokenType::IDENTIFIER, "sub name").value;
+    std::string name = expect_decl_name("sub name").value;
 
     auto s = std::make_unique<Stmt>();
     s->kind = StmtKind::SUB;
@@ -1569,7 +1582,7 @@ StmtPtr Parser::parse_sub() {
 StmtPtr Parser::parse_function() {
     int ln = current().line;
     advance(); // FUNCTION
-    std::string name = expect(TokenType::IDENTIFIER, "function name").value;
+    std::string name = expect_decl_name("function name").value;
 
     auto s = std::make_unique<Stmt>();
     s->kind = StmtKind::FUNCTION;
@@ -1667,12 +1680,12 @@ StmtPtr Parser::parse_for() {
     // FOR EACH var IN collection
     if (check(TokenType::EACH)) {
         advance(); // EACH
-        std::string var = expect(TokenType::IDENTIFIER, "loop variable").value;
+        std::string var = expect_decl_name("loop variable").value;
         // FOR EACH i, x IN arr / FOR EACH k, v IN map: the first name takes
         // the index or key, the second the element or value.
         std::string second;
         if (match(TokenType::COMMA))
-            second = expect(TokenType::IDENTIFIER, "second loop variable").value;
+            second = expect_decl_name("second loop variable").value;
         expect(TokenType::IN, "'IN'");
         auto s = std::make_unique<Stmt>();
         s->kind = StmtKind::FOR_EACH;
@@ -1696,7 +1709,7 @@ StmtPtr Parser::parse_for() {
         return s;
     }
 
-    std::string var = expect(TokenType::IDENTIFIER, "loop variable").value;
+    std::string var = expect_decl_name("loop variable").value;
     expect(TokenType::ASSIGN, "'='");
     ExprPtr start_expr = parse_expr();
     expect(TokenType::TO, "'TO'");
@@ -1788,6 +1801,14 @@ StmtPtr Parser::parse_ident_stmt() {
             }
         }
     }
+
+    // NONE and NULL are the absent value, never a variable: a store into one
+    // would make the name read the stored value. The other built-in constants
+    // raise "Cannot assign to constant" when the store runs.
+    if (builtin_is_none_name(name) && builtin_is_reserved_constant(name) &&
+        (peek_at(1).type == TokenType::ASSIGN || peek_at(1).type == TokenType::ARROW))
+        throw std::runtime_error("Parse error at line " + std::to_string(ln) +
+            ": cannot assign to '" + name + "', a built-in constant - choose another name");
 
     // Label: identifier followed by ':'. Not inside a one-liner IF body, where
     // `THEN Sub : ...` is a no-args call followed by the ':' separator.
@@ -1919,31 +1940,43 @@ StmtPtr Parser::parse_ident_stmt() {
                 s->expr = std::move(val);
                 return s;
             }
-            // Module-qualified indexed assignment: MOD.ARR[i1, i2, ...] = val
+            // Module-qualified indexed assignment: MOD.ARR[i, j][k]{key} = val
             // Disambiguates against the no-parens dotted call `MOD.FN [arr]`
             // by peeking past the matching `]` for an `=`. Emits the same
             // shape as the local `name[i, j] = val` path so module-rename
             // and codegen_index_assign treat it identically.
-            if (pure_dots && check(TokenType::LBRACKET)) {
+            bool mod_target = imported_modules.count(dotted.substr(0, dotted.find('.'))) > 0;
+            if (pure_dots && (check(TokenType::LBRACKET) || (mod_target && check(TokenType::LBRACE)))) {
+                // Scan past the [..] / {..} groups; only a module target takes more than one.
                 size_t la = pos;
                 int depth = 0;
                 for (;;) {
                     TokenType lt = at(la).type;
-                    if (lt == TokenType::LBRACKET) depth++;
-                    else if (lt == TokenType::RBRACKET) {
+                    if (lt == TokenType::LBRACKET || lt == TokenType::LBRACE) depth++;
+                    else if (lt == TokenType::RBRACKET || lt == TokenType::RBRACE) {
                         depth--;
-                        if (depth == 0) { la++; break; }
+                        if (depth == 0) {
+                            la++;
+                            TokenType nx = at(la).type;
+                            if (mod_target && (nx == TokenType::LBRACKET || nx == TokenType::LBRACE)) continue;
+                            break;
+                        }
                     } else if (lt == TokenType::NEWLINE ||
                                lt == TokenType::EOF_TOKEN) break;
                     la++;
                 }
-                if (at(la).type == TokenType::ASSIGN) {
-                    advance(); // [
+                if (depth == 0 && at(la).type == TokenType::ASSIGN) {
                     std::vector<ExprPtr> simple_chain;
-                    simple_chain.push_back(parse_expr());
-                    while (match(TokenType::COMMA))
+                    do {
+                        bool is_brace = check(TokenType::LBRACE);
+                        advance(); // [ or {
                         simple_chain.push_back(parse_expr());
-                    expect(TokenType::RBRACKET, "']'");
+                        if (!is_brace)
+                            while (match(TokenType::COMMA))
+                                simple_chain.push_back(parse_expr());
+                        expect(is_brace ? TokenType::RBRACE : TokenType::RBRACKET,
+                               is_brace ? "'}'" : "']'");
+                    } while (mod_target && (check(TokenType::LBRACKET) || check(TokenType::LBRACE)));
                     advance(); // =
                     ExprPtr val = parse_expr();
                     expect_newline();
@@ -2704,9 +2737,9 @@ ExprPtr Parser::parse_primary() {
         }
 
         // Parameters
-        e->lambda_params.push_back(expect(TokenType::IDENTIFIER, "parameter").value);
+        e->lambda_params.push_back(expect_decl_name("parameter").value);
         while (match(TokenType::COMMA))
-            e->lambda_params.push_back(expect(TokenType::IDENTIFIER, "parameter").value);
+            e->lambda_params.push_back(expect_decl_name("parameter").value);
 
         expect(TokenType::ARROW, "'->'");
         e->right = parse_expr(); // body expression
@@ -3079,6 +3112,12 @@ void Parser::module_rename_expr(Expr& expr,
             break;
         }
         case ExprKind::CALL: {
+            // DIM a[n] AS Type carries the type name as a string argument.
+            if (expr.func_name == "__MAKE_UDT_ARRAY__" && expr.args.size() >= 2 &&
+                expr.args[1] && expr.args[1]->kind == ExprKind::LITERAL_STRING) {
+                auto tit = func_map.find(expr.args[1]->str_val);
+                if (tit != func_map.end()) expr.args[1]->str_val = tit->second;
+            }
             // Rename function calls to module-defined functions
             auto it = func_map.find(expr.func_name);
             if (it != func_map.end()) {
@@ -3145,6 +3184,14 @@ void Parser::module_rename_stmt(Stmt& stmt,
     if (stmt.kind == StmtKind::FUNCTION || stmt.kind == StmtKind::SUB) {
         auto it = func_map.find(stmt.func_name);
         if (it != func_map.end()) stmt.func_name = it->second;
+        for (auto& p : stmt.ext().params) {
+            auto tit = func_map.find(p.type_name);
+            if (!p.type_name.empty() && tit != func_map.end()) p.type_name = tit->second;
+        }
+        if (!stmt.ext().return_udt.empty()) {
+            auto rit = func_map.find(stmt.ext().return_udt);
+            if (rit != func_map.end()) stmt.ext().return_udt = rit->second;
+        }
         // Shadow guard: a SUB/FUNC parameter that has the SAME name as a
         // module-level variable would be silently rewritten to the global's
         // namespaced name by the rename pass below, and the function body's
@@ -3169,6 +3216,10 @@ void Parser::module_rename_stmt(Stmt& stmt,
         auto it = func_map.find(stmt.func_name);
         if (it != func_map.end()) {
             stmt.func_name = it->second;
+        }
+        for (auto& mem : stmt.ext().type_members) {
+            auto tit = func_map.find(mem.type_name);
+            if (!mem.type_name.empty() && tit != func_map.end()) mem.type_name = tit->second;
         }
         // Methods: their func_name is already "OldType.Method", rename via func_map
         for (auto& member : stmt.body) {

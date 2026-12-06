@@ -1,0 +1,257 @@
+' BNOT x and NOT x, where x is an array the compiler only learns about at run
+' time (a map field, an AS MAP parameter's field, or a variable that took one),
+' answer an array of the same shape, cell by cell, exactly as they do for an
+' array declared from a literal. A map field holding a scalar keeps its scalar
+' answer.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC NumbersAre(actual AS ARRAY, expected AS ARRAY) AS BOOLEAN
+    IF NOT ISARR(actual) THEN RETURN FALSE
+    IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(expected) - 1
+        IF NOT ISNUM(actual[i]) THEN RETURN FALSE
+        IF actual[i] <> expected[i] THEN RETURN FALSE
+    NEXT
+    RETURN TRUE
+ENDFUNC
+
+' Cells print as integers: STR$ of each cell matches the expected text.
+FUNC PrintsAs(actual AS ARRAY, expected AS ARRAY) AS BOOLEAN
+    IF NOT ISARR(actual) THEN RETURN FALSE
+    IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(expected) - 1
+        IF STR$(actual[i]) <> expected[i] THEN RETURN FALSE
+    NEXT
+    RETURN TRUE
+ENDFUNC
+
+FUNC MaskIs(actual AS ARRAY, expected AS ARRAY) AS BOOLEAN
+    IF NOT ISARR(actual) THEN RETURN FALSE
+    IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(expected) - 1
+        DIM cellTrue AS BOOLEAN = FALSE
+        IF actual[i] THEN cellTrue = TRUE
+        IF cellTrue <> expected[i] THEN RETURN FALSE
+    NEXT
+    RETURN TRUE
+ENDFUNC
+
+FUNC LastCellIs(actual AS ARRAY, expected AS INTEGER) AS BOOLEAN
+    IF NOT ISARR(actual) THEN RETURN FALSE
+    IF LEN(actual) = 0 THEN RETURN FALSE
+    RETURN actual[LEN(actual) - 1] = expected
+ENDFUNC
+
+FUNC RowIs(actual AS ARRAY, row AS INTEGER, expected AS ARRAY) AS BOOLEAN
+    IF NOT ISARR(actual) THEN RETURN FALSE
+    IF LEN(actual) <= row THEN RETURN FALSE
+    RETURN NumbersAre(actual[row], expected)
+ENDFUNC
+
+FUNC MatrixIs(actual AS ARRAY, expectedFlat AS ARRAY) AS BOOLEAN
+    IF NOT ISARR(actual) THEN RETURN FALSE
+    DIM dims AS ARRAY = LENV(actual)
+    IF LEN(dims) <> 2 THEN RETURN FALSE
+    IF dims[0] <> 2 OR dims[1] <> 2 THEN RETURN FALSE
+    RETURN NumbersAre(RESHAPE(actual, [4]), expectedFlat)
+ENDFUNC
+
+FUNC FlipBits(r AS MAP) AS ARRAY
+    RETURN BNOT r{"v"}
+ENDFUNC
+
+FUNC Negated(r AS MAP) AS ARRAY
+    RETURN NOT r{"ok"}
+ENDFUNC
+
+FUNC FlipParam(x AS ARRAY) AS ARRAY
+    RETURN BNOT x
+ENDFUNC
+
+FUNC GetArr(r AS MAP) AS ARRAY
+    RETURN r{"v"}
+ENDFUNC
+
+FUNC Five() AS INTEGER
+    RETURN 5
+ENDFUNC
+
+DIM flipOut AS ARRAY
+DIM notOut AS ARRAY
+
+SUB FlipInSub(cfg AS MAP)
+    flipOut = BNOT cfg{"v"}
+    notOut = NOT cfg{"ok"}
+ENDSUB
+
+DIM m AS MAP = {"v": [0, 5, 170], "ok": [TRUE, FALSE, TRUE], "f": [2.9, -2.9], "n": 5, "b": TRUE, "grid": [[0, 1], [2, 3]], "nums": [0, 2, 0]}
+
+' ---- 1. a map field read directly ----
+
+PRINT "bnot field: "; BNOT m{"v"}
+PRINT "not field: "; NOT m{"ok"}
+Check "BNOT m{v} with v = [0, 5, 170] answers [-1, -6, -171]", NumbersAre(BNOT m{"v"}, [-1, -6, -171])
+Check "BNOT m{v} answers integer cells printed -1, -6, -171", PrintsAs(BNOT m{"v"}, ["-1", "-6", "-171"])
+Check "BNOT m{f} with f = [2.9, -2.9] truncates toward zero first and answers [-3, 1]", NumbersAre(BNOT m{"f"}, [-3, 1])
+Check "BNOT m{f} answers integer cells printed -3 and 1", PrintsAs(BNOT m{"f"}, ["-3", "1"])
+Check "NOT m{ok} with ok = [TRUE, FALSE, TRUE] answers [FALSE, TRUE, FALSE]", MaskIs(NOT m{"ok"}, [FALSE, TRUE, FALSE])
+Check "NOT m{nums} with nums = [0, 2, 0] answers TRUE where the cell is zero: [TRUE, FALSE, TRUE]", MaskIs(NOT m{"nums"}, [TRUE, FALSE, TRUE])
+Check "NOT m{v} is an array, not a single TRUE", ISARR(NOT m{"v"})
+Check "BNOT m{v} is an array, not a single number", ISARR(BNOT m{"v"})
+
+DIM key$ = "v"
+Check "BNOT m{key$} with the key in a variable answers [-1, -6, -171]", NumbersAre(BNOT m{key$}, [-1, -6, -171])
+Check "BNOT m{expression key} answers [-1, -6, -171]", NumbersAre(BNOT m{"" + "v"}, [-1, -6, -171])
+
+DIM lst AS ARRAY = [{"v": [0, 5, 170], "ok": [TRUE, FALSE, TRUE]}]
+Check "BNOT of a field of a map in an array cell answers [-1, -6, -171]", NumbersAre(BNOT lst[0]{"v"}, [-1, -6, -171])
+Check "NOT of a field of a map in an array cell answers [FALSE, TRUE, FALSE]", MaskIs(NOT lst[0]{"ok"}, [FALSE, TRUE, FALSE])
+
+DIM j AS MAP = JSON.PARSE("{""v"": [0, 5, 170], ""ok"": [true, false, true]}")
+Check "BNOT of a JSON.PARSE map field answers [-1, -6, -171]", NumbersAre(BNOT j{"v"}, [-1, -6, -171])
+Check "NOT of a JSON.PARSE map field answers [FALSE, TRUE, FALSE]", MaskIs(NOT j{"ok"}, [FALSE, TRUE, FALSE])
+
+' ---- 2. a variable declared from a map field ----
+
+DIM a AS ARRAY = m{"v"}
+Check "BNOT of an AS ARRAY variable declared from m{v} answers [-1, -6, -171]", NumbersAre(BNOT a, [-1, -6, -171])
+DIM okVar AS ARRAY = m{"ok"}
+Check "NOT of an AS ARRAY variable declared from m{ok} answers [FALSE, TRUE, FALSE]", MaskIs(NOT okVar, [FALSE, TRUE, FALSE])
+DIM u AS ARRAY = m{"v"}
+Check "BNOT of an untyped variable declared from m{v} answers [-1, -6, -171]", NumbersAre(BNOT u, [-1, -6, -171])
+DIM uOk AS ARRAY = m{"ok"}
+Check "NOT of an untyped variable declared from m{ok} answers [FALSE, TRUE, FALSE]", MaskIs(NOT uOk, [FALSE, TRUE, FALSE])
+
+' ---- 3. a variable assigned a map field later ----
+
+DIM c AS ARRAY
+c = m{"v"}
+Check "BNOT of an AS ARRAY variable later assigned m{v} answers [-1, -6, -171]", NumbersAre(BNOT c, [-1, -6, -171])
+DIM cOk AS ARRAY
+cOk = m{"ok"}
+Check "NOT of an AS ARRAY variable later assigned m{ok} answers [FALSE, TRUE, FALSE]", MaskIs(NOT cOk, [FALSE, TRUE, FALSE])
+
+' ---- 4. the answer stored ----
+
+DIM r AS ARRAY = BNOT m{"v"}
+PRINT "r: "; r
+Check "BNOT m{v} stored in an AS ARRAY variable holds [-1, -6, -171]", NumbersAre(r, [-1, -6, -171])
+Check "the last cell of the stored BNOT m{v} is -171", LastCellIs(r, -171)
+DIM nk AS ARRAY = NOT m{"ok"}
+PRINT "nk: "; nk
+Check "NOT m{ok} stored in an AS ARRAY variable holds [FALSE, TRUE, FALSE]", MaskIs(nk, [FALSE, TRUE, FALSE])
+Check "the stored NOT m{ok} is an array of three cells, not 1", ISARR(nk) AND LEN(nk) = 3
+
+' ---- 5. inside a larger expression ----
+
+DIM masked AS ARRAY = (BNOT m{"v"}) BAND 255
+PRINT "masked: "; masked
+Check "(BNOT m{v}) BAND 255 answers [255, 250, 85]", NumbersAre((BNOT m{"v"}) BAND 255, [255, 250, 85])
+Check "(BNOT m{v}) BAND 255 stored AS ARRAY holds [255, 250, 85]", NumbersAre(masked, [255, 250, 85])
+DIM mask255 AS INTEGER = 255
+Check "(BNOT m{v}) BAND a variable holding 255 answers [255, 250, 85]", NumbersAre((BNOT m{"v"}) BAND mask255, [255, 250, 85])
+Check "(BNOT m{v}) + 1 answers [0, -5, -170]", NumbersAre((BNOT m{"v"}) + 1, [0, -5, -170])
+Check "(BNOT m{v}) + a FUNC answering 5 answers [4, -1, -166]", NumbersAre((BNOT m{"v"}) + Five(), [4, -1, -166])
+Check "BNOT (BNOT m{v}) answers the field back, [0, 5, 170]", NumbersAre(BNOT (BNOT m{"v"}), [0, 5, 170])
+Check "(NOT m{ok}) AND m{ok} answers [FALSE, FALSE, FALSE]", MaskIs((NOT m{"ok"}) AND m{"ok"}, [FALSE, FALSE, FALSE])
+Check "NOT (m{v} > 1) answers [TRUE, FALSE, FALSE]", MaskIs(NOT (m{"v"} > 1), [TRUE, FALSE, FALSE])
+Check "SUM(BNOT m{v}) answers -178", SUM(BNOT m{"v"}) = -178
+
+' ---- 6. a map passed as a SUB/FUNC parameter AS MAP ----
+
+DIM flipped AS ARRAY = FlipBits(m)
+PRINT "FlipBits: "; flipped
+Check "a FUNC AS ARRAY returning BNOT cfg{v} answers [-1, -6, -171]", NumbersAre(flipped, [-1, -6, -171])
+Check "a FUNC AS ARRAY returning NOT cfg{ok} answers [FALSE, TRUE, FALSE]", MaskIs(Negated(m), [FALSE, TRUE, FALSE])
+Check "a FUNC AS ARRAY returning BNOT cfg{v} over a JSON.PARSE map answers [-1, -6, -171]", NumbersAre(FlipBits(j), [-1, -6, -171])
+FlipInSub m
+Check "inside a SUB, BNOT cfg{v} answers [-1, -6, -171]", NumbersAre(flipOut, [-1, -6, -171])
+Check "inside a SUB, NOT cfg{ok} answers [FALSE, TRUE, FALSE]", MaskIs(notOut, [FALSE, TRUE, FALSE])
+
+' ---- the same forms built inside a FUNC ----
+
+FUNC InsideFunc() AS INTEGER
+    DIM here AS MAP = {"v": [0, 5, 170], "ok": [TRUE, FALSE, TRUE]}
+    Check "inside a FUNC, BNOT here{v} answers [-1, -6, -171]", NumbersAre(BNOT here{"v"}, [-1, -6, -171])
+    Check "inside a FUNC, NOT here{ok} answers [FALSE, TRUE, FALSE]", MaskIs(NOT here{"ok"}, [FALSE, TRUE, FALSE])
+    DIM fromField AS ARRAY = here{"v"}
+    Check "inside a FUNC, BNOT of an AS ARRAY variable from here{v} answers [-1, -6, -171]", NumbersAre(BNOT fromField, [-1, -6, -171])
+    DIM kept AS ARRAY = NOT here{"ok"}
+    Check "inside a FUNC, NOT here{ok} stored AS ARRAY holds [FALSE, TRUE, FALSE]", MaskIs(kept, [FALSE, TRUE, FALSE])
+    DIM keptBits AS ARRAY = (BNOT here{"v"}) BAND 255
+    Check "inside a FUNC, (BNOT here{v}) BAND 255 holds [255, 250, 85]", NumbersAre(keptBits, [255, 250, 85])
+    RETURN 0
+ENDFUNC
+
+DIM ignored AS INTEGER = InsideFunc()
+
+' ---- edges: one cell, empty, the last cell ----
+
+DIM edge AS MAP = {"one": [5], "none": [], "oneOk": [FALSE], "zero": [0]}
+Check "BNOT of a one-cell map field [5] answers [-6]", NumbersAre(BNOT edge{"one"}, [-6])
+Check "BNOT of a one-cell map field [0] answers [-1]", NumbersAre(BNOT edge{"zero"}, [-1])
+Check "NOT of a one-cell map field [FALSE] answers [TRUE]", MaskIs(NOT edge{"oneOk"}, [TRUE])
+Check "NOT of a one-cell map field [0] answers [TRUE]", MaskIs(NOT edge{"zero"}, [TRUE])
+Check "BNOT of an empty map field answers an empty array", NumbersAre(BNOT edge{"none"}, [])
+Check "NOT of an empty map field answers an empty array", MaskIs(NOT edge{"none"}, [])
+DIM lastBits AS ARRAY = BNOT m{"v"}
+Check "the last cell of BNOT m{v} is -171", LastCellIs(lastBits, -171)
+DIM lastMask AS ARRAY = NOT m{"ok"}
+Check "the last cell of NOT m{ok} is FALSE", LastCellIs(lastMask, FALSE)
+
+' ---- a matrix in the field keeps its shape ----
+
+PRINT "grid: "; BNOT m{"grid"}
+Check "BNOT of the 2x2 field [[0,1],[2,3]] answers the 2x2 [[-1,-2],[-3,-4]]", MatrixIs(BNOT m{"grid"}, [-1, -2, -3, -4])
+DIM gridBits AS ARRAY = BNOT m{"grid"}
+Check "BNOT of the 2x2 field stored AS ARRAY holds [[-1,-2],[-3,-4]]", MatrixIs(gridBits, [-1, -2, -3, -4])
+Check "row 1 of BNOT of the 2x2 field is [-3, -4]", RowIs(gridBits, 1, [-3, -4])
+Check "NOT of the 2x2 field [[0,1],[2,3]] answers a 2x2 array", ISARR(NOT m{"grid"}) ANDALSO LEN(LENV(NOT m{"grid"})) = 2
+
+' ---- a map field holding a scalar stays a scalar ----
+
+PRINT "scalar: "; BNOT m{"n"}; " "; NOT m{"b"}
+Check "BNOT m{n} with n = 5 answers -6", BNOT m{"n"} = -6
+Check "BNOT m{n} with n = 5 is a number, not an array", NOT ISARR(BNOT m{"n"})
+Check "NOT m{b} with b = TRUE answers FALSE", (NOT m{"b"}) = FALSE
+Check "NOT m{b} with b = TRUE is not an array", NOT ISARR(NOT m{"b"})
+
+' ---- controls that already work compiled ----
+
+DIM lit AS ARRAY = [0, 5, 170]
+Check "BNOT of an AS ARRAY variable declared from the literal [0, 5, 170] answers [-1, -6, -171]", NumbersAre(BNOT lit, [-1, -6, -171])
+Check "NOT of an AS ARRAY variable declared from the literal [0, 5, 170] answers [TRUE, FALSE, FALSE]", MaskIs(NOT lit, [TRUE, FALSE, FALSE])
+Check "NOT ([1, 2, 3] > 1) answers [TRUE, FALSE, FALSE]", MaskIs(NOT ([1, 2, 3] > 1), [TRUE, FALSE, FALSE])
+Check "BNOT x inside a FUNC with x AS ARRAY answers [-1, -6, -171]", NumbersAre(FlipParam(lit), [-1, -6, -171])
+Check "BNOT x inside a FUNC with x AS ARRAY, handed m{v}, answers [-1, -6, -171]", NumbersAre(FlipParam(m{"v"}), [-1, -6, -171])
+Check "BNOT of a FUNC AS ARRAY answer answers [-1, -6, -171]", NumbersAre(BNOT GetArr(m), [-1, -6, -171])
+Check "unary minus -m{v} answers [0, -5, -170]", NumbersAre(-m{"v"}, [0, -5, -170])
+Check "BNOT 0 answers -1", BNOT 0 = -1
+Check "(BNOT $AA) BAND $FF answers $55", ((BNOT $AA) BAND $FF) = $55
+
+' ---- the answer assigned to an AS ARRAY variable after its DIM ----
+
+DIM later AS ARRAY
+later = BNOT m{"v"}
+Check "BNOT m{v} assigned to an AS ARRAY variable later holds [-1, -6, -171]", NumbersAre(later, [-1, -6, -171])
+DIM laterNot AS ARRAY
+laterNot = NOT m{"ok"}
+Check "NOT m{ok} assigned to an AS ARRAY variable later holds [FALSE, TRUE, FALSE]", MaskIs(laterNot, [FALSE, TRUE, FALSE])
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

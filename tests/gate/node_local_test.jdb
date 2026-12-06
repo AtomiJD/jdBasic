@@ -30,8 +30,8 @@ FUNC MUL_HANDLER(c AS MAP) AS DOUBLE
 ENDFUNC
 
 FUNC BOOM_HANDLER(c AS MAP) AS VARIANT
-    DIM nothing AS VARIANT = NODE.UNPACK("not a packed value")
-    RETURN nothing
+    DIM unpacked AS VARIANT = NODE.UNPACK("not a packed value")
+    RETURN unpacked
 ENDFUNC
 
 ' The next event of kind$ about addr$, or NONE after ms milliseconds. Other

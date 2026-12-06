@@ -1,0 +1,276 @@
+' A cell store arr[...] = AWAIT t or arr[...] = CHAN.RECV(ch) puts the
+' received value into the cell with its own kind: a text stays that text
+' (PRINT of the cell, PRINT of the array, DIM s$ = cell, LEN), for an
+' untyped DIM d[n], an AS ARRAY of texts, a literal or FOR-variable index,
+' a store inside a SUB the array was handed to, and a 2D cell. A number
+' stays a number. The other cells keep their values. Ticket 1368.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' Ends the capture started before the PRINT and compares the printed text.
+SUB Expect(expected$, label$)
+    DIM shown$ AS STRING = OUTPUT.CAPTURE_END$()
+    shown$ = REPLACE$(shown$, CHR$(13), "")
+    shown$ = REPLACE$(shown$, CHR$(10), "")
+    IF shown$ <> expected$ THEN PRINT "  printed: "; shown$
+    Check(shown$ = expected$, label$)
+ENDSUB
+
+ASYNC FUNC Echo$(word$) AS STRING
+    RETURN word$
+ENDFUNC
+
+ASYNC FUNC Answer(n AS INTEGER) AS INTEGER
+    RETURN n
+ENDFUNC
+
+FUNC Suffix$() AS STRING
+    RETURN "w7"
+ENDFUNC
+
+SUB StoreAwaited(arr AS ARRAY, t AS VARIANT)
+    arr[0] = AWAIT t
+ENDSUB
+
+SUB StoreReceived(arr AS ARRAY, ch AS INTEGER)
+    arr[1] = CHAN.RECV(ch)
+ENDSUB
+
+FUNC StoreInside(word$) AS ARRAY
+    DIM inner[3]
+    inner[0] = 1
+    inner[2] = 3
+    DIM t AS VARIANT = Echo$(word$)
+    inner[1] = AWAIT t
+    RETURN inner
+ENDFUNC
+
+' The text the stored cell gives, read inside the same FUNC.
+FUNC StoredTextInside$(word$) AS STRING
+    DIM inner[2]
+    DIM t AS VARIANT = Echo$(word$)
+    inner[1] = AWAIT t
+    DIM s$ = inner[1]
+    RETURN s$
+ENDFUNC
+
+DIM wordVar$ AS STRING = "w4"
+DIM words AS ARRAY = ["w5", "w6"]
+DIM cfg AS MAP
+cfg{"w"} = "w8"
+DIM i AS INTEGER
+
+' ---- 1. AWAIT of a text into a cell of DIM d[n], literal index ----
+
+DIM d[3]
+d[0] = 7
+d[2] = 9
+DIM t1 AS VARIANT = Echo$("ab")
+d[1] = AWAIT t1
+OUTPUT.CAPTURE_BEGIN
+PRINT d[1]
+Expect("ab", "DIM d[3], d[1] = AWAIT t: PRINT d[1] writes the text ab")
+OUTPUT.CAPTURE_BEGIN
+PRINT "cell: "; d[1]
+Expect("cell: ab", "DIM d[3], d[1] = AWAIT t: PRINT in a ; list writes ab")
+OUTPUT.CAPTURE_BEGIN
+PRINT d
+Expect("[7, ab, 9]", "DIM d[3], d[1] = AWAIT t: PRINT d shows ab in its place")
+DIM s1$ = d[1]
+Check(s1$ = "ab", "DIM d[3], d[1] = AWAIT t: DIM s$ = d[1] gives ab")
+Check(LEN(s1$) = 2, "DIM d[3], d[1] = AWAIT t: LEN of the text read back is 2")
+Check(d[0] = 7, "DIM d[3], d[1] = AWAIT t: the other cell d[0] keeps 7")
+Check(d[2] = 9, "DIM d[3], d[1] = AWAIT t: the other cell d[2] keeps 9")
+
+' Value forms handed to the async function.
+DIM byForm[7]
+DIM t2 AS VARIANT = Echo$(wordVar$)
+byForm[0] = AWAIT t2
+DIM t3 AS VARIANT = Echo$(wordVar$ + "x")
+byForm[1] = AWAIT t3
+DIM t4 AS VARIANT = Echo$(Suffix$())
+byForm[2] = AWAIT t4
+DIM t5 AS VARIANT = Echo$(words[LEN(words) - 1])
+byForm[3] = AWAIT t5
+DIM t6 AS VARIANT = Echo$(cfg{"w"})
+byForm[4] = AWAIT t6
+DIM t7 AS VARIANT = Echo$("")
+byForm[5] = AWAIT t7
+DIM t8 AS VARIANT = Echo$("last")
+byForm[6] = AWAIT t8
+DIM wantForm AS ARRAY = ["w4", "w4x", "w7", "w6", "w8", "", "last"]
+DIM formName AS ARRAY = ["variable", "expression", "function answer", "last array cell", "map field", "empty text", "into the last cell"]
+FOR i = 0 TO 6
+    OUTPUT.CAPTURE_BEGIN
+    PRINT "f:"; byForm[i]; "|"
+    Expect("f:" + wantForm[i] + "|", "await, " + formName[i] + ": the cell writes the text """ + wantForm[i] + """")
+NEXT
+DIM s2$ = byForm[1]
+Check(LEN(s2$) = 3, "await, expression: LEN of the text read back is 3")
+DIM s3$ = byForm[5]
+Check(LEN(s3$) = 0, "await, empty text: the cell reads back as a text of length 0")
+DIM s4$ = byForm[6]
+Check(s4$ = "last", "await into the last cell: DIM s$ = cell gives last")
+
+' ---- 2. AS ARRAY from a literal of texts ----
+
+DIM lit AS ARRAY = ["x", "y"]
+DIM t9 AS VARIANT = Echo$("lx")
+lit[0] = AWAIT t9
+OUTPUT.CAPTURE_BEGIN
+PRINT lit
+Expect("[lx, y]", "AS ARRAY [x, y], lit[0] = AWAIT t: PRINT lit shows [lx, y]")
+OUTPUT.CAPTURE_BEGIN
+PRINT lit[0]
+Expect("lx", "AS ARRAY [x, y], lit[0] = AWAIT t: PRINT lit[0] writes lx")
+Check(lit[1] = "y", "AS ARRAY [x, y]: the other cell keeps y")
+DIM s5$ = lit[0]
+Check(LEN(s5$) = 2, "AS ARRAY [x, y]: LEN of the stored text read back is 2")
+
+' ---- 3. CHAN.RECV into cells ----
+
+DIM ch AS INTEGER = CHAN.OPEN(16)
+DIM g AS ARRAY = ["a", "b"]
+CHAN.SEND ch, "rv"
+g[1] = CHAN.RECV(ch)
+OUTPUT.CAPTURE_BEGIN
+PRINT g[1]
+Expect("rv", "AS ARRAY, g[1] = CHAN.RECV(ch): PRINT g[1] writes rv")
+OUTPUT.CAPTURE_BEGIN
+PRINT g
+Expect("[a, rv]", "AS ARRAY, g[1] = CHAN.RECV(ch): PRINT g shows [a, rv]")
+Check(g[0] = "a", "AS ARRAY, g[1] = CHAN.RECV(ch): the other cell keeps a")
+DIM s6$ = g[1]
+Check(s6$ = "rv" AND LEN(s6$) = 2, "AS ARRAY, g[1] = CHAN.RECV(ch): DIM s$ = g[1] gives rv of length 2")
+
+CHAN.SEND ch, "c1"
+CHAN.SEND ch, wordVar$
+CHAN.SEND ch, wordVar$ + "y"
+CHAN.SEND ch, Suffix$()
+CHAN.SEND ch, words[0]
+CHAN.SEND ch, cfg{"w"}
+CHAN.SEND ch, ""
+DIM got[7]
+FOR i = 0 TO 6
+    got[i] = CHAN.RECV(ch)
+NEXT
+DIM wantChan AS ARRAY = ["c1", "w4", "w4y", "w7", "w5", "w8", ""]
+DIM sentAs AS ARRAY = ["literal", "variable", "expression", "function answer", "array cell", "map field", "empty text"]
+FOR i = 0 TO 6
+    OUTPUT.CAPTURE_BEGIN
+    PRINT "r:"; got[i]; "|"
+    Expect("r:" + wantChan[i] + "|", "recv into got[i], " + sentAs[i] + ": the cell writes """ + wantChan[i] + """")
+NEXT
+OUTPUT.CAPTURE_BEGIN
+PRINT got[LEN(got) - 1]
+Expect("", "recv into the last cell, empty text: PRINT writes an empty row")
+DIM s7$ = got[2]
+Check(s7$ = "w4y" AND LEN(s7$) = 3, "recv, expression: DIM s$ = got[2] gives w4y of length 3")
+
+' ---- 4. FOR variable as index: d[i] = AWAIT tasks[i] ----
+
+DIM tasks AS ARRAY = [Echo$("a0"), Echo$("a1"), Echo$("a2")]
+DIM loopCells[3]
+FOR i = 0 TO 2
+    loopCells[i] = AWAIT tasks[i]
+NEXT
+OUTPUT.CAPTURE_BEGIN
+PRINT "loop: "; loopCells
+Expect("loop: [a0, a1, a2]", "d[i] = AWAIT tasks[i] in a FOR: PRINT d shows [a0, a1, a2]")
+DIM wantLoop AS ARRAY = ["a0", "a1", "a2"]
+FOR i = 0 TO 2
+    OUTPUT.CAPTURE_BEGIN
+    PRINT loopCells[i]
+    Expect(wantLoop[i], "d[i] = AWAIT tasks[i]: PRINT d[" + STR$(i) + "] writes " + wantLoop[i])
+NEXT
+DIM s8$ = loopCells[2]
+Check(LEN(s8$) = 2, "d[i] = AWAIT tasks[i]: the last cell reads back with LEN 2")
+
+' ---- 5. inside a SUB the array was handed to, visible to the caller ----
+
+DIM handed AS ARRAY = ["p", "b"]
+DIM t10 AS VARIANT = Echo$("sa")
+StoreAwaited(handed, t10)
+OUTPUT.CAPTURE_BEGIN
+PRINT handed
+Expect("[sa, b]", "SUB arr AS ARRAY, arr[0] = AWAIT t: the caller sees [sa, b]")
+DIM s9$ = handed[0]
+Check(s9$ = "sa", "SUB arr AS ARRAY, arr[0] = AWAIT t: the caller reads sa")
+CHAN.SEND ch, "sr"
+StoreReceived(handed, ch)
+OUTPUT.CAPTURE_BEGIN
+PRINT handed
+Expect("[sa, sr]", "SUB arr AS ARRAY, arr[1] = CHAN.RECV(ch): the caller sees [sa, sr]")
+
+DIM handedDim[2]
+handedDim[1] = 4
+DIM t11 AS VARIANT = Echo$("sd")
+StoreAwaited(handedDim, t11)
+OUTPUT.CAPTURE_BEGIN
+PRINT handedDim[0]
+Expect("sd", "SUB with an array from DIM d[2]: the caller's d[0] writes sd")
+Check(handedDim[1] = 4, "SUB with an array from DIM d[2]: the other cell keeps 4")
+
+' ---- 6. inside a FUNC ----
+
+DIM fromFunc AS ARRAY = StoreInside("fn")
+OUTPUT.CAPTURE_BEGIN
+PRINT fromFunc
+Expect("[1, fn, 3]", "store inside a FUNC, array returned: PRINT shows [1, fn, 3]")
+Check(StoredTextInside$("fz") = "fz", "store and DIM s$ = cell inside a FUNC: gives fz")
+
+' ---- 7. a 2D cell ----
+
+DIM grid[2, 2]
+grid[0, 0] = 5
+grid[1, 0] = 6
+DIM t12 AS VARIANT = Echo$("gd")
+grid[1, 1] = AWAIT t12
+OUTPUT.CAPTURE_BEGIN
+PRINT grid[1, 1]
+Expect("gd", "2D, grid[1, 1] = AWAIT t: PRINT grid[1, 1] writes gd")
+DIM s10$ = grid[1, 1]
+Check(s10$ = "gd" AND LEN(s10$) = 2, "2D, grid[1, 1] = AWAIT t: DIM s$ = grid[1, 1] gives gd of length 2")
+Check(grid[0, 0] = 5, "2D: the other cell grid[0, 0] keeps 5")
+Check(grid[1, 0] = 6, "2D: the other cell grid[1, 0] keeps 6")
+CHAN.SEND ch, "gr"
+grid[0, 1] = CHAN.RECV(ch)
+OUTPUT.CAPTURE_BEGIN
+PRINT grid[0, 1]
+Expect("gr", "2D, grid[0, 1] = CHAN.RECV(ch): PRINT writes gr")
+
+' ---- 8. a number stays a number ----
+
+DIM nums[3]
+nums[0] = 1
+DIM tt AS VARIANT = Answer(42)
+nums[1] = AWAIT tt
+OUTPUT.CAPTURE_BEGIN
+PRINT "number: "; nums[1]; " "; nums[1] + 1
+Expect("number: 42 43", "d[1] = AWAIT of AS INTEGER 42: prints 42 and d[1] + 1 prints 43")
+Check(nums[1] + 1 = 43, "d[1] = AWAIT of AS INTEGER 42: d[1] + 1 is 43")
+CHAN.SEND ch, 5
+nums[2] = CHAN.RECV(ch)
+OUTPUT.CAPTURE_BEGIN
+PRINT "recv number: "; nums[2] * 2
+Expect("recv number: 10", "d[2] = CHAN.RECV of 5: d[2] * 2 prints 10")
+Check(nums[0] = 1, "numbers: the other cell keeps 1")
+CHAN.SEND ch, 0
+nums[0] = CHAN.RECV(ch)
+Check(nums[0] + 3 = 3, "d[0] = CHAN.RECV of 0: d[0] + 3 is 3")
+
+CHAN.CLOSE ch
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

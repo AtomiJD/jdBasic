@@ -1,0 +1,37 @@
+' modfuncrefcell.jdb - helper of test_funcref_in_array_cell.jdb: module
+' arrays, one untyped and one AS VARIANT, whose cells take a function
+' reference through an AS VARIANT parameter.
+EXPORT MODULE MODFUNCREFCELL
+
+DIM plain_cells[8]
+DIM variant_cells[8] AS VARIANT
+
+EXPORT SUB PUT_PLAIN(i AS INTEGER, fn AS VARIANT)
+    plain_cells[i] = fn
+ENDSUB
+
+EXPORT SUB PUT_VARIANT(i AS INTEGER, fn AS VARIANT)
+    variant_cells[i] = fn
+ENDSUB
+
+EXPORT FUNC GET_PLAIN(i AS INTEGER) AS VARIANT
+    DIM v AS VARIANT = plain_cells[i]
+    RETURN v
+ENDFUNC
+
+EXPORT FUNC GET_VARIANT(i AS INTEGER) AS VARIANT
+    DIM v AS VARIANT = variant_cells[i]
+    RETURN v
+ENDFUNC
+
+EXPORT SUB CALL_PLAIN(i AS INTEGER)
+    DIM hk AS VARIANT
+    hk = plain_cells[i]
+    hk()
+ENDSUB
+
+EXPORT SUB CALL_VARIANT(i AS INTEGER)
+    DIM hk AS VARIANT
+    hk = variant_cells[i]
+    hk()
+ENDSUB

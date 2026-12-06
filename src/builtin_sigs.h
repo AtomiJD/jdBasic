@@ -173,7 +173,7 @@ inline constexpr BuiltinSig kBuiltinSigs[] = {
     {"CINT", BuiltinRet::I64, BF_READS_ARGS},
     {"CIRCLE", BuiltinRet::None, BF_NO_VEC},
     {"CIRCLE_SECTOR", BuiltinRet::None, BF_NO_VEC},
-    {"CLAMP", BuiltinRet::F64, BF_NONE},
+    {"CLAMP", BuiltinRet::F64, BF_READS_ARRS},
     {"CLEAR_RECUR", BuiltinRet::None, BF_NO_VEC},
     {"CLIPBOARD.GET$", BuiltinRet::Str, BF_NO_VEC},
     {"CLIPBOARD.GETIMAGE", BuiltinRet::Bool, BF_NO_VEC},
@@ -507,7 +507,7 @@ inline constexpr BuiltinSig kBuiltinSigs[] = {
     {"INSTR", BuiltinRet::I64, BF_READS_ARGS},
     {"INSTR$", BuiltinRet::I64, BF_READS_ARGS},
     {"INSTRW", BuiltinRet::I64, BF_NO_VEC | BF_READS_ARGS},
-    {"INT", BuiltinRet::I64, BF_NONE},
+    {"INT", BuiltinRet::I64, BF_READS_ARRS},
     {"INTEGRATE", BuiltinRet::F64, BF_NO_VEC | BF_COMPILER_HANDLES},
     {"INVERT", BuiltinRet::Arr, BF_NO_VEC | BF_READS_ARRS},
     {"IOTA", BuiltinRet::Arr, BF_NO_VEC | BF_READS_ARRS},
@@ -531,7 +531,7 @@ inline constexpr BuiltinSig kBuiltinSigs[] = {
     {"JOY.NAME$", BuiltinRet::Unknown, BF_NO_VEC},
     {"JSON.PARSE", BuiltinRet::Handle, BF_NO_VEC},
     {"JSON.PARSE$", BuiltinRet::Handle, BF_NO_VEC},
-    {"JSON.STRINGIFY$", BuiltinRet::Unknown, BF_NO_VEC | BF_KEEPS_ARGS | BF_READS_ARRS},
+    {"JSON.STRINGIFY$", BuiltinRet::Unknown, BF_NO_VEC | BF_KEEPS_ARGS | BF_READS_ARRS | BF_FRESH_STR},
     {"KILL", BuiltinRet::None, BF_NO_VEC},
     {"LCASE", BuiltinRet::Str, BF_READS_ARGS | BF_FRESH_STR},
     {"LCASE$", BuiltinRet::Unknown, BF_READS_ARGS | BF_FRESH_STR},
@@ -542,7 +542,7 @@ inline constexpr BuiltinSig kBuiltinSigs[] = {
     {"LEN", BuiltinRet::I64, BF_NO_VEC | BF_READS_ARGS},
     {"LENV", BuiltinRet::Arr, BF_NO_VEC},
     {"LENW", BuiltinRet::I64, BF_NO_VEC | BF_READS_ARGS},
-    {"LERP", BuiltinRet::F64, BF_NONE},
+    {"LERP", BuiltinRet::F64, BF_READS_ARRS},
     {"LINE", BuiltinRet::None, BF_NO_VEC},
     {"LINSPACE", BuiltinRet::Arr, BF_NO_VEC | BF_READS_ARRS},
     {"LIST", BuiltinRet::None, BF_NO_VEC},
@@ -799,7 +799,7 @@ inline constexpr BuiltinSig kBuiltinSigs[] = {
     {"SETLOCALE", BuiltinRet::None, BF_NO_VEC},
     {"SFX.LOAD", BuiltinRet::Unknown, BF_NO_VEC},
     {"SFX.PLAY", BuiltinRet::None, BF_NO_VEC},
-    {"SGN", BuiltinRet::I64, BF_NONE},
+    {"SGN", BuiltinRet::I64, BF_READS_ARRS},
     {"SHIFT", BuiltinRet::Arr, BF_NO_VEC | BF_READS_ARRS},
     {"SHL", BuiltinRet::I64, BF_NONE},
     {"SHR", BuiltinRet::I64, BF_NONE},
@@ -1193,6 +1193,19 @@ inline const char* builtin_const_text(std::string_view name) {
     const BuiltinSig* s = builtin_sig(name);
     if (!s || !(s->flags & BF_CONST)) return nullptr;
     return s->const_text;
+}
+
+// NONE, NULL and NOTHING, in any case: the three spellings of the absent
+// value. They are no builtin call, so they are not in the table above.
+inline bool builtin_is_none_name(std::string_view name) {
+    return builtin_name_cmp(name, "NONE") == 0 || builtin_name_cmp(name, "NULL") == 0 ||
+           builtin_name_cmp(name, "NOTHING") == 0;
+}
+
+// A name no program may declare or assign as its own variable, parameter,
+// constant, loop variable or FUNC: NONE, NULL, NOTHING or a built-in constant.
+inline bool builtin_is_reserved_constant(std::string_view name) {
+    return builtin_is_none_name(name) || builtin_has(name, BF_CONST);
 }
 
 inline bool builtin_returns_date(std::string_view name) {

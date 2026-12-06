@@ -64,7 +64,7 @@ IF LEN(row) <> 2 ORELSE row[1] <> 4 ORELSE LEN(rows) <> 1 THEN
     PRINT "POP of a nested cell gave "; row; " leaving "; LEN(rows)
 ENDIF
 
-DIM nothing AS ARRAY = []
-bad = bad + SameKind("POP empty", TYPEOF(POP(nothing)), "NONE")
+DIM empty_list AS ARRAY = []
+bad = bad + SameKind("POP empty", TYPEOF(POP(empty_list)), "NONE")
 
 IF bad = 0 THEN PRINT "RESULTS: 1 passed, 0 failed" ELSE PRINT "RESULTS: 0 passed, 1 failed"

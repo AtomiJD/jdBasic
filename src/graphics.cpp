@@ -151,10 +151,9 @@ static bool g_key_available = false;
 // event_poll() in vm.cpp drains it to dispatch to ON handlers, avoiding the
 // race where SCREENFLIP's SDL_PollEvent eats events before event_poll sees them.
 static std::vector<SDL_Event> g_pending_sdl_events;
-// Texts of the queued text events, and those of the batch handed out last:
-// SDL owns the text of an event only until its next pump.
+// Texts of the queued text events: SDL owns the text of an event only until
+// its next pump.
 static std::deque<std::string> g_pending_text;
-static std::deque<std::string> g_drained_text;
 
 // ── TAPE: input held back for the frame call ─────────────────
 // While a tape mode is on, key, mouse and quit events wait here until
@@ -235,11 +234,15 @@ bool gfx_has_pending_events() { return !g_pending_sdl_events.empty(); }
 // Set when SCREENFLIP closed the window on a quit event, so the VM runs
 // ON "QUIT" at the next instruction instead of at its periodic poll.
 bool g_gfx_closed_by_quit = false;
-std::vector<SDL_Event> gfx_drain_pending_events() {
+// Hands the queued events to the caller together with the strings their
+// text events point into. A deque keeps each string where it is when it
+// changes hands, so the pointers stay valid as long as the caller holds
+// `texts`, also when a handler drains the queue again meanwhile.
+std::vector<SDL_Event> gfx_drain_pending_events(std::deque<std::string>& texts) {
     std::vector<SDL_Event> out;
     out.swap(g_pending_sdl_events);
-    g_drained_text.clear();
-    g_drained_text.swap(g_pending_text);
+    texts.clear();
+    texts.swap(g_pending_text);
     return out;
 }
 

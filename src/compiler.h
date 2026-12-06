@@ -98,6 +98,12 @@ private:
     bool loop_var_is_global(const std::string& name) const;
     // Names declared AS STRING without the sigil, so INPUT keeps text in them.
     std::unordered_set<std::string> string_typed_vars;
+    // Names last declared AS STRING (not AS DATE): a date stored in them becomes text.
+    std::unordered_set<std::string> text_typed_vars;
+    // Globals declared AS STRING, known before FUNC bodies compile.
+    std::unordered_set<std::string> text_typed_globals;
+    // A date stored into a text variable (a $ name or one in text_typed_vars) becomes text.
+    void emit_date_to_text(const std::string& name, int line);
 
     // JDB_TYPE_TRACE=<file>: every store, parameter and RETURN also hands
     // its value to __TYPETRACE, which writes the kind it holds

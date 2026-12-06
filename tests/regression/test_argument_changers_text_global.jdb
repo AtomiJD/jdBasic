@@ -1,0 +1,142 @@
+' FILLV, COPYV and PUSH change the array they are given: a global that a SUB
+' fills with texts holds numbers after them, and every read of a cell sees
+' the number. PLACE, MVINS and MVLET answer a new array and leave their
+' argument as it was. Both backends.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Twice(x AS VARIANT) AS VARIANT
+    RETURN x * 2
+ENDFUNC
+
+FUNC CellOf(items AS ARRAY, i AS INTEGER) AS VARIANT
+    RETURN items[i]
+ENDFUNC
+
+' ---- globals filled with texts by APPEND inside a SUB ----
+DIM filled AS ARRAY
+DIM viaParam AS ARRAY
+DIM viaFuncForm AS ARRAY
+DIM copied AS ARRAY
+DIM pushedOn AS ARRAY
+
+SUB AddFilled(s$)
+    filled = APPEND(filled, s$)
+ENDSUB
+
+SUB AddViaParam(s$)
+    viaParam = APPEND(viaParam, s$)
+ENDSUB
+
+SUB AddViaFuncForm(s$)
+    viaFuncForm = APPEND(viaFuncForm, s$)
+ENDSUB
+
+SUB AddCopied(s$)
+    copied = APPEND(copied, s$)
+ENDSUB
+
+SUB AddPushedOn(s$)
+    pushedOn = APPEND(pushedOn, s$)
+ENDSUB
+
+SUB FillParam(target AS ARRAY)
+    FILLV target, 9
+ENDSUB
+
+AddFilled("a")
+AddFilled("b")
+FILLV filled, 5
+Check(filled[0] + 1 = 6, "FILLV on a text global: arithmetic on a cell")
+Check(STR$(filled[0]) = "5", "FILLV on a text global: STR$ of a cell")
+Check(filled[1] = 5, "FILLV on a text global: a cell compares as the number")
+Check(Twice(filled[0]) = 10, "FILLV on a text global: a cell handed to a FUNC")
+Check(CellOf(filled, 1) + 1 = 6, "FILLV on a text global: the array handed to a FUNC")
+
+AddViaParam("x")
+AddViaParam("y")
+FillParam(viaParam)
+Check(STR$(viaParam[0]) = "9", "FILLV through a SUB parameter: STR$ of a cell")
+Check(viaParam[1] = 9, "FILLV through a SUB parameter: a cell compares as the number")
+
+AddViaFuncForm("p")
+FILLV(viaFuncForm, 4)
+Check(STR$(viaFuncForm[0]) = "4", "FILLV in parentheses: STR$ of a cell")
+
+AddCopied("y")
+AddCopied("z")
+COPYV copied, [1, 2]
+Check(copied[0] + copied[1] = 3, "COPYV on a text global: arithmetic on the cells")
+Check(STR$(copied[1]) = "2", "COPYV on a text global: STR$ of a cell")
+Check(copied[1] = 2, "COPYV on a text global: a cell compares as the number")
+
+AddPushedOn("m")
+PUSH pushedOn, 7
+Check(pushedOn[0] = "m", "PUSH of a number keeps the text cell")
+Check(STR$(pushedOn[1]) = "7", "PUSH of a number onto a text global: STR$ of the new cell")
+Check(pushedOn[1] + 1 = 8, "PUSH of a number onto a text global: arithmetic on the new cell")
+
+' ---- a global filled with texts by PUSH inside a SUB ----
+DIM stacked AS ARRAY
+
+SUB AddStacked(s$)
+    PUSH stacked, s$
+ENDSUB
+
+AddStacked("a")
+AddStacked("b")
+FILLV stacked, 5
+Check(STR$(stacked[0]) = "5", "FILLV on a global PUSH filled with texts: STR$ of a cell")
+Check(stacked[1] = 5, "FILLV on a global PUSH filled with texts: a cell compares as the number")
+
+' ---- a FUNC's own array PUSH filled with texts ----
+FUNC FilledLocally() AS STRING
+    DIM own AS ARRAY
+    PUSH own, "x"
+    FILLV own, 4
+    RETURN STR$(own[0] + 1)
+ENDFUNC
+Check(FilledLocally() = "5", "FILLV on a FUNC's own array PUSH filled with a text")
+
+' ---- PLACE, MVINS and MVLET answer a new array ----
+DIM grid AS ARRAY = [[1, 2], [3, 4]]
+DIM placed AS ARRAY = PLACE(grid, [[9]], [0, 0])
+Check(placed[0][0] = 9, "PLACE answers the source placed into the copy")
+Check(grid[0][0] = 1, "PLACE leaves the destination unchanged")
+
+DIM inserted AS ARRAY = MVINS(grid, 0, 1, [7, 8])
+Check(LEN(inserted) = 3, "MVINS answers a matrix with one more row")
+Check(LEN(grid) = 2 AND grid[1][0] = 3, "MVINS leaves the matrix unchanged")
+
+DIM replaced AS ARRAY = MVLET(grid, 0, 0, [5, 6])
+Check(replaced[0][0] = 5, "MVLET answers the matrix with the row replaced")
+Check(grid[0][0] = 1 AND grid[0][1] = 2, "MVLET leaves the matrix unchanged")
+
+DIM names AS ARRAY = [["a", "b"], ["c", "d"]]
+DIM namesPlaced AS ARRAY = PLACE(names, [["z"]], [1, 1])
+Check(namesPlaced[1][1] = "z", "PLACE into a text matrix answers the new text")
+Check(names[1][1] = "d", "PLACE leaves a text matrix unchanged")
+Check(names[0][0] + names[1][1] = "ad", "a text matrix after PLACE still reads as texts")
+
+DIM namesGrown AS ARRAY = MVINS(names, 1, 2, ["e", "f"])
+Check(namesGrown[1][2] = "f", "MVINS into a text matrix answers the new column")
+Check(LEN(names[0]) = 2 AND names[1][1] = "d", "MVINS leaves a text matrix unchanged")
+
+DIM namesSwapped AS ARRAY = MVLET(names, 0, 1, ["x", "y"])
+Check(namesSwapped[1][0] = "x", "MVLET into a text matrix answers the new row")
+Check(names[1][0] = "c", "MVLET leaves a text matrix unchanged")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

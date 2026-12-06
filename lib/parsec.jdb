@@ -355,7 +355,7 @@ ENDFUNC
 
 ' fn(node) is called for every node of that type once its children are
 ' built; what it answers becomes the node's "value".
-EXPORT SUB ACTION(handle AS DOUBLE, type_name$, fn)
+EXPORT SUB ACTION(handle AS DOUBLE, type_name$, fn AS VARIANT)
     gActions{ScopeOf$(handle) + ":" + type_name$} = fn
 ENDSUB
 
@@ -877,7 +877,7 @@ FUNC TreeOf(scope_name$, nid AS DOUBLE) AS MAP
     tree{"children"} = kids
     DIM act_key$ = scope_name$ + ":" + kind$
     IF MAP.EXISTS(gActions, act_key$) THEN
-        DIM fn = gActions{act_key$}
+        DIM fn AS VARIANT = gActions{act_key$}
         DIM got AS VARIANT = fn(tree)
         tree{"value"} = got
     ENDIF

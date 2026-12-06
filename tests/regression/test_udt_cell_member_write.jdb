@@ -1,0 +1,85 @@
+' A write through an empty member of the owner's own kind, reached from a
+' cell of an array AS a user type, makes the member's instance and keeps
+' the value: a literal and a computed index, a text member, a member of
+' another kind inside the made instance's own constructor, a loop that
+' reads and writes the same cell member, a parameter AS the type and a
+' cell handed to such a parameter. A read of an empty member makes no
+' instance.
+
+TYPE Box
+    w AS INTEGER
+ENDTYPE
+
+TYPE Link
+    val AS INTEGER
+    name AS STRING
+    nxt AS Link
+ENDTYPE
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(what AS STRING, got AS STRING, expected AS STRING)
+    IF got = expected THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what; ": got ["; got; "] expected ["; expected; "]"
+    ENDIF
+ENDSUB
+
+SUB PutNext(p AS Link, v AS INTEGER)
+    p.nxt.val = v
+ENDSUB
+
+DIM links[4] AS Link
+links[0].nxt.val = 5
+Check("a literal index", STR$(links[0].nxt.val), "5")
+Check("the made member is an instance", TYPEOF(links[0].nxt), "OBJECT")
+Check("its own next member stays empty", STR$(ISNONE(links[0].nxt.nxt)), "TRUE")
+Check("the other cells keep their value", STR$(links[1].val), "0")
+
+DIM i AS INTEGER = 1
+links[i].nxt.val = 6
+Check("a computed index", STR$(links[1].nxt.val), "6")
+links[i + 1].nxt.name = "two"
+Check("a text member and an index expression", links[2].nxt.name, "two")
+
+links[0].nxt.val = links[0].nxt.val + 10
+Check("a second write reaches the same instance", STR$(links[0].nxt.val), "15")
+
+DIM k AS INTEGER
+FOR k = 0 TO 2
+    links[k].nxt.val = links[k].nxt.val * 2
+NEXT k
+Check("a loop over cells, first", STR$(links[0].nxt.val), "30")
+Check("a loop over cells, second", STR$(links[1].nxt.val), "12")
+Check("a loop over cells, third", STR$(links[2].nxt.val), "0")
+
+DIM q AS Link
+PutNext(q, 7)
+Check("a parameter AS the type", STR$(q.nxt.val), "7")
+PutNext(links[3], 8)
+Check("a cell handed to a parameter", STR$(links[3].nxt.val), "8")
+
+DIM total AS INTEGER = 0
+FOR k = 0 TO 3
+    total = total + links[k].nxt.val
+NEXT k
+Check("the sum over the made members", STR$(total), "50")
+
+TYPE Holder
+    tag AS STRING
+    b AS Box
+    nxt AS Holder
+ENDTYPE
+
+DIM hs[2] AS Holder
+hs[0].b.w = 9
+Check("a member of another kind in a cell", STR$(hs[0].b.w), "9")
+hs[1].nxt.tag = "h"
+Check("an own-kind member of a second TYPE", hs[1].nxt.tag, "h")
+Check("its own next member stays empty", STR$(ISNONE(hs[1].nxt.nxt)), "TRUE")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

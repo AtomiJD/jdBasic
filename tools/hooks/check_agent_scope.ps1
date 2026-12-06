@@ -5,7 +5,8 @@
 #                    judges the code (hooks, gate runner, baselines, the
 #                    suites under tests/gate, the agent settings)
 #   test-author    : reads only the documentation and tests, writes only
-#                    under tests/ and tmp/, and runs only jdBasic on a file
+#                    under tests/ and tmp/, and runs only build_test/jdBasic
+#                    (a copy, so build/ can be rebuilt meanwhile) on a file
 #                    under tests/ or tmp/ and the program compiled from it
 # File tools are checked by path, with . and .. resolved. A shell command is
 # text: for test-author it has to consist of the few shapes listed below;
@@ -107,7 +108,7 @@ if ($agent -eq 'test-author') {
     if ($cmd -match '\.\.|\$|`|[<>]\(|\r|\n') { Deny "a command of the test author has no .., no variable and no substitution." }
     $file = '(tests|tmp)/[\w./-]+'
     $shapes = @(
-      "^(\./)?build(_test)?/jdBasic(\.exe)?( (-c|--lint))? $file\.jdb( 2>&1)?$",
+      "^(JDB_(KIND|VARIANT|NO_VARIANT|RC_RULE|RC_POISON|NO_STROWN)=\w+ )*(\./)?build_test/jdBasic(\.exe)?( (-c|--lint))? $file\.jdb( 2>&1)?$",
       "^\./$file\.exe( 2>&1)?$",
       "^rm -f $file\.exe$",
       "^(tail|head) -(n )?\d+$",
@@ -118,7 +119,7 @@ if ($agent -eq 'test-author') {
       if (-not $p) { continue }
       $known = $false
       foreach ($s in $shapes) { if ($p -match $s) { $known = $true; break } }
-      if (-not $known) { Deny "'$p' is not one of the commands of the test author: jdBasic on a file under tests/ or tmp/ (plain, -c or --lint), the program compiled from it, rm -f of that program, tail, head, echo." }
+      if (-not $known) { Deny "'$p' is not one of the commands of the test author: build_test/jdBasic.exe on a file under tests/ or tmp/ (plain, -c or --lint, a debug switch such as JDB_KIND=1 before it allowed), the program compiled from it, rm -f of that program, tail, head, echo." }
     }
   }
 }

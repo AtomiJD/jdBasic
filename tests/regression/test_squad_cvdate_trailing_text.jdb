@@ -1,0 +1,198 @@
+' CVDATE and CDATE accept exactly YYYY-MM-DD or DD.MM.YYYY, optionally followed
+' by one space and HH:MM or HH:MM:SS; any other text is a catchable error.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Echo$(t$) AS STRING
+    RETURN t$
+ENDFUNC
+
+' fnSel 0 = CVDATE, 1 = CDATE.
+' form 0 = variable, 1 = array cell, 2 = map field, 3 = call result.
+' Answers TRUE when the conversion raised.
+FUNC Raises(fnSel AS INTEGER, form AS INTEGER, t$) AS BOOLEAN
+    DIM cells AS ARRAY = ["x", t$, "y"]
+    DIM fields AS MAP
+    fields{"k"} = t$
+    DIM got AS BOOLEAN = FALSE
+    DIM d AS DATE
+    TRY
+        IF fnSel = 0 THEN
+            IF form = 0 THEN
+                d = CVDATE(t$)
+            ELSEIF form = 1 THEN
+                d = CVDATE(cells[1])
+            ELSEIF form = 2 THEN
+                d = CVDATE(fields{"k"})
+            ELSE
+                d = CVDATE(Echo$(t$))
+            ENDIF
+        ELSE
+            IF form = 0 THEN
+                d = CDATE(t$)
+            ELSEIF form = 1 THEN
+                d = CDATE(cells[1])
+            ELSEIF form = 2 THEN
+                d = CDATE(fields{"k"})
+            ELSE
+                d = CDATE(Echo$(t$))
+            ENDIF
+        ENDIF
+    CATCH
+        got = TRUE
+    ENDTRY
+    RETURN got
+ENDFUNC
+
+SUB CheckRejected(text$)
+    DIM names AS ARRAY = ["variable", "array cell", "map field", "call result"]
+    DIM fnNames AS ARRAY = ["CVDATE", "CDATE"]
+    DIM f AS INTEGER
+    DIM g AS INTEGER
+    FOR f = 0 TO 1
+        FOR g = 0 TO 3
+            Check fnNames[f] + " of " + names[g] + " """ + text$ + """ raises an error", Raises(f, g, text$)
+        NEXT
+    NEXT
+ENDSUB
+
+' ---- 1. text after the date ----
+CheckRejected "2024-01-15xyz"
+CheckRejected "15.01.2024xyz"
+' ---- 2. text after the time ----
+CheckRejected "2024-01-15 10:30junk"
+CheckRejected "2024-01-15 10:30:45junk"
+CheckRejected "2024-01-15 10:30:45 PM"
+CheckRejected "15.01.2024 10:30 PM"
+CheckRejected "15.01.2024 10:30:45junk"
+' ---- 3. incomplete time ----
+CheckRejected "2024-01-15 10:"
+CheckRejected "2024-01-15 7"
+CheckRejected "15.01.2024 10:"
+CheckRejected "15.01.2024 7"
+' ---- 4. other text stays an error ----
+CheckRejected "10/05/2026"
+CheckRejected ""
+
+' ---- 5. literals ----
+DIM dl AS DATE
+DIM r1 AS BOOLEAN = FALSE
+DIM r2 AS BOOLEAN = FALSE
+DIM r3 AS BOOLEAN = FALSE
+DIM r4 AS BOOLEAN = FALSE
+DIM r5 AS BOOLEAN = FALSE
+DIM r6 AS BOOLEAN = FALSE
+TRY
+    dl = CVDATE("2024-01-15xyz")
+CATCH
+    r1 = TRUE
+ENDTRY
+TRY
+    dl = CVDATE("2024-01-15 10:30:45 PM")
+CATCH
+    r2 = TRUE
+ENDTRY
+TRY
+    dl = CVDATE("2024-01-15 10:")
+CATCH
+    r3 = TRUE
+ENDTRY
+TRY
+    dl = CDATE("15.01.2024xyz")
+CATCH
+    r4 = TRUE
+ENDTRY
+TRY
+    dl = CDATE("2024-01-15 7")
+CATCH
+    r5 = TRUE
+ENDTRY
+TRY
+    dl = CDATE("15.01.2024 10:30 PM")
+CATCH
+    r6 = TRUE
+ENDTRY
+Check "CVDATE literal with characters after the date raises", r1
+Check "CVDATE literal with characters after the time raises", r2
+Check "CVDATE literal with an incomplete time raises", r3
+Check "CDATE literal with characters after the date raises", r4
+Check "CDATE literal with an incomplete time raises", r5
+Check "CDATE literal with characters after the time raises", r6
+
+' ---- 6. expression ----
+DIM base$ = "2024-01-15"
+DIM r7 AS BOOLEAN = FALSE
+DIM r8 AS BOOLEAN = FALSE
+TRY
+    dl = CVDATE(base$ + "xyz")
+CATCH
+    r7 = TRUE
+ENDTRY
+TRY
+    dl = CDATE(base$ + " 10:30" + "junk")
+CATCH
+    r8 = TRUE
+ENDTRY
+Check "CVDATE of a concatenated expression with trailing text raises", r7
+Check "CDATE of a concatenated expression with text after the time raises", r8
+
+' ---- 7. valid forms keep working ----
+SUB CheckParts(label$, d AS DATE, y AS INTEGER, mo AS INTEGER, dy AS INTEGER, h AS INTEGER, mi AS INTEGER, s AS INTEGER)
+    Check label$ + ": year", YEAR(d) = y
+    Check label$ + ": month", MONTH(d) = mo
+    Check label$ + ": day", DAY(d) = dy
+    Check label$ + ": hour", HOUR(d) = h
+    Check label$ + ": minute", MINUTE(d) = mi
+    Check label$ + ": second", SECOND(d) = s
+ENDSUB
+
+DIM v1 AS DATE = CVDATE("2024-01-15")
+CheckParts "CVDATE YYYY-MM-DD", v1, 2024, 1, 15, 0, 0, 0
+DIM v2 AS DATE = CVDATE("15.01.2024")
+CheckParts "CVDATE DD.MM.YYYY", v2, 2024, 1, 15, 0, 0, 0
+DIM v3 AS DATE = CVDATE("2024-01-15 10:30")
+CheckParts "CVDATE YYYY-MM-DD HH:MM", v3, 2024, 1, 15, 10, 30, 0
+DIM v4 AS DATE = CVDATE("2024-01-15 10:30:45")
+CheckParts "CVDATE YYYY-MM-DD HH:MM:SS", v4, 2024, 1, 15, 10, 30, 45
+DIM v5 AS DATE = CVDATE("15.01.2024 22:05")
+CheckParts "CVDATE DD.MM.YYYY HH:MM", v5, 2024, 1, 15, 22, 5, 0
+DIM v6 AS DATE = CVDATE("15.01.2024 22:05:09")
+CheckParts "CVDATE DD.MM.YYYY HH:MM:SS", v6, 2024, 1, 15, 22, 5, 9
+DIM c1 AS DATE = CDATE("2024-01-15 10:30:45")
+Check "CDATE YYYY-MM-DD HH:MM:SS equals CVDATE of it", c1 = v4
+DIM c2 AS DATE = CDATE("15.01.2024")
+Check "CDATE DD.MM.YYYY equals CVDATE of it", c2 = v2
+
+DIM okCells AS ARRAY = ["2024-01-15 10:30", "15.01.2024 22:05:09"]
+DIM fromCell AS DATE = CVDATE(okCells[0])
+CheckParts "CVDATE of an array cell", fromCell, 2024, 1, 15, 10, 30, 0
+DIM okMap AS MAP
+okMap{"when"} = "15.01.2024 22:05:09"
+DIM fromField AS DATE = CVDATE(okMap{"when"})
+CheckParts "CVDATE of a map field", fromField, 2024, 1, 15, 22, 5, 9
+DIM fromCall AS DATE = CVDATE(Echo$("2024-01-15 10:30:45"))
+CheckParts "CVDATE of a call result", fromCall, 2024, 1, 15, 10, 30, 45
+DIM okText$ = "2024-01-15"
+DIM fromVar AS DATE = CDATE(okText$)
+CheckParts "CDATE of a variable", fromVar, 2024, 1, 15, 0, 0, 0
+
+FUNC ValidInFunc(t$) AS DATE
+    RETURN CVDATE(t$)
+ENDFUNC
+DIM fromFunc AS DATE = ValidInFunc("2024-01-15 10:30:45")
+CheckParts "CVDATE valid text inside a FUNC", fromFunc, 2024, 1, 15, 10, 30, 45
+Check "CVDATE trailing text inside a FUNC raises", Raises(0, 0, "2024-01-15xyz")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

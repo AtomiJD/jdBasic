@@ -1,0 +1,140 @@
+' The function form SHL(x, n) / SHR(x, n) answers what the infix form
+' x SHL n / x SHR n answers. For a count of 64 or more every bit is shifted
+' out: SHL of an even value is 0, SHR is 0 for x >= 0 and -1 for x < 0.
+' Odd x with SHL and negative counts are left out: "clamped to 0..63" and
+' "shifted out" disagree there.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Shifted(v AS INTEGER, n AS INTEGER) AS INTEGER
+    RETURN SHL(v, n)
+ENDFUNC
+
+FUNC ShiftedRight(v AS INTEGER, n AS INTEGER) AS INTEGER
+    RETURN SHR(v, n)
+ENDFUNC
+
+FUNC InfixLeft(v AS INTEGER, n AS INTEGER) AS INTEGER
+    RETURN v SHL n
+ENDFUNC
+
+FUNC SixtyFour() AS INTEGER
+    RETURN 64
+ENDFUNC
+
+FUNC LiteralInside() AS INTEGER
+    RETURN SHR(-256, 64)
+ENDFUNC
+
+DIM lowest AS INTEGER = -9223372036854775807 - 1
+
+' counts in range are unchanged
+Check(SHL(1, 8) = 256, "SHL(1, 8) is 256")
+Check(SHL(1, 63) = lowest, "SHL(1, 63) is -9223372036854775808")
+Check(SHR(-8, 1) = -4, "SHR(-8, 1) is -4")
+Check(SHR(256, 4) = 16, "SHR(256, 4) is 16")
+Check(SHL(7, 0) = 7, "SHL(7, 0) is 7 (count zero leaves the value)")
+Check(SHR(256, 63) = 0, "SHR(256, 63) is 0 (last in-range count)")
+Check(SHR(-256, 63) = -1, "SHR(-256, 63) is -1 (last in-range count)")
+
+' literal counts past 63
+Check(SHL(2, 64) = 0, "SHL(2, 64) is 0")
+Check(SHL(6, 65) = 0, "SHL(6, 65) is 0")
+Check(SHL(0, 64) = 0, "SHL(0, 64) is 0")
+Check(SHL(-2, 64) = 0, "SHL(-2, 64) is 0 (even negative value)")
+Check(SHL(2, 1000) = 0, "SHL(2, 1000) is 0")
+Check(SHR(256, 64) = 0, "SHR(256, 64) is 0")
+Check(SHR(256, 70) = 0, "SHR(256, 70) is 0")
+Check(SHR(-256, 64) = -1, "SHR(-256, 64) is -1")
+Check(SHR(-1, 65) = -1, "SHR(-1, 65) is -1")
+Check(SHR(0, 64) = 0, "SHR(0, 64) is 0")
+Check(SHR(1, 64) = 0, "SHR(1, 64) is 0 (odd x >= 0)")
+Check(SHR(lowest, 64) = -1, "SHR(-9223372036854775808, 64) is -1")
+Check(SHR(-256, 1000) = -1, "SHR(-256, 1000) is -1")
+
+' INTEGER variable as the count
+DIM n AS INTEGER = 64
+DIM n70 AS INTEGER = 70
+Check(SHL(2, n) = 0, "SHL(2, n) with n = 64 is 0")
+Check(SHR(-256, n) = -1, "SHR(-256, n) with n = 64 is -1")
+Check(SHR(256, n70) = 0, "SHR(256, n) with n = 70 is 0")
+
+' variable as the value
+DIM even AS INTEGER = 6
+DIM neg AS INTEGER = -256
+Check(SHL(even, 65) = 0, "SHL(v, 65) with v = 6 is 0")
+Check(SHR(neg, n) = -1, "SHR(v, n) with v = -256 and n = 64 is -1")
+
+' expression as the count
+DIM bytes AS INTEGER = 8
+Check(SHL(2, bytes * 8) = 0, "SHL(2, k * 8) with k * 8 = 64 is 0")
+Check(SHR(-256, bytes * 8) = -1, "SHR(-256, k * 8) with k * 8 = 64 is -1")
+Check(SHR(256, 60 + 10) = 0, "SHR(256, 60 + 10) is 0")
+Check(SHL(2, bytes * 8) - 1 = -1, "SHL(2, 64) - 1 is -1")
+
+' function result as the count
+Check(SHL(2, SixtyFour()) = 0, "SHL(2, f()) with f() = 64 is 0")
+Check(SHR(-256, SixtyFour()) = -1, "SHR(-256, f()) with f() = 64 is -1")
+
+' array cell as the count
+DIM counts AS ARRAY = [8, 70, 64]
+Check(SHR(256, counts[1]) = 0, "SHR(256, counts[1]) with counts[1] = 70 is 0")
+Check(SHL(2, counts[2]) = 0, "SHL(2, counts[2]) with the last cell 64 is 0")
+Check(SHL(1, counts[0]) = 256, "SHL(1, counts[0]) with counts[0] = 8 is 256")
+
+' map field as the count
+DIM widths AS MAP = {"full": 64, "byte": 8}
+Check(SHL(2, widths{"full"}) = 0, "SHL(2, m{full}) with m{full} = 64 is 0")
+Check(SHR(-256, widths{"full"}) = -1, "SHR(-256, m{full}) with m{full} = 64 is -1")
+Check(SHR(256, widths{"byte"}) = 1, "SHR(256, m{byte}) with m{byte} = 8 is 1")
+
+' FUNC parameter as the count
+Check(Shifted(2, 64) = 0, "SHL(v, n) inside a FUNC with v = 2 and n = 64 is 0")
+Check(Shifted(6, 65) = 0, "SHL(v, n) inside a FUNC with v = 6 and n = 65 is 0")
+Check(Shifted(1, 8) = 256, "SHL(v, n) inside a FUNC with v = 1 and n = 8 is 256")
+Check(ShiftedRight(-256, 64) = -1, "SHR(v, n) inside a FUNC with v = -256 and n = 64 is -1")
+Check(ShiftedRight(256, 70) = 0, "SHR(v, n) inside a FUNC with v = 256 and n = 70 is 0")
+Check(Shifted(2, n) = 0, "SHL(v, n) inside a FUNC given a variable n = 64 is 0")
+Check(LiteralInside() = -1, "SHR(-256, 64) with literals inside a FUNC is -1")
+
+' array form, element by element
+DIM left_shifted AS ARRAY = SHL([2, 4], [64, 65])
+Check(LEN(left_shifted) = 2, "SHL([2, 4], [64, 65]) has 2 elements")
+Check(left_shifted[0] = 0, "SHL([2, 4], [64, 65]) element 0 is 0")
+Check(left_shifted[1] = 0, "SHL([2, 4], [64, 65]) last element is 0")
+DIM right_shifted AS ARRAY = SHR([256, -256], 64)
+Check(LEN(right_shifted) = 2, "SHR([256, -256], 64) has 2 elements")
+Check(right_shifted[0] = 0, "SHR([256, -256], 64) element 0 is 0")
+Check(right_shifted[1] = -1, "SHR([256, -256], 64) last element is -1")
+DIM values AS ARRAY = [256, -256]
+DIM by_var AS ARRAY = SHR(values, n)
+Check(by_var[0] = 0 AND by_var[1] = -1, "SHR(array, n) with n = 64 is [0, -1]")
+DIM mixed AS ARRAY = SHL([1, 2], [8, 64])
+Check(mixed[0] = 256 AND mixed[1] = 0, "SHL([1, 2], [8, 64]) is [256, 0]")
+
+' the infix form does not change
+Check((2 SHL n) = 0, "2 SHL n with n = 64 is 0")
+Check((-256 SHR n) = -1, "-256 SHR n with n = 64 is -1")
+Check((1 SHL 8) = 256, "1 SHL 8 is 256")
+Check(InfixLeft(2, 64) = 0, "v SHL n inside a FUNC with v = 2 and n = 64 is 0")
+
+' function form equals infix form for the same operands
+Check(SHL(2, n) = (2 SHL n), "SHL(2, n) equals 2 SHL n with n = 64")
+Check(SHR(-256, n) = (-256 SHR n), "SHR(-256, n) equals -256 SHR n with n = 64")
+Check(SHR(256, n70) = (256 SHR n70), "SHR(256, n) equals 256 SHR n with n = 70")
+Check(SHL(6, 65) = (6 SHL 65), "SHL(6, 65) equals 6 SHL 65")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

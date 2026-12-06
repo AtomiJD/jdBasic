@@ -1184,7 +1184,7 @@ ENDFUNC
 ' Writes the values of a range, or of the sheet from A1, as one sheet of an
 ' xlsx file; every text is written as text, so none becomes a formula.
 ' Answers the number of rows written.
-EXPORT FUNC EXPORT_XLSX(sheet, path$, range_text$ = "", sheet_name$ = "Sheet1") AS INTEGER
+EXPORT FUNC EXPORT_XLSX(sheet AS VARIANT, path$, range_text$ = "", sheet_name$ = "Sheet1") AS INTEGER
     DIM rows AS ARRAY = ROWS(sheet, range_text$)
     DIM out AS ARRAY = []
     DIM r AS INTEGER = 0

@@ -1,0 +1,212 @@
+' A parameter declared d AS DATE of a FUNC or SUB that is handed a date holds
+' that date, whatever form the argument has: a variable, an array cell, or a
+' field of a map (by literal, by key, through a key variable, inside an array,
+' inside an AS MAP parameter). A map field holding text is parsed as CVDATE does.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Show$(d AS DATE)
+    RETURN FORMAT_DATE$(d, "%Y-%m-%d")
+ENDFUNC
+
+FUNC YearOf(d AS DATE) AS INTEGER
+    RETURN YEAR(d)
+ENDFUNC
+
+FUNC MonthOf(d AS DATE) AS INTEGER
+    RETURN MONTH(d)
+ENDFUNC
+
+FUNC DayOf(d AS DATE) AS INTEGER
+    RETURN DAY(d)
+ENDFUNC
+
+DIM subSeen$ = ""
+DIM subYear AS INTEGER = 0
+
+SUB ShowSub(d AS DATE)
+    subSeen$ = FORMAT_DATE$(d, "%Y-%m-%d")
+    subYear = YEAR(d)
+ENDSUB
+
+FUNC Via$(r AS MAP)
+    RETURN Show$(r{"when"})
+ENDFUNC
+
+FUNC ViaYear(r AS MAP) AS INTEGER
+    RETURN YearOf(r{"when"})
+ENDFUNC
+
+FUNC MakeRow() AS MAP
+    DIM made AS DATE = CVDATE("2024-01-15")
+    RETURN {"when": made}
+ENDFUNC
+
+DIM a AS DATE = CVDATE("2024-01-15")
+DIM want$ = "2024-01-15"
+DIM wantLater$ = "2024-01-18"
+
+' ---- control rows: variable, array cell, text field ----
+
+DIM fromVar$ = Show$(a)
+PRINT "variable: "; fromVar$
+Check "a date variable passed to AS DATE formats as 2024-01-15", fromVar$ = want$
+Check "a date variable passed to AS DATE: YEAR is 2024", YearOf(a) = 2024
+Check "a date variable passed to AS DATE: MONTH is 1", MonthOf(a) = 1
+Check "a date variable passed to AS DATE: DAY is 15", DayOf(a) = 15
+
+DIM cells AS ARRAY = [a, DATEADD("D", 3, a)]
+DIM fromCell$ = Show$(cells[0])
+PRINT "array cell: "; fromCell$
+Check "an array cell holding a date passed to AS DATE formats as 2024-01-15", fromCell$ = want$
+Check "the last array cell passed to AS DATE formats as 2024-01-18", Show$(cells[1]) = wantLater$
+Check "an array cell passed to AS DATE: YEAR is 2024", YearOf(cells[0]) = 2024
+
+DIM textMap AS MAP = {"when": "2024-02-10"}
+DIM fromText$ = Show$(textMap{"when"})
+PRINT "text field: "; fromText$
+Check "a map field holding text 2024-02-10 is parsed as CVDATE does", fromText$ = "2024-02-10"
+Check "a map field holding text: YEAR is 2024", YearOf(textMap{"when"}) = 2024
+Check "a map field holding text: MONTH is 2", MonthOf(textMap{"when"}) = 2
+Check "a map field holding text: DAY is 10", DayOf(textMap{"when"}) = 10
+
+' ---- map field filled by a map literal ----
+
+DIM m AS MAP = {"when": a}
+DIM fromLiteral$ = Show$(m{"when"})
+PRINT "map literal: "; fromLiteral$
+Check "a map field filled by a map literal passed to AS DATE formats as 2024-01-15", fromLiteral$ = want$
+Check "a map literal field passed to AS DATE: YEAR is 2024", YearOf(m{"when"}) = 2024
+Check "a map literal field passed to AS DATE: MONTH is 1", MonthOf(m{"when"}) = 1
+Check "a map literal field passed to AS DATE: DAY is 15", DayOf(m{"when"}) = 15
+Check "a map literal field passed to AS DATE matches the variable passed", Show$(m{"when"}) = Show$(a)
+
+DIM callMap AS MAP = {"when": CVDATE("2024-01-15")}
+Check "a map literal field filled by a CVDATE call passed to AS DATE formats as 2024-01-15", Show$(callMap{"when"}) = want$
+
+DIM exprMap AS MAP = {"when": a + 86400}
+Check "a map literal field filled by a + 86400 passed to AS DATE formats as 2024-01-16", Show$(exprMap{"when"}) = "2024-01-16"
+
+DIM cellMap AS MAP = {"when": cells[1]}
+Check "a map literal field filled from an array cell passed to AS DATE formats as 2024-01-18", Show$(cellMap{"when"}) = wantLater$
+
+DIM wide AS MAP = {"name": "x", "n": 7, "when": a}
+Check "a date field as the last of several keys passed to AS DATE formats as 2024-01-15", Show$(wide{"when"}) = want$
+
+DIM oneKey AS MAP = {"when": a}
+Check "the only field of a one-key map passed to AS DATE: DAY is 15", DayOf(oneKey{"when"}) = 15
+
+' ---- map field written by key ----
+
+DIM byk AS MAP
+byk{"when"} = DATEADD("D", 3, a)
+DIM fromKey$ = Show$(byk{"when"})
+PRINT "written by key: "; fromKey$
+Check "a map field written by key passed to AS DATE formats as 2024-01-18", fromKey$ = wantLater$
+Check "a map field written by key passed to AS DATE: DAY is 18", DayOf(byk{"when"}) = 18
+Check "a map field written by key passed to AS DATE: YEAR is 2024", YearOf(byk{"when"}) = 2024
+
+DIM byVar AS MAP
+byVar{"when"} = a
+Check "a map field written by key from a variable passed to AS DATE formats as 2024-01-15", Show$(byVar{"when"}) = want$
+
+' ---- key held in a variable ----
+
+DIM k$ = "when"
+DIM fromKeyVar$ = Show$(m{k$})
+PRINT "key in a variable: "; fromKeyVar$
+Check "a map field read through a key variable passed to AS DATE formats as 2024-01-15", fromKeyVar$ = want$
+Check "a map field read through a key variable passed to AS DATE: MONTH is 1", MonthOf(m{k$}) = 1
+
+' ---- map held in an array cell ----
+
+DIM rows AS ARRAY = [{"when": a}, {"when": DATEADD("D", 3, a)}]
+DIM fromRows$ = Show$(rows[0]{"when"})
+PRINT "map in an array: "; fromRows$
+Check "a field of a map in an array cell passed to AS DATE formats as 2024-01-15", fromRows$ = want$
+Check "a field of the map in the last array cell passed to AS DATE formats as 2024-01-18", Show$(rows[1]{"when"}) = wantLater$
+Check "a field of a map in an array cell passed to AS DATE: YEAR is 2024", YearOf(rows[0]{"when"}) = 2024
+
+' ---- field of an AS MAP parameter of the calling FUNC ----
+
+DIM fromParam$ = Via$(m)
+PRINT "map as parameter: "; fromParam$
+Check "a field of an AS MAP parameter passed on to AS DATE formats as 2024-01-15", fromParam$ = want$
+Check "a field of an AS MAP parameter passed on to AS DATE: YEAR is 2024", ViaYear(m) = 2024
+Check "a field written by key, through an AS MAP parameter, formats as 2024-01-18", Via$(byk) = wantLater$
+Check "a text field through an AS MAP parameter is still parsed as CVDATE does", Via$(textMap) = "2024-02-10"
+
+' ---- field of a map answered by a function call ----
+
+DIM made AS MAP = MakeRow()
+Check "a field of a map answered by a FUNC passed to AS DATE formats as 2024-01-15", Show$(made{"when"}) = want$
+
+' ---- FUNC answering a number ----
+
+DIM yearSeen AS INTEGER = YearOf(m{"when"})
+PRINT "year: "; yearSeen
+Check "YEAR of a map field inside an AS DATE FUNC answers 2024", yearSeen = 2024
+
+' ---- SUB ----
+
+ShowSub m{"when"}
+PRINT "sub: "; subSeen$
+Check "a map literal field passed to a SUB AS DATE formats as 2024-01-15", subSeen$ = want$
+Check "a map literal field passed to a SUB AS DATE: YEAR is 2024", subYear = 2024
+
+ShowSub byk{"when"}
+Check "a map field written by key passed to a SUB AS DATE formats as 2024-01-18", subSeen$ = wantLater$
+
+ShowSub m{k$}
+Check "a map field read through a key variable passed to a SUB AS DATE formats as 2024-01-15", subSeen$ = want$
+
+ShowSub rows[1]{"when"}
+Check "a field of a map in an array cell passed to a SUB AS DATE formats as 2024-01-18", subSeen$ = wantLater$
+
+ShowSub a
+Check "a date variable passed to a SUB AS DATE formats as 2024-01-15", subSeen$ = want$
+
+ShowSub textMap{"when"}
+Check "a text field passed to a SUB AS DATE is parsed as CVDATE does", subSeen$ = "2024-02-10"
+
+' ---- the same forms built inside a FUNC ----
+
+FUNC InsideFunc() AS INTEGER
+    DIM here AS DATE = CVDATE("2024-01-15")
+    DIM localMap AS MAP = {"when": here}
+    Check "inside a FUNC, a map literal field passed to AS DATE formats as 2024-01-15", Show$(localMap{"when"}) = "2024-01-15"
+    Check "inside a FUNC, a map literal field passed to AS DATE: YEAR is 2024", YearOf(localMap{"when"}) = 2024
+    DIM keyed AS MAP
+    keyed{"when"} = DATEADD("D", 3, here)
+    Check "inside a FUNC, a map field written by key passed to AS DATE formats as 2024-01-18", Show$(keyed{"when"}) = "2024-01-18"
+    DIM key$ = "when"
+    Check "inside a FUNC, a key variable field passed to AS DATE formats as 2024-01-15", Show$(localMap{key$}) = "2024-01-15"
+    DIM inner AS ARRAY = [{"when": here}]
+    Check "inside a FUNC, a field of a map in an array cell passed to AS DATE formats as 2024-01-15", Show$(inner[0]{"when"}) = "2024-01-15"
+    ShowSub localMap{"when"}
+    Check "inside a FUNC, a map field passed to a SUB AS DATE formats as 2024-01-15", subSeen$ = "2024-01-15"
+    RETURN 0
+ENDFUNC
+
+DIM ignored AS INTEGER = InsideFunc()
+
+' ---- builtins called directly on the field keep working ----
+
+Check "DAY called directly on a map literal field is 15", DAY(m{"when"}) = 15
+Check "MONTH called directly on a map literal field is 1", MONTH(m{"when"}) = 1
+Check "DAY called directly on a map field written by key is 18", DAY(byk{"when"}) = 18
+Check "FORMAT_DATE$ called directly on a map literal field formats as 2024-01-15", FORMAT_DATE$(m{"when"}, "%Y-%m-%d") = want$
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

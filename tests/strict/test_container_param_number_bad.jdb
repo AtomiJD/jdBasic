@@ -1,0 +1,12 @@
+' -c refuses a whole number, a truth value or a date for a parameter
+' declared AS ARRAY or AS MAP: none of them is a container.
+FUNC CellTotal(actual AS ARRAY) AS INTEGER
+    RETURN LEN(actual)
+ENDFUNC
+FUNC KeyTotal(mm AS MAP) AS INTEGER
+    RETURN LEN(MAP.KEYS(mm))
+ENDFUNC
+DIM k AS INTEGER = 5
+PRINT CellTotal(k)
+PRINT CellTotal(5)
+PRINT KeyTotal(TRUE)

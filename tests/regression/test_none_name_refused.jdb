@@ -1,0 +1,60 @@
+' NONE, NULL and NOTHING are the absent value and the VB constants are fixed text, so
+' no program may declare them as its own names: the parser refuses them the
+' way it refuses a keyword, in the interpreter, under -c and in --lint. A
+' $ name is a different name and stays free.
+OPTION "EXPLICIT"
+
+DIM bad AS INTEGER = 0
+
+SUB Refused(code AS STRING, what AS STRING)
+    DIM msg AS STRING = ""
+    TRY
+        EXECUTE code
+    CATCH
+        msg = ERRMSG$
+    ENDTRY
+    IF INSTR(msg, "a built-in constant") < 0 THEN
+        bad = bad + 1
+        PRINT "FAIL "; what; ": ["; code; "] was not refused ("; msg; ")"
+    ENDIF
+ENDSUB
+
+Refused("DIM none AS MAP", "DIM none")
+Refused("DIM None AS INTEGER = 1", "DIM in mixed case")
+Refused("DIM Null AS VARIANT", "DIM null")
+Refused("DIM a1321 AS INTEGER, none AS INTEGER", "the second name of a DIM")
+Refused("LET none = 1", "LET none")
+Refused("none = 1", "an assignment to none")
+Refused("NULL = 1", "an assignment to NULL")
+Refused("CONST NONE = 1", "CONST NONE")
+Refused("DIM vbtab AS STRING", "DIM vbtab")
+Refused("INPUT none", "INPUT none")
+Refused("INPUT " + CHR$(34) + "? " + CHR$(34) + "; null", "INPUT with a prompt")
+Refused("FUNC F1321(none AS INTEGER) AS INTEGER" + CHR$(10) + "RETURN 1" + CHR$(10) + "ENDFUNC", "a parameter named none")
+Refused("SUB Null()" + CHR$(10) + "ENDSUB", "a SUB named Null")
+Refused("FOR none = 1 TO 2" + CHR$(10) + "NEXT", "a FOR variable")
+Refused("FOR EACH null IN [1, 2]" + CHR$(10) + "NEXT", "a FOR EACH variable")
+Refused("DIM f1321 AS VARIANT = LAMBDA none -> 1", "a lambda parameter")
+Refused("DIM nothing AS VARIANT = NONE", "DIM nothing")
+Refused("Nothing = 1", "an assignment to Nothing")
+Refused("FOR EACH nothing IN [1, 2]" + CHR$(10) + "NEXT", "a FOR EACH variable named nothing")
+
+' The literal is untouched wherever it is read.
+DIM m AS MAP = {"summary": "kept"}
+IF TYPEOF(NONE) <> "NONE" ORELSE TYPEOF(NULL) <> "NONE" ORELSE TYPEOF(NOTHING) <> "NONE" THEN
+    bad = bad + 1
+    PRINT "FAIL the three spellings are absent"
+ENDIF
+IF m{"summary"} <> "kept" ORELSE TYPEOF(m{"other"} ?? NONE) <> "NONE" THEN
+    bad = bad + 1
+    PRINT "FAIL a map read next to NONE"
+ENDIF
+
+' A $ name is its own name.
+DIM none$ = "free"
+IF none$ <> "free" THEN
+    bad = bad + 1
+    PRINT "FAIL none$ is an ordinary name"
+ENDIF
+
+IF bad = 0 THEN PRINT "ALL TESTS PASSED!" ELSE PRINT "RESULTS: "; bad; " failed"

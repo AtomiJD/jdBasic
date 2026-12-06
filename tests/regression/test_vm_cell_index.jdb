@@ -1,0 +1,96 @@
+' An array whose rows are values the VM made (a FUNC AS ARRAY answering a
+' local filled by JSON.PARSE) is read and written by position like any other:
+' a cell of a row, its length, a sum over its cells, text cells, a row of
+' rows, a row taken into a variable, FOR EACH over the rows and a cell
+' written into a row. An array of native rows reads and writes as before.
+' 20000 reads and writes of such cells use no more heap than 1000.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+CONST HEAP_LIMIT = 4096
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Grid() AS ARRAY
+    DIM q$ = CHR$(34)
+    DIM t AS ARRAY = JSON.PARSE("[[1,2],[3,4],[" + q$ + "x" + q$ + "," + q$ + "yz" + q$ + "],[[5,6],[7,8]]]")
+    RETURN t
+ENDFUNC
+
+DIM g AS ARRAY = Grid()
+Check(g[1][0] = 3, "a cell of a row")
+Check(LEN(g) = 4 AND LEN(g[1]) = 2, "the lengths of the array and of a row")
+DIM acc AS DOUBLE = 0
+DIM i AS INTEGER
+FOR i = 0 TO 1
+    acc = acc + g[i][1]
+NEXT i
+Check(acc = 6, "a sum over cells of two rows")
+DIM s$ = g[2][1]
+Check(s$ = "yz", "a text cell into a text variable")
+Check(g[2][0] = "x", "a text cell compared")
+Check(g[3][1][0] = 7, "a cell of a row of a row")
+DIM row AS ARRAY = g[1]
+Check(row[1] = 4, "a row taken into a variable")
+DIM n AS INTEGER = 0
+DIM r AS ARRAY
+FOR EACH r IN g
+    n = n + 1
+NEXT
+Check(n = 4, "FOR EACH walks the rows")
+DIM k AS INTEGER = g[1][1] * 2
+Check(k = 8, "a cell in arithmetic into an INTEGER")
+g[1][0] = 9
+Check(g[1][0] = 9 AND g[1][1] = 4, "a cell written into a row")
+g[3][0][1] = 60
+Check(g[3][0][1] = 60, "a cell written into a row of a row")
+
+DIM caught AS BOOLEAN = FALSE
+DIM past AS DOUBLE = 0
+TRY
+    past = g[0][99]
+CATCH
+    caught = INSTR(ERRMSG$, "out of bounds") >= 0
+ENDTRY
+Check(caught, "a position past the end of a row raises the error")
+
+FUNC FirstOfSecond(a AS ARRAY) AS DOUBLE
+    RETURN a[1][0]
+ENDFUNC
+Check(FirstOfSecond(Grid()) = 3, "the array handed to a parameter")
+
+DIM nat AS ARRAY = [[1, 2], [3, 4]]
+Check(nat[1][0] + nat[0][1] = 5 AND LEN(nat[1]) = 2, "native rows read as before")
+nat[0][1] = 20
+Check(nat[0][1] = 20 AND nat[0][0] = 1, "a cell written into a native row")
+
+SUB Churn(passes AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO passes
+        g[0][1] = j
+        acc = g[0][1] + g[1][1]
+    NEXT j
+ENDSUB
+
+Churn(1000)
+DIM before AS INTEGER = SYS.HEAP()
+Churn(20000)
+DIM middle AS INTEGER = SYS.HEAP()
+Churn(20000)
+DIM after AS INTEGER = SYS.HEAP()
+DIM grown AS INTEGER = middle - before
+IF after - middle < grown THEN grown = after - middle
+IF grown >= HEAP_LIMIT THEN PRINT "  grown by "; grown; " bytes"
+Check(grown < HEAP_LIMIT, "20000 reads and writes of cells use no more heap")
+Check(acc = 20004, "the last pass read the cell it wrote")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

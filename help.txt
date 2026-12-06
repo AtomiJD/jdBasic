@@ -546,7 +546,7 @@ Description: Hyperbolic cosine. Vectorizes element-wise over arrays.
 
 [COUNT]
 Syntax: COUNT(array, [value]) -> number
-Description: Counts occurrences of value in array. Without the second argument, returns the total length.
+Description: Counts occurrences of value in array. A text value counts the cells whose text is equal to it (exact, case-sensitive). Without the second argument, returns the total length.
 
 [CROSS]
 Syntax: CROSS(a, b) -> vector
@@ -1636,7 +1636,7 @@ Description: The names a snippet reads, writes and defines, taken from its parse
 
 [LINSPACE]
 Syntax: LINSPACE(start, stop, n) -> vector
-Description: Returns n evenly spaced samples over [start, stop] inclusive.
+Description: Returns n evenly spaced samples over [start, stop] inclusive. n = 0 gives an empty vector, n = 1 gives [start].
 
 [MEAN]
 Syntax: MEAN(array) or MEAN(matrix, dimension) -> number or array
@@ -3077,7 +3077,7 @@ Description: Answers gravity, step, time, steps, bodies and active of the physic
 
 [PLACE]
 Syntax: PLACE(destination_array, source_array, coordinates)
-Description: Places a source array into a destination array at a given location.
+Description: Places a source array into a destination array of any rank at a given location: one 0-based coordinate per axis, outermost first. Answers a new array; cells outside the destination are dropped.
 
 [PLOTRAW]
 Syntax: PLOTRAW x, y, matrix, [scaleX, scaleY]
@@ -3180,8 +3180,8 @@ Syntax: REVERSE(array)
 Description: Reverses the elements of an array.
 
 [REVERSE$]
-Syntax: REVERSE$(string$)
-Description: Reverses the characters in a string.
+Syntax: REVERSE$(string$ or array)
+Description: Reverses the characters in a string. Given an array, returns a new array with the same cells in the opposite order.
 
 [REPEAT$]
 Syntax: REPEAT$(string$, count)
@@ -4537,8 +4537,11 @@ Description: Optional destructor for a user-defined type. Takes no
 parameters. The interpreter calls DISPOSE when the object loses its
 last reference (scope exit, reassignment, last copy released). The
 native compiler calls DISPOSE for locals at function return and
-program end; reassignment does not trigger DISPOSE in native (no
-refcount).
+program end. A local written a variable, parameter, member or cell
+(q = p) does not own that instance and does not dispose it; the
+instance it made itself is disposed at that write unless the local
+was handed on in its frame. Other reassignments do not trigger
+DISPOSE in native (no refcount).
 
 [TYPEOF]
 Syntax: TYPEOF(variable)

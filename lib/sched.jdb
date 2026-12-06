@@ -419,7 +419,7 @@ ENDSUB
 ' delay (ms before the first retry, 1000), lock (a file path), lock_ttl
 ' (seconds after which a lock counts as stale, 3600), start (the first run
 ' is the first run time after it, default now).
-EXPORT SUB JOB(name$, when$, fn, opts AS VARIANT = 0)
+EXPORT SUB JOB(name$, when$, fn AS VARIANT, opts AS VARIANT = 0)
     DIM offset AS DOUBLE = 0.0
     DIM policy$ = "once"
     DIM grace AS DOUBLE = 60.0
@@ -543,7 +543,7 @@ FUNC RunOnce(k AS DOUBLE, due_at AS DOUBLE) AS INTEGER
     retry_opts{"attempts"} = gAttempts[k]
     retry_opts{"delay"} = gDelays[k]
     gBusy[k] = 1
-    DIM fn = gFns[k]
+    DIM fn AS VARIANT = gFns[k]
     DIM rep AS MAP = RETRY.ATTEMPT(fn, due_at, retry_opts)
     gBusy[k] = 0
     IF lock$ <> "" ANDALSO FILE.EXISTS(lock$) THEN KILL lock$

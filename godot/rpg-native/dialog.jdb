@@ -1250,10 +1250,10 @@ FUNC affinity_descriptor(score)
 		DIM r = rows[i]
 		IF score >= r{"min"} ANDALSO score <= r{"max"} THEN RETURN r
 	NEXT
-	DIM none AS MAP = {}
-	none{"label"} = "neutral"
-	none{"phrase"} = ""
-	RETURN none
+	DIM neutral AS MAP = {}
+	neutral{"label"} = "neutral"
+	neutral{"phrase"} = ""
+	RETURN neutral
 ENDFUNC
 
 ' Public helper for Godot's journal panel: just the descriptor label

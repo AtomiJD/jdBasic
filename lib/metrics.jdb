@@ -546,8 +546,8 @@ ENDFUNC
 ' A JDWEB after middleware, called with the status of the answer
 ' (JDWEB.CURRENT_STATUS()): counts the request and observes its latency.
 EXPORT FUNC WEB_AFTER(request AS MAP, status AS DOUBLE) AS MAP
-    DIM none AS MAP
-    IF NOT MAP.EXISTS(gWeb, "started") THEN RETURN none
+    DIM empty_map AS MAP
+    IF NOT MAP.EXISTS(gWeb, "started") THEN RETURN empty_map
     DIM started AS DOUBLE = gWeb{"started"}
     DIM method$ = gWeb{"method"}
     DIM route$ = gWeb{"route"}
@@ -557,5 +557,5 @@ EXPORT FUNC WEB_AFTER(request AS MAP, status AS DOUBLE) AS MAP
     INC(requests, 1, [method$, route$, status$])
     OBSERVE(seconds, (TICK() - started) / 1000.0, [method$, route$])
     MAP.DELETE(gWeb, "started")
-    RETURN none
+    RETURN empty_map
 ENDFUNC

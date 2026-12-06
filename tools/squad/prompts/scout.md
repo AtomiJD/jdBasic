@@ -104,6 +104,12 @@ written to the rules would ever do this. Not themes and not findings:
 When the reference promises one of these, it is the sentence that is too
 wide: file one finding of type `idea` that names it, not a bug.
 
+When a defect comes from the code not knowing what a value is (bits that
+may be a pointer or a number, a cell without its kind), the fix is not a
+better guess: file it with type `idea` and a title that starts with
+`Decision:`, name the representation that
+lacks the kind, and do not propose a heuristic.
+
 Not themes for now: refactoring, renaming, performance, new features,
 anything Windows-only (COM, forms), anything needing the network, a model
 or a window.

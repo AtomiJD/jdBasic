@@ -1,0 +1,106 @@
+' A position read or written on a value that lives in the VM: a tensor that
+' MAT4.* answers, held in a slot AS ARRAY or AS VARIANT, and a mixed array
+' from JSON.PARSE. A read gives the cell, also inside arithmetic, and a write
+' changes it, at a literal position and at a computed one. Both backends alike.
+' The MAT4 checks need a build with OPENGL; without it they are skipped.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC ReadAt$(t AS VARIANT, at AS INTEGER)
+    TRY
+        RETURN STR$(t[at])
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+FUNC WriteAt$(t AS VARIANT, at AS INTEGER)
+    TRY
+        t[at] = 1
+        RETURN "written"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+SUB TensorChecks()
+    DIM m AS ARRAY = MAT4.TRANSLATE(MAT4.IDENTITY(), 7, 8, 9)
+    Check(TYPEOF(m) = "TENSOR", "AS ARRAY holds a tensor: " + TYPEOF(m))
+    Check(m[12] = 7, "AS ARRAY m[12]: " + STR$(m[12]))
+    Check(m[13] + 1 = 9, "AS ARRAY m[13] + 1: " + STR$(m[13] + 1))
+    Check(m[0] * 10 = 10, "AS ARRAY m[0] * 10: " + STR$(m[0] * 10))
+    DIM d AS DOUBLE = m[12]
+    Check(d = 7, "into a DOUBLE: " + STR$(d))
+    Check(m[12] > 5, "in a comparison")
+    Check(ABS(m[13]) = 8, "as a builtin's argument: " + STR$(ABS(m[13])))
+    Check(MAT4.IDENTITY()[5] = 1, "on the call's answer: " + STR$(MAT4.IDENTITY()[5]))
+    DIM i AS INTEGER = 14
+    Check(m[i] = 9, "AS ARRAY m[i]: " + STR$(m[i]))
+    Check(m[i - 1] = 8, "AS ARRAY m[i - 1]: " + STR$(m[i - 1]))
+    DIM total AS DOUBLE = 0
+    DIM k AS INTEGER
+    FOR k = 0 TO 15
+        total = total + m[k]
+    NEXT k
+    Check(total = 28, "sum of the cells: " + STR$(total))
+    m[12] = 1
+    Check(m[12] = 1, "AS ARRAY write at a literal position: " + STR$(m[12]))
+    m[i] = m[i] * 2
+    Check(m[14] = 18, "AS ARRAY write at a computed position: " + STR$(m[14]))
+
+    DIM v AS VARIANT = MAT4.TRANSLATE(MAT4.IDENTITY(), 7, 8, 9)
+    Check(TYPEOF(v) = "TENSOR", "AS VARIANT holds a tensor: " + TYPEOF(v))
+    Check(v[12] = 7, "AS VARIANT v[12]: " + STR$(v[12]))
+    Check(v[13] + 1 = 9, "AS VARIANT v[13] + 1: " + STR$(v[13] + 1))
+    Check(v[i] = 9, "AS VARIANT v[i]: " + STR$(v[i]))
+    v[15] = 3
+    Check(v[15] = 3, "AS VARIANT write at a literal position: " + STR$(v[15]))
+    v[i] = v[i] + 0.5
+    Check(v[14] = 9.5, "AS VARIANT write at a computed position: " + STR$(v[14]))
+    Check(m[15] = 1, "the two tensors stay apart: " + STR$(m[15]))
+
+    DIM far$ = ReadAt$(v, 16)
+    Check(INSTR(far$, "out of bounds") >= 0, "a read past the end: " + far$)
+    far$ = WriteAt$(v, 16)
+    Check(INSTR(far$, "out of bounds") >= 0, "a write past the end: " + far$)
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    TensorChecks()
+ELSE
+    PRINT "SKIP: MAT4 needs a build with OPENGL"
+ENDIF
+
+DIM items AS VARIANT = JSON.PARSE("[1, ""x"", 3]")
+items[0] = 10
+Check(items[0] = 10, "a VM array written at a literal position: " + STR$(items[0]))
+DIM p AS INTEGER = 2
+items[p] = 30
+Check(items[2] = 30, "a VM array written at a computed position: " + STR$(items[2]))
+items[p - 1] = "y"
+Check(items[1] = "y", "a text written into a VM array: " + STR$(items[1]))
+Check(LEN(items) = 3, "the VM array keeps its length: " + STR$(LEN(items)))
+
+DIM doc AS VARIANT = JSON.PARSE("{""a"": 1}")
+DIM key$ = "a"
+doc[key$] = 5
+doc[p] = "two"
+doc[1.5] = 6
+Check(doc["a"] = 5, "a VM map written at a text key: " + STR$(doc["a"]))
+Check(doc["2"] = "two", "a VM map written at a number key: " + STR$(doc["2"]))
+Check(doc["1.5"] = 6, "a VM map written at a fractional key: " + STR$(doc["1.5"]))
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

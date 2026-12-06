@@ -1,0 +1,6 @@
+' -c refuses a DIM without AS, with an initializer or without: a value whose
+' kind is not known is AS VARIANT. A $ name needs no AS.
+DIM count = 5
+DIM nothing_yet
+DIM label$ = "fine"
+PRINT count

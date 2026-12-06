@@ -1,0 +1,385 @@
+' PRINT of a TYPE instance shows {"__TYPE__": "NAME", "MEMBER": value, ...}
+' on both backends, wherever the instance is reached: a variable, between
+' other PRINT items, an array cell, inside an array or a map, a parameter with
+' or without AS, and a FUNC result.
+
+OPTION "EXPLICIT"
+
+TYPE Pt
+    x AS INTEGER
+    y AS INTEGER
+
+    FUNC Sum2() AS INTEGER
+        RETURN THIS.x + THIS.y
+    ENDFUNC
+
+    SUB Shift(by AS INTEGER)
+        THIS.x = THIS.x + by
+    ENDSUB
+ENDTYPE
+
+TYPE Rec
+    id AS LONG
+    ratio AS DOUBLE
+    ok AS BOOLEAN
+    title AS STRING
+    extra AS MAP
+
+    FUNC Describe() AS STRING
+        RETURN THIS.title
+    ENDFUNC
+ENDTYPE
+
+DIM passedCount AS INTEGER = 0
+DIM failedCount AS INTEGER = 0
+DIM capturing AS BOOLEAN = FALSE
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passedCount = passedCount + 1
+    ELSE
+        failedCount = failedCount + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB CheckText(actual AS STRING, wanted AS STRING, label AS STRING)
+    Check(actual = wanted, label + " (wanted '" + wanted + "', got '" + actual + "')")
+ENDSUB
+
+SUB StartCapture()
+    capturing = TRUE
+    OUTPUT.CAPTURE_BEGIN
+ENDSUB
+
+FUNC EndCapture() AS STRING
+    DIM shown AS STRING = OUTPUT.CAPTURE_END$()
+    capturing = FALSE
+    RETURN shown - CHR$(13)
+ENDFUNC
+
+' Compares the captured text including its line ends.
+SUB CheckPrinted(wanted AS STRING, label AS STRING)
+    CheckText(EndCapture(), wanted, label)
+ENDSUB
+
+SUB Raised(label AS STRING, message AS STRING)
+    IF capturing THEN
+        DIM dropped AS STRING = EndCapture()
+    ENDIF
+    Check(FALSE, label + " (raised: " + message + ")")
+ENDSUB
+
+' Templates are written with ' for " to stay readable.
+FUNC Txt(template AS STRING) AS STRING
+    RETURN REPLACE$(template, "'", CHR$(34))
+ENDFUNC
+
+DIM NL AS STRING = CHR$(10)
+
+FUNC MakePt(v AS INTEGER) AS Pt
+    DIM made AS Pt
+    made.x = v
+    made.y = v * 2
+    RETURN made
+ENDFUNC
+
+FUNC Seven() AS INTEGER
+    RETURN 7
+ENDFUNC
+
+FUNC Half() AS DOUBLE
+    RETURN 0.5
+ENDFUNC
+
+SUB ShowAny(q AS Pt)
+    PRINT q
+ENDSUB
+
+SUB ShowTyped(q AS Pt)
+    PRINT q
+ENDSUB
+
+SUB ShowRec(r AS Rec)
+    PRINT r
+ENDSUB
+
+FUNC PrintInside() AS INTEGER
+    DIM local AS Pt
+    local.x = 4
+    local.y = 5
+    PRINT local
+    RETURN 0
+ENDFUNC
+
+DIM pt12 AS STRING = Txt("{'__TYPE__': 'PT', 'X': 1, 'Y': 2}")
+DIM pt00 AS STRING = Txt("{'__TYPE__': 'PT', 'X': 0, 'Y': 0}")
+DIM pt918 AS STRING = Txt("{'__TYPE__': 'PT', 'X': 9, 'Y': 18}")
+DIM pt45 AS STRING = Txt("{'__TYPE__': 'PT', 'X': 4, 'Y': 5}")
+DIM pt37 AS STRING = Txt("{'__TYPE__': 'PT', 'X': 3, 'Y': 7}")
+DIM recBlank AS STRING = Txt("{'__TYPE__': 'REC', 'ID': 0, 'RATIO': 0, 'OK': FALSE, 'TITLE': '', 'EXTRA': {}}")
+DIM recFull AS STRING = Txt("{'__TYPE__': 'REC', 'ID': 3, 'RATIO': 1.5, 'OK': TRUE, 'TITLE': 'hi', 'EXTRA': {}}")
+
+DIM p AS Pt
+p.x = 1
+p.y = 2
+
+' ---- 1. a variable declared AS Pt ----
+TRY
+    StartCapture()
+    PRINT p
+    CheckPrinted(pt12 + NL, "PRINT p of a variable AS Pt prints its type name and members in declaration order")
+CATCH
+    Raised("PRINT p of a variable AS Pt prints the instance", ERRMSG$)
+ENDTRY
+
+TRY
+    StartCapture()
+    PRINT p;
+    CheckPrinted(pt12, "PRINT p; prints the instance text with no newline of its own")
+CATCH
+    Raised("PRINT p; prints the instance", ERRMSG$)
+ENDTRY
+
+TRY
+    DIM blank AS Pt
+    StartCapture()
+    PRINT blank
+    CheckPrinted(pt00 + NL, "an unwritten INTEGER member prints as 0")
+CATCH
+    Raised("PRINT of an unwritten instance", ERRMSG$)
+ENDTRY
+
+TRY
+    p.Shift(2)
+    StartCapture()
+    PRINT p
+    CheckPrinted(Txt("{'__TYPE__': 'PT', 'X': 3, 'Y': 2}") + NL, "PRINT shows a member a method wrote, and the methods are not listed")
+    p.x = 1
+CATCH
+    Raised("PRINT after a method call", ERRMSG$)
+ENDTRY
+
+' ---- member kinds: whole number, DOUBLE, BOOLEAN, STRING, MAP ----
+TRY
+    DIM r0 AS Rec
+    StartCapture()
+    PRINT r0
+    CheckPrinted(recBlank + NL, "unwritten members print as 0, 0, FALSE, empty quotes and {}")
+CATCH
+    Raised("PRINT of an unwritten Rec", ERRMSG$)
+ENDTRY
+
+TRY
+    DIM r1 AS Rec
+    r1.id = 3
+    r1.ratio = 1.5
+    r1.ok = TRUE
+    r1.title = "hi"
+    StartCapture()
+    PRINT r1
+    CheckPrinted(recFull + NL, "members written from literals print as 3, 1.5, TRUE and the text in double quotes")
+CATCH
+    Raised("PRINT of a Rec written from literals", ERRMSG$)
+ENDTRY
+
+TRY
+    DIM idSource AS INTEGER = 6
+    DIM titleSource AS STRING = "lo"
+    DIM r2 AS Rec
+    r2.id = idSource
+    r2.ratio = Half() * 5
+    r2.ok = idSource > 5
+    r2.title = titleSource + "w"
+    StartCapture()
+    PRINT r2
+    CheckPrinted(Txt("{'__TYPE__': 'REC', 'ID': 6, 'RATIO': 2.5, 'OK': TRUE, 'TITLE': 'low', 'EXTRA': {}}") + NL, "members written from a variable, an expression and a FUNC answer print their values")
+CATCH
+    Raised("PRINT of a Rec written from variables and expressions", ERRMSG$)
+ENDTRY
+
+TRY
+    DIM src AS MAP = {"n": 1, "s": "two"}
+    DIM r3 AS Rec
+    r3.id = Seven()
+    r3.ok = FALSE
+    r3.extra = src
+    StartCapture()
+    PRINT src;
+    DIM mapText AS STRING = EndCapture()
+    StartCapture()
+    PRINT r3
+    CheckPrinted(Txt("{'__TYPE__': 'REC', 'ID': 7, 'RATIO': 0, 'OK': FALSE, 'TITLE': '', 'EXTRA': ") + mapText + "}" + NL, "a MAP member prints as PRINT prints that map")
+CATCH
+    Raised("PRINT of a Rec with a filled MAP member", ERRMSG$)
+ENDTRY
+
+TRY
+    DIM r4 AS Rec
+    r4.ratio = -0.25
+    r4.title = "a b"
+    StartCapture()
+    PRINT r4
+    CheckPrinted(Txt("{'__TYPE__': 'REC', 'ID': 0, 'RATIO': -0.25, 'OK': FALSE, 'TITLE': 'a b', 'EXTRA': {}}") + NL, "a negative DOUBLE and a text with a space print as written")
+CATCH
+    Raised("PRINT of a Rec with a negative DOUBLE", ERRMSG$)
+ENDTRY
+
+' ---- 2. between other PRINT items ----
+TRY
+    StartCapture()
+    PRINT "a "; p; " b"
+    CheckPrinted("a " + pt12 + " b" + NL, "PRINT ""a ""; p; "" b"" puts the instance between the items with no newline of its own")
+CATCH
+    Raised("PRINT of an instance between other items", ERRMSG$)
+ENDTRY
+
+TRY
+    DIM other AS Pt
+    other.x = 3
+    other.y = 7
+    StartCapture()
+    PRINT p; "|"; other
+    CheckPrinted(pt12 + "|" + pt37 + NL, "two instances on one PRINT line each print their own members")
+CATCH
+    Raised("PRINT of two instances on one line", ERRMSG$)
+ENDTRY
+
+' ---- 3. a cell of DIM ps[n] AS Pt ----
+TRY
+    DIM ps[3] AS Pt
+    ps[0].x = 1
+    ps[0].y = 2
+    ps[2].x = 3
+    ps[2].y = 7
+    StartCapture()
+    PRINT ps[0]
+    CheckPrinted(pt12 + NL, "PRINT ps[0] prints the first cell's instance")
+    StartCapture()
+    PRINT ps[1]
+    CheckPrinted(pt00 + NL, "PRINT ps[1] of an unwritten cell prints its members at their defaults")
+    StartCapture()
+    PRINT ps[2]
+    CheckPrinted(pt37 + NL, "PRINT ps[2] prints the last cell's instance")
+    DIM idx AS INTEGER = 1
+    StartCapture()
+    PRINT ps[idx + 1]
+    CheckPrinted(pt37 + NL, "PRINT ps[idx + 1] with a computed index prints that cell's instance")
+CATCH
+    Raised("PRINT of a cell of an array AS Pt", ERRMSG$)
+ENDTRY
+
+TRY
+    DIM rs[1] AS Rec
+    StartCapture()
+    PRINT rs[0]
+    CheckPrinted(recBlank + NL, "the one cell of DIM rs[1] AS Rec prints its members at their defaults")
+CATCH
+    Raised("PRINT of the one cell of an array AS Rec", ERRMSG$)
+ENDTRY
+
+' ---- 4. inside an array that holds it ----
+TRY
+    DIM list[1]
+    list[0] = p
+    StartCapture()
+    PRINT list
+    CheckPrinted("[" + pt12 + "]" + NL, "PRINT list of one instance prints [ and the instance text ]")
+CATCH
+    Raised("PRINT of an array holding one instance", ERRMSG$)
+ENDTRY
+
+' ---- 5. as a value in a map ----
+TRY
+    DIM m AS MAP
+    m{"k"} = p
+    StartCapture()
+    PRINT m
+    CheckPrinted(Txt("{'k': ") + pt12 + "}" + NL, "PRINT m prints the instance as the value of its key")
+    StartCapture()
+    PRINT m{"k"}
+    CheckPrinted(pt12 + NL, "PRINT m{""k""} of a map field prints the instance")
+CATCH
+    Raised("PRINT of a map holding an instance", ERRMSG$)
+ENDTRY
+
+' ---- printed from inside a FUNC ----
+TRY
+    StartCapture()
+    DIM ignored AS INTEGER = PrintInside()
+    CheckPrinted(pt45 + NL, "PRINT of a local instance inside a FUNC prints its members")
+CATCH
+    Raised("PRINT of a local instance inside a FUNC", ERRMSG$)
+ENDTRY
+
+' ---- 6. a SUB parameter without AS ----
+TRY
+    StartCapture()
+    ShowAny p
+    CheckPrinted(pt12 + NL, "PRINT of a parameter without AS that holds a variable's instance")
+    StartCapture()
+    ShowAny MakePt(9)
+    CheckPrinted(pt918 + NL, "PRINT of a parameter without AS that holds a FUNC result")
+    StartCapture()
+    ShowAny list[0]
+    CheckPrinted(pt12 + NL, "PRINT of a parameter without AS that holds an array cell")
+    StartCapture()
+    ShowAny m{"k"}
+    CheckPrinted(pt12 + NL, "PRINT of a parameter without AS that holds a map field")
+CATCH
+    Raised("PRINT of a parameter without AS", ERRMSG$)
+ENDTRY
+
+' ---- an array holding a FUNC result ----
+TRY
+    DIM pair[2]
+    pair[0] = p
+    pair[1] = MakePt(9)
+    StartCapture()
+    PRINT pair
+    CheckPrinted("[" + pt12 + ", " + pt918 + "]" + NL, "PRINT of an array of two instances prints both, the last one a FUNC result")
+    StartCapture()
+    PRINT pair[1]
+    CheckPrinted(pt918 + NL, "PRINT pair[1] of an untyped array cell prints the instance")
+CATCH
+    Raised("PRINT of an array holding two instances", ERRMSG$)
+ENDTRY
+
+' ---- 7. a SUB parameter AS Pt ----
+TRY
+    StartCapture()
+    ShowTyped p
+    CheckPrinted(pt12 + NL, "PRINT of a parameter AS Pt prints the instance")
+    StartCapture()
+    ShowTyped ps[2]
+    CheckPrinted(pt37 + NL, "PRINT of a parameter AS Pt handed an array cell")
+    StartCapture()
+    ShowTyped MakePt(9)
+    CheckPrinted(pt918 + NL, "PRINT of a parameter AS Pt handed a FUNC result")
+    DIM rr AS Rec
+    rr.id = 3
+    rr.ratio = 1.5
+    rr.ok = TRUE
+    rr.title = "hi"
+    StartCapture()
+    ShowRec rr
+    CheckPrinted(recFull + NL, "PRINT of a parameter AS Rec prints every member kind")
+CATCH
+    Raised("PRINT of a parameter AS Pt", ERRMSG$)
+ENDTRY
+
+' ---- 8. a FUNC ... AS Pt result printed directly ----
+TRY
+    StartCapture()
+    PRINT MakePt(9)
+    CheckPrinted(pt918 + NL, "PRINT MakePt(9) prints the returned instance")
+    DIM nine AS INTEGER = 9
+    StartCapture()
+    PRINT "<"; MakePt(nine); ">"
+    CheckPrinted("<" + pt918 + ">" + NL, "PRINT of a FUNC result from a variable argument between other items")
+CATCH
+    Raised("PRINT of a FUNC AS Pt result", ERRMSG$)
+ENDTRY
+
+PRINT "RESULTS: "; passedCount; " passed, "; failedCount; " failed"
+IF failedCount > 0 THEN END 1

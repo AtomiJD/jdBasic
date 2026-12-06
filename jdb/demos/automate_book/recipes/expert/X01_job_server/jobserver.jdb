@@ -147,7 +147,8 @@ ENDFUNC
 
 ' Runs a job now, records the result in its state entry, logs it and
 ' adds it to the audit trail. Answers the result.
-EXPORT FUNC RUN_NOW(job AS MAP, state AS MAP, now, due_at AS DOUBLE, _
+EXPORT FUNC RUN_NOW(job AS MAP, state AS MAP, now AS DOUBLE, _
+    due_at AS DOUBLE, _
     ctx AS MAP) AS MAP
     DIM name$ = job{"name"}
     DIM offset AS DOUBLE = ctx{"offset"}

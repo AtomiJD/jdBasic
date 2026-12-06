@@ -91,6 +91,8 @@ JDRT_API int64_t     jdrt_val_arr_gather(JdRT rt, int64_t h, int64_t idx_bits, i
 
 // Tagged field access: writes val to *out_val, returns tag.
 JDRT_API int32_t jdrt_obj_get_tagged(JdRT rt, int64_t h, const char* key, int64_t* out_val);
+// The element of a VM array at a position; a row or a map stays a handle.
+JDRT_API int32_t jdrt_val_arr_get_tagged(JdRT rt, int64_t h, int64_t idx, int64_t* out_val);
 JDRT_API void    jdrt_obj_set_tagged(JdRT rt, int64_t h, const char* key, int64_t bits, int32_t tag);
 // Members of a runtime value (COM properties and methods, VM object fields).
 JDRT_API int32_t jdrt_member_get(JdRT rt, int64_t obj, int32_t obj_tag,
@@ -116,6 +118,10 @@ JDRT_API int64_t     jdrt_promote_handle(JdRT rt, int64_t h);
 JDRT_API int64_t     jdrt_adopt_handle(JdRT rt, int64_t owner, int64_t old_key, int32_t old_tag, int64_t h);
 JDRT_API void*       jdrt_handle_to_hof_array(JdRT rt, int64_t h);
 JDRT_API void        jdrt_free_hof_array(JdRT rt, void* p);
+// A VM array (mode bit 0 clear) or map (set) as native containers all the
+// way down; mode bit 1 raises a Type mismatch on any other kind but NONE,
+// bit 2 releases a fresh builtin answer once converted.
+JDRT_API void*       jdrt_handle_to_container(JdRT rt, int64_t h, int32_t mode);
 
 // Type-aware call: each arg has a JdTag (see jdb_tags.h). The wire only
 // carries I64 / F64 / STR / ARR / VM_HANDLE; NATIVE_MAP and FUNCREF have

@@ -1,0 +1,184 @@
+' `*` between whole numbers, applied cell by cell, answers whole numbers: a
+' product that is zero shows 0, never -0, in every form the operands arrive in;
+' non-zero cells are unchanged and a matrix keeps its shape.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+' The cells of a vector as PRINT shows each one, as "[a, b, ...]".
+FUNC Shown$(cells AS ARRAY) AS STRING
+    DIM text$ = "["
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(cells) - 1
+        IF i > 0 THEN text$ = text$ + ", "
+        text$ = text$ + STR$(cells[i])
+    NEXT i
+    RETURN text$ + "]"
+ENDFUNC
+
+FUNC MakeZeroFive() AS ARRAY
+    RETURN [0, 5]
+ENDFUNC
+
+FUNC MinusOne() AS INTEGER
+    RETURN -1
+ENDFUNC
+
+FUNC TimesTyped(x AS ARRAY, f AS INTEGER) AS ARRAY
+    RETURN x * f
+ENDFUNC
+
+FUNC TimesUntyped(x AS ARRAY, f AS VARIANT) AS ARRAY
+    RETURN x * f
+ENDFUNC
+
+FUNC ScalarFirstTyped(f AS INTEGER, x AS ARRAY) AS ARRAY
+    RETURN f * x
+ENDFUNC
+
+FUNC LocalProductText$(start AS INTEGER, f AS INTEGER) AS STRING
+    DIM local AS ARRAY = [start, 5]
+    DIM product AS ARRAY = local * f
+    RETURN Shown$(product)
+ENDFUNC
+
+FUNC LocalFirstCellText$(f AS INTEGER) AS STRING
+    DIM local AS ARRAY = [0, 5]
+    DIM product AS ARRAY = local * f
+    RETURN STR$(product[0])
+ENDFUNC
+
+DIM b AS ARRAY = [0, 5]
+DIM k AS INTEGER = -1
+DIM z AS INTEGER = 0
+DIM neg AS ARRAY = [-5, 3]
+DIM zeroOne AS ARRAY = [0, 1]
+DIM tail AS ARRAY = [5, 0]
+DIM oneCell AS ARRAY = [0]
+DIM factors AS ARRAY = [-1, 0]
+DIM g AS ARRAY = [[0, 2], [3, 0]]
+DIM m AS MAP
+m{"v"} = [0, 5]
+m{"k"} = -1
+m{"z"} = 0
+m{"neg"} = [-5, 3]
+
+' ---- 1. array times a negative INTEGER variable ----
+
+Check "b * k with b = [0, 5], k = -1 gives [0, -5]", Shown$(b * k) = "[0, -5]"
+Check "[0, 5] * k, a literal array, gives [0, -5]", Shown$([0, 5] * k) = "[0, -5]"
+Check "(b + 0) * k, an expression, gives [0, -5]", Shown$((b + 0) * k) = "[0, -5]"
+Check "MakeZeroFive() * k, a FUNC result, gives [0, -5]", Shown$(MakeZeroFive() * k) = "[0, -5]"
+Check "m{v} * k, an array from a map field, gives [0, -5]", Shown$(m{"v"} * k) = "[0, -5]"
+Check "b * m{k}, the factor from a map field, gives [0, -5]", Shown$(b * m{"k"}) = "[0, -5]"
+Check "b * factors[0], the factor from an array cell, gives [0, -5]", Shown$(b * factors[0]) = "[0, -5]"
+Check "b * MinusOne(), the factor from a FUNC, gives [0, -5]", Shown$(b * MinusOne()) = "[0, -5]"
+Check "b * (k + 0), the factor from an expression, gives [0, -5]", Shown$(b * (k + 0)) = "[0, -5]"
+Check "RETURN x * f with typed x = [0, 5], f = -1 gives [0, -5]", Shown$(TimesTyped(b, k)) = "[0, -5]"
+Check "RETURN x * f with typed x from a map field gives [0, -5]", Shown$(TimesTyped(m{"v"}, k)) = "[0, -5]"
+Check "RETURN x * f with untyped x = [0, 5], f = -1 gives [0, -5]", Shown$(TimesUntyped(b, k)) = "[0, -5]"
+Check "RETURN x * f with untyped x, f from map fields gives [0, -5]", Shown$(TimesUntyped(m{"v"}, m{"k"})) = "[0, -5]"
+Check "local * f inside a FUNC with local = [0, 5], f = -1 gives [0, -5]", LocalProductText$(0, -1) = "[0, -5]"
+Check "[5, 0] * k, 0 in the last cell, gives [-5, 0]", Shown$(tail * k) = "[-5, 0]"
+Check "[0] * k, one element, gives [0]", Shown$(oneCell * k) = "[0]"
+Check "[0] * k keeps one element", LEN(oneCell * k) = 1
+
+' ---- 2. array times a negative literal ----
+
+Check "b * -1 gives [0, -5]", Shown$(b * -1) = "[0, -5]"
+Check "[0, 5] * -1, both literal, gives [0, -5]", Shown$([0, 5] * -1) = "[0, -5]"
+Check "m{v} * -1 gives [0, -5]", Shown$(m{"v"} * -1) = "[0, -5]"
+Check "MakeZeroFive() * -1 gives [0, -5]", Shown$(MakeZeroFive() * -1) = "[0, -5]"
+Check "b * -3 gives [0, -15]", Shown$(b * -3) = "[0, -15]"
+Check "[5, 0] * -1 gives [-5, 0]", Shown$([5, 0] * -1) = "[-5, 0]"
+
+' ---- 3. scalar on the left ----
+
+Check "k * b gives [0, -5]", Shown$(k * b) = "[0, -5]"
+Check "-1 * b gives [0, -5]", Shown$(-1 * b) = "[0, -5]"
+Check "k * [0, 5] gives [0, -5]", Shown$(k * [0, 5]) = "[0, -5]"
+Check "m{k} * m{v} gives [0, -5]", Shown$(m{"k"} * m{"v"}) = "[0, -5]"
+Check "factors[0] * b gives [0, -5]", Shown$(factors[0] * b) = "[0, -5]"
+Check "MinusOne() * MakeZeroFive() gives [0, -5]", Shown$(MinusOne() * MakeZeroFive()) = "[0, -5]"
+Check "RETURN f * x with typed f = -1, x = [0, 5] gives [0, -5]", Shown$(ScalarFirstTyped(k, b)) = "[0, -5]"
+Check "k * [5, 0] gives [-5, 0]", Shown$(k * tail) = "[-5, 0]"
+
+' ---- 4. array of whole numbers times 0 ----
+
+Check "[-5, 3] * 0 gives [0, 0]", Shown$([-5, 3] * 0) = "[0, 0]"
+Check "neg * 0 with neg = [-5, 3] gives [0, 0]", Shown$(neg * 0) = "[0, 0]"
+Check "neg * z with z AS INTEGER = 0 gives [0, 0]", Shown$(neg * z) = "[0, 0]"
+Check "z * neg, scalar 0 on the left, gives [0, 0]", Shown$(z * neg) = "[0, 0]"
+Check "m{neg} * m{z}, both from map fields, gives [0, 0]", Shown$(m{"neg"} * m{"z"}) = "[0, 0]"
+Check "neg * factors[1], 0 from an array cell, gives [0, 0]", Shown$(neg * factors[1]) = "[0, 0]"
+Check "RETURN x * f with x = [-5, 3], f = 0 gives [0, 0]", Shown$(TimesTyped(neg, z)) = "[0, 0]"
+Check "RETURN x * f untyped with x = [-5, 3], f = 0 gives [0, 0]", Shown$(TimesUntyped(neg, 0)) = "[0, 0]"
+Check "local * 0 inside a FUNC with local = [-5, 5] gives [0, 0]", LocalProductText$(-5, 0) = "[0, 0]"
+Check "[-5] * 0, one element, gives [0]", Shown$([-5] * 0) = "[0]"
+Check "[3, -5] * 0, the negative cell last, gives [0, 0]", Shown$([3, -5] * 0) = "[0, 0]"
+
+' ---- 5. two arrays cell by cell, a negative cell meeting a 0 cell ----
+
+Check "[-5, 3] * [0, 1] gives [0, 3]", Shown$([-5, 3] * [0, 1]) = "[0, 3]"
+Check "[0, 1] * [-5, 3] gives [0, 3]", Shown$([0, 1] * [-5, 3]) = "[0, 3]"
+Check "neg * zeroOne gives [0, 3]", Shown$(neg * zeroOne) = "[0, 3]"
+Check "zeroOne * neg gives [0, 3]", Shown$(zeroOne * neg) = "[0, 3]"
+Check "m{neg} * zeroOne gives [0, 3]", Shown$(m{"neg"} * zeroOne) = "[0, 3]"
+Check "(neg + 0) * (zeroOne + 0) gives [0, 3]", Shown$((neg + 0) * (zeroOne + 0)) = "[0, 3]"
+Check "RETURN x * f with x = [-5, 3], f = [0, 1] untyped gives [0, 3]", Shown$(TimesUntyped(neg, zeroOne)) = "[0, 3]"
+Check "[3, -5] * [1, 0], the 0 meeting in the last cell, gives [3, 0]", Shown$([3, -5] * [1, 0]) = "[3, 0]"
+Check "[-5] * [0], one element each, gives [0]", Shown$([-5] * [0]) = "[0]"
+
+' ---- 6. a matrix keeps its shape ----
+
+Check "[[0, 2], [3, 0]] * -1 has cells 0, -2, -3, 0", Shown$(FLATTEN([[0, 2], [3, 0]] * -1)) = "[0, -2, -3, 0]"
+Check "g * -1 has cells 0, -2, -3, 0", Shown$(FLATTEN(g * -1)) = "[0, -2, -3, 0]"
+Check "g * k has cells 0, -2, -3, 0", Shown$(FLATTEN(g * k)) = "[0, -2, -3, 0]"
+Check "k * g has cells 0, -2, -3, 0", Shown$(FLATTEN(k * g)) = "[0, -2, -3, 0]"
+Check "g * k keeps all 4 cells", LEN(FLATTEN(g * k)) = 4
+DIM rg AS ARRAY = g * k
+Check "rg = g * k: the first row shows [0, -2]", Shown$(rg[0]) = "[0, -2]"
+Check "rg = g * k: the last row shows [-3, 0]", Shown$(rg[1]) = "[-3, 0]"
+Check "g[0] * k, a row of a matrix, gives [0, -2]", Shown$(g[0] * k) = "[0, -2]"
+Check "g[1] * k, the last row, gives [-3, 0]", Shown$(g[1] * k) = "[-3, 0]"
+
+' ---- 7. a cell read back from a stored result ----
+
+DIM r AS ARRAY = b * k
+Check "r = b * k: r[0] shows 0", STR$(r[0]) = "0"
+Check "r = b * k: r[0] equals 0", r[0] = 0
+Check "r = b * k: r[1] shows -5", STR$(r[1]) = "-5"
+Check "r = b * k: r[1] equals -5", r[1] = -5
+Check "r = b * k has 2 cells", LEN(r) = 2
+DIM rz AS ARRAY = neg * 0
+Check "rz = [-5, 3] * 0: rz[0] shows 0", STR$(rz[0]) = "0"
+Check "rz = [-5, 3] * 0: rz[1] shows 0", STR$(rz[1]) = "0"
+DIM rp AS ARRAY = neg * zeroOne
+Check "rp = [-5, 3] * [0, 1]: rp[0] shows 0", STR$(rp[0]) = "0"
+Check "rp = [-5, 3] * [0, 1]: rp[1] shows 3", STR$(rp[1]) = "3"
+DIM rt AS ARRAY = tail * k
+Check "rt = [5, 0] * k: the last cell shows 0", STR$(rt[1]) = "0"
+Check "a cell of a stored product inside a FUNC shows 0", LocalFirstCellText$(-1) = "0"
+Check "b * k joined into text shows [0, -5]", "r=" + Shown$(b * k) = "r=[0, -5]"
+
+' ---- the scalar product must stay as it is ----
+
+DIM n AS INTEGER = -5
+Check "n * z with n = -5, z = 0 shows 0", STR$(n * z) = "0"
+Check "z * n shows 0", STR$(z * n) = "0"
+Check "-5 * 0, literals, shows 0", STR$(-5 * 0) = "0"
+Check "n * m{z} shows 0", STR$(n * m{"z"}) = "0"
+Check "n * k with n = -5 shows 5", STR$(n * k) = "5"
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

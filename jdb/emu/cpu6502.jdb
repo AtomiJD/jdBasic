@@ -155,11 +155,14 @@ DIM io_max AS INTEGER = -1
 ' RTS so control flows back to the caller as if the routine had
 ' completed normally. 64K table = O(1) per-step lookup.
 '
-' Allocated up front as DIM-with-NONE-defaults rather than ZEROS()
-' because the native compiler types ZEROS arrays as float64 buffers
-' and then segfaults when we drop a funcref string into a slot. The
-' DIM form keeps the cells heterogeneous (NONE → string).
+' pc_hook_table holds the funcrefs, pc_hook_set marks the occupied
+' slots with 1, and pc_hook_count lets RUN skip the lookup entirely
+' while no hook is installed. A funcref reads back as STRING in the
+' interpreter and as FUNCREF compiled, so RUN tests the marker rather
+' than the kind of the slot.
 DIM pc_hook_table[65536]
+DIM pc_hook_set[65536]
+DIM pc_hook_count AS INTEGER = 0
 
 ' ─── Public API ────────────────────────────────────────────────
 
@@ -234,18 +237,25 @@ ENDSUB
 ' caller of the hooked routine resumes normally. Use cases: ROM
 ' patches for fast Cassette I/O, slow boot-time waits, etc.
 EXPORT SUB SET_PC_HOOK(addr AS INTEGER, hook_fn AS VARIANT)
-    pc_hook_table[addr BAND $FFFF] = hook_fn
+    DIM a AS INTEGER = addr BAND $FFFF
+    IF pc_hook_set[a] = 0 THEN pc_hook_count = pc_hook_count + 1
+    pc_hook_table[a] = hook_fn
+    pc_hook_set[a] = 1
 ENDSUB
 
 EXPORT SUB CLEAR_PC_HOOK(addr AS INTEGER)
-    pc_hook_table[addr BAND $FFFF] = 0
+    DIM a AS INTEGER = addr BAND $FFFF
+    IF pc_hook_set[a] <> 0 THEN pc_hook_count = pc_hook_count - 1
+    pc_hook_table[a] = 0
+    pc_hook_set[a] = 0
 ENDSUB
 
 ' Diagnostic: returns the stored funcref for `addr` (0 if none).
 EXPORT FUNC GET_PC_HOOK(addr AS INTEGER) AS VARIANT
-    DIM v AS VARIANT = pc_hook_table[addr BAND $FFFF]
-    IF TYPEOF(v) = "STRING" THEN RETURN v
-    RETURN 0
+    DIM a AS INTEGER = addr BAND $FFFF
+    IF pc_hook_set[a] = 0 THEN RETURN 0
+    DIM v AS VARIANT = pc_hook_table[a]
+    RETURN v
 ENDFUNC
 
 ' Internal bus helpers — the operation execute() body uses these so
@@ -312,11 +322,8 @@ EXPORT FUNC RUN(max_cycles AS INTEGER) AS INTEGER
     DIM start AS INTEGER = cpu_cycles
     DIM hk AS VARIANT
     DO WHILE (cpu_cycles - start) < max_cycles
-        hk = pc_hook_table[cpu_pc]
-        ' Type-check the slot: empty slots stay NONE (or 0 after a
-        ' CLEAR_PC_HOOK), hook slots hold a funcref string. A plain
-        ' `<> 0` comparison would coerce the string to 0 and miss.
-        IF TYPEOF(hk) = "STRING" THEN
+        IF pc_hook_count > 0 ANDALSO pc_hook_set[cpu_pc] <> 0 THEN
+            hk = pc_hook_table[cpu_pc]
             hk()
             ' Emulate RTS — pops 16-bit return-1, jumps to ret+1.
             cpu_pc = (pop16() + 1) BAND $FFFF

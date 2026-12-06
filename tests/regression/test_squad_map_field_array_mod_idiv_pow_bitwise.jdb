@@ -1,0 +1,250 @@
+' An array the compiler cannot see as an array at compile time (a map field,
+' a field of a map in an array cell, a JSON.PARSE map, an AS MAP parameter,
+' or a variable that took such a value) meets MOD, \, ^, POW and the bitwise
+' operators exactly as an array literal does: element-wise, the scalar
+' broadcast to every cell, on either side, and cell by cell for two arrays.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$, ok AS BOOLEAN)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC NumbersAre(actual AS ARRAY, expected AS ARRAY) AS BOOLEAN
+    IF NOT ISARR(actual) THEN RETURN FALSE
+    IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(expected) - 1
+        IF NOT ISNUM(actual[i]) THEN RETURN FALSE
+        IF actual[i] <> expected[i] THEN RETURN FALSE
+    NEXT
+    RETURN TRUE
+ENDFUNC
+
+FUNC MaskIs(actual AS ARRAY, expected AS ARRAY) AS BOOLEAN
+    IF NOT ISARR(actual) THEN RETURN FALSE
+    IF LEN(actual) <> LEN(expected) THEN RETURN FALSE
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(expected) - 1
+        DIM cellTrue AS BOOLEAN = FALSE
+        IF actual[i] THEN cellTrue = TRUE
+        IF cellTrue <> expected[i] THEN RETURN FALSE
+    NEXT
+    RETURN TRUE
+ENDFUNC
+
+FUNC Five() AS INTEGER
+    RETURN 5
+ENDFUNC
+
+FUNC Hundred() AS INTEGER
+    RETURN 100
+ENDFUNC
+
+FUNC Halves(r AS MAP) AS ARRAY
+    RETURN r{"v"} \ 2
+ENDFUNC
+
+FUNC RestOf(r AS MAP) AS ARRAY
+    RETURN r{"v"} MOD 5
+ENDFUNC
+
+FUNC Squares(r AS MAP) AS ARRAY
+    RETURN r{"v"} ^ 2
+ENDFUNC
+
+FUNC LowBits(r AS MAP) AS ARRAY
+    RETURN r{"v"} BAND 3
+ENDFUNC
+
+FUNC PairMod(r AS MAP) AS ARRAY
+    RETURN r{"v"} MOD r{"w"}
+ENDFUNC
+
+FUNC HundredDiv(r AS MAP) AS ARRAY
+    RETURN 100 \ r{"v"}
+ENDFUNC
+
+DIM m AS MAP = {"v": [7, 9, 12], "w": [2, 5, 3], "n": 14, "d": 5}
+
+' ---- array on the left, scalar on the right ----
+
+PRINT "mod: "; m{"v"} MOD 5
+Check "m{v} MOD 5 answers [2, 4, 2]", NumbersAre(m{"v"} MOD 5, [2, 4, 2])
+Check "m{v} \ 2 answers [3, 4, 6]", NumbersAre(m{"v"} \ 2, [3, 4, 6])
+Check "m{v} ^ 2 answers [49, 81, 144]", NumbersAre(m{"v"} ^ 2, [49, 81, 144])
+Check "POW(m{v}, 2) answers what m{v} ^ 2 answers, [49, 81, 144]", NumbersAre(POW(m{"v"}, 2), [49, 81, 144])
+Check "m{v} BAND 3 answers [3, 1, 0]", NumbersAre(m{"v"} BAND 3, [3, 1, 0])
+Check "m{v} BOR 1 answers [7, 9, 13]", NumbersAre(m{"v"} BOR 1, [7, 9, 13])
+Check "m{v} BXOR 5 answers [2, 12, 9]", NumbersAre(m{"v"} BXOR 5, [2, 12, 9])
+Check "m{v} SHL 1 answers [14, 18, 24]", NumbersAre(m{"v"} SHL 1, [14, 18, 24])
+Check "m{v} SHR 1 answers [3, 4, 6]", NumbersAre(m{"v"} SHR 1, [3, 4, 6])
+
+' ---- the scalar in other forms ----
+
+DIM divisor AS INTEGER = 5
+DIM cellsOfScalars AS ARRAY = [5, 2]
+Check "m{v} MOD a variable holding 5 answers [2, 4, 2]", NumbersAre(m{"v"} MOD divisor, [2, 4, 2])
+Check "m{v} MOD the expression 2 + 3 answers [2, 4, 2]", NumbersAre(m{"v"} MOD (2 + 3), [2, 4, 2])
+Check "m{v} MOD a FUNC answering 5 answers [2, 4, 2]", NumbersAre(m{"v"} MOD Five(), [2, 4, 2])
+Check "m{v} MOD an array cell holding 5 answers [2, 4, 2]", NumbersAre(m{"v"} MOD cellsOfScalars[0], [2, 4, 2])
+Check "m{v} MOD a map field holding 5 answers [2, 4, 2]", NumbersAre(m{"v"} MOD m{"d"}, [2, 4, 2])
+Check "m{v} \ an array cell holding 2 answers [3, 4, 6]", NumbersAre(m{"v"} \ cellsOfScalars[1], [3, 4, 6])
+Check "m{v} ^ a variable holding 2 answers [49, 81, 144]", NumbersAre(m{"v"} ^ cellsOfScalars[1], [49, 81, 144])
+Check "m{v} BXOR a map field holding 5 answers [2, 12, 9]", NumbersAre(m{"v"} BXOR m{"d"}, [2, 12, 9])
+Check "m{v} SHL the expression 3 - 2 answers [14, 18, 24]", NumbersAre(m{"v"} SHL (3 - 2), [14, 18, 24])
+
+' ---- scalar on the left, array on the right ----
+
+PRINT "left idiv: "; 100 \ m{"v"}
+Check "100 \ m{v} answers [14, 11, 8] and raises no Division by zero", NumbersAre(100 \ m{"v"}, [14, 11, 8])
+Check "100 MOD m{v} answers [2, 1, 4] and raises no Division by zero", NumbersAre(100 MOD m{"v"}, [2, 1, 4])
+Check "2 ^ m{w} answers [4, 32, 8]", NumbersAre(2 ^ m{"w"}, [4, 32, 8])
+Check "POW(2, m{w}) answers what 2 ^ m{w} answers, [4, 32, 8]", NumbersAre(POW(2, m{"w"}), [4, 32, 8])
+Check "12 BAND m{v} answers [4, 8, 12]", NumbersAre(12 BAND m{"v"}, [4, 8, 12])
+Check "1 BOR m{v} answers [7, 9, 13]", NumbersAre(1 BOR m{"v"}, [7, 9, 13])
+Check "5 BXOR m{v} answers [2, 12, 9]", NumbersAre(5 BXOR m{"v"}, [2, 12, 9])
+Check "1 SHL m{w} answers [4, 32, 8]", NumbersAre(1 SHL m{"w"}, [4, 32, 8])
+Check "256 SHR m{w} answers [64, 8, 32]", NumbersAre(256 SHR m{"w"}, [64, 8, 32])
+
+DIM dividend AS INTEGER = 100
+Check "a variable holding 100 \ m{v} answers [14, 11, 8]", NumbersAre(dividend \ m{"v"}, [14, 11, 8])
+Check "a FUNC answering 100 MOD m{v} answers [2, 1, 4]", NumbersAre(Hundred() MOD m{"v"}, [2, 1, 4])
+Check "the expression 50 * 2 \ m{v} answers [14, 11, 8]", NumbersAre((50 * 2) \ m{"v"}, [14, 11, 8])
+Check "a map field holding 14 MOD m{w} answers [0, 4, 2]", NumbersAre(m{"n"} MOD m{"w"}, [0, 4, 2])
+Check "an array cell holding 2 ^ m{w} answers [4, 32, 8]", NumbersAre(cellsOfScalars[1] ^ m{"w"}, [4, 32, 8])
+
+' ---- both sides arrays from map fields ----
+
+Check "m{v} MOD m{w} answers [1, 4, 0] and raises no Division by zero", NumbersAre(m{"v"} MOD m{"w"}, [1, 4, 0])
+Check "m{v} \ m{w} answers [3, 1, 4] and raises no Division by zero", NumbersAre(m{"v"} \ m{"w"}, [3, 1, 4])
+Check "m{v} ^ m{w} answers [49, 59049, 1728]", NumbersAre(m{"v"} ^ m{"w"}, [49, 59049, 1728])
+Check "POW(m{v}, m{w}) answers [49, 59049, 1728]", NumbersAre(POW(m{"v"}, m{"w"}), [49, 59049, 1728])
+Check "m{v} BAND m{w} answers [2, 1, 0]", NumbersAre(m{"v"} BAND m{"w"}, [2, 1, 0])
+Check "m{v} BOR m{w} answers [7, 13, 15]", NumbersAre(m{"v"} BOR m{"w"}, [7, 13, 15])
+Check "m{v} BXOR m{w} answers [5, 12, 15]", NumbersAre(m{"v"} BXOR m{"w"}, [5, 12, 15])
+Check "m{v} SHL m{w} answers [28, 288, 96]", NumbersAre(m{"v"} SHL m{"w"}, [28, 288, 96])
+Check "m{v} SHR m{w} answers [1, 0, 1]", NumbersAre(m{"v"} SHR m{"w"}, [1, 0, 1])
+
+' ---- key held in a variable ----
+
+DIM key$ = "v"
+Check "m{key$} MOD 5 answers [2, 4, 2]", NumbersAre(m{key$} MOD 5, [2, 4, 2])
+Check "100 \ m{key$} answers [14, 11, 8]", NumbersAre(100 \ m{key$}, [14, 11, 8])
+
+' ---- one cell, the last cell, no cells ----
+
+DIM edge AS MAP = {"one": [7], "none": []}
+Check "a one-cell map field MOD 5 answers [2]", NumbersAre(edge{"one"} MOD 5, [2])
+Check "100 \ a one-cell map field answers [14]", NumbersAre(100 \ edge{"one"}, [14])
+Check "a one-cell map field ^ 2 answers [49]", NumbersAre(edge{"one"} ^ 2, [49])
+Check "a one-cell map field BXOR 5 answers [2]", NumbersAre(edge{"one"} BXOR 5, [2])
+Check "an empty map field MOD 5 answers an empty array", NumbersAre(edge{"none"} MOD 5, [])
+Check "an empty map field \ 2 answers an empty array", NumbersAre(edge{"none"} \ 2, [])
+DIM lastCell AS ARRAY = m{"v"} MOD 5
+Check "the last cell of m{v} MOD 5 is 2", lastCell[2] = 2
+DIM lastLeft AS ARRAY = 100 \ m{"v"}
+Check "the last cell of 100 \ m{v} is 8", lastLeft[2] = 8
+
+' ---- variables that took the map field ----
+
+DIM a AS ARRAY = m{"v"}
+Check "an AS ARRAY variable initialised from m{v}, MOD 5, answers [2, 4, 2]", NumbersAre(a MOD 5, [2, 4, 2])
+Check "an AS ARRAY variable initialised from m{v}, \ 2, answers [3, 4, 6]", NumbersAre(a \ 2, [3, 4, 6])
+Check "100 \ an AS ARRAY variable initialised from m{v} answers [14, 11, 8]", NumbersAre(100 \ a, [14, 11, 8])
+Check "an AS ARRAY variable initialised from m{v}, BXOR 5, answers [2, 12, 9]", NumbersAre(a BXOR 5, [2, 12, 9])
+
+DIM b AS ARRAY
+b = m{"v"}
+Check "an AS ARRAY variable later assigned m{v}, MOD 5, answers [2, 4, 2]", NumbersAre(b MOD 5, [2, 4, 2])
+Check "an AS ARRAY variable later assigned m{v}, ^ 2, answers [49, 81, 144]", NumbersAre(b ^ 2, [49, 81, 144])
+Check "100 MOD an AS ARRAY variable later assigned m{v} answers [2, 1, 4]", NumbersAre(100 MOD b, [2, 1, 4])
+
+DIM u AS ARRAY = m{"v"}
+Check "an untyped variable initialised from m{v}, MOD 5, answers [2, 4, 2]", NumbersAre(u MOD 5, [2, 4, 2])
+Check "an untyped variable initialised from m{v}, SHL 1, answers [14, 18, 24]", NumbersAre(u SHL 1, [14, 18, 24])
+Check "100 \ an untyped variable initialised from m{v} answers [14, 11, 8]", NumbersAre(100 \ u, [14, 11, 8])
+
+' ---- map in an array cell, JSON map ----
+
+DIM lst AS ARRAY = [{"v": [7, 9, 12], "w": [2, 5, 3]}]
+Check "lst[0]{v} MOD 5 answers [2, 4, 2]", NumbersAre(lst[0]{"v"} MOD 5, [2, 4, 2])
+Check "100 \ lst[0]{v} answers [14, 11, 8]", NumbersAre(100 \ lst[0]{"v"}, [14, 11, 8])
+Check "lst[0]{v} BAND lst[0]{w} answers [2, 1, 0]", NumbersAre(lst[0]{"v"} BAND lst[0]{"w"}, [2, 1, 0])
+
+DIM j AS MAP = JSON.PARSE("{""v"": [7, 9, 12], ""w"": [2, 5, 3]}")
+Check "a JSON.PARSE map field MOD 5 answers [2, 4, 2]", NumbersAre(j{"v"} MOD 5, [2, 4, 2])
+Check "100 MOD a JSON.PARSE map field answers [2, 1, 4]", NumbersAre(100 MOD j{"v"}, [2, 1, 4])
+Check "a JSON.PARSE map field ^ another answers [49, 59049, 1728]", NumbersAre(j{"v"} ^ j{"w"}, [49, 59049, 1728])
+Check "a JSON.PARSE map field BOR 1 answers [7, 9, 13]", NumbersAre(j{"v"} BOR 1, [7, 9, 13])
+
+' ---- FUNC ... AS ARRAY over an AS MAP parameter ----
+
+DIM halved AS ARRAY = Halves(m)
+PRINT "halves: "; halved
+Check "Halves(m) returning r{v} \ 2 from a FUNC AS ARRAY answers [3, 4, 6]", NumbersAre(halved, [3, 4, 6])
+Check "a FUNC AS ARRAY returning r{v} MOD 5 answers [2, 4, 2]", NumbersAre(RestOf(m), [2, 4, 2])
+Check "a FUNC AS ARRAY returning r{v} ^ 2 answers [49, 81, 144]", NumbersAre(Squares(m), [49, 81, 144])
+Check "a FUNC AS ARRAY returning r{v} BAND 3 answers [3, 1, 0]", NumbersAre(LowBits(m), [3, 1, 0])
+Check "a FUNC AS ARRAY returning r{v} MOD r{w} answers [1, 4, 0]", NumbersAre(PairMod(m), [1, 4, 0])
+Check "a FUNC AS ARRAY returning 100 \ r{v} answers [14, 11, 8]", NumbersAre(HundredDiv(m), [14, 11, 8])
+Check "a FUNC AS ARRAY over a JSON.PARSE map answers [3, 4, 6]", NumbersAre(Halves(j), [3, 4, 6])
+
+' ---- the same forms built inside a FUNC ----
+
+FUNC InsideFunc() AS INTEGER
+    DIM here AS MAP = {"v": [7, 9, 12], "w": [2, 5, 3]}
+    DIM localDivisor AS INTEGER = 5
+    Check "inside a FUNC, here{v} MOD a variable holding 5 answers [2, 4, 2]", NumbersAre(here{"v"} MOD localDivisor, [2, 4, 2])
+    Check "inside a FUNC, 100 \ here{v} answers [14, 11, 8]", NumbersAre(100 \ here{"v"}, [14, 11, 8])
+    Check "inside a FUNC, 2 ^ here{w} answers [4, 32, 8]", NumbersAre(2 ^ here{"w"}, [4, 32, 8])
+    Check "inside a FUNC, here{v} BXOR here{w} answers [5, 12, 15]", NumbersAre(here{"v"} BXOR here{"w"}, [5, 12, 15])
+    Check "inside a FUNC, here{v} SHR 1 answers [3, 4, 6]", NumbersAre(here{"v"} SHR 1, [3, 4, 6])
+    DIM fromField AS ARRAY = here{"v"}
+    Check "inside a FUNC, an AS ARRAY variable from here{v} MOD 5 answers [2, 4, 2]", NumbersAre(fromField MOD 5, [2, 4, 2])
+    DIM kept AS ARRAY = here{"v"} \ here{"w"}
+    Check "inside a FUNC, here{v} \ here{w} stored AS ARRAY answers [3, 1, 4]", NumbersAre(kept, [3, 1, 4])
+    RETURN 0
+ENDFUNC
+
+DIM ignored AS INTEGER = InsideFunc()
+
+' ---- the answer stored in an AS ARRAY variable ----
+
+DIM stored AS ARRAY = m{"v"} BXOR m{"w"}
+Check "m{v} BXOR m{w} stored in an AS ARRAY variable answers [5, 12, 15]", NumbersAre(stored, [5, 12, 15])
+DIM storedPow AS ARRAY
+storedPow = 2 ^ m{"w"}
+Check "2 ^ m{w} assigned to an AS ARRAY variable answers [4, 32, 8]", NumbersAre(storedPow, [4, 32, 8])
+
+' ---- the same operators on array literals, as the reference ----
+
+Check "the literal [7, 9, 12] MOD 5 answers [2, 4, 2]", NumbersAre([7, 9, 12] MOD 5, [2, 4, 2])
+Check "100 \ the literal [7, 9, 12] answers [14, 11, 8]", NumbersAre(100 \ [7, 9, 12], [14, 11, 8])
+Check "the literal [7, 9, 12] BXOR 5 answers [2, 12, 9]", NumbersAre([7, 9, 12] BXOR 5, [2, 12, 9])
+
+' ---- a map field holding a plain number stays a number ----
+
+PRINT "scalar: "; m{"n"} MOD 4; " "; m{"n"} \ 4; " "; m{"n"} ^ 2
+Check "m{n} MOD 4 with n = 14 answers 2", m{"n"} MOD 4 = 2
+Check "m{n} \ 4 with n = 14 answers 3", m{"n"} \ 4 = 3
+Check "m{n} ^ 2 with n = 14 answers 196", m{"n"} ^ 2 = 196
+Check "m{n} MOD 4 with n = 14 is a number, not an array", NOT ISARR(m{"n"} MOD 4)
+
+' ---- + - * / and the comparisons stay as they are ----
+
+Check "m{v} + 1 answers [8, 10, 13]", NumbersAre(m{"v"} + 1, [8, 10, 13])
+Check "m{v} - m{w} answers [5, 4, 9]", NumbersAre(m{"v"} - m{"w"}, [5, 4, 9])
+Check "m{v} * m{w} answers [14, 45, 36]", NumbersAre(m{"v"} * m{"w"}, [14, 45, 36])
+Check "m{v} / 2 answers [3.5, 4.5, 6]", NumbersAre(m{"v"} / 2, [3.5, 4.5, 6])
+Check "m{v} > 8 answers the mask [false, true, true]", MaskIs(m{"v"} > 8, [FALSE, TRUE, TRUE])
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

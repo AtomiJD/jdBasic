@@ -1,0 +1,593 @@
+' A read a[i] on an array that JSON.PARSE gave, with i < 0 or i >= LEN(a),
+' raises "Array index out of bounds: N" (N is i in decimal) on both backends,
+' as a native array does: TRY catches it with that ERRMSG$, and the statement
+' stops - nothing is stored, no SUB or FUNC is called with the read, no operand
+' to its right is evaluated, an IF takes no branch, no later PRINT item is
+' printed. Outside TRY the program ends with exit code 1. A read inside the
+' array answers the cell with its kind.
+'
+' The VARIANT forms and the PRINT / uncaught cases run as child programs, written
+' to a temp directory and run interpreted and compiled, so that this file itself
+' holds no AS VARIANT. In the child sources ~ stands for a double quote.
+'
+'   jdbasic tests/regression/test_squad_json_array_read_out_of_bounds_silent.jdb
+'   jdbasic -c tests/regression/test_squad_json_array_read_out_of_bounds_silent.jdb
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB CheckText(got AS STRING, want AS STRING, label AS STRING)
+    IF got = want THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " (got '"; got; "', want '"; want; "')"
+    ENDIF
+ENDSUB
+
+SUB CheckNum(got AS DOUBLE, want AS DOUBLE, label AS STRING)
+    IF got = want THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label; " (got "; got; ", want "; want; ")"
+    ENDIF
+ENDSUB
+
+SUB Raised(caught AS BOOLEAN, msg AS STRING, n AS STRING, label AS STRING)
+    Check(caught, label + " raises an error")
+    CheckText(msg, "Array index out of bounds: " + n, label + " raises Array index out of bounds: " + n)
+ENDSUB
+
+DIM calls AS INTEGER = 0
+
+FUNC Bump() AS INTEGER
+    calls = calls + 1
+    RETURN 100
+ENDFUNC
+
+SUB Record(x AS INTEGER)
+    calls = calls + 1
+ENDSUB
+
+FUNC Twice(x AS INTEGER) AS INTEGER
+    calls = calls + 1
+    RETURN 2 * x
+ENDFUNC
+
+FUNC PastEnd() AS INTEGER
+    RETURN 2
+ENDFUNC
+
+DIM ids AS ARRAY = JSON.PARSE("[10, 20]")
+DIM mixed AS ARRAY = JSON.PARSE("[20, ""b"", [3, 4], {""k"": 1}, ""x""]")
+DIM grid AS ARRAY = JSON.PARSE("[[1, 2], [3, 4]]")
+DIM rows AS ARRAY = JSON.PARSE("[{""n"": 1}]")
+DIM empty AS ARRAY = JSON.PARSE("[]")
+DIM pair_src AS STRING = "[10, 20]"
+DIM past AS INTEGER = 2
+DIM positions AS ARRAY = [2, -1]
+DIM where AS MAP = {"i": 2}
+DIM caught AS BOOLEAN = FALSE
+DIM msg AS STRING = ""
+DIM target AS DOUBLE = 0
+DIM text_target AS STRING = ""
+DIM branch AS STRING = ""
+
+' ---- 1. inside the array: the cell with its kind ----
+CheckNum(ids[0], 10, "ids[0] answers the first cell 10")
+CheckNum(ids[1], 20, "ids[LEN-1] answers the last cell 20")
+CheckNum(ids[past - 1], 20, "ids[past - 1] answers 20")
+CheckNum(mixed[0], 20, "a number cell is answered as the number 20")
+Check(ISNUM(mixed[0]), "a number cell is answered as a number")
+CheckText(mixed[1], "b", "a text cell is answered as the text b")
+Check(ISSTR(mixed[1]), "a text cell is answered as a text")
+Check(ISARR(mixed[2]), "a row cell is answered as an array")
+CheckNum(LEN(mixed[2]), 2, "the row cell has 2 cells")
+CheckNum(mixed[2][0], 3, "the row cell starts with 3")
+Check(ISMAP(mixed[3]), "a map cell is answered as a map")
+CheckNum(mixed[3]{"k"}, 1, "the map cell holds k = 1")
+CheckText(mixed[LEN(mixed) - 1], "x", "the last cell of mixed is x")
+CheckNum(grid[1][1], 4, "grid[1][1] answers 4")
+CheckNum(rows[0]{"n"}, 1, "rows[0]{n} answers 1")
+CheckNum(JSON.PARSE(pair_src)[1], 20, "JSON.PARSE(src)[1] answers 20")
+CheckNum(LEN(empty), 0, "JSON.PARSE of [] is an empty array")
+
+' ---- 2. outside the array: raises, nothing stored ----
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = CDBL(ids[2])
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "2", "ids[2] with a literal 2")
+CheckNum(target, -7, "ids[2] stores nothing in the target")
+
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = CDBL(ids[-1])
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "-1", "ids[-1] with a literal -1")
+CheckNum(target, -7, "ids[-1] stores nothing in the target")
+
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = CDBL(ids[past])
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "2", "ids[past] with a variable holding 2")
+CheckNum(target, -7, "ids[past] stores nothing in the target")
+
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = CDBL(ids[LEN(ids)])
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "2", "ids[LEN(ids)] with an expression")
+CheckNum(target, -7, "ids[LEN(ids)] stores nothing in the target")
+
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = CDBL(ids[past - 3])
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "-1", "ids[past - 3] with an expression giving -1")
+CheckNum(target, -7, "ids[past - 3] stores nothing in the target")
+
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = CDBL(ids[PastEnd()])
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "2", "ids[PastEnd()] with a function answer")
+CheckNum(target, -7, "ids[PastEnd()] stores nothing in the target")
+
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = CDBL(ids[positions[0]])
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "2", "ids[positions[0]] with an array cell")
+CheckNum(target, -7, "ids[positions[0]] stores nothing in the target")
+
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = CDBL(ids[positions[1]])
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "-1", "ids[positions[1]] with an array cell holding -1")
+CheckNum(target, -7, "ids[positions[1]] stores nothing in the target")
+
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = CDBL(ids[where{"i"}])
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "2", "ids[where{i}] with a map field")
+CheckNum(target, -7, "ids[where{i}] stores nothing in the target")
+
+caught = FALSE : msg = "" : text_target = "kept"
+TRY
+    text_target = mixed[5]
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "5", "mixed[5] on a 5-cell array of mixed kinds")
+CheckText(text_target, "kept", "mixed[5] stores nothing in a text target")
+
+' ---- 2. the statement stops ----
+calls = 0
+caught = FALSE : msg = ""
+TRY
+    Record(ids[2])
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "2", "Record(ids[2])")
+CheckNum(calls, 0, "a SUB that takes ids[2] as argument is not called")
+
+calls = 0
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = Twice(ids[past])
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "2", "Twice(ids[past])")
+CheckNum(calls, 0, "a FUNC that takes ids[past] as argument is not called")
+CheckNum(target, -7, "Twice(ids[past]) stores nothing in the target")
+
+calls = 0
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = CDBL(ids[0] + ids[past] + Bump())
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "2", "ids[0] + ids[past] + Bump()")
+CheckNum(calls, 0, "the operand right of ids[past] is not evaluated")
+CheckNum(target, -7, "ids[0] + ids[past] + Bump() stores nothing in the target")
+
+branch = "none"
+caught = FALSE : msg = ""
+TRY
+    IF ids[2] = 0 THEN
+        branch = "then"
+    ELSE
+        branch = "else"
+    ENDIF
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "2", "IF ids[2] = 0")
+CheckText(branch, "none", "an IF that tests ids[2] takes no branch")
+
+branch = "none"
+caught = FALSE : msg = ""
+TRY
+    IF ids[-1] <> 0 THEN branch = "then" ELSE branch = "else"
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "-1", "single-line IF ids[-1] <> 0")
+CheckText(branch, "none", "a single-line IF that tests ids[-1] takes no branch")
+
+' ---- 3. the forms the array arrives in ----
+FUNC LocalRead(src AS STRING, i AS INTEGER) AS STRING
+    DIM xs AS ARRAY = JSON.PARSE(src)
+    DIM got AS DOUBLE = -7
+    TRY
+        got = CDBL(xs[i])
+    CATCH
+        RETURN "raised|" + ERRMSG$ + "|" + STR$(got)
+    ENDTRY
+    RETURN "read|" + STR$(got)
+ENDFUNC
+
+FUNC LocalLiteralRead() AS STRING
+    DIM xs AS ARRAY = JSON.PARSE("[10, 20]")
+    DIM got AS DOUBLE = -7
+    TRY
+        got = CDBL(xs[2])
+    CATCH
+        RETURN "raised|" + ERRMSG$ + "|" + STR$(got)
+    ENDTRY
+    RETURN "read|" + STR$(got)
+ENDFUNC
+
+CheckText(LocalRead(pair_src, 1), "read|20", "a local JSON array in a FUNC reads its last cell")
+CheckText(LocalRead(pair_src, 2), "raised|Array index out of bounds: 2|-7", "a local DIM AS ARRAY = JSON.PARSE(src) in a FUNC raises for xs[2] and stores nothing")
+CheckText(LocalRead(pair_src, -1), "raised|Array index out of bounds: -1|-7", "a local DIM AS ARRAY = JSON.PARSE(src) in a FUNC raises for xs[-1]")
+CheckText(LocalRead("[]", 0), "raised|Array index out of bounds: 0|-7", "a local empty JSON array in a FUNC raises for xs[0]")
+CheckText(LocalLiteralRead(), "raised|Array index out of bounds: 2|-7", "a local JSON array from a literal in a FUNC raises for xs[2]")
+
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = CDBL(JSON.PARSE(pair_src)[2])
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "2", "JSON.PARSE(src)[2] read directly")
+CheckNum(target, -7, "JSON.PARSE(src)[2] stores nothing")
+
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = CDBL(JSON.PARSE("[10, 20]")[past])
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "2", "JSON.PARSE(literal)[past] read directly")
+CheckNum(target, -7, "JSON.PARSE(literal)[past] stores nothing")
+
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = CDBL(grid[1][5])
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "5", "the inner step grid[1][5]")
+CheckNum(target, -7, "grid[1][5] stores nothing")
+
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = CDBL(grid[2][0])
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "2", "the outer step grid[2][0]")
+CheckNum(target, -7, "grid[2][0] stores nothing")
+
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = CDBL(rows[1]{"n"})
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "1", "rows[1]{n} raises for the position, not NONE")
+CheckNum(target, -7, "rows[1]{n} stores nothing")
+
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = CDBL(empty[0])
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "0", "empty[0] on JSON.PARSE of []")
+CheckNum(target, -7, "empty[0] stores nothing")
+
+caught = FALSE : msg = "" : target = -7
+TRY
+    target = CDBL(empty[-1])
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "-1", "empty[-1] on JSON.PARSE of []")
+
+' ---- 4. forms that already raise compiled ----
+DIM doc AS MAP = JSON.PARSE("{""tags"": [""a"", ""b""]}")
+DIM tags AS ARRAY = doc{"tags"}
+CheckText(tags[1], "b", "an array from a map field reads its last cell b")
+caught = FALSE : msg = "" : text_target = "kept"
+TRY
+    text_target = tags[2]
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "2", "DIM AS ARRAY = doc{tags}, then tags[2]")
+CheckText(text_target, "kept", "tags[2] stores nothing")
+
+DIM parts AS ARRAY = SPLIT("a,b", ",")
+caught = FALSE : msg = "" : text_target = "kept"
+TRY
+    text_target = parts[2]
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "2", "SPLIT answer parts[2]")
+CheckText(text_target, "kept", "parts[2] stores nothing")
+
+FUNC ParamRead(xs AS ARRAY, i AS INTEGER) AS STRING
+    DIM got AS DOUBLE = -7
+    TRY
+        got = CDBL(xs[i])
+    CATCH
+        RETURN "raised|" + ERRMSG$ + "|" + STR$(got)
+    ENDTRY
+    RETURN "read|" + STR$(got)
+ENDFUNC
+
+CheckText(ParamRead(ids, 1), "read|20", "a JSON array passed AS ARRAY reads its last cell")
+CheckText(ParamRead(ids, 2), "raised|Array index out of bounds: 2|-7", "a JSON array passed into a parameter AS ARRAY raises for xs[2]")
+CheckText(ParamRead(JSON.PARSE(pair_src), -1), "raised|Array index out of bounds: -1|-7", "JSON.PARSE(src) passed AS ARRAY raises for xs[-1]")
+
+DIM row AS ARRAY = []
+DIM row_errors AS STRING = ""
+FOR EACH row IN grid
+    TRY
+        target = CDBL(row[2])
+        row_errors = row_errors + "read;"
+    CATCH
+        row_errors = row_errors + ERRMSG$ + ";"
+    ENDTRY
+NEXT row
+CheckText(row_errors, "Array index out of bounds: 2;Array index out of bounds: 2;", "a FOR EACH row variable raises for row[2] on each row")
+
+DIM cell_a AS INTEGER = 0
+DIM cell_b AS INTEGER = 0
+DIM cell_c AS INTEGER = 0
+caught = FALSE : msg = ""
+TRY
+    [cell_a, cell_b, cell_c] = JSON.PARSE("[1, 2]")
+CATCH
+    caught = TRUE : msg = ERRMSG$
+ENDTRY
+Raised(caught, msg, "2", "destructuring [cell_a, cell_b, cell_c] = JSON.PARSE([1, 2])")
+
+' ---- child programs: VARIANT forms, PRINT, uncaught ----
+DIM nl AS STRING = CHR$(10)
+DIM src AS STRING = ""
+DIM work AS STRING = ""
+DIM compiler AS STRING = ""
+DIM made_files AS ARRAY = []
+
+SUB L(line_text AS STRING)
+    src = src + REPLACE$(line_text, "~", CHR$(34)) + nl
+ENDSUB
+
+' One case of a child program: run the read into target in TRY, print OK| or NO|
+SUB ChildCase(read_expr AS STRING, n AS STRING, label AS STRING)
+    L("caught = FALSE : msg = ~~ : target = -7")
+    L("TRY")
+    L("    target = " + read_expr)
+    L("CATCH")
+    L("    caught = TRUE : msg = ERRMSG$")
+    L("ENDTRY")
+    L("Expect(caught, ~" + label + " raises an error~)")
+    L("Expect(msg = ~Array index out of bounds: " + n + "~, ~" + label + " raises Array index out of bounds: " + n + "~)")
+    L("Expect(ISNUM(target) ANDALSO target = -7, ~" + label + " stores nothing~)")
+ENDSUB
+
+SUB Judge(said AS STRING, title AS STRING)
+    DIM lines_out AS ARRAY = SPLIT(said, nl)
+    DIM done AS BOOLEAN = FALSE
+    DIM k AS INTEGER = 0
+    DIM one AS STRING = ""
+    FOR k = 0 TO LEN(lines_out) - 1
+        one = TRIM$(REPLACE$("" + lines_out[k], CHR$(13), ""))
+        IF LEFT$(one, 3) = "OK|" THEN
+            passed = passed + 1
+        ELSEIF LEFT$(one, 3) = "NO|" THEN
+            Check(FALSE, title + ": " + MID$(one, 3))
+        ELSEIF one = "DONE" THEN
+            done = TRUE
+        ENDIF
+    NEXT k
+    Check(done, title + ": the program runs to its end")
+    IF NOT done THEN PRINT "  output was: "; said
+ENDSUB
+
+SUB SaveSource(path AS STRING)
+    TXTWRITER path, src
+    made_files = APPEND(made_files, path)
+    src = ""
+ENDSUB
+
+SUB WriteVariantProgram(path AS STRING)
+    src = ""
+    L("OPTION ~EXPLICIT~")
+    L("SUB Expect(ok AS BOOLEAN, label AS STRING)")
+    L("    IF ok THEN")
+    L("        PRINT ~OK|~; label")
+    L("    ELSE")
+    L("        PRINT ~NO|~; label")
+    L("    ENDIF")
+    L("ENDSUB")
+    L("FUNC Answer(json_text AS STRING) AS VARIANT")
+    L("    RETURN JSON.PARSE(json_text)")
+    L("ENDFUNC")
+    L("FUNC ParamRead(xs AS VARIANT, i AS INTEGER) AS STRING")
+    L("    DIM got AS INTEGER = -7")
+    L("    TRY")
+    L("        got = xs[i]")
+    L("    CATCH")
+    L("        RETURN ~raised|~ + ERRMSG$ + ~|~ + STR$(got)")
+    L("    ENDTRY")
+    L("    RETURN ~read|~ + STR$(got)")
+    L("ENDFUNC")
+    L("DIM caught AS BOOLEAN = FALSE")
+    L("DIM msg AS STRING = ~~")
+    L("DIM target AS VARIANT = -7")
+    L("DIM past AS INTEGER = 2")
+    L("DIM pair_src AS STRING = ~[10, 20]~")
+    L("DIM v AS VARIANT = JSON.PARSE(~[10, 20]~)")
+    L("Expect(v[1] = 20, ~a global VARIANT JSON array reads its last cell 20~)")
+    ChildCase("v[2]", "2", "global DIM AS VARIANT v[2]")
+    ChildCase("v[-1]", "-1", "global DIM AS VARIANT v[-1]")
+    ChildCase("v[past]", "2", "global DIM AS VARIANT v[past]")
+    ChildCase("v[LEN(v)]", "2", "global DIM AS VARIANT v[LEN(v)]")
+    L("DIM ve AS VARIANT = JSON.PARSE(~[]~)")
+    ChildCase("ve[0]", "0", "global DIM AS VARIANT empty ve[0]")
+    L("DIM vg AS VARIANT = JSON.PARSE(~[[1, 2], [3, 4]]~)")
+    ChildCase("vg[1][5]", "5", "VARIANT inner step vg[1][5]")
+    ChildCase("vg[2][0]", "2", "VARIANT outer step vg[2][0]")
+    L("DIM vr AS VARIANT = JSON.PARSE(~[{~~n~~: 1}]~)")
+    ChildCase("vr[1]{~n~}", "1", "VARIANT vr[1]{n}")
+    L("DIM f AS VARIANT")
+    L("f = JSON.PARSE(~[1, 2, 3]~)")
+    ChildCase("f[3]", "3", "VARIANT assigned after its DIM f[3]")
+    L("DIM doc AS MAP = JSON.PARSE(~{~~tags~~: [1, 2]}~)")
+    L("DIM t AS VARIANT = doc{~tags~}")
+    ChildCase("t[2]", "2", "DIM AS VARIANT = doc{tags}, t[2]")
+    ChildCase("Answer(pair_src)[2]", "2", "a FUNC answer AS VARIANT read at [2]")
+    L("DIM w AS VARIANT = Answer(pair_src)")
+    ChildCase("w[past]", "2", "a VARIANT holding a FUNC answer AS VARIANT w[past]")
+    L("Expect(ParamRead(v, 2) = ~raised|Array index out of bounds: 2|-7~, ~a JSON array passed into a parameter AS VARIANT raises for xs[2]~)")
+    L("PRINT ~DONE~")
+    SaveSource(path)
+ENDSUB
+
+SUB WritePrintProgram(path AS STRING)
+    src = ""
+    L("OPTION ~EXPLICIT~")
+    L("DIM ids AS ARRAY = JSON.PARSE(~[10, 20]~)")
+    L("TRY")
+    L("    PRINT ~HEAD~; ids[2]; ~TAIL~")
+    L("CATCH")
+    L("    PRINT ~CAUGHT|~; ERRMSG$")
+    L("ENDTRY")
+    L("PRINT ~BEFORE~")
+    L("PRINT ids[2]")
+    L("PRINT ~AFTER_END~")
+    SaveSource(path)
+ENDSUB
+
+SUB JudgePrint(said AS STRING, exit_status AS INTEGER, title AS STRING)
+    Check(INSTR(said, "CAUGHT|Array index out of bounds: 2") >= 0, title + ": PRINT of ids[2] inside TRY raises Array index out of bounds: 2")
+    Check(INSTR(said, "TAIL") < 0, title + ": no PRINT item after ids[2] is printed")
+    Check(INSTR(said, "BEFORE") >= 0, title + ": the program runs up to the uncaught read")
+    Check(INSTR(said, "AFTER_END") < 0, title + ": outside TRY the program ends at PRINT ids[2]")
+    CheckNum(exit_status, 1, title + ": outside TRY the program ends with exit code 1")
+ENDSUB
+
+SUB RunChildren()
+    DIM child AS MAP
+    DIM vpath AS STRING = work + "/jvariant.jdb"
+    DIM vexe AS STRING = work + "/jvariant.exe"
+    DIM ppath AS STRING = work + "/jprint.jdb"
+    DIM pexe AS STRING = work + "/jprint.exe"
+
+    WriteVariantProgram(vpath)
+    child = OS.EXEC(compiler, [vpath])
+    Judge("" + child{"output"}, "VARIANT forms, interpreted")
+    child = OS.EXEC(compiler, ["-c", vpath])
+    IF FILE.EXISTS(vexe) THEN
+        made_files = APPEND(made_files, vexe)
+        child = OS.EXEC(vexe, [])
+        Judge("" + child{"output"}, "VARIANT forms, compiled")
+    ELSE
+        Check(FALSE, "VARIANT forms: -c accepts the program")
+        PRINT "  compiler said: "; child{"output"}
+    ENDIF
+
+    WritePrintProgram(ppath)
+    child = OS.EXEC(compiler, [ppath])
+    JudgePrint("" + child{"output"}, child{"exit_code"}, "interpreted")
+    child = OS.EXEC(compiler, ["-c", ppath])
+    IF FILE.EXISTS(pexe) THEN
+        made_files = APPEND(made_files, pexe)
+        child = OS.EXEC(pexe, [])
+        JudgePrint("" + child{"output"}, child{"exit_code"}, "compiled")
+    ELSE
+        Check(FALSE, "PRINT program: -c accepts the program")
+        PRINT "  compiler said: "; child{"output"}
+    ENDIF
+ENDSUB
+
+DIM candidates AS ARRAY = ["build/jdbasic", "../../build/jdbasic", "build\jdBasic.exe", "..\..\build\jdBasic.exe"]
+DIM c AS INTEGER = 0
+FOR c = 0 TO LEN(candidates) - 1
+    IF compiler = "" ANDALSO FILE.EXISTS("" + candidates[c]) THEN compiler = "" + candidates[c]
+NEXT c
+
+IF compiler = "" THEN
+    Check(FALSE, "the jdBasic binary is found under build/")
+ELSE
+    ' a compiled child finds its runtime library beside the compiler
+    IF INSTR(compiler, "/") >= 0 THEN SETENV "LD_LIBRARY_PATH", LEFT$(compiler, LEN(compiler) - LEN("/jdbasic"))
+    work = MKTEMP$("sqjb")
+    MKDIR work
+    RunChildren()
+    IF FILE.EXISTS(work + "/jdbasic_default.ttf") THEN made_files = APPEND(made_files, work + "/jdbasic_default.ttf")
+    DIM f AS INTEGER = 0
+    FOR f = 0 TO LEN(made_files) - 1
+        KILL "" + made_files[f]
+    NEXT f
+    TRY
+        RMDIR work
+    CATCH
+        PRINT "note: temp directory left behind: "; work
+    ENDTRY
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

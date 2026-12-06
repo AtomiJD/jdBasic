@@ -1,0 +1,123 @@
+' A FUNC typed AS ARRAY that answers parsed JSON hands its maps over as VM
+' values in the cells. A key read on such a cell (rows[i]{"n"}) reads the
+' map, nested keys and lists inside it too; a number cell beside the maps
+' is no map and raises the interpreter's error. Both backends alike.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC Rows() AS ARRAY
+    DIM t$ = CHR$(34)
+    RETURN JSON.PARSE("[{" + t$ + "n" + t$ + ":10},{" + t$ + "n" + t$ + ":20}]")
+ENDFUNC
+
+FUNC Deep() AS ARRAY
+    DIM t$ = CHR$(34)
+    DIM a$ = "{" + t$ + "a" + t$ + ":{" + t$ + "b" + t$ + ":" + t$ + "inner" + t$ + "}," + t$ + "list" + t$ + ":[7,8,9]}"
+    DIM s$ = "{" + t$ + "name" + t$ + ":" + t$ + "second" + t$ + "," + t$ + "list" + t$ + ":[" + t$ + "x" + t$ + ",{" + t$ + "k" + t$ + ":5}]}"
+    RETURN JSON.PARSE("[" + a$ + ", 42, " + s$ + ", 1.5, 100000, 140737488355000]")
+ENDFUNC
+
+DIM rows AS ARRAY = Rows()
+Check(rows[1]{"n"} = 20, "key read on a VM map cell")
+Check(rows[0]{"n"} + rows[1]{"n"} = 30, "key reads in arithmetic")
+DIM total AS INTEGER = 0
+DIM i AS INTEGER
+FOR i = 0 TO LEN(rows) - 1
+    total = total + rows[i]{"n"}
+NEXT i
+Check(total = 30, "key read with a loop position")
+DIM got AS INTEGER = rows[1]{"n"}
+Check(got = 20, "key read into a typed slot")
+Check(TYPEOF(rows[0]{"missing"}) = "NONE", "a missing key reads NONE")
+
+DIM deep AS ARRAY = Deep()
+Check(deep[0]{"a"}{"b"} = "inner", "nested key read")
+DIM inner$ = deep[0]{"a"}{"b"}
+Check(inner$ = "inner", "nested key read into a string slot")
+Check(deep[0]{"list"}[1] = 8, "list inside a cell's map")
+Check(LEN(deep[0]{"list"}) = 3, "LEN of a list inside a cell's map")
+Check(deep[2]{"name"} = "second", "string field of a later cell")
+Check(deep[2]{"list"}[0] = "x", "string in a mixed list inside a cell's map")
+Check(deep[2]{"list"}[1]{"k"} = 5, "map in a mixed list inside a cell's map")
+
+' A number cell beside the maps is no map: a key read on it is an error.
+DIM msg$ = ""
+TRY
+    DIM bad AS INTEGER = deep[1]{"n"}
+    msg$ = "read " + STR$(bad)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(LEFT$(msg$, 17) = "Cannot index into", "a whole number cell is no map: " + msg$)
+msg$ = ""
+TRY
+    DIM bad2 AS INTEGER = deep[3]{"n"}
+    msg$ = "read " + STR$(bad2)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(LEFT$(msg$, 17) = "Cannot index into", "a fraction cell is no map: " + msg$)
+Check(deep[1] = 42, "the number cell still reads as its number")
+DIM k AS INTEGER
+FOR k = 4 TO 5
+    msg$ = ""
+    TRY
+        DIM bad3 AS INTEGER = deep[k]{"n"}
+        msg$ = "read " + STR$(bad3)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    Check(LEFT$(msg$, 17) = "Cannot index into", "a large whole number cell is no map: " + msg$)
+NEXT k
+
+' Cells written over through a parameter read as what they hold now.
+SUB PutMap(a AS ARRAY, at AS INTEGER)
+    a[at] = {"n": 99}
+ENDSUB
+SUB PutNum(a AS ARRAY, at AS INTEGER)
+    a[at] = 77
+ENDSUB
+DIM over AS ARRAY = Rows()
+PutMap(over, 0)
+Check(over[0]{"n"} = 99, "a VM cell written over with a native map")
+PutNum(over, 1)
+msg$ = ""
+TRY
+    DIM bad4 AS INTEGER = over[1]{"n"}
+    msg$ = "read " + STR$(bad4)
+CATCH
+    msg$ = ERRMSG$
+ENDTRY
+Check(msg$ = "Cannot index into 77", "a VM cell written over with a number: " + msg$)
+DIM alias AS ARRAY = rows
+Check(alias[1]{"n"} = 20, "key read through an alias of the array")
+DIM key$ = "n"
+Check(rows[0]{key$} = 10, "key from a string variable")
+
+' A rows-result built from the array leaves the array readable.
+DIM data AS ARRAY = Rows()
+DIM picked AS ARRAY = IIF([1, 0], data, 0)
+FOR i = 1 TO 3
+    picked = IIF([1, 0], data, 0)
+NEXT i
+Check(data[0]{"n"} = 10 ANDALSO data[1]{"n"} = 20, "the array stays readable after IIF")
+
+' Arrays of native maps keep reading as before.
+DIM local AS ARRAY = [{"n": 5}, {"n": 6}]
+Check(local[1]{"n"} = 6, "key read on a native map cell")
+DIM held AS ARRAY = [0]
+held[0] = local[0]
+Check(held[0]{"n"} = 5, "key read on a map copied into a number cell")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

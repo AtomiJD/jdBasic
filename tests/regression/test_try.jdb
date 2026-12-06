@@ -74,7 +74,7 @@ PRINT "Done"
 ' ── THROW in function ─────────────────────────────
 PRINT ""
 PRINT "=== Test 6: Error in function ==="
-FUNCTION Divide(a, b)
+FUNCTION Divide(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
     IF b = 0 THEN
         THROW "Division by zero in Divide()"
     END IF

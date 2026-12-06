@@ -17,7 +17,7 @@ EXPORT MODULE RETRY
 
 ' The value the function answers. When every attempt fails the last
 ' error is raised again.
-EXPORT FUNC RUN(fn, arg AS VARIANT = 0, opts AS VARIANT = 0) AS VARIANT
+EXPORT FUNC RUN(fn AS VARIANT, arg AS VARIANT = 0, opts AS VARIANT = 0) AS VARIANT
     DIM report AS MAP = ATTEMPT(fn, arg, opts)
     IF report{"ok"} THEN RETURN report{"value"}
     DIM reason$ = report{"error"}
@@ -26,7 +26,7 @@ ENDFUNC
 
 ' The same, as a report that never raises: ok, value, error, attempts,
 ' elapsed in milliseconds, and the waits that were taken.
-EXPORT FUNC ATTEMPT(fn, arg AS VARIANT = 0, opts AS VARIANT = 0) AS MAP
+EXPORT FUNC ATTEMPT(fn AS VARIANT, arg AS VARIANT = 0, opts AS VARIANT = 0) AS MAP
     DIM attempts AS DOUBLE = 3
     DIM delay AS DOUBLE = 100.0
     DIM factor AS DOUBLE = 2.0
@@ -34,8 +34,8 @@ EXPORT FUNC ATTEMPT(fn, arg AS VARIANT = 0, opts AS VARIANT = 0) AS MAP
     DIM max_ms AS DOUBLE = 0.0
     DIM has_filter AS BOOLEAN = FALSE
     DIM has_notice AS BOOLEAN = FALSE
-    DIM decider = 0
-    DIM notice = 0
+    DIM decider AS VARIANT = 0
+    DIM notice AS VARIANT = 0
     IF TYPEOF(opts) = "OBJECT" THEN
         IF MAP.EXISTS(opts, "attempts") THEN attempts = opts{"attempts"}
         IF MAP.EXISTS(opts, "delay") THEN delay = opts{"delay"}
