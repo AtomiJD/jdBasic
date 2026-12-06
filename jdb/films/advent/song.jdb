@@ -157,7 +157,7 @@ SUB Instruments()
     SOUND.GAIN T_CLAP, 0.55
     SOUND.REVERBSEND T_CLAP, 0.35
     SOUND.KIT T_HATS, "SYNTH"
-    SOUND.GAIN T_HATS, 0.35
+    SOUND.GAIN T_HATS, 0.3
     SOUND.PAN T_HATS, 0.58
     SOUND.KIT T_SNARE, "SYNTH"
     SOUND.GAIN T_SNARE, 0.5
@@ -201,24 +201,24 @@ SUB Instruments()
     SOUND.PAN T_ARP, 0.42
     SOUND.DELAYSEND T_ARP, 0.3
     SOUND.REVERBSEND T_ARP, 0.2
-    SOUND.GAIN T_ARP, 0.36
+    SOUND.GAIN T_ARP, 0.28
 
     ' lead: a supersaw with a dotted-eighth echo
     SOUND.VOICE T_LEAD, "SAW", 0.01, 0.2, 0.7, 0.3
     SOUND.UNISON T_LEAD, 7, 0.25, 0.9
-    SOUND.FILTER T_LEAD, 3600, 0.25
+    SOUND.FILTER T_LEAD, 4600, 0.25
     SOUND.FENV T_LEAD, 1, 0.005, 0.2, 0.3
-    SOUND.SIDECHAIN T_LEAD, T_KICK, 0.35
+    SOUND.SIDECHAIN T_LEAD, T_KICK, 0.2
     SOUND.REVERBSEND T_LEAD, 0.35
     SOUND.DELAYSEND T_LEAD, 0.32
-    SOUND.GAIN T_LEAD, 0.34
+    SOUND.GAIN T_LEAD, 0.52
 
     ' tubular bells: a sine with an inharmonic modulator, ringing out
-    SOUND.VOICE T_BELLS, "SINE", 0.002, 1.8, 0.0, 1.8
-    SOUND.FM T_BELLS, 2.2, 3.5
+    SOUND.VOICE T_BELLS, "SINE", 0.002, 1.3, 0.0, 1.3
+    SOUND.FM T_BELLS, 0.6, 4
     SOUND.ORBIT T_BELLS, 1
     SOUND.REVERBSEND T_BELLS, 0.6
-    SOUND.GAIN T_BELLS, 0.3
+    SOUND.GAIN T_BELLS, 0.34
 
     ' riser: noise through a band-pass, opened and raised by the score
     SOUND.VOICE T_RISER, "NOISE", 0.01, 0.1, 1.0, 0.2
@@ -346,7 +346,7 @@ SUB WriteScore()
     SCORE.SWEEP T_PAD, "CUTOFF", "SINE", 900, 2600, 8, 0.75
     SCORE.PLAY T_SLEIGH, "gain(0.6, sh*4)"
     DIM slow$ AS STRING = Rotated$(CHORUS_SLOW, 40)
-    SCORE.PLAY T_BELLS, slow$ + ", gain(0.35, add(12, " + slow$ + "))"
+    SCORE.PLAY T_BELLS, slow$ + ", gain(0.18, add(12, " + slow$ + "))"
 
     ' 44: the lead joins the bells under a closed filter that opens
     SCORE.AT 44
