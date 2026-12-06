@@ -543,7 +543,7 @@ BuildLeader()
 BuildWorld()
 PRINT "world built after "; TICK() - load_started; " ms"
 FilmFrame(0)
-SCENE.PRELOAD(world, eye)
+SCENE.PRELOAD(world, eye, {"lens": ["aperture"]})
 Leader(0)
 leader_on = FALSE
 PRINT "show starts after "; TICK() - load_started; " ms"
